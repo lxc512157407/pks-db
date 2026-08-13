@@ -13,7 +13,6 @@ use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
-use std::collections::HashMap;
 
 // ============================================================================
 // 辅助函数

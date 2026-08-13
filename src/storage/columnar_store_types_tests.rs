@@ -368,7 +368,7 @@ fn column_value_serde_roundtrip_28_variants() {
         ColumnValue::U64(18_000_000_000_000_000_000),
         // ── 浮点（NaN/INF 走 boundary 专项）──
         ColumnValue::F32(1.5),
-        ColumnValue::F64(2.71828),
+        ColumnValue::F64(std::f64::consts::E),
         // ── 时间 ──
         ColumnValue::Date(19_000),
         ColumnValue::Time(3_600_000_000_000),
@@ -483,9 +483,9 @@ fn typed_column_roundtrip_25_variants() {
         [V::F32(1.5), V::F32(-2.5)]
     );
     check!(
-        vec![V::F64(2.71828), V::F64(-1.41421)],
+        vec![V::F64(std::f64::consts::E), V::F64(-std::f64::consts::SQRT_2)],
         T::F64(_),
-        [V::F64(2.71828), V::F64(-1.41421)]
+        [V::F64(std::f64::consts::E), V::F64(-std::f64::consts::SQRT_2)]
     );
     // 时间
     check!(
@@ -630,8 +630,8 @@ fn boundary_integers_extremes() {
         ("U8_MAX", ColumnValue::U8(u8::MAX)),
     ];
     for (name, v) in &cases {
-        let json = serde_json::to_string(v).expect(&format!("{} 序列化失败", name));
-        let back: ColumnValue = serde_json::from_str(&json).expect(&format!("{} 反序列化失败", name));
+        let json = serde_json::to_string(v).unwrap_or_else(|_| panic!("{} 序列化失败", name));
+        let back: ColumnValue = serde_json::from_str(&json).unwrap_or_else(|_| panic!("{} 反序列化失败", name));
         assert_eq!(&back, v, "{} serde 往返应保持一致", name);
     }
 }
@@ -658,8 +658,8 @@ fn boundary_floats_nan_and_infinity() {
         ("F32_EPSILON", ColumnValue::F32(f32::EPSILON)),
     ];
     for (name, v) in &normal_extremes {
-        let json = serde_json::to_string(v).expect(&format!("{} 序列化失败", name));
-        let back: ColumnValue = serde_json::from_str(&json).expect(&format!("{} 反序列化失败", name));
+        let json = serde_json::to_string(v).unwrap_or_else(|_| panic!("{} 序列化失败", name));
+        let back: ColumnValue = serde_json::from_str(&json).unwrap_or_else(|_| panic!("{} 反序列化失败", name));
         // f32 → JSON(f64) → f32 无损（f64 能精确表示所有 f32 值）
         assert_eq!(&back, v, "{} serde 往返应保持一致", name);
     }
@@ -689,8 +689,8 @@ fn boundary_empty_variable_length_values() {
         ("empty_xml", ColumnValue::Xml(String::new())),
     ];
     for (name, v) in &cases {
-        let json = serde_json::to_string(v).expect(&format!("{} 序列化失败", name));
-        let back: ColumnValue = serde_json::from_str(&json).expect(&format!("{} 反序列化失败", name));
+        let json = serde_json::to_string(v).unwrap_or_else(|_| panic!("{} 序列化失败", name));
+        let back: ColumnValue = serde_json::from_str(&json).unwrap_or_else(|_| panic!("{} 反序列化失败", name));
         assert_eq!(&back, v, "{} serde 往返应保持一致", name);
     }
 
@@ -719,7 +719,7 @@ fn boundary_128bit_extremes() {
         ("IPv6_MAX", ColumnValue::IPv6(u128::MAX)),
     ];
     for (name, v) in &cases {
-        let (col, nulls) = TypedColumn::from_values(&[v.clone()]);
+        let (col, nulls) = TypedColumn::from_values(std::slice::from_ref(v));
         assert_eq!(
             col.get(0),
             Some(v.clone()),
@@ -890,6 +890,7 @@ fn from_values_i64_plus_str_promotes_to_str() {
 ///
 /// 回归保护：Str("3.14") 曾因 as_f64() 走 as_i64() → parse::<i64>() 失败而
 /// 静默变 0.0（数据丢失）。修复后 as_f64() 对 Str 直接 parse::<f64>()。
+#[allow(clippy::approx_constant)]
 #[test]
 fn from_values_parseable_string_promotes_to_numeric() {
     use ColumnValue as V;
@@ -929,6 +930,7 @@ fn from_values_parseable_string_promotes_to_numeric() {
 ///
 /// 修复前：Str 走 as_i64() → parse::<i64>()，浮点字符串返回 None。
 /// 修复后：Str 直接 parse::<f64>()，整数/浮点/科学计数法均可转换。
+#[allow(clippy::approx_constant)]
 #[test]
 fn as_f64_parses_float_strings_directly() {
     // 浮点字符串（修复点：此前返回 None）

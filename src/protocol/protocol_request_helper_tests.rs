@@ -5,9 +5,8 @@
 /// - data_map: 获取data作为HashMap（单条操作）
 /// - data_array: 获取data作为Vec<HashMap>（批量操作）
 /// - is_bulk: 判断是否为批量操作
-use crate::protocol::{DsqpRequest, DsqpOperation};
+use crate::protocol::DsqpRequest;
 use serde_json::json;
-use std::collections::HashMap;
 
 // =========================================================================
 // transaction_id() 方法测试
@@ -28,7 +27,7 @@ fn transaction_id_from_via() {
 fn transaction_id_from_data_fallback() {
     // AAA: 测试从 data.transaction_id 获取事务ID（兼容路径）
     let mut request = DsqpRequest::default();
-    request.data = json!({"transaction_id": "txn_67890"}).into();
+    request.data = json!({"transaction_id": "txn_67890"});
 
     let tx_id = request.transaction_id();
 
@@ -40,7 +39,7 @@ fn transaction_id_via_priority_over_data() {
     // AAA: 测试 via 优先于 data.transaction_id
     let mut request = DsqpRequest::default();
     request.via.insert("transaction_id".to_string(), "txn_via".to_string());
-    request.data = json!({"transaction_id": "txn_data"}).into();
+    request.data = json!({"transaction_id": "txn_data"});
 
     let tx_id = request.transaction_id();
 
@@ -61,7 +60,7 @@ fn transaction_id_none_when_missing() {
 fn transaction_id_data_non_string_value() {
     // AAA: 测试 data.transaction_id 为非字符串值时返回 None
     let mut request = DsqpRequest::default();
-    request.data = json!({"transaction_id": 12345}).into();
+    request.data = json!({"transaction_id": 12345});
 
     let tx_id = request.transaction_id();
 
@@ -80,7 +79,7 @@ fn data_map_from_object() {
         "name": "Alice",
         "age": 30,
         "email": "alice@example.com"
-    }).into();
+    });
 
     let map = request.data_map();
 
@@ -97,7 +96,7 @@ fn data_map_from_array_first_element() {
     request.data = json!([
         {"id": 1, "name": "Alice"},
         {"id": 2, "name": "Bob"}
-    ]).into();
+    ]);
 
     let map = request.data_map();
 
@@ -110,7 +109,7 @@ fn data_map_from_array_first_element() {
 fn data_map_from_empty_array() {
     // AAA: 测试空数组返回空 HashMap
     let mut request = DsqpRequest::default();
-    request.data = json!([]).into();
+    request.data = json!([]);
 
     let map = request.data_map();
 
@@ -121,7 +120,7 @@ fn data_map_from_empty_array() {
 fn data_map_from_non_object_array_element() {
     // AAA: 测试数组第一个元素非对象时返回空 HashMap
     let mut request = DsqpRequest::default();
-    request.data = json!([123, "string", true]).into();
+    request.data = json!([123, "string", true]);
 
     let map = request.data_map();
 
@@ -132,7 +131,7 @@ fn data_map_from_non_object_array_element() {
 fn data_map_from_non_object_non_array() {
     // AAA: 测试非对象非数组数据返回空 HashMap
     let mut request = DsqpRequest::default();
-    request.data = json!("just a string").into();
+    request.data = json!("just a string");
 
     let map = request.data_map();
 
@@ -143,7 +142,7 @@ fn data_map_from_non_object_non_array() {
 fn data_map_from_empty_object() {
     // AAA: 测试空对象返回空 HashMap
     let mut request = DsqpRequest::default();
-    request.data = json!( {}).into();
+    request.data = json!( {});
 
     let map = request.data_map();
 
@@ -162,7 +161,7 @@ fn data_array_from_array() {
         {"id": 1, "name": "Alice"},
         {"id": 2, "name": "Bob"},
         {"id": 3, "name": "Charlie"}
-    ]).into();
+    ]);
 
     let array = request.data_array();
 
@@ -176,7 +175,7 @@ fn data_array_from_array() {
 fn data_array_from_single_object() {
     // AAA: 测试从单个对象获取包含一个元素的 Vec
     let mut request = DsqpRequest::default();
-    request.data = json!({"id": 1, "name": "Single"}).into();
+    request.data = json!({"id": 1, "name": "Single"});
 
     let array = request.data_array();
 
@@ -189,7 +188,7 @@ fn data_array_from_single_object() {
 fn data_array_from_empty_object() {
     // AAA: 测试空对象返回空 Vec
     let mut request = DsqpRequest::default();
-    request.data = json!( {}).into();
+    request.data = json!( {});
 
     let array = request.data_array();
 
@@ -205,7 +204,7 @@ fn data_array_from_non_object_array_elements() {
         "string element",
         123,
         {"id": 2}
-    ]).into();
+    ]);
 
     let array = request.data_array();
 
@@ -218,7 +217,7 @@ fn data_array_from_non_object_array_elements() {
 fn data_array_from_empty_array() {
     // AAA: 测试空数组返回空 Vec
     let mut request = DsqpRequest::default();
-    request.data = json!([]).into();
+    request.data = json!([]);
 
     let array = request.data_array();
 
@@ -229,7 +228,7 @@ fn data_array_from_empty_array() {
 fn data_array_from_non_array_non_object() {
     // AAA: 测试非数组非对象数据返回空 Vec
     let mut request = DsqpRequest::default();
-    request.data = json!("just a string").into();
+    request.data = json!("just a string");
 
     let array = request.data_array();
 
@@ -244,7 +243,7 @@ fn data_array_from_non_array_non_object() {
 fn is_bulk_true_for_array() {
     // AAA: 测试数组数据判定为批量操作
     let mut request = DsqpRequest::default();
-    request.data = json!([{"id": 1}, {"id": 2}]).into();
+    request.data = json!([{"id": 1}, {"id": 2}]);
 
     assert!(request.is_bulk());
 }
@@ -253,7 +252,7 @@ fn is_bulk_true_for_array() {
 fn is_bulk_false_for_object() {
     // AAA: 测试对象数据判定为单条操作
     let mut request = DsqpRequest::default();
-    request.data = json!({"id": 1}).into();
+    request.data = json!({"id": 1});
 
     assert!(!request.is_bulk());
 }
@@ -262,7 +261,7 @@ fn is_bulk_false_for_object() {
 fn is_bulk_false_for_primitive() {
     // AAA: 测试原始类型数据判定为非批量
     let mut request = DsqpRequest::default();
-    request.data = json!("string").into();
+    request.data = json!("string");
 
     assert!(!request.is_bulk());
 }
@@ -271,7 +270,7 @@ fn is_bulk_false_for_primitive() {
 fn is_bulk_false_for_null() {
     // AAA: 测试 null 值判定为非批量
     let mut request = DsqpRequest::default();
-    request.data = json!(null).into();
+    request.data = json!(null);
 
     assert!(!request.is_bulk());
 }
@@ -280,7 +279,7 @@ fn is_bulk_false_for_null() {
 fn is_bulk_true_for_empty_array() {
     // AAA: 测试空数组判定为批量操作
     let mut request = DsqpRequest::default();
-    request.data = json!([]).into();
+    request.data = json!([]);
 
     assert!(request.is_bulk(), "Empty array should still be considered bulk");
 }
@@ -303,7 +302,7 @@ proptest! {
         for i in 0..obj_count {
             objects.push(json!({"id": i, "value": i * 2}));
         }
-        request.data = serde_json::Value::Array(objects.into_iter().map(|v| v).collect());
+        request.data = serde_json::Value::Array(objects.into_iter().collect());
 
         // 验证一致性
         let map = request.data_map();
@@ -339,7 +338,7 @@ proptest! {
             request.via.insert("transaction_id".to_string(), "via_txn".to_string());
         }
         if has_data {
-            request.data = json!({"transaction_id": "data_txn"}).into();
+            request.data = json!({"transaction_id": "data_txn"});
         }
 
         let tx_id = request.transaction_id();
@@ -382,7 +381,7 @@ fn data_map_nested_structures() {
             "created": "2023-01-01",
             "updated": "2023-01-02"
         }
-    }).into();
+    });
 
     let map = request.data_map();
 
@@ -411,7 +410,7 @@ fn data_array_large_array() {
 fn is_bulk_with_single_element_array() {
     // 测试单元素数组仍为批量操作
     let mut request = DsqpRequest::default();
-    request.data = json!([{"id": 1}]).into();
+    request.data = json!([{"id": 1}]);
 
     assert!(request.is_bulk(), "Single element array should be bulk");
 }
@@ -423,17 +422,17 @@ fn data_map_preserves_original_types() {
     request.data = json!({
         "string": "text",
         "number": 42,
-        "float": 3.14,
+        "float": std::f64::consts::PI,
         "bool": true,
         "null": null,
         "array": [1, 2, 3]
-    }).into();
+    });
 
     let map = request.data_map();
 
     assert_eq!(map.get("string").unwrap().as_str(), Some("text"));
     assert_eq!(map.get("number").unwrap().as_i64(), Some(42));
-    assert_eq!(map.get("float").unwrap().as_f64(), Some(3.14));
+    assert_eq!(map.get("float").unwrap().as_f64(), Some(std::f64::consts::PI));
     assert_eq!(map.get("bool").unwrap().as_bool(), Some(true));
     assert!(map.get("null").unwrap().is_null());
     assert!(map.get("array").unwrap().is_array());

@@ -7,7 +7,6 @@
 
 use crate::storage::bitcask::engine::PksEngine;
 use crate::storage::test_helpers::setup_test_engine;
-use std::sync::Arc;
 
 // ==================== 基础直接索引测试 ====================
 
@@ -54,9 +53,8 @@ fn test_direct_index_delete_8byte_key() {
 
     let delete_result = engine.remove("test_ns", &key);
     assert!(delete_result.is_ok(), "8-byte key delete should succeed");
-    assert_eq!(
+    assert!(
         delete_result.unwrap(),
-        true,
         "Should return true for deleted key"
     );
 

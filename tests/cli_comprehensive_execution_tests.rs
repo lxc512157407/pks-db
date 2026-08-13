@@ -15,7 +15,6 @@ use pks_db::cli::{self, CliError};
 use pks_db::engine::PksDb;
 use pks_db::entity::EntityDef;
 use pks_db::entity::field::FieldType;
-use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 use std::fs;
 use tempfile::TempDir;
@@ -447,8 +446,7 @@ mod cli_exec_tests {
 
         // Assert
         // Metrics 操作应该总是成功，提供详细信息
-        if result.is_err() {
-            let err = result.unwrap_err();
+        if let Err(err) = result {
             panic!("metrics 操作应该成功，但得到错误: {:?}", err);
         }
     }

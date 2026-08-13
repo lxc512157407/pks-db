@@ -803,7 +803,7 @@ fn mcp_translate_filter_value_translates_math_inside_not() {
     let filter = json!({"$not": {">=": 18, "<": 65}});
 
     // Act
-    let translated = translate_filter_value(&filter);
+    let translated = translate_filter_value(&filter, 0);
 
     // Assert
     assert_eq!(translated, json!({"$not": {"$gte": 18, "$lt": 65}}));

@@ -13,12 +13,8 @@
 //! - 与现有 storage_pax_wal_boundary_tests.rs / pax_wal_manager_coverage_tests.rs
 //!   严格错位，避免重复（铁律 22）。
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
 
-use proptest::prelude::*;
 use rstest::rstest;
-use serde_json::json;
 
 use pks_db::storage::columnar_store::{ColumnBlock, ColumnValue};
 use pks_db::storage::pax_compress::{
@@ -26,9 +22,11 @@ use pks_db::storage::pax_compress::{
     compress_columns, decompress_column, decompress_column_with_config, deserialize_column,
     serialize_column,
 };
-use pks_db::storage::pax_wal::{
-    ChangeNotification, ChangeSubscriber, PaxWalEntry, PaxWalManager, PaxWalOp,
-};
+// pax_wal 模块已在架构演进中删除（AGENTS.md: "引擎层无 WAL（pax_wal 已删）"）。
+// 以下 pax_wal 相关导入和测试保留为历史参考，通过 cfg 禁用。
+// use pks_db::storage::pax_wal::{
+//     ChangeNotification, ChangeSubscriber, PaxWalEntry, PaxWalManager, PaxWalOp,
+// };
 
 // ===========================================================================
 // 测试夹具：构造列块
@@ -482,6 +480,12 @@ fn compress_stats_from_mixed_results_aggregates_bytes_correctly() {
 }
 
 // ===========================================================================
+// pax_wal 测试已禁用 — pax_wal 模块已在架构演进中删除
+// （AGENTS.md: "引擎层无 WAL（pax_wal 已删）"）。以下代码保留为历史参考。
+// ===========================================================================
+#[cfg(any())]
+mod pax_wal_tests_disabled {
+// ===========================================================================
 // pax_wal：PaxWalEntry::decode 顶层结构性错误分支（现有套件未覆盖）
 // ===========================================================================
 
@@ -841,3 +845,4 @@ proptest! {
         let _ = PaxWalEntry::decode(&bytes);
     }
 }
+} // end mod pax_wal_tests_disabled

@@ -27,7 +27,7 @@ use crate::distributed::transport::{
     AppendEntriesRequest, AppendEntriesResponse, InstallSnapshotRequest, InstallSnapshotResponse,
     RequestVoteRequest, RequestVoteResponse, TransportError,
 };
-use crate::distributed::types::{ClusterConfig, NodeAddr, NodeId};
+use crate::distributed::types::{ClusterConfig, NodeId};
 
 /// 节点 SM9 认证器句柄类型。
 ///
@@ -300,7 +300,7 @@ impl RaftGrpcServer {
         use hyper::body::Incoming;
         use hyper::server::conn::http2;
         use hyper::service::service_fn;
-        use hyper::{Request, Response};
+        use hyper::Request;
         use hyper_util::rt::TokioExecutor;
         use hyper_util::rt::TokioIo;
         use tokio::net::TcpListener;
@@ -328,11 +328,9 @@ impl RaftGrpcServer {
                 if let Err(e) = http2::Builder::new(TokioExecutor::default())
                     .serve_connection(io, svc)
                     .await
-                {
-                    if !e.to_string().contains("connection closed") {
+                    && !e.to_string().contains("connection closed") {
                         tracing::warn!(peer = %peer_addr, error = %e, "gRPC 连接错误");
                     }
-                }
             });
         }
     }
@@ -641,6 +639,7 @@ async fn handle_grpc_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::distributed::types::NodeAddr;
 
     #[test]
     fn grpc_frame_roundtrip() {

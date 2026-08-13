@@ -109,16 +109,14 @@ impl DsqpExecutor {
         pk_field_name: &Option<String>,
     ) -> PksResult<(i64, HashMap<String, Value>)> {
         // Bug 修复: 检查主键是否为NULL
-        if let Some(pk_name) = pk_field_name {
-            if let Some(pk_value) = row_data.get(pk_name) {
-                if pk_value.is_null() {
+        if let Some(pk_name) = pk_field_name
+            && let Some(pk_value) = row_data.get(pk_name)
+                && pk_value.is_null() {
                     return Err(PksError::ValidationError(format!(
                         "Primary key '{}' cannot be NULL",
                         pk_name
                     )));
                 }
-            }
-        }
 
         // 优先使用用户提供的主键值；未提供时回退 per-table AUTO_ID
         // 🟡-2: 改为 per-table 计数器（替代全局 AUTO_ID）。
@@ -157,14 +155,13 @@ impl DsqpExecutor {
     ) -> PksResult<()> {
         // OCC 工作集：显式事务先查工作集（自己已 Insert 的 key 算重复），
         // 再查存储（已提交的 PK）。两者都没重复才放行。
-        if let Some(txn_id) = req.transaction_id() {
-            if self.workspace_has_pending_insert(txn_id, &req.table, key) {
+        if let Some(txn_id) = req.transaction_id()
+            && self.workspace_has_pending_insert(txn_id, &req.table, key) {
                 return Err(PksError::ValidationError(format!(
                     "Duplicate primary key '{}': key {} already exists in this transaction",
                     pk_name, key
                 )));
             }
-        }
         if let Some(_existing_row) = self.storage.get(&req.table, key)? {
             return Err(PksError::ValidationError(format!(
                 "Duplicate primary key '{}': key {} already exists",
@@ -202,13 +199,12 @@ impl DsqpExecutor {
         }
 
         // TTL 注册不需要索引锁
-        if let Some(ttl_secs) = req.ttl {
-            if ttl_secs > 0 {
+        if let Some(ttl_secs) = req.ttl
+            && ttl_secs > 0 {
                 for (key, _) in batch_refs {
                     self.ttl_manager.register(&req.table, *key, ttl_secs);
                 }
             }
-        }
 
         // 仅当表有辅助索引时才获取 index_rebuild_lock
         if self.table_has_secondary_indexes(&req.table) {
@@ -415,18 +411,15 @@ impl DsqpExecutor {
                 .or_else(|| values.get("body"))
                 .or_else(|| values.get("description"))
                 .or_else(|| values.get("title"));
-            if let Some(text_val) = text_val {
-                if let Some(text) = text_val.as_str() {
-                    if !text.is_empty() {
-                        if let Ok(mut indexes) = self.text_indexes.write() {
+            if let Some(text_val) = text_val
+                && let Some(text) = text_val.as_str()
+                    && !text.is_empty()
+                        && let Ok(mut indexes) = self.text_indexes.write() {
                             let index = indexes
                                 .entry(table.to_string())
                                 .or_insert_with(TextPostingIndex::new);
                             index.insert_doc(key as u64, text);
                         }
-                    }
-                }
-            }
         }
     }
 }

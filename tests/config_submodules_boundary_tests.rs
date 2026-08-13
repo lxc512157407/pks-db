@@ -1,3 +1,4 @@
+#![allow(clippy::field_reassign_with_default)]
 //! config 子模块（override/override_types/merge/subconfigs/hierarchy/env_override）
 //! 边界值 + 异常值深度加固测试（铁律 29 阶段 2，步骤 B 边界 + 步骤 G 错误路径深断言）
 //!
@@ -729,7 +730,6 @@ fn fill_defaults_keeps_explicit_u32_max_version_unchanged() {
 proptest! {
     /// 不变量：ConfigHierarchy 经 save_binary → load_binary 后，
     /// effective 配置（global 级）应与原始完全一致。
-    ///
     /// pks_codec 为操作层二进制格式，往返必须无损（DSQP 铁律：操作层二进制）。
     #[test]
     fn prop_hierarchy_binary_roundtrip_preserves_global(
@@ -768,7 +768,6 @@ proptest! {
 proptest! {
     /// 不变量：BitcaskConfigOverride 经 pks_codec 序列化往返后，
     /// 每个字段的 Some/None 状态与内部值完全保持。
-    ///
     /// 这验证 ConfigOverride 的 Option 语义在二进制持久化中无损
     /// （hierarchy save_binary 依赖此不变量，铁律 20 操作层二进制）。
     #[test]
@@ -784,6 +783,7 @@ proptest! {
             gc_threshold_regions: gc,
             flush_interval_ms: flush,
             batch_buffer_kb: batch,
+            ..Default::default()
         };
 
         // Act — pks_codec 往返

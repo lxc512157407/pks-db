@@ -31,7 +31,6 @@
 use std::collections::HashMap;
 
 use pretty_assertions::assert_eq;
-use proptest::prelude::*;
 use rstest::rstest;
 use serde_json::json;
 
@@ -40,7 +39,6 @@ use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest, Pagination};
 use pks_db::storage::bitcask::core::BitcaskCore;
 use pks_db::storage::core::StorageCore;
-use pks_db::storage::pks_backend::StorageBackend;
 
 // ============================================================================
 // 测试辅助函数
@@ -1103,7 +1101,7 @@ fn test_bitcask_sequential_insert_count_invariant() {
 #[rstest]
 #[case::empty_key(b"", b"value")]
 #[case::one_byte_key(b"x", b"value")]
-#[case::medium_key(&vec![b'x'; 100], b"value")]
+#[case::medium_key(&[b'x'; 100], b"value")]
 #[case::large_key(&vec![b'x'; 10000], b"value")]
 fn test_bitcask_key_length_boundary(#[case] key: &[u8], #[case] value: &[u8]) {
     // Arrange

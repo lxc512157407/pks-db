@@ -23,7 +23,7 @@ fn tiny_predict_returns_valid_softmax() {
     let sum: f32 = probs.iter().sum();
     assert!((sum - 1.0).abs() < 1e-5, "softmax 应和为 1，实际 {}", sum);
     for &p in &probs {
-        assert!(p >= 0.0 && p <= 1.0, "概率 {} 越界", p);
+        assert!((0.0..=1.0).contains(&p), "概率 {} 越界", p);
     }
 }
 
@@ -131,7 +131,7 @@ proptest! {
         let sum: f32 = probs.iter().sum();
         prop_assert!((sum - 1.0).abs() < 1e-3, "sum={}", sum);
         for &p in &probs {
-            prop_assert!(p.is_finite() && p >= 0.0 && p <= 1.0, "p={}", p);
+            prop_assert!(p.is_finite() && (0.0..=1.0).contains(&p), "p={}", p);
         }
     }
 

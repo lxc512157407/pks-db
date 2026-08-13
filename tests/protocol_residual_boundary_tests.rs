@@ -231,7 +231,6 @@ fn order_by_unicode_field_roundtrips_through_serde() {
 
 /// 验证 UpdateOperation 数值变体在有限 f64 边界值下 serde roundtrip 一致。
 /// rstest 参数化（铁律 22）：4 个变体 × 4 种有限边界值，结构完全相同。
-///
 /// 注意：NaN/Infinity 不在此测试中——serde_json 默认将 NaN/Inf 序列化为 null，
 /// 无法 roundtrip。该行为由单独测试 `update_operation_nan_inf_serializes_to_null`
 /// 显式记录，避免误判为 bug。
@@ -447,7 +446,7 @@ fn dry_run_result_null_issue_falls_back_to_question_mark() {
     let errors = vec![json!({"issue": null})];
 
     // Act
-    let resp = DsqpResponse::dry_run_result(false, errors, vec![]), "test_table");
+    let resp = DsqpResponse::dry_run_result(false, errors, vec![], "test_table");
 
     // Assert
     let msg = resp.error.as_deref().expect("应有 error 消息");
@@ -465,7 +464,7 @@ fn dry_run_result_non_string_issue_types_fall_back_to_question_mark(#[case] issu
     let errors = vec![json!({"issue": issue_value})];
 
     // Act
-    let resp = DsqpResponse::dry_run_result(false, errors, vec![]), "test_table");
+    let resp = DsqpResponse::dry_run_result(false, errors, vec![], "test_table");
 
     // Assert
     let msg = resp.error.as_deref().expect("应有 error 消息");
@@ -483,7 +482,7 @@ fn dry_run_result_completely_missing_issue_key_falls_back() {
     let errors = vec![json!({"code": 500, "detail": "internal"})];
 
     // Act
-    let resp = DsqpResponse::dry_run_result(false, errors, vec![]), "test_table");
+    let resp = DsqpResponse::dry_run_result(false, errors, vec![], "test_table");
 
     // Assert
     let msg = resp.error.as_deref().expect("应有 error 消息");

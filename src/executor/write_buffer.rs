@@ -176,7 +176,7 @@ mod tests {
         t.snapshot.insert(1, Some(row));
 
         // 第二次读同一 key → 从快照取（即使存储已变，快照不变）
-        assert!(t.snapshot.get(&1).is_some());
+        assert!(t.snapshot.contains_key(&1));
     }
 
     #[test]

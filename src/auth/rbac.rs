@@ -497,11 +497,10 @@ impl RoleRegistry {
                 name
             )));
         }
-        if let Ok(mut roles) = self.roles.write() {
-            if roles.remove(name).is_none() {
+        if let Ok(mut roles) = self.roles.write()
+            && roles.remove(name).is_none() {
                 tracing::debug!(role = %name, "DropRole 幂等跳过");
             }
-        }
         Ok(())
     }
 

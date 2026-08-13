@@ -1,3 +1,4 @@
+#![allow(clippy::doc_lazy_continuation)]
 //! cache 模块 bug 猎杀测试 - 专门针对高覆盖率模块的攻击性测试
 //!
 //! 目标：cache/ 模块覆盖率已达 99.34%，需要深度边界异常测试和 bug 猎杀
@@ -33,10 +34,8 @@ use std::time::{Duration, Instant};
 // ============================================================================
 
 /// BUG HUNT #1: 测试内部 record_table_fp 的并发竞态条件
-///
 /// **目标Bug**: ResultCache 内部 record_table_fp（put_result 调用）存在竞态：
 /// 两个线程可能同时通过去重检查并 push，导致重复指纹记录。
-///
 /// **攻击方式**: 100 个线程并发 put_result 相同 table+fp，检查是否产生重复/panic。
 /// 注：record_table_fp 不再是公共 API，通过 put_result 触发内部调用以保留竞态语义。
 #[test]
@@ -75,12 +74,10 @@ fn race_concurrent_record_table_fp_creates_duplicates() {
 }
 
 /// BUG HUNT #2: 测试 invalidate_table 与 record_table_fp 之间的竞态
-///
 /// **目标Bug**: ResultCache 内部 read-write 竞态窗口：
 /// 1. Thread A 读取 table_fp_mapping（invalidate 路径）
 /// 2. Thread B 通过 put_result 添加新 fp（record_table_fp 路径）
 /// 3. Thread A 删除 table - 丢失 Thread B 添加的新 fp
-///
 /// **攻击方式**: 并发交替调用 invalidate_table 和 put_result（触发 record）
 #[test]
 fn race_invalidate_table_interleaved_with_record() {
@@ -135,14 +132,12 @@ fn race_invalidate_table_interleaved_with_record() {
 }
 
 /// BUG HUNT #3: 测试 prepare_filter 的 TOCTOU 竞态
-///
 /// **目标Bug**: prepare_filter_with_cache 存在 Time-Of-Check-Time-Of-Use 竞态：
 /// ```rust
 /// if cache.get_plan(&fp).is_some() { return fp; }  // Check
 /// // ... 编译 plan ...
 /// cache.insert_plan(fp.clone(), plan);  // Use
 /// ```
-///
 /// **攻击方式**: 多个线程同时 prepare_filter 相同的 filters，检查是否重复编译
 #[test]
 fn race_prepare_filter_toctou_duplicate_compilation() {
@@ -194,9 +189,7 @@ fn race_prepare_filter_toctou_duplicate_compilation() {
 }
 
 /// BUG HUNT #4: 测试 get 与 put 之间的内存竞态
-///
 /// **目标Bug**: get 函数中 hit_count.fetch_add 可能与其他操作产生竞态
-///
 /// **攻击方式**: 高频并发调用 get/put，测试计数器的准确性和数据一致性
 #[test]
 fn race_high_frequency_get_put_stress() {
@@ -246,9 +239,7 @@ fn race_high_frequency_get_put_stress() {
 // ============================================================================
 
 /// BUG HUNT #5: 测试 cache 容量边界的整数溢出
-///
 /// **目标Bug**: plan_cache.rs 的 `max_capacity as u64` 可能在极端值下产生意外行为
-///
 /// **攻击方式**: 创建极端容量的 cache，测试是否 panic 或产生错误行为
 #[test]
 fn resource_extreme_cache_capacity_overflow() {
@@ -275,9 +266,7 @@ fn resource_extreme_cache_capacity_overflow() {
 }
 
 /// BUG HUNT #6: 测试 TABLE_FP_MAPPING 的内存耗尽
-///
 /// **目标Bug**: ResultCache 内部 TABLE_FP_MAPPING 可能被恶意填满
-///
 /// **攻击方式**: 通过 put_result 为大量不同的 table 记录大量不同的 fp
 /// 注：record_table_fp 不再是公共 API，put_result 内部自动记录映射。
 #[test]
@@ -307,9 +296,7 @@ fn resource_table_fp_mapping_memory_exhaustion() {
 }
 
 /// BUG HUNT #7: 测试 TTL 注册的溢出
-///
 /// **目标Bug**: ttl_bridge.rs 的 register_ttl 在极端 TTL 值下可能有溢出
-///
 /// **攻击方式**: 注册 u64::MAX 的 TTL，测试是否正确处理
 #[test]
 fn resource_ttl_max_value_does_not_corrupt_state() {
@@ -340,9 +327,7 @@ fn resource_ttl_max_value_does_not_corrupt_state() {
 // ============================================================================
 
 /// BUG HUNT #8: 测试 fingerprint 计算的并发一致性
-///
 /// **目标Bug**: fingerprint.rs 的哈希计算在并发下可能产生不一致结果
-///
 /// **攻击方式**: 多线程并发计算相同输入的 fingerprint，验证是否完全一致
 #[test]
 fn consistency_fingerprint_concurrent_calculation() {
@@ -379,9 +364,7 @@ fn consistency_fingerprint_concurrent_calculation() {
 }
 
 /// BUG HUNT #9: 测试 pattern_fingerprint 的类型识别一致性
-///
 /// **目标Bug**: pattern_fingerprint 的类型识别逻辑可能在边界情况下出错
-///
 /// **攻击方式**: 测试各种边界 JSON 值的类型识别
 #[rstest]
 #[case::zero_float(0.0)]
@@ -420,9 +403,7 @@ fn consistency_pattern_fingerprint_numeric_edge_cases(#[case] value: f64) {
 // ============================================================================
 
 /// BUG HUNT #10: 测试极端长度的 key/value 处理
-///
 /// **目标Bug**: cache key 或 value 极长时可能导致性能问题或内存问题
-///
 /// **攻击方式**: 使用各种极端长度的字符串作为输入
 #[test]
 fn boundary_extreme_key_value_lengths() {
@@ -464,9 +445,7 @@ fn boundary_extreme_key_value_lengths() {
 }
 
 /// BUG HUNT #11: 测试 FilterOp 极端值的边界
-///
 /// **目标Bug**: FilterOp 的 Range/Gt/Lt 在极端值下可能有比较错误
-///
 /// **攻击方式**: 使用 i64::MAX, i64::MIN, f64::MAX 等极端值
 #[test]
 fn boundary_filter_op_extreme_values() {

@@ -225,12 +225,12 @@ proptest! {
         let (q, r) = a.div_rem(&d);
 
         // d 作为 U512（低 256 位）
-        let d_u512 = U512::from_u256(U256::ZERO, d.clone());
+        let d_u512 = U512::from_u256(U256::ZERO, d);
         let (prod_hi, prod_lo) = d_u512.mul_wide(&q);
         // d·q ≤ a < 2^512 ⇒ 高半必为 0
         prop_assert!(prod_hi.is_zero(), "d·q < 2^512 高半应为 0");
         // d·q + r == a
-        let r_u512 = U512::from_u256(U256::ZERO, r.clone());
+        let r_u512 = U512::from_u256(U256::ZERO, r);
         let sum = prod_lo.add(&r_u512);
         prop_assert_eq!(sum.compare(&a), Ordering::Equal,
             "d·q + r 必须恒等于被除数 a");

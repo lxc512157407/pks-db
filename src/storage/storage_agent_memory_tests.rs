@@ -205,7 +205,7 @@ proptest! {
         base in 0.0f32..1.0
     ) {
         let imp = calculate_importance(access, base);
-        prop_assert!(imp >= 0.0 && imp <= 1.0, "importance={} 应在 [0,1]", imp);
+        prop_assert!((0.0..=1.0).contains(&imp), "importance={} 应在 [0,1]", imp);
     }
 
     /// 不变量：relevance_score 始终在 [0, 1]。
@@ -215,6 +215,6 @@ proptest! {
         query in "[a-z]{0,10}"
     ) {
         let score = relevance_score(&content, &query);
-        prop_assert!(score >= 0.0 && score <= 1.0, "score={} 应在 [0,1]", score);
+        prop_assert!((0.0..=1.0).contains(&score), "score={} 应在 [0,1]", score);
     }
 }

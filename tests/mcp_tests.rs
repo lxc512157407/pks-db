@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_unwrap)]
 //! MCP 模块覆盖率测试 — 阶段 1：达到 100% 覆盖率
 //!
 //! 测试目标：覆盖 mcp/ 模块所有未测试的代码路径
@@ -207,7 +208,7 @@ mod mcp_server_core_tests {
         let result = response.result.unwrap();
         let tools = result.get("tools").and_then(|t| t.as_array());
         assert!(tools.is_some(), "应包含 tools 数组");
-        assert!(tools.unwrap().len() > 0, "tools 数组不应为空");
+        assert!(!tools.unwrap().is_empty(), "tools 数组不应为空");
     }
 
     /// 测试：resources/list 方法
@@ -228,7 +229,7 @@ mod mcp_server_core_tests {
         let result = response.result.unwrap();
         let resources = result.get("resources").and_then(|r| r.as_array());
         assert!(resources.is_some(), "应包含 resources 数组");
-        assert!(resources.unwrap().len() > 0, "resources 数组不应为空");
+        assert!(!resources.unwrap().is_empty(), "resources 数组不应为空");
     }
 
     /// 测试：prompts/list 方法
@@ -249,7 +250,7 @@ mod mcp_server_core_tests {
         let result = response.result.unwrap();
         let prompts = result.get("prompts").and_then(|p| p.as_array());
         assert!(prompts.is_some(), "应包含 prompts 数组");
-        assert!(prompts.unwrap().len() > 0, "prompts 数组不应为空");
+        assert!(!prompts.unwrap().is_empty(), "prompts 数组不应为空");
     }
 
     /// 测试：未知方法返回错误
@@ -400,7 +401,7 @@ mod mcp_tools_call_tests {
 
         assert!(result.is_ok(), "get_stats 应成功");
         let response_text = result.unwrap();
-        assert!(response_text.len() > 0, "应返回统计信息");
+        assert!(!response_text.is_empty(), "应返回统计信息");
     }
 
     /// 测试：admin 工具缺少 action 参数
@@ -525,7 +526,7 @@ mod mcp_resources_tests {
         let result = response.result.unwrap();
         let contents = result.get("contents").and_then(|c| c.as_array());
         assert!(contents.is_some(), "应包含 contents 数组");
-        assert!(contents.unwrap().len() > 0, "contents 不应为空");
+        assert!(!contents.unwrap().is_empty(), "contents 不应为空");
     }
 
     /// 测试：resources/read pks://audit

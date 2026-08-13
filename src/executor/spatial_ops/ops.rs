@@ -187,7 +187,7 @@ pub fn execute_spatial_knn(
     let data_obj = req.data.as_object()
         .ok_or_else(|| PksError::ValidationError("data 必须是 JSON 对象".into()))?;
     let point = parse_f64_array(data_obj, "point", 2)?;
-    let top_k = req.top_k.unwrap_or(10).min(1000) as usize;
+    let top_k = req.top_k.unwrap_or(10).min(1000);
 
     // 2. 在 guard 作用域内完成查询
     let hits: Vec<(u64, f64)> = {
@@ -211,11 +211,10 @@ pub fn execute_spatial_knn(
     let mut rows = fetch_rows_by_ids(executor, &req.table, &row_ids)?;
     let hit_map: HashMap<u64, f64> = hits.into_iter().collect();
     for row in &mut rows {
-        if let Some(rowid) = row.get("_rowid").and_then(|v| v.as_u64()) {
-            if let Some(dist) = hit_map.get(&rowid) {
+        if let Some(rowid) = row.get("_rowid").and_then(|v| v.as_u64())
+            && let Some(dist) = hit_map.get(&rowid) {
                 row.insert("_distance".into(), json!(dist));
             }
-        }
     }
     let total = rows.len() as u64;
 

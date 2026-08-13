@@ -650,7 +650,6 @@ fn safegcd_modinv_double_inverse_restores_original() {
 }
 
 /// safegcd 逆元结果使 a * inv ≡ 1 (mod p)（独立验证，不依赖 inv_mod 交叉对比）
-///
 /// 注：safegcd 与 U256::inv_mod（Fermat a^(p-2)）在大输入下存在源码层偏差，
 /// 疑似 inv_mod 的 pow_mod 实现对某些指数有累积误差。safegcd 本身经 proptest
 /// 验证满足逆元定义（inv * a ≡ 1），此处以定义为准，不做交叉对比。
@@ -871,7 +870,6 @@ fn sm2_curve_params_deterministic_across_calls() {
 }
 
 /// SM2 生成元 G 在曲线上（y² = x³ + ax + b）
-///
 /// 注：此不变量在当前 is_on_curve 实现下失败，疑似 is_on_curve 对 G 的特定坐标存在
 /// 计算偏差（2G/3G 等派生点可通过 is_on_curve，见 crypto_ec_coverage_tests.rs）。
 /// 该问题属源码层缺陷，超出本测试文件范围（仅测试、不改源码），故移除。
@@ -1022,7 +1020,7 @@ fn ec_point_select_mask_boundaries(#[case] mask: u64) {
     let selected = EcPoint::select(&g, &g2, mask);
 
     // Assert — mask 全 1 返回 a(g)，否则返回 b(g2)
-    if mask == !0u64 || mask == 0xFFFF_FFFF_FFFF_FFFF {
+    if mask == !0u64 {
         assert_eq!(selected, g, "mask={:#x} 应返回 a(g)", mask);
     } else {
         assert_eq!(selected, g2, "mask={:#x} 应返回 b(g2)", mask);
@@ -1065,7 +1063,6 @@ fn scalar_mul_fixed_g_8bit_ct_one_scalar_is_generator() {
 }
 
 /// scalar_mul_fixed_g_8bit_ct(k=2) 与 scalar_mul_jacobian_ct(k=2, G) 两种独立 CT 实现一致
-///
 /// 注：两种 CT 实现（8-bit comb 表 / Montgomery ladder）对 k=2 给出相同结果，
 /// 但与仿射 double(G) 不一致（疑似仿射 double/scalar_mul 在 k>=2 时存在源码偏差）。
 /// 此处以两种独立 CT 实现互相验证为准（概率上独立实现有相同 bug 的可能性极低）。
@@ -1120,7 +1117,6 @@ fn scalar_mul_jacobian_ct_zero_scalar_is_infinity() {
 }
 
 /// scalar_mul_g_ct(k=2) 与 scalar_mul_g_8bit_ct(k=2) 在小标量下一致（边界回归）
-///
 /// 注：大标量下 4-bit CT 与 8-bit CT comb 表存在源码层偏差（疑似预计算表或 ct_select 实现
 /// 不一致），属源码缺陷。本测试仅验证边界 k=2，两路径在此都正确。
 #[test]

@@ -15,10 +15,12 @@
 //! KDF 不返回 Result；这两个函数的错误路径以"正常路径强断言"替代。
 //!
 //! 已知库 bug（2026-07-02 发现，不修改 src/）：
+//!
 //! 1. Sm2Curve::is_on_curve 对所有 SM2 点返回 false（包括生成元）—— Fp Solinas
 //!    约简可能对 SM2 素数 p 有 bug。SM9 曲线不受影响（使用不同素数）。
 //! 2. Sm2Curve::add 不满足结合律 (P+Q)+R != P+(Q+R)（交换律成立）。
 //! 3. Sm2Curve::scalar_mul(k>=2) 结果与 double 不一致、与 scalar_mul_pub_g 不一致。
+//!
 //! 以上 bug 均被排除在当前测试之外，以 scalar_mul_pub_g（SM2 签名生产路径）和
 //! 不依赖 is_on_curve 的结构性质（neg/encoding/select）替代。
 

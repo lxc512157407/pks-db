@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use parking_lot::{Mutex, RwLock};
 
-use crate::distributed::election::ElectionManager;
 use crate::distributed::hlc::HlcClock;
 use crate::distributed::replication::ReplicationCoordinator;
 use crate::distributed::state_machine::PksDbStateMachine;
@@ -444,7 +443,7 @@ fn build_three_node_cluster() -> (
 
 #[test]
 fn three_node_majority_replication() {
-    let (c1, c2, c3, s1, s2, s3, _, _, _) = build_three_node_cluster();
+    let (c1, _c2, _c3, s1, s2, s3, _, _, _) = build_three_node_cluster();
 
     // Node 1 成为 Leader
     c1.become_leader(1);
@@ -551,7 +550,7 @@ fn network_partition_leader_isolation() {
     // 2. 等选举超时，剩余多数派（Node2 + Node3）选出新 Leader
     // 3. 恢复分区：旧 Leader 收到更高 term 的消息后 step down
     // 4. 验证数据一致（旧 Leader 已写数据 + 新 Leader 后续写不冲突）
-    let (c1, c2, c3, s1, s2, s3, t1, _, _) = build_three_node_cluster();
+    let (c1, c2, _c3, s1, s2, s3, t1, _, _) = build_three_node_cluster();
 
     // Node 1 是初始 Leader
     c1.become_leader(1);

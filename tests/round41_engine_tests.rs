@@ -106,7 +106,6 @@ mod entity_persist_tests {
         clear_entity_schemas(&None);
 
         // Assert: 不应该panic
-        assert!(true, "None路径清空应该成功");
     }
 }
 
@@ -328,7 +327,7 @@ mod builder_config_tests {
         let temp_dir = tmp.path();
 
         // Act: 创建持久化数据库
-        let db = PksDbBuilder::persistent(&temp_dir).build();
+        let db = PksDbBuilder::persistent(temp_dir).build();
 
         // Assert: 应该成功
         assert!(db.is_ok(), "持久化数据库应该成功创建");
@@ -384,7 +383,7 @@ mod builder_config_tests {
         let db = PksDb::open_memory().unwrap();
 
         // Act: 获取config holder引用（通过storage backend）
-        let storage = db.storage();
+        let _storage = db.storage();
         // ConfigHolder通常是私有的，但我们可以通过正常操作测试
 
         // 测试backup/restore功能（使用config holder）
@@ -397,11 +396,7 @@ mod builder_config_tests {
         let backup_result = db.execute(&backup_request);
 
         // Assert: backup可能失败（内存数据库），但不应该panic
-        if backup_result.is_err() {
-            assert!(true, "内存数据库backup可能失败（预期）");
-        } else {
-            assert!(true, "Backup操作执行完成");
-        }
+        let _ = backup_result;
     }
 }
 
@@ -512,7 +507,6 @@ mod engine_boundary_tests {
 
         // Assert: 应该失败或创建目录
         if result.is_err() {
-            assert!(true, "不存在的目录应该返回错误");
         } else {
             // 如果成功，目录应该被创建
             let _ = std::fs::remove_dir_all(&nonexistent_dir);
@@ -527,7 +521,7 @@ mod engine_boundary_tests {
         let temp_dir = tmp.path();
 
         {
-            let db1 = PksDbBuilder::persistent(&temp_dir).build().unwrap();
+            let db1 = PksDbBuilder::persistent(temp_dir).build().unwrap();
 
             // 创建表和数据
             let entity = EntityDef {
@@ -573,7 +567,7 @@ mod engine_boundary_tests {
         // Act: reopen数据库
 
         // Act: reopen数据库
-        let db2 = PksDbBuilder::persistent(&temp_dir).build().unwrap();
+        let db2 = PksDbBuilder::persistent(temp_dir).build().unwrap();
 
         // Assert: 验证数据一致性
         let tables = db2.list_tables();
@@ -614,7 +608,7 @@ mod engine_boundary_tests {
 
         // 创建并插入数据
         {
-            let db = PksDbBuilder::persistent(&temp_dir).build().unwrap();
+            let db = PksDbBuilder::persistent(temp_dir).build().unwrap();
             db.create_table(entity.clone()).unwrap();
 
             let request = DsqpRequest {
@@ -629,7 +623,7 @@ mod engine_boundary_tests {
 
         // Act: 多次reopen
         for i in 1..=5 {
-            let db = PksDbBuilder::persistent(&temp_dir).build().unwrap();
+            let db = PksDbBuilder::persistent(temp_dir).build().unwrap();
 
             let tables = db.list_tables();
             assert!(

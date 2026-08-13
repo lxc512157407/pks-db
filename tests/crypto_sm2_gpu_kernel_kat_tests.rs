@@ -141,7 +141,7 @@ fn gpu_kernel_smul_p_matches_cpu() {
     // Arrange
     let curve = Sm2Curve::params();
     let kp = Sm2KeyPair::generate().expect("生成应成功");
-    let p_point = kp.public_key.clone();
+    let p_point = kp.public_key;
     let scalars = vec![
         U256::ONE,
         from_be_u32(7),

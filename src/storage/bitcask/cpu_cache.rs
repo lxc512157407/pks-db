@@ -43,10 +43,10 @@ fn detect_cache() -> CacheInfo {
         if let Some(detect) = cpuid.get_cache_parameters() {
             for cache in detect {
                 let level = cache.level();
-                let size = cache.associativity() as usize
-                    * cache.physical_line_partitions() as usize
-                    * cache.coherency_line_size() as usize
-                    * cache.sets() as usize;
+                let size = cache.associativity()
+                    * cache.physical_line_partitions()
+                    * cache.coherency_line_size()
+                    * cache.sets();
                 match level {
                     1 => l1 = l1.max(size),
                     2 => l2 = l2.max(size),

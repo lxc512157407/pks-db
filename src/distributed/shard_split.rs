@@ -31,7 +31,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::shard_router::{
-    build_default_shard_map, build_load_aware_shard_map, AffinityGroup, ShardConfig, ShardId, ShardMap, ShardRouter,
+    build_load_aware_shard_map, AffinityGroup, ShardConfig, ShardId,
+    ShardMap, ShardRouter,
 };
 use super::remote_backend::NodeRpcClient;
 use super::types::{ClusterConfig, NodeId};
@@ -524,7 +525,7 @@ impl MigrationExecutor {
 mod tests {
     use super::*;
     use super::super::remote_backend::InMemoryRpc;
-    use super::super::shard_router::{ShardConfig, ShardId, ShardPlacement, ShardRouter};
+    use super::super::shard_router::{ShardConfig, ShardPlacement, ShardRouter, build_default_shard_map};
     use super::super::types::{NodeAddr, NodeId};
     use crate::entity::EntityDef;
     use crate::error::PksResult;

@@ -1,7 +1,7 @@
 /// HTTP DSQP 协议处理
 ///
 /// 提供 DSQP 协议的 HTTP 端点，支持同步和 SSE 流式响应。
-use http_body_util::{BodyExt, Full};
+use http_body_util::Full;
 use hyper::body::Bytes;
 use hyper::{Request, Response, StatusCode};
 use serde_json::json;
@@ -37,10 +37,10 @@ where
     let want_sse = accept.contains("text/event-stream");
 
     // 检查 Content-Length 是否超过上限（防止内存耗尽）
-    if let Some(content_len) = req.headers().get("content-length") {
-        if let Ok(len_str) = content_len.to_str() {
-            if let Ok(len) = len_str.parse::<usize>() {
-                if len > MAX_BODY_SIZE {
+    if let Some(content_len) = req.headers().get("content-length")
+        && let Ok(len_str) = content_len.to_str()
+            && let Ok(len) = len_str.parse::<usize>()
+                && len > MAX_BODY_SIZE {
                     return Ok(json_response(
                         StatusCode::BAD_REQUEST,
                         &json!({
@@ -48,9 +48,6 @@ where
                         }),
                     ));
                 }
-            }
-        }
-    }
 
     let session_id = crate::mcp::http::extract_or_create_session(&req, sessions);
 

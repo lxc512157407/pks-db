@@ -105,7 +105,7 @@ pub fn serve_store_block(
         postcard::from_bytes(warm_bytes).map_err(|e| PksError::Internal(e.to_string()))?;
     local
         .write_block(table, block_idx, &warm)
-        .map_err(|e| PksError::Internal(e))
+        .map_err(PksError::Internal)
 }
 
 /// 存储节点侧：收到 remote_fetch_block 后委托给本地 BlockPersistence。
@@ -120,7 +120,7 @@ pub fn serve_fetch_block(
 ) -> PksResult<Vec<u8>> {
     match local
         .read_block(table, block_idx, handle)
-        .map_err(|e| PksError::Internal(e))?
+        .map_err(PksError::Internal)?
     {
         Some(warm) => postcard::to_allocvec(&warm).map_err(|e| PksError::Internal(e.to_string())),
         None => Ok(Vec::new()),

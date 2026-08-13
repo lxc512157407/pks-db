@@ -161,8 +161,8 @@ impl DsqpExecutor {
         for (k, v) in map {
             let cv = Self::json_to_column_value(v);
             // 校验列类型是否匹配 schema 定义
-            if let Some((expected_type, nullable)) = col_type_map.get(k) {
-                if !Self::value_type_matches(&cv, expected_type, *nullable) {
+            if let Some((expected_type, nullable)) = col_type_map.get(k)
+                && !Self::value_type_matches(&cv, expected_type, *nullable) {
                     return Err(DsqpResponse {
                         status: "error".into(),
                         error: Some(format!(
@@ -175,7 +175,6 @@ impl DsqpExecutor {
                         ..Default::default()
                     });
                 }
-            }
             row.insert(k.clone(), cv);
         }
         Ok(Some(row))

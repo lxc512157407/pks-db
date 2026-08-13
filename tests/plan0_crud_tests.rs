@@ -24,10 +24,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static TEST_TABLE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 // 全局表名映射：原始名 -> 唯一表名
+#[allow(dead_code)]
 static TABLE_NAMES: once_cell::sync::Lazy<dashmap::DashMap<String, String>> =
-    once_cell::sync::Lazy::new(|| dashmap::DashMap::new());
+    once_cell::sync::Lazy::new(dashmap::DashMap::new);
 
 /// 获取测试用的唯一表名
+#[allow(dead_code)]
 fn get_unique_table_name(original: &str) -> String {
     if let Some(name) = TABLE_NAMES.get(original) {
         name.as_str().to_string()
@@ -70,7 +72,6 @@ fn make_user_entity(table: &str) -> EntityDef {
 }
 
 /// 创建内存 BitcaskBackend 并注册指定表名的用户实体
-///
 /// 注入 entity_graph 是为了修复 P4.R1 根因：storage 层的 get_field_names /
 /// deserialize_row_with_graph 依赖 entity_graph 才能读到字段定义。若不注入，
 /// create_table 仅创建命名空间，字段 schema 在存储层不可见，update_atomic
@@ -110,7 +111,6 @@ fn make_row(key: i64, data: &[(&str, serde_json::Value)]) -> Row {
 // ========================================================================
 
 /// CRUD-22: update_atomic 对不存在的 key 执行更新时，应以 upsert 语义创建新行。
-///
 /// 验证：行被创建、指定字段值精确匹配、未指定的字段缺失（row.get 返回 None）。
 #[test]
 fn update_atomic_nonexistent_key_creates_row_upsert() {
@@ -257,7 +257,6 @@ fn update_atomic_mixed_set_op_and_plain_value() {
 
 /// CRUD-25: update_atomic 对已存在的 key 执行更新时，反序列化旧值成功后
 /// 必须保留未涉及字段（证明反序列化路径正确，非静默兜底为空 Row）。
-///
 /// 若反序列化失败并静默兜底为空 Row，name 字段会在更新后丢失。
 #[test]
 fn update_atomic_preserves_untouched_fields_no_silent_fallback() {
@@ -301,7 +300,6 @@ fn update_atomic_preserves_untouched_fields_no_silent_fallback() {
 // ========================================================================
 
 /// CRUD-31: delete_binary 后立即 get 不返回陈旧缓存值。
-///
 /// record_cache 在 get 时被填充，delete 必须清理对应条目，
 /// 否则 get 会命中陈旧缓存返回已删除的行。
 #[test]
@@ -532,11 +530,9 @@ fn filter_rows_nor_keeps_rows_matching_no_group() {
 }
 
 /// CRUD-53: $not 条件——已知 bug，filter.rs:166 `map.get("$not")` 永远返回 None。
-///
 /// 当 parse_filter("$not", {"age":{"$lt":30}}) 被调用时，Object 分支里的
 /// `map.get("$not")` 试图在 {"age":...} 里找 "$not" key，必然失败，回退为 Eq，
 /// 导致 filter_rows None 分支落入 `_ => false`，所有行被丢弃。
-///
 /// 这是 src/ 真实 bug，非 Plan 0 基线建立范围。记录在 crud.md 场景清单，
 /// 待 Plan 2/3 修复后补回该测试。
 #[test]
@@ -576,7 +572,7 @@ fn type_filter_matches_by_type_name_all_variants() {
         "Type(number) 对 I64 应为 true"
     );
     assert!(
-        eval_filter_op(&CompactValue::F64(2.71), &FilterOp::Type("number".into())),
+        eval_filter_op(&CompactValue::F64(std::f64::consts::E), &FilterOp::Type("number".into())),
         "Type(number) 对 F64 应为 true"
     );
     // bool

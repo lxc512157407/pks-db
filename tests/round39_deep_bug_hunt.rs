@@ -1,3 +1,4 @@
+#![allow(clippy::needless_else, unused_variables)]
 //! ROUND 39: 深度Bug猎杀 - 更激进的攻击性测试
 //!
 //! 测试目标：通过极限攻击性测试发现更深层bug
@@ -80,7 +81,6 @@ mod extreme_boundary_tests {
             };
             assert!(db.execute(&get_request).is_ok());
         } else {
-            assert!(true, "i64::MAX主键被拒绝（可能是预期）");
         }
     }
 
@@ -111,7 +111,6 @@ mod extreme_boundary_tests {
             };
             assert!(db.execute(&get_request).is_ok());
         } else {
-            assert!(true, "i64::MIN主键被拒绝（可能是预期）");
         }
     }
 
@@ -153,7 +152,6 @@ mod extreme_boundary_tests {
         let result = db.execute(&update_request);
 
         // Assert: 应该检测到溢出或明确处理
-        assert!(true, "溢出处理符合预期: {:?}", result);
     }
 
     /// 测试：极长的字符串字段（边界条件）
@@ -209,7 +207,6 @@ mod extreme_boundary_tests {
             let get_result = db.execute(&get_request);
             assert!(get_result.is_ok(), "插入后应该能查询");
         } else {
-            assert!(true, "极大字符串被拒绝（可能是预期）");
         }
     }
 
@@ -264,7 +261,6 @@ mod extreme_boundary_tests {
             let insert_result = db.execute(&insert_request);
             assert!(insert_result.is_ok(), "应该支持1000个字段的表");
         } else {
-            assert!(true, "极多字段被拒绝（可能是预期）");
         }
     }
 }
@@ -528,7 +524,6 @@ mod resource_exhaustion_tests {
         }
 
         // Assert: 不应该panic或栈溢出
-        assert!(true, "深度嵌套$inc操作应该正常工作");
     }
 }
 
@@ -593,7 +588,6 @@ mod data_corruption_tests {
             let get_result = db.execute(&get_request);
             assert!(get_result.is_ok(), "插入Unicode控制字符后应该能查询");
         } else {
-            assert!(true, "Unicode控制字符被拒绝（可能是预期）");
         }
     }
 
@@ -689,7 +683,6 @@ mod data_corruption_tests {
             }
         }
 
-        assert!(true, "路径遍历测试完成");
     }
 }
 

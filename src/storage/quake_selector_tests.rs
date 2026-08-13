@@ -199,7 +199,7 @@ fn uncertainty_reflects_observation_count() {
     // 有数据后 count > 0，ln(count) > 0，uncertainty < 0.5
     // 但 epsilon 在 [min_epsilon=0.05, max_epsilon=0.5] 范围内
     assert!(
-        after >= 0.05 && after <= 0.5,
+        (0.05..=0.5).contains(&after),
         "epsilon 应在 [0.05, 0.5]，实际 {}",
         after
     );

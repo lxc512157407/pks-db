@@ -95,7 +95,6 @@ fn pax_flush_and_reopen_preserves_data() {
 }
 
 /// WAL 崩溃恢复真实路径：save（触发 checkpoint）后写入的新数据，重启后通过 WAL replay 恢复。
-///
 /// Plan 3 遗留 bug 回归测试（铁律 9/12：禁止规避失败路径）：
 /// 历史 checkpoint() 在主线程 rename pax.wal → pax.wal.old，但 GroupCommitWal 后台线程
 /// 仍持有原文件句柄，导致 checkpoint 后的写入实际进入 pax.wal.old，wal_replay 只读

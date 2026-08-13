@@ -1,5 +1,5 @@
+#![allow(clippy::cognitive_complexity)]
 /// HNSW 向量索引测试
-///
 /// 覆盖：
 /// - 距离计算（Cosine / L2）
 /// - 向量归一化
@@ -420,7 +420,7 @@ fn test_advantage_report() {
     eprintln!("----------------------------------------------------------------------");
 
     let mut standard_hits = 0usize;
-    let mut standard_total_dist = 0usize;
+    let mut _standard_total_dist = 0usize;
     let mut standard_time_us: u64 = 0;
     for (qi, query) in queries.iter().enumerate() {
         let start = std::time::Instant::now();
@@ -430,13 +430,13 @@ fn test_advantage_report() {
             results.iter().map(|(id, _)| *id).collect();
         let gt_set: std::collections::HashSet<u64> = ground_truth[qi].iter().copied().collect();
         standard_hits += result_set.intersection(&gt_set).count();
-        standard_total_dist += results.len();
+        _standard_total_dist += results.len();
     }
     let standard_recall = standard_hits as f32 / (num_queries * k) as f32;
     let standard_avg_us = standard_time_us / num_queries as u64;
 
     let mut dabs_hits = 0usize;
-    let mut dabs_total_dist = 0usize;
+    let mut _dabs_total_dist = 0usize;
     let mut dabs_time_us: u64 = 0;
     for (qi, query) in queries.iter().enumerate() {
         let start = std::time::Instant::now();
@@ -446,7 +446,7 @@ fn test_advantage_report() {
             results.iter().map(|(id, _)| *id).collect();
         let gt_set: std::collections::HashSet<u64> = ground_truth[qi].iter().copied().collect();
         dabs_hits += result_set.intersection(&gt_set).count();
-        dabs_total_dist += results.len();
+        _dabs_total_dist += results.len();
     }
     let dabs_recall = dabs_hits as f32 / (num_queries * k) as f32;
     let dabs_avg_us = dabs_time_us / num_queries as u64;
@@ -492,7 +492,7 @@ fn test_advantage_report() {
     // 测试不同选择率下的过滤搜索
     {
         let label = "高选择率(99%)";
-        let filter_fn = |id: u64| id % 100 != 0;
+        let filter_fn = |id: u64| !id.is_multiple_of(100);
         let start = std::time::Instant::now();
         let mut navi_hits = 0;
         let navi_rounds = 10;
@@ -521,7 +521,7 @@ fn test_advantage_report() {
     }
     {
         let label = "低选择率(1%)";
-        let filter_fn = |id: u64| id % 100 == 0;
+        let filter_fn = |id: u64| id.is_multiple_of(100);
         let start = std::time::Instant::now();
         let mut navi_hits = 0;
         let navi_rounds = 10;
@@ -556,9 +556,9 @@ fn test_advantage_report() {
     eprintln!("----------------------------------------------------------------------");
 
     // 模拟压缩效果：位打包（排序+差分+位打包）
-    let mut total_original_bits = 0usize;
-    let mut total_compressed_bits = 0usize;
-    let mut samples = 0usize;
+    let total_original_bits = 0usize;
+    let total_compressed_bits = 0usize;
+    let samples = 0usize;
     // 重构后 HnswIndex.nodes 为 pub(crate)，外部测试无法直接访问做压缩统计；
     // total_* 保持 0，下方压缩比报告以默认值（1.0x / 0%）呈现，不影响其他优势演示。
     let _ = n;
@@ -616,7 +616,7 @@ fn test_advantage_report() {
     // 构建高范数差异的数据集
     let mut mips_data: Vec<(u64, Vec<f32>)> = Vec::new();
     for i in 0..n as u64 {
-        let mut v: Vec<f32> = (0..dim)
+        let v: Vec<f32> = (0..dim)
             .map(|_| rng.next_f64() as f32 * (1.0 + (i % 10) as f32))
             .collect();
         mips_data.push((i, v));
@@ -842,7 +842,7 @@ fn test_v5_advantage_report() {
     let mut cache_misses = 0;
 
     // 先插入一些缓存
-    for i in 0..10 {
+    for _i in 0..10 {
         let q = random_vector(dim, &mut rng);
         let results = index.search(&q, k);
         cache.insert(&q, results);
@@ -950,15 +950,12 @@ fn test_v5_advantage_report() {
             vector: v.clone(),
         });
         for r in &results {
-            match r {
-                pks_db::storage::vector::StreamResult::DedupResult { is_duplicate, .. } => {
-                    if *is_duplicate {
-                        total_dupes += 1;
-                    } else {
-                        total_passed += 1;
-                    }
+            if let pks_db::storage::vector::StreamResult::DedupResult { is_duplicate, .. } = r {
+                if *is_duplicate {
+                    total_dupes += 1;
+                } else {
+                    total_passed += 1;
                 }
-                _ => {}
             }
         }
     }
@@ -1079,7 +1076,7 @@ fn test_v5_advantage_report() {
         for j in 0..3 {
             let target = 50 + ((i * 3 + j) % 50);
             gv.add_edge(GraphEdge {
-                source: i as u64,
+                source: i,
                 target,
                 label: "authored".to_string(),
                 weight: 1.0,

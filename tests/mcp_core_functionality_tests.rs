@@ -14,7 +14,7 @@
 use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::mcp::server::McpServer;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::Arc;
 use tempfile::TempDir;
 
@@ -449,10 +449,8 @@ fn test_mcp_batch_request_simulation() {
     let server = Arc::new(McpServer::new(db));
 
     // Arrange: 创建多个请求
-    let requests = vec![
-        r#"{"jsonrpc":"2.0","method":"tools/list","params":{},"id":1}"#,
-        r#"{"jsonrpc":"2.0","method":"resources/list","params":{},"id":2}"#,
-    ];
+    let requests = [r#"{"jsonrpc":"2.0","method":"tools/list","params":{},"id":1}"#,
+        r#"{"jsonrpc":"2.0","method":"resources/list","params":{},"id":2}"#];
 
     // Act: 处理每个请求
     let responses: Vec<_> = requests.iter().map(|raw| server.handle_raw(raw)).collect();

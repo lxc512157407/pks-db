@@ -105,11 +105,10 @@ impl BlockPersistence for LocalFileBlockPersistence {
         // POSIX（ext4/xfs data=ordered）要求 rename 后父目录 metadata 落盘，否则
         // crash 后 rename 丢失 → 冷块消失。Windows 上 sync_all 对目录是 no-op 但无害。
         // pks_atomic_write_stream（io_util.rs:97-101）已有此步骤，本路径原先缺失。
-        if let Some(parent) = path.parent() {
-            if let Ok(dir) = fs::File::open(parent) {
+        if let Some(parent) = path.parent()
+            && let Ok(dir) = fs::File::open(parent) {
                 let _ = dir.sync_all();
             }
-        }
 
         self.index
             .write()
@@ -178,7 +177,7 @@ impl BlockPersistence for LocalFileBlockPersistence {
     }
 
     fn list_blocks(&self, table: &str) -> Result<Vec<(usize, BlockHandle)>, String> {
-        let sanitized = sanitize_table(table);
+        let _sanitized = sanitize_table(table);
         let mut result = Vec::new();
         for ((t, idx), path) in self.index.read().iter() {
             if *t == table {

@@ -12,10 +12,9 @@
 //! **铁律 17 合规**：AAA模式 + 精确断言 + 清晰命名
 
 use pks_db::crypto::big_int::U256;
-use pks_db::crypto::ec::{EcPoint, Sm2Curve};
+use pks_db::crypto::ec::Sm2Curve;
 use pks_db::crypto::ec_ct::{scalar_mul_fixed_g_8bit_ct, scalar_mul_jacobian_ct};
 use pks_db::crypto::ec_jacobian::{JacobianPoint, scalar_mul_jacobian};
-use pks_db::crypto::field::Fp;
 
 // ─────────────────────────────────────────────────────────────────
 // 测试组 1：Montgomery Ladder 不变量验证
@@ -383,7 +382,6 @@ mod invariant_tests {
     }
 
     /// **BUG-CT-14分析**: Jacobian点加法与倍点的关系
-    ///
     /// 此测试验证了Jacobian点加法API的设计限制：
     /// - `add()` 方法是为 Montgomery ladder 设计的常量时间操作
     /// - 不适用于相同点相加（P + P），这是设计上如此，非BUG

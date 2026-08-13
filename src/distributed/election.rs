@@ -24,7 +24,7 @@ use crate::crypto::rng::fill_random;
 
 use super::replication::ReplicationCoordinator;
 use super::transport::{RequestVoteRequest, RequestVoteResponse};
-use super::types::{NodeId, NodeRole};
+use super::types::NodeId;
 
 /// 选举状态
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

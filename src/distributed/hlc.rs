@@ -236,7 +236,7 @@ impl HlcClock {
         let mut buf = [0u8; 16];
         buf[..8].copy_from_slice(&inner.last_physical_us.to_le_bytes());
         buf[8..].copy_from_slice(&inner.logical.to_le_bytes());
-        std::fs::write(path, &buf)
+        std::fs::write(path, buf)
     }
 
     /// 从文件恢复 HLC 状态

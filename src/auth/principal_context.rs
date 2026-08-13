@@ -132,7 +132,7 @@ where
 /// 供 leader_dml 前置的 freshness 钩子调用。SM9 路径才有值；
 /// API Key / 嵌入式返回 `None` → 钩子放行（新鲜度非其约束）。
 pub fn current_auth() -> Option<AuthSnapshot> {
-    CURRENT_AUTH.try_get().ok().map(|s| s.clone())
+    CURRENT_AUTH.try_get().ok()
 }
 
 #[cfg(test)]

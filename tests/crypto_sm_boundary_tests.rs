@@ -8,13 +8,13 @@
 //!
 //! 遵循：铁律 17（测试规范）、铁律 22（无重复代码）
 
-use hex;
 use pks_db::crypto::big_int::U256;
 use pks_db::crypto::sm2::{Sm2KeyPair, Sm2Signature, sm2_decrypt, sm2_encrypt};
 use pks_db::crypto::sm3::Sm3Hash;
 use pks_db::crypto::sm4::{Sm4Cipher, gcm};
 
 /// SM2 标准默认用户标识（GB/T 32918.1-2016）
+#[allow(dead_code)]
 const DEFAULT_ID: &[u8] = b"1234567812345678";
 
 // ============================================================================

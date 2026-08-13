@@ -9,7 +9,6 @@
 
 use crate::engine::PksDb;
 use crate::mcp::server::McpServer;
-use crate::mcp::server::tools_translate::translate_filter_value;
 use serde_json::{Value, json};
 
 fn make_server_with_data(n: usize) -> McpServer {

@@ -1,3 +1,4 @@
+#![allow(clippy::cognitive_complexity)]
 //! Pipeline Saga Operations 边界值和异常值测试
 //!
 //! 测试目标：

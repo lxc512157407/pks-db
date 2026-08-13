@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 //! ROUND 18: MCP 模块覆盖率驱动测试（铁律 29 阶段 1）
 //!
 //! 目标：将 src/dsqp 模块覆盖率从 45.41% 提升到 100%
@@ -716,7 +717,7 @@ fn test_translate_filter_value_converts_single_operator() {
     let value = json!({">": 10});
 
     // Act
-    let result = translate_filter_value(&value);
+    let result = translate_filter_value(&value, 0);
 
     // Assert
     assert!(result.is_object());
@@ -726,18 +727,18 @@ fn test_translate_filter_value_converts_single_operator() {
 #[test]
 fn test_translate_filter_value_converts_all_math_operators() {
     // Arrange & Act & Assert
-    assert_eq!(translate_filter_value(&json!({">": 1})), json!({"$gt": 1}));
+    assert_eq!(translate_filter_value(&json!({">": 1}), 0), json!({"$gt": 1}));
     assert_eq!(
-        translate_filter_value(&json!({">=": 2})),
+        translate_filter_value(&json!({">=": 2}), 0),
         json!({"$gte": 2})
     );
-    assert_eq!(translate_filter_value(&json!({"<": 3})), json!({"$lt": 3}));
+    assert_eq!(translate_filter_value(&json!({"<": 3}), 0), json!({"$lt": 3}));
     assert_eq!(
-        translate_filter_value(&json!({"<=": 4})),
+        translate_filter_value(&json!({"<=": 4}), 0),
         json!({"$lte": 4})
     );
-    assert_eq!(translate_filter_value(&json!({"=": 5})), json!({"$eq": 5}));
-    assert_eq!(translate_filter_value(&json!({"!=": 6})), json!({"$ne": 6}));
+    assert_eq!(translate_filter_value(&json!({"=": 5}), 0), json!({"$eq": 5}));
+    assert_eq!(translate_filter_value(&json!({"!=": 6}), 0), json!({"$ne": 6}));
 }
 
 // ============================================================================
@@ -766,7 +767,7 @@ fn test_parse_select_empty_string_handling() {
     let fields = parse_select(&select, "users");
 
     // Assert
-    assert!(!fields.contains_key("")); // 空字符串不创建键
+    assert!(!fields.get("").is_some()); // 空字符串不创建键
     assert_eq!(fields["users"], vec!["field"]);
 }
 
@@ -1167,7 +1168,7 @@ fn test_jsonrpc_response_none_id_is_serialized_as_absent() {
 
     // Assert: None 的 id 应该被序列化时省略
     let parsed: Value = serde_json::from_str(&json_str).unwrap();
-    assert!(parsed.get("id").is_none() || parsed.get("id") == Some(&Value::Null));
+    assert!(!parsed.get("id").is_some() || parsed.get("id") == Some(&Value::Null));
 }
 
 // ============================================================================

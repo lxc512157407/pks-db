@@ -11,7 +11,6 @@
 //!
 //! 铁律 29 阶段 1-2：storage/* 模块需要阶段 1 + 2（proptest 不变量 ≥3）
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use dashmap::DashMap;
@@ -19,7 +18,7 @@ use serde_json::json;
 
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::executor::DsqpExecutor;
-use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pks_backend::StorageBackend;
 
@@ -121,7 +120,7 @@ fn dedup_check_threshold_zero_never_duplicate() {
         dedup_threshold: Some(0.0),
         ..Default::default()
     };
-    let resp1 = exec.execute(&req1).expect("第一次去重检查应成功");
+    let _resp1 = exec.execute(&req1).expect("第一次去重检查应成功");
 
     // 第二次插入相同文本（threshold=0 应不重复）
     let req2 = DsqpRequest {
@@ -166,7 +165,7 @@ fn dedup_check_threshold_one_always_duplicate() {
     // threshold=1.0 时，相同文本应标记为重复
     assert_eq!(resp2.status, "success");
     // 验证返回的数据包含重复信息
-    if let Some(data_item) = resp2.data.get(0) {
+    if let Some(data_item) = resp2.data.first() {
         let is_duplicate = data_item
             .get("is_duplicate")
             .and_then(|v| v.as_bool())
@@ -212,7 +211,7 @@ fn dedup_find_top_k_zero_returns_empty() {
 
     assert_eq!(resp.status, "success");
     // 验证结果为空或 count=0
-    if let Some(data_item) = resp.data.get(0) {
+    if let Some(data_item) = resp.data.first() {
         let count = data_item
             .get("count")
             .and_then(|v| v.as_u64())
@@ -238,11 +237,10 @@ fn dedup_find_top_k_one_returns_at_most_one() {
 
     assert_eq!(resp.status, "success");
     // 验证结果不超过 1 个
-    if let Some(data_item) = resp.data.get(0) {
-        if let Some(results) = data_item.get("results").and_then(|v| v.as_array()) {
+    if let Some(data_item) = resp.data.first()
+        && let Some(results) = data_item.get("results").and_then(|v| v.as_array()) {
             assert!(results.len() <= 1, "top_k=1 应返回最多 1 个结果");
         }
-    }
 }
 
 /// 图索引不存在：应返回错误
@@ -562,11 +560,10 @@ mod proptest_invariants {
             prop_assert_eq!(resp.status, "success");
 
             // 如果有 results 数组，验证其长度
-            if let Some(data_item) = resp.data.get(0) {
-                if let Some(results) = data_item.get("results").and_then(|v| v.as_array()) {
+            if let Some(data_item) = resp.data.first()
+                && let Some(results) = data_item.get("results").and_then(|v| v.as_array()) {
                     prop_assert!(results.len() <= top_k, "结果数应不超过 top_k");
                 }
-            }
         }
     }
 

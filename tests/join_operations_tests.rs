@@ -1,12 +1,10 @@
+#![allow(clippy::doc_lazy_continuation)]
 /// JOIN Operations Coverage Tests (Simplified Version)
-///
 /// **目的**：为 `src/executor/join/` 模块提升覆盖率
-///
 /// **覆盖内容**：
 /// - execute_select_joined：错误路径和边界值测试
 /// - JOIN 路径验证
 /// - JOIN 字段和过滤条件处理
-///
 /// **铁律 17 合规**：
 /// - AAA 三段式结构
 /// - 精确断言

@@ -368,7 +368,7 @@ fn bitmap_serde_roundtrip() {
 /// serde 空位图往返
 #[test]
 fn bitmap_serde_empty_roundtrip() {
-    let json = serde_json::to_value(&Bitmap::new()).expect("序列化失败");
+    let json = serde_json::to_value(Bitmap::new()).expect("序列化失败");
     let restored: Bitmap = serde_json::from_value(json).expect("反序列化失败");
     assert!(restored.is_empty());
     assert_eq!(restored.count(), 0);

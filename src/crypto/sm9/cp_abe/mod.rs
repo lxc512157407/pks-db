@@ -21,7 +21,7 @@ use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm9Curve};
 use super::super::field::Fp12;
 use super::super::rng;
-use super::g2::{EcPoint2, ec2_scalar_mul_p2_ct, ec2_is_on_curve};
+use super::g2::{EcPoint2, ec2_scalar_mul_p2_ct};
 use super::hash::hash_to_scalar;
 use super::pairing::{g1_generator, scalar_mul_p1_secret_window, sm9_pairing};
 use crate::error::{PksError, PksResult};

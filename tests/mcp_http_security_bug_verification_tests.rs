@@ -387,7 +387,7 @@ fn test_bug_path_confusion_attacks() {
 
         // 验证：
         // 1. 只允许 /dsqp, /health 路径
-        let allowed = vec!["/dsqp", "/health", "/dsqp/"];
+        let allowed = ["/dsqp", "/health", "/dsqp/"];
         assert!(
             allowed.contains(&path) || !path.starts_with('/'),
             "路径混淆: {} 不在允许列表中",
@@ -454,7 +454,7 @@ fn test_bug_method_confusion_attacks() {
         println!("方法混淆尝试: {}", method);
 
         // MCP服务器只应该支持：GET, POST, DELETE, OPTIONS
-        let allowed_methods = vec!["GET", "POST", "DELETE", "OPTIONS"];
+        let allowed_methods = ["GET", "POST", "DELETE", "OPTIONS"];
 
         if method.contains(' ') {
             // 这是完整的HTTP请求行，不应该出现在方法检查中
@@ -521,18 +521,17 @@ fn test_bug_cors_misconfiguration() {
             }
             "Access-Control-Allow-Methods" => {
                 let methods: Vec<&str> = value.split(", ").collect();
-                let dangerous = vec!["PUT", "PATCH", "CONNECT", "TRACE"];
+                let dangerous = ["PUT", "PATCH", "CONNECT", "TRACE"];
                 for method in methods {
                     if dangerous.contains(&method.trim()) {
                         println!("  ⚠️  风险: 允许危险方法 {}", method);
                     }
                 }
             }
-            "Access-Control-Allow-Headers" => {
-                if value == "*" {
+            "Access-Control-Allow-Headers"
+                if value == "*" => {
                     println!("  ⚠️  风险: 允许任意headers");
                 }
-            }
             _ => {}
         }
     }
@@ -739,5 +738,5 @@ fn test_overall_security_assessment() {
     println!("  代码质量: 良好（使用 subtle 库等安全实践）");
     println!("  整体评级: A (良好)");
 
-    assert!(true); // 如果到这一步，说明基本安全机制都已就位
+    // 如果到这一步，说明基本安全机制都已就位
 }

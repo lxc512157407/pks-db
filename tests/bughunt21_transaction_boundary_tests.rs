@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 //! 🐛 ROUND-BugHunt-21: executor/transaction.rs 深度边界测试
 //!
 //! **测试目标**: 发现事务操作的边界条件 bug
@@ -19,9 +20,8 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
 
-/// 创建测试用的 Executor
+// 创建测试用的 Executor
 fn create_test_executor() -> DsqpExecutor {
     let storage = Arc::new(BitcaskBackend::open_memory().expect("Failed to open memory DB"));
     DsqpExecutor::new(storage)
@@ -29,8 +29,8 @@ fn create_test_executor() -> DsqpExecutor {
 
 #[test]
 fn bug_21_2701_begin_without_table() {
-    /// BUG-21-2701: 无表名的 begin
-    /// 测试目标：验证系统对空表名的处理能力
+    // BUG-21-2701: 无表名的 begin
+    // 测试目标：验证系统对空表名的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -49,8 +49,8 @@ fn bug_21_2701_begin_without_table() {
 
 #[test]
 fn bug_21_2702_begin_with_special_chars_table() {
-    /// BUG-21-2702: 特殊字符表名 begin
-    /// 测试目标：验证系统对特殊字符表名的处理能力
+    // BUG-21-2702: 特殊字符表名 begin
+    // 测试目标：验证系统对特殊字符表名的处理能力
     let executor = create_test_executor();
 
     let special_tables = vec![
@@ -77,8 +77,8 @@ fn bug_21_2702_begin_with_special_chars_table() {
 
 #[test]
 fn bug_21_2703_begin_with_unicode_table() {
-    /// BUG-21-2703: Unicode 表名 begin
-    /// 测试目标：验证系统对 Unicode 表名的处理能力
+    // BUG-21-2703: Unicode 表名 begin
+    // 测试目标：验证系统对 Unicode 表名的处理能力
     let executor = create_test_executor();
 
     let unicode_tables = vec!["表名", "テーブル名", "😀🚀💫"];
@@ -100,8 +100,8 @@ fn bug_21_2703_begin_with_unicode_table() {
 
 #[test]
 fn bug_21_2704_begin_response_structure() {
-    /// BUG-21-2704: begin 响应结构验证
-    /// 测试目标：验证响应包含正确的结构
+    // BUG-21-2704: begin 响应结构验证
+    // 测试目标：验证响应包含正确的结构
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -118,16 +118,16 @@ fn bug_21_2704_begin_response_structure() {
         assert_eq!(response.operation, "begin");
         assert_eq!(response.total, Some(1));
         assert_eq!(response.data.len(), 1);
-        assert!(response.data[0].contains_key("transaction_id"));
-        assert!(response.data[0].contains_key("status"));
-        assert!(response.data[0].contains_key("ttl_seconds"));
+        assert!(response.data[0].get("transaction_id").is_some());
+        assert!(response.data[0].get("status").is_some());
+        assert!(response.data[0].get("ttl_seconds").is_some());
     }
 }
 
 #[test]
 fn bug_21_2705_commit_without_transaction_id() {
-    /// BUG-21-2705: 无 transaction_id 的 commit
-    /// 测试目标：验证系统拒绝空 transaction_id 的提交
+    // BUG-21-2705: 无 transaction_id 的 commit
+    // 测试目标：验证系统拒绝空 transaction_id 的提交
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -146,8 +146,8 @@ fn bug_21_2705_commit_without_transaction_id() {
 
 #[test]
 fn bug_21_2706_commit_with_null_transaction_id() {
-    /// BUG-21-2706: null transaction_id 的 commit
-    /// 测试目标：验证系统拒绝 null transaction_id 的提交
+    // BUG-21-2706: null transaction_id 的 commit
+    // 测试目标：验证系统拒绝 null transaction_id 的提交
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -166,8 +166,8 @@ fn bug_21_2706_commit_with_null_transaction_id() {
 
 #[test]
 fn bug_21_2707_commit_with_empty_transaction_id() {
-    /// BUG-21-2707: 空字符串 transaction_id 的 commit
-    /// 测试目标：验证系统对空字符串 transaction_id 的处理能力
+    // BUG-21-2707: 空字符串 transaction_id 的 commit
+    // 测试目标：验证系统对空字符串 transaction_id 的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -186,8 +186,8 @@ fn bug_21_2707_commit_with_empty_transaction_id() {
 
 #[test]
 fn bug_21_2708_commit_with_nonexistent_transaction_id() {
-    /// BUG-21-2708: 不存在的 transaction_id 的 commit
-    /// 测试目标：验证系统对不存在事务的处理能力
+    // BUG-21-2708: 不存在的 transaction_id 的 commit
+    // 测试目标：验证系统对不存在事务的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -206,8 +206,8 @@ fn bug_21_2708_commit_with_nonexistent_transaction_id() {
 
 #[test]
 fn bug_21_2709_commit_with_numeric_transaction_id() {
-    /// BUG-21-2709: 数字 transaction_id 的 commit
-    /// 测试目标：验证系统对数字 transaction_id 的处理能力
+    // BUG-21-2709: 数字 transaction_id 的 commit
+    // 测试目标：验证系统对数字 transaction_id 的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -226,8 +226,8 @@ fn bug_21_2709_commit_with_numeric_transaction_id() {
 
 #[test]
 fn bug_21_2710_commit_with_special_chars_transaction_id() {
-    /// BUG-21-2710: 特殊字符 transaction_id 的 commit
-    /// 测试目标：验证系统对特殊字符 transaction_id 的处理能力
+    // BUG-21-2710: 特殊字符 transaction_id 的 commit
+    // 测试目标：验证系统对特殊字符 transaction_id 的处理能力
     let executor = create_test_executor();
 
     let special_txn_ids = vec![
@@ -254,8 +254,8 @@ fn bug_21_2710_commit_with_special_chars_transaction_id() {
 
 #[test]
 fn bug_21_2711_commit_with_unicode_transaction_id() {
-    /// BUG-21-2711: Unicode transaction_id 的 commit
-    /// 测试目标：验证系统对 Unicode transaction_id 的处理能力
+    // BUG-21-2711: Unicode transaction_id 的 commit
+    // 测试目标：验证系统对 Unicode transaction_id 的处理能力
     let executor = create_test_executor();
 
     let unicode_txn_ids = vec!["事务", "トランザクション", "😀🚀💫"];
@@ -277,8 +277,8 @@ fn bug_21_2711_commit_with_unicode_transaction_id() {
 
 #[test]
 fn bug_21_2712_commit_response_structure() {
-    /// BUG-21-2712: commit 响应结构验证
-    /// 测试目标：验证响应包含正确的结构
+    // BUG-21-2712: commit 响应结构验证
+    // 测试目标：验证响应包含正确的结构
     let executor = create_test_executor();
 
     // 先 begin 一个事务
@@ -313,16 +313,16 @@ fn bug_21_2712_commit_response_structure() {
             assert_eq!(response.operation, "commit");
             assert_eq!(response.total, Some(1));
             assert_eq!(response.data.len(), 1);
-            assert!(response.data[0].contains_key("transaction_id"));
-            assert!(response.data[0].contains_key("status"));
+            assert!(response.data[0].get("transaction_id").is_some());
+            assert!(response.data[0].get("status").is_some());
         }
     }
 }
 
 #[test]
 fn bug_21_2713_rollback_without_transaction_id() {
-    /// BUG-21-2713: 无 transaction_id 的 rollback
-    /// 测试目标：验证系统拒绝空 transaction_id 的回滚
+    // BUG-21-2713: 无 transaction_id 的 rollback
+    // 测试目标：验证系统拒绝空 transaction_id 的回滚
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -341,8 +341,8 @@ fn bug_21_2713_rollback_without_transaction_id() {
 
 #[test]
 fn bug_21_2714_rollback_with_null_transaction_id() {
-    /// BUG-21-2714: null transaction_id 的 rollback
-    /// 测试目标：验证系统拒绝 null transaction_id 的回滚
+    // BUG-21-2714: null transaction_id 的 rollback
+    // 测试目标：验证系统拒绝 null transaction_id 的回滚
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -361,8 +361,8 @@ fn bug_21_2714_rollback_with_null_transaction_id() {
 
 #[test]
 fn bug_21_2715_rollback_with_empty_transaction_id() {
-    /// BUG-21-2715: 空字符串 transaction_id 的 rollback
-    /// 测试目标：验证系统对空字符串 transaction_id 的处理能力
+    // BUG-21-2715: 空字符串 transaction_id 的 rollback
+    // 测试目标：验证系统对空字符串 transaction_id 的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -381,8 +381,8 @@ fn bug_21_2715_rollback_with_empty_transaction_id() {
 
 #[test]
 fn bug_21_2716_rollback_with_nonexistent_transaction_id() {
-    /// BUG-21-2716: 不存在的 transaction_id 的 rollback
-    /// 测试目标：验证系统对不存在事务的处理能力
+    // BUG-21-2716: 不存在的 transaction_id 的 rollback
+    // 测试目标：验证系统对不存在事务的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -401,8 +401,8 @@ fn bug_21_2716_rollback_with_nonexistent_transaction_id() {
 
 #[test]
 fn bug_21_2717_rollback_with_numeric_transaction_id() {
-    /// BUG-21-2717: 数字 transaction_id 的 rollback
-    /// 测试目标：验证系统对数字 transaction_id 的处理能力
+    // BUG-21-2717: 数字 transaction_id 的 rollback
+    // 测试目标：验证系统对数字 transaction_id 的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -421,8 +421,8 @@ fn bug_21_2717_rollback_with_numeric_transaction_id() {
 
 #[test]
 fn bug_21_2718_rollback_response_structure() {
-    /// BUG-21-2718: rollback 响应结构验证
-    /// 测试目标：验证响应包含正确的结构
+    // BUG-21-2718: rollback 响应结构验证
+    // 测试目标：验证响应包含正确的结构
     let executor = create_test_executor();
 
     // 先 begin 一个事务
@@ -457,16 +457,16 @@ fn bug_21_2718_rollback_response_structure() {
             assert_eq!(response.operation, "rollback");
             assert_eq!(response.total, Some(1));
             assert_eq!(response.data.len(), 1);
-            assert!(response.data[0].contains_key("transaction_id"));
-            assert!(response.data[0].contains_key("status"));
+            assert!(response.data[0].get("transaction_id").is_some());
+            assert!(response.data[0].get("status").is_some());
         }
     }
 }
 
 #[test]
 fn bug_21_2719_double_commit() {
-    /// BUG-21-2719: 重复提交事务
-    /// 测试目标：验证系统对重复提交的处理能力
+    // BUG-21-2719: 重复提交事务
+    // 测试目标：验证系统对重复提交的处理能力
     let executor = create_test_executor();
 
     // 先 begin 一个事务
@@ -514,8 +514,8 @@ fn bug_21_2719_double_commit() {
 
 #[test]
 fn bug_21_2720_double_rollback() {
-    /// BUG-21-2720: 重复回滚事务
-    /// 测试目标：验证系统对重复回滚的处理能力
+    // BUG-21-2720: 重复回滚事务
+    // 测试目标：验证系统对重复回滚的处理能力
     let executor = create_test_executor();
 
     // 先 begin 一个事务
@@ -563,8 +563,8 @@ fn bug_21_2720_double_rollback() {
 
 #[test]
 fn bug_21_2721_commit_after_rollback() {
-    /// BUG-21-2721: 回滚后提交
-    /// 测试目标：验证系统对回滚后提交的处理能力
+    // BUG-21-2721: 回滚后提交
+    // 测试目标：验证系统对回滚后提交的处理能力
     let executor = create_test_executor();
 
     // 先 begin 一个事务
@@ -612,8 +612,8 @@ fn bug_21_2721_commit_after_rollback() {
 
 #[test]
 fn bug_21_2722_rollback_after_commit() {
-    /// BUG-21-2722: 提交后回滚
-    /// 测试目标：验证系统对提交后回滚的处理能力
+    // BUG-21-2722: 提交后回滚
+    // 测试目标：验证系统对提交后回滚的处理能力
     let executor = create_test_executor();
 
     // 先 begin 一个事务
@@ -661,8 +661,8 @@ fn bug_21_2722_rollback_after_commit() {
 
 #[test]
 fn bug_21_2723_transaction_with_very_long_table_name() {
-    /// BUG-21-2723: 超长表名的事务
-    /// 测试目标：验证系统对超长表名的处理能力
+    // BUG-21-2723: 超长表名的事务
+    // 测试目标：验证系统对超长表名的处理能力
     let executor = create_test_executor();
 
     let long_table = format!("table_{}", "x".repeat(10000));
@@ -683,8 +683,8 @@ fn bug_21_2723_transaction_with_very_long_table_name() {
 
 #[test]
 fn bug_21_2724_transaction_with_zero_length_table_name() {
-    /// BUG-21-2724: 零长度表名的事务
-    /// 测试目标：验证系统对零长度表名的处理能力
+    // BUG-21-2724: 零长度表名的事务
+    // 测试目标：验证系统对零长度表名的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -703,8 +703,8 @@ fn bug_21_2724_transaction_with_zero_length_table_name() {
 
 #[test]
 fn bug_21_2725_transaction_id_generation_consistency() {
-    /// BUG-21-2725: 事务 ID 生成一致性验证
-    /// 测试目标：验证事务 ID 生成的唯一性和格式
+    // BUG-21-2725: 事务 ID 生成一致性验证
+    // 测试目标：验证事务 ID 生成的唯一性和格式
     let executor = create_test_executor();
 
     let mut txn_ids = std::collections::HashSet::new();
@@ -741,8 +741,8 @@ fn bug_21_2725_transaction_id_generation_consistency() {
 
 #[test]
 fn bug_21_2726_transaction_ttl_basic() {
-    /// BUG-21-2726: 事务 TTL 基本验证
-    /// 测试目标：验证事务的 TTL 机制
+    // BUG-21-2726: 事务 TTL 基本验证
+    // 测试目标：验证事务的 TTL 机制
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -757,7 +757,7 @@ fn bug_21_2726_transaction_ttl_basic() {
 
     if let Ok(response) = result {
         // 检查响应中包含 ttl_seconds 字段
-        assert!(response.data[0].contains_key("ttl_seconds"));
+        assert!(response.data[0].get("ttl_seconds").is_some());
         let ttl = response.data[0].get("ttl_seconds").and_then(|v| v.as_u64());
         assert!(ttl.is_some());
         assert!(ttl.unwrap() > 0);
@@ -766,8 +766,8 @@ fn bug_21_2726_transaction_ttl_basic() {
 
 #[test]
 fn bug_21_2727_concurrent_begin_transactions() {
-    /// BUG-21-2727: 并发开始事务
-    /// 测试目标：验证系统对并发开始事务的处理能力
+    // BUG-21-2727: 并发开始事务
+    // 测试目标：验证系统对并发开始事务的处理能力
     let executor = Arc::new(create_test_executor());
     let mut handles = vec![];
 
@@ -802,8 +802,8 @@ fn bug_21_2727_concurrent_begin_transactions() {
 
 #[test]
 fn bug_21_2728_transaction_with_nested_data() {
-    /// BUG-21-2728: 嵌套数据的事务
-    /// 测试目标：验证系统对嵌套数据的处理能力
+    // BUG-21-2728: 嵌套数据的事务
+    // 测试目标：验证系统对嵌套数据的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -822,8 +822,8 @@ fn bug_21_2728_transaction_with_nested_data() {
 
 #[test]
 fn bug_21_2729_transaction_with_array_data() {
-    /// BUG-21-2729: 数组数据的事务
-    /// 测试目标：验证系统对数组数据的处理能力
+    // BUG-21-2729: 数组数据的事务
+    // 测试目标：验证系统对数组数据的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -842,8 +842,8 @@ fn bug_21_2729_transaction_with_array_data() {
 
 #[test]
 fn bug_21_2730_transaction_operations_consistency() {
-    /// BUG-21-2730: 事务操作一致性验证
-    /// 测试目标：验证所有事务操作的操作名称一致性
+    // BUG-21-2730: 事务操作一致性验证
+    // 测试目标：验证所有事务操作的操作名称一致性
     let executor = create_test_executor();
 
     // 测试各操作的 operation 字段
@@ -854,7 +854,7 @@ fn bug_21_2730_transaction_operations_consistency() {
     ];
 
     for operation in operations {
-        let req = DsqpRequest {
+        let _req = DsqpRequest {
             table: "test_table".to_string(),
             operation,
             data: json!({}),

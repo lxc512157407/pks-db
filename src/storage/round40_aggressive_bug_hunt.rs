@@ -58,7 +58,7 @@ mod type_confusion_tests {
         let request = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "type_mismatch".to_string(),
-            data: serde_json::json!([1, 3.14]), // count字段应该是I64但提供F64
+            data: serde_json::json!([1, std::f64::consts::PI]), // count字段应该是I64但提供F64
             ..Default::default()
         };
 

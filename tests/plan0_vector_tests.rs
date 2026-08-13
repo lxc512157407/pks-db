@@ -29,7 +29,6 @@ use pks_db::storage::vector::{IvfPqConfig, IvfPqIndex};
 // ===========================================================================
 
 /// Cosine 距离对全零向量必须返回 1.0（特殊处理），而非 NaN 或 panic。
-///
 /// distance_simd.rs 显式判断 `norm_a == 0.0 || norm_b == 0.0 → return 1.0`，
 /// 本测试锁定该契约，防止未来重构丢失除零保护。
 #[test]
@@ -76,7 +75,6 @@ fn normalize_zero_vector_is_noop() {
 // ===========================================================================
 
 /// 含 NaN/Inf 分量的向量计算距离不应 panic；NaN 传播到结果，L2+Inf 返回 Inf。
-///
 /// 这是向量库的底线安全契约：坏数据不应让进程崩溃。
 #[test]
 fn distance_non_finite_components_no_panic() {
@@ -109,16 +107,13 @@ fn distance_non_finite_components_no_panic() {
 }
 
 /// 排序时若结果中混入 NaN，sort_by 不应 panic，且不应丢失任何元素。
-///
 /// **重要发现（Plan 0 基线特征化）**：src 中广泛使用的
 /// `partial_cmp().unwrap_or(Ordering::Equal)` 比较器在 NaN 存在时
 /// **不保证有限值之间保持升序**——因为 NaN 与任何值比较都返回 Equal，
 /// 导致比较器非传递（a==NaN, NaN==b, 但 a>b），违反 sort_by 契约。
-///
 /// 实测：输入 [(10,0.5),(20,NaN),(30,0.1),(40,0.9),(50,NaN)] 排序后
 /// 有限值可能以 0.5,0.1,0.9 的乱序出现。这是补充场景 #1 所指的
 /// "NaN 污染排序"风险的真实证据。
-///
 /// 本测试锁定两个可保证的不变式（不 panic、不丢元素），而非排序正确性。
 /// 修复需在 src 中将 NaN 显式排到末尾（Plan 0 不修代码，仅记录基线）。
 #[test]
@@ -224,7 +219,6 @@ fn ivfpq_search_k_zero_and_overflow_bounds() {
 // ===========================================================================
 
 /// 插入多个完全相同向量后，用该向量作查询，所有结果距离应近似 0。
-///
 /// 验证距离=0 的退化情形不破坏 HNSW 图搜索。
 #[test]
 fn hnsw_identical_vectors_topk_all_zero_distance() {
@@ -354,7 +348,6 @@ fn ivfpq_train_skips_invalid_configs() {
 // ===========================================================================
 
 /// DiskAnnIndex::build → save → load 后，search 结果必须与 save 前逐项一致。
-///
 /// 这是磁盘索引的核心持久化契约：重启后查询结果必须可复现。
 #[test]
 fn diskann_save_load_preserves_search_results() {
@@ -389,7 +382,6 @@ fn diskann_save_load_preserves_search_results() {
 // ===========================================================================
 
 /// select_index_type 应按文档阈值返回 BruteForce / Hnsw / DiskAnn。
-///
 /// 阈值：<10K 暴力，10K-1M HNSW，≥1M DiskANN。
 #[test]
 fn select_index_type_threshold_boundaries() {

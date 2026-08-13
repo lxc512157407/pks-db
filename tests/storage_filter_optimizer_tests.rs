@@ -1,10 +1,5 @@
-/// 测试模块 — filter_optimizer 各组件的单元测试
-/// 注意：以下测试使用私有模块，已全部注释
-use std::collections::HashMap;
-
-use pks_db::storage::aeris_filter::AerisFilter;
-use pks_db::storage::bloom::FieldBloomFilters;
-use pks_db::storage::columnar_store::{ColumnValue, ZoneMap};
+// 测试模块 — filter_optimizer 各组件的单元测试
+// 注意：以下测试使用私有模块，已全部注释
 
 // use pks_db::storage::filter_optimizer::conditions::{FilterCondition, FilterGroup};
 // use pks_db::storage::filter_optimizer::context::TableFilterContext;
@@ -68,8 +63,8 @@ fn test_filter_group() {
 
     let groups = group.group_by_field();
     assert_eq!(groups.len(), 2);
-    assert!(groups.contains_key("age"));
-    assert!(groups.contains_key("status"));
+    assert!(groups.get("age").is_some());
+    assert!(groups.get("status").is_some());
 }
 
 #[test]

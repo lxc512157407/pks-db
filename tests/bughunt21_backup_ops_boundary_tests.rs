@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 //! 🐛 ROUND-BugHunt-21: executor/backup_ops.rs 深度边界测试
 //!
 //! **测试目标**: 发现备份/恢复操作的边界条件 bug
@@ -18,7 +19,7 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// 创建测试用的 Executor
+// 创建测试用的 Executor
 fn create_test_executor() -> DsqpExecutor {
     let storage = Arc::new(BitcaskBackend::open_memory().expect("Failed to open memory DB"));
     DsqpExecutor::new(storage)
@@ -26,8 +27,8 @@ fn create_test_executor() -> DsqpExecutor {
 
 #[test]
 fn bug_21_3001_backup_without_path() {
-    /// BUG-21-3001: 无 backup_path 的 backup
-    /// 测试目标：验证系统拒绝空 backup_path 的备份
+    // BUG-21-3001: 无 backup_path 的 backup
+    // 测试目标：验证系统拒绝空 backup_path 的备份
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -46,8 +47,8 @@ fn bug_21_3001_backup_without_path() {
 
 #[test]
 fn bug_21_3002_backup_with_empty_path() {
-    /// BUG-21-3002: 空路径 backup
-    /// 测试目标：验证系统对空路径的处理能力
+    // BUG-21-3002: 空路径 backup
+    // 测试目标：验证系统对空路径的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -66,8 +67,8 @@ fn bug_21_3002_backup_with_empty_path() {
 
 #[test]
 fn bug_21_3003_backup_with_nonexistent_directory() {
-    /// BUG-21-3003: 不存在目录的 backup
-    /// 测试目标：验证系统对不存在目录的处理能力
+    // BUG-21-3003: 不存在目录的 backup
+    // 测试目标：验证系统对不存在目录的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -86,8 +87,8 @@ fn bug_21_3003_backup_with_nonexistent_directory() {
 
 #[test]
 fn bug_21_3004_backup_with_special_chars_path() {
-    /// BUG-21-3004: 特殊字符路径 backup
-    /// 测试目标：验证系统对特殊字符路径的处理能力
+    // BUG-21-3004: 特殊字符路径 backup
+    // 测试目标：验证系统对特殊字符路径的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -106,8 +107,8 @@ fn bug_21_3004_backup_with_special_chars_path() {
 
 #[test]
 fn bug_21_3005_backup_with_very_long_path() {
-    /// BUG-21-3005: 超长路径 backup
-    /// 测试目标：验证系统对超长路径的处理能力
+    // BUG-21-3005: 超长路径 backup
+    // 测试目标：验证系统对超长路径的处理能力
     let executor = create_test_executor();
 
     let long_path = format!("{}/{}.pksb", "x".repeat(10000), "backup");
@@ -128,8 +129,8 @@ fn bug_21_3005_backup_with_very_long_path() {
 
 #[test]
 fn bug_21_3006_backup_with_unicode_path() {
-    /// BUG-21-3006: Unicode 路径 backup
-    /// 测试目标：验证系统对 Unicode 路径的处理能力
+    // BUG-21-3006: Unicode 路径 backup
+    // 测试目标：验证系统对 Unicode 路径的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -148,8 +149,8 @@ fn bug_21_3006_backup_with_unicode_path() {
 
 #[test]
 fn bug_21_3007_backup_response_structure() {
-    /// BUG-21-3007: backup 响应结构验证
-    /// 测试目标：验证响应包含正确的结构
+    // BUG-21-3007: backup 响应结构验证
+    // 测试目标：验证响应包含正确的结构
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -164,16 +165,16 @@ fn bug_21_3007_backup_response_structure() {
 
     if let Ok(response) = result {
         assert_eq!(response.operation, "backup");
-        assert!(response.data[0].contains_key("tables"));
-        assert!(response.data[0].contains_key("vectors"));
-        assert!(response.data[0].contains_key("path"));
+        assert!(response.data[0].get("tables").is_some());
+        assert!(response.data[0].get("vectors").is_some());
+        assert!(response.data[0].get("path").is_some());
     }
 }
 
 #[test]
 fn bug_21_3008_backup_with_invalid_extension() {
-    /// BUG-21-3008: 无效扩展名 backup
-    /// 测试目标：验证系统对无效扩展名的处理能力
+    // BUG-21-3008: 无效扩展名 backup
+    // 测试目标：验证系统对无效扩展名的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -192,8 +193,8 @@ fn bug_21_3008_backup_with_invalid_extension() {
 
 #[test]
 fn bug_21_3009_restore_without_path() {
-    /// BUG-21-3009: 无 backup_path 的 restore
-    /// 测试目标：验证系统拒绝空 backup_path 的恢复
+    // BUG-21-3009: 无 backup_path 的 restore
+    // 测试目标：验证系统拒绝空 backup_path 的恢复
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -212,8 +213,8 @@ fn bug_21_3009_restore_without_path() {
 
 #[test]
 fn bug_21_3010_restore_with_empty_path() {
-    /// BUG-21-3010: 空路径 restore
-    /// 测试目标：验证系统对空路径的处理能力
+    // BUG-21-3010: 空路径 restore
+    // 测试目标：验证系统对空路径的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -232,8 +233,8 @@ fn bug_21_3010_restore_with_empty_path() {
 
 #[test]
 fn bug_21_3011_restore_with_nonexistent_file() {
-    /// BUG-21-3011: 不存在文件 restore
-    /// 测试目标：验证系统对不存在文件的处理能力
+    // BUG-21-3011: 不存在文件 restore
+    // 测试目标：验证系统对不存在文件的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -252,8 +253,8 @@ fn bug_21_3011_restore_with_nonexistent_file() {
 
 #[test]
 fn bug_21_3012_restore_with_corrupted_magic() {
-    /// BUG-21-3012: 损坏 magic number restore
-    /// 测试目标：验证系统对损坏文件头的处理能力
+    // BUG-21-3012: 损坏 magic number restore
+    // 测试目标：验证系统对损坏文件头的处理能力
     let executor = create_test_executor();
 
     // 先创建一个损坏的备份文件
@@ -279,8 +280,8 @@ fn bug_21_3012_restore_with_corrupted_magic() {
 
 #[test]
 fn bug_21_3013_restore_with_too_small_file() {
-    /// BUG-21-3013: 过小文件 restore
-    /// 测试目标：验证系统对过小文件的处理能力
+    // BUG-21-3013: 过小文件 restore
+    // 测试目标：验证系统对过小文件的处理能力
     let executor = create_test_executor();
 
     // 创建一个小于 32 字节的文件
@@ -306,8 +307,8 @@ fn bug_21_3013_restore_with_too_small_file() {
 
 #[test]
 fn bug_21_3014_restore_with_invalid_checksum() {
-    /// BUG-21-3014: 无效校验和 restore
-    /// 测试目标：验证系统对无效校验和的处理能力
+    // BUG-21-3014: 无效校验和 restore
+    // 测试目标：验证系统对无效校验和的处理能力
     let executor = create_test_executor();
 
     // 创建一个有效头部但无效校验和的文件
@@ -338,8 +339,8 @@ fn bug_21_3014_restore_with_invalid_checksum() {
 
 #[test]
 fn bug_21_3015_restore_with_special_chars_path() {
-    /// BUG-21-3015: 特殊字符路径 restore
-    /// 测试目标：验证系统对特殊字符路径的处理能力
+    // BUG-21-3015: 特殊字符路径 restore
+    // 测试目标：验证系统对特殊字符路径的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -358,8 +359,8 @@ fn bug_21_3015_restore_with_special_chars_path() {
 
 #[test]
 fn bug_21_3016_restore_with_unicode_path() {
-    /// BUG-21-3016: Unicode 路径 restore
-    /// 测试目标：验证系统对 Unicode 路径的处理能力
+    // BUG-21-3016: Unicode 路径 restore
+    // 测试目标：验证系统对 Unicode 路径的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -378,8 +379,8 @@ fn bug_21_3016_restore_with_unicode_path() {
 
 #[test]
 fn bug_21_3017_restore_response_structure() {
-    /// BUG-21-3017: restore 响应结构验证
-    /// 测试目标：验证响应包含正确的结构
+    // BUG-21-3017: restore 响应结构验证
+    // 测试目标：验证响应包含正确的结构
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -394,15 +395,15 @@ fn bug_21_3017_restore_response_structure() {
 
     if let Ok(response) = result {
         assert_eq!(response.operation, "restore");
-        assert!(response.data[0].contains_key("tables"));
-        assert!(response.data[0].contains_key("vectors"));
+        assert!(response.data[0].get("tables").is_some());
+        assert!(response.data[0].get("vectors").is_some());
     }
 }
 
 #[test]
 fn bug_21_3018_backup_with_null_bytes_path() {
-    /// BUG-21-3018: 包含 null 字节的路径 backup
-    /// 测试目标：验证系统对包含 null 字节路径的处理能力
+    // BUG-21-3018: 包含 null 字节的路径 backup
+    // 测试目标：验证系统对包含 null 字节路径的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -421,8 +422,8 @@ fn bug_21_3018_backup_with_null_bytes_path() {
 
 #[test]
 fn bug_21_3019_backup_with_relative_path() {
-    /// BUG-21-3019: 相对路径 backup
-    /// 测试目标：验证系统对相对路径的处理能力
+    // BUG-21-3019: 相对路径 backup
+    // 测试目标：验证系统对相对路径的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -441,8 +442,8 @@ fn bug_21_3019_backup_with_relative_path() {
 
 #[test]
 fn bug_21_3020_restore_with_relative_path() {
-    /// BUG-21-3020: 相对路径 restore
-    /// 测试目标：验证系统对相对路径的处理能力
+    // BUG-21-3020: 相对路径 restore
+    // 测试目标：验证系统对相对路径的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -461,8 +462,8 @@ fn bug_21_3020_restore_with_relative_path() {
 
 #[test]
 fn bug_21_3021_backup_with_zero_tables() {
-    /// BUG-21-3021: 零表 backup
-    /// 测试目标：验证系统对空向量存储的处理能力
+    // BUG-21-3021: 零表 backup
+    // 测试目标：验证系统对空向量存储的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -484,15 +485,15 @@ fn bug_21_3021_backup_with_zero_tables() {
 
 #[test]
 fn bug_21_3022_restore_operations_consistency() {
-    /// BUG-21-3022: 备份恢复操作一致性验证
-    /// 测试目标：验证所有备份恢复操作的操作名称一致性
+    // BUG-21-3022: 备份恢复操作一致性验证
+    // 测试目标：验证所有备份恢复操作的操作名称一致性
     let executor = create_test_executor();
 
     // 测试各操作的 operation 字段
     let operations = vec![DsqpOperation::Backup, DsqpOperation::Restore];
 
     for operation in operations {
-        let req = DsqpRequest {
+        let _req = DsqpRequest {
             table: "test_table".to_string(),
             operation,
             backup_path: Some("test.pksb".to_string()),
@@ -507,8 +508,8 @@ fn bug_21_3022_restore_operations_consistency() {
 
 #[test]
 fn bug_21_3023_backup_with_path_traversal() {
-    /// BUG-21-3023: 路径遍历 backup
-    /// 测试目标：验证系统对路径遍历的处理能力
+    // BUG-21-3023: 路径遍历 backup
+    // 测试目标：验证系统对路径遍历的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -527,8 +528,8 @@ fn bug_21_3023_backup_with_path_traversal() {
 
 #[test]
 fn bug_21_3024_restore_with_path_traversal() {
-    /// BUG-21-3024: 路径遍历 restore
-    /// 测试目标：验证系统对路径遍历的处理能力
+    // BUG-21-3024: 路径遍历 restore
+    // 测试目标：验证系统对路径遍历的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -547,8 +548,8 @@ fn bug_21_3024_restore_with_path_traversal() {
 
 #[test]
 fn bug_21_3025_backup_with_very_long_extension() {
-    /// BUG-21-3025: 超长扩展名 backup
-    /// 测试目标：验证系统对超长扩展名的处理能力
+    // BUG-21-3025: 超长扩展名 backup
+    // 测试目标：验证系统对超长扩展名的处理能力
     let executor = create_test_executor();
 
     let long_ext = format!(".{}", "x".repeat(10000));
@@ -570,8 +571,8 @@ fn bug_21_3025_backup_with_very_long_extension() {
 
 #[test]
 fn bug_21_3026_restore_without_extension() {
-    /// BUG-21-3026: 无扩展名 restore
-    /// 测试目标：验证系统对无扩展名文件的处理能力
+    // BUG-21-3026: 无扩展名 restore
+    // 测试目标：验证系统对无扩展名文件的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -590,8 +591,8 @@ fn bug_21_3026_restore_without_extension() {
 
 #[test]
 fn bug_21_3027_backup_with_windows_style_path() {
-    /// BUG-21-3027: Windows 风格路径 backup
-    /// 测试目标：验证系统对 Windows 风格路径的处理能力
+    // BUG-21-3027: Windows 风格路径 backup
+    // 测试目标：验证系统对 Windows 风格路径的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -610,8 +611,8 @@ fn bug_21_3027_backup_with_windows_style_path() {
 
 #[test]
 fn bug_21_3028_restore_with_windows_style_path() {
-    /// BUG-21-3028: Windows 风格路径 restore
-    /// 测试目标：验证系统对 Windows 风格路径的处理能力
+    // BUG-21-3028: Windows 风格路径 restore
+    // 测试目标：验证系统对 Windows 风格路径的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -630,8 +631,8 @@ fn bug_21_3028_restore_with_windows_style_path() {
 
 #[test]
 fn bug_21_3029_backup_with_unc_path() {
-    /// BUG-21-3029: UNC 路径 backup
-    /// 测试目标：验证系统对 UNC 路径的处理能力
+    // BUG-21-3029: UNC 路径 backup
+    // 测试目标：验证系统对 UNC 路径的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -650,8 +651,8 @@ fn bug_21_3029_backup_with_unc_path() {
 
 #[test]
 fn bug_21_3030_restore_with_unc_path() {
-    /// BUG-21-3030: UNC 路径 restore
-    /// 测试目标：验证系统对 UNC 路径的处理能力
+    // BUG-21-3030: UNC 路径 restore
+    // 测试目标：验证系统对 UNC 路径的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {

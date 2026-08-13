@@ -129,7 +129,7 @@ pub(crate) fn parse_value_to_json_with_types(
     field_types: &[crate::entity::FieldType],
 ) -> Option<serde_json::Value> {
     use crate::storage::binary_codec::FORMAT_V3;
-    use crate::storage::bitcask::format::{FORMAT_BINCODE, FORMAT_V2};
+    
 
     if value.len() > 9 && value[0] == FORMAT_V3 {
         // V3 typeless 格式：需要 field_names + field_types
@@ -194,8 +194,8 @@ pub fn build_sorted_indexes(
                 }
                 Ok(Record::Insert { ns_id, value, .. }) => {
                     let schema = ns_schemas.get(&ns_id);
-                    if let Some(row) = parse_value_to_json(value, schema) {
-                        if let Some(obj) = row.as_object() {
+                    if let Some(row) = parse_value_to_json(value, schema)
+                        && let Some(obj) = row.as_object() {
                             for (field, val) in obj {
                                 field_zone.update_from_value(field, val);
                                 field_zones_by_ns
@@ -210,7 +210,6 @@ pub fn build_sorted_indexes(
                                 }
                             }
                         }
-                    }
                 }
                 Ok(_) => {}
                 Err(_) => {}

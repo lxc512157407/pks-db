@@ -21,7 +21,7 @@ use pks_db::storage::pks_backend::{CompactValue, SmallStr};
 use serde_json::json;
 use std::collections::HashMap;
 
-/// 创建测试用的 PaxTable
+// 创建测试用的 PaxTable
 fn create_test_table(field_count: usize) -> PaxTable {
     let fields: Vec<FieldDef> = (0..field_count)
         .map(|i| FieldDef {
@@ -51,8 +51,8 @@ fn create_test_table(field_count: usize) -> PaxTable {
 
 #[test]
 fn bug_19_1001_flush_empty_buffer_compact() {
-    /// BUG-19-1001: flush 空 buffer_compact
-    /// 测试目标：验证系统对空 buffer flush 的处理能力
+    // BUG-19-1001: flush 空 buffer_compact
+    // 测试目标：验证系统对空 buffer flush 的处理能力
     let mut table = create_test_table(2);
 
     // Buffer 是空的
@@ -67,8 +67,8 @@ fn bug_19_1001_flush_empty_buffer_compact() {
 
 #[test]
 fn bug_19_1002_flush_empty_buffer() {
-    /// BUG-19-1002: flush 空 buffer（JSON 路径）
-    /// 测试目标：验证系统对空 buffer flush 的处理能力
+    // BUG-19-1002: flush 空 buffer（JSON 路径）
+    // 测试目标：验证系统对空 buffer flush 的处理能力
     let mut table = create_test_table(2);
 
     // Buffer 是空的
@@ -83,8 +83,8 @@ fn bug_19_1002_flush_empty_buffer() {
 
 #[test]
 fn bug_19_1003_flush_single_row_compact() {
-    /// BUG-19-1003: flush 单行 buffer_compact
-    /// 测试目标：验证系统对单行 flush 的处理能力
+    // BUG-19-1003: flush 单行 buffer_compact
+    // 测试目标：验证系统对单行 flush 的处理能力
     let mut table = create_test_table(2);
 
     let values = vec![
@@ -108,8 +108,8 @@ fn bug_19_1003_flush_single_row_compact() {
 
 #[test]
 fn bug_19_1004_flush_single_row_buffer() {
-    /// BUG-19-1004: flush 单行 buffer（JSON 路径）
-    /// 测试目标：验证系统对单行 flush 的处理能力
+    // BUG-19-1004: flush 单行 buffer（JSON 路径）
+    // 测试目标：验证系统对单行 flush 的处理能力
     let mut table = create_test_table(2);
 
     let mut values = HashMap::new();
@@ -132,14 +132,14 @@ fn bug_19_1004_flush_single_row_buffer() {
 
 #[test]
 fn bug_19_1005_flush_multiple_rows_compact() {
-    /// BUG-19-1005: flush 多行 buffer_compact
-    /// 测试目标：验证系统对多行 flush 的处理能力
+    // BUG-19-1005: flush 多行 buffer_compact
+    // 测试目标：验证系统对多行 flush 的处理能力
     let mut table = create_test_table(2);
 
     for i in 0..10 {
         let values = vec![
             CompactValue::SmallStr(SmallStr::new(&format!("value{}", i)).unwrap()),
-            CompactValue::I64(i as i64),
+            CompactValue::I64(i),
         ];
         table.insert_compact_row(i, &values);
     }
@@ -159,8 +159,8 @@ fn bug_19_1005_flush_multiple_rows_compact() {
 
 #[test]
 fn bug_19_1006_flush_multiple_rows_buffer() {
-    /// BUG-19-1006: flush 多行 buffer（JSON 路径）
-    /// 测试目标：验证系统对多行 flush 的处理能力
+    // BUG-19-1006: flush 多行 buffer（JSON 路径）
+    // 测试目标：验证系统对多行 flush 的处理能力
     let mut table = create_test_table(2);
 
     for i in 0..10 {
@@ -185,8 +185,8 @@ fn bug_19_1006_flush_multiple_rows_buffer() {
 
 #[test]
 fn bug_19_1007_flush_with_null_values_compact() {
-    /// BUG-19-1007: flush 包含 null 值的 buffer_compact
-    /// 测试目标：验证系统对 null 值的处理能力
+    // BUG-19-1007: flush 包含 null 值的 buffer_compact
+    // 测试目标：验证系统对 null 值的处理能力
     let mut table = create_test_table(2);
 
     let values = vec![
@@ -203,8 +203,8 @@ fn bug_19_1007_flush_with_null_values_compact() {
 
 #[test]
 fn bug_19_1008_flush_with_null_values_buffer() {
-    /// BUG-19-1008: flush 包含 null 值的 buffer
-    /// 测试目标：验证系统对 null 值的处理能力
+    // BUG-19-1008: flush 包含 null 值的 buffer
+    // 测试目标：验证系统对 null 值的处理能力
     let mut table = create_test_table(2);
 
     let mut values = HashMap::new();
@@ -220,8 +220,8 @@ fn bug_19_1008_flush_with_null_values_buffer() {
 
 #[test]
 fn bug_19_1009_flush_with_unicode_compact() {
-    /// BUG-19-1009: flush 包含 Unicode 的 buffer_compact
-    /// 测试目标：验证系统对 Unicode 的处理能力
+    // BUG-19-1009: flush 包含 Unicode 的 buffer_compact
+    // 测试目标：验证系统对 Unicode 的处理能力
     let mut table = create_test_table(2);
 
     let values = vec![
@@ -238,8 +238,8 @@ fn bug_19_1009_flush_with_unicode_compact() {
 
 #[test]
 fn bug_19_1010_flush_with_unicode_buffer() {
-    /// BUG-19-1010: flush 包含 Unicode 的 buffer
-    /// 测试目标：验证系统对 Unicode 的处理能力
+    // BUG-19-1010: flush 包含 Unicode 的 buffer
+    // 测试目标：验证系统对 Unicode 的处理能力
     let mut table = create_test_table(2);
 
     let mut values = HashMap::new();
@@ -255,8 +255,8 @@ fn bug_19_1010_flush_with_unicode_buffer() {
 
 #[test]
 fn bug_19_1011_flush_with_zero_key_compact() {
-    /// BUG-19-1011: flush 包含零键的 buffer_compact
-    /// 测试目标：验证系统对零键的处理能力
+    // BUG-19-1011: flush 包含零键的 buffer_compact
+    // 测试目标：验证系统对零键的处理能力
     let mut table = create_test_table(2);
 
     let values = vec![
@@ -270,13 +270,13 @@ fn bug_19_1011_flush_with_zero_key_compact() {
     assert_eq!(table.blocks.len(), 1);
 
     // 验证键索引
-    assert!(table.key_index.contains_key(&0));
+    assert!(table.key_index.get(0).is_some());
 }
 
 #[test]
 fn bug_19_1012_flush_with_negative_key_compact() {
-    /// BUG-19-1012: flush 包含负数键的 buffer_compact
-    /// 测试目标：验证系统对负数键的处理能力
+    // BUG-19-1012: flush 包含负数键的 buffer_compact
+    // 测试目标：验证系统对负数键的处理能力
     let mut table = create_test_table(2);
 
     let values = vec![
@@ -290,13 +290,13 @@ fn bug_19_1012_flush_with_negative_key_compact() {
     assert_eq!(table.blocks.len(), 1);
 
     // 验证键索引
-    assert!(table.key_index.contains_key(&-1));
+    assert!(table.key_index.get(-1).is_some());
 }
 
 #[test]
 fn bug_19_1013_flush_with_max_key_compact() {
-    /// BUG-19-1013: flush 包含 i64::MAX 键的 buffer_compact
-    /// 测试目标：验证系统对最大键的处理能力
+    // BUG-19-1013: flush 包含 i64::MAX 键的 buffer_compact
+    // 测试目标：验证系统对最大键的处理能力
     let mut table = create_test_table(2);
 
     let values = vec![
@@ -310,13 +310,13 @@ fn bug_19_1013_flush_with_max_key_compact() {
     assert_eq!(table.blocks.len(), 1);
 
     // 验证键索引
-    assert!(table.key_index.contains_key(&i64::MAX));
+    assert!(table.key_index.get(i64::MAX).is_some());
 }
 
 #[test]
 fn bug_19_1014_flush_with_min_key_compact() {
-    /// BUG-19-1014: flush 包含 i64::MIN 键的 buffer_compact
-    /// 测试目标：验证系统对最小键的处理能力
+    // BUG-19-1014: flush 包含 i64::MIN 键的 buffer_compact
+    // 测试目标：验证系统对最小键的处理能力
     let mut table = create_test_table(2);
 
     let values = vec![
@@ -330,13 +330,13 @@ fn bug_19_1014_flush_with_min_key_compact() {
     assert_eq!(table.blocks.len(), 1);
 
     // 验证键索引
-    assert!(table.key_index.contains_key(&i64::MIN));
+    assert!(table.key_index.get(i64::MIN).is_some());
 }
 
 #[test]
 fn bug_19_1015_flush_empty_schema_compact() {
-    /// BUG-19-1015: flush 空 schema 的 buffer_compact
-    /// 测试目标：验证系统对空 schema flush 的处理能力
+    // BUG-19-1015: flush 空 schema 的 buffer_compact
+    // 测试目标：验证系统对空 schema flush 的处理能力
     let mut table = create_test_table(0);
 
     // 插入空值
@@ -351,8 +351,8 @@ fn bug_19_1015_flush_empty_schema_compact() {
 
 #[test]
 fn bug_19_1016_flush_column_mismatch_compact() {
-    /// BUG-19-1016: flush 字段数不匹配的 buffer_compact
-    /// 测试目标：验证系统对字段数不匹配的处理能力
+    // BUG-19-1016: flush 字段数不匹配的 buffer_compact
+    // 测试目标：验证系统对字段数不匹配的处理能力
     let mut table = create_test_table(2);
 
     // 插入比 schema 更多字段的值
@@ -372,8 +372,8 @@ fn bug_19_1016_flush_column_mismatch_compact() {
 
 #[test]
 fn bug_19_1017_flush_column_mismatch_buffer() {
-    /// BUG-19-1017: flush 字段数不匹配的 buffer
-    /// 测试目标：验证系统对字段数不匹配的处理能力
+    // BUG-19-1017: flush 字段数不匹配的 buffer
+    // 测试目标：验证系统对字段数不匹配的处理能力
     let mut table = create_test_table(2);
 
     let mut values = HashMap::new();
@@ -390,8 +390,8 @@ fn bug_19_1017_flush_column_mismatch_buffer() {
 
 #[test]
 fn bug_19_1018_flush_with_very_long_string_compact() {
-    /// BUG-19-1018: flush 包含超长字符串的 buffer_compact
-    /// 测试目标：验证系统对超长字符串的处理能力
+    // BUG-19-1018: flush 包含超长字符串的 buffer_compact
+    // 测试目标：验证系统对超长字符串的处理能力
     let mut table = create_test_table(2);
 
     let long_string = "a".repeat(10000);
@@ -408,8 +408,8 @@ fn bug_19_1018_flush_with_very_long_string_compact() {
 
 #[test]
 fn bug_19_1019_flush_with_very_long_string_buffer() {
-    /// BUG-19-1019: flush 包含超长字符串的 buffer
-    /// 测试目标：验证系统对超长字符串的处理能力
+    // BUG-19-1019: flush 包含超长字符串的 buffer
+    // 测试目标：验证系统对超长字符串的处理能力
     let mut table = create_test_table(2);
 
     let long_string = "a".repeat(10000);
@@ -425,8 +425,8 @@ fn bug_19_1019_flush_with_very_long_string_buffer() {
 
 #[test]
 fn bug_19_1020_double_flush_compact() {
-    /// BUG-19-1020: 双重 flush buffer_compact
-    /// 测试目标：验证系统对重复 flush 的处理能力
+    // BUG-19-1020: 双重 flush buffer_compact
+    // 测试目标：验证系统对重复 flush 的处理能力
     let mut table = create_test_table(2);
 
     let values = vec![
@@ -447,8 +447,8 @@ fn bug_19_1020_double_flush_compact() {
 
 #[test]
 fn bug_19_1021_double_flush_buffer() {
-    /// BUG-19-1021: 双重 flush buffer
-    /// 测试目标：验证系统对重复 flush 的处理能力
+    // BUG-19-1021: 双重 flush buffer
+    // 测试目标：验证系统对重复 flush 的处理能力
     let mut table = create_test_table(2);
 
     let mut values = HashMap::new();
@@ -468,8 +468,8 @@ fn bug_19_1021_double_flush_buffer() {
 
 #[test]
 fn bug_19_1022_alternating_flush_compact() {
-    /// BUG-19-1022: 交替 flush compact 和 buffer
-    /// 测试目标：验证系统对交替 flush 的处理能力
+    // BUG-19-1022: 交替 flush compact 和 buffer
+    // 测试目标：验证系统对交替 flush 的处理能力
     let mut table = create_test_table(2);
 
     // 插入 compact 行
@@ -495,8 +495,8 @@ fn bug_19_1022_alternating_flush_compact() {
 
 #[test]
 fn bug_19_1023_flush_with_all_null_compact() {
-    /// BUG-19-1023: flush 全 null 值的 buffer_compact
-    /// 测试目标：验证系统对全 null 值的处理能力
+    // BUG-19-1023: flush 全 null 值的 buffer_compact
+    // 测试目标：验证系统对全 null 值的处理能力
     let mut table = create_test_table(3);
 
     let values = vec![CompactValue::Null, CompactValue::Null, CompactValue::Null];
@@ -515,8 +515,8 @@ fn bug_19_1023_flush_with_all_null_compact() {
 
 #[test]
 fn bug_19_1024_flush_with_all_null_buffer() {
-    /// BUG-19-1024: flush 全 null 值的 buffer
-    /// 测试目标：验证系统对全 null 值的处理能力
+    // BUG-19-1024: flush 全 null 值的 buffer
+    // 测试目标：验证系统对全 null 值的处理能力
     let mut table = create_test_table(3);
 
     let mut values = HashMap::new();
@@ -538,8 +538,8 @@ fn bug_19_1024_flush_with_all_null_buffer() {
 
 #[test]
 fn bug_19_1025_flush_preserves_order_compact() {
-    /// BUG-19-1025: flush 保留插入顺序（buffer_compact）
-    /// 测试目标：验证 flush 后的键顺序
+    // BUG-19-1025: flush 保留插入顺序（buffer_compact）
+    // 测试目标：验证 flush 后的键顺序
     let mut table = create_test_table(2);
 
     for i in 0..10 {
@@ -561,8 +561,8 @@ fn bug_19_1025_flush_preserves_order_compact() {
 
 #[test]
 fn bug_19_1026_flush_preserves_order_buffer() {
-    /// BUG-19-1026: flush 保留插入顺序（buffer）
-    /// 测试目标：验证 flush 后的键顺序
+    // BUG-19-1026: flush 保留插入顺序（buffer）
+    // 测试目标：验证 flush 后的键顺序
     let mut table = create_test_table(2);
 
     for i in 0..10 {
@@ -583,15 +583,15 @@ fn bug_19_1026_flush_preserves_order_buffer() {
 
 #[test]
 fn bug_19_1027_flush_with_mixed_types_compact() {
-    /// BUG-19-1027: flush 包含混合类型的 buffer_compact
-    /// 测试目标：验证系统对混合类型的处理能力
+    // BUG-19-1027: flush 包含混合类型的 buffer_compact
+    // 测试目标：验证系统对混合类型的处理能力
     let mut table = create_test_table(5);
 
     let values = vec![
         CompactValue::SmallStr(SmallStr::new("string").unwrap()),
         CompactValue::I64(42),
         CompactValue::U64(99),
-        CompactValue::F64(3.14),
+        CompactValue::F64(std::f64::consts::PI),
         CompactValue::Bool(true),
     ];
     table.insert_compact_row(1, &values);
@@ -603,8 +603,8 @@ fn bug_19_1027_flush_with_mixed_types_compact() {
 
 #[test]
 fn bug_19_1028_flush_updates_key_index_compact() {
-    /// BUG-19-1028: flush 更新键索引（buffer_compact）
-    /// 测试目标：验证 flush 后键索引的正确性
+    // BUG-19-1028: flush 更新键索引（buffer_compact）
+    // 测试目标：验证 flush 后键索引的正确性
     let mut table = create_test_table(2);
 
     let values = vec![
@@ -616,18 +616,18 @@ fn bug_19_1028_flush_updates_key_index_compact() {
     table.flush_buffer_compact();
 
     // 验证键索引
-    let location = table.key_index.get(&123);
+    let location = table.key_index.get(123);
     assert!(location.is_some());
 
-    let &(block_idx, offset) = location.unwrap();
+    let (block_idx, offset) = location.unwrap();
     assert_eq!(block_idx, 0);
     assert_eq!(offset, 0);
 }
 
 #[test]
 fn bug_19_1029_flush_updates_total_rows_compact() {
-    /// BUG-19-1029: flush 更新 total_rows（buffer_compact）
-    /// 测试目标：验证 flush 后 total_rows 的正确性
+    // BUG-19-1029: flush 更新 total_rows（buffer_compact）
+    // 测试目标：验证 flush 后 total_rows 的正确性
     let mut table = create_test_table(2);
 
     for i in 0..5 {
@@ -646,8 +646,8 @@ fn bug_19_1029_flush_updates_total_rows_compact() {
 
 #[test]
 fn bug_19_1030_flush_with_special_chars_buffer() {
-    /// BUG-19-1030: flush 包含特殊字符的 buffer
-    /// 测试目标：验证系统对特殊字符的处理能力
+    // BUG-19-1030: flush 包含特殊字符的 buffer
+    // 测试目标：验证系统对特殊字符的处理能力
     let mut table = create_test_table(2);
 
     let mut values = HashMap::new();

@@ -191,13 +191,12 @@ impl FaultyTransport {
         }
 
         // 3. delay 判定
-        if self.config.delay_rate > 0.0 && self.config.delay_ms > 0 {
-            if rng.next_f64() < self.config.delay_rate {
+        if self.config.delay_rate > 0.0 && self.config.delay_ms > 0
+            && rng.next_f64() < self.config.delay_rate {
                 let delay = rng.next_range(self.config.delay_ms) + 1;
                 stats.delayed += 1;
                 return Ok(Some(delay));
             }
-        }
 
         Ok(None)
     }

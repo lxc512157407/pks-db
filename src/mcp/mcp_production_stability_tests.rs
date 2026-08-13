@@ -151,7 +151,7 @@ fn nin_clause_excessive_size_degraded() {
     let op = parse_filter("id", &filter_val);
     match op {
         FilterOp::Eq(ref v) if v.is_null() => { /* 正确降级 */ }
-        FilterOp::Nin(ref arr) => panic!("超限 $nin 不应保留数组"),
+        FilterOp::Nin(_arr) => panic!("超限 $nin 不应保留数组"),
         other => panic!("超限 $nin 应降级为 Eq(Null)，实际: {:?}", other),
     }
 }

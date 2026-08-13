@@ -37,6 +37,7 @@ fn unique(prefix: &str) -> String {
 }
 
 /// 构造最小 Row fixture（单列 I64 值）。
+#[allow(dead_code)]
 fn make_row(key: i64, val: i64) -> Row {
     Row {
         key,

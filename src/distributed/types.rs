@@ -173,9 +173,11 @@ WalLsn(0),
 ///
 /// 参见 [plans/分布式.md §三-3.3](file:///f:/datachain/pks-db/plans/分布式.md) 复制确认级别。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Default)]
 pub enum AckLevel {
     /// 等多数派确认（默认）。RPO = 0。
     /// 返回时机：本地 fsync 完成 **且** majority ACK 收到。
+    #[default]
     Majority,
     /// 只等 Leader 本地 fsync，复制异步进行。延迟接近单机。
     /// ⚠️ Leader 宕机时可能静默丢失最后若干窗口的数据。
@@ -189,11 +191,6 @@ pub enum AckLevel {
     Parallel,
 }
 
-impl Default for AckLevel {
-    fn default() -> Self {
-        Self::Majority
-    }
-}
 
 impl AckLevel {
     /// 两条 AckLevel 的"更严格"判断
@@ -379,11 +376,7 @@ impl ClusterConfig {
             }
         }
         self.replication.node_count = self.nodes.len();
-        if self.nodes.len() <= 1 {
-            self.replication.single_node = true;
-        } else {
-            self.replication.single_node = false;
-        }
+        self.replication.single_node = self.nodes.len() <= 1;
         self.nodes.len()
     }
 

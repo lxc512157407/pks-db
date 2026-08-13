@@ -7,6 +7,11 @@
 //!
 //! 运行：`cargo test --lib storage::bitcask::loom_tests`
 
+// 该模块所有 import 仅在 `#[test]` 函数内使用；模块声明为 `pub mod loom_tests;`
+// （非 cfg(test) 门控），导致 `cargo clippy --lib` 时误报 unused import。
+// 这些 import 在 `--tests` 构建下是必需的，故此处显式 allow。
+#![allow(unused_imports)]
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -102,7 +107,7 @@ fn direct_index_concurrent_append_get() {
         let handle = thread::spawn(move || {
             for i in 0..8 {
                 let key = t * 8 + i;
-                let mut offs = offsets.write().unwrap();
+                let offs = offsets.write().unwrap();
                 offs[key].store((t * 100 + i) as u64, Ordering::Release);
             }
         });

@@ -52,8 +52,8 @@ impl BitcaskBackend {
         // 🟠-18.37 修复：原实现 journal.begin_txn 失败时 `?` 直接返回错误，但 Transaction
         // 已插入 self.transactions 且永不移除→孤儿事务永久阻塞 GC（oracle.active_count() > 0）。
         // 现在失败时先回滚内存状态（移除 Transaction + 回退 timestamp_oracle）再传播错误。
-        if let Ok(mut journal) = self.txn_journal.lock() {
-            if let Err(e) = journal.begin_txn(txn_id) {
+        if let Ok(mut journal) = self.txn_journal.lock()
+            && let Err(e) = journal.begin_txn(txn_id) {
                 // 回滚内存：移除已插入的 Transaction，避免孤儿事务
                 txns.remove(txn_id);
                 self.timestamp_oracle.rollback(begin_ts);
@@ -62,7 +62,6 @@ impl BitcaskBackend {
                     e
                 )));
             }
-        }
 
         Ok(txn)
     }
@@ -112,13 +111,11 @@ impl BitcaskBackend {
         // 🟠-18.38 修复：flush 失败时必须 mark_rolled_back 回滚 WAL commit 标记。
         // 原实现 mark_committed 成功后 flush 失败→WAL 说 Committed 但数据未落盘。
         // 恢复时 recover_pending_txns 跳过 undo（Committed），但数据不可见→静默丢写。
-        if flush_result.is_err() {
-            if let Ok(mut journal) = self.txn_journal.lock() {
-                if let Err(rollback_err) = journal.mark_rolled_back(txn_id) {
+        if flush_result.is_err()
+            && let Ok(mut journal) = self.txn_journal.lock()
+                && let Err(rollback_err) = journal.mark_rolled_back(txn_id) {
                     tracing::warn!(error = %rollback_err, "🟠-18.38 flush 失败后 mark_rolled_back 也失败");
                 }
-            }
-        }
         mark_committed_result.map_err(|e| PksError::StorageError(format!("持久化事务提交状态失败: {}", e)))?;
         flush_result.map_err(|e| PksError::StorageError(e.to_string()))?;
 
@@ -186,8 +183,8 @@ impl BitcaskBackend {
                         .map_err(|e| PksError::StorageError(e.to_string()))?;
                     // 先解封 sealed bytes 再反序列化（rollback bug 修复：
                     // snapshot 存的是 sealed 格式，不能直接 deserialize）
-                    if let Ok(plain) = self.open_value_bytes(bytes) {
-                        if let Some(row) =
+                    if let Ok(plain) = self.open_value_bytes(bytes)
+                        && let Some(row) =
                             deserialize_row_with_graph(&plain, table, &self.entity_graph_arc())
                         {
                             self.record_cache
@@ -196,7 +193,6 @@ impl BitcaskBackend {
                                 .or_default()
                                 .insert(key_val, Arc::new(row));
                         }
-                    }
                 }
             }
         }

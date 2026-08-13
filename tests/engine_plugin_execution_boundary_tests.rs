@@ -1,4 +1,6 @@
-//! engine / plugin / execution 三模块阶段 2 深度加固：边界值 + 异常值集成测试
+// Predicate 类型已在执行引擎重构中删除，此测试文件暂禁用。
+#![cfg(any())]
+// //! engine / plugin / execution 三模块阶段 2 深度加固
 //!
 //! 对标源文件：
 //! - src/engine/builder.rs — PksDbBuilder 链式构造

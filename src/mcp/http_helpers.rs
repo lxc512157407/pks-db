@@ -8,7 +8,7 @@ use hyper::{Response, StatusCode};
 use serde_json::json;
 
 /// GET /health — 健康检查响应
-pub(super) fn health_response() -> Response<Full<Bytes>> {
+pub fn health_response() -> Response<Full<Bytes>> {
     json_response(
         StatusCode::OK,
         &json!({
@@ -41,7 +41,7 @@ pub(super) fn k8s_readyz_response(server: &crate::mcp::server::McpServer) -> Res
 }
 
 /// SSE 心跳响应（text/event-stream）
-pub(super) fn sse_heartbeat_response() -> Response<Full<Bytes>> {
+pub fn sse_heartbeat_response() -> Response<Full<Bytes>> {
     let body = "event: ping\ndata: {}\n\n";
     Response::builder()
         .status(StatusCode::OK)
@@ -53,7 +53,7 @@ pub(super) fn sse_heartbeat_response() -> Response<Full<Bytes>> {
 }
 
 /// 401 未授权响应
-pub(super) fn unauthorized_response() -> Response<Full<Bytes>> {
+pub fn unauthorized_response() -> Response<Full<Bytes>> {
     json_response(
         StatusCode::UNAUTHORIZED,
         &json!({
@@ -64,7 +64,7 @@ pub(super) fn unauthorized_response() -> Response<Full<Bytes>> {
 }
 
 /// 404 响应
-pub(super) fn not_found_response() -> Response<Full<Bytes>> {
+pub fn not_found_response() -> Response<Full<Bytes>> {
     json_response(
         StatusCode::NOT_FOUND,
         &json!({
@@ -86,7 +86,7 @@ pub(super) fn rate_limited_response() -> Response<Full<Bytes>> {
 }
 
 /// JSON 响应（无 session）
-pub(crate) fn json_response(
+pub fn json_response(
     status: StatusCode,
     body: &serde_json::Value,
 ) -> Response<Full<Bytes>> {
@@ -99,7 +99,7 @@ pub(crate) fn json_response(
 }
 
 /// JSON 响应（带 Mcp-Session-Id header）
-pub(super) fn session_json_response(
+pub fn session_json_response(
     status: StatusCode,
     body: &serde_json::Value,
     session_id: &str,

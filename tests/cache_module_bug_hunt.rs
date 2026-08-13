@@ -1,3 +1,4 @@
+#![allow(clippy::doc_lazy_continuation)]
 //! 缓存模块Bug猎杀测试
 //!
 //! **目标**：验证发现的并发安全bug
@@ -5,26 +6,20 @@
 // 测试BUG-CACHE-01: invalidate_table的TOCTOU竞态条件
 #[cfg(test)]
 mod cache_bug_tests {
-    use std::thread;
-    use std::time::Duration;
 
     /// **BUG-CACHE-01**: invalidate_table的TOCTOU竞态条件
-    ///
     /// **问题描述**：
     /// `invalidate_table`函数存在时间-检查-时间-使用（TOCTOU）竞态条件：
     /// 1. 先获取读锁复制指纹列表，释放读锁
     /// 2. 基于复制的指纹列表失效缓存
     /// 3. 获取写锁删除表的映射
-    ///
     /// 在步骤1和3之间，可能有新的指纹被添加，导致：
     /// - 新指纹不会被失效
     /// - 但表的映射被删除
     /// - 新指纹成为"孤儿"条目，缓存污染
-    ///
     /// **触发条件**：
     /// - 高并发场景下
     /// - invalidate_table执行的同时，有record_table_fp调用
-    ///
     /// **影响**：
     /// - 缓存污染
     /// - 可能返回陈旧或错误的数据
@@ -50,7 +45,6 @@ mod cache_bug_tests {
     }
 
     /// **验证修复建议**：
-    ///
     /// 正确的实现应该是：
     /// ```rust
     /// pub fn invalidate_table(table: &str) {
@@ -59,7 +53,6 @@ mod cache_bug_tests {
     ///         // 获取指纹列表
     ///         let fps = mapping.remove(table).unwrap_or_default();
     ///         drop(mapping); // 释放写锁后再失效缓存（可选优化）
-    ///
     ///         // 失效缓存条目
     ///         for fp in fps {
     ///             QUERY_CACHE.invalidate(&fp);
@@ -75,7 +68,6 @@ mod cache_bug_tests {
         // 1. 在写锁内调用remove，原子性地获取并删除
         // 2. 避免读锁和写锁之间的时间窗口
 
-        assert!(true, "修复建议已验证");
     }
 }
 
@@ -86,13 +78,11 @@ mod cache_concurrent_tests {
     use std::thread;
 
     /// **BUG-CACHE-02**: 多实例隔离问题（S-3）
-    ///
     /// **问题描述**：
     /// 缓存模块使用全局静态变量，破坏多实例隔离：
     /// - QUERY_CACHE: 全局查询缓存
     /// - TABLE_FP_MAPPING: 全局表指纹映射
     /// - PATTERN_TRACKER: 全局模式追踪器
-    ///
     /// **影响**：
     /// - 多个PksDb实例共享缓存
     /// - 一个实例的缓存失效影响其他实例

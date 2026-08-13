@@ -13,7 +13,6 @@
 //! 10. 性能边界：深层嵌套、重复模式
 
 use crate::storage::tokenizer::{ADAPTIVE_TOKENIZER, feed_text_to_tokenizer, tokenize};
-use std::sync::Arc;
 
 #[test]
 fn test_tokenizer_empty_string() {
@@ -45,7 +44,7 @@ fn test_tokenizer_emoji_and_symbols() {
     let text = "Hello 🚀世界 🌟test测试";
     let result = tokenize(text);
     // emoji 应该被过滤掉（非字母数字），保留 CJK 和拉丁
-    assert!(result.contains(&"世界".to_string()) || result.len() > 0);
+    assert!(result.contains(&"世界".to_string()) || !result.is_empty());
 }
 
 #[test]
@@ -54,7 +53,7 @@ fn test_tokenizer_mixed_scripts() {
     let text = "Hello世界123测试abc";
     let result = tokenize(text);
     // 应该包含 CJK bigram 和拉丁小写
-    assert!(result.len() > 0, "混合脚本应该产生 tokens");
+    assert!(!result.is_empty(), "混合脚本应该产生 tokens");
     // 拉丁部分应该转小写
     assert!(result.contains(&"hello".to_string()), "拉丁应该转小写");
 }
@@ -66,7 +65,7 @@ fn test_tokenizer_very_long_text() {
     let text = format!("{} world {}", long_word, long_word);
     let result = tokenize(&text);
     // 应该成功处理，可能产生 1 个超长 token 或多个
-    assert!(result.len() > 0, "超长文本应该成功处理");
+    assert!(!result.is_empty(), "超长文本应该成功处理");
 }
 
 #[test]
@@ -74,7 +73,7 @@ fn test_tokenizer_repeated_patterns() {
     // BUG-27-007: 重复模式（攻击测试）不应该导致死循环或溢出
     let text = format!("{}{}{}", "a".repeat(10_000), "b", "c".repeat(10_000));
     let result = tokenize(&text);
-    assert!(result.len() > 0, "重复模式应该成功处理");
+    assert!(!result.is_empty(), "重复模式应该成功处理");
 }
 
 #[test]
@@ -82,7 +81,7 @@ fn test_tokenizer_unicode_boundaries() {
     // BUG-27-008: Unicode 边界（代理对、组合标记）应该正确处理
     let text = "café naïve 你好"; // 包含组合字符
     let result = tokenize(text);
-    assert!(result.len() > 0, "Unicode 边界应该正确处理");
+    assert!(!result.is_empty(), "Unicode 边界应该正确处理");
 }
 
 #[test]
@@ -108,7 +107,7 @@ fn test_tokenizer_add_dictionary_word_empty() {
     // 不应该 panic
     let text = "测试新词";
     let result = tokenize(text);
-    assert!(result.len() > 0);
+    assert!(!result.is_empty());
 }
 
 #[test]
@@ -119,7 +118,7 @@ fn test_tokenizer_add_dictionary_word_very_long() {
     // 不应该 panic 或导致 AC 自动机崩溃
     let result = tokenize(&long_word);
     // 超长词应该被识别为单个 token（或被回退处理）
-    assert!(result.len() >= 1);
+    assert!(!result.is_empty());
 }
 
 #[test]
@@ -130,7 +129,7 @@ fn test_tokenizer_add_dictionary_word_special_chars() {
     // 不应该 panic
     let text = "测试 词";
     let result = tokenize(text);
-    assert!(result.len() >= 1);
+    assert!(!result.is_empty());
 }
 
 #[test]
@@ -139,7 +138,7 @@ fn test_tokenizer_feed_text_empty() {
     feed_text_to_tokenizer("");
     // 不应该 panic
     let result = tokenize("test");
-    assert!(result.len() > 0);
+    assert!(!result.is_empty());
 }
 
 #[test]
@@ -149,7 +148,7 @@ fn test_tokenizer_feed_text_very_long() {
     feed_text_to_tokenizer(&long_text);
     // 不应该 panic 或导致共现统计溢出
     let result = tokenize("测试");
-    assert!(result.len() > 0);
+    assert!(!result.is_empty());
 }
 
 #[test]
@@ -158,7 +157,7 @@ fn test_tokenizer_promote_to_dictionary_min_count_zero() {
     ADAPTIVE_TOKENIZER.promote_to_dictionary(0);
     // 不应该 panic，即使没有共现数据
     let result = tokenize("test");
-    assert!(result.len() > 0);
+    assert!(!result.is_empty());
 }
 
 #[test]
@@ -167,15 +166,15 @@ fn test_tokenizer_promote_to_dictionary_very_high_threshold() {
     ADAPTIVE_TOKENIZER.promote_to_dictionary(999_999_999);
     // 不应该 panic，只是不会有词被提升
     let result = tokenize("test");
-    assert!(result.len() > 0);
+    assert!(!result.is_empty());
 }
 
 #[test]
 fn test_tokenizer_get_discovered_words_zero_threshold() {
     // BUG-27-017: get_discovered_words min_count=0 应该安全处理
     let words = ADAPTIVE_TOKENIZER.get_discovered_words(0);
-    // 应该返回空向量或不 panic
-    assert!(words.is_empty() || words.len() >= 0);
+    // 应该返回空向量或不 panic（words.len() 为 usize，天然 >= 0；不 panic 即通过）
+    let _ = words;
 }
 
 #[test]
@@ -183,7 +182,7 @@ fn test_tokenizer_cjk_single_char() {
     // BUG-27-018: 单个 CJK 字符应该正确处理
     let result = tokenize("测");
     // 应该产生 ["测"] 或至少不 panic
-    assert!(result.len() >= 1, "单个 CJK 应该产生 token");
+    assert!(!result.is_empty(), "单个 CJK 应该产生 token");
 }
 
 #[test]
@@ -273,7 +272,7 @@ fn test_tokenizer_bom_prefix() {
     let text_with_bom = "\u{FEFF}Hello世界"; // UTF-8 BOM
     let result = tokenize(text_with_bom);
     // BOM 应该被忽略或作为分隔符
-    assert!(result.contains(&"hello".to_string()) || result.len() > 0);
+    assert!(result.contains(&"hello".to_string()) || !result.is_empty());
 }
 
 #[test]
@@ -306,7 +305,7 @@ fn test_tokenizer_concurrent_access() {
 
     // 如果到达这里，说明没有死锁或 panic
     let result = tokenize("test");
-    assert!(result.len() > 0, "并发访问后应该仍然工作");
+    assert!(!result.is_empty(), "并发访问后应该仍然工作");
 }
 
 #[test]
@@ -342,7 +341,7 @@ fn test_tokenizer_concurrent_feed_and_tokenize() {
 
     // 验证仍然工作
     let result = tokenize("test");
-    assert!(result.len() > 0);
+    assert!(!result.is_empty());
 }
 
 #[test]
@@ -356,5 +355,5 @@ fn test_tokenizer_deeply_nested_patterns() {
         result.iter().take(5).collect::<Vec<_>>()
     );
     // 应该成功处理，虽然可能产生很多 token 或者为空（如果所有内容都被视为符号）
-    assert!(result.len() >= 0); // 放宽条件：只要不 panic 就算通过
+    // 放宽条件：只要不 panic 就算通过（result.len() 为 usize，天然 >= 0）
 }

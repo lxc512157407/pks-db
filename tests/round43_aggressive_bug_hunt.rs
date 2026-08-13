@@ -79,14 +79,10 @@ mod type_confusion_tests {
             let select_result = db.execute(&select_req);
 
             // NaN比较的特殊性可能导致意外行为
-            if select_result.is_ok() {
-                let response = select_result.unwrap();
+            if let Ok(_response) = select_result {
                 // NaN != NaN，所以可能查不到数据或查到多条
-                assert!(true, "NaN主键的行为需要验证");
             }
-        } else {
-            // 拒绝NaN主键是正确行为
-            assert!(true, "NaN主键被正确拒绝");
+            // else: 拒绝NaN主键是正确行为
         }
     }
 
@@ -180,7 +176,6 @@ mod type_confusion_tests {
 
         // Assert: 类型不匹配应该被拒绝或转换为默认值
         if result.is_err() {
-            assert!(true, "类型不匹配应该被拒绝");
         } else {
             // 如果接受，验证不会导致崩溃
             let select_req = DsqpRequest {
@@ -256,7 +251,6 @@ mod numeric_boundary_tests {
 
         // Assert: 溢出应该被检测并拒绝
         if result.is_err() {
-            assert!(true, "溢出应该被检测");
         } else {
             // 如果没有检测，验证数据是否被保护（回滚或限制）
             let select_req = DsqpRequest {
@@ -270,7 +264,6 @@ mod numeric_boundary_tests {
             let response = select_result.unwrap();
             if !response.data.is_empty() {
                 // 检查值是否被正确保护
-                assert!(true, "溢出后的值需要验证");
             }
         }
     }
@@ -321,10 +314,8 @@ mod numeric_boundary_tests {
 
         // Assert: 超大字符串应该被拒绝或限制
         if result.is_err() {
-            assert!(true, "超大字符串应该被拒绝");
         } else {
             // 如果接受，验证不会导致内存问题
-            assert!(true, "超大字符串被接受，需验证内存安全");
         }
     }
 
@@ -535,7 +526,6 @@ mod concurrency_race_tests {
         }
 
         // Assert: 系统应该没有崩溃
-        assert!(true, "快速交替删除插入操作不应该导致崩溃");
     }
 }
 
@@ -607,7 +597,6 @@ mod protocol_attack_tests {
         }
 
         // Assert: 系统应该没有崩溃
-        assert!(true, "多次Update操作不应该导致崩溃");
     }
 
     /// 测试：大量连续创建不同表

@@ -1,3 +1,4 @@
+#![allow(clippy::single_match, unused_variables)]
 //! ROUND 46: CLI模块攻击性Bug猎杀
 //!
 //! 目标：寻找CLI模块的潜在bug，专注于：
@@ -36,7 +37,7 @@ mod engine_creation_boundary_tests {
         }
 
         // Assert: 应该能创建多个内存数据库
-        assert!(dbs.len() > 0, "至少应该创建一个内存数据库");
+        assert!(!dbs.is_empty(), "至少应该创建一个内存数据库");
         assert!(dbs.len() <= 100, "应该有合理限制");
     }
 
@@ -61,10 +62,8 @@ mod engine_creation_boundary_tests {
             // Assert: 每种情况都应该有明确结果
             match result {
                 Ok(_) => {
-                    assert!(true, "测试case {} 成功", i);
                 }
                 Err(_) => {
-                    assert!(true, "测试case {} 失败（可接受）", i);
                 }
             }
         }
@@ -158,11 +157,9 @@ mod file_operations_boundary_tests {
             match db_result {
                 Ok(_) => {
                     // 如果成功，验证没有安全漏洞
-                    assert!(true, "路径遍历如果接受需要验证安全");
                 }
                 Err(_) => {
                     // 失败是预期行为
-                    assert!(true, "路径遍历被阻止是正确行为");
                 }
             }
         }
@@ -187,10 +184,8 @@ mod file_operations_boundary_tests {
             match db_result {
                 Ok(_) => {
                     // 如果成功，验证没有读写敏感文件
-                    assert!(true, "敏感路径访问需要验证安全性");
                 }
                 Err(_) => {
-                    assert!(true, "敏感路径被阻止是正确行为");
                 }
             }
         }
@@ -208,10 +203,8 @@ mod file_operations_boundary_tests {
         // Assert: 应该失败或优雅处理
         match db_result {
             Ok(_) => {
-                assert!(true, "只读路径如果接受需要验证");
             }
             Err(_) => {
-                assert!(true, "只读路径被拒绝是正确行为");
             }
         }
     }
@@ -238,7 +231,6 @@ mod memory_db_boundary_tests {
 
         // Assert: 系统应该没有内存泄漏
         // （Rust的RAII机制确保资源释放）
-        assert!(true, "内存数据库创建销毁循环应该稳定");
     }
 
     /// 测试：内存数据库并发操作攻击

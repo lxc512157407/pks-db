@@ -54,18 +54,15 @@ impl std::fmt::Display for ShardId {
 /// | **Range** | 时序数据、日志 | 范围查询高效 | 热点写入（最新分片） |
 /// | **Affinity** | 有外键关联的表组 | JOIN 零跨网络 | 需手动指定亲和组 |
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Default)]
 pub enum ShardStrategy {
     /// 哈希分片：key % shard_count
+    #[default]
     Hash,
     /// 范围分片：按 key 范围分配
     Range,
 }
 
-impl Default for ShardStrategy {
-    fn default() -> Self {
-        Self::Hash
-    }
-}
 
 // ────────────────────────────────────────────────────────────────────────────────
 // 分片配置
@@ -517,7 +514,6 @@ pub fn build_load_aware_shard_map(
                 .skip(offset)
                 .take(candidates.len())
                 .copied()
-                .into_iter()
                 .take(replica_needed)
                 .map(|idx| nodes[idx].id)
                 .collect()
@@ -595,7 +591,7 @@ mod tests {
 
         let map = build_default_shard_map(4, &nodes, 3);
         // 每个 shard 的 3 个成员（leader + 2 followers）应至少跨 2 个 rack
-        for (_sid, p) in &map.placements {
+        for p in map.placements.values() {
             let mut racks: std::collections::HashSet<&str> = std::collections::HashSet::new();
             let leader_rack = nodes.iter().find(|n| n.id == p.leader).and_then(|n| n.rack_id.as_deref());
             if let Some(r) = leader_rack {

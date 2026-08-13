@@ -518,7 +518,7 @@ fn test_saga_compensated_state_boundary() {
     let json = serde_json::to_string(&result_comp).unwrap();
     let restored: SagaResult = serde_json::from_str(&json).unwrap();
 
-    assert_eq!(restored.compensated, true);
+    assert!(restored.compensated);
     assert_eq!(restored.completed_steps, 5);
 }
 
@@ -593,6 +593,6 @@ fn test_saga_result_postcard_serialization() {
         crate::storage::binary_codec::pks_codec::deserialize(&encoded).unwrap();
 
     assert_eq!(restored.total_steps, 10);
-    assert_eq!(restored.compensated, true);
+    assert!(restored.compensated);
     assert_eq!(restored.step_results.len(), 1);
 }

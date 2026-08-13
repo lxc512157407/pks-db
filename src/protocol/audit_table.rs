@@ -189,7 +189,7 @@ pub fn ensure_audit_log_table(
 ) -> PksResult<()> {
     let registered = entity_graph.contains_key(SYS_AUDIT_LOG);
     // storage.scan 判断 namespace 是否存在；Ok = 已有（可能 entity 未注册）
-    let ns_exists = matches!(storage.scan(SYS_AUDIT_LOG), Ok(_));
+    let ns_exists = storage.scan(SYS_AUDIT_LOG).is_ok();
 
     if registered && ns_exists {
         return Ok(()); // 双侧齐备

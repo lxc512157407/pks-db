@@ -211,7 +211,7 @@ fn bughunt07_heavy_fp_rate_le_one() {
 
     let fp_rate = bf.estimated_fp_rate();
     assert!(
-        fp_rate >= 0.0 && fp_rate <= 1.0,
+        (0.0..=1.0).contains(&fp_rate),
         "预估误判率应在 [0,1] 范围内：{}",
         fp_rate
     );

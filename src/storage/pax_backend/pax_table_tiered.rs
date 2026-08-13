@@ -39,8 +39,8 @@ impl super::PaxTable {
         let promoted = self.tiered.promote_block(block_idx);
 
         // If promotion failed and block is in cold tier, try cold recovery
-        if promoted.is_none() && self.tiered.is_cold(block_idx) {
-            if let Some(ref persistence) = self.persistence {
+        if promoted.is_none() && self.tiered.is_cold(block_idx)
+            && let Some(ref persistence) = self.persistence {
                 // 优先用 evict 时记录的真实 handle（ObjectStore/LocalFile/SharedWal 通用）；
                 // 兼容回退：SharedWal 后端（handle = LSN bytes，经 lsn_for 取）。
                 let handle: Option<Vec<u8>> = self
@@ -53,8 +53,8 @@ impl super::PaxTable {
                             .lsn_for(&self.table_name, block_idx)
                             .map(|lsn| lsn.to_le_bytes().to_vec())
                     });
-                if let Some(handle) = handle {
-                    if let Some(warm) = persistence
+                if let Some(handle) = handle
+                    && let Some(warm) = persistence
                         .read_block(&self.table_name, block_idx, &handle)
                         .unwrap_or(None)
                     {
@@ -81,9 +81,7 @@ impl super::PaxTable {
                             return;
                         }
                     }
-                }
             }
-        }
 
         if let Some((columns, keys, deleted, row_count)) = promoted
             && let Some(block) = self.blocks.get_mut(block_idx)

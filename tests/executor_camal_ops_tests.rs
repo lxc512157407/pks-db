@@ -1,3 +1,4 @@
+#![allow(clippy::cognitive_complexity)]
 //! executor/dedup_graph_altindex_camal/camal_ops.rs 覆盖率测试。
 //!
 //! 覆盖 DsqpExecutor 的 2 个 CAMAL 公共方法：

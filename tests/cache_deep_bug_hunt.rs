@@ -24,11 +24,9 @@ use std::thread;
 // ============================================================================
 
 /// BUG HUNT: 测试 HashMap Value 序列化的非确定性
-///
 /// **潜在Bug**: compute_filter_fingerprint 使用 format!("{}={}", k, filters[k])
 /// 这会触发 Value 的 Display 实现，使用 serde_json::to_string。
 /// 但是，如果 filters 包含 Object 类型，serde_json::to_string 的字段顺序可能不稳定！
-///
 /// **攻击方式**: 相同的 JSON Object（字段顺序不同）是否产生相同指纹？
 #[test]
 fn bug_json_object_serialization_order_determinism() {
@@ -57,7 +55,6 @@ fn bug_json_object_serialization_order_determinism() {
 }
 
 /// BUG HUNT: 测试嵌套 Object 的指纹计算
-///
 /// **潜在Bug**: 如果过滤器包含嵌套的 Object，且字段顺序不同，指纹是否相同？
 #[test]
 fn bug_nested_object_filter_fingerprint_consistency() {
@@ -82,7 +79,6 @@ fn bug_nested_object_filter_fingerprint_consistency() {
 }
 
 /// BUG HUNT: 测试数组顺序的敏感性
-///
 /// **潜在Bug**: 如果数组顺序不同，指纹应该不同，但如果值相同但顺序不同的数组被错误地视为相同，那就是 bug
 #[test]
 fn bug_array_order_sensitivity() {
@@ -114,9 +110,7 @@ fn bug_array_order_sensitivity() {
 // ============================================================================
 
 /// BUG HUNT: 测试 cache 的内存泄漏
-///
 /// **潜在Bug**: 频繁的 put/clear 操作可能导致内存泄漏
-///
 /// **攻击方式**: 进行大量的 put/clear 循环，检查内存是否持续增长
 #[test]
 fn bug_memory_leak_repeated_put_clear() {
@@ -147,9 +141,7 @@ fn bug_memory_leak_repeated_put_clear() {
 }
 
 /// BUG HUNT: 测试 TABLE_FP_MAPPING 的清理问题
-///
 /// **潜在Bug**: invalidate_table 后，TABLE_FP_MAPPING 中可能残留数据
-///
 /// 注：record_table_fp 不再是公共 API，put_result 内部自动记录映射。
 /// 通过 put_result 建立映射，再 invalidate_table 验证清理，语义等价。
 #[test]
@@ -188,9 +180,7 @@ fn bug_table_fp_mapping_cleanup_residual() {
 // ============================================================================
 
 /// BUG HUNT: 测试 prepare_filter 的编译逻辑
-///
 /// **潜在Bug**: compile_single_filter 对某些边界情况的处理可能错误
-///
 /// **攻击方式**: 使用各种奇怪的 JSON 结构，看是否能触发编译错误
 #[test]
 fn bug_compile_filter_edge_cases() {
@@ -229,7 +219,6 @@ fn bug_compile_filter_edge_cases() {
 }
 
 /// BUG HUNT: 测试 FilterOp::Range 的边界条件
-///
 /// **潜在Bug**: Range(lo, hi) 在 lo > hi 时可能有问题
 #[test]
 fn bug_filter_range_with_reversed_bounds() {
@@ -259,7 +248,6 @@ fn bug_filter_range_with_reversed_bounds() {
 }
 
 /// BUG HUNT: 测试特殊 Unicode 字符的指纹计算
-///
 /// **潜在Bug**: Unicode 规范化可能导致相同字符的不同形式产生不同指纹
 #[test]
 fn bug_unicode_normalization_fingerprint_collision() {
@@ -298,9 +286,7 @@ fn bug_unicode_normalization_fingerprint_collision() {
 // ============================================================================
 
 /// BUG HUNT: 测试并发 put 的后写入者胜出
-///
 /// **潜在Bug**: 多个线程同时 put 相同的 fp，最终值应该是哪个？
-///
 /// **攻击方式**: 并发 put 相同的 key 但不同的 value，验证最终一致性
 #[test]
 fn bug_concurrent_put_same_key_different_values() {
@@ -342,7 +328,6 @@ fn bug_concurrent_put_same_key_different_values() {
 }
 
 /// BUG HUNT: 测试 TTL 过期时的竞态条件
-///
 /// **潜在Bug**: 在 TTL 即将过期时访问，可能存在竞态窗口
 #[test]
 fn bug_ttl_expiration_race_condition() {

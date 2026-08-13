@@ -1,3 +1,5 @@
+#![allow(clippy::field_reassign_with_default)]
+#![allow(clippy::cognitive_complexity)]
 //! storage/pax_backend/pax_table.rs 覆盖率测试 — PAX 表管理
 //!
 //! 对标 src/storage/pax_backend/pax_table.rs：

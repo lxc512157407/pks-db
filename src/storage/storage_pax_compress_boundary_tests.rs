@@ -252,7 +252,7 @@ fn serialize_then_deserialize_multiple_values_preserves_all() {
         ColumnValue::I64(-1),
         ColumnValue::Null,
         ColumnValue::Str("hello".into()),
-        ColumnValue::F64(3.14),
+        ColumnValue::F64(std::f64::consts::PI),
         ColumnValue::Bool(true),
         ColumnValue::Str("".into()),
         ColumnValue::I64(i64::MAX),

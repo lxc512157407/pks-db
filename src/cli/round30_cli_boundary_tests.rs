@@ -145,15 +145,12 @@ fn bug_30_007_init_oversized_path() {
     let result = run(&args);
 
     // 超长路径应该失败但不应该 panic
-    match result {
-        Err(CliError::Exec(msg)) => {
-            // 执行失败是预期的
-            assert!(
-                !msg.contains("long_path"),
-                "错误消息不应该包含原始长路径（铁律 19）"
-            );
-        }
-        _ => {}
+    if let Err(CliError::Exec(msg)) = result {
+        // 执行失败是预期的
+        assert!(
+            !msg.contains("long_path"),
+            "错误消息不应该包含原始长路径（铁律 19）"
+        );
     }
 }
 
@@ -260,11 +257,8 @@ fn bug_30_012_exec_empty_filename() {
     ];
     let result = run(&args);
 
-    match result {
-        Err(CliError::Exec(msg)) => {
-            assert!(msg.contains("无法读取文件"), "空文件名应该导致文件读取失败");
-        }
-        _ => {}
+    if let Err(CliError::Exec(msg)) = result {
+        assert!(msg.contains("无法读取文件"), "空文件名应该导致文件读取失败");
     }
 }
 
@@ -413,11 +407,8 @@ fn bug_30_017_exit_code_semantics() {
         "/nonexistent".to_string(),
         "test.json".to_string(),
     ];
-    match run(&exec_args) {
-        Err(CliError::Exec(_)) => {
-            // 退出码应该是 2（通过 CliError::Exec 分类）
-        }
-        _ => {}
+    if let Err(CliError::Exec(_)) = run(&exec_args) {
+        // 退出码应该是 2（通过 CliError::Exec 分类）
     }
 }
 

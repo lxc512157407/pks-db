@@ -54,7 +54,7 @@ fn debug_float_precision() {
             data: json!({"balance": 0.1}),
             ..Default::default()
         };
-        db.execute(&update).expect(&format!("update {} failed", i));
+        db.execute(&update).unwrap_or_else(|_| panic!("update {} failed", i));
         println!("After {}th update, added 0.1", i);
     }
 
@@ -69,13 +69,11 @@ fn debug_float_precision() {
     let result = db.execute(&select).expect("select failed");
     println!("Final result: {:?}", result);
 
-    if let Some(first_row) = result.data.first() {
-        if let Some(balance) = first_row.get("balance") {
-            if let Some(balance_value) = balance.as_f64() {
+    if let Some(first_row) = result.data.first()
+        && let Some(balance) = first_row.get("balance")
+            && let Some(balance_value) = balance.as_f64() {
                 println!("Final balance value: {}", balance_value);
                 println!("Expected value: 1.1");
                 println!("Difference: {}", (balance_value - 1.1).abs());
             }
-        }
-    }
 }

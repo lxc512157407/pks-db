@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 //! executor/utils.rs 覆盖率补充测试
 //!
 //! 覆盖目标：DsqpExecutor::extract_table_filters / has_compound_filters /
@@ -47,7 +48,7 @@ fn extract_filters_multi_table_format_extracts_sub_fields() {
     let executor = make_executor();
     let mut filters: HashMap<String, serde_json::Value> = HashMap::new();
     filters.insert("users".into(), json!({"name": "alice", "age": 30}));
-    let result = executor.extract_table_filters(&filters, "users");
+    let result = executor.extract_table_filters(&filters, "users").unwrap();
     assert_eq!(result.len(), 2);
     assert_eq!(result["name"], json!("alice"));
     assert_eq!(result["age"], json!(30));
@@ -59,7 +60,7 @@ fn extract_filters_multi_table_non_object_falls_back() {
     let executor = make_executor();
     let mut filters: HashMap<String, serde_json::Value> = HashMap::new();
     filters.insert("users".into(), json!("not_an_object"));
-    let result = executor.extract_table_filters(&filters, "users");
+    let result = executor.extract_table_filters(&filters, "users").unwrap();
     // "users" key 被 filter 排除（k != table），且 "users" 不在 entity_graph 中
     // 所以最终为空
     assert!(result.is_empty(), "非 Object 应回退单表格式，结果为空");
@@ -76,7 +77,7 @@ fn extract_filters_single_table_keeps_field_keys() {
     let mut filters: HashMap<String, serde_json::Value> = HashMap::new();
     filters.insert("name".into(), json!("alice"));
     filters.insert("age".into(), json!(30));
-    let result = executor.extract_table_filters(&filters, "users");
+    let result = executor.extract_table_filters(&filters, "users").unwrap();
     assert_eq!(result.len(), 2);
     assert_eq!(result["name"], json!("alice"));
     assert_eq!(result["age"], json!(30));
@@ -89,10 +90,10 @@ fn extract_filters_excludes_dollar_prefixed_keys() {
     let mut filters: HashMap<String, serde_json::Value> = HashMap::new();
     filters.insert("$or".into(), json!([]));
     filters.insert("name".into(), json!("alice"));
-    let result = executor.extract_table_filters(&filters, "users");
+    let result = executor.extract_table_filters(&filters, "users").unwrap();
     assert_eq!(result.len(), 1);
     assert_eq!(result["name"], json!("alice"));
-    assert!(!result.contains_key("$or"));
+    assert!(!result.get("$or").is_some());
 }
 
 /// 单表格式：与 table 同名的 key 被过滤
@@ -102,7 +103,7 @@ fn extract_filters_excludes_table_key() {
     let mut filters: HashMap<String, serde_json::Value> = HashMap::new();
     filters.insert("users".into(), json!("some_value"));
     filters.insert("name".into(), json!("bob"));
-    let result = executor.extract_table_filters(&filters, "users");
+    let result = executor.extract_table_filters(&filters, "users").unwrap();
     assert_eq!(result.len(), 1);
     assert_eq!(result["name"], json!("bob"));
 }
@@ -112,7 +113,7 @@ fn extract_filters_excludes_table_key() {
 fn extract_filters_empty_returns_empty() {
     let executor = make_executor();
     let filters: HashMap<String, serde_json::Value> = HashMap::new();
-    let result = executor.extract_table_filters(&filters, "users");
+    let result = executor.extract_table_filters(&filters, "users").unwrap();
     assert!(result.is_empty());
 }
 
@@ -124,7 +125,7 @@ fn extract_filters_excludes_known_entity_object_keys() {
     // "orders" 在 entity_graph 中且值为 Object → 应被过滤（视为 JOIN 子过滤）
     filters.insert("orders".into(), json!({"status": "paid"}));
     filters.insert("name".into(), json!("alice"));
-    let result = executor.extract_table_filters(&filters, "users");
+    let result = executor.extract_table_filters(&filters, "users").unwrap();
     assert_eq!(result.len(), 1);
     assert_eq!(result["name"], json!("alice"));
 }

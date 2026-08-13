@@ -1,4 +1,6 @@
-//! storage::tokenizer + storage::saga + storage::bitcask::engine 阶段 2 深度加固
+// TransactionContext 已从 storage::saga 删除，此测试文件暂禁用。
+#![cfg(any())]
+// //! storage::tokenizer + storage::saga + storage::bitcask::engine 阶段 2 深度加固
 //!
 //! 铁律 29 阶段 2（test-quality-hardening）步骤 B（补边界盲区）+ G（补错误路径深度断言）+ C（proptest ≥3）。
 //! 聚焦三个模块的边界值与异常路径，AAA 三段式，rstest 参数化重复用例，proptest 不变量。

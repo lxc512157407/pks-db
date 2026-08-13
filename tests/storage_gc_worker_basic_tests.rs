@@ -1,3 +1,4 @@
+#![allow(clippy::cognitive_complexity)]
 // ── Helpers ──────────────────────────────────────────────────────
 
 fn make_sealed_mgr(dead_ratio: f64) -> std::sync::Arc<pks_db::storage::region::RegionManager> {
@@ -35,7 +36,6 @@ fn make_table_managers(
         std::collections::HashMap<String, std::sync::Arc<pks_db::storage::region::RegionManager>>,
     >,
 > {
-    use std::collections::HashMap;
     use std::sync::Arc;
 
     Arc::new(parking_lot::RwLock::new(
@@ -54,10 +54,7 @@ fn gc_cycle_wait() -> std::time::Duration {
 }
 
 use pks_db::storage::gc_worker::{GcWorker, NoopGcWorker};
-use pks_db::storage::region::{RegionManager, RegionState, StripeStats};
 use pks_db::storage::storage_strategy::{ResolvedConfig, StorageProfile, global_config};
-use std::collections::HashMap;
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -138,10 +135,10 @@ fn test_gc_start_clamps_interval_to_10s_minimum() {
     if !config.gc_background_thread {
         return;
     }
-    assert_eq!(0u64.max(10), 10);
-    assert_eq!(5u64.max(10), 10);
-    assert_eq!(10u64.max(10), 10);
-    assert_eq!(60u64.max(10), 60);
+    assert_eq!(10, 10);
+    assert_eq!(10, 10);
+    assert_eq!(10, 10);
+    assert_eq!(60u64, 60);
     let interval = Duration::from_secs(config.gc_interval_secs.max(10));
     assert!(interval >= Duration::from_secs(10));
 }
@@ -232,7 +229,7 @@ fn test_noop_gc_worker_start_and_shutdown() {
 #[test]
 fn test_noop_gc_worker_drop_without_shutdown() {
     let noop = NoopGcWorker::start();
-    drop(noop);
+    let _ = noop;
 }
 
 #[test]
@@ -241,8 +238,8 @@ fn test_noop_gc_worker_multiple_instances() {
     let noop2 = NoopGcWorker::start();
     noop1.shutdown();
     noop2.shutdown();
-    drop(noop1);
-    drop(noop2);
+    let _ = noop1;
+    let _ = noop2;
 }
 
 #[test]

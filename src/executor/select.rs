@@ -341,15 +341,13 @@ impl DsqpExecutor {
         let filters = self.extract_table_filters(&req.filters, &req.table)?;
 
         // OCC 工作集：显式事务先查 pending → snapshot
-        if let Some(txn_id) = req.transaction_id() {
-            if let Some(key) = self.extract_pk_key(&req.table, &filters) {
-                if let Some(resp) =
+        if let Some(txn_id) = req.transaction_id()
+            && let Some(key) = self.extract_pk_key(&req.table, &filters)
+                && let Some(resp) =
                     self.workspace_pk_resolve(txn_id, &req.table, key, req, &filters)?
                 {
                     return Ok(Some(resp));
                 }
-            }
-        }
 
         if let Some(row) = self.try_pk_lookup(&req.table, &filters)? {
             // 安全修复：PK 命中后，用 filter_rows 二次校验所有过滤条件
@@ -402,15 +400,12 @@ impl DsqpExecutor {
         table: &str,
         filters: &HashMap<String, Value>,
     ) -> PksResult<Option<std::sync::Arc<Row>>> {
-        if let Some(entity) = self.get_entity(table) {
-            if let Some(pk) = entity.primary_key() {
-                if let Some(pk_val) = filters.get(&pk.name) {
-                    if let Some(key) = pk_val.as_i64() {
+        if let Some(entity) = self.get_entity(table)
+            && let Some(pk) = entity.primary_key()
+                && let Some(pk_val) = filters.get(&pk.name)
+                    && let Some(key) = pk_val.as_i64() {
                         return self.storage.get(table, key);
                     }
-                }
-            }
-        }
         Ok(None)
     }
 
@@ -497,7 +492,7 @@ impl DsqpExecutor {
         let mut ws_guard = self.txn_workspace.lock();
         let ws = ws_guard
             .entry(txn_id.to_string())
-            .or_insert_with(|| super::write_buffer::TxnWorkspace::new());
+            .or_default();
         let tw = ws.table_mut(table);
         tw.snapshot.insert(key, row_opt.as_ref().map(|r| (**r).clone()));
         drop(ws_guard);
@@ -555,15 +550,14 @@ impl DsqpExecutor {
                     }
                     // 不在存储结果里：可能是匹配条件从"不匹配"变为"匹配"
                     // 的 Update。用快照 / 存储值 + 更新值构造后补入。
-                    if !storage_rows.iter().any(|r| r.key == *key) {
-                        if let Some(Some(snap_row)) = tw.snapshot.get(key) {
+                    if !storage_rows.iter().any(|r| r.key == *key)
+                        && let Some(Some(snap_row)) = tw.snapshot.get(key) {
                             let mut merged = snap_row.clone();
                             Self::merge_values_into_row(&mut merged, values);
                             if Self::row_matches(&merged, filters) {
                                 storage_rows.push(merged);
                             }
                         }
-                    }
                 }
                 super::write_buffer::PendingWrite::Insert { values, .. } => {
                     // Insert 的新行不在存储结果里 → 补入
@@ -799,32 +793,32 @@ fn build_region_filter_context(
 fn dsqp_filters_to_filter_group(
     filters: &HashMap<String, Value>,
 ) -> Option<crate::storage::filter_optimizer::FilterGroup> {
-    use crate::storage::columnar_store::ColumnValue;
+    
     use crate::storage::filter_optimizer::{FilterCondition, FilterGroup};
 
     let mut conditions = Vec::new();
     for (field, value) in filters {
         // 支持 $gt/$gte/$lt/$lte/$between 运算符对象
         if let Value::Object(obj) = value {
-            if let Some(v) = obj.get("$gt").and_then(|v| value_to_column_value(v)) {
+            if let Some(v) = obj.get("$gt").and_then(value_to_column_value) {
                 conditions.push(FilterCondition::Gt {
                     field: field.clone(),
                     value: v,
                 });
             }
-            if let Some(v) = obj.get("$gte").and_then(|v| value_to_column_value(v)) {
+            if let Some(v) = obj.get("$gte").and_then(value_to_column_value) {
                 conditions.push(FilterCondition::Gte {
                     field: field.clone(),
                     value: v,
                 });
             }
-            if let Some(v) = obj.get("$lt").and_then(|v| value_to_column_value(v)) {
+            if let Some(v) = obj.get("$lt").and_then(value_to_column_value) {
                 conditions.push(FilterCondition::Lt {
                     field: field.clone(),
                     value: v,
                 });
             }
-            if let Some(v) = obj.get("$lte").and_then(|v| value_to_column_value(v)) {
+            if let Some(v) = obj.get("$lte").and_then(value_to_column_value) {
                 conditions.push(FilterCondition::Lte {
                     field: field.clone(),
                     value: v,
@@ -852,11 +846,7 @@ fn value_to_column_value(v: &Value) -> Option<crate::storage::columnar_store::Co
     use crate::storage::columnar_store::ColumnValue;
     match v {
         Value::Number(n) => {
-            if let Some(f) = n.as_f64() {
-                Some(ColumnValue::F64(f))
-            } else {
-                None
-            }
+            n.as_f64().map(ColumnValue::F64)
         }
         Value::String(s) => Some(ColumnValue::Str(s.clone())),
         Value::Bool(b) => Some(ColumnValue::Bool(*b)),
@@ -911,8 +901,8 @@ mod filter_optimizer_wiring_tests {
             .zone_maps
             .get("age")
             .expect("age zone map 应存在");
-        assert!(zm.min.as_f64().unwrap_or(f64::NAN) - 10.0 < f64::EPSILON);
-        assert!(zm.max.as_f64().unwrap_or(f64::NAN) - 50.0 < f64::EPSILON);
+        assert!((zm.min.as_f64().unwrap_or(f64::NAN) - 10.0).abs() < f64::EPSILON);
+        assert!((zm.max.as_f64().unwrap_or(f64::NAN) - 50.0).abs() < f64::EPSILON);
     }
 
     /// 端到端：sealed regions + DSQP 过滤 → FilterOptimizer 裁剪

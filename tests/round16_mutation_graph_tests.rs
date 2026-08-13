@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 //! ROUND-16: 变异攻击测试 - RelationGraph 深度边界测试
 //!
 //! 使用 PksDb 高层 API 构建关系图，测试 find_join_path 边界
@@ -190,9 +191,9 @@ fn mutation_graph_find_paths_multiple_targets() {
     let paths = find_join_paths(&graph, "a", &targets, None);
 
     assert_eq!(paths.len(), 2, "应该找到 b 和 c 两条路径");
-    assert!(paths.contains_key("b"));
-    assert!(paths.contains_key("c"));
-    assert!(!paths.contains_key("d"), "d 不存在，不应有路径");
+    assert!(paths.get("b").is_some());
+    assert!(paths.get("c").is_some());
+    assert!(!paths.get("d").is_some(), "d 不存在，不应有路径");
 }
 
 /// 变异攻击：find_paths source 在 targets 中
@@ -209,8 +210,8 @@ fn mutation_graph_find_paths_source_in_targets() {
     let paths = find_join_paths(&graph, "a", &targets, None);
 
     assert_eq!(paths.len(), 1, "应该只有 b 的路径");
-    assert!(paths.contains_key("b"));
-    assert!(!paths.contains_key("a"), "source 不应在结果中");
+    assert!(paths.get("b").is_some());
+    assert!(!paths.get("a").is_some(), "source 不应在结果中");
 }
 
 /// 变异攻击：不存在的 source

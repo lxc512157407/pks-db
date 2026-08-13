@@ -251,7 +251,7 @@ fn order_by_huge_array_does_not_exhaust() {
         "data": {"id": 1, "name": "a"}
     }));
     let huge_order_by: Vec<serde_json::Value> = (0..10_000)
-        .map(|i| json!({"field": "id", "dir": "asc"}))
+        .map(|_i| json!({"field": "id", "dir": "asc"}))
         .collect();
     let result = srv.call_dsqp(&json!({
         "operation": "query",

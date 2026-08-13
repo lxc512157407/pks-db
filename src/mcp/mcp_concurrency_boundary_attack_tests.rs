@@ -158,7 +158,7 @@ fn idempotency_pending_rejects_concurrent_duplicate() {
 fn duplicate_json_keys_last_wins() {
     let srv = make_server();
     // 重复 "data" 键 — serde_json last-wins，应使用第二个值
-    let raw = r#"{"operation":"insert","table":"test","data":null,"data":{"id":300,"name":"dup"}}"#;
+    let _raw = r#"{"operation":"insert","table":"test","data":null,"data":{"id":300,"name":"dup"}}"#;
     // simd_json 可能拒绝重复键或取最后一个
     // 关键：不应 panic 或部分写入
     let _ = srv.call_dsqp(&json!({
@@ -294,14 +294,13 @@ fn unicode_field_name_normalization_security() {
         "filters": {"id": 1}
     })).unwrap();
     let parsed: Value = serde_json::from_str(&result).unwrap_or(json!({}));
-    if let Some(data) = parsed.get("data").and_then(|d| d.as_array()) {
-        if let Some(row) = data.first() {
+    if let Some(data) = parsed.get("data").and_then(|d| d.as_array())
+        && let Some(row) = data.first() {
             // café 字段应被隐藏（不在结果中）
             let has_nfc = row.get("café").is_some();
             // NFC 编码的 café 不应出现
             assert!(!has_nfc, "hidden 字段（NFC）不应回显");
         }
-    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════

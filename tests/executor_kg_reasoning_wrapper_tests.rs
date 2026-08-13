@@ -54,7 +54,7 @@ fn data_array_contains(resp: &pks_db::protocol::DsqpResponse, key: &str, value: 
         .first()
         .and_then(|row| row.get(key))
         .and_then(|v| v.as_array())
-        .map_or(false, |arr| arr.iter().any(|v| v.as_str() == Some(value)))
+        .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some(value)))
 }
 
 // ===== execute_kg_path_query =====
@@ -296,7 +296,7 @@ fn kg_forward_reason_applies_rule_and_derives_triples() {
         .and_then(|row| row.get("derived_triples"))
         .and_then(|v| v.as_u64());
     assert!(
-        derived.map_or(false, |n| n >= 1),
+        derived.is_some_and(|n| n >= 1),
         "反向规则应至少推导 1 条三元组，实际 derived_triples: {:?}",
         resp.data
     );
@@ -348,7 +348,7 @@ fn kg_stats_returns_triple_count() {
         .and_then(|row| row.get("num_triples"))
         .and_then(|v| v.as_u64());
     assert!(
-        num_triples.map_or(false, |n| n >= 2),
+        num_triples.is_some_and(|n| n >= 2),
         "应至少统计 2 条三元组，实际: {:?}",
         resp.data
     );

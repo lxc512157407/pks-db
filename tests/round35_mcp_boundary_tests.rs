@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 //! ROUND-35: MCP 深度边界测试
 //!
 //! 测试重点：
@@ -238,10 +239,10 @@ fn test_translate_filters_math_operators() {
 
     let result = translate_filters(&filters);
 
-    assert!(result.contains_key("age"), "应该保留字段名");
+    assert!(result.get("age").is_some(), "应该保留字段名");
     let value = result.get("age").unwrap();
     if let Some(obj) = value.as_object() {
-        assert!(obj.contains_key("$gt"), "应该翻译 > 为 $gt");
+        assert!(obj.get("$gt").is_some(), "应该翻译 > 为 $gt");
         assert_eq!(obj["$gt"], 18, "值应该保持不变");
     }
 }
@@ -254,10 +255,10 @@ fn test_translate_filters_dollar_format() {
 
     let result = translate_filters(&filters);
 
-    assert!(result.contains_key("age"), "应该保留字段名");
+    assert!(result.get("age").is_some(), "应该保留字段名");
     let value = result.get("age").unwrap();
     if let Some(obj) = value.as_object() {
-        assert!(obj.contains_key("$gt"), "应该保留 $gt");
+        assert!(obj.get("$gt").is_some(), "应该保留 $gt");
         assert_eq!(obj["$gt"], 18, "值应该保持不变");
     }
 }
@@ -276,7 +277,7 @@ fn test_translate_filters_logical_operators() {
 
     let result = translate_filters(&filters);
 
-    assert!(result.contains_key("$or"), "应该保留逻辑运算符");
+    assert!(result.get("$or").is_some(), "应该保留逻辑运算符");
     let value = result.get("$or").unwrap();
     if let Some(arr) = value.as_array() {
         assert_eq!(arr.len(), 2, "应该保留数组长度");
@@ -296,7 +297,7 @@ fn test_translate_filters_not_operator() {
 
     let result = translate_filters(&filters);
 
-    assert!(result.contains_key("$not"), "应该保留 $not 运算符");
+    assert!(result.get("$not").is_some(), "应该保留 $not 运算符");
     // 验证不会 panic（翻译可能发生或不发生）
     let _ = result;
 }
@@ -309,11 +310,11 @@ fn test_translate_filters_mixed_operators() {
 
     let result = translate_filters(&filters);
 
-    assert!(result.contains_key("age"), "应该保留字段名");
+    assert!(result.get("age").is_some(), "应该保留字段名");
     let value = result.get("age").unwrap();
     if let Some(obj) = value.as_object() {
-        assert!(obj.contains_key("$gt"), "应该翻译 > 为 $gt");
-        assert!(obj.contains_key("$lt"), "应该保留 $lt");
+        assert!(obj.get("$gt").is_some(), "应该翻译 > 为 $gt");
+        assert!(obj.get("$lt").is_some(), "应该保留 $lt");
     }
 }
 
@@ -336,7 +337,7 @@ fn test_parse_select_simple_fields() {
     let select = vec![json!("name"), json!("age")];
     let result = parse_select(&select, "main");
 
-    assert!(result.contains_key("main"), "应该包含主表");
+    assert!(result.get("main").is_some(), "应该包含主表");
     let fields = result.get("main").unwrap();
     assert_eq!(fields.len(), 2, "应该有两个字段");
     assert!(fields.contains(&"name".to_string()), "应该包含 name 字段");
@@ -349,8 +350,8 @@ fn test_parse_select_cross_table_fields() {
     let select = vec![json!("name"), json!("orders.amount")];
     let result = parse_select(&select, "main");
 
-    assert!(result.contains_key("main"), "应该包含主表");
-    assert!(result.contains_key("orders"), "应该包含 orders 表");
+    assert!(result.get("main").is_some(), "应该包含主表");
+    assert!(result.get("orders").is_some(), "应该包含 orders 表");
 
     let main_fields = result.get("main").unwrap();
     assert!(
@@ -387,7 +388,7 @@ fn test_parse_select_multiple_dots() {
     let result = parse_select(&select, "main");
 
     // 第一个点之前是表名，之后是字段名
-    assert!(result.contains_key("a"), "应该包含 a 表");
+    assert!(result.get("a").is_some(), "应该包含 a 表");
     let a_fields = result.get("a").unwrap();
     assert!(
         a_fields.contains(&"b.c".to_string()),

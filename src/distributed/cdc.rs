@@ -414,7 +414,7 @@ impl DistributedCdcManager {
             return 0;
         }
         let mut pushed = 0;
-        for (_node_id, obs) in remotes.iter() {
+        for obs in remotes.values() {
             for ev in &changeset.events {
                 obs.dispatch_event(ChangeEvent {
                     event_type: ev.change_type.clone(),

@@ -7,7 +7,7 @@ use std::time::Instant;
 
 /// 模拟 SQL 查询模式提取
 fn extract_sql_pattern(sql: &str) -> String {
-    let mut result = sql.to_string();
+    let result = sql.to_string();
     let mut chars = result.chars().peekable();
     let mut output = String::new();
     let mut in_string = false;

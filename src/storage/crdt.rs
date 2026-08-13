@@ -291,7 +291,7 @@ impl OrSet {
         // 原顺序是先添加 remote tags 再清理墓碑，可能导致墓碑中的 tag 被临时添加后 retain 遗漏
         // 审查优化：复用 ts_index 构建 HashSet，无需重新遍历
         let tombstoned_tags: std::collections::HashSet<String> = ts_index.into_keys().collect();
-        for (_, tags) in self.elements.iter_mut() {
+        for tags in self.elements.values_mut() {
             tags.retain(|t| !tombstoned_tags.contains(t));
         }
         self.elements.retain(|_, tags| !tags.is_empty());

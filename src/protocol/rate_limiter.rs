@@ -148,15 +148,13 @@ impl RateLimiter {
         // （remaining_requests 是只读查询，不需要写回）
         if let Some(record) = self.clients.get(client) {
             let mut count = record.count;
-            let mut last_reset = record.last_reset;
+            let last_reset = record.last_reset;
             // 检查是否需要重置窗口（仅计算，不写回）
             if now.duration_since(last_reset) > window_duration {
                 count = 0;
-                last_reset = now;
             }
-            // 释放引用后再写回（如果窗口已重置）
+            // need_reset 计算后 record 借用自动结束（NLL），可直接写回
             let need_reset = count == 0 && record.count != 0;
-            drop(record);
             if need_reset {
                 self.clients.insert(
                     client.to_string(),

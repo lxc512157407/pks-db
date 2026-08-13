@@ -495,7 +495,7 @@ proptest! {
         let sa = OphSketch::from_text(&text_a, &cfg, 1);
         let sb = OphSketch::from_text(&text_b, &cfg, 2);
         let sim = sa.jaccard_similarity(&sb);
-        prop_assert!(sim >= 0.0 && sim <= 1.0, "sim={} 应在 [0,1]", sim);
+        prop_assert!((0.0..=1.0).contains(&sim), "sim={} 应在 [0,1]", sim);
     }
 
     /// 不变量：densify 后无空 bin（当至少有 1 个非空 bin 时）。

@@ -1177,7 +1177,7 @@ fn cmd_query_source_files(args: &[String]) -> PksResult<()> {
 
 fn cmd_query_violations(args: &[String]) -> PksResult<()> {
     let db = TkDb::open()?;
-    let rows = if let Some(gate) = arg_str(args, "--gate-name").ok() {
+    let rows = if let Ok(gate) = arg_str(args, "--gate-name") {
         db.query_eq(T_VIOLATIONS, "gate_name", json!(gate))?
     } else {
         db.select_all(T_VIOLATIONS)?

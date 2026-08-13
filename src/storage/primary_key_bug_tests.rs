@@ -91,7 +91,7 @@ fn duplicate_primary_key_returns_correct_data() {
     if resp.data.len() == 1 {
         // 如果只有1条记录，应该是最后插入的值
         assert_eq!(
-            resp.data[0].get("name").map(|v| v.clone()),
+            resp.data[0].get("name").cloned(),
             Some(json!("Bob")),
             "覆盖后应返回最新值"
         );
@@ -148,7 +148,7 @@ fn overwrite_updates_all_fields() {
 
     if resp.data.len() == 1 {
         assert_eq!(
-            resp.data[0].get("name").map(|v| v.clone()),
+            resp.data[0].get("name").cloned(),
             Some(json!("Bob")),
             "覆盖后name应更新为Bob"
         );

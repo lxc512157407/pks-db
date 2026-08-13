@@ -273,20 +273,18 @@ impl DsqpRequest {
     pub fn get_primary_key(&self) -> i64 {
         // 1. 从 filters 提取
         for key in ["id", "key"] {
-            if let Some(Value::Number(n)) = self.filters.get(key) {
-                if let Some(v) = n.as_i64() {
+            if let Some(Value::Number(n)) = self.filters.get(key)
+                && let Some(v) = n.as_i64() {
                     return v;
                 }
-            }
         }
         // 2. 从 data 提取（单条操作）
         if let Value::Object(map) = &self.data {
             for key in ["id", "key"] {
-                if let Some(Value::Number(n)) = map.get(key) {
-                    if let Some(v) = n.as_i64() {
+                if let Some(Value::Number(n)) = map.get(key)
+                    && let Some(v) = n.as_i64() {
                         return v;
                     }
-                }
             }
             // 3. 回退：JSON 序列化的哈希（保证确定性）
             if let Ok(json) = serde_json::to_string(&self.data) {
@@ -345,9 +343,6 @@ impl DsqpRequest {
 
     /// data 是否为批量（数组）
     pub fn is_bulk(&self) -> bool {
-        match &self.data {
-            Value::Array(_) => true,
-            _ => false,
-        }
+        matches!(&self.data, Value::Array(_))
     }
 }

@@ -363,7 +363,7 @@ fn batch_insert_multiple_rows_and_columns() {
     let result = router.batch_insert_with_threshold(&input);
     assert_eq!(result.inserted, 3);
     let header_len = 4 + 4 + 5 + 4 + 4 + 2;
-    let expected = header_len + 4 + (4 + 1) + (4 + 2) + (4 + 0);
+    let expected = header_len + 4 + (4 + 1) + (4 + 2) + 4;
     assert_eq!(result.serialized.len(), expected);
 }
 

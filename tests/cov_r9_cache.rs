@@ -1,5 +1,5 @@
 /// 第9轮：Cache 缓存层测试
-use pks_db::cache::{self, CacheManager, CacheStats, fingerprint, pattern_fingerprint};
+use pks_db::cache::{CacheManager, CacheStats, fingerprint, pattern_fingerprint};
 use pks_db::storage::pks_backend::types::{CompactValue, Row};
 use serde_json::json;
 use std::collections::HashMap;

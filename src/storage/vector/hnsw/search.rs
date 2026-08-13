@@ -166,11 +166,10 @@ impl HnswIndex {
                 Some(n) => n,
                 None => continue,
             };
-            if live_idx.is_multiple_of(stride) && matched < sample_size {
-                if filter(node.id) {
+            if live_idx.is_multiple_of(stride) && matched < sample_size
+                && filter(node.id) {
                     matched += 1;
                 }
-            }
             live_idx += 1;
         }
         let selectivity = if sample_size > 0 {

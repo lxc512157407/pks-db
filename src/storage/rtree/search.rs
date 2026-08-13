@@ -259,7 +259,6 @@ impl RTreeIndex {
 
 #[cfg(test)]
 mod tests {
-    use super::super::build_str::*;
     use super::*;
     use crate::storage::rtree::types::RTreeConfig;
 
@@ -329,7 +328,7 @@ mod tests {
         assert_eq!(hits.len(), 3);
         // 最近 3 个点应该是 (5,5)(5,6)(6,5) 距离均为 0.5
         // 或 (6,6) 距离 0.707...
-        let nearest = hits[0].0;
+        let _nearest = hits[0].0;
         // row_id 对应 point: row_id = y * 10 + x? 不对，row_id = i*10+j
         // points = [0,0][0,1]...[0,9][1,0]... → row_id = i*10+j
         // (5,5) → row_id=55, 距离 0.5
@@ -382,7 +381,7 @@ mod tests {
         let n = 1000;
         let mut points = Vec::new();
         let mut x = 12345u64;
-        for i in 0..n {
+        for _i in 0..n {
             x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             let lng = ((x >> 33) as f64 / (1u64 << 31) as f64) * 100.0;
             x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);

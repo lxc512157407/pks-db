@@ -10,7 +10,7 @@ use super::hash_index::{Index, ReplaceResult};
 // ── 线程亲和性分片分配 ──────────────────────────────────────────────────
 
 thread_local! {
-    static THREAD_SHARD_ID: std::cell::Cell<usize> = std::cell::Cell::new(usize::MAX);
+    static THREAD_SHARD_ID: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
 }
 
 static THREAD_COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

@@ -56,7 +56,6 @@ fn read_entity_graph_json(dir: &std::path::Path) -> String {
 /// F-new + F3: 通过 DSQP DropTable 操作删表后，entity_graph.json 必须剔除该表，
 /// 且文件是合法 JSON（F3 原子写，非半写损坏）。重启恢复即读取此文件，故等价于
 /// 验证「重启后无幽灵表」。
-///
 /// `#[ignore]`：本机 Windows 环境 bitcask 持久化文件 I/O 被系统拒绝
 /// （os error 5 拒绝访问，疑似 Defender/AV 锁），与修复逻辑无关。
 /// 在持久化 I/O 正常的环境（Linux/CI）下应取消 ignore 运行。
@@ -98,7 +97,6 @@ fn f_new_drop_table_op_updates_persisted_schema() {
 /// F8/F18: open_path 建表后 schema 必须持久化到 entity_graph.json。
 /// open_with_config 的 recover_from_disk 读同一文件（共用 load_entity_graph），
 /// 故文件正确即证明 config 路径恢复的输入正确。
-///
 /// `#[ignore]`：同上，本机 Windows bitcask 持久化 I/O 被拒（os error 5）。
 #[test]
 #[ignore = "环境阻塞：Windows bitcask 持久化 I/O 被拒（os error 5），非逻辑缺陷"]

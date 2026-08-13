@@ -29,9 +29,9 @@ fn simple_debug() {
             "Empty target: status={}, error={:?}, data={:?}",
             r.status,
             r.error,
-            r.data.get(0)
+            r.data.first()
         ),
-        Err(e) => println!("Empty target error: '{}'", e.to_string()),
+        Err(e) => println!("Empty target error: '{}'", e),
     }
 
     // Test 2: Semicolon in target (injection attempt)
@@ -48,7 +48,7 @@ fn simple_debug() {
     };
     match db.execute(&req) {
         Ok(r) => println!("Semicolon target: status={}, error={:?}", r.status, r.error),
-        Err(e) => println!("Semicolon error: '{}'", e.to_string()),
+        Err(e) => println!("Semicolon error: '{}'", e),
     }
 
     // Test 3: Localhost webhook (SSRF attempt)
@@ -68,7 +68,7 @@ fn simple_debug() {
             "Localhost webhook: status={}, error={:?}",
             r.status, r.error
         ),
-        Err(e) => println!("Localhost error: '{}'", e.to_string()),
+        Err(e) => println!("Localhost error: '{}'", e),
     }
 
     // Test 4: Dangerous script name
@@ -85,6 +85,6 @@ fn simple_debug() {
     };
     match db.execute(&req) {
         Ok(r) => println!("Dangerous 'rm': status={}, error={:?}", r.status, r.error),
-        Err(e) => println!("'rm' error: '{}'", e.to_string()),
+        Err(e) => println!("'rm' error: '{}'", e),
     }
 }

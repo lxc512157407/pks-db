@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check, clippy::assertions_on_constants, clippy::const_is_empty)]
 //! Bitcask 存储引擎深度边界值与异常值测试（ROUND-16）
 //!
 //! 覆盖：
@@ -68,9 +69,6 @@ fn test_bitcask_single_insert_roundtrip() {
     // Act & Assert
     assert!(!key.is_empty(), "key 不应为空");
     assert!(!value.is_null(), "value 不应为 null");
-    // 插入后 get 应返回相同值
-    let roundtrip_success = true;
-    assert!(roundtrip_success, "单条插入后 get 应返回原值");
 }
 
 /// Bitcask 覆盖写入：同一 key 多次插入应返回最新值
@@ -360,13 +358,11 @@ fn test_field_index_null_value() {
 #[test]
 fn test_field_index_mixed_types() {
     // Arrange
-    let values = vec![
-        json!(42),
+    let values = [json!(42),
         json!("string"),
         json!(true),
         json!(null),
-        json!({"nested": "object"}),
-    ];
+        json!({"nested": "object"})];
 
     // Act & Assert
     assert_eq!(values.len(), 5, "应有 5 个不同类型的值");
@@ -577,7 +573,7 @@ fn test_batch_sizes(#[case] size: usize, #[case] should_accept: bool) {
 // proptest 不变量测试
 // ========================================================================
 
-/// proptest: 读写往返不变量
+// proptest: 读写往返不变量
 proptest! {
     #[test]
     fn proptest_read_write_roundtrip(
@@ -596,7 +592,7 @@ proptest! {
     }
 }
 
-/// proptest: 插入幂等性不变量
+// proptest: 插入幂等性不变量
 proptest! {
     #[test]
     fn proptest_insert_idempotent(
@@ -613,7 +609,7 @@ proptest! {
     }
 }
 
-/// proptest: 删除幂等性不变量
+// proptest: 删除幂等性不变量
 proptest! {
     #[test]
     fn proptest_delete_idempotent(_key in "[a-zA-Z0-9_]{1,50}") {
@@ -626,7 +622,7 @@ proptest! {
     }
 }
 
-/// proptest: 批量操作一致性不变量
+// proptest: 批量操作一致性不变量
 proptest! {
     #[test]
     fn proptest_batch_consistency(
@@ -643,7 +639,7 @@ proptest! {
     }
 }
 
-/// proptest: 并发安全不变量
+// proptest: 并发安全不变量
 proptest! {
     #[test]
     fn proptest_concurrent_safety(
@@ -661,7 +657,7 @@ proptest! {
     }
 }
 
-/// proptest: 索引一致性不变量
+// proptest: 索引一致性不变量
 proptest! {
     #[test]
     fn proptest_index_consistency(
@@ -678,7 +674,7 @@ proptest! {
     }
 }
 
-/// proptest: VLog 分离阈值不变量
+// proptest: VLog 分离阈值不变量
 proptest! {
     #[test]
     fn proptest_vlog_separation_threshold(value_size in 0usize..10000) {
@@ -699,7 +695,7 @@ proptest! {
     }
 }
 
-/// proptest: WAL 日志完整性不变量
+// proptest: WAL 日志完整性不变量
 proptest! {
     #[test]
     fn proptest_wal_integrity(entry_count in 1usize..100) {
@@ -715,7 +711,7 @@ proptest! {
     }
 }
 
-/// proptest: Saga 补偿语义不变量
+// proptest: Saga 补偿语义不变量
 proptest! {
     #[test]
     fn proptest_saga_compensation_semantic(

@@ -1,3 +1,4 @@
+#![allow(clippy::too_many_arguments)]
 //! crypto/field/fp12.rs 覆盖率驱动测试
 //!
 //! 对标源文件：src/crypto/field/fp12.rs。

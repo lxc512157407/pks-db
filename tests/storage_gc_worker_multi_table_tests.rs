@@ -34,8 +34,7 @@ fn make_table_managers(
     parking_lot::RwLock<
         std::collections::HashMap<String, std::sync::Arc<pks_db::storage::region::RegionManager>>,
     >,
-> {
-    use std::collections::HashMap;
+    > {
     use std::sync::Arc;
 
     Arc::new(parking_lot::RwLock::new(
@@ -364,7 +363,6 @@ fn test_gc_pressure_mixed_table_states() {
     let managers = Arc::new(parking_lot::RwLock::new(
         entries
             .into_iter()
-            .map(|(k, v)| (k, v))
             .collect::<HashMap<_, _>>(),
     ));
     let worker = GcWorker::start(managers, compact_fn).unwrap();

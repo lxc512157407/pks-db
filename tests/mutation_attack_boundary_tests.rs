@@ -58,7 +58,6 @@ mod concurrent_safety_mutation_tests {
     use super::*;
 
     /// 测试：并发插入同一 key 的竞态条件
-    ///
     /// 注意：当前实现中，并发插入同一 key 可能创建多条记录（非原子 upsert）
     /// 这是一个已知的并发行为，需要在应用层处理
     #[test]
@@ -97,11 +96,10 @@ mod concurrent_safety_mutation_tests {
         };
         let query_result = db.execute(&query_req).expect("查询失败");
         // 并发插入可能创建多条记录（已知行为）
-        assert!(query_result.data.len() >= 1, "应至少有一条记录");
+        assert!(!query_result.data.is_empty(), "应至少有一条记录");
     }
 
     /// 测试：并发读写一致性
-    ///
     /// 读操作应该看到一致的状态（不会读到半写入的数据）
     #[test]
     fn test_concurrent_read_write_consistency() {
@@ -682,7 +680,7 @@ mod edge_case_mutation_tests {
         let (db, _temp_dir) = setup_db();
         db.create_table(create_user_table()).expect("创建表失败");
 
-        let unicode_names = vec!["中文名字", "日本語テスト", "한국어", "🚀🌙", "مرحبا"];
+        let unicode_names = ["中文名字", "日本語テスト", "한국어", "🚀🌙", "مرحبا"];
 
         for (i, name) in unicode_names.iter().enumerate() {
             let req = DsqpRequest {

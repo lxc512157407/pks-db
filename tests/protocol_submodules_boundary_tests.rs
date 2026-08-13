@@ -1,3 +1,4 @@
+#![allow(clippy::doc_lazy_continuation)]
 //! protocol 子模块（audit_log / audit_log_helpers / event / operation_helpers /
 //! response_batch / response_builders / response_warning）边界 + 异常测试。
 //!
@@ -44,6 +45,10 @@ fn audit_entry_preserves_max_rows_affected_through_serde() {
         trace_id: Some("trace-1".into()),
         ip: Some("10.0.0.1".into()),
         extend: None,
+        record_type: "audit".into(),
+        old_value: None,
+        new_value: None,
+        prev_hash: None,
     };
 
     // Act
@@ -74,6 +79,10 @@ fn audit_entry_preserves_empty_string_and_none_fields_through_serde() {
         trace_id: None,
         ip: None,
         extend: None,
+        record_type: "audit".into(),
+        old_value: None,
+        new_value: None,
+        prev_hash: None,
     };
 
     // Act
@@ -105,6 +114,10 @@ fn audit_entry_clone_is_independent_from_original() {
         trace_id: None,
         ip: None,
         extend: None,
+        record_type: "audit".into(),
+        old_value: None,
+        new_value: None,
+        prev_hash: None,
     };
 
     // Act — 克隆后修改副本的字符串与数字字段
@@ -136,6 +149,10 @@ fn audit_entry_debug_output_contains_key_fields() {
         trace_id: None,
         ip: None,
         extend: None,
+        record_type: "audit".into(),
+        old_value: None,
+        new_value: None,
+        prev_hash: None,
     };
 
     // Act
@@ -165,6 +182,10 @@ fn audit_entry_preserves_unicode_and_control_chars_in_strings() {
         trace_id: Some(raw.into()),
         ip: None,
         extend: None,
+        record_type: "audit".into(),
+        old_value: None,
+        new_value: None,
+        prev_hash: None,
     };
 
     // Act

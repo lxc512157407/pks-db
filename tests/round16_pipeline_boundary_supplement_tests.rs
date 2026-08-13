@@ -35,7 +35,7 @@ use pks_db::storage::pks_backend::StorageBackend;
 // Test Fixtures
 // ============================================================================
 
-/// 创建测试DB：users表（id/name/age）
+// 创建测试DB：users表（id/name/age）
 fn make_db() -> PksDb {
     let db = PksDb::open_memory().expect("open in-memory db 应成功");
     let entity = EntityDef {
@@ -65,7 +65,8 @@ fn make_db() -> PksDb {
     db
 }
 
-/// 创建带Saga日志目录的executor，同时创建表
+// 创建带Saga日志目录的executor，同时创建表
+#[allow(dead_code)]
 fn make_saga_executor_with_table(dir: &std::path::Path) -> DsqpExecutor {
     let storage: Arc<dyn StorageBackend> =
         Arc::new(BitcaskBackend::open_memory().expect("创建内存后端应成功"));
@@ -108,7 +109,7 @@ fn make_saga_executor_with_table(dir: &std::path::Path) -> DsqpExecutor {
         .with_saga_journal_dir(dir.to_path_buf())
 }
 
-/// 构造insert步骤
+// 构造insert步骤
 fn insert_step(name: &str, id: i64, n: &str, age: i64) -> PipelineStep {
     PipelineStep {
         name: name.into(),
@@ -132,7 +133,7 @@ fn insert_step(name: &str, id: i64, n: &str, age: i64) -> PipelineStep {
 // saga_ops.rs 辅助函数测试
 // ============================================================================
 
-/// parse_operation: 所有已知操作都应成功解析
+// parse_operation: 所有已知操作都应成功解析
 #[rstest]
 #[case::select("select", DsqpOperation::Select)]
 #[case::insert("insert", DsqpOperation::Insert)]
@@ -153,7 +154,7 @@ fn saga_parse_operation_recognizes_all_operations(
     assert_eq!(result.expect("parse应成功"), expected);
 }
 
-/// parse_operation: 大小写不敏感
+// parse_operation: 大小写不敏感
 #[rstest]
 #[case::insert_upper("INSERT", DsqpOperation::Insert)]
 #[case::delete_upper("DELETE", DsqpOperation::Delete)]
@@ -167,7 +168,7 @@ fn saga_parse_operation_case_insensitive(#[case] op_str: &str, #[case] expected:
     assert_eq!(result.expect("大小写不敏感应成功"), expected);
 }
 
-/// parse_operation: 未知操作应返回ValidationError
+// parse_operation: 未知操作应返回ValidationError
 #[rstest]
 #[case("unknown_operation")]
 #[case("invalid")]
@@ -188,7 +189,7 @@ fn saga_parse_operation_rejects_unknown(#[case] op_str: &str) {
     }
 }
 
-/// reverse_operation: insert应映射到delete
+// reverse_operation: insert应映射到delete
 #[test]
 fn saga_reverse_operation_insert_to_delete() {
     // Arrange & Act
@@ -198,7 +199,7 @@ fn saga_reverse_operation_insert_to_delete() {
     assert_eq!(reverse, DsqpOperation::Delete);
 }
 
-/// reverse_operation: delete应映射到insert
+// reverse_operation: delete应映射到insert
 #[test]
 fn saga_reverse_operation_delete_to_insert() {
     // Arrange & Act
@@ -208,7 +209,7 @@ fn saga_reverse_operation_delete_to_insert() {
     assert_eq!(reverse, DsqpOperation::Insert);
 }
 
-/// reverse_operation: update应映射到update（自我逆）
+// reverse_operation: update应映射到update（自我逆）
 #[test]
 fn saga_reverse_operation_update_to_update() {
     // Arrange & Act
@@ -218,7 +219,7 @@ fn saga_reverse_operation_update_to_update() {
     assert_eq!(reverse, DsqpOperation::Update);
 }
 
-/// reverse_operation: 大小写不敏感
+// reverse_operation: 大小写不敏感
 #[rstest]
 #[case("INSERT", DsqpOperation::Delete)]
 #[case("DELETE", DsqpOperation::Insert)]
@@ -232,7 +233,7 @@ fn saga_reverse_operation_case_insensitive(#[case] op: &str, #[case] expected: D
     assert_eq!(reverse, expected);
 }
 
-/// reverse_operation: 未知操作默认映射到delete
+// reverse_operation: 未知操作默认映射到delete
 #[test]
 fn saga_reverse_operation_unknown_defaults_to_delete() {
     // Arrange & Act
@@ -246,7 +247,7 @@ fn saga_reverse_operation_unknown_defaults_to_delete() {
 // pipeline_parallel.rs 步数边界测试（与execute_pipeline入口对齐）
 // ============================================================================
 
-/// Pipeline并行步数恰等于20应成功（execute_pipeline入口限制）
+// Pipeline并行步数恰等于20应成功（execute_pipeline入口限制）
 #[test]
 fn pipeline_parallel_accepts_exactly_twenty_steps() {
     // Arrange
@@ -273,7 +274,7 @@ fn pipeline_parallel_accepts_exactly_twenty_steps() {
     assert_eq!(resp.status, "success");
 }
 
-/// Pipeline并行步数超过20应返回错误（execute_pipeline入口限制）
+// Pipeline并行步数超过20应返回错误（execute_pipeline入口限制）
 #[test]
 fn pipeline_parallel_rejects_over_twenty_steps() {
     // Arrange
@@ -308,7 +309,7 @@ fn pipeline_parallel_rejects_over_twenty_steps() {
 // pipeline_condition.rs 条件评估边界测试
 // ============================================================================
 
-/// WhenCondition: 空context时条件应评估为false
+// WhenCondition: 空context时条件应评估为false
 #[test]
 fn condition_empty_context_evaluates_to_false() {
     // Arrange
@@ -319,10 +320,10 @@ fn condition_empty_context_evaluates_to_false() {
     let result = cond.evaluate(&context);
 
     // Assert
-    assert_eq!(result, false, "空context应评估为false");
+    assert!(!result, "空context应评估为false");
 }
 
-/// WhenCondition: 引用不存在步骤时应评估为false
+// WhenCondition: 引用不存在步骤时应评估为false
 #[test]
 fn condition_missing_step_evaluates_to_false() {
     // Arrange
@@ -334,10 +335,10 @@ fn condition_missing_step_evaluates_to_false() {
     let result = cond.evaluate(&context);
 
     // Assert
-    assert_eq!(result, false, "不存在步骤应评估为false");
+    assert!(!result, "不存在步骤应评估为false");
 }
 
-/// WhenCondition: AND条件所有为真时应为true
+// WhenCondition: AND条件所有为真时应为true
 #[test]
 fn condition_and_all_true_evaluates_to_true() {
     // Arrange
@@ -359,10 +360,10 @@ fn condition_and_all_true_evaluates_to_true() {
     let result = cond.evaluate(&context);
 
     // Assert
-    assert_eq!(result, true, "AND全部满足应为true");
+    assert!(result, "AND全部满足应为true");
 }
 
-/// WhenCondition: AND条件任一为假时应为false
+// WhenCondition: AND条件任一为假时应为false
 #[test]
 fn condition_and_one_false_evaluates_to_false() {
     // Arrange
@@ -384,10 +385,10 @@ fn condition_and_one_false_evaluates_to_false() {
     let result = cond.evaluate(&context);
 
     // Assert
-    assert_eq!(result, false, "AND任一不满足应为false");
+    assert!(!result, "AND任一不满足应为false");
 }
 
-/// WhenCondition: OR条件任一为真时应为true
+// WhenCondition: OR条件任一为真时应为true
 #[test]
 fn condition_or_one_true_evaluates_to_true() {
     // Arrange
@@ -410,10 +411,10 @@ fn condition_or_one_true_evaluates_to_true() {
     let result = cond.evaluate(&context);
 
     // Assert
-    assert_eq!(result, true, "OR任一满足应为true");
+    assert!(result, "OR任一满足应为true");
 }
 
-/// WhenCondition: NOT取反
+// WhenCondition: NOT取反
 #[test]
 fn condition_not_inverts_condition() {
     // Arrange
@@ -432,10 +433,10 @@ fn condition_not_inverts_condition() {
     let result = cond.evaluate(&context);
 
     // Assert
-    assert_eq!(result, false, "NOT应取反");
+    assert!(!result, "NOT应取反");
 }
 
-/// WhenCondition: 嵌套AND/OR组合
+// WhenCondition: 嵌套AND/OR组合
 #[test]
 fn condition_nested_and_or_evaluates_correctly() {
     // Arrange
@@ -463,14 +464,14 @@ fn condition_nested_and_or_evaluates_correctly() {
     let result = cond.evaluate(&context);
 
     // Assert
-    assert_eq!(result, true, "嵌套AND/OR应正确评估");
+    assert!(result, "嵌套AND/OR应正确评估");
 }
 
 // ============================================================================
 // proptest 不变量补充测试
 // ============================================================================
 
-/// proptest: 操作解析的不变性 - reverse操作总是返回有效操作
+// proptest: 操作解析的不变性 - reverse操作总是返回有效操作
 proptest! {
     #[test]
     fn proptest_reverse_operation_always_valid(op in "[a-z]+") {
@@ -482,7 +483,7 @@ proptest! {
     }
 }
 
-/// proptest: 步数边界 - 0到20步的parallel pipeline不应返回BatchLimitExceeded
+// proptest: 步数边界 - 0到20步的parallel pipeline不应返回BatchLimitExceeded
 proptest! {
     #[test]
     fn proptest_parallel_step_count_within_limit(step_count in 0usize..21) {
@@ -511,7 +512,7 @@ proptest! {
     }
 }
 
-/// proptest: 条件评估的不变性 - 空context总是评估为false
+// proptest: 条件评估的不变性 - 空context总是评估为false
 proptest! {
     #[test]
     fn proptest_empty_context_always_false(condition in "[a-z_]+") {
@@ -521,6 +522,6 @@ proptest! {
         let result = cond.evaluate(&context);
 
         // 不变：空context无法满足任何条件
-        prop_assert!(result == false, "空context应评估为false");
+        prop_assert!(!result, "空context应评估为false");
     }
 }

@@ -1,3 +1,4 @@
+#![allow(clippy::useless_vec, clippy::assertions_on_constants)]
 //! MCP HTTP 模块深度边界值和异常值测试
 //!
 //! 测试目标：
@@ -60,7 +61,7 @@ mod mcp_http_boundary_tests {
         // Arrange: 声明的 Content-Length 与实际不符
         // Act & Assert: 应该验证实际大小而非仅信任头部
         let declared_len = 100;
-        let actual_data = vec![0u8; 50]; // 实际只有 50 字节
+        let actual_data = [0u8; 50]; // 实际只有 50 字节
 
         assert_ne!(
             declared_len as usize,
@@ -102,7 +103,7 @@ mod mcp_http_boundary_tests {
             let result = std::panic::catch_unwind(|| {
                 // 尝试解析 malformed JSON
                 let _: serde_json::Value =
-                    serde_json::from_str(malformed).unwrap_or_else(|_| serde_json::Value::Null);
+                    serde_json::from_str(malformed).unwrap_or(serde_json::Value::Null);
             });
 
             assert!(result.is_ok(), "Malformed JSON case {} should not panic", i);
@@ -117,14 +118,14 @@ mod mcp_http_boundary_tests {
             deep_json.push_str("{\"a\":");
         }
         for _ in 0..1000 {
-            deep_json.push_str("}");
+            deep_json.push('}');
         }
         deep_json.push('}');
 
         // Act & Assert: 深度嵌套应该被安全处理
         let result = std::panic::catch_unwind(|| {
             let _: serde_json::Value =
-                serde_json::from_str(&deep_json).unwrap_or_else(|_| serde_json::Value::Null);
+                serde_json::from_str(&deep_json).unwrap_or(serde_json::Value::Null);
         });
 
         assert!(result.is_ok(), "Deeply nested JSON should not panic");
@@ -147,7 +148,7 @@ mod mcp_http_boundary_tests {
         for (i, case) in test_cases.iter().enumerate() {
             let result = std::panic::catch_unwind(|| {
                 let _: serde_json::Value =
-                    serde_json::from_str(case).unwrap_or_else(|_| serde_json::Value::Null);
+                    serde_json::from_str(case).unwrap_or(serde_json::Value::Null);
             });
 
             assert!(
@@ -270,7 +271,7 @@ mod mcp_http_boundary_tests {
         // Act & Assert: 超长 UTF-8 应该被安全处理
         let result = std::panic::catch_unwind(|| {
             let _ = long_str.len();
-            let _ = long_str.bytes().len();
+            let _ = long_str.len();
         });
 
         assert!(result.is_ok(), "Oversized UTF-8 string should not panic");
@@ -384,7 +385,7 @@ mod mcp_http_boundary_tests {
         for (i, special_id) in special_cases.iter().enumerate() {
             let result = std::panic::catch_unwind(|| {
                 let _ = special_id.len();
-                let _ = special_id.bytes().len();
+                let _ = special_id.len();
             });
 
             assert!(
@@ -587,13 +588,11 @@ mod mcp_http_boundary_tests {
     #[test]
     fn test_path_traversal_attempts() {
         // Arrange: 路径遍历攻击尝试
-        let malicious_paths = vec![
-            "/dsqp/../../../etc/passwd",
+        let malicious_paths = ["/dsqp/../../../etc/passwd",
             "/dsqp/..\\..\\..\\windows\\system32\\config\\sam",
             "/dsqp/%2e%2e%2fetc%2fpasswd",
             "/dsqp/....//....//etc/passwd",
-            "/dsqp//etc/passwd",
-        ];
+            "/dsqp//etc/passwd"];
 
         // Act & Assert: 路径遍历尝试应该被安全处理
         for (i, path) in malicious_paths.iter().enumerate() {
@@ -613,13 +612,11 @@ mod mcp_http_boundary_tests {
     #[test]
     fn test_header_injection_attempts() {
         // Arrange: 头部注入攻击尝试
-        let malicious_headers = vec![
-            "Value\r\nX-Injected: true",
+        let malicious_headers = ["Value\r\nX-Injected: true",
             "Value\nX-Injected: true",
             "Value\rX-Injected: true",
             "Value\0X-Injected: true",
-            "Value\r\nSet-Cookie: malicious=true",
-        ];
+            "Value\r\nSet-Cookie: malicious=true"];
 
         // Act & Assert: 头部注入尝试应该被安全处理
         for (i, header) in malicious_headers.iter().enumerate() {
@@ -645,7 +642,7 @@ mod mcp_http_boundary_tests {
         // Act & Assert: 超大头部应该被安全处理
         let result = std::panic::catch_unwind(|| {
             let _ = oversized_header.len();
-            let _ = oversized_header.bytes().len();
+            let _ = oversized_header.len();
         });
 
         assert!(result.is_ok(), "Oversized header should not panic");
@@ -699,7 +696,7 @@ mod mcp_http_proptests {
         fn prop_json_no_panic_on_valid_json(json_string in r#".*"#) {
             // 即使是随机字符串，解析也不应该 panic
             let result = std::panic::catch_unwind(|| {
-                let _: serde_json::Value = serde_json::from_str(&json_string).unwrap_or_else(|_| {
+                let _: serde_json::Value = serde_json::from_str(&json_string).unwrap_or({
                     serde_json::Value::Null
                 });
             });

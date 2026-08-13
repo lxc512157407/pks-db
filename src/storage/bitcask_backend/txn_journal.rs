@@ -307,7 +307,7 @@ impl TxnJournal {
             Err(e) => return Err(e),
         };
 
-        let file_size = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let _file_size = file.metadata().map(|m| m.len()).unwrap_or(0);
         let mut records: HashMap<String, TxnRecord> = HashMap::new();
         let mut valid_bytes = 0u64;
 
@@ -323,8 +323,8 @@ impl TxnJournal {
                             });
                         }
                         WalOp::Undo => {
-                            if let Some(rec) = records.get_mut(&txn_id) {
-                                if let Some((snapshot_key, old_bytes)) =
+                            if let Some(rec) = records.get_mut(&txn_id)
+                                && let Some((snapshot_key, old_bytes)) =
                                     decode_undo_payload(&payload)
                                 {
                                     // dedup：保留首次旧值
@@ -335,7 +335,6 @@ impl TxnJournal {
                                         });
                                     }
                                 }
-                            }
                         }
                         WalOp::Commit | WalOp::Rollback => {
                             records.remove(&txn_id);
@@ -541,7 +540,7 @@ impl TxnJournal {
 
         // 重新打开追加句柄
         // 🟡-18.46: compact 后重开 writer 必须立即 sync_all，保证 compact 数据在首次 append 前已持久化。
-        let mut writer = std::fs::OpenOptions::new()
+        let writer = std::fs::OpenOptions::new()
             .append(true)
             .open(&self.path)?;
         writer.sync_all()?;

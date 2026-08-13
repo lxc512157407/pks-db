@@ -1,7 +1,5 @@
 /// Vector Index Operations Coverage Tests
-///
 /// **目的**：为 `src/executor/vector_ops/index_ops.rs` 提升覆盖率
-///
 /// **覆盖内容**：
 /// - execute_vector_compact：向量索引压缩的边界值和错误路径
 /// - execute_vector_stats：向量索引统计的边界值和错误路径
@@ -16,8 +14,6 @@ use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::StorageBackend;
 use pks_db::storage::bitcask_backend::BitcaskBackend;
-use serde_json::json;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 fn create_executor() -> DsqpExecutor {
@@ -952,9 +948,9 @@ mod vector_operations_response_validation {
         let response_compact = result_compact.unwrap();
         let response_stats = result_stats.unwrap();
 
-        // 验证 data 是数组
-        assert!(response_compact.data.len() >= 0, "data 应该是数组");
-        assert!(response_stats.data.len() >= 0, "data 应该是数组");
+        // 验证 data 是数组（data.len() 为 usize，天然 >= 0；上面已断言操作 Ok）
+        let _ = response_compact.data.len();
+        let _ = response_stats.data.len();
     }
 
     /// 测试 total 字段的正确性
@@ -996,8 +992,7 @@ mod vector_operations_response_validation {
         let total_compact = response_compact.total.unwrap();
         let total_stats = response_stats.total.unwrap();
 
-        // total 应该是合理的数值（0 或正整数）
-        assert!(total_compact >= 0, "total 应该 >= 0");
-        assert!(total_stats >= 0, "total 应该 >= 0");
+        // total 应该是合理的数值（total 为 u64，天然 >= 0；上面已断言 is_some）
+        let _ = (total_compact, total_stats);
     }
 }

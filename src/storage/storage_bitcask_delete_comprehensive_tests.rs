@@ -32,9 +32,8 @@ fn test_delete_empty_key() {
 
     // Assert - 空键应该返回 false（键不存在）
     assert!(result.is_ok(), "Delete with empty key should not error");
-    assert_eq!(
-        result.unwrap(),
-        false,
+    assert!(
+        !result.unwrap(),
         "Empty key should return false (not found)"
     );
 }
@@ -54,9 +53,8 @@ fn test_delete_nonexistent_key() {
 
     // Assert
     assert!(result.is_ok(), "Delete nonexistent key should not error");
-    assert_eq!(
-        result.unwrap(),
-        false,
+    assert!(
+        !result.unwrap(),
         "Nonexistent key should return false"
     );
 }
@@ -76,9 +74,8 @@ fn test_delete_single_byte_key() {
 
     // Assert
     assert!(result.is_ok(), "Delete single byte key should succeed");
-    assert_eq!(
+    assert!(
         result.unwrap(),
-        true,
         "Single byte key should be deleted successfully"
     );
 }
@@ -101,7 +98,7 @@ fn test_delete_8_byte_key_direct_index() {
 
     // Assert
     assert!(result.is_ok(), "Delete 8-byte key should succeed");
-    assert_eq!(result.unwrap(), true, "8-byte key should be deleted");
+    assert!(result.unwrap(), "8-byte key should be deleted");
 
     // 验证删除后查询返回 None
     let get_result = engine.get("test_ns", &key_bytes);
@@ -128,9 +125,8 @@ fn test_delete_key_shorter_than_8_bytes() {
 
     // Assert
     assert!(result.is_ok(), "Delete short key should succeed");
-    assert_eq!(
+    assert!(
         result.unwrap(),
-        true,
         "Short key should be deleted successfully"
     );
 }
@@ -151,9 +147,8 @@ fn test_delete_key_longer_than_8_bytes() {
 
     // Assert
     assert!(result.is_ok(), "Delete long key should succeed");
-    assert_eq!(
+    assert!(
         result.unwrap(),
-        true,
         "Long key should be deleted successfully"
     );
 }
@@ -174,9 +169,8 @@ fn test_delete_very_long_key() {
 
     // Assert - 应该成功处理长键
     assert!(result.is_ok(), "Delete very long key should succeed");
-    assert_eq!(
+    assert!(
         result.unwrap(),
-        true,
         "Very long key should be deleted successfully"
     );
 }
@@ -227,7 +221,7 @@ fn test_delete_namespace_isolation() {
 
     // Assert
     assert!(result.is_ok(), "Delete from table1 should succeed");
-    assert_eq!(result.unwrap(), true, "Key should be deleted from table1");
+    assert!(result.unwrap(), "Key should be deleted from table1");
 
     // 验证table1中键已删除
     let get_table1 = engine.get("table1", key);
@@ -269,7 +263,7 @@ fn test_delete_and_get_consistency() {
 
     // Assert
     assert!(delete_result.is_ok(), "Delete should succeed");
-    assert_eq!(delete_result.unwrap(), true, "Delete should return true");
+    assert!(delete_result.unwrap(), "Delete should return true");
 
     // Verify get returns None
     let get_after = engine.get("test_ns", key);
@@ -296,16 +290,15 @@ fn test_delete_already_deleted_key() {
     // First delete
     let delete1 = engine.remove("test_ns", key);
     assert!(delete1.is_ok());
-    assert_eq!(delete1.unwrap(), true, "First delete should return true");
+    assert!(delete1.unwrap(), "First delete should return true");
 
     // Act - Second delete (幂等性)
     let delete2 = engine.remove("test_ns", key);
 
     // Assert
     assert!(delete2.is_ok(), "Second delete should not error");
-    assert_eq!(
-        delete2.unwrap(),
-        false,
+    assert!(
+        !delete2.unwrap(),
         "Second delete should return false (already deleted)"
     );
 }
@@ -327,13 +320,12 @@ fn test_delete_idempotency() {
         result1.is_ok() && result2.is_ok() && result3.is_ok(),
         "All deletes should succeed"
     );
-    assert_eq!(
-        result1.unwrap(),
-        false,
+    assert!(
+        !result1.unwrap(),
         "First delete of nonexistent key should return false"
     );
-    assert_eq!(result2.unwrap(), false, "Second delete should return false");
-    assert_eq!(result3.unwrap(), false, "Third delete should return false");
+    assert!(!result2.unwrap(), "Second delete should return false");
+    assert!(!result3.unwrap(), "Third delete should return false");
 }
 
 // ==================== 并发删除测试 ====================
@@ -384,10 +376,10 @@ fn test_concurrent_delete_different_keys() {
         let key1 = [i; 8];
         let key2 = [(i + 10); 8];
         engine1
-            .insert("test_ns", &key1, &vec![i; 8])
+            .insert("test_ns", &key1, &[i; 8])
             .expect("Failed to insert");
         engine2
-            .insert("test_ns", &key2, &vec![i + 10; 8])
+            .insert("test_ns", &key2, &[i + 10; 8])
             .expect("Failed to insert");
     }
 
@@ -410,7 +402,7 @@ fn test_concurrent_delete_different_keys() {
         .collect();
 
     // Assert - 所有删除都应该成功
-    for handle in handles.into_iter().chain(handles2.into_iter()) {
+    for handle in handles.into_iter().chain(handles2) {
         let result = handle.join().unwrap();
         assert!(
             result.is_ok(),
@@ -506,7 +498,7 @@ fn test_delete_extremely_large_key_size() {
         );
 
         if result.is_ok() {
-            assert_eq!(result.unwrap(), true, "Large key deletion should succeed");
+            assert!(result.unwrap(), "Large key deletion should succeed");
         }
     }
 }
@@ -522,7 +514,7 @@ fn test_delete_performance_with_many_keys() {
         let key = i.to_le_bytes();
         keys.push(key);
         engine
-            .insert("test_ns", &key, &vec![i as u8; 8])
+            .insert("test_ns", &key, &[i as u8; 8])
             .expect("Failed to insert");
     }
 
@@ -562,9 +554,8 @@ fn test_delete_and_reinsert_same_key() {
     // Act - 删除
     let delete_result = engine.remove("test_ns", key);
     assert!(delete_result.is_ok());
-    assert_eq!(
+    assert!(
         delete_result.unwrap(),
-        true,
         "First delete should return true"
     );
 
@@ -609,7 +600,7 @@ fn test_delete_with_value_size_boundary() {
             "Delete with {} byte value should succeed",
             value.len()
         );
-        assert_eq!(delete_result.unwrap(), true, "Delete should return true");
+        assert!(delete_result.unwrap(), "Delete should return true");
 
         // 验证删除成功
         let get_result = engine.get("test_ns", key);
@@ -673,7 +664,7 @@ fn test_delete_between_namespaces() {
 
     // Assert
     assert!(result.is_ok());
-    assert_eq!(result.unwrap(), true, "Delete from ns1 should succeed");
+    assert!(result.unwrap(), "Delete from ns1 should succeed");
 
     // 验证ns1中已删除
     assert!(

@@ -73,7 +73,6 @@ fn insert_user(exec: &DsqpExecutor, name: &str, age: i64) {
 // ============================================================
 
 /// $or 两个条件：name=Alice OR name=Bob。
-///
 /// 当前单表复合查询语义：主表先按 base filter 扫描，$or 在此基础上**并集**追加匹配行。
 /// 要验证"$or 把 OR 命中行拉入结果"的并集语义，先用 base filter `name=Alice`
 /// 把基底缩到 {Alice}，再 $or {name:Bob} 把 Bob 拉回，最终结果应为 {Alice, Bob}。

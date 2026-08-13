@@ -1,3 +1,4 @@
+#![allow(clippy::field_reassign_with_default)]
 //! entity 和 protocol 模块深度 bug 猎杀测试
 //!
 //! 目标：entity/ (95.73%) 和 protocol/ (94.16%) 接近高覆盖率
@@ -25,7 +26,6 @@ use std::thread;
 // ============================================================================
 
 /// BUG HUNT #16: 测试空图的 BFS 查找
-///
 /// **潜在Bug**: 空关系图中查找路径可能返回意外结果
 #[test]
 fn bug_graph_empty_graph_path_finding() {
@@ -44,7 +44,6 @@ fn bug_graph_empty_graph_path_finding() {
 }
 
 /// BUG HUNT #17: 测试单节点图的 BFS 查找
-///
 /// **潜在Bug**: 单节点图中查找自己和其他节点可能有问题
 #[test]
 fn bug_graph_single_node_scenarios() {
@@ -92,7 +91,6 @@ fn bug_graph_single_node_scenarios() {
 }
 
 /// BUG HUNT #18: 测试有环图的 BFS 查找
-///
 /// **潜在Bug**: 图中存在环时，BFS 可能陷入死循环或返回错误路径
 #[test]
 fn bug_graph_cyclic_graph_handling() {
@@ -169,7 +167,6 @@ fn bug_graph_cyclic_graph_handling() {
 }
 
 /// BUG HUNT #19: 测试 via 消歧逻辑的边界情况
-///
 /// **潜在Bug**: via 参数处理可能有逻辑错误，导致路径选择错误
 #[test]
 fn bug_graph_via_disambiguation_edge_cases() {
@@ -196,7 +193,7 @@ fn bug_graph_via_disambiguation_edge_cases() {
         },
     );
 
-    let mut relations_b = HashMap::new();
+    let relations_b = HashMap::new();
 
     for (table, relations) in [("table_a", relations_a), ("table_b", relations_b)] {
         let entity = EntityDef {
@@ -233,7 +230,6 @@ fn bug_graph_via_disambiguation_edge_cases() {
 }
 
 /// BUG HUNT #20: 测试多目标路径查找的并发安全性
-///
 /// **潜在Bug**: find_join_paths 在多个目标时可能有竞态条件
 #[test]
 fn bug_graph_multi_target_concurrent_safety() {
@@ -308,7 +304,6 @@ fn bug_graph_multi_target_concurrent_safety() {
 // ============================================================================
 
 /// BUG HUNT #22: 测试 filter 解析的深度限制
-///
 /// **潜在Bug**: parse_filter 对深度嵌套的结构可能有栈溢出或逻辑错误
 #[test]
 fn bug_protocol_filter_deep_nesting() {
@@ -328,7 +323,6 @@ fn bug_protocol_filter_deep_nesting() {
 }
 
 /// BUG HUNT #23: 测试 validate 对极端参数的处理
-///
 /// **潜在Bug**: validate 对极端参数可能有问题
 #[test]
 fn bug_protocol_validate_extreme_parameters() {
@@ -356,7 +350,6 @@ fn bug_protocol_validate_extreme_parameters() {
 }
 
 /// BUG HUNT #24: 测试特殊字符和 Unicode 的处理
-///
 /// **潜在Bug**: filter 中的特殊字符、Unicode、控制字符可能被错误处理
 #[test]
 fn bug_protocol_special_characters_handling() {

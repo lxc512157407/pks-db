@@ -43,7 +43,6 @@ fn make_server() -> McpServer {
 
 #[cfg(feature = "http-server")]
 mod session_tests {
-    use super::*;
     use crate::mcp::http_session::SessionManager;
 
     #[test]

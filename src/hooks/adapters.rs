@@ -561,12 +561,12 @@ impl PksHook for CdcHook {
         let (old_value, new_value) = capture_old_new(ctx, &self.storage);
         let data: std::collections::HashMap<String, serde_json::Value> =
             new_value.or(old_value)
-                .and_then(|v| match v {
-                    serde_json::Value::Object(map) => Some(map.into_iter().collect()),
+                .map(|v| match v {
+                    serde_json::Value::Object(map) => map.into_iter().collect(),
                     other => {
                         let mut m = std::collections::HashMap::new();
                         m.insert("value".to_string(), other);
-                        Some(m)
+                        m
                     }
                 })
                 .unwrap_or_default();

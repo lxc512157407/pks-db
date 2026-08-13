@@ -28,11 +28,10 @@ use serde_json::{Value, json};
 fn cleanup_saga_journals() {
     if let Ok(entries) = std::fs::read_dir(".") {
         for entry in entries.flatten() {
-            if let Some(name) = entry.file_name().to_str() {
-                if name.starts_with("saga_journal_") && name.ends_with(".jsonl") {
+            if let Some(name) = entry.file_name().to_str()
+                && name.starts_with("saga_journal_") && name.ends_with(".jsonl") {
                     let _ = std::fs::remove_file(entry.path());
                 }
-            }
         }
     }
 }

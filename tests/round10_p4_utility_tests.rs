@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 // 第10轮 - P4 工具函数和集成测试
 //
 // 测试覆盖范围：
@@ -457,7 +458,7 @@ mod storage_utils_tests {
         assert_eq!(result[0].field_names.len(), 2);
         assert!(result[0].get("name").is_some());
         assert!(result[0].get("email").is_some());
-        assert!(result[0].get("age").is_none(), "未投影的字段应被移除");
+        assert!(!result[0].get("age").is_some(), "未投影的字段应被移除");
     }
 
     #[test]
@@ -735,6 +736,7 @@ mod tiered_store_tests {
             hot_budget: 500,
             warm_budget: 5000,
             compress_config: CompressConfig::default(),
+            ..Default::default()
         };
         let mut store = TieredStore::new(config);
 
@@ -751,6 +753,7 @@ mod tiered_store_tests {
             hot_budget: 10000,
             warm_budget: 1,
             compress_config: CompressConfig::default(),
+            ..Default::default()
         };
         let mut store = TieredStore::new(config);
 
@@ -768,6 +771,7 @@ mod tiered_store_tests {
             hot_budget: 500,
             warm_budget: 10000,
             compress_config: CompressConfig::default(),
+            ..Default::default()
         };
         let mut store = TieredStore::new(config);
 
@@ -792,6 +796,7 @@ mod tiered_store_tests {
             hot_budget: 500,
             warm_budget: 10000,
             compress_config: CompressConfig::default(),
+            ..Default::default()
         };
         let mut store = TieredStore::new(config);
         store.register_hot(0, 200);
@@ -815,6 +820,7 @@ mod tiered_store_tests {
             hot_budget: 10000,
             warm_budget: 10000,
             compress_config: CompressConfig::default(),
+            ..Default::default()
         };
         let mut store = TieredStore::new(config);
 
@@ -837,6 +843,7 @@ mod tiered_store_tests {
             hot_budget: 10000,
             warm_budget: 10000,
             compress_config: CompressConfig::default(),
+            ..Default::default()
         };
         let mut store = TieredStore::new(config);
 
@@ -869,6 +876,7 @@ mod tiered_store_tests {
             hot_budget: 10000,
             warm_budget: 1,
             compress_config: CompressConfig::default(),
+            ..Default::default()
         };
         let mut store = TieredStore::new(config);
 
@@ -894,6 +902,7 @@ mod tiered_store_tests {
             hot_budget: 10000,
             warm_budget: 1,
             compress_config: CompressConfig::default(),
+            ..Default::default()
         };
         let mut store = TieredStore::new(config);
 
@@ -917,6 +926,7 @@ mod tiered_store_tests {
             hot_budget: 10000,
             warm_budget: 10000,
             compress_config: CompressConfig::default(),
+            ..Default::default()
         };
         let mut store = TieredStore::new(config);
         let columns = vec![make_column(vec![ColumnValue::I64(1)])];
@@ -960,6 +970,7 @@ mod tiered_store_tests {
             hot_budget: 500,
             warm_budget: 5000,
             compress_config: CompressConfig::default(),
+            ..Default::default()
         };
         let mut store = TieredStore::new(config);
         store.register_hot(0, 300);
@@ -1064,6 +1075,7 @@ mod tiered_store_tests {
             hot_budget: 500,
             warm_budget: 5000,
             compress_config: CompressConfig::default(),
+            ..Default::default()
         };
         let mut store = TieredStore::new(config);
 
@@ -1085,6 +1097,7 @@ mod tiered_store_tests {
             hot_budget: 300,
             warm_budget: 1,
             compress_config: CompressConfig::default(),
+            ..Default::default()
         };
         let mut store = TieredStore::new(config);
 
@@ -1115,9 +1128,9 @@ mod executor_utils_tests {
         filters.insert("users".to_string(), json!({"age": {"$gt": 25}}));
         filters.insert("orders".to_string(), json!({"total": {"$gte": 100}}));
 
-        let result = make_executor().extract_table_filters(&filters, "users");
+        let result = make_executor().extract_table_filters(&filters, "users").unwrap();
         assert_eq!(result.len(), 1);
-        assert!(result.contains_key("age"));
+        assert!(result.get("age").is_some());
     }
 
     #[test]
@@ -1126,10 +1139,10 @@ mod executor_utils_tests {
         filters.insert("name".to_string(), json!("Alice"));
         filters.insert("age".to_string(), json!({"$gt": 20}));
 
-        let result = make_executor().extract_table_filters(&filters, "users");
+        let result = make_executor().extract_table_filters(&filters, "users").unwrap();
         assert_eq!(result.len(), 2, "单表格式应保留所有字段");
-        assert!(result.contains_key("name"));
-        assert!(result.contains_key("age"));
+        assert!(result.get("name").is_some());
+        assert!(result.get("age").is_some());
     }
 
     #[test]
@@ -1138,10 +1151,10 @@ mod executor_utils_tests {
         filters.insert("name".to_string(), json!("Alice"));
         filters.insert("$or".to_string(), json!([{"age": 20}]));
 
-        let result = make_executor().extract_table_filters(&filters, "users");
+        let result = make_executor().extract_table_filters(&filters, "users").unwrap();
         assert_eq!(result.len(), 1, "应排除 $ 操作符");
-        assert!(result.contains_key("name"));
-        assert!(!result.contains_key("$or"));
+        assert!(result.get("name").is_some());
+        assert!(!result.get("$or").is_some());
     }
 
     #[test]
@@ -1150,14 +1163,14 @@ mod executor_utils_tests {
         filters.insert("users".to_string(), json!("something"));
         filters.insert("name".to_string(), json!("Alice"));
 
-        let result = make_executor().extract_table_filters(&filters, "users");
-        assert!(result.contains_key("name"));
+        let result = make_executor().extract_table_filters(&filters, "users").unwrap();
+        assert!(result.get("name").is_some());
     }
 
     #[test]
     fn test_extract_table_filters_empty() {
         let filters: HashMap<String, Value> = HashMap::new();
-        let result = make_executor().extract_table_filters(&filters, "users");
+        let result = make_executor().extract_table_filters(&filters, "users").unwrap();
         assert!(result.is_empty());
     }
 
@@ -1485,11 +1498,11 @@ mod integration_tests {
         );
         let projected = project_fields(rows, &fields, "users");
         assert_eq!(projected.len(), 1);
-        assert!(projected[0].get("secret").is_none());
+        assert!(!projected[0].get("secret").is_some());
 
         let bytes = row_to_json_bytes(&projected[0]);
         let restored = deserialize_row_json(&bytes).unwrap();
-        assert!(restored.get("secret").is_none());
+        assert!(!restored.get("secret").is_some());
         assert_eq!(restored.get("name").unwrap().as_str(), Some("Alice"));
     }
 
@@ -1509,6 +1522,7 @@ mod integration_tests {
             hot_budget: size * 3,
             warm_budget: size * 10,
             compress_config: CompressConfig::default(),
+            ..Default::default()
         };
         let mut store = TieredStore::new(config);
 

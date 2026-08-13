@@ -1,3 +1,4 @@
+#![allow(clippy::cognitive_complexity)]
 //! PKS-DB PaxDoubleBuffer 覆盖率测试
 //!
 //! 覆盖 DirtyBitmap 位图操作、BufferState 枚举、CheckpointPolicy 配置。

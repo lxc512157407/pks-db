@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! 诊断 GPU shader mod_mul + jac_double 完整算法的 Rust 移植版.
 //! 1. mod_mul 对比 Fp::mul — 确认 256-bit 运算正确
 //! 2. 完整 4-bit window 标量乘对比 CPU — 确认 EC 公式正确
@@ -366,6 +367,7 @@ fn gpu_scalar_mul(k: &U256a, px: &U256a, py: &U256a) -> (U256a, U256a, bool) {
     (ax, ay, false)
 }
 
+#[allow(dead_code)]
 fn from_be_u32(x: u32) -> U256a {
     let mut a = [0u32; 8];
     a[0] = x;

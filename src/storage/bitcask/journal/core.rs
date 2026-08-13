@@ -497,12 +497,11 @@ impl Journal {
         writer.write_pos = new_len;
 
         // 5. AsyncFlush：通知后台线程切换到新文件句柄
-        if matches!(self.sync_policy, SyncPolicy::AsyncFlush) {
-            if let Some(ref aio) = self.async_io {
+        if matches!(self.sync_policy, SyncPolicy::AsyncFlush)
+            && let Some(ref aio) = self.async_io {
                 let bg_clone = writer.file.try_clone()?;
                 Self::wait_io_task(&aio.tx, |ack| AsyncTask::UpdateFile(bg_clone, ack))?;
             }
-        }
 
         // 6. 清理临时 swap 文件
         let _ = fs::remove_file(self.path.with_extension("tmp_swap"));
@@ -572,11 +571,10 @@ impl Drop for Journal {
             // 通知后台线程退出
             let _ = aio.tx.send(AsyncTask::Shutdown);
             // join：io_loop 退出前会 sync_all 确保所有 pending chunk 落盘
-            if let Ok(mut guard) = aio.join.lock() {
-                if let Some(jh) = guard.take() {
+            if let Ok(mut guard) = aio.join.lock()
+                && let Some(jh) = guard.take() {
                     let _ = jh.join();
                 }
-            }
         } else {
             // STORAGE-001 修复：drop 时先 flush 缓冲区再 sync_data 确保数据落盘
             {

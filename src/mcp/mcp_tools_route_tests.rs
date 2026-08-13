@@ -827,13 +827,11 @@ proptest! {
         seed in 0u32..50,
     ) {
         // Arrange — 用 seed 选一组确定 (op, args)
-        let cases = vec![
-            ("insert", json!({"upsert": true}), DsqpOperation::Upsert),
+        let cases = [("insert", json!({"upsert": true}), DsqpOperation::Upsert),
             ("query", json!({"vector": [1.0]}), DsqpOperation::VectorSearch),
             ("delete", json!({"action": "forget"}), DsqpOperation::Forget),
             ("transact", json!({"mode": "begin"}), DsqpOperation::Begin),
-            ("graph", json!({"node": "n"}), DsqpOperation::GraphQueryDegree),
-        ];
+            ("graph", json!({"node": "n"}), DsqpOperation::GraphQueryDegree)];
         let (op, args, expected) = cases[(seed as usize) % cases.len()].clone();
 
         // Act — 调用两次

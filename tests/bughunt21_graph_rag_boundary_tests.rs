@@ -16,11 +16,11 @@
 use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// 创建测试用的 Executor
+// 创建测试用的 Executor
 fn create_test_executor() -> DsqpExecutor {
     let storage = Arc::new(BitcaskBackend::open_memory().expect("Failed to open memory DB"));
     DsqpExecutor::new(storage)
@@ -28,8 +28,8 @@ fn create_test_executor() -> DsqpExecutor {
 
 #[test]
 fn bug_21_2601_graph_rag_insert_without_text() {
-    /// BUG-21-2601: 无 text 的 graph_rag_insert
-    /// 测试目标：验证系统拒绝空 text 的插入
+    // BUG-21-2601: 无 text 的 graph_rag_insert
+    // 测试目标：验证系统拒绝空 text 的插入
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -48,8 +48,8 @@ fn bug_21_2601_graph_rag_insert_without_text() {
 
 #[test]
 fn bug_21_2602_graph_rag_insert_without_doc_id() {
-    /// BUG-21-2602: 无 doc_id 的 graph_rag_insert
-    /// 测试目标：验证系统拒绝空 doc_id 的插入
+    // BUG-21-2602: 无 doc_id 的 graph_rag_insert
+    // 测试目标：验证系统拒绝空 doc_id 的插入
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -68,8 +68,8 @@ fn bug_21_2602_graph_rag_insert_without_doc_id() {
 
 #[test]
 fn bug_21_2603_graph_rag_insert_with_empty_text() {
-    /// BUG-21-2603: 空文本 graph_rag_insert
-    /// 测试目标：验证系统对空文本的处理能力
+    // BUG-21-2603: 空文本 graph_rag_insert
+    // 测试目标：验证系统对空文本的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -88,8 +88,8 @@ fn bug_21_2603_graph_rag_insert_with_empty_text() {
 
 #[test]
 fn bug_21_2604_graph_rag_insert_with_very_long_text() {
-    /// BUG-21-2604: 超长文本 graph_rag_insert
-    /// 测试目标：验证系统对超长文本的处理能力
+    // BUG-21-2604: 超长文本 graph_rag_insert
+    // 测试目标：验证系统对超长文本的处理能力
     let executor = create_test_executor();
 
     let long_text = format!("text_{}", "x".repeat(100000));
@@ -110,8 +110,8 @@ fn bug_21_2604_graph_rag_insert_with_very_long_text() {
 
 #[test]
 fn bug_21_2605_graph_rag_insert_with_zero_doc_id() {
-    /// BUG-21-2605: 零 doc_id graph_rag_insert
-    /// 测试目标：验证系统对零 doc_id 的处理能力
+    // BUG-21-2605: 零 doc_id graph_rag_insert
+    // 测试目标：验证系统对零 doc_id 的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -130,8 +130,8 @@ fn bug_21_2605_graph_rag_insert_with_zero_doc_id() {
 
 #[test]
 fn bug_21_2606_graph_rag_insert_with_max_doc_id() {
-    /// BUG-21-2606: 最大 doc_id graph_rag_insert
-    /// 测试目标：验证系统对最大 doc_id 的处理能力
+    // BUG-21-2606: 最大 doc_id graph_rag_insert
+    // 测试目标：验证系统对最大 doc_id 的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -150,8 +150,8 @@ fn bug_21_2606_graph_rag_insert_with_max_doc_id() {
 
 #[test]
 fn bug_21_2607_graph_rag_search_without_query() {
-    /// BUG-21-2607: 无 query 的 graph_rag_search
-    /// 测试目标：验证系统拒绝空 query 的搜索
+    // BUG-21-2607: 无 query 的 graph_rag_search
+    // 测试目标：验证系统拒绝空 query 的搜索
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -170,8 +170,8 @@ fn bug_21_2607_graph_rag_search_without_query() {
 
 #[test]
 fn bug_21_2608_graph_rag_search_with_empty_query() {
-    /// BUG-21-2608: 空查询 graph_rag_search
-    /// 测试目标：验证系统对空查询的处理能力
+    // BUG-21-2608: 空查询 graph_rag_search
+    // 测试目标：验证系统对空查询的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -190,8 +190,8 @@ fn bug_21_2608_graph_rag_search_with_empty_query() {
 
 #[test]
 fn bug_21_2609_graph_rag_search_with_very_long_query() {
-    /// BUG-21-2609: 超长查询 graph_rag_search
-    /// 测试目标：验证系统对超长查询的处理能力
+    // BUG-21-2609: 超长查询 graph_rag_search
+    // 测试目标：验证系统对超长查询的处理能力
     let executor = create_test_executor();
 
     let long_query = format!("query_{}", "x".repeat(10000));
@@ -212,8 +212,8 @@ fn bug_21_2609_graph_rag_search_with_very_long_query() {
 
 #[test]
 fn bug_21_2610_graph_rag_search_with_zero_top_k() {
-    /// BUG-21-2610: top_k=0 graph_rag_search
-    /// 测试目标：验证系统对零 top_k 的处理能力
+    // BUG-21-2610: top_k=0 graph_rag_search
+    // 测试目标：验证系统对零 top_k 的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -232,8 +232,8 @@ fn bug_21_2610_graph_rag_search_with_zero_top_k() {
 
 #[test]
 fn bug_21_2611_graph_rag_search_with_very_large_top_k() {
-    /// BUG-21-2611: 超大 top_k graph_rag_search
-    /// 测试目标：验证系统对超大 top_k 的处理能力
+    // BUG-21-2611: 超大 top_k graph_rag_search
+    // 测试目标：验证系统对超大 top_k 的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -252,8 +252,8 @@ fn bug_21_2611_graph_rag_search_with_very_large_top_k() {
 
 #[test]
 fn bug_21_2612_graph_rag_search_with_unicode_query() {
-    /// BUG-21-2612: Unicode 查询 graph_rag_search
-    /// 测试目标：验证系统对 Unicode 查询的处理能力
+    // BUG-21-2612: Unicode 查询 graph_rag_search
+    // 测试目标：验证系统对 Unicode 查询的处理能力
     let executor = create_test_executor();
 
     let unicode_queries = vec!["查询", "クエリ", "🚀query💫"];
@@ -275,8 +275,8 @@ fn bug_21_2612_graph_rag_search_with_unicode_query() {
 
 #[test]
 fn bug_21_2613_graph_rag_communities_uninitialized_table() {
-    /// BUG-21-2613: 未初始化表的 communities 查询
-    /// 测试目标：验证系统对未初始化表的处理能力
+    // BUG-21-2613: 未初始化表的 communities 查询
+    // 测试目标：验证系统对未初始化表的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -295,8 +295,8 @@ fn bug_21_2613_graph_rag_communities_uninitialized_table() {
 
 #[test]
 fn bug_21_2614_graph_rag_batch_search_without_queries() {
-    /// BUG-21-2614: 无 queries 的 batch_search
-    /// 测试目标：验证系统拒绝空 queries 数组
+    // BUG-21-2614: 无 queries 的 batch_search
+    // 测试目标：验证系统拒绝空 queries 数组
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -315,8 +315,8 @@ fn bug_21_2614_graph_rag_batch_search_without_queries() {
 
 #[test]
 fn bug_21_2615_graph_rag_batch_search_with_empty_queries() {
-    /// BUG-21-2615: 空 queries 数组的 batch_search
-    /// 测试目标：验证系统对空 queries 数组的处理能力
+    // BUG-21-2615: 空 queries 数组的 batch_search
+    // 测试目标：验证系统对空 queries 数组的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -335,8 +335,8 @@ fn bug_21_2615_graph_rag_batch_search_with_empty_queries() {
 
 #[test]
 fn bug_21_2616_graph_rag_batch_search_with_many_queries() {
-    /// BUG-21-2616: 大量 queries 的 batch_search
-    /// 测试目标：验证系统对大量 queries 的处理能力
+    // BUG-21-2616: 大量 queries 的 batch_search
+    // 测试目标：验证系统对大量 queries 的处理能力
     let executor = create_test_executor();
 
     let mut queries = vec![];
@@ -360,8 +360,8 @@ fn bug_21_2616_graph_rag_batch_search_with_many_queries() {
 
 #[test]
 fn bug_21_2617_graph_rag_insert_with_special_chars_table() {
-    /// BUG-21-2617: 特殊字符表名 graph_rag_insert
-    /// 测试目标：验证系统对特殊字符表名的处理能力
+    // BUG-21-2617: 特殊字符表名 graph_rag_insert
+    // 测试目标：验证系统对特殊字符表名的处理能力
     let executor = create_test_executor();
 
     let special_tables = vec![
@@ -388,8 +388,8 @@ fn bug_21_2617_graph_rag_insert_with_special_chars_table() {
 
 #[test]
 fn bug_21_2618_graph_rag_insert_with_unicode_table() {
-    /// BUG-21-2618: Unicode 表名 graph_rag_insert
-    /// 测试目标：验证系统对 Unicode 表名的处理能力
+    // BUG-21-2618: Unicode 表名 graph_rag_insert
+    // 测试目标：验证系统对 Unicode 表名的处理能力
     let executor = create_test_executor();
 
     let unicode_tables = vec!["表名", "テーブル名", "😀🚀💫"];
@@ -411,8 +411,8 @@ fn bug_21_2618_graph_rag_insert_with_unicode_table() {
 
 #[test]
 fn bug_21_2619_graph_rag_insert_response_structure() {
-    /// BUG-21-2619: graph_rag_insert 响应结构验证
-    /// 测试目标：验证响应包含正确的结构
+    // BUG-21-2619: graph_rag_insert 响应结构验证
+    // 测试目标：验证响应包含正确的结构
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -435,8 +435,8 @@ fn bug_21_2619_graph_rag_insert_response_structure() {
 
 #[test]
 fn bug_21_2620_graph_rag_search_response_structure() {
-    /// BUG-21-2620: graph_rag_search 响应结构验证
-    /// 测试目标：验证响应包含正确的结构
+    // BUG-21-2620: graph_rag_search 响应结构验证
+    // 测试目标：验证响应包含正确的结构
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -455,8 +455,8 @@ fn bug_21_2620_graph_rag_search_response_structure() {
 
 #[test]
 fn bug_21_2621_graph_rag_communities_response_structure() {
-    /// BUG-21-2621: graph_rag_communities 响应结构验证
-    /// 测试目标：验证响应包含正确的结构
+    // BUG-21-2621: graph_rag_communities 响应结构验证
+    // 测试目标：验证响应包含正确的结构
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -475,8 +475,8 @@ fn bug_21_2621_graph_rag_communities_response_structure() {
 
 #[test]
 fn bug_21_2622_graph_rag_batch_search_response_structure() {
-    /// BUG-21-2622: graph_rag_batch_search 响应结构验证
-    /// 测试目标：验证响应包含正确的结构
+    // BUG-21-2622: graph_rag_batch_search 响应结构验证
+    // 测试目标：验证响应包含正确的结构
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -495,8 +495,8 @@ fn bug_21_2622_graph_rag_batch_search_response_structure() {
 
 #[test]
 fn bug_21_2623_graph_rag_insert_with_null_doc_id() {
-    /// BUG-21-2623: null doc_id graph_rag_insert
-    /// 测试目标：验证系统对 null doc_id 的处理能力
+    // BUG-21-2623: null doc_id graph_rag_insert
+    // 测试目标：验证系统对 null doc_id 的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -515,8 +515,8 @@ fn bug_21_2623_graph_rag_insert_with_null_doc_id() {
 
 #[test]
 fn bug_21_2624_graph_rag_insert_with_null_text() {
-    /// BUG-21-2624: null text graph_rag_insert
-    /// 测试目标：验证系统对 null text 的处理能力
+    // BUG-21-2624: null text graph_rag_insert
+    // 测试目标：验证系统对 null text 的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -535,8 +535,8 @@ fn bug_21_2624_graph_rag_insert_with_null_text() {
 
 #[test]
 fn bug_21_2625_graph_rag_search_with_gnn_layers_zero() {
-    /// BUG-21-2625: gnn_layers=0 graph_rag_search
-    /// 测试目标：验证系统对零 gnn_layers 的处理能力
+    // BUG-21-2625: gnn_layers=0 graph_rag_search
+    // 测试目标：验证系统对零 gnn_layers 的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -555,8 +555,8 @@ fn bug_21_2625_graph_rag_search_with_gnn_layers_zero() {
 
 #[test]
 fn bug_21_2626_graph_rag_search_with_very_large_gnn_layers() {
-    /// BUG-21-2626: 超大 gnn_layers graph_rag_search
-    /// 测试目标：验证系统对超大 gnn_layers 的处理能力
+    // BUG-21-2626: 超大 gnn_layers graph_rag_search
+    // 测试目标：验证系统对超大 gnn_layers 的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -575,8 +575,8 @@ fn bug_21_2626_graph_rag_search_with_very_large_gnn_layers() {
 
 #[test]
 fn bug_21_2627_graph_rag_batch_search_with_mixed_valid_invalid_queries() {
-    /// BUG-21-2627: 混合有效/无效查询的 batch_search
-    /// 测试目标：验证系统对混合查询的处理能力
+    // BUG-21-2627: 混合有效/无效查询的 batch_search
+    // 测试目标：验证系统对混合查询的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -595,8 +595,8 @@ fn bug_21_2627_graph_rag_batch_search_with_mixed_valid_invalid_queries() {
 
 #[test]
 fn bug_21_2628_graph_rag_search_with_nested_query() {
-    /// BUG-21-2628: 嵌套对象查询 graph_rag_search
-    /// 测试目标：验证系统对嵌套查询的处理能力
+    // BUG-21-2628: 嵌套对象查询 graph_rag_search
+    // 测试目标：验证系统对嵌套查询的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -615,8 +615,8 @@ fn bug_21_2628_graph_rag_search_with_nested_query() {
 
 #[test]
 fn bug_21_2629_graph_rag_batch_search_with_very_long_query() {
-    /// BUG-21-2629: 超长查询 batch_search
-    /// 测试目标：验证系统对超长查询的处理能力
+    // BUG-21-2629: 超长查询 batch_search
+    // 测试目标：验证系统对超长查询的处理能力
     let executor = create_test_executor();
 
     let long_query = format!("query_{}", "x".repeat(10000));
@@ -637,8 +637,8 @@ fn bug_21_2629_graph_rag_batch_search_with_very_long_query() {
 
 #[test]
 fn bug_21_2630_graph_rag_operations_consistency() {
-    /// BUG-21-2630: GraphRAG 操作一致性验证
-    /// 测试目标：验证所有 GraphRAG 操作的操作名称一致性
+    // BUG-21-2630: GraphRAG 操作一致性验证
+    // 测试目标：验证所有 GraphRAG 操作的操作名称一致性
     let executor = create_test_executor();
 
     // 测试各操作的 operation 字段
@@ -650,7 +650,7 @@ fn bug_21_2630_graph_rag_operations_consistency() {
     ];
 
     for operation in operations {
-        let req = DsqpRequest {
+        let _req = DsqpRequest {
             table: "test_table".to_string(),
             operation,
             data: json!({}),

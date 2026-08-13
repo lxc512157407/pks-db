@@ -12,7 +12,7 @@
 use pks_db::engine::PksDb;
 use pks_db::protocol::{
     AggregateField, AggregateFunction, AggregateSpec, DsqpOperation, DsqpRequest, OrderBy,
-    Pagination, SortDirection,
+    SortDirection,
 };
 use serde_json::json;
 use std::collections::HashMap;

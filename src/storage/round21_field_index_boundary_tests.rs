@@ -12,7 +12,6 @@
 //! 7. 倒排索引边界（空值、重复值）
 
 use crate::storage::field_index::{Bitmap, FieldIndex};
-use std::sync::Arc;
 
 // ============================================================
 // Section 1: FieldIndex 边界测试
@@ -523,7 +522,7 @@ fn bug_21_023_cross_field_query() {
     assert!(!category_bitmap.get(1));
 
     // AND 操作应该返回记录 0（同时满足两个条件）
-    let and_result = status_bitmap.and(&category_bitmap);
+    let and_result = status_bitmap.and(category_bitmap);
     assert!(and_result.get(0));
     assert!(!and_result.get(1));
 }

@@ -139,7 +139,7 @@ fn encode_f64_batch(values: &[f64]) -> Vec<u8> {
 #[case(vec![])]
 #[case(vec![0.0f64])]
 #[case(vec![-0.0f64])]
-#[case(vec![1.5, -2.25, 3.14159])]
+#[case(vec![1.5, -2.25, std::f64::consts::PI])]
 #[case(vec![f64::INFINITY])]
 #[case(vec![f64::NEG_INFINITY])]
 #[case(vec![f64::MIN_POSITIVE])]

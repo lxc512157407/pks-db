@@ -110,7 +110,7 @@ fn bloom_estimated_fp_rate_nonzero() {
         bf.insert(format!("key_{}", i).as_bytes());
     }
     let rate = bf.estimated_fp_rate();
-    assert!(rate >= 0.0 && rate <= 1.0);
+    assert!((0.0..=1.0).contains(&rate));
 }
 
 #[test]
@@ -272,5 +272,5 @@ fn aeris_query_i64_boundaries() {
     let af = AerisFilter::build(vec![i64::MIN, 0], vec![-1, i64::MAX]);
     // 极端值查询不应 panic
     let result = af.query_range(i64::MIN, i64::MAX);
-    assert!(result.len() >= 1);
+    assert!(!result.is_empty());
 }

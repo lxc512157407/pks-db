@@ -1,12 +1,14 @@
+#![allow(dead_code)]
 //! P2 长期优化集成示例
 //!
 //! 展示如何在实际系统中使用速率限制、幂等缓存等P2优化功能
 
 use pks_db::protocol::{
-    DsqpOperation, DsqpRequest, DsqpResponse, IdempotencyCache, IdempotencyCacheConfig,
+    DsqpRequest, DsqpResponse, IdempotencyCache, IdempotencyCacheConfig,
     RateLimitConfig, RateLimiter,
 };
 use serde_json::json;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 #[tokio::main]
@@ -32,6 +34,7 @@ fn demo_rate_limiter() {
     let limiter = RateLimiter::new(RateLimitConfig {
         window_secs: 60,  // 每分钟
         max_requests: 10, // 最多10个请求
+        ..Default::default()
     });
 
     let client_id = "client_ip_192.168.1.100";
@@ -72,14 +75,17 @@ fn demo_idempotency_cache() {
         // 模拟耗时操作（如数据库事务）
         std::thread::sleep(std::time::Duration::from_millis(100));
 
+        let mut row = HashMap::new();
+        row.insert("order_id".to_string(), json!("12345"));
+        row.insert("status".to_string(), json!("paid"));
         DsqpResponse {
             status: "success".to_string(),
-            rows: vec![json!({"order_id": "12345", "status": "paid"})],
+            data: vec![row],
             ..Default::default()
         }
     });
 
-    println!("  第一次结果: {} 个订单", result1.rows.len());
+    println!("  第一次结果: {} 个订单", result1.data.len());
 
     // 第二次相同请求 - 从缓存返回
     let result2 = cache.get_or_compute(idempotency_key, || {
@@ -90,7 +96,7 @@ fn demo_idempotency_cache() {
         }
     });
 
-    println!("  第二次结果: {} 个订单 (从缓存返回)", result2.rows.len());
+    println!("  第二次结果: {} 个订单 (从缓存返回)", result2.data.len());
 
     let (entries, _) = cache.stats();
     println!("  📊 缓存统计: {} 个条目", entries);
@@ -117,14 +123,14 @@ async fn demo_http_integration() -> Result<(), Box<dyn std::error::Error>> {
 
     // 步骤2：幂等性检查
     if let Some(key) = idempotency_key {
-        let result = idempotency_cache.get_or_compute(key, || {
+        let result = idempotency_cache.get_or_compute(&key, || {
             println!("  ⏳ 执行实际的数据库操作");
 
             // 模拟数据库查询
             simulate_database_query()
         });
 
-        println!("  ✅ 返回响应：{} 行", result.rows.len());
+        println!("  ✅ 返回响应：{} 行", result.data.len());
         return Ok(());
     }
 
@@ -143,12 +149,16 @@ fn simulate_request_processing(request_num: u32) {
 fn simulate_database_query() -> DsqpResponse {
     std::thread::sleep(std::time::Duration::from_millis(50));
 
+    let mut row1 = HashMap::new();
+    row1.insert("id".to_string(), json!(1));
+    row1.insert("name".to_string(), json!("Alice"));
+    let mut row2 = HashMap::new();
+    row2.insert("id".to_string(), json!(2));
+    row2.insert("name".to_string(), json!("Bob"));
+
     DsqpResponse {
         status: "success".to_string(),
-        rows: vec![
-            json!({"id": 1, "name": "Alice"}),
-            json!({"id": 2, "name": "Bob"}),
-        ],
+        data: vec![row1, row2],
         ..Default::default()
     }
 }
@@ -165,6 +175,7 @@ impl ProductionServer {
             rate_limiter: Arc::new(RateLimiter::new(RateLimitConfig {
                 window_secs: 60,
                 max_requests: 1000,
+                ..Default::default()
             })),
             idempotency_cache: Arc::new(IdempotencyCache::new(IdempotencyCacheConfig {
                 max_capacity: 10000,
@@ -178,16 +189,17 @@ impl ProductionServer {
         if !self.rate_limiter.check(client_ip) {
             return DsqpResponse {
                 status: "error".to_string(),
-                message: Some("Rate limit exceeded".to_string()),
+                error: Some("Rate limit exceeded".to_string()),
                 ..Default::default()
             };
         }
 
         // 2. 幂等性检查
         if let Some(key) = &request.idempotency_key {
+            let req = request.clone();
             return self
                 .idempotency_cache
-                .get_or_compute(key, || self.execute_request(request));
+                .get_or_compute(key, move || self.execute_request(req));
         }
 
         // 3. 执行请求
@@ -200,7 +212,7 @@ impl ProductionServer {
 
         DsqpResponse {
             status: "success".to_string(),
-            rows: vec![],
+            data: vec![],
             ..Default::default()
         }
     }

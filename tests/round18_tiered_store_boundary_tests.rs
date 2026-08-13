@@ -1,3 +1,4 @@
+#![allow(clippy::field_reassign_with_default)]
 //! ROUND-18: TieredStore 深度边界测试
 //!
 //! 聚焦边界值和异常值测试，目标：测出真实 bug 而非仅仅提升覆盖率
@@ -20,7 +21,6 @@ use pks_db::storage::tiered_store::{
 // ============================================================
 
 /// BUG-18-003: hot_budget=0 配置
-///
 /// 当 hot_budget 设置为 0 时，所有注册的 hot block 都会立即超预算
 #[test]
 fn bug_18_003_hot_budget_zero() {
@@ -42,7 +42,6 @@ fn bug_18_003_hot_budget_zero() {
 }
 
 /// BUG-18-004: warm_budget=0 配置
-///
 /// 当 warm_budget 设置为 0 时，任何 warm block 都会超预算
 #[test]
 fn bug_18_004_warm_budget_zero() {
@@ -64,7 +63,6 @@ fn bug_18_004_warm_budget_zero() {
 }
 
 /// BUG-18-005: usize::MAX 配置
-///
 /// 当 hot_budget 设置为 usize::MAX 时，永远不会超预算
 #[test]
 fn bug_18_005_hot_budget_max() {
@@ -82,7 +80,6 @@ fn bug_18_005_hot_budget_max() {
 }
 
 /// BUG-18-006: 配置溢出检查
-///
 /// 验证 hot_budget + warm_budget 不会溢出 usize
 #[test]
 fn bug_18_006_config_overflow() {
@@ -96,8 +93,8 @@ fn bug_18_006_config_overflow() {
 
     // 总内存
     let total = config.hot_budget + config.warm_budget;
-    // 检查是否溢出（应该小于 usize::MAX）
-    assert!(total <= usize::MAX || total >= config.hot_budget);
+    // 检查是否溢出（total < hot_budget 说明回绕）
+    assert!(total >= config.hot_budget, "加法不应回绕");
 
     // 创建 TieredStore 验证不会 panic
     let _store = TieredStore::new(config);
@@ -108,7 +105,6 @@ fn bug_18_006_config_overflow() {
 // ============================================================
 
 /// BUG-18-007: 重复 register_hot
-///
 /// 同一个 block_idx 多次注册应该被忽略
 #[test]
 fn bug_18_007_duplicate_register_hot() {
@@ -124,7 +120,6 @@ fn bug_18_007_duplicate_register_hot() {
 }
 
 /// BUG-18-008: 重复 touch_hot
-///
 /// 同一个 block 多次 touch 不应该改变内存或 LRU 顺序
 #[test]
 fn bug_18_008_duplicate_touch_hot() {
@@ -146,7 +141,6 @@ fn bug_18_008_duplicate_touch_hot() {
 }
 
 /// BUG-18-009: touch 不存在的 block
-///
 /// touch 一个不存在的 block 不应该 panic
 #[test]
 fn bug_18_009_touch_nonexistent_block() {
@@ -165,7 +159,6 @@ fn bug_18_009_touch_nonexistent_block() {
 // ============================================================
 
 /// BUG-18-010: size_aware_promote_allowed 除零防护验证
-///
 /// 这个 bug 已经在 BugHunt-R2 中修复（第244-249行）
 /// 验证修复是否有效
 #[test]
@@ -192,7 +185,6 @@ fn bug_18_010_size_aware_promote_div_by_zero() {
 }
 
 /// BUG-18-011: 边界预算测试
-///
 /// 测试边界情况下的预算管理
 #[test]
 fn bug_18_011_edge_budget_cases() {
@@ -223,7 +215,6 @@ fn bug_18_011_edge_budget_cases() {
 // ============================================================
 
 /// BUG-18-012: WarmBlock from_columns 空列
-///
 /// 创建一个没有列的 WarmBlock
 #[test]
 fn bug_18_012_warm_block_empty_columns() {
@@ -246,7 +237,6 @@ fn bug_18_012_warm_block_empty_columns() {
 }
 
 /// BUG-18-013: WarmBlock from_columns 空数据
-///
 /// 创建一个有列但没有数据的 WarmBlock
 #[test]
 fn bug_18_013_warm_block_empty_data() {
@@ -263,7 +253,6 @@ fn bug_18_013_warm_block_empty_data() {
 }
 
 /// BUG-18-014: WarmBlock decompress 空块
-///
 /// 解压一个空的 WarmBlock
 #[test]
 fn bug_18_014_warm_block_decompress_empty() {
@@ -285,7 +274,6 @@ fn bug_18_014_warm_block_decompress_empty() {
 }
 
 /// BUG-18-015: WarmBlock memory_usage 边界
-///
 /// 测试 memory_usage 在极端情况下的计算
 #[test]
 fn bug_18_015_warm_block_memory_usage() {
@@ -327,7 +315,6 @@ fn bug_18_015_warm_block_memory_usage() {
 // ============================================================
 
 /// BUG-18-016: estimate_blocks_size 空数组
-///
 /// 估算空数组的块大小
 #[test]
 fn bug_18_016_estimate_empty_blocks_size() {
@@ -337,7 +324,6 @@ fn bug_18_016_estimate_empty_blocks_size() {
 }
 
 /// BUG-18-017: estimate_blocks_size 各种类型
-///
 /// 测试 estimate_blocks_size 对各种 ColumnValue 的估算
 #[test]
 fn bug_18_017_estimate_blocks_size_all_types() {
@@ -348,7 +334,7 @@ fn bug_18_017_estimate_blocks_size_all_types() {
     // Int64
     col.push(ColumnValue::I64(42));
     // Float64
-    col.push(ColumnValue::F64(3.14));
+    col.push(ColumnValue::F64(std::f64::consts::PI));
     // Bool
     col.push(ColumnValue::Bool(true));
     // String (空)

@@ -992,7 +992,7 @@ fn utils_extract_table_filters_returns_empty_for_empty_filters() {
     let filters = HashMap::new();
 
     // Act
-    let extracted = exec.extract_table_filters(&filters, "utils_empty");
+    let extracted = exec.extract_table_filters(&filters, "utils_empty").unwrap();
 
     // Assert
     assert_eq!(extracted.len(), 0);
@@ -1010,7 +1010,7 @@ fn utils_extract_table_filters_preserves_boundary_json_values(#[case] value: Val
     let filters = HashMap::from([("payload".to_string(), value.clone())]);
 
     // Act
-    let extracted = exec.extract_table_filters(&filters, "utils_boundary_json");
+    let extracted = exec.extract_table_filters(&filters, "utils_boundary_json").unwrap();
 
     // Assert
     assert_eq!(extracted.get("payload"), Some(&value));
@@ -1031,7 +1031,7 @@ fn utils_extract_table_filters_excludes_table_key_when_value_is_non_object() {
     ]);
 
     // Act
-    let extracted = exec.extract_table_filters(&filters, "utils_table_key_non_object");
+    let extracted = exec.extract_table_filters(&filters, "utils_table_key_non_object").unwrap();
 
     // Assert
     assert_eq!(extracted.len(), 1);
@@ -1098,7 +1098,7 @@ proptest! {
         let expected = filters.clone();
 
         // Act
-        let extracted = exec.extract_table_filters(&filters, "utils_prop_roundtrip");
+        let extracted = exec.extract_table_filters(&filters, "utils_prop_roundtrip").unwrap();
 
         // Assert
         prop_assert_eq!(extracted, expected);

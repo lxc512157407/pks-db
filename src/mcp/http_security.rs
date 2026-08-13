@@ -95,7 +95,7 @@ pub fn check_auth<B>(req: &Request<B>, api_key: &Option<String>) -> bool {
 
     // 支持 "Bearer <key>" 格式（RFC 6750: scheme 大小写不敏感）
     let provided = if auth_header.len() >= 7 && auth_header[..7].eq_ignore_ascii_case("Bearer ") {
-        auth_header[7..].as_bytes()
+        &auth_header.as_bytes()[7..]
     } else {
         // 也支持原始 key（无 Bearer 前缀，向后兼容）
         auth_header.as_bytes()

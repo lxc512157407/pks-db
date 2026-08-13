@@ -56,18 +56,14 @@ const ZSTD_MIN_RATIO: f64 = 0.75;
 /// - `Lz4`：LZ4 压缩（解压 ~4GB/s+，"热数据"首选）
 /// - `Zstd`：Zstd 压缩（压缩比 2-3x 优于 LZ4，"冷数据"首选）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Default)]
 pub enum CompressionAlgo {
     None,
+    #[default]
     Lz4,
     Zstd,
 }
 
-impl Default for CompressionAlgo {
-    fn default() -> Self {
-        // 默认走 LZ4——既有测试和调用方零迁移成本
-        CompressionAlgo::Lz4
-    }
-}
 
 // ========================================================================
 // 写入（序列化）
@@ -209,8 +205,8 @@ fn optimize_column_encoding(col: &ColumnBlock) -> ColumnBlock {
             // 用 per-column encoding 编码 + 解码重建（确保 encoding tag 正确写入）
             let encoded = crate::storage::pax_compress::encode_column(&values);
             // 解码回来验证一致性（开发期校验，生产可跳过）
-            if let Ok(decoded) = crate::storage::pax_compress::decode_column(&encoded) {
-                if decoded.len() == values.len() {
+            if let Ok(decoded) = crate::storage::pax_compress::decode_column(&encoded)
+                && decoded.len() == values.len() {
                     // 重建 ColumnBlock，保留原始 zone_map/null_bitmap
                     let mut new_col = ColumnBlock::from_values(decoded);
                     new_col.zone_map = col.zone_map.clone();
@@ -222,7 +218,6 @@ fn optimize_column_encoding(col: &ColumnBlock) -> ColumnBlock {
                     // 更简洁的做法：直接用 encode_column 输出替换 cv_buf。
                     return new_col;
                 }
-            }
             col.clone() // 编解码不一致，回退原始
         }
     }
@@ -324,7 +319,7 @@ fn try_write_compressed<W: PaxBlockWriter>(
         CompressionAlgo::Zstd => {
             if payload.len() >= ZSTD_COMPRESS_THRESHOLD {
                 let compressed = zstd::stream::encode_all(payload, ZSTD_LEVEL)
-                    .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+                    .map_err(io::Error::other)?;
                 let ratio = compressed.len() as f64 / payload.len() as f64;
                 if ratio < ZSTD_MIN_RATIO {
                     let mut out = Vec::with_capacity(12 + compressed.len());

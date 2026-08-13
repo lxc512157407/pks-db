@@ -213,7 +213,7 @@ fn ec2_add_point_and_negation_returns_infinity() {
     let curve = curve();
     let g = g2_generator(&curve);
     // -P = (x, -y) = (x, p-y)
-    let neg_g = EcPoint2::new(g.x.clone(), g.y.neg());
+    let neg_g = EcPoint2::new(g.x, g.y.neg());
 
     let result = ec2_add(&g, &neg_g, &curve);
 

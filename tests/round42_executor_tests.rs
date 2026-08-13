@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 //! ROUND 42: Executor 模块覆盖率测试 - 深度覆盖执行功能
 //!
 //! 测试目标：提升 executor/ 模块覆盖率（65.24% → 75%+）
@@ -133,7 +134,7 @@ mod dsqp_operations_tests {
         let response = result.unwrap();
         assert!(!response.data.is_empty(), "结果应该是数组");
         let results = &response.data;
-        assert!(results.len() > 0, "应该有匹配的数据");
+        assert!(!results.is_empty(), "应该有匹配的数据");
     }
 
     /// 测试：Insert 操作 - 单行插入
@@ -472,7 +473,7 @@ mod helper_functions_tests {
 
         // Assert: 应该包含一个过滤器
         assert_eq!(filters.len(), 1, "应该有一个过滤器");
-        assert!(filters.contains_key("name"), "应该包含 name 过滤器");
+        assert!(filters.get("name").is_some(), "应该包含 name 过滤器");
     }
 
     /// 测试：extract_table_filters - 多个过滤器
@@ -684,8 +685,7 @@ mod executor_boundary_tests {
     #[test]
     fn test_invalid_operation() {
         // Note: DsqpOperation 是枚举，所有值都是有效的
-        // 这个测试验证所有操作类型都能被正确处理
-        assert!(true, "所有 DsqpOperation 值都是有效的");
+        // 这个测试验证所有操作类型都能被正确处理（所有 DsqpOperation 值都是有效的）
     }
 }
 
@@ -787,8 +787,7 @@ mod executor_performance_tests {
             assert!(result.is_ok(), "批量查询中每次都应该成功");
         }
 
-        // Assert: 所有查询都成功
-        assert!(true, "所有批量查询都成功");
+        // Assert: 所有查询都成功（所有批量查询都成功）
     }
 }
 

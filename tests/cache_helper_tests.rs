@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 //! Cache 模块辅助文件覆盖率补充测试
 //!
 //! 目标：提升 cache 模块辅助文件的覆盖率
@@ -8,11 +9,10 @@
 
 use pks_db::PksDb;
 use pks_db::cache::CacheManager;
-use pks_db::cache::filter_plan::{FilterOp, FilterPlan};
+use pks_db::cache::filter_plan::FilterPlan;
 use pks_db::cache::fingerprint::{fingerprint, hex_encode, pattern_fingerprint};
 use pks_db::cache::plan_cache::{CachedQueryPlan, PlanCache};
 use pks_db::cache::ttl_bridge::{has_ttl, is_expired, register_ttl};
-use pks_db::entity::{EntityDef, FieldDef, FieldType, NamespaceMode};
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -165,8 +165,8 @@ fn test_filter_plan_to_filters_map() {
     let map = plan.to_filters_map();
 
     // 验证转换结果
-    assert!(map.contains_key("age"));
-    assert!(map.contains_key("name"));
+    assert!(map.get("age").is_some());
+    assert!(map.get("name").is_some());
 }
 
 /// 测试 prepare_filter 空条件
@@ -443,7 +443,7 @@ fn test_plan_cache_insert_get() {
     let retrieved = cache.get_plan("test_fp");
     assert!(retrieved.is_some());
     let retrieved_plan = retrieved.unwrap();
-    assert_eq!(retrieved_plan.is_join, true);
+    assert!(retrieved_plan.is_join);
     assert_eq!(retrieved_plan.involved_tables.len(), 2);
 }
 
@@ -530,7 +530,7 @@ fn test_global_plan_cache() {
     let retrieved = get_plan("test_global_fp");
     assert!(retrieved.is_some());
     let retrieved_plan = retrieved.unwrap();
-    assert_eq!(retrieved_plan.is_join, true);
+    assert!(retrieved_plan.is_join);
 }
 
 /// 测试 PlanCache 复杂场景
@@ -549,7 +549,7 @@ fn test_plan_cache_complex_scenarios() {
 
     cache.insert_plan("pk_fp".to_string(), pk_plan);
     let retrieved = cache.get_plan("pk_fp").unwrap();
-    assert_eq!(retrieved.is_pk_equality, true);
+    assert!(retrieved.is_pk_equality);
     assert_eq!(retrieved.pk_value, Some(42));
 
     // 测试多表 JOIN 场景

@@ -36,7 +36,7 @@ use super::admin;
 use super::http_dsqp;
 use super::http_helpers::{
     health_response, json_response, k8s_healthz_response, k8s_readyz_response, not_found_response,
-    rate_limited_response, session_json_response, sse_heartbeat_response, unauthorized_response,
+    rate_limited_response, sse_heartbeat_response, unauthorized_response,
 };
 use super::http_mcp;
 use super::http_security::{apply_cors_policy, check_auth};
@@ -44,7 +44,6 @@ use super::http_session::SessionManager;
 use crate::auth::session::SessionStore;
 #[cfg(feature = "sql-compat")]
 use super::http_sql;
-use super::http_sse;
 use super::server::McpServer;
 #[cfg(feature = "distributed")]
 use crate::distributed::leader_redirect::is_write_operation;
@@ -53,7 +52,7 @@ use crate::distributed::leader_redirect::is_write_operation;
 const MAX_BODY_SIZE: usize = 32 * 1024 * 1024;
 
 /// 最大批量请求数量
-pub(super) const MAX_BATCH_COUNT: usize = 1000;
+pub const MAX_BATCH_COUNT: usize = 1000;
 
 /// B39: 最大并发连接数（防止 Slowloris / 连接数 OOM）
 const MAX_CONCURRENT_CONNECTIONS: usize = 1024;
@@ -76,16 +75,14 @@ pub(super) type Sm9AuthRef = Option<()>;
 /// - 其他 Authorization 头 → "api_key_user"
 /// - 无 Authorization 头 → "anonymous"
 pub(crate) fn extract_agent_id<B>(req: &Request<B>) -> String {
-    if let Some(auth_header) = req.headers().get("authorization") {
-        if let Ok(s) = auth_header.to_str() {
-            if let Some(rest) = s.strip_prefix("SM9 ") {
-                if let Some(id) = rest.strip_prefix("id=") {
+    if let Some(auth_header) = req.headers().get("authorization")
+        && let Ok(s) = auth_header.to_str() {
+            if let Some(rest) = s.strip_prefix("SM9 ")
+                && let Some(id) = rest.strip_prefix("id=") {
                     return id.to_string();
                 }
-            }
             return "api_key_user".to_string();
         }
-    }
     "anonymous".to_string()
 }
 
@@ -638,7 +635,7 @@ where
 /// 单独成函数：default 构建下整个函数体被 cfg 清空（仅剩 fallback），不贡献复杂度。
 async fn route_admin_api_feature_gated<B>(
     req: Request<B>,
-    server: &McpServer,
+    _server: &McpServer,
     limiter: &RateLimiter,
     client_addr: &str,
 ) -> Result<Response<Full<Bytes>>, hyper::Error>
@@ -913,11 +910,9 @@ pub(super) fn extract_or_create_session<B>(
         .headers()
         .get("mcp-session-id")
         .and_then(|v| v.to_str().ok())
-    {
-        if sessions.has(id) {
+        && sessions.has(id) {
             return id.to_string();
         }
-    }
     sessions.create()
 }
 
@@ -1066,14 +1061,13 @@ fn extract_dsqp_operation(body_str: &str) -> Option<String> {
     }
 
     // MCP tools/call
-    if v.get("method").and_then(|m| m.as_str()) == Some("tools/call") {
-        if let Some(op) = v
+    if v.get("method").and_then(|m| m.as_str()) == Some("tools/call")
+        && let Some(op) = v
             .pointer("/params/arguments/operation")
             .and_then(|o| o.as_str())
         {
             return Some(op.to_string());
         }
-    }
 
     // DSQP 批量：取首条的 operation（批内若有写操作，整体按写处理）
     if let Some(arr) = v.as_array() {

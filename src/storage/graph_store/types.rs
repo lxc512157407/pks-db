@@ -237,11 +237,10 @@ impl GraphStore {
         if let Some(&vid) = self.rowid_to_vid.get(&rowid) {
             if !label.is_empty() {
                 let old_label = self.vertex_labels[vid as usize].replace(label.to_string());
-                if let Some(old) = old_label {
-                    if old != label {
+                if let Some(old) = old_label
+                    && old != label {
                         self.label_to_vids.entry(old).or_default().retain(|&v| v != vid);
                     }
-                }
                 self.label_to_vids.entry(label.to_string()).or_default().push(vid);
             }
             return vid;

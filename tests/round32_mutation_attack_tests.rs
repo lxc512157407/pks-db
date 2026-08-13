@@ -11,7 +11,7 @@
 
 use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpOperation, DsqpRequest, OrderBy, Pagination, SortDirection};
+use pks_db::protocol::{DsqpOperation, DsqpRequest, Pagination};
 use serde_json::json;
 use std::collections::HashMap;
 

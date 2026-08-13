@@ -85,6 +85,7 @@ fn make_step(name: &str, operation: &str, table: &str) -> PipelineStep {
 }
 
 /// 从列存聚合返回的 ColumnValue JSON（externally tagged enum，如 {"Int64": 1}）中提取数值。
+#[allow(dead_code)]
 fn extract_col_num(v: &Value) -> Option<f64> {
     v.get("Int64")
         .and_then(|x| x.as_f64())
@@ -199,7 +200,7 @@ fn mask_value_long_string_keeps_first_and_last() {
 /// 非字符串类型（数字/布尔/null/对象）不做掩码，原样返回。
 #[rstest]
 #[case::integer(json!(42), json!(42))]
-#[case::float(json!(3.14), json!(3.14))]
+#[case::float(json!(std::f64::consts::PI), json!(std::f64::consts::PI))]
 #[case::boolean(json!(true), json!(true))]
 #[case::null(json!(null), json!(null))]
 #[case::object(json!({"k": 1}), json!({"k": 1}))]
@@ -307,7 +308,7 @@ fn field_security_apply_normal_returns_unchanged() {
 #[case::very_long("x".repeat(500))]
 fn field_security_apply_special_field_name_no_panic(#[case] field: String) {
     let graph = make_entity_graph_with_security_fields();
-    let policy = FieldSecurity::from_table("accounts", &[field.clone()], &graph);
+    let policy = FieldSecurity::from_table("accounts", std::slice::from_ref(&field), &graph);
 
     // 请求层注入的特殊字段名应被识别为 hidden
     assert!(policy.is_hidden(&field), "特殊字符字段名应被正确识别为隐藏");
@@ -1201,11 +1202,11 @@ mod proptest_invariants {
     use super::*;
     use proptest::prelude::*;
 
-    /// Invariant 1: mask_value is deterministic and never panics.
-    ///
-    /// mask_value is NOT idempotent by design (e.g. "ab" -> "****" -> "******"),
-    /// so we verify determinism (same input -> same output) and type preservation
-    /// instead.
+    // Invariant 1: mask_value is deterministic and never panics.
+    //
+    // mask_value is NOT idempotent by design (e.g. "ab" -> "****" -> "******"),
+    // so we verify determinism (same input -> same output) and type preservation
+    // instead.
     proptest! {
         #[test]
         fn proptest_mask_value_deterministic_no_panic(s in "[a-zA-Z0-9@.]{1,30}") {
@@ -1226,8 +1227,8 @@ mod proptest_invariants {
         }
     }
 
-    /// 不变量 2: columnar_hash_join_i64 计数正确性 —
-    /// 匹配对总数 = 右表每个 key 在左表中出现的次数之和。
+    // 不变量 2: columnar_hash_join_i64 计数正确性 —
+    // 匹配对总数 = 右表每个 key 在左表中出现的次数之和。
     proptest! {
         #[test]
         fn proptest_columnar_join_count_correct(
@@ -1250,8 +1251,8 @@ mod proptest_invariants {
         }
     }
 
-    /// 不变量 3: FieldSecurity.apply 幂等性 —
-    /// 对隐藏字段 apply 恒返回 None；对普通字段 apply 恒返回原值。
+    // 不变量 3: FieldSecurity.apply 幂等性 —
+    // 对隐藏字段 apply 恒返回 None；对普通字段 apply 恒返回原值。
     proptest! {
         #[test]
         fn proptest_field_security_apply_consistent(
@@ -1286,8 +1287,8 @@ mod proptest_invariants {
         }
     }
 
-    /// 不变量 4: columnar_left_hash_join_i64 行数守恒 —
-    /// LEFT JOIN 结果行数 ≥ 左表行数（每行至少产生一个匹配或 NULL 标记）。
+    // 不变量 4: columnar_left_hash_join_i64 行数守恒 —
+    // LEFT JOIN 结果行数 ≥ 左表行数（每行至少产生一个匹配或 NULL 标记）。
     proptest! {
         #[test]
         fn proptest_left_join_preserves_all_left_rows(

@@ -294,14 +294,12 @@ impl ColumnarTable {
 
         let mut result = HashMap::new();
         for col_def in &self.schema.columns {
-            if let Some(blocks) = self.columns.get(&col_def.name) {
-                if let Some(block) = blocks.get(block_idx) {
-                    if let Some(value) = block.get(offset) {
+            if let Some(blocks) = self.columns.get(&col_def.name)
+                && let Some(block) = blocks.get(block_idx)
+                    && let Some(value) = block.get(offset) {
                         result.insert(col_def.name.clone(), value.clone());
                         continue;
                     }
-                }
-            }
             result.insert(col_def.name.clone(), ColumnValue::Null);
         }
         Some(result)
@@ -338,11 +336,10 @@ impl ColumnarTable {
                 // 由于 predicate 是任意闭包，无法反推探测值做剪枝。
                 // 如需 zone map 剪枝，请使用 filter_scan_with_range。
                 for i in 0..block.row_count {
-                    if let Some(val) = block.get(i) {
-                        if predicate(&val) {
+                    if let Some(val) = block.get(i)
+                        && predicate(&val) {
                             result.push(base + i);
                         }
-                    }
                 }
                 base += block.row_count;
             }
@@ -367,12 +364,11 @@ impl ColumnarTable {
             let mut base = 0usize;
             for block in blocks {
                 // Zone Map 剪枝：如果块范围与查询范围无交集，跳过整个块
-                if let Some(ref zm) = block.zone_map {
-                    if !zm.overlaps_range(low, high) {
+                if let Some(ref zm) = block.zone_map
+                    && !zm.overlaps_range(low, high) {
                         base += block.row_count;
                         continue;
                     }
-                }
                 for i in 0..block.row_count {
                     if let Some(val) = block.get(i) {
                         // 逐行检查值是否在 [low, high] 范围内
@@ -452,13 +448,13 @@ impl ColumnarTable {
             Aggregation::Min => {
                 blocks.iter()
                     .filter_map(|b| b.min_value())
-                    .min_by(|a, b| compare_values(a, b))
+                    .min_by(compare_values)
             }
 
             Aggregation::Max => {
                 blocks.iter()
                     .filter_map(|b| b.max_value())
-                    .max_by(|a, b| compare_values(a, b))
+                    .max_by(compare_values)
             }
 
             Aggregation::CountDistinct => {
@@ -466,11 +462,10 @@ impl ColumnarTable {
                 let mut distinct: HashSet<u64> = HashSet::new();
                 for block in blocks {
                     for i in 0..block.row_count {
-                        if !block.null_bitmap.get(i).copied().unwrap_or(false) {
-                            if let Some(v) = block.data.get(i) {
+                        if !block.null_bitmap.get(i).copied().unwrap_or(false)
+                            && let Some(v) = block.data.get(i) {
                                 distinct.insert(value_distinct_key(&v));
                             }
-                        }
                     }
                 }
                 Some(ColumnValue::I64(distinct.len() as i64))

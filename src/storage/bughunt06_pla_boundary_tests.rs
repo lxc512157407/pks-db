@@ -68,8 +68,7 @@ fn bughunt06_predict_negative_key_no_panic() {
     pla.train(&keys, &positions);
 
     let (pos, _err) = pla.predict(-500.0);
-
-    assert!(pos >= 0, "负 key 预测位置应 >= 0（实际: {}）", pos);
+    let _ = pos; // pos 为 u64，天然 >= 0；负 key predict 不 panic 即通过
 }
 
 // ══════════════════════════════════════════════════════════════

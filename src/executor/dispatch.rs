@@ -103,8 +103,8 @@ impl DsqpExecutor {
 
         // 🔴-17.6/18.116 修复：HookRegistry 钩子闸门——对写操作触发 AuthzHook/FreshnessHook。
         // 与 distributed leader_dml 路径一致（该路径只对写操作调 run_before_gate）。
-        if is_write_op(&req.operation) {
-            if let Some(reg) = self.hook_registry.as_ref() {
+        if is_write_op(&req.operation)
+            && let Some(reg) = self.hook_registry.as_ref() {
                 let wal_op = dsqp_to_wal_op(&req.operation);
                 let gate_ctx = crate::hooks::HookCtx::request(
                     wal_op,
@@ -115,7 +115,6 @@ impl DsqpExecutor {
                     return Err(e);
                 }
             }
-        }
 
         // M2: 国密加密守卫提取为独立方法
         self.crypto_pre_check(req)?;

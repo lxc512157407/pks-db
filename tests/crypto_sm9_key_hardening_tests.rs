@@ -22,7 +22,6 @@ fn curve() -> Sm9Curve {
 }
 
 /// Check if a G1 point (EcPoint) lies on the SM9 curve y^2 = x^3 + b (mod p).
-///
 /// Sm9Curve does not expose an is_on_curve method for G1 points, so we
 /// verify the curve equation manually using Fp field arithmetic.
 fn g1_is_on_curve(point: &EcPoint, curve: &Sm9Curve) -> bool {
@@ -102,7 +101,6 @@ fn g2_generator_cache_consistency() {
 }
 
 /// Boundary 4: compute_g_precomp returns identical results for the same master public key
-///
 /// IGNORED: compute_g_precomp and fp12_to_bytes are pub(crate) and cannot be
 /// accessed from integration tests. Enable when those functions are exposed
 /// via #[doc(hidden)] pub for testing (tie lv 17 method 2).
@@ -113,7 +111,6 @@ fn compute_g_precomp_cache_consistency() {
 }
 
 /// Boundary 5: Sm9UserKey Drop clears sensitive data
-///
 /// Sm9UserKey implements Drop manually to zeroize the private key point
 /// and scalar. This test verifies the key can be created and dropped
 /// without panic. The actual zeroization is handled by the Drop impl.
@@ -133,7 +130,6 @@ fn user_key_drop_zeroizes_sensitive_data() {
 
 proptest! {
     /// Invariant 1: user key generation is deterministic — same master key + same ID = same private key
-    ///
     /// Core property of identity-based cryptography: the same ID must always
     /// generate the same private key. Non-determinism would make previously
     /// encrypted data undecryptable.
@@ -162,7 +158,6 @@ proptest! {
     }
 
     /// Invariant 2: different IDs produce different user keys
-    ///
     /// If different IDs generated the same private key, user A could decrypt
     /// user B's data — a severe security vulnerability.
     #[test]
@@ -186,7 +181,6 @@ proptest! {
     }
 
     /// Invariant 3: master key from_private_key roundtrip consistency
-    ///
     /// The master public key should be reconstructable from the master private
     /// key, verifying key serialization correctness.
     #[test]
@@ -219,7 +213,6 @@ proptest! {
     }
 
     /// Invariant 4: user private key point is always on the G1 curve
-    ///
     /// All generated user private key points must satisfy the G1 curve equation.
     /// An off-curve result indicates a scalar multiplication bug.
     #[test]
@@ -239,7 +232,6 @@ proptest! {
     }
 
     /// Invariant 5: master public key is always on the G2 curve
-    ///
     /// All generated master public key points must satisfy the G2 curve equation.
     /// Uses a dummy strategy to vary the random master key across proptest cases.
     #[test]
@@ -255,7 +247,6 @@ proptest! {
 }
 
 /// Invariant 6: Fp12 serialization is always 384 bytes
-///
 /// IGNORED: fp12_to_bytes is pub(crate) and cannot be accessed from
 /// integration tests.
 #[ignore]
@@ -269,7 +260,6 @@ fn prop_fp12_to_bytes_always_384_bytes() {
 // ====================================================================
 
 /// KAT 1: "Alice" user private key matches gm-sm9 reference implementation
-///
 /// Vector source: gm-sm9 crate documentation example (Rust SM9 reference)
 /// Master secret: ks = 0x000130E78459D78545CB54C587E02CF480CE0B66340F319F348A1D5B1F2DC5F4
 /// User ID: "Alice"
@@ -340,7 +330,6 @@ fn kat_alice_user_private_key_matches_gmsm_reference() {
 }
 
 /// KAT 2: master key pairing output consistency
-///
 /// IGNORED: compute_g_precomp and fp12_to_bytes are pub(crate) and cannot be
 /// accessed from integration tests.
 #[ignore]
@@ -350,7 +339,6 @@ fn kat_master_key_pairing_matches_sm9_core_reference() {
 }
 
 /// KAT 3: master secret key range validation — ks in [1, n-1]
-///
 /// The master secret must be within the group order range, a basic SM9
 /// key generation security requirement.
 #[test]
@@ -372,7 +360,6 @@ fn kat_master_secret_key_in_valid_range() {
 }
 
 /// KAT 4: Sm9MasterKey::from_private_key boundary handling
-///
 /// IGNORED: from_private_key does not validate key range (only byte length > 32
 /// is rejected by U256::from_bytes_be). The test assumed range validation that
 /// does not exist in the current API.

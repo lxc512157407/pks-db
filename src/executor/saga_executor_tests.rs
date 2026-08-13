@@ -220,7 +220,7 @@ fn journal_multiple_entries_preserved_in_order() {
     let recovered = SagaExecutor::recover_incomplete(&path).expect("读取失败");
     assert_eq!(recovered.len(), 5);
     for (i, entry) in recovered.iter().enumerate() {
-        assert_eq!(entry.step_index as usize, i);
+        assert_eq!(entry.step_index, i);
     }
 }
 
@@ -290,7 +290,7 @@ fn recover_corrupted_length_prefix_returns_error() {
     let path = tmp.path().join("corrupt_len.jrl");
     // 只写 2 字节（不足 4 字节长度前缀）→ UnexpectedEof → break → 空结果
     // 但如果写 4 字节坏长度但无 body → 读取 body 失败
-    std::fs::write(&path, &[0xFF, 0xFF, 0xFF, 0xFF]).expect("写入失败");
+    std::fs::write(&path, [0xFF, 0xFF, 0xFF, 0xFF]).expect("写入失败");
     let result = SagaExecutor::recover_incomplete(&path);
     assert!(result.is_err(), "超大长度前缀应返回错误");
 }
@@ -302,7 +302,7 @@ fn recover_oversized_entry_returns_error() {
     let path = tmp.path().join("oversized.jrl");
     // 写入 4 字节长度 = 0x10000000（256MB+），超出 MAX_ENTRY_SIZE
     let len_bytes = (0x1000_0001u32).to_le_bytes();
-    std::fs::write(&path, &len_bytes).expect("写入失败");
+    std::fs::write(&path, len_bytes).expect("写入失败");
     let result = SagaExecutor::recover_incomplete(&path);
     assert!(result.is_err());
     let err = result.unwrap_err();
@@ -432,7 +432,7 @@ fn empty_step_result_construction() {
     };
 
     assert_eq!(step.name, "noop");
-    assert_eq!(step.success, true);
+    assert!(step.success);
     assert_eq!(step.rows_affected, 0);
     assert!(step.error.is_none());
 }

@@ -78,7 +78,7 @@ fn profile_register_block() {
     println!();
 
     // ============ 拆解：只测 build_block（不 register）============
-    let mut table2 = PaxTable::new(&entity);
+    let _table2 = PaxTable::new(&entity);
     let chunks: Vec<_> = (0..total_blocks)
         .map(|i| gen_batch(i as i64 * BLOCK_SIZE as i64, BLOCK_SIZE))
         .collect();
@@ -98,24 +98,24 @@ fn profile_register_block() {
 
     // ============ 拆解：register_block 内部各步 ============
     // 重新建表，逐 block register 并计时
-    let mut table3 = PaxTable::new(&entity);
+    let table3 = PaxTable::new(&entity);
 
     // 1. key_index.insert 循环
     let mut key_index_time = Duration::ZERO;
     // 2. blocks.push + total_rows + block_dirty
-    let mut push_time = Duration::ZERO;
+    let _push_time = Duration::ZERO;
     // 3. tiered.register_hot
-    let mut tiered_time = Duration::ZERO;
+    let _tiered_time = Duration::ZERO;
     // 4. maybe_rebalance
-    let mut rebalance_time = Duration::ZERO;
+    let _rebalance_time = Duration::ZERO;
 
     for block in &blocks {
         // 模拟 register_block 的每一步
-        let block_idx = table3.field_names.len(); // 占位
+        let _block_idx = table3.field_names.len(); // 占位
 
         // 1. key_index（用 table3.key_index）
         let t = Instant::now();
-        for (offset, &key) in block.keys.iter().enumerate() {
+        for &_key in block.keys.iter() {
             // 直接 push 到 table3（绕过私有方法限制）
         }
         key_index_time += t.elapsed();

@@ -64,7 +64,7 @@ fn bug_eval_legacy_empty_operator_after_var() {
     // 默认分支：!rest.is_empty() && val != "null" && val != "false" && val != "0"
     // 由于 rest 为空，!rest.is_empty() 为 false，所以返回 false
     // 但期望可能是 true（变量存在且为真值）
-    assert_eq!(result, false, "空运算符应返回 false（当前行为）");
+    assert!(!result, "空运算符应返回 false（当前行为）");
 }
 
 /// Bug: 数字字符串比较的类型转换问题
@@ -82,7 +82,7 @@ fn bug_eval_legacy_numeric_string_comparison() {
     // Assert
     // resolve_legacy_var 会将 42 转为字符串 "42"
     // 然后比较 "42" == "42"，应该为 true
-    assert_eq!(result, true, "数字字符串比较应正确");
+    assert!(result, "数字字符串比较应正确");
 }
 
 /// Bug: 浮点数比较的精度问题
@@ -123,7 +123,7 @@ fn bug_eval_legacy_operator_priority() {
 
     // Assert
     // val 是 "!="，比较 "!=" != "= " 应该为 true
-    assert_eq!(result, true, "运算符优先级应正确处理");
+    assert!(result, "运算符优先级应正确处理");
 }
 
 /// Bug: 混合 == 和 != 的情况
@@ -144,5 +144,5 @@ fn bug_eval_legacy_mixed_operators() {
     // Assert
     // 这是一个歧义：用户可能想要 ${step1.val} == test 的结果再 != other
     // 但当前实现会将整个 "test != other" 作为比较值
-    assert_eq!(result, false, "混合运算符应按当前逻辑处理");
+    assert!(!result, "混合运算符应按当前逻辑处理");
 }

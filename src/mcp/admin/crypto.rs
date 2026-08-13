@@ -168,7 +168,7 @@ where
     let cipher = Sm4Cipher::new(&key_bytes);
     let pt = plaintext.as_bytes();
     let ct = cipher.encrypt_cbc(&[0u8; 16], pt);
-    let ct_hex = hex_encode(&ct);
+    let _ct_hex = hex_encode(&ct);
 
     // 解密验证
     let decrypted = cipher.decrypt_cbc(&[0u8; 16], &ct);
@@ -274,7 +274,7 @@ fn hex_encode(bytes: &[u8]) -> String {
 }
 
 fn hex_decode(s: &str) -> Result<Vec<u8>, String> {
-    if s.len() % 2 != 0 {
+    if !s.len().is_multiple_of(2) {
         return Err("Odd length".to_string());
     }
     let mut out = Vec::with_capacity(s.len() / 2);

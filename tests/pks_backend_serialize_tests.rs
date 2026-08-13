@@ -1,4 +1,5 @@
-﻿//! pks_backend/serialize.rs 专项覆盖测试（第十九轮）
+#![allow(clippy::cognitive_complexity)]
+//! pks_backend/serialize.rs 专项覆盖测试（第十九轮）
 //!
 //! 目标：覆盖 deserialize_row_json（新旧格式 + 不匹配 + 无效 JSON）、
 //! row_to_json_bytes（round-trip + 多类型 + 空值）、

@@ -117,7 +117,7 @@ fn entity_graph_arc_reads_injected_graph() {
     let recovered = injected.entity_graph_arc();
 
     assert_eq!(recovered.len(), 1);
-    assert!(recovered.contains_key("users"));
+    assert!(recovered.get("users").is_some());
 }
 
 /// 多次 with_entity_graph 以最后一次为准。
@@ -132,8 +132,8 @@ fn entity_graph_arc_second_injection_overwrites_first() {
     let stage2 = backend.with_entity_graph(g1).with_entity_graph(g2);
     let graph = stage2.entity_graph_arc();
 
-    assert!(graph.contains_key("second"), "应以第二次注入为准");
-    assert!(!graph.contains_key("first"), "第一次应被覆盖");
+    assert!(graph.get("second").is_some(), "应以第二次注入为准");
+    assert!(!graph.get("first").is_some(), "第一次应被覆盖");
 }
 
 // ====================================================================

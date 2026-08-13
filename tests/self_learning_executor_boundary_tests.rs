@@ -1509,7 +1509,7 @@ fn mask_value_non_string_returns_unchanged() {
     assert_eq!(mask_value(&json!(42)), json!(42));
     assert_eq!(mask_value(&json!(true)), json!(true));
     assert_eq!(mask_value(&json!(null)), json!(null));
-    assert_eq!(mask_value(&json!(3.14)), json!(3.14));
+    assert_eq!(mask_value(&json!(std::f64::consts::PI)), json!(std::f64::consts::PI));
 }
 
 /// 验证手机号掩码格式
@@ -1799,7 +1799,6 @@ fn noop_unified_learner_recommend_config_none() {
 
 proptest! {
     /// proptest 不变量 1：mask_value 幂等性 — mask(mask(x)) == mask(x)
-    ///
     /// 注：mask_str 对手机号/身份证/邮箱/短字符串走专用分支，专用分支的输出
     /// 形态不再是同类型输入，故幂等性仅在「通用保留首尾」分支上成立。
     /// 这里把生成器限制到该分支（纯字母、长度 ≥ 3，避开专用分支触发条件），

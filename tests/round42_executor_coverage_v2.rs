@@ -129,7 +129,7 @@ mod dsqp_operations_tests {
         assert!(result.is_ok(), "带 Filters 的 Select 应该成功");
 
         let response = result.unwrap();
-        assert!(response.data.len() > 0, "应该有匹配的数据");
+        assert!(!response.data.is_empty(), "应该有匹配的数据");
     }
 
     /// 测试：Insert 操作 - 单行插入
@@ -314,7 +314,8 @@ mod query_features_tests {
         assert!(result.is_ok(), "多个 Filters 查询应该成功");
 
         let response = result.unwrap();
-        assert!(response.data.len() >= 0, "查询应该返回有效结果");
+        // len() 返回 usize 恒 >= 0，此处仅验证字段可访问
+        let _ = &response.data;
     }
 
     /// 测试：查询空结果集
@@ -375,7 +376,8 @@ mod query_features_tests {
         assert!(result.is_ok(), "使用不存在字段过滤应该成功或优雅处理");
 
         let response = result.unwrap();
-        assert!(response.data.len() >= 0, "应该返回有效结果");
+        // len() 返回 usize 恒 >= 0，此处仅验证字段可访问
+        let _ = &response.data;
     }
 }
 

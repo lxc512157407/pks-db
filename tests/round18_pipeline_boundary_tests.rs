@@ -13,11 +13,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use dashmap::DashMap;
-use serde_json::{Value, json};
 
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::executor::DsqpExecutor;
-use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest, DsqpResponse};
+use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pipeline::{PipelineStep, RetryPolicy};
 use pks_db::storage::pks_backend::StorageBackend;
@@ -74,12 +73,10 @@ fn create_step(name: &str, operation: &str, table: &str) -> PipelineStep {
 // ============================================================
 
 /// BUG-18-001: MAX_PIPELINE_STEPS 不一致
-///
 /// 发现：mod.rs 限制为 20，但 parallel.rs 和 serial.rs 限制为 100
 /// 串行步骤：通过 mod.rs 检查（20 步限制）
 /// 并行步骤：通过 parallel.rs 检查（100 步限制）
 /// 混合模式：通过 mod.rs 检查（20 步限制）
-///
 /// 这不是 bug，但是设计不一致：串行和并行应该有统一的限制
 #[test]
 fn bug_18_001_max_steps_inconsistency() {
@@ -141,7 +138,6 @@ fn bug_18_001_max_steps_inconsistency() {
 }
 
 /// BUG-18-002: 并行模式 100 步限制
-///
 /// 并行模式允许 100 步，而串行模式只允许 20 步
 /// 这是设计不一致
 #[test]
@@ -209,17 +205,14 @@ fn bug_18_002_parallel_max_steps() {
 // ============================================================
 
 /// BUG-18-003: 空步骤但 on_error 不为空
-///
 /// mod.rs 检查：has_serial && !has_parallel && req.on_error.is_empty()
 /// 这个逻辑有漏洞：如果 steps 为空但 on_error 不为空，应该允许还是拒绝？
-///
 /// 预期行为：空步骤但有 on_error 应该被拒绝（因为没有步骤可以执行）
 #[test]
 fn bug_18_003_empty_steps_with_on_error() {
     let executor = make_executor_with_table("test_empty_on_error");
 
-    let mut on_error_steps = Vec::new();
-    on_error_steps.push(create_step("cleanup", "delete", "cleanup_table"));
+    let on_error_steps = vec![create_step("cleanup", "delete", "cleanup_table")];
 
     let req = DsqpRequest {
         operation: DsqpOperation::Pipeline,
@@ -243,7 +236,6 @@ fn bug_18_003_empty_steps_with_on_error() {
 }
 
 /// BUG-18-004: 并行模式空 map
-///
 /// 如果 pipeline_steps_parallel 是空 map，会如何处理？
 #[test]
 fn bug_18_004_parallel_empty_map() {
@@ -274,10 +266,8 @@ fn bug_18_004_parallel_empty_map() {
 // ============================================================
 
 /// BUG-18-005: max_attempts=0 的防御验证
-///
 /// pipeline_serial.rs 第162行有 .max(1) 修复
 /// pipeline_parallel.rs 第103行也有 .max(1) 修复
-///
 /// 需要验证这个修复是否正确工作
 #[test]
 fn bug_18_005_max_attempts_zero() {
@@ -322,7 +312,6 @@ fn bug_18_005_max_attempts_zero() {
 // ============================================================
 
 /// BUG-18-007: 回滚时 resp_data 不包含 id
-///
 /// pipeline_serial.rs 第309-327行的 build_rollback_filters 函数
 /// 当操作是 INSERT 时，会从 resp_data 中提取 id
 /// 如果 resp_data 为空或不包含 id，会如何处理？
@@ -364,7 +353,6 @@ fn bug_18_007_rollback_without_id() {
 // ============================================================
 
 /// BUG-18-010: 并行模式下步骤名称重复
-///
 /// 如果并行步骤中有重复的名称，会如何处理？
 /// HashMap 会覆盖，只保留最后一个
 #[test]

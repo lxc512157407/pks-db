@@ -249,11 +249,10 @@ fn seed_lsn_from_existing_wal(path: &Path) -> u64 {
         Ok(reader) => {
             let mut max_lsn = 0u64;
             for entry in reader {
-                if let Ok(ref e) = entry {
-                    if e.lsn.0 > max_lsn {
+                if let Ok(ref e) = entry
+                    && e.lsn.0 > max_lsn {
                         max_lsn = e.lsn.0;
                     }
-                }
                 // 遇到 corrupt/truncated → 停止（尾部撕裂写入安全截断）
                 if entry.is_err() {
                     break;

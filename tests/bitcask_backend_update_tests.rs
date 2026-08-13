@@ -333,7 +333,7 @@ fn multiple_updates_eventual_consistency() {
         update.insert("v".to_string(), json!(i));
         backend
             .update("t", 1, update)
-            .expect(&format!("update {}", i));
+            .unwrap_or_else(|_| panic!("update {}", i));
     }
 
     let r = backend.get("t", 1).expect("get").expect("exist");

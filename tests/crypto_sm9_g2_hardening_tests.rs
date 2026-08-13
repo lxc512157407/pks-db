@@ -84,7 +84,6 @@ fn ec2_add_different_x_neither_inverse_no_panic() {
 
 proptest! {
     /// 不变量 1：群结合律 (a+b)*G == a*G + b*G
-    ///
     /// 这是椭圆曲线群最核心的代数律。如果 ec2_add 或 ec2_scalar_mul
     /// 有任何实现错误（进位、模约减、坐标计算），这个不变量会失败。
     #[test]
@@ -113,7 +112,6 @@ proptest! {
     }
 
     /// 不变量 2：倍乘一致性 k*G == G + G + ... + G（k 次）
-    ///
     /// 验证 ec2_scalar_mul（通常用 double-and-add）与朴素加法一致。
     /// 如果 scalar_mul 的位扫描或 double-and-add 逻辑有误，这个测试会抓到。
     #[test]
@@ -124,7 +122,7 @@ proptest! {
         let g = g2_generator(&curve);
 
         // 朴素加法：G + G + ... + G（k 次）
-        let mut naive = g.clone();
+        let mut naive = g;
         for _ in 1..k {
             naive = ec2_add(&naive, &g, &curve);
         }
@@ -142,7 +140,6 @@ proptest! {
     }
 
     /// 不变量 3：逆元律 P + (-P) == O（无穷远点）
-    ///
     /// 验证 ec2_add 正确处理 P + (-P) = O 的退化情况。
     /// 这是 ec2_add 中最容易出错的分支（x 相同但 y 相反）。
     #[test]
@@ -154,7 +151,7 @@ proptest! {
         let p = ec2_scalar_mul(&U256::new(k, 0, 0, 0), &g, &curve);
 
         // -P = (x, -y)
-        let neg_p = EcPoint2::new(p.x.clone(), p.y.neg());
+        let neg_p = EcPoint2::new(p.x, p.y.neg());
 
         let result = ec2_add(&p, &neg_p, &curve);
 
@@ -166,7 +163,6 @@ proptest! {
     }
 
     /// 不变量 4：所有 k*G 都在曲线上（闭包性）
-    ///
     /// 椭圆曲线群运算的正确性保证：群运算结果必须在曲线上。
     /// 如果 ec2_add/ec2_double 的坐标计算有误，结果可能离开曲线。
     #[test]
@@ -186,7 +182,6 @@ proptest! {
     }
 
     /// 不变量 5：加法交换律 A + B == B + A
-    ///
     /// 虽然数学上椭圆曲线群是阿贝尔群，但实现中如果 ec2_add 对
     /// p1/p2 顺序敏感（比如斜率计算方向错误），交换律会失败。
     #[test]
@@ -212,7 +207,6 @@ proptest! {
     }
 
     /// 不变量 6：序列化 roundtrip — to_bytes 后能还原相同坐标
-    ///
     /// 验证 EcPoint2 的序列化/反序列化一致性。
     #[test]
     fn prop_serialization_roundtrip_preserves_coordinates(

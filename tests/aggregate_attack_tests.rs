@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 //! 聚合模块攻击性测试
 //!
 //! 目标：发现聚合操作中的真实bug
@@ -67,13 +68,11 @@ fn create_test_db_with_aggregation_data() -> PksDb {
     db.create_table(sales_entity).expect("create table failed");
 
     // 插入测试数据
-    let test_data = vec![
-        ("Product A", 100.0, 5, "North"),
+    let test_data = [("Product A", 100.0, 5, "North"),
         ("Product A", 150.0, 3, "South"),
         ("Product B", 200.0, 2, "North"),
         ("Product B", 250.0, 4, "South"),
-        ("Product C", 300.0, 1, "East"),
-    ];
+        ("Product C", 300.0, 1, "East")];
 
     for (i, (product, amount, quantity, region)) in test_data.iter().enumerate() {
         let insert = DsqpRequest {
@@ -87,7 +86,7 @@ fn create_test_db_with_aggregation_data() -> PksDb {
             }),
             ..Default::default()
         };
-        db.execute(&insert).expect(&format!("insert {} failed", i));
+        db.execute(&insert).unwrap_or_else(|_| panic!("insert {} failed", i));
     }
 
     db
@@ -138,11 +137,10 @@ fn count_star_on_empty_table() {
     let response = result.unwrap();
     assert_eq!(response.total, Some(1), "应该返回一行结果");
 
-    if let Some(first_row) = response.data.first() {
-        if let Some(count_value) = first_row.get("count_result") {
+    if let Some(first_row) = response.data.first()
+        && let Some(count_value) = first_row.get("count_result") {
             assert_eq!(count_value.as_i64(), Some(0), "空表COUNT(*)应该返回0");
         }
-    }
 }
 
 #[test]
@@ -618,14 +616,14 @@ fn multiple_aggregates_in_single_request() {
     // 验证返回了所有聚合结果
     assert_eq!(response.total, Some(1), "应该返回一行结果");
     if let Some(first_row) = response.data.first() {
-        assert!(first_row.contains_key("total_count"), "应该包含total_count");
+        assert!(first_row.get("total_count").is_some(), "应该包含total_count");
         assert!(
-            first_row.contains_key("total_amount"),
+            first_row.get("total_amount").is_some(),
             "应该包含total_amount"
         );
-        assert!(first_row.contains_key("avg_amount"), "应该包含avg_amount");
-        assert!(first_row.contains_key("min_amount"), "应该包含min_amount");
-        assert!(first_row.contains_key("max_amount"), "应该包含max_amount");
+        assert!(first_row.get("avg_amount").is_some(), "应该包含avg_amount");
+        assert!(first_row.get("min_amount").is_some(), "应该包含min_amount");
+        assert!(first_row.get("max_amount").is_some(), "应该包含max_amount");
     }
 }
 
@@ -709,7 +707,7 @@ fn aggregate_with_large_dataset() {
             }),
             ..Default::default()
         };
-        db.execute(&insert).expect(&format!("insert {} failed", i));
+        db.execute(&insert).unwrap_or_else(|_| panic!("insert {} failed", i));
     }
 
     // 执行聚合操作

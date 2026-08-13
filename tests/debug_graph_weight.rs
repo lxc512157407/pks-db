@@ -22,7 +22,7 @@ fn debug_weight_zero() {
     println!("Weight 0.0 result: {:?}", result);
     match &result {
         Ok(resp) => println!("Success: {:?}", resp),
-        Err(e) => println!("Error: {}", e.to_string()),
+        Err(e) => println!("Error: {}", e),
     }
 }
 
@@ -45,6 +45,6 @@ fn debug_weight_negative_zero() {
     println!("Weight -0.0 result: {:?}", result);
     match &result {
         Ok(resp) => println!("Success: {:?}", resp),
-        Err(e) => println!("Error: {}", e.to_string()),
+        Err(e) => println!("Error: {}", e),
     }
 }

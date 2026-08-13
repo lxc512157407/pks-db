@@ -61,7 +61,7 @@ fn compress_decompress_roundtrip() {
 fn compress_mixed_types_roundtrip() {
     let data = vec![
         ColumnValue::I64(1),
-        ColumnValue::F64(3.14),
+        ColumnValue::F64(std::f64::consts::PI),
         ColumnValue::Str("hello".to_string()),
         ColumnValue::Bool(true),
         ColumnValue::Null,
@@ -315,6 +315,7 @@ fn sketch_saturating_add_prevents_overflow() {
     s.add_edge("a", "b", u64::MAX);
     s.add_edge("a", "b", 10);
     let deg = s.query_degree("a");
-    // total_weight 应 saturate 而非 panic
-    assert!(deg.total_weight <= u64::MAX);
+    // total_weight 应 saturate 而非 panic：u64::MAX + 10（saturating）必须停留在 u64::MAX，
+    // 而非 wrap 回小数
+    assert_eq!(deg.total_weight, u64::MAX);
 }

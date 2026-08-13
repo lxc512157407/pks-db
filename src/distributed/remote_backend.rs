@@ -24,11 +24,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::replication::ReplicationCoordinator;
 use super::shard_router::ShardRouter;
-use super::transport::ReplicationTransport;
 use super::types::{ClusterConfig, NodeId};
-use super::wal_hook::{RaftReplicationHook, WalReplicationHook};
+use super::wal_hook::WalReplicationHook;
 use crate::storage::wal::{TxnId, WalLsn};
 use super::two_phase::TwoPhaseCoordinator;
 use crate::error::{PksError, PksResult};
@@ -541,11 +539,10 @@ impl RemoteShardBackend {
     /// 返回 `Some(node_id)` 表示本节点应处理（是目标 shard 的 Leader），
     /// 返回 `None` 表示本节点不是目标（需转发到目标节点）。
     fn resolve_target_node(&self, table: &str, key: i64) -> NodeId {
-        if let Some(ref router) = self.shard_router {
-            if let Some((_shard_id, leader)) = router.route(table, key) {
+        if let Some(ref router) = self.shard_router
+            && let Some((_shard_id, leader)) = router.route(table, key) {
                 return leader;
             }
-        }
         self.route_target()
     }
 
@@ -827,11 +824,10 @@ WalLsn(// txn_id = 0 表示非事务性操作
     /// stateful 模式（stateless_mode=false）的缓存失效由写路径自身负责，
     /// 不经过本方法。
     fn invalidate_cache_entry(&self, table: &str, key: i64) {
-        if self.stateless_mode {
-            if let Some(ref cache) = self.compute_cache {
+        if self.stateless_mode
+            && let Some(ref cache) = self.compute_cache {
                 cache.invalidate(table, key);
             }
-        }
     }
 }
 
@@ -1023,11 +1019,10 @@ WalLsn(0),
     fn get(&self, table: &str, key: i64) -> PksResult<Option<Arc<Row>>> {
         // Phase 1b: 计算节点热行缓存（stateless_mode 下读穿透）
         if self.stateless_mode {
-            if let Some(ref cache) = self.compute_cache {
-                if let Some(row) = cache.get(table, key) {
+            if let Some(ref cache) = self.compute_cache
+                && let Some(row) = cache.get(table, key) {
                     return Ok(Some(row));
                 }
-            }
             // Phase 1b: 本地缓存回退（miss 热行缓存后查本地 PaxBackend 缓存）
             if let Ok(Some(row)) = self.local.get(table, key) {
                 // 回填热行缓存，后续请求直接命中
@@ -1042,11 +1037,10 @@ WalLsn(0),
             // 数据不在本节点：转发到目标 shard Leader
             let row = self.rpc.remote_get(self.resolve_target_node(table, key), table, key)?;
             // Phase 1b: RPC miss 后写缓存
-            if self.stateless_mode {
-                if let (Some(cache), Some(row)) = (&self.compute_cache, &row) {
+            if self.stateless_mode
+                && let (Some(cache), Some(row)) = (&self.compute_cache, &row) {
                     cache.insert(table, key, Arc::clone(row));
                 }
-            }
             return Ok(row);
         }
         // 数据在本节点：Lease 读决策
@@ -1056,11 +1050,10 @@ WalLsn(0),
             // Follower + Lease 过期：转发到 Leader（保证线性一致）
             let row = self.rpc.remote_get(self.route_target(), table, key)?;
             // Phase 1b: RPC miss 后写缓存
-            if self.stateless_mode {
-                if let (Some(cache), Some(row)) = (&self.compute_cache, &row) {
+            if self.stateless_mode
+                && let (Some(cache), Some(row)) = (&self.compute_cache, &row) {
                     cache.insert(table, key, Arc::clone(row));
                 }
-            }
             Ok(row)
         }
     }
@@ -1092,7 +1085,7 @@ WalLsn(0),
         // Leader 的表写锁。改为与 update_binary 一致：路由到 shard Leader。
         // HashMap → CompactValue[] 后走 binary 路径（leader_dml / remote_update）。
         let compact: Vec<crate::storage::pks_backend::CompactValue> =
-            values.into_iter().map(|(_, v)| v.into()).collect();
+            values.into_values().map(|v| v.into()).collect();
         let result = if self.is_target_leader(table, key) {
             self.leader_dml(crate::storage::wal::WalOpType::Update, table, key, &compact)
         } else {
@@ -1122,9 +1115,7 @@ WalLsn(0),
             // 为简化，这里先解析为普通 update 转发——atomic 算子在 Leader
             // execute 层已展开为最终值时适用；纯存储层 $inc 在跨节点转发时退化为
             // 覆盖（已知限制，见计划文档"已知范围外"）。
-            let compact: Vec<crate::storage::pks_backend::CompactValue> = atomic_data
-                .iter()
-                .map(|(_, v)| v.clone().into())
+            let compact: Vec<crate::storage::pks_backend::CompactValue> = atomic_data.values().map(|v| v.clone().into())
                 .collect();
             self.rpc
                 .remote_update(self.resolve_target_node(table, key), table, key, &compact)
@@ -1371,7 +1362,7 @@ mod tests {
     use crate::distributed::hlc::HlcClock;
     use crate::distributed::replication::ReplicationCoordinator;
     use crate::distributed::state_machine::PksDbStateMachine;
-    use crate::distributed::transport::PassthroughTransport;
+    use crate::distributed::transport::{PassthroughTransport, ReplicationTransport};
 
     struct MockStorage {
         data: parking_lot::Mutex<HashMap<String, HashMap<i64, Vec<CompactValue>>>>,
@@ -1464,8 +1455,7 @@ mod tests {
             let rows: Vec<Row> = data
                 .get(table)
                 .map(|t| {
-                    t.iter()
-                        .map(|(k, _)| Row {
+                    t.keys().map(|k| Row {
                             key: *k,
                             field_names: std::sync::Arc::new(Vec::new()),
                             values: smallvec::smallvec![],

@@ -13,7 +13,6 @@
 //! 10. Unicode 字段：中文、emoji、特殊字符
 
 use crate::entity::schema::{deserialize_entity, serialize_entity};
-use std::sync::Arc;
 use crate::entity::{AccessLevel, EntityDef, FieldDef, FieldType, NamespaceMode, RelationDef};
 use serde_json::json;
 use std::collections::HashMap;
@@ -748,7 +747,7 @@ fn test_field_def_default_values() {
     let defaults = vec![
         None,
         Some(json!(42)),
-        Some(json!(3.14)),
+        Some(json!(std::f64::consts::PI)),
         Some(json!("string")),
         Some(json!(true)),
         Some(json!(false)),
@@ -1017,12 +1016,12 @@ fn test_field_def_default_implementation() {
 
     assert_eq!(field.name, "");
     assert_eq!(field.field_type, FieldType::String);
-    assert_eq!(field.primary_key, false);
-    assert_eq!(field.nullable, true);
-    assert_eq!(field.sensitive, false);
-    assert_eq!(field.hidden, false);
+    assert!(!field.primary_key);
+    assert!(field.nullable);
+    assert!(!field.sensitive);
+    assert!(!field.hidden);
     assert_eq!(field.default, None);
-    assert_eq!(field.indexed, false);
-    assert_eq!(field.zone_map, false);
-    assert_eq!(field.embed, false);
+    assert!(!field.indexed);
+    assert!(!field.zone_map);
+    assert!(!field.embed);
 }

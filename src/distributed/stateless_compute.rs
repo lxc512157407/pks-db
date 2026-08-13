@@ -42,7 +42,7 @@ use std::sync::Arc;
 
 use super::shared_wal::SharedWal;
 use super::types::{ClusterConfig, NodeId, ReplicationConfig};
-use super::scaler::{ClusterScaler, ComputeNodeState};
+use super::scaler::ClusterScaler;
 use crate::distributed::remote_backend::{RemoteShardBackend, NodeRpcClient};
 use crate::distributed::shard_router::ShardRouter;
 use crate::error::PksResult;
@@ -263,8 +263,8 @@ impl StatelessComputeNode {
         );
 
         // 增量重放（预热本地缓存）。无 local_cache 时跳过（纯无状态计算节点无需重放）。
-        if applied < wal_last {
-            if let Some(ref cache) = self.local_cache {
+        if applied < wal_last
+            && let Some(ref cache) = self.local_cache {
                 let entries = self.shared_wal.read_from(applied + 1)?;
                 tracing::info!(
                     node_id = ?self.node_id,
@@ -281,7 +281,6 @@ impl StatelessComputeNode {
                     std::sync::atomic::Ordering::Release,
                 );
             }
-        }
 
         // Phase 2a: 启动成功后注册到 ClusterScaler + 后台心跳线程
         if let Some(ref scaler) = self.cluster_scaler {

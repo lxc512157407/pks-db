@@ -89,7 +89,7 @@ fn sm3_56_bytes_triggers_second_finalize_block() {
     // 55 与 56 走不同 finalize 分支，摘要必须不同（验证长度被正确混入）
     assert_ne!(
         digest,
-        Sm3Hash::hash(&vec![0x42u8; 55]),
+        Sm3Hash::hash(&[0x42u8; 55]),
         "55 与 56 字节走不同填充分支，摘要应不同"
     );
 }
@@ -111,12 +111,12 @@ fn sm3_63_bytes_near_block_boundary() {
     assert_eq!(one_shot.len(), 32);
     assert_ne!(
         one_shot,
-        Sm3Hash::hash(&vec![0x42u8; 56]),
+        Sm3Hash::hash(&[0x42u8; 56]),
         "63 ≠ 56 字节摘要"
     );
     assert_ne!(
         one_shot,
-        Sm3Hash::hash(&vec![0x42u8; 64]),
+        Sm3Hash::hash(&[0x42u8; 64]),
         "63 ≠ 64 字节摘要"
     );
 }
@@ -147,7 +147,7 @@ fn sm3_65_bytes_crosses_block_boundary() {
 
     // Assert
     assert_eq!(digest, expected, "65 字节边界摘要应与回归基线一致");
-    assert_ne!(digest, Sm3Hash::hash(&vec![0x42u8; 64]), "65 ≠ 64 字节摘要");
+    assert_ne!(digest, Sm3Hash::hash(&[0x42u8; 64]), "65 ≠ 64 字节摘要");
 }
 
 /// SM3 流式分多次 update 与一次性 hash 结果必须相同

@@ -1,3 +1,4 @@
+#![allow(clippy::needless_else, clippy::redundant_pattern_matching)]
 //! ROUND 45: MCP模块攻击性Bug猎杀
 //!
 //! 目标：寻找MCP模块的潜在bug，专注于：
@@ -55,8 +56,7 @@ mod mcp_tools_boundary_tests {
             match db.execute(&begin_req) {
                 Ok(resp) => {
                     if let Some(txn_id) = resp
-                        .data
-                        .get(0)
+                        .data.first()
                         .and_then(|row| row.get("transaction_id"))
                         .and_then(|v| v.as_str())
                     {
@@ -74,7 +74,7 @@ mod mcp_tools_boundary_tests {
 
         // Assert: 应该有资源限制机制
         assert!(txn_ids.len() <= 100, "应该限制最大事务数");
-        assert!(txn_ids.len() > 0, "至少应该有一些事务被创建");
+        assert!(!txn_ids.is_empty(), "至少应该有一些事务被创建");
 
         // 验证系统没有崩溃
         let select_req = DsqpRequest {
@@ -207,7 +207,6 @@ mod protocol_extreme_tests {
 
         // Assert: 超长表名应该被拒绝或限制
         if result.is_err() {
-            assert!(true, "超长表名被拒绝是正确行为");
         } else {
             // 如果接受，验证可以正常操作
             let insert_req = DsqpRequest {
@@ -261,12 +260,11 @@ mod protocol_extreme_tests {
             // 特殊字符表名应该被拒绝或安全处理
             if result.is_ok() {
                 // 如果接受，删除表以避免影响后续测试
-                let _ = db.drop_table(&name);
+                let _ = db.drop_table(name);
             }
         }
 
         // 验证系统仍然稳定
-        assert!(true, "特殊字符表名攻击后系统应该稳定");
     }
 
     /// 测试：超大数据filters攻击
@@ -328,9 +326,7 @@ mod protocol_extreme_tests {
         // Assert: 超大filters应该被限制或安全处理
         if result.is_ok() {
             // 如果接受，验证不会崩溃
-            assert!(true, "超大filters如果接受应该稳定处理");
         } else {
-            assert!(true, "超大filters被拒绝是正确行为");
         }
     }
 }
@@ -382,7 +378,7 @@ mod resource_exhaustion_tests {
         let result = db.create_table(entity);
 
         // Assert: 大量字段应该被限制或接受
-        if result.is_ok() {
+        if let Ok(_) = result {
             // 如果接受，验证可以正常操作
             let insert_req = DsqpRequest {
                 operation: DsqpOperation::Insert,
@@ -391,13 +387,8 @@ mod resource_exhaustion_tests {
                 ..Default::default()
             };
 
-            let insert_result = db.execute(&insert_req);
-            assert!(
-                insert_result.is_ok() || insert_result.is_err(),
-                "操作应该有明确结果"
-            );
-        } else {
-            assert!(true, "大量字段被限制是合理行为");
+            let _insert_result = db.execute(&insert_req);
+            // 操作应该有明确结果（ok 或 err），不崩溃即可
         }
     }
 
@@ -495,7 +486,6 @@ mod resource_exhaustion_tests {
         }
 
         // Assert: 系统应该保持稳定
-        assert!(true, "大量连续Select不会导致系统不稳定");
     }
 }
 

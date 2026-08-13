@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 //! 🐛 ROUND-BugHunt-21: executor/call.rs 深度边界测试
 //!
 //! **测试目标**: 发现 Call 操作的边界条件 bug
@@ -17,11 +18,11 @@
 use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// 创建测试用的 Executor
+// 创建测试用的 Executor
 fn create_test_executor() -> DsqpExecutor {
     let storage = Arc::new(BitcaskBackend::open_memory().expect("Failed to open memory DB"));
     DsqpExecutor::new(storage)
@@ -29,8 +30,8 @@ fn create_test_executor() -> DsqpExecutor {
 
 #[test]
 fn bug_21_2501_call_without_target() {
-    /// BUG-21-2501: 无 target 的 call 调用
-    /// 测试目标：验证系统拒绝空 target 的调用
+    // BUG-21-2501: 无 target 的 call 调用
+    // 测试目标：验证系统拒绝空 target 的调用
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -51,8 +52,8 @@ fn bug_21_2501_call_without_target() {
 
 #[test]
 fn bug_21_2502_call_with_null_target() {
-    /// BUG-21-2502: null target 的 call 调用
-    /// 测试目标：验证系统拒绝 null target 的调用
+    // BUG-21-2502: null target 的 call 调用
+    // 测试目标：验证系统拒绝 null target 的调用
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -71,8 +72,8 @@ fn bug_21_2502_call_with_null_target() {
 
 #[test]
 fn bug_21_2503_call_with_empty_target() {
-    /// BUG-21-2503: 空字符串 target 的 call 调用
-    /// 测试目标：验证系统对空字符串 target 的处理能力
+    // BUG-21-2503: 空字符串 target 的 call 调用
+    // 测试目标：验证系统对空字符串 target 的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -91,8 +92,8 @@ fn bug_21_2503_call_with_empty_target() {
 
 #[test]
 fn bug_21_2504_call_http_target() {
-    /// BUG-21-2504: HTTP 目标调用
-    /// 测试目标：验证系统对 HTTP 目标调用的处理能力
+    // BUG-21-2504: HTTP 目标调用
+    // 测试目标：验证系统对 HTTP 目标调用的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -111,8 +112,8 @@ fn bug_21_2504_call_http_target() {
 
 #[test]
 fn bug_21_2505_call_https_target() {
-    /// BUG-21-2505: HTTPS 目标调用
-    /// 测试目标：验证系统对 HTTPS 目标调用的处理能力
+    // BUG-21-2505: HTTPS 目标调用
+    // 测试目标：验证系统对 HTTPS 目标调用的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -131,8 +132,8 @@ fn bug_21_2505_call_https_target() {
 
 #[test]
 fn bug_21_2506_call_internal_target() {
-    /// BUG-21-2506: internal: 目标调用
-    /// 测试目标：验证系统对内部函数调用的处理能力
+    // BUG-21-2506: internal: 目标调用
+    // 测试目标：验证系统对内部函数调用的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -151,8 +152,8 @@ fn bug_21_2506_call_internal_target() {
 
 #[test]
 fn bug_21_2507_call_procedure_target() {
-    /// BUG-21-2507: proc: 目标调用
-    /// 测试目标：验证系统对存储过程调用的处理能力
+    // BUG-21-2507: proc: 目标调用
+    // 测试目标：验证系统对存储过程调用的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -171,8 +172,8 @@ fn bug_21_2507_call_procedure_target() {
 
 #[test]
 fn bug_21_2508_call_with_special_chars_target() {
-    /// BUG-21-2508: 特殊字符 target 调用
-    /// 测试目标：验证系统对特殊字符 target 的处理能力
+    // BUG-21-2508: 特殊字符 target 调用
+    // 测试目标：验证系统对特殊字符 target 的处理能力
     let executor = create_test_executor();
 
     let special_targets = vec![
@@ -198,8 +199,8 @@ fn bug_21_2508_call_with_special_chars_target() {
 
 #[test]
 fn bug_21_2509_call_with_unicode_target() {
-    /// BUG-21-2509: Unicode target 调用
-    /// 测试目标：验证系统对 Unicode target 的处理能力
+    // BUG-21-2509: Unicode target 调用
+    // 测试目标：验证系统对 Unicode target 的处理能力
     let executor = create_test_executor();
 
     let unicode_targets = vec!["internal:函数", "internal:関数", "internal:🚀target💫"];
@@ -221,8 +222,8 @@ fn bug_21_2509_call_with_unicode_target() {
 
 #[test]
 fn bug_21_2510_call_with_very_long_target() {
-    /// BUG-21-2510: 超长 target 调用
-    /// 测试目标：验证系统对超长 target 的处理能力
+    // BUG-21-2510: 超长 target 调用
+    // 测试目标：验证系统对超长 target 的处理能力
     let executor = create_test_executor();
 
     let long_target = format!("internal:target_{}", "a".repeat(10000));
@@ -243,8 +244,8 @@ fn bug_21_2510_call_with_very_long_target() {
 
 #[test]
 fn bug_21_2511_call_with_numeric_target() {
-    /// BUG-21-2511: 纯数字 target 调用
-    /// 测试目标：验证系统对纯数字 target 的处理能力
+    // BUG-21-2511: 纯数字 target 调用
+    // 测试目标：验证系统对纯数字 target 的处理能力
     let executor = create_test_executor();
 
     let numeric_targets = vec!["123", "0", "999999"];
@@ -266,8 +267,8 @@ fn bug_21_2511_call_with_numeric_target() {
 
 #[test]
 fn bug_21_2512_call_with_null_method() {
-    /// BUG-21-2512: null method 调用
-    /// 测试目标：验证系统对 null method 的处理能力
+    // BUG-21-2512: null method 调用
+    // 测试目标：验证系统对 null method 的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -286,8 +287,8 @@ fn bug_21_2512_call_with_null_method() {
 
 #[test]
 fn bug_21_2513_call_with_empty_method() {
-    /// BUG-21-2513: 空字符串 method 调用
-    /// 测试目标：验证系统对空字符串 method 的处理能力
+    // BUG-21-2513: 空字符串 method 调用
+    // 测试目标：验证系统对空字符串 method 的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -306,8 +307,8 @@ fn bug_21_2513_call_with_empty_method() {
 
 #[test]
 fn bug_21_2514_call_with_http_methods() {
-    /// BUG-21-2514: 各种 HTTP 方法调用
-    /// 测试目标：验证系统对各种 HTTP 方法的处理能力
+    // BUG-21-2514: 各种 HTTP 方法调用
+    // 测试目标：验证系统对各种 HTTP 方法的处理能力
     let executor = create_test_executor();
 
     let http_methods = vec![
@@ -331,8 +332,8 @@ fn bug_21_2514_call_with_http_methods() {
 
 #[test]
 fn bug_21_2515_call_with_invalid_http_method() {
-    /// BUG-21-2515: 无效 HTTP 方法调用
-    /// 测试目标：验证系统拒绝无效的 HTTP 方法
+    // BUG-21-2515: 无效 HTTP 方法调用
+    // 测试目标：验证系统拒绝无效的 HTTP 方法
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -351,8 +352,8 @@ fn bug_21_2515_call_with_invalid_http_method() {
 
 #[test]
 fn bug_21_2516_call_with_null_params() {
-    /// BUG-21-2516: null params 调用
-    /// 测试目标：验证系统对 null params 的处理能力
+    // BUG-21-2516: null params 调用
+    // 测试目标：验证系统对 null params 的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -371,8 +372,8 @@ fn bug_21_2516_call_with_null_params() {
 
 #[test]
 fn bug_21_2517_call_with_array_params() {
-    /// BUG-21-2517: 数组 params 调用
-    /// 测试目标：验证系统对数组 params 的处理能力
+    // BUG-21-2517: 数组 params 调用
+    // 测试目标：验证系统对数组 params 的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -391,8 +392,8 @@ fn bug_21_2517_call_with_array_params() {
 
 #[test]
 fn bug_21_2518_call_with_object_params() {
-    /// BUG-21-2518: 对象 params 调用
-    /// 测试目标：验证系统对对象 params 的处理能力
+    // BUG-21-2518: 对象 params 调用
+    // 测试目标：验证系统对对象 params 的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -411,8 +412,8 @@ fn bug_21_2518_call_with_object_params() {
 
 #[test]
 fn bug_21_2519_call_with_very_long_params() {
-    /// BUG-21-2519: 超长 params 调用
-    /// 测试目标：验证系统对超长 params 的处理能力
+    // BUG-21-2519: 超长 params 调用
+    // 测试目标：验证系统对超长 params 的处理能力
     let executor = create_test_executor();
 
     let long_params = format!("value_{}", "x".repeat(10000));
@@ -433,8 +434,8 @@ fn bug_21_2519_call_with_very_long_params() {
 
 #[test]
 fn bug_21_2520_call_ping_internal_function() {
-    /// BUG-21-2520: ping 内部函数调用
-    /// 测试目标：验证 ping 函数的正确性
+    // BUG-21-2520: ping 内部函数调用
+    // 测试目标：验证 ping 函数的正确性
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -454,8 +455,8 @@ fn bug_21_2520_call_ping_internal_function() {
 
 #[test]
 fn bug_21_2521_call_version_internal_function() {
-    /// BUG-21-2521: version 内部函数调用
-    /// 测试目标：验证 version 函数的正确性
+    // BUG-21-2521: version 内部函数调用
+    // 测试目标：验证 version 函数的正确性
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -475,8 +476,8 @@ fn bug_21_2521_call_version_internal_function() {
 
 #[test]
 fn bug_21_2522_call_stats_internal_function() {
-    /// BUG-21-2522: stats 内部函数调用
-    /// 测试目标：验证 stats 函数的正确性
+    // BUG-21-2522: stats 内部函数调用
+    // 测试目标：验证 stats 函数的正确性
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -496,8 +497,8 @@ fn bug_21_2522_call_stats_internal_function() {
 
 #[test]
 fn bug_21_2523_call_health_internal_function() {
-    /// BUG-21-2523: health 内部函数调用
-    /// 测试目标：验证 health 函数的正确性
+    // BUG-21-2523: health 内部函数调用
+    // 测试目标：验证 health 函数的正确性
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -517,8 +518,8 @@ fn bug_21_2523_call_health_internal_function() {
 
 #[test]
 fn bug_21_2524_call_unknown_internal_function() {
-    /// BUG-21-2524: 未知内部函数调用
-    /// 测试目标：验证系统拒绝未知内部函数
+    // BUG-21-2524: 未知内部函数调用
+    // 测试目标：验证系统拒绝未知内部函数
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -542,8 +543,8 @@ fn bug_21_2524_call_unknown_internal_function() {
 
 #[test]
 fn bug_21_2525_call_with_empty_procedure_name() {
-    /// BUG-21-2525: 空存储过程名称调用
-    /// 测试目标：验证系统拒绝空存储过程名称
+    // BUG-21-2525: 空存储过程名称调用
+    // 测试目标：验证系统拒绝空存储过程名称
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -562,8 +563,8 @@ fn bug_21_2525_call_with_empty_procedure_name() {
 
 #[test]
 fn bug_21_2526_call_response_structure() {
-    /// BUG-21-2526: Call 响应结构验证
-    /// 测试目标：验证响应包含正确的结构
+    // BUG-21-2526: Call 响应结构验证
+    // 测试目标：验证响应包含正确的结构
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -586,16 +587,16 @@ fn bug_21_2526_call_response_structure() {
     assert_eq!(response.data.len(), 1);
 
     let call_result = &response.data[0];
-    assert!(call_result.contains_key("status"));
-    assert!(call_result.contains_key("target"));
-    assert!(call_result.contains_key("method"));
-    assert!(call_result.contains_key("result"));
+    assert!(call_result.get("status").is_some());
+    assert!(call_result.get("target").is_some());
+    assert!(call_result.get("method").is_some());
+    assert!(call_result.get("result").is_some());
 }
 
 #[test]
 fn bug_21_2527_call_with_localhost_http_target() {
-    /// BUG-21-2527: localhost HTTP 目标（SSRF 防护）
-    /// 测试目标：验证 SSRF 防护对 localhost 的拦截
+    // BUG-21-2527: localhost HTTP 目标（SSRF 防护）
+    // 测试目标：验证 SSRF 防护对 localhost 的拦截
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -614,8 +615,8 @@ fn bug_21_2527_call_with_localhost_http_target() {
 
 #[test]
 fn bug_21_2528_call_with_127_0_0_1_http_target() {
-    /// BUG-21-2528: 127.0.0.1 HTTP 目标（SSRF 防护）
-    /// 测试目标：验证 SSRF 防护对 127.0.0.1 的拦截
+    // BUG-21-2528: 127.0.0.1 HTTP 目标（SSRF 防护）
+    // 测试目标：验证 SSRF 防护对 127.0.0.1 的拦截
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -634,8 +635,8 @@ fn bug_21_2528_call_with_127_0_0_1_http_target() {
 
 #[test]
 fn bug_21_2529_call_with_private_network_http_target() {
-    /// BUG-21-2529: 私网地址 HTTP 目标（SSRF 防护）
-    /// 测试目标：验证 SSRF 防护对私网地址的拦截
+    // BUG-21-2529: 私网地址 HTTP 目标（SSRF 防护）
+    // 测试目标：验证 SSRF 防护对私网地址的拦截
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -654,8 +655,8 @@ fn bug_21_2529_call_with_private_network_http_target() {
 
 #[test]
 fn bug_21_2530_call_with_metadata_http_target() {
-    /// BUG-21-2530: 云元数据服务 HTTP 目标（SSRF 防护）
-    /// 测试目标：验证 SSRF 防护对云元数据服务的拦截
+    // BUG-21-2530: 云元数据服务 HTTP 目标（SSRF 防护）
+    // 测试目标：验证 SSRF 防护对云元数据服务的拦截
     let executor = create_test_executor();
 
     let req = DsqpRequest {

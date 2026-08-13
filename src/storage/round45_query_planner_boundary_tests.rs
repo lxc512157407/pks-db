@@ -56,7 +56,7 @@ fn test_query_basic_delete() {
 
     let result = engine.remove("test_ns", key);
     assert!(result.is_ok(), "Query delete should succeed");
-    assert_eq!(result.unwrap(), true, "Should return true for deleted key");
+    assert!(result.unwrap(), "Should return true for deleted key");
 }
 
 // ==================== 边界值测试 ====================

@@ -147,13 +147,12 @@ impl GraphStore {
 
         // 写文件
         let parent = path.parent();
-        if let Some(p) = parent {
-            if !p.as_os_str().is_empty() {
+        if let Some(p) = parent
+            && !p.as_os_str().is_empty() {
                 std::fs::create_dir_all(p).map_err(|e| {
                     PksError::IoError(format!("pksg: 创建目录失败: {e}"))
                 })?;
             }
-        }
 
         // BATCH13-🔴-1 修复：原子写（temp + fsync + rename），防止崩溃损坏 .pksg 文件
         let tmp_path = format!("{}.tmp", path.display());

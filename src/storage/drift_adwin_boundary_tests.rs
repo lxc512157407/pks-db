@@ -115,8 +115,8 @@ fn adwin_add_window_truncation() {
         detector.add(i as f64);
     }
 
-    // Assert - 不 panic，drift_count 可能为正
-    assert!(detector.drift_count() >= 0);
+    // Assert - 不 panic，drift_count 可能为正（drift_count 返回 usize，天然 >= 0；不 panic 即通过）
+    let _ = detector.drift_count();
 }
 
 // ============================================================
@@ -362,7 +362,7 @@ fn adwin_add_various_values(#[case] value: f64) {
     let result = detector.add(value);
 
     // Assert
-    assert!(result == true || result == false);
+    assert!(result || !result);
 }
 
 // ============================================================

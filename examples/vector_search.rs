@@ -28,13 +28,11 @@ fn main() -> PksResult<()> {
         ..Default::default()
     })?;
 
-    let documents = vec![
-        ("Machine learning", vec![0.1, 0.2, 0.3]),
+    let documents = [("Machine learning", vec![0.1, 0.2, 0.3]),
         ("Deep learning", vec![0.2, 0.3, 0.4]),
         ("Natural language processing", vec![0.3, 0.4, 0.5]),
         ("Computer vision", vec![0.4, 0.5, 0.6]),
-        ("Database systems", vec![0.9, 0.1, 0.1]),
-    ];
+        ("Database systems", vec![0.9, 0.1, 0.1])];
 
     for (i, (content, embedding)) in documents.iter().enumerate() {
         let _ = db.execute(&DsqpRequest {

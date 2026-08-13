@@ -4,7 +4,6 @@ use pks_db::entity::EntityDef;
 use pks_db::entity::graph::RelationGraph;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::planner::planner_core::QueryPlanner;
-use pks_db::storage::planner::types::QueryPlan;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;

@@ -9,7 +9,7 @@ use pks_db::storage::zone_map::ZoneMap;
 
 // ────────────────────── ZoneMap: may_contain ──────────────────────
 
-/// may_contain 数值在范围内返回 true
+// may_contain 数值在范围内返回 true
 #[test]
 fn zone_map_may_contain_in_range() {
     let zm = ZoneMap {
@@ -23,7 +23,7 @@ fn zone_map_may_contain_in_range() {
     assert!(zm.may_contain(&ColumnValue::I64(100)), "max 边界应命中");
 }
 
-/// may_contain 数值不在范围内返回 false
+// may_contain 数值不在范围内返回 false
 #[test]
 fn zone_map_may_contain_out_of_range() {
     let zm = ZoneMap {
@@ -42,7 +42,7 @@ fn zone_map_may_contain_out_of_range() {
     );
 }
 
-/// may_contain Float64 类型
+// may_contain Float64 类型
 #[test]
 fn zone_map_may_contain_float64() {
     let zm = ZoneMap {
@@ -55,7 +55,7 @@ fn zone_map_may_contain_float64() {
     assert!(!zm.may_contain(&ColumnValue::F64(4.0)));
 }
 
-/// may_contain Int64 与 Float64 混合比较
+// may_contain Int64 与 Float64 混合比较
 #[test]
 fn zone_map_may_contain_mixed_numeric() {
     let zm = ZoneMap {
@@ -69,7 +69,7 @@ fn zone_map_may_contain_mixed_numeric() {
     assert!(!zm.may_contain(&ColumnValue::F64(150.0)));
 }
 
-/// may_contain null 值——有 null_count 时返回 true
+// may_contain null 值——有 null_count 时返回 true
 #[test]
 fn zone_map_may_contain_null_with_nulls() {
     let zm = ZoneMap {
@@ -84,7 +84,7 @@ fn zone_map_may_contain_null_with_nulls() {
     );
 }
 
-/// may_contain null 值——无 null_count 时返回 false
+// may_contain null 值——无 null_count 时返回 false
 #[test]
 fn zone_map_may_contain_null_without_nulls() {
     let zm = ZoneMap {
@@ -99,7 +99,7 @@ fn zone_map_may_contain_null_without_nulls() {
     assert!(result, "无 null 时 Null 值保守返回 true（无法数值比较）");
 }
 
-/// may_contain String 类型保守返回 true
+// may_contain String 类型保守返回 true
 #[test]
 fn zone_map_may_contain_string_conservative_true() {
     let zm = ZoneMap {
@@ -114,7 +114,7 @@ fn zone_map_may_contain_string_conservative_true() {
     );
 }
 
-/// may_contain Bool 类型保守返回 true
+// may_contain Bool 类型保守返回 true
 #[test]
 fn zone_map_may_contain_bool_conservative_true() {
     let zm = ZoneMap {
@@ -129,7 +129,7 @@ fn zone_map_may_contain_bool_conservative_true() {
     );
 }
 
-/// may_contain i64 极端值
+// may_contain i64 极端值
 #[test]
 fn zone_map_may_contain_extreme_i64() {
     let zm = ZoneMap {
@@ -145,7 +145,7 @@ fn zone_map_may_contain_extreme_i64() {
 
 // ────────────────────── ZoneMap: overlaps_range ──────────────────────
 
-/// overlaps_range 正常交集
+// overlaps_range 正常交集
 #[test]
 fn zone_map_overlaps_normal() {
     let zm = ZoneMap {
@@ -158,7 +158,7 @@ fn zone_map_overlaps_normal() {
     assert!(zm.overlaps_range(&ColumnValue::I64(0), &ColumnValue::I64(60)));
 }
 
-/// overlaps_range 无交集
+// overlaps_range 无交集
 #[test]
 fn zone_map_overlaps_no_overlap() {
     let zm = ZoneMap {
@@ -177,7 +177,7 @@ fn zone_map_overlaps_no_overlap() {
     );
 }
 
-/// overlaps_range 精确边界接触
+// overlaps_range 精确边界接触
 #[test]
 fn zone_map_overlaps_boundary_touch() {
     let zm = ZoneMap {
@@ -198,7 +198,7 @@ fn zone_map_overlaps_boundary_touch() {
     );
 }
 
-/// overlaps_range 查询范围完全包含 zone
+// overlaps_range 查询范围完全包含 zone
 #[test]
 fn zone_map_overlaps_query_contains_zone() {
     let zm = ZoneMap {
@@ -210,7 +210,7 @@ fn zone_map_overlaps_query_contains_zone() {
     assert!(zm.overlaps_range(&ColumnValue::I64(0), &ColumnValue::I64(300)));
 }
 
-/// overlaps_range zone 完全包含查询范围
+// overlaps_range zone 完全包含查询范围
 #[test]
 fn zone_map_overlaps_zone_contains_query() {
     let zm = ZoneMap {
@@ -222,7 +222,7 @@ fn zone_map_overlaps_zone_contains_query() {
     assert!(zm.overlaps_range(&ColumnValue::I64(400), &ColumnValue::I64(600)));
 }
 
-/// overlaps_range 非数值类型保守返回 true
+// overlaps_range 非数值类型保守返回 true
 #[test]
 fn zone_map_overlaps_non_numeric_conservative() {
     let zm = ZoneMap {
@@ -239,7 +239,7 @@ fn zone_map_overlaps_non_numeric_conservative() {
 
 // ────────────────────── QueryLearner ──────────────────────
 
-/// learn 后 feature 出现在 get_features
+// learn 后 feature 出现在 get_features
 #[test]
 fn learner_learn_creates_feature() {
     let mut learner = QueryLearner::new();
@@ -252,7 +252,7 @@ fn learner_learn_creates_feature() {
     assert_eq!(features[0].query_count, 1);
 }
 
-/// 多次 learn 同一字段递增 query_count
+// 多次 learn 同一字段递增 query_count
 #[test]
 fn learner_repeated_learn_increments_count() {
     let mut learner = QueryLearner::new();
@@ -263,7 +263,7 @@ fn learner_repeated_learn_increments_count() {
     assert_eq!(features[0].query_count, 5);
 }
 
-/// EMA 更新选择性
+// EMA 更新选择性
 #[test]
 fn learner_ema_updates_selectivity() {
     let mut learner = QueryLearner::new();
@@ -278,7 +278,7 @@ fn learner_ema_updates_selectivity() {
     assert!(s2 > s1, "EMA 向 1.0 收敛应递增: {} -> {}", s1, s2);
 }
 
-/// recommend 按 priority 降序排列
+// recommend 按 priority 降序排列
 #[test]
 fn learner_recommend_sorted_by_priority() {
     let mut learner = QueryLearner::new();
@@ -301,7 +301,7 @@ fn learner_recommend_sorted_by_priority() {
     }
 }
 
-/// recommend min_queries 过滤低频字段
+// recommend min_queries 过滤低频字段
 #[test]
 fn learner_recommend_filters_low_query_count() {
     let mut learner = QueryLearner::new();
@@ -314,7 +314,7 @@ fn learner_recommend_filters_low_query_count() {
     assert_eq!(recs[0].field, "freq");
 }
 
-/// recommend 不同 query_type 推荐不同 index_type
+// recommend 不同 query_type 推荐不同 index_type
 #[test]
 fn learner_recommend_correct_index_type() {
     let mut learner = QueryLearner::new();
@@ -338,7 +338,7 @@ fn learner_recommend_correct_index_type() {
     assert_eq!(by_field.get("text"), Some(&&IndexType::Bm25Text));
 }
 
-/// recommend 空 learner 返回空
+// recommend 空 learner 返回空
 #[test]
 fn learner_recommend_empty_returns_empty() {
     let learner = QueryLearner::new();
@@ -346,7 +346,7 @@ fn learner_recommend_empty_returns_empty() {
     assert!(recs.is_empty());
 }
 
-/// FullScan 低选择性推荐 FieldIndex，高选择性推荐 ZoneMap
+// FullScan 低选择性推荐 FieldIndex，高选择性推荐 ZoneMap
 #[test]
 fn learner_full_scan_index_selection() {
     let mut learner = QueryLearner::new();

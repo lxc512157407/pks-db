@@ -68,7 +68,6 @@ fn make_user_entity(table: &str) -> EntityDef {
 }
 
 /// 创建内存 BitcaskBackend 并注册指定表名的用户实体
-///
 /// 注入 entity_graph 是为了修复 P4.R1 根因：storage 层的 get_field_names /
 /// deserialize_row_with_graph 依赖 entity_graph 才能读到字段定义。若不注入，
 /// create_table 仅创建命名空间，字段 schema 在存储层不可见，get/update 等
@@ -98,7 +97,6 @@ fn user_values(name: &str, age: i64) -> Vec<CompactValue> {
 // ========================================================================
 
 /// CRUD-01/02：验证 PksDb::open_memory() 创建的内存后端能正常 CRUD。
-///
 /// 原始 API 为 PksBackend::new() / open_memory()，
 /// 当前迁移到 PksDb::open_memory()，行为应等价。
 #[test]
@@ -138,7 +136,6 @@ fn pksdb_open_memory_supports_full_crud_cycle() {
 }
 
 /// CRUD-03：验证 PksDb::open_path() 打开持久化数据库后能正常 CRUD。
-///
 /// 原始 API 为 open_path(path)，当前由 PksDb::open_path() 承接。
 #[test]
 fn pksdb_open_path_creates_persistent_database() {
@@ -684,7 +681,6 @@ fn eval_filter_op_handles_type_mismatch_null_and_empty_string() {
 }
 
 /// 验证 eval_filter_op 对 NaN 和 Infinity 的处理。
-///
 /// NaN 与任何数值比较都应返回 false；Infinity 大于任何有限数。
 #[test]
 fn eval_filter_op_handles_nan_and_infinity() {

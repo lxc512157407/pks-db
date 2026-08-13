@@ -39,8 +39,8 @@ impl QueryPredictor {
             *self.term_freq.entry(token.clone()).or_insert(0) += 1;
         }
         self.window.push_back(tokens);
-        if self.window.len() > self.window_size {
-            if let Some(old) = self.window.pop_front() {
+        if self.window.len() > self.window_size
+            && let Some(old) = self.window.pop_front() {
                 for token in &old {
                     if let Some(count) = self.term_freq.get_mut(token) {
                         *count = count.saturating_sub(1);
@@ -50,7 +50,6 @@ impl QueryPredictor {
                     }
                 }
             }
-        }
     }
 
     /// 预测热门 term（按频率降序）

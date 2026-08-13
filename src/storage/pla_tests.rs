@@ -313,7 +313,7 @@ fn prediction_accuracy_readable_after_predict() {
     let acc = idx.prediction_accuracy();
 
     // Assert — 准确率在 [0.0, 1.0] 区间
-    assert!(acc >= 0.0 && acc <= 1.0, "准确率应在 [0,1]，实际 {}", acc);
+    assert!((0.0..=1.0).contains(&acc), "准确率应在 [0,1]，实际 {}", acc);
 }
 
 /// 多次 predict 后 predict_next_range 应不 panic（可能返回预测范围）。

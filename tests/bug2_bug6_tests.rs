@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 //! Bug 2 / Bug 6 补充测试
 //!
 //! Bug 2：PksDbStateMachine::restore_snapshot 后，table_generations 必须清空
@@ -62,7 +63,7 @@ fn bug2_restore_snapshot_resets_table_generations() {
         "restore_snapshot 后 t2 的 generation 应为 1"
     );
     assert!(
-        gens.get("old_table").is_none(),
+        !gens.get("old_table").is_some(),
         "restore_snapshot 后不存在于 Snapshot 的表应被清除"
     );
 }

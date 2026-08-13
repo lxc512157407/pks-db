@@ -22,13 +22,13 @@ use pks_db::storage::columnar_store::{
     ColumnarTable, Encoding, ZoneMap,
 };
 use pks_db::storage::wal::reader::WalReader;
-use pks_db::storage::wal::{WalEntry, WalOpType};
+use pks_db::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
 
 // ========================================================================
 // 辅助函数
 // ========================================================================
 
-/// 构造含单列 Int64 的表
+// 构造含单列 Int64 的表
 fn make_int64_table() -> ColumnarTable {
     let schema = ColumnarSchema {
         table_name: "test_int".into(),
@@ -41,7 +41,7 @@ fn make_int64_table() -> ColumnarTable {
     ColumnarTable::new(schema)
 }
 
-/// 构造含两列（Int64 + String）的表
+// 构造含两列（Int64 + String）的表
 fn make_multi_col_table() -> ColumnarTable {
     let schema = ColumnarSchema {
         table_name: "test_multi".into(),
@@ -61,7 +61,7 @@ fn make_multi_col_table() -> ColumnarTable {
     ColumnarTable::new(schema)
 }
 
-/// 快速插入 n 行 Int64 值（0, 1, 2, ...）
+// 快速插入 n 行 Int64 值（0, 1, 2, ...）
 fn insert_sequential_int64(table: &mut ColumnarTable, n: usize) {
     for i in 0..n {
         let mut row = HashMap::new();
@@ -79,7 +79,7 @@ mod column_value_tests {
     use super::*;
     use pks_db::storage::columnar_store::compare_values;
 
-    /// as_i64 仅 Int64 返回 Some
+    // as_i64 仅 Int64 返回 Some
     #[test]
     fn columnvalue_as_i64_returns_none_for_non_int_types() {
         assert!(ColumnValue::F64(1.0).as_i64().is_none());
@@ -88,7 +88,7 @@ mod column_value_tests {
         assert!(ColumnValue::Null.as_i64().is_none());
     }
 
-    /// as_i64 对 Int64 边界值正确
+    // as_i64 对 Int64 边界值正确
     #[test]
     fn columnvalue_as_i64_boundary_values() {
         assert_eq!(ColumnValue::I64(0).as_i64(), Some(0));
@@ -96,7 +96,7 @@ mod column_value_tests {
         assert_eq!(ColumnValue::I64(i64::MIN).as_i64(), Some(i64::MIN));
     }
 
-    /// as_f64 对 Float64 边界值正确（含 NaN / infinity）
+    // as_f64 对 Float64 边界值正确（含 NaN / infinity）
     #[test]
     fn columnvalue_as_f64_boundary_values() {
         assert_eq!(ColumnValue::F64(0.0).as_f64(), Some(0.0));
@@ -109,7 +109,7 @@ mod column_value_tests {
         assert!(ColumnValue::Bool(true).as_f64().is_none());
     }
 
-    /// as_str / as_bool / is_null 边界
+    // as_str / as_bool / is_null 边界
     #[test]
     fn columnvalue_type_predicates() {
         assert_eq!(ColumnValue::Str("hello".into()).as_str(), Some("hello"));
@@ -124,7 +124,7 @@ mod column_value_tests {
         assert!(!ColumnValue::I64(0).is_null());
     }
 
-    /// compare_values 跨类型排序：Null < Bool < Int64 < Float64 < String
+    // compare_values 跨类型排序：Null < Bool < Int64 < Float64 < String
     #[test]
     fn compare_values_cross_type_ranking() {
         use std::cmp::Ordering;
@@ -146,7 +146,7 @@ mod column_value_tests {
         );
     }
 
-    /// compare_values NaN 排序行为
+    // compare_values NaN 排序行为
     #[test]
     fn compare_values_nan_returns_equal() {
         use std::cmp::Ordering;
@@ -167,7 +167,7 @@ mod column_value_tests {
 mod column_block_tests {
     use super::*;
 
-    /// 空块：row_count == 0，is_full == false
+    // 空块：row_count == 0，is_full == false
     #[test]
     fn columnblock_empty_state() {
         let block = ColumnBlock::new();
@@ -178,7 +178,7 @@ mod column_block_tests {
         assert_eq!(block.encoding, Encoding::Plain);
     }
 
-    /// 单行块
+    // 单行块
     #[test]
     fn columnblock_single_row() {
         let mut block = ColumnBlock::new();
@@ -189,7 +189,7 @@ mod column_block_tests {
         assert!(block.get(1).is_none());
     }
 
-    /// 块满后 is_full == true
+    // 块满后 is_full == true
     #[test]
     fn columnblock_full_at_block_size() {
         let mut block = ColumnBlock::new();
@@ -201,7 +201,7 @@ mod column_block_tests {
         assert_eq!(block.row_count, BLOCK_SIZE);
     }
 
-    /// scan_range 边界：start >= len / end < start
+    // scan_range 边界：start >= len / end < start
     #[test]
     fn columnblock_scan_range_empty_cases() {
         let mut block = ColumnBlock::new();
@@ -216,7 +216,7 @@ mod column_block_tests {
         assert!(block.scan_range(0, 0).is_empty());
     }
 
-    /// scan_range 正常范围
+    // scan_range 正常范围
     #[test]
     fn columnblock_scan_range_normal() {
         let mut block = ColumnBlock::new();
@@ -230,7 +230,7 @@ mod column_block_tests {
         assert_eq!(result[2].1, ColumnValue::I64(4));
     }
 
-    /// scan_range 越界 end 自动裁剪
+    // scan_range 越界 end 自动裁剪
     #[test]
     fn columnblock_scan_range_end_clamped() {
         let mut block = ColumnBlock::new();
@@ -239,7 +239,7 @@ mod column_block_tests {
         assert_eq!(result.len(), 1);
     }
 
-    /// compute_zone_map 空块不 panic
+    // compute_zone_map 空块不 panic
     #[test]
     fn columnblock_compute_zone_map_empty() {
         let mut block = ColumnBlock::new();
@@ -247,7 +247,7 @@ mod column_block_tests {
         assert!(block.zone_map.is_none());
     }
 
-    /// compute_zone_map 全 Null
+    // compute_zone_map 全 Null
     #[test]
     fn columnblock_compute_zone_map_all_null() {
         let mut block = ColumnBlock::new();
@@ -259,7 +259,7 @@ mod column_block_tests {
         assert!(block.zone_map.is_none());
     }
 
-    /// compute_zone_map 单值
+    // compute_zone_map 单值
     #[test]
     fn columnblock_compute_zone_map_single_value() {
         let mut block = ColumnBlock::new();
@@ -272,7 +272,7 @@ mod column_block_tests {
         assert_eq!(zm.distinct_count, 1);
     }
 
-    /// compute_zone_map 混合 Null
+    // compute_zone_map 混合 Null
     #[test]
     fn columnblock_compute_zone_map_mixed_null() {
         let mut block = ColumnBlock::new();
@@ -287,7 +287,7 @@ mod column_block_tests {
         assert_eq!(zm.null_count, 2);
     }
 
-    /// auto_encode 空块不 panic
+    // auto_encode 空块不 panic
     #[test]
     fn columnblock_auto_encode_empty() {
         let mut block = ColumnBlock::new();
@@ -295,7 +295,7 @@ mod column_block_tests {
         assert_eq!(block.encoding, Encoding::Plain);
     }
 
-    /// auto_encode RLE：连续相同值多时选择 RLE
+    // auto_encode RLE：连续相同值多时选择 RLE
     #[test]
     fn columnblock_auto_encode_selects_rle_for_homogeneous_data() {
         let mut block = ColumnBlock::new();
@@ -306,7 +306,7 @@ mod column_block_tests {
         assert!(matches!(block.encoding, Encoding::RLE { runs: 1 }));
     }
 
-    /// auto_encode Dictionary：字符串去重率高
+    // auto_encode Dictionary：字符串去重率高
     #[test]
     fn columnblock_auto_encode_selects_dictionary_for_repeated_strings() {
         let mut block = ColumnBlock::new();
@@ -321,7 +321,7 @@ mod column_block_tests {
         ));
     }
 
-    /// auto_encode BitPacked：整数范围小
+    // auto_encode BitPacked：整数范围小
     #[test]
     fn columnblock_auto_encode_selects_bitpacked_for_small_int_range() {
         let mut block = ColumnBlock::new();
@@ -338,7 +338,7 @@ mod column_block_tests {
         }
     }
 
-    /// auto_encode 不对全 Null 数据 panic
+    // auto_encode 不对全 Null 数据 panic
     #[test]
     fn columnblock_auto_encode_all_null_no_panic() {
         let mut block = ColumnBlock::new();
@@ -351,7 +351,7 @@ mod column_block_tests {
         assert_eq!(block.encoding, Encoding::RLE { runs: 1 });
     }
 
-    /// filter 空块返回空
+    // filter 空块返回空
     #[test]
     fn columnblock_filter_empty() {
         let block = ColumnBlock::new();
@@ -359,7 +359,7 @@ mod column_block_tests {
         assert!(result.is_empty());
     }
 
-    /// filter 全匹配 / 全不匹配
+    // filter 全匹配 / 全不匹配
     #[test]
     fn columnblock_filter_all_or_none() {
         let mut block = ColumnBlock::new();
@@ -374,7 +374,7 @@ mod column_block_tests {
         assert!(none.is_empty());
     }
 
-    /// try_bitpacked_encoding 边界：i64::MAX 和 i64::MIN 同时出现不 panic（BUG-11 验证）
+    // try_bitpacked_encoding 边界：i64::MAX 和 i64::MIN 同时出现不 panic（BUG-11 验证）
     #[test]
     fn columnblock_bitpacked_extreme_int_range_no_panic() {
         let mut block = ColumnBlock::new();
@@ -396,7 +396,7 @@ mod column_block_tests {
 mod columnar_table_tests {
     use super::*;
 
-    /// 空表：row_count == 0
+    // 空表：row_count == 0
     #[test]
     fn columnar_table_empty_state() {
         let table = make_int64_table();
@@ -405,7 +405,7 @@ mod columnar_table_tests {
         assert!(table.scan_column("a").is_empty());
     }
 
-    /// 插入单行后读取
+    // 插入单行后读取
     #[test]
     fn columnar_table_insert_and_get_single_row() {
         let mut table = make_int64_table();
@@ -418,7 +418,7 @@ mod columnar_table_tests {
         assert_eq!(fetched.get("a"), Some(&ColumnValue::I64(42)));
     }
 
-    /// 插入缺失列 → 自动填充 Null
+    // 插入缺失列 → 自动填充 Null
     #[test]
     fn columnar_table_missing_column_filled_with_null() {
         let mut table = make_multi_col_table();
@@ -432,7 +432,7 @@ mod columnar_table_tests {
         assert_eq!(fetched.get("name"), Some(&ColumnValue::Null));
     }
 
-    /// 超出范围行号返回 None
+    // 超出范围行号返回 None
     #[test]
     fn columnar_table_get_row_out_of_bounds() {
         let mut table = make_int64_table();
@@ -441,7 +441,7 @@ mod columnar_table_tests {
         assert!(table.get_row(100).is_none());
     }
 
-    /// BLOCK_SIZE+1 行触发旋转
+    // BLOCK_SIZE+1 行触发旋转
     #[test]
     fn columnar_table_rotation_at_block_boundary() {
         let mut table = make_int64_table();
@@ -459,14 +459,14 @@ mod columnar_table_tests {
         assert!(first_of_second_block.is_some());
     }
 
-    /// scan_column 对不存在的列返回空
+    // scan_column 对不存在的列返回空
     #[test]
     fn columnar_table_scan_nonexistent_column() {
         let table = make_int64_table();
         assert!(table.scan_column("nonexistent").is_empty());
     }
 
-    /// filter_scan 空表返回空
+    // filter_scan 空表返回空
     #[test]
     fn columnar_table_filter_scan_empty_table() {
         let table = make_int64_table();
@@ -474,7 +474,7 @@ mod columnar_table_tests {
         assert!(result.is_empty());
     }
 
-    /// filter_scan 不存在列返回空
+    // filter_scan 不存在列返回空
     #[test]
     fn columnar_table_filter_scan_nonexistent_column() {
         let mut table = make_int64_table();
@@ -483,7 +483,7 @@ mod columnar_table_tests {
         assert!(result.is_empty());
     }
 
-    /// filter_scan_with_range 全 Null 列保守处理
+    // filter_scan_with_range 全 Null 列保守处理
     #[test]
     fn columnar_table_filter_scan_with_range_all_null() {
         let mut table = make_int64_table();
@@ -499,7 +499,7 @@ mod columnar_table_tests {
         assert_eq!(result.len(), 10);
     }
 
-    /// multi_column_filter 空过滤器返回全部行号
+    // multi_column_filter 空过滤器返回全部行号
     #[test]
     fn columnar_table_multi_column_filter_empty_returns_all() {
         let mut table = make_int64_table();
@@ -508,7 +508,7 @@ mod columnar_table_tests {
         assert_eq!(result.len(), 5);
     }
 
-    /// multi_column_filter 多列取交集
+    // multi_column_filter 多列取交集
     #[test]
     fn columnar_table_multi_column_filter_intersection() {
         let mut table = make_multi_col_table();
@@ -540,7 +540,7 @@ mod columnar_table_tests {
         assert!(result.contains(&8));
     }
 
-    /// aggregate Count 对空列
+    // aggregate Count 对空列
     #[test]
     fn columnar_table_aggregate_count_on_empty_column() {
         let table = make_int64_table();
@@ -548,7 +548,7 @@ mod columnar_table_tests {
         assert_eq!(result, Some(ColumnValue::I64(0)));
     }
 
-    /// aggregate Sum / Avg 对全 Null 列
+    // aggregate Sum / Avg 对全 Null 列
     #[test]
     fn columnar_table_aggregate_sum_avg_all_null() {
         let mut table = make_int64_table();
@@ -564,7 +564,7 @@ mod columnar_table_tests {
         assert!(avg.is_none(), "全 Null 列 Avg 应为 None");
     }
 
-    /// aggregate Min / Max 对混合列
+    // aggregate Min / Max 对混合列
     #[test]
     fn columnar_table_aggregate_min_max_mixed() {
         let mut table = make_int64_table();
@@ -580,7 +580,7 @@ mod columnar_table_tests {
         assert_eq!(max, Some(ColumnValue::I64(100)));
     }
 
-    /// aggregate CountDistinct
+    // aggregate CountDistinct
     #[test]
     fn columnar_table_aggregate_count_distinct() {
         let mut table = make_int64_table();
@@ -593,7 +593,7 @@ mod columnar_table_tests {
         assert_eq!(distinct, Some(ColumnValue::I64(3)));
     }
 
-    /// aggregate 不存在列
+    // aggregate 不存在列
     #[test]
     fn columnar_table_aggregate_nonexistent_column() {
         let table = make_int64_table();
@@ -601,7 +601,7 @@ mod columnar_table_tests {
         assert_eq!(result, Some(ColumnValue::I64(0)));
     }
 
-    /// column_stats 不存在列返回空
+    // column_stats 不存在列返回空
     #[test]
     fn columnar_table_column_stats_nonexistent() {
         let table = make_int64_table();
@@ -609,7 +609,7 @@ mod columnar_table_tests {
         assert!(stats.is_empty());
     }
 
-    /// finalize 后 zone_map 被计算
+    // finalize 后 zone_map 被计算
     #[test]
     fn columnar_table_finalize_computes_zone_maps() {
         let mut table = make_int64_table();
@@ -630,7 +630,7 @@ mod columnar_table_tests {
 mod columnar_manager_tests {
     use super::*;
 
-    /// 空管理器：list_tables / get_table 为空
+    // 空管理器：list_tables / get_table 为空
     #[test]
     fn columnar_manager_empty_state() {
         let mgr = ColumnarManager::new();
@@ -638,7 +638,7 @@ mod columnar_manager_tests {
         assert!(mgr.get_table("none").is_none());
     }
 
-    /// 创建表后 get_table 可查到
+    // 创建表后 get_table 可查到
     #[test]
     fn columnar_manager_create_and_get() {
         let mut mgr = ColumnarManager::new();
@@ -655,7 +655,7 @@ mod columnar_manager_tests {
         assert_eq!(mgr.list_tables(), vec!["t1"]);
     }
 
-    /// 重复 create_table 不覆盖（or_insert_with 语义）
+    // 重复 create_table 不覆盖（or_insert_with 语义）
     #[test]
     fn columnar_manager_create_table_idempotent() {
         let mut mgr = ColumnarManager::new();
@@ -685,7 +685,7 @@ mod columnar_manager_tests {
         assert_eq!(table.schema.columns[0].name, "a");
     }
 
-    /// get_table_mut
+    // get_table_mut
     #[test]
     fn columnar_manager_get_table_mut_allows_insertion() {
         let mut mgr = ColumnarManager::new();
@@ -719,7 +719,7 @@ mod columnar_manager_tests {
 mod zone_map_tests {
     use super::*;
 
-    /// may_contain 全 Null zone_map 对 Null 值返回 true
+    // may_contain 全 Null zone_map 对 Null 值返回 true
     #[test]
     fn zonemap_may_contain_null_in_null_zone() {
         let zm = ZoneMap {
@@ -731,7 +731,7 @@ mod zone_map_tests {
         assert!(zm.may_contain(&ColumnValue::Null));
     }
 
-    /// may_contain 范围内 / 范围外值
+    // may_contain 范围内 / 范围外值
     #[test]
     fn zonemap_may_contain_in_and_out_of_range() {
         let zm = ZoneMap {
@@ -749,7 +749,7 @@ mod zone_map_tests {
         assert!(!zm.may_contain(&ColumnValue::I64(60)));
     }
 
-    /// may_contain NaN 保守返回 true（BUG-13 验证）
+    // may_contain NaN 保守返回 true（BUG-13 验证）
     #[test]
     fn zonemap_may_contain_nan_returns_true() {
         let zm = ZoneMap {
@@ -764,7 +764,7 @@ mod zone_map_tests {
         );
     }
 
-    /// may_contain NaN zone_map 边界保守返回 true
+    // may_contain NaN zone_map 边界保守返回 true
     #[test]
     fn zonemap_may_contain_with_nan_boundaries() {
         let zm = ZoneMap {
@@ -778,7 +778,7 @@ mod zone_map_tests {
         assert!(zm.may_contain(&ColumnValue::I64(0)));
     }
 
-    /// overlaps_range 有交集 / 无交集
+    // overlaps_range 有交集 / 无交集
     #[test]
     fn zonemap_overlaps_range_intersection() {
         let zm = ZoneMap {
@@ -796,7 +796,7 @@ mod zone_map_tests {
         assert!(!zm.overlaps_range(&ColumnValue::I64(51), &ColumnValue::I64(100)));
     }
 
-    /// overlaps_range NaN 边界保守返回 true（BUG-13 验证）
+    // overlaps_range NaN 边界保守返回 true（BUG-13 验证）
     #[test]
     fn zonemap_overlaps_range_nan_conservative() {
         let zm = ZoneMap {
@@ -808,7 +808,7 @@ mod zone_map_tests {
         assert!(zm.overlaps_range(&ColumnValue::F64(f64::NAN), &ColumnValue::F64(2.0)));
     }
 
-    /// may_contain String 类型保守返回 true
+    // may_contain String 类型保守返回 true
     #[test]
     fn zonemap_may_contain_string_conservative() {
         let zm = ZoneMap {
@@ -830,8 +830,8 @@ mod zone_map_tests {
 mod zero_copy_column_tests {
     use super::*;
 
-    /// 空块提取：同质检查对空 data 返回 true（vacuously true），
-    /// 故 extract_*_slice 返回 Some(空 Vec)；extract_str_refs 返回空 Vec。
+    // 空块提取：同质检查对空 data 返回 true（vacuously true），
+    // 故 extract_*_slice 返回 Some(空 Vec)；extract_str_refs 返回空 Vec。
     #[test]
     fn zerocopy_empty_block() {
         let block = ColumnBlock::new();
@@ -845,7 +845,7 @@ mod zero_copy_column_tests {
         assert!(block.extract_str_refs().is_empty());
     }
 
-    /// 同质 Int64 提取
+    // 同质 Int64 提取
     #[test]
     fn zerocopy_homogeneous_i64() {
         let mut block = ColumnBlock::new();
@@ -857,7 +857,7 @@ mod zero_copy_column_tests {
         assert_eq!(slice, vec![1, 2, 3]);
     }
 
-    /// 混合类型后提取返回 None
+    // 混合类型后提取返回 None
     #[test]
     fn zerocopy_mixed_type_returns_none() {
         let mut block = ColumnBlock::new();
@@ -867,7 +867,7 @@ mod zero_copy_column_tests {
         assert!(block.as_i64_slice().is_none());
     }
 
-    /// 含 Null 后同质检查失败
+    // 含 Null 后同质检查失败
     #[test]
     fn zerocopy_null_breaks_homogeneity() {
         let mut block = ColumnBlock::new();
@@ -877,7 +877,7 @@ mod zero_copy_column_tests {
         assert!(block.as_i64_slice().is_none());
     }
 
-    /// Float64 提取
+    // Float64 提取
     #[test]
     fn zerocopy_homogeneous_f64() {
         let mut block = ColumnBlock::new();
@@ -888,7 +888,7 @@ mod zero_copy_column_tests {
         assert!((slice[0] - 1.5).abs() < f64::EPSILON);
     }
 
-    /// Bool 提取
+    // Bool 提取
     #[test]
     fn zerocopy_homogeneous_bool() {
         let mut block = ColumnBlock::new();
@@ -899,7 +899,7 @@ mod zero_copy_column_tests {
         assert_eq!(slice, vec![true, false, true]);
     }
 
-    /// extract_str_refs 返回引用
+    // extract_str_refs 返回引用
     #[test]
     fn zerocopy_extract_str_refs() {
         let mut block = ColumnBlock::new();
@@ -923,7 +923,7 @@ mod wal_tests {
     use super::*;
     use pks_db::storage::wal::reader::crc32;
 
-    /// crc32 空输入
+    // crc32 空输入
     #[test]
     fn crc32_empty_input() {
         let result = crc32(&[]);
@@ -931,7 +931,7 @@ mod wal_tests {
         assert_eq!(result, 0x0000_0000);
     }
 
-    /// crc32 单字节
+    // crc32 单字节
     #[test]
     fn crc32_single_byte() {
         let result = crc32(&[0x00]);
@@ -939,7 +939,7 @@ mod wal_tests {
         assert_ne!(result, 0);
     }
 
-    /// crc32 全零与全 0xFF 不同
+    // crc32 全零与全 0xFF 不同
     #[test]
     fn crc32_different_inputs_produce_different_outputs() {
         let a = crc32(&[0u8; 100]);
@@ -947,21 +947,21 @@ mod wal_tests {
         assert_ne!(a, b);
     }
 
-    /// WalReader::from_bytes 空数据无条目
+    // WalReader::from_bytes 空数据无条目
     #[test]
     fn walreader_from_bytes_empty() {
         let reader = WalReader::from_bytes(vec![]);
         assert_eq!(reader.count(), 0);
     }
 
-    /// WalReader::from_bytes 数据不足 4 字节无条目
+    // WalReader::from_bytes 数据不足 4 字节无条目
     #[test]
     fn walreader_from_bytes_truncated_header() {
         let reader = WalReader::from_bytes(vec![0x01, 0x02, 0x03]);
         assert_eq!(reader.count(), 0);
     }
 
-    /// WalReader 无效 op_type 返回错误
+    // WalReader 无效 op_type 返回错误
     #[test]
     fn walreader_invalid_op_type_returns_error() {
         // ARIES 格式 body: lsn(8) + txn_id(8) + prev_lsn(8) + op_type(1) + ...
@@ -990,7 +990,7 @@ mod wal_tests {
         assert!(err.is_err(), "无效 op_type 应返回错误");
     }
 
-    /// WalReader 不完整记录（record_len 超出实际数据）
+    // WalReader 不完整记录（record_len 超出实际数据）
     #[test]
     fn walreader_truncated_record_body() {
         let mut data = Vec::new();
@@ -1006,7 +1006,7 @@ mod wal_tests {
         assert!(err.is_err(), "截断的记录体应返回错误");
     }
 
-    /// WalReader 校验和不匹配返回错误
+    // WalReader 校验和不匹配返回错误
     #[test]
     fn walreader_checksum_mismatch_returns_error() {
         // 构造一个完整但 checksum 错误的 WAL 记录
@@ -1032,7 +1032,7 @@ mod wal_tests {
         );
     }
 
-    /// WalReader 正确解析合法记录
+    // WalReader 正确解析合法记录
     #[test]
     fn walreader_parses_valid_record() {
         let entry_data = vec![0xDE, 0xAD, 0xBE, 0xEF];
@@ -1044,14 +1044,14 @@ mod wal_tests {
 
         let mut reader = WalReader::from_bytes(data);
         let entry = reader.next().expect("应有条目").expect("解析应成功");
-        assert_eq!(entry.lsn, 42);
+        assert_eq!(entry.lsn.get(), 42);
         assert_eq!(entry.op_type, WalOpType::Insert);
         assert_eq!(entry.table, "my_table");
         assert_eq!(entry.key, 100);
         assert_eq!(entry.data, entry_data);
     }
 
-    /// WalReader 多条记录顺序读取
+    // WalReader 多条记录顺序读取
     #[test]
     fn walreader_multiple_records_sequential() {
         let mut data = Vec::new();
@@ -1073,12 +1073,12 @@ mod wal_tests {
             .expect("全部解析应成功");
         assert_eq!(entries.len(), 5);
         for (i, entry) in entries.iter().enumerate() {
-            assert_eq!(entry.lsn, i as u64);
+            assert_eq!(entry.lsn.get(), i as u64);
             assert_eq!(entry.table, format!("table_{}", i));
         }
     }
 
-    /// WalReader 多条记录中第一条损坏后仍可继续读后续条目
+    // WalReader 多条记录中第一条损坏后仍可继续读后续条目
     #[test]
     fn walreader_skips_corrupt_and_reads_next() {
         let mut data = Vec::new();
@@ -1108,10 +1108,10 @@ mod wal_tests {
         assert!(results[0].is_ok());
         assert!(results[1].is_err());
         assert!(results[2].is_ok());
-        assert_eq!(results[2].as_ref().unwrap().lsn, 3);
+        assert_eq!(results[2].as_ref().unwrap().lsn.get(), 3);
     }
 
-    /// WalReader table 名为空字符串仍可解析
+    // WalReader table 名为空字符串仍可解析
     #[test]
     fn walreader_empty_table_name() {
         let body = build_wal_record_bytes(1, WalOpType::Insert, "", 0, &[]);
@@ -1125,7 +1125,7 @@ mod wal_tests {
         assert!(entry.data.is_empty());
     }
 
-    /// WalReader data 字段为空仍可解析
+    // WalReader data 字段为空仍可解析
     #[test]
     fn walreader_empty_data_field() {
         let body = build_wal_record_bytes(99, WalOpType::Commit, "t", -1, &[]);
@@ -1139,7 +1139,7 @@ mod wal_tests {
         assert!(entry.data.is_empty());
     }
 
-    /// WalReader 大 payload 数据正确解析
+    // WalReader 大 payload 数据正确解析
     #[test]
     fn walreader_large_payload() {
         let large_data = vec![0xAB_u8; 100_000];
@@ -1155,12 +1155,11 @@ mod wal_tests {
     }
 }
 
-/// 构造 WAL 记录字节序列（不含 record_len 前缀）
-///
-/// ARIES 格式（W13）: lsn(8B) + txn_id(8B) + prev_lsn(8B) + op_type(1B)
-///                     + table_len(2B) + table + key(8B) + data_len(4B) + data + checksum(4B)
-/// checksum 由 WalEntry::new 用 crc32fast 覆盖 lsn..data 全字段计算（与 writer/reader 一致）。
-/// ARIES 格式: lsn(8B) + txn_id(8B) + prev_lsn(8B) + op_type(1B) + table_len(2B) + table + key(8B) + data_len(4B) + data + checksum(4B)
+// 构造 WAL 记录字节序列（不含 record_len 前缀）
+// ARIES 格式（W13）: lsn(8B) + txn_id(8B) + prev_lsn(8B) + op_type(1B)
+//                     + table_len(2B) + table + key(8B) + data_len(4B) + data + checksum(4B)
+// checksum 由 WalEntry::new 用 crc32fast 覆盖 lsn..data 全字段计算（与 writer/reader 一致）。
+// ARIES 格式: lsn(8B) + txn_id(8B) + prev_lsn(8B) + op_type(1B) + table_len(2B) + table + key(8B) + data_len(4B) + data + checksum(4B)
 fn build_wal_record_bytes(
     lsn: u64,
     op_type: WalOpType,
@@ -1171,7 +1170,7 @@ fn build_wal_record_bytes(
     build_wal_record_bytes_full(lsn, 0, 0, op_type, table, key, entry_data)
 }
 
-/// 完整版：允许指定 txn_id / prev_lsn（ARIES Undo 链字段）。
+// 完整版：允许指定 txn_id / prev_lsn（ARIES Undo 链字段）。
 fn build_wal_record_bytes_full(
     lsn: u64,
     txn_id: u64,
@@ -1183,9 +1182,9 @@ fn build_wal_record_bytes_full(
 ) -> Vec<u8> {
     // 用 WalEntry::new 计算 checksum，保证与 reader 的 validate_checksum_full 一致
     let entry = WalEntry::new(
-        lsn,
-        txn_id,
-        prev_lsn,
+        WalLsn::new(lsn),
+        TxnId::new(txn_id),
+        WalLsn::new(prev_lsn),
         op_type,
         table.to_string(),
         key,
@@ -1235,7 +1234,7 @@ fn build_wal_record_bytes_full(
 mod camal_tuner_tests {
     use super::*;
 
-    /// 默认工作负载 + 默认权重构造
+    // 默认工作负载 + 默认权重构造
     #[test]
     fn camal_tuner_default_construction() {
         let wl = WorkloadProfile::default();
@@ -1246,7 +1245,7 @@ mod camal_tuner_tests {
         assert!(tuner.best_cost() > 0.0);
     }
 
-    /// 冷启动（无额外观测）调优一轮不 panic
+    // 冷启动（无额外观测）调优一轮不 panic
     #[test]
     fn camal_tuner_tune_round_no_panic() {
         let wl = WorkloadProfile::default();
@@ -1258,7 +1257,7 @@ mod camal_tuner_tests {
         assert_eq!(tuner.round(), 1);
     }
 
-    /// auto_tune 0 轮不修改状态
+    // auto_tune 0 轮不修改状态
     #[test]
     fn camal_tuner_auto_tune_zero_rounds() {
         let wl = WorkloadProfile::default();
@@ -1271,7 +1270,7 @@ mod camal_tuner_tests {
         assert_eq!(suggestion.improvement_pct, 0.0);
     }
 
-    /// auto_tune 大轮次不 panic
+    // auto_tune 大轮次不 panic
     #[test]
     fn camal_tuner_auto_tune_large_rounds() {
         let wl = WorkloadProfile::default();
@@ -1283,7 +1282,7 @@ mod camal_tuner_tests {
         assert!(suggestion.improvement_pct >= 0.0);
     }
 
-    /// record_observation 记录更优参数
+    // record_observation 记录更优参数
     #[test]
     fn camal_tuner_record_observation_updates_best() {
         let wl = WorkloadProfile::default();
@@ -1302,7 +1301,7 @@ mod camal_tuner_tests {
         assert_eq!(tuner.history().len(), 2); // 初始 + 观测
     }
 
-    /// record_observation 更差参数不更新 best
+    // record_observation 更差参数不更新 best
     #[test]
     fn camal_tuner_record_observation_worse_does_not_update() {
         let wl = WorkloadProfile::default();
@@ -1320,7 +1319,7 @@ mod camal_tuner_tests {
         );
     }
 
-    /// record_observation 零成本
+    // record_observation 零成本
     #[test]
     fn camal_tuner_record_observation_zero_cost() {
         let wl = WorkloadProfile::default();
@@ -1330,7 +1329,7 @@ mod camal_tuner_tests {
         assert!(tuner.best_cost() <= 0.0, "零成本应成为新 best");
     }
 
-    /// summary 返回正确结构
+    // summary 返回正确结构
     #[test]
     fn camal_tuner_summary_structure() {
         let wl = WorkloadProfile::default();
@@ -1346,7 +1345,7 @@ mod camal_tuner_tests {
         assert_eq!(summary.workload.write_ratio, expected_write_ratio);
     }
 
-    /// 读多场景：region_size 候选偏小
+    // 读多场景：region_size 候选偏小
     #[test]
     fn camal_tuner_read_heavy_small_regions() {
         let wl = WorkloadProfile {
@@ -1366,7 +1365,7 @@ mod camal_tuner_tests {
         }
     }
 
-    /// 写多场景：region_size 候选偏大
+    // 写多场景：region_size 候选偏大
     #[test]
     fn camal_tuner_write_heavy_large_regions() {
         let wl = WorkloadProfile {
@@ -1386,7 +1385,7 @@ mod camal_tuner_tests {
         }
     }
 
-    /// 高更新频率：gc_threshold 候选偏低
+    // 高更新频率：gc_threshold 候选偏低
     #[test]
     fn camal_tuner_high_update_frequency_low_gc_threshold() {
         let wl = WorkloadProfile {
@@ -1404,7 +1403,7 @@ mod camal_tuner_tests {
         }
     }
 
-    /// CostWeights 全零：成本模型总成本为零
+    // CostWeights 全零：成本模型总成本为零
     #[test]
     fn cost_model_zero_weights_zero_total() {
         let wl = WorkloadProfile::default();
@@ -1423,7 +1422,7 @@ mod camal_tuner_tests {
         );
     }
 
-    /// CostModel region_size_mb=0 不 panic
+    // CostModel region_size_mb=0 不 panic
     #[test]
     fn cost_model_zero_region_size_no_panic() {
         let wl = WorkloadProfile::default();
@@ -1436,7 +1435,7 @@ mod camal_tuner_tests {
         assert!(est.total_cost.is_finite(), "成本应为有限值");
     }
 
-    /// CostModel gc_threshold=0 不 panic
+    // CostModel gc_threshold=0 不 panic
     #[test]
     fn cost_model_zero_gc_threshold_no_panic() {
         let wl = WorkloadProfile::default();
@@ -1449,7 +1448,7 @@ mod camal_tuner_tests {
         assert!(est.total_cost.is_finite());
     }
 
-    /// CostModel batch_buffer_kb=0 不 panic
+    // CostModel batch_buffer_kb=0 不 panic
     #[test]
     fn cost_model_zero_batch_buffer_no_panic() {
         let wl = WorkloadProfile::default();
@@ -1472,9 +1471,8 @@ mod proptest_invariants {
     use super::*;
     use proptest::prelude::*;
 
-    /// 不变量 1：ColumnValue 的 as_i64 / as_f64 / as_str / as_bool / is_null 对任意构造值不 panic
-    ///
-    /// never-panic 属性：任意 ColumnValue 调用类型转换方法不触发 panic。
+    // 不变量 1：ColumnValue 的 as_i64 / as_f64 / as_str / as_bool / is_null 对任意构造值不 panic
+    //    // never-panic 属性：任意 ColumnValue 调用类型转换方法不触发 panic。
     proptest! {
         #[test]
         fn columnvalue_never_panics_on_type_accessors(
@@ -1500,9 +1498,8 @@ mod proptest_invariants {
         }
     }
 
-    /// 不变量 2：Roundtrip — 行数据插入列块 → scan_column 读回 → 值一致
-    ///
-    /// 随机生成 Int64 行数据，插入 ColumnarTable 后扫描验证数据完整。
+    // 不变量 2：Roundtrip — 行数据插入列块 → scan_column 读回 → 值一致
+    //    // 随机生成 Int64 行数据，插入 ColumnarTable 后扫描验证数据完整。
     proptest! {
         #[test]
         fn roundtrip_int64_column_insert_and_scan(
@@ -1531,9 +1528,8 @@ mod proptest_invariants {
         }
     }
 
-    /// 不变量 3：列式过滤的幂等性 — filter_scan(filter_scan(...)) 等价于 filter_scan(...)
-    ///
-    /// 对同一列连续应用相同的谓词，第二次过滤的结果是第一次的子集（幂等收敛）。
+    // 不变量 3：列式过滤的幂等性 — filter_scan(filter_scan(...)) 等价于 filter_scan(...)
+    //    // 对同一列连续应用相同的谓词，第二次过滤的结果是第一次的子集（幂等收敛）。
     proptest! {
         #[test]
         fn filter_idempotence_int64_column(
@@ -1571,10 +1567,9 @@ mod proptest_invariants {
         }
     }
 
-    /// 不变量 4：ZoneMap min ≤ max 始终成立
-    ///
-    /// 对 ColumnBlock 任意填充 Int64/Float64 数据后计算 ZoneMap，
-    /// min ≤ max 不变式成立。
+    // 不变量 4：ZoneMap min ≤ max 始终成立
+    //    // 对 ColumnBlock 任意填充 Int64/Float64 数据后计算 ZoneMap，
+    // min ≤ max 不变式成立。
     proptest! {
         #[test]
         fn zonemap_min_le_max_always(
@@ -1597,7 +1592,7 @@ mod proptest_invariants {
         }
     }
 
-    /// 不变量 5：compare_values 自反性 — 任何值与自身比较应为 Equal
+    // 不变量 5：compare_values 自反性 — 任何值与自身比较应为 Equal
     proptest! {
         #[test]
         fn compare_values_reflexivity(
@@ -1621,7 +1616,7 @@ mod proptest_invariants {
         }
     }
 
-    /// 不变量 6：WalReader CRC32 一致性 — 同一数据多次计算结果相同
+    // 不变量 6：WalReader CRC32 一致性 — 同一数据多次计算结果相同
     proptest! {
         #[test]
         fn crc32_deterministic(
@@ -1633,7 +1628,7 @@ mod proptest_invariants {
         }
     }
 
-    /// 不变量 7：CamalTuner auto_tune 单调不增 — 多轮调优后 best_cost 不增
+    // 不变量 7：CamalTuner auto_tune 单调不增 — 多轮调优后 best_cost 不增
     proptest! {
         #[test]
         fn camal_tuner_cost_monotone_nonincreasing(

@@ -158,8 +158,8 @@ fn compress_decompress_large_ids() {
 #[test]
 fn get_out_of_bounds_returns_zero() {
     let compressed = CompressedIdList::compress(&[10, 20, 30]);
-    assert_eq!(compressed.get(100), 0, "【边界】越界 get 应返回 0");
-    assert_eq!(compressed.get(3), 0, "【边界】恰好等于 len 的 get 应返回 0");
+    assert_eq!(compressed.get(100), None, "【边界】越界 get 应返回 None");
+    assert_eq!(compressed.get(3), None, "【边界】恰好等于 len 的 get 应返回 None");
 }
 
 #[test]
@@ -207,8 +207,8 @@ fn get_range_with_prefix_sum() {
     let ids: Vec<u64> = (0..200).map(|i| i * 100).collect();
     let compressed = CompressedIdList::compress(&ids);
     let decompressed = compressed.decompress();
-    for i in 0..200 {
-        assert_eq!(compressed.get(i), decompressed[i], "get({i}) 应正确");
+    for (i, item) in decompressed.iter().enumerate().take(200) {
+        assert_eq!(compressed.get(i), Some(*item), "get({i}) 应正确");
     }
 }
 
@@ -324,7 +324,7 @@ fn compressed_inverted_list_mixed_code_lengths_no_panic() {
     assert!(result.is_ok(), "【异常】不一致码长不应 panic");
     let cil = result.unwrap();
     let decompressed = cil.decompress();
-    assert!(decompressed.len() > 0, "【异常】解压后应至少有一条目");
+    assert!(!decompressed.is_empty(), "【异常】解压后应至少有一条目");
     assert_eq!(decompressed[0].0, 1, "【异常】首条目 ID 应正确");
 }
 

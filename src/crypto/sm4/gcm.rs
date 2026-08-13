@@ -14,7 +14,6 @@ use super::super::constant_time::constant_time_eq;
 use super::super::rng;
 use super::Sm4Cipher;
 use crate::error::{PksError, PksResult};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 fn gcm_bit_len(len: usize) -> PksResult<u64> {
     (len as u64)

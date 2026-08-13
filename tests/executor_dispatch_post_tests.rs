@@ -482,7 +482,7 @@ fn select_with_empty_filters_records_full_scan_in_lai() {
 
     assert!(resp.error.is_none(), "select should succeed");
     assert!(
-        resp.data.len() >= 1,
+        !resp.data.is_empty(),
         "select should return at least one row"
     );
 }

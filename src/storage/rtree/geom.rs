@@ -200,16 +200,16 @@ mod tests {
     #[test]
     fn test_from_point() {
         let m = Mbr::from_point([116.4, 39.9]);
-        assert!((m.min[0] - 116.4 as f32).abs() < 0.01);
-        assert!((m.min[1] - 39.9 as f32).abs() < 0.01);
+        assert!((m.min[0] - 116.4_f32).abs() < 0.01);
+        assert!((m.min[1] - 39.9_f32).abs() < 0.01);
         assert_eq!(m.min, m.max); // 点 MBR 退化为点
     }
 
     #[test]
     fn test_from_rect() {
         let m = Mbr::from_rect([116.0, 39.0, 117.0, 40.0]);
-        assert_eq!(m.min, [116.0 as f32, 39.0 as f32]);
-        assert_eq!(m.max, [117.0 as f32, 40.0 as f32]);
+        assert_eq!(m.min, [116.0_f32, 39.0_f32]);
+        assert_eq!(m.max, [117.0_f32, 40.0_f32]);
     }
 
     #[test]

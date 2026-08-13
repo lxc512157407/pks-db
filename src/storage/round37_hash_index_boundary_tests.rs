@@ -6,7 +6,6 @@
 //! 铁律 29：阶段 2 边界值 + 异常值测试
 
 use crate::storage::bitcask::index::hash_key;
-use std::sync::Arc;
 
 // ==================== 基础哈希测试 ====================
 

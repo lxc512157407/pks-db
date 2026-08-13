@@ -295,7 +295,7 @@ fn inject_entity_graph_via_storage_backend_trait() {
         ..Default::default()
     };
     backend.create_table(&entity).expect("create_table 应成功");
-    assert!(graph.contains_key("injected"), "注入的 graph 应包含表定义");
+    assert!(graph.get("injected").is_some(), "注入的 graph 应包含表定义");
 }
 
 /// load_secure_provider 经 open_memory 间接覆盖（无环境变量时返回 None）

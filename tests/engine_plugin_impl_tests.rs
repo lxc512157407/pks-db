@@ -132,7 +132,6 @@ fn pax_plugin_creates_real_memory_backend() {
 }
 
 /// 验证 PaxEnginePlugin.create_persistent_backend 真实实现持久化（P6.R16 方案 B）。
-///
 /// P6.R16 原方案是"二选一"：要么真实实现落盘，要么 Err 明确拒绝。
 /// W4（2026-07-02）选择了方案 B：真实实现，调用 PaxBackend::open_path。
 /// 此前测试断言"必须返回 Err"，现已更新为断言"返回 Ok 且为有效 backend"。

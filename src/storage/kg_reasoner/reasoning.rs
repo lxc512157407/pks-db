@@ -253,11 +253,10 @@ impl KnowledgeGraph {
                 continue;
             }
             for target in self.graph.out_neighbors_all(vid) {
-                if self.graph.edge_label(target.edge_id) == Some(predicate) {
-                    if visited.insert(target.dst) {
+                if self.graph.edge_label(target.edge_id) == Some(predicate)
+                    && visited.insert(target.dst) {
                         queue.push_back((target.dst, depth + 1));
                     }
-                }
             }
         }
 

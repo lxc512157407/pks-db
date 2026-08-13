@@ -65,13 +65,13 @@ fn gen_batch(offset: usize) -> Vec<(i64, Vec<CompactValue>)> {
             vec![
                 CompactValue::I64(seq),                              // id
                 CompactValue::I64(h ^ 0xA5A5),                       // user_id
-                CompactValue::I64(((h >> 8) & 0x7F) as i64),         // age (0-127)
+                CompactValue::I64(h >> 8 & 0x7F),         // age (0-127)
                 CompactValue::F64((h as f64) * 0.001),               // score
                 CompactValue::F64(((h >> 16) as f64) * 0.01),        // price
                 CompactValue::I64(h & 0xFFFF),                       // balance
-                CompactValue::I64(((h >> 4) & 0x3FF) as i64),        // quantity
+                CompactValue::I64(h >> 4 & 0x3FF),        // quantity
                 CompactValue::F64(((h >> 12) as f64) * 0.1),         // rating
-                CompactValue::I64(((h >> 20) & 0xFFFFF) as i64),     // weight
+                CompactValue::I64(h >> 20 & 0xFFFFF),     // weight
                 CompactValue::Bool(h & 1 == 0),                      // is_active
                 CompactValue::Bool(h & 2 == 0),                      // is_vip
                 CompactValue::String(format!("status_{}", h % 5)),   // status (5 种)
@@ -151,7 +151,6 @@ fn bitcask_5m_batch_insert_stress() {
 const NUM_THREADS: usize = 16; // 留一半核给 OS + rayon 内部线程池
 
 /// 多线程并发批量写入压测
-///
 /// N 个线程各自独立批量写入不相交的 key 区间（无逻辑冲突），
 /// 测量存储引擎的多核扩展性：
 ///   - bitcask：shared-nothing region，应近线性扩展

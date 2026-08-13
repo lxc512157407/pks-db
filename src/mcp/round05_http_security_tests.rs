@@ -11,7 +11,7 @@
 use crate::protocol::{DsqpOperation, FilterOp, Pagination, validate_request_default};
 use crate::protocol::filter::parse_filter;
 use crate::protocol::request::DsqpRequest;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::collections::HashMap;
 
 // =========================================================================
@@ -220,7 +220,7 @@ fn http_security_slowloris_session_exhaustion() {
 
     // Act -- 快速创建大量 session 模拟 Slowloris 攻击
     let mut successful = 0;
-    for i in 0..10_001 {
+    for _i in 0..10_001 {
         let id = sm.create();
         if id.is_empty() {
             // 容量已满，停止创建

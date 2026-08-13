@@ -1,5 +1,4 @@
 /// entity/registry.rs 覆盖率驱动测试
-///
 /// 测试目标：
 /// - register_entity: 插入 entity_graph + relation_graph 更新
 /// - get_entity: hit/miss 分支
@@ -74,7 +73,7 @@ fn register_entity_inserts_into_entity_graph() {
 
     register_entity(&eg, &rg, def);
 
-    assert!(eg.contains_key("users"), "注册后 entity_graph 应包含该表");
+    assert!(eg.get("users").is_some(), "注册后 entity_graph 应包含该表");
 }
 
 #[test]
@@ -86,7 +85,7 @@ fn register_entity_updates_relation_graph() {
 
     // relation_graph 应包含 posts 的邻接信息
     let adj = rg.adjacency.read();
-    assert!(adj.contains_key("posts"), "relation_graph 应包含 posts");
+    assert!(adj.get("posts").is_some(), "relation_graph 应包含 posts");
 }
 
 #[test]
@@ -99,8 +98,8 @@ fn register_entity_preserves_existing_entries() {
     register_entity(&eg, &rg, b);
 
     assert_eq!(eg.len(), 2, "两个实体都应注册");
-    assert!(eg.contains_key("a"), "a 应存在");
-    assert!(eg.contains_key("b"), "b 应存在");
+    assert!(eg.get("a").is_some(), "a 应存在");
+    assert!(eg.get("b").is_some(), "b 应存在");
 }
 
 #[test]
@@ -179,7 +178,7 @@ fn remove_entity_removes_from_entity_graph() {
 
     remove_entity(&eg, &rg, "t");
 
-    assert!(!eg.contains_key("t"), "移除后 entity_graph 不应包含该表");
+    assert!(!eg.get("t").is_some(), "移除后 entity_graph 不应包含该表");
 }
 
 #[test]
@@ -192,7 +191,7 @@ fn remove_entity_removes_from_relation_graph() {
 
     let adj = rg.adjacency.read();
     assert!(
-        !adj.contains_key("posts"),
+        !adj.get("posts").is_some(),
         "移除后 relation_graph 不应包含该表"
     );
 }
@@ -206,7 +205,7 @@ fn remove_entity_is_noop_for_nonexistent_table() {
     // 移除不存在的表不应 panic，也不影响已有数据
     remove_entity(&eg, &rg, "nonexistent");
 
-    assert!(eg.contains_key("existing"), "已存在的表不应被错误移除");
+    assert!(eg.get("existing").is_some(), "已存在的表不应被错误移除");
     assert_eq!(eg.len(), 1, "entity_graph 应仍有一个条目");
 }
 

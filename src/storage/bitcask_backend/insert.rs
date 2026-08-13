@@ -223,7 +223,7 @@ impl BitcaskBackend {
                 128
             }
         };
-        let l3_batch = (target_workset / avg_record_size.max(1)).max(500).min(50_000);
+        let l3_batch = (target_workset / avg_record_size.max(1)).clamp(500, 50_000);
 
         if rows.len() <= l3_batch {
             return self.insert_many_binary_refs_single(table, rows);
@@ -365,7 +365,7 @@ impl BitcaskBackend {
             return Ok(());
         }
         let schema_available = self.is_schema_registered(table);
-        let field_names = get_field_names(table, &self.entity_graph_arc());
+        let _field_names = get_field_names(table, &self.entity_graph_arc());
 
         // 阶段1：批量序列化 + 保存事务快照
         let mut pairs: Vec<(Vec<u8>, Vec<u8>)> = Vec::with_capacity(rows.len());
@@ -440,7 +440,7 @@ impl BitcaskBackend {
                 128
             }
         };
-        let l3_batch = (target_workset / avg_record_size.max(1)).max(500).min(50_000);
+        let l3_batch = (target_workset / avg_record_size.max(1)).clamp(500, 50_000);
 
         if rows.len() <= l3_batch {
             self.replace_many_binary_refs_single(table, rows)?;

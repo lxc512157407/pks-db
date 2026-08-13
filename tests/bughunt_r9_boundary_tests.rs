@@ -1,9 +1,8 @@
-/// BugHunt-R2 第九轮测试：DiskANN PQ / Pipeline RLE / RegionMeta 边界异常
-///
-/// 目标：覆盖真实可达的公开 API 边界 bug，测试应表达修复后的期望行为：
-/// - DiskANN PQ 对 dim=0 / num_subspaces=0 / 短向量不 panic，安全降级
-/// - RLE 解压对畸形奇数字节压缩流返回 Err，而非越界 panic
-/// - RegionMeta 对 stripe_size=0 和计数溢出不 panic，安全饱和或归一化
+// BugHunt-R2 第九轮测试：DiskANN PQ / Pipeline RLE / RegionMeta 边界异常
+// 目标：覆盖真实可达的公开 API 边界 bug，测试应表达修复后的期望行为：
+// - DiskANN PQ 对 dim=0 / num_subspaces=0 / 短向量不 panic，安全降级
+// - RLE 解压对畸形奇数字节压缩流返回 Err，而非越界 panic
+// - RegionMeta 对 stripe_size=0 和计数溢出不 panic，安全饱和或归一化
 use pks_db::storage::diskann::{PqCodec, PqConfig};
 use pks_db::storage::pipeline_core::compress::{Compressor, RleCompressor};
 use pks_db::storage::region::RegionMeta;

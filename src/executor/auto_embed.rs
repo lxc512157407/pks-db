@@ -31,8 +31,10 @@ fn create_manager_from_plugin(
     };
     use crate::storage::auto_embed::PluginEmbeddingProvider;
 
-    let mut cfg = EmbeddingPluginConfig::default();
-    cfg.api_key = api_key.map(String::from);
+    let mut cfg = EmbeddingPluginConfig {
+        api_key: api_key.map(String::from),
+        ..Default::default()
+    };
     if let Some(ep) = endpoint {
         cfg.extra.insert("endpoint".to_string(), ep.to_string());
     }

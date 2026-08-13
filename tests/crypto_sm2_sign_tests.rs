@@ -1,17 +1,22 @@
-/// crypto/sm2/sign.rs 覆盖率补充测试
-///
-/// 测试覆盖缺口（已有 sm2_kat_tests.rs / hedged_nonce_tests.rs /
-/// round8_p2_security_tests.rs 覆盖正常路径）：
-/// - sign_deterministic 错误路径：k=0, k>=n
-/// - verify 拒绝：r=0, s=0, r>=n, s>=n, t=(r+s) mod n = 0
-/// - sign_with_id / verify_with_id 自定义用户标识
-/// - to_bytes 显式格式验证
-///
-/// 不可达分支（不做测试）：
-/// - sign_with_id 两轮 hedged nonce 均失败（CSPRNG 级，概率≈0）
-/// - verify point.is_infinity()（数学上不可达）
-/// - compute_za/U256::from_bytes_be 在 verify 中返回 Err（SM3 固定 32 字节）
-/// - batch_verify_signatures（#[cfg(feature="gpu")] 禁用）
+#![cfg(feature = "test-vectors")]
+//! crypto/sm2/sign.rs 覆盖率补充测试
+//!
+//! 测试覆盖缺口（已有 sm2_kat_tests.rs / hedged_nonce_tests.rs /
+//! round8_p2_security_tests.rs 覆盖正常路径）：
+//! - sign_deterministic 错误路径：k=0, k>=n
+//! - verify 拒绝：r=0, s=0, r>=n, s>=n, t=(r+s) mod n = 0
+//! - sign_with_id / verify_with_id 自定义用户标识
+//! - to_bytes 显式格式验证
+//!
+//! 不可达分支（不做测试）：
+//! - sign_with_id 两轮 hedged nonce 均失败（CSPRNG 级，概率≈0）
+//! - verify point.is_infinity()（数学上不可达）
+//! - compute_za/U256::from_bytes_be 在 verify 中返回 Err（SM3 固定 32 字节）
+//! - batch_verify_signatures（#[cfg(feature="gpu")] 禁用）
+//
+// 注：sign_deterministic 受 `#[cfg(any(test, feature = "test-vectors"))]` 门控
+// （KAT 测试专用）。集成测试二进制中 crate 的 cfg(test) 不生效，故本文件需
+// test-vectors feature 才编译（与 sm2_kat_tests.rs 一致）。
 use pks_db::crypto::big_int::U256;
 use pks_db::crypto::ec::Sm2Curve;
 use pks_db::crypto::sm2::{Sm2KeyPair, Sm2Signature};

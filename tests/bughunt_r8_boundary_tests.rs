@@ -1,26 +1,20 @@
-/// BugHunt-R2 第八轮测试：GraphRAG / PaxBackend / SecureRecord 边界验证
-///
-/// 初始报告中标记了 BUG-21~24，经逐行交叉验证后确认全部为误报（FALSE POSITIVE）：
-///
-/// - BUG-21 (community.rs:234 除零): 误报。
-///   detect_communities 在 line 37 有 `if total_edges == 0.0 { return ... }` 提前返回，
-///   build_result 中 line 234 的 `/ total_edges` 不可能遇到除零。
-///
-/// - BUG-22 (pax_blocks.rs:72 unwrap panic): 误报。
-///   `col.data.push(cv)` 在 line 68 执行，紧接 line 72 `col.data.last().unwrap()`。
-///   push 后 last() 必然返回 Some，unwrap 不会 panic。
-///
-/// - BUG-23 (pax_table_write.rs:39 unwrap panic): 误报。
-///   同 BUG-22，`col.data.push(cv)` 在 line 36，`col.data.last().unwrap()` 在 line 39，
-///   push 在先，last().unwrap() 必然安全。
-///
-/// - BUG-24 (secure_record/codec.rs 切片越界): 误报。
-///   V1_HEADER_LEN = 53，decode_record 检查 data.len() < V1_HEADER_LEN。
-///   V2_HEADER_LEN = 61，decode_v2 检查 data.len() < V2_HEADER_LEN。
-///   split_record 使用 checked_add + data.len() != end 精确校验总长度。
-///   所有切片操作均在已校验范围内。
-///
-/// 本测试文件验证上述安全防护确实工作正常。
+// BugHunt-R2 第八轮测试：GraphRAG / PaxBackend / SecureRecord 边界验证
+// 初始报告中标记了 BUG-21~24，经逐行交叉验证后确认全部为误报（FALSE POSITIVE）：
+// - BUG-21 (community.rs:234 除零): 误报。
+//   detect_communities 在 line 37 有 `if total_edges == 0.0 { return ... }` 提前返回，
+//   build_result 中 line 234 的 `/ total_edges` 不可能遇到除零。
+// - BUG-22 (pax_blocks.rs:72 unwrap panic): 误报。
+//   `col.data.push(cv)` 在 line 68 执行，紧接 line 72 `col.data.last().unwrap()`。
+//   push 后 last() 必然返回 Some，unwrap 不会 panic。
+// - BUG-23 (pax_table_write.rs:39 unwrap panic): 误报。
+//   同 BUG-22，`col.data.push(cv)` 在 line 36，`col.data.last().unwrap()` 在 line 39，
+//   push 在先，last().unwrap() 必然安全。
+// - BUG-24 (secure_record/codec.rs 切片越界): 误报。
+//   V1_HEADER_LEN = 53，decode_record 检查 data.len() < V1_HEADER_LEN。
+//   V2_HEADER_LEN = 61，decode_v2 检查 data.len() < V2_HEADER_LEN。
+//   split_record 使用 checked_add + data.len() != end 精确校验总长度。
+//   所有切片操作均在已校验范围内。
+// 本测试文件验证上述安全防护确实工作正常。
 use pks_db::storage::graph_rag::detect_communities;
 use pks_db::storage::kg_reasoner::{KnowledgeGraph, Triple};
 use pks_db::storage::pax_backend::PaxBlock;
@@ -30,7 +24,7 @@ use std::sync::Arc;
 
 // ========== GraphRAG 社区检测安全防护验证 ==========
 
-/// 验证 BUG-21 防护：空知识图谱不 panic，返回空社区列表
+// 验证 BUG-21 防护：空知识图谱不 panic，返回空社区列表
 #[test]
 fn bughunt_r8_verify_empty_kg_no_panic() {
     let kg = KnowledgeGraph::new();
@@ -38,7 +32,7 @@ fn bughunt_r8_verify_empty_kg_no_panic() {
     assert!(communities.is_empty(), "空 KG 应返回空社区列表");
 }
 
-/// 验证 BUG-21 防护：无边连接的图，total_edges=0 时提前返回，无除零
+// 验证 BUG-21 防护：无边连接的图，total_edges=0 时提前返回，无除零
 #[test]
 fn bughunt_r8_verify_no_edges_kg_safe() {
     let mut kg = KnowledgeGraph::new();
@@ -57,7 +51,7 @@ fn bughunt_r8_verify_no_edges_kg_safe() {
     }
 }
 
-/// 验证 BUG-21 防护：有连接边的图，modularity 计算正确
+// 验证 BUG-21 防护：有连接边的图，modularity 计算正确
 #[test]
 fn bughunt_r8_verify_connected_kg_modularity_finite() {
     let mut kg = KnowledgeGraph::new();
@@ -73,7 +67,7 @@ fn bughunt_r8_verify_connected_kg_modularity_finite() {
 
 // ========== PaxBackend 安全防护验证 ==========
 
-/// 验证 PaxBlock::new 创建空块
+// 验证 PaxBlock::new 创建空块
 #[test]
 fn bughunt_r8_verify_pax_block_new_empty() {
     let block = PaxBlock::new(2);
@@ -81,7 +75,7 @@ fn bughunt_r8_verify_pax_block_new_empty() {
     assert_eq!(block.columns.len(), 2);
 }
 
-/// 验证 PaxBlock::get_row 对越界 offset 返回 None
+// 验证 PaxBlock::get_row 对越界 offset 返回 None
 #[test]
 fn bughunt_r8_verify_pax_block_get_row_out_of_bounds() {
     let field_names = vec!["f1".to_string()];
@@ -98,7 +92,7 @@ fn bughunt_r8_verify_pax_block_get_row_out_of_bounds() {
     assert!(block.get_row(9999, &Arc::new(field_names.clone())).is_none());
 }
 
-/// 验证 PaxBlock::scan_rows 处理空块
+// 验证 PaxBlock::scan_rows 处理空块
 #[test]
 fn bughunt_r8_verify_pax_block_scan_empty() {
     let block = PaxBlock::new(0);
@@ -106,7 +100,7 @@ fn bughunt_r8_verify_pax_block_scan_empty() {
     assert!(rows.is_empty());
 }
 
-/// 验证 PaxBlock::rotate_from_rows 处理缺少字段的行
+// 验证 PaxBlock::rotate_from_rows 处理缺少字段的行
 #[test]
 fn bughunt_r8_verify_pax_block_missing_field_null() {
     let field_names = vec!["f1".to_string(), "f2".to_string()];
@@ -124,7 +118,7 @@ fn bughunt_r8_verify_pax_block_missing_field_null() {
     assert_eq!(scanned.len(), 1);
 }
 
-/// 验证 PaxBlock::scan_rows_projected 投影越界列索引安全降级
+// 验证 PaxBlock::scan_rows_projected 投影越界列索引安全降级
 #[test]
 fn bughunt_r8_verify_pax_block_projected_oob_col() {
     let field_names = vec!["f1".to_string()];
@@ -144,7 +138,7 @@ fn bughunt_r8_verify_pax_block_projected_oob_col() {
     assert!(scanned[0].values[1].is_null());
 }
 
-/// 验证 PaxBlock::rotate_from_rows 空输入
+// 验证 PaxBlock::rotate_from_rows 空输入
 #[test]
 fn bughunt_r8_verify_pax_block_rotate_empty_rows() {
     let field_names = vec!["f1".to_string()];
@@ -156,7 +150,7 @@ fn bughunt_r8_verify_pax_block_rotate_empty_rows() {
     assert!(scanned.is_empty());
 }
 
-/// 验证 PaxBlock::rotate_from_rows 字符串 Bloom Filter 构建
+// 验证 PaxBlock::rotate_from_rows 字符串 Bloom Filter 构建
 #[test]
 fn bughunt_r8_verify_pax_block_bloom_for_strings() {
     let field_names = vec!["name".to_string()];
@@ -180,14 +174,14 @@ fn bughunt_r8_verify_pax_block_bloom_for_strings() {
 
 // ========== SecureRecord 安全防护验证 ==========
 
-/// 验证 BUG-24 防护：空数据安全返回 None
+// 验证 BUG-24 防护：空数据安全返回 None
 #[test]
 fn bughunt_r8_verify_secure_record_empty_data() {
     assert!(!is_secure_record(&[]));
     assert!(decode_record(&[]).is_none());
 }
 
-/// 验证 BUG-24 防护：数据长度不足 V1_HEADER_LEN(53) 时安全返回 None
+// 验证 BUG-24 防护：数据长度不足 V1_HEADER_LEN(53) 时安全返回 None
 #[test]
 fn bughunt_r8_verify_secure_record_truncated_short() {
     // 构造以 PKSRSEC\0 开头但长度不足的数据
@@ -199,7 +193,7 @@ fn bughunt_r8_verify_secure_record_truncated_short() {
     assert!(decode_record(&short_data).is_none()); // 但长度不足 → None
 }
 
-/// 验证 BUG-24 防护：V1 数据刚好 53 字节但声明长度超出实际数据
+// 验证 BUG-24 防护：V1 数据刚好 53 字节但声明长度超出实际数据
 #[test]
 fn bughunt_r8_verify_secure_record_v1_declared_len_exceeds() {
     let magic = b"PKSRSEC\x00";
@@ -220,7 +214,7 @@ fn bughunt_r8_verify_secure_record_v1_declared_len_exceeds() {
     );
 }
 
-/// 验证 BUG-24 防护：V2 数据长度不足 V2_HEADER_LEN(61) 时安全返回 None
+// 验证 BUG-24 防护：V2 数据长度不足 V2_HEADER_LEN(61) 时安全返回 None
 #[test]
 fn bughunt_r8_verify_secure_record_v2_truncated() {
     let magic = b"PKSRSEC\x00";
@@ -234,7 +228,7 @@ fn bughunt_r8_verify_secure_record_v2_truncated() {
     assert!(decode_record(&data).is_none(), "V2 长度不足应返回 None");
 }
 
-/// 验证 BUG-24 防护：恶意超大声明长度（DoS 防护）
+// 验证 BUG-24 防护：恶意超大声明长度（DoS 防护）
 #[test]
 fn bughunt_r8_verify_secure_record_malicious_large_len() {
     let magic = b"PKSRSEC\x00";
@@ -252,7 +246,7 @@ fn bughunt_r8_verify_secure_record_malicious_large_len() {
     assert!(decode_record(&data).is_none(), "恶意超大长度应安全拒绝");
 }
 
-/// 验证 BUG-24 防护：长度总和溢出（checked_add 防护）
+// 验证 BUG-24 防护：长度总和溢出（checked_add 防护）
 #[test]
 fn bughunt_r8_verify_secure_record_overflow_lengths() {
     let magic = b"PKSRSEC\x00";
@@ -272,7 +266,7 @@ fn bughunt_r8_verify_secure_record_overflow_lengths() {
     );
 }
 
-/// 验证 BUG-24 防护：非法版本号
+// 验证 BUG-24 防护：非法版本号
 #[test]
 fn bughunt_r8_verify_secure_record_invalid_version() {
     let magic = b"PKSRSEC\x00"; // 8 字节
@@ -285,7 +279,7 @@ fn bughunt_r8_verify_secure_record_invalid_version() {
     assert!(decode_record(&data).is_none(), "非法版本号应返回 None");
 }
 
-/// 验证 BUG-24 防护：合法 V2 格式但总长度不匹配
+// 验证 BUG-24 防护：合法 V2 格式但总长度不匹配
 #[test]
 fn bughunt_r8_verify_secure_record_v2_len_mismatch() {
     let magic = b"PKSRSEC\x00";
@@ -313,7 +307,7 @@ fn bughunt_r8_verify_secure_record_v2_len_mismatch() {
     let _ = result; // 不 panic 即通过
 }
 
-/// 验证 is_secure_record 对非 PKSRSEC 数据返回 false
+// 验证 is_secure_record 对非 PKSRSEC 数据返回 false
 #[test]
 fn bughunt_r8_verify_is_secure_record_negative() {
     assert!(!is_secure_record(b"hello"));

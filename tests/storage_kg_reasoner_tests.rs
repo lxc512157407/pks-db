@@ -44,7 +44,7 @@ fn test_add_and_query_triple() {
 
 #[test]
 fn test_query_by_predicate() {
-    let mut kg = setup_family_graph();
+    let kg = setup_family_graph();
     let pattern = TriplePattern {
         subject: None,
         predicate: Some("parent_of".into()),
@@ -56,7 +56,7 @@ fn test_query_by_predicate() {
 
 #[test]
 fn test_query_by_object() {
-    let mut kg = setup_family_graph();
+    let kg = setup_family_graph();
     let pattern = TriplePattern {
         subject: None,
         predicate: None,
@@ -68,7 +68,7 @@ fn test_query_by_object() {
 
 #[test]
 fn test_query_wildcard() {
-    let mut kg = setup_family_graph();
+    let kg = setup_family_graph();
     let pattern = TriplePattern {
         subject: None,
         predicate: None,
@@ -80,7 +80,7 @@ fn test_query_wildcard() {
 
 #[test]
 fn test_path_query() {
-    let mut kg = setup_family_graph();
+    let kg = setup_family_graph();
     let targets = kg.path_query("Alice", &["parent_of".into(), "parent_of".into()]);
     assert!(targets.contains(&"David".to_string()));
     assert!(targets.contains(&"Eve".to_string()));
@@ -89,7 +89,7 @@ fn test_path_query() {
 
 #[test]
 fn test_transitive_closure() {
-    let mut kg = setup_family_graph();
+    let kg = setup_family_graph();
     let closure = kg.transitive_closure("Alice", "parent_of", 10);
     assert!(closure.contains("Bob"));
     assert!(closure.contains("Carol"));
@@ -101,7 +101,7 @@ fn test_transitive_closure() {
 
 #[test]
 fn test_transitive_closure_depth_limited() {
-    let mut kg = setup_family_graph();
+    let kg = setup_family_graph();
     let closure = kg.transitive_closure("Alice", "parent_of", 1);
     assert_eq!(closure.len(), 2);
 }
@@ -298,9 +298,9 @@ fn test_kg_entities_and_predicates() {
 #[test]
 fn test_kg_manager() {
     let mut mgr = KgManager::new();
-    mgr.get_or_create("family");
+    drop(mgr.get_or_create("family"));
     {
-        let kg = mgr.get_mut("family").unwrap();
+        let mut kg = mgr.get_mut("family").unwrap();
         kg.add_triple(Triple::new("A", "rel", "B"));
     }
     assert!(mgr.list().contains(&"family"));
@@ -310,7 +310,7 @@ fn test_kg_manager() {
 
 #[test]
 fn test_exact_lookup() {
-    let mut kg = setup_family_graph();
+    let kg = setup_family_graph();
     let pattern = TriplePattern {
         subject: Some("Alice".into()),
         predicate: Some("parent_of".into()),
@@ -322,7 +322,7 @@ fn test_exact_lookup() {
 
 #[test]
 fn test_empty_result() {
-    let mut kg = setup_family_graph();
+    let kg = setup_family_graph();
     let pattern = TriplePattern {
         subject: Some("NonExistent".into()),
         predicate: None,

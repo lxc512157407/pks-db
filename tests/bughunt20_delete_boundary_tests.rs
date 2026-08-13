@@ -14,13 +14,13 @@
 //! - 事务删除边界
 
 use pks_db::executor::DsqpExecutor;
-use pks_db::protocol::{DsqpOperation, DsqpRequest, DsqpResponse};
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// 创建测试用的 Executor
+// 创建测试用的 Executor
 fn create_test_executor() -> DsqpExecutor {
     let storage = Arc::new(BitcaskBackend::open_memory().expect("Failed to open memory DB"));
     DsqpExecutor::new(storage)
@@ -28,8 +28,8 @@ fn create_test_executor() -> DsqpExecutor {
 
 #[test]
 fn bug_20_2101_delete_without_filters() {
-    /// BUG-20-2101: 无过滤条件删除（安全检查）
-    /// 测试目标：验证系统拒绝空过滤条件的删除操作
+    // BUG-20-2101: 无过滤条件删除（安全检查）
+    // 测试目标：验证系统拒绝空过滤条件的删除操作
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -56,9 +56,9 @@ fn bug_20_2101_delete_without_filters() {
 
 #[test]
 fn bug_20_2102_delete_with_empty_filter_object() {
-    /// BUG-20-2102: 空过滤器对象删除（安全检查）
-    /// 测试目标：验证系统对空过滤器对象的处理能力
-    /// ⚠️ 发现行为：空对象过滤器会成功执行（0 行删除），而不是返回错误
+    // BUG-20-2102: 空过滤器对象删除（安全检查）
+    // 测试目标：验证系统对空过滤器对象的处理能力
+    // ⚠️ 发现行为：空对象过滤器会成功执行（0 行删除），而不是返回错误
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -83,8 +83,8 @@ fn bug_20_2102_delete_with_empty_filter_object() {
 
 #[test]
 fn bug_20_2103_delete_nonexistent_table() {
-    /// BUG-20-2103: 删除不存在的表
-    /// 测试目标：验证系统对不存在表的处理能力
+    // BUG-20-2103: 删除不存在的表
+    // 测试目标：验证系统对不存在表的处理能力
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -105,8 +105,8 @@ fn bug_20_2103_delete_nonexistent_table() {
 
 #[test]
 fn bug_20_2104_delete_with_special_chars_table() {
-    /// BUG-20-2104: 特殊字符表名删除
-    /// 测试目标：验证系统对特殊字符表名的处理能力
+    // BUG-20-2104: 特殊字符表名删除
+    // 测试目标：验证系统对特殊字符表名的处理能力
     let executor = create_test_executor();
 
     let special_tables = vec![
@@ -135,8 +135,8 @@ fn bug_20_2104_delete_with_special_chars_table() {
 
 #[test]
 fn bug_20_2105_delete_with_unicode_table() {
-    /// BUG-20-2105: Unicode 表名删除
-    /// 测试目标：验证系统对 Unicode 表名的处理能力
+    // BUG-20-2105: Unicode 表名删除
+    // 测试目标：验证系统对 Unicode 表名的处理能力
     let executor = create_test_executor();
 
     let unicode_tables = vec!["表名", "テーブル名", "😀🚀💫"];
@@ -160,8 +160,8 @@ fn bug_20_2105_delete_with_unicode_table() {
 
 #[test]
 fn bug_20_2106_delete_with_very_long_table_name() {
-    /// BUG-20-2106: 超长表名删除
-    /// 测试目标：验证系统对超长表名的处理能力
+    // BUG-20-2106: 超长表名删除
+    // 测试目标：验证系统对超长表名的处理能力
     let executor = create_test_executor();
 
     let long_table = format!("table_{}", "a".repeat(10000));
@@ -184,8 +184,8 @@ fn bug_20_2106_delete_with_very_long_table_name() {
 
 #[test]
 fn bug_20_2107_delete_with_empty_table_name() {
-    /// BUG-20-2107: 空表名删除
-    /// 测试目标：验证系统对空表名的处理能力
+    // BUG-20-2107: 空表名删除
+    // 测试目标：验证系统对空表名的处理能力
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -206,8 +206,8 @@ fn bug_20_2107_delete_with_empty_table_name() {
 
 #[test]
 fn bug_20_2108_delete_with_null_filter_value() {
-    /// BUG-20-2108: null 过滤值删除
-    /// 测试目标：验证系统对 null 过滤值的处理能力
+    // BUG-20-2108: null 过滤值删除
+    // 测试目标：验证系统对 null 过滤值的处理能力
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -228,8 +228,8 @@ fn bug_20_2108_delete_with_null_filter_value() {
 
 #[test]
 fn bug_20_2109_delete_with_numeric_filter_values() {
-    /// BUG-20-2109: 数值过滤器删除
-    /// 测试目标：验证系统对各种数值过滤器的处理能力
+    // BUG-20-2109: 数值过滤器删除
+    // 测试目标：验证系统对各种数值过滤器的处理能力
     let executor = create_test_executor();
 
     let numeric_values = vec![
@@ -240,7 +240,7 @@ fn bug_20_2109_delete_with_numeric_filter_values() {
         json!(i64::MIN),
         json!(u64::MAX),
         json!(0.0),
-        json!(-3.14),
+        json!(-std::f64::consts::PI),
         json!(f64::MAX),
         json!(f64::MIN),
         json!(f64::NAN),
@@ -267,8 +267,8 @@ fn bug_20_2109_delete_with_numeric_filter_values() {
 
 #[test]
 fn bug_20_2110_delete_with_string_filter_values() {
-    /// BUG-20-2110: 字符串过滤器删除
-    /// 测试目标：验证系统对字符串过滤器的处理能力
+    // BUG-20-2110: 字符串过滤器删除
+    // 测试目标：验证系统对字符串过滤器的处理能力
     let executor = create_test_executor();
 
     let string_values = vec![
@@ -298,8 +298,8 @@ fn bug_20_2110_delete_with_string_filter_values() {
 
 #[test]
 fn bug_20_2111_delete_with_array_filter_value() {
-    /// BUG-20-2111: 数组过滤器删除
-    /// 测试目标：验证系统对数组过滤器的处理能力
+    // BUG-20-2111: 数组过滤器删除
+    // 测试目标：验证系统对数组过滤器的处理能力
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -320,8 +320,8 @@ fn bug_20_2111_delete_with_array_filter_value() {
 
 #[test]
 fn bug_20_2112_delete_with_object_filter_value() {
-    /// BUG-20-2112: 对象过滤器删除
-    /// 测试目标：验证系统对对象过滤器的处理能力
+    // BUG-20-2112: 对象过滤器删除
+    // 测试目标：验证系统对对象过滤器的处理能力
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -342,8 +342,8 @@ fn bug_20_2112_delete_with_object_filter_value() {
 
 #[test]
 fn bug_20_2113_delete_with_many_filters() {
-    /// BUG-20-2113: 大量过滤器删除
-    /// 测试目标：验证系统对大量过滤器的处理能力
+    // BUG-20-2113: 大量过滤器删除
+    // 测试目标：验证系统对大量过滤器的处理能力
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -366,8 +366,8 @@ fn bug_20_2113_delete_with_many_filters() {
 
 #[test]
 fn bug_20_2114_delete_with_special_chars_field() {
-    /// BUG-20-2114: 特殊字符字段名删除
-    /// 测试目标：验证系统对特殊字符字段名的处理能力
+    // BUG-20-2114: 特殊字符字段名删除
+    // 测试目标：验证系统对特殊字符字段名的处理能力
     let executor = create_test_executor();
 
     let special_fields = vec![
@@ -396,8 +396,8 @@ fn bug_20_2114_delete_with_special_chars_field() {
 
 #[test]
 fn bug_20_2115_delete_with_unicode_field() {
-    /// BUG-20-2115: Unicode 字段名删除
-    /// 测试目标：验证系统对 Unicode 字段名的处理能力
+    // BUG-20-2115: Unicode 字段名删除
+    // 测试目标：验证系统对 Unicode 字段名的处理能力
     let executor = create_test_executor();
 
     let unicode_fields = vec!["字段_名", "フィールド名", "🚀field💫"];
@@ -421,8 +421,8 @@ fn bug_20_2115_delete_with_unicode_field() {
 
 #[test]
 fn bug_20_2116_delete_with_very_long_field_name() {
-    /// BUG-20-2116: 超长字段名删除
-    /// 测试目标：验证系统对超长字段名的处理能力
+    // BUG-20-2116: 超长字段名删除
+    // 测试目标：验证系统对超长字段名的处理能力
     let executor = create_test_executor();
 
     let long_field = format!("field_{}", "a".repeat(10000));
@@ -445,8 +445,8 @@ fn bug_20_2116_delete_with_very_long_field_name() {
 
 #[test]
 fn bug_20_2117_delete_with_empty_field_name() {
-    /// BUG-20-2117: 空字段名删除
-    /// 测试目标：验证系统对空字段名的处理能力
+    // BUG-20-2117: 空字段名删除
+    // 测试目标：验证系统对空字段名的处理能力
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -467,8 +467,8 @@ fn bug_20_2117_delete_with_empty_field_name() {
 
 #[test]
 fn bug_20_2118_delete_with_compound_filters() {
-    /// BUG-20-2118: 复合过滤器删除（$or/$and/$not）
-    /// 测试目标：验证系统对复合过滤器的处理能力
+    // BUG-20-2118: 复合过滤器删除（$or/$and/$not）
+    // 测试目标：验证系统对复合过滤器的处理能力
     let executor = create_test_executor();
 
     let compound_filters = vec![
@@ -496,8 +496,8 @@ fn bug_20_2118_delete_with_compound_filters() {
 
 #[test]
 fn bug_20_2119_delete_with_zero_primary_key() {
-    /// BUG-20-2119: 零主键删除
-    /// 测试目标：验证系统对零主键的处理能力
+    // BUG-20-2119: 零主键删除
+    // 测试目标：验证系统对零主键的处理能力
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -518,8 +518,8 @@ fn bug_20_2119_delete_with_zero_primary_key() {
 
 #[test]
 fn bug_20_2120_delete_with_max_primary_key() {
-    /// BUG-20-2120: 最大主键删除
-    /// 测试目标：验证系统对最大主键的处理能力
+    // BUG-20-2120: 最大主键删除
+    // 测试目标：验证系统对最大主键的处理能力
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -540,8 +540,8 @@ fn bug_20_2120_delete_with_max_primary_key() {
 
 #[test]
 fn bug_20_2121_delete_with_min_primary_key() {
-    /// BUG-20-2121: 最小主键删除
-    /// 测试目标：验证系统对最小主键的处理能力
+    // BUG-20-2121: 最小主键删除
+    // 测试目标：验证系统对最小主键的处理能力
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -562,8 +562,8 @@ fn bug_20_2121_delete_with_min_primary_key() {
 
 #[test]
 fn bug_20_2122_delete_with_negative_primary_key() {
-    /// BUG-20-2122: 负主键删除
-    /// 测试目标：验证系统对负主键的处理能力
+    // BUG-20-2122: 负主键删除
+    // 测试目标：验证系统对负主键的处理能力
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -584,8 +584,8 @@ fn bug_20_2122_delete_with_negative_primary_key() {
 
 #[test]
 fn bug_20_2123_delete_response_contains_deleted_ids() {
-    /// BUG-20-2123: 删除响应包含被删除的 ID
-    /// 测试目标：验证响应结构包含所有被删除行的 ID
+    // BUG-20-2123: 删除响应包含被删除的 ID
+    // 测试目标：验证响应结构包含所有被删除行的 ID
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -609,8 +609,8 @@ fn bug_20_2123_delete_response_contains_deleted_ids() {
 
 #[test]
 fn bug_20_2124_delete_total_count() {
-    /// BUG-20-2124: 删除总数统计
-    /// 测试目标：验证响应中的 total 字段正确统计删除数量
+    // BUG-20-2124: 删除总数统计
+    // 测试目标：验证响应中的 total 字段正确统计删除数量
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -633,8 +633,8 @@ fn bug_20_2124_delete_total_count() {
 
 #[test]
 fn bug_20_2125_delete_with_transaction_id() {
-    /// BUG-20-2125: 带事务 ID 的删除
-    /// 测试目标：验证系统对带事务 ID 删除的处理能力
+    // BUG-20-2125: 带事务 ID 的删除
+    // 测试目标：验证系统对带事务 ID 删除的处理能力
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -659,8 +659,8 @@ fn bug_20_2125_delete_with_transaction_id() {
 
 #[test]
 fn bug_20_2126_delete_with_empty_transaction_id() {
-    /// BUG-20-2126: 空事务 ID 删除
-    /// 测试目标：验证系统对空事务 ID 的处理能力
+    // BUG-20-2126: 空事务 ID 删除
+    // 测试目标：验证系统对空事务 ID 的处理能力
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -685,8 +685,8 @@ fn bug_20_2126_delete_with_empty_transaction_id() {
 
 #[test]
 fn bug_20_2127_delete_with_very_long_transaction_id() {
-    /// BUG-20-2127: 超长事务 ID 删除
-    /// 测试目标：验证系统对超长事务 ID 的处理能力
+    // BUG-20-2127: 超长事务 ID 删除
+    // 测试目标：验证系统对超长事务 ID 的处理能力
     let executor = create_test_executor();
 
     let long_txn_id = format!("txn_{}", "a".repeat(10000));
@@ -713,8 +713,8 @@ fn bug_20_2127_delete_with_very_long_transaction_id() {
 
 #[test]
 fn bug_20_2128_delete_status_field() {
-    /// BUG-20-2128: 删除状态字段验证
-    /// 测试目标：验证响应中的 status 字段正确设置
+    // BUG-20-2128: 删除状态字段验证
+    // 测试目标：验证响应中的 status 字段正确设置
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -737,8 +737,8 @@ fn bug_20_2128_delete_status_field() {
 
 #[test]
 fn bug_20_2129_delete_operation_field() {
-    /// BUG-20-2129: 删除操作字段验证
-    /// 测试目标：验证响应中的 operation 字段正确设置
+    // BUG-20-2129: 删除操作字段验证
+    // 测试目标：验证响应中的 operation 字段正确设置
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -761,8 +761,8 @@ fn bug_20_2129_delete_operation_field() {
 
 #[test]
 fn bug_20_2130_delete_table_field() {
-    /// BUG-20-2130: 删除表名字段验证
-    /// 测试目标：验证响应中的 table 字段正确设置
+    // BUG-20-2130: 删除表名字段验证
+    // 测试目标：验证响应中的 table 字段正确设置
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();

@@ -206,7 +206,6 @@ fn fp4_mul_is_associative() {
 }
 
 /// Fp4 乘法涉及虚部相乘（bd·v² = bd·u），验证非平凡乘法正确性。
-///
 /// 当 b≠0 且 d≠0 时，bd·mul_by_i() 被触发（覆盖 mul L66 路径）。
 #[test]
 fn fp4_mul_with_imaginary_parts_triggers_mul_by_i() {

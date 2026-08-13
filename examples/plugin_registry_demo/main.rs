@@ -47,7 +47,7 @@ impl PluginManifest {
     /// 语义版本号解析（major.minor.patch）
     fn version_tuple(&self) -> (u32, u32, u32) {
         let parts: Vec<&str> = self.version.split('.').collect();
-        let major = parts.get(0).and_then(|s| s.parse().ok()).unwrap_or(0);
+        let major = parts.first().and_then(|s| s.parse().ok()).unwrap_or(0);
         let minor = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
         let patch = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
         (major, minor, patch)

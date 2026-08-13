@@ -7,10 +7,8 @@ use pks_db::crypto::big_int::U256;
 use pks_db::crypto::ec::{EcPoint, Sm2Curve};
 
 /// CPU 参考实现：Jacobian 坐标倍点公式（简化版，用于验证）
-///
 /// 输入：仿射坐标点 P = (x, y)
 /// 输出：Q = 2P（Jacobian 坐标）
-///
 /// Jacobian 坐标公式：
 /// λ = (3x² + a) / (2y) mod p
 /// x' = λ² - 2x mod p
@@ -46,10 +44,8 @@ fn cpu_jacobian_double_affine(p: &EcPoint, curve: &Sm2Curve) -> (U256, U256) {
 }
 
 /// CPU 参考实现：仿射坐标点加法（简化版，用于验证）
-///
 /// 输入：仿射坐标点 P1 = (x1, y1), P2 = (x2, y2)
 /// 输出：Q = P1 + P2（仿射坐标）
-///
 /// 仿射坐标公式：
 /// λ = (y2 - y1) / (x2 - x1) mod p
 /// x3 = λ² - x1 - x2 mod p
@@ -130,7 +126,7 @@ fn test_scalar_mul_k15_decomposition() {
         let (x, _) = cpu_jacobian_double_affine(&g, &curve);
         x
     };
-    let p2 = EcPoint::new(Fp::new(p2_x, curve.p), Fp::new(U256::ZERO, curve.p));
+    let _p2 = EcPoint::new(Fp::new(p2_x, curve.p), Fp::new(U256::ZERO, curve.p));
 
     // 计算 13G (double + add chain)
     // 13 = 1101₂，从 MSB 开始：double, add, double, add

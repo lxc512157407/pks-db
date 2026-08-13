@@ -41,7 +41,7 @@ fn make_request(op: DsqpOperation, table: &str, filters: HashMap<String, Value>)
 fn test_invalid_table_no_indexed_fields() {
     let _guard = ENTITY_GUARD.lock();
     let (entity_graph, relation_graph) = setup();
-    clear_entities(&*entity_graph, &*relation_graph);
+    clear_entities(&entity_graph, &relation_graph);
 
     let planner = make_planner();
     let req = make_request(

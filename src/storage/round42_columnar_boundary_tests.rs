@@ -5,7 +5,6 @@
 //!
 //! 铁律 29：阶段 2 边界值 + 异常值测试
 
-use crate::storage::bitcask::engine::PksEngine;
 use crate::storage::test_helpers::setup_test_engine;
 use std::sync::Arc;
 
@@ -44,7 +43,7 @@ fn test_columnar_delete_basic() {
 
     let result = engine.remove("test_ns", key);
     assert!(result.is_ok(), "Columnar delete should succeed");
-    assert_eq!(result.unwrap(), true, "Should return true for deleted key");
+    assert!(result.unwrap(), "Should return true for deleted key");
 }
 
 // ==================== 边界值测试 ====================

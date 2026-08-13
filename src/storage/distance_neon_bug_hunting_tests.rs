@@ -402,7 +402,7 @@ mod metric_specific_tests {
         for (a, b) in test_cases {
             let cosine = distance_neon(&a, &b, DistanceMetric::Cosine);
             assert!(
-                cosine >= 0.0 && cosine <= 2.0,
+                (0.0..=2.0).contains(&cosine),
                 "余弦距离应该在 [0, 2] 范围内，实际: {}",
                 cosine
             );
@@ -437,7 +437,7 @@ mod metric_specific_tests {
 
         // Assert - 不同的度量应该产生不同的结果（特殊情况除外）
         // 至少应该有两两不同
-        let results = vec![cosine, l2, inner_product];
+        let results = [cosine, l2, inner_product];
         let unique: std::collections::HashSet<_> = results
             .iter()
             .map(|x| (x * 1000.0) as i32) // 转换为整数比较，避免浮点误差

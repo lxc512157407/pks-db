@@ -18,14 +18,14 @@ fn debug_h1_intermediates() {
     h1.update(&z);
     h1.update(&1u32.to_be_bytes());
     let block1 = h1.finalize();
-    eprintln!("SM3(Z||ct1) = {}", hex::encode(&block1));
+    eprintln!("SM3(Z||ct1) = {}", hex::encode(block1));
 
     // SM3 block 2: Z || ct=2
     let mut h2 = Sm3Hash::new();
     h2.update(&z);
     h2.update(&2u32.to_be_bytes());
     let block2 = h2.finalize();
-    eprintln!("SM3(Z||ct2) = {}", hex::encode(&block2));
+    eprintln!("SM3(Z||ct2) = {}", hex::encode(block2));
 
     // 方法 A: h[0..40] = block1[0..32] || block2[0..8]
     let ha_a: Vec<u8> = block1[..32]

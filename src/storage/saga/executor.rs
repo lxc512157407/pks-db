@@ -8,9 +8,9 @@
 
 use super::types::SagaStepResult;
 use serde::{Deserialize, Serialize};
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 // B44: 移除全局文件句柄缓存（🔴-18.123）。
 // 原缓存按路径做 key，文件外部删除/重建后句柄指向旧 inode→写入静默丢失。
@@ -76,7 +76,7 @@ impl SagaExecutor {
         journal_path: &Path,
         entry: &SagaJournalEntry,
     ) -> Result<(), String> {
-        let canonical = journal_path
+        let _canonical = journal_path
             .canonicalize()
             .unwrap_or_else(|_| journal_path.to_path_buf());
 

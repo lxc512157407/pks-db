@@ -1,3 +1,4 @@
+#![allow(clippy::cognitive_complexity)]
 //! ROUND-BugHunt-17：learned_index_pla + filter_optimizer + wal 边界/异常 bug 猎杀
 
 use pks_db::storage::columnar_store::ColumnValue;
@@ -6,7 +7,7 @@ use pks_db::storage::filter_optimizer::{
 };
 use pks_db::storage::learned_index_pla::PiecewiseLinearIndex;
 use pks_db::storage::wal::group_commit::GroupCommitWal;
-use pks_db::storage::wal::types::{WalConfig, WalEntry, WalOpType};
+use pks_db::storage::wal::types::{TxnId, WalConfig, WalEntry, WalLsn, WalOpType};
 use pks_db::storage::zone_map::ZoneMap;
 
 // ──────────────────────────────────────────────
@@ -247,7 +248,7 @@ fn filter_stats_pruning_rate() {
 // ──────────────────────────────────────────────
 
 fn make_wal_entry(lsn: u64, data: Vec<u8>) -> WalEntry {
-    WalEntry::new(lsn, 0, 0, WalOpType::Insert, "test".to_string(), 0, data)
+    WalEntry::new(WalLsn::new(lsn), TxnId::new(0), WalLsn::new(0), WalOpType::Insert, "test".to_string(), 0, data)
 }
 
 #[test]

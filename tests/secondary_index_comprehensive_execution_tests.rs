@@ -180,11 +180,9 @@ mod basic_index_tests {
         let storage = db.storage();
 
         // Act: 插入具有不同 email 的用户
-        let emails = vec![
-            "alice@example.com",
+        let emails = ["alice@example.com",
             "bob@example.com",
-            "charlie@example.com",
-        ];
+            "charlie@example.com"];
         for (i, email) in emails.iter().enumerate() {
             let mut data_map = HashMap::new();
             data_map.insert("id".to_string(), serde_json::json!(i as i64 + 1));
@@ -322,7 +320,7 @@ mod range_index_tests {
         let storage = db.storage();
 
         // Act: 插入不同价格范围的产品
-        let prices = vec![10.0, 50.0, 100.0, 500.0, 1000.0, 5000.0];
+        let prices = [10.0, 50.0, 100.0, 500.0, 1000.0, 5000.0];
         for (i, price) in prices.iter().enumerate() {
             let mut data_map = HashMap::new();
             data_map.insert("id".to_string(), serde_json::json!(i as i64 + 1));
@@ -353,7 +351,7 @@ mod range_index_tests {
         let storage = db.storage();
 
         // Act: 插入不同库存范围的产品
-        let quantities = vec![0, 10, 50, 100, 500, 1000];
+        let quantities = [0, 10, 50, 100, 500, 1000];
         for (i, qty) in quantities.iter().enumerate() {
             let mut data_map = HashMap::new();
             data_map.insert("id".to_string(), serde_json::json!(i as i64 + 1));
@@ -378,8 +376,8 @@ mod range_index_tests {
         let storage = db.storage();
 
         // Act: 插入边界值
-        let boundary_prices = vec![0.01, 999999.99, -100.0];
-        let _boundary_qty = vec![0, i64::MAX, i64::MIN];
+        let boundary_prices = [0.01, 999999.99, -100.0];
+        let _boundary_qty = [0, i64::MAX, i64::MIN];
 
         for (i, price) in boundary_prices.iter().enumerate() {
             let mut data_map = HashMap::new();
@@ -467,11 +465,11 @@ mod index_maintenance_tests {
         let row = storage.get("users", 1).unwrap().unwrap();
         // email 和 username 字段不在第二次插入中，所以它们现在是 NULL/None
         assert!(
-            row.get("email").map_or(true, |v| v.is_null()),
+            row.get("email").is_none_or(|v| v.is_null()),
             "未提供的字段应该被删除或为 NULL"
         );
         assert!(
-            row.get("username").map_or(true, |v| v.is_null()),
+            row.get("username").is_none_or(|v| v.is_null()),
             "未提供的字段应该被删除或为 NULL"
         );
         assert_eq!(
@@ -748,7 +746,7 @@ mod concurrent_index_tests {
             if i % 2 == 0 {
                 data_map.insert("score".to_string(), serde_json::json!(80.0 + i as f64));
             } else {
-                data_map.insert("age".to_string(), serde_json::json!(25 + i as i32));
+                data_map.insert("age".to_string(), serde_json::json!(25 + i));
             }
 
             storage.insert("users", 1, data_map).unwrap();

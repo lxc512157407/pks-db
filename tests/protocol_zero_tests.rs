@@ -839,11 +839,11 @@ fn test_serialize_entity_complex_fields() {
     assert_eq!(restored.table_name, "complex_entity");
     assert_eq!(restored.fields.len(), 3);
     assert_eq!(restored.fields[0].field_type, FieldType::I64);
-    assert_eq!(restored.fields[0].indexed, true);
-    assert_eq!(restored.fields[0].sensitive, true);
-    assert_eq!(restored.fields[1].hidden, true);
+    assert!(restored.fields[0].indexed);
+    assert!(restored.fields[0].sensitive);
+    assert!(restored.fields[1].hidden);
     assert_eq!(restored.fields[2].field_type, FieldType::F64);
-    assert_eq!(restored.fields[2].zone_map, true);
+    assert!(restored.fields[2].zone_map);
 }
 
 #[test]
@@ -865,14 +865,12 @@ fn test_serialize_entity_empty_fields() {
 #[test]
 fn test_serialize_entity_various_field_types() {
     // 测试所有字段类型的序列化
-    let field_types = vec![
-        FieldType::I64,
+    let field_types = [FieldType::I64,
         FieldType::F64,
         FieldType::String,
         FieldType::Bool,
         FieldType::Json,
-        FieldType::Bytes,
-    ];
+        FieldType::Bytes];
 
     for (i, field_type) in field_types.iter().enumerate() {
         let entity_def = EntityDef {

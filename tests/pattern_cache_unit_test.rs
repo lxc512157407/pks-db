@@ -1,12 +1,10 @@
 #[cfg(feature = "datafusion-integration")]
 use pks_db::datafusion::cache::DataFusionCache;
 /// 模式缓存单元测试
-///
 /// 测试 SQL 和 DSQP 模式缓存的核心功能
 
 #[cfg(feature = "datafusion-integration")]
 use pks_db::datafusion::router::PksSqlRouter;
-use std::sync::Arc;
 
 #[cfg(all(test, feature = "datafusion-integration"))]
 mod pattern_cache_tests {

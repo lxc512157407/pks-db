@@ -29,9 +29,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use parking_lot::Mutex;
 
-use super::election::{ElectionManager, ElectionState};
+use super::election::ElectionManager;
 use super::hlc::HlcClock;
 use super::leader_lease::{FollowerReadDecider, ReadMode};
 use super::leader_redirect::LeaderRedirectGuard;
@@ -39,7 +38,7 @@ use super::replication::ReplicationCoordinator;
 use super::snapshot::SnapshotManager;
 use super::state_machine::PksDbStateMachine;
 use super::transport::{AppendEntriesRequest, AppendEntriesResponse, ReplicationTransport};
-use super::types::{AckLevel, ClusterConfig, NodeId, ReplicationConfig};
+use super::types::{AckLevel, ClusterConfig, NodeId};
 use super::wal_hook::{NoopReplicationHook, RaftReplicationHook, WalReplicationHook};
 use crate::error::{PksError, PksResult};
 use crate::storage::pks_backend::StorageBackend;
@@ -693,11 +692,10 @@ impl DistributedRuntime {
     pub fn install_split_trigger(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
         let trigger: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-            if let Some(rt) = weak.upgrade() {
-                if let Err(e) = rt.trigger_split_if_hot() {
+            if let Some(rt) = weak.upgrade()
+                && let Err(e) = rt.trigger_split_if_hot() {
                     tracing::warn!(error = %e, "D3 自动分裂执行失败");
                 }
-            }
         });
         *self.split_trigger.lock() = Some(trigger);
     }
@@ -970,12 +968,11 @@ impl DistributedRuntime {
                 continue; // shard 0 用默认 coordinator
             }
             // 复用已有 coordinator（迁移前已存在的 shard）
-            if self.shard_coordinators.read().contains_key(shard_id) {
-                if let Some(c) = self.shard_coordinators.read().get(shard_id).cloned() {
+            if self.shard_coordinators.read().contains_key(shard_id)
+                && let Some(c) = self.shard_coordinators.read().get(shard_id).cloned() {
                     new_map.insert(*shard_id, c);
                     continue;
                 }
-            }
             // 新 shard：建 coordinator
             let (ls, ss) = match &self.raft_dir {
                 Some(dir) => (
@@ -1581,7 +1578,7 @@ mod tests {
         assert!(resp.success);
 
         // Lease 应已续约
-        let lease = rt.read_decider.current_lease();
+        let _lease = rt.read_decider.current_lease();
         // 单节点模式下 coordinator.is_leader()=true，renew_lease 不会执行（只在 Follower 侧续约）
         // 但 handle_append_entries 的路径仍然正确
     }
@@ -1765,14 +1762,13 @@ WalLsn(0),
         let mut seen_shards = std::collections::HashSet::new();
         for key in 0i64..1000 {
             for table in &["t_a", "t_b", "t_c"] {
-                if let Some(sid) = router_clone.compute_shard_id(table, key) {
-                    if seen_shards.insert(sid) {
+                if let Some(sid) = router_clone.compute_shard_id(table, key)
+                    && seen_shards.insert(sid) {
                         distinct_shards.push((table.to_string(), key, sid));
                         if distinct_shards.len() >= 2 {
                             break;
                         }
                     }
-                }
             }
             if distinct_shards.len() >= 2 {
                 break;
@@ -2037,9 +2033,7 @@ WalLsn(0),
     #[test]
     fn multi_shard_rpc_handler_routes_by_shard() {
         use crate::distributed::grpc_transport::{MultiShardRpcHandler, RpcHandler};
-        use crate::distributed::proto::{
-            AppendEntriesRequestProto, RequestVoteRequestProto,
-        };
+        use crate::distributed::proto::RequestVoteRequestProto;
 
         let (config, router) = make_multi_shard_env(1);
         let rt = DistributedRuntime::builder()
@@ -2153,7 +2147,7 @@ WalLsn(0),
         let old_shard_count = rt.shard_ids().len();
 
         // 触发分裂
-        let report = rt
+        let _report = rt
             .split_shards(&["users".to_string()])
             .expect("split 应成功");
 

@@ -37,12 +37,9 @@
 //! - TDSQL-Boundless: 三层存储模型支持弹性计算
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::time::SystemTime;
 
-use parking_lot::RwLock;
 
-use super::stateless_compute::StatelessComputeNode;
 use super::types::{NodeId, NodeRole};
 use crate::error::{PksError, PksResult};
 
@@ -138,7 +135,7 @@ impl Clone for ComputeNodeDesc {
         Self {
             node_id: self.node_id,
             rpc_addr: self.rpc_addr,
-            role: self.role.clone(),
+            role: self.role,
             state: self.state,
             start_ts: self.start_ts,
             request_count: std::sync::atomic::AtomicU64::new(

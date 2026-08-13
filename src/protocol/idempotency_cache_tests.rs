@@ -22,7 +22,6 @@ mod idempotency_cache_tests {
                             .unwrap()
                             .clone()
                             .into_iter()
-                            .map(|(k, v)| (k, v))
                             .collect()
                     })
                     .collect(),
@@ -45,7 +44,6 @@ mod idempotency_cache_tests {
                             .unwrap()
                             .clone()
                             .into_iter()
-                            .map(|(k, v)| (k, v))
                             .collect()
                     })
                     .collect(),
@@ -89,7 +87,6 @@ mod idempotency_cache_tests {
                             .unwrap()
                             .clone()
                             .into_iter()
-                            .map(|(k, v)| (k, v))
                             .collect()
                     })
                     .collect(),
@@ -115,7 +112,6 @@ mod idempotency_cache_tests {
                         .unwrap()
                         .clone()
                         .into_iter()
-                        .map(|(k, v)| (k, v))
                         .collect()
                 })
                 .collect(),
@@ -131,7 +127,6 @@ mod idempotency_cache_tests {
                         .unwrap()
                         .clone()
                         .into_iter()
-                        .map(|(k, v)| (k, v))
                         .collect()
                 })
                 .collect(),
@@ -158,7 +153,6 @@ mod idempotency_cache_tests {
                         .unwrap()
                         .clone()
                         .into_iter()
-                        .map(|(k, v)| (k, v))
                         .collect()
                 })
                 .collect(),
@@ -187,7 +181,6 @@ mod idempotency_cache_tests {
                         .unwrap()
                         .clone()
                         .into_iter()
-                        .map(|(k, v)| (k, v))
                         .collect()
                 })
                 .collect(),
@@ -266,7 +259,6 @@ mod idempotency_cache_tests {
                         .unwrap()
                         .clone()
                         .into_iter()
-                        .map(|(k, v)| (k, v))
                         .collect()
                 })
                 .collect(),
@@ -285,7 +277,6 @@ mod idempotency_cache_tests {
                         .unwrap()
                         .clone()
                         .into_iter()
-                        .map(|(k, v)| (k, v))
                         .collect()
                 })
                 .collect(),
@@ -318,7 +309,6 @@ mod idempotency_cache_tests {
                                     .unwrap()
                                     .clone()
                                     .into_iter()
-                                    .map(|(k, v)| (k, v))
                                     .collect()
                             })
                             .collect(),

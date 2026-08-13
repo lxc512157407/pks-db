@@ -8,7 +8,6 @@
 
 use crate::storage::bitcask::engine::PksEngine;
 use crate::storage::test_helpers::setup_test_engine;
-use std::sync::Arc;
 
 // ==================== 批量插入边界测试 ====================
 
@@ -213,7 +212,7 @@ fn test_batch_get_performance() {
     for i in 0u64..1000 {
         let key = i.to_le_bytes();
         engine
-            .insert("test_ns", &key, &vec![i as u8; 8])
+            .insert("test_ns", &key, &[i as u8; 8])
             .expect("Insert failed");
     }
 
@@ -262,7 +261,7 @@ fn test_batch_delete_single_item() {
 
     let result = engine.remove("test_ns", b"key1");
     assert!(result.is_ok(), "Single item delete should succeed");
-    assert_eq!(result.unwrap(), true, "Should delete 1 item");
+    assert!(result.unwrap(), "Should delete 1 item");
 }
 
 #[test]
@@ -273,7 +272,7 @@ fn test_batch_delete_multiple() {
     for i in 1u8..=10 {
         let key = vec![i; 8];
         engine
-            .insert("test_ns", &key, &vec![i; 8])
+            .insert("test_ns", &key, &[i; 8])
             .expect("Insert failed");
     }
 
@@ -424,7 +423,7 @@ fn test_concurrent_batch_read() {
     for i in 0u64..1000 {
         let key = i.to_le_bytes();
         engine
-            .insert("test_ns", &key, &vec![i as u8; 8])
+            .insert("test_ns", &key, &[i as u8; 8])
             .expect("Insert failed");
     }
 

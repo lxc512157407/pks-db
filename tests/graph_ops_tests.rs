@@ -154,7 +154,6 @@ fn add_edge_negative_weight_returns_validation_error() {
 }
 
 /// weight * 1000 溢出 u64 范围应返回 ValidationError。
-///
 /// 覆盖源码 L57 三条防御分支之一：`weight_scaled > u64::MAX as f64`。
 /// 输入 f64::MAX（有限但巨大），weight*1000 = 1.797e308 仍 < u64::MAX(1.8e19)？
 /// 否——`f64::MAX * 1000.0` 会因 IEEE754 指数上溢变成 +∞，所以该输入实际上
@@ -179,7 +178,6 @@ fn add_edge_overflow_weight_returns_validation_error() {
 
 /// 选取一个"weight 有限、weight*1000 也有限、但 weight*1000 > u64::MAX"的输入，
 /// 精确命中 L57 的 `weight_scaled > u64::MAX as f64` 分支（而非 is_infinite）。
-///
 /// 取 u64::MAX ≈ 1.8446744e19。`weight = 1e18` → `weight*1000 = 1e21`，仍有限但 > u64::MAX。
 #[test]
 fn add_edge_weight_scaled_exceeds_u64_max_returns_validation_error() {
@@ -351,7 +349,6 @@ fn add_then_query_roundtrip_weight_scaling() {
 }
 
 /// 重复 add_edge 同一条边后查询不应报错，estimated_weight 应为正值。
-///
 /// GraphStreamIndex 内部使用 Count-Min Sketch 等概率数据结构，
 /// 同一条边多次 add_edge 的累积行为由 sketch 算法决定（可能累加、饱和或近似），
 /// 不保证精确覆盖或精确累加。此处仅验证查询返回合法正值。

@@ -10,7 +10,6 @@
 use pks_db::storage::binary_codec::{decode_batch_f64, decode_batch_i64};
 
 /// CPU特性检测：检查当前CPU是否支持AVX2
-///
 /// 在不支持AVX2的CPU上，SIMD代码会导致非法指令错误。
 /// 虽然batch_decode.rs有运行时检测，但测试仍应验证环境兼容性。
 fn check_avx2_support() -> bool {
@@ -196,7 +195,7 @@ fn batch_f64_empty_bytes_returns_empty() {
 /// 解码单个正值 f64
 #[test]
 fn batch_f64_positive_roundtrips() {
-    for &v in &[0.0, 1.0, 2.718281828459045, 1e-100, 1e100] {
+    for &v in &[0.0, 1.0, std::f64::consts::E, 1e-100, 1e100] {
         let original = vec![v];
         let bytes = encode_f64_batch(&original);
         let mut results = Vec::new();
@@ -208,7 +207,7 @@ fn batch_f64_positive_roundtrips() {
 /// 解码单个负值 f64
 #[test]
 fn batch_f64_negative_roundtrips() {
-    for &v in &[-0.0, -1.0, -2.718281828459045, -1e-100, -1e100] {
+    for &v in &[-0.0, -1.0, -std::f64::consts::E, -1e-100, -1e100] {
         let original = vec![v];
         let bytes = encode_f64_batch(&original);
         let mut results = Vec::new();

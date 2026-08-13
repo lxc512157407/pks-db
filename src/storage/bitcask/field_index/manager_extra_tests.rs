@@ -94,6 +94,7 @@ fn test_field_index_manager_empty_json() {
     assert!(mgr.query_eq("status", &json!("active")).is_empty());
 }
 
+#[allow(clippy::approx_constant)]
 #[test]
 fn test_normalize_edge_cases() {
     assert_eq!(normalize_field_value(&json!(0)), "0");

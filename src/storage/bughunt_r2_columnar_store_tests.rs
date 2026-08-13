@@ -297,7 +297,7 @@ fn bughunt_as_f64_from_int64() {
 
 #[test]
 fn bughunt_as_f64_from_float64() {
-    assert_eq!(ColumnValue::F64(3.14).as_f64(), Some(3.14));
+    assert_eq!(ColumnValue::F64(std::f64::consts::PI).as_f64(), Some(std::f64::consts::PI));
 }
 
 #[test]

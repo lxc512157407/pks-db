@@ -180,7 +180,7 @@ fn track_avg_response_size_overflow() {
     let avg2 = t.get_patterns()[0].avg_response_size;
     // 数学正确值：(u64::MAX * 1 + 1) / 2 = (2^64) / 2 = 2^63 = u64::MAX/2 + 1 (近似)
     // 用 u128 精确计算期望值
-    let expected = (u64::MAX as u128 * 1 + 1) / 2;
+    let expected = (u64::MAX as u128).div_ceil(2);
     assert_eq!(
         avg2 as u128, expected,
         "BUG-1：avg 应数学正确，实际 {}，期望 {}",
@@ -222,7 +222,7 @@ fn heat_score_all_miss_is_zero() {
     let h = t.get_patterns()[0].heat_score;
     // hit_ratio=0, frequency>0 → 0*0.7 + f*0.3 > 0
     // 但 hit_ratio=0 → 最终仅 frequency * 0.3
-    assert!(h >= 0.0 && h <= 1.0, "heat_score 应在 [0,1] 内，实际 {}", h);
+    assert!((0.0..=1.0).contains(&h), "heat_score 应在 [0,1] 内，实际 {}", h);
 }
 
 #[test]

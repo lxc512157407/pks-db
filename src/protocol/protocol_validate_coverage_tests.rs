@@ -294,7 +294,7 @@ fn validate_aggregate_with_empty_group_by() {
 #[test]
 fn validate_data_size_exactly_at_limit() {
     // 测试数据大小正好在16MB边界
-    let max_data_size = 16 * 1024 * 1024; // 16 MB
+    let _max_data_size = 16 * 1024 * 1024; // 16 MB
 
     // 创建一个接近限制的数据结构
     let large_array: Vec<serde_json::Value> = (0..(16 * 1024 * 1024 / 24))

@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 //! MaterializedView 集成测试（铁律 17：每个 public API 至少 1 个测试）
 //!
 //! materialized_view.rs 原为零测试覆盖。
@@ -137,24 +138,24 @@ fn make_event(event_type: ChangeEventType, table: &str, data: Vec<(&str, Value)>
 }
 
 fn proj_def(name: &str, table: &str, fields: &[&str]) -> ViewDefinition {
-    primary_key: "id".to_string(),
     ViewDefinition {
         name: name.into(),
         source_table: table.into(),
         view_type: ViewType::Projection {
             fields: fields.iter().map(|f| (*f).into()).collect(),
         },
+        primary_key: "id".to_string(),
     }
 }
 
 fn filter_def(name: &str, table: &str, condition: Vec<(&str, Value)>) -> ViewDefinition {
-    primary_key: "id".to_string(),
     ViewDefinition {
         name: name.into(),
         source_table: table.into(),
         view_type: ViewType::Filter {
             condition: condition.into_iter().map(|(k, v)| (k.into(), v)).collect(),
         },
+        primary_key: "id".to_string(),
     }
 }
 
@@ -254,7 +255,7 @@ fn mv_projection_insert_appends_projected_fields_only() {
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].get("id"), Some(&json!(1)));
             assert_eq!(rows[0].get("name"), Some(&json!("alice")));
-            assert!(rows[0].get("extra").is_none(), "投影应只保留指定字段");
+            assert!(!rows[0].get("extra").is_some(), "投影应只保留指定字段");
         }
         _ => panic!("应返回 Rows"),
     }
@@ -859,7 +860,7 @@ fn mv_aggregate_zero_count_has_no_avg() {
         Some(ViewQueryResult::Aggregate(map)) => {
             assert_eq!(map.get("count").and_then(|v| v.as_u64()), Some(0));
             assert!(
-                map.get("avg").is_none(),
+                !map.get("avg").is_some(),
                 "count=0 时不应有 avg（源码 if *count > 0 守卫）"
             );
         }

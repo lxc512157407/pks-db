@@ -178,11 +178,9 @@ fn err_simple_basic_usage() {
 #[test]
 fn err_simple_different_error_codes() {
     // AAA: 测试不同错误代码的简单错误响应
-    let error_codes = vec![
-        DsqpErrorCode::ActionNotAllowed,
+    let error_codes = [DsqpErrorCode::ActionNotAllowed,
         DsqpErrorCode::OperationNotSupported,
-        DsqpErrorCode::EngineError,
-    ];
+        DsqpErrorCode::EngineError];
 
     for (i, code) in error_codes.iter().enumerate() {
         let response = DsqpResponse::err_simple(

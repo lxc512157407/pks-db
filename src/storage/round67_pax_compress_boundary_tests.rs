@@ -5,7 +5,6 @@
 //!
 //! 铁律 29：阶段 2 边界值 + 异常值测试
 
-use crate::storage::bitcask::engine::PksEngine;
 use crate::storage::test_helpers::setup_test_engine;
 use std::sync::Arc;
 
@@ -44,7 +43,7 @@ fn test_pax_compress_delete() {
 
     let result = engine.remove("test_ns", key);
     assert!(result.is_ok(), "PAX compress delete should succeed");
-    assert_eq!(result.unwrap(), true, "Should return true for deleted key");
+    assert!(result.unwrap(), "Should return true for deleted key");
 }
 
 // ==================== 边界值测试 ====================
@@ -233,9 +232,8 @@ fn test_pax_compress_delete_nonexistent() {
 
     let result = engine.remove("test_ns", b"nonexistent");
     assert!(result.is_ok(), "Delete nonexistent should not error");
-    assert_eq!(
-        result.unwrap(),
-        false,
+    assert!(
+        !result.unwrap(),
         "Should return false for nonexistent"
     );
 }
@@ -252,12 +250,12 @@ fn test_pax_compress_delete_idempotent() {
     // 第一次删除
     let result1 = engine.remove("test_ns", key);
     assert!(result1.is_ok(), "First delete should succeed");
-    assert_eq!(result1.unwrap(), true, "First delete should return true");
+    assert!(result1.unwrap(), "First delete should return true");
 
     // 第二次删除（幂等）
     let result2 = engine.remove("test_ns", key);
     assert!(result2.is_ok(), "Second delete should not error");
-    assert_eq!(result2.unwrap(), false, "Second delete should return false");
+    assert!(!result2.unwrap(), "Second delete should return false");
 }
 
 // ==================== 并发测试 ====================

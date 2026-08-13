@@ -331,7 +331,7 @@ impl PaxBackend {
         for (k, v) in hot {
             map.insert(k, v);
         }
-        base.extend(map.into_iter());
+        base.extend(map);
     }
 
     // ------------------------------------------------------------------
@@ -382,10 +382,10 @@ impl PaxBackend {
     /// 将扫描到的原始二进制行按格式标识分离为 (V2, V3, fallback) 三组。
     ///
     /// V2/V3 行携带 payload 切片引用，fallback 行仅记录 key（走自描述旧路径）。
-    fn split_raw_rows_by_fmt<'a>(
-        raw_rows: &'a [(i64, u8, Vec<u8>)],
+    fn split_raw_rows_by_fmt(
+        raw_rows: &[(i64, u8, Vec<u8>)],
         format_v2: u8,
-    ) -> (Vec<(i64, &'a [u8])>, Vec<(i64, &'a [u8])>, Vec<i64>) {
+    ) -> (Vec<(i64, &[u8])>, Vec<(i64, &[u8])>, Vec<i64>) {
         let count = raw_rows.len();
         let mut v2_rows: Vec<(i64, &[u8])> = Vec::with_capacity(count);
         let mut v3_rows: Vec<(i64, &[u8])> = Vec::new();
@@ -464,11 +464,10 @@ impl PaxBackend {
             .filter(|r| fallback_keys.contains(&r.key))
             .map(|r| (r.key, r.values.to_vec()))
             .collect();
-        if !batch.is_empty() {
-            if let Some(table_arc) = self.tables.get(table) {
+        if !batch.is_empty()
+            && let Some(table_arc) = self.tables.get(table) {
                 table_arc.lock().insert_compact_batch(batch);
             }
-        }
         Ok(())
     }
 

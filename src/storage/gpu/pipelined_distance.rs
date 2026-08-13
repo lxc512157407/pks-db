@@ -108,7 +108,7 @@ impl GpuContext {
             .command_buffer_count(2);
         let cmd_bufs_vec = unsafe { self.device.allocate_command_buffers(&cb_alloc) }
             .map_err(|e| format!("alloc cmd bufs: {}", e))?;
-        let cmd_bufs = [cmd_bufs_vec[0], cmd_bufs_vec[1]];
+        let _cmd_bufs = [cmd_bufs_vec[0], cmd_bufs_vec[1]];
 
         // 临时 descriptor pool
         let tmp_desc_pool = {
@@ -136,7 +136,7 @@ impl GpuContext {
         let query_buf = self.create_buffer(query_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
         self.upload_buffer(query_buf, query)?;
 
-        let mut chunk_bufs: Vec<Option<ChunkBufs>> = Vec::with_capacity(num_chunks);
+        let _chunk_bufs: Vec<Option<ChunkBufs>> = Vec::with_capacity(num_chunks);
         let mut results: Vec<Vec<f32>> = vec![Vec::new(); num_chunks];
 
         // 🟠-18.146: RAII guard 确保任意 early-return（? 运算符）不泄漏 Vulkan 资源。

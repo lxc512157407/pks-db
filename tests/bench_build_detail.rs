@@ -1,12 +1,13 @@
+#![allow(clippy::cognitive_complexity)]
 //! build_block 细粒度 profiling
 //! 拆解：1.转置 2.解码填 typed buffer 3.null_bitmap 4.zone_map
 
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::storage::columnar_store::{BLOCK_SIZE, ColumnBlock};
-use pks_db::storage::columnar_store::types::TypedColumn;
+use pks_db::storage::columnar_store::BLOCK_SIZE;
 use pks_db::storage::pks_backend::CompactValue;
 use std::time::{Duration, Instant};
 
+#[allow(dead_code)]
 fn make_entity() -> EntityDef {
     let mut fields = Vec::with_capacity(20);
     for i in 0..10 {
@@ -136,11 +137,11 @@ fn profile_build_block_detail() {
             let mut max_v = i64::MIN;
             if col_idx < 10 {
                 for v in &cv[col_idx] {
-                    if let CompactValue::I64(x) = v { if *x < min_v { min_v = *x; } if *x > max_v { max_v = *x; } }
+                    if let CompactValue::I64(x) = v { if *x < min_v { min_v = *x; } else if *x > max_v { max_v = *x; } }
                 }
             } else {
                 for v in &cv[col_idx] {
-                    if let CompactValue::F64(x) = v { let xi = *x as i64; if xi < min_v { min_v = xi; } if xi > max_v { max_v = xi; } }
+                    if let CompactValue::F64(x) = v { let xi = *x as i64; if xi < min_v { min_v = xi; } else if xi > max_v { max_v = xi; } }
                 }
             }
             t_zone += t.elapsed();
@@ -154,7 +155,7 @@ fn profile_build_block_detail() {
     let mut t_keys = Duration::ZERO;
     for _ in 0..total_blocks {
         let t = Instant::now();
-        let keys: Vec<i64> = keys_data.iter().copied().collect();
+        let keys: Vec<i64> = keys_data.to_vec();
         let deleted = vec![false; BLOCK_SIZE];
         t_keys += t.elapsed();
         std::hint::black_box((keys, deleted));

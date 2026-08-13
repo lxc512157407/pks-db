@@ -166,7 +166,6 @@ fn select_pk_lookup_missing_key_returns_empty() {
 // ============================================================
 
 /// distinct=true 去重（基于所有字段含 id，auto-id 不同所以不会去重）。
-///
 /// 两条相同 name/age 的行因 auto-id 不同，distinct 后仍保留 2 条。
 /// 验证 distinct 不会错误删除合法的不同行。
 #[test]
@@ -254,7 +253,6 @@ fn select_compound_or_filter_routes_correctly() {
 // ============================================================
 
 /// 指定 fields 投影应成功执行（验证 projection 路径不报错）。
-///
 /// projection 可能返回部分字段或全部字段（取决于 executor 实现），
 /// 此处只验证查询成功且不 panic。
 #[test]
@@ -339,7 +337,6 @@ fn select_pagination_offset_skips_rows() {
 // ============================================================
 
 /// 无过滤 + 有 fields → scan_projected 下推路径应成功执行。
-///
 /// 验证 projection pushdown 路径不报错。
 #[test]
 fn select_projection_pushdown_uses_scan_projected() {

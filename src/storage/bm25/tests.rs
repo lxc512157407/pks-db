@@ -14,7 +14,7 @@ use super::predictor::QueryPredictor;
 use super::rrf::{HybridMode, RrfParams, auto_select_mode, reciprocal_rank_fusion};
 
 use super::super::tokenizer::tokenize;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[test]
 fn test_tokenize() {
@@ -231,7 +231,7 @@ fn test_auto_select_mode() {
 
 #[test]
 fn test_empty_search() {
-    let mut idx = TextPostingIndex::new();
+    let idx = TextPostingIndex::new();
     let results = idx.search("test", 5);
     assert!(results.is_empty());
 }

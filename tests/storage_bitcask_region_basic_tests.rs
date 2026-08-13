@@ -1,6 +1,7 @@
+#![allow(clippy::cognitive_complexity)]
 /// Region 基础功能测试：pack/unpack、append/read、batch、sync、metas
 use pks_db::storage::bitcask::format::{
-    Record, decode_record, encode_insert_payload, encode_remove_payload,
+    Record, decode_record, encode_insert_payload,
 };
 use pks_db::storage::bitcask::journal::SyncPolicy;
 use pks_db::storage::bitcask::region::{
@@ -123,8 +124,8 @@ fn test_region_manager_append_batch() {
     let p2 = encode_insert_payload(1, b"k2", b"v2", 0, false).unwrap();
     let p3 = encode_insert_payload(2, b"k3", b"v3", 100, false).unwrap();
     let result = regions.append_batch(&[&p1, &p2, &p3]).unwrap();
-    assert_eq!(result.offsets.len(), 3);
-    for ptr in &result.offsets {
+    assert_eq!(result.len(), 3);
+    for ptr in &result {
         let (rid, _) = unpack_record_ptr(*ptr);
         assert_eq!(rid, 0);
     }
@@ -137,7 +138,7 @@ fn test_region_manager_append_batch() {
 fn test_region_manager_append_batch_empty() {
     let regions = RegionManager::open_memory().unwrap();
     let result = regions.append_batch(&[]).unwrap();
-    assert!(result.offsets.is_empty());
+    assert!(result.is_empty());
     let recovered = regions.recovery_scan().unwrap();
     assert!(recovered.is_empty());
 }

@@ -18,7 +18,7 @@ fn main() {
     };
     match db.execute(&req) {
         Ok(_) => println!("UNEXPECTED SUCCESS"),
-        Err(e) => println!("Error: '{}'", e.to_string()),
+        Err(e) => println!("Error: '{}'", e),
     }
 
     println!("\n=== Testing semicolon in target ===");
@@ -35,7 +35,7 @@ fn main() {
     };
     match db.execute(&req) {
         Ok(_) => println!("UNEXPECTED SUCCESS"),
-        Err(e) => println!("Error: '{}'", e.to_string()),
+        Err(e) => println!("Error: '{}'", e),
     }
 
     println!("\n=== Testing localhost webhook ===");
@@ -52,7 +52,7 @@ fn main() {
     };
     match db.execute(&req) {
         Ok(_) => println!("UNEXPECTED SUCCESS"),
-        Err(e) => println!("Error: '{}'", e.to_string()),
+        Err(e) => println!("Error: '{}'", e),
     }
 
     println!("\n=== Testing valid notify ===");
@@ -69,6 +69,6 @@ fn main() {
     };
     match db.execute(&req) {
         Ok(r) => println!("Success: {:?}", r.status),
-        Err(e) => println!("Error: '{}'", e.to_string()),
+        Err(e) => println!("Error: '{}'", e),
     }
 }

@@ -114,14 +114,14 @@ mod rate_limiter_tests {
         let passed = Arc::new(Mutex::new(0));
         let blocked = Arc::new(Mutex::new(0));
 
-        let mut handles: Vec<std::thread::JoinHandle<()>> = vec![];
+        let _handles: Vec<std::thread::JoinHandle<()>> = vec![];
         for _ in 0..100 {
-            let limiter_clone = limiter.clone(); // 这里需要Clone实现，暂时跳过这个测试
+            let _limiter_clone = limiter.clone(); // 这里需要Clone实现，暂时跳过这个测试
             // 由于RateLimiter目前没有实现Clone，这个测试需要重新设计
         }
 
         // 简化版本：顺序测试
-        for i in 0..100 {
+        for _i in 0..100 {
             if limiter.check("concurrent_client") {
                 *passed.lock().unwrap() += 1;
             } else {

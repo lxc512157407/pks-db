@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 //! Entity 模块测试
 //!
 //! 从 src/entity/tests.rs 迁移（铁律 16：测试代码与正式代码分离）。
@@ -14,7 +15,6 @@ use pks_db::entity::schema::{deserialize_entity, serialize_entity};
 use std::collections::HashMap;
 
 /// 构造本地 entity_graph + relation_graph 实例并注册测试表。
-///
 /// 实例化后无需全局锁：每个测试持有独立的 DashMap/RelationGraph，
 /// 彼此隔离（Plan 4 P4.R1：删除全局 ENTITY_GRAPH/RELATION_GRAPH）。
 fn setup_test_entities() -> (DashMap<String, EntityDef>, RelationGraph) {
@@ -261,7 +261,7 @@ fn test_register_entity_creates_graph_edges() {
     register_entity(&entities, &graph, user_entity);
 
     // 验证实体被注册
-    assert!(entities.contains_key("users"));
+    assert!(entities.get("users").is_some());
 }
 
 #[test]
@@ -276,8 +276,8 @@ fn test_register_multiple_entities() {
     register_entity(&entities, &graph, order_entity);
 
     assert_eq!(entities.len(), 2);
-    assert!(entities.contains_key("users"));
-    assert!(entities.contains_key("orders"));
+    assert!(entities.get("users").is_some());
+    assert!(entities.get("orders").is_some());
 }
 
 #[test]
@@ -308,11 +308,11 @@ fn test_remove_entity() {
     let user_entity = create_entity_def("users", vec![("orders", "user_id", "id")]);
     register_entity(&entities, &graph, user_entity);
 
-    assert!(entities.contains_key("users"));
+    assert!(entities.get("users").is_some());
 
     remove_entity(&entities, &graph, "users");
 
-    assert!(!entities.contains_key("users"));
+    assert!(!entities.get("users").is_some());
 }
 
 #[test]
@@ -347,7 +347,6 @@ fn test_relation_graph_new_creates_empty_graph() {
 fn test_relation_graph_adjacency_structure() {
     // 测试邻接表结构
     use pks_db::entity::RelationEdge;
-    use pks_db::entity::RelationGraph;
 
     let (entities, graph) = setup();
 
@@ -355,7 +354,7 @@ fn test_relation_graph_adjacency_structure() {
     register_entity(&entities, &graph, user_entity);
 
     // 直接测试 RelationEdge 结构
-    let edge = RelationEdge {
+    let _edge = RelationEdge {
         target_table: "orders".to_string(),
         source_key: "user_id".to_string(),
         target_key: "id".to_string(),
@@ -365,7 +364,7 @@ fn test_relation_graph_adjacency_structure() {
 #[test]
 fn test_join_hop_structure() {
     // 测试 JoinHop 结构
-    let hop = JoinHop {
+    let _hop = JoinHop {
         table: "orders".to_string(),
         source_key: "user_id".to_string(),
         target_key: "id".to_string(),
@@ -375,7 +374,6 @@ fn test_join_hop_structure() {
 #[test]
 fn test_find_join_path_direct_connection() {
     // 测试直接连接的路径查找
-    use pks_db::entity::RelationGraph;
 
     let (entities, graph) = setup();
 
@@ -397,7 +395,6 @@ fn test_find_join_path_direct_connection() {
 #[test]
 fn test_find_join_path_two_hops() {
     // 测试两跳路径查找
-    use pks_db::entity::RelationGraph;
 
     let (entities, graph) = setup();
 
@@ -419,7 +416,6 @@ fn test_find_join_path_two_hops() {
 #[test]
 fn test_find_join_path_three_hops() {
     // 测试三跳路径查找
-    use pks_db::entity::RelationGraph;
 
     let (entities, graph) = setup();
 
@@ -441,7 +437,6 @@ fn test_find_join_path_three_hops() {
 #[test]
 fn test_find_join_path_no_path() {
     // 测试无路径情况
-    use pks_db::entity::RelationGraph;
 
     let (entities, graph) = setup();
 
@@ -481,7 +476,6 @@ fn test_find_join_path_nonexistent_source() {
 #[test]
 fn test_find_join_path_nonexistent_target() {
     // 测试不存在的目标表
-    use pks_db::entity::RelationGraph;
 
     let (entities, graph) = setup();
 
@@ -496,7 +490,6 @@ fn test_find_join_path_nonexistent_target() {
 #[test]
 fn test_find_join_path_with_via_key() {
     // 测试使用 via key 进行消歧
-    use pks_db::entity::RelationGraph;
     use std::collections::HashMap;
 
     let (entities, graph) = setup();
@@ -525,7 +518,6 @@ fn test_find_join_path_with_via_key() {
 #[test]
 fn test_find_join_path_via_key_fallback() {
     // 测试 via key 不匹配时的回退逻辑
-    use pks_db::entity::RelationGraph;
     use std::collections::HashMap;
 
     let (entities, graph) = setup();
@@ -547,7 +539,6 @@ fn test_find_join_path_via_key_fallback() {
 #[test]
 fn test_find_join_paths_multiple_targets() {
     // 测试查找多个目标的路径
-    use pks_db::entity::RelationGraph;
 
     let (entities, graph) = setup();
 
@@ -562,8 +553,8 @@ fn test_find_join_paths_multiple_targets() {
     let paths = find_join_paths(&graph, "users", &targets, None);
 
     assert_eq!(paths.len(), 2);
-    assert!(paths.contains_key("orders"));
-    assert!(paths.contains_key("profile"));
+    assert!(paths.get("orders").is_some());
+    assert!(paths.get("profile").is_some());
 
     assert_eq!(paths.get("orders").unwrap().len(), 1);
     assert_eq!(paths.get("profile").unwrap().len(), 1);
@@ -572,7 +563,6 @@ fn test_find_join_paths_multiple_targets() {
 #[test]
 fn test_find_join_paths_partial_targets_reachable() {
     // 测试部分目标可达
-    use pks_db::entity::RelationGraph;
 
     let (entities, graph) = setup();
 
@@ -583,14 +573,13 @@ fn test_find_join_paths_partial_targets_reachable() {
     let paths = find_join_paths(&graph, "users", &targets, None);
 
     assert_eq!(paths.len(), 1); // 只有 orders 可达
-    assert!(paths.contains_key("orders"));
-    assert!(!paths.contains_key("nonexistent"));
+    assert!(paths.get("orders").is_some());
+    assert!(!paths.get("nonexistent").is_some());
 }
 
 #[test]
 fn test_find_join_paths_empty_targets() {
     // 测试空目标列表
-    use pks_db::entity::RelationGraph;
 
     let (entities, graph) = setup();
 
@@ -606,7 +595,6 @@ fn test_find_join_paths_empty_targets() {
 #[test]
 fn test_find_join_paths_skips_self_target() {
     // 测试跳过自身目标
-    use pks_db::entity::RelationGraph;
 
     let (entities, graph) = setup();
 
@@ -622,7 +610,6 @@ fn test_find_join_paths_skips_self_target() {
 #[test]
 fn test_find_join_path_cycle_detection() {
     // 测试循环检测
-    use pks_db::entity::RelationGraph;
 
     let (entities, graph) = setup();
 
@@ -647,7 +634,6 @@ fn test_find_join_path_cycle_detection() {
 #[test]
 fn test_find_join_path_complex_graph() {
     // 测试复杂图中的路径查找
-    use pks_db::entity::RelationGraph;
 
     let (entities, graph) = setup();
 

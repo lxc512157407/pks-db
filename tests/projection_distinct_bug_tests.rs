@@ -211,7 +211,7 @@ fn projection_with_filter() {
 
     assert_eq!(resp.data.len(), 2, "Alice有2条");
     for row in &resp.data {
-        assert!(row.contains_key("id"));
-        assert!(row.contains_key("age"));
+        assert!(row.get("id").is_some());
+        assert!(row.get("age").is_some());
     }
 }

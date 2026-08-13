@@ -264,7 +264,7 @@ struct PeerChannel {
 
 /// 内存 RPC 消息
 #[derive(Debug, Clone)]
-enum RpcMessage {
+pub enum RpcMessage {
     AppendEntries {
         request: AppendEntriesRequest,
         reply_tx: crossbeam_channel::Sender<Result<AppendEntriesResponse, TransportError>>,

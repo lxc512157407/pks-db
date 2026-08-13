@@ -59,7 +59,6 @@ fn pairing_available_returns_true() {
 // ═══════════════════════════════════════════════════════════════
 
 /// e(P1, P1) ≠ Fp12 单位元 — 配对非退化。
-///
 /// 触发完整 Miller loop：对 curve.n 的每一位调用 double_and_line +
 /// vertical_line，bit=1 时额外调用 add_and_line + vertical_line。
 #[test]
@@ -112,7 +111,6 @@ fn pairing_g1_double_p_first_arg_non_degenerate() {
 // ═══════════════════════════════════════════════════════════════
 
 /// e(3*P1, P1) Miller loop 完整执行且结果良构（非零 Fp12）。
-///
 /// 覆盖 double_and_line + add_and_line + vertical_line 的正常路径，
 /// 以及 Miller loop 中 curve.n 多种位模式下的 add 分支。
 #[test]
@@ -197,7 +195,6 @@ fn pairing_g1_deterministic_repeat() {
 }
 
 /// e(P, 2P) 确定性 — 同一 Q 点重复计算结果一致。
-///
 /// 注意：朴素 Tate 配对结果可能退化（源码已注释），不验证非碰撞，
 /// 只验证 Miller loop 线函数（double_and_line/add_and_line/vertical_line）
 /// 被完整调用且结果可重复。
@@ -306,7 +303,6 @@ fn ec_double_indirect_four_scalar_on_curve() {
 }
 
 /// scalar_mul_p1_public 与 scalar_mul_ec 结果一致 — 固定基表 vs 通用 double-and-add。
-///
 /// 间接验证 ec_double 在两种路径中的正确性。
 #[test]
 fn ec_double_indirect_fixed_base_matches_generic() {
@@ -339,7 +335,6 @@ fn ec_double_indirect_ec_add_same_point() {
 // ═══════════════════════════════════════════════════════════════
 
 /// e(P, P)^2 确定性 — 幂运算结果与重复乘法一致。
-///
 /// 注意：朴素 Tate 配对的双线性不成立（源码已注释），但 Fp12
 /// 幂运算本身是正确的域操作，可独立验证。
 #[test]

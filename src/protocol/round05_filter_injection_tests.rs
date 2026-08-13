@@ -362,7 +362,7 @@ fn filter_injection_deeply_nested_and_within_limit_parses() {
     let mut current = inner;
     for i in 0..5 {
         let mut wrapper = serde_json::Map::new();
-        wrapper.insert(format!("$and"), json!([current, {"level": i}]));
+        wrapper.insert("$and".to_string(), json!([current, {"level": i}]));
         current = Value::Object(wrapper);
     }
 
@@ -544,7 +544,7 @@ fn filter_injection_ne_null_matches_all_non_null_rows() {
         json!("admin@example.com"),
         json!(42),
         json!(true),
-        json!(3.14),
+        json!(std::f64::consts::PI),
         json!({"nested": "object"}),
         json!([1, 2, 3]),
     ];

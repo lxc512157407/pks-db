@@ -333,11 +333,9 @@ fn test_storage_delete_nonexistent() {
     match result {
         Ok(_) => {
             // 系统允许删除不存在的记录（幂等）
-            assert!(true);
         }
         Err(_) => {
             // 系统拒绝删除不存在的记录
-            assert!(true);
         }
     }
 }
@@ -356,11 +354,9 @@ fn test_storage_update_nonexistent() {
     match result {
         Ok(_) => {
             // 系统可能自动创建记录
-            assert!(true);
         }
         Err(_) => {
             // 系统拒绝更新不存在的记录
-            assert!(true);
         }
     }
 }

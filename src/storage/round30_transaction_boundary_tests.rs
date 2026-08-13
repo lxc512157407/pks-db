@@ -8,7 +8,6 @@
 
 use crate::storage::bitcask::engine::PksEngine;
 use crate::storage::test_helpers::setup_test_engine;
-use std::sync::Arc;
 
 // ==================== 基础事务边界测试 ====================
 
@@ -71,7 +70,7 @@ fn test_transaction_large_number_of_operations() {
     for i in 0u64..1000 {
         let key = i.to_le_bytes();
         engine
-            .insert("test_ns", &key, &vec![i as u8; 8])
+            .insert("test_ns", &key, &[i as u8; 8])
             .expect("Insert failed");
     }
     let duration = start.elapsed();
@@ -101,7 +100,7 @@ fn test_transaction_very_large_number_of_operations() {
     for i in 0u64..10000 {
         let key = i.to_le_bytes();
         engine
-            .insert("test_ns", &key, &vec![i as u8; 8])
+            .insert("test_ns", &key, &[i as u8; 8])
             .expect("Insert failed");
     }
     let duration = start.elapsed();
@@ -324,7 +323,7 @@ fn test_transaction_performance_small() {
     for i in 0u64..10 {
         let key = i.to_le_bytes();
         engine
-            .insert("test_ns", &key, &vec![i as u8; 8])
+            .insert("test_ns", &key, &[i as u8; 8])
             .expect("Insert failed");
     }
     let duration = start.elapsed();
@@ -343,7 +342,7 @@ fn test_transaction_performance_medium() {
     for i in 0u64..100 {
         let key = i.to_le_bytes();
         engine
-            .insert("test_ns", &key, &vec![i as u8; 8])
+            .insert("test_ns", &key, &[i as u8; 8])
             .expect("Insert failed");
     }
     let duration = start.elapsed();
@@ -359,7 +358,7 @@ fn test_transaction_performance_large_with_reads() {
     for i in 0u64..1000 {
         let key = i.to_le_bytes();
         engine
-            .insert("test_ns", &key, &vec![i as u8; 8])
+            .insert("test_ns", &key, &[i as u8; 8])
             .expect("Insert failed");
     }
 
@@ -373,7 +372,7 @@ fn test_transaction_performance_large_with_reads() {
 
         // 更新
         engine
-            .insert("test_ns", &key, &vec![(i + 1) as u8; 8])
+            .insert("test_ns", &key, &[(i + 1) as u8; 8])
             .expect("Update failed");
     }
     let duration = start.elapsed();
@@ -499,9 +498,8 @@ fn test_transaction_continue_after_error() {
     // 尝试删除不存在的键
     let delete_result = engine.remove("test_ns", b"nonexistent");
     assert!(delete_result.is_ok(), "Delete nonexistent should not error");
-    assert_eq!(
-        delete_result.unwrap(),
-        false,
+    assert!(
+        !delete_result.unwrap(),
         "Should return false for nonexistent"
     );
 

@@ -5,9 +5,8 @@
 //! 替代散落的 `std::fs::write + rename` 无 fsync 模式。
 
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use tracing::warn;
 
 /// 写文件并 fsync 数据到磁盘。
 ///
@@ -58,13 +57,11 @@ pub fn pks_atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
     }
     std::fs::rename(&tmp_path, path)?;
     // fsync 父目录（Windows 上 File::sync_all 对目录是 no-op, Linux 上保证 rename 持久）
-    if let Some(parent) = path.parent() {
-        if let Ok(dir) = File::open(parent) {
-            if let Err(e) = dir.sync_all() {
+    if let Some(parent) = path.parent()
+        && let Ok(dir) = File::open(parent)
+            && let Err(e) = dir.sync_all() {
                 tracing::warn!(parent = %parent.display(), error = ?e, "🟠-18.125 父目录 fsync 失败，rename 持久性在 Linux 上不受保证");
             }
-        }
-    }
     Ok(())
 }
 
@@ -97,13 +94,11 @@ where
     // 原子 rename（同文件系统内目录项交换）
     std::fs::rename(&tmp_path, path)?;
     // fsync 父目录（Windows 上对目录是 no-op，Linux 上保证 rename 持久）
-    if let Some(parent) = path.parent() {
-        if let Ok(dir) = File::open(parent) {
-            if let Err(e) = dir.sync_all() {
+    if let Some(parent) = path.parent()
+        && let Ok(dir) = File::open(parent)
+            && let Err(e) = dir.sync_all() {
                 tracing::warn!(parent = %parent.display(), error = ?e, "🟠-18.125 父目录 fsync 失败，rename 持久性在 Linux 上不受保证");
             }
-        }
-    }
     Ok(())
 }
 

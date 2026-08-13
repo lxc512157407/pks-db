@@ -148,8 +148,8 @@ impl IdempotencyCache {
         F: FnOnce() -> DsqpResponse,
     {
         // 尝试从缓存获取
-        if let Some(cached) = self.cache.get(key) {
-            if let EntryState::Completed(resp) = cached.state {
+        if let Some(cached) = self.cache.get(key)
+            && let EntryState::Completed(resp) = cached.state {
                 tracing::debug!(
                     idempotency_key = key,
                     cache_age_secs = cached.cached_at.elapsed().as_secs(),
@@ -157,7 +157,6 @@ impl IdempotencyCache {
                 );
                 return resp;
             }
-        }
 
         // 缓存未命中，计算结果
         let response = f();
@@ -179,12 +178,11 @@ impl IdempotencyCache {
 
     /// 如果 key 仍处于 Pending 状态，则移除（错误路径清理 sentinel）。
     pub fn remove_pending(&self, key: &str) {
-        if let Some(cached) = self.cache.get(key) {
-            if matches!(cached.state, EntryState::Pending) {
+        if let Some(cached) = self.cache.get(key)
+            && matches!(cached.state, EntryState::Pending) {
                 self.cache.invalidate(key);
                 tracing::debug!(idempotency_key = key, "移除 pending sentinel（错误路径清理）");
             }
-        }
     }
 
     /// 清空所有缓存
@@ -226,11 +224,10 @@ impl<'a> IdempotencySentinelGuard<'a> {
 }
 impl<'a> Drop for IdempotencySentinelGuard<'a> {
     fn drop(&mut self) {
-        if let Some(ref key) = self.key {
-            if !self.cleaned {
+        if let Some(ref key) = self.key
+            && !self.cleaned {
                 self.cache.remove_pending(key);
             }
-        }
     }
 }
 
@@ -254,7 +251,6 @@ mod tests {
                         .unwrap()
                         .clone()
                         .into_iter()
-                        .map(|(k, v)| (k, v))
                         .collect()
                 })
                 .collect(),
@@ -273,7 +269,6 @@ mod tests {
                         .unwrap()
                         .clone()
                         .into_iter()
-                        .map(|(k, v)| (k, v))
                         .collect()
                 })
                 .collect(),
@@ -309,7 +304,6 @@ mod tests {
                         .unwrap()
                         .clone()
                         .into_iter()
-                        .map(|(k, v)| (k, v))
                         .collect()
                 })
                 .collect(),
@@ -336,7 +330,6 @@ mod tests {
                         .unwrap()
                         .clone()
                         .into_iter()
-                        .map(|(k, v)| (k, v))
                         .collect()
                 })
                 .collect(),
@@ -358,7 +351,6 @@ mod tests {
                         .unwrap()
                         .clone()
                         .into_iter()
-                        .map(|(k, v)| (k, v))
                         .collect()
                 })
                 .collect(),

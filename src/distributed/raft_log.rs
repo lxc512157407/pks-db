@@ -290,7 +290,7 @@ impl RaftLogStore {
     /// 2. 在窗口内继续 try_recv 攒批
     /// 3. 攒完后单次 `sync_all()`，通知所有等待者
     fn fsync_loop(
-        mut sync_file: File,
+        sync_file: File,
         rx: crossbeam_channel::Receiver<FsyncRequest>,
         shutdown: Arc<AtomicBool>,
         synced_index: Arc<AtomicU64>,

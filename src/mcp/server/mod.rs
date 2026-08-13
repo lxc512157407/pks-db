@@ -25,7 +25,6 @@ mod tools_transact;
 pub mod tools_translate;
 
 use crate::engine::PksDb;
-use crate::error::PksResult;
 use serde_json::json;
 use std::io::{self, BufRead, Write};
 use std::sync::Arc;

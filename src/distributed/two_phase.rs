@@ -34,7 +34,7 @@
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use parking_lot::RwLock;
@@ -43,6 +43,7 @@ use super::shard_router::{ShardId, ShardRouter};
 use super::types::NodeId;
 use super::remote_backend::NodeRpcClient;
 use crate::error::{PksError, PksResult};
+#[cfg(test)]
 use crate::storage::pks_backend::{CompactValue, Row};
 
 // ────────────────────────────────────────────────────────────────────────────────
@@ -121,7 +122,7 @@ impl LogEntry {
     }
 
     fn decode(line: &str) -> Option<Self> {
-        let parts: Vec<&str> = line.trim().split_whitespace().collect();
+        let parts: Vec<&str> = line.split_whitespace().collect();
         if parts.len() < 3 {
             return None;
         }
@@ -131,9 +132,9 @@ impl LogEntry {
                 shard: ShardId::new(parts[2].parse().ok()?),
             }),
             "DECISION" => {
-                let committed = match parts.get(2)? {
-                    &"COMMIT" => true,
-                    &"ABORT" => false,
+                let committed = match *parts.get(2)? {
+                    "COMMIT" => true,
+                    "ABORT" => false,
                     _ => return None,
                 };
                 Some(LogEntry::Decision {
@@ -520,9 +521,7 @@ impl TwoPhaseCoordinator {
         ops_by_shard: &HashMap<ShardId, Vec<TxnOp>>,
     ) -> PksResult<()> {
         let results = std::thread::scope(|s| {
-            let handlers: Vec<_> = ops_by_shard
-                .iter()
-                .map(|(shard, _)| {
+            let handlers: Vec<_> = ops_by_shard.keys().map(|shard| {
                     s.spawn(|| {
                         let shard = *shard;
                         let local_id = self.local_id;
@@ -578,9 +577,7 @@ impl TwoPhaseCoordinator {
         ops_by_shard: &HashMap<ShardId, Vec<TxnOp>>,
     ) -> PksResult<()> {
         let results = std::thread::scope(|s| {
-            let handlers: Vec<_> = ops_by_shard
-                .iter()
-                .map(|(shard, _)| {
+            let handlers: Vec<_> = ops_by_shard.keys().map(|shard| {
                     s.spawn(|| {
                         let shard = *shard;
                         let local_id = self.local_id;
@@ -691,21 +688,19 @@ mod tests {
 
     impl RemoteBackendHandle for MockHandle {
         fn prepare_commit(&self, txn_id: &str, ops: &[TxnOp]) -> PksResult<bool> {
-            if let Some(ref fail) = *self.fail_prepare.lock() {
-                if fail == txn_id {
+            if let Some(ref fail) = *self.fail_prepare.lock()
+                && fail == txn_id {
                     return Ok(false);
                 }
-            }
             self.prepared.lock().insert(txn_id.to_string(), ops.to_vec());
             Ok(true)
         }
 
         fn commit(&self, txn_id: &str) -> PksResult<()> {
-            if let Some(ref fail) = *self.fail_commit.lock() {
-                if fail == txn_id {
+            if let Some(ref fail) = *self.fail_commit.lock()
+                && fail == txn_id {
                     return Err(PksError::Internal("commit 模拟失败".into()));
                 }
-            }
             self.committed.lock().insert(txn_id.to_string(), true);
             Ok(())
         }
@@ -1045,11 +1040,9 @@ mod tests {
             for k2 in (k1 + 1)..500 {
                 if let (Some(s1), Some(s2)) =
                     (router.compute_shard_id("txn_t", k1), router.compute_shard_id("txn_t", k2))
-                {
-                    if s1 != s2 {
+                    && s1 != s2 {
                         return (k1, k2);
                     }
-                }
             }
         }
         panic!("找不到两个不同 shard 的 key");

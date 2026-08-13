@@ -39,7 +39,6 @@ fn make_select_request(table: &str) -> DsqpRequest {
 // ============================================================
 
 /// BUG-20-001: 操作不存在的表
-///
 /// 测试对不存在的表进行操作的行为
 #[test]
 fn bug_20_001_operation_on_nonexistent_table() {
@@ -54,7 +53,6 @@ fn bug_20_001_operation_on_nonexistent_table() {
 }
 
 /// BUG-20-002: 空表名
-///
 /// 测试空表名的行为
 #[test]
 fn bug_20_002_empty_table_name() {
@@ -73,7 +71,6 @@ fn bug_20_002_empty_table_name() {
 }
 
 /// BUG-20-003: 超长表名
-///
 /// 测试超长表名的行为
 #[test]
 fn bug_20_003_oversized_table_name() {
@@ -93,7 +90,6 @@ fn bug_20_003_oversized_table_name() {
 }
 
 /// BUG-20-004: 非法表名（特殊字符）
-///
 /// 测试包含特殊字符的表名
 #[test]
 fn bug_20_004_special_chars_table_name() {
@@ -126,7 +122,6 @@ fn bug_20_004_special_chars_table_name() {
 // ============================================================
 
 /// BUG-20-005: 重复 begin 同一个事务
-///
 /// 测试重复 begin 同一个事务 ID 的行为
 #[test]
 fn bug_20_005_duplicate_begin() {
@@ -169,7 +164,6 @@ fn bug_20_005_duplicate_begin() {
 }
 
 /// BUG-20-006: Commit 不存在的事务
-///
 /// 测试提交不存在的事务
 #[test]
 fn bug_20_006_commit_nonexistent_txn() {
@@ -189,7 +183,6 @@ fn bug_20_006_commit_nonexistent_txn() {
 }
 
 /// BUG-20-007: Rollback 不存在的事务
-///
 /// 测试回滚不存在的事务
 #[test]
 fn bug_20_007_rollback_nonexistent_txn() {
@@ -209,7 +202,6 @@ fn bug_20_007_rollback_nonexistent_txn() {
 }
 
 /// BUG-20-008: 重复 commit 同一个事务
-///
 /// 测试重复提交同一个事务的行为
 #[test]
 fn bug_20_008_duplicate_commit() {
@@ -255,7 +247,6 @@ fn bug_20_008_duplicate_commit() {
 }
 
 /// BUG-20-009: 重复 rollback 同一个事务
-///
 /// 测试重复回滚同一个事务的行为
 #[test]
 fn bug_20_009_duplicate_rollback() {
@@ -301,7 +292,6 @@ fn bug_20_009_duplicate_rollback() {
 }
 
 /// BUG-20-010: Commit 缺少 transaction_id
-///
 /// 测试提交时缺少 transaction_id 的行为
 #[test]
 fn bug_20_010_commit_missing_txn_id() {
@@ -321,7 +311,6 @@ fn bug_20_010_commit_missing_txn_id() {
 }
 
 /// BUG-20-011: Rollback 缺少 transaction_id
-///
 /// 测试回滚时缺少 transaction_id 的行为
 #[test]
 fn bug_20_011_rollback_missing_txn_id() {
@@ -345,7 +334,6 @@ fn bug_20_011_rollback_missing_txn_id() {
 // ============================================================
 
 /// BUG-20-012: 空幂等键
-///
 /// 测试空幂等键的行为
 #[test]
 fn bug_20_012_empty_idempotency_key() {
@@ -365,7 +353,6 @@ fn bug_20_012_empty_idempotency_key() {
 }
 
 /// BUG-20-013: 超长幂等键
-///
 /// 测试超长幂等键的行为
 #[test]
 fn bug_20_013_oversized_idempotency_key() {
@@ -379,14 +366,13 @@ fn bug_20_013_oversized_idempotency_key() {
         ..Default::default()
     };
 
-    let result = executor.execute(&req);
+    let _result = executor.execute(&req);
 
     // 应该被拒绝或处理
     // 不应该 panic
 }
 
 /// BUG-20-014: 幂等键过期
-///
 /// 测试幂等键过期后的行为
 #[test]
 fn bug_20_014_idempotency_key_expiration() {
@@ -402,7 +388,6 @@ fn bug_20_014_idempotency_key_expiration() {
 // ============================================================
 
 /// BUG-20-015: 所有操作都应该有错误处理
-///
 /// 测试各种操作的错误处理是否完整
 #[test]
 fn bug_20_015_error_handling_completeness() {

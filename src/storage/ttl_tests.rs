@@ -387,7 +387,7 @@ fn test_ttl_concurrent_access() {
     thread::sleep(Duration::from_millis(100));
 
     // 应该能够处理并发访问
-    assert!(manager.len() > 0);
+    assert!(!manager.is_empty());
 }
 
 #[test]

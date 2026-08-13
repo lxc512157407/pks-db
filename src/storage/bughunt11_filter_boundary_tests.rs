@@ -151,11 +151,11 @@ fn bughunt11_gt_integer_value_ok() {
 /// $gt 值为浮点数时应正常解析。
 #[test]
 fn bughunt11_gt_float_value_ok() {
-    let val = json!({ "$gt": 3.14 });
+    let val = json!({ "$gt": std::f64::consts::PI });
     let op = parse_filter("age", &val);
     assert!(
-        matches!(op, FilterOp::Gt(v) if (v - 3.14).abs() < 0.001),
-        "应解析为 Gt(3.14)"
+        matches!(op, FilterOp::Gt(v) if (v - std::f64::consts::PI).abs() < 0.001),
+        "应解析为 Gt(PI)"
     );
 }
 

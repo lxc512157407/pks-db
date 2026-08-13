@@ -1,5 +1,4 @@
 /// entity/entity_def.rs 覆盖率驱动测试
-///
 /// 测试目标：
 /// - EntityDef::default() 默认值
 /// - 所有 7 个查询方法（primary_key/find_field/indexed_fields/zone_map_fields/embed_fields/hidden_field_names/sensitive_field_names）
@@ -490,7 +489,7 @@ fn entitydef_serde_roundtrip_via_json() {
     assert_eq!(restored.fields.len(), 2, "fields 数量应一致");
     assert_eq!(restored.mode, NamespaceMode::Legacy, "mode 应保留 Legacy");
     assert_eq!(restored.fields[0].name, "id", "第一字段名应保留");
-    assert_eq!(restored.fields[1].sensitive, true, "sensitive 属性应保留");
+    assert!(restored.fields[1].sensitive, "sensitive 属性应保留");
 }
 
 /// #[serde(default)] 验证：mode 字段不存在时使用 Region

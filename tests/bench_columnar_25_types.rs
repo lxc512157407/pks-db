@@ -10,6 +10,7 @@ use pks_db::storage::columnar_store::{ColumnBlock, ColumnValue, BLOCK_SIZE};
 use std::time::Instant;
 
 /// 25 种 TypedColumn 对应的列名
+#[allow(dead_code)]
 const TYPE_NAMES: [&str; 25] = [
     "I4", "I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64", "F32", "F64",
     "Date", "Time", "Timestamp", "Bool", "Str", "Bytes", "Json", "Decimal128",

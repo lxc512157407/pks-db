@@ -23,7 +23,6 @@ async fn exec(db: &std::sync::Arc<PksDb>, sql: &str, txn_id: Option<&str>) -> pk
 }
 
 /// 从 BEGIN 响应的 message 里提取 txn_id。
-///
 /// message 格式："事务已开始；后续请求请带 {"transaction_id": "txn_sql_N"}，..."
 fn extract_txn_id(resp: &pks_db::sql_compat::SqlResponse) -> Option<String> {
     let msg = resp.message.as_ref()?;

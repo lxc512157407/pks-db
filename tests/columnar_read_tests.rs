@@ -1,22 +1,20 @@
+#![allow(clippy::doc_lazy_continuation)]
+#![allow(clippy::unwrap_used, clippy::unnecessary_unwrap)]
 /// Columnar Read Operations Coverage Tests
-///
 /// **目的**：为 `src/executor/columnar_ops/columnar_read.rs` 提升覆盖率
-///
 /// **覆盖内容**：
 /// - execute_columnar_scan：列存扫描的边界值和错误路径
 /// - execute_columnar_aggregate：各种聚合类型的正确性
 /// - execute_columnar_filter：所有过滤操作符的正确性
 /// - 过滤操作符：$gt/$lt/$eq/$gte/$lte/$ne 的正确性
-///
 /// **铁律 17 合规**：
 /// - AAA 三段式结构
 /// - 精确断言
 /// - 清晰的测试命名
 use pks_db::executor::DsqpExecutor;
-use pks_db::protocol::{DsqpRequest, DsqpResponse};
+use pks_db::protocol::DsqpRequest;
 use pks_db::storage::StorageBackend;
 use pks_db::storage::bitcask_backend::BitcaskBackend;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -258,7 +256,7 @@ mod columnar_aggregate_tests {
         ];
 
         // Act & Assert
-        for (input_type, expected_normalized) in test_cases {
+        for (input_type, _expected_normalized) in test_cases {
             let req = DsqpRequest {
                 table: "test_table".to_string(),
                 column: Some("test_column".to_string()),
@@ -426,8 +424,7 @@ mod columnar_filter_tests {
                 "columns": [
                     {"name": "test_column", "type": "int64"}
                 ]
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -440,8 +437,7 @@ mod columnar_filter_tests {
                 "rows": [
                     {"test_column": 100}
                 ]
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -462,7 +458,7 @@ mod columnar_filter_tests {
         assert!(result.is_ok(), "未知操作符不应该导致 panic");
         let response = result.unwrap();
         // 应该有 matched_count 字段，可能为 0
-        assert!(response.data.len() >= 1, "响应应该包含数据");
+        assert!(!response.data.is_empty(), "响应应该包含数据");
     }
 }
 

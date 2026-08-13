@@ -14,11 +14,11 @@
 //! 这些测试的目的是**主动暴露安全缺陷**（而非回归保护），
 //! 失败的测试即代表真实漏洞，需立即修复。
 
-#![cfg(all(feature = "http-server"))]
+#![cfg(feature = "http-server")]
 
 use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::{
-    DsqpOperation, DsqpRequest, FilterOp, Pagination, RateLimitConfig, RateLimiter, parse_filter,
+    DsqpOperation, DsqpRequest, Pagination, RateLimitConfig, RateLimiter, parse_filter,
     validate_request, validate_request_default,
 };
 use serde_json::{Value, json};
@@ -42,7 +42,6 @@ mod cwe22_path_traversal {
     use super::*;
 
     /// 路径遍历：backup_path 注入 `../` 序列
-    ///
     /// 攻击向量来源：CVE 路径遍历系列、Exploit-DB MindsDB Path Traversal
     #[test]
     fn attack_backup_path_traversal_dotdot() {
@@ -271,7 +270,7 @@ mod cwe78_command_injection {
 // ============================================================================
 
 mod cwe918_ssrf {
-    use super::*;
+    
 
     /// SSRF 攻击：尝试通过 actuate webhook 访问内网资源
     #[test]
@@ -305,7 +304,6 @@ mod cwe113_crlf_injection {
     use super::*;
 
     /// Webhook URL 中注入 CRLF 实现请求走私
-    ///
     /// validate_actuate_target 已拦截 \r \n
     #[test]
     fn attack_webhook_crlf_injection() {
@@ -503,7 +501,7 @@ mod attck_resource_exhaustion {
 // ============================================================================
 
 mod ghsa_session_predictability {
-    use super::*;
+    
 
     /// Session ID 格式验证（mcp- 前缀 + 足够长度）
     #[test]

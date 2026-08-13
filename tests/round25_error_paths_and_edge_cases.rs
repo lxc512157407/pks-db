@@ -309,7 +309,7 @@ fn test_concurrent_read_write() {
     }
 
     // 同时读写
-    for i in 0..10 {
+    for _i in 0..10 {
         let request = DsqpRequest {
             operation: DsqpOperation::Select,
             table: "test".to_string(),

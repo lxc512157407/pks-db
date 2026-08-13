@@ -1,7 +1,6 @@
+#![allow(clippy::unnecessary_unwrap)]
 /// Columnar Write Operations Coverage Tests
-///
 /// **目的**：为 `src/executor/columnar_ops/columnar_write.rs` 提升覆盖率
-///
 /// **覆盖内容**：
 /// - execute_columnar_create：列存表创建的边界值和错误路径
 /// - execute_columnar_insert：列存数据插入的边界值和错误路径
@@ -12,10 +11,9 @@
 /// - 精确断言
 /// - 清晰的测试命名
 use pks_db::executor::DsqpExecutor;
-use pks_db::protocol::{DsqpErrorCode, DsqpRequest};
+use pks_db::protocol::DsqpRequest;
 use pks_db::storage::StorageBackend;
 use pks_db::storage::bitcask_backend::BitcaskBackend;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -31,7 +29,7 @@ mod columnar_create_tests {
         let executor = DsqpExecutor::new(storage);
         let req = DsqpRequest {
             table: "test_table".to_string(),
-            data: serde_json::json!({}).into(),
+            data: serde_json::json!({}),
             ..Default::default()
         };
 
@@ -56,7 +54,7 @@ mod columnar_create_tests {
         let executor = DsqpExecutor::new(storage);
         let req = DsqpRequest {
             table: "test_table".to_string(),
-            data: serde_json::json!({"other_field": "value"}).into(),
+            data: serde_json::json!({"other_field": "value"}),
             ..Default::default()
         };
 
@@ -84,8 +82,7 @@ mod columnar_create_tests {
                     "columns": [
                         {"name": "test_col", "type": col_type}
                     ]
-                })
-                .into(),
+                }),
                 ..Default::default()
             };
 
@@ -113,7 +110,7 @@ mod columnar_create_tests {
 
         let req = DsqpRequest {
             table: "test_table".to_string(),
-            data: serde_json::json!({ "columns": columns }).into(),
+            data: serde_json::json!({ "columns": columns }),
             ..Default::default()
         };
 
@@ -145,8 +142,7 @@ mod columnar_create_tests {
                     "columns": [
                         {"name": col_name, "type": "string"}
                     ]
-                })
-                .into(),
+                }),
                 ..Default::default()
             };
 
@@ -173,8 +169,7 @@ mod columnar_create_tests {
                     {"name": "name", "type": "string"},
                     {"name": "score", "type": "float64"}
                 ]
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -203,7 +198,7 @@ mod columnar_insert_tests {
         let executor = DsqpExecutor::new(storage);
         let req = DsqpRequest {
             table: "test_table".to_string(),
-            data: serde_json::json!({}).into(),
+            data: serde_json::json!({}),
             ..Default::default()
         };
 
@@ -232,8 +227,7 @@ mod columnar_insert_tests {
                 "rows": [
                     {"col1": "value1"}
                 ]
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -268,8 +262,7 @@ mod columnar_insert_tests {
                         "null_col": null
                     }
                 ]
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -302,8 +295,7 @@ mod columnar_insert_tests {
                     "rows": [
                         {"text_col": s}
                     ]
-                })
-                .into(),
+                }),
                 ..Default::default()
             };
 
@@ -335,8 +327,7 @@ mod columnar_insert_tests {
             table: "test_table".to_string(),
             data: serde_json::json!({
                 "rows": rows
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -364,8 +355,7 @@ mod columnar_insert_tests {
                     {"name": "name", "type": "string"},
                     {"name": "price", "type": "float64"}
                 ]
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -380,8 +370,7 @@ mod columnar_insert_tests {
                     {"id": 1, "name": "Product A", "price": 99.99},
                     {"id": 2, "name": "Product B", "price": 149.50}
                 ]
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -418,8 +407,7 @@ mod edge_case_tests {
             table: "test_table".to_string(),
             data: serde_json::json!({
                 "rows": [row_data]
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -457,8 +445,7 @@ mod edge_case_tests {
                     "rows": [
                         {"boundary_col": value}
                     ]
-                })
-                .into(),
+                }),
                 ..Default::default()
             };
 
@@ -491,8 +478,7 @@ mod edge_case_tests {
                     "rows": [
                         {"text_col": s}
                     ]
-                })
-                .into(),
+                }),
                 ..Default::default()
             };
 
@@ -519,8 +505,7 @@ mod edge_case_tests {
                 "rows": [
                     {"long_col": long_string}
                 ]
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -550,8 +535,7 @@ mod edge_case_tests {
                 "rows": [
                     {"json_col": nested_value}
                 ]
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -577,8 +561,7 @@ mod edge_case_tests {
                 "rows": [
                     {"array_col": array_value}
                 ]
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -602,8 +585,7 @@ mod edge_case_tests {
                 "rows": [
                     {}
                 ]
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -625,8 +607,7 @@ mod edge_case_tests {
             table: "".to_string(),
             data: serde_json::json!({
                 "rows": [{}]
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 

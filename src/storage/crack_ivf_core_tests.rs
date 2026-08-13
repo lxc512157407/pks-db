@@ -239,7 +239,7 @@ fn crack_threshold_blocks_crack_on_small_dataset() {
     for i in 0..10u64 {
         idx.insert(i, vec![i as f32; 4]);
     }
-    let _ = idx.search(&vec![0.0; 4], 3);
+    let _ = idx.search(&[0.0; 4], 3);
     assert_eq!(idx.num_partitions(), 1, "向量数 10 < crack_threshold 100，不应裂开");
     assert_eq!(idx.query_count(), 1);
 }
@@ -258,7 +258,7 @@ fn crack_threshold_zero_allows_crack() {
     for i in 0..10u64 {
         idx.insert(i, vec![i as f32; 4]);
     }
-    let _ = idx.search(&vec![0.0; 4], 3);
+    let _ = idx.search(&[0.0; 4], 3);
     assert!(
         idx.num_partitions() > 1,
         "crack_threshold=0 不限制裂开，应产生多分区（实际 {}）",
@@ -281,7 +281,7 @@ fn crack_threshold_blocks_global_crack_all() {
     for i in 0..10u64 {
         idx.insert(i, vec![i as f32; 4]);
     }
-    let _ = idx.search(&vec![0.0; 4], 3);
+    let _ = idx.search(&[0.0; 4], 3);
     assert_eq!(idx.num_partitions(), 1, "crack_all 被 crack_threshold 阻止");
 }
 
@@ -299,7 +299,7 @@ fn crack_threshold_zero_allows_global_crack_all() {
     for i in 0..10u64 {
         idx.insert(i, vec![i as f32; 4]);
     }
-    let _ = idx.search(&vec![0.0; 4], 3);
+    let _ = idx.search(&[0.0; 4], 3);
     assert!(
         idx.num_partitions() > 1,
         "crack_threshold=0 应触发 crack_all（实际 {} 分区）",

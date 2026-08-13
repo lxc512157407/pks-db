@@ -71,6 +71,10 @@ impl<'a> TypedColumnSlice<'a> {
             TypedColumnSlice::Str(d) => d.len(),
         }
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 use crate::error::{PksError, PksResult};
@@ -221,7 +225,7 @@ impl PaxBackend {
         // 攒批 + fsync 在此入口统一完成，单机/分布式走同一套逻辑。
         let wal = GroupCommitWal::new(WalConfig::new(dir.join("pax.wal")))?;
         let bitcask = BitcaskBackend::open_path(&dir)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            .map_err(std::io::Error::other)?;
         let backend = PaxBackend {
             tables: dashmap::DashMap::new(),
             gpu_router: GpuExecutorRouter::new(),
@@ -717,11 +721,7 @@ WalLsn(0),
         block_idx: usize,
         handle: crate::storage::tiered_store::BlockHandle,
     ) {
-        let delete_result = if let Some(ref persistence) = t.persistence {
-            Some(persistence.delete_block(table_name, block_idx, &handle))
-        } else {
-            None
-        };
+        let delete_result = t.persistence.as_ref().map(|persistence| persistence.delete_block(table_name, block_idx, &handle));
         if let Some(Err(e)) = delete_result {
             tracing::warn!(table = %table_name, block = block_idx, error = %e, "cold GC delete_block failed");
         } else if delete_result.is_some() {

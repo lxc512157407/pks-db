@@ -690,7 +690,7 @@ fn bug_hunt_score_threshold_boundary() {
         };
 
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
-        if score < 0.0 || score > 1.0 {
+        if !(0.0..=1.0).contains(&score) {
             println!("Extreme score {}: {:?}", score, result.is_ok());
         }
     }

@@ -120,7 +120,7 @@ fn test_storage_insert_various_numeric_types() {
     // Arrange: 准备各种数值类型的数据
     let mut data = std::collections::HashMap::new();
     data.insert("id".to_string(), serde_json::json!(42i64));
-    data.insert("score".to_string(), serde_json::json!(3.14159f64));
+    data.insert("score".to_string(), serde_json::json!(std::f64::consts::PI));
 
     // Act: 插入数据
     let result = backend.insert(&table_name, 42, data);
@@ -130,7 +130,7 @@ fn test_storage_insert_various_numeric_types() {
 
     // 验证数值精度
     let row = backend.get(&table_name, 42).unwrap().unwrap();
-    assert_eq!(row.get("score"), Some(&CompactValue::F64(3.14159)));
+    assert_eq!(row.get("score"), Some(&CompactValue::F64(std::f64::consts::PI)));
 }
 
 // ============================================================================
@@ -169,7 +169,7 @@ fn test_storage_count_operation() {
     for i in 1..=10 {
         let values = vec![
             CompactValue::I64(i),
-            CompactValue::String(format!("Item{}", i).into()),
+            CompactValue::String(format!("Item{}", i)),
         ];
         backend.insert_binary(&table_name, i, &values).unwrap();
     }
@@ -270,7 +270,7 @@ fn test_storage_high_throughput_insert() {
     for i in 1..=500 {
         let values = vec![
             CompactValue::I64(i),
-            CompactValue::String(format!("Item{}", i).into()),
+            CompactValue::String(format!("Item{}", i)),
         ];
 
         if backend.insert_binary(&table_name, i, &values).is_ok() {
@@ -294,7 +294,7 @@ fn test_storage_random_access_pattern() {
     for i in 1..=100 {
         let values = vec![
             CompactValue::I64(i),
-            CompactValue::String(format!("Data{}", i).into()),
+            CompactValue::String(format!("Data{}", i)),
         ];
         backend.insert_binary(&table_name, i, &values).unwrap();
     }
@@ -332,14 +332,12 @@ fn test_storage_special_characters_in_data() {
     let (backend, table_name) = setup_storage_with_table("special_test");
 
     // Arrange: 包含特殊字符的数据
-    let special_strings = vec![
-        "Hello\nWorld",
+    let special_strings = ["Hello\nWorld",
         "Tab\tSeparated",
         "Quote\"Test",
         "Back\\Slash",
         "Unicode中文",
-        "Emoji🎉",
-    ];
+        "Emoji🎉"];
 
     for (i, text) in special_strings.iter().enumerate() {
         let mut data = std::collections::HashMap::new();
@@ -390,11 +388,9 @@ fn test_storage_very_long_key() {
     match result {
         Ok(_) => {
             // 系统支持长键名
-            assert!(true);
         }
         Err(_) => {
             // 系统限制键名长度
-            assert!(true);
         }
     }
 }
@@ -517,13 +513,13 @@ fn test_storage_multiple_table_operations() {
             CompactValue::String("Data".into()),
         ];
         backend
-            .insert_binary(*table_name, (i + 1) as i64, &values)
+            .insert_binary(table_name, (i + 1) as i64, &values)
             .unwrap();
     }
 
     // Assert: 所有表的数据应独立
     for (i, table_name) in tables.iter().enumerate() {
-        let result = backend.get(*table_name, (i + 1) as i64);
+        let result = backend.get(table_name, (i + 1) as i64);
         assert!(result.is_ok());
         assert!(result.unwrap().is_some());
     }

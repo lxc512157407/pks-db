@@ -1,3 +1,4 @@
+#![allow(clippy::useless_vec)]
 //! 变异攻击 + 模糊测试 + 语义攻击
 //!
 //! **攻击策略**：
@@ -285,13 +286,11 @@ fn attack_type_confusion() {
     db.create_table(entity).expect("创建表失败");
 
     // 类型混淆攻击
-    let attacks = vec![
-        json!({"id": 1, "num": "not_a_number", "str": 123}),
+    let attacks = [json!({"id": 1, "num": "not_a_number", "str": 123}),
         json!({"id": "not_an_id", "num": 42, "str": "test"}),
         json!({"id": 1, "num": null, "str": null}),
         json!({"id": 1, "num": [1, 2, 3], "str": {"nested": "object"}}),
-        json!({"id": 1, "num": true, "str": false}),
-    ];
+        json!({"id": 1, "num": true, "str": false})];
 
     for (i, data) in attacks.iter().enumerate() {
         let result = db.execute(&DsqpRequest {
@@ -522,7 +521,7 @@ fn attack_update_primary_key() {
                 resp2.data.len()
             );
 
-            if resp1.data.len() > 0 && resp2.data.len() > 0 {
+            if !resp1.data.is_empty() && !resp2.data.is_empty() {
                 println!("BUG发现: 主键更新后产生了两条记录！");
             }
         }
@@ -743,7 +742,7 @@ fn attack_memory_boundary() {
     db.create_table(entity).expect("创建表失败");
 
     // 尝试插入接近内存限制的数据
-    let sizes = vec![1024, 10240, 102400, 1048576]; // 1KB, 10KB, 100KB, 1MB
+    let sizes = [1024, 10240, 102400, 1048576]; // 1KB, 10KB, 100KB, 1MB
 
     for (i, size) in sizes.iter().enumerate() {
         let data = "X".repeat(*size);
@@ -850,7 +849,7 @@ fn attack_field_name_mutation() {
     db.create_table(entity).expect("创建表失败");
 
     // 字段名变异
-    let mutations = vec![
+    let mutations = [
         json!({"ID": 1, "name": "test"}),  // 大写
         json!({"Id": 1, "name": "test"}),  // 混合大小写
         json!({"iD": 1, "name": "test"}),  // 混合大小写

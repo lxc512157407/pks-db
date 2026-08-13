@@ -434,7 +434,7 @@ fn intent_weights_predict_probabilities_bounded() {
     let fv = FeatureVector::from_query(&qf);
     let probs = iw.predict(&fv);
     for &p in &probs {
-        assert!(p >= 0.0 && p <= 1.0, "概率应在 [0,1]，实际 {}", p);
+        assert!((0.0..=1.0).contains(&p), "概率应在 [0,1]，实际 {}", p);
     }
 }
 

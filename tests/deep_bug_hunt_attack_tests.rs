@@ -120,7 +120,7 @@ fn create_test_db_for_bug_hunt() -> PksDb {
             ..Default::default()
         };
         db.execute(&insert)
-            .expect(&format!("insert user {} failed", i));
+            .unwrap_or_else(|_| panic!("insert user {} failed", i));
     }
 
     db
@@ -162,8 +162,9 @@ fn concurrent_update_same_primary_key() {
         .filter(|&b| b)
         .count();
 
-    // 验证：至少应该有一些操作成功，不应该panic或崩溃
-    assert!(success_count >= 0, "并发UPDATE不应该导致系统崩溃");
+    // 验证：所有线程已 join（无 panic）、不应崩溃；success_count 为 usize，天然 >= 0
+    // success_count 不再断言（被污染的 usize 比较），真正验证在下方数据确定性检查
+    let _ = success_count;
 
     // 验证：最终数据应该是确定的（不是undefined behavior）
     let db_guard = db.lock().unwrap();
@@ -312,9 +313,7 @@ fn update_primary_key_field() {
         let new_result = db.execute(&select_new);
 
         // 验证：不应该出现两个ID都能查到同一行的索引不一致bug
-        if old_result.is_ok() && new_result.is_ok() {
-            let old_data = old_result.unwrap();
-            let new_data = new_result.unwrap();
+        if let (Ok(old_data), Ok(new_data)) = (old_result, new_result) {
 
             // 检查是否都查到了数据（索引不一致bug）
             let old_has_data = old_data.total.unwrap_or(0) > 0;

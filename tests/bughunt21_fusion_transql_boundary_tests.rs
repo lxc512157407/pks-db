@@ -118,7 +118,7 @@ mod intent_weights_predict_tests {
         let sum: f32 = probs.iter().sum();
         assert!((sum - 1.0).abs() < 0.001, "概率和应为 1.0，实际 {}", sum);
         for (i, &p) in probs.iter().enumerate() {
-            assert!(p >= 0.0 && p <= 1.0, "概率[{}]={} 不在 [0,1]", i, p);
+            assert!((0.0..=1.0).contains(&p), "概率[{}]={} 不在 [0,1]", i, p);
         }
     }
 

@@ -243,20 +243,18 @@ impl ApproxCache {
 
     /// A41: 获取并更新命中次数 + 最后访问时间（LFU+LRU 组合）
     pub fn get_and_touch(&mut self, key: &str) -> Option<(Vec<u8>, u64)> {
-        if let Some(entry) = self.entries.get_mut(key) {
-            if entry.created_at.elapsed().as_secs() < entry.ttl_secs {
+        if let Some(entry) = self.entries.get_mut(key)
+            && entry.created_at.elapsed().as_secs() < entry.ttl_secs {
                 entry.hits += 1;
                 entry.last_access = Instant::now(); // A41: 更新 recency
                 let data = entry.data.clone();
                 let total = entry.total;
                 return Some((data, total));
             }
-        }
-        if let Some(entry) = self.entries.get(key) {
-            if entry.created_at.elapsed().as_secs() >= entry.ttl_secs {
+        if let Some(entry) = self.entries.get(key)
+            && entry.created_at.elapsed().as_secs() >= entry.ttl_secs {
                 self.entries.remove(key);
             }
-        }
         None
     }
 
@@ -270,8 +268,8 @@ impl ApproxCache {
         if self.max_entries == 0 {
             return;
         }
-        if self.entries.len() >= self.max_entries {
-            if let Some(evict_key) = self
+        if self.entries.len() >= self.max_entries
+            && let Some(evict_key) = self
                 .entries
                 .iter()
                 .min_by(|a, b| {
@@ -292,7 +290,6 @@ impl ApproxCache {
             {
                 self.entries.remove(&evict_key);
             }
-        }
         let now = Instant::now();
         self.entries.insert(
             key,

@@ -21,6 +21,7 @@ use pks_db::storage::value_compress::{compress, decompress};
 use pks_db::storage::zone_map::ZoneMap;
 use serde_json::{Value, json};
 
+#[allow(dead_code)]
 fn entry(table: &str) -> AuditEntry {
     AuditEntry {
         timestamp: "t".into(),
@@ -33,6 +34,10 @@ fn entry(table: &str) -> AuditEntry {
         trace_id: None,
         ip: None,
         extend: None,
+        record_type: "audit".into(),
+        old_value: None,
+        new_value: None,
+        prev_hash: None,
     }
 }
 
@@ -125,7 +130,6 @@ fn text_dedup_from_text_zero_bins_no_panic() {
 }
 
 /// 两个空文本 sketch 的 Jaccard 不变量。
-///
 /// 注意：`extract_shingles("", n)` 的设计契约是返回 `[""]`（单个空 shingle，
 /// 由 bughunt_extract_shingles_empty_text / extract_shingles_empty 锁定），
 /// 故 from_text("") 产生 1 个 bin 的非空 sketch，两个空文本 → 恒等 → sim = 1.0。
@@ -240,10 +244,11 @@ fn filter_deep_nesting_degrades_without_stack_overflow() {
 // ============================================================================
 
 fn select_req() -> DsqpRequest {
-    let mut r = DsqpRequest::default();
-    r.operation = DsqpOperation::Select;
-    r.table = "t".into();
-    r
+    DsqpRequest {
+        operation: DsqpOperation::Select,
+        table: "t".into(),
+        ..Default::default()
+    }
 }
 
 #[test]

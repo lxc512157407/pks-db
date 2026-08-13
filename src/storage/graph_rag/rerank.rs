@@ -177,6 +177,5 @@ pub(crate) fn has_path(kg: &KnowledgeGraph, start: &str, target: &str, max_depth
     false
 }
 
-#[cfg(test)]
-#[path = "rerank_tests.rs"]
-mod tests;
+// rerank_tests 已由 mod.rs 中的 `mod rerank_tests;` 声明，
+// 不再在此重复加载（clippy::duplicate_mod）

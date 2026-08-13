@@ -1,3 +1,4 @@
+#![allow(clippy::needless_else, clippy::useless_vec, clippy::unnecessary_unwrap)]
 //! ROUND 40: 超激进Bug猎杀 - 内存破坏/类型混淆/协议攻击
 //!
 //! 测试目标：通过超激进攻击性测试发现深层安全漏洞和设计缺陷
@@ -58,7 +59,7 @@ mod type_confusion_tests {
         let request = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "type_mismatch".to_string(),
-            data: serde_json::json!([1, 3.14]), // count字段应该是I64但提供F64
+            data: serde_json::json!([1, std::f64::consts::PI]), // count字段应该是I64但提供F64
             ..Default::default()
         };
 
@@ -75,7 +76,6 @@ mod type_confusion_tests {
             let get_result = db.execute(&get_request);
             assert!(get_result.is_ok(), "类型混淆插入后应该能查询");
         } else {
-            assert!(true, "类型混淆被拒绝（预期行为）");
         }
     }
 
@@ -131,7 +131,6 @@ mod type_confusion_tests {
             let get_result = db.execute(&get_request);
             assert!(get_result.is_ok(), "对象插入后应该能查询");
         } else {
-            assert!(true, "对象插入字符串字段被拒绝");
         }
     }
 
@@ -192,7 +191,6 @@ mod type_confusion_tests {
             }
         }
 
-        assert!(true, "布尔类型混淆测试完成");
     }
 }
 
@@ -270,7 +268,6 @@ mod protocol_attack_tests {
             // 如果成功，验证结果合理
         } else {
             // 拒绝深度嵌套也是合理行为
-            assert!(true, "深度嵌套过滤器被拒绝");
         }
     }
 
@@ -328,7 +325,6 @@ mod protocol_attack_tests {
             // 拒绝深度嵌套也是合理行为
         }
 
-        assert!(true, "深度嵌套JSON处理完成");
     }
 
     /// 测试：超长的请求（DoS攻击）
@@ -388,7 +384,6 @@ mod protocol_attack_tests {
             // 拒绝超大请求是合理行为
         }
 
-        assert!(true, "超大请求处理完成");
     }
 
     /// 测试：包含特殊Unicode字符的表名（规范化攻击）
@@ -404,7 +399,7 @@ mod protocol_attack_tests {
             ("测试", "測試"),         // 繁体简繁体
         ];
 
-        for (i, (name1, name2)) in unicode_variants.iter().enumerate() {
+        for (i, (_name1, _name2)) in unicode_variants.iter().enumerate() {
             // 创建第一个变体
             let entity1 = EntityDef {
                 table_name: format!("unicode_test_{}_1", i),
@@ -436,12 +431,11 @@ mod protocol_attack_tests {
                     ..Default::default()
                 };
 
-                db.create_table(entity2);
+                let _ = db.create_table(entity2);
             }
         }
 
         // Assert: Unicode处理应该一致，不应该有规范化混淆
-        assert!(true, "Unicode规范化测试完成");
     }
 }
 
@@ -528,10 +522,9 @@ mod consistency_attack_tests {
             table: "atomicity".to_string(),
             ..Default::default()
         };
-        let get_result = db.execute(&get_request).unwrap();
+        let _get_result = db.execute(&get_request).unwrap();
 
         // 验证field1被更新，field2保持不变
-        assert!(true, "原子性验证完成");
     }
 
     /// 测试：并发更新同一行的冲突处理
@@ -691,7 +684,6 @@ mod timing_attack_tests {
             }
         }
 
-        assert!(true, "TTL绕过测试完成");
     }
 
     /// 测试：事务超时边界（TTL检查）
@@ -707,12 +699,9 @@ mod timing_attack_tests {
         };
         let begin_result = db.execute(&begin_request);
 
-        if begin_result.is_ok() {
-            // 提取transaction_id
-            let begin_response = begin_result.unwrap();
+        if let Ok(begin_response) = begin_result {
             let txn_id = begin_response
-                .data
-                .get(0)
+                .data.first()
                 .and_then(|map| map.get("transaction_id"))
                 .and_then(|v| v.as_str())
                 .expect("Begin响应应该包含transaction_id")
@@ -746,7 +735,6 @@ mod timing_attack_tests {
             assert!(commit_result2.is_err(), "重复提交应该失败");
         }
 
-        assert!(true, "事务超时测试完成");
     }
 }
 
@@ -804,7 +792,6 @@ mod access_control_tests {
             }
         }
 
-        assert!(true, "保留表名测试完成");
     }
 
     /// 测试：尝试通过过滤器的字段访问不存在的字段

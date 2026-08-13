@@ -1,3 +1,4 @@
+#![allow(clippy::cognitive_complexity)]
 //! MCP handlers_helpers.rs 深度边界测试（铁律 29 阶段 2）
 //!
 //! 覆盖目标：

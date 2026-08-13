@@ -4,7 +4,7 @@
 /// 1. 外部极简：上层只需调用 execute(req) 即可完成所有操作
 /// 2. 内部智能：自动路由到最优执行路径（向量/文本/图/列存）
 /// 3. 模块化：每个功能模块独立文件，保持单文件 ≤300 行
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 #[cfg(feature = "distributed")]
 use std::sync::Arc;
 

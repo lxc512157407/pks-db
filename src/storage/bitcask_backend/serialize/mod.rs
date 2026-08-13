@@ -30,7 +30,7 @@ pub(crate) use row_codec::{
 };
 
 // 从 fast_scan 重导出
-pub(crate) use fast_scan::{deserialize_row_projected_opt, fast_scan_row};
+pub(crate) use fast_scan::deserialize_row_projected_opt;
 
 // 从 field_match 重导出
 pub(crate) use field_match::raw_field_matches_binary;

@@ -1,3 +1,5 @@
+#![allow(clippy::unnecessary_get_then_check)]
+#![allow(clippy::field_reassign_with_default)]
 //! engine + entity + mcp 模块阶段 2 深度加固测试（步骤 B 边界盲区 + 步骤 G 错误路径深度断言）
 //!
 //! 对标源文件：
@@ -557,7 +559,7 @@ fn graph_find_paths_skips_source_in_targets() {
 
     // Assert — source 自身应被跳过，仅返回 child 路径
     assert_eq!(paths.len(), 1, "source 自身应被跳过，仅保留可达目标");
-    assert!(paths.contains_key("child"), "应含 child 路径");
+    assert!(paths.get("child").is_some(), "应含 child 路径");
 }
 
 /// find_join_path 空图（无任何注册节点）查询返回 None。
@@ -670,7 +672,7 @@ fn entity_persist_save_load_roundtrip_restores_table_name() {
     let eg: Arc<DashMap<String, EntityDef>> = Arc::new(DashMap::new());
     let rg = Arc::new(RelationGraph::new());
     // register_entity 接收 &DashMap / &RelationGraph，需解引用 Arc
-    register_entity(&*eg, &*rg, make_simple_entity("persisted_table"));
+    register_entity(&eg, &rg, make_simple_entity("persisted_table"));
 
     // Act — 保存
     let save_result = pks_db::engine::entity_persist::save_entity_graph(&Some(dir.clone()), &eg);
@@ -684,7 +686,7 @@ fn entity_persist_save_load_roundtrip_restores_table_name() {
     // Assert
     assert!(load_result.is_ok(), "加载应成功");
     assert!(
-        eg2.contains_key("persisted_table"),
+        eg2.get("persisted_table").is_some(),
         "加载后应恢复表 persisted_table"
     );
 }

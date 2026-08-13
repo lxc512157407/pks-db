@@ -152,7 +152,6 @@ fn txn13_read_your_writes_after_delete() {
 
 /// TXN-14：emdb 的 closure-based `db.transaction(|tx| { ...; Ok(T) })` API 已随
 /// emdb crate 删除而移除。当前 PKS-DB 使用显式 begin → 操作 → commit/rollback API。
-///
 /// 本测试确认：显式 begin + 多步操作 + commit 后，所有操作可见（等价于
 /// closure 返回 Ok(()) 后全部提交）。
 #[test]
@@ -572,7 +571,6 @@ fn scenario2_rollback_cache_not_stale() {
 // ========================================================================
 
 /// 场景 4：事务中 insert 新 key + delete 已有 key → rollback，两个操作均回滚。
-///
 /// 注：同一 key 的 insert→delete 组合因 snapshot key 格式不同（"insert:T\x00K"
 /// vs "T\x00K"）导致 HashMap 迭代顺序决定最终状态，属已知实现限制。
 /// 此处用不同 key 避免该非确定性，测试组合操作的原子回滚语义。
@@ -608,7 +606,6 @@ fn scenario4_insert_then_delete_in_txn_rollback() {
 }
 
 /// 场景 4：预存数据 → delete 已有 key + insert 新 key → rollback，两个操作均回滚。
-///
 /// 注：同一 key 的 delete→insert 组合因 snapshot key 格式不同（"insert:T\x00K"
 /// vs "T\x00K"）导致 HashMap 迭代顺序决定最终状态，属已知实现限制。
 /// 此处用不同 key 避免该非确定性，测试组合操作的原子回滚语义。

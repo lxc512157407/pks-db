@@ -249,7 +249,7 @@ fn calculate_sample_size_small_population() {
 #[test]
 fn calculate_sample_size_normal() {
     let s = calculate_sample_size(0.95, 0.95, 1000);
-    assert!(s >= 30 && s <= 1000);
+    assert!((30..=1000).contains(&s));
 }
 
 #[test]

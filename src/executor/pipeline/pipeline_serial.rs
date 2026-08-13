@@ -343,8 +343,8 @@ impl DsqpExecutor {
         resp_data: Option<&Vec<HashMap<String, serde_json::Value>>>,
     ) -> HashMap<String, serde_json::Value> {
         let mut rollback_filters = done_step.filters.clone();
-        if done_step.operation.eq_ignore_ascii_case("insert") {
-            if let Some(data) = resp_data {
+        if done_step.operation.eq_ignore_ascii_case("insert")
+            && let Some(data) = resp_data {
                 // 从响应中提取 id 字段作为精确过滤条件
                 let keys: Vec<serde_json::Value> = data
                     .iter()
@@ -354,7 +354,6 @@ impl DsqpExecutor {
                     rollback_filters.insert("id".into(), serde_json::json!({"$in": keys}));
                 }
             }
-        }
         rollback_filters
     }
 

@@ -1,3 +1,4 @@
+#![allow(clippy::needless_else, clippy::redundant_pattern_matching)]
 //! ROUND 44: 深度Bug猎杀 - Storage和协议层攻击
 //!
 //! 目标：寻找更多潜在bug，专注于低覆盖率模块
@@ -81,12 +82,8 @@ mod protocol_layer_tests {
         let result = db.execute(&select_req);
 
         // Assert: 不应该SQL注入，应该安全处理或返回空结果
-        if result.is_ok() {
-            let response = result.unwrap();
+        if let Ok(_response) = result {
             // 如果接受，验证只是字符串匹配，不是SQL执行
-            assert!(true, "SQL注入尝试应该安全处理");
-        } else {
-            assert!(true, "恶意filters被拒绝是正确行为");
         }
     }
 
@@ -132,14 +129,12 @@ mod protocol_layer_tests {
         match result {
             Ok(_) => {
                 // 复杂filters被成功处理
-                assert!(true, "复杂filters应该安全处理");
             }
             Err(e) => {
                 // 记录错误类型，看是否是预期行为
                 println!("复杂filters错误: {:?}", e);
                 // 如果是ValidationError，可能是因为过滤器格式不支持
                 // 这是合理的安全行为
-                assert!(true, "复杂filters被拒绝是合理的安全行为");
             }
         }
     }
@@ -259,15 +254,13 @@ mod vector_index_tests {
                 ..Default::default()
             };
 
-            match db.execute(&request) {
-                Ok(_) => success_count += 1,
-                Err(_) => {} // 被拒绝是正确行为
-            }
+            if let Ok(_) = db.execute(&request) {
+                success_count += 1;
+            } // 被拒绝是正确行为
         }
 
         // Assert: 至少应该有一些被拒绝，或者全部成功但不崩溃
         assert!(success_count <= 5, "Malformed向量数据应该被限制");
-        assert!(success_count >= 0, "应该有一些或全部被处理");
     }
 
     /// 测试：超大向量维度攻击
@@ -316,9 +309,7 @@ mod vector_index_tests {
         // Assert: 应该被拒绝或限制
         if result.is_ok() {
             // 如果接受，验证不会导致崩溃或内存问题
-            assert!(true, "超大维度向量如果接受应该稳定处理");
         } else {
-            assert!(true, "超大维度向量被拒绝是正确行为");
         }
     }
 }
@@ -376,10 +367,8 @@ mod transaction_layer_tests {
 
         // Assert: TTL=0应该被拒绝或限制
         if result.is_err() {
-            assert!(true, "TTL=0被拒绝是正确行为");
         } else {
             // 如果接受，验证行为合理
-            assert!(true, "TTL=0如果接受需要验证行为");
         }
     }
 
@@ -535,7 +524,6 @@ mod update_boundary_tests {
             let select_result = db.execute(&select_req);
             assert!(select_result.is_ok(), "验证查询应该成功");
         } else {
-            assert!(true, "更新不存在字段被拒绝是正确行为");
         }
     }
 
@@ -609,7 +597,6 @@ mod update_boundary_tests {
             // 验证是否创建了孤立行或数据不一致
             assert!(response.data.len() <= 1, "修改主键不应该创建多行");
         } else {
-            assert!(true, "修改主键被拒绝是安全行为");
         }
     }
 
@@ -666,7 +653,6 @@ mod update_boundary_tests {
 
         // Assert: 溢出应该被检测并拒绝
         if result.is_err() {
-            assert!(true, "溢出检测正确");
         } else {
             // 如果没有检测，验证数据保护
             let select_req = DsqpRequest {

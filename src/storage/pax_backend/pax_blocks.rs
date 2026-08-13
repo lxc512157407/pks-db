@@ -51,7 +51,7 @@ fn typed_get_compact(data: &TypedColumn, row: usize) -> CompactValue {
             let buf = i4.buf();
             let byte_idx = row / 2;
             let packed = buf[byte_idx];
-            let nibble = if row % 2 == 0 {
+            let nibble = if row.is_multiple_of(2) {
                 (packed >> 4) & 0x0F
             } else {
                 packed & 0x0F
@@ -95,7 +95,7 @@ fn typed_get_compact(data: &TypedColumn, row: usize) -> CompactValue {
         TypedColumn::Json(v) => match v.get(row) {
             Some(b) => serde_json::from_slice::<Value>(b)
                 .map(CompactValue::Json)
-                .unwrap_or_else(|_| str_to_compact(&String::from_utf8_lossy(b).to_string())),
+                .unwrap_or_else(|_| str_to_compact(String::from_utf8_lossy(b).as_ref())),
             None => CompactValue::Null,
         },
         // 定点数 → I64（损失高位，一般够用）

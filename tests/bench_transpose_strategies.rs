@@ -1,3 +1,4 @@
+#![allow(clippy::cognitive_complexity)]
 //! 转置优化方案对比
 //!
 //! CompactValue = 32 字节 enum，1024行×20列 = 640KB，撑爆 L2 cache。
@@ -55,16 +56,16 @@ fn bench_transpose_strategies() {
             }
         }
         // pass 2: 逐列解码
-        for col_idx in 0..20 {
+        for (col_idx, col) in cols.iter().enumerate().take(20) {
             if col_idx < 10 {
                 let mut buf = Vec::with_capacity(n);
-                for v in &cols[col_idx] {
+                for v in col {
                     if let CompactValue::I64(x) = v { buf.push(*x); } else { buf.push(0); }
                 }
                 std::hint::black_box(buf);
             } else {
                 let mut buf = Vec::with_capacity(n);
-                for v in &cols[col_idx] {
+                for v in col {
                     if let CompactValue::F64(x) = v { buf.push(*x); } else { buf.push(0.0); }
                 }
                 std::hint::black_box(buf);

@@ -10,7 +10,7 @@ use pks_db::storage::alt_index::{
     AltIndex, AltIndexConfig, AltIndexManager, LinearSegment, gpl_segment,
 };
 use pks_db::storage::vector::{
-    CrackIvfConfig, CrackIvfIndex, DistanceMetric, IvfPqConfig, IvfPqIndex,
+    CrackIvfConfig, CrackIvfIndex, IvfPqConfig, IvfPqIndex,
 };
 
 // ═══════════════════════════════════════════════════════════════
@@ -122,7 +122,7 @@ fn ivfpq_train_then_insert_search() {
     assert_eq!(index.len(), 40);
 
     // 搜索
-    let results = index.search(&vec![5.0; 8], 3);
+    let results = index.search(&[5.0; 8], 3);
     assert!(!results.is_empty());
     assert!(results.len() <= 3);
 }
@@ -176,7 +176,7 @@ fn ivfpq_search_k_zero() {
     for (i, v) in data.iter().enumerate() {
         index.insert(i as u64, v.clone());
     }
-    let results = index.search(&vec![5.0; 8], 0);
+    let results = index.search(&[5.0; 8], 0);
     assert!(results.is_empty());
 }
 
@@ -217,7 +217,7 @@ fn ivfpq_search_tribase() {
     for (i, v) in data.iter().enumerate() {
         index.insert(i as u64, v.clone());
     }
-    let results = index.search_tribase(&vec![5.0; 8], 3);
+    let results = index.search_tribase(&[5.0; 8], 3);
     assert!(!results.is_empty());
     assert!(results.len() <= 3);
 }
@@ -242,7 +242,7 @@ fn ivfpq_search_tribase_empty() {
     let data: Vec<Vec<f32>> = (0..40).map(|i| vec![i as f32; 8]).collect();
     index.train(&data);
     // 不插入任何向量
-    assert!(index.search_tribase(&vec![5.0; 8], 3).is_empty());
+    assert!(index.search_tribase(&[5.0; 8], 3).is_empty());
 }
 
 #[test]

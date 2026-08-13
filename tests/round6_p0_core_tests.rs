@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 #![allow(clippy::cognitive_complexity)]
 //! Round 6: P0 核心模块测试
 //!
@@ -721,7 +722,7 @@ fn test_insert_preserves_provided_fields() {
         resp.data[0].get("email").unwrap().as_str().unwrap(),
         "bob@test.com"
     );
-    assert!(resp.data[0].contains_key("id"));
+    assert!(resp.data[0].get("id").is_some());
 }
 
 #[test]
@@ -742,7 +743,7 @@ fn test_insert_minimum_fields() {
         resp.data[0].get("name").unwrap().as_str().unwrap(),
         "Minimal"
     );
-    assert!(resp.data[0].contains_key("id"));
+    assert!(resp.data[0].get("id").is_some());
 }
 
 #[test]
@@ -1854,7 +1855,7 @@ fn test_extract_table_filters_single_format() {
     let mut filters = HashMap::new();
     filters.insert("name".to_string(), json!("Alice"));
     filters.insert("age".to_string(), json!(30));
-    let extracted = executor.extract_table_filters(&filters, "users");
+    let extracted = executor.extract_table_filters(&filters, "users").unwrap();
     assert_eq!(extracted.len(), 2);
     assert_eq!(extracted.get("name").unwrap().as_str().unwrap(), "Alice");
     assert_eq!(extracted.get("age").unwrap().as_i64().unwrap(), 30);

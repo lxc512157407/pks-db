@@ -1,3 +1,4 @@
+#![allow(clippy::field_reassign_with_default)]
 //! executor 模块覆盖率补充测试 - 针对 <98% 覆盖率文件
 //!
 //! 目标：executor 模块当前 65.24% 覆盖率（5101/7819 行）
@@ -68,7 +69,6 @@ fn create_simple_table(db: &PksDb, name: &str) {
 // ============================================================================
 
 /// 测试 actuate 失败时的错误处理
-///
 /// **目标**：覆盖 actuate_helpers.rs 中 HTTP 失败路径
 /// actuate_helpers.rs 有 53.3% 覆盖率，主要缺失的是 HTTP 错误路径
 #[test]
@@ -188,7 +188,6 @@ fn test_actuate_invalid_parameters() {
 // ============================================================================
 
 /// 测试 agent_memory 的降级路径
-///
 /// **目标**：覆盖 agent_memory.rs 中未覆盖的降级路径
 /// 根据 test-willing.md，未覆盖分支为 execute_recall 降级路径 tracing::warn
 #[test]
@@ -293,7 +292,6 @@ fn test_agent_memory_forget_operation() {
 // ============================================================================
 
 /// 测试 dispatch 对各种复杂场景的处理
-///
 /// **目标**：补充 dispatch.rs 的未覆盖路径
 #[test]
 fn test_dispatch_complex_operation_combinations() {
@@ -394,7 +392,6 @@ fn test_dispatch_default_parameters() {
 // ============================================================================
 
 /// BUG HUNT #16: 测试空图的 BFS 查找
-///
 /// **潜在Bug**: 空关系图中查找路径可能返回意外结果
 #[test]
 fn bug_graph_empty_graph_path_finding() {
@@ -413,7 +410,6 @@ fn bug_graph_empty_graph_path_finding() {
 }
 
 /// BUG HUNT #17: 测试单节点图的 BFS 查找
-///
 /// **潜在Bug**: 单节点图中查找自己和其他节点可能有问题
 #[test]
 fn bug_graph_single_node_scenarios() {
@@ -461,7 +457,6 @@ fn bug_graph_single_node_scenarios() {
 }
 
 /// BUG HUNT #18: 测试有环图的 BFS 查找
-///
 /// **潜在Bug**: 图中存在环时，BFS 可能陷入死循环或返回错误路径
 #[test]
 fn bug_graph_cyclic_graph_handling() {
@@ -538,7 +533,6 @@ fn bug_graph_cyclic_graph_handling() {
 }
 
 /// BUG HUNT #19: 测试 via 消歧逻辑的边界情况
-///
 /// **潜在Bug**: via 参数处理可能有逻辑错误，导致路径选择错误
 #[test]
 fn bug_graph_via_disambiguation_edge_cases() {
@@ -602,7 +596,6 @@ fn bug_graph_via_disambiguation_edge_cases() {
 }
 
 /// BUG HUNT #20: 测试多目标路径查找的并发安全性
-///
 /// **潜在Bug**: find_join_paths 在多个目标时可能有竞态条件
 #[test]
 fn bug_graph_multi_target_concurrent_safety() {
@@ -677,7 +670,6 @@ fn bug_graph_multi_target_concurrent_safety() {
 // ============================================================================
 
 /// BUG HUNT #22: 测试 filter 解析的深度限制
-///
 /// **潜在Bug**: parse_filter 对深度嵌套的结构可能有栈溢出或逻辑错误
 #[test]
 fn bug_protocol_filter_deep_nesting() {
@@ -697,7 +689,6 @@ fn bug_protocol_filter_deep_nesting() {
 }
 
 /// BUG HUNT #23: 测试 validate 对极端参数的处理
-///
 /// **潜在Bug**: validate 对极端参数可能有问题
 #[test]
 fn bug_protocol_validate_extreme_parameters() {
@@ -725,7 +716,6 @@ fn bug_protocol_validate_extreme_parameters() {
 }
 
 /// BUG HUNT #24: 测试特殊字符和 Unicode 的处理
-///
 /// **潜在Bug**: filter 中的特殊字符、Unicode、控制字符可能被错误处理
 #[test]
 fn bug_protocol_special_characters_handling() {

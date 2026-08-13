@@ -16,7 +16,7 @@ impl BitcaskBackend {
         // 此处不在 storage 层重复检查，避免与 storage 层 entity_graph 同步时序冲突引发回归。
         // 注意：此处不提前走 record_cache 短路返回。record_cache 仅由 get/insert/update 维护，
         // 对 scan 场景不完整（scan 本身不写 cache），短路会丢行。
-        let shared_fn = get_field_names(table, &self.entity_graph_arc());
+        let _shared_fn = get_field_names(table, &self.entity_graph_arc());
         let capacity = self.engine.count(table).unwrap_or(0) as usize;
         if capacity == 0 {
             return Ok(Vec::new());
@@ -32,11 +32,10 @@ impl BitcaskBackend {
         // 遗漏 V3（schema-aware 无 tag）数据。
         self.engine
             .for_each_value(table, |value_bytes| {
-                if let Ok(plain) = self.open_value_bytes(value_bytes) {
-                    if let Some(row) = deserialize_row_with_graph(&plain, table, &self.entity_graph_arc()) {
+                if let Ok(plain) = self.open_value_bytes(value_bytes)
+                    && let Some(row) = deserialize_row_with_graph(&plain, table, &self.entity_graph_arc()) {
                         rows.push(row);
                     }
-                }
             })
             .map_err(|e| PksError::StorageError(e.to_string()))?;
         rows.sort_unstable_by_key(|r| r.key);
@@ -79,11 +78,10 @@ impl BitcaskBackend {
         // 与 scan_impl 保持一致，基于 live value 视图投影，避免 direct index 旧 offset 漏读。
         self.engine
             .for_each_value(table, |value_bytes| {
-                if let Ok(plain) = self.open_value_bytes(value_bytes) {
-                    if let Some(row) = deserialize_row_projected_opt(&plain, sf, fi, pf) {
+                if let Ok(plain) = self.open_value_bytes(value_bytes)
+                    && let Some(row) = deserialize_row_projected_opt(&plain, sf, fi, pf) {
                         rows.push(row);
                     }
-                }
             })
             .map_err(|e| PksError::StorageError(e.to_string()))?;
         rows.sort_unstable_by_key(|r| r.key);
@@ -91,11 +89,10 @@ impl BitcaskBackend {
     }
 
     pub(crate) fn scan_raw_impl(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
-        if self.secure_provider.read().is_none() {
-            if let Ok(result) = self.engine.scan_raw_direct(table) {
+        if self.secure_provider.read().is_none()
+            && let Ok(result) = self.engine.scan_raw_direct(table) {
                 return Ok(result);
             }
-        }
         let mut result: Vec<(i64, Vec<u8>)> = Vec::new();
         self.engine
             .for_each_value(table, |value_bytes| {
@@ -125,13 +122,11 @@ impl BitcaskBackend {
                         let raw = value_bytes[9..].to_vec();
                         result.push((key, raw));
                     }
-                } else if !value_bytes.is_empty() {
-                    if let Ok(val) = serde_json::from_slice::<serde_json::Value>(value_bytes) {
-                        if let Some(key) = val.get("key").and_then(|k| k.as_i64()) {
+                } else if !value_bytes.is_empty()
+                    && let Ok(val) = serde_json::from_slice::<serde_json::Value>(value_bytes)
+                        && let Some(key) = val.get("key").and_then(|k| k.as_i64()) {
                             result.push((key, value_bytes.to_vec()));
                         }
-                    }
-                }
             })
             .map_err(|e| PksError::StorageError(e.to_string()))?;
         result.sort_unstable_by_key(|(k, _)| *k);
@@ -144,11 +139,10 @@ impl BitcaskBackend {
     pub(crate) fn scan_raw_fmt_impl(&self, table: &str) -> PksResult<Vec<(i64, u8, Vec<u8>)>> {
         // rotate 专用路径：key_index 是 HashMap，block 内 key 不需要排序。
         // 去掉 sort 省 O(N log N)，10 万行约省 15-30ms。
-        if self.secure_provider.read().is_none() {
-            if let Ok(result) = self.engine.scan_raw_fmt_direct(table) {
+        if self.secure_provider.read().is_none()
+            && let Ok(result) = self.engine.scan_raw_fmt_direct(table) {
                 return Ok(result);
             }
-        }
         let mut result: Vec<(i64, u8, Vec<u8>)> = Vec::new();
         self.engine
             .for_each_value(table, |value_bytes| {
@@ -158,14 +152,12 @@ impl BitcaskBackend {
                     && (value_bytes[0] == crate::storage::bitcask::format::FORMAT_BINCODE
                         || value_bytes[0] == crate::storage::bitcask::format::FORMAT_V2)
                     && value_bytes.len() > 9
-                {
-                    if let Ok(key_bytes) = value_bytes[1..9].try_into() {
+                    && let Ok(key_bytes) = value_bytes[1..9].try_into() {
                         let key = i64::from_le_bytes(key_bytes);
                         let fmt = value_bytes[0];
                         let raw = value_bytes[9..].to_vec();
                         result.push((key, fmt, raw));
                     }
-                }
             })
             .map_err(|e| PksError::StorageError(e.to_string()))?;
         Ok(result)

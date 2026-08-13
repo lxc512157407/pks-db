@@ -11,7 +11,6 @@
 //! 8. 错误恢复边界：Result 类型的处理
 
 use crate::error::{PksError, PksResult};
-use std::sync::Arc;
 use std::error::Error;
 use std::io;
 
@@ -300,7 +299,7 @@ fn test_result_ok() {
     let result: PksResult<i32> = Ok(42);
 
     assert!(result.is_ok(), "应该是 Ok");
-    assert_eq!(result.unwrap(), 42, "值应该正确");
+    assert_eq!(result.ok(), Some(42), "值应该正确");
 }
 
 #[test]
@@ -310,7 +309,10 @@ fn test_result_err() {
 
     assert!(result.is_err(), "应该是 Err");
 
-    let error = result.unwrap_err();
+    let error = match result {
+        Err(e) => e,
+        Ok(_) => unreachable!("应该是 Err"),
+    };
     let display = format!("{}", error);
     assert!(display.contains("无效的 DSQP 操作"), "错误消息应该正确");
 }

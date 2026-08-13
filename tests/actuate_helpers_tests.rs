@@ -176,7 +176,6 @@ fn webhook_http_empty_host_rejected() {
 // =========================================================================
 
 /// HTTPS URL 在未启用 remote-embed feature 时应返回 Internal error。
-///
 /// 覆盖 actuate_helpers.rs 第 59-65 行：
 /// `#[cfg(not(feature = "remote-embed"))]` 分支返回明确错误。
 #[test]
@@ -251,7 +250,6 @@ fn webhook_null_payload_handled_gracefully() {
 // =========================================================================
 
 /// trigger 执行应调用 now_secs() 填充 fired_at 字段。
-///
 /// 覆盖 actuate_helpers.rs 第 11-16 行（now_secs 函数体）。
 #[test]
 fn trigger_execution_invokes_now_secs() {
@@ -282,7 +280,6 @@ fn trigger_execution_invokes_now_secs() {
 // =========================================================================
 
 /// HTTP URL 含端口和路径时 parse_http_url 应正确解析，TCP 连接不可达端口失败。
-///
 /// 覆盖 actuate_helpers.rs 第 19-36 行（parse_http_url 有端口+路径分支）
 /// 及第 68-82 行（HTTP 请求构建 + TCP 连接失败）。
 #[test]
@@ -299,7 +296,6 @@ fn webhook_http_with_port_and_path_parses_then_connection_fails() {
 }
 
 /// HTTP URL 无路径时 parse_http_url 使用默认路径 "/"。
-///
 /// 覆盖 parse_http_url 第 22-23 行（None 路径分支）。
 #[test]
 fn webhook_http_no_path_defaults_to_root() {
@@ -315,7 +311,6 @@ fn webhook_http_no_path_defaults_to_root() {
 }
 
 /// HTTP URL 含超出 u16 范围的端口号时 parse_http_url 端口解析失败返回 None。
-///
 /// 覆盖 parse_http_url 第 27 行（parse::<u16>().ok()? 失败分支）。
 #[test]
 fn webhook_http_invalid_port_number_rejected() {

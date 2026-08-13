@@ -641,7 +641,7 @@ fn data_with_various_json_types_returns_table_error() {
         "data": {
             "string_field": "text",
             "number_field": 42,
-            "float_field": 3.14,
+            "float_field": std::f64::consts::PI,
             "bool_field": true,
             "null_field": null,
             "array_field": [1, 2, 3],

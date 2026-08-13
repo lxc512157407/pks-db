@@ -392,6 +392,7 @@ mod override_types {
             gc_threshold_regions: Some(8),
             flush_interval_ms: Some(50),
             batch_buffer_kb: Some(64),
+            ..Default::default()
         };
         let cloned = original.clone();
         assert_eq!(original, cloned);
@@ -422,6 +423,7 @@ mod override_types {
             gc_threshold_regions: Some(16),
             flush_interval_ms: Some(100),
             batch_buffer_kb: Some(128),
+            ..Default::default()
         };
         assert_binary_roundtrip(&original);
     }
@@ -494,13 +496,13 @@ mod override_types {
     #[test]
     fn hnsw_override_clone_preserves_f64_level_mult() {
         let original = HnswConfigOverride {
-            level_mult: Some(2.71828_f64),
+            level_mult: Some(std::f64::consts::E),
             ..Default::default()
         };
         let cloned = original.clone();
         assert_eq!(original, cloned);
         assert!(
-            (cloned.level_mult.unwrap() - 2.71828_f64).abs() < f64::EPSILON,
+            (cloned.level_mult.unwrap() - std::f64::consts::E).abs() < f64::EPSILON,
             "f64 level_mult 应在 Clone 后精确保留"
         );
     }
@@ -1163,6 +1165,7 @@ mod subconfigs {
             gc_threshold_regions: 8,
             flush_interval_ms: 50,
             batch_buffer_kb: 512,
+            ..Default::default()
         };
         let json = serde_json::to_string(&original).expect("序列化失败");
         let restored: BitcaskConfig = serde_json::from_str(&json).expect("反序列化失败");
@@ -1467,8 +1470,10 @@ mod subconfigs {
     /// PartialEq 在字段不同时返回 false（负面断言）
     #[test]
     fn subconfigs_partial_eq_detects_field_differences() {
-        let mut modified = BitcaskConfig::default();
-        modified.region_size_mb = 999;
+        let modified = BitcaskConfig {
+            region_size_mb: 999,
+            ..Default::default()
+        };
         assert_ne!(
             modified,
             BitcaskConfig::default(),

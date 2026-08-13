@@ -1,5 +1,4 @@
 /// pipeline_core/builder.rs 覆盖率测试
-///
 /// 覆盖：PipelineConfig / PipelineBuilder / DynPipeline 全部公开方法
 use pks_db::storage::bitcask::core::BitcaskCore;
 use pks_db::storage::core::StorageCore;
@@ -622,7 +621,7 @@ fn rle_compressor_direct_compress_decompress() {
 /// RleCompressor Default == new()
 #[test]
 fn rle_compressor_default_equals_new() {
-    let d = RleCompressor::default();
+    let d = RleCompressor;
     let n = RleCompressor::new();
     // 验证行为一致
     assert_eq!(d.compress(b"XX").unwrap(), n.compress(b"XX").unwrap());

@@ -112,11 +112,10 @@ fn phase_columnar_vectorized() {
     let mut filtered: Vec<String> = Vec::new();
     let product_iter = table.scan_column("product");
     for (prod, qty) in product_iter.iter().zip(quantities.iter()) {
-        if let (ColumnValue::Str(p), ColumnValue::I64(q)) = (prod, qty) {
-            if *q >= 30 {
+        if let (ColumnValue::Str(p), ColumnValue::I64(q)) = (prod, qty)
+            && *q >= 30 {
                 filtered.push(format!("{} (qty={})", p, q));
             }
-        }
     }
     println!("\n   🔬 过滤 quantity >= 30:");
     for f in &filtered {
@@ -183,7 +182,7 @@ fn phase_graph_rag() {
             ..Default::default()
         };
         let insert_resp = executor.execute_graph_rag_insert(&insert_req).expect("graph_rag_insert 失败");
-        println!("   ✅ 插入 doc_id={}: entities={}", doc_id, insert_resp.data.get(0).and_then(|d| d.get("entity_count")).unwrap_or(&json!(0)));
+        println!("   ✅ 插入 doc_id={}: entities={}", doc_id, insert_resp.data.first().and_then(|d| d.get("entity_count")).unwrap_or(&json!(0)));
     }
 
     // 2. 批量语义搜索（模拟 3 个并发查询）

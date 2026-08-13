@@ -1,3 +1,4 @@
+#![allow(clippy::doc_lazy_continuation, clippy::doc_overindented_list_items)]
 //! Phase 4 崩溃恢复集成测试。
 //!
 //! 验证 ACID Atomicity/Durability 跨重启：
@@ -13,10 +14,10 @@
 //! 仍能正确回滚（这是崩溃恢复最严格的验证）。
 //!
 //! entity_graph / create_table 说明：
-//!   - 首次会话：open_with_graph（空 graph）→ create_table（注册 namespace + schema）
-//!   - 重启后会话：open_with_graph（注入 schema 用于反序列化），不调用 create_table
-//!     （engine.recover_runtime_state 已从 journal 恢复 namespace，再次 create_table 会
-//!      触发 ValidationError「表已存在」）。
+//! - 首次会话：open_with_graph（空 graph）→ create_table（注册 namespace + schema）
+//! - 重启后会话：open_with_graph（注入 schema 用于反序列化），不调用 create_table
+//!   （engine.recover_runtime_state 已从 journal 恢复 namespace，再次 create_table 会
+//!    触发 ValidationError「表已存在」）。
 
 use dashmap::DashMap;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};

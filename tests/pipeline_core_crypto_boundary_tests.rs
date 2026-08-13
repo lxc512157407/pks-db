@@ -1,4 +1,5 @@
 //! CryptoLayer 边界值与异常值测试
+#![allow(deprecated)]
 //!
 //! 遵循铁律 29 阶段 2 要求：
 //! - 覆盖所有边界条件（0 / MAX / MIN / 空 / 超界）
@@ -11,7 +12,6 @@
 //! - CryptoLayer 一致性：put/get 循环一致性
 
 use pks_db::storage::core::StorageCore;
-use pks_db::storage::pipeline_core::crypto;
 use pks_db::storage::pipeline_core::crypto::{
     CryptoLayer, Encryptor, PassthroughEncryptor, Sm4CbcEncryptor, XorEncryptor,
 };
@@ -199,7 +199,7 @@ fn xor_encryptor_decrypt_empty() {
 fn sm4_encryptor_invalid_key_length_returns_error() {
     // Arrange
     let short_key = vec![0u8; 15]; // 15 字节
-    let mut iv = [0u8; 16];
+    let iv = [0u8; 16];
 
     // Act
     let result = Sm4CbcEncryptor::new(&short_key, &iv);

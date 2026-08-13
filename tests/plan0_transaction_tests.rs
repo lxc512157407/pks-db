@@ -15,7 +15,9 @@
 use pks_db::entity::EntityDef;
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pks_backend::StorageBackend;
-use pks_db::storage::wal::{GroupCommitWal, WalConfig, WalEntry, WalOpType, WalReader};
+use pks_db::storage::wal::{
+    GroupCommitWal, TxnId, WalConfig, WalEntry, WalLsn, WalOpType, WalReader,
+};
 use std::io::ErrorKind;
 use std::time::Duration;
 
@@ -97,8 +99,8 @@ fn wal_replay_round_trip_preserves_all_op_types() {
     ];
     let mut expected: Vec<(WalOpType, u64, i64, Vec<u8>)> = Vec::new();
     for (op, key, data) in &cases {
-        let entry = WalEntry::new(0, 0, 0, *op, "replay_tbl".to_string(), *key, data.clone());
-        let entry = WalEntry::new(0, 0, 0, *op, "replay_tbl".to_string(), *key, data.clone());
+        let _entry = WalEntry::new(WalLsn::new(0), TxnId::new(0), WalLsn::new(0), *op, "replay_tbl".to_string(), *key, data.clone());
+        let entry = WalEntry::new(WalLsn::new(0), TxnId::new(0), WalLsn::new(0), *op, "replay_tbl".to_string(), *key, data.clone());
         // write 内部会覆盖 lsn/checksum，返回真实分配的 lsn
         let lsn = wal.write(entry).expect("WAL 写入失败");
         expected.push((*op, lsn, *key, data.clone()));
@@ -115,7 +117,7 @@ fn wal_replay_round_trip_preserves_all_op_types() {
     for (i, entry) in read_back.iter().enumerate() {
         let (op, lsn, key, data) = &expected[i];
         assert_eq!(entry.op_type, *op, "第 {} 条 op_type 不一致", i);
-        assert_eq!(entry.lsn, *lsn, "第 {} 条 lsn 不一致", i);
+        assert_eq!(entry.lsn.get(), *lsn, "第 {} 条 lsn 不一致", i);
         assert_eq!(entry.table, "replay_tbl", "第 {} 条 table 不一致", i);
         assert_eq!(entry.key, *key, "第 {} 条 key 不一致", i);
         assert_eq!(entry.data, *data, "第 {} 条 data 不一致", i);

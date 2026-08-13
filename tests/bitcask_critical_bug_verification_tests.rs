@@ -1,3 +1,4 @@
+#![allow(clippy::single_match)]
 //! bitcask 模块深度Bug猎杀测试
 //!
 //! **攻击方向**：

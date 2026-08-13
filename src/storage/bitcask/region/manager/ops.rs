@@ -181,13 +181,12 @@ impl RegionManager {
                 } else {
                     parse_value_to_json(value, None)
                 };
-                if let Some(row) = parsed {
-                    if let Some(obj) = row.as_object() {
+                if let Some(row) = parsed
+                    && let Some(obj) = row.as_object() {
                         for (field, val) in obj {
                             meta.update_field(ns_id, field, val);
                         }
                     }
-                }
             }
             Ok(_) => {}
             Err(e) => {

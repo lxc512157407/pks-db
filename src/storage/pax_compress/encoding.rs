@@ -118,11 +118,10 @@ fn choose_i64_encoding(values: &[Option<i64>]) -> ColumnEncoding {
     // 如果列有 Null，non_null 上的 delta 范围检查不覆盖实际编码。
     // 正确做法：有 Null 的列不用 Delta（避免 Null↦0 导致的差值越界）。
     let has_null = non_null.len() < values.len();
-    if !has_null {
-        if let Some(ColumnEncoding::Delta) = delta_encoding(&non_null) {
+    if !has_null
+        && let Some(ColumnEncoding::Delta) = delta_encoding(&non_null) {
             return ColumnEncoding::Delta;
         }
-    }
 
     // 3. Bit-Packing：值域范围
     if let Some(ColumnEncoding::BitPack) = bitpack_encoding(&non_null) {
@@ -534,7 +533,7 @@ fn decode_dictionary(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
         if is_null {
             values.push(ColumnValue::Null);
         } else if idx < dict.len() {
-            values.push(ColumnValue::Str(dict[idx].clone().into()));
+            values.push(ColumnValue::Str(dict[idx].clone()));
         } else {
             values.push(ColumnValue::Null);
         }
@@ -603,7 +602,7 @@ fn decode_single_value(data: &[u8], pos: usize) -> io::Result<(ColumnValue, usiz
                 return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "Str data"));
             }
             let s = String::from_utf8_lossy(&data[pos + 5..pos + 5 + len]).into_owned();
-            ColumnValue::Str(s.into())
+            ColumnValue::Str(s)
         }
         0x04 => {
             if pos + 2 > data.len() {

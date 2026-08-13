@@ -317,7 +317,6 @@ fn sum_on_empty_group_returns_null() {
 }
 
 /// SUM 不存在的字段时，有行但 numeric_field 全返回 None → 真正触发 L71-73 空值分支。
-///
 /// 与 sum_on_empty_group_returns_null 的区别：后者空表不进入聚合计算（groups 为空）；
 /// 本测试表有 4 行，进入 compute_agg_value_generic 但 values 为空 → 返回 Null。
 #[test]

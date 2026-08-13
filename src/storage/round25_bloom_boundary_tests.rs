@@ -9,7 +9,6 @@
 //! 6. 序列化/反序列化往返一致性
 
 use crate::storage::bloom::{BloomFilter, FieldBloomFilters};
-use std::sync::Arc;
 use serde_json::{from_value, to_value};
 
 #[test]
@@ -223,9 +222,8 @@ fn test_bloom_count_overflow() {
         bf.insert(format!("key_{}", simple_random()).as_bytes());
     }
 
-    // 验证 count 不会溢出导致 panic
-    let count = bf.count();
-    assert!(count <= u32::MAX, "count 不应该超过 u32::MAX");
+    // 验证 count 不会溢出导致 panic（count 返回 u32，天然 <= u32::MAX；不 panic 即通过）
+    let _ = bf.count();
 }
 
 #[test]

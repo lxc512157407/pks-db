@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 //! Storage 核心数据结构边界值与异常值测试
 //!
 //! 覆盖以下模块的边界场景和错误路径：
@@ -768,7 +769,7 @@ fn bloom_field_filters_single_field() {
     assert!(fbf.has_field("test_field"));
     assert_eq!(fbf.fields(), vec!["test_field"]);
     assert!(fbf.might_contain("test_field", "test_value"));
-    assert!(fbf.get("test_field").is_some());
+    assert!(fbf.has_field("test_field"));
 }
 
 // ========================================================================
@@ -876,7 +877,7 @@ fn field_index_get_ne_zero_max() {
 // Proptest 不变量测试
 // ========================================================================
 
-/// Bitmap 不变量：set(x) 后 get(x) 永远 = true
+// Bitmap 不变量：set(x) 后 get(x) 永远 = true
 proptest! {
     #[test]
     fn proptest_bitmap_set_get_roundtrip(pos in 0u32..10000) {
@@ -886,7 +887,7 @@ proptest! {
     }
 }
 
-/// Bitmap 不变量：or 操作交换律 a.or(b) == b.or(a)
+// Bitmap 不变量：or 操作交换律 a.or(b) == b.or(a)
 proptest! {
     #[test]
     fn proptest_bitmap_or_commutative(
@@ -913,7 +914,7 @@ proptest! {
     }
 }
 
-/// Bitmap 不变量：and 操作单调性 a.and(b).popcount() ≤ a.popcount()
+// Bitmap 不变量：and 操作单调性 a.and(b).popcount() ≤ a.popcount()
 proptest! {
     #[test]
     fn proptest_bitmap_and_monotonic(
@@ -940,7 +941,7 @@ proptest! {
     }
 }
 
-/// BloomFilter 不变量：插入的 key 永远能查到（无假阴性）
+// BloomFilter 不变量：插入的 key 永远能查到（无假阴性）
 proptest! {
     #[test]
     fn proptest_bloom_no_false_negatives(keys in proptest::collection::vec("[a-z]{0,20}", 1..50)) {
@@ -956,7 +957,7 @@ proptest! {
     }
 }
 
-/// 编解码不变量：encode → decode roundtrip 不变（对于简单类型）
+// 编解码不变量：encode → decode roundtrip 不变（对于简单类型）
 proptest! {
     #[test]
     fn proptest_codec_roundtrip_i64(val in any::<i64>()) {

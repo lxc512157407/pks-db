@@ -353,13 +353,11 @@ impl PluginRegistry {
             .read()
             .map_err(|_| crate::error::PksError::DatabaseError("registry lock poisoned".into()))?;
         for plugin in guard.values() {
-            if plugin.category() == PluginCategory::Storage {
-                if let Some(se) = plugin.as_storage_engine() {
-                    if se.engine_type() == engine_type {
+            if plugin.category() == PluginCategory::Storage
+                && let Some(se) = plugin.as_storage_engine()
+                    && se.engine_type() == engine_type {
                         return se.create_memory_backend();
                     }
-                }
-            }
         }
         Err(crate::error::PksError::DatabaseError(format!(
             "存储引擎 '{engine_type}' 未注册"
@@ -377,13 +375,11 @@ impl PluginRegistry {
             .read()
             .map_err(|_| crate::error::PksError::DatabaseError("registry lock poisoned".into()))?;
         for plugin in guard.values() {
-            if plugin.category() == PluginCategory::Storage {
-                if let Some(se) = plugin.as_storage_engine() {
-                    if se.engine_type() == engine_type {
+            if plugin.category() == PluginCategory::Storage
+                && let Some(se) = plugin.as_storage_engine()
+                    && se.engine_type() == engine_type {
                         return se.create_persistent_backend(path);
                     }
-                }
-            }
         }
         Err(crate::error::PksError::DatabaseError(format!(
             "存储引擎 '{engine_type}' 未注册"

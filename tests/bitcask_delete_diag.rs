@@ -2,7 +2,6 @@ use pks_db::storage::bitcask::format;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::BufReader;
-use std::path::Path;
 
 #[test]
 fn bitcask_direct_delete_then_reopen() {
@@ -10,21 +9,21 @@ fn bitcask_direct_delete_then_reopen() {
     let path = dir.path().join("bitcask_direct.pksdb");
     let db = pks_db::PksDb::open_path(&path).expect("open failed");
     db.create_table(pks_db::entity::EntityDef {
-        name: "kv".into(),
+        table_name: "kv".into(),
         fields: vec![
-            pks_db::entity::FieldDef { name: "id".into(), field_type: pks_db::entity::FieldType::I64, nullable: false },
-            pks_db::entity::FieldDef { name: "val".into(), field_type: pks_db::entity::FieldType::I64, nullable: true },
+            pks_db::entity::FieldDef { name: "id".into(), field_type: pks_db::entity::FieldType::I64, nullable: false, ..Default::default() },
+            pks_db::entity::FieldDef { name: "val".into(), field_type: pks_db::entity::FieldType::I64, nullable: true, ..Default::default() },
         ],
-        primary_key: Some("id".into()),
+        ..Default::default()
     }).expect("create_table failed");
 
-    db.insert("kv", 2, HashMap::from([("val".into(), serde_json::json!(20))])).expect("insert failed");
+    db.storage_handle().insert("kv", 2, HashMap::from([("val".into(), serde_json::json!(20))])).expect("insert failed");
     let before = db.storage_handle().get("kv", 2).expect("get before delete");
-    println!("before delete: {:?}", before.map(|r| r.values.get(1)));
-    db.delete("kv", 2).expect("delete failed");
+    println!("before delete: {:?}", before.as_ref().map(|r| r.values.get(1)));
+    db.storage_handle().delete("kv", 2).expect("delete failed");
 
     let after = db.storage_handle().get("kv", 2).expect("get after delete");
-    println!("after delete (before flush): {:?}", after.map(|r| r.values.get(1)));
+    println!("after delete (before flush): {:?}", after.as_ref().map(|r| r.values.get(1)));
 
     db.flush().expect("flush failed");
     drop(db);
@@ -56,6 +55,6 @@ fn bitcask_direct_delete_then_reopen() {
 
     let db2 = pks_db::PksDb::open_path(&path).expect("reopen failed");
     let after_reopen = db2.storage_handle().get("kv", 2).expect("get after reopen");
-    println!("after reopen: {:?}", after_reopen.map(|r| r.values.get(1)));
+    println!("after reopen: {:?}", after_reopen.as_ref().map(|r| r.values.get(1)));
     assert!(after_reopen.is_none(), "key=2 should be deleted after reopen");
 }

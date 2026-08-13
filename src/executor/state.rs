@@ -679,11 +679,10 @@ impl DsqpExecutor {
         txn_id: Option<&str>,
     ) -> Result<Option<super::table_lock::TableWriteGuard>, PksError> {
         // 重入检查：显式事务已持此表写锁则跳过
-        if let Some(tid) = txn_id {
-            if self.holds_write_lock(tid, table) {
+        if let Some(tid) = txn_id
+            && self.holds_write_lock(tid, table) {
                 return Ok(None);
             }
-        }
         let lock = self
             .table_locks
             .entry(table.to_string())
@@ -709,11 +708,10 @@ impl DsqpExecutor {
         txn_id: Option<&str>,
     ) -> Result<Option<super::table_lock::TableReadGuard>, PksError> {
         // 自跳过：本事务已持写锁，无需再取读锁（write-through 天然 read-your-writes）
-        if let Some(tid) = txn_id {
-            if self.holds_write_lock(tid, table) {
+        if let Some(tid) = txn_id
+            && self.holds_write_lock(tid, table) {
                 return Ok(None);
             }
-        }
         let lock = self
             .table_locks
             .entry(table.to_string())
@@ -824,7 +822,7 @@ impl DsqpExecutor {
         let mut ws = self.txn_workspace.lock();
         let tw = ws
             .entry(txn_id.to_string())
-            .or_insert_with(|| super::write_buffer::TxnWorkspace::new());
+            .or_default();
         tw.table_mut(table)
             .pending
             .insert(key, super::write_buffer::PendingWrite::Insert { key, values });
@@ -842,7 +840,7 @@ impl DsqpExecutor {
         let mut ws = self.txn_workspace.lock();
         let tw = ws
             .entry(txn_id.to_string())
-            .or_insert_with(|| super::write_buffer::TxnWorkspace::new());
+            .or_default();
         tw.table_mut(table)
             .pending
             .insert(key, super::write_buffer::PendingWrite::Update { key, values, put_mode });
@@ -853,7 +851,7 @@ impl DsqpExecutor {
         let mut ws = self.txn_workspace.lock();
         let tw = ws
             .entry(txn_id.to_string())
-            .or_insert_with(|| super::write_buffer::TxnWorkspace::new());
+            .or_default();
         tw.table_mut(table)
             .pending
             .insert(key, super::write_buffer::PendingWrite::Delete { key });

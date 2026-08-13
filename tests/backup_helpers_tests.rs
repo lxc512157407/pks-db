@@ -262,7 +262,7 @@ fn restore_too_small_file_returns_error() {
     // Arrange — 写一个 10 字节的文件
     let tmp = setup_tmp();
     let tiny = rel_path(&tmp, "tiny.pksb");
-    std::fs::write(&tiny, &[0u8; 10]).expect("写入测试文件失败");
+    std::fs::write(&tiny, [0u8; 10]).expect("写入测试文件失败");
     let db = PksDb::open_memory().expect("打开数据库失败");
 
     // Act

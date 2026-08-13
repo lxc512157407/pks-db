@@ -40,7 +40,6 @@ fn rule_single(name: &str, pred: &str, concl_pred: &str, enabled: bool) -> Infer
 
 /// **BUG**：两个规则推导出完全相同的三元组时，`forward_reason` 返回值
 /// 高估实际新增数。
-///
 /// 根因：`to_add` 在 `for rule in &self.rules` 循环内跨规则累积时不去重
 /// （L36 检查时 `self.derived` 尚未更新），导致同一 triple 被 push 多次，
 /// 随后 `new_triples += 1`（L46）对每个重复元素都计数。
@@ -72,7 +71,7 @@ fn forward_reason_dedup_count_when_two_rules_derive_same_triple() {
     // bug 下此断言失败（returned_count=2），暴露多计数缺陷。
     assert_eq!(
         returned_count,
-        admires.len() as usize,
+        admires.len(),
         "forward_reason 返回值应等于实际新增三元组数；bug 下返回值高估"
     );
 }
@@ -641,7 +640,7 @@ proptest! {
         // Arrange — 1 个起点，branches 条同谓词边
         let mut kg = KnowledgeGraph::new();
         for i in 0..branches {
-            kg.add_triple(Triple::new("S", "p", &format!("T{i}")));
+            kg.add_triple(Triple::new("S", "p", format!("T{i}")));
         }
 
         // Act

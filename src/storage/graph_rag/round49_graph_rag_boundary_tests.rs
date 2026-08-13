@@ -43,7 +43,7 @@ fn test_graph_rag_delete() {
 
     let result = engine.remove("test_ns", key);
     assert!(result.is_ok(), "Graph RAG delete should succeed");
-    assert_eq!(result.unwrap(), true, "Should return true for deleted key");
+    assert!(result.unwrap(), "Should return true for deleted key");
 }
 
 // ==================== 边界值测试 ====================
@@ -173,7 +173,7 @@ fn test_graph_rag_delete_nonexistent() {
 
     let result = engine.remove("test_ns", b"nonexistent");
     assert!(result.is_ok(), "Delete nonexistent should not error");
-    assert_eq!(result.unwrap(), false, "Should return false for nonexistent");
+    assert!(!result.unwrap(), "Should return false for nonexistent");
 }
 
 #[test]
@@ -186,12 +186,12 @@ fn test_graph_rag_delete_idempotent() {
     // 第一次删除
     let result1 = engine.remove("test_ns", key);
     assert!(result1.is_ok(), "First delete should succeed");
-    assert_eq!(result1.unwrap(), true, "First delete should return true");
+    assert!(result1.unwrap(), "First delete should return true");
 
     // 第二次删除（幂等）
     let result2 = engine.remove("test_ns", key);
     assert!(result2.is_ok(), "Second delete should not error");
-    assert_eq!(result2.unwrap(), false, "Second delete should return false");
+    assert!(!result2.unwrap(), "Second delete should return false");
 }
 
 // ==================== 并发测试 ====================

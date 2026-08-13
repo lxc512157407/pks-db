@@ -211,7 +211,6 @@ fn update_multiple_matching_rows_all_updated() {
 // ============================================================
 
 /// 更新含 $vector 的行后应触发索引重建（旧索引删除 + 新索引创建）。
-///
 /// rebuild_indexes 会从 storage 读取完整行重建索引，
 /// 验证流程不报错即覆盖了 remove_vector_index + rebuild_indexes 路径。
 #[test]

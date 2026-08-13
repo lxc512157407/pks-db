@@ -17,7 +17,6 @@
 
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
-use hyper::body::Incoming;
 use hyper::{Method, Request, StatusCode};
 use pks_db::engine::PksDb;
 use pks_db::mcp::http_session::SessionManager;
@@ -50,13 +49,13 @@ fn build_test_request(
 
     if let Some(body_str) = body {
         req_builder = req_builder.header("Content-Type", "application/json");
-        let req = req_builder
+        
+        req_builder
             .body(Full::new(Bytes::from(body_str.to_string())))
-            .unwrap();
-        req
+            .unwrap()
     } else {
-        let req = req_builder.body(Full::new(Bytes::new())).unwrap();
-        req
+        
+        req_builder.body(Full::new(Bytes::new())).unwrap()
     }
 }
 
@@ -66,14 +65,28 @@ async fn handle_request_helper<B>(
 ) -> (StatusCode, serde_json::Value)
 where
     B: http_body_util::BodyExt + Send + Unpin,
+    B::Error: std::fmt::Display,
 {
     let (db, _temp_dir) = setup_test_db();
     let server = std::sync::Arc::new(McpServer::new(db));
     let sessions = std::sync::Arc::new(SessionManager::new());
 
-    let response = pks_db::mcp::http::handle_request(req, &server, &sessions, api_key)
-        .await
-        .expect("handle_request should succeed in test");
+    let limiter = pks_db::protocol::RateLimiter::new(pks_db::protocol::RateLimitConfig::default());
+    let auth_sessions = std::sync::Arc::new(pks_db::auth::session::SessionStore::new(
+        3600,
+        100,
+    ));
+    // Sm9AuthRef 是 pub(super) 类型别名，测试中直接用 None 字面量匹配
+    #[cfg(feature = "crypto-gm")]
+    let sm9_auth: Option<std::sync::Arc<pks_db::auth::Sm9Authenticator>> = None;
+    #[cfg(not(feature = "crypto-gm"))]
+    let sm9_auth: Option<()> = None;
+
+    let response = pks_db::mcp::http::handle_request(
+        req, &server, &sessions, api_key, &limiter, "127.0.0.1", &auth_sessions, &sm9_auth,
+    )
+    .await
+    .expect("handle_request should succeed in test");
 
     let status = response.status();
     let body = response.into_body();
@@ -207,7 +220,7 @@ async fn test_get_mcp_with_valid_session_returns_heartbeat() {
     );
 
     // Act
-    let (status, body) = handle_request_helper(req, &None).await;
+    let (status, _body) = handle_request_helper(req, &None).await;
 
     // Assert
     assert_eq!(status, StatusCode::OK);
@@ -220,7 +233,7 @@ async fn test_delete_mcp_removes_session() {
     // Arrange: POST to create a session, then DELETE it
     let body = r#"{"jsonrpc":"2.0","method":"tools/list","id":1}"#;
     let post_req = build_test_request(Method::POST, "/dsqp", Some(body), vec![]);
-    let (post_status, post_body) = handle_request_helper(post_req, &None).await;
+    let (post_status, _post_body) = handle_request_helper(post_req, &None).await;
     assert_eq!(post_status, StatusCode::OK);
 
     // Extract session ID from the POST response headers
@@ -353,7 +366,7 @@ async fn test_batch_request_with_mixed_success_and_error() {
 async fn test_post_with_content_length_exceeding_limit_returns_error() {
     // Arrange
     let body = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
-    let mut req = build_test_request(
+    let req = build_test_request(
         Method::POST,
         "/dsqp",
         Some(body),
@@ -380,7 +393,7 @@ async fn test_post_with_body_exceeding_limit_during_read_returns_error() {
     // 实际的流式读取限制在 http.rs:269-277
 
     // Arrange
-    let large_body = "{".to_string() + &"x".repeat(33_000_000) + &"}"; // 超过 32MB
+    let _large_body = "{".to_string() + &"x".repeat(33_000_000) + "}"; // 超过 32MB
     // 注意：这个测试在实际运行时可能会很慢或失败，因为我们构造了巨大的字符串
     // 这里我们只记录需要测试这个场景，实际测试可能需要更复杂的mock
 
@@ -389,7 +402,7 @@ async fn test_post_with_body_exceeding_limit_during_read_returns_error() {
     let req = build_test_request(Method::POST, "/dsqp", Some(body), vec![]);
 
     // Act
-    let (status, body) = handle_request_helper(req, &None).await;
+    let (status, _body) = handle_request_helper(req, &None).await;
 
     // Assert
     assert_eq!(status, StatusCode::OK);
@@ -406,7 +419,7 @@ async fn test_post_with_invalid_utf8_returns_error() {
     let req = build_test_request(Method::POST, "/dsqp", Some(body), vec![]);
 
     // Act
-    let (status, body) = handle_request_helper(req, &None).await;
+    let (status, _body) = handle_request_helper(req, &None).await;
 
     // Assert
     assert_eq!(status, StatusCode::OK);
@@ -423,7 +436,7 @@ async fn test_post_without_session_header_creates_new_session() {
     let req = build_test_request(Method::POST, "/dsqp", Some(body), vec![]);
 
     // Act
-    let (status, body) = handle_request_helper(req, &None).await;
+    let (status, _body) = handle_request_helper(req, &None).await;
 
     // Assert
     assert_eq!(status, StatusCode::OK);
@@ -446,7 +459,7 @@ async fn test_post_with_valid_session_reuses_session() {
     );
 
     // Act
-    let (status, body) = handle_request_helper(req, &None).await;
+    let (status, _body) = handle_request_helper(req, &None).await;
 
     // Assert
     assert_eq!(status, StatusCode::OK);
@@ -465,7 +478,7 @@ async fn test_post_with_invalid_session_creates_new_session() {
     );
 
     // Act
-    let (status, body) = handle_request_helper(req, &None).await;
+    let (status, _body) = handle_request_helper(req, &None).await;
 
     // Assert
     assert_eq!(status, StatusCode::OK);
@@ -488,7 +501,7 @@ async fn test_post_with_accept_json_returns_json_response() {
     );
 
     // Act
-    let (status, body) = handle_request_helper(req, &None).await;
+    let (status, _body) = handle_request_helper(req, &None).await;
 
     // Assert
     assert_eq!(status, StatusCode::OK);
@@ -507,7 +520,7 @@ async fn test_post_with_accept_sse_returns_sse_response() {
     );
 
     // Act
-    let (status, body) = handle_request_helper(req, &None).await;
+    let (status, _body) = handle_request_helper(req, &None).await;
 
     // Assert
     assert_eq!(status, StatusCode::OK);
@@ -521,7 +534,7 @@ async fn test_post_with_default_accept_returns_json_response() {
     let req = build_test_request(Method::POST, "/dsqp", Some(body), vec![]); // 无 Accept header
 
     // Act
-    let (status, body) = handle_request_helper(req, &None).await;
+    let (status, _body) = handle_request_helper(req, &None).await;
 
     // Assert
     assert_eq!(status, StatusCode::OK);
@@ -540,7 +553,7 @@ async fn test_post_batch_with_accept_sse_returns_sse_response() {
     );
 
     // Act
-    let (status, body) = handle_request_helper(req, &None).await;
+    let (status, _body) = handle_request_helper(req, &None).await;
 
     // Assert
     assert_eq!(status, StatusCode::OK);

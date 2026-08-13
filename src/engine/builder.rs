@@ -8,8 +8,6 @@ use crate::plugin::PluginRegistry;
 use crate::storage::pks_backend::StorageBackend;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-#[cfg(feature = "distributed")]
-use crate::auth::{AuditLogManagerLogger, DenyAllAuthorizer, WriteLogger};
 
 /// PKS-DB 启动期构建器。
 pub struct PksDbBuilder {

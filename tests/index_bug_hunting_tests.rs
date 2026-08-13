@@ -297,9 +297,9 @@ fn concurrent_insert_with_same_indexed_value() {
 
     let mut handles = vec![];
     for i in 0..10 {
-        let db_clone = db.storage(); // 获取storage引用
+        let _db_clone = db.storage(); // 获取storage引用
         let handle = std::thread::spawn(move || {
-            let insert = DsqpRequest {
+            let _insert = DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "products".to_string(),
                 data: json!({"name": "ConcurrentProduct", "price": 100.0 + i as f64, "category": "test"}),
@@ -391,7 +391,7 @@ fn indexed_field_with_extreme_price_values() {
     // 测试极端价格值在索引字段中的处理
     let db = create_test_db_with_indexed_fields();
 
-    let extreme_prices = vec![f64::MAX, f64::MIN, 0.0, -0.0, 999999.999, -999999.999];
+    let extreme_prices = [f64::MAX, f64::MIN, 0.0, -0.0, 999999.999, -999999.999];
 
     let mut inserted_count = 0;
     for (i, &price) in extreme_prices.iter().enumerate() {

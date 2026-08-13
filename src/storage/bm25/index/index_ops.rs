@@ -11,7 +11,7 @@ impl TextPostingIndex {
     /// 单文档文本长度上限。超过则截断索引（仍插入，但只索引前 N 字节），
     /// 防止一个 16MB（validate.rs data 上限）的字段产生数百万 token 导致
     /// 单次插入 CPU/内存尖峰。1MB 约对应 20万英文 token，覆盖正常全文文档。
-    const MAX_INDEXABLE_TEXT: usize = 1 * 1024 * 1024; // 1 MiB
+    const MAX_INDEXABLE_TEXT: usize = 1024 * 1024; // 1 MiB
 
     /// 插入文档到索引
     pub fn insert_doc(&mut self, doc_id: u64, text: &str) {

@@ -105,11 +105,10 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
     if matches!(
         req.operation,
         DsqpOperation::Backup | DsqpOperation::Restore
-    ) {
-        if let Some(path) = req.backup_path.as_deref() {
+    )
+        && let Some(path) = req.backup_path.as_deref() {
             validate_backup_path(path)?;
         }
-    }
     Ok(())
 }
 
@@ -215,16 +214,14 @@ pub(crate) fn validate_backup_path(path: &str) -> crate::error::PksResult<()> {
     }
     // 安全修复：拒绝隐藏文件（以 . 开头的文件名组件）
     for component in path_obj.components() {
-        if let std::path::Component::Normal(os_str) = component {
-            if let Some(s) = os_str.to_str() {
-                if s.starts_with('.') && s != "." && s != ".." {
+        if let std::path::Component::Normal(os_str) = component
+            && let Some(s) = os_str.to_str()
+                && s.starts_with('.') && s != "." && s != ".." {
                     return Err(crate::error::PksError::ValidationError(format!(
                         "backup_path contains hidden file component '{}': {}",
                         s, path
                     )));
                 }
-            }
-        }
     }
     Ok(())
 }
@@ -269,16 +266,14 @@ pub(crate) fn validate_dir_path(path: &str) -> crate::error::PksResult<()> {
         }
     }
     for component in path_obj.components() {
-        if let std::path::Component::Normal(os_str) = component {
-            if let Some(s) = os_str.to_str() {
-                if s.starts_with('.') && s != "." && s != ".." {
+        if let std::path::Component::Normal(os_str) = component
+            && let Some(s) = os_str.to_str()
+                && s.starts_with('.') && s != "." && s != ".." {
                     return Err(crate::error::PksError::ValidationError(format!(
                         "dir path contains hidden component '{}': {}",
                         s, path
                     )));
                 }
-            }
-        }
     }
     Ok(())
 }

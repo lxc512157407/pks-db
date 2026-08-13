@@ -47,10 +47,10 @@ fn execute_metrics_returns_snapshot() {
     assert_eq!(resp.operation, "metrics");
     assert_eq!(resp.data.len(), 1);
     let row = &resp.data[0];
-    assert!(row.contains_key("query_count"));
-    assert!(row.contains_key("error_count"));
-    assert!(row.contains_key("total_latency_us"));
-    assert!(row.contains_key("avg_latency_us"));
+    assert!(row.get("query_count").is_some());
+    assert!(row.get("error_count").is_some());
+    assert!(row.get("total_latency_us").is_some());
+    assert!(row.get("avg_latency_us").is_some());
 }
 
 // ---------------- executor/transaction.rs ----------------

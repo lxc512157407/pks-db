@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 //! mcp 模块边界值与异常值测试（阶段 2 深度加固）
 //!
 //! 对标源文件：
@@ -120,7 +121,7 @@ fn jsonrpc_parse_notification_without_id() {
 #[rstest]
 #[case::int(json!(1))]
 #[case::str(json!("req-id"))]
-#[case::float(json!(3.14))]
+#[case::float(json!(std::f64::consts::PI))]
 #[case::negative(json!(-42))]
 fn jsonrpc_id_various_types_passthrough_deserialization(#[case] value: Value) {
     // Arrange
@@ -447,7 +448,7 @@ fn parse_select_cross_table_dot_syntax() {
         Some(&vec!["amount".to_string()]),
         "orders 表字段应归入 orders"
     );
-    assert!(fields.get("main").is_none(), "无主表字段时 main 不应出现");
+    assert!(!fields.get("main").is_some(), "无主表字段时 main 不应出现");
 }
 
 /// parse_legacy_operation 对未知操作返回错误。

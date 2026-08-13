@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 //! W5: DBSP Z-set 增量物化视图集成测试
 //!
 //! 测试覆盖：
@@ -1059,8 +1060,8 @@ fn diff_includes_all_tables_from_both_views() {
     let result = view_a.diff(&view_b);
 
     // Assert: 两个表都有差异
-    assert!(result.contains_key("table_a"));
-    assert!(result.contains_key("table_b"));
+    assert!(result.get("table_a").is_some());
+    assert!(result.get("table_b").is_some());
 }
 
 #[test]

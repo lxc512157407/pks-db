@@ -7,7 +7,6 @@
 
 use crate::storage::bitcask::engine::PksEngine;
 use crate::storage::test_helpers::setup_test_engine;
-use std::sync::Arc;
 
 // ==================== 文本长度边界测试 ====================
 

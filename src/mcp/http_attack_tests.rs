@@ -14,7 +14,7 @@ use crate::mcp::server::tools_translate::{
 use crate::mcp::server::McpServer;
 use http_body_util::Full;
 use hyper::body::Bytes;
-use hyper::{HeaderMap, Method, Request, StatusCode};
+use hyper::{Method, Request};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 

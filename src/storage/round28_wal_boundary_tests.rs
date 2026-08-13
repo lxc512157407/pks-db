@@ -22,7 +22,6 @@
 // 原断言 is_ok() || is_err() 恒真；按上述语义改为 is_ok() 或 is_err()。
 
 use crate::storage::wal::{GroupCommitWal, WalConfig, WalEntry, WalLsn, TxnId, WalOpType};
-use std::sync::Arc;
 use std::fs;
 use std::time::Duration;
 
@@ -475,11 +474,10 @@ fn test_wal_cleanup() {
     ];
 
     for file in test_files {
-        if let Ok(metadata) = fs::metadata(file) {
-            if metadata.is_file() {
+        if let Ok(metadata) = fs::metadata(file)
+            && metadata.is_file() {
                 let _ = fs::remove_file(file);
             }
-        }
     }
 
     // 验证清理成功（不要求所有文件都存在）

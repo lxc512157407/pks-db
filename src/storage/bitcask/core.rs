@@ -13,7 +13,6 @@ use crate::error::PksResult;
 use crate::storage::bitcask_backend::BitcaskBackend;
 use crate::storage::core::StorageCore;
 use crate::storage::pks_backend::StorageBackend;
-use std::sync::Arc;
 
 /// 默认 KV 命名空间表名
 const DEFAULT_KV_TABLE: &str = "__pipeline_core__";

@@ -652,8 +652,7 @@ mod transaction_tests {
         let resp = result.unwrap();
         // data 是 Vec<HashMap<String, Value>>，需要先访问第一个元素
         assert!(
-            resp.data
-                .get(0)
+            resp.data.first()
                 .and_then(|map| map.get("transaction_id"))
                 .is_some()
         );
@@ -707,8 +706,7 @@ mod transaction_tests {
         };
         let begin_result = db.execute(&begin_req).unwrap();
         let txn_id = begin_result
-            .data
-            .get(0)
+            .data.first()
             .and_then(|map| map.get("transaction_id"))
             .and_then(|v| v.as_str())
             .unwrap()
@@ -750,8 +748,7 @@ mod transaction_tests {
         };
         let begin_result = db.execute(&begin_req).unwrap();
         let txn_id = begin_result
-            .data
-            .get(0)
+            .data.first()
             .and_then(|map| map.get("transaction_id"))
             .and_then(|v| v.as_str())
             .unwrap()
@@ -793,8 +790,7 @@ mod transaction_tests {
         };
         let begin_result = db.execute(&begin_req).unwrap();
         let txn_id = begin_result
-            .data
-            .get(0)
+            .data.first()
             .and_then(|map| map.get("transaction_id"))
             .and_then(|v| v.as_str())
             .unwrap()

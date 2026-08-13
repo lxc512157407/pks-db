@@ -146,7 +146,7 @@ impl DsqpExecutor {
 
         let data: Vec<HashMap<String, serde_json::Value>> = events
             .iter()
-            .map(|event| Self::change_event_to_row(event))
+            .map(Self::change_event_to_row)
             .collect();
         let total = data.len() as u64;
         Ok(DsqpResponse {

@@ -86,7 +86,7 @@ impl EcPoint2 {
     /// 格式：`0x04 || x.a(32) || x.b(32) || y.a(32) || y.b(32)` = 129 字节。
     /// 用 SM9 曲线参数还原并校验点在扭转曲线上（防注入非法点）。
     pub fn from_uncompressed_bytes(bytes: &[u8]) -> crate::error::PksResult<Self> {
-        use crate::error::{PksError, PksResult};
+        use crate::error::PksError;
         if bytes.len() != 129 {
             return Err(PksError::ValidationError(format!(
                 "EcPoint2 未压缩编码必须 129 字节，实际 {}",

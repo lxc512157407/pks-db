@@ -3,7 +3,6 @@ use pks_db::entity::EntityDef;
 use pks_db::entity::field::FieldType;
 use pks_db::mcp::server::JsonRpcRequest;
 /// MCP 模块边界测试 — 铁律 29 阶段 2 深度加固
-///
 /// 测试目标：发现 MCP 模块的边界值和异常处理漏洞
 /// 覆盖范围：
 ///   - JSON-RPC 解析边界
@@ -1937,7 +1936,7 @@ mod distinct_tests {
         setup_test_table(&db);
         let server = pks_db::mcp::server::McpServer::new(db);
 
-        for distinct in vec![true, false] {
+        for distinct in [true, false] {
             let args = json!({
                 "operation": "query",
                 "table": "users",

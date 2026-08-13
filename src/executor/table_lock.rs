@@ -38,6 +38,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 /// 锁内部状态
+#[derive(Default)]
 struct LockState {
     /// 显式事务写锁持有者的 txn_id（None=空闲）
     txn_writer: Option<String>,
@@ -49,16 +50,6 @@ struct LockState {
     autocommit_readers: usize,
 }
 
-impl Default for LockState {
-    fn default() -> Self {
-        Self {
-            txn_writer: None,
-            txn_readers: HashSet::new(),
-            autocommit_writer: false,
-            autocommit_readers: 0,
-        }
-    }
-}
 
 /// 事务感知的表级锁。一张表对应一个 `Arc<TxnTableLock>`。
 pub struct TxnTableLock {

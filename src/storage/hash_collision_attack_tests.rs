@@ -331,8 +331,8 @@ fn attack_max_value_keys() {
 #[test]
 fn attack_alternating_pattern() {
     // 攻击点：交替模式key
-    let key1 = vec![0xAA, 0x55].repeat(4); // 10101010 01010101
-    let key2 = vec![0x55, 0xAA].repeat(4); // 01010101 10101010
+    let key1 = [0xAA, 0x55].repeat(4); // 10101010 01010101
+    let key2 = [0x55, 0xAA].repeat(4); // 01010101 10101010
 
     let hash1 = hash_key(&key1);
     let hash2 = hash_key(&key2);

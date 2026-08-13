@@ -99,7 +99,7 @@ fn test_translate_filter_value_null() {
     let null_value = json!(null);
 
     // Act
-    let result = translate_filter_value(&null_value);
+    let result = translate_filter_value(&null_value, 0);
 
     // Assert
     assert_eq!(result, json!(null), "Null value should remain null");
@@ -111,7 +111,7 @@ fn test_translate_filter_value_string() {
     let string_value = json!("test string");
 
     // Act
-    let result = translate_filter_value(&string_value);
+    let result = translate_filter_value(&string_value, 0);
 
     // Assert
     assert_eq!(
@@ -127,7 +127,7 @@ fn test_translate_filter_value_number() {
     let number_value = json!(42);
 
     // Act
-    let result = translate_filter_value(&number_value);
+    let result = translate_filter_value(&number_value, 0);
 
     // Assert
     assert_eq!(result, json!(42), "Number value should remain unchanged");
@@ -139,7 +139,7 @@ fn test_translate_filter_value_boolean() {
     let bool_value = json!(true);
 
     // Act
-    let result = translate_filter_value(&bool_value);
+    let result = translate_filter_value(&bool_value, 0);
 
     // Assert
     assert_eq!(result, json!(true), "Boolean value should remain unchanged");
@@ -151,7 +151,7 @@ fn test_translate_filter_value_array() {
     let array_value = json!([1, 2, 3]);
 
     // Act
-    let result = translate_filter_value(&array_value);
+    let result = translate_filter_value(&array_value, 0);
 
     // Assert
     assert_eq!(
@@ -167,7 +167,7 @@ fn test_translate_filter_value_nested_object() {
     let nested_value = json!({"$gt": 10, "$lt": 100});
 
     // Act
-    let result = translate_filter_value(&nested_value);
+    let result = translate_filter_value(&nested_value, 0);
 
     // Assert
     assert_eq!(

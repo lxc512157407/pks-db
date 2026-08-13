@@ -39,7 +39,6 @@ static BUILDER_CM: once_cell::sync::Lazy<CacheManager> =
     once_cell::sync::Lazy::new(CacheManager::with_defaults);
 
 /// 全局测试互斥锁
-///
 /// 序列化所有触及全局 ENTITY_GRAPH / 查询缓存的测试。
 /// 通过 `TestDbBuilder::build()` 自动获取，测试函数持有返回的 guard 即可。
 pub static TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -48,7 +47,6 @@ pub static TEST_LOCK: Mutex<()> = Mutex::new(());
 static TABLE_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 /// 为给定表名生成全局唯一名（附加 `_t<counter>` 后缀）
-///
 /// counter 基于 PID + 原子递增，确保跨线程、跨测试用例不冲突。
 pub fn unique_table(base: &str) -> String {
     let idx = TABLE_COUNTER.fetch_add(1, Ordering::SeqCst);
@@ -56,7 +54,6 @@ pub fn unique_table(base: &str) -> String {
 }
 
 /// 为一组表生成共享命名空间前缀
-///
 /// 同一测试内的多张表共享前缀，便于批量清理和日志识别。
 pub fn namespace_for(base: &str) -> String {
     let idx = TABLE_COUNTER.fetch_add(1, Ordering::SeqCst);
@@ -64,7 +61,6 @@ pub fn namespace_for(base: &str) -> String {
 }
 
 /// 测试数据库构造器
-///
 /// 集中管理：全局锁获取、全局状态清理、表注册、PksDb 实例创建。
 pub struct TestDbBuilder {
     /// 持久化临时目录（None 表示内存模式）
@@ -76,7 +72,6 @@ pub struct TestDbBuilder {
 }
 
 /// build() 返回值：PksDb + 全局锁 guard
-///
 /// guard 必须在测试函数作用域内存活，Drop 时自动释放锁。
 pub struct TestDbHandle {
     /// 数据库实例
@@ -132,7 +127,6 @@ impl TestDbBuilder {
     }
 
     /// 注册一张表（表名自动附加唯一后缀）
-    ///
     /// 返回的 builder 可链式调用，最终表名通过 handle.tables 查询。
     pub fn with_table(mut self, mut entity: EntityDef) -> Self {
         entity.table_name = unique_table(&entity.table_name);
@@ -227,7 +221,6 @@ impl TestDbBuilder {
     }
 
     /// 构建测试数据库实例
-    ///
     /// 步骤：
     /// 1. 获取全局锁（序列化所有触及全局状态的测试）
     /// 2. 清空查询缓存、近似查询缓存（Plan 4 P4.R1：ENTITY_GRAPH 已实例化到 PksDb）

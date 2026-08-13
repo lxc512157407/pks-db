@@ -5,7 +5,7 @@ use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
 use super::group_commit::GroupCommitWal;
-use super::types::{TxnId, WalEntry, WalLsn, WalOpType, WalWriteRequest};
+use super::types::{WalEntry, WalOpType, WalWriteRequest};
 
 impl GroupCommitWal {
     /// 判断 entry 是否为 checkpoint 唤醒信号（空 payload，仅触发轮转）
@@ -176,9 +176,8 @@ impl GroupCommitWal {
 /// 同步 WAL 文件的父目录，保证 rename/create 的目录项落盘（17-🔴-2）。
 /// Windows 上对目录句柄 sync_all 基本为 no-op，无副作用。
 fn sync_wal_parent_dir(wal_path: &Path) {
-    if let Some(parent) = wal_path.parent() {
-        if let Ok(dir) = File::open(parent) {
+    if let Some(parent) = wal_path.parent()
+        && let Ok(dir) = File::open(parent) {
             let _ = dir.sync_all();
         }
-    }
 }

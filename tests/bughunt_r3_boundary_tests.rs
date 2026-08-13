@@ -372,7 +372,7 @@ fn bughunt_pax_roundtrip_mixed() {
     let mut block = ColumnBlock::new();
     block.push(ColumnValue::Null);
     block.push(ColumnValue::I64(42));
-    block.push(ColumnValue::F64(3.14));
+    block.push(ColumnValue::F64(std::f64::consts::PI));
     block.push(ColumnValue::Str("test".to_string()));
     block.push(ColumnValue::Bool(true));
     let data = serialize_column(&block);
@@ -380,7 +380,7 @@ fn bughunt_pax_roundtrip_mixed() {
     assert_eq!(values.len(), 5);
     assert_eq!(values[0], ColumnValue::Null);
     assert_eq!(values[1], ColumnValue::I64(42));
-    assert_eq!(values[2], ColumnValue::F64(3.14));
+    assert_eq!(values[2], ColumnValue::F64(std::f64::consts::PI));
     assert_eq!(values[3], ColumnValue::Str("test".to_string()));
     assert_eq!(values[4], ColumnValue::Bool(true));
 }

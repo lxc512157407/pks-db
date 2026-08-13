@@ -63,16 +63,14 @@ impl From<crate::storage::region::RegionMeta> for SealedRegionMeta {
                 field_ranges
                     .entry(field.clone())
                     .and_modify(|(cur_min, cur_max)| {
-                        if let Some(new_min) = min_f64 {
-                            if cur_min.map_or(true, |cur| new_min < cur) {
+                        if let Some(new_min) = min_f64
+                            && cur_min.is_none_or(|cur| new_min < cur) {
                                 *cur_min = Some(new_min);
                             }
-                        }
-                        if let Some(new_max) = max_f64 {
-                            if cur_max.map_or(true, |cur| new_max > cur) {
+                        if let Some(new_max) = max_f64
+                            && cur_max.is_none_or(|cur| new_max > cur) {
                                 *cur_max = Some(new_max);
                             }
-                        }
                     })
                     .or_insert((min_f64, max_f64));
             }

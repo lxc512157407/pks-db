@@ -1,5 +1,5 @@
+#![allow(clippy::cognitive_complexity)]
 /// entity::schema 模块覆盖率测试
-///
 /// 测试目标：
 /// - `serialize_entity` / `deserialize_entity` 往返一致性
 /// - `deserialize_entity` 错误路径（损坏字节）

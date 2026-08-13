@@ -26,13 +26,12 @@ use std::sync::Arc;
 use parking_lot::{Mutex, RwLock};
 
 use super::hlc::HlcClock;
-use super::membership::MembershipChange;
 use super::state_machine::RaftStateMachine;
 use super::transport::{
-    AppendEntriesRequest, AppendEntriesResponse, ReplicationTransport, TransportError, TransportStats,
+    AppendEntriesRequest, AppendEntriesResponse, ReplicationTransport, TransportError,
 };
 use super::types::{
-    AckLevel, ClusterConfig, NodeAddr, NodeId, NodeRole, RaftLogEntry,
+    AckLevel, ClusterConfig, NodeId, NodeRole, RaftLogEntry,
 };
 use crate::error::{PksError, PksResult};
 use crate::storage::wal::{TxnId, WalEntry, WalLsn};
@@ -284,7 +283,7 @@ impl ReplicationCoordinator {
         let raft_entry = RaftLogEntry::new_membership(term, index, change.clone());
 
         // 成员变更必须同步 fsync（Majority 级别）
-        self.persist_entries(&[raft_entry.clone()], true);
+        self.persist_entries(std::slice::from_ref(&raft_entry), true);
 
         if self.is_single_node() {
             self.config.write().apply_membership_change(&change);
@@ -353,11 +352,10 @@ impl ReplicationCoordinator {
         if index == 0 {
             return 0;
         }
-        if let Some(ref store) = self.log_store {
-            if let Some(term) = store.lock().term_for_index(index) {
+        if let Some(ref store) = self.log_store
+            && let Some(term) = store.lock().term_for_index(index) {
                 return term;
             }
-        }
         // 无 log_store 或查不到：回退到 current_term（保守估计）
         self.inner.lock().current_term
     }
@@ -469,11 +467,10 @@ impl ReplicationCoordinator {
         // 清理快照对应的旧日志：删除 last_included_index 之后的日志
         // truncate(from_index) 保留 index < from_index 的条目
         let truncate_from = snapshot.last_included_index + 1;
-        if let Some(ref store) = self.log_store {
-            if let Err(e) = store.lock().truncate(truncate_from) {
+        if let Some(ref store) = self.log_store
+            && let Err(e) = store.lock().truncate(truncate_from) {
                 tracing::warn!(error = %e, from_index = truncate_from, "快照后清理 Raft 日志失败");
             }
-        }
         Ok(snapshot)
     }
 
@@ -1046,7 +1043,7 @@ impl ReplicationCoordinator {
     fn update_match_index(&self, entries: &[RaftLogEntry]) {
         let last_index = entries.last().map(|e| e.index).unwrap_or(0);
         let mut inner = self.inner.lock();
-        for (_node_id, mi) in inner.match_index.iter_mut() {
+        for mi in inner.match_index.values_mut() {
             // 简化：假设所有成功 ACK 的 Follower 都到了 last_index
             // 完整版需要根据 AppendEntriesResponse.match_index 精确更新
             *mi = (*mi).max(last_index);
@@ -1242,8 +1239,8 @@ impl ReplicationCoordinator {
         let store = self.log_store.as_ref()?;
         for entry in entries {
             let existing_term = store.lock().term_for_index(entry.index);
-            if let Some(existing_term) = existing_term {
-                if existing_term != entry.term {
+            if let Some(existing_term) = existing_term
+                && existing_term != entry.term {
                     tracing::warn!(
                         index = entry.index,
                         local_term = existing_term,
@@ -1264,7 +1261,6 @@ impl ReplicationCoordinator {
                     }
                     break; // truncate 已删掉该 index 及之后全部
                 }
-            }
         }
         None
     }
@@ -1310,9 +1306,8 @@ impl ReplicationCoordinator {
         next_log_index: u64,
         log_store: &Option<Mutex<super::raft_log::RaftLogStore>>,
     ) -> bool {
-        if prev_log_index == 0 {
-            true
-        } else if prev_log_index <= commit_index {
+        // prev_log_index == 0（首条日志）或已 commit 的日志必然匹配
+        if prev_log_index == 0 || prev_log_index <= commit_index {
             true
         } else if let Some(store) = log_store {
             match store.lock().term_for_index(prev_log_index) {

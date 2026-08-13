@@ -1,3 +1,4 @@
+#![allow(clippy::cognitive_complexity)]
 //! Raft 安全性模型检验（Layer 4.3）
 //!
 //! 用 BFS 状态空间穷举验证 Raft 核心安全不变量。
@@ -119,7 +120,6 @@ impl ClusterState {
     }
 
     /// 生成所有可能的下一步状态。
-    ///
     /// 动作类型：
     /// 1. **超时 → 发起选举**：任一 Follower/Candidate 可超时变 Candidate，增 term，投自己，发 RequestVote
     /// 2. **交付消息**：从 pending_messages 取一条交付给目标节点
@@ -408,7 +408,7 @@ impl ClusterState {
         }
         // 对每个 term：一个 candidate 不能收集超过 QUORUM 的票，除非真的有 QUORUM 个 voter
         // 这里检查：每票的 (voter) 唯一（同一 voter 在同 term 不投两人——由 voted_for 单值保证）
-        for (_, voter_list) in &votes {
+        for voter_list in votes.values() {
             let voters: HashSet<u64> = voter_list.iter().map(|(v, _)| *v).collect();
             if voters.len() != voter_list.len() {
                 return false; // 同一 voter 投了两次（不应发生，但检查）
@@ -447,7 +447,6 @@ impl ClusterState {
 // ═══════════════════════════════════════════════════════════
 
 /// BFS 穷举状态空间，检查所有可达状态是否满足不变量。
-///
 /// 限制：最大 term=3 + 最大消息队列=4 + 最大日志长度=3
 /// 这样状态空间有界（约数千状态），能在 CI 中秒级跑完。
 fn bfs_model_check(max_states: usize) -> Result<usize, String> {

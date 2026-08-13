@@ -49,7 +49,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// 全局唯一视图名生成器（独立前缀 `bh18_`，避免与其它测试文件的 `VIEWS` 全局表命名冲突）
+// 全局唯一视图名生成器（独立前缀 `bh18_`，避免与其它测试文件的 `VIEWS` 全局表命名冲突）
 static NAME_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn unique_name(prefix: &str) -> String {
@@ -60,7 +60,7 @@ fn unique_name(prefix: &str) -> String {
     )
 }
 
-/// 构造 ChangeEvent（`event.id` 不参与增量逻辑，统一填 0；记录 id 取自 `data["id"]`）
+// 构造 ChangeEvent（`event.id` 不参与增量逻辑，统一填 0；记录 id 取自 `data["id"]`）
 fn make_event(event_type: ChangeEventType, table: &str, data: Vec<(&str, Value)>) -> ChangeEvent {
     ChangeEvent {
         event_type,
@@ -83,7 +83,7 @@ fn agg_def(name: &str, table: &str, field: &str, function: AggFn) -> ViewDefinit
     }
 }
 
-/// 读取聚合视图的 (count, sum, avg)，统一断言形态
+// 读取聚合视图的 (count, sum, avg)，统一断言形态
 fn read_aggregate(mgr: &MaterializedViewManager, name: &str) -> (u64, f64, Option<f64>) {
     match mgr.query_view(name) {
         Some(ViewQueryResult::Aggregate(map)) => {
@@ -103,10 +103,9 @@ fn read_aggregate(mgr: &MaterializedViewManager, name: &str) -> (u64, f64, Optio
 // 揭示性测试 1：Insert 缺字段 → Delete 不应导致 count 永久漂移
 // ===========================================================================
 
-/// 插入一条**缺少聚合字段**的行，再删除该行：`count` 必须回到 0。
-///
-/// 在 BUG-1 下：Insert 使 `count=1` 但 `record_values` 为空；Delete 时
-/// `record_values.remove("a")` 返回 `None` → `count` 不递减 → 永久卡在 1（幽灵计数）。
+// 插入一条**缺少聚合字段**的行，再删除该行：`count` 必须回到 0。
+// 在 BUG-1 下：Insert 使 `count=1` 但 `record_values` 为空；Delete 时
+// `record_values.remove("a")` 返回 `None` → `count` 不递减 → 永久卡在 1（幽灵计数）。
 #[test]
 fn insert_without_field_then_delete_does_not_drift_count() {
     let observers = Arc::new(ObserverSystem::new());
@@ -145,11 +144,10 @@ fn insert_without_field_then_delete_does_not_drift_count() {
 // 揭示性测试 2：Insert 缺字段 → Update 带字段 不应单行双计
 // ===========================================================================
 
-/// 插入缺少 amount 的行，再用带 amount 的 Update 更新同一行：`count` 必须仍为 1。
-///
-/// 在 BUG-1 下：Insert `count=1` 但 `record_values` 空；Update 时
-/// `record_values.insert("a", 10.0)` 返回 `None`（误判新记录）→ else 分支 `*count += 1`
-/// → `count=2`，单行被计两次；sum 与 avg 也随之失真。
+// 插入缺少 amount 的行，再用带 amount 的 Update 更新同一行：`count` 必须仍为 1。
+// 在 BUG-1 下：Insert `count=1` 但 `record_values` 空；Update 时
+// `record_values.insert("a", 10.0)` 返回 `None`（误判新记录）→ else 分支 `*count += 1`
+// → `count=2`，单行被计两次；sum 与 avg 也随之失真。
 #[test]
 fn insert_without_field_then_update_with_field_does_not_double_count() {
     let observers = Arc::new(ObserverSystem::new());
@@ -182,7 +180,7 @@ fn insert_without_field_then_update_with_field_does_not_double_count() {
 // 揭示性测试 3：多条无字段行批量漂移
 // ===========================================================================
 
-/// 连续插入多条无 amount 行后全部删除：`count` 必须归零（每条都触发漂移则 count = N）。
+// 连续插入多条无 amount 行后全部删除：`count` 必须归零（每条都触发漂移则 count = N）。
 #[test]
 fn many_fieldless_inserts_then_deletes_leave_no_ghost_count() {
     let observers = Arc::new(ObserverSystem::new());
@@ -222,7 +220,7 @@ fn many_fieldless_inserts_then_deletes_leave_no_ghost_count() {
 // 回归测试：纯数值字段的正确生命周期（锁定修复不破坏正常路径）
 // ===========================================================================
 
-/// 全数值字段的 Insert/Update/Delete 生命周期：count/sum/avg 全程正确。
+// 全数值字段的 Insert/Update/Delete 生命周期：count/sum/avg 全程正确。
 #[test]
 fn numeric_lifecycle_count_sum_avg_correct() {
     let observers = Arc::new(ObserverSystem::new());
@@ -269,7 +267,7 @@ fn numeric_lifecycle_count_sum_avg_correct() {
     let _ = mgr.drop_view(&observers, &name);
 }
 
-/// Delete 未曾插入的 id 是 noop（不影响 count/sum）。
+// Delete 未曾插入的 id 是 noop（不影响 count/sum）。
 #[test]
 fn delete_never_inserted_id_is_noop() {
     let observers = Arc::new(ObserverSystem::new());

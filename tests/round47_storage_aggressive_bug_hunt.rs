@@ -8,7 +8,7 @@
 //!
 //! "我们要上线了禁止注水测试" - 专注于发现真实bug
 
-use pks_db::engine::{PksDb, PksDbBuilder};
+use pks_db::engine::PksDbBuilder;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use std::collections::HashMap;
@@ -134,7 +134,7 @@ mod bitcask_engine_boundary_tests {
                 assert!(select_result.is_ok(), "应该能读取大文件");
             }
             Err(_) => {
-                assert!(true, "超大文件被限制是正确行为");
+                // 超大文件被限制是正确行为
             }
         }
     }
@@ -178,8 +178,7 @@ mod bitcask_engine_boundary_tests {
             }
         }
 
-        // Assert: 系统应该没有资源泄漏
-        assert!(true, "快速删除重建应该稳定");
+        // Assert: 系统应该没有资源泄漏（快速删除重建应该稳定）
     }
 }
 
@@ -253,8 +252,7 @@ mod pax_engine_boundary_tests {
             );
         }
 
-        // Assert: PAX引擎应该稳定处理多字段
-        assert!(true, "PAX列式存储应该稳定");
+        // Assert: PAX引擎应该稳定处理多字段（PAX列式存储应该稳定）
     }
 
     /// 测试：PAX投影查询边界
@@ -398,7 +396,7 @@ mod pax_engine_boundary_tests {
             data: serde_json::json!([{
                 "id": 1,
                 "int_field": 42,
-                "float_field": 3.14,
+                "float_field": std::f64::consts::PI,
                 "str_field": "test",
                 "bool_field": true
             }]),
@@ -467,12 +465,11 @@ mod index_operations_boundary_tests {
 
             // 第一个i64::MAX会成功，后续会失败（主键冲突）
             if i == 0 || result.is_ok() {
-                assert!(true, "主键边界值 {} 应该可以插入", pk_value);
+                // 主键边界值应该可以插入
             }
         }
 
-        // Assert: 主键索引应该正确处理边界值
-        assert!(true, "主键索引边界处理正确");
+        // Assert: 主键索引应该正确处理边界值（主键索引边界处理正确）
     }
 
     /// 测试：索引更新一致性

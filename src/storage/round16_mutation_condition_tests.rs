@@ -24,7 +24,7 @@ fn mutation_equals_type_sensitive() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond1.evaluate(&ctx), true, "数字42应该等于数字42");
+    assert!(cond1.evaluate(&ctx), "数字42应该等于数字42");
 
     // 数字 42 不应该等于字符串 "42"
     let cond2 = WhenCondition::Cond(
@@ -33,7 +33,7 @@ fn mutation_equals_type_sensitive() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond2.evaluate(&ctx), false, "数字42不应该等于字符串'42'");
+    assert!(!cond2.evaluate(&ctx), "数字42不应该等于字符串'42'");
 }
 
 /// 变异攻击：notEquals 运算符
@@ -48,7 +48,7 @@ fn mutation_not_equals() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond1.evaluate(&ctx), true, "alice != bob 应该为 true");
+    assert!(cond1.evaluate(&ctx), "alice != bob 应该为 true");
 
     let cond2 = WhenCondition::Cond(
         serde_json::from_value(json!({
@@ -56,7 +56,7 @@ fn mutation_not_equals() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond2.evaluate(&ctx), false, "alice != alice 应该为 false");
+    assert!(!cond2.evaluate(&ctx), "alice != alice 应该为 false");
 }
 
 /// 变异攻击：greaterThan 运算符
@@ -71,7 +71,7 @@ fn mutation_greater_than() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond1.evaluate(&ctx), true, "85 > 80 应该为 true");
+    assert!(cond1.evaluate(&ctx), "85 > 80 应该为 true");
 
     let cond2 = WhenCondition::Cond(
         serde_json::from_value(json!({
@@ -79,7 +79,7 @@ fn mutation_greater_than() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond2.evaluate(&ctx), false, "85 > 85 应该为 false");
+    assert!(!cond2.evaluate(&ctx), "85 > 85 应该为 false");
 
     let cond3 = WhenCondition::Cond(
         serde_json::from_value(json!({
@@ -87,7 +87,7 @@ fn mutation_greater_than() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond3.evaluate(&ctx), false, "85 > 90 应该为 false");
+    assert!(!cond3.evaluate(&ctx), "85 > 90 应该为 false");
 }
 
 /// 变异攻击：lessThanOrEqual 运算符
@@ -102,7 +102,7 @@ fn mutation_less_than_or_equal() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond1.evaluate(&ctx), true, "10 <= 10 应该为 true");
+    assert!(cond1.evaluate(&ctx), "10 <= 10 应该为 true");
 
     let cond2 = WhenCondition::Cond(
         serde_json::from_value(json!({
@@ -110,7 +110,7 @@ fn mutation_less_than_or_equal() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond2.evaluate(&ctx), false, "10 <= 9 应该为 false");
+    assert!(!cond2.evaluate(&ctx), "10 <= 9 应该为 false");
 
     let cond3 = WhenCondition::Cond(
         serde_json::from_value(json!({
@@ -118,7 +118,7 @@ fn mutation_less_than_or_equal() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond3.evaluate(&ctx), true, "10 <= 11 应该为 true");
+    assert!(cond3.evaluate(&ctx), "10 <= 11 应该为 true");
 }
 
 /// 变异攻击：contains 运算符
@@ -133,9 +133,8 @@ fn mutation_contains() {
         }))
         .unwrap(),
     );
-    assert_eq!(
+    assert!(
         cond1.evaluate(&ctx),
-        true,
         "'hello world' contains 'world' 应该为 true"
     );
 
@@ -145,9 +144,8 @@ fn mutation_contains() {
         }))
         .unwrap(),
     );
-    assert_eq!(
-        cond2.evaluate(&ctx),
-        false,
+    assert!(
+        !cond2.evaluate(&ctx),
         "'hello world' contains 'xyz' 应该为 false"
     );
 
@@ -158,7 +156,7 @@ fn mutation_contains() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond3.evaluate(&ctx), false, "contains 应该大小写敏感");
+    assert!(!cond3.evaluate(&ctx), "contains 应该大小写敏感");
 }
 
 /// 变异攻击：exists 运算符
@@ -174,7 +172,7 @@ fn mutation_exists() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond1.evaluate(&ctx), true, "存在的字段应该返回 true");
+    assert!(cond1.evaluate(&ctx), "存在的字段应该返回 true");
 
     // 不存在的字段
     let cond2 = WhenCondition::Cond(
@@ -183,7 +181,7 @@ fn mutation_exists() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond2.evaluate(&ctx), false, "不存在的字段应该返回 false");
+    assert!(!cond2.evaluate(&ctx), "不存在的字段应该返回 false");
 }
 
 /// 变异攻击：isEmpty 运算符
@@ -210,7 +208,7 @@ fn mutation_is_empty() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond1.evaluate(&ctx), true, "空字符串应该是 empty");
+    assert!(cond1.evaluate(&ctx), "空字符串应该是 empty");
 
     // 非空字符串
     let cond2 = WhenCondition::Cond(
@@ -219,7 +217,7 @@ fn mutation_is_empty() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond2.evaluate(&ctx), false, "非空字符串不应该 empty");
+    assert!(!cond2.evaluate(&ctx), "非空字符串不应该 empty");
 
     // 空数组
     let cond3 = WhenCondition::Cond(
@@ -228,7 +226,7 @@ fn mutation_is_empty() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond3.evaluate(&ctx), true, "空数组应该是 empty");
+    assert!(cond3.evaluate(&ctx), "空数组应该是 empty");
 
     // 非空数组
     let cond4 = WhenCondition::Cond(
@@ -237,7 +235,7 @@ fn mutation_is_empty() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond4.evaluate(&ctx), false, "非空数组不应该 empty");
+    assert!(!cond4.evaluate(&ctx), "非空数组不应该 empty");
 
     // null 值
     let cond5 = WhenCondition::Cond(
@@ -246,7 +244,7 @@ fn mutation_is_empty() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond5.evaluate(&ctx), true, "null 应该是 empty");
+    assert!(cond5.evaluate(&ctx), "null 应该是 empty");
 
     // 零值
     let cond6 = WhenCondition::Cond(
@@ -255,7 +253,7 @@ fn mutation_is_empty() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond6.evaluate(&ctx), true, "0 应该是 empty");
+    assert!(cond6.evaluate(&ctx), "0 应该是 empty");
 
     // 非零值
     let cond7 = WhenCondition::Cond(
@@ -264,7 +262,7 @@ fn mutation_is_empty() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond7.evaluate(&ctx), false, "1 不应该是 empty");
+    assert!(!cond7.evaluate(&ctx), "1 不应该是 empty");
 }
 
 /// 变异攻击：未知运算符
@@ -281,7 +279,7 @@ fn mutation_unknown_operator() {
     );
 
     // 未知运算符应该返回 false
-    assert_eq!(cond.evaluate(&ctx), false, "未知运算符应该返回 false");
+    assert!(!cond.evaluate(&ctx), "未知运算符应该返回 false");
 }
 
 /// 变异攻击：缺失字段
@@ -297,7 +295,7 @@ fn mutation_missing_field() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond1.evaluate(&ctx), false, "不存在的 step 应该返回 false");
+    assert!(!cond1.evaluate(&ctx), "不存在的 step 应该返回 false");
 
     // field 不存在
     let cond2 = WhenCondition::Cond(
@@ -306,7 +304,7 @@ fn mutation_missing_field() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond2.evaluate(&ctx), false, "不存在的 field 应该返回 false");
+    assert!(!cond2.evaluate(&ctx), "不存在的 field 应该返回 false");
 }
 
 /// 变异攻击：AND/OR/NOT 组合
@@ -325,7 +323,7 @@ fn mutation_and_or_not() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond1.evaluate(&ctx), true, "AND 全真应该返回 true");
+    assert!(cond1.evaluate(&ctx), "AND 全真应该返回 true");
 
     // AND: 一个为假
     let cond2 = WhenCondition::Cond(
@@ -337,7 +335,7 @@ fn mutation_and_or_not() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond2.evaluate(&ctx), false, "AND 有假应该返回 false");
+    assert!(!cond2.evaluate(&ctx), "AND 有假应该返回 false");
 
     // OR: 一个为真
     let cond3 = WhenCondition::Cond(
@@ -349,7 +347,7 @@ fn mutation_and_or_not() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond3.evaluate(&ctx), true, "OR 有真应该返回 true");
+    assert!(cond3.evaluate(&ctx), "OR 有真应该返回 true");
 
     // OR: 全部为假
     let cond4 = WhenCondition::Cond(
@@ -361,7 +359,7 @@ fn mutation_and_or_not() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond4.evaluate(&ctx), false, "OR 全假应该返回 false");
+    assert!(!cond4.evaluate(&ctx), "OR 全假应该返回 false");
 
     // NOT
     let cond5 = WhenCondition::Cond(
@@ -370,7 +368,7 @@ fn mutation_and_or_not() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond5.evaluate(&ctx), true, "NOT 假应该返回 true");
+    assert!(cond5.evaluate(&ctx), "NOT 假应该返回 true");
 
     let cond6 = WhenCondition::Cond(
         serde_json::from_value(json!({
@@ -378,5 +376,5 @@ fn mutation_and_or_not() {
         }))
         .unwrap(),
     );
-    assert_eq!(cond6.evaluate(&ctx), false, "NOT 真应该返回 false");
+    assert!(!cond6.evaluate(&ctx), "NOT 真应该返回 false");
 }

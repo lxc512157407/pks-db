@@ -72,7 +72,6 @@ fn field_val<'a>(row: &'a pks_db::storage::pks_backend::Row, name: &str) -> &'a 
 }
 
 /// **核心 bug 验证**：update_binary 后崩溃恢复（WAL replay），更新必须被恢复。
-///
 /// 修复前：WAL 写空 HashMap → replay 后 name 仍为 "old_name"（更新丢失）
 /// 修复后：WAL 写实际 values → replay 后 name 为 "new_name"（更新恢复）
 #[test]

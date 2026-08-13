@@ -34,7 +34,6 @@ fn make_req(table: &str, filters: HashMap<String, Value>) -> DsqpRequest {
 // ═══════════════════════════════════════════════════════════════════
 
 /// 空表删除返回 count=0
-///
 /// 注意（EXEC-001 安全修复后）：空 filters 会被拒绝（防误删全表），
 /// 必须提供具体过滤条件。这里用一条不匹配任何记录的过滤来验证空表/无匹配 → count=0。
 #[test]
@@ -183,7 +182,6 @@ fn delete_filtered_no_match_returns_zero() {
 // ═══════════════════════════════════════════════════════════════════
 
 /// 删除响应包含正确的 operation 和 table
-///
 /// EXEC-001 后：必须提供非空 filters 才能执行删除。
 #[test]
 fn delete_response_has_correct_metadata() {
@@ -206,7 +204,6 @@ fn delete_response_has_correct_metadata() {
 }
 
 /// 被删记录的 data 包含 id 字段
-///
 /// EXEC-001 后：必须提供非空 filters。两行共享 v 值，过滤 v∈{1,2} 命中两行。
 #[test]
 fn delete_response_data_contains_ids() {

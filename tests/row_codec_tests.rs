@@ -1,4 +1,6 @@
-﻿//! bitcask_backend/serialize/row_codec.rs 专项覆盖测试
+#![allow(clippy::field_reassign_with_default)]
+#![allow(clippy::cognitive_complexity)]
+//! bitcask_backend/serialize/row_codec.rs 专项覆盖测试
 //!
 //! 铁律 17 §4：通过 `#[doc(hidden)] pub` 暴露的私有函数直接测试（与 fast_scan 同模式）。
 //! 覆盖所有 6 个 pub 函数 + 私有辅助函数 serialize_row_inner / deserialize_row_with_schema
@@ -235,7 +237,7 @@ fn deserialize_row_json_converts_various_value_types() {
             .unwrap_or_else(|| panic!("字段 {} 应存在", name))
     };
     match &row.values[idx("b")] {
-        CompactValue::Bool(v) => assert_eq!(*v, true),
+        CompactValue::Bool(v) => assert!(*v),
         other => panic!("b 应为 Bool(true), 实际: {:?}", other),
     }
     assert!(matches!(row.values[idx("n")], CompactValue::Null));
@@ -393,7 +395,7 @@ fn round_trip_self_describing_preserves_all_field_types() {
         &[
             CompactValue::I64(-50),
             CompactValue::U64(u64::MAX),
-            CompactValue::F64(2.71828),
+            CompactValue::F64(std::f64::consts::E),
             CompactValue::Bool(false),
             CompactValue::Null,
             // SmallStr 用短串触发
@@ -413,7 +415,7 @@ fn round_trip_self_describing_preserves_all_field_types() {
     assert!(matches!(decoded.values[0], CompactValue::I64(-50)));
     assert!(matches!(decoded.values[1], CompactValue::U64(u64::MAX)));
     match decoded.values[2] {
-        CompactValue::F64(v) => assert!((v - 2.71828).abs() < f64::EPSILON),
+        CompactValue::F64(v) => assert!((v - std::f64::consts::E).abs() < f64::EPSILON),
         ref other => panic!("f 应为 F64, 实际: {:?}", other),
     }
     assert!(matches!(decoded.values[3], CompactValue::Bool(false)));

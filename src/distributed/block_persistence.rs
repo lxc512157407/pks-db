@@ -9,7 +9,6 @@ use parking_lot::RwLock;
 use std::sync::Arc;
 
 use crate::distributed::shared_wal::SharedWal;
-use crate::error::PksResult;
 use crate::storage::tiered_store::{BlockHandle, BlockPersistence, WarmBlock};
 use crate::storage::wal::{WalEntry, WalOpType, WalLsn, TxnId};
 

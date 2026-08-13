@@ -114,7 +114,7 @@ fn regression_graph_degree_saturating() {
     use pks_db::storage::graph_stream::sketch::HourglassSketch;
     let mut sketch = HourglassSketch::with_default();
     // 添加大量边，验证 out_degree/in_degree 累加不溢出 panic
-    for i in 0..1000 {
+    for _i in 0..1000 {
         sketch.add_edge("A", "B", 1);
     }
     let deg = sketch.query_degree("A");
@@ -189,14 +189,14 @@ fn regression_aeris_filter_descending_blocks_no_false_negative() {
 #[test]
 fn regression_wal_oversized_table_name_no_panic() {
     use pks_db::storage::wal::group_commit::GroupCommitWal;
-    use pks_db::storage::wal::types::{WalConfig, WalEntry, WalOpType};
+    use pks_db::storage::wal::types::{TxnId, WalConfig, WalEntry, WalLsn, WalOpType};
     let dir = tempfile::tempdir().expect("创建临时目录失败");
     let path = dir.path().join("test.wal");
     let wal = GroupCommitWal::new(WalConfig::new(&path)).expect("创建 WAL 失败");
 
     // 构造超过 u16::MAX (65535) 字节的表名
     let huge_table = "A".repeat(70000);
-    let entry = WalEntry::new(1, 0, 0, WalOpType::Insert, huge_table, 1, b"data".to_vec());
+    let entry = WalEntry::new(WalLsn::new(1), TxnId::new(0), WalLsn::new(0), WalOpType::Insert, huge_table, 1, b"data".to_vec());
 
     // write_async 不应 panic（write_record 内部拒绝并返回 false）
     let result = wal.write_async(entry);
@@ -228,7 +228,7 @@ fn regression_wal_drop_does_not_hang() {
 #[test]
 fn regression_wal_size_delta_includes_aries_bytes() {
     use pks_db::storage::wal::group_commit::GroupCommitWal;
-    use pks_db::storage::wal::types::{WalConfig, WalEntry, WalOpType};
+    use pks_db::storage::wal::types::{TxnId, WalConfig, WalEntry, WalLsn, WalOpType};
     let dir = tempfile::tempdir().expect("创建临时目录失败");
     let path = dir.path().join("size_test.wal");
     // 小 max_file_size 触发轮转，验证 size_delta 累计正确（修复前偏小，轮转延迟）
@@ -241,9 +241,9 @@ fn regression_wal_size_delta_includes_aries_bytes() {
     // 写入多条记录，每条含 table + data，累计应超过 4096 字节触发轮转
     for i in 0..50 {
         let entry = WalEntry::new(
-            i,
-            0,
-            0,
+            WalLsn::new(i),
+            TxnId::new(0),
+            WalLsn::new(0),
             WalOpType::Insert,
             format!("table_{}", i),
             i as i64,

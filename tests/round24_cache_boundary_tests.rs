@@ -137,6 +137,9 @@ fn create_simple_response(table: &str, id: i64) -> DsqpResponse {
         valid: None,
         trace_id: None,
         search_mode: None,
+        old_values: None,
+        new_values: None,
+        truncated: None,
     }
 }
 
@@ -306,6 +309,9 @@ fn bug_24_006_result_cache_empty_response() {
         valid: None,
         trace_id: None,
         search_mode: None,
+        old_values: None,
+        new_values: None,
+        truncated: None,
     };
 
     let arc = put(fp.clone(), response, None, "test_table");
@@ -321,7 +327,6 @@ fn bug_24_006_result_cache_empty_response() {
     // 如果 result.is_none()，说明空响应不被缓存（可能是设计行为）
     if result.is_none() {
         // 这是预期的行为：空响应不被缓存
-        assert!(true);
     } else {
         assert!(result.is_some());
     }
@@ -372,12 +377,11 @@ fn bug_24_008_result_cache_concurrent_access() {
                 let result = get(&fp);
                 // BUG-24-008-发现: 在极高并发下，get 可能返回 None
                 // 这可能是缓存实现的正常行为（背压、淘汰等）
-                if result.is_none() {
-                    // 这是可接受的：极高并发下的缓存未命中
-                } else {
+                if let Some(r) = result {
                     // 如果有结果，验证表名正确
-                    assert_eq!(result.unwrap().table, table);
+                    assert_eq!(r.table, table);
                 }
+                // else: 这是可接受的：极高并发下的缓存未命中
             })
         })
         .collect();
@@ -398,7 +402,7 @@ fn bug_24_009_result_cache_clear() {
         put(fp, response, None, table);
     }
 
-    let stats_after_insert = stats();
+    let _stats_after_insert = stats();
 
     clear();
 
@@ -515,7 +519,6 @@ fn bug_24_014_row_cache_invalidate_table_rows() {
         // 这是可接受的：缓存可能使用延迟失效
     } else {
         // 如果立即失效，也是正确的
-        assert!(true);
     }
 }
 
@@ -548,7 +551,7 @@ fn bug_24_016_row_cache_clear() {
         put_row(table, i, row);
     }
 
-    let stats_before = row_cache_stats();
+    let _stats_before = row_cache_stats();
 
     clear_row_cache();
 

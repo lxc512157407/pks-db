@@ -67,8 +67,8 @@ impl FilterPlan {
 /// 查询结果完全相同，应命中同一缓存条目。排序数组元素后重组，
 /// 使不同顺序产生相同指纹。其他操作符（$gte/$lte/$gt/$lt）天然顺序无关。
 fn normalize_value_for_fp(v: &Value) -> Value {
-    if let Value::Object(map) = v {
-        if let Some(Value::Array(items)) = map.get("$in") {
+    if let Value::Object(map) = v
+        && let Some(Value::Array(items)) = map.get("$in") {
             let mut sorted = items.clone();
             sorted.sort_by(|a, b| {
                 serde_json::to_string(a)
@@ -79,7 +79,6 @@ fn normalize_value_for_fp(v: &Value) -> Value {
             normalized.insert("$in".into(), Value::Array(sorted));
             return Value::Object(normalized);
         }
-    }
     v.clone()
 }
 

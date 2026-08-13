@@ -8,8 +8,6 @@
 //! 无共享 mutable 静态状态。setup_family_graph() 是纯工厂函数（每次返回新实例），
 //! 不依赖外部数据库或文件系统，测试间互不影响。
 
-#[allow(clippy::too_many_lines)] // 测试文件，非核心逻辑
-
 use super::batch::*;
 use super::graph::*;
 use super::manager::*;
@@ -55,7 +53,7 @@ fn test_add_and_query_triple() {
 
 #[test]
 fn test_query_by_predicate() {
-    let mut kg = setup_family_graph();
+    let kg = setup_family_graph();
     let pattern = TriplePattern {
         subject: None,
         predicate: Some("parent_of".into()),
@@ -67,7 +65,7 @@ fn test_query_by_predicate() {
 
 #[test]
 fn test_query_by_object() {
-    let mut kg = setup_family_graph();
+    let kg = setup_family_graph();
     let pattern = TriplePattern {
         subject: None,
         predicate: None,
@@ -79,7 +77,7 @@ fn test_query_by_object() {
 
 #[test]
 fn test_query_wildcard() {
-    let mut kg = setup_family_graph();
+    let kg = setup_family_graph();
     let pattern = TriplePattern {
         subject: None,
         predicate: None,
@@ -91,7 +89,7 @@ fn test_query_wildcard() {
 
 #[test]
 fn test_path_query() {
-    let mut kg = setup_family_graph();
+    let kg = setup_family_graph();
     let targets = kg.path_query("Alice", &["parent_of".into(), "parent_of".into()]);
     assert!(targets.contains(&"David".to_string()));
     assert!(targets.contains(&"Eve".to_string()));
@@ -100,7 +98,7 @@ fn test_path_query() {
 
 #[test]
 fn test_transitive_closure() {
-    let mut kg = setup_family_graph();
+    let kg = setup_family_graph();
     let closure = kg.transitive_closure("Alice", "parent_of", 10);
     assert!(closure.contains("Bob"));
     assert!(closure.contains("Carol"));
@@ -112,7 +110,7 @@ fn test_transitive_closure() {
 
 #[test]
 fn test_transitive_closure_depth_limited() {
-    let mut kg = setup_family_graph();
+    let kg = setup_family_graph();
     let closure = kg.transitive_closure("Alice", "parent_of", 1);
     assert_eq!(closure.len(), 2);
 }
@@ -181,7 +179,7 @@ fn test_aggregate_count() {
         },
         agg_type: AggType::Count,
     };
-    let processor = OpBatchProcessor::new(10);
+    let _processor = OpBatchProcessor::new(10);
     let start = std::time::Instant::now();
     let result = OpBatchProcessor::execute_op(&mut kg, &op, start);
     assert_eq!(result.aggregate_value, Some(serde_json::json!(5)));
@@ -198,7 +196,7 @@ fn test_aggregate_collect() {
         },
         agg_type: AggType::Collect { field: "object".into() },
     };
-    let processor = OpBatchProcessor::new(10);
+    let _processor = OpBatchProcessor::new(10);
     let start = std::time::Instant::now();
     let result = OpBatchProcessor::execute_op(&mut kg, &op, start);
     let binding = result.aggregate_value.unwrap();
@@ -296,7 +294,7 @@ fn test_kg_manager() {
 
 #[test]
 fn test_exact_lookup() {
-    let mut kg = setup_family_graph();
+    let kg = setup_family_graph();
     let pattern = TriplePattern {
         subject: Some("Alice".into()),
         predicate: Some("parent_of".into()),
@@ -308,7 +306,7 @@ fn test_exact_lookup() {
 
 #[test]
 fn test_empty_result() {
-    let mut kg = setup_family_graph();
+    let kg = setup_family_graph();
     let pattern = TriplePattern {
         subject: Some("NonExistent".into()),
         predicate: None,

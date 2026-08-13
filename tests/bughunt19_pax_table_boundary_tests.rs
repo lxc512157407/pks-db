@@ -20,7 +20,7 @@ use pks_db::storage::pks_backend::{CompactValue, SmallStr};
 use serde_json::json;
 use std::collections::HashMap;
 
-/// 创建测试用的 PaxTable
+// 创建测试用的 PaxTable
 fn create_test_table(field_count: usize) -> PaxTable {
     let fields: Vec<FieldDef> = (0..field_count)
         .map(|i| FieldDef {
@@ -50,9 +50,9 @@ fn create_test_table(field_count: usize) -> PaxTable {
 
 #[test]
 fn bug_19_901_empty_schema() {
-    /// BUG-19-901: 空 schema（无字段）
-    /// 测试目标：验证系统对空 schema 的处理能力
-    /// ⚠️ 发现潜在 bug: total_rows 在空 schema 下插入时未递增（从 0 保持为 0）
+    // BUG-19-901: 空 schema（无字段）
+    // 测试目标：验证系统对空 schema 的处理能力
+    // ⚠️ 发现潜在 bug: total_rows 在空 schema 下插入时未递增（从 0 保持为 0）
     let mut table = create_test_table(0);
 
     assert_eq!(table.field_names.len(), 0);
@@ -71,8 +71,8 @@ fn bug_19_901_empty_schema() {
 
 #[test]
 fn bug_19_902_single_field_schema() {
-    /// BUG-19-902: 单字段 schema
-    /// 测试目标：验证系统对最小 schema 的处理能力
+    // BUG-19-902: 单字段 schema
+    // 测试目标：验证系统对最小 schema 的处理能力
     let mut table = create_test_table(1);
 
     assert_eq!(table.field_names.len(), 1);
@@ -89,8 +89,8 @@ fn bug_19_902_single_field_schema() {
 
 #[test]
 fn bug_19_903_very_large_schema() {
-    /// BUG-19-903: 超大 schema（1000 字段）
-    /// 测试目标：验证系统对超大 schema 的处理能力
+    // BUG-19-903: 超大 schema（1000 字段）
+    // 测试目标：验证系统对超大 schema 的处理能力
     let mut table = create_test_table(1000);
 
     assert_eq!(table.field_names.len(), 1000);
@@ -110,8 +110,8 @@ fn bug_19_903_very_large_schema() {
 
 #[test]
 fn bug_19_904_special_chars_field_names() {
-    /// BUG-19-904: 字段名包含特殊字符
-    /// 测试目标：验证系统对特殊字符字段名的处理能力
+    // BUG-19-904: 字段名包含特殊字符
+    // 测试目标：验证系统对特殊字符字段名的处理能力
     let fields = vec![
         FieldDef {
             name: "field;DROP TABLE".to_string(),
@@ -155,8 +155,8 @@ fn bug_19_904_special_chars_field_names() {
 
 #[test]
 fn bug_19_905_unicode_field_names() {
-    /// BUG-19-905: Unicode 字段名
-    /// 测试目标：验证系统对 Unicode 字段名的处理能力
+    // BUG-19-905: Unicode 字段名
+    // 测试目标：验证系统对 Unicode 字段名的处理能力
     let fields = vec![
         FieldDef {
             name: "字段_名".to_string(),
@@ -211,8 +211,8 @@ fn bug_19_905_unicode_field_names() {
 
 #[test]
 fn bug_19_906_zero_key() {
-    /// BUG-19-906: 零键
-    /// 测试目标：验证系统对零键的处理能力
+    // BUG-19-906: 零键
+    // 测试目标：验证系统对零键的处理能力
     let mut table = create_test_table(2);
 
     let mut values = HashMap::new();
@@ -227,8 +227,8 @@ fn bug_19_906_zero_key() {
 
 #[test]
 fn bug_19_907_negative_key() {
-    /// BUG-19-907: 负数键
-    /// 测试目标：验证系统对负数键的处理能力
+    // BUG-19-907: 负数键
+    // 测试目标：验证系统对负数键的处理能力
     let mut table = create_test_table(2);
 
     let mut values = HashMap::new();
@@ -242,8 +242,8 @@ fn bug_19_907_negative_key() {
 
 #[test]
 fn bug_19_908_very_large_key() {
-    /// BUG-19-908: 超大键（i64::MAX）
-    /// 测试目标：验证系统对最大键的处理能力
+    // BUG-19-908: 超大键（i64::MAX）
+    // 测试目标：验证系统对最大键的处理能力
     let mut table = create_test_table(2);
 
     let mut values = HashMap::new();
@@ -257,8 +257,8 @@ fn bug_19_908_very_large_key() {
 
 #[test]
 fn bug_19_909_very_small_key() {
-    /// BUG-19-909: 超小键（i64::MIN）
-    /// 测试目标：验证系统对最小键的处理能力
+    // BUG-19-909: 超小键（i64::MIN）
+    // 测试目标：验证系统对最小键的处理能力
     let mut table = create_test_table(2);
 
     let mut values = HashMap::new();
@@ -272,8 +272,8 @@ fn bug_19_909_very_small_key() {
 
 #[test]
 fn bug_19_910_duplicate_keys_last_write_wins() {
-    /// BUG-19-910: 重复键，后写覆盖先写
-    /// 测试目标：验证"后写覆盖先写"语义
+    // BUG-19-910: 重复键，后写覆盖先写
+    // 测试目标：验证"后写覆盖先写"语义
     let mut table = create_test_table(2);
 
     // 第一次写入
@@ -297,8 +297,8 @@ fn bug_19_910_duplicate_keys_last_write_wins() {
 
 #[test]
 fn bug_19_911_get_nonexistent_key() {
-    /// BUG-19-911: 获取不存在的键
-    /// 测试目标：验证系统对不存在键的处理能力
+    // BUG-19-911: 获取不存在的键
+    // 测试目标：验证系统对不存在键的处理能力
     let table = create_test_table(2);
 
     let row = table.get(99999);
@@ -307,8 +307,8 @@ fn bug_19_911_get_nonexistent_key() {
 
 #[test]
 fn bug_19_912_update_existing_row() {
-    /// BUG-19-912: 更新已存在的行
-    /// 测试目标：验证更新功能
+    // BUG-19-912: 更新已存在的行
+    // 测试目标：验证更新功能
     let mut table = create_test_table(2);
 
     // 插入一行
@@ -331,8 +331,8 @@ fn bug_19_912_update_existing_row() {
 
 #[test]
 fn bug_19_913_update_nonexistent_row() {
-    /// BUG-19-913: 更新不存在的行
-    /// 测试目标：验证系统对不存在行更新的处理能力
+    // BUG-19-913: 更新不存在的行
+    // 测试目标：验证系统对不存在行更新的处理能力
     let mut table = create_test_table(2);
 
     let mut updates = HashMap::new();
@@ -346,9 +346,9 @@ fn bug_19_913_update_nonexistent_row() {
 
 #[test]
 fn bug_19_914_update_nonexistent_field() {
-    /// BUG-19-914: 更新不存在的字段
-    /// 测试目标：验证系统对不存在字段更新的处理能力
-    /// ⚠️ 发现行为: update_row 对不存在的字段静默忽略，返回 true（因为行存在）
+    // BUG-19-914: 更新不存在的字段
+    // 测试目标：验证系统对不存在字段更新的处理能力
+    // ⚠️ 发现行为: update_row 对不存在的字段静默忽略，返回 true（因为行存在）
     let mut table = create_test_table(2);
 
     // 插入一行
@@ -369,8 +369,8 @@ fn bug_19_914_update_nonexistent_field() {
 
 #[test]
 fn bug_19_915_delete_existing_row() {
-    /// BUG-19-915: 删除已存在的行
-    /// 测试目标：验证删除功能
+    // BUG-19-915: 删除已存在的行
+    // 测试目标：验证删除功能
     let mut table = create_test_table(2);
 
     // 插入一行
@@ -389,8 +389,8 @@ fn bug_19_915_delete_existing_row() {
 
 #[test]
 fn bug_19_916_delete_nonexistent_row() {
-    /// BUG-19-916: 删除不存在的行
-    /// 测试目标：验证系统对不存在行删除的处理能力
+    // BUG-19-916: 删除不存在的行
+    // 测试目标：验证系统对不存在行删除的处理能力
     let mut table = create_test_table(2);
 
     let result = table.delete_row(99999);
@@ -401,8 +401,8 @@ fn bug_19_916_delete_nonexistent_row() {
 
 #[test]
 fn bug_19_917_delete_already_deleted_row() {
-    /// BUG-19-917: 删除已删除的行
-    /// 测试目标：验证系统对重复删除的处理能力
+    // BUG-19-917: 删除已删除的行
+    // 测试目标：验证系统对重复删除的处理能力
     let mut table = create_test_table(2);
 
     // 插入一行
@@ -423,8 +423,8 @@ fn bug_19_917_delete_already_deleted_row() {
 
 #[test]
 fn bug_19_918_insert_compact_row() {
-    /// BUG-19-918: 插入 compact 行（二进制路径）
-    /// 测试目标：验证二进制路径插入功能
+    // BUG-19-918: 插入 compact 行（二进制路径）
+    // 测试目标：验证二进制路径插入功能
     let mut table = create_test_table(2);
 
     let values = vec![
@@ -440,8 +440,8 @@ fn bug_19_918_insert_compact_row() {
 
 #[test]
 fn bug_19_919_mixed_compact_and_regular_inserts() {
-    /// BUG-19-919: 混合 compact 和 regular 插入
-    /// 测试目标：验证系统对混合插入的处理能力
+    // BUG-19-919: 混合 compact 和 regular 插入
+    // 测试目标：验证系统对混合插入的处理能力
     let mut table = create_test_table(2);
 
     // compact 插入
@@ -464,8 +464,8 @@ fn bug_19_919_mixed_compact_and_regular_inserts() {
 
 #[test]
 fn bug_19_920_same_key_compact_and_regular() {
-    /// BUG-19-920: 同一键先用 compact 再用 regular 插入
-    /// 测试目标：验证混合写入同一键的行为
+    // BUG-19-920: 同一键先用 compact 再用 regular 插入
+    // 测试目标：验证混合写入同一键的行为
     let mut table = create_test_table(2);
 
     // 先 compact
@@ -488,8 +488,8 @@ fn bug_19_920_same_key_compact_and_regular() {
 
 #[test]
 fn bug_19_921_same_key_regular_then_compact() {
-    /// BUG-19-921: 同一键先用 regular 再用 compact 插入
-    /// 测试目标：验证反向混合写入的行为
+    // BUG-19-921: 同一键先用 regular 再用 compact 插入
+    // 测试目标：验证反向混合写入的行为
     let mut table = create_test_table(2);
 
     // 先 regular
@@ -511,8 +511,8 @@ fn bug_19_921_same_key_regular_then_compact() {
 
 #[test]
 fn bug_19_922_null_value_insert() {
-    /// BUG-19-922: 插入 null 值
-    /// 测试目标：验证系统对 null 值的处理能力
+    // BUG-19-922: 插入 null 值
+    // 测试目标：验证系统对 null 值的处理能力
     let mut table = create_test_table(2);
 
     let mut values = HashMap::new();
@@ -527,8 +527,8 @@ fn bug_19_922_null_value_insert() {
 
 #[test]
 fn bug_19_923_array_value_insert() {
-    /// BUG-19-923: 插入数组值
-    /// 测试目标：验证系统对数组值的处理能力
+    // BUG-19-923: 插入数组值
+    // 测试目标：验证系统对数组值的处理能力
     let mut table = create_test_table(2);
 
     let mut values = HashMap::new();
@@ -542,8 +542,8 @@ fn bug_19_923_array_value_insert() {
 
 #[test]
 fn bug_19_924_object_value_insert() {
-    /// BUG-19-924: 插入对象值
-    /// 测试目标：验证系统对对象值的处理能力
+    // BUG-19-924: 插入对象值
+    // 测试目标：验证系统对对象值的处理能力
     let mut table = create_test_table(2);
 
     let mut values = HashMap::new();
@@ -557,8 +557,8 @@ fn bug_19_924_object_value_insert() {
 
 #[test]
 fn bug_19_925_unicode_value() {
-    /// BUG-19-925: Unicode 值
-    /// 测试目标：验证系统对 Unicode 值的处理能力
+    // BUG-19-925: Unicode 值
+    // 测试目标：验证系统对 Unicode 值的处理能力
     let mut table = create_test_table(2);
 
     let mut values = HashMap::new();
@@ -573,8 +573,8 @@ fn bug_19_925_unicode_value() {
 
 #[test]
 fn bug_19_926_empty_string_value() {
-    /// BUG-19-926: 空字符串值
-    /// 测试目标：验证系统对空字符串的处理能力
+    // BUG-19-926: 空字符串值
+    // 测试目标：验证系统对空字符串的处理能力
     let mut table = create_test_table(2);
 
     let mut values = HashMap::new();
@@ -589,8 +589,8 @@ fn bug_19_926_empty_string_value() {
 
 #[test]
 fn bug_19_927_very_long_string_value() {
-    /// BUG-19-927: 超长字符串值（10000 字符）
-    /// 测试目标：验证系统对超长字符串的处理能力
+    // BUG-19-927: 超长字符串值（10000 字符）
+    // 测试目标：验证系统对超长字符串的处理能力
     let mut table = create_test_table(2);
 
     let long_string = "a".repeat(10000);
@@ -606,8 +606,8 @@ fn bug_19_927_very_long_string_value() {
 
 #[test]
 fn bug_19_928_missing_field_in_insert() {
-    /// BUG-19-928: 插入时缺少字段
-    /// 测试目标：验证系统对部分字段插入的处理能力
+    // BUG-19-928: 插入时缺少字段
+    // 测试目标：验证系统对部分字段插入的处理能力
     let mut table = create_test_table(3);
 
     let mut values = HashMap::new();
@@ -623,8 +623,8 @@ fn bug_19_928_missing_field_in_insert() {
 
 #[test]
 fn bug_19_929_extra_field_in_insert() {
-    /// BUG-19-929: 插入时包含额外字段
-    /// 测试目标：验证系统对多余字段的处理能力
+    // BUG-19-929: 插入时包含额外字段
+    // 测试目标：验证系统对多余字段的处理能力
     let mut table = create_test_table(2);
 
     let mut values = HashMap::new();
@@ -640,8 +640,8 @@ fn bug_19_929_extra_field_in_insert() {
 
 #[test]
 fn bug_19_930_update_preserves_other_fields() {
-    /// BUG-19-930: 更新时保留其他字段
-    /// 测试目标：验证更新的原子性和字段独立性
+    // BUG-19-930: 更新时保留其他字段
+    // 测试目标：验证更新的原子性和字段独立性
     let mut table = create_test_table(3);
 
     // 插入一行

@@ -487,7 +487,7 @@ fn bug_31_015_avg_aggregation_function() {
             "初始 count 应该为 0"
         );
         // count=0 时不应该有 avg 字段（避免除零）
-        assert!(result.get("avg").is_none(), "count=0 时不应该返回 avg");
+        assert!(!result.contains_key("avg"), "count=0 时不应该返回 avg");
     }
 }
 

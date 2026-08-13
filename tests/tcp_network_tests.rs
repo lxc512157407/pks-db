@@ -38,7 +38,7 @@ use pks_db::distributed::transport::{
 };
 use pks_db::distributed::types::{AckLevel, ClusterConfig, NodeAddr, NodeId};
 use pks_db::storage::pks_backend::{CompactValue, Row, StorageBackend};
-use pks_db::storage::wal::{WalEntry, WalOpType};
+use pks_db::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
 
 // ═══════════════════════════════════════════════════════════════════════════════════
 // 测试用 Mock 存储
@@ -108,8 +108,8 @@ impl StorageBackend for TestStorage {
     }
     fn update(
         &self,
-        table: &str,
-        key: i64,
+        _table: &str,
+        _key: i64,
         _values: std::collections::HashMap<String, serde_json::Value>,
     ) -> pks_db::error::PksResult<()> {
         Ok(())
@@ -247,6 +247,7 @@ fn read_frame(stream: &mut TcpStream) -> std::io::Result<(TcpRpcTag, Vec<u8>)> {
 // ═══════════════════════════════════════════════════════════════════════════════════
 
 struct TcpTestTransport {
+    #[allow(dead_code)]
     local_id: NodeId,
     peers: Arc<RwLock<std::collections::HashMap<NodeId, (String, u16)>>>,
 }
@@ -345,10 +346,8 @@ impl TcpServer {
         let handler_for_thread = handler;
         let (shutdown_tx, shutdown_rx) = crossbeam_channel::bounded::<()>(1);
 
-        let listener = TcpListener::bind(("127.0.0.1", port)).expect(&format!(
-            "节点 {} 绑定 127.0.0.1:{} 失败",
-            node_id.0, port
-        ));
+        let listener = TcpListener::bind(("127.0.0.1", port)).unwrap_or_else(|_| panic!("节点 {} 绑定 127.0.0.1:{} 失败",
+            node_id.0, port));
         listener.set_nonblocking(true).expect("set_nonblocking 失败");
 
         let join_handle = thread::spawn(move || {
@@ -359,7 +358,7 @@ impl TcpServer {
                         let handler = handler_for_thread.clone();
                         thread::spawn(move || {
                             if let Ok((tag, body)) = read_frame(&mut stream) {
-                                let _resp = match tag {
+                                match tag {
                                     TcpRpcTag::AppendEntries => {
                                         let proto: AppendEntriesRequestProto = match AppendEntriesRequestProto::decode(body.as_slice()) {
                                             Ok(p) => p,
@@ -465,6 +464,7 @@ enum RpcResponse {
 // 构建 TCP 集群
 // ═══════════════════════════════════════════════════════════════════════════════════
 
+#[allow(clippy::type_complexity)]
 fn build_tcp_three_node_cluster(
     port_base: u16,
 ) -> (
@@ -564,7 +564,7 @@ fn build_tcp_three_node_cluster(
                 RpcResponse::RequestVote(RequestVoteResponse {
                     shard_id: r.shard_id,
                     term: r.term,
-                    vote_granted: c1_h.try_vote(r.candidate_id, r.term),
+                    vote_granted: c1_h.try_vote(r.candidate_id, r.term, r.last_log_index, r.last_log_term),
                 })
             }
             RpcRequest::InstallSnapshot(r) => {
@@ -583,7 +583,7 @@ fn build_tcp_three_node_cluster(
                 RpcResponse::RequestVote(RequestVoteResponse {
                     shard_id: r.shard_id,
                     term: r.term,
-                    vote_granted: c2_h.try_vote(r.candidate_id, r.term),
+                    vote_granted: c2_h.try_vote(r.candidate_id, r.term, r.last_log_index, r.last_log_term),
                 })
             }
             RpcRequest::InstallSnapshot(r) => {
@@ -602,7 +602,7 @@ fn build_tcp_three_node_cluster(
                 RpcResponse::RequestVote(RequestVoteResponse {
                     shard_id: r.shard_id,
                     term: r.term,
-                    vote_granted: c3_h.try_vote(r.candidate_id, r.term),
+                    vote_granted: c3_h.try_vote(r.candidate_id, r.term, r.last_log_index, r.last_log_term),
                 })
             }
             RpcRequest::InstallSnapshot(r) => {
@@ -645,9 +645,9 @@ fn tcp_network_three_node_replication() {
     c1.become_leader(1);
 
     let entries = vec![
-        WalEntry::new(1, 0, 0, WalOpType::Insert, "users".into(), 1, vec![]),
-        WalEntry::new(2, 0, 0, WalOpType::Insert, "users".into(), 2, vec![]),
-        WalEntry::new(3, 0, 0, WalOpType::Insert, "users".into(), 3, vec![]),
+        WalEntry::new(WalLsn::new(1), TxnId::new(0), WalLsn::new(0), WalOpType::Insert, "users".into(), 1, vec![]),
+        WalEntry::new(WalLsn::new(2), TxnId::new(0), WalLsn::new(0), WalOpType::Insert, "users".into(), 2, vec![]),
+        WalEntry::new(WalLsn::new(3), TxnId::new(0), WalLsn::new(0), WalOpType::Insert, "users".into(), 3, vec![]),
     ];
     let result = c1.replicate_batch(entries, AckLevel::Majority).unwrap();
     assert_eq!(result.len(), 3);
@@ -675,9 +675,9 @@ fn tcp_network_proto_roundtrip() {
 
     let payload = b"tcp_payload_test";
     let entries = vec![WalEntry::new(
-        1,
-        0,
-        0,
+        WalLsn::new(1),
+        TxnId::new(0),
+        WalLsn::new(0),
         WalOpType::Insert,
         "tcp_table".into(),
         42,

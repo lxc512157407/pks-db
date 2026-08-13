@@ -1,3 +1,4 @@
+#![allow(clippy::cognitive_complexity)]
 //! protocol/audit_log.rs 内置审计表测试（v2）
 //!
 //! v2 变更：审计记录从内存环形 buffer 迁移到内置系统表 `__audit_log`，
@@ -12,9 +13,7 @@
 
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::audit_log::{
-    AuditEntry, AuditInput, audit, audit_log_count, query_audit_log,
-};
+use pks_db::protocol::audit_log::{AuditEntry, AuditInput, AuditLogManager};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -74,6 +73,10 @@ fn entry_fixture() -> AuditEntry {
         trace_id: Some("trace-xyz".into()),
         ip: Some("10.0.0.1".into()),
         extend: Some(json!({"session": "abc"})),
+        record_type: "audit".into(),
+        old_value: None,
+        new_value: None,
+        prev_hash: None,
     }
 }
 
@@ -258,9 +261,10 @@ fn clear_all_schemas_preserves_audit_table() {
 
 #[test]
 fn global_shim_degraded_mode_audit_does_not_panic() {
-    // 全局 shim 无 storage，audit 仅打日志，查询返回空
+    // 降级模式（无 storage）的 AuditLogManager：audit 仅打日志，查询返回空
+    let mgr = AuditLogManager::new();
     let filters = HashMap::new();
-    audit(
+    let _ = mgr.audit(
         "shim-test",
         AuditInput {
             operation: "insert",
@@ -271,8 +275,10 @@ fn global_shim_degraded_mode_audit_does_not_panic() {
             trace_id: None,
             ip: None,
             extend: None,
+            old_value: None,
+            new_value: None,
         },
     );
-    assert!(query_audit_log(10, None).is_empty());
-    let _ = audit_log_count();
+    assert!(mgr.query_audit_log(10, None).is_empty());
+    let _ = mgr.audit_log_count();
 }

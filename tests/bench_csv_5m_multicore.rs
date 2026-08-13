@@ -1,3 +1,5 @@
+#![allow(clippy::needless_range_loop)]
+#![allow(clippy::type_complexity)]
 //! 500 万行多核并发批量插入压测
 //!
 //! 目的：验证 shared-nothing 分片化后的多线程线性扩展能力
@@ -93,11 +95,10 @@ fn preload_rows() -> Vec<(i64, SmallVec<[CompactValue; 32]>)> {
         if rows.len() >= TARGET_ROWS {
             break;
         }
-        if let Ok(l) = line {
-            if let Some((k, v)) = parse_csv_line(&l) {
+        if let Ok(l) = line
+            && let Some((k, v)) = parse_csv_line(&l) {
                 rows.push((k, v));
             }
-        }
     }
     rows
 }

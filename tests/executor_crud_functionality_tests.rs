@@ -190,17 +190,8 @@ fn test_executor_insert_duplicate_key() {
     let result = db.execute(&insert_req2);
 
     // Assert: 验证系统行为（可能成功覆盖或失败拒绝）
-    // 根据实际系统行为调整断言
-    match result {
-        Ok(_) => {
-            // 系统允许重复主键（可能覆盖原记录）
-            assert!(true, "System allows duplicate key insert");
-        }
-        Err(_) => {
-            // 系统拒绝重复主键
-            assert!(true, "System rejects duplicate key insert");
-        }
-    }
+    // 根据实际系统行为调整断言：仅确保不 panic
+    let _ = result;
 }
 
 #[test]
@@ -612,8 +603,7 @@ fn test_executor_begin_transaction() {
     assert_eq!(response.status, "success");
     assert!(
         response
-            .data
-            .get(0)
+            .data.first()
             .unwrap()
             .get("transaction_id")
             .is_some()
@@ -634,8 +624,7 @@ fn test_executor_transaction_commit() {
     };
     let begin_result = db.execute(&begin_req).unwrap();
     let txn_id = begin_result
-        .data
-        .get(0)
+        .data.first()
         .unwrap()
         .get("transaction_id")
         .and_then(|v| v.as_str())
@@ -674,8 +663,7 @@ fn test_executor_transaction_rollback() {
     };
     let begin_result = db.execute(&begin_req).unwrap();
     let txn_id = begin_result
-        .data
-        .get(0)
+        .data.first()
         .unwrap()
         .get("transaction_id")
         .and_then(|v| v.as_str())
@@ -753,15 +741,6 @@ fn test_executor_malformed_data_request() {
     };
     let result = db.execute(&insert_req);
 
-    // Assert: 验证系统行为（可能成功容错或失败拒绝）
-    match result {
-        Ok(_) => {
-            // 系统对格式错误有容错处理
-            assert!(true, "System handles malformed data gracefully");
-        }
-        Err(_) => {
-            // 系统拒绝格式错误的数据
-            assert!(true, "System rejects malformed data");
-        }
-    }
+    // Assert: 验证系统行为（可能成功容错或失败拒绝）：仅确保不 panic
+    let _ = result;
 }

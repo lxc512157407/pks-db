@@ -1,6 +1,6 @@
+#![allow(clippy::cognitive_complexity)]
 use pks_db::PksError;
 /// 覆盖率驱动测试：src/protocol/response.rs
-///
 /// 覆盖 DsqpResponse 的 5 个 pub 方法 + Default：
 /// - Default::default() 逐字段精确断言
 /// - ok() 有数据/无数据 + total 有/无

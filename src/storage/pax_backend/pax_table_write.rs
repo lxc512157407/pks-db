@@ -747,12 +747,12 @@ impl super::PaxTable {
             match col_data {
                 super::TypedColumnSlice::I64(data) => {
                     // fuse: memcpy + min/max 单遍（见 build_typed_i64_column）
-                    let (col_data, zone_map) = build_typed_i64_column(*data);
+                    let (col_data, zone_map) = build_typed_i64_column(data);
                     col.data = col_data;
                     col.zone_map = zone_map;
                 }
                 super::TypedColumnSlice::F64(data) => {
-                    let (col_data, zone_map) = build_typed_f64_column(*data);
+                    let (col_data, zone_map) = build_typed_f64_column(data);
                     col.data = col_data;
                     col.zone_map = zone_map;
                 }
@@ -760,7 +760,7 @@ impl super::PaxTable {
                     col.data = TypedColumn::Bool(data.to_vec());
                 }
                 super::TypedColumnSlice::Str(data) => {
-                    col.data = build_typed_str_column(*data, field_names, col_idx, num_rows, &mut bloom);
+                    col.data = build_typed_str_column(data, field_names, col_idx, num_rows, &mut bloom);
                 }
             }
         }
@@ -820,7 +820,7 @@ impl super::PaxTable {
         let col_kinds = Self::compute_col_kinds(num_cols, field_types);
         let max_fields = num_cols.min(64);
         let active_mask: u64 = if max_fields == 64 { !0u64 } else { (1u64 << max_fields) - 1 };
-        let all_fixed_type = !col_kinds.iter().any(|&k| k == ColKind::Str);
+        let all_fixed_type = !col_kinds.contains(&ColKind::Str);
 
         let mut null_bitmaps: Vec<Vec<bool>> =
             (0..num_cols).map(|_| vec![false; num_rows]).collect();

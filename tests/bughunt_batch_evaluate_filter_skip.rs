@@ -16,7 +16,7 @@ use pks_db::execution::ffx_engine::batch_evaluate_hashmap;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-/// 创建测试行
+// 创建测试行
 fn make_row(id: i64, name: &str, age: i64) -> HashMap<String, Value> {
     let mut row = HashMap::new();
     row.insert("id".to_string(), json!(id));
@@ -29,10 +29,9 @@ fn make_row(id: i64, name: &str, age: i64) -> HashMap<String, Value> {
 mod object_filter_skip_tests {
     use super::*;
 
-    /// 测试：对象类型过滤器被跳过
-    ///
-    /// 当过滤器是对象类型（如 `{"$gt": 5}`）时，batch_evaluate 会跳过它，
-    /// 导致所有行都被视为匹配。这是一个 bug。
+    // 测试：对象类型过滤器被跳过
+    // 当过滤器是对象类型（如 `{"$gt": 5}`）时，batch_evaluate 会跳过它，
+    // 导致所有行都被视为匹配。这是一个 bug。
     #[test]
     fn test_object_filter_skipped() {
         let rows = vec![
@@ -52,7 +51,7 @@ mod object_filter_skip_tests {
         assert_eq!(bitmap.count(), 3, "bug: 对象过滤器被跳过，返回所有行");
     }
 
-    /// 测试：简单等值过滤器正常工作
+    // 测试：简单等值过滤器正常工作
     #[test]
     fn test_simple_filter_works() {
         let rows = vec![
@@ -71,7 +70,7 @@ mod object_filter_skip_tests {
         assert_eq!(bitmap.count(), 1, "应该只有 Bob 匹配");
     }
 
-    /// 测试：混合过滤器（简单+对象）
+    // 测试：混合过滤器（简单+对象）
     #[test]
     fn test_mixed_filters() {
         let rows = vec![
@@ -92,7 +91,7 @@ mod object_filter_skip_tests {
         assert_eq!(bitmap.count(), 1, "bug: 对象过滤器被跳过");
     }
 
-    /// 测试：多个对象过滤器
+    // 测试：多个对象过滤器
     #[test]
     fn test_multiple_object_filters() {
         let rows = vec![
@@ -113,11 +112,10 @@ mod object_filter_skip_tests {
         assert_eq!(bitmap.count(), 3, "bug: 所有对象过滤器被跳过");
     }
 
-    /// 测试：验证正确的过滤行为应该是
-    ///
-    /// 如果修复了这个 bug，过滤器应该：
-    /// 1. 对象类型过滤器应该被解析并应用
-    /// 2. 或者返回错误，而不是静默跳过
+    // 测试：验证正确的过滤行为应该是
+    // 如果修复了这个 bug，过滤器应该：
+    // 1. 对象类型过滤器应该被解析并应用
+    // 2. 或者返回错误，而不是静默跳过
     #[test]
     fn test_expected_behavior() {
         let rows = vec![

@@ -13,7 +13,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use moka::sync::Cache;
-use parking_lot::RwLock;
 
 use crate::storage::pks_backend::Row;
 

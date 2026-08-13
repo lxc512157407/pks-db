@@ -48,7 +48,7 @@ fn add_rule_multiple_accumulates() {
 
     for i in 0..5 {
         let rule = InferenceRule::new(
-            &format!("rule_{}", i),
+            format!("rule_{}", i),
             vec![],
             TriplePattern {
                 subject: None,

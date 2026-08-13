@@ -13,7 +13,6 @@
 use crate::protocol::filter::parse_filter;
 use crate::storage::binary_codec::decoding::decode_value_from_bytes;
 use crate::storage::binary_codec::encoding::encode_value_to_bytes;
-use crate::storage::pks_backend::CompactValue;
 use serde_json::{json, Value};
 
 // ── 通用语料库（与 protocol_fuzz_corpus_tests 共享设计） ─────────────────────
@@ -351,13 +350,12 @@ fn all_harnesses_on_shared_adversarial_corpus() {
             exercise_dsqp_parse_harness(input),
             "dsqp_parse 在共享语料 #{i} 上 panic"
         );
-        if let Ok(json) = serde_json::from_slice::<Value>(input) {
-            if let Some(key) = json.as_object().and_then(|m| m.keys().next()) {
+        if let Ok(json) = serde_json::from_slice::<Value>(input)
+            && let Some(key) = json.as_object().and_then(|m| m.keys().next()) {
                 assert!(
                     exercise_filter_eval_harness(key, &json, &json!(null)),
                     "filter_eval 在共享语料 #{i} 上 panic"
                 );
             }
-        }
     }
 }

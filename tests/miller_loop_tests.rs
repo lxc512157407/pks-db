@@ -46,7 +46,6 @@ fn p1(c: &Sm9Curve) -> EcPoint {
 // ═══════════════════════════════════════════════════════════════
 
 /// bench_verify_pairing_mont(G1, G2, G1, G2) 结果非退化（≠ Fp12 单位元）。
-///
 /// 覆盖 line_to_mont + eval_line_at_p_mont + eval_mont_line_at_p_mont 全路径。
 #[test]
 fn bench_pairing_mont_non_degenerate() {

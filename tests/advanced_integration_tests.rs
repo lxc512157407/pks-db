@@ -1,7 +1,6 @@
 #![allow(clippy::cognitive_complexity)]
 #![allow(clippy::await_holding_lock)]
 /// 高级端到端集成测试
-///
 /// 覆盖 PksDb 引擎的完整功能矩阵:
 /// - 完整 CRUD 流程
 /// - 复杂查询（多 filters、排序、分页）

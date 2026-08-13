@@ -8,7 +8,7 @@
 #[cfg(feature = "crypto-gm")]
 use super::provider_utils::{sm4_gcm_decrypt_blob, sm4_gcm_encrypt_blob};
 use super::types::{EncryptedBlob, SIG_SM2};
-use crate::error::{PksError, PksResult};
+use crate::error::PksResult;
 
 /// 国密 Provider 能力抽象。
 pub trait CryptoProvider: Send + Sync {

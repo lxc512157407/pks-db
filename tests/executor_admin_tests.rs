@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 //! executor/admin.rs 覆盖率补充测试
 //!
 //! 覆盖目标：DsqpExecutor::execute_metrics — 100% 可达行
@@ -58,13 +59,13 @@ fn metrics_contains_required_fields() {
         .execute_metrics(&req)
         .expect("execute_metrics 失败");
     let row = &resp.data[0];
-    assert!(row.contains_key("query_count"), "缺少 query_count");
-    assert!(row.contains_key("error_count"), "缺少 error_count");
+    assert!(row.get("query_count").is_some(), "缺少 query_count");
+    assert!(row.get("error_count").is_some(), "缺少 error_count");
     assert!(
-        row.contains_key("total_latency_us"),
+        row.get("total_latency_us").is_some(),
         "缺少 total_latency_us"
     );
-    assert!(row.contains_key("avg_latency_us"), "缺少 avg_latency_us");
+    assert!(row.get("avg_latency_us").is_some(), "缺少 avg_latency_us");
 }
 
 /// 新创建的 executor 所有计数器应为零
@@ -172,8 +173,10 @@ fn metrics_is_idempotent() {
 fn metrics_ignores_request_content() {
     let executor = make_executor();
     // 即使请求包含任意 table，metrics 也不受影响
-    let mut req = DsqpRequest::default();
-    req.table = "nonexistent_table".to_string();
+    let req = DsqpRequest {
+        table: "nonexistent_table".to_string(),
+        ..Default::default()
+    };
     let resp = executor
         .execute_metrics(&req)
         .expect("execute_metrics 失败");

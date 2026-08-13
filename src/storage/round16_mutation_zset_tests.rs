@@ -221,7 +221,7 @@ fn mutation_view_apply_changes_batch() {
         (b"key1".as_slice(), ChangeOp::Delete),
     ];
 
-    view.apply_changes("t1", changes.into_iter().map(|(k, op)| (k, op)));
+    view.apply_changes("t1", changes);
 
     assert!(!view.contains("t1", b"key1"), "key1 被 Insert 又 Delete");
     assert!(view.contains("t1", b"key2"));

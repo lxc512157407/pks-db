@@ -211,7 +211,7 @@ mod storage_boundary_tests {
     fn test_unicode_strings() {
         let storage = setup_memory_storage();
 
-        let unicode_strings = vec!["中文测试", "Тест", "テスト", "🚀🌙"];
+        let unicode_strings = ["中文测试", "Тест", "テスト", "🚀🌙"];
 
         for (i, s) in unicode_strings.iter().enumerate() {
             let mut data = HashMap::new();

@@ -337,12 +337,11 @@ impl BitcaskBackend {
             }
 
             if let Some(ent) = self.entity_graph_arc().get(table) {
-                if let Some(pk) = ent.primary_key() {
-                    if pk.field_type == entity::FieldType::I64 {
+                if let Some(pk) = ent.primary_key()
+                    && pk.field_type == entity::FieldType::I64 {
                         let cap = 65536;
                         let _ = self.engine.enable_direct_index(table, cap);
                     }
-                }
                 // 🟠-22：注册完整字段名+类型列表，供 append 路径解码 V2/V3 格式更新 ZoneMap
                 if let Ok(ns_id) = self.engine.namespace_id(table) {
                     let field_names: Vec<String> =

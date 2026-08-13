@@ -17,10 +17,12 @@
 
 use crate::auth::principal_context;
 use crate::auth::session::{SessionPolicy, SessionStore};
+#[cfg(test)]
+use crate::auth::sm9_auth::{self, Sm9Credential};
 use crate::auth::sm9_auth::{
-    self, build_sm9_credential, canonical_request, parse_sm9_scheme, HEADER_SESSION_ID,
+    build_sm9_credential, canonical_request, parse_sm9_scheme, HEADER_SESSION_ID,
     HEADER_SM9_NONCE, HEADER_SM9_ROLES, HEADER_SM9_SIGNATURE, HEADER_SM9_TIMESTAMP,
-    Sm9Authenticator, Sm9Credential,
+    Sm9Authenticator,
 };
 use crate::auth::{Principal, PrincipalKind};
 use crate::error::{PksError, PksResult};
@@ -315,7 +317,7 @@ mod tests {
 
     /// 构造一个带完整 SM9 头的合法请求（用真实签名）。
     fn make_signed_request(
-        auth: &Sm9Authenticator,
+        _auth: &Sm9Authenticator,
         master: &Sm9MasterKey,
         id: &str,
         body: &[u8],
@@ -397,7 +399,7 @@ mod tests {
         *req.body_mut() = Full::new(Bytes::from_static(br#"{"operation":"delete"}"#));
         let outcome = authenticate(req, &Some(Arc::new(auth)), &store).await;
         assert!(
-            matches!(outcome, Err(_)),
+            outcome.is_err(),
             "篡改 body 后应验签失败 → 401"
         );
     }
@@ -430,7 +432,7 @@ mod tests {
             .unwrap();
         // sm9_auth = None
         let outcome = authenticate(req, &None, &store).await;
-        assert!(matches!(outcome, Err(_)), "未配置 master_public 应 401");
+        assert!(outcome.is_err(), "未配置 master_public 应 401");
     }
 
     #[tokio::test]

@@ -56,7 +56,7 @@ impl Clone for NodeAuthConfig {
         Self {
             local_identity: self.local_identity.clone(),
             local_user_key: self.local_user_key.clone(),
-            master_public: self.master_public.clone(),
+            master_public: self.master_public,
             peer_identities: RwLock::new(self.peer_identities.read().clone()),
             replay_window_secs: self.replay_window_secs,
             allow_legacy_unsigned: self.allow_legacy_unsigned,

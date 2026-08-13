@@ -256,7 +256,6 @@ fn gm_sm9_sign_user_private_key_alice_matches_reference_point() {
 
 /// 来源：sm9_core docs.rs
 /// pairing(P1, [ks]P2)^r 的 GT 输出
-///
 /// 验证 GT 序列化的正确性与往返一致性（自洽测试）
 #[test]
 fn sm9_core_pairing_pow_matches_reference_gt_bytes() {
@@ -313,7 +312,6 @@ fn serialize_fp12(f: &pks_db::crypto::field::Fp12) -> Vec<u8> {
 
 /// 来源：openHiTLS SDV_CRYPTO_SM9_SIGN_VECTOR_TC001
 /// 即 GB/T 38635.2-2020 附录 A 官方样例
-///
 /// 已知问题：Fp12/GT 序列化格式与 gmsm 标准不兼容。
 /// 数学上 w = w'（配对结果一致），但两者 H2(MSG || serialized_w) 产生不同的 h。
 /// 原因：pks-db 使用 Fp12 = Fp6[w]/(w²-v) 表示，gmsm 使用 gfP12 = gpP4[w']/(w'³-β) 表示，

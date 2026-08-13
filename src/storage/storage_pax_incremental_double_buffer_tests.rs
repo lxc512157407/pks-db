@@ -191,7 +191,7 @@ fn double_buffer_works_with_string_type() {
     // Act
     buf.write(|s| s.push_str(" world"));
     let snapshot = buf.begin_checkpoint();
-    buf.write(|s| s.push_str("!"));
+    buf.write(|s| s.push('!'));
 
     // Assert
     assert_eq!(snapshot, "hello world");

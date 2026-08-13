@@ -1,3 +1,4 @@
+#![allow(clippy::field_reassign_with_default)]
 /// validate_request 边界值与异常值测试（铁律 16：集成测试分离）
 use pks_db::error::PksError;
 use pks_db::protocol::operation::DsqpOperation;

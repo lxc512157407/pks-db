@@ -136,8 +136,10 @@ fn predictor_check_without_predict_no_crash() {
 #[test]
 fn litune_reward_target_latency_zero_no_nan() {
     // BugHunt-12 BUG-2: target_latency_us=0 时 0.0/0.0=NaN 导致错误 latency_score
-    let mut config = LiTuneConfig::default();
-    config.target_latency_us = 0.0;
+    let config = LiTuneConfig {
+        target_latency_us: 0.0,
+        ..Default::default()
+    };
     let mut opt = LiTuneOptimizer::new(config);
 
     // 观测 latency=0 + recall=1.0
@@ -492,11 +494,11 @@ fn utune_partition_aware_select() {
         sel.record_result(IndexCandidate::Hnsw, 10, 0.95);
     }
 
-    let mut found_flat = false;
+    let mut _found_flat = false;
     for _ in 0..100 {
         let (idx, _) = sel.select_partition_aware(&quake);
         if idx == IndexCandidate::Flat {
-            found_flat = true;
+            _found_flat = true;
             break;
         }
     }

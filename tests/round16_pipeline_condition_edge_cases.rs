@@ -16,7 +16,7 @@ use pks_db::storage::pipeline_condition::WhenCondition;
 fn test_isempty_nan_handling() {
     let mut ctx = HashMap::new();
     // NaN 被序列化为 null
-    ctx.insert("step1".to_string(), json!({"score": std::f64::NAN}));
+    ctx.insert("step1".to_string(), json!({"score": f64::NAN}));
 
     let cond = WhenCondition::Cond(
         serde_json::from_value(json!({
@@ -30,7 +30,7 @@ fn test_isempty_nan_handling() {
     let result = cond.evaluate(&ctx);
 
     // NaN 被序列化为 null，isEmpty 对 null 返回 true
-    assert_eq!(result, true, "NaN 被序列化为 null，isEmpty 返回 true");
+    assert!(result, "NaN 被序列化为 null，isEmpty 返回 true");
 }
 
 // ============================================================================
@@ -56,7 +56,7 @@ fn bug_isempty_negative_number() {
     let result = cond.evaluate(&ctx);
 
     // -1 不是 0，所以 isEmpty 应该返回 false
-    assert_eq!(result, false, "负数不应该被认为是空");
+    assert!(!result, "负数不应该被认为是空");
 }
 
 // ============================================================================
@@ -81,7 +81,7 @@ fn bug_isempty_float_zero() {
     let result = cond.evaluate(&ctx);
 
     // 0.0 应该被认为是空
-    assert_eq!(result, true, "0.0 应该被认为是空");
+    assert!(result, "0.0 应该被认为是空");
 }
 
 // ============================================================================
@@ -111,7 +111,7 @@ fn bug_contains_array_not_supported() {
 
     // 当前实现：只检查字符串包含，数组会返回 false
     // 这可能是一个设计限制，但也可能是一个 bug
-    assert_eq!(result, false, "当前实现不支持数组 contains");
+    assert!(!result, "当前实现不支持数组 contains");
 }
 
 // ============================================================================
@@ -142,7 +142,7 @@ fn bug_not_equals_null_handling() {
     // 当 expected 是 "test" 时，actual.as_ref() != Some("test")
     // None != Some("test") 为 true
     // 所以应该返回 true
-    assert_eq!(result, true, "不存在的字段 notEquals 应该返回 true");
+    assert!(result, "不存在的字段 notEquals 应该返回 true");
 }
 
 // ============================================================================
@@ -172,7 +172,7 @@ fn bug_equals_null_value() {
     // actual 是 Some(Value::Null)，expected 是 Some(Value::Null)
     // Some(Value::Null) == Some(Value::Null) 为 true
     // 所以应该返回 true
-    assert_eq!(result, true, "null 应该等于 null");
+    assert!(result, "null 应该等于 null");
 }
 
 // ============================================================================
@@ -200,5 +200,5 @@ fn bug_resolve_field_nested() {
     // 当前实现：resolve_field 不支持嵌套访问
     // step_data.get("data.name") 会返回 None
     // 所以应该返回 false
-    assert_eq!(result, false, "当前实现不支持嵌套字段访问");
+    assert!(!result, "当前实现不支持嵌套字段访问");
 }

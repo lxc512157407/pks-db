@@ -68,6 +68,7 @@ fn test_field_index_rebuild() {
     assert!(!result.contains(&100));
 }
 
+#[allow(clippy::approx_constant)]
 #[test]
 fn test_normalize_field_value() {
     assert_eq!(normalize_field_value(&json!("hello")), "hello");
@@ -147,6 +148,7 @@ fn test_manager_insert_non_object_json() {
     assert!(mgr.query_eq("status", &json!(1)).is_empty());
 }
 
+#[allow(clippy::approx_constant)]
 #[test]
 fn test_normalize_field_value_edge_cases() {
     assert_eq!(normalize_field_value(&json!(0.0)), "0");

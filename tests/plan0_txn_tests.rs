@@ -13,7 +13,9 @@ use pks_db::PksError;
 use pks_db::entity::EntityDef;
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pks_backend::StorageBackend;
-use pks_db::storage::wal::{GroupCommitWal, WalConfig, WalEntry, WalOpType, WalReader};
+use pks_db::storage::wal::{
+    GroupCommitWal, TxnId, WalConfig, WalEntry, WalLsn, WalOpType, WalReader,
+};
 use serde_json::json;
 use std::collections::HashMap;
 use std::time::Duration;
@@ -40,7 +42,6 @@ fn balance_map(amount: i64) -> HashMap<String, serde_json::Value> {
 }
 
 /// 断言给定的操作结果返回 TransactionError。
-///
 /// 当前 backend 实现中，commit/rollback 成功后会**从活跃事务表中移除**该事务
 ///（参见 backend_helpers.rs:69 / 142 的 `txns.remove(txn_id)`）。因此对已结束事务
 /// 再次 commit/rollback 会命中 `事务 {} 不存在` 分支（而非保留旧记录命中 `状态无效`）。
@@ -155,19 +156,19 @@ fn wal19_file_rotation_creates_old_file() {
 
     // Act — 写入多条 entry 触发轮转
     for i in 0..30 {
-        let entry = WalEntry::new(
-            0,
-            0,
-            0,
+        let _entry = WalEntry::new(
+            WalLsn::new(0),
+            TxnId::new(0),
+            WalLsn::new(0),
             WalOpType::Insert,
             "rotate_test".to_string(),
             i,
             vec![b'x'; 128],
         );
         let entry = WalEntry::new(
-            0,
-            0,
-            0,
+            WalLsn::new(0),
+            TxnId::new(0),
+            WalLsn::new(0),
             WalOpType::Insert,
             "rotate_test".to_string(),
             i,
@@ -194,11 +195,9 @@ fn wal19_file_rotation_creates_old_file() {
 // ============================================================================
 
 /// WAL-20：Drop WAL 后，之前写入的数据应被正确刷盘（验证 Drop 清理逻辑）。
-///
 /// BrokenPipe 错误路径（`tx.send` 失败时返回）在正常使用中难以直接构造：
 /// Drop 会 join 后台线程，线程退出后 WAL 实例已不存在，无法再调用 write。
 /// 要触发 BrokenPipe 需要后台线程提前 panic 或被 kill，这在测试环境中不安全。
-///
 /// 本测试间接验证 Drop 的清理逻辑：写入数据 → drop → 重新读取，确认数据完整。
 #[test]
 fn wal20_drop_flushes_pending_writes_to_disk() {
@@ -209,19 +208,19 @@ fn wal20_drop_flushes_pending_writes_to_disk() {
     let wal = GroupCommitWal::new(config).expect("WAL 创建失败");
 
     // Act — 写入数据后 drop（触发 Drop 清理：关闭通道 + join 后台线程）
-    let entry = WalEntry::new(
-        0,
-        0,
-        0,
+    let _entry = WalEntry::new(
+        WalLsn::new(0),
+        TxnId::new(0),
+        WalLsn::new(0),
         WalOpType::Insert,
         "drop_test".to_string(),
         42,
         b"persistent_data".to_vec(),
     );
     let entry = WalEntry::new(
-        0,
-        0,
-        0,
+        WalLsn::new(0),
+        TxnId::new(0),
+        WalLsn::new(0),
         WalOpType::Insert,
         "drop_test".to_string(),
         42,
@@ -235,7 +234,7 @@ fn wal20_drop_flushes_pending_writes_to_disk() {
     let reader = WalReader::open(&path).expect("WAL 文件应存在且可读");
     let entries: Vec<_> = reader.filter_map(|r| r.ok()).collect();
     assert_eq!(entries.len(), 1, "应恰好读取 1 条记录");
-    assert_eq!(entries[0].lsn, lsn, "LSN 应与写入时一致");
+    assert_eq!(entries[0].lsn.get(), lsn, "LSN 应与写入时一致");
     assert_eq!(entries[0].key, 42, "key 应匹配");
     assert_eq!(entries[0].data, b"persistent_data", "data 应完整刷盘");
 }

@@ -168,7 +168,7 @@ fn io_error_has_source() {
 #[test]
 fn pks_result_ok() {
     let result: PksResult<i32> = Ok(42);
-    assert_eq!(result.unwrap(), 42);
+    assert_eq!(result.ok(), Some(42));
 }
 
 /// PksResult<T> 应正确包装 Err 错误。

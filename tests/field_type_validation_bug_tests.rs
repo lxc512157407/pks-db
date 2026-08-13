@@ -53,7 +53,7 @@ fn insert_string_into_i64_field() {
         ..Default::default()
     });
     match result {
-        Ok(resp) => {
+        Ok(_resp) => {
             // 如果成功，读回来检查
             let r = db
                 .execute(&DsqpRequest {

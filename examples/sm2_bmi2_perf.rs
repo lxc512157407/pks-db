@@ -1,3 +1,4 @@
+#![allow(clippy::cognitive_complexity)]
 //! SM2 BMI2/ADX 加速性能测量（plan21 T17 验证）。
 //!
 //! 用法：cargo run --release --example sm2_bmi2_perf
@@ -47,7 +48,7 @@ fn print_cpu_features() -> bool {
 }
 
 fn main() {
-    let bmi2_active = print_cpu_features();
+    let _bmi2_active = print_cpu_features();
     println!();
 
     // ── 模乘微基准 ──
@@ -125,7 +126,8 @@ fn main() {
         let s = Instant::now();
         let sig = Sm2Signature::sign(&kp, msg).expect("签名失败");
         sign_total_ns += s.elapsed().as_nanos();
-        std::mem::forget(sig);
+        // 防止编译器消除签名计算（black_box 与同文件 modmul 基准保持一致）
+        let _ = std::hint::black_box(sig);
     }
     let sign_avg_ns = sign_total_ns / N as u128;
 

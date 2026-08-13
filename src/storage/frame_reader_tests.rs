@@ -128,7 +128,7 @@ fn read_frame_truncated_payload_returns_unexpected_eof() {
     frame.extend_from_slice(&MAGIC.to_le_bytes());
     frame.extend_from_slice(&declared_len.to_le_bytes());
     // 只给 10 字节 payload（声明 100）
-    frame.extend_from_slice(&vec![0u8; 10]);
+    frame.extend_from_slice(&[0u8; 10]);
     let mut reader = Cursor::new(frame);
     let mut file_offset = 0u64;
 
@@ -296,7 +296,7 @@ fn read_frame_nonzero_initial_offset_accumulates() {
 #[test]
 fn read_frame_io_error_other_than_eof_propagates() {
     // Arrange — 使用会在首次读取时返回 Other 错误的 reader
-    let mut reader = FailingReader::new(io::Error::new(io::ErrorKind::Other, "disk failure"));
+    let mut reader = FailingReader::new(io::Error::other("disk failure"));
     let mut file_offset = 0u64;
 
     // Act — 读取帧

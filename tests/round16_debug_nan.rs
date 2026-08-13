@@ -5,7 +5,7 @@ use serde_json::json;
 /// 测试 serde_json 如何处理 NaN
 #[test]
 fn debug_nan_serialization() {
-    let val = json!(std::f64::NAN);
+    let val = json!(f64::NAN);
     println!("NaN serialized as: {}", val);
     println!("NaN is_null: {}", val.is_null());
     println!("NaN as_f64: {:?}", val.as_f64());

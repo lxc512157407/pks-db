@@ -12,7 +12,6 @@
 //! 铁律 29：阶段 2 边界+异常测试
 
 use crate::protocol::filter::{FilterOp, parse_filter};
-use std::sync::Arc;
 use serde_json::{Value, json};
 
 #[test]
@@ -211,11 +210,8 @@ fn test_filter_very_wide() {
 fn test_filter_empty_value() {
     // 空对象
     let result = parse_filter("key", &json!({}));
-    match &result {
-        FilterOp::Eq(val) => {
-            assert_eq!(val, &json!({}), "空对象应该被Eq包装");
-        }
-        _ => {}
+    if let FilterOp::Eq(val) = &result {
+        assert_eq!(val, &json!({}), "空对象应该被Eq包装");
     }
 }
 
@@ -262,22 +258,16 @@ fn test_filter_bool_false() {
 #[test]
 fn test_filter_zero() {
     let result = parse_filter("key", &json!(0));
-    match &result {
-        FilterOp::Eq(Value::Number(n)) => {
-            assert_eq!(n.as_i64(), Some(0), "0应该被正确解析");
-        }
-        _ => {}
+    if let FilterOp::Eq(Value::Number(n)) = &result {
+        assert_eq!(n.as_i64(), Some(0), "0应该被正确解析");
     }
 }
 
 #[test]
 fn test_filter_negative_number() {
     let result = parse_filter("key", &json!(-123));
-    match &result {
-        FilterOp::Eq(Value::Number(n)) => {
-            assert_eq!(n.as_i64(), Some(-123), "负数应该被正确解析");
-        }
-        _ => {}
+    if let FilterOp::Eq(Value::Number(n)) = &result {
+        assert_eq!(n.as_i64(), Some(-123), "负数应该被正确解析");
     }
 }
 
@@ -735,7 +725,7 @@ fn test_filter_nested_logical_ops() {
     match &result {
         FilterOp::And(conds) => {
             // 应该解析嵌套逻辑
-            assert!(conds.len() > 0, "应该有条件");
+            assert!(!conds.is_empty(), "应该有条件");
         }
         _ => {
             panic!("嵌套逻辑操作符应该被解析");

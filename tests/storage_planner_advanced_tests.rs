@@ -33,6 +33,7 @@ fn make_planner(
 }
 
 /// 为了方便简单测试，创建空的 entity graph
+#[allow(dead_code)]
 fn setup_empty_graphs() -> (Arc<DashMap<String, EntityDef>>, Arc<RelationGraph>) {
     (Arc::new(DashMap::new()), Arc::new(RelationGraph::new()))
 }
@@ -51,7 +52,7 @@ fn make_request(op: DsqpOperation, table: &str, filters: HashMap<String, Value>)
 fn test_bfs_join_path_derivation() {
     let _guard = ENTITY_GUARD.lock();
     let (entity_graph, relation_graph) = setup();
-    clear_entities(&*entity_graph, &*relation_graph);
+    clear_entities(&entity_graph, &relation_graph);
 
     let users = EntityDef {
         table_name: "users".into(),
@@ -105,7 +106,7 @@ fn test_bfs_join_path_derivation() {
     assert_eq!(hop.source_key, "id");
     assert_eq!(hop.target_key, "user_id");
 
-    clear_entities(&*entity_graph, &*relation_graph);
+    clear_entities(&entity_graph, &relation_graph);
 }
 
 // 16. 多表 JOIN 查询规划 — 三表链式关联
@@ -113,7 +114,7 @@ fn test_bfs_join_path_derivation() {
 fn test_multi_table_join_planning() {
     let _guard = ENTITY_GUARD.lock();
     let (entity_graph, relation_graph) = setup();
-    clear_entities(&*entity_graph, &*relation_graph);
+    clear_entities(&entity_graph, &relation_graph);
 
     let users = EntityDef {
         table_name: "users".into(),
@@ -167,9 +168,9 @@ fn test_multi_table_join_planning() {
         ..Default::default()
     };
 
-    register_entity(&*entity_graph, &*relation_graph, users);
-    register_entity(&*entity_graph, &*relation_graph, orders);
-    register_entity(&*entity_graph, &*relation_graph, products);
+    register_entity(&entity_graph, &relation_graph, users);
+    register_entity(&entity_graph, &relation_graph, orders);
+    register_entity(&entity_graph, &relation_graph, products);
 
     let planner = make_planner(entity_graph.clone(), relation_graph.clone());
     let req = make_request(
@@ -189,7 +190,7 @@ fn test_multi_table_join_planning() {
     assert!(plan.involved_tables.contains(&"products".to_string()));
     assert_eq!(plan.join_hops.len(), 3);
 
-    clear_entities(&*entity_graph, &*relation_graph);
+    clear_entities(&entity_graph, &relation_graph);
 }
 
 // 17. 复杂 filters 组合 — 混合等值和比较运算符

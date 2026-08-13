@@ -272,7 +272,7 @@ pub struct AuditConfig {
     /// 审计日志保留天数（默认 0 = 禁用保留，无限留存）。
     ///
     /// >0 时启动后台 GC 线程：超期记录先归档到 WORM 文件（保留完整 SM3 哈希链），
-    /// 再从热表删除。热表 verify_audit_chain 从 head_hash 开始校验（链不断裂）。
+    /// > 再从热表删除。热表 verify_audit_chain 从 head_hash 开始校验（链不断裂）。
     pub retention_days: u64,
     /// WORM 归档目录（默认 "audit_archive"）。
     ///
@@ -285,6 +285,8 @@ pub struct AuditConfig {
 
 impl Default for AuditConfig {
     fn default() -> Self {
+        // dir/fsync_interval_secs 标记 deprecated（v2 审计改用内置表），但 Default 仍需填充
+        #[allow(deprecated)]
         Self {
             enabled: true,
             dir: "audit".to_string(),
@@ -359,16 +361,12 @@ impl Default for ObjectStoreConfig {
 /// 存算分离 RPC 存储节点配置（计算节点 → 存储节点）。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
+#[derive(Default)]
 pub struct RpcStorageConfig {
     /// 目标存储节点 ID（对应 [cluster].nodes 中某节点）
     pub target_node: u64,
 }
 
-impl Default for RpcStorageConfig {
-    fn default() -> Self {
-        Self { target_node: 0 }
-    }
-}
 
 /// 存储后端总配置（`[storage]` 段）。
 ///
@@ -376,6 +374,7 @@ impl Default for RpcStorageConfig {
 /// 它们永远本地（fsync 约束），见 `wal-single-at-distributed-entry`。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
+#[derive(Default)]
 pub struct StorageConfig {
     /// 冷层后端选择（默认 local_file）
     pub cold_tier: ColdTierBackend,
@@ -385,12 +384,3 @@ pub struct StorageConfig {
     pub rpc: RpcStorageConfig,
 }
 
-impl Default for StorageConfig {
-    fn default() -> Self {
-        Self {
-            cold_tier: ColdTierBackend::default(),
-            object_store: ObjectStoreConfig::default(),
-            rpc: RpcStorageConfig::default(),
-        }
-    }
-}

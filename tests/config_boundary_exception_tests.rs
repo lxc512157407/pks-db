@@ -1,3 +1,4 @@
+#![allow(clippy::field_reassign_with_default)]
 //! 配置系统边界值与异常值深度加固测试（铁律 29 阶段 2）
 //!
 //! 定位：本文件聚焦 **merge 生态与零值保留不变式** 的深度加固，
@@ -145,7 +146,6 @@ foo = \"bar\"
 }
 
 /// TOML 超大数值在 load 阶段被 validate 拒绝
-///
 /// 注意：PksConfig::load() 内部会调用 validate()（mod.rs:87），
 /// 超大 region_size_mb 被 validate() 拒绝（load 和 validate 职责分离）
 #[test]
@@ -173,7 +173,6 @@ fn load_huge_value_rejected_by_load_inherent_validate() {
 // ========================================================================
 
 /// fill_defaults：TOML 缺 version 时补全为 1，且不破坏其他显式设置的零值
-///
 /// S1.16 核心不变式：合法零值（bm25.b=0.0、flush_interval_ms=0）必须被保留，
 /// 不能被启发式"零值即未设置"误覆盖。
 #[test]
@@ -302,7 +301,6 @@ fn bitcask_override_some_overrides_and_none_preserves_base() {
 }
 
 /// Bm25ConfigOverride Some(0.0) 精确覆盖，区分于 None（未设置）
-///
 /// 这是 S1.16 Option<T> 设计的核心价值：Some(0.0) 与 None 语义不同。
 #[test]
 fn bm25_override_some_zero_distinct_from_none() {

@@ -9,7 +9,6 @@
 
 use crate::storage::bitcask::engine::PksEngine;
 use crate::storage::test_helpers::setup_test_engine;
-use std::sync::Arc;
 
 /// 创建测试引擎并初始化命名空间
 
@@ -665,7 +664,7 @@ fn test_get_performance_with_many_keys() {
         let key = i.to_le_bytes();
         keys.push(key);
         engine
-            .insert("test_ns", &key, &vec![i as u8; 8])
+            .insert("test_ns", &key, &[i as u8; 8])
             .expect("Failed to insert");
     }
 

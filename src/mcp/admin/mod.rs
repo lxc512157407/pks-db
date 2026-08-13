@@ -6,7 +6,6 @@
 /// 本模块只提供 DSQP 无法覆盖的**聚合只读端点**：
 ///  - system:  /api/info, /api/health, /api/metrics（聚合多源数据为一次调用）
 ///  - config:  /api/config, /api/config/reload（配置管理非 DSQP 操作）
-
 pub mod config;
 pub mod cluster;
 #[cfg(feature = "crypto-gm")]

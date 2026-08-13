@@ -22,6 +22,6 @@ fn debug_nan_weight() {
     println!("NaN weight result: {:?}", result);
     match &result {
         Ok(_) => println!("BUG: NaN 被接受"),
-        Err(e) => println!("正确: NaN 被拒绝 - {}", e.to_string()),
+        Err(e) => println!("正确: NaN 被拒绝 - {}", e),
     }
 }

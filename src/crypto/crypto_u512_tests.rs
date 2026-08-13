@@ -795,7 +795,7 @@ fn clone_produces_equal_value() {
     let a = u512_from_words([1, 2, 3, 4, 5, 6, 7, 8]);
 
     // Act
-    let b = a.clone();
+    let b = a;
 
     // Assert
     assert_eq!(a, b);
@@ -832,7 +832,7 @@ fn partial_eq_exact_match() {
 
 /// 任意 U512 策略：8 个任意 u64（小端序）
 fn arb_u512() -> impl Strategy<Value = U512> {
-    any::<[u64; 8]>().prop_map(|words| u512_from_words(words))
+    any::<[u64; 8]>().prop_map(u512_from_words)
 }
 
 proptest! {

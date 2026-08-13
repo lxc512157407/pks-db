@@ -552,7 +552,6 @@ fn fp12_mont_operations_match_fp12_reference() {
 // ═════════════════════════════════════════════════════════════════
 
 /// Fp6 · Fp6^(-1) 必须等于单位元 1
-///
 /// Reason: 这是 Fp6::inv 的根本正确性验证。
 /// 2026-06-21 曾发生 bug——Fp6::inv 计算范数 N(x) 时漏了 v³=u 规约的 ·u 因子，
 /// 导致 inv 结果错误。此测试直接捕获该 bug。
@@ -586,7 +585,6 @@ fn fp6_mul_inverse_is_one_nontrivial() {
 // ═════════════════════════════════════════════════════════════════
 
 /// Fp12::sqr 必须等于 Fp12::mul(x, x)
-///
 /// Reason: sqr 是 hot path（Miller loop 每步都调用），如有 bug 会放大影响。
 /// 此测试确保 sqr 实现与 mul 一致。
 #[test]
@@ -601,7 +599,6 @@ fn fp12_square_equals_self_mul() {
 }
 
 /// Fp12::mul_by_line 必须等价于完整 Fp12 乘法
-///
 /// Reason: Miller loop 热路径使用稀疏线乘优化；此测试固定其槽位语义，
 /// 防止后续优化破坏 LineEval 的 a.a / b.b / b.c 三槽映射。
 #[test]
@@ -636,7 +633,6 @@ fn fp12_sparse_line_mul_matches_full_mul() {
 }
 
 /// Fp12 必须满足 (a+b)² = a² + 2ab + b²
-///
 /// Reason: 这是环的分配律验证。Fp12 加法和乘法的相容性。
 #[test]
 fn fp12_square_of_sum_decomposes() {
@@ -652,7 +648,6 @@ fn fp12_square_of_sum_decomposes() {
 }
 
 /// Fp12 · Fp12^(-1) 必须等于 1
-///
 /// Reason: 这是 Fp12::inv 的根本正确性。依赖 Fp6::inv 和 Fp6::mul 都正确。
 #[test]
 fn fp12_mul_inverse_is_one() {
@@ -667,7 +662,6 @@ fn fp12_mul_inverse_is_one() {
 }
 
 /// Fp12 Frobenius 应用 12 次必须回到原点（伽罗瓦群阶 = 12）
-///
 /// Reason: Fp12/Fp 是 12 次伽罗瓦扩张，Frobenius 是生成元，阶为 12。
 /// 此测试验证 Frobenius 实现的整体正确性（mul/sqr/pow 链路一致）。
 #[test]
@@ -687,7 +681,6 @@ fn fp12_frobenius_galois_order_is_twelve() {
 }
 
 /// Fp12 共轭（conj）必须等于 Fp12 的 6 次 Frobenius
-///
 /// Reason: Fp6 是 Fp12 的 p^6 固定子域，故 x^{p^6} 把 Fp6 系数固定，
 /// 把 w 翻为 -w，即共轭。conj 是 final_exp_easy 的核心运算。
 #[test]

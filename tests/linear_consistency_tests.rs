@@ -1,3 +1,4 @@
+#![allow(clippy::cognitive_complexity)]
 //! D2 — 线性一致性测试（Linearizability / Sequential Consistency）
 //!
 //! 验证分布式 Raft 集群在并发读写场景下：
@@ -42,7 +43,7 @@ use pks_db::storage::binary_codec::decoding::encode_compact_values;
 use pks_db::storage::pks_backend::{
     CompactValue, Row, StorageBackend, Transaction, TransactionStatus,
 };
-use pks_db::storage::wal::{WalEntry, WalOpType};
+use pks_db::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
 
 // ═══════════════════════════════════════════════════════════════════════════════════
 // 可读的 Mock 存储（增强版 TestStorage — 支持 get 读回写入的值）
@@ -363,7 +364,7 @@ impl TcpServer {
                         let handler = handler.clone();
                         thread::spawn(move || {
                             if let Ok((tag, body)) = read_frame(&mut stream) {
-                                let _resp = match tag {
+                                match tag {
                                     TcpRpcTag::AppendEntries => {
                                         let proto =
                                             match AppendEntriesRequestProto::decode(body.as_slice()) {
@@ -591,7 +592,7 @@ fn build_readable_cluster(port_base: u16) -> ReadableCluster {
 /// 构造一条 Insert WalEntry（编码 CompactValue 数据）
 fn make_insert_entry(lsn: u64, table: &str, key: i64, values: Vec<CompactValue>) -> WalEntry {
     let data = encode_compact_values(&values);
-    WalEntry::new(lsn, 0, 0, WalOpType::Insert, table.into(), key, data)
+    WalEntry::new(WalLsn::new(lsn), TxnId::new(0), WalLsn::new(0), WalOpType::Insert, table.into(), key, data)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════
@@ -599,7 +600,6 @@ fn make_insert_entry(lsn: u64, table: &str, key: i64, values: Vec<CompactValue>)
 // ═══════════════════════════════════════════════════════════════════════════════════
 
 /// D2-1: 并发写不丢数据 — 8 线程各写 50 条，全部读回验证
-///
 /// 线性一致性核心：同一个 Leader 上并发提交的写操作，每条在 replicate_batch 返回 Ok 后
 /// 必须可读（read-your-writes）。如果 Raft 内部有并发 bug（如 apply 去重误杀），
 /// 部分数据会丢，读回时缺条。
@@ -676,7 +676,6 @@ fn d2_concurrent_writes_no_data_loss() {
 }
 
 /// D2-2: Follower 一致性 — Leader 写入的数据在 Follower 上也全部可见
-///
 /// 验证 Raft 复制正确性：committed 的数据不仅 Leader 有，Follower 也有。
 #[test]
 fn d2_follower_has_all_committed_data() {
@@ -737,7 +736,6 @@ fn d2_follower_has_all_committed_data() {
 }
 
 /// D2-3: Update + Delete 线性一致性 — 写→改→删→验证缺失
-///
 /// 验证非 Insert 操作（Update/Delete）也正确复制到 Follower。
 #[test]
 fn d2_update_delete_consistency() {
@@ -760,7 +758,7 @@ fn d2_update_delete_consistency() {
 
     // 2. Update key=42 value=200
     let update_data = encode_compact_values(&[CompactValue::I64(200)]);
-    let update_entry = WalEntry::new(0, 0, 0, WalOpType::Update, TABLE.into(), KEY, update_data);
+    let update_entry = WalEntry::new(WalLsn::new(0), TxnId::new(0), WalLsn::new(0), WalOpType::Update, TABLE.into(), KEY, update_data);
     cluster.coord1.replicate_batch(vec![update_entry], AckLevel::Majority).unwrap();
     thread::sleep(Duration::from_millis(100));
 
@@ -771,7 +769,7 @@ fn d2_update_delete_consistency() {
     );
 
     // 3. Delete key=42
-    let delete_entry = WalEntry::new(0, 0, 0, WalOpType::Delete, TABLE.into(), KEY, vec![]);
+    let delete_entry = WalEntry::new(WalLsn::new(0), TxnId::new(0), WalLsn::new(0), WalOpType::Delete, TABLE.into(), KEY, vec![]);
     cluster.coord1.replicate_batch(vec![delete_entry], AckLevel::Majority).unwrap();
     thread::sleep(Duration::from_millis(100));
 
@@ -795,7 +793,6 @@ fn d2_update_delete_consistency() {
 }
 
 /// D2-4: Leader commit_index 单调推进 — 并发写后 commit_index 不回退
-///
 /// 线性一致性要求 commit_index 单调递增。并发写后 commit_index 应 = 总写入数。
 #[test]
 fn d2_commit_index_monotonic() {
@@ -855,7 +852,6 @@ fn d2_commit_index_monotonic() {
 }
 
 /// D5: TCP 网络分区下的 Leader 隔离与故障切换
-///
 /// 验证真正的 TCP 网络层（非内存模拟）下 Raft 的分区安全性：
 /// 1. Node1 是 Leader，写入 key=1（Majority 已复制到 Node2/3）
 /// 2. 注入分区：Node1 transport 标记 failed → 所有出站 RPC 返回 Unreachable
@@ -952,7 +948,6 @@ fn d5_tcp_partition_leader_isolation() {
 //
 /// 场景：Node3 follower 临时崩溃（网络分区模拟），Leader Node1 继续写入，
 /// 之后 Node3 恢复，Leader 通过 AppendEntries 把缺失的日志追平。
-///
 /// 验证：
 /// - Node3 崩溃期间写入的数据不丢（Leader + Node2 持有）
 /// - Node3 恢复后能通过日志追平获得全部已 committed 数据
@@ -1025,7 +1020,6 @@ fn d6_follower_crash_recovery_log_catchup() {
 //
 /// 场景：term 1 (Leader=Node1 写入 key=1) → term 2 (Leader=Node2 写入 key=2)
 /// → term 3 (Leader=Node3 写入 key=3)。
-///
 /// 验证：三次 leader 任期写入的数据最终都存在于集群中。
 #[test]
 fn d7_chained_leadership_changes() {

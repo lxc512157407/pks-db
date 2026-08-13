@@ -95,14 +95,13 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
         }
 
         // 4.3. 检查十六进制冒号形式嵌入的 IPv4（6to4, ISATAP 等）
-        if let Some(embedded) = ipv6_embedded_ipv4(&normalized_host) {
-            if check_ipv4(&embedded) == Some(true) {
+        if let Some(embedded) = ipv6_embedded_ipv4(&normalized_host)
+            && check_ipv4(&embedded) == Some(true) {
                 return Err(PksError::ValidationError(format!(
                     "IPv6 地址嵌入的 IPv4 地址指向受限内网: {} (嵌入: {})",
                     host, embedded
                 )));
             }
-        }
     }
 
     Ok(())
@@ -213,11 +212,10 @@ pub fn extract_db_host(conn_str: &str) -> Option<String> {
     let host_port = authority.rsplit_once('@').map(|(_, hp)| hp).unwrap_or(authority);
 
     // IPv6 方括号格式：[::1]:5432
-    if let Some(rest) = host_port.strip_prefix('[') {
-        if let Some(end) = rest.find(']') {
+    if let Some(rest) = host_port.strip_prefix('[')
+        && let Some(end) = rest.find(']') {
             return Some(rest[..end].to_string());
         }
-    }
 
     // 剥离端口（裸 IPv4 / 域名：最后一个 `:port`）。
     // 注意：此处的 host_port 不再含 userinfo（已剥离），故最多一个冒号（端口分隔符）。

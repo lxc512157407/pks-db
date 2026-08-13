@@ -1,7 +1,6 @@
+#![allow(clippy::unnecessary_get_then_check)]
 /// Search Operations Helpers Coverage Tests
-///
 /// **目的**：为 `src/executor/vector_ops/search_ops_helpers.rs` 提升覆盖率
-///
 /// **覆盖内容**：
 /// - 二进制元数据匹配（match_binary_meta）
 /// - 值匹配函数（value_match_str）
@@ -40,8 +39,7 @@ mod binary_metadata_matching_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -67,8 +65,7 @@ mod binary_metadata_matching_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -93,12 +90,11 @@ mod binary_metadata_matching_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::VectorSearch,
             table: "test_vectors".to_string(),
-            filters: filters,
+            filters,
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -126,12 +122,11 @@ mod binary_metadata_matching_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::VectorSearch,
             table: "test_vectors".to_string(),
-            filters: filters,
+            filters,
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -159,12 +154,11 @@ mod binary_metadata_matching_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::VectorSearch,
             table: "test_vectors".to_string(),
-            filters: filters,
+            filters,
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -192,12 +186,11 @@ mod binary_metadata_matching_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::VectorSearch,
             table: "test_vectors".to_string(),
-            filters: filters,
+            filters,
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -224,12 +217,11 @@ mod binary_metadata_matching_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::VectorSearch,
             table: "test_vectors".to_string(),
-            filters: filters,
+            filters,
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -267,8 +259,7 @@ mod binary_metadata_matching_tests {
                 data: json!({
                     "query": [1.0, 2.0, 3.0],
                     "k": 10
-                })
-                .into(),
+                }),
                 ..Default::default()
             };
 
@@ -307,8 +298,7 @@ mod binary_metadata_matching_tests {
                 data: json!({
                     "query": [1.0, 2.0, 3.0],
                     "k": 10
-                })
-                .into(),
+                }),
                 ..Default::default()
             };
 
@@ -331,12 +321,11 @@ mod binary_metadata_matching_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::VectorSearch,
             table: "test_vectors".to_string(),
-            filters: filters,
+            filters,
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -375,8 +364,7 @@ mod binary_metadata_matching_tests {
                 data: json!({
                     "query": [1.0, 2.0, 3.0],
                     "k": 10
-                })
-                .into(),
+                }),
                 ..Default::default()
             };
 
@@ -417,8 +405,7 @@ mod binary_metadata_matching_tests {
                 data: json!({
                     "query": [1.0, 2.0, 3.0],
                     "k": 10
-                })
-                .into(),
+                }),
                 ..Default::default()
             };
 
@@ -450,8 +437,7 @@ mod search_result_building_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -460,8 +446,7 @@ mod search_result_building_tests {
 
         // Assert
         assert!(result.is_ok() || result.is_err(), "空结果不应该 panic");
-        if result.is_ok() {
-            let response = result.unwrap();
+        if let Ok(response) = result {
             // 空结果应该有 0 条数据
             assert_eq!(response.total, Some(0), "空结果应该返回 total=0");
         }
@@ -482,8 +467,7 @@ mod search_result_building_tests {
                 "query": [1.0, 2.0, 3.0],
                 "k": 10,
                 "threshold": 0.8
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -509,8 +493,7 @@ mod search_result_building_tests {
                 "query": [1.0, 2.0, 3.0],
                 "k": 10,
                 "threshold": 0.0
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -545,8 +528,7 @@ mod search_result_building_tests {
                     "query": [1.0, 2.0, 3.0],
                     "k": 10,
                     "threshold": threshold
-                })
-                .into(),
+                }),
                 ..Default::default()
             };
 
@@ -569,8 +551,7 @@ mod search_result_building_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -578,8 +559,7 @@ mod search_result_building_tests {
         let result = executor.execute_vector_search(&req);
 
         // Assert - 如果成功，验证响应结构
-        if result.is_ok() {
-            let response = result.unwrap();
+        if let Ok(response) = result {
             assert_eq!(response.status, "success", "状态应该是 success");
             assert_eq!(response.operation, "vector_search", "操作类型正确");
 
@@ -589,7 +569,7 @@ mod search_result_building_tests {
                     // result_item 本身就是 HashMap<String, Value>
                     // 验证必需字段存在
                     assert!(
-                        result_item.contains_key("_id") || result_item.contains_key("_score"),
+                        result_item.get("_id").is_some() || result_item.get("_score").is_some(),
                         "结果应包含 _id 或 _score 字段"
                     );
                 }
@@ -611,8 +591,7 @@ mod search_result_building_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 0
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -637,8 +616,7 @@ mod search_result_building_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 1000000
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -663,8 +641,7 @@ mod search_result_building_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -672,8 +649,7 @@ mod search_result_building_tests {
         let result = executor.execute_vector_search(&req);
 
         // Assert - 如果返回结果且包含元数据，验证结构
-        if result.is_ok() {
-            let response = result.unwrap();
+        if let Ok(response) = result {
             // 验证 _metadata 字段（如果存在）
             for result_item in response.data {
                 // result_item 本身就是 HashMap<String, Value>
@@ -719,8 +695,7 @@ mod algorithm_selection_tests {
                     "query": [1.0, 2.0, 3.0],
                     "k": 10,
                     "algorithm": algo
-                })
-                .into(),
+                }),
                 ..Default::default()
             };
 
@@ -755,8 +730,7 @@ mod algorithm_selection_tests {
                     "query": [1.0, 2.0, 3.0],
                     "k": 10,
                     "algorithm": algo
-                })
-                .into(),
+                }),
                 ..Default::default()
             };
 
@@ -784,8 +758,7 @@ mod algorithm_selection_tests {
                 "query": [1.0, 2.0, 3.0],
                 "k": 10,
                 "algorithm": ""
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -820,8 +793,7 @@ mod algorithm_selection_tests {
                     "query": [1.0, 2.0, 3.0],
                     "k": 10,
                     "algorithm": algo
-                })
-                .into(),
+                }),
                 ..Default::default()
             };
 
@@ -856,8 +828,7 @@ mod algorithm_selection_tests {
                         "k": 10,
                         "algorithm": algo,
                         "metric": metric
-                    })
-                    .into(),
+                    }),
                     ..Default::default()
                 };
 
@@ -888,8 +859,7 @@ mod algorithm_selection_tests {
                 "query": [1.0, 2.0, 3.0],
                 "k": 10,
                 "algorithm": "search"
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -914,13 +884,12 @@ mod algorithm_selection_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::VectorSearch,
             table: "test_vectors".to_string(),
-            filters: filters,
+            filters,
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10,
                 "algorithm": "search"
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -946,8 +915,7 @@ mod algorithm_selection_tests {
                 "query": [1.0, 2.0, 3.0],
                 "k": 10,
                 "metric": "inner_product"
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -976,8 +944,7 @@ mod algorithm_selection_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -1020,13 +987,12 @@ mod search_dispatch_tests {
             let req = DsqpRequest {
                 operation: DsqpOperation::VectorSearch,
                 table: "test_vectors".to_string(),
-                filters: filters,
+                filters,
                 data: json!({
                     "query": [1.0, 2.0, 3.0],
                     "k": 10,
                     "expansion": expansion
-                })
-                .into(),
+                }),
                 ..Default::default()
             };
 
@@ -1057,8 +1023,7 @@ mod search_dispatch_tests {
                 data: json!({
                     "query": [1.0, 2.0, 3.0],
                     "k": 10
-                })
-                .into(),
+                }),
                 // 注意：这里我们无法直接设置 metric，因为 DsqpRequest 没有这个字段
                 // 这个测试主要验证不同情况下的分发逻辑不会 panic
                 ..Default::default()
@@ -1087,13 +1052,12 @@ mod search_dispatch_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::VectorSearch,
             table: "test_vectors".to_string(),
-            filters: filters,
+            filters,
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10,
                 "algorithm": "navi_x"
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -1121,13 +1085,12 @@ mod search_dispatch_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::VectorSearch,
             table: "test_vectors".to_string(),
-            filters: filters,
+            filters,
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10,
                 "algorithm": "adaptive"
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -1156,8 +1119,7 @@ mod search_dispatch_tests {
                 "query": [1.0, 2.0, 3.0],
                 "k": 10,
                 "algorithm": "mips"
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -1182,8 +1144,7 @@ mod search_dispatch_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -1211,14 +1172,13 @@ mod search_dispatch_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::VectorSearch,
             table: "test_vectors".to_string(),
-            filters: filters,
+            filters,
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10,
                 "expansion": 20,
                 "algorithm": "search"
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -1254,8 +1214,7 @@ mod edge_case_tests {
             data: json!({
                 "query": long_query,
                 "k": 10
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -1283,8 +1242,7 @@ mod edge_case_tests {
             data: json!({
                 "query": [1.0],
                 "k": 10
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -1309,8 +1267,7 @@ mod edge_case_tests {
             data: json!({
                 "query": [1.0, f64::NAN, 3.0],
                 "k": 10
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -1338,8 +1295,7 @@ mod edge_case_tests {
             data: json!({
                 "query": [1.0, f64::INFINITY, f64::NEG_INFINITY],
                 "k": 10
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -1363,7 +1319,7 @@ mod edge_case_tests {
         let mut handles = vec![];
 
         // Act
-        for i in 0..10 {
+        for _i in 0..10 {
             let executor_clone = Arc::clone(&executor);
             let handle = std::thread::spawn(move || {
                 let req = DsqpRequest {
@@ -1372,8 +1328,7 @@ mod edge_case_tests {
                     data: json!({
                         "query": [1.0, 2.0, 3.0],
                         "k": 10
-                    })
-                    .into(),
+                    }),
                     ..Default::default()
                 };
                 executor_clone.execute_vector_search(&req)
@@ -1402,8 +1357,7 @@ mod edge_case_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -1430,8 +1384,7 @@ mod edge_case_tests {
             data: json!({
                 "query": [1.0, 2.0, 3.0],
                 "k": 10
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -1460,8 +1413,7 @@ mod edge_case_tests {
                 data: json!({
                     "query": [1.0, 2.0, 3.0],
                     "k": 10
-                })
-                .into(),
+                }),
                 ..Default::default()
             };
 
@@ -1488,14 +1440,13 @@ mod edge_case_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::VectorSearch,
             table: "".to_string(),
-            filters: filters,
+            filters,
             data: json!({
                 "query": [],
                 "k": 0,
                 "threshold": -1.0,
                 "algorithm": ""
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 

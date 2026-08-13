@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 //! MCP 模块全面执行测试 — 覆盖率 45.41% → 98%+
 //!
 //! 测试目标：覆盖 MCP 模块所有未覆盖的代码路径
@@ -15,7 +16,7 @@
 use pks_db::engine::PksDb;
 use pks_db::entity::EntityDef;
 use pks_db::entity::field::FieldType;
-use pks_db::mcp::server::jsonrpc::{JsonRpcResponse, error, error_with_data, success};
+use pks_db::mcp::server::jsonrpc::{error, error_with_data, success};
 use pks_db::mcp::server::registry::{mcp_prompts, mcp_resources, mcp_tools};
 use pks_db::mcp::server::tools_route::{
     route_actuate, route_delete, route_graph, route_insert, route_memory, route_operation,
@@ -43,6 +44,7 @@ fn setup_test_db() -> (PksDb, TempDir) {
 }
 
 /// 创建测试表
+#[allow(dead_code)]
 fn setup_test_table(db: &PksDb, table_name: &str) {
     let entity_def = EntityDef {
         table_name: table_name.to_string(),
@@ -469,7 +471,7 @@ mod tools_translate_tests {
 
         // Assert
         assert_eq!(result.len(), 1, "应该有 1 个 filter");
-        assert!(result.contains_key("age"), "应该有 age 键");
+        assert!(result.get("age").is_some(), "应该有 age 键");
     }
 
     /// 测试：translate_filters 转换 $gt 操作符
@@ -507,7 +509,7 @@ mod tools_translate_tests {
         let value = json!("Alice");
 
         // Act
-        let result = translate_filter_value(&value);
+        let result = translate_filter_value(&value, 0);
 
         // Assert
         assert_eq!(result, json!("Alice"), "字符串值应该保持不变");
@@ -520,7 +522,7 @@ mod tools_translate_tests {
         let value = json!(30);
 
         // Act
-        let result = translate_filter_value(&value);
+        let result = translate_filter_value(&value, 0);
 
         // Assert
         assert_eq!(result, json!(30), "数字值应该保持不变");
@@ -533,7 +535,7 @@ mod tools_translate_tests {
         let value = json!(true);
 
         // Act
-        let result = translate_filter_value(&value);
+        let result = translate_filter_value(&value, 0);
 
         // Assert
         assert_eq!(result, json!(true), "布尔值应该保持不变");
@@ -549,7 +551,7 @@ mod tools_translate_tests {
         let result = parse_select(&select, "users");
 
         // Assert
-        assert!(result.contains_key("users"), "应该有 users 键");
+        assert!(result.get("users").is_some(), "应该有 users 键");
         let columns = result.get("users").unwrap();
         assert_eq!(columns.len(), 3, "应该有 3 列");
     }
@@ -687,7 +689,7 @@ mod registry_tests {
 
         // Assert
         assert!(!resources.is_empty(), "资源列表不应为空");
-        assert!(resources.len() > 0, "应该至少有 1 个资源");
+        assert!(!resources.is_empty(), "应该至少有 1 个资源");
     }
 
     /// 测试：mcp_prompts 返回提示列表
@@ -698,7 +700,7 @@ mod registry_tests {
 
         // Assert
         assert!(!prompts.is_empty(), "提示列表不应为空");
-        assert!(prompts.len() > 0, "应该至少有 1 个提示");
+        assert!(!prompts.is_empty(), "应该至少有 1 个提示");
     }
 
     /// 测试：mcp_prompts 包含必需字段

@@ -389,7 +389,7 @@ mod edge_case_tests {
 
             // 恢复并验证
             let guard = lock_or_recover(&lock);
-            assert_eq!(*guard, cycle as i32 + 1, "循环 {} 应该正确恢复", cycle);
+            assert_eq!(*guard, cycle + 1, "循环 {} 应该正确恢复", cycle);
 
             // 正常使用
             let mut guard = lock_or_recover(&lock);

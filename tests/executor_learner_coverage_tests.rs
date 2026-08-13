@@ -53,7 +53,7 @@ fn noop_learner_recommend_returns_none() {
 
 #[test]
 fn noop_learner_default_constructs() {
-    let _l = NoopUnifiedLearner::default();
+    let _l = NoopUnifiedLearner;
 }
 
 #[test]

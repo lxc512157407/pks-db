@@ -140,7 +140,7 @@ proptest! {
 
         // 每次添加都会增加索引条目（等值索引 + 可选的范围索引）
         let expected_multiplier = if num_val.is_some() { 2 } else { 1 };
-        prop_assert_eq!(total_entries, count as usize * expected_multiplier,
+        prop_assert_eq!(total_entries, count * expected_multiplier,
                        "重复添加相同记录应该线性增加索引大小");
     }
 

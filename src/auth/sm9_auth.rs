@@ -279,7 +279,7 @@ impl Sm9Authenticator {
 
 /// 轻量 hex 解码（仅偶数长度 + 合法字符）。
 fn hex_decode(hex: &str) -> PksResult<Vec<u8>> {
-    if hex.len() % 2 != 0 {
+    if !hex.len().is_multiple_of(2) {
         return Err(PksError::ValidationError("hex 长度必须为偶数".into()));
     }
     let mut out = Vec::with_capacity(hex.len() / 2);

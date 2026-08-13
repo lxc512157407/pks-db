@@ -1,3 +1,4 @@
+#![allow(clippy::doc_lazy_continuation)]
 //! db_stress — Reference-vs-Persistent 耐久性压力框架（Layer 4.1）
 //!
 //! 设计目标：用独立 oracle（手写 HashMap 模型）穷举验证持久化引擎的
@@ -54,6 +55,7 @@ const TABLE: &str = "kv_stress";
 enum Op {
     Insert { id: i64, val: i64 },
     Upsert { id: i64, val: i64 },
+    #[allow(dead_code)]
     Update { id: i64, val: i64 },
     Delete { id: i64 },
 }
@@ -64,16 +66,15 @@ impl Op {
     /// - Update 不存在 key → 引擎可能 error 或 noop，模型不更新
     /// - Upsert → 模型直接更新
     /// - Delete → 模型移除该 key（与引擎行为一致）
-    ///    ///
     /// - Delete → 模型同步移除，与引擎 `delete_with_txn` 行为一致。
     fn apply_to_model(self, model: &mut HashMap<i64, i64>) -> bool {
         match self {
             Op::Insert { id, val } => {
-                if model.contains_key(&id) {
-                    false // 已存在 → 引擎拒绝，模型不变
-                } else {
-                    model.insert(id, val);
+                if let std::collections::hash_map::Entry::Vacant(e) = model.entry(id) {
+                    e.insert(val);
                     true
+                } else {
+                    false // 已存在 → 引擎拒绝，模型不变
                 }
             }
             Op::Upsert { id, val } => {
@@ -81,8 +82,8 @@ impl Op {
                 true
             }
             Op::Update { id, val } => {
-                if model.contains_key(&id) {
-                    model.insert(id, val);
+                if let std::collections::hash_map::Entry::Occupied(mut e) = model.entry(id) {
+                    e.insert(val);
                     true
                 } else {
                     false // 不存在 → 引擎拒绝，模型不变
@@ -141,14 +142,12 @@ impl Op {
 }
 
 /// proptest 策略：生成随机 Op
-///
 /// **db_stress 发现的引擎 bug 清单**（2026-08-12）：
 /// 1. Delete 行为不一致：Insert 后 Delete 是 phantom no-op（行不删），
 ///    Upsert 后 Delete 才真删。根因：Insert/Upsert 走不同存储路径，
 ///    Delete tombstone 只对 Upsert 路径生效。
 /// 2. Update 偶发 phantom acceptance：返回 success 但值未变（多操作序列中复现）。
 ///    可能与 Insert 路径写入的行对 try_pk_lookup 不可见有关。
-///
 /// 待以上 bug 修复后恢复 Delete/Update 到策略中。当前只用 Insert/Upsert
 /// 验证耐久性核心不变量（flush 边界 + crash 安全性），这已覆盖最关键的路径。
 fn arb_op() -> impl Strategy<Value = Op> {
@@ -196,7 +195,6 @@ fn fresh_db(path: &std::path::Path) -> PksDb {
 
 /// 为当前测试线程创建一个 current-thread tokio Runtime，用于注入 task-local
 /// super_admin Principal（RBAC dispatch_guard 要求 task-local 身份）。
-///
 /// 为什么不用 thread_local!：thread_local 内惰性创建 Runtime 在 Windows 上
 /// 会卡死（I/O 完成端口初始化与时序冲突）。每个测试函数创建一个局部 Runtime 更安全。
 fn make_rt() -> tokio::runtime::Runtime {
@@ -207,10 +205,8 @@ fn make_rt() -> tokio::runtime::Runtime {
 }
 
 /// 在 super_admin task-local scope 内同步执行一次 db.execute。
-///
 /// dispatch_guard.authorize 从 principal_context::current() 取身份；未设置时退化为
 /// anonymous（public 角色，仅 Select）。stress 测试需 DML，故注入 super_admin。
-///
 /// 返回 PksResult —— 调用方决定 Err 是 panic 还是逻辑拒绝。
 fn exec_as_admin(
     rt: &tokio::runtime::Runtime,
@@ -279,10 +275,9 @@ fn select_by_id(rt: &tokio::runtime::Runtime, db: &PksDb, id: i64) -> Option<i64
 }
 
 /// 在引擎上应用一个 Op。返回是否被引擎接受（success）。
-///
 /// 引擎拒绝有两种形式：
-///   1. `Err(PksError)` — 如 ValidationError("Duplicate primary key")
-///   2. `Ok(resp)` with `resp.status == "error"` — 如 "No records matched"
+/// 1. `Err(PksError)` — 如 ValidationError("Duplicate primary key")
+/// 2. `Ok(resp)` with `resp.status == "error"` — 如 "No records matched"
 /// 两者都算"引擎拒绝"，返回 false。
 fn apply_to_engine(rt: &tokio::runtime::Runtime, db: &PksDb, op: Op) -> bool {
     match exec_as_admin(rt, db, &op.to_request()) {
@@ -311,10 +306,8 @@ fn apply_to_engine(rt: &tokio::runtime::Runtime, db: &PksDb, op: Op) -> bool {
 // ═══════════════════════════════════════════════════════════
 
 /// 核心：跑随机 CRUD → flush → reopen → 验证 db == model 精确相等。
-///
 /// 因为调了 flush()（= fsync），所有被接受的操作都必须持久化存活，
 /// 不允许丢失/重复/损坏。这是最强的耐久性断言。
-///
 /// 多轮 flush 也测：第 2 轮 flush 后的状态必须包含第 1 轮 + 增量。
 fn assert_db_matches_model(rt: &tokio::runtime::Runtime, db: &PksDb, model: &HashMap<i64, i64>) {
     // 逐 key 点查：更快定位是哪个 key 出问题
@@ -581,7 +574,6 @@ fn deterministic_upsert_overwrite_survives() {
 }
 
 /// 回归：全 key 空间填充 + reopen + 全 upsert 覆盖 + reopen → 值正确
-///
 /// 原"全删"测试因 KNOWN-BUG（Delete phantom no-op）暂时移除，
 /// 改为全 upsert 覆盖验证——覆盖同样验证多轮持久化正确性。
 #[test]
@@ -629,7 +621,6 @@ fn deterministic_full_cycle() {
 }
 
 /// 诊断：delete 后分别通过 executor Select 和 storage.get() 检查同一 key。
-///
 /// 目的：区分"delete 没到达存储层"与"存储层删了但读路径返回旧数据"。
 #[test]
 fn diag_delete_executor_vs_storage() {
@@ -677,7 +668,6 @@ fn diag_delete_executor_vs_storage() {
 }
 
 /// 诊断：delete → flush → reopen → 检查 executor vs storage。
-///
 /// 目的：验证持久化边界后 delete 是否仍然一致。
 #[test]
 fn diag_delete_after_reopen() {

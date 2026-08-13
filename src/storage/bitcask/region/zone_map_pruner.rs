@@ -2,7 +2,7 @@
 //!
 //! 为 filter_optimizer 提供 Region 级候选裁剪能力。
 
-use crate::storage::bitcask::region::types::{FieldRange, RegionMeta, RegionState};
+use crate::storage::bitcask::region::types::RegionMeta;
 
 /// Region 级裁剪 trait
 ///
@@ -29,6 +29,7 @@ impl ZoneMapPruner for RegionMeta {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::bitcask::region::types::{FieldRange, RegionState};
 
     #[test]
     fn test_zone_map_pruner_empty() {

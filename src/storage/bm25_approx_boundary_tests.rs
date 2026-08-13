@@ -1450,7 +1450,7 @@ fn bm25_all_variants_search_no_panic(#[case] variant: Bm25Variant) {
     let result = index.search("hello", 10);
 
     // Assert
-    assert!(result.len() >= 1);
+    assert!(!result.is_empty());
     for &(_, score) in &result {
         assert!(score.is_finite());
     }
@@ -1498,7 +1498,7 @@ fn calculate_sample_size_confidence_values(#[case] confidence: f64) {
     let size = calculate_sample_size(0.95, confidence, 10000);
 
     // Assert — 合理范围内
-    assert!(size >= 30 && size <= 10000);
+    assert!((30..=10000).contains(&size));
 }
 
 // ========================================================================

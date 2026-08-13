@@ -1,5 +1,5 @@
+#![allow(clippy::unnecessary_get_then_check)]
 /// 字段级 Zone Map 测试
-///
 /// 覆盖 field zone map 的构建、查询剪枝能力
 use pks_db::storage::bitcask::format::encode_insert_payload;
 use pks_db::storage::bitcask::journal::SyncPolicy;
@@ -108,8 +108,8 @@ fn test_field_zone_map_ignores_non_numeric() {
     let fz = &metas[0].field_zone;
 
     // name 是字符串，不应该出现在 field zone map 中
-    assert!(!fz.fields.contains_key("name"));
+    assert!(!fz.fields.get("name").is_some());
 
     // age 是数值，应该存在
-    assert!(fz.fields.contains_key("age"));
+    assert!(fz.fields.get("age").is_some());
 }

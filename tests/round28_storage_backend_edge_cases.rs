@@ -12,7 +12,6 @@
 use pks_db::engine::PksDb;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
-use std::collections::HashMap;
 
 // ============================================================================
 // Bitcask 边缘情况测试

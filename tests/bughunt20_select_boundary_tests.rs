@@ -19,14 +19,14 @@
 
 use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::{
-    DsqpOperation, DsqpRequest, DsqpResponse, OrderBy, Pagination, SortDirection,
+    DsqpOperation, DsqpRequest, OrderBy, Pagination, SortDirection,
 };
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// 创建测试用的 Executor
+// 创建测试用的 Executor
 fn create_test_executor() -> DsqpExecutor {
     let storage = Arc::new(BitcaskBackend::open_memory().expect("Failed to open memory DB"));
     DsqpExecutor::new(storage)
@@ -34,8 +34,8 @@ fn create_test_executor() -> DsqpExecutor {
 
 #[test]
 fn bug_20_2001_select_empty_table() {
-    /// BUG-20-2001: 查询空表
-    /// 测试目标：验证系统对空表查询的处理能力
+    // BUG-20-2001: 查询空表
+    // 测试目标：验证系统对空表查询的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -54,8 +54,8 @@ fn bug_20_2001_select_empty_table() {
 
 #[test]
 fn bug_20_2002_select_with_empty_filters() {
-    /// BUG-20-2002: 空过滤器查询
-    /// 测试目标：验证系统对空过滤器的处理能力
+    // BUG-20-2002: 空过滤器查询
+    // 测试目标：验证系统对空过滤器的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -74,8 +74,8 @@ fn bug_20_2002_select_with_empty_filters() {
 
 #[test]
 fn bug_20_2003_select_with_special_chars_table() {
-    /// BUG-20-2003: 特殊字符表名查询
-    /// 测试目标：验证系统对特殊字符表名的处理能力
+    // BUG-20-2003: 特殊字符表名查询
+    // 测试目标：验证系统对特殊字符表名的处理能力
     let executor = create_test_executor();
 
     let special_tables = vec![
@@ -102,8 +102,8 @@ fn bug_20_2003_select_with_special_chars_table() {
 
 #[test]
 fn bug_20_2004_select_with_unicode_table() {
-    /// BUG-20-2004: Unicode 表名查询
-    /// 测试目标：验证系统对 Unicode 表名的处理能力
+    // BUG-20-2004: Unicode 表名查询
+    // 测试目标：验证系统对 Unicode 表名的处理能力
     let executor = create_test_executor();
 
     let unicode_tables = vec!["表名", "テーブル名", "😀🚀💫"];
@@ -125,8 +125,8 @@ fn bug_20_2004_select_with_unicode_table() {
 
 #[test]
 fn bug_20_2005_select_with_very_long_table_name() {
-    /// BUG-20-2005: 超长表名查询
-    /// 测试目标：验证系统对超长表名的处理能力
+    // BUG-20-2005: 超长表名查询
+    // 测试目标：验证系统对超长表名的处理能力
     let executor = create_test_executor();
 
     let long_table = format!("table_{}", "a".repeat(10000));
@@ -147,8 +147,8 @@ fn bug_20_2005_select_with_very_long_table_name() {
 
 #[test]
 fn bug_20_2006_select_with_empty_table_name() {
-    /// BUG-20-2006: 空表名查询
-    /// 测试目标：验证系统对空表名的处理能力
+    // BUG-20-2006: 空表名查询
+    // 测试目标：验证系统对空表名的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -167,8 +167,8 @@ fn bug_20_2006_select_with_empty_table_name() {
 
 #[test]
 fn bug_20_2007_select_with_numeric_only_table() {
-    /// BUG-20-2007: 纯数字表名查询
-    /// 测试目标：验证系统对纯数字表名的处理能力
+    // BUG-20-2007: 纯数字表名查询
+    // 测试目标：验证系统对纯数字表名的处理能力
     let executor = create_test_executor();
 
     let numeric_tables = vec!["123", "0", "999999"];
@@ -190,8 +190,8 @@ fn bug_20_2007_select_with_numeric_only_table() {
 
 #[test]
 fn bug_20_2008_select_with_whitespace_table() {
-    /// BUG-20-2008: 包含空白字符的表名查询
-    /// 测试目标：验证系统对空白字符的处理能力
+    // BUG-20-2008: 包含空白字符的表名查询
+    // 测试目标：验证系统对空白字符的处理能力
     let executor = create_test_executor();
 
     let whitespace_tables = vec!["table name", "table\tname", "table\nname", "  table  "];
@@ -213,8 +213,8 @@ fn bug_20_2008_select_with_whitespace_table() {
 
 #[test]
 fn bug_20_2009_select_with_null_filter_value() {
-    /// BUG-20-2009: null 过滤值查询
-    /// 测试目标：验证系统对 null 过滤值的处理能力
+    // BUG-20-2009: null 过滤值查询
+    // 测试目标：验证系统对 null 过滤值的处理能力
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -236,8 +236,8 @@ fn bug_20_2009_select_with_null_filter_value() {
 
 #[test]
 fn bug_20_2010_select_with_numeric_filter_values() {
-    /// BUG-20-2010: 数值过滤器查询
-    /// 测试目标：验证系统对各种数值过滤器的处理能力
+    // BUG-20-2010: 数值过滤器查询
+    // 测试目标：验证系统对各种数值过滤器的处理能力
     let executor = create_test_executor();
 
     let numeric_values = vec![
@@ -248,7 +248,7 @@ fn bug_20_2010_select_with_numeric_filter_values() {
         json!(i64::MIN),
         json!(u64::MAX),
         json!(0.0),
-        json!(-3.14),
+        json!(-std::f64::consts::PI),
         json!(f64::MAX),
         json!(f64::MIN),
         json!(f64::NAN),
@@ -276,8 +276,8 @@ fn bug_20_2010_select_with_numeric_filter_values() {
 
 #[test]
 fn bug_20_2011_select_with_string_filter_values() {
-    /// BUG-20-2011: 字符串过滤器查询
-    /// 测试目标：验证系统对字符串过滤器的处理能力
+    // BUG-20-2011: 字符串过滤器查询
+    // 测试目标：验证系统对字符串过滤器的处理能力
     let executor = create_test_executor();
 
     let string_values = vec![
@@ -308,8 +308,8 @@ fn bug_20_2011_select_with_string_filter_values() {
 
 #[test]
 fn bug_20_2012_select_with_array_filter_value() {
-    /// BUG-20-2012: 数组过滤器查询
-    /// 测试目标：验证系统对数组过滤器的处理能力
+    // BUG-20-2012: 数组过滤器查询
+    // 测试目标：验证系统对数组过滤器的处理能力
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -331,8 +331,8 @@ fn bug_20_2012_select_with_array_filter_value() {
 
 #[test]
 fn bug_20_2013_select_with_object_filter_value() {
-    /// BUG-20-2013: 对象过滤器查询
-    /// 测试目标：验证系统对对象过滤器的处理能力
+    // BUG-20-2013: 对象过滤器查询
+    // 测试目标：验证系统对对象过滤器的处理能力
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -354,8 +354,8 @@ fn bug_20_2013_select_with_object_filter_value() {
 
 #[test]
 fn bug_20_2014_select_with_compound_filters() {
-    /// BUG-20-2014: 复合过滤器查询（$or/$and/$not）
-    /// 测试目标：验证系统对复合过滤器的处理能力
+    // BUG-20-2014: 复合过滤器查询（$or/$and/$not）
+    // 测试目标：验证系统对复合过滤器的处理能力
     let executor = create_test_executor();
 
     let compound_filters = vec![
@@ -384,8 +384,8 @@ fn bug_20_2014_select_with_compound_filters() {
 
 #[test]
 fn bug_20_2015_select_with_many_filters() {
-    /// BUG-20-2015: 大量过滤器查询
-    /// 测试目标：验证系统对大量过滤器的处理能力
+    // BUG-20-2015: 大量过滤器查询
+    // 测试目标：验证系统对大量过滤器的处理能力
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -409,8 +409,8 @@ fn bug_20_2015_select_with_many_filters() {
 
 #[test]
 fn bug_20_2016_select_with_special_chars_field() {
-    /// BUG-20-2016: 特殊字符字段名查询
-    /// 测试目标：验证系统对特殊字符字段名的处理能力
+    // BUG-20-2016: 特殊字符字段名查询
+    // 测试目标：验证系统对特殊字符字段名的处理能力
     let executor = create_test_executor();
 
     let special_fields = vec![
@@ -440,8 +440,8 @@ fn bug_20_2016_select_with_special_chars_field() {
 
 #[test]
 fn bug_20_2017_select_with_unicode_field() {
-    /// BUG-20-2017: Unicode 字段名查询
-    /// 测试目标：验证系统对 Unicode 字段名的处理能力
+    // BUG-20-2017: Unicode 字段名查询
+    // 测试目标：验证系统对 Unicode 字段名的处理能力
     let executor = create_test_executor();
 
     let unicode_fields = vec!["字段_名", "フィールド名", "🚀field💫"];
@@ -466,8 +466,8 @@ fn bug_20_2017_select_with_unicode_field() {
 
 #[test]
 fn bug_20_2018_select_with_very_long_field_name() {
-    /// BUG-20-2018: 超长字段名查询
-    /// 测试目标：验证系统对超长字段名的处理能力
+    // BUG-20-2018: 超长字段名查询
+    // 测试目标：验证系统对超长字段名的处理能力
     let executor = create_test_executor();
 
     let long_field = format!("field_{}", "a".repeat(10000));
@@ -491,8 +491,8 @@ fn bug_20_2018_select_with_very_long_field_name() {
 
 #[test]
 fn bug_20_2019_select_with_empty_field_name() {
-    /// BUG-20-2019: 空字段名查询
-    /// 测试目标：验证系统对空字段名的处理能力
+    // BUG-20-2019: 空字段名查询
+    // 测试目标：验证系统对空字段名的处理能力
     let executor = create_test_executor();
 
     let mut filters = HashMap::new();
@@ -514,8 +514,8 @@ fn bug_20_2019_select_with_empty_field_name() {
 
 #[test]
 fn bug_20_2020_select_with_distinct_true() {
-    /// BUG-20-2020: distinct 去重查询
-    /// 测试目标：验证系统对 distinct 去重的处理能力
+    // BUG-20-2020: distinct 去重查询
+    // 测试目标：验证系统对 distinct 去重的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -535,8 +535,8 @@ fn bug_20_2020_select_with_distinct_true() {
 
 #[test]
 fn bug_20_2021_select_with_distinct_false() {
-    /// BUG-20-2021: distinct 不去重查询
-    /// 测试目标：验证系统对 distinct 不去重的处理能力
+    // BUG-20-2021: distinct 不去重查询
+    // 测试目标：验证系统对 distinct 不去重的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -556,8 +556,8 @@ fn bug_20_2021_select_with_distinct_false() {
 
 #[test]
 fn bug_20_2022_select_with_pagination_zero_offset() {
-    /// BUG-20-2022: 分页 offset=0 查询
-    /// 测试目标：验证系统对零 offset 的处理能力
+    // BUG-20-2022: 分页 offset=0 查询
+    // 测试目标：验证系统对零 offset 的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -580,8 +580,8 @@ fn bug_20_2022_select_with_pagination_zero_offset() {
 
 #[test]
 fn bug_20_2023_select_with_pagination_zero_limit() {
-    /// BUG-20-2023: 分页 limit=0 查询
-    /// 测试目标：验证系统对零 limit 的处理能力
+    // BUG-20-2023: 分页 limit=0 查询
+    // 测试目标：验证系统对零 limit 的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -604,8 +604,8 @@ fn bug_20_2023_select_with_pagination_zero_limit() {
 
 #[test]
 fn bug_20_2024_select_with_pagination_very_large_offset() {
-    /// BUG-20-2024: 分页超大 offset 查询
-    /// 测试目标：验证系统对超大 offset 的处理能力
+    // BUG-20-2024: 分页超大 offset 查询
+    // 测试目标：验证系统对超大 offset 的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -628,8 +628,8 @@ fn bug_20_2024_select_with_pagination_very_large_offset() {
 
 #[test]
 fn bug_20_2025_select_with_pagination_very_large_limit() {
-    /// BUG-20-2025: 分页超大 limit 查询
-    /// 测试目标：验证系统对超大 limit 的处理能力
+    // BUG-20-2025: 分页超大 limit 查询
+    // 测试目标：验证系统对超大 limit 的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -652,8 +652,8 @@ fn bug_20_2025_select_with_pagination_very_large_limit() {
 
 #[test]
 fn bug_20_2026_select_with_sorting() {
-    /// BUG-20-2026: 排序查询
-    /// 测试目标：验证系统对排序的处理能力
+    // BUG-20-2026: 排序查询
+    // 测试目标：验证系统对排序的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -676,8 +676,8 @@ fn bug_20_2026_select_with_sorting() {
 
 #[test]
 fn bug_20_2027_select_with_multiple_sort_fields() {
-    /// BUG-20-2027: 多字段排序查询
-    /// 测试目标：验证系统对多字段排序的处理能力
+    // BUG-20-2027: 多字段排序查询
+    // 测试目标：验证系统对多字段排序的处理能力
     let executor = create_test_executor();
 
     let req = DsqpRequest {
@@ -706,8 +706,8 @@ fn bug_20_2027_select_with_multiple_sort_fields() {
 
 #[test]
 fn bug_20_2028_select_with_projection() {
-    /// BUG-20-2028: 投影查询（指定字段）
-    /// 测试目标：验证系统对投影的处理能力
+    // BUG-20-2028: 投影查询（指定字段）
+    // 测试目标：验证系统对投影的处理能力
     let executor = create_test_executor();
 
     let mut fields = HashMap::new();
@@ -732,8 +732,8 @@ fn bug_20_2028_select_with_projection() {
 
 #[test]
 fn bug_20_2029_select_with_empty_projection() {
-    /// BUG-20-2029: 空投影查询（空字段列表）
-    /// 测试目标：验证系统对空投影的处理能力
+    // BUG-20-2029: 空投影查询（空字段列表）
+    // 测试目标：验证系统对空投影的处理能力
     let executor = create_test_executor();
 
     let mut fields = HashMap::new();

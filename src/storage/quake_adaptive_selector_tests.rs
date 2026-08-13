@@ -340,7 +340,7 @@ fn index_candidate_traits_roundtrip() {
 
     // Clone + PartialEq
     for v in &variants {
-        let cloned = v.clone();
+        let cloned = *v;
         assert_eq!(*v, cloned);
     }
 

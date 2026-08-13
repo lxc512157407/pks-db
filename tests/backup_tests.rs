@@ -18,7 +18,6 @@ use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 
 /// 在仓库 CWD 之下创建临时目录，并返回 (TempDir, 相对路径)。
-///
 /// PROTO-002：backup_path 校验只允许相对路径（禁止驱动器前缀 / 绝对路径 / `..`），
 /// 因此临时目录必须位于进程 CWD 之下，才能算出合法的相对路径交给 executor。
 fn tmp_rel(file: &str) -> (tempfile::TempDir, String) {
@@ -99,7 +98,6 @@ fn restore_req(path: &str) -> DsqpRequest {
 // ─── TS-BACK-01：KV 数据往返完整性 ───
 
 /// backup → restore 到全新实例后，Select 应返回之前插入的数据。
-///
 /// 这是 backup/restore 最重要的测试：验证数据真正恢复，而非仅操作返回 ok。
 #[test]
 fn restore_preserves_kv_data() {

@@ -186,7 +186,7 @@ fn random_bytes_monobit_test() {
     // Assert — 期望 1024*8/2 = 4096 个 1，σ = sqrt(8192*0.5*0.5) ≈ 45.3
     let ones: u32 = bytes.iter().map(|&b| b.count_ones()).sum();
     assert!(
-        ones >= 3950 && ones <= 4242,
+        (3950..=4242).contains(&ones),
         "单比特测试：ones={} 应在 [3950, 4242]（均值 ± 3σ）",
         ones
     );

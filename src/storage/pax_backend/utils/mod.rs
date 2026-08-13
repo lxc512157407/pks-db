@@ -25,7 +25,7 @@ pub use filter::{
 
 // PAX 持久化 - 写入（write_pax_block 仅供 crate 内部使用）
 pub use pax_io::{flush_table_to_file, flush_table_to_file_with, CompressionAlgo};
-pub(crate) use pax_io::{sync_parent_dir, write_pax_block};
+pub(crate) use pax_io::write_pax_block;
 
 // PAX 持久化 - 块级读取
 pub use pax_io_read::read_pax_block_from_slice;

@@ -121,7 +121,7 @@ fn hmac_sm3_key_gt_block() {
     let mac = hmac_sm3(&long_key, b"msg");
     assert_eq!(mac.len(), 32);
     // 不同长 key 不同结果
-    assert_ne!(mac, hmac_sm3(&vec![0xabu8; 64], b"msg"));
+    assert_ne!(mac, hmac_sm3(&[0xabu8; 64], b"msg"));
 }
 
 #[test]

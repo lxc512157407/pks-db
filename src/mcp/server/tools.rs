@@ -215,11 +215,10 @@ impl super::McpServer {
         self.apply_dsqp_v15_fields(&mut req, args);
 
         // watch action 传递（executor 用于区分 stop）
-        if op == "watch" {
-            if let Some(action) = args.get("action").and_then(|v| v.as_str()) {
+        if op == "watch"
+            && let Some(action) = args.get("action").and_then(|v| v.as_str()) {
                 req.data = json!({ "watch_action": action });
             }
-        }
 
         // transact 专属字段
         if op == "transact" {
@@ -371,14 +370,13 @@ impl super::McpServer {
                 let function = parse_agg_func(func_str)?;
                 // sum, avg, max, min 必须有 field 参数
                 match function {
-                    AggregateFunction::Sum | AggregateFunction::Avg | AggregateFunction::Max | AggregateFunction::Min => {
-                        if field.is_none() {
+                    AggregateFunction::Sum | AggregateFunction::Avg | AggregateFunction::Max | AggregateFunction::Min
+                        if field.is_none() => {
                             return Err(format!(
                                 "aggregate function '{}' requires a 'field' parameter",
                                 func_str
                             ));
                         }
-                    }
                     _ => {}
                 }
                 aggregates.push(AggregateField {
@@ -424,14 +422,13 @@ impl super::McpServer {
             let function = parse_agg_func(func_str)?;
             // sum, avg, max, min 必须有 field 参数
             match function {
-                AggregateFunction::Sum | AggregateFunction::Avg | AggregateFunction::Max | AggregateFunction::Min => {
-                    if field.is_none() {
+                AggregateFunction::Sum | AggregateFunction::Avg | AggregateFunction::Max | AggregateFunction::Min
+                    if field.is_none() => {
                         return Err(format!(
                             "aggregate function '{}' requires a 'field' parameter",
                             func_str
                         ));
                     }
-                }
                 _ => {}
             }
             req.aggregate = Some(AggregateSpec {

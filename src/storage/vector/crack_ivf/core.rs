@@ -113,12 +113,11 @@ impl CrackIvfIndex {
             };
             let cid = self.nearest_partition(vector_ref);
             // 🟠-18.62: 若 id 已在其他分区，先从旧分区移除
-            if let Some(old_pid) = previous_pid {
-                if old_pid != cid {
+            if let Some(old_pid) = previous_pid
+                && old_pid != cid {
                     self.partitions[old_pid].members.retain(|&m| m != id);
                     self.update_centroid(old_pid);
                 }
-            }
             self.partitions[cid].members.push(id);
             // 更新中心
             self.update_centroid(cid);

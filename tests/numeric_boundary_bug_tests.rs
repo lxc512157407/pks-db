@@ -179,8 +179,8 @@ fn div_by_zero_rejected() {
 /// 序列化往返：大整数精确性
 #[test]
 fn large_integer_roundtrip() {
-    let db = make_db_i64();
-    let big_values = vec![i64::MAX, i64::MIN, i64::MAX - 1, i64::MIN + 1];
+    let _db = make_db_i64();
+    let big_values = [i64::MAX, i64::MIN, i64::MAX - 1, i64::MIN + 1];
     for (i, v) in big_values.iter().enumerate() {
         let db = make_db_i64();
         db.execute(&DsqpRequest {
@@ -236,7 +236,7 @@ fn float_special_values_roundtrip() {
 
     // JSON 标准不支持 NaN/Infinity，serde_json 会拒绝
     // 但验证普通大浮点数往返
-    let values = vec![1.0_f64, 1e100, 1e-100, std::f64::consts::PI, -0.0];
+    let values = [1.0_f64, 1e100, 1e-100, std::f64::consts::PI, -0.0];
     for (i, v) in values.iter().enumerate() {
         let id = i as i64 + 1;
         db.execute(&DsqpRequest {

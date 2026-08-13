@@ -616,7 +616,7 @@ mod actuate_proptests {
                                    has_carriage || has_null;
 
             // 如果包含任何禁止字符，应该被检测为危险
-            prop_assert!(!has_any_forbidden || s.len() > 0);
+            prop_assert!(!has_any_forbidden || !s.is_empty());
         }
     }
 
@@ -787,7 +787,7 @@ mod actuate_performance_tests {
         // Act: 测量解析性能
         let start = std::time::Instant::now();
         for i in 0..iterations {
-            let types = vec!["webhook", "trigger", "notify", "script"];
+            let types = ["webhook", "trigger", "notify", "script"];
             let _ = ActionType::from_str(types[i % 4]);
         }
         let duration = start.elapsed();

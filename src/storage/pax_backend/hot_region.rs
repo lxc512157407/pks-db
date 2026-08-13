@@ -404,11 +404,10 @@ impl HotRegionManager {
     pub fn try_remove_if_no_readers(&self, table: &str, key: i64) -> bool {
         let k = Self::entry_key(table, key);
         let mut entries = self.entries.write();
-        if let Some(meta) = entries.get(&k) {
-            if meta.ref_count() > 0 {
+        if let Some(meta) = entries.get(&k)
+            && meta.ref_count() > 0 {
                 return false; // reader 在检查期间 acquire 了，放弃删除
             }
-        }
         entries.remove(&k).is_some()
     }
 
@@ -561,7 +560,7 @@ mod tests {
         let mgr = HotRegionManager::new();
 
         // 注册一个 key，expires_at 设到过去（已过期）
-        let k = "evict_me";
+        let _k = "evict_me";
         {
             let mut entries = mgr.entries.write();
             let expired = HotEntryMeta::with_ttl(0);

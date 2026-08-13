@@ -1,8 +1,7 @@
+#![allow(clippy::unnecessary_get_then_check)]
 use pks_db::PksDb;
 /// Tools Transact Bug Hunting Tests
-///
 /// **目的**：为覆盖率 99.17% 的 `src/dsqp/server/tools_transact.rs` 进行深度边界和错误处理测试
-///
 /// **测试重点**：
 /// - JSON 解析边界条件和恶意输入
 /// - Saga/Pipeline 步骤的各种组合
@@ -43,7 +42,7 @@ mod saga_boundary_tests {
         let args = json!({"steps": []});
 
         // Act
-        let result = server.apply_transact_fields(&mut req, &args);
+        let _result = server.apply_transact_fields(&mut req, &args);
 
         // Assert - 空 steps 可能会被接受，第一个步骤可能为空
         // 根据代码逻辑，第一个步骤为 None，table 应该保持原值
@@ -402,7 +401,7 @@ mod compensation_tests {
 
         // Assert
         assert!(result.is_ok());
-        assert!(req.compensations.contains_key("step1"));
+        assert!(req.compensations.get("step1").is_some());
         assert_eq!(req.compensations["step1"].name, "undo_step1");
     }
 
@@ -430,7 +429,7 @@ mod compensation_tests {
         // Assert - B54: 补偿反序列化失败记录告警，不拒绝请求
         assert!(result.is_ok(), "补偿失败不应该导致请求失败");
         assert!(
-            !req.compensations.contains_key("step1"),
+            !req.compensations.get("step1").is_some(),
             "无效补偿应该被跳过"
         );
     }
@@ -489,7 +488,7 @@ mod legacy_format_tests {
         assert!(result.is_ok());
         let req = result.unwrap();
         assert_eq!(req.table, "users");
-        assert!(req.filters.contains_key("status"));
+        assert!(req.filters.get("status").is_some());
     }
 
     /// 测试缺失 operation 的 legacy 请求

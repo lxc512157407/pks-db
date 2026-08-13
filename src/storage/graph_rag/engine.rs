@@ -277,7 +277,7 @@ impl GraphRagEngine {
                 .communities_cache
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            *cache = detect_communities(&*self.kg.read().unwrap());
+            *cache = detect_communities(&self.kg.read().unwrap());
             *dirty = false;
         }
         self.communities_cache

@@ -216,11 +216,10 @@ impl PksEngine {
             .flatten();
         if let Some(value) = result {
             // 🟡-18.43 TTL check
-            if let Some((record_type, key_len)) = ttl_meta {
-                if !self.check_not_expired(payload_offset, key_len, record_type, expected_ns)? {
+            if let Some((record_type, key_len)) = ttl_meta
+                && !self.check_not_expired(payload_offset, key_len, record_type, expected_ns)? {
                     return Ok(None);
                 }
-            }
             return Ok(value);
         }
         self.read_value_fallback(payload_offset, header_size, expected_ns)

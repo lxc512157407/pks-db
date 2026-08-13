@@ -97,14 +97,14 @@ pub struct CxlMemoryPool {
 impl CxlMemoryPool {
     /// 创建 CXL 内存池
     pub fn new(config: CxlPoolConfig) -> Self {
-        let mut pool = Self {
+        
+        Self {
             config: config.clone(),
             blocks: RwLock::new(HashMap::new()),
             free_list: RwLock::new(vec![(0, config.total_capacity as usize)]),
             next_block_id: std::sync::atomic::AtomicU64::new(1),
             used_bytes: std::sync::atomic::AtomicU64::new(0),
-        };
-        pool
+        }
     }
 
     /// 从配置创建（默认 16GB）
@@ -116,7 +116,7 @@ impl CxlMemoryPool {
     ///
     /// 返回 `CxlRegionId`，调用方通过该 ID 读写内存。
     pub fn allocate(&self, size: usize, tenant: u64) -> Option<CxlRegionId> {
-        let aligned = (size + self.config.block_size - 1) / self.config.block_size
+        let aligned = size.div_ceil(self.config.block_size)
             * self.config.block_size;
         // 🔴-18.78 修复：全局锁序约定——blocks 在 free_list 之前获取。
         // 原实现 free_list→blocks（L121→L132），free() 是 blocks→free_list（L147→L152），
@@ -341,7 +341,7 @@ mod tests {
         });
 
         let id1 = pool.allocate(1024, 1).unwrap();
-        let id2 = pool.allocate(2048, 1).unwrap();
+        let _id2 = pool.allocate(2048, 1).unwrap();
         assert_eq!(pool.available(), 4096 - 1024 - 2048);
 
         pool.free(id1);

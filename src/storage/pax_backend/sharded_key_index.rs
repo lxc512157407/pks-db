@@ -65,7 +65,7 @@ impl SeqFastPath {
             return false;
         }
         let start = keys[0];
-        let end = start + keys.len() as i64;
+        let _end = start + keys.len() as i64;
 
         // 首次写入：初始化 base
         if self.data.is_empty() {

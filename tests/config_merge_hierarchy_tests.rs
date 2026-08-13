@@ -1,3 +1,4 @@
+#![allow(clippy::field_reassign_with_default)]
 //! config 分层配置集成测试（merge / hierarchy / override）
 //! 目标：merge.rs (0%) / hierarchy.rs (0%) / override.rs (0%)
 //! merge::fill_defaults 为私有，仅由 PksConfig::load 内部调用，
@@ -71,6 +72,7 @@ fn hierarchy_instance_override_wins_over_global() {
         gc_threshold_regions: None,
         flush_interval_ms: None,
         batch_buffer_kb: None,
+        ..Default::default()
     });
     h.set_instance("inst_a", ov);
 
@@ -88,22 +90,28 @@ fn hierarchy_table_wins_over_instance_and_global() {
     let global = PksConfig::default();
     let mut h = ConfigHierarchy::new(global.clone());
 
-    let mut inst_ov = ConfigOverride::default();
-    inst_ov.bitcask = Some(BitcaskConfigOverride {
-        region_size_mb: Some(100),
-        gc_threshold_regions: None,
-        flush_interval_ms: None,
-        batch_buffer_kb: None,
-    });
+    let inst_ov = ConfigOverride {
+        bitcask: Some(BitcaskConfigOverride {
+            region_size_mb: Some(100),
+            gc_threshold_regions: None,
+            flush_interval_ms: None,
+            batch_buffer_kb: None,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
     h.set_instance("inst_a", inst_ov);
 
-    let mut tbl_ov = ConfigOverride::default();
-    tbl_ov.bitcask = Some(BitcaskConfigOverride {
-        region_size_mb: Some(200),
-        gc_threshold_regions: None,
-        flush_interval_ms: None,
-        batch_buffer_kb: None,
-    });
+    let tbl_ov = ConfigOverride {
+        bitcask: Some(BitcaskConfigOverride {
+            region_size_mb: Some(200),
+            gc_threshold_regions: None,
+            flush_interval_ms: None,
+            batch_buffer_kb: None,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
     h.set_table("tbl_x", tbl_ov);
 
     // table > instance > global
@@ -130,13 +138,16 @@ fn hierarchy_get_missing_instance_falls_back() {
 fn hierarchy_save_load_binary_roundtrip() {
     let global = PksConfig::default();
     let mut h = ConfigHierarchy::new(global.clone());
-    let mut ov = ConfigOverride::default();
-    ov.bitcask = Some(BitcaskConfigOverride {
-        region_size_mb: Some(256),
-        gc_threshold_regions: Some(8),
-        flush_interval_ms: None,
-        batch_buffer_kb: None,
-    });
+    let ov = ConfigOverride {
+        bitcask: Some(BitcaskConfigOverride {
+            region_size_mb: Some(256),
+            gc_threshold_regions: Some(8),
+            flush_interval_ms: None,
+            batch_buffer_kb: None,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
     h.set_table("tbl_rt", ov);
 
     let path = unique_tmp("hierarchy_bin");
@@ -173,6 +184,7 @@ fn override_subconfig_apply_some_and_none_fields() {
         gc_threshold_regions: None,
         flush_interval_ms: Some(20),
         batch_buffer_kb: None,
+        ..Default::default()
     };
     let applied = bov.apply(&base.bitcask);
     assert_eq!(applied.region_size_mb, 512);

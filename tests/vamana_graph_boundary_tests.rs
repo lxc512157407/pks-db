@@ -426,7 +426,7 @@ fn vamana_graph_is_empty_correctness() {
 
     // Arrange
     let mut graph = VamanaGraph::new(config, pq_codec);
-    graph.build(&vec![(1, vec![1.0_f32; 64])]);
+    graph.build(&[(1, vec![1.0_f32; 64])]);
 
     // Assert
     assert!(!graph.is_empty(), "有节点后不应为空");
@@ -445,11 +445,9 @@ fn vamana_graph_len_correctness() {
 
     // Arrange
     let mut graph = VamanaGraph::new(test_config(), test_pq_codec());
-    graph.build(&vec![
-        (1, vec![1.0_f32; 64]),
+    graph.build(&[(1, vec![1.0_f32; 64]),
         (2, vec![2.0_f32; 64]),
-        (3, vec![3.0_f32; 64]),
-    ]);
+        (3, vec![3.0_f32; 64])]);
 
     // Assert
     assert_eq!(graph.len(), 3, "3 个节点后长度应为 3");

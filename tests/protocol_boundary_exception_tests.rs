@@ -1,3 +1,4 @@
+#![allow(clippy::field_reassign_with_default)]
 //! protocol 模块阶段 2 深度加固：边界值与异常值集中测试。
 //!
 //! 本文件聚焦 src/protocol/ 下各子模块尚未覆盖的边界与异常路径，
@@ -545,9 +546,7 @@ fn operation_display_matches_canonical_name(#[case] op: DsqpOperation, #[case] c
     assert_eq!(display, canonical, "Display 输出与规范名不一致");
     // 同时验证该规范名确实在 all_operation_names 列表中
     assert!(
-        DsqpOperation::all_operation_names()
-            .iter()
-            .any(|n| *n == canonical),
+        DsqpOperation::all_operation_names().contains(&canonical),
         "规范名 {} 不在 all_operation_names 中",
         canonical
     );

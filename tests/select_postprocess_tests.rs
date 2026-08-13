@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 //! executor/select_postprocess.rs coverage tests
 //!
 //! 覆盖 apply_sorting / apply_pagination / apply_projection / apply_security_filter /

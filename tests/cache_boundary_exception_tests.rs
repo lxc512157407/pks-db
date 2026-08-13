@@ -140,7 +140,7 @@ fn fingerprint_handles_special_values_without_panic(#[case] value: Value) {
 #[case::int_pos(42.0)]
 #[case::int_neg(-99.0)]
 #[case::zero(0.0)]
-#[case::float_pi(3.14)]
+#[case::float_pi(std::f64::consts::PI)]
 #[case::max_u64(i64::MAX as f64)]
 fn pattern_fingerprint_number_variants_share_pattern(#[case] value: f64) {
     // Arrange

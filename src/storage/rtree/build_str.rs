@@ -135,7 +135,7 @@ fn str_pack_leaves(items: &[Item], m: usize) -> Vec<RTreeNode> {
     });
 
     let mut nodes: Vec<RTreeNode> = Vec::new();
-    let slice_size = (n + s - 1) / s;
+    let slice_size = n.div_ceil(s);
 
     for chunk in indexed.chunks(slice_size) {
         // 条带内按 center.y 排序

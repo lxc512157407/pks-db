@@ -116,7 +116,7 @@ fn concurrent_insert_batch_no_loss() {
             // 每个线程插入50条，主键不重叠
             for i in 0..50 {
                 let key = thread_id * 1000 + i;
-                let _ = db.execute(&make_insert(key, key as i64));
+                let _ = db.execute(&make_insert(key, key));
             }
         }));
     }

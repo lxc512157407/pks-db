@@ -1,5 +1,4 @@
 use super::planner_core::QueryPlanner;
-use super::types::QueryPlan;
 use crate::cache::PlanCache;
 use crate::entity::{EntityDef, RelationGraph};
 use crate::protocol::{DsqpOperation, DsqpRequest};

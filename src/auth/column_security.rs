@@ -164,7 +164,7 @@ impl ColumnSecurity {
         row.retain(|col, _| {
             match self.policy.allowed_roles(table, col) {
                 None => true, // 无策略 = 所有角色可见
-                Some(roles) if roles.is_empty() => true, // 空列表 = 所有角色可见
+                Some([]) => true, // 空列表 = 所有角色可见
                 Some(roles) => {
                     let allowed = principal.roles.iter().any(|r| roles.contains(r));
                     if !allowed {

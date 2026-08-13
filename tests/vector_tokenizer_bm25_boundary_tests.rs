@@ -529,7 +529,7 @@ fn tokenize_pure_punctuation_returns_empty() {
 #[test]
 fn tokenize_long_string_64kb_no_panic() {
     // Arrange — 构造约 64KB 文本（"data " 重复 13108 次 ≈ 65540 字节）
-    let long_text: String = std::iter::repeat("data ").take(13108).collect();
+    let long_text: String = std::iter::repeat_n("data ", 13108).collect();
 
     // Act
     let tokens = tokenize(&long_text);

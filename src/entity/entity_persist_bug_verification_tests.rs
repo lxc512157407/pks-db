@@ -233,7 +233,7 @@ fn test_bug_save_to_readonly_directory() {
 
     // 应该返回错误，但需要验证实际行为
     // 清理：恢复权限
-    perms.set_readonly(false);
+    
     std::fs::set_permissions(&schemas_dir, perms).unwrap();
 }
 

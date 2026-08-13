@@ -45,7 +45,7 @@ fn roundtrip_u64_preserves_value() -> Result<(), Box<dyn Error>> {
 /// f64 往返恒等（含小数与负数）
 #[test]
 fn roundtrip_f64_preserves_value() -> Result<(), Box<dyn Error>> {
-    let original: f64 = -2.718281828459045;
+    let original: f64 = -std::f64::consts::E;
 
     let bytes = serialize(&original)?;
     let restored: f64 = deserialize(&bytes)?;

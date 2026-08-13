@@ -11,7 +11,6 @@ use crate::engine::PksDb;
 use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
-use std::sync::atomic::Ordering;
 
 fn counter_entity() -> EntityDef {
     EntityDef {

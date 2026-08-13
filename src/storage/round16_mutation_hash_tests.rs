@@ -26,7 +26,7 @@ fn mutation_avalanche_effect() {
     // 雪崩效应：改变1位输入，输出应该有约32位不同（50%）
     // 允许一定范围：16-48位
     assert!(
-        diff_bits >= 16 && diff_bits <= 48,
+        (16..=48).contains(&diff_bits),
         "雪崩效应不足：改变1位输入，只有{}位输出不同（期望16-48位）",
         diff_bits
     );

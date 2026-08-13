@@ -262,7 +262,7 @@ fn scan_block_min(col: &ColumnBlock, block: &super::PaxBlock) -> Option<ColumnVa
             });
         }
     }
-    best.map(|v| ColumnValue::F64(v))
+    best.map(ColumnValue::F64)
 }
 
 /// 逐行扫描最大值（跳过 deleted 和 null）
@@ -283,7 +283,7 @@ fn scan_block_max(col: &ColumnBlock, block: &super::PaxBlock) -> Option<ColumnVa
             });
         }
     }
-    best.map(|v| ColumnValue::F64(v))
+    best.map(ColumnValue::F64)
 }
 
 fn pick_smaller(a: Option<ColumnValue>, b: Option<ColumnValue>) -> Option<ColumnValue> {

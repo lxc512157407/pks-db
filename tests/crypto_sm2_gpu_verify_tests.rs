@@ -37,7 +37,7 @@ fn make_valid_batch(n: usize) -> (Sm2KeyPair, Vec<&'static [u8]>, Vec<Sm2Signatu
 fn gpu_verify_all_valid_returns_all_true() {
     // Arrange
     let (kp, msgs, sigs) = make_valid_batch(4);
-    let za = kp.za_default().expect("ZA 应成功").clone();
+    let za = *kp.za_default().expect("ZA 应成功");
 
     // Act — 直接调用 GPU 路径（绕过 should_use_gpu 阈值路由）
     let results = batch_verify_same_pubkey_gpu(&kp.public_key, &za, &msgs, &sigs);
@@ -51,7 +51,7 @@ fn gpu_verify_all_valid_returns_all_true() {
 fn gpu_verify_single_signature_returns_true() {
     // Arrange
     let (kp, msgs, sigs) = make_valid_batch(1);
-    let za = kp.za_default().expect("ZA 应成功").clone();
+    let za = *kp.za_default().expect("ZA 应成功");
 
     // Act
     let results = batch_verify_same_pubkey_gpu(&kp.public_key, &za, &msgs, &sigs);
@@ -69,7 +69,7 @@ fn gpu_verify_single_signature_returns_true() {
 fn gpu_verify_tampered_message_returns_false_at_index() {
     // Arrange
     let (kp, _, sigs) = make_valid_batch(3);
-    let za = kp.za_default().expect("ZA 应成功").clone();
+    let za = *kp.za_default().expect("ZA 应成功");
     // 签名时用 m1/m2/m3，验签时把第 2 条消息换成"tampered"
     let msgs: Vec<&[u8]> = vec![b"m1", b"m2", b"tampered-msg"];
 
@@ -88,7 +88,7 @@ fn gpu_verify_tampered_message_returns_false_at_index() {
 fn gpu_verify_tampered_r_returns_false_at_index() {
     // Arrange
     let (kp, msgs, mut sigs) = make_valid_batch(3);
-    let za = kp.za_default().expect("ZA 应成功").clone();
+    let za = *kp.za_default().expect("ZA 应成功");
     // 翻转第 3 条签名 r 的最低位
     let mut r_bytes = sigs[2].r.to_bytes_be();
     r_bytes[31] ^= 0x01;
@@ -107,7 +107,7 @@ fn gpu_verify_tampered_r_returns_false_at_index() {
 fn gpu_verify_tampered_s_returns_false_at_index() {
     // Arrange
     let (kp, msgs, mut sigs) = make_valid_batch(3);
-    let za = kp.za_default().expect("ZA 应成功").clone();
+    let za = *kp.za_default().expect("ZA 应成功");
     let mut s_bytes = sigs[1].s.to_bytes_be();
     s_bytes[31] ^= 0x01;
     sigs[1].s = U256::from_bytes_be(&s_bytes).expect("s 应成功");
@@ -130,7 +130,7 @@ fn gpu_verify_tampered_s_returns_false_at_index() {
 fn gpu_verify_r_zero_returns_false() {
     // Arrange
     let (kp, _, good_sigs) = make_valid_batch(2);
-    let za = kp.za_default().expect("ZA 应成功").clone();
+    let za = *kp.za_default().expect("ZA 应成功");
     let invalid = Sm2Signature {
         r: U256::ZERO,
         s: U256::ONE,
@@ -151,7 +151,7 @@ fn gpu_verify_r_zero_returns_false() {
 fn gpu_verify_s_zero_returns_false() {
     // Arrange
     let (kp, _, good_sigs) = make_valid_batch(1);
-    let za = kp.za_default().expect("ZA 应成功").clone();
+    let za = *kp.za_default().expect("ZA 应成功");
     let invalid = Sm2Signature {
         r: U256::ONE,
         s: U256::ZERO,
@@ -172,7 +172,7 @@ fn gpu_verify_s_zero_returns_false() {
 fn gpu_verify_r_ge_n_returns_false() {
     // Arrange
     let (kp, _, good_sigs) = make_valid_batch(1);
-    let za = kp.za_default().expect("ZA 应成功").clone();
+    let za = *kp.za_default().expect("ZA 应成功");
     let curve = Sm2Curve::params();
     let invalid = Sm2Signature {
         r: curve.n,
@@ -194,7 +194,7 @@ fn gpu_verify_r_ge_n_returns_false() {
 fn gpu_verify_t_zero_returns_false() {
     // Arrange — r=1, s=n-1 → t = 1+(n-1) = n ≡ 0 mod n
     let (kp, _, good_sigs) = make_valid_batch(1);
-    let za = kp.za_default().expect("ZA 应成功").clone();
+    let za = *kp.za_default().expect("ZA 应成功");
     let curve = Sm2Curve::params();
     let r = U256::ONE;
     let s = curve.n.sub_mod(&r, &curve.n); // s = n - 1
@@ -215,14 +215,13 @@ fn gpu_verify_t_zero_returns_false() {
 // ===========================================================================
 
 /// GPU 路径与 CPU 路径（batch_verify_same_pubkey）结果应完全一致。
-///
 /// 这是"不搞砸"的核心保障：无论底层走 GPU 还是 CPU fallback，
 /// 数学结果必须等价。混入 1 条非法签名验证两者都正确拒绝。
 #[test]
 fn gpu_verify_matches_cpu_path() {
     // Arrange — 3 条合法 + 1 条 r 被篡改
     let (kp, msgs, mut sigs) = make_valid_batch(4);
-    let za = kp.za_default().expect("ZA 应成功").clone();
+    let za = *kp.za_default().expect("ZA 应成功");
     let mut r_bytes = sigs[3].r.to_bytes_be();
     r_bytes[31] ^= 0x01;
     sigs[3].r = U256::from_bytes_be(&r_bytes).expect("r 应成功");
@@ -242,7 +241,7 @@ fn gpu_verify_matches_cpu_path() {
 fn gpu_verify_matches_cpu_path_with_r_zero() {
     // Arrange
     let (kp, _, good_sigs) = make_valid_batch(2);
-    let za = kp.za_default().expect("ZA 应成功").clone();
+    let za = *kp.za_default().expect("ZA 应成功");
     let invalid = Sm2Signature {
         r: U256::ZERO,
         s: U256::ONE,

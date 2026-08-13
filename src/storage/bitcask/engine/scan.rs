@@ -179,11 +179,10 @@ impl super::PksEngine {
     fn load_ptrs_to_kv(&self, ptrs: &[u64], ns_id: u16) -> EngineResult<Vec<(Vec<u8>, Vec<u8>)>> {
         let mut result = Vec::with_capacity(ptrs.len());
         for &ptr in ptrs {
-            if let Some(value_bytes) = self.read_value_at(ptr, ns_id)? {
-                if let Some(key) = self.key_at_offset(ptr, ns_id) {
+            if let Some(value_bytes) = self.read_value_at(ptr, ns_id)?
+                && let Some(key) = self.key_at_offset(ptr, ns_id) {
                     result.push((key, value_bytes));
                 }
-            }
         }
         Ok(result)
     }
@@ -345,11 +344,10 @@ impl super::PksEngine {
             let mut fidx = ns.field_indexes.write();
             fidx.clear();
             for key in &keys {
-                if let Some(offset) = ns.index.get(key) {
-                    if let Ok(Some(value_bytes)) = self.read_value_at(offset, ns.id) {
+                if let Some(offset) = ns.index.get(key)
+                    && let Ok(Some(value_bytes)) = self.read_value_at(offset, ns.id) {
                         fidx.insert_record(&value_bytes, offset);
                     }
-                }
             }
         }
         let matched_ptrs: Vec<u64> = ns

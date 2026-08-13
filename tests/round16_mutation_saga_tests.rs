@@ -3,17 +3,13 @@
 //! 对 saga_ops.rs 的补偿逻辑进行深度变异攻击
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
-use dashmap::DashMap;
 use serde_json::json;
-use tempfile::tempdir;
 
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
-use pks_db::storage::bitcask_backend::BitcaskBackend;
+#[allow(unused_imports)]
 use pks_db::storage::pks_backend::StorageBackend;
 
 // ============================================================================
@@ -23,7 +19,7 @@ use pks_db::storage::pks_backend::StorageBackend;
 fn make_db() -> PksDb {
     // 使用唯一名称避免测试间干扰
     static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let _id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let db = PksDb::open_memory().expect("open in-memory db 应成功");
     let entity = EntityDef {
         table_name: "users".to_string(),

@@ -6,10 +6,9 @@ use std::sync::Arc;
 use crate::config::PksConfig;
 use crate::error::PksResult;
 use crate::plugin::PluginRegistry;
-use crate::protocol::audit_log::AuditLogManager;
 #[cfg(feature = "ai-native")]
 use crate::storage::auto_embed::{AutoEmbedManager, EmbedPreset};
-use crate::auth::{DenyAllAuthorizer, RoleRegistry};
+use crate::auth::RoleRegistry;
 use crate::auth::rbac::RbacAuthorizer;
 
 use super::PksDb;
@@ -116,7 +115,7 @@ impl PksDb {
             .with_audit_manager(Arc::clone(&audit_manager));
         #[cfg(feature = "mat-view")]
         let executor = executor.with_view_manager(view_manager);
-        let executor = executor
+        let _executor = executor
             .with_camal_cache(camal_cache)
             .with_table_locks(Arc::clone(&table_locks))
             .with_table_generations(Arc::clone(&table_generations))
@@ -136,7 +135,7 @@ impl PksDb {
         };
 
         let persist_dir = Some(path.to_path_buf());
-        let mut db = Self::from_components(
+        let db = Self::from_components(
             storage,
             registry,
             persist_dir,

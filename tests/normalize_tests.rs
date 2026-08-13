@@ -1,7 +1,5 @@
 /// Normalize Field Value Coverage Tests
-///
 /// **目的**：为 `src/storage/bitcask/field_index/normalize.rs` 提升覆盖率
-///
 /// **覆盖内容**：
 /// - normalize_field_value 函数的所有代码路径
 /// - 字符串类型处理（普通字符串、空字符串、Unicode、特殊字符）
@@ -16,7 +14,6 @@
 /// - 精确断言
 /// - 清晰的测试命名
 use serde_json::json;
-use std::collections::HashMap;
 
 // 注意：normalize_field_value 是 pub(crate) 函数，无法直接从测试中调用
 // 我们需要通过公开的 API 来间接测试它，或者测试文件应该放在同一模块内
@@ -172,7 +169,7 @@ mod numeric_normalization_tests {
         ];
 
         // Act & Assert
-        for (value, expected_contains) in floats {
+        for (value, _expected_contains) in floats {
             let input = json!(value);
             let result = input.to_string();
             assert!(!result.is_empty());
@@ -267,9 +264,9 @@ mod numeric_normalization_tests {
     fn test_normalize_float_precision_handling() {
         // Arrange
         let precision_values = vec![
-            (3.141592653589793, "pi"),
-            (2.718281828459045, "e"),
-            (1.4142135623730951, "sqrt2"),
+            (std::f64::consts::PI, "pi"),
+            (std::f64::consts::E, "e"),
+            (std::f64::consts::SQRT_2, "sqrt2"),
             (0.12345678901234567, "小数"),
         ];
 

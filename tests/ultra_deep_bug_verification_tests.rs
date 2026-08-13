@@ -115,7 +115,7 @@ fn create_complex_test_db() -> PksDb {
             ..Default::default()
         };
         db.execute(&insert)
-            .expect(&format!("insert account {} failed", i));
+            .unwrap_or_else(|_| panic!("insert account {} failed", i));
     }
 
     db
@@ -470,7 +470,7 @@ fn floating_point_precision_in_update() {
             data: json!({"balance": 0.1}), // 每次加0.1
             ..Default::default()
         };
-        db.execute(&update).expect(&format!("update {} failed", i));
+        db.execute(&update).unwrap_or_else(|_| panic!("update {} failed", i));
     }
 
     // 查询最终值
@@ -485,9 +485,9 @@ fn floating_point_precision_in_update() {
 
     // 验证：由于浮点数精度问题，最终值可能不等于1.1
     // 但应该在合理的精度误差范围内
-    if let Some(first_row) = result.data.first() {
-        if let Some(balance) = first_row.get("balance") {
-            if let Some(balance_value) = balance.as_f64() {
+    if let Some(first_row) = result.data.first()
+        && let Some(balance) = first_row.get("balance")
+            && let Some(balance_value) = balance.as_f64() {
                 // 允许更大的浮点数精度误差范围
                 // 理论值：0.1 + 0.1 * 10 = 1.1
                 // 实际可能：由于累加误差，结果可能在0.8-1.5之间
@@ -498,8 +498,6 @@ fn floating_point_precision_in_update() {
                 );
                 println!("Final balance value: {} (expected: 1.1)", balance_value);
             }
-        }
-    }
 }
 
 #[test]
@@ -571,7 +569,7 @@ fn rapid_status_transitions() {
     db.execute(&insert).expect("insert failed");
 
     // 快速执行20次状态转换
-    let statuses = vec!["active", "inactive", "suspended", "pending", "closed"];
+    let statuses = ["active", "inactive", "suspended", "pending", "closed"];
     for i in 0..20 {
         let update = DsqpRequest {
             operation: DsqpOperation::Update,
@@ -581,7 +579,7 @@ fn rapid_status_transitions() {
             ..Default::default()
         };
         db.execute(&update)
-            .expect(&format!("status update {} failed", i));
+            .unwrap_or_else(|_| panic!("status update {} failed", i));
     }
 
     // 验证：最终状态应该是确定的
@@ -597,7 +595,7 @@ fn rapid_status_transitions() {
 
     let response = result.unwrap();
     if let Some(first_row) = response.data.first() {
-        assert!(first_row.contains_key("status"), "应该包含status字段");
+        assert!(first_row.get("status").is_some(), "应该包含status字段");
     }
 }
 
@@ -667,8 +665,7 @@ fn delete_select_delete_cycle() {
         db.execute(&delete2).ok();
     }
 
-    // 验证：系统应该能正常处理这种循环
-    assert!(true, "DELETE-SELECT-DELETE循环应该能正常处理");
+    // 验证：系统应该能正常处理这种循环（到达此处即表示未 panic）
 }
 
 // ============================================================================
@@ -693,7 +690,7 @@ fn complex_filter_combinations() {
             }),
             ..Default::default()
         };
-        db.execute(&insert).expect(&format!("insert {} failed", i));
+        db.execute(&insert).unwrap_or_else(|_| panic!("insert {} failed", i));
     }
 
     // 测试复杂AND条件

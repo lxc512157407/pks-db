@@ -11,7 +11,6 @@
 //! 签名和验证功能在私有模块中，无法从外部直接测试。
 
 use crate::crypto::sm9::{Sm9MasterKey, sm9_unwrap, sm9_wrap};
-use std::sync::Arc;
 use std::time::Instant;
 
 // ============================================================
@@ -144,7 +143,7 @@ fn bug_27_006_sm9_wrap_empty_id() {
     match result {
         Ok((k, r)) => {
             assert_eq!(k.len(), key_length);
-            assert!(r.len() > 0);
+            assert!(!r.is_empty());
         }
         Err(_) => {
             // 如果返回错误也是合理的（某些实现可能拒绝空 ID）
@@ -166,7 +165,7 @@ fn bug_27_007_sm9_wrap_single_byte_id() {
     match result {
         Ok((k, r)) => {
             assert_eq!(k.len(), key_length);
-            assert!(r.len() > 0);
+            assert!(!r.is_empty());
         }
         Err(_) => {
             // 如果 SM9 配对不可用，返回错误是正常的
@@ -190,7 +189,7 @@ fn bug_27_008_sm9_wrap_oversized_id() {
     match result {
         Ok((k, r)) => {
             assert_eq!(k.len(), key_length);
-            assert!(r.len() > 0);
+            assert!(!r.is_empty());
         }
         Err(_) => {
             // 如果 SM9 配对不可用，返回错误是正常的
@@ -222,7 +221,7 @@ fn bug_27_009_sm9_wrap_special_char_id() {
         // 根据配对是否可用，可能成功或失败
         if let Ok((k, r)) = result {
             assert_eq!(k.len(), 32);
-            assert!(r.len() > 0);
+            assert!(!r.is_empty());
         }
         // Err 也是可以接受的（配对不可用时）
     }
@@ -246,31 +245,19 @@ fn bug_27_010_sm9_wrap_key_length_boundaries() {
 
     // 边界值：1
     let result1 = sm9_wrap(&master_key.master_public, id, 1);
-    match result1 {
-        Ok((k, _)) => assert_eq!(k.len(), 1),
-        Err(_) => {}
-    }
+    if let Ok((k, _)) = result1 { assert_eq!(k.len(), 1) }
 
     // 边界值：32（常用）
     let result32 = sm9_wrap(&master_key.master_public, id, 32);
-    match result32 {
-        Ok((k, _)) => assert_eq!(k.len(), 32),
-        Err(_) => {}
-    }
+    if let Ok((k, _)) = result32 { assert_eq!(k.len(), 32) }
 
     // 边界值：256（较大）
     let result256 = sm9_wrap(&master_key.master_public, id, 256);
-    match result256 {
-        Ok((k, _)) => assert_eq!(k.len(), 256),
-        Err(_) => {}
-    }
+    if let Ok((k, _)) = result256 { assert_eq!(k.len(), 256) }
 
     // 边界值：1 MB（超大）
     let result1mb = sm9_wrap(&master_key.master_public, id, 1024 * 1024);
-    match result1mb {
-        Ok((k, _)) => assert_eq!(k.len(), 1024 * 1024),
-        Err(_) => {}
-    }
+    if let Ok((k, _)) = result1mb { assert_eq!(k.len(), 1024 * 1024) }
 }
 
 /// BUG-27-011: SM9 密钥封装 - 最大 key_length
@@ -287,7 +274,7 @@ fn bug_27_011_sm9_wrap_max_key_length() {
     match result {
         Ok((k, r)) => {
             assert_eq!(k.len(), 10 * 1024 * 1024);
-            assert!(r.len() > 0);
+            assert!(!r.is_empty());
         }
         Err(_) => {
             // 返回错误是合理的（密钥过长可能被拒绝）
@@ -378,7 +365,7 @@ fn bug_27_014_sm9_unwrap_tampered_r() {
 
             // 篡改 R 的第一个字节（应该改变 G1 点的 x 坐标）
             let mut tampered_r = r;
-            if tampered_r.len() > 0 {
+            if !tampered_r.is_empty() {
                 tampered_r[0] ^= 0xFF;
             }
 
@@ -515,7 +502,7 @@ fn bug_27_018_sm9_wrap_performance_boundary() {
     match result {
         Ok((k, r)) => {
             assert_eq!(k.len(), key_length);
-            assert!(r.len() > 0);
+            assert!(!r.is_empty());
 
             // 密钥封装应该在合理时间内完成（< 5秒）
             assert!(elapsed.as_secs() < 5, "密钥封装应该在 5 秒内完成");
@@ -666,7 +653,7 @@ fn bug_27_025_sm9_consecutive_wraps() {
         match master_key.wrap_key(id, key_length) {
             Ok((k, r)) => {
                 assert_eq!(k.len(), key_length);
-                assert!(r.len() > 0);
+                assert!(!r.is_empty());
             }
             Err(_) => {
                 // 如果某次封装失败，停止测试

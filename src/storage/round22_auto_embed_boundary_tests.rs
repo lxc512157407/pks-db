@@ -20,7 +20,6 @@
 use crate::storage::auto_embed::{
     DummyProvider, EmbeddingProvider, PassthroughProvider, RemoteProvider, RemoteProviderConfig,
 };
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 // ============================================================

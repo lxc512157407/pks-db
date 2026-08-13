@@ -11,7 +11,6 @@
 //! 6. 性能边界（大数据签名/加密）
 
 use crate::crypto::big_int::U256;
-use std::sync::Arc;
 use crate::crypto::sm2::{Sm2KeyPair, Sm2Signature, sm2_decrypt, sm2_encrypt};
 use std::time::Instant;
 

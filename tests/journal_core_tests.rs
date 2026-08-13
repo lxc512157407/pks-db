@@ -21,7 +21,6 @@ use pks_db::storage::bitcask::vlog::ScanMode;
 // 任一阈值达到都会触发 flush_batch()。
 
 /// 单条 append 负载 >= 256KB（扣除帧头 12 字节）触发字节阈值 flush
-///
 /// 覆盖 core.rs L84-88：`if writer.batch_buf.len() >= writer.batch_max_bytes`
 /// 分支为真时执行 `writer.flush_batch()?`。
 #[test]
@@ -58,7 +57,6 @@ fn append_group_commit_byte_threshold_flushes() {
 }
 
 /// 连续 1024+ 次 append 触发计数阈值 flush
-///
 /// 覆盖 core.rs L85-88：`|| writer.batch_count >= writer.batch_max_count`
 /// 分支为真时执行 flush。
 #[test]
@@ -84,7 +82,6 @@ fn append_group_commit_count_threshold_flushes() {
 }
 
 /// append_batch 单批总字节数 >= 256KB 触发字节阈值 flush
-///
 /// 覆盖 core.rs L159-163：append_batch 中的字节阈值 flush 分支。
 #[test]
 fn append_batch_group_commit_byte_threshold_flushes() {
@@ -94,7 +91,7 @@ fn append_batch_group_commit_byte_threshold_flushes() {
 
     // 构造 4 个 70KB 负载，总帧字节数 = 4 * (12 + 70000) = 280048 >= 262144
     let big = vec![0xCDu8; 70_000];
-    let payloads: Vec<&[u8]> = std::iter::repeat(big.as_slice()).take(4).collect();
+    let payloads: Vec<&[u8]> = std::iter::repeat_n(big.as_slice(), 4).collect();
 
     let result = journal.append_batch(&payloads).expect("append_batch 失败");
     assert_eq!(result.offsets.len(), 4, "应返回 4 个偏移");
@@ -116,7 +113,6 @@ fn append_batch_group_commit_byte_threshold_flushes() {
 }
 
 /// append_batch 单批 1024+ 条触发计数阈值 flush
-///
 /// 覆盖 core.rs L160-163：append_batch 中的计数阈值 flush 分支。
 #[test]
 fn append_batch_group_commit_count_threshold_flushes() {
@@ -126,7 +122,7 @@ fn append_batch_group_commit_count_threshold_flushes() {
 
     // 1025 条小负载：总字节数远 < 256KB，但 count >= 1024 触发 flush
     let small = b"y";
-    let payloads: Vec<&[u8]> = std::iter::repeat(small.as_slice()).take(1025).collect();
+    let payloads: Vec<&[u8]> = std::iter::repeat_n(small.as_slice(), 1025).collect();
 
     let result = journal.append_batch(&payloads).expect("append_batch 失败");
     assert_eq!(result.offsets.len(), 1025, "应返回 1025 个偏移");
@@ -145,7 +141,6 @@ fn append_batch_group_commit_count_threshold_flushes() {
 // 非 Linux/Android 平台进入 L290-293 的 no-op 块，最终 L295 返回 Ok。
 
 /// 对刚打开的空 journal 调用 advise_access_pattern 应早返回 Ok（state.len == 0）
-///
 /// 覆盖 core.rs L276-278：`if state.len == 0 { return Ok(()); }`
 #[test]
 fn advise_access_pattern_empty_mmap_returns_early() {
@@ -165,9 +160,7 @@ fn advise_access_pattern_empty_mmap_returns_early() {
 }
 
 /// 对非空 journal（reopen 后 mmap_state.len > 0）调用 advise_access_pattern 走 no-op 分支
-///
 /// 覆盖 core.rs L278（if 块闭合）+ L290-295（非 Linux/Android no-op 块 + 最终 Ok）。
-///
 /// 关键：mmap_state.len 在 open() 时从文件大小读取，append/sync 不会刷新 mmap_state。
 /// 因此必须先写入数据 → drop → 重新打开，使新 Journal 的 mmap_state.len > 0。
 #[test]
@@ -267,7 +260,6 @@ fn async_flush_batch_threshold_auto_swap() {
 }
 
 /// AsyncFlush：Drop 兜底——不调用 sync()，仅 drop 也应保证数据落盘
-///
 /// 这是异步模式的底线保证：io_loop 退出前 sync_all，Drop 会 shutdown + join。
 #[test]
 fn async_flush_drop_ensures_durability() {

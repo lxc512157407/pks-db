@@ -15,7 +15,6 @@ use pks_db::engine::PksDb;
 use pks_db::mcp::http_session::SessionManager;
 use pks_db::mcp::http_sse::{build_sse_response, format_sse_event};
 use pks_db::mcp::server::McpServer;
-use serde_json::json;
 use tempfile::TempDir;
 
 // ============================================================================

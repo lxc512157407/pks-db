@@ -18,12 +18,10 @@ use pks_db::net_guard::validate_safe_url;
 mod ipv6_normalization_tests {
     use super::*;
 
-    /// 测试：IPv6 超过 8 个段时的 usize 下溢（已修复）
-    ///
-    /// 输入 `http://[1:2:3:4:5:6:7:8:9::]/` 会导致 normalize_ipv6 中
-    /// `8 - (9 + 0)` 下溢为 `usize::MAX - 8`，循环天文数字次。
-    ///
-    /// 修复：在计算 missing_segments 前检查总段数是否超过 8
+    // 测试：IPv6 超过 8 个段时的 usize 下溢（已修复）
+    // 输入 `http://[1:2:3:4:5:6:7:8:9::]/` 会导致 normalize_ipv6 中
+    // `8 - (9 + 0)` 下溢为 `usize::MAX - 8`，循环天文数字次。
+    // 修复：在计算 missing_segments 前检查总段数是否超过 8
     #[test]
     fn test_ipv6_too_many_segments() {
         // 这个 URL 有 9 个左侧段 + ::，超过 IPv6 的 8 段限制
@@ -36,7 +34,7 @@ mod ipv6_normalization_tests {
         assert!(result.is_ok(), "normalize_ipv6 应该能正常处理超长 IPv6 段");
     }
 
-    /// 测试：IPv6 右侧超过 8 个段（已修复）
+    // 测试：IPv6 右侧超过 8 个段（已修复）
     #[test]
     fn test_ipv6_too_many_right_segments() {
         let url = "http://[::1:2:3:4:5:6:7:8:9]/";
@@ -46,7 +44,7 @@ mod ipv6_normalization_tests {
         assert!(result.is_ok(), "normalize_ipv6 应该能正常处理超长右侧段");
     }
 
-    /// 测试：IPv6 左右两侧都超长（已修复）
+    // 测试：IPv6 左右两侧都超长（已修复）
     #[test]
     fn test_ipv6_both_sides_too_long() {
         let url = "http://[1:2:3:4:5:6:7:8:9::a:b:c:d:e:f:g:h]/";
@@ -56,7 +54,7 @@ mod ipv6_normalization_tests {
         assert!(result.is_ok(), "normalize_ipv6 应该能正常处理双侧超长段");
     }
 
-    /// 测试：正常 IPv6 地址应该正常工作
+    // 测试：正常 IPv6 地址应该正常工作
     #[test]
     fn test_normal_ipv6_works() {
         // 正常的 IPv6 地址
@@ -74,7 +72,7 @@ mod ipv6_normalization_tests {
         }
     }
 
-    /// 测试：边界情况 - 恰好 8 个段
+    // 测试：边界情况 - 恰好 8 个段
     #[test]
     fn test_ipv6_exactly_8_segments() {
         let url = "http://[1:2:3:4:5:6:7:8]/";
@@ -84,7 +82,7 @@ mod ipv6_normalization_tests {
         let _ = result;
     }
 
-    /// 测试：边界情况 - 7 个段 + ::
+    // 测试：边界情况 - 7 个段 + ::
     #[test]
     fn test_ipv6_7_segments_with_double_colon() {
         let url = "http://[1:2:3:4:5:6:7::]/";

@@ -35,8 +35,8 @@ fn from_public_key_bytes_roundtrips_exported_key() {
         "恢复的公钥应与导出的一致"
     );
     assert_eq!(
-        restored.export_private_key(),
-        [0u8; 32],
+        &*restored.export_private_key(),
+        &[0u8; 32],
         "from_public_key_bytes 导入的密钥对应私钥为零"
     );
 }

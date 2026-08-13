@@ -166,12 +166,11 @@ impl<'a> CypherParser<'a> {
         self.skip_ws();
 
         // 变量名
-        if let Some(ch) = self.peek() {
-            if ch.is_alphabetic() || ch == '_' {
+        if let Some(ch) = self.peek()
+            && (ch.is_alphabetic() || ch == '_') {
                 let name = self.parse_identifier();
                 node.var = name;
             }
-        }
 
         self.skip_ws();
 
@@ -363,7 +362,7 @@ impl<'a> CypherParser<'a> {
                 self.advance();
                 break;
             } else {
-                return Err(format!("属性解析错误，期望 ',' 或 '}}'"));
+                return Err("属性解析错误，期望 ',' 或 '}'".to_string());
             }
         }
 

@@ -712,7 +712,7 @@ fn score_threshold_extreme_floats() {
         };
 
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
-        if score < 0.0 || score > 2.0 {
+        if !(0.0..=2.0).contains(&score) {
             println!("Extreme score {}: {:?}", score, result.is_ok());
         }
     }

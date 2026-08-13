@@ -304,10 +304,8 @@ mod cli_error_tests {
     /// 测试：CliError 枚举
     #[test]
     fn test_cli_error_variants() {
-        let errors = vec![
-            CliError::Usage("test usage".to_string()),
-            CliError::Exec("test exec".to_string()),
-        ];
+        let errors = [CliError::Usage("test usage".to_string()),
+            CliError::Exec("test exec".to_string())];
 
         assert_eq!(errors.len(), 2);
     }

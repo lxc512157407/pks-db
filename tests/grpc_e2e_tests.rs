@@ -64,7 +64,6 @@ fn start_raft_server(coordinator: Arc<ReplicationCoordinator>, addr: SocketAddr)
 
 /// 🟢 验证门：Leader 通过 GrpcTransport 发 AppendEntries，
 /// Follower 的 RaftGrpcServer 收到并正确处理。
-///
 /// 这证明 🔴-NEW 断点（RaftGrpcServer 从未启动）已修复。
 #[test]
 fn grpc_append_entries_reaches_follower() {
@@ -248,15 +247,13 @@ fn grpc_unreachable_node_returns_error() {
 }
 
 /// 🟢 D1: 3 节点 gRPC 全链路集群测试——完整复制循环
-///
 /// 这是验证门的关键测试：启动 2 个 Follower 的真实 gRPC server，
 /// Leader 通过 GrpcTransport 发 AppendEntries（含真实 WalEntry 数据），
 /// 验证 Follower 收到并 apply 到状态机（数据复制成功）。
-///
 /// 证明 GrpcTransport + RaftGrpcServer 链路在完整复制循环下工作（非单跳）。
 #[test]
 fn grpc_full_cluster_replication_cycle() {
-    use pks_db::storage::wal::{WalEntry, WalOpType};
+    use pks_db::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
 
     // 构造 3 节点集群（node 1 = Leader, node 2/3 = Follower）
     let port2 = free_port();
@@ -292,7 +289,7 @@ fn grpc_full_cluster_replication_cycle() {
     leader_coord.become_leader(1);
 
     // 构造一条真实 WalEntry（INSERT 表 t1 key=42）
-    let wal_entry = WalEntry::new(0, 0, 0, WalOpType::Insert, "t1".into(), 42, vec![1, 2, 3]);
+    let wal_entry = WalEntry::new(WalLsn::new(0), TxnId::new(0), WalLsn::new(0), WalOpType::Insert, "t1".into(), 42, vec![1, 2, 3]);
 
     // Leader 通过 replicate_batch 复制到 Follower（走真实 gRPC 网络）
     let result = leader_coord.replicate_batch(vec![wal_entry], pks_db::distributed::types::AckLevel::Majority);

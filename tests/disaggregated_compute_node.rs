@@ -155,7 +155,7 @@ fn compute_node_start_replays_to_local_cache() {
     // 用 SharedWal 写入一些 entries（模拟已存在的日志）
     use pks_db::distributed::shared_wal::SharedWal;
     use pks_db::distributed::types::AckLevel;
-    use pks_db::storage::wal::{WalEntry, WalOpType};
+    use pks_db::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
     use pks_db::storage::pax_backend::wal_codec::{PaxWalEntry, PaxWalOp};
 
     let wal: Arc<dyn SharedWal + Send + Sync> = Arc::new(PalfWal::new(2, true));
@@ -163,7 +163,7 @@ fn compute_node_start_replays_to_local_cache() {
     fields.insert("id".to_string(), serde_json::json!(42));
     fields.insert("name".to_string(), serde_json::json!("eve"));
     let entry = WalEntry::new(
-        0, 0, 0,
+        WalLsn::new(0), TxnId::new(0), WalLsn::new(0),
         WalOpType::Insert,
         "users".to_string(),
         42,

@@ -65,7 +65,7 @@ fn delete_with_empty_filters_prevents_full_table_wipe() {
     let srv = make_server();
     seed_data(&srv);
     // 空 filters — MCP 层应拒绝（防止误删全部数据）
-    let result = srv.call_dsqp(&json!({
+    let _result = srv.call_dsqp(&json!({
         "operation": "delete",
         "table": "test",
         "filters": {}
@@ -244,7 +244,7 @@ fn insert_with_zero_ttl_ignored() {
 #[test]
 fn dry_run_does_not_execute_write() {
     let srv = make_server();
-    let before = srv.call_dsqp(&json!({
+    let _before = srv.call_dsqp(&json!({
         "operation": "query",
         "table": "test"
     })).unwrap();

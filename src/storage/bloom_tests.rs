@@ -789,7 +789,7 @@ fn bloom_estimated_fp_rate_monotonic_with_load() {
 fn bloom_memory_usage_exact_formula() {
     let bf = BloomFilter::new(1000, 0.01);
     let usage = bf.memory_usage();
-    let expected_words = (bf.num_bits() as usize + 63) / 64;
+    let expected_words = (bf.num_bits() as usize).div_ceil(64);
     let expected_usage = expected_words * 8 + std::mem::size_of::<BloomFilter>();
     assert_eq!(usage, expected_usage, "内存占用计算应精确");
 }
@@ -863,7 +863,7 @@ fn murmur3_avalanche_single_bit_flips() {
     let total = (base.len() * 8) as f64;
     let avg = changed as f64 / total;
     assert!(
-        avg >= 16.0 && avg <= 48.0,
+        (16.0..=48.0).contains(&avg),
         "雪崩效应：平均变化 {:.2} 位（期望 ~32）",
         avg
     );

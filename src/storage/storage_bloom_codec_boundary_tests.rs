@@ -356,7 +356,7 @@ fn codec_roundtrip_preserves_nested_struct() {
         blob: vec![1, 2, 3],
         nested: InnerPayload {
             active: true,
-            score: 3.14159,
+            score: std::f64::consts::PI,
         },
     };
 

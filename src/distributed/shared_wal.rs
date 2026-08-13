@@ -40,7 +40,7 @@ use std::sync::Arc;
 
 use super::types::AckLevel;
 use crate::error::PksResult;
-use crate::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
+use crate::storage::wal::{WalEntry, WalLsn};
 
 // ────────────────────────────────────────────────────────────────────────────────
 // SharedWal trait — WAL 接口抽象
@@ -221,11 +221,9 @@ impl SharedWal for LocalSharedWal {
             reg.run_after_wal(hctx);
         });
 
-        // 触发 Raft 复制（使用调用方指定的 ack_level，或回退到默认值）
-        let ack = match ack_level {
-            AckLevel::Majority | AckLevel::Parallel | AckLevel::LeaderOnly => ack_level,
-            _ => self.default_ack,
-        };
+        // 触发 Raft 复制（使用调用方指定的 ack_level——AckLevel 枚举仅有
+        // Majority/Parallel/LeaderOnly 三种变体，调用方传入值即为最终值）
+        let ack = ack_level;
         // ⑤ on_batch（Raft flow）——始终走旧 hook。
         // Raft 复制是关键路径、不易平替；registry 暂不接管 on_batch（RaftFlowHook
         // 适配器预留给后续全量迁移）。after_wal 已在上面经 registry 叠加触发。
@@ -263,7 +261,7 @@ impl SharedWal for LocalSharedWal {
     }
 
     fn read_last(&self, n: usize) -> PksResult<Vec<WalEntry>> {
-        let start = self.last_lsn().saturating_sub(n as u64 - 1).max(0);
+        let start = self.last_lsn().saturating_sub(n as u64 - 1);
         self.read_from(start)
     }
 
@@ -542,7 +540,7 @@ pub fn single_node_shared_wal(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::wal::{GroupCommitWal, WalConfig};
+    use crate::storage::wal::{GroupCommitWal, TxnId, WalConfig, WalOpType};
 
     fn test_wal_config() -> WalConfig {
         WalConfig {

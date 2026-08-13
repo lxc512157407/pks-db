@@ -320,12 +320,10 @@ fn crypto_retry_backoff_formula_verification() {
 // ============================================================================
 
 /// 常量时间比较的统计性证明
-///
 /// 采集 N 次调用 `constant_time_eq` 的耗时，分三类
 /// （相等 / 首字节差异 / 末字节差异）。
 /// 真实常量时间实现：三类耗时接近，max/min 比值接近 1。
 /// 非常量时间实现：首字节差异会明显快于末字节差异（提前返回，比值通常远大于 3）。
-///
 /// 注：这是时序测量，在共享/高负载机器上固有抖动较大（GC、调度、频率缩放）。
 /// 阈值放宽至 3.0 以容忍环境噪声，同时仍能捕捉真正的非常量时间实现
 /// （后者典型比值 ≥ 5~10）。若仍偶发 flaky，可改 `#[ignore]` 在空闲机器上跑。
@@ -378,7 +376,6 @@ fn constant_time_eq_is_statistically_constant() {
 // ============================================================================
 
 /// 多线程并发生成 SM2 密钥，验证 RNG 线程隔离
-///
 /// 10 线程 × 10 密钥 = 100 个，HashSet 去重后必须仍为 100。
 #[test]
 fn sm2_keypair_concurrent_generation_has_no_duplicates() {
@@ -399,7 +396,7 @@ fn sm2_keypair_concurrent_generation_has_no_duplicates() {
             for _ in 0..KEYS_PER_THREAD {
                 let kp = Sm2KeyPair::generate().expect("密钥生成应成功");
                 let priv_bytes = kp.export_private_key();
-                keys.lock().expect("HashSet 锁未中毒").insert(priv_bytes);
+                keys.lock().expect("HashSet 锁未中毒").insert(*priv_bytes);
             }
         }));
     }
@@ -420,7 +417,6 @@ fn sm2_keypair_concurrent_generation_has_no_duplicates() {
 // ============================================================================
 
 /// Zeroize 生效间接证明：drop 后同槽位新密钥不应等于旧密钥
-///
 /// 1. 生成密钥 A，记录私钥
 /// 2. 显式 drop A（触发 ZeroizeOnDrop）
 /// 3. 生成密钥 B

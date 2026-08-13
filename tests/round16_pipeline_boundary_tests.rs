@@ -732,7 +732,7 @@ fn saga_accepts_exactly_twenty_steps() {
 // proptest 不变量测试
 // ============================================================================
 
-/// proptest: Pipeline步数不超过20时总是成功或返回明确错误
+// proptest: Pipeline步数不超过20时总是成功或返回明确错误
 proptest! {
     #[test]
     fn proptest_pipeline_steps_within_limit(steps_count in 0usize..20) {
@@ -749,15 +749,14 @@ proptest! {
         });
 
         // 不变：步数<100时不返回BatchLimitExceeded
-        if let Ok(resp) = result {
-            if resp.error_code == Some(DsqpErrorCode::BatchLimitExceeded) {
+        if let Ok(resp) = result
+            && resp.error_code == Some(DsqpErrorCode::BatchLimitExceeded) {
                 prop_assert!(false, "步数{}<100不应返回BatchLimitExceeded", steps_count);
             }
-        }
     }
 }
 
-/// proptest: Saga步数不超过20时总是成功或返回明确错误
+// proptest: Saga步数不超过20时总是成功或返回明确错误
 proptest! {
     #[test]
     fn proptest_saga_steps_within_limit(steps_count in 0usize..20) {
@@ -775,15 +774,14 @@ proptest! {
         });
 
         // 不变：步数<20时不返回BatchLimitExceeded
-        if let Ok(resp) = result {
-            if resp.error_code == Some(DsqpErrorCode::BatchLimitExceeded) {
+        if let Ok(resp) = result
+            && resp.error_code == Some(DsqpErrorCode::BatchLimitExceeded) {
                 prop_assert!(false, "步数{}<20不应返回BatchLimitExceeded", steps_count);
             }
-        }
     }
 }
 
-/// proptest: retry max_attempts总是至少执行1次
+// proptest: retry max_attempts总是至少执行1次
 proptest! {
     #[test]
     fn proptest_retry_attempts_always_at_least_one(max_attempts in 0u32..10) {
@@ -807,7 +805,7 @@ proptest! {
     }
 }
 
-/// proptest: 空步骤总是被拒绝
+// proptest: 空步骤总是被拒绝
 proptest! {
     #[test]
     fn proptest_empty_steps_always_rejected(_dummy in 0u8..10) {

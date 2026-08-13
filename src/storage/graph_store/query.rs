@@ -17,7 +17,7 @@ impl GraphStore {
     /// 返回从 src 出发、k 跳以内可达的所有顶点（不含 src 自身）。
     /// `edge_filter` 可选过滤边标签（如 Some("KNOWS") 只走 KNOWS 边）。
     pub fn k_hop(&self, src: VertexId, k: usize, edge_filter: Option<&str>) -> Vec<VertexId> {
-        if (src as u64) >= self.vertex_count || k == 0 {
+        if src >= self.vertex_count || k == 0 {
             return Vec::new();
         }
 
@@ -59,7 +59,7 @@ impl GraphStore {
     /// `predicates[i]` 限制第 i+1 跳的边标签。
     /// 用于 KgReasoner 的 PathQuery：沿指定谓词链推理。
     pub fn k_hop_filtered(&self, src: VertexId, predicates: &[&str]) -> Vec<VertexId> {
-        if (src as u64) >= self.vertex_count || predicates.is_empty() {
+        if src >= self.vertex_count || predicates.is_empty() {
             return Vec::new();
         }
 
@@ -95,13 +95,13 @@ impl GraphStore {
     /// 返回 src → dst 的最短路径（含两端），不存在则返回 None。
     pub fn shortest_path(&self, src: VertexId, dst: VertexId) -> Option<Vec<VertexId>> {
         if src == dst {
-            return if (src as u64) < self.vertex_count {
+            return if src < self.vertex_count {
                 Some(vec![src])
             } else {
                 None
             };
         }
-        if (src as u64) >= self.vertex_count || (dst as u64) >= self.vertex_count {
+        if src >= self.vertex_count || dst >= self.vertex_count {
             return None;
         }
 
@@ -254,25 +254,23 @@ impl GraphStore {
         for src in starts {
             for target in self.neighbors_all(src, dir) {
                 // 边标签过滤
-                if let Some(el) = edge_label {
-                    if !self
+                if let Some(el) = edge_label
+                    && !self
                         .edge_label(target.edge_id)
                         .map(|l| l == el)
                         .unwrap_or(false)
                     {
                         continue;
                     }
-                }
                 // 终点标签过滤
-                if let Some(dl) = dst_label {
-                    if !self
+                if let Some(dl) = dst_label
+                    && !self
                         .vertex_label(target.dst)
                         .map(|l| l == dl)
                         .unwrap_or(false)
                     {
                         continue;
                     }
-                }
                 results.push((src, target));
             }
         }

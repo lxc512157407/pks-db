@@ -1,5 +1,4 @@
 /// filter_optimizer/optimizer.rs 覆盖率测试
-///
 /// 覆盖：FilterOptimizer 全公开方法 + FilterCondition / FilterGroup /
 /// TableFilterContext / FilterStats / FilterStrategy /
 /// select_strategy / estimate_selectivity / order_by_selectivity
@@ -546,7 +545,6 @@ fn numeric_range_gt_i64() {
 }
 
 /// Gte f64 范围
-///
 /// H63 修复后：Gte 对浮点值取 ceil 作为下界——满足 `x >= 3.7` 的最小整数是 4，
 /// 因此 ZoneMap 下界为 4（旧实现按 as_i64 截断为 3 是错误的，3 不满足 >= 3.7）。
 #[test]
@@ -642,7 +640,12 @@ fn group_by_field_groups_conditions() {
             field: "name".into(),
             value: ColumnValue::Str("alice".into()),
         });
-    let groups = g.group_by_field();
+    // group_by_field 已移除：内联按 field 名分组（行为等价）
+    let mut groups: std::collections::HashMap<&str, Vec<&FilterCondition>> =
+        std::collections::HashMap::new();
+    for c in &g.conditions {
+        groups.entry(c.field()).or_default().push(c);
+    }
     assert_eq!(groups.len(), 2);
     assert_eq!(groups.get("age").unwrap().len(), 2);
     assert_eq!(groups.get("name").unwrap().len(), 1);

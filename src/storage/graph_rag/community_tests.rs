@@ -8,7 +8,6 @@
 
 use super::community::*;
 use crate::storage::kg_reasoner::{KnowledgeGraph, Triple};
-use std::collections::HashMap;
 
 #[test]
 fn test_community_creation() {
@@ -85,7 +84,7 @@ fn test_detect_communities_disconnected_nodes() {
     let communities = detect_communities(&kg);
 
     // 无连接的节点应该各自形成独立社区
-    assert!(communities.len() >= 1);
+    assert!(!communities.is_empty());
 }
 
 #[test]
@@ -107,7 +106,7 @@ fn test_detect_communities_simple_connected_graph() {
 
     let communities = detect_communities(&kg);
 
-    assert!(communities.len() >= 1);
+    assert!(!communities.is_empty());
 
     // 检查所有实体都被分配到社区
     let all_members: Vec<String> = communities
@@ -125,7 +124,7 @@ fn test_detect_communities_clique() {
     let mut kg = KnowledgeGraph::new();
 
     // 创建完全连接图: Alice, Bob, Charlie 互相连接
-    let entities = vec!["Alice", "Bob", "Charlie"];
+    let entities = ["Alice", "Bob", "Charlie"];
 
     for (i, entity1) in entities.iter().enumerate() {
         for entity2 in entities.iter().skip(i + 1) {
@@ -146,7 +145,7 @@ fn test_detect_communities_clique() {
     let communities = detect_communities(&kg);
 
     // 完全连接图应该形成一个社区
-    assert!(communities.len() >= 1);
+    assert!(!communities.is_empty());
 
     if communities.len() == 1 {
         assert_eq!(communities[0].members.len(), 3);
@@ -174,7 +173,7 @@ fn test_detect_communities_two_components() {
     let communities = detect_communities(&kg);
 
     // 两个分离的组件应该形成不同的社区
-    assert!(communities.len() >= 1);
+    assert!(!communities.is_empty());
 
     let all_members: Vec<String> = communities
         .iter()
@@ -259,7 +258,7 @@ fn test_detect_communities_large_graph() {
     let communities = detect_communities(&kg);
 
     // 应该能处理较大图而不崩溃
-    assert!(communities.len() >= 1);
+    assert!(!communities.is_empty());
 
     // 所有实体都应该被分配到社区
     let all_members: Vec<String> = communities
@@ -347,7 +346,7 @@ fn test_detect_communities_self_loops() {
     let communities = detect_communities(&kg);
 
     // 自环应该形成独立社区
-    assert!(communities.len() >= 1);
+    assert!(!communities.is_empty());
 }
 
 #[test]
@@ -370,5 +369,5 @@ fn test_detect_communities_no_edges() {
     let communities = detect_communities(&kg);
 
     // 没有边的图，每个实体形成独立社区
-    assert!(communities.len() >= 1);
+    assert!(!communities.is_empty());
 }

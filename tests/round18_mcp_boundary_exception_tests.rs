@@ -1,3 +1,4 @@
+#![allow(invalid_from_utf8, unknown_lints)]
 //! ROUND 18: MCP 模块边界值和异常值测试（铁律 29 阶段 2）
 //!
 //! 目标：为 MCP 模块生成深度边界测试 + proptest 不变量验证
@@ -314,7 +315,7 @@ mod proptest_invariants {
             value in ".*"
         ) {
             let input = json!(value);
-            let result = translate_filter_value(&input);
+            let result = translate_filter_value(&input, 0);
             // 简单值应保持不变
             if !result.is_object() {
                 assert_eq!(result, input);
@@ -338,7 +339,7 @@ mod proptest_invariants {
             ];
             for (op, expected) in test_cases {
                 let input = json!({op: num});
-                let result = translate_filter_value(&input);
+                let result = translate_filter_value(&input, 0);
                 if let Some(obj) = result.as_object() {
                     assert!(obj.contains_key(expected));
                 }

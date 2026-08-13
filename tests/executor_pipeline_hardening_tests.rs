@@ -36,11 +36,10 @@ use pks_db::storage::saga::{SagaExecutor, SagaStep, SagaStepResult};
 fn cleanup_saga_journals() {
     if let Ok(entries) = std::fs::read_dir(".") {
         for entry in entries.flatten() {
-            if let Some(name) = entry.file_name().to_str() {
-                if name.starts_with("saga_journal_") && name.ends_with(".jsonl") {
+            if let Some(name) = entry.file_name().to_str()
+                && name.starts_with("saga_journal_") && name.ends_with(".jsonl") {
                     let _ = std::fs::remove_file(entry.path());
                 }
-            }
         }
     }
 }
@@ -911,7 +910,6 @@ fn pipeline_failfast_failure_completed_excludes_failed_step() {
 /// BUG 文档化（不修复源码）：Continue 策略下有失败步骤时，
 /// execute_pipeline_serial 调用 PipelineExecutor::success(step_results) 构建结果，
 /// 而 success() 将 completed_steps 设为 step_results.len()（含失败步骤）。
-///
 /// 正确行为应为 completed_steps == 仅成功步骤数。
 /// 本测试断言当前行为以固化回归基线；修复源码后应将断言改为 ==1。
 #[test]
@@ -963,16 +961,16 @@ fn pipeline_result_data_contains_all_seven_fields() {
     let data = &resp.data[0];
 
     // Assert — 7 个字段全部存在
-    assert!(data.contains_key("pipeline_status"), "缺 pipeline_status");
-    assert!(data.contains_key("total_steps"), "缺 total_steps");
-    assert!(data.contains_key("completed_steps"), "缺 completed_steps");
-    assert!(data.contains_key("failed_step"), "缺 failed_step");
-    assert!(data.contains_key("error"), "缺 error");
+    assert!(data.get("pipeline_status").is_some(), "缺 pipeline_status");
+    assert!(data.get("total_steps").is_some(), "缺 total_steps");
+    assert!(data.get("completed_steps").is_some(), "缺 completed_steps");
+    assert!(data.get("failed_step").is_some(), "缺 failed_step");
+    assert!(data.get("error").is_some(), "缺 error");
     assert!(
-        data.contains_key("error_handler_triggered"),
+        data.get("error_handler_triggered").is_some(),
         "缺 error_handler_triggered"
     );
-    assert!(data.contains_key("step_results"), "缺 step_results");
+    assert!(data.get("step_results").is_some(), "缺 step_results");
 }
 
 /// Abort 策略响应应包含 rollback 数组和 abort_reason 字段。

@@ -23,7 +23,7 @@ pub mod http;
 #[cfg(feature = "http-server")]
 mod http_dsqp;
 #[cfg(feature = "http-server")]
-mod http_helpers;
+pub mod http_helpers;
 #[cfg(feature = "http-server")]
 mod http_mcp;
 #[cfg(feature = "http-server")]

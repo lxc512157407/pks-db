@@ -248,7 +248,7 @@ fn apply_changes_batch() {
         (b"k2", ChangeOp::Insert),
         (b"k1", ChangeOp::Delete),
     ];
-    view.apply_changes("t1", changes.into_iter());
+    view.apply_changes("t1", changes);
     assert!(!view.contains("t1", b"k1"));
     assert!(view.contains("t1", b"k2"));
     assert_eq!(view.cardinality("t1"), 1);

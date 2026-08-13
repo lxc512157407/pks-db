@@ -1,3 +1,4 @@
+#![allow(clippy::cognitive_complexity)]
 //! entity/field.rs FieldType PartialEq + FieldDef 加固测试
 //!
 //! 对标源文件：src/entity/field.rs（FieldType 手写 PartialEq + FieldDef::default）。

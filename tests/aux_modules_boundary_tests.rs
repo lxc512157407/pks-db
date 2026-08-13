@@ -214,7 +214,7 @@ fn fingerprint_fields_change_alters_hash_and_order_independent() {
     assert_ne!(fp_ordered, fp_diff, "不同字段集应产生不同 fingerprint");
 }
 
-/// 不变量：fingerprint 输出恒为 64 字符的小写十六进制（SHA256 格式契约）。
+// 不变量：fingerprint 输出恒为 64 字符的小写十六进制（SHA256 格式契约）。
 proptest! {
     #[test]
     fn fingerprint_always_64_lowercase_hex(
@@ -415,8 +415,8 @@ fn clear_cache_invalidates_registered_filter() {
     );
 }
 
-/// 不变量：prepare_filter 后 get_filter_plan 必返回 Some，且 plan.fingerprint == 返回的 id。
-/// 验证缓存写入与读取的一致性契约。
+// 不变量：prepare_filter 后 get_filter_plan 必返回 Some，且 plan.fingerprint == 返回的 id。
+// 验证缓存写入与读取的一致性契约。
 proptest! {
     #[test]
     fn prepare_filter_get_roundtrip_consistent(
@@ -545,7 +545,7 @@ fn avg_latency_division_contract(#[case] total: u64, #[case] count: u64, #[case]
     assert_eq!(avg, expected, "avg_latency = total/count（除零返回 0）");
 }
 
-/// 不变量：record_query 调用 n 次后 query_count 恒等于 n（计数精确性）。
+// 不变量：record_query 调用 n 次后 query_count 恒等于 n（计数精确性）。
 proptest! {
     #[test]
     fn record_query_count_equals_invocation_count(

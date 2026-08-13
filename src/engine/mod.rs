@@ -362,8 +362,8 @@ impl PksDb {
                 Err(e) => return Err(e),
             }
             // 仅在 auto_id 文件未加载成功时，per-table 全表扫描取 max(id) 恢复该表计数器
-            if !auto_id_loaded {
-                if let Ok(r) = self.execute(&DsqpRequest {
+            if !auto_id_loaded
+                && let Ok(r) = self.execute(&DsqpRequest {
                     operation: crate::protocol::DsqpOperation::Select,
                     table: e.table_name.clone(),
                     ..Default::default()
@@ -377,7 +377,6 @@ impl PksDb {
                         .unwrap_or(0);
                     self.executor.recover_auto_id_for_table(&e.table_name, table_max);
                 }
-            }
         }
         // 如果文件不存在，用扫描结果持久化 per-table auto_id（下次启动走快路径）
         if !auto_id_loaded {

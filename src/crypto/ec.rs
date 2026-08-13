@@ -62,7 +62,7 @@ impl EcPoint {
     /// 格式：`0x04 || x(32) || y(32)` = 65 字节。`p` 是曲线素数域（SM2/SM9 不同，
     /// 由调用方传入）。点合法性（是否在曲线上）由调用方按具体曲线校验。
     pub fn from_uncompressed_bytes(bytes: &[u8], p: U256) -> crate::error::PksResult<Self> {
-        use crate::error::{PksError, PksResult};
+        use crate::error::PksError;
         if bytes.len() != 65 {
             return Err(PksError::ValidationError(format!(
                 "EcPoint 未压缩编码必须 65 字节，实际 {}",

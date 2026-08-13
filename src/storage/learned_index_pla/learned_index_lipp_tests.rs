@@ -133,7 +133,7 @@ proptest! {
         }
 
         let rate = idx.exact_hit_rate();
-        prop_assert!(rate >= 0.0 && rate <= 1.0, "rate={} 越界", rate);
+        prop_assert!((0.0..=1.0).contains(&rate), "rate={} 越界", rate);
     }
 
     /// 不变量：完美线性整数数据（positions = i*c）→ PLA 零误差 → 全部训练键精确命中。

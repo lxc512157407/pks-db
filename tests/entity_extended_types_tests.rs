@@ -461,7 +461,7 @@ proptest! {
         a in 0u16..65535, b in 0u16..65535, c in 0u16..65535
     ) {
         // 构造一个合法 UUID 字符串（8-4-4-4-12，全 hex）
-        let s = format!("{a:08x}-{:04x}-{:04x}-{:04x}-{:012x}", b & 0xffff, c & 0xffff, a & 0xffff, b as u64);
+        let s = format!("{a:08x}-{:04x}-{:04x}-{:04x}-{:012x}", b, c, a, b as u64);
         if let Ok(u) = ExtendedValue::uuid(&s) {
             prop_assert_eq!(u.to_display_string(), s);
         }

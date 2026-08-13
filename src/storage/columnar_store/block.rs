@@ -435,11 +435,10 @@ impl ColumnBlock {
                     first_non_null_set = true;
                     continue;
                 }
-                if let Some(ref p) = prev {
-                    if !values_equal(&cur, p) {
+                if let Some(ref p) = prev
+                    && !values_equal(&cur, p) {
                         runs += 1;
                     }
-                }
                 prev = Some(cur);
             }
         }
@@ -542,13 +541,12 @@ impl ColumnBlock {
             if self.null_bitmap.get(i).copied().unwrap_or(false) {
                 continue;
             }
-            if let Some(val) = self.data.get(i) {
-                if let Some(v) = val.as_i64() {
+            if let Some(val) = self.data.get(i)
+                && let Some(v) = val.as_i64() {
                     int_min = int_min.min(v);
                     int_max = int_max.max(v);
                     int_count += 1;
                 }
-            }
         }
         (int_min, int_max, int_count)
     }
@@ -1034,6 +1032,149 @@ where
     Some(best)
 }
 
+
+// ========================================================================
+// distinct key 计算（替代 format! + HashSet<String>）
+// ========================================================================
+
+/// 为 ColumnValue 生成 distinct key（用于 zone_map 的 distinct_count 统计）
+///
+/// 手动映射到 u64，避免 derive(Hash)（f64/f32 不实现 Hash）。
+/// 不同类型的相同值（如 I64(1) 和 F64(1.0)）会得到不同 key（tag 参与）。
+pub fn value_distinct_key(v: &ColumnValue) -> u64 {
+    match v {
+        ColumnValue::I4(x) => *x as u8 as u64,
+        ColumnValue::I8(x) => (1u64 << 56) | (*x as u8 as u64),
+        ColumnValue::I16(x) => (2u64 << 56) | (*x as u16 as u64),
+        ColumnValue::I32(x) => (3u64 << 56) | (*x as u32 as u64),
+        ColumnValue::I64(x) => (4u64 << 56) ^ (*x as u64),
+        ColumnValue::U8(x) => (5u64 << 56) | (*x as u64),
+        ColumnValue::U16(x) => (6u64 << 56) | (*x as u64),
+        ColumnValue::U32(x) => (7u64 << 56) | (*x as u64),
+        ColumnValue::U64(x) => (8u64 << 56) ^ x,
+        ColumnValue::F32(x) => (9u64 << 56) ^ (x.to_bits() as u64),
+        ColumnValue::F64(x) => (10u64 << 56) ^ x.to_bits(),
+        ColumnValue::Date(x) => (11u64 << 56) | (*x as u64),
+        ColumnValue::Time(x) => (12u64 << 56) ^ (*x as u64),
+        ColumnValue::Timestamp(x) => (13u64 << 56) ^ (*x as u64),
+        ColumnValue::Bool(b) => (14u64 << 56) | (*b as u64),
+        ColumnValue::Str(s) => {
+            let mut h = 15u64 << 56;
+            for b in s.bytes() {
+                h = h.wrapping_mul(31).wrapping_add(b as u64);
+            }
+            h
+        }
+        ColumnValue::Bytes(b) => {
+            let mut h = 16u64 << 56;
+            for &x in b {
+                h = h.wrapping_mul(31).wrapping_add(x as u64);
+            }
+            h
+        }
+        ColumnValue::Json(b) => {
+            let mut h = 17u64 << 56;
+            for &x in b {
+                h = h.wrapping_mul(31).wrapping_add(x as u64);
+            }
+            h
+        }
+        ColumnValue::Decimal128(x) => (18u64 << 56) ^ (*x as u64),
+        ColumnValue::Uuid(x) => (19u64 << 56) ^ (*x as u64),
+        ColumnValue::IPv4(x) => (20u64 << 56) | (*x as u64),
+        ColumnValue::IPv6(x) => (21u64 << 56) ^ (*x as u64),
+        ColumnValue::MacAddr(x) => (22u64 << 56) ^ x,
+        ColumnValue::Point(x, y) => (23u64 << 56) ^ x.to_bits() ^ y.to_bits().rotate_left(32),
+        ColumnValue::Rect(a, b, c, d) => {
+            (24u64 << 56)
+                ^ a.to_bits()
+                ^ b.to_bits().rotate_left(16)
+                ^ c.to_bits().rotate_left(32)
+                ^ d.to_bits().rotate_left(48)
+        }
+        ColumnValue::Xml(s) => {
+            let mut h = 25u64 << 56;
+            for b in s.bytes() {
+                h = h.wrapping_mul(31).wrapping_add(b as u64);
+            }
+            h
+        }
+        ColumnValue::Wkb(b) => {
+            let mut h = 26u64 << 56;
+            for &x in b {
+                h = h.wrapping_mul(31).wrapping_add(x as u64);
+            }
+            h
+        }
+        ColumnValue::Null => u64::MAX,
+    }
+}
+
+// ========================================================================
+// 编码决策辅助（融合通行 try_fused_* + BitPacked 的零成本判断）
+// ========================================================================
+
+/// 计算覆盖 [min_val, max_val] 值域所需的最小 bit 宽度（≥1）
+///
+/// range == 0（单值）时按 1 位计，与 try_fused_i64 / try_bitpacked 原逻辑一致。
+fn i64_bit_width(min_val: i64, max_val: i64) -> u8 {
+    let range = (max_val as u64).wrapping_sub(min_val as u64);
+    if range == 0 {
+        1
+    } else {
+        64 - range.leading_zeros() as u8
+    }
+}
+
+/// 若值域足够窄（bit_width < 56）适合 BitPacked，返回该编码；否则 None
+fn bitpacked_encoding(min_val: i64, max_val: i64) -> Option<Encoding> {
+    let bit_width = i64_bit_width(min_val, max_val);
+    (bit_width < 56).then_some(Encoding::BitPacked { bit_width })
+}
+
+/// I64 列编码决策：runs 比例低→RLE，否则值域窄→BitPacked，否则 Plain
+fn choose_i64_encoding(runs: usize, min_val: i64, max_val: i64, row_count: usize) -> Encoding {
+    let total = row_count.max(1);
+    if (runs as f64 / total as f64) < 0.3 {
+        Encoding::RLE { runs }
+    } else if let Some(enc) = bitpacked_encoding(min_val, max_val) {
+        enc
+    } else {
+        Encoding::Plain
+    }
+}
+
+/// Str 列编码决策：采样 distinct < 32 且有非空值→Dictionary，否则 Plain
+///
+/// 返回 (Encoding, dict_size)；dict_size 同时用于 zone_map 的 distinct_count。
+fn choose_str_encoding(non_null: usize, sampled_distinct: usize) -> (Encoding, usize) {
+    // dict_size 始终用 sampled_distinct（无论是否满足 dict 编码条件，distinct_count 都有意义）
+    let dict_size = sampled_distinct;
+    let enc = if non_null > 0 && sampled_distinct < 32 {
+        Encoding::Dictionary { dict_size }
+    } else {
+        Encoding::Plain
+    };
+    (enc, dict_size)
+}
+
+/// I64 slice 在 null_bitmap 过滤下的 (min, max, count) 扫描（BitPacked 快路径用）
+fn scan_i64_minmax_with_nulls(slice: &[i64], null_bitmap: &[bool]) -> (i64, i64, usize) {
+    let mut int_min = i64::MAX;
+    let mut int_max = i64::MIN;
+    let mut int_count = 0usize;
+
+    for (i, v) in slice.iter().enumerate() {
+        if null_bitmap.get(i).copied().unwrap_or(false) {
+            continue;
+        }
+        int_min = int_min.min(*v);
+        int_max = int_max.max(*v);
+        int_count += 1;
+    }
+    (int_min, int_max, int_count)
+}
+
 #[cfg(not(target_arch = "x86_64"))]
 fn simd_extrema_i64<F>(slice: &[i64], less: &F) -> Option<i64>
 where
@@ -1148,150 +1289,4 @@ mod simd_agg_tests {
         let result = sum_i64_with_nullmask(&data, &nulls);
         assert_eq!(result, 1001 * 1000 / 2);
     }
-}
-
-
-// ========================================================================
-// distinct key 计算（替代 format! + HashSet<String>）
-// ========================================================================
-
-/// 为 ColumnValue 生成 distinct key（用于 zone_map 的 distinct_count 统计）
-///
-/// 手动映射到 u64，避免 derive(Hash)（f64/f32 不实现 Hash）。
-/// 不同类型的相同值（如 I64(1) 和 F64(1.0)）会得到不同 key（tag 参与）。
-pub fn value_distinct_key(v: &ColumnValue) -> u64 {
-    match v {
-        ColumnValue::I4(x) => (0u64 << 56) | (*x as u8 as u64),
-        ColumnValue::I8(x) => (1u64 << 56) | (*x as u8 as u64),
-        ColumnValue::I16(x) => (2u64 << 56) | (*x as u16 as u64),
-        ColumnValue::I32(x) => (3u64 << 56) | (*x as u32 as u64),
-        ColumnValue::I64(x) => (4u64 << 56) ^ (*x as u64),
-        ColumnValue::U8(x) => (5u64 << 56) | (*x as u64),
-        ColumnValue::U16(x) => (6u64 << 56) | (*x as u64),
-        ColumnValue::U32(x) => (7u64 << 56) | (*x as u64),
-        ColumnValue::U64(x) => (8u64 << 56) ^ x,
-        ColumnValue::F32(x) => (9u64 << 56) ^ (x.to_bits() as u64),
-        ColumnValue::F64(x) => (10u64 << 56) ^ x.to_bits(),
-        ColumnValue::Date(x) => (11u64 << 56) | (*x as u64),
-        ColumnValue::Time(x) => (12u64 << 56) ^ (*x as u64),
-        ColumnValue::Timestamp(x) => (13u64 << 56) ^ (*x as u64),
-        ColumnValue::Bool(b) => (14u64 << 56) | (*b as u64),
-        ColumnValue::Str(s) => {
-            let mut h = 15u64 << 56;
-            for b in s.bytes() {
-                h = h.wrapping_mul(31).wrapping_add(b as u64);
-            }
-            h
-        }
-        ColumnValue::Bytes(b) => {
-            let mut h = 16u64 << 56;
-            for &x in b {
-                h = h.wrapping_mul(31).wrapping_add(x as u64);
-            }
-            h
-        }
-        ColumnValue::Json(b) => {
-            let mut h = 17u64 << 56;
-            for &x in b {
-                h = h.wrapping_mul(31).wrapping_add(x as u64);
-            }
-            h
-        }
-        ColumnValue::Decimal128(x) => (18u64 << 56) ^ (*x as u64),
-        ColumnValue::Uuid(x) => (19u64 << 56) ^ (*x as u64),
-        ColumnValue::IPv4(x) => (20u64 << 56) | (*x as u64),
-        ColumnValue::IPv6(x) => (21u64 << 56) ^ (*x as u64),
-        ColumnValue::MacAddr(x) => (22u64 << 56) ^ x,
-        ColumnValue::Point(x, y) => (23u64 << 56) ^ x.to_bits() ^ y.to_bits().rotate_left(32),
-        ColumnValue::Rect(a, b, c, d) => {
-            (24u64 << 56)
-                ^ a.to_bits()
-                ^ b.to_bits().rotate_left(16)
-                ^ c.to_bits().rotate_left(32)
-                ^ d.to_bits().rotate_left(48)
-        }
-        ColumnValue::Xml(s) => {
-            let mut h = 25u64 << 56;
-            for b in s.bytes() {
-                h = h.wrapping_mul(31).wrapping_add(b as u64);
-            }
-            h
-        }
-        ColumnValue::Wkb(b) => {
-            let mut h = 26u64 << 56;
-            for &x in b {
-                h = h.wrapping_mul(31).wrapping_add(x as u64);
-            }
-            h
-        }
-        ColumnValue::Null => u64::MAX,
-    }
-}
-
-// ========================================================================
-// 编码决策辅助（融合通行 try_fused_* + BitPacked 的零成本判断）
-// ========================================================================
-
-/// 计算覆盖 [min_val, max_val] 值域所需的最小 bit 宽度（≥1）
-///
-/// range == 0（单值）时按 1 位计，与 try_fused_i64 / try_bitpacked 原逻辑一致。
-fn i64_bit_width(min_val: i64, max_val: i64) -> u8 {
-    let range = (max_val as u64).wrapping_sub(min_val as u64);
-    if range == 0 {
-        1
-    } else {
-        64 - range.leading_zeros() as u8
-    }
-}
-
-/// 若值域足够窄（bit_width < 56）适合 BitPacked，返回该编码；否则 None
-fn bitpacked_encoding(min_val: i64, max_val: i64) -> Option<Encoding> {
-    let bit_width = i64_bit_width(min_val, max_val);
-    (bit_width < 56).then_some(Encoding::BitPacked { bit_width })
-}
-
-/// I64 列编码决策：runs 比例低→RLE，否则值域窄→BitPacked，否则 Plain
-fn choose_i64_encoding(runs: usize, min_val: i64, max_val: i64, row_count: usize) -> Encoding {
-    let total = row_count.max(1);
-    if (runs as f64 / total as f64) < 0.3 {
-        Encoding::RLE { runs }
-    } else if let Some(enc) = bitpacked_encoding(min_val, max_val) {
-        enc
-    } else {
-        Encoding::Plain
-    }
-}
-
-/// Str 列编码决策：采样 distinct < 32 且有非空值→Dictionary，否则 Plain
-///
-/// 返回 (Encoding, dict_size)；dict_size 同时用于 zone_map 的 distinct_count。
-fn choose_str_encoding(non_null: usize, sampled_distinct: usize) -> (Encoding, usize) {
-    let dict_size = if sampled_distinct < 32 && non_null > 64 {
-        sampled_distinct
-    } else {
-        sampled_distinct
-    };
-    let enc = if non_null > 0 && sampled_distinct < 32 {
-        Encoding::Dictionary { dict_size }
-    } else {
-        Encoding::Plain
-    };
-    (enc, dict_size)
-}
-
-/// I64 slice 在 null_bitmap 过滤下的 (min, max, count) 扫描（BitPacked 快路径用）
-fn scan_i64_minmax_with_nulls(slice: &[i64], null_bitmap: &[bool]) -> (i64, i64, usize) {
-    let mut int_min = i64::MAX;
-    let mut int_max = i64::MIN;
-    let mut int_count = 0usize;
-
-    for (i, v) in slice.iter().enumerate() {
-        if null_bitmap.get(i).copied().unwrap_or(false) {
-            continue;
-        }
-        int_min = int_min.min(*v);
-        int_max = int_max.max(*v);
-        int_count += 1;
-    }
-    (int_min, int_max, int_count)
 }

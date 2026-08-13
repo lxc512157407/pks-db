@@ -1,7 +1,6 @@
 use pks_db::storage::bm25::HybridSearcher;
 use pks_db::storage::bm25::QueryPredictor;
 /// BM25 模块核心测试
-///
 /// 覆盖：
 /// - 分词器基础功能
 /// - BM25 三种变体（Classic / BM25L / BM25+）
@@ -14,7 +13,7 @@ use pks_db::storage::bm25::{Bm25Params, Bm25Variant, TextPostingIndex};
 use pks_db::storage::bm25::{HybridMode, RrfParams, auto_select_mode, reciprocal_rank_fusion};
 
 use pks_db::storage::tokenizer::tokenize;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[test]
 fn test_tokenize() {
@@ -335,7 +334,7 @@ fn test_rrf_zero_weight_contributes_nothing() {
 
 #[test]
 fn test_empty_search() {
-    let mut idx = TextPostingIndex::new();
+    let idx = TextPostingIndex::new();
     let results = idx.search("test", 5);
     assert!(results.is_empty());
 }

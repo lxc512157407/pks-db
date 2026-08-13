@@ -40,7 +40,7 @@ impl GraphRagEngine {
         &self,
         seeds: &[String],
     ) -> (Vec<RippleEntity>, Vec<String>, HashMap<String, f64>) {
-        let ripple = semantic_ripple(&*self.kg.read().unwrap(), &self.sketch, seeds, &RippleConfig::default());
+        let ripple = semantic_ripple(&self.kg.read().unwrap(), &self.sketch, seeds, &RippleConfig::default());
         // BATCH4-🔴-5 修复：同 extract_seed_entities，用 HashSet 去重。
         let mut seen: std::collections::HashSet<&str> = seeds.iter().map(|s| s.as_str()).collect();
         let mut expanded = seeds.to_vec();
@@ -91,7 +91,7 @@ impl GraphRagEngine {
 
     /// 基于种子实体的涟漪搜索（自定义配置）
     pub fn ripple_search(&self, seeds: &[String], config: &RippleConfig) -> Vec<RippleEntity> {
-        semantic_ripple(&*self.kg.read().unwrap(), &self.sketch, seeds, config)
+        semantic_ripple(&self.kg.read().unwrap(), &self.sketch, seeds, config)
     }
 
     /// 查询实体关联的文档 ID 列表

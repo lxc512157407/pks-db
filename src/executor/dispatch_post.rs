@@ -54,7 +54,6 @@ use crate::storage::learned_index::QueryType;
 use dashmap::DashMap;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::Arc;
 
 /// 记录查询模式到 LAI AdaptiveRouter
 #[cfg(feature = "learned-index")]
@@ -348,11 +347,9 @@ impl DsqpExecutor {
 
         if let (Some(total), Some(page), Some(page_size)) =
             (response.total, response.page, response.page_size)
-        {
-            if page_size > 0 {
+            && page_size > 0 {
                 response.has_more = Some((page * page_size) < total);
             }
-        }
     }
 
     /// 幂等结果缓存（C1：moka IdempotencyCache）
@@ -439,7 +436,7 @@ impl DsqpExecutor {
         #[cfg(feature = "distributed")]
         if let Some(ref cdc_mgr) = self.cdc_manager {
             use crate::distributed::cdc::{CdcChangeSet, CdcEvent};
-            use std::sync::atomic::Ordering;
+            
             let node_id = cdc_mgr.node_id();
             let ev = CdcEvent {
                 table: req.table.clone(),

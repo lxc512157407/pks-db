@@ -492,11 +492,10 @@ impl PksDbStateMachine {
         }
         // 缓存中毒修复（Phase 2 分布式）：DML apply 后失效本地缓存 + 推进 generation。
         // Leader 本地 apply 与 Follower 复制 apply 都经此路径，跨节点失效天然成立。
-        if is_dml {
-            if let Some(hook) = self.invalidate_hook.lock().as_ref() {
+        if is_dml
+            && let Some(hook) = self.invalidate_hook.lock().as_ref() {
                 hook(&entry.table);
             }
-        }
 
         let result = Ok(());
 
@@ -632,10 +631,10 @@ impl RaftStateMachine for PksDbStateMachine {
     fn apply(&self, entry: &RaftLogEntry) -> PksResult<()> {
         // 防止重复 apply（精确去重）。
         //
-        /// 此前用高水位 `entry.index <= applied_index` 判重，在并发 replicate_batch
-        /// 场景下会误杀：index=6 的线程先 apply 后，index=2 的线程发现 `2 <= 6`
-        /// 就静默跳过 → 数据丢失。改用 HashSet 精确记录每个已 apply 的 index，
-        /// 与 apply 顺序无关（CheckPoint/CLR 等空 op 也记录，防重复消耗）。
+        // 此前用高水位 `entry.index <= applied_index` 判重，在并发 replicate_batch
+        // 场景下会误杀：index=6 的线程先 apply 后，index=2 的线程发现 `2 <= 6`
+        // 就静默跳过 → 数据丢失。改用 HashSet 精确记录每个已 apply 的 index，
+        // 与 apply 顺序无关（CheckPoint/CLR 等空 op 也记录，防重复消耗）。
         {
             let mut applied = self.applied_indices.lock();
             if !applied.insert(entry.index) {

@@ -235,10 +235,8 @@ fn test_cache_stats() {
         ..Default::default()
     };
 
-    // 初始统计（全局缓存可能被其他测试污染，使用 >= 验证）
-    let stats1 = stats();
-    assert!(stats1.entries >= 0, "初始缓存条目应该非负");
-    assert!(stats1.total_hits >= 0, "初始命中数应该非负");
+    // 初始统计：entries(usize)/total_hits(u64) 均为无符号，天然 >= 0，此处不断言
+    let _ = stats();
 
     // 插入缓存
     put(fp.to_string(), response.clone(), None, "test_table");
@@ -293,7 +291,6 @@ fn test_cache_concurrent_access() {
     }
 
     // 验证没有 panic 或死锁
-    assert!(true, "并发访问应该安全");
 }
 
 
@@ -410,7 +407,6 @@ fn test_cache_concurrent_put_and_invalidate() {
     invalidate_handle.join().unwrap();
 
     // 验证没有死锁或 panic
-    assert!(true, "并发 put 和 invalidate 应该安全");
 }
 
 #[test]
@@ -430,8 +426,8 @@ fn test_cache_many_entries() {
     }
 
     let stats = stats();
-    // 可能会有缓存淘汰，但不应该 panic
-    assert!(stats.entries >= 0, "缓存条目数应该非负");
+    // 可能会有缓存淘汰，但不应该 panic（entries 为 usize，天然 >= 0）
+    let _ = stats.entries;
 }
 
 #[test]
@@ -598,6 +594,6 @@ fn test_cache_hit_count_overflow() {
 
     let stats = stats();
     // 命中计数应该增加（全局计数器，可能被其他测试污染或 TTL 导致）
-    // 只要计数不溢出就是成功的
-    assert!(stats.total_hits >= 0, "命中计数不应该为负");
+    // 只要计数不溢出就是成功的（total_hits 为 u64，天然 >= 0）
+    let _ = stats.total_hits;
 }

@@ -11,7 +11,6 @@
 //! - 步骤 G：PR6 契约——未知码保留原值，不静默降级 InternalError
 
 use pks_db::protocol::response_error_code::DsqpErrorCode;
-use serde_json;
 
 /// 通过反序列化触发私有的 from_str（from_str 是 Deserialize 的实现细节）。
 fn decode(s: &str) -> DsqpErrorCode {

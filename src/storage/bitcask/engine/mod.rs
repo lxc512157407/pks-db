@@ -252,8 +252,7 @@ impl PksEngine {
     pub fn compact(&self) -> EngineResult<()> {
         // 🔴-2: 防止并发 compact 破坏数据
         let _compact_guard = self.compact_lock.lock().map_err(|_| {
-            EngineError::Io(std::io::Error::new(
-                std::io::ErrorKind::Other,
+            EngineError::Io(std::io::Error::other(
                 "compact lock poisoned",
             ))
         })?;

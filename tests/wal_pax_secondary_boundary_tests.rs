@@ -15,7 +15,9 @@ use pks_db::storage::pks_backend::StorageBackend;
 use pks_db::storage::secondary_index::{
     EqualityIndex, GlobalSecondaryIndex, RangeIndex, RecordPtr,
 };
-use pks_db::storage::wal::{GroupCommitWal, WalConfig, WalEntry, WalOpType, WalReader};
+use pks_db::storage::wal::{
+    GroupCommitWal, TxnId, WalConfig, WalEntry, WalLsn, WalOpType, WalReader,
+};
 
 use proptest::prelude::*;
 use rstest::rstest;
@@ -33,7 +35,7 @@ fn make_ptr(region_id: u16, offset: u64) -> RecordPtr {
 
 /// 构造一个 WalEntry（checksum 由 WalEntry::new 自动计算，覆盖全字段）
 fn make_wal_entry(lsn: u64, op: WalOpType, table: &str, key: i64, data: Vec<u8>) -> WalEntry {
-    WalEntry::new(lsn, 0, 0, op, table.to_string(), key, data)
+    WalEntry::new(WalLsn::new(lsn), TxnId::new(0), WalLsn::new(0), op, table.to_string(), key, data)
 }
 
 /// 手工编码一条 WAL 记录字节流（与 write_record ARIES 格式一致）
@@ -44,9 +46,9 @@ fn encode_wal_record(entry: &WalEntry) -> Vec<u8> {
         (8 + 8 + 8 + 1 + 2 + table_bytes.len() + 8 + 4 + entry.data.len() + 4) as u32;
     let mut buf = Vec::new();
     buf.extend_from_slice(&record_len.to_le_bytes());
-    buf.extend_from_slice(&entry.lsn.to_le_bytes());
-    buf.extend_from_slice(&entry.txn_id.to_le_bytes());
-    buf.extend_from_slice(&entry.prev_lsn.to_le_bytes());
+    buf.extend_from_slice(&entry.lsn.get().to_le_bytes());
+    buf.extend_from_slice(&entry.txn_id.get().to_le_bytes());
+    buf.extend_from_slice(&entry.prev_lsn.get().to_le_bytes());
     buf.push(entry.op_type as u8);
     buf.extend_from_slice(&(table_bytes.len() as u16).to_le_bytes());
     buf.extend_from_slice(table_bytes);
@@ -356,7 +358,7 @@ fn wal_reader_multiple_frames_in_sequence() {
     // Assert
     assert_eq!(entries.len(), 3, "应读回 3 条记录");
     for (i, e) in entries.iter().enumerate() {
-        assert_eq!(e.lsn, i as u64);
+        assert_eq!(e.lsn, WalLsn::new(i as u64));
     }
 }
 
@@ -437,15 +439,15 @@ fn wal_reader_invalid_op_type_returns_invalid_data() {
     // Arrange — 手工构造（ARIES 新格式）：lsn + txn_id + prev_lsn 后跟非法 op_type=99
     // op_type 校验在 checksum 校验之前触发，故 checksum 字段值任意
     // Arrange — 手工构造：ARIES 格式，非法 op_type=99
-    let data: Vec<u8> = vec![];
+    let _data: Vec<u8> = vec![];
     let mut hasher = crc32fast::Hasher::new();
     hasher.update(&1u64.to_le_bytes()); // lsn
     hasher.update(&0u64.to_le_bytes()); // txn_id
     hasher.update(&0u64.to_le_bytes()); // prev_lsn
     hasher.update(&[99u8]); // 非法 op_type
     hasher.update(&0i64.to_le_bytes()); // key
-    let checksum = hasher.finalize();
-    let record_len: u32 = (8 + 8 + 8 + 1 + 2 + 0 + 8 + 4 + 0 + 4) as u32;
+    let _checksum = hasher.finalize();
+    let record_len: u32 = (((8 + 8 + 8 + 1 + 2) + 8 + 4) + 4) as u32;
     let mut buf = Vec::new();
     buf.extend_from_slice(&record_len.to_le_bytes());
     buf.extend_from_slice(&1u64.to_le_bytes()); // lsn
@@ -476,7 +478,7 @@ fn wal_reader_invalid_op_type_returns_invalid_data() {
 fn wal_reader_invalid_utf8_table_returns_invalid_data() {
     // Arrange — table 字段含非法 UTF-8 序列 0xFF 0xFE（ARIES 新格式）
     // UTF-8 校验在 checksum 校验之前触发，故 checksum 字段值任意
-    let bad_table: Vec<u8> = vec![0xFF, 0xFE];
+    let _bad_table: Vec<u8> = vec![0xFF, 0xFE];
     // Arrange — table 字段含非法 UTF-8 序列 0xFF 0xFE（ARIES 格式）
     let bad_table: Vec<u8> = vec![0xFF, 0xFE];
     let mut hasher = crc32fast::Hasher::new();
@@ -486,8 +488,8 @@ fn wal_reader_invalid_utf8_table_returns_invalid_data() {
     hasher.update(&[WalOpType::Insert as u8]);
     hasher.update(&bad_table);
     hasher.update(&0i64.to_le_bytes()); // key
-    let checksum = hasher.finalize();
-    let record_len: u32 = (8 + 8 + 8 + 1 + 2 + bad_table.len() + 8 + 4 + 0 + 4) as u32;
+    let _checksum = hasher.finalize();
+    let record_len: u32 = ((8 + 8 + 8 + 1 + 2 + bad_table.len() + 8 + 4) + 4) as u32;
     let mut buf = Vec::new();
     buf.extend_from_slice(&record_len.to_le_bytes());
     buf.extend_from_slice(&1u64.to_le_bytes()); // lsn
@@ -997,7 +999,6 @@ fn equality_index_fields_lists_all_indexed_fields() {
 // ============================================================================
 
 /// 空范围 [low, low)（low>high 退化为空）返回空
-///
 /// 注：lookup_range(low, high) 当 low > high 时 BTreeMap range 迭代为空。
 #[test]
 fn range_index_empty_range_low_greater_than_high_returns_empty() {
@@ -1244,9 +1245,9 @@ fn global_index_memory_usage_formula_matches() {
 // proptest — 不变量验证（铁律 29 阶段 2 步骤 C：≥3 个不变量）
 // ============================================================================
 
-/// 不变量 1：WAL 写入的 batch 能通过 WalReader 完整读回，顺序与内容一致。
-/// 注：限制为 16 case（默认 256），因每 case 创建 GroupCommitWal 后台线程实例，
-/// 在 Windows 上大量线程/文件句柄创建销毁易致资源耗尽。
+// 不变量 1：WAL 写入的 batch 能通过 WalReader 完整读回，顺序与内容一致。
+// 注：限制为 16 case（默认 256），因每 case 创建 GroupCommitWal 后台线程实例，
+// 在 Windows 上大量线程/文件句柄创建销毁易致资源耗尽。
 proptest! {
     #![proptest_config(ProptestConfig { cases: 16, ..ProptestConfig::default() })]
     #[test]
@@ -1277,7 +1278,7 @@ proptest! {
     }
 }
 
-/// 不变量 2：PAX 写入的行能通过 scan 完整读回（行数与字段值匹配）
+// 不变量 2：PAX 写入的行能通过 scan 完整读回（行数与字段值匹配）
 proptest! {
     #[test]
     fn pax_insert_scan_roundtrip_preserves_rows(
@@ -1307,7 +1308,7 @@ proptest! {
     }
 }
 
-/// 不变量 3：secondary_index 插入后查询必然命中（等值 + 范围）
+// 不变量 3：secondary_index 插入后查询必然命中（等值 + 范围）
 proptest! {
     #[test]
     fn secondary_index_insert_then_lookup_always_hits(
@@ -1346,7 +1347,7 @@ proptest! {
     }
 }
 
-/// 不变量 4（附加）：OrderedFloat 自反性 — 相同 f64 插入后单点查询必命中
+// 不变量 4（附加）：OrderedFloat 自反性 — 相同 f64 插入后单点查询必命中
 proptest! {
     #[test]
     fn ordered_float_reflexive_single_point_lookup(val in -10000.0f64..10000.0) {

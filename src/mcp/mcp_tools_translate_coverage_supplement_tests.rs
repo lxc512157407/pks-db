@@ -226,8 +226,8 @@ fn test_translate_filter_value_numeric_boundaries() {
 
     // 测试浮点数
     assert_eq!(
-        translate_filter_value(&json!({">=": 3.14}), 0),
-        json!({"$gte": 3.14})
+        translate_filter_value(&json!({">=": std::f64::consts::PI}), 0),
+        json!({"$gte": std::f64::consts::PI})
     );
 
     // 测试零

@@ -255,7 +255,7 @@ fn all_operation_names_contains_basic_operations() {
 #[test]
 fn all_operation_names_from_str_roundtrip() {
     for name in DsqpOperation::all_operation_names() {
-        let op = DsqpOperation::from_str(name).expect(&format!("FromStr 失败: {}", name));
+        let op = DsqpOperation::from_str(name).unwrap_or_else(|_| panic!("FromStr 失败: {}", name));
         let display = op.to_string();
         // 特例：无下划线变体
         let expected_display = match name {

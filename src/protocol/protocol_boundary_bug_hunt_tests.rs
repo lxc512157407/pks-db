@@ -248,10 +248,10 @@ fn empty_string_fields_everywhere() {
 fn field_names_with_unicode_homoglyphs() {
     // 测试：unicode同形字符（看起来像ASCII但不是）
     let homoglyph_names = vec![
-        "ｆield", // 全角字符
-        "fie​ld", // 零宽字符
-        "fi‍eld", // 零宽连接符
-        "ﬁeld",  // ligature
+        "\u{FF46}ield", // 全角字符 ｆ
+        "fie\u{200B}ld", // 零宽字符 (zero-width space)
+        "fi\u{200D}eld", // 零宽连接符 (zero-width joiner)
+        "\u{FB01}eld",  // ligature ﬁ
     ];
 
     for field_name in homoglyph_names {
@@ -939,7 +939,7 @@ fn score_threshold_extreme_values() {
 
         let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
         // Bug检查：极端浮点值应该被正确处理
-        if score < 0.0 || score > 2.0 {
+        if !(0.0..=2.0).contains(&score) {
             println!("Extreme score {} - {:?}", score, result.is_ok());
         }
     }

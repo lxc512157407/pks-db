@@ -45,11 +45,10 @@ impl BitcaskBackend {
 
         // Layer 5：检查 deleted_keys tombstone，避免复活已删除的 key。
         // backfill_uids 可能在 delete 前已从 record_cache 读到旧值，此处兜底。
-        if let Some(deleted) = self.deleted_keys.read().get(table) {
-            if deleted.contains(&key) {
+        if let Some(deleted) = self.deleted_keys.read().get(table)
+            && deleted.contains(&key) {
                 return Ok(());
             }
-        }
 
         // 一次读取，复用于快照 + 反序列化（原来调用了两次 engine.get）
         let old_bytes = self
@@ -219,11 +218,10 @@ impl BitcaskBackend {
         old_bytes: &Option<Vec<u8>>,
         txn_id: Option<&str>,
     ) -> PksResult<()> {
-        if let Some(old) = old_bytes {
-            if txn_id.is_some() {
+        if let Some(old) = old_bytes
+            && txn_id.is_some() {
                 self.save_to_snapshot(table, key, old, txn_id)?;
             }
-        }
         Ok(())
     }
 
@@ -299,11 +297,10 @@ impl BitcaskBackend {
         let key_bytes = key.to_le_bytes();
 
         // Layer 5：检查 deleted_keys tombstone，避免复活已删除的 key
-        if let Some(deleted) = self.deleted_keys.read().get(table) {
-            if deleted.contains(&key) {
+        if let Some(deleted) = self.deleted_keys.read().get(table)
+            && deleted.contains(&key) {
                 return Ok(());
             }
-        }
 
         let old_bytes = self
             .engine
@@ -374,11 +371,10 @@ impl BitcaskBackend {
         let key_bytes = key.to_le_bytes();
 
         // Layer 5：检查 deleted_keys tombstone，避免复活已删除的 key
-        if let Some(deleted) = self.deleted_keys.read().get(table) {
-            if deleted.contains(&key) {
+        if let Some(deleted) = self.deleted_keys.read().get(table)
+            && deleted.contains(&key) {
                 return Ok(());
             }
-        }
 
         // 一次读取，复用于快照 + 反序列化（原来调用了两次 engine.get）
         let old_bytes = self

@@ -191,7 +191,6 @@ fn zonemap_compute_records_correct_min_max() {
 }
 
 /// Bitcask update_binary 对相同值跳过 insert：noop_skip_count 计数器应精确递增。
-///
 /// 铁律 13：旧测试只断言"数据未丢失 + count 不变"，无法直接证明 insert 被跳过。
 /// 本测试通过 BitcaskBackend.noop_skip_count() 计数器，直接观测跳过路径被触发。
 #[test]

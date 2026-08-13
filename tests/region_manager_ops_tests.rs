@@ -96,7 +96,7 @@ fn append_batch_with_invalid_payload_mixed() {
     let result = regions
         .append_batch(&[&valid, invalid, &valid])
         .expect("append_batch 应成功");
-    assert_eq!(result.offsets.len(), 3, "应返回 3 个 offset");
+    assert_eq!(result.len(), 3, "应返回 3 个 offset");
 
     let metas = regions.metas();
     assert_eq!(metas[0].record_count, 3, "record_count 应为 3");

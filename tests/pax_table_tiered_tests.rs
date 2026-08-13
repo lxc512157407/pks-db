@@ -48,7 +48,7 @@ fn estimate_block_size_empty_new_block_overhead() {
     table.blocks.push(PaxBlock::new(2));
 
     // Act / Assert — 列 2*(0*12+0+64)=128，keys 0，deleted BLOCK_SIZE=1024
-    assert_eq!(table.estimate_block_size(0), 128 + 0 + 1024);
+    assert_eq!(table.estimate_block_size(0), 128 + 1024);
 }
 
 /// rotate_from_rows 单行单列：1 列 1 行 + 1 key + 1 deleted。

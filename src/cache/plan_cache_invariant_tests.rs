@@ -369,10 +369,7 @@ proptest! {
 
         // 不变量：容量为 0 时，插入后不应 panic，且 len 应极小（moka 容量 0 行为）
         // moka 的 entry_count 最终一致，此处验证缓存操作安全且不 panic
-        let len = cache.len();
-        // 源码允许容量为 0 的缓存操作，不会 panic
-        // 验证 len 是有效的（非负数）
-        assert!(len >= 0, "缓存长度应为非负数");
+        // 源码允许容量为 0 的缓存操作，不会 panic（不 panic 即通过）
     }
 }
 

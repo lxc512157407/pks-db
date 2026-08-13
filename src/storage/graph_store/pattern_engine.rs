@@ -18,11 +18,10 @@
 //!   3. 多跳路径: (a)-[:R1]->(x)-[:R2]->(b)
 //!   4. 链式查询: 任意长度的节点-边-节点-边-... 链
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 
 use super::pattern::{EdgeDir, GraphPattern, MatchResult};
 use super::types::{GraphStore, VertexId};
-use tracing::warn;
 
 impl GraphStore {
     /// 图模式匹配（Cypher 子集）
@@ -56,13 +55,12 @@ impl GraphStore {
         if let Some(node) = pattern.nodes.first() {
             // 遍历所有顶点
             for vid in 0..self.vertex_count() {
-                if let Some(label) = self.vertex_label(vid) {
-                    if node.matches_label(label) && self.matches_props(node, vid, label) {
+                if let Some(label) = self.vertex_label(vid)
+                    && node.matches_label(label) && self.matches_props(node, vid, label) {
                         let mut mr = MatchResult::new();
                         mr.bind(&node.var, label);
                         results.push(mr);
                     }
-                }
             }
         }
         results
@@ -133,13 +131,11 @@ impl GraphStore {
                 let neighbors = self.expand_neighbors(from_vid, edge);
                 for reached_vid in neighbors {
                     // 标签过滤
-                    if let Some(to_node) = pattern.find_node(&edge.to) {
-                        if let Some(label) = self.vertex_label(reached_vid) {
-                            if !to_node.matches_label(label) {
+                    if let Some(to_node) = pattern.find_node(&edge.to)
+                        && let Some(label) = self.vertex_label(reached_vid)
+                            && !to_node.matches_label(label) {
                                 continue;
                             }
-                        }
-                    }
 
                     let mut new_binding = binding.clone();
                     new_binding.insert(edge.to.clone(), reached_vid);
@@ -326,12 +322,11 @@ impl GraphStore {
                 let label = self.vertex_label(vid).unwrap_or("");
 
                 // 当前只支持 name 属性过滤
-                if filter.prop == "name" {
-                    if filter.value.as_str() != Some(label) {
+                if filter.prop == "name"
+                    && filter.value.as_str() != Some(label) {
                         pass = false;
                         break;
                     }
-                }
             }
 
             if pass {

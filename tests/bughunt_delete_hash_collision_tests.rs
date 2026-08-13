@@ -15,7 +15,7 @@ use pks_db::storage::pks_backend::StorageBackend;
 use serde_json::json;
 use std::collections::HashMap;
 
-/// 创建测试存储和表
+// 创建测试存储和表
 fn setup_storage_with_table() -> (BitcaskBackend, EntityDef) {
     let storage = BitcaskBackend::open_memory().expect("创建存储失败");
 
@@ -48,10 +48,9 @@ fn setup_storage_with_table() -> (BitcaskBackend, EntityDef) {
 mod hash_collision_tests {
     use super::*;
 
-    /// 测试：hash 碰撞场景下的删除安全性
-    ///
-    /// 如果两个 key 有相同的 hash 值，删除一个不应该影响另一个。
-    /// 这个测试验证删除操作的正确性。
+    // 测试：hash 碰撞场景下的删除安全性
+    // 如果两个 key 有相同的 hash 值，删除一个不应该影响另一个。
+    // 这个测试验证删除操作的正确性。
     #[test]
     fn test_delete_hash_collision_safety() {
         let (storage, _) = setup_storage_with_table();
@@ -78,7 +77,7 @@ mod hash_collision_tests {
         assert!(row_opt.is_some(), "key=2 应该仍然存在");
     }
 
-    /// 测试：删除不存在的 key 不应影响其他 key
+    // 测试：删除不存在的 key 不应影响其他 key
     #[test]
     fn test_delete_nonexistent_key_safety() {
         let (storage, _) = setup_storage_with_table();
@@ -100,7 +99,7 @@ mod hash_collision_tests {
         assert!(row_opt.is_some(), "原有数据应存在");
     }
 
-    /// 测试：批量删除的安全性
+    // 测试：批量删除的安全性
     #[test]
     fn test_batch_delete_safety() {
         let (storage, _) = setup_storage_with_table();
@@ -135,7 +134,7 @@ mod hash_collision_tests {
         }
     }
 
-    /// 测试：删除后重新插入
+    // 测试：删除后重新插入
     #[test]
     fn test_delete_then_reinsert() {
         let (storage, _) = setup_storage_with_table();
@@ -164,7 +163,7 @@ mod hash_collision_tests {
         assert!(row_opt.is_some(), "重新插入后应存在");
     }
 
-    /// 测试：并发删除安全性
+    // 测试：并发删除安全性
     #[test]
     fn test_concurrent_delete_safety() {
         use std::sync::Arc;
@@ -206,7 +205,7 @@ mod hash_collision_tests {
 mod record_count_tests {
     use super::*;
 
-    /// 测试：record_count 在删除后的正确性
+    // 测试：record_count 在删除后的正确性
     #[test]
     fn test_record_count_after_delete() {
         let (storage, _) = setup_storage_with_table();
@@ -230,7 +229,7 @@ mod record_count_tests {
         assert_eq!(rows.len(), 3, "应该有 3 条数据");
     }
 
-    /// 测试：删除不存在的 key 不影响 record_count
+    // 测试：删除不存在的 key 不影响 record_count
     #[test]
     fn test_record_count_after_delete_nonexistent() {
         let (storage, _) = setup_storage_with_table();
@@ -258,7 +257,7 @@ mod record_count_tests {
 mod consistency_tests {
     use super::*;
 
-    /// 测试：删除后 direct_index 和 index 的一致性
+    // 测试：删除后 direct_index 和 index 的一致性
     #[test]
     fn test_delete_consistency() {
         let (storage, _) = setup_storage_with_table();

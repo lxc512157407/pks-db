@@ -65,7 +65,6 @@ fn approx_eq(a: f32, b: f32, eps: f32) -> bool {
 
 proptest! {
     /// 不变量 1：距离对称性 — dist(a,b) == dist(b,a) 对三种度量均成立。
-    ///
     /// 这是距离度量的基本数学性质，SIMD 向量化不应破坏它。
     /// 用成对 (f32,f32) 策略生成等长向量 a/b，避免策略间引用。
     #[test]
@@ -86,7 +85,6 @@ proptest! {
     }
 
     /// 不变量 2：自身距离非负（L2/Cosine 自距离为 0，IP 自距离 = -||v||² ≤ 0）。
-    ///
     /// 验证 HNSW 排序前提：自身距离应是最小值（L2/Cosine），IP 翻转后自距离为负。
     #[test]
     fn prop_self_distance_is_minimum_for_l2_and_cosine(
@@ -117,7 +115,6 @@ proptest! {
     }
 
     /// 不变量 3：normalize 幂等性 — 对已归一化向量再次 normalize 不改变其值。
-    ///
     /// 同时验证归一化后 L2 范数 = 1（零向量除外）。
     #[test]
     fn prop_normalize_is_idempotent_and_unit_length(
@@ -154,7 +151,6 @@ proptest! {
 // ═══════════════════════════════════════════════════════════════════════
 
 /// rstest 参数化：三种度量在相同输入上满足各自的精确数学定义。
-///
 /// L2: sqrt(Σ(a-b)²)；Cosine: 1 - dot/(|a|*|b|)；IP: -dot
 #[rstest]
 #[case::l2_orthogonal(DistanceMetric::L2, 5.0f32.sqrt())]
@@ -182,7 +178,6 @@ fn distance_orthogonal_vectors_match_expected_per_metric(
 }
 
 /// rstest 参数化：相同输入在不同度量下距离单调性——查询到自身的距离恒为最小。
-///
 /// 注意：InnerProduct 不满足此性质（distance = -dot，自距离 = -||v||²，
 /// 但与高范数向量的点积可能产生更小的负距离），因此仅测 L2 和 Cosine。
 #[rstest]
@@ -208,7 +203,6 @@ fn distance_self_is_strictly_le_any_other_for_nonzero(#[case] metric: DistanceMe
 }
 
 /// InnerProduct 自距离语义：distance(a,a) = -||a||²（负范数平方），验证此翻转行为。
-///
 /// 这是 MIPS（最大内积搜索）的核心数学特性：distance = -dot，
 /// 自距离为 -dot(a,a) = -(a₁²+a₂²+...)，即负的 L2 范数平方。
 #[test]
@@ -233,7 +227,6 @@ fn distance_inner_product_self_is_negative_norm_squared() {
 
 /// 长度不匹配时 SIMD 路径（x86_64 AVX2 / aarch64 NEON）按 `a.len()` 循环并直接索引
 /// `b[i]`，会触发 index-out-of-bounds panic。标量回退路径用 `.zip()` 则安全截断。
-///
 /// 此测试用 `catch_unwind` 锁定 SIMD 路径的 panic 行为，提醒调用方必须保证等长。
 /// BugHunt-13 修复后：长度不匹配时统一截断到 min_len，不再 panic。
 /// 验证截断语义：a=[1,2,3] vs b=[1,2] 等价于 a'=[1,2] vs b=[1,2]。
@@ -281,7 +274,6 @@ fn distance_max_f32_inputs_does_not_panic() {
 // ═══════════════════════════════════════════════════════════════════════
 
 /// 维度不匹配时 insert 静默忽略：len 不变，不 panic，不插入。
-///
 /// 源码 `insert.rs:19-21`：`if vector.len() != self.config.dim { return; }`。
 /// 此测试锁定该静默忽略行为（错误路径无 Err 返回，仅副作用缺失）。
 #[test]
@@ -321,7 +313,6 @@ fn hnsw_insert_first_node_becomes_entry_point_searchable() {
 }
 
 /// 重复 id 插入触发 id_map 覆盖：旧 id_map 条目被新 NodeId 覆盖。
-///
 /// 源码 `store_node_at` 用 `id_map.insert(id, nid)` —— 相同 id 会覆盖映射，
 /// 但旧节点槽位不会被清理（变为孤儿节点占用内存）。此测试验证 len 不虚增。
 #[test]
@@ -537,7 +528,6 @@ fn ivfpq_untrained_index_rejects_insert_and_search() {
 }
 
 /// 训练数据量 < nlist 时 train 静默跳过（is_trained 仍为 false）。
-///
 /// 源码 `train.rs:70-79`：`kmeans_validate_config` 检查 data_len < nlist 返回 false。
 #[test]
 fn ivfpq_train_insufficient_data_silently_skipped() {
@@ -556,7 +546,6 @@ fn ivfpq_train_insufficient_data_silently_skipped() {
 }
 
 /// dim 不整除 m 时 train 静默跳过。
-///
 /// 源码 `train.rs:60-69`：`kmeans_validate_config` 检查 dim % m != 0 返回 false。
 #[test]
 fn ivfpq_train_dim_not_divisible_by_m_skipped() {
@@ -621,7 +610,6 @@ fn ivfpq_single_vector_search_k_boundaries() {
 }
 
 /// set_nprobe(0) 被忽略（runtime_nprobe 保持 None）。
-///
 /// 源码 `core.rs:174-178`：`if nprobe > 0 { self.runtime_nprobe = Some(nprobe); }`。
 /// 0 值不设置覆盖，验证搜索行为不变。
 #[test]
@@ -730,7 +718,6 @@ fn diskann_build_empty_vectors_no_panic_stays_empty() {
 }
 
 /// 单向量 build 后 search 能找到（k 边界）。
-///
 /// 注意：Vamana search 实现中入口点在循环前就入 best 堆，k=0 时堆仍可能残留入口点，
 /// 因此不强制 k=0 返回空，仅验证 k 远超 size 时截断到 ≤ 节点数。
 #[test]
@@ -777,7 +764,6 @@ fn diskann_search_and_rerank_zero_oversample_no_panic() {
 // ═══════════════════════════════════════════════════════════════════════
 
 /// rstest 参数化：select_index_type 在不同数据量下返回正确的索引类型。
-///
 /// 阈值：<10K BruteForce，10K-1M Hnsw，>1M DiskAnn。
 #[rstest]
 #[case::small_brute_force(0, VectorIndexType::BruteForce)]
@@ -807,7 +793,6 @@ fn select_index_type_thresholds_match_expected(
 proptest! {
     /// 不变量 4：HNSW insert + search 结构一致性 —— 插入后查询，
     /// 返回的 id 必须全部在已插入集合中、结果数 ≤ k、L2 距离非负。
-    ///
     /// 注意：HNSW 是近似搜索，不保证 top-1 是精确最近邻（距离 0），
     /// 但必须满足结构不变量：无幽灵 id、不过量返回、距离语义正确。
     /// 此为端到端不变量：验证 insert/search 流程不破坏数据完整性。

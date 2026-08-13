@@ -25,7 +25,7 @@
 //! [`crate::executor::field_security::FieldSecurity`] 是**列脱敏**（隐藏/掩码列），
 //! 本模块是**行过滤**（按租户限制可见行）。两者互补。
 
-use crate::auth::{Principal, principal_context};
+use crate::auth::principal_context;
 use serde_json::Value;
 use std::collections::HashMap;
 

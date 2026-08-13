@@ -64,13 +64,13 @@ impl RegionManager {
     /// 转换为 `region::RegionMeta`，使 `region/` 模块的 ZoneMap/Bloom/GC
     /// 框架能直接消费生产数据，而不依赖 bitcask 具体类型。
     pub fn from_bitcask_metas(metas: Vec<crate::storage::bitcask::region::RegionMeta>) -> Self {
-        use crate::storage::bitcask::region::RegionMeta as BitcaskMeta;
-        let mut mgr = Self::with_config(DEFAULT_REGION_CAPACITY, DEFAULT_STRIPE_SIZE);
+        
+        let mgr = Self::with_config(DEFAULT_REGION_CAPACITY, DEFAULT_STRIPE_SIZE);
         for meta in metas {
             let region_meta: RegionMeta = meta.into();
             let rid = region_meta.region_id;
             mgr.regions.write().insert(rid, region_meta.clone());
-            if let Some(stripe) = region_meta.stripe_stats.first() {
+            if let Some(_stripe) = region_meta.stripe_stats.first() {
                 mgr.zone_map_stats.write().insert(rid, region_meta.stripe_stats);
             }
             // 更新 next_region_id 以避免 ID 冲突

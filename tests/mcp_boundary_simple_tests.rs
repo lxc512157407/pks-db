@@ -11,8 +11,7 @@
 use pks_db::engine::PksDb;
 use pks_db::entity::EntityDef;
 use pks_db::entity::field::FieldType;
-use pks_db::mcp::server::jsonrpc::{error, success};
-use pks_db::mcp::server::{JsonRpcRequest, McpServer};
+use pks_db::mcp::server::McpServer;
 use rstest::rstest;
 use serde_json::{Value, json};
 

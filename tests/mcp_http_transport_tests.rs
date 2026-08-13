@@ -13,11 +13,10 @@
 #![cfg(feature = "http-server")]
 
 use http_body_util::{BodyExt, Full};
+use hyper::body::Bytes;
 use hyper::Method;
 use hyper::Request;
 use hyper::StatusCode;
-use hyper::body::Bytes;
-use hyper::body::Incoming;
 use pks_db::engine::PksDb;
 use pks_db::mcp::http_session::SessionManager;
 use pks_db::mcp::http_sse::{build_sse_response, format_sse_event};
@@ -330,7 +329,7 @@ mod http_session_tests {
 
         // Assert
         // 应该有一些 sessions 创建成功
-        assert!(ids.len() > 0, "应该能创建至少一些 sessions");
+        assert!(!ids.is_empty(), "应该能创建至少一些 sessions");
 
         // 同时应该有一些创建失败（返回空字符串）
         // 但由于 cleanup 可能会清理过期 sessions，不精确验证数量
@@ -516,13 +515,13 @@ mod http_sse_tests {
 // HTTP 请求构建辅助函数
 // ============================================================================
 
+#[allow(dead_code)]
 fn build_test_request(
     method: Method,
     path: &str,
     body: Option<&str>,
     headers: Vec<(&str, &str)>,
-) -> Request<hyper::body::Incoming> {
-    use hyper::body::Bytes;
+) -> Request<Full<Bytes>> {
 
     let mut req_builder = Request::builder().method(method).uri(path);
 
@@ -532,14 +531,9 @@ fn build_test_request(
 
     if let Some(body_str) = body {
         req_builder = req_builder.header("Content-Type", "application/json");
-        // 使用 UnsharedBody 构建请求体
-        let mut req = req_builder.body(hyper::body::Incoming::new()).unwrap();
-
-        // 设置请求体数据（简化处理，实际可能需要更复杂的构造）
-        // 这里我们返回一个空body的请求，然后在测试中直接传递body字符串
-        req
+        req_builder.body(Full::new(Bytes::from(body_str.to_string()))).unwrap()
     } else {
-        req_builder.body(hyper::body::Incoming::new()).unwrap()
+        req_builder.body(Full::new(Bytes::new())).unwrap()
     }
 }
 

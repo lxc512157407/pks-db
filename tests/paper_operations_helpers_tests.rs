@@ -1,13 +1,11 @@
+#![allow(clippy::doc_lazy_continuation)]
 /// Paper Operations Helpers Coverage Tests
-///
 /// **目的**：为 `src/executor/paper_ops/helpers.rs` 提升覆盖率
-///
 /// **覆盖内容**：
 /// - 批量向量搜索的参数解析和结果收集
 /// - 物化视图的参数解析和验证
 /// - 错误响应构建
 /// - 边界值和异常情况处理
-///
 /// **铁律 17 合规**：
 /// - AAA 三段式结构
 /// - 精确断言
@@ -38,7 +36,7 @@ mod batch_vector_search_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::BatchVectorSearch,
             table: "test_table".to_string(),
-            data: json!({"queries": []}).into(),
+            data: json!({"queries": []}),
             ..Default::default()
         };
 
@@ -57,7 +55,7 @@ mod batch_vector_search_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::BatchVectorSearch,
             table: "test_table".to_string(),
-            data: json!({"other_field": "value"}).into(),
+            data: json!({"other_field": "value"}),
             ..Default::default()
         };
 
@@ -79,7 +77,7 @@ mod batch_vector_search_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::BatchVectorSearch,
             table: "test_table".to_string(),
-            data: json!({"queries": "not_an_array"}).into(),
+            data: json!({"queries": "not_an_array"}),
             ..Default::default()
         };
 
@@ -103,8 +101,7 @@ mod batch_vector_search_tests {
             table: "test_table".to_string(),
             data: json!({
                 "queries": [[0.1, 0.2, 0.3]]
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -129,8 +126,7 @@ mod batch_vector_search_tests {
                     [0.4, 0.5, 0.6],
                     [0.7, 0.8, 0.9]
                 ]
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -147,14 +143,14 @@ mod batch_vector_search_tests {
         // Arrange
         let executor = create_executor();
         let mut queries = vec![];
-        for i in 0..100 {
+        for _i in 0..100 {
             queries.push(vec![0.1, 0.2, 0.3]);
         }
 
         let req = DsqpRequest {
             operation: DsqpOperation::BatchVectorSearch,
             table: "test_table".to_string(),
-            data: json!({"queries": queries}).into(),
+            data: json!({"queries": queries}),
             ..Default::default()
         };
 
@@ -173,7 +169,7 @@ mod batch_vector_search_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::BatchVectorSearch,
             table: "test_table".to_string(),
-            data: json!({"queries": [[], []]}).into(),
+            data: json!({"queries": [[], []]}),
             ..Default::default()
         };
 
@@ -192,7 +188,7 @@ mod batch_vector_search_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::BatchVectorSearch,
             table: "test_table".to_string(),
-            data: json!({"queries": [["string", "instead", "of", "numbers"]]}).into(),
+            data: json!({"queries": [["string", "instead", "of", "numbers"]]}),
             ..Default::default()
         };
 
@@ -211,7 +207,7 @@ mod batch_vector_search_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::BatchVectorSearch,
             table: "test_table".to_string(),
-            data: json!({"queries": [[1, 2.5, 3.14, -10]]}).into(),
+            data: json!({"queries": [[1, 2.5, std::f64::consts::PI, -10]]}),
             ..Default::default()
         };
 
@@ -238,8 +234,7 @@ mod batch_vector_search_tests {
                     [f64::INFINITY, f64::NEG_INFINITY],
                     [f64::NAN, f64::MIN, f64::MAX]
                 ]
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -261,8 +256,7 @@ mod batch_vector_search_tests {
             data: json!({
                 "queries": [[0.1, 0.2]],
                 "k": 5
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -284,8 +278,7 @@ mod batch_vector_search_tests {
             data: json!({
                 "queries": [[0.1, 0.2]],
                 "k": 0
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -307,8 +300,7 @@ mod batch_vector_search_tests {
             data: json!({
                 "queries": [[0.1, 0.2]],
                 "k": 999999
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -330,8 +322,7 @@ mod batch_vector_search_tests {
             data: json!({
                 "queries": [[0.1, 0.2]],
                 "k": -5
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -353,8 +344,7 @@ mod batch_vector_search_tests {
             data: json!({
                 "queries": [[0.1, 0.2]],
                 "k": "not_a_number"
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -375,7 +365,7 @@ mod batch_vector_search_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::BatchVectorSearch,
             table: "test_table".to_string(),
-            data: json!({"queries": [long_vector]}).into(),
+            data: json!({"queries": [long_vector]}),
             ..Default::default()
         };
 
@@ -394,7 +384,7 @@ mod batch_vector_search_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::BatchVectorSearch,
             table: "".to_string(),
-            data: json!({"queries": [[0.1, 0.2]]}).into(),
+            data: json!({"queries": [[0.1, 0.2]]}),
             ..Default::default()
         };
 
@@ -417,7 +407,7 @@ mod batch_vector_search_tests {
             let req = DsqpRequest {
                 operation: DsqpOperation::BatchVectorSearch,
                 table: table_name.to_string(),
-                data: json!({"queries": [[0.1, 0.2]]}).into(),
+                data: json!({"queries": [[0.1, 0.2]]}),
                 ..Default::default()
             };
 
@@ -437,7 +427,7 @@ mod batch_vector_search_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::BatchVectorSearch,
             table: "test_table".to_string(),
-            data: json!({"queries": [[0.1, 0.2]]}).into(),
+            data: json!({"queries": [[0.1, 0.2]]}),
             ..Default::default()
         };
 
@@ -447,8 +437,7 @@ mod batch_vector_search_tests {
         // Assert
         // 批量向量搜索需要向量存储存在，否则返回错误
         assert!(result.is_ok() || result.is_err(), "批量搜索应该返回响应");
-        if result.is_ok() {
-            let response = result.unwrap();
+        if let Ok(response) = result {
             assert_eq!(
                 response.operation, "batch_vector_search",
                 "操作类型应该正确"
@@ -469,7 +458,7 @@ mod create_view_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::CreateView,
             table: "test_table".to_string(),
-            data: json!({}).into(),
+            data: json!({}),
             ..Default::default()
         };
 
@@ -491,7 +480,7 @@ mod create_view_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::CreateView,
             table: "test_table".to_string(),
-            data: json!({"other_field": "value"}).into(),
+            data: json!({"other_field": "value"}),
             ..Default::default()
         };
 
@@ -513,7 +502,7 @@ mod create_view_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::CreateView,
             table: "test_table".to_string(),
-            data: json!({"view_name": 123}).into(),
+            data: json!({"view_name": 123}),
             ..Default::default()
         };
 
@@ -538,8 +527,7 @@ mod create_view_tests {
             data: json!({
                 "view_name": "my_view",
                 "view_type": "projection"
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -561,7 +549,7 @@ mod create_view_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::CreateView,
             table: "test_table".to_string(),
-            data: json!({"view_name": "my_view"}).into(),
+            data: json!({"view_name": "my_view"}),
             ..Default::default()
         };
 
@@ -584,7 +572,7 @@ mod create_view_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::CreateView,
             table: "test_table".to_string(),
-            data: json!({"view_name": long_name}).into(),
+            data: json!({"view_name": long_name}),
             ..Default::default()
         };
 
@@ -610,7 +598,7 @@ mod create_view_tests {
             let req = DsqpRequest {
                 operation: DsqpOperation::CreateView,
                 table: "test_table".to_string(),
-                data: json!({"view_name": view_name}).into(),
+                data: json!({"view_name": view_name}),
                 ..Default::default()
             };
 
@@ -634,7 +622,7 @@ mod create_view_tests {
             let req = DsqpRequest {
                 operation: DsqpOperation::CreateView,
                 table: "test_table".to_string(),
-                data: json!({"view_name": view_name}).into(),
+                data: json!({"view_name": view_name}),
                 ..Default::default()
             };
 
@@ -657,8 +645,7 @@ mod create_view_tests {
             data: json!({
                 "view_name": "my_view",
                 "view_type": 123
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -683,8 +670,7 @@ mod create_view_tests {
             data: json!({
                 "view_name": "my_view",
                 "view_type": ""
-            })
-            .into(),
+            }),
             ..Default::default()
         };
 
@@ -713,8 +699,7 @@ mod create_view_tests {
                 data: json!({
                     "view_name": "my_view",
                     "view_type": view_type
-                })
-                .into(),
+                }),
                 ..Default::default()
             };
 
@@ -734,7 +719,7 @@ mod create_view_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::CreateView,
             table: "test_table".to_string(),
-            data: json!({"view_name": "test_view"}).into(),
+            data: json!({"view_name": "test_view"}),
             ..Default::default()
         };
 
@@ -755,7 +740,7 @@ mod create_view_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::CreateView,
             table: "".to_string(),
-            data: json!({"view_name": "test_view"}).into(),
+            data: json!({"view_name": "test_view"}),
             ..Default::default()
         };
 
@@ -775,7 +760,7 @@ mod create_view_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::CreateView,
             table: long_name,
-            data: json!({"view_name": "test_view"}).into(),
+            data: json!({"view_name": "test_view"}),
             ..Default::default()
         };
 
@@ -798,7 +783,7 @@ mod create_view_tests {
             let req = DsqpRequest {
                 operation: DsqpOperation::CreateView,
                 table: table_name.to_string(),
-                data: json!({"view_name": "test_view"}).into(),
+                data: json!({"view_name": "test_view"}),
                 ..Default::default()
             };
 
@@ -823,7 +808,7 @@ mod drop_view_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::DropView,
             table: "test_table".to_string(),
-            data: json!({}).into(),
+            data: json!({}),
             ..Default::default()
         };
 
@@ -845,7 +830,7 @@ mod drop_view_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::DropView,
             table: "test_table".to_string(),
-            data: json!({"view_name": "nonexistent_view"}).into(),
+            data: json!({"view_name": "nonexistent_view"}),
             ..Default::default()
         };
 
@@ -867,7 +852,7 @@ mod drop_view_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::DropView,
             table: "test_table".to_string(),
-            data: json!({"view_name": "test_view"}).into(),
+            data: json!({"view_name": "test_view"}),
             ..Default::default()
         };
 
@@ -892,7 +877,7 @@ mod drop_view_tests {
             let req = DsqpRequest {
                 operation: DsqpOperation::DropView,
                 table: "test_table".to_string(),
-                data: json!({"view_name": view_name}).into(),
+                data: json!({"view_name": view_name}),
                 ..Default::default()
             };
 
@@ -916,7 +901,7 @@ mod drop_view_tests {
             let req = DsqpRequest {
                 operation: DsqpOperation::DropView,
                 table: "test_table".to_string(),
-                data: json!({"view_name": view_name}).into(),
+                data: json!({"view_name": view_name}),
                 ..Default::default()
             };
 
@@ -941,7 +926,7 @@ mod query_view_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::QueryView,
             table: "test_table".to_string(),
-            data: json!({}).into(),
+            data: json!({}),
             ..Default::default()
         };
 
@@ -963,7 +948,7 @@ mod query_view_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::QueryView,
             table: "test_table".to_string(),
-            data: json!({"view_name": "nonexistent_view"}).into(),
+            data: json!({"view_name": "nonexistent_view"}),
             ..Default::default()
         };
 
@@ -985,7 +970,7 @@ mod query_view_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::QueryView,
             table: "test_table".to_string(),
-            data: json!({"view_name": "test_view"}).into(),
+            data: json!({"view_name": "test_view"}),
             ..Default::default()
         };
 
@@ -1009,7 +994,7 @@ mod query_view_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::QueryView,
             table: "test_table".to_string(),
-            data: json!({"view_name": "test_view"}).into(),
+            data: json!({"view_name": "test_view"}),
             filters,
             ..Default::default()
         };
@@ -1035,7 +1020,7 @@ mod query_view_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::QueryView,
             table: "test_table".to_string(),
-            data: json!({"view_name": "test_view"}).into(),
+            data: json!({"view_name": "test_view"}),
             fields,
             ..Default::default()
         };
@@ -1055,7 +1040,7 @@ mod query_view_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::QueryView,
             table: "test_table".to_string(),
-            data: json!({"view_name": "test_view"}).into(),
+            data: json!({"view_name": "test_view"}),
             order_by: vec![],
             ..Default::default()
         };
@@ -1075,7 +1060,7 @@ mod query_view_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::QueryView,
             table: "test_table".to_string(),
-            data: json!({"view_name": "test_view"}).into(),
+            data: json!({"view_name": "test_view"}),
             ..Default::default()
         };
 
@@ -1103,7 +1088,7 @@ mod query_view_tests {
         let req = DsqpRequest {
             operation: DsqpOperation::QueryView,
             table: "test_table".to_string(),
-            data: json!({"view_name": "test_view"}).into(),
+            data: json!({"view_name": "test_view"}),
             fields,
             filters,
             ..Default::default()
@@ -1139,7 +1124,7 @@ mod concurrent_view_operations {
                 let req = DsqpRequest {
                     operation: DsqpOperation::CreateView,
                     table: format!("table_{}", i % 3),
-                    data: json!({"view_name": format!("view_{}", i)}).into(),
+                    data: json!({"view_name": format!("view_{}", i)}),
                     ..Default::default()
                 };
                 executor_clone.execute(&req)
@@ -1171,7 +1156,7 @@ mod concurrent_view_operations {
                 let req = DsqpRequest {
                     operation: DsqpOperation::DropView,
                     table: "test_table".to_string(),
-                    data: json!({"view_name": format!("view_{}", i)}).into(),
+                    data: json!({"view_name": format!("view_{}", i)}),
                     ..Default::default()
                 };
                 executor_clone.execute(&req)
@@ -1203,7 +1188,7 @@ mod concurrent_view_operations {
                 let req = DsqpRequest {
                     operation: DsqpOperation::QueryView,
                     table: "test_table".to_string(),
-                    data: json!({"view_name": format!("view_{}", i % 3)}).into(),
+                    data: json!({"view_name": format!("view_{}", i % 3)}),
                     ..Default::default()
                 };
                 executor_clone.execute(&req)
@@ -1241,7 +1226,7 @@ mod concurrent_view_operations {
                 let req = DsqpRequest {
                     operation,
                     table: "test_table".to_string(),
-                    data: json!({"view_name": format!("view_{}", i)}).into(),
+                    data: json!({"view_name": format!("view_{}", i)}),
                     ..Default::default()
                 };
                 executor_clone.execute(&req)
@@ -1272,7 +1257,7 @@ mod view_operations_edge_cases {
         let req = DsqpRequest {
             operation: DsqpOperation::CreateView,
             table: "test_table".to_string(),
-            data: json!({"view_name": "same_view"}).into(),
+            data: json!({"view_name": "same_view"}),
             ..Default::default()
         };
 
@@ -1301,7 +1286,7 @@ mod view_operations_edge_cases {
         let req = DsqpRequest {
             operation: DsqpOperation::DropView,
             table: "test_table".to_string(),
-            data: json!({"view_name": "nonexistent"}).into(),
+            data: json!({"view_name": "nonexistent"}),
             ..Default::default()
         };
 
@@ -1333,21 +1318,21 @@ mod view_operations_edge_cases {
         let create_req = DsqpRequest {
             operation: DsqpOperation::CreateView,
             table: "test_table".to_string(),
-            data: json!({"view_name": "cycle_view"}).into(),
+            data: json!({"view_name": "cycle_view"}),
             ..Default::default()
         };
 
         let drop_req = DsqpRequest {
             operation: DsqpOperation::DropView,
             table: "test_table".to_string(),
-            data: json!({"view_name": "cycle_view"}).into(),
+            data: json!({"view_name": "cycle_view"}),
             ..Default::default()
         };
 
         // Act
         for _i in 0..3 {
-            executor.execute(&create_req);
-            executor.execute(&drop_req);
+            let _ = executor.execute(&create_req);
+            let _ = executor.execute(&drop_req);
         }
 
         // Assert
@@ -1365,27 +1350,27 @@ mod view_operations_edge_cases {
             let create_req = DsqpRequest {
                 operation: DsqpOperation::CreateView,
                 table: "test_table".to_string(),
-                data: json!({"view_name": format!("view_{}", i)}).into(),
+                data: json!({"view_name": format!("view_{}", i)}),
                 ..Default::default()
             };
 
             let query_req = DsqpRequest {
                 operation: DsqpOperation::QueryView,
                 table: "test_table".to_string(),
-                data: json!({"view_name": format!("view_{}", i)}).into(),
+                data: json!({"view_name": format!("view_{}", i)}),
                 ..Default::default()
             };
 
             let drop_req = DsqpRequest {
                 operation: DsqpOperation::DropView,
                 table: "test_table".to_string(),
-                data: json!({"view_name": format!("view_{}", i)}).into(),
+                data: json!({"view_name": format!("view_{}", i)}),
                 ..Default::default()
             };
 
-            executor.execute(&create_req);
-            executor.execute(&query_req);
-            executor.execute(&drop_req);
+            let _ = executor.execute(&create_req);
+            let _ = executor.execute(&query_req);
+            let _ = executor.execute(&drop_req);
         }
 
         // Assert - 完成后应该没有 panic
@@ -1403,7 +1388,7 @@ mod view_operations_edge_cases {
             let req = DsqpRequest {
                 operation: DsqpOperation::CreateView,
                 table: "test_table".to_string(),
-                data: json!({"view_name": view_name}).into(),
+                data: json!({"view_name": view_name}),
                 ..Default::default()
             };
 
@@ -1431,8 +1416,7 @@ mod view_operations_edge_cases {
                 data: json!({
                     "view_name": "test_view",
                     "view_type": view_type
-                })
-                .into(),
+                }),
                 ..Default::default()
             };
 
@@ -1454,14 +1438,14 @@ mod view_operations_edge_cases {
         let create_req = DsqpRequest {
             operation: DsqpOperation::CreateView,
             table: "test_table".to_string(),
-            data: json!({"view_name": "test_view"}).into(),
+            data: json!({"view_name": "test_view"}),
             ..Default::default()
         };
 
         let query_req = DsqpRequest {
             operation: DsqpOperation::QueryView,
             table: "test_table".to_string(),
-            data: json!({"view_name": "test_view"}).into(),
+            data: json!({"view_name": "test_view"}),
             ..Default::default()
         };
 
@@ -1476,9 +1460,9 @@ mod view_operations_edge_cases {
         let create_response = create_result.unwrap();
         let query_response = query_result.unwrap();
 
-        // 验证 data 是数组格式
-        assert!(create_response.data.len() >= 0, "data 应该是数组");
-        assert!(query_response.data.len() >= 0, "data 应该是数组");
+        // 验证 data 是数组格式（len() 返回 usize 恒 >= 0，此处仅验证字段存在）
+        let _ = &create_response.data;
+        let _ = &query_response.data;
     }
 
     /// 测试错误响应包含必要字段
@@ -1489,7 +1473,7 @@ mod view_operations_edge_cases {
         let req = DsqpRequest {
             operation: DsqpOperation::QueryView,
             table: "test_table".to_string(),
-            data: json!({"view_name": ""}).into(),
+            data: json!({"view_name": ""}),
             ..Default::default()
         };
 

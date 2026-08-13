@@ -62,7 +62,6 @@ fn make_user_values(id: i64) -> HashMap<String, serde_json::Value> {
 }
 
 /// 插件层 create_persistent_backend 应返回 Ok 且后端功能正常。
-///
 /// W4 审计补救前，此方法返回 Err（P6.R16 设计决策）。
 /// 修复后应返回 Ok，且返回的后端可执行 create_table + insert + scan。
 #[test]

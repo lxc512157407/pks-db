@@ -219,9 +219,9 @@ impl DsqpExecutor {
                     .and_then(|v| v.as_str())
             };
 
-            if let Some(text) = text {
-                if !text.is_empty() {
-                    if let Ok(mgr) = self.embed_manager().read() {
+            if let Some(text) = text
+                && !text.is_empty()
+                    && let Ok(mgr) = self.embed_manager().read() {
                         match mgr.try_embed(text) {
                             Ok(embedding) => {
                                 data.insert(
@@ -239,8 +239,6 @@ impl DsqpExecutor {
                             }
                         }
                     }
-                }
-            }
         }
     }
 }

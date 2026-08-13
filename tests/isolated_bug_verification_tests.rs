@@ -77,8 +77,7 @@ fn bug_verify_commit_after_commit_rejected() {
     assert!(begin_result.is_ok(), "Begin should succeed");
     let txn_id = begin_result
         .unwrap()
-        .data
-        .get(0)
+        .data.first()
         .and_then(|map| map.get("transaction_id"))
         .and_then(|v| v.as_str())
         .expect("transaction_id should exist")
@@ -131,8 +130,7 @@ fn bug_verify_rollback_after_commit_rejected() {
     assert!(begin_result.is_ok());
     let txn_id = begin_result
         .unwrap()
-        .data
-        .get(0)
+        .data.first()
         .and_then(|map| map.get("transaction_id"))
         .and_then(|v| v.as_str())
         .expect("transaction_id should exist")
@@ -192,8 +190,7 @@ fn bug_verify_double_rollback_rejected() {
     assert!(begin_result.is_ok());
     let txn_id = begin_result
         .unwrap()
-        .data
-        .get(0)
+        .data.first()
         .and_then(|map| map.get("transaction_id"))
         .and_then(|v| v.as_str())
         .expect("transaction_id should exist")

@@ -14,7 +14,6 @@
 use pks_db::engine::PksDb;
 use pks_db::entity::EntityDef;
 use pks_db::entity::field::{FieldDef, FieldType};
-use serde_json::json;
 use std::collections::HashMap;
 use tempfile::TempDir;
 
@@ -185,7 +184,7 @@ mod vector_boundary_tests {
         let storage = db.storage();
 
         // 测试不同维度
-        let dims = vec![3, 5, 10, 128, 256, 512];
+        let dims = [3, 5, 10, 128, 256, 512];
 
         for (i, dim) in dims.iter().enumerate() {
             let vector: Vec<f64> = (0..*dim).map(|x| x as f64 / *dim as f64).collect();

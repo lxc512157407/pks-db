@@ -447,7 +447,8 @@ proptest! {
         for (src, dst) in &edges {
             sketch.add_edge(src, dst, 1);
         }
-        prop_assert!(sketch.node_count() >= 0, "node_count 应非负");
+        // node_count() 返回 usize，天然 >= 0；proptest 主要验证 add_edge 不 panic
+        let _ = sketch.node_count();
     }
 
     /// top_nodes 不 panic（任意 k）

@@ -516,15 +516,12 @@ fn test_storage_atomic_inc_operation_isolated() {
     // 验证值已递增
     let row = backend.get(&table_name, 1).unwrap().unwrap();
 
-    match row.get("value") {
-        Some(CompactValue::F64(val)) => {
-            assert!(
-                (val - 110.0).abs() < 1.0,
-                "Value should be incremented to ~110, got {}",
-                val
-            );
-        }
-        _ => {}
+    if let Some(CompactValue::F64(val)) = row.get("value") {
+        assert!(
+            (val - 110.0).abs() < 1.0,
+            "Value should be incremented to ~110, got {}",
+            val
+        );
     }
 }
 
@@ -578,14 +575,11 @@ fn test_storage_atomic_mixed_operations_isolated() {
     // 验证结果
     let row = backend.get(&table_name, 1).unwrap().unwrap();
 
-    match row.get("value") {
-        Some(CompactValue::F64(val)) => {
-            assert!(
-                (val - 150.0).abs() < 1.0,
-                "Value should be incremented to ~150"
-            );
-        }
-        _ => {}
+    if let Some(CompactValue::F64(val)) = row.get("value") {
+        assert!(
+            (val - 150.0).abs() < 1.0,
+            "Value should be incremented to ~150"
+        );
     }
     assert_eq!(
         row.get("name"),

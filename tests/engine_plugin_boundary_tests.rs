@@ -1,3 +1,4 @@
+#![allow(clippy::cognitive_complexity)]
 //! engine/plugin 低优先级模块边界值与异常值测试（阶段 2 深度加固）
 //!
 //! 覆盖目标：

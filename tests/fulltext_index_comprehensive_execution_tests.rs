@@ -14,7 +14,6 @@
 use pks_db::engine::PksDb;
 use pks_db::entity::EntityDef;
 use pks_db::entity::field::{FieldDef, FieldType};
-use serde_json::json;
 use std::collections::HashMap;
 use tempfile::TempDir;
 
@@ -419,7 +418,7 @@ mod fulltext_search_scenario_tests {
         let storage = db.storage();
 
         // 插入包含特定关键词的文档
-        let keywords = vec!["rust", "programming", "language", "systems"];
+        let keywords = ["rust", "programming", "language", "systems"];
         for (i, keyword) in keywords.iter().enumerate() {
             let mut data_map = HashMap::new();
             data_map.insert("id".to_string(), serde_json::json!(i as i64 + 1));
@@ -452,12 +451,10 @@ mod fulltext_search_scenario_tests {
         let storage = db.storage();
 
         // 插入多语言文档
-        let languages = vec![
-            ("English", "Hello world"),
+        let languages = [("English", "Hello world"),
             ("中文", "你好世界"),
             ("日本語", "こんにちは"),
-            ("한국어", "안녕하세요"),
-        ];
+            ("한국어", "안녕하세요")];
 
         for (i, (lang, text)) in languages.iter().enumerate() {
             let mut data_map = HashMap::new();
@@ -489,12 +486,10 @@ mod fulltext_search_scenario_tests {
         let storage = db.storage();
 
         // 插入带标签的文档
-        let tags_list = vec![
-            "rust,database,storage",
+        let tags_list = ["rust,database,storage",
             "javascript,web,frontend",
             "python,ml,ai",
-            "go,backend,microservices",
-        ];
+            "go,backend,microservices"];
 
         for (i, tags) in tags_list.iter().enumerate() {
             let mut data_map = HashMap::new();

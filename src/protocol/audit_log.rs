@@ -263,18 +263,15 @@ impl AuditLogManager {
             .store(max_key.saturating_add(1), Ordering::SeqCst);
         // 恢复 last_hash：取 key 最大那条的 prev_hash（若存在）。
         // 仅需最后一条，不再排序全量行。
-        if max_key > 0 {
-            if let Ok(Some(last)) = storage.get(SYS_AUDIT_LOG, max_key) {
+        if max_key > 0
+            && let Ok(Some(last)) = storage.get(SYS_AUDIT_LOG, max_key) {
                 // storage.get 返回 Arc<Row>，row_to_entry 消费 Row，需解引用克隆。
-                if let Some(h) = row_to_entry((*last).clone()) {
-                    if let Some(hex) = &h.prev_hash {
-                        if let Ok(bytes) = hex_to_bytes32(hex) {
+                if let Some(h) = row_to_entry((*last).clone())
+                    && let Some(hex) = &h.prev_hash
+                        && let Ok(bytes) = hex_to_bytes32(hex) {
                             *self.last_hash.lock().unwrap() = bytes;
                         }
-                    }
-                }
             }
-        }
 
         // 2b. 恢复 head_hash（retention GC 的链首锚点）
         if let Some(ref rcfg) = retention {
@@ -365,7 +362,7 @@ impl AuditLogManager {
             return;
         }
         // 按 key 升序，保证哈希链顺序 = 写入时序
-        batch.sort_unstable_by(|a, b| a.key.cmp(&b.key));
+        batch.sort_unstable_by_key(|a| a.key);
         // 逐条链式计算 SM3
         {
             let mut prev = last_hash.lock().unwrap();
@@ -518,7 +515,7 @@ impl AuditLogManager {
             Err(_) => return vec![],
         };
         // 按 key 倒序（最新在前）
-        rows.sort_unstable_by(|a, b| b.key.cmp(&a.key));
+        rows.sort_unstable_by_key(|r| std::cmp::Reverse(r.key));
         rows.into_iter()
             .filter(|r| match table_filter {
                 Some(t) => row_field_str(r, fields::TABLE)
@@ -676,13 +673,13 @@ impl AuditLogManager {
         let cutoff_ts = make_cutoff_timestamp(cfg.retention_days);
         let rows = storage.scan(SYS_AUDIT_LOG)?;
         let mut sorted = rows;
-        sorted.sort_unstable_by(|a, b| a.key.cmp(&b.key));
+        sorted.sort_unstable_by_key(|a| a.key);
 
         // 识别超期记录：timestamp < cutoff_ts（ISO 8601 字典序 = 时间序）
         let expired: Vec<Row> = sorted
             .into_iter()
             .filter(|r| {
-                row_field_str(&r, fields::TIMESTAMP)
+                row_field_str(r, fields::TIMESTAMP)
                     .map(|ts| ts < cutoff_ts.as_str())
                     .unwrap_or(false)
             })
@@ -699,12 +696,11 @@ impl AuditLogManager {
         }
         let mut worm_data = Vec::new();
         for row in &expired {
-            if let Some(entry) = row_to_entry(row.clone()) {
-                if let Ok(line) = serde_json::to_string(&entry) {
+            if let Some(entry) = row_to_entry(row.clone())
+                && let Ok(line) = serde_json::to_string(&entry) {
                     worm_data.extend_from_slice(line.as_bytes());
                     worm_data.push(b'\n');
                 }
-            }
         }
         crate::storage::io_util::pks_sync_append(&archive_path, &worm_data)
             .map_err(|e| {
@@ -824,7 +820,7 @@ fn entry_to_row_values(item: AuditEntryWithKey) -> (i64, Vec<CompactValue>) {
 fn row_to_entry(row: Row) -> Option<AuditEntry> {
     let names = row.field_names;
     let vals = row.values;
-    let mut get = |name: &str| -> Option<&CompactValue> {
+    let get = |name: &str| -> Option<&CompactValue> {
         names
             .iter()
             .position(|n| n == name)

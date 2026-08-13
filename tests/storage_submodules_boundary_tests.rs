@@ -15,13 +15,11 @@
 //! 无法从集成测试直接调用，统一通过 `GroupCommitWal` 的 public API（write / write_async）
 //! 间接验证攒批、CRC、轮转、原子写入语义（铁律 17：优先通过 public API 间接测试）。
 
-use std::collections::HashMap;
 
 use proptest::prelude::*;
 use rstest::rstest;
 use tempfile::tempdir;
 
-use pks_db::protocol::DsqpResponse;
 use pks_db::storage::pax_incremental::delta::{
     BitPatch, decode_delta_payload, encode_delta_payload,
 };
@@ -29,7 +27,9 @@ use pks_db::storage::saga::{SagaExecutor, SagaJournalEntry, SagaStepResult};
 use pks_db::storage::secondary_index::{EqualityIndex, RangeIndex};
 use pks_db::storage::tokenizer::AdaptiveTokenizer;
 use pks_db::storage::wal::reader::crc32;
-use pks_db::storage::wal::{GroupCommitWal, WalConfig, WalEntry, WalOpType, WalReader};
+use pks_db::storage::wal::{
+    GroupCommitWal, TxnId, WalConfig, WalEntry, WalLsn, WalOpType, WalReader,
+};
 
 // ============================================================================
 // B. AdaptiveTokenizer / CooccurrenceEngine（tokenizer/adaptive.rs + cooccurrence.rs）
@@ -210,9 +210,9 @@ fn group_commit_wal_write_persists_readable_by_wal_reader() {
     // Act
     let lsn = wal
         .write(WalEntry::new(
-            0,
-            0,
-            0,
+            WalLsn::new(0),
+            TxnId::new(0),
+            WalLsn::new(0),
             WalOpType::Insert,
             "accounts".into(),
             42,
@@ -225,7 +225,7 @@ fn group_commit_wal_write_persists_readable_by_wal_reader() {
     let reader = WalReader::open(&path).expect("读回 WAL 失败");
     let entries: Vec<_> = reader.filter_map(|e| e.ok()).collect();
     assert_eq!(entries.len(), 1, "应读回恰好 1 条");
-    assert_eq!(entries[0].lsn, lsn, "读回 LSN 应与 write 返回值一致");
+    assert_eq!(entries[0].lsn.get(), lsn, "读回 LSN 应与 write 返回值一致");
     assert_eq!(entries[0].key, 42, "key 应保留");
     assert_eq!(entries[0].data, b"payload-xyz", "data 应保留");
 }
@@ -243,9 +243,9 @@ fn group_commit_wal_multiple_writes_preserve_order_on_disk() {
     for key in [1_i64, 2, 3] {
         let lsn = wal
             .write(WalEntry::new(
-                0,
-                0,
-                0,
+                WalLsn::new(0),
+                TxnId::new(0),
+                WalLsn::new(0),
                 WalOpType::Insert,
                 "t".into(),
                 key,
@@ -264,7 +264,7 @@ fn group_commit_wal_multiple_writes_preserve_order_on_disk() {
     assert_eq!(entries.len(), 3, "应读回 3 条");
     let read_keys: Vec<i64> = entries.iter().map(|e| e.key).collect();
     assert_eq!(read_keys, vec![1, 2, 3], "磁盘顺序应与写入一致");
-    let read_lsns: Vec<u64> = entries.iter().map(|e| e.lsn).collect();
+    let read_lsns: Vec<u64> = entries.iter().map(|e| e.lsn.get()).collect();
     assert_eq!(read_lsns, lsns, "LSN 应单调递增且与返回值一致");
 }
 
@@ -278,9 +278,9 @@ fn group_commit_wal_write_async_returns_lsn_without_blocking() {
 
     // Act
     let result = wal.write_async(WalEntry::new(
-        0,
-        0,
-        0,
+        WalLsn::new(0),
+        TxnId::new(0),
+        WalLsn::new(0),
         WalOpType::Insert,
         "t".into(),
         7,
@@ -304,9 +304,9 @@ fn group_commit_wal_current_lsn_advances_after_write() {
     // Act
     let _ = wal
         .write(WalEntry::new(
-            0,
-            0,
-            0,
+            WalLsn::new(0),
+            TxnId::new(0),
+            WalLsn::new(0),
             WalOpType::Insert,
             "t".into(),
             1,
@@ -330,9 +330,9 @@ fn group_commit_wal_empty_data_roundtrips_through_disk() {
     // Act
     let _ = wal
         .write(WalEntry::new(
-            0,
-            0,
-            0,
+            WalLsn::new(0),
+            TxnId::new(0),
+            WalLsn::new(0),
             WalOpType::Delete,
             "t".into(),
             -1,
@@ -387,7 +387,6 @@ fn saga_recover_empty_zero_byte_file_returns_empty() {
 }
 
 /// success 构造器对全部失败的步骤：completed_steps 应为 0。
-///
 /// SOURCE BUG (src/storage/saga/executor.rs:42): `success()` unconditionally
 /// sets `completed_steps = total` (= step_results.len()), ignoring individual
 /// `SagaStepResult.success` flags. This is inconsistent with

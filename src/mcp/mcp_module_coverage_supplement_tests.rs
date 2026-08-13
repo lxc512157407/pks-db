@@ -130,7 +130,6 @@ mod http_session_tests {
 /// 门控。未启用该 feature 时整个模块被排除编译，避免 E0425。
 #[cfg(all(test, feature = "http-server"))]
 mod http_sse_tests {
-    use super::*;
 
     /// 测试 SSE 事件格式化
     #[test]

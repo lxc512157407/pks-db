@@ -70,9 +70,9 @@ pub fn simd_cmp_i64(v: i64, target: i64, cmp: SimdCmp) -> bool {
 /// x86_64 SIMD 实现：AVX2 优先（一次 4 个 i64），回退 SSE2（一次 2 个）
 #[cfg(target_arch = "x86_64")]
 fn simd_filter_i64_slice(slice: &[i64], target: i64, cmp: SimdCmp) -> Vec<usize> {
-    use std::arch::x86_64::*;
+    
 
-    let len = slice.len();
+    let _len = slice.len();
     let mut matches = Vec::new();
 
     // AVX2 快路径
@@ -158,148 +158,69 @@ unsafe fn simd_filter_i64_sse2(
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn simd_cmp_mask_avx2(vals: std::arch::x86_64::__m256i, target: std::arch::x86_64::__m256i, cmp: SimdCmp) -> u32 {
+    #![allow(unused_unsafe)] // Edition 2024: target_feature fn body 已 unsafe，内部 unsafe 块被编译器视为冗余但 SSE intrinsics 仍需显式 unsafe 上下文
     use std::arch::x86_64::*;
-    unsafe {
-        // _mm256_movemask_epi8 每 lane 8 bit，右移 0/8/16/24 取最高位
-        let mask_bytes = match cmp {
-            SimdCmp::Eq => _mm256_movemask_epi8(_mm256_cmpeq_epi64(vals, target)),
-            SimdCmp::Gt => _mm256_movemask_epi8(_mm256_cmpgt_epi64(vals, target)),
-            SimdCmp::Lt => _mm256_movemask_epi8(_mm256_cmpgt_epi64(target, vals)),
-            SimdCmp::Ne => {
-                let eq = _mm256_cmpeq_epi64(vals, target);
-                // Ne = !Eq，取反后取低 8bit/lane
-                let not_eq = _mm256_xor_si256(eq, _mm256_set1_epi64x(-1i64));
-                _mm256_movemask_epi8(not_eq)
-            }
-            SimdCmp::Gte => {
-                let gt = _mm256_cmpgt_epi64(vals, target);
-                let eq = _mm256_cmpeq_epi64(vals, target);
-                _mm256_movemask_epi8(_mm256_or_si256(gt, eq))
-            }
-            SimdCmp::Lte => {
-                let lt = _mm256_cmpgt_epi64(target, vals);
-                let eq = _mm256_cmpeq_epi64(vals, target);
-                _mm256_movemask_epi8(_mm256_or_si256(lt, eq))
-            }
-        };
-        // 每个 lane 8 byte，最高位在 bit 7。检查每个 lane 是否命中
-        let mut bits = 0u32;
-        if (mask_bytes as u32) & (1 << 7) != 0 { bits |= 1; }
-        if (mask_bytes as u32) & (1 << 15) != 0 { bits |= 2; }
-        if (mask_bytes as u32) & (1 << 23) != 0 { bits |= 4; }
-        if (mask_bytes as u32) & (1 << 31) != 0 { bits |= 8; }
-        bits
-    }
+    // _mm256_movemask_epi8 每 lane 8 bit，右移 0/8/16/24 取最高位
+    let mask_bytes = unsafe { match cmp {
+        SimdCmp::Eq => _mm256_movemask_epi8(_mm256_cmpeq_epi64(vals, target)),
+        SimdCmp::Gt => _mm256_movemask_epi8(_mm256_cmpgt_epi64(vals, target)),
+        SimdCmp::Lt => _mm256_movemask_epi8(_mm256_cmpgt_epi64(target, vals)),
+        SimdCmp::Ne => {
+            let eq = _mm256_cmpeq_epi64(vals, target);
+            // Ne = !Eq，取反后取低 8bit/lane
+            let not_eq = _mm256_xor_si256(eq, _mm256_set1_epi64x(-1i64));
+            _mm256_movemask_epi8(not_eq)
+        }
+        SimdCmp::Gte => {
+            let gt = _mm256_cmpgt_epi64(vals, target);
+            let eq = _mm256_cmpeq_epi64(vals, target);
+            _mm256_movemask_epi8(_mm256_or_si256(gt, eq))
+        }
+        SimdCmp::Lte => {
+            let lt = _mm256_cmpgt_epi64(target, vals);
+            let eq = _mm256_cmpeq_epi64(vals, target);
+            _mm256_movemask_epi8(_mm256_or_si256(lt, eq))
+        }
+    }};
+    // 每个 lane 8 byte，最高位在 bit 7。检查每个 lane 是否命中
+    let mut bits = 0u32;
+    if (mask_bytes as u32) & (1 << 7) != 0 { bits |= 1; }
+    if (mask_bytes as u32) & (1 << 15) != 0 { bits |= 2; }
+    if (mask_bytes as u32) & (1 << 23) != 0 { bits |= 4; }
+    if (mask_bytes as u32) & (1 << 31) != 0 { bits |= 8; }
+    bits
 }
 
 /// SSE2 比较掩码：返回低 2 位为 lane mask
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "sse2")]
 unsafe fn simd_cmp_mask_sse2(vals: std::arch::x86_64::__m128i, target: std::arch::x86_64::__m128i, cmp: SimdCmp) -> u32 {
+    #![allow(unused_unsafe)]
     use std::arch::x86_64::*;
-    unsafe {
-        let mask_bytes = match cmp {
-            SimdCmp::Eq => _mm_movemask_epi8(_mm_cmpeq_epi64(vals, target)),
-            SimdCmp::Gt => _mm_movemask_epi8(_mm_cmpgt_epi64(vals, target)),
-            SimdCmp::Lt => _mm_movemask_epi8(_mm_cmpgt_epi64(target, vals)),
-            SimdCmp::Ne => {
-                let eq = _mm_cmpeq_epi64(vals, target);
-                let not_eq = _mm_xor_si128(eq, _mm_set1_epi64x(-1i64));
-                _mm_movemask_epi8(not_eq)
-            }
-            SimdCmp::Gte => {
-                let gt = _mm_cmpgt_epi64(vals, target);
-                let eq = _mm_cmpeq_epi64(vals, target);
-                _mm_movemask_epi8(_mm_or_si128(gt, eq))
-            }
-            SimdCmp::Lte => {
-                let lt = _mm_cmpgt_epi64(target, vals);
-                let eq = _mm_cmpeq_epi64(vals, target);
-                _mm_movemask_epi8(_mm_or_si128(lt, eq))
-            }
-        };
-        let mut bits = 0u32;
-        if (mask_bytes as u32) & (1 << 7) != 0 { bits |= 1; }
-        if (mask_bytes as u32) & (1 << 15) != 0 { bits |= 2; }
-        bits
-    }
-}
-
-/// 非 x86_64 标量回退
-#[cfg(not(target_arch = "x86_64"))]
-fn simd_filter_i64_slice(slice: &[i64], target: i64, cmp: SimdCmp) -> Vec<usize> {
-    slice
-        .iter()
-        .enumerate()
-        .filter(|(_, v)| simd_cmp_i64(**v, target, cmp))
-        .map(|(i, _)| i)
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn make_slice() -> Vec<i64> {
-        vec![-100, -1, 0, 1, 42, 42, 100, 200, i64::MAX, i64::MIN, -42, 7]
-    }
-
-    #[test]
-    fn test_eq() {
-        let s = make_slice();
-        let m = simd_filter_i64_slice(&s, 42, SimdCmp::Eq);
-        assert_eq!(m, vec![4, 5]);
-    }
-
-    #[test]
-    fn test_ne() {
-        let s = make_slice();
-        let m = simd_filter_i64_slice(&s, 42, SimdCmp::Ne);
-        assert_eq!(m, vec![0, 1, 2, 3, 6, 7, 8, 9, 10, 11]);
-    }
-
-    #[test]
-    fn test_gt() {
-        let s = make_slice();
-        let m = simd_filter_i64_slice(&s, 42, SimdCmp::Gt);
-        assert_eq!(m, vec![6, 7, 8]); // 100, 200, MAX
-    }
-
-    #[test]
-    fn test_gte() {
-        let s = make_slice();
-        let m = simd_filter_i64_slice(&s, 42, SimdCmp::Gte);
-        assert_eq!(m, vec![4, 5, 6, 7, 8]); // 42, 42, 100, 200, MAX
-    }
-
-    #[test]
-    fn test_lt() {
-        let s = make_slice();
-        let m = simd_filter_i64_slice(&s, 0, SimdCmp::Lt);
-        assert_eq!(m, vec![0, 1, 9, 10]); // -100, -1, MIN, -42
-    }
-
-    #[test]
-    fn test_lte() {
-        let s = make_slice();
-        let m = simd_filter_i64_slice(&s, 0, SimdCmp::Lte);
-        assert_eq!(m, vec![0, 1, 2, 9, 10]); // -100, -1, 0, MIN, -42
-    }
-
-    #[test]
-    fn test_tail_handling() {
-        // 5 elements → AVX2 处理前 4，标量尾部 1
-        let s = vec![1i64, 2, 3, 4, 5];
-        let m = simd_filter_i64_slice(&s, 3, SimdCmp::Gte);
-        assert_eq!(m, vec![2, 3, 4]);
-    }
-
-    #[test]
-    fn test_empty() {
-        let s: Vec<i64> = vec![];
-        let m = simd_filter_i64_slice(&s, 42, SimdCmp::Eq);
-        assert!(m.is_empty());
-    }
+    let mask_bytes = unsafe { match cmp {
+        SimdCmp::Eq => _mm_movemask_epi8(_mm_cmpeq_epi64(vals, target)),
+        SimdCmp::Gt => _mm_movemask_epi8(_mm_cmpgt_epi64(vals, target)),
+        SimdCmp::Lt => _mm_movemask_epi8(_mm_cmpgt_epi64(target, vals)),
+        SimdCmp::Ne => {
+            let eq = _mm_cmpeq_epi64(vals, target);
+            let not_eq = _mm_xor_si128(eq, _mm_set1_epi64x(-1i64));
+            _mm_movemask_epi8(not_eq)
+        }
+        SimdCmp::Gte => {
+            let gt = _mm_cmpgt_epi64(vals, target);
+            let eq = _mm_cmpeq_epi64(vals, target);
+            _mm_movemask_epi8(_mm_or_si128(gt, eq))
+        }
+        SimdCmp::Lte => {
+            let lt = _mm_cmpgt_epi64(target, vals);
+            let eq = _mm_cmpeq_epi64(vals, target);
+            _mm_movemask_epi8(_mm_or_si128(lt, eq))
+        }
+    }};
+    let mut bits = 0u32;
+    if (mask_bytes as u32) & (1 << 7) != 0 { bits |= 1; }
+    if (mask_bytes as u32) & (1 << 15) != 0 { bits |= 2; }
+    bits
 }
 
 /// 从 filters 中提取 key 范围条件 ($gt, $gte, $lt, $lte)
@@ -448,5 +369,82 @@ pub fn apply_atomic_op(current: &ColumnValue, op: &Value) -> ColumnValue {
             }
         }
         _ => json_to_column_value(op),
+    }
+}
+
+/// 非 x86_64 标量回退
+#[cfg(not(target_arch = "x86_64"))]
+fn simd_filter_i64_slice(slice: &[i64], target: i64, cmp: SimdCmp) -> Vec<usize> {
+    slice
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| simd_cmp_i64(**v, target, cmp))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_slice() -> Vec<i64> {
+        vec![-100, -1, 0, 1, 42, 42, 100, 200, i64::MAX, i64::MIN, -42, 7]
+    }
+
+    #[test]
+    fn test_eq() {
+        let s = make_slice();
+        let m = simd_filter_i64_slice(&s, 42, SimdCmp::Eq);
+        assert_eq!(m, vec![4, 5]);
+    }
+
+    #[test]
+    fn test_ne() {
+        let s = make_slice();
+        let m = simd_filter_i64_slice(&s, 42, SimdCmp::Ne);
+        assert_eq!(m, vec![0, 1, 2, 3, 6, 7, 8, 9, 10, 11]);
+    }
+
+    #[test]
+    fn test_gt() {
+        let s = make_slice();
+        let m = simd_filter_i64_slice(&s, 42, SimdCmp::Gt);
+        assert_eq!(m, vec![6, 7, 8]); // 100, 200, MAX
+    }
+
+    #[test]
+    fn test_gte() {
+        let s = make_slice();
+        let m = simd_filter_i64_slice(&s, 42, SimdCmp::Gte);
+        assert_eq!(m, vec![4, 5, 6, 7, 8]); // 42, 42, 100, 200, MAX
+    }
+
+    #[test]
+    fn test_lt() {
+        let s = make_slice();
+        let m = simd_filter_i64_slice(&s, 0, SimdCmp::Lt);
+        assert_eq!(m, vec![0, 1, 9, 10]); // -100, -1, MIN, -42
+    }
+
+    #[test]
+    fn test_lte() {
+        let s = make_slice();
+        let m = simd_filter_i64_slice(&s, 0, SimdCmp::Lte);
+        assert_eq!(m, vec![0, 1, 2, 9, 10]); // -100, -1, 0, MIN, -42
+    }
+
+    #[test]
+    fn test_tail_handling() {
+        // 5 elements → AVX2 处理前 4，标量尾部 1
+        let s = vec![1i64, 2, 3, 4, 5];
+        let m = simd_filter_i64_slice(&s, 3, SimdCmp::Gte);
+        assert_eq!(m, vec![2, 3, 4]);
+    }
+
+    #[test]
+    fn test_empty() {
+        let s: Vec<i64> = vec![];
+        let m = simd_filter_i64_slice(&s, 42, SimdCmp::Eq);
+        assert!(m.is_empty());
     }
 }

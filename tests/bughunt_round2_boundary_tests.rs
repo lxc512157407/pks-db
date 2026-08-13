@@ -15,9 +15,9 @@ use serde_json::Value;
 // 1. BloomFilter — from_raw 边界/异常测试
 // =========================================================================
 
-/// BUG: from_raw 允许 bits 数组容量不足 num_bits 所需，
-/// 导致 insert 时静默跳过越界 word，might_contain 返回 false，
-/// 违反 Bloom Filter 零假阴性不变量。
+// BUG: from_raw 允许 bits 数组容量不足 num_bits 所需，
+// 导致 insert 时静默跳过越界 word，might_contain 返回 false，
+// 违反 Bloom Filter 零假阴性不变量。
 #[test]
 fn bughunt_bloom_from_raw_undersized_bits_false_negative() {
     // Arrange: num_bits=200 需要 ceil(200/64)=4 个 u64 word
@@ -37,9 +37,9 @@ fn bughunt_bloom_from_raw_undersized_bits_false_negative() {
     );
 }
 
-/// BUG: from_raw 传入空 bits 数组但 num_bits > 0
-/// 所有 insert 操作静默失败（word 永远越界），
-/// count 递增但无位被设置
+// BUG: from_raw 传入空 bits 数组但 num_bits > 0
+// 所有 insert 操作静默失败（word 永远越界），
+// count 递增但无位被设置
 #[test]
 fn bughunt_bloom_from_raw_empty_bits_with_nonzero_numbits() {
     // Arrange: 空 bits 但 num_bits=64
@@ -55,7 +55,7 @@ fn bughunt_bloom_from_raw_empty_bits_with_nonzero_numbits() {
     );
 }
 
-/// 边界：from_raw with num_bits=0 → 应回退到安全默认值
+// 边界：from_raw with num_bits=0 → 应回退到安全默认值
 #[test]
 fn bughunt_bloom_from_raw_zero_bits_fallback() {
     let bf = BloomFilter::from_raw(vec![], 0, 3, 5);
@@ -63,7 +63,7 @@ fn bughunt_bloom_from_raw_zero_bits_fallback() {
     assert!(bf.num_bits() >= 64, "num_bits=0 应回退到安全默认值 >= 64");
 }
 
-/// 边界：new with expected_items=0 → 不 panic
+// 边界：new with expected_items=0 → 不 panic
 #[test]
 fn bughunt_bloom_new_zero_expected_items() {
     let bf = BloomFilter::new(0, 0.01);
@@ -71,7 +71,7 @@ fn bughunt_bloom_new_zero_expected_items() {
     assert!(bf.num_hashes() >= 1);
 }
 
-/// 边界：new with fp_rate=0.0 → clamp 到最小值
+// 边界：new with fp_rate=0.0 → clamp 到最小值
 #[test]
 fn bughunt_bloom_new_zero_fp_rate() {
     let mut bf = BloomFilter::new(100, 0.0);
@@ -80,7 +80,7 @@ fn bughunt_bloom_new_zero_fp_rate() {
     assert!(bf.might_contain(b"test"));
 }
 
-/// 边界：new with fp_rate > 0.5 → clamp 到最大值
+// 边界：new with fp_rate > 0.5 → clamp 到最大值
 #[test]
 fn bughunt_bloom_new_fp_rate_above_half() {
     let mut bf = BloomFilter::new(100, 0.99);
@@ -88,7 +88,7 @@ fn bughunt_bloom_new_fp_rate_above_half() {
     assert!(bf.might_contain(b"test"));
 }
 
-/// 边界：new with fp_rate negative → clamp
+// 边界：new with fp_rate negative → clamp
 #[test]
 fn bughunt_bloom_new_negative_fp_rate() {
     let mut bf = BloomFilter::new(100, -1.0);
@@ -96,7 +96,7 @@ fn bughunt_bloom_new_negative_fp_rate() {
     assert!(bf.might_contain(b"test"));
 }
 
-/// 边界：插入空 key → 零假阴性不变量
+// 边界：插入空 key → 零假阴性不变量
 #[test]
 fn bughunt_bloom_empty_key_invariant() {
     let mut bf = BloomFilter::new(100, 0.01);
@@ -107,7 +107,7 @@ fn bughunt_bloom_empty_key_invariant() {
     );
 }
 
-/// 边界：超长 key（10KB）→ 不 panic
+// 边界：超长 key（10KB）→ 不 panic
 #[test]
 fn bughunt_bloom_very_long_key() {
     let mut bf = BloomFilter::new(100, 0.01);
@@ -116,8 +116,8 @@ fn bughunt_bloom_very_long_key() {
     assert!(bf.might_contain(&long_key));
 }
 
-/// 边界：from_raw with num_hashes=0 → bit_index 使用 i=0，
-/// 可能导致所有 key 映射到同一位
+// 边界：from_raw with num_hashes=0 → bit_index 使用 i=0，
+// 可能导致所有 key 映射到同一位
 #[test]
 fn bughunt_bloom_from_raw_zero_hashes() {
     let mut bf = BloomFilter::from_raw(vec![0u64; 4], 256, 0, 0);
@@ -134,7 +134,7 @@ fn bughunt_bloom_from_raw_zero_hashes() {
     );
 }
 
-/// 不变量：大量插入后零假阴性
+// 不变量：大量插入后零假阴性
 #[test]
 fn bughunt_bloom_mass_insert_no_false_negative() {
     let mut bf = BloomFilter::new(1000, 0.01);
@@ -149,14 +149,14 @@ fn bughunt_bloom_mass_insert_no_false_negative() {
     }
 }
 
-/// 边界：estimated_fp_rate with count=0
+// 边界：estimated_fp_rate with count=0
 #[test]
 fn bughunt_bloom_estimated_fp_rate_empty() {
     let bf = BloomFilter::new(100, 0.01);
     assert_eq!(bf.estimated_fp_rate(), 0.0);
 }
 
-/// 边界：count 溢出 — 大量插入后 count 不溢出
+// 边界：count 溢出 — 大量插入后 count 不溢出
 #[test]
 fn bughunt_bloom_count_after_many_inserts() {
     let mut bf = BloomFilter::new(10, 0.01);
@@ -170,7 +170,7 @@ fn bughunt_bloom_count_after_many_inserts() {
 // 2. murmur3_64 — 哈希函数边界测试
 // =========================================================================
 
-/// 边界：空 key 不 panic
+// 边界：空 key 不 panic
 #[test]
 fn bughunt_murmur3_empty_key() {
     let h = murmur3_64(b"", 0);
@@ -178,7 +178,7 @@ fn bughunt_murmur3_empty_key() {
     assert_ne!(h, 0, "空 key 不应产生 0 哈希值（finalize 有非零常量保护）");
 }
 
-/// 边界：1 字节 key
+// 边界：1 字节 key
 #[test]
 fn bughunt_murmur3_single_byte() {
     let h = murmur3_64(b"a", 0);
@@ -186,7 +186,7 @@ fn bughunt_murmur3_single_byte() {
     assert_eq!(h, h2, "相同输入必须产生相同输出");
 }
 
-/// 边界：恰好 15 字节（只走 k2_tail + k1_tail 路径，不走 16 字节块）
+// 边界：恰好 15 字节（只走 k2_tail + k1_tail 路径，不走 16 字节块）
 #[test]
 fn bughunt_murmur3_15_bytes() {
     let key = [1u8; 15];
@@ -194,7 +194,7 @@ fn bughunt_murmur3_15_bytes() {
     assert_ne!(h, 0, "15 字节 key 不应产生 0");
 }
 
-/// 边界：恰好 16 字节（走一次完整块 + 无尾部）
+// 边界：恰好 16 字节（走一次完整块 + 无尾部）
 #[test]
 fn bughunt_murmur3_16_bytes() {
     let key = [1u8; 16];
@@ -203,7 +203,7 @@ fn bughunt_murmur3_16_bytes() {
     assert_eq!(h, h2);
 }
 
-/// 边界：恰好 8 字节（只走 k1_tail 路径）
+// 边界：恰好 8 字节（只走 k1_tail 路径）
 #[test]
 fn bughunt_murmur3_8_bytes() {
     let key = [0xFF; 8];
@@ -211,7 +211,7 @@ fn bughunt_murmur3_8_bytes() {
     assert_ne!(h, 0);
 }
 
-/// 边界：恰好 9 字节（走 k2_tail + k1_tail）
+// 边界：恰好 9 字节（走 k2_tail + k1_tail）
 #[test]
 fn bughunt_murmur3_9_bytes() {
     let key = [0xFF; 9];
@@ -219,7 +219,7 @@ fn bughunt_murmur3_9_bytes() {
     assert_ne!(h, 0);
 }
 
-/// 不变量：不同 seed 产生不同哈希
+// 不变量：不同 seed 产生不同哈希
 #[test]
 fn bughunt_murmur3_different_seeds_differ() {
     let key = b"test_key_for_seed_variation";
@@ -228,7 +228,7 @@ fn bughunt_murmur3_different_seeds_differ() {
     assert_ne!(h1, h2, "不同 seed 应产生不同哈希");
 }
 
-/// 不变量：相同输入确定性
+// 不变量：相同输入确定性
 #[test]
 fn bughunt_murmur3_determinism() {
     let key = b"deterministic_test";
@@ -241,8 +241,8 @@ fn bughunt_murmur3_determinism() {
 // 3. AerisFilter — query_range 算术溢出 BUG
 // =========================================================================
 
-/// BUG: query_range 中 (pred_high.max(0) + 1) 在 pred_high == i64::MAX 时溢出
-/// 构建一个 segment 使得 seg.k ≈ 1.0，这样 seg.k * high 接近 high 本身
+// BUG: query_range 中 (pred_high.max(0) + 1) 在 pred_high == i64::MAX 时溢出
+// 构建一个 segment 使得 seg.k ≈ 1.0，这样 seg.k * high 接近 high 本身
 #[test]
 fn bughunt_aeris_query_range_overflow_pred_high() {
     // Arrange: 使用连续整数 key 的 block，使线性模型 k ≈ 1.0
@@ -264,7 +264,7 @@ fn bughunt_aeris_query_range_overflow_pred_high() {
     );
 }
 
-/// BUG: 同上，但用一个大但非 MAX 的值
+// BUG: 同上，但用一个大但非 MAX 的值
 #[test]
 fn bughunt_aeris_query_range_large_high_value() {
     let mins = vec![0i64, 1000, 2000];
@@ -279,7 +279,7 @@ fn bughunt_aeris_query_range_large_high_value() {
     );
 }
 
-/// 边界：空 filter 上查询
+// 边界：空 filter 上查询
 #[test]
 fn bughunt_aeris_query_range_empty_filter() {
     let f = AerisFilter::new();
@@ -292,7 +292,7 @@ fn bughunt_aeris_query_range_empty_filter() {
     );
 }
 
-/// 边界：反转范围 low > high
+// 边界：反转范围 low > high
 #[test]
 fn bughunt_aeris_query_range_inverted() {
     let mins = vec![0i64, 100, 200];
@@ -307,7 +307,7 @@ fn bughunt_aeris_query_range_inverted() {
     assert!(result.len() <= 3, "反转范围查询不应返回超范围结果");
 }
 
-/// 边界：单块 filter 查询
+// 边界：单块 filter 查询
 #[test]
 fn bughunt_aeris_query_range_single_block() {
     let f = AerisFilter::build(vec![10i64], vec![20]);
@@ -318,7 +318,7 @@ fn bughunt_aeris_query_range_single_block() {
     assert!(result.contains(&0), "应在 block 0 中找到 [15, 18]");
 }
 
-/// 边界：查询负数范围
+// 边界：查询负数范围
 #[test]
 fn bughunt_aeris_query_range_negative_keys() {
     let mins = vec![-200i64, -100, 0, 100];
@@ -329,7 +329,7 @@ fn bughunt_aeris_query_range_negative_keys() {
     assert!(!result.is_empty(), "负数范围 [-150, -50] 应匹配到 block");
 }
 
-/// 边界：查询完全在范围外
+// 边界：查询完全在范围外
 #[test]
 fn bughunt_aeris_query_range_outside_all_blocks() {
     let mins = vec![100i64, 200, 300];
@@ -354,7 +354,7 @@ fn bughunt_aeris_query_range_outside_all_blocks() {
     );
 }
 
-/// 边界：add_block 增量更新
+// 边界：add_block 增量更新
 #[test]
 fn bughunt_aeris_add_block_then_query() {
     let mut f = AerisFilter::new();
@@ -372,14 +372,14 @@ fn bughunt_aeris_add_block_then_query() {
     );
 }
 
-/// 边界：build 时 mins 和 maxs 长度不一致 → assert panic
+// 边界：build 时 mins 和 maxs 长度不一致 → assert panic
 #[test]
 #[should_panic(expected = "B119")]
 fn bughunt_aeris_build_mismatched_lengths() {
     let _ = AerisFilter::build(vec![1i64, 2], vec![10i64]);
 }
 
-/// 边界：query_point 等同于 query_range(key, key)
+// 边界：query_point 等同于 query_range(key, key)
 #[test]
 fn bughunt_aeris_query_point_consistency() {
     let mins = vec![0i64, 100, 200];
@@ -394,7 +394,7 @@ fn bughunt_aeris_query_point_consistency() {
     );
 }
 
-/// 边界：所有 block 的 min == max（零宽 block）
+// 边界：所有 block 的 min == max（零宽 block）
 #[test]
 fn bughunt_aeris_zero_width_blocks() {
     let mins = vec![50i64, 100, 150];
@@ -409,7 +409,7 @@ fn bughunt_aeris_zero_width_blocks() {
     );
 }
 
-/// 边界：i64::MIN 作为 key
+// 边界：i64::MIN 作为 key
 #[test]
 fn bughunt_aeris_extreme_keys() {
     let mins = vec![i64::MIN, 0, i64::MAX - 100];
@@ -425,7 +425,7 @@ fn bughunt_aeris_extreme_keys() {
 // 4. field_security — mask_value 边界/异常测试
 // =========================================================================
 
-/// 边界：空字符串
+// 边界：空字符串
 #[test]
 fn bughunt_mask_empty_string() {
     let result = mask_value(&Value::String("".to_string()));
@@ -436,7 +436,7 @@ fn bughunt_mask_empty_string() {
     );
 }
 
-/// 边界：单字符
+// 边界：单字符
 #[test]
 fn bughunt_mask_single_char() {
     let result = mask_value(&Value::String("A".to_string()));
@@ -447,7 +447,7 @@ fn bughunt_mask_single_char() {
     );
 }
 
-/// 边界：两字符
+// 边界：两字符
 #[test]
 fn bughunt_mask_two_chars() {
     let result = mask_value(&Value::String("AB".to_string()));
@@ -458,7 +458,7 @@ fn bughunt_mask_two_chars() {
     );
 }
 
-/// 边界：三字符（保留首尾）
+// 边界：三字符（保留首尾）
 #[test]
 fn bughunt_mask_three_chars() {
     let result = mask_value(&Value::String("ABC".to_string()));
@@ -469,7 +469,7 @@ fn bughunt_mask_three_chars() {
     );
 }
 
-/// 边界：手机号 11 位数字
+// 边界：手机号 11 位数字
 #[test]
 fn bughunt_mask_phone_number() {
     let result = mask_value(&Value::String("13812345678".to_string()));
@@ -480,7 +480,7 @@ fn bughunt_mask_phone_number() {
     );
 }
 
-/// 边界：10 位数字（不是手机号，走通用规则）
+// 边界：10 位数字（不是手机号，走通用规则）
 #[test]
 fn bughunt_mask_10_digits_not_phone() {
     let result = mask_value(&Value::String("1234567890".to_string()));
@@ -492,7 +492,7 @@ fn bughunt_mask_10_digits_not_phone() {
     );
 }
 
-/// 边界：12 位数字（不是手机号）
+// 边界：12 位数字（不是手机号）
 #[test]
 fn bughunt_mask_12_digits_not_phone() {
     let result = mask_value(&Value::String("123456789012".to_string()));
@@ -503,7 +503,7 @@ fn bughunt_mask_12_digits_not_phone() {
     );
 }
 
-/// 边界：身份证 18 位
+// 边界：身份证 18 位
 #[test]
 fn bughunt_mask_id_card() {
     let result = mask_value(&Value::String("110101199001011234".to_string()));
@@ -514,7 +514,7 @@ fn bughunt_mask_id_card() {
     );
 }
 
-/// 边界：身份证 18 位最后一位是 X
+// 边界：身份证 18 位最后一位是 X
 #[test]
 fn bughunt_mask_id_card_with_x() {
     let result = mask_value(&Value::String("11010119900101123X".to_string()));
@@ -525,7 +525,7 @@ fn bughunt_mask_id_card_with_x() {
     );
 }
 
-/// 边界：17 位数字（不是身份证）
+// 边界：17 位数字（不是身份证）
 #[test]
 fn bughunt_mask_17_digits_not_id() {
     let result = mask_value(&Value::String("12345678901234567".to_string()));
@@ -537,8 +537,8 @@ fn bughunt_mask_17_digits_not_id() {
     );
 }
 
-/// BUG: 邮箱 domain 只有 "@"（长度=1）
-/// 当 local 部分 > 2 字符时，返回值丢失了 '@'
+// BUG: 邮箱 domain 只有 "@"（长度=1）
+// 当 local 部分 > 2 字符时，返回值丢失了 '@'
 #[test]
 fn bughunt_mask_email_invalid_domain_short_local() {
     // "ab@" → domain.len()=1, local.chars().count()=2 → 返回 "****"
@@ -550,8 +550,8 @@ fn bughunt_mask_email_invalid_domain_short_local() {
     );
 }
 
-/// BUG: 邮箱 domain 只有 "@"，local > 2 字符
-/// 返回值丢失了 '@' 符号
+// BUG: 邮箱 domain 只有 "@"，local > 2 字符
+// 返回值丢失了 '@' 符号
 #[test]
 fn bughunt_mask_email_invalid_domain_long_local() {
     // "abc@" → domain.len()=1, local.chars().count()=3 > 2
@@ -563,7 +563,7 @@ fn bughunt_mask_email_invalid_domain_long_local() {
     assert!(masked.contains('*'), "掩码值应包含 *: got {}", masked);
 }
 
-/// 边界：正常邮箱
+// 边界：正常邮箱
 #[test]
 fn bughunt_mask_email_normal() {
     let result = mask_value(&Value::String("test@example.com".to_string()));
@@ -580,7 +580,7 @@ fn bughunt_mask_email_normal() {
     );
 }
 
-/// 边界：邮箱 local=1 字符
+// 边界：邮箱 local=1 字符
 #[test]
 fn bughunt_mask_email_single_char_local() {
     let result = mask_value(&Value::String("a@example.com".to_string()));
@@ -597,7 +597,7 @@ fn bughunt_mask_email_single_char_local() {
     );
 }
 
-/// 边界：邮箱空 local
+// 边界：邮箱空 local
 #[test]
 fn bughunt_mask_email_empty_local() {
     let result = mask_value(&Value::String("@example.com".to_string()));
@@ -611,7 +611,7 @@ fn bughunt_mask_email_empty_local() {
     );
 }
 
-/// 边界：Unicode 字符串
+// 边界：Unicode 字符串
 #[test]
 fn bughunt_mask_unicode_string() {
     let result = mask_value(&Value::String("你好世界Hello".to_string()));
@@ -623,7 +623,7 @@ fn bughunt_mask_unicode_string() {
     );
 }
 
-/// 边界：Unicode 单字符
+// 边界：Unicode 单字符
 #[test]
 fn bughunt_mask_unicode_single_char() {
     let result = mask_value(&Value::String("你".to_string()));
@@ -634,7 +634,7 @@ fn bughunt_mask_unicode_single_char() {
     );
 }
 
-/// 边界：非字符串 Value → 原样返回
+// 边界：非字符串 Value → 原样返回
 #[test]
 fn bughunt_mask_non_string_value() {
     let num = serde_json::json!(42);
@@ -648,7 +648,7 @@ fn bughunt_mask_non_string_value() {
     assert_eq!(result, Value::Null);
 }
 
-/// 边界：多个 @ 符号的字符串
+// 边界：多个 @ 符号的字符串
 #[test]
 fn bughunt_mask_multiple_at_signs() {
     // find('@') 返回第一个 @ 的位置
@@ -660,7 +660,7 @@ fn bughunt_mask_multiple_at_signs() {
     assert!(masked.contains("*"), "多 @ 字符串应被掩码: got {}", masked);
 }
 
-/// 边界：只有 @ 符号
+// 边界：只有 @ 符号
 #[test]
 fn bughunt_mask_only_at_sign() {
     let result = mask_value(&Value::String("@".to_string()));
@@ -677,7 +677,7 @@ fn bughunt_mask_only_at_sign() {
 // 5. FieldBloomFilters — 边界测试
 // =========================================================================
 
-/// 边界：空 FieldBloomFilters 查询
+// 边界：空 FieldBloomFilters 查询
 #[test]
 fn bughunt_field_bloom_empty_query() {
     let fbf = FieldBloomFilters::new();
@@ -688,7 +688,7 @@ fn bughunt_field_bloom_empty_query() {
     );
 }
 
-/// 边界：插入后查询
+// 边界：插入后查询
 #[test]
 fn bughunt_field_bloom_insert_then_query() {
     let mut fbf = FieldBloomFilters::new();
@@ -696,7 +696,7 @@ fn bughunt_field_bloom_insert_then_query() {
     assert!(fbf.might_contain("name", "Alice"), "已插入的值应被检测到");
 }
 
-/// 边界：has_field
+// 边界：has_field
 #[test]
 fn bughunt_field_bloom_has_field() {
     let mut fbf = FieldBloomFilters::new();
@@ -705,7 +705,7 @@ fn bughunt_field_bloom_has_field() {
     assert!(fbf.has_field("name"));
 }
 
-/// 边界：get_or_create 返回可用的 filter
+// 边界：get_or_create 返回可用的 filter
 #[test]
 fn bughunt_field_bloom_get_or_create() {
     let mut fbf = FieldBloomFilters::new();

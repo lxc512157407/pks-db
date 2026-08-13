@@ -1,3 +1,4 @@
+#![allow(clippy::cognitive_complexity)]
 //! handlers_helpers.rs 补充覆盖率测试
 //!
 //! 对标 src/dsqp/server/handlers_helpers.rs：
@@ -116,7 +117,6 @@ fn schema_with_entity_returns_full_field_details() {
 }
 
 /// pks://schema 在表存在但 entity 查询失败时走 no_schema 分支。
-///
 /// 由于 get_entity 是引擎内部状态，正常路径下 create_table 后必能查到；
 /// 此测试用空数据库验证 list_tables 返回空数组时 schemas 也为空。
 #[test]

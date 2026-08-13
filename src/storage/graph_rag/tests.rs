@@ -4,7 +4,6 @@ use std::collections::{HashMap, HashSet};
 
 use super::*;
 use super::gnn_search::entity_hash;
-use super::engine_build::build_entity_community_map;
 use super::rerank::has_path;
 use super::super::kg_reasoner::{KnowledgeGraph, Triple};
 use super::super::graph_stream::HourglassSketch;

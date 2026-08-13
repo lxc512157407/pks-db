@@ -167,19 +167,19 @@ fn generate_session_id_has_correct_format() {
         id
     );
     assert_eq!(parts[0], "mcp", "第一段应为 mcp");
-    for i in 1..=4 {
+    for (i, part) in parts.iter().enumerate().skip(1).take(4) {
         assert_eq!(
-            parts[i].len(),
+            part.len(),
             8,
             "第 {} 段 hex 应为 8 字符，实际: {}",
             i,
-            parts[i]
+            part
         );
         assert!(
-            parts[i].chars().all(|c| c.is_ascii_hexdigit()),
+            part.chars().all(|c| c.is_ascii_hexdigit()),
             "第 {} 段应全为 hex 字符，实际: {}",
             i,
-            parts[i]
+            part
         );
     }
 }

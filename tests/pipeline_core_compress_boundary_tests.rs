@@ -211,7 +211,7 @@ fn rle_compressor_compress_partial_repeats() {
     let compressor = RleCompressor::new();
     let input = vec![0x41; 10] // 10 个 'A'
         .into_iter()
-        .chain((0..20).map(|x| x)) // 20 个不重复字节
+        .chain(0..20) // 20 个不重复字节
         .collect::<Vec<u8>>();
 
     // Act

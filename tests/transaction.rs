@@ -1,5 +1,4 @@
 /// 事务测试
-///
 /// 覆盖 begin/commit/rollback 以及快照恢复
 use pks_db::entity::EntityDef;
 use pks_db::storage::bitcask_backend::BitcaskBackend;

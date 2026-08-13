@@ -20,7 +20,7 @@ pub struct CohereEmbeddingPlugin {
 
 impl CohereEmbeddingPlugin {
     /// 从配置创建插件
-    pub fn from_config(config: &EmbeddingPluginConfig) -> Self {
+    pub fn from_config(_config: &EmbeddingPluginConfig) -> Self {
         Self {
             dimension: 1024,
             #[cfg(feature = "remote-embed")]

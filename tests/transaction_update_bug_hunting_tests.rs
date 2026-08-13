@@ -452,9 +452,8 @@ fn concurrent_update_same_record() {
 
     let mut success_count = 0;
     for update in update_requests {
-        match db.execute(&update) {
-            Ok(_) => success_count += 1,
-            Err(_) => {} // 记录失败但继续
+        if db.execute(&update).is_ok() {
+            success_count += 1;
         }
     }
 
@@ -491,10 +490,7 @@ fn rapid_insert_update_delete_cycle() {
 
     let mut success_count = 0;
     for op in operations {
-        match db.execute(&op) {
-            Ok(_) => success_count += 1,
-            Err(_) => {}
-        }
+        if db.execute(&op).is_ok() { success_count += 1 }
     }
 
     // 快速循环操作应该被正确处理

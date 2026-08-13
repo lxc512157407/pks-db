@@ -296,7 +296,7 @@ impl VectorStore {
         prefetch_window: usize,
     ) -> Result<HashMap<VectorId, Vec<f32>>, std::io::Error> {
         let mut result = HashMap::new();
-        let data_size = (self.dim * 4) as usize;
+        let data_size = self.dim * 4;
 
         // 单次打开文件句柄，全部分批读取复用
         let mut file = File::open(&self.path).await?;

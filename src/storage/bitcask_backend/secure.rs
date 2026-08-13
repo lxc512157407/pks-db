@@ -5,7 +5,7 @@
 use crate::error::PksResult;
 use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::secure_record::{open_record, seal_record};
-use crate::storage::secure_record::CryptoProvider;
+#[cfg(test)]
 use std::sync::Arc;
 
 impl BitcaskBackend {

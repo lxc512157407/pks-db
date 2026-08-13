@@ -88,8 +88,8 @@ fn translate_logical_array(map: &serde_json::Map<String, Value>, next_depth: usi
     // 这样元素中的数学运算符键（如 ">"/"<"/"="）也会被翻译成
     // "$gt"/"$lt"/"$eq"。原先只翻译 value，漏掉了 key。
     for logical in &["$and", "$or", "$nor"] {
-        if map.len() == 1 && map.contains_key(*logical) {
-            if let Some(arr) = map[*logical].as_array() {
+        if map.len() == 1 && map.contains_key(*logical)
+            && let Some(arr) = map[*logical].as_array() {
                 let new_arr: Vec<Value> = arr
                     .iter()
                     .map(|val| translate_filter_value(val, next_depth))
@@ -98,7 +98,6 @@ fn translate_logical_array(map: &serde_json::Map<String, Value>, next_depth: usi
                 new_map.insert((*logical).to_string(), Value::Array(new_arr));
                 return Some(Value::Object(new_map));
             }
-        }
     }
     None
 }

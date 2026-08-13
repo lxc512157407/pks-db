@@ -16,8 +16,6 @@ use pks_db::engine::entity_persist::clear_entity_schemas;
 use pks_db::engine::{PksDb, PksDbBuilder};
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use std::path::PathBuf;
-use tempfile::tempdir;
 
 // ============================================================================
 // 测试组 1：Entity 管理功能测试
@@ -105,8 +103,7 @@ mod entity_management_tests {
         // Act: 清空None路径（内存数据库）
         clear_entity_schemas(&None);
 
-        // Assert: 不应该panic
-        assert!(true, "None路径清空应该成功");
+        // Assert: 不应该panic（clear_entity_schemas 成功返回即通过）
     }
 
 
@@ -383,8 +380,7 @@ mod builder_api_tests {
             assert!(db.is_ok(), "每次Builder调用都应该成功");
         }
 
-        // Assert: 验证成功
-        assert!(true, "多次Builder调用应该成功");
+        // Assert: 验证成功（每次 build() 都返回 Ok 即通过）
     }
 }
 
@@ -411,12 +407,8 @@ mod config_operations_tests {
 
         let backup_result = db.execute(&backup_request);
 
-        // Assert: backup可能失败（内存数据库），但不应该panic
-        if backup_result.is_err() {
-            assert!(true, "内存数据库backup可能失败（预期）");
-        } else {
-            assert!(true, "Backup操作执行完成");
-        }
+        // Assert: backup可能失败（内存数据库），但不应该panic；结果丢弃即可
+        let _ = backup_result;
     }
 
     /// 测试：Metrics操作

@@ -348,8 +348,7 @@ impl ReplicatedWal {
         self.hook
             .on_batch_flushed(&[entry], self.default_ack_level)
             .map_err(|e| {
-                std::io::Error::new(
-                    std::io::ErrorKind::Other,
+                std::io::Error::other(
                     format!("Raft 复制失败: {}", e),
                 )
             })?;

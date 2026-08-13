@@ -56,7 +56,7 @@ fn run_mcp_mode(args: &[String]) -> bool {
 /// 5. serve_http（与存储节点同一 HTTP API，但读写经 RPC 透明转发）
 #[cfg(feature = "http-server")]
 fn run_compute_node_mode(args: &[String]) -> bool {
-    use pks_db::engine::PksDbBuilder;
+    
 
     let explicit = args.iter().any(|a| a == "--compute-node");
     let data_dir = parse_data_dir(args).or_else(|| std::env::var("PKS_DATA_DIR").ok());
@@ -106,100 +106,7 @@ fn run_compute_node_mode(args: &[String]) -> bool {
         if !is_compute {
             return false;
         }
-        if !cluster_cfg.enabled {
-            eprintln!("致命错误: 计算节点模式需 [cluster].enabled = true");
-            std::process::exit(1);
-        }
-
-        // 🟠-2（审计批次 03）：to_cluster_config 现返回 Result。
-        // 计算节点模式是显式分布式部署——节点地址解析失败属致命错误（拓扑不完整），
-        // 直接 exit(1) 而非静默降级。原实现 Some/None 二分支，现拆为 Ok(Some)/Ok(None)/Err 三分支。
-        let runtime_cluster = match cluster_cfg.to_cluster_config() {
-            Ok(Some(c)) => c,
-            Ok(None) => {
-                eprintln!("致命错误: [cluster] 未启用或配置不完整，无法进入计算节点模式");
-                std::process::exit(1);
-            }
-            Err(e) => {
-                eprintln!("致命错误: [cluster] 配置解析失败: {}", e);
-                std::process::exit(1);
-            }
-        };
-
-        // 构造 RPC 客户端（DSQP JSON over HTTP 转发到存储节点）
-        let rpc: std::sync::Arc<dyn pks_db::distributed::remote_backend::NodeRpcClient> =
-            std::sync::Arc::new(pks_db::distributed::grpc_node_client::GrpcNodeClient::new(
-                &runtime_cluster,
-            ));
-
-        // 构造分片路由器（按 [cluster].nodes 建默认 shard map）
-        use pks_db::distributed::shard_router::{
-            build_default_shard_map, ShardConfig, ShardRouter,
-        };
-        let shard_nodes: Vec<pks_db::distributed::types::NodeAddr> = runtime_cluster
-            .nodes
-            .iter()
-            .map(|n| pks_db::distributed::types::NodeAddr {
-                id: n.id,
-                rpc_addr: n.rpc_addr,
-                internal_addr: None,
-                rack_id: None,
-            })
-            .collect();
-        let shard_map = build_default_shard_map(4, &shard_nodes, runtime_cluster.replication.node_count);
-        let router = std::sync::Arc::new(ShardRouter::new(
-            std::sync::Arc::new(ShardConfig::default()),
-            shard_map,
-            Vec::new(),
-        ));
-
-        let mut builder = PksDbBuilder::memory().with_stateless_compute(rpc, router);
-        if let Some(ref dir) = data_dir {
-            builder = PksDbBuilder::persistent(dir).with_stateless_compute(
-                std::sync::Arc::new(pks_db::distributed::grpc_node_client::GrpcNodeClient::new(
-                    &runtime_cluster,
-                )),
-                std::sync::Arc::new(ShardRouter::new(
-                    std::sync::Arc::new(ShardConfig::default()),
-                    build_default_shard_map(4, &shard_nodes, runtime_cluster.replication.node_count),
-                    Vec::new(),
-                )),
-            );
-        }
-        // Phase 1b: 若配置启用，注入本地缓存（PaxBackend::memory() 纯内存，增量重放预热）
-        if cluster_cfg.compute_local_cache {
-            let local_cache = std::sync::Arc::new(pks_db::storage::pax_backend::PaxBackend::new());
-            builder = builder.with_compute_local_cache(local_cache);
-        }
-        let db = builder.build().unwrap_or_else(|e| {
-            eprintln!("致命错误: 构建计算节点失败: {}", e);
-            std::process::exit(1);
-        });
-
-        // 启动计算节点（增量重放预热缓存，若有 local_cache）
-        if let Some(cn) = db.compute_node() {
-            if let Err(e) = cn.start() {
-                tracing::warn!(error = %e, "计算节点 start 失败（继续服务，无缓存预热）");
-            }
-        }
-
-        eprintln!(
-            "PKS-DB v{} — Compute Node (stateless, forwards to storage nodes)",
-            pks_db::PKS_DB_VERSION
-        );
-        let rt = tokio::runtime::Runtime::new().unwrap_or_else(|e| {
-            eprintln!("致命错误: 创建 tokio runtime 失败: {}", e);
-            std::process::exit(1);
-        });
-        rt.block_on(async move {
-            pks_db::mcp::http::serve_http(db, addr)
-                .await
-                .unwrap_or_else(|e| {
-                    eprintln!("致命错误: HTTP server 启动失败: {}", e);
-                    std::process::exit(1);
-                });
-        });
-        return true;
+        run_distributed_compute_node(cluster_cfg, data_dir, addr)
     }
 
     #[cfg(not(feature = "distributed"))]
@@ -210,12 +117,118 @@ fn run_compute_node_mode(args: &[String]) -> bool {
     }
 }
 
+/// 分布式计算节点启动（run_compute_node_mode 辅助）
+#[cfg(feature = "http-server")]
+#[cfg(feature = "distributed")]
+fn run_distributed_compute_node(
+    cluster_cfg: pks_db::config::ClusterConfigSection,
+    data_dir: Option<String>,
+    addr: std::net::SocketAddr,
+) -> bool {
+    use pks_db::engine::PksDbBuilder;
+
+    if !cluster_cfg.enabled {
+        eprintln!("致命错误: 计算节点模式需 [cluster].enabled = true");
+        std::process::exit(1);
+    }
+
+    // 🟠-2（审计批次 03）：to_cluster_config 现返回 Result。
+    // 计算节点模式是显式分布式部署——节点地址解析失败属致命错误（拓扑不完整），
+    // 直接 exit(1) 而非静默降级。原实现 Some/None 二分支，现拆为 Ok(Some)/Ok(None)/Err 三分支。
+    let runtime_cluster = match cluster_cfg.to_cluster_config() {
+        Ok(Some(c)) => c,
+        Ok(None) => {
+            eprintln!("致命错误: [cluster] 未启用或配置不完整，无法进入计算节点模式");
+            std::process::exit(1);
+        }
+        Err(e) => {
+            eprintln!("致命错误: [cluster] 配置解析失败: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    // 构造 RPC 客户端（DSQP JSON over HTTP 转发到存储节点）
+    let rpc: std::sync::Arc<dyn pks_db::distributed::remote_backend::NodeRpcClient> =
+        std::sync::Arc::new(pks_db::distributed::grpc_node_client::GrpcNodeClient::new(
+            &runtime_cluster,
+        ));
+
+    // 构造分片路由器（按 [cluster].nodes 建默认 shard map）
+    use pks_db::distributed::shard_router::{
+        build_default_shard_map, ShardConfig, ShardRouter,
+    };
+    let shard_nodes: Vec<pks_db::distributed::types::NodeAddr> = runtime_cluster
+        .nodes
+        .iter()
+        .map(|n| pks_db::distributed::types::NodeAddr {
+            id: n.id,
+            rpc_addr: n.rpc_addr,
+            internal_addr: None,
+            rack_id: None,
+        })
+        .collect();
+    let shard_map = build_default_shard_map(4, &shard_nodes, runtime_cluster.replication.node_count);
+    let router = std::sync::Arc::new(ShardRouter::new(
+        std::sync::Arc::new(ShardConfig::default()),
+        shard_map,
+        Vec::new(),
+    ));
+
+    let mut builder = PksDbBuilder::memory().with_stateless_compute(rpc, router);
+    if let Some(ref dir) = data_dir {
+        builder = PksDbBuilder::persistent(dir).with_stateless_compute(
+            std::sync::Arc::new(pks_db::distributed::grpc_node_client::GrpcNodeClient::new(
+                &runtime_cluster,
+            )),
+            std::sync::Arc::new(ShardRouter::new(
+                std::sync::Arc::new(ShardConfig::default()),
+                build_default_shard_map(4, &shard_nodes, runtime_cluster.replication.node_count),
+                Vec::new(),
+            )),
+        );
+    }
+    // Phase 1b: 若配置启用，注入本地缓存（PaxBackend::memory() 纯内存，增量重放预热）
+    if cluster_cfg.compute_local_cache {
+        let local_cache = std::sync::Arc::new(pks_db::storage::pax_backend::PaxBackend::new());
+        builder = builder.with_compute_local_cache(local_cache);
+    }
+    let db = builder.build().unwrap_or_else(|e| {
+        eprintln!("致命错误: 构建计算节点失败: {}", e);
+        std::process::exit(1);
+    });
+
+    // 启动计算节点（增量重放预热缓存，若有 local_cache）
+    if let Some(cn) = db.compute_node()
+        && let Err(e) = cn.start() {
+            tracing::warn!(error = %e, "计算节点 start 失败（继续服务，无缓存预热）");
+        }
+
+    eprintln!(
+        "PKS-DB v{} — Compute Node (stateless, forwards to storage nodes)",
+        pks_db::PKS_DB_VERSION
+    );
+    let rt = tokio::runtime::Runtime::new().unwrap_or_else(|e| {
+        eprintln!("致命错误: 创建 tokio runtime 失败: {}", e);
+        std::process::exit(1);
+    });
+    rt.block_on(async move {
+        pks_db::mcp::http::serve_http(db, addr)
+            .await
+            .unwrap_or_else(|e| {
+                eprintln!("致命错误: HTTP server 启动失败: {}", e);
+                std::process::exit(1);
+            });
+    });
+    true
+}
+
 /// HTTP 服务器模式：启动 HTTP Server（三足鼎立架构）
 ///
 /// 架构说明：
 /// - POST /mcp  → AI Agent (MCP协议)
 /// - POST /dsqp → 机器/微服务 (DSQP直通)
 /// - POST /sql  → 人类/BI工具 (SQL分析)
+///
 /// 三者共享统一的内核执行器和缓存
 ///
 /// 持久化：通过 `--data-dir <path>` 或环境变量 `PKS_DATA_DIR` 指定数据目录。
@@ -270,8 +283,8 @@ fn run_server_mode(args: &[String]) -> bool {
     rt.block_on(async move {
         #[cfg(feature = "distributed")]
         {
-            if db.is_distributed() {
-                if let Some(dist_rt) = db.distributed() {
+            if db.is_distributed()
+                && let Some(dist_rt) = db.distributed() {
                     // D6: 安装 rebalance 触发器（后台线程检测到不均衡时回调）
                     dist_rt.install_rebalance_trigger();
                     // 启动后台任务（heartbeat + election tick + snapshot compaction）
@@ -284,7 +297,6 @@ fn run_server_mode(args: &[String]) -> bool {
                         dist_rt.start_raft_server();
                     }
                 }
-            }
         }
         pks_db::mcp::http::serve_http(db, addr)
             .await
@@ -301,7 +313,7 @@ fn run_server_mode(args: &[String]) -> bool {
 #[cfg(feature = "http-server")]
 fn parse_http_addr<'a>(http_arg: &'a str, args: &'a [String]) -> Option<&'a str> {
     if http_arg.contains('=') {
-        http_arg.splitn(2, '=').nth(1)
+        http_arg.split_once('=').map(|x| x.1)
     } else {
         args.iter()
             .position(|a| a == http_arg)

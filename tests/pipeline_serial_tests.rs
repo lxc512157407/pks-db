@@ -525,7 +525,7 @@ fn pipeline_continue_partial_success_with_warning() {
     // Assert — partial_success + warning
     assert_eq!(resp.status, "partial_success");
     assert!(!resp.warnings.is_empty(), "Continue 策略失败应生成 warning");
-    let warning_code = resp.warnings.first().and_then(|w| Some(w.code.as_str()));
+    let warning_code = resp.warnings.first().map(|w| w.code.as_str());
     assert_eq!(
         warning_code,
         Some("PIPELINE_STEP_FAILED"),

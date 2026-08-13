@@ -1,6 +1,5 @@
 use pks_db::PksError;
 /// 覆盖率驱动测试：src/protocol/validate.rs
-///
 /// 覆盖 validate_request / validate_request_default 的全部分支：
 /// - table 校验（空表名 + Metrics/Backup/Restore 跳过）
 /// - pagination limit/offset 边界（0/1/max/max+1/u64::MAX + offset 绝对上限）

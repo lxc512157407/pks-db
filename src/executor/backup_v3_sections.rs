@@ -241,13 +241,11 @@ impl DsqpExecutor {
         const PRIORITY_FIELDS: &[&str] =
             &["$text", "content", "text", "body", "description", "title"];
         for &field in PRIORITY_FIELDS {
-            if let Some(idx) = row.field_names.iter().position(|n| n == field) {
-                if let Some(v) = row.values.get(idx).and_then(|v| v.as_str()) {
-                    if !v.is_empty() {
+            if let Some(idx) = row.field_names.iter().position(|n| n == field)
+                && let Some(v) = row.values.get(idx).and_then(|v| v.as_str())
+                    && !v.is_empty() {
                         return Some(v);
                     }
-                }
-            }
         }
         None
     }

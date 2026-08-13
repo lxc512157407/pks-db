@@ -108,12 +108,11 @@ impl super::PksEngine {
     /// 读取当前 Journal 刷盘间隔（毫秒），取 active region 的值
     pub fn flush_interval_ms(&self) -> u64 {
         for meta in self.regions.metas() {
-            if meta.state != RegionState::Sealed {
-                if let Some(journal) = self.regions.get_journal(meta.id) {
+            if meta.state != RegionState::Sealed
+                && let Some(journal) = self.regions.get_journal(meta.id) {
                     let writer = journal.writer.lock();
                     return writer.flush_interval_ms;
                 }
-            }
         }
         0
     }

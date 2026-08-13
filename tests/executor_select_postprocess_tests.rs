@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 //! executor::select_postprocess 覆盖率驱动集成测试
 //!
 //! 覆盖 apply_sorting / apply_pagination / apply_projection / apply_security_filter /
@@ -269,7 +270,7 @@ fn select_with_fields_projection() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].get("name").and_then(|v| v.as_str()), Some("alice"));
     // age 和 score 不在投影列表中，不应出现
-    assert!(!rows[0].contains_key("age"), "age 不在投影列表中不应出现");
+    assert!(!rows[0].get("age").is_some(), "age 不在投影列表中不应出现");
 }
 
 // ============================================================
@@ -299,7 +300,7 @@ fn select_hidden_field_excluded_from_response() {
     // Assert — password 字段应被隐藏
     assert_eq!(rows.len(), 1);
     assert!(
-        !rows[0].contains_key("password"),
+        !rows[0].get("password").is_some(),
         "hidden 字段 password 不应出现在响应中"
     );
     assert_eq!(

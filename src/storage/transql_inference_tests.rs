@@ -675,8 +675,8 @@ fn custom_config_affects_similarity_threshold() {
     let mut engine = TransqlEngine::new(config);
 
     // Act — 略低于 1.0 的相似度
-    let _query = vec![1.0, 0.01];
-    let _result = vec![1.0, 0.0];
+    let _query = [1.0, 0.01];
+    let _result = [1.0, 0.0];
 
     // Assert — cosine ≈ 0.99995 < 0.99? 不，0.99995 > 0.99
     // 用更分散的向量

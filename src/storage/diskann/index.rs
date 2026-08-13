@@ -222,11 +222,10 @@ impl DiskAnnIndex {
         drop(file);
 
         // 3. sync 父目录（保证目录项更新持久化）
-        if let Some(parent) = path.parent() {
-            if let Ok(dir) = std::fs::File::open(parent) {
+        if let Some(parent) = path.parent()
+            && let Ok(dir) = std::fs::File::open(parent) {
                 let _ = dir.sync_all();
             }
-        }
 
         // 4. 原子 rename 覆盖目标
         std::fs::rename(&tmp_path, path)?;

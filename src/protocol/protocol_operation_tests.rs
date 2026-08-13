@@ -843,7 +843,7 @@ fn test_all_operation_names_match_display_output() {
 
     // 验证每个名称都有对应的 Display 输出
     for &name in &names {
-        let display_string = format!("{}", name);
+        let display_string = name.to_string();
         assert!(!display_string.is_empty());
     }
 }

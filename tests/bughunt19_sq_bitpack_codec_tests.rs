@@ -383,7 +383,7 @@ fn cil_empty_list() {
     assert!(cil.is_empty());
     assert_eq!(cil.len(), 0);
     assert!(cil.decompress().is_empty());
-    assert_eq!(cil.get(0), 0); // 越界返回 0
+    assert_eq!(cil.get(0), None); // 越界返回 None
 }
 
 #[test]
@@ -392,7 +392,7 @@ fn cil_single_element() {
     assert_eq!(cil.len(), 1);
     assert!(!cil.is_empty());
     assert_eq!(cil.decompress(), vec![42]);
-    assert_eq!(cil.get(0), 42);
+    assert_eq!(cil.get(0), Some(42));
 }
 
 #[test]
@@ -400,8 +400,8 @@ fn cil_all_identical() {
     let cil = CompressedIdList::compress(&[7, 7, 7, 7]);
     assert_eq!(cil.len(), 4);
     assert_eq!(cil.decompress(), vec![7, 7, 7, 7]);
-    assert_eq!(cil.get(0), 7);
-    assert_eq!(cil.get(3), 7);
+    assert_eq!(cil.get(0), Some(7));
+    assert_eq!(cil.get(3), Some(7));
 }
 
 #[test]
@@ -435,10 +435,10 @@ fn cil_u64_max_ids() {
 #[test]
 fn cil_get_out_of_bounds() {
     let cil = CompressedIdList::compress(&[10, 20, 30]);
-    assert_eq!(cil.get(0), 10);
-    assert_eq!(cil.get(2), 30);
-    assert_eq!(cil.get(3), 0); // 越界
-    assert_eq!(cil.get(100), 0); // 远越界
+    assert_eq!(cil.get(0), Some(10));
+    assert_eq!(cil.get(2), Some(30));
+    assert_eq!(cil.get(3), None); // 越界
+    assert_eq!(cil.get(100), None); // 远越界
 }
 
 #[test]
@@ -587,8 +587,8 @@ fn cil2_get_id_and_code() {
         (30u64, vec![0xCC]),
     ];
     let cil = CompressedInvertedList::compress(&entries);
-    assert_eq!(cil.get_id(0), 10);
-    assert_eq!(cil.get_id(2), 30);
+    assert_eq!(cil.get_id(0), Some(10));
+    assert_eq!(cil.get_id(2), Some(30));
     assert_eq!(cil.get_code(0), &[0xAA]);
     assert_eq!(cil.get_code(2), &[0xCC]);
 }

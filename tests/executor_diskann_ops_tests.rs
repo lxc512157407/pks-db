@@ -1,3 +1,4 @@
+#![allow(clippy::unnecessary_get_then_check)]
 //! executor/diskann_ops.rs coverage tests
 //!
 //! Targets: DsqpExecutor::execute_diskann_search - 100% reachable lines
@@ -226,9 +227,9 @@ fn search_response_has_expected_shape() {
         "data should have exactly one summary row"
     );
     let row = &resp.data[0];
-    assert!(row.contains_key("results"), "must contain results key");
+    assert!(row.get("results").is_some(), "must contain results key");
     assert!(
-        row.contains_key("total_found"),
+        row.get("total_found").is_some(),
         "must contain total_found key"
     );
     assert_eq!(row["total_found"], Value::from(0u64));
@@ -301,7 +302,6 @@ fn search_ignores_unrelated_request_fields() {
 // ============================================================
 
 /// 插入若干带 $vector 字段的行，触发 index_vector_if_present 写入 VectorStore。
-///
 /// 覆盖 build_diskann_from_vector_store 的 stores.get(table)=Some 分支
 /// （纯表名 store，对应 $vector 主字段）以及 index.build 调用。
 fn insert_vector_rows(executor: &DsqpExecutor, table: &str, vectors: &[Vec<f32>]) {
@@ -327,7 +327,6 @@ fn insert_vector_rows(executor: &DsqpExecutor, table: &str, vectors: &[Vec<f32>]
 }
 
 /// 插入带自定义多向量字段（$vector_emb）的行。
-///
 /// store key 为 "table::$vector_emb"，覆盖 build_diskann_from_vector_store
 /// 的 stores.get(table)=None 后退到前缀查找的分支。
 fn insert_multivector_rows(executor: &DsqpExecutor, table: &str, vectors: &[Vec<f32>]) {

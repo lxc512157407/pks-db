@@ -9,7 +9,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use prost::Message as ProstMessage;
 
 use crate::distributed::types::{ClusterConfig, NodeId};
 use crate::error::{PksError, PksResult};
@@ -110,7 +109,7 @@ impl NodeRpcClient for GrpcNodeClient {
             "table": table,
             "data": {
                 "key": key,
-                "values": values.iter().map(|v| compact_value_to_json(v)).collect::<Vec<_>>(),
+                "values": values.iter().map(compact_value_to_json).collect::<Vec<_>>(),
             }
         });
         let _ = self.send_dsqp(target, &body.to_string())?;
@@ -129,7 +128,7 @@ impl NodeRpcClient for GrpcNodeClient {
             "table": table,
             "data": {
                 "key": key,
-                "values": values.iter().map(|v| compact_value_to_json(v)).collect::<Vec<_>>(),
+                "values": values.iter().map(compact_value_to_json).collect::<Vec<_>>(),
             }
         });
         let _ = self.send_dsqp(target, &body.to_string())?;

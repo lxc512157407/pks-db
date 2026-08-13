@@ -49,7 +49,6 @@ fn make_user_entity(table: &str) -> EntityDef {
 }
 
 /// 创建内存 BitcaskBackend 并注册指定表名的用户实体
-///
 /// 注入 entity_graph 是为了修复 P4.R1 根因：storage 层的 get_field_names /
 /// deserialize_row_with_graph 依赖 entity_graph 才能读到字段定义。若不注入，
 /// create_table 仅创建命名空间，字段 schema 在存储层不可见，get/scan_projected
@@ -84,7 +83,6 @@ fn make_row(key: i64, data: &[(&str, serde_json::Value)]) -> Row {
 // ========================================================================
 
 /// CRUD-04: open_memory 是 BitcaskBackend 的无参构造入口（未实现 Default trait）。
-///
 /// 验证：返回的实例立即可用，list_tables 返回空 Vec（无预置命名空间）。
 #[test]
 fn open_memory_provides_default_equivalent_entry_point() {
@@ -119,7 +117,6 @@ fn open_memory_provides_default_equivalent_entry_point() {
 
 /// CRUD-13: 当表注册了 entity 时，get_field_names 返回的顺序应与 entity
 /// fields 定义顺序一致，而非 HashMap 插入顺序。
-///
 /// 间接测试 pub(crate) 的 get_field_names：通过 insert + get 验证存储行的
 /// field_names 与 entity 定义对齐。
 #[test]
@@ -152,7 +149,6 @@ fn get_field_names_aligns_with_entity_definition_order() {
 // ========================================================================
 
 /// CRUD-37: find_range_sorted 在无训练过的学习索引时应返回空 Vec。
-///
 /// 验证 API 可调用且默认行为安全（不 panic、返回空候选集）。
 #[test]
 fn find_range_sorted_returns_empty_without_trained_index() {
@@ -223,7 +219,6 @@ fn scan_projected_empty_fields_returns_all_columns() {
 // ========================================================================
 
 /// CRUD-60: filter_rows 中 $regex 过滤器正确匹配正则模式。
-///
 /// 预编译缓存是内部行为，此处验证匹配结果正确性（缓存命中与未命中行为一致）。
 #[test]
 fn filter_rows_regex_matches_prefix_pattern() {
