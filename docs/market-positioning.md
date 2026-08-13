@@ -552,6 +552,11 @@ PostgreSQL 是 30 年积累的成熟系统，在**复杂查询优化器（CBO）
 | **国密 SM2-SM9** | ❌ | ✅ SM2/SM3/SM4；SM9 [Partial] | PKS-DB 占优 |
 | **嵌入式部署（cargo add）** | ❌ | ✅ | PKS-DB 独家 |
 
+> **2026-08-13 补充**：上表中 PKS-DB 的 OLTP 数字（61ns/400ns）是**存储引擎裸微基准**
+> （直接 Bitcask memtable 命中），不含 DSQP 解析、校验、钩子等完整 `execute()` 链路。
+> 完整端到端实测（`dsqp_e2e_bench`）：单条 INSERT ~500ns、点查 SELECT ~900ns、单条 UPDATE ~400ns。
+> 仍然显著优于 PG 全链路 100µs，但差距从 1600× 收敛到 ~100-200×。
+
 **关键诚实说明**：
 
 | 原宣称 | 真相 |

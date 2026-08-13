@@ -1477,6 +1477,10 @@ v4.x ─── DiskANN 十亿级 + 多 GPU 批量配对                📋 远�
 ## v2.2 PAX 存储引擎基准测试（vs Bitcask vs emdb）
 
 > 2026-06-08 实测。N=10K 行，6 列。Release + LTO。
+>
+> ⚠️ **口径**：以下数字为**存储引擎微基准**（直接调用 PaxBackend/Bitcask API），
+> 不含 DSQP 解析、校验、RLS、钩子等 `PksDb::execute()` 完整链路开销。
+> 完整端到端吞吐见 `dsqp_e2e_bench`（单条 INSERT ~500ns / 批量 ~15M rows/s）。
 
 | 操作 | Bitcask | PAX | emdb | PAX vs Bitcask | PAX vs emdb |
 |------|---------|-----|------|----------------|-------------|

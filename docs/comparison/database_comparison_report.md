@@ -2,6 +2,18 @@
 
 > 测试日期: 2026-06-07 | 测试机: Windows x86_64 | pks-db v0.3.2
 
+> ⚠️ **口径说明（2026-08-13 补充）**
+>
+> 本报告的 pks-db 数字来自**存储层微基准**（直接调用 Bitcask API），
+> **不含 DSQP 解析、校验、钩子等完整 `PksDb::execute()` 链路开销**。
+>
+> 完整业务链路（DSQP → execute → 校验 → 存储 → 可读写）的诚实数字见
+> `cargo bench --features manual-bench --bench dsqp_e2e_bench`：
+> - 单条 INSERT 端到端 ~500ns / 批量 batch=1000 ~15M rows/s
+>
+> 竞品数据来自各项目公开文档/社区报告，**测试条件（数据集/硬件/编译选项）不完全一致**，
+> 以下跨库倍率仅供方向性参考，不作为绝对性能结论。
+
 ---
 
 ## 一、性能对比 (N=50,000 行, 4 字段: id/name/age/status)

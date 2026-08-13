@@ -1,7 +1,7 @@
 # PKS-DB 文档中心
 
 <p align="center">
-  <strong>AI Agent 原生嵌入式数据库 — 全球首个原生支持 DSQP 协议</strong>
+  <strong>AI Agent 原生嵌入式数据库 — DSQP 协议原生支持</strong>
 </p>
 
 <p align="center">
@@ -134,16 +134,22 @@ PKS-DB 是一款专为 AI Agent 设计的原生嵌入式数据库。它通过 **
 
 ## 📊 项目统计
 
-| 指标 | 数值 |
-|:---|:---|
-| MCP 协议版本 | 2025-11-25 |
-| DSQP 协议版本 | v1.5 |
-| 底层引擎数 | 60+ |
-| 存储模块 | 15+ |
-| 测试用例 | 865+ |
-| 查询延迟（10K 数据） | ~442µs |
-| 混合检索延迟（50K 数据） | ~2.4ms |
-| 加密开销 | 28 bytes/record |
+| 指标 | 数值 | 测量口径 |
+|:---|:---|:---|
+| MCP 协议版本 | 2025-11-25 | — |
+| DSQP 协议版本 | v1.5 | — |
+| 底层引擎数 | 60+ | — |
+| 存储模块 | 15+ | — |
+| 测试用例 | 865+ | — |
+| 单条 INSERT 延迟 | ~500ns | DSQP 端到端（含解析+校验+存储） |
+| 批量 INSERT 吞吐 | ~15M rows/s | DSQP 端到端 batch=1000 |
+| 混合检索延迟（50K 数据） | ~2.4ms | HNSW+BM25 RRF 融合 |
+| 加密开销 | 28 bytes/record | SM4-GCM |
+
+> **性能数字说明**：以上延迟/吞吐数字来自 `dsqp_e2e_bench`，
+> 测量的是 `PksDb::execute(DsqpRequest)` **完整业务链路**（DSQP 解析 → 校验/RLS/钩子 → 存储 → 可读写），
+> 内存模式（无 fsync/WAL 落盘）。
+> 运行方式：`cargo bench --features manual-bench --bench dsqp_e2e_bench -- --nocapture`
 
 ---
 
