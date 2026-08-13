@@ -8,8 +8,8 @@
 use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::storage::pks_backend::{CompactValue, Row};
 use datafusion::arrow::array::{
-    Array, ArrayRef, BinaryArray, BooleanArray, Date32Array, Float64Array, Int64Array, StringArray,
-    TimestampSecondArray,
+    Array, ArrayRef, BinaryArray, BooleanArray, Date32Array, Decimal128Array, Float64Array,
+    Int64Array, StringArray, TimestampSecondArray,
 };
 use datafusion::arrow::datatypes::{DataType, Field, Fields, Schema, SchemaRef};
 use datafusion::arrow::error::{ArrowError, Result as ArrowResult};
@@ -106,6 +106,77 @@ pub fn rows_to_record_batch(rows: &[Row], fields: &[FieldDef]) -> ArrowResult<Re
     RecordBatch::try_new(schema, columns)
 }
 
+/// 解析十进制字符串为 i128 unscaled integer。
+///
+/// 输入如 `"1234.56"`，scale=2 → 返回 `Some(123456)`。
+/// `"1234"` scale=2 → 返回 `Some(123400)`（末尾补 scale 个 0）。
+/// `"-12.3"` scale=2 → 返回 `Some(-1230)`。
+///
+/// - 小数位不足 scale → 右补 0
+/// - 小数位超出 scale → 截断（TPC-H / 金融数据正常使用不会触发）
+/// - 解析失败 → None（写入 Arrow null）
+fn parse_decimal_to_i128(s: &str, scale: u8) -> Option<i128> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let (sign, rest) = if let Some(stripped) = s.strip_prefix('-') {
+        (-1i128, stripped)
+    } else if let Some(stripped) = s.strip_prefix('+') {
+        (1i128, stripped)
+    } else {
+        (1i128, s)
+    };
+    let (int_part, frac_part) = match rest.split_once('.') {
+        Some((i, f)) => (i, f),
+        None => (rest, ""),
+    };
+    if int_part.is_empty() && frac_part.is_empty() {
+        return None;
+    }
+    // 整数部分（空则视为 0）
+    let int_val: i128 = if int_part.is_empty() {
+        0
+    } else {
+        i128::from_str_radix(int_part, 10).ok()?
+    };
+    // 小数部分：补齐或截断到 scale 位
+    let scale = scale as usize;
+    let frac_padded: String = if frac_part.len() >= scale {
+        frac_part[..scale].to_string()
+    } else {
+        let mut p = frac_part.to_string();
+        p.push_str(&"0".repeat(scale - frac_part.len()));
+        p
+    };
+    // 合并：int_val * 10^scale + frac_val
+    let frac_val: i128 = if frac_padded.is_empty() {
+        0
+    } else {
+        i128::from_str_radix(&frac_padded, 10).ok()?
+    };
+    let multiplier = 10i128.pow(frac_padded.len() as u32);
+    Some(sign * (int_val * multiplier + frac_val))
+}
+
+/// 将 i128 unscaled integer 按 scale 还原为可读十进制字符串。
+///
+/// `format_decimal_from_i128(123456, 2)` → `"1234.56"`
+/// `format_decimal_from_i128(123400, 2)` → `"1234.00"`
+/// `format_decimal_from_i128(-1230, 1)` → `"-123.0"`
+fn format_decimal_from_i128(raw: i128, scale: i8) -> String {
+    let scale = scale.max(0) as u32;
+    if scale == 0 {
+        return raw.to_string();
+    }
+    let sign = if raw < 0 { "-" } else { "" };
+    let abs = raw.unsigned_abs();
+    let divisor = 10u128.pow(scale);
+    let int_part = abs / divisor;
+    let frac_part = abs % divisor;
+    format!("{}{}.{:0width$}", sign, int_part, frac_part, width = scale as usize)
+}
+
 /// 按字段类型把一列 `CompactValue` 引用构建成 Arrow `ArrayRef`。
 fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> ArrayRef {
     // 🎯 辅助函数：解析UUID字符串为字节
@@ -191,13 +262,22 @@ fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> ArrayRef {
                 .collect();
             Arc::new(datafusion::arrow::array::TimestampSecondArray::from(v))
         }
-        FieldType::Decimal { .. } => {
-            // Decimal 类型暂时作为字符串存储
-            let v: Vec<Option<String>> = values
+        FieldType::Decimal { precision, scale } => {
+            // CompactValue 无 Decimal 变体——decimal 存为 CompactValue::String（如 "1234.56"）。
+            // 需解析为 i128 unscaled integer（去掉小数点，按 scale 补齐位数），
+            // 再构建 Decimal128Array，与 schema 声明的 DataType::Decimal128(p, s) 对齐。
+            // 注意：Arrow 的 scale 参数是 i8（可负，虽然 TPC-H 不用），需从 u8 转换。
+            let p = *precision;
+            let s_i8: i8 = *scale as i8;
+            let v: Vec<Option<i128>> = values
                 .iter()
-                .map(|opt| opt.map(|c| c.to_string()))
+                .map(|opt| opt.and_then(|c| parse_decimal_to_i128(&c.to_string(), *scale)))
                 .collect();
-            Arc::new(v.into_iter().collect::<StringArray>())
+            Arc::new(
+                Decimal128Array::from(v)
+                    .with_precision_and_scale(p, s_i8)
+                    .expect("precision/scale 在 FieldType::Decimal 约束内"),
+            )
         }
         FieldType::Enum { .. } => {
             // Enum 类型作为字符串存储
@@ -363,6 +443,11 @@ fn array_value_to_json(col: &dyn Array, i: usize) -> serde_json::Value {
         serde_json::json!(a.value(i))
     } else if let Some(a) = any.downcast_ref::<BinaryArray>() {
         serde_json::json!(a.value(i))
+    } else if let Some(a) = any.downcast_ref::<Decimal128Array>() {
+        // i128 unscaled → 按 scale 还原为可读字符串，保持精度（不走 f64 避免浮点误差）
+        let raw = a.value(i);
+        let scale = a.scale();
+        serde_json::json!(format_decimal_from_i128(raw, scale))
     } else {
         // 未知类型：兜底用 Debug 字符串，避免丢列
         serde_json::json!(format!("{:?}", col.data_type()))
