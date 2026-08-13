@@ -1,5 +1,22 @@
 # PKS-DB 更新日志
 
+## v0.9.1 (2026-08-13) — 性能基准诚实化 + ColumnarInsert 89x 性能修复
+
+### 性能修复
+- **ColumnarInsert 89x 提速**：`execute_columnar_insert` 逐行调 `insert_row`（每行 spawn rayon 构建 ColumnBlock）改为 `insert_batch`（一次性并行构建）。batch=1000 吞吐从 32K → 2.86M rows/s
+- **insert_row doc 标注**：单条场景用 insert_row（每条 flush 保证读可见性），批量场景用 insert_batch（rayon 一次性构建）
+
+### 性能基准（dsqp_e2e_bench，三写入路径公平对比）
+- **行写 Bitcask**：DSQP Insert batch=1000 → **15.6M rows/s**（端到端含 DSQP 解析+校验+存储）
+- **PAX 原生列写**：insert_many_typed 3列 batch=1000 → **1.8亿 rows/s**；25列 → **2100万 rows/s**
+- **ColumnarInsert（DSQP 列写）**：batch=1000 → 2.86M rows/s（端到端含校验+类型转换）
+- 列数-吞吐曲线：3列=1.8亿 / 10列=3300万 / 25列=2100万 / 50列=1680万 / 100列=631万
+
+### 文档诚实化
+- 7 个文档加测量口径说明（微基准 vs 端到端），引用 dsqp_e2e_bench 可复现数字
+- ROADMAP1 "比传统数据库快 10-100 倍" → 架构差异说明 + 实测数字
+- market-positioning PG 对比差距从 1600× 收敛到诚实但仍然亮眼的 ~100-200×
+
 ## v0.9.0 (2026-08-13) — 开源就绪：插件体系 + 国密 + 分布式 + 空间/图查询 + CI 加固
 
 > 本版本是开源发布前的里程碑版本。涵盖插件优先架构确立、国密 feature 化、

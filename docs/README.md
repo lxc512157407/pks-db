@@ -142,14 +142,21 @@ PKS-DB 是一款专为 AI Agent 设计的原生嵌入式数据库。它通过 **
 | 存储模块 | 15+ | — |
 | 测试用例 | 865+ | — |
 | 单条 INSERT 延迟 | ~500ns | DSQP 端到端（含解析+校验+存储） |
-| 批量 INSERT 吞吐 | ~15M rows/s | DSQP 端到端 batch=1000 |
+| 行写批量吞吐 | ~15.6M rows/s | DSQP 行写 batch=1000（3列） |
+| **PAX 列写吞吐（3列）** | **~1.8亿 rows/s** | insert_many_typed batch=1000 |
+| **PAX 列写吞吐（25列）** | **~2100万 rows/s** | insert_many_typed batch=1000 |
+| ColumnarInsert 吞吐 | ~2.9M rows/s | DSQP 列写 batch=1000（3列） |
 | 混合检索延迟（50K 数据） | ~2.4ms | HNSW+BM25 RRF 融合 |
 | 加密开销 | 28 bytes/record | SM4-GCM |
 
-> **性能数字说明**：以上延迟/吞吐数字来自 `dsqp_e2e_bench`，
-> 测量的是 `PksDb::execute(DsqpRequest)` **完整业务链路**（DSQP 解析 → 校验/RLS/钩子 → 存储 → 可读写），
+> **性能数字说明**：以上数字来自 `dsqp_e2e_bench`（`cargo bench --features manual-bench --bench dsqp_e2e_bench`）。
+>
+> - **行写/单条**：走 `PksDb::execute()` 完整业务链路（DSQP 解析 → 校验 → 存储）
+> - **PAX 列写**：`PaxBackend::insert_many_typed` 原生 API（rayon 并行构建 ColumnBlock），是列写峰值吞吐
+> - **ColumnarInsert**：走 `PksDb::execute()` 完整链路的列写路径
+> - 列写吞吐随列数线性衰减（内存带宽约束），3列=1.8亿 / 25列=2100万 / 100列=565万
+>
 > 内存模式（无 fsync/WAL 落盘）。
-> 运行方式：`cargo bench --features manual-bench --bench dsqp_e2e_bench -- --nocapture`
 
 ---
 

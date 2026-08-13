@@ -556,6 +556,9 @@ PostgreSQL 是 30 年积累的成熟系统，在**复杂查询优化器（CBO）
 > （直接 Bitcask memtable 命中），不含 DSQP 解析、校验、钩子等完整 `execute()` 链路。
 > 完整端到端实测（`dsqp_e2e_bench`）：单条 INSERT ~500ns、点查 SELECT ~900ns、单条 UPDATE ~400ns。
 > 仍然显著优于 PG 全链路 100µs，但差距从 1600× 收敛到 ~100-200×。
+>
+> **PAX 列写实测**（2026-08-13）：`PaxBackend::insert_many_typed` 在 3列 batch=1000 达到 **1.8亿 rows/s**，
+> 25列 batch=1000 达到 **2100万 rows/s**——列写路径吞吐是行写的 10-11×。
 
 **关键诚实说明**：
 
