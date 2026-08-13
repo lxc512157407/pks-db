@@ -26,7 +26,42 @@ use serde_json::{json, Value};
 
 const REPORT_DIR: &str = "benches/reports";
 
-// ── SF=0.01 数据量（TPC-H 规范的 1/100）──────────────────────
+/// 格式化数字带千位分隔（如 1234567 → "1,234,567"）
+fn fmt_thousands(n: u64) -> String {
+    let s = n.to_string();
+    let bytes = s.as_bytes();
+    let mut result = String::new();
+    let len = bytes.len();
+    for (i, &b) in bytes.iter().enumerate() {
+        if i > 0 && (len - i) % 3 == 0 {
+            result.push(',');
+        }
+        result.push(b as char);
+    }
+    result
+}
+
+// ── SF 缩放因子（环境变量 TPCH_SF 控制，默认 0.01）─────────────
+// SF=0.01 = TPC-H 规范的 1/100（lineitem ~60万行）
+// SF=0.001 = 1/1000（lineitem ~6万行，debug 模式下可快速跑完）
+// SF=0.0001 = 1/10000（lineitem ~6千行，功能验证用）
+fn sf_scale() -> f64 {
+    std::env::var("TPCH_SF")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0.01)
+}
+
+fn nation_rows() -> usize { NATION_ROWS }
+fn region_rows() -> usize { REGION_ROWS }
+fn supplier_rows() -> usize { (SUPPLIER_ROWS as f64 * sf_scale()) as usize }
+fn customer_rows() -> usize { (CUSTOMER_ROWS as f64 * sf_scale()) as usize }
+fn part_rows() -> usize { (PART_ROWS as f64 * sf_scale()) as usize }
+fn partsupp_rows() -> usize { (PARTSUPP_ROWS as f64 * sf_scale()) as usize }
+fn orders_rows() -> usize { (ORDERS_ROWS as f64 * sf_scale()) as usize }
+fn lineitem_rows() -> usize { (LINEITEM_ROWS as f64 * sf_scale()) as usize }
+
+// ── SF=0.01 满量（TPC-H 规范的 1/100）──────────────────────
 const NATION_ROWS: usize = 25;
 const REGION_ROWS: usize = 5;
 const SUPPLIER_ROWS: usize = 1_000;
@@ -35,7 +70,7 @@ const PART_ROWS: usize = 20_000;
 const PARTSUPP_ROWS: usize = 80_000;
 const ORDERS_ROWS: usize = 150_000;
 const LINEITEM_ROWS: usize = 600_000;
-const LINEITEM_BATCH: usize = 10_000; // 分批插入，避免单次 OOM
+const LINEITEM_BATCH: usize = 5_000; // 分批插入，避免单次 OOM
 
 // ════════════════════════════════════════════════════════════════
 // Schema 定义（EntityDef 程序化构建）
@@ -516,7 +551,8 @@ const MKT_SEGMENTS: &[&str] = &[
 
 fn generate_nation_rows() -> Vec<Value> {
     let mut rng = Lcg::new(42);
-    (0..NATION_ROWS as i64)
+    let n = nation_rows();
+    (0..n as i64)
         .map(|i| {
             json!({
                 "n_nationkey": i,
@@ -529,7 +565,8 @@ fn generate_nation_rows() -> Vec<Value> {
 }
 
 fn generate_region_rows() -> Vec<Value> {
-    (0..REGION_ROWS as i64)
+    let n = region_rows();
+    (0..n as i64)
         .map(|i| {
             json!({
                 "r_regionkey": i,
@@ -542,13 +579,15 @@ fn generate_region_rows() -> Vec<Value> {
 
 fn generate_supplier_rows() -> Vec<Value> {
     let mut rng = Lcg::new(100);
-    (0..SUPPLIER_ROWS as i64)
+    let n = supplier_rows();
+    let n_nations = nation_rows();
+    (0..n as i64)
         .map(|i| {
             json!({
                 "s_suppkey": i,
                 "s_name": format!("Supplier#{:09}", i),
                 "s_address": format!("Address_{i}_{:05}", rng.range(99999)),
-                "s_nationkey": rng.range(NATION_ROWS as u64) as i64,
+                "s_nationkey": rng.range(n_nations as u64) as i64,
                 "s_phone": format!("{}-{}-{}", 10 + rng.range(89), 100 + rng.range(899), 1000 + rng.range(8999)),
                 "s_acctbal": rng.decimal_str(),
                 "s_comment": format!("supplier comment {}", i),
@@ -559,13 +598,15 @@ fn generate_supplier_rows() -> Vec<Value> {
 
 fn generate_customer_rows() -> Vec<Value> {
     let mut rng = Lcg::new(200);
-    (0..CUSTOMER_ROWS as i64)
+    let n = customer_rows();
+    let n_nations = nation_rows();
+    (0..n as i64)
         .map(|i| {
             json!({
                 "c_custkey": i,
                 "c_name": format!("Customer#{:09}", i),
                 "c_address": format!("CAddress_{i}_{:05}", rng.range(99999)),
-                "c_nationkey": rng.range(NATION_ROWS as u64) as i64,
+                "c_nationkey": rng.range(n_nations as u64) as i64,
                 "c_phone": format!("{}-{}-{}", 10 + rng.range(89), 100 + rng.range(899), 1000 + rng.range(8999)),
                 "c_acctbal": rng.decimal_str(),
                 "c_mktsegment": MKT_SEGMENTS[rng.range(MKT_SEGMENTS.len() as u64) as usize],
@@ -577,7 +618,8 @@ fn generate_customer_rows() -> Vec<Value> {
 
 fn generate_part_rows() -> Vec<Value> {
     let mut rng = Lcg::new(300);
-    (0..PART_ROWS as i64)
+    let n = part_rows();
+    (0..n as i64)
         .map(|i| {
             json!({
                 "p_partkey": i,
@@ -596,12 +638,14 @@ fn generate_part_rows() -> Vec<Value> {
 
 fn generate_partsupp_rows() -> Vec<Value> {
     let mut rng = Lcg::new(400);
-    (0..PARTSUPP_ROWS as i64)
+    let n = partsupp_rows();
+    let n_supp = supplier_rows();
+    (0..n as i64)
         .map(|i| {
             let partkey = i / 4; // 4 suppliers per part
             json!({
                 "ps_partkey": partkey,
-                "ps_suppkey": rng.range(SUPPLIER_ROWS as u64) as i64,
+                "ps_suppkey": rng.range(n_supp as u64) as i64,
                 "ps_availqty": 1000 + rng.range(9000) as i64,
                 "ps_supplycost": rng.decimal_str(),
                 "ps_comment": format!("ps comment {}", i),
@@ -612,7 +656,9 @@ fn generate_partsupp_rows() -> Vec<Value> {
 
 fn generate_orders_rows() -> Vec<Value> {
     let mut rng = Lcg::new(500);
-    (0..ORDERS_ROWS as i64)
+    let n = orders_rows();
+    let n_cust = customer_rows();
+    (0..n as i64)
         .map(|i| {
             let status = match rng.range(3) {
                 0 => "O",
@@ -624,7 +670,7 @@ fn generate_orders_rows() -> Vec<Value> {
             let day = 1 + rng.range(28);
             json!({
                 "o_orderkey": i,
-                "o_custkey": rng.range(CUSTOMER_ROWS as u64) as i64,
+                "o_custkey": rng.range(n_cust as u64) as i64,
                 "o_orderstatus": status,
                 "o_totalprice": rng.decimal_str(),
                 "o_orderdate": format!("{year}-{month:02}-{day:02}"),
@@ -639,12 +685,15 @@ fn generate_orders_rows() -> Vec<Value> {
 
 fn generate_lineitem_rows() -> Vec<Value> {
     let mut rng = Lcg::new(600);
-    let mut rows = Vec::with_capacity(LINEITEM_ROWS);
+    let target = lineitem_rows();
+    let n_part = part_rows();
+    let n_supp = supplier_rows();
+    let mut rows = Vec::with_capacity(target);
     let mut orderkey = 0i64;
-    while (rows.len() as usize) < LINEITEM_ROWS {
+    while (rows.len() as usize) < target {
         let n_lines = 1 + rng.range(7) as usize; // 1~7 行/订单
         for lineno in 1..=n_lines as i64 {
-            if rows.len() >= LINEITEM_ROWS {
+            if rows.len() >= target {
                 break;
             }
             let year = 1992 + rng.range(4);
@@ -656,8 +705,8 @@ fn generate_lineitem_rows() -> Vec<Value> {
             let tax = format!("0.{:02}", rng.range(9));
             rows.push(json!({
                 "l_orderkey": orderkey,
-                "l_partkey": rng.range(PART_ROWS as u64) as i64,
-                "l_suppkey": rng.range(SUPPLIER_ROWS as u64) as i64,
+                "l_partkey": rng.range(n_part as u64) as i64,
+                "l_suppkey": rng.range(n_supp as u64) as i64,
                 "l_linenumber": lineno,
                 "l_quantity": format!("{}.00", qty),
                 "l_extendedprice": price,
@@ -838,12 +887,14 @@ fn write_report(
     let path = Path::new(REPORT_DIR).join("tpch_report.md");
     let mut f = fs::File::create(&path)?;
 
-    writeln!(f, "# TPC-H 基准报告（SF=0.01 子集）")?;
+    let sf = sf_scale();
+    let li_rows = lineitem_rows();
+    writeln!(f, "# TPC-H 基准报告（SF={} 子集）", sf)?;
     writeln!(f)?;
     writeln!(
         f,
-        "> ⚠️ **非 TPC-H 官方结果**——数据量 SF=0.01（~{} 行 lineitem），查询仅 6/22 子集，",
-        LINEITEM_ROWS
+        "> ⚠️ **非 TPC-H 官方结果**——数据量 SF={}（~{} 行 lineitem），查询仅 6/22 子集，",
+        sf, li_rows
     )?;
     writeln!(
         f,
@@ -855,7 +906,7 @@ fn write_report(
     writeln!(f, "| 表 | 行数 | 加载耗时(s) |")?;
     writeln!(f, "|:---|---:|---:|")?;
     for (table, rows, secs) in load_times {
-        writeln!(f, "| {} | {:,} | {:.1} |", table, rows, secs)?;
+        writeln!(f, "| {} | {} | {:.1} |", table, fmt_thousands(*rows as u64), secs)?;
     }
 
     writeln!(f)?;

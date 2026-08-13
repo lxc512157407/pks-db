@@ -681,7 +681,7 @@ where
 /// 单独成函数：default 构建下整个函数体被 cfg 清空（仅剩 fallback），不贡献复杂度。
 async fn route_admin_api_feature_gated<B>(
     req: Request<B>,
-    _server: &McpServer,
+    server: &McpServer,
     limiter: &RateLimiter,
     client_addr: &str,
 ) -> Result<Response<Full<Bytes>>, hyper::Error>
