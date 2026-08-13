@@ -1,16 +1,26 @@
 //! FaultyTransport — 消息级故障注入传输层（Layer 4.2）
 //!
-//! 包装任意 `ReplicationTransport`，按 seeded RNG 注入 per-(src,dst) 故障：
+//! 包装任意 `ReplicationTransport`，按 seeded RNG 对每条出站消息按概率注入故障：
 //!   - **drop**：消息丢弃（返回 `Unreachable`）
-//!   - **delay**：消息延迟（虚拟时钟，sleep 指定毫秒）
-//!   - **reorder**：消息乱序（概率性先发后到——通过 delay 差异实现）
+//!   - **delay**：消息延迟（sleep 指定毫秒）
+//!   - **reorder**（隐式）：不同消息的 delay 值不同 → 先发后到的乱序效果
 //!   - **duplicate**：消息重复（概率性发两次，取第一个响应）
 //!
-//! 替代现有 `DirectTransport`/`TcpTestTransport` 的 `AtomicBool` 全有全无故障模型。
-//! 后者只能"整个节点瘫痪"，无法测真实分布式混沌场景：
+//! **补充**（非替代）现有 `DirectTransport`/`TcpTestTransport` 的 `AtomicBool`
+//! 全有全无故障模型。两者并存：
+//! - `AtomicBool` 模型（全节点瘫痪/恢复）适合测试 leader 切换/故障恢复流程
+//! - `FaultyTransport`（消息级概率故障）适合测试持续丢包/延迟下的系统行为
+//!
+//! 后者覆盖前者无法测的真实分布式混沌场景：
 //!   - 50% 丢包率下的 log replication 收敛
-//!   - 特定 (leader, follower) 对的延迟导致 election timeout
-//!   - 消息乱序导致的 stale vote / stale append
+//!   - 持续延迟导致 election timeout
+//!   - 消息重复导致的 stale vote / stale append
+//!
+//! # 局限性
+//!
+//! `FaultyConfig.local_id` 字段当前**未在 `decide_fault` 中使用**——故障判定
+//! 是 per-message 随机的，不是 per-(src,dst) 定向的。如需定向故障（如只对
+//! leader→follower2 丢包），需扩展 `decide_fault` 读取 target 参数并查表。
 //!
 //! # 可复现性
 //!

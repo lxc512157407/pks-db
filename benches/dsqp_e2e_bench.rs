@@ -3,10 +3,12 @@
 //! 测的是**完整链路**：DSQP JSON 请求 → PksDb::execute() → 校验/RLS/钩子 → 存储 → 可读写
 //! 而非裸 PaxBackend::insert_many（那是存储层微基准，跳过了所有业务逻辑）。
 //!
-//! 这是 PKS-DB 的真正性能卖点：
-//!   - DSQP 直译，无 SQL 解析开销
-//!   - 批量 insert_many 单次 journal append
-//!   - 从请求到可读写的完整延迟
+//! 覆盖三条写入路径的公平对比：
+//!   - **行写 Bitcask**：`DsqpOperation::Insert` → BitcaskBackend（per-row journal append）
+//!   - **ColumnarInsert**：`DsqpOperation::ColumnarInsert` → ColumnarStore.insert_batch（rayon 并行列块构建）
+//!   - **PAX 原生列写**：`PaxBackend::insert_many_typed` → bulk_insert_columnar（≥8192 批量走 rayon 并行）
+//!
+//! 列数维度：3/10/25/50/100 列 × batch 1000/100K，验证列数对吞吐的影响。
 //!
 //! 运行方式：
 //!   cargo bench --features manual-bench --bench dsqp_e2e_bench -- --nocapture

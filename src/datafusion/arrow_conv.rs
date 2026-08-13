@@ -449,7 +449,9 @@ fn array_value_to_json(col: &dyn Array, i: usize) -> serde_json::Value {
         let scale = a.scale();
         serde_json::json!(format_decimal_from_i128(raw, scale))
     } else {
-        // 未知类型：兜底用 Debug 字符串，避免丢列
+        // 未覆盖的类型（Date32/TimestampSecond/Enum/List/Struct 等）：
+        // 兜底用 DataType 的 Debug 字符串，避免丢列。
+        // Decimal128 已在上方单独处理（还原为精度安全的字符串）。
         serde_json::json!(format!("{:?}", col.data_type()))
     }
 }
