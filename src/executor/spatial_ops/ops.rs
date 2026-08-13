@@ -233,6 +233,72 @@ pub fn execute_spatial_knn(
     })
 }
 
+/// 持久化 R-Tree 索引到 .pksr 文件
+///
+/// DSQP 请求格式：
+/// ```json
+/// {"operation": "spatial_persist", "table": "pois", "column": "location",
+///  "data": {"path": "/data/indices/pois_location.pksr"}}
+/// ```
+///
+/// 将内存中的 R-Tree 索引序列化为 .pksr 二进制文件。
+/// 用于 checkpoint、冷热分层迁移、跨会话复用。
+pub fn execute_spatial_persist(
+    executor: &crate::executor::DsqpExecutor,
+    req: &DsqpRequest,
+) -> PksResult<DsqpResponse> {
+    let col_name = parse_column(req)?;
+    let key = index_key(&req.table, col_name);
+
+    // 1. 解析目标路径
+    let data_obj = req
+        .data
+        .as_object()
+        .ok_or_else(|| PksError::ValidationError("data 必须是 JSON 对象".into()))?;
+    let path_str = data_obj
+        .get("path")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| PksError::ValidationError("data.path 必须是字符串（目标 .pksr 文件路径）".into()))?;
+    let path = std::path::Path::new(path_str);
+
+    // 2. 获取索引并序列化
+    let (node_count, height, item_count) = {
+        let built = executor
+            .built_indices
+            .read()
+            .map_err(|e| PksError::Internal(format!("built_indices 读锁失败: {}", e)))?;
+        let any = built.get(&key).ok_or_else(|| {
+            PksError::ValidationError(format!(
+                "索引 {} 未构建，请先调用 spatial_build_index",
+                key
+            ))
+        })?;
+        let tree = any
+            .downcast_ref::<RTreeIndex>()
+            .ok_or_else(|| PksError::Internal("索引类型不匹配，期望 RTreeIndex".into()))?;
+        let stats = (tree.node_count(), tree.height(), tree.len());
+        tree.save_to_path(path).map_err(PksError::StorageError)?;
+        stats
+    };
+
+    let mut row = HashMap::new();
+    row.insert("path".into(), json!(path_str));
+    row.insert("node_count".into(), json!(node_count));
+    row.insert("height".into(), json!(height));
+    row.insert("item_count".into(), json!(item_count));
+
+    Ok(DsqpResponse {
+        status: "success".into(),
+        operation: "spatial_persist".into(),
+        table: req.table.clone(),
+        data: vec![row],
+        total: Some(item_count as u64),
+        error: None,
+        error_code: None,
+        ..Default::default()
+    })
+}
+
 // ── 辅助函数 ──────────────────────────────────────────────
 
 /// 从列存表提取 Point/Rect 列数据

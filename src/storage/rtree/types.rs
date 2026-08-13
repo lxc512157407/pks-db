@@ -19,7 +19,7 @@ pub type RowId = u64;
 pub(crate) type NodeId = u32;
 
 /// Split 策略
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SplitStrategy {
     /// R* 算法：overlap 启发式 + 强制 reinsert + axis-choose（P1 阶段实现）
     RStar,
@@ -28,7 +28,7 @@ pub enum SplitStrategy {
 }
 
 /// R-Tree 配置
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct RTreeConfig {
     /// 每节点最大条目数
     pub max_entries: usize,
@@ -55,14 +55,14 @@ impl Default for RTreeConfig {
 }
 
 /// 节点条目：一个 MBR + 指向子节点或叶子的指针
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Entry {
     pub mbr: Mbr,
     pub child: Child,
 }
 
 /// 条目的子指针
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Child {
     /// 叶子：指向主列存行
     Leaf(RowId),
@@ -71,7 +71,7 @@ pub enum Child {
 }
 
 /// R-Tree 节点
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct RTreeNode {
     /// 0 = 叶子层，>0 = 内部层
     pub level: u32,
@@ -130,6 +130,7 @@ impl RTreeNode {
 }
 
 /// R-Tree 索引主体
+#[derive(Debug)]
 pub struct RTreeIndex {
     /// 所有节点（free_list 复用空位）
     pub(crate) nodes: Vec<Option<RTreeNode>>,
@@ -202,11 +203,7 @@ impl RTreeIndex {
     }
 
     /// 获取节点可变引用
-    ///
-    /// 审计21 🟠-1 标注：此方法零调用方（grep 确认，仅本定义处）。标记 allow(dead_code)
-    /// 避免编译警告；如未来接入，注意 `.expect` 在节点 ID 无效时 panic（与 get_node 同）。
     #[inline]
-    #[allow(dead_code)]
     pub(crate) fn get_node_mut(&mut self, id: NodeId) -> &mut RTreeNode {
         self.nodes[id as usize]
             .as_mut()

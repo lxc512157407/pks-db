@@ -22,6 +22,8 @@
 
 pub mod build_str;
 pub mod geom;
+pub mod insert;
+pub mod persist;
 pub mod search;
 pub mod types;
 

@@ -189,6 +189,8 @@ declare_dsqp_operations! {
     SpatialKnn => "spatial_knn",
     /// 构建 R-Tree 索引（显式二级索引）
     SpatialBuildIndex => "spatial_build_index",
+    /// 持久化 R-Tree 索引到 .pksr 文件
+    SpatialPersist => "spatial_persist",
 }
 
 #[cfg(test)]
@@ -297,6 +299,7 @@ mod operation_coverage_tests {
             DsqpOperation::SpatialSearch,
             DsqpOperation::SpatialKnn,
             DsqpOperation::SpatialBuildIndex,
+            DsqpOperation::SpatialPersist,
             // DiskANN
             DsqpOperation::DiskAnnSearch,
             // Backup/Restore
@@ -399,6 +402,7 @@ mod operation_coverage_tests {
             DsqpOperation::SpatialSearch,
             DsqpOperation::SpatialKnn,
             DsqpOperation::SpatialBuildIndex,
+            DsqpOperation::SpatialPersist,
             DsqpOperation::DiskAnnSearch,
             DsqpOperation::Backup,
             DsqpOperation::Restore,
@@ -576,6 +580,7 @@ mod operation_coverage_tests {
             DsqpOperation::SpatialSearch,
             DsqpOperation::SpatialKnn,
             DsqpOperation::SpatialBuildIndex,
+            DsqpOperation::SpatialPersist,
         ];
 
         for op in snake_case_ops {

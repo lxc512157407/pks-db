@@ -1,0 +1,284 @@
+//! R-Tree 持久化（.pksr 格式）
+//!
+//! 将 R-Tree 索引序列化到磁盘，支持跨会话加载。
+//!
+//! 文件格式：
+//! ```text
+//! [8B magic "PKSR\0\0"] [1B version] [postcard payload...]
+//! ```
+//!
+//! 设计：
+//! - 使用 postcard（项目标准序列化库，替代已移除的 bincode）
+//! - 序列化精简结构 `RTreeSnapshot`，排除 free_list（加载时重建）
+//! - magic + version 头保证前向兼容（后续升级可加迁移层）
+//!
+//! 使用场景：
+//! - 空间索引在 WAL checkpoint 后落盘，下次启动直接 mmap/load
+//! - 冷热分层时索引随 region 迁移
+
+use std::collections::HashSet;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use super::types::{NodeId, RTreeConfig, RTreeIndex, RTreeNode, RowId};
+
+/// .pksr 文件 magic（"PKSR" + 2 字节保留）
+const MAGIC: &[u8; 6] = b"PKSR\0\0";
+/// 当前格式版本
+const FORMAT_VERSION: u8 = 1;
+
+/// 精简快照：仅持久化有效数据，排除 free_list（加载时重建）
+#[derive(Serialize, Deserialize)]
+struct RTreeSnapshot {
+    /// 有效节点列表（已过滤掉 None 空位）
+    nodes: Vec<(NodeId, RTreeNode)>,
+    /// 根节点 ID
+    root: Option<NodeId>,
+    /// 配置
+    config: RTreeConfig,
+    /// 惰性删除墓碑
+    tombstoned: HashSet<RowId>,
+    /// 树高
+    height: usize,
+    /// 条目总数（不含墓碑）
+    count: usize,
+}
+
+impl RTreeIndex {
+    /// 将索引保存到 .pksr 文件
+    ///
+    /// 序列化过程：
+    /// 1. 从 `nodes` 中过滤掉 None 空位（free_list 回收的槽）
+    /// 2. postcard 序列化精简快照
+    /// 3. 写入 magic + version + payload
+    pub fn save_to_path(&self, path: &Path) -> Result<(), String> {
+        // 过滤有效节点
+        let nodes: Vec<(NodeId, RTreeNode)> = self
+            .nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, n)| n.as_ref().map(|node| (i as NodeId, node.clone())))
+            .collect();
+
+        let snapshot = RTreeSnapshot {
+            nodes,
+            root: self.root,
+            config: self.config.clone(),
+            tombstoned: self.tombstoned.clone(),
+            height: self.height,
+            count: self.count,
+        };
+
+        let payload =
+            postcard::to_allocvec(&snapshot).map_err(|e| format!("序列化失败: {e}"))?;
+
+        // 写入文件：magic + version + payload
+        let mut file_content = Vec::with_capacity(MAGIC.len() + 1 + payload.len());
+        file_content.extend_from_slice(MAGIC);
+        file_content.push(FORMAT_VERSION);
+        file_content.extend_from_slice(&payload);
+
+        std::fs::write(path, &file_content)
+            .map_err(|e| format!("写入文件失败 {:?}: {e}", path))?;
+        Ok(())
+    }
+
+    /// 从 .pksr 文件加载索引
+    ///
+    /// 反序列化过程：
+    /// 1. 读取文件，校验 magic + version
+    /// 2. postcard 反序列化快照
+    /// 3. 重建 nodes Vec（恢复 None 空位到 free_list）
+    pub fn load_from_path(path: &Path) -> Result<Self, String> {
+        let file_content =
+            std::fs::read(path).map_err(|e| format!("读取文件失败 {:?}: {e}", path))?;
+
+        // 校验最小长度
+        if file_content.len() < MAGIC.len() + 1 {
+            return Err(format!(
+                "文件过短（{} 字节），不是有效的 .pksr 文件",
+                file_content.len()
+            ));
+        }
+
+        // 校验 magic
+        if &file_content[..MAGIC.len()] != MAGIC {
+            return Err("magic 不匹配，不是有效的 .pksr 文件".into());
+        }
+
+        // 校验版本
+        let version = file_content[MAGIC.len()];
+        if version != FORMAT_VERSION {
+            return Err(format!(
+                "不支持的 .pksr 版本: {}（当前支持 {}）",
+                version, FORMAT_VERSION
+            ));
+        }
+
+        // 反序列化 payload
+        let payload = &file_content[MAGIC.len() + 1..];
+        let snapshot: RTreeSnapshot =
+            postcard::from_bytes(payload).map_err(|e| format!("反序列化失败: {e}"))?;
+
+        // 重建 RTreeIndex
+        let max_id = snapshot.nodes.iter().map(|(id, _)| *id).max().unwrap_or(0);
+        let mut nodes: Vec<Option<RTreeNode>> =
+            vec![None; (max_id as usize) + 1];
+        let mut free_list: Vec<NodeId> = Vec::new();
+
+        for (id, node) in &snapshot.nodes {
+            nodes[*id as usize] = Some(node.clone());
+        }
+
+        // 扫描空位，填充 free_list（倒序，pop 时复用小 ID）
+        for (i, n) in nodes.iter().enumerate().rev() {
+            if n.is_none() && i <= max_id as usize {
+                free_list.push(i as NodeId);
+            }
+        }
+
+        Ok(Self {
+            nodes,
+            root: snapshot.root,
+            config: snapshot.config,
+            free_list,
+            tombstoned: snapshot.tombstoned,
+            height: snapshot.height,
+            count: snapshot.count,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::geom::Mbr;
+    use tempfile::NamedTempFile;
+
+    /// 构建一棵有数据的树用于持久化测试
+    fn build_test_tree() -> RTreeIndex {
+        let mut tree = RTreeIndex::default();
+        for i in 0..300u32 {
+            let x = (i % 17) as f64;
+            let y = (i % 13) as f64;
+            tree.insert(i as RowId, Mbr::from_point([x, y]));
+        }
+        // 删几个，让墓碑也参与序列化
+        tree.delete(5);
+        tree.delete(10);
+        tree
+    }
+
+    #[test]
+    fn test_save_load_roundtrip() {
+        let tree = build_test_tree();
+        let tmp = NamedTempFile::new().unwrap();
+        let path = tmp.path();
+
+        tree.save_to_path(path).expect("保存应成功");
+        let loaded = RTreeIndex::load_from_path(path).expect("加载应成功");
+
+        assert_eq!(loaded.len(), tree.len());
+        assert_eq!(loaded.height(), tree.height());
+        assert_eq!(loaded.node_count(), tree.node_count());
+        assert_eq!(loaded.root_mbr(), tree.root_mbr());
+    }
+
+    #[test]
+    fn test_save_load_preserves_search() {
+        let tree = build_test_tree();
+        let tmp = NamedTempFile::new().unwrap();
+        let path = tmp.path();
+
+        // 原始树的查询结果
+        let query = Mbr::from_rect([0.0, 0.0, 5.0, 5.0]);
+        let original_hits = tree.search_window(&query);
+
+        tree.save_to_path(path).expect("保存应成功");
+        let loaded = RTreeIndex::load_from_path(path).expect("加载应成功");
+
+        // 加载后查询结果应一致
+        let loaded_hits = loaded.search_window(&query);
+        assert_eq!(
+            loaded_hits.len(),
+            original_hits.len(),
+            "持久化前后查询结果数量应一致"
+        );
+    }
+
+    #[test]
+    fn test_save_load_preserves_tombstone() {
+        let mut tree = RTreeIndex::default();
+        tree.insert(0, Mbr::from_point([1.0, 1.0]));
+        tree.insert(1, Mbr::from_point([2.0, 2.0]));
+        tree.insert(2, Mbr::from_point([3.0, 3.0]));
+        tree.delete(1); // 墓碑
+
+        let tmp = NamedTempFile::new().unwrap();
+        tree.save_to_path(tmp.path()).expect("保存应成功");
+        let loaded = RTreeIndex::load_from_path(tmp.path()).expect("加载应成功");
+
+        assert_eq!(loaded.len(), 2); // count 不含墓碑
+                                         // 查询不应返回已删除的 rowid=1
+        let hits = loaded.search_window(&Mbr::from_rect([0.0, 0.0, 10.0, 10.0]));
+        assert!(!hits.contains(&1), "加载后墓碑仍应生效");
+        assert!(hits.contains(&0));
+        assert!(hits.contains(&2));
+    }
+
+    #[test]
+    fn test_load_invalid_magic() {
+        let tmp = NamedTempFile::new().unwrap();
+        std::fs::write(tmp.path(), b"WRONG!\0\0\x01payload").unwrap();
+        let result = RTreeIndex::load_from_path(tmp.path());
+        assert!(result.is_err());
+        assert!(
+            result.unwrap_err().contains("magic"),
+            "应报 magic 不匹配错误"
+        );
+    }
+
+    #[test]
+    fn test_load_too_short() {
+        let tmp = NamedTempFile::new().unwrap();
+        std::fs::write(tmp.path(), b"ab").unwrap();
+        let result = RTreeIndex::load_from_path(tmp.path());
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("过短"));
+    }
+
+    #[test]
+    fn test_save_load_empty_tree() {
+        let tree = RTreeIndex::default();
+        let tmp = NamedTempFile::new().unwrap();
+
+        tree.save_to_path(tmp.path()).expect("保存空树应成功");
+        let loaded = RTreeIndex::load_from_path(tmp.path()).expect("加载空树应成功");
+
+        assert!(loaded.is_empty());
+        assert_eq!(loaded.len(), 0);
+        assert_eq!(loaded.height(), 0);
+        assert_eq!(loaded.root_mbr(), None);
+    }
+
+    #[test]
+    fn test_save_load_triggers_split() {
+        // 构建一棵触发分裂的多层树，验证层级结构持久化
+        let mut tree = RTreeIndex::default();
+        for i in 0..500u32 {
+            let x = (i % 30) as f64;
+            let y = (i / 30) as f64;
+            tree.insert(i as RowId, Mbr::from_point([x, y]));
+        }
+        assert!(tree.height() >= 2, "测试前提：应有至少两层");
+
+        let tmp = NamedTempFile::new().unwrap();
+        tree.save_to_path(tmp.path()).expect("保存应成功");
+        let loaded = RTreeIndex::load_from_path(tmp.path()).expect("加载应成功");
+
+        assert_eq!(loaded.height(), tree.height());
+        assert_eq!(loaded.node_count(), tree.node_count());
+        assert_eq!(loaded.len(), tree.len());
+    }
+}

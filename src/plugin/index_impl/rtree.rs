@@ -56,6 +56,8 @@ static CAPABILITIES: &[IndexCapability] = &[
     IndexCapability::Build,
     IndexCapability::Search,
     IndexCapability::Knn,
+    IndexCapability::Persist,
+    IndexCapability::StreamingUpd,
 ];
 
 static SUPPORTED_TYPES: &[&str] = &["point", "rect"];
@@ -150,6 +152,19 @@ impl IndexPlugin for RTreeIndexPlugin {
             ))
         }
     }
+
+    fn persist(&self, index: &dyn Any, path: &std::path::Path) -> PksResult<()> {
+        let tree = index.downcast_ref::<RTreeIndex>().ok_or_else(|| {
+            crate::error::PksError::StorageError("索引类型不匹配，期望 RTreeIndex".into())
+        })?;
+        tree.save_to_path(path).map_err(crate::error::PksError::StorageError)
+    }
+
+    fn load(&self, path: &std::path::Path) -> PksResult<Box<dyn Any + Send + Sync>> {
+        let tree = RTreeIndex::load_from_path(path)
+            .map_err(crate::error::PksError::StorageError)?;
+        Ok(Box::new(tree))
+    }
 }
 
 #[cfg(test)]
@@ -168,6 +183,8 @@ mod tests {
         assert!(plugin.capabilities().contains(&IndexCapability::Build));
         assert!(plugin.capabilities().contains(&IndexCapability::Search));
         assert!(plugin.capabilities().contains(&IndexCapability::Knn));
+        assert!(plugin.capabilities().contains(&IndexCapability::Persist));
+        assert!(plugin.capabilities().contains(&IndexCapability::StreamingUpd));
         assert!(plugin.supported_column_types().contains(&"point"));
         assert!(plugin.supported_column_types().contains(&"rect"));
     }
@@ -213,5 +230,41 @@ mod tests {
         let column = TypedColumn::I32(vec![1, 2, 3]);
         let result = plugin.build(&column, &[0, 1, 2]);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_plugin_persist_load_roundtrip() {
+        let plugin = RTreeIndexPlugin::new_default();
+        let points = vec![[0.0, 0.0], [1.0, 1.0], [2.0, 2.0], [3.0, 3.0]];
+        let row_ids: Vec<u64> = vec![0, 1, 2, 3];
+        let column = TypedColumn::Point(points);
+
+        // build
+        let index = plugin.build(&column, &row_ids).expect("build 应成功");
+
+        // persist
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        plugin
+            .persist(index.as_ref(), tmp.path())
+            .expect("persist 应成功");
+
+        // load
+        let loaded = plugin.load(tmp.path()).expect("load 应成功");
+
+        // 验证查询结果一致
+        let query = IndexQuery {
+            column: &column,
+            query_mbr: Some([0.0, 0.0, 2.5, 2.5]),
+            query_point: None,
+            top_k: None,
+            radius: None,
+        };
+        let original_hits = plugin
+            .search(index.as_ref(), &query)
+            .expect("原始 search 应成功");
+        let loaded_hits = plugin
+            .search(loaded.as_ref(), &query)
+            .expect("加载后 search 应成功");
+        assert_eq!(loaded_hits.len(), original_hits.len());
     }
 }

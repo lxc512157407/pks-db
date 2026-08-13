@@ -17,7 +17,7 @@
 ///
 /// 表示一个轴对齐的二维矩形 [xmin, ymin] × [xmax, ymax]。
 /// 点的 MBR 退化为点（min == max）。
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Mbr {
     /// 左下角 [xmin, ymin]
     pub min: [f32; 2],
@@ -175,6 +175,26 @@ impl Mbr {
             (self.min[0] + self.max[0]) * 0.5,
             (self.min[1] + self.max[1]) * 0.5,
         ]
+    }
+
+    /// MBR 周长（margin）：(w + h)，R* split 选轴用
+    #[inline]
+    pub fn margin(&self) -> f32 {
+        if self.is_empty() {
+            return 0.0;
+        }
+        (self.max[0] - self.min[0]) + (self.max[1] - self.min[1])
+    }
+
+    /// 两个 MBR 的重叠面积（静态方法，R* split 选分布用）
+    #[inline]
+    pub fn overlap_between(a: &Mbr, b: &Mbr) -> f32 {
+        if !a.intersects(b) {
+            return 0.0;
+        }
+        let dx = a.max[0].min(b.max[0]) - a.min[0].max(b.min[0]);
+        let dy = a.max[1].min(b.max[1]) - a.min[1].max(b.min[1]);
+        dx * dy
     }
 }
 

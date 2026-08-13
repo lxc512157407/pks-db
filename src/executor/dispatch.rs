@@ -345,6 +345,7 @@ impl DsqpExecutor {
                 | DsqpOperation::SpatialBuildIndex
                 | DsqpOperation::SpatialSearch
                 | DsqpOperation::SpatialKnn
+                | DsqpOperation::SpatialPersist
         ) {
             return true;
         }
@@ -484,6 +485,9 @@ impl DsqpExecutor {
             DsqpOperation::SpatialSearch => super::spatial_ops::execute_spatial_search(self, req)?,
             #[cfg(feature = "spatial")]
             DsqpOperation::SpatialKnn => super::spatial_ops::execute_spatial_knn(self, req)?,
+            DsqpOperation::SpatialPersist => {
+                super::spatial_ops::execute_spatial_persist(self, req)?
+            }
 
             // 图操作
             #[cfg(feature = "graph")]
