@@ -204,12 +204,107 @@ pub fn fast_scan_values_v2_projected(
     Some(Row::with_shared_fields(key, projected_fn.clone(), values))
 }
 
+/// V3 投影解码的按类型跳过：仅推进 `*pos`，不构建 CompactValue。
+/// 字节宽度与 `encode_v3_value`/`decode_v3_typed` 的编码映射严格一致
+/// （I64/U64/F64 → 8B；Bool → 1B；其余运行时均为 SmallStr/String/Json → 4B len + bytes）。
+/// 越界返回 `None`（数据畸形，整体解码失败）。
+fn skip_v3_typed(ft: &crate::entity::FieldType, data: &[u8], pos: &mut usize) -> Option<()> {
+    use crate::entity::FieldType;
+    match ft {
+        FieldType::I64 | FieldType::F64 => {
+            if *pos + 8 <= data.len() {
+                *pos += 8;
+                Some(())
+            } else {
+                None
+            }
+        }
+        FieldType::Bool => {
+            if *pos < data.len() {
+                *pos += 1;
+                Some(())
+            } else {
+                None
+            }
+        }
+        _ => decode_v3_string_size(data, pos).map(|_| ()),
+    }
+}
+
+/// 读取变长字符串的 4B 长度前缀并推进 `*pos` 到载荷末尾（不读载荷内容）。
+/// 返回 `Some(())` 表示跳过成功；越界返回 `None`。
+fn decode_v3_string_size(data: &[u8], pos: &mut usize) -> Option<()> {
+    if *pos + 4 > data.len() {
+        return None;
+    }
+    let len = u32::from_le_bytes(data[*pos..*pos + 4].try_into().ok()?) as usize;
+    let end = pos.checked_add(4)?.checked_add(len)?;
+    if end <= data.len() {
+        *pos = end;
+        Some(())
+    } else {
+        None
+    }
+}
+
+/// P2: V3 投影解码——bitmap + field_types 直读，仅解码目标字段，其余按类型跳过字节。
+/// data 布局: [bitmap 8B][raw values in field order]（不含格式标识和 key）。
+///
+/// 修复前 `deserialize_row_projected_opt` 无 V3 分支：schema-aware 写入（有注册
+/// schema 时 `serialize_row_safe` 的常态路径）产出的 FORMAT_V3 行在投影扫描中
+/// 被 `_ => None` 静默丢弃 → `scan_projected` 恒返回 0 行（DataFusion 带投影的
+/// SELECT 全部查不到数据，全表 scan 正常）。
+#[doc(hidden)]
+pub fn fast_scan_values_v3_projected(
+    key: i64,
+    data: &[u8],
+    full_fn: &Arc<Vec<String>>,
+    field_types: &[crate::entity::FieldType],
+    field_indices: &[usize],
+    projected_fn: &Arc<Vec<String>>,
+) -> Option<Row> {
+    if data.len() < 8 {
+        return None;
+    }
+    let bitmap = u64::from_le_bytes(data[0..8].try_into().ok()?);
+    let num_fields = full_fn.len();
+    let mut pos = 8;
+    let mut values = SmallVec::with_capacity(field_indices.len());
+    let target_set: u64 = field_indices
+        .iter()
+        .filter(|&&i| i < 64)
+        .fold(0u64, |acc, &i| acc | (1u64 << i));
+    for i in 0..num_fields {
+        // bitmap 位为 0 → 无字节占位，无需解码/跳过
+        let present = i < 64 && (bitmap >> i) & 1 == 1;
+        if !present {
+            continue;
+        }
+        // 与 decode_v3_field 一致：field_types 缺项按 String 处理
+        let ft = field_types
+            .get(i)
+            .cloned()
+            .unwrap_or(crate::entity::FieldType::String);
+        if i < 64 && (target_set >> i) & 1 == 1 {
+            let val = decode_v3_typed(ft, data, &mut pos)?;
+            values.push(val);
+        } else {
+            skip_v3_typed(&ft, data, &mut pos)?;
+        }
+    }
+    Some(Row::with_shared_fields(key, projected_fn.clone(), values))
+}
+
 /// 格式感知投影反序列化（bytes 含格式标识）
+///
+/// V3 需要表 schema 的 `field_types` 做 typeless 直读，由调用方
+/// （`scan_projected_impl`）从 entity_graph 取出后传入。
 #[inline(never)]
 #[doc(hidden)]
 pub fn deserialize_row_projected_opt(
     bytes: &[u8],
     full_fn: &Arc<Vec<String>>,
+    field_types: &[crate::entity::FieldType],
     field_indices: &[usize],
     projected_fn: &Arc<Vec<String>>,
 ) -> Option<Row> {
@@ -220,6 +315,17 @@ pub fn deserialize_row_projected_opt(
         FORMAT_V2 if bytes.len() > 9 => {
             let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
             fast_scan_values_v2_projected(key, &bytes[9..], full_fn, field_indices, projected_fn)
+        }
+        crate::storage::binary_codec::FORMAT_V3 if bytes.len() > 17 => {
+            let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
+            fast_scan_values_v3_projected(
+                key,
+                &bytes[9..],
+                full_fn,
+                field_types,
+                field_indices,
+                projected_fn,
+            )
         }
         FORMAT_BINCODE if bytes.len() > 13 => {
             let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);

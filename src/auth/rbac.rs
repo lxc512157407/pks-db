@@ -224,14 +224,15 @@ impl Role {
             Role {
                 name: BUILTIN_PUBLIC.into(),
                 // public 是所有用户的默认角色（含 anonymous）。
-                // 安全原则：fail-closed。匿名主体仅获得只读权限，不含 DML 和 grantable。
-                // 嵌入式场景如需 DML，应通过 builder 注入自定义 RoleRegistry 显式授予。
-                // 原设计（grantable=true + 全 CRUD）等于默认部署无认证全集群数据破坏——
-                // 这不是"便利"而是安全漏洞。
+                // 安全原则：fail-closed。匿名主体仅获得只读（Select）权限，不含任何 DML。
+                // 嵌入式场景如需 DML，应通过 principal scope 注入 super_admin 或
+                // 自定义 RoleRegistry 显式授予（ffi.rs 模式）。
+                // 原设计（全 CRUD）等于默认部署无认证全集群数据破坏——这不是"便利"而是安全漏洞。
+                // grantable=true 表示 allow（evaluate_permissions 约定：!grantable = deny 规则）。
                 permissions: vec![Permission {
                     privilege: Privilege::Select,
                     resource: Resource::Cluster,
-                    grantable: false,
+                    grantable: true,
                 }],
                 is_builtin: true,
             },
@@ -251,11 +252,17 @@ impl Role {
     }
 }
 
+/// 内置角色的 allow 权限构造器。
+///
+/// `grantable: true` = allow 规则（evaluate_permissions 约定：`!grantable` 是 deny）。
+/// e4fdecfd 引入 deny-before-allow 求值时未同步本 helper——内置角色（READ_ONLY/
+/// READ_WRITE/DBA…）的 allow 权限曾被整体误判为 deny，字面语义完全反转
+/// （READ_ONLY 连 Select 都被拒）。此修复只改数据不改求值框架。
 fn perm(p: Privilege, r: Resource) -> Permission {
     Permission {
         privilege: p,
         resource: r,
-        grantable: false,
+        grantable: true,
     }
 }
 

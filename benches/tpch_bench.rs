@@ -18,6 +18,7 @@ use std::io::Write;
 use std::path::Path;
 use std::time::Instant;
 
+use pks_db::auth::{scope_principal, Principal};
 use pks_db::datafusion::PksSessionContext;
 use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
@@ -42,9 +43,9 @@ fn fmt_thousands(n: u64) -> String {
 }
 
 // ── SF 缩放因子（环境变量 TPCH_SF 控制，默认 0.01）─────────────
-// SF=0.01 = TPC-H 规范的 1/100（lineitem ~60万行）
-// SF=0.001 = 1/1000（lineitem ~6万行，debug 模式下可快速跑完）
-// SF=0.0001 = 1/10000（lineitem ~6千行，功能验证用）
+// 常量基准 = TPC-H SF=1（lineitem 600,000 行），TPCH_SF 是对它的乘数：
+// TPCH_SF=1.0   = 真 TPC-H SF=0.01（lineitem 60万行）
+// TPCH_SF=0.01  = 真 SF=0.0001（lineitem 6千行，功能验证用）
 fn sf_scale() -> f64 {
     std::env::var("TPCH_SF")
         .ok()
@@ -304,10 +305,18 @@ fn partsupp_entity() -> EntityDef {
     EntityDef {
         table_name: "partsupp".into(),
         fields: vec![
+            // 代理主键：同 lineitem，业务键 (ps_partkey, ps_suppkey) 复合，
+            // 一零件 4 供应商 → ps_partkey 必重复，故用行序号 ps_pk 做主键。
+            FieldDef {
+                name: "ps_pk".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
             FieldDef {
                 name: "ps_partkey".into(),
                 field_type: FieldType::I64,
-                primary_key: true,
                 nullable: false,
                 ..Default::default()
             },
@@ -404,10 +413,19 @@ fn lineitem_entity() -> EntityDef {
     EntityDef {
         table_name: "lineitem".into(),
         fields: vec![
+            // 代理主键：PKS 要求 i64 单列主键，而 TPC-H lineitem 的业务键是
+            // (l_orderkey, l_linenumber) 复合键——同一订单 1~7 行共享 l_orderkey。
+            // l_orderkey 保留为普通列供 JOIN，l_pk 全局唯一。
+            FieldDef {
+                name: "l_pk".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
             FieldDef {
                 name: "l_orderkey".into(),
                 field_type: FieldType::I64,
-                primary_key: true,
                 nullable: false,
                 ..Default::default()
             },
@@ -644,6 +662,7 @@ fn generate_partsupp_rows() -> Vec<Value> {
         .map(|i| {
             let partkey = i / 4; // 4 suppliers per part
             json!({
+                "ps_pk": i,
                 "ps_partkey": partkey,
                 "ps_suppkey": rng.range(n_supp as u64) as i64,
                 "ps_availqty": 1000 + rng.range(9000) as i64,
@@ -690,20 +709,33 @@ fn generate_lineitem_rows() -> Vec<Value> {
     let n_supp = supplier_rows();
     let mut rows = Vec::with_capacity(target);
     let mut orderkey = 0i64;
+    // l_pk 代理键：行序号，全局唯一（l_orderkey 一单多行会重复）
+    let mut pk = 0i64;
     while (rows.len() as usize) < target {
         let n_lines = 1 + rng.range(7) as usize; // 1~7 行/订单
         for lineno in 1..=n_lines as i64 {
             if rows.len() >= target {
                 break;
             }
-            let year = 1992 + rng.range(4);
+            // 年份 1992..1997：覆盖 Q15（1996 Q1 窗口）在内的所有查询日期范围
+            let year = 1992 + rng.range(6);
             let month = 1 + rng.range(12);
-            let day = 1 + rng.range(28);
+            let day = 1 + rng.range(20); // 留 8 天余量给 commit/receipt 偏移
             let qty = 1 + rng.range(50);
             let price = rng.decimal_str();
             let discount = rng.discount_str();
             let tax = format!("0.{:02}", rng.range(9));
+            // TPC-H 语义：shipdate < commitdate < receiptdate（Q4/Q12/Q19 依赖此序）；
+            // ~10% 行"失败"（receipt < commit），供 Q21（未准时交付计数）命中
+            let ship_off = rng.range(3);
+            let commit_off = ship_off + 1 + rng.range(3);
+            let receipt_off = if rng.range(10) == 0 {
+                ship_off // 失败行：receipt 早于 commit
+            } else {
+                commit_off + 1 + rng.range(4)
+            };
             rows.push(json!({
+                "l_pk": pk,
                 "l_orderkey": orderkey,
                 "l_partkey": rng.range(n_part as u64) as i64,
                 "l_suppkey": rng.range(n_supp as u64) as i64,
@@ -714,13 +746,23 @@ fn generate_lineitem_rows() -> Vec<Value> {
                 "l_tax": tax,
                 "l_returnflag": if rng.range(2) == 0 { "N" } else { "R" },
                 "l_linestatus": if rng.range(2) == 0 { "O" } else { "F" },
-                "l_shipdate": format!("{year}-{month:02}-{day:02}"),
-                "l_commitdate": format!("{year}-{month:02}-{day:02}"),
-                "l_receiptdate": format!("{year}-{month:02}-{day:02}"),
-                "l_shipinstruct": "DELIVER IN PERSON",
-                "l_shipmode": "TRUCK",
+                "l_shipdate": format!("{year}-{month:02}-{:02}", day + ship_off),
+                "l_commitdate": format!("{year}-{month:02}-{:02}", day + commit_off),
+                "l_receiptdate": format!("{year}-{month:02}-{:02}", day + receipt_off),
+                // Q12 需要 MAIL/SHIP；Q19 需要 TRUCK/RAIL/SHIP → 覆盖全部三种
+                "l_shipmode": match rng.range(3) {
+                    0 => "MAIL",
+                    1 => "SHIP",
+                    _ => "TRUCK",
+                },
+                "l_shipinstruct": match rng.range(3) {
+                    0 => "DELIVER IN PERSON",
+                    1 => "COLLECT COD",
+                    _ => "NONE",
+                },
                 "l_comment": format!("line comment {}", rows.len()),
             }));
+            pk += 1;
         }
         orderkey += 1;
     }
@@ -731,17 +773,33 @@ fn generate_lineitem_rows() -> Vec<Value> {
 // 批量加载
 // ════════════════════════════════════════════════════════════════
 
-/// 用 DSQP Insert 批量加载一张表（每批 1000 行）
+/// 用 DSQP Insert 批量加载一张表（每批 1000 行）。
+///
+/// RBAC fail-closed：匿名 Principal 无 DML 权限，嵌入式基准同 ffi.rs 模式
+/// 在 super_admin scope 下执行插入。失败即 panic——此前 `let _ =` 吞掉了
+/// PermissionDenied，TPC-H 22 查询全部跑在 0 行数据上（延迟数字无意义）。
 fn load_table(db: &PksDb, table: &str, rows: &[Value]) -> std::time::Duration {
     let t0 = Instant::now();
-    for chunk in rows.chunks(1000) {
-        let _ = db.execute(&DsqpRequest {
-            operation: DsqpOperation::Insert,
-            table: table.into(),
-            data: json!(chunk),
-            ..Default::default()
-        });
-    }
+    let rt = tokio::runtime::Runtime::new().expect("create tokio runtime");
+    rt.block_on(scope_principal(
+        Some(Principal::super_admin("tpch-bench")),
+        async {
+            for chunk in rows.chunks(1000) {
+                let resp = db.execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: table.into(),
+                    data: json!(chunk),
+                    ..Default::default()
+                })
+                .unwrap_or_else(|e| panic!("{} insert 请求失败: {e}", table));
+                assert_eq!(
+                    resp.status, "success",
+                    "{} insert 被拒绝: {:?}",
+                    table, resp.error
+                );
+            }
+        },
+    ));
     t0.elapsed()
 }
 
@@ -1211,16 +1269,21 @@ fn write_report(
 
     let sf = sf_scale();
     let li_rows = lineitem_rows();
-    writeln!(f, "# TPC-H 基准报告（SF={} 子集）", sf)?;
+    // TPC-H 规范 SF：常量基准是 SF=1（60 万行），TPCH_SF 乘数下的等效规范 SF = sf/100
+    let spec_sf = sf / 100.0;
+    writeln!(
+        f,
+        "# TPC-H 基准报告（等效规范 SF={spec_sf}，{} 行 lineitem）",
+        fmt_thousands(li_rows as u64)
+    )?;
     writeln!(f)?;
     writeln!(
         f,
-        "> ⚠️ **非 TPC-H 官方结果**——数据量 SF={}（~{} 行 lineitem），查询仅 6/22 子集，",
-        sf, li_rows
+        "> ⚠️ **非 TPC-H 官方结果**——完整 22 查询，数据生成器非 TPC-H 规范合规，无 TPC 审计。"
     )?;
     writeln!(
         f,
-        "> 数据生成器非 TPC-H 规范合规，无 TPC 审计。仅验证 PKS-DB Decimal+OLAP 功能正确性。"
+        "> 仅验证 PKS-DB Decimal128 全链路 + DataFusion OLAP JOIN/聚合功能正确性与量级延迟。"
     )?;
     writeln!(f)?;
     writeln!(f, "## 数据加载")?;
@@ -1285,7 +1348,12 @@ fn write_report(
 
 fn main() {
     println!("═════════════════════════════════════════════════════════");
-    println!("  TPC-H 基准（SF=0.01 子集，6/22 查询）");
+    println!(
+        "  TPC-H 基准（TPCH_SF={}，等效规范 SF={}，{} 行 lineitem，完整 22 查询）",
+        sf_scale(),
+        sf_scale() / 100.0,
+        fmt_thousands(lineitem_rows() as u64)
+    );
     println!("  ★ 验证 Decimal128 全链路 + DataFusion OLAP JOIN/聚合");
     println!("═════════════════════════════════════════════════════════\n");
 
@@ -1347,19 +1415,31 @@ fn main() {
         println!("  {} {:>8} rows in {:.1}s", table, rows.len(), secs);
         load_times.push((table, rows.len(), secs));
     }
-    // lineitem 分批加载（量大）
+    // lineitem 分批加载（量大）。同 load_table：super_admin scope + 失败即 panic。
     {
         print!("  lineitem {:>8} rows... ", lineitem_rows.len());
         let _ = std::io::stdout().flush();
         let t0 = Instant::now();
-        for chunk in lineitem_rows.chunks(LINEITEM_BATCH) {
-            let _ = db.execute(&DsqpRequest {
-                operation: DsqpOperation::Insert,
-                table: "lineitem".into(),
-                data: json!(chunk),
-                ..Default::default()
-            });
-        }
+        let rt = tokio::runtime::Runtime::new().expect("create tokio runtime");
+        rt.block_on(scope_principal(
+            Some(Principal::super_admin("tpch-bench")),
+            async {
+                for chunk in lineitem_rows.chunks(LINEITEM_BATCH) {
+                    let resp = db.execute(&DsqpRequest {
+                        operation: DsqpOperation::Insert,
+                        table: "lineitem".into(),
+                        data: json!(chunk),
+                        ..Default::default()
+                    })
+                    .expect("lineitem insert 请求失败");
+                    assert_eq!(
+                        resp.status, "success",
+                        "lineitem insert 被拒绝: {:?}",
+                        resp.error
+                    );
+                }
+            },
+        ));
         let secs = t0.elapsed().as_secs_f64();
         println!("{:.1}s", secs);
         load_times.push(("lineitem", lineitem_rows.len(), secs));

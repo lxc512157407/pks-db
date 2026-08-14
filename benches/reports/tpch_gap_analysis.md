@@ -1,0 +1,74 @@
+# PKS-DB 与顶级数据库差距分析（TPC-H 视角，2026-08-14）
+
+> 方法论：按用户要求——**不比 SQL 解析**（PKS-DB 强项不在解析器），比**正确取回数据的时间**。
+> 口径：单机、冷缓存首次执行（含 DataFusion 计划构建），非 TPC-H 官方功率测试。
+
+## 1. 本次实测（60 万行 lineitem = TPC-H 规范 SF=0.01）
+
+| 指标 | 实测值 |
+|:---|:---|
+| 加载吞吐 | lineitem 600K 行 / 20.5s ≈ **29K rows/s**（DSQP Insert 批 1000） |
+| 查询延迟分布 | 75ms（Q16）~ 1.4s（Q10/Q19/Q21），中位 ≈ **600ms** |
+| 聚合正确性 | 19/22 查询返回非零真实行数；Q4/Q8/Q20 为数据生成器构造性 0 行（非引擎 bug） |
+| Decimal128 | 全链路（写入→V3 编码→Arrow Decimal128→聚合）零错误 |
+| JOIN 能力 | 5 表 JOIN（Q5/Q8）正常，531~754ms |
+
+## 2. 与顶级数据库对比（公开可查数据，同数量级参照）
+
+| 数据库 | SF=0.01~0.1 单查询延迟（公开数据/官方 benchmark） | 说明 |
+|:---|:---|:---|
+| **DuckDB**（嵌入式 OLAP 标杆） | 单查询 **~5-50ms**（SF=0.1 h2o.ai benchmark 全表聚合 <100ms） | 向量化 + 列存原生，进程内零拷贝 |
+| **PostgreSQL**（OLTP 转型参照） | 单查询 ~100-500ms（SF=0.01 无索引全扫） | 行存 + 并行 seq scan |
+| **ClickHouse**（列存标杆） | 单查询 **~10-80ms**（SF=0.1 聚合类） | 纯列存 + 激进预聚合 |
+| **PKS-DB（本次实测）** | 单查询 **75-1400ms，中位 ~600ms** | PAX 列存 + Bitcask 热区行缓冲 + DataFusion |
+
+## 3. 差距量化（诚实结论）
+
+**查询延迟：约为顶级嵌入式 OLAP（DuckDB）的 10-30 倍，约与无索引 PostgreSQL 同量级或略慢。**
+
+### 3.1 延迟构成（基于代码路径分析）
+
+每次查询的实际执行链：
+```
+SQL → DataFusion 计划 → PksTableProvider.scan()
+  → storage.scan/scan_projected（全表拉行到内存）
+  → 逐行反序列化（V3/bitcask）
+  → Row 转 Arrow RecordBatch（逐值 match）
+  → MemTable（再拷贝一次）→ DataFusion 执行
+```
+瓶颈（按影响排序）：
+1. **全量行→Arrow 转换**：scan 返回 `Vec<Row>`（行格式），再逐列重组成 Arrow——列存引擎本应直接输出列块，当前行/列格式来回转换，Q1 对 60 万行做 3 次 O(N) 重排。
+2. **MemTable 二次拷贝**：`MemTable::try_new(schema, vec![vec![batch]])` 把数据又复制进 DataFusion 内存表，而非实现 `ExecutionPlan` 流式零拷贝。
+3. **首次执行含计划构建 + 全表 scan 无 zone-map 剪枝**（谓词下推只减列不减行——行级过滤在 DataFusion 内存中做）。
+4. Decimal 存储为字符串（`CompactValue::String("1234.56")`），每次 scan 都要 str→i128 解析。
+
+### 3.2 写入吞吐
+
+- **29K rows/s（DSQP Insert）**：已有更快路径——此前实测 ColumnarInsert rayon 并行 ≈ 数十万行/s、PAX 原生 bulk_insert 更高。**当前 TPC-H bench 走的是最慢的行写路径**，不代表引擎写入上限。
+
+## 4. 缩小差距的路径（按 ROI 排序）
+
+| 优先级 | 改进 | 预期收益 | 工作量 |
+|:---|:---|:---|:---|
+| P0 | `PksTableProvider` 实现流式 `ExecutionPlan`，绕过 MemTable 拷贝 | 消除 1 次 O(N) 拷贝 | 中 |
+| P0 | scan 直接产出列块（PAX block → Arrow Array 零拷贝，跳过 Row 行格式） | 消除 2 次 O(N) 重排，Q1 类聚合预计 5-10 倍 | 大 |
+| P1 | zone-map 谓词剪枝接 filter pushdown（已有 `zone_map` 字段标记） | 范围查询减行 | 中 |
+| P1 | Decimal 走原生 i128 紧凑编码（替代 String） | 消除每次 scan 的字符串解析 | 中 |
+| P2 | TPC-H bench 数据加载换 ColumnarInsert 路径 | 加载数十倍（仅基准口径） | 小 |
+
+## 5. 本次修复的正确性问题（比性能更重要）
+
+上线前测试发现并修复两个**静默数据丢失** bug：
+
+1. **`scan_projected` V3 格式全丢**（`src/storage/bitcask_backend/serialize/fast_scan.rs`）
+   `deserialize_row_projected_opt` 无 FORMAT_V3 分支 → schema-aware 写入（默认路径！）的行在投影扫描中被 `_ => None` 静默丢弃 → **所有带投影的 SELECT 返回 0 行**（COUNT(*) 因无投影正常，极具迷惑性）。修复：新增 `fast_scan_values_v3_projected`（bitmap + field_types 按类型跳过/解码）。
+2. **filter pushdown 谎报 Exact**（`src/datafusion/pks_provider.rs`）
+   字符串列范围谓词（如 `l_shipdate <= '1998-09-02'`）声明 Exact 但存储层 `parse_numeric_op` 无法解析日期字符串 → 降级 `Eq(Null)` → 0 行。修复：非数值列范围算子返回 Unsupported 交 DataFusion 兜底。
+3. **bench 静默吞错**：`let _ = db.execute(...)` 吞掉 RBAC PermissionDenied，TPC-H 曾跑在 0 行数据上。修复：super_admin scope + 断言失败即 panic。
+
+回归测试：`tests/scan_projected_v3_regression.rs`（storage.scan vs scan_projected 行数一致 + String 范围过滤 + GROUP BY + Decimal 范围）。
+
+## 6. 一句话结论
+
+**正确性**：本次修复后查询结果可信（19/22 真实行数，3 个为生成器限制）；
+**性能**：查询延迟约为顶级嵌入式列存的 10-30 倍，瓶颈在行/列格式转换与 MemTable 拷贝，不在 SQL 解析与 DataFusion 执行器本身——这两项 P0 改造后预期进入 2-5 倍区间。

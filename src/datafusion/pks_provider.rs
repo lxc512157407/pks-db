@@ -9,7 +9,7 @@
 use crate::datafusion::arrow_conv::{
     entity_to_arrow_schema, fields_to_schema, record_batches_to_pk_rows, rows_to_record_batch,
 };
-use crate::entity::{EntityDef, FieldDef};
+use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::storage::pks_backend::StorageBackend;
 use async_trait::async_trait;
 use datafusion::arrow::array::UInt64Array;
@@ -92,7 +92,7 @@ impl TableProvider for PksTableProvider {
         });
 
         // filter 下推（#1）：col-op-literal 谓词 → DSQP 过滤格式，存储层剪枝减行。
-        let push_filters = build_push_filters(filters);
+        let push_filters = build_push_filters(filters, &self.entity.fields);
 
         // 读数据：filter 下推优先（减行）→ 投影下推（减列）→ 全扫
         let rows = if !push_filters.is_empty() {
@@ -137,25 +137,41 @@ impl TableProvider for PksTableProvider {
         &self,
         filters: &[&Expr],
     ) -> Result<Vec<TableProviderFilterPushDown>> {
-        let parsed: Vec<Option<String>> = filters
-            .iter()
-            .map(|f| try_push_filter(f).map(|(c, _, _)| c))
-            .collect();
+        let parsed: Vec<Option<(String, String, serde_json::Value)>> =
+            filters.iter().map(|f| try_push_filter(f)).collect();
         let mut counts: HashMap<&str, usize> = HashMap::new();
-        for c in parsed.iter().flatten() {
+        for (c, _, _) in parsed.iter().flatten() {
             *counts.entry(c.as_str()).or_default() += 1;
         }
+        // 列名→FieldType 查找表，用于判断范围算子是否适用于该列类型。
+        let field_types: HashMap<&str, &FieldType> = self
+            .entity
+            .fields
+            .iter()
+            .map(|f| (f.name.as_str(), &f.field_type))
+            .collect();
         Ok(parsed
             .iter()
-            .map(|c| {
-                let pushable = c
-                    .as_ref()
-                    .is_some_and(|col| counts.get(col.as_str()) == Some(&1));
-                if pushable {
-                    TableProviderFilterPushDown::Exact
-                } else {
-                    TableProviderFilterPushDown::Unsupported
+            .map(|p| {
+                let Some((col, op, _)) = p else {
+                    return TableProviderFilterPushDown::Unsupported;
+                };
+                // 同列多 op → Unsupported（DSQP 格式一列只能一个算子）。
+                if counts.get(col.as_str()) != Some(&1) {
+                    return TableProviderFilterPushDown::Unsupported;
                 }
+                // 范围算子（$lt/$lte/$gt/$gte）仅对数值列声明 Exact。
+                // 非数值列（String/Date/…）的字面量在存储层以字符串存，
+                // parse_numeric_op 无法把 "1998-09-02" 解析为 f64 → 降级 Eq(Null) → 0 行。
+                // 交 DataFusion 用正确比较兜底。
+                if is_range_op(op)
+                    && !field_types
+                        .get(col.as_str())
+                        .is_some_and(|ft| is_numeric_field(ft))
+                {
+                    return TableProviderFilterPushDown::Unsupported;
+                }
+                TableProviderFilterPushDown::Exact
             })
             .collect())
     }
@@ -253,7 +269,7 @@ impl TableProvider for PksTableProvider {
             ));
         }
         // filters → 行 → 取每行主键（row.key）→ storage.delete
-        let push_filters = build_push_filters(&filters);
+        let push_filters = build_push_filters(&filters, &self.entity.fields);
         let rows = if !push_filters.is_empty() {
             self.storage
                 .scan_filtered(&self.table, &push_filters)
@@ -326,7 +342,7 @@ impl TableProvider for PksTableProvider {
         }
 
         // scan 匹配行
-        let push_filters = build_push_filters(&filters);
+        let push_filters = build_push_filters(&filters, &self.entity.fields);
         let rows = if !push_filters.is_empty() {
             self.storage
                 .scan_filtered(&self.table, &push_filters)
@@ -508,6 +524,18 @@ fn scalar_value_to_json(s: &ScalarValue) -> serde_json::Value {
     }
 }
 
+/// 范围算子判断（$lt/$lte/$gt/$gte）。
+/// 这些算子在存储层走 `parse_numeric_op`，仅对数值列有效；
+/// 非数值列的字面量（如日期字符串 "1998-09-02"）无法解析为 f64 → 降级 Eq(Null) → 0 行。
+fn is_range_op(op: &str) -> bool {
+    matches!(op, "$lt" | "$lte" | "$gt" | "$gte")
+}
+
+/// 数值列判断——范围算子仅对这些 FieldType 安全下推。
+fn is_numeric_field(ft: &FieldType) -> bool {
+    matches!(ft, FieldType::I64 | FieldType::F64 | FieldType::Decimal { .. })
+}
+
 /// 把可下推的 filter（等值 + 范围）收集为 DSQP 过滤格式。
 ///
 /// - 等值用**裸值** `{col: val}`（两后端都接受裸值等值；PaxBackend 不识别 `{$eq}`）。
@@ -516,19 +544,34 @@ fn scalar_value_to_json(s: &ScalarValue) -> serde_json::Value {
 ///
 /// **同列多 filter 一律跳过**（与 `supports_filters_pushdown` 一致）：DSQP 格式一列只能一个算子，
 /// 合并会丢条件（BETWEEN→`$gte`+`$lte`、NOT IN→多个 `$ne`）。同列多 filter 交 DataFusion 兜底。
-fn build_push_filters(filters: &[Expr]) -> HashMap<String, serde_json::Value> {
+///
+/// **范围算子仅限数值列**（与 `supports_filters_pushdown` 一致）：非数值列（String/Date/…）的范围
+/// 谓词在存储层 `parse_numeric_op` 无法解析字符串字面量 → 降级 Eq(Null) → 0 行。跳过后交 DataFusion 兜底。
+fn build_push_filters(
+    filters: &[Expr],
+    fields: &[FieldDef],
+) -> HashMap<String, serde_json::Value> {
     let parsed: Vec<Option<(String, String, serde_json::Value)>> =
         filters.iter().map(try_push_filter).collect();
     let mut counts: HashMap<String, usize> = HashMap::new();
-    for p in &parsed {
-        if let Some((c, _, _)) = p {
-            *counts.entry(c.clone()).or_default() += 1;
-        }
+    for (c, _, _) in parsed.iter().flatten() {
+        *counts.entry(c.clone()).or_default() += 1;
     }
+    let field_types: HashMap<&str, &FieldType> = fields
+        .iter()
+        .map(|f| (f.name.as_str(), &f.field_type))
+        .collect();
     let mut map = HashMap::new();
     for (col, op, val) in parsed.into_iter().flatten() {
         if counts.get(&col) != Some(&1) {
             continue; // 同列多 op：存储无法表达，跳过（DataFusion 兜底）
+        }
+        if is_range_op(&op)
+            && !field_types
+                .get(col.as_str())
+                .is_some_and(|ft| is_numeric_field(ft))
+        {
+            continue; // 非数值列范围算子：存储层会降级为 Eq(Null)，跳过交 DataFusion 兜底
         }
         if op == "$eq" {
             map.insert(col, val); // 裸值等值

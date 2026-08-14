@@ -66,6 +66,15 @@ impl BitcaskBackend {
                 .map(|&i| shared_fn[i].clone())
                 .collect(),
         );
+        // P2: V3 格式 typeless 编码需要 field_types 才能投影解码（与
+        // deserialize_row_with_graph 的 V3 路径一致）。无 schema 时传空，
+        // V3 行会因 field_types 缺项按 String 解码（与全扫 V3 同样的兜底语义）。
+        let graph = self.entity_graph_arc();
+        let field_types: Vec<crate::entity::FieldType> =
+            crate::entity::registry::get_entity(&graph, table)
+                .map(|e| e.fields.iter().map(|f| f.field_type.clone()).collect())
+                .unwrap_or_default();
+        drop(graph);
         let capacity = self.engine.count(table).unwrap_or(0) as usize;
         if capacity == 0 {
             return Ok(Vec::new());
@@ -76,12 +85,13 @@ impl BitcaskBackend {
         let pf = &projected_fn;
         let fi = &field_indices;
         let sf = &shared_fn;
+        let ft = &field_types;
 
         // 与 scan_impl 保持一致，基于 live value 视图投影，避免 direct index 旧 offset 漏读。
         self.engine
             .for_each_value(table, |value_bytes| {
                 if let Ok(plain) = self.open_value_bytes(value_bytes)
-                    && let Some(row) = deserialize_row_projected_opt(&plain, sf, fi, pf)
+                    && let Some(row) = deserialize_row_projected_opt(&plain, sf, ft, fi, pf)
                 {
                     rows.push(row);
                 }
