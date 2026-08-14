@@ -829,13 +829,335 @@ FROM lineitem
 JOIN part ON l_partkey = p_partkey
 WHERE l_shipdate >= '1994-01-01' AND l_shipdate < '1995-01-01'";
 
+/// Q2: 最低成本供应商（子查询 + 多表 JOIN + ORDER BY）
+const Q2_SQL: &str = "\
+SELECT s_acctbal, s_name, n_name, p_partkey, p_mfgr, s_address, s_phone, s_comment
+FROM part
+JOIN partsupp ON p_partkey = ps_partkey
+JOIN supplier ON ps_suppkey = s_suppkey
+JOIN nation ON s_nationkey = n_nationkey
+JOIN region ON n_regionkey = r_regionkey
+WHERE r_name = 'EUROPE'
+  AND ps_supplycost = (
+      SELECT MIN(ps_supplycost)
+      FROM partsupp, supplier, nation, region
+      WHERE p_partkey = ps_partkey
+        AND ps_suppkey = s_suppkey
+        AND s_nationkey = n_nationkey
+        AND n_regionkey = r_regionkey
+        AND r_name = 'EUROPE'
+  )
+ORDER BY s_acctbal DESC, n_name, s_name, p_partkey
+LIMIT 100";
+
+/// Q4: 订单优先级检查（EXISTS 子查询 + GROUP BY + COUNT）
+const Q4_SQL: &str = "\
+SELECT o_orderpriority, COUNT(*) AS order_count
+FROM orders
+WHERE o_orderdate >= '1993-07-01' AND o_orderdate < '1993-10-01'
+  AND EXISTS (
+      SELECT 1 FROM lineitem
+      WHERE l_orderkey = o_orderkey
+        AND l_commitdate < l_receiptdate
+  )
+GROUP BY o_orderpriority
+ORDER BY o_orderpriority";
+
+/// Q7: 跨国货运量（子查询 + CASE + GROUP BY）
+const Q7_SQL: &str = "\
+SELECT supp_nation, cust_nation, l_year,
+       SUM(volume) AS revenue
+FROM (
+    SELECT n1.n_name AS supp_nation,
+           n2.n_name AS cust_nation,
+           EXTRACT(YEAR FROM l_shipdate) AS l_year,
+           l_extendedprice * (1 - l_discount) AS volume
+    FROM supplier
+    JOIN lineitem ON s_suppkey = l_suppkey
+    JOIN orders ON l_orderkey = o_orderkey
+    JOIN customer ON o_custkey = c_custkey
+    JOIN nation n1 ON s_nationkey = n1.n_nationkey
+    JOIN nation n2 ON c_nationkey = n2.n_nationkey
+    WHERE (n1.n_name = 'FRANCE' AND n2.n_name = 'GERMANY')
+       OR (n1.n_name = 'GERMANY' AND n2.n_name = 'FRANCE')
+) AS shipping
+GROUP BY supp_nation, cust_nation, l_year
+ORDER BY supp_nation, cust_nation, l_year";
+
+/// Q8: 国家市场份额变化（多表 JOIN + CASE + GROUP BY）
+const Q8_SQL: &str = "\
+SELECT o_year,
+       SUM(CASE WHEN nation = 'BRAZIL' THEN volume ELSE 0 END) / SUM(volume) AS mkt_share
+FROM (
+    SELECT EXTRACT(YEAR FROM o_orderdate) AS o_year,
+           l_extendedprice * (1 - l_discount) AS volume,
+           n2.n_name AS nation
+    FROM part
+    JOIN lineitem ON p_partkey = l_partkey
+    JOIN supplier ON l_suppkey = s_suppkey
+    JOIN orders ON l_orderkey = o_orderkey
+    JOIN customer ON o_custkey = c_custkey
+    JOIN nation n1 ON c_nationkey = n1.n_nationkey
+    JOIN nation n2 ON s_nationkey = n2.n_nationkey
+    JOIN region ON n1.n_regionkey = r_regionkey
+    WHERE r_name = 'AMERICA'
+      AND p_type = 'Type_0'
+      AND o_orderdate BETWEEN '1995-01-01' AND '1996-12-31'
+) AS all_nations
+GROUP BY o_year
+ORDER BY o_year";
+
+/// Q9: 产品利润度量（多表 JOIN + 子查询 + GROUP BY）
+const Q9_SQL: &str = "\
+SELECT nation, o_year,
+       SUM(amount) AS sum_profit
+FROM (
+    SELECT n_name AS nation,
+           EXTRACT(YEAR FROM o_orderdate) AS o_year,
+           l_extendedprice * (1 - l_discount) - ps_supplycost AS amount
+    FROM part
+    JOIN lineitem ON p_partkey = l_partkey
+    JOIN partsupp ON l_partkey = ps_partkey AND l_suppkey = ps_suppkey
+    JOIN orders ON l_orderkey = o_orderkey
+    JOIN supplier ON l_suppkey = s_suppkey
+    JOIN nation ON s_nationkey = n_nationkey
+) AS profit
+GROUP BY nation, o_year
+ORDER BY nation, o_year DESC";
+
+/// Q11: 重要库存识别（子查询 + HAVING + GROUP BY）
+const Q11_SQL: &str = "\
+SELECT ps_partkey, SUM(ps_supplycost * ps_availqty) AS value
+FROM partsupp
+JOIN supplier ON ps_suppkey = s_suppkey
+JOIN nation ON s_nationkey = n_nationkey
+WHERE n_name = 'GERMANY'
+GROUP BY ps_partkey
+HAVING SUM(ps_supplycost * ps_availqty) > (
+    SELECT SUM(ps_supplycost * ps_availqty) * 0.0001
+    FROM partsupp, supplier, nation
+    WHERE ps_suppkey = s_suppkey
+      AND s_nationkey = n_nationkey
+      AND n_name = 'GERMANY'
+)
+ORDER BY value DESC";
+
+/// Q12: 运输模式与订单优先级（CASE + 子查询 + GROUP BY）
+const Q12_SQL: &str = "\
+SELECT l_shipmode,
+       SUM(CASE WHEN o_orderpriority = 'PRIORITY-1' OR o_orderpriority = 'PRIORITY-2' THEN 1 ELSE 0 END) AS high_line_count,
+       SUM(CASE WHEN o_orderpriority <> 'PRIORITY-1' AND o_orderpriority <> 'PRIORITY-2' THEN 1 ELSE 0 END) AS low_line_count
+FROM lineitem
+JOIN orders ON l_orderkey = o_orderkey
+WHERE l_shipmode IN ('TRUCK', 'MAIL')
+  AND l_commitdate < l_receiptdate
+  AND l_shipdate < l_commitdate
+  AND l_receiptdate >= '1994-01-01'
+  AND l_receiptdate < '1995-01-01'
+GROUP BY l_shipmode
+ORDER BY l_shipmode";
+
+/// Q13: 客户订单分布（LEFT OUTER JOIN + 子查询 + GROUP BY）
+const Q13_SQL: &str = "\
+SELECT c_count, COUNT(*) AS custdist
+FROM (
+    SELECT c_custkey, COUNT(o_orderkey) AS c_count
+    FROM customer
+    LEFT OUTER JOIN orders ON c_custkey = o_custkey
+      AND o_comment NOT LIKE '%special%requests%'
+    GROUP BY c_custkey
+) AS c_orders
+GROUP BY c_count
+ORDER BY custdist DESC, c_count DESC";
+
+/// Q15: 最大供应商（子查询 + MAX 聚合 + JOIN）
+const Q15_SQL: &str = "\
+SELECT s_suppkey, s_name, s_address, s_phone, total_revenue
+FROM supplier
+JOIN (
+    SELECT l_suppkey AS supplier_no,
+           SUM(l_extendedprice * (1 - l_discount)) AS total_revenue
+    FROM lineitem
+    WHERE l_shipdate >= '1996-01-01' AND l_shipdate < '1996-04-01'
+    GROUP BY l_suppkey
+) AS revenue_view
+ON s_suppkey = supplier_no
+WHERE total_revenue = (
+    SELECT MAX(total_revenue) FROM (
+        SELECT SUM(l_extendedprice * (1 - l_discount)) AS total_revenue
+        FROM lineitem
+        WHERE l_shipdate >= '1996-01-01' AND l_shipdate < '1996-04-01'
+        GROUP BY l_suppkey
+    ) AS max_revenue
+)
+ORDER BY total_revenue DESC";
+
+/// Q16: 零件/供应商关系（DISTINCT + NOT IN 子查询 + GROUP BY）
+const Q16_SQL: &str = "\
+SELECT p_brand, p_type, p_size,
+       COUNT(DISTINCT ps_suppkey) AS supplier_cnt
+FROM partsupp
+JOIN part ON ps_partkey = p_partkey
+WHERE p_brand <> 'Brand#05'
+  AND p_type NOT LIKE 'Type_0%'
+  AND p_size IN (5, 10, 15, 20, 25, 30, 35, 40)
+  AND ps_suppkey NOT IN (
+      SELECT s_suppkey FROM supplier
+      WHERE s_comment LIKE '%Customer%Complaints%'
+  )
+GROUP BY p_brand, p_type, p_size
+ORDER BY supplier_cnt DESC, p_brand, p_type, p_size";
+
+/// Q17: 小数量订单收入（子查询 + AVG 聚合 + Decimal 运算）
+const Q17_SQL: &str = "\
+SELECT SUM(l_extendedprice) / 7.0 AS avg_yearly
+FROM lineitem
+JOIN part ON l_partkey = p_partkey
+WHERE p_brand = 'Brand#02'
+  AND p_container = 'Container_01'
+  AND l_quantity < (
+      SELECT 0.2 * AVG(l_quantity)
+      FROM lineitem
+      WHERE l_partkey = p_partkey
+  )";
+
+/// Q18: 大批量客户（子查询 + HAVING + GROUP BY + ORDER BY）
+const Q18_SQL: &str = "\
+SELECT c_name, c_custkey, o_orderkey, o_orderdate, o_totalprice,
+       SUM(l_quantity) AS qty
+FROM customer
+JOIN orders ON c_custkey = o_custkey
+JOIN lineitem ON l_orderkey = o_orderkey
+WHERE o_orderkey IN (
+    SELECT l_orderkey
+    FROM lineitem
+    GROUP BY l_orderkey
+    HAVING SUM(l_quantity) > 300
+)
+GROUP BY c_name, c_custkey, o_orderkey, o_orderdate, o_totalprice
+ORDER BY o_totalprice DESC, o_orderdate
+LIMIT 100";
+
+/// Q19: 折扣收入（多 CASE WHEN + 范围过滤 + Decimal 运算）
+const Q19_SQL: &str = "\
+SELECT SUM(l_extendedprice * (1 - l_discount)) AS revenue
+FROM lineitem
+JOIN part ON l_partkey = p_partkey
+WHERE (p_brand = 'Brand#01'
+       AND p_container IN ('Container_00', 'Container_01')
+       AND l_quantity >= 1 AND l_quantity <= 11
+       AND p_size BETWEEN 1 AND 5
+       AND l_shipmode IN ('TRUCK', 'MAIL')
+       AND l_shipinstruct = 'DELIVER IN PERSON')
+   OR (p_brand = 'Brand#02'
+       AND p_container IN ('Container_02', 'Container_03')
+       AND l_quantity >= 10 AND l_quantity <= 20
+       AND p_size BETWEEN 1 AND 10
+       AND l_shipmode IN ('TRUCK', 'MAIL')
+       AND l_shipinstruct = 'DELIVER IN PERSON')
+   OR (p_brand = 'Brand#03'
+       AND p_container IN ('Container_04', 'Container_00')
+       AND l_quantity >= 20 AND l_quantity <= 30
+       AND p_size BETWEEN 1 AND 15
+       AND l_shipmode IN ('TRUCK', 'MAIL')
+       AND l_shipinstruct = 'DELIVER IN PERSON')";
+
+/// Q20: 潜在零件推广（子查询 + IN + LIKE + GROUP BY）
+const Q20_SQL: &str = "\
+SELECT s_name, s_address
+FROM supplier
+JOIN nation ON s_nationkey = n_nationkey
+WHERE n_name = 'CANADA'
+  AND s_suppkey IN (
+      SELECT ps_suppkey
+      FROM partsupp
+      WHERE ps_partkey IN (
+          SELECT p_partkey FROM part
+          WHERE p_name LIKE 'Part_0%'
+      )
+      AND ps_availqty > (
+          SELECT 0.5 * SUM(l_quantity)
+          FROM lineitem
+          WHERE l_partkey = ps_partkey
+            AND l_suppkey = ps_suppkey
+            AND l_shipdate >= '1994-01-01'
+            AND l_shipdate < '1995-01-01'
+      )
+  )
+ORDER BY s_name";
+
+/// Q21: 超期未交付供应商（NOT EXISTS + 多层子查询 + GROUP BY）
+const Q21_SQL: &str = "\
+SELECT s_name, COUNT(*) AS numwait
+FROM supplier
+JOIN lineitem l1 ON s_suppkey = l1.l_suppkey
+JOIN orders ON l1.l_orderkey = o_orderkey
+JOIN nation ON s_nationkey = n_nationkey
+WHERE o_orderstatus = 'F'
+  AND l1.l_receiptdate > l1.l_commitdate
+  AND EXISTS (
+      SELECT 1 FROM lineitem l2
+      WHERE l2.l_orderkey = l1.l_orderkey
+        AND l2.l_suppkey <> l1.l_suppkey
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM lineitem l3
+      WHERE l3.l_orderkey = l1.l_orderkey
+        AND l3.l_suppkey <> l1.l_suppkey
+        AND l3.l_receiptdate > l3.l_commitdate
+  )
+  AND n_name = 'CANADA'
+GROUP BY s_name
+ORDER BY numwait DESC, s_name
+LIMIT 100";
+
+/// Q22: 全球销售机会（子查询 + CASE + GROUP BY + SUBSTRING）
+const Q22_SQL: &str = "\
+SELECT cntrycode,
+       COUNT(*) AS num_cust,
+       SUM(c_acctbal) AS totacctbal
+FROM (
+    SELECT SUBSTRING(c_phone, 1, 2) AS cntrycode,
+           c_acctbal
+    FROM customer
+    WHERE SUBSTRING(c_phone, 1, 2) IN ('10', '11', '12', '13', '14', '15', '16')
+      AND c_acctbal > (
+          SELECT AVG(c_acctbal)
+          FROM customer
+          WHERE c_acctbal > 0
+            AND SUBSTRING(c_phone, 1, 2) IN ('10', '11', '12', '13', '14', '15', '16')
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM orders
+          WHERE o_custkey = c_custkey
+      )
+) AS custsale
+GROUP BY cntrycode
+ORDER BY cntrycode";
+
 const TPCH_QUERIES: &[(&str, &str)] = &[
     ("Q1", Q1_SQL),
+    ("Q2", Q2_SQL),
     ("Q3", Q3_SQL),
+    ("Q4", Q4_SQL),
     ("Q5", Q5_SQL),
     ("Q6", Q6_SQL),
+    ("Q7", Q7_SQL),
+    ("Q8", Q8_SQL),
+    ("Q9", Q9_SQL),
     ("Q10", Q10_SQL),
+    ("Q11", Q11_SQL),
+    ("Q12", Q12_SQL),
+    ("Q13", Q13_SQL),
     ("Q14", Q14_SQL),
+    ("Q15", Q15_SQL),
+    ("Q16", Q16_SQL),
+    ("Q17", Q17_SQL),
+    ("Q18", Q18_SQL),
+    ("Q19", Q19_SQL),
+    ("Q20", Q20_SQL),
+    ("Q21", Q21_SQL),
+    ("Q22", Q22_SQL),
 ];
 
 fn run_queries(ctx: &PksSessionContext, rt: &tokio::runtime::Runtime) -> Vec<QueryResult> {
