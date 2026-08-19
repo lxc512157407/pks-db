@@ -100,6 +100,13 @@ impl StorageBackend for BitcaskBackend {
         *self.entity_graph.write() = entity_graph;
     }
 
+    /// 归属章/RLS 判定：查实例级 entity_graph（注入后与 PksDb 同一份）。
+    fn table_has_field(&self, table: &str, field: &str) -> bool {
+        self.entity_graph_arc()
+            .get(table)
+            .is_some_and(|e| e.fields.iter().any(|f| f.name == field))
+    }
+
     fn set_camal_cache(
         &self,
         cache: std::sync::Arc<crate::storage::camal_tuner::CamalParamsCache>,

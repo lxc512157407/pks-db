@@ -55,9 +55,17 @@ pub fn field_type_to_arrow(ft: &FieldType) -> DataType {
 
 /// `&[FieldDef]` → Arrow `Schema`（字段顺序、nullability 对齐）。
 /// 支持任意列子集，便于投影下推（#2）。
+///
+/// **hidden 列排除**：`FieldDef.hidden` 的列不进 Arrow schema——DataFusion 路径
+/// 的 `SELECT *` 不暴露 hidden 列（与 DSQP 路径 field_security 语义对齐；
+/// 归属列 `_pks_owner` 依赖此机制对用户不可见）。显式引用 hidden 列会因
+/// schema 中不存在而报"列不存在"（与 PG 对系统目录列的处理相当）。
+/// 批量构建路径（`columnar_chunk_to_record_batch`）传"全字段"作为投影目标，
+/// 因此同样受益于此过滤。
 pub fn fields_to_schema(fields: &[FieldDef]) -> SchemaRef {
     let arrow_fields: Vec<Field> = fields
         .iter()
+        .filter(|f| !f.hidden)
         .map(|f| Field::new(&f.name, field_type_to_arrow(&f.field_type), f.nullable))
         .collect();
     Arc::new(Schema::new(arrow_fields))
@@ -66,6 +74,159 @@ pub fn fields_to_schema(fields: &[FieldDef]) -> SchemaRef {
 /// `EntityDef` → Arrow `Schema`（全字段）。
 pub fn entity_to_arrow_schema(entity: &EntityDef) -> SchemaRef {
     fields_to_schema(&entity.fields)
+}
+
+/// `ColumnarChunk`（存储层列直出块）→ `RecordBatch`（P0 改造）。
+///
+/// 与 `rows_to_record_batch` 等价性：同一 `build_column` 按字段类型构建列，
+/// Null 语义一致（`CompactValue::Null` → Arrow null）。
+/// 列序对齐：按 `fields`（投影 FieldDef，含类型）顺序取 chunk 中同名列；
+/// chunk 中缺失的列输出全 null（与行路径 field_names 缺失语义一致）。
+/// 返回 `None` 当且仅当 chunk 行数为 0（DataFusion 空 batch 无意义）。
+pub fn columnar_chunk_to_record_batch(
+    chunk: &crate::storage::pks_backend::ColumnarChunk,
+    fields: &[FieldDef],
+) -> ArrowResult<RecordBatch> {
+    // chunk.field_names → 列索引（chunk 自身列序与 fields 可能不同）
+    let col_index: HashMap<&str, usize> = chunk
+        .field_names
+        .iter()
+        .map(|n| n.as_str())
+        .enumerate()
+        .map(|(i, n)| (n, i))
+        .collect();
+
+    let columns: Vec<ArrayRef> = fields
+        .iter()
+        .filter(|f| !f.hidden)
+        .map(|f| {
+            match col_index.get(f.name.as_str()).copied() {
+                Some(ci) => build_column_from_chunk(&f.field_type, &chunk.columns[ci]),
+                None => {
+                    // chunk 无此列（投影不匹配的兜底）→ 全 null 列
+                    let n = chunk.num_rows();
+                    let nulls: Vec<Option<&CompactValue>> = vec![None; n];
+                    build_column(&f.field_type, &nulls)
+                }
+            }
+        })
+        .collect();
+
+    RecordBatch::try_new(fields_to_schema(fields), columns)
+}
+
+/// 单列 typed 载体 → Arrow 数组。
+///
+/// 匹配的 (FieldType, ChunkColumn) 组合走 typed 快路径（无逐值枚举分派）；
+/// 其余组合逐值 `get_compact` 还原后走 [build_column]——与旧逐值路径语义等价
+/// （含 U64→I64 的越界转 null、VarStr 无效 UTF-8 → null 等边界）。
+fn build_column_from_chunk(ft: &FieldType, col: &crate::storage::pks_backend::ChunkColumn) -> ArrayRef {
+    use crate::storage::pks_backend::ChunkColumn;
+
+    match (ft, col) {
+        // Int64/Serial ← I64 chunk：纯 zip，无枚举分派
+        (FieldType::I64 | FieldType::Serial, ChunkColumn::I64 { values, nulls }) => {
+            let v: Vec<Option<i64>> = values
+                .iter()
+                .zip(nulls.iter())
+                .map(|(&x, &nl)| if nl { None } else { Some(x) })
+                .collect();
+            Arc::new(Int64Array::from(v))
+        }
+        // Date ← I64 chunk：as i32 与 build_column 的 Date 分支一致
+        (FieldType::Date, ChunkColumn::I64 { values, nulls }) => {
+            let v: Vec<Option<i32>> = values
+                .iter()
+                .zip(nulls.iter())
+                .map(|(&x, &nl)| if nl { None } else { Some(x as i32) })
+                .collect();
+            Arc::new(datafusion::arrow::array::Date32Array::from(v))
+        }
+        // Timestamp ← I64 chunk
+        (FieldType::Timestamp, ChunkColumn::I64 { values, nulls }) => {
+            let v: Vec<Option<i64>> = values
+                .iter()
+                .zip(nulls.iter())
+                .map(|(&x, &nl)| if nl { None } else { Some(x) })
+                .collect();
+            Arc::new(datafusion::arrow::array::TimestampSecondArray::from(v))
+        }
+        // Float64 ← F64 chunk
+        (FieldType::F64, ChunkColumn::F64 { values, nulls }) => {
+            let v: Vec<Option<f64>> = values
+                .iter()
+                .zip(nulls.iter())
+                .map(|(&x, &nl)| if nl { None } else { Some(x) })
+                .collect();
+            Arc::new(Float64Array::from(v))
+        }
+        // Boolean ← Bool chunk
+        (FieldType::Bool, ChunkColumn::Bool { values, nulls }) => {
+            let v: Vec<Option<bool>> = values
+                .iter()
+                .zip(nulls.iter())
+                .map(|(&x, &nl)| if nl { None } else { Some(x) })
+                .collect();
+            Arc::new(BooleanArray::from(v))
+        }
+        // Utf8 ← VarStr chunk：借引 slices 零逐值 String 分配
+        (
+            FieldType::String | FieldType::Json | FieldType::Enum { .. },
+            ChunkColumn::VarStr {
+                bytes,
+                offsets,
+                nulls,
+            },
+        ) => {
+            let v: Vec<Option<&str>> = (0..nulls.len())
+                .map(|i| {
+                    if nulls[i] {
+                        return None;
+                    }
+                    let (s, e) = (offsets[i] as usize, offsets[i + 1] as usize);
+                    std::str::from_utf8(&bytes[s..e]).ok()
+                })
+                .collect();
+            Arc::new(v.into_iter().collect::<StringArray>())
+        }
+        // Decimal ← VarStr chunk：从 &str 切片直解 i128，无中间 String
+        (
+            FieldType::Decimal { precision, scale },
+            ChunkColumn::VarStr {
+                bytes,
+                offsets,
+                nulls,
+            },
+        ) => {
+            let p = *precision;
+            let s_i8: i8 = *scale as i8;
+            let v: Vec<Option<i128>> = (0..nulls.len())
+                .map(|i| {
+                    if nulls[i] {
+                        return None;
+                    }
+                    let (s, e) = (offsets[i] as usize, offsets[i + 1] as usize);
+                    std::str::from_utf8(&bytes[s..e])
+                        .ok()
+                        .and_then(|txt| parse_decimal_to_i128(txt, *scale))
+                })
+                .collect();
+            Arc::new(
+                Decimal128Array::from(v)
+                    .with_precision_and_scale(p, s_i8)
+                    .expect("precision/scale 在 FieldType::Decimal 约束内"),
+            )
+        }
+        // 其余组合（类型不匹配 / Compact 回退列）：逐值还原走旧路径，语义零偏差
+        _ => {
+            let owned: Vec<CompactValue> = (0..col.len()).map(|i| col.get_compact(i)).collect();
+            let col_vals: Vec<Option<&CompactValue>> = owned
+                .iter()
+                .map(|cv| if cv.is_null() { None } else { Some(cv) })
+                .collect();
+            build_column(ft, &col_vals)
+        }
+    }
 }
 
 /// 从一组 `Row` 构建 `RecordBatch`，列由 `fields` 显式指定（支持投影子集，#2）。
@@ -92,6 +253,7 @@ pub fn rows_to_record_batch(rows: &[Row], fields: &[FieldDef]) -> ArrowResult<Re
 
     let columns: Vec<ArrayRef> = fields
         .iter()
+        .filter(|f| !f.hidden)
         .map(|f| {
             let idx = index_map.get(f.name.as_str()).copied();
             // 收集该列所有行（按 fields 顺序）

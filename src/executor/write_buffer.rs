@@ -61,7 +61,7 @@ pub enum PendingWrite {
 /// 🟠-18.7 修正：`scanned` 原注释声称"防幻读"（phantom prevention），但实际只
 /// 冻结已读行集（repeatable read），无法阻止新插入行（幻影行）出现。幻读防护
 /// 需要间隙锁/predicate lock，当前架构未实现。注释已修正为 repeatable read 语义。
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct TableWorkspace {
     /// 已读行快照：key → 读到的行（None=读时不存在）
     pub snapshot: HashMap<i64, Option<Row>>,
@@ -81,7 +81,7 @@ impl TableWorkspace {
 // ── per-transaction 工作集 ──────────────────────────────────────────
 
 /// 跨表工作集：一个显式事务的全部内存状态。
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct TxnWorkspace {
     /// table_name → 该表的工作集
     pub tables: HashMap<String, TableWorkspace>,

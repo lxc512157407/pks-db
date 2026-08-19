@@ -214,6 +214,11 @@ pub struct SecurityConfig {
     pub actuate_whitelist: String,
     /// SM2/SM9 私钥零化启用，默认 true
     pub key_zeroize: bool,
+    /// 默认行级安全（归属章）模式：`"off" | "owner" | "strict"`。
+    /// off=关闭过滤（数据仍盖章）；owner=有归属列的表按 owner 过滤、存量表放行；
+    /// strict=无归属列的表对非管理员不可见。默认 off（渐进上线；C/S·分布式·云
+    /// 形态的 main.rs 启动时按形态提升为 owner）。
+    pub rls_mode: String,
 }
 
 impl Default for SecurityConfig {
@@ -222,6 +227,7 @@ impl Default for SecurityConfig {
             tls_min_version: "1.3".to_string(),
             actuate_whitelist: String::new(),
             key_zeroize: true,
+            rls_mode: "off".to_string(),
         }
     }
 }

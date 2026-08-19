@@ -64,6 +64,18 @@ impl DsqpExecutor {
         // L2 RLS：按当前 Principal.tenant_id 注入行过滤条件（越权拒绝）。
         // 无 principal / 表未启用 RLS / 超管 → apply_rls_filters 返回 Ok(false) 跳过。
         crate::auth::apply_rls_filters(&mut extracted, table, &self.rls_config)?;
+        // 默认行级安全（归属过滤）：strip-then-inject——递归剥离客户端对
+        // `_pks_owner` 的所有引用（含 $or/$and 嵌套）后注入当前主体等值条件。
+        // 内部表 / off 档 / 超管 → Ok(false) 跳过；受保护表无 principal → 拒绝。
+        // 覆盖所有走本方法的读路径（Select/复合/Join/Aggregate/PITR/PK 短路/GSI）
+        // 以及 update.rs/delete.rs 的写前扫描。
+        crate::auth::apply_owner_read_filter(
+            &mut extracted,
+            table,
+            self.entity_graph
+                .get(table)
+                .is_some_and(|e| crate::auth::has_owner_field(&e.fields)),
+        )?;
         Ok(extracted)
     }
 

@@ -2,7 +2,7 @@
 use crate::error::{PksError, PksResult};
 use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::bitcask_backend::serialize::{
-    deserialize_row_projected_opt, deserialize_row_with_graph,
+    deserialize_row_prepared, deserialize_row_projected_opt,
 };
 use crate::storage::bitcask_backend::utils::get_field_names;
 use crate::storage::pks_backend::Row;
@@ -16,7 +16,17 @@ impl BitcaskBackend {
         // 此处不在 storage 层重复检查，避免与 storage 层 entity_graph 同步时序冲突引发回归。
         // 注意：此处不提前走 record_cache 短路返回。record_cache 仅由 get/insert/update 维护，
         // 对 scan 场景不完整（scan 本身不写 cache），短路会丢行。
-        let _shared_fn = get_field_names(table, &self.entity_graph_arc());
+        //
+        // T4 修复：schema（字段名+field_types）在此处取一次，行循环内复用。
+        // 原实现每行调 deserialize_row_with_graph → 每行 get_field_names（Arc 新建
+        // + N 个 String 克隆）+ field_types 全量克隆，60 万行 = 60 万次 schema 重建。
+        let graph = self.entity_graph_arc();
+        let shared_fn = get_field_names(table, &graph);
+        let field_types: Vec<crate::entity::FieldType> =
+            crate::entity::registry::get_entity(&graph, table)
+                .map(|e| e.fields.iter().map(|f| f.field_type.clone()).collect())
+                .unwrap_or_default();
+        drop(graph);
         let capacity = self.engine.count(table).unwrap_or(0) as usize;
         if capacity == 0 {
             return Ok(Vec::new());
@@ -28,13 +38,15 @@ impl BitcaskBackend {
         let mut rows: Vec<Row> = Vec::with_capacity(safe_capacity);
 
         // 正确性优先：顺序扫描 live value 视图，避免 direct index 残留旧 offset 导致漏读。
-        // 使用 deserialize_row_with_graph 统一处理 V2/V3/自描述格式，避免 fast_scan_row
-        // 遗漏 V3（schema-aware 无 tag）数据。
+        // deserialize_row_prepared 统一处理 V2/V3/自描述格式（与原
+        // deserialize_row_with_graph 语义一致），避免 fast_scan_row 遗漏 V3
+        // （schema-aware 无 tag）数据。
+        let sf = &shared_fn;
+        let ft = &field_types;
         self.engine
             .for_each_value(table, |value_bytes| {
                 if let Ok(plain) = self.open_value_bytes(value_bytes)
-                    && let Some(row) =
-                        deserialize_row_with_graph(&plain, table, &self.entity_graph_arc())
+                    && let Some(row) = deserialize_row_prepared(&plain, sf, ft)
                 {
                     rows.push(row);
                 }

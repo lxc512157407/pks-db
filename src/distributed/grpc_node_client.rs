@@ -57,6 +57,13 @@ impl GrpcNodeClient {
     ///
     /// Phase 1 简化：使用 DSQP JSON 协议转发 DML（复用现有 HTTP API）。
     /// 后续 Phase 2 可替换为 protobuf 二进制协议。
+    ///
+    /// 【转发身份保留（P0 修复 扫描 #2）】：转发端把 task-local 里的原始用户
+    /// principal id 注入 body 的 `via_principal` 字段。对端（Leader）在集群
+    /// API Key 验证通过后读取该字段还原 task-local——闸门按**原始用户**鉴权，
+    /// 而不是按集群身份放行（否则受限用户经 Follower 转发 = 权限提升）。
+    /// 伪造防护：`via_principal` 仅在请求以集群共享 API Key 到达时被信任
+    /// （外部用户用自己的 Key，值不同），见 http_dsqp::handle_dsqp_post。
     fn send_dsqp(&self, target: NodeId, body_json: &str) -> Result<String, PksError> {
         let addr = self
             .peer_addrs
@@ -73,8 +80,27 @@ impl GrpcNodeClient {
             req = req.header("authorization", format!("Bearer {}", key));
         }
 
+        // 注入原始用户身份（有 task-local 才注；无身份的内部路径不注，对端按集群身份处理）
+        let final_body = match crate::auth::principal_context::current() {
+            Some(p) => {
+                // best-effort 注入：body 不是 JSON 对象时原样发送
+                match serde_json::from_str::<serde_json::Value>(body_json) {
+                    Ok(mut v) if v.is_object() => {
+                        if let Some(obj) = v.as_object_mut() {
+                            // 完整 Principal（id+kind+roles+tenant）：对端 RBAC 需要真实角色。
+                            // 用显式 to_forward_json（不 impl serde trait，见其文档：链接器问题）
+                            obj.insert("via_principal".to_string(), p.to_forward_json());
+                        }
+                        v.to_string()
+                    }
+                    _ => body_json.to_string(),
+                }
+            }
+            None => body_json.to_string(),
+        };
+
         let response = req
-            .body(body_json.to_string())
+            .body(final_body)
             .send()
             .map_err(|e| PksError::Internal(format!("DSQP 转发失败: {}", e)))?;
 

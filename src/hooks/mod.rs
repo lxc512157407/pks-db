@@ -207,6 +207,20 @@ pub trait PksHook: Send + Sync {
         GateAction::Continue
     }
 
+    /// 批量闸门：整批 `WalEntry` 一次过门（性能关键，O(批) 而非 O(N)）。
+    ///
+    /// 默认实现：循环调 `before_gate`（语义安全，性能 fallback）。
+    /// 重写此方法以实现行级策略缓存 / 表级短路 / 整批决策。
+    fn before_gate_many(&self, entries: &[crate::storage::wal::WalEntry]) -> GateAction {
+        for entry in entries {
+            let ctx = HookCtx::request(entry.op_type, &entry.table, entry.key);
+            if let GateAction::ShortCircuit(r) = self.before_gate(&ctx) {
+                return GateAction::ShortCircuit(r);
+            }
+        }
+        GateAction::Continue
+    }
+
     /// 闸门后：闸门已通过、WAL 前。可记"放行了什么"。
     fn after_gate(&self, _ctx: &HookCtx) {}
 
@@ -304,6 +318,22 @@ impl HookRegistry {
     pub fn run_before_gate(&self, ctx: &HookCtx) -> Option<PksResult<()>> {
         for hook in self.hooks.read().unwrap().iter() {
             if let GateAction::ShortCircuit(r) = hook.before_gate(ctx) {
+                return Some(r);
+            }
+        }
+        None
+    }
+
+    /// 批量闸门：一次过整批 `WalEntry`，**不是循环单条**。
+    ///
+    /// 真正零成本：让钩子 override `before_gate_many` —— 内部按 (table, op) 聚合，
+    /// 复用编译后策略，O(批) 判定而非 O(N) hook 调用。
+    /// 未 override 的钩子走 trait 默认实现（循环 `before_gate`）。
+    ///
+    /// 单条 DML 路径不要用这个，调 `run_before_gate` 避免切片分配。
+    pub fn run_before_gate_many(&self, entries: &[crate::storage::wal::WalEntry]) -> Option<PksResult<()>> {
+        for hook in self.hooks.read().unwrap().iter() {
+            if let GateAction::ShortCircuit(r) = hook.before_gate_many(entries) {
                 return Some(r);
             }
         }

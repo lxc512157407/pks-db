@@ -116,6 +116,7 @@ impl DsqpExecutor {
         let ctx = crate::auth::AuthorizationContext {
             operation: req.operation.clone(),
             table: req.table.clone(),
+            ..Default::default()
         };
         match authorizer.authorize(&principal, &ctx)? {
             crate::auth::AuthzDecision::Allow => Ok(()),

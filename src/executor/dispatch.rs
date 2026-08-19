@@ -41,6 +41,12 @@ fn dsqp_to_wal_op(op: &DsqpOperation) -> crate::storage::wal::WalOpType {
 /// 读操作（Select/VectorSearch/...）由 `self.authorize(req)` 统一鉴权，
 /// 不经过 HookRegistry before_gate（与 distributed leader_dml 路径一致——
 /// 该路径只走写操作）。
+///
+/// P0 修复（扫描 #4）：补全原先漏掉的破坏性/持久化写操作——
+/// Backup/Restore（备份恢复整库写）、VectorCompact/DedupVector（重写向量存储）、
+/// SpatialBuildIndex/SpatialPersist（写索引文件）。角色管理操作（CreateRole/
+/// GrantPermission 等）是 WalOpType 层专用 op，不经 DSQP dispatch，闸门在
+/// distributed 侧由 on_batch_flushed 前置检查承担。
 fn is_write_op(op: &DsqpOperation) -> bool {
     matches!(
         op,
@@ -55,6 +61,12 @@ fn is_write_op(op: &DsqpOperation) -> bool {
             | DsqpOperation::DropTable
             | DsqpOperation::DropView
             | DsqpOperation::CreateView
+            | DsqpOperation::Backup
+            | DsqpOperation::Restore
+            | DsqpOperation::VectorCompact
+            | DsqpOperation::DedupVector
+            | DsqpOperation::SpatialBuildIndex
+            | DsqpOperation::SpatialPersist
     )
 }
 
@@ -106,7 +118,9 @@ impl DsqpExecutor {
         // A50: 多租户安全沙箱检查 — 仅当已注册沙箱策略时生效（默认开放模式）
         self.check_sandbox(req)?;
 
-        // Plan 23 S23.0：授权检查 — 仅当注入了 Authorizer 时生效（默认未启用，非破坏）
+        // Plan 23 S23.0：授权检查。生产构建路径恒注入 RbacAuthorizer（engine/mod.rs
+        // from_components / config.rs open_with_config），无注入时 fail-closed 拒绝 DML
+        // 仅放行只读（dispatch_guard.rs authorize）。
         self.authorize(req)?;
 
         // 🔴-17.6/18.116 修复：HookRegistry 钩子闸门——对写操作触发 AuthzHook/FreshnessHook。
@@ -115,7 +129,17 @@ impl DsqpExecutor {
             && let Some(reg) = self.hook_registry.as_ref()
         {
             let wal_op = dsqp_to_wal_op(&req.operation);
-            let gate_ctx = crate::hooks::HookCtx::request(wal_op, &req.table, req.key.unwrap_or(0));
+            let mut gate_ctx =
+                crate::hooks::HookCtx::request(wal_op, &req.table, req.key.unwrap_or(0));
+            // F1 语义对齐：无 task-local 身份（嵌入式直连，宿主即全权）时回退
+            // anonymous——与 self.authorize（dispatch_guard.rs）同语义（PUBLIC 角色），
+            // 保持嵌入式友好；网络形态经认证边界必带 principal，照常按真实身份过闸。
+            // leader_dml 侧不回退（None=fail-closed 拒写，API Key 直连安全决策）。
+            if gate_ctx.principal.is_none() {
+                gate_ctx.principal = Some(std::sync::Arc::new(
+                    crate::auth::principal::Principal::anonymous(),
+                ));
+            }
             if let Some(Err(e)) = reg.run_before_gate(&gate_ctx) {
                 return Err(e);
             }
@@ -269,11 +293,15 @@ impl DsqpExecutor {
             // 而 PUT（finalize_response）用 cache_table_key（带 instance_id 前缀），
             // 两者键不一致 → 缓存永不命中。统一为 cache_table_key，与 PUT 对齐。
             let cache_table = self.cache_table_key(&req.table);
-            let fp = cache::fingerprint(
+            // 🔴 缓存跨用户中毒修复：fingerprint 必须含主体——过滤模式下不同
+            // principal 的同表同 filters 查询结果不同（行级过滤后数据面不同），
+            // 共享缓存键会让 alice 命中超管的缓存（或反之）。
+            let fp = cache::fingerprint_for_subject(
                 &req.operation.to_string(),
                 &cache_table,
                 &req.filters,
                 &req.fields,
+                &cache::fingerprint::cache_subject(),
             );
             if let Some(cached) = self.cache_manager.get_result(&fp) {
                 // 自适应缓存追踪：精确值缓存命中

@@ -80,6 +80,17 @@ impl DsqpExecutor {
         // L8 修复：TTL 检查 — 僵尸事务拒绝 commit，避免长时间持有快照
         self.check_txn_ttl(txn_id)?;
 
+        // 【统一钩子体系】③ COMMIT 刷盘前重过闸门（P0 修复 扫描 #3，TOCTOU）：
+        // 事务内每条语句在 dispatch 入口过了闸门，但那是**缓冲时刻**的授权；
+        // COMMIT 刷盘可能晚数秒，期间角色可能被 revoke / RLS 策略可能变更。
+        // 合规审计要求数据变更归因到**落盘时刻仍有效**的授权——此处按
+        // workspace 的 pending 写入（真实行主键）整批重过一次闸门。
+        // 关键：peek 不取走 workspace（拒绝时事务仍活跃，用户可 ROLLBACK 或
+        // 等 DBA 恢复权限后再 COMMIT，不丢缓冲数据）。
+        if let Some(workspace) = self.peek_workspace(txn_id) {
+            self.gate_workspace_writes(&workspace)?;
+        }
+
         // OCC 工作集刷盘：取出 pending 逐条写存储 + 更新索引，走现有 txn_journal 安全机制。
         // 断电安全：逐条写时每条同步记 txn_journal undo 快照；部分写入断电后
         // recover_pending_txns 回滚；全部写完 + storage.commit 后记 Commit 帧。
@@ -212,6 +223,44 @@ impl DsqpExecutor {
     /// 索引更新统一在写存储后执行（此时行已落盘，索引指向一致）。
     ///
     /// 断电安全：所有写操作走 `_with_txn(..., Some(txn_id))`，
+    /// COMMIT 前对 workspace 全部 pending 写入整批重过闸门（扫描 #3 TOCTOU 修复）。
+    ///
+    /// 按 (table, op) 分组调 `gate_batch_writes`（每表每操作类型一次 hook 调用，
+    /// O(批)），用**真实行主键**（pending 里的 key）过门。拒绝即整个 COMMIT 失败
+    /// （事务原子性），workspace 由调用方保证未取走。
+    fn gate_workspace_writes(&self, workspace: &super::write_buffer::TxnWorkspace) -> PksResult<()> {
+        use crate::storage::wal::WalOpType;
+        use super::write_buffer::PendingWrite;
+
+        for (table, tw) in &workspace.tables {
+            if tw.pending.is_empty() {
+                continue;
+            }
+            // 按操作类型分组（Insert/Update/Delete 各一批），保持与单条 DML 的
+            // op 粒度一致——同表混合操作分 3 次过门，仍远小于逐条 N 次。
+            let mut insert_keys = Vec::new();
+            let mut update_keys = Vec::new();
+            let mut delete_keys = Vec::new();
+            for (key, pw) in &tw.pending {
+                match pw {
+                    PendingWrite::Insert { .. } => insert_keys.push(*key),
+                    PendingWrite::Update { .. } => update_keys.push(*key),
+                    PendingWrite::Delete { .. } => delete_keys.push(*key),
+                }
+            }
+            if !insert_keys.is_empty() {
+                self.gate_batch_writes(WalOpType::Insert, table, &insert_keys)?;
+            }
+            if !update_keys.is_empty() {
+                self.gate_batch_writes(WalOpType::Update, table, &update_keys)?;
+            }
+            if !delete_keys.is_empty() {
+                self.gate_batch_writes(WalOpType::Delete, table, &delete_keys)?;
+            }
+        }
+        Ok(())
+    }
+
     /// 存储后端（BitcaskBackend）在写时同步记 txn_journal undo 快照。
     /// 若刷盘中途崩溃，recover_pending_txns 会回滚已写入的部分。
     fn flush_workspace_to_storage(

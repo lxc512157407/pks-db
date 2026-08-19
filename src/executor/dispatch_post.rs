@@ -189,11 +189,14 @@ impl DsqpExecutor {
 
             let all_fields: Vec<String> = req.fields.values().flatten().cloned().collect();
             let cache_table = self.cache_table_key(&req.table);
-            let fp = cache::fingerprint(
+            // 🔴 缓存跨用户中毒修复：与 GET 侧（dispatch.rs）一致，fingerprint
+            // 含主体键（过滤模式下按 principal 隔离；off 档共享 "_" 不损命中率）。
+            let fp = cache::fingerprint_for_subject(
                 &req.operation.to_string(),
                 &cache_table,
                 &req.filters,
                 &req.fields,
+                &cache::fingerprint::cache_subject(),
             );
             // 缓存中毒 fencing（Phase 2）：读窗口内有写提交（版本前进）则放弃缓存。
             // 写丢失（不缓存）比中毒（缓存过期数据）安全得多。

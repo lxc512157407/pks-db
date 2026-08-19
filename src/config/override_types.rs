@@ -120,6 +120,8 @@ pub struct SecurityConfigOverride {
     pub actuate_whitelist: Option<String>,
     #[serde(default)]
     pub key_zeroize: Option<bool>,
+    #[serde(default)]
+    pub rls_mode: Option<String>,
 }
 
 /// 插件配置覆盖

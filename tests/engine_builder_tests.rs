@@ -202,10 +202,14 @@ fn persistent_with_bitcask_and_plugin_config() {
     assert!(db.is_ok(), "persistent + bitcask + config 应成功");
 }
 
-/// build() pks.toml 中禁用 bitcask 应失败
+/// build() pks.toml 引擎语义（F2a 后：默认引擎 = pax，bitcask 仅作回退）
+///
+/// - 只禁 bitcask：pax 仍注册，默认 pax 可用 → 构建成功（旧断言"应失败"编码的是
+///   bitcask 默认时代的语义，已过时）
+/// - 禁全部存储引擎：构建失败
 #[test]
-fn build_pks_toml_disables_bitcask_fails() {
-    // Arrange
+fn build_pks_toml_engine_availability() {
+    // ── 只禁 bitcask：默认 pax → 成功 ──
     let tmp_dir = std::env::current_dir()
         .expect("获取当前目录失败")
         .join("tests")
@@ -214,15 +218,26 @@ fn build_pks_toml_disables_bitcask_fails() {
     std::fs::create_dir_all(&tmp_dir).expect("创建测试目录失败");
     let toml_path = tmp_dir.join("pks.toml");
     std::fs::write(&toml_path, "[plugins]\nbitcask_enabled = false\n").expect("写入 pks.toml 失败");
-
-    // Act
     let result = PksDbBuilder::persistent(&tmp_dir).build();
-
-    // Cleanup
     let _ = std::fs::remove_dir_all(&tmp_dir);
+    assert!(result.is_ok(), "只禁 bitcask：默认引擎 pax 应构建成功");
 
-    // Assert
-    assert!(result.is_err(), "pks.toml 中禁用 bitcask 应无法构建");
+    // ── 禁全部存储引擎：失败 ──
+    let tmp_dir2 = std::env::current_dir()
+        .expect("获取当前目录失败")
+        .join("tests")
+        .join("_eb_tmp_persistent_6b");
+    let _ = std::fs::remove_dir_all(&tmp_dir2);
+    std::fs::create_dir_all(&tmp_dir2).expect("创建测试目录失败");
+    let toml_path2 = tmp_dir2.join("pks.toml");
+    std::fs::write(
+        &toml_path2,
+        "[plugins]\nbitcask_enabled = false\npax_enabled = false\n",
+    )
+    .expect("写入 pks.toml 失败");
+    let result2 = PksDbBuilder::persistent(&tmp_dir2).build();
+    let _ = std::fs::remove_dir_all(&tmp_dir2);
+    assert!(result2.is_err(), "禁用全部存储引擎应无法构建");
 }
 
 /// build() 自动加载 pks.toml 的代码路径验证。

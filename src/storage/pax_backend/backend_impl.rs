@@ -156,6 +156,13 @@ impl StorageBackend for PaxBackend {
         *self.entity_graph.write() = entity_graph;
     }
 
+    /// 归属章/RLS 判定：查实例级 entity_graph（注入后与 PksDb 同一份）。
+    fn table_has_field(&self, table: &str, field: &str) -> bool {
+        self.entity_graph_arc()
+            .get(table)
+            .is_some_and(|e| e.fields.iter().any(|f| f.name == field))
+    }
+
     fn insert(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
         self.insert_with_txn(table, key, values, None)
     }
@@ -388,6 +395,50 @@ impl StorageBackend for PaxBackend {
         Ok(rows)
     }
 
+    /// P0 列直出：pax 列块直接输出 ColumnarChunk（零行组装），bitcask 热区行
+    /// （少量）转列追加为尾块。去重语义与 scan() 一致：热区同 key 覆盖 pax。
+    fn scan_columns(
+        &self,
+        table: &str,
+        fields: &[String],
+    ) -> PksResult<Vec<crate::storage::pks_backend::ColumnarChunk>> {
+        // 1. 热区投影行先行（需其 key 集合来剔除 pax 侧旧行）
+        let hot_rows = self.scan_projected_bitcask(table, fields)?;
+        if !hot_rows.is_empty() {
+            self.touch_heat(table);
+        }
+        let hot_keys: std::collections::HashSet<i64> =
+            hot_rows.iter().map(|r| r.key).collect();
+
+        // 2. pax 列直出（promote_warm_blocks 与 do_scan 一致：先提升 evicted 块）
+        self.promote_warm_blocks(table);
+        let pax_chunks = {
+            let Some(table_arc) = self.tables.get(table) else {
+                return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+            };
+            let t = table_arc.lock();
+            t.scan_columns(fields, &hot_keys)
+        };
+
+        // 3. 热区行转列追加（覆盖语义已由第 2 步剔除保证）
+        let mut chunks = pax_chunks;
+        if !hot_rows.is_empty() {
+            let field_names: Vec<String> = if fields.is_empty() {
+                hot_rows
+                    .first()
+                    .map(|r| (*r.field_names).clone())
+                    .unwrap_or_default()
+            } else {
+                fields.to_vec()
+            };
+            chunks.push(crate::storage::pks_backend::ColumnarChunk::from_rows(
+                hot_rows,
+                &field_names,
+            ));
+        }
+        Ok(chunks)
+    }
+
     fn scan_projected(&self, table: &str, fields: &[String]) -> PksResult<Vec<Row>> {
         let mut rows = self.do_scan_projected(table, fields)?;
         let hot_rows = self.scan_projected_bitcask(table, fields)?;
@@ -572,5 +623,69 @@ impl StorageBackend for PaxBackend {
             .map(|(key, map)| Row::from_hashmap(key, map, &field_set))
             .collect();
         Ok(rows)
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // 配置热切换/导出（delegate 内部 bitcask L0）
+    //
+    // F2a 回归修复：默认引擎切到 pax 后，region/flush/gc/加密/压缩参数此前
+    // 落 trait 默认实现（set 丢弃、get 返回 0）——update_config 静默失效、
+    // export_config 导出假值。这些参数本质是 L0 行缓冲（bitcask）的运行时
+    // 参数，委托内部实例（与 get/scan 委托同一先例）。
+    // ─────────────────────────────────────────────────────────────────────────
+
+    fn set_region_size_mb(&self, mb: u64) -> PksResult<()> {
+        use crate::storage::pks_backend::StorageBackend as _SB;
+        _SB::set_region_size_mb(&self.bitcask, mb)
+    }
+
+    fn get_region_size_mb(&self) -> u64 {
+        use crate::storage::pks_backend::StorageBackend as _SB;
+        _SB::get_region_size_mb(&self.bitcask)
+    }
+
+    fn set_flush_interval_ms(&self, ms: u64) -> PksResult<()> {
+        use crate::storage::pks_backend::StorageBackend as _SB;
+        _SB::set_flush_interval_ms(&self.bitcask, ms)
+    }
+
+    fn get_flush_interval_ms(&self) -> u64 {
+        use crate::storage::pks_backend::StorageBackend as _SB;
+        _SB::get_flush_interval_ms(&self.bitcask)
+    }
+
+    fn set_gc_threshold(&self, threshold: usize) -> PksResult<()> {
+        use crate::storage::pks_backend::StorageBackend as _SB;
+        _SB::set_gc_threshold(&self.bitcask, threshold)
+    }
+
+    fn get_gc_threshold(&self) -> usize {
+        use crate::storage::pks_backend::StorageBackend as _SB;
+        _SB::get_gc_threshold(&self.bitcask)
+    }
+
+    fn set_encryption(&self, enable: bool, provider_name: &str) -> PksResult<()> {
+        use crate::storage::pks_backend::StorageBackend as _SB;
+        _SB::set_encryption(&self.bitcask, enable, provider_name)
+    }
+
+    fn get_encryption_enabled(&self) -> bool {
+        use crate::storage::pks_backend::StorageBackend as _SB;
+        _SB::get_encryption_enabled(&self.bitcask)
+    }
+
+    fn get_crypto_provider(&self) -> String {
+        use crate::storage::pks_backend::StorageBackend as _SB;
+        _SB::get_crypto_provider(&self.bitcask)
+    }
+
+    fn set_compression(&self, enable: bool) -> PksResult<()> {
+        use crate::storage::pks_backend::StorageBackend as _SB;
+        _SB::set_compression(&self.bitcask, enable)
+    }
+
+    fn get_compression_enabled(&self) -> bool {
+        use crate::storage::pks_backend::StorageBackend as _SB;
+        _SB::get_compression_enabled(&self.bitcask)
     }
 }

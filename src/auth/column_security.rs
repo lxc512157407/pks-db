@@ -211,6 +211,23 @@ mod tests {
         }
     }
 
+    /// 测试专用放行 Authorizer。
+    ///
+    /// 背景：🔴-18.99（2026-08-11, 614c28b0）起 dispatch_guard 无 Authorizer 时
+    /// 对 DML fail-closed——本模块测试的 Insert 前置数据写入需要显式授权。
+    /// 列安全测试只测 Select 列裁剪，授权语义与测试目标正交，全放行即可。
+    struct TestAllowAllAuthorizer;
+
+    impl crate::auth::Authorizer for TestAllowAllAuthorizer {
+        fn authorize(
+            &self,
+            _principal: &Principal,
+            _ctx: &crate::auth::AuthorizationContext,
+        ) -> Result<crate::auth::AuthzDecision, crate::error::PksError> {
+            Ok(crate::auth::AuthzDecision::Allow)
+        }
+    }
+
     #[test]
     fn permissive_policy_removes_nothing() {
         let security = ColumnSecurity::permissive();
@@ -356,8 +373,9 @@ mod tests {
 
         // 列安全策略：employees.salary 仅 hr 可见
         let policy = ColumnSecurityPolicy::new().allow_role("employees", "salary", "hr");
-        let executor =
-            DsqpExecutor::new(storage.clone()).with_column_security(ColumnSecurity::new(policy));
+        let executor = DsqpExecutor::new(storage.clone())
+            .with_column_security(ColumnSecurity::new(policy))
+            .with_authorizer(std::sync::Arc::new(TestAllowAllAuthorizer));
 
         // 注册实体 + 建表
         use crate::entity::EntityDef;
@@ -424,8 +442,9 @@ mod tests {
         let storage = Arc::new(crate::storage::BitcaskBackend::open_memory().unwrap());
 
         let policy = ColumnSecurityPolicy::new().allow_role("employees", "salary", "hr");
-        let executor =
-            DsqpExecutor::new(storage.clone()).with_column_security(ColumnSecurity::new(policy));
+        let executor = DsqpExecutor::new(storage.clone())
+            .with_column_security(ColumnSecurity::new(policy))
+            .with_authorizer(std::sync::Arc::new(TestAllowAllAuthorizer));
 
         use crate::entity::EntityDef;
         use crate::entity::field::{FieldDef, FieldType};

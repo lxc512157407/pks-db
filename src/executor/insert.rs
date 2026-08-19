@@ -62,6 +62,31 @@ impl DsqpExecutor {
             crate::auth::apply_rls_filters(row_data, &req.table, &self.rls_config)?;
         }
 
+        // 归属盖章（默认行级安全写侧）：表有归属列时，剥离客户端自带的
+        // `_pks_owner` 值（防伪造）后盖当前主体章；超管显式值 = 代写保留。
+        // 无 principal + 过滤模式 = fail-closed（无章行写入者自己都不可见）。
+        // 与上方 RLS 租户过滤互补：RLS 管"行进哪个租户"，归属章管"行属于谁"。
+        if crate::auth::has_owner_field(
+            &self.get_entity(&req.table).map(|e| e.fields.clone()).unwrap_or_default(),
+        ) {
+            match crate::auth::current_principal() {
+                Some(p) => {
+                    for row_data in &mut rows {
+                        crate::auth::stamp_insert_row(row_data, &p)?;
+                    }
+                }
+                None => {
+                    if crate::auth::rls_mode() != crate::auth::RlsMode::Off {
+                        return Err(crate::error::PksError::PermissionDenied(format!(
+                            "表 '{}'：写入需要已认证主体（{}）",
+                            req.table,
+                            crate::auth::DENY_OR_MISSING
+                        )));
+                    }
+                }
+            }
+        }
+
         // BUG 修复：主键去重。若用户在 data 中提供了主键值，用它作为存储 key，
         // 这样存储层的主键索引会自然去重（相同主键覆盖）。否则用 AUTO_ID 自增。
         // 原先无条件用 AUTO_ID，导致逻辑层 "id" 字段可重复（数据不一致）。
@@ -149,6 +174,10 @@ impl DsqpExecutor {
     }
 
     /// 检查主键是否重复（显式事务先查工作集，再查存储）。
+    ///
+    /// B8（归属章 key 碰撞覆写）：现有行属于他人时，错误文案区分两种情况——
+    /// 他人行 → 统一 DENY_OR_MISSING（不泄露行存在性/归属细节）；
+    /// 自己的行 → 保留 Duplicate 文案（用户本来就能看到自己的行，提示可操作）。
     fn ensure_pk_unique(&self, req: &DsqpRequest, pk_name: &str, key: i64) -> PksResult<()> {
         // OCC 工作集：显式事务先查工作集（自己已 Insert 的 key 算重复），
         // 再查存储（已提交的 PK）。两者都没重复才放行。
@@ -160,7 +189,40 @@ impl DsqpExecutor {
                 pk_name, key
             )));
         }
-        if let Some(_existing_row) = self.storage.get(&req.table, key)? {
+        if let Some(existing_row) = self.storage.get(&req.table, key)? {
+            // 归属覆写判定（B8）：受保护表 + 过滤模式下，现有行 owner ≠ 当前
+            // 主体 → 按行级拒绝统一文案（fail-closed 到 DENY_OR_MISSING 语义，
+            // 防止"Duplicate primary key"泄露他人行存在性）。
+            if crate::auth::rls_mode() != crate::auth::RlsMode::Off {
+                if let Some(p) = crate::auth::current_principal() {
+                    if !p.is_super_admin()
+                        && crate::auth::has_owner_field(
+                            &self
+                                .get_entity(&req.table)
+                                .map(|e| e.fields.clone())
+                                .unwrap_or_default(),
+                        )
+                    {
+                        let row_owner =
+                            existing_row.get(crate::auth::OWNER_FIELD).and_then(|v| match v {
+                                crate::storage::pks_backend::CompactValue::SmallStr(s) => {
+                                    Some(s.as_str().to_string())
+                                }
+                                crate::storage::pks_backend::CompactValue::String(s) => {
+                                    Some(s.clone())
+                                }
+                                _ => None,
+                            });
+                        let expected = crate::auth::owner_value(&p);
+                        // owner 不匹配或孤儿行（NULL/短行）→ 他人行/不可认领行。
+                        if row_owner.as_deref() != Some(expected.as_str()) {
+                            return Err(PksError::PermissionDenied(
+                                crate::auth::DENY_OR_MISSING.into(),
+                            ));
+                        }
+                    }
+                }
+            }
             return Err(PksError::ValidationError(format!(
                 "Duplicate primary key '{}': key {} already exists",
                 pk_name, key
@@ -177,7 +239,7 @@ impl DsqpExecutor {
     ) -> PksResult<()> {
         if let Some(txn_id) = req.transaction_id() {
             for (key, values) in batch_refs {
-                self.buffer_insert(txn_id, &req.table, *key, values.clone());
+                self.buffer_insert(txn_id, &req.table, *key, values.clone())?;
             }
         } else {
             self.storage

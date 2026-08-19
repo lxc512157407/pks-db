@@ -349,6 +349,22 @@ impl PluginRegistry {
         guard.get(name).map(|p| p.category())
     }
 
+    /// 查询某存储引擎类型是否已注册（不创建后端）。
+    ///
+    /// 供 builder 校正默认引擎：PluginConfig 禁用某引擎插件时（如 pax_enabled=false），
+    /// 默认引擎须回退到仍可用的引擎，而不是创建时才报"未注册"。
+    pub fn has_engine(&self, engine_type: &str) -> bool {
+        let Ok(guard) = self.plugins.read() else {
+            return false;
+        };
+        guard.values().any(|plugin| {
+            plugin.category() == PluginCategory::Storage
+                && plugin
+                    .as_storage_engine()
+                    .is_some_and(|se| se.engine_type() == engine_type)
+        })
+    }
+
     /// 按引擎类型查找存储引擎插件，并创建内存后端。
     pub fn create_memory_backend_by(
         &self,

@@ -156,7 +156,7 @@ impl Default for CacheManager {
 // ========================================================================
 
 pub use filter_plan::{FilterOp, FilterPlan};
-pub use fingerprint::{fingerprint, pattern_fingerprint};
+pub use fingerprint::{cache_subject, fingerprint, fingerprint_for_subject, pattern_fingerprint};
 // F6: PlanCache 是泛型类型（PlanCache<T>），仍被 DsqpExecutor.plan_cache、
 // planner 等多处用作实例级计划缓存容器。实例化只迁移「全局缓存单例」到 CacheManager，
 // PlanCache 类型本身的 re-export 必须保留。

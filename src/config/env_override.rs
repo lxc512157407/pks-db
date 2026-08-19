@@ -261,6 +261,16 @@ fn apply_security_env<R: EnvReader>(cfg: &mut SecurityConfig, env: &R) -> PksRes
         }
         cfg.actuate_whitelist = v;
     }
+    // 默认行级安全模式（off/owner/strict；非法值 fail-loud 拒绝启动）
+    if let Some(v) = read_env::<String, R>(env, "security", "rls_mode")? {
+        if crate::auth::RlsMode::parse(&v).is_none() {
+            return Err(PksError::ConfigError(format!(
+                "security.rls_mode 非法值 '{}'（合法：off | owner | strict）",
+                v
+            )));
+        }
+        cfg.rls_mode = v.to_ascii_lowercase();
+    }
     Ok(())
 }
 

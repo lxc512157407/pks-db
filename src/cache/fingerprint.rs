@@ -44,26 +44,76 @@ pub fn fingerprint(
     let mut hasher = Sha256::new();
     hash_field(&mut hasher, operation.as_bytes());
     hash_field(&mut hasher, table.as_bytes());
+    hash_filters_and_fields(&mut hasher, filters, fields);
+    hex_encode(hasher.finalize().as_ref())
+}
+
+/// 带主体隔离的请求指纹（🔴 缓存跨用户中毒修复）。
+///
+/// 结果缓存 fingerprint 若不含 principal，"同表同 filters 不同主体"会互相
+/// 命中对方缓存（RLS/归属过滤后 alice 的 1 行结果被超管命中——数据面
+/// 完全不同的两个查询共享一个键）。`subject` 参与哈希：
+/// - 过滤模式下（owner/strict）传 `"{tenant}:{id}"`（与 owner 值同构）
+/// - off 档/无主体传 `"_"`（共享键——保住嵌入式零开销与缓存命中率：
+///   无行级过滤的部署，不同主体的同查询结果本就相同）
+pub fn fingerprint_for_subject(
+    operation: &str,
+    table: &str,
+    filters: &HashMap<String, Value>,
+    fields: &HashMap<String, Vec<String>>,
+    subject: &str,
+) -> String {
+    let mut hasher = Sha256::new();
+    hash_field(&mut hasher, operation.as_bytes());
+    hash_field(&mut hasher, table.as_bytes());
+    hash_field(&mut hasher, subject.as_bytes());
+    hash_filters_and_fields(&mut hasher, filters, fields);
+    hex_encode(hasher.finalize().as_ref())
+}
+
+/// filters + fields 的公共哈希序列（fingerprint 两变体共用）。
+fn hash_filters_and_fields(
+    hasher: &mut Sha256,
+    filters: &HashMap<String, Value>,
+    fields: &HashMap<String, Vec<String>>,
+) {
     let mut pairs: Vec<_> = filters.iter().collect();
     pairs.sort_by_key(|(k, _)| *k);
     for (k, v) in pairs {
-        hash_field(&mut hasher, k.as_bytes());
+        hash_field(hasher, k.as_bytes());
         hash_field(
-            &mut hasher,
+            hasher,
             serde_json::to_string(v).unwrap_or_default().as_bytes(),
         );
     }
     let mut field_pairs: Vec<_> = fields.iter().collect();
     field_pairs.sort_by_key(|(k, _)| *k);
     for (table_name, field_list) in field_pairs {
-        hash_field(&mut hasher, table_name.as_bytes());
+        hash_field(hasher, table_name.as_bytes());
         let mut sorted = field_list.clone();
         sorted.sort();
         for f in &sorted {
-            hash_field(&mut hasher, f.as_bytes());
+            hash_field(hasher, f.as_bytes());
         }
     }
-    hex_encode(hasher.finalize().as_ref())
+}
+
+/// 缓存主体键：过滤模式（owner/strict）下不同 principal 的查询结果必须
+/// 缓存隔离；off 档 / 无主体共享 `"_"`（结果本就与主体无关）。
+pub fn cache_subject() -> String {
+    use crate::auth::{RlsMode, principal_context};
+    if crate::auth::rls_mode() == RlsMode::Off {
+        return "_".into();
+    }
+    match principal_context::current() {
+        Some(p) if !p.is_super_admin() => format!(
+            "{}:{}",
+            p.tenant_id.as_deref().unwrap_or("_"),
+            p.id
+        ),
+        // 超管：无行级过滤视角共享一个键（超管之间结果相同）。
+        _ => "_admin".into(),
+    }
 }
 
 /// 计算模式指纹（去除具体值，仅保留结构）

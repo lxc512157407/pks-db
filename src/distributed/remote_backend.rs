@@ -441,7 +441,10 @@ impl RemoteShardBackend {
 
     /// 统一钩子体系：注入 `HookRegistry`（PksHook）。
     ///
-    /// 不设置则 hook_registry = None，leader_dml 跳过闸门（零开销）。
+    /// 不设置则 hook_registry = None，leader_dml 跳过③闸门/单节点 after_wal——
+    /// 即权限/新鲜度/归属/审计钩子全部失效（非"零开销"的良性跳过，是安全能力缺失）。
+    /// 生产构建路径（PksDbBuilder.build → build_remote_backend）恒注入；
+    /// None 仅出现在直接构造 RemoteShardBackend 的测试。
     /// 注入后 leader_dml 的③闸门、单节点 after_wal、节点前/后经此 registry 触发。
     pub fn with_hook_registry(mut self, registry: Arc<crate::hooks::HookRegistry>) -> Self {
         self.hook_registry = Some(registry);
@@ -838,6 +841,20 @@ impl StorageBackend for RemoteShardBackend {
             0,
             entity_json,
         );
+        // 【统一钩子体系】③ DDL 闸门（P0 修复）：建表原先不过任何权限检查——
+        // 普通用户可建任意表。现经 before_gate 走表级授权（CreateTable 映射
+        // DsqpOperation::ColumnarCreate，见 hooks::adapters::map_wal_op_to_dsqp）。
+        // principal 从 task-local 取（HookCtx::request）；嵌入式无 auth 自然放行。
+        if let Some(reg) = &self.hook_registry {
+            let hctx = crate::hooks::HookCtx::request(
+                crate::storage::wal::WalOpType::CreateTable,
+                &entity.table_name,
+                0,
+            );
+            if let Some(r) = reg.run_before_gate(&hctx) {
+                return r;
+            }
+        }
         self.hook
             .on_batch_flushed(&[entry], super::types::AckLevel::Majority)?;
         Ok(())
@@ -854,6 +871,16 @@ impl StorageBackend for RemoteShardBackend {
             0,
             vec![],
         );
+        // 【统一钩子体系】③ DDL 闸门（P0 修复）：删表原先只挡不可变系统表
+        // （state_machine apply 侧），Leader 入口无权限检查——普通用户可删
+        // 任意业务表。现经 before_gate 走表级授权（DropTable → DsqpOperation::DropTable）。
+        if let Some(reg) = &self.hook_registry {
+            let hctx =
+                crate::hooks::HookCtx::request(crate::storage::wal::WalOpType::DropTable, table, 0);
+            if let Some(r) = reg.run_before_gate(&hctx) {
+                return r;
+            }
+        }
         self.hook
             .on_batch_flushed(&[entry], super::types::AckLevel::Majority)?;
         Ok(())
@@ -882,9 +909,21 @@ impl StorageBackend for RemoteShardBackend {
     fn replace_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
         let result = if self.is_target_leader(table, key) {
             // Leader：单节点走本地 replace_row_impl；多节点走 Raft（Insert op，apply 覆盖）。
-            // 多节点分支经 leader_dml（已含 before_gate 闸门）；单节点分支无 Principal 上下文，
-            // 不挂闸门（与其它无身份写路径一致）。
+            // 多节点分支经 leader_dml（已含 before_gate 闸门）；单节点分支原先"无 Principal
+            // 上下文不挂闸门"（P0：PUT 全量覆盖写零权限检查）——现统一补闸门：
+            // HookCtx::request 从 task-local 取 principal，与 leader_dml 同一闸门语义。
             if self.config.replication.is_single_node() {
+                if let Some(reg) = &self.hook_registry {
+                    let mut hctx = crate::hooks::HookCtx::request(
+                        crate::storage::wal::WalOpType::Insert,
+                        table,
+                        key,
+                    );
+                    hctx.values = Some(values.to_vec());
+                    if let Some(r) = reg.run_before_gate(&hctx) {
+                        return r;
+                    }
+                }
                 self.local.replace_binary(table, key, values)
             } else {
                 self.leader_dml(crate::storage::wal::WalOpType::Insert, table, key, values)
@@ -908,6 +947,78 @@ impl StorageBackend for RemoteShardBackend {
     ) -> PksResult<()> {
         if rows.is_empty() {
             return Ok(());
+        }
+
+        // 归属盖章（默认行级安全写侧兜底）：executor 层已盖章的行自带正确归属
+        // （stamp 幂等——普通用户的显式值会被覆盖为自己的，重盖无害）；绕过
+        // executor 的调用方（内部 API / 集群转发）在此兜底获得归属。表无归属
+        // 列 / 内部表跳过。无 principal + 过滤模式 → fail-closed（闸门语义一致）。
+        let table_has_owner = self
+            .local
+            .table_has_field(table, crate::auth::OWNER_FIELD);
+        if table_has_owner && !crate::auth::is_internal_table(table) {
+            match crate::auth::current_principal() {
+                Some(p) if !p.is_super_admin() => {
+                    let stamped: Vec<(i64, std::collections::HashMap<String, serde_json::Value>)> =
+                        rows.iter()
+                            .map(|(k, v)| {
+                                let mut row = v.clone();
+                                crate::auth::stamp_insert_row(&mut row, &p)?;
+                                Ok((*k, row))
+                            })
+                            .collect::<PksResult<_>>()?;
+                    return self.insert_many_with_txn(table, &stamped, txn_id);
+                }
+                Some(p) => {
+                    // 超管：行可能带代写归属，只补缺失章（不覆盖显式值）。
+                    let stamped: Vec<(i64, std::collections::HashMap<String, serde_json::Value>)> =
+                        rows.iter()
+                            .map(|(k, v)| {
+                                let mut row = v.clone();
+                                if !row.contains_key(crate::auth::OWNER_FIELD) {
+                                    crate::auth::stamp_insert_row(&mut row, &p)?;
+                                }
+                                Ok((*k, row))
+                            })
+                            .collect::<PksResult<_>>()?;
+                    return self.insert_many_with_txn(table, &stamped, txn_id);
+                }
+                None => {
+                    if crate::auth::rls_mode() != crate::auth::RlsMode::Off {
+                        return Err(PksError::PermissionDenied(format!(
+                            "表 '{}'：写入需要已认证主体（{}）",
+                            table,
+                            crate::auth::DENY_OR_MISSING
+                        )));
+                    }
+                }
+            }
+        }
+
+        // 【统一钩子体系】③ 批量闸门前置——**所有分支统一过门**（P0 修复）。
+        // 单节点/分片/Leader 三分支曾只有 Leader 分支过门；单节点是嵌入式默认形态，
+        // 绕门 = 默认部署批量写零权限检查。整批一次调用（O(批)），未注册 registry 零开销跳过。
+        if let Some(reg) = &self.hook_registry {
+            use crate::storage::pks_backend::utils::values_to_compact;
+            let gate_entries: Vec<crate::storage::wal::WalEntry> = rows
+                .iter()
+                .map(|(key, values)| {
+                    let field_names: Vec<String> = values.keys().cloned().collect();
+                    let compact = values_to_compact(values, &field_names);
+                    crate::storage::wal::WalEntry::new(
+                        WalLsn(0),
+                        TxnId(0),
+                        WalLsn(0),
+                        crate::storage::wal::WalOpType::Insert,
+                        table.to_string(),
+                        *key,
+                        self.serialize_values(&compact),
+                    )
+                })
+                .collect();
+            if let Some(r) = reg.run_before_gate_many(&gate_entries) {
+                return r; // ShortCircuit：拒绝整批
+            }
         }
 
         // 单节点模式：直接委托本地批量写入（已有批量优化，绕过逐条 Raft）
@@ -946,6 +1057,7 @@ impl StorageBackend for RemoteShardBackend {
                 })
                 .collect();
             // 一次提交全部 WalEntry（state_machine 批量 apply 到本地 + 复制到 Followers）
+            // 闸门已在方法入口统一过（见函数开头 run_before_gate_many），此处不再重复。
             let result = self
                 .hook
                 .on_batch_flushed(&entries, super::types::AckLevel::Majority);
@@ -1308,6 +1420,10 @@ impl StorageBackend for RemoteShardBackend {
     fn inject_entity_graph(&self, graph: Arc<dashmap::DashMap<String, EntityDef>>) {
         // 注入 schema：本地注入 + 走 Raft 日志（DDL 同理）
         self.local.inject_entity_graph(Arc::clone(&graph));
+    }
+
+    fn table_has_field(&self, table: &str, field: &str) -> bool {
+        self.local.table_has_field(table, field)
     }
 
     fn list_tables(&self) -> PksResult<Vec<String>> {

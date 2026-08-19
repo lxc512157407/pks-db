@@ -167,12 +167,21 @@ impl PksDb {
         let executor = executor
             .with_cdc_manager(cdc_manager.clone())
             .with_cluster_scaler(cluster_scaler.clone());
+        let executor = executor
+            .with_camal_cache(camal_cache)
+            .with_table_locks(Arc::clone(&table_locks))
+            .with_table_generations(Arc::clone(&table_generations))
+            .with_saga_journal_dir_opt(persist_dir.clone());
+        // F1 修复（🔴-17.6/18.116 收尾）：builder 构造的 HookRegistry 注入 executor
+        // dispatch 写路径——AuthzHook/FreshnessHook/OwnershipGateHook 在 WAL 前
+        // 闸门触发 + on_access 访问记录。非分布式形态此前 registry 建而不接
+        // （47c1fd78 拆线遗留），闸门对嵌入式/C/S 写路径静默失效。
+        let executor = match &hook_registry {
+            Some(reg) => executor.with_hook_registry(Arc::clone(reg)),
+            None => executor,
+        };
         let executor = Arc::new(
             executor
-                .with_camal_cache(camal_cache)
-                .with_table_locks(Arc::clone(&table_locks))
-                .with_table_generations(Arc::clone(&table_generations))
-                .with_saga_journal_dir_opt(persist_dir.clone())
                 // Plan 23 S23.1：注入 RBAC 授权器（fail-closed 默认，仅超管理员放行）
                 .with_authorizer(Arc::new(crate::auth::rbac::RbacAuthorizer::new(
                     role_registry.unwrap_or_else(|| Arc::new(crate::auth::RoleRegistry::default())),
@@ -459,6 +468,21 @@ impl PksDb {
                 nullable: true, // insert 时留空，后台异步回填
                 ..Default::default()
             });
+        }
+        // 自动注入归属列 _pks_owner（默认行级安全）：hidden（不回显）+
+        // zone_map（PAX 块级剪枝）。尾追加（bitcask V3 列序绑定，只加不插中）。
+        // 内部表（`__` 前缀，审计/CDC 等）与空 entity 不注入。存量表不回填列
+        // （由迁移 API 处理）——读侧按"表无归属列"三档语义处理。
+        //
+        // 客户端显式声明的 `_pks_owner` 列一律归一化为系统定义（defense-in-depth，
+        // B9 的 protocol 层拒绝之外的兜底）：类型/zone_map/hidden/nullable 不受
+        // 客户端控制——I64 列会让等值过滤失配、hidden=false 会回显系统列、
+        // not-null 会违反 V3 短行"旧行新列位=Null"语义。
+        if has_user_fields && !crate::auth::is_internal_table(&entity.table_name) {
+            entity
+                .fields
+                .retain(|f| f.name != crate::auth::OWNER_FIELD);
+            entity.fields.push(crate::auth::owner_field_def());
         }
 
         self.storage.create_table(&entity)?;
@@ -775,8 +799,17 @@ impl PksDb {
         // plan_cache/gsi/metrics/vector_stores/text_indexes 等实例级状态跨请求丢失
         // （ENGINE-001）。所有可变状态已是 RwLock/Mutex，并发由锁保护。
         let executor = Arc::clone(&self.executor);
-        tokio::task::spawn_blocking(move || executor.execute(&request))
-            .await
+        // task-local 不随 spawn_blocking 传播（闭包跑在 blocking 线程池，无当前
+        // task 上下文），闭包内 current() 会得 None——SQL→DSQP 直译路径的
+        // 授权/RLS 将全部失明。spawn 前捕获快照，闭包内显式重建 scope
+        // （含 AuthSnapshot，保持 SM9 freshness 语义）。
+        let (principal, auth) = crate::auth::principal_context::capture();
+        tokio::task::spawn_blocking(move || {
+            crate::auth::principal_context::scope_with_auth_sync(principal, auth, || {
+                executor.execute(&request)
+            })
+        })
+        .await
             .unwrap_or_else(|e| {
                 Err(crate::error::PksError::DatabaseError(format!(
                     "异步执行失败: {}",
@@ -796,6 +829,9 @@ impl PksDb {
         for (idx, req) in requests.into_iter().enumerate() {
             // 工作项3：复用主执行器，消除每请求新建空执行器导致的实例级状态丢失
             let executor = Arc::clone(&self.executor);
+            // 同 execute_async：task-local 不随 spawn_blocking 传播，捕获快照重建
+            // scope，保证批量路径的授权/RLS 与 HTTP 边界身份一致。
+            let (principal, auth) = crate::auth::principal_context::capture();
             join_set.spawn_blocking(move || {
                 // F12: 用 catch_unwind 捕获执行体 panic，保证失败项仍携带原始 idx。
                 // 原实现若闭包 panic，JoinSet 返回 JoinError 会丢失 idx，
@@ -804,7 +840,11 @@ impl PksDb {
                 let op_str = req.operation.to_string();
                 let table_str = req.table.clone();
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    executor.execute(&req)
+                    crate::auth::principal_context::scope_with_auth_sync(
+                        principal.clone(),
+                        auth.clone(),
+                        || executor.execute(&req),
+                    )
                 }));
                 let resp = match result {
                     Ok(Ok(r)) => r,
@@ -925,6 +965,119 @@ impl Drop for PksDb {
         // GC worker / WAL 由 storage 内部管理，Arc 归零时自然 Drop
         self.ttl_manager.shutdown();
     }
+}
+
+// ─── 统一钩子 registry 构造（builder 与 open_with_config 共用） ──────────
+
+/// 构造统一钩子 registry（前置链：权限→归属→新鲜度→审计→访问记录；附热区/值审计/CDC）。
+/// distributed 关闭时适配器模块不编译，返回 None。
+///
+/// F1 修复提取为引擎层自由函数：PksDbBuilder.build 与 PksDb::open_with_config
+/// 两条生产装配路径共用同一份钩子链（此前 open_with_config 建 hook_registry
+/// 传 None——闸门对 config 打开的库静默失效，47c1fd78 拆线遗留的另一半）。
+pub(crate) fn build_hook_registry(
+    audit_manager: &Arc<crate::protocol::audit_log::AuditLogManager>,
+    final_storage: &Arc<dyn StorageBackend>,
+    role_registry: &Arc<crate::auth::RoleRegistry>,
+    cdc_manager: Option<&Arc<crate::distributed::cdc::DistributedCdcManager>>,
+) -> Option<Arc<crate::hooks::HookRegistry>> {
+    // distributed 关闭时适配器模块不编译（adapters.rs 依赖 distributed::types::AckLevel
+    // 和 distributed::wal_hook::WalReplicationHook），钩子注册跳过。
+    #[cfg(not(feature = "distributed"))]
+    {
+        // 避免 unused 警告（参数仅在 distributed 路径引用）
+        let _ = (audit_manager, final_storage, role_registry, cdc_manager);
+        None
+    }
+    #[cfg(feature = "distributed")]
+    {
+        use crate::auth::{AuditLogManagerLogger, WriteLogger};
+        use crate::hooks::adapters::{
+            AccessLogHook, AuditLeaderHook, AuditNodeHook, AuthzHook, FreshnessHook,
+            OwnershipGateHook, StorageRowOwnerResolver,
+        };
+        let attached = audit_manager.clone();
+        let logger: Arc<dyn WriteLogger> = Arc::new(AuditLogManagerLogger::new(attached.clone()));
+        // 前置链顺序：权限（拒绝未授权）→ 归属（默认行级安全）→ 新鲜度（SM9 会话
+        //   敏感操作窗口）→ 审计 → 访问记录。
+        //   权限拒绝比新鲜度陈旧更优先短路，避免向未授权主体泄露新鲜度状态。
+        //   F1：AuthzHook 与 executor.authorize 共享同一 RoleRegistry 的
+        //   RbacAuthorizer（单一权限事实源；此前 DenyAllAuthorizer 占位与
+        //   executor 的 PUBLIC-allow 语义互相矛盾——匿名嵌入式写在 authorize
+        //   放行后会被钩子二次拒绝）。
+        //   FreshnessHook 无 task-local AuthSnapshot 时直接放行（API Key/嵌入式）。
+        //   OwnershipGateHook：schema 有归属列的表在 WAL 前按行 owner 强制
+        //   （Insert=新行放行+覆盖写校验 / Update-Delete=现有行匹配；
+        //   off 档/内部表/超管 O(1) 跳过——决策见 owner_stamp::owner_read_decision）。
+        let ownership = OwnershipGateHook::new(
+            Arc::new(StorageRowOwnerResolver::new(Arc::clone(final_storage))),
+            Arc::new({
+                let s = Arc::clone(final_storage);
+                move |table: &str| s.table_has_field(table, crate::auth::OWNER_FIELD)
+            }),
+        );
+        let mut reg = crate::hooks::HookRegistry::new()
+            .with(Arc::new(AuthzHook::new(Arc::new(
+                crate::auth::rbac::RbacAuthorizer::new(Arc::clone(role_registry)),
+            ))))
+            .with(Arc::new(ownership))
+            .with(Arc::new(FreshnessHook::new()))
+            .with(Arc::new(AuditLeaderHook::new(vec![Arc::clone(&logger)])))
+            .with(Arc::new(AuditNodeHook::new(vec![Arc::clone(&logger)])))
+            .with(Arc::new(AccessLogHook::new(attached.clone())));
+        reg = inject_value_hot_hooks(reg, &attached, final_storage);
+        // D9: CDC 钩子——cdc_enabled 时注册，复用 capture_old_new 投递真实 after 载荷。
+        // 统一走 PksHook 管道，替代原 WAL 转换旁路（after 恒空的问题）。
+        if let Some(cdc) = cdc_manager {
+            use crate::hooks::adapters::CdcHook;
+            reg = reg.with(Arc::new(CdcHook::new(
+                Arc::clone(cdc),
+                Arc::clone(final_storage),
+            )));
+        }
+        Some(Arc::new(reg))
+    }
+}
+
+/// build_hook_registry 辅助：注入热区 + 值审计钩子（crypto-gm 与否顺序略异，原行为保持）。
+#[cfg(feature = "distributed")]
+fn inject_value_hot_hooks(
+    mut reg: crate::hooks::HookRegistry,
+    attached: &Arc<crate::protocol::audit_log::AuditLogManager>,
+    final_storage: &Arc<dyn StorageBackend>,
+) -> crate::hooks::HookRegistry {
+    // 热区注册钩子：从 PaxBackend 取 shared_hot_region 句柄（非 PaxBackend 跳过）
+    #[cfg(feature = "crypto-gm")]
+    {
+        if let Some(pax) = final_storage
+            .as_any()
+            .downcast_ref::<crate::storage::pax_backend::PaxBackend>()
+        {
+            use crate::hooks::adapters::HotRegionHook;
+            reg = reg.with(Arc::new(HotRegionHook::new(pax.shared_hot_region())));
+        }
+        use crate::hooks::adapters::AuditValueHook;
+        reg = reg.with(Arc::new(AuditValueHook::new(
+            attached.clone(),
+            Arc::clone(final_storage),
+        )));
+    }
+    #[cfg(not(feature = "crypto-gm"))]
+    {
+        use crate::hooks::adapters::AuditValueHook;
+        reg = reg.with(Arc::new(AuditValueHook::new(
+            attached.clone(),
+            Arc::clone(final_storage),
+        )));
+        if let Some(pax) = final_storage
+            .as_any()
+            .downcast_ref::<crate::storage::pax_backend::PaxBackend>()
+        {
+            use crate::hooks::adapters::HotRegionHook;
+            reg = reg.with(Arc::new(HotRegionHook::new(pax.shared_hot_region())));
+        }
+    }
+    reg
 }
 
 #[cfg(test)]

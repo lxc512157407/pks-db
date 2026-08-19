@@ -900,7 +900,11 @@ impl PaxBackend {
         let mut backend = Self::new_with_wal(dir)
             .map_err(|e| PksError::StorageError(format!("打开 WAL 失败: {}", e)))?;
 
-        // 加载 schema（schemas/*.json）— save 时写入，此处对称读取
+        // 加载 schema（schemas/*.json）— save 时写入，此处对称读取。
+        // entity_graph.json 是 engine 层（entity_persist）的整图快照（EntityGraphSnapshot
+        // 包装格式），不由 PaxBackend 解析——此处曾把它当单个 EntityDef 反序列化，
+        // 遇 "entities" 包装直接报错，导致任何带 schemas/entity_graph.json 的目录
+        // open_path 失败。整图恢复由 PksDb::recover_from_disk → load_entity_graph 负责。
         let schemas_dir = dir.join("schemas");
         let eg = dashmap::DashMap::new();
         let mut table_names: Vec<String> = Vec::new();
@@ -908,6 +912,9 @@ impl PaxBackend {
             for entry in std::fs::read_dir(&schemas_dir)? {
                 let entry = entry?;
                 let path = entry.path();
+                if path.file_name().and_then(|n| n.to_str()) == Some("entity_graph.json") {
+                    continue; // engine 层整图快照，见上
+                }
                 if path.extension().and_then(|e| e.to_str()) == Some("json") {
                     let json = std::fs::read_to_string(&path)?;
                     let entity: crate::entity::EntityDef =

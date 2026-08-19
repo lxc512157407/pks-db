@@ -129,6 +129,20 @@ impl DsqpExecutor {
         // 用 insert_batch 而非逐行 insert_row：后者每行触发 flush_buffer → 每行 spawn
         // rayon 并行构建，N 行 = N 次 rayon fork-join，吞吐从千万级暴跌到 3 万。
         // insert_batch 一次性 rayon 并行构建所有 block，与 PaxBackend bulk_insert 对齐。
+
+        // 【统一钩子体系】③ 批量行级闸门（P0 修复 扫描 #6）：
+        // dispatch 入口对 ColumnarInsert 只做表级检查（req.key=None → key=0），
+        // 行级 RLS 拿不到真实行。落盘前用**实际行号区间**整批过门——
+        // 表级 O(1) 短路 + 行级 O(批)，未注册 registry 零开销。
+        // 列存无显式主键，行号即身份：start = 当前 row_count（本批第 0 行的行号）。
+        let start_row = table.row_count() as i64;
+        let gate_keys: Vec<i64> = (start_row..start_row + validated_rows.len() as i64).collect();
+        self.gate_batch_writes(
+            crate::storage::wal::WalOpType::Insert,
+            &req.table,
+            &gate_keys,
+        )?;
+
         table.insert_batch(validated_rows);
 
         // 5. 构建响应

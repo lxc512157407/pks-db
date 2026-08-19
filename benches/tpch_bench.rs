@@ -1347,6 +1347,13 @@ fn write_report(
 // ════════════════════════════════════════════════════════════════
 
 fn main() {
+    // TPCH_FLOOR=1：DataFusion 裸地板对照——同一份生成数据、同 22 条 SQL，
+    // 直接送 DataFusion（注册为内存表，绕过 PKS 存储/行格式/适配层）。
+    // A/B 差值 = 适配层税（scan 全量物化 + 行转列 + 无剪行），是 P0 改造的收益上限。
+    if std::env::var("TPCH_FLOOR").is_ok() {
+        run_datafusion_floor();
+        return;
+    }
     println!("═════════════════════════════════════════════════════════");
     println!(
         "  TPC-H 基准（TPCH_SF={}，等效规范 SF={}，{} 行 lineitem，完整 22 查询）",
@@ -1357,7 +1364,13 @@ fn main() {
     println!("  ★ 验证 Decimal128 全链路 + DataFusion OLAP JOIN/聚合");
     println!("═════════════════════════════════════════════════════════\n");
 
-    let db = PksDb::open_memory().expect("open_memory");
+    // PAX 列存后端：P0 列直出路径（scan_columns typed gather）只存在于 PaxBackend；
+    // open_memory() 默认 engine="bitcask"（纯行存，trait 默认行回退），会把基准
+    // 跑在错误的存储形态上（2026-08-19 曾因此三轮优化零效果，须显式 with_engine("pax")）。
+    let db = pks_db::engine::PksDbBuilder::memory()
+        .with_engine("pax")
+        .build()
+        .expect("build pax memory db");
 
     // ── 创建 8 张表 ──
     println!("▶ 创建 TPC-H 8 张表...");
@@ -1468,5 +1481,326 @@ fn main() {
     );
     if err > 0 {
         std::process::exit(1);
+    }
+}
+
+// ════════════════════════════════════════════════════════════════
+// TPCH_FLOOR=1：DataFusion 裸地板对照模式
+// ════════════════════════════════════════════════════════════════
+// 同一份生成数据（generate_*_rows）、同 22 条 SQL，直接注册为 DataFusion
+// MemTable（Arrow 列格式，绕过 PKS 存储/行格式/适配层）。
+// 用途：A/B 差值 = 适配层税（全量物化 + 行转列 + 无剪行），是 P0 列直出
+// 改造的收益上限标尺。报告写 benches/reports/tpch_floor_report.md。
+
+/// 十进制字符串 → i128 unscaled（与 arrow_conv::parse_decimal_to_i128 同逻辑；
+/// 那边是私有 fn，bench 无法复用，此处本地实现）。
+fn floor_parse_decimal(s: &str, scale: u8) -> Option<i128> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let (sign, rest) = if let Some(stripped) = s.strip_prefix('-') {
+        (-1i128, stripped)
+    } else if let Some(stripped) = s.strip_prefix('+') {
+        (1i128, stripped)
+    } else {
+        (1i128, s)
+    };
+    let (int_part, frac_part) = match rest.split_once('.') {
+        Some((i, f)) => (i, f),
+        None => (rest, ""),
+    };
+    if int_part.is_empty() && frac_part.is_empty() {
+        return None;
+    }
+    let int_val: i128 = if int_part.is_empty() {
+        0
+    } else {
+        i128::from_str_radix(int_part, 10).ok()?
+    };
+    let scale = scale as usize;
+    let frac_val: i128 = if frac_part.is_empty() {
+        0
+    } else if frac_part.len() >= scale {
+        i128::from_str_radix(&frac_part[..scale], 10).ok()?
+    } else {
+        let padded = format!("{frac_part:0<width$}", width = scale);
+        i128::from_str_radix(&padded, 10).ok()?
+    };
+    let multiplier = 10i128.pow(scale as u32);
+    Some(sign * (int_val * multiplier + frac_val))
+}
+
+/// serde_json::Value 行数组 → 单列 Arrow ArrayRef（按 FieldType 选类型）。
+/// 类型映射与存储侧 arrow_conv::build_column 一致：
+/// I64/Serial→Int64、F64→Float64、Decimal(字符串)→Decimal128、其余→Utf8。
+fn json_col_to_arrow(
+    entity: &EntityDef,
+    rows: &[Value],
+    fname: &str,
+) -> datafusion::arrow::array::ArrayRef {
+    use datafusion::arrow::array::{
+        ArrayRef, Decimal128Array, Float64Array, Int64Array, StringArray,
+    };
+    use std::sync::Arc;
+
+    let fdef = entity
+        .fields
+        .iter()
+        .find(|f| f.name == fname)
+        .expect("floor: 字段必须在 entity 中");
+    fn get<'a>(r: &'a Value, fname: &str) -> Option<&'a Value> {
+        r.get(fname).filter(|v| !v.is_null())
+    }
+    match &fdef.field_type {
+        FieldType::I64 | FieldType::Serial => {
+            let v: Vec<Option<i64>> = rows.iter().map(|r| get(r, fname).and_then(|x| x.as_i64())).collect();
+            Arc::new(Int64Array::from(v)) as ArrayRef
+        }
+        FieldType::F64 => {
+            let v: Vec<Option<f64>> = rows.iter().map(|r| get(r, fname).and_then(|x| x.as_f64())).collect();
+            Arc::new(Float64Array::from(v)) as ArrayRef
+        }
+        FieldType::Decimal { precision, scale } => {
+            let v: Vec<Option<i128>> = rows
+                .iter()
+                .map(|r| {
+                    get(r, fname)
+                        .and_then(|x| x.as_str())
+                        .and_then(|s| floor_parse_decimal(s, *scale as u8))
+                })
+                .collect();
+            let arr = Decimal128Array::from(v)
+                .with_precision_and_scale(*precision as u8, *scale as i8)
+                .expect("floor: Decimal128 precision/scale 合法（entity 定义已限定）");
+            Arc::new(arr) as ArrayRef
+        }
+        _ => {
+            let v: Vec<Option<String>> = rows
+                .iter()
+                .map(|r| get(r, fname).and_then(|x| x.as_str()).map(|s| s.to_string()))
+                .collect();
+            Arc::new(StringArray::from(v)) as ArrayRef
+        }
+    }
+}
+
+/// TPCH_FLOOR 主流程：裸 DataFusion 地板基准（同数据/同 SQL/绕过 PKS 存储适配层）。
+fn run_datafusion_floor() {
+    use datafusion::arrow::array::ArrayRef;
+    use datafusion::arrow::datatypes::{Field as ArrowField, Schema as ArrowSchema};
+    use datafusion::arrow::record_batch::RecordBatch;
+    use datafusion::catalog::MemTable;
+    use datafusion::prelude::SessionContext;
+    use std::sync::Arc as StdArc;
+
+    println!("═════════════════════════════════════════════════════════");
+    println!(
+        "  DataFusion 裸地板对照（TPCH_SF={}，{} 行 lineitem）",
+        sf_scale(),
+        fmt_thousands(lineitem_rows() as u64)
+    );
+    println!("  同数据同 SQL 直喂 DataFusion MemTable——适配层税标尺");
+    println!("═════════════════════════════════════════════════════════\n");
+
+    // ── 生成数据（与主基准同一份生成器，确定性随机 → 数据一致）──
+    let tables: Vec<(&str, EntityDef, Vec<Value>)> = vec![
+        ("nation", nation_entity(), generate_nation_rows()),
+        ("region", region_entity(), generate_region_rows()),
+        ("supplier", supplier_entity(), generate_supplier_rows()),
+        ("customer", customer_entity(), generate_customer_rows()),
+        ("part", part_entity(), generate_part_rows()),
+        ("partsupp", partsupp_entity(), generate_partsupp_rows()),
+        ("orders", orders_entity(), generate_orders_rows()),
+        ("lineitem", lineitem_entity(), generate_lineitem_rows()),
+    ];
+
+    let rt = tokio::runtime::Runtime::new().expect("create tokio runtime");
+    let ctx = SessionContext::new();
+
+    // ── 注册 8 张表为 MemTable（行→Arrow 列一次转换，之后全是 DataFusion 原生执行）──
+    for (name, entity, rows) in &tables {
+        let t0 = Instant::now();
+        let arrow_fields: Vec<ArrowField> = entity
+            .fields
+            .iter()
+            .map(|f| ArrowField::new(&f.name, arrow_type_of(&f.field_type), f.nullable))
+            .collect();
+        let schema = StdArc::new(ArrowSchema::new(arrow_fields));
+        let columns: Vec<ArrayRef> = entity
+            .fields
+            .iter()
+            .map(|f| json_col_to_arrow(entity, rows, &f.name))
+            .collect();
+        let batch = RecordBatch::try_new(StdArc::clone(&schema), columns)
+            .expect("floor: RecordBatch 构建失败");
+        let mem = MemTable::try_new(schema, vec![vec![batch]]).expect("floor: MemTable 构建失败");
+        ctx.register_table(*name, StdArc::new(mem))
+            .expect("floor: 注册表失败");
+        println!(
+            "  {} {:>8} rows registered in {:.1}ms",
+            name,
+            rows.len(),
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    println!();
+
+    // ── 同 22 条 SQL ──
+    println!("▶ 执行 TPC-H 22 查询（纯 DataFusion 执行）...");
+    let mut results: Vec<QueryResult> = Vec::new();
+    for (label, sql) in TPCH_QUERIES {
+        let t0 = Instant::now();
+        let outcome = rt.block_on(ctx.sql(sql));
+        let elapsed = t0.elapsed();
+        match outcome {
+            Ok(df) => {
+                // DataFrame → collect 物化（与主基准 PksSessionContext.sql 返回 Vec<RecordBatch> 对齐）
+                let batches = match rt.block_on(df.collect()) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        let msg = format!("{e}");
+                        println!("  {} ✗ COLLECT ERROR: {}", label, &msg[..msg.len().min(120)]);
+                        results.push(QueryResult {
+                            label,
+                            sql,
+                            rows_returned: 0,
+                            elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                            error: Some(msg),
+                        });
+                        continue;
+                    }
+                };
+                let rows_returned: usize = batches.iter().map(|b| b.num_rows()).sum();
+                results.push(QueryResult {
+                    label,
+                    sql,
+                    rows_returned,
+                    elapsed_ms: elapsed.as_secs_f64() * 1000.0,
+                    error: None,
+                });
+                println!(
+                    "  {} ✓ {} rows in {:.1}ms",
+                    label,
+                    rows_returned,
+                    elapsed.as_secs_f64() * 1000.0
+                );
+            }
+            Err(e) => {
+                let msg = format!("{e}");
+                println!("  {} ✗ ERROR: {}", label, &msg[..msg.len().min(120)]);
+                results.push(QueryResult {
+                    label,
+                    sql,
+                    rows_returned: 0,
+                    elapsed_ms: elapsed.as_secs_f64() * 1000.0,
+                    error: Some(msg),
+                });
+            }
+        }
+    }
+
+    // ── 报告 ──
+    let dir = Path::new(REPORT_DIR);
+    let _ = fs::create_dir_all(dir);
+    let mut md = String::new();
+    md.push_str("# TPC-H DataFusion 裸地板对照报告\n\n");
+    md.push_str(&format!(
+        "- 日期：{}\n- TPCH_SF={}（等效规范 SF={}，lineitem {} 行）\n",
+        chrono_now(),
+        sf_scale(),
+        sf_scale() / 100.0,
+        fmt_thousands(lineitem_rows() as u64)
+    ));
+    md.push_str("- 路径：同数据直喂 DataFusion MemTable（Arrow 列格式，无 PKS 存储适配层）\n\n");
+    md.push_str("| 查询 | 行数 | 耗时(ms) |\n|:--|--:|--:|\n");
+    for r in &results {
+        md.push_str(&format!(
+            "| {} | {} | {:.1} |\n",
+            r.label,
+            if r.error.is_some() { "ERR".into() } else { r.rows_returned.to_string() },
+            r.elapsed_ms
+        ));
+    }
+    let ok = results.iter().filter(|r| r.error.is_none()).count();
+    md.push_str(&format!(
+        "\n**{ok}/{} 成功**，中位耗时 {:.0}ms\n",
+        results.len(),
+        median_of(&results)
+    ));
+    let path = dir.join("tpch_floor_report.md");
+    match fs::write(&path, md) {
+        Ok(_) => println!("\n✓ 报告已写 {}", path.display()),
+        Err(e) => eprintln!("⚠️ 写报告失败：{e}"),
+    }
+
+    let err = results.len() - ok;
+    println!(
+        "\n═══ DataFusion 裸地板完成：{} ✓ / {} ✗ ═══",
+        ok, err
+    );
+    if err > 0 {
+        std::process::exit(1);
+    }
+}
+
+/// FieldType → Arrow DataType（与 arrow_conv::field_type_to_arrow 一致；floor 模式覆盖用到的子集）。
+fn arrow_type_of(ft: &FieldType) -> datafusion::arrow::datatypes::DataType {
+    use datafusion::arrow::datatypes::DataType;
+    match ft {
+        FieldType::I64 | FieldType::Serial => DataType::Int64,
+        FieldType::F64 => DataType::Float64,
+        FieldType::String | FieldType::Json | FieldType::Enum { .. } => DataType::Utf8,
+        FieldType::Decimal { precision, scale } => {
+            DataType::Decimal128(*precision as u8, *scale as i8)
+        }
+        // floor 模式的 8 张 TPC-H 表不含以下类型；保底 Utf8 与 build_column 字符串兜底一致
+        _ => DataType::Utf8,
+    }
+}
+
+fn chrono_now() -> String {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| {
+            let secs = d.as_secs();
+            let days = secs / 86400;
+            // 简易 UTC 日期（报告可读性用途，非精确历法）
+            let (y, m, dd) = civil_from_days(days as i64);
+            format!("{y:04}-{m:02}-{dd:02}")
+        })
+        .unwrap_or_else(|_| "unknown".into())
+}
+
+/// Unix 天数 → 公历日期（Howard Hinnant 算法）
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = (z - era * 146097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// 中位耗时（仅成功查询）
+fn median_of(results: &[QueryResult]) -> f64 {
+    let mut v: Vec<f64> = results
+        .iter()
+        .filter(|r| r.error.is_none())
+        .map(|r| r.elapsed_ms)
+        .collect();
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    if v.is_empty() {
+        return 0.0;
+    }
+    let mid = v.len() / 2;
+    if v.len() % 2 == 1 {
+        v[mid]
+    } else {
+        (v[mid - 1] + v[mid]) / 2.0
     }
 }

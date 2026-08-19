@@ -156,6 +156,15 @@ pub fn validate_table_name(name: &str) -> crate::error::PksResult<()> {
             name
         )));
     }
+    // 系统前缀保留（B9 防仿冒）：用户表不得使用系统命名空间前缀，防止
+    // 混淆内部表豁免判定（`__` 前缀 = 审计/CDC 等内部表，绕过归属注入/
+    // 过滤）或伪造系统列语义（`_pks_` 前缀 = _pks_uid/_pks_owner 系统列）。
+    if name.starts_with("__") || name.starts_with("_pks_") {
+        return Err(crate::error::PksError::ValidationError(format!(
+            "table name cannot start with system-reserved prefix '__' or '_pks_' (forbidden): {}",
+            name
+        )));
+    }
     Ok(())
 }
 
@@ -374,6 +383,19 @@ mod tests {
     #[test]
     fn validate_table_name_rejects_dash_prefix() {
         assert!(validate_table_name("-table").is_err());
+    }
+
+    // ── B9：系统保留前缀（归属章/系统列防仿冒）─────────────────────────
+
+    #[test]
+    fn validate_table_name_rejects_system_prefixes() {
+        // `__` = 内部表（审计/CDC）豁免前缀；`_pks_` = 系统列前缀。
+        // 用户仿冒任一前缀可豁免归属过滤/混淆系统表语义。
+        assert!(validate_table_name("__audit_log").is_err(), "'__' 前缀应拒绝");
+        assert!(validate_table_name("_pks_orders").is_err(), "'_pks_' 前缀应拒绝");
+        // 正常表名不受影响（含下划线开头但不撞前缀）。
+        assert!(validate_table_name("_orders").is_ok());
+        assert!(validate_table_name("pkx_orders").is_ok());
     }
 
     // ── validate_request table name integration ────────────────────────

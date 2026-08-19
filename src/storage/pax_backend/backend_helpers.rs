@@ -315,14 +315,24 @@ impl PaxBackend {
     // 行合并辅助（pax 列存 + bitcask 热区去重）
     // ------------------------------------------------------------------
 
-    /// 合并 pax 和 bitcask 的行，bitcask 数据优先（更新更及时）
+    /// 合并 pax 和 bitcask 的行，bitcask 数据优先（更新更及时）。
+    ///
+    /// P0 修复（原 T2/A2）：原实现把全部行 drain 进 HashMap 再倒出——
+    /// 60 万行两次全量移动 + N 次 hash，且 `into_values` 顺序未指定导致
+    /// 无 ORDER BY 的查询行序不稳定、LIMIT 结果集抖动。
+    /// 改为：热区 key 集合原地 retain 剔除 base 旧行 + 热区行追加尾部。
+    /// base 原序保持，热区行（新写）追加——确定性行序，O(N) 单遍。
     pub(super) fn merge_rows_by_key(base: &mut Vec<Row>, hot: Vec<Row>) {
-        // 用 HashMap 按 key 去重，hot 覆盖 base
-        let mut map: HashMap<i64, Row> = base.drain(..).map(|r| (r.key, r)).collect();
-        for r in hot {
-            map.insert(r.key, r);
+        if hot.is_empty() {
+            return;
         }
-        base.extend(map.into_values());
+        if base.is_empty() {
+            *base = hot;
+            return;
+        }
+        let hot_keys: std::collections::HashSet<i64> = hot.iter().map(|r| r.key).collect();
+        base.retain(|r| !hot_keys.contains(&r.key));
+        base.extend(hot);
     }
 
     /// 合并 pax 和 bitcask 的原始行，bitcask 优先

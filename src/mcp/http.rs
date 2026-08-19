@@ -284,7 +284,18 @@ pub async fn serve_http(
                                 if method == hyper::Method::GET
                                     && path == "/api/migration/tasks/progress"
                                 {
+                                    // F3：SSE 旁路此前完全不产生访问记录，补齐（凡到即记）
+                                    let agent_id = extract_agent_id(&req);
+                                    let path = path.to_string();
                                     if !check_auth(&req, &api_key) {
+                                        record_access_log(
+                                            &server.db.executor.audit_manager,
+                                            &method,
+                                            &path,
+                                            &agent_id,
+                                            "auth_failed",
+                                            &client_addr,
+                                        );
                                         let mut resp = unauthorized_response();
                                         apply_cors_policy(&mut resp, origin.as_deref());
                                         let boxed: Response<http_body_util::combinators::BoxBody<Bytes, std::convert::Infallible>> =
@@ -294,6 +305,14 @@ pub async fn serve_http(
                                     let mut sse_resp =
                                         admin::import::handle_task_progress_sse(req, &server)
                                             .await?;
+                                    record_access_log(
+                                        &server.db.executor.audit_manager,
+                                        &method,
+                                        &path,
+                                        &agent_id,
+                                        "success",
+                                        &client_addr,
+                                    );
                                     // CORS header（复用逻辑，但流式 body 不走 apply_cors_policy 因签名吃 Full）
                                     sse_resp.headers_mut().insert(
                                         hyper::header::ACCESS_CONTROL_ALLOW_ORIGIN,
@@ -423,11 +442,30 @@ where
             .await
         }
         // DSQP 规范：SSE 推送订阅端点 /dsqp/events/:subscription_id
-        ("GET", path) if path.starts_with("/dsqp/events/") => {
+        ("GET", ep) if ep.starts_with("/dsqp/events/") => {
             if !check_auth(&req, api_key) {
+                record_access_log(
+                    &server.db.executor.audit_manager,
+                    &method,
+                    ep,
+                    &agent_id,
+                    "auth_failed",
+                    client_addr,
+                );
                 return Ok(unauthorized_response());
             }
-            http_dsqp::handle_sse_events(req, server).await
+            // ep 借用 req，handler 会 move req——先转 owned 供事后记录使用
+            let ep = ep.to_string();
+            let resp = http_dsqp::handle_sse_events(req, server).await?;
+            record_access_log(
+                &server.db.executor.audit_manager,
+                &method,
+                &ep,
+                &agent_id,
+                "success",
+                client_addr,
+            );
+            Ok(resp)
         }
         // ============================================
         // Admin API for Dashboard (/api/*)
@@ -464,46 +502,85 @@ where
     B: http_body_util::BodyExt + Send + Unpin,
     B::Error: std::fmt::Display,
 {
-    // 统一鉴权（含 success/auth_failed 访问记录）
+    // 统一鉴权：失败记 auth_failed 并 401；通过时不记（success 延迟到限流+路由完成后，
+    // 否则限流 429/执行失败会被先记的 success 掩盖——F3 修复）。
     let method = req.method().clone();
-    let path = req.uri().path();
+    // path 先转 owned：match 分支里 handler 会 move req，借用的 path 跨 move 存活
+    // 会触发 E0505（route 失败的兜底记录仍需要 path）。
+    let path = req.uri().path().to_string();
+    let path = path.as_str();
     if let Some(resp) =
         auth_check_or_unauthorized(&req, api_key, server, &method, path, agent_id, client_addr)
     {
         return Ok(resp);
     }
-    match (method.as_str(), path) {
+    let response = match (method.as_str(), path) {
         ("POST", "/mcp") => {
             if !limiter.check(client_addr) {
+                record_access_log(
+                    &server.db.executor.audit_manager,
+                    &method,
+                    path,
+                    agent_id,
+                    "rate_limited",
+                    client_addr,
+                );
                 return Ok(rate_limited_response());
             }
-            http_mcp::handle_mcp_post(req, server, sessions).await
+            http_mcp::handle_mcp_post(req, server, sessions).await?
         }
         ("POST", "/dsqp") => {
             if !limiter.check(client_addr) {
+                record_access_log(
+                    &server.db.executor.audit_manager,
+                    &method,
+                    path,
+                    agent_id,
+                    "rate_limited",
+                    client_addr,
+                );
                 return Ok(rate_limited_response());
             }
-            http_dsqp::handle_dsqp_post(req, server, sessions).await
+            http_dsqp::handle_dsqp_post(req, server, sessions).await?
         }
-        ("GET", "/mcp") => http_mcp::handle_mcp_get_sse(req, sessions).await,
-        ("DELETE", "/mcp") => http_mcp::handle_mcp_delete(req, sessions).await,
-        ("GET", "/dsqp") => http_dsqp::handle_dsqp_get_sse(req, sessions).await,
-        ("DELETE", "/dsqp") => http_dsqp::handle_dsqp_delete(req, sessions).await,
+        ("GET", "/mcp") => http_mcp::handle_mcp_get_sse(req, sessions).await?,
+        ("DELETE", "/mcp") => http_mcp::handle_mcp_delete(req, sessions).await?,
+        ("GET", "/dsqp") => http_dsqp::handle_dsqp_get_sse(req, sessions).await?,
+        ("DELETE", "/dsqp") => http_dsqp::handle_dsqp_delete(req, sessions).await?,
         // SQL 兼容插件端点（复用现有HTTP服务）
         #[cfg(feature = "sql-compat")]
         ("POST", "/sql") => {
             if !limiter.check(client_addr) {
+                record_access_log(
+                    &server.db.executor.audit_manager,
+                    &method,
+                    path,
+                    agent_id,
+                    "rate_limited",
+                    client_addr,
+                );
                 return Ok(rate_limited_response());
             }
-            http_sql::handle_sql_post_internal(req, server).await
+            http_sql::handle_sql_post_internal(req, server).await?
         }
-        _ => Ok(not_found_response()),
-    }
+        _ => not_found_response(),
+    };
+    // 认证+限流+路由完成 → 记 success（对齐 SM9 路径：handler 完成后才记）
+    record_access_log(
+        &server.db.executor.audit_manager,
+        &method,
+        path,
+        agent_id,
+        "success",
+        client_addr,
+    );
+    Ok(response)
 }
 
 /// 协议端点（/mcp、/dsqp、/sql）的统一鉴权：失败则记录 auth_failed 并返回 401 响应。
 ///
-/// 返回 `Some(401响应)` 表示拒绝（调用方直接返回）；返回 `None` 表示放行（并已记 success）。
+/// 返回 `Some(401响应)` 表示拒绝（调用方直接返回）；返回 `None` 表示放行（不记录——
+/// success 由调用方在限流+路由完成后统一记录，见 route_protocol_endpoints 尾部）。
 fn auth_check_or_unauthorized<B>(
     req: &Request<B>,
     api_key: &Option<String>,
@@ -527,14 +604,6 @@ where
         );
         return Some(unauthorized_response());
     }
-    record_access_log(
-        &server.db.executor.audit_manager,
-        method,
-        path,
-        agent_id,
-        "success",
-        client_addr,
-    );
     None
 }
 
@@ -554,13 +623,31 @@ where
     B: http_body_util::BodyExt + Send + Unpin,
     B::Error: std::fmt::Display,
 {
-    // /api/* 端点统一鉴权（无免 auth 端点；Prometheus 的免 auth /metrics 已在上层分流）
-    if !check_auth(&req, api_key) {
-        return Ok(unauthorized_response());
-    }
-
+    // /api/* 端点统一鉴权（无免 auth 端点；Prometheus 的免 auth /metrics 已在上层分流）。
+    // F3：此前认证失败零记录（最高权限面无审计迹），补齐 attempt→auth_failed/success 链。
     let method = req.method().clone();
     let path = req.uri().path();
+    let agent_id = extract_agent_id(&req);
+    if !check_auth(&req, api_key) {
+        record_access_log(
+            &server.db.executor.audit_manager,
+            &method,
+            path,
+            &agent_id,
+            "auth_failed",
+            client_addr,
+        );
+        return Ok(unauthorized_response());
+    }
+    record_access_log(
+        &server.db.executor.audit_manager,
+        &method,
+        path,
+        &agent_id,
+        "success",
+        client_addr,
+    );
+
     match (method.as_str(), path) {
         ("GET", "/api/info") => admin::system::handle_info(server),
         ("GET", "/api/health") => admin::system::handle_health(server),
@@ -692,6 +779,9 @@ where
     // rate-limit 仅对写/计算密集端点施加（限流检查在各自分支内）
     let _ = limiter;
     let _ = client_addr;
+    // default 构建下所有用到 server 的分支被 cfg 清空，防 unused 警告
+    #[cfg(not(feature = "datafusion-integration"))]
+    let _ = server;
     let method = req.method();
     let path = req.uri().path();
     match (method.as_str(), path) {
@@ -1093,7 +1183,7 @@ pub(super) fn check_leader_redirect(
 //   Commit/Rollback: {}（空对象表示成功）
 
 #[cfg(feature = "distributed")]
-fn handle_2pc_rpc(server: &McpServer, body_str: &str) -> Option<serde_json::Value> {
+pub(super) fn handle_2pc_rpc(server: &McpServer, body_str: &str) -> Option<serde_json::Value> {
     let v: serde_json::Value = match serde_json::from_str(body_str) {
         Ok(v) => v,
         Err(_) => return None,
@@ -1144,8 +1234,7 @@ fn two_pc_rollback(server: &McpServer, v: &serde_json::Value) -> Option<serde_js
 }
 
 #[cfg(not(feature = "distributed"))]
-#[allow(dead_code)]
-fn handle_2pc_rpc(_server: &McpServer, _body_str: &str) -> Option<serde_json::Value> {
+pub(super) fn handle_2pc_rpc(_server: &McpServer, _body_str: &str) -> Option<serde_json::Value> {
     None
 }
 

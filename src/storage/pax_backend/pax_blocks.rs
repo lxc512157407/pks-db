@@ -36,7 +36,7 @@ pub fn column_get_compact(col: &ColumnBlock, offset: usize) -> CompactValue {
 
 /// TypedColumn 下标 → CompactValue（27 变体 → 8 变体，一次 match）
 #[inline]
-fn typed_get_compact(data: &TypedColumn, row: usize) -> CompactValue {
+pub(crate) fn typed_get_compact(data: &TypedColumn, row: usize) -> CompactValue {
     match data {
         // 整数（有符号）→ I64
         TypedColumn::I4(i4) => {
@@ -177,7 +177,7 @@ fn typed_get_compact(data: &TypedColumn, row: usize) -> CompactValue {
 
 /// String → SmallStr（≤22B）或 String，复用现有 SmallStr 优化
 #[inline]
-fn str_to_compact(s: &str) -> CompactValue {
+pub(crate) fn str_to_compact(s: &str) -> CompactValue {
     if let Some(ss) = SmallStr::new(s) {
         CompactValue::SmallStr(ss)
     } else {
@@ -187,7 +187,7 @@ fn str_to_compact(s: &str) -> CompactValue {
 
 /// Q6: 查表 hex 编码（替代逐字节 format!("{:02x}")）
 #[inline]
-fn hex_encode(b: &[u8]) -> String {
+pub(crate) fn hex_encode(b: &[u8]) -> String {
     const HEX_CHARS: &[u8; 16] = b"0123456789abcdef";
     let mut s = String::with_capacity(b.len() * 2);
     for byte in b {

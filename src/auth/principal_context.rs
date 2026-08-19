@@ -135,6 +135,37 @@ pub fn current_auth() -> Option<AuthSnapshot> {
     CURRENT_AUTH.try_get().ok()
 }
 
+/// 捕获当前 task 的 (Principal, AuthSnapshot) 快照，供跨 spawn 边界重建 scope。
+///
+/// task-local **不随 `spawn_blocking`/`spawn` 传播**（闭包跑在独立线程/任务上，
+/// 无当前 task 上下文）。调用方应在 spawn 前捕获本快照，在闭包内用
+/// [`scope_with_auth_sync`] 显式重建，保证闸门/RLS 读到的身份与 HTTP 边界一致。
+pub fn capture() -> (Option<Principal>, Option<AuthSnapshot>) {
+    (current(), current_auth())
+}
+
+/// 【同步 scope】在同步闭包内重建 Principal + AuthSnapshot 上下文。
+///
+/// 与 [`scope_with_auth`] 对应的同步版本：用于 `spawn_blocking` 等同步闭包。
+/// 两个参数均 `None` 时直接执行（未认证路径零开销）。
+pub fn scope_with_auth_sync<F, R>(
+    principal: Option<Principal>,
+    auth: Option<AuthSnapshot>,
+    f: F,
+) -> R
+where
+    F: FnOnce() -> R,
+{
+    match (principal, auth) {
+        (Some(p), Some(a)) => {
+            CURRENT_PRINCIPAL.sync_scope(Arc::new(p), || CURRENT_AUTH.sync_scope(a, f))
+        }
+        (Some(p), None) => CURRENT_PRINCIPAL.sync_scope(Arc::new(p), f),
+        (None, Some(a)) => CURRENT_AUTH.sync_scope(a, f),
+        (None, None) => f(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

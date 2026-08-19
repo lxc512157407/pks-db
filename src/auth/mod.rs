@@ -30,6 +30,7 @@
 
 pub mod column_security;
 pub mod leader_dml_hooks;
+pub mod owner_stamp;
 pub mod principal;
 pub mod principal_context;
 pub mod rbac;
@@ -44,6 +45,13 @@ pub mod sm9_node;
 pub use column_security::{ColumnSecurity, ColumnSecurityPolicy};
 pub use leader_dml_hooks::{
     AuditLogManagerLogger, LogContext, NoopWriteLogger, WriteLogger, map_wal_op_to_sensitivity,
+};
+/// 数据归属章（ownership stamp）：`_pks_owner` 系统列 + 默认行级安全三档模式。
+pub use owner_stamp::{
+    DENY_OR_MISSING, OWNER_FIELD, OwnerReadDecision, RlsMode, apply_owner_read_filter,
+    has_owner_field, is_internal_table, owner_field_def, owner_read_decision, owner_value,
+    rls_mode, set_rls_mode, stamp_insert_row, stamp_insert_rows, strip_owner_from_update,
+    strip_owner_references,
 };
 pub use principal::{Credential, CredentialKind, Principal, PrincipalKind};
 pub use principal_context::{

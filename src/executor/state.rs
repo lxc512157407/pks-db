@@ -871,30 +871,46 @@ impl DsqpExecutor {
     // ── OCC 工作集辅助方法 ──────────────────────────────────────────
 
     /// 缓冲一条 Insert 到显式事务的工作集。
+    ///
+    /// **归属盖章（语句期语义：归属 = 会话操作者）**：入工作集前盖章——
+    /// COMMIT 时 flush 不再改值（审计 New Value 与落盘值一致）。盖章失败
+    /// （超管垃圾代写值）向上传播拒绝。
     pub(crate) fn buffer_insert(
         &self,
         txn_id: &str,
         table: &str,
         key: i64,
-        values: HashMap<String, Value>,
-    ) {
+        mut values: HashMap<String, Value>,
+    ) -> crate::error::PksResult<()> {
+        if crate::auth::has_owner_field(
+            &self.get_entity(table).map(|e| e.fields.clone()).unwrap_or_default(),
+        ) {
+            if let Some(p) = crate::auth::current_principal() {
+                crate::auth::stamp_insert_row(&mut values, &p)?;
+            }
+        }
         let mut ws = self.txn_workspace.lock();
         let tw = ws.entry(txn_id.to_string()).or_default();
         tw.table_mut(table).pending.insert(
             key,
             super::write_buffer::PendingWrite::Insert { key, values },
         );
+        Ok(())
     }
 
     /// 缓冲一条 Update 到显式事务的工作集。
+    ///
+    /// **归属防偷渡（B7）**：Update 永不改归属列——SET 里出现的 `_pks_owner`
+    /// 剥离；put_mode 整行替换在 flush 时以原行 owner 强制覆写（见 persist 路径）。
     pub(crate) fn buffer_update(
         &self,
         txn_id: &str,
         table: &str,
         key: i64,
-        values: HashMap<String, Value>,
+        mut values: HashMap<String, Value>,
         put_mode: bool,
     ) {
+        crate::auth::strip_owner_from_update(&mut values);
         let mut ws = self.txn_workspace.lock();
         let tw = ws.entry(txn_id.to_string()).or_default();
         tw.table_mut(table).pending.insert(
@@ -943,6 +959,59 @@ impl DsqpExecutor {
     /// 取出某事务的完整工作集（COMMIT 刷盘用），从 executor 移除。
     pub(crate) fn take_workspace(&self, txn_id: &str) -> Option<super::write_buffer::TxnWorkspace> {
         self.txn_workspace.lock().remove(txn_id)
+    }
+
+    /// 只读查看某事务的工作集（不移除）——COMMIT 前重过闸门用（扫描 #3）：
+    /// 闸门拒绝时事务保持活跃（workspace 未取走），用户可 ROLLBACK，不丢缓冲。
+    pub(crate) fn peek_workspace(
+        &self,
+        txn_id: &str,
+    ) -> Option<super::write_buffer::TxnWorkspace> {
+        self.txn_workspace
+            .lock()
+            .get(txn_id)
+            .cloned()
+    }
+
+    /// 批量写闸门：整批 (op, table, key) 一次过 `run_before_gate_many`。
+    ///
+    /// # 用途（P0 修复 扫描 #6/#3）
+    ///
+    /// dispatch 入口对批量操作（ColumnarInsert/BulkInsert）只做表级检查
+    /// （`req.key=None → key=0`，行级 RLS 拿不到真实行主键）。落盘前调用
+    /// 本方法，用**真实行主键**整批过门——表级 O(1) 短路 + 行级 O(批)。
+    ///
+    /// # 性能契约
+    ///
+    /// - 未注册 registry → 零开销直接放行（嵌入式默认）。
+    /// - 注册后：1 次 hook 调用（不是 N 次），内部 AllowAll/DenyAll O(1) 短路。
+    /// - entries 构造是 O(批) 栈分配，与批量写自身的成本同阶，无额外放大。
+    pub(crate) fn gate_batch_writes(
+        &self,
+        op: crate::storage::wal::WalOpType,
+        table: &str,
+        keys: &[i64],
+    ) -> crate::error::PksResult<()> {
+        let Some(reg) = self.hook_registry.as_ref() else {
+            return Ok(());
+        };
+        let entries: Vec<crate::storage::wal::WalEntry> = keys
+            .iter()
+            .map(|&k| crate::storage::wal::WalEntry::new(
+                crate::storage::wal::WalLsn(0),
+                crate::storage::wal::TxnId(0),
+                crate::storage::wal::WalLsn(0),
+                op,
+                table.to_string(),
+                k,
+                vec![],
+            ))
+            .collect();
+        match reg.run_before_gate_many(&entries) {
+            Some(Err(e)) => Err(e),
+            Some(Ok(())) => Ok(()),
+            None => Ok(()),
+        }
     }
 
     /// 丢弃某事务的工作集（ROLLBACK 调用）。

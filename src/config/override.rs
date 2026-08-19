@@ -166,6 +166,7 @@ impl_override_apply!(SecurityConfigOverride, SecurityConfig, {
     tls_min_version,
     actuate_whitelist,
     key_zeroize,
+    rls_mode,
 });
 
 impl_override_apply!(PluginConfigOverride, PluginConfig, {

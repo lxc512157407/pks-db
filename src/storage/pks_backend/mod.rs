@@ -41,6 +41,188 @@ pub struct SealedRegionMeta {
     pub field_ranges: std::collections::HashMap<String, (Option<f64>, Option<f64>)>,
 }
 
+/// 列块的单列载体——同构 typed 向量，消除逐值 `CompactValue` 枚举分派。
+///
+/// 由 PAX 块的 `TypedColumn` 一次性归一化得到（每列一次 match），整数/浮点/布尔
+/// 列为纯 typed Vec，字符串列为"单字节缓冲 + offsets"（零逐值堆分配）。
+/// 罕见 backing（Json/Uuid/Point/…）走 `Compact` 回退，行为与旧逐值路径完全一致。
+///
+/// `nulls[i] == true` 表示第 i 行为 NULL（此时 typed values[i] 无意义，置默认值）；
+/// `Compact` 变体直接以 `CompactValue::Null` 表示空值。
+pub enum ChunkColumn {
+    /// 有符号整数/时间族（I4~I64/Date/Time/Timestamp/Decimal128，
+    /// 与 pax typed_get_compact 的 I64 归一化映射一致）
+    I64 { values: Vec<i64>, nulls: Vec<bool> },
+    /// 无符号整数族（U8~U64）
+    U64 { values: Vec<u64>, nulls: Vec<bool> },
+    F64 { values: Vec<f64>, nulls: Vec<bool> },
+    Bool { values: Vec<bool>, nulls: Vec<bool> },
+    /// 变长字符串（Str backing 原文 / Bytes backing 为 hex 文本）：
+    /// 第 i 值 = bytes[offsets[i]..offsets[i+1]]（UTF-8），offsets.len() == n+1
+    VarStr {
+        bytes: Vec<u8>,
+        offsets: Vec<u32>,
+        nulls: Vec<bool>,
+    },
+    /// 逐值回退（Json/Uuid/IPv/Point/Rect backing、行存尾块、待 finalize 块）
+    Compact(Vec<CompactValue>),
+}
+
+impl ChunkColumn {
+    /// 行数
+    pub fn len(&self) -> usize {
+        match self {
+            ChunkColumn::I64 { values, .. } => values.len(),
+            ChunkColumn::U64 { values, .. } => values.len(),
+            ChunkColumn::F64 { values, .. } => values.len(),
+            ChunkColumn::Bool { values, .. } => values.len(),
+            ChunkColumn::VarStr { offsets, .. } => offsets.len().saturating_sub(1),
+            ChunkColumn::Compact(v) => v.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// 取第 i 值还原为 `CompactValue`（typed 逆映射；测试/DSQP 出口用）。
+    /// VarStr → SmallStr/String（与 str_to_compact 同规则）。
+    pub fn get_compact(&self, i: usize) -> CompactValue {
+        match self {
+            ChunkColumn::Compact(v) => v.get(i).cloned().unwrap_or(CompactValue::Null),
+            ChunkColumn::I64 { values, nulls } => {
+                if nulls.get(i).copied().unwrap_or(true) {
+                    CompactValue::Null
+                } else {
+                    values
+                        .get(i)
+                        .copied()
+                        .map(CompactValue::I64)
+                        .unwrap_or(CompactValue::Null)
+                }
+            }
+            ChunkColumn::U64 { values, nulls } => {
+                if nulls.get(i).copied().unwrap_or(true) {
+                    CompactValue::Null
+                } else {
+                    values
+                        .get(i)
+                        .copied()
+                        .map(CompactValue::U64)
+                        .unwrap_or(CompactValue::Null)
+                }
+            }
+            ChunkColumn::F64 { values, nulls } => {
+                if nulls.get(i).copied().unwrap_or(true) {
+                    CompactValue::Null
+                } else {
+                    values
+                        .get(i)
+                        .copied()
+                        .map(CompactValue::F64)
+                        .unwrap_or(CompactValue::Null)
+                }
+            }
+            ChunkColumn::Bool { values, nulls } => {
+                if nulls.get(i).copied().unwrap_or(true) {
+                    CompactValue::Null
+                } else {
+                    values
+                        .get(i)
+                        .copied()
+                        .map(CompactValue::Bool)
+                        .unwrap_or(CompactValue::Null)
+                }
+            }
+            ChunkColumn::VarStr {
+                bytes,
+                offsets,
+                nulls,
+            } => {
+                if nulls.get(i).copied().unwrap_or(true) {
+                    return CompactValue::Null;
+                }
+                let (s, e) = (
+                    offsets.get(i).copied().unwrap_or(0) as usize,
+                    offsets.get(i + 1).copied().unwrap_or(0) as usize,
+                );
+                let slice = bytes.get(s..e).unwrap_or(&[]);
+                match std::str::from_utf8(slice) {
+                    Ok(txt) => {
+                        if let Some(ss) = SmallStr::new(txt) {
+                            CompactValue::SmallStr(ss)
+                        } else {
+                            CompactValue::String(txt.to_string())
+                        }
+                    }
+                    Err(_) => CompactValue::Null,
+                }
+            }
+        }
+    }
+}
+
+/// 列式扫描结果块 — 存储层到 SQL 执行层的列直出载体（P0 改造）。
+///
+/// 设计目标：消除「列存 → Vec<Row> 行物化 → 再转列」的双重旋转税。
+/// PAX 后端直接把列块按投影字段输出（零行组装）；行存后端（bitcask 等）
+/// 走 trait 默认实现（行扫描后按列重排，行数少，代价可忽略）。
+///
+/// 列值用 `ChunkColumn` typed 载体（见其文档）；Arrow 转换只发生在
+/// datafusion 适配层（`arrow_conv`），存储层不依赖 Arrow。
+pub struct ColumnarChunk {
+    /// 主键列（与各行一一对应，升序由实现保证；SQL 语义无序但保序可稳定 LIMIT）
+    pub keys: Vec<i64>,
+    /// 每列一个 typed 列载体，与 `field_names` 一一对应
+    pub columns: Vec<ChunkColumn>,
+    /// 本块的列名（投影子集，顺序即输出列顺序）
+    pub field_names: Vec<String>,
+}
+
+impl ColumnarChunk {
+    /// 行数（以 keys 为准；columns 应与 keys 等长，由构造方保证）
+    pub fn num_rows(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// 从行列表按投影字段重排成列块（trait 默认实现使用；行存后端小数据量路径）
+    pub fn from_rows(rows: Vec<Row>, fields: &[String]) -> Self {
+        let n = rows.len();
+        let mut keys = Vec::with_capacity(n);
+        let mut columns: Vec<ChunkColumn> = fields
+            .iter()
+            .map(|_| ChunkColumn::Compact(Vec::with_capacity(n)))
+            .collect();
+        for row in rows {
+            // 与 Row.field_names 对齐（同表共享 Arc，首行建映射即可；此处逐行 map 开销可接受，
+            // 因为默认路径仅行存小热区使用；PAX 主路径不走这里）
+            for (ci, fname) in fields.iter().enumerate() {
+                let v = row
+                    .field_names
+                    .iter()
+                    .position(|n| n == fname)
+                    .and_then(|i| row.values.get(i).cloned())
+                    .unwrap_or(CompactValue::Null);
+                if let ChunkColumn::Compact(col) = &mut columns[ci] {
+                    col.push(v);
+                }
+            }
+            keys.push(row.key);
+        }
+        Self {
+            keys,
+            columns,
+            field_names: fields.to_vec(),
+        }
+    }
+
+    /// 校验内部一致性（columns 与 keys 等长）——测试与 debug_assert 用
+    pub fn is_consistent(&self) -> bool {
+        self.columns.len() == self.field_names.len()
+            && self.columns.iter().all(|c| c.len() == self.keys.len())
+    }
+}
+
 // ========================================================================
 // 类型兼容：region::RegionMeta → SealedRegionMeta（下一代架构 Breaking Change）
 // ========================================================================
@@ -394,6 +576,30 @@ pub trait StorageBackend: Send + Sync {
     /// 有序范围扫描
     fn scan_range(&self, table: &str, start: i64, end: i64) -> crate::error::PksResult<Vec<Row>>;
 
+    /// 列式投影扫描（P0：SQL 读路径列直出）。
+    ///
+    /// 语义：返回 `fields` 投影列（fields 为空 = 全部列），多块时按块序返回。
+    /// 默认实现回退行路径（`scan_projected`）再按列重排——任何后端不覆写也正确，
+    /// 只是慢；PaxBackend 覆写以跳过行物化。
+    fn scan_columns(
+        &self,
+        table: &str,
+        fields: &[String],
+    ) -> crate::error::PksResult<Vec<ColumnarChunk>> {
+        let fields: Vec<String> = if fields.is_empty() {
+            // 全列：借 scan_projected 空投影回退 scan 的语义拿全列行
+            self.scan(table)?.into_iter().map(|r| r.field_names).next().map(|names| (*names).clone())
+                .unwrap_or_default()
+        } else {
+            fields.to_vec()
+        };
+        if fields.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = self.scan_projected(table, &fields)?;
+        Ok(vec![ColumnarChunk::from_rows(rows, &fields)])
+    }
+
     /// 排序索引二分范围查找（扫描 + 数值过滤实现）
     fn find_range_sorted(&self, _field: &str, _low: f64, _high: f64) -> Vec<u64> {
         Vec::new()
@@ -509,6 +715,13 @@ pub trait StorageBackend: Send + Sync {
         _entity_graph: std::sync::Arc<dashmap::DashMap<String, crate::entity::EntityDef>>,
     ) {
         // 默认空实现
+    }
+
+    /// 表 schema 是否含指定字段（归属章/RLS 判定用；注入 entity_graph 的后端覆写）。
+    ///
+    /// 默认 `false`（无 schema 概念的后端 = 无归属列，跳过盖章/过滤）。
+    fn table_has_field(&self, _table: &str, _field: &str) -> bool {
+        false
     }
 
     /// D3：注入实例级 CAMAL 调优缓存（默认空；BitcaskBackend 转发给 PksEngine，

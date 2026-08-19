@@ -284,12 +284,36 @@ impl AuthzDecision {
 }
 
 /// 授权上下文：一次 DSQP 请求解析出的 (操作, 目标资源)
+///
+/// # 行级扩展（P1 · 零成本回退）
+///
+/// - `row_keys` / `row_owner_values`：批量场景传入本批涉及的所有行主键 + (可选) 业务 owner 列值。
+/// - 未启用 RLS 的实现可忽略这两个字段；启用 RLS 的实现按行做 ABAC 求值。
+/// - 单条 DML 入口填一个元素的切片，与原表级语义 100% 兼容。
 #[derive(Debug, Clone)]
 pub struct AuthorizationContext {
     /// 请求 DSQP 操作
     pub operation: DsqpOperation,
     /// 目标表（namespace 级授权待 P1 扩展）
     pub table: String,
+    /// 本批涉及的行主键（单条 = 1 元素；批量 = N 元素；不查 = 空）
+    pub row_keys: Vec<i64>,
+    /// 行 owner 列的值（与 row_keys 一一对应；表无 owner 列 = 空 Vec）
+    /// 典型用法：tenant_id / user_id 列；RLS 策略 `principal.id == row_owner`。
+    pub row_owner_values: Vec<serde_json::Value>,
+}
+
+impl Default for AuthorizationContext {
+    fn default() -> Self {
+        // Default operation 选 `Insert`（最常见写操作）；调用方必须显式覆盖 `operation`。
+        // 不可用 `DsqpOperation::default()` —— 该 enum 未 derive Default（避免无意义默认值污染）。
+        Self {
+            operation: DsqpOperation::Insert,
+            table: String::new(),
+            row_keys: Vec::new(),
+            row_owner_values: Vec::new(),
+        }
+    }
 }
 
 /// 授权器 trait —— L1 RBAC 求值入口
@@ -624,6 +648,7 @@ mod tests {
         let ctx = AuthorizationContext {
             operation: DsqpOperation::Select,
             table: "messages".into(),
+            ..Default::default()
         };
         // 超管放行
         assert_eq!(

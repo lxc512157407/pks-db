@@ -17,6 +17,8 @@ pub struct PksDbBuilder {
     /// 用户是否已显式设置 registry（via with_registry / with_plugin_config）。
     /// false → build() 会尝试从数据目录的 pks.toml 加载 PluginConfig 自动注册。
     registry_explicit: bool,
+    /// 用户是否已显式选择引擎（via with_engine）——显式选择不做默认回退校正。
+    engine_explicit: bool,
     /// 分布式集群配置（启用时构建 DistributedRuntime）
     #[cfg(feature = "distributed")]
     cluster_config: Option<crate::distributed::types::ClusterConfig>,
@@ -84,6 +86,8 @@ pub struct PksDbBuilder {
     /// P3：节点 SM9 认证配置（gRPC 服务端验签 + GrpcTransport 出站签名）
     #[cfg(all(feature = "distributed", feature = "crypto-gm"))]
     node_auth_config: Option<Arc<crate::distributed::node_auth::NodeAuthConfig>>,
+    /// 归属章模式已显式设置（with_rls_mode）——pks.toml [security] 段不再覆盖。
+    rls_mode_explicit: bool,
 }
 
 impl PksDbBuilder {
@@ -91,9 +95,10 @@ impl PksDbBuilder {
     pub fn memory() -> Self {
         Self {
             path: None,
-            engine: "bitcask".to_string(),
+            engine: "pax".to_string(),
             registry: Arc::new(PluginRegistry::with_defaults()),
             registry_explicit: false,
+            engine_explicit: false,
             #[cfg(feature = "distributed")]
             cluster_config: None,
             #[cfg(feature = "distributed")]
@@ -135,6 +140,7 @@ impl PksDbBuilder {
             cdc_manager: None,
             #[cfg(all(feature = "distributed", feature = "crypto-gm"))]
             node_auth_config: None,
+            rls_mode_explicit: false,
         }
     }
 
@@ -142,7 +148,7 @@ impl PksDbBuilder {
     pub fn persistent(path: impl AsRef<Path>) -> Self {
         Self {
             path: Some(path.as_ref().to_path_buf()),
-            engine: "bitcask".to_string(),
+            engine: "pax".to_string(),
             registry: Arc::new(PluginRegistry::with_defaults()),
             registry_explicit: false,
             #[cfg(feature = "distributed")]
@@ -186,6 +192,8 @@ impl PksDbBuilder {
             cdc_manager: None,
             #[cfg(all(feature = "distributed", feature = "crypto-gm"))]
             node_auth_config: None,
+            rls_mode_explicit: false,
+            engine_explicit: false,
         }
     }
 
@@ -196,6 +204,17 @@ impl PksDbBuilder {
     #[cfg(feature = "distributed")]
     pub fn with_cluster_config(mut self, config: crate::distributed::types::ClusterConfig) -> Self {
         self.cluster_config = Some(config);
+        self
+    }
+
+    /// 显式设置默认行级安全（归属章）模式（构造器模式）。
+    ///
+    /// 优先于 pks.toml `[security].rls_mode`（build 后者只在未显式调用时生效）。
+    /// 嵌入式默认 off；C/S·分布式·云形态由 main.rs 启动时按形态提升为 owner。
+    pub fn with_rls_mode(mut self, mode: crate::auth::RlsMode) -> Self {
+        crate::auth::set_rls_mode(mode);
+        // 标记已显式设置，防止 load_pks_toml_if_needed 的 [security] 段覆盖。
+        self.rls_mode_explicit = true;
         self
     }
 
@@ -362,8 +381,11 @@ impl PksDbBuilder {
     }
 
     /// 选择存储引擎。
+    ///
+    /// 显式选择后 build() 不做默认引擎回退校正（用户对自己选的引擎负责）。
     pub fn with_engine(mut self, engine: impl Into<String>) -> Self {
         self.engine = engine.into();
+        self.engine_explicit = true;
         self
     }
 
@@ -390,6 +412,19 @@ impl PksDbBuilder {
         // A-82-6: 若用户未显式设置 registry，尝试从数据目录的 pks.toml 加载 PluginConfig。
         // 同时（G1）解析 `[cluster]` 段：启用则注入 ClusterConfig，进入分布式路径。
         self.load_pks_toml_if_needed();
+        // F2a 配套：默认引擎 pax，但 PluginConfig（pks.toml / with_plugin_config）可能
+        // 禁用了 pax 插件（pax_enabled=false）。用户未显式 with_engine 时，按 registry
+        // 实际注册情况回退到仍可用的引擎，保持"禁 bitcask 但留 pax（或反之）"配置可用。
+        if !self.engine_explicit
+            && !self.registry.has_engine(&self.engine)
+            && self.registry.has_engine("bitcask")
+        {
+            tracing::warn!(
+                engine = %self.engine,
+                "默认引擎未注册（PluginConfig 禁用），回退 bitcask"
+            );
+            self.engine = "bitcask".to_string();
+        }
         // Phase 3: 存算分离模式下使用空存储后端（所有读写通过 RemoteShardBackend 转发）
         #[cfg(feature = "distributed")]
         let local_storage: Arc<dyn StorageBackend> = if self.stateless_mode {
@@ -429,6 +464,31 @@ impl PksDbBuilder {
         // 必须在分布式 if-let 之前声明，供后续 from_components 与统一钩子 registry 共用。
         let audit_manager = Arc::new(crate::protocol::audit_log::AuditLogManager::new());
 
+        // P3-4：共享 RoleRegistry——executor 的 RbacAuthorizer、AuthzHook 的
+        // RbacAuthorizer、state_machine 的 acl_change_hook 三方共用同一份实例
+        // （ACL 变更经 Raft apply 后即时生效，无副本漂移）。F1 起提前构造。
+        let role_registry = Arc::new(crate::auth::RoleRegistry::default());
+
+        // 统一钩子体系：enable_unified_hooks 时构造 HookRegistry（入口层共享实例）。
+        // F1 修复：构造提前到分布式 runtime 之前，同一实例注入三处消费点——
+        // RemoteShardBackend（③闸门/单节点 after_wal，构造点注入）、executor
+        // （dispatch 写路径闸门 + on_access）、PksDb.hook_registry（HTTP/mcp 访问
+        // 记录② + StateMachine 节点钩子）。47c1fd78 拆旧接线后三个 setter 无人调用，
+        // 本行恢复"构造即注入"闭环。
+        // 钩子内部持有 local_storage（原始引擎后端）：OwnershipGate/ValueAudit/CDC 的
+        // old-value 读在 Leader 本地即可满足；HotRegionHook 的 PaxBackend downcast 若
+        // 传 RemoteShardBackend 包装会静默失败（此前分布式形态热区钩子实际缺失）。
+        let hook_registry: Option<Arc<crate::hooks::HookRegistry>> = if self.unified_hooks {
+            super::build_hook_registry(
+                &audit_manager,
+                &local_storage,
+                &role_registry,
+                self.cdc_manager.as_ref(),
+            )
+        } else {
+            None
+        };
+
         // ─── P0-4: 分布式模式接入 ──────────────────────────────────────────
         //
         // 层次关系（关键，避免死循环）：
@@ -441,12 +501,21 @@ impl PksDbBuilder {
         // 用户读: RemoteShardBackend.get() → 原始 storage（读不需要复制）
         #[cfg(feature = "distributed")]
         let mut cluster_scaler: Option<Arc<crate::distributed::scaler::ClusterScaler>> = None;
+        // 多用户形态标志（启动 linter 用）：在 cluster_config.take() 之前捕获，
+        // 分布式集群部署或统一钩子链（C/S·云入口）都算。
+        #[cfg(feature = "distributed")]
+        let multi_user = self.unified_hooks || self.cluster_config.is_some();
         #[cfg(feature = "distributed")]
         let (runtime_opt, wrapped_storage): (
             Option<Arc<crate::distributed::runtime::DistributedRuntime>>,
             Arc<dyn StorageBackend>,
         ) = if let Some(cluster_config) = self.cluster_config.take() {
-            self.build_distributed_runtime(cluster_config, &local_storage, &mut cluster_scaler)?
+            self.build_distributed_runtime(
+                cluster_config,
+                &local_storage,
+                &mut cluster_scaler,
+                hook_registry.as_ref(),
+            )?
         } else {
             (None, local_storage)
         };
@@ -479,18 +548,13 @@ impl PksDbBuilder {
         #[cfg(not(feature = "distributed"))]
         let final_storage = wrapped_storage;
 
-        // P3-4：创建共享 RoleRegistry（executor 的 RbacAuthorizer + state_machine 的 acl_change_hook 共用）
-        #[cfg(feature = "distributed")]
-        let role_registry = Arc::new(crate::auth::RoleRegistry::default());
-
-        // 统一钩子体系：enable_unified_hooks 时构造 HookRegistry（入口层共享实例）。
-        // 传给 from_components 存入 PksDb.hook_registry，供 HTTP/mcp（访问记录②）和
-        // 分布式层（③闸门/④WAL/节点）共同触发。
-        let hook_registry: Option<Arc<crate::hooks::HookRegistry>> = if self.unified_hooks {
-            self.build_hook_registry(&audit_manager, &final_storage)
-        } else {
-            None
-        };
+        // 启动 linter：行级安全配置体检（owner/strict 档扫无归属列存量表；
+        // off+多用户提示）。只记日志，不阻断启动。在 final_storage 被
+        // from_components move 之前调用。
+        // 多用户标志已在 cluster_config.take() 前捕获（见上方 multi_user）。
+        #[cfg(not(feature = "distributed"))]
+        let multi_user = self.unified_hooks;
+        crate::auth::owner_stamp::lint_rls_storage(final_storage.as_ref(), multi_user);
 
         #[cfg(feature = "distributed")]
         let mut db = PksDb::from_components(
@@ -512,8 +576,8 @@ impl PksDbBuilder {
             self.registry,
             self.path,
             audit_manager.clone(),
-            None,
-            None,
+            Some(Arc::clone(&role_registry)),
+            hook_registry,
         )?;
 
         #[cfg(feature = "distributed")]
@@ -560,8 +624,10 @@ impl PksDbBuilder {
         db.distributed = runtime_opt;
 
         // ─── 统一钩子体系：把 PksDb.hook_registry 注入分布式层 ───────────────
-        // registry 已在 from_components 前构造并存入 PksDb（入口层共享实例）。
-        // 这里把它注入 StateMachine（节点前/后挂载点）和 LocalSharedWal（after_wal）。
+        // registry 已在 from_components 前构造：RemoteShardBackend 在构造点注入
+        // （build_remote_backend），executor 在 from_components 注入。此处仅补
+        // StateMachine（节点前/后挂载点）。LocalSharedWal（多节点 after_wal 载体）
+        // 当前无生产构造点，注入待其接线时补（J4 审核项）。
         if let (Some(reg), Some(rt)) = (&db.hook_registry, &db.distributed) {
             let sm = rt.coordinator.state_machine();
             if let Some(pks_sm) = sm
@@ -644,96 +710,6 @@ impl PksDbBuilder {
         Some(Arc::new(node))
     }
 
-    /// build 辅助：构造统一钩子 registry（前置链：权限→新鲜度→审计→访问记录；附热区/值审计/CDC）。
-    /// distributed 关闭时适配器模块不编译，返回 None。
-    fn build_hook_registry(
-        &self,
-        audit_manager: &Arc<crate::protocol::audit_log::AuditLogManager>,
-        final_storage: &Arc<dyn StorageBackend>,
-    ) -> Option<Arc<crate::hooks::HookRegistry>> {
-        // distributed 关闭时适配器模块不编译（adapters.rs 依赖 distributed::types::AckLevel
-        // 和 distributed::wal_hook::WalReplicationHook），钩子注册跳过。
-        #[cfg(not(feature = "distributed"))]
-        {
-            // 避免 unused 警告（参数仅在 distributed 路径引用）
-            let _ = (audit_manager, final_storage);
-            None
-        }
-        #[cfg(feature = "distributed")]
-        {
-            use crate::auth::{AuditLogManagerLogger, DenyAllAuthorizer, WriteLogger};
-            use crate::hooks::adapters::{
-                AccessLogHook, AuditLeaderHook, AuditNodeHook, AuthzHook, FreshnessHook,
-            };
-            let attached = audit_manager.clone();
-            let logger: Arc<dyn WriteLogger> =
-                Arc::new(AuditLogManagerLogger::new(attached.clone()));
-            // 前置链顺序：权限（拒绝未授权）→ 新鲜度（SM9 会话敏感操作窗口）。
-            //   权限拒绝比新鲜度陈旧更优先短路，避免向未授权主体泄露新鲜度状态。
-            //   DenyAllAuthorizer 作为安全默认（fail-closed），生产环境应通过 builder 注入 RbacAuthorizer。
-            //   FreshnessHook 无 task-local AuthSnapshot 时直接放行（API Key/嵌入式）。
-            let mut reg = crate::hooks::HookRegistry::new()
-                .with(Arc::new(AuthzHook::new(Arc::new(DenyAllAuthorizer))))
-                .with(Arc::new(FreshnessHook::new()))
-                .with(Arc::new(AuditLeaderHook::new(vec![Arc::clone(&logger)])))
-                .with(Arc::new(AuditNodeHook::new(vec![Arc::clone(&logger)])))
-                .with(Arc::new(AccessLogHook::new(attached.clone())));
-            reg = self.inject_value_hot_hooks(reg, &attached, final_storage);
-            // D9: CDC 钩子——cdc_enabled 时注册，复用 capture_old_new 投递真实 after 载荷。
-            // 统一走 PksHook 管道，替代原 WAL 转换旁路（after 恒空的问题）。
-            if let Some(ref cdc) = self.cdc_manager {
-                use crate::hooks::adapters::CdcHook;
-                reg = reg.with(Arc::new(CdcHook::new(
-                    Arc::clone(cdc),
-                    Arc::clone(final_storage),
-                )));
-            }
-            Some(Arc::new(reg))
-        }
-    }
-
-    /// build_hook_registry 辅助：注入热区 + 值审计钩子（crypto-gm 与否顺序略异，原行为保持）。
-    #[cfg(feature = "distributed")]
-    fn inject_value_hot_hooks(
-        &self,
-        mut reg: crate::hooks::HookRegistry,
-        attached: &Arc<crate::protocol::audit_log::AuditLogManager>,
-        final_storage: &Arc<dyn StorageBackend>,
-    ) -> crate::hooks::HookRegistry {
-        // 热区注册钩子：从 PaxBackend 取 shared_hot_region 句柄（非 PaxBackend 跳过）
-        #[cfg(feature = "crypto-gm")]
-        {
-            if let Some(pax) = final_storage
-                .as_any()
-                .downcast_ref::<crate::storage::pax_backend::PaxBackend>()
-            {
-                use crate::hooks::adapters::HotRegionHook;
-                reg = reg.with(Arc::new(HotRegionHook::new(pax.shared_hot_region())));
-            }
-            use crate::hooks::adapters::AuditValueHook;
-            reg = reg.with(Arc::new(AuditValueHook::new(
-                attached.clone(),
-                Arc::clone(final_storage),
-            )));
-        }
-        #[cfg(not(feature = "crypto-gm"))]
-        {
-            use crate::hooks::adapters::AuditValueHook;
-            reg = reg.with(Arc::new(AuditValueHook::new(
-                attached.clone(),
-                Arc::clone(final_storage),
-            )));
-            if let Some(pax) = final_storage
-                .as_any()
-                .downcast_ref::<crate::storage::pax_backend::PaxBackend>()
-            {
-                use crate::hooks::adapters::HotRegionHook;
-                reg = reg.with(Arc::new(HotRegionHook::new(pax.shared_hot_region())));
-            }
-        }
-        reg
-    }
-
     /// build 辅助：若用户未显式设置 registry，从数据目录的 pks.toml 加载 PluginConfig +
     /// [cluster]/[storage] 段（G1 集群注入、Phase 3 部署模式、D3/D6/D9 开关捕获）。
     fn load_pks_toml_if_needed(&mut self) {
@@ -750,6 +726,14 @@ impl PksDbBuilder {
                 self.registry = Arc::new(PluginRegistry::from_config(&config.plugins));
                 // 冷层后端配置（[storage] 段，所有 feature 下生效）
                 self.storage_config = config.storage.clone();
+                // [security] 段：默认行级安全三档模式（off/owner/strict）。
+                // 设置全局进程级模式（owner_stamp::RLS_MODE）——读写过滤/盖章/
+                // 闸门全部读它。显式 with_rls_mode 优先（rls_mode_explicit）。
+                if !self.rls_mode_explicit {
+                    if let Some(mode) = crate::auth::RlsMode::parse(&config.security.rls_mode) {
+                        crate::auth::set_rls_mode(mode);
+                    }
+                }
                 #[cfg(feature = "distributed")]
                 self.apply_cluster_section(&config.cluster);
             }
@@ -859,6 +843,7 @@ impl PksDbBuilder {
         cluster_config: crate::distributed::types::ClusterConfig,
         local_storage: &Arc<dyn StorageBackend>,
         cluster_scaler: &mut Option<Arc<crate::distributed::scaler::ClusterScaler>>,
+        hook_registry: Option<&Arc<crate::hooks::HookRegistry>>,
     ) -> PksResult<(
         Option<Arc<crate::distributed::runtime::DistributedRuntime>>,
         Arc<dyn StorageBackend>,
@@ -920,6 +905,7 @@ impl PksDbBuilder {
             &runtime.read_decider,
             local_id,
             is_single,
+            hook_registry,
         )?;
 
         tracing::info!(
@@ -1062,15 +1048,19 @@ impl PksDbBuilder {
         read_decider: &Arc<crate::distributed::leader_lease::FollowerReadDecider>,
         local_id: crate::distributed::types::NodeId,
         is_single: bool,
+        hook_registry: Option<&Arc<crate::hooks::HookRegistry>>,
     ) -> PksResult<Arc<dyn StorageBackend>> {
         if is_single {
-            let backend = crate::distributed::remote_backend::RemoteShardBackend::new(
+            let mut backend = crate::distributed::remote_backend::RemoteShardBackend::new(
                 Arc::clone(local_storage),
                 cluster_config,
                 hook,
                 Arc::clone(rpc),
             )
             .with_read_decider(Arc::clone(read_decider));
+            if let Some(reg) = hook_registry {
+                backend = backend.with_hook_registry(Arc::clone(reg));
+            }
             return Ok(Arc::new(backend) as Arc<dyn StorageBackend>);
         }
         // 多节点：构造默认分片路由（round-robin Leader 分配）+ 跨分片 2PC
@@ -1119,7 +1109,7 @@ impl PksDbBuilder {
             local_handle,
         ));
 
-        let backend = crate::distributed::remote_backend::RemoteShardBackend::new(
+        let mut backend = crate::distributed::remote_backend::RemoteShardBackend::new(
             Arc::clone(local_storage),
             cluster_config,
             hook,
@@ -1128,6 +1118,9 @@ impl PksDbBuilder {
         .with_read_decider(Arc::clone(read_decider))
         .with_shard_router(shard_router)
         .with_two_phase(two_phase);
+        if let Some(reg) = hook_registry {
+            backend = backend.with_hook_registry(Arc::clone(reg));
+        }
         Ok(Arc::new(backend) as Arc<dyn StorageBackend>)
     }
 

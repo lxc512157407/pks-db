@@ -241,6 +241,28 @@ pub fn deserialize_row_with_graph(
     deserialize_row_with_schema(bytes, &shared_fn)
 }
 
+/// 预算版反序列化（T4 修复）：schema（字段名+类型）由调用方在扫描循环外取好传入，
+/// 避免原 `deserialize_row_with_graph` 每行重复 `get_field_names`（Arc 新建 + N 个
+/// String 克隆）+ `field_types` 全量克隆——60 万行热区 = 60 万次 schema 重建。
+///
+/// 语义与 `deserialize_row_with_graph` 完全一致（V3 typeless / V2 / 自描述三分支）；
+/// `shared_fn`/`field_types` 传空时 V3 行按 String 兜底解码（同 graph 缺 schema 语义）。
+#[doc(hidden)]
+pub fn deserialize_row_prepared(
+    bytes: &[u8],
+    shared_fn: &Arc<Vec<String>>,
+    field_types: &[crate::entity::FieldType],
+) -> Option<Row> {
+    if bytes.is_empty() {
+        return None;
+    }
+    if bytes[0] == crate::storage::binary_codec::FORMAT_V3 && bytes.len() > 17 {
+        let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
+        return super::fast_scan::fast_scan_values_v3(key, &bytes[9..], shared_fn, field_types);
+    }
+    deserialize_row_shared(bytes, shared_fn)
+}
+
 /// 反序列化核心逻辑（根据 shared_fn 解析 V2 / 自描述格式）
 fn deserialize_row_with_schema(bytes: &[u8], shared_fn: &Arc<Vec<String>>) -> Option<Row> {
     if bytes.is_empty() {

@@ -84,6 +84,13 @@ where
         }
     };
 
+    // 2PC 内部操作拦截（F4 修复：GrpcNodeClient 经 /dsqp 发送 `_2pc_prepare/commit/rollback`，
+    // 此前接收端从未接线 → vote 永不返回 → 跨节点 2PC 恒 abort。镜像 check_leader_redirect
+    // 在 http_mcp.rs 的接法，在常规 DSQP 解析前拦截，避免递归 RPC 与操作级鉴权误拦截）。
+    if let Some(v) = crate::mcp::http::handle_2pc_rpc(server, body_str) {
+        return Ok(json_response(StatusCode::OK, &v));
+    }
+
     // 处理请求（单条或批量）
     let is_batch = body_str.trim_start().starts_with('[');
 
@@ -99,11 +106,45 @@ where
             &session_id,
         ))
     } else {
-        // 单条响应
-        let response = server.handle_raw(body_str);
+        // 单条响应。
+        //
+        // 【转发身份还原（P0 修复 扫描 #2）】：集群内部转发（Follower→Leader）的
+        // body 带 `via_principal` 字段（grpc_node_client 注入的原始用户 Principal）。
+        // 提取并 scope 进 task-local，让闸门按**原始用户**鉴权——否则转发请求
+        // 以集群身份直通 = 受限用户经 Follower 提权。
+        //
+        // 信任边界：请求已过 check_auth（集群共享 API Key）。外部用户无该 Key
+        // 到不了这里；持该 Key 即集群成员，其转发的 via_principal 可信。
+        // 提取后从 body 剥除该字段（不透传给 executor 的请求解析）。
+        let (principal, cleaned_body) = extract_via_principal(body_str);
+        let response = crate::auth::principal_context::scope(principal, async {
+            server.handle_raw(&cleaned_body)
+        })
+        .await;
         let val = serde_json::to_value(&response)
             .unwrap_or_else(|_| json!({"error": "response serialization failed"}));
         Ok(json_response(StatusCode::OK, &val))
+    }
+}
+
+/// 提取并剥离集群转发的 `via_principal` 字段。
+///
+/// 返回 `(Some(Principal), 剥除后的 body)`；无字段/解析失败 → `(None, 原样 body)`。
+/// 解析失败不报错（该字段只该由集群转发端写入，外部请求的杂散同名字段
+/// 直接忽略，按无身份处理）。
+fn extract_via_principal(body: &str) -> (Option<crate::auth::Principal>, String) {
+    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(body) else {
+        return (None, body.to_string());
+    };
+    let Some(obj) = v.as_object_mut() else {
+        return (None, body.to_string());
+    };
+    let Some(pv) = obj.remove("via_principal") else {
+        return (None, body.to_string());
+    };
+    match crate::auth::Principal::from_forward_json(&pv) {
+        Some(p) => (Some(p), v.to_string()),
+        None => (None, v.to_string()),
     }
 }
 

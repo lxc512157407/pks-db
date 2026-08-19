@@ -39,6 +39,12 @@ impl fmt::Display for PrincipalKind {
 /// 不变式：存在 `Principal` 即代表身份已通过 L0 认证验证。
 /// 构造它的唯一合法途径是 `Sm9Authenticator::verify_request`（或后续的
 /// API Key / 密码认证器）。
+///
+/// Serialize/Deserialize（手写，见文件底部 impl）：仅供**集群内部转发**
+/// （grpc_node_client 把原始用户 Principal 注入 DSQP body 的 `via_principal`
+/// 字段，Leader 侧还原 task-local，闸门按原始用户鉴权而非集群身份——防受限
+/// 用户经 Follower 转发提权）。不用 derive：项目 serde 为精简 feature 编译，
+/// derive 生成的 visit_array 等符号会链接失败（LNK2019 实测）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Principal {
     /// 唯一标识。SM9 场景下即签名 id（如 `"agent-xyz@tenant1"`）。
@@ -87,6 +93,58 @@ impl Principal {
     /// 是否为超管（短路授权）
     pub fn is_super_admin(&self) -> bool {
         self.has_role(crate::auth::rbac::BUILTIN_SUPER_ADMIN)
+    }
+
+    // ── 集群内部转发的显式序列化（不实现 serde trait）──────────────────
+    //
+    // 供 grpc_node_client 注入 DSQP body 的 `via_principal` 字段 + Leader 侧
+    // （http_dsqp::extract_via_principal）还原。**故意不 impl serde trait**：
+    // 项目 serde 为精简 feature 编译，任何形式的 trait 实现（derive/手写均实测）
+    // 都会引入 visit_array 等符号导致 LNK2019/LNK1120。手工 JSON 构造零依赖。
+
+    /// 转发用 JSON（id/kind/tenant_id/roles/enabled 全字段）。
+    pub fn to_forward_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "id": self.id,
+            "kind": self.kind.to_string(),
+            "tenant_id": self.tenant_id,
+            "roles": self.roles,
+            "enabled": self.enabled,
+        })
+    }
+
+    /// 从转发 JSON 还原。字段缺失/类型不符 → None（调用方按无身份处理，
+    /// fail-closed 由闸门兜底）。
+    pub fn from_forward_json(v: &serde_json::Value) -> Option<Self> {
+        let obj = v.as_object()?;
+        let id = obj.get("id")?.as_str()?.to_string();
+        let kind = match obj.get("kind").and_then(|k| k.as_str()) {
+            Some("service") => PrincipalKind::ServiceAccount,
+            Some("agent") => PrincipalKind::Agent,
+            Some("node") => PrincipalKind::Node,
+            _ => PrincipalKind::User,
+        };
+        let tenant_id = obj
+            .get("tenant_id")
+            .and_then(|t| t.as_str())
+            .map(|s| s.to_string());
+        let roles = obj
+            .get("roles")
+            .and_then(|r| r.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|r| r.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let enabled = obj.get("enabled").and_then(|e| e.as_bool()).unwrap_or(true);
+        Some(Principal {
+            id,
+            kind,
+            tenant_id,
+            roles,
+            enabled,
+        })
     }
 }
 

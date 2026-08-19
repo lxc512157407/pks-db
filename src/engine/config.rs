@@ -70,7 +70,11 @@ impl PksDb {
     pub fn open_with_config(path: &std::path::Path, config: PksConfig) -> PksResult<Self> {
         config.validate()?;
         let registry = Arc::new(PluginRegistry::from_config(&config.plugins));
-        let storage = registry.create_persistent_backend_by("bitcask", path)?;
+        // F2a 修复：默认引擎从 "bitcask" 改为 "pax"。裸 BitcaskBackend 是纯行存形态
+        // （永不旋转成列、无 GroupCommitWal），违反"存储只有 PAX 列存、bitcask 仅作
+        // PaxBackend L0 行缓冲"的架构；PaxBackend::open_path 在同一目录打开 bitcask
+        // 数据当 L0，存量数据目录天然迁移。
+        let storage = registry.create_persistent_backend_by("pax", path)?;
         let entity_graph = Arc::new(dashmap::DashMap::new());
         let relation_graph = Arc::new(crate::entity::RelationGraph::new());
         // P4.R1：把 entity_graph 注入到 storage 后端，使其与 PksDb 共享同一份注册表
@@ -136,6 +140,17 @@ impl PksDb {
         };
 
         let persist_dir = Some(path.to_path_buf());
+        // F1 修复：与 PksDbBuilder.build 同源构造钩子链 + 共享 RoleRegistry，
+        // 经 from_components 注入 executor 与 PksDb——此前 open_with_config 传
+        // None×2，闸门对 config 打开的库静默失效（47c1fd78 拆线遗留）。
+        let role_registry = Arc::new(RoleRegistry::default());
+        let hook_registry = super::build_hook_registry(
+            &audit_manager,
+            &storage,
+            &role_registry,
+            #[cfg(feature = "distributed")]
+            None,
+        );
         let db = Self::from_components(
             storage,
             registry,
@@ -151,8 +166,8 @@ impl PksDb {
             None,
             #[cfg(feature = "distributed")]
             None,
-            None,
-            None,
+            Some(role_registry),
+            hook_registry,
         )?;
 
         // 更新 executor 的 embed 状态（from_components 创建的 executor 需要单独设置）
