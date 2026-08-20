@@ -228,9 +228,11 @@ fn write_column_block_with<W: PaxBlockWriter>(
     col: &ColumnBlock,
     algo: CompressionAlgo,
 ) -> io::Result<()> {
-    // 写 data_count（始终不压缩，保证读取时检查压缩标记）
+    // data_count 并入 payload —— seal 时整列一起封（PKSC 头在列首部），
+    // 与 reader 的 open_column_chunk_if_secure（列首找 PKSC）对称。
+    // 若 data_count 留在 seal 外（旧布局），读取端会把密文当明文 data_count
+    // 解析出随机巨值（test_pax_secure_column_chunk_persist_and_load 曾失败于此）。
     let data_count = col.data.len() as u32;
-    w.write_all(&data_count.to_le_bytes())?;
 
     // 构建 payload（enc_tag + values + null_bitmap + zone_map）
     let enc_tag: u32 = match &col.encoding {
@@ -241,6 +243,7 @@ fn write_column_block_with<W: PaxBlockWriter>(
     };
 
     let mut payload = Vec::new();
+    payload.extend_from_slice(&data_count.to_le_bytes());
     payload.extend_from_slice(&enc_tag.to_le_bytes());
 
     let mut cv_buf: Vec<u8> = Vec::with_capacity(col.row_count * 12);

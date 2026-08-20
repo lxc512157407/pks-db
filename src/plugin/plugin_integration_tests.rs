@@ -141,10 +141,16 @@ fn export_config_reflects_disabled_plugins() {
     );
 }
 
-/// open_pax_memory 同样默认注册 4 个核心插件。
+/// open_pax_memory 注册全部默认核心插件。
+///
+/// 数量随 feature 变化：spatial 开启时 `with_defaults()` 额外注册
+/// RTreeIndexPlugin（registry.rs `#[cfg(feature = "spatial")]`），
+/// 故按 feature 计算期望值而非硬编码。
 #[test]
 fn open_pax_memory_registers_four_core_plugins() {
     // Arrange
+    let expected = if cfg!(feature = "spatial") { 5 } else { 4 };
+
     // Act
     let db = PksDb::open_pax_memory().expect("open_pax_memory 失败");
 
@@ -154,7 +160,7 @@ fn open_pax_memory_registers_four_core_plugins() {
     assert!(registry.contains("storage:pks.bitcask"));
     assert!(registry.contains("storage:pks.pax"));
     assert!(registry.contains("security:pks.sm_crypto"));
-    assert_eq!(registry.count(), 4);
+    assert_eq!(registry.count(), expected);
 }
 
 // === 6.4 生命周期 ===

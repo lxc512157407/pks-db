@@ -22,12 +22,12 @@ impl super::PaxTable {
     }
 
     /// 审计 AUDIT-2026-08-10-BATCH5-1.1：ensure_block_hot 冷层恢复静默降级
-    /// 状态：⚠️ 已确认，但已有修复覆盖
-    /// 原因：`persistence.read_block(...).unwrap_or(None)` 确实 swallowed IO 错误。
-    ///       但本文件 120-139 行的 🔴-1 修复已解决：无 persistence 时不淘汰；
-    ///       write_block 失败用 add_warm 回滚。cold recovery 路径的 read_block
-    ///       失败时块保持 evicted，但 warm→cold 淘汰已受保护。
-    /// 修复方向：无需额外修复；若需更强保证，可让 ensure_block_hot 返回 Result。
+    /// 状态：✅ 已修复（2026-08-21）
+    /// 原因：非 force 版原本只做 Warm 晋升，Cold 块 promote 返回 None 后直接结束，
+    ///       块永久滞留 evicted 空壳——flush 落盘路径（pax_io.rs）用本方法恢复
+    ///       evicted 块，空壳被写成空块 = 检查点静默丢数据。
+    /// 修复：size 门槛只保留在 Warm 晋升快路径；Cold 块统一走 recover_from_cold
+    ///       （与 force 版共用），读回 + 晋升 + 清 handle。
     /// 确保块在 Hot 层
     pub fn ensure_block_hot(&mut self, block_idx: usize) {
         if self.blocks.get(block_idx).is_some_and(|b| !b.evicted) {
@@ -35,9 +35,12 @@ impl super::PaxTable {
             return;
         }
 
-        // Fast path: warm -> hot promotion
-        let promoted = self.tiered.promote_block(block_idx);
-        self.finish_promotion(block_idx, promoted);
+        // Fast path: warm -> hot promotion（size-aware 门槛仍生效）
+        if let Some(promoted) = self.tiered.promote_block(block_idx) {
+            self.finish_promotion(block_idx, Some(promoted));
+            return;
+        }
+        self.recover_from_cold(block_idx);
     }
 
     /// force 版：绕过 size-aware 晋升门槛（扫描前完整性回提专用）。
@@ -50,55 +53,64 @@ impl super::PaxTable {
             return;
         }
 
-        let promoted = self.tiered.promote_block_force(block_idx);
+        if let Some(promoted) = self.tiered.promote_block_force(block_idx) {
+            self.finish_promotion(block_idx, Some(promoted));
+            return;
+        }
+        self.recover_from_cold(block_idx);
+    }
 
-        if promoted.is_none()
-            && self.tiered.is_cold(block_idx)
-            && let Some(ref persistence) = self.persistence
+    /// Cold 层恢复（两版 ensure_block_hot 的公共尾部）。
+    ///
+    /// Cold 块不在 warm_blocks，任何 promote 都返回 None——不恢复就永久滞留
+    /// evicted 空壳。读回后用 force 晋升（读路径正确性优先）。
+    fn recover_from_cold(&mut self, block_idx: usize) {
+        if !self.tiered.is_cold(block_idx) {
+            return;
+        }
+        let Some(ref persistence) = self.persistence else {
+            return;
+        };
+
+        // 优先用 evict 时记录的真实 handle（ObjectStore/LocalFile/SharedWal 通用）；
+        // 兼容回退：SharedWal 后端（handle = LSN bytes，经 lsn_for 取）。
+        let handle: Option<Vec<u8>> = self
+            .tiered
+            .get_cold_handle(block_idx)
+            .filter(|(h, _)| !h.is_empty())
+            .map(|(h, _)| h.clone())
+            .or_else(|| {
+                persistence
+                    .lsn_for(&self.table_name, block_idx)
+                    .map(|lsn| lsn.to_le_bytes().to_vec())
+            });
+        if let Some(handle) = handle
+            && let Some(warm) = persistence
+                .read_block(&self.table_name, block_idx, &handle)
+                .unwrap_or(None)
         {
-            // 优先用 evict 时记录的真实 handle（ObjectStore/LocalFile/SharedWal 通用）；
-            // 兼容回退：SharedWal 后端（handle = LSN bytes，经 lsn_for 取）。
-            let handle: Option<Vec<u8>> = self
-                .tiered
-                .get_cold_handle(block_idx)
-                .filter(|(h, _)| !h.is_empty())
-                .map(|(h, _)| h.clone())
-                .or_else(|| {
-                    persistence
-                        .lsn_for(&self.table_name, block_idx)
-                        .map(|lsn| lsn.to_le_bytes().to_vec())
-                });
-            if let Some(handle) = handle
-                && let Some(warm) = persistence
-                    .read_block(&self.table_name, block_idx, &handle)
-                    .unwrap_or(None)
-            {
-                // Cold block 被访问，更新 last_access 避免 GC 误删
-                let now_secs = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
-                self.tiered.touch_cold(block_idx, now_secs);
+            // Cold block 被访问，更新 last_access 避免 GC 误删
+            let now_secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            self.tiered.touch_cold(block_idx, now_secs);
 
-                // Add back to warm store, then retry promotion（force：读路径正确性优先）
-                self.tiered.add_warm(block_idx, warm);
-                let retry = self.tiered.promote_block_force(block_idx);
-                if let Some((columns, keys, deleted, row_count)) = retry {
-                    if let Some(block) = self.blocks.get_mut(block_idx) {
-                        block.columns = columns;
-                        block.keys = keys;
-                        block.deleted = deleted;
-                        block.row_count = row_count;
-                        block.evicted = false;
-                    }
-                    // Clean up cold persistence index
-                    let _ = persistence.delete_block(&self.table_name, block_idx, &handle);
-                    return;
+            // Add back to warm store, then retry promotion（force：读路径正确性优先）
+            self.tiered.add_warm(block_idx, warm);
+            let retry = self.tiered.promote_block_force(block_idx);
+            if let Some((columns, keys, deleted, row_count)) = retry {
+                if let Some(block) = self.blocks.get_mut(block_idx) {
+                    block.columns = columns;
+                    block.keys = keys;
+                    block.deleted = deleted;
+                    block.row_count = row_count;
+                    block.evicted = false;
                 }
+                // Clean up cold persistence index
+                let _ = persistence.delete_block(&self.table_name, block_idx, &handle);
             }
         }
-
-        self.finish_promotion(block_idx, promoted);
     }
 
     /// 晋升结果写回块（两版 ensure_block_hot 的公共尾部）

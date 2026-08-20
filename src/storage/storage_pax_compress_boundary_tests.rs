@@ -17,6 +17,19 @@ fn block(data: Vec<ColumnValue>) -> ColumnBlock {
     ColumnBlock::from_values(data)
 }
 
+/// 构造 Building 阶段（pending 未 finalize）的 ColumnBlock。
+///
+/// codec 的 28 变体对称覆盖测试用：finalize 会把混合类型归一到单一 TypedColumn
+/// （同构列是 PAX 存储模型），只有 Building 阶段逐值保留原始变体，
+/// 能验证 serialize_column/deserialize_column 的异构 tag 布局。
+fn push_block(data: Vec<ColumnValue>) -> ColumnBlock {
+    let mut col = ColumnBlock::new();
+    for v in data {
+        col.push(v);
+    }
+    col
+}
+
 // ===========================================================================
 // serialize_column — 字节布局精确验证
 // ===========================================================================
@@ -120,7 +133,7 @@ fn serialize_large_string_uses_u32_length_without_truncation() {
 /// 混合类型列的序列化字节长度等于各元素序列化长度之和。
 #[test]
 fn serialize_mixed_types_concatenates_correctly() {
-    let col = block(vec![
+    let col = push_block(vec![
         ColumnValue::Null,             // 1 byte
         ColumnValue::I64(0),           // 9 bytes
         ColumnValue::Bool(false),      // 2 bytes
@@ -206,10 +219,10 @@ fn deserialize_truncated_bool_returns_unexpected_eof() {
     assert!(err.to_string().contains("Bool"));
 }
 
-/// 未知 tag（0x05）→ InvalidData。
+/// 未知 tag（0x1C，28 变体分配表之外的第一个值）→ InvalidData。
 #[test]
 fn deserialize_unknown_tag_returns_invalid_data() {
-    let data = [0x05u8];
+    let data = [0x1Cu8];
 
     let result = deserialize_column(&data);
 
@@ -257,7 +270,7 @@ fn serialize_then_deserialize_multiple_values_preserves_all() {
         ColumnValue::Str("".into()),
         ColumnValue::I64(i64::MAX),
     ];
-    let col = block(original.clone());
+    let col = push_block(original.clone());
 
     let encoded = serialize_column(&col);
     let decoded = deserialize_column(&encoded).expect("应解码成功");
@@ -307,11 +320,12 @@ fn arb_column_value() -> impl Strategy<Value = ColumnValue> {
 }
 
 /// 不变量：对任意 ColumnValue 序列，serialize 后 deserialize 必须还原相同序列。
+/// 用 Building 阶段块（pending 逐值保留变体）验证 codec 异构覆盖。
 #[test]
 fn proptest_serialize_deserialize_roundtrip() {
     proptest!(
         |(values in prop::collection::vec(arb_column_value(), 0..50))| {
-            let col = block(values.clone());
+            let col = push_block(values.clone());
             let encoded = serialize_column(&col);
             let decoded = deserialize_column(&encoded).expect("合法序列化输出必须可解码");
 

@@ -165,19 +165,18 @@ fn compress_column_repetitive_returns_compressed() {
 /// 压缩 → 解压往返保持数据一致
 #[test]
 fn compress_decompress_roundtrip_preserves_data() {
-    let original: Vec<ColumnValue> = vec![
-        ColumnValue::I64(1),
-        ColumnValue::I64(2),
-        ColumnValue::F64(1.5),
-        ColumnValue::Str("hello".into()),
-        ColumnValue::Bool(true),
-        ColumnValue::Null,
-        ColumnValue::Str("world".into()),
-    ]
-    .into_iter()
-    .cycle()
-    .take(700)
-    .collect();
+    // PAX 存储模型中列是同构的（finalize 归一到单一 TypedColumn），故压缩路径的
+    // roundtrip 用同构 I64 列（含 Null——null_bitmap 语义成分）验证；异构 tag 布局
+    // 的 codec 覆盖见 storage_pax_compress_boundary_tests（Building 块）。
+    let original: Vec<ColumnValue> = (0..700)
+        .map(|i| {
+            if i % 7 == 0 {
+                ColumnValue::Null
+            } else {
+                ColumnValue::I64((i % 3) as i64)
+            }
+        })
+        .collect();
     let col = block(original.clone());
     let cfg = CompressConfig::default();
 
@@ -466,22 +465,25 @@ fn compressed_column_clone_preserves_fields() {
     );
 }
 
-/// 解压包含全部 ColumnValue 类型的混合列
+/// 解压同构 Str 列（含 Null）roundtrip 一致。
+///
+/// 列同构是 PAX 存储模型（finalize 归一），生产压缩路径只可能遇到同构列；
+/// 异构变体覆盖见 storage_pax_compress_boundary_tests。
 #[test]
 fn roundtrip_all_column_value_types() {
     let data: Vec<ColumnValue> = (0..100)
-        .map(|i| match i % 5 {
-            0 => ColumnValue::I64(i as i64),
-            1 => ColumnValue::F64(i as f64 * 1.5),
-            2 => ColumnValue::Str(format!("str_{}", i)),
-            3 => ColumnValue::Bool(i % 2 == 0),
-            _ => ColumnValue::Null,
+        .map(|i| {
+            if i % 5 == 0 {
+                ColumnValue::Null
+            } else {
+                ColumnValue::Str(format!("str_{}", i % 3))
+            }
         })
         .collect();
     let col = block(data.clone());
     let cfg = CompressConfig::default();
 
-    let compressed = compress_column(&col, &cfg).expect("混合类型应可压缩");
+    let compressed = compress_column(&col, &cfg).expect("同构 Str 列应可压缩");
     let decompressed = decompress_column(&compressed).expect("解压应成功");
 
     assert_eq!(decompressed, data);
