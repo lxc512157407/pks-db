@@ -3,6 +3,14 @@
 > 方法论：按用户要求——**不比 SQL 解析**（PKS-DB 强项不在解析器），比**正确取回数据的时间**。
 > 口径：单机、冷缓存首次执行（含 DataFusion 计划构建），非 TPC-H 官方功率测试。
 
+## ⚠️ 2026-08-20 更新：§5 需补第三例 + 结论反转
+
+诊断测试（`just diag` / tests/scan_timing_diagnosis.rs）挖出**第三个静默数据丢失 bug**，此前误判为"旋转语义问题"：
+
+- **tiered store 降级空壳块**（`src/storage/pax_backend/pax_table_tiered.rs`）：Hot 层超 64MB 预算 → `maybe_rebalance` 把块降级 Warm（`mem::take` 后空壳：row_count 保留、keys/deleted/columns 被取走）；读侧回提被 size-aware 门槛拒绝 → 空壳永存 → 列路径 `deleted.get(o).unwrap_or(true)` 整块判死 → **600K 行静默丢 71K**；行路径 `scan_rows` 越界 panic。
+- **修复**（commit 45500fd3）：内存引擎不降级（根因）+ 持久化引擎读路径 force 回提 + 五条点查路径单块回提闭环。回归测试 `tests/tiered_scan_regression.rs` 2/2。
+- **修复后实测（release-fast，600K 行）**：三方对账 scan_columns **600000** | 行路径 **600000** | count **600000**，**差 0**；分层计时：scan_columns 33ms（726 chunks）+ columnar→Arrow 80ms，Q1 端到端 88ms。此前归因于"双旋转语义"的丢行结论**作废**——是 tiered bug，不是旋转语义问题。
+
 ## 1. 本次实测（60 万行 lineitem = TPC-H 规范 SF=0.01）
 
 | 指标 | 实测值 |
