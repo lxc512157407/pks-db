@@ -8,6 +8,10 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+concurrency:
+  group: ci-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # ──────────────────────────────────────────────────────────────────────
   # 跨平台 CI 矩阵（Linux / Windows / macOS）
@@ -29,6 +33,7 @@ jobs:
           - os: macos-latest
             cargo-flags: "--no-default-features"
             label: "macOS (no GPU)"
+    timeout-minutes: 90
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -359,6 +364,7 @@ jobs:
   # ──────────────────────────────────────────────────────────────────────
   cross-check-arm64:
     name: Cross-check (aarch64-unknown-linux-gnu) 信创验证
+    timeout-minutes: 90
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -398,6 +404,7 @@ jobs:
   # ──────────────────────────────────────────────────────────────────────
   failpoints:
     name: Crash Injection Tests (failpoints)
+    timeout-minutes: 90
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -419,6 +426,7 @@ jobs:
   # Plan 2/3 云原生：ObjectStore（S3/OSS/MinIO）冷层实战验证
   object-store:
     name: ObjectStore Cold Tier (MinIO)
+    timeout-minutes: 90
     runs-on: ubuntu-latest
     services:
       minio:
@@ -453,6 +461,7 @@ jobs:
   # Plan 13 S13.6: Coverage collection (Linux only, Windows blocked by std lib process bug)
   # See docs/coverage-baseline-2026-06-19.md "Blocker 1"
   coverage:
+    timeout-minutes: 90
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -514,6 +523,7 @@ jobs:
   #       通过 --manifest-path 运行，而非 --features sec-xinchuang
   dudect-timing:
     name: Dudect Timing Leak Detection
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

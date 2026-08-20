@@ -30,12 +30,17 @@ env:
   RUST_VERSION: 'stable'
   CARGO_TERM_COLOR: always
 
+concurrency:
+  group: ci-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # ============================================
   # Job 1: 预检查和版本验证
   # ============================================
   pre-check:
     name: 预检查
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.get_version.outputs.version }}
@@ -95,6 +100,7 @@ jobs:
   build:
     name: 构建 - ${{ matrix.target }}
     needs: pre-check
+    timeout-minutes: 120
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -199,6 +205,7 @@ jobs:
   build-python:
     name: 构建 Python SDK
     needs: pre-check
+    timeout-minutes: 120
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -231,6 +238,7 @@ jobs:
   full-test:
     name: 完整测试验证
     needs: pre-check
+    timeout-minutes: 120
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -278,6 +286,7 @@ jobs:
   github-release:
     name: 创建 GitHub Release
     needs: [pre-check, build, build-python, full-test]
+    timeout-minutes: 120
     runs-on: ubuntu-latest
     if: ${{ !inputs.dry_run || github.event_name == 'push' }}
     steps:
@@ -387,6 +396,7 @@ jobs:
   publish-crates-io:
     name: 发布到 crates.io
     needs: [pre-check, github-release]
+    timeout-minutes: 120
     runs-on: ubuntu-latest
     if: ${{ !inputs.dry_run || github.event_name == 'push' }}
     environment:
@@ -417,6 +427,7 @@ jobs:
   publish-github-packages:
     name: 发布到 GitHub Packages
     needs: [pre-check, github-release]
+    timeout-minutes: 120
     runs-on: ubuntu-latest
     if: ${{ !inputs.dry_run || github.event_name == 'push' }}
     steps:
@@ -447,6 +458,7 @@ jobs:
   publish-docs:
     name: 发布文档
     needs: [pre-check, github-release]
+    timeout-minutes: 120
     runs-on: ubuntu-latest
     if: ${{ !inputs.dry_run || github.event_name == 'push' }}
     steps:
@@ -479,6 +491,7 @@ jobs:
   notify:
     name: 发布通知
     needs: [pre-check, github-release, publish-crates-io]
+    timeout-minutes: 120
     runs-on: ubuntu-latest
     if: ${{ always() && !inputs.dry_run }}
     steps:

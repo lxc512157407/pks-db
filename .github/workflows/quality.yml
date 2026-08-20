@@ -14,12 +14,17 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+concurrency:
+  group: ci-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # ── 安全审计 ──
   # 注：security-audit.yml 已有独立的 cargo-audit --deny warnings 门禁（阻断级）。
   # 此 job 仅做冗余二次扫描（不带 --deny），informational only。
   security-audit:
     name: Security Audit (redundant — see security-audit.yml for blocking gate)
+    timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -34,6 +39,7 @@ jobs:
   # ── 许可证合规 ──
   license-check:
     name: License Check (cargo-deny)
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -54,6 +60,7 @@ jobs:
   # ── SBOM 生成 ──
   sbom:
     name: SBOM Generation (cyclonedx)
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -81,6 +88,7 @@ jobs:
   # 仅对无外部依赖的模块运行（crypto 模块）。
   miri:
     name: Miri (informational — scoped to unsafe-free modules)
+    timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

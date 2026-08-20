@@ -19,9 +19,14 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+concurrency:
+  group: ci-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   benchmark:
     name: Benchmark baseline
+    timeout-minutes: 180
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -55,6 +60,7 @@ jobs:
   # professional_bench 性能回归检测（P0.4）
   professional-bench:
     name: Professional Bench Regression
+    timeout-minutes: 180
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -85,6 +91,7 @@ jobs:
   # 性能回归监控（顶级开源项目必备）
   performance-regression:
     name: Performance Regression Check
+    timeout-minutes: 180
     runs-on: ubuntu-latest
     # 移除PR限制，Push和PR都运行
     steps:

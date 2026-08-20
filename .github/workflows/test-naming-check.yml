@@ -6,9 +6,14 @@ on:
   pull_request:
     branches: [ master, main, develop ]
 
+concurrency:
+  group: ci-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test-naming-check:
     name: 检查测试文件命名规范
+    timeout-minutes: 30
     runs-on: ubuntu-latest
 
     steps:
@@ -35,6 +40,7 @@ jobs:
 
   test-file-conflict-check:
     name: 检查测试文件冲突
+    timeout-minutes: 30
     runs-on: ubuntu-latest
 
     steps:

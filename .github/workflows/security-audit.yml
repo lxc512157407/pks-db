@@ -24,10 +24,15 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+concurrency:
+  group: ci-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # ── 1. RustSec 漏洞扫描（cargo-audit）──
   cargo-audit:
     name: Dependency Vulnerability Scan
+    timeout-minutes: 120
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -56,6 +61,7 @@ jobs:
   # ── 2. 依赖许可证 & 禁用检查（cargo-deny）──
   cargo-deny:
     name: License & Ban Compliance
+    timeout-minutes: 120
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -92,6 +98,7 @@ jobs:
   # ── 3. unsafe 代码审计 ──
   unsafe-audit:
     name: Unsafe Code Audit
+    timeout-minutes: 120
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

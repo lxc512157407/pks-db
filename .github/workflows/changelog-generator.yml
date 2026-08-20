@@ -12,9 +12,14 @@ on:
         required: true
         type: string
 
+concurrency:
+  group: ci-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   generate-changelog:
     name: Generate Release Notes
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
