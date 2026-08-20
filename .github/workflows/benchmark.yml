@@ -12,9 +12,9 @@ name: Benchmark
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
   pull_request:
-    branches: [main]
+    branches: [main, master]
   schedule:
     # 每月1日午夜 UTC 运行完整性能基线（cron: 分 时 日 月 周）
     - cron: '0 0 1 * *'
