@@ -73,7 +73,11 @@ impl ColKind {
             | FieldType::Enum { .. }
             | FieldType::Array { .. }
             | FieldType::Struct { .. } => ColKind::Str,
-            // I64/Serial/Date/Timestamp/Decimal/Uuid → 整数存储
+            // Decimal → Str 列：decimal 全链路以字符串形态流转（JSON 写入 "1234.56" /
+            // DSQP 读回字符串 / arrow_conv VarStr→parse_decimal_to_i128→Decimal128Array）。
+            // 若归 I64 列，"250.00".parse::<i64>() 失败 → unwrap_or(0) 静默清零（2026-08-21 TPC-H 实锤）。
+            FieldType::Decimal { .. } => ColKind::Str,
+            // I64/Serial/Date/Timestamp/Uuid → 整数存储
             _ => ColKind::I64,
         }
     }
