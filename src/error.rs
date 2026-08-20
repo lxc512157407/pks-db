@@ -130,6 +130,14 @@ pub enum PksError {
     #[error("IO 错误")]
     Io(#[from] std::io::Error),
 
+    /// 带操作上下文的 IO 错误：context 描述"做什么"，source 保留底层 io::Error 源链（铁律 19）
+    #[error("{context}")]
+    IoContext {
+        context: String,
+        #[source]
+        source: std::io::Error,
+    },
+
     // 内部错误
     #[error("内部错误: {0}")]
     Internal(String),

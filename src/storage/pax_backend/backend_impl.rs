@@ -174,7 +174,7 @@ impl StorageBackend for PaxBackend {
         self.wal_append(table, key, wal_codec::PaxWalOp::Insert(values.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         let Some(table_arc) = self.tables.get(table) else {
-            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+            return Err(PksError::TableNotFound(table.to_string()));
         };
         table_arc.lock().insert_row(key, values);
         // A3: 注册热区条目（ref+TTL 追踪）
@@ -188,7 +188,7 @@ impl StorageBackend for PaxBackend {
                 .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         }
         let Some(table_arc) = self.tables.get(table) else {
-            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+            return Err(PksError::TableNotFound(table.to_string()));
         };
         let mut t = table_arc.lock();
         for (key, values) in rows {
@@ -260,7 +260,7 @@ impl StorageBackend for PaxBackend {
 
         // miss 查 pax 列存（点查路径：evicted 块先 force 回提，同 get）
         let Some(table_arc) = self.tables.get(table) else {
-            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+            return Err(PksError::TableNotFound(table.to_string()));
         };
         let mut t = table_arc.lock();
         if let Some(row) = t.get_with_promote(key) {
@@ -287,7 +287,7 @@ impl StorageBackend for PaxBackend {
 
         // miss 查 pax 列存（点查路径：key 所在块若被降级 Warm，先 force 回提再读）
         let Some(table_arc) = self.tables.get(table) else {
-            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+            return Err(PksError::TableNotFound(table.to_string()));
         };
         let mut t = table_arc.lock();
         if let Some(row) = t.get_with_promote(key) {
@@ -304,7 +304,7 @@ impl StorageBackend for PaxBackend {
         self.wal_append(table, key, wal_codec::PaxWalOp::Update(values.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         let Some(table_arc) = self.tables.get(table) else {
-            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+            return Err(PksError::TableNotFound(table.to_string()));
         };
         let mut t = table_arc.lock();
         t.update_row(key, &values);
@@ -327,7 +327,7 @@ impl StorageBackend for PaxBackend {
         self.wal_append(table, key, wal_codec::PaxWalOp::Update(values.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         let Some(table_arc) = self.tables.get(table) else {
-            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+            return Err(PksError::TableNotFound(table.to_string()));
         };
         table_arc.lock().update_row(key, &values);
         Ok(())
@@ -355,7 +355,7 @@ impl StorageBackend for PaxBackend {
         self.wal_append(table, key, wal_codec::PaxWalOp::Update(atomic_data.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         let Some(table_arc) = self.tables.get(table) else {
-            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+            return Err(PksError::TableNotFound(table.to_string()));
         };
         let mut t = table_arc.lock();
         t.flush_buffer();
@@ -380,7 +380,7 @@ impl StorageBackend for PaxBackend {
             txn_id,
         )?;
         let Some(table_arc) = self.tables.get(table) else {
-            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+            return Err(PksError::TableNotFound(table.to_string()));
         };
         table_arc.lock().delete_row(key);
         Ok(())
@@ -414,7 +414,7 @@ impl StorageBackend for PaxBackend {
         self.promote_warm_blocks(table);
         let pax_chunks = {
             let Some(table_arc) = self.tables.get(table) else {
-                return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+                return Err(PksError::TableNotFound(table.to_string()));
             };
             let t = table_arc.lock();
             t.scan_columns(fields, &hot_keys)

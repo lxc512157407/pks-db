@@ -545,8 +545,9 @@ impl PaxBackend {
     /// 增量持久化
     pub fn save_incremental(&self, path: &Path) -> PksResult<()> {
         // A4: create_dir_all 失败必须传播，否则后续写入静默失败
-        std::fs::create_dir_all(path).map_err(|e| {
-            crate::error::PksError::StorageError(format!("创建目录失败 {}: {}", path.display(), e))
+        std::fs::create_dir_all(path).map_err(|e| crate::error::PksError::IoContext {
+            context: format!("创建目录失败 {}", path.display()),
+            source: e,
         })?;
 
         // flush bitcask 热区（保证行存数据落盘，save 后重启可从 bitcask 恢复）
@@ -593,7 +594,10 @@ impl PaxBackend {
                             Ok(())
                         }
                     })
-                    .map_err(|e| PksError::StorageError(format!("增量写失败: {}", e)))?;
+                    .map_err(|e| PksError::IoContext {
+                        context: "增量写失败".into(),
+                        source: e,
+                    })?;
 
                 table.block_dirty.reset();
                 self.incremental_stats
@@ -602,8 +606,10 @@ impl PaxBackend {
             }
         }
 
-        self.wal_checkpoint()
-            .map_err(|e| PksError::StorageError(format!("WAL checkpoint 失败: {}", e)))?;
+        self.wal_checkpoint().map_err(|e| PksError::IoContext {
+            context: "WAL checkpoint 失败".into(),
+            source: e,
+        })?;
 
         Ok(())
     }
@@ -811,8 +817,9 @@ impl PaxBackend {
     /// 将所有表 flush 到磁盘
     pub fn save(&self, path: &Path) -> PksResult<()> {
         // A4: create_dir_all 失败必须传播
-        std::fs::create_dir_all(path).map_err(|e| {
-            crate::error::PksError::StorageError(format!("创建目录失败 {}: {}", path.display(), e))
+        std::fs::create_dir_all(path).map_err(|e| crate::error::PksError::IoContext {
+            context: format!("创建目录失败 {}", path.display()),
+            source: e,
         })?;
 
         // 保存 entity_graph 到 schemas 目录
@@ -851,8 +858,10 @@ impl PaxBackend {
         }
         self.incremental.reset();
 
-        self.wal_checkpoint()
-            .map_err(|e| PksError::StorageError(format!("WAL checkpoint 失败: {}", e)))?;
+        self.wal_checkpoint().map_err(|e| PksError::IoContext {
+            context: "WAL checkpoint 失败".into(),
+            source: e,
+        })?;
 
         Ok(())
     }
@@ -910,7 +919,7 @@ impl PaxBackend {
         if self.bulk_insert_typed(table, keys, columns) {
             Ok(())
         } else {
-            Err(PksError::StorageError(format!("表不存在: {}", table)))
+            Err(PksError::TableNotFound(table.to_string()))
         }
     }
 
@@ -926,11 +935,14 @@ impl PaxBackend {
     pub fn open_path(dir: impl AsRef<Path>) -> PksResult<Self> {
         let dir = dir.as_ref();
         // 创建带 WAL 的引擎；若目录不存在则先创建
-        std::fs::create_dir_all(dir).map_err(|e| {
-            PksError::StorageError(format!("创建目录失败 {}: {}", dir.display(), e))
+        std::fs::create_dir_all(dir).map_err(|e| PksError::IoContext {
+            context: format!("创建目录失败 {}", dir.display()),
+            source: e,
         })?;
-        let mut backend = Self::new_with_wal(dir)
-            .map_err(|e| PksError::StorageError(format!("打开 WAL 失败: {}", e)))?;
+        let mut backend = Self::new_with_wal(dir).map_err(|e| PksError::IoContext {
+            context: "打开 WAL 失败".into(),
+            source: e,
+        })?;
 
         // 加载 schema（schemas/*.json）— save 时写入，此处对称读取。
         // entity_graph.json 是 engine 层（entity_persist）的整图快照（EntityGraphSnapshot
@@ -950,12 +962,10 @@ impl PaxBackend {
                 if path.extension().and_then(|e| e.to_str()) == Some("json") {
                     let json = std::fs::read_to_string(&path)?;
                     let entity: crate::entity::EntityDef =
-                        serde_json::from_str(&json).map_err(|e| {
-                            PksError::StorageError(format!(
-                                "反序列化 schema {} 失败: {}",
-                                path.display(),
-                                e
-                            ))
+                        serde_json::from_str(&json).map_err(|e| PksError::IoContext {
+                            context: format!("反序列化 schema {} 失败", path.display()),
+                            // serde_json::Error 底层也是 IO/语法错误，转 io::Error 保链
+                            source: std::io::Error::other(e),
                         })?;
                     let name = entity.table_name.clone();
                     table_names.push(name.clone());
@@ -980,7 +990,10 @@ impl PaxBackend {
                 None => continue, // schema 被并发删除，跳过
             };
             let mut table = utils::load_table_from_file(&pax_path, &entity).map_err(|e| {
-                PksError::StorageError(format!("加载 PAX 文件 {} 失败: {}", pax_path.display(), e))
+                PksError::IoContext {
+                    context: format!("加载 PAX 文件 {} 失败", pax_path.display()),
+                    source: e,
+                }
             })?;
             // 审计 AUDIT-2026-08-10-BATCH5-3.1：增量检查点与 WAL 恢复顺序
             // 状态：✅ 正确
@@ -1033,7 +1046,10 @@ impl PaxBackend {
                 }
                 Ok(())
             })
-            .map_err(|e| PksError::StorageError(format!("WAL 重放失败: {}", e)))?;
+            .map_err(|e| PksError::IoContext {
+                context: "WAL 重放失败".into(),
+                source: e,
+            })?;
 
         // 修复时序问题：open_path() 内部加载表时 block_persistence 可能还未设置
         // （调用方可能在 open_path() 返回后才 inject_block_persistence）。
