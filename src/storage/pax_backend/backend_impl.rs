@@ -90,8 +90,10 @@ impl StorageBackend for PaxBackend {
     }
 
     fn create_table(&self, entity: &EntityDef) -> PksResult<()> {
-        // 硬化：表名路径遍历校验（defense-in-depth，与 validate_request 互补）
-        crate::protocol::validate::validate_table_name(&entity.table_name)?;
+        // 硬化：表名路径遍历校验（defense-in-depth，与 validate_request 互补）。
+        // 系统变体：放行 SYSTEM_TABLES 白名单精确表名（内部 ensure 路径建
+        // `__audit_log`/`__pks_identity_links` 等；用户仿冒 `__fake` 仍拒）。
+        crate::protocol::validate::validate_table_name_system(&entity.table_name)?;
 
         // 同步在 bitcask 热区创建 namespace（insert/get/scan 需要）
         crate::storage::pks_backend::StorageBackend::create_table(&self.bitcask, entity)?;
@@ -257,12 +259,12 @@ impl StorageBackend for PaxBackend {
             return Ok(Some(v));
         }
 
-        // miss 查 pax 列存
+        // miss 查 pax 列存（点查路径：evicted 块先 force 回提，同 get）
         let Some(table_arc) = self.tables.get(table) else {
             return Err(PksError::StorageError(format!("表 {} 不存在", table)));
         };
-        let t = table_arc.lock();
-        if let Some(row) = t.get(key) {
+        let mut t = table_arc.lock();
+        if let Some(row) = t.get_with_promote(key) {
             // A6: 冷→热自动提升——读到的冷区数据注册到热区
             self.hot_region.register(table, key);
             let mut buf = Vec::with_capacity(row.values.len() * 16);
@@ -284,12 +286,12 @@ impl StorageBackend for PaxBackend {
             return Ok(Some(row));
         }
 
-        // miss 查 pax 列存
+        // miss 查 pax 列存（点查路径：key 所在块若被降级 Warm，先 force 回提再读）
         let Some(table_arc) = self.tables.get(table) else {
             return Err(PksError::StorageError(format!("表 {} 不存在", table)));
         };
-        let t = table_arc.lock();
-        if let Some(row) = t.get(key) {
+        let mut t = table_arc.lock();
+        if let Some(row) = t.get_with_promote(key) {
             // A6: 冷→热自动提升
             self.hot_region.register(table, key);
             return Ok(Some(Arc::new(row)));
@@ -407,8 +409,7 @@ impl StorageBackend for PaxBackend {
         if !hot_rows.is_empty() {
             self.touch_heat(table);
         }
-        let hot_keys: std::collections::HashSet<i64> =
-            hot_rows.iter().map(|r| r.key).collect();
+        let hot_keys: std::collections::HashSet<i64> = hot_rows.iter().map(|r| r.key).collect();
 
         // 2. pax 列直出（promote_warm_blocks 与 do_scan 一致：先提升 evicted 块）
         self.promote_warm_blocks(table);

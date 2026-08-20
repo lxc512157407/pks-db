@@ -758,12 +758,16 @@ impl PaxBackend {
     }
 
     /// 提升 Warm 块回 Hot
+    ///
+    /// 扫描前置回提：必须 force——被 size-aware 门槛拒绝的块会永久滞留
+    /// evicted 空壳态（row_count 保留、keys/deleted/columns 被 take），读路径
+    /// 丢行/panic（2026-08-20：600K 行少 71K + scan_rows 越界 panic 根因）。
     fn promote_warm_blocks(&self, table: &str) {
         if let Some(table_arc) = self.tables.get(table) {
             let mut t = table_arc.lock();
             for block_idx in 0..t.blocks.len() {
                 if t.blocks.get(block_idx).is_some_and(|b| b.evicted) {
-                    t.ensure_block_hot(block_idx);
+                    t.ensure_block_hot_force(block_idx);
                 }
             }
         }
@@ -774,6 +778,34 @@ impl PaxBackend {
         self.tables
             .get(table)
             .map(|table_arc| table_arc.lock().tiered_stats())
+    }
+
+    /// 单表空壳块统计：(evicted 空壳数, 总块数)。
+    ///
+    /// 读路径 force 回提后 evicted 应恒为 0；非零即数据不完整告警信号
+    /// （诊断/回归测试用，见 tests/tiered_scan_regression.rs）。
+    pub fn evicted_block_stats(&self, table: &str) -> (usize, usize) {
+        self.tables
+            .get(table)
+            .map(|t| {
+                let t = t.lock();
+                (
+                    t.blocks.iter().filter(|b| b.evicted).count(),
+                    t.blocks.len(),
+                )
+            })
+            .unwrap_or((0, 0))
+    }
+
+    /// 替换单表 TieredStore 配置（测试专用：逼出 Hot→Warm 降级路径）。
+    pub fn set_table_tiered_config(
+        &self,
+        table: &str,
+        config: crate::storage::tiered_store::TieredConfig,
+    ) {
+        if let Some(t) = self.tables.get(table) {
+            t.lock().tiered = crate::storage::tiered_store::TieredStore::new(config);
+        }
     }
 
     /// 将所有表 flush 到磁盘

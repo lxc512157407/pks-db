@@ -37,8 +37,21 @@ impl super::PaxTable {
 
         // Fast path: warm -> hot promotion
         let promoted = self.tiered.promote_block(block_idx);
+        self.finish_promotion(block_idx, promoted);
+    }
 
-        // If promotion failed and block is in cold tier, try cold recovery
+    /// force 版：绕过 size-aware 晋升门槛（扫描前完整性回提专用）。
+    ///
+    /// 读路径必须用本方法——被门槛拒绝的块永久滞留 evicted 空壳态，
+    /// scan 丢行/panic。cold recovery 路径同样用 force 重试。
+    pub fn ensure_block_hot_force(&mut self, block_idx: usize) {
+        if self.blocks.get(block_idx).is_some_and(|b| !b.evicted) {
+            self.tiered.touch_hot(block_idx);
+            return;
+        }
+
+        let promoted = self.tiered.promote_block_force(block_idx);
+
         if promoted.is_none()
             && self.tiered.is_cold(block_idx)
             && let Some(ref persistence) = self.persistence
@@ -67,9 +80,9 @@ impl super::PaxTable {
                     .unwrap_or(0);
                 self.tiered.touch_cold(block_idx, now_secs);
 
-                // Add back to warm store, then retry promotion
+                // Add back to warm store, then retry promotion（force：读路径正确性优先）
                 self.tiered.add_warm(block_idx, warm);
-                let retry = self.tiered.promote_block(block_idx);
+                let retry = self.tiered.promote_block_force(block_idx);
                 if let Some((columns, keys, deleted, row_count)) = retry {
                     if let Some(block) = self.blocks.get_mut(block_idx) {
                         block.columns = columns;
@@ -85,6 +98,20 @@ impl super::PaxTable {
             }
         }
 
+        self.finish_promotion(block_idx, promoted);
+    }
+
+    /// 晋升结果写回块（两版 ensure_block_hot 的公共尾部）
+    fn finish_promotion(
+        &mut self,
+        block_idx: usize,
+        promoted: Option<(
+            Vec<crate::storage::columnar_store::ColumnBlock>,
+            Vec<i64>,
+            Vec<bool>,
+            usize,
+        )>,
+    ) {
         if let Some((columns, keys, deleted, row_count)) = promoted
             && let Some(block) = self.blocks.get_mut(block_idx)
         {
@@ -97,7 +124,17 @@ impl super::PaxTable {
     }
 
     /// 自动整理
+    ///
+    /// Hot→Warm 降级与 Warm→Cold 淘汰一样，仅在有冷存 persistence 后端时执行
+    /// （与下方 evict_over_budget 的 `persistence.is_some()` 门对齐）：
+    /// 无 persistence 的内存引擎数据全在 RAM，降级只省压缩率，却让块变成
+    /// evicted 空壳（row_count 保留、keys/deleted/columns 被 take）——读路径
+    /// 若回提失败即 panic/静默丢行（2026-08-20 诊断测试：600K 行少 71K +
+    /// pax_blocks.rs scan_rows 越界 panic）。内存引擎宁可不降级。
     pub fn maybe_rebalance(&mut self) {
+        if self.persistence.is_none() {
+            return;
+        }
         let to_demote = self.tiered.needs_demotion();
         for block_idx in to_demote {
             // M1: mem::take 替代 clone——demote 后原 block 数据不再需要

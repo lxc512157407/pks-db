@@ -45,6 +45,13 @@ pub(super) fn apply_atomic_column_update(
     key: i64,
     atomic_data: &HashMap<String, Value>,
 ) {
+    // key 所在块被降级 Warm 时先 force 回提（同 update_row：否则空壳块上
+    // deleted[offset] 越界 panic / 原子更新静默丢失）。
+    if let Some((block_idx, _)) = table.key_index.get(key)
+        && table.blocks.get(block_idx).is_some_and(|b| b.evicted)
+    {
+        table.ensure_block_hot_force(block_idx);
+    }
     if let Some((block_idx, offset)) = table.key_index.get(key)
         && let Some(block) = table.blocks.get_mut(block_idx)
         && offset < block.row_count

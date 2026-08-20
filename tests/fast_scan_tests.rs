@@ -296,7 +296,10 @@ fn deserialize_row_projected_opt_empty_bytes_returns_none() {
     let projected_fn = Arc::new(vec!["name".to_string()]);
     let field_indices = &[1];
 
-    assert!(deserialize_row_projected_opt(&[], &full_fn, field_indices, &projected_fn).is_none());
+    // V3 才需要 field_types（第 3 参），V2/短路径传空切片保持原行为
+    assert!(
+        deserialize_row_projected_opt(&[], &full_fn, &[], field_indices, &projected_fn).is_none()
+    );
 }
 
 #[test]
@@ -306,7 +309,8 @@ fn deserialize_row_projected_opt_unknown_format_returns_none() {
     let field_indices = &[1];
 
     assert!(
-        deserialize_row_projected_opt(&[0xFF], &full_fn, field_indices, &projected_fn).is_none()
+        deserialize_row_projected_opt(&[0xFF], &full_fn, &[], field_indices, &projected_fn)
+            .is_none()
     );
 }
 
@@ -320,7 +324,8 @@ fn deserialize_row_projected_opt_v2_format_too_short_returns_none() {
     let mut bytes = vec![FORMAT_V2];
     bytes.extend_from_slice(&42i64.to_le_bytes());
     assert!(
-        deserialize_row_projected_opt(&bytes, &full_fn, field_indices, &projected_fn).is_none()
+        deserialize_row_projected_opt(&bytes, &full_fn, &[], field_indices, &projected_fn)
+            .is_none()
     );
 }
 
@@ -344,7 +349,7 @@ fn deserialize_row_projected_opt_v2_success() {
     // city
     bytes.extend(encode_v2_value(&CompactValue::from("SF")));
 
-    let row = deserialize_row_projected_opt(&bytes, &full_fn, field_indices, &projected_fn)
+    let row = deserialize_row_projected_opt(&bytes, &full_fn, &[], field_indices, &projected_fn)
         .expect("应成功解码");
 
     assert_eq!(row.key, key);
@@ -362,7 +367,8 @@ fn deserialize_row_projected_opt_bincode_format_too_short_returns_none() {
     let mut bytes = vec![FORMAT_BINCODE];
     bytes.extend_from_slice(&42i64.to_le_bytes());
     assert!(
-        deserialize_row_projected_opt(&bytes, &full_fn, field_indices, &projected_fn).is_none()
+        deserialize_row_projected_opt(&bytes, &full_fn, &[], field_indices, &projected_fn)
+            .is_none()
     );
 }
 

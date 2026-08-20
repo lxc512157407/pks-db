@@ -10,10 +10,10 @@
 //! 5. DataFusion 端到端：provider 列直出路径的 SELECT 行数与值正确
 #![cfg(feature = "sql-full")]
 
-use pks_db::auth::{scope_principal, Principal};
-use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::PksDb;
+use pks_db::auth::{Principal, scope_principal};
 use pks_db::datafusion::PksSessionContext;
+use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::pks_backend::{ColumnarChunk, StorageBackend};
 use serde_json::json;
@@ -158,13 +158,11 @@ async fn scan_columns_cross_validate_with_row_paths() {
     // scan_columns(fields=[]) 输出表 schema 全列——两者必须同一列集。
     let rows = db.storage().scan("chunk_test").expect("scan");
     assert_eq!(rows.len(), 2500, "行路径全扫应 2500 行");
-    let row_field_names: Vec<String> = rows
-        .first()
-        .expect("行非空")
-        .field_names
-        .as_ref()
-        .clone();
-    let chunks = db.storage().scan_columns("chunk_test", &[]).expect("scan_columns all");
+    let row_field_names: Vec<String> = rows.first().expect("行非空").field_names.as_ref().clone();
+    let chunks = db
+        .storage()
+        .scan_columns("chunk_test", &[])
+        .expect("scan_columns all");
     assert!(
         chunks.iter().all(|c| c.is_consistent()),
         "所有 chunk 内部一致（columns 与 keys 等长）"
@@ -250,12 +248,7 @@ async fn scan_columns_cross_validate_with_row_paths() {
         .storage()
         .scan_columns("chunk_test", &[])
         .expect("scan_columns after update");
-    let row_fields_u: Vec<String> = rows_u
-        .first()
-        .expect("行非空")
-        .field_names
-        .as_ref()
-        .clone();
+    let row_fields_u: Vec<String> = rows_u.first().expect("行非空").field_names.as_ref().clone();
     assert_eq!(
         chunks_to_map(&chunks_u),
         rows_to_map(&rows_u, &row_fields_u),
@@ -304,7 +297,10 @@ async fn provider_scan_columns_end_to_end_sql() {
     let ctx = PksSessionContext::new(&db);
 
     // COUNT(*)：行数守卫
-    let batches = ctx.sql("SELECT COUNT(*) FROM chunk_test").await.expect("count");
+    let batches = ctx
+        .sql("SELECT COUNT(*) FROM chunk_test")
+        .await
+        .expect("count");
     let total: usize = batches.iter().map(|b| b.num_rows()).sum();
     assert_eq!(total, 1);
 
@@ -313,7 +309,11 @@ async fn provider_scan_columns_end_to_end_sql() {
         .sql("SELECT c_name, COUNT(*), SUM(c_qty) FROM chunk_test WHERE c_qty < 100 GROUP BY c_name ORDER BY c_name")
         .await
         .expect("group by");
-    assert_eq!(batches.iter().map(|b| b.num_rows()).sum::<usize>(), 10, "10 个分组");
+    assert_eq!(
+        batches.iter().map(|b| b.num_rows()).sum::<usize>(),
+        10,
+        "10 个分组"
+    );
 
     // 值抽查：SUM(c_qty) for n0..n9 各 = sum of i where i%10==g and i<100
     let expected_n0: i64 = (0..100i64).filter(|i| i % 10 == 0).sum();

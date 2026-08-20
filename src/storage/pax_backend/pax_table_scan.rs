@@ -12,16 +12,38 @@ use std::sync::Arc;
 
 impl super::PaxTable {
     /// 全扫描 — 自适应并行
+    ///
+    /// evicted 空壳块防御：扫描入口（backend scan* 路径）已通过
+    /// promote_warm_blocks(force) 回提，此处空壳块理论不可达。
+    /// 若到达（防御失效/新代码绕过回提），跳过并 error 记账——
+    /// 跳过即丢行，必须响亮暴露而非 panic（panic 曾是 2026-08-20 的表现）。
     pub fn scan_all(&self) -> Vec<Row> {
         let threshold = adaptive_threshold();
 
         let mut rows = if self.blocks.len() >= threshold {
             parallel_scan_blocks(self.blocks.len(), |i| {
-                self.blocks[i].scan_rows(&self.field_names)
+                let b = &self.blocks[i];
+                if b.evicted {
+                    tracing::error!(
+                        block = i,
+                        table = %self.table_name,
+                        "scan_all 遇到 evicted 空壳块（回提缺失）——该块行被跳过，数据不完整！"
+                    );
+                    return Vec::new();
+                }
+                b.scan_rows(&self.field_names)
             })
         } else {
             let mut r = Vec::with_capacity(self.total_rows);
-            for block in &self.blocks {
+            for (i, block) in self.blocks.iter().enumerate() {
+                if block.evicted {
+                    tracing::error!(
+                        block = i,
+                        table = %self.table_name,
+                        "scan_all 遇到 evicted 空壳块（回提缺失）——该块行被跳过，数据不完整！"
+                    );
+                    continue;
+                }
                 r.extend(block.scan_rows(&self.field_names));
             }
             r
@@ -63,21 +85,51 @@ impl super::PaxTable {
             .filter_map(|f| self.field_index.get(f).copied())
             .collect();
 
-        // B76: 使用与 scan_all 一致的自适应并行扫描
+        // B76: 使用与 scan_all 一致的自适应并行扫描（含 evicted 空壳块防御）
         let threshold = adaptive_threshold();
         let mut rows = if self.blocks.len() >= threshold {
             parallel_scan_blocks(self.blocks.len(), |i| {
-                self.blocks[i].scan_rows_projected(&col_indices, fields)
+                let b = &self.blocks[i];
+                if b.evicted {
+                    tracing::error!(
+                        block = i,
+                        table = %self.table_name,
+                        "scan_projected 遇到 evicted 空壳块（回提缺失）——该块行被跳过，数据不完整！"
+                    );
+                    return Vec::new();
+                }
+                b.scan_rows_projected(&col_indices, fields)
             })
         } else {
             let mut r = Vec::with_capacity(self.total_rows);
-            for block in &self.blocks {
+            for (i, block) in self.blocks.iter().enumerate() {
+                if block.evicted {
+                    tracing::error!(
+                        block = i,
+                        table = %self.table_name,
+                        "scan_projected 遇到 evicted 空壳块（回提缺失）——该块行被跳过，数据不完整！"
+                    );
+                    continue;
+                }
                 r.extend(block.scan_rows_projected(&col_indices, fields));
             }
             r
         };
 
-        // 缓冲区投影（Vec<Value> 按 schema 序，用 field_index 零 hash）
+        // 缓冲区投影（Vec<Value> 按 schema 序 + CompactValue 二进制路径）
+        rows.extend(self.projected_rows_from_buffers(fields, &field_names_arc));
+
+        rows
+    }
+
+    /// 投影扫描的缓冲区部分：buffer（JSON 路径）+ buffer_compact（二进制路径）
+    /// 按投影字段组装（field_index 零 hash；缺失字段输出 Null）。
+    fn projected_rows_from_buffers(
+        &self,
+        fields: &[String],
+        field_names_arc: &Arc<Vec<String>>,
+    ) -> Vec<Row> {
+        let mut rows = Vec::new();
         for (key, vals) in &self.buffer {
             let mut values = smallvec::smallvec![];
             for f in fields {
@@ -92,12 +144,10 @@ impl super::PaxTable {
             }
             rows.push(Row {
                 key: *key,
-                field_names: Arc::clone(&field_names_arc),
+                field_names: Arc::clone(field_names_arc),
                 values,
             });
         }
-
-        // buffer_compact 投影（CompactValue 二进制路径）
         for (key, cvs) in &self.buffer_compact {
             let mut values = smallvec::smallvec![];
             for f in fields {
@@ -109,11 +159,10 @@ impl super::PaxTable {
             }
             rows.push(Row {
                 key: *key,
-                field_names: Arc::clone(&field_names_arc),
+                field_names: Arc::clone(field_names_arc),
                 values,
             });
         }
-
         rows
     }
 
@@ -258,14 +307,32 @@ impl super::PaxTable {
         }
 
         // 2. 行格式缓冲区（少量未旋转行）：组装成投影行后转列，追加为尾块
-        let mut tail_rows: Vec<Row> = Vec::new();
+        let tail_rows = self.tail_rows_from_buffers(&proj_fields, exclude_keys);
+        if !tail_rows.is_empty() {
+            chunks.push(crate::storage::pks_backend::ColumnarChunk::from_rows(
+                tail_rows,
+                &proj_fields,
+            ));
+        }
+
+        chunks
+    }
+
+    /// scan_columns 的缓冲区部分：buffer/buffer_compact 中未被热区覆盖的行
+    /// 组装为投影行（Row.field_names 为全 schema，from_rows 再按 proj_fields 转列）。
+    fn tail_rows_from_buffers(
+        &self,
+        proj_fields: &[String],
+        exclude_keys: &std::collections::HashSet<i64>,
+    ) -> Vec<Row> {
         let field_names_arc = &self.field_names_arc;
+        let mut tail_rows: Vec<Row> = Vec::new();
         for (key, vals) in &self.buffer {
             if exclude_keys.contains(key) {
                 continue;
             }
             let mut values = smallvec::smallvec![];
-            for f in &proj_fields {
+            for f in proj_fields {
                 let cv = match self.field_index.get(f) {
                     Some(&idx) => vals
                         .get(idx)
@@ -286,7 +353,7 @@ impl super::PaxTable {
                 continue;
             }
             let mut values = smallvec::smallvec![];
-            for f in &proj_fields {
+            for f in proj_fields {
                 let cv = match self.field_index.get(f) {
                     Some(&idx) => cvs.get(idx).cloned().unwrap_or(CompactValue::Null),
                     None => CompactValue::Null,
@@ -299,14 +366,7 @@ impl super::PaxTable {
                 values,
             });
         }
-        if !tail_rows.is_empty() {
-            chunks.push(crate::storage::pks_backend::ColumnarChunk::from_rows(
-                tail_rows,
-                &proj_fields,
-            ));
-        }
-
-        chunks
+        tail_rows
     }
 }
 
@@ -338,32 +398,8 @@ fn gather_typed_column(
     }
 
     match &col_block.data {
-        // ── 有符号整数族 → I64 ──
-        TC::I4(i4) => {
-            let buf = i4.buf();
-            let mut values = Vec::with_capacity(n);
-            let mut nulls = Vec::with_capacity(n);
-            for &o in live {
-                nulls.push(null_bitmap.get(o).copied().unwrap_or(true));
-                let v = if o < i4.len() {
-                    let packed = buf.get(o / 2).copied().unwrap_or(0);
-                    let nibble = if o.is_multiple_of(2) {
-                        (packed >> 4) & 0x0F
-                    } else {
-                        packed & 0x0F
-                    };
-                    if nibble >= 8 {
-                        ((nibble as i8) - 16) as i64
-                    } else {
-                        nibble as i64
-                    }
-                } else {
-                    0
-                };
-                values.push(v);
-            }
-            ChunkColumn::I64 { values, nulls }
-        }
+        // ── 半字节整数（-8~7 nibble 打包）→ I64 ──
+        TC::I4(i4) => gather_i4_nibble(i4, null_bitmap, live),
         TC::I8(v) => gather_signed(v, null_bitmap, live, |x| x as i64),
         TC::I16(v) => gather_signed(v, null_bitmap, live, |x| x as i64),
         TC::I32(v) => gather_signed(v, null_bitmap, live, |x| x as i64),
@@ -391,50 +427,14 @@ fn gather_typed_column(
             ChunkColumn::Bool { values, nulls }
         }
         // ── Str → VarStr（原文）──
-        TC::Str(v) => {
-            let mut bytes = Vec::with_capacity(n * 16);
-            let mut offsets = Vec::with_capacity(n + 1);
-            let mut nulls = Vec::with_capacity(n);
-            offsets.push(0u32);
-            for &o in live {
-                let is_null = null_bitmap.get(o).copied().unwrap_or(true);
-                nulls.push(is_null);
-                if !is_null {
-                    if let Some(s) = v.get_str(o) {
-                        bytes.extend_from_slice(s.as_bytes());
-                    }
-                }
-                offsets.push(bytes.len() as u32);
-            }
-            ChunkColumn::VarStr {
-                bytes,
-                offsets,
-                nulls,
-            }
-        }
+        TC::Str(v) => gather_varstr(v.len(), null_bitmap, live, |o| {
+            v.get_str(o).map(|s| s.as_bytes().to_vec())
+        }),
         // ── Bytes → VarStr（hex 文本，与 typed_get_compact 的 hex 映射一致）──
-        TC::Bytes(v) => {
-            let mut bytes = Vec::with_capacity(n * 16);
-            let mut offsets = Vec::with_capacity(n + 1);
-            let mut nulls = Vec::with_capacity(n);
-            offsets.push(0u32);
-            for &o in live {
-                let is_null = null_bitmap.get(o).copied().unwrap_or(true);
-                nulls.push(is_null);
-                if !is_null {
-                    if let Some(b) = v.get(o) {
-                        let hex = super::pax_blocks::hex_encode(b);
-                        bytes.extend_from_slice(hex.as_bytes());
-                    }
-                }
-                offsets.push(bytes.len() as u32);
-            }
-            ChunkColumn::VarStr {
-                bytes,
-                offsets,
-                nulls,
-            }
-        }
+        TC::Bytes(v) => gather_varstr(v.len(), null_bitmap, live, |o| {
+            v.get(o)
+                .map(|b| super::pax_blocks::hex_encode(b).into_bytes())
+        }),
         // ── 罕见 backing：逐值回退（typed_get_compact 语义零偏差；
         //    Decimal128 的 I64 降位映射也保持原样，原生 Decimal 载体是后续工作）──
         data @ (TC::Json(_)
@@ -455,6 +455,66 @@ fn gather_typed_column(
             }
             ChunkColumn::Compact(col)
         }
+    }
+}
+
+/// 半字节整数列批量 gather（I4 nibble 打包 → I64，符号扩展与 column_get_compact 一致）
+fn gather_i4_nibble(
+    i4: &crate::storage::columnar_store::types::I4Buffer,
+    null_bitmap: &[bool],
+    live: &[usize],
+) -> crate::storage::pks_backend::ChunkColumn {
+    use crate::storage::pks_backend::ChunkColumn;
+    let buf = i4.buf();
+    let mut values = Vec::with_capacity(live.len());
+    let mut nulls = Vec::with_capacity(live.len());
+    for &o in live {
+        nulls.push(null_bitmap.get(o).copied().unwrap_or(true));
+        let v = if o < i4.len() {
+            let packed = buf.get(o / 2).copied().unwrap_or(0);
+            let nibble = if o.is_multiple_of(2) {
+                (packed >> 4) & 0x0F
+            } else {
+                packed & 0x0F
+            };
+            if nibble >= 8 {
+                ((nibble as i8) - 16) as i64
+            } else {
+                nibble as i64
+            }
+        } else {
+            0
+        };
+        values.push(v);
+    }
+    ChunkColumn::I64 { values, nulls }
+}
+
+/// 变长字符串列批量 gather（Str 原文 / Bytes hex 文本 → 单缓冲 VarStr）。
+/// fetch 返回该行的字节切片（None 或 null 行 → 空串 + null 标记）。
+fn gather_varstr(
+    len_hint: usize,
+    null_bitmap: &[bool],
+    live: &[usize],
+    fetch: impl Fn(usize) -> Option<Vec<u8>>,
+) -> crate::storage::pks_backend::ChunkColumn {
+    use crate::storage::pks_backend::ChunkColumn;
+    let mut bytes = Vec::with_capacity(live.len().min(len_hint) * 16);
+    let mut offsets = Vec::with_capacity(live.len() + 1);
+    let mut nulls = Vec::with_capacity(live.len());
+    offsets.push(0u32);
+    for &o in live {
+        let is_null = null_bitmap.get(o).copied().unwrap_or(true);
+        nulls.push(is_null);
+        if !is_null && let Some(b) = fetch(o) {
+            bytes.extend_from_slice(&b);
+        }
+        offsets.push(bytes.len() as u32);
+    }
+    ChunkColumn::VarStr {
+        bytes,
+        offsets,
+        nulls,
     }
 }
 

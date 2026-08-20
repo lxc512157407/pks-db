@@ -123,16 +123,29 @@ impl WarmBlock {
     }
 
     /// 解压回 ColumnBlock 列表
+    ///
+    /// 一致性校验：空列兜底（`ColumnBlock::new()`，row_count=0）曾是静默丢行
+    /// 的温床——块 row_count=1024 而某列 0 行，扫描时 deleted 位图越界或整块
+    /// 判死。现在列缺失/行数不符直接报错，让上层 force 回提失败显式暴露。
     pub fn decompress(&self) -> io::Result<Vec<ColumnBlock>> {
         let mut columns = Vec::with_capacity(self.compressed_columns.len());
         for i in 0..self.compressed_columns.len() {
-            if let Some(ref cc) = self.compressed_columns[i] {
-                columns.push(Self::decompress_column(cc, self.row_count)?);
+            let col = if let Some(ref cc) = self.compressed_columns[i] {
+                Self::decompress_column(cc, self.row_count)?
             } else if let Some(ref raw) = self.raw_columns[i] {
-                columns.push(Self::column_from_raw(raw, self.row_count));
+                Self::column_from_raw(raw, self.row_count)
             } else {
-                columns.push(ColumnBlock::new());
+                return Err(io::Error::other(format!(
+                    "warm block col {i}: 无压缩数据也无原始数据（块损坏）"
+                )));
+            };
+            if col.row_count != self.row_count {
+                return Err(io::Error::other(format!(
+                    "warm block col {i}: row_count 不一致（列 {} vs 块 {}）",
+                    col.row_count, self.row_count
+                )));
             }
+            columns.push(col);
         }
         Ok(columns)
     }

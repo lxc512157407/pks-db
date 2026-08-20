@@ -71,12 +71,25 @@ impl TieredStore {
         Some(warm)
     }
 
-    /// 晋升一个 Warm 块到 Hot
+    /// 晋升一个 Warm 块到 Hot（size-aware：超预算大块拒绝晋升）
+    ///
+    /// 读路径的完整性回提（promote_warm_blocks）必须改用 `promote_block_force`：
+    /// 被拒的块会永久滞留 evicted 空壳态（row_count 保留、数据被 take），
+    /// 读路径丢行/panic——正确性优先，预算只是性能启发式。
     pub fn promote_block(&mut self, block_idx: usize) -> Option<PromotedBlock> {
+        self.promote_block_opts(block_idx, false)
+    }
+
+    /// force 版晋升：绕过 size-aware 门槛（扫描前完整性回提专用）
+    pub fn promote_block_force(&mut self, block_idx: usize) -> Option<PromotedBlock> {
+        self.promote_block_opts(block_idx, true)
+    }
+
+    fn promote_block_opts(&mut self, block_idx: usize, force: bool) -> Option<PromotedBlock> {
         // A-68 修复：先 get 验证解压成功，再 remove，避免解压失败导致数据永久丢失
         let warm = self.warm_blocks.get(&block_idx)?;
         let size_bytes = warm.original_size;
-        if !self.size_aware_promote_allowed(size_bytes) {
+        if !force && !self.size_aware_promote_allowed(size_bytes) {
             self.warm_lru.touch(block_idx);
             return None;
         }

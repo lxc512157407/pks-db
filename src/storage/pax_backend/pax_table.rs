@@ -124,7 +124,7 @@ impl PaxTable {
     /// 审计 AUDIT-2026-08-10-BATCH5-2.1：buffer_compact/buffer 查询顺序
     /// 状态：❌ 审计误报
     /// 原因：方法注释（121-123 行）已明确 buffer_compact > buffer > blocks 顺序。
-    ///       DSQP 二进制路径写入晚于 JSON 路径，先查 buffer_compact 保证返回最新值。
+    ///       DSQP 二进制路径是主路径，写入晚于 JSON 路径，先查 buffer_compact 保证返回最新值。
     ///       若 JSON 路径后写，update_row 会先 flush_buffer_compact 再 flush_buffer，
     ///       保证 key_index 指向最新块。
     /// 修复方向：无需修复。
@@ -158,13 +158,36 @@ impl PaxTable {
         }
 
         // 已旋转的列式块：key_index 定位 (block_idx, offset)，O(1) 索引 + 单行旋转。
+        // evicted 空壳块防御：块被降级 Warm 后数据已 take，get_row 读空数据。
+        // 点查路径的回提由调用方（backend get）负责——本方法 &self 无力回天，
+        // 此处至少返回 None 并响亮暴露（跳过=该行"不存在"，比 panic 好定位）。
         if let Some((block_idx, offset)) = self.key_index.get(key)
             && let Some(block) = self.blocks.get(block_idx)
         {
+            if block.evicted {
+                tracing::error!(
+                    table = %self.table_name, key, block_idx,
+                    "get 命中 evicted 空壳块（点查路径缺 force 回提）——该行暂不可见，数据不完整！"
+                );
+                return None;
+            }
             return block.get_row(offset, &self.field_names_arc);
         }
 
         None
+    }
+
+    /// 点查（含单块 force 回提）：key 所在块若被降级 Warm，先回提再读。
+    ///
+    /// 与 `get` 的分工：`get` 是 &self（扫描内层/只读遍历用）；
+    /// 本方法供 backend 点查入口用（拿 &mut 先回提，读路径正确性优先）。
+    pub fn get_with_promote(&mut self, key: i64) -> Option<Row> {
+        if let Some((block_idx, _)) = self.key_index.get(key)
+            && self.blocks.get(block_idx).is_some_and(|b| b.evicted)
+        {
+            self.ensure_block_hot_force(block_idx);
+        }
+        self.get(key)
     }
 
     /// 更新一行
@@ -174,6 +197,14 @@ impl PaxTable {
         // update_row 查 key_index 找不到行 → 静默返回 false → 更新丢失。
         self.flush_buffer_compact();
         self.flush_buffer();
+
+        // key 所在块被降级 Warm 时先 force 回提（否则空壳块上
+        // deleted[offset] 越界 panic / 更新静默丢失）。
+        if let Some((block_idx, _)) = self.key_index.get(key)
+            && self.blocks.get(block_idx).is_some_and(|b| b.evicted)
+        {
+            self.ensure_block_hot_force(block_idx);
+        }
 
         if let Some((block_idx, offset)) = self.key_index.get(key)
             && let Some(block) = self.blocks.get_mut(block_idx)
@@ -201,9 +232,16 @@ impl PaxTable {
 
     /// 删除一行
     pub fn delete_row(&mut self, key: i64) -> bool {
-        // 同 update_row：先刷 buffer_compact 再刷 buffer，确保 key_index 完整。
+        // 同 update_row：先刷 buffer_compact 再 flush_buffer，确保 key_index 完整。
         self.flush_buffer_compact();
         self.flush_buffer();
+
+        // 同 update_row：key 所在块被降级时先 force 回提。
+        if let Some((block_idx, _)) = self.key_index.get(key)
+            && self.blocks.get(block_idx).is_some_and(|b| b.evicted)
+        {
+            self.ensure_block_hot_force(block_idx);
+        }
 
         if let Some((block_idx, offset)) = self.key_index.get(key)
             && let Some(block) = self.blocks.get_mut(block_idx)
