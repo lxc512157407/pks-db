@@ -4,6 +4,9 @@ on:
   push:
     branches: [main, master]
   pull_request:
+  # merge queue 就绪：repo 开启 merge queue 后，合并前在队列快照上重跑 CI。
+  # 未开 merge queue 时此触发器是 no-op，无副作用。
+  merge_group:
 
 env:
   CARGO_TERM_COLOR: always

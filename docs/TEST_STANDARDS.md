@@ -234,8 +234,44 @@ cargo test --doc
 - [Rust标准库开发指南](https://github.com/rust-lang/std-dev-guide)
 - [Tokio测试最佳实践](https://tokio.rs/#overview)
 
+## ⚠️ Flaky 测试登记制度
+
+CI 偶发失败若不登记治理，会侵蚀"红了就要修"的纪律（团队对红灯脱敏）。
+本制度目标：**每个已知 flaky 有据可查、有修复窗口、超期自动升级**。
+
+### 登记规则
+
+发现 flaky（本地多跑通过但 CI 偶发红 / CI 重跑即绿）时：
+
+1. 在下表登记一行（测试名精确到 `--test <target> <test_name>` 可重放粒度）
+2. 标注症状 + 首次观察到日期 + 归因（若已知）
+3. 30 天内修复或写明根因分析；超期未动的条目在代码 review 时阻止相关模块合入新特性
+
+### 治理优先级
+
+- **数据依赖型**（测试间共享状态泄漏，如 `RLS_MODE` 全局配置）→ 隔离改造，P1
+- **时序型**（sleep/超时边界）→ 换确定性同步原语，P1
+- **资源型**（并发实例累积、端口占用）→ 限量复用，P1
+- **真并发 bug**（竞态被测试暴露）→ 不是 flaky，是资产，P0 修
+
+### 已知 flaky 登记（截至 2026-08-20）
+
+| 测试 | 症状 | 首次观察 | 归因/状态 |
+|:---|:---|:---|:---|
+| `engine_config_tests`（lib 内） | 偶发 segfault | 2026-08-20 | 疑似多引擎实例并发，待复现窗口 |
+| 22 并发测试组（lib 内） | 偶发失败 | 2026-08-20 | pre-existing，未逐个归因 |
+| `tests/dsqp_meta_fuzz.rs` 全量跑 | 第 4 族进程 fail-fast（0xC0000409） | 2026-08-20 | **已修**（86e3e0f0）：逐 case 建引擎累积 ~512 实例崩溃 → OnceLock 共享 |
+
+### 教训沉淀
+
+- **单测试目标内不要逐 case 新建 `PksDb::open_memory()`**——每实例带后台
+  线程/arena，进程内累积数百实例会触发分配器 fail-fast。用 `OnceLock` 共享
+  （见 `tests/dsqp_meta_fuzz.rs` 的 `shared_db()`、`tests/sql_dsqp_parity.rs`）。
+- **禁止跑全量 `cargo test --lib`**（1.1 万测试会触发已知 segfault）——分模块
+  跑 + `--test-threads=2`（AGENTS.md 既有纪律，此处重申）。
+
 ---
 
-*文档版本: v1.0*  
-*最后更新: 2024年7月13日*  
+*文档版本: v1.1*
+*最后更新: 2026年8月20日*
 *维护者: 开发团队*
