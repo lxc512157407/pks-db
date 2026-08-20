@@ -1,5 +1,37 @@
 # PKS-DB 更新日志
 
+## v0.9.2 (2026-08-21) — 正确性大修 + 五债清零 + 版本工程起步
+
+### 正确性修复（上线前测试与 J 系列审计挖出）
+- **7 个静默正确性 bug**：scan_projected V3 全丢 / pushdown 谎报 Exact / RBAC grantable 反转 / G1 GSI 重复指针（UPDATE 后 SELECT 出 2 行）/ G6 冷表 $vector 静默丢 / H 系列写路径丢向量与 TTL / tiered 降级空壳块丢行（600K 对账差 0）
+- **PaxBackend Decimal 列静默清零**（TPC-H 统一口径重跑挖出）
+- **J1 钩子注入链恢复 + J2/J3 读写路径审计修复**，全部附复现测试
+- **autocommit 脏回滚**（txn_id=None 不记快照）修复
+
+### TPC-H 真实基准
+- 完整 22 个标准查询全绿（SF=0.01 子集），中位 540ms，600K 行三方对账差 0
+- DuckDB 同数据集基线入库（`benches/reports/duckdb_compare.md`），差距分析与口径说明诚实化
+
+### 五债清零（代码质量超越一线门槛）
+- **注释撒谎**：辩护性注释清除，文档与代码行为对齐
+- **错误链**：外部库错误全部 `#[from]` 类型化变体（DataFusion/Arrow/BitcaskEngine/IoContext 等），pax_backend/saga/bitcask 100+ 处 `e.to_string()` 拍平清零；业务逻辑错误保留 `StorageError` 并入验收标准
+- **死代码**：`unimplemented!`/骨架文件清零（`cargo check` 无死代码冒充实现）
+- **测试命名**：src/ 内 bughunt 文件清零（51 个迁至 tests/bughunt/）
+- **性能基线**：DuckDB 对比 + build_profile_report + monthly benchmark cron
+
+### RLS 行级安全
+- 默认行级安全 v2 全链路 + **P1a 身份组**（等价类双索引 + $in 注入 + 超管映射），17/17 攻击矩阵全绿
+- 字符串 zone-map 剪枝（顺带修 2 个 pre-existing 假阴性）
+
+### CI/工程加固
+- 30+ 门禁全部阻塞化 + 13 workflow concurrency/timeout 加固 + flaky 登记制度 + merge queue 就绪
+- cargo-udeps / doc-test / AUDIT-SOP 五债防复发 grep 门禁固化
+- 构建瘦身：默认 bin 24→4，tiered 构建丢行修复 600K 对账差 0
+- 双引擎写路径探针（Pax/bitcask 12 格）+ CI 回归 job
+- **版本工程起步**：Cargo 包版本与 CHANGELOG 对齐（此前 Cargo=0.8.3 / CHANGELOG=v0.9.1 错位），git tag 从零建立
+
+**完整提交明细**：`git log v0.9.1..v0.9.2`（40 commits）
+
 ## v0.9.1 (2026-08-13) — 性能基准诚实化 + ColumnarInsert 89x 性能修复
 
 ### 性能修复
