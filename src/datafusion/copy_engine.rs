@@ -283,8 +283,7 @@ impl<'a> CopyEngine<'a> {
         let _write_guard = self
             .db
             .executor
-            .acquire_write_lock(pks_table, None)
-            .await?;
+            .acquire_write_lock(pks_table, None)?;
 
         // 1. 推断 schema + 建表（仅首次/Overwrite 时需要；断点续传时表已存在）
         // C2：有字段映射时，目标表结构由映射规则决定（目标列名 + 目标类型），
@@ -666,8 +665,7 @@ impl<'a> CopyEngine<'a> {
         let _write_guard = self
             .db
             .executor
-            .acquire_write_lock(pks_table, None)
-            .await?;
+            .acquire_write_lock(pks_table, None)?;
 
         // 1. 推断外部表 schema（无论目标表是否存在，都需要 entity 用于建表/重建）
         let entity = self

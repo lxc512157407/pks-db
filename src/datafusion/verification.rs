@@ -600,10 +600,12 @@ fn extract_count(batches: &[RecordBatch]) -> PksResult<u64> {
         return Ok(arr.value(0) as u64);
     }
 
-    Err(crate::error::PksError::DataFusion(DataFusionError::Execution(format!(
-        "COUNT 结果类型无法解析: {:?}",
-        col.data_type()
-    ))))
+    Err(crate::error::PksError::DataFusion(
+        datafusion::error::DataFusionError::Execution(format!(
+            "COUNT 结果类型无法解析: {:?}",
+            col.data_type()
+        )),
+    ))
 }
 
 /// 探测源表 schema。
