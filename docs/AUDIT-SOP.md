@@ -355,4 +355,27 @@ PR 作者自检(合入前打勾;答不上来就标"需审核者重点看",不要
 - 这 7 项是**自检,不替代审核**,但能挡掉大多数新增 bug。
 - 标"✅ 脚本可判"的类别(1/2/5/10)鼓励固化成 CI grep 脚本或自定义 lint —— 把人从机械检查里解放出来,人只做"🟡 需判"和"⚪ 人工"的项。
 
+---
+
+## 9. 五债防复发门禁(2026-08 Sprint A–H 固化)
+
+五债(注释撒谎/死代码/错误链拍平/测试命名混乱/性能基线缺失)已全部清偿并验收。
+本节把验收标准固化为**机械可判的 grep 门禁** —— 任何 PR 触发下表任一条非零/缺失,先修再合。
+
+| # | 债项 | 门禁命令(在仓库根执行) | 通过标准 |
+|:---:|:---|:---|:---|
+| 1 | 注释撒谎 | `grep -rn "不需要保留\|not implemented" src/error.rs src/mcp/server/mod.rs` | 0 条 |
+| 2 | 错误链拍平 | `grep -rn 'StorageError(format!' src/ --include='*.rs' \| grep -E '\\{e\\}\|\\{err\\}\|\\{io_err\\}'` | 0 条(外部库错误必须走 `#[from]` 类型化变体;纯业务逻辑"表/任务/模板不存在"允许 `StorageError(format!)`) |
+| 3 | 测试命名 | `find src -name 'bughunt*'` | 0 个(新测试进 `tests/` 或用描述性模块名,如 `scan_columns_p0_regression.rs`) |
+| 4 | 死代码/skeleton | `grep -rn 'unimplemented!\|todo!\|panic!("not implemented"' src/ --include='*.rs'` | 0 条 |
+| 5 | 性能基线 | `ls benches/reports/duckdb_compare.md` | 文件存在;每月 cron(benchmark.yml)自动重跑,回归 >10% 须在 PR 里解释 |
+
+补充纪律(来自清偿过程中的真实教训):
+
+- **错误链允许清单**:`StorageError(format!)` 仅限业务断言(不存在/非法状态);IO/DataFusion/Arrow/reqwest/calamine/serde_json 错误一律 `Io(e)`/`DataFusion(e)`/`Arrow(e)`/`Reqwest(e)`/`Calamine(e)`/`Json(e)`。已知的 deferred:`SagaExecutor::write_journal_entry` 返回 `Result<(), String>`,单独 redesign 前不受本门禁约束。
+- **删除比注释好**:发现骨架/死代码,删(连 trait 默认实现一起删),不要注释"预留"占位 —— "预留"就是下次注释撒谎的种子(类别9)。
+- **一次性诊断脚本不入树**:debug 用的临时脚本直接放 `tests/audit_archive/`,不进 `Cargo.toml` `[[test]]`;归档后必须同步删对应 entry(2026-08-21 曾有 15 个坏 entry 指向归档文件)。
+
+---
+
 > **一句话收尾**:这份 SOP 的最高价值不是某一次审计的产物,而是把"我们真实犯过的错"变成"下次不会再犯"的机制。每抓到一个新类型的审核错误,就往 §0 铁律或 §3 类别里补一条 —— 让流程本身像代码一样迭代。
