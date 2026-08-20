@@ -370,6 +370,24 @@ jobs:
         run: cargo test --test db_stress prop_flush_persists_all_accepted_ops -- --test-threads=2
 
   # ──────────────────────────────────────────────────────────────────────
+  # SQL ↔ DSQP CRUD 对等测试（路线 A）
+  # sql_dsqp_parity 需 sql-full（datafusion-integration 不在 default），主矩阵
+  # 跑不到——本 job 补齐。同一条 SQL 双路径（sql_compat 翻译 vs DataFusion）
+  # 比对主键集合/行数，防两条路径语义漂移。
+  # dsqp_meta_fuzz 无门控，主矩阵 cargo test --all-targets 自动覆盖，不在此重复。
+  # ──────────────────────────────────────────────────────────────────────
+  sql_dsqp_parity:
+    name: SQL ↔ DSQP Parity (sql-full)
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run sql_dsqp_parity (双路径对等)
+        run: cargo test --test sql_dsqp_parity --features sql-full -- --test-threads=2
+
+  # ──────────────────────────────────────────────────────────────────────
   # ARM64 信创交叉编译验证
   # 信创场景（鲲鹏/飞腾）使用 aarch64 架构，必须保证国密 + 核心功能可编译。
   # 只做 cargo check（交叉跑测试需 QEMU，太慢；编译通过即验证类型正确性）。
