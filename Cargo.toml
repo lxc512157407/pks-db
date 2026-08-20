@@ -671,49 +671,9 @@ required-features = ["manual-bench"]
 name = "bitcask_delete_diag"
 required-features = ["manual-bench"]
 
-[[test]]
-name = "debug_actuate_errors"
-required-features = ["manual-bench"]
-
-[[test]]
-name = "debug_failures"
-required-features = ["manual-bench"]
-
-[[test]]
-name = "debug_filter"
-required-features = ["manual-bench"]
-
-[[test]]
-name = "debug_graph_weight"
-required-features = ["manual-bench"]
-
-[[test]]
-name = "debug_inc_test"
-required-features = ["manual-bench"]
-
-[[test]]
-name = "debug_nan_fix"
-required-features = ["manual-bench"]
-
-[[test]]
-name = "debug_nan_serialization"
-required-features = ["manual-bench"]
-
-[[test]]
-name = "diag_batch_insert"
-required-features = ["manual-bench"]
-
-[[test]]
-name = "float_precision_debug"
-required-features = ["manual-bench"]
-
 # GPU 诊断（8 测试全部 #[ignore]，默认本就不运行，仅省编译）
 [[test]]
 name = "gpu_diag"
-required-features = ["manual-bench"]
-
-[[test]]
-name = "h1_debug_test"
 required-features = ["manual-bench"]
 
 [[test]]
@@ -723,30 +683,6 @@ required-features = ["manual-bench"]
 # 计时对比断言（binary_rate > json_rate）在低配机上易翻车，属性能断言非正确性
 [[test]]
 name = "quick_perf_test"
-required-features = ["manual-bench"]
-
-[[test]]
-name = "round16_debug_nan"
-required-features = ["manual-bench"]
-
-[[test]]
-name = "round16_debug_null_equals"
-required-features = ["manual-bench"]
-
-[[test]]
-name = "round16_pipeline_condition_debug"
-required-features = ["manual-bench"]
-
-[[test]]
-name = "simple_actuate_debug"
-required-features = ["manual-bench"]
-
-[[test]]
-name = "sm2_gpu_debug"
-required-features = ["manual-bench"]
-
-[[test]]
-name = "zz_debug_h1"
 required-features = ["manual-bench"]
 
 # 600K 行三层扫描诊断（tiered 修复对账工具）——重负载，按需跑

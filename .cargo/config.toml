@@ -21,5 +21,13 @@ width = 100
 # [source.tuna]
 # registry = "sparse+https://mirrors.tuna.tsinghua.edu.cn/crates.io-index/"
 
+# 2026-08-20：tuna 不可达，临时切换到 rsproxy.cn 以恢复编译。
+# 网络恢复后还原（AGENTS.md 工作纪律）。
+# [source.crates-io]
+# replace-with = "rsproxy"
+#
+# [source.rsproxy]
+# registry = "sparse+https://rsproxy.cn/index/"
+
 [net]
-retry = 10
+retry = 0
