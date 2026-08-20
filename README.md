@@ -178,6 +178,21 @@ cargo build --release --no-default-features
 cargo build --release --target aarch64-unknown-linux-gnu --features crypto-gm
 ```
 
+### 测试与构建分层（低配机友好）
+
+重型目标（TPC-H/向量基准、tests/ 性能脚本）默认**不编译**——`cargo test`
+只编 4 个 bin + 500 个常规测试目标，clone 后不会被 20 个 rustc 压死：
+
+```bash
+cargo test                        # 默认测试集（正确性回归）
+just test-fast                    # release-fast 档快速迭代（无 LTO+增量编译）
+just diag                         # 600K 行三层扫描诊断（tiered 对账工具）
+cargo test --features manual-bench --test bench_csv_100m_stress   # 重型基准按需
+```
+
+首次全量编译前建议 `export CARGO_BUILD_JOBS=4`（4 核 8G 机器）。
+完整分层说明与 BEFORE/AFTER 构建数据见 `benches/reports/build_profile_report.md`。
+
 ### Python 使用（零安装，ctypes 直调）
 
 ```python

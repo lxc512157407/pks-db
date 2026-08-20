@@ -175,7 +175,7 @@ git checkout -b <feature-branch-name>
 #### 步骤4：测试（5分钟）
 
 ```bash
-# 运行所有测试
+# 运行所有测试（重型基准/诊断脚本默认不编译，低配机友好）
 cargo test --all
 
 # 运行特定测试
@@ -184,6 +184,14 @@ cargo test --test <test-name>
 # 运行CI预检
 just ci-full
 ```
+
+**构建分层**（2026-08-20 起）：bin/example/test 全部显式注册并按
+`required-features` 门控——重型目标需 `--features manual-bench`（诊断类
+另需 `sql-full`）才编译，默认 `cargo test` 只编 4 bin + 500 个测试目标。
+新增测试文件不会被自动收录进默认集合（`[[test]]` 显式注册才进）；
+性能/诊断脚本请注册到 `manual-bench` 门控下，正确性测试注册为默认。
+快速迭代用 `just test-fast`（release-fast 档：无 LTO + 16 codegen-units +
+增量编译）。详阅 `benches/reports/build_profile_report.md`。
 
 **比顶级项目更严格**：
 - 强制`just ci-full`（大多数: 不强制）
