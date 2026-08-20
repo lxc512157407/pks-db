@@ -27,11 +27,11 @@ width = 100
 
 # 2026-08-20：tuna 不可达，临时切换到 rsproxy.cn 以恢复编译。
 # 网络恢复后还原（AGENTS.md 工作纪律）。
-# [source.crates-io]
-# replace-with = "rsproxy"
-#
-# [source.rsproxy]
-# registry = "sparse+https://rsproxy.cn/index/"
+[source.crates-io]
+replace-with = "rsproxy"
+
+[source.rsproxy]
+registry = "sparse+https://rsproxy.cn/index/"
 
 [net]
 retry = 0

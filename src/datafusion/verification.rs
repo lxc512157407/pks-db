@@ -453,9 +453,7 @@ async fn check_null_loss(
         quote_ident(source_table),
         sample_size
     );
-    let src_batches = session.sql(&src_sql).await.map_err(|e| {
-        crate::error::PksError::StorageError(format!("空值丢失检测-源查询失败: {e}"))
-    })?;
+    let src_batches = session.sql(&src_sql).await.map_err(crate::error::PksError::DataFusion)?;
     let src_rows = record_batches_to_rows(&src_batches);
 
     // 目标抽样（优先 storage.scan）
@@ -491,9 +489,7 @@ async fn check_null_loss(
                 quote_ident(target_table),
                 sample_size
             );
-            let tgt_batches = session.sql(&tgt_sql).await.map_err(|e| {
-                crate::error::PksError::StorageError(format!("空值丢失检测-目标查询失败: {e}"))
-            })?;
+            let tgt_batches = session.sql(&tgt_sql).await.map_err(crate::error::PksError::DataFusion)?;
             record_batches_to_rows(&tgt_batches)
         }
     };
@@ -571,7 +567,7 @@ async fn count_rows(session: &PksSessionContext, table: &str) -> PksResult<u64> 
     let batches = session
         .sql(&sql)
         .await
-        .map_err(|e| crate::error::PksError::StorageError(format!("COUNT 查询失败: {e}")))?;
+        .map_err(crate::error::PksError::DataFusion)?;
     extract_count(&batches)
 }
 
@@ -604,10 +600,10 @@ fn extract_count(batches: &[RecordBatch]) -> PksResult<u64> {
         return Ok(arr.value(0) as u64);
     }
 
-    Err(crate::error::PksError::StorageError(format!(
+    Err(crate::error::PksError::DataFusion(DataFusionError::Execution(format!(
         "COUNT 结果类型无法解析: {:?}",
         col.data_type()
-    )))
+    ))))
 }
 
 /// 探测源表 schema。
@@ -622,7 +618,7 @@ async fn probe_schema(
     let batches = session
         .sql(&sql)
         .await
-        .map_err(|e| crate::error::PksError::StorageError(format!("schema 探测失败: {e}")))?;
+        .map_err(crate::error::PksError::DataFusion)?;
 
     // 优先从首批次取 schema
     if let Some(b) = batches.first() {
@@ -658,7 +654,7 @@ async fn sample_comparison(
     let src_batches = session
         .sql(&src_sql)
         .await
-        .map_err(|e| crate::error::PksError::StorageError(format!("源抽样查询失败: {e}")))?;
+        .map_err(crate::error::PksError::DataFusion)?;
     let src_rows = record_batches_to_rows(&src_batches);
 
     // 目标表优先用 storage.scan（PKS 本地表快路径，规避 catalog 缓存）
@@ -694,9 +690,7 @@ async fn sample_comparison(
                 quote_ident(target_table),
                 sample_size
             );
-            let tgt_batches = session.sql(&tgt_sql).await.map_err(|e| {
-                crate::error::PksError::StorageError(format!("目标抽样查询失败: {e}"))
-            })?;
+            let tgt_batches = session.sql(&tgt_sql).await.map_err(crate::error::PksError::DataFusion)?;
             record_batches_to_rows(&tgt_batches)
         }
     };

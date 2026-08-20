@@ -122,7 +122,7 @@ pub fn validate_condition(condition: &str) -> PksResult<()> {
     ];
     for kw in &forbidden {
         if lower.contains(kw) {
-            return Err(crate::error::PksError::StorageError(format!(
+            return Err(crate::error::PksError::ValidationError(format!(
                 "WHERE 条件不允许关键字: {}",
                 kw.trim()
             )));
@@ -284,12 +284,7 @@ impl<'a> CopyEngine<'a> {
             .db
             .executor
             .acquire_write_lock(pks_table, None)
-            .map_err(|e| {
-                crate::error::PksError::StorageError(format!(
-                    "COPY FROM 获取表写锁失败: {}（可能有并发写操作）",
-                    e
-                ))
-            })?;
+            .await?;
 
         // 1. 推断 schema + 建表（仅首次/Overwrite 时需要；断点续传时表已存在）
         // C2：有字段映射时，目标表结构由映射规则决定（目标列名 + 目标类型），
@@ -364,16 +359,10 @@ impl<'a> CopyEngine<'a> {
             .session
             .sql_dataframe(&sql)
             .await
-            .map_err(|e| {
-                crate::error::PksError::StorageError(format!("DataFusion query failed: {e}"))
-            })?
+            .map_err(crate::error::PksError::DataFusion)?
             .execute_stream()
             .await
-            .map_err(|e| {
-                crate::error::PksError::StorageError(format!(
-                    "DataFusion execute_stream failed: {e}"
-                ))
-            })?;
+            .map_err(crate::error::PksError::DataFusion)?;
 
         // C2 字段映射：预构建目标 Schema（流式逐批复用，避免每批重复推导）。
         // 空映射 = 直通（无转换开销）。build_target_schema 已返回 Arc<Schema>。
@@ -408,9 +397,7 @@ impl<'a> CopyEngine<'a> {
                         buffer.push(batch);
                     }
                     Some(Err(e)) => {
-                        return Err(crate::error::PksError::StorageError(format!(
-                            "DataFusion stream error: {e}"
-                        )));
+                        return Err(crate::error::PksError::DataFusion(e));
                     }
                     None => break,
                 }
@@ -680,12 +667,7 @@ impl<'a> CopyEngine<'a> {
             .db
             .executor
             .acquire_write_lock(pks_table, None)
-            .map_err(|e| {
-                crate::error::PksError::StorageError(format!(
-                    "COPY FROM 获取表写锁失败: {}（可能有并发写操作）",
-                    e
-                ))
-            })?;
+            .await?;
 
         // 1. 推断外部表 schema（无论目标表是否存在，都需要 entity 用于建表/重建）
         let entity = self
@@ -732,16 +714,10 @@ impl<'a> CopyEngine<'a> {
             .session
             .sql_dataframe(&sql)
             .await
-            .map_err(|e| {
-                crate::error::PksError::StorageError(format!("DataFusion query failed: {e}"))
-            })?
+            .map_err(crate::error::PksError::DataFusion)?
             .execute_stream()
             .await
-            .map_err(|e| {
-                crate::error::PksError::StorageError(format!(
-                    "DataFusion execute_stream failed: {e}"
-                ))
-            })?;
+            .map_err(crate::error::PksError::DataFusion)?;
 
         // 4. 转换 + 分批写入（防 OOM）
         let batch_size = self.batch_size.max(1);
@@ -763,9 +739,7 @@ impl<'a> CopyEngine<'a> {
                         buffer.push(batch);
                     }
                     Some(Err(e)) => {
-                        return Err(crate::error::PksError::StorageError(format!(
-                            "DataFusion stream error: {e}"
-                        )));
+                        return Err(crate::error::PksError::DataFusion(e));
                     }
                     None => break,
                 }
@@ -932,9 +906,7 @@ impl<'a> CopyEngine<'a> {
     ) -> crate::error::PksResult<EntityDef> {
         // 通过 DataFusion 查询外部表，取前 0 行获取 schema
         let sql = format!("SELECT * FROM {} LIMIT 0", quote_ident(external_table));
-        let batches = self.session.sql(&sql).await.map_err(|e| {
-            crate::error::PksError::StorageError(format!("DataFusion schema probe failed: {e}"))
-        })?;
+        let batches = self.session.sql(&sql).await.map_err(crate::error::PksError::DataFusion)?;
         if batches.is_empty() {
             // 极端情况：外部表为空 → 返回空 schema（后续可用 DDL 调整）
             return Ok(EntityDef {

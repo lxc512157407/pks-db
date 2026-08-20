@@ -80,6 +80,10 @@ jobs:
           # 检查public API文档覆盖率（不允许undocumented public API）
           cargo doc --no-deps ${{ matrix.cargo-flags }}
 
+      # doc-test lint：确保文档中的示例代码能通过编译
+      - name: Check doc tests
+        run: cargo test --doc ${{ matrix.cargo-flags }}
+
       # 文档链接检查（顶级开源项目必备）
       # 检测文档中的broken links、invalid intra-doc links
       - name: Check documentation links (顶级项目标配)

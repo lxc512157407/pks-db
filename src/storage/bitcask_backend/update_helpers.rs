@@ -76,9 +76,7 @@ impl BitcaskBackend {
             // 镜像到持久化 journal 并立即落盘
             if let Some(ref mut j) = journal {
                 j.append_undo(target_id, snapshot_key.clone(), old_bytes.to_vec())
-                    .map_err(|e| {
-                        PksError::StorageError(format!("持久化 undo 日志失败: {}", e))
-                    })?;
+                    .map_err(PksError::Io)?;
             }
         }
         Ok(())
@@ -136,9 +134,7 @@ impl BitcaskBackend {
             txn.snapshot.insert(snapshot_key.clone(), Vec::new());
             if let Some(ref mut j) = journal {
                 j.append_undo(target_id, snapshot_key.clone(), Vec::new())
-                    .map_err(|e| {
-                        PksError::StorageError(format!("持久化 undo 日志失败: {}", e))
-                    })?;
+                    .map_err(PksError::Io)?;
             }
         }
         Ok(())

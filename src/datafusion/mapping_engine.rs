@@ -755,12 +755,10 @@ pub fn apply_mapping_with_defaults(
     for batch in batches {
         let mut columns: Vec<StdArc<dyn Array>> = Vec::with_capacity(mappings.len());
         for m in mappings {
-            let src_idx = batch.schema().index_of(&m.source_field).map_err(|_| {
-                crate::error::PksError::StorageError(format!(
-                    "源列 '{}' 不在输入数据中",
-                    m.source_field
-                ))
-            })?;
+            let src_idx = batch
+                .schema()
+                .index_of(&m.source_field)
+                .map_err(crate::error::PksError::ArrowError)?;
             let array = batch.column(src_idx);
             let mut transformed = transform_array(array, &m.transform)?;
             // Default 规则：填充缺省值
@@ -770,9 +768,8 @@ pub fn apply_mapping_with_defaults(
             columns.push(transformed);
         }
         out.push(
-            RecordBatch::try_new(target_schema.clone(), columns).map_err(|e| {
-                crate::error::PksError::StorageError(format!("RecordBatch build failed: {e}"))
-            })?,
+            RecordBatch::try_new(target_schema.clone(), columns)
+                .map_err(crate::error::PksError::ArrowError)?,
         );
     }
     Ok(out)
@@ -1026,7 +1023,7 @@ pub fn save_template(db: &crate::engine::PksDb, template: &MappingTemplate) -> P
     };
 
     let mappings_json = serde_json::to_string(&template.mappings)
-        .map_err(|e| crate::error::PksError::StorageError(format!("serialize mappings: {e}")))?;
+        .map_err(crate::error::PksError::Json)?;
 
     let values = std::collections::HashMap::from([
         (
@@ -1148,7 +1145,7 @@ fn force_save_template(db: &crate::engine::PksDb, template: &MappingTemplate) ->
     ensure_mapping_templates_table(db)?;
     let storage = db.storage();
     let mappings_json = serde_json::to_string(&template.mappings)
-        .map_err(|e| crate::error::PksError::StorageError(format!("serialize mappings: {e}")))?;
+        .map_err(crate::error::PksError::Json)?;
 
     let values = std::collections::HashMap::from([
         (
@@ -1211,7 +1208,7 @@ fn row_to_template(
         .and_then(|v| v.as_str())
         .unwrap_or("[]");
     let mappings: Vec<FieldMapping> = serde_json::from_str(mappings_json)
-        .map_err(|e| crate::error::PksError::StorageError(format!("deserialize mappings: {e}")))?;
+        .map_err(crate::error::PksError::Json)?;
     let use_count = map.get("use_count").and_then(|v| v.as_i64()).unwrap_or(0);
     let last_used = map
         .get("last_used")

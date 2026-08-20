@@ -367,7 +367,7 @@ async fn count_source_rows(
     let batches = ctx
         .sql(&sql)
         .await
-        .map_err(|e| crate::error::PksError::StorageError(format!("COUNT 查询失败: {e}")))?;
+        .map_err(crate::error::PksError::DataFusion)?;
     let batch = batches
         .first()
         .ok_or_else(|| crate::error::PksError::StorageError("COUNT 结果为空".into()))?;

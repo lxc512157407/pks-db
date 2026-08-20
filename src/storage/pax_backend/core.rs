@@ -52,20 +52,24 @@ impl StorageCore for PaxCore {
         Ok(self.data.read().contains_key(key))
     }
 
-    fn scan_raw(&self) -> PksResult<Vec<(Vec<u8>, Vec<u8>)>> {
-        Ok(self
-            .data
-            .read()
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect())
-    }
-
     fn flush(&self) -> PksResult<()> {
         Ok(())
     }
 
     fn engine_name(&self) -> &str {
         "pax_core"
+    }
+}
+
+// 以下方法不属于 StorageCore trait，仅 PaxCore 内部/测试使用
+impl PaxCore {
+    /// 扫描所有 key-value（PaxCore 专用，非 trait 方法）
+    pub fn scan_raw(&self) -> PksResult<Vec<(Vec<u8>, Vec<u8>)>> {
+        Ok(self
+            .data
+            .read()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect())
     }
 }

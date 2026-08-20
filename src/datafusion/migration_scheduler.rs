@@ -330,7 +330,7 @@ async fn notify_webhook(url: &str, payload: &serde_json::Value) -> PksResult<()>
         .json(payload)
         .send()
         .await
-        .map_err(|e| crate::error::PksError::StorageError(format!("webhook 请求失败: {e}")))?;
+        .map_err(crate::error::PksError::Reqwest)?;
     if !resp.status().is_success() {
         return Err(crate::error::PksError::StorageError(format!(
             "webhook 返回非成功状态: {}",

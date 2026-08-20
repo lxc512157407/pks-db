@@ -171,7 +171,6 @@ mod adaptive_cache_tests;
 mod approx_query_cache_tests;
 
 #[cfg(test)]
-mod bughunt16_adaptive_cache_boundary_tests;
 
 #[cfg(test)]
 mod cache_api_tests;

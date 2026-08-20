@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 /// 把 DataFusion 错误转为 PKS 错误（统一 map_err）。
 fn df_err(e: datafusion::common::DataFusionError) -> crate::error::PksError {
-    crate::error::PksError::StorageError(format!("DataFusion: {e}"))
+    crate::error::PksError::DataFusion(e)
 }
 
 /// 校验导入文件路径，防止任意文件读（03-mcp 🟠-1）。
@@ -110,7 +110,7 @@ pub async fn read_excel(
     use calamine::{Reader, open_workbook_auto};
 
     let mut sheets = open_workbook_auto(path)
-        .map_err(|e| crate::error::PksError::StorageError(format!("打开 Excel 文件失败: {e}")))?;
+        .map_err(crate::error::PksError::Calamine)?;
 
     // 选择工作表名
     let sheet_names = sheets.sheet_names();
@@ -125,7 +125,7 @@ pub async fn read_excel(
     // 读取工作表数据
     let range = sheets
         .worksheet_range(&sheet_name)
-        .map_err(|e| crate::error::PksError::StorageError(format!("读取工作表失败: {e}")))?;
+        .map_err(crate::error::PksError::Calamine)?;
 
     let rows: Vec<Vec<Data>> = range.rows().map(|r| r.to_vec()).collect();
     if rows.is_empty() {
@@ -169,7 +169,7 @@ pub async fn read_excel(
 
     let schema = Arc::new(Schema::new(fields));
     let batch = RecordBatch::try_new(schema, columns)
-        .map_err(|e| crate::error::PksError::StorageError(format!("RecordBatch 构建失败: {e}")))?;
+        .map_err(crate::error::PksError::ArrowError)?;
     Ok(vec![batch])
 }
 
@@ -348,15 +348,12 @@ pub async fn preview_file(
             let file_size = match std::fs::metadata(path) {
                 Ok(m) => m.len(),
                 Err(e) => {
-                    return Err(crate::error::PksError::StorageError(format!(
-                        "读取文件元数据失败: {e}"
-                    )));
+                    return Err(crate::error::PksError::Io(e));
                 }
             };
             if file_size > EXCEL_PREVIEW_MAX_BYTES {
                 return Err(crate::error::PksError::StorageError(format!(
-                    "Excel 预览限制 {EXCEL_PREVIEW_MAX_BYTES}MB（当前 {file_size} 字节）：\
-                     calamine 需全量读入内存（库限制），大文件请用 /api/import/execute 导入而非预览"
+                    "Excel 预览限制 {EXCEL_PREVIEW_MAX_BYTES}MB（当前 {file_size} 字节）"
                 )));
             }
 

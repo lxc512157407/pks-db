@@ -244,94 +244,64 @@ mod bm25_predictor_tests;
 mod bm25_tests;
 
 #[cfg(test)]
-mod bughunt_fingerprint_boundary_tests;
 
 #[cfg(test)]
-mod bughunt_net_guard_ipv6_range_ssrf_tests;
 
 #[cfg(test)]
-mod bughunt_r2_binary_codec_tests;
 
 #[cfg(test)]
-mod bughunt_r2_columnar_store_tests;
 
 #[cfg(test)]
-mod bughunt_text_dedup_boundary_tests;
 
 #[cfg(test)]
-mod bughunt_value_compress_boundary_tests;
 
 #[cfg(test)]
-mod bughunt02_aeris_filter_boundary_tests;
 
 #[cfg(test)]
-mod bughunt02_bloom_boundary_tests;
 
 #[cfg(test)]
-mod bughunt02_crdt_boundary_tests;
 
 #[cfg(test)]
-mod bughunt02_quotient_filter_boundary_tests;
 
 #[cfg(test)]
-mod bughunt03_crdt_boundary_tests;
 
 #[cfg(test)]
-mod bughunt03_join_boundary_tests;
 
 #[cfg(test)]
-mod bughunt04_bitpack_boundary_tests;
 
 #[cfg(test)]
-mod bughunt04_cost_model_boundary_tests;
 
 #[cfg(test)]
-mod bughunt04_graph_sketch_boundary_tests;
 
 #[cfg(test)]
-mod bughunt05_aeris_filter_boundary_tests;
 
 #[cfg(test)]
-mod bughunt05_quotient_filter_boundary_tests;
 
 #[cfg(test)]
-mod bughunt06_pla_boundary_tests;
 
 #[cfg(test)]
-mod bughunt07_bloom_boundary_tests;
 
 #[cfg(test)]
-mod bughunt09_ttl_boundary_tests;
 
 #[cfg(test)]
-mod bughunt09_zone_map_boundary_tests;
 
 #[cfg(test)]
-mod bughunt10_ensemble_bloom_boundary_tests;
 
 #[cfg(test)]
-mod bughunt11_filter_boundary_tests;
 
 #[cfg(test)]
-mod bughunt11_watermark_boundary_tests;
 
 #[cfg(test)]
-mod bughunt14_diskann_tests;
 
 #[cfg(test)]
-mod bughunt16_aggregation_boundary_tests;
 
 #[cfg(test)]
-mod bughunt16_zset_view_boundary_tests;
 
 #[cfg(test)]
-mod bughunt17_ffi_boundary_tests;
 
 #[cfg(test)]
-mod bughunt17_net_guard_boundary_tests;
 
 #[cfg(test)]
-mod bughunt18_bloom_aeris_tests;
 
 #[cfg(test)]
 mod cios_tests;

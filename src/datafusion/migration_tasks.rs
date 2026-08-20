@@ -400,10 +400,7 @@ pub async fn rollback_version(
             // 获取表写锁，防回滚期间有并发写入
             let _guard = db
                 .executor
-                .acquire_write_lock(&version.target_table, None)
-                .map_err(|e| {
-                    crate::error::PksError::StorageError(format!("回滚获取表写锁失败: {e}"))
-                })?;
+                .acquire_write_lock(&version.target_table, None)?;
             let mut deleted = 0i64;
             for key in min..=max {
                 // 预检查存在性：降级逐行写入时某些 key 可能不存在（被跳过），
@@ -448,7 +445,7 @@ pub async fn rollback_version(
     // 执行回滚脚本（通常是 DELETE FROM <table> WHERE ...）
     ctx.sql(&script)
         .await
-        .map_err(|e| crate::error::PksError::StorageError(format!("回滚脚本执行失败: {e}")))?;
+        .map_err(crate::error::PksError::DataFusion)?;
 
     // 回写状态为 RolledBack
     mark_version_rolled_back(db, &version.version_id)?;

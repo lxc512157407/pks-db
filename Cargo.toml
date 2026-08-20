@@ -135,13 +135,14 @@ datafusion-integration = ["dep:datafusion", "dep:async-trait", "dep:parquet", "d
 sql-full = ["sql-compat", "datafusion-integration"]
 # Plan 14 §S14.7：信创合规增强门禁。插件 crate 独立构建，主 crate 提供 feature 门禁入口。
 sec-xinchuang = []
-# Plan 24 P0b：OAuth 2.0 / JWT 外部认证路径（feature 化，关 = 现状 SM9/APIKey only）。
-# jsonwebtoken = RustCrypto 系纯 Rust，不经 rmcp 的 aws_lc_rs。
-auth-oauth = ["dep:jsonwebtoken", "dep:rsa"]
 # Plan 24 P0：MCP 协议引擎 rmcp 3.x 替换（默认不开，spike 验证后打 default）。
 # rmcp 版本 pin 见 docs/plans/plan24.md §依赖 pin。
-# 精确 feature 名待 spike 时核验（当前文档写 transport-streamable-http-server，待 docs.rs 验证）。
+# 2026-08-20 已验证：transport-streamable-http-server 为有效 feature 名（rmcp Cargo.toml:160）。
 mcp-sdk = []
+# Plan 24 P0b：JWT/OAuth 外部身份认证（__pks_identity_map，docs/features/token-identity-map.md）。
+# 关掉 = 现状（SM9/APIKey only）零影响。全部 RustCrypto 系纯 Rust（信创可 fork）。
+# sha2 已是非可选依赖，无需 dep: 门控。
+auth-oauth = ["dep:jsonwebtoken", "dep:rsa"]
 # SM2 PEM/PKCS#8 纯 Rust 序列化（Plan 15 S15.2）— 待完成：der/pem 依赖待添加
 sm2-pki = ["dep:der", "dep:pem"]
 # Plan 21 SM4 优化：查表 S-box feature（高性能，存在缓存时序侧信道风险）
@@ -230,9 +231,6 @@ rust_xlsxwriter = "0.79"
 csv = "1"
 # 指纹/哈希
 sha2 = "0.10"
-# Plan 24 P0b：JWT 验证（RustCrypto 系，不经 rmcp 的 aws_lc_rs）
-jsonwebtoken = { version = "=9.3", optional = true }
-rsa = { version = "0.9", optional = true }
 # SM4-GCM 已自研（Plan 15 S15.1）：不再依赖 gmcrypto-core
 # gmcrypto-core = { version = "1.8", features = ["sm4-aead"] }  # 已移除
 
@@ -294,11 +292,18 @@ hyper-util = { version = "0.1", features = ["tokio"], optional = true }
 http-body-util = { version = "0.1", optional = true }
 
 # Plan 24 P0：MCP 协议引擎 rmcp 3.x（可选，默认不开）。
-# 精确 feature 名待 spike 时核验 docs.rs（当前写 transport-streamable-http-server，
-# advisor 建议验证是否为有效 feature 名）。
-rmcp = { version = "=3.0", default-features = false,
+# 2026-08-20 定版 =3.1.4：V_2026_07_28 协议常量 + initialize 协商修复(#1093)
+# + 签名密钥加固(#1166)；3.0→3.1 无 breaking（CHANGELOG 全为 Added/Fixed）。
+# feature 名已验证有效（rmcp Cargo.toml [features] 段核验）。
+rmcp = { version = "=3.1.4", default-features = false,
          features = ["transport-streamable-http-server"],
          optional = true }
+
+# Plan 24 P0b：JWT 解码/验签（可选，auth-oauth feature 门控）。
+# RustCrypto 系纯 Rust，无 aws_lc_rs C 依赖（信创红线）。
+jsonwebtoken = { version = "=9.3.0", default-features = false, optional = true }
+# Plan 24 P0b：RSA 公钥解析（JWKS RSA 密钥，可选，auth-oauth feature 门控）。
+rsa = { version = "=0.9", optional = true }
 
 # 可观测性（可选）
 # prometheus crate 已移除（2026-06-26，铁律 10 死代码调查）：全项目无 use prometheus 调用，

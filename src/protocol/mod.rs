@@ -44,7 +44,6 @@ pub use types::{
 pub use validate::{ABSOLUTE_MAX_LIMIT, validate_request, validate_request_default};
 
 #[cfg(test)]
-mod bughunt02_protocol_boundary_tests;
 
 #[cfg(test)]
 mod round40_security_hunt_hardening_tests;

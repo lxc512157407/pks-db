@@ -58,10 +58,7 @@ impl BitcaskBackend {
             // 回滚内存：移除已插入的 Transaction，避免孤儿事务
             txns.remove(txn_id);
             self.timestamp_oracle.rollback(begin_ts);
-            return Err(PksError::StorageError(format!(
-                "持久化事务 begin 失败: {}",
-                e
-            )));
+            return Err(PksError::Io(e));
         }
 
         Ok(txn)
@@ -118,8 +115,7 @@ impl BitcaskBackend {
         {
             tracing::warn!(error = %rollback_err, "🟠-18.38 flush 失败后 mark_rolled_back 也失败");
         }
-        mark_committed_result
-            .map_err(|e| PksError::StorageError(format!("持久化事务提交状态失败: {}", e)))?;
+        mark_committed_result.map_err(PksError::Io)?;
         flush_result.map_err(|e| PksError::StorageError(e.to_string()))?;
 
         // 3. 更新内存状态
@@ -214,7 +210,7 @@ impl BitcaskBackend {
         if let Ok(mut journal) = self.txn_journal.lock() {
             journal
                 .mark_rolled_back(txn_id)
-                .map_err(|e| PksError::StorageError(format!("持久化事务回滚状态失败: {}", e)))?;
+                .map_err(PksError::Io)?;
         }
 
         Ok(())

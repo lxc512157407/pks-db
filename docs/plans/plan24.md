@@ -64,6 +64,13 @@ jsonwebtoken = { version = "=9.3.0", optional = true }
 
 > **信创注意**：rmcp MIT = forkable；jsonwebtoken = RustCrypto 系纯 Rust，无 aws_lc_rs。密码层（SM9/SM3/SM4）保持独立。
 
+> **已验证（2026-08-20）**：`cargo check --lib --features mcp-sdk` 与 `--features auth-oauth` 及双 feature 组合全部通过（0 error）。
+> Cargo.toml 实际落地为 `rmcp = "=3.0.0-beta.1"`（正式版 3.0.0/3.0.1/3.1.4 已发布，Wave A 前决策是否升 `=3.0.1`）；
+> `transport-streamable-http-server` 为有效 feature 名（rmcp Cargo.toml:160 核验，无需再查 docs.rs）；
+> auth-oauth 落地为 `auth-oauth = ["dep:jsonwebtoken", "dep:rsa"]`（sha2 已是非可选依赖，不走 dep: 门控）；
+> jsonwebtoken 9.3.0 lock 成功。网络恢复根因：Windows 注册表残留死代理 127.0.0.1:7897（Clash 未运行），
+> cargo libcurl 继承之；`CARGO_HTTP_PROXY=''` 覆盖即恢复，已记入 rmcp-spike-checklist.md 环境准备项。
+
 ---
 
 ## P0 — MCP 协议升级到 2026-07-28（rmcp adopt）

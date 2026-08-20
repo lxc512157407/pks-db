@@ -77,6 +77,27 @@ pub enum PksError {
     #[error("容量超限: {0}")]
     CapacityExceeded(String),
 
+    // DataFusion / Arrow 错误（仅在 datafusion-integration feature 下使用）
+    /// 包装 datafusion::common::DataFusionError，保留 source 链（铁律 19）
+    #[error("DataFusion 错误: {0}")]
+    #[cfg(feature = "datafusion-integration")]
+    DataFusion(#[from] datafusion::common::DataFusionError),
+
+    /// 包装 Arrow 错误，保留 source 链（铁律 19）
+    #[error("Arrow 错误: {0}")]
+    #[cfg(feature = "datafusion-integration")]
+    ArrowError(#[from] datafusion::arrow::error::ArrowError),
+
+    /// 包装 reqwest 错误，保留 source 链（铁律 19）
+    #[error("HTTP 请求失败: {0}")]
+    #[cfg(feature = "datafusion-integration")]
+    Reqwest(#[from] reqwest::Error),
+
+    /// 包装 calamine 错误，保留 source 链（铁律 19）
+    #[error("文件解析错误: {0}")]
+    #[cfg(feature = "datafusion-integration")]
+    Calamine(#[from] calamine::Error),
+
     // 事务层
     #[error("事务错误: {0}")]
     TransactionError(String),

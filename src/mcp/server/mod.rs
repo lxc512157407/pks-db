@@ -24,14 +24,6 @@ mod tools_transact;
 #[doc(hidden)]
 pub mod tools_translate;
 
-// Plan 24 P0：rmcp 双轨骨架（spike 验证前不启用，仅预留编译门控）。
-// 验证通过后：
-//   1. 现有 handlers/jsonrpc/registry/tools 整体搬入 legacy_engine
-//   2. rmcp_engine 实现 rmcp server handler trait
-//   3. serve() 顶层改为 #[cfg] 双轨分发
-#[cfg(feature = "mcp-sdk")]
-pub mod rmcp_engine;
-
 use crate::engine::PksDb;
 use serde_json::json;
 use std::io::{self, BufRead, Write};

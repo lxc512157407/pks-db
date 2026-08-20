@@ -7,14 +7,14 @@
 
 ## 环境准备
 
-- [ ] 网络恢复（`curl https://docs.rs/rmcp/latest/rmcp/` 可达）
-- [ ] `cargo check --lib` 基线通过（无 feature 变更）
-- [ ] `Cargo.toml` 已加 `rmcp = "=3.0"` + `mcp-sdk = []`（本轮已落地）
-- [ ] `src/mcp/server/rmcp_engine.rs` 骨架已创建（本轮已落地）
+- [x] 网络恢复（2026-08-20；根因 = Windows 注册表残留死代理 127.0.0.1:7897，cargo libcurl 继承之；`CARGO_HTTP_PROXY=''` 覆盖后恢复）
+- [x] `cargo check --lib` 基线通过（Finished 26.76s，2026-08-20）
+- [x] `Cargo.toml` 已加 `rmcp = "=3.0.0-beta.1"` + `mcp-sdk = []`（本轮已落地）
+- [x] `src/mcp/server/rmcp_engine.rs` 骨架已创建（本轮已落地）
 
 ---
 
-## 验证项 1：rmcp 依赖可解析 + feature 名正确
+## 验证项 1：rmcp 依赖可解析 + feature 名正确 ✅（2026-08-20 已验证）
 
 **命令**：
 ```bash
@@ -31,6 +31,12 @@ cargo check --lib --features mcp-sdk 2>&1 | head -40
 - `transport-http`
 - `server`
 - 查看 `rmcp/Cargo.toml` 的 `[features]` 段确认
+
+**验证结果（2026-08-20）**：
+- `cargo check --lib --features mcp-sdk` → Finished，0 error
+- Cargo.lock 解析：`rmcp 3.0.0-beta.1`（`registry+https://github.com/rust-lang/crates.io-index`）
+- `transport-streamable-http-server` 为有效 feature 名（rmcp-3.0.0-beta.1/Cargo.toml:160，展开 = `transport-streamable-http-server-session` + `server-side-http` + `transport-worker`）
+- rmcp 3.x 正式版（3.0.0/3.0.1/3.1.x）已存在；当前 pin `=3.0.0-beta.1` 有效，Wave A 前可评估升级到 `=3.0.1`（Spike 结论记录时再决策）
 
 ---
 

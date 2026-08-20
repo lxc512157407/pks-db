@@ -168,9 +168,8 @@ impl BitcaskBackend {
         // PksEngine::open，region 0 会指向目录本身、Journal::open 打开目录失败（access denied）。
         // 故引擎在目录内打开一个 base 文件（path/pks.data）：region 0 = path/pks.data，
         // region N / vlog 是其兄弟文件（也在目录内），与上层目录语义一致。
-        std::fs::create_dir_all(path).map_err(|e| {
-            PksError::StorageError(format!("创建目录失败 {}: {}", path.display(), e))
-        })?;
+        std::fs::create_dir_all(path)
+            .map_err(|e| PksError::Io(e))?;
         let engine_base = path.join("pks.data");
         let engine = Arc::new(
             PksEngine::open(&engine_base).map_err(|e| PksError::StorageError(e.to_string()))?,
