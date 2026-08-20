@@ -26,7 +26,8 @@
 | Select pk= | 点查（try_pk_lookup 在两引擎的短路差异） |
 | Select 全表 scan | 读放大差异的主暴露面 |
 
-不选 Update/Delete（spike 期降噪，后续加）；不选向量/图（feature 交叉先不碰）。
+Update/Delete 原计划 spike 期降噪排除，2026-08-21 已补入（矩阵 8→12 格）；
+不选向量/图（feature 交叉先不碰）。
 
 ### 2.2 测量方式：用 #[ignore] bench_ 探针，不用 criterion
 
@@ -68,6 +69,8 @@ runner** 上跑才有意义；纯 GitHub-hosted 则降级为"趋势记录不阻�
 | BulkInsert 1000/批 | 18,003 | 123,581 | bitcask **6.9×** |
 | pk 点查 | 1,100,110 | 1,104,484 | 持平（±0.4%） |
 | 全表 scan (10K 行) | 16,846,503 | 16,625,104 | pax 1.01× |
+| Update (pk 定位) | 15,374 | 69,879 | bitcask **4.5×** |
+| Delete (pk 定位) | 54,433 | 64,488 | bitcask 1.18× |
 
 **读出的事实**（与架构定位一致，作回归参照锚点）：
 
@@ -76,6 +79,11 @@ runner** 上跑才有意义；纯 GitHub-hosted 则降级为"趋势记录不阻�
   （与"批量≥8192 直接列写"的写模型结论互证，见 architecture.md 写模型节）。
 - 读路径两引擎数量级相同：点查 pax 略优（列存 PK 索引短路），全表 scan 基本持平。
   **bitcask scan 16M rows/s 说明其行缓冲在内存命中场景并无读放大惩罚。**
+- **Update 差距 4.5×** 介于单条写与批写之间（读-定位 + 重写两段成本），符合结构预期。
+- **Delete 格 pax 反常接近 bitcask（1.18×）**：pax 的删除走 GSI 反注册 +
+  tombstone 标记路径（不走列重写），bitcask 走追加墓碑记录——两引擎删除都
+  是"标记"而非"搬数据"，成本结构天然接近。这条作为后续防回归的锚点：
+  若 delete_pax 掉到与 insert_pax 同量级（~2K），说明删除退化成了搬列。
 - 由此给出防回归不对称阈值建议：insert/bulk 格保护的是两引擎各自的既有量级
   （回归 = 掉一个数量级），pk/scan 格噪声小可收紧到 0.8×（后续调 ASSERT_RATIO）。
 
@@ -91,8 +99,10 @@ best-of-7 后同一台机器 8/8 全绿且读路径格波动 <1.5%。附带教�
 
 ## 6. 状态
 
-- [x] 探针落地（src/engine/dual_engine_probe_tests.rs，8 格 #[ignore]）
-- [x] 基线 JSON（windows_x86_64 首版）
+- [x] 探针落地（src/engine/dual_engine_probe_tests.rs，12 格 #[ignore]，
+      含 2026-08-21 补入的 Update/Delete 格）
+- [x] 基线 JSON（windows_x86_64 全 12 格）
 - [x] benchmark.yml `dual-engine-probe` job（advisory：continue-on-error，单线程）
+- [x] benchmark.yml 补 master 触发分支（deea234c，修既有盲区：该 workflow
+      此前只在每月 cron 跑，push 从未触发）
 - [ ] CI 首跑后回填 linux_x86_64 段；数字稳定后摘 continue-on-error 转阻断
-- [ ] 后续加 Update/Delete 格（spike 期刻意排除，见 §2.1）

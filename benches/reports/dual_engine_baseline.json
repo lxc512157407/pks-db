@@ -1,7 +1,7 @@
 {
   "_meta": {
     "purpose": "P1-1 双引擎写路径探针基线（benches/reports/dual_engine_regression_spike.md）",
-    "assert_rule": "best-of-7 吞吐 ≥ 0.7 × ops_per_sec 才放行；探针 = src/engine/dual_engine_probe_tests.rs（#[ignore] bench_dual_*）",
+    "assert_rule": "best-of-7 吞吐 ≥ 0.7 × ops_per_sec 才放行（仅 release-fast 档断言；dev 档自动降级为仅记录——跨档数字不可比）；探针 = src/engine/dual_engine_probe_tests.rs（#[ignore] bench_dual_*）",
     "update": "本机跑 `cargo test --lib --profile release-fast -- --ignored bench_dual --test-threads=1 --nocapture` 后按打印值回填对应平台段",
     "caveats": "跨平台数字不可比（按 {os}_{arch} 分段）；统计口径为 best-of-N（2026-08-21 从中位数切换：中位数在后台负载下背靠背波动实测 ±35%，假阳性）；硬件变更/负载变化导致系统性偏移时整段重测更新，勿单格抠"
   },
@@ -17,6 +17,10 @@
     "pk_select_pax": { "ops_per_sec": 1100110 },
     "pk_select_bitcask": { "ops_per_sec": 1104484 },
     "scan_pax": { "ops_per_sec": 16846503 },
-    "scan_bitcask": { "ops_per_sec": 16625104 }
+    "scan_bitcask": { "ops_per_sec": 16625104 },
+    "update_pax": { "ops_per_sec": 15374 },
+    "update_bitcask": { "ops_per_sec": 69879 },
+    "delete_pax": { "ops_per_sec": 54433 },
+    "delete_bitcask": { "ops_per_sec": 64451 }
   }
 }
