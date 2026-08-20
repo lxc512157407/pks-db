@@ -120,8 +120,7 @@ impl DsqpExecutor {
             Vec::with_capacity(rows_data.len());
         for row_val in rows_data {
             match Self::build_validated_row(row_val, &col_type_map, &req.table) {
-                Ok(Some(row)) => validated_rows.push(row),
-                Ok(None) => {}
+                Ok(row) => validated_rows.push(row),
                 Err(resp) => return Ok(resp),
             }
         }
@@ -143,16 +142,19 @@ impl DsqpExecutor {
             &gate_keys,
         )?;
 
+        let inserted = validated_rows.len();
         table.insert_batch(validated_rows);
 
-        // 5. 构建响应
+        // 5. 构建响应（H3b：inserted 报实际落库行数。原实现报 rows_data.len()
+        // 原始数——非对象行被跳过/校验拒绝时虚报。此处校验失败已提前返回，
+        // 两者恒等，写成实际数防御未来校验逻辑变化时口径漂移。）
         Ok(DsqpResponse {
             status: "success".into(),
             data: vec![HashMap::from([
-                ("inserted".into(), json!(rows_data.len())),
+                ("inserted".into(), json!(inserted)),
                 ("total_rows".into(), json!(table.row_count())),
             ])],
-            total: Some(rows_data.len() as u64),
+            total: Some(inserted as u64),
             operation: "columnar_insert".into(),
             table: req.table.clone(),
             error: None,
@@ -160,19 +162,29 @@ impl DsqpExecutor {
             ..Default::default()
         })
     }
-
     /// 校验并转换单行 JSON 对象为 (列名 → ColumnValue) 映射。
-    /// - 非对象行返回 `Ok(None)`（调用方跳过）。
-    /// - 列类型不匹配 schema 返回 `Err(错误响应)`。
+    /// - 非对象行返回 `Err`（H3b：静默跳过会让响应虚报 inserted，改为整批拒绝）。
+    /// - 未知列（不在 schema）返回 `Err`（H3a：insert_batch 只按 schema 取值，
+    ///   未知列会被静默丢弃——类型错报错、列未知无声吞是校验不对称，数据静默丢）。
+    /// - NOT NULL 列缺失返回 `Err`（H3c：insert_batch 对缺失列写 Null，
+    ///   nullable=false 的 schema 声明失效）。
+    /// - 列类型不匹配 schema 返回 `Err`。
     fn build_validated_row(
         row_val: &serde_json::Value,
         col_type_map: &HashMap<String, (ColumnType, bool)>,
         req_table: &str,
-    ) -> Result<Option<HashMap<String, ColumnValue>>, DsqpResponse> {
-        let map = match row_val.as_object() {
-            Some(m) => m,
-            None => return Ok(None),
-        };
+    ) -> Result<HashMap<String, ColumnValue>, DsqpResponse> {
+        let map = row_val.as_object().ok_or_else(|| Self::columnar_row_error(
+            req_table,
+            format!("行必须是 JSON 对象，实际: {}", row_val),
+        ))?;
+        // H3a：未知列拒绝（insert_batch 按 schema 取值，未知列会静默丢失）
+        if let Some(k) = map.keys().find(|k| !col_type_map.contains_key(*k)) {
+            return Err(Self::columnar_row_error(
+                req_table,
+                format!("未知列 '{}'（不在表 schema 中，将被静默丢弃——请检查列名）", k),
+            ));
+        }
         let mut row = HashMap::new();
         for (k, v) in map {
             let cv = Self::json_to_column_value(v);
@@ -180,21 +192,45 @@ impl DsqpExecutor {
             if let Some((expected_type, nullable)) = col_type_map.get(k)
                 && !Self::value_type_matches(&cv, expected_type, *nullable)
             {
-                return Err(DsqpResponse {
-                    status: "error".into(),
-                    error: Some(format!(
+                return Err(Self::columnar_row_error(
+                    req_table,
+                    format!(
                         "列 {} 的类型不匹配: 期望 {:?}, 实际 {:?}",
                         k, expected_type, cv
-                    )),
-                    error_code: Some(DsqpErrorCode::InvalidType),
-                    operation: "columnar_insert".into(),
-                    table: req_table.to_string(),
-                    ..Default::default()
-                });
+                    ),
+                ));
             }
             row.insert(k.clone(), cv);
         }
-        Ok(Some(row))
+        // H3c：NOT NULL 列缺失拒绝（insert_batch 对缺失列写 Null，声明失效）。
+        // 注意谓词必须一次到位：find(!nullable).filter(missing) 是错的——
+        // find 只取 HashMap 迭代序的第一个非空列，若该列恰好已提供，filter
+        // 会把整个 Option 丢掉，漏检其余缺失的非空列（HashMap 无序 → 时好时坏）。
+        if let Some((name, (ty, _))) = col_type_map
+            .iter()
+            .find(|(name, (_, nullable))| !*nullable && !map.contains_key(name.as_str()))
+        {
+            return Err(Self::columnar_row_error(
+                req_table,
+                format!(
+                    "NOT NULL 列 '{}'（类型 {:?}）缺失，不可插入 Null",
+                    name, ty
+                ),
+            ));
+        }
+        Ok(row)
+    }
+
+    /// columnar 行级校验失败的统一错误响应。
+    fn columnar_row_error(req_table: &str, msg: String) -> DsqpResponse {
+        DsqpResponse {
+            status: "error".into(),
+            error: Some(msg),
+            error_code: Some(DsqpErrorCode::InvalidType),
+            operation: "columnar_insert".into(),
+            table: req_table.to_string(),
+            ..Default::default()
+        }
     }
 
     /// 判断 ColumnValue 是否与 schema 声明的类型（含 nullable）匹配。

@@ -243,8 +243,10 @@ impl DsqpExecutor {
         batch_refs: &[(i64, HashMap<String, Value>)],
     ) -> PksResult<()> {
         if let Some(txn_id) = req.transaction_id() {
+            // H5：ttl 随缓冲携带（语句期语义），COMMIT 刷盘后由 flush 补注册
+            let ttl_secs = req.ttl.filter(|t| *t > 0);
             for (key, values) in batch_refs {
-                self.buffer_insert(txn_id, &req.table, *key, values.clone())?;
+                self.buffer_insert(txn_id, &req.table, *key, values.clone(), ttl_secs)?;
             }
         } else {
             self.storage

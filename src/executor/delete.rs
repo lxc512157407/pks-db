@@ -134,6 +134,10 @@ impl DsqpExecutor {
                 self.gsi_remove(row.key);
                 self.remove_vector_index(table, row.key);
                 self.remove_text_index(table, row.key);
+                // H6 修复：反注册 TTL。TtlManager::remove 此前全库 0 调用——
+                // DELETE 后 TTL 条目残留，同 key 复用（delete→insert 同 id）时
+                // 新行被前世过期时间误杀（DELETE/UPDATE 的 TTL 过滤误判新行过期）。
+                self.ttl_manager.remove(table, row.key);
             }
         }
 

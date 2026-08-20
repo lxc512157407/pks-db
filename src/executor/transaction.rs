@@ -271,11 +271,35 @@ impl DsqpExecutor {
         let pending = workspace.into_pending();
 
         for (table, writes) in &pending {
-            // 检测表是否有辅助索引（决定是否需要 index_rebuild_lock）
-            let needs_index = self.table_needs_aux_index(table);
+            // 检测表是否有辅助索引、或本批 pending 携带索引字段（$vector/$text）。
+            // 后者是 H1 修复：table_needs_aux_index 只查运行时注册表 + embed 字段，
+            // 与自动提交路径的 G6 同一鸡生蛋——vector store 只能由 rebuild 内的
+            // index_vector_if_present 创建，冷表显式事务 insert 带 $vector 时
+            // 注册表必空 → 索引收尾被跳过 → 向量静默丢（VectorSearch 永远空）。
+            let batch_has_index_fields = writes.iter().any(|(_, pw)| match pw {
+                super::write_buffer::PendingWrite::Insert { values, .. }
+                | super::write_buffer::PendingWrite::Update { values, .. } => {
+                    values
+                        .keys()
+                        .any(|k| k.starts_with("$vector") || k == "$text")
+                }
+                super::write_buffer::PendingWrite::Delete { .. } => false,
+            });
+            let needs_index = self.table_needs_aux_index(table) || batch_has_index_fields;
 
             // 阶段1：写存储（逐条带 txn_id，走 txn_journal）
             self.persist_writes(table, writes, txn_id)?;
+
+            // H5 修复：显式事务 insert 的 ttl 随 pending 携带，落盘后补注册
+            // （TTL 计时从 COMMIT 开始——行对外可见的时刻，而非语句缓冲时刻）。
+            for (_, pw) in writes.iter() {
+                if let super::write_buffer::PendingWrite::Insert {
+                    key, ttl_secs: Some(t), ..
+                } = pw
+                {
+                    self.ttl_manager.register(table, *key, *t);
+                }
+            }
 
             // 阶段2：更新索引（行已落盘，索引指向一致）
             if needs_index {

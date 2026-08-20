@@ -35,6 +35,11 @@ pub enum PendingWrite {
     Insert {
         key: i64,
         values: HashMap<String, Value>,
+        /// H5 修复：语句期的 req.ttl 随缓冲携带——TTL 只在自动提交路径注册
+        /// （insert.rs finalize），COMMIT 刷盘时由此字段补注册，否则显式
+        /// 事务 insert 带 ttl 的行落盘后永不过期。None = 语句未指定。
+        /// 后写覆盖语义：同 key 再缓冲时以最新操作为准（Insert 覆盖 Insert）。
+        ttl_secs: Option<u64>,
     },
     /// 更新已有行（部分字段覆盖或整体替换）
     Update {
@@ -137,6 +142,7 @@ mod tests {
             PendingWrite::Insert {
                 key: 1,
                 values: HashMap::from([("balance".into(), Value::from(100))]),
+                ttl_secs: None,
             },
         );
         // Update key=1（覆盖 insert）
@@ -191,6 +197,7 @@ mod tests {
             PendingWrite::Insert {
                 key: 1,
                 values: HashMap::new(),
+                ttl_secs: None,
             },
         );
         let t2 = ws.table_mut("t2");

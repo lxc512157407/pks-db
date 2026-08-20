@@ -66,7 +66,15 @@ impl DsqpExecutor {
 
         // ── 阶段1：存储层批量更新（无全局索引锁）──
         // 检查表是否有辅助索引（向量/文本/embed），无则跳过 index_rebuild_lock。
-        let needs_index_rebuild = self.table_has_secondary_indexes(&req.table);
+        // H2 修复：data 自身携带 $vector/$text 字段时也必须重建——冷表
+        // UPDATE SET $vector=... 时注册表必空（store 只能由 rebuild 内的
+        // index_vector_if_present 创建），只看注册表会跳过重建 → 向量静默丢
+        // （与 insert 路径 G6、COMMIT 路径 H1 同一鸡生蛋模式）。
+        let data_has_index_fields = data_map
+            .keys()
+            .any(|k| k.starts_with("$vector") || k == "$text");
+        let needs_index_rebuild =
+            self.table_has_secondary_indexes(&req.table) || data_has_index_fields;
 
         // 主键修改检查
         if let Some(resp) = Self::pk_modification_error(req, &pk_name, &data_map, &rows) {
