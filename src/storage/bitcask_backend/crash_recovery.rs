@@ -93,7 +93,7 @@ impl BitcaskBackend {
         // 🟠-2 修复：undo 失败(幻影行残留 / 旧值未恢复)不应静默带脏启动。
         // 若 failed_count > 0,返回 Err 让运维介入,而非伪装成功。
         if failed_count > 0 {
-            return Err(PksError::StorageError(format!(
+            return Err(PksError::TransactionError(format!(
                 "崩溃恢复 undo 失败: {} 条 undo 未成功(幻影行/旧值残留)，数据库带脏数据启动",
                 failed_count
             )));
@@ -189,7 +189,7 @@ impl BitcaskBackend {
         let outcome = match self
             .engine
             .remove(table, &key_val.to_le_bytes())
-            .map_err(|e| PksError::StorageError(e.to_string()))
+            
         {
             Err(e) => {
                 tracing::warn!(
@@ -228,7 +228,7 @@ impl BitcaskBackend {
         if let Err(e) = self
             .engine
             .insert(table, &key_val.to_le_bytes(), &entry.old_bytes)
-            .map_err(|e| PksError::StorageError(e.to_string()))
+            
         {
             tracing::warn!(
                 txn_id = %txn_id,

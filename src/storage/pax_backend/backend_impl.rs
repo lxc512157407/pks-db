@@ -114,8 +114,7 @@ impl StorageBackend for PaxBackend {
                 let _ = e;
             } else {
                 let schema_path = schemas_dir.join(format!("{}.json", entity.table_name));
-                let json = serde_json::to_string_pretty(entity)
-                    .map_err(|e| PksError::Json(e))?;
+                let json = serde_json::to_string_pretty(entity).map_err(PksError::Json)?;
                 // B50: 写失败必须返回错误（铁律 7），否则 WAL replay 找不到 schema 导致数据错乱
                 std::fs::write(&schema_path, json).map_err(PksError::Io)?;
             }

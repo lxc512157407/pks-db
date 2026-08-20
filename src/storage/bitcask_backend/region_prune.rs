@@ -4,7 +4,7 @@
 //! 从 PksEngine 的 RegionManager 提取已封印 Region 的 FieldZoneMap，
 //! 转换为后端无关的 SealedRegionMeta，供 filter_optimizer 做区域级裁剪。
 
-use crate::error::{PksError, PksResult};
+use crate::error::PksResult;
 use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::pks_backend::utils::filter::filter_rows;
 use crate::storage::pks_backend::{Row, SealedRegionMeta};
@@ -92,7 +92,7 @@ impl BitcaskBackend {
                     rows.push(row);
                 }
             })
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            ?;
 
         rows.sort_unstable_by_key(|r| r.key);
         Ok(rows)

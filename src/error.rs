@@ -137,6 +137,10 @@ pub enum PksError {
     /// 功能未实现（用于 trait 默认实现）
     #[error("功能未实现: {0}")]
     NotImplemented(String),
+
+    /// 包装 bitcask 引擎错误，保留 source 链（铁律 19）
+    #[error("Bitcask 引擎错误: {0}")]
+    BitcaskEngine(#[from] crate::storage::bitcask::EngineError),
 }
 
 pub type PksResult<T> = Result<T, PksError>;

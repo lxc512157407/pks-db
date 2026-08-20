@@ -1,5 +1,5 @@
 /// 范围扫描和辅助操作实现
-use crate::error::{PksError, PksResult};
+use crate::error::PksResult;
 use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::bitcask_backend::serialize::deserialize_row_shared;
 use crate::storage::bitcask_backend::utils::get_field_names;
@@ -19,8 +19,7 @@ impl BitcaskBackend {
                     Err(_) => return false,
                 };
                 key >= start && key < end
-            })
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            })?;
 
         let shared_fn = get_field_names(table, &self.entity_graph_arc());
         let mut rows: Vec<Row> = Vec::with_capacity(values.len());
@@ -39,21 +38,17 @@ impl BitcaskBackend {
     }
 
     pub(crate) fn count_impl(&self, table: &str) -> PksResult<u64> {
-        self.engine
-            .count(table)
-            .map_err(|e| PksError::StorageError(e.to_string()))
+        Ok(self.engine.count(table)?)
     }
 
     pub(crate) fn clear_table_impl(&self, table: &str) -> PksResult<()> {
         // 获取所有 key 并逐个删除
         let pairs = self
             .engine
-            .iter(table)
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            .iter(table)?;
         for (key, _) in &pairs {
             self.engine
-                .remove(table, key)
-                .map_err(|e| PksError::StorageError(e.to_string()))?;
+                .remove(table, key)?;
         }
         Ok(())
     }

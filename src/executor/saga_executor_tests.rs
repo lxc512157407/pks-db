@@ -305,7 +305,7 @@ fn recover_oversized_entry_returns_error() {
     std::fs::write(&path, len_bytes).expect("写入失败");
     let result = SagaExecutor::recover_incomplete(&path);
     assert!(result.is_err());
-    let err = result.unwrap_err();
+    let err = result.unwrap_err().to_string();
     assert!(
         err.contains("超出上限") || err.contains("损坏"),
         "错误信息应提及超限/损坏,实际: {err}"

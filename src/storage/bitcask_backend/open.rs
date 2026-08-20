@@ -91,7 +91,7 @@ pub(crate) const KEY_LOCK_SHARDS: usize = 1 << 16;
 impl BitcaskBackend {
     pub fn open_memory() -> PksResult<Self> {
         let engine =
-            Arc::new(PksEngine::open_memory().map_err(|e| PksError::StorageError(e.to_string()))?);
+            Arc::new(PksEngine::open_memory()?);
 
         // H15/BT2 修复：内存模式也启用后台 GC，避免 region 只增不减导致内存泄漏
         // 复用 open_path 中的 GcWorker 启动逻辑，保证一致行为
@@ -168,11 +168,10 @@ impl BitcaskBackend {
         // PksEngine::open，region 0 会指向目录本身、Journal::open 打开目录失败（access denied）。
         // 故引擎在目录内打开一个 base 文件（path/pks.data）：region 0 = path/pks.data，
         // region N / vlog 是其兄弟文件（也在目录内），与上层目录语义一致。
-        std::fs::create_dir_all(path)
-            .map_err(|e| PksError::Io(e))?;
+        std::fs::create_dir_all(path).map_err(PksError::Io)?;
         let engine_base = path.join("pks.data");
         let engine = Arc::new(
-            PksEngine::open(&engine_base).map_err(|e| PksError::StorageError(e.to_string()))?,
+            PksEngine::open(&engine_base)?,
         );
 
         // GC 阈值——运行时可被 CAMAL 调整
@@ -318,7 +317,7 @@ impl BitcaskBackend {
                         // 并发或恢复场景：namespace 已被 recover_runtime_state / 其他线程创建，
                         // 直接使用即可，不返回错误。
                     }
-                    Err(e) => return Err(PksError::StorageError(e.to_string())),
+                    Err(e) => return Err(PksError::BitcaskEngine(e)),
                 }
             } else {
                 match self.engine.create_namespace_with_index(table, &indexed) {
@@ -326,7 +325,7 @@ impl BitcaskBackend {
                     Err(crate::storage::bitcask::engine::EngineError::NamespaceExists(_)) => {
                         // 并发或恢复场景：namespace 已存在，直接使用。
                     }
-                    Err(e) => return Err(PksError::StorageError(e.to_string())),
+                    Err(e) => return Err(PksError::BitcaskEngine(e)),
                 }
             }
 

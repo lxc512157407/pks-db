@@ -88,7 +88,7 @@ impl IndexPlugin for RTreeIndexPlugin {
                 RTreeIndex::build_from_rects(rects, row_ids, self.config.clone())
             }
             other => {
-                return Err(crate::error::PksError::StorageError(format!(
+                return Err(crate::error::PksError::ValidationError(format!(
                     "R-Tree 仅支持 Point/Rect 列，实际为 {:?}",
                     other.column_type()
                 )));

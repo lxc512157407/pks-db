@@ -5,7 +5,7 @@
 /// 转换为 PksError::StorageError。当前重复量在可接受范围（update.rs 约 10 处），
 /// 提取为宏或 trait 会降低代码可读性（调用链变深、错误位置不直观）。
 /// 若未来新增 20+ 处类似转换，再考虑 `map_storage_err!()` 宏。
-use crate::error::{PksError, PksResult};
+use crate::error::PksResult;
 use crate::protocol::parse_update_operation;
 use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::bitcask_backend::serialize::{deserialize_row_with_graph, serialize_row_safe};
@@ -53,7 +53,7 @@ impl BitcaskBackend {
         let old_bytes = self
             .engine
             .get(table, &key_bytes)
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            ?;
 
         if let Some(ref old) = old_bytes {
             self.save_to_snapshot(table, key, old, txn_id)?;
@@ -89,7 +89,7 @@ impl BitcaskBackend {
         let data = self.seal_value_bytes(&plain)?;
         self.engine
             .insert(table, &key_bytes, &data)
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            ?;
 
         self.record_cache
             .write()
@@ -152,7 +152,7 @@ impl BitcaskBackend {
         let offsets = self
             .engine
             .insert_many(table, &pairs_ref)
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            ?;
 
         // 阶段3：更新 DirectIndex
         Self::refresh_direct_index_update(&self.engine, table, keys, &offsets);
@@ -186,7 +186,7 @@ impl BitcaskBackend {
         let old_bytes = self
             .engine
             .get(table, &key_bytes)
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            ?;
 
         // 保存事务快照
         self.maybe_save_snapshot(table, key, &old_bytes, txn_id)?;
@@ -307,7 +307,7 @@ impl BitcaskBackend {
         let old_bytes = self
             .engine
             .get(table, &key_bytes)
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            ?;
 
         let (row, data) = self.assemble_binary_row(table, key, updates, &old_bytes)?;
 
@@ -330,7 +330,7 @@ impl BitcaskBackend {
 
         self.engine
             .insert(table, &key_bytes, &data)
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            ?;
 
         self.record_cache
             .write()
@@ -383,7 +383,7 @@ impl BitcaskBackend {
         let old_bytes = self
             .engine
             .get(table, &key_bytes)
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            ?;
 
         if let Some(ref old) = old_bytes {
             self.save_to_snapshot(table, key, old, txn_id)?;
@@ -425,7 +425,7 @@ impl BitcaskBackend {
         let data = self.seal_value_bytes(&plain)?;
         self.engine
             .insert(table, &key_bytes, &data)
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            ?;
         self.record_cache
             .write()
             .entry(table.to_string())

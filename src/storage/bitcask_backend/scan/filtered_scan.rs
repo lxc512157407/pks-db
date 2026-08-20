@@ -1,5 +1,5 @@
 /// 过滤扫描实现
-use crate::error::{PksError, PksResult};
+use crate::error::PksResult;
 use crate::protocol::FilterOp;
 use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::bitcask_backend::serialize::{
@@ -87,8 +87,7 @@ impl BitcaskBackend {
                 if passes && let Some(row) = deserialize_row_shared(plain_ref, &shared_fn) {
                     rows.push(row);
                 }
-            })
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            })?;
 
         rows.sort_unstable_by_key(|r| r.key);
         Ok(rows)

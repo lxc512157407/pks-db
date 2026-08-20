@@ -361,9 +361,8 @@ impl StorageBackend for BitcaskBackend {
     }
 
     fn flush(&self) -> PksResult<()> {
-        self.engine
-            .flush()
-            .map_err(|e| PksError::StorageError(e.to_string()))
+        self.engine.flush()?;
+        Ok(())
     }
 
     fn apply_camal_config(
@@ -373,8 +372,8 @@ impl StorageBackend for BitcaskBackend {
         flush_interval_ms: u64,
     ) -> PksResult<()> {
         self.engine
-            .apply_camal_config(memtable_size, batch_count, flush_interval_ms)
-            .map_err(|e| PksError::StorageError(e.to_string()))
+            .apply_camal_config(memtable_size, batch_count, flush_interval_ms)?;
+        Ok(())
     }
 
     fn set_region_size(&self, bytes: u64) -> PksResult<()> {

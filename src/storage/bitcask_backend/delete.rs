@@ -1,5 +1,5 @@
 /// Bitcask 后端删除操作模块
-use crate::error::{PksError, PksResult};
+use crate::error::PksResult;
 use crate::storage::bitcask_backend::open::BitcaskBackend;
 
 impl BitcaskBackend {
@@ -24,7 +24,7 @@ impl BitcaskBackend {
         if let Some(old_bytes) = self
             .engine
             .get(table, &key_bytes)
-            .map_err(|e| PksError::StorageError(e.to_string()))?
+            ?
         {
             self.save_to_snapshot(table, key, &old_bytes, txn_id)?;
         }
@@ -39,7 +39,7 @@ impl BitcaskBackend {
 
         self.engine
             .remove(table, &key_bytes)
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            ?;
         if let Some(table_cache) = self.record_cache.write().get_mut(table) {
             table_cache.remove(&key);
         }

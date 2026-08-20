@@ -116,7 +116,7 @@ impl BitcaskBackend {
             tracing::warn!(error = %rollback_err, "🟠-18.38 flush 失败后 mark_rolled_back 也失败");
         }
         mark_committed_result.map_err(PksError::Io)?;
-        flush_result.map_err(|e| PksError::StorageError(e.to_string()))?;
+        flush_result?;
 
         // 3. 更新内存状态
         self.timestamp_oracle.commit(begin_ts);
@@ -167,8 +167,7 @@ impl BitcaskBackend {
                     affected_tables.insert(table.to_string());
                     if let Ok(key_val) = parts[1].parse::<i64>() {
                         self.engine
-                            .remove(table, &key_val.to_le_bytes())
-                            .map_err(|e| PksError::StorageError(e.to_string()))?;
+                            .remove(table, &key_val.to_le_bytes())?;
                         if let Some(table_cache) = self.record_cache.write().get_mut(table) {
                             table_cache.remove(&key_val);
                         }
@@ -178,8 +177,7 @@ impl BitcaskBackend {
                     let table = parts[0];
                     affected_tables.insert(table.to_string());
                     self.engine
-                        .insert(table, &key_val.to_le_bytes(), bytes)
-                        .map_err(|e| PksError::StorageError(e.to_string()))?;
+                        .insert(table, &key_val.to_le_bytes(), bytes)?;
                     // 先解封 sealed bytes 再反序列化（rollback bug 修复：
                     // snapshot 存的是 sealed 格式，不能直接 deserialize）
                     if let Ok(plain) = self.open_value_bytes(bytes)

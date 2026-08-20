@@ -97,7 +97,7 @@ fn read_string_opt<R: Read>(r: &mut R) -> PksResult<Option<String>> {
     r.read_exact(&mut bytes)
         .map_err(|e| PksError::IoError(format!("pksg: 读取字符串失败: {e}")))?;
     Ok(Some(String::from_utf8(bytes).map_err(|e| {
-        PksError::StorageError(format!("pksg: 无效 UTF-8: {e}"))
+        PksError::ValidationError(format!("pksg: 无效 UTF-8: {e}"))
     })?))
 }
 
@@ -191,7 +191,7 @@ impl GraphStore {
 
         let version = read_u32(&mut cursor)?;
         if version != VERSION {
-            return Err(PksError::StorageError(format!(
+            return Err(PksError::ValidationError(format!(
                 "pksg: 版本不兼容（期望 {VERSION}, 得到 {version}）"
             )));
         }
@@ -314,7 +314,7 @@ impl GraphStore {
 
         let version = read_u32(&mut cursor)?;
         if version != VERSION {
-            return Err(PksError::StorageError(format!(
+            return Err(PksError::ValidationError(format!(
                 "pksg: 版本不兼容（期望 {VERSION}, 得到 {version}）"
             )));
         }

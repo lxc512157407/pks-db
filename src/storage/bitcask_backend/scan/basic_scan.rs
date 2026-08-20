@@ -1,5 +1,5 @@
 /// 全表扫描和投影扫描实现
-use crate::error::{PksError, PksResult};
+use crate::error::PksResult;
 use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::bitcask_backend::serialize::{
     deserialize_row_prepared, deserialize_row_projected_opt,
@@ -50,8 +50,7 @@ impl BitcaskBackend {
                 {
                     rows.push(row);
                 }
-            })
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            })?;
         rows.sort_unstable_by_key(|r| r.key);
         Ok(rows)
     }
@@ -107,8 +106,7 @@ impl BitcaskBackend {
                 {
                     rows.push(row);
                 }
-            })
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            })?;
         rows.sort_unstable_by_key(|r| r.key);
         Ok(rows)
     }
@@ -154,8 +152,7 @@ impl BitcaskBackend {
                 {
                     result.push((key, value_bytes.to_vec()));
                 }
-            })
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            })?;
         result.sort_unstable_by_key(|(k, _)| *k);
         Ok(result)
     }
@@ -194,8 +191,7 @@ impl BitcaskBackend {
                     let raw = value_bytes[9..].to_vec();
                     result.push((key, fmt, raw));
                 }
-            })
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            })?;
         Ok(result)
     }
 }

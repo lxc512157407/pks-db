@@ -55,7 +55,7 @@ impl StorageCore for BitcaskCore {
             .backend
             .engine
             .get(DEFAULT_KV_TABLE, key)
-            .map_err(|e| crate::error::PksError::StorageError(e.to_string()))?;
+            ?;
         match sealed {
             Some(data) => {
                 let plain = self.backend.open_value_bytes(&data)?;
@@ -71,7 +71,7 @@ impl StorageCore for BitcaskCore {
         self.backend
             .engine
             .insert(DEFAULT_KV_TABLE, key, &sealed)
-            .map_err(|e| crate::error::PksError::StorageError(e.to_string()))?;
+            ?;
         Ok(())
     }
 
@@ -79,7 +79,7 @@ impl StorageCore for BitcaskCore {
         self.backend
             .engine
             .remove(DEFAULT_KV_TABLE, key)
-            .map_err(|e| crate::error::PksError::StorageError(e.to_string()))?;
+            ?;
         Ok(())
     }
 
@@ -88,7 +88,7 @@ impl StorageCore for BitcaskCore {
             .backend
             .engine
             .get(DEFAULT_KV_TABLE, key)
-            .map_err(|e| crate::error::PksError::StorageError(e.to_string()))?
+            ?
             .is_some())
     }
 

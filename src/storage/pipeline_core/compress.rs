@@ -100,7 +100,7 @@ impl Compressor for RleCompressor {
             0x00 => {
                 let compressed = &input[1..];
                 if !compressed.len().is_multiple_of(2) {
-                    return Err(crate::error::PksError::StorageError(
+                    return Err(crate::error::PksError::ValidationError(
                         "RLE 压缩数据长度非法".into(),
                     ));
                 }
@@ -114,7 +114,7 @@ impl Compressor for RleCompressor {
                 }
                 Ok(output)
             }
-            _ => Err(crate::error::PksError::StorageError(format!(
+            _ => Err(crate::error::PksError::ValidationError(format!(
                 "无效的压缩标记: 0x{:02X}",
                 flag
             ))),

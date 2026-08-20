@@ -82,7 +82,7 @@ pub fn open_column_chunk(provider: Option<&dyn CryptoProvider>, data: &[u8]) -> 
     if !is_column_chunk_secure(data) {
         return Ok(data.to_vec());
     }
-    let payload_len = read_payload_len(data).map_err(|e| PksError::StorageError(e.to_string()))?;
+    let payload_len = read_payload_len(data)?;
     let end = HEADER_LEN + payload_len;
     if data.len() < end {
         return Err(PksError::StorageError(

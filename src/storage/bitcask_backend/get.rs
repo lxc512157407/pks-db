@@ -1,5 +1,5 @@
 /// Bitcask 后端查询操作模块
-use crate::error::{PksError, PksResult};
+use crate::error::PksResult;
 use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::bitcask_backend::serialize::deserialize_row_with_graph;
 use crate::storage::pks_backend::Row;
@@ -29,7 +29,7 @@ impl BitcaskBackend {
         let bytes = match self
             .engine
             .get(table, &key_bytes)
-            .map_err(|e| PksError::StorageError(e.to_string()))?
+            ?
         {
             Some(b) => b,
             None => return Ok(None),
@@ -55,7 +55,7 @@ impl BitcaskBackend {
         match self
             .engine
             .get(table, &key_bytes)
-            .map_err(|e| PksError::StorageError(e.to_string()))?
+            ?
         {
             Some(b) => Ok(Some(Arc::new(self.open_value_bytes(&b)?))),
             None => Ok(None),

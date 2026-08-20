@@ -11,9 +11,7 @@ use crate::storage::saga::{SagaExecutor, SagaJournalEntry, SagaStepResult};
 use std::collections::HashMap;
 impl DsqpExecutor {
     fn ensure_no_incomplete_saga(journal_path: &std::path::Path) -> PksResult<()> {
-        let pending = SagaExecutor::recover_incomplete(journal_path).map_err(|e| {
-            PksError::TransactionError(format!("L10: saga 日志恢复检查失败: {}", e))
-        })?;
+        let pending = SagaExecutor::recover_incomplete(journal_path)?;
         if pending.is_empty() {
             return Ok(());
         }
@@ -182,8 +180,7 @@ impl DsqpExecutor {
                         let complete_result =
                             SagaExecutor::mark_saga_complete(&journal_path, &saga_id);
                         return Err(PksError::StorageError(format!(
-                            "saga journal 写入失败: {}; compensation_results={:?}; mark_complete={:?}",
-                            journal_err, compensation_results, complete_result
+                            "saga journal 写入失败: {journal_err}; compensation_results={compensation_results:?}; mark_complete={complete_result:?}",
                         )));
                     }
                 }
@@ -206,17 +203,14 @@ impl DsqpExecutor {
                         error_msg,
                         compensation_results,
                     );
-                    SagaExecutor::mark_saga_complete(&journal_path, &saga_id).map_err(|e| {
-                        PksError::StorageError(format!("saga 完成标记写入失败: {}", e))
-                    })?;
+                    SagaExecutor::mark_saga_complete(&journal_path, &saga_id)?;
                     return Ok(Self::build_saga_failure_response(result, &req.table));
                 }
             }
         }
 
         // 全部成功
-        SagaExecutor::mark_saga_complete(&journal_path, &saga_id)
-            .map_err(|e| PksError::StorageError(format!("saga 完成标记写入失败: {}", e)))?;
+        SagaExecutor::mark_saga_complete(&journal_path, &saga_id)?;
         let result = SagaExecutor::success(step_results);
         Ok(Self::build_saga_success_response(result, &req.table))
     }

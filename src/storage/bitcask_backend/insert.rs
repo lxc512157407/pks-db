@@ -1,6 +1,6 @@
 /// Bitcask 后端插入操作模块
 use crate::entity::FieldType;
-use crate::error::{PksError, PksResult};
+use crate::error::PksResult;
 use crate::storage::bitcask::cpu_cache::optimal_workset_per_thread;
 use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::bitcask_backend::serialize::{serialize_row_safe, serialize_values_safe};
@@ -93,7 +93,7 @@ impl BitcaskBackend {
         // 无需 backend 层重复 di.set。
         self.engine
             .insert(table, &key_bytes, &data)
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            ?;
         // A76: 为所属事务保存插入记录快照（rollback 时删除该行）
         self.save_insert_to_snapshot(table, row.key, txn_id)?;
         self.record_cache
@@ -147,7 +147,7 @@ impl BitcaskBackend {
         // 无需 backend 层重复 di.set。
         self.engine
             .insert_many(table, &pairs)
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            ?;
         // 快路径：txn_id 为 None 时跳过事务快照（save_insert_to_snapshot 内部也会短路）
         if txn_id.is_some() {
             for (key, _row) in rows {
@@ -265,7 +265,7 @@ impl BitcaskBackend {
         // 无需 backend 层重复 di.set/set_batch。
         self.engine
             .insert_many(table, &pairs)
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            ?;
         Ok(())
     }
 
@@ -299,7 +299,7 @@ impl BitcaskBackend {
         let count = self
             .engine
             .insert_many_raw(table, &pairs)
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            ?;
 
         Ok(count)
     }
@@ -328,7 +328,7 @@ impl BitcaskBackend {
         let old_bytes = self
             .engine
             .get(table, &key_bytes)
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            ?;
 
         if let Some(ref old) = old_bytes {
             // 覆盖已有行：保存旧值快照（rollback 还原）
@@ -340,7 +340,7 @@ impl BitcaskBackend {
 
         self.engine
             .insert(table, &key_bytes, &data)
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            ?;
 
         // record_cache 直接覆盖（PUT 语义允许主键相同）
         self.record_cache
@@ -378,7 +378,7 @@ impl BitcaskBackend {
             let old_bytes = self
                 .engine
                 .get(table, &key_bytes)
-                .map_err(|e| PksError::StorageError(e.to_string()))?;
+                ?;
 
             if let Some(ref old) = old_bytes {
                 self.save_to_snapshot(table, *key, old, txn_id)?;
@@ -394,7 +394,7 @@ impl BitcaskBackend {
         // 阶段2：一次 journal append（DirectIndex 自动维护）
         self.engine
             .insert_many(table, &pairs)
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            ?;
 
         // 阶段3：更新 record_cache
         if txn_id.is_some() || !self.transactions.read().is_ok_and(|t| t.is_empty()) {
@@ -474,7 +474,7 @@ impl BitcaskBackend {
 
         self.engine
             .insert_many(table, &pairs)
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
+            ?;
         Ok(())
     }
 }
