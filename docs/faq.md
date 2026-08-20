@@ -49,7 +49,7 @@
     通过 C ABI 导出（`extern "C"`），可以被 Python、Go、C#、Node.js 等语言通过 FFI 调用。
 
 ??? question "PKS-DB 是开源的吗？许可证是什么？"
-    PKS-DB 使用 **Apache 2.0** 许可证。详见 [README](https://gitee.com/lxc.com/pks-db)。
+    PKS-DB 使用 **Apache 2.0** 许可证。详见 [README](https://github.com/lxc512157407/pks-db)。
 
 ---
 
@@ -65,7 +65,7 @@
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
     # Clone 后进入目录，rust-toolchain.toml 会自动选择正确版本
-    git clone https://gitee.com/lxc.com/pks-db.git
+    git clone https://github.com/lxc512157407/pks-db.git
     cd pks-db
     rustc --version   # 应输出 >= 1.85.0
     ```

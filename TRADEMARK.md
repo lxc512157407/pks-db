@@ -77,7 +77,7 @@ PKS-DB名称、Logo、及相关标识是PKS-DB项目团队的注册商标。
 **署名要求**（Attribution Requirements）：
 - ✅ **必须包含声明**："PKS-DB是PKS-DB项目团队的商标"
 - ✅ **必须链接官网**：https://pks-db.org
-- ✅ **必须保留License**：MIT License声明
+- ✅ **必须保留License**：Apache License 2.0 声明
 
 ---
 

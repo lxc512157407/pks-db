@@ -22,13 +22,13 @@
 在提问之前，请先搜索以下资源，可能你的问题已经有了解答：
 
 - 📖 **[官方文档](https://pointend.dev/pks-db)** - 完整的使用指南和 API 参考
-- 🔍 **[FAQ](https://gitee.com/lxc.com/pks-db/blob/master/docs/faq.md)** - 常见问题解答
-- 📝 **[GitHub Issues](https://gitee.com/lxc.com/pks-db/issues)** - 搜索是否已有类似问题
-- 💬 **[GitHub Discussions](https://gitee.com/lxc.com/pks-db/discussions)** - 社区讨论记录
+- 🔍 **[FAQ](https://github.com/lxc512157407/pks-db/blob/master/docs/faq.md)** - 常见问题解答
+- 📝 **[GitHub Issues](https://github.com/lxc512157407/pks-db/issues)** - 搜索是否已有类似问题
+- 💬 **[GitHub Discussions](https://github.com/lxc512157407/pks-db/discussions)** - 社区讨论记录
 
 ### 2. 检查版本兼容性
 - 确认你使用的是最新的稳定版本
-- 查看 [CHANGELOG.md](https://gitee.com/lxc.com/pks-db/blob/master/CHANGELOG.md) 了解版本变更
+- 查看 [CHANGELOG.md](https://github.com/lxc512157407/pks-db/blob/master/CHANGELOG.md) 了解版本变更
 
 ---
 
@@ -195,7 +195,7 @@ Discussions 用于以下场景，**不应该创建 Issue**：
 
 如果你想为 PKS-DB 贡献代码，以下资源可以帮助你：
 
-- 📖 [CONTRIBUTING.md](https://gitee.com/lxc.com/pks-db/blob/master/CONTRIBUTING.md) - 完整的贡献指南
+- 📖 [CONTRIBUTING.md](https://github.com/lxc512157407/pks-db/blob/master/CONTRIBUTING.md) - 完整的贡献指南
 - 🏷️ **good first issue** 标签 - 适合新手的入门任务
 - 🏷️ **help wanted** 标签 - 需要社区帮助的任务
 
@@ -234,10 +234,10 @@ Discussions 用于以下场景，**不应该创建 Issue**：
 
 ## 📖 延伸阅读
 
-- [CONTRIBUTING.md](https://gitee.com/lxc.com/pks-db/blob/master/CONTRIBUTING.md) - 贡献指南
-- [CODE_OF_CONDUCT.md](https://gitee.com/lxc.com/pks-db/blob/master/docs/CODE_OF_CONDUCT.md) - 行为准则
-- [SECURITY.md](https://gitee.com/lxc.com/pks-db/blob/master/docs/SECURITY.md) - 安全政策
-- [FAQ.md](https://gitee.com/lxc.com/pks-db/blob/master/docs/faq.md) - 常见问题
+- [CONTRIBUTING.md](https://github.com/lxc512157407/pks-db/blob/master/CONTRIBUTING.md) - 贡献指南
+- [CODE_OF_CONDUCT.md](https://github.com/lxc512157407/pks-db/blob/master/CODE_OF_CONDUCT.md) - 行为准则
+- [SECURITY.md](https://github.com/lxc512157407/pks-db/blob/master/SECURITY.md) - 安全政策
+- [FAQ.md](https://github.com/lxc512157407/pks-db/blob/master/FAQ.md) - 常见问题
 
 ---
 

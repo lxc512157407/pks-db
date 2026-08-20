@@ -488,7 +488,7 @@ PKS-DB 是纯 Rust 编写的嵌入式数据库，核心特点是零 SQL 开销�
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
 # Clone 仓库
-git clone https://gitee.com/lxc.com/pks-db.git
+git clone https://github.com/lxc512157407/pks-db.git
 cd pks-db
 
 # rust-toolchain.toml 会自动选择 stable + clippy + rustfmt
@@ -674,7 +674,7 @@ PKS-DB 是纯 Rust 编写的嵌入式数据库，核心特点是零 SQL 开销�
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
 # Clone 仓库
-git clone https://gitee.com/lxc.com/pks-db.git
+git clone https://github.com/lxc512157407/pks-db.git
 cd pks-db
 
 # rust-toolchain.toml 会自动选择 stable + clippy + rustfmt

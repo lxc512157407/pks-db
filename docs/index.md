@@ -351,7 +351,7 @@ AI Agent 只需要理解 9 个操作，就能驱动 60+ 个底层引擎：
 ## 快速开始
 
 ```bash
-git clone https://gitee.com/lxc.com/pks-db.git
+git clone https://github.com/lxc512157407/pks-db.git
 cd pks-db
 cargo build --release
 

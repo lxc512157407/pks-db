@@ -11,7 +11,7 @@
   <img src="https://img.shields.io/badge/storage-PaxBackend%20(PAX%20%E5%88%97%E5%AD%98)-purple" alt="PaxBackend">
   <img src="https://img.shields.io/badge/crypto-SM2%2FSM3%2FSM4%2FSM9%20%E5%9B%BD%E5%AF%86-red" alt="国密">
   <img src="https://img.shields.io/badge/consensus-Multi--Raft-cyan" alt="Multi-Raft">
-  <img src="https://img.shields.io/badge/version-v0.9.0-blueviolet" alt="Version">
+  <img src="https://img.shields.io/crates/v/pks-db?color=blueviolet" alt="Version">
 </p>
 
 ---

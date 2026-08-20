@@ -355,6 +355,21 @@ jobs:
         run: cargo test --test grpc_e2e_tests ${{ matrix.cargo-flags }}
 
   # ──────────────────────────────────────────────────────────────────────
+  # 耐久性压力轻量 per-PR 守护（Layer 4.1 db_stress 单轮 flush）
+  # 全量 db_stress（多轮 flush + crash）保留 nightly，per-PR 只跑核心不变量
+  # ──────────────────────────────────────────────────────────────────────
+  db_stress_quick:
+    name: db_stress Quick (单轮 flush 耐久性)
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run db_stress quick (单轮 flush, 64 cases)
+        run: cargo test --test db_stress prop_flush_persists_all_accepted_ops -- --test-threads=2
+
+  # ──────────────────────────────────────────────────────────────────────
   # ARM64 信创交叉编译验证
   # 信创场景（鲲鹏/飞腾）使用 aarch64 架构，必须保证国密 + 核心功能可编译。
   # 只做 cargo check（交叉跑测试需 QEMU，太慢；编译通过即验证类型正确性）。

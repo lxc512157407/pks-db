@@ -16,10 +16,10 @@ when = "always"
 width = 100
 
 [source.crates-io]
-replace-with = "rsproxy-sparse"
+replace-with = "tuna"
 
-[source.rsproxy-sparse]
-registry = "sparse+https://rsproxy.cn/index/"
+[source.tuna]
+registry = "sparse+https://mirrors.tuna.tsinghua.edu.cn/crates.io-index/"
 
 [net]
 retry = 10

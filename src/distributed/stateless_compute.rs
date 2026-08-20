@@ -216,6 +216,8 @@ pub struct StatelessComputeNode {
     compute_cache: Option<crate::distributed::compute_cache::ComputeNodeCache>,
     /// 集群扩缩容管理器（可选，用于自动注册 + 心跳 + 服务发现）
     cluster_scaler: Option<Arc<ClusterScaler>>,
+    /// 对外服务地址；未配置时不向 ClusterScaler 注册伪造地址。
+    rpc_addr: Option<std::net::SocketAddr>,
     /// 最后应用的 LSN（用于崩溃恢复时的增量重放）
     last_applied_lsn: std::sync::atomic::AtomicU64,
     /// 是否正在运行
@@ -238,6 +240,7 @@ impl StatelessComputeNode {
             local_cache: None,
             compute_cache: None,
             cluster_scaler: None,
+            rpc_addr: None,
             last_applied_lsn: std::sync::atomic::AtomicU64::new(0),
             running: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
@@ -266,6 +269,12 @@ impl StatelessComputeNode {
     /// Phase 2a: 注入集群扩缩容管理器（用于自动注册 + 心跳 + 服务发现）。
     pub fn with_cluster_scaler(mut self, scaler: Arc<ClusterScaler>) -> Self {
         self.cluster_scaler = Some(scaler);
+        self
+    }
+
+    /// 设置计算节点对外服务地址，用于服务发现和自动扩缩容注册。
+    pub fn with_rpc_addr(mut self, addr: std::net::SocketAddr) -> Self {
+        self.rpc_addr = Some(addr);
         self
     }
 
@@ -328,13 +337,10 @@ impl StatelessComputeNode {
         }
 
         // Phase 2a: 启动成功后注册到 ClusterScaler + 后台心跳线程
-        if let Some(ref scaler) = self.cluster_scaler {
+        if let (Some(scaler), Some(rpc_addr)) = (&self.cluster_scaler, self.rpc_addr) {
             let node_id = self.node_id;
             // 构造 ComputeNodeDesc 并注册
-            let desc = crate::distributed::scaler::ComputeNodeDesc::new(
-                node_id,
-                std::net::SocketAddr::from(([127, 0, 0, 1], 8080)), // TODO: 从配置读取实际 RPC 地址
-            );
+            let desc = crate::distributed::scaler::ComputeNodeDesc::new(node_id, rpc_addr);
             scaler.register(desc);
             let _ = scaler.mark_serving(node_id);
             tracing::info!(node_id = ?node_id, "计算节点已注册到 ClusterScaler");

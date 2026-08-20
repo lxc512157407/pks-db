@@ -881,6 +881,7 @@ impl DsqpExecutor {
         table: &str,
         key: i64,
         mut values: HashMap<String, Value>,
+        ttl_secs: Option<u64>,
     ) -> crate::error::PksResult<()> {
         if crate::auth::has_owner_field(
             &self
@@ -895,7 +896,11 @@ impl DsqpExecutor {
         let tw = ws.entry(txn_id.to_string()).or_default();
         tw.table_mut(table).pending.insert(
             key,
-            super::write_buffer::PendingWrite::Insert { key, values },
+            super::write_buffer::PendingWrite::Insert {
+                key,
+                values,
+                ttl_secs,
+            },
         );
         Ok(())
     }

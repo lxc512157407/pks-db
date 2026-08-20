@@ -13,7 +13,7 @@ Python SDK 依赖 Rust 编译的动态库，首先需要构建：
 
 ```bash
 # 克隆仓库
-git clone https://gitee.com/lxc.com/pks-db.git
+git clone https://github.com/lxc512157407/pks-db.git
 cd pks-db
 
 # 编译 Release 版本（生成动态库）

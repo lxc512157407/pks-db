@@ -422,21 +422,23 @@ PKS-DB 通过 Cargo Features 控制可选功能：
 
 ```toml
 [dependencies]
-pks-db = { version = "0.8", features = ["gpu", "http-server", "metrics"] }
+pks-db = { version = "0.8", features = ["gpu", "http-server"] }
 ```
+
+Note: `metrics` is not a Cargo feature. Metrics are exposed through the built-in DSQP/MCP interfaces. The `full` feature enables only `http-server`, `remote-embed`, and `sec-xinchuang`; it is not an alias for every optional feature.
 
 | Feature | 默认 | 说明 |
 |:---|:---|:---|
 | `default` | ✅ | 包含 `gpu` |
 | `gpu` | ✅ | GPU 加速（Vulkan/ash），加速向量距离计算 |
 | `http-server` | ❌ | 内嵌 HTTP 服务器，提供 REST API |
-| `metrics` | ❌ | Prometheus 指标导出 |
+| `metrics` | ❌ | 已移除；指标通过内置 DSQP/MCP 接口提供 |
 | `remote-embed` | ❌ | 远程 Embedding API 调用（reqwest） |
-| `full` | ❌ | 启用所有可选功能（metrics + http-server + remote-embed） |
+| `full` | ❌ | 启用 `http-server`、`remote-embed`、`sec-xinchuang` |
 
 !!! tip "按需启用"
     - **嵌入式场景**：默认配置即可，GPU 加速已内置。
-    - **微服务场景**：启用 `http-server` + `metrics`。
+    - **微服务场景**：启用 `http-server`；指标通过 `/metrics` 和管理接口提供。
     - **RAG 场景**：启用 `remote-embed` 调用外部 Embedding 模型。
 
 ### 构建命令

@@ -506,6 +506,12 @@ impl PksDbBuilder {
         #[cfg(feature = "distributed")]
         let multi_user = self.unified_hooks || self.cluster_config.is_some();
         #[cfg(feature = "distributed")]
+        let compute_rpc_addr = self
+            .cluster_config
+            .as_ref()
+            .and_then(|config| config.nodes.iter().find(|n| n.id == config.local_id))
+            .map(|node| node.rpc_addr);
+        #[cfg(feature = "distributed")]
         let (runtime_opt, wrapped_storage): (
             Option<Arc<crate::distributed::runtime::DistributedRuntime>>,
             Arc<dyn StorageBackend>,
@@ -529,7 +535,7 @@ impl PksDbBuilder {
             Arc<crate::distributed::stateless_compute::StatelessComputeNode>,
         > = if self.stateless_mode {
             // 用 StatelessComputeNode 的 storage_backend()（RemoteShardBackend）覆盖 local_storage
-            let node = self.build_compute_node();
+            let node = self.build_compute_node(compute_rpc_addr);
             if node.is_some() {
                 let _ = local_storage; // 原 EmptyStorageBackend 已在 node 内部重建
             }
@@ -679,6 +685,7 @@ impl PksDbBuilder {
     #[cfg(feature = "distributed")]
     fn build_compute_node(
         &mut self,
+        rpc_addr: Option<std::net::SocketAddr>,
     ) -> Option<Arc<crate::distributed::stateless_compute::StatelessComputeNode>> {
         let (rpc, router) = match (self.rpc_client.take(), self.shard_router.take()) {
             (Some(rpc), Some(router)) => (rpc, router),
@@ -703,6 +710,9 @@ impl PksDbBuilder {
         let mut node = crate::distributed::stateless_compute::StatelessComputeNode::new(
             node_id, wal, rpc, router,
         );
+        if let Some(addr) = rpc_addr {
+            node = node.with_rpc_addr(addr);
+        }
         // Phase 1b: 按 builder 配置注入 ComputeNodeCache（capacity=0 时禁用）
         if self.compute_cache_capacity > 0 {
             node =

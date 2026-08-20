@@ -164,7 +164,7 @@ PKS-DB 是一款专为 AI Agent 设计的原生嵌入式数据库。它通过 **
 
 ## 🤝 社区
 
-- **问题反馈**：[GitHub Issues](https://gitee.com/lxc.com/pks-db/issues)
+- **问题反馈**：[GitHub Issues](https://github.com/lxc512157407/pks-db/issues)
 - **讨论交流**：GitHub Discussions
 - **贡献代码**：查看 [贡献指南](../CONTRIBUTING.md) 和 [文档治理标准](DOCS_STANDARD.md)
 
