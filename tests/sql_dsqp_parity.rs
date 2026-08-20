@@ -20,7 +20,7 @@ use pks_db::protocol::{DsqpOperation, DsqpRequest, DsqpResponse};
 use pks_db::PksDb;
 use proptest::prelude::*;
 use serde_json::json;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 // ═══════════════════════════════════════════════════════════════════════════════
 //  测试表定义（与 dsqp_meta_fuzz.rs 同构，但独立避免耦合）
@@ -59,10 +59,7 @@ fn kv_entity() -> EntityDef {
                 max_length: None,
             },
         ],
-        relations: std::collections::HashMap::new(),
-        mode: Default::default(),
-        description: None,
-        tags: Vec::new(),
+        ..Default::default()
     }
 }
 
@@ -86,10 +83,14 @@ fn exec_via_dsqp(db: &PksDb, sql: &str) -> (Option<DsqpResponse>, String) {
         Ok(req) => req,
         Err(e) => return (None, format!("SQL 转译失败: {}", e)),
     };
-    match db.execute(&req) {
-        Ok(resp) => (Some(resp), String::new()),
-        Err(e) => (None, format!("DSQP 执行失败: {}", e)),
-    }
+    pks_db::auth::principal_context::scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("test")),
+        None,
+        || match db.execute(&req) {
+            Ok(resp) => (Some(resp), String::new()),
+            Err(e) => (None, format!("DSQP 执行失败: {}", e)),
+        },
+    )
 }
 
 /// 从 DsqpResponse 提取主键集合（用于比对）。
@@ -261,21 +262,31 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
     /// 随机等值 SELECT：两路径行数 + 主键集合必须一致。
+    /// 共享一个引擎实例（逐 case 新建会在单进程累积数百实例 → Windows fail-fast）。
     #[test]
     fn prop_select_parity(sql in arb_select_sql()) {
-        let db = PksDb::open_memory().expect("open_memory");
-        let _ = db.create_table(kv_entity());
-
-        // 预埋 3 行数据
-        for id in 0i64..3 {
-            let req = DsqpRequest {
-                operation: DsqpOperation::Insert,
-                table: TABLE.to_string(),
-                data: json!({"id": id, "val": id * 10}),
-                ..Default::default()
-            };
-            let _ = db.execute(&req);
-        }
+        static DB: std::sync::OnceLock<PksDb> = std::sync::OnceLock::new();
+        let db = DB.get_or_init(|| {
+            let db = PksDb::open_memory().expect("open_memory");
+            let _ = db.create_table(kv_entity());
+            // 预埋 3 行数据（幂等：重复 case 下主键已存在则忽略）
+            pks_db::auth::principal_context::scope_with_auth_sync(
+                Some(pks_db::auth::Principal::super_admin("test")),
+                None,
+                || {
+                    for id in 0i64..3 {
+                        let req = DsqpRequest {
+                            operation: DsqpOperation::Insert,
+                            table: TABLE.to_string(),
+                            data: json!({"id": id, "val": id * 10}),
+                            ..Default::default()
+                        };
+                        let _ = db.execute(&req);
+                    }
+                },
+            );
+            db
+        });
 
         let (dsqp_resp, dsqp_err) = exec_via_dsqp(&db, sql);
         prop_assert!(dsqp_resp.is_some(), "DSQP 路径失败: {}", dsqp_err);

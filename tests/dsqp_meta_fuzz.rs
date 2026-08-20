@@ -17,16 +17,27 @@
 
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpOperation, DsqpRequest};
+use pks_db::protocol::{AggregateField, AggregateFunction, AggregateSpec, DsqpOperation, DsqpRequest};
 use proptest::prelude::*;
 use serde_json::json;
-use std::collections::HashMap;
+use std::sync::OnceLock;
 
 // ═══════════════════════════════════════════════════════════════════════════════
 //  基础设施：建表 + 安全执行 + 常用实体
 // ═══════════════════════════════════════════════════════════════════════════════
 
 const TABLE: &str = "_dsqp_proptest";
+
+/// 每个测试族共享一个引擎实例（OnceLock）。
+///
+/// 逐 case 新建 `PksDb::open_memory()` 会在单进程累积上千个引擎实例
+/// （后台线程/arena），实测 ~512 个时 Windows fail-fast（0xC0000409）。
+/// case 间状态累积对 fuzz oracle（不 panic + 行数上限）是安全的：
+/// id 空间 0..64，任何时刻表内 ≤64 行，远低于 1000/200 上限。
+fn shared_db() -> &'static PksDb {
+    static DB: OnceLock<PksDb> = OnceLock::new();
+    DB.get_or_init(|| PksDb::open_memory().expect("open_memory"))
+}
 
 fn kv_entity() -> EntityDef {
     EntityDef {
@@ -59,10 +70,7 @@ fn kv_entity() -> EntityDef {
                 max_length: None,
             },
         ],
-        relations: HashMap::new(),
-        mode: Default::default(),
-        description: None,
-        tags: Vec::new(),
+        ..Default::default()
     }
 }
 
@@ -82,7 +90,18 @@ fn run_dsqp_safe(db: &PksDb, mut req: DsqpRequest) -> pks_db::error::PksResult<p
         }
         _ => {}
     }
-    db.execute(&req)
+    pks_db::auth::principal_context::scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("test")),
+        None,
+        || db.execute(&req),
+    )
+}
+
+/// 共享引擎实例下，Insert/BulkInsert 撞已存在主键返回重复键校验错——
+/// 这是引擎的正确反应（fuzz 只要求不 panic），不算失败。
+fn is_expected_conflict(op: &DsqpOperation, err: &pks_db::error::PksError) -> bool {
+    matches!(op, DsqpOperation::Insert | DsqpOperation::BulkInsert)
+        && err.to_string().contains("already exists")
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -90,7 +109,11 @@ fn run_dsqp_safe(db: &PksDb, mut req: DsqpRequest) -> pks_db::error::PksResult<p
 // ═══════════════════════════════════════════════════════════════════════════════
 
 /// 基础 CRUD 四件套（默认 feature 即可）。
+///
+/// Upsert/Update 的约定（与 db_stress.rs / MCP build_request_v2 一致）：
+/// filters 定位已有行、data 放新值。Upsert 空 filters 恒走 insert 分支会撞 PK。
 fn arb_crud() -> impl Strategy<Value = DsqpRequest> {
+    use std::collections::HashMap;
     prop_oneof![
         (0i64..64, 0i64..10_000).prop_map(|(id, val)| DsqpRequest {
             operation: DsqpOperation::Insert,
@@ -102,18 +125,20 @@ fn arb_crud() -> impl Strategy<Value = DsqpRequest> {
             operation: DsqpOperation::Upsert,
             table: TABLE.to_string(),
             data: json!({"id": id, "val": val}),
+            filters: HashMap::from([("id".to_string(), json!(id))]),
             ..Default::default()
         }),
         (0i64..64, 0i64..10_000).prop_map(|(id, val)| DsqpRequest {
             operation: DsqpOperation::Update,
             table: TABLE.to_string(),
-            data: json!({"id": id, "val": val}),
+            data: json!({"val": val}),
+            filters: HashMap::from([("id".to_string(), json!(id))]),
             ..Default::default()
         }),
         (0i64..64).prop_map(|id| DsqpRequest {
             operation: DsqpOperation::Delete,
             table: TABLE.to_string(),
-            data: json!({"id": id}),
+            filters: HashMap::from([("id".to_string(), json!(id))]),
             ..Default::default()
         }),
     ]
@@ -134,29 +159,44 @@ fn arb_bulk() -> impl Strategy<Value = DsqpRequest> {
 
 /// Aggregate：COUNT / SUM / AVG 简单聚合。
 fn arb_aggregate() -> impl Strategy<Value = DsqpRequest> {
+    use std::collections::HashMap;
     prop_oneof![
         Just(DsqpRequest {
             operation: DsqpOperation::Aggregate,
             table: TABLE.to_string(),
             data: json!({"func": "count", "field": "val"}),
+            aggregate: Some(AggregateSpec {
+                aggregates: vec![AggregateField {
+                    function: AggregateFunction::Count,
+                    field: Some("val".to_string()),
+                    alias: None,
+                }],
+                group_by: vec![],
+                having: HashMap::new(),
+            }),
             ..Default::default()
         }),
         Just(DsqpRequest {
             operation: DsqpOperation::Aggregate,
             table: TABLE.to_string(),
             data: json!({"func": "sum", "field": "val"}),
+            aggregate: Some(AggregateSpec {
+                aggregates: vec![AggregateField {
+                    function: AggregateFunction::Sum,
+                    field: Some("val".to_string()),
+                    alias: None,
+                }],
+                group_by: vec![],
+                having: HashMap::new(),
+            }),
             ..Default::default()
         }),
     ]
 }
 
-/// 事务：Begin / Commit / Rollback（无参数）。
+/// 事务：Begin（Commit/Rollback 需前置 Begin 返回的 txn_id，proptest 单次不可达）。
 fn arb_txn() -> impl Strategy<Value = DsqpRequest> {
-    prop_oneof![
-        Just(DsqpRequest { operation: DsqpOperation::Begin, ..Default::default() }),
-        Just(DsqpRequest { operation: DsqpOperation::Commit, ..Default::default() }),
-        Just(DsqpRequest { operation: DsqpOperation::Rollback, ..Default::default() }),
-    ]
+    Just(DsqpRequest { operation: DsqpOperation::Begin, ..Default::default() })
 }
 
 /// Select：带或不带简单 filter。
@@ -195,19 +235,19 @@ fn arb_graph() -> impl Strategy<Value = DsqpRequest> {
         Just(DsqpRequest {
             operation: DsqpOperation::GraphQueryDegree,
             table: TABLE.to_string(),
-            data: json!({"node_id": 0}),
+            node: Some("0".to_string()),
             ..Default::default()
         }),
         Just(DsqpRequest {
             operation: DsqpOperation::GraphTopNodes,
             table: TABLE.to_string(),
-            data: json!({"n": 5}),
+            top_k: Some(5),
             ..Default::default()
         }),
         Just(DsqpRequest {
             operation: DsqpOperation::GraphMatch,
             table: TABLE.to_string(),
-            data: json!({"pattern": {}}),
+            query_text: Some("MATCH (a) RETURN a".to_string()),
             ..Default::default()
         }),
     ]
@@ -259,7 +299,7 @@ fn check_response_safe(
     resp: &pks_db::protocol::DsqpResponse,
 ) -> proptest::test_runner::TestCaseResult {
     if resp.error.as_ref().map_or(false, |e| e.contains("TableNotFound")) {
-        return Err(proptest::test_runner::TestError::fail(format!(
+        return Err(proptest::test_runner::TestCaseError::fail(format!(
             "{:?} 返回 TableNotFound（表未创建成功）",
             op
         )));
@@ -268,7 +308,7 @@ fn check_response_safe(
         DsqpOperation::Select => {
             let n = resp.data.len();
             if n > 1000 {
-                return Err(proptest::test_runner::TestError::fail(format!(
+                return Err(proptest::test_runner::TestCaseError::fail(format!(
                     "Select 返回 {} 行（超 1000，疑似笛卡尔积或未过滤全表）",
                     n
                 )));
@@ -276,7 +316,7 @@ fn check_response_safe(
         }
         DsqpOperation::VectorSearch => {
             if resp.data.len() > 128 {
-                return Err(proptest::test_runner::TestError::fail(format!(
+                return Err(proptest::test_runner::TestCaseError::fail(format!(
                     "VectorSearch 返回 {} 条（未按 top_k 截断）",
                     resp.data.len()
                 )));
@@ -286,7 +326,7 @@ fn check_response_safe(
         | DsqpOperation::GraphTopNodes
         | DsqpOperation::GraphMatch => {
             if resp.data.len() > 200 {
-                return Err(proptest::test_runner::TestError::fail(format!(
+                return Err(proptest::test_runner::TestCaseError::fail(format!(
                     "{:?} 返回 {} 条（图结果异常膨胀）",
                     op,
                     resp.data.len()
@@ -295,7 +335,7 @@ fn check_response_safe(
         }
         DsqpOperation::BulkInsert | DsqpOperation::BulkUpsert => {
             if resp.data.len() > 100 {
-                return Err(proptest::test_runner::TestError::fail(format!(
+                return Err(proptest::test_runner::TestCaseError::fail(format!(
                     "Bulk 返回 {} 条（疑似重复插入）",
                     resp.data.len()
                 )));
@@ -313,34 +353,36 @@ fn check_response_safe(
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
 
-    /// 1. CRUD 四件套 + Bulk + Aggregate + 事务
+    /// 1. CRUD 四件套（共享实例下 Insert 撞主键属预期冲突）
     #[test]
     fn prop_crud_ops(req in arb_crud()) {
-        let db = PksDb::open_memory().expect("open_memory");
+        let db = shared_db();
         let resp = run_dsqp_safe(&db, req.clone());
-        prop_assert!(resp.is_ok(), "{:?} 执行失败：{:?}", req.operation, resp.err());
-        if let Ok(r) = resp { check_response_safe(&req.operation, r)?; }
+        prop_assert!(resp.is_ok() || resp.as_ref().is_err_and(|e| is_expected_conflict(&req.operation, e)),
+            "{:?} 执行失败：{:?}", req.operation, resp.err());
+        if let Ok(r) = resp { check_response_safe(&req.operation, &r)?; }
     }
 
     #[test]
     fn prop_bulk_ops(req in arb_bulk()) {
-        let db = PksDb::open_memory().expect("open_memory");
+        let db = shared_db();
         let resp = run_dsqp_safe(&db, req.clone());
-        prop_assert!(resp.is_ok(), "{:?} 执行失败：{:?}", req.operation, resp.err());
-        if let Ok(r) = resp { check_response_safe(&req.operation, r)?; }
+        prop_assert!(resp.is_ok() || resp.as_ref().is_err_and(|e| is_expected_conflict(&req.operation, e)),
+            "{:?} 执行失败：{:?}", req.operation, resp.err());
+        if let Ok(r) = resp { check_response_safe(&req.operation, &r)?; }
     }
 
     #[test]
     fn prop_aggregate_ops(req in arb_aggregate()) {
-        let db = PksDb::open_memory().expect("open_memory");
+        let db = shared_db();
         let resp = run_dsqp_safe(&db, req.clone());
         prop_assert!(resp.is_ok(), "{:?} 执行失败：{:?}", req.operation, resp.err());
-        if let Ok(r) = resp { check_response_safe(&req.operation, r)?; }
+        if let Ok(r) = resp { check_response_safe(&req.operation, &r)?; }
     }
 
     #[test]
     fn prop_txn_ops(req in arb_txn()) {
-        let db = PksDb::open_memory().expect("open_memory");
+        let db = shared_db();
         let resp = run_dsqp_safe(&db, req.clone());
         prop_assert!(resp.is_ok(), "{:?} 执行失败：{:?}", req.operation, resp.err());
     }
@@ -348,7 +390,7 @@ proptest! {
     /// 2. Select（全表 / 主键过滤）
     #[test]
     fn prop_select_ops(req in arb_select()) {
-        let db = PksDb::open_memory().expect("open_memory");
+        let db = shared_db();
         // 先插几条保证非空
         for id in 0i64..4 {
             let _ = run_dsqp_safe(&db, DsqpRequest {
@@ -360,49 +402,49 @@ proptest! {
         }
         let resp = run_dsqp_safe(&db, req.clone());
         prop_assert!(resp.is_ok(), "{:?} 执行失败：{:?}", req.operation, resp.err());
-        if let Ok(r) = resp { check_response_safe(&req.operation, r)?; }
+        if let Ok(r) = resp { check_response_safe(&req.operation, &r)?; }
     }
 
     /// 3. 向量搜索（vector-search feature）
     #[cfg(feature = "vector-search")]
     #[test]
     fn prop_vector_search(req in arb_vector_search()) {
-        let db = PksDb::open_memory().expect("open_memory");
+        let db = shared_db();
         let resp = run_dsqp_safe(&db, req.clone());
         // 向量库可能为空 → 允许空结果，但不允许 panic / TableNotFound
         prop_assert!(resp.is_ok(), "{:?} 执行失败：{:?}", req.operation, resp.err());
-        if let Ok(r) = resp { check_response_safe(&req.operation, r)?; }
+        if let Ok(r) = resp { check_response_safe(&req.operation, &r)?; }
     }
 
     /// 4. 图查询（graph feature）
     #[cfg(feature = "graph")]
     #[test]
     fn prop_graph_ops(req in arb_graph()) {
-        let db = PksDb::open_memory().expect("open_memory");
+        let db = shared_db();
         let resp = run_dsqp_safe(&db, req.clone());
         prop_assert!(resp.is_ok(), "{:?} 执行失败：{:?}", req.operation, resp.err());
-        if let Ok(r) = resp { check_response_safe(&req.operation, r)?; }
+        if let Ok(r) = resp { check_response_safe(&req.operation, &r)?; }
     }
 
     /// 5. 知识图谱（graph feature）
     #[cfg(feature = "graph")]
     #[test]
     fn prop_kg_ops(req in arb_kg()) {
-        let db = PksDb::open_memory().expect("open_memory");
+        let db = shared_db();
         let resp = run_dsqp_safe(&db, req.clone());
         prop_assert!(resp.is_ok(), "{:?} 执行失败：{:?}", req.operation, resp.err());
-        if let Ok(r) = resp { check_response_safe(&req.operation, r)?; }
+        if let Ok(r) = resp { check_response_safe(&req.operation, &r)?; }
     }
 
     /// 6. 列存操作（sql-full feature）
     #[cfg(feature = "sql-full")]
     #[test]
     fn prop_columnar_ops(req in arb_columnar()) {
-        let db = PksDb::open_memory().expect("open_memory");
+        let db = shared_db();
         let resp = run_dsqp_safe(&db, req.clone());
         // ColumnarScan 在无列存表时可能返回空或错误，不 panic 即可
         prop_assert!(resp.is_ok() || resp.as_ref().unwrap_err().to_string().contains("not found") == false,
             "{:?} 执行失败：{:?}", req.operation, resp.err());
-        if let Ok(r) = resp { check_response_safe(&req.operation, r)?; }
+        if let Ok(r) = resp { check_response_safe(&req.operation, &r)?; }
     }
 }
