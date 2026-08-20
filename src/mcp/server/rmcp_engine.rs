@@ -3,6 +3,13 @@
 //! 本模块在 `mcp-sdk` feature 开启时提供 rmcp Tower service 挂载点；
 //! feature 关闭时完全不编译，现有自研引擎继续服务。
 //!
+//! # 当前状态：Spike 骨架（58 行）
+//!
+//! - `serve_rmcp()` 返回 `None`，调用方 fallback 到自研 `serve()`
+//! - 无实际 Tower service 构造、无协议解析、无工具分发
+//! - 若 Wave A 验证通过，此文件将被完整实现替换；若验证失败，应降级为
+//!   `examples/rmcp_spike/` 或从 `src/` 移除，避免骨架代码混入主树
+//!
 //! # 架构位置
 //!
 //! ```text

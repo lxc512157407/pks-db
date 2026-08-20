@@ -9,8 +9,9 @@
 /// - Debug 输出完整结构（含 source 因果链）
 ///
 /// B64 设计决策（铁律 19 审查结论）：
-/// - `StorageError(String)` 等 String 变体是叶子错误——底层错误信息已通过
-///   `format!("{}", e)` 拍平为人类可读消息，不需要保留 source 对象
+/// - `StorageError(String)` 等 String 变体是叶子错误——当前实现中底层错误
+///   通过 `format!("{}", e)` 拍平为字符串，source 链已丢失。
+///   未来应将常见底层错误（DataFusionError/ArrowError/IoError）升级为 `#[from]` 变体。
 /// - `Io(#[from] std::io::Error)` 等 `#[from]` 变体保留完整 source 链
 /// - 若需保留底层 error 对象的 source 链，应使用 `#[from]` 变体而非 String 变体
 use thiserror::Error;
