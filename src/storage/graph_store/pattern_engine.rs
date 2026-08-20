@@ -369,11 +369,7 @@ impl GraphStore {
                 };
                 self.eval_compare(vid, prop, *op, value)
             }
-            FilterExpr::In {
-                var,
-                prop,
-                values,
-            } => {
+            FilterExpr::In { var, prop, values } => {
                 let vid = match binding.get(var) {
                     Some(&v) => v,
                     None => return false,
@@ -381,9 +377,7 @@ impl GraphStore {
                 // name 特殊处理（映射到 vertex label）
                 if prop == "name" {
                     let label = self.vertex_label(vid).unwrap_or("");
-                    return values
-                        .iter()
-                        .any(|v| v.as_str() == Some(label));
+                    return values.iter().any(|v| v.as_str() == Some(label));
                 }
                 // 通用属性
                 if let Some(col_val) = self.vertex_property(vid, prop) {
@@ -391,11 +385,7 @@ impl GraphStore {
                 }
                 false
             }
-            FilterExpr::Like {
-                var,
-                prop,
-                pattern,
-            } => {
+            FilterExpr::Like { var, prop, pattern } => {
                 let vid = match binding.get(var) {
                     Some(&v) => v,
                     None => return false,
@@ -429,38 +419,38 @@ impl GraphStore {
         };
 
         // 字符串比较
-        if let Some(ref actual) = actual_str {
-            if let Some(expected) = value.as_str() {
-                return match op {
-                    CompareOp::Eq => actual.as_str() == expected,
-                    CompareOp::Ne => actual.as_str() != expected,
-                    CompareOp::Gt => actual.as_str() > expected,
-                    CompareOp::Lt => actual.as_str() < expected,
-                    CompareOp::Ge => actual.as_str() >= expected,
-                    CompareOp::Le => actual.as_str() <= expected,
-                };
-            }
+        if let Some(actual) = actual_str.as_deref()
+            && let Some(expected) = value.as_str()
+        {
+            return match op {
+                CompareOp::Eq => actual == expected,
+                CompareOp::Ne => actual != expected,
+                CompareOp::Gt => actual > expected,
+                CompareOp::Lt => actual < expected,
+                CompareOp::Ge => actual >= expected,
+                CompareOp::Le => actual <= expected,
+            };
         }
 
         // 数值比较
-        if prop != "name" {
-            if let Some(col_val) = self.vertex_property(vid, prop) {
-                let actual_f64 = col_val.as_f64();
-                let expected_f64 = match value {
-                    super::pattern::PropValue::Int(i) => Some(*i as f64),
-                    super::pattern::PropValue::Float(f) => Some(*f),
-                    _ => None,
+        if prop != "name"
+            && let Some(col_val) = self.vertex_property(vid, prop)
+        {
+            let actual_f64 = col_val.as_f64();
+            let expected_f64 = match value {
+                super::pattern::PropValue::Int(i) => Some(*i as f64),
+                super::pattern::PropValue::Float(f) => Some(*f),
+                _ => None,
+            };
+            if let (Some(a), Some(b)) = (actual_f64, expected_f64) {
+                return match op {
+                    CompareOp::Eq => (a - b).abs() < f64::EPSILON,
+                    CompareOp::Ne => (a - b).abs() >= f64::EPSILON,
+                    CompareOp::Gt => a > b,
+                    CompareOp::Lt => a < b,
+                    CompareOp::Ge => a >= b,
+                    CompareOp::Le => a <= b,
                 };
-                if let (Some(a), Some(b)) = (actual_f64, expected_f64) {
-                    return match op {
-                        CompareOp::Eq => (a - b).abs() < f64::EPSILON,
-                        CompareOp::Ne => (a - b).abs() >= f64::EPSILON,
-                        CompareOp::Gt => a > b,
-                        CompareOp::Lt => a < b,
-                        CompareOp::Ge => a >= b,
-                        CompareOp::Le => a <= b,
-                    };
-                }
             }
         }
 
@@ -478,7 +468,10 @@ impl GraphStore {
         match prop {
             PropValue::Str(s) => col_val.as_str() == Some(s.as_str()),
             PropValue::Int(i) => col_val.as_i64() == Some(*i),
-            PropValue::Float(f) => col_val.as_f64().map(|v| (v - f).abs() < f64::EPSILON).unwrap_or(false),
+            PropValue::Float(f) => col_val
+                .as_f64()
+                .map(|v| (v - f).abs() < f64::EPSILON)
+                .unwrap_or(false),
             PropValue::Bool(b) => col_val.as_bool() == Some(*b),
         }
     }

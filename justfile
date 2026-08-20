@@ -34,6 +34,18 @@ check:
 test:
     cargo test --all-targets
 
+# 快速测试（release-fast 档：无 LTO、16 codegen-units、增量编译，编译远快于 release）
+test-fast *ARGS:
+    cargo test --profile release-fast {{ARGS}}
+
+# 600K 行三层扫描诊断（tiered 修复对账工具，输出三方对账+分层计时）
+diag:
+    cargo test --profile release-fast --features manual-bench,sql-full --test scan_timing_diagnosis -- --nocapture
+
+# 全 feature 全 target 编译检查（check 版，避免链接期内存峰值；验证门控完整性）
+check-all:
+    cargo check --all-targets --all-features
+
 # 文件长度检查（铁律 2：核心≤400/数据结构≤600）
 check-len:
     bash scripts/check-file-length.sh

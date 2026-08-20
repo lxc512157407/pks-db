@@ -6,10 +6,10 @@ TEMP = "D:/pks-cache/pks-db/tmp"
 TMP = "D:/pks-cache/pks-db/tmp"
 
 [target.x86_64-pc-windows-msvc]
-# 临时验证用 VS18 Insiders（AGENTS.md 编译验证门）
-linker = "C:/Program Files/Microsoft Visual Studio/18/Insiders/VC/Tools/MSVC/14.51.36231/bin/Hostx64/x64/link.exe"
-# 占位：VS2022 Community 路径实际不存在（验证后还原到此行）
+# VS2022 Community 路径为占位（实际不存在）。编译验证时临时换 VS18 Insiders，
+# 验证完还原回本占位行（AGENTS.md 工作纪律）。
 # linker = "C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Tools/MSVC/14.42.34433/bin/Hostx64/x64/link.exe"
+linker = "C:/Program Files/Microsoft Visual Studio/18/Insiders/VC/Tools/MSVC/14.51.36231/bin/Hostx64/x64/link.exe"
 
 [term.progress]
 when = "always"

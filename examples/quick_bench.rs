@@ -1,4 +1,5 @@
 // 简化的多引擎对比测试（直接生成数据）
+#[path = "support/bench_common.rs"]
 mod bench_common;
 use bench_common::{print_comparison, run_hnsw_bench, run_ivf_pq_bench};
 

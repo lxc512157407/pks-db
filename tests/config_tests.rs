@@ -655,6 +655,7 @@ mod override_types {
             tls_min_version: Some("1.3".to_string()),
             actuate_whitelist: Some("127.0.0.1,10.0.0.0/8".to_string()),
             key_zeroize: Some(true),
+            rls_mode: Some("off".to_string()),
         };
         assert_binary_roundtrip(&original);
     }
@@ -1383,6 +1384,7 @@ mod subconfigs {
             tls_min_version: "1.3".to_string(),
             actuate_whitelist: "admin,monitor".to_string(),
             key_zeroize: false,
+            rls_mode: "off".to_string(),
         };
         let json = serde_json::to_string(&original).expect("序列化失败");
         let restored: SecurityConfig = serde_json::from_str(&json).expect("反序列化失败");

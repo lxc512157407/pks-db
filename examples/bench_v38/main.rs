@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use pks_db::storage::vector::{HnswConfig, HnswIndex};
 
-#[path = "bench_v38/tail.rs"]
+#[path = "tail.rs"]
 mod tail;
 
 struct BenchResult {

@@ -10,6 +10,10 @@ readme = "README.md"
 keywords = ["database", "dsqp", "ai-agent", "embedded"]
 categories = ["database", "database-implementations"]
 autobenches = false
+# 构建确定性（2026-08-20 构建瘦身）：bin/example 全部显式注册，新增文件不自动进编译集。
+# bin 共 15 个（src/main.rs + src/cli/main.rs + src/bin/*.rs），example 共 23 个（见下方 [[example]] 段）。
+autobins = false
+autoexamples = false
 
 # docs.rs 文档生成配置：启用所有 feature，生成完整文档
 [package.metadata.docs.rs]
@@ -25,28 +29,35 @@ crate-type = ["rlib", "cdylib"]
 name = "pks-db"
 path = "src/main.rs"
 
+# TPC-H 端到端基准——重型（release 全量数据），仅 manual-bench 时编译。
 [[bin]]
 name = "benchmark"
 path = "src/bin/benchmark.rs"
+required-features = ["manual-bench"]
 
+# 向量检索基准——重型，仅 manual-bench。
 [[bin]]
 name = "bench_vector"
 path = "src/bin/bench_vector.rs"
+required-features = ["manual-bench"]
 
 # Phase 2 路线图：GPU vs CPU vs HNSW 向量检索对比基准，输出可发布 Markdown 报告。
 # 启用 gpu feature 后会调用真实 Vulkan Compute 路径；未启用则仅测 CPU 基线。
 [[bin]]
 name = "bench_gpu_vector"
 path = "src/bin/bench_gpu_vector.rs"
+required-features = ["manual-bench"]
 
 # Phase 2 路线图：多形态内核演示——同一份应用代码，5 种部署形态零修改运行。
 [[bin]]
 name = "demo_multi_form"
 path = "src/bin/demo_multi_form.rs"
 
+# 国密全栈演示——依赖 crypto::sm4，与 sm9_benchmark 同规则：关掉 crypto-gm 后不编译。
 [[bin]]
 name = "demo_crypto_gm"
 path = "src/bin/demo_crypto_gm.rs"
+required-features = ["crypto-gm"]
 
 [[bin]]
 name = "demo_pitr"
@@ -461,12 +472,289 @@ name = "tpch_bench"
 harness = false
 required-features = ["manual-bench", "sql-full"]
 
+# ── examples 显式注册（2026-08-20 构建瘦身，autoexamples=false）────────────
+# 门控规则：密码学→crypto-gm；全文检索→fulltext；重型基准→manual-bench；
+# 轻量通用不门控（test_knowledge_store 被 scripts/run-test-window.ps1 按名引用，必须保持默认可构建）。
+# 2026-08-20 从 src/bin/ 迁入：quick_bench/test_10k/test_multi_engine/test_output/
+# test_real_data/sm4_sbox_bench/sm_crypto_benchmark/bench_v38（+support/bench_common.rs 公共模块）。
+
+# 轻量通用（默认可构建）
+[[example]]
+name = "hello_world"
+path = "examples/hello_world.rs"
+
+[[example]]
+name = "basic_operations"
+path = "examples/basic_operations.rs"
+
+[[example]]
+name = "multi_instance"
+path = "examples/multi_instance.rs"
+
+[[example]]
+name = "p2_optimizations_integration"
+path = "examples/p2_optimizations_integration.rs"
+
+[[example]]
+name = "pax_bitcask_smoke"
+path = "examples/pax_bitcask_smoke.rs"
+
+[[example]]
+name = "vector_search"
+path = "examples/vector_search.rs"
+
+[[example]]
+name = "pattern_cache_benchmark"
+path = "examples/pattern_cache_benchmark.rs"
+
+[[example]]
+name = "plugin_registry_demo"
+path = "examples/plugin_registry_demo/main.rs"
+
+[[example]]
+name = "plugin_template"
+path = "examples/plugin_template/main.rs"
+
+[[example]]
+name = "test_knowledge_store"
+path = "examples/test_knowledge_store.rs"
+
+[[example]]
+name = "test_multi_engine"
+path = "examples/test_multi_engine.rs"
+
+[[example]]
+name = "test_output"
+path = "examples/test_output.rs"
+
+[[example]]
+name = "test_real_data"
+path = "examples/test_real_data.rs"
+
+# 密码学（crypto-gm）
+[[example]]
+name = "calc_sm2_mont"
+path = "examples/calc_sm2_mont.rs"
+required-features = ["crypto-gm"]
+
+[[example]]
+name = "sm2_bmi2_perf"
+path = "examples/sm2_bmi2_perf.rs"
+required-features = ["crypto-gm"]
+
+[[example]]
+name = "sm9_signature"
+path = "examples/sm9_signature.rs"
+required-features = ["crypto-gm"]
+
+[[example]]
+name = "verify_sm2_mont"
+path = "examples/verify_sm2_mont.rs"
+required-features = ["crypto-gm"]
+
+# 全文检索（fulltext）
+[[example]]
+name = "hybrid_search"
+path = "examples/hybrid_search.rs"
+required-features = ["fulltext"]
+
+# 重型基准（manual-bench）
+[[example]]
+name = "quick_bench"
+path = "examples/quick_bench.rs"
+required-features = ["manual-bench"]
+
+[[example]]
+name = "test_10k"
+path = "examples/test_10k.rs"
+required-features = ["manual-bench"]
+
+[[example]]
+name = "bench_v38"
+path = "examples/bench_v38/main.rs"
+required-features = ["manual-bench"]
+
+[[example]]
+name = "sm4_sbox_bench"
+path = "examples/sm4_sbox_bench.rs"
+required-features = ["manual-bench"]
+
+# 国密综合基准（crypto-gm + manual-bench 双门控）
+[[example]]
+name = "sm_crypto_benchmark"
+path = "examples/sm_crypto_benchmark/main.rs"
+required-features = ["crypto-gm", "manual-bench"]
+
+# ── tests/ 重型脚本门控（2026-08-20 构建瘦身）──────────────────────────────
+# 35 个伪装成集成测试的性能脚本/一次性诊断：零断言纯打印、或断言仅为"耗时上限/抽查存在性"。
+# 显式 [[test]] 注册覆盖同名自动发现，默认 cargo test 不再编译它们（535→500 个 test 目标）。
+# 跑法：cargo test --features manual-bench --test <name>（scan_timing_diagnosis 另需 sql-full）。
+# 保留默认集合的标准：断言校验真语义（db_stress 模型对账 / sm9_diag 数学正确性 /
+# crypto_jacobian 曲线运算 / gpu_modmul GPU↔CPU 一致性 / bitcask_debug_test CRUD /
+# round16_debug_null_deser null 语义 / debug_vector_test 向量正确性）。
+# 注意：debug_filter 与 debug_actuate_errors 是 fn main() 脚本（无 #[test]），
+#       默认编译却从不运行——门控后仅按需编译。
+[[test]]
+name = "bench_5m_pax_vs_bitcask"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bench_batch_insert_pax_vs_bitcask"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bench_build_detail"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bench_column_parallel"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bench_column_vs_row"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bench_columnar_25_types"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bench_csv_100m_stress"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bench_csv_5m_multicore"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bench_find_crossover_n"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bench_pax_bitcask_compare"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bench_pax_bitcask_concurrent"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bench_register_profile"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bench_transpose_strategies"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bench_value_path"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bitcask_delete_diag"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "debug_actuate_errors"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "debug_failures"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "debug_filter"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "debug_graph_weight"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "debug_inc_test"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "debug_nan_fix"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "debug_nan_serialization"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "diag_batch_insert"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "float_precision_debug"
+required-features = ["manual-bench"]
+
+# GPU 诊断（8 测试全部 #[ignore]，默认本就不运行，仅省编译）
+[[test]]
+name = "gpu_diag"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "h1_debug_test"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "pax_scan_bench_tests"
+required-features = ["manual-bench"]
+
+# 计时对比断言（binary_rate > json_rate）在低配机上易翻车，属性能断言非正确性
+[[test]]
+name = "quick_perf_test"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "round16_debug_nan"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "round16_debug_null_equals"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "round16_pipeline_condition_debug"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "simple_actuate_debug"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "sm2_gpu_debug"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "zz_debug_h1"
+required-features = ["manual-bench"]
+
+# 600K 行三层扫描诊断（tiered 修复对账工具）——重负载，按需跑
+[[test]]
+name = "scan_timing_diagnosis"
+required-features = ["manual-bench", "sql-full"]
+
 [profile.release]
 opt-level = 3
 lto = true
 codegen-units = 1
 panic = "unwind"
 strip = true
+
+# 快速档（2026-08-20 构建瘦身）：诊断/开发迭代用，牺牲峰值性能换编译速度。
+# inherits release 拿到 opt-level=3/strip，再显式关 LTO、放开 codegen-units、
+# 开增量编译。正式基准/发布仍用默认 release（TPC-H 数字可比性）。
+# 用法：cargo test --profile release-fast --features manual-bench --test <name>
+[profile.release-fast]
+# cargo 要求自定义 profile 显式 inherits（"release- 前缀自动继承 release"
+# 是未稳定提案，1.95 不生效），缺此行所有 cargo 命令直接报错。
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
 
 [profile.dev]
 opt-level = 1

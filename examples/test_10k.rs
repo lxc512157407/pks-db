@@ -1,4 +1,5 @@
 // 基于现有真实数据的多引擎对比测试
+#[path = "support/bench_common.rs"]
 mod bench_common;
 use bench_common::{print_comparison, run_hnsw_bench, run_ivf_pq_bench};
 use std::fs::File;
