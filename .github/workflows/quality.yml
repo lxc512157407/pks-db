@@ -97,7 +97,25 @@ jobs:
           components: miri
 
       - name: Miri test (crypto module only)
-        run: cargo +nightly miri test --lib crypto::
+        run: "cargo +nightly miri test --lib crypto::"
         continue-on-error: true
         env:
           MIRIFLAGS: "-Zmiri-disable-isolation"
+
+  # ── cargo-udeps 未用依赖检测 ──
+  # nightly-only 工具（依赖 -Z unstable-options）。default features 全量编译
+  # 后扫描，列出 Cargo.toml 声明但代码未使用的依赖（供应链瘦身 + 编译时间）。
+  # advisory 起步：先登记存量为 issue 再转 blocking（避免一次红一大片）。
+  udeps:
+    name: Unused Dependencies (cargo-udeps, advisory)
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+      - name: Install cargo-udeps
+        run: cargo install cargo-udeps --locked
+      - name: Detect unused dependencies
+        run: cargo +nightly udeps --all-targets
+        continue-on-error: true
