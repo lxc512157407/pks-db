@@ -273,6 +273,42 @@ cargo build --no-default-features --features "crypto-gm,distributed"
 | 防回归 | 2 | 内置角色护栏 + CLAIM 不变量 lint |
 | Fuzz | 10 | cargo-fuzz targets（bitcask/pax/filter/sql/sm9） |
 
+## 性能基线
+
+### TPC-H（OLAP 查询）
+
+| 指标 | 值 |
+|:---|:---|
+| 数据集 | SF=0.01（600,000 行 lineitem，8 表） |
+| 加载耗时 | 16.7s（DSQP Insert 批 1000） |
+| 查询延迟分布 | 75ms（Q16）~ 1.4s（Q21），中位 **600ms** |
+| 5 表 JOIN | 531~754ms |
+| Decimal128 | 全链路零错误 |
+
+详细 22 查询结果见 [`benches/reports/tpch_report.md`](benches/reports/tpch_report.md)。
+
+### 与顶级数据库对比（公开数据）
+
+| 数据库 | 单查询延迟（SF=0.01~0.1） | 特点 |
+|:---|:---|:---|
+| **DuckDB** | ~5-50ms | 向量化列存原生，进程内零拷贝 |
+| **ClickHouse** | ~10-80ms | 纯列存 + 激进预聚合 |
+| **PostgreSQL** | ~100-500ms | 行存 + 并行 seq scan |
+| **PKS-DB** | 75-1400ms，中位 ~600ms | PAX 列存 + Bitcask 热区 + DataFusion |
+
+> 数据来源：PKS-DB 为实测（2026-08-01, 32核 Windows/x86_64）；DuckDB/PostgreSQL/ClickHouse 为公开 benchmark/官方文档。
+> 完整对比分析见 [`benches/reports/db_comparison_20260801.md`](benches/reports/db_comparison_20260801.md) 和 [`benches/reports/tpch_gap_analysis.md`](benches/reports/tpch_gap_analysis.md)。
+
+### 写入吞吐（内存模式，单线程）
+
+| 场景 | 吞吐 | 对比参照 |
+|:---|---:|:---|
+| 3 列 I64 Typed | **40M rows/s** | PostgreSQL COPY ~100K rows/s（**400x**） |
+| 25 列混合 Typed | **5.5M rows/s** | PostgreSQL COPY ~100K rows/s（**55x**） |
+| 25 列混合 Binary | **2.5M rows/s** | ClickHouse 同步插入 ~1-5M rows/s |
+
+详细多维度基线见 [`benches/reports/baseline.json`](benches/reports/baseline.json)。
+
 ---
 
 ## 项目结构
@@ -332,10 +368,12 @@ pks-db/
 ### 社区 & 贡献
 
 | 文档 | 说明 |
-|------|------|
+|:---|:---|
 | [贡献指南](CONTRIBUTING.md) | 开发环境、代码规范、PR 流程 |
 | [行为准则](CODE_OF_CONDUCT.md) | 社区行为准则 |
 | [安全政策](SECURITY.md) | 漏洞报告与安全声明 |
+| [开发治理](docs/GOVERNANCE.md) | 代码质量门禁 / 测试分层 / 发布节奏 / 安全响应 / 依赖管理 |
+| [审计 SOP](docs/AUDIT-SOP.md) | 代码审核标准 |
 
 ---
 
