@@ -105,6 +105,10 @@ impl crate::executor::DsqpExecutor {
             let prefix = format!("{}::", table);
             bi.retain(|key, _| !key.starts_with(&prefix));
         }
+        // G4 配套：GSI 级联清理。GSI 条目无法按表反查，整体清空（实例级
+        // 缓存，ensure_global_secondary_index 按表标记自动重建）；同时
+        // 清除该表初始化标记，防 drop+recreate 同名表后跳过重建。
+        self.gsi.write().clear_all_for_drop(table);
     }
 
     /// 删除表（DROP TABLE）— 带安全检查

@@ -583,7 +583,20 @@ impl PksDbBuilder {
         #[cfg(feature = "distributed")]
         Self::wire_distributed_post_build(&mut db, runtime_opt, &role_registry)?;
 
+        Self::reload_identity_links(&db);
         Ok(db)
+    }
+
+    /// build 辅助：P1a 身份组启动重载——从 `__pks_identity_links` 系统表
+    /// 权威加载注册表（clear+load——同进程先后 build 多个 PksDb 时，前一实例
+    /// 的映射不得泄入本实例）。表不存在 → 空注册表静默通过（首次部署，超管
+    /// 首个 link_identity 时自动建表）。映射加载失败只降级组扩展（回到单元素
+    /// 组 = v1 语义），不阻断启动。
+    fn reload_identity_links(db: &PksDb) {
+        let reg = crate::auth::identity_group::global_registry();
+        if let Err(e) = reg.load_from_storage(db.storage().as_ref()) {
+            tracing::warn!(error = %e, "identity_links 启动加载失败（组判定降级为单元素组）");
+        }
     }
 
     /// build 辅助：把已注入的 block_persistence 接线到 PaxBackend（含补注入已存在表 + 冷块 GC）。
@@ -729,10 +742,10 @@ impl PksDbBuilder {
                 // [security] 段：默认行级安全三档模式（off/owner/strict）。
                 // 设置全局进程级模式（owner_stamp::RLS_MODE）——读写过滤/盖章/
                 // 闸门全部读它。显式 with_rls_mode 优先（rls_mode_explicit）。
-                if !self.rls_mode_explicit {
-                    if let Some(mode) = crate::auth::RlsMode::parse(&config.security.rls_mode) {
-                        crate::auth::set_rls_mode(mode);
-                    }
+                if !self.rls_mode_explicit
+                    && let Some(mode) = crate::auth::RlsMode::parse(&config.security.rls_mode)
+                {
+                    crate::auth::set_rls_mode(mode);
                 }
                 #[cfg(feature = "distributed")]
                 self.apply_cluster_section(&config.cluster);

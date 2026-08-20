@@ -399,13 +399,11 @@ impl OwnershipGateHook {
         Self { resolver, schema_probe }
     }
 
-    /// 单条判定核心（`expected` = 决策注入的归属值）。
-    fn judge(
-        &self,
-        table: &str,
-        key: i64,
-        expected: &serde_json::Value,
-    ) -> GateAction {
+    /// 单条判定核心（`expected` = 决策注入的身份组 owner 值集合）。
+    ///
+    /// 组语义（P1a）：`owner ∈ group`（单元素组 = v1 等值语义）。跨组拒绝
+    /// 文案不变（DENY_OR_MISSING 防预言机）。
+    fn judge(&self, table: &str, key: i64, expected: &[String]) -> GateAction {
         match self.resolver.lookup_row(table, key) {
             // 查询不可区分（兼容实现）或行不存在：Insert 新行（章已盖）/
             // Update-Delete no-op → 放行。
@@ -417,10 +415,13 @@ impl OwnershipGateHook {
                     crate::auth::DENY_OR_MISSING.into(),
                 )))
             }
-            // 行存在且有归属：字节精确比较（JSON String eq = UTF-8 字节等价，
-            // 无大小写折叠/归一化——B10 在此侧天然成立）。
+            // 行存在且有归属：字节精确组判定（成员比较无大小写折叠/归一化——
+            // B10 在此侧天然成立；组内互通 = 读写全互通定案）。
             Some(RowOwnerLookup::Owner(owner)) => {
-                if &owner == expected {
+                let in_group = owner
+                    .as_str()
+                    .is_some_and(|actual| expected.iter().any(|e| e == actual));
+                if in_group {
                     GateAction::Continue
                 } else {
                     GateAction::ShortCircuit(Err(PksError::PermissionDenied(
@@ -450,8 +451,8 @@ impl PksHook for OwnershipGateHook {
                     crate::auth::DENY_OR_MISSING.into(),
                 )))
             }
-            crate::auth::OwnerReadDecision::Inject(expected) => {
-                self.judge(&ctx.table, ctx.key, &serde_json::Value::String(expected))
+            crate::auth::OwnerReadDecision::Inject(group) => {
+                self.judge(&ctx.table, ctx.key, &group)
             }
         }
     }
@@ -480,9 +481,9 @@ impl PksHook for OwnershipGateHook {
                     crate::auth::DENY_OR_MISSING.into(),
                 )))
             }
-            crate::auth::OwnerReadDecision::Inject(expected) => {
-                let expected = serde_json::Value::String(expected);
+            crate::auth::OwnerReadDecision::Inject(group) => {
                 // 批量逐条三态判定（resolver lookup_row O(1)/行；无逐行 IO 放大）。
+                // 组语义：owner ∈ group（单元素组 = v1 等值语义）。
                 for (i, entry) in entries.iter().enumerate() {
                     match self.resolver.lookup_row(&first.table, entry.key) {
                         None | Some(RowOwnerLookup::Missing) => continue,
@@ -499,14 +500,8 @@ impl PksHook for OwnershipGateHook {
                             )));
                         }
                         Some(RowOwnerLookup::Owner(actual)) => {
-                            let matches = match (&actual, &expected) {
-                                (
-                                    serde_json::Value::String(a),
-                                    serde_json::Value::String(e),
-                                ) => a == e,
-                                _ => actual == expected,
-                            };
-                            if !matches {
+                            let in_group = actual.as_str().is_some_and(|a| group.iter().any(|e| e == a));
+                            if !in_group {
                                 return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
                                     format!(
                                         "{}（table={}, key={}, 第 {}/{} 行）",
@@ -807,12 +802,30 @@ impl PksHook for AuditLeaderHook {
             rows_affected: 1,
             trace_id: None,
             ip: None,
-            extend: None,
+            // P2 提前落地（身份组追责链）：agent 操作时记"代表哪个用户身份"
+            // （on_behalf_of）——行的归属列是创建者（出身），身份组内互通写
+            // 不改归属，事后追责靠审计里的 actor（agent_id）+ 本值（所属用户）。
+            extend: on_behalf_of_extend(ctx.principal.as_ref()),
         };
         for logger in &self.loggers {
             logger.log_write(&log_ctx);
         }
     }
+}
+
+/// 审计 extend 槽的 on_behalf_of 值：principal 是**有身份组映射的 agent** 时
+/// 返回 `{"on_behalf_of": "<user_id>"}`，否则 None（普通用户/系统操作无代写语义）。
+///
+/// 信任根是服务端 `__pks_identity_links` 注册表（超管管理），非客户端声明。
+fn on_behalf_of_extend(
+    p: Option<&std::sync::Arc<crate::auth::Principal>>,
+) -> Option<serde_json::Value> {
+    let p = p?;
+    let user = crate::auth::identity_group::global_registry().linked_user(&p.id)?;
+    if user == p.id {
+        return None;
+    }
+    Some(serde_json::json!({ "on_behalf_of": user }))
 }
 
 // ── 状态机层审计后置钩子（after_node）────────────────────────────────
@@ -975,6 +988,9 @@ impl PksHook for AuditValueHook {
             .unwrap_or("system");
         let mut filters = std::collections::HashMap::new();
         filters.insert("key".to_string(), serde_json::json!(ctx.key));
+        // P2 提前落地（身份组追责链）：agent 操作时 extend 记 on_behalf_of
+        // （所属用户身份）——与 AuditLeaderHook 同语义，表内审计同样可追责。
+        let extend = on_behalf_of_extend(ctx.principal.as_ref());
         let input = crate::protocol::audit_log::AuditInput {
             operation: op,
             table: &ctx.table,
@@ -983,7 +999,7 @@ impl PksHook for AuditValueHook {
             rows_affected: 1,
             trace_id: None,
             ip: None,
-            extend: None,
+            extend: extend.as_ref(),
             old_value: old_value.as_ref(),
             new_value: new_value.as_ref(),
         };
@@ -1838,5 +1854,38 @@ mod tests {
             super::StorageRowOwnerResolver::owner_of_row(&row),
             super::RowOwnerLookup::Owner(_)
         ));
+    }
+
+    /// on_behalf_of_extend 四象限：None / 未映射主体 / 映射到自身的 user / 真实 agent。
+    /// 全局注册表用一次性 agent id，测试后 unlink 清理（不泄入其它测试判定）。
+    #[test]
+    fn on_behalf_of_extend_four_quadrants() {
+        use crate::auth::identity_group::global_registry;
+
+        // ① 无 principal（系统操作）→ None
+        assert!(super::on_behalf_of_extend(None).is_none());
+
+        // ② 未映射主体（普通用户/孤立 agent）→ None
+        let plain = Arc::new(Principal::super_admin("plain-user-onbehalf"));
+        assert!(super::on_behalf_of_extend(Some(&plain)).is_none());
+
+        // ③ 映射到自身的 user 语义（agent 链接到自己）→ None（无代写语义）
+        let reg = global_registry();
+        reg.link("self-loop-onbehalf", "self-loop-onbehalf");
+        let self_loop = Arc::new(Principal::super_admin("self-loop-onbehalf"));
+        assert!(super::on_behalf_of_extend(Some(&self_loop)).is_none());
+
+        // ④ 真实 agent 映射 → {"on_behalf_of": "<user>"}
+        reg.link("agent-ob-test", "xiaowang-onbehalf");
+        let agent = Arc::new(Principal::super_admin("agent-ob-test"));
+        assert_eq!(
+            super::on_behalf_of_extend(Some(&agent)),
+            Some(serde_json::json!({ "on_behalf_of": "xiaowang-onbehalf" }))
+        );
+
+        // 清理：不污染全局注册表（lib 测试同进程并行）。
+        reg.unlink("agent-ob-test");
+        reg.unlink("self-loop-onbehalf");
+        assert!(super::on_behalf_of_extend(Some(&agent)).is_none());
     }
 }

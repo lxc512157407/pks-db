@@ -386,6 +386,8 @@ impl DsqpExecutor {
         for (key, pw) in writes.iter() {
             self.rebuild_index_for_write(table, *key, pw)?;
         }
+        // G4 配套：COMMIT 已维护该表 GSI，标记已初始化防 ensure 重建重复压入
+        self.gsi_mark_initialized(table);
         Ok(())
     }
 
@@ -408,7 +410,10 @@ impl DsqpExecutor {
                 self.remove_text_index(table, key);
                 let mut row_data = values.clone();
                 self.rebuild_indexes(table, key, &mut row_data)?;
-                // GSI 从存储读取最终行更新
+                // G1 修复：GSI 先 remove 再 update（原只 update，同值字段
+                // 重复 ptr → SELECT 重复行）。Insert 分支同样需要：key 复用
+                // （delete 后同 key 再 insert）时旧条目残留。
+                self.gsi_remove(key);
                 if let Ok(Some(row)) = self.storage.get(table, key) {
                     self.gsi_update(&row);
                 }
@@ -417,6 +422,8 @@ impl DsqpExecutor {
                 // 先清旧索引值，再重建
                 self.remove_vector_index(table, key);
                 self.remove_text_index(table, key);
+                // G1 修复：GSI 先 remove 再 update（同上 Insert 分支说明）。
+                self.gsi_remove(key);
                 // BATCH10-🔴-1 修复：Update 重建索引必须使用完整行。
                 // 阶段1已将合并后的完整行写入存储，此处从存储读取最终行
                 // 并叠加本次更新字段，确保向量/文本索引重建时数据完整。

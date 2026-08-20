@@ -29,6 +29,7 @@
 //!   - [`crate::executor::dispatch`] `:56` → `authorize` 已挂（fail-closed：无注入 Authorizer 时仅允许只读操作）
 
 pub mod column_security;
+pub mod identity_group;
 pub mod leader_dml_hooks;
 pub mod owner_stamp;
 pub mod principal;
@@ -43,6 +44,11 @@ pub mod sm9_node;
 
 /// 列级安全（Column-Level Security）：按角色控制可见列。
 pub use column_security::{ColumnSecurity, ColumnSecurityPolicy};
+/// 身份组（P1a）：一个用户身份的多 agent 共享行可见性（读侧组判定）。
+pub use identity_group::{
+    SYS_IDENTITY_LINKS, IdentityGroupRegistry, current_owners, ensure_identity_links_table,
+    global_registry, identity_links_entity_def, link_identity, unlink_identity,
+};
 pub use leader_dml_hooks::{
     AuditLogManagerLogger, LogContext, NoopWriteLogger, WriteLogger, map_wal_op_to_sensitivity,
 };

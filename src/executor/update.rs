@@ -327,7 +327,15 @@ impl DsqpExecutor {
         for key in keys {
             if let Some(new_row) = self.storage.get(&req.table, *key)? {
                 if needs_index_rebuild {
+                    // G1 修复：先清该 key 的旧 GSI 条目再重建。原实现只
+                    // gsi_update 无 gsi_remove——Update 未变字段（如 status
+                    // 保持原值）时 EqualityIndex 重复压入同 (field,value,ptr)，
+                    // probe_gsi 返回两份 → SELECT 重复行。对齐 upsert 更新
+                    // 分支（insert.rs）remove→update 的既有正确先例。
+                    self.gsi_remove(*key);
                     self.gsi_update(&new_row);
+                    // G4 配套：标记已初始化（同 insert 收尾）
+                    self.gsi_mark_initialized(&req.table);
                 }
                 updated.push(
                     (*new_row)

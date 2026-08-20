@@ -708,6 +708,27 @@ impl PksDb {
         Arc::clone(&self.storage)
     }
 
+    /// P1a 身份组：注册 agent→user 映射（超管专用，写穿内存注册表 +
+    /// `__pks_identity_links` 系统表；upsert 语义，首次调用自动建表）。
+    /// 语义详见 [`crate::auth::identity_group`] 模块文档。
+    pub fn link_identity(&self, agent_id: &str, user_id: &str) -> PksResult<()> {
+        crate::auth::identity_group::link_identity(
+            self,
+            &crate::auth::identity_group::global_registry(),
+            agent_id,
+            user_id,
+        )
+    }
+
+    /// P1a 身份组：解除映射（超管专用，内存 + 系统表行删除；幂等）。
+    pub fn unlink_identity(&self, agent_id: &str) -> PksResult<()> {
+        crate::auth::identity_group::unlink_identity(
+            self,
+            &crate::auth::identity_group::global_registry(),
+            agent_id,
+        )
+    }
+
     /// 获取插件注册中心引用（Plan 6）
     pub fn registry(&self) -> Arc<PluginRegistry> {
         Arc::clone(&self.registry)

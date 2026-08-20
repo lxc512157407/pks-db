@@ -49,6 +49,18 @@ impl DsqpExecutor {
             self.storage.scan_filtered(&req.table, &stf)?
         };
 
+        // G5 修复：扫描预算对齐 execute_select——聚合只返回 1 行但可能扫描
+        // 全表，无预算时聚合炸弹（无索引 filter 的全表 count/sum）绕过
+        // max_limit 的行数限制耗尽 CPU。max_groups 只限分组数，不限扫描量。
+        if rows.len() as u64 > self.max_scan_rows {
+            return Err(PksError::CapacityExceeded(format!(
+                "aggregate scan budget exceeded: {} rows scanned (max {}). \
+                 Add indexed filters to narrow the scan range.",
+                rows.len(),
+                self.max_scan_rows
+            )));
+        }
+
         // 大数据量近似聚合
         #[cfg(feature = "approx-query")]
         if rows.len() > 100_000 && agg_spec.group_by.is_empty() && agg_spec.having.is_empty() {

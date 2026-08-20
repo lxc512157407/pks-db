@@ -26,6 +26,26 @@ use super::operation::DsqpOperation;
 /// 审计表是首个成员；未来其他需要 append-only 语义的系统表可加入此列表。
 pub const IMMUTABLE_TABLES: &[&str] = &["__audit_log"];
 
+/// 内部系统表白名单（`__` 前缀且由可信启动路径建表）。
+///
+/// B9 防仿冒：用户表不得使用 `__`/`_pks_` 前缀（`validate_table_name` 拒绝），
+/// 否则可混淆内部表豁免判定（`is_internal_table` 的 `__` 前缀免归属注入/过滤）。
+/// 但真正的系统表（审计/身份组映射等）本身就是 `__` 前缀，由可信内部
+/// ensure 路径在 storage 层建表——storage 层校验（`validate_table_name_system`）
+/// 凭本白名单放行**精确表名**（非前缀匹配），`__fake` 之类的仿冒名仍被拒绝。
+pub const SYSTEM_TABLES: &[&str] = &[
+    "__audit_log",
+    "__pks_cdc",
+    "__foreign_tables",
+    "__mapping_templates",
+    "__pks_identity_links",
+];
+
+/// 判断表名是否为白名单内部系统表（精确匹配，非前缀）。
+pub fn is_system_table(table: &str) -> bool {
+    SYSTEM_TABLES.contains(&table)
+}
+
 /// 判断表名是否为不可变系统表。
 ///
 /// 供三层防御（validate / provider / engine）统一调用，避免表名硬编码散落。

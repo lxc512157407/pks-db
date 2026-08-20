@@ -883,11 +883,13 @@ impl DsqpExecutor {
         mut values: HashMap<String, Value>,
     ) -> crate::error::PksResult<()> {
         if crate::auth::has_owner_field(
-            &self.get_entity(table).map(|e| e.fields.clone()).unwrap_or_default(),
-        ) {
-            if let Some(p) = crate::auth::current_principal() {
-                crate::auth::stamp_insert_row(&mut values, &p)?;
-            }
+            &self
+                .get_entity(table)
+                .map(|e| e.fields.clone())
+                .unwrap_or_default(),
+        ) && let Some(p) = crate::auth::current_principal()
+        {
+            crate::auth::stamp_insert_row(&mut values, &p)?;
         }
         let mut ws = self.txn_workspace.lock();
         let tw = ws.entry(txn_id.to_string()).or_default();
@@ -963,14 +965,8 @@ impl DsqpExecutor {
 
     /// 只读查看某事务的工作集（不移除）——COMMIT 前重过闸门用（扫描 #3）：
     /// 闸门拒绝时事务保持活跃（workspace 未取走），用户可 ROLLBACK，不丢缓冲。
-    pub(crate) fn peek_workspace(
-        &self,
-        txn_id: &str,
-    ) -> Option<super::write_buffer::TxnWorkspace> {
-        self.txn_workspace
-            .lock()
-            .get(txn_id)
-            .cloned()
+    pub(crate) fn peek_workspace(&self, txn_id: &str) -> Option<super::write_buffer::TxnWorkspace> {
+        self.txn_workspace.lock().get(txn_id).cloned()
     }
 
     /// 批量写闸门：整批 (op, table, key) 一次过 `run_before_gate_many`。
@@ -997,15 +993,17 @@ impl DsqpExecutor {
         };
         let entries: Vec<crate::storage::wal::WalEntry> = keys
             .iter()
-            .map(|&k| crate::storage::wal::WalEntry::new(
-                crate::storage::wal::WalLsn(0),
-                crate::storage::wal::TxnId(0),
-                crate::storage::wal::WalLsn(0),
-                op,
-                table.to_string(),
-                k,
-                vec![],
-            ))
+            .map(|&k| {
+                crate::storage::wal::WalEntry::new(
+                    crate::storage::wal::WalLsn(0),
+                    crate::storage::wal::TxnId(0),
+                    crate::storage::wal::WalLsn(0),
+                    op,
+                    table.to_string(),
+                    k,
+                    vec![],
+                )
+            })
             .collect();
         match reg.run_before_gate_many(&entries) {
             Some(Err(e)) => Err(e),

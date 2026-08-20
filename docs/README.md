@@ -76,6 +76,7 @@ PKS-DB 是一款专为 AI Agent 设计的原生嵌入式数据库。它通过 **
 
 | 文档 | 说明 |
 |:---|:---|
+| [默认行级安全（归属章）](features/ownership-rls.md) | 每用户默认只见自己的行，零策略配置 |
 | [BM25 全文检索](search/bm25.md) | 中文分词、全文搜索、RRF 融合 |
 | [HNSW 向量检索](search/hnsw.md) | 向量相似度检索、索引构建 |
 | [Agent Memory 记忆系统](features/agent-memory.md) | Remember / Recall / Forget |
@@ -94,6 +95,7 @@ PKS-DB 是一款专为 AI Agent 设计的原生嵌入式数据库。它通过 **
 | [Bloom Filter 布隆过滤器](storage/bloom-filter.md) | 快速 key 不存在判断 |
 | [自适应缓存](storage/adaptive-cache.md) | TinyLFU + LITune 智能调优 |
 | [学习索引](deep-dive/learned-index.md) | LAI 学习索引研究 |
+| [归属章 RLS 深度设计](deep-dive/ownership-rls-design.md) | 默认行级安全的攻击向量反证与决策依据 |
 
 ---
 

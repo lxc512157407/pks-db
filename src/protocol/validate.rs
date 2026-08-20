@@ -162,10 +162,23 @@ pub fn validate_table_name(name: &str) -> crate::error::PksResult<()> {
     if name.starts_with("__") || name.starts_with("_pks_") {
         return Err(crate::error::PksError::ValidationError(format!(
             "table name cannot start with system-reserved prefix '__' or '_pks_' (forbidden): {}",
-            name
+            name,
         )));
     }
     Ok(())
+}
+
+/// storage 层建表校验：与 [`validate_table_name`] 同规则，但放行
+/// [`system_tables::SYSTEM_TABLES`] 白名单里的**精确**系统表名（内部
+/// ensure 路径建 `__audit_log`/`__pks_identity_links` 等系统表用）。
+///
+/// B9 边界不变：白名单是精确匹配——`__fake`、`__audit_log_x` 等仿冒名
+/// 依旧被拒；只有可信内部代码以字面量常量调用才进得来。
+pub(crate) fn validate_table_name_system(name: &str) -> crate::error::PksResult<()> {
+    if crate::protocol::system_tables::is_system_table(name) {
+        return Ok(());
+    }
+    validate_table_name(name)
 }
 
 /// PROTO-002：校验 backup_path 防止路径遍历攻击
@@ -396,6 +409,20 @@ mod tests {
         // 正常表名不受影响（含下划线开头但不撞前缀）。
         assert!(validate_table_name("_orders").is_ok());
         assert!(validate_table_name("pkx_orders").is_ok());
+    }
+
+    #[test]
+    fn validate_table_name_system_whitelist_is_exact() {
+        // 系统变体：白名单精确表名放行（storage 层内部 ensure 路径用）。
+        assert!(validate_table_name_system("__audit_log").is_ok());
+        assert!(validate_table_name_system("__pks_identity_links").is_ok());
+        // 仿冒名（前缀相似但不在白名单）依旧拒绝——B9 边界不变。
+        assert!(validate_table_name_system("__fake").is_err());
+        assert!(validate_table_name_system("__audit_log_x").is_err());
+        assert!(validate_table_name_system("__pks_identity_links2").is_err());
+        // 普通表名走原规则（放行），其余用户面拒绝项也原样拒绝。
+        assert!(validate_table_name_system("orders").is_ok());
+        assert!(validate_table_name_system("../evil").is_err());
     }
 
     // ── validate_request table name integration ────────────────────────

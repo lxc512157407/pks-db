@@ -67,7 +67,10 @@ impl DsqpExecutor {
         // 无 principal + 过滤模式 = fail-closed（无章行写入者自己都不可见）。
         // 与上方 RLS 租户过滤互补：RLS 管"行进哪个租户"，归属章管"行属于谁"。
         if crate::auth::has_owner_field(
-            &self.get_entity(&req.table).map(|e| e.fields.clone()).unwrap_or_default(),
+            &self
+                .get_entity(&req.table)
+                .map(|e| e.fields.clone())
+                .unwrap_or_default(),
         ) {
             match crate::auth::current_principal() {
                 Some(p) => {
@@ -193,34 +196,36 @@ impl DsqpExecutor {
             // 归属覆写判定（B8）：受保护表 + 过滤模式下，现有行 owner ≠ 当前
             // 主体 → 按行级拒绝统一文案（fail-closed 到 DENY_OR_MISSING 语义，
             // 防止"Duplicate primary key"泄露他人行存在性）。
-            if crate::auth::rls_mode() != crate::auth::RlsMode::Off {
-                if let Some(p) = crate::auth::current_principal() {
-                    if !p.is_super_admin()
-                        && crate::auth::has_owner_field(
-                            &self
-                                .get_entity(&req.table)
-                                .map(|e| e.fields.clone())
-                                .unwrap_or_default(),
-                        )
-                    {
-                        let row_owner =
-                            existing_row.get(crate::auth::OWNER_FIELD).and_then(|v| match v {
-                                crate::storage::pks_backend::CompactValue::SmallStr(s) => {
-                                    Some(s.as_str().to_string())
-                                }
-                                crate::storage::pks_backend::CompactValue::String(s) => {
-                                    Some(s.clone())
-                                }
-                                _ => None,
-                            });
-                        let expected = crate::auth::owner_value(&p);
-                        // owner 不匹配或孤儿行（NULL/短行）→ 他人行/不可认领行。
-                        if row_owner.as_deref() != Some(expected.as_str()) {
-                            return Err(PksError::PermissionDenied(
-                                crate::auth::DENY_OR_MISSING.into(),
-                            ));
+            if crate::auth::rls_mode() != crate::auth::RlsMode::Off
+                && let Some(p) = crate::auth::current_principal()
+                && !p.is_super_admin()
+                && crate::auth::has_owner_field(
+                    &self
+                        .get_entity(&req.table)
+                        .map(|e| e.fields.clone())
+                        .unwrap_or_default(),
+                )
+            {
+                let row_owner = existing_row
+                    .get(crate::auth::OWNER_FIELD)
+                    .and_then(|v| match v {
+                        crate::storage::pks_backend::CompactValue::SmallStr(s) => {
+                            Some(s.as_str().to_string())
                         }
-                    }
+                        crate::storage::pks_backend::CompactValue::String(s) => Some(s.clone()),
+                        _ => None,
+                    });
+                // 组判定（P1a）：现有行 owner ∈ 当前主体身份组 → 组内碰撞
+                // （同组 = 同用户 = 自己的数据）→ 落到 Duplicate 提示性错误；
+                // 跨组或不匹配/孤儿行 → DENY_OR_MISSING（防存在性预言机）。
+                let group = crate::auth::identity_group::global_registry().owners_of(&p);
+                if !row_owner
+                    .as_deref()
+                    .is_some_and(|ro| group.iter().any(|e| e == ro))
+                {
+                    return Err(PksError::PermissionDenied(
+                        crate::auth::DENY_OR_MISSING.into(),
+                    ));
                 }
             }
             return Err(PksError::ValidationError(format!(
@@ -267,8 +272,18 @@ impl DsqpExecutor {
             }
         }
 
-        // 仅当表有辅助索引时才获取 index_rebuild_lock
-        if self.table_has_secondary_indexes(&req.table) {
+        // 仅当表有辅助索引、或本批数据携带索引字段（$vector/$text）时才进入
+        // 索引收尾。后者是 G6 修复：vector store 只能由 rebuild 内的
+        // index_vector_if_present 创建（entry().or_insert_with），冷表首批
+        // 带 $vector 的 insert 若被"表无索引"门挡住，向量会静默丢失
+        // （写入 success、VectorSearch 永远空结果）。text 索引同理由，
+        // 一并放行。
+        let batch_has_index_fields = batch_refs.iter().any(|(_, values)| {
+            values
+                .keys()
+                .any(|k| k.starts_with("$vector") || k == "$text")
+        });
+        if self.table_has_secondary_indexes(&req.table) || batch_has_index_fields {
             self.rebuild_insert_secondary_indexes(req, batch_refs)?;
         }
 
@@ -312,6 +327,8 @@ impl DsqpExecutor {
                 self.gsi_update(&row);
             }
         }
+        // G4 配套：写路径已维护 GSI，标记已初始化防 ensure 全表重建重复压入
+        self.gsi_mark_initialized(&req.table);
         Ok(())
     }
 
@@ -434,6 +451,8 @@ impl DsqpExecutor {
 
             if let Some(new_row) = self.storage.get(&req.table, key)? {
                 self.gsi_update(&new_row);
+                // G4 配套：标记已初始化（同 insert/update 收尾）
+                self.gsi_mark_initialized(&req.table);
                 let mut row_data: HashMap<String, Value> = (*new_row)
                     .iter()
                     .map(|(k, v)| (k.to_string(), v.to_json_value()))

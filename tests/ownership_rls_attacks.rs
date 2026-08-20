@@ -459,3 +459,299 @@ async fn datafusion_path_owner_protection() {
     let total: usize = seen.iter().map(|b| b.num_rows()).sum();
     assert_eq!(total, 2, "超管应见全部 2 行");
 }
+
+// ═══ P1a 身份组（一个用户身份多 agent 读写互通）══════════════════════════
+
+/// 组内身份构造：小王名下的 agent（PrincipalKind::Agent + read_write 角色，
+/// 与用户面同授权——归属层不看 kind，只看 owner 值与组映射）。
+fn agent(id: &str, tenant: Option<&str>) -> Principal {
+    Principal {
+        id: id.into(),
+        kind: PrincipalKind::Agent,
+        tenant_id: tenant.map(Into::into),
+        roles: vec![pks_db::auth::rbac::BUILTIN_READ_WRITE.to_string()],
+        enabled: true,
+    }
+}
+
+/// P1a 核心语义：读写全互通。
+/// agent-1 INSERT → agent-2 可 UPDATE（归属保持 agent-1，B7 不变量）→
+/// 小王本人（用户身份）全组可见可读 → agent-2 可 DELETE。
+#[tokio::test]
+async fn group_interop_read_write_update() {
+    let handle = TestDbBuilder::new().with_users_table().build();
+    let _g = owner_mode();
+    let table = handle.first_table().to_string();
+    let db = &handle.db;
+
+    // 超管建立映射：agent-1、agent-2 都属于小王。
+    for a in ["agent-1", "agent-2"] {
+        principal_context::scope(Some(Principal::super_admin("root")), async {
+            db.link_identity(a, "xiaowang")
+        })
+        .await
+        .expect("超管 link 应成功");
+    }
+
+    // agent-1 写 1 行。
+    let _resp = exec_ok(
+        db,
+        Some(agent("agent-1", Some("t1"))),
+        &insert(&table, json!({"id": 1, "name": "from-a1", "age": 20, "email": "a1@x.com"})),
+    )
+    .await;
+
+    // agent-2 全组可见（读到 agent-1 写的行）。
+    let resp = exec_ok(db, Some(agent("agent-2", Some("t1"))), &select_all(&table)).await;
+    assert_eq!(row_count(&resp), 1, "组内互通：agent-2 应见 agent-1 的行");
+
+    // agent-2 UPDATE 该行（写互通；归属保持 agent-1）。
+    let _resp = exec_ok(
+        db,
+        Some(agent("agent-2", Some("t1"))),
+        &DsqpRequest {
+            operation: DsqpOperation::Update,
+            table: table.clone(),
+            data: json!({"age": 99}),
+            ..Default::default()
+        },
+    )
+    .await;
+
+    // 小王本人（用户身份）可见 + 读到 agent-2 的更新。
+    let resp = exec_ok(db, Some(user("xiaowang", Some("t1"))), &select_all(&table)).await;
+    assert_eq!(row_count(&resp), 1, "小王应见全组行（含 agent 写的）");
+    assert_eq!(
+        resp.data[0].get("age"),
+        Some(&json!(99)),
+        "agent-2 的 UPDATE 应生效"
+    );
+
+    // 归属仍 = agent-1（B7：归属列=出身，组互通不改归属）。超管代查验证。
+    let _resp = exec_as(db, Some(Principal::super_admin("root")), &select_all(&table)).await
+        .expect("execute failed");
+    // 归属列是 hidden——用确定性证据：小王 unlink 后 agent-1 的行对小王仍可见
+    // （归属=agent-1 ∈ 组），agent-2 的行不可见（归属≠xiaowang/agent-2 之外）。
+    // 此处直接以 agent-2 DELETE 收尾：写互通的删除面。
+    let _resp = exec_ok(
+        db,
+        Some(agent("agent-2", Some("t1"))),
+        &DsqpRequest {
+            operation: DsqpOperation::Delete,
+            table: table.clone(),
+            ..Default::default()
+        },
+    )
+    .await;
+
+    // 删除后小王全组 0 行（DELETE 无 WHERE 只删组内行；若隔离破了这行会留下别人数据）。
+    let resp = exec_ok(db, Some(user("xiaowang", Some("t1"))), &select_all(&table)).await;
+    assert_eq!(row_count(&resp), 0, "组内 DELETE 后小王应见 0 行");
+}
+
+/// P1a key 碰撞语义：组内 → Duplicate（自己的数据，提示性错误）；
+/// 跨组（mallory）→ DENY_OR_MISSING（防存在性预言机）。
+#[tokio::test]
+async fn group_key_collision_is_duplicate_not_denied() {
+    let handle = TestDbBuilder::new().with_users_table().build();
+    let _g = owner_mode();
+    let table = handle.first_table().to_string();
+    let db = &handle.db;
+
+    principal_context::scope(Some(Principal::super_admin("root")), async {
+        db.link_identity("agent-1", "xiaowang")
+    })
+    .await
+    .expect("超管 link 应成功");
+
+    let _resp = exec_ok(
+        db,
+        Some(agent("agent-1", Some("t1"))),
+        &insert(&table, json!({"id": 1, "name": "A1", "age": 20, "email": "a1@x.com"})),
+    )
+    .await;
+
+    // 未映射的组外 agent-2 视角是"无映射主体"——但先验证正主：小王本人（用户
+    // 身份）对 agent-1 的 key 再 INSERT → Duplicate（同组=同用户=自己的数据）。
+    let err = exec_as(
+        db,
+        Some(user("xiaowang", Some("t1"))),
+        &insert(&table, json!({"id": 1, "name": "XW", "age": 30, "email": "xw@x.com"})),
+    )
+    .await
+    .expect_err("组内同 key 应为 Err");
+    assert!(
+        matches!(err, pks_db::error::PksError::ValidationError(ref e) if e.contains("Duplicate")),
+        "组内 key 碰撞 = Duplicate（非权限拒绝）（实际 {err:?}）"
+    );
+
+    // mallory（跨组）撞同 key → DENY_OR_MISSING（不泄露存在性）。
+    let err = exec_as(
+        db,
+        Some(user("mallory", Some("t1"))),
+        &insert(&table, json!({"id": 1, "name": "M", "age": 20, "email": "m@x.com"})),
+    )
+    .await
+    .expect_err("跨组撞 key 应为 Err");
+    assert!(
+        matches!(err, pks_db::error::PksError::PermissionDenied(ref e) if e.contains("无权限或目标不存在")),
+        "跨组 key 碰撞 = DENY_OR_MISSING（实际 {err:?}）"
+    );
+}
+
+/// P1a 隔离边界 = 组：bob 组 agent 写的行，alice 全组不可见。
+#[tokio::test]
+async fn cross_user_group_isolated() {
+    let handle = TestDbBuilder::new().with_users_table().build();
+    let _g = owner_mode();
+    let table = handle.first_table().to_string();
+    let db = &handle.db;
+
+    // 两组映射：bob-agent→bob；alice-agent→alice。
+    for (a, u) in [("bob-agent", "bob"), ("alice-agent", "alice")] {
+        principal_context::scope(Some(Principal::super_admin("root")), async {
+            db.link_identity(a, u)
+        })
+        .await
+        .expect("超管 link 应成功");
+    }
+
+    // 各组 agent 各写 1 行。
+    for (id, a) in [(1, "bob-agent"), (2, "alice-agent")] {
+        let _resp = exec_ok(
+            db,
+            Some(agent(a, Some("t1"))),
+            &insert(&table, json!({"id": id, "name": a, "age": 20, "email": "x@x.com"})),
+        )
+        .await;
+    }
+
+    // alice 全组（用户本人 + agent）只见 1 行（自己的）；bob 同理。
+    for who in ["alice", "alice-agent"] {
+        let p = if who.ends_with("-agent") { agent(who, Some("t1")) } else { user(who, Some("t1")) };
+        let resp = exec_ok(db, Some(p), &select_all(&table)).await;
+        assert_eq!(row_count(&resp), 1, "{who} 应只见本组 1 行");
+    }
+    let resp = exec_ok(db, Some(user("bob", Some("t1"))), &select_all(&table)).await;
+    assert_eq!(row_count(&resp), 1, "bob 应只见本组 1 行");
+}
+
+/// P1a 回归锚：无映射 agent 行为 = v1 语义逐字不变（单元素组）。
+/// agent-A 写的行，同无映射的 agent-B 与用户 bob 都不可见。
+#[tokio::test]
+async fn unlinked_agent_is_singleton() {
+    let handle = TestDbBuilder::new().with_users_table().build();
+    let _g = owner_mode();
+    let table = handle.first_table().to_string();
+    let db = &handle.db;
+
+    let _resp = exec_ok(
+        db,
+        Some(agent("agent-A", Some("t1"))),
+        &insert(&table, json!({"id": 1, "name": "A", "age": 20, "email": "a@x.com"})),
+    )
+    .await;
+
+    // 无映射的另一 agent / 用户都不可见（v1 语义）。
+    for who in ["agent-B", "bob"] {
+        let p = if who.starts_with("agent") { agent(who, Some("t1")) } else { user(who, Some("t1")) };
+        let resp = exec_ok(db, Some(p), &select_all(&table)).await;
+        assert_eq!(row_count(&resp), 0, "无映射主体互不可见（v1 语义）");
+    }
+
+    // 本人可见 1 行。
+    let resp = exec_ok(db, Some(agent("agent-A", Some("t1"))), &select_all(&table)).await;
+    assert_eq!(row_count(&resp), 1);
+
+    // 本人 key 碰撞 → Duplicate（无映射也保持该语义）。
+    let err = exec_as(
+        db,
+        Some(agent("agent-A", Some("t1"))),
+        &insert(&table, json!({"id": 1, "name": "A2", "age": 21, "email": "a@x.com"})),
+    )
+    .await
+    .expect_err("同 key 应 Err");
+    assert!(
+        matches!(err, pks_db::error::PksError::ValidationError(ref e) if e.contains("Duplicate")),
+        "无映射主体同 key = Duplicate（实际 {err:?}）"
+    );
+}
+
+/// P1a 非超管 link 拒绝：身份组映射不能自证（信任根）。
+#[tokio::test]
+async fn identity_link_requires_super_admin() {
+    let handle = TestDbBuilder::new().with_users_table().build();
+    let _g = owner_mode();
+    let db = &handle.db;
+
+    // 普通 agent 自证归属 → 拒绝（否则任何 agent 自称 linked=alice 即提权）。
+    let err = principal_context::scope(
+        Some(agent("evil-agent", Some("t1"))),
+        async { db.link_identity("evil-agent", "alice") },
+    )
+    .await
+    .expect_err("非超管 link 应 Err");
+    assert!(
+        matches!(err, pks_db::error::PksError::PermissionDenied(ref e) if e.contains("仅超管")),
+        "非超管 link = PermissionDenied（实际 {err:?}）"
+    );
+
+    // 映射未建立 → evil-agent 仍是单元素组（读不到 alice 的行）。
+    let table = handle.first_table().to_string();
+    let _resp = exec_ok(
+        db,
+        Some(user("alice", Some("t1"))),
+        &insert(&table, json!({"id": 1, "name": "A", "age": 20, "email": "a@x.com"})),
+    )
+    .await;
+    let resp = exec_ok(db, Some(agent("evil-agent", Some("t1"))), &select_all(&table)).await;
+    assert_eq!(row_count(&resp), 0, "未建立映射的 agent 不得见 alice 行");
+}
+
+/// P1a DataFusion 路径（sql-full）：组内互通（$in 注入）+ 跨组隔离。
+#[tokio::test]
+#[cfg(feature = "sql-full")]
+async fn datafusion_group_visibility() {
+    use pks_db::datafusion::PksSessionContext;
+
+    let handle = TestDbBuilder::new().with_users_table().build();
+    let _g = owner_mode();
+    let table = handle.first_table().to_string();
+    let db = &handle.db;
+
+    principal_context::scope(Some(Principal::super_admin("root")), async {
+        db.link_identity("bob-agent", "bob")
+    })
+    .await
+    .expect("超管 link 应成功");
+
+    // bob-agent（DSQP 路径写）1 行 + mallory 1 行。
+    for (id, p) in [(1, agent("bob-agent", Some("t1"))), (2, user("mallory", Some("t1")))] {
+        let _resp = exec_ok(
+            db,
+            Some(p),
+            &insert(&table, json!({"id": id, "name": "x", "age": 20, "email": "x@x.com"})),
+        )
+        .await;
+    }
+
+    // bob（用户身份）经 DataFusion 只见本组 1 行（$in 组判定在 provider.scan）。
+    let seen = principal_context::scope(Some(user("bob", Some("t1"))), async {
+        let ctx = PksSessionContext::new(db);
+        ctx.sql(&format!("SELECT * FROM {table}")).await
+    })
+    .await
+    .expect("sql failed");
+    let total: usize = seen.iter().map(|b| b.num_rows()).sum();
+    assert_eq!(total, 1, "DataFusion：bob 应见本组 1 行（agent 写的）");
+
+    // mallory 只见自己的 1 行（跨组隔离）。
+    let seen = principal_context::scope(Some(user("mallory", Some("t1"))), async {
+        let ctx = PksSessionContext::new(db);
+        ctx.sql(&format!("SELECT * FROM {table}")).await
+    })
+    .await
+    .expect("sql failed");
+    let total: usize = seen.iter().map(|b| b.num_rows()).sum();
+    assert_eq!(total, 1, "DataFusion：mallory 只见自己 1 行");
+}

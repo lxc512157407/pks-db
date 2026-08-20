@@ -14,13 +14,24 @@ use crate::storage::secondary_index::RecordPtr;
 // A39: 实例级查询计划缓存已迁移至 DsqpExecutor.plan_cache（B81 实例化）
 // A59: 实例级全局二级索引已迁移至 DsqpExecutor.gsi（B81 实例化）
 
-/// 将主键编码为 GSI RecordPtr（region 置 0，低 48 位保存 key）
-fn gsi_record_ptr(key: i64) -> RecordPtr {
-    key.max(0) as u64 & 0x0000_FFFF_FFFF_FFFF
+/// 将主键编码为 GSI RecordPtr（region 置 0，低 48 位保存 key）。
+///
+/// G3 修复：负 key 不进 GSI。原实现 `key.max(0)` 把所有负 key 钳位到
+/// ptr=0——key=-5 与 key=0 共享指针，gsi_remove(-5) 会误删 key=0 的全部
+/// 条目；且 48 位无法可逆编码负数（masked 值回读 `as i64` 会得到错误的
+/// 大正数，probe_gsi 查错行）。返回 None 表示该 key 不索引：不写入
+/// （build_gsi_records 跳过）、不删除（remove 无操作）、查询侧靠
+/// probe miss 自动降级全表扫描，正确性不受影响。
+fn gsi_record_ptr(key: i64) -> Option<RecordPtr> {
+    (key >= 0).then_some(key as u64 & 0x0000_FFFF_FFFF_FFFF)
 }
 
 /// 将一行数据提取为 GSI 记录（B81: 已实例化，通过 executor 方法调用）
 fn build_gsi_records(row: &Row) -> Vec<(String, String, Option<f64>, RecordPtr)> {
+    // G3：负 key 不编码（见 gsi_record_ptr）
+    let Some(ptr) = gsi_record_ptr(row.key) else {
+        return Vec::new();
+    };
     let mut records = Vec::with_capacity(row.field_names.len());
     for field in row.field_names.iter() {
         if field == "_id" || field == "id" {
@@ -32,12 +43,7 @@ fn build_gsi_records(row: &Row) -> Vec<(String, String, Option<f64>, RecordPtr)>
                 .as_str()
                 .map(str::to_string)
                 .unwrap_or_else(|| json.to_string());
-            records.push((
-                field.clone(),
-                str_val,
-                json.as_f64(),
-                gsi_record_ptr(row.key),
-            ));
+            records.push((field.clone(), str_val, json.as_f64(), ptr));
         }
     }
     records
@@ -52,19 +58,38 @@ impl DsqpExecutor {
         }
     }
 
-    /// B81: 实例级 GSI — 删除指定主键的索引条目
-    pub(crate) fn gsi_remove(&self, key: i64) {
-        self.gsi.write().remove_ptr(gsi_record_ptr(key));
+    /// B81: 实例级 GSI — 写路径收尾：标记表已初始化。
+    ///
+    /// G4 配套：写路径 gsi_update 已维护该表条目，若不标记，首次 SELECT
+    /// 的 ensure_global_secondary_index 会误判未初始化而全表重建，把写路径
+    /// 已压入的条目重复压入（同 ptr 两份 → SELECT 重复行）。各写路径在
+    /// 索引收尾处调用（有表名上下文）。
+    pub(crate) fn gsi_mark_initialized(&self, table: &str) {
+        self.gsi.write().mark_table_initialized(table);
     }
 
-    /// 确保 GSI 在冷启动或恢复后有可用索引数据
+    /// B81: 实例级 GSI — 删除指定主键的索引条目
+    pub(crate) fn gsi_remove(&self, key: i64) {
+        // G3：负 key 从未写入 GSI，remove 为无操作
+        if let Some(ptr) = gsi_record_ptr(key) {
+            self.gsi.write().remove_ptr(ptr);
+        }
+    }
+
+    /// 确保 GSI 在冷启动或恢复后有可用索引数据。
+    ///
+    /// G4 修复：按表判定初始化（H13 的 `is_table_initialized`/
+    /// `mark_table_initialized`），替代原全局 `total_entries()>0` 门槛——
+    /// 原实现在 A 表触发重建后，B 表的查询会因全局非空而永远跳过重建，
+    /// 冷启动第二表 GSI 永空（probe miss 退全表扫，正确但慢）。
     pub(super) fn ensure_global_secondary_index(&self, table: &str) -> PksResult<()> {
-        if self.gsi.read().total_entries() > 0 {
+        if self.gsi.read().is_table_initialized(table) {
             return Ok(());
         }
         for row in self.storage.scan(table)? {
             self.gsi_update(&row);
         }
+        self.gsi.write().mark_table_initialized(table);
         Ok(())
     }
 }

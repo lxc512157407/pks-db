@@ -65,6 +65,44 @@ fn may_contain_null_value_when_null_count_positive() {
     assert!(zm.may_contain(&ColumnValue::Null));
 }
 
+/// S1: 字符串在字典序 [min, max] 内 → true（含两端边界）。
+/// 字符串剪枝（BUG-FIX：Str 此前落到保守 true，owner 等值/$in 从不剪枝）。
+#[test]
+fn may_contain_str_within_lexicographic_range() {
+    let zm = str_zone("t1:alice", "t1:carol");
+    assert!(zm.may_contain(&ColumnValue::Str("t1:alice".into())), "下边界应命中");
+    assert!(zm.may_contain(&ColumnValue::Str("t1:carol".into())), "上边界应命中");
+    assert!(zm.may_contain(&ColumnValue::Str("t1:bob".into())), "区间内应命中");
+    // 字典序陷阱回归锚：charlie > bob，zone [alice, bob] 不含 charlie。
+    assert!(!zm.may_contain(&ColumnValue::Str("t1:charlie".into())), "字典序超出上界应剪");
+}
+
+/// S2: 字符串在字典序区间外 → false（剪枝生效）。
+#[test]
+fn may_contain_str_outside_lexicographic_range() {
+    let zm = str_zone("t1:alice", "t1:bob");
+    assert!(!zm.may_contain(&ColumnValue::Str("t1:aaa".into())), "低于下界应剪");
+    assert!(!zm.may_contain(&ColumnValue::Str("t1:bobx".into())), "高于上界应剪");
+    assert!(!zm.may_contain(&ColumnValue::Str("t2:alice".into())), "跨租户前缀应剪（字典序）");
+}
+
+/// S3: zone 非 Str（数值块）+ 查询字符串 → 保守 true（家族不匹配不剪）。
+#[test]
+fn may_contain_str_query_on_numeric_zone_stays_conservative() {
+    let zm = numeric_zone(10, 20);
+    assert!(zm.may_contain(&ColumnValue::Str("t1:alice".into())));
+}
+
+/// 字符串型 ZoneMap 辅助函数（字典序 min/max，同 compute_zone_map 的 Str 维护）。
+fn str_zone(min: &str, max: &str) -> ZoneMap {
+    ZoneMap {
+        min: ColumnValue::Str(min.into()),
+        max: ColumnValue::Str(max.into()),
+        null_count: 0,
+        distinct_count: 2,
+    }
+}
+
 /// A2: 数值在 [min, max] 内 → true
 #[test]
 fn may_contain_value_within_range() {

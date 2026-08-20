@@ -783,6 +783,8 @@ fn build_region_filter_context(
 ///
 /// 仅提取可裁剪的条件（数值比较/等值），跳过不支持的条件。
 /// 返回 None 表示无任何条件可裁剪。
+/// 注：仅支持 $gt/$gte/$lt/$lte + 裸标量等值——$between 不在此提取
+/// （Between 谓词走行级过滤兜底，区域裁剪不生效，语义正确仅损失裁剪收益）。
 fn dsqp_filters_to_filter_group(
     filters: &HashMap<String, Value>,
 ) -> Option<crate::storage::filter_optimizer::FilterGroup> {
@@ -790,7 +792,7 @@ fn dsqp_filters_to_filter_group(
 
     let mut conditions = Vec::new();
     for (field, value) in filters {
-        // 支持 $gt/$gte/$lt/$lte/$between 运算符对象
+        // 支持 $gt/$gte/$lt/$lte 运算符对象（$between 不提取，见函数注释）
         if let Value::Object(obj) = value {
             if let Some(v) = obj.get("$gt").and_then(value_to_column_value) {
                 conditions.push(FilterCondition::Gt {

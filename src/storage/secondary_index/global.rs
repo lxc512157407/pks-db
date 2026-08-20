@@ -80,6 +80,18 @@ impl GlobalSecondaryIndex {
         self.initialized_tables.remove(table);
     }
 
+    /// DROP TABLE 级联清理：清空全部索引条目并清除该表初始化标记。
+    ///
+    /// 注：条目按 field 维度组织，无法从条目反推表名，故清空全部条目
+    /// （GSI 是实例级缓存，可由 ensure_global_secondary_index 全量重建，
+    /// 宁可重建不可残留——drop+recreate 同名表后残留旧条目会导致
+    /// probe 命中已不存在的 ptr）。标记清除确保重建后表能重新初始化。
+    pub fn clear_all_for_drop(&mut self, table: &str) {
+        self.equality = EqualityIndex::new();
+        self.range = RangeIndex::new();
+        self.initialized_tables.remove(table);
+    }
+
     /// 总条目数
     pub fn total_entries(&self) -> usize {
         self.equality.total_entries() + self.range.total_entries()

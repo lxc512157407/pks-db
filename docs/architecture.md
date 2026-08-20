@@ -665,7 +665,7 @@ L0  Principal + SM9/SM2/API-Key/密码（已验证，绑入 via）
 | 组件 | 状态 | 代码锚点 |
 |:---|:---|:---|
 | RBAC 主干（角色×操作矩阵） | **部分实现（fail-closed）**。`dispatch_guard::authorize` 默认 DML 拒绝（仅只读 Select/Aggregate/VectorSearch/TextSearch/HybridSearch 放行），需注入 `RbacAuthorizer` 才放行 DML（🔴-18.99 修复）；SQL DCL 仍不支持 | `src/executor/dispatch_guard.rs:69`（authorize doc） |
-| RLS 行过滤 | **已实现**（`auth/rls.rs`，按 tenant_id 注入 WHERE）。注意：`sensitive/hidden` 字段是**列脱敏**（FieldSecurity），非 RLS 行过滤——两者互补 | `src/auth/rls.rs` / `src/executor/field_security.rs` |
+| RLS 行过滤 | **两层已实现**。① 租户过滤（`auth/rls.rs`，按 tenant_id 注入 WHERE）；② **归属章默认行级安全**（`auth/owner_stamp.rs`，`_pks_owner` 系统列 + strip-then-inject + OwnershipGateHook WAL 前闸门，C/S·分布式·云默认 owner 档——每用户默认只见自己的行，零策略配置）。注意：`sensitive/hidden` 字段是**列脱敏**（FieldSecurity），非 RLS 行过滤——两者互补 | `src/auth/rls.rs` / `src/auth/owner_stamp.rs` / [`docs/features/ownership-rls.md`](features/ownership-rls.md) |
 | 列级权限（等保/GDPR 场景） | **已实现**（`auth/column_security.rs`，`ColumnSecurityPolicy` 注册 `(table,column)→allowed_roles`，SELECT 响应构建自动移除不可见列；`DsqpExecutor::with_column_security` 注入） | `src/auth/column_security.rs` / `src/executor/select.rs` |
 | 输出脱敏（最低成本方案） | **部分实现**。`sensitive` 字段展示层 mask，非访问控制 | `src/executor/field_security.rs` |
 
@@ -682,7 +682,8 @@ L0  Principal + SM9/SM2/API-Key/密码（已验证，绑入 via）
 | SM9 客户端认证（HTTP 中间件） | **已接线**。`Sm9Authenticator::verify_request` 在 `sm9_auth_middleware.rs` 验证客户端签名 + `SessionStore` 会话管理 | `src/mcp/sm9_auth_middleware.rs:61` / `src/auth/sm9_auth.rs` |
 | SM9 节点间认证（Raft 通信） | **已接线（opt-in，默认关）**。`NodeAuthenticator` 在 `distributed/node_auth.rs` 对 RPC 消息签名/验签；`node_auth_config` 默认 `None`，需 `.with_node_auth()` 显式启用 | `src/distributed/node_auth.rs` |
 | 权限前置钩子（AuthzHook） | **已实现（PksHook 插件）** | `src/hooks/adapters.rs`（`AuthzHook`，`before_gate` 可短路；挂载点接入 remote_backend.rs `run_before_gate`） |
-| RBAC + RLS + 列级权限 | **已实现**。RBAC fail-closed 默认（无 Authorizer 时 DML 拒绝）+ `RbacAuthorizer` 可注入 + RLS 行过滤 + 列级权限（ColumnSecurity）均接线 | `src/executor/dispatch_guard.rs:69` / `src/auth/rls.rs` / `src/auth/column_security.rs` |
+| 归属章闸门（OwnershipGateHook） | **已实现（PksHook 插件，默认启用）**。WAL 前按行 owner 强制：Insert 盖章值+key 碰撞校验 / Update·Delete 现有行匹配；批量整批判；孤儿行仅超管 | `src/hooks/adapters.rs:435` / [`docs/features/ownership-rls.md`](features/ownership-rls.md) |
+| RBAC + RLS + 列级权限 | **已实现**。RBAC fail-closed 默认（无 Authorizer 时 DML 拒绝）+ `RbacAuthorizer` 可注入 + 租户过滤 + 归属章行级安全 + 列级权限（ColumnSecurity）均接线 | `src/executor/dispatch_guard.rs:69` / `src/auth/rls.rs` / `src/auth/owner_stamp.rs` / `src/auth/column_security.rs` |
 | dispatch_guard 内 SM9 用法 | **已修复**（S23.0）。原自签自验已移除；模块头注释（`:5`）+ `authorize` doc（`:69`）说明 fail-closed 策略。正确客户端认证在 `sm9_auth_middleware.rs` | `src/executor/dispatch_guard.rs:5`（模块头）/ `:69`（authorize doc） |
 | Cedar/Zanzibar/JIT/Macaroon 插件 | **未实现**。`SecurityPolicyPlugin` trait 占位 | `src/auth/` |
 

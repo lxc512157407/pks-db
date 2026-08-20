@@ -178,19 +178,24 @@ pub fn strip_owner_references(filters: &mut HashMap<String, Value>) {
     }
 }
 
-/// 读侧决策：对给定表，当前主体应跳过 / 注入 owner 等值 / 整表拒绝。
+/// 读侧决策：对给定表，当前主体应跳过 / 注入 owner 组 / 整表拒绝。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OwnerReadDecision {
     /// 不过滤（模式 off / 内部表 / 超管豁免 / owner 档存量表）。
     Skip,
-    /// 注入 `_pks_owner = value` 等值条件。
-    Inject(String),
+    /// 注入 `_pks_owner ∈ values` 条件（身份组：用户身份 + 自身 + 名下 agent
+    /// 对应的 owner 值集合；无映射 = 单元素组，v1 语义不变）。
+    Inject(Vec<String>),
     /// fail-closed 拒绝（strict 档无列表 / 受保护表无 principal）。
     DenyAll,
 }
 
 /// 计算读侧决策。`has_col` = 表 schema 是否含归属列；`principal` 由调用方
 /// 从 task-local 取（provider 路径允许构造期捕获的副本作兜底）。
+///
+/// 组语义（P1a）：`Inject` 携带 [`crate::auth::identity_group`] 解析的身份组
+/// （用户身份首位 + 自身；一层映射即止）。行侧 `_pks_owner` 仍是单值创建者
+/// 归属——组只在读者侧扩展判定，不改行的归属语义。
 pub fn owner_read_decision(
     table: &str,
     has_col: bool,
@@ -212,7 +217,7 @@ pub fn owner_read_decision(
     match principal {
         // fail-closed：受保护表在过滤模式下无 principal → 拒绝（🟠-18.102 同语义）。
         None => OwnerReadDecision::DenyAll,
-        Some(p) => OwnerReadDecision::Inject(owner_value(p)),
+        Some(p) => OwnerReadDecision::Inject(super::identity_group::global_registry().owners_of(p)),
     }
 }
 
@@ -220,6 +225,9 @@ pub fn owner_read_decision(
 ///
 /// 返回 `Ok(true)` = 注入了 owner 条件；`Ok(false)` = 跳过；`Err` = fail-closed。
 /// 与 [`crate::auth::rls::apply_rls_filters`]（租户列过滤）互补且可叠加。
+///
+/// 组语义：注入形态从等值升级为 `$in` 数组（单元素组 = `{"$in": [me]}`，
+/// 求值语义与等值一致；多元素 = 身份组内任一归属可见）。
 pub fn apply_owner_read_filter(
     filters: &mut HashMap<String, Value>,
     table: &str,
@@ -231,9 +239,9 @@ pub fn apply_owner_read_filter(
         OwnerReadDecision::DenyAll => Err(crate::error::PksError::PermissionDenied(
             DENY_OR_MISSING.into(),
         )),
-        OwnerReadDecision::Inject(owner) => {
+        OwnerReadDecision::Inject(group) => {
             strip_owner_references(filters);
-            filters.insert(OWNER_FIELD.into(), Value::String(owner));
+            filters.insert(OWNER_FIELD.into(), serde_json::json!({ "$in": group }));
             Ok(true)
         }
     }
@@ -246,23 +254,23 @@ pub fn apply_owner_read_filter(
 /// 超管**显式**提供字符串归属值 = 代写（归属保持原主人，如代客录入）；
 /// 非字符串的显式值 fail-loud 拒绝（防垃圾值静默落库）。
 /// 普通用户/agent 提供的归属值一律覆盖为自己的（防伪造）。
-pub fn stamp_insert_row(row: &mut HashMap<String, Value>, p: &Principal) -> crate::error::PksResult<()> {
+pub fn stamp_insert_row(
+    row: &mut HashMap<String, Value>,
+    p: &Principal,
+) -> crate::error::PksResult<()> {
     let explicit = row.remove(OWNER_FIELD);
-    if p.is_super_admin() {
-        if let Some(v) = explicit {
-            if let Some(s) = v.as_str() {
-                row.insert(OWNER_FIELD.into(), Value::String(s.to_string()));
-                return Ok(());
-            }
-            return Err(crate::error::PksError::ValidationError(format!(
-                "代写指定的 {OWNER_FIELD} 必须为字符串（实际类型不匹配）"
-            )));
+    if p.is_super_admin()
+        && let Some(v) = explicit
+    {
+        if let Some(s) = v.as_str() {
+            row.insert(OWNER_FIELD.into(), Value::String(s.to_string()));
+            return Ok(());
         }
+        return Err(crate::error::PksError::ValidationError(format!(
+            "代写指定的 {OWNER_FIELD} 必须为字符串（实际类型不匹配）"
+        )));
     }
-    row.insert(
-        OWNER_FIELD.into(),
-        Value::String(owner_value(p)),
-    );
+    row.insert(OWNER_FIELD.into(), Value::String(owner_value(p)));
     Ok(())
 }
 
@@ -370,8 +378,23 @@ mod tests {
         let arr = or.as_array().unwrap();
         assert!(arr[0].as_object().unwrap().is_empty());
         let inner = arr[1].as_object().unwrap();
-        assert!(inner.get("orders").unwrap().as_object().unwrap().get(OWNER_FIELD).is_none());
-        assert!(inner.get("orders").unwrap().as_object().unwrap().contains_key("amount"));
+        assert!(
+            inner
+                .get("orders")
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .get(OWNER_FIELD)
+                .is_none()
+        );
+        assert!(
+            inner
+                .get("orders")
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .contains_key("amount")
+        );
     }
 
     /// 盖章：普通用户的伪造值被覆盖；超管显式值保留（代写）；超管垃圾值拒绝。
@@ -385,7 +408,11 @@ mod tests {
         let mut row: HashMap<String, Value> = HashMap::new();
         row.insert(OWNER_FIELD.into(), Value::String("t1:bob".into()));
         stamp_insert_row(&mut row, &Principal::super_admin("ops")).unwrap();
-        assert_eq!(row.get(OWNER_FIELD).unwrap(), "t1:bob", "超管代写保留显式归属");
+        assert_eq!(
+            row.get(OWNER_FIELD).unwrap(),
+            "t1:bob",
+            "超管代写保留显式归属"
+        );
 
         let mut row: HashMap<String, Value> = HashMap::new();
         row.insert(OWNER_FIELD.into(), Value::Number(123.into()));
@@ -399,25 +426,41 @@ mod tests {
         let u = user("u1", Some("t1"));
 
         set_rls_mode(RlsMode::Off);
-        assert_eq!(owner_read_decision("orders", true, Some(&u)), OwnerReadDecision::Skip);
-
-        set_rls_mode(RlsMode::Owner);
         assert_eq!(
             owner_read_decision("orders", true, Some(&u)),
-            OwnerReadDecision::Inject("t1:u1".into())
+            OwnerReadDecision::Skip
         );
-        assert_eq!(owner_read_decision("legacy", false, Some(&u)), OwnerReadDecision::Skip);
-        assert_eq!(owner_read_decision("orders", true, None), OwnerReadDecision::DenyAll);
+
+        set_rls_mode(RlsMode::Owner);
+        // 无身份组映射 → 单元素组（v1 语义不变）。
+        assert_eq!(
+            owner_read_decision("orders", true, Some(&u)),
+            OwnerReadDecision::Inject(vec!["t1:u1".into()])
+        );
+        assert_eq!(
+            owner_read_decision("legacy", false, Some(&u)),
+            OwnerReadDecision::Skip
+        );
+        assert_eq!(
+            owner_read_decision("orders", true, None),
+            OwnerReadDecision::DenyAll
+        );
 
         set_rls_mode(RlsMode::Strict);
-        assert_eq!(owner_read_decision("legacy", false, Some(&u)), OwnerReadDecision::DenyAll);
+        assert_eq!(
+            owner_read_decision("legacy", false, Some(&u)),
+            OwnerReadDecision::DenyAll
+        );
         assert_eq!(
             owner_read_decision("legacy", false, Some(&Principal::super_admin("root"))),
             OwnerReadDecision::Skip
         );
         // 内部表永不过滤。
         set_rls_mode(RlsMode::Strict);
-        assert_eq!(owner_read_decision("__audit_log", true, Some(&u)), OwnerReadDecision::Skip);
+        assert_eq!(
+            owner_read_decision("__audit_log", true, Some(&u)),
+            OwnerReadDecision::Skip
+        );
         set_rls_mode(RlsMode::Off); // 复位，避免污染其它测试
     }
 
@@ -434,7 +477,11 @@ mod tests {
         .await
         .unwrap();
         assert!(applied);
-        assert_eq!(filters.get(OWNER_FIELD).unwrap(), "t1:u1");
+        // 组形态：$in 数组（单元素组 = 无映射的 v1 语义）。
+        assert_eq!(
+            filters.get(OWNER_FIELD).unwrap(),
+            &serde_json::json!({"$in": ["t1:u1"]})
+        );
 
         // 无 principal + 受保护表 = fail-closed。
         let mut filters: HashMap<String, Value> = HashMap::new();

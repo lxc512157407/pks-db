@@ -106,19 +106,23 @@ impl TableProvider for PksTableProvider {
         // 全表行化后再转 Arrow——改为列直出 + DataFusion FilterExec 向量化过滤。
         let mut eq_filters = build_eq_filters(filters);
 
-        // 行级归属过滤（读侧自动注入）：在存储层 filter 里追加 `_pks_owner = 当前主体`
-        // 等值条件（hidden 列不在 Arrow schema，用户无法用 Expr 表达——内部注入是
-        // 唯一通道，也是安全通道）。strict 档无归属列表 / 受保护表无 principal
-        // → fail-closed 拒绝。超管/内部表/off 档跳过。
+        // 行级归属过滤（读侧自动注入）：在存储层 filter 里追加
+        // `_pks_owner ∈ 当前身份组`（$in 形态，parse_filter 消费；单元素组 =
+        // 等值语义。hidden 列不在 Arrow schema，用户无法用 Expr 表达——内部
+        // 注入是唯一通道，也是安全通道）。strict 档无归属列表 / 受保护表无
+        // principal → fail-closed 拒绝。超管/内部表/off 档跳过。
         match crate::auth::owner_read_decision(
             &self.table,
             crate::auth::has_owner_field(&self.entity.fields),
             crate::auth::current_principal().as_ref(),
         ) {
-            crate::auth::OwnerReadDecision::Inject(owner) => {
+            crate::auth::OwnerReadDecision::Inject(group) => {
+                // 值形态是 {"$in": [...]} 对象而非纯等值字面量——不走
+                // build_eq_filters 的值槽，直接组键值对（scan_filtered →
+                // parse_filter 按对象操作符解析 $in）。
                 eq_filters.insert(
                     crate::auth::OWNER_FIELD.into(),
-                    serde_json::Value::String(owner),
+                    serde_json::json!({ "$in": group }),
                 );
             }
             crate::auth::OwnerReadDecision::DenyAll => {
