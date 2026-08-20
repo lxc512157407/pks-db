@@ -138,3 +138,25 @@ jobs:
             target/criterion/
           retention-days: 30
           if-no-files-found: ignore
+
+  # P1-1 双引擎写路径探针（设计：benches/reports/dual_engine_regression_spike.md）
+  # pax / bitcask 两形态 × 4 操作（insert / bulk / pk 点查 / 全表 scan），
+  # 对账 benches/reports/dual_engine_baseline.json（按 {os}_{arch} 分平台，
+  # 无基线 = 仅记录不断言）。单线程跑降低测量噪声；spike 期 advisory，
+  # 数字稳定后把 continue-on-error 摘掉转阻断。
+  dual-engine-probe:
+    name: Dual Engine Probe (pax/bitcask)
+    timeout-minutes: 90
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run dual engine probes (release-fast)
+        run: cargo test --lib --profile release-fast -- --ignored bench_dual --test-threads=1
+        continue-on-error: true

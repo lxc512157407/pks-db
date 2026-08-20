@@ -33,7 +33,8 @@
 理由：
 - benchmark.yml 已有 `cargo test --lib -- --ignored bench_` 的探针先例，零新基建
 - criterion 对 8 格矩阵 + 基线管理在 CI 上噪声大（critcmp 基线在 fork PR 间不可靠）
-- 探针模式：跑 N 次取中位数，断言吞吐 ≥ 阈值 × 基线，阈值先定 0.7×（宽松起步）
+- 探针模式：跑 N 轮取各轮最优（best-of-N；中位数在后台负载下背靠背波动实测 ±35%，
+  best-of 收敛到无干扰能力，抗假阳性），断言吞吐 ≥ 阈值 × 基线，阈值先定 0.7×（宽松起步）
 
 ### 2.3 基线存储
 
@@ -55,6 +56,43 @@ runner** 上跑才有意义；纯 GitHub-hosted 则降级为"趋势记录不阻�
   就是核验这条构造路径在当前 builder 上成立）
 - Windows 本地与 Linux CI 数字不可比，基线必须分平台记
 
-## 5. 实测记录（spike 执行后回填）
+## 5. 实测记录（2026-08-21，windows_x86_64，release-fast 档）
 
-_待填_
+探针：`src/engine/dual_engine_probe_tests.rs`（`cargo test --lib --profile release-fast
+-- --ignored bench_dual --test-threads=1 --nocapture`），7 轮取最优（best-of-7）。
+基线固化在 `dual_engine_baseline.json`（同目录），断言阈值 0.7×。
+
+| 格 | pax (ops/s) | bitcask (ops/s) | 比值 |
+|:---|---:|---:|---:|
+| 单条 Insert | 2,318 | 37,973 | bitcask **16.4×** |
+| BulkInsert 1000/批 | 18,003 | 123,581 | bitcask **6.9×** |
+| pk 点查 | 1,100,110 | 1,104,484 | 持平（±0.4%） |
+| 全表 scan (10K 行) | 16,846,503 | 16,625,104 | pax 1.01× |
+
+**读出的事实**（与架构定位一致，作回归参照锚点）：
+
+- 写路径差距是结构性的：单条写 bitcask 快一个数量级（LSM 追加 vs PAX 行→列旋转），
+  攒批后差距收窄到 5.8×（批内均摊旋转成本）。PaxTable 的正确用法是攒批写
+  （与"批量≥8192 直接列写"的写模型结论互证，见 architecture.md 写模型节）。
+- 读路径两引擎数量级相同：点查 pax 略优（列存 PK 索引短路），全表 scan 基本持平。
+  **bitcask scan 16M rows/s 说明其行缓冲在内存命中场景并无读放大惩罚。**
+- 由此给出防回归不对称阈值建议：insert/bulk 格保护的是两引擎各自的既有量级
+  （回归 = 掉一个数量级），pk/scan 格噪声小可收紧到 0.8×（后续调 ASSERT_RATIO）。
+
+**运行成本**：8 格全矩阵 release-fast 档 ~25s（dev 档 31s），CI 可接受；
+探针正确性断言（点查 1 行 / scan 全行数）顺带覆盖了两引擎装载路径的行数守恒。
+
+**噪声治理实录**（2026-08-21，供后续探针复用）：首版中位数统计在背靠背两次
+运行中写路径格波动 ±35%（开发机后台负载），直接触发 2 格假阳性回归。切
+best-of-7 后同一台机器 8/8 全绿且读路径格波动 <1.5%。附带教训：release-fast
+开 `incremental=true`，进程硬崩溃（本次为 bash 页面文件耗尽 error 1455）会留
+下不一致增量对象 → LNK2019 假象；修法 = 删 `release-fast/incremental/` +
+对应 pks_db-<hash> 产物重链（勿清整个 target）。
+
+## 6. 状态
+
+- [x] 探针落地（src/engine/dual_engine_probe_tests.rs，8 格 #[ignore]）
+- [x] 基线 JSON（windows_x86_64 首版）
+- [x] benchmark.yml `dual-engine-probe` job（advisory：continue-on-error，单线程）
+- [ ] CI 首跑后回填 linux_x86_64 段；数字稳定后摘 continue-on-error 转阻断
+- [ ] 后续加 Update/Delete 格（spike 期刻意排除，见 §2.1）

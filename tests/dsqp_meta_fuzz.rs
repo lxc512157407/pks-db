@@ -298,7 +298,7 @@ fn check_response_safe(
     op: &DsqpOperation,
     resp: &pks_db::protocol::DsqpResponse,
 ) -> proptest::test_runner::TestCaseResult {
-    if resp.error.as_ref().map_or(false, |e| e.contains("TableNotFound")) {
+    if resp.error.as_ref().is_some_and(|e| e.contains("TableNotFound")) {
         return Err(proptest::test_runner::TestCaseError::fail(format!(
             "{:?} 返回 TableNotFound（表未创建成功）",
             op
@@ -333,13 +333,13 @@ fn check_response_safe(
                 )));
             }
         }
-        DsqpOperation::BulkInsert | DsqpOperation::BulkUpsert => {
-            if resp.data.len() > 100 {
-                return Err(proptest::test_runner::TestCaseError::fail(format!(
-                    "Bulk 返回 {} 条（疑似重复插入）",
-                    resp.data.len()
-                )));
-            }
+        DsqpOperation::BulkInsert | DsqpOperation::BulkUpsert
+            if resp.data.len() > 100 =>
+        {
+            return Err(proptest::test_runner::TestCaseError::fail(format!(
+                "Bulk 返回 {} 条（疑似重复插入）",
+                resp.data.len()
+            )));
         }
         _ => {}
     }
@@ -357,7 +357,7 @@ proptest! {
     #[test]
     fn prop_crud_ops(req in arb_crud()) {
         let db = shared_db();
-        let resp = run_dsqp_safe(&db, req.clone());
+        let resp = run_dsqp_safe(db, req.clone());
         prop_assert!(resp.is_ok() || resp.as_ref().is_err_and(|e| is_expected_conflict(&req.operation, e)),
             "{:?} 执行失败：{:?}", req.operation, resp.err());
         if let Ok(r) = resp { check_response_safe(&req.operation, &r)?; }
@@ -366,7 +366,7 @@ proptest! {
     #[test]
     fn prop_bulk_ops(req in arb_bulk()) {
         let db = shared_db();
-        let resp = run_dsqp_safe(&db, req.clone());
+        let resp = run_dsqp_safe(db, req.clone());
         prop_assert!(resp.is_ok() || resp.as_ref().is_err_and(|e| is_expected_conflict(&req.operation, e)),
             "{:?} 执行失败：{:?}", req.operation, resp.err());
         if let Ok(r) = resp { check_response_safe(&req.operation, &r)?; }
@@ -375,7 +375,7 @@ proptest! {
     #[test]
     fn prop_aggregate_ops(req in arb_aggregate()) {
         let db = shared_db();
-        let resp = run_dsqp_safe(&db, req.clone());
+        let resp = run_dsqp_safe(db, req.clone());
         prop_assert!(resp.is_ok(), "{:?} 执行失败：{:?}", req.operation, resp.err());
         if let Ok(r) = resp { check_response_safe(&req.operation, &r)?; }
     }
@@ -383,7 +383,7 @@ proptest! {
     #[test]
     fn prop_txn_ops(req in arb_txn()) {
         let db = shared_db();
-        let resp = run_dsqp_safe(&db, req.clone());
+        let resp = run_dsqp_safe(db, req.clone());
         prop_assert!(resp.is_ok(), "{:?} 执行失败：{:?}", req.operation, resp.err());
     }
 
@@ -393,14 +393,14 @@ proptest! {
         let db = shared_db();
         // 先插几条保证非空
         for id in 0i64..4 {
-            let _ = run_dsqp_safe(&db, DsqpRequest {
+            let _ = run_dsqp_safe(db, DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: TABLE.to_string(),
                 data: json!({"id": id, "val": id * 10}),
                 ..Default::default()
             });
         }
-        let resp = run_dsqp_safe(&db, req.clone());
+        let resp = run_dsqp_safe(db, req.clone());
         prop_assert!(resp.is_ok(), "{:?} 执行失败：{:?}", req.operation, resp.err());
         if let Ok(r) = resp { check_response_safe(&req.operation, &r)?; }
     }
@@ -410,7 +410,7 @@ proptest! {
     #[test]
     fn prop_vector_search(req in arb_vector_search()) {
         let db = shared_db();
-        let resp = run_dsqp_safe(&db, req.clone());
+        let resp = run_dsqp_safe(db, req.clone());
         // 向量库可能为空 → 允许空结果，但不允许 panic / TableNotFound
         prop_assert!(resp.is_ok(), "{:?} 执行失败：{:?}", req.operation, resp.err());
         if let Ok(r) = resp { check_response_safe(&req.operation, &r)?; }
@@ -421,7 +421,7 @@ proptest! {
     #[test]
     fn prop_graph_ops(req in arb_graph()) {
         let db = shared_db();
-        let resp = run_dsqp_safe(&db, req.clone());
+        let resp = run_dsqp_safe(db, req.clone());
         prop_assert!(resp.is_ok(), "{:?} 执行失败：{:?}", req.operation, resp.err());
         if let Ok(r) = resp { check_response_safe(&req.operation, &r)?; }
     }
@@ -431,7 +431,7 @@ proptest! {
     #[test]
     fn prop_kg_ops(req in arb_kg()) {
         let db = shared_db();
-        let resp = run_dsqp_safe(&db, req.clone());
+        let resp = run_dsqp_safe(db, req.clone());
         prop_assert!(resp.is_ok(), "{:?} 执行失败：{:?}", req.operation, resp.err());
         if let Ok(r) = resp { check_response_safe(&req.operation, &r)?; }
     }
@@ -441,7 +441,7 @@ proptest! {
     #[test]
     fn prop_columnar_ops(req in arb_columnar()) {
         let db = shared_db();
-        let resp = run_dsqp_safe(&db, req.clone());
+        let resp = run_dsqp_safe(db, req.clone());
         // ColumnarScan 在无列存表时可能返回空或错误，不 panic 即可
         prop_assert!(resp.is_ok() || resp.as_ref().unwrap_err().to_string().contains("not found") == false,
             "{:?} 执行失败：{:?}", req.operation, resp.err());

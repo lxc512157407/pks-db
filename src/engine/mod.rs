@@ -1102,6 +1102,9 @@ fn inject_value_hot_hooks(
 }
 
 #[cfg(test)]
+mod dual_engine_probe_tests;
+
+#[cfg(test)]
 mod engine_config_holder_tests;
 
 #[cfg(test)]
