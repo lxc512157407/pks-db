@@ -1,0 +1,22 @@
+# Clippy Baseline — 2026-08-20
+
+## Target
+`cargo clippy --lib -- -D warnings` 必须零警告通过。
+
+## 记录方式
+CI 已阻断级运行：
+```yaml
+- name: clippy lib
+  run: cargo clippy --lib ${{ matrix.cargo-flags }} -- -D warnings
+- name: clippy all-targets
+  run: cargo clippy --all-targets ${{ matrix.cargo-flags }} -- -D warnings
+```
+
+## 基线规则
+- 允许未来新增警告的前提：本文件同步更新计数 + 原因
+- 禁止增量引入警告（CI 已 `-D warnings` 阻断）
+- 若某模块需逐步清理历史警告，应在 CI matrix 中单独该模块，不允许全局放宽
+
+## 当前状态
+- 2026-08-20 `6d35945d`：lib 零警告，all-targets 零警告
+- 2026-08-20 `adeb12cc`：tests archive + doc fixes，lib 零警告
