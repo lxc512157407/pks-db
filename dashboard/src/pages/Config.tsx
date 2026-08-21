@@ -21,6 +21,46 @@ function isNested(v: FieldValue): v is Record<string, FieldValue> {
   return v !== null && typeof v === 'object' && !Array.isArray(v)
 }
 
+/* ─── 校验规则（镜像后端 PksConfig::validate()，src/config/mod.rs）───
+ * 后端是最终事实源；此处镜像仅为提前拦截，让用户在提交前看到错误。
+ * 两边规则须同步维护。 */
+function validateConfig(config: Record<string, any>): string[] {
+  const errors: string[] = []
+  const num = (section: string, field: string): number | undefined => {
+    const v = config[section]?.[field]
+    return typeof v === 'number' ? v : undefined
+  }
+  const str = (section: string, field: string): string | undefined => {
+    const v = config[section]?.[field]
+    return typeof v === 'string' ? v : undefined
+  }
+
+  const region = num('bitcask', 'region_size_mb')
+  if (region !== undefined) {
+    if (region <= 0) errors.push('bitcask.region_size_mb 必须大于 0')
+    if (region > 4096) errors.push(`bitcask.region_size_mb=${region} 超出上限 4096`)
+  }
+  const rls = str('security', 'rls_mode')
+  if (rls !== undefined && !['off', 'owner', 'strict'].includes(rls)) {
+    errors.push(`security.rls_mode 非法值 '${rls}'（合法：off | owner | strict）`)
+  }
+  const m = num('hnsw', 'm')
+  if (m !== undefined) {
+    if (m <= 0) errors.push('hnsw.m 必须大于 0')
+    if (m > 512) errors.push(`hnsw.m=${m} 超出上限 512（内存消耗过大）`)
+  }
+  const k1 = num('bm25', 'k1')
+  if (k1 !== undefined && k1 <= 0) errors.push('bm25.k1 必须大于 0')
+  const b = num('bm25', 'b')
+  if (b !== undefined && (b < 0 || b > 1)) errors.push('bm25.b 必须在 [0, 1] 范围内')
+  const entries = num('semantic_cache', 'max_entries')
+  if (entries !== undefined) {
+    if (entries <= 0) errors.push('semantic_cache.max_entries 必须大于 0')
+    if (entries > 1_000_000) errors.push(`semantic_cache.max_entries=${entries} 超出上限 1000000`)
+  }
+  return errors
+}
+
 /* ─── 组件 ─── */
 export default function Config() {
   const [config, setConfig] = useState<Record<string, any>>({})
@@ -96,6 +136,7 @@ export default function Config() {
   if (error && Object.keys(config).length === 0) return <div className="flex h-full items-center justify-center text-danger">{error}</div>
 
   const sections = Object.entries(config).filter(([k]) => k !== 'version')
+  const validationErrors = validateConfig(config)
 
   return (
     <div className="animate-fade-in space-y-4">
@@ -112,7 +153,7 @@ export default function Config() {
           <button onClick={reload} className="flex items-center gap-1.5 rounded-lg border border-border bg-bg-card px-3 py-1.5 text-xs text-text-secondary hover:bg-bg-hover">
             <RefreshCw className="h-3 w-3" /> 重载
           </button>
-          <button onClick={save} disabled={saving}
+          <button onClick={save} disabled={saving || validationErrors.length > 0}
             className="flex items-center gap-1.5 rounded-lg bg-accent px-4 py-1.5 text-xs text-white hover:bg-accent-hover disabled:opacity-40">
             {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : saved ? <CheckCircle className="h-3 w-3" /> : <Save className="h-3 w-3" />}
             {saved ? '已保存' : '保存'}
@@ -131,6 +172,19 @@ export default function Config() {
       )}
 
       {error && <p className="text-sm text-danger">{error}</p>}
+
+      {/* 本地校验（镜像后端 validate()，提交前拦截） */}
+      {validationErrors.length > 0 && (
+        <div className="rounded-lg border border-danger/30 bg-danger/5 p-3 text-xs text-danger">
+          <div className="mb-1 flex items-center gap-1.5 font-medium">
+            <AlertTriangle className="h-3.5 w-3.5" />
+            配置校验未通过（{validationErrors.length} 项），保存已禁用
+          </div>
+          <ul className="list-disc space-y-0.5 pl-5">
+            {validationErrors.map((msg) => <li key={msg}>{msg}</li>)}
+          </ul>
+        </div>
+      )}
 
       {/* 保存结果 */}
       {result && (

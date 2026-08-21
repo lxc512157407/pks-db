@@ -566,6 +566,29 @@ export const api = {
       body: JSON.stringify(data),
     }),
   scheduleList: () => request<ApiResponse<{ schedules: any[] }>>('/api/migration/schedules'),
+  scheduleUpdate: (rule_id: string, data: Partial<{
+    name: string
+    cron: string
+    source: string
+    format: string
+    target_table: string
+    write_mode: string
+    enabled: boolean
+    incremental: boolean
+    timestamp_field: string | null
+    max_retries: number
+    retry_backoff_secs: number
+    notify_url: string | null
+  }>) =>
+    request<ApiResponse<any>>(`/api/migration/schedules?rule_id=${encodeURIComponent(rule_id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  scheduleTrigger: (rule_id: string) =>
+    request<ApiResponse<{ triggered: boolean; task_id: string; rule_id: string }>>(
+      '/api/migration/schedules/trigger',
+      { method: 'POST', body: JSON.stringify({ rule_id }) },
+    ),
   scheduleDelete: (rule_id: string) =>
     request<ApiResponse<any>>(`/api/migration/schedules?rule_id=${encodeURIComponent(rule_id)}`, {
       method: 'DELETE',

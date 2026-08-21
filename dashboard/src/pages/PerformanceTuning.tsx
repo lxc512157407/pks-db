@@ -16,7 +16,7 @@ const BITCASK_FIELDS: { key: string; label: string; desc: string; min: number; m
   { key: 'region_size_mb', label: 'Region 大小 (MB)', desc: '单个 region 文件上限，影响写放大与合并频率', min: 8, max: 1024 },
   { key: 'gc_threshold_regions', label: 'GC 阈值 (region 数)', desc: '过期 region 达到此数量触发压缩回收', min: 1, max: 64 },
   { key: 'flush_interval_ms', label: '刷盘间隔 (ms)', desc: '内存缓冲写入磁盘的周期，越小越持久化、越大吞吐越高', min: 1, max: 10000 },
-  { key: 'batch_buffer_kb', label: '批缓冲 (KB)', desc: '写入聚合缓冲（注：当前版本热更新暂未接线，仅记录）', min: 16, max: 4096 },
+  { key: 'batch_buffer_kb', label: '批缓冲 (KB)', desc: '写入聚合缓冲（由 CAMAL 自适应调优器管理，此处仅作初始值展示，运行时被 tuner 覆盖）', min: 16, max: 4096 },
 ]
 
 /* ─── 引擎只读常量（编译期固定）─── */
@@ -214,7 +214,7 @@ export default function PerformanceTuning() {
       <div className="rounded-xl border border-border bg-bg-card">
         <div className="border-b border-border px-4 py-2.5">
           <h2 className="text-sm font-medium text-text-primary">Bitcask 存储引擎</h2>
-          <p className="text-[11px] text-text-muted">3 个字段在运行时即时生效；batch_buffer_kb 仅记录（接线中）</p>
+          <p className="text-[11px] text-text-muted">3 个字段在运行时即时生效；batch_buffer_kb 由 CAMAL 自适应调优器接管（静态值仅作初始参考）</p>
         </div>
         <div className="divide-y divide-border">
           {BITCASK_FIELDS.map((f) => {

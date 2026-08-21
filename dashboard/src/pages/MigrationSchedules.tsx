@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import {
-  CalendarClock, Plus, Trash2, Loader2, AlertTriangle, X, Clock,
+  CalendarClock, Plus, Trash2, Loader2, AlertTriangle, X, Clock, Play, Pencil,
 } from 'lucide-react'
 import { api } from '../lib/api'
 
@@ -36,7 +36,11 @@ export default function MigrationSchedules() {
   const [rules, setRules] = useState<ScheduleRule[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [showCreate, setShowCreate] = useState(false)
+  const [busyId, setBusyId] = useState<string | null>(null)
+  // 编辑态：null=新建；有值=编辑该规则
+  const [editingRule, setEditingRule] = useState<ScheduleRule | null>(null)
 
   // 新建表单
   const [name, setName] = useState('')
@@ -68,44 +72,112 @@ export default function MigrationSchedules() {
     loadList()
   }, [])
 
-  async function createRule() {
-    if (!name || !cron || !source || !targetTable) return
+  async function deleteRule(rule_id: string) {
+    if (!confirm('确定删除此调度规则？')) return
     setError('')
     try {
-      await api.scheduleCreate({
-        name,
-        cron,
-        source,
-        format,
-        target_table: targetTable,
-        write_mode: writeMode,
-        incremental,
-        timestamp_field: timestampField || undefined,
-        max_retries: maxRetries,
-        retry_backoff_secs: retryBackoff,
-        notify_url: notifyUrl || undefined,
-      })
-      setShowCreate(false)
-      setName('')
-      setSource('')
-      setTargetTable('')
-      setCron('0 2 * * *')
-      setIncremental(false)
-      setTimestampField('')
-      setMaxRetries(0)
-      setRetryBackoff(60)
-      setNotifyUrl('')
+      await api.scheduleDelete(rule_id)
       await loadList()
     } catch (e: any) {
       setError(e.message)
     }
   }
 
-  async function deleteRule(rule_id: string) {
-    if (!confirm('确定删除此调度规则？')) return
+  // 启停切换：仅提交 enabled 字段（后端字段级合并）
+  async function toggleEnabled(rule: ScheduleRule) {
+    setBusyId(rule.rule_id)
+    setError('')
+    setNotice('')
+    try {
+      await api.scheduleUpdate(rule.rule_id, { enabled: !rule.enabled })
+      await loadList()
+    } catch (e: any) {
+      setError(e.message)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  // 立即触发：不受 enabled / cron 限制，返回 task_id
+  async function triggerRule(rule: ScheduleRule) {
+    setBusyId(rule.rule_id)
+    setError('')
+    setNotice('')
+    try {
+      const resp = await api.scheduleTrigger(rule.rule_id)
+      setNotice(`规则「${rule.name}」已触发，任务 ID：${resp.data?.task_id ?? '-'}`)
+      await loadList()
+    } catch (e: any) {
+      setError(e.message)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  // 打开编辑弹窗：预填现有字段
+  function openEdit(rule: ScheduleRule) {
+    setEditingRule(rule)
+    setName(rule.name)
+    setCron(rule.cron)
+    setSource(rule.source)
+    setFormat(rule.format || 'csv')
+    setTargetTable(rule.target_table)
+    setWriteMode(rule.write_mode || 'overwrite')
+    setIncremental(!!rule.incremental)
+    setTimestampField(rule.timestamp_field || '')
+    setMaxRetries(rule.max_retries ?? 0)
+    setRetryBackoff(rule.retry_backoff_secs ?? 60)
+    setNotifyUrl(rule.notify_url || '')
+  }
+
+  function closeForm() {
+    setShowCreate(false)
+    setEditingRule(null)
+    setName('')
+    setSource('')
+    setTargetTable('')
+    setCron('0 2 * * *')
+    setIncremental(false)
+    setTimestampField('')
+    setMaxRetries(0)
+    setRetryBackoff(60)
+    setNotifyUrl('')
+  }
+
+  async function submitForm() {
+    if (!name || !cron || !source || !targetTable) return
     setError('')
     try {
-      await api.scheduleDelete(rule_id)
+      if (editingRule) {
+        await api.scheduleUpdate(editingRule.rule_id, {
+          name,
+          cron,
+          source,
+          format,
+          target_table: targetTable,
+          write_mode: writeMode,
+          incremental,
+          timestamp_field: incremental ? (timestampField || undefined) : null,
+          max_retries: maxRetries,
+          retry_backoff_secs: retryBackoff,
+          notify_url: notifyUrl || null,
+        })
+      } else {
+        await api.scheduleCreate({
+          name,
+          cron,
+          source,
+          format,
+          target_table: targetTable,
+          write_mode: writeMode,
+          incremental,
+          timestamp_field: timestampField || undefined,
+          max_retries: maxRetries,
+          retry_backoff_secs: retryBackoff,
+          notify_url: notifyUrl || undefined,
+        })
+      }
+      closeForm()
       await loadList()
     } catch (e: any) {
       setError(e.message)
@@ -134,7 +206,7 @@ export default function MigrationSchedules() {
             刷新
           </button>
           <button
-            onClick={() => setShowCreate(true)}
+            onClick={() => { closeForm(); setShowCreate(true) }}
             className="flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs text-white hover:bg-accent-hover"
           >
             <Plus className="h-3.5 w-3.5" /> 新建规则
@@ -153,6 +225,15 @@ export default function MigrationSchedules() {
         <div className="flex items-center gap-2 rounded-xl border border-danger/30 bg-danger/5 p-3 text-sm text-danger">
           <AlertTriangle className="h-4 w-4 shrink-0" />
           {error}
+        </div>
+      )}
+
+      {notice && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-success/30 bg-success/5 p-3 text-sm text-success">
+          <span>{notice}</span>
+          <button onClick={() => setNotice('')} className="text-text-muted hover:text-text-primary">
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
 
@@ -209,8 +290,7 @@ export default function MigrationSchedules() {
                       ) : (
                         <span className="rounded bg-bg-hover px-1.5 py-0.5 text-[10px] text-text-muted">禁用</span>
                       )}
-                    </td>
-                    <td className="py-2 text-text-secondary">
+                    </td>                    <td className="py-2 text-text-secondary">
                       {r.incremental ? (
                         <span className="text-[10px]">增量 <code className="rounded bg-bg-hover px-1">{r.timestamp_field || '-'}</code></span>
                       ) : (
@@ -221,13 +301,46 @@ export default function MigrationSchedules() {
                       {r.last_run_at ? new Date(r.last_run_at).toLocaleString() : '-'}
                     </td>
                     <td className="py-2">
-                      <button
-                        onClick={() => deleteRule(r.rule_id)}
-                        title="删除"
-                        className="rounded p-1 text-text-muted hover:bg-danger/5 hover:text-danger"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
+                      <div className="flex items-center gap-0.5">
+                        <button
+                          onClick={() => toggleEnabled(r)}
+                          disabled={busyId === r.rule_id}
+                          title={r.enabled ? '禁用（暂停调度）' : '启用调度'}
+                          className={`rounded p-1 hover:bg-bg-hover disabled:opacity-40 ${
+                            r.enabled ? 'text-text-muted hover:text-warning' : 'text-success'
+                          }`}
+                        >
+                          {busyId === r.rule_id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : r.enabled ? (
+                            <span className="block h-3 w-3 text-[10px] leading-3 font-bold">Ⅱ</span>
+                          ) : (
+                            <span className="block h-3 w-3 text-[10px] leading-3 font-bold">▶</span>
+                          )}
+                        </button>
+                        <button
+                          onClick={() => triggerRule(r)}
+                          disabled={busyId === r.rule_id}
+                          title="立即触发一次（不受 enabled/cron 限制）"
+                          className="rounded p-1 text-text-muted hover:bg-accent/10 hover:text-accent disabled:opacity-40"
+                        >
+                          <Play className="h-3 w-3" />
+                        </button>
+                        <button
+                          onClick={() => openEdit(r)}
+                          title="编辑"
+                          className="rounded p-1 text-text-muted hover:bg-bg-hover hover:text-text-primary"
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                        <button
+                          onClick={() => deleteRule(r.rule_id)}
+                          title="删除"
+                          className="rounded p-1 text-text-muted hover:bg-danger/5 hover:text-danger"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -237,13 +350,15 @@ export default function MigrationSchedules() {
         )}
       </div>
 
-      {/* 创建弹窗 */}
-      {showCreate && (
+      {/* 创建/编辑弹窗 */}
+      {(showCreate || editingRule) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
           <div className="w-[520px] rounded-xl border border-border bg-bg-card p-6 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-medium text-text-primary">新建调度规则</h3>
-              <button onClick={() => setShowCreate(false)} className="text-text-muted hover:text-text-primary">
+              <h3 className="text-sm font-medium text-text-primary">
+                {editingRule ? `编辑调度规则：${editingRule.name}` : '新建调度规则'}
+              </h3>
+              <button onClick={closeForm} className="text-text-muted hover:text-text-primary">
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -398,17 +513,17 @@ export default function MigrationSchedules() {
             </div>
             <div className="flex justify-end gap-2">
               <button
-                onClick={() => setShowCreate(false)}
+                onClick={closeForm}
                 className="rounded-lg border border-border px-4 py-2 text-xs text-text-secondary hover:bg-bg-hover"
               >
                 取消
               </button>
               <button
-                onClick={createRule}
+                onClick={submitForm}
                 disabled={!name || !cron || !source || !targetTable}
                 className="rounded-lg bg-accent px-4 py-2 text-xs text-white hover:bg-accent-hover disabled:opacity-40"
               >
-                创建
+                {editingRule ? '保存' : '创建'}
               </button>
             </div>
           </div>
