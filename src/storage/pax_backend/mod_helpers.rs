@@ -2,6 +2,7 @@
 //!
 //! 从 mod.rs 提取的 GPU 列数据提取、行组装等关联函数，控制文件长度（铁律 2）。
 
+use crate::storage::columnar_store::ColumnValue;
 use crate::storage::gpu::ColumnFilterInput;
 use crate::storage::pks_backend::{CompactValue, Row};
 use serde_json::Value;
@@ -25,17 +26,46 @@ impl PaxBackend {
                     continue;
                 }
                 let values = Self::collect_column_f64(table, col_idx, total_rows);
+                // GPU8 接线（2026-08-21 Q17 五倍放大实锤）：字符串列必须携带原始值走
+                // 精确比较——f64 数值路径对 Str 用 `hash as f64`，u64 哈希转 f64 丢低 11 位
+                // 精度，"Container_00"~"Container_04" 哈希碰撞成同一 f64 → 整列 Eq 恒真
+                // （条件静默失效，SELECT 多返回 5 倍行）。有 str_values → CPU 走
+                // apply_column_filter_str 精确比较；GPU 路径见 str_values 自动回退 CPU。
+                let str_values = Self::collect_column_str(table, col_idx, total_rows);
                 if let Some(op) = utils::parse_filter_op(val) {
                     inputs.push(ColumnFilterInput {
                         column: name.clone(),
                         values,
                         op,
-                        str_values: None,
+                        str_values,
                     });
                 }
             }
         }
         inputs
+    }
+
+    /// 收集指定列的所有字符串值（跨 block，与 collect_column_f64 同序同长）。
+    ///
+    /// 列含任何非字符串值（数值/Null/时间…）时返回 None——调用方退化为 f64 数值路径
+    /// （与修复前行为一致，不改变非字符串列的语义）。
+    fn collect_column_str(
+        table: &PaxTable,
+        col_idx: usize,
+        capacity: usize,
+    ) -> Option<Vec<String>> {
+        let mut values = Vec::with_capacity(capacity);
+        for block in &table.blocks {
+            if col_idx < block.columns.len() {
+                for i in 0..block.columns[col_idx].row_count {
+                    match block.columns[col_idx].get(i) {
+                        Some(ColumnValue::Str(s)) => values.push(s),
+                        _ => return None,
+                    }
+                }
+            }
+        }
+        Some(values)
     }
 
     /// 收集指定列的所有 f64 值（跨 block）
