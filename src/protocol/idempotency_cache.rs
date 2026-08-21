@@ -124,7 +124,8 @@ impl IdempotencyCache {
 
     /// 最终化：用真实响应替换 pending sentinel。
     ///
-    /// 无论成功还是失败都写入（失败也缓存，防止失败请求被重复重试打爆后端）。
+    /// 调用方负责错误分类：成功与确定性错误缓存（防同 key 重试风暴），
+    /// 瞬态错误不调 finalize（sentinel 由 RAII guard 清除，允许重试重执行）。
     pub fn finalize(&self, key: &str, response: &DsqpResponse) {
         self.cache.insert(
             key.to_string(),
@@ -142,7 +143,10 @@ impl IdempotencyCache {
 
     /// 获取或计算缓存结果
     ///
-    /// 如果缓存命中，返回缓存的结果；否则计算并缓存
+    /// 如果缓存命中，返回缓存的结果；否则计算并缓存。
+    /// 仅缓存 success 响应——此 API 拿不到 PksError 类型（闭包返回已是
+    /// DsqpResponse），无法做瞬态/确定性分类，保守不缓存错误。
+    /// 错误分类缓存由生产路径 execute()（dispatch.rs）承担。
     pub fn get_or_compute<F>(&self, key: &str, f: F) -> DsqpResponse
     where
         F: FnOnce() -> DsqpResponse,
@@ -161,11 +165,13 @@ impl IdempotencyCache {
 
         // 缓存未命中，计算结果
         let response = f();
-        self.finalize(key, &response);
+        if response.status == "success" {
+            self.finalize(key, &response);
+        }
         response
     }
 
-    /// 手动插入缓存结果（仅成功响应）
+    /// 手动插入缓存结果（仅成功响应；确定性错误走 finalize 显式缓存）
     pub fn insert(&self, key: &str, response: &DsqpResponse) {
         if response.status == "success" {
             self.finalize(key, response);
@@ -277,36 +283,39 @@ mod tests {
         );
     }
 
+    /// 确定性错误分类缓存（execute() 生产路径语义的单元级验证）：
+    /// 瞬态/确定性分类由调用方完成，缓存层只认 finalize 调用——
+    /// 确定性错误显式 finalize 后同 key 重试直接命中、不再执行。
+    /// get_or_compute 的"错误不缓存"语义见 idempotency_cache_tests.rs
+    /// （外部文件，消重后唯一事实源）。
     #[test]
-    fn test_failed_response_not_cached() {
+    fn deterministic_error_finalized_is_cached() {
         let cache = IdempotencyCache::with_defaults();
-        let key = "test_key_failed";
+        let key = "det_error_key";
 
-        // 第一次访问返回失败响应
-        let result1 = cache.get_or_compute(key, || DsqpResponse {
+        // 模拟 execute() 对确定性错误（如 ValidationError）的处理：finalize 错误响应
+        let err_resp = DsqpResponse {
             status: "error".to_string(),
-            error: Some("Test error".to_string()),
+            error: Some("DSQP 校验失败: id 必须为正".to_string()),
+            error_code: Some(crate::protocol::response_error_code::DsqpErrorCode::Unknown(
+                "PKS-VALIDATION-0001".to_string(),
+            )),
             ..Default::default()
-        });
+        };
+        cache.finalize(key, &err_resp);
 
-        assert_eq!(result1.status, "error");
-
-        // 第二次访问应该重新计算（不会缓存失败响应）
-        let result2 = cache.get_or_compute(key, || DsqpResponse {
-            status: "success".to_string(),
-            data: vec![serde_json::json!({"result": "retry_success"})]
-                .into_iter()
-                .map(|v| v.as_object().unwrap().clone().into_iter().collect())
-                .collect(),
-            ..Default::default()
-        });
-
-        // 应该返回重试后的成功结果
-        assert_eq!(result2.status, "success");
-        assert_eq!(
-            result2.data[0].get("result").unwrap(),
-            &serde_json::json!("retry_success")
-        );
+        // 同 key 再走 check_or_reserve：应命中缓存的错误响应（Miss 才会再执行）
+        match cache.check_or_reserve(key) {
+            crate::protocol::IdempotencyHit::Hit(resp) => {
+                assert_eq!(resp.status, "error");
+                assert!(matches!(
+                    resp.error_code,
+                    Some(crate::protocol::response_error_code::DsqpErrorCode::Unknown(ref code))
+                        if code == "PKS-VALIDATION-0001"
+                ));
+            }
+            _ => panic!("确定性错误被 finalize 后，同 key 应命中缓存错误响应"),
+        }
     }
 
     #[test]

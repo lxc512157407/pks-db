@@ -10,7 +10,18 @@
 use crate::engine::PksDb;
 use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::protocol::{DsqpOperation, DsqpRequest};
+use crate::auth::{Principal, principal_context::scope_with_auth_sync};
 use serde_json::json;
+
+/// F1 后 RBAC fail-closed：DML 需行级身份。与 saga 测试（8303822c）同模式，
+/// super_admin 包裹整个测试体（含建表与全部 DML/Select）。
+fn with_super_admin<F: FnOnce(&PksDb)>(f: F) {
+    scope_with_auth_sync(Some(Principal::super_admin("cache-poisoning-test")), None, || {
+        let db = PksDb::open_memory().expect("open_memory failed");
+        db.create_table(counter_entity()).expect("create table failed");
+        f(&db);
+    });
+}
 
 fn counter_entity() -> EntityDef {
     EntityDef {
@@ -69,9 +80,7 @@ fn test_cache_hit_after_fp_fix() {
     static TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
     let _guard = TEST_LOCK.lock();
 
-    let db = PksDb::open_memory().expect("open_memory failed");
-    db.create_table(counter_entity())
-        .expect("create table failed");
+    with_super_admin(|db| {
     db.execute(&insert_req(1, 100)).expect("insert failed");
 
     let r1 = db.execute(&select_all()).expect("select1 failed");
@@ -87,6 +96,7 @@ fn test_cache_hit_after_fp_fix() {
         hits_before + 1,
         "第二次 SELECT 应命中缓存（fp 修复后）"
     );
+    });
 }
 
 #[test]
@@ -95,9 +105,7 @@ fn test_write_invalidates_cache_and_fresh_data_visible() {
     static TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
     let _guard = TEST_LOCK.lock();
 
-    let db = PksDb::open_memory().expect("open_memory failed");
-    db.create_table(counter_entity())
-        .expect("create table failed");
+    with_super_admin(|db| {
     db.execute(&insert_req(1, 100)).expect("insert failed");
 
     // 第一次 SELECT 填充缓存（val=100）
@@ -115,6 +123,7 @@ fn test_write_invalidates_cache_and_fresh_data_visible() {
         Some(999),
         "写后失效后应读到更新值 999，而非缓存中的 100（防中毒）"
     );
+    });
 }
 
 #[test]
@@ -123,10 +132,7 @@ fn test_generation_bumped_on_write() {
     static TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
     let _guard = TEST_LOCK.lock();
 
-    let db = PksDb::open_memory().expect("open_memory failed");
-    db.create_table(counter_entity())
-        .expect("create table failed");
-
+    with_super_admin(|db| {
     let gen0 = db.executor.read_generation("counter");
     db.execute(&insert_req(1, 1)).expect("insert failed");
     let gen1 = db.executor.read_generation("counter");
@@ -139,6 +145,7 @@ fn test_generation_bumped_on_write() {
     db.execute(&update_req(1, 2)).expect("update failed");
     let gen2 = db.executor.read_generation("counter");
     assert_eq!(gen2, gen1 + 1, "再次写应再次推进 generation");
+    });
 }
 
 #[test]
@@ -151,9 +158,7 @@ fn test_concurrent_select_during_write_no_stale_cache() {
     static TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
     let _guard = TEST_LOCK.lock();
 
-    let db = PksDb::open_memory().expect("open_memory failed");
-    db.create_table(counter_entity())
-        .expect("create table failed");
+    with_super_admin(|db| {
     db.execute(&insert_req(1, 50)).expect("insert failed");
 
     // 记录当前 generation（模拟 SELECT 读存储时刻的 gen_before）
@@ -185,4 +190,5 @@ fn test_concurrent_select_during_write_no_stale_cache() {
         hits_before + 1,
         "无并发写时连续 SELECT 应命中缓存（fencing 不误杀）"
     );
+    });
 }

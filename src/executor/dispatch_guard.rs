@@ -220,6 +220,9 @@ mod tests {
     }
 
     /// 集成测试：super_admin 请求 + RbacAuthorizer → 应放行
+    ///
+    /// 🔴-auth-2 后 via["_verified_*"] 不再被信任（客户端可伪造），
+    /// 已验证身份只经 task-local principal_context 注入（边界认证后 scope_with_auth）。
     #[test]
     fn authorize_allows_super_admin_with_rbac() {
         let storage = Arc::new(crate::storage::BitcaskBackend::open_memory().unwrap());
@@ -227,18 +230,17 @@ mod tests {
             Arc::new(RoleRegistry::default()),
         )));
 
-        let mut via = HashMap::new();
-        via.insert("_verified_principal_id".into(), "root".into());
-        via.insert("_verified_kind".into(), "user".into());
-        via.insert("_verified_roles".into(), "super_admin".into());
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "t".into(),
-            via,
             ..Default::default()
         };
 
-        let result = executor.authorize(&req);
+        let result = crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || executor.authorize(&req),
+        );
         assert!(result.is_ok(), "super_admin 应被放行");
     }
 }

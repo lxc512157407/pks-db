@@ -82,6 +82,28 @@ impl DsqpExecutor {
 
         let result = self.execute_dispatch(req);
 
+        // 幂等错误分类缓存：确定性错误（校验/权限/表不存在等）缓存错误响应，
+        // 同 key 重试直接返回同样错误、免重执行；瞬态错误（IO/容量/事务）不缓存，
+        // sentinel 由 execute_dispatch 内 RAII guard 清除，重试重新执行。
+        // （原实现错误一律不进缓存——08-04 注释"失败也缓存防重试风暴"从未在
+        // 生产链路生效，本处落地为分类语义，兼得防风暴与可重试。）
+        if let (Err(e), Some(key)) = (&result, req.idempotency_key.as_deref())
+            && !e.is_transient()
+        {
+            let error_resp = crate::protocol::DsqpResponse {
+                status: "error".into(),
+                operation: req.operation.to_string(),
+                table: req.table.clone(),
+                error: Some(e.to_string()),
+                // code() 是稳定字符串码（PKS-*-NNNN）。DsqpErrorCode 枚举无
+                // PksError 全量映射，用 Unknown(String) 保留原始码（PR6 语义：
+                // 不静默降级，调用方可据原始码分支）。
+                error_code: Some(crate::protocol::DsqpErrorCode::Unknown(e.code().to_string())),
+                ..Default::default()
+            };
+            self.idempotency_cache().finalize(key, &error_resp);
+        }
+
         // 统一埋点：Ok 且 response.error 为 None 视为成功；Err 或带 error 视为失败
         let success = result.as_ref().map(|r| r.error.is_none()).unwrap_or(false);
         // P1 #4：传递 trace_id + table 给监控系统（慢查询检测 + 全链路关联）

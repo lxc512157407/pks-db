@@ -151,4 +151,154 @@ pub enum PksError {
     BitcaskEngine(#[from] crate::storage::bitcask::EngineError),
 }
 
+impl PksError {
+    /// 稳定错误码（程序化判断契约；铁律：码一经发布不可复用/改义，消息文本可本地化）。
+    ///
+    /// 分类前缀：GENERAL / VALIDATION / CONFIG / CODEC / STORAGE / TXN / PLUGIN /
+    /// AUTH / CRYPTO / IO / INTERNAL / QUERY / NET / DOC（设计见 docs/i18n-design.md）。
+    /// 客户端与测试应断言 `code()` 而非消息文本——消息随语言/措辞变化，码不变。
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidOperation(_) => "PKS-GENERAL-0001",
+            Self::ValidationError(_) => "PKS-VALIDATION-0001",
+            Self::InvalidFilter(_) => "PKS-VALIDATION-0002",
+            Self::ConfigError(_) => "PKS-CONFIG-0001",
+            Self::ConfigParse(_) => "PKS-CONFIG-0002",
+            Self::ConfigSerialize(_) => "PKS-CONFIG-0003",
+            Self::Postcard(_) => "PKS-CODEC-0001",
+            Self::TableNotFound(_) => "PKS-STORAGE-0001",
+            Self::FieldNotFound(_) => "PKS-STORAGE-0002",
+            Self::TableDefinitionError(_) => "PKS-STORAGE-0003",
+            Self::TypeMismatch { .. } => "PKS-STORAGE-0004",
+            Self::StorageError(_) => "PKS-STORAGE-0005",
+            Self::DatabaseError(_) => "PKS-STORAGE-0006",
+            Self::CapacityExceeded(_) => "PKS-STORAGE-0007",
+            #[cfg(feature = "datafusion-integration")]
+            Self::DataFusion(_) => "PKS-QUERY-0001",
+            #[cfg(feature = "datafusion-integration")]
+            Self::ArrowError(_) => "PKS-QUERY-0002",
+            #[cfg(feature = "datafusion-integration")]
+            Self::Reqwest(_) => "PKS-NET-0001",
+            #[cfg(feature = "datafusion-integration")]
+            Self::Calamine(_) => "PKS-DOC-0001",
+            Self::TransactionError(_) => "PKS-TXN-0001",
+            Self::PluginError(_) => "PKS-PLUGIN-0001",
+            Self::PermissionDenied(_) => "PKS-AUTH-0001",
+            Self::CryptoError(_) => "PKS-CRYPTO-0001",
+            Self::JsonError(_) => "PKS-CODEC-0002",
+            Self::Json(_) => "PKS-CODEC-0003",
+            Self::IoError(_) => "PKS-IO-0001",
+            Self::Io(_) => "PKS-IO-0002",
+            Self::IoContext { .. } => "PKS-IO-0003",
+            Self::Internal(_) => "PKS-INTERNAL-0001",
+            Self::NotImplemented(_) => "PKS-INTERNAL-0002",
+            Self::BitcaskEngine(_) => "PKS-STORAGE-0008",
+        }
+    }
+
+    /// 错误是否瞬态（重试可能成功）——幂等缓存错误分类缓存依据。
+    ///
+    /// 瞬态（不缓存错误响应，清 sentinel 允许重试重新执行）：
+    /// IO / 容量超限 / 事务冲突 / 网络 / 存储引擎抖动 / Internal（垃圾桶
+    /// 无法定性，保守按瞬态）。
+    ///
+    /// 确定性（缓存错误响应，同 key 重试直接返回同样错误、免重执行）：
+    /// 请求校验 / 表字段不存在 / 类型不匹配 / 权限拒绝 / 配置错误 /
+    /// NotImplemented / 序列化格式错误——重试一万次结果相同。
+    ///
+    /// 未知默认瞬态：错不缓存的最坏代价是重复执行（幂等语义本就允许），
+    /// 错误缓存的最坏代价是瞬态故障被钉死成"永久错误"——宁可前者。
+    pub fn is_transient(&self) -> bool {
+        if matches!(
+            self,
+            Self::IoError(_)
+                | Self::Io(_)
+                | Self::IoContext { .. }
+                | Self::CapacityExceeded(_)
+                | Self::TransactionError(_)
+                | Self::StorageError(_)
+                | Self::DatabaseError(_)
+                | Self::Internal(_)
+                | Self::BitcaskEngine(_)
+                | Self::PluginError(_)
+                | Self::JsonError(_)
+                | Self::Json(_)
+                | Self::Postcard(_)
+                | Self::CryptoError(_)
+        ) {
+            return true;
+        }
+        // matches! 宏内不能放 #[cfg] 属性（宏规则不期望 `#`），feature 门控
+        // 变体拆到独立 if 里。
+        #[cfg(feature = "datafusion-integration")]
+        if matches!(
+            self,
+            Self::DataFusion(_) | Self::ArrowError(_) | Self::Reqwest(_) | Self::Calamine(_)
+        ) {
+            return true;
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 锁定默认 feature 下全部变体的错误码唯一性与格式。
+    /// （datafusion-integration 门控变体的码在 i18n S4 CI 门禁中全覆盖。）
+    #[test]
+    fn error_codes_are_unique_and_prefixed() {
+        let io_err = std::io::Error::new(std::io::ErrorKind::Other, "test");
+        let mut codes = vec![
+            PksError::InvalidOperation(String::new()).code(),
+            PksError::ValidationError(String::new()).code(),
+            PksError::InvalidFilter(String::new()).code(),
+            PksError::ConfigError(String::new()).code(),
+            PksError::ConfigParse(toml::from_str::<toml::Table>("a = =").unwrap_err()).code(),
+            PksError::ConfigSerialize(toml::to_string(&toml::Value::Float(f64::NAN)).unwrap_err()).code(),
+            PksError::Postcard(postcard::from_bytes::<u32>(&[]).unwrap_err()).code(),
+            PksError::TableNotFound(String::new()).code(),
+            PksError::FieldNotFound(String::new()).code(),
+            PksError::TableDefinitionError(String::new()).code(),
+            PksError::TypeMismatch {
+                field: String::new(),
+                expected: String::new(),
+                actual: String::new(),
+            }
+            .code(),
+            PksError::StorageError(String::new()).code(),
+            PksError::DatabaseError(String::new()).code(),
+            PksError::CapacityExceeded(String::new()).code(),
+            PksError::TransactionError(String::new()).code(),
+            PksError::PluginError(String::new()).code(),
+            PksError::PermissionDenied(String::new()).code(),
+            PksError::CryptoError(String::new()).code(),
+            PksError::JsonError(String::new()).code(),
+            PksError::Json(serde_json::from_str::<i32>("\"x\"").unwrap_err()).code(),
+            PksError::IoError(String::new()).code(),
+            PksError::Io(io_err).code(),
+            PksError::IoContext {
+                context: String::new(),
+                source: std::io::Error::new(std::io::ErrorKind::Other, "ctx"),
+            }
+            .code(),
+            PksError::Internal(String::new()).code(),
+            PksError::NotImplemented(String::new()).code(),
+            PksError::BitcaskEngine(crate::storage::bitcask::EngineError::InvalidConfig(
+                "test".to_string(),
+            ))
+            .code(),
+        ];
+        let total = codes.len();
+        codes.sort_unstable();
+        codes.dedup();
+        assert_eq!(codes.len(), total, "错误码存在重复: {codes:?}");
+        assert!(
+            codes.iter().all(|c| c.starts_with("PKS-") && c.len() >= 9),
+            "错误码格式非法: {codes:?}"
+        );
+    }
+}
+
 pub type PksResult<T> = Result<T, PksError>;

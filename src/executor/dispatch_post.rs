@@ -365,8 +365,9 @@ impl DsqpExecutor {
     /// 幂等结果缓存（C1：moka IdempotencyCache）
     fn handle_cache_and_idempotent(&self, req: &DsqpRequest, response: &mut DsqpResponse) {
         if let Some(ref key) = req.idempotency_key {
-            // finalize 用真实响应替换 pending sentinel（无论成功/失败都写入，
-            // 失败也缓存防重复重试打爆后端）
+            // finalize 用真实响应替换 pending sentinel。仅成功响应走此路径——
+            // 错误路径的分类缓存在 execute()（dispatch.rs）：确定性错误缓存
+            // 错误响应、瞬态错误由 RAII guard 清 sentinel 允许重试。
             self.idempotency_cache().finalize(key, response);
         }
     }

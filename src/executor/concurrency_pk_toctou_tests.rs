@@ -13,9 +13,16 @@ use crate::engine::PksDb;
 use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::error::PksError;
 use crate::protocol::{DsqpOperation, DsqpRequest};
+use crate::auth::{Principal, principal_context::scope_with_auth_sync};
 use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// F1 后 RBAC fail-closed：DML 需行级身份（与 saga 8303822c 同模式）。
+/// 主线程与每个并发插入线程都要建 scope——task-local 不跨线程传播。
+fn with_super_admin<F: FnOnce()>(f: F) {
+    scope_with_auth_sync(Some(Principal::super_admin("pk-toctou-test")), None, f)
+}
 
 fn pk_entity() -> EntityDef {
     EntityDef {
@@ -46,8 +53,9 @@ fn test_pk_toctou_concurrent_same_pk_only_one_wins() {
     let _guard = TEST_LOCK.lock();
 
     let db = PksDb::open_memory().expect("open_memory failed");
-    db.create_table(pk_entity()).expect("create table failed");
     let db = Arc::new(db);
+    with_super_admin(|| {
+    db.create_table(pk_entity()).expect("create table failed");
 
     const N: usize = 16;
     const PK: i64 = 42;
@@ -60,7 +68,7 @@ fn test_pk_toctou_concurrent_same_pk_only_one_wins() {
         let success = Arc::clone(&success);
         let dup_err = Arc::clone(&dup_err);
         handles.push(std::thread::spawn(move || {
-            match db.execute(&insert_req(PK)) {
+            with_super_admin(|| match db.execute(&insert_req(PK)) {
                 Ok(resp) => {
                     // 修复前可能多个请求都"成功"（静默覆盖），修复后只应有 1 个
                     assert!(
@@ -79,7 +87,7 @@ fn test_pk_toctou_concurrent_same_pk_only_one_wins() {
                     dup_err.fetch_add(1, Ordering::SeqCst);
                 }
                 Err(e) => panic!("非预期错误类型: {:?}", e),
-            }
+            })
         }));
     }
     for h in handles {
@@ -107,6 +115,7 @@ fn test_pk_toctou_concurrent_same_pk_only_one_wins() {
         })
         .expect("select failed");
     assert_eq!(rows.data.len(), 1, "存储中该主键应仅 1 行（无重复/覆盖）");
+    });
 }
 
 #[test]
@@ -116,8 +125,9 @@ fn test_pk_toctou_distinct_pks_all_succeed() {
     let _guard = TEST_LOCK.lock();
 
     let db = PksDb::open_memory().expect("open_memory failed");
-    db.create_table(pk_entity()).expect("create table failed");
     let db = Arc::new(db);
+    with_super_admin(|| {
+    db.create_table(pk_entity()).expect("create table failed");
 
     const N: usize = 8;
     let success = Arc::new(AtomicUsize::new(0));
@@ -127,9 +137,11 @@ fn test_pk_toctou_distinct_pks_all_succeed() {
         let success = Arc::clone(&success);
         let pk = 1000 + i as i64;
         handles.push(std::thread::spawn(move || {
-            if db.execute(&insert_req(pk)).is_ok() {
-                success.fetch_add(1, Ordering::SeqCst);
-            }
+            with_super_admin(|| {
+                if db.execute(&insert_req(pk)).is_ok() {
+                    success.fetch_add(1, Ordering::SeqCst);
+                }
+            });
         }));
     }
     for h in handles {
@@ -140,6 +152,7 @@ fn test_pk_toctou_distinct_pks_all_succeed() {
         N,
         "不同主键的并发插入应全部成功"
     );
+    });
 }
 
 #[test]
@@ -149,6 +162,7 @@ fn test_pk_toctou_sequential_duplicate_rejected() {
     let _guard = TEST_LOCK.lock();
 
     let db = PksDb::open_memory().expect("open_memory failed");
+    with_super_admin(|| {
     db.create_table(pk_entity()).expect("create table failed");
 
     db.execute(&insert_req(7)).expect("first insert ok");
@@ -157,4 +171,5 @@ fn test_pk_toctou_sequential_duplicate_rejected() {
         PksError::ValidationError(msg) => assert!(msg.contains("Duplicate primary key")),
         e => panic!("期望 ValidationError，得到 {:?}", e),
     }
+    });
 }

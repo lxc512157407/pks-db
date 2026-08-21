@@ -12,11 +12,18 @@
 use crate::engine::PksDb;
 use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::protocol::{DsqpOperation, DsqpRequest};
+use crate::auth::{Principal, principal_context::scope_with_auth_sync};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
+
+/// F1 后 RBAC fail-closed：DML 需行级身份（与 saga 8303822c 同模式）。
+/// 主线程与每个 T2 线程都要建 scope——task-local 不跨线程传播。
+fn with_super_admin<F: FnOnce()>(f: F) {
+    scope_with_auth_sync(Some(Principal::super_admin("dirty-read-test")), None, f)
+}
 
 fn acct_entity() -> EntityDef {
     EntityDef {
@@ -95,8 +102,9 @@ fn test_dirty_read_blocked_until_commit() {
     let _guard = TEST_LOCK.lock();
 
     let db = PksDb::open_memory().expect("open_memory failed");
-    db.create_table(acct_entity()).expect("create table failed");
     let db = Arc::new(db);
+    with_super_admin(|| {
+    db.create_table(acct_entity()).expect("create table failed");
 
     // T1 开启事务并插入（持表写锁，未提交）
     let t1 = txn_id_of(&db.execute(&begin_req()).expect("begin failed"));
@@ -107,10 +115,12 @@ fn test_dirty_read_blocked_until_commit() {
     let (tx, rx) = mpsc::channel();
     let db2 = Arc::clone(&db);
     let t2_handle = std::thread::spawn(move || {
-        let started = Instant::now();
-        let resp = db2.execute(&select_req()).expect("T2 select failed");
-        let elapsed = started.elapsed();
-        let _ = tx.send((resp, elapsed));
+        with_super_admin(|| {
+            let started = Instant::now();
+            let resp = db2.execute(&select_req()).expect("T2 select failed");
+            let elapsed = started.elapsed();
+            let _ = tx.send((resp, elapsed));
+        });
     });
 
     // T2 应看不到 T1 未提交的数据。
@@ -139,6 +149,7 @@ fn test_dirty_read_blocked_until_commit() {
         .iter()
         .any(|r| r.get("id").and_then(|v| v.as_i64()) == Some(1));
     assert!(saw_committed, "T1 commit 后应读到 committed 数据（id=1）");
+    });
 }
 
 #[test]
@@ -148,6 +159,7 @@ fn test_rollback_invisible() {
     let _guard = TEST_LOCK.lock();
 
     let db = PksDb::open_memory().expect("open_memory failed");
+    with_super_admin(|| {
     db.create_table(acct_entity()).expect("create table failed");
 
     let t1 = txn_id_of(&db.execute(&begin_req()).expect("begin failed"));
@@ -167,6 +179,7 @@ fn test_rollback_invisible() {
         !still_present,
         "ROLLBACK 后 T2 不应读到已回滚的写入（防脏读）"
     );
+    });
 }
 
 #[test]
@@ -177,6 +190,7 @@ fn test_read_your_writes_self_skip() {
     let _guard = TEST_LOCK.lock();
 
     let db = PksDb::open_memory().expect("open_memory failed");
+    with_super_admin(|| {
     db.create_table(acct_entity()).expect("create table failed");
 
     let t1 = txn_id_of(&db.execute(&begin_req()).expect("begin failed"));
@@ -204,6 +218,7 @@ fn test_read_your_writes_self_skip() {
     );
 
     db.execute(&commit_req(&t1)).expect("cleanup commit");
+    });
 }
 
 #[test]
@@ -214,8 +229,9 @@ fn test_concurrent_selects_during_write_no_partial_reads() {
     let _guard = TEST_LOCK.lock();
 
     let db = PksDb::open_memory().expect("open_memory failed");
-    db.create_table(acct_entity()).expect("create table failed");
     let db = Arc::new(db);
+    with_super_admin(|| {
+    db.create_table(acct_entity()).expect("create table failed");
 
     let t1 = txn_id_of(&db.execute(&begin_req()).expect("begin failed"));
     db.execute(&insert_txn_req(&t1, 5, 500))
@@ -227,8 +243,10 @@ fn test_concurrent_selects_during_write_no_partial_reads() {
         let db2 = Arc::clone(&db);
         let tx2 = tx.clone();
         handles.push(std::thread::spawn(move || {
-            let resp = db2.execute(&select_req()).expect("select failed");
-            let _ = tx2.send(resp);
+            with_super_admin(|| {
+                let resp = db2.execute(&select_req()).expect("select failed");
+                let _ = tx2.send(resp);
+            });
         }));
     }
     drop(tx);
@@ -267,4 +285,5 @@ fn test_concurrent_selects_during_write_no_partial_reads() {
     for h in handles {
         h.join().expect("T2 线程 panic");
     }
+    });
 }
