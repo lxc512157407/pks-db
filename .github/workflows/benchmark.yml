@@ -45,8 +45,11 @@ jobs:
         run: cargo bench --no-run --features manual-bench
 
       # 可选：运行 lib 中标记为 #[ignore] 的 bench_ 性能探针
-      # 这些是轻量级性能断言，不依赖 criterion，可快速运行
-      - name: Run ignored bench_ probes (lib)
+      # advisory（有意保留，非遗留欠账）：本步骤跑 dev（debug）档，无优化构建的
+      # 时延/吞吐断言天然不可比（跨档断言必假阳性，见 dual_engine_probe_tests.rs
+      # check_or_record 的 dev 档降级设计）。失败仍会出现在 job 日志里供人工核查，
+      # 但不阻断——真正的性能回归门禁在下方 release-fast 档的 dual-engine-probe。
+      - name: Run ignored bench_ probes (lib, dev profile — advisory by design)
         run: cargo test --lib -- --ignored bench_
         continue-on-error: true
 
@@ -142,8 +145,10 @@ jobs:
   # P1-1 双引擎写路径探针（设计：benches/reports/dual_engine_regression_spike.md）
   # pax / bitcask 两形态 × 4 操作（insert / bulk / pk 点查 / 全表 scan），
   # 对账 benches/reports/dual_engine_baseline.json（按 {os}_{arch} 分平台，
-  # 无基线 = 仅记录不断言）。单线程跑降低测量噪声；spike 期 advisory，
-  # 数字稳定后把 continue-on-error 摘掉转阻断。
+  # 无基线 = 仅记录不断言 → CI（linux）回填基线后自动升级为硬断言）。
+  # 单线程跑降低测量噪声。
+  # 2026-08-21 摘除 continue-on-error：断言逻辑平台感知 + best-of-7 ≥ 0.7× 基线
+  # + dev 档自动降级，三重防假红设计已就绪——advisory 无存在理由，正式生效为阻断门禁。
   dual-engine-probe:
     name: Dual Engine Probe (pax/bitcask)
     timeout-minutes: 90
@@ -157,6 +162,5 @@ jobs:
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
 
-      - name: Run dual engine probes (release-fast)
+      - name: Run dual engine probes (release-fast, blocking)
         run: cargo test --lib --profile release-fast -- --ignored bench_dual --test-threads=1
-        continue-on-error: true

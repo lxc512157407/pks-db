@@ -127,3 +127,7 @@ qwen7b-instruct.Modelfile
 
 # Phase 2 GPU benchmark 生成的报告（每次运行动态生成）
 bench_gpu_report.md
+
+# cargo-fuzz 运行时生成的 corpus（覆盖增长单元，本地跑 fuzz 后的未跟踪噪音）。
+# 种子语料签入在 fuzz/seeds/<target>/（CI 运行前拷入 corpus）。
+/fuzz/corpus/

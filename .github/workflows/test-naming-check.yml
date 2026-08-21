@@ -49,15 +49,27 @@ jobs:
 
     - name: Check for conflicting test files
       run: |
-        python scripts/analyze-test-naming-v2.py || true
         echo "检查是否有 *_coverage_tests.rs 和 *_tests.rs 冲突"
+        TMP=$(mktemp)
         find tests -name "*_coverage_tests.rs" -o -name "*_cov_tests.rs" | while read file; do
           base=$(echo "$file" | sed 's/_coverage_tests.rs$//' | sed 's/_cov_tests.rs$//')
-          if [ -f "${base}_tests.rs" ]; then
-            echo "::warning::发现冲突：$file 和 ${base}_tests.rs"
-            echo "  建议：合并两个文件的内容，删除冗余的coverage版本"
-          fi
+          [ -f "${base}_tests.rs" ] && echo "$file" >> "$TMP"
         done
+        if [ -s "$TMP" ]; then
+          while read file; do
+            base=$(echo "$file" | sed 's/_coverage_tests.rs$//' | sed 's/_cov_tests.rs$//')
+            echo "::error::发现冲突：$file 和 ${base}_tests.rs（建议合并后删除 coverage 版本）"
+          done < "$TMP"
+          rm -f "$TMP"
+          exit 1
+        fi
+        rm -f "$TMP"
+        echo "无测试文件冲突"
+      shell: bash
+
+    # 命名分析器（生成重命名/合并建议脚本，分析用途，退出码不作门禁）
+    - name: Generate naming analysis report
+      run: python scripts/analyze-test-naming-v2.py || true
       shell: bash
 
     - name: Generate conflict report

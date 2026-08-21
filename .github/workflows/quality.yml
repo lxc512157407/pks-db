@@ -84,10 +84,11 @@ jobs:
   # 每次运行必失败（cargo-fuzz 找不到 fuzz/Cargo.toml）。fuzz 逻辑统一归 fuzz.yml。
 
   # ── Miri 内存安全检查（仅 Linux）──
-  # informational only：Miri 不支持 tokio/io/network，全量 `cargo miri test` 会超时。
-  # 仅对无外部依赖的模块运行（crypto 模块）。
+  # 阻断级：crypto 域 UB（越界/未初始化/泄漏）必须挡住。
+  # Miri 不支持 tokio/io/network，全量 `cargo miri test` 会超时，故仅跑 crypto 模块。
+  # 2026-08-21 摘除 continue-on-error（此前为 informational，从未真正阻断）。
   miri:
-    name: Miri (informational — scoped to unsafe-free modules)
+    name: Miri (crypto module, blocking)
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
@@ -98,16 +99,18 @@ jobs:
 
       - name: Miri test (crypto module only)
         run: "cargo +nightly miri test --lib crypto::"
-        continue-on-error: true
         env:
           MIRIFLAGS: "-Zmiri-disable-isolation"
 
   # ── cargo-udeps 未用依赖检测 ──
   # nightly-only 工具（依赖 -Z unstable-options）。default features 全量编译
   # 后扫描，列出 Cargo.toml 声明但代码未使用的依赖（供应链瘦身 + 编译时间）。
-  # advisory 起步：先登记存量为 issue 再转 blocking（避免一次红一大片）。
+  # 2026-08-21 起 schedule-only + 阻断：cargo-udeps 解析 nightly 不稳定输出，
+  # 外部工具 churn 频繁，挂日常推送会因工具自身故障误伤；周度跑发现真欠账
+  # 则实打实红出来。push/PR 路径不跑（skipped，非 advisory）。
   udeps:
-    name: Unused Dependencies (cargo-udeps, advisory)
+    name: Unused Dependencies (cargo-udeps, weekly blocking)
+    if: github.event_name == 'schedule'
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
@@ -118,4 +121,3 @@ jobs:
         run: cargo install cargo-udeps --locked
       - name: Detect unused dependencies
         run: cargo +nightly udeps --all-targets
-        continue-on-error: true
