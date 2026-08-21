@@ -197,6 +197,9 @@ impl DsqpExecutor {
                 &req.filters,
                 &req.fields,
                 &cache::fingerprint::cache_subject(),
+                &req.order_by,
+                req.pagination.as_ref(),
+                req.distinct,
             );
             // 缓存中毒 fencing（Phase 2）：读窗口内有写提交（版本前进）则放弃缓存。
             // 写丢失（不缓存）比中毒（缓存过期数据）安全得多。
@@ -225,6 +228,9 @@ impl DsqpExecutor {
                 &req.table,
                 &req.filters,
                 &all_fields,
+                &req.order_by,
+                req.pagination.as_ref(),
+                req.distinct,
                 response.data.clone(),
                 response.total.unwrap_or(0),
             );

@@ -56,18 +56,44 @@ pub fn fingerprint(
 /// - 过滤模式下（owner/strict）传 `"{tenant}:{id}"`（与 owner 值同构）
 /// - off 档/无主体传 `"_"`（共享键——保住嵌入式零开销与缓存命中率：
 ///   无行级过滤的部署，不同主体的同查询结果本就相同）
+///
+/// 🔴 P2 蜕变测试挖出的缓存串结果 bug：指纹原不含 order_by/pagination/
+/// distinct，导致 DESC 查询命中 ASC 缓存返回升序数据、LIMIT/OFFSET 翻页
+/// 查询命中未分页缓存返回全量行。三个输出语义维度必须全部参与哈希。
 pub fn fingerprint_for_subject(
     operation: &str,
     table: &str,
     filters: &HashMap<String, Value>,
     fields: &HashMap<String, Vec<String>>,
     subject: &str,
+    order_by: &[crate::protocol::OrderBy],
+    pagination: Option<&crate::protocol::Pagination>,
+    distinct: bool,
 ) -> String {
     let mut hasher = Sha256::new();
     hash_field(&mut hasher, operation.as_bytes());
     hash_field(&mut hasher, table.as_bytes());
     hash_field(&mut hasher, subject.as_bytes());
     hash_filters_and_fields(&mut hasher, filters, fields);
+    // 排序：字段名 + 方向。顺序敏感（ORDER BY a,b ≠ ORDER BY b,a），按请求序哈希。
+    for order in order_by {
+        hash_field(&mut hasher, order.field.as_bytes());
+        let dir = if order.direction == crate::protocol::SortDirection::Desc {
+            "desc"
+        } else {
+            "asc"
+        };
+        hash_field(&mut hasher, dir.as_bytes());
+    }
+    // 分页：None 与 Some 也必须区分（无分页=全量，有分页=截断）
+    if let Some(p) = pagination {
+        hasher.update(1u8.to_le_bytes());
+        hasher.update(p.limit.to_le_bytes());
+        hasher.update(p.offset.to_le_bytes());
+    } else {
+        hasher.update(0u8.to_le_bytes());
+    }
+    hasher.update((distinct as u8).to_le_bytes());
     hex_encode(hasher.finalize().as_ref())
 }
 

@@ -302,6 +302,9 @@ impl DsqpExecutor {
                 &req.filters,
                 &req.fields,
                 &cache::fingerprint::cache_subject(),
+                &req.order_by,
+                req.pagination.as_ref(),
+                req.distinct,
             );
             if let Some(cached) = self.cache_manager.get_result(&fp) {
                 // 自适应缓存追踪：精确值缓存命中
@@ -315,9 +318,14 @@ impl DsqpExecutor {
             }
             // 近似查询缓存：命中时直接解码返回，跳过执行
             #[cfg(feature = "approx-query")]
-            if let Some((binary, total)) =
-                self.approx_cache.get(&req.table, &req.filters, &all_fields)
-            {
+            if let Some((binary, total)) = self.approx_cache.get(
+                &req.table,
+                &req.filters,
+                &all_fields,
+                &req.order_by,
+                req.pagination.as_ref(),
+                req.distinct,
+            ) {
                 let rows = approx_query_cache::decode_rows_binary(&binary);
                 tracing::debug!(table = %req.table, rows = rows.len(), "近似查询缓存命中");
                 // 自适应缓存追踪：近似缓存命中
@@ -513,6 +521,7 @@ impl DsqpExecutor {
             DsqpOperation::SpatialSearch => super::spatial_ops::execute_spatial_search(self, req)?,
             #[cfg(feature = "spatial")]
             DsqpOperation::SpatialKnn => super::spatial_ops::execute_spatial_knn(self, req)?,
+            #[cfg(feature = "spatial")]
             DsqpOperation::SpatialPersist => {
                 super::spatial_ops::execute_spatial_persist(self, req)?
             }

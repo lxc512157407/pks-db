@@ -3,9 +3,9 @@
 //! 覆盖 cache / entity / ffi / metrics / mcp / approximate_query 等阶段 2 步骤 B+G 盲区。
 
 use dashmap::DashMap;
-use pks_db::cache::CacheManager;
 use pks_db::cache::filter_plan::FilterPlan;
 use pks_db::cache::fingerprint::{fingerprint, pattern_fingerprint};
+use pks_db::cache::CacheManager;
 use pks_db::storage::ttl::TtlManager;
 use pretty_assertions::assert_eq;
 use proptest::prelude::*;
@@ -22,30 +22,30 @@ fn clear_filter_plan_cache() {
     MISC_CM.clear_filter_plans();
 }
 use pks_db::entity::{
-    AccessLevel, EntityDef, FieldDef, FieldType, NamespaceMode, RelationDef, RelationGraph,
     deserialize_entity, find_join_path, get_entity, register_entity, remove_entity,
-    serialize_entity,
+    serialize_entity, AccessLevel, EntityDef, FieldDef, FieldType, NamespaceMode, RelationDef,
+    RelationGraph,
 };
 use pks_db::ffi;
-use pks_db::mcp::McpServer;
 use pks_db::mcp::server::jsonrpc;
 use pks_db::mcp::server::tools_route::{route_operation, route_transact};
 use pks_db::mcp::server::tools_translate::{parse_select, translate_filter_value};
+use pks_db::mcp::McpServer;
 use pks_db::metrics::{MetricsSnapshot, PksMetrics};
 use pks_db::protocol::{AggregateFunction, DsqpOperation};
-use pks_db::storage::approx_query_cache::{ApproxQueryCache, query_fingerprint};
+use pks_db::storage::approx_query_cache::{query_fingerprint, ApproxQueryCache};
 use pks_db::storage::approximate_query::{
-    SamplingStrategy, calculate_sample_size, reservoir_sample_with_seed, sample_with_strategy,
-    stratified_sample_with_seed, uniform_sample_with_seed,
+    calculate_sample_size, reservoir_sample_with_seed, sample_with_strategy,
+    stratified_sample_with_seed, uniform_sample_with_seed, SamplingStrategy,
 };
 use pks_db::storage::observer::ObserverSystem;
 use rstest::rstest;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use serial_test::serial;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 static UNIQUE_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -843,9 +843,9 @@ fn approx_query_cache_fingerprint_sorts_filters_but_preserves_field_order() {
     let fields_ba = vec!["name".to_string(), "id".to_string()];
 
     // Act
-    let same_filters_a = query_fingerprint("users", &filters_a, &fields_ab);
-    let same_filters_b = query_fingerprint("users", &filters_b, &fields_ab);
-    let different_fields = query_fingerprint("users", &filters_b, &fields_ba);
+    let same_filters_a = query_fingerprint("users", &filters_a, &fields_ab, &[], None, false);
+    let same_filters_b = query_fingerprint("users", &filters_b, &fields_ab, &[], None, false);
+    let different_fields = query_fingerprint("users", &filters_b, &fields_ba, &[], None, false);
 
     // Assert
     assert_eq!(
@@ -866,10 +866,13 @@ fn approx_query_cache_fingerprint_empty_inputs_has_stable_shape() {
     let fields = Vec::new();
 
     // Act
-    let fp = query_fingerprint("", &filters, &fields);
+    let fp = query_fingerprint("", &filters, &fields, &[], None, false);
 
     // Assert
-    assert_eq!(fp, ":{}:", "空输入指纹应保留 table/filter/fields 三段结构");
+    assert_eq!(
+        fp, ":{}:::none:false",
+        "空输入指纹应保留 table/filter/fields/order/page/distinct 六段结构"
+    );
 }
 
 /// cache_put 少于 10 行数据时应跳过写入，避免小结果污染近似缓存。
@@ -886,8 +889,18 @@ fn approx_query_cache_put_under_ten_rows_skips_storage() {
     let fields = vec!["id".to_string()];
 
     // Act
-    cache.put(&observers, &table, &query_filters, &fields, rows(9), 9);
-    let got = cache.get(&table, &query_filters, &fields);
+    cache.put(
+        &observers,
+        &table,
+        &query_filters,
+        &fields,
+        &[],
+        None,
+        false,
+        rows(9),
+        9,
+    );
+    let got = cache.get(&table, &query_filters, &fields, &[], None, false);
 
     // Assert
     assert!(got.is_none(), "少于 10 行的结果不应进入近似缓存");
@@ -1003,8 +1016,8 @@ proptest! {
         let fields = vec!["id".to_string()];
 
         // Act
-        let fp_ab = query_fingerprint("t", &filters_ab, &fields);
-        let fp_ba = query_fingerprint("t", &filters_ba, &fields);
+        let fp_ab = query_fingerprint("t", &filters_ab, &fields, &[], None, false);
+        let fp_ba = query_fingerprint("t", &filters_ba, &fields, &[], None, false);
 
         // Assert
         prop_assert_eq!(fp_ab, fp_ba, "近似查询缓存 filters 排序不变量失败");

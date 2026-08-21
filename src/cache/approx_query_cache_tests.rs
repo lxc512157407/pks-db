@@ -38,6 +38,9 @@ fn max_entries_zero_does_not_store_entries() {
         "approx_zero_capacity",
         &query_filters,
         &fields,
+        &[],
+        None,
+        false,
         rows(10),
         10,
     );
@@ -45,7 +48,7 @@ fn max_entries_zero_does_not_store_entries() {
     assert_eq!(cache.stats(), (0, 0));
     assert!(
         cache
-            .get("approx_zero_capacity", &query_filters, &fields)
+            .get("approx_zero_capacity", &query_filters, &fields, &[], None, false)
             .is_none()
     );
 }
@@ -63,6 +66,9 @@ fn ttl_zero_entries_are_immediately_unavailable_and_removed_on_exact_lookup() {
         "approx_ttl_zero",
         &query_filters,
         &fields,
+        &[],
+        None,
+        false,
         rows(10),
         10,
     );
@@ -70,7 +76,7 @@ fn ttl_zero_entries_are_immediately_unavailable_and_removed_on_exact_lookup() {
     assert_eq!(cache.stats().0, 1);
     assert!(
         cache
-            .get("approx_ttl_zero", &query_filters, &fields)
+            .get("approx_ttl_zero", &query_filters, &fields, &[], None, false)
             .is_none()
     );
     assert_eq!(cache.stats(), (0, 0));
@@ -92,6 +98,9 @@ fn cache_put_skips_rows_with_key_longer_than_binary_format_limit() {
         "approx_long_key",
         &query_filters,
         &fields,
+        &[],
+        None,
+        false,
         data,
         10,
     );
@@ -99,7 +108,7 @@ fn cache_put_skips_rows_with_key_longer_than_binary_format_limit() {
     assert_eq!(cache.stats(), (0, 0));
     assert!(
         cache
-            .get("approx_long_key", &query_filters, &fields)
+            .get("approx_long_key", &query_filters, &fields, &[], None, false)
             .is_none()
     );
 }
@@ -120,6 +129,9 @@ fn cache_put_skips_rows_with_value_longer_than_binary_format_limit() {
         "approx_long_value",
         &query_filters,
         &fields,
+        &[],
+        None,
+        false,
         data,
         10,
     );
@@ -127,7 +139,7 @@ fn cache_put_skips_rows_with_value_longer_than_binary_format_limit() {
     assert_eq!(cache.stats(), (0, 0));
     assert!(
         cache
-            .get("approx_long_value", &query_filters, &fields)
+            .get("approx_long_value", &query_filters, &fields, &[], None, false)
             .is_none()
     );
 }
@@ -175,6 +187,9 @@ fn invalidate_table_removes_exact_and_semantic_hits_for_that_table_only() {
         "approx_invalidate_a",
         &query_filters,
         &fields,
+        &[],
+        None,
+        false,
         rows(10),
         10,
     );
@@ -183,6 +198,9 @@ fn invalidate_table_removes_exact_and_semantic_hits_for_that_table_only() {
         "approx_invalidate_b",
         &query_filters,
         &fields,
+        &[],
+        None,
+        false,
         rows(10),
         10,
     );
@@ -191,12 +209,12 @@ fn invalidate_table_removes_exact_and_semantic_hits_for_that_table_only() {
 
     assert!(
         cache
-            .get("approx_invalidate_a", &query_filters, &fields)
+            .get("approx_invalidate_a", &query_filters, &fields, &[], None, false)
             .is_none()
     );
     assert!(
         cache
-            .get("approx_invalidate_b", &query_filters, &fields)
+            .get("approx_invalidate_b", &query_filters, &fields, &[], None, false)
             .is_some()
     );
 }

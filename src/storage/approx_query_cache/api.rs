@@ -4,7 +4,7 @@
 //!
 //! 实现成熟度: [Partial]
 
-use super::cache::{ApproxCache, encode_rows_binary};
+use super::cache::{encode_rows_binary, ApproxCache};
 use crate::storage::observer::ObserverSystem;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -26,13 +26,19 @@ impl ApproxQueryCache {
     }
 
     /// 查询缓存（精确匹配 + 语义近似匹配）。
+    ///
+    /// 🔴 P2 蜕变测试挖出的串结果 bug：指纹原不含 order_by/pagination/distinct，
+    /// 导致 DESC 查询命中 ASC 缓存、翻页查询命中未分页缓存。三维度必须参与键。
     pub fn get(
         &self,
         table: &str,
         filters: &HashMap<String, Value>,
         fields: &[String],
+        order_by: &[crate::protocol::OrderBy],
+        pagination: Option<&crate::protocol::Pagination>,
+        distinct: bool,
     ) -> Option<(Vec<u8>, u64)> {
-        let key = query_fingerprint(table, filters, fields);
+        let key = query_fingerprint(table, filters, fields, order_by, pagination, distinct);
         // 🟠-2 修复（审计报告 27）：锁中毒时不再静默跳过（否则读路径永久 miss），
         // 通过 into_inner() 恢复守卫——ApproxCache 无危险的半完成状态。
         let mut cache = self.cache.write().unwrap_or_else(|p| p.into_inner());
@@ -47,12 +53,17 @@ impl ApproxQueryCache {
     }
 
     /// 写入缓存（二进制序列化 + 智能适配）。
+    ///
+    /// 🔴 键维度与 get 对齐（order_by/pagination/distinct），否则写读键不一致。
     pub fn put(
         &self,
         observers: &Arc<ObserverSystem>,
         table: &str,
         filters: &HashMap<String, Value>,
         fields: &[String],
+        order_by: &[crate::protocol::OrderBy],
+        pagination: Option<&crate::protocol::Pagination>,
+        distinct: bool,
         data: Vec<HashMap<String, Value>>,
         total: u64,
     ) {
@@ -60,7 +71,7 @@ impl ApproxQueryCache {
             return;
         }
 
-        let key = query_fingerprint(table, filters, fields);
+        let key = query_fingerprint(table, filters, fields, order_by, pagination, distinct);
         let binary = match encode_rows_binary(&data) {
             Ok(binary) => binary,
             Err(reason) => {
@@ -120,16 +131,42 @@ impl Default for ApproxQueryCache {
 }
 
 /// 生成查询指纹（纯函数，无状态依赖）。
+///
+/// 🔴 P2 修复：order_by/pagination/distinct 参与指纹。原实现缺失时
+/// DESC 命中 ASC 缓存返回升序数据（mr3 实锤：首个 case 过、第二个
+/// case 起必挂——≥10 行才写缓存，恰在 10 行时触发）。
 pub fn query_fingerprint(
     table: &str,
     filters: &HashMap<String, Value>,
     fields: &[String],
+    order_by: &[crate::protocol::OrderBy],
+    pagination: Option<&crate::protocol::Pagination>,
+    distinct: bool,
 ) -> String {
     use std::collections::BTreeMap;
     let sorted_filters: BTreeMap<_, _> = filters.iter().collect();
     let filter_str = serde_json::to_string(&sorted_filters).unwrap_or_default();
     let fields_str = fields.join(",");
-    format!("{}:{}:{}", table, filter_str, fields_str)
+    let order_str = order_by
+        .iter()
+        .map(|o| {
+            format!(
+                "{}:{}",
+                o.field,
+                if o.direction == crate::protocol::SortDirection::Desc {
+                    "desc"
+                } else {
+                    "asc"
+                }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let page_str = match pagination {
+        Some(p) => format!("{}:{}", p.limit, p.offset),
+        None => "none".into(),
+    };
+    format!("{table}:{filter_str}:{fields_str}:{order_str}:{page_str}:{distinct}")
 }
 
 // D3：近似缓存全局单例（global_cache + cache_get/put/invalidate_table/stats/configure/clear）
