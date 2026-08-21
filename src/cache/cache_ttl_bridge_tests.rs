@@ -147,10 +147,16 @@ fn ttl_isolated_per_table() {
 // 过期转发 — 真实短 TTL + sleep 验证 is_expired 转发正确
 // ====================================================================
 
-/// 注册短 TTL，等待过期后 is_expired 转发返回 true。
+/// 注册短 TTL，等待过期后 is_expired 转发返回 true；探测触发惰性清理。
 ///
 /// 这是唯一能触发 is_expired=true 分支的方式（需真实时间流逝）。
 /// 容忍 ±50ms 抖动，sleep 1100ms 覆盖 1s TTL。
+///
+/// 🔴-18.117 契约：is_expired 命中过期条目时顺手 cleanup_expired（惰性清理
+/// 防内存泄漏）。故断言顺序固定：探测**前** has_ttl=true（记录仍在），
+/// is_expired=true，探测**后** has_ttl=false（记录已被惰性清理）。
+/// 生产消费方（delete.rs/update.rs 的 `!has_ttl || !is_expired`）与该语义
+/// 兼容：条目被清 → has_ttl=false → 行按存活处理。
 #[test]
 fn is_expired_after_real_ttl_elapses() {
     // Arrange
@@ -161,13 +167,18 @@ fn is_expired_after_real_ttl_elapses() {
     // Act — 等待过期（1s TTL + 100ms 余量）
     std::thread::sleep(std::time::Duration::from_millis(1100));
 
-    // Assert — 转发的 is_expired 现在应为 true
+    // Assert — 探测前注册记录仍在（尚未被任何探测触碰）
+    assert!(has_ttl(&table, key), "过期后、探测前注册记录仍在");
+    // 转发的 is_expired 现在应为 true
     assert!(
         is_expired(&table, key),
         "1s TTL 经 1100ms 后应已过期（is_expired 转发正确）"
     );
-    // has_ttl 仍 true（注册记录仍在，只是已过期）
-    assert!(has_ttl(&table, key), "过期后注册记录仍在，has_ttl true");
+    // 探测触发惰性清理（🔴-18.117），记录已移除
+    assert!(
+        !has_ttl(&table, key),
+        "is_expired 探测后惰性清理应移除过期记录（🔴-18.117 契约）"
+    );
 }
 
 // ====================================================================
