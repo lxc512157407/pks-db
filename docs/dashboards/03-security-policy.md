@@ -1,7 +1,9 @@
 # 03 — 安全策略配置（Dashboard 缺口）
 
+> ✅ **已实现（2026-08-21 复核关闭）**：`Crypto.tsx` 安全策略 Tab 已落地（tls_min_version/key_zeroize/actuate_whitelist/加密三件套，经 PUT /api/config）。本文转为历史规格参考。**遗留两个断点**：`PUT /api/crypto/sign`·`GET /api/crypto/env` 后端零路由（404），修复见 [plan26](../plans/plan26-dashboard-config-completion.md) 阶段 0.3/0.4；B 类管控（权限门/变更审计/二次确认）见 plan26 阶段 1.4/2d。
+>
 > **优先级**：🟠 P1　|　**对应后端**：`src/config/subconfigs.rs` (`SecurityConfig`) + `src/storage/secure_record/` + `src/storage/crypto_guard/`
-> **前端现状**：`Crypto.tsx` **只读展示**安全信息 + 自检工具，**无配置入口**。
+> **前端现状（2026-08-09 初版）**：`Crypto.tsx` **只读展示**安全信息 + 自检工具，**无配置入口**。
 
 ---
 

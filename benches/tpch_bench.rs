@@ -1354,6 +1354,13 @@ fn main() {
         run_datafusion_floor();
         return;
     }
+    // TPCH_DIFF=1：值级 diff——同数据同 SQL 双路执行，结果集逐单元格比对。
+    // 行数 diff 只能抓"行丢了"（Decimal 清零即如此）；SUM/AVG 的值级静默错误
+    // （符号/精度/类型转换）须逐格比才能暴露。
+    if std::env::var("TPCH_DIFF").is_ok() {
+        run_tpch_diff();
+        return;
+    }
     println!("═════════════════════════════════════════════════════════");
     println!(
         "  TPC-H 基准（TPCH_SF={}，等效规范 SF={}，{} 行 lineitem，完整 22 查询）",
@@ -1802,5 +1809,296 @@ fn median_of(results: &[QueryResult]) -> f64 {
         v[mid]
     } else {
         (v[mid - 1] + v[mid]) / 2.0
+    }
+}
+
+// ════════════════════════════════════════════════════════════════
+// TPCH_DIFF=1：值级 diff 模式（PKS 路径 vs DataFusion 裸地板，逐单元格比对）
+// ════════════════════════════════════════════════════════════════
+// 行数 diff 只能暴露"行丢了/多了"（2026-08-21 Decimal 清零即由此发现）；
+// 本模式再进一步：同数据同 SQL 两路执行，把每条查询的结果集**归一化为
+// 可比单元格矩阵**（数值容差 1e-9 相对误差、字符串精确、NULL 对齐、
+// 行排序后比较以消除并行执行顺序不确定性），逐格 diff。
+// 用途：SUM/AVG 的值级静默错误（符号/精度/类型转换）行数上看不出来。
+
+/// 单元格归一化：任意 Arrow 列值 → 可比字符串。数值按相对误差 1e-9 归一，
+/// Decimal 走 i128 原值，NULL → "\u{0}NULL"。
+fn cell_to_norm_string(col: &datafusion::arrow::array::ArrayRef, row: usize) -> String {
+    use datafusion::arrow::array as arr;
+    use datafusion::arrow::datatypes::DataType;
+    if col.is_null(row) {
+        return "\u{0}NULL".to_string();
+    }
+    match col.data_type() {
+        DataType::Int64 => col.as_any().downcast_ref::<arr::Int64Array>().unwrap().value(row).to_string(),
+        DataType::Int32 => col.as_any().downcast_ref::<arr::Int32Array>().unwrap().value(row).to_string(),
+        DataType::Float64 => {
+            let v = col.as_any().downcast_ref::<arr::Float64Array>().unwrap().value(row);
+            // 相对误差容差归一：|a-b| <= 1e-9 * max(|a|,|b|,1) 视为相等。
+            // 输出 17 位有效数字，比较侧再做容差判断（此处先保留全精度）。
+            format!("{v:.17e}")
+        }
+        DataType::Float32 => {
+            let v = col.as_any().downcast_ref::<arr::Float32Array>().unwrap().value(row);
+            format!("{v:.17e}")
+        }
+        DataType::Decimal128(_, _) => {
+            let v = col
+                .as_any()
+                .downcast_ref::<arr::Decimal128Array>()
+                .unwrap()
+                .value(row);
+            v.to_string()
+        }
+        DataType::Utf8 => col.as_any().downcast_ref::<arr::StringArray>().unwrap().value(row).to_string(),
+        DataType::LargeUtf8 => col
+            .as_any()
+            .downcast_ref::<arr::LargeStringArray>()
+            .unwrap()
+            .value(row)
+            .to_string(),
+        dt => format!("<{dt:?}@{row}>"),
+    }
+}
+
+/// Float 容差比较：解析 cell_to_norm_string 产出的科学计数法，相对误差 ≤1e-9 判等。
+fn float_close(a: &str, b: &str) -> bool {
+    let (Ok(x), Ok(y)) = (a.parse::<f64>(), b.parse::<f64>()) else {
+        return false;
+    };
+    let scale = x.abs().max(y.abs()).max(1.0);
+    (x - y).abs() <= 1e-9 * scale
+}
+
+/// RecordBatch 集合 → 排序后的字符串矩阵（行排序消除执行顺序不确定性）。
+fn batches_to_sorted_matrix(batches: &[datafusion::arrow::record_batch::RecordBatch]) -> Vec<Vec<String>> {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    for b in batches {
+        for r in 0..b.num_rows() {
+            rows.push(b.columns().iter().map(|c| cell_to_norm_string(c, r)).collect());
+        }
+    }
+    rows.sort();
+    rows
+}
+
+/// 两矩阵逐格 diff，返回 (pk_rows, floor_rows, mismatch_desc)。数值列容差比较。
+fn diff_matrices(a: &[Vec<String>], b: &[Vec<String>]) -> Option<String> {
+    if a.len() != b.len() {
+        return Some(format!("行数 {} vs {}", a.len(), b.len()));
+    }
+    let is_float = |s: &str| s.parse::<f64>().is_ok() && s.contains('e');
+    for (i, (ra, rb)) in a.iter().zip(b.iter()).enumerate() {
+        if ra.len() != rb.len() {
+            return Some(format!("第 {i} 行列数 {} vs {}", ra.len(), rb.len()));
+        }
+        for (j, (ca, cb)) in ra.iter().zip(rb.iter()).enumerate() {
+            let equal = if is_float(ca) && is_float(cb) {
+                float_close(ca, cb)
+            } else {
+                ca == cb
+            };
+            if !equal {
+                // 排序后逐行配对可能因同键多行错位——只报首个差异 + 该行全文
+                return Some(format!(
+                    "行{i} 列{j}: '{ca}' vs '{cb}' | 整行 a={ra:?} b={rb:?}"
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// TPCH_DIFF 主流程。
+fn run_tpch_diff() {
+    use datafusion::arrow::array::ArrayRef;
+    use datafusion::arrow::datatypes::{Field as ArrowField, Schema as ArrowSchema};
+    use datafusion::arrow::record_batch::RecordBatch;
+    use datafusion::catalog::MemTable;
+    use datafusion::prelude::SessionContext;
+    use std::sync::Arc as StdArc;
+
+    println!("═════════════════════════════════════════════════════════");
+    println!(
+        "  TPC-H 值级 diff（TPCH_SF={}，PKS 路径 vs DataFusion 裸地板）",
+        sf_scale()
+    );
+    println!("  同数据同 SQL，结果集归一化后逐单元格比对（数值容差 1e-9）");
+    println!("═════════════════════════════════════════════════════════\n");
+
+    // ── PKS 侧：pax 内存库 + 8 表 + 数据加载（与主基准一致）──
+    let db = pks_db::engine::PksDbBuilder::memory()
+        .with_engine("pax")
+        .build()
+        .expect("build pax memory db");
+    for e in [
+        nation_entity(),
+        region_entity(),
+        supplier_entity(),
+        customer_entity(),
+        part_entity(),
+        partsupp_entity(),
+        orders_entity(),
+        lineitem_entity(),
+    ] {
+        db.create_table(e).expect("create table");
+    }
+    let tables: Vec<(&str, Vec<Value>)> = vec![
+        ("nation", generate_nation_rows()),
+        ("region", generate_region_rows()),
+        ("supplier", generate_supplier_rows()),
+        ("customer", generate_customer_rows()),
+        ("part", generate_part_rows()),
+        ("partsupp", generate_partsupp_rows()),
+        ("orders", generate_orders_rows()),
+        ("lineitem", generate_lineitem_rows()),
+    ];
+    println!("▶ 加载 PKS（DSQP Insert 批量）...");
+    let rt = tokio::runtime::Runtime::new().expect("create tokio runtime");
+    rt.block_on(scope_principal(
+        Some(Principal::super_admin("tpch-diff")),
+        async {
+            for (table, rows) in &tables {
+                for chunk in rows.chunks(LINEITEM_BATCH) {
+                    let resp = db
+                        .execute(&DsqpRequest {
+                            operation: DsqpOperation::Insert,
+                            table: table.to_string(),
+                            data: json!(chunk),
+                            ..Default::default()
+                        })
+                        .expect("insert 失败");
+                    assert_eq!(resp.status, "success", "insert 被拒: {:?}", resp.error);
+                }
+            }
+        },
+    ));
+    println!("  ✓ PKS 加载完成\n");
+
+    // ── 地板侧：同数据注册 MemTable（与 run_datafusion_floor 相同映射）──
+    let fctx = SessionContext::new();
+    let entities = [
+        nation_entity(),
+        region_entity(),
+        supplier_entity(),
+        customer_entity(),
+        part_entity(),
+        partsupp_entity(),
+        orders_entity(),
+        lineitem_entity(),
+    ];
+    for ((name, rows), entity) in tables.iter().zip(&entities) {
+        let arrow_fields: Vec<ArrowField> = entity
+            .fields
+            .iter()
+            .map(|f| ArrowField::new(&f.name, arrow_type_of(&f.field_type), f.nullable))
+            .collect();
+        let schema = StdArc::new(ArrowSchema::new(arrow_fields));
+        let columns: Vec<ArrayRef> = entity
+            .fields
+            .iter()
+            .map(|f| json_col_to_arrow(entity, rows, &f.name))
+            .collect();
+        let batch = RecordBatch::try_new(StdArc::clone(&schema), columns).expect("batch");
+        let mem = MemTable::try_new(schema, vec![vec![batch]]).expect("MemTable");
+        fctx.register_table(*name, StdArc::new(mem)).expect("register");
+    }
+    println!("  ✓ 地板注册完成\n");
+
+    // ── 双路执行 + 值级 diff ──
+    let pks_ctx = PksSessionContext::new(&db);
+    let mut n_match = 0usize;
+    let mut mismatches: Vec<(String, String)> = Vec::new();
+    println!("▶ 22 查询双路执行与逐格比对...");
+    for (label, sql) in TPCH_QUERIES {
+        let pks_batches = match rt.block_on(pks_ctx.sql(sql)) {
+            Ok(b) => b,
+            Err(e) => {
+                mismatches.push((label.to_string(), format!("PKS 执行失败: {e}")));
+                println!("  {label} ✗ PKS ERROR");
+                continue;
+            }
+        };
+        let floor_df = match rt.block_on(fctx.sql(sql)) {
+            Ok(df) => df,
+            Err(e) => {
+                mismatches.push((label.to_string(), format!("地板执行失败: {e}")));
+                println!("  {label} ✗ FLOOR ERROR");
+                continue;
+            }
+        };
+        let floor_batches = match rt.block_on(floor_df.collect()) {
+            Ok(b) => b,
+            Err(e) => {
+                mismatches.push((label.to_string(), format!("地板 collect 失败: {e}")));
+                continue;
+            }
+        };
+        let ma = batches_to_sorted_matrix(&pks_batches);
+        let mb = batches_to_sorted_matrix(&floor_batches);
+        match diff_matrices(&ma, &mb) {
+            None => {
+                n_match += 1;
+                println!("  {label} ✓ {} 行值全一致", ma.len());
+            }
+            Some(desc) => {
+                mismatches.push((label.to_string(), desc.clone()));
+                println!("  {label} ✗ DIFF: {}", &desc[..desc.len().min(110)]);
+            }
+        }
+    }
+
+    // Q17 专项二分：三个变体定位差异来源。
+    {
+        let variants: &[(&str, &str)] = &[
+            ("V1 外层加别名", "SELECT SUM(li.l_extendedprice) / 7.0 FROM lineitem li JOIN part ON li.l_partkey = p_partkey WHERE p_brand = 'Brand#02' AND p_container = 'Container_01' AND li.l_quantity < (SELECT 0.2 * AVG(l_quantity) FROM lineitem WHERE l_partkey = p_partkey)"),
+            ("V2 去掉brand过滤", "SELECT SUM(l_extendedprice) / 7.0 FROM lineitem JOIN part ON l_partkey = p_partkey WHERE l_quantity < (SELECT 0.2 * AVG(l_quantity) FROM lineitem WHERE l_partkey = p_partkey)"),
+            ("V3 数量版", "SELECT COUNT(*) FROM lineitem JOIN part ON l_partkey = p_partkey WHERE p_brand = 'Brand#02' AND p_container = 'Container_01' AND l_quantity < (SELECT 0.2 * AVG(l_quantity) FROM lineitem WHERE l_partkey = p_partkey)"),
+        ];
+        println!("
+▶ Q17 变体对照：");
+        for (name, sql) in variants {
+            let pks_v = rt.block_on(pks_ctx.sql(sql)).map(|b| batches_to_sorted_matrix(&b)).ok();
+            let fv = match rt.block_on(fctx.sql(sql)) {
+                Ok(df) => rt.block_on(df.collect()).ok().map(|b| batches_to_sorted_matrix(&b)),
+                Err(e) => { println!("  {name}: FLOOR ERR {e}"); None }
+            };
+            match (pks_v, fv) {
+                (Some(a), Some(b)) => println!("  {name}: PKS={a:?} FLOOR={b:?} {}", if a == b { "✓" } else { "✗DIFF" }),
+                _ => println!("  {name}: 某侧执行失败"),
+            }
+        }
+        // part 表双过滤行数对照（定位 5 倍放大来源）
+        let probes: &[(&str, &str)] = &[
+            ("P1 brand计数", "SELECT COUNT(*) FROM part WHERE p_brand = 'Brand#02'"),
+            ("P2 brand+cont计数", "SELECT COUNT(*) FROM part WHERE p_brand = 'Brand#02' AND p_container = 'Container_01'"),
+            ("P3 brand分组", "SELECT p_brand, COUNT(*) FROM part GROUP BY p_brand ORDER BY p_brand LIMIT 6"),
+        ];
+        println!("\n▶ part 表探测：");
+        for (name, sql) in probes {
+            let pks_v = rt.block_on(pks_ctx.sql(sql)).map(|b| batches_to_sorted_matrix(&b)).ok();
+            let fv = match rt.block_on(fctx.sql(sql)) {
+                Ok(df) => rt.block_on(df.collect()).ok().map(|b| batches_to_sorted_matrix(&b)),
+                Err(e) => { println!("  {name}: FLOOR ERR {e}"); None }
+            };
+            match (pks_v, fv) {
+                (Some(a), Some(b)) => println!("  {name}: PKS={a:?} FLOOR={b:?} {}", if a == b { "✓" } else { "✗DIFF" }),
+                _ => println!("  {name}: 某侧执行失败"),
+            }
+        }
+    }
+
+    println!(
+        "\n═══ TPC-H 值级 diff 完成：{} ✓ / {} ✗ ═══",
+        n_match,
+        mismatches.len()
+    );
+    if !mismatches.is_empty() {
+        println!("
+差异明细：");
+        for (label, desc) in &mismatches {
+            println!("  [{label}] {desc}");
+        }
+        std::process::exit(1);
     }
 }

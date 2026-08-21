@@ -25,6 +25,8 @@ ALLOW_PATTERNS=(
     'deny.toml'
     'cargo-deny.toml'
     'README.md'
+    # README.en.md — plan25 B2-4 交付的英文版 README，与中文版互链（见 docs/plans/plan25.md）
+    'README.en.md'
     'CHANGELOG.md'
     'CONTRIBUTING.md'
     # AGENTS.md — ZCode/AI agent 项目指令文件（等同 CONTRIBUTING，自动加载）

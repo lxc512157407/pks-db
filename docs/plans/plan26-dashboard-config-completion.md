@@ -1,0 +1,148 @@
+# Plan 26：Dashboard 配置面补全 — 分类管控 + 地基先行
+
+> 日期：2026-08-21。用户拍板：①安全类配置热切换采用**分类管控**；②范围取**修订版全量**（约 15-18 天，分 4 轮交付）。
+> 前置分析：dashboard 配置面差距盘点（本文 §1）+ 上帝视角评审修订（吸收：热切换分类学前置、apply_config 增量化、配置变更审计、生效链路可视化、dashboard 嵌入载体、层级遮蔽）。
+
+---
+
+## 1. 差距分析结论（已逐项源码核验）
+
+后端配置体系四层：pks.toml（`src/config/mod.rs:34` PksConfig 12 段）> env 覆盖（`src/config/env_override.rs:40`）> HTTP Admin API（`GET/PUT /api/config` 全量热切换）> 代码 builder。Dashboard 已有通用配置编辑器（Config.tsx）+ 7 个专门配置页。
+
+真正的缺口分四类：
+
+| 类别 | 性质 | 代表 |
+|:---|:---|:---|
+| A. 前后端断点 | bug 级：前端调用 404 | `PUT /api/crypto/sign`、`GET /api/crypto/env`、`/api/storage/stats\|test` |
+| B. 假热切换 | bug 级：能保存不生效 | `apply_config`（`src/engine/config.rs:236`）只消费 bitcask 5 项，hnsw/bm25/semantic_cache/learning/security/batch_buffer_kb 只打 warn |
+| C. 无入口配置域 | 功能缺失 | 限流/监控/WAL 窗口/分层阈值/RLS 运行时切换/会话策略/hook 视图/审计保留期 |
+| D. 轻量增强+文档过时 | 体验债 | 审计开关、GPU 差 2 阈值、`docs/dashboards/00-config-gaps-index.md`（2026-08-09）的 P0/P1 已实现未更新 |
+
+另有两个结构性缺陷被评审确认：
+- **apply_config 原子性**：命令式逐项 setter + `?` 早退（第 N 项失败时前 N-1 项已生效但 ArcSwap 不落，留分裂态）+ 全量重放（改 1 项也重放全部 setter）。
+- **部署断点**：dashboard 构建为单文件产物（vite.config.ts 注释"便于 include_bytes! 嵌入"）但 Rust 侧零嵌入代码，`dist/` gitignore——生产形态 dashboard 没进二进制。
+
+## 2. 前置核验结论（2026-08-21 亲验，行号为当日 HEAD）
+
+| 核验项 | 结论 | 位置 |
+|:---|:---|:---|
+| PUT /api/config 鉴权强度 | **单一 API key，无分级无角色**（`PKS_SERVER_API_KEY`，check_auth 唯一门槛）→ 1.4 需新增管理员凭证概念 | `src/mcp/http.rs:159`、`:638` |
+| CryptoGuard 签名开关与审计链 | **相互独立**：audit_log.rs 零引用 crypto_guard，热关签名不破坏 SM3 审计链 → sign_enabled 归 **B 类可热调**；`set_sign_enabled(&mut self)` 已存在；到达路径 `McpServer.db(Arc<PksDb>) → PksDb.executor(Arc<DsqpExecutor>) → crypto_guard: Mutex<Option<CryptoGuard>>`（cfg crypto-gm 门控，关闭时为 `Mutex<Option<()>>`） | `src/storage/crypto_guard/guard.rs:40/:368-374`、`src/executor/state.rs:194-196`、`src/engine/mod.rs:31` |
+| batch_buffer_kb 热调 | **不可行——由 CAMAL 自适应调优器管理**：`sync_camal_writer_params` 从 `CamalParamsCache.get_latest_camal_params()` 取值，静态热调会被 tuner 覆盖 → 从 2a 移除，UI 标注"CAMAL 自适应管理中" | `src/storage/bitcask/engine/mod_helpers.rs:26-52` |
+| 静态文件服务 | http.rs 零静态服务能力，确认需新增 | grep include_bytes/html 零命中 |
+| export_config getter 覆盖 | 模式确认：bitcask 5 项 + plugins 4 项有覆盖，新段接线须同步补 getter（回读值=生效值的验收依赖） | `src/engine/config.rs:201-219` |
+| update_config 顺序 | `apply_config(&config)?` 在 `config_holder.store` 之前 → apply 早退即分裂态，确认 1.2 必要性 | `src/engine/config.rs:220-227` |
+| rls_mode setter | 全局 `static RLS_MODE: AtomicU8` + `set_rls_mode`，真低风险 A→B 类接线 | `src/auth/owner_stamp.rs:100-108` |
+| semantic_cache set_max_entries | `&mut self`（Arc 共享下不可达）→ 需内部可变性改造，中风险 | `src/storage/vector/semantic_cache/cache_core.rs:128` |
+| GPU 阈值 | 后端 API 只暴露 7 个，差 scan_bytes/reduce（ENV-only） | `src/mcp/admin/gpu.rs:57`、`src/storage/gpu/thresholds.rs:31/:37` |
+
+---
+
+## 3. 热切换分类学（附录 A：PksConfig 12 段逐项归类）
+
+分类定义：
+- **A 可热调**：读侧/性能参数，改错不损数据与安全，回滚即恢复。
+- **B 危险热调**：安全语义，可热调但须 **管理员凭证 + 变更审计 + 前端二次确认**。
+- **C 不可热调**：结构参数/外部约束，UI 灰显 + "重启生效/CAMAL 管理/编译期决定"标注，运行时修改请求直接拒绝（明确错误码）。
+
+| 段 | 配置项 | 类 | 理由 / 备注 |
+|:---|:---|:---:|:---|
+| bitcask | region_size_mb | A | 已接线（setter 存在） |
+| bitcask | gc_threshold_regions / flush_interval_ms | A | 已接线 |
+| bitcask | enable_encryption / crypto_provider | **B** | 已接线；改 provider 影响存量数据可读性——前端二次确认已有先例（Crypto.tsx） |
+| bitcask | enable_compression | A | 已接线 |
+| bitcask | batch_buffer_kb | **C** | CAMAL 自适应管理（核验结论§2），静态热调会被 tuner 覆盖 |
+| hnsw | ef_search | A | 读侧参数，原子化后接线 |
+| hnsw | m / m0 / ef_construction / dim / pq_m / level_mult / metric / search_patience | **C** | 结构参数，索引构建期定死，热改破坏索引一致性 |
+| bm25 | k1 / b / delta / variant | A | 评分参数，查询时读取 |
+| semantic_cache | similarity_threshold / max_entries / default_ttl_secs | A | 缓存行为参数；max_entries 需内部可变性改造 |
+| semantic_cache | learning_rate / epsilon 系列 / reward_window | **C** | RL 训练超参，训练循环启动期消费，热调语义未定义（先标注预留） |
+| learning | 五个学习率 | **C** | 同上，learning 段当前无运行时消费点（warn 文案改为"预留未消费"） |
+| security | rls_mode | **B** | 全局 AtomicU8，一改全库生效——攻破端点=一键提权，必须权限门+审计 |
+| security | tls_min_version | **B** | 对已建立连接语义未定义，仅对新连接生效——UI 须提示 |
+| security | actuate_whitelist | **B** | 动态攻击面 |
+| security | key_zeroize | **B** | 防护语义开关 |
+| audit | enabled | A* | **核验修正（8-21）**：仅在启动期消费（`engine/config.rs:90` AuditLogManager::from_config 构造），apply_config 不处理 audit → 当前热切换不生效，前端 toggle 须待阶段 2 接线或标"重启生效" |
+| audit | retention_days / archive_dir / gc_interval_secs | A* | 同上，启动期消费；接线排在 3.9 |
+| plugins | 4 个开关 | **C** | 插件注册是启动期装配（registry），运行时改配置不重装插件——export_config 已从 registry 推导实际状态 |
+| cluster | enabled / mode / replication_factor / auto_split* / auto_scale / cdc_enabled / compute_local_cache | **C** | 拓扑与复制因子是集群结构参数；nodes 增删涉及 Raft 成员变更（3.3 前置核验） |
+| storage | cold_tier / object_store.* / rpc.* | **C** | 冷层后端实例化于启动期；S3 凭据类字段归 B（若做运行时轮换）——实施时按字段细分 |
+| embed | provider / dimension / cache / fallback | A*/C 混合 | **核验修正（8-21）**：`config.embed` 全仓 grep 零命中——embed 段当前**运行时零消费**（仅 PksConfig 字段声明）。dimension 是结构参数(C)；cache/fallback 归 A*（须先接线才可热调）；阶段 4 前端项在接线前只能标"保存后重启生效" |
+| version | — | 只读 | |
+
+阶段 3 新增域归类：限流(A)、监控(A)、WAL/攒批窗口(A，调优参数)、Raft 日志(A)、分层阈值 hot/warm_budget(A)、cold_gc/retention(A)、会话策略 TTL/并发数(**B**，认证面)。
+
+---
+
+## 4. 阶段计划
+
+### 阶段 0：载体与断点修复（轮 1）
+- **0.1 dashboard 嵌入接线**：http.rs 静态路由挂载 dist（include_bytes!），构建链文档。⚠️ http.rs 是 rmcp Wave C 同事活跃域，改前双查。
+- **0.2 storage stats/test 接线**：handler 已存在（`src/mcp/admin/storage.rs:98/:210`），补 `admin/mod.rs` 声明 + http.rs 路由。
+- **0.3 `PUT /api/crypto/sign`**：admin/crypto.rs handler，走 `server.db.executor.crypto_guard`（Mutex<Option<CryptoGuard>>，注意 crypto-gm cfg 门控下 no-op 变体）。B 类：本阶段先接线，权限门随 1.4 补。
+- **0.4 `GET /api/crypto/env`**：只读返回各密钥 env **是否已配置的 bool**，绝不回传值。
+- 验收：嵌入形态起服务 curl 四组端点 + Crypto/StorageTier 页面走通；`cargo check --lib` 零错误。
+
+### 阶段 1：地基（轮 1）
+- **1.1 本文档 + 分类学附录 A**（先文档后代码）。
+- **1.2 apply_config 增量 diff 应用**：diff 新旧快照只调变化字段的 setter；部分失败收集返回 partial 报告（已应用清单+失败原因），不再 `?` 早退；单元测试覆盖 diff 与部分失败路径。
+- **1.3 配置变更审计**：PUT /api/config 记录 变更字段/旧→新值/操作者/时间戳 入审计线。优先评估 hook（after_gate 前无对应挂载点则 handler 层记录，PR 说明理由：admin 入口层，参照 AccessLogHook on_access 归属逻辑）。
+- **1.4 B 类权限门**：新增 `PKS_SERVER_ADMIN_API_KEY`（未设置=退化同 api_key + 启动 warn）；B 类字段修改要求 admin 凭证；C 类运行时修改返回明确错误码（i18n 政策：错误码+英文消息）。
+
+### 阶段 2：热切换接线（轮 2，按分类学分批独立提交）
+- 2a `security.rls_mode` → `set_rls_mode`（B 类全管控链路：权限门+审计+前端二次确认）；~~batch_buffer_kb~~（已降级 C，见§2）
+- 2b hnsw.ef_search / bm25.k1/b/delta/variant：原子参数模式（参照 `src/storage/gpu/thresholds.rs` AtomicUsize statics）
+- 2c semantic_cache.max_entries：`set_max_entries` 内部可变性改造 + PksDb→vector store 通路打通（中风险独立提交）
+- 2d security 段 B 类其余项（tls_min_version/actuate_whitelist/key_zeroize）setter + 二次确认 + 审计联动
+- 2e learning 段：UI 标注"预留"，warn 改明确文案
+- 验收：**回读值=生效值**——export_config 对新段补 getter 覆盖；性能型参数不以行为变化为验收。
+
+### 阶段 3：生效可视化 + 新配置域（轮 3）
+- 3.1 `GET /api/config/effective`：生效值 + 来源层（default/toml/env/instance/table/runtime），合并 ConfigHierarchy 三级
+- 3.2 Config.tsx 来源徽标 + 表级覆盖遮蔽警告
+- 3.3 集群 nodes 拓扑管理（前置核验 Raft 成员变更；做不到则 TOML + 重启生效标注）
+- 3.4 限流：rate_limiter ArcSwap 化（http.rs:122 现固定 with_defaults）+ `GET/PUT /api/limits` + UI
+- 3.5 监控：MonitoringConfig `GET/PUT` + Overview 内联面板
+- 3.6 WAL/攒批窗口：RaftLogConfig::update_config 已有（raft_log.rs:270，注释明示为 dashboard 调优而设）只差 HTTP 端点；WalConfig 前置核验 GroupCommitWal 热调能力；PerformanceTuning 加"WAL 与攒批"卡片
+- 3.7 会话策略：session.rs 常量改配置读取 + 会话列表/踢出（核验会话注册表存在性；TTL/并发数归 B 类）
+- 3.8 hook 挂载只读视图：`GET /api/hooks` 遍历 HookRegistry + Settings 展示
+- 3.9 审计保留期/归档/GC 消费接线 + AuditLog.tsx 配置区（含 enabled 开关）
+- 通道统一：跨重启持久的（3.4/3.5/3.9）并入 PksConfig 走 PUT /api/config + persist；纯运行时调优独立端点不落盘
+
+### 阶段 4：轻量增强 + 文档纠偏（轮 4）
+- GPU 阈值补 scan_bytes/reduce（后端补 2 字段，前端动态渲染自动跟上）
+- EmbedPlayground 内联 embed.cache/fallback 折叠配置区；Settings 服务端启动参数只读面板
+- 前端校验镜像（validate() 规则硬编码同步）；feature 编译期门控项灰显+"编译期决定"
+- 文档纠偏：重写 docs/dashboards/00-index + 逐篇核对 01-05；删除 Spatial.tsx 死页面；新错误消息按 i18n 政策
+- 前端验证：pnpm build + 嵌入形态人工走查清单（见附录 B）
+
+### 阶段 5：快照/回滚/drift（轮 4 尾或独立）
+- 配置快照导出/导入（JSON）；变更历史列表（依赖 1.3）；env vs TOML vs runtime drift 对比（依赖 3.1）
+
+## 5. 交付轮次
+
+| 轮 | 内容 | 里程碑 |
+|:---:|:---|:---|
+| 1 | 阶段 0+1 | 无 404、dashboard 进二进制、增量 apply + 变更审计上线 |
+| 2 | 阶段 2 | 假热切换清零（A 类生效+回读一致、B 类有管控、C 类有标注） |
+| 3 | 阶段 3 | 生效可视化 + 8 个新域 |
+| 4 | 阶段 4+5 | 轻量项 + 文档纠偏 + 快照回滚 |
+
+## 6. 纪律红线
+
+- mcp/http.rs 等同事 WIP 域：每次改动前双查（`git status --short` + `tasklist | grep rustc`），冲突面大则按降级路径调整顺序
+- 一切 cargo 前置 `CARGO_BUILD_JOBS=4`；验证门 `cargo check --lib` 零错误；禁全量 `cargo test --lib`，分模块 + `--test-threads=2`
+- 只 Edit 叠加，禁 reset/checkout/restore；不动别人 WIP 文件；每子项独立 commit
+
+---
+
+## 附录 B：前端人工走查清单（嵌入形态，每轮交付前过一遍）
+
+1. `/` Overview 加载无 console error；`/api/info`、`/api/metrics` 200
+2. `/config`：读-改-保存-重载全链路；B 类项出现二次确认；C 类项灰显+标注
+3. `/crypto`：自检四端点 200；sign 开关切换（0.3 后）；env 面板只显示 bool（0.4 后）
+4. `/storage-tier`：stats 加载（0.2 后）；连接测试成功/失败两分支
+5. `/performance`：改 flush_interval_ms 后回读一致；batch_buffer_kb 显示"CAMAL 管理"
+6. `/cluster`：拓扑加载；配置段保存（C 类标注生效后核对）
+7. `/audit-log`：查询正常；enabled 开关（3.9 后）
+8. 深链刷新（如 `/cluster` 直开）不 404 —— SPA fallback 路由验证（0.1 嵌入实现必须覆盖）

@@ -1,7 +1,9 @@
 # 01 — 集群配置与管理（Dashboard 缺口）
 
+> ✅ **已实现（2026-08-21 复核关闭）**：`Cluster.tsx` 三 Tab（拓扑总览/集群配置/运维操作）已落地，`replication_factor`/`auto_split`/`cdc_enabled` 等配置项与 scale/drain/backup/restore 运维操作均已接通。本文转为历史规格参考。遗留增强见 [plan26](../plans/plan26-dashboard-config-completion.md)（集群 nodes 拓扑编辑 = 阶段 3.3）。
+>
 > **优先级**：🔴 P0　|　**对应后端**：`src/config/cluster.rs` + `src/distributed/` + `src/mcp/admin/cluster.rs`
-> **前端现状**：**完全无页面**。`App.tsx` 31 条路由，0 条集群相关入口。
+> **前端现状（2026-08-09 初版）**：**完全无页面**。`App.tsx` 31 条路由，0 条集群相关入口。
 
 ---
 

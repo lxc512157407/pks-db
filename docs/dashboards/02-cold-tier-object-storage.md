@@ -1,7 +1,9 @@
 # 02 — 冷层/对象存储配置（Dashboard 缺口）
 
+> ✅ **已实现（2026-08-21 复核关闭）**：`StorageTier.tsx` 已落地（冷层选择/object_store 8 字段/rpc target/保存/重载）。本文转为历史规格参考。**遗留一个断点**：页面调用的 `GET /api/storage/stats`·`POST /api/storage/test` 后端 handler 已写未路由（404），修复见 [plan26](../plans/plan26-dashboard-config-completion.md) 阶段 0.2。
+>
 > **优先级**：🔴 P0　|　**对应后端**：`src/config/subconfigs.rs` (`StorageConfig`/`ObjectStoreConfig`/`RpcStorageConfig`) + `src/storage/tiered_store/`
-> **前端现状**：无专门 UI。`Config.tsx` fallback 能渲染 `[storage]` 但嵌套结构难编辑。
+> **前端现状（2026-08-09 初版）**：无专门 UI。`Config.tsx` fallback 能渲染 `[storage]` 但嵌套结构难编辑。
 
 ---
 
