@@ -137,7 +137,23 @@ pub use super::translator_filters::{
 };
 
 /// 转译 SQL Statement 为 DsqpRequest
+/// 无 schema 上下文的转译（旧入口，兼容既有调用）。
+///
+/// 注意：无列清单的 INSERT（`INSERT INTO t VALUES ...`）在此入口下无法
+/// 确定列序会报错——持有 `PksDb` 的调用方应改用
+/// [`translate_statement_to_dsqp_with_schema`]。
 pub fn translate_statement_to_dsqp(statement: Statement) -> Result<DsqpRequest, String> {
+    translate_statement_to_dsqp_with_schema(statement, &|_table| None)
+}
+
+/// 带 schema 查询回调的转译：无列清单 INSERT 按表 schema 用户列对位 VALUES。
+///
+/// 回调返回该表 schema 的**全部列名**（含内核注入的系统列，按存储列序）；
+/// `_pks_` 前缀系统列不参与用户 VALUES 对位，按 null 补齐（nullable，内核回填）。
+pub fn translate_statement_to_dsqp_with_schema(
+    statement: Statement,
+    schema_columns: &dyn Fn(&str) -> Option<Vec<String>>,
+) -> Result<DsqpRequest, String> {
     match statement {
         // SELECT 查询
         Statement::Query(query) => translate_select(*query),
@@ -149,7 +165,7 @@ pub fn translate_statement_to_dsqp(statement: Statement) -> Result<DsqpRequest, 
             let source = insert
                 .source
                 .ok_or_else(|| "INSERT 缺少 VALUES 源".to_string())?;
-            translate_insert(table_name, columns, *source)
+            translate_insert(table_name, columns, *source, schema_columns)
         }
 
         // UPDATE - sqlparser 0.62 结构
@@ -268,9 +284,34 @@ fn translate_insert(
     table_name: String,
     columns: Vec<String>,
     source: Query,
+    schema_columns: &dyn Fn(&str) -> Option<Vec<String>>,
 ) -> Result<DsqpRequest, String> {
     // 从 source 中提取所有行 VALUES
     let all_rows = extract_values_from_query(source)?;
+
+    // 🔴 无显式列清单的 INSERT（`INSERT INTO t VALUES (...)`）：原实现 columns
+    // 为空 → 下方循环零次 → data 空对象 → 插入"成功"但零字段（静默丢整行数据，
+    // sqllogictest 骨架接入时实锤）。修复：列序取表 schema 用户列（`_pks_` 前缀
+    // 系统列不参与对位——nullable，data 缺失时内核默认处理）；用户列数与
+    // VALUES 列数不符时报错而非静默吞数据。
+    let columns = if columns.is_empty() {
+        let row_width = all_rows.first().map(Vec::len).unwrap_or(0);
+        let user_cols: Option<Vec<String>> = schema_columns(&table_name).map(|cols| {
+            cols.into_iter()
+                .filter(|c| !c.starts_with("_pks_"))
+                .collect()
+        });
+        match user_cols {
+            Some(user_cols) if user_cols.len() == row_width => user_cols,
+            _ => {
+                return Err(format!(
+                    "INSERT INTO {table_name} 无列清单且无法确定列序（schema 用户列数与 VALUES 不匹配，VALUES {row_width} 列）"
+                ));
+            }
+        }
+    } else {
+        columns
+    };
 
     if all_rows.len() == 1 {
         // 单行：保持向后兼容，用 Value::Object

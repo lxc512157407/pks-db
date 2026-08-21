@@ -17,19 +17,27 @@ use datafusion::common::stats::Precision;
 use pks_db::PksDb;
 use pks_db::datafusion::{PksSessionContext, PksSqlRouter, PksTableProvider, RouteResult};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
+use pks_db::auth::Principal;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 /// 通过 DSQP 插入一行（也顺便验证 DSQP 写入路径与 DataFusion 读路径解耦）。
+/// F1 后 RBAC fail-closed（public 仅 Select），写入以超管身份执行
+/// （与 tests/dsqp_metamorphic.rs 同模式）。
 fn insert_row(db: &PksDb, table: &str, row: serde_json::Value) {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    use pks_db::auth::Principal;
     let req = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: table.to_string(),
         data: row,
         ..Default::default()
     };
-    let resp = db.execute(&req).expect("insert failed");
+    let resp = scope_with_auth_sync(Some(Principal::super_admin("df-test")), None, || {
+        db.execute(&req)
+    })
+    .expect("insert failed");
     assert_eq!(resp.status, "success", "insert error: {:?}", resp.error);
 }
 
@@ -308,7 +316,10 @@ async fn router_insert_via_dsqp() {
         "INSERT 转译 data 错误: {}",
         req.data
     );
-    let res = router.execute(&sql).await.expect("insert execute failed");
+    // F1 后 RBAC fail-closed（public 仅 Select）：写语句以超管身份执行
+    let res = pks_db::auth::scope_principal(Some(Principal::super_admin("df-test")), router.execute(&sql))
+        .await
+        .expect("insert execute failed");
     match &res {
         RouteResult::Dsqp(resp) => {
             assert_eq!(resp.status, "success", "INSERT 失败: {:?}", resp.error)
@@ -357,8 +368,11 @@ async fn router_delete_via_dsqp_does_not_overdelete() {
     let router = PksSqlRouter::new(Arc::clone(&db));
 
     // DELETE WHERE name='Bob'（非主键字段；PK id 作 key 存储，字段过滤不命中，故用普通列）
+    // F1 后 RBAC fail-closed（public 仅 Select）：写语句以超管身份执行
     let sql = format!("DELETE FROM {table} WHERE name = 'Bob'");
-    let res = router.execute(&sql).await.expect("delete execute failed");
+    let res = pks_db::auth::scope_principal(Some(Principal::super_admin("df-test")), router.execute(&sql))
+        .await
+        .expect("delete execute failed");
     match &res {
         RouteResult::Dsqp(resp) => {
             assert_eq!(resp.status, "success", "DELETE 失败: {:?}", resp.error)
@@ -412,8 +426,11 @@ async fn router_update_invalidates_cached_complex_read() {
     );
 
     // UPDATE users（经 router）→ 自动失效涉及 users 的缓存
+    // F1 后 RBAC fail-closed（public 仅 Select）：写语句以超管身份执行
     let upd = format!("UPDATE {users} SET age = 31 WHERE id = 1");
-    router.execute(&upd).await.expect("update failed");
+    pks_db::auth::scope_principal(Some(Principal::super_admin("df-test")), router.execute(&upd))
+        .await
+        .expect("update failed");
 
     // 再次 JOIN → 缓存已被失效，重新走 DataFusion（而非 CacheHit）
     let r3 = router
@@ -512,24 +529,28 @@ async fn pax_backend_smoke_with_datafusion() {
         .with_engine("pax")
         .build()
         .expect("pax build");
-    db.create_table(EntityDef {
-        table_name: "users".into(),
-        fields: vec![
-            FieldDef {
-                name: "id".into(),
-                field_type: FieldType::I64,
-                primary_key: true,
-                nullable: false,
-                ..Default::default()
-            },
-            FieldDef {
-                name: "status".into(),
-                field_type: FieldType::String,
-                indexed: true,
-                ..Default::default()
-            },
-        ],
-        ..Default::default()
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    use pks_db::auth::Principal;
+    scope_with_auth_sync(Some(Principal::super_admin("df-test")), None, || {
+        db.create_table(EntityDef {
+            table_name: "users".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    nullable: false,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "status".into(),
+                    field_type: FieldType::String,
+                    indexed: true,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        })
     })
     .expect("create_table");
     for i in 0..100i64 {
@@ -623,12 +644,18 @@ fn filter_pushdown_marks_comparison_exact() {
         .expect("pushdown decision");
     assert_eq!(d1, vec![TableProviderFilterPushDown::Exact], "等值应可下推");
 
-    // age >= 28 → 范围可下推（PaxBackend 范围过滤已修复）
+    // age >= 28 → 范围算子声明 Unsupported：交 DataFusion FilterExec 向量化过滤
+    // （provider 仅对 $eq 声明 Exact——与 scan() 的 build_eq_filters 严格一致，
+    // 避免字符串范围在存储层降级 Eq(Null) → 0 行）
     let gte = col("age").gt_eq(lit(28i64));
     let d2 = provider
         .supports_filters_pushdown(&[&gte])
         .expect("pushdown decision");
-    assert_eq!(d2, vec![TableProviderFilterPushDown::Exact], "范围应可下推");
+    assert_eq!(
+        d2,
+        vec![TableProviderFilterPushDown::Unsupported],
+        "范围算子应交 DataFusion 过滤（provider 仅 $eq 声明 Exact）"
+    );
 
     // age > id（列 op 列）→ 不可下推
     let col_op_col = col("age").gt(col("id"));
@@ -927,6 +954,7 @@ async fn http_sql_handler_returns_rows() {
     let resp = handle_sql_post(
         SqlRequest {
             sql: format!("SELECT * FROM {table}"),
+            transaction_id: None,
         },
         &db,
     )
@@ -951,7 +979,7 @@ async fn http_sql_handler_complex_via_datafusion() {
         json!({"id": 100, "user_id": 1, "product": "book", "amount": 12.5}),
     );
     let sql = format!("SELECT u.name FROM {users} u JOIN {orders} o ON u.id = o.user_id");
-    let resp = handle_sql_post(SqlRequest { sql }, &db).await;
+    let resp = handle_sql_post(SqlRequest { sql, transaction_id: None }, &db).await;
     assert!(resp.success, "JOIN handler 应成功: {:?}", resp.message);
     assert_eq!(resp.rows.len(), 1, "JOIN 应返回 1 行");
 }

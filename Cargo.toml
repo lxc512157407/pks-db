@@ -388,6 +388,8 @@ coverage-helper = "0.2"  # 覆盖率测试辅助宏
 quickcheck = "1.0"  # 传统的QuickCheck实现（补充proptest）
 # 静态分析辅助
 static_assertions = "1.1"  # 编译时断言
+# sqllogictest 差分测试引擎（tests/sqllogictest_runner.rs + tests/slt/*.slt）
+sqllogictest = "0.29.1"
 # 性能分析辅助
 # criterion-cycles = "0.1"  # CPU周期精确测量 - 暂时注释，包不可用
 

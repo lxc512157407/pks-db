@@ -26,11 +26,18 @@
 
 use parking_lot::{Mutex, MutexGuard};
 use pks_db::PksDb;
+use pks_db::auth::principal_context::scope_with_auth_sync;
+use pks_db::auth::Principal;
 use pks_db::cache::CacheManager;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
+
+/// F1 后 RBAC fail-closed（public 仅 Select），DDL/DML 以超管身份执行。
+fn exec_as_admin<R>(db: &PksDb, f: impl FnOnce(&PksDb) -> R) -> R {
+    scope_with_auth_sync(Some(Principal::super_admin("builder")), None, || f(db))
+}
 
 // F6: result_cache 全局 clear free fn 已移除（实例化到 CacheManager）。
 // build() 原用于清空全局缓存以保证干净起点；现缓存实例化到 PksDb，
@@ -238,6 +245,7 @@ impl TestDbBuilder {
         }
 
         // 3. 创建 PksDb 实例
+        // F1 后 RBAC fail-closed（public 仅 Select），DDL 以超管身份执行。
         let mut tables = Vec::with_capacity(self.entities.len());
         let db = if let Some(dir) = self.persist_dir {
             let db_path = dir.path().join("test.pksdb");
@@ -245,7 +253,7 @@ impl TestDbBuilder {
             // 注册实体
             for entity in self.entities {
                 let name = entity.table_name.clone();
-                db.create_table(entity)
+                exec_as_admin(&db, |db| db.create_table(entity))
                     .unwrap_or_else(|e| panic!("create table {} failed: {}", name, e));
                 tables.push(name);
             }
@@ -262,7 +270,7 @@ impl TestDbBuilder {
 
         for entity in self.entities {
             let name = entity.table_name.clone();
-            db.create_table(entity)
+            exec_as_admin(&db, |db| db.create_table(entity))
                 .unwrap_or_else(|e| panic!("create table {} failed: {}", name, e));
             tables.push(name);
         }

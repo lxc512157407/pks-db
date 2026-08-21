@@ -394,10 +394,13 @@ impl PksSqlRouter {
             return Ok(RouteResult::DataFusionCacheHit((*cached).clone()));
         }
 
-        // 🎯 新增：模式缓存检查（避免重复解析相同结构）
-        let sql_pattern = self.extract_sql_pattern(sql);
-        if let Some(cached_ast) = self.cache.get_ast_pattern(&sql_pattern) {
-            tracing::debug!(sql_pattern = %sql_pattern, "SQL模式缓存命中，复用解析结果");
+        // AST 缓存：键 = 原始 SQL 全文。🔴 原"模式键"（字面量折叠成 ?）把同形
+        // 不同值的 SQL 复用成同一棵含旧字面量的 AST——`INSERT VALUES (2,…)`
+        // 会执行成缓存的 `(1,…)`（Duplicate PK），`WHERE id=2` 会静默查出
+        // `id=1` 的结果（sqllogictest 骨架接入时实锤）。同一文本 ↔ 同一 AST
+        // 是健全键；字面量不同 → 键不同 → 重新解析（解析开销本就远小于执行）。
+        if let Some(cached_ast) = self.cache.get_ast_pattern(sql) {
+            tracing::debug!(sql, "SQL AST 缓存命中，复用解析结果");
             // 使用缓存的AST，跳过解析步骤
             let stmt = Some(&*cached_ast); // Arc<Statement> -> &Statement
             // 继续原有流程
@@ -413,10 +416,9 @@ impl PksSqlRouter {
             .as_ref()
             .and_then(|s| if s.len() == 1 { Some(&s[0]) } else { None });
 
-        // 🎯 缓存解析结果（模式层）
+        // 缓存解析结果（键 = 原始 SQL 全文，见上方注释）
         if let Some(stmt) = stmt {
-            self.cache
-                .put_ast_pattern(sql_pattern.clone(), Arc::new(stmt.clone()));
+            self.cache.put_ast_pattern(sql.to_string(), Arc::new(stmt.clone()));
         }
 
         // 2. 从同一 AST 预计算写/DDL 失效范围
@@ -428,50 +430,6 @@ impl PksSqlRouter {
         // 4. 写/DDL 成功 → 失效（无重复解析）
         self.apply_invalidation(write_scope);
         Ok(result)
-    }
-
-    /// 提取SQL模式（用于模式缓存）
-    /// 将具体值替换为占位符，相同结构的SQL生成相同的模式指纹
-    fn extract_sql_pattern(&self, sql: &str) -> String {
-        // SQL模式提取：将数字和字符串字面量替换为占位符 '?'
-        // 使用简单的状态机，避免regex依赖
-        let mut chars = sql.chars().peekable();
-        let mut result = String::with_capacity(sql.len());
-        let mut in_string = false;
-        let mut string_char = ' ';
-
-        while let Some(c) = chars.next() {
-            if in_string {
-                if c == string_char {
-                    // 结束字符串字面量（闭合引号保留，内容已折叠为单个 '?'）
-                    in_string = false;
-                    result.push(c);
-                }
-                // 字符串内的字符一律丢弃（已被开头的 '?' 折叠）
-                // 注意：转义引号（''）在 SQL 中表示字面量内的一个引号，这里简化处理
-                continue;
-            }
-            match c {
-                '\'' | '"' => {
-                    // 开始字符串字面量：用单个 '?' 替代整个内容
-                    in_string = true;
-                    string_char = c;
-                    result.push('?');
-                    result.push(c);
-                }
-                '0'..='9' => {
-                    // 替换连续数字为单个 '?'
-                    result.push('?');
-                    while chars.peek().map(|&ch| ch.is_ascii_digit()).unwrap_or(false) {
-                        chars.next();
-                    }
-                }
-                _ => {
-                    result.push(c);
-                }
-            }
-        }
-        result
     }
 
     /// 路由内核：简单查询（含 UPDATE 等可转译写）→ DSQP 转译执行；否则 DataFusion 兜底 + 写缓存。
@@ -677,9 +635,17 @@ impl PksSqlRouter {
         // 简单查询 → 尝试 DSQP 转译
         if let Some(stmt) = stmt {
             if !is_complex_statement(stmt) {
-                if let Ok(req) =
-                    crate::sql_compat::translator::translate_statement_to_dsqp(stmt.clone())
-                {
+                // 无列清单 INSERT 需要 schema 列序对位 VALUES（🔴 静默丢数据修复）。
+                let schema_lookup = |table: &str| -> Option<Vec<String>> {
+                    self.db
+                        .entity_graph_handle()
+                        .get(table)
+                        .map(|e| e.fields.iter().map(|f| f.name.clone()).collect())
+                };
+                if let Ok(req) = crate::sql_compat::translator::translate_statement_to_dsqp_with_schema(
+                    stmt.clone(),
+                    &schema_lookup,
+                ) {
                     // 工作项1：成本感知仲裁。命中 PK/indexed 等值或小表 → DSQP 直译；
                     // 大表无索引全扫 → 不走 DSQP，落到下方 DataFusion（避免潜在负优化）。
                     if self.should_route_to_dsqp(&req) {

@@ -106,7 +106,17 @@ impl SqlCompatPlugin {
         };
 
         // Step 2: 尝试转译为 DsqpRequest（用于DML语句）
-        let translation_result = translator::translate_statement_to_dsqp(statement.clone());
+        // 无列清单 INSERT 需要 schema 列序对位 VALUES（🔴 静默丢数据修复）。
+        let schema_lookup = |table: &str| -> Option<Vec<String>> {
+            self.db
+                .entity_graph_handle()
+                .get(table)
+                .map(|e| e.fields.iter().map(|f| f.name.clone()).collect())
+        };
+        let translation_result = translator::translate_statement_to_dsqp_with_schema(
+            statement.clone(),
+            &schema_lookup,
+        );
 
         // Step 3: 检查是否为DDL语句
         if let Err(msg) = translation_result {
