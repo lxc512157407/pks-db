@@ -80,3 +80,23 @@ SQL → DataFusion 计划 → PksTableProvider.scan()
 
 **正确性**：本次修复后查询结果可信（19/22 真实行数，3 个为生成器限制）；
 **性能**：查询延迟约为顶级嵌入式列存的 10-30 倍，瓶颈在行/列格式转换与 MemTable 拷贝，不在 SQL 解析与 DataFusion 执行器本身——这两项 P0 改造后预期进入 2-5 倍区间。
+
+---
+
+## ⚠️ 2026-08-21 更新（二）：第 4 个静默正确性 bug——PaxBackend Decimal 列静默清零
+
+统一口径重跑（修复 tiered 后）+ **新增 DataFusion 裸地板对照**挖出：
+
+- **根因**：`pax_table_write.rs` `ColKind::from_field_type` 把 Decimal 归 I64 列 →
+  decimal 字符串 `"250.00".parse::<i64>()` 失败 → `unwrap_or(0)` **静默清零**。
+- **影响**：全表 Decimal 值变 0。TPC-H 中 Q11/Q15/Q18/Q22 行数与地板分叉
+  （0/500/0/0 vs 1362/1/11/7）；Q1 等"通过"的查询数值实为 SUM(0) 假象。
+  **此前"Q4/Q8/Q20 生成器构造性 0 行"的结论部分作废**——地板同为 0 的仅剩构造性一致。
+- **修复**（b3f6ad21）：Decimal → Str 列（全链路字符串形态：JSON 写入/DSQP 读回/
+  arrow_conv VarStr→parse_decimal_to_i128→Decimal128Array）。
+- **修复后**：22/22 执行成功，Q11=1362、Q15=1、Q18=11、Q22=7，**4/4 与地板完全一致**。
+- **适配层税新标尺**（同数据同 SQL，PKS 路径 vs DataFusion 裸地板）：
+  地板中位 <1ms（Q1 2.3ms 为最大），PKS 中位 ~100ms——**差距约两个数量级**，
+  瓶颈仍是行/列转换 + MemTable 拷贝（§4 P0 项不变，columnar→Arrow 80ms 为最大单项）。
+- **方法论沉淀**：裸地板对照应成为 TPC-H 基准的**标配**（TPCH_FLOOR=1）——
+  本 bug 由"PKS vs 地板行数 diff"直接暴露，无对照则静默错误结果不可见。
