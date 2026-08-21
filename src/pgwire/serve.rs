@@ -1,0 +1,80 @@
+//! PG wire 服务启动：TCP 监听 + 每连接 spawn。
+
+use std::sync::Arc;
+
+use tokio::net::TcpListener;
+
+use crate::engine::PksDb;
+use crate::pgwire::handlers::PksPgWireHandlers;
+
+/// PG wire 端点配置（默认关闭——不配置不启动，零开销）。
+#[derive(Debug, Clone)]
+pub struct PgWireConfig {
+    /// 监听地址。默认 `127.0.0.1:7432`（PG 5432 加 2000 偏移，避免与真 PG 冲突）。
+    pub addr: String,
+    /// 认证密码。`None` 时从 `PKS_SERVER_API_KEY` 读取（与 HTTP 入口同源）；
+    /// 两者都缺 → 拒绝所有登录（fail-closed，wire 面向网络无免密模式）。
+    pub api_key: Option<Arc<str>>,
+    /// 单查询返回行数上限（内存保护；超出静默截断，psql 端显示 SELECT n）。
+    pub max_rows: usize,
+}
+
+impl Default for PgWireConfig {
+    fn default() -> Self {
+        Self {
+            addr: "127.0.0.1:7432".to_string(),
+            api_key: None,
+            max_rows: 10_000,
+        }
+    }
+}
+
+impl PgWireConfig {
+    /// 解析生效的 API Key：显式配置优先，否则回退 `PKS_SERVER_API_KEY`。
+    fn effective_api_key(&self) -> Option<Arc<str>> {
+        self.api_key
+            .clone()
+            .or_else(|| std::env::var("PKS_SERVER_API_KEY").ok().map(Arc::from))
+    }
+}
+
+/// 启动 PG wire 服务（阻塞直至 listener 错误——通常随进程生命周期）。
+///
+/// 用法：在 tokio runtime 内 `tokio::spawn(serve(db, cfg))`；`PksDb::open_memory`
+/// 或 `open` 均可（只读消费 storage + entity_graph）。
+pub async fn serve(db: Arc<PksDb>, cfg: PgWireConfig) -> std::io::Result<()> {
+    let listener = TcpListener::bind(&cfg.addr).await?;
+    serve_listener(db, &cfg, listener).await
+}
+
+/// 已绑定 listener 版本（集成测试用 `127.0.0.1:0` 拿临时端口）。
+pub async fn serve_listener(db: Arc<PksDb>, cfg: &PgWireConfig, listener: TcpListener) -> std::io::Result<()> {
+    let api_key = cfg.effective_api_key();
+    if api_key.is_none() {
+        tracing::warn!(
+            "PG wire starting WITHOUT API key: all logins will be rejected \
+             (set PKS_SERVER_API_KEY or PgWireConfig::api_key)"
+        );
+    }
+    tracing::info!(addr = %listener.local_addr().map(|a| a.to_string()).unwrap_or_default(), "PG wire server listening");
+
+    let handlers = PksPgWireHandlers::new(db, api_key, cfg.max_rows);
+    loop {
+        let (socket, peer) = match listener.accept().await {
+            Ok(v) => v,
+            Err(e) => {
+                // 单个 accept 失败（EMFILE 等）不终止服务
+                tracing::warn!(error = %e, "PG wire accept failed");
+                continue;
+            }
+        };
+        let handlers = handlers.clone();
+        tokio::spawn(async move {
+            if let Err(e) = pgwire::tokio::process_socket(socket, None, handlers).await {
+                tracing::debug!(peer = %peer, error = %e, "PG wire connection closed with error");
+            }
+        });
+    }
+    #[allow(unreachable_code)]
+    Ok(())
+}

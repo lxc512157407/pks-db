@@ -1,0 +1,338 @@
+//! PG wire handlers：认证 + 简单/扩展查询。
+//!
+//! 所有查询复用 `PksSessionContext`（先 plan 拿 schema 再执行拿行）——零新执行
+//! 路径，这是本模块"不重复造轮子"的核心约束。
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use futures::stream;
+use pgwire::api::auth::cleartext::CleartextPasswordAuthStartupHandler;
+use pgwire::api::auth::{AuthSource, LoginInfo, Password, ServerParameterProvider, StartupHandler};
+use pgwire::api::portal::{Format, Portal};
+use pgwire::api::query::{ExtendedQueryHandler, SimpleQueryHandler};
+use pgwire::api::results::{FieldInfo, QueryResponse, Response};
+use pgwire::api::stmt::QueryParser;
+use pgwire::api::PgWireServerHandlers;
+use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
+use postgres_types::Type as PgType;
+
+use crate::auth::principal_context;
+use crate::auth::Principal;
+use crate::datafusion::PksSessionContext;
+use crate::engine::PksDb;
+use crate::pgwire::encode::{record_batches_to_data_rows, schema_to_field_infos};
+/// SQLSTATE：语法/解析错误（PG 附录 A errcodes）
+const SQLSTATE_SYNTAX: &str = "42601";
+/// SQLSTATE：feature not supported（v1 只读边界）
+const SQLSTATE_NOT_SUPPORTED: &str = "0A000";
+/// SQLSTATE：internal error
+const SQLSTATE_INTERNAL: &str = "XX000";
+/// SQLSTATE：invalid password / 认证失败
+const SQLSTATE_INVALID_AUTH: &str = "28P01";
+
+fn user_error(sqlstate: &str, message: impl Into<String>) -> PgWireError {
+    PgWireError::UserError(Box::new(ErrorInfo::new(
+        "ERROR".to_string(),
+        sqlstate.to_string(),
+        message.into(),
+    )))
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 认证
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// cleartext 密码源：密码 = `PKS_SERVER_API_KEY`（与 HTTP 入口同一凭证面）。
+///
+/// 未配置 API Key 时拒绝所有登录（fail-closed，与 HTTP `insecure_dev` 语义不同：
+/// wire 协议面向网络，不提供免密模式）。
+#[derive(Debug)]
+struct PksAuthSource {
+    api_key: Option<Arc<str>>,
+}
+
+#[async_trait]
+impl AuthSource for PksAuthSource {
+    async fn get_password(&self, _login: &LoginInfo) -> PgWireResult<Password> {
+        match &self.api_key {
+            Some(key) => Ok(Password::new(None, key.as_bytes().to_vec())),
+            // pgwire 的 cleartext handler 拿到 Err 会以 invalid password 拒绝登录
+            None => Err(user_error(
+                SQLSTATE_INVALID_AUTH,
+                "no API key configured: set PKS_SERVER_API_KEY to enable PG wire login",
+            )),
+        }
+    }
+}
+
+/// 握手参数：驱动兼容的最小集合（psql/psycopg/JDBC 启动时都会读取）。
+struct PksParameterProvider {
+    server_version: String,
+}
+
+impl ServerParameterProvider for PksParameterProvider {
+    fn server_parameters<C>(&self, _client: &C) -> Option<HashMap<String, String>>
+    where
+        C: pgwire::api::ClientInfo,
+    {
+        let mut params = HashMap::new();
+        params.insert("server_version".to_string(), self.server_version.clone());
+        params.insert("server_encoding".to_string(), "UTF8".to_string());
+        params.insert("client_encoding".to_string(), "UTF8".to_string());
+        params.insert("DateStyle".to_string(), "ISO".to_string());
+        params.insert("standard_conforming_strings".to_string(), "on".to_string());
+        params.insert("integer_datetimes".to_string(), "on".to_string());
+        Some(params)
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 查询执行（simple + extended 共用）
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// 只读门：仅放行 `Statement::Query`（SELECT / CTE-SELECT）。
+///
+/// v1 是明示的只读协议面——写语句（INSERT/UPDATE/DELETE/DDL/EXPLAIN/SHOW 等
+/// 其余变体）一律 0A000 拒绝。EXPLAIN 走 DataFusion 另有 API 面，不在此处放开。
+fn classify_read_only(sql: &str) -> PgWireResult<()> {
+    let parsed = crate::sql_compat::parser::parse_sql(sql)
+        .map_err(|e| user_error(SQLSTATE_SYNTAX, format!("parse error: {e}")))?;
+    match parsed.as_slice() {
+        [stmt] if matches!(stmt, sqlparser::ast::Statement::Query(_)) => Ok(()),
+        // 空语句（psql 发 ";"/空串的概率低，simple query 空串由 pgwire 框架拦）
+        _ => Err(user_error(
+            SQLSTATE_NOT_SUPPORTED,
+            "read-only protocol surface: only SELECT statements are supported in v1",
+        )),
+    }
+}
+
+/// plan → schema + 执行 → 行，super_admin 身份下运行（API Key = 全权凭证，
+/// 与 HTTP 入口契约一致）。
+async fn plan_and_execute(
+    ctx: &PksSessionContext,
+    sql: &str,
+    max_rows: usize,
+) -> PgWireResult<(Arc<Vec<FieldInfo>>, Vec<pgwire::messages::data::DataRow>)> {
+    let df = principal_context::scope_with_auth(
+        Some(Principal::super_admin("pgwire")),
+        None,
+        ctx.sql_dataframe(sql),
+    )
+    .await
+    .map_err(|e| user_error(SQLSTATE_INTERNAL, format!("plan/execute failed: {e}")))?;
+
+    // DFSchema → Arrow Schema（列信息以 arrow 形态给 wire 层）
+    let schema = Arc::new(df.schema().as_arrow().clone());
+    let batches = df
+        .collect()
+        .await
+        .map_err(|e| user_error(SQLSTATE_INTERNAL, format!("execution failed: {e}")))?;
+
+    let fields = schema_to_field_infos(&schema);
+    let rows = record_batches_to_data_rows(&batches, &schema, max_rows)?;
+    Ok((fields, rows))
+}
+
+fn query_response(
+    fields: Arc<Vec<FieldInfo>>,
+    rows: Vec<pgwire::messages::data::DataRow>,
+) -> Response {
+    let row_count = rows.len();
+    let stream = stream::iter(rows.into_iter().map(Ok));
+    let mut resp = QueryResponse::new(fields, stream);
+    // QueryResponse::new 默认 tag "SELECT"；带行数（psql 显示 "SELECT n"）
+    resp.command_tag = format!("SELECT {row_count}");
+    Response::Query(resp)
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Handlers 聚合
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// PG wire 连接 handlers 聚合体。`Clone` 廉价（全 Arc 字段），每连接一个副本。
+#[derive(Clone)]
+pub struct PksPgWireHandlers {
+    /// 共享会话上下文：DataFusion SessionContext 并发安全；v1 只读（无 CREATE
+    /// 临时表），跨连接共享无状态歧义。新表由每次 `sql_dataframe` 内的
+    /// `register_all()` 补注册。持有 ctx 即持有 storage/entity_graph 的 Arc。
+    ctx: Arc<PksSessionContext>,
+    api_key: Option<Arc<str>>,
+    max_rows: usize,
+    server_version: String,
+}
+
+impl PksPgWireHandlers {
+    pub fn new(db: Arc<PksDb>, api_key: Option<Arc<str>>, max_rows: usize) -> Self {
+        let ctx = Arc::new(PksSessionContext::new(&db));
+        Self {
+            ctx,
+            api_key,
+            max_rows,
+            server_version: format!("PKS-DB {} (pgwire v1)", crate::PKS_DB_VERSION),
+        }
+    }
+}
+
+impl PgWireServerHandlers for PksPgWireHandlers {
+    fn startup_handler(&self) -> Arc<impl StartupHandler> {
+        Arc::new(CleartextPasswordAuthStartupHandler::new(
+            PksAuthSource {
+                api_key: self.api_key.clone(),
+            },
+            PksParameterProvider {
+                server_version: self.server_version.clone(),
+            },
+        ))
+    }
+
+    fn simple_query_handler(&self) -> Arc<impl SimpleQueryHandler> {
+        Arc::new(PksSimpleQueryHandler {
+            ctx: Arc::clone(&self.ctx),
+            max_rows: self.max_rows,
+        })
+    }
+
+    fn extended_query_handler(&self) -> Arc<impl ExtendedQueryHandler> {
+        Arc::new(PksExtendedQueryHandler {
+            ctx: Arc::clone(&self.ctx),
+            max_rows: self.max_rows,
+        })
+    }
+    // copy/cancel/error handler 用 pgwire 默认 Noop（COPY → FATAL not implemented，
+    // 符合 v1 边界）；error handler 默认实现足够。
+}
+
+// ── simple query ──
+
+struct PksSimpleQueryHandler {
+    ctx: Arc<PksSessionContext>,
+    max_rows: usize,
+}
+
+#[async_trait]
+impl SimpleQueryHandler for PksSimpleQueryHandler {
+    async fn do_query<C>(
+        &self,
+        _client: &mut C,
+        query: &str,
+    ) -> PgWireResult<Vec<Response>>
+    where
+        C: pgwire::api::ClientInfo
+            + pgwire::api::ClientPortalStore
+            + futures::Sink<pgwire::messages::PgWireBackendMessage>
+            + Unpin
+            + Send
+            + Sync,
+        C::PortalStore: pgwire::api::store::PortalStore,
+        C::Error: std::fmt::Debug,
+        PgWireError: From<<C as futures::Sink<pgwire::messages::PgWireBackendMessage>>::Error>,
+    {
+        let sql = query.trim();
+        if sql.is_empty() || sql == ";" {
+            return Ok(vec![Response::EmptyQuery]);
+        }
+        classify_read_only(sql)?;
+        let (fields, rows) = plan_and_execute(&self.ctx, sql, self.max_rows).await?;
+        Ok(vec![query_response(fields, rows)])
+    }
+}
+
+// ── extended query（tokio-postgres/psycopg3/JDBC 默认路径）──
+
+/// Parse 阶段产物：原文 + plan 得到的结果 schema（Describe 直接回它，不重复 plan）。
+#[derive(Clone)]
+pub(crate) struct PksPrepared {
+    sql: String,
+    fields: Arc<Vec<FieldInfo>>,
+}
+
+struct PksQueryParser {
+    ctx: Arc<PksSessionContext>,
+}
+
+#[async_trait]
+impl QueryParser for PksQueryParser {
+    type Statement = PksPrepared;
+
+    async fn parse_sql<C>(
+        &self,
+        _client: &C,
+        sql: &str,
+        _types: &[Option<PgType>],
+    ) -> PgWireResult<Self::Statement>
+    where
+        C: pgwire::api::ClientInfo + Unpin + Send + Sync,
+    {
+        classify_read_only(sql)?;
+        // plan-only（不执行）：与 PG Parse 语义对齐（analyze 拿目标列）
+        let df = principal_context::scope_with_auth(
+            Some(Principal::super_admin("pgwire")),
+            None,
+            self.ctx.sql_dataframe(sql),
+        )
+        .await
+        .map_err(|e| user_error(SQLSTATE_INTERNAL, format!("plan failed: {e}")))?;
+        let schema = Arc::new(df.schema().as_arrow().clone());
+        let fields = schema_to_field_infos(&schema);
+        Ok(PksPrepared {
+            sql: sql.to_string(),
+            fields,
+        })
+    }
+
+    fn get_parameter_types(&self, _stmt: &Self::Statement) -> PgWireResult<Vec<PgType>> {
+        // v1 不支持参数化查询；空 = 语句无参数（Bind 带参数将被 pgwire 以
+        // 参数个数不匹配拒绝——parameter_types 为空时 portal::try_new 报错）
+        Ok(vec![])
+    }
+
+    fn get_result_schema(
+        &self,
+        stmt: &Self::Statement,
+        _column_format: Option<&Format>,
+    ) -> PgWireResult<Vec<FieldInfo>> {
+        Ok(stmt.fields.as_ref().clone())
+    }
+}
+
+struct PksExtendedQueryHandler {
+    ctx: Arc<PksSessionContext>,
+    max_rows: usize,
+}
+
+#[async_trait]
+impl ExtendedQueryHandler for PksExtendedQueryHandler {
+    type Statement = PksPrepared;
+    type QueryParser = PksQueryParser;
+
+    fn query_parser(&self) -> Arc<Self::QueryParser> {
+        Arc::new(PksQueryParser {
+            ctx: Arc::clone(&self.ctx),
+        })
+    }
+
+    async fn do_query<C>(
+        &self,
+        _client: &mut C,
+        portal: &Portal<PksPrepared>,
+        _max_rows: usize,
+    ) -> PgWireResult<Response>
+    where
+        C: pgwire::api::ClientInfo
+            + pgwire::api::ClientPortalStore
+            + futures::Sink<pgwire::messages::PgWireBackendMessage>
+            + Unpin
+            + Send
+            + Sync,
+        C::PortalStore: pgwire::api::store::PortalStore<Statement = PksPrepared>,
+        C::Error: std::fmt::Debug,
+        PgWireError: From<<C as futures::Sink<pgwire::messages::PgWireBackendMessage>>::Error>,
+    {
+        let sql = portal.statement.statement.sql.clone();
+        let (fields, rows) = plan_and_execute(&self.ctx, &sql, self.max_rows).await?;
+        Ok(query_response(fields, rows))
+    }
+}

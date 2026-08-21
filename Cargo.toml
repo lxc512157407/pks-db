@@ -160,6 +160,11 @@ sm4-avx2-ct = []
 sm4-aesni = []
 # Phase 4 实验性：CXL 内存池化（需 CXL 硬件驱动，当前仅内存模拟骨架）
 experimental-cxl = ["distributed"]
+# PostgreSQL wire 协议前端（只读 v1）：psql/psycopg2/BI 工具直连生态接入。
+# server-api-ring：纯 Rust TLS 栈（ring），不用默认的 aws-lc-rs（C 构建，信创红线）。
+# 依赖 datafusion-integration（PksSessionContext 执行 SQL + arrow 类型映射）。
+# 关掉 = 无 PG 兼容入口，零依赖净增（pgwire/postgres-types 均不编译）。
+pg-wire = ["dep:pgwire", "dep:postgres-types", "datafusion-integration"]
 # metrics feature 已移除（2026-06-26）：prometheus crate 为死依赖，metrics feature 启用即编译失败
 # （group_commit_batch.rs 调了不存在的 metrics::counter!）。obs-prometheus 插件零依赖手拼文本，不走此 crate。
 full = ["http-server", "remote-embed", "sec-xinchuang"]
@@ -286,6 +291,14 @@ zeroize = { version = "1", features = ["zeroize_derive"] }
 # 异步运行时（核心依赖，支持高并发查询）
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "macros", "net", "signal", "time", "fs", "io-util"] }
 
+
+# PostgreSQL wire 协议 v3 服务端（可选，pg-wire feature 门控）。
+# default-features=false：不要 pg-ext-types（chrono/rust-decimal 类型桥，v1 不用）
+# 与 server-api-aws-lc-rs（默认 TLS 栈 aws-lc-rs 是 C 构建，信创红线）；
+# server-api-ring 提供 server API + ring TLS 栈（纯 Rust，v1 未启 TLS 但类型必须存在）。
+pgwire = { version = "0.40", default-features = false, features = ["server-api-ring"], optional = true }
+# PG 类型 OID 常量（pgwire 传递依赖；pg-wire 模块类型映射直接使用，须显式声明）
+postgres-types = { version = "0.2", default-features = false, optional = true }
 # HTTP 服务器（可选）
 hyper = { version = "1", features = ["server", "http1", "http2"], optional = true }
 hyper-util = { version = "0.1", features = ["tokio"], optional = true }
@@ -618,6 +631,10 @@ required-features = ["crypto-gm", "manual-bench"]
 # round16_debug_null_deser null 语义 / debug_vector_test 向量正确性）。
 # 注意：debug_filter 与 debug_actuate_errors 是 fn main() 脚本（无 #[test]），
 #       默认编译却从不运行——门控后仅按需编译。
+[[test]]
+name = "pgwire_smoke"
+required-features = ["pg-wire"]
+
 [[test]]
 name = "bench_5m_pax_vs_bitcask"
 required-features = ["manual-bench"]

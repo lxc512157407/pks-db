@@ -116,6 +116,11 @@ pub mod distributed;
 // K8s Operator CRD spec + reconcile plan（纯 Rust，无 kube 依赖）
 pub mod k8s;
 
+// PostgreSQL wire 协议前端（可选，pg-wire feature）：psql/psycopg/BI 工具直连的
+// 生态接入面。协议引擎用 pgwire crate（不重复造轮子），只写 PKS 编排层。
+#[cfg(feature = "pg-wire")]
+pub mod pgwire;
+
 pub use engine::PksDb;
 pub use error::{PksError, PksResult};
 pub use protocol::{DsqpOperation, DsqpRequest, DsqpResponse};
