@@ -2,14 +2,13 @@
 //!
 //! 覆盖目标：
 //! - `mcp_tools()`：工具定义结构契约（唯一性/必填字段/inputSchema 合法性/annotations）
-//! - `mcp_resources()`：资源 URI 唯一性 + mimeType 格式
-//! - `mcp_prompts()`：prompt name 唯一性 + arguments 结构
+//! （mcp_resources/mcp_prompts 已随旧 MCP 引擎收割删除）
 //!
 //! 填补缺口：现有 mcp_registry_coverage_tests.rs（22 测试）偏弱，主要测单点取值，
 //! 缺少跨工具的结构不变量验证（唯一性、字段齐全、JSON Schema 合法性）。
 //! 本文件补充这些"全局契约"测试。
 
-use crate::mcp::server::registry::{mcp_prompts, mcp_resources, mcp_tools};
+use crate::mcp::server::registry::mcp_tools;
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -206,205 +205,8 @@ fn tools_multiple_calls_return_consistent_count() {
 }
 
 // ====================================================================
-// mcp_resources() — 结构完整性
-// ====================================================================
-
-/// 每个资源必须有 uri、name、description、mimeType。
-#[test]
-fn resources_all_have_required_fields() {
-    let resources = mcp_resources();
-    assert!(!resources.is_empty(), "资源列表不应为空");
-
-    for (i, res) in resources.iter().enumerate() {
-        let uri = res
-            .get("uri")
-            .and_then(|v| v.as_str())
-            .unwrap_or_else(|| panic!("第 {} 个资源缺少 uri", i));
-        assert!(!uri.is_empty(), "第 {} 个资源 uri 为空", i);
-
-        let name = res
-            .get("name")
-            .and_then(|v| v.as_str())
-            .unwrap_or_else(|| panic!("资源 {} 缺少 name", uri));
-        assert!(!name.is_empty(), "资源 {} 的 name 为空", uri);
-
-        let desc = res
-            .get("description")
-            .and_then(|v| v.as_str())
-            .unwrap_or_else(|| panic!("资源 {} 缺少 description", uri));
-        assert!(!desc.is_empty(), "资源 {} 的 description 为空", uri);
-
-        // mimeType 必须存在
-        assert!(
-            res.get("mimeType").and_then(|v| v.as_str()).is_some(),
-            "资源 {} 缺少 mimeType",
-            uri
-        );
-    }
-}
-
-/// 资源 URI 全局唯一。
-#[test]
-fn resources_uris_are_unique() {
-    let resources = mcp_resources();
-    let uris: Vec<&str> = resources
-        .iter()
-        .filter_map(|r| r.get("uri").and_then(|v| v.as_str()))
-        .collect();
-    let unique: HashSet<&str> = uris.iter().copied().collect();
-
-    assert_eq!(unique.len(), uris.len(), "资源 URI 存在重复");
-}
-
-/// 所有资源 URI 应以 pks:// 开头（项目约定）。
-#[test]
-fn resources_uri_use_pks_scheme() {
-    let resources = mcp_resources();
-
-    for res in &resources {
-        let uri = res.get("uri").and_then(|v| v.as_str()).unwrap_or("");
-        assert!(
-            uri.starts_with("pks://"),
-            "资源 URI 应以 pks:// 开头，实际: {}",
-            uri
-        );
-    }
-}
-
-/// 资源 mimeType 应为 application/json（项目统一 JSON 响应）。
-#[test]
-fn resources_mimetype_is_application_json() {
-    let resources = mcp_resources();
-
-    for res in &resources {
-        let mt = res.get("mimeType").and_then(|v| v.as_str()).unwrap_or("");
-        assert_eq!(
-            mt, "application/json",
-            "资源 mimeType 应为 application/json"
-        );
-    }
-}
-
-// ====================================================================
-// mcp_prompts() — 结构完整性
-// ====================================================================
-
-/// 每个 prompt 必须有 name、description、arguments。
-#[test]
-fn prompts_all_have_required_fields() {
-    let prompts = mcp_prompts();
-    assert!(!prompts.is_empty(), "prompt 列表不应为空");
-
-    for (i, prompt) in prompts.iter().enumerate() {
-        let name = prompt
-            .get("name")
-            .and_then(|v| v.as_str())
-            .unwrap_or_else(|| panic!("第 {} 个 prompt 缺少 name", i));
-        assert!(!name.is_empty(), "第 {} 个 prompt name 为空", i);
-
-        let desc = prompt
-            .get("description")
-            .and_then(|v| v.as_str())
-            .unwrap_or_else(|| panic!("prompt {} 缺少 description", name));
-        assert!(!desc.is_empty(), "prompt {} description 为空", name);
-
-        // arguments 必须是数组
-        assert!(
-            prompt.get("arguments").and_then(|v| v.as_array()).is_some(),
-            "prompt {} 缺少 arguments 或非数组",
-            name
-        );
-    }
-}
-
-/// prompt name 全局唯一。
-#[test]
-fn prompts_names_are_unique() {
-    let prompts = mcp_prompts();
-    let names: Vec<&str> = prompts
-        .iter()
-        .filter_map(|p| p.get("name").and_then(|v| v.as_str()))
-        .collect();
-    let unique: HashSet<&str> = names.iter().copied().collect();
-
-    assert_eq!(unique.len(), names.len(), "prompt name 存在重复");
-}
-
-/// 每个 prompt argument 必须有 name 字段和 required 布尔字段。
-#[test]
-fn prompts_arguments_have_name_and_required() {
-    let prompts = mcp_prompts();
-
-    for prompt in &prompts {
-        let pname = prompt.get("name").and_then(|v| v.as_str()).unwrap_or("?");
-        let args = prompt
-            .get("arguments")
-            .and_then(|v| v.as_array())
-            .unwrap_or_else(|| panic!("prompt {} 缺少 arguments 数组", pname));
-
-        for (j, arg) in args.iter().enumerate() {
-            let aname = arg
-                .get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or_else(|| panic!("prompt {} 的第 {} 个 argument 缺少 name", pname, j));
-            assert!(!aname.is_empty(), "prompt {} arg[{}] name 为空", pname, j);
-
-            // required 必须是 bool
-            assert!(
-                arg.get("required").and_then(|v| v.as_bool()).is_some(),
-                "prompt {} 的 argument {} 缺少 required 或非 bool",
-                pname,
-                aname
-            );
-        }
-    }
-}
-
-/// 每个 prompt 至少有一个 required=true 的参数（避免无约束 prompt）。
-#[test]
-fn prompts_have_at_least_one_required_argument() {
-    let prompts = mcp_prompts();
-
-    for prompt in &prompts {
-        let pname = prompt.get("name").and_then(|v| v.as_str()).unwrap_or("?");
-        let args = prompt.get("arguments").and_then(|v| v.as_array());
-        let args = args.map(|a| a.as_slice()).unwrap_or(&[]);
-
-        let has_required = args
-            .iter()
-            .any(|a| a.get("required").and_then(|v| v.as_bool()).unwrap_or(false));
-
-        assert!(
-            has_required,
-            "prompt {} 应至少有一个 required=true 的参数",
-            pname
-        );
-    }
-}
-
-// ====================================================================
 // 跨函数一致性 / 并发安全
 // ====================================================================
-
-/// mcp_tools() + mcp_resources() + mcp_prompts() 不应交叉同名（不同类目内唯一）。
-#[test]
-fn no_name_collision_across_tools_and_prompts() {
-    let tools = mcp_tools();
-    let prompts = mcp_prompts();
-
-    let tool_names: HashSet<String> = extract_tool_names(&tools).into_iter().collect();
-    let prompt_names: HashSet<String> = prompts
-        .iter()
-        .filter_map(|p| p.get("name").and_then(|v| v.as_str()).map(String::from))
-        .collect();
-
-    let intersection: Vec<&String> = tool_names.intersection(&prompt_names).collect();
-    assert!(
-        intersection.is_empty(),
-        "工具名与 prompt 名存在交叉冲突: {:?}",
-        intersection
-    );
-}
 
 /// 并发调用 mcp_tools() 不 panic（线程安全不变量）。
 #[test]

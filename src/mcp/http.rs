@@ -38,7 +38,6 @@ use super::http_helpers::{
     health_response, json_response, k8s_healthz_response, k8s_readyz_response, not_found_response,
     rate_limited_response, sse_heartbeat_response, unauthorized_response,
 };
-use super::http_mcp;
 use super::http_security::{apply_cors_policy, check_auth};
 use super::http_session::SessionManager;
 #[cfg(feature = "sql-compat")]
@@ -179,11 +178,21 @@ pub async fn serve_http(
 
     let listener = TcpListener::bind(addr).await?;
 
+    // Plan 24 Wave A：rmcp 3.x 引擎双轨端点（/mcp/v2）。/mcp 保持自研引擎不动，
+    // 30 天过渡期并行（plan24.md §双轨）。鉴权/限流/访问记录与 /mcp 同规则；
+    // 身份随请求接线（API Key ≡ super_admin / SM9 验签 principal）。
+    // 会话管理器跨请求共享（Mcp-Session-Id 复用），service 按请求构造（身份可变；
+    // StreamableHttpService 全部共享态都在 Arc<M>，Clone 廉价，无需全局锁）。
+    #[cfg(feature = "mcp-sdk")]
+    let rmcp_sessions = crate::mcp::server::rmcp_engine::shared_session_manager();
+
     eprintln!(
         "PKS-DB Unified Server (Streamable HTTP) listening on http://{}",
         addr
     );
     eprintln!("  POST /mcp     → AI Agent (MCP protocol)");
+    #[cfg(feature = "mcp-sdk")]
+    eprintln!("  POST /mcp/v2  → AI Agent (MCP protocol, rmcp 3.x engine — Plan24 Spike)");
     eprintln!("  POST /dsqp    → Machine/Microservice (DSQP direct)");
     eprintln!("  POST /sql     → Human/BI Tool (SQL analysis)");
     eprintln!("  GET  /health  → Health check");
@@ -248,6 +257,8 @@ pub async fn serve_http(
                 let permit = Arc::clone(&semaphore);
                 let auth_sessions = Arc::clone(&auth_sessions);
                 let sm9_auth = sm9_auth.clone();
+                #[cfg(feature = "mcp-sdk")]
+                let rmcp_sessions = Arc::clone(&rmcp_sessions);
 
                 tokio::spawn(async move {
                     // B39: 获取 permit，超过 MAX_CONCURRENT_CONNECTIONS 则等待
@@ -266,6 +277,8 @@ pub async fn serve_http(
                         let limiter = Arc::clone(&limiter);
                         let auth_sessions = Arc::clone(&auth_sessions);
                         let sm9_auth = sm9_auth.clone();
+                        #[cfg(feature = "mcp-sdk")]
+                        let rmcp_sessions = Arc::clone(&rmcp_sessions);
                         let client_addr = remote.ip().to_string();
                         async move {
                             // 捕获请求 Origin 供 CORS 后处理（A1：白名单回显）
@@ -320,6 +333,184 @@ pub async fn serve_http(
                                     );
                                     return Ok(sse_resp);
                                 }
+                            }
+
+                            // 🎯 Plan 24 Wave A：rmcp 3.x 引擎分流（/mcp/v2）。
+                            // 响应是 rmcp 的 BoxBody（SSE 流式），Full<Bytes> 装不下，
+                            // 故在 handle_request 之前分流（同 SSE 旁路模式）。
+                            // 身份接线：SM9 scheme → authenticate 验签（含会话复用，
+                            // dispatch_sm9 同款链路）；API Key → super_admin（principal.rs
+                            // 既有等价：全局 PKS_SERVER_API_KEY 持有者 ≡ 超管）。
+                            // service 按请求构造（身份随请求），会话管理器跨请求共享。
+                            // 两条认证分支的 req 统一重组为 Request<Full<Bytes>>
+                            // （SM9 验签必须读 body；API Key 顺势对齐类型，单一调用路径）。
+                            #[cfg(feature = "mcp-sdk")]
+                            if req.uri().path() == "/mcp/v2" {
+                                use crate::mcp::server::rmcp_engine::serve_rmcp_request;
+                                let method = req.method().clone();
+                                let agent_id = extract_agent_id(&req);
+                                let path = "/mcp/v2".to_string();
+                                let path = path.as_str();
+
+                                // ── 认证 ──（classify 先行不 move req；crypto-gm 关闭时
+                                //    classify_auth 永不返回 Sm9，SM9 分支整体不编译）
+                                #[cfg(feature = "crypto-gm")]
+                                let is_sm9 = matches!(
+                                    super::http_security::classify_auth(&req),
+                                    super::http_security::AuthMethod::Sm9
+                                );
+                                #[cfg(not(feature = "crypto-gm"))]
+                                let is_sm9 = false;
+
+                                let auth_result: Result<
+                                    (crate::auth::Principal, Option<crate::auth::principal_context::AuthSnapshot>, hyper::Request<Full<Bytes>>, Option<String>, bool),
+                                    hyper::Response<Full<Bytes>>,
+                                > = if is_sm9 {
+                                    #[cfg(feature = "crypto-gm")]
+                                    {
+                                        match super::sm9_auth_middleware::authenticate(
+                                            req,
+                                            &sm9_auth,
+                                            &auth_sessions,
+                                        )
+                                        .await
+                                        {
+                                            Ok(super::sm9_auth_middleware::Sm9AuthOutcome::Authenticated {
+                                                principal,
+                                                session_id,
+                                                session_new,
+                                                last_auth,
+                                                policy,
+                                                req,
+                                            }) => Ok((
+                                                principal,
+                                                Some(crate::auth::principal_context::AuthSnapshot {
+                                                    session_id: session_id.clone(),
+                                                    last_auth,
+                                                    policy,
+                                                }),
+                                                req,
+                                                Some(session_id),
+                                                session_new,
+                                            )),
+                                            // classify 已判 Sm9，Passthrough 理论不可达；防御性拒绝
+                                            Ok(_) => Err(unauthorized_response()),
+                                            // 验签/会话失败：authenticate 已备好 401 响应
+                                            Err(resp) => Err(resp),
+                                        }
+                                    }
+                                    #[cfg(not(feature = "crypto-gm"))]
+                                    unreachable!("is_sm9 在 crypto-gm 关闭时恒为 false")
+                                } else {
+                                    if !check_auth(&req, &api_key) {
+                                        Err(unauthorized_response())
+                                    } else {
+                                        // API Key 持有者 ≡ super_admin（principal.rs 既有等价）。
+                                        // 读 body 重组为 Full<Bytes>（与 SM9 分支类型对齐）。
+                                        let (parts, body) = req.into_parts();
+                                        match http_body_util::BodyExt::collect(body).await {
+                                            Ok(collected) => Ok((
+                                                crate::auth::Principal::super_admin("api-key-holder"),
+                                                None,
+                                                hyper::Request::from_parts(
+                                                    parts,
+                                                    Full::new(collected.to_bytes()),
+                                                ),
+                                                None,
+                                                false,
+                                            )),
+                                            Err(_) => Err(unauthorized_response()),
+                                        }
+                                    }
+                                };
+
+                                let (principal, auth_snapshot, resp_req, session_id, session_new) =
+                                    match auth_result {
+                                        Ok(t) => t,
+                                        Err(mut resp) => {
+                                            record_access_log(
+                                                &server.db.executor.audit_manager,
+                                                &method,
+                                                path,
+                                                &agent_id,
+                                                "auth_failed",
+                                                &client_addr,
+                                            );
+                                            apply_cors_policy(&mut resp, origin.as_deref());
+                                            let boxed: Response<
+                                                http_body_util::combinators::BoxBody<
+                                                    Bytes,
+                                                    std::convert::Infallible,
+                                                >,
+                                            > = resp.map(|b| b.map_err(|e| match e {}).boxed());
+                                            return Ok::<_, hyper::Error>(boxed);
+                                        }
+                                    };
+
+                                // ── 限流（与 /mcp 同规则）──
+                                if !limiter.check(&client_addr) {
+                                    record_access_log(
+                                        &server.db.executor.audit_manager,
+                                        &method,
+                                        path,
+                                        &agent_id,
+                                        "rate_limited",
+                                        &client_addr,
+                                    );
+                                    let mut resp = rate_limited_response();
+                                    apply_cors_policy(&mut resp, origin.as_deref());
+                                    let boxed: Response<
+                                        http_body_util::combinators::BoxBody<Bytes, std::convert::Infallible>,
+                                    > = resp.map(|b| b.map_err(|e| match e {}).boxed());
+                                    return Ok::<_, hyper::Error>(boxed);
+                                }
+
+                                // ── 协议服务（service 按请求构造，身份随请求）──
+                                let mut resp = serve_rmcp_request(
+                                    resp_req,
+                                    Arc::clone(&server),
+                                    Arc::clone(&rmcp_sessions),
+                                    principal,
+                                    auth_snapshot,
+                                )
+                                .await;
+
+                                // SM9 会话响应头（客户端复用会话；dispatch_sm9 同款语义）。
+                                // HEADER_SESSION_ID 常量随 crypto-gm 门控；session_id 仅
+                                // SM9 路径非 None，feature 关闭时恒为 None，跳过语义等价。
+                                #[cfg(feature = "crypto-gm")]
+                                if let Some(sid) = session_id
+                                    && let Ok(val) = hyper::header::HeaderValue::from_str(&sid)
+                                {
+                                    resp.headers_mut().insert(
+                                        crate::auth::sm9_auth::HEADER_SESSION_ID,
+                                        val,
+                                    );
+                                }
+                                // crypto-gm 关闭时 session_id 恒 None 且常量不编译，
+                                // 显式消费避免 unused_variables
+                                #[cfg(not(feature = "crypto-gm"))]
+                                let _ = session_id;
+                                if session_new {
+                                    resp.headers_mut().insert(
+                                        "x-pks-session-new",
+                                        hyper::header::HeaderValue::from_static("1"),
+                                    );
+                                }
+                                // BoxBody 响应走 HeaderMap 形态 CORS（策略与 /mcp 同源）
+                                super::http_security::apply_cors_headers(
+                                    resp.headers_mut(),
+                                    origin.as_deref(),
+                                );
+                                record_access_log(
+                                    &server.db.executor.audit_manager,
+                                    &method,
+                                    path,
+                                    &agent_id,
+                                    "success",
+                                    &client_addr,
+                                );
+                                return Ok::<_, hyper::Error>(resp);
                             }
 
                             let mut resp = handle_request(req, &server, &sessions, &api_key, &limiter, &client_addr, &auth_sessions, &sm9_auth).await?;
@@ -515,20 +706,18 @@ where
         return Ok(resp);
     }
     let response = match (method.as_str(), path) {
-        ("POST", "/mcp") => {
-            if !limiter.check(client_addr) {
-                record_access_log(
-                    &server.db.executor.audit_manager,
-                    &method,
-                    path,
-                    agent_id,
-                    "rate_limited",
-                    client_addr,
-                );
-                return Ok(rate_limited_response());
-            }
-            http_mcp::handle_mcp_post(req, server, sessions).await?
-        }
+        // 收割（plan24）：旧自研 MCP 协议引擎已删，/mcp 三臂全部 410 Gone——
+        // MCP 协议端点是 /mcp/v2（rmcp 引擎，含 2025-11-25 旧客户端协商兼容）。
+        // 无开源发布零外部消费者，无需过渡期。
+        ("POST", "/mcp") | ("GET", "/mcp") | ("DELETE", "/mcp") => json_response(
+            StatusCode::GONE,
+            &json!({
+                "error": {
+                    "code": -32001,
+                    "message": "Gone: 旧自研 MCP 引擎已移除，请使用 /mcp/v2（MCP 2025-11-25/2026-07-28 自动协商）或 /dsqp（原生 DSQP JSON）"
+                }
+            }),
+        ),
         ("POST", "/dsqp") => {
             if !limiter.check(client_addr) {
                 record_access_log(
@@ -543,8 +732,6 @@ where
             }
             http_dsqp::handle_dsqp_post(req, server, sessions).await?
         }
-        ("GET", "/mcp") => http_mcp::handle_mcp_get_sse(req, sessions).await?,
-        ("DELETE", "/mcp") => http_mcp::handle_mcp_delete(req, sessions).await?,
         ("GET", "/dsqp") => http_dsqp::handle_dsqp_get_sse(req, sessions).await?,
         ("DELETE", "/dsqp") => http_dsqp::handle_dsqp_delete(req, sessions).await?,
         // SQL 兼容插件端点（复用现有HTTP服务）
@@ -1059,21 +1246,24 @@ fn extract_session_id(body_str: &str) -> Option<String> {
 }
 
 /// 处理批量 JSON-RPC 请求
+/// 批量原生 DSQP 处理（/dsqp batch：数组逐条直调 call_dsqp）。
+///
+/// 收割改写：旧实现逐条借 handle_raw（JSON-RPC 分发器）——原生 body 必
+/// -32700，批量转发链路同款静默丢结果；且 JSON-RPC batch 规范语义（jsonrpc
+/// 字段回显/notification 过滤）不是 /dsqp（原生 DSQP 协议）的职责，这里只做
+/// 数组解包 + 数量上限 + 逐条业务分发，错误形状沿用 error 对象透传给调用方。
 pub(super) fn handle_batch(body_str: &str, server: &McpServer) -> serde_json::Value {
     let requests: Vec<serde_json::Value> = match serde_json::from_str(body_str) {
         Ok(arr) => arr,
         Err(e) => {
             return json!({
-                "jsonrpc": "2.0", "id": null,
                 "error": { "code": -32700, "message": format!("Parse error: {}", e) }
             });
         }
     };
 
-    // JSON-RPC 2.0 规范：空 batch 数组应返回 Invalid Request 错误
     if requests.is_empty() {
         return json!({
-            "jsonrpc": "2.0", "id": null,
             "error": { "code": -32600, "message": "Invalid Request: batch array must not be empty" }
         });
     }
@@ -1081,16 +1271,16 @@ pub(super) fn handle_batch(body_str: &str, server: &McpServer) -> serde_json::Va
     // 检查批量请求数量上限
     if requests.len() > MAX_BATCH_COUNT {
         return json!({
-            "jsonrpc": "2.0", "id": null,
             "error": { "code": -32603, "message": format!("Batch too large: {} requests (max {})", requests.len(), MAX_BATCH_COUNT) }
         });
     }
 
     let responses: Vec<serde_json::Value> = requests
         .iter()
-        .map(|r| {
-            serde_json::to_value(server.handle_raw(&r.to_string()))
-                .unwrap_or_else(|_| json!({"error": "serialization failed"}))
+        .map(|r| match server.call_dsqp(r) {
+            Ok(text) => serde_json::from_str(&text)
+                .unwrap_or_else(|_| json!({"error": "response deserialization failed"})),
+            Err(e) => json!({ "error": { "code": -32000, "message": e } }),
         })
         .collect();
 

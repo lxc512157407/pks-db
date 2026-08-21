@@ -5,6 +5,7 @@
 //! pre-existing 错误挡住；集成测试只编正常 lib（cargo check --lib 零错误）。
 //!
 //! 运行：cargo test --test arrow_conv_zerocopy_parity --features sql-full -- --test-threads=2
+#![cfg(feature = "sql-full")]
 
 use pks_db::datafusion::arrow_conv::{
     columnar_chunk_into_record_batch, columnar_chunk_to_record_batch,

@@ -138,7 +138,8 @@ sec-xinchuang = []
 # Plan 24 P0：MCP 协议引擎 rmcp 3.x 替换（默认不开，spike 验证后打 default）。
 # rmcp 版本 pin 见 docs/plans/plan24.md §依赖 pin。
 # 2026-08-20 已验证：transport-streamable-http-server 为有效 feature 名（rmcp Cargo.toml:160）。
-mcp-sdk = []
+# 2026-08-21 收割修正：空 feature 没拉可选依赖，rmcp_engine 在 mcp-sdk 下反而编不过——补 dep:rmcp。
+mcp-sdk = ["dep:rmcp", "dep:tower-service"]
 # Plan 24 P0b：JWT/OAuth 外部身份认证（__pks_identity_map，docs/features/token-identity-map.md）。
 # 关掉 = 现状（SM9/APIKey only）零影响。全部 RustCrypto 系纯 Rust（信创可 fork）。
 # sha2 已是非可选依赖，无需 dep: 门控。
@@ -291,7 +292,6 @@ zeroize = { version = "1", features = ["zeroize_derive"] }
 # 异步运行时（核心依赖，支持高并发查询）
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "macros", "net", "signal", "time", "fs", "io-util"] }
 
-
 # PostgreSQL wire 协议 v3 服务端（可选，pg-wire feature 门控）。
 # default-features=false：不要 pg-ext-types（chrono/rust-decimal 类型桥，v1 不用）
 # 与 server-api-aws-lc-rs（默认 TLS 栈 aws-lc-rs 是 C 构建，信创红线）；
@@ -299,6 +299,7 @@ tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "macros", 
 pgwire = { version = "0.40", default-features = false, features = ["server-api-ring"], optional = true }
 # PG 类型 OID 常量（pgwire 传递依赖；pg-wire 模块类型映射直接使用，须显式声明）
 postgres-types = { version = "0.2", default-features = false, optional = true }
+
 # HTTP 服务器（可选）
 hyper = { version = "1", features = ["server", "http1", "http2"], optional = true }
 hyper-util = { version = "0.1", features = ["tokio"], optional = true }
@@ -307,14 +308,19 @@ http-body-util = { version = "0.1", optional = true }
 # Plan 24 P0：MCP 协议引擎 rmcp 3.x（可选，默认不开）。
 # 2026-08-20 定版 =3.1.4：V_2026_07_28 协议常量 + initialize 协商修复(#1093)
 # + 签名密钥加固(#1166)；3.0→3.1 无 breaking（CHANGELOG 全为 Added/Fixed）。
-# feature 名已验证有效（rmcp Cargo.toml [features] 段核验）。
+# 2026-08-21 收割修正：default-features=false 掐掉了 rmcp 默认开启的 "server"，
+# handler::server / ServerHandler / RoleServer 全没编译——必须显式补上。
+# "client" 供 tests/rmcp_spike_smoke 的 duplex 对端（RoleClient/ClientServiceExt）。
 rmcp = { version = "=3.1.4", default-features = false,
-         features = ["transport-streamable-http-server"],
+         features = ["server", "client", "transport-streamable-http-server"],
          optional = true }
 
 # Plan 24 P0b：JWT 解码/验签（可选，auth-oauth feature 门控）。
 # RustCrypto 系纯 Rust，无 aws_lc_rs C 依赖（信创红线）。
 jsonwebtoken = { version = "=9.3.0", default-features = false, optional = true }
+# Plan 24 P0：tower Service trait（mcp-sdk 门控）——/mcp/v2 旁路调
+# StreamableHttpService::call 需要 trait 在作用域；版本对齐 rmcp 传递依赖 0.3.3。
+tower-service = { version = "0.3.3", optional = true }
 # Plan 24 P0b：RSA 公钥解析（JWKS RSA 密钥，可选，auth-oauth feature 门控）。
 rsa = { version = "=0.9", optional = true }
 

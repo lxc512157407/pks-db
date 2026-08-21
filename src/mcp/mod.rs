@@ -25,16 +25,12 @@ mod http_dsqp;
 #[cfg(feature = "http-server")]
 pub mod http_helpers;
 #[cfg(feature = "http-server")]
-mod http_mcp;
-#[cfg(feature = "http-server")]
 mod http_security;
 #[cfg(feature = "http-server")]
 pub mod http_session;
 #[cfg(feature = "http-server")]
 #[cfg(feature = "sql-compat")]
 mod http_sql;
-#[cfg(feature = "http-server")]
-pub mod http_sse;
 #[cfg(feature = "http-server")]
 #[cfg(feature = "crypto-gm")]
 mod sm9_auth_middleware;
@@ -46,12 +42,6 @@ mod mcp_input_validation_attack_tests;
 
 #[cfg(test)]
 mod mcp_input_validation_tests;
-
-#[cfg(test)]
-mod mcp_jsonrpc_tests;
-
-#[cfg(test)]
-mod mcp_module_coverage_supplement_tests;
 
 #[cfg(test)]
 mod mcp_registry_boundary_tests;
@@ -85,12 +75,6 @@ mod mcp_tools_translate_deep_tests;
 
 #[cfg(test)]
 mod mcp_security_hardening_tests;
-
-#[cfg(test)]
-mod mcp_protocol_attack_tests;
-
-#[cfg(test)]
-mod mcp_session_registry_attack_tests;
 
 #[cfg(test)]
 mod mcp_dsqp_routing_attack_tests;

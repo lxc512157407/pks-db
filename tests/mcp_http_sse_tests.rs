@@ -2,7 +2,7 @@
 //!
 //! 测试目标：覆盖 HTTP SSE 模块所有代码路径
 //! 覆盖范围：
-//!   - build_sse_response 所有分支
+//!   （build_sse_response 已随 http_sse 收割删除，对应测试段移除）
 //!   - format_sse_event 边界情况
 //!   - Session 管理功能
 //!   - 错误处理路径
@@ -13,7 +13,7 @@
 use hyper::StatusCode;
 use pks_db::engine::PksDb;
 use pks_db::mcp::http_session::SessionManager;
-use pks_db::mcp::http_sse::{build_sse_response, format_sse_event};
+use pks_db::mcp::http_helpers::format_sse_event; // 已迁移；build_sse_response 随 http_sse 收割删除
 use pks_db::mcp::server::McpServer;
 use tempfile::TempDir;
 
@@ -131,166 +131,6 @@ mod format_sse_event_tests {
             result.contains("data:     {\"name\":\"Alice\""),
             "嵌套行应正确"
         );
-    }
-}
-
-#[cfg(test)]
-mod build_sse_response_tests {
-    use super::*;
-
-    /// 测试：无效 session_id 应返回 401 Unauthorized
-    #[test]
-    fn test_build_sse_response_invalid_session() {
-        let server = setup_server();
-        let invalid_session = "nonexistent_session";
-
-        let result = build_sse_response(
-            "test data",
-            false,
-            &server,
-            invalid_session,
-            &SessionManager::new(),
-        );
-
-        assert!(result.is_ok(), "应返回成功响应");
-
-        let response = result.unwrap();
-        assert_eq!(
-            response.status(),
-            StatusCode::UNAUTHORIZED,
-            "无效 session 应返回 401"
-        );
-    }
-
-    /// 测试：空 session_id 应返回 401
-    #[test]
-    fn test_build_sse_response_empty_session() {
-        let server = setup_server();
-
-        let result = build_sse_response("test data", false, &server, "", &SessionManager::new());
-
-        assert!(result.is_ok(), "应返回成功响应");
-        assert_eq!(
-            result.unwrap().status(),
-            StatusCode::UNAUTHORIZED,
-            "空 session 应返回 401"
-        );
-    }
-
-    /// 测试：有效的单条 SSE 响应
-    #[test]
-    fn test_build_sse_response_valid_single() {
-        let server = setup_server();
-
-        // 创建一个有效的 session
-        let session_mgr = SessionManager::new();
-        let valid_session = session_mgr.create();
-
-        let test_data = r#"{"jsonrpc":"2.0","id":1,"result":{"status":"ok"}}"#;
-        let result = build_sse_response(test_data, false, &server, &valid_session, &session_mgr);
-
-        assert!(result.is_ok(), "有效 session 应返回成功响应");
-
-        let response = result.unwrap();
-        assert_eq!(response.status(), StatusCode::OK, "应返回 200 OK");
-
-        // 验证 Content-Type
-        let content_type = response
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok());
-        assert_eq!(
-            content_type,
-            Some("text/event-stream"),
-            "Content-Type 应为 text/event-stream"
-        );
-
-        // 验证 Mcp-Session-Id header
-        let session_header = response
-            .headers()
-            .get("dsqp-session-id")
-            .and_then(|v| v.to_str().ok());
-        assert_eq!(
-            session_header,
-            Some(valid_session.as_str()),
-            "应包含正确的 session ID"
-        );
-
-        // 验证响应状态和headers
-        assert_eq!(response.status(), StatusCode::OK);
-    }
-
-    /// 测试：批量请求 SSE 响应
-    #[test]
-    fn test_build_sse_response_batch() {
-        let server = setup_server();
-
-        // 创建有效 session
-        let session_mgr = SessionManager::new();
-        let valid_session = session_mgr.create();
-
-        let test_data = r#"{"results":[{"id":1},{"id":2}]}"#;
-        let result = build_sse_response(test_data, true, &server, &valid_session, &session_mgr);
-
-        assert!(result.is_ok(), "批量请求应返回成功响应");
-
-        let response = result.unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-
-        // 验证响应状态
-        assert_eq!(response.status(), StatusCode::OK);
-    }
-
-    /// 测试：验证 CORS headers
-    #[test]
-    fn test_build_sse_response_cors_headers() {
-        let server = setup_server();
-
-        let session_mgr = SessionManager::new();
-        let valid_session = session_mgr.create();
-
-        let result = build_sse_response("test", false, &server, &valid_session, &session_mgr);
-
-        assert!(result.is_ok(), "应返回成功响应");
-
-        let response = result.unwrap();
-
-        // 验证 CORS headers
-        let access_control_origin = response
-            .headers()
-            .get("access-control-allow-origin")
-            .and_then(|v| v.to_str().ok());
-        assert_eq!(access_control_origin, Some("*"), "应允许所有源");
-
-        let access_control_headers = response
-            .headers()
-            .get("access-control-allow-headers")
-            .and_then(|v| v.to_str().ok());
-        assert!(
-            access_control_headers.unwrap().contains("Content-Type"),
-            "应允许 Content-Type header"
-        );
-    }
-
-    /// 测试：验证 Cache-Control header
-    #[test]
-    fn test_build_sse_response_cache_control() {
-        let server = setup_server();
-
-        let session_mgr = SessionManager::new();
-        let valid_session = session_mgr.create();
-
-        let result = build_sse_response("test", false, &server, &valid_session, &session_mgr);
-
-        assert!(result.is_ok(), "应返回成功响应");
-
-        let response = result.unwrap();
-
-        let cache_control = response
-            .headers()
-            .get("cache-control")
-            .and_then(|v| v.to_str().ok());
-        assert_eq!(cache_control, Some("no-cache"), "应设置 no-cache");
     }
 }
 

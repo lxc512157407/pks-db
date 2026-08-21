@@ -8,7 +8,6 @@ use serde_json::json;
 
 use super::http_helpers::{json_response, session_json_response, sse_heartbeat_response};
 use super::http_session::SessionManager;
-use super::http_sse;
 use super::server::McpServer;
 
 /// POST /dsqp — 处理 DSQP 请求
@@ -27,14 +26,14 @@ where
 {
     const MAX_BODY_SIZE: usize = 32 * 1024 * 1024;
 
-    // 先提取 headers（collect 会 move req）
-    let accept = req
+    // 先提取 headers（collect 会 move req）。Accept: text/event-stream 不再特殊
+    // 处理（旧 SSE 分支随自研 MCP 引擎删除，见下方分发注释）。
+    let _accept = req
         .headers()
         .get("accept")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("application/json")
         .to_string();
-    let want_sse = accept.contains("text/event-stream");
 
     // 检查 Content-Length 是否超过上限（防止内存耗尽）
     if let Some(content_len) = req.headers().get("content-length")
@@ -91,14 +90,14 @@ where
         return Ok(json_response(StatusCode::OK, &v));
     }
 
-    // 处理请求（单条或批量）
+    // 处理请求（单条或批量）。收割（plan24）：旧 SSE 分支借已删的自研 MCP 引擎
+    // 逐条 handle_raw（原生 body 必 -32700）；/dsqp 是请求-响应式原生 DSQP 端点，
+    // 不再伪装 SSE——Accept: text/event-stream 按普通 JSON 响应处理。
     let is_batch = body_str.trim_start().starts_with('[');
 
-    if want_sse {
-        // SSE 流式响应
-        http_sse::build_sse_response(body_str, is_batch, server, &session_id, sessions)
-    } else if is_batch {
-        // 批量响应
+    if is_batch {
+        // 批量响应：逐条原生 DSQP 直调 call_dsqp（旧路径借 JSON-RPC 分发器，
+        // 原生 body 无 method 字段必 -32700——批量转发链路同款静默丢结果 bug）
         let responses = crate::mcp::http::handle_batch(body_str, server);
         Ok(session_json_response(
             StatusCode::OK,
@@ -107,6 +106,14 @@ where
         ))
     } else {
         // 单条响应。
+        //
+        // 【收割修复（plan24）】：/dsqp 是原生 DSQP 端点（market-positioning.md
+        // "原生 DSQP JSON 无协议外壳"），但旧实现借 handle_raw（JSON-RPC 分发器，
+        // method 必填）——原生 body 必 -32700 Parse error。集群转发
+        // （grpc_node_client remote_insert/update/delete）恰发原生 body 且
+        // `let _ =` 吞响应 = **分布式写静默丢失**。现改为原生 body 直调
+        // call_dsqp；带 JSON-RPC 信封（method 字段）的请求明确指引 /mcp/v2
+        //（MCP 协议端点是 rmcp 引擎的职责，不在 /dsqp 混装两套协议）。
         //
         // 【转发身份还原（P0 修复 扫描 #2）】：集群内部转发（Follower→Leader）的
         // body 带 `via_principal` 字段（grpc_node_client 注入的原始用户 Principal）。
@@ -118,12 +125,40 @@ where
         // 提取后从 body 剥除该字段（不透传给 executor 的请求解析）。
         let (principal, cleaned_body) = extract_via_principal(body_str);
         let response = crate::auth::principal_context::scope(principal, async {
-            server.handle_raw(&cleaned_body)
+            dispatch_native_dsqp(&cleaned_body, server)
         })
         .await;
-        let val = serde_json::to_value(&response)
-            .unwrap_or_else(|_| json!({"error": "response serialization failed"}));
-        Ok(json_response(StatusCode::OK, &val))
+        Ok(session_json_response(StatusCode::OK, &response, &session_id))
+    }
+}
+
+/// 单条原生 DSQP body → `call_dsqp` 直调（/dsqp 唯一合法载荷形态）。
+///
+/// JSON-RPC 信封（`method` 字段）不是 /dsqp 协议——返回 -32600 指引 /mcp/v2，
+/// 不再回歧义的 -32700 Parse error（旧实现把协议用错伪装成解析失败）。
+fn dispatch_native_dsqp(body: &str, server: &McpServer) -> serde_json::Value {
+    let v: serde_json::Value = match serde_json::from_str(body) {
+        Ok(v) => v,
+        Err(e) => {
+            return json!({
+                "error": { "code": -32700, "message": format!("Parse error: {}", e) }
+            })
+        }
+    };
+    if v.get("method").is_some() {
+        return json!({
+            "error": {
+                "code": -32600,
+                "message": "Invalid Request: /dsqp 只接受原生 DSQP JSON（顶层 operation 字段）；MCP 协议请求请发 /mcp/v2",
+            }
+        });
+    }
+    match server.call_dsqp(&v) {
+        // call_dsqp 返回 JSON 文本（业务层已序列化），原样解析回 Value 透传
+        Ok(text) => serde_json::from_str(&text).unwrap_or(json!({
+            "error": { "code": -32603, "message": "response deserialization failed" }
+        })),
+        Err(e) => json!({ "error": { "code": -32000, "message": e } }),
     }
 }
 

@@ -137,7 +137,9 @@ impl NodeRpcClient for GrpcNodeClient {
                 "values": values.iter().map(compact_value_to_json).collect::<Vec<_>>(),
             }
         });
-        let _ = self.send_dsqp(target, &body.to_string())?;
+        // 收割修复：旧代码 `let _ =` 吞响应——对端业务失败（如 -32000）也被当
+        // 成成功，分布式写静默丢失。send_dsqp 只保证 HTTP 2xx，业务结果须看 body。
+        check_dsqp_success(&self.send_dsqp(target, &body.to_string())?)?;
         Ok(())
     }
 
@@ -156,7 +158,7 @@ impl NodeRpcClient for GrpcNodeClient {
                 "values": values.iter().map(compact_value_to_json).collect::<Vec<_>>(),
             }
         });
-        let _ = self.send_dsqp(target, &body.to_string())?;
+        check_dsqp_success(&self.send_dsqp(target, &body.to_string())?)?;
         Ok(())
     }
 
@@ -168,9 +170,15 @@ impl NodeRpcClient for GrpcNodeClient {
         });
         let resp = self.send_dsqp(target, &body.to_string())?;
 
-        // 解析响应
+        // 解析响应（收割修复：业务失败（error 字段）旧代码静默当空结果）
         let resp_json: serde_json::Value = serde_json::from_str(&resp)
             .map_err(|e| PksError::Internal(format!("JSON 解析失败: {}", e)))?;
+        if let Some(err) = resp_json.get("error") {
+            return Err(PksError::Internal(format!(
+                "远程 DSQP 拒绝: {}",
+                err["message"].as_str().unwrap_or("unknown")
+            )));
+        }
 
         let data = resp_json["data"].as_array();
         match data {
@@ -218,6 +226,12 @@ impl NodeRpcClient for GrpcNodeClient {
 
         let resp_json: serde_json::Value = serde_json::from_str(&resp)
             .map_err(|e| PksError::Internal(format!("JSON 解析失败: {}", e)))?;
+        if let Some(err) = resp_json.get("error") {
+            return Err(PksError::Internal(format!(
+                "远程 DSQP 拒绝: {}",
+                err["message"].as_str().unwrap_or("unknown")
+            )));
+        }
 
         let data = resp_json["data"].as_array();
         match data {
@@ -257,7 +271,7 @@ impl NodeRpcClient for GrpcNodeClient {
             "table": table,
             "filters": { "key": key },
         });
-        let _ = self.send_dsqp(target, &body.to_string())?;
+        check_dsqp_success(&self.send_dsqp(target, &body.to_string())?)?;
         Ok(())
     }
 
@@ -302,7 +316,7 @@ impl NodeRpcClient for GrpcNodeClient {
             "operation": "_2pc_commit",
             "txn_id": txn_id,
         });
-        let _ = self.send_dsqp(target, &body.to_string())?;
+        check_dsqp_success(&self.send_dsqp(target, &body.to_string())?)?;
         Ok(())
     }
 
@@ -312,9 +326,32 @@ impl NodeRpcClient for GrpcNodeClient {
             "operation": "_2pc_rollback",
             "txn_id": txn_id,
         });
-        let _ = self.send_dsqp(target, &body.to_string())?;
+        check_dsqp_success(&self.send_dsqp(target, &body.to_string())?)?;
         Ok(())
     }
+}
+
+/// 校验 /dsqp 响应为业务成功（status == "success"）。
+///
+/// /dsqp 收割后单条响应 = DsqpResponse JSON（status/data/...）或
+/// `{"error":{...}}`；HTTP 2xx 不代表业务成功。写路径旧代码 `let _ =` 吞响应，
+/// 对端拒绝（RBAC/校验失败）也被当成功 → 分布式写静默丢失（收割时实锤修复）。
+fn check_dsqp_success(body: &str) -> PksResult<()> {
+    let v: serde_json::Value = serde_json::from_str(body)
+        .map_err(|e| PksError::Internal(format!("DSQP 响应解析失败: {}", e)))?;
+    if v.get("error").is_some() {
+        return Err(PksError::Internal(format!(
+            "远程 DSQP 拒绝: {}",
+            v["error"]["message"].as_str().unwrap_or("unknown")
+        )));
+    }
+    if v.get("status").is_some_and(|s| s.as_str() != Some("success")) {
+        return Err(PksError::Internal(format!(
+            "远程 DSQP 状态非 success: {}",
+            v["status"].as_str().unwrap_or("unknown")
+        )));
+    }
+    Ok(())
 }
 
 /// CompactValue → JSON 转换（Phase 1 简化）

@@ -246,48 +246,26 @@ pub fn mcp_tools() -> Vec<Value> {
     ]
 }
 
-/// 所有 MCP Resource 定义
-pub fn mcp_resources() -> Vec<Value> {
-    vec![
-        json!({
-            "uri": "pks://info",
-            "name": "PKS-DB 信息",
-            "description": "数据库版本、DSQP 协议版本、支持的操作列表",
-            "mimeType": "application/json"
-        }),
-        json!({
-            "uri": "pks://schema",
-            "name": "表 Schema",
-            "description": "所有已注册表的 schema 定义",
-            "mimeType": "application/json"
-        }),
-        json!({
-            "uri": "pks://audit",
-            "name": "审计日志",
-            "description": "最近 100 条写操作审计记录（§10.3.6）",
-            "mimeType": "application/json"
-        }),
-    ]
-}
+/// DSQP 扩展标识（SEP-1724 extensions 键格式 `{vendor-prefix}/{extension-name}`；
+/// `io.pksdb` 为自申报 vendor prefix，PKS-DB 未注册官方命名权威，仅遵守键格式约定）。
+pub const DSQP_EXTENSION_ID: &str = "io.pksdb/dsqp";
 
-/// 所有 MCP Prompt 模板定义
-pub fn mcp_prompts() -> Vec<Value> {
-    vec![
-        json!({
-            "name": "search_similar",
-            "description": "搜索相似文档（向量搜索 + 全文检索混合模式）",
-            "arguments": [
-                { "name": "table", "description": "目标表", "required": true },
-                { "name": "query", "description": "查询文本", "required": true }
-            ]
-        }),
-        json!({
-            "name": "insert_and_remember",
-            "description": "插入数据并同步存入 Agent 记忆",
-            "arguments": [
-                { "name": "table", "description": "目标表", "required": true },
-                { "name": "data", "description": "要插入的数据", "required": true }
-            ]
-        }),
-    ]
+/// DSQP 扩展能力声明——旧引擎 initialize 平铺字段与 rmcp 引擎 extensions 挂载的
+/// **单一事实源**（双轨期共用，防漂移；收割期随 registry 一起演进）。
+///
+/// 形状：`{"version": "1.5", "supported_operations": [...], "features": [...]}`
+/// （operations 从 DsqpOperation 自动派生；features 为产品能力清单，新增特性在此登记）。
+pub fn dsqp_extension_settings() -> Value {
+    let all_ops = crate::protocol::DsqpOperation::all_operation_names();
+    json!({
+        "version": "1.5",
+        "supported_operations": all_ops,
+        "features": [
+            "dry_run", "explain", "warnings", "type_safety",
+            "watch_poll", "watch_notification_push", "watch_stop",
+            "pipeline_serial", "pipeline_parallel",
+            "saga", "memory_scoped", "contains_filter",
+            "structured_when_conditions"
+        ]
+    })
 }

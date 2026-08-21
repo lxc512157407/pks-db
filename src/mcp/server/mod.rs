@@ -1,21 +1,16 @@
-//! MCP Server — JSON-RPC 2.0 over stdin/stdout
+//! MCP Server — 业务核心（协议外壳收割后）
 //!
-//! 实现 MCP 协议核心方法：
-//!   - initialize / initialized（握手）
-//!   - tools/list（列出所有工具）
-//!   - tools/call（调用工具 → DSQP 操作）
-//!   - resources/list + resources/read（表 schema / 统计信息）
-//!   - prompts/list + prompts/get（预设查询模板）
+//! plan24 收割（2026-08-21）：自研 MCP 协议外壳（JSON-RPC 信封 handle_raw /
+//! initialize / resources / prompts 处理器）已物理删除——MCP 协议端点由
+//! rmcp 引擎（rmcp_engine.rs，/mcp/v2）承担；本模块只保留**业务核心**：
+//!   - `call_dsqp` / `call_create_table` / `call_list_tables` / `call_get_stats`
+//!     / `call_admin`（tools*.rs，rmcp ToolRouter 与 /dsqp 直调共用）
+//!   - registry.rs（工具元数据 + DSQP 扩展声明单一事实源）
 //!
-//! 传输层：stdio（stdin 逐行读 JSON，stdout 逐行写 JSON）
-//! 零额外依赖，只用 serde_json + tokio。
+//! stdio 传输：`serve_stdio`（本模块尾部薄壳，逐行原生 DSQP JSON）。
+//! MCP 协议级 stdio（initialize 握手等）在 mcp-sdk feature 下由
+//! rmcp_engine（transport-io）承担，见 main.rs `--mcp` 入口。
 
-mod handlers;
-mod handlers_helpers;
-#[doc(hidden)]
-pub mod jsonrpc;
-#[doc(hidden)]
-pub mod registry;
 mod tools;
 mod tools_admin;
 #[doc(hidden)]
@@ -23,13 +18,14 @@ pub mod tools_route;
 mod tools_transact;
 #[doc(hidden)]
 pub mod tools_translate;
+pub mod registry;
+// Plan 24：rmcp 3.x 协议引擎（默认不编译，--features mcp-sdk 启用）
+#[cfg(feature = "mcp-sdk")]
+pub mod rmcp_engine;
 
 use crate::engine::PksDb;
-use serde_json::json;
 use std::io::{self, BufRead, Write};
 use std::sync::Arc;
-
-pub use jsonrpc::{JsonRpcError, JsonRpcRequest, JsonRpcResponse};
 
 /// MCP Server 主结构
 pub struct McpServer {
@@ -42,15 +38,20 @@ impl McpServer {
         Self { db: Arc::new(db) }
     }
 
-    /// 启动 MCP Server（stdio 模式，阻塞运行）
-    pub fn serve(&self) {
+    /// stdio 传输薄壳：stdin 逐行读**原生 DSQP JSON**，stdout 逐行写结果。
+    ///
+    /// 收割改写：旧实现是完整 MCP 协议 stdio（JSON-RPC 信封 + initialize 握手，
+    /// handle_raw 分发）——该协议面已由 rmcp 引擎承担（/mcp/v2 与 mcp-sdk
+    /// feature 下的 stdio）。`--dsqp` 入口语义 = 原生 DSQP 行协议（与 /dsqp
+    /// HTTP 端点同款载荷：`{"operation":...}`），逐行 call_dsqp 直调。
+    ///
+    /// 安全修复保留：限制单行请求大小（read_line 无上限增长内存，32MB 与
+    /// HTTP body 上限 MAX_BODY_SIZE 对齐），超限拒绝不喂解析器。
+    pub fn serve_stdio(&self) {
         let stdin = io::stdin();
         let mut stdout = io::stdout();
         let mut line = String::new();
 
-        // 安全修复：限制单行请求大小。read_line 无上限增长内存，
-        // 一个持续推送无换行数据的客户端可让 line 无限膨胀直到 OOM。
-        // 32MB 与 HTTP body 上限（MAX_BODY_SIZE）对齐。
         const MAX_STDIO_LINE: usize = 32 * 1024 * 1024;
 
         loop {
@@ -59,7 +60,7 @@ impl McpServer {
             match bytes {
                 Ok(0) => break, // EOF
                 Ok(_) => {
-                    // 行大小守卫：超限直接拒绝并清空，不喂给 simd_json 解析
+                    // 行大小守卫：超限直接拒绝并清空，不喂给解析器
                     if line.len() > MAX_STDIO_LINE {
                         tracing::warn!(
                             len = line.len(),
@@ -69,7 +70,7 @@ impl McpServer {
                         line.clear();
                         let _ = writeln!(
                             stdout,
-                            "{{\"jsonrpc\":\"2.0\",\"error\":{{\"code\":-32608,\"message\":\"request too large\"}},\"id\":null}}"
+                            "{{\"status\":\"error\",\"error\":\"request too large\"}}"
                         );
                         let _ = stdout.flush();
                         continue;
@@ -78,13 +79,9 @@ impl McpServer {
                     if trimmed.is_empty() {
                         continue;
                     }
-                    let response = self.handle_raw(trimmed);
-                    // B51: 序列化失败回退而非 panic（铁律 9），防止主循环崩溃
-                    let json_str = serde_json::to_string(&response).unwrap_or_else(|e| {
-                        tracing::error!(error = %e, "MCP 响应序列化失败，回退为 internal error");
-                        "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32603,\"message\":\"internal error\"},\"id\":null}".to_string()
-                    });
-                    let _ = writeln!(stdout, "{}", json_str);
+                    // B51 同款：业务失败也是正常 JSON 行（不崩溃主循环）
+                    let response = self.dispatch_stdio_line(trimmed);
+                    let _ = writeln!(stdout, "{}", response);
                     let _ = stdout.flush();
                 }
                 Err(_) => break,
@@ -92,29 +89,20 @@ impl McpServer {
         }
     }
 
-    /// 处理单条 JSON-RPC 请求，返回响应（pub 供 HTTP transport 调用）
-    pub fn handle_raw(&self, raw: &str) -> JsonRpcResponse {
-        let mut buf = raw.as_bytes().to_vec();
-        let req: jsonrpc::JsonRpcRequest = match simd_json::serde::from_slice(&mut buf) {
-            Ok(r) => r,
-            Err(e) => return jsonrpc::error(None, -32700, &format!("Parse error: {}", e)),
+    /// 单行原生 DSQP 处理（stdio 与 /dsqp 单条同款语义：call_dsqp 直调）。
+    fn dispatch_stdio_line(&self, raw: &str) -> String {
+        let v: serde_json::Value = match serde_json::from_str(raw) {
+            Ok(v) => v,
+            Err(e) => {
+                return format!(
+                    "{{\"status\":\"error\",\"error\":\"parse error: {}\"}}",
+                    e
+                );
+            }
         };
-
-        // notifications（无 id）不需要响应
-        if req.id.is_none() && req.method == "notifications/initialized" {
-            return jsonrpc::success(None, json!(null));
-        }
-
-        match req.method.as_str() {
-            "initialize" => self.handle_initialize(req),
-            "initialized" => jsonrpc::success(req.id, json!(null)),
-            "tools/list" => self.handle_tools_list(req),
-            "tools/call" => self.handle_tools_call(req),
-            "resources/list" => self.handle_resources_list(req),
-            "resources/read" => self.handle_resources_read(req),
-            "prompts/list" => self.handle_prompts_list(req),
-            "prompts/get" => self.handle_prompts_get(req),
-            _ => jsonrpc::error(req.id, -32601, &format!("Method not found: {}", req.method)),
+        match self.call_dsqp(&v) {
+            Ok(text) => text,
+            Err(e) => format!("{{\"status\":\"error\",\"error\":\"{}\"}}", e),
         }
     }
 }

@@ -2,7 +2,7 @@
 //! mcp 模块边界值与异常值测试（阶段 2 深度加固）
 //!
 //! 对标源文件：
-//! - src/dsqp/server/jsonrpc.rs
+//! （jsonrpc.rs 已随旧 MCP 引擎收割删除）
 //! - src/dsqp/server/tools_route.rs
 //! - src/dsqp/server/tools_translate.rs
 //! - src/dsqp/http.rs（feature = "http-server" 时编译）
@@ -10,9 +10,7 @@
 //! 本文件聚焦边界值与异常值（空输入/非法 JSON/未知操作/类型边界），
 //! 避免与已有覆盖率测试重复 happy-path。
 
-use pks_db::mcp::server::jsonrpc::{
-    JsonRpcRequest, JsonRpcResponse, error, error_with_data, success,
-};
+// （jsonrpc 相关 import 已随旧 MCP 引擎收割删除）
 use pks_db::mcp::server::tools_route::{route_operation, route_transact};
 use pks_db::mcp::server::tools_translate::{
     parse_agg_func, parse_legacy_operation, parse_select, translate_filters,
@@ -21,195 +19,6 @@ use pks_db::protocol::{AggregateFunction, DsqpOperation};
 use rstest::rstest;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-
-// ============================================================================
-// jsonrpc.rs 边界与异常
-// ============================================================================
-
-/// 解析空字符串应返回反序列化错误。
-#[test]
-fn jsonrpc_parse_empty_string_fails() {
-    // Act
-    let result: Result<JsonRpcRequest, _> = serde_json::from_str("");
-
-    // Assert
-    assert!(
-        result.is_err(),
-        "空字符串应反序列化失败，实际: {:?}",
-        result
-    );
-}
-
-/// 解析纯空白字符串应返回反序列化错误。
-#[test]
-fn jsonrpc_parse_whitespace_only_fails() {
-    // Act
-    let result: Result<JsonRpcRequest, _> = serde_json::from_str("   \n\t  ");
-
-    // Assert
-    assert!(result.is_err(), "纯空白字符串应反序列化失败");
-}
-
-/// 解析非法 JSON（语法错误）应返回反序列化错误。
-#[test]
-fn jsonrpc_parse_malformed_json_fails() {
-    // Arrange — 缺少引号/括号不匹配
-    let malformed = r#"{jsonrpc: 2.0, method:}"#;
-
-    // Act
-    let result: Result<JsonRpcRequest, _> = serde_json::from_str(malformed);
-
-    // Assert
-    let err = result.expect_err("非法 JSON 应反序列化失败");
-    assert!(!err.to_string().is_empty(), "错误消息应非空");
-}
-
-/// 解析 JSON 数组（非对象）应返回反序列化错误。
-#[test]
-fn jsonrpc_parse_array_top_level_fails() {
-    // Arrange — 顶层是数组而非对象
-    let arr = r#"[1, 2, 3]"#;
-
-    // Act
-    let result: Result<JsonRpcRequest, _> = serde_json::from_str(arr);
-
-    // Assert
-    assert!(result.is_err(), "顶层为数组应反序列化失败");
-}
-
-/// 缺失 jsonrpc 字段应可成功解析（jsonrpc 字段已从 JsonRpcRequest 移除，serde 默认忽略未知/缺失字段）。
-#[test]
-fn jsonrpc_parse_missing_jsonrpc_field_succeeds() {
-    // Arrange — 有 method + id 但无 jsonrpc
-    let raw = r#"{"id": 1, "method": "initialize"}"#;
-
-    // Act
-    let result: Result<JsonRpcRequest, _> = serde_json::from_str(raw);
-
-    // Assert
-    assert!(result.is_ok(), "缺失 jsonrpc 字段应成功解析（字段已移除）");
-}
-
-/// 缺失 method 字段应返回反序列化错误（method: String 是必填字段）。
-#[test]
-fn jsonrpc_parse_missing_method_field_fails() {
-    // Arrange — 有 jsonrpc + id 但无 method
-    let raw = r#"{"jsonrpc": "2.0", "id": 1}"#;
-
-    // Act
-    let result: Result<JsonRpcRequest, _> = serde_json::from_str(raw);
-
-    // Assert
-    assert!(result.is_err(), "缺失 method 字段应失败");
-}
-
-/// notification（缺 id）应正确反序列化为 id=None。
-#[test]
-fn jsonrpc_parse_notification_without_id() {
-    // Arrange
-    let raw = r#"{"jsonrpc": "2.0", "method": "notifications/canceled"}"#;
-
-    // Act
-    let req: JsonRpcRequest = serde_json::from_str(raw).expect("notification 应反序列化成功");
-
-    // Assert
-    assert!(req.id.is_none(), "notification 的 id 应为 None");
-    assert_eq!(req.method, "notifications/canceled");
-}
-
-/// id 为各种类型（数值/字符串/null/浮点/嵌套对象）应正确透传反序列化。
-#[rstest]
-#[case::int(json!(1))]
-#[case::str(json!("req-id"))]
-#[case::float(json!(std::f64::consts::PI))]
-#[case::negative(json!(-42))]
-fn jsonrpc_id_various_types_passthrough_deserialization(#[case] value: Value) {
-    // Arrange
-    let raw = format!(r#"{{"jsonrpc":"2.0","id":{},"method":"ping"}}"#, value);
-
-    // Act
-    let req: JsonRpcRequest = serde_json::from_str(&raw).expect("id 类型应可反序列化");
-
-    // Assert
-    assert_eq!(req.id, Some(value), "id 应精确透传");
-}
-
-/// success 响应序列化后再解析为 Value 应保持字段完整性（roundtrip via Value）。
-#[test]
-fn jsonrpc_success_response_serialize_roundtrip() {
-    // Arrange
-    let resp = success(Some(json!(42)), json!({"rows": 3, "ok": true}));
-
-    // Act — 序列化后用 Value 反序列化（JsonRpcResponse 未 derive Deserialize）
-    let s = serde_json::to_string(&resp).expect("序列化应成功");
-    let v: Value = serde_json::from_str(&s).expect("应可解析为 Value");
-
-    // Assert — 关键字段完整保留
-    assert_eq!(v["jsonrpc"], "2.0", "jsonrpc 字段应为 2.0");
-    assert_eq!(v["id"], 42, "id 应透传");
-    assert_eq!(v["result"]["rows"], 3, "result.rows 应保留");
-    assert_eq!(v["result"]["ok"], true, "result.ok 应保留");
-    assert!(
-        v.get("error").is_none() || v["error"].is_null(),
-        "success 不应有 error 字段"
-    );
-}
-
-/// error 响应序列化后应包含 error.code 和 error.message，省略 result。
-#[test]
-fn jsonrpc_error_response_serialize_roundtrip() {
-    // Arrange
-    let resp = error(Some(json!("e1")), -32601, "Method not found");
-
-    // Act
-    let s = serde_json::to_string(&resp).expect("序列化应成功");
-    let v: Value = serde_json::from_str(&s).expect("应可解析为 Value");
-
-    // Assert
-    assert_eq!(v["error"]["code"], -32601, "code 应保留");
-    assert_eq!(v["error"]["message"], "Method not found", "message 应保留");
-    assert!(
-        v.get("result").is_none() || v["result"].is_null(),
-        "error 不应有 result 字段"
-    );
-}
-
-/// error_with_data 响应序列化后 error.data 应保留嵌套结构。
-#[test]
-fn jsonrpc_error_with_data_serialize_preserves_nested_data() {
-    // Arrange
-    let nested = json!({"field": "age", "code": "INVALID", "detail": {"line": 7}});
-    let resp = error_with_data(Some(json!(5)), -32602, "Invalid params", nested);
-
-    // Act
-    let s = serde_json::to_string(&resp).expect("序列化应成功");
-    let v: Value = serde_json::from_str(&s).expect("应可解析为 Value");
-
-    // Assert — 嵌套 data 完整保留
-    assert_eq!(v["error"]["data"]["field"], "age");
-    assert_eq!(v["error"]["data"]["detail"]["line"], 7);
-}
-
-/// JsonRpcResponse 直接构造（绕过构造函数）应允许 result 和 error 同时为 Some。
-/// 这验证结构体不强制互斥（虽然构造函数保证互斥，但直接构造不 panic）。
-#[test]
-fn jsonrpc_response_direct_construction_allows_both_some() {
-    // Act
-    let resp = JsonRpcResponse {
-        jsonrpc: "2.0",
-        id: Some(json!(1)),
-        result: Some(json!("ok")),
-        error: Some(pks_db::mcp::server::jsonrpc::JsonRpcError {
-            code: -1,
-            message: "weird".into(),
-            data: None,
-        }),
-    };
-
-    // Assert — 不 panic，两个 Some 共存
-    assert!(resp.result.is_some());
-    assert!(resp.error.is_some());
-}
 
 // ============================================================================
 // tools_route.rs 边界与异常

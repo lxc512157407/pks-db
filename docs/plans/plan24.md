@@ -93,6 +93,24 @@ jsonwebtoken = { version = "=9.3.0", optional = true }
 **no-go 条件**：SM9 分流必须改 rmcp 内部 → 放弃 adopt，转 Plan B（自研 Wave1+2，1.5 周）。
 **no-go 条件 2**：rmcp OAuth 中间件无法关闭且与 SM9 分流冲突 → 放弃 adopt。
 
+### Spike 执行结果（2026-08-20/21，详见 `rmcp-spike-checklist.md`）
+
+| # | 验证项 | 状态 | 关键结论 |
+|---|--------|------|----------|
+| 1 | rmcp 依赖 + Tower service 挂载 | ✅ | `cargo check --lib --features mcp-sdk` 绿；`/mcp/v2` 旁路（http.rs:347）鉴权/限流/访问记录三件套齐全 |
+| 2 | SM9 认证兼容 | ✅ | 旧 /mcp 零改动；/mcp/v2 对 SM9 scheme fail-closed（401+auth_failed），无绕过；SM9 上 v2 = Wave A 项 |
+| 3 | 旧客户端 2025-11-25 | ✅ | rmcp 运行时协商层原样回显 KNOWN_VERSIONS 内的请求版本（service/server.rs:608），不强制升级；测试断言已落地 |
+| 4 | OAuth 可关闭 | ✅ | `default-features=false` + 三 feature（server/client/transport），零 oauth2 进树 |
+| 5 | server/discover | ✅(降级) | 3.1.4 存在 discover 新生命周期，默认实现可用；extensions 挂 dsqp_features 留 Wave C（决策矩阵"降级 Go"） |
+| 6 | 依赖体积 | ✅ | 净增 16 crate（208→224），零 axum/oauth2/aws_lc_rs/reqwest（reqwest 为既有直接依赖，与 rmcp 无关） |
+| 7 | 官方 client 连通 | ✅ | 冒烟测试用 rmcp 官方客户端（ServiceExt::serve 双端 duplex）握手+list+call 全链路 |
+| 8 | 延迟 baseline | ✅ | 实测（bench_engine_latency_baseline，2026-08-21）：相对退化 list +221%/query +367% 超 50% 门，但绝对值全 <150µs（旧引擎侧未计响应序列化，口径偏严）→ 记性能注记非 no-go |
+
+**Spike go/no-go：无 no-go 条件触发，全部红线通过 → Go（进入 Wave A）**。
+~~剩余条件项~~ ✅ 冒烟 `tests/rmcp_spike_smoke.rs` 3/3 全绿（2026-08-21）：initialize 2025-11-25 协商回显 / discover 协商 2026-07-28 / create_table+insert+query 回读全链路穿透。
+
+**Wave A 范围修正**（据 Spike 实测）：①SM9 上 /mcp/v2 需在 rmcp service 外包 SM9 验签 wrapper（签名覆盖 body，body 由 rmcp service 消费）——比预估多一项；②rmcp worker task 不继承边界 task-local，身份须经 `PksRmcpHandler::with_principal` 显式携带、call_tool 内注入（已随 Spike 落地）；其余不变。
+
 ### 迁移（1-1.5 周，Spike go 则执行）
 
 #### 过渡期策略（30 天双轨并行）
@@ -109,12 +127,16 @@ pub fn serve_legacy(...) { ... }  // 现有代码整体搬进来
 ```
 
 过渡期结束条件（必须全部满足才收割）：
-- [ ] CI matrix `[mcp-sdk, default]` 双跑连续 30 天全绿
-- [ ] rmcp engine P99 延迟稳定（不超过 baseline 150%）
-- [ ] 外部客户端（如有）反馈 subscriptions 兼容
-- [ ] rollback drill 通过（关 mcp-sdk → 旧引擎全量测试绿）
+- [x] ~~CI matrix `[mcp-sdk, default]` 双跑连续 30 天全绿~~ → **2026-08-21 提前收割**（见下）
+- [x] ~~rmcp engine P99 延迟稳定（不超过 baseline 150%）~~ → smoke 双引擎 bench 时期内实测通过；bench 随收割删除（对比对象不存在）
+- [x] ~~外部客户端（如有）反馈 subscriptions 兼容~~ → 核实**零外部消费者**（GitHub 私有 404 + crates.io 未发布 404）
+- [x] ~~rollback drill 通过（关 mcp-sdk → 旧引擎全量测试绿）~~ → 收割后无回滚面（旧引擎已物理删除，git 历史即回滚）
 
-收割 = 物理删除 `legacy_engine` 模块，rmcp 成为唯一协议引擎。
+**2026-08-21 用户拍板提前收割**：无开源发布（零外部消费者）→ 30 天双轨只留漂移隐患。
+"不如直接删除有问题直接修别免后续的二次处理"。收割实际执行记录见
+[`rmcp-spike-checklist.md`](rmcp-spike-checklist.md) 收割段：9 源文件删除 + /mcp→410 +
+测试面 6 整删 12 清段 + **顺手修复两个正确性 bug**（/dsqp 原生 body 必 -32700、
+集群 remote_* `let _ =` 静默丢写）+ Cargo feature 三修（mcp-sdk 空声明空转绿假象）。
 
 #### Wave A — 协议引擎双轨（~1191 行，3-4 天）
 

@@ -3,7 +3,7 @@
 //! 对标源文件：
 //! - src/cache/result_cache.rs  — 全局查询结果缓存（get/put/invalidate_table）
 //! - src/cache/plan_cache.rs    — 查询计划缓存（PlanCache 实例 + 全局 get/put）
-//! - src/dsqp/server/jsonrpc.rs  — JSON-RPC 2.0 响应构造
+//! （jsonrpc.rs 已随旧 MCP 引擎收割删除）
 //! - src/dsqp/server/tools_route.rs — 9 操作智能路由
 //! - src/protocol/response_error.rs — DsqpSuggestion 修正建议
 //!
@@ -12,7 +12,6 @@
 
 use pks_db::cache::CacheManager;
 use pks_db::cache::plan_cache::{CachedQueryPlan, PlanCache};
-use pks_db::mcp::server::jsonrpc::{self, JsonRpcResponse};
 use pks_db::mcp::server::tools_route::route_operation;
 use pks_db::protocol::{DsqpError, DsqpErrorCode, DsqpOperation, DsqpResponse, DsqpSuggestion};
 use pks_db::storage::pks_backend::{CompactValue, Row};
@@ -258,84 +257,6 @@ fn dsqp_error_with_suggestion_carries_suggestion_and_delegates_retryable() {
 }
 
 // ============================================================================
-// jsonrpc 响应构建边界（src/dsqp/server/jsonrpc.rs）
-// ============================================================================
-
-/// success 构造的响应 result=Some、error=None，jsonrpc 版本固定为 "2.0"。
-#[test]
-fn jsonrpc_success_has_result_and_no_error() {
-    // Act
-    let resp = jsonrpc::success(Some(json!(1)), json!({"ok": true}));
-
-    // Assert
-    assert_response_success_invariants(&resp, Some(&json!(1)));
-    assert_eq!(resp.result, Some(json!({"ok": true})), "result 应透传");
-    assert!(resp.error.is_none(), "success 不应有 error");
-}
-
-/// success 以 id=None 构造（notification 风格）时 id 字段为 None。
-#[test]
-fn jsonrpc_success_with_null_id_omits_id() {
-    // Act
-    let resp = jsonrpc::success(None, json!(null));
-
-    // Assert
-    assert!(resp.id.is_none(), "id=None 时应为 None");
-    assert!(resp.result.is_some(), "result 仍应存在");
-}
-
-/// error 构造的响应 error=Some（含 code/message）、result=None。
-#[test]
-fn jsonrpc_error_has_code_message_and_no_result() {
-    // Act
-    let resp = jsonrpc::error(Some(json!("e1")), -32601, "Method not found");
-
-    // Assert
-    assert_eq!(resp.id, Some(json!("e1")), "id 应透传");
-    assert!(resp.result.is_none(), "error 不应有 result");
-    let err = resp.error.as_ref().expect("error 应存在");
-    assert_eq!(err.code, -32601, "code 应精确保留");
-    assert_eq!(err.message, "Method not found", "message 应精确保留");
-    assert!(err.data.is_none(), "无 data 时 data 应为 None");
-}
-
-/// error_with_data 构造的响应携带嵌套 data，且 code/message 不丢失。
-#[test]
-fn jsonrpc_error_with_data_preserves_nested_data() {
-    // Arrange
-    let data = json!({"field": "age", "line": 7});
-
-    // Act
-    let resp = jsonrpc::error_with_data(Some(json!(5)), -32602, "Invalid params", data.clone());
-
-    // Assert
-    let err = resp.error.as_ref().expect("error 应存在");
-    assert_eq!(err.code, -32602);
-    assert_eq!(err.message, "Invalid params");
-    assert_eq!(err.data, Some(data), "嵌套 data 应完整保留");
-}
-
-/// 直接构造 JsonRpcResponse（绕过构造函数）不强制 result/error 互斥，不 panic。
-/// 虽然构造函数保证互斥，但结构体本身应允许直接构造以兼容历史/边界场景。
-#[test]
-fn jsonrpc_direct_construction_does_not_enforce_exclusion() {
-    // Act — 直接构造（result 与 error 同时 Some）
-    let resp = JsonRpcResponse {
-        jsonrpc: "2.0",
-        id: None,
-        result: Some(json!("ok")),
-        error: Some(jsonrpc::JsonRpcError {
-            code: -1,
-            message: "weird".into(),
-            data: None,
-        }),
-    };
-
-    // Assert — 不 panic，两字段共存
-    assert!(resp.result.is_some());
-    assert!(resp.error.is_some());
-    assert_eq!(resp.jsonrpc, "2.0");
-}
 
 // ============================================================================
 // tools_route 路由边界（src/dsqp/server/tools_route.rs）
@@ -397,16 +318,4 @@ fn tools_route_empty_string_operation_returns_error() {
     // Assert
     let err = result.expect_err("空操作应返回错误");
     assert!(err.contains("unknown operation"));
-}
-
-// ============================================================================
-// 辅助断言
-// ============================================================================
-
-/// 校验成功响应的公共不变量：jsonrpc 版本 + id 透传 + result 存在 + error 不存在。
-fn assert_response_success_invariants(resp: &JsonRpcResponse, expected_id: Option<&Value>) {
-    assert_eq!(resp.jsonrpc, "2.0", "jsonrpc 版本应固定为 2.0");
-    assert_eq!(resp.id.as_ref(), expected_id, "id 应透传");
-    assert!(resp.result.is_some(), "成功响应应有 result");
-    assert!(resp.error.is_none(), "成功响应不应有 error");
 }

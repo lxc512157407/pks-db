@@ -5,14 +5,14 @@
 //! 对标源文件：
 //! - src/engine/config.rs / builder.rs / entity_persist.rs / table_handles.rs
 //! - src/entity/{entity_def,field,graph,registry,relation,schema}.rs
-//! - src/dsqp/server/{jsonrpc,handlers,registry,tools_route}.rs
+//! （jsonrpc/handlers 段已随旧 MCP 引擎收割删除）
+//! - src/dsqp/server/{registry,tools_route}.rs
 //!
 //! 本文件聚焦边界值与异常路径（不重复已有 coverage 测试的 happy path）：
 //! - config::validate() 的 7 条 Err 分支边界（version / region_size 上下界 / hnsw.m / bm25 / semantic_cache）
 //! - schema 反序列化损坏数据错误路径
 //! - graph 环路终止 / 不可达 / 多目标去重
 //! - relation / namespace serde 全变体
-//! - mcp handle_raw 各类畸形 JSON 输入
 //! - 3 个 proptest 不变量（postcard roundtrip / json serde roundtrip / BFS 环路不 panic）
 //!
 //! 铁律 16：集成测试放 tests/；铁律 17：AAA 三段式 + 精确断言 + 行为命名。
@@ -25,8 +25,6 @@ use pks_db::entity::{
     SCHEMA_NAMESPACE, deserialize_entity, find_join_path, find_join_paths, register_entity,
     serialize_entity,
 };
-use pks_db::mcp::McpServer;
-use pks_db::mcp::server::{JsonRpcRequest, JsonRpcResponse};
 use proptest::prelude::*;
 use rstest::rstest;
 use serde_json::json;
@@ -713,162 +711,6 @@ fn clear_all_schemas_empties_table_list() {
 }
 
 // ===========================================================================
-// Section 6: MCP jsonrpc 畸形输入（步骤 B/G）
-// ===========================================================================
-
-/// JsonRpcRequest 反序列化空字符串应失败。
-#[test]
-fn jsonrpc_request_deserialize_empty_string_fails() {
-    // Act
-    let result: Result<JsonRpcRequest, _> = serde_json::from_str("");
-
-    // Assert
-    assert!(result.is_err(), "空字符串不应解析为请求");
-}
-
-/// JsonRpcRequest 反序列化非对象（数组）应失败。
-#[test]
-fn jsonrpc_request_deserialize_array_fails() {
-    // Arrange — JSON 数组而非对象
-    let raw = r#"[1, 2, 3]"#;
-
-    // Act
-    let result: Result<JsonRpcRequest, _> = serde_json::from_str(raw);
-
-    // Assert
-    assert!(result.is_err(), "数组不应解析为请求对象");
-}
-
-/// JsonRpcRequest 反序列化截断 JSON 应失败。
-#[test]
-fn jsonrpc_request_deserialize_truncated_json_fails() {
-    // Arrange — 缺右大括号
-    let raw = r#"{"jsonrpc":"2.0","id":1,"method":"ping""#;
-
-    // Act
-    let result: Result<JsonRpcRequest, _> = serde_json::from_str(raw);
-
-    // Assert
-    assert!(result.is_err(), "截断 JSON 应解析失败");
-}
-
-/// JsonRpcRequest method 为空字符串应可解析（类型层不强制非空）。
-#[test]
-fn jsonrpc_request_accepts_empty_method_string() {
-    // Arrange
-    let raw = r#"{"jsonrpc":"2.0","id":1,"method":""}"#;
-
-    // Act
-    let req: JsonRpcRequest = serde_json::from_str(raw).expect("空 method 应可解析");
-
-    // Assert
-    assert_eq!(req.method, "", "空 method 应原样保留");
-}
-
-// ===========================================================================
-// Section 7: MCP handle_raw 畸形输入深度断言（步骤 G）
-// ===========================================================================
-
-/// handle_raw 接收 JSON 数组（非对象）应返回 -32700 Parse error。
-#[test]
-fn handle_raw_json_array_returns_parse_error() {
-    // Arrange
-    let db = PksDb::open_memory().expect("open_memory 失败");
-    let srv = McpServer::new(db);
-
-    // Act
-    let resp = srv.handle_raw(r#"[1, 2, 3]"#);
-
-    // Assert
-    let err = resp.error.as_ref().expect("数组输入应返回 Parse error");
-    assert_eq!(err.code, -32700, "应返回标准 Parse error 码");
-    assert!(
-        err.message.contains("Parse error"),
-        "消息应含 Parse error，实际: {}",
-        err.message
-    );
-}
-
-/// handle_raw 接收纯数字 JSON 应返回 -32700 Parse error。
-#[test]
-fn handle_raw_json_number_returns_parse_error() {
-    // Arrange
-    let db = PksDb::open_memory().expect("open_memory 失败");
-    let srv = McpServer::new(db);
-
-    // Act
-    let resp = srv.handle_raw("42");
-
-    // Assert
-    let err = resp.error.as_ref().expect("数字输入应返回错误");
-    assert_eq!(err.code, -32700);
-}
-
-/// handle_raw 接收空字符串应返回 -32700。
-#[test]
-fn handle_raw_empty_string_returns_parse_error() {
-    // Arrange
-    let db = PksDb::open_memory().expect("open_memory 失败");
-    let srv = McpServer::new(db);
-
-    // Act
-    let resp = srv.handle_raw("");
-
-    // Assert
-    assert_eq!(resp.error.as_ref().expect("空串应返回错误").code, -32700);
-}
-
-/// handle_raw 未知 method 应返回 -32601 Method not found 且透传 id。
-#[test]
-fn handle_raw_unknown_method_returns_method_not_found_and_preserves_id() {
-    // Arrange
-    let db = PksDb::open_memory().expect("open_memory 失败");
-    let srv = McpServer::new(db);
-
-    // Act
-    let resp = srv.handle_raw(r#"{"jsonrpc":"2.0","id":99,"method":"no/such/method"}"#);
-
-    // Assert
-    let err = resp.error.as_ref().expect("未知 method 应返回错误");
-    assert_eq!(err.code, -32601, "应返回 Method not found 码");
-    assert!(
-        err.message.contains("no/such/method"),
-        "消息应含 method 名，实际: {}",
-        err.message
-    );
-    assert_eq!(resp.id, Some(json!(99)), "应透传原始 id");
-}
-
-/// handle_raw notifications/initialized 带 id 时按 initialized 分支返回 success。
-#[test]
-fn handle_raw_initialized_with_id_returns_success() {
-    // Arrange
-    let db = PksDb::open_memory().expect("open_memory 失败");
-    let srv = McpServer::new(db);
-
-    // Act
-    let resp = srv.handle_raw(r#"{"jsonrpc":"2.0","id":7,"method":"initialized","params":{}}"#);
-
-    // Assert
-    assert!(resp.error.is_none(), "initialized 应返回 success");
-    assert_eq!(resp.id, Some(json!(7)), "应透传 id");
-}
-
-/// handle_raw tools/call params 为非对象（数组）应触发缺 name 错误路径。
-#[test]
-fn handle_raw_tools_call_array_params_returns_missing_name_error() {
-    // Arrange
-    let db = PksDb::open_memory().expect("open_memory 失败");
-    let srv = McpServer::new(db);
-
-    // Act — params 为数组，params.get("name") 返回 None
-    let resp = srv.handle_raw(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":[1,2]}"#);
-
-    // Assert — 进入 handle_tools_call，params 非空但无 name → -32602
-    let err = resp.error.as_ref().expect("数组 params 无 name 应返回错误");
-    assert_eq!(err.code, -32602, "应返回 Invalid params 码");
-}
-
 // ===========================================================================
 // Section 8: MCP tools_route 未知操作深度断言（步骤 G）
 // ===========================================================================
@@ -1000,41 +842,3 @@ proptest! {
     }
 }
 
-// ===========================================================================
-// Section 10: JsonRpcResponse 构造边界（补充步骤 E 深度断言）
-// ===========================================================================
-
-/// JsonRpcResponse 直接构造 + 序列化：error 与 result 不能同时出现。
-#[test]
-fn jsonrpc_response_error_path_serializes_without_result() {
-    // Arrange — 直接构造 error 响应
-    let resp = JsonRpcResponse {
-        jsonrpc: "2.0",
-        id: Some(json!(1)),
-        result: None,
-        error: None,
-    };
-
-    // Act
-    let s = serde_json::to_string(&resp).expect("序列化应成功");
-
-    // Assert — result=None 且 error=None，两者都应被 skip_serializing_if 省略
-    assert!(!s.contains("\"result\""), "result=None 应省略，实际: {s}");
-    assert!(!s.contains("\"error\""), "error=None 应省略，实际: {s}");
-    assert!(s.contains("\"2.0\""), "jsonrpc 版本应恒为 2.0");
-}
-
-/// success 与 error 构造函数互斥：success 的 error 恒为 None。
-#[test]
-fn jsonrpc_success_and_error_mutually_exclusive() {
-    // Act
-    use pks_db::mcp::server::jsonrpc::{error, success};
-    let ok = success(Some(json!(1)), json!("ok"));
-    let err = error(Some(json!(1)), -1, "fail");
-
-    // Assert
-    assert!(ok.error.is_none(), "success 不应设置 error");
-    assert!(ok.result.is_some(), "success 应设置 result");
-    assert!(err.error.is_some(), "error 应设置 error");
-    assert!(err.result.is_none(), "error 不应设置 result");
-}

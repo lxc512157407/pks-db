@@ -4,8 +4,8 @@
 //!
 //! 测试覆盖范围：
 //! - http_session: Session 管理（create/has/remove/count）
-//! - http_sse: SSE 响应构建和格式化
-//! - HTTP辅助函数通过公开API间接测试
+//! （http_sse 模块已随旧 MCP 引擎收割删除，SSE 测试段一并移除；
+//!   format_sse_event 迁至 http_helpers.rs）
 //!
 //! 铁律 16/17：集成测试放 tests/，AAA 三段式，精确断言
 //! 铁律 29 阶段 1：覆盖率目标 ≥99%
@@ -13,7 +13,6 @@
 
 use pks_db::engine::PksDb;
 use pks_db::mcp::http_session::SessionManager;
-use pks_db::mcp::http_sse::{build_sse_response, format_sse_event};
 use pks_db::mcp::server::McpServer;
 use tempfile::TempDir;
 
@@ -145,164 +144,3 @@ mod http_session_tests {
         assert!(created_count < 15000); // 应该有一些失败
     }
 }
-
-// ============================================================================
-// http_sse.rs 覆盖率测试
-// ============================================================================
-
-#[cfg(test)]
-mod http_sse_tests {
-    use super::*;
-
-    fn setup_test_server() -> (McpServer, SessionManager, TempDir) {
-        let temp_dir = TempDir::new().unwrap();
-        let db_path = temp_dir.path().join("test.db");
-        let db = PksDb::open_path(&db_path).unwrap();
-        let server = McpServer::new(db);
-        let sessions = SessionManager::new();
-        (server, sessions, temp_dir)
-    }
-
-    #[test]
-    fn test_format_sse_event_basic() {
-        // Arrange & Act
-        let result = format_sse_event("message", r#"{"status":"ok"}"#);
-
-        // Assert
-        assert!(result.contains("event: message"));
-        assert!(result.contains("data: {\"status\":\"ok\"}"));
-        assert!(result.ends_with("\n\n"));
-    }
-
-    #[test]
-    fn test_format_sse_event_empty_event() {
-        // Arrange & Act
-        let result = format_sse_event("", "data");
-
-        // Assert
-        assert!(result.contains("event: "));
-        assert!(result.contains("data: data"));
-    }
-
-    #[test]
-    fn test_format_sse_event_empty_data() {
-        // Arrange & Act
-        let result = format_sse_event("message", "");
-
-        // Assert
-        assert!(result.contains("event: message"));
-        assert!(result.contains("data: "));
-    }
-
-    #[test]
-    fn test_format_sse_event_multiline() {
-        // Arrange
-        let data = "line1\nline2\nline3";
-
-        // Act
-        let result = format_sse_event("message", data);
-
-        // Assert
-        assert!(result.contains("data: line1"));
-        assert!(result.contains("data: line2"));
-        assert!(result.contains("data: line3"));
-    }
-
-    #[test]
-    fn test_format_sse_event_special_chars() {
-        // Arrange
-        let data = r#"{"text":"Hello \"World\""}"#;
-
-        // Act
-        let result = format_sse_event("message", data);
-
-        // Assert
-        assert!(result.contains("data: {\"text\":\"Hello \\\"World\\\"\"}"));
-    }
-
-    #[test]
-    fn test_format_sse_event_very_long() {
-        // Arrange
-        let long_data = "x".repeat(10000);
-
-        // Act
-        let result = format_sse_event("message", &long_data);
-
-        // Assert
-        assert!(result.len() > 10000);
-    }
-
-    #[test]
-    fn test_build_sse_response_valid_session() {
-        // Arrange
-        let (server, sessions, _temp_dir) = setup_test_server();
-        let session_id = sessions.create();
-        let body_str = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
-
-        // Act
-        let response =
-            build_sse_response(body_str, false, &server, &session_id, &sessions).unwrap();
-
-        // Assert
-        assert_eq!(response.status(), hyper::StatusCode::OK);
-        assert_eq!(
-            response
-                .headers()
-                .get("Content-Type")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            "text/event-stream"
-        );
-    }
-
-    #[test]
-    fn test_build_sse_response_invalid_session() {
-        // Arrange
-        let (server, _sessions, _temp_dir) = setup_test_server();
-        let body_str = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
-
-        // Act
-        let response = build_sse_response(
-            body_str,
-            false,
-            &server,
-            "fake-session",
-            &SessionManager::new(),
-        )
-        .unwrap();
-
-        // Assert
-        assert_eq!(response.status(), hyper::StatusCode::UNAUTHORIZED);
-    }
-
-    #[test]
-    fn test_build_sse_response_empty_session() {
-        // Arrange
-        let (server, _sessions, _temp_dir) = setup_test_server();
-        let body_str = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
-
-        // Act
-        let response =
-            build_sse_response(body_str, false, &server, "", &SessionManager::new()).unwrap();
-
-        // Assert
-        assert_eq!(response.status(), hyper::StatusCode::UNAUTHORIZED);
-    }
-
-    #[test]
-    fn test_build_sse_response_batch() {
-        // Arrange
-        let (server, sessions, _temp_dir) = setup_test_server();
-        let session_id = sessions.create();
-        let body_str = r#"[{"jsonrpc":"2.0","method":"tools/list","id":1}]"#;
-
-        // Act
-        let response = build_sse_response(body_str, true, &server, &session_id, &sessions).unwrap();
-
-        // Assert
-        assert_eq!(response.status(), hyper::StatusCode::OK);
-    }
-}
-// 注意：http.rs 中的批量处理（handle_batch）是 pub(super) 私有函数，
-// 已通过 HTTP POST 请求处理间接测试。无需直接测试私有函数。

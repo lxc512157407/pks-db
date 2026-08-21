@@ -23,23 +23,25 @@ fn main() {
     run_demo();
 }
 
-/// MCP stdio 模式：启动 JSON-RPC over stdio
+/// DSQP stdio 模式：stdin 逐行原生 DSQP JSON → stdout 逐行结果
 // A-81 S-1 fix: 移除 expect，改用错误日志 + 退出，避免进程崩溃 trace 不友好。
+// 收割（plan24）：旧实现是完整 MCP 协议 stdio（JSON-RPC 信封），已删——MCP
+// 协议端点走 /mcp/v2（rmcp）；--dsqp 语义 = 原生 DSQP 行协议（与 /dsqp 端点同款）。
 fn run_mcp_mode(args: &[String]) -> bool {
     if !args.iter().any(|a| a == "--dsqp") {
         return false;
     }
     eprintln!(
-        "PKS-DB v{} — MCP Server (stdio, protocol 2025-11-25)",
+        "PKS-DB v{} — DSQP Server (stdio, native DSQP JSON per line)",
         pks_db::PKS_DB_VERSION
     );
     let db = PksDb::open_memory().unwrap_or_else(|e| {
-        tracing::error!(error = %e, "A-81 S-1: MCP stdio 模式打开数据库失败");
+        tracing::error!(error = %e, "A-81 S-1: DSQP stdio 模式打开数据库失败");
         eprintln!("致命错误: 打开数据库失败: {}", e);
         std::process::exit(1);
     });
     let server = pks_db::mcp::McpServer::new(db);
-    server.serve();
+    server.serve_stdio();
     true
 }
 

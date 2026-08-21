@@ -121,13 +121,26 @@ fn r27_o2_approx_cache_invalidate_then_get_misses() {
         .collect();
     // put 需要 observer system；用一个空 observer system 注册。
     let observers = std::sync::Arc::new(ObserverSystem::new());
-    cache.put(&observers, "tbl", &filters, &fields, data.clone(), 10);
+    // 9c660467 后缓存键维度扩到 order_by/pagination/distinct，测试注入补齐三维
+    cache.put(
+        &observers,
+        "tbl",
+        &filters,
+        &fields,
+        &[],
+        None,
+        false,
+        data.clone(),
+        10,
+    );
 
     // 失效后 get 应 miss（invalidation 不再 fail-open 跳过）
     cache.invalidate_table("tbl");
     // 注：get 内部先 get_and_touch，失效后应返回 None
     assert!(
-        cache.get("tbl", &filters, &fields).is_none(),
+        cache
+            .get("tbl", &filters, &fields, &[], None, false)
+            .is_none(),
         "失效后应 miss"
     );
 }

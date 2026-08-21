@@ -56,6 +56,18 @@ pub fn sse_heartbeat_response() -> Response<Full<Bytes>> {
         .unwrap_or_else(|_| Response::new(Full::new(Bytes::from(body.to_string()))))
 }
 
+/// 格式化 SSE event（自 http_sse.rs 迁入——收割时该文件删除，admin 导入
+/// 流式进度仍在用此格式化；SSE 标准格式：event/data 逐行 + 空行结束）。
+pub fn format_sse_event(event: &str, data: &str) -> String {
+    let data_lines: Vec<&str> = data.split('\n').collect();
+    let mut result = format!("event: {}\n", event);
+    for line in data_lines {
+        result.push_str(&format!("data: {}\n", line));
+    }
+    result.push('\n');
+    result
+}
+
 /// 401 未授权响应
 pub fn unauthorized_response() -> Response<Full<Bytes>> {
     json_response(

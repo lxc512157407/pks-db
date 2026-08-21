@@ -27,7 +27,7 @@ use pks_db::entity::{
     RelationGraph,
 };
 use pks_db::ffi;
-use pks_db::mcp::server::jsonrpc;
+// （jsonrpc 已随旧 MCP 引擎收割删除）
 use pks_db::mcp::server::tools_route::{route_operation, route_transact};
 use pks_db::mcp::server::tools_translate::{parse_select, translate_filter_value};
 use pks_db::mcp::McpServer;
@@ -634,93 +634,6 @@ fn metrics_record_query_latency_wraps_without_corrupting_counts() {
         "u64::MAX + 1 应按 AtomicU64 回绕为 0"
     );
 }
-
-/// jsonrpc::error_with_data 应保留空消息和 object data，便于上层精确诊断。
-#[test]
-fn mcp_jsonrpc_error_with_data_preserves_empty_message_and_object_data() {
-    // Arrange
-    let id = Some(json!("req-1"));
-    let data = json!({"expected": "object", "actual": null});
-
-    // Act
-    let response = jsonrpc::error_with_data(id.clone(), -32602, "", data.clone());
-
-    // Assert
-    assert_eq!(response.jsonrpc, "2.0", "JSON-RPC 版本应固定为 2.0");
-    assert_eq!(response.id, id, "id 应原样回显");
-    let err = response.error.expect("error_with_data 应生成 error 字段");
-    assert_eq!(err.code, -32602, "错误码应保留");
-    assert_eq!(err.message, "", "空错误消息应原样保留");
-    assert_eq!(err.data, Some(data), "data 应原样保留");
-}
-
-/// handle_raw 对空 method 应返回 Method not found，而不是 panic 或误路由。
-#[test]
-fn mcp_handle_raw_empty_method_returns_method_not_found_error() {
-    // Arrange
-    let server = McpServer::new(pks_db::memory_db().expect("内存 DB 应可创建"));
-    let raw = r#"{"jsonrpc":"2.0","id":1,"method":""}"#;
-
-    // Act
-    let response = server.handle_raw(raw);
-
-    // Assert
-    let err = response.error.expect("空 method 应返回 JSON-RPC error");
-    assert_eq!(err.code, -32601, "空 method 应走 Method not found");
-    assert!(
-        err.message.contains("Method not found"),
-        "错误消息应说明方法不存在"
-    );
-}
-
-/// tools/call 的 params 非 object 时应返回 Missing tool name 的参数错误。
-#[test]
-fn mcp_handle_raw_tools_call_non_object_params_reports_missing_tool_name() {
-    // Arrange
-    let server = McpServer::new(pks_db::memory_db().expect("内存 DB 应可创建"));
-    let raw = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":42}"#;
-
-    // Act
-    let response = server.handle_raw(raw);
-
-    // Assert
-    let err = response
-        .error
-        .expect("非 object params 应返回 JSON-RPC error");
-    assert_eq!(err.code, -32602, "参数错误码应为 -32602");
-    assert!(
-        err.message.contains("Missing tool name"),
-        "错误消息应指出缺少工具名"
-    );
-}
-
-/// 未知 tool 名称应返回 available_tools，帮助调用方修正。
-#[test]
-fn mcp_handle_raw_unknown_tool_reports_available_tools() {
-    // Arrange
-    let server = McpServer::new(pks_db::memory_db().expect("内存 DB 应可创建"));
-    let raw = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ghost","arguments":{}}}"#;
-
-    // Act
-    let response = server.handle_raw(raw);
-
-    // Assert
-    let err = response.error.expect("未知 tool 应返回 JSON-RPC error");
-    assert_eq!(err.code, -32602, "未知 tool 当前归类为参数错误");
-    assert!(
-        err.message.contains("Unknown tool: ghost"),
-        "错误消息应包含未知 tool 名"
-    );
-    let data = err.data.expect("错误 data 应包含 available_tools");
-    assert!(
-        data["available_tools"]
-            .as_array()
-            .is_some_and(|tools| tools.contains(&json!("dsqp_execute"))),
-        "available_tools 应列出 dsqp_execute"
-    );
-}
-
-/// route_operation 对空 operation 应返回包含允许操作列表的错误。
 #[test]
 fn mcp_route_operation_empty_operation_reports_expected_operations() {
     // Arrange

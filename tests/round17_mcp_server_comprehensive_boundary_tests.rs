@@ -4,13 +4,13 @@
 //! - tools_translate.rs: translate_filters, translate_filter_value, parse_select, parse_agg_func, parse_legacy_operation
 //! - tools_route.rs: route_operation, route_insert, route_query, route_delete, route_transact, route_memory, route_watch, route_graph, route_actuate
 //! - tools_admin.rs: call_create_table, call_list_tables, call_get_stats, call_admin
-//! - jsonrpc.rs: success, error, error_with_data
-//! - handlers.rs: handle_initialize, handle_tools_list, handle_tools_call, handle_resources_list, handle_resources_read, handle_prompts_list, handle_prompts_get
+//! （jsonrpc.rs 已收割删除）
+//! （handlers.rs 已收割删除）
 //!
 //! 铁律 16/17：集成测试放 tests/，AAA 三段式，精确断言，rstest 参数化，proptest 不变量
 //! 铁律 29：阶段 2 深度加固（边界值 + 异常值测试）
 
-use pks_db::mcp::server::jsonrpc::{error, error_with_data, success};
+// （jsonrpc import 已随旧 MCP 引擎收割删除）
 use pks_db::mcp::server::tools_route::{
     route_actuate, route_delete, route_graph, route_insert, route_memory, route_operation,
     route_query, route_transact, route_watch,
@@ -1011,153 +1011,6 @@ fn test_route_actuate_valid() {
     );
 }
 
-// ==================== jsonrpc 边界值测试 ====================
-
-#[test]
-fn test_jsonrpc_success_with_id() {
-    // Arrange
-    let id = Some(json!("req-1"));
-    let result = json!({"status": "ok"});
-
-    // Act
-    let response = success(id, result);
-
-    // Assert
-    assert_eq!(response.jsonrpc, "2.0", "JSONRPC version should be 2.0");
-    assert_eq!(response.id, Some(json!("req-1")), "ID should match");
-    assert_eq!(
-        response.result,
-        Some(json!({"status": "ok"})),
-        "Result should match"
-    );
-    assert!(response.error.is_none(), "Should not have error");
-}
-
-#[test]
-fn test_jsonrpc_success_without_id() {
-    // Arrange
-    let id = None;
-    let result = json!({"data": "test"});
-
-    // Act
-    let response = success(id, result);
-
-    // Assert
-    assert_eq!(response.jsonrpc, "2.0", "JSONRPC version should be 2.0");
-    assert!(response.id.is_none(), "ID should be None");
-    assert_eq!(
-        response.result,
-        Some(json!({"data": "test"})),
-        "Result should match"
-    );
-    assert!(response.error.is_none(), "Should not have error");
-}
-
-#[test]
-fn test_jsonrpc_success_with_null_result() {
-    // Arrange
-    let id = Some(json!(1));
-    let result = json!(null);
-
-    // Act
-    let response = success(id, result);
-
-    // Assert
-    assert_eq!(response.result, Some(json!(null)), "Result should be null");
-    assert!(response.error.is_none(), "Should not have error");
-}
-
-#[test]
-fn test_jsonrpc_error_standard() {
-    // Arrange
-    let id = Some(json!("req-2"));
-    let code = -32600;
-    let message = "Invalid Request";
-
-    // Act
-    let response = error(id, code, message);
-
-    // Assert
-    assert_eq!(response.jsonrpc, "2.0", "JSONRPC version should be 2.0");
-    assert_eq!(response.id, Some(json!("req-2")), "ID should match");
-    assert!(response.result.is_none(), "Should not have result");
-    assert!(response.error.is_some(), "Should have error");
-    let error_obj = response.error.unwrap();
-    assert_eq!(error_obj.code, -32600, "Error code should match");
-    assert_eq!(
-        error_obj.message, "Invalid Request",
-        "Error message should match"
-    );
-    assert!(error_obj.data.is_none(), "Error data should be None");
-}
-
-#[test]
-fn test_jsonrpc_error_without_id() {
-    // Arrange
-    let id = None;
-    let code = -32700;
-    let message = "Parse error";
-
-    // Act
-    let response = error(id, code, message);
-
-    // Assert
-    assert!(response.id.is_none(), "ID should be None");
-    assert!(response.error.is_some(), "Should have error");
-    let error_obj = response.error.unwrap();
-    assert_eq!(error_obj.code, -32700, "Error code should match");
-    assert_eq!(
-        error_obj.message, "Parse error",
-        "Error message should match"
-    );
-}
-
-#[test]
-fn test_jsonrpc_error_with_data() {
-    // Arrange
-    let id = Some(json!("req-3"));
-    let code = -32602;
-    let message = "Invalid params";
-    let data = json!({"field": "age", "expected": "number", "got": "string"});
-
-    // Act
-    let response = error_with_data(id, code, message, data);
-
-    // Assert
-    assert!(response.error.is_some(), "Should have error");
-    let error_obj = response.error.unwrap();
-    assert_eq!(error_obj.code, -32602, "Error code should match");
-    assert_eq!(
-        error_obj.message, "Invalid params",
-        "Error message should match"
-    );
-    assert_eq!(
-        error_obj.data,
-        Some(json!({"field": "age", "expected": "number", "got": "string"})),
-        "Error data should match"
-    );
-}
-
-#[test]
-fn test_jsonrpc_error_with_data_null_data() {
-    // Arrange
-    let id = Some(json!("req-4"));
-    let code = -32601;
-    let message = "Method not found";
-    let data = json!(null);
-
-    // Act
-    let response = error_with_data(id, code, message, data);
-
-    // Assert
-    let error_obj = response.error.unwrap();
-    assert_eq!(
-        error_obj.data,
-        Some(json!(null)),
-        "Error data should be null"
-    );
-}
-
 // ==================== proptest 不变量测试 ====================
 
 proptest! {
@@ -1198,52 +1051,6 @@ proptest! {
             let result = parse_agg_func(func_name);
             // 只要函数不崩溃就通过测试
             let _ = result;
-        }
-    }
-
-    #[test]
-    fn proptest_jsonrpc_success_structure(ids in Vec::<Option<i64>>::arbitrary()) {
-        for id_opt in ids {
-            let id = id_opt.map(|i| json!(i));
-            let result = json!({"test": "data"});
-
-            let response = success(id.clone(), result);
-
-            // 不变量：响应总是包含 jsonrpc 字段
-            prop_assert_eq!(response.jsonrpc, "2.0");
-
-            // 不变量：响应总是包含 result 字段
-            prop_assert!(response.result.is_some());
-
-            // 不变量：响应从不包含 error 字段
-            prop_assert!(response.error.is_none());
-
-            // 不变量：ID 应保持一致
-            prop_assert_eq!(response.id, id);
-        }
-    }
-
-    #[test]
-    fn proptest_jsonrpc_error_structure(ids in Vec::<Option<i64>>::arbitrary(), codes in Vec::<i64>::arbitrary()) {
-        for (id_opt, code) in ids.into_iter().zip(codes.into_iter().take(100)) {
-            let id = id_opt.map(|i| json!(i));
-            let message = "Test error";
-
-            let response = error(id.clone(), code, message);
-
-            // 不变量：错误响应总是包含 jsonrpc 字段
-            prop_assert_eq!(response.jsonrpc, "2.0");
-
-            // 不变量：错误响应总是包含 error 字段
-            prop_assert!(response.error.is_some());
-
-            // 不变量：错误响应从不包含 result 字段
-            prop_assert!(response.result.is_none());
-
-            // 不变量：错误对象总是包含 code 和 message
-            let error_obj = response.error.unwrap();
-            prop_assert_eq!(error_obj.code, code);
-            prop_assert_eq!(error_obj.message, message);
         }
     }
 }

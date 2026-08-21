@@ -5,7 +5,7 @@
 //! 测试覆盖范围：
 //! - http.rs: HTTP 服务器、请求路由、认证、批量处理
 //! - http_session.rs: Session 管理（create/has/remove/count/过期清理）
-//! - http_sse.rs: SSE 响应构建（单条/批量/格式化）
+//! （http_sse.rs SSE 响应构建已随旧 MCP 引擎收割删除）
 //! - http_helpers.rs: 所有 HTTP 响应辅助函数
 //!
 //! 铁律 16/17：集成测试放 tests/，AAA 三段式，精确断言
@@ -19,8 +19,7 @@ use hyper::StatusCode;
 use hyper::body::Bytes;
 use pks_db::engine::PksDb;
 use pks_db::mcp::http_session::SessionManager;
-use pks_db::mcp::http_sse::{build_sse_response, format_sse_event};
-use pks_db::mcp::server::McpServer;
+// （http_sse 已收割删除；format_sse_event 迁至 http_helpers.rs）
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -333,190 +332,6 @@ mod http_session_tests {
 
         // 同时应该有一些创建失败（返回空字符串）
         // 但由于 cleanup 可能会清理过期 sessions，不精确验证数量
-    }
-}
-
-// ============================================================================
-// http_sse.rs 覆盖率测试
-// ============================================================================
-
-#[cfg(test)]
-mod http_sse_tests {
-    use super::*;
-
-    #[test]
-    fn test_format_sse_event_basic() {
-        // Arrange
-        let event = "message";
-        let data = r#"{"status":"ok"}"#;
-
-        // Act
-        let result = format_sse_event(event, data);
-
-        // Assert
-        assert!(result.contains("event: message"));
-        assert!(result.contains("data: {\"status\":\"ok\"}"));
-        assert!(result.ends_with("\n\n"));
-    }
-
-    #[test]
-    fn test_format_sse_event_empty_event() {
-        // Arrange & Act
-        let result = format_sse_event("", "data");
-
-        // Assert
-        assert!(result.contains("event: "));
-        assert!(result.contains("data: data"));
-    }
-
-    #[test]
-    fn test_format_sse_event_empty_data() {
-        // Arrange & Act
-        let result = format_sse_event("message", "");
-
-        // Assert
-        assert!(result.contains("event: message"));
-        assert!(result.contains("data: "));
-    }
-
-    #[test]
-    fn test_format_sse_event_multiline_data() {
-        // Arrange
-        let data = "line1\nline2\nline3";
-
-        // Act
-        let result = format_sse_event("message", data);
-
-        // Assert
-        assert!(result.contains("event: message"));
-        assert!(result.contains("data: line1"));
-        assert!(result.contains("data: line2"));
-        assert!(result.contains("data: line3"));
-    }
-
-    #[test]
-    fn test_format_sse_event_special_characters() {
-        // Arrange
-        let data = r#"{"text":"Hello \"World\""}"#;
-
-        // Act
-        let result = format_sse_event("message", data);
-
-        // Assert
-        assert!(result.contains("data: {\"text\":\"Hello \\\"World\\\"\"}"));
-    }
-
-    #[test]
-    fn test_format_sse_event_very_long_data() {
-        // Arrange
-        let long_data = "x".repeat(10000);
-
-        // Act
-        let result = format_sse_event("message", &long_data);
-
-        // Assert
-        assert!(result.contains(&format!("data: {}", &long_data[..100])));
-    }
-
-    #[test]
-    fn test_build_sse_response_valid_session() {
-        // Arrange
-        let (db, _temp_dir) = setup_test_db();
-        let server = McpServer::new(db);
-        let sessions = SessionManager::new();
-        let session_id = sessions.create();
-
-        let body_str = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
-
-        // Act
-        let response =
-            build_sse_response(body_str, false, &server, &session_id, &sessions).unwrap();
-
-        // Assert
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(
-            response
-                .headers()
-                .get("Content-Type")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            "text/event-stream"
-        );
-        assert_eq!(
-            response
-                .headers()
-                .get("Mcp-Session-Id")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            session_id
-        );
-    }
-
-    #[test]
-    fn test_build_sse_response_invalid_session_returns_unauthorized() {
-        // Arrange
-        let (db, _temp_dir) = setup_test_db();
-        let server = McpServer::new(db);
-        let fake_session_id = "fake-session-id";
-
-        let body_str = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
-
-        // Act
-        let response = build_sse_response(
-            body_str,
-            false,
-            &server,
-            fake_session_id,
-            &SessionManager::new(),
-        )
-        .unwrap();
-
-        // Assert
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    }
-
-    #[test]
-    fn test_build_sse_response_batch_request() {
-        // Arrange
-        let (db, _temp_dir) = setup_test_db();
-        let server = McpServer::new(db);
-        let sessions = SessionManager::new();
-        let session_id = sessions.create();
-
-        let body_str = r#"[{"jsonrpc":"2.0","method":"tools/list","id":1}]"#;
-
-        // Act
-        let response = build_sse_response(body_str, true, &server, &session_id, &sessions).unwrap();
-
-        // Assert
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(
-            response
-                .headers()
-                .get("Content-Type")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            "text/event-stream"
-        );
-    }
-
-    #[test]
-    fn test_build_sse_response_empty_session_id() {
-        // Arrange
-        let (db, _temp_dir) = setup_test_db();
-        let server = McpServer::new(db);
-
-        let body_str = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
-
-        // Act
-        let response =
-            build_sse_response(body_str, false, &server, "", &SessionManager::new()).unwrap();
-
-        // Assert
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 }
 

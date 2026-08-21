@@ -101,13 +101,10 @@ fn insert_operation_is_audited() {
         "data": {"id": 1, "name": "alice"}
     }));
 
-    // 通过 pks://audit 资源或直接查询审计日志验证
+    // 直接查询审计内置表验证（旧 MCP resources/read pks://audit 引擎已收割删除）
     wait_audit_flush();
-    let resp = srv.handle_raw(
-        r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://audit"}}"#,
-    );
-    assert!(resp.result.is_some());
-    let result_str = serde_json::to_string(&resp.result.unwrap()).unwrap_or_default();
+    let entries = srv.db.executor.audit_manager.query_audit_log(100, None);
+    let result_str = serde_json::to_string(&entries).unwrap_or_default();
     // 审计日志应包含 insert 操作记录
     assert!(result_str.contains("insert"), "审计日志应记录 insert 操作");
 }
@@ -127,10 +124,8 @@ fn delete_operation_is_audited() {
     }));
 
     wait_audit_flush();
-    let resp = srv.handle_raw(
-        r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://audit"}}"#,
-    );
-    let result_str = serde_json::to_string(&resp.result.as_ref().unwrap()).unwrap_or_default();
+    let entries = srv.db.executor.audit_manager.query_audit_log(100, None);
+    let result_str = serde_json::to_string(&entries).unwrap_or_default();
     // 审计日志应包含 delete 操作记录
     assert!(result_str.contains("delete"), "审计日志应记录 delete 操作");
 }
@@ -151,10 +146,8 @@ fn update_operation_is_audited() {
     }));
 
     wait_audit_flush();
-    let resp = srv.handle_raw(
-        r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://audit"}}"#,
-    );
-    let result_str = serde_json::to_string(&resp.result.as_ref().unwrap()).unwrap_or_default();
+    let entries = srv.db.executor.audit_manager.query_audit_log(100, None);
+    let result_str = serde_json::to_string(&entries).unwrap_or_default();
     assert!(result_str.contains("update"), "审计日志应记录 update 操作");
 }
 
@@ -168,10 +161,8 @@ fn audit_log_records_table_name() {
     }));
 
     wait_audit_flush();
-    let resp = srv.handle_raw(
-        r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://audit"}}"#,
-    );
-    let result_str = serde_json::to_string(&resp.result.as_ref().unwrap()).unwrap_or_default();
+    let entries = srv.db.executor.audit_manager.query_audit_log(100, None);
+    let result_str = serde_json::to_string(&entries).unwrap_or_default();
     // 审计日志应包含表名
     assert!(result_str.contains("test"), "审计日志应记录操作的表名");
 }
@@ -193,10 +184,8 @@ fn audit_log_records_success_and_error() {
     }));
 
     wait_audit_flush();
-    let resp = srv.handle_raw(
-        r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pks://audit"}}"#,
-    );
-    let result_str = serde_json::to_string(&resp.result.as_ref().unwrap()).unwrap_or_default();
+    let entries = srv.db.executor.audit_manager.query_audit_log(100, None);
+    let result_str = serde_json::to_string(&entries).unwrap_or_default();
     // 审计日志应同时记录成功和失败
     assert!(
         result_str.contains("success") || result_str.contains("error"),
