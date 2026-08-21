@@ -706,15 +706,14 @@ where
         return Ok(resp);
     }
     let response = match (method.as_str(), path) {
-        // 收割（plan24）：旧自研 MCP 协议引擎已删，/mcp 三臂全部 410 Gone——
-        // MCP 协议端点是 /mcp（rmcp 引擎，含 2025-11-25 旧客户端协商兼容）。
-        // 无开源发布零外部消费者，无需过渡期。
+        // mcp-sdk feature 关闭时 /mcp 无协议引擎（rmcp 不编译），返回 410 Gone；
+        // feature 开启时 /mcp 请求在上方已被 rmcp 旁路截走（不进入本 match）。
         ("POST", "/mcp") | ("GET", "/mcp") | ("DELETE", "/mcp") => json_response(
             StatusCode::GONE,
             &json!({
                 "error": {
                     "code": -32001,
-                    "message": "Gone: 旧自研 MCP 引擎已移除，请使用 /mcp（MCP 2025-11-25/2026-07-28 自动协商）或 /dsqp（原生 DSQP JSON）"
+                    "message": "Gone: MCP 协议引擎未启用（编译时未开启 mcp-sdk feature）；开启后 /mcp 为 MCP 协议端点，/dsqp 为原生 DSQP 端点"
                 }
             }),
         ),
