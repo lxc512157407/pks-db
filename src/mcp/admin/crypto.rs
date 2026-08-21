@@ -278,6 +278,117 @@ pub fn handle_sm9_info() -> BoxRes {
 //  Hex 工具（不引入新依赖）
 // ═══════════════════════════════════════════════════════════
 
+/// PUT /api/crypto/sign — CryptoGuard 签名开关（Dashboard Crypto 页，plan26 0.3）
+///
+/// 请求体：`{ "enabled": true|false }`
+///
+/// 热切换 `DsqpExecutor.crypto_guard` 的 sign_enabled（`set_sign_enabled`）。
+/// crypto-gm 关闭时 crypto_guard 为 `Option<()>` 占位，返回 501。
+/// 注意：签名开关属 plan26 分类学 B 类（危险热调），管理员权限门与变更
+/// 审计随 plan26 1.3/1.4 补齐；本端点先消除前端 404。
+pub async fn handle_sign_toggle<B>(req: Request<B>, server: &crate::mcp::server::McpServer) -> BoxRes
+where
+    B: BodyExt + Send + Unpin,
+{
+    let body = match req.into_body().collect().await {
+        Ok(c) => c.to_bytes(),
+        Err(_) => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err("Body read error"),
+            ))
+        }
+    };
+    let value: serde_json::Value = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(e) => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err(&format!("Invalid JSON: {e}")),
+            ))
+        }
+    };
+    let enabled = match value.get("enabled").and_then(|v| v.as_bool()) {
+        Some(v) => v,
+        None => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err("Field 'enabled' (boolean) is required"),
+            ))
+        }
+    };
+
+    #[cfg(feature = "crypto-gm")]
+    {
+        // 毒化恢复：持锁线程 panic 不该永久锁死配置开关（无数据不变量风险）
+        let mut guard_slot = server
+            .db
+            .executor
+            .crypto_guard
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match guard_slot.as_mut() {
+            Some(guard) => {
+                guard.set_sign_enabled(enabled);
+                let now = guard.is_sign_enabled();
+                Ok(json_response(
+                    StatusCode::OK,
+                    &ok(json!({ "sign_enabled": now })),
+                ))
+            }
+            // guard 未初始化（PKSDB_CRYPTO_GUARD 未开）：开关无宿主，拒绝而非静默吞
+            None => Ok(json_response(
+                StatusCode::CONFLICT,
+                &err("CryptoGuard not initialized (set PKSDB_CRYPTO_GUARD=1 at startup)"),
+            )),
+        }
+    }
+    #[cfg(not(feature = "crypto-gm"))]
+    {
+        let _ = (server, enabled);
+        Ok(json_response(
+            StatusCode::NOT_IMPLEMENTED,
+            &err("crypto-gm feature disabled"),
+        ))
+    }
+}
+
+/// GET /api/crypto/env — 凭据环境变量配置状态（Dashboard Crypto 页，plan26 0.4）
+///
+/// 只读返回各密钥 env **是否已配置**（bool）；绝不回传值。
+/// 覆盖：SM4 密钥 / SM9 主密钥 / SM9 用户 ID / CryptoGuard 开关。
+/// 随 crypto 模块整体 crypto-gm 门控（前端 Crypto 页依赖 /api/crypto，同生共死）。
+pub fn handle_env_status() -> BoxRes {
+    let keys = [
+        ("PKSDB_SM4_KEY", "SM4 record encryption key (64-char hex)"),
+        ("PKSDB_SM9_MASTER_KEY", "SM9 master key (64-char hex)"),
+        ("PKSDB_SM9_USER_ID", "SM9 user identity string"),
+        ("PKSDB_CRYPTO_GUARD", "CryptoGuard enable flag (=1)"),
+    ];
+    let env: Vec<serde_json::Value> = keys
+        .iter()
+        .map(|(k, purpose)| {
+            json!({
+                "key": k,
+                "purpose": purpose,
+                "configured": std::env::var(k).is_ok(),
+            })
+        })
+        .collect();
+    let configured_count = env
+        .iter()
+        .filter(|v| v.get("configured").and_then(|c| c.as_bool()) == Some(true))
+        .count();
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(json!({
+            "env": env,
+            "configured_count": configured_count,
+            "total": keys.len(),
+        })),
+    ))
+}
+
 fn hex_encode(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
 }

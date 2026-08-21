@@ -191,8 +191,8 @@ pub async fn serve_http(
         addr
     );
     eprintln!("  POST /mcp     → AI Agent (MCP protocol)");
-    #[cfg(feature = "mcp-sdk")]
-    eprintln!("  POST /mcp  → AI Agent (MCP protocol, rmcp 3.x engine — Plan24 Spike)");
+    #[cfg(not(feature = "mcp-sdk"))]
+    eprintln!("    (警告: 未开启 mcp-sdk feature，/mcp 返回 410 Gone)");
     eprintln!("  POST /dsqp    → Machine/Microservice (DSQP direct)");
     eprintln!("  POST /sql     → Human/BI Tool (SQL analysis)");
     eprintln!("  GET  /health  → Health check");
@@ -856,6 +856,15 @@ where
                 Ok(not_found_response())
             }
         }
+        // 凭据 env 配置状态（只读 bool，不回传值）。与 crypto 模块同门控：
+        // crypto-gm 关闭时整页端点 404（前端 Crypto 页本就依赖 /api/crypto）
+        #[cfg(feature = "crypto-gm")]
+        ("GET", "/api/crypto/env") => admin::crypto::handle_env_status(),
+        // CryptoGuard 签名开关（B 类热调：权限门/审计随 plan26 1.3/1.4 补齐）
+        #[cfg(feature = "crypto-gm")]
+        ("PUT", "/api/crypto/sign") => {
+            admin::crypto::handle_sign_toggle(req, server).await
+        }
         ("GET", "/api/crypto/sm9") => {
             #[cfg(feature = "crypto-gm")]
             {
@@ -1049,6 +1058,16 @@ where
         }
         // ============================================
         // 冷层块备份 API（需 object-store feature）
+        // 存储分层统计/连接测试（Dashboard StorageTier 页，需 object-store feature）
+        #[cfg(feature = "object-store")]
+        ("GET", "/api/storage/stats") => admin::storage::handle_storage_stats(server),
+        #[cfg(feature = "object-store")]
+        ("POST", "/api/storage/test") => {
+            if !limiter.check(client_addr) {
+                return Ok(rate_limited_response());
+            }
+            admin::storage::handle_storage_test(req, server).await
+        }
         #[cfg(feature = "object-store")]
         ("POST", "/api/backup/table") => {
             if !limiter.check(client_addr) {

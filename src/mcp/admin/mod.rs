@@ -19,6 +19,11 @@ pub mod gpu;
 pub mod import;
 #[cfg(feature = "datafusion-integration")]
 pub mod migration;
+/// 冷层/存储分层管理（stats 无 feature 要求；test 端点内部 object-store 门控）。
+/// 模块级 cfg 与 backup 一致：parse_object_store_config 仅被 test handler 调用，
+/// 关闭 object-store 时整体不编译可避免 dead_code。
+#[cfg(feature = "object-store")]
+pub mod storage;
 pub mod system;
 #[cfg(feature = "vector-search")]
 pub mod transql;
