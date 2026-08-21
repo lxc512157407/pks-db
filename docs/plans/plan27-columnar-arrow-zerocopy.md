@@ -108,6 +108,28 @@ U64→I64 列（FieldType::I64 遇 `ChunkColumn::U64`）维持现状越界转 nu
 4. columnar→Arrow 单项 <10ms（SF=1.0，60 万行，同口径复测）；
 5. gap_analysis 性能章节更新实测数字。
 
+### ✅ 验收执行记录（2026-08-21 实施，commit 见提交信息）
+
+| 标准 | 结果 | 实测 |
+|:---|:---|:---|
+| 1 check 零错误 | ✅ | `cargo check --lib --features sql-full` Finished 干净 |
+| 2 对拍单测 | ✅ 7/7 | `tests/arrow_conv_zerocopy_parity.rs`：六变体 + null/空串/全 null/单行/无效 UTF-8 回落/缺列/Compact/列序 |
+| 3 值级一致 | ✅ 22/22 | 含 Q17 V1/V2/V3 与 P1/P2/P3 探针全对 |
+| 4 单项 <10ms | ⚠️ 部分 | 无 Decimal 表（part 2 万行 9 列）**1.0ms** ✓；lineitem 60 万行全列 **57.9ms**——剩余税=Decimal 字符串 parse（b3f6ad21 遗留形态，须 `ChunkColumn::I128` 二进制化消灭，另立项）+ UTF-8 安全校验（avoid-unsafe 的有意取舍） |
+| 5 gap_analysis 更新 | ✅ | 见 bench 报告 |
+
+**性能结果（TPCH_DIFF 计时，SF=1）**：PKS 中位 100ms → **68.7ms**（-30%），
+均值 107.7ms；地板中位 5.7ms。转换税探针：`scan_columns 131.5ms + into_record_batch 57.9ms`
+（改造前单项 80ms → 57.9ms，-27%）。
+
+**实施中额外抓到 1 个真 bug（对拍测试的价值）**：`NullBuffer::from(Vec<bool>)` 的 validity
+语义与 `ChunkColumn.nulls` 相反（前者 true=有效、后者 true=null）——若未对拍，
+null 反转会静默产出错误数据（整列 null/非 null 颠倒）。4 处 helper 均已取反修复。
+
+**Decimal parse 零分配重写**（W4 内）：`parse_decimal_to_i128` 由"每次 parse 分配
+1-2 个中间 String"改为手写逐字节累加（checked 防溢出，非数字→None 语义与旧
+from_str_radix 一致；补零/截断/空串/负号分支数学等价）。
+
 ## 7. 预估
 
 纯适配层改造，5 个 wave 均可独立验证：**2-3 天**（含基准与文档）。

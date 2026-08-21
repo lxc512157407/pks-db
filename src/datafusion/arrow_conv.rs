@@ -6,13 +6,14 @@
 //! 设计：ColumnValue/CompactValue 与 Arrow 类型一一对应，按 `EntityDef` 字段类型选 builder。
 
 use crate::entity::{EntityDef, FieldDef, FieldType};
-use crate::storage::pks_backend::{CompactValue, Row};
+use crate::storage::pks_backend::{ChunkColumn, CompactValue, Row};
 use datafusion::arrow::array::{
-    Array, ArrayRef, BinaryArray, BooleanArray, Date32Array, Decimal128Array, Float64Array,
-    Int64Array, StringArray, TimestampSecondArray,
+    Array, ArrayDataBuilder, ArrayRef, BinaryArray, BooleanArray, Decimal128Array, Float64Array,
+    Int64Array, StringArray, make_array,
 };
+use datafusion::arrow::buffer::{BooleanBuffer, Buffer, NullBuffer};
 use datafusion::arrow::datatypes::{DataType, Field, Fields, Schema, SchemaRef};
-use datafusion::arrow::error::{ArrowError, Result as ArrowResult};
+use datafusion::arrow::error::Result as ArrowResult;
 use datafusion::arrow::record_batch::RecordBatch;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -113,6 +114,225 @@ pub fn columnar_chunk_to_record_batch(
         .collect();
 
     RecordBatch::try_new(fields_to_schema(fields), columns)
+}
+
+/// 消费型零拷贝转换：`ColumnarChunk`（所有权移交）→ `RecordBatch`（plan27 W1）。
+///
+/// 与 [`columnar_chunk_to_record_batch`] 逐值等价（单测对拍保证），区别在列数据走
+/// Arrow `Buffer::from_vec` 所有权移交——Vec 的堆分配直接成为 Arrow buffer，
+/// 消灭中间 `Vec<Option<T>>` 与二次拷贝：
+/// - 数值族（I64/F64/Timestamp）：values 零拷贝移交 + nulls 位打包；
+/// - VarStr → StringArray：bytes 缓冲移交 + offsets 单遍 u32→i32（预检整块 UTF-8，
+///   无效则该列回落借用版逐值路径，保持"坏值→null"旧语义）；
+/// - Bool：一次位打包；
+/// - Decimal(VarStr)：单遍切片直解 i128 + 位打包（null/坏 UTF-8/parse 失败均 → null，
+///   与借用版一致）。
+///
+/// 不可移交的组合（Compact 回退列 / FieldType 与 ChunkColumn 类型不匹配 /
+/// chunk 缺列）逐列回落 [`build_column_from_chunk`] / [`build_column`] 借用路径。
+/// 调用方须在转换后不再使用 chunk（消费语义）；fields 中同名列重复属
+/// EntityDef 层已排除的非法输入，本函数按"第二次出现视为缺列"处理。
+pub fn columnar_chunk_into_record_batch(
+    chunk: crate::storage::pks_backend::ColumnarChunk,
+    fields: &[FieldDef],
+) -> ArrowResult<RecordBatch> {
+    let n = chunk.num_rows();
+    if n == 0 {
+        return Ok(RecordBatch::new_empty(fields_to_schema(fields)));
+    }
+    // 名 → chunk 列下标；列包成 Option 供逐列 take（消费后置 None）
+    let mut col_index: HashMap<&str, usize> = HashMap::with_capacity(chunk.field_names.len());
+    for (i, name) in chunk.field_names.iter().enumerate() {
+        col_index.insert(name.as_str(), i);
+    }
+    let mut columns: Vec<Option<crate::storage::pks_backend::ChunkColumn>> =
+        chunk.columns.into_iter().map(Some).collect();
+
+    let out_cols: Vec<ArrayRef> = fields
+        .iter()
+        .filter(|f| !f.hidden)
+        .map(|f| {
+            let taken = col_index
+                .get(f.name.as_str())
+                .copied()
+                .and_then(|ci| columns[ci].take());
+            match (&f.field_type, taken) {
+                (FieldType::I64 | FieldType::Serial, Some(ChunkColumn::I64 { values, nulls })) => {
+                    primitive_i64_from_parts(DataType::Int64, values, nulls)
+                }
+                (
+                    FieldType::Timestamp,
+                    Some(ChunkColumn::I64 { values, nulls }),
+                ) => primitive_i64_from_parts(
+                    DataType::Timestamp(datafusion::arrow::datatypes::TimeUnit::Second, None),
+                    values,
+                    nulls,
+                ),
+                (FieldType::Date, Some(ChunkColumn::I64 { values, nulls })) => {
+                    // i64→i32 必须重表示（非零拷贝），但单遍转换仍省中间 Option 层
+                    let vals: Vec<i32> = values.into_iter().map(|x| x as i32).collect();
+                    primitive_i32_from_parts(DataType::Date32, vals, nulls)
+                }
+                (FieldType::F64, Some(ChunkColumn::F64 { values, nulls })) => {
+                    primitive_f64_from_parts(DataType::Float64, values, nulls)
+                }
+                (FieldType::Bool, Some(ChunkColumn::Bool { values, nulls })) => {
+                    boolean_from_parts(values, nulls)
+                }
+                (
+                    FieldType::String | FieldType::Json | FieldType::Enum { .. },
+                    Some(ChunkColumn::VarStr {
+                        bytes,
+                        offsets,
+                        nulls,
+                    }),
+                ) => {
+                    if std::str::from_utf8(&bytes).is_ok() {
+                        utf8_from_parts(bytes, offsets, nulls)
+                    } else {
+                        // 整块含无效 UTF-8：回落借用版逐值路径（坏值→null 旧语义）
+                        let col = ChunkColumn::VarStr {
+                            bytes,
+                            offsets,
+                            nulls,
+                        };
+                        Ok(build_column_from_chunk(&f.field_type, &col))
+                    }
+                }
+                (
+                    FieldType::Decimal { precision, scale },
+                    Some(ChunkColumn::VarStr {
+                        bytes,
+                        offsets,
+                        nulls,
+                    }),
+                ) => decimal_from_parts(bytes, offsets, nulls, *precision, *scale as i8),
+                // 类型不匹配（如 I64 字段遇 U64/Compact 列）：借用回落，语义与旧路径一致
+                (ft, Some(other)) => Ok(build_column_from_chunk(ft, &other)),
+                // chunk 缺此列 → 全 null（与借用版 field_names 缺失语义一致）
+                (_, None) => {
+                    let nulls: Vec<Option<&CompactValue>> = vec![None; n];
+                    Ok(build_column(&f.field_type, &nulls))
+                }
+            }
+        })
+        .collect::<ArrowResult<Vec<_>>>()?;
+
+    RecordBatch::try_new(fields_to_schema(fields), out_cols)
+}
+
+/// 基础类型列（Int64/Float64/Date32/Timestamp…）零拷贝组装（plan27 W2）。
+///
+/// `values` 经 `Buffer::from_vec` 移交（Vec 堆分配直接成为 Arrow buffer）；
+/// `nulls` 全 false 时省略 validity buffer（Arrow 无 null 语义）。
+/// 注：arrow 门面未转出 `ArrowNativeType` trait，故按用到的具体类型
+/// （i64/i32/f64）各写一个薄封装，共享本组装逻辑。
+fn primitive_data_builder(
+    dt: DataType,
+    len: usize,
+    values_buf: Buffer,
+    nulls: Vec<bool>,
+) -> ArrowResult<ArrayRef> {
+    let mut b = ArrayDataBuilder::new(dt).len(len).add_buffer(values_buf);
+    if nulls.iter().any(|&x| x) {
+        // ChunkColumn.nulls：true = NULL；Arrow validity：true = 有效 → 取反
+        let validity: Vec<bool> = nulls.iter().map(|x| !x).collect();
+        b = b.nulls(Some(NullBuffer::from(validity)));
+    }
+    Ok(make_array(b.build()?))
+}
+
+fn primitive_i64_from_parts(dt: DataType, values: Vec<i64>, nulls: Vec<bool>) -> ArrowResult<ArrayRef> {
+    primitive_data_builder(dt, values.len(), Buffer::from_vec(values), nulls)
+}
+
+fn primitive_i32_from_parts(dt: DataType, values: Vec<i32>, nulls: Vec<bool>) -> ArrowResult<ArrayRef> {
+    primitive_data_builder(dt, values.len(), Buffer::from_vec(values), nulls)
+}
+
+fn primitive_f64_from_parts(dt: DataType, values: Vec<f64>, nulls: Vec<bool>) -> ArrowResult<ArrayRef> {
+    primitive_data_builder(dt, values.len(), Buffer::from_vec(values), nulls)
+}
+
+/// 布尔列一次位打包（plan27 W4）。
+fn boolean_from_parts(values: Vec<bool>, nulls: Vec<bool>) -> ArrowResult<ArrayRef> {
+    let bits = BooleanBuffer::from(values);
+    let mut b = ArrayDataBuilder::new(DataType::Boolean)
+        .len(bits.len())
+        .add_buffer(bits.into_inner());
+    if nulls.iter().any(|&x| x) {
+        // 语义反转同 primitive_data_builder（nulls: true=NULL → validity: true=有效）
+        let validity: Vec<bool> = nulls.iter().map(|x| !x).collect();
+        b = b.nulls(Some(NullBuffer::from(validity)));
+    }
+    Ok(make_array(b.build()?))
+}
+
+/// VarStr → Utf8 `StringArray` 结构零拷贝（plan27 W3）。
+///
+/// `bytes` 缓冲整体移交；offsets 单遍 u32→i32（N+1 个元素，纳秒级）；
+/// 调用方须先预检 bytes 整体 UTF-8 有效。`build()` 的 `validate_data()`
+/// 自带 offsets 单调性与 UTF-8 复检（safe 路径，无 unsafe）。
+fn utf8_from_parts(bytes: Vec<u8>, offsets: Vec<u32>, nulls: Vec<bool>) -> ArrowResult<ArrayRef> {
+    debug_assert!(
+        bytes.len() <= i32::MAX as usize,
+        "chunk 级 VarStr bytes 超出 i32 偏移域（应由分块保证）"
+    );
+    let offs: Vec<i32> = offsets.into_iter().map(|o| o as i32).collect();
+    let mut b = ArrayDataBuilder::new(DataType::Utf8)
+        .len(nulls.len())
+        .add_buffer(Buffer::from_vec(offs))
+        .add_buffer(Buffer::from_vec(bytes));
+    if nulls.iter().any(|&x| x) {
+        // 语义反转（nulls: true=NULL → validity: true=有效）
+        let validity: Vec<bool> = nulls.iter().map(|x| !x).collect();
+        b = b.nulls(Some(NullBuffer::from(validity)));
+    }
+    Ok(make_array(b.build()?))
+}
+
+/// VarStr → `Decimal128Array` 单遍直解（plan27 W4）。
+///
+/// null / 无效 UTF-8 / parse 失败均产 null（与借用版逐值语义一致）；
+/// i128 值经 `Buffer::from_vec` 移交。类型声明携带 FieldType 的 p/s。
+fn decimal_from_parts(
+    bytes: Vec<u8>,
+    offsets: Vec<u32>,
+    nulls: Vec<bool>,
+    precision: u8,
+    scale: i8,
+) -> ArrowResult<ArrayRef> {
+    let mut values: Vec<i128> = Vec::with_capacity(nulls.len());
+    let mut out_nulls: Vec<bool> = Vec::with_capacity(nulls.len());
+    for i in 0..nulls.len() {
+        let parsed = if nulls[i] {
+            None
+        } else {
+            let (s, e) = (offsets[i] as usize, offsets[i + 1] as usize);
+            std::str::from_utf8(&bytes[s..e])
+                .ok()
+                .and_then(|txt| parse_decimal_to_i128(txt, scale.max(0) as u8))
+        };
+        match parsed {
+            Some(v) => {
+                values.push(v);
+                out_nulls.push(false);
+            }
+            None => {
+                values.push(0);
+                out_nulls.push(true);
+            }
+        }
+    }
+    let mut b = ArrayDataBuilder::new(DataType::Decimal128(precision, scale))
+        .len(values.len())
+        .add_buffer(Buffer::from_vec(values));
+    if out_nulls.iter().any(|&x| x) {
+        // out_nulls: true=无效 → validity: true=有效（取反）
+        let validity: Vec<bool> = out_nulls.iter().map(|x| !x).collect();
+        b = b.nulls(Some(NullBuffer::from(validity)));
+    }
+    Ok(make_array(b.build()?))
 }
 
 /// 单列 typed 载体 → Arrow 数组。
@@ -277,6 +497,10 @@ pub fn rows_to_record_batch(rows: &[Row], fields: &[FieldDef]) -> ArrowResult<Re
 /// - 小数位不足 scale → 右补 0
 /// - 小数位超出 scale → 截断（TPC-H / 金融数据正常使用不会触发）
 /// - 解析失败 → None（写入 Arrow null）
+///
+/// plan27 W4：手写逐字节累加（零 String 分配）。旧实现为每次 parse 分配
+/// 1-2 个中间 String（to_string + repeat），lineitem 4 个 Decimal 列 × 60 万行
+/// = 240 万次分配，是转换税大头。
 fn parse_decimal_to_i128(s: &str, scale: u8) -> Option<i128> {
     let s = s.trim();
     if s.is_empty() {
@@ -296,29 +520,29 @@ fn parse_decimal_to_i128(s: &str, scale: u8) -> Option<i128> {
     if int_part.is_empty() && frac_part.is_empty() {
         return None;
     }
-    // 整数部分（空则视为 0）
-    let int_val: i128 = if int_part.is_empty() {
-        0
-    } else {
-        i128::from_str_radix(int_part, 10).ok()?
-    };
-    // 小数部分：补齐或截断到 scale 位
+    // 逐字节累加（checked 防溢出；非数字 → None，与旧 from_str_radix 语义一致）
+    let mut int_val: i128 = 0;
+    for b in int_part.bytes() {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        int_val = int_val.checked_mul(10)?.checked_add((b - b'0') as i128)?;
+    }
     let scale = scale as usize;
-    let frac_padded: String = if frac_part.len() >= scale {
-        frac_part[..scale].to_string()
-    } else {
-        let mut p = frac_part.to_string();
-        p.push_str(&"0".repeat(scale - frac_part.len()));
-        p
-    };
-    // 合并：int_val * 10^scale + frac_val
-    let frac_val: i128 = if frac_padded.is_empty() {
-        0
-    } else {
-        i128::from_str_radix(&frac_padded, 10).ok()?
-    };
-    let multiplier = 10i128.pow(frac_padded.len() as u32);
-    Some(sign * (int_val * multiplier + frac_val))
+    // 小数部分截断到 scale 位；不足则右补 0（frac_val 左移补位）
+    let mut frac_val: i128 = 0;
+    for b in frac_part.bytes().take(scale) {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        frac_val = frac_val.checked_mul(10)?.checked_add((b - b'0') as i128)?;
+    }
+    let frac_len = frac_part.len().min(scale);
+    let shift = scale - frac_len;
+    Some(
+        sign * (int_val.checked_mul(10i128.pow(scale as u32))?
+            + frac_val.checked_mul(10i128.pow(shift as u32))?),
+    )
 }
 
 /// 将 i128 unscaled integer 按 scale 还原为可读十进制字符串。

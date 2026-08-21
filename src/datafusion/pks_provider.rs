@@ -7,7 +7,7 @@
 //! 本 provider 收 RecordBatch → 转 PKS 行 → storage.insert_many）。
 
 use crate::datafusion::arrow_conv::{
-    columnar_chunk_to_record_batch, entity_to_arrow_schema, fields_to_schema,
+    columnar_chunk_into_record_batch, entity_to_arrow_schema, fields_to_schema,
     record_batches_to_pk_rows, rows_to_record_batch,
 };
 use crate::entity::{EntityDef, FieldDef, FieldType};
@@ -172,11 +172,12 @@ impl TableProvider for PksTableProvider {
                 DataFusionError::External(format!("PKS scan_columns failed: {e}").into())
             })?;
         let mut batches = Vec::with_capacity(chunks.len());
-        for chunk in &chunks {
+        for chunk in chunks {
             if chunk.num_rows() == 0 {
                 continue;
             }
-            let batch = columnar_chunk_to_record_batch(chunk, target_fields).map_err(|e| {
+            // plan27：消费型零拷贝转换（Buffer::from_vec 移交，chunk 转换后即弃）
+            let batch = columnar_chunk_into_record_batch(chunk, target_fields).map_err(|e| {
                 DataFusionError::External(format!("Arrow conversion failed: {e}").into())
             })?;
             batches.push(batch);

@@ -29,6 +29,8 @@ ALLOW_PATTERNS=(
     'README.en.md'
     'CHANGELOG.md'
     'CONTRIBUTING.md'
+    # CONTRIBUTING.en.md — plan25 B2-5 交付的英文贡献指南，与中文版互链（见 docs/plans/plan25.md）
+    'CONTRIBUTING.en.md'
     # AGENTS.md — ZCode/AI agent 项目指令文件（等同 CONTRIBUTING，自动加载）
     'AGENTS.md'
     'LICENSE'

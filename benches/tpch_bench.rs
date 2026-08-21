@@ -1975,6 +1975,36 @@ fn run_tpch_diff() {
     ));
     println!("  ✓ PKS 加载完成\n");
 
+    // plan27 验收探针：columnar→Arrow 转换单项计时（绕过 DataFusion 执行器，
+    // 直测 scan_columns + 消费型零拷贝转换；lineitem 为最大表、Q1 热点）。
+    {
+        let entity = lineitem_entity();
+        let names: Vec<String> = entity.fields.iter().map(|f| f.name.clone()).collect();
+        let storage = db.storage();
+        let t0 = Instant::now();
+        let chunks = storage
+            .scan_columns("lineitem", &names)
+            .expect("scan_columns");
+        let t1 = Instant::now();
+        let mut n = 0usize;
+        for chunk in chunks {
+            if chunk.num_rows() == 0 {
+                continue;
+            }
+            let batch =
+                pks_db::datafusion::arrow_conv::columnar_chunk_into_record_batch(chunk, &entity.fields)
+                    .expect("转换");
+            n += batch.num_rows();
+        }
+        let t2 = Instant::now();
+        println!(
+            "  ▶ 转换税探针（lineitem {} 行全列）：scan_columns {:.1}ms + into_record_batch {:.1}ms",
+            n,
+            (t1 - t0).as_secs_f64() * 1000.0,
+            (t2 - t1).as_secs_f64() * 1000.0,
+        );
+    }
+
     // ── 地板侧：同数据注册 MemTable（与 run_datafusion_floor 相同映射）──
     let fctx = SessionContext::new();
     let entities = [
@@ -2010,7 +2040,10 @@ fn run_tpch_diff() {
     let mut n_match = 0usize;
     let mut mismatches: Vec<(String, String)> = Vec::new();
     println!("▶ 22 查询双路执行与逐格比对...");
+    let mut pks_times: Vec<f64> = Vec::new();
+    let mut floor_times: Vec<f64> = Vec::new();
     for (label, sql) in TPCH_QUERIES {
+        let t0 = Instant::now();
         let pks_batches = match rt.block_on(pks_ctx.sql(sql)) {
             Ok(b) => b,
             Err(e) => {
@@ -2019,6 +2052,7 @@ fn run_tpch_diff() {
                 continue;
             }
         };
+        let pks_ms = t0.elapsed().as_secs_f64() * 1000.0;
         let floor_df = match rt.block_on(fctx.sql(sql)) {
             Ok(df) => df,
             Err(e) => {
@@ -2027,6 +2061,7 @@ fn run_tpch_diff() {
                 continue;
             }
         };
+        let t1 = Instant::now();
         let floor_batches = match rt.block_on(floor_df.collect()) {
             Ok(b) => b,
             Err(e) => {
@@ -2034,18 +2069,35 @@ fn run_tpch_diff() {
                 continue;
             }
         };
+        let floor_ms = t1.elapsed().as_secs_f64() * 1000.0;
+        pks_times.push(pks_ms);
+        floor_times.push(floor_ms);
         let ma = batches_to_sorted_matrix(&pks_batches);
         let mb = batches_to_sorted_matrix(&floor_batches);
         match diff_matrices(&ma, &mb) {
             None => {
                 n_match += 1;
-                println!("  {label} ✓ {} 行值全一致", ma.len());
+                println!(
+                    "  {label} ✓ {} 行值全一致（PKS {pks_ms:.1}ms / 地板 {floor_ms:.1}ms）",
+                    ma.len()
+                );
             }
             Some(desc) => {
                 mismatches.push((label.to_string(), desc.clone()));
                 println!("  {label} ✗ DIFF: {}", &desc[..desc.len().min(110)]);
             }
         }
+    }
+    if !pks_times.is_empty() {
+        pks_times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        floor_times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        println!(
+            "  ▶ 性能对照（22 查询）：PKS 中位 {:.1}ms（均值 {:.1}ms）；地板中位 {:.1}ms（均值 {:.1}ms）",
+            pks_times[pks_times.len() / 2],
+            pks_times.iter().sum::<f64>() / pks_times.len() as f64,
+            floor_times[floor_times.len() / 2],
+            floor_times.iter().sum::<f64>() / floor_times.len() as f64,
+        );
     }
 
     // Q17 专项二分：三个变体定位差异来源。
