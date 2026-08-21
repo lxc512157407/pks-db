@@ -14,10 +14,21 @@
 use std::collections::HashMap;
 
 use pks_db::PksDb;
+use pks_db::auth::Principal;
+use pks_db::auth::principal_context::scope_with_auth_sync;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
 use pks_db::storage::saga::SagaStep;
 use serde_json::{Value, json};
+
+/// F1 后 RBAC fail-closed（public 仅 Select），DML/DDL 统一以超管身份执行
+/// （与 tests/dsqp_metamorphic.rs 同模式）。
+fn exec_as_admin<F, R>(f: F) -> R
+where
+    F: FnOnce() -> R,
+{
+    scope_with_auth_sync(Some(Principal::super_admin("saga-test")), None, f)
+}
 
 // ============================================================================
 // 测试 fixture
@@ -66,7 +77,7 @@ fn make_db() -> PksDb {
         ],
         ..Default::default()
     };
-    db.create_table(entity).expect("create table");
+    exec_as_admin(|| db.create_table(entity)).expect("create table");
     db
 }
 
@@ -128,10 +139,12 @@ fn saga_req(steps: Vec<SagaStep>, compensations: HashMap<String, SagaStep>) -> D
 
 /// 查询 users 全表
 fn select_all(db: &PksDb) -> Vec<HashMap<String, Value>> {
-    db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "users".into(),
-        ..Default::default()
+    exec_as_admin(|| {
+        db.execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".into(),
+            ..Default::default()
+        })
     })
     .expect("select failed")
     .data
@@ -139,11 +152,13 @@ fn select_all(db: &PksDb) -> Vec<HashMap<String, Value>> {
 
 /// 通过 DsqpRequest 直接插入种子数据
 fn seed_insert(db: &PksDb, id: i64, name: &str, age: i64) {
-    db.execute(&DsqpRequest {
-        operation: DsqpOperation::Insert,
-        table: "users".into(),
-        data: json!({"id": id, "name": name, "age": age}),
-        ..Default::default()
+    exec_as_admin(|| {
+        db.execute(&DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "users".into(),
+            data: json!({"id": id, "name": name, "age": age}),
+            ..Default::default()
+        })
     })
     .expect("seed insert failed");
 }
@@ -157,7 +172,7 @@ fn seed_insert(db: &PksDb, id: i64, name: &str, age: i64) {
 fn saga_empty_steps_returns_validation_error() {
     let db = make_db();
     let req = saga_req(vec![], HashMap::new());
-    let err = db.execute(&req).expect_err("空步骤应返回错误");
+    let err = exec_as_admin(|| db.execute(&req)).expect_err("空步骤应返回错误");
     assert!(
         err.to_string().contains("不能为空"),
         "unexpected error: {}",
@@ -173,7 +188,7 @@ fn saga_exceeds_step_limit_returns_batch_error() {
         .map(|i| insert_step(&format!("s{}", i), i, "x", 1))
         .collect();
     let req = saga_req(steps, HashMap::new());
-    let resp = db.execute(&req).expect("超限应返回 Ok(error response)");
+    let resp = exec_as_admin(|| db.execute(&req)).expect("超限应返回 Ok(error response)");
     assert_eq!(resp.status, "error", "status 应为 error");
     assert_eq!(
         resp.error_code,
@@ -194,7 +209,7 @@ fn saga_all_steps_succeed() {
         ],
         HashMap::new(),
     );
-    let resp = db.execute(&req).expect("saga 应成功");
+    let resp = exec_as_admin(|| db.execute(&req)).expect("saga 应成功");
     assert_eq!(resp.status, "success", "status 应为 success");
     assert_eq!(resp.data.len(), 1, "应返回 1 行汇总");
     let row = &resp.data[0];
@@ -233,8 +248,7 @@ fn saga_failure_triggers_user_compensation() {
         ],
         HashMap::from([("s1".to_string(), comp1), ("s2".to_string(), comp2)]),
     );
-    let resp = db
-        .execute(&req)
+    let resp = exec_as_admin(|| db.execute(&req))
         .expect("saga 失败应返回 Ok(error response)");
     assert_eq!(resp.status, "error", "status 应为 error");
     let row = &resp.data[0];
@@ -254,8 +268,7 @@ fn saga_failure_no_compensation_skips() {
         vec![insert_step("s1", 1, "Alice", 30), failing_step("s2")],
         HashMap::new(),
     );
-    let resp = db
-        .execute(&req)
+    let resp = exec_as_admin(|| db.execute(&req))
         .expect("saga 失败应返回 Ok(error response)");
     assert_eq!(resp.status, "error");
     let row = &resp.data[0];
@@ -281,7 +294,7 @@ fn saga_update_snapshot_compensation_restores_original() {
         HashMap::from([("id".into(), json!(1))]),
     );
     let req = saga_req(vec![update_step, failing_step("s2")], HashMap::new());
-    let resp = db.execute(&req).expect("saga 失败");
+    let resp = exec_as_admin(|| db.execute(&req)).expect("saga 失败");
     assert_eq!(resp.status, "error");
     let row = &resp.data[0];
     assert_eq!(
@@ -313,7 +326,7 @@ fn saga_delete_snapshot_compensation_restores_original() {
         HashMap::from([("id".into(), json!(1))]),
     );
     let req = saga_req(vec![delete_step, failing_step("s2")], HashMap::new());
-    let resp = db.execute(&req).expect("saga 失败");
+    let resp = exec_as_admin(|| db.execute(&req)).expect("saga 失败");
     assert_eq!(resp.status, "error");
     let row = &resp.data[0];
     assert_eq!(row.get("compensated"), Some(&json!(true)));
@@ -336,7 +349,7 @@ fn saga_unknown_operation_returns_error() {
         HashMap::new(),
     );
     let req = saga_req(vec![bad_step], HashMap::new());
-    let err = db.execute(&req).expect_err("未知操作应返回错误");
+    let err = exec_as_admin(|| db.execute(&req)).expect_err("未知操作应返回错误");
     // parse_operation 委托 DsqpOperation::from_str，未知操作返回 ValidationError
     let msg = err.to_string();
     assert!(
@@ -357,11 +370,11 @@ fn saga_completed_allows_subsequent_saga() {
     let db = make_db();
     // 第一次 saga
     let req1 = saga_req(vec![insert_step("s1", 1, "Alice", 30)], HashMap::new());
-    let resp1 = db.execute(&req1).expect("第一次 saga 应成功");
+    let resp1 = exec_as_admin(|| db.execute(&req1)).expect("第一次 saga 应成功");
     assert_eq!(resp1.status, "success");
     // 第二次 saga（同一 db 实例，同一 journal 文件）
     let req2 = saga_req(vec![insert_step("s2", 2, "Bob", 25)], HashMap::new());
-    let resp2 = db.execute(&req2).expect("第二次 saga 不应被阻塞");
+    let resp2 = exec_as_admin(|| db.execute(&req2)).expect("第二次 saga 不应被阻塞");
     assert_eq!(resp2.status, "success", "前次已完成，不应阻塞后续");
     // 验证两次 saga 的数据都在
     let rows = select_all(&db);

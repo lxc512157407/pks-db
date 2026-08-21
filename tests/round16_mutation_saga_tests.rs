@@ -7,10 +7,21 @@ use std::collections::HashMap;
 use serde_json::json;
 
 use pks_db::PksDb;
+use pks_db::auth::Principal;
+use pks_db::auth::principal_context::scope_with_auth_sync;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
 #[allow(unused_imports)]
 use pks_db::storage::pks_backend::StorageBackend;
+
+/// F1 后 RBAC fail-closed（public 仅 Select），DML/DDL 统一以超管身份执行
+/// （与 tests/dsqp_metamorphic.rs 同模式）。
+fn exec_as_admin<F, R>(f: F) -> R
+where
+    F: FnOnce() -> R,
+{
+    scope_with_auth_sync(Some(Principal::super_admin("saga-test")), None, f)
+}
 
 // ============================================================================
 // Test Fixtures
@@ -44,7 +55,7 @@ fn make_db() -> PksDb {
         ],
         ..Default::default()
     };
-    db.create_table(entity).expect("create table 应成功");
+    exec_as_admin(|| db.create_table(entity)).expect("create table 应成功");
     db
 }
 
@@ -58,16 +69,16 @@ fn mutation_saga_failure_triggers_compensation() {
     let db = make_db();
 
     // 先插入一条数据
-    db.execute(&DsqpRequest {
+    exec_as_admin(|| db.execute(&DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".to_string(),
         data: json!({"id": 1, "name": "alice", "age": 30}),
         ..Default::default()
-    })
+    }))
     .expect("插入应成功");
 
     // saga：第一步成功，第二步失败
-    let resp = db.execute(&DsqpRequest {
+    let resp = exec_as_admin(|| db.execute(&DsqpRequest {
         operation: DsqpOperation::Saga,
         table: "users".to_string(),
         steps: vec![
@@ -91,7 +102,7 @@ fn mutation_saga_failure_triggers_compensation() {
             },
         ],
         ..Default::default()
-    });
+    }));
 
     // 应该返回错误或包含补偿信息
     match resp {
@@ -109,13 +120,13 @@ fn mutation_saga_failure_triggers_compensation() {
     }
 
     // 验证数据是否被正确补偿（回滚到原始状态）
-    let select_resp = db
+    let select_resp = exec_as_admin(|| db
         .execute(&DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".to_string(),
             filters: HashMap::from([("id".to_string(), json!(1))]),
             ..Default::default()
-        })
+        }))
         .expect("查询应成功");
 
     // 数据应该回滚到原始状态（name = "alice"）
@@ -131,7 +142,7 @@ fn mutation_saga_all_success() {
     let db = make_db();
 
     // 使用唯一id避免测试间干扰
-    let resp = db.execute(&DsqpRequest {
+    let resp = exec_as_admin(|| db.execute(&DsqpRequest {
         operation: DsqpOperation::Saga,
         table: "users".to_string(),
         steps: vec![pks_db::storage::saga::SagaStep {
@@ -148,7 +159,7 @@ fn mutation_saga_all_success() {
             query_text: None,
         }],
         ..Default::default()
-    });
+}));
 
     // saga 可能因共享 journal 返回 TransactionError（未完成 saga），这是测试环境限制
     // 关键不变量：不应 panic，且要么成功要么返回明确的错误
@@ -170,12 +181,12 @@ fn mutation_saga_all_success() {
 fn mutation_saga_empty_steps() {
     let db = make_db();
 
-    let resp = db.execute(&DsqpRequest {
+    let resp = exec_as_admin(|| db.execute(&DsqpRequest {
         operation: DsqpOperation::Saga,
         table: "users".to_string(),
         steps: vec![],
         ..Default::default()
-    });
+}));
 
     // 空步骤应该返回错误
     assert!(resp.is_err(), "saga 空步骤应该返回错误");
@@ -198,12 +209,12 @@ fn mutation_saga_too_many_steps() {
         })
         .collect();
 
-    let resp = db.execute(&DsqpRequest {
+    let resp = exec_as_admin(|| db.execute(&DsqpRequest {
         operation: DsqpOperation::Saga,
         table: "users".to_string(),
         steps,
         ..Default::default()
-    });
+}));
 
     // 应该返回错误
     match resp {
@@ -227,7 +238,7 @@ fn mutation_saga_step_order() {
     let db = make_db();
 
     // 使用唯一id避免测试间干扰
-    let resp = db.execute(&DsqpRequest {
+    let resp = exec_as_admin(|| db.execute(&DsqpRequest {
         operation: DsqpOperation::Saga,
         table: "users".to_string(),
         steps: vec![
@@ -257,28 +268,28 @@ fn mutation_saga_step_order() {
             },
         ],
         ..Default::default()
-    });
+}));
 
     assert!(resp.is_ok(), "saga 应该成功");
 
     // 验证两条数据都存在（用唯一id查询）
-    let select1 = db
+    let select1 = exec_as_admin(|| db
         .execute(&DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".to_string(),
             filters: HashMap::from([("id".to_string(), json!(88801))]),
             ..Default::default()
-        })
+        }))
         .expect("查询 step1 应成功");
     assert_eq!(select1.total, Some(1), "step1 数据应存在");
 
-    let select2 = db
+    let select2 = exec_as_admin(|| db
         .execute(&DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".to_string(),
             filters: HashMap::from([("id".to_string(), json!(88802))]),
             ..Default::default()
-        })
+        }))
         .expect("查询 step2 应成功");
     assert_eq!(select2.total, Some(1), "step2 数据应存在");
 }

@@ -11,11 +11,22 @@
 //! - 边界条件和错误处理
 
 use pks_db::PksDb;
+use pks_db::auth::Principal;
+use pks_db::auth::principal_context::scope_with_auth_sync;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::saga::{SagaStep, SagaStepResult};
 use serde_json::json;
 use std::collections::HashMap;
+
+/// F1 后 RBAC fail-closed（public 仅 Select），DML/DDL 统一以超管身份执行
+/// （与 tests/dsqp_metamorphic.rs 同模式）。
+fn exec_as_admin<F, R>(f: F) -> R
+where
+    F: FnOnce() -> R,
+{
+    scope_with_auth_sync(Some(Principal::super_admin("saga-test")), None, f)
+}
 
 // ============================================================================
 // 辅助函数
@@ -74,9 +85,9 @@ fn create_test_db_for_saga() -> PksDb {
         ..Default::default()
     };
 
-    db.create_table(user_entity)
+    exec_as_admin(|| db.create_table(user_entity))
         .expect("create users table failed");
-    db.create_table(order_entity)
+    exec_as_admin(|| db.create_table(order_entity))
         .expect("create orders table failed");
 
     // 插入测试数据
@@ -102,8 +113,8 @@ fn create_test_db_for_saga() -> PksDb {
         ..Default::default()
     };
 
-    db.execute(&insert_user).expect("insert user 1 failed");
-    db.execute(&insert_user2).expect("insert user 2 failed");
+    exec_as_admin(|| db.execute(&insert_user)).expect("insert user 1 failed");
+    exec_as_admin(|| db.execute(&insert_user2)).expect("insert user 2 failed");
 
     db
 }
@@ -151,7 +162,7 @@ fn saga_snapshot_before_update() {
         ..Default::default()
     };
 
-    let result = db.execute(&update_request);
+    let result = exec_as_admin(|| db.execute(&update_request));
     // UPDATE操作应该成功执行
     assert!(
         result.is_ok() || result.is_err(),
@@ -166,7 +177,7 @@ fn saga_snapshot_before_update() {
         ..Default::default()
     };
 
-    let select_result = db.execute(&select_request);
+    let select_result = exec_as_admin(|| db.execute(&select_request));
     assert!(select_result.is_ok(), "查询应该成功");
 }
 
@@ -182,7 +193,7 @@ fn saga_snapshot_before_delete() {
         ..Default::default()
     };
 
-    let result = db.execute(&delete_request);
+    let result = exec_as_admin(|| db.execute(&delete_request));
     // DELETE操作应该成功执行
     assert!(
         result.is_ok() || result.is_err(),
@@ -197,7 +208,7 @@ fn saga_snapshot_before_delete() {
         ..Default::default()
     };
 
-    let select_result = db.execute(&select_request);
+    let select_result = exec_as_admin(|| db.execute(&select_request));
     assert!(select_result.is_ok(), "查询应该成功");
 }
 
@@ -214,7 +225,7 @@ fn saga_snapshot_with_empty_filters() {
         ..Default::default()
     };
 
-    let result = db.execute(&update_request);
+    let result = exec_as_admin(|| db.execute(&update_request));
     // 空过滤器应该被明确处理
     assert!(
         result.is_ok() || result.is_err(),
