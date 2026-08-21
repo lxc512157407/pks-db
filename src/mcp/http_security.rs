@@ -40,7 +40,7 @@ pub fn apply_cors_policy(
 }
 
 /// [`apply_cors_policy`] 的 HeaderMap 形态：流式 body（BoxBody/SSE）响应无法走
-/// 吃 `Full<Bytes>` 的签名（/mcp/v2 rmcp 旁路、SSE 进度旁路同需求），核心策略
+/// 吃 `Full<Bytes>` 的签名（/mcp rmcp 旁路、SSE 进度旁路同需求），核心策略
 /// 抽到这里，两种 body 形态共用同一白名单逻辑。
 pub fn apply_cors_headers(headers: &mut hyper::HeaderMap, origin: Option<&str>) {
     let allowed = cors_allowed_origins();

@@ -178,7 +178,7 @@ pub async fn serve_http(
 
     let listener = TcpListener::bind(addr).await?;
 
-    // Plan 24 Wave A：rmcp 3.x 引擎双轨端点（/mcp/v2）。/mcp 保持自研引擎不动，
+    // Plan 24 Wave A：rmcp 3.x 引擎双轨端点（/mcp）。/mcp 保持自研引擎不动，
     // 30 天过渡期并行（plan24.md §双轨）。鉴权/限流/访问记录与 /mcp 同规则；
     // 身份随请求接线（API Key ≡ super_admin / SM9 验签 principal）。
     // 会话管理器跨请求共享（Mcp-Session-Id 复用），service 按请求构造（身份可变；
@@ -192,7 +192,7 @@ pub async fn serve_http(
     );
     eprintln!("  POST /mcp     → AI Agent (MCP protocol)");
     #[cfg(feature = "mcp-sdk")]
-    eprintln!("  POST /mcp/v2  → AI Agent (MCP protocol, rmcp 3.x engine — Plan24 Spike)");
+    eprintln!("  POST /mcp  → AI Agent (MCP protocol, rmcp 3.x engine — Plan24 Spike)");
     eprintln!("  POST /dsqp    → Machine/Microservice (DSQP direct)");
     eprintln!("  POST /sql     → Human/BI Tool (SQL analysis)");
     eprintln!("  GET  /health  → Health check");
@@ -335,7 +335,7 @@ pub async fn serve_http(
                                 }
                             }
 
-                            // 🎯 Plan 24 Wave A：rmcp 3.x 引擎分流（/mcp/v2）。
+                            // 🎯 Plan 24 Wave A：rmcp 3.x 引擎分流（/mcp）。
                             // 响应是 rmcp 的 BoxBody（SSE 流式），Full<Bytes> 装不下，
                             // 故在 handle_request 之前分流（同 SSE 旁路模式）。
                             // 身份接线：SM9 scheme → authenticate 验签（含会话复用，
@@ -345,11 +345,11 @@ pub async fn serve_http(
                             // 两条认证分支的 req 统一重组为 Request<Full<Bytes>>
                             // （SM9 验签必须读 body；API Key 顺势对齐类型，单一调用路径）。
                             #[cfg(feature = "mcp-sdk")]
-                            if req.uri().path() == "/mcp/v2" {
+                            if req.uri().path() == "/mcp" {
                                 use crate::mcp::server::rmcp_engine::serve_rmcp_request;
                                 let method = req.method().clone();
                                 let agent_id = extract_agent_id(&req);
-                                let path = "/mcp/v2".to_string();
+                                let path = "/mcp".to_string();
                                 let path = path.as_str();
 
                                 // ── 认证 ──（classify 先行不 move req；crypto-gm 关闭时
@@ -707,14 +707,14 @@ where
     }
     let response = match (method.as_str(), path) {
         // 收割（plan24）：旧自研 MCP 协议引擎已删，/mcp 三臂全部 410 Gone——
-        // MCP 协议端点是 /mcp/v2（rmcp 引擎，含 2025-11-25 旧客户端协商兼容）。
+        // MCP 协议端点是 /mcp（rmcp 引擎，含 2025-11-25 旧客户端协商兼容）。
         // 无开源发布零外部消费者，无需过渡期。
         ("POST", "/mcp") | ("GET", "/mcp") | ("DELETE", "/mcp") => json_response(
             StatusCode::GONE,
             &json!({
                 "error": {
                     "code": -32001,
-                    "message": "Gone: 旧自研 MCP 引擎已移除，请使用 /mcp/v2（MCP 2025-11-25/2026-07-28 自动协商）或 /dsqp（原生 DSQP JSON）"
+                    "message": "Gone: 旧自研 MCP 引擎已移除，请使用 /mcp（MCP 2025-11-25/2026-07-28 自动协商）或 /dsqp（原生 DSQP JSON）"
                 }
             }),
         ),

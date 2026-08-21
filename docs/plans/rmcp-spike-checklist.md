@@ -112,8 +112,8 @@ cargo check --lib --features mcp-sdk 2>&1 | head -40
 
 **验证结果（2026-08-21，http.rs/http_security.rs 亲读）**：
 - 旧端点无回归：SM9 分流（`http.rs:457-485` → `dispatch_sm9`）在 `handle_request` 内部，旧 /mcp 路径原样保留，`#[cfg(feature="crypto-gm")]` 门控不变
-- 新端点 /mcp/v2（`http.rs:347-408` 旁路，发生在 handle_request 之前）：SM9 scheme 请求会进 `check_auth`——它只认 `Bearer <api_key>`（http_security.rs:97），SM9 头不匹配 → **401 拒绝 + auth_failed 访问记录（fail-closed，无绕过）**
-- 结论：双轨期 SM9 客户端继续走 /mcp（不变）；/mcp/v2 暂只支持 API Key 认证。SM9 上 /mcp/v2 需在 rmcp service 外包 SM9 验签 body wrapper（签名覆盖 body，而 body 由 rmcp service 消费）——属 Wave A 正式集成项，不阻塞 Spike go/no-go
+- 新端点 /mcp（`http.rs:347-408` 旁路，发生在 handle_request 之前）：SM9 scheme 请求会进 `check_auth`——它只认 `Bearer <api_key>`（http_security.rs:97），SM9 头不匹配 → **401 拒绝 + auth_failed 访问记录（fail-closed，无绕过）**
+- 结论：双轨期 SM9 客户端继续走 /mcp（不变）；/mcp 暂只支持 API Key 认证。SM9 上 /mcp 需在 rmcp service 外包 SM9 验签 body wrapper（签名覆盖 body，而 body 由 rmcp service 消费）——属 Wave A 正式集成项，不阻塞 Spike go/no-go
 - OAuth：rmcp 未开任何 auth feature（`default-features = false` + server/client/transport 三 feature），依赖树零 oauth2（见验证项 6）
 
 ---
@@ -221,7 +221,7 @@ comm -13 base mcp   # 净增
 
 - [x] `src/mcp/server/mod.rs`：加 `#[cfg(feature = "mcp-sdk")] pub mod rmcp_engine;`
 - [x] `src/mcp/server/rmcp_engine.rs`：完整实现 rmcp server handler（PksRmcpHandler：initialize/list_tools/call_tool + principal 携带/注入）
-- [x] `src/mcp/http.rs`：`/mcp/v2` 独立端点旁路（鉴权/限流/访问记录与 /mcp 同规则；旧 /mcp 不动；GET/DELETE 不过滤 method，由 rmcp service 原生处理）
+- [x] `src/mcp/http.rs`：`/mcp` 独立端点旁路（鉴权/限流/访问记录与 /mcp 同规则；旧 /mcp 不动；GET/DELETE 不过滤 method，由 rmcp service 原生处理）
 - [ ] `src/mcp/server/handlers.rs`：现有实现搬入 `legacy_engine` 或保留 `#[cfg(not(feature = "mcp-sdk"))]`（Wave A 正式迁移时做，双轨期保留）
 - [x] CI matrix：ci.yml 新增 `mcp-sdk` 独立 job（clippy --lib --features mcp-sdk -D warnings + rmcp_spike_smoke 冒烟；照 failpoints optional-dep 先例）
 - [x] `tests/rmcp_spike_smoke.rs`：in-process 全链路冒烟（含 2025-11-25 协商断言 + discover 新生命周期测例 + 延迟 baseline bench）
@@ -238,7 +238,7 @@ comm -13 base mcp   # 净增
 ## Spike 总结（2026-08-21）
 
 **Go**。无 no-go 条件触发：
-- SM9 分流零侵入（fail-closed 隔离在 /mcp/v2，旧路径零改动）
+- SM9 分流零侵入（fail-closed 隔离在 /mcp，旧路径零改动）
 - 旧客户端 2025-11-25 原样回显（rmcp 协商层负责，无需我们写一行协商代码）
 - 依赖净增 16 crate，零信创红线（oauth2/aws_lc_rs）零 axum
 - rmcp pin `=3.1.4`（V_2026_07_28 支持 + 协商修复 #1093 + 密钥加固 #1166）
@@ -248,16 +248,16 @@ comm -13 base mcp   # 净增
 - `modern_2026_07_28_discover_negotiation`：Auto 模式 server/discover 协商出 2026-07-28
 - `protocol_version_constants_anchor`：协议常量锚
 
-**过程中的真发现（Wave A 输入）**：rmcp 运行时自行 spawn worker task 处理请求，HTTP 边界的 task-local 身份**不随连接传播**（与旧 /mcp dispatch_sm9 的 scope 注入不同构）。已落地设计：`PksRmcpHandler` 携带 `Option<Principal>`（`with_principal` 构造），`call_tool` 执行时在 worker task 内注入 task-local。/mcp/v2 旁路当前传 None——与旧 /mcp API Key 路径同等授权语义（anonymous DML 被 RbacAuthorizer fail-closed 拒绝，dispatch_guard.rs:131，冒烟测试两次失败实证了这层防线真实生效）。Wave A 认证接线（SM9 wrapper / API Key→服务身份映射）后由认证层构造传入。
+**过程中的真发现（Wave A 输入）**：rmcp 运行时自行 spawn worker task 处理请求，HTTP 边界的 task-local 身份**不随连接传播**（与旧 /mcp dispatch_sm9 的 scope 注入不同构）。已落地设计：`PksRmcpHandler` 携带 `Option<Principal>`（`with_principal` 构造），`call_tool` 执行时在 worker task 内注入 task-local。/mcp 旁路当前传 None——与旧 /mcp API Key 路径同等授权语义（anonymous DML 被 RbacAuthorizer fail-closed 拒绝，dispatch_guard.rs:131，冒烟测试两次失败实证了这层防线真实生效）。Wave A 认证接线（SM9 wrapper / API Key→服务身份映射）后由认证层构造传入。
 
 ---
 
 ## Wave A 身份接线完成（2026-08-21）
 
-/mcp/v2 从「anonymous 兜底」升级为「真实身份全链路」：
+/mcp 从「anonymous 兜底」升级为「真实身份全链路」：
 
 - [x] `rmcp_engine.rs`：`PksRmcpHandler{principal, auth}` 双字段（`with_identity` 构造器）；`call_tool` 在 worker task 内 `scope_with_auth` 同时注入 principal + SM9 新鲜度快照（与 dispatch_sm9 同构）；`shared_session_manager()`（跨请求共享 Mcp-Session-Id）+ `build_rmcp_service` 4 参（身份随请求）+ `serve_rmcp_request`（旁路单请求入口）
-- [x] `http.rs` /mcp/v2 旁路：`classify_auth` 先行（不 move req，修 E0382）→ SM9 分支 `authenticate` 验签（Authenticated → with_identity + AuthSnapshot + 会话响应头 x-pks-session/x-pks-session-new）；API Key 分支 `check_auth` → `Principal::super_admin("api-key-holder")`（principal.rs:64 既有等价）+ body 重组 Full<Bytes> 对齐类型；删全局 `Arc<Mutex<StreamableHttpService>>` 串行化（service 按请求构造，会话状态全在共享 Arc<LocalSessionManager>）；crypto-gm 关闭时 SM9 分支整体不编译（classify_auth 恒非 Sm9），全走 API Key
+- [x] `http.rs` /mcp 旁路：`classify_auth` 先行（不 move req，修 E0382）→ SM9 分支 `authenticate` 验签（Authenticated → with_identity + AuthSnapshot + 会话响应头 x-pks-session/x-pks-session-new）；API Key 分支 `check_auth` → `Principal::super_admin("api-key-holder")`（principal.rs:64 既有等价）+ body 重组 Full<Bytes> 对齐类型；删全局 `Arc<Mutex<StreamableHttpService>>` 串行化（service 按请求构造，会话状态全在共享 Arc<LocalSessionManager>）；crypto-gm 关闭时 SM9 分支整体不编译（classify_auth 恒非 Sm9），全走 API Key
 - [x] `http_security.rs`：抽 `apply_cors_headers(&mut HeaderMap)`（BoxBody 流式响应无法走吃 Full 的旧签名；策略同一白名单逻辑）
 - [x] 新增测试 2（smoke 5/5 绿）：
   - `identity_wiring_anonymous_denied_api_key_dml_succeeds`：对照组 anonymous DML 被 RBAC fail-closed 拒（拒绝原因含 "anonymous"）vs `with_identity(super_admin)` 建表/插入/回读全通——身份接线不丢
@@ -313,14 +313,14 @@ registry.rs 手写 schema → rmcp 工具路由的落地。**设计定案：不�
 
 ### 收割前挖出的正确性 bug（修复随收割入库）
 
-1. **`/dsqp` 原生 body 静默必败**：旧 `handle_dsqp_post` 把原生 DSQP JSON（无 JSON-RPC 信封）塞进 `handle_raw`（要求 `method` 字段）→ 解析必 -32700。**修复**：`http_dsqp.rs` 重写单条路径直调 `server.call_dsqp()`；带 `method` 的 body 返回 -32600 指引去 `/mcp/v2`。批量路径 `handle_batch` 同步改逐条 `call_dsqp`。
+1. **`/dsqp` 原生 body 静默必败**：旧 `handle_dsqp_post` 把原生 DSQP JSON（无 JSON-RPC 信封）塞进 `handle_raw`（要求 `method` 字段）→ 解析必 -32700。**修复**：`http_dsqp.rs` 重写单条路径直调 `server.call_dsqp()`；带 `method` 的 body 返回 -32600 指引去 `/mcp`。批量路径 `handle_batch` 同步改逐条 `call_dsqp`。
 2. **集群转发静默丢写**：`grpc_node_client.rs` 五个 remote_* 全 `let _ = send_dsqp(...)` 丢响应——insert/update/delete/commit/rollback 被远端拒绝时本地仍报成功（分布式写静默丢失）；remote_get/remote_scan 错误响应被当空结果。**修复**：新增 `check_dsqp_success()`（error 字段 + status!=success 双检）统一校验，读侧补 error 字段透传。
 
 ### 删除清单（源码层 9 文件 + 测试面）
 
 - 源码：`server/jsonrpc.rs`(76L) / `server/handlers.rs`(234L) / `server/handlers_helpers.rs`(98L) / `http_mcp.rs`(173L) / `http_sse.rs`(91L)；`registry.rs` 删 `mcp_resources()`/`mcp_prompts()`（消费方全灭 + rmcp 3.x 已 deprecated）
 - server/mod.rs 薄壳化：删 handle_raw 分发器与 8 个 handle_* 臂、jsonrpc 再导出、`serve()`；保留 `McpServer{db}` + tools* + registry + rmcp_engine；新增 `serve_stdio()`（--dsqp 模式，原生 DSQP 行协议，32MB 行长守护保留）
-- `/mcp` 端点 → 410 Gone（指向 /mcp/v2 与 /dsqp）；sm9_auth_middleware 删 /mcp 臂；`format_sse_event` 迁 http_helpers.rs（admin/import.rs 消费方跟改）
+- `/mcp` 端点 → 410 Gone（指向 /mcp 与 /dsqp）；sm9_auth_middleware 删 /mcp 臂；`format_sse_event` 迁 http_helpers.rs（admin/import.rs 消费方跟改）
 - 测试整删 6 文件：mcp_tests.rs(742L/33T) / mcp_handlers_tests.rs(639L/32T) / mcp_core_functionality_tests.rs(521L/24T) / mcp_handlers_helpers_tests.rs(258L/7T) / mcp_handlers_helpers_boundary_tests.rs / mcp_boundary_simple_tests.rs(377L/15T) / round35_mcp_boundary_tests.rs(507L/32T)（全信封层测试）
 - 测试清段 12 文件：round18_mcp_comprehensive（只留 tools_translate+mcp_tools 段）/ round18_boundary_exception / round17 / mcp_boundary / mcp_boundary_exception / engine_entity_mcp（删 Section 6/7/10）/ misc_submodules / cache_mcp / mcp_http_sse / mcp_http_simple / mcp_http_transport / rmcp_spike_smoke（删双引擎 bench——对比对象已不存在）
 - src 内测试：mcp_audit_backup_attack 5 处 `handle_raw` pks://audit 改 `query_audit_log(100,None)` 直查（更贴近"审计落表"本意）；mcp_registry 两文件清 resources/prompts 段
@@ -330,7 +330,7 @@ registry.rs 手写 schema → rmcp 工具路由的落地。**设计定案：不�
 之前 `check --features mcp-sdk` 的"绿"是**空转绿**——`mcp-sdk = []` 空声明根本没拉 rmcp 可选依赖，而 rmcp_engine.rs 又未跟踪未编译过。真布线后连环暴露：
 1. `mcp-sdk = ["dep:rmcp", "dep:tower-service"]`（空 feature 拉不进依赖）
 2. rmcp features 补 `"server"`（default-features=false 掐掉了 handler::server/ServerHandler/RoleServer 整个模块）+ `"client"`（smoke 测试 duplex 对端 RoleClient/ClientServiceExt）
-3. 新增可选依赖 `tower-service = "0.3.3"`（`/mcp/v2` 旁路调 StreamableHttpService::call 需 trait 在作用域，版本对齐 rmcp 传递依赖）
+3. 新增可选依赖 `tower-service = "0.3.3"`（`/mcp` 旁路调 StreamableHttpService::call 需 trait 在作用域，版本对齐 rmcp 传递依赖）
 
 ### 顺手修 pre-existing 3 处（编译枚举撞上）
 
@@ -348,7 +348,7 @@ registry.rs 手写 schema → rmcp 工具路由的落地。**设计定案：不�
 
 ### 语义变化备忘（对外）
 
-- `/mcp`（GET/POST/DELETE）→ 410 Gone，改用 `/mcp/v2`（MCP 2025-11-25/2026-07-28 自动协商）或 `/dsqp`（原生 DSQP JSON）
+- `/mcp`（GET/POST/DELETE）→ 410 Gone，改用 `/mcp`（MCP 2025-11-25/2026-07-28 自动协商）或 `/dsqp`（原生 DSQP JSON）
 - `/dsqp`：原生 DSQP body 直调 call_dsqp（之前是必 -32700 的 bug 行为）；带 `method` 字段的 MCP 协议 body 会收到 -32600 指引
 - stdio `--dsqp`：从 JSON-RPC 行协议改为原生 DSQP 行协议（每行一个 DSQP JSON）
 - 集群 remote_*：远端拒绝/非 success 不再静默吞掉，本地正确返回错误

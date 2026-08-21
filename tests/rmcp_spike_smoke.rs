@@ -276,7 +276,7 @@ async fn wave_b_tools_metadata_matches_registry() {
 }
 
 // ══════════════════════════════════════════════════════════════════════════
-// Plan 24 Wave A：身份接线（/mcp/v2 旁路认证 → handler 身份 → RBAC）
+// Plan 24 Wave A：身份接线（/mcp 旁路认证 → handler 身份 → RBAC）
 // ══════════════════════════════════════════════════════════════════════════
 
 fn first_text(result: &rmcp::model::CallToolResult) -> String {
@@ -397,7 +397,7 @@ async fn identity_wiring_anonymous_denied_api_key_dml_succeeds() {
     admin_task.await.expect("join admin");
 }
 
-/// `serve_rmcp_request` 生产形态（http.rs /mcp/v2 旁路的直接下游）：
+/// `serve_rmcp_request` 生产形态（http.rs /mcp 旁路的直接下游）：
 /// 真实 hyper Request → StreamableHttpService；initialize 下发 Mcp-Session-Id，
 /// 后续请求带该 id、经**不同 service 实例**（每请求新造）续用同一会话——
 /// 证明会话状态全在共享 LocalSessionManager（免全局 Mutex 的根据）。
@@ -410,7 +410,7 @@ async fn serve_rmcp_request_http_shape_session_reuse() {
     fn mcp_post(body: &str, session: Option<&str>) -> hyper::Request<http_body_util::Full<Bytes>> {
         // Host 头是 HTTP/1.1 必需（rmcp 走 http::ExtHttpRequest 校验）；
         // 生产路径由 hyper 服务端自动注入，测试手工构造需自带
-        let mut b = hyper::Request::post("/mcp/v2")
+        let mut b = hyper::Request::post("/mcp")
             .header("host", "localhost")
             .header("content-type", "application/json")
             .header("accept", "application/json, text/event-stream");

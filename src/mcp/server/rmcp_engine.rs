@@ -5,7 +5,7 @@
 //! content 序列化），业务逻辑（call_dsqp/call_create_table 等 tools.rs 实现）
 //! 原样复用，不做双写。
 //!
-//! 认证边界：/mcp/v2 旁路（http.rs）先认证（API Key 或 SM9 验签），再按
+//! 认证边界：/mcp 旁路（http.rs）先认证（API Key 或 SM9 验签），再按
 //! 认证结果构造 Principal 传入本引擎（`with_principal`）；rmcp 自带的 OAuth 层
 //! 不启用（feature 未开）。未认证请求到不了这里（旁路 fail-closed）。
 //! 身份模型：API Key 持有者 ≡ super_admin（principal.rs 既有等价关系）；
@@ -81,7 +81,7 @@ impl PksRmcpHandler {
         }
     }
 
-    /// 完整身份（principal + 会话新鲜度快照）—— /mcp/v2 旁路 SM9 路径用。
+    /// 完整身份（principal + 会话新鲜度快照）—— /mcp 旁路 SM9 路径用。
     pub fn with_identity(
         inner: Arc<McpServer>,
         principal: Principal,
@@ -227,7 +227,7 @@ impl ServerHandler for PksRmcpHandler {
     }
 }
 
-/// 共享会话管理器：/mcp/v2 启动时创建一个，跨请求传递给按请求构造的 service
+/// 共享会话管理器：/mcp 启动时创建一个，跨请求传递给按请求构造的 service
 /// （rmcp 会话状态全在 `Arc<LocalSessionManager>` 里，service 本体 Clone 廉价，
 /// 同一 manager 构造的多个 service 共享会话——客户端 Mcp-Session-Id 复用成立）。
 pub fn shared_session_manager() -> Arc<LocalSessionManager> {
@@ -241,7 +241,7 @@ pub fn shared_session_manager() -> Arc<LocalSessionManager> {
 /// 注入 task-local（rmcp worker task 不继承边界 task-local，见结构体注释）。
 ///
 /// 挂载策略（plan24.md §双轨）：/mcp 保持自研引擎不动，rmcp 走独立端点
-/// /mcp/v2（30 天过渡期并行），Wave A 后期再收敛。
+/// /mcp（30 天过渡期并行），Wave A 后期再收敛。
 pub fn build_rmcp_service(
     server: Arc<McpServer>,
     principal: Principal,
@@ -261,7 +261,7 @@ pub fn build_rmcp_service(
     )
 }
 
-/// /mcp/v2 旁路的单请求服务入口：按请求构造 service（身份可变）+ 调用。
+/// /mcp 旁路的单请求服务入口：按请求构造 service（身份可变）+ 调用。
 ///
 /// 会话状态全在共享的 `Arc<LocalSessionManager>` 里，每请求新造 service 不影响
 /// Mcp-Session-Id 复用。认证/限流/访问记录/会话响应头由调用方（http.rs 旁路）

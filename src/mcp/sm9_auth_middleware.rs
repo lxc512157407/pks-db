@@ -277,7 +277,7 @@ where
     let mut resp = principal_context::scope_with_auth(principal_for_scope, auth_snapshot, async {
         match (Method::POST, p_for_dispatch.as_str()) {
             // 收割（plan24）：旧 /mcp 引擎已删（主路由 410），SM9 面只留 /dsqp 与
-            // /sql；MCP 协议（含 SM9 认证）走 /mcp/v2 旁路（http.rs Wave A 接线）。
+            // /sql；MCP 协议（含 SM9 认证）走 /mcp 旁路（http.rs Wave A 接线）。
             (_, "/dsqp") => super::http_dsqp::handle_dsqp_post(req, server, sessions).await,
             #[cfg(feature = "sql-compat")]
             (_, "/sql") => super::http_sql::handle_sql_post_internal(req, server).await,

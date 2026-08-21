@@ -2,7 +2,7 @@
 //!
 //! plan24 收割（2026-08-21）：自研 MCP 协议外壳（JSON-RPC 信封 handle_raw /
 //! initialize / resources / prompts 处理器）已物理删除——MCP 协议端点由
-//! rmcp 引擎（rmcp_engine.rs，/mcp/v2）承担；本模块只保留**业务核心**：
+//! rmcp 引擎（rmcp_engine.rs，/mcp）承担；本模块只保留**业务核心**：
 //!   - `call_dsqp` / `call_create_table` / `call_list_tables` / `call_get_stats`
 //!     / `call_admin`（tools*.rs，rmcp ToolRouter 与 /dsqp 直调共用）
 //!   - registry.rs（工具元数据 + DSQP 扩展声明单一事实源）
@@ -41,7 +41,7 @@ impl McpServer {
     /// stdio 传输薄壳：stdin 逐行读**原生 DSQP JSON**，stdout 逐行写结果。
     ///
     /// 收割改写：旧实现是完整 MCP 协议 stdio（JSON-RPC 信封 + initialize 握手，
-    /// handle_raw 分发）——该协议面已由 rmcp 引擎承担（/mcp/v2 与 mcp-sdk
+    /// handle_raw 分发）——该协议面已由 rmcp 引擎承担（/mcp 与 mcp-sdk
     /// feature 下的 stdio）。`--dsqp` 入口语义 = 原生 DSQP 行协议（与 /dsqp
     /// HTTP 端点同款载荷：`{"operation":...}`），逐行 call_dsqp 直调。
     ///

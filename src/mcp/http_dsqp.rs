@@ -112,7 +112,7 @@ where
         // method 必填）——原生 body 必 -32700 Parse error。集群转发
         // （grpc_node_client remote_insert/update/delete）恰发原生 body 且
         // `let _ =` 吞响应 = **分布式写静默丢失**。现改为原生 body 直调
-        // call_dsqp；带 JSON-RPC 信封（method 字段）的请求明确指引 /mcp/v2
+        // call_dsqp；带 JSON-RPC 信封（method 字段）的请求明确指引 /mcp
         //（MCP 协议端点是 rmcp 引擎的职责，不在 /dsqp 混装两套协议）。
         //
         // 【转发身份还原（P0 修复 扫描 #2）】：集群内部转发（Follower→Leader）的
@@ -134,7 +134,7 @@ where
 
 /// 单条原生 DSQP body → `call_dsqp` 直调（/dsqp 唯一合法载荷形态）。
 ///
-/// JSON-RPC 信封（`method` 字段）不是 /dsqp 协议——返回 -32600 指引 /mcp/v2，
+/// JSON-RPC 信封（`method` 字段）不是 /dsqp 协议——返回 -32600 指引 /mcp，
 /// 不再回歧义的 -32700 Parse error（旧实现把协议用错伪装成解析失败）。
 fn dispatch_native_dsqp(body: &str, server: &McpServer) -> serde_json::Value {
     let v: serde_json::Value = match serde_json::from_str(body) {
@@ -149,7 +149,7 @@ fn dispatch_native_dsqp(body: &str, server: &McpServer) -> serde_json::Value {
         return json!({
             "error": {
                 "code": -32600,
-                "message": "Invalid Request: /dsqp 只接受原生 DSQP JSON（顶层 operation 字段）；MCP 协议请求请发 /mcp/v2",
+                "message": "Invalid Request: /dsqp 只接受原生 DSQP JSON（顶层 operation 字段）；MCP 协议请求请发 /mcp",
             }
         });
     }

@@ -97,8 +97,8 @@ jsonwebtoken = { version = "=9.3.0", optional = true }
 
 | # | 验证项 | 状态 | 关键结论 |
 |---|--------|------|----------|
-| 1 | rmcp 依赖 + Tower service 挂载 | ✅ | `cargo check --lib --features mcp-sdk` 绿；`/mcp/v2` 旁路（http.rs:347）鉴权/限流/访问记录三件套齐全 |
-| 2 | SM9 认证兼容 | ✅ | 旧 /mcp 零改动；/mcp/v2 对 SM9 scheme fail-closed（401+auth_failed），无绕过；SM9 上 v2 = Wave A 项 |
+| 1 | rmcp 依赖 + Tower service 挂载 | ✅ | `cargo check --lib --features mcp-sdk` 绿；`/mcp` 旁路（http.rs:347）鉴权/限流/访问记录三件套齐全 |
+| 2 | SM9 认证兼容 | ✅ | 旧 /mcp 零改动；/mcp 对 SM9 scheme fail-closed（401+auth_failed），无绕过；SM9 上 v2 = Wave A 项 |
 | 3 | 旧客户端 2025-11-25 | ✅ | rmcp 运行时协商层原样回显 KNOWN_VERSIONS 内的请求版本（service/server.rs:608），不强制升级；测试断言已落地 |
 | 4 | OAuth 可关闭 | ✅ | `default-features=false` + 三 feature（server/client/transport），零 oauth2 进树 |
 | 5 | server/discover | ✅(降级) | 3.1.4 存在 discover 新生命周期，默认实现可用；extensions 挂 dsqp_features 留 Wave C（决策矩阵"降级 Go"） |
@@ -109,7 +109,7 @@ jsonwebtoken = { version = "=9.3.0", optional = true }
 **Spike go/no-go：无 no-go 条件触发，全部红线通过 → Go（进入 Wave A）**。
 ~~剩余条件项~~ ✅ 冒烟 `tests/rmcp_spike_smoke.rs` 3/3 全绿（2026-08-21）：initialize 2025-11-25 协商回显 / discover 协商 2026-07-28 / create_table+insert+query 回读全链路穿透。
 
-**Wave A 范围修正**（据 Spike 实测）：①SM9 上 /mcp/v2 需在 rmcp service 外包 SM9 验签 wrapper（签名覆盖 body，body 由 rmcp service 消费）——比预估多一项；②rmcp worker task 不继承边界 task-local，身份须经 `PksRmcpHandler::with_principal` 显式携带、call_tool 内注入（已随 Spike 落地）；其余不变。
+**Wave A 范围修正**（据 Spike 实测）：①SM9 上 /mcp 需在 rmcp service 外包 SM9 验签 wrapper（签名覆盖 body，body 由 rmcp service 消费）——比预估多一项；②rmcp worker task 不继承边界 task-local，身份须经 `PksRmcpHandler::with_principal` 显式携带、call_tool 内注入（已随 Spike 落地）；其余不变。
 
 ### 迁移（1-1.5 周，Spike go 则执行）
 
