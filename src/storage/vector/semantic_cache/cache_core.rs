@@ -5,9 +5,21 @@
 //! 语义缓存条目定义、缓存操作（查找、插入、驱逐）。
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use super::super::distance::{DistanceMetric, distance};
+
+/// 运行时 max_entries 管理员覆盖（plan26 阶段 2c；0 = 未设置，回落
+/// config.max_entries——该基线由 λ-Tune 自学习调参器每次搜索刷新，
+/// 见 store/search.rs 的 set_max_entries(cache_limit) 调用链）。
+pub static MAX_ENTRIES_RUNTIME: AtomicUsize = AtomicUsize::new(0);
+
+/// 生效 max_entries：管理员覆盖优先（>0 时），未覆盖回落调参基线。
+pub fn effective_max_entries(configured: usize) -> usize {
+    let runtime = MAX_ENTRIES_RUNTIME.load(Ordering::Relaxed);
+    if runtime > 0 { runtime } else { configured }
+}
 
 /// 语义缓存条目
 #[derive(Debug, Clone)]
@@ -213,7 +225,7 @@ impl SemanticCacheOptimizer {
     pub fn insert(&mut self, query: &[f32], results: Vec<(u64, f32)>) {
         const MAX_BUCKET_SIZE: usize = 8;
         let bucket = self.hash_vector(query);
-        if self.total_entries() >= self.config.max_entries {
+        if self.total_entries() >= effective_max_entries(self.config.max_entries) {
             self.evict();
         }
         let now = Instant::now();

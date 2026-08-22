@@ -191,6 +191,17 @@ impl super::PaxTable {
             return None;
         }
 
+        // plan28：Decimal128 列不走 i64 SIMD——回退路径逐行 as_i64 拿的是
+        // unscaled 值（250.00 → 25000），与探针直接 i64 比较会错 10^scale 倍
+        // （$eq 250 匹配不上 25000；$gt 方向性碰巧对但值错）。
+        // 交回 scalar 路径，eval_filter_op 的 as_f64 已 scale 感知。
+        if matches!(
+            block.columns[col_idx].data,
+            crate::storage::columnar_store::types::TypedColumn::Decimal128(..)
+        ) {
+            return None;
+        }
+
         // 将 FilterOp 映射到 (target_i64, SimdCmp)，非数值操作返回 None
         let (target, cmp) = match op {
             crate::protocol::FilterOp::Eq(v) => (v.as_i64()?, SimdCmp::Eq),
@@ -386,9 +397,14 @@ impl super::PaxTable {
         filters: &HashMap<String, Value>,
         proj: Option<&ProjectionSpec>,
     ) -> Vec<Row> {
+        // plan28：Decimal 列在 buffer（字符串形态）与 block（Decimal128 形态）
+        // 下的过滤语义须一致——否则攒批旋转前后 $gt/$lt 结果漂移。
+        // 按 schema 归一（与 scan_all/projected_rows_from_buffers 同一方法）。
+        let dec_cols = self.decimal_col_scales();
         let mut rows = Vec::new();
         for (key, vals) in &self.buffer {
-            let row = super::utils::vec_values_to_row(*key, vals, &self.field_names);
+            let mut row = super::utils::vec_values_to_row(*key, vals, &self.field_names);
+            super::PaxTable::normalize_decimal_row(&dec_cols, &mut row);
             if super::utils::row_matches_filters(&row, filters) {
                 rows.push(match proj {
                     Some(spec) => project_row(&row, spec),
@@ -399,7 +415,8 @@ impl super::PaxTable {
         // buffer_compact（CompactValue 二进制路径）
         let field_names_arc = &self.field_names_arc;
         for (key, cvs) in &self.buffer_compact {
-            let row = super::utils::compact_slice_to_row(*key, cvs, field_names_arc);
+            let mut row = super::utils::compact_slice_to_row(*key, cvs, field_names_arc);
+            super::PaxTable::normalize_decimal_row(&dec_cols, &mut row);
             if super::utils::row_matches_filters(&row, filters) {
                 rows.push(match proj {
                     Some(spec) => project_row(&row, spec),

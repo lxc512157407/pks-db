@@ -10,5 +10,8 @@
 mod cache_core;
 mod rl_rag;
 
-pub use cache_core::{SemanticCacheConfig, SemanticCacheOptimizer, SemanticCacheStats};
+pub use cache_core::{
+    MAX_ENTRIES_RUNTIME, SemanticCacheConfig, SemanticCacheOptimizer, SemanticCacheStats,
+    effective_max_entries,
+};
 pub use rl_rag::{SmartCacheManager, VCacheThresholdManager};

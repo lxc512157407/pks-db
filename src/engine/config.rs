@@ -409,6 +409,18 @@ impl PksDb {
             };
             record_outcome(&mut report, "bm25.b", outcome);
         }
+        // semantic_cache.max_entries（plan26 阶段 2c）：读侧原子覆盖；
+        // 未覆盖时基线由 λ-Tune 调参器每次搜索刷新（set_max_entries 链），
+        // 管理员覆盖优先于调参基线。
+        #[cfg(feature = "vector-search")]
+        if old.semantic_cache.max_entries != new.semantic_cache.max_entries {
+            let entries = new.semantic_cache.max_entries;
+            crate::storage::vector::MAX_ENTRIES_RUNTIME.store(
+                entries,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            record_outcome(&mut report, "semantic_cache.max_entries", Ok(()));
+        }
 
         // 已变化但未接线的段。区别于启动路径的"设了就 warn"：热切换只对
         // 本次实际修改过的段提醒，避免每次 PUT 都重复警告未动过的段。
@@ -427,6 +439,17 @@ impl PksDb {
                 .unwired_sections
                 .push("bm25(delta/variant)".to_string());
         }
+        #[cfg(feature = "vector-search")]
+        {
+            let mut sc_old = old.semantic_cache.clone();
+            sc_old.max_entries = new.semantic_cache.max_entries;
+            if sc_old != new.semantic_cache {
+                report
+                    .unwired_sections
+                    .push("semantic_cache(threshold/ttl/rl)".to_string());
+            }
+        }
+        #[cfg(not(feature = "vector-search"))]
         if old.semantic_cache != new.semantic_cache {
             report.unwired_sections.push("semantic_cache".to_string());
         }
@@ -515,6 +538,9 @@ pub fn revert_failed_fields(
             "hnsw.ef_search" => new.hnsw.ef_search = old.hnsw.ef_search,
             "bm25.k1" => new.bm25.k1 = old.bm25.k1,
             "bm25.b" => new.bm25.b = old.bm25.b,
+            "semantic_cache.max_entries" => {
+                new.semantic_cache.max_entries = old.semantic_cache.max_entries
+            }
             _ => {}
         }
     }

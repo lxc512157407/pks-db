@@ -340,25 +340,31 @@ fn decimal_utils_roundtrip() {
 // ════════════════════════════════════════════════════════════════
 
 use pks_db::protocol::{AggregateField, AggregateFunction, AggregateSpec, OrderBy, SortDirection};
+use serde_json::Value;
 use std::collections::HashMap;
 
-/// DSQP Select 辅助（super_admin scope 内执行）
+/// DSQP Select 辅助（super_admin scope 内执行；db.execute 是同步 API）
 async fn dsqp_select(
     db: &PksDb,
     filters: HashMap<String, Value>,
     order_by: Vec<OrderBy>,
     aggregate: Option<AggregateSpec>,
 ) -> pks_db::protocol::DsqpResponse {
+    // aggregate 是独立操作（dispatch.rs:482），Select 带 aggregate 规格不会聚合
+    let operation = if aggregate.is_some() {
+        DsqpOperation::Aggregate
+    } else {
+        DsqpOperation::Select
+    };
     scope_principal(Some(Principal::super_admin("dec-e2e")), async {
         db.execute(&DsqpRequest {
-            operation: DsqpOperation::Select,
+            operation,
             table: "dec_e2e".into(),
             filters,
             order_by,
             aggregate,
             ..Default::default()
         })
-        .await
         .expect("select req")
     })
     .await

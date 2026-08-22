@@ -142,8 +142,8 @@ pub use persist::{load_store, save_store};
 pub use rbac::{Permission, Role, User, VectorRbac};
 #[cfg(feature = "vector-search")]
 pub use semantic_cache::{
-    SemanticCacheConfig, SemanticCacheOptimizer, SemanticCacheStats, SmartCacheManager,
-    VCacheThresholdManager,
+    MAX_ENTRIES_RUNTIME, SemanticCacheConfig, SemanticCacheOptimizer, SemanticCacheStats,
+    SmartCacheManager, VCacheThresholdManager, effective_max_entries,
 };
 #[cfg(feature = "vector-search")]
 pub use sq::{SqCodec, SqConfig};

@@ -12,6 +12,57 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 impl super::PaxTable {
+    /// plan28：Decimal 列的 buffer 行形态归一。
+    ///
+    /// 背景：block 旋转后行路径经 `typed_get_compact` 产出 `Decimal128` 变体，
+    /// 而 buffer（未旋转）行是 JSON/CompactValue 的字符串或数字形态——同一列
+    /// 两种形态会让 `$gt`/聚合/排序在攒批旋转前后语义漂移。此方法按 schema
+    /// 把 Decimal 列统一为 `CompactValue::Decimal128`（脏值保持原样：写入侧
+    /// 已置 null，此处不重复判脏）。
+    pub(super) fn decimal_col_scales(&self) -> Vec<(usize, u8)> {
+        self.field_types
+            .iter()
+            .enumerate()
+            .filter_map(|(i, ft)| match ft {
+                FieldType::Decimal { scale, .. } => Some((i, *scale)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// 就地归一一行（dec_cols 来自 `decimal_col_scales`）
+    pub(super) fn normalize_decimal_row(dec_cols: &[(usize, u8)], row: &mut Row) {
+        for &(idx, scale) in dec_cols {
+            let Some(cv) = row.values.get_mut(idx) else {
+                continue;
+            };
+            match cv {
+                CompactValue::Null | CompactValue::Decimal128(..) => {}
+                CompactValue::I64(v) => {
+                    // INSERT 数字字面量被 serde_json 物化为 i64（如 250 = 250.00@2）
+                    *cv = CompactValue::Decimal128(*v as i128, scale);
+                }
+                CompactValue::U64(v) => {
+                    *cv = CompactValue::Decimal128(*v as i128, scale);
+                }
+                CompactValue::F64(v) => {
+                    // 近似：f64 → scale 位定点（INSERT JSON number 小数形态）
+                    *cv = CompactValue::Decimal128((*v * 10_f64.powi(scale as i32)) as i128, scale);
+                }
+                other => {
+                    if let Some(v) = other
+                        .as_str()
+                        .and_then(|s| {
+                            crate::storage::pks_backend::decimal::parse_decimal_to_i128(s, scale)
+                        })
+                    {
+                        *other = CompactValue::Decimal128(v, scale);
+                    }
+                }
+            }
+        }
+    }
+
     /// 全扫描 — 自适应并行
     ///
     /// evicted 空壳块防御：扫描入口（backend scan* 路径）已通过
@@ -50,23 +101,29 @@ impl super::PaxTable {
             r
         };
 
-        // 扫描缓冲区（Vec<Value> 按 schema 序，零 hash）
+        // 扫描缓冲区（Vec<Value> 按 schema 序，零 hash）；
+        // Decimal 列归一（与 block 旋转后形态对齐，过滤/聚合/排序语义稳定）
+        let dec_cols = self.decimal_col_scales();
         for (key, values) in &self.buffer {
-            rows.push(super::utils::vec_values_to_row(
+            let mut row = super::utils::vec_values_to_row(
                 *key,
                 values,
                 &self.field_names,
-            ));
+            );
+            Self::normalize_decimal_row(&dec_cols, &mut row);
+            rows.push(row);
         }
 
         // 扫描 buffer_compact（CompactValue 二进制路径，DSQP 协议写入未旋转的行）
         let field_names_arc = &self.field_names_arc;
         for (key, cvs) in &self.buffer_compact {
-            rows.push(super::utils::compact_slice_to_row(
+            let mut row = super::utils::compact_slice_to_row(
                 *key,
                 cvs,
                 field_names_arc,
-            ));
+            );
+            Self::normalize_decimal_row(&dec_cols, &mut row);
+            rows.push(row);
         }
 
         rows
@@ -130,6 +187,17 @@ impl super::PaxTable {
         fields: &[String],
         field_names_arc: &Arc<Vec<String>>,
     ) -> Vec<Row> {
+        // plan28：投影行的 Decimal 归一按 schema 列号 → 投影列号映射
+        let dec_cols: Vec<(usize, u8)> = self
+            .decimal_col_scales()
+            .into_iter()
+            .filter_map(|(idx, scale)| {
+                fields
+                    .iter()
+                    .position(|f| self.field_index.get(f) == Some(&idx))
+                    .map(|p| (p, scale))
+            })
+            .collect();
         let mut rows = Vec::new();
         for (key, vals) in &self.buffer {
             let mut values = smallvec::smallvec![];
@@ -143,11 +211,13 @@ impl super::PaxTable {
                 };
                 values.push(cv);
             }
-            rows.push(Row {
+            let mut row = Row {
                 key: *key,
                 field_names: Arc::clone(field_names_arc),
                 values,
-            });
+            };
+            Self::normalize_decimal_row(&dec_cols, &mut row);
+            rows.push(row);
         }
         for (key, cvs) in &self.buffer_compact {
             let mut values = smallvec::smallvec![];
@@ -158,11 +228,13 @@ impl super::PaxTable {
                 };
                 values.push(cv);
             }
-            rows.push(Row {
+            let mut row = Row {
                 key: *key,
                 field_names: Arc::clone(field_names_arc),
                 values,
-            });
+            };
+            Self::normalize_decimal_row(&dec_cols, &mut row);
+            rows.push(row);
         }
         rows
     }
