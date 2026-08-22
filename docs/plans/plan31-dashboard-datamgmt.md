@@ -109,6 +109,23 @@
   成员变更 propose 通道复用；cedar/zanzibar 插件；双节点 mini 集群 WAL 收敛
   实测（apply 链已有单测覆盖，环境限制记录在案）。
 
+**轮 2.1 第 6 笔（bc6f1d9e，集成测试 + 敏感表拦截）**：
+- **集成测试揭出的真缺口**：三表进 SYSTEM_TABLES 白名单后，J1 接缝修复使白名单表
+  可被外部 Select（__audit_log 设计目标），`__pks_credentials` 的 key_hash 随之外读
+  可读——"进白名单=结构性安全"的原设想方向反了，白名单的"放行建表"与"放行访问"
+  是两件事。修复：新增 `CREDENTIAL_SENSITIVE_TABLES` 清单（与 IMMUTABLE_TABLES
+  语义区分：不可变=限改不限读；敏感=**拒一切外部 DSQP 操作含读**），
+  validate_request 在 op 判断之前统一拦截；管理面走内部 storage 扫描不经 DSQP。
+- **tests/plan31_user_mgmt_tests.rs 7 场景**（--test-threads=1，全局单例模式：
+  每测试 attach 新 db + 显式 reload_from_storage）：user key RBAC 即时生效
+  （read_write 放→改 read_only 即拒→禁用即拒→anonymous fail-closed）、
+  login-session 生命周期（改角色即时生效）、me+logout、凭证吊销联动、
+  列表永不暴露 key_hash（安全不变量锁定）、敏感表外部 query+insert 全拒、
+  未知用户 401。辅助：McpServer::db() pub 访问器（测试直调入口）。
+- **验证口径**：7/7 绿 + cargo check --lib 零错误。protocol:: 单测回归改期
+  （lib-test 全量重编按大任务内存口径，本机窗口不足；行为覆盖由
+  dsqp_cannot_access_system_tables 集成测试承担），待编译窗口补跑。
+
 ### 轮 3（P2，差异化）
 - 3.1 RLS 策略管理 UI
 - 3.2 告警通知（慢查询/磁盘/错误率 → webhook，走 PksHook 插件范式）
