@@ -456,13 +456,31 @@ impl PksDb {
         if old.learning != new.learning {
             report.unwired_sections.push("learning".to_string());
         }
-        if old.security.tls_min_version != new.security.tls_min_version
-            || old.security.actuate_whitelist != new.security.actuate_whitelist
-            || old.security.key_zeroize != new.security.key_zeroize
-        {
-            report
-                .unwired_sections
-                .push("security(tls/actuate/key_zeroize)".to_string());
+        // 2d 前置核验结论：三字段运行时零消费（TLS 服务端未实现、白名单
+        // 零读取点、key_zeroize 由 zeroize crate 编译期决定）→ 归 C 类
+        // 结构参数，热改明确拒绝而非静默 unwired（假热切换清零要求）。
+        for (field, changed) in [
+            (
+                "security.tls_min_version",
+                old.security.tls_min_version != new.security.tls_min_version,
+            ),
+            (
+                "security.actuate_whitelist",
+                old.security.actuate_whitelist != new.security.actuate_whitelist,
+            ),
+            (
+                "security.key_zeroize",
+                old.security.key_zeroize != new.security.key_zeroize,
+            ),
+        ] {
+            if changed {
+                report.failed.push(ConfigFieldFailure {
+                    field: field.to_string(),
+                    error: "class-C field: not hot-swappable, restart with \
+                            updated config required"
+                        .to_string(),
+                });
+            }
         }
         if b_old.batch_buffer_kb != b_new.batch_buffer_kb {
             report.unwired_sections.push("bitcask.batch_buffer_kb".to_string());
@@ -535,6 +553,13 @@ pub fn revert_failed_fields(
                 new.bitcask.enable_compression = old.bitcask.enable_compression
             }
             "security.rls_mode" => new.security.rls_mode = old.security.rls_mode.clone(),
+            "security.tls_min_version" => {
+                new.security.tls_min_version = old.security.tls_min_version.clone()
+            }
+            "security.actuate_whitelist" => {
+                new.security.actuate_whitelist = old.security.actuate_whitelist.clone()
+            }
+            "security.key_zeroize" => new.security.key_zeroize = old.security.key_zeroize,
             "hnsw.ef_search" => new.hnsw.ef_search = old.hnsw.ef_search,
             "bm25.k1" => new.bm25.k1 = old.bm25.k1,
             "bm25.b" => new.bm25.b = old.bm25.b,

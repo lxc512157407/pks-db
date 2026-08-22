@@ -116,22 +116,42 @@ mod rls_mode_tests {
         assert_eq!(exported.security.rls_mode, "off");
     }
 
-    /// security 其余字段（tls/actuate/key_zeroize）仍未接线：单独修改只报 unwired。
+    /// security C 类字段（tls/actuate/key_zeroize，2d 核验零运行时消费）：
+    /// 热改明确拒绝进 failed，快照回退旧值，不落静默假热切换。
     #[test]
-    fn update_config_security_other_fields_reported_unwired() {
+    fn update_config_security_class_c_fields_rejected() {
         let _guard = RlsRestore::new(RlsMode::Off);
         let db = PksDb::open_memory().expect("open memory db failed");
         let mut config = db.config().as_ref().clone();
         config.security.tls_min_version = "1.2".to_string();
 
-        let report = db.update_config(config).expect("hot-swap");
+        let report = db.update_config(config).expect("hot-swap itself succeeds");
 
         assert!(report.applied.is_empty());
-        assert_eq!(
-            report.unwired_sections,
-            vec!["security(tls/actuate/key_zeroize)"]
-        );
-        assert_eq!(rls_mode(), RlsMode::Off, "unwired fields must not touch RLS");
+        assert!(report.unwired_sections.is_empty());
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(report.failed[0].field, "security.tls_min_version");
+        assert!(report.failed[0].error.contains("class-C"));
+        // C 类拒绝后回退：快照保留旧值
+        let exported = db.export_config().expect("export");
+        assert_eq!(exported.security.tls_min_version, "1.3");
+        assert_eq!(rls_mode(), RlsMode::Off, "C fields must not touch RLS");
+    }
+
+    /// key_zeroize 同为 C 类：拒绝 + 回退。
+    #[test]
+    fn update_config_security_key_zeroize_rejected() {
+        let _guard = RlsRestore::new(RlsMode::Off);
+        let db = PksDb::open_memory().expect("open memory db failed");
+        let mut config = db.config().as_ref().clone();
+        config.security.key_zeroize = false;
+
+        let report = db.update_config(config).expect("hot-swap itself succeeds");
+
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(report.failed[0].field, "security.key_zeroize");
+        let exported = db.export_config().expect("export");
+        assert!(exported.security.key_zeroize, "rejected value must revert");
     }
 }
 
