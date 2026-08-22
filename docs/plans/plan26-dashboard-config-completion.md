@@ -140,6 +140,8 @@
 遗留：第 1 项运行时验证（网络恢复后：TaskStop 服务 → cargo build → 重启 → curl /api/metrics/json + Overview 浏览器复核）。~~已于同日闭环~~：✅ 同事拉完 duckdb 依赖（Cargo.lock 入锁 + 缓存本地）后 `cargo build --offline` 成功 → 重启服务 → curl /api/metrics/json 200（DSQP 预热后 query_count=1/avg=16.1ms 活数据）→ 浏览器 Overview 指标卡片全部渲染无 "Unexpected token" → 4 页 404 降级文案生效（has404 && hasExplain 双真）。Plan 26 全部交付验证完毕。
 
 **全页导航走查（33 路由，用户反馈驱动追加，2026-08-22 第二轮）**：附录 B 之外全部页面逐页 goto + 错误文案扫描——29 路由零错误；4 页抓出真问题（4a7d9fda 修复）：external-sources / data-integration / migration-tasks / migration-schedules 只显示生硬 "HTTP 404"。根因：所调 migration/foreign API 整组挂 `datafusion-integration` feature 门（http.rs 路由级 cfg），default 构建（当前嵌入形态）未编译——编译期决定，非运行时故障。修法：照 Crypto 页先例补 404 降级文案（"feature 编译期门控，需启用重新构建"），页面其余区块正常渲染。另 Overview "/" 复核确认 metrics bug 仍在（修复 41df967a 待二进制重建后生效）。
+
+**DSQP 协议切换（用户反馈"好多 Invalid Request /dsqp"，2026-08-22 第三轮，6c651570）**：rmcp 收割（0af8ec5c）后 `/dsqp` 只收原生 DSQP JSON（顶层 operation），前端 dsqp.ts 仍发 JSON-RPC tools/call → db.* 全页面报 -32600。重写 dsqp.ts 到原生协议（query 智能路由 + actuate confirm 两段式 + list_tables→/api/info + memory 带 action）。验证：curl 端到端 + 浏览器五页（tables/browser/query/memory/vector）零 Invalid Request，/tables 列出 __audit_log。
 ### 阶段 5：快照/回滚/drift（轮 4 尾或独立）✅ 2026-08-22 完成
 - ✅ 配置快照导出/导入（JSON）：GET/POST /api/config/snapshot（apply=false 预览 diff / apply=true 走 update_config 全链 + 审计 config-snapshot-import；格式版本只拒更新版）+ Config 页导出下载/两段式导入
 - ✅ 变更历史列表：Config 页区块（auditLog(50,'pks_config')——审计线 record_config_change 已有，字段级 old→new 表格）；**GET /api/audit 已移出 datafusion-integration feature 门**（走查轮：handler 零 datafusion 依赖，属 cargo-cult 门控——审计可见性不应随查询引擎 feature 起伏）
