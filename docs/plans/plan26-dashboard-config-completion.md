@@ -93,8 +93,8 @@
 - 2a `security.rls_mode` → `set_rls_mode` ✅ `aa60286a`（B 类全管控链路：权限门+审计随 1.3/1.4 复用，engine 层只生效）；~~batch_buffer_kb~~（已降级 C，见§2——实际消费者是 CAMAL 自适应调优器，静态热切换与 tuner 打架，前置核验结论）
 - 2b hnsw.ef_search / bm25.k1/b ✅ `aa60286a`：读侧原子覆盖（`EF_SEARCH_RUNTIME` 0=回落构建期配置；`K1_RUNTIME`/`B_RUNTIME`），hnsw 8 搜索消费点 + bm25 GPU/CPU 评分路径全接线；覆盖优先于 auto_tune；delta/variant 维持 unwired（低频参数，有需求再接）
 - 2c semantic_cache.max_entries ✅（源码随 `d4599898`、测试 `4fd715fa`）：`MAX_ENTRIES_RUNTIME` 原子覆盖（0=回落 λ-Tune 调参基线——store/search.rs 每次搜索刷 set_max_entries，静态热切换会被覆盖，故取覆盖优先语义）；insert 驱逐判断读点接线；threshold/ttl/rl 细化 unwired。~~`set_max_entries` 内部可变性改造~~（原子覆盖模式替代，无需改 &mut self 签名）
-- 2d security 段 B 类其余项（tls_min_version/actuate_whitelist/key_zeroize）setter + 二次确认 + 审计联动
-- 2e learning 段：UI 标注"预留"，warn 改明确文案
+- 2d security 段 B 类其余项 ✅ `e85a4aa5`（**前置核验改判 C 类**：tls_min_version 零消费——TLS 服务端未实现；actuate_whitelist 运行时零读取点；key_zeroize 由 zeroize crate 编译期决定。热改从静默 unwired 升级为 failed 明确拒绝 + 回退，消除"改了以为生效"马甲）
+- 2e learning 段 ✅ `03c3d9d5`（核验：纯预留——TransqlEngine/UnifiedLearner 构造硬编码默认值，5 个学习率字段无消费点。engine unwired 文案改 reserved；Config.tsx 标注；PerformanceTuning 新增"检索侧读参数"卡片承载 2a/2b/2c 四旋钮）
 - 验收：**回读值=生效值**——export_config 对新段补 getter 覆盖；性能型参数不以行为变化为验收。⚠️ 2a/2b 已实现 diff 应用与原子生效；export_config 回读 getter 覆盖待补（当前 export 返回 ConfigHolder 快照，含热切换后新值——语义已一致，但 effective vs configured 的区分要等 3.1）。
 
 ### 阶段 3：生效可视化 + 新配置域（轮 3）
