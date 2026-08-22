@@ -44,7 +44,8 @@ fn update_config_diff_applies_only_changed_field() {
     assert_eq!(exported.bitcask.region_size_mb, 96);
 }
 
-/// 只改未接线段（semantic_cache）：进 unwired_sections，不进 applied。
+/// 只改未接线字段（semantic_cache.threshold）：进 unwired_sections，不进 applied。
+/// （2c 后 max_entries 已接线，threshold/ttl/rl 仍为细化标注的未接线字段）
 #[test]
 fn update_config_unwired_section_reported_only_when_changed() {
     let db = PksDb::open_memory().expect("open memory db failed");
@@ -54,7 +55,10 @@ fn update_config_unwired_section_reported_only_when_changed() {
     let report = db.update_config(config).expect("hot-swap");
 
     assert!(report.applied.is_empty());
-    assert_eq!(report.unwired_sections, vec!["semantic_cache"]);
+    assert_eq!(
+        report.unwired_sections,
+        vec!["semantic_cache(threshold/ttl/rl)"]
+    );
 }
 
 // =========================================================================
@@ -157,7 +161,12 @@ mod read_side_atomic_params_tests {
     impl Drop for ParamGuard {
         fn drop(&mut self) {
             #[cfg(feature = "vector-search")]
-            pks_db::storage::vector::EF_SEARCH_RUNTIME.store(0, std::sync::atomic::Ordering::Relaxed);
+            {
+                pks_db::storage::vector::EF_SEARCH_RUNTIME
+                    .store(0, std::sync::atomic::Ordering::Relaxed);
+                pks_db::storage::vector::MAX_ENTRIES_RUNTIME
+                    .store(0, std::sync::atomic::Ordering::Relaxed);
+            }
             #[cfg(feature = "fulltext")]
             {
                 pks_db::storage::bm25::set_runtime_k1(0.0);
@@ -265,6 +274,60 @@ mod read_side_atomic_params_tests {
                 .load(std::sync::atomic::Ordering::Relaxed),
             0,
             "unwired struct param must not arm ef override"
+        );
+    }
+
+    /// semantic_cache.max_entries 热切换：applied 含字段，运行时覆盖生效
+    /// （覆盖优先于 λ-Tune 调参基线）。
+    #[cfg(feature = "vector-search")]
+    #[test]
+    fn update_config_semantic_cache_max_entries_hot_switch() {
+        let _guard = ParamGuard::new();
+        let db = PksDb::open_memory().expect("open memory db failed");
+        let mut config = db.config().as_ref().clone();
+        config.semantic_cache.max_entries = 5000;
+
+        let report = db.update_config(config).expect("hot-swap");
+
+        assert!(report
+            .applied
+            .contains(&"semantic_cache.max_entries".to_string()));
+        assert!(report.failed.is_empty());
+        // effective：管理员覆盖压过 tuner 基线（configured 形参）
+        assert_eq!(
+            pks_db::storage::vector::effective_max_entries(1000),
+            5000,
+            "admin override must beat tuner baseline"
+        );
+        assert_eq!(
+            pks_db::storage::vector::MAX_ENTRIES_RUNTIME
+                .load(std::sync::atomic::Ordering::Relaxed),
+            5000
+        );
+    }
+
+    /// semantic_cache 其余字段（threshold/ttl/rl）单独变化：只报 unwired，
+    /// max_entries 覆盖不动。
+    #[cfg(feature = "vector-search")]
+    #[test]
+    fn update_config_semantic_cache_other_fields_reported_unwired() {
+        let _guard = ParamGuard::new();
+        let db = PksDb::open_memory().expect("open memory db failed");
+        let mut config = db.config().as_ref().clone();
+        config.semantic_cache.similarity_threshold = 0.05;
+
+        let report = db.update_config(config).expect("hot-swap");
+
+        assert!(report.applied.is_empty());
+        assert_eq!(
+            report.unwired_sections,
+            vec!["semantic_cache(threshold/ttl/rl)"]
+        );
+        assert_eq!(
+            pks_db::storage::vector::MAX_ENTRIES_RUNTIME
+                .load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            "unwired field must not arm entries override"
         );
     }
 }
