@@ -1258,6 +1258,9 @@ where
         }
         #[cfg(feature = "datafusion-integration")]
         ("GET", "/api/audit") => admin::import::handle_audit_list(req, server).await,
+        // 审计状态 + SM3 链校验（plan26 3.9）
+        ("GET", "/api/audit/status") => admin::audit::handle_audit_status(server),
+        ("POST", "/api/audit/verify") => admin::audit::handle_audit_verify(server),
         // ============================================
         _ => Ok(not_found_response()),
     }

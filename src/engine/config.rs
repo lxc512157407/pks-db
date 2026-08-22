@@ -559,6 +559,23 @@ impl PksDb {
                 "cluster(distributed feature not compiled)".to_string(),
             );
         }
+        // audit 段（plan26 3.9 前置核验结论）：
+        // - retention_days/archive_dir/gc_interval_secs = 构建期接线——
+        //   retention_from_config 在引擎构造时提取并 move 进 GC 线程
+        //   （audit_log.rs start_retention_gc），运行时改配置不会重启线程，
+        //   归 C 类明确拒绝（否则静默假热切换：配置说 7 天、线程仍跑旧值）。
+        // - enabled = writer 语义在 attach_storage 时定死；dir/fsync_interval_secs
+        //   已废弃（v2 审计走内置表）。整段按 C 类处理。
+        if old.audit != new.audit {
+            report.failed.push(ConfigFieldFailure {
+                field: "audit(retention_days/archive_dir/gc_interval_secs/enabled)"
+                    .to_string(),
+                error: "class-C field: audit retention GC thread params are fixed at \
+                        build time (retention_from_config moves them into the GC \
+                        thread), restart with updated config required"
+                    .to_string(),
+            });
+        }
         if b_old.batch_buffer_kb != b_new.batch_buffer_kb {
             report.unwired_sections.push("bitcask.batch_buffer_kb".to_string());
         }

@@ -1,6 +1,8 @@
 #[cfg(feature = "object-store")]
 pub mod backup;
 pub mod cluster;
+/// 审计状态与链校验（plan26 3.9：GET /api/audit/status + POST /api/audit/verify）
+pub mod audit;
 /// Admin API 模块 — 为 Dashboard 提供 RESTful 管理接口
 ///
 /// 设计原则：**DSQP/MCP 已暴露的能力不重复造轮子**。
