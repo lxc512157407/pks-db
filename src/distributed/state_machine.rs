@@ -499,6 +499,30 @@ impl PksDbStateMachine {
             hook(&entry.table);
         }
 
+        // plan31 2.1：用户/凭证/角色系统表落地 → bump UserRegistry epoch。
+        // 各节点（Leader 本地 apply 与 Follower 复制 apply 都经此路径）下次认证
+        // 请求时懒重载，实现"改角色/禁用/吊销全集群即时生效"。ACL entry
+        // （CreateRole/DropRole/Grant/Revoke，op 12-15）改的是内存角色表且 table
+        // 字段不指向三系统表——单独判断，一并 bump 保持内存态与表持久态同步收敛。
+        {
+            let is_auth_table_dml = is_dml && {
+                let t = entry.table.as_str();
+                t == crate::auth::user_registry::SYS_USERS
+                    || t == crate::auth::user_registry::SYS_CREDENTIALS
+                    || t == crate::auth::user_registry::SYS_ROLES
+            };
+            let is_acl_op = matches!(
+                entry.op_type,
+                WalOpType::CreateRole
+                    | WalOpType::DropRole
+                    | WalOpType::GrantPermission
+                    | WalOpType::RevokePermission
+            );
+            if is_auth_table_dml || is_acl_op {
+                crate::auth::user_registry::bump_epoch();
+            }
+        }
+
         let result = Ok(());
 
         // 【统一钩子体系】节点后（after_node，Leader+Follower 都触发）。

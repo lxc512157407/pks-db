@@ -3,6 +3,15 @@ pub mod backup;
 pub mod cluster;
 /// 审计状态与链校验（plan26 3.9：GET /api/audit/status + POST /api/audit/verify）
 pub mod audit;
+/// 认证端点（plan31 2.1）：POST /api/auth/login|logout、GET /api/auth/me。
+/// 挂在 route_admin_api 统一鉴权门**之前**（login 用户没有全局 API Key）。
+pub mod auth;
+/// 认证类变更的 WAL 复制提交层（plan31 2.1）：多节点走 Raft、单节点分支直写。
+pub mod auth_changes;
+/// 角色管理（plan31 2.1）：GET/POST/PUT/DELETE /api/roles（B 类 admin 门）。
+pub mod roles;
+/// 用户与凭证管理（plan31 2.1）：/api/users 与 /api/users/{id}/credentials（B 类 admin 门）。
+pub mod users;
 /// Admin API 模块 — 为 Dashboard 提供 RESTful 管理接口
 ///
 /// 设计原则：**DSQP/MCP 已暴露的能力不重复造轮子**。
