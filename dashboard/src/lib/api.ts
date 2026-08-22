@@ -339,6 +339,18 @@ export interface EffectiveConfigView {
   notes: string
 }
 
+/** 速率限制视图（plan26 3.4：GET /api/limits） */
+export interface LimitsView {
+  running: boolean
+  window_secs?: number
+  max_requests?: number
+  max_clients?: number
+  cleanup_interval_secs?: number
+  client_count?: number
+  notes?: string
+  message?: string
+}
+
 export const api = {
   getInfo: () => request<ApiResponse<SystemInfo>>('/api/info'),
   getHealth: () => request<ApiResponse<HealthInfo>>('/api/health'),
@@ -356,6 +368,14 @@ export const api = {
 
   // 生效配置视图（plan26 3.1：实际生效值 + 来源层）
   getEffectiveConfig: () => request<ApiResponse<EffectiveConfigView>>('/api/config/effective'),
+
+  // 速率限制（plan26 3.4：window/max_requests A 类热调）
+  getLimits: () => request<ApiResponse<LimitsView>>('/api/limits'),
+  putLimits: (limits: { window_secs?: number; max_requests?: number }) =>
+    request<ApiResponse<LimitsView>>('/api/limits', {
+      method: 'PUT',
+      body: JSON.stringify(limits),
+    }),
 
   // GPU
   getGpu: () => request<ApiResponse<any>>('/api/gpu'),

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { KeyRound, Check, Bot, Zap, Puzzle } from 'lucide-react'
-import { setApiKey, checkApiKey, api, HooksView } from '../lib/api'
+import { KeyRound, Check, Bot, Zap, Puzzle, Gauge } from 'lucide-react'
+import { setApiKey, checkApiKey, api, HooksView, LimitsView } from '../lib/api'
 import { getLlmConfig, setLlmConfig, clearLlmConfig, LLM_PRESETS } from '../lib/llm'
 
 export default function Settings() {
@@ -23,6 +23,40 @@ export default function Settings() {
       .then((r) => setHooks(r.data))
       .catch((e) => setHooksError(e.message))
   }, [])
+
+  // ── 速率限制（plan26 3.4：window/max_requests A 类热调） ──
+  const [limits, setLimits] = useState<LimitsView | null>(null)
+  const [limitsError, setLimitsError] = useState('')
+  const [limitsSaved, setLimitsSaved] = useState(false)
+  const [limitWindow, setLimitWindow] = useState('')
+  const [limitMaxReq, setLimitMaxReq] = useState('')
+
+  function loadLimits() {
+    api.getLimits()
+      .then((r) => {
+        setLimits(r.data)
+        setLimitWindow(r.data.window_secs != null ? String(r.data.window_secs) : '')
+        setLimitMaxReq(r.data.max_requests != null ? String(r.data.max_requests) : '')
+      })
+      .catch((e) => setLimitsError(e.message))
+  }
+
+  useEffect(() => { loadLimits() }, [])
+
+  async function saveLimits() {
+    setLimitsError('')
+    const body: { window_secs?: number; max_requests?: number } = {}
+    if (limitWindow !== '') body.window_secs = Number(limitWindow)
+    if (limitMaxReq !== '') body.max_requests = Number(limitMaxReq)
+    try {
+      await api.putLimits(body)
+      setLimitsSaved(true)
+      setTimeout(() => setLimitsSaved(false), 3000)
+      loadLimits()
+    } catch (e: any) {
+      setLimitsError(e.message)
+    }
+  }
 
   // ── LLM Config ──
   const existing = getLlmConfig()
@@ -240,6 +274,65 @@ export default function Settings() {
                 ))}
               </ul>
             </details>
+          </>
+        )}
+      </section>
+
+      {/* ── 速率限制（plan26 3.4） ── */}
+      <section className="rounded-xl border border-border bg-bg-card p-5 space-y-3">
+        <h2 className="flex items-center gap-2 text-sm font-medium text-text-primary">
+          <Gauge className="h-4 w-4 text-accent" /> 速率限制
+          {limits?.running && (
+            <span className="rounded bg-success/15 px-1.5 py-0.5 text-[10px] text-success">
+              运行中 · {limits.client_count} 个客户端
+            </span>
+          )}
+        </h2>
+        {limitsError && <p className="text-xs text-danger">{limitsError}</p>}
+        {limits && !limits.running && (
+          <p className="text-xs text-text-muted">{limits.message}</p>
+        )}
+        {limits?.running && (
+          <>
+            <p className="text-xs text-text-muted">
+              窗口与请求数为运行时热调（A 类·即时生效，重启回落 pks.toml [rate_limit] 段基线）；
+              max_clients / cleanup 为构建期固化参数（C 类，只读展示）。
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="space-y-1">
+                <span className="text-xs text-text-muted">window_secs（窗口秒数）</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={limitWindow}
+                  onChange={(e) => setLimitWindow(e.target.value)}
+                  className="w-full rounded-lg border border-border bg-bg-panel px-3 py-1.5 text-xs font-mono text-text-primary focus:border-accent focus:outline-none"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-text-muted">max_requests（窗口内请求数）</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={limitMaxReq}
+                  onChange={(e) => setLimitMaxReq(e.target.value)}
+                  className="w-full rounded-lg border border-border bg-bg-panel px-3 py-1.5 text-xs font-mono text-text-primary focus:border-accent focus:outline-none"
+                />
+              </label>
+            </div>
+            <div className="flex items-center justify-between">
+              <div className="flex gap-4 text-[11px] text-text-muted">
+                <span>max_clients = {limits.max_clients}（只读）</span>
+                <span>cleanup = {limits.cleanup_interval_secs}s（只读）</span>
+              </div>
+              <button
+                onClick={saveLimits}
+                className="flex items-center gap-1.5 rounded-lg bg-accent px-4 py-1.5 text-xs text-white hover:bg-accent-hover"
+              >
+                {limitsSaved ? <Check className="h-3 w-3" /> : null}
+                {limitsSaved ? '已生效' : '热调生效'}
+              </button>
+            </div>
           </>
         )}
       </section>

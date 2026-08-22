@@ -153,6 +153,8 @@ pub struct PksConfig {
     pub cluster: ClusterConfigSection,
     /// 存储后端配置（`[storage]` 段，控制冷层位置无关）
     pub storage: StorageConfig,
+    /// 速率限制配置（`[rate_limit]` 段，plan26 3.4）
+    pub rate_limit: RateLimitSection,
 }
 
 impl Default for PksConfig {
@@ -170,6 +172,7 @@ impl Default for PksConfig {
             audit: AuditConfig::default(),
             cluster: ClusterConfigSection::default(),
             storage: StorageConfig::default(),
+            rate_limit: RateLimitSection::default(),
         }
     }
 }

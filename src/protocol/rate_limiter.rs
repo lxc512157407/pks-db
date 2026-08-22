@@ -16,6 +16,7 @@
 
 use moka::sync::Cache;
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// 速率限制器配置
@@ -63,6 +64,12 @@ pub struct RateLimiter {
     clients: Cache<String, ClientRecord>,
     /// 配置
     config: RateLimitConfig,
+    /// plan26 3.4：热调参数原子层（0 = 未覆盖，回落 config 基线）。
+    /// window_secs / max_requests 是读侧参数，可运行时调整；
+    /// max_clients / cleanup_interval_secs 定死在构建期（moka capacity
+    /// 不可动态改），不提供热调。
+    window_runtime: AtomicU64,
+    max_requests_runtime: AtomicU32,
 }
 
 impl Clone for RateLimiter {
@@ -70,6 +77,10 @@ impl Clone for RateLimiter {
         Self {
             clients: self.clients.clone(),
             config: self.config.clone(),
+            window_runtime: AtomicU64::new(self.window_runtime.load(Ordering::Relaxed)),
+            max_requests_runtime: AtomicU32::new(
+                self.max_requests_runtime.load(Ordering::Relaxed),
+            ),
         }
     }
 }
@@ -85,12 +96,45 @@ impl RateLimiter {
             .time_to_live(Duration::from_secs(config.window_secs * 2))
             .build();
 
-        Self { clients, config }
+        Self {
+            clients,
+            config,
+            window_runtime: AtomicU64::new(0),
+            max_requests_runtime: AtomicU32::new(0),
+        }
     }
 
     /// 使用默认配置创建
     pub fn with_defaults() -> Self {
         Self::new(RateLimitConfig::default())
+    }
+
+    /// 生效窗口（秒）：运行时覆盖 > 构建期 config（plan26 3.4）
+    fn effective_window_secs(&self) -> u64 {
+        let w = self.window_runtime.load(Ordering::Relaxed);
+        if w > 0 { w } else { self.config.window_secs }
+    }
+
+    /// 生效最大请求数：运行时覆盖 > 构建期 config
+    fn effective_max_requests(&self) -> u32 {
+        let m = self.max_requests_runtime.load(Ordering::Relaxed);
+        if m > 0 { m } else { self.config.max_requests }
+    }
+
+    /// 运行时热调窗口/请求数（plan26 3.4 A 类）。0 = 解除覆盖回落基线。
+    pub fn set_runtime_params(&self, window_secs: u64, max_requests: u32) {
+        self.window_runtime.store(window_secs, Ordering::Relaxed);
+        self.max_requests_runtime.store(max_requests, Ordering::Relaxed);
+    }
+
+    /// 当前生效配置快照（GET /api/limits）
+    pub fn effective_config(&self) -> RateLimitConfig {
+        RateLimitConfig {
+            window_secs: self.effective_window_secs(),
+            max_requests: self.effective_max_requests(),
+            max_clients: self.config.max_clients,
+            cleanup_interval_secs: self.config.cleanup_interval_secs,
+        }
     }
 
     /// 检查客户端是否超过速率限制
@@ -108,7 +152,8 @@ impl RateLimiter {
     ///   分桶 + 原子计数器），但那会引入更复杂的状态管理
     pub fn check(&self, client: &str) -> bool {
         let now = Instant::now();
-        let window_duration = Duration::from_secs(self.config.window_secs);
+        let window_duration = Duration::from_secs(self.effective_window_secs());
+        let max_requests = self.effective_max_requests();
         let client_key = client.to_string();
 
         // moka sync Cache：get 克隆值，insert 写回修改后的克隆。
@@ -132,7 +177,7 @@ impl RateLimiter {
 
         // 增加计数并检查限制
         rec.count += 1;
-        let allowed = rec.count <= self.config.max_requests;
+        let allowed = rec.count <= max_requests;
 
         // 写回修改后的记录
         self.clients.insert(client_key, record.unwrap());
@@ -142,7 +187,8 @@ impl RateLimiter {
     /// 获取当前客户端的剩余请求次数
     pub fn remaining_requests(&self, client: &str) -> u32 {
         let now = Instant::now();
-        let window_duration = Duration::from_secs(self.config.window_secs);
+        let window_duration = Duration::from_secs(self.effective_window_secs());
+        let max_requests = self.effective_max_requests();
 
         // 🟠-1：moka sync Cache 没有 get_mut，用 get 读取后计算
         // （remaining_requests 是只读查询，不需要写回）
@@ -164,9 +210,9 @@ impl RateLimiter {
                     },
                 );
             }
-            self.config.max_requests.saturating_sub(count)
+            max_requests.saturating_sub(count)
         } else {
-            self.config.max_requests
+            max_requests
         }
     }
 

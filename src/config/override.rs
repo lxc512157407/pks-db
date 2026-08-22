@@ -92,6 +92,8 @@ impl ConfigOverride {
             cluster: base.cluster.clone(),
             // storage 配置不支持环境覆盖（冷层后端选择由 pks.toml 声明）
             storage: base.storage.clone(),
+            // rate_limit 覆盖走独立 env（见 env_override），apply 层沿用 base
+            rate_limit: base.rate_limit.clone(),
         }
     }
 }

@@ -118,9 +118,22 @@ pub async fn serve_http(
     db: PksDb,
     addr: SocketAddr,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // plan26 3.4：[rate_limit] 段基线（fill_defaults 后总能取到）
+    let rate_cfg = db.config().as_ref().rate_limit.clone();
     let server = Arc::new(McpServer::new(db));
     let sessions = Arc::new(SessionManager::new());
-    let limiter = Arc::new(RateLimiter::with_defaults());
+    // plan26 3.4：limiter 构建改走 [rate_limit] 段（默认与旧 with_defaults 一致），
+    // 并注册进进程级 GLOBAL_LIMITER 供 GET/PUT /api/limits 热调。
+    let limiter = Arc::new(RateLimiter::new(
+        crate::protocol::rate_limiter::RateLimitConfig {
+            window_secs: rate_cfg.window_secs,
+            max_requests: rate_cfg.max_requests,
+            max_clients: std::num::NonZeroUsize::new(rate_cfg.max_clients.max(1))
+                .expect("max_clients clamped to >= 1"),
+            cleanup_interval_secs: rate_cfg.cleanup_interval_secs,
+        },
+    ));
+    admin::limits::set_global_limiter(Arc::clone(&limiter));
     // Plan 23：auth 会话存储（HTTP 边界认证 + task-local Principal 传递）
     // 用 SessionPolicy 带上新鲜度门（三级失效：Read 宽松 / Write 30min / Schema 10min）。
     let auth_sessions = Arc::new(SessionStore::with_policy(
@@ -871,6 +884,9 @@ where
         ("GET", "/api/config/effective") => admin::config_effective::handle_effective_config(server),
         // hook 挂载只读视图（plan26 3.8）：插件范式自查入口
         ("GET", "/api/hooks") => admin::hooks::handle_hooks(server),
+        // 速率限制（plan26 3.4）：window/max_requests A 类热调
+        ("GET", "/api/limits") => admin::limits::handle_get_limits(),
+        ("PUT", "/api/limits") => admin::limits::handle_put_limits(req).await,
         // GPU 加速
         ("GET", "/api/gpu") => admin::gpu::handle_gpu_info(),
         ("PUT", "/api/gpu/thresholds") => admin::gpu::handle_set_thresholds(req).await,

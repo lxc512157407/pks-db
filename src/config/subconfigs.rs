@@ -388,3 +388,33 @@ pub struct StorageConfig {
     /// `[storage.rpc]` 段（仅 cold_tier = "rpc" 时生效）
     pub rpc: RpcStorageConfig,
 }
+
+/// 速率限制配置（`[rate_limit]` 段，plan26 3.4）。
+///
+/// 与 `protocol::rate_limiter::RateLimitConfig` 的关系：本段是 TOML 声明面，
+/// `serve_http` 启动时读取并构建 limiter；window_secs / max_requests 为
+/// A 类读侧参数，PUT /api/limits 可运行时热调（原子覆盖，重启回落本段值）；
+/// max_clients / cleanup_interval_secs 构建期固化（moka capacity 不可动态改）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct RateLimitSection {
+    /// 时间窗口（秒）
+    pub window_secs: u64,
+    /// 窗口内最大请求数
+    pub max_requests: u32,
+    /// 最大客户端数量（构建期固化，重启生效）
+    pub max_clients: usize,
+    /// 清理间隔（秒，构建期固化；moka TTL 自动清理，此值仅监控口径）
+    pub cleanup_interval_secs: u64,
+}
+
+impl Default for RateLimitSection {
+    fn default() -> Self {
+        Self {
+            window_secs: 60,
+            max_requests: 1000,
+            max_clients: 10000,
+            cleanup_interval_secs: 60,
+        }
+    }
+}
