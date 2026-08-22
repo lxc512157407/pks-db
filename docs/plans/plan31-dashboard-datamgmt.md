@@ -53,10 +53,26 @@
 ## 3. 路线图
 
 ### 轮 1（P0，约 1 周）：数据管理底线
-- 1.1 Browser 行内编辑/删行/复制行（db.update/delete 已通，纯前端）
-- 1.2 Tables schema 详情（点表展开字段/类型；list_tables 数据源）
-- 1.3 IndexedDB 基础设施（lib/localdb.ts：历史/快照/游标分页）
-- 1.4 QueryEditor 查询历史 + 收藏（走 1.3）+ 结果导出 CSV（本地快照源）
+- 1.1 Browser 行内编辑/删行/复制行（db.update/delete 已通，纯前端）✅ 2026-08-23
+- 1.2 Tables schema 详情（点表展开字段/类型；list_tables 数据源）✅ 2026-08-23
+- 1.3 IndexedDB 基础设施（lib/localdb.ts：历史/快照/游标分页）✅（localforage 落地）
+- 1.4 QueryEditor 查询历史 + 收藏（走 1.3）+ 结果导出 CSV（本地快照源）✅ 2026-08-23
+
+**轮 1 交付记录（2026-08-23）**：
+- 1.1/1.4 浏览器实测通过（行内编辑"已更新 1 个字段"、删行、历史/收藏/CSV、表展开 schema）。
+- 1.2 后端薄接线：`call_dsqp` 内 actuate 管理子动作拦截器（tools.rs）——create_table/list_tables/
+  drop_table/get_stats/backup|restore 直通 McpServer 既有 call_* 方法；破坏性动作强制
+  confirm:"yes"（与 A74 语义对齐）；create_table 做了 table→table_name 参数适配。
+  curl 全绿；anonymous fail-closed 回归完好。
+- /dsqp 写路径断点修复：http_dsqp.rs 补 API key 身份注入（Authorization 头存在 →
+  super_admin("api-key-holder")，与 /mcp 分支同一身份等价；via_principal 集群转发优先）。
+  不注入则 Bearer 调用方以 anonymous 走 RBAC 闸门 DML 全拒。
+- 1.2 schema 缓存新鲜度契约落地：服务端优先 + 写穿透；失败离线兜底并标注时间戳；
+  create/drop 后 invalidateSchemaCache()。
+- 1.4 Monaco 离线化三件套：QueryEditor loader.config({paths:{vs:'/vs'}}) +
+  dashboard/scripts/copy-monaco.mjs（prebuild/predev 从 node_modules 派生 public/vs，
+  gitignore 不入 git）+ http.rs `/vs/` 静态路由（不挂则落 SPA fallback 回 index.html）。
+- 顺带修复：crypto.randomUUID 非安全上下文缺失（IAB http:// 环境）→ genId() 兜底。
 
 ### 轮 2（P1，约 1 周）：管理后端标配
 - 2.1 RBAC 管理页（后端接线：`/api/roles` CRUD admin handler + RoleRegistry 读写；UI 角色列表/权限矩阵）
