@@ -26,6 +26,25 @@ use super::operation::DsqpOperation;
 /// 审计表是首个成员；未来其他需要 append-only 语义的系统表可加入此列表。
 pub const IMMUTABLE_TABLES: &[&str] = &["__audit_log"];
 
+/// 凭证敏感系统表清单（plan31 2.1）。
+///
+/// 与 [`IMMUTABLE_TABLES`] 的语义区分：不可变表是"限改不限读"（`__audit_log`
+/// 的设计目标就是允许外部 Select 审计）；本清单是"**拒一切外部 DSQP 操作**
+/// （含读）"——表内含 key_hash（SM3/argon2 PHC）等凭证材料，外部读取即
+/// 凭证泄露。管理面走内部 storage 扫描（`mcp::admin::users`），不经 DSQP。
+/// 白名单建表（`validate_table_name_system`）与外部访问拦截是两件事：
+/// 前者凭 SYSTEM_TABLES 精确表名放行建表，后者凭本清单拒绝协议面访问。
+pub const CREDENTIAL_SENSITIVE_TABLES: &[&str] = &[
+    "__pks_users",
+    "__pks_credentials",
+    "__pks_roles",
+];
+
+/// 判断表名是否为凭证敏感表（外部 DSQP 一切操作拒绝，含 Select）。
+pub fn is_credential_sensitive_table(table: &str) -> bool {
+    CREDENTIAL_SENSITIVE_TABLES.contains(&table)
+}
+
 /// 内部系统表白名单（`__` 前缀且由可信启动路径建表）。
 ///
 /// B9 防仿冒：用户表不得使用 `__`/`_pks_` 前缀（`validate_table_name` 拒绝），

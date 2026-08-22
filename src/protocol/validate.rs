@@ -38,6 +38,17 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
         // 生效，audit 查询设计目标（允许 Select）被堵死。仿冒名（__fake 等）
         // 仍被拒：白名单是精确匹配。
         validate_table_name_system(&req.table)?;
+        // 凭证敏感表（plan31 2.1）：__pks_users/__pks_credentials/__pks_roles
+        // 拒绝一切外部 DSQP 操作（含 Select）——key_hash 外读即凭证泄露。
+        // 管理面走内部 storage 扫描，不经此层。注意与不可变表（限改不限读）
+        // 语义不同：本分支在 op 判断之前，读也拒。
+        if super::system_tables::is_credential_sensitive_table(&req.table) {
+            return Err(crate::error::PksError::PermissionDenied(format!(
+                "table '{}' holds credential material; external DSQP access is not allowed \
+                 (manage users/roles via the admin API)",
+                req.table
+            )));
+        }
         // 不可变系统表保护（第一层防御）：__audit_log 等表只允许 Select/Insert/BulkInsert。
         // 覆盖所有 DSQP 操作（含 Forget 直删路径），在 route_operation 之前统一拦截。
         if super::system_tables::is_immutable_table(&req.table)

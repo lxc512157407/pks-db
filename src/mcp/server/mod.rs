@@ -38,6 +38,11 @@ impl McpServer {
         Self { db: Arc::new(db) }
     }
 
+    /// 底层引擎句柄（plan31 2.1：集成测试与外部工具的直调入口）。
+    pub fn db(&self) -> &Arc<PksDb> {
+        &self.db
+    }
+
     /// stdio 传输薄壳：stdin 逐行读**原生 DSQP JSON**，stdout 逐行写结果。
     ///
     /// 收割改写：旧实现是完整 MCP 协议 stdio（JSON-RPC 信封 + initialize 握手，
