@@ -841,7 +841,7 @@ where
         ("GET", "/api/cache/advice") => admin::system::handle_cache_advice(server),
         ("GET", "/api/config") => admin::config::handle_get_config(server),
         ("PUT", "/api/config") => admin::config::handle_put_config(req, server).await,
-        ("POST", "/api/config/reload") => admin::config::handle_reload_config(server),
+        ("POST", "/api/config/reload") => admin::config::handle_reload_config(req, server),
         // GPU 加速
         ("GET", "/api/gpu") => admin::gpu::handle_gpu_info(),
         ("PUT", "/api/gpu/thresholds") => admin::gpu::handle_set_thresholds(req).await,

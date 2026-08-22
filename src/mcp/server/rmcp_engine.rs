@@ -240,8 +240,8 @@ pub fn shared_session_manager() -> Arc<LocalSessionManager> {
 /// 后构造，经 `PksRmcpHandler::with_identity` 进入 handler，call_tool 执行时
 /// 注入 task-local（rmcp worker task 不继承边界 task-local，见结构体注释）。
 ///
-/// 挂载策略（plan24.md §双轨）：/mcp 保持自研引擎不动，rmcp 走独立端点
-/// /mcp（30 天过渡期并行），Wave A 后期再收敛。
+/// 挂载策略（收割后终态）：/mcp 唯一协议端点（旧自研引擎已删）。旁路在
+/// http.rs 截获 /mcp → 认证 → 按请求构造 service；feature 关闭时 /mcp 410。
 pub fn build_rmcp_service(
     server: Arc<McpServer>,
     principal: Principal,

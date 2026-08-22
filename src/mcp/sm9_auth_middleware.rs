@@ -193,7 +193,7 @@ fn sm9_unavailable_response() -> Response<Full<Bytes>> {
 /// + 会话新鲜度快照，供 leader_dml 前置的 freshness 钩子消费）→ 给响应附上
 /// `X-PKS-Session` 头（客户端后续请求带上即复用会话，免去重复验签）。
 ///
-/// 仅处理 POST `/mcp` `/dsqp` `/sql` 三个带 body 的端点；其余 SM9 请求返回 404。
+/// 仅处理 POST `/dsqp` `/sql` 两个带 body 的端点；其余 SM9 请求返回 404。
 /// 限流（limiter）照常作用，与 API Key 路径一致。
 pub async fn dispatch_sm9<B>(
     req: Request<B>,

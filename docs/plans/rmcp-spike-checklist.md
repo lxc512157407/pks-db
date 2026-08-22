@@ -320,7 +320,7 @@ registry.rs 手写 schema → rmcp 工具路由的落地。**设计定案：不�
 
 - 源码：`server/jsonrpc.rs`(76L) / `server/handlers.rs`(234L) / `server/handlers_helpers.rs`(98L) / `http_mcp.rs`(173L) / `http_sse.rs`(91L)；`registry.rs` 删 `mcp_resources()`/`mcp_prompts()`（消费方全灭 + rmcp 3.x 已 deprecated）
 - server/mod.rs 薄壳化：删 handle_raw 分发器与 8 个 handle_* 臂、jsonrpc 再导出、`serve()`；保留 `McpServer{db}` + tools* + registry + rmcp_engine；新增 `serve_stdio()`（--dsqp 模式，原生 DSQP 行协议，32MB 行长守护保留）
-- `/mcp` 端点 → 410 Gone（指向 /mcp 与 /dsqp）；sm9_auth_middleware 删 /mcp 臂；`format_sse_event` 迁 http_helpers.rs（admin/import.rs 消费方跟改）
+- `/mcp` 端点 mcp-sdk 关闭时 410 Gone（开启时由 rmcp 旁路服务）；sm9_auth_middleware 删 /mcp 臂；`format_sse_event` 迁 http_helpers.rs（admin/import.rs 消费方跟改）
 - 测试整删 6 文件：mcp_tests.rs(742L/33T) / mcp_handlers_tests.rs(639L/32T) / mcp_core_functionality_tests.rs(521L/24T) / mcp_handlers_helpers_tests.rs(258L/7T) / mcp_handlers_helpers_boundary_tests.rs / mcp_boundary_simple_tests.rs(377L/15T) / round35_mcp_boundary_tests.rs(507L/32T)（全信封层测试）
 - 测试清段 12 文件：round18_mcp_comprehensive（只留 tools_translate+mcp_tools 段）/ round18_boundary_exception / round17 / mcp_boundary / mcp_boundary_exception / engine_entity_mcp（删 Section 6/7/10）/ misc_submodules / cache_mcp / mcp_http_sse / mcp_http_simple / mcp_http_transport / rmcp_spike_smoke（删双引擎 bench——对比对象已不存在）
 - src 内测试：mcp_audit_backup_attack 5 处 `handle_raw` pks://audit 改 `query_audit_log(100,None)` 直查（更贴近"审计落表"本意）；mcp_registry 两文件清 resources/prompts 段
@@ -348,7 +348,7 @@ registry.rs 手写 schema → rmcp 工具路由的落地。**设计定案：不�
 
 ### 语义变化备忘（对外）
 
-- `/mcp`（GET/POST/DELETE）→ 410 Gone，改用 `/mcp`（MCP 2025-11-25/2026-07-28 自动协商）或 `/dsqp`（原生 DSQP JSON）
+- `/mcp`（GET/POST/DELETE）：开启 mcp-sdk = rmcp 引擎唯一 MCP 协议端点（MCP 2025-11-25/2026-07-28 自动协商）；未开启 = 410 Gone。端点路径已从收割期临时名 /mcp/v2 收敛回 /mcp（2026-08-21 用户拍板，commit 0af8ec5c）
 - `/dsqp`：原生 DSQP body 直调 call_dsqp（之前是必 -32700 的 bug 行为）；带 `method` 字段的 MCP 协议 body 会收到 -32600 指引
 - stdio `--dsqp`：从 JSON-RPC 行协议改为原生 DSQP 行协议（每行一个 DSQP JSON）
 - 集群 remote_*：远端拒绝/非 success 不再静默吞掉，本地正确返回错误

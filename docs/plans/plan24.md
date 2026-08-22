@@ -134,7 +134,8 @@ pub fn serve_legacy(...) { ... }  // 现有代码整体搬进来
 
 **2026-08-21 用户拍板提前收割**：无开源发布（零外部消费者）→ 30 天双轨只留漂移隐患。
 "不如直接删除有问题直接修别免后续的二次处理"。收割实际执行记录见
-[`rmcp-spike-checklist.md`](rmcp-spike-checklist.md) 收割段：9 源文件删除 + /mcp→410 +
+[`rmcp-spike-checklist.md`](rmcp-spike-checklist.md) 收割段：9 源文件删除 + /mcp 收敛为
+rmcp 唯一端点（mcp-sdk 关闭时 410）+
 测试面 6 整删 12 清段 + **顺手修复两个正确性 bug**（/dsqp 原生 body 必 -32700、
 集群 remote_* `let _ =` 静默丢写）+ Cargo feature 三修（mcp-sdk 空声明空转绿假象）。
 
