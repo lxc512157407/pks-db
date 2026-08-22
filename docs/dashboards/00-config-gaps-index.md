@@ -26,25 +26,28 @@
 
 配置面全量盘点（后端四层：pks.toml 12 段 > env 覆盖 > Admin API > builder）发现四类新问题：
 
-| 类别 | 性质 | 代表 |
-|:---|:---|:---|
-| A. 前后端断点 | bug 级：前端调用 404 | `PUT /api/crypto/sign`、`GET /api/crypto/env`、`/api/storage/stats\|test` |
-| B. 假热切换 | bug 级：能保存不生效 | `apply_config`（`src/engine/config.rs`）只消费 bitcask 5 项；hnsw/bm25/semantic_cache/learning/security 段只打 warn |
-| C. 无入口配置域 | 功能缺失 | 限流/监控/WAL 攒批窗口/分层阈值/RLS 运行时切换/会话策略/hook 挂载视图/审计保留期 |
-| D. 结构性缺陷 | 地基问题 | apply_config 命令式早退无原子性；dashboard dist 无嵌入载体（仅 dev 代理可用）；配置层级遮蔽无可视化 |
+| 类别 | 性质 | 代表 | 状态（2026-08-22） |
+|:---|:---|:---|:---|
+| A. 前后端断点 | bug 级：前端调用 404 | `PUT /api/crypto/sign`、`GET /api/crypto/env`、`/api/storage/stats\|test` | ✅ 已修复（plan26 阶段 0.2/0.3/0.4） |
+| B. 假热切换 | bug 级：能保存不生效 | `apply_config`（`src/engine/config.rs`）只消费 bitcask 5 项；hnsw/bm25/semantic_cache/learning/security 段只打 warn | ✅ 已清零（plan26 阶段 1.2 增量 diff + 阶段 2 A 类接线 / C 类明确拒绝 / unwired 提示） |
+| C. 无入口配置域 | 功能缺失 | 限流/监控/WAL 攒批窗口/分层阈值/RLS 运行时切换/会话策略/hook 挂载视图/审计保留期 | ✅ 已补齐（plan26 阶段 3.1-3.9） |
+| D. 结构性缺陷 | 地基问题 | apply_config 命令式早退无原子性；dashboard dist 无嵌入载体（仅 dev 代理可用）；配置层级遮蔽无可视化 | ✅ 已修复（plan26 阶段 0.1 嵌入 + 1.2 + 3.1/3.2） |
 
 另：`Spatial.tsx`（163 行）未注册路由，为死页面，plan26 阶段 4 处理。
 
 ---
 
-## 三、轻量增强项状态（初版 P2 遗留）
+## 三、轻量增强项状态（初版 P2 遗留 → 2026-08-22 plan26 阶段 4 复核）
 
-| 项 | 状态（2026-08-21） |
+| 项 | 状态（2026-08-22） |
 |:---|:---|
-| 审计开关（AuditLog.tsx 顶部 toggle） | ❌ 仍缺 → plan26 阶段 3.9（连保留期/GC 一起做） |
-| GPU 阈值补 scan_bytes/reduce | ❌ 仍缺（后端 API 只暴露 7 个）→ plan26 阶段 4 |
-| Embedding 缓存/fallback 内联配置区 | ❌ 仍缺 → plan26 阶段 4 |
-| 服务端启动参数只读面板 | ❌ 仍缺 → plan26 阶段 4（Settings.tsx 仍纯客户端） |
+| 审计开关（AuditLog.tsx 顶部 toggle） | ✅ 已实现（plan26 3.9，8dd61e60/7ea622d4）：状态卡 + retention 徽标 + 链校验三态；enabled 本身归 C 类（GC 线程构建期接线） |
+| GPU 阈值补 scan_bytes/reduce | ✅ 已实现（plan26 4.1，3a996853）：setter 扩 2 参 + GET/PUT/回显透出，Gpu.tsx 动态渲染自动跟上 |
+| Embedding 缓存/fallback 内联配置区 | ✅ 已实现（plan26 4.2，3d314712）：EmbedPlayground 折叠配置区（读 GET /api/config · 存 PUT /api/config，C 类标注重启生效；apply_config_diff 补 embed unwired 臂消除静默假热切换） |
+| 服务端启动参数只读面板 | ✅ 已实现（plan26 4.3，90f99279）：GET /api/system/env（8 项 bool 化，不回传值）+ Settings 表格面板 |
+| 前端校验镜像（validate() 同步） | ✅ 核验已存在：Config.tsx `validateConfig()` 六条规则与后端一一对应（region/rls/hnsw.m/k1/b/max_entries），零缺口 |
+| feature 编译期门控灰显 | ✅ 核验 + 补强：Gpu.tsx 已消费 `feature_enabled`；Crypto 页 404 文案补"编译期决定"说明 |
+| Spatial.tsx 死页面 | ✅ 已删除（无残留引用） |
 
 ---
 

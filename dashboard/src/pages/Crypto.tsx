@@ -229,9 +229,15 @@ export default function Crypto() {
       {tab === 'tools' && (
         <div className="space-y-4">
           {toolsError && !info && (
-            <div className="rounded-xl border border-danger/30 bg-danger/5 p-4 text-sm text-danger">
-              {toolsError}
-              <button onClick={loadTools} className="ml-3 underline">重试</button>
+            <div className="space-y-2 rounded-xl border border-danger/30 bg-danger/5 p-4 text-sm text-danger">
+              <p>{toolsError}</p>
+              {toolsError.includes('404') && (
+                <p className="text-xs text-text-muted">
+                  国密功能未编译进当前服务端（crypto-gm feature 编译期门控）——
+                  页面灰显不可用是预期行为；需要国密请启用 feature 重新构建。
+                </p>
+              )}
+              <button onClick={loadTools} className="underline">重试</button>
             </div>
           )}
 
