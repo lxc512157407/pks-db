@@ -31,7 +31,13 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
     // 若含 `/` `..` `\0` 等可跨目录读写，造成路径遍历 / 任意文件覆盖。
     // 在 dispatch 层统一拦截，比在每个 `format!` 调用点分散校验更可靠。
     if !req.table.is_empty() {
-        validate_table_name(&req.table)?;
+        // B9 系统前缀防仿冒 + 白名单放行（J1 接缝修复）：__audit_log 等精确
+        // 系统表名走 validate_table_name_system（storage 建表同款白名单），
+        // 使"不可变表仅允许 Select/Insert"的第一层防御对系统表真正可达——
+        // 此前严格版在校验层就把 Select __audit_log 拒了，白名单只在建表侧
+        // 生效，audit 查询设计目标（允许 Select）被堵死。仿冒名（__fake 等）
+        // 仍被拒：白名单是精确匹配。
+        validate_table_name_system(&req.table)?;
         // 不可变系统表保护（第一层防御）：__audit_log 等表只允许 Select/Insert/BulkInsert。
         // 覆盖所有 DSQP 操作（含 Forget 直删路径），在 route_operation 之前统一拦截。
         if super::system_tables::is_immutable_table(&req.table)

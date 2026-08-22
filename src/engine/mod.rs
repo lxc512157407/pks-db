@@ -125,6 +125,16 @@ impl PksDb {
         // 这样 create_table 写入的 schema 在 storage 层的 get_field_names /
         // deserialize_row_with_graph 查询中可见，修复 entity_graph 不同步问题。
         storage.inject_entity_graph(Arc::clone(&entity_graph));
+        // 审计表 schema 补注册（幂等）：builder 路径 attach_storage 用临时 graph
+        // （writer/恢复链只需 storage），但 executor 的表存在性校验与 DSQP Select
+        // 走这里的真实 entity_graph——不补注册则 Select __audit_log 报
+        // TableNotFound（open_with_config 路径已注册，此处幂等无害）。
+        {
+            use crate::protocol::audit_table::ensure_audit_log_table;
+            if let Err(e) = ensure_audit_log_table(&storage, &entity_graph, &relation_graph) {
+                tracing::warn!(error = %e, "审计表 schema 补注册失败（Select __audit_log 将不可用）");
+            }
+        }
         // 下一代 Region 架构：从 BitcaskBackend 提取 RegionManager 视图，注入 executor
         // 供 planner_core::plan() 做 ZoneMap/Bloom 裁剪（Breaking Change 入口）。
         let region_mgr = storage
@@ -141,7 +151,8 @@ impl PksDb {
         let cache_manager = Arc::new(CacheManager::with_defaults());
         // S-3 修复：创建实例级TTL管理器
         let ttl_manager = Arc::new(TtlManager::new());
-        // D1：实例级审计管理器已由调用方（PksDbBuilder / open_with_config）创建并 attach storage。
+        // D1：实例级审计管理器已由调用方（PksDbBuilder.build 内 attach_storage /
+        // open_with_config）创建并 attach storage。
         // 此处直接使用，保证 hook 与 executor 共享同一实例。
         // D3：实例级物化视图管理器（替代全局 GLOBAL_VIEW_MANAGER）
         #[cfg(feature = "mat-view")]

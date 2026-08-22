@@ -80,6 +80,9 @@ pub struct PksDbBuilder {
         Option<Arc<dyn crate::storage::tiered_store::BlockPersistence + Send + Sync>>,
     /// `[storage]` 段配置（冷层后端选择），从 pks.toml 加载
     storage_config: crate::config::StorageConfig,
+    /// `[audit]` 段配置（审计 retention/GC），从 pks.toml 加载——builder 路径
+    /// 的 audit_manager attach 用它提取 retention（与 open_with_config 同口径）
+    audit_config: crate::config::AuditConfig,
     /// CDC 变更数据捕获管理器
     #[cfg(feature = "distributed")]
     cdc_manager: Option<Arc<crate::distributed::cdc::DistributedCdcManager>>,
@@ -136,6 +139,7 @@ impl PksDbBuilder {
             cluster_scaler: None,
             block_persistence: None,
             storage_config: crate::config::StorageConfig::default(),
+            audit_config: crate::config::AuditConfig::default(),
             #[cfg(feature = "distributed")]
             cdc_manager: None,
             #[cfg(all(feature = "distributed", feature = "crypto-gm"))]
@@ -188,6 +192,7 @@ impl PksDbBuilder {
             cluster_scaler: None,
             block_persistence: None,
             storage_config: crate::config::StorageConfig::default(),
+            audit_config: crate::config::AuditConfig::default(),
             #[cfg(feature = "distributed")]
             cdc_manager: None,
             #[cfg(all(feature = "distributed", feature = "crypto-gm"))]
@@ -459,10 +464,28 @@ impl PksDbBuilder {
             local_storage
         };
 
-        // 审计管理器：builder 创建（降级模式），传入 from_components attach storage，
-        // 再从 db.executor 取回已 attach 的实例注入 hook_manager，解决构造顺序问题。
-        // 必须在分布式 if-let 之前声明，供后续 from_components 与统一钩子 registry 共用。
-        let audit_manager = Arc::new(crate::protocol::audit_log::AuditLogManager::new());
+        // 审计管理器：builder 创建后**立即 attach storage**（与 open_with_config
+        // 同口径）——建 __audit_log 表 + 启动后台 writer 线程。旧实现只 new()
+        // 不 attach，writer_tx=None 永久降级（record_* 只打 debug 日志不落表），
+        // open_path/open_memory/builder 路径全部审计静默丢失（plan26 走查轮实锤）。
+        // graph 用临时实例：attach 内的注册只为补 schema 可见性，from_components
+        // 随后会注入真实 entity_graph（ensure_audit_log_table 幂等，双注册无害）。
+        // attach 失败 fail-open：降级纯日志模式不阻断启动（与 open_with_config 一致）。
+        let mut audit_manager = crate::protocol::audit_log::AuditLogManager::new();
+        {
+            let tmp_entity_graph = dashmap::DashMap::new();
+            let tmp_relation_graph = Arc::new(crate::entity::RelationGraph::new());
+            let retention_cfg = crate::protocol::audit_log::AuditLogManager::retention_from_config(&self.audit_config);
+            if let Err(e) = audit_manager.attach_storage_with_retention(
+                Arc::clone(&local_storage),
+                &tmp_entity_graph,
+                &tmp_relation_graph,
+                retention_cfg,
+            ) {
+                tracing::warn!(error = %e, "审计表初始化失败，审计降级为纯日志（不落表）");
+            }
+        }
+        let audit_manager = Arc::new(audit_manager);
 
         // P3-4：共享 RoleRegistry——executor 的 RbacAuthorizer、AuthzHook 的
         // RbacAuthorizer、state_machine 的 acl_change_hook 三方共用同一份实例
@@ -750,6 +773,8 @@ impl PksDbBuilder {
                 self.registry = Arc::new(PluginRegistry::from_config(&config.plugins));
                 // 冷层后端配置（[storage] 段，所有 feature 下生效）
                 self.storage_config = config.storage.clone();
+                // 审计配置（[audit] 段）：retention/GC 从 pks.toml 进 builder 路径
+                self.audit_config = config.audit.clone();
                 // [security] 段：默认行级安全三档模式（off/owner/strict）。
                 // 设置全局进程级模式（owner_stamp::RLS_MODE）——读写过滤/盖章/
                 // 闸门全部读它。显式 with_rls_mode 优先（rls_mode_explicit）。
