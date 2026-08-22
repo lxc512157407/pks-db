@@ -60,6 +60,8 @@ pub fn set_gpu_thresholds(
     bm25: Option<usize>,
     scan: Option<usize>,
     insert: Option<usize>,
+    scan_bytes: Option<usize>,
+    reduce: Option<usize>,
 ) {
     use std::sync::atomic::Ordering;
     if let Some(v) = distance {
@@ -73,6 +75,15 @@ pub fn set_gpu_thresholds(
     }
     if let Some(v) = insert {
         GPU_INSERT_THRESHOLD.store(v, Ordering::Relaxed);
+    }
+    // plan26 阶段 4：scan_bytes（PCIe 传输字节数盈亏平衡点）与
+    // reduce（聚合元素数）两阈值补进 setter——executor.rs 有真实消费点
+    //（scan_filter 字节判定 / tree reduce），此前 dashboard 调不到。
+    if let Some(v) = scan_bytes {
+        GPU_SCAN_BYTES_THRESHOLD.store(v, Ordering::Relaxed);
+    }
+    if let Some(v) = reduce {
+        GPU_REDUCE_THRESHOLD.store(v, Ordering::Relaxed);
     }
 }
 
