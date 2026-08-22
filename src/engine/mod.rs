@@ -93,6 +93,9 @@ pub struct PksDb {
     /// 统一钩子注册中心（PksHook）。入口层共享实例——HTTP/mcp（访问记录②）
     /// 和分布式层（③闸门/④WAL/节点）都经此触发。None = 走旧路径（兼容）。
     pub(crate) hook_registry: Option<Arc<crate::hooks::HookRegistry>>,
+    /// plan31 2.1：实例持有 RoleRegistry 引用（管理面 CRUD 用；与
+    /// executor/AuthzHook/state_machine 共享同一份实例）。
+    pub(crate) role_registry: Arc<crate::auth::rbac::RoleRegistry>,
 }
 
 impl PksDb {
@@ -196,7 +199,9 @@ impl PksDb {
             executor
                 // Plan 23 S23.1：注入 RBAC 授权器（fail-closed 默认，仅超管理员放行）
                 .with_authorizer(Arc::new(crate::auth::rbac::RbacAuthorizer::new(
-                    role_registry.unwrap_or_else(|| Arc::new(crate::auth::RoleRegistry::default())),
+                    role_registry
+                        .clone()
+                        .unwrap_or_else(|| Arc::new(crate::auth::RoleRegistry::default())),
                 ))),
         );
         Ok(Self {
@@ -229,6 +234,8 @@ impl PksDb {
             #[cfg(feature = "distributed")]
             compute_node,
             hook_registry,
+            role_registry: role_registry
+                .unwrap_or_else(|| Arc::new(crate::auth::RoleRegistry::default())),
         })
     }
 
@@ -718,6 +725,12 @@ impl PksDb {
     /// 获取底层存储后端引用（供基准测试直接测试存储层）
     pub fn storage(&self) -> Arc<dyn StorageBackend> {
         Arc::clone(&self.storage)
+    }
+
+    /// 实例的 RoleRegistry（plan31 2.1 管理面用；与 executor/AuthzHook/
+    /// state_machine 共享同一份）。
+    pub fn role_registry(&self) -> Arc<crate::auth::rbac::RoleRegistry> {
+        Arc::clone(&self.role_registry)
     }
 
     /// P1a 身份组：注册 agent→user 映射（超管专用，写穿内存注册表 +

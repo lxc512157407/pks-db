@@ -507,6 +507,18 @@ impl RoleRegistry {
         self.len() == 0
     }
 
+    /// 已注册角色名快照（排序稳定输出；管理面列表用——plan31 2.1）。
+    pub fn role_names(&self) -> Vec<String> {
+        self.roles
+            .read()
+            .map(|r| {
+                let mut names: Vec<String> = r.keys().cloned().collect();
+                names.sort();
+                names
+            })
+            .unwrap_or_default()
+    }
+
     // ── P3-4：ACL 变更方法（供 WAL apply 调用） ─────────────────────────
 
     /// 创建角色（幂等：已存在则跳过）

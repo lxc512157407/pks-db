@@ -614,7 +614,35 @@ impl PksDbBuilder {
         Self::wire_distributed_post_build(&mut db, runtime_opt, &role_registry)?;
 
         Self::reload_identity_links(&db);
+        Self::init_user_registry(&db, &role_registry);
         Ok(db)
+    }
+
+    /// build 辅助：用户目录初始化（plan31 2.1）——ensure 三张系统表
+    /// （`__pks_users`/`__pks_credentials`/`__pks_roles`，首次部署自动建）、
+    /// 权威加载进程级 UserRegistry、自定义角色回灌 RoleRegistry（修掉
+    /// "自定义角色重启即丢"——此前 RoleRegistry 纯内存且无任何持久化）。
+    /// 失败只降级用户认证面（per-user key/login 不可用，全局 API Key 不受影响），
+    /// 不阻断启动。
+    fn init_user_registry(db: &PksDb, role_registry: &crate::auth::RoleRegistry) {
+        if let Err(e) = crate::auth::user_registry::ensure_user_tables(db) {
+            tracing::warn!(error = %e, "user tables ensure 失败（用户认证面降级为不可用）");
+            return;
+        }
+        let reg = crate::auth::user_registry::global();
+        reg.attach_storage(db.storage());
+        match reg.reload_from_storage() {
+            Ok(n) => tracing::info!(users = n, "user registry loaded"),
+            Err(e) => tracing::warn!(error = %e, "user registry 启动加载失败（per-user 认证降级）"),
+        }
+        match crate::auth::user_registry::load_custom_roles_into(
+            role_registry,
+            db.storage().as_ref(),
+        ) {
+            Ok(n) if n > 0 => tracing::info!(roles = n, "custom roles restored"),
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "custom roles 启动回灌失败"),
+        }
     }
 
     /// build 辅助：P1a 身份组启动重载——从 `__pks_identity_links` 系统表

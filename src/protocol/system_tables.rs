@@ -39,6 +39,13 @@ pub const SYSTEM_TABLES: &[&str] = &[
     "__foreign_tables",
     "__mapping_templates",
     "__pks_identity_links",
+    // plan31 2.1：用户目录三系统表（src/auth/user_registry.rs）。进白名单 =
+    // 双重效果：storage 层放行建表 + 协议层 validate 拒绝一切外部 DSQP 访问
+    // （含 Select）——key_hash（SM3/argon2 PHC）结构性不可读，管理面走内部
+    // storage 扫描（admin::users）。
+    "__pks_users",
+    "__pks_credentials",
+    "__pks_roles",
 ];
 
 /// 判断表名是否为白名单内部系统表（精确匹配，非前缀）。

@@ -288,6 +288,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # 信创合规：作为通用安全原语，不影响国密算法自主性。
 subtle = "2"
 zeroize = { version = "1", features = ["zeroize_derive"] }
+# 口令哈希（plan31 2.1 用户管理）：Argon2id 内存难解性抗 GPU 暴力破解，
+# PHC 字符串自含盐/参数。纯 Rust（RustCrypto），无 C 外链。
+argon2 = "0.5"
 
 # 异步运行时（核心依赖，支持高并发查询）
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "macros", "net", "signal", "time", "fs", "io-util"] }

@@ -37,6 +37,8 @@ pub mod principal_context;
 pub mod rbac;
 pub mod rls;
 pub mod session;
+/// 用户目录（plan31 2.1）：多用户凭证 + 身份↔角色绑定的系统表事实源与内存缓存。
+pub mod user_registry;
 #[cfg(feature = "crypto-gm")]
 pub mod sm9_auth;
 #[cfg(feature = "crypto-gm")]
@@ -71,6 +73,10 @@ pub use rbac::{
 /// 行级安全（RLS）：多租户行过滤 + 越权拒绝。
 pub use rls::{RlsConfig, apply_rls_filters, is_rls_active};
 pub use session::{DEFAULT_SESSION_TTL_SECS, Session, SessionStore, SessionView};
+pub use user_registry::{
+    SYS_CREDENTIALS, SYS_ROLES, SYS_USERS, UserEntry, UserRegistry,
+    bump_epoch as bump_user_registry_epoch, ensure_user_tables, global as global_user_registry,
+};
 #[cfg(feature = "crypto-gm")]
 pub use sm9_auth::{ReplayWindow, Sm9Authenticator, canonical_request, sm3_hash};
 #[cfg(feature = "crypto-gm")]

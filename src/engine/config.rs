@@ -166,7 +166,7 @@ impl PksDb {
             None,
             #[cfg(feature = "distributed")]
             None,
-            Some(role_registry),
+            Some(Arc::clone(&role_registry)),
             hook_registry,
         )?;
 
@@ -191,6 +191,26 @@ impl PksDb {
         // 此前 open_with_config 完全缺失恢复，通过 config 打开已有库时表全部丢失、
         // AUTO_ID 归零导致新插入覆盖既有数据。
         db.recover_from_disk()?;
+        // plan31 2.1：用户目录初始化（与 builder 路径同款）——ensure 系统表 +
+        // UserRegistry 加载 + 自定义角色回灌。open_memory 简单路径（无既有表）
+        // 在 ensure 时静默建空表，代价一次 scan。
+        {
+            if let Err(e) = crate::auth::user_registry::ensure_user_tables(&db) {
+                tracing::warn!(error = %e, "user tables ensure 失败（用户认证面降级为不可用）");
+            } else {
+                let reg = crate::auth::user_registry::global();
+                reg.attach_storage(db.storage());
+                if let Err(e) = reg.reload_from_storage() {
+                    tracing::warn!(error = %e, "user registry 启动加载失败（per-user 认证降级）");
+                }
+                if let Err(e) = crate::auth::user_registry::load_custom_roles_into(
+                    role_registry.as_ref(),
+                    db.storage().as_ref(),
+                ) {
+                    tracing::warn!(error = %e, "custom roles 启动回灌失败");
+                }
+            }
+        }
         Ok(db)
     }
 
