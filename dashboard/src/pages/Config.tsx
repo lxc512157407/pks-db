@@ -2,6 +2,30 @@ import { useState, useEffect, useCallback } from 'react'
 import { Settings, Save, RefreshCw, Loader2, CheckCircle, FileText, AlertTriangle } from 'lucide-react'
 import { api } from '../lib/api'
 
+/* ─── 来源层徽标（plan26 3.2：GET /api/config/effective）─── */
+type FieldSource = 'default' | 'toml|env' | 'runtime' | 'unknown'
+const SOURCE_STYLE: Record<string, string> = {
+  default: 'bg-bg-hover text-text-muted',
+  'toml|env': 'bg-accent-dim text-accent',
+  runtime: 'bg-success/15 text-success',
+}
+const SOURCE_TITLE: Record<string, string> = {
+  default: '默认值（未被任何层覆盖）',
+  'toml|env': '来自 pks.toml 或环境变量（加载时已合并，运行时不可区分）',
+  runtime: '运行时热切换值（PUT /api/config 或原子覆盖）',
+}
+function SourceBadge({ source }: { source: FieldSource }) {
+  if (source === 'unknown') return null
+  return (
+    <span
+      title={SOURCE_TITLE[source] || source}
+      className={`shrink-0 rounded px-1 py-px text-[9px] leading-tight ${SOURCE_STYLE[source] || ''}`}
+    >
+      {source === 'toml|env' ? 'file' : source}
+    </span>
+  )
+}
+
 /* ─── 字段元数据 ─── */
 const SECTION_META: Record<string, { title: string; desc: string }> = {
   bitcask: { title: 'Bitcask 存储引擎', desc: 'LSM 存储引擎参数' },
@@ -72,9 +96,25 @@ export default function Config() {
   const [error, setError] = useState('')
   const [result, setResult] = useState<any>(null)
 
+  // 来源层（plan26 3.2）：失败静默降级——徽标是增强信息，不阻塞配置管理
+  const [sources, setSources] = useState<Record<string, FieldSource>>({})
+  const [runtimeOverrides, setRuntimeOverrides] = useState<string[]>([])
+
   const load = useCallback(async () => {
     setLoading(true)
     try {
+      api.getEffectiveConfig()
+        .then((r) => {
+          const map: Record<string, FieldSource> = {}
+          for (const [path, info] of Object.entries(r.data.fields || {})) {
+            map[path] = (info as any)?.source ?? 'unknown'
+          }
+          setSources(map)
+          setRuntimeOverrides(
+            (r.data.runtime_overrides || []).map((o: any) => o.field as string),
+          )
+        })
+        .catch(() => {})
       const resp = await api.getConfig()
       setConfig(resp.data.config)
       setFileInfo(resp.data.file)
@@ -173,6 +213,18 @@ export default function Config() {
 
       {error && <p className="text-sm text-danger">{error}</p>}
 
+      {/* 管理员原子覆盖警告：runtime 层压制配置基线（plan26 3.2） */}
+      {runtimeOverrides.length > 0 && (
+        <div className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/5 px-3 py-2 text-xs text-warning">
+          <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
+          <span>
+            以下字段被管理员运行时原子覆盖，实际生效值压过下方配置基线（自适应调参基线同步被压制）：
+            <code className="mx-1 rounded bg-warning/10 px-1">{runtimeOverrides.join('、')}</code>
+            ，重启后回落到配置文件值。
+          </span>
+        </div>
+      )}
+
       {/* 本地校验（镜像后端 validate()，提交前拦截） */}
       {validationErrors.length > 0 && (
         <div className="rounded-lg border border-danger/30 bg-danger/5 p-3 text-xs text-danger">
@@ -211,9 +263,9 @@ export default function Config() {
                 {Object.entries(data).map(([key, val]) => {
                   // 跳过嵌套对象（如 embed 的 provider 子对象）
                   if (isNested(val as FieldValue)) {
-                    return <NestedSection key={key} section={sectionName} parent={key} data={val as Record<string, FieldValue>} onChange={updateNested} />
+                    return <NestedSection key={key} section={sectionName} parent={key} data={val as Record<string, FieldValue>} onChange={updateNested} sources={sources} />
                   }
-                  return <FieldRow key={key} section={sectionName} field={key} value={val as FieldValue} onChange={updateField} />
+                  return <FieldRow key={key} section={sectionName} field={key} value={val as FieldValue} onChange={updateField} source={sources[`${sectionName}.${key}`]} />
                 })}
               </div>
             </div>
@@ -232,11 +284,12 @@ export default function Config() {
 
 /* ─── 子组件 ─── */
 
-function FieldRow({ section, field, value, onChange }: {
+function FieldRow({ section, field, value, onChange, source }: {
   section: string
   field: string
   value: FieldValue
   onChange: (section: string, field: string, value: FieldValue) => void
+  source?: FieldSource
 }) {
   const isBool = typeof value === 'boolean'
   const isNum = typeof value === 'number'
@@ -254,7 +307,10 @@ function FieldRow({ section, field, value, onChange }: {
   if (isBool) {
     return (
       <div className="flex items-center justify-between py-0.5">
-        <span className="text-xs text-text-muted">{field}</span>
+        <span className="flex items-center gap-1 text-xs text-text-muted">
+          {field}
+          {source && <SourceBadge source={source} />}
+        </span>
         <button onClick={() => onChange(section, field, !value)}
           className={`rounded px-2 py-0.5 text-xs transition-colors ${value ? 'bg-success/20 text-success' : 'bg-bg-hover text-text-muted'}`}>
           {value ? 'ON' : 'OFF'}
@@ -265,7 +321,10 @@ function FieldRow({ section, field, value, onChange }: {
 
   return (
     <div className="flex items-center justify-between py-0.5 gap-2">
-      <span className="shrink-0 text-xs text-text-muted">{field}</span>
+      <span className="flex shrink-0 items-center gap-1 text-xs text-text-muted">
+        {field}
+        {source && <SourceBadge source={source} />}
+      </span>
       <input
         type={isNum ? 'number' : 'text'}
         step={isNum ? 'any' : undefined}
@@ -280,13 +339,14 @@ function FieldRow({ section, field, value, onChange }: {
   )
 }
 
-function NestedSection({ section, parent, data, onChange }: {
+function NestedSection({ section, parent, data, onChange, sources }: {
   section: string
   parent: string
   data: Record<string, FieldValue>
   onChange: (section: string, parent: string, field: string, value: FieldValue) => void
+  sources: Record<string, FieldSource>
 }) {
-  // 如果子对象全是 null（如 embed 的 provider 对象），用紧凑列表
+  // 如果子对象全是 null（如 embed 的 provider 子对象），用紧凑列表
   const allNull = Object.values(data).every((v) => v === null)
   if (allNull) {
     return (
@@ -304,19 +364,20 @@ function NestedSection({ section, parent, data, onChange }: {
       <summary className="cursor-pointer px-3 py-1.5 text-xs font-medium text-text-primary">{parent}</summary>
       <div className="border-t border-border px-3 py-1.5 space-y-0.5">
         {entries.map(([key, val]) => (
-          <NestedField key={key} section={section} parent={parent} field={key} value={val} onChange={onChange} />
+          <NestedField key={key} section={section} parent={parent} field={key} value={val} onChange={onChange} source={sources[`${section}.${parent}.${key}`]} />
         ))}
       </div>
     </details>
   )
 }
 
-function NestedField({ section, parent, field, value, onChange }: {
+function NestedField({ section, parent, field, value, onChange, source }: {
   section: string
   parent: string
   field: string
   value: FieldValue
   onChange: (section: string, parent: string, field: string, value: FieldValue) => void
+  source?: FieldSource
 }) {
   const isBool = typeof value === 'boolean'
   const isNum = typeof value === 'number'
@@ -325,7 +386,10 @@ function NestedField({ section, parent, field, value, onChange }: {
   if (isNull) {
     return (
       <div className="flex items-center justify-between py-0.5">
-        <span className="text-[11px] text-text-muted">{field}</span>
+        <span className="flex items-center gap-1 text-[11px] text-text-muted">
+          {field}
+          {source && <SourceBadge source={source} />}
+        </span>
         <span className="text-[11px] text-text-muted italic">null</span>
       </div>
     )
@@ -334,7 +398,10 @@ function NestedField({ section, parent, field, value, onChange }: {
   if (isBool) {
     return (
       <div className="flex items-center justify-between py-0.5">
-        <span className="text-[11px] text-text-muted">{field}</span>
+        <span className="flex items-center gap-1 text-[11px] text-text-muted">
+          {field}
+          {source && <SourceBadge source={source} />}
+        </span>
         <button onClick={() => onChange(section, parent, field, !value)}
           className={`rounded px-2 py-0.5 text-[11px] ${value ? 'bg-success/20 text-success' : 'bg-bg-hover text-text-muted'}`}>
           {value ? 'ON' : 'OFF'}
@@ -345,7 +412,10 @@ function NestedField({ section, parent, field, value, onChange }: {
 
   return (
     <div className="flex items-center justify-between py-0.5 gap-2">
-      <span className="shrink-0 text-[11px] text-text-muted">{field}</span>
+      <span className="flex shrink-0 items-center gap-1 text-[11px] text-text-muted">
+        {field}
+        {source && <SourceBadge source={source} />}
+      </span>
       <input
         type={isNum ? 'number' : 'text'}
         step={isNum ? 'any' : undefined}

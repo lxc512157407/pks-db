@@ -328,6 +328,17 @@ export interface HooksView {
   notes: string
 }
 
+/** 生效配置视图（plan26 3.1：GET /api/config/effective） */
+export interface EffectiveConfigView {
+  effective: Record<string, unknown>
+  /** 扁平点路径键（如 "hnsw.ef_search"）→ {value, source} */
+  fields: Record<string, { value: unknown; source: string }>
+  instance_overrides: string[]
+  table_overrides: string[]
+  runtime_overrides: { field: string; effective: number; note: string }[]
+  notes: string
+}
+
 export const api = {
   getInfo: () => request<ApiResponse<SystemInfo>>('/api/info'),
   getHealth: () => request<ApiResponse<HealthInfo>>('/api/health'),
@@ -342,6 +353,9 @@ export const api = {
 
   // 钩子挂载只读视图（plan26 3.8）
   getHooks: () => request<ApiResponse<HooksView>>('/api/hooks'),
+
+  // 生效配置视图（plan26 3.1：实际生效值 + 来源层）
+  getEffectiveConfig: () => request<ApiResponse<EffectiveConfigView>>('/api/config/effective'),
 
   // GPU
   getGpu: () => request<ApiResponse<any>>('/api/gpu'),
