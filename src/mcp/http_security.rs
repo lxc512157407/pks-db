@@ -197,6 +197,15 @@ pub fn auth_pass_with_user_keys<B>(req: &Request<B>, api_key: &Option<String>) -
     if check_auth(req, api_key) {
         return true;
     }
+    // 会话头（plan31 2.1 浏览器登录态）：dashboard 登录后只发 X-PKS-Session
+    // 不发 Bearer——门不认 session 则登录态的 /dsqp、/sql 全 401（浏览器
+    // 实测揭出）。session_principal 实时刷新 roles/enabled，禁用/吊销即时拒。
+    if let Some(sid) = req.headers().get("x-pks-session").and_then(|v| v.to_str().ok())
+        && let Some(store) = crate::mcp::admin::sessions::try_global_sessions()
+        && session_principal(&store, sid).is_some()
+    {
+        return true;
+    }
     bearer_value(req)
         .map(|b| crate::auth::user_registry::global().verify_api_key(&b).is_some())
         .unwrap_or(false)

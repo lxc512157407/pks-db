@@ -126,6 +126,21 @@
   （lib-test 全量重编按大任务内存口径，本机窗口不足；行为覆盖由
   dsqp_cannot_access_system_tables 集成测试承担），待编译窗口补跑。
 
+**轮 2.1 第 7 笔（session 门放行，浏览器实测揭出）**：
+- **缺口**：浏览器全链路实测（服务起在 127.0.0.1:18321）揭出——前端登录态只发
+  X-PKS-Session 不发 Bearer，而协议端点门 `auth_pass_with_user_keys` 只认全局
+  Key + per-user Key，登录后 dashboard 的 /dsqp、/sql 全 401（resolve_principal
+  认 session 但门不认，优先级链断在门上）。
+- **修复**：门加第三条放行路径——有效会话头（session_principal 实时刷新
+  roles/enabled，禁用/吊销即时拒，与 resolve_principal 同一求值）。
+- **浏览器实测结论（全通）**：设置页配全局 Key → 账号登录（browser_tester/
+  read_only，"当前身份"渲染）→ 退出登录回到登录表单（session 吊销）→
+  退出后全局 Key 态 Users 页完整加载（用户表 + 8 角色权限矩阵）。登录态下
+  /dsqp 过门 ✓、敏感表外读被拒 ✓、read_only 写进 executor 参数校验 ✓。
+- **管理面双轨确认（设计内）**：登录态（仅 session）访问 /api/users 仍 401——
+  管理面门是裸 check_auth（只认全局 Key + B 类 X-Admin-Key），RBAC 求值消费
+  是 §7 债务（PostgreSQL 引导期同款）。管理操作需退出登录回到全局 Key 态。
+
 ### 轮 3（P2，差异化）
 - 3.1 RLS 策略管理 UI
 - 3.2 告警通知（慢查询/磁盘/错误率 → webhook，走 PksHook 插件范式）
