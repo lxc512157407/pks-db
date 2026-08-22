@@ -218,13 +218,18 @@ impl Sm9Authenticator {
         }
         // 4. 从 id 解析 tenant（约定格式 `<local>@<org>@<tenant>`，可选）
         let tenant_id = parse_tenant_from_id(id);
-        // 🔴-18.98: 客户端声明的 roles 不可信，此处固定空列表。
-        // 服务端目录表 lookup 应在 verify_request 调用方或后续中间件完成（P1）。
+        // 🔴-18.98 修复（plan31 2.1）：roles 从 UserRegistry 目录表 lookup
+        // （__pks_users 系统表，epoch 懒重载）——客户端声明的 roles 永不可信。
+        // 查无此用户 → 空角色列表（fail-closed：无角色 = 无授权，与原行为一致，
+        // 签名有效仅证明密钥持有，不隐含任何权限）。
+        let roles = crate::auth::user_registry::global()
+            .roles_of(id)
+            .unwrap_or_default();
         Ok(Principal {
             id: id.to_string(),
             kind,
             tenant_id,
-            roles: vec![],
+            roles,
             enabled: true,
         })
     }

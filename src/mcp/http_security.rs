@@ -111,6 +111,97 @@ pub fn check_auth<B>(req: &Request<B>, api_key: &Option<String>) -> bool {
     provided.ct_eq(expected).into()
 }
 
+/// 请求身份统一解析（plan31 2.1）：HTTP 面三源优先级链。
+///
+/// 1. `X-PKS-Session`（密码登录 / SM9 会话）→ SessionStore::get +
+///    UserRegistry 实时刷新 roles/enabled（禁用、改角色、吊销即时生效）
+/// 2. `Authorization: Bearer` → per-user API Key 先行验证（有效则得到
+///    受限 Principal——RBAC 按其角色求值）
+/// 3. Bearer 非 per-user Key → 全局 API Key 持有者 ≡ super_admin
+///    （principal.rs 既有等价；dev 无 Key 模式沿用同语义）
+///
+/// 返回 `(principal, auth_source)`；auth_source 供 /api/auth/me 与
+/// 访问记录标注。信任边界：调用方已过入口门（check_auth 或
+/// [`auth_pass_with_user_keys`]）——本函数只解析身份，不做拒绝。
+pub fn resolve_principal<B>(
+    req: &Request<B>,
+) -> (Option<crate::auth::Principal>, &'static str) {
+    // 1. 会话头（优先级最高——登录态明确；无效/过期会话回退 Bearer 链）
+    if let Some(sid) = req.headers().get("x-pks-session").and_then(|v| v.to_str().ok()) {
+        if let Some(store) = crate::mcp::admin::sessions::try_global_sessions()
+            && let Some(p) = session_principal(&store, sid)
+        {
+            return (Some(p), "session");
+        }
+    }
+    // 2/3. Bearer：per-user Key 先验证（受限 Principal），不中再按全局 Key
+    // ≡ super_admin（check_auth 已保证能走到这里的 Bearer 在生产形态下
+    // 必是全局 Key；dev 模式维持宽松语义）
+    if let Some(bearer) = bearer_value(req) {
+        if let Some(p) = crate::auth::user_registry::global().verify_api_key(&bearer) {
+            return (Some(p), "api_key");
+        }
+        return (
+            Some(crate::auth::Principal::super_admin("api-key-holder")),
+            "api_key",
+        );
+    }
+    (None, "anonymous")
+}
+
+/// 会话头 → 实时刷新后的 Principal（plan31 2.1）。
+///
+/// SessionStore 存的是签发时快照；roles/enabled 每请求从 UserRegistry
+/// 重读（epoch 懒重载），实现"改角色/禁用/删用户即时生效"。
+/// 主体不在 `__pks_users` 目录（如 SM9 签发）→ 保留原 Principal
+/// （其吊销/禁用由签发面与 invalidate_all_for 负责）。
+pub fn session_principal(
+    store: &crate::auth::session::SessionStore,
+    session_id: &str,
+) -> Option<crate::auth::Principal> {
+    let mut p = store.get(session_id)?;
+    match crate::auth::user_registry::global().find_user(&p.id) {
+        Some(entry) => {
+            if !entry.enabled {
+                return None;
+            }
+            p.roles = entry.roles;
+            p.tenant_id = if entry.tenant_id.is_empty() {
+                None
+            } else {
+                Some(entry.tenant_id)
+            };
+            Some(p)
+        }
+        None => Some(p),
+    }
+}
+
+/// 提取 Bearer 凭证值（`Bearer <key>` 或裸 key，向后兼容同 check_auth）。
+fn bearer_value<B>(req: &Request<B>) -> Option<String> {
+    let h = req.headers().get("authorization")?.to_str().ok()?;
+    if h.len() >= 7 && h[..7].eq_ignore_ascii_case("Bearer ") {
+        Some(h[7..].to_string())
+    } else {
+        Some(h.to_string())
+    }
+}
+
+/// 入口门的 per-user API Key 扩展（plan31 2.1）。
+///
+/// check_auth 不中时再试 per-user Key（UserRegistry::verify_api_key：
+/// enabled=false / 已吊销 / 过期均不通过）。协议端点（/dsqp、/sql、/mcp）
+/// 的统一门用它放行受限用户；admin /api/* 面不用本函数（管理面仍只认
+/// 全局 Key + B 类 admin 门——RBAC 求值消费是 plan §7 债务）。
+pub fn auth_pass_with_user_keys<B>(req: &Request<B>, api_key: &Option<String>) -> bool {
+    if check_auth(req, api_key) {
+        return true;
+    }
+    bearer_value(req)
+        .map(|b| crate::auth::user_registry::global().verify_api_key(&b).is_some())
+        .unwrap_or(false)
+}
+
 /// B 类（安全类）配置热调的管理员门决策（plan26 1.4）。
 ///
 /// 凭证体系：`PKS_SERVER_API_KEY`（普通 API Key，持有者 ≡ super_admin）之外

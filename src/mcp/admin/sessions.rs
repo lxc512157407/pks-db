@@ -42,6 +42,12 @@ fn global_sessions() -> Option<&'static Arc<SessionStore>> {
     GLOBAL_SESSIONS.get()
 }
 
+/// 进程级 SessionStore 的 Option 视图（用户管理面踢会话联动用；
+/// 返回 Arc 克隆避免借用生命周期逃逸）。
+pub fn try_global_sessions() -> Option<Arc<SessionStore>> {
+    GLOBAL_SESSIONS.get().cloned()
+}
+
 /// GET /api/sessions
 pub fn handle_get_sessions() -> Result<Response<Full<Bytes>>, hyper::Error> {
     let Some(store) = global_sessions() else {

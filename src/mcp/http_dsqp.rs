@@ -35,15 +35,12 @@ where
         .unwrap_or("application/json")
         .to_string();
 
-    // 外部请求的 API key 身份（plan31 1.2）：请求已过 check_auth（入口统一鉴权），
-    // 带 Authorization 头 = API Key 持有者 ≡ super_admin（http.rs /mcp 分支同一
-    // 身份等价）。不提取则 scope(None) 让 Bearer 调用方以 anonymous 走闸门，
+    // 外部请求身份（plan31 2.1）：请求已过入口门（check_auth 或 per-user
+    // API Key 扩展门），统一走 resolve_principal 三源链——会话 → per-user
+    // Key（受限 Principal，RBAC 按角色求值）→ 全局 Key ≡ super_admin。
+    // 不解析则 scope(None) 让无凭证调用方以 anonymous 走闸门，
     // DML 全被 fail-closed 拒绝——dashboard 数据管理写路径整体不可用。
-    let auth_principal = if req.headers().get("authorization").is_some() {
-        Some(crate::auth::Principal::super_admin("api-key-holder"))
-    } else {
-        None
-    };
+    let (auth_principal, _auth_source) = crate::mcp::http_security::resolve_principal(&req);
 
     // 检查 Content-Length 是否超过上限（防止内存耗尽）
     if let Some(content_len) = req.headers().get("content-length")
