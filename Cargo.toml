@@ -130,7 +130,7 @@ object-store = ["dep:object_store", "dep:bytes", "object_store/aws", "object_sto
 # DataFusion 集成插件（docs/plan-datafusion-integration.md）：
 # 作为与 sql_compat 平行的插件存在，**只读**复用 PksDb 现有公开访问器，不改底层存储/执行核心。
 # 复杂 SQL（JOIN/子查询/聚合，无法转译 DSQP）走 DataFusion，简单 CRUD 仍走 DSQP（双路由）。
-datafusion-integration = ["dep:datafusion", "dep:async-trait", "dep:parquet", "dep:reqwest", "dep:datafusion-table-providers", "dep:secrecy", "dep:futures", "sql-compat"]
+datafusion-integration = ["dep:datafusion", "dep:async-trait", "dep:parquet", "dep:reqwest", "dep:datafusion-table-providers", "dep:secrecy", "dep:futures", "dep:simdutf8", "sql-compat"]
 # SQL 全栈便捷开关：sql_compat 解析转译（简单→DSQP）+ datafusion 兜底（复杂→DataFusion）。
 sql-full = ["sql-compat", "datafusion-integration"]
 # Plan 14 §S14.7：信创合规增强门禁。插件 crate 独立构建，主 crate 提供 feature 门禁入口。
@@ -361,6 +361,10 @@ datafusion-table-providers = { version = "0.13", optional = true, default-featur
 # secrecy — SecretString 包装，datafusion-table-providers 连接参数类型（PG/MySQL 连接池需要）。
 # 仅 datafusion-integration feature 启用时编译。
 secrecy = { version = "0.10", optional = true }
+# SIMD UTF-8 校验（simdjson 团队算法，safe API drop-in 替换 std::str::from_utf8）。
+# arrow-json/parquet/simd-json 传递依赖已在树中，此处显式声明供 arrow_conv VarStr 预检使用。
+# basic flavor：合法输入最快（整块扫完才报错）——预检语义本就"整体通过或该列回落逐值"，匹配。
+simdutf8 = { version = "0.1", optional = true, default-features = false }
 
 # CPU 特性检测（RustCrypto 维护），用于 SM9 Fp2 AVX2 优化（Plan 21 §S21.9）
 cpufeatures = "0.2.12"

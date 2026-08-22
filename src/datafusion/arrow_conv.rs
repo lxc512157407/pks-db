@@ -188,7 +188,12 @@ pub fn columnar_chunk_into_record_batch(
                         nulls,
                     }),
                 ) => {
-                    if std::str::from_utf8(&bytes).is_ok() {
+                    // SIMD 校验（simdjson 团队算法，AVX2/SSE4.2 运行时探测，safe API，
+                    // drop-in 替换 std::str::from_utf8）：标量版 ~1-2GB/s，SIMD 版
+                    // 十几 GB/s——60 万行字符串列的全块预检是大头之一。
+                    // basic flavor 整块扫完才报错；本预检语义本就是"整体通过走
+                    // 零拷贝 / 任一坏值整列回落逐值"，与 basic 的失败模型匹配。
+                    if simdutf8::basic::from_utf8(&bytes).is_ok() {
                         utf8_from_parts(bytes, offsets, nulls)
                     } else {
                         // 整块含无效 UTF-8：回落借用版逐值路径（坏值→null 旧语义）
