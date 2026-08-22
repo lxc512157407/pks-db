@@ -1926,6 +1926,65 @@ fn run_tpch_diff() {
     println!("  同数据同 SQL，结果集归一化后逐单元格比对（数值容差 1e-9）");
     println!("═════════════════════════════════════════════════════════\n");
 
+    // plan28 ②：TPCH_PROBE_ONLY=1 探针口径专用——只加载 lineitem + 转换税
+    // 探针即退。跳过另 7 表加载、地板注册与 22 查询双路物化，SF=1（60 万行）
+    // 峰值 GB 级，不受完整 bench 的 ~40GB/44GB 门约束（按探针任务 2-4GB 估）。
+    if std::env::var("TPCH_PROBE_ONLY").is_ok() {
+        let db = pks_db::engine::PksDbBuilder::memory()
+            .with_engine("pax")
+            .build()
+            .expect("build pax memory db");
+        db.create_table(lineitem_entity()).expect("create table");
+        let rows = generate_lineitem_rows();
+        println!("▶ [probe-only] 加载 lineitem（{} 行）...", rows.len());
+        let rt = tokio::runtime::Runtime::new().expect("create tokio runtime");
+        rt.block_on(scope_principal(
+            Some(Principal::super_admin("tpch-probe")),
+            async {
+                for chunk in rows.chunks(LINEITEM_BATCH) {
+                    let resp = db
+                        .execute(&DsqpRequest {
+                            operation: DsqpOperation::Insert,
+                            table: "lineitem".to_string(),
+                            data: json!(chunk),
+                            ..Default::default()
+                        })
+                        .expect("insert 失败");
+                    assert_eq!(resp.status, "success", "insert 被拒: {:?}", resp.error);
+                }
+            },
+        ));
+        drop(rows); // JSON 行源尽早释放，探针只测存储→Arrow
+        let entity = lineitem_entity();
+        let names: Vec<String> = entity.fields.iter().map(|f| f.name.clone()).collect();
+        let storage = db.storage();
+        let t0 = Instant::now();
+        let chunks = storage
+            .scan_columns("lineitem", &names)
+            .expect("scan_columns");
+        let t1 = Instant::now();
+        let mut n = 0usize;
+        for chunk in chunks {
+            if chunk.num_rows() == 0 {
+                continue;
+            }
+            let batch = pks_db::datafusion::arrow_conv::columnar_chunk_into_record_batch(
+                chunk, &entity.fields,
+            )
+            .expect("转换");
+            n += batch.num_rows();
+        }
+        let t2 = Instant::now();
+        println!(
+            "  ▶ 转换税探针（lineitem {} 行全列）：scan_columns {:.1}ms + into_record_batch {:.1}ms",
+            n,
+            (t1 - t0).as_secs_f64() * 1000.0,
+            (t2 - t1).as_secs_f64() * 1000.0,
+        );
+        println!("═══ [probe-only] 完成 ═══");
+        return;
+    }
+
     // ── PKS 侧：pax 内存库 + 8 表 + 数据加载（与主基准一致）──
     let db = pks_db::engine::PksDbBuilder::memory()
         .with_engine("pax")
