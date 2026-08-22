@@ -1,0 +1,77 @@
+# Plan 31：Dashboard 数据管理工具化 — 上帝视角差距补全
+
+> 立项 2026-08-22。定位：把 38 页 dashboard 从"AI 能力展示"补成**可日常使用的数据管理工具**。
+> 三条输入：①不重复造轮子（后端已齐但 UI 缺的能力优先接线，不新造后端）；
+> ②对标顶级数据库管理后端（Neon / Supabase / CockroachDB Console / Compass / DBeaver 的标配集）；
+> ③2026 前沿思想（AI-native 已领先、local-first 补课）。
+
+## 0. 资产盘点（先盘家底，避免重复造轮子）
+
+### 后端已齐、只缺 UI/薄接线的（第一优先——纯接线收益）
+
+| 能力 | 后端现状 | 缺口 |
+|:---|:---|:---|
+| RBAC 用户/角色 | `src/auth/rbac.rs` 全套（Role/Permission/RoleRegistry/builtin_roles，S23.1 已 fail-closed） | 无 `/api/roles` admin CRUD，无 UI 页 |
+| ER 关系图 | `RelationGraph` 实体关系图已有；图谱浏览器有渲染力（react-force-graph-2d 在依赖里） | 无 schema 可视化页 |
+| 慢查询洞察 | 慢查询阈值热调已有（plan26 3.5）+ QueryTracker 在追踪 | 无慢查询日志展示页 |
+| RLS 行级安全 | `src/auth/rls.rs` + rls_mode 热调（plan26 2a） | 无策略管理 UI |
+| 表 schema 详情 | `call_list_tables` 已返回每表 schema（tools_admin.rs:78） | Tables 页不展示 |
+| 行内 CRUD | `update`/`delete` DSQP 协议已通（6c651570 刚修） | Browser 页无行内编辑/删行 |
+| 会话/踢出/限流/审计 | plan26 3.4/3.7/审计线全有 | 已有 UI ✅ |
+
+### 已领先的部分（不用做，保持）
+
+- AI-native：Copilot（LLM+MCP tools 自动发现）、Agent Memory、向量/混合检索、Embedding 中心、图谱
+- MCP server 本体就是数据库（/mcp rmcp 引擎）——2026 MCP 生态位天然占据
+- 配置面：plan26 全量（分类热切换/生效可视化/快照/drift）
+
+## 1. 对标顶级工具的标配集 → 差距判定
+
+| 标配（Neon/Supabase/Compass/DBeaver 共有） | 我们 | 判定 |
+|:---|:---|:---|
+| 数据网格行内编辑/删行/复制 | ❌ 只读+插入 | **P0** |
+| Schema 浏览器（字段/类型/索引/行数） | ❌ | **P0** |
+| SQL 工作台 + 历史 + 收藏 | ❌ 无历史 | **P0**（历史走 IndexedDB） |
+| 结果导出 CSV | ❌（导出 API 挂 datafusion feature 门） | **P0**（前端本地导出，不依赖 feature） |
+| 用户/角色/权限管理 | ❌（后端全齐） | **P1** |
+| 慢查询/性能洞察页 | ❌（阈值已有） | **P1** |
+| ER 图 | ❌（后端+渲染力全齐） | **P1** |
+| 备份恢复/监控/审计 | ✅ | 完成 |
+
+## 2. 本地存储分层（IndexedDB 优化，2026-08-22 用户输入）
+
+**原则：小配置留 localStorage，数据走 IndexedDB，服务端状态走 react-query。**
+
+| 层 | 载体 | 存什么 |
+|:---|:---|:---|
+| 配置键值（<1KB，同步读） | localStorage（现状不动） | api key / perf 配置 / LLM 配置 |
+| 本地数据（MB 级，异步） | **IndexedDB 新增** | 查询历史（千条：SQL+结果摘要+耗时+时间戳）、结果集快照（导出预览源）、schema 缓存（离线骨架降级） |
+| 服务端状态缓存 | @tanstack/react-query（已在依赖）+ experimental persister 接 IndexedDB | 表列表/配置等 query 结果持久化 |
+
+实现约束：`idb-keyval`（~600B）或手写 ~100 行 wrapper，**不引重库**；导出 CSV 从 IndexedDB 本地快照生成，不重查询。
+
+## 3. 路线图
+
+### 轮 1（P0，约 1 周）：数据管理底线
+- 1.1 Browser 行内编辑/删行/复制行（db.update/delete 已通，纯前端）
+- 1.2 Tables schema 详情（点表展开字段/类型；list_tables 数据源）
+- 1.3 IndexedDB 基础设施（lib/localdb.ts：历史/快照/游标分页）
+- 1.4 QueryEditor 查询历史 + 收藏（走 1.3）+ 结果导出 CSV（本地快照源）
+
+### 轮 2（P1，约 1 周）：管理后端标配
+- 2.1 RBAC 管理页（后端接线：`/api/roles` CRUD admin handler + RoleRegistry 读写；UI 角色列表/权限矩阵）
+- 2.2 慢查询页（QueryTracker 数据源 + 阈值联动）
+- 2.3 ER 图页（RelationGraph → force-graph 渲染）
+
+### 轮 3（P2，差异化）
+- 3.1 RLS 策略管理 UI
+- 3.2 告警通知（慢查询/磁盘/错误率 → webhook，走 PksHook 插件范式）
+- 3.3 react-query persister 全局化 + 离线降级体验
+
+## 4. 纪律红线（不变）
+
+- 每子项独立 commit；pathspec 提交前 `git diff -- <file>` 核验
+- dashboard 改动验证 `tsc -b`（--noEmit 假阴性已实证）+ `pnpm build`
+- 涉及后端（2.1 admin handler）：改前双查 git status + tasklist；`cargo check --lib` 门
+- 横切能力（3.2 告警）必须 PksHook 插件范式，不进主路径
+- 不动同事 WIP 域；RBAC admin API 是新文件 + http.rs 单点挂载，冲突面小但改前双查
