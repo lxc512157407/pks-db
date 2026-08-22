@@ -100,6 +100,66 @@ impl super::McpServer {
                 | "graph"
                 | "actuate"
         );
+
+        // actuate 管理子动作拦截：create_table/list_tables/drop_table/get_stats/
+        // backup|restore 这组能力只存在于 McpServer 层（tools_admin），DSQP executor
+        // 的 Actuate 分支是 webhook/trigger 语义（要求 target 字段）——不拦截则
+        // 这组 action 落进 executor 报 "Actuate requires the target field"，
+        // /dsqp（无 MCP 工具面）上永远不可达（plan31 1.2）。
+        // 信任级与 /mcp 工具面一致：入口认证（HTTP 边界 API key / stdio 本地），
+        // 破坏性动作（create/drop/backup/restore）要求 confirm:"yes"，
+        // 与 executor check_dangerous_confirm 的 A74 语义对齐。
+        if op_str == "actuate" {
+            if let Some(action) = args.get("action").and_then(|v| v.as_str()) {
+                let confirmed = args
+                    .get("confirm")
+                    .and_then(|v| v.as_str())
+                    .map(|c| matches!(c, "yes" | "true" | "confirm" | "1"))
+                    .unwrap_or(false);
+                match action {
+                    "list_tables" | "get_stats" => {
+                        return if action == "list_tables" {
+                            self.call_list_tables()
+                        } else {
+                            self.call_get_stats()
+                        }
+                    }
+                    "create_table" if confirmed => {
+                        // 参数适配：DSQP 协议面用 table 字段（与 select/insert 一致），
+                        // call_create_table 期望 table_name（/mcp 工具 schema 形态）
+                        if args.get("table_name").is_none()
+                            && let Some(t) = args.get("table").and_then(|v| v.as_str())
+                        {
+                            let mut adapted = args.clone();
+                            if let Some(obj) = adapted.as_object_mut() {
+                                obj.insert("table_name".to_string(), json!(t));
+                            }
+                            return self.call_create_table(&adapted);
+                        }
+                        return self.call_create_table(args);
+                    }
+                    "drop_table" if confirmed => {
+                        let table = args
+                            .get("table")
+                            .and_then(|v| v.as_str())
+                            .ok_or("missing 'table' field for drop_table")?;
+                        return self
+                            .db
+                            .drop_table(table)
+                            .map(|_| {
+                                json!({ "status": "ok", "table": table, "dropped": true })
+                                    .to_string()
+                            })
+                            .map_err(|e| e.to_string());
+                    }
+                    "backup" | "restore" if confirmed => {
+                        return self.call_admin(args);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
         let req = if is_v2 {
             self.build_request_v2(args, op_str)?
         } else {

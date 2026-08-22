@@ -13,6 +13,22 @@ interface DsqpErrorEnvelope {
   error: { code: number; message: string }
 }
 
+/** 表 schema（actuate list_tables 返回的表详情） */
+export interface TableSchema {
+  name: string
+  fields: Array<{
+    name: string
+    type: string
+    primary_key: boolean
+    nullable: boolean
+    sensitive: boolean
+    hidden: boolean
+    indexed: boolean
+    embed: boolean
+  }>
+  primary_key: string | null
+}
+
 function dsqpHeaders(): Record<string, string> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   const key = localStorage.getItem('pks_api_key') || ''
@@ -20,8 +36,9 @@ function dsqpHeaders(): Record<string, string> {
   return headers
 }
 
-/** 原生 DSQP 调用：body 顶层无 method 字段（JSON-RPC 信封会被 -32600 拒绝）。 */
-async function dsqpPost<T = any>(body: Record<string, any>): Promise<T> {
+/** 原生 DSQP 调用：body 顶层无 method 字段（JSON-RPC 信封会被 -32600 拒绝）。
+ *  默认解包 data 字段；keepEnvelope 保留完整信封（select 需要 total 做分页）。 */
+async function dsqpPost<T = any>(body: Record<string, any>, opts?: { keepEnvelope?: boolean }): Promise<T> {
   const base = import.meta.env.VITE_API_BASE || ''
   const resp = await fetch(`${base}/dsqp`, {
     method: 'POST',
@@ -34,6 +51,7 @@ async function dsqpPost<T = any>(body: Record<string, any>): Promise<T> {
   const gatewayErr = (json as DsqpErrorEnvelope).error
   if (gatewayErr?.message) throw new Error(gatewayErr.message)
   if (json?.status === 'error') throw new Error(json.error || 'DSQP operation failed')
+  if (opts?.keepEnvelope) return json as T
   return (json?.data !== undefined ? json.data : json) as T
 }
 
@@ -50,20 +68,25 @@ export const db = {
     const json = await resp.json().catch(() => ({} as any))
     return { tables: json?.data?.tables ?? [] }
   },
+  // 表 schema 详情：actuate list_tables 子动作（只读，无需 confirm）。
+  // 响应 { tables: [{ name, fields:[{name,type,primary_key,nullable,sensitive,hidden,indexed,embed}], primary_key }] }
+  tableSchemas: (): Promise<{ tables: TableSchema[] }> =>
+    dsqpPost({ operation: 'actuate', action: 'list_tables' }),
   createTable: (table_name: string, fields: any[]) =>
     dsqpPost({ operation: 'actuate', action: 'create_table', table: table_name, fields, confirm: 'yes' }),
   dropTable: (table: string) =>
     dsqpPost({ operation: 'actuate', action: 'drop_table', table, confirm: 'yes' }),
 
   // CRUD（query 由后端智能路由：无 vector/query_text 即普通 Select）
+  // select 保留信封 { data, total }——分页需要 total（解包会丢）
   select: (table: string, opts?: { limit?: number; offset?: number; filters?: Record<string, any> }) =>
-    dsqpPost({
+    dsqpPost<{ data: any[]; total?: number; status?: string }>({
       operation: 'query',
       table,
       limit: opts?.limit ?? 20,
       offset: opts?.offset ?? 0,
       filters: opts?.filters,
-    }),
+    }, { keepEnvelope: true }),
   insert: (table: string, data: any) =>
     dsqpPost({ operation: 'insert', table, data }),
   update: (table: string, data: any, filters: Record<string, any>) =>

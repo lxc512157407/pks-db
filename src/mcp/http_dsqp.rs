@@ -35,6 +35,16 @@ where
         .unwrap_or("application/json")
         .to_string();
 
+    // 外部请求的 API key 身份（plan31 1.2）：请求已过 check_auth（入口统一鉴权），
+    // 带 Authorization 头 = API Key 持有者 ≡ super_admin（http.rs /mcp 分支同一
+    // 身份等价）。不提取则 scope(None) 让 Bearer 调用方以 anonymous 走闸门，
+    // DML 全被 fail-closed 拒绝——dashboard 数据管理写路径整体不可用。
+    let auth_principal = if req.headers().get("authorization").is_some() {
+        Some(crate::auth::Principal::super_admin("api-key-holder"))
+    } else {
+        None
+    };
+
     // 检查 Content-Length 是否超过上限（防止内存耗尽）
     if let Some(content_len) = req.headers().get("content-length")
         && let Ok(len_str) = content_len.to_str()
@@ -123,8 +133,10 @@ where
         // 信任边界：请求已过 check_auth（集群共享 API Key）。外部用户无该 Key
         // 到不了这里；持该 Key 即集群成员，其转发的 via_principal 可信。
         // 提取后从 body 剥除该字段（不透传给 executor 的请求解析）。
+        // via_principal（集群转发）优先；否则回退 API key 身份（外部请求）。
         let (principal, cleaned_body) = extract_via_principal(body_str);
-        let response = crate::auth::principal_context::scope(principal, async {
+        let effective_principal = principal.or(auth_principal);
+        let response = crate::auth::principal_context::scope(effective_principal, async {
             dispatch_native_dsqp(&cleaned_body, server)
         })
         .await;

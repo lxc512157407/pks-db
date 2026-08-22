@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Database, ChevronLeft, ChevronRight, RefreshCw, Loader2, Plus } from 'lucide-react'
+import { Database, ChevronLeft, ChevronRight, RefreshCw, Loader2, Plus, Pencil, Trash2, X, Check } from 'lucide-react'
 import { db } from '../lib/api'
 
 const PAGE_SIZE = 20
@@ -12,8 +12,13 @@ export default function Browser() {
   const [page, setPage] = useState(0)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [insertData, setInsertData] = useState('{"id":1,"name":"new"}')
   const [showInsert, setShowInsert] = useState(false)
+
+  // 行内编辑：editing = 行索引；edits = 该行 {列: 新值 JSON 文本}
+  const [editing, setEditing] = useState<number | null>(null)
+  const [edits, setEdits] = useState<Record<string, string>>({})
 
   async function loadTables() {
     try {
@@ -26,6 +31,7 @@ export default function Browser() {
   async function loadData() {
     if (!table) return
     setLoading(true)
+    setEditing(null)
     try {
       const resp = await db.select(table, { limit: PAGE_SIZE, offset: page * PAGE_SIZE })
       setRows(resp?.data || [])
@@ -44,6 +50,59 @@ export default function Browser() {
       await db.insert(table, data)
       setShowInsert(false)
       setPage(0)
+      loadData()
+    } catch (e: any) { setError(e.message) }
+  }
+
+  /** 行主键过滤器：取 id 列（无 id 用首列）。update/delete 必须带 filters（后端安全门）。 */
+  function rowFilter(row: any, pkColumn: string): Record<string, any> {
+    return { [pkColumn]: row[pkColumn] }
+  }
+
+  function startEdit(i: number, row: any) {
+    setEditing(i)
+    // 把整行值转成 JSON 文本进入编辑态（null 保持 "null" 字面量由 parse 还原）
+    const init: Record<string, string> = {}
+    for (const c of Object.keys(row)) init[c] = JSON.stringify(row[c]) ?? 'null'
+    setEdits(init)
+  }
+
+  async function saveEdit(row: any) {
+    if (!table) return
+    const columns = Object.keys(row)
+    const pk = columns.includes('id') ? 'id' : columns[0]
+    const data: Record<string, any> = {}
+    for (const [c, text] of Object.entries(edits)) {
+      try {
+        const parsed = JSON.parse(text)
+        // 只提交变化字段（JSON 文本对比值的序列化）
+        if (JSON.stringify(parsed) !== JSON.stringify(row[c])) data[c] = parsed
+      } catch {
+        setError(`字段 ${c} 不是合法 JSON：${text}`)
+        return
+      }
+    }
+    if (Object.keys(data).length === 0) {
+      setEditing(null)
+      setNotice('无字段变更')
+      return
+    }
+    try {
+      await db.update(table, data, rowFilter(row, pk))
+      setEditing(null)
+      setNotice(`已更新 ${Object.keys(data).length} 个字段`)
+      loadData()
+    } catch (e: any) { setError(e.message) }
+  }
+
+  async function deleteRow(row: any) {
+    if (!table) return
+    const columns = Object.keys(row)
+    const pk = columns.includes('id') ? 'id' : columns[0]
+    if (!confirm(`确认删除该行（${pk}=${JSON.stringify(row[pk])}）？`)) return
+    try {
+      await db.delete(table, rowFilter(row, pk))
+      setNotice('已删除 1 行')
       loadData()
     } catch (e: any) { setError(e.message) }
   }
@@ -94,6 +153,12 @@ export default function Browser() {
       )}
 
       {error && <p className="text-sm text-danger">{error}</p>}
+      {notice && (
+        <p className="flex items-center justify-between rounded-lg border border-success/30 bg-success/5 px-3 py-2 text-sm text-success">
+          {notice}
+          <button onClick={() => setNotice('')} className="text-text-muted hover:text-text-primary"><X className="h-3.5 w-3.5" /></button>
+        </p>
+      )}
 
       {/* 表格 */}
       {loading ? (
@@ -111,16 +176,52 @@ export default function Browser() {
                   {columns.map((c) => (
                     <th key={c} className="px-3 py-2 font-medium">{c}</th>
                   ))}
+                  <th className="w-24 px-3 py-2 text-right font-medium">操作</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((row, i) => (
-                  <tr key={i} className="border-b border-border/50 hover:bg-bg-hover">
+                  <tr key={i} className={`border-b border-border/50 hover:bg-bg-hover ${editing === i ? 'bg-accent/5' : ''}`}>
                     {columns.map((c) => (
                       <td key={c} className="px-3 py-2 font-mono text-xs text-text-primary">
-                        {row[c] === null ? <span className="text-text-muted">null</span> : String(row[c])}
+                        {editing === i ? (
+                          <input
+                            value={edits[c] ?? ''}
+                            onChange={(e) => setEdits({ ...edits, [c]: e.target.value })}
+                            className="w-full min-w-24 rounded border border-border bg-bg-panel px-1.5 py-0.5 font-mono text-xs focus:border-accent focus:outline-none"
+                          />
+                        ) : row[c] === null ? (
+                          <span className="text-text-muted">null</span>
+                        ) : (
+                          String(row[c])
+                        )}
                       </td>
                     ))}
+                    <td className="px-3 py-2 text-right">
+                      {editing === i ? (
+                        <div className="flex justify-end gap-1">
+                          <button onClick={() => saveEdit(row)} title="保存"
+                            className="rounded p-1 text-success hover:bg-bg-panel">
+                            <Check className="h-3.5 w-3.5" />
+                          </button>
+                          <button onClick={() => setEditing(null)} title="取消"
+                            className="rounded p-1 text-text-muted hover:bg-bg-panel">
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex justify-end gap-1 opacity-0 transition-opacity hover:opacity-100 [.tr:hover_&]:opacity-100">
+                          <button onClick={() => startEdit(i, row)} title="编辑行"
+                            className="rounded p-1 text-text-muted hover:bg-bg-panel hover:text-accent">
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button onClick={() => deleteRow(row)} title="删除行"
+                            className="rounded p-1 text-text-muted hover:bg-bg-panel hover:text-danger">
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -128,7 +229,9 @@ export default function Browser() {
           </div>
           {/* 分页 */}
           <div className="flex items-center justify-between border-t border-border px-4 py-2">
-            <span className="text-xs text-text-muted">第 {page + 1} / {totalPages || 1} 页</span>
+            <span className="text-xs text-text-muted">
+              第 {page + 1} / {totalPages || 1} 页{editing != null && ' ·（编辑中，翻页将丢弃未保存修改）'}
+            </span>
             <div className="flex gap-2">
               <button onClick={() => setPage(Math.max(0, page - 1))} disabled={page === 0}
                 className="rounded p-1 text-text-secondary hover:bg-bg-hover disabled:opacity-30">
