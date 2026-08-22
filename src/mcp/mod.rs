@@ -32,6 +32,9 @@ mod http_security;
 pub use http_security::{AdminGateDecision, admin_gate, admin_gate_from_header};
 #[cfg(feature = "http-server")]
 pub mod http_session;
+/// Dashboard 静态资源服务（plan26 0.1：build.rs 嵌入清单 + SPA fallback）
+#[cfg(feature = "http-server")]
+pub mod http_static;
 #[cfg(feature = "http-server")]
 #[cfg(feature = "sql-compat")]
 mod http_sql;

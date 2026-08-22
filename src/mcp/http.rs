@@ -21,6 +21,8 @@
 /// 用法：pks-db --server 127.0.0.1:3000
 use crate::engine::PksDb;
 use crate::protocol::rate_limiter::RateLimiter;
+// Dashboard 静态资源服务（plan26 0.1）
+use super::http_static;
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::server::conn::http1;
@@ -669,9 +671,32 @@ where
         ("GET" | "POST" | "PUT" | "DELETE", path) if path.starts_with("/api/") => {
             route_admin_api(req, server, api_key, limiter, client_addr).await
         }
+        // ============================================
+        // Dashboard 静态资源（plan26 0.1：嵌入形态，免 auth——登录页需可达）
+        // http_static 模块由 http-server feature 编入（mod.rs 同门控）
+        // ============================================
+        #[cfg(feature = "http-server")]
+        ("GET", "/") => Ok(http_static::serve_index()),
+        #[cfg(feature = "http-server")]
+        ("GET", "/index.html") => Ok(http_static::serve_index()),
+        #[cfg(feature = "http-server")]
+        ("GET", "/favicon.svg") | ("GET", "/icons.svg") => Ok(http_static::serve_asset(path)),
+        #[cfg(feature = "http-server")]
+        ("GET", path) if path.starts_with("/assets/") => Ok(http_static::serve_asset(path)),
+        // SPA 深链 fallback：非 API/协议前缀的 GET 一律回 index.html（前端路由接管）
+        #[cfg(feature = "http-server")]
+        ("GET", path) if is_spa_route(path) => Ok(http_static::serve_index()),
 
         _ => Ok(not_found_response()),
     }
+}
+
+/// SPA 路由判定：排除 API/协议/指标端点后的 GET 路径交给前端路由。
+/// 未知 /api/* 不在此列（上方 /api/ 分支已捕获并由 admin 路由返 404 JSON）。
+#[cfg(feature = "http-server")]
+fn is_spa_route(path: &str) -> bool {
+    !path.starts_with("/api/")
+        && !matches!(path, "/metrics" | "/health" | "/healthz" | "/mcp" | "/dsqp" | "/sql")
 }
 
 /// 协议端点路由（/mcp、/dsqp、/sql）。
