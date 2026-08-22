@@ -218,6 +218,80 @@ async fn decimal_sql_value_level() {
         })
         .collect();
     assert_eq!(ids, vec![5]);
+
+    // AVG（验收门补项）：100399.49/4 = 25099.8725（unscaled @ scale 2+2 扩档）
+    let batches = ctx
+        .sql("SELECT AVG(d_amount) FROM dec_e2e")
+        .await
+        .expect("avg");
+    let avg = batches
+        .iter()
+        .flat_map(|b| {
+            b.column(0)
+                .as_any()
+                .downcast_ref::<datafusion::arrow::array::Decimal128Array>()
+                .expect("AVG 走 Decimal128")
+                .iter()
+                .flatten()
+                .map(|v| (v, b.column(0).data_type().clone()))
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let (raw, dt) = &avg[0];
+    let out_scale = match dt {
+        datafusion::arrow::datatypes::DataType::Decimal128(_, s) => s,
+        other => panic!("AVG 输出须为 Decimal128，实际 {other:?}"),
+    };
+    // DataFusion AVG 输出 scale 会扩档（通常 scale+2 或更高）；按实际 scale
+    // 换算回真实值断言（100399.49/4 = 25099.8725 精确）
+    let actual = *raw as f64 / 10_f64.powi(*out_scale as i32);
+    assert!(
+        (actual - 25099.8725).abs() < 1e-6,
+        "AVG = {actual}（scale {out_scale}），期望 25099.8725"
+    );
+
+    // IN：值级等价语义。注意（探针实测 2026-08-22，纯 DataFusion + 原生 arrow
+    // Decimal128Array 复现，与 pks-db 无关）：f64 字面量 99999.99 在 DF 的
+    // f64→Decimal cast 中被截断（99999.9899... → unscaled 9999998），故数字
+    // 形态 IN 只命中精确可表示的 250（PKS 与裸 DF 逐位一致 = parity）；
+    // 字符串字面量走精确 parse，三行全命中。
+    let batches = ctx
+        .sql("SELECT d_id FROM dec_e2e WHERE d_amount IN (250, 99999.99) ORDER BY d_id")
+        .await
+        .expect("in");
+    let ids: Vec<i64> = batches
+        .iter()
+        .flat_map(|b| {
+            b.column(0)
+                .as_any()
+                .downcast_ref::<datafusion::arrow::array::Int64Array>()
+                .unwrap()
+                .iter()
+                .flatten()
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    // 数字形态：受上游 f64 字面量截断影响只命中 250（与裸 DF [1,2] 逐位一致）
+    assert_eq!(ids, vec![1, 2], "IN (250, 99999.99) 数字形态与裸 DataFusion 一致");
+
+    // 字符串字面量：精确 parse，三行全命中（250.00 / 250 / 99999.99）
+    let batches = ctx
+        .sql("SELECT d_id FROM dec_e2e WHERE d_amount IN (250, '99999.99') ORDER BY d_id")
+        .await
+        .expect("in-str");
+    let ids: Vec<i64> = batches
+        .iter()
+        .flat_map(|b| {
+            b.column(0)
+                .as_any()
+                .downcast_ref::<datafusion::arrow::array::Int64Array>()
+                .unwrap()
+                .iter()
+                .flatten()
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(ids, vec![1, 2, 5], "IN (250, '99999.99') 字符串形态 3 行全命中");
 }
 
 /// 2：落盘重载 roundtrip（PAX v2；Decimal 列以 Decimal128 TypedColumn 重载）
@@ -494,4 +568,46 @@ async fn decimal_dsqp_aggregates() {
     assert_eq!(row.get("a"), Some(&json!("33336.763333")), "AVG {:?}", row);
     assert_eq!(row.get("m"), Some(&json!("99999.99")), "MAX {:?}", row);
     assert_eq!(row.get("n"), Some(&json!("0.20")), "MIN {:?}", row);
+}
+
+/// 2b：v1 文件兼容读（验收门补项）——PAX_VERSION 2 对 v1 头放行，
+/// 字段名/块/列数据布局 v1→v2 未变（只有 CV tag 5 与版本号是新增）。
+/// 构造法：save 产出 v2 文件 → 二进制改头版本号为 1 → open_path 须照常加载。
+#[test]
+fn decimal_v1_file_backward_compat() {
+    use pks_db::storage::pax_backend::PaxBackend;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let entity = decimal_entity();
+    {
+        let backend = PaxBackend::new_with_wal(tmp.path()).expect("new_with_wal");
+        backend.create_table(&entity).expect("create table");
+        let mut m = std::collections::HashMap::new();
+        m.insert("d_amount".to_string(), json!("123.45"));
+        m.insert("d_rate".to_string(), json!("0.5000"));
+        backend.insert("dec_e2e", 1, m).expect("insert");
+        backend.save(tmp.path()).expect("save");
+    }
+
+    // 头布局：magic 4B + version LE u32 @ offset 4。v2 → v1。
+    let pax_file = tmp.path().join("dec_e2e.pax");
+    let mut bytes = std::fs::read(&pax_file).expect("read pax file");
+    assert_eq!(&bytes[0..4], b"PAX1", "magic");
+    assert_eq!(u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]), 2, "save 须产 v2");
+    bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
+    std::fs::write(&pax_file, &bytes).expect("write v1 header");
+
+    // v1 头必须被接受且数据完好（123.45 → unscaled 12345 @ scale 2）
+    let backend = PaxBackend::open_path(tmp.path()).expect("v1 文件应兼容打开");
+    let chunks = backend
+        .scan_columns("dec_e2e", &["d_amount".to_string()])
+        .expect("scan v1 file");
+    let chunk = &chunks[0];
+    let amt_idx = chunk.field_names.iter().position(|n| n == "d_amount").unwrap();
+    match &chunk.columns[amt_idx] {
+        ChunkColumn::Decimal128 { values, scale, .. } => {
+            assert_eq!((values.as_slice(), *scale), (&[12345i128][..], 2));
+        }
+        other => panic!("v1 文件 Decimal 列应为 Decimal128，实际 {}", chunk_variant_name(other)),
+    }
 }

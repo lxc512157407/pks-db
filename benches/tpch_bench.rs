@@ -2005,6 +2005,99 @@ fn run_tpch_diff() {
         );
     }
 
+    // plan28 调试探针（TPCH_DEBUG=1）：单表谓词计数 PKS vs 地板，
+    // 用于把 Q10/Q19 的 JOIN 后 diff 定位到具体谓词（哪张表、哪个条件）。
+    // PKS/地板各用独立 SessionContext（不污染主 diff 的注册状态）。
+    if std::env::var("TPCH_DEBUG").is_ok() {
+        let dbg_pks_ctx = PksSessionContext::new(&db);
+        let dbg_fctx = SessionContext::new();
+        for ((name, rows), entity) in tables.iter().zip(&[
+            nation_entity(),
+            region_entity(),
+            supplier_entity(),
+            customer_entity(),
+            part_entity(),
+            partsupp_entity(),
+            orders_entity(),
+            lineitem_entity(),
+        ]) {
+            let arrow_fields: Vec<ArrowField> = entity
+                .fields
+                .iter()
+                .map(|f| ArrowField::new(&f.name, arrow_type_of(&f.field_type), f.nullable))
+                .collect();
+            let schema = StdArc::new(ArrowSchema::new(arrow_fields));
+            let columns: Vec<ArrayRef> = entity
+                .fields
+                .iter()
+                .map(|f| json_col_to_arrow(entity, rows, &f.name))
+                .collect();
+            let batch = RecordBatch::try_new(StdArc::clone(&schema), columns).expect("batch");
+            let mem = MemTable::try_new(schema, vec![vec![batch]]).expect("MemTable");
+            dbg_fctx.register_table(*name, StdArc::new(mem)).expect("register");
+        }
+        let probe = |sql: &str| {
+            let pks_rows: usize = rt
+                .block_on(dbg_pks_ctx.sql(sql))
+                .map(|b| b.iter().map(|x| x.num_rows()).sum())
+                .unwrap_or(usize::MAX);
+            let floor_rows: usize = rt
+                .block_on(async {
+                    dbg_fctx
+                        .sql(sql)
+                        .await?
+                        .collect()
+                        .await
+                })
+                .map(|b| b.iter().map(|x| x.num_rows()).sum())
+                .unwrap_or(usize::MAX);
+            println!("  [DEBUG] PKS={pks_rows:<6} 地板={floor_rows:<6} | {sql}");
+        };
+        // Q10 拆解
+        probe("SELECT COUNT(*) FROM lineitem WHERE l_returnflag = 'R'");
+        probe("SELECT COUNT(*) FROM orders WHERE o_orderdate >= '1994-01-01'");
+        probe("SELECT COUNT(*) FROM customer JOIN orders ON c_custkey = o_custkey WHERE l_returnflag = 'R'");
+        // Q19 拆解：三分支逐个 + Decimal 范围谓词单变量
+        probe("SELECT COUNT(*) FROM lineitem WHERE l_quantity >= 1 AND l_quantity <= 11");
+        probe("SELECT COUNT(*) FROM lineitem WHERE l_quantity >= 20 AND l_quantity <= 30");
+        probe("SELECT COUNT(*) FROM lineitem JOIN part ON l_partkey = p_partkey WHERE p_brand = 'Brand#01' AND p_container IN ('Container_00', 'Container_01') AND l_quantity >= 1 AND l_quantity <= 11 AND p_size BETWEEN 1 AND 5 AND l_shipmode IN ('TRUCK', 'MAIL') AND l_shipinstruct = 'DELIVER IN PERSON'");
+        probe("SELECT COUNT(*) FROM lineitem JOIN part ON l_partkey = p_partkey WHERE p_brand = 'Brand#03' AND p_container IN ('Container_04', 'Container_00') AND l_quantity >= 20 AND l_quantity <= 30 AND p_size BETWEEN 1 AND 15 AND l_shipmode IN ('TRUCK', 'MAIL') AND l_shipinstruct = 'DELIVER IN PERSON'");
+        // 值形态检查：scan_columns 列路径
+        let storage = db.storage();
+        let entity = lineitem_entity();
+        let names: Vec<String> = entity.fields.iter().map(|f| f.name.clone()).collect();
+        let chunks = storage.scan_columns("lineitem", &names).expect("scan_columns");
+        'outer: for ch in &chunks {
+            for (ci, col) in ch.columns.iter().enumerate() {
+                if matches!(names.get(ci).map(|s| s.as_str()), Some("l_quantity") | Some("l_extendedprice") | Some("l_discount")) {
+                    let vals: Vec<String> = (0..ch.num_rows().min(3))
+                        .map(|r| {
+                            use pks_db::storage::pks_backend::types::CompactValue;
+                            match col.get_compact(r) {
+                                CompactValue::Decimal128(v, s) => format!("Dec128({v},{s})"),
+                                other => format!("{other:?}"),
+                            }
+                        })
+                        .collect();
+                    println!("  [DEBUG] 列路径 lineitem.{} 前3值: {:?}", names[ci], vals);
+                }
+            }
+            break 'outer;
+        }
+        // 值形态检查：scan_filtered 行路径（Q10 下推走的路径）
+        let hot = storage
+            .scan_filtered(
+                "lineitem",
+                &std::collections::HashMap::from([("l_returnflag".to_string(), json!("R"))]),
+            )
+            .expect("scan_filtered");
+        println!(
+            "  [DEBUG] 行路径 scan_filtered l_returnflag='R'：{} 行，首行 l_quantity={:?}",
+            hot.len(),
+            hot.first().and_then(|r| r.get("l_quantity").map(|v| format!("{v:?}")))
+        );
+    }
+
     // ── 地板侧：同数据注册 MemTable（与 run_datafusion_floor 相同映射）──
     let fctx = SessionContext::new();
     let entities = [

@@ -511,4 +511,43 @@ mod tests {
         let cache = REGEX_CACHE.lock().unwrap();
         assert!(cache.map.len() <= REGEX_CACHE_MAX);
     }
+
+    // ===== plan28：Decimal128 变体的过滤语义（scale 感知）=====
+
+    #[test]
+    fn decimal_gt_scale_aware() {
+        // 250.00（unscaled 25000 @ scale 2）> 100
+        let v = CompactValue::Decimal128(25000, 2);
+        assert!(eval_filter_op(&v, &FilterOp::Gt(100.0)));
+        // 若不除 10^scale（拿 25000 比较），这个断言会假阳性通过——
+        // 用反向探针锁死：250.00 < 1000 必须为真
+        assert!(eval_filter_op(&v, &FilterOp::Lt(1000.0)));
+        assert!(!eval_filter_op(&v, &FilterOp::Gt(251.0)));
+    }
+
+    #[test]
+    fn decimal_between_scale_aware() {
+        let v = CompactValue::Decimal128(-10050, 2); // -100.50
+        assert!(eval_filter_op(&v, &FilterOp::Between(-101.0, 0.0)));
+        assert!(!eval_filter_op(&v, &FilterOp::Between(0.0, 1.0)));
+    }
+
+    #[test]
+    fn decimal_eq_json_number_and_string() {
+        let v = CompactValue::Decimal128(25000, 2); // 250.00
+        // number 探针（250）与 canonical 字符串探针（"250.00"）数值等价
+        assert!(eval_filter_op(&v, &FilterOp::Eq(json!(250))));
+        assert!(eval_filter_op(&v, &FilterOp::Eq(json!("250.00"))));
+        assert!(eval_filter_op(&v, &FilterOp::Eq(json!("250"))));
+        assert!(!eval_filter_op(&v, &FilterOp::Eq(json!(250.01))));
+    }
+
+    #[test]
+    fn decimal_type_op_and_null() {
+        let v = CompactValue::Decimal128(1, 2);
+        assert!(eval_filter_op(&v, &FilterOp::Type("number".into())));
+        assert!(!v.is_null());
+        let n = CompactValue::Null;
+        assert!(eval_filter_op(&n, &FilterOp::IsNull(true)));
+    }
 }

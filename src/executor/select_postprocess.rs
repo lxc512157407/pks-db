@@ -146,12 +146,17 @@ pub(super) fn compact_value_opt_cmp(
                         .unwrap_or(std::cmp::Ordering::Equal),
                 }
             }
-            // Decimal vs 数值：as_f64（Decimal 侧 scale 感知）
-            (CompactValue::Decimal128(_, _), _) | (_, CompactValue::Decimal128(_, _)) => va
-                .as_f64()
-                .zip(vb.as_f64())
-                .and_then(|(x, y)| x.partial_cmp(&y))
-                .unwrap_or(std::cmp::Ordering::Equal),
+            // Decimal vs 数值：as_f64（Decimal 侧 scale 感知）。
+            // Null 无 as_f64——按 Null 排最后处理（与外层 None/Null 语义一致），
+            // 不能落入 Equal（会让 Null 与任何 Decimal 并列）。
+            (CompactValue::Decimal128(_, _), _) | (_, CompactValue::Decimal128(_, _)) => {
+                match (va.as_f64(), vb.as_f64()) {
+                    (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => std::cmp::Ordering::Equal,
+                }
+            }
             _ => {
                 let fa = va.as_f64();
                 let fb = vb.as_f64();
@@ -166,3 +171,46 @@ pub(super) fn compact_value_opt_cmp(
 
 // 注：serde_json::Value → ColumnValue 的转换已统一到
 // pax_backend/utils/type_convert.rs::json_to_column_value，本文件不再保留重复实现。
+
+#[cfg(test)]
+mod decimal_order_tests {
+    use super::compact_value_opt_cmp;
+    use crate::storage::pks_backend::CompactValue;
+    use std::cmp::Ordering;
+
+    /// plan28：Decimal128 数值序（字典序会让 "9.99" > "10.00"）。
+    #[test]
+    fn decimal_numeric_order_not_lexicographic() {
+        let a = CompactValue::Decimal128(999, 2); // 9.99
+        let b = CompactValue::Decimal128(1000, 2); // 10.00
+        assert_eq!(compact_value_opt_cmp(Some(&a), Some(&b)), Ordering::Less);
+        assert_eq!(compact_value_opt_cmp(Some(&b), Some(&a)), Ordering::Greater);
+    }
+
+    /// 跨 scale 比较先归一（9.99@2 == 9.990@3）。
+    #[test]
+    fn decimal_cross_scale_equal() {
+        let a = CompactValue::Decimal128(999, 2);
+        let b = CompactValue::Decimal128(9990, 3);
+        assert_eq!(compact_value_opt_cmp(Some(&a), Some(&b)), Ordering::Equal);
+    }
+
+    /// 负数排序（符号语义，字符串形态会翻车）。
+    #[test]
+    fn decimal_negative_ordering() {
+        let neg = CompactValue::Decimal128(-1, 2); // -0.01
+        let pos = CompactValue::Decimal128(1, 2); // 0.01
+        let n = CompactValue::Null;
+        assert_eq!(compact_value_opt_cmp(Some(&neg), Some(&pos)), Ordering::Less);
+        // Null 排最后（与既有 None/Null 语义一致）
+        assert_eq!(compact_value_opt_cmp(Some(&neg), Some(&n)), Ordering::Less);
+    }
+
+    /// Decimal vs I64 混合（as_f64 通道，Decimal 侧 scale 感知）。
+    #[test]
+    fn decimal_vs_i64_mixed() {
+        let d = CompactValue::Decimal128(1000, 2); // 10.00
+        let i = CompactValue::I64(9);
+        assert_eq!(compact_value_opt_cmp(Some(&d), Some(&i)), Ordering::Greater);
+    }
+}

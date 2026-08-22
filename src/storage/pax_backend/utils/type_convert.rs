@@ -39,6 +39,11 @@ pub fn column_value_to_compact(cv: &ColumnValue) -> CompactValue {
                 CompactValue::String(s.clone())
             }
         }
+        // plan28：定点数保持数值变体（与 typed_get_compact 的 Decimal128 arm 一致），
+        // Display/序列化边界再 canonical 化。此前落入 catch-all 的 Debug 字符串
+        // （"Decimal128(3200, 2)"）会让行路径 parse_decimal_to_i128 失败 → 整列
+        // NULL（GPU 组装路径 assemble_row + pending 回退两条消费者，TPC-H Q10 实锤）。
+        ColumnValue::Decimal128(v, scale) => CompactValue::Decimal128(*v, *scale),
         _ => CompactValue::String(format!("{:?}", cv)),
     }
 }

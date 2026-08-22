@@ -206,3 +206,85 @@ fn having_non_numeric_value_passes_conservatively() {
         "非数值运算数应保守通过"
     );
 }
+
+// ===== plan28：Decimal128 变体的聚合语义（i128 精确通道）=====
+
+use crate::storage::pks_backend::CompactValue;
+
+/// 构造 Decimal 字段的 Row（绕过 Value 边界——serde_json 无 i128）。
+fn row_with_decimal(key: i64, field: &str, unscaled: i128, scale: u8) -> Row {
+    use smallvec::smallvec;
+    let names: std::sync::Arc<Vec<String>> = std::sync::Arc::new(vec![field.to_string()]);
+    Row {
+        key,
+        field_names: names,
+        values: smallvec![CompactValue::Decimal128(unscaled, scale)],
+    }
+}
+
+/// SUM 走 i128 精确累加，输出 canonical 字符串（非 f64）。
+#[test]
+fn sum_decimal_i128_exact() {
+    let r1 = row_with_decimal(1, "d", 1010, 2); // 10.10
+    let r2 = row_with_decimal(2, "d", 20, 2); // 0.20
+    let r3 = row_with_decimal(3, "d", 9999999, 2); // 99999.99
+    let rows: Vec<&Row> = vec![&r1, &r2, &r3];
+    assert_eq!(
+        compute_agg_value(AggregateFunction::Sum, Some("d"), &rows),
+        json!("100010.29")
+    );
+}
+
+/// SUM 跨 scale 归一（scale 2 + scale 3 → max scale 3）。
+#[test]
+fn sum_decimal_cross_scale() {
+    let r1 = row_with_decimal(1, "d", 2500, 2); // 25.00
+    let r2 = row_with_decimal(2, "d", 5000, 3); // 5.000
+    let rows: Vec<&Row> = vec![&r1, &r2];
+    // 25.00 + 5.000 = 30.000 @ scale 3
+    assert_eq!(
+        compute_agg_value(AggregateFunction::Sum, Some("d"), &rows),
+        json!("30.000")
+    );
+}
+
+/// MAX/MIN 数值序（字典序会在 "9.99" vs "10.00" 上翻车）。
+#[test]
+fn max_min_decimal_numeric_order() {
+    let r1 = row_with_decimal(1, "d", 999, 2); // 9.99
+    let r2 = row_with_decimal(2, "d", 1000, 2); // 10.00
+    let rows: Vec<&Row> = vec![&r1, &r2];
+    assert_eq!(
+        compute_agg_value(AggregateFunction::Max, Some("d"), &rows),
+        json!("10.00")
+    );
+    assert_eq!(
+        compute_agg_value(AggregateFunction::Min, Some("d"), &rows),
+        json!("9.99")
+    );
+}
+
+/// AVG：i128 累加 + scale+4 位除法精度。
+#[test]
+fn avg_decimal_extended_scale() {
+    // (5.00 + 10.00) / 2 = 7.50 → scale 2+4=6 位输出 "7.500000"
+    let r1 = row_with_decimal(1, "d", 500, 2);
+    let r2 = row_with_decimal(2, "d", 1000, 2);
+    let rows: Vec<&Row> = vec![&r1, &r2];
+    assert_eq!(
+        compute_agg_value(AggregateFunction::Avg, Some("d"), &rows),
+        json!("7.500000")
+    );
+}
+
+/// 纯 f64 行不受影响（回归保护：Decimal 通道只在有 Decimal128 行时启用）。
+#[test]
+fn sum_f64_rows_unchanged() {
+    let r1 = row_with(1, "x", json!(1.5));
+    let r2 = row_with(2, "x", json!(2.25));
+    let rows: Vec<&Row> = vec![&r1, &r2];
+    assert_eq!(
+        compute_agg_value(AggregateFunction::Sum, Some("x"), &rows),
+        json!(3.75)
+    );
+}

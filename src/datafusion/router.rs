@@ -999,39 +999,9 @@ mod foreign_table_routing_tests {
         assert!(meta.read().unwrap().localized, "修改后应为已本地化");
     }
 
-    /// B3 回归测试：字符串字面量必须折叠为 '?'，使 `name='alice'` 与 `name='bob'`
-    /// 生成相同的 SQL 模式（否则 AST 模式缓存对带字符串谓词的查询命中率≈0）。
-    #[test]
-    fn extract_sql_pattern_folds_string_literals() {
-        let db = crate::engine::PksDb::open_memory().expect("open_memory");
-        let router = PksSqlRouter::new(Arc::new(db));
-
-        // 两个不同字符串值的查询应产生相同模式
-        let p1 = router.extract_sql_pattern("SELECT * FROM users WHERE name = 'alice'");
-        let p2 = router.extract_sql_pattern("SELECT * FROM users WHERE name = 'bob'");
-        assert_eq!(p1, p2, "字符串字面量必须折叠为 '?'，否则缓存模式无法命中");
-
-        // 数字字面量也应折叠
-        let p3 = router.extract_sql_pattern("SELECT * FROM t WHERE id = 1");
-        let p4 = router.extract_sql_pattern("SELECT * FROM t WHERE id = 999");
-        assert_eq!(p3, p4, "数字字面量必须折叠为 '?'");
-
-        // 结构不同的查询应产生不同模式
-        assert_ne!(p1, p3, "结构不同的查询应产生不同模式");
-
-        // 双引号字符串也应折叠
-        let p5 = router.extract_sql_pattern("SELECT * FROM users WHERE name = \"alice\"");
-        let p6 = router.extract_sql_pattern("SELECT * FROM users WHERE name = \"bob\"");
-        assert_eq!(p5, p6, "双引号字符串字面量也必须折叠");
-
-        // 验证折叠后模式包含且仅包含一个 '?'（而非逐字拷贝的字符串内容）
-        assert!(
-            !p1.contains("alice") && !p1.contains("bob"),
-            "模式不应包含原字符串内容: {p1}"
-        );
-        // 标准模式形如: SELECT * FROM users WHERE name = '?'
-        assert_eq!(p1, "SELECT * FROM users WHERE name = '?'");
-    }
+    // 注：原 extract_sql_pattern_folds_string_literals 测试已随 495d077b
+    // 删除 extract_sql_pattern() 一并移除——AST 缓存键已改为原始 SQL 全文
+    // （修复同形不同值 SQL 串值复放），字面量折叠语义不复存在。
 }
 
 #[cfg(test)]

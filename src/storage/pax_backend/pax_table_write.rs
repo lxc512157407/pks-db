@@ -17,7 +17,6 @@ use crate::storage::columnar_store::BLOCK_SIZE;
 use crate::storage::columnar_store::types::{ColumnValue, TypedColumn, VarLenBuffer};
 use crate::storage::columnar_store::zone_map::ZoneMap;
 use crate::storage::pax_parallel::adaptive_threshold;
-use crate::storage::pks_backend::decimal::parse_decimal_to_i128;
 use crate::storage::pks_backend::CompactValue;
 use rayon::prelude::*;
 use serde_json::Value;
