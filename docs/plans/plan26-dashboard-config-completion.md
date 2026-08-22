@@ -118,6 +118,15 @@
 - ✅ 文档纠偏：00-index 三节状态刷新（轻量项/断点四类/全绿）；02/03 头部过时断点标注修正
 - ✅ pnpm build 零错误（阶段 4 收官轮已验）；⬜ 嵌入形态人工走查清单（附录 B）——留待统一交付验证
 
+### 阶段 6：附录 B 走查轮（2026-08-22）——代码全绿，浏览器走查被环境阻塞
+
+**走查前置修复（本轮提交，走查准备中实锚挖出的存量断链）**：
+- `GET /api/audit` 收编 admin::audit 移出 datafusion-integration 门（d7ef494c）
+- **审计落表三处静默断链**（201e425f）：① builder 路径（open_path/open_memory）audit_manager 从不 attach_storage → 全部审计只打 debug 日志不落表（注释撒谎："传入 from_components attach storage"从未发生）；② executor 真实 entity_graph 未注册审计 schema → Select __audit_log 必 TableNotFound；③ B9 严格前缀校验堵死白名单 → "不可变表允许 Select"设计目标不可达
+- 测试 fixture 修复（cb0dba82）：S23.1 匿名 DML fail-closed 后 protocol_audit_log 5 测试红（exec_as_admin 模式对齐 db_stress.rs）
+- 验证：protocol_audit_log 12/12、plan26_snapshot 4/4（审计断言首次真实执行）、plan26_audit 3/3、dashboard_static 3/3、check/tsc 零错误
+
+**走查执行状态：⬜ 被开发机环境阻塞**——服务进程正常启动（banner 打印、端口 LISTENING、免认证模式确认），但整机 127.0.0.1 TCP 回环故障（PowerShell 自起监听 + 自连 3940 同样超时——与 pks-db 代码无关，curl/IE/PowerShell 三口径复现；外网 TCP 正常、ICMP 全禁）。待机器网络恢复后重跑附录 B 八项清单。
 ### 阶段 5：快照/回滚/drift（轮 4 尾或独立）✅ 2026-08-22 完成
 - ✅ 配置快照导出/导入（JSON）：GET/POST /api/config/snapshot（apply=false 预览 diff / apply=true 走 update_config 全链 + 审计 config-snapshot-import；格式版本只拒更新版）+ Config 页导出下载/两段式导入
 - ✅ 变更历史列表：Config 页区块（auditLog(50,'pks_config')——审计线 record_config_change 已有，字段级 old→new 表格）；**GET /api/audit 已移出 datafusion-integration feature 门**（走查轮：handler 零 datafusion 依赖，属 cargo-cult 门控——审计可见性不应随查询引擎 feature 起伏）
