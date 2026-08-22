@@ -99,13 +99,27 @@ export function perfBody(): Partial<PerfConfig> {
   }
 }
 
+/** 会话 token（plan31 2.1 密码登录；优先于 API Key——登录态下 Bearer 不再发）。 */
+function getSessionToken(): string {
+  return localStorage.getItem('pks_session') || ''
+}
+
+export function setSessionToken(token: string): void {
+  if (token) localStorage.setItem('pks_session', token)
+  else localStorage.removeItem('pks_session')
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...options.headers as Record<string, string>,
   }
-  const key = getApiKey()
-  if (key) headers['Authorization'] = `Bearer ${key}`
+  const token = getSessionToken()
+  if (token) headers['X-PKS-Session'] = token
+  else {
+    const key = getApiKey()
+    if (key) headers['Authorization'] = `Bearer ${key}`
+  }
 
   const resp = await fetch(`${BASE_URL}${path}`, { ...options, headers })
 
@@ -123,8 +137,12 @@ async function requestBlob(path: string, options: RequestInit = {}): Promise<Blo
   const headers: Record<string, string> = {
     ...options.headers as Record<string, string>,
   }
-  const key = getApiKey()
-  if (key) headers['Authorization'] = `Bearer ${key}`
+  const token = getSessionToken()
+  if (token) headers['X-PKS-Session'] = token
+  else {
+    const key = getApiKey()
+    if (key) headers['Authorization'] = `Bearer ${key}`
+  }
   const resp = await fetch(`${BASE_URL}${path}`, { ...options, headers })
   if (resp.status === 401) throw new Error('未授权：请在设置中配置 API Key')
   if (!resp.ok) {
@@ -374,6 +392,46 @@ export interface WalView {
   message?: string
 }
 
+/** 当前身份（plan31 2.1：/api/auth/me 与 login 响应共用）。 */
+export interface MePrincipal {
+  id: string
+  kind: string
+  roles: string[]
+  tenant_id: string | null
+  enabled?: boolean
+}
+
+/** 用户管理视图（plan31 2.1：GET /api/users——credentials 只给数量）。 */
+export interface AdminUserView {
+  user_id: string
+  kind: string
+  roles: string[]
+  enabled: boolean
+  tenant_id: string
+  created_at: number
+  credentials: number
+}
+
+/** 凭证视图（脱敏：无 key_hash）。 */
+export interface CredentialView {
+  cred_id: string
+  kind: string
+  expires_at: number
+  created_at: number
+}
+
+export interface AdminPermissionView {
+  privilege: string
+  resource: string
+  grantable: boolean
+}
+
+export interface AdminRoleView {
+  name: string
+  is_builtin: boolean
+  permissions: AdminPermissionView[]
+}
+
 /** 会话管理视图（plan26 3.7：GET /api/sessions） */
 export interface SessionsView {
   running: boolean
@@ -490,6 +548,62 @@ export const api = {
       method: 'DELETE',
       // B 类操作：踢出会话需管理员凭证（PKS_SERVER_ADMIN_API_KEY）
       headers: getAdminKey() ? { 'X-Admin-Key': getAdminKey() } : undefined,
+    }),
+
+  // ── 用户/角色/认证（plan31 2.1）─────────────────────────────────────
+  authLogin: (user_id: string, password: string) =>
+    request<ApiResponse<{ token: string; expires_at: number; principal: MePrincipal }>>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ user_id, password }),
+    }),
+  authLogout: () =>
+    request<ApiResponse<{ logged_out: boolean }>>('/api/auth/logout', { method: 'POST' }),
+  authMe: () => request<ApiResponse<{ authenticated: boolean; auth_source: string; principal: MePrincipal | null }>>('/api/auth/me'),
+
+  listUsers: () => request<ApiResponse<{ users: AdminUserView[] }>>('/api/users'),
+  createUser: (body: { user_id: string; kind?: string; roles?: string[]; tenant_id?: string }) =>
+    request<ApiResponse<{ user_id: string }>>('/api/users', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateUser: (user_id: string, body: { roles?: string[]; enabled?: boolean }) =>
+    request<ApiResponse<{ user_id: string }>>(`/api/users/${encodeURIComponent(user_id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteUser: (user_id: string) =>
+    request<ApiResponse<{ user_id: string }>>(`/api/users/${encodeURIComponent(user_id)}`, {
+      method: 'DELETE',
+      body: JSON.stringify({ confirm: 'yes' }),
+    }),
+  listCredentials: (user_id: string) =>
+    request<ApiResponse<{ credentials: CredentialView[] }>>(`/api/users/${encodeURIComponent(user_id)}/credentials`),
+  createCredential: (user_id: string, body: { kind: 'api_key' | 'password'; password?: string; expires_at?: number }) =>
+    request<ApiResponse<{ cred_id: string; kind: string; api_key?: string }>>(`/api/users/${encodeURIComponent(user_id)}/credentials`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  deleteCredential: (user_id: string, cred_id: string) =>
+    request<ApiResponse<{ revoked: string }>>(`/api/users/${encodeURIComponent(user_id)}/credentials/${encodeURIComponent(cred_id)}`, {
+      method: 'DELETE',
+      body: JSON.stringify({ confirm: 'yes' }),
+    }),
+
+  listRoles: () => request<ApiResponse<{ roles: AdminRoleView[] }>>('/api/roles'),
+  createRole: (body: { name: string; permissions: AdminPermissionView[] }) =>
+    request<ApiResponse<{ role: string }>>('/api/roles', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateRole: (name: string, permissions: AdminPermissionView[]) =>
+    request<ApiResponse<{ role: string }>>(`/api/roles/${encodeURIComponent(name)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ permissions }),
+    }),
+  deleteRole: (name: string) =>
+    request<ApiResponse<{ dropped: string }>>(`/api/roles/${encodeURIComponent(name)}`, {
+      method: 'DELETE',
+      body: JSON.stringify({ confirm: 'yes' }),
     }),
 
   // 审计状态与链校验（plan26 3.9：retention 构建期只读 + SM3 链完整性）

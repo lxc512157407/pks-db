@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { KeyRound, Check, Bot, Zap, Puzzle, Gauge, Users, Trash2, BrushCleaning, Server } from 'lucide-react'
-import { setApiKey, checkApiKey, api } from '../lib/api'
-import type { HooksView, LimitsView, SessionsView } from '../lib/api'
+import { KeyRound, Check, Bot, Zap, Puzzle, Gauge, Users, Trash2, BrushCleaning, Server, LogIn, LogOut } from 'lucide-react'
+import { setApiKey, checkApiKey, api, setSessionToken } from '../lib/api'
+import type { HooksView, LimitsView, SessionsView, MePrincipal } from '../lib/api'
 import { getLlmConfig, setLlmConfig, clearLlmConfig, LLM_PRESETS } from '../lib/llm'
 
 export default function Settings() {
@@ -13,6 +13,42 @@ export default function Settings() {
     setApiKey(apiKey)
     setDbSaved(true)
     setTimeout(() => setDbSaved(false), 3000)
+  }
+
+  // ── 账号登录（plan31 2.1：密码换会话 token） ──
+  const [loginUser, setLoginUser] = useState('')
+  const [loginPwd, setLoginPwd] = useState('')
+  const [loginBusy, setLoginBusy] = useState(false)
+  const [loginErr, setLoginErr] = useState('')
+  const [me, setMe] = useState<MePrincipal | null>(null)
+
+  function refreshMe() {
+    api.authMe()
+      .then((r) => setMe(r.data?.principal || null))
+      .catch(() => setMe(null))
+  }
+
+  useEffect(() => { refreshMe() }, [])
+
+  async function doLogin() {
+    if (!loginUser || !loginPwd) return
+    setLoginBusy(true); setLoginErr('')
+    try {
+      const r = await api.authLogin(loginUser, loginPwd)
+      if (r.data?.token) setSessionToken(r.data.token)
+      setLoginPwd('')
+      refreshMe()
+    } catch (e: any) {
+      setLoginErr(e.message || '登录失败')
+    } finally {
+      setLoginBusy(false)
+    }
+  }
+
+  async function doLogout() {
+    try { await api.authLogout() } catch { /* 幂等 */ }
+    setSessionToken('')
+    setMe(null)
   }
 
   // ── Hooks 挂载视图（plan26 3.8） ──
@@ -194,6 +230,48 @@ export default function Settings() {
             <span className="flex items-center gap-1 text-xs text-success"><Check className="h-3 w-3" /> 已配置</span>
           )}
         </div>
+      </section>
+
+      {/* ── 账号登录（plan31 2.1）── */}
+      <section className="rounded-xl border border-border bg-bg-card p-5 space-y-3">
+        <h2 className="flex items-center gap-2 text-sm font-medium text-text-primary">
+          <LogIn className="h-4 w-4 text-accent" /> 账号登录
+        </h2>
+        {me ? (
+          <div className="space-y-2">
+            <p className="text-xs text-text-secondary">
+              当前身份：<span className="font-medium text-text-primary">{me.id}</span>
+              {me.tenant_id ? `（租户 ${me.tenant_id}）` : ''}
+            </p>
+            <div className="flex flex-wrap gap-1">
+              {me.roles.map((r) => (
+                <span key={r} className={`rounded px-1.5 py-0.5 text-[10px] ${r === 'super_admin' ? 'bg-danger/15 text-danger' : 'bg-accent/15 text-accent'}`}>{r}</span>
+              ))}
+            </div>
+            <button onClick={doLogout}
+              className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-text-secondary hover:border-danger hover:text-danger">
+              <LogOut className="h-3.5 w-3.5" /> 退出登录
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <input value={loginUser} onChange={(e) => setLoginUser(e.target.value)} placeholder="用户名"
+                className="rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none" />
+              <input type="password" value={loginPwd} onChange={(e) => setLoginPwd(e.target.value)} placeholder="密码"
+                onKeyDown={(e) => e.key === 'Enter' && doLogin()}
+                className="rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none" />
+            </div>
+            {loginErr && <p className="text-xs text-danger">{loginErr}</p>}
+            <button onClick={doLogin} disabled={loginBusy || !loginUser || !loginPwd}
+              className="flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs text-white hover:bg-accent-hover disabled:opacity-40">
+              <LogIn className="h-3.5 w-3.5" /> {loginBusy ? '登录中…' : '登录'}
+            </button>
+            <p className="text-xs text-text-muted">
+              用管理员在「用户与角色」页创建的账号登录；登录后本页请求自动携带会话。也可继续使用上方全局 API Key。
+            </p>
+          </div>
+        )}
       </section>
 
       {/* ── LLM 模型配置 ── */}

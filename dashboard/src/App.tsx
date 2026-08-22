@@ -34,6 +34,7 @@ import AuditLog from './pages/AuditLog'
 import PerformanceTuning from './pages/PerformanceTuning'
 import Cluster from './pages/Cluster'
 import StorageTier from './pages/StorageTier'
+import Users from './pages/Users'
 
 const queryClient = new QueryClient()
 
@@ -78,6 +79,7 @@ export default function App() {
               <Route path="/cluster" element={<Cluster />} />
               <Route path="/performance" element={<PerformanceTuning />} />
               <Route path="/storage-tier" element={<StorageTier />} />
+              <Route path="/users" element={<Users />} />
             </Routes>
           </main>
         </div>

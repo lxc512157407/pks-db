@@ -75,9 +75,39 @@
 - 顺带修复：crypto.randomUUID 非安全上下文缺失（IAB http:// 环境）→ genId() 兜底。
 
 ### 轮 2（P1，约 1 周）：管理后端标配
-- 2.1 RBAC 管理页（后端接线：`/api/roles` CRUD admin handler + RoleRegistry 读写；UI 角色列表/权限矩阵）
+- 2.1 RBAC 管理页（后端接线：`/api/roles` CRUD admin handler + RoleRegistry 读写；UI 角色列表/权限矩阵）✅ 2026-08-23（扩容为"用户与角色管理"整域落地，见下交付记录）
 - 2.2 慢查询页（QueryTracker 数据源 + 阈值联动）
 - 2.3 ER 图页（RelationGraph → force-graph 渲染）
+
+**轮 2.1 交付记录（2026-08-23，5 笔提交 40ba3856/38467fb3/3419f667/05365150/+前端）**：
+- **范围扩容**：原计划只有"角色 CRUD 页"；实施时按用户拍板扩为完整用户管理域——
+  per-user API Key + 密码登录双认证形态（用户拍板"两者都要"）、argon2 口令哈希（拍板）、
+  集群裂缝走 WAL 复制（拍板，否决单机门控）。上帝视角评审 4 个🔴窟窿全部吸收修复。
+- **数据层**：`__pks_users`/`__pks_credentials`/`__pks_roles` 三系统表（事实源）+
+  UserRegistry 内存缓存（全局 OnceLock + epoch AtomicU64 懒重载）。三表进
+  SYSTEM_TABLES 白名单 = 结构性安全：协议层拒一切外部 DSQP 访问，key_hash 不可读。
+  顺手修掉 RoleRegistry 重启即丢的 latent bug（__pks_roles 回灌）。
+- **WAL 复制层**：mcp/admin/auth_changes.rs submit 双路径（多节点 Raft Majority /
+  单节点分支直写）；state_machine apply 端命中三表 DML 或 ACL op → bump epoch，
+  Leader/Follower 都经此路径，改角色/禁用/吊销全集群即时生效。
+- **认证链**：resolve_principal 三源（X-PKS-Session 实时刷新 > per-user Key 受限
+  Principal > 全局 Key ≡ super_admin），三注入点（/dsqp、/mcp、协议端点统一门）；
+  sm9_auth roles 改 UserRegistry lookup（闭 🔴-18.98，fail-closed 不变）；
+  /api/auth/login 等时防枚举（dummy PHC 补跑）+ 限流 + 访问记录。
+- **管理面**：/api/users、/api/users/{id}/credentials、/api/roles（变更类 B 类
+  admin 门 + confirm + 审计 record_config_change）；吊销/禁用/改角色/删用户全联动
+  kick_sessions。明文 API Key 仅创建时一次性返回。
+- **前端**：Users.tsx（用户表/角色 chip/凭证弹层一次性 key/权限矩阵编辑）、
+  Settings 账号登录区、api.ts X-PKS-Session 头（localStorage pks_session）、
+  Sidebar"用户与角色"入口。tsc -b --force 零错误。
+- **验证**：cargo check --lib 零错误零警告；分模块测试全绿（user_registry 7/
+  auth_changes 2/auth 3/rbac 4/sm9 158/system_tables 3）；http_security 1 例
+  pre-existing 失败（check_auth RFC6750 大小写不敏感 vs 测试断言，同事域，
+  stash 基线验证确认非本轮引入）。
+- **债务清单（§7 明确不做，后续轮次）**：ManageUsers/ManageRoles 的 RBAC 求值
+  消费（管理面靠 admin_key 双轨——PostgreSQL 引导期同款）；pgwire per-user 密码；
+  成员变更 propose 通道复用；cedar/zanzibar 插件；双节点 mini 集群 WAL 收敛
+  实测（apply 链已有单测覆盖，环境限制记录在案）。
 
 ### 轮 3（P2，差异化）
 - 3.1 RLS 策略管理 UI

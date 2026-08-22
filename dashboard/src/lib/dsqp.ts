@@ -31,8 +31,13 @@ export interface TableSchema {
 
 function dsqpHeaders(): Record<string, string> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  const key = localStorage.getItem('pks_api_key') || ''
-  if (key) headers['Authorization'] = `Bearer ${key}`
+  // 会话 token（plan31 2.1）优先；否则回退全局 API Key
+  const token = localStorage.getItem('pks_session') || ''
+  if (token) headers['X-PKS-Session'] = token
+  else {
+    const key = localStorage.getItem('pks_api_key') || ''
+    if (key) headers['Authorization'] = `Bearer ${key}`
+  }
   return headers
 }
 
