@@ -140,6 +140,14 @@ export default function PerformanceTuning() {
     }))
   }
 
+  // plan26 2a/2b/2c：读侧热调参数（与 bitcask 同走 PUT /api/config 统一保存）
+  function updateNested(section: string, field: string, value: number) {
+    setConfig((prev) => ({
+      ...prev,
+      [section]: { ...(prev[section] || {}), [field]: value },
+    }))
+  }
+
   // §十 应用全部性能调优参数（写入 localStorage + 同步 batch_size 旧键）
   function applyPerf() {
     setPerfConfig(perf)
@@ -176,6 +184,9 @@ export default function PerformanceTuning() {
   }
 
   const bitcask = (config.bitcask || {}) as Record<string, number>
+  const hnsw = (config.hnsw || {}) as Record<string, number>
+  const bm25 = (config.bm25 || {}) as Record<string, number>
+  const semanticCache = (config.semantic_cache || {}) as Record<string, number>
 
   return (
     <div className="animate-fade-in space-y-4">
@@ -236,6 +247,28 @@ export default function PerformanceTuning() {
               </div>
             )
           })}
+        </div>
+      </div>
+
+      {/* ①b 检索侧读侧热调参数（plan26 2a/2b/2c 接线） */}
+      <div className="rounded-xl border border-border bg-bg-card">
+        <div className="border-b border-border px-4 py-2.5">
+          <h2 className="text-sm font-medium text-text-primary">检索侧读参数</h2>
+          <p className="text-[11px] text-text-muted">4 个读侧参数即时生效；保存走同一 PUT /api/config（管理员覆盖优先于自适应调参器）</p>
+        </div>
+        <div className="grid grid-cols-1 gap-3 px-4 py-3 sm:grid-cols-2 lg:grid-cols-4">
+          <PerfNumberField label="HNSW ef_search" value={hnsw.ef_search ?? 100} min={1} max={4096}
+            onChange={(v) => updateNested('hnsw', 'ef_search', v)}
+            hint="查询搜索宽度。覆盖优先于 Ada-ef 动态基线（plan26 2b）" />
+          <PerfNumberField label="BM25 k1" value={bm25.k1 ?? 1.5} min={0.1} max={2.0}
+            onChange={(v) => updateNested('bm25', 'k1', Number(v.toFixed(2)))}
+            hint="词频饱和度。覆盖优先于 auto_tune（plan26 2b）" />
+          <PerfNumberField label="BM25 b" value={bm25.b ?? 0.75} min={0} max={1}
+            onChange={(v) => updateNested('bm25', 'b', Number(v.toFixed(2)))}
+            hint="文档长度归一化 [0,1]（plan26 2b）" />
+          <PerfNumberField label="语义缓存 max_entries" value={semanticCache.max_entries ?? 1000} min={1} max={1000000}
+            onChange={(v) => updateNested('semantic_cache', 'max_entries', v)}
+            hint="缓存容量上限。覆盖优先于 λ-Tune 调参基线（plan26 2c）" />
         </div>
       </div>
 

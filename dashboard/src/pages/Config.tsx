@@ -8,7 +8,7 @@ const SECTION_META: Record<string, { title: string; desc: string }> = {
   bm25: { title: 'BM25 全文检索', desc: '全文检索相关性评分参数' },
   embed: { title: 'Embedding 嵌入', desc: '向量嵌入服务配置' },
   hnsw: { title: 'HNSW 向量索引', desc: '分层可导航小世界图索引参数' },
-  learning: { title: '学习率', desc: '自学习模块学习率配置' },
+  learning: { title: '学习率（预留）', desc: '纯预留段：自学习模块学习率当前未接线运行时（无消费点），修改不生效' },
   plugins: { title: '插件开关', desc: '功能模块启用/禁用' },
   security: { title: '安全', desc: 'TLS 与密钥安全配置' },
   semantic_cache: { title: '语义缓存', desc: '语义相似度缓存参数' },

@@ -454,7 +454,12 @@ impl PksDb {
             report.unwired_sections.push("semantic_cache".to_string());
         }
         if old.learning != new.learning {
-            report.unwired_sections.push("learning".to_string());
+            report.unwired_sections.push(
+                // 2e 核验：learning 段为纯预留——5 个学习率字段与运行对象
+                // 脱钩（TransqlEngine 硬编码 TransqlConfig::default()，
+                // UnifiedLearner 硬编码 0.01），无 setter 可接。
+                "learning(reserved, not consumed at runtime)".to_string(),
+            );
         }
         // 2d 前置核验结论：三字段运行时零消费（TLS 服务端未实现、白名单
         // 零读取点、key_zeroize 由 zeroize crate 编译期决定）→ 归 C 类
