@@ -1264,8 +1264,10 @@ where
         ("DELETE", "/api/migration/tasks/delete") => {
             admin::import::handle_task_delete(req, server).await
         }
-        #[cfg(feature = "datafusion-integration")]
-        ("GET", "/api/audit") => admin::import::handle_audit_list(req, server).await,
+        // 审计日志查询不依赖 datafusion（handler 已收编到 admin::audit，
+        // 只读 audit_manager）——不随 datafusion-integration 门控，
+        // 保证各部署形态下审计可见。
+        ("GET", "/api/audit") => admin::audit::handle_audit_list(req, server).await,
         // 审计状态 + SM3 链校验（plan26 3.9）
         ("GET", "/api/audit/status") => admin::audit::handle_audit_status(server),
         ("POST", "/api/audit/verify") => admin::audit::handle_audit_verify(server),

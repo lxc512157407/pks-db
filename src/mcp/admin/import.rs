@@ -2289,36 +2289,3 @@ fn audit_localize(
         );
     }
 }
-
-#[cfg(feature = "datafusion-integration")]
-/// GET /api/audit
-///
-/// 查询审计日志（最近 N 条，按时间倒序）。
-///
-/// 查询参数：
-/// - `limit`: 最大返回条数，默认 100
-/// - `table`: 按表名过滤（可选）
-pub async fn handle_audit_list<B>(req: Request<B>, server: &McpServer) -> BoxRes {
-    let query = req.uri().query().unwrap_or_default();
-    let params = parse_query_params(query);
-    let limit: usize = params
-        .get("limit")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(100);
-    let table_filter = params.get("table").map(|v| v.as_str());
-
-    let entries = server
-        .db
-        .executor
-        .audit_manager
-        .query_audit_log(limit, table_filter);
-    let total = server.db.executor.audit_manager.audit_log_count();
-
-    Ok(json_response(
-        StatusCode::OK,
-        &ok(json!({
-            "total": total,
-            "entries": entries,
-        })),
-    ))
-}

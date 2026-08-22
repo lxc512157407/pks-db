@@ -5,7 +5,10 @@
 //!                           在引擎构造时 move 进 GC 线程，重启才能改）。
 //! POST /api/audit/verify —— 人工触发 SM3 哈希链完整性校验（WORM 证据链）。
 //!
-//! 列表端点（GET /api/audit）已存在于 import.rs（handle_audit_list）。
+//! GET  /api/audit        —— 审计日志列表查询（limit/table 过滤；自 import.rs
+//!                           收编——handler 零 datafusion 依赖，不应随
+//!                           datafusion-integration feature 门控，否则未启用
+//!                           该 feature 的部署形态审计不可见）。
 //!
 //! 分类定案（前置核验 2026-08-22）：retention GC 的引擎接线**已存在**
 //! （engine/config.rs retention_from_config → attach_storage_with_retention
@@ -15,7 +18,7 @@
 use super::ok;
 use http_body_util::Full;
 use hyper::body::Bytes;
-use hyper::{Response, StatusCode};
+use hyper::{Request, Response, StatusCode};
 use serde_json::json;
 
 use crate::mcp::http_helpers::json_response;
@@ -82,4 +85,53 @@ pub fn handle_audit_verify(server: &McpServer) -> Result<Response<Full<Bytes>>, 
             }
         }
     }
+}
+
+/// query string 解析（与 import.rs/export.rs 同款本地副本）
+fn parse_query_params(query: &str) -> std::collections::HashMap<String, String> {
+    let mut params = std::collections::HashMap::new();
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let mut kv = pair.splitn(2, '=');
+        let key = kv.next().unwrap_or_default().trim().to_string();
+        let val = kv.next().unwrap_or_default().trim().to_string();
+        if !key.is_empty() {
+            params.insert(key, val);
+        }
+    }
+    params
+}
+
+/// GET /api/audit
+///
+/// 查询审计日志（最近 N 条，按时间倒序）。
+///
+/// 查询参数：
+/// - `limit`: 最大返回条数，默认 100
+/// - `table`: 按表名过滤（可选）
+pub async fn handle_audit_list<B>(req: Request<B>, server: &McpServer) -> Result<Response<Full<Bytes>>, hyper::Error> {
+    let query = req.uri().query().unwrap_or_default();
+    let params = parse_query_params(query);
+    let limit: usize = params
+        .get("limit")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(100);
+    let table_filter = params.get("table").map(|v| v.as_str());
+
+    let entries = server
+        .db
+        .executor
+        .audit_manager
+        .query_audit_log(limit, table_filter);
+    let total = server.db.executor.audit_manager.audit_log_count();
+
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(json!({
+            "total": total,
+            "entries": entries,
+        })),
+    ))
 }
