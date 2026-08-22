@@ -876,6 +876,8 @@ where
 
     match (method.as_str(), path) {
         ("GET", "/api/info") => admin::system::handle_info(server),
+        // 服务端启动 env 配置状态（plan26 4.3，只读 bool，不回传值）
+        ("GET", "/api/system/env") => admin::system::handle_env_status(),
         ("GET", "/api/health") => admin::system::handle_health(server),
         ("GET", "/api/metrics") => admin::system::handle_metrics(server),
         ("GET", "/api/cache/advice") => admin::system::handle_cache_advice(server),

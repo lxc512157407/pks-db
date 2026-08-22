@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { KeyRound, Check, Bot, Zap, Puzzle, Gauge, Users, Trash2, BrushCleaning } from 'lucide-react'
+import { KeyRound, Check, Bot, Zap, Puzzle, Gauge, Users, Trash2, BrushCleaning, Server } from 'lucide-react'
 import { setApiKey, checkApiKey, api } from '../lib/api'
 import type { HooksView, LimitsView, SessionsView } from '../lib/api'
 import { getLlmConfig, setLlmConfig, clearLlmConfig, LLM_PRESETS } from '../lib/llm'
@@ -102,6 +102,16 @@ export default function Settings() {
       setSessError(e.message)
     }
   }
+
+  // ── 服务端启动 env 只读面板（plan26 4.3） ──
+  const [sysEnv, setSysEnv] = useState<any>(null)
+  const [sysEnvError, setSysEnvError] = useState('')
+
+  useEffect(() => {
+    api.getSystemEnv()
+      .then((r) => setSysEnv(r.data))
+      .catch((e) => setSysEnvError(e.message))
+  }, [])
 
   // ── LLM Config ──
   const existing = getLlmConfig()
@@ -319,6 +329,53 @@ export default function Settings() {
                 ))}
               </ul>
             </details>
+          </>
+        )}
+      </section>
+
+      {/* ── 服务端启动参数（plan26 4.3，只读 bool） ── */}
+      <section className="rounded-xl border border-border bg-bg-card p-5 space-y-3">
+        <h2 className="flex items-center gap-2 text-sm font-medium text-text-primary">
+          <Server className="h-4 w-4 text-accent" /> 服务端启动参数
+          {sysEnv && (
+            <span className="rounded bg-accent-dim px-1.5 py-0.5 text-[10px] text-accent">
+              {sysEnv.configured_count}/{sysEnv.total} 已设置
+            </span>
+          )}
+        </h2>
+        {sysEnvError && <p className="text-xs text-danger">{sysEnvError}</p>}
+        {sysEnv && (
+          <>
+            <p className="text-xs text-text-muted">
+              启动期环境变量只在进程启动时读取（C 类·改后需重启）；此处只展示是否已设置，不回传值。
+              加密凭据（SM4/SM9 密钥）见「加密管理」页。
+            </p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-border text-left text-[10px] uppercase text-text-muted">
+                    <th className="py-1.5 pr-3">变量</th>
+                    <th className="py-1.5 pr-3">用途</th>
+                    <th className="py-1.5 pr-3">状态</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sysEnv.env.map((e: any) => (
+                    <tr key={e.key} className="border-b border-border/50">
+                      <td className="py-1.5 pr-3 font-mono text-text-primary">{e.key}</td>
+                      <td className="py-1.5 pr-3 text-text-muted">{e.purpose}</td>
+                      <td className="py-1.5 pr-3">
+                        {e.configured ? (
+                          <span className="rounded bg-success/15 px-1.5 py-0.5 text-[10px] text-success">已设置</span>
+                        ) : (
+                          <span className="rounded bg-bg-hover px-1.5 py-0.5 text-[10px] text-text-muted">未设置</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </>
         )}
       </section>

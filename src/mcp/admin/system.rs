@@ -162,3 +162,60 @@ pub fn handle_cache_advice(server: &McpServer) -> Result<Response<Full<Bytes>>, 
     });
     Ok(json_response(StatusCode::OK, &ok(data)))
 }
+
+/// GET /api/system/env — 服务端启动环境变量配置状态（plan26 4.3）
+///
+/// 只读返回各启动 env **是否已设置**（bool）与用途；绝不回传值。
+/// 覆盖 main.rs/http.rs/http_security.rs 启动期消费的 env 锚点：
+/// 路径/地址/API key/CORS 白名单/开发放行。加密类凭据在
+/// /api/crypto/env（crypto-gm 门控），此处不重复。
+pub fn handle_env_status() -> Result<Response<Full<Bytes>>, hyper::Error> {
+    let keys = [
+        ("PKS_DATA_DIR", "Data directory (overrides CLI --data-dir)"),
+        ("PKS_SERVER_HOST", "Bind address host:port (overrides CLI --bind)"),
+        (
+            "PKS_CONFIG_PATH",
+            "Config file path (pks.toml, overrides default lookup)",
+        ),
+        (
+            "PKS_SERVER_API_KEY",
+            "API key auth (unset = open in dev, deny B-class changes)",
+        ),
+        (
+            "PKS_SERVER_ADMIN_API_KEY",
+            "Admin key for B-class config changes (X-Admin-Key header)",
+        ),
+        (
+            "PKS_SERVER_ALLOW_INSECURE",
+            "Allow HTTP without TLS (=1, dev only)",
+        ),
+        (
+            "PKS_SERVER_ALLOWED_ORIGINS",
+            "CORS allowlist (comma-separated)",
+        ),
+        (
+            "PKS_IMPORT_DIR",
+            "File import root dir (IMPORT FROM path sandbox)",
+        ),
+    ];
+    let env: Vec<serde_json::Value> = keys
+        .iter()
+        .map(|(k, purpose)| {
+            json!({
+                "key": k,
+                "purpose": purpose,
+                "configured": std::env::var(k).is_ok(),
+            })
+        })
+        .collect();
+    let configured_count = env
+        .iter()
+        .filter(|v| v.get("configured").and_then(|c| c.as_bool()) == Some(true))
+        .count();
+    let data = json!({
+        "env": env,
+        "configured_count": configured_count,
+        "total": keys.len(),
+    });
+    Ok(json_response(StatusCode::OK, &ok(data)))
+}

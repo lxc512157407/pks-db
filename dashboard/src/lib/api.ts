@@ -537,6 +537,8 @@ export const api = {
     }),
   // 加密凭据环境变量状态（只读）
   cryptoEnvStatus: () => request<ApiResponse<any>>('/api/crypto/env'),
+  // 服务端启动环境变量配置状态（plan26 4.3，只读 bool）
+  getSystemEnv: () => request<ApiResponse<any>>('/api/system/env'),
 
   // 数据导入（Phase 2）
   importPreview: (data: { file_path?: string; format?: string; source?: ImportSource; target_table: string }) =>
