@@ -137,7 +137,7 @@
 7. `/audit-log` ✅：98 条记录渲染 + 表名过滤 + `POST /api/audit/verify` 链校验 `chain_intact:true, checked:107` + retention C 类说明文案
 8. SPA 深链 ✅：`/settings` 直开刷新完整渲染不 404
 
-遗留：第 1 项运行时验证（网络恢复后：TaskStop 服务 → cargo build → 重启 → curl /api/metrics/json + Overview 浏览器复核）。
+遗留：第 1 项运行时验证（网络恢复后：TaskStop 服务 → cargo build → 重启 → curl /api/metrics/json + Overview 浏览器复核）。~~已于同日闭环~~：✅ 同事拉完 duckdb 依赖（Cargo.lock 入锁 + 缓存本地）后 `cargo build --offline` 成功 → 重启服务 → curl /api/metrics/json 200（DSQP 预热后 query_count=1/avg=16.1ms 活数据）→ 浏览器 Overview 指标卡片全部渲染无 "Unexpected token" → 4 页 404 降级文案生效（has404 && hasExplain 双真）。Plan 26 全部交付验证完毕。
 
 **全页导航走查（33 路由，用户反馈驱动追加，2026-08-22 第二轮）**：附录 B 之外全部页面逐页 goto + 错误文案扫描——29 路由零错误；4 页抓出真问题（4a7d9fda 修复）：external-sources / data-integration / migration-tasks / migration-schedules 只显示生硬 "HTTP 404"。根因：所调 migration/foreign API 整组挂 `datafusion-integration` feature 门（http.rs 路由级 cfg），default 构建（当前嵌入形态）未编译——编译期决定，非运行时故障。修法：照 Crypto 页先例补 404 降级文案（"feature 编译期门控，需启用重新构建"），页面其余区块正常渲染。另 Overview "/" 复核确认 metrics bug 仍在（修复 41df967a 待二进制重建后生效）。
 ### 阶段 5：快照/回滚/drift（轮 4 尾或独立）✅ 2026-08-22 完成
