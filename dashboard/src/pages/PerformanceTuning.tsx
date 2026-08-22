@@ -1,14 +1,16 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Gauge, Save, RefreshCw, Loader2, CheckCircle, AlertTriangle, Info } from 'lucide-react'
-import { api, DEFAULT_BATCH_SIZE, getPerfConfig, setPerfConfig, type PerfConfig } from '../lib/api'
+import { Gauge, Save, RefreshCw, Loader2, CheckCircle, AlertTriangle, Info, HardDrive } from 'lucide-react'
+import { api, DEFAULT_BATCH_SIZE, getPerfConfig, setPerfConfig, type PerfConfig, type WalView } from '../lib/api'
 
 /**
  * 性能调优面板
  *
- * 分三类参数：
+ * 分四类参数：
  * 1. **存储引擎运行时旋钮**（bitcask）— 通过 GET/PUT /api/config 读写，3 个字段在运行时实际生效。
- * 2. **数据导入批次大小**（copy batch_size）— 会话级默认值，注入后续所有 import/foreign copy 请求体。
- * 3. **引擎只读常量**（pax BLOCK_SIZE、并行阈值、导出上限）— 不可在线修改，仅作透明展示。
+ * 2. **检索侧读参数**（hnsw/bm25/语义缓存）— 覆盖优先于自适应调参器。
+ * 3. **WAL 与攒批窗口** — 独立端点 /api/wal 热调（下一批生效，重启回落构建期基线，不落盘）。
+ * 4. **数据导入批次大小**（copy batch_size）— 会话级默认值，注入后续所有 import/foreign copy 请求体。
+ * 5. **引擎只读常量**（pax BLOCK_SIZE、并行阈值、导出上限）— 不可在线修改，仅作透明展示。
  */
 
 /* ─── bitcask 可调字段元数据 ─── */
@@ -17,6 +19,22 @@ const BITCASK_FIELDS: { key: string; label: string; desc: string; min: number; m
   { key: 'gc_threshold_regions', label: 'GC 阈值 (region 数)', desc: '过期 region 达到此数量触发压缩回收', min: 1, max: 64 },
   { key: 'flush_interval_ms', label: '刷盘间隔 (ms)', desc: '内存缓冲写入磁盘的周期，越小越持久化、越大吞吐越高', min: 1, max: 10000 },
   { key: 'batch_buffer_kb', label: '批缓冲 (KB)', desc: '写入聚合缓冲（由 CAMAL 自适应调优器管理，此处仅作初始值展示，运行时被 tuner 覆盖）', min: 16, max: 4096 },
+]
+
+/* ─── WAL/攒批策略字段元数据（plan26 3.6）─── */
+const WAL_FIELDS: {
+  key: keyof Pick<WalView, 'max_batch' | 'max_wait_ms' | 'flush_bytes_threshold' | 'max_size'>
+  label: string
+  desc: string
+  min: number
+  max: number
+  /** 0 = 解除覆盖回落构建期基线（flush_bytes_threshold 的 0 是合法值"禁用字节触发"，不解除） */
+  zeroReleases: boolean
+}[] = [
+  { key: 'max_batch', label: '攒批上限 (条)', desc: '单批最大记录数，达到即 fsync；填 0 解除覆盖回落基线', min: 0, max: 100000, zeroReleases: true },
+  { key: 'max_wait_ms', label: '攒批窗口 (ms)', desc: '最长等待时长，超过即强制 fsync；填 0 解除覆盖', min: 0, max: 1000, zeroReleases: true },
+  { key: 'flush_bytes_threshold', label: '刷盘字节阈值 (B)', desc: '攒批字节数达到即 fsync（eMMC 擦除块对齐）；0 = 显式禁用字节触发（非解除）', min: 0, max: 1048576, zeroReleases: false },
+  { key: 'max_size', label: '文件轮转阈值 (B)', desc: '单个 WAL 文件最大字节数，超过后轮转；填 0 解除覆盖', min: 0, max: 4294967296, zeroReleases: true },
 ]
 
 /* ─── 引擎只读常量（编译期固定）─── */
@@ -97,6 +115,12 @@ export default function PerformanceTuning() {
   const [persist, setPersist] = useState(true)
   const [error, setError] = useState('')
   const [result, setResult] = useState<any>(null)
+  // plan26 3.6：WAL/攒批策略（独立 /api/wal 端点，不落盘）
+  const [wal, setWal] = useState<WalView | null>(null)
+  const [walDraft, setWalDraft] = useState<Record<string, number>>({})
+  const [walSaving, setWalSaving] = useState(false)
+  const [walSaved, setWalSaved] = useState(false)
+  const [walError, setWalError] = useState('')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -109,6 +133,17 @@ export default function PerformanceTuning() {
     } finally {
       setLoading(false)
     }
+    // plan26 3.6：WAL/攒批策略独立加载（失败不阻塞主配置面）
+    api.getWal().then((r) => {
+      const w = r.data
+      setWal(w)
+      setWalDraft({
+        max_batch: w.max_batch ?? 0,
+        max_wait_ms: w.max_wait_ms ?? 0,
+        flush_bytes_threshold: w.flush_bytes_threshold ?? 0,
+        max_size: w.max_size ?? 0,
+      })
+    }).catch((e: any) => setWalError(e.message))
   }, [])
 
   useEffect(() => { load() }, [load])
@@ -173,6 +208,37 @@ export default function PerformanceTuning() {
 
   function updatePerf<K extends keyof PerfConfig>(key: K, value: PerfConfig[K]) {
     setPerf((prev) => ({ ...prev, [key]: value }))
+  }
+
+  // plan26 3.6：WAL/攒批热调保存（仅提交有草稿值的字段）
+  async function saveWal() {
+    setWalSaving(true)
+    setWalSaved(false)
+    setWalError('')
+    try {
+      await api.putWal({
+        max_batch: walDraft.max_batch,
+        max_wait_ms: walDraft.max_wait_ms,
+        flush_bytes_threshold: walDraft.flush_bytes_threshold,
+        max_size: walDraft.max_size,
+      })
+      // 回读生效值
+      const r = await api.getWal()
+      const w = r.data
+      setWal(w)
+      setWalDraft({
+        max_batch: w.max_batch ?? 0,
+        max_wait_ms: w.max_wait_ms ?? 0,
+        flush_bytes_threshold: w.flush_bytes_threshold ?? 0,
+        max_size: w.max_size ?? 0,
+      })
+      setWalSaved(true)
+      setTimeout(() => setWalSaved(false), 3000)
+    } catch (e: any) {
+      setWalError(e.message)
+    } finally {
+      setWalSaving(false)
+    }
   }
 
   if (loading) {
@@ -270,6 +336,72 @@ export default function PerformanceTuning() {
             onChange={(v) => updateNested('semantic_cache', 'max_entries', v)}
             hint="缓存容量上限。覆盖优先于 λ-Tune 调参基线（plan26 2c）" />
         </div>
+      </div>
+
+      {/* ①c WAL 与攒批窗口（plan26 3.6：独立 /api/wal 热调） */}
+      <div className="rounded-xl border border-border bg-bg-card">
+        <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
+          <div>
+            <h2 className="flex items-center gap-1.5 text-sm font-medium text-text-primary">
+              <HardDrive className="h-3.5 w-3.5 text-accent" /> WAL 与攒批窗口
+            </h2>
+            <p className="text-[11px] text-text-muted">
+              Group Commit 攒批参数热调（下一批生效，重启回落构建期基线，不落盘）；仅分布式入口（SharedWal）形态可调
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            {wal && (
+              <span className={`rounded-full px-2 py-0.5 text-[10px] ${wal.running ? 'bg-success/10 text-success' : 'bg-bg-hover text-text-muted'}`}>
+                {wal.running ? '运行中' : '未接入'}
+              </span>
+            )}
+            <button onClick={saveWal} disabled={walSaving || !wal?.running}
+              className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs text-white hover:bg-accent-hover disabled:opacity-40">
+              {walSaving ? <Loader2 className="h-3 w-3 animate-spin" /> : walSaved ? <CheckCircle className="h-3 w-3" /> : <Save className="h-3 w-3" />}
+              {walSaved ? '已生效' : '应用热调'}
+            </button>
+          </div>
+        </div>
+        {walError && <p className="px-4 pt-2 text-xs text-danger">{walError}</p>}
+        {!wal ? (
+          <div className="flex items-center justify-center py-6">
+            <Loader2 className="h-4 w-4 animate-spin text-text-muted" />
+          </div>
+        ) : !wal.running ? (
+          <div className="flex items-start gap-1.5 px-4 py-3 text-[11px] text-text-muted">
+            <Info className="mt-px h-3 w-3 shrink-0" />
+            <span>{wal.message || '当前部署形态无本地 Group Commit WAL（嵌入式/单机无分布式入口），无可调参数。'}</span>
+          </div>
+        ) : (
+          <div className="divide-y divide-border">
+            {WAL_FIELDS.map((f) => (
+              <div key={f.key} className="flex items-center justify-between gap-4 px-4 py-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-text-primary">{f.label}</div>
+                  <div className="text-[11px] text-text-muted">{f.desc}</div>
+                </div>
+                <input
+                  type="number"
+                  min={f.min}
+                  max={f.max}
+                  value={walDraft[f.key] ?? 0}
+                  onChange={(e) => setWalDraft((prev) => ({ ...prev, [f.key]: Math.max(f.min, Math.min(f.max, Number(e.target.value))) }))}
+                  className="w-32 shrink-0 rounded border border-border bg-bg-panel px-2 py-1 text-right text-xs font-mono text-text-primary focus:border-accent focus:outline-none"
+                />
+              </div>
+            ))}
+          </div>
+        )}
+        {wal?.running && (
+          <div className="flex items-start gap-1.5 border-t border-border px-4 py-2 text-[11px] text-text-muted">
+            <Info className="mt-px h-3 w-3 shrink-0" />
+            <span>
+              A 类读侧参数：max_batch / max_wait_ms / max_size 填 0 = 解除覆盖回落构建期基线；
+              flush_bytes_threshold 的 0 是合法值（显式禁用字节触发），不是解除。
+              Raft 日志按 shard 独立攒批，当前无统一注册表，不提供运行时热调。
+            </span>
+          </div>
+        )}
       </div>
 
       {/* ② 数据导入 §十 性能调优（基本参数 + 高级开关） */}

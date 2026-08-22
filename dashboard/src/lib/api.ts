@@ -363,6 +363,17 @@ export interface LimitsView {
   message?: string
 }
 
+/** WAL/攒批策略视图（plan26 3.6：GET /api/wal） */
+export interface WalView {
+  running: boolean
+  max_batch?: number
+  max_wait_ms?: number
+  flush_bytes_threshold?: number
+  max_size?: number
+  notes?: string
+  message?: string
+}
+
 export const api = {
   getInfo: () => request<ApiResponse<SystemInfo>>('/api/info'),
   getHealth: () => request<ApiResponse<HealthInfo>>('/api/health'),
@@ -395,6 +406,21 @@ export const api = {
     request<ApiResponse<LimitsView>>('/api/limits', {
       method: 'PUT',
       body: JSON.stringify(limits),
+    }),
+
+  // WAL/攒批策略（plan26 3.6：A 类热调，下一批生效，重启回落基线）
+  getWal: () => request<ApiResponse<WalView>>('/api/wal'),
+  putWal: (
+    policy: Partial<
+      Pick<
+        WalView,
+        'max_batch' | 'max_wait_ms' | 'flush_bytes_threshold' | 'max_size'
+      >
+    >,
+  ) =>
+    request<ApiResponse<{ policy: Partial<WalView>; message?: string }>>('/api/wal', {
+      method: 'PUT',
+      body: JSON.stringify(policy),
     }),
 
   // GPU
