@@ -432,6 +432,14 @@ export const api = {
       body: JSON.stringify({ config, persist }),
     }),
   reloadConfig: () => request<ApiResponse<any>>('/api/config/reload', { method: 'POST' }),
+  // 配置快照导出/导入 + 三层漂移（plan26 阶段 5）
+  getConfigSnapshot: () => request<ApiResponse<any>>('/api/config/snapshot'),
+  postConfigSnapshot: (snapshot: any, apply: boolean) =>
+    request<ApiResponse<any>>('/api/config/snapshot', {
+      method: 'POST',
+      body: JSON.stringify({ snapshot, apply }),
+    }),
+  getConfigDrift: () => request<ApiResponse<any>>('/api/config/drift'),
 
   // 钩子挂载只读视图（plan26 3.8）
   getHooks: () => request<ApiResponse<HooksView>>('/api/hooks'),

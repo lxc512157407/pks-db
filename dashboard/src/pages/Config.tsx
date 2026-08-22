@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Settings, Save, RefreshCw, Loader2, CheckCircle, FileText, AlertTriangle } from 'lucide-react'
+import { Settings, Save, RefreshCw, Loader2, CheckCircle, FileText, AlertTriangle, Camera, Upload, GitCompare, History, Download } from 'lucide-react'
 import { api } from '../lib/api'
 
 /* ─── 来源层徽标（plan26 3.2：GET /api/config/effective）─── */
@@ -154,6 +154,65 @@ export default function Config() {
     }
   }
 
+  // ── 快照导出/导入 + 漂移 + 变更历史（plan26 阶段 5） ──
+  const [snapBusy, setSnapBusy] = useState('')
+  const [snapMsg, setSnapMsg] = useState('')
+  const [importPreview, setImportPreview] = useState<any>(null)
+  const [drift, setDrift] = useState<any>(null)
+  const [driftError, setDriftError] = useState('')
+  const [changes, setChanges] = useState<any[]>([])
+  const [changesError, setChangesError] = useState('')
+
+  async function exportSnapshot() {
+    setSnapBusy('export')
+    setSnapMsg('')
+    try {
+      const resp = await api.getConfigSnapshot()
+      // 下载为 JSON 文件（浏览器本地生成，不经服务端文件系统）
+      const blob = new Blob([JSON.stringify(resp.data, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `pks-config-snapshot-${new Date().toISOString().replace(/[:.]/g, '-')}.json`
+      a.click()
+      URL.revokeObjectURL(url)
+      setSnapMsg(`快照已导出（格式 v${resp.data.snapshot_format_version}，锚定当前运行时状态）`)
+    } catch (e: any) { setSnapMsg(`导出失败：${e.message}`) }
+    finally { setSnapBusy('') }
+  }
+
+  async function importSnapshotFile(file: File, apply: boolean) {
+    setSnapBusy(apply ? 'apply' : 'preview')
+    setSnapMsg('')
+    setImportPreview(null)
+    try {
+      const text = await file.text()
+      const snapshot = JSON.parse(text)
+      const resp = await api.postConfigSnapshot(snapshot, apply)
+      if (!apply) {
+        setImportPreview(resp.data)
+      } else {
+        setSnapMsg(`已导入：${resp.data.changed_fields} 个字段变更（${resp.data.applied_fields?.length ?? 0} 热调生效${resp.data.failed_fields?.length ? `，${resp.data.failed_fields.length} 拒绝` : ''}）——持久化请再点"保存+落盘"`)
+        load()
+      }
+    } catch (e: any) { setSnapMsg(`导入失败：${e.message}`) }
+    finally { setSnapBusy('') }
+  }
+
+  function loadDrift() {
+    setDriftError('')
+    api.getConfigDrift()
+      .then((r) => setDrift(r.data))
+      .catch((e) => setDriftError(e.message))
+  }
+
+  function loadChanges() {
+    setChangesError('')
+    api.auditLog(50, 'pks_config')
+      .then((r) => setChanges(r.data?.entries || []))
+      .catch((e) => setChangesError(e.message))
+  }
+
   function updateField(section: string, field: string, value: FieldValue) {
     setConfig((prev) => {
       const s = prev[section]
@@ -278,6 +337,169 @@ export default function Config() {
         <summary className="cursor-pointer px-4 py-2 text-xs text-text-muted">原始 JSON</summary>
         <pre className="max-h-80 overflow-auto border-t border-border p-4 font-mono text-xs text-text-secondary">{JSON.stringify(config, null, 2)}</pre>
       </details>
+
+      {/* ── 快照导出/导入（plan26 5.1） ── */}
+      <section className="rounded-xl border border-border bg-bg-card p-4 space-y-3">
+        <h2 className="flex items-center gap-2 text-sm font-medium text-text-primary">
+          <Camera className="h-4 w-4 text-accent" /> 配置快照
+          <span className="text-[10px] font-normal text-text-muted">锚定运行时状态（含热切换值）</span>
+        </h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <button onClick={exportSnapshot} disabled={snapBusy === 'export'}
+            className="flex items-center gap-1.5 rounded-lg border border-border bg-bg-panel px-3 py-1.5 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-40">
+            {snapBusy === 'export' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />} 导出快照
+          </button>
+          <label className={`flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-bg-panel px-3 py-1.5 text-xs text-text-secondary hover:bg-bg-hover ${snapBusy ? 'pointer-events-none opacity-40' : ''}`}>
+            {snapBusy === 'preview' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />} 导入（预览）
+            <input type="file" accept="application/json" className="hidden"
+              onChange={(e) => { const f = e.target.files?.[0]; if (f) importSnapshotFile(f, false); e.currentTarget.value = '' }} />
+          </label>
+          {importPreview && importPreview.changed_fields > 0 && (
+            <label className={`flex cursor-pointer items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs text-white hover:opacity-90 ${snapBusy ? 'pointer-events-none opacity-40' : ''}`}>
+              {snapBusy === 'apply' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />}
+              确认导入（{importPreview.changed_fields} 项变更）
+              <input type="file" accept="application/json" className="hidden"
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) importSnapshotFile(f, true); e.currentTarget.value = '' }} />
+            </label>
+          )}
+        </div>
+        {snapMsg && <p className="text-xs text-info">{snapMsg}</p>}
+        {importPreview && (
+          <div className="space-y-1.5 rounded-lg bg-bg-panel p-3">
+            <p className="text-xs text-text-secondary">
+              预览：{importPreview.changed_fields} 个字段将变更
+              {importPreview.changed_fields === 0 && '（快照与当前配置一致）'}
+            </p>
+            {importPreview.changed_fields > 0 && (
+              <div className="max-h-48 overflow-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-border text-left text-[10px] uppercase text-text-muted">
+                      <th className="py-1 pr-3">字段</th>
+                      <th className="py-1 pr-3">当前值</th>
+                      <th className="py-1 pr-3">快照值</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {importPreview.diff.map((d: any) => (
+                      <tr key={d.field} className="border-b border-border/50">
+                        <td className="py-1 pr-3 font-mono">{d.field}</td>
+                        <td className="py-1 pr-3 font-mono text-text-muted">{JSON.stringify(d.current)}</td>
+                        <td className="py-1 pr-3 font-mono text-accent">{JSON.stringify(d.snapshot)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <p className="text-[10px] text-text-muted">确认导入需重新选择同一快照文件（防误操作）；导入走 PUT /api/config 同链路（分类管控/审计继承），持久化需另点顶部"落盘+保存"。</p>
+          </div>
+        )}
+      </section>
+
+      {/* ── 三层漂移（plan26 5.3） ── */}
+      <section className="rounded-xl border border-border bg-bg-card p-4 space-y-3">
+        <h2 className="flex items-center gap-2 text-sm font-medium text-text-primary">
+          <GitCompare className="h-4 w-4 text-accent" /> 配置漂移对比
+          <span className="text-[10px] font-normal text-text-muted">pks.toml vs toml+env vs 运行时</span>
+        </h2>
+        <button onClick={loadDrift} className="flex items-center gap-1.5 rounded-lg border border-border bg-bg-panel px-3 py-1.5 text-xs text-text-secondary hover:bg-bg-hover">
+          <GitCompare className="h-3 w-3" /> 重新对比
+        </button>
+        {driftError && <p className="text-xs text-danger">{driftError}</p>}
+        {drift && !drift.comparable && <p className="text-xs text-text-muted">{drift.message}</p>}
+        {drift?.comparable && (
+          <>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5 rounded-lg bg-bg-panel p-3">
+                <p className="text-xs font-medium text-text-secondary">env 覆盖层（{drift.env_overrides.length} 项）</p>
+                {drift.env_overrides.length === 0 ? (
+                  <p className="text-[11px] text-text-muted">无环境变量覆盖</p>
+                ) : (
+                  drift.env_overrides.map((d: any) => (
+                    <p key={d.field} className="font-mono text-[11px]">
+                      <span className="text-text-muted">{d.field}：</span>
+                      <span className="text-text-secondary">{JSON.stringify(d.current)}</span>
+                      <span className="text-accent"> → {JSON.stringify(d.snapshot)}</span>
+                    </p>
+                  ))
+                )}
+              </div>
+              <div className="space-y-1.5 rounded-lg bg-bg-panel p-3">
+                <p className="text-xs font-medium text-text-secondary">运行时漂移（{drift.runtime_drift.length} 项）</p>
+                {drift.runtime_drift.length === 0 ? (
+                  <p className="text-[11px] text-text-muted">运行时与磁盘一致（重启无变化）</p>
+                ) : (
+                  <>
+                    {drift.runtime_drift.slice(0, 8).map((d: any) => (
+                      <p key={d.field} className="font-mono text-[11px]">
+                        <span className="text-text-muted">{d.field}：</span>
+                        <span className="text-text-secondary">{JSON.stringify(d.current)}</span>
+                        <span className="text-warning"> → {JSON.stringify(d.snapshot)}</span>
+                      </p>
+                    ))}
+                    {drift.runtime_drift.length > 8 && (
+                      <p className="text-[11px] text-text-muted">… 共 {drift.runtime_drift.length} 项（右向 = 重启后得到的磁盘值；未落盘的热切换会回退）</p>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+            <p className="text-[10px] text-text-muted">左：环境变量在 pks.toml 之上覆盖的字段。右：运行时 vs 磁盘（toml+env）——热切换未落盘的字段在此现形，重启即回退。</p>
+          </>
+        )}
+      </section>
+
+      {/* ── 变更历史（plan26 5.2，审计线 config_change 记录） ── */}
+      <section className="rounded-xl border border-border bg-bg-card p-4 space-y-3">
+        <h2 className="flex items-center gap-2 text-sm font-medium text-text-primary">
+          <History className="h-4 w-4 text-accent" /> 配置变更历史
+          <span className="text-[10px] font-normal text-text-muted">审计线（最近 50 条）</span>
+        </h2>
+        <button onClick={loadChanges} className="flex items-center gap-1.5 rounded-lg border border-border bg-bg-panel px-3 py-1.5 text-xs text-text-secondary hover:bg-bg-hover">
+          <History className="h-3 w-3" /> 加载历史
+        </button>
+        {changesError && (
+          <p className="text-xs text-text-muted">
+            无法加载（{changesError}）——审计日志查询端点随 datafusion-integration feature 编译，未启用时不可用。
+          </p>
+        )}
+        {changes.length === 0 && !changesError && (
+          <p className="text-[11px] text-text-muted">尚无记录（或未加载）。</p>
+        )}
+        {changes.length > 0 && (
+          <div className="max-h-60 overflow-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-border text-left text-[10px] uppercase text-text-muted">
+                  <th className="py-1 pr-3">时间</th>
+                  <th className="py-1 pr-3">操作者</th>
+                  <th className="py-1 pr-3">结果</th>
+                  <th className="py-1 pr-3">变更</th>
+                </tr>
+              </thead>
+              <tbody>
+                {changes.map((e: any, i: number) => (
+                  <tr key={i} className="border-b border-border/50 align-top">
+                    <td className="py-1 pr-3 whitespace-nowrap text-text-muted">{new Date(e.timestamp * 1000).toLocaleString()}</td>
+                    <td className="py-1 pr-3 font-mono">{e.agent_id}</td>
+                    <td className={`py-1 pr-3 ${e.result === 'success' ? 'text-success' : 'text-warning'}`}>{e.result}</td>
+                    <td className="py-1 pr-3">
+                      {(e.filters?.changes || []).map((c: any, j: number) => (
+                        <p key={j} className="font-mono text-[10px]">
+                          <span className="text-text-muted">{c.field}：</span>
+                          <span className="text-text-secondary">{JSON.stringify(c.old_value)}</span>
+                          <span className="text-accent"> → {JSON.stringify(c.new_value)}</span>
+                        </p>
+                      ))}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </div>
   )
 }
