@@ -880,6 +880,8 @@ where
         ("GET", "/api/system/env") => admin::system::handle_env_status(),
         ("GET", "/api/health") => admin::system::handle_health(server),
         ("GET", "/api/metrics") => admin::system::handle_metrics(server),
+        // Dashboard JSON 口径（/api/metrics 是 Prometheus 文本，前端解析会炸）
+        ("GET", "/api/metrics/json") => admin::system::handle_metrics_json(server),
         ("GET", "/api/cache/advice") => admin::system::handle_cache_advice(server),
         ("GET", "/api/config") => admin::config::handle_get_config(server),
         ("PUT", "/api/config") => admin::config::handle_put_config(req, server).await,

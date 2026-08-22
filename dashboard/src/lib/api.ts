@@ -424,7 +424,8 @@ function getAdminKey(): string {
 export const api = {
   getInfo: () => request<ApiResponse<SystemInfo>>('/api/info'),
   getHealth: () => request<ApiResponse<HealthInfo>>('/api/health'),
-  getMetrics: () => request<ApiResponse<MetricsInfo>>('/api/metrics'),
+  // /api/metrics 是 Prometheus 文本格式（抓取口径），Dashboard 走 JSON 兄弟端点
+  getMetrics: () => request<ApiResponse<MetricsInfo>>('/api/metrics/json'),
   getConfig: () => request<ApiResponse<{ config: any; file: { path: string; exists: boolean } }>>('/api/config'),
   putConfig: (config: any, persist = false) =>
     request<ApiResponse<any>>('/api/config', {

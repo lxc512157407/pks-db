@@ -126,7 +126,18 @@
 - 测试 fixture 修复（cb0dba82）：S23.1 匿名 DML fail-closed 后 protocol_audit_log 5 测试红（exec_as_admin 模式对齐 db_stress.rs）
 - 验证：protocol_audit_log 12/12、plan26_snapshot 4/4（审计断言首次真实执行）、plan26_audit 3/3、dashboard_static 3/3、check/tsc 零错误
 
-**走查执行状态：⬜ 被开发机环境阻塞**——服务进程正常启动（banner 打印、端口 LISTENING、免认证模式确认），但整机 127.0.0.1 TCP 回环故障（PowerShell 自起监听 + 自连 3940 同样超时——与 pks-db 代码无关，curl/IE/PowerShell 三口径复现；外网 TCP 正常、ICMP 全禁）。待机器网络恢复后重跑附录 B 八项清单。
+**走查执行：✅ 2026-08-22 完成（回环故障绕过：绑 LAN IP 192.168.4.102 + `--noproxy` curl）**，八项结果：
+
+1. `/` Overview——走查抓到真 bug：后端 `/api/metrics` 返回 Prometheus 文本（P1 修复产物），前端 `request<T>` 按 JSON 信封解析 → "Unexpected token '#'"。修复：新增 `GET /api/metrics/json`（admin/system.rs handle_metrics_json）+ 前端 getMetrics 切换。代码已过 check/tsc/vite build；**运行时验证 ⬜ 被网络阻断**（重建二进制需重锁 Cargo.lock，同事新增 duckdb 可选依赖未入锁 + crates.io 走 127.0.0.1 代理已死，网络恢复后跑 curl + 浏览器复核）
+2. `/config` ✅ 读改存全链：PUT flush_interval_ms 10→20 → `applied_fields:["bitcask.flush_interval_ms"]` + 回读 20 + 审计 `config_update`（字段级 old→new + prev_hash 链）+ `table=pks_config` 过滤参数生效
+3. `/crypto` ✅：sm3/sm4/sm2 自检 200（hash_hex 32B / roundtrip_ok / verify_ok）+ `/api/crypto/env` 5 键全 bool + `PUT /api/crypto/sign` 409 正确拒绝（CryptoGuard 未随 `PKSDB_CRYPTO_GUARD=1` 启动时开关无宿主，B2 禁静默降级）+ bad JSON 400
+4. `/storage-tier` ✅：四后端选项渲染 + 冷层统计降级显示 HTTP 404（object-store feature 门编译期决定，非 5xx 无白屏）
+5. `/performance` ✅：flush_interval_ms 跨页回读 20（与 /config PUT 值一致）；ef_search/k1/b/max_entries 四读参数在位；WAL 热调卡片"未接入"（嵌入形态无 SharedWal，禁用态+说明符合 3.6 设计）
+6. `/cluster` ✅：未启用态降级完整（pks.toml [cluster] 指引 + 空卡片 + 空表文案 + 三 tab）
+7. `/audit-log` ✅：98 条记录渲染 + 表名过滤 + `POST /api/audit/verify` 链校验 `chain_intact:true, checked:107` + retention C 类说明文案
+8. SPA 深链 ✅：`/settings` 直开刷新完整渲染不 404
+
+遗留：第 1 项运行时验证（网络恢复后：TaskStop 服务 → cargo build → 重启 → curl /api/metrics/json + Overview 浏览器复核）。
 ### 阶段 5：快照/回滚/drift（轮 4 尾或独立）✅ 2026-08-22 完成
 - ✅ 配置快照导出/导入（JSON）：GET/POST /api/config/snapshot（apply=false 预览 diff / apply=true 走 update_config 全链 + 审计 config-snapshot-import；格式版本只拒更新版）+ Config 页导出下载/两段式导入
 - ✅ 变更历史列表：Config 页区块（auditLog(50,'pks_config')——审计线 record_config_change 已有，字段级 old→new 表格）；**GET /api/audit 已移出 datafusion-integration feature 门**（走查轮：handler 零 datafusion 依赖，属 cargo-cult 门控——审计可见性不应随查询引擎 feature 起伏）

@@ -120,6 +120,52 @@ pub fn handle_metrics(server: &McpServer) -> Result<Response<Full<Bytes>>, hyper
     Ok(response)
 }
 
+/// GET /api/metrics/json — 性能指标（Dashboard JSON 口径）
+///
+/// `/api/metrics` 是 Prometheus 文本格式（标准抓取口径，保持不动）；
+/// Dashboard 的 request<T> 走 JSON 信封——此前前端直接解析 Prometheus 文本
+/// 报 "Unexpected token '#'"（plan26 附录 B 走查第 1 项实锚），补 JSON 兄弟端点。
+pub fn handle_metrics_json(server: &McpServer) -> Result<Response<Full<Bytes>>, hyper::Error> {
+    let perf = server.db.executor.metrics.performance_snapshot();
+    let cache = server.db.cache_stats();
+    let total_cache = cache.total_hits + cache.entries as u64;
+    let cache_hit_rate = if total_cache > 0 {
+        cache.total_hits as f64 / total_cache as f64
+    } else {
+        0.0
+    };
+    // 分位数表 (p, latency_us) → p50/p95/p99 字段（缺失分位不输出）
+    let mut p50 = None;
+    let mut p95 = None;
+    let mut p99 = None;
+    for (p, us) in &perf.latency_percentiles {
+        match *p as i32 {
+            50 => p50 = Some(*us),
+            95 => p95 = Some(*us),
+            99 => p99 = Some(*us),
+            _ => {}
+        }
+    }
+    let avg_latency_us = if perf.total_queries > 0 {
+        perf.total_latency_us / perf.total_queries
+    } else {
+        0
+    };
+    let data = json!({
+        "query_count": perf.total_queries,
+        "error_count": perf.total_errors,
+        "total_latency_us": perf.total_latency_us,
+        "avg_latency_us": avg_latency_us,
+        "p50_latency_us": p50,
+        "p95_latency_us": p95,
+        "p99_latency_us": p99,
+        "cache_entries": cache.entries,
+        "cache_total_hits": cache.total_hits,
+        "cache_hit_rate": (cache_hit_rate * 10_000.0).round() / 10_000.0,
+    });
+    Ok(json_response(StatusCode::OK, &ok(data)))
+}
+
 /// GET /api/cache/advice — 自适应缓存策略推荐
 ///
 /// 基于 QueryTracker 追踪的查询模式（表+操作+命中/未命中），生成每张表的缓存策略推荐。
