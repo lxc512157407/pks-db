@@ -95,6 +95,23 @@ impl Session {
     }
 }
 
+/// plan26 3.7：会话管理视图（脱敏——不含 session_id，踢出句柄用 seq）。
+#[derive(Debug, Clone)]
+pub struct SessionView {
+    /// 踢出句柄（进程内单调序号，唯一且零 token 泄漏）
+    pub seq: u64,
+    /// 主体标识
+    pub principal_id: String,
+    /// 创建时间（Unix 秒）
+    pub created_at: u64,
+    /// 最后活跃时间（Unix 秒）
+    pub last_active: u64,
+    /// 过期时间（Unix 秒）
+    pub expires_at: u64,
+    /// 最近完整验签时间（Unix 秒）
+    pub last_auth: u64,
+}
+
 /// 会话存储 —— session_id → Session 的带 TTL 缓存
 ///
 /// v1 实现：`parking_lot::RwLock<HashMap>` + 读时懒过期 + 每用户配额。
@@ -233,6 +250,59 @@ impl SessionStore {
             .values()
             .filter(|s| !s.is_expired(now))
             .count()
+    }
+
+    /// plan26 3.7：活跃会话清单（管理视图数据源）。
+    ///
+    /// 返回脱敏视图：不含 session_id（完整 token 是客户端凭据，绝不出现在
+    /// 管理 API 响应里）。踢出句柄用 `seq`——进程内单调序号，唯一且零
+    /// token 泄漏。按创建时间倒序（最新在前）。
+    ///
+    /// 注：不能用 id 前缀做句柄——所有 id 共享字面前缀 `pks_sess_{ts}`，
+    /// 短前缀恒歧义、长前缀泄漏 token 熵（seq 方案一举两得）。
+    pub fn list_sessions(&self) -> Vec<SessionView> {
+        let now = now_secs();
+        let mut views: Vec<SessionView> = self
+            .inner
+            .read()
+            .values()
+            .filter(|s| !s.is_expired(now))
+            .map(|s| SessionView {
+                seq: s.seq,
+                principal_id: s.principal.id.clone(),
+                created_at: s.created_at,
+                last_active: s.last_active,
+                expires_at: s.expires_at,
+                last_auth: s.last_auth,
+            })
+            .collect();
+        views.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(a.seq.cmp(&b.seq)));
+        views
+    }
+
+    /// plan26 3.7：按序号吊销会话（管理踢出）。
+    ///
+    /// seq 是 [`Self::list_sessions`] 回传的踢出句柄（进程内唯一单调序号）。
+    /// 返回 true = 已吊销；false = 无活跃会话持有该 seq。
+    pub fn invalidate_by_seq(&self, seq: u64) -> bool {
+        let now = now_secs();
+        let mut inner = self.inner.write();
+        let target = inner
+            .iter()
+            .find(|(_, s)| s.seq == seq && !s.is_expired(now))
+            .map(|(k, _)| k.clone());
+        match target {
+            Some(k) => {
+                inner.remove(&k);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// plan26 3.7：构建期策略快照（TTL/配额/freshness 窗口，管理视图用）。
+    pub fn policy_snapshot(&self) -> (u64, usize, SessionPolicy) {
+        (self.ttl_secs, self.max_sessions_per_principal, self.policy)
     }
 
     /// 主动清扫过期会话（可选；读路径已懒过期，此为内存回收）

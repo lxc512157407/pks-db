@@ -70,7 +70,7 @@ pub use rbac::{
 };
 /// 行级安全（RLS）：多租户行过滤 + 越权拒绝。
 pub use rls::{RlsConfig, apply_rls_filters, is_rls_active};
-pub use session::{DEFAULT_SESSION_TTL_SECS, Session, SessionStore};
+pub use session::{DEFAULT_SESSION_TTL_SECS, Session, SessionStore, SessionView};
 #[cfg(feature = "crypto-gm")]
 pub use sm9_auth::{ReplayWindow, Sm9Authenticator, canonical_request, sm3_hash};
 #[cfg(feature = "crypto-gm")]

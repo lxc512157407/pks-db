@@ -141,6 +141,8 @@ pub async fn serve_http(
         crate::auth::session::DEFAULT_MAX_SESSIONS_PER_PRINCIPAL,
         crate::auth::session::SessionPolicy::default(),
     ));
+    // plan26 3.7：注册进进程级 GLOBAL_SESSIONS 供 GET/DELETE /api/sessions 管理。
+    admin::sessions::set_global_sessions(Arc::clone(&auth_sessions));
 
     // SM9 用户认证信任锚：从 PKS_SM9_MASTER_PUBLIC（hex 未压缩 master_public，258 hex=129 字节）加载。
     // 未配置 → None，SM9 请求直接 401（回退 API Key）。Arc 单例保证 ReplayWindow 跨请求生效。
@@ -895,6 +897,17 @@ where
         // WAL/攒批窗口（plan26 3.6）：group-commit 批参数 A 类热调
         ("GET", "/api/wal") => admin::wal::handle_get_wal(server),
         ("PUT", "/api/wal") => admin::wal::handle_put_wal(req, server).await,
+        // 会话管理（plan26 3.7）：列表（脱敏）/ 踢出（B 类 admin 门，句柄=seq）/ 清扫
+        ("GET", "/api/sessions") => admin::sessions::handle_get_sessions(),
+        ("POST", "/api/sessions/sweep") => admin::sessions::handle_sweep_sessions(),
+        ("DELETE", p) if p.starts_with("/api/sessions/") => {
+            // 踢出句柄是 seq 十进制数字（ASCII），无需 URL 解码
+            let seq = p.trim_start_matches("/api/sessions/");
+            admin::sessions::handle_delete_session(
+                seq,
+                crate::mcp::http_security::admin_gate(&req),
+            )
+        }
         // GPU 加速
         ("GET", "/api/gpu") => admin::gpu::handle_gpu_info(),
         ("PUT", "/api/gpu/thresholds") => admin::gpu::handle_set_thresholds(req).await,

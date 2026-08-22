@@ -25,6 +25,8 @@ pub mod import;
 pub mod limits;
 /// 监控配置视图（plan26 3.5：GET/PUT /api/monitoring）
 pub mod monitoring;
+/// 会话管理（plan26 3.7：GET/DELETE /api/sessions + sweep）
+pub mod sessions;
 /// WAL/攒批窗口热调（plan26 3.6：GET/PUT /api/wal）
 pub mod wal;
 #[cfg(feature = "datafusion-integration")]
