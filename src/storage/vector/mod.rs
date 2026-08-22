@@ -127,6 +127,8 @@ pub use hnsw::{FastHnswStats, RevisitingPgStats};
 #[cfg(feature = "vector-search")]
 pub use hnsw::{HnswConfig, HnswIndex, SearchBudget, VectorId};
 #[cfg(feature = "vector-search")]
+pub use hnsw::{EF_SEARCH_RUNTIME, effective_ef_search};
+#[cfg(feature = "vector-search")]
 pub use ivf_pq::{IvfPqConfig, IvfPqIndex};
 #[cfg(feature = "vector-search")]
 pub use ivf2::{AttrFilter, AttrValue, Ivf2Config, Ivf2Index};

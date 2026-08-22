@@ -14,3 +14,4 @@ mod types;
 
 pub use search::TextPostingIndex;
 pub use types::{Bm25Params, Bm25Variant};
+pub use types::{effective_b, effective_k1, set_runtime_b, set_runtime_k1};

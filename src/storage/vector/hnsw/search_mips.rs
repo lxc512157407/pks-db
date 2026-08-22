@@ -115,7 +115,7 @@ impl HnswIndex {
             Some(v) => inner_product(query, v),
             None => return BinaryHeap::new(),
         };
-        let ef = self.config.ef_search.max(k);
+        let ef = super::effective_ef_search(self.config.ef_search).max(k);
 
         let mut visited = BitSet::with_capacity(self.nodes.len().max(64));
         let mut candidates = BinaryHeap::<IpNodeMin>::new();

@@ -122,7 +122,7 @@ impl HnswIndex {
             });
         }
 
-        let ef = (self.config.ef_search * 5).max(k * 10);
+        let ef = (super::effective_ef_search(self.config.ef_search) * 5).max(k * 10);
 
         while let Some(cand) = candidates.pop() {
             if self.should_stop_filtered_search(&result, &cand, ef) {

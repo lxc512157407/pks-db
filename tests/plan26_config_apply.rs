@@ -44,17 +44,229 @@ fn update_config_diff_applies_only_changed_field() {
     assert_eq!(exported.bitcask.region_size_mb, 96);
 }
 
-/// 只改未接线段（bm25）：进 unwired_sections，不进 applied。
+/// 只改未接线段（semantic_cache）：进 unwired_sections，不进 applied。
 #[test]
 fn update_config_unwired_section_reported_only_when_changed() {
     let db = PksDb::open_memory().expect("open memory db failed");
     let mut config = PksConfig::default();
-    config.bm25.k1 = 1.8;
+    config.semantic_cache.similarity_threshold = 0.9;
 
     let report = db.update_config(config).expect("hot-swap");
 
     assert!(report.applied.is_empty());
-    assert_eq!(report.unwired_sections, vec!["bm25"]);
+    assert_eq!(report.unwired_sections, vec!["semantic_cache"]);
+}
+
+// =========================================================================
+// 2a security.rls_mode 热切换接线（全局 AtomicU8；用例内保存/恢复全局态）
+// =========================================================================
+
+mod rls_mode_tests {
+    use super::*;
+    use pks_db::auth::{RlsMode, rls_mode, set_rls_mode};
+
+    /// 进程级开关：用例结束恢复 Off，避免污染其它测试（与 owner_stamp.rs
+    /// 内部测试的复位约定一致）。
+    struct RlsRestore;
+    impl RlsRestore {
+        fn new(mode: RlsMode) -> Self {
+            set_rls_mode(mode);
+            RlsRestore
+        }
+    }
+    impl Drop for RlsRestore {
+        fn drop(&mut self) {
+            set_rls_mode(RlsMode::Off);
+        }
+    }
+
+    /// rls_mode 变化 → applied 含 security.rls_mode，全局开关即时生效。
+    #[test]
+    fn update_config_rls_mode_hot_switch_takes_effect() {
+        let _guard = RlsRestore::new(RlsMode::Off);
+        let db = PksDb::open_memory().expect("open memory db failed");
+        let mut config = db.config().as_ref().clone();
+        config.security.rls_mode = "owner".to_string();
+
+        let report = db.update_config(config).expect("hot-swap");
+
+        assert!(report.applied.contains(&"security.rls_mode".to_string()));
+        assert!(report.failed.is_empty());
+        assert_eq!(rls_mode(), RlsMode::Owner, "global RLS switch must flip");
+    }
+
+    /// 非法 rls_mode 字符串：validate() 前置拦截，update_config 整体 Err，
+    /// 全局开关与快照都不动。
+    #[test]
+    fn update_config_rls_mode_invalid_value_rejected_by_validate() {
+        let _guard = RlsRestore::new(RlsMode::Off);
+        let db = PksDb::open_memory().expect("open memory db failed");
+        let mut config = db.config().as_ref().clone();
+        config.security.rls_mode = "bogus".to_string();
+
+        let err = db.update_config(config).expect_err("validate must reject");
+
+        assert!(err.to_string().contains("rls_mode"), "err: {err}");
+        assert_eq!(rls_mode(), RlsMode::Off, "invalid value must not flip switch");
+        let exported = db.export_config().expect("export");
+        assert_eq!(exported.security.rls_mode, "off");
+    }
+
+    /// security 其余字段（tls/actuate/key_zeroize）仍未接线：单独修改只报 unwired。
+    #[test]
+    fn update_config_security_other_fields_reported_unwired() {
+        let _guard = RlsRestore::new(RlsMode::Off);
+        let db = PksDb::open_memory().expect("open memory db failed");
+        let mut config = db.config().as_ref().clone();
+        config.security.tls_min_version = "1.2".to_string();
+
+        let report = db.update_config(config).expect("hot-swap");
+
+        assert!(report.applied.is_empty());
+        assert_eq!(
+            report.unwired_sections,
+            vec!["security(tls/actuate/key_zeroize)"]
+        );
+        assert_eq!(rls_mode(), RlsMode::Off, "unwired fields must not touch RLS");
+    }
+}
+
+// =========================================================================
+// 2b hnsw.ef_search / bm25.k1/b 读侧原子参数热切换
+// =========================================================================
+
+mod read_side_atomic_params_tests {
+    use super::*;
+    use std::sync::{Mutex, MutexGuard, OnceLock};
+
+    /// 进程级原子参数串行锁：EF_SEARCH_RUNTIME 等是全局 static，
+    /// --test-threads=2 下并行用例会交叉污染读写；本模块用例全部持锁。
+    struct ParamGuard {
+        _guard: MutexGuard<'static, ()>,
+    }
+    impl ParamGuard {
+        fn new() -> Self {
+            static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+            let _guard = LOCK
+                .get_or_init(|| Mutex::new(()))
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            ParamGuard { _guard }
+        }
+    }
+    impl Drop for ParamGuard {
+        fn drop(&mut self) {
+            #[cfg(feature = "vector-search")]
+            pks_db::storage::vector::EF_SEARCH_RUNTIME.store(0, std::sync::atomic::Ordering::Relaxed);
+            #[cfg(feature = "fulltext")]
+            {
+                pks_db::storage::bm25::set_runtime_k1(0.0);
+                pks_db::storage::bm25::set_runtime_b(-1.0);
+            }
+        }
+    }
+
+    /// ef_search 热切换：applied 含字段，运行时覆盖生效。
+    #[cfg(feature = "vector-search")]
+    #[test]
+    fn update_config_hnsw_ef_search_hot_switch() {
+        let _guard = ParamGuard::new();
+        let db = PksDb::open_memory().expect("open memory db failed");
+        let mut config = db.config().as_ref().clone();
+        config.hnsw.ef_search = 200;
+
+        let report = db.update_config(config).expect("hot-swap");
+
+        assert!(report.applied.contains(&"hnsw.ef_search".to_string()));
+        assert!(report.failed.is_empty());
+        assert_eq!(
+            pks_db::storage::vector::EF_SEARCH_RUNTIME
+                .load(std::sync::atomic::Ordering::Relaxed),
+            200
+        );
+    }
+
+    /// ef_search=0 非法：进 failed，覆盖不清除现有值，回退保旧。
+    #[cfg(feature = "vector-search")]
+    #[test]
+    fn update_config_hnsw_ef_search_zero_rejected() {
+        let _guard = ParamGuard::new();
+        let db = PksDb::open_memory().expect("open memory db failed");
+        let mut config = db.config().as_ref().clone();
+        config.hnsw.ef_search = 0;
+
+        let report = db.update_config(config).expect("hot-swap itself succeeds");
+
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(report.failed[0].field, "hnsw.ef_search");
+        assert_eq!(
+            pks_db::storage::vector::EF_SEARCH_RUNTIME
+                .load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            "rejected value must not arm the override"
+        );
+        let exported = db.export_config().expect("export");
+        assert_eq!(exported.hnsw.ef_search, 100, "failed field reverts to old");
+    }
+
+    /// bm25.k1/b 热切换：applied 含两字段，运行时覆盖生效。
+    #[cfg(feature = "fulltext")]
+    #[test]
+    fn update_config_bm25_k1_b_hot_switch() {
+        let _guard = ParamGuard::new();
+        let db = PksDb::open_memory().expect("open memory db failed");
+        let mut config = db.config().as_ref().clone();
+        config.bm25.k1 = 1.8;
+        config.bm25.b = 0.6;
+
+        let report = db.update_config(config).expect("hot-swap");
+
+        assert!(report.applied.contains(&"bm25.k1".to_string()));
+        assert!(report.applied.contains(&"bm25.b".to_string()));
+        assert!(report.failed.is_empty());
+        assert_eq!(pks_db::storage::bm25::effective_k1(1.5), 1.8);
+        assert_eq!(pks_db::storage::bm25::effective_b(0.75), 0.6);
+    }
+
+    /// bm25.b 越界 [0,1]：validate() 前置拦截，update_config 整体 Err，
+    /// 运行时覆盖不动。
+    #[cfg(feature = "fulltext")]
+    #[test]
+    fn update_config_bm25_b_out_of_range_rejected() {
+        let _guard = ParamGuard::new();
+        let db = PksDb::open_memory().expect("open memory db failed");
+        let mut config = db.config().as_ref().clone();
+        config.bm25.b = 1.5;
+
+        let err = db.update_config(config).expect_err("validate must reject");
+
+        assert!(err.to_string().contains("bm25.b"), "err: {err}");
+        assert_eq!(pks_db::storage::bm25::effective_b(0.75), 0.75);
+    }
+
+    /// 结构参数（hnsw.m）单独变化：只报 unwired，ef_search 覆盖不动。
+    #[cfg(feature = "vector-search")]
+    #[test]
+    fn update_config_hnsw_struct_params_reported_unwired() {
+        let _guard = ParamGuard::new();
+        let db = PksDb::open_memory().expect("open memory db failed");
+        let mut config = db.config().as_ref().clone();
+        config.hnsw.m = 24;
+
+        let report = db.update_config(config).expect("hot-swap");
+
+        assert!(report.applied.is_empty());
+        assert_eq!(
+            report.unwired_sections,
+            vec!["hnsw(m/m0/ef_construction/structure)"]
+        );
+        assert_eq!(
+            pks_db::storage::vector::EF_SEARCH_RUNTIME
+                .load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            "unwired struct param must not arm ef override"
+        );
+    }
 }
 
 // =========================================================================

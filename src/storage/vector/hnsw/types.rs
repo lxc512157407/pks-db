@@ -11,8 +11,22 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::super::distance::DistanceMetric;
+
+/// 运行时 ef_search 覆盖（plan26 阶段 2b；0 = 未设置，回落 config.ef_search）。
+///
+/// 只影响搜索宽度（读侧），不触碰索引结构与持久化格式——ef_search 的
+/// 持久化语义（hnsw_persist）仍以构建期 config 为准。与 router 层 Ada-ef
+/// 动态调参的关系：Ada-ef 覆盖（显式 Some）优先于本静态覆盖。
+pub static EF_SEARCH_RUNTIME: AtomicUsize = AtomicUsize::new(0);
+
+/// 生效 ef_search：运行时覆盖优先（>0 时），未覆盖回落构建期配置值。
+pub fn effective_ef_search(configured: usize) -> usize {
+    let runtime = EF_SEARCH_RUNTIME.load(Ordering::Relaxed);
+    if runtime > 0 { runtime } else { configured }
+}
 
 /// 外部向量 ID
 pub type VectorId = u64;

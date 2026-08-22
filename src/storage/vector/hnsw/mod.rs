@@ -42,6 +42,7 @@ mod types;
 pub use search_budget::SearchBudget;
 pub(crate) use types::NodeId;
 pub use types::{HnswConfig, HnswIndex, VectorId};
+pub use types::{EF_SEARCH_RUNTIME, effective_ef_search};
 // 铁律 17 §4：暴露统计结构给集成测试，与 HnswConfig 同级（不污染 rustdoc）
 #[doc(hidden)]
 pub use types::{FastHnswStats, RevisitingPgStats};

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::auth::RoleRegistry;
 use crate::auth::rbac::RbacAuthorizer;
 use crate::config::{ConfigApplyReport, ConfigFieldFailure, PksConfig};
-use crate::error::PksResult;
+use crate::error::{PksError, PksResult};
 use crate::plugin::PluginRegistry;
 #[cfg(feature = "ai-native")]
 use crate::storage::auto_embed::{AutoEmbedManager, EmbedPreset};
@@ -345,13 +345,87 @@ impl PksDb {
             );
         }
 
+        // security.rls_mode（plan26 阶段 2a 接线）：全局 AtomicU8 setter，
+        // 读侧 rls_mode() 每次查询实时加载，热切换即时生效。
+        // B 类危险热调的权限门与审计在 admin API 层（admin/config.rs），
+        // 这里只负责生效，不重复设防。
+        if old.security.rls_mode != new.security.rls_mode {
+            match parse_rls_mode(&new.security.rls_mode) {
+                Ok(mode) => record_outcome(
+                    &mut report,
+                    "security.rls_mode",
+                    apply_rls_mode(mode),
+                ),
+                Err(msg) => report.failed.push(ConfigFieldFailure {
+                    field: "security.rls_mode".to_string(),
+                    error: msg,
+                }),
+            }
+        }
+
+        // hnsw.ef_search（plan26 阶段 2b）：读侧原子覆盖，只影响搜索宽度；
+        // m/m0/ef_construction 等 C 类结构参数不接（见下方 unwired 段）。
+        #[cfg(feature = "vector-search")]
+        if old.hnsw.ef_search != new.hnsw.ef_search {
+            let ef = new.hnsw.ef_search;
+            let outcome = if ef == 0 {
+                Err(PksError::ConfigError(format!(
+                    "invalid hnsw.ef_search {ef}: must be > 0"
+                )))
+            } else {
+                crate::storage::vector::EF_SEARCH_RUNTIME.store(
+                    ef,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+                Ok(())
+            };
+            record_outcome(&mut report, "hnsw.ef_search", outcome);
+        }
+        // bm25.k1/b（plan26 阶段 2b）：读侧原子覆盖；运行时覆盖优先于
+        // auto_tune 自适应结果（管理员显式设置 > 自动调参）。
+        #[cfg(feature = "fulltext")]
+        if old.bm25.k1 != new.bm25.k1 {
+            let k1 = new.bm25.k1;
+            let outcome = if k1 <= 0.0 {
+                Err(PksError::ConfigError(format!(
+                    "invalid bm25.k1 {k1}: must be > 0"
+                )))
+            } else {
+                crate::storage::bm25::set_runtime_k1(k1);
+                Ok(())
+            };
+            record_outcome(&mut report, "bm25.k1", outcome);
+        }
+        #[cfg(feature = "fulltext")]
+        if old.bm25.b != new.bm25.b {
+            let b = new.bm25.b;
+            let outcome = if !(0.0..=1.0).contains(&b) {
+                Err(PksError::ConfigError(format!(
+                    "invalid bm25.b {b}: must be in [0,1]"
+                )))
+            } else {
+                crate::storage::bm25::set_runtime_b(b);
+                Ok(())
+            };
+            record_outcome(&mut report, "bm25.b", outcome);
+        }
+
         // 已变化但未接线的段。区别于启动路径的"设了就 warn"：热切换只对
         // 本次实际修改过的段提醒，避免每次 PUT 都重复警告未动过的段。
-        if old.hnsw != new.hnsw {
-            report.unwired_sections.push("hnsw".to_string());
+        let mut h_old = old.hnsw.clone();
+        h_old.ef_search = new.hnsw.ef_search;
+        if h_old != new.hnsw {
+            report
+                .unwired_sections
+                .push("hnsw(m/m0/ef_construction/structure)".to_string());
         }
-        if old.bm25 != new.bm25 {
-            report.unwired_sections.push("bm25".to_string());
+        let mut bm_old = old.bm25.clone();
+        bm_old.k1 = new.bm25.k1;
+        bm_old.b = new.bm25.b;
+        if bm_old != new.bm25 {
+            report
+                .unwired_sections
+                .push("bm25(delta/variant)".to_string());
         }
         if old.semantic_cache != new.semantic_cache {
             report.unwired_sections.push("semantic_cache".to_string());
@@ -359,8 +433,13 @@ impl PksDb {
         if old.learning != new.learning {
             report.unwired_sections.push("learning".to_string());
         }
-        if old.security != new.security {
-            report.unwired_sections.push("security".to_string());
+        if old.security.tls_min_version != new.security.tls_min_version
+            || old.security.actuate_whitelist != new.security.actuate_whitelist
+            || old.security.key_zeroize != new.security.key_zeroize
+        {
+            report
+                .unwired_sections
+                .push("security(tls/actuate/key_zeroize)".to_string());
         }
         if b_old.batch_buffer_kb != b_new.batch_buffer_kb {
             report.unwired_sections.push("bitcask.batch_buffer_kb".to_string());
@@ -384,6 +463,24 @@ fn record_outcome(report: &mut ConfigApplyReport, field: &str, result: PksResult
             error: e.to_string(),
         }),
     }
+}
+
+/// 解析 rls_mode 配置字符串（与 main.rs 启动路径同一词表）
+fn parse_rls_mode(s: &str) -> Result<crate::auth::RlsMode, String> {
+    match s {
+        "off" => Ok(crate::auth::RlsMode::Off),
+        "owner" => Ok(crate::auth::RlsMode::Owner),
+        "strict" => Ok(crate::auth::RlsMode::Strict),
+        other => Err(format!(
+            "invalid security.rls_mode '{other}': expected off | owner | strict"
+        )),
+    }
+}
+
+/// 应用 rls_mode 到全局开关（包一层 PksResult 以复用 record_outcome）
+fn apply_rls_mode(mode: crate::auth::RlsMode) -> PksResult<()> {
+    crate::auth::set_rls_mode(mode);
+    Ok(())
 }
 
 /// 将失败字段回退为旧值，保证新快照只含实际生效的值（部分失败不分裂）
@@ -414,6 +511,10 @@ pub fn revert_failed_fields(
             "bitcask.enable_compression" => {
                 new.bitcask.enable_compression = old.bitcask.enable_compression
             }
+            "security.rls_mode" => new.security.rls_mode = old.security.rls_mode.clone(),
+            "hnsw.ef_search" => new.hnsw.ef_search = old.hnsw.ef_search,
+            "bm25.k1" => new.bm25.k1 = old.bm25.k1,
+            "bm25.b" => new.bm25.b = old.bm25.b,
             _ => {}
         }
     }

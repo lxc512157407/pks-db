@@ -57,7 +57,7 @@ impl HnswIndex {
         }
 
         // SHG 阶段 2: 底层精确搜索
-        let ef = self.config.ef_search.max(k);
+        let ef = super::effective_ef_search(self.config.ef_search).max(k);
         self.search_layer_from(query, curr_ep, ef, k)
     }
 

@@ -72,7 +72,7 @@ impl HnswIndex {
         };
 
         // DABS 自适应参数
-        let initial_ef = self.config.ef_search.max(k);
+        let initial_ef = super::effective_ef_search(self.config.ef_search).max(k);
         let mut adaptive_ef = initial_ef;
         let min_ef = k;
         let mut expansions_since_improvement = 0u32;
@@ -201,7 +201,7 @@ impl HnswIndex {
         });
 
         // 自适应 ef 参数：因过滤选择率未知，使用更大范围
-        let mut adaptive_ef = self.config.ef_search.max(k) * 4;
+        let mut adaptive_ef = super::effective_ef_search(self.config.ef_search).max(k) * 4;
         let min_ef = k * 3;
         let mut stale = 0u32;
         // B97: 安全上限，防止极端过滤率下无限搜索

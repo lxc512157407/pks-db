@@ -34,6 +34,7 @@ mod rrf;
 #[cfg(feature = "vector-search")]
 pub use hybrid::HybridSearcher;
 pub use index::{Bm25Params, Bm25Variant, TextPostingIndex};
+pub use index::{effective_b, effective_k1, set_runtime_b, set_runtime_k1};
 pub use predictor::QueryPredictor;
 pub use rrf::{HybridMode, HybridResult, RrfParams, auto_select_mode, reciprocal_rank_fusion};
 

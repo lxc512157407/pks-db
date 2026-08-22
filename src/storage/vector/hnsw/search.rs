@@ -20,7 +20,7 @@ impl HnswIndex {
     pub(super) fn compute_ada_ef(&self, query: &[f32], k: usize) -> usize {
         use smallvec::SmallVec;
 
-        let base_ef = self.config.ef_search;
+        let base_ef = super::effective_ef_search(self.config.ef_search);
 
         // 采样计算距离分布
         let sample_size = 50.min(self.nodes.len());
@@ -213,7 +213,7 @@ impl HnswIndex {
         // B59: 过滤搜索同样使用 Ada-ef，并按过滤选择性适度扩展候选池
         let mut ef = self
             .compute_ada_ef(query, k)
-            .max(self.config.ef_search)
+            .max(super::effective_ef_search(self.config.ef_search))
             .max(k);
         let mut candidates = self.search_layer(query, curr_ep, ef, 0);
         // BATCH16-🟡-7 排除备注：实际使用 `for _ in 0..2` 固定 2 次迭代，非 while 循环。

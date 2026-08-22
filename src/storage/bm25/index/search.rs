@@ -168,8 +168,8 @@ impl TextPostingIndex {
             doc_len: dl_vec,
         };
         let batch_params = crate::storage::gpu::Bm25BatchParams {
-            k1: self.params.k1,
-            b: self.params.b,
+            k1: super::types::effective_k1(self.params.k1),
+            b: super::types::effective_b(self.params.b),
             avgdl: self.data.avg_doc_len as f32,
             idf,
         };
@@ -199,8 +199,8 @@ impl TextPostingIndex {
     }
 
     fn bm25_score(&self, tf: f32, doc_len: f32, avgdl: f32, idf: f32) -> f32 {
-        let k1 = self.params.k1;
-        let b = self.params.b;
+        let k1 = super::types::effective_k1(self.params.k1);
+        let b = super::types::effective_b(self.params.b);
         match self.params.variant {
             Bm25Variant::Classic => {
                 let norm = 1.0 - b + b * (doc_len / avgdl.max(0.001));

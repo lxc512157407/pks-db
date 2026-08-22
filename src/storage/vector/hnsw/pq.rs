@@ -326,7 +326,7 @@ impl HnswIndex {
             None => return self.search(query, k),
         };
         let pq_m = self.config.pq_m;
-        let ef = self.config.ef_search.max(k);
+        let ef = super::effective_ef_search(self.config.ef_search).max(k);
 
         // 预计算 query 的 PQ 查找表
         let query_tables = self.build_pq_query_tables(query, codebooks, pq_m);

@@ -2,6 +2,35 @@
 //!
 /// BM25 内部数据结构和参数定义
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+/// 运行时 k1 覆盖（plan26 阶段 2b；None = 未设置，回落 params.k1）。
+/// f32 按位存 u32，0 位模式（=0.0f32，非法 k1）保留作"未设置"哨兵。
+static K1_RUNTIME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// 运行时 b 覆盖（同上）。
+static B_RUNTIME: AtomicU8 = AtomicU8::new(0);
+
+/// 设置运行时 k1 覆盖（k1<=0 表示清除覆盖，回落构建期参数）。
+pub fn set_runtime_k1(k1: f32) {
+    K1_RUNTIME.store(if k1 > 0.0 { k1.to_bits() } else { 0 }, Ordering::Relaxed);
+}
+
+/// 设置运行时 b 覆盖（b<0 或 >1 表示清除）。
+pub fn set_runtime_b(b: f32) {
+    B_RUNTIME.store(if (0.0..=1.0).contains(&b) { (b * 100.0).round() as u8 } else { 0 }, Ordering::Relaxed);
+}
+
+/// 生效 k1：运行时覆盖优先，未覆盖回落构建期参数。
+pub fn effective_k1(configured: f32) -> f32 {
+    let bits = K1_RUNTIME.load(Ordering::Relaxed);
+    if bits == 0 { configured } else { f32::from_bits(bits) }
+}
+
+/// 生效 b：运行时覆盖优先，未覆盖回落构建期参数。
+pub fn effective_b(configured: f32) -> f32 {
+    let v = B_RUNTIME.load(Ordering::Relaxed);
+    if v == 0 { configured } else { v as f32 / 100.0 }
+}
 
 /// 单条 Posting：记录某个 term 在某文档中的词频
 #[derive(Debug, Clone)]

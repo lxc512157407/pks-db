@@ -35,7 +35,7 @@ impl HnswIndex {
         let curr_ep = self.descend_to_layer0_leann(query, ep);
 
         // 第 0 层 PQ 近似搜索（不使用原始向量）
-        let ef = self.config.ef_search.max(k);
+        let ef = super::effective_ef_search(self.config.ef_search).max(k);
         let result = self.pq_search_layer0_leann(query, curr_ep, ef);
 
         // LEANN rerank：对候选使用原始向量精确重排序

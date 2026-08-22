@@ -1009,7 +1009,7 @@ pub(crate) fn build_hook_registry(
     #[cfg(not(feature = "distributed"))]
     {
         // 避免 unused 警告（参数仅在 distributed 路径引用）
-        let _ = (audit_manager, final_storage, role_registry, cdc_manager);
+        let _ = (audit_manager, final_storage, role_registry);
         None
     }
     #[cfg(feature = "distributed")]
