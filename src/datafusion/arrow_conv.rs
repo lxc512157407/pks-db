@@ -6,6 +6,7 @@
 //! 设计：ColumnValue/CompactValue 与 Arrow 类型一一对应，按 `EntityDef` 字段类型选 builder。
 
 use crate::entity::{EntityDef, FieldDef, FieldType};
+use crate::storage::pks_backend::decimal::parse_decimal_to_i128;
 use crate::storage::pks_backend::{ChunkColumn, CompactValue, Row};
 use datafusion::arrow::array::{
     Array, ArrayDataBuilder, ArrayRef, BinaryArray, BooleanArray, Decimal128Array, Float64Array,
@@ -197,6 +198,49 @@ pub fn columnar_chunk_into_record_batch(
                             nulls,
                         };
                         Ok(build_column_from_chunk(&f.field_type, &col))
+                    }
+                }
+                (
+                    FieldType::Decimal { precision, scale },
+                    Some(ChunkColumn::Decimal128 {
+                        values,
+                        scale: col_scale,
+                        nulls,
+                    }),
+                ) => {
+                    let s_i8: i8 = *scale as i8;
+                    if col_scale as i8 == s_i8 {
+                        // scale 一致：零拷贝（Buffer::from_vec 移交 Vec 堆分配）
+                        primitive_data_builder(
+                            DataType::Decimal128(*precision, s_i8),
+                            values.len(),
+                            Buffer::from_vec(values.clone()),
+                            nulls.clone(),
+                        )
+                    } else {
+                        // scale 不一致：逐值 rescale
+                        let v: Vec<Option<i128>> = values
+                            .iter()
+                            .zip(nulls.iter())
+                            .map(|(&raw, &nl)| {
+                                if nl {
+                                    None
+                                } else {
+                                    Some(
+                                        crate::storage::pks_backend::decimal::rescale_i128(
+                                            raw, col_scale, *scale,
+                                        )
+                                        .unwrap_or(raw),
+                                    )
+                                }
+                            })
+                            .collect();
+                        let arr: ArrayRef = Arc::new(
+                            Decimal128Array::from(v)
+                                .with_precision_and_scale(*precision, s_i8)
+                                .expect("precision/scale 在 FieldType::Decimal 约束内"),
+                        );
+                        Ok(arr)
                     }
                 }
                 (
@@ -409,6 +453,41 @@ fn build_column_from_chunk(ft: &FieldType, col: &crate::storage::pks_backend::Ch
                 .collect();
             Arc::new(v.into_iter().collect::<StringArray>())
         }
+        // Decimal ← Decimal128 chunk：借引 i128 slice，逐值构造（ borrowed 路径不能零拷贝）
+        (
+            FieldType::Decimal { precision, scale },
+            ChunkColumn::Decimal128 {
+                values,
+                scale: col_scale,
+                nulls,
+            },
+        ) => {
+            let p = *precision;
+            let s_i8: i8 = *scale as i8;
+            let v: Vec<Option<i128>> = values
+                .iter()
+                .zip(nulls.iter())
+                .map(|(&raw, &nl)| {
+                    if nl {
+                        None
+                    } else if *col_scale as i8 == s_i8 {
+                        Some(raw)
+                    } else {
+                        Some(
+                            crate::storage::pks_backend::decimal::rescale_i128(
+                                raw, *col_scale, *scale,
+                            )
+                            .unwrap_or(raw),
+                        )
+                    }
+                })
+                .collect();
+            Arc::new(
+                Decimal128Array::from(v)
+                    .with_precision_and_scale(p, s_i8)
+                    .expect("precision/scale 在 FieldType::Decimal 约束内"),
+            )
+        }
         // Decimal ← VarStr chunk：从 &str 切片直解 i128，无中间 String
         (
             FieldType::Decimal { precision, scale },
@@ -501,66 +580,19 @@ pub fn rows_to_record_batch(rows: &[Row], fields: &[FieldDef]) -> ArrowResult<Re
 /// plan27 W4：手写逐字节累加（零 String 分配）。旧实现为每次 parse 分配
 /// 1-2 个中间 String（to_string + repeat），lineitem 4 个 Decimal 列 × 60 万行
 /// = 240 万次分配，是转换税大头。
-fn parse_decimal_to_i128(s: &str, scale: u8) -> Option<i128> {
-    let s = s.trim();
-    if s.is_empty() {
-        return None;
-    }
-    let (sign, rest) = if let Some(stripped) = s.strip_prefix('-') {
-        (-1i128, stripped)
-    } else if let Some(stripped) = s.strip_prefix('+') {
-        (1i128, stripped)
-    } else {
-        (1i128, s)
-    };
-    let (int_part, frac_part) = match rest.split_once('.') {
-        Some((i, f)) => (i, f),
-        None => (rest, ""),
-    };
-    if int_part.is_empty() && frac_part.is_empty() {
-        return None;
-    }
-    // 逐字节累加（checked 防溢出；非数字 → None，与旧 from_str_radix 语义一致）
-    let mut int_val: i128 = 0;
-    for b in int_part.bytes() {
-        if !b.is_ascii_digit() {
-            return None;
-        }
-        int_val = int_val.checked_mul(10)?.checked_add((b - b'0') as i128)?;
-    }
-    let scale = scale as usize;
-    // 小数部分截断到 scale 位；不足则右补 0（frac_val 左移补位）
-    let mut frac_val: i128 = 0;
-    for b in frac_part.bytes().take(scale) {
-        if !b.is_ascii_digit() {
-            return None;
-        }
-        frac_val = frac_val.checked_mul(10)?.checked_add((b - b'0') as i128)?;
-    }
-    let frac_len = frac_part.len().min(scale);
-    let shift = scale - frac_len;
-    Some(
-        sign * (int_val.checked_mul(10i128.pow(scale as u32))?
-            + frac_val.checked_mul(10i128.pow(shift as u32))?),
-    )
-}
+///
+/// 现在委托给 `crate::storage::pks_backend::decimal::parse_decimal_to_i128`，
+/// 存储层不能依赖 `datafusion` feature，所以实现住在那里。
 
 /// 将 i128 unscaled integer 按 scale 还原为可读十进制字符串。
 ///
 /// `format_decimal_from_i128(123456, 2)` → `"1234.56"`
 /// `format_decimal_from_i128(123400, 2)` → `"1234.00"`
 /// `format_decimal_from_i128(-1230, 1)` → `"-123.0"`
+///
+/// 现在委托给 `crate::storage::pks_backend::decimal::format_decimal_i128`。
 fn format_decimal_from_i128(raw: i128, scale: i8) -> String {
-    let scale = scale.max(0) as u32;
-    if scale == 0 {
-        return raw.to_string();
-    }
-    let sign = if raw < 0 { "-" } else { "" };
-    let abs = raw.unsigned_abs();
-    let divisor = 10u128.pow(scale);
-    let int_part = abs / divisor;
-    let frac_part = abs % divisor;
-    format!("{}{}.{:0width$}", sign, int_part, frac_part, width = scale as usize)
+    crate::storage::pks_backend::decimal::format_decimal_i128(raw, scale as u8)
 }
 
 /// 按字段类型把一列 `CompactValue` 引用构建成 Arrow `ArrayRef`。

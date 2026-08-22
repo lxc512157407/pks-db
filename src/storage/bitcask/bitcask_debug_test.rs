@@ -1,9 +1,7 @@
 // Bitcask 调试测试 - 诊断 put/get 不一致问题
 //
-// --- 审计备注（Bitcask 模块 🔴-1） ---
-// 状态：审计误报
-// 原因：审计报告声称本文件"无任何 assert!"，但实际包含 6 处 assert!（put/get/exists/值匹配）。
-// 结论：本文件为合法调试测试，无需改动。
+// --- 审计排除备注（Bitcask 模块 🔴-1） ---
+// 状态：误报。本文件实际包含 6 处 assert!（put/get/exists/值匹配），为合法调试测试，无需改动。
 use crate::storage::bitcask::core::BitcaskCore;
 use crate::storage::core::StorageCore;
 

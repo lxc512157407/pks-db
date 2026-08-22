@@ -145,8 +145,7 @@ impl HireIndex {
 
     /// 只读查询：不更新查询统计和再校准状态，适合范围扫描等并发读路径
     ///
-    /// BATCH6-🟡-2.5 审计（误报）：审计报告声称 lookup_readonly() 未记录 stats 导致
-    /// "统计失真"。经源码核验：lookup_readonly() 是特意设计的只读路径（hire.rs:147），
+    /// BATCH6-🟡-2.5 排除备注：lookup_readonly() 是特意设计的只读路径（hire.rs:147），
     /// 不修改 total_queries/fallback_count/needs_recalibration。SortedFieldIndex 的
     /// find_range() 已正确使用 lookup_readonly()（sorted_index.rs:123-124）。
     /// 若调用方误用 lookup() 反而会污染 stats，这不是 lookup_readonly() 的缺陷。

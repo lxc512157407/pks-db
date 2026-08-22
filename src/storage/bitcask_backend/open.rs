@@ -37,8 +37,8 @@ pub struct BitcaskBackend {
     #[doc(hidden)]
     pub engine: Arc<PksEngine>,
     pub(crate) path: Option<PathBuf>,
-    // BATCH14-🟡-3.4: 审计报告声称混用 parking_lot 和 std::sync::RwLock。
-    // 经源码核验：这是历史原因（早期用 std::sync，后续高性能路径换 parking_lot），
+    // BATCH14-🟡-3.4 排除备注：parking_lot 与 std::sync::RwLock 混用是历史原因
+    // （早期用 std::sync，后续高性能路径换 parking_lot），
     // 不是 bug。两种锁均正确处理 poison 错误（.map_err(|_| PksError::DatabaseError)），
     // 不会因 panic 永久阻塞。统一为 parking_lot 是后续重构选项，非必须。
     pub(crate) transactions:
@@ -95,8 +95,8 @@ impl BitcaskBackend {
 
         // H15/BT2 修复：内存模式也启用后台 GC，避免 region 只增不减导致内存泄漏
         // 复用 open_path 中的 GcWorker 启动逻辑，保证一致行为
-        // BATCH14-🟠-5: 审计报告声称"内存模式不应有 GC"。经源码核验，内存模式启用 GC
-        // 是 H15/BT2 的刻意修复：纯内存 backend 的 region 只增不减（无 compact），
+        // BATCH14-🟠-5 排除备注：内存模式启用 GC 是 H15/BT2 的刻意修复，
+        // 纯内存 backend 的 region 只增不减（无 compact），
         // 长期运行会 OOM。GC 在内存模式下 compact 内存数据结构，开销远小于磁盘 GC。
         // 若测试需要禁用 GC，可设 gc_worker=None，但生产内存模式必须保留。
         let gc_threshold = Arc::new(AtomicUsize::new(DEFAULT_GC_SEALED_THRESHOLD));

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::auth::RoleRegistry;
 use crate::auth::rbac::RbacAuthorizer;
-use crate::config::PksConfig;
+use crate::config::{ConfigApplyReport, ConfigFieldFailure, PksConfig};
 use crate::error::PksResult;
 use crate::plugin::PluginRegistry;
 #[cfg(feature = "ai-native")]
@@ -216,12 +216,27 @@ impl PksDb {
         Ok(config)
     }
 
-    /// 原子切换配置并应用到存储后端。
-    pub fn update_config(&self, config: PksConfig) -> PksResult<()> {
+    /// 增量切换配置并应用到存储后端（plan26 1.2：diff 应用 + 部分失败收集）。
+    ///
+    /// 与启动路径 apply_config（全量 + `?` 早退）不同：
+    /// - 只对相对当前快照变化的字段调用 setter；
+    /// - setter 失败不早退：收集进报告，其余字段继续应用；
+    /// - 失败字段在写入新快照前回退旧值，保证 config() 快照与运行时一致
+    ///   （不再出现"快照说已生效、运行时没生效"的分裂态）。
+    pub fn update_config(&self, config: PksConfig) -> PksResult<ConfigApplyReport> {
         config.validate()?;
-        self.apply_config(&config)?;
+        let old = self.config_holder.load();
+        let report = self.apply_config_diff(old.as_ref(), &config);
+        let mut config = config;
+        revert_failed_fields(&mut config, old.as_ref(), &report.failed);
+        if !report.failed.is_empty() {
+            tracing::warn!(
+                fields = ?report.failed.iter().map(|f| f.field.as_str()).collect::<Vec<_>>(),
+                "部分配置字段应用失败，已回退旧值（详见返回报告）"
+            );
+        }
         self.config_holder.store(config);
-        Ok(())
+        Ok(report)
     }
 
     /// 获取当前配置快照。
@@ -229,7 +244,10 @@ impl PksDb {
         self.config_holder.load()
     }
 
-    /// 将配置应用到存储后端
+    /// 将配置应用到存储后端（启动路径：全量应用 + `?` 早退）
+    ///
+    /// 仅 open_with_config 使用——"配不对就打不开"语义下早退是正确的。
+    /// 运行时热切换走 apply_config_diff（增量 + 失败收集）。
     ///
     /// S1.24 未消费配置清单（待对应 Plan 接入）：
     /// 以下配置段已定义但尚未在运行时消费，会输出 warn 日志提醒用户。
@@ -280,5 +298,123 @@ impl PksDb {
         }
 
         Ok(())
+    }
+
+    /// 增量 diff 应用：只对相对旧快照变化的字段调 setter，失败收集不早退
+    fn apply_config_diff(&self, old: &PksConfig, new: &PksConfig) -> ConfigApplyReport {
+        let mut report = ConfigApplyReport::default();
+        let (b_old, b_new) = (&old.bitcask, &new.bitcask);
+
+        if b_old.region_size_mb != b_new.region_size_mb {
+            record_outcome(
+                &mut report,
+                "bitcask.region_size_mb",
+                self.storage.set_region_size_mb(b_new.region_size_mb),
+            );
+        }
+        if b_old.flush_interval_ms != b_new.flush_interval_ms {
+            record_outcome(
+                &mut report,
+                "bitcask.flush_interval_ms",
+                self.storage.set_flush_interval_ms(b_new.flush_interval_ms),
+            );
+        }
+        if b_old.gc_threshold_regions != b_new.gc_threshold_regions {
+            record_outcome(
+                &mut report,
+                "bitcask.gc_threshold_regions",
+                self.storage.set_gc_threshold(b_new.gc_threshold_regions),
+            );
+        }
+        // 加密是 (开关, provider) 复合 setter：任一变化即整体重设
+        if b_old.enable_encryption != b_new.enable_encryption
+            || b_old.crypto_provider != b_new.crypto_provider
+        {
+            record_outcome(
+                &mut report,
+                "bitcask.enable_encryption",
+                self.storage
+                    .set_encryption(b_new.enable_encryption, &b_new.crypto_provider),
+            );
+        }
+        if b_old.enable_compression != b_new.enable_compression {
+            record_outcome(
+                &mut report,
+                "bitcask.enable_compression",
+                self.storage.set_compression(b_new.enable_compression),
+            );
+        }
+
+        // 已变化但未接线的段。区别于启动路径的"设了就 warn"：热切换只对
+        // 本次实际修改过的段提醒，避免每次 PUT 都重复警告未动过的段。
+        if old.hnsw != new.hnsw {
+            report.unwired_sections.push("hnsw".to_string());
+        }
+        if old.bm25 != new.bm25 {
+            report.unwired_sections.push("bm25".to_string());
+        }
+        if old.semantic_cache != new.semantic_cache {
+            report.unwired_sections.push("semantic_cache".to_string());
+        }
+        if old.learning != new.learning {
+            report.unwired_sections.push("learning".to_string());
+        }
+        if old.security != new.security {
+            report.unwired_sections.push("security".to_string());
+        }
+        if b_old.batch_buffer_kb != b_new.batch_buffer_kb {
+            report.unwired_sections.push("bitcask.batch_buffer_kb".to_string());
+        }
+        if !report.unwired_sections.is_empty() {
+            tracing::warn!(
+                sections = %report.unwired_sections.join(", "),
+                "以下已变更配置段尚未接入运行时，本次修改不会生效（plan26 阶段 2 接线）"
+            );
+        }
+        report
+    }
+}
+
+/// 记录单字段 setter 结果（成功进 applied，失败进 failed 不早退）
+fn record_outcome(report: &mut ConfigApplyReport, field: &str, result: PksResult<()>) {
+    match result {
+        Ok(()) => report.applied.push(field.to_string()),
+        Err(e) => report.failed.push(ConfigFieldFailure {
+            field: field.to_string(),
+            error: e.to_string(),
+        }),
+    }
+}
+
+/// 将失败字段回退为旧值，保证新快照只含实际生效的值（部分失败不分裂）
+///
+/// 测试可达性：集成测试（tests/plan26_config_apply.rs）直接测回退语义。
+/// 真实 setter 无必失败向量，部分失败路径只能靠函数级测试覆盖。
+pub fn revert_failed_fields(
+    new: &mut PksConfig,
+    old: &PksConfig,
+    failed: &[ConfigFieldFailure],
+) {
+    for f in failed {
+        match f.field.as_str() {
+            "bitcask.region_size_mb" => {
+                new.bitcask.region_size_mb = old.bitcask.region_size_mb
+            }
+            "bitcask.flush_interval_ms" => {
+                new.bitcask.flush_interval_ms = old.bitcask.flush_interval_ms
+            }
+            "bitcask.gc_threshold_regions" => {
+                new.bitcask.gc_threshold_regions = old.bitcask.gc_threshold_regions
+            }
+            // 复合 setter：开关与 provider 成对回退
+            "bitcask.enable_encryption" => {
+                new.bitcask.enable_encryption = old.bitcask.enable_encryption;
+                new.bitcask.crypto_provider = old.bitcask.crypto_provider.clone();
+            }
+            "bitcask.enable_compression" => {
+                new.bitcask.enable_compression = old.bitcask.enable_compression
+            }
+            _ => {}
+        }
     }
 }

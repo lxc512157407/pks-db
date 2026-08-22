@@ -18,7 +18,7 @@ impl PaxBlockWriter for Vec<u8> {}
 // ========================================================================
 
 pub(crate) const PAX_MAGIC: &[u8; 4] = b"PAX1";
-pub(crate) const PAX_VERSION: u32 = 1;
+pub(crate) const PAX_VERSION: u32 = 2;
 
 /// PAX 文件头 (32 bytes)
 #[derive(Copy, Clone)]
@@ -38,6 +38,7 @@ pub(crate) const CV_INT64: u8 = 1;
 pub(crate) const CV_FLOAT64: u8 = 2;
 pub(crate) const CV_STRING: u8 = 3;
 pub(crate) const CV_BOOL: u8 = 4;
+pub(crate) const CV_DECIMAL128: u8 = 5;
 
 /// LZ4 列压缩阈值
 const LZ4_COMPRESS_THRESHOLD: usize = 512;
@@ -363,6 +364,10 @@ fn write_cv_to_vec(buf: &mut Vec<u8>, cv: &ColumnValue) {
         ColumnValue::Bool(b) => {
             buf.push(CV_BOOL);
             buf.push(*b as u8);
+        }
+        ColumnValue::Decimal128(v, _) => {
+            buf.push(CV_DECIMAL128);
+            buf.extend_from_slice(&v.to_le_bytes());
         }
         _ => {
             // 新类型暂用 CV_STRING + Debug 格式化（后续 TypedColumn 序列化重写）

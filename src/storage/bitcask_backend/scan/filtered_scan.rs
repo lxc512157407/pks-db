@@ -39,8 +39,7 @@ impl BitcaskBackend {
             return self.scan_impl(table);
         }
 
-        // BATCH14-🟠-3: 审计报告声称 scan_filtered_hashmap_impl 先全 scan 再过滤，效率低。
-        // 经源码核验：当前实现确实调用 scan_impl 获取全量 live rows，再用 filter_rows
+        // BATCH14-🟠-3 处置备注（确认属实）：当前实现确实调用 scan_impl 获取全量 live rows，再用 filter_rows
         // 内存过滤。对 10 万行以上大表，这会产生 10 万+ Row 物化 + sort 开销。
         // 正确路径应是 scan_filtered_binary_impl（for_each_value_direct + raw_field_matches_binary），
         // 避免 Row 物化，直接在密封字节上过滤。hashmap 版本保留的原因是：

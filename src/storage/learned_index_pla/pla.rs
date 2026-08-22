@@ -352,8 +352,7 @@ impl PiecewiseLinearIndex {
 
     /// LAI v2: 预测下一个查询范围（用于预构建索引区域）
     ///
-    /// BATCH6-🟡-2.4 审计（误报）：审计报告声称 predictor 未 skip serialize 导致
-    /// 持久化噪音/膨胀。经源码核验：predictor 字段已有 `#[serde(skip, default = "default_predictor")]`
+    /// BATCH6-🟡-2.4 排除备注：predictor 字段已有 `#[serde(skip, default = "default_predictor")]`
     /// （pla.rs:57），不参与序列化；反序列化时用 default_predictor() 重建空预测器。
     /// 注释已于 BATCH15-🟡-2.2 修复时添加。
     pub fn predict_next_range(&self) -> Option<QueryRange> {

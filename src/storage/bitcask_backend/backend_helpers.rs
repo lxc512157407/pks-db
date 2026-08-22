@@ -3,11 +3,10 @@
 //! 从 backend_impl.rs 拆分而来，集中实现 begin/commit/rollback 的核心逻辑，
 //! trait 实现仅做薄委托，保持 StorageBackend impl 块简洁。
 //!
-//! BATCH14-🟡-3.1: 审计报告声称"大量 unwrap 在非测试代码"。经 grep 全仓库核实：
+//! BATCH14-🟡-3.1 排除备注："大量 unwrap 在非测试代码"经全仓库 grep 复核不成立：
 //! - `secure.rs`、`txn_journal.rs` 测试、`region_prune.rs` 测试中的 unwrap/expect
-//!   均为 #[test] 函数内，属测试代码允许的 panic-on-unexpected。
-//! - 生产路径（backend_helpers/update/scan/open 等）全部使用 `?` 或 `.map_err()`，
-//!   无 unwrap/expect 调用。报告失实，无需修复。
+//!   均在 #[test] 函数内，属测试代码允许的 panic-on-unexpected。
+//! - 生产路径（backend_helpers/update/scan/open 等）全部使用 `?` 或 `.map_err()`，无 unwrap/expect。
 use crate::error::{PksError, PksResult};
 use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::bitcask_backend::serialize::deserialize_row_with_graph;

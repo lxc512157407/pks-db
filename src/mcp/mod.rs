@@ -26,6 +26,10 @@ mod http_dsqp;
 pub mod http_helpers;
 #[cfg(feature = "http-server")]
 mod http_security;
+/// admin_gate（B 类配置热调管理员门，plan26 1.4）re-export：集成测试与
+/// admin handler 经 `pks_db::mcp::admin_gate` 使用。
+#[cfg(feature = "http-server")]
+pub use http_security::{AdminGateDecision, admin_gate, admin_gate_from_header};
 #[cfg(feature = "http-server")]
 pub mod http_session;
 #[cfg(feature = "http-server")]

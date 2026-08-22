@@ -278,7 +278,11 @@ impl DsqpExecutor {
             ColumnValue::U64(u) | ColumnValue::MacAddr(u) => json!(*u),
             ColumnValue::F32(f) => json!(*f as f64),
             ColumnValue::F64(f) => json!(*f),
-            ColumnValue::Decimal128(v) => json!(v.to_string()),
+            // plan28 P0-1：canonical 字符串（"250.00"）。裸 unscaled i128（"25000"）
+            // 会让 columnar_read 结果 JSON 值错 10^scale 倍。scale 由变体自身携带。
+            ColumnValue::Decimal128(v, scale) => json!(
+                crate::storage::pks_backend::decimal::format_decimal_i128(*v, *scale)
+            ),
             ColumnValue::Uuid(v) | ColumnValue::IPv6(v) => json!(format!("{:032x}", v)),
             ColumnValue::Point(lng, lat) => json!([lng, lat]),
             ColumnValue::Rect(xmin, ymin, xmax, ymax) => json!([xmin, ymin, xmax, ymax]),

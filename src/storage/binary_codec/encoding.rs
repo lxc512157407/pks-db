@@ -143,6 +143,14 @@ pub fn encode_value_to_bytes(value: &CompactValue, buf: &mut Vec<u8>) {
             buf.extend_from_slice(&(s.len() as u32).to_le_bytes());
             buf.extend_from_slice(s.as_bytes());
         }
+        // plan28：定点数按 canonical 字符串编码（tag 0x05），解码回 String，
+        // 与 V3 buffer 线格式策略一致
+        CompactValue::Decimal128(v, scale) => {
+            buf.push(0x05);
+            let s = crate::storage::pks_backend::decimal::format_decimal_i128(*v, *scale);
+            buf.extend_from_slice(&(s.len() as u32).to_le_bytes());
+            buf.extend_from_slice(s.as_bytes());
+        }
         CompactValue::Json(j) => encode_json_value(j, buf, 0),
     }
 }

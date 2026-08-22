@@ -120,8 +120,7 @@ impl BitcaskBackend {
         let mut result: Vec<(i64, Vec<u8>)> = Vec::new();
         self.engine
             .for_each_value(table, |value_bytes| {
-                // BATCH14-🟡-3.6: 审计报告声称 open_value_bytes 解密失败会静默跳过该行。
-                // 经源码核验：第 102-103 行 `opened.as_deref().unwrap_or(value_bytes)` 在
+                // BATCH14-🟡-3.6 排除备注：第 102-103 行 `opened.as_deref().unwrap_or(value_bytes)` 在
                 // 解密失败时回退到密文原文。后续格式检查（第 110-113 行）对密文首字节
                 // 不匹配 FORMAT_BINCODE/FORMAT_V2/FORMAT_V3，落入 JSON fallback（第 122 行），
                 // serde_json 解析密文必失败 → 行被静默丢弃。

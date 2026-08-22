@@ -505,6 +505,54 @@ impl AuditLogManager {
         Ok(())
     }
 
+    /// 记录配置变更（fail-open，plan26 1.3）。
+    ///
+    /// 消费方：admin API `PUT /api/config` / `POST /api/config/reload`（handler 层
+    /// 记录——admin 路径不在 PksHook 挂载点覆盖范围，与 F3 访问记录补齐同一
+    /// 归属逻辑）。`changes` 为字段级变更数组 `[{field, old_value, new_value}]`，
+    /// 由 engine 层 diff 生成后序列化传入；整批一条入表而非逐字段一条。
+    /// 协议层只认 JSON，不依赖 engine 配置类型（避免 protocol → engine 反向依赖）。
+    pub fn record_config_change(
+        &self,
+        agent_id: &str,
+        changes: serde_json::Value,
+        result: &str,
+        ip: Option<&str>,
+    ) -> PksResult<()> {
+        let rows = changes.as_array().map(|a| a.len()).unwrap_or(0);
+        let entry = AuditEntry {
+            timestamp: make_timestamp(),
+            agent_id: agent_id.to_string(),
+            operation: "config_update".into(),
+            table: "pks_config".into(),
+            filters: serde_json::json!({ "changes": changes }),
+            result: result.into(),
+            rows_affected: rows as u64,
+            trace_id: None,
+            ip: ip.map(|s| s.to_string()),
+            extend: None,
+            record_type: "config_change".into(),
+            old_value: None,
+            new_value: None,
+            prev_hash: None, // 由 flush_batch 链式计算后填充
+        };
+        match &self.writer_tx {
+            Some(tx) => {
+                let key = self.next_key.fetch_add(1, Ordering::SeqCst);
+                if tx.send(AuditEntryWithKey { key, entry }).is_err() {
+                    tracing::warn!("审计 channel 已关闭，配置变更记录未落表（fail-open）");
+                }
+            }
+            None => {
+                tracing::debug!(
+                    agent = %entry.agent_id,
+                    "审计 manager 未 attach storage，配置变更记录仅日志（降级模式）"
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// 查询审计日志（倒序，最新在前）。
     ///
     /// 从 `__audit_log` 表 scan 全部行，按 key 倒序（key 单调递增 = 写入时序）后

@@ -242,3 +242,7 @@ mod round18_cli_boundary_tests;
 
 #[cfg(test)]
 mod round30_cli_boundary_tests;
+
+#[cfg(test)]
+mod cli_round17_boundary_tests;
+

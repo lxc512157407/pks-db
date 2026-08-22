@@ -1,5 +1,7 @@
 # 贡献指南（Contributing Guidelines）
 
+**简体中文 | [English](CONTRIBUTING.en.md)**
+
 **版本**：v1.0
 **最后更新**：2026-07-16
 **适用范围**：PKS-DB所有贡献者
@@ -330,7 +332,19 @@ Co-Authored-By: <name> <email>
 - [ ] 实现`Display`和`Error` trait
 - [ ] 提供错误上下文（使用`anyhow::Context`或`thiserror`）
 
+**错误消息多语言政策**（详见 [`docs/i18n-design.md`](docs/i18n-design.md)）：
+
+- [ ] **源码串一律英文**：新写用户可见错误消息用英文（英文串即 msgid 唯一键），如 `format!("table not found: {table}")`；中文翻译进 `zh_CN` 目录，不写进源码
+- [ ] **外部库错误保留 source 链**：走 `#[from]` 类型化变体（如 `PksError::Postcard`），禁止 `.to_string()` 拍平
+- [ ] **程序化判断用错误码**：需要按错误类型分支的代码用 `PksError::code()`（如 `PKS-STORAGE-0001`）匹配；**码一经发布不可复用、不可改义**，只可新增
+- [ ] **测试断言改用错误码**：新测试断言错误类型时匹配 `code()` 而非中文消息文本（消息文本可本地化，会漂移）
+
 #### 4. 测试规范（Testing Guidelines）
+
+**测试文件命名**（禁生成式前缀）：
+- [ ] 测试文件用**语义名**描述被测行为，如 `aeris_filter_boundary_tests.rs`、`write_path_h_repro.rs`
+- [ ] **禁止 `bughunt`/`debug`/`diagnostic` 等生成式前缀**——CI 命名门禁（`scripts/check-test-naming.sh` + `scripts/test-naming-baseline.txt` 基线豁免）硬拦新违规；历史遗留文件正在分批恢复回归编译并改名（见 [`docs/plans/plan25.md`](docs/plans/plan25.md) B2-1）
+- [ ] 复现类测试放 `tests/` 集成目录，命名 `<缺陷主题>_repro.rs`；单测留在被测模块内（`#[cfg(test)] mod`）
 
 **测试覆盖率**：
 - [ ] 单元测试覆盖率>90%
@@ -591,138 +605,27 @@ cargo test --package pks-db --test integration
 
 *详细测试规范请参阅 [`TEST_STANDARDS.md`](docs/TEST_STANDARDS.md)*
 
-| 类型 | 位置 | 权限 | 目的 | 命名规范 |
-|------|------|------|------|----------|
-| **单元测试** | `src/` 目录 | 可访问私有接口 | 测试单个模块内部逻辑 | `{module}_tests.rs` |
-| **集成测试** | `tests/` 目录 | 只能访问公共API | 测试多模块协作 | `{feature}_integration.rs` |
-
-### 测试文件组织结构
-
-```
-pks-db/
-├── src/
-│   ├── storage/
-│   │   ├── cache.rs
-│   │   ├── cache_tests.rs          # 单元测试 ✅
-│   │   └── ...
-│   ├── executor/
-│   │   ├── dispatch.rs
-│   │   └── dispatch_tests.rs        # 单元测试 ✅
-│   └── ...
-├── tests/
-│   ├── integration/                # 真正的集成测试
-│   ├── e2e/                       # 端到端测试
-│   └── benchmarks/                # 性能测试
-└── TEST_STANDARDS.md               # 详细测试规范
-```
-
-### 测试编写规范
-
-**AAA三段式测试**（铁律 17）：
-```rust
-#[test]
-fn test_cache_insert_retrieves_value() {
-    // Arrange: 准备测试数据和环境
-    let mut cache = Cache::new(10);
-    let key = "test_key";
-    let value = b"test_value";
-    
-    // Act: 执行被测试的操作
-    cache.insert(key, value);
-    
-    // Assert: 验证结果符合预期
-    assert_eq!(cache.get(key), Some(value));
-}
-```
-
-**Import语句规范**：
-- 单元测试使用：`use crate::module::;`
-- 集成测试使用：`use pks_db::module::;`
-
-### 测试运行命令
-
-```bash
-# 运行所有单元测试
-cargo test --package pks-db --lib
-
-# 运行特定模块测试
-cargo test --package pks-db --lib storage::cache
-
-# 运行所有集成测试
-cargo test --package pks-db --test integration
-```
-
-*详细测试规范请参阅 [`TEST_STANDARDS.md`](docs/TEST_STANDARDS.md)*
-
 ---
 
+## 工程铁律（分散于各专题文档）
 
-## 项目概述
+铁律没有单一总清单，编号分散定义并执行于各专题文档与 CI。贡献时按主题查阅对应文档：
 
-PKS-DB 是纯 Rust 编写的嵌入式数据库，核心特点是零 SQL 开销（DSQP 协议直译执行）、自研 Bitcask + PAX 双引擎、国密 SM2/SM3/SM4/SM9 全栈加密、HNSW 向量检索和 BM25 全文检索。它面向 AI Agent 场景设计，通过 C ABI 支持多语言 FFI 调用。
-
----
-
-## 开发环境搭建
-
-### 1. 工具链
-
-项目使用 **Rust Edition 2024**，要求 **Rust 1.85.0 或更高版本**（Edition 2024 在 1.85 稳定）。工具链由 `rust-toolchain.toml` 锁定为 `stable`（含 `clippy` 和 `rustfmt` 组件）：
-
-```bash
-# 安装 Rust（如果尚未安装）
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-
-# Clone 仓库
-git clone https://github.com/lxc512157407/pks-db.git
-cd pks-db
-
-# rust-toolchain.toml 会自动选择 stable + clippy + rustfmt
-```
-
-### 2. 编译验证
-
-```bash
-cargo check --all-targets          # 全量编译检查
-cargo build --release              # 发布构建
-```
-
-### 3. 可选工具
-
-```bash
-cargo install cargo-audit          # 漏洞扫描
-cargo install cargo-deny           # 许可证/禁用 crate 检查
-cargo install cargo-semver-checks  # API 兼容性检查
-cargo install cargo-fuzz           # Fuzz 测试（需 nightly）
-```
-
-### 4. 本地预检
-
-安装 [just](https://github.com/casey/just) 后，一行命令完成所有预检：
-
-```bash
-just ci    # 等价于 CI 流水线的全部检查
-```
-
-详见 [`justfile`](justfile)。
-
----
-
-## 28 条工程铁律
-
-PKS-DB 遵循 **28 条工程铁律**，完整定义见 [`.trae/rules/project_rules.md`](.trae/rules/project_rules.md)。以下为分组速查摘要，不在此重复全部条款。
-
-### 核心规则速查
-
-| 规则 | 说明 |
-|---
+| 主题 | 铁律（已核实） | 权威文档 |
+|:---|:---|:---|
+| 文件长度 | 铁律 2：单文件 ≤400 行（`scripts/check-file-length.sh`，CI advisory） | [`docs/guides/CODE_REVIEW_INTEGRATION.md`](docs/guides/CODE_REVIEW_INTEGRATION.md) |
+| 审计处置注释 | 铁律 9：每条审计发现必须留处置注释 | [`docs/AUDIT-SOP.md`](docs/AUDIT-SOP.md) |
+| 错误链 | 铁律 19：外部库错误 `#[from]` 保留 source 链，禁 `.to_string()` 拍平 | [`docs/GOVERNANCE.md`](docs/GOVERNANCE.md) |
+| 注释与重复 | 铁律 21（注释充分）/ 铁律 22（无重复代码） | [`docs/guides/CODE_REVIEW_INTEGRATION.md`](docs/guides/CODE_REVIEW_INTEGRATION.md) |
+| 插件命名 | 铁律 25：`category:pks.name` 命名规范 | [`docs/plugin-naming.md`](docs/plugin-naming.md) |
+| 测试断言 | 精确断言 / 断言独立性 | [`docs/TEST_STANDARDS.md`](docs/TEST_STANDARDS.md) |
 
 ## 代码风格要求
 
 ### 文件与函数长度
 
-| 类型 | 限制 | 自动化检查 |
-|---
+- 单文件 ≤400 行（铁律 2，`scripts/check-file-length.sh`，CI advisory 报告模式）
+- 函数保持单一职责，过长时拆分子模块
 
 ## Git 工作流
 
@@ -756,7 +659,7 @@ chore: 升级 dashmap 到 6.0
 
 ```
 1. Fork 仓库
-2. 从 main 创建分支：git checkout -b feat/your-feature
+2. 从 master 创建分支：git checkout -b feat/your-feature
 3. 开发并提交（Conventional Commits 格式）
 4. 本地预检：just ci
 5. 推送分支：git push origin feat/your-feature
@@ -769,31 +672,43 @@ chore: 升级 dashmap 到 6.0
 
 ## 测试要求
 
-### 测试分离（铁律 16）
+### 测试分层与分离
 
-| 测试类型 | 位置 | 条件 |
-|---
+测试按编译档位分层（见上文「构建分层」）：正确性测试默认编译，性能/诊断脚本 `manual-bench` 门控；单元测试（`src/` 内 `#[cfg(test)]`）与集成测试（`tests/`）按[`测试组织标准`](#测试组织标准)执行。详细断言规范见 [`docs/TEST_STANDARDS.md`](docs/TEST_STANDARDS.md)。
 
 ## CI 门禁
 
-PKS-DB CI 流水线由 **4 个 workflow** 组成，覆盖跨平台编译、性能回归、API 稳定性和安全审计。
+PKS-DB CI 流水线由 **12 个 workflow** 组成（`.github/workflows/`），覆盖跨平台编译、质量检查、安全审计、模糊测试、性能回归、API 稳定性和发布：
 
-### Workflow 总览
-
-| Workflow | 文件 | 触发 | 说明 |
-|---
+| Workflow | 说明 |
+|:---|:---|
+| `ci.yml` | 主流水线：跨平台矩阵 + clippy/fmt 阻断 + 质量指标 |
+| `quality.yml` | 代码质量（重复率/测试占比等） |
+| `security-audit.yml` / `codeql-analysis.yml` / `codeql-security.yml` | 漏洞审计 + CodeQL 静态分析 |
+| `fuzz.yml` | cargo-fuzz 10 targets |
+| `benchmark.yml` | 性能回归 |
+| `api-stability.yml` | API 兼容性（semver） |
+| `test-naming-check.yml` | 测试文件命名门禁（禁 bughunt/debug/diagnostic 前缀） |
+| `publish.yml` | 发布流水线 |
+| `changelog-generator.yml` / `dependency-updater.yml` | 自动化维护 |
 
 ## PR 流程
 
-1. **Fork & Branch**：从 `main` 创建 `feat/`、`fix/`、`docs/` 等前缀分支
-2. **开发**：遵循 26 条铁律，写代码前查余量（铁律 15）
+1. **Fork & Branch**：从 `master` 创建 `feat/`、`fix/`、`docs/` 等前缀分支
+2. **开发**：遵循各专题文档铁律（见上文「工程铁律」），写代码前查余量
 3. **本地预检**：`just ci` 全部通过
 4. **创建 PR**：填写 PR 模板自检清单
 5. **CI 全绿**：等待 GitHub Actions 全部通过
 6. **Code Review**：至少一位 reviewer 审核通过
-7. **合并**：Squash merge 到 `main`，分支自动删除
+7. **合并**：Squash merge 到 `master`，分支自动删除
 
-### PR 审查维度（铁律 11）
+### PR 审查维度
 
 - **正确性**：逻辑正确、边界覆盖、错误处理完整
 - **可维护性**：命名清晰、注释充分（铁律 21）、无重复代码（铁律 22）
+- **架构纪律**：横切能力必须做成 PksHook 插件，不得写进主路径（见「插件优先」）
+
+---
+
+**最后更新**：2026-08-21
+**状态**：✅ Active（每季度审查）

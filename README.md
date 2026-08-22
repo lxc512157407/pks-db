@@ -1,5 +1,7 @@
 # PKS-DB: 纯 Rust 多形态数据库
 
+**简体中文 | [English](README.en.md)**
+
 <p align="center">
   <strong>一套内核覆盖五种部署形态：嵌入式 / 传统 C/S / 分布式 / AI 原生 / 云原生</strong>
 </p>

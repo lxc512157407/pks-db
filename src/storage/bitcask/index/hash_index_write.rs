@@ -1,6 +1,6 @@
 //! 分片 seqlock 哈希索引 — 写操作（单条替换、删除）
 //!
-//! BATCH13-🔴-3: 审计报告声称本文件存在 `unwrap()` 无 fallback。经 grep 全仓库核实，
+//! BATCH13-🔴-3 排除备注：本文件写路径无 `unwrap()` 无 fallback 问题。经全仓库 grep 核实，
 //! 当前源码零 `unwrap()` 调用（仅 `hash_index.rs` 有两处 `try_into().unwrap_or([0u8; 8])`，
 //! 属带 fallback 的安全写法）。replace_attempt 的 None 分支返回 `Replaced(snap.offset)` 而非 panic，
 //! handle_overflow_match 的 None 分支向上游返回 `Inserted` 或 `Replaced`。写路径无 panic 风险。

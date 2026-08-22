@@ -204,9 +204,8 @@ pub enum ColumnValue {
     Bytes(Vec<u8>),
     /// 二进制 JSON（JSONB 格式），物理同 Bytes，语义层走 simd-json 解析
     Json(Vec<u8>),
-    /// 128 位定点数（金融级精度），scale 由 Schema 元数据携带
-    /// 注意：i128 不在 SSE/AVX 指令集，比较 / 聚合走标量路径（~10-20 M/s）
-    Decimal128(i128),
+    /// 128 位定点数（scale 由值本身携带）
+    Decimal128(i128, u8),
     // ── 标识符与网络（定长二进制，SIMD 友好）──
     /// UUID（128 位，裸 u128 承载；u64×2 比较，哈希友好）
     Uuid(u128),
@@ -255,7 +254,7 @@ impl ColumnValue {
             ColumnValue::Bool(b) => Some(*b as i64),
             ColumnValue::F32(v) => Some(*v as i64),
             ColumnValue::F64(v) => Some(*v as i64),
-            ColumnValue::Decimal128(v) => {
+            ColumnValue::Decimal128(v, _) => {
                 if *v <= i64::MAX as i128 && *v >= i64::MIN as i128 {
                     Some(*v as i64)
                 } else {
@@ -282,7 +281,10 @@ impl ColumnValue {
         match self {
             ColumnValue::F32(v) => Some(*v as f64),
             ColumnValue::F64(v) => Some(*v),
-            ColumnValue::Decimal128(v) => Some(*v as f64),
+            // Decimal128 感知 scale：裸 unscaled i128 直接转 f64 会放大 10^scale 倍，
+            // zone map 剪枝（may_contain 的 as_numeric 路径）拿它对查询探针比较
+            // 会整块假阴性（"250.00" 探针 250.0 vs unscaled 25000.0 → 误剪）。
+            ColumnValue::Decimal128(v, scale) => Some(*v as f64 / 10_f64.powi(*scale as i32)),
             // 修复：Str 必须直接 parse::<f64>()，不能走 as_i64() → parse::<i64>()
             // 原因：detect_target_type 把 "3.14" 识别为 F64 列后，fill 阶段调用
             // as_f64()，若走 as_i64() 会 parse::<i64>() 失败 → None → unwrap_or(0.0)
@@ -338,7 +340,7 @@ impl ColumnValue {
                 | ColumnValue::Date(_)
                 | ColumnValue::Time(_)
                 | ColumnValue::Timestamp(_)
-                | ColumnValue::Decimal128(_)
+                | ColumnValue::Decimal128(_, _)
         )
     }
 }
@@ -416,8 +418,8 @@ pub enum TypedColumn {
     Bytes(VarLenBuffer),
     /// JSON 列（Arrow Binary 布局，存序列化字节）
     Json(VarLenBuffer),
-    /// 128 位定点数（scale 由 Schema 携带，此处只存裸 i128）
-    Decimal128(Vec<i128>),
+    /// 128 位定点数（scale 由列 schema 携带，此处只存裸 i128）
+    Decimal128(Vec<i128>, u8),
     // ── 标识符与网络（定长二进制）──
     /// UUID（连续 u128，128 位比较可拆为 u64×2）
     Uuid(Vec<u128>),
@@ -456,7 +458,7 @@ impl TypedColumn {
             TypedColumn::Str(v) => v.len(),
             TypedColumn::Bytes(v) => v.len(),
             TypedColumn::Json(v) => v.len(),
-            TypedColumn::Decimal128(v) => v.len(),
+            TypedColumn::Decimal128(v, _) => v.len(),
             TypedColumn::Uuid(v) => v.len(),
             TypedColumn::IPv4(v) => v.len(),
             TypedColumn::IPv6(v) => v.len(),
@@ -513,7 +515,7 @@ impl TypedColumn {
             TypedColumn::Str(v) => v.get_str(row).map(|s| ColumnValue::Str(s.to_string())),
             TypedColumn::Bytes(v) => v.get(row).map(|b| ColumnValue::Bytes(b.to_vec())),
             TypedColumn::Json(v) => v.get(row).map(|b| ColumnValue::Json(b.to_vec())),
-            TypedColumn::Decimal128(v) => v.get(row).copied().map(ColumnValue::Decimal128),
+            TypedColumn::Decimal128(v, scale) => v.get(row).copied().map(|x| ColumnValue::Decimal128(x, *scale)),
             TypedColumn::Uuid(v) => v.get(row).copied().map(ColumnValue::Uuid),
             TypedColumn::IPv4(v) => v.get(row).copied().map(ColumnValue::IPv4),
             TypedColumn::IPv6(v) => v.get(row).copied().map(ColumnValue::IPv6),
@@ -616,7 +618,7 @@ impl TypedColumn {
             TypedColumn::Str(_) => ColumnType::Str,
             TypedColumn::Bytes(_) => ColumnType::Bytes,
             TypedColumn::Json(_) => ColumnType::Json,
-            TypedColumn::Decimal128(_) => ColumnType::Decimal128,
+            TypedColumn::Decimal128(_, _) => ColumnType::Decimal128,
             TypedColumn::Uuid(_) => ColumnType::Uuid,
             TypedColumn::IPv4(_) => ColumnType::IPv4,
             TypedColumn::IPv6(_) => ColumnType::IPv6,
@@ -831,17 +833,25 @@ impl TypedColumn {
     /// from_values 辅助：Decimal128（原值保留，其余强转）。
     fn fill_decimal128(values: &[ColumnValue], null_bitmap: &mut [bool]) -> TypedColumn {
         let mut v = Vec::with_capacity(values.len());
+        // scale 取列内首个 Decimal128 携带的值（typed 列单一 scale 语义；
+        // 混入其他数值类型时无法携带 scale，保持 0）
+        let mut scale: Option<u8> = None;
         for (i, x) in values.iter().enumerate() {
             match x {
                 ColumnValue::Null => {
                     null_bitmap[i] = true;
                     v.push(0);
                 }
-                ColumnValue::Decimal128(d) => v.push(*d),
+                ColumnValue::Decimal128(d, s) => {
+                    v.push(*d);
+                    if scale.is_none() {
+                        scale = Some(*s);
+                    }
+                }
                 _ => v.push(x.as_i64().unwrap_or(0) as i128),
             }
         }
-        TypedColumn::Decimal128(v)
+        TypedColumn::Decimal128(v, scale.unwrap_or(0))
     }
 
     /// from_values 辅助：Bytes（Bytes/Json/Wkb 保留，其余 str→bytes）。
@@ -907,7 +917,7 @@ impl TypedColumn {
                 ColumnValue::Date(x) => v.push_string(x.to_string()),
                 ColumnValue::Time(x) => v.push_string(x.to_string()),
                 ColumnValue::Timestamp(x) => v.push_string(x.to_string()),
-                ColumnValue::Decimal128(x) => v.push_string(x.to_string()),
+                ColumnValue::Decimal128(x, _) => v.push_string(x.to_string()),
                 ColumnValue::Uuid(x) => v.push_string(x.to_string()),
                 ColumnValue::IPv4(x) => v.push_string(x.to_string()),
                 ColumnValue::IPv6(x) => v.push_string(x.to_string()),
@@ -1162,7 +1172,7 @@ fn detect_target_type(values: &[ColumnValue]) -> TargetType {
             ColumnValue::U64(_) => TargetType::U64,
             ColumnValue::F32(_) => TargetType::F32,
             ColumnValue::F64(_) => TargetType::F64,
-            ColumnValue::Decimal128(_) => TargetType::Decimal128,
+            ColumnValue::Decimal128(_, _) => TargetType::Decimal128,
             ColumnValue::Bytes(_) => TargetType::Bytes,
             ColumnValue::Json(_) => TargetType::Json,
             ColumnValue::Str(s) => {
@@ -1349,7 +1359,7 @@ pub fn compare_values(a: &ColumnValue, b: &ColumnValue) -> std::cmp::Ordering {
         (ColumnValue::Str(x), ColumnValue::Str(y)) => x.cmp(y),
         (ColumnValue::Bytes(x), ColumnValue::Bytes(y)) => x.cmp(y),
         (ColumnValue::Json(x), ColumnValue::Json(y)) => x.cmp(y),
-        (ColumnValue::Decimal128(x), ColumnValue::Decimal128(y)) => x.cmp(y),
+        (ColumnValue::Decimal128(x, _), ColumnValue::Decimal128(y, _)) => x.cmp(y),
         // ── 标识符与网络：u128/u32/u64 自然序 ──
         (ColumnValue::Uuid(x), ColumnValue::Uuid(y)) => x.cmp(y),
         (ColumnValue::IPv4(x), ColumnValue::IPv4(y)) => x.cmp(y),
@@ -1392,7 +1402,7 @@ fn type_rank(v: &ColumnValue) -> u8 {
         ColumnValue::U64(_) => 13,
         ColumnValue::F32(_) => 14,
         ColumnValue::F64(_) => 15,
-        ColumnValue::Decimal128(_) => 16,
+        ColumnValue::Decimal128(_, _) => 16,
         ColumnValue::Str(_) => 17,
         ColumnValue::Bytes(_) => 18,
         ColumnValue::Json(_) => 19,
@@ -1428,7 +1438,7 @@ pub fn values_equal(a: &ColumnValue, b: &ColumnValue) -> bool {
         (ColumnValue::Str(x), ColumnValue::Str(y)) => x == y,
         (ColumnValue::Bytes(x), ColumnValue::Bytes(y)) => x == y,
         (ColumnValue::Json(x), ColumnValue::Json(y)) => x == y,
-        (ColumnValue::Decimal128(x), ColumnValue::Decimal128(y)) => x == y,
+        (ColumnValue::Decimal128(x, _), ColumnValue::Decimal128(y, _)) => x == y,
         (ColumnValue::Uuid(x), ColumnValue::Uuid(y)) => x == y,
         (ColumnValue::IPv4(x), ColumnValue::IPv4(y)) => x == y,
         (ColumnValue::IPv6(x), ColumnValue::IPv6(y)) => x == y,

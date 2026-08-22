@@ -26,3 +26,7 @@ pub use region::{
     unpack_record_ptr,
 };
 pub use vlog::{SEPARATION_THRESHOLD, VLogManager, VLogRef};
+
+#[cfg(test)]
+mod bitcask_scan_boundary_tests;
+

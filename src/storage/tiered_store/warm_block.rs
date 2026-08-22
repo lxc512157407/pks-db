@@ -28,7 +28,7 @@ pub(crate) fn estimate_column_size(col: &ColumnBlock) -> usize {
                 ColumnValue::MacAddr(_) => 9,
                 ColumnValue::Point(..) => 17,
                 ColumnValue::Rect(..) => 33,
-                ColumnValue::Decimal128(_) => 17,
+                ColumnValue::Decimal128(_, _) => 17,
                 ColumnValue::I4(_) => 2,
                 ColumnValue::I8(_) | ColumnValue::U8(_) => 2,
                 ColumnValue::I16(_) | ColumnValue::U16(_) => 3,

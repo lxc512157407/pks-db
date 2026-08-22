@@ -523,8 +523,7 @@ impl TxnJournal {
         }
 
         std::fs::rename(&tmp, &self.path)?;
-        // BATCH14-🟡-3.2: 审计报告声称 rename 跨设备会失败。经源码核验：
-        // tmp 和 self.path 在同一目录（self.path.with_extension("wal.tmp")），
+        // BATCH14-🟡-3.2 排除备注：tmp 与 self.path 同目录（self.path.with_extension("wal.tmp")），
         // 同盘 rename 在 Windows/Linux 上均原子成功；跨盘场景极罕见（数据库目录
         // 通常不会跨文件系统）。若 rename 失败，`?` 已向上传播 Err，不会静默丢失。
         // 额外 fallback (copy+remove) 收益极低，保留当前简洁实现。

@@ -6,6 +6,7 @@ use crate::storage::pax_parallel::{
     adaptive_threshold, parallel_scan_blocks, parallel_scan_filtered_blocks,
 };
 use crate::storage::pks_backend::{CompactValue, Row};
+use crate::entity::FieldType;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -293,7 +294,12 @@ impl super::PaxTable {
             let mut columns: Vec<ChunkColumn> = Vec::with_capacity(col_indices.len());
             for &col_idx in &col_indices {
                 if col_idx < block.columns.len() {
-                    columns.push(gather_typed_column(&block.columns[col_idx], &live));
+                    columns.push(gather_typed_column(
+                        &block.columns[col_idx],
+                        &live,
+                        &self.field_types,
+                        col_idx,
+                    ));
                 } else {
                     // 投影列不在本块：全 Null（语义与旧逐值路径一致）
                     columns.push(ChunkColumn::Compact(vec![CompactValue::Null; n]));
@@ -381,6 +387,8 @@ impl super::PaxTable {
 fn gather_typed_column(
     col_block: &crate::storage::columnar_store::ColumnBlock,
     live: &[usize],
+    field_types: &[FieldType],
+    col_idx: usize,
 ) -> crate::storage::pks_backend::ChunkColumn {
     use crate::storage::columnar_store::types::TypedColumn as TC;
     use crate::storage::pks_backend::ChunkColumn;
@@ -395,6 +403,38 @@ fn gather_typed_column(
             col.push(super::pax_blocks::column_get_compact(col_block, o));
         }
         return ChunkColumn::Compact(col);
+    }
+
+    // Decimal 列：直接读 i128 + scale，不走 typed_get_compact 的 I64 降位
+    if col_idx < field_types.len() && matches!(&field_types[col_idx], FieldType::Decimal { .. }) {
+        let scale = match &field_types[col_idx] {
+            FieldType::Decimal { scale, .. } => *scale,
+            _ => 0,
+        };
+        let TC::Decimal128(v, _) = &col_block.data else {
+            // 罕见 backing 非 Decimal128（旧数据或 mixed）→ 逐值回退
+            let mut col = Vec::with_capacity(n);
+            for &o in live {
+                if null_bitmap.get(o).copied().unwrap_or(true) {
+                    col.push(crate::storage::pks_backend::CompactValue::Null);
+                } else {
+                    col.push(super::pax_blocks::typed_get_compact(&col_block.data, o));
+                }
+            }
+            return ChunkColumn::Compact(col);
+        };
+        let mut values = Vec::with_capacity(n);
+        let mut nulls = Vec::with_capacity(n);
+        for &o in live {
+            let is_null = null_bitmap.get(o).copied().unwrap_or(true);
+            nulls.push(is_null);
+            values.push(if is_null { 0 } else { v[o] });
+        }
+        return ChunkColumn::Decimal128 {
+            values,
+            scale,
+            nulls,
+        };
     }
 
     match &col_block.data {
@@ -438,7 +478,7 @@ fn gather_typed_column(
         // ── 罕见 backing：逐值回退（typed_get_compact 语义零偏差；
         //    Decimal128 的 I64 降位映射也保持原样，原生 Decimal 载体是后续工作）──
         data @ (TC::Json(_)
-        | TC::Decimal128(_)
+        | TC::Decimal128(_, _)
         | TC::Uuid(_)
         | TC::IPv4(_)
         | TC::IPv6(_)

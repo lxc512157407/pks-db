@@ -130,6 +130,28 @@ pub(super) fn compact_value_opt_cmp(
             (CompactValue::SmallStr(a), CompactValue::String(b)) => a.as_str().cmp(b.as_str()),
             (CompactValue::String(a), CompactValue::SmallStr(b)) => a.as_str().cmp(b.as_str()),
             (CompactValue::String(a), CompactValue::String(b)) => a.cmp(b),
+            // plan28：定点数数值序（i128 精确，不走 as_f64）。跨 scale 比较先
+            // 归一到较小 scale（rescale 可能溢出返回 None 时回退 as_f64）。
+            (CompactValue::Decimal128(a, sa), CompactValue::Decimal128(b, sb)) => {
+                let target = (*sa).min(*sb);
+                match (
+                    crate::storage::pks_backend::decimal::rescale_i128(*a, *sa, target),
+                    crate::storage::pks_backend::decimal::rescale_i128(*b, *sb, target),
+                ) {
+                    (Some(ra), Some(rb)) => ra.cmp(&rb),
+                    _ => va
+                        .as_f64()
+                        .zip(vb.as_f64())
+                        .and_then(|(x, y)| x.partial_cmp(&y))
+                        .unwrap_or(std::cmp::Ordering::Equal),
+                }
+            }
+            // Decimal vs 数值：as_f64（Decimal 侧 scale 感知）
+            (CompactValue::Decimal128(_, _), _) | (_, CompactValue::Decimal128(_, _)) => va
+                .as_f64()
+                .zip(vb.as_f64())
+                .and_then(|(x, y)| x.partial_cmp(&y))
+                .unwrap_or(std::cmp::Ordering::Equal),
             _ => {
                 let fa = va.as_f64();
                 let fb = vb.as_f64();

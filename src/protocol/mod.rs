@@ -155,3 +155,7 @@ mod protocol_boundary_simple_tests;
 
 #[cfg(test)]
 mod protocol_bug_hunt_minimal;
+
+#[cfg(test)]
+mod protocol_boundary_tests;
+

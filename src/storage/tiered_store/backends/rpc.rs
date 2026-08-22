@@ -104,8 +104,7 @@ pub fn serve_store_block(
     block_idx: usize,
     warm_bytes: &[u8],
 ) -> PksResult<Vec<u8>> {
-    let warm: WarmBlock =
-        postcard::from_bytes(warm_bytes).map_err(|e| PksError::Internal(e.to_string()))?;
+    let warm: WarmBlock = postcard::from_bytes(warm_bytes)?;
     local
         .write_block(table, block_idx, &warm)
         .map_err(PksError::Internal)
@@ -125,7 +124,7 @@ pub fn serve_fetch_block(
         .read_block(table, block_idx, handle)
         .map_err(PksError::Internal)?
     {
-        Some(warm) => postcard::to_allocvec(&warm).map_err(|e| PksError::Internal(e.to_string())),
+        Some(warm) => Ok(postcard::to_allocvec(&warm)?),
         None => Ok(Vec::new()),
     }
 }

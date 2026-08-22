@@ -1,6 +1,6 @@
 //! PAX 持久化：列级读取与反序列化
 
-use super::pax_io::{CV_BOOL, CV_FLOAT64, CV_INT64, CV_NULL, CV_STRING};
+use super::pax_io::{CV_BOOL, CV_DECIMAL128, CV_FLOAT64, CV_INT64, CV_NULL, CV_STRING};
 use crate::storage::column_chunk_secure::open_column_chunk_if_secure;
 use crate::storage::columnar_store::{ColumnBlock, ColumnValue};
 use crate::storage::zone_map::ZoneMap;
@@ -244,6 +244,16 @@ pub fn read_cv_from_slice(data: &[u8]) -> io::Result<(ColumnValue, usize)> {
         CV_BOOL => {
             require_len(data, 1, 1, "PAX bool value truncated")?;
             Ok((ColumnValue::Bool(data[1] != 0), 2))
+        }
+        CV_DECIMAL128 => {
+            // 盘格式只存 16B 裸 i128，不含 scale（schema 是 scale 权威来源；
+            // 读回占位 scale=0，scan/Arrow 层由 FieldType::Decimal 穿透真实 scale）
+            require_len(data, 1, 16, "PAX decimal128 value truncated")?;
+            let v = i128::from_le_bytes([
+                data[1], data[2], data[3], data[4], data[5], data[6], data[7], data[8],
+                data[9], data[10], data[11], data[12], data[13], data[14], data[15], data[16],
+            ]);
+            Ok((ColumnValue::Decimal128(v, 0), 17))
         }
         _ => Ok((ColumnValue::Null, 1)),
     }

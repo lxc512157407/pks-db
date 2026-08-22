@@ -15,42 +15,42 @@ use pks_db::storage::columnar_store::types::{ColumnValue, TypedColumn};
 
 #[test]
 fn roundtrip_i4() {
-    // I4 rank=1 < I64 rank=6，单类型列归一化到 I64（更宽）
+    // 单类型窄整数列保留窄类型（B 方案 typed buffer：I4 nibble 打包）
     let vals = vec![ColumnValue::I4(-8), ColumnValue::I4(0), ColumnValue::I4(7)];
-    assert_roundtrip_widened(&vals);
+    assert_roundtrip(&vals);
 }
 
 #[test]
 fn roundtrip_i8() {
-    // I8 rank=2 < I64 rank=6，归一化到 I64
+    // 单类型 I8 列保留 I8
     let vals = vec![
         ColumnValue::I8(-128),
         ColumnValue::I8(0),
         ColumnValue::I8(127),
     ];
-    assert_roundtrip_widened(&vals);
+    assert_roundtrip(&vals);
 }
 
 #[test]
 fn roundtrip_i16() {
-    // I16 rank=3 < I64 rank=6，归一化到 I64
+    // 单类型 I16 列保留 I16
     let vals = vec![
         ColumnValue::I16(-32768),
         ColumnValue::I16(0),
         ColumnValue::I16(32767),
     ];
-    assert_roundtrip_widened(&vals);
+    assert_roundtrip(&vals);
 }
 
 #[test]
 fn roundtrip_i32() {
-    // I32 rank=4 < I64 rank=6，归一化到 I64
+    // 单类型 I32 列保留 I32
     let vals = vec![
         ColumnValue::I32(i32::MIN),
         ColumnValue::I32(0),
         ColumnValue::I32(i32::MAX),
     ];
-    assert_roundtrip_widened(&vals);
+    assert_roundtrip(&vals);
 }
 
 #[test]
@@ -125,13 +125,13 @@ fn roundtrip_f64() {
 
 #[test]
 fn roundtrip_date() {
-    // Date rank=5 < I64 rank=6，归一化到 I64
+    // 单类型 Date 列保留 Date（语义独立，不并入 I64）
     let vals = vec![
         ColumnValue::Date(i32::MIN),
         ColumnValue::Date(0),
         ColumnValue::Date(i32::MAX),
     ];
-    assert_roundtrip_widened(&vals);
+    assert_roundtrip(&vals);
 }
 
 #[test]
@@ -156,9 +156,9 @@ fn roundtrip_timestamp() {
 
 #[test]
 fn roundtrip_bool() {
-    // Bool rank=0 < I64 rank=6，归一化到 I64（false→0, true→1）
+    // 单类型 Bool 列保留 Bool
     let vals = vec![ColumnValue::Bool(false), ColumnValue::Bool(true)];
-    assert_roundtrip_widened(&vals);
+    assert_roundtrip(&vals);
 }
 
 #[test]
@@ -193,9 +193,9 @@ fn roundtrip_json() {
 #[test]
 fn roundtrip_decimal128() {
     let vals = vec![
-        ColumnValue::Decimal128(0),
-        ColumnValue::Decimal128(-1),
-        ColumnValue::Decimal128(i128::MAX),
+        ColumnValue::Decimal128(0, 2),
+        ColumnValue::Decimal128(-1, 2),
+        ColumnValue::Decimal128(i128::MAX, 2),
     ];
     assert_roundtrip(&vals);
 }
@@ -306,24 +306,6 @@ fn assert_roundtrip(vals: &[ColumnValue]) {
             &got, expected,
             "第 {} 行 roundtrip 失败: got={:?} expected={:?}",
             i, got, expected
-        );
-    }
-}
-
-/// 窄整数 → I64 归一化 roundtrip：值语义保留（通过 as_i64 比较），类型变体提升到 I64
-fn assert_roundtrip_widened(vals: &[ColumnValue]) {
-    let (col, _) = TypedColumn::from_values(vals);
-    assert!(matches!(col, TypedColumn::I64(_)), "窄整数列应归一化到 I64");
-    assert_eq!(col.len(), vals.len());
-    for (i, expected) in vals.iter().enumerate() {
-        let got = col.get(i).expect("get 不应返回 None");
-        assert_eq!(
-            got.as_i64(),
-            expected.as_i64(),
-            "第 {} 行 widened roundtrip 值不一致: got={:?} expected={:?}",
-            i,
-            got,
-            expected
         );
     }
 }
@@ -489,13 +471,13 @@ fn normalize_i32_i64_to_i64() {
 }
 
 #[test]
-fn normalize_i8_i16_i32_to_i64() {
-    // I8+I16+I32 混合，所有 rank < I64(6)，归一化到默认 I64
+fn normalize_i8_i16_i32_to_i32() {
+    // I8+I16+I32 混合：rank 最高者胜（I32=4），收敛到 I32 而非 I64
     let vals = vec![ColumnValue::I8(1), ColumnValue::I16(2), ColumnValue::I32(3)];
     let (col, _) = TypedColumn::from_values(&vals);
     assert!(
-        matches!(col, TypedColumn::I64(_)),
-        "I8+I16+I32 混合应归一化为 I64（默认最宽）"
+        matches!(col, TypedColumn::I32(_)),
+        "I8+I16+I32 混合应收敛到 I32（rank 最高）"
     );
     assert_eq!(col.get(0).unwrap().as_i64(), Some(1));
     assert_eq!(col.get(1).unwrap().as_i64(), Some(2));
@@ -565,12 +547,12 @@ fn normalize_empty_defaults_to_i64() {
 
 #[test]
 fn normalize_i4_packing() {
-    // I4 rank=1 < I64 rank=6，单类型 I4 列归一化到 I64（值语义保留）
+    // 单类型 I4 列保留 I4（nibble 打包），值语义经 get 完整还原
     let vals = vec![ColumnValue::I4(-8), ColumnValue::I4(7), ColumnValue::I4(0)];
     let (col, _) = TypedColumn::from_values(&vals);
     assert!(
-        matches!(col, TypedColumn::I64(_)),
-        "I4 单类型列归一化到 I64"
+        matches!(col, TypedColumn::I4(_)),
+        "I4 单类型列应保留 I4（nibble 打包）"
     );
     assert_eq!(col.len(), 3);
     // 值语义保留
@@ -581,7 +563,7 @@ fn normalize_i4_packing() {
 
 #[test]
 fn normalize_i4_even_packing() {
-    // I4 偶数个值，同样归一化到 I64
+    // I4 偶数个值，同样保留 I4（完整字节无 padding）
     let vals = vec![
         ColumnValue::I4(-8),
         ColumnValue::I4(7),
@@ -589,7 +571,7 @@ fn normalize_i4_even_packing() {
         ColumnValue::I4(3),
     ];
     let (col, _) = TypedColumn::from_values(&vals);
-    assert!(matches!(col, TypedColumn::I64(_)));
+    assert!(matches!(col, TypedColumn::I4(_)));
     assert_eq!(col.len(), 4);
     for (i, v) in vals.iter().enumerate() {
         assert_eq!(col.get(i).unwrap().as_i64(), v.as_i64());

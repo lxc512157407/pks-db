@@ -56,6 +56,16 @@ fn chunk_entity() -> EntityDef {
     }
 }
 
+/// 值归一化：可 parse 为 f64 的字符串按数值比较（Decimal 列行路径存 SQL 原样
+/// "101" vs 列路径 Decimal128 canonical "1.01"——数值等价、Display 形态不同，
+/// plan28 Decimal 原生 i128 后这是预期行为，不是回归）。
+fn normalize_val(s: &str) -> String {
+    match s.parse::<f64>() {
+        Ok(n) => format!("{n:.6}"),
+        Err(_) => s.to_string(),
+    }
+}
+
 /// ColumnarChunk 集合 → key→(列名→值字符串) 映射（对比用；值统一 Display 化）。
 /// 排除 `_pks_uid`：该列由后台 spawn_blocking 异步回填（executor/uid.rs，
 /// 与业务事务原子性无关、不承诺写后立即可见），两条 scan 之间回填进度可能推进，
@@ -74,7 +84,7 @@ fn chunks_to_map(chunks: &[ColumnarChunk]) -> HashMap<i64, HashMap<String, Strin
                     fname.clone(),
                     match v {
                         pks_db::storage::pks_backend::CompactValue::Null => "null".into(),
-                        other => other.to_string(),
+                        other => normalize_val(&other.to_string()),
                     },
                 );
             }
@@ -105,7 +115,7 @@ fn rows_to_map(
                 match v {
                     None => "null".into(),
                     Some(pks_db::storage::pks_backend::CompactValue::Null) => "null".into(),
-                    Some(other) => other.to_string(),
+                    Some(other) => normalize_val(&other.to_string()),
                 },
             );
         }

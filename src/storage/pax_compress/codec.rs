@@ -103,7 +103,7 @@ pub fn serialize_column(column: &ColumnBlock) -> Vec<u8> {
                     write_varchar(&mut buf, &b);
                 }
                 // ── 定点数（16 字节定长）──
-                ColumnValue::Decimal128(v) => {
+                ColumnValue::Decimal128(v, _) => {
                     buf.push(0x13);
                     buf.extend_from_slice(&v.to_le_bytes());
                 }
@@ -256,7 +256,7 @@ pub fn deserialize_column(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
             // ── 定点数（16 字节定长）──
             0x13 => {
                 let arr = read_fixed::<16>(data, &mut pos, "Decimal128")?;
-                values.push(ColumnValue::Decimal128(i128::from_le_bytes(arr)));
+                values.push(ColumnValue::Decimal128(i128::from_le_bytes(arr), 0));
             }
 
             // ── 标识符与网络（定长）──

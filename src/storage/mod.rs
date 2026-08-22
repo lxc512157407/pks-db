@@ -1194,3 +1194,129 @@ mod zset_view_boundary_tests;
 
 #[cfg(test)]
 mod zset_view_invariant_tests;
+
+#[cfg(test)]
+mod adaptive_cache_boundary_tests;
+
+#[cfg(test)]
+mod aeris_filter_boundary_tests;
+
+#[cfg(test)]
+mod aeris_filter_large_i64_precision_tests;
+
+#[cfg(test)]
+mod aggregation_boundary_tests;
+
+#[cfg(test)]
+mod basic_scan_boundary_tests;
+
+#[cfg(test)]
+mod batch_evaluate_filter_skip_tests;
+
+#[cfg(test)]
+mod binary_codec_boundary_tests;
+
+#[cfg(test)]
+mod bloom_aeris_cross_boundary_tests;
+
+#[cfg(test)]
+mod bloom_boundary_tests;
+
+#[cfg(test)]
+mod bloom_precision_boundary_tests;
+
+#[cfg(test)]
+mod columnar_store_boundary_tests;
+
+#[cfg(test)]
+mod cost_model_boundary_tests;
+
+#[cfg(test)]
+mod crdt_boundary_tests;
+
+#[cfg(test)]
+mod crdt_deep_boundary_tests;
+
+#[cfg(test)]
+mod dispatch_boundary_tests;
+
+#[cfg(test)]
+mod ffi_boundary_tests;
+
+#[cfg(test)]
+mod field_query_boundary_tests;
+
+#[cfg(test)]
+mod filter_boundary_tests;
+
+#[cfg(test)]
+mod filtered_scan_boundary_tests;
+
+#[cfg(test)]
+mod fingerprint_boundary_tests;
+
+#[cfg(test)]
+mod graph_ops_boundary_tests;
+
+#[cfg(test)]
+mod graph_sketch_boundary_tests;
+
+#[cfg(test)]
+mod hybrid_search_boundary_tests;
+
+#[cfg(test)]
+mod join_compound_boundary_tests;
+
+#[cfg(test)]
+mod join_helpers_boundary_tests;
+
+#[cfg(test)]
+mod kg_ops_boundary_tests;
+
+#[cfg(test)]
+mod learner_boundary_tests;
+
+#[cfg(test)]
+mod net_guard_boundary_tests;
+
+#[cfg(test)]
+mod net_guard_ipv6_range_ssrf_tests;
+
+#[cfg(test)]
+mod net_guard_ipv6_uflow_tests;
+
+#[cfg(test)]
+mod pax_core_boundary_tests;
+
+#[cfg(test)]
+mod pipeline_condition_invariant_tests;
+
+#[cfg(test)]
+mod pla_boundary_tests;
+
+#[cfg(test)]
+mod quotient_filter_boundary_tests;
+
+#[cfg(test)]
+mod quotient_filter_shift_overflow_tests;
+
+#[cfg(test)]
+mod single_table_boundary_tests;
+
+#[cfg(test)]
+mod text_dedup_boundary_tests;
+
+#[cfg(test)]
+mod ttl_boundary_tests;
+
+#[cfg(test)]
+mod value_compress_boundary_tests;
+
+#[cfg(test)]
+mod watermark_boundary_tests;
+
+#[cfg(test)]
+mod zone_map_round09_boundary_tests;
+
+#[cfg(test)]
+mod zset_view_round16_boundary_tests;

@@ -367,6 +367,10 @@ fn compact_value_to_json(v: &CompactValue) -> serde_json::Value {
         CompactValue::SmallStr(s) => serde_json::Value::String(s.to_string()),
         CompactValue::String(s) => serde_json::Value::String(s.clone()),
         CompactValue::Json(v) => v.clone(),
+        // plan28：跨节点转发按 canonical 字符串（对端按 schema ColKind::Str 解析）
+        CompactValue::Decimal128(v, scale) => serde_json::Value::String(
+            crate::storage::pks_backend::decimal::format_decimal_i128(*v, *scale),
+        ),
     }
 }
 

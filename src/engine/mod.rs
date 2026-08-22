@@ -21,6 +21,7 @@ mod table_handles;
 mod vector_persist;
 
 pub use builder::PksDbBuilder;
+pub use config::revert_failed_fields;
 #[doc(hidden)]
 pub use config_holder::ConfigHolder;
 
@@ -1000,6 +1001,7 @@ pub(crate) fn build_hook_registry(
     audit_manager: &Arc<crate::protocol::audit_log::AuditLogManager>,
     final_storage: &Arc<dyn StorageBackend>,
     role_registry: &Arc<crate::auth::RoleRegistry>,
+    #[cfg(feature = "distributed")]
     cdc_manager: Option<&Arc<crate::distributed::cdc::DistributedCdcManager>>,
 ) -> Option<Arc<crate::hooks::HookRegistry>> {
     // distributed 关闭时适配器模块不编译（adapters.rs 依赖 distributed::types::AckLevel

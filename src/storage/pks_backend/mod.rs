@@ -15,6 +15,7 @@
 //! - utils：工具函数
 
 pub mod compact_value_impl;
+pub mod decimal;
 pub mod serialize;
 pub mod timestamp;
 pub mod transaction;
@@ -64,6 +65,13 @@ pub enum ChunkColumn {
         offsets: Vec<u32>,
         nulls: Vec<bool>,
     },
+    /// Decimal 原生数值列（unscaled i128 + scale）：
+    /// 第 i 值 = values[i] / 10^scale；nulls[i]==true 为 NULL
+    Decimal128 {
+        values: Vec<i128>,
+        scale: u8,
+        nulls: Vec<bool>,
+    },
     /// 逐值回退（Json/Uuid/IPv/Point/Rect backing、行存尾块、待 finalize 块）
     Compact(Vec<CompactValue>),
 }
@@ -77,6 +85,7 @@ impl ChunkColumn {
             ChunkColumn::F64 { values, .. } => values.len(),
             ChunkColumn::Bool { values, .. } => values.len(),
             ChunkColumn::VarStr { offsets, .. } => offsets.len().saturating_sub(1),
+            ChunkColumn::Decimal128 { values, .. } => values.len(),
             ChunkColumn::Compact(v) => v.len(),
         }
     }
@@ -156,6 +165,21 @@ impl ChunkColumn {
                         }
                     }
                     Err(_) => CompactValue::Null,
+                }
+            }
+            ChunkColumn::Decimal128 {
+                values,
+                scale,
+                nulls,
+            } => {
+                if nulls.get(i).copied().unwrap_or(true) {
+                    CompactValue::Null
+                } else {
+                    // 数值变体直出（plan28 DSQP）：过滤/聚合/排序按数值语义消费
+                    CompactValue::Decimal128(
+                        values.get(i).copied().unwrap_or(0),
+                        *scale,
+                    )
                 }
             }
         }

@@ -12,8 +12,8 @@ use super::types::{InferenceRule, Triple, TriplePattern};
 
 use crate::storage::graph_store::VertexId;
 
-/// BATCH15-🟠-1.3: 审计报告声称前向推理最大迭代次数"硬编码"。
-/// 经源码核验：实际已提取为命名常量 `DEFAULT_FORWARD_REASON_MAX_ITERATIONS`（当前=10）。
+/// BATCH15-🟠-1.3 排除备注：前向推理最大迭代次数已提取为命名常量
+/// `DEFAULT_FORWARD_REASON_MAX_ITERATIONS`（当前=10）。
 /// 这是有意设计——编译期安全上限防止无限循环；若需运行时配置，
 /// 将 `forward_reason` 改为接受 `max_iterations` 参数即可，无需硬编码。
 pub const DEFAULT_FORWARD_REASON_MAX_ITERATIONS: usize = 10;

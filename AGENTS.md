@@ -1,6 +1,6 @@
-# AGENTS.md — PKS-DB 项目规范（ZCode 自动加载）
+# AGENTS.md — PKS-DB 项目规范（AI 协作与贡献者规范）
 
-> 本文件是 ZCode 在本项目的指令文件，每次会话自动加载。所有 agent 必须遵守。
+> 本文件是项目级 AI 协作规范（AGENTS.md 标准），供 ZCode 等 agent 与人类贡献者共同遵守。
 > 架构详情见 [`docs/architecture.md`](docs/architecture.md)；审核标准见 [`docs/AUDIT-SOP.md`](docs/AUDIT-SOP.md)。
 
 ## 项目一句话
@@ -67,19 +67,11 @@ PKS-DB 是纯 Rust 多形态数据库（嵌入式 / 传统 C/S / 分布式 / AI 
 
 关键：访问记录在认证**之前**（还没验证就记）；WAL 只记被接受的写；审计记值变更（合规证据）。崩溃恢复结论只认 WAL+fsync。
 
-## 工作纪律（硬约束）
-
-- **禁 git reset/checkout/restore/硬 stash**：只 Edit 叠加改动。冲突直接说。build 绿 ≠ 无语义冲突。不要碰别人的 WIP 文件。
-- **先验证再断言**：声称"已实现/已修"前必须 grep 源码核验（`file:line`+精确符号名，警惕同名陷阱）。引用行号前重新锚定（行号会漂移）。高风险结论亲自读，勿轻信子代理。
-- **编译验证门**：改完跑 `cargo check --lib`（需把 `.cargo/config.toml` 的 linker 临时指向 VS18 Insiders，验证后还原回 VS2022 Community 路径——该路径实际不存在，仅占位）。
-- **同函数陷阱**：`batch_sign`/`audit`/`scan` 等同名函数多个，逐个核对；死代码冒充修复（如独立的 `audit_log_persist.rs`）+ 注释撒谎是真实发生过的坑。
-- **先读项目文档再动手**：用户提示 ≠ 结论；先梳理位置再写代码。
-
 ## 技术栈关键事实（避免重复踩坑）
 
 - **存储引擎是 PaxBackend**（PAX 列存），bitcask 是 PaxBackend 的 L0 热区行缓冲（不是独立 KV 引擎）。
 - **WAL 唯一在分布式入口**（`GroupCommitWal`，默认 1ms 窗口可配）；引擎层无 WAL（`pax_wal` 已删）。
 - **攒批窗口默认 1ms**（不是 30~50ms，那是臆想）。
 - **SM9 两认证面不可混**：用户会话（`sm9_auth_middleware`，跳过每请求配对）vs 节点 Raft（`node_auth`，每消息配对，默认关）。
-- lib-test 路径有 ~11 个 pre-existing 错误（全在 `src/protocol/` 测试字面量缺字段 + 同事 WIP），非新引入；lib 本身 `cargo check` 零错误是验证标准。
 - 权限闸门最终位置 = `RemoteShardBackend::leader_dml` 开头（WAL/Raft 之前）。
+- 错误消息多语言政策见 [`docs/i18n-design.md`](docs/i18n-design.md)（错误码 + 英文源码 + zh_CN 目录）。

@@ -97,6 +97,11 @@ pub enum CompactValue {
     SmallStr(SmallStr),
     String(String),
     Json(Value),
+    /// 定点数（unscaled i128 + scale）。plan28 DSQP 补齐：
+    /// 由 scan 物化路径（`typed_get_compact` / `ChunkColumn::get_compact`）产出，
+    /// 供过滤/聚合/排序按数值语义消费；buffer 落盘与 gRPC 序列化统一编码为
+    /// canonical 字符串（"250.00"），线格式与 Str 完全一致。
+    Decimal128(i128, u8),
 }
 
 impl CompactValue {
@@ -112,6 +117,8 @@ impl CompactValue {
             CompactValue::SmallStr(s) => 5 + s.as_str().len(),
             CompactValue::String(s) => 5 + s.len(),
             CompactValue::Json(v) => 5 + v.to_string().len(), // 上界估计
+            // 线格式 = canonical 字符串；上界：符号 1 + 整数位 ≤39 + 小数点 1 + scale 位
+            CompactValue::Decimal128(_, scale) => 5 + 1 + 40 + *scale as usize,
         }
     }
 }
@@ -127,6 +134,9 @@ impl std::fmt::Debug for CompactValue {
             CompactValue::SmallStr(v) => f.debug_tuple("SmallStr").field(v).finish(),
             CompactValue::String(v) => f.debug_tuple("String").field(v).finish(),
             CompactValue::Json(v) => write!(f, "Json({})", v),
+            CompactValue::Decimal128(v, s) => {
+                f.debug_tuple("Decimal128").field(v).field(s).finish()
+            }
         }
     }
 }
@@ -142,6 +152,11 @@ impl std::fmt::Display for CompactValue {
             CompactValue::SmallStr(v) => f.write_str(v.as_str()),
             CompactValue::String(v) => f.write_str(v),
             CompactValue::Json(v) => write!(f, "{}", v),
+            CompactValue::Decimal128(v, scale) => write!(
+                f,
+                "{}",
+                crate::storage::pks_backend::decimal::format_decimal_i128(*v, *scale)
+            ),
         }
     }
 }
@@ -161,6 +176,11 @@ impl CompactValue {
             CompactValue::SmallStr(s) => Value::String(s.as_str().to_string()),
             CompactValue::String(s) => Value::String(s.clone()),
             CompactValue::Json(v) => v.clone(),
+            // canonical 字符串而非 JSON number：i128 超 f64 尾数会丢精度，
+            // 且尾零（"250.00"）承载 scale 语义，序列化为 number 会丢失
+            CompactValue::Decimal128(v, scale) => Value::String(
+                crate::storage::pks_backend::decimal::format_decimal_i128(*v, *scale),
+            ),
         }
     }
 
@@ -171,6 +191,11 @@ impl CompactValue {
             CompactValue::I64(v) => Some(*v as f64),
             CompactValue::U64(v) => Some(*v as f64),
             CompactValue::F64(v) => Some(*v),
+            // scale 感知：裸 unscaled i128 直接转 f64 会放大 10^scale 倍，
+            // Gt/Lt/Between 过滤与 SUM/MAX/MIN 聚合会比较错 10^scale 倍的数
+            CompactValue::Decimal128(v, scale) => {
+                Some(*v as f64 / 10_f64.powi(*scale as i32))
+            }
             _ => None,
         }
     }
@@ -257,6 +282,19 @@ impl CompactValue {
             (CompactValue::SmallStr(a), Value::String(b)) => a.as_str() == b.as_str(),
             (CompactValue::String(a), Value::String(b)) => a == b,
             (CompactValue::Json(a), b) => a == b,
+            // 数值等价：查询探针可能是 number（250）也可能是 canonical 字符串
+            // （"250.00"），两种都按数值比较（与 SQL 语义一致：250 = 250.00）
+            (CompactValue::Decimal128(v, scale), other) => {
+                let real = *v as f64 / 10_f64.powi(*scale as i32);
+                match other {
+                    Value::Number(n) => n.as_f64().is_some_and(|f| f == real),
+                    Value::String(s) => crate::storage::pks_backend::decimal::parse_decimal_to_i128(
+                        s, *scale,
+                    )
+                    .is_some_and(|parsed| parsed == *v),
+                    _ => false,
+                }
+            }
             _ => false,
         }
     }

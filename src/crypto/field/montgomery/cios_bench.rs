@@ -12,11 +12,10 @@
     target_env = "msvc"
 ))]
 mod tests {
-    use super::*;
+    use super::super::cios_bmi2::montgomery_mul_cios_bmi2_adx;
+    use super::super::cios_core;
+    use super::super::cios_core::cios_block_msvc;
     use crate::crypto::big_int::U256;
-    use crate::crypto::field::montgomery::cios_block_msvc;
-    use crate::crypto::field::montgomery::cios_bmi2::montgomery_mul_cios_bmi2_adx;
-    use crate::crypto::field::montgomery::cios_core;
     use std::time::Instant;
 
     const SM9_P_WORDS: [u64; 4] = [
@@ -25,7 +24,6 @@ mod tests {
         0xD603AB4FF58EC745,
         0xB640000002A3A6F1,
     ];
-    const SM9_N0_INV: u64 = 0x9E66_8405_628D_5EAD;
 
     #[test]
     fn cios_baseline_vs_blocked_release() {
@@ -54,8 +52,10 @@ mod tests {
 
         // 正确性验证
         let r1 = cios_core::montgomery_mul_cios_rust_baseline(&a, &b, &p);
+        // n0' 必须与 cios_core 同源计算（曾手抄错常量导致 blocked asm 对不上 baseline）
+        let n0_inv = cios_core::montgomery_n0_inv(&p);
         let (x, head) = unsafe {
-            cios_block_msvc::montgomery_mul_cios_msvc_blocked_unchecked(&a, &b, &p, SM9_N0_INV)
+            cios_block_msvc::montgomery_mul_cios_msvc_blocked_unchecked(&a, &b, &p, n0_inv)
         };
         let r2 = cios_core::subtract_p_with_head(x, head, &p);
         assert_eq!(r1.words, r2.words, "CIOS baseline vs blocked 结果不一致");
@@ -71,11 +71,11 @@ mod tests {
         }
         let dur_base = t1.elapsed();
 
-        // Blocked asm：直接调底层，用 SM9_N0_INV 常量，公平对比
+        // Blocked asm：直接调底层，n0_inv 循环外算好，公平对比
         let t2 = Instant::now();
         for _ in 0..iters {
             let (x2, h2) = unsafe {
-                cios_block_msvc::montgomery_mul_cios_msvc_blocked_unchecked(&a, &b, &p, SM9_N0_INV)
+                cios_block_msvc::montgomery_mul_cios_msvc_blocked_unchecked(&a, &b, &p, n0_inv)
             };
             acc = cios_core::subtract_p_with_head(x2, h2, &p);
             std::hint::black_box(&acc);

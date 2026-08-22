@@ -8,6 +8,8 @@
 #[cfg(feature = "crypto-gm")]
 use super::provider_utils::{sm4_gcm_decrypt_blob, sm4_gcm_encrypt_blob};
 use super::types::{EncryptedBlob, SIG_SM2};
+#[cfg(not(feature = "crypto-gm"))]
+use crate::error::PksError;
 use crate::error::PksResult;
 
 /// 国密 Provider 能力抽象。

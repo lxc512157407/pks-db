@@ -163,6 +163,14 @@ fn encode_v3_value(val: &CompactValue, data: &mut Vec<u8>) {
             data.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
             data.extend_from_slice(bytes);
         }
+        // plan28：定点数 buffer 线格式 = canonical 字符串字节（与 SmallStr 同构，
+        // ColKind::Str 解码回字符串），不带 16B 裸 i128——保住 V3 兼容
+        CompactValue::Decimal128(v, scale) => {
+            let s = crate::storage::pks_backend::decimal::format_decimal_i128(*v, *scale);
+            let bytes = s.as_bytes();
+            data.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+            data.extend_from_slice(bytes);
+        }
         CompactValue::Null => {}
     }
 }

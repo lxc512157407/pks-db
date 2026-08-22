@@ -1087,7 +1087,7 @@ pub fn value_distinct_key(v: &ColumnValue) -> u64 {
             }
             h
         }
-        ColumnValue::Decimal128(x) => (18u64 << 56) ^ (*x as u64),
+        ColumnValue::Decimal128(x, _) => (18u64 << 56) ^ (*x as u64),
         ColumnValue::Uuid(x) => (19u64 << 56) ^ (*x as u64),
         ColumnValue::IPv4(x) => (20u64 << 56) | (*x as u64),
         ColumnValue::IPv6(x) => (21u64 << 56) ^ (*x as u64),

@@ -18,6 +18,9 @@ pub(super) type GroupedRows<'a> = HashMap<Vec<(String, Value)>, Vec<&'a HashMap<
 trait Aggregatable {
     /// 返回指定字段的 f64 数值；字段缺失或非数值时返回 None。
     fn numeric_field(&self, field: &str) -> Option<f64>;
+    /// plan28：返回指定字段的定点数精确值（unscaled i128 + scale）。
+    /// 仅 Decimal128 列返回 Some；其它数值列返回 None（走 f64 通道）。
+    fn decimal_field(&self, field: &str) -> Option<(i128, u8)>;
     fn json_field(&self, field: &str) -> Option<Value>;
 }
 
@@ -25,6 +28,14 @@ impl Aggregatable for Row {
     #[inline]
     fn numeric_field(&self, field: &str) -> Option<f64> {
         self.get(field).and_then(|v| v.as_f64())
+    }
+
+    #[inline]
+    fn decimal_field(&self, field: &str) -> Option<(i128, u8)> {
+        match self.get(field) {
+            Some(crate::storage::pks_backend::CompactValue::Decimal128(v, s)) => Some((*v, *s)),
+            _ => None,
+        }
     }
 
     #[inline]
@@ -37,6 +48,13 @@ impl Aggregatable for HashMap<String, Value> {
     #[inline]
     fn numeric_field(&self, field: &str) -> Option<f64> {
         self.get(field).and_then(|v| v.as_f64())
+    }
+
+    #[inline]
+    fn decimal_field(&self, field: &str) -> Option<(i128, u8)> {
+        // JOIN 行的 Value 边界不区分定点数（serde_json 无 i128），恒走 f64 通道
+        let _ = field;
+        None
     }
 
     #[inline]
@@ -65,47 +83,211 @@ fn compute_agg_value_generic<R: Aggregatable + ?Sized>(
             json!(distinct.len() as u64)
         }
         AggregateFunction::Sum => {
-            let values: Vec<f64> = group_rows
-                .iter()
-                .filter_map(|r| r.numeric_field(f))
-                .collect();
-            if values.is_empty() {
-                json!(Value::Null)
+            // plan28：定点数走 i128 精确累加（f64 尾数 52bit 会在 DECIMAL(18+,s)
+            // SUM 时静默丢整数位）。任一行是 Decimal128 即 i128 通道；溢出/缩放
+            // 失败退回 f64 通道（精度边界与声明一致）。
+            let has_decimal = group_rows.iter().any(|r| r.decimal_field(f).is_some());
+            let mut acc: Option<(i128, u8)> = None;
+            let mut overflow = false;
+            if has_decimal {
+                for r in group_rows {
+                    let Some((v, s)) = r.decimal_field(f) else {
+                        continue;
+                    };
+                    match acc {
+                        None => acc = Some((v, s)),
+                        Some((a, a_scale)) => {
+                            let target = a_scale.max(s);
+                            match (
+                                crate::storage::pks_backend::decimal::rescale_i128(
+                                    a, a_scale, target,
+                                ),
+                                crate::storage::pks_backend::decimal::rescale_i128(v, s, target),
+                            ) {
+                                (Some(ra), Some(rv)) => match ra.checked_add(rv) {
+                                    Some(sum) => acc = Some((sum, target)),
+                                    None => {
+                                        overflow = true;
+                                        break;
+                                    }
+                                },
+                                _ => {
+                                    overflow = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if let (false, Some((sum, scale))) = (overflow, acc) {
+                json!(crate::storage::pks_backend::decimal::format_decimal_i128(
+                    sum, scale
+                ))
             } else {
-                json!(values.iter().sum::<f64>())
+                let values: Vec<f64> = group_rows
+                    .iter()
+                    .filter_map(|r| r.numeric_field(f))
+                    .collect();
+                if values.is_empty() {
+                    json!(Value::Null)
+                } else {
+                    json!(values.iter().sum::<f64>())
+                }
             }
         }
         AggregateFunction::Avg => {
-            let values: Vec<f64> = group_rows
-                .iter()
-                .filter_map(|r| r.numeric_field(f))
-                .collect();
-            if values.is_empty() {
-                json!(Value::Null)
+            // plan28：定点数 i128 累加 + scale+4 位精度除法（f64 通道保留为回退）
+            let has_decimal = group_rows.iter().any(|r| r.decimal_field(f).is_some());
+            let mut acc: Option<(i128, u8)> = None;
+            let mut count: usize = 0;
+            let mut overflow = false;
+            if has_decimal {
+                for r in group_rows {
+                    let Some((v, s)) = r.decimal_field(f) else {
+                        continue;
+                    };
+                    count += 1;
+                    match acc {
+                        None => acc = Some((v, s)),
+                        Some((a, a_scale)) => {
+                            let target = a_scale.max(s);
+                            match (
+                                crate::storage::pks_backend::decimal::rescale_i128(
+                                    a, a_scale, target,
+                                ),
+                                crate::storage::pks_backend::decimal::rescale_i128(v, s, target),
+                            ) {
+                                (Some(ra), Some(rv)) => match ra.checked_add(rv) {
+                                    Some(sum) => acc = Some((sum, target)),
+                                    None => {
+                                        overflow = true;
+                                        break;
+                                    }
+                                },
+                                _ => {
+                                    overflow = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if let (false, Some((sum, scale)), false) = (overflow, acc, count == 0) {
+                // 商保留 scale+4 位：如 7.5/2 @ scale 2 → 3.7500
+                let out_scale = (scale + 4).min(37) as u32;
+                let up = crate::storage::pks_backend::decimal::rescale_i128(sum, scale, out_scale as u8)
+                    .unwrap_or(sum);
+                let avg = up / count as i128;
+                json!(crate::storage::pks_backend::decimal::format_decimal_i128(
+                    avg,
+                    out_scale as u8
+                ))
             } else {
-                json!(values.iter().sum::<f64>() / values.len() as f64)
+                let values: Vec<f64> = group_rows
+                    .iter()
+                    .filter_map(|r| r.numeric_field(f))
+                    .collect();
+                if values.is_empty() {
+                    json!(Value::Null)
+                } else {
+                    json!(values.iter().sum::<f64>() / values.len() as f64)
+                }
             }
         }
         AggregateFunction::Max => {
-            let max = group_rows
+            // plan28：定点数数值序（i128 归一 scale 后精确比较）
+            if let Some(mx) = group_rows
                 .iter()
-                .filter_map(|r| r.numeric_field(f))
-                .fold(f64::NEG_INFINITY, f64::max);
-            if max == f64::NEG_INFINITY {
-                json!(Value::Null)
+                .filter_map(|r| r.decimal_field(f))
+                .reduce(|a, b| max_decimal(a, b))
+            {
+                json!(crate::storage::pks_backend::decimal::format_decimal_i128(
+                    mx.0, mx.1
+                ))
             } else {
-                json!(max)
+                let max = group_rows
+                    .iter()
+                    .filter_map(|r| r.numeric_field(f))
+                    .fold(f64::NEG_INFINITY, f64::max);
+                if max == f64::NEG_INFINITY {
+                    json!(Value::Null)
+                } else {
+                    json!(max)
+                }
             }
         }
         AggregateFunction::Min => {
-            let min = group_rows
+            // plan28：定点数数值序（i128 归一 scale 后精确比较）
+            if let Some(mn) = group_rows
                 .iter()
-                .filter_map(|r| r.numeric_field(f))
-                .fold(f64::INFINITY, f64::min);
-            if min == f64::INFINITY {
-                json!(Value::Null)
+                .filter_map(|r| r.decimal_field(f))
+                .reduce(|a, b| min_decimal(a, b))
+            {
+                json!(crate::storage::pks_backend::decimal::format_decimal_i128(
+                    mn.0, mn.1
+                ))
             } else {
-                json!(min)
+                let min = group_rows
+                    .iter()
+                    .filter_map(|r| r.numeric_field(f))
+                    .fold(f64::INFINITY, f64::min);
+                if min == f64::INFINITY {
+                    json!(Value::Null)
+                } else {
+                    json!(min)
+                }
+            }
+        }
+    }
+}
+
+/// 跨 scale 定点数取大（rescale 失败回退 f64 比较）
+fn max_decimal(a: (i128, u8), b: (i128, u8)) -> (i128, u8) {
+    let target = a.1.min(b.1);
+    match (
+        crate::storage::pks_backend::decimal::rescale_i128(a.0, a.1, target),
+        crate::storage::pks_backend::decimal::rescale_i128(b.0, b.1, target),
+    ) {
+        (Some(ra), Some(rb)) => {
+            if ra >= rb {
+                a
+            } else {
+                b
+            }
+        }
+        _ => {
+            let (fa, fb) = (a.0 as f64 / 10_f64.powi(a.1 as i32), b.0 as f64 / 10_f64.powi(b.1 as i32));
+            if fa >= fb {
+                a
+            } else {
+                b
+            }
+        }
+    }
+}
+
+/// 跨 scale 定点数取小（与 max_decimal 对称）
+fn min_decimal(a: (i128, u8), b: (i128, u8)) -> (i128, u8) {
+    let target = a.1.min(b.1);
+    match (
+        crate::storage::pks_backend::decimal::rescale_i128(a.0, a.1, target),
+        crate::storage::pks_backend::decimal::rescale_i128(b.0, b.1, target),
+    ) {
+        (Some(ra), Some(rb)) => {
+            if ra <= rb {
+                a
+            } else {
+                b
+            }
+        }
+        _ => {
+            let (fa, fb) = (a.0 as f64 / 10_f64.powi(a.1 as i32), b.0 as f64 / 10_f64.powi(b.1 as i32));
+            if fa <= fb {
+                a
+            } else {
+                b
             }
         }
     }

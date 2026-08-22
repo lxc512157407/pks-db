@@ -19,9 +19,11 @@ mod cios_bmi2;
     target_arch = "x86_64",
     target_env = "msvc"
 ))]
+#[path = "cios_bench.rs"]
 mod cios_bench;
 
 pub use cios_core::{
     from_montgomery, montgomery_mul_cios, montgomery_mul_cios_asm_experiment,
-    montgomery_mul_cios_blocked_experiment, montgomery_sqr_cios, to_montgomery,
+    montgomery_mul_cios_blocked_experiment, montgomery_mul_cios_rust_baseline, montgomery_sqr_cios,
+    to_montgomery,
 };

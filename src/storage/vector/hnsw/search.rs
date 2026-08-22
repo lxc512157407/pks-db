@@ -216,8 +216,7 @@ impl HnswIndex {
             .max(self.config.ef_search)
             .max(k);
         let mut candidates = self.search_layer(query, curr_ep, ef, 0);
-        // BATCH16-🟡-7: 审计报告声称 ef 扩展循环可能无限。
-        // 经源码核验：实际使用 `for _ in 0..2` 固定 2 次迭代，非 while 循环。
+        // BATCH16-🟡-7 排除备注：实际使用 `for _ in 0..2` 固定 2 次迭代，非 while 循环。
         // 配合 `ef >= self.nodes.len().max(k)` 终止条件，循环有界且安全。
         for _ in 0..2 {
             let matched = candidates

@@ -8,6 +8,6 @@ pub mod fp2;
 pub mod fp6;
 
 pub use fp::FpMont;
+pub use fp12::{Fp12Mont, LineEvalMont};
 pub use fp2::Fp2Mont;
 pub use fp6::Fp6Mont;
-pub use fp12::{Fp12Mont, LineEvalMont};

@@ -141,11 +141,13 @@ pub(crate) fn typed_get_compact(data: &TypedColumn, row: usize) -> CompactValue 
                 .unwrap_or_else(|_| str_to_compact(String::from_utf8_lossy(b).as_ref())),
             None => CompactValue::Null,
         },
-        // 定点数 → I64（损失高位，一般够用）
-        TypedColumn::Decimal128(v) => v
+        // 定点数 → Decimal128(i128, scale)。plan28 DSQP 补齐：
+        // 行路径 scan 物化为数值变体，eval_filter_op/聚合/排序按数值语义消费；
+        // buffer 落盘（encode_v3_value）与 gRPC（compact_value_to_json）统一编码为
+        // canonical 字符串（"1.01"），与改造前 Str 列线格式一致。
+        TypedColumn::Decimal128(v, scale) => v
             .get(row)
-            .map(|&x| CompactValue::I64(x as i64))
-            .unwrap_or(CompactValue::Null),
+            .map_or(CompactValue::Null, |&x| CompactValue::Decimal128(x, *scale)),
         // 标识符 / 网络 → String
         TypedColumn::Uuid(v) => v
             .get(row)

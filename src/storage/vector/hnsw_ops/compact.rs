@@ -13,8 +13,7 @@ impl HnswIndex {
     /// # 返回
     /// - 碎片化率（compact 前的空槽位比例）
     ///
-    /// BATCH16-🟡-5: 审计报告声称 compact 会丢失 PQ 码本和压缩邻居缓存。
-    /// 经源码核验：`compact` 仅清空 `nodes/id_map/free_list` 等结构，
+    /// BATCH16-🟡-5 排除备注：`compact` 仅清空 `nodes/id_map/free_list` 等结构，
     /// 但 `pq_codebooks`、`config.pq_m` 均保留。
     /// 重建时 `insert` 会调用 `encode_pq` 重新编码每个节点的 PQ 码，
     /// 因此 PQ 压缩状态在 compact 后保持不变。

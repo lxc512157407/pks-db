@@ -624,6 +624,10 @@ fn compact_value_to_json(
         CompactValue::F64(n) => Some(serde_json::json!(n)),
         CompactValue::SmallStr(s) => Some(serde_json::json!(s.as_str())),
         CompactValue::String(s) => Some(serde_json::json!(s)),
+        // plan28：canonical 字符串（Display 语义），unscaled 裸值会错 10^scale 倍
+        CompactValue::Decimal128(v, scale) => Some(serde_json::json!(
+            crate::storage::pks_backend::decimal::format_decimal_i128(*v, *scale)
+        )),
         _ => None,
     }
 }

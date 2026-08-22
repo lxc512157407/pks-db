@@ -720,6 +720,448 @@ required-features = ["manual-bench"]
 name = "scan_timing_diagnosis"
 required-features = ["manual-bench", "sql-full"]
 
+# ===== plan25 B2-1：audit_archive 恢复回归编译（87 个集成式测试）=====
+# 背景：Sprint E 曾把 bughunt/debug 测试整体移出构建（零编译路径），
+# 用户拍板"恢复回归"（测试白生成=无法回归）。本批将 tests/audit_archive/
+# 下 87 个 use pks_db:: 集成式测试经 [[test]] 显式注册恢复编译。
+# 门控选择 manual-bench（照 20 个既有先例）：这些是历史深挖/性能边界类
+# 测试，重量级；默认 cargo test 仍只编常规集，CI 需要时按需开启。
+# 恢复后如需纳入默认集，逐个降门再议。文件改名去 bughunt 前缀另批处理。
+[[test]]
+name = "atomic_inc_concurrency_bug_tests"
+path = "tests/audit_archive/atomic_inc_concurrency_bug_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "backend_impl_wal_bug_tests"
+path = "tests/audit_archive/backend_impl_wal_bug_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bitcask_critical_bug_verification_tests"
+path = "tests/audit_archive/bitcask_critical_bug_verification_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bitcask_debug_test"
+path = "tests/audit_archive/bitcask_debug_test.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bug2_bug6_tests"
+path = "tests/audit_archive/bug2_bug6_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt02_learned_index_zone_tests"
+path = "tests/audit_archive/bughunt02_learned_index_zone_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt02_zone_map_learned_index_tests"
+path = "tests/audit_archive/bughunt02_zone_map_learned_index_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt10_turbo_quant_id_compression_tests"
+path = "tests/audit_archive/bughunt10_turbo_quant_id_compression_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt10_validate_boundary_tests"
+path = "tests/audit_archive/bughunt10_validate_boundary_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt11_hybrid_optimizer_camal_tests"
+path = "tests/audit_archive/bughunt11_hybrid_optimizer_camal_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt12_litune_quake_tests"
+path = "tests/audit_archive/bughunt12_litune_quake_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt13_distance_sq_gptuner_tests"
+path = "tests/audit_archive/bughunt13_distance_sq_gptuner_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt15_pax_columnar_graphstream_tests"
+path = "tests/audit_archive/bughunt15_pax_columnar_graphstream_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt16_bm25_tokenizer_approx_tests"
+path = "tests/audit_archive/bughunt16_bm25_tokenizer_approx_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt17_pla_filter_tests"
+path = "tests/audit_archive/bughunt17_pla_filter_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt18_materialized_view_aggregate_tests"
+path = "tests/audit_archive/bughunt18_materialized_view_aggregate_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt19_pax_table_boundary_tests"
+path = "tests/audit_archive/bughunt19_pax_table_boundary_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt19_pax_write_boundary_tests"
+path = "tests/audit_archive/bughunt19_pax_write_boundary_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt19_sq_bitpack_codec_tests"
+path = "tests/audit_archive/bughunt19_sq_bitpack_codec_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt19_state_boundary_tests"
+path = "tests/audit_archive/bughunt19_state_boundary_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt19_transaction_boundary_tests"
+path = "tests/audit_archive/bughunt19_transaction_boundary_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt20_delete_boundary_tests"
+path = "tests/audit_archive/bughunt20_delete_boundary_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt20_insert_boundary_tests"
+path = "tests/audit_archive/bughunt20_insert_boundary_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt20_integrity_types_boundary_tests"
+path = "tests/audit_archive/bughunt20_integrity_types_boundary_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt20_ivfpq_crackivf_altindex_tests"
+path = "tests/audit_archive/bughunt20_ivfpq_crackivf_altindex_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt20_select_boundary_tests"
+path = "tests/audit_archive/bughunt20_select_boundary_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt21_admin_boundary_tests"
+path = "tests/audit_archive/bughunt21_admin_boundary_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt21_backup_ops_boundary_tests"
+path = "tests/audit_archive/bughunt21_backup_ops_boundary_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt21_call_boundary_tests"
+path = "tests/audit_archive/bughunt21_call_boundary_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt21_fusion_transql_boundary_tests"
+path = "tests/audit_archive/bughunt21_fusion_transql_boundary_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt21_graph_rag_boundary_tests"
+path = "tests/audit_archive/bughunt21_graph_rag_boundary_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt21_transaction_boundary_tests"
+path = "tests/audit_archive/bughunt21_transaction_boundary_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt21_update_boundary_tests"
+path = "tests/audit_archive/bughunt21_update_boundary_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt21_vector_search_boundary_tests"
+path = "tests/audit_archive/bughunt21_vector_search_boundary_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt_batch_evaluate_filter_skip"
+path = "tests/audit_archive/bughunt_batch_evaluate_filter_skip.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt_delete_hash_collision_tests"
+path = "tests/audit_archive/bughunt_delete_hash_collision_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt_net_guard_ipv6_uflow"
+path = "tests/audit_archive/bughunt_net_guard_ipv6_uflow.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt_r3_boundary_tests"
+path = "tests/audit_archive/bughunt_r3_boundary_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt_r4_boundary_tests"
+path = "tests/audit_archive/bughunt_r4_boundary_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt_r8_boundary_tests"
+path = "tests/audit_archive/bughunt_r8_boundary_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt_r9_boundary_tests"
+path = "tests/audit_archive/bughunt_r9_boundary_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bughunt_round2_boundary_tests"
+path = "tests/audit_archive/bughunt_round2_boundary_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "bug_verification_tests"
+path = "tests/audit_archive/bug_verification_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "cache_bug_verification_tests"
+path = "tests/audit_archive/cache_bug_verification_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "cache_deep_bug_hunt"
+path = "tests/audit_archive/cache_deep_bug_hunt.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "create_table_idempotency_bug_tests"
+path = "tests/audit_archive/create_table_idempotency_bug_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "crypto_ec_ct_bug_hunt"
+path = "tests/audit_archive/crypto_ec_ct_bug_hunt.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "crypto_field_bug_hunt"
+path = "tests/audit_archive/crypto_field_bug_hunt.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "debug_actuate_errors"
+path = "tests/audit_archive/debug_actuate_errors.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "debug_failures"
+path = "tests/audit_archive/debug_failures.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "debug_filter"
+path = "tests/audit_archive/debug_filter.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "debug_graph_weight"
+path = "tests/audit_archive/debug_graph_weight.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "debug_inc_test"
+path = "tests/audit_archive/debug_inc_test.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "debug_nan_fix"
+path = "tests/audit_archive/debug_nan_fix.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "debug_vector_test"
+path = "tests/audit_archive/debug_vector_test.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "deep_bug_hunt_attack_tests"
+path = "tests/audit_archive/deep_bug_hunt_attack_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "drop_table_bug_tests"
+path = "tests/audit_archive/drop_table_bug_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "entity_protocol_bug_hunt"
+path = "tests/audit_archive/entity_protocol_bug_hunt.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "field_type_validation_bug_tests"
+path = "tests/audit_archive/field_type_validation_bug_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "filter_semantics_bug_tests"
+path = "tests/audit_archive/filter_semantics_bug_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "float_precision_debug"
+path = "tests/audit_archive/float_precision_debug.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "h1_debug_test"
+path = "tests/audit_archive/h1_debug_test.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "inc_type_pollution_bug_tests"
+path = "tests/audit_archive/inc_type_pollution_bug_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "index_bug_hunting_tests"
+path = "tests/audit_archive/index_bug_hunting_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "isolated_bug_verification_tests"
+path = "tests/audit_archive/isolated_bug_verification_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "mutation_bug_fix_regression_tests"
+path = "tests/audit_archive/mutation_bug_fix_regression_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "numeric_boundary_bug_tests"
+path = "tests/audit_archive/numeric_boundary_bug_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "projection_distinct_bug_tests"
+path = "tests/audit_archive/projection_distinct_bug_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "query_boundary_bug_tests"
+path = "tests/audit_archive/query_boundary_bug_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "round16_debug_null_deser"
+path = "tests/audit_archive/round16_debug_null_deser.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "round16_pipeline_condition_debug"
+path = "tests/audit_archive/round16_pipeline_condition_debug.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "round25_boundary_bug_verification_tests"
+path = "tests/audit_archive/round25_boundary_bug_verification_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "round31_bug_hunting_deep_tests"
+path = "tests/audit_archive/round31_bug_hunting_deep_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "round39_deep_bug_hunt"
+path = "tests/audit_archive/round39_deep_bug_hunt.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "round40_aggressive_bug_hunt"
+path = "tests/audit_archive/round40_aggressive_bug_hunt.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "round43_aggressive_bug_hunt"
+path = "tests/audit_archive/round43_aggressive_bug_hunt.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "round44_deep_bug_hunt"
+path = "tests/audit_archive/round44_deep_bug_hunt.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "round45_mcp_aggressive_bug_hunt"
+path = "tests/audit_archive/round45_mcp_aggressive_bug_hunt.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "round46_cli_aggressive_bug_hunt"
+path = "tests/audit_archive/round46_cli_aggressive_bug_hunt.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "round47_storage_aggressive_bug_hunt"
+path = "tests/audit_archive/round47_storage_aggressive_bug_hunt.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "sm2_gpu_debug"
+path = "tests/audit_archive/sm2_gpu_debug.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "tools_transact_bug_hunting_tests"
+path = "tests/audit_archive/tools_transact_bug_hunting_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "transaction_rollback_bug_tests"
+path = "tests/audit_archive/transaction_rollback_bug_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "transaction_update_bug_hunting_tests"
+path = "tests/audit_archive/transaction_update_bug_hunting_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "ultra_deep_bug_verification_tests"
+path = "tests/audit_archive/ultra_deep_bug_verification_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "update_pk_bug_tests"
+path = "tests/audit_archive/update_pk_bug_tests.rs"
+required-features = ["manual-bench"]
+
+[[test]]
+name = "zz_debug_h1"
+path = "tests/audit_archive/zz_debug_h1.rs"
+required-features = ["manual-bench"]
+
 [profile.release]
 opt-level = 3
 lto = true

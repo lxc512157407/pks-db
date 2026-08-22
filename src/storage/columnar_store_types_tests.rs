@@ -358,7 +358,7 @@ fn column_value_serde_roundtrip_28_variants() {
         ColumnValue::Bytes(vec![0xDE, 0xAD, 0xBE, 0xEF]),
         ColumnValue::Json(vec![b'{', b'}']),
         // ── 128 位（serde_json 可序列化但精度受限，此处仅测小值）──
-        ColumnValue::Decimal128(12345),
+        ColumnValue::Decimal128(12345, 2),
         ColumnValue::Uuid(0x1234_5678_9ABC_DEF0),
         ColumnValue::IPv6(0x2001_0DB8_0000_0001),
         // ── 标识符与网络 ──
@@ -508,11 +508,11 @@ fn typed_column_roundtrip_25_variants() {
         T::Json(_),
         [V::Json(vec![b'{', b'}'])]
     );
-    // Decimal128
+    // Decimal128（列级单一 scale：同列 scale 必须一致才能 roundtrip）
     check!(
-        vec![V::Decimal128(i128::MAX / 2), V::Decimal128(-12345)],
-        T::Decimal128(_),
-        [V::Decimal128(i128::MAX / 2), V::Decimal128(-12345)]
+        vec![V::Decimal128(i128::MAX / 2, 2), V::Decimal128(-12345, 2)],
+        T::Decimal128(_, _),
+        [V::Decimal128(i128::MAX / 2, 2), V::Decimal128(-12345, 2)]
     );
     // 标识符与网络
     check!(
@@ -695,8 +695,8 @@ fn boundary_empty_variable_length_values() {
 #[test]
 fn boundary_128bit_extremes() {
     let cases = vec![
-        ("Decimal128_MIN", ColumnValue::Decimal128(i128::MIN)),
-        ("Decimal128_MAX", ColumnValue::Decimal128(i128::MAX)),
+        ("Decimal128_MIN", ColumnValue::Decimal128(i128::MIN, 0)),
+        ("Decimal128_MAX", ColumnValue::Decimal128(i128::MAX, 0)),
         ("Uuid_ZERO", ColumnValue::Uuid(0u128)),
         ("Uuid_MAX", ColumnValue::Uuid(u128::MAX)),
         ("IPv6_ZERO", ColumnValue::IPv6(0u128)),

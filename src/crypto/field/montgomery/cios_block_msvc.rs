@@ -23,7 +23,7 @@ use crate::crypto::big_int::U256;
 #[cfg(all(target_arch = "x86_64", target_env = "msvc"))]
 #[target_feature(enable = "bmi2")]
 #[allow(dead_code)]
-pub(super) unsafe fn add_mul_vvw_4_at_msvc_asm_unchecked(
+pub(crate) unsafe fn add_mul_vvw_4_at_msvc_asm_unchecked(
     t: &mut [u64; 8],
     offset: usize,
     x: &[u64; 4],
@@ -126,7 +126,7 @@ fn add64_with_carry(a: u64, b: u64, carry: u64) -> (u64, u64) {
 /// 返回 (`[t4..t7]`, head_carry)，供 `subtract_p_with_head` 收尾。
 #[cfg(all(target_arch = "x86_64", target_env = "msvc"))]
 #[allow(dead_code)]
-pub(super) unsafe fn montgomery_mul_cios_msvc_blocked_unchecked(
+pub(crate) unsafe fn montgomery_mul_cios_msvc_blocked_unchecked(
     a: &U256,
     b: &U256,
     p: &U256,

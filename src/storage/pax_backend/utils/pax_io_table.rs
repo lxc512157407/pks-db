@@ -115,7 +115,7 @@ fn validate_header(data: &[u8], pos: &mut usize) -> io::Result<()> {
             "Invalid PAX magic",
         ));
     }
-    if header.version != PAX_VERSION {
+    if header.version != PAX_VERSION && !(header.version == 1 && PAX_VERSION == 2) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "Unsupported PAX version",

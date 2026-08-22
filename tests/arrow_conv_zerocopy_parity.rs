@@ -267,3 +267,57 @@ fn into_chunk_single_row_and_schema_field_order() {
         "输出列序须按 fields 而非 chunk"
     );
 }
+
+#[test]
+fn into_chunk_parity_decimal128_native_and_rescale() {
+    use datafusion::arrow::array::Array;
+    use datafusion::arrow::datatypes::DataType;
+    use datafusion::arrow::util::display::array_value_to_string;
+    // plan28：原生 ChunkColumn::Decimal128 对拍。
+    // d1：chunk scale 与 schema 一致 → 零拷贝 Buffer 直进路径；
+    // d2：chunk scale 3 vs schema scale 2 → 逐值 rescale 路径（25.000 → 25.00）。
+    let fields = fields_of(&[
+        ("d1", FieldType::Decimal { precision: 15, scale: 2 }),
+        ("d2", FieldType::Decimal { precision: 15, scale: 2 }),
+    ]);
+    let chunk = ColumnarChunk {
+        keys: vec![1, 2, 3],
+        field_names: vec!["d1".into(), "d2".into()],
+        columns: vec![
+            ChunkColumn::Decimal128 {
+                // 25000@2 → "250.00"；-1@2 → "-0.01"；第三行 null
+                values: vec![25000, -1, 7],
+                scale: 2,
+                nulls: vec![false, false, true],
+            },
+            ChunkColumn::Decimal128 {
+                // 25000@3 → rescale 2500@2 → "25.00"；12345@3 → 1234@2 → "12.34"（截断）
+                values: vec![25000, 12345, 0],
+                scale: 3,
+                nulls: vec![false, false, false],
+            },
+        ],
+    };
+    let borrowed = columnar_chunk_to_record_batch(&chunk, &fields).unwrap();
+    let owned = columnar_chunk_into_record_batch(chunk, &fields).unwrap();
+    assert_batches_equal(&borrowed, &owned);
+    // 绝对值断言（防两路径一起错）：Arrow 侧须是原生 Decimal128(15,2)，非字符串回退
+    for batch in [&borrowed, &owned] {
+        assert!(
+            matches!(batch.column(0).data_type(), DataType::Decimal128(15, 2)),
+            "d1 须为原生 Decimal128(15,2)，实际 {:?}",
+            batch.column(0).data_type()
+        );
+        assert!(matches!(
+            batch.column(1).data_type(),
+            DataType::Decimal128(15, 2)
+        ));
+    }
+    let c0 = owned.column(0);
+    assert_eq!(array_value_to_string(c0, 0).unwrap(), "250.00");
+    assert_eq!(array_value_to_string(c0, 1).unwrap(), "-0.01");
+    assert!(c0.is_null(2));
+    let c1 = owned.column(1);
+    assert_eq!(array_value_to_string(c1, 0).unwrap(), "25.00");
+    assert_eq!(array_value_to_string(c1, 1).unwrap(), "12.34");
+}

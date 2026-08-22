@@ -188,14 +188,15 @@ fn may_contain_string_value() {
         ColumnValue::Str("zebra".to_string()),
     );
 
-    // 字符串类型使用保守策略，总是返回true（实际实现中非float类型返回true）
+    // 字符串使用字典序区间剪枝（2026-08 字符串 zone-map 剪枝修复）：
+    // 区间内 → true；区间外（"aardvark" < "apple"）→ false（正确剪枝，非保守 true）
     assert!(
         map.may_contain(&ColumnValue::Str("banana".to_string())),
-        "字符串类型应保守返回true"
+        "区间内字符串应返回true"
     );
     assert!(
-        map.may_contain(&ColumnValue::Str("aardvark".to_string())),
-        "字符串类型应保守返回true"
+        !map.may_contain(&ColumnValue::Str("aardvark".to_string())),
+        "区间外字符串应正确剪枝返回false"
     );
 }
 

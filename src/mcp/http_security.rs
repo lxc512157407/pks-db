@@ -111,6 +111,58 @@ pub fn check_auth<B>(req: &Request<B>, api_key: &Option<String>) -> bool {
     provided.ct_eq(expected).into()
 }
 
+/// B 类（安全类）配置热调的管理员门决策（plan26 1.4）。
+///
+/// 凭证体系：`PKS_SERVER_API_KEY`（普通 API Key，持有者 ≡ super_admin）之外
+/// 新增 `PKS_SERVER_ADMIN_API_KEY`（管理员凭证，经 `X-Admin-Key` 头呈现）。
+///
+/// 策略（对齐 check_auth 的 dev/prod 语义，prod 方向 fail-closed）：
+/// - admin key 已配置 → 必须携带匹配的 `X-Admin-Key`（常量时间比较）
+/// - admin key 未配置但普通 API key 已配置（生产形态）→ 拒绝 B 类热调：
+///   避免单把 API Key 同时解锁普通操作与安全类变更
+/// - 两者都未配置（本地开发）→ 放行（调用方负责 warn 提示）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdminGateDecision {
+    /// 管理员凭证匹配，放行
+    Allow,
+    /// 双 key 未配置的开发模式放行（调用方应 warn）
+    DevAllowed,
+    /// 拒绝（含原因，直接透传给客户端）
+    Deny(&'static str),
+}
+
+/// 判定 B 类操作是否放行。
+pub fn admin_gate<B>(req: &Request<B>) -> AdminGateDecision {
+    let provided = req
+        .headers()
+        .get("x-admin-key")
+        .and_then(|v| v.to_str().ok());
+    admin_gate_from_header(provided)
+}
+
+/// admin_gate 的核心判定（不依赖 Request 类型，供集成测试直接验证三态逻辑）。
+pub fn admin_gate_from_header(provided: Option<&str>) -> AdminGateDecision {
+    let expected = match std::env::var("PKS_SERVER_ADMIN_API_KEY") {
+        Ok(k) => k,
+        Err(_) => {
+            return if std::env::var("PKS_SERVER_API_KEY").is_ok() {
+                AdminGateDecision::Deny(
+                    "B-class (security) config changes require PKS_SERVER_ADMIN_API_KEY \
+                     to be configured and an X-Admin-Key header (fail-closed)",
+                )
+            } else {
+                AdminGateDecision::DevAllowed
+            };
+        }
+    };
+    let provided = provided.unwrap_or("");
+    if provided.as_bytes().ct_eq(expected.as_bytes()).into() {
+        AdminGateDecision::Allow
+    } else {
+        AdminGateDecision::Deny("X-Admin-Key missing or mismatched")
+    }
+}
+
 /// 请求的认证方式分类（供 SM9 / API Key 双轨分发用）。
 ///
 /// `classify_auth` 只看 Authorization scheme 决定走哪条路径，**不做验签**——

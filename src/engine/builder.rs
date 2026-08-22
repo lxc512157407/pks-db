@@ -483,6 +483,7 @@ impl PksDbBuilder {
                 &audit_manager,
                 &local_storage,
                 &role_registry,
+                #[cfg(feature = "distributed")]
                 self.cdc_manager.as_ref(),
             )
         } else {

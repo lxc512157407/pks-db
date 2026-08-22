@@ -24,7 +24,7 @@ use crate::crypto::big_int::U256;
 // 实验测量，不作为 `Fp::mul()` 默认路径（见 `montgomery_mul_cios`）。
 #[cfg(all(feature = "manual-bench", target_arch = "x86_64", target_env = "msvc"))]
 #[path = "cios_block_msvc.rs"]
-mod cios_block_msvc;
+pub(crate) mod cios_block_msvc;
 
 // ═══════════════════════════════════════════════════════════════
 // 模逆辅助

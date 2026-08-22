@@ -64,7 +64,7 @@ fn gen_column(col_type: usize, n: usize, seed: i64) -> Vec<ColumnValue> {
             15 => ColumnValue::Str(format!("str_{:x}", h & 0xFFFF)), // Str
             16 => ColumnValue::Bytes(h.to_le_bytes().to_vec()), // Bytes
             17 => ColumnValue::Json(format!(r#"{{"k":{}}}"#, h).into_bytes()), // Json
-            18 => ColumnValue::Decimal128(h as i128),     // Decimal128
+            18 => ColumnValue::Decimal128(h as i128, 4), // Decimal128
             19 => ColumnValue::Uuid((h as u128) | ((h as u128) << 64)), // Uuid
             20 => ColumnValue::IPv4(h as u32),            // IPv4
             21 => ColumnValue::IPv6((h as u128) | ((h as u128) << 64)), // IPv6

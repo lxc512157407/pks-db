@@ -1932,7 +1932,7 @@ pub async fn handle_task_progress_sse(
                     ("error", payload, true)
                 }
             };
-            let frame = crate::mcp::http_sse::format_sse_event(event_type, &payload.to_string());
+            let frame = crate::mcp::http_helpers::format_sse_event(event_type, &payload.to_string());
             use futures::sink::SinkExt;
             if tx.send(Ok(Frame::data(Bytes::from(frame)))).await.is_err() {
                 // 客户端断开连接（receiver dropped）→ 退出轮询

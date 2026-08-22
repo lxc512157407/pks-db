@@ -17,6 +17,7 @@ use crate::storage::columnar_store::BLOCK_SIZE;
 use crate::storage::columnar_store::types::{ColumnValue, TypedColumn, VarLenBuffer};
 use crate::storage::columnar_store::zone_map::ZoneMap;
 use crate::storage::pax_parallel::adaptive_threshold;
+use crate::storage::pks_backend::decimal::parse_decimal_to_i128;
 use crate::storage::pks_backend::CompactValue;
 use rayon::prelude::*;
 use serde_json::Value;
@@ -119,7 +120,20 @@ fn build_value_column(
         ColKind::I64 => build_i64_value_column(rows, col_idx, null_bitmap),
         ColKind::F64 => build_f64_value_column(rows, col_idx, null_bitmap),
         ColKind::Bool => build_bool_value_column(rows, col_idx, null_bitmap),
-        ColKind::Str => build_str_value_column(rows, col_idx, field_name, bloom, null_bitmap),
+        ColKind::Str => {
+            // Decimal 列特殊处理：parse 一次存 i128（不走 Str 文本管道）
+            if col_idx < field_types.len()
+                && matches!(&field_types[col_idx], FieldType::Decimal { .. })
+            {
+                let scale = match &field_types[col_idx] {
+                    FieldType::Decimal { scale, .. } => *scale,
+                    _ => 0,
+                };
+                build_decimal_value_column(rows, col_idx, scale, null_bitmap)
+            } else {
+                build_str_value_column(rows, col_idx, field_name, bloom, null_bitmap)
+            }
+        }
     }
 }
 
@@ -227,6 +241,37 @@ fn build_str_value_column(
         }
     }
     TypedColumn::Str(buf)
+}
+
+/// Decimal 列：从 Vec<Value> 解析一次存 i128（schema 驱动，零推断）。
+fn build_decimal_value_column(
+    rows: &[(i64, Vec<Value>)],
+    col_idx: usize,
+    scale: u8,
+    null_bitmap: &mut [bool],
+) -> TypedColumn {
+    let mut buf = Vec::with_capacity(rows.len());
+    for (i, (_, values)) in rows.iter().enumerate() {
+        // 统一取文本形态 parse（Number 不走 as_f64 保精度）；
+        // 脏值（parse 失败）置 null 位而非静默 0.00（与 Arrow 出口语义一致）
+        let text: Option<std::borrow::Cow<'_, str>> = match values.get(col_idx) {
+            Some(Value::String(s)) => Some(std::borrow::Cow::Borrowed(s.as_str())),
+            Some(v @ (Value::Number(_) | Value::Bool(_))) => {
+                Some(std::borrow::Cow::Owned(v.to_string()))
+            }
+            _ => None, // Null / 缺列 / Array / Object 等非数值形态
+        };
+        match text.and_then(|t| {
+            crate::storage::pks_backend::decimal::parse_decimal_to_i128(&t, scale)
+        }) {
+            Some(raw) => buf.push(raw),
+            None => {
+                null_bitmap[i] = true;
+                buf.push(0);
+            }
+        }
+    }
+    TypedColumn::Decimal128(buf, scale)
 }
 
 // ========================================================================
@@ -427,14 +472,34 @@ impl super::PaxTable {
             // B2: schema 保证 col_idx 合法，用 get_unchecked 跳过 bounds check
             let mut null_count = 0usize;
             let (data, zone_min, zone_max) = match kind {
-                ColKind::Str => Self::build_gen_col_str(
-                    rows,
-                    col_idx,
-                    field_name,
-                    &mut bloom,
-                    &mut null_bitmap,
-                    &mut null_count,
-                ),
+                ColKind::Str => {
+                    // Decimal 列特殊处理：parse 一次存 i128 + 数值 zone map
+                    if has_schema
+                        && col_idx < field_types.len()
+                        && matches!(&field_types[col_idx], FieldType::Decimal { .. })
+                    {
+                        let scale = match &field_types[col_idx] {
+                            FieldType::Decimal { scale, .. } => *scale,
+                            _ => 0,
+                        };
+                        Self::build_gen_col_decimal(
+                            rows,
+                            col_idx,
+                            scale,
+                            &mut null_bitmap,
+                            &mut null_count,
+                        )
+                    } else {
+                        Self::build_gen_col_str(
+                            rows,
+                            col_idx,
+                            field_name,
+                            &mut bloom,
+                            &mut null_bitmap,
+                            &mut null_count,
+                        )
+                    }
+                }
                 ColKind::F64 => {
                     Self::build_gen_col_f64(rows, col_idx, &mut null_bitmap, &mut null_count, n)
                 }
@@ -468,6 +533,52 @@ impl super::PaxTable {
             .sum();
         block.estimated_size = col_size + block.keys.len() * 8 + block.deleted.len();
         block
+    }
+
+    /// build_block_generic 辅助：Decimal 列构建（parse 一次存 i128 + 数值 zone map + bloom canonical）。
+    fn build_gen_col_decimal<C: AsRef<[CompactValue]>>(
+        rows: &[(i64, C)],
+        col_idx: usize,
+        scale: u8,
+        null_bitmap: &mut [bool],
+        null_count: &mut usize,
+    ) -> (TypedColumn, ColumnValue, ColumnValue) {
+        use crate::storage::pks_backend::decimal::parse_decimal_to_i128;
+        let n = rows.len();
+        let mut buf = Vec::with_capacity(n);
+        let mut min_v: Option<i128> = None;
+        let mut max_v: Option<i128> = None;
+        for (i, (_, cvs)) in rows.iter().enumerate() {
+            let slice = cvs.as_ref();
+            let cv = if col_idx < slice.len() {
+                unsafe { slice.get_unchecked(col_idx) }
+            } else {
+                &CompactValue::Null
+            };
+            // 各变体统一取文本形态再 parse（Number 不走 as_f64，保精度）；
+            // 脏值（parse 失败）置 null 位而非静默 0.00（与 Arrow 出口语义一致）
+            let text: Option<std::borrow::Cow<'_, str>> = match cv {
+                CompactValue::Null => None,
+                CompactValue::String(s) => Some(std::borrow::Cow::Borrowed(s.as_str())),
+                CompactValue::SmallStr(s) => Some(std::borrow::Cow::Borrowed(s.as_str())),
+                other => Some(std::borrow::Cow::Owned(other.to_string())),
+            };
+            match text.and_then(|t| parse_decimal_to_i128(&t, scale)) {
+                Some(raw) => {
+                    buf.push(raw);
+                    min_v = min_v.map(|m| m.min(raw)).or(Some(raw));
+                    max_v = max_v.map(|m| m.max(raw)).or(Some(raw));
+                }
+                None => {
+                    null_bitmap[i] = true;
+                    *null_count += 1;
+                    buf.push(0);
+                }
+            }
+        }
+        let zone_min = min_v.map_or(ColumnValue::Null, |v| ColumnValue::Decimal128(v, scale));
+        let zone_max = max_v.map_or(ColumnValue::Null, |v| ColumnValue::Decimal128(v, scale));
+        (TypedColumn::Decimal128(buf, scale), zone_min, zone_max)
     }
 
     /// build_block_generic 辅助：Str 列构建（全类型 to_string + bloom fuse；无 zone_map）。
@@ -523,6 +634,11 @@ impl super::PaxTable {
                 }
                 CompactValue::Bool(b) => {
                     let s = b.to_string();
+                    buf.push(s.as_bytes());
+                }
+                // plan28：schemaless/Str 列收到定点数 → canonical 字符串落 Str
+                CompactValue::Decimal128(v, scale) => {
+                    let s = crate::storage::pks_backend::decimal::format_decimal_i128(*v, *scale);
                     buf.push(s.as_bytes());
                 }
             }
@@ -933,6 +1049,7 @@ impl super::PaxTable {
         block.keys = rows.iter().map(|(k, _)| *k).collect();
         block.deleted = vec![false; num_rows];
         let mut bloom = FieldBloomFilters::new();
+        let has_schema = !field_types.is_empty();
 
         let col_kinds = Self::compute_col_kinds(num_cols, field_types);
         let max_fields = num_cols.min(64);
@@ -1005,7 +1122,49 @@ impl super::PaxTable {
                 &mut accs[col_idx],
                 ColAcc::I64(Vec::new(), i64::MAX, i64::MIN),
             );
-            Self::finalize_column(col, acc, &mut bloom, field_name, num_rows);
+
+            // Decimal 列后处理：ColAcc::Str 里的字符串 parse 一次 → TypedColumn::Decimal128 + 数值 zone map
+            if has_schema
+                && col_idx < field_types.len()
+                && matches!(&field_types[col_idx], FieldType::Decimal { .. })
+            {
+                let scale = match &field_types[col_idx] {
+                    FieldType::Decimal { scale, .. } => *scale,
+                    _ => 0,
+                };
+                let ColAcc::Str(buf) = acc else { unreachable!() };
+                let bf = bloom.get_or_create(field_name, num_rows as u32);
+                let mut values = Vec::with_capacity(num_rows);
+                let mut min_v: Option<i128> = None;
+                let mut max_v: Option<i128> = None;
+                for (i, s) in buf.iter_str().enumerate() {
+                    bf.insert_str(s);
+                    match crate::storage::pks_backend::decimal::parse_decimal_to_i128(s, scale) {
+                        Some(raw) => {
+                            values.push(raw);
+                            min_v = min_v.map(|m| m.min(raw)).or(Some(raw));
+                            max_v = max_v.map(|m| m.max(raw)).or(Some(raw));
+                        }
+                        // 脏值（parse 失败）置 null 位而非静默 0.00（与 Arrow 出口语义一致）
+                        None => {
+                            col.null_bitmap[i] = true;
+                            values.push(0);
+                        }
+                    }
+                }
+                let null_count = col.null_bitmap.iter().filter(|&&n| n).count();
+                let zone_min = min_v.map_or(ColumnValue::Null, |v| ColumnValue::Decimal128(v, scale));
+                let zone_max = max_v.map_or(ColumnValue::Null, |v| ColumnValue::Decimal128(v, scale));
+                col.zone_map = Some(ZoneMap {
+                    min: zone_min,
+                    max: zone_max,
+                    null_count,
+                    distinct_count: 0,
+                });
+                col.data = TypedColumn::Decimal128(values, scale);
+            } else {
+                Self::finalize_column(col, acc, &mut bloom, field_name, num_rows);
+            }
         }
 
         block.bloom = Some(bloom);

@@ -28,6 +28,103 @@ pub use subconfigs::*;
 /// 配置版本号，用于迁移校验
 pub const PKS_CONFIG_VERSION: u32 = 1;
 
+/// 配置热切换增量应用报告（plan26 1.2）。
+///
+/// serde 可序列化：admin API 直接透传给 Dashboard（部分失败时前端能展示
+/// 已应用/失败清单，而不是笼统的 "Apply failed"）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ConfigApplyReport {
+    /// 成功应用的字段（点分路径，如 "bitcask.region_size_mb"）
+    pub applied: Vec<String>,
+    /// 应用失败的字段（收集不早退：后续字段继续尝试，不留分裂态）
+    pub failed: Vec<ConfigFieldFailure>,
+    /// 相对旧值有变化、但尚未接入运行时的配置段（提醒"改了不生效"）
+    pub unwired_sections: Vec<String>,
+}
+
+/// 单个字段应用失败记录
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ConfigFieldFailure {
+    /// 点分字段路径
+    pub field: String,
+    /// 失败原因（PksError Display）
+    pub error: String,
+}
+
+/// 单个字段变更（审计线用：点分路径 + 旧值 + 新值，plan26 1.3）
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ConfigFieldChange {
+    /// 点分字段路径（如 "security.rls_mode"）
+    pub field: String,
+    /// 旧值（新增字段为 Null）
+    pub old_value: serde_json::Value,
+    /// 新值（删除字段为 Null）
+    pub new_value: serde_json::Value,
+}
+
+/// 递归 diff 两份配置的 JSON 投影，返回全部叶子字段变更（plan26 1.3）。
+///
+/// 消费方：admin API 配置变更审计（旧值→新值入审计线）与 B 类权限门
+/// （安全类字段变更需管理员凭证）。泛化到 JSON 层而非逐字段枚举——
+/// 新增配置字段自动进入审计范围，无需同步维护清单。
+pub fn diff_config_fields(old: &PksConfig, new: &PksConfig) -> Vec<ConfigFieldChange> {
+    let (old_v, new_v) = match (serde_json::to_value(old), serde_json::to_value(new)) {
+        (Ok(o), Ok(n)) => (o, n),
+        // PksConfig 全字段 serde 可序列化，此处不可达；防御性返回空 diff
+        _ => return Vec::new(),
+    };
+    let mut out = Vec::new();
+    diff_json("", &old_v, &new_v, &mut out);
+    out
+}
+
+fn diff_json(
+    prefix: &str,
+    old: &serde_json::Value,
+    new: &serde_json::Value,
+    out: &mut Vec<ConfigFieldChange>,
+) {
+    match (old, new) {
+        (serde_json::Value::Object(a), serde_json::Value::Object(b)) => {
+            for (k, bv) in b {
+                let path = if prefix.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{prefix}.{k}")
+                };
+                match a.get(k) {
+                    Some(av) if av == bv => {}
+                    Some(av) => diff_json(&path, av, bv, out),
+                    None => out.push(ConfigFieldChange {
+                        field: path,
+                        old_value: serde_json::Value::Null,
+                        new_value: bv.clone(),
+                    }),
+                }
+            }
+            for (k, av) in a {
+                if !b.contains_key(k) {
+                    let path = if prefix.is_empty() {
+                        k.clone()
+                    } else {
+                        format!("{prefix}.{k}")
+                    };
+                    out.push(ConfigFieldChange {
+                        field: path,
+                        old_value: av.clone(),
+                        new_value: serde_json::Value::Null,
+                    });
+                }
+            }
+        }
+        _ => out.push(ConfigFieldChange {
+            field: prefix.to_string(),
+            old_value: old.clone(),
+            new_value: new.clone(),
+        }),
+    }
+}
+
 /// PKS-DB 全局统一配置
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]

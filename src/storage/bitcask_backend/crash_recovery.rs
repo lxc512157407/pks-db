@@ -57,14 +57,14 @@ impl BitcaskBackend {
     ///
     /// 幂等：undo 操作本身幂等（删已删行 / 覆盖同值），二次崩溃重跑无害。
     ///
-    /// BATCH14-🔴-2: 审计报告声称本函数"未加锁且不幂等"。经源码核验：
+    /// BATCH14-🔴-2 排除备注："未加锁且不幂等"经源码核验不成立：
     /// - 加锁：第 38-43 行持有 `txn_journal` 读锁读取 pending_undo；第 167 行持有写锁清理 journal。
     ///   恢复期间 `transactions` 未加全局锁，但 undo 只访问 engine（内部已串行化）和 record_cache
     ///   （parking_lot RwLock，无中毒风险）。启动阶段单线程调用，无重入竞争。
     /// - 幂等：engine.remove/insert 本身幂等；record_cache.remove/insert 在相同 key+value 下
     ///   幂等（Arc<Row> 同一指针）。唯一非严格幂等的是 `failed_count` 累加，但该计数仅用于
     ///   最终日志，不影响恢复语义。
-    /// 结论：报告失实，当前实现已满足崩溃恢复正确性。
+    /// 结论：当前实现已满足崩溃恢复正确性。
     pub(crate) fn recover_pending_txns(&self) -> PksResult<()> {
         let pending = match self.collect_pending_undo() {
             Some(p) => p,

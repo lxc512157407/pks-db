@@ -163,3 +163,22 @@ pub use watermark::{VectorWatermark, WatermarkConfig, WatermarkVerifyResult};
 
 #[cfg(all(test, feature = "vector-search"))]
 mod tests;
+
+#[cfg(all(test, feature = "vector-search"))]
+mod bitpack_boundary_tests;
+
+#[cfg(all(test, feature = "vector-search"))]
+mod diskann_boundary_tests;
+
+#[cfg(all(test, feature = "vector-search"))]
+mod ensemble_bloom_boundary_tests;
+
+#[cfg(all(test, feature = "vector-search"))]
+mod graph_vector_boundary_tests;
+
+#[cfg(all(test, feature = "vector-search"))]
+mod hnsw_budget_pq_rerank_boundary_tests;
+
+#[cfg(all(test, feature = "vector-search"))]
+mod hnsw_litune_quake_tests;
+

@@ -79,6 +79,10 @@ pub async fn handle_put_config<B>(req: Request<B>, server: &McpServer) -> BoxRes
 where
     B: BodyExt + Send + Unpin,
 {
+    // 1.3 审计身份与 1.4 B 类门决策须在 body 消费前提取（into_body 后 req 不复存在）
+    let agent_id = crate::mcp::http::extract_agent_id(&req);
+    let admin_decision = crate::mcp::http_security::admin_gate(&req);
+
     let collected = match req.into_body().collect().await {
         Ok(c) => c.to_bytes(),
         Err(_) => {
@@ -120,13 +124,62 @@ where
         }
     };
 
-    // 热切换（内部已调用 validate + apply_config）
-    if let Err(e) = server.db.update_config(new_cfg) {
-        return Ok(json_response(
-            StatusCode::BAD_REQUEST,
-            &err(&format!("Apply failed: {}", e)),
-        ));
+    // plan26 1.3：字段级 diff（审计输入，旧值取运行时快照而非磁盘默认）
+    // plan26 1.4：B 类（安全类）字段变更需管理员凭证（admin_gate 三态决策）
+    let old_cfg = server
+        .db
+        .export_config()
+        .unwrap_or_else(|_| server.db.config().as_ref().clone());
+    let changes = crate::config::diff_config_fields(&old_cfg, &new_cfg);
+    let b_class: Vec<&str> = changes
+        .iter()
+        .filter(|c| is_b_class_field(&c.field))
+        .map(|c| c.field.as_str())
+        .collect();
+    if !b_class.is_empty() {
+        match admin_decision {
+            crate::mcp::http_security::AdminGateDecision::Allow => {}
+            crate::mcp::http_security::AdminGateDecision::DevAllowed => {
+                tracing::warn!(
+                    fields = ?b_class,
+                    "开发模式（未配置任何 API key）：B 类配置变更放行"
+                );
+            }
+            crate::mcp::http_security::AdminGateDecision::Deny(msg) => {
+                return Ok(json_response(
+                    StatusCode::FORBIDDEN,
+                    &err(&format!(
+                        "{} (blocked fields: {})",
+                        msg,
+                        b_class.join(", ")
+                    )),
+                ));
+            }
+        }
     }
+
+    // 热切换（内部已调用 validate + apply_config_diff：增量应用 + 失败收集）
+    let report = match server.db.update_config(new_cfg) {
+        Ok(r) => r,
+        Err(e) => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err(&format!("Apply failed: {}", e)),
+            ));
+        }
+    };
+
+    // plan26 1.3：配置变更入审计线（fail-open；部分失败也记录，result 区分）
+    let _ = server.db.executor.audit_manager.record_config_change(
+        &agent_id,
+        serde_json::to_value(&changes).unwrap_or(serde_json::Value::Null),
+        if report.failed.is_empty() {
+            "success"
+        } else {
+            "partial_failure"
+        },
+        None, // ip 已在访问记录线（route_admin_api 对每个 /api 请求记 client_addr）
+    );
 
     // 可选落盘
     let mut persisted = false;
@@ -142,10 +195,14 @@ where
         }
     }
 
+    // 部分失败也返回 200（整体请求已生效），报告里带已应用/失败/未接线清单
     Ok(json_response(
         StatusCode::OK,
         &ok(json!({
-            "applied": true,
+            "applied": !report.applied.is_empty(),
+            "applied_fields": report.applied,
+            "failed_fields": report.failed,
+            "unwired_sections": report.unwired_sections,
             "persisted": persisted,
             "persist_error": persist_error,
         })),
@@ -155,7 +212,10 @@ where
 /// POST /api/config/reload — 从磁盘 pks.toml 重载配置
 ///
 /// 若配置文件不存在，返回 404 并提示先用 PUT + persist 生成。
-pub fn handle_reload_config(server: &McpServer) -> BoxRes {
+/// B 类字段（安全类）同样过管理员门：从磁盘重载也可能改安全配置（plan26 1.4）。
+pub fn handle_reload_config<B>(req: Request<B>, server: &McpServer) -> BoxRes {
+    let agent_id = crate::mcp::http::extract_agent_id(&req);
+    let admin_decision = crate::mcp::http_security::admin_gate(&req);
     let path = config_path();
 
     if !path.exists() {
@@ -179,12 +239,52 @@ pub fn handle_reload_config(server: &McpServer) -> BoxRes {
         }
     };
 
+    // 1.4：reload 同样过 B 类门 + 1.3 审计（与 PUT 同一管控语义）
+    let old_cfg = server
+        .db
+        .export_config()
+        .unwrap_or_else(|_| server.db.config().as_ref().clone());
+    let changes = crate::config::diff_config_fields(&old_cfg, &cfg);
+    let b_class: Vec<&str> = changes
+        .iter()
+        .filter(|c| is_b_class_field(&c.field))
+        .map(|c| c.field.as_str())
+        .collect();
+    if !b_class.is_empty() {
+        match admin_decision {
+            crate::mcp::http_security::AdminGateDecision::Allow => {}
+            crate::mcp::http_security::AdminGateDecision::DevAllowed => {
+                tracing::warn!(
+                    fields = ?b_class,
+                    "开发模式（未配置任何 API key）：B 类配置变更放行"
+                );
+            }
+            crate::mcp::http_security::AdminGateDecision::Deny(msg) => {
+                return Ok(json_response(
+                    StatusCode::FORBIDDEN,
+                    &err(&format!(
+                        "{} (blocked fields: {})",
+                        msg,
+                        b_class.join(", ")
+                    )),
+                ));
+            }
+        }
+    }
+
     if let Err(e) = server.db.update_config(cfg) {
         return Ok(json_response(
             StatusCode::BAD_REQUEST,
             &err(&format!("Apply reloaded config: {}", e)),
         ));
     }
+
+    let _ = server.db.executor.audit_manager.record_config_change(
+        &agent_id,
+        serde_json::to_value(&changes).unwrap_or(serde_json::Value::Null),
+        "success",
+        None,
+    );
 
     Ok(json_response(
         StatusCode::OK,
@@ -193,4 +293,14 @@ pub fn handle_reload_config(server: &McpServer) -> BoxRes {
             "path": path.display().to_string(),
         })),
     ))
+}
+
+/// B 类（安全类）字段判定（plan26 分类学附录 A：安全段整体 + 加密开关 + RLS）。
+///
+/// 前缀匹配而非全枚举：security 段新增字段默认纳入管控（安全面宁可过严）。
+/// `bitcask.enable_encryption`/`crypto_provider` 影响静态数据保护，同属 B 类。
+fn is_b_class_field(field: &str) -> bool {
+    field.starts_with("security.")
+        || field == "bitcask.enable_encryption"
+        || field == "bitcask.crypto_provider"
 }
