@@ -579,6 +579,18 @@ impl PksDb {
         if b_old.batch_buffer_kb != b_new.batch_buffer_kb {
             report.unwired_sections.push("bitcask.batch_buffer_kb".to_string());
         }
+        // embed.cache/fallback（plan26 阶段 4.2）：cache 容量在 init_embed_manager
+        // 构建期烘进 provider（RemoteProviderConfig.cache_capacity →
+        // EmbedCache::with_capacity），fallback 亦无运行时 setter——按 C 类
+        // unwired 处理而非 failed：正当路径是 persist 落盘 + 重启生效
+        // （failed 会回退快照导致连落盘都做不到）。
+        if old.embed.cache != new.embed.cache || old.embed.fallback != new.embed.fallback {
+            report.unwired_sections.push(
+                "embed(cache/fallback baked into provider at build time; \
+                 persist + restart to apply)"
+                    .to_string(),
+            );
+        }
         if !report.unwired_sections.is_empty() {
             tracing::warn!(
                 sections = %report.unwired_sections.join(", "),

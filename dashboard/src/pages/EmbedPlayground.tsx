@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react'
 import {
   Sparkles, Play, Loader2, Settings2, CheckCircle, Zap, Key, Globe, Cpu, Cloud, Save, RefreshCw,
+  ChevronDown, ChevronRight, Database, LifeBuoy,
 } from 'lucide-react'
-import { db } from '../lib/api'
+import { db, api } from '../lib/api'
 
 /* ─── 15 个预设服务商完整清单（来自 presets.rs） ─── */
 const PROVIDERS = [
@@ -43,6 +44,56 @@ export default function EmbedPlayground() {
 
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
+
+  // 缓存/降级折叠配置区（plan26 4.2）：读 GET /api/config 的 embed 段，
+  // 保存走 PUT /api/config + persist——后端把 embed 段归 C 类 unwired
+  // （cache 容量构建期烘进 provider），落盘后重启才生效。
+  const [advOpen, setAdvOpen] = useState(false)
+  const [advLoaded, setAdvLoaded] = useState(false)
+  const [persistEmbed, setPersistEmbed] = useState(true)
+  const [cacheCfg, setCacheCfg] = useState({ enabled: true, capacity: 10000, ttl_secs: 3600 })
+  const [fallbackCfg, setFallbackCfg] = useState({ enabled: true, strategy: 'bm25', warn_user: true })
+  const [advMsg, setAdvMsg] = useState('')
+  const [fullConfig, setFullConfig] = useState<any>(null)
+
+  async function loadEmbedAdv() {
+    setBusy('adv-load')
+    setAdvMsg('')
+    try {
+      const resp = await api.getConfig()
+      const embed = resp.data.config?.embed || {}
+      setFullConfig(resp.data.config)
+      if (embed.cache) setCacheCfg(embed.cache)
+      if (embed.fallback) setFallbackCfg(embed.fallback)
+      setAdvLoaded(true)
+    } catch (e: any) { setAdvMsg(`读取失败：${e.message}`) }
+    finally { setBusy('') }
+  }
+
+  async function saveEmbedAdv() {
+    if (!fullConfig) return
+    setBusy('adv-save')
+    setAdvMsg('')
+    try {
+      const next = { ...fullConfig, embed: { ...fullConfig.embed, cache: cacheCfg, fallback: fallbackCfg } }
+      const resp = await api.putConfig(next, persistEmbed)
+      const d = resp.data
+      const unwired: string[] = d.unwired_sections || []
+      const hit = unwired.some((s) => s.startsWith('embed'))
+      setAdvMsg(
+        hit || !d.applied
+          ? `已保存${d.persisted ? '并落盘' : ''}——embed 段为 C 类配置，重启后生效`
+          : `已保存${d.persisted ? '并落盘' : ''}`,
+      )
+    } catch (e: any) { setAdvMsg(`保存失败：${e.message}`) }
+    finally { setBusy('') }
+  }
+
+  function toggleAdv() {
+    const next = !advOpen
+    setAdvOpen(next)
+    if (next && !advLoaded && !busy) loadEmbedAdv()
+  }
 
   const selectedProvider = PROVIDERS.find((p) => p.value === provider)!
   const isRemote = selectedProvider.group !== '本地' || provider === 'ollama' || provider === 'localai'
@@ -232,13 +283,79 @@ export default function EmbedPlayground() {
         </div>
       </div>
 
-      {/* 缓存/降级配置（通过 actuate 无法直接配置，提示走配置管理页） */}
-      <div className="rounded-xl border border-info/30 bg-info/5 p-3">
-        <p className="text-xs text-text-secondary">
-          <strong>缓存与降级配置：</strong>
-          Embedding 缓存（capacity/ttl）和降级策略（fallback strategy）属于持久化配置，
-          请前往「配置管理」页 → <code className="rounded bg-bg-hover px-1">embed</code> 段的 <code className="rounded bg-bg-hover px-1">cache</code> 和 <code className="rounded bg-bg-hover px-1">fallback</code> 子段进行配置并落盘。
-        </p>
+      {/* 缓存/降级配置（plan26 4.2：内联折叠区；C 类——cache 容量构建期烘进 provider，落盘后重启生效） */}
+      <div className="rounded-xl border border-border bg-bg-card">
+        <button onClick={toggleAdv} className="flex w-full items-center justify-between p-3 text-left hover:bg-bg-hover/50">
+          <span className="flex items-center gap-2 text-sm font-medium text-text-primary">
+            {advOpen ? <ChevronDown className="h-4 w-4 text-text-muted" /> : <ChevronRight className="h-4 w-4 text-text-muted" />}
+            <Database className="h-4 w-4 text-accent" /> 缓存与降级配置
+          </span>
+          <span className="rounded bg-warning/10 px-1.5 py-0.5 text-[10px] text-warning">C 类 · 落盘后重启生效</span>
+        </button>
+        {advOpen && (
+          <div className="space-y-4 border-t border-border p-4">
+            {busy === 'adv-load' && <p className="flex items-center gap-2 text-xs text-text-muted"><Loader2 className="h-3 w-3 animate-spin" /> 读取当前配置…</p>}
+            {/* 缓存 */}
+            <div className="space-y-2">
+              <label className="flex items-center justify-between text-xs text-text-secondary">
+                <span className="flex items-center gap-1"><Database className="h-3 w-3" /> Embedding 缓存（cache）</span>
+                <span className="flex items-center gap-1.5">
+                  启用 <input type="checkbox" checked={cacheCfg.enabled} onChange={(e) => setCacheCfg({ ...cacheCfg, enabled: e.target.checked })} className="accent-accent" />
+                </span>
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs text-text-muted">容量（条）</label>
+                  <input type="number" min={1} value={cacheCfg.capacity} onChange={(e) => setCacheCfg({ ...cacheCfg, capacity: Number(e.target.value) })}
+                    className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none" />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-text-muted">TTL（秒）</label>
+                  <input type="number" min={0} value={cacheCfg.ttl_secs} onChange={(e) => setCacheCfg({ ...cacheCfg, ttl_secs: Number(e.target.value) })}
+                    className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none" />
+                </div>
+              </div>
+            </div>
+            {/* 降级 */}
+            <div className="space-y-2">
+              <label className="flex items-center justify-between text-xs text-text-secondary">
+                <span className="flex items-center gap-1"><LifeBuoy className="h-3 w-3" /> 降级策略（fallback）</span>
+                <span className="flex items-center gap-1.5">
+                  启用 <input type="checkbox" checked={fallbackCfg.enabled} onChange={(e) => setFallbackCfg({ ...fallbackCfg, enabled: e.target.checked })} className="accent-accent" />
+                </span>
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs text-text-muted">策略（默认 bm25）</label>
+                  <input value={fallbackCfg.strategy} onChange={(e) => setFallbackCfg({ ...fallbackCfg, strategy: e.target.value })} placeholder="bm25"
+                    className="w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm focus:border-accent focus:outline-none" />
+                </div>
+                <div className="flex items-end space-y-1">
+                  <label className="flex items-center gap-1.5 pb-2 text-xs text-text-muted">
+                    <input type="checkbox" checked={fallbackCfg.warn_user} onChange={(e) => setFallbackCfg({ ...fallbackCfg, warn_user: e.target.checked })} className="accent-accent" />
+                    降级时警告用户
+                  </label>
+                </div>
+              </div>
+            </div>
+            {/* 保存 */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+              <label className="flex items-center gap-1.5 text-xs text-text-secondary">
+                <input type="checkbox" checked={persistEmbed} onChange={(e) => setPersistEmbed(e.target.checked)} className="accent-accent" />
+                同时落盘（pks.toml）
+              </label>
+              <button onClick={saveEmbedAdv} disabled={busy === 'adv-save' || !advLoaded}
+                className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50">
+                {busy === 'adv-save' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />} 保存
+              </button>
+            </div>
+            {advMsg && <p className="text-xs text-info">{advMsg}</p>}
+            <p className="text-[11px] leading-relaxed text-text-muted">
+              缓存容量在引擎构建时固化进 embedding provider（构建期消费），运行时修改不会热生效——
+              保存并落盘后需重启服务才应用。降级策略同此。
+            </p>
+          </div>
+        )}
       </div>
 
       {error && <p className="text-sm text-danger">{error}</p>}
