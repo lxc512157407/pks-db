@@ -10,6 +10,8 @@ pub mod cluster;
 ///  - system:  /api/info, /api/health, /api/metrics（聚合多源数据为一次调用）
 ///  - config:  /api/config, /api/config/reload（配置管理非 DSQP 操作）
 pub mod config;
+/// 配置生效视图（plan26 3.1）：GET /api/config/effective。
+pub mod config_effective;
 #[cfg(feature = "crypto-gm")]
 pub mod crypto;
 #[cfg(feature = "datafusion-integration")]

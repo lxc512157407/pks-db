@@ -867,6 +867,8 @@ where
         ("GET", "/api/config") => admin::config::handle_get_config(server),
         ("PUT", "/api/config") => admin::config::handle_put_config(req, server).await,
         ("POST", "/api/config/reload") => admin::config::handle_reload_config(req, server),
+        // 生效配置 + 来源层（plan26 3.1）：default / toml|env / runtime
+        ("GET", "/api/config/effective") => admin::config_effective::handle_effective_config(server),
         // hook 挂载只读视图（plan26 3.8）：插件范式自查入口
         ("GET", "/api/hooks") => admin::hooks::handle_hooks(server),
         // GPU 加速

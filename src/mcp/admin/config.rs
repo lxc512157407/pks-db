@@ -21,7 +21,7 @@ use super::{err, ok};
 type BoxRes = Result<Response<Full<Bytes>>, hyper::Error>;
 
 /// 配置文件路径：优先环境变量 `PKS_CONFIG_PATH`，否则当前目录 `pks.toml`
-fn config_path() -> std::path::PathBuf {
+pub(crate) fn config_path() -> std::path::PathBuf {
     std::env::var("PKS_CONFIG_PATH")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| std::path::PathBuf::from("pks.toml"))
