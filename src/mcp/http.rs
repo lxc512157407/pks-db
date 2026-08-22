@@ -422,12 +422,20 @@ pub async fn serve_http(
                                     if !check_auth(&req, &api_key) {
                                         Err(unauthorized_response())
                                     } else {
-                                        // API Key 持有者 ≡ super_admin（principal.rs 既有等价）。
+                                        // plan31 2.1：会话 / per-user Key / 全局 Key
+                                        // 三源统一解析（API Key ≡ super_admin 语义
+                                        // 保留在链内；per-user Key 得受限 Principal）。
                                         // 读 body 重组为 Full<Bytes>（与 SM9 分支类型对齐）。
+                                        let (principal, _) =
+                                            super::http_security::resolve_principal(&req);
                                         let (parts, body) = req.into_parts();
                                         match http_body_util::BodyExt::collect(body).await {
                                             Ok(collected) => Ok((
-                                                crate::auth::Principal::super_admin("api-key-holder"),
+                                                principal.unwrap_or_else(|| {
+                                                    crate::auth::Principal::super_admin(
+                                                        "api-key-holder",
+                                                    )
+                                                }),
                                                 None,
                                                 hyper::Request::from_parts(
                                                     parts,
@@ -740,6 +748,8 @@ where
 {
     // 统一鉴权：失败记 auth_failed 并 401；通过时不记（success 延迟到限流+路由完成后，
     // 否则限流 429/执行失败会被先记的 success 掩盖——F3 修复）。
+    // plan31 2.1：门扩展为全局 Key **或** per-user API Key（受限用户可经 /dsqp、
+    // /sql 走 RBAC；身份解析在 resolve_principal，不在门里）。
     let method = req.method().clone();
     // path 先转 owned：match 分支里 handler 会 move req，借用的 path 跨 move 存活
     // 会触发 E0505（route 失败的兜底记录仍需要 path）。
@@ -824,7 +834,9 @@ fn auth_check_or_unauthorized<B>(
 where
     B: http_body_util::BodyExt + Send + Unpin,
 {
-    if !check_auth(req, api_key) {
+    // plan31 2.1：全局 Key（check_auth）之外接受 per-user API Key（受限
+    // Principal，RBAC 在闸门求值）——与 resolve_principal 的 Bearer 链一致。
+    if !super::http_security::auth_pass_with_user_keys(req, api_key) {
         record_access_log(
             &server.db.executor.audit_manager,
             method,
@@ -854,6 +866,12 @@ where
     B: http_body_util::BodyExt + Send + Unpin,
     B::Error: std::fmt::Display,
 {
+    // /api/auth/*（plan31 2.1）：login 用户没有全局 API Key，必须在统一
+    // 鉴权门**之前**拦截（借用判断路径，命中才 move req）；logout/me 只
+    // 操作请求已持有的会话，同样免全局 Key。限流与访问记录在其内部接线。
+    if req.uri().path().starts_with("/api/auth/") {
+        return Ok(route_auth_api(req, server, limiter, client_addr).await?);
+    }
     // /api/* 端点统一鉴权（无免 auth 端点；Prometheus 的免 auth /metrics 已在上层分流）。
     // F3：此前认证失败零记录（最高权限面无审计迹），补齐 attempt→auth_failed/success 链。
     let method = req.method().clone();
@@ -979,7 +997,193 @@ where
             }
         }
         // ============================================
+        // 用户与凭证管理（plan31 2.1；变更类走 B 类 admin 门，GET 只需全局 Key）
+        ("GET", "/api/users") => admin::users::handle_list_users(server),
+        ("POST", "/api/users") => {
+            if let Some(resp) = admin_gate_denied(&req) {
+                return Ok(resp);
+            }
+            admin::users::handle_create_user(req, server).await
+        }
+        (_, p) if p.starts_with("/api/users/") => {
+            // /api/users/{id}（PUT/DELETE）、/api/users/{id}/credentials（GET/POST）、
+            // /api/users/{id}/credentials/{cred_id}（DELETE）。
+            // 路径参数转 owned：handler 调用 move req（同上方 path 的 E0505 注释）。
+            let rest = p.trim_start_matches("/api/users/");
+            let segs: Vec<String> = rest.split('/').map(String::from).collect();
+            if method.as_str() != "GET"
+                && let Some(resp) = admin_gate_denied(&req)
+            {
+                return Ok(resp);
+            }
+            match (method.as_str(), segs.as_slice()) {
+                ("PUT", [uid]) => admin::users::handle_update_user(req, uid, server).await,
+                ("DELETE", [uid]) => admin::users::handle_delete_user(req, uid, server).await,
+                ("GET", [uid, c]) if c == "credentials" => {
+                    admin::users::handle_list_credentials(uid)
+                }
+                ("POST", [uid, c]) if c == "credentials" => {
+                    admin::users::handle_create_credential(req, uid, server).await
+                }
+                ("DELETE", [uid, c, cid]) if c == "credentials" => {
+                    admin::users::handle_delete_credential(req, uid, cid, server).await
+                }
+                _ => Ok(not_found_response()),
+            }
+        }
+        // 角色管理（plan31 2.1；变更类 B 类 admin 门）
+        ("GET", "/api/roles") => admin::roles::handle_list_roles(server),
+        ("POST", "/api/roles") => {
+            if let Some(resp) = admin_gate_denied(&req) {
+                return Ok(resp);
+            }
+            admin::roles::handle_create_role(req, server).await
+        }
+        (_, p) if p.starts_with("/api/roles/") => {
+            let name = p.trim_start_matches("/api/roles/").to_string();
+            if let Some(resp) = admin_gate_denied(&req) {
+                return Ok(resp);
+            }
+            match method.as_str() {
+                "PUT" => admin::roles::handle_update_role(req, &name, server).await,
+                "DELETE" => admin::roles::handle_delete_role(req, &name, server).await,
+                _ => Ok(not_found_response()),
+            }
+        }
+        // ============================================
         _ => route_admin_api_ext(req, server, limiter, client_addr).await,
+    }
+}
+
+/// B 类 admin 门的路由层判定（plan31 2.1）：Deny → 403 响应；Allow/DevAllowed → None。
+fn admin_gate_denied<B>(req: &Request<B>) -> Option<Response<Full<Bytes>>> {
+    match crate::mcp::http_security::admin_gate(req) {
+        crate::mcp::http_security::AdminGateDecision::Deny(msg) => Some(json_response(
+            StatusCode::FORBIDDEN,
+            &json!({ "error": msg }),
+        )),
+        _ => None,
+    }
+}
+
+/// /api/auth/*（plan31 2.1）：免全局 API Key 的认证端点，在 route_admin_api
+/// 统一鉴权门之前拦截（调用方已用 starts_with 判定路径后才 move req 到此）。
+///
+/// - POST /api/auth/login：密码 → 会话 token（argon2 阻塞，spawn_blocking；
+///   限流 + attempt/auth_failed/success 访问记录在此接线；等时防枚举在
+///   admin::auth::login_blocking 内部）
+/// - POST /api/auth/logout：吊销 `X-PKS-Session` 会话（幂等，不泄漏存在性）
+/// - GET  /api/auth/me：当前请求身份（resolve_principal 三源链 + task-local）
+async fn route_auth_api<B>(
+    req: Request<B>,
+    server: &McpServer,
+    limiter: &RateLimiter,
+    client_addr: &str,
+) -> Result<Response<Full<Bytes>>, hyper::Error>
+where
+    B: http_body_util::BodyExt + Send + Unpin,
+    B::Error: std::fmt::Display,
+{
+    let method = req.method().clone();
+    let path = req.uri().path().to_string();
+    let agent_id = extract_agent_id(&req);
+    let audit = &server.db.executor.audit_manager;
+
+    match (method.as_str(), path.as_str()) {
+        ("POST", "/api/auth/login") => {
+            // 登录是暴力破解首选靶点：先限流（429 也记访问线），再记 attempt。
+            if !limiter.check(client_addr) {
+                record_access_log(audit, &method, &path, &agent_id, "rate_limited", client_addr);
+                return Ok(rate_limited_response());
+            }
+            record_access_log(audit, &method, &path, &agent_id, "attempt", client_addr);
+
+            let body = match http_body_util::BodyExt::collect(req.into_body()).await {
+                Ok(c) => c.to_bytes(),
+                Err(_) => {
+                    return Ok(json_response(
+                        StatusCode::BAD_REQUEST,
+                        &json!({ "error": "login: body read error" }),
+                    ))
+                }
+            };
+            let (uid, pwd) = match serde_json::from_slice::<serde_json::Value>(&body) {
+                Ok(v) => match (
+                    v.get("user_id").and_then(|x| x.as_str()),
+                    v.get("password").and_then(|x| x.as_str()),
+                ) {
+                    (Some(u), Some(p)) => (u.to_string(), p.to_string()),
+                    _ => {
+                        return Ok(json_response(
+                            StatusCode::BAD_REQUEST,
+                            &json!({ "error": "login: user_id and password required" }),
+                        ))
+                    }
+                },
+                Err(_) => {
+                    return Ok(json_response(
+                        StatusCode::BAD_REQUEST,
+                        &json!({ "error": "login: invalid JSON body" }),
+                    ))
+                }
+            };
+            let Some(store) = admin::sessions::try_global_sessions() else {
+                return Ok(json_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &json!({ "error": "session store unavailable" }),
+                ));
+            };
+            // argon2 阻塞 ~几十 ms：放 blocking 线程池，不占 HTTP worker。
+            let resp = match tokio::task::spawn_blocking(move || {
+                admin::auth::login_blocking(&uid, &pwd, &store, None)
+            })
+            .await
+            {
+                Ok(r) => r?,
+                // login_blocking 不应 panic；万一 panic 回 500（hyper::Error 无法
+                // 从任意 io::Error 构造——不把 worker panic 伪装成连接错误）
+                Err(e) => {
+                    tracing::error!(error = %e, "login worker panicked");
+                    json_response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        &json!({ "error": "login worker failure" }),
+                    )
+                }
+            };
+            // 失败也记访问线（暴力破解信号：同一 client_addr 的 auth_failed 密度）。
+            let status = if resp.status() == StatusCode::UNAUTHORIZED {
+                "auth_failed"
+            } else {
+                "success"
+            };
+            record_access_log(audit, &method, &path, &agent_id, status, client_addr);
+            Ok(resp)
+        }
+        ("POST", "/api/auth/logout") => {
+            record_access_log(audit, &method, &path, &agent_id, "attempt", client_addr);
+            let sid = req
+                .headers()
+                .get("x-pks-session")
+                .and_then(|v| v.to_str().ok())
+                .map(String::from);
+            let resp = match admin::sessions::try_global_sessions() {
+                Some(store) => admin::auth::logout(&store, sid.as_deref())?,
+                None => json_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &json!({ "error": "session store unavailable" }),
+                ),
+            };
+            record_access_log(audit, &method, &path, &agent_id, "success", client_addr);
+            Ok(resp)
+        }
+        ("GET", "/api/auth/me") => {
+            let (principal, source) = super::http_security::resolve_principal(&req);
+            crate::auth::principal_context::scope(principal, async {
+                admin::auth::me(source)
+            })
+            .await
+        }
+        _ => Ok(not_found_response()),
     }
 }
 
