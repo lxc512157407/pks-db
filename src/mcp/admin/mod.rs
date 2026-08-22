@@ -14,6 +14,8 @@ pub mod audit;
 pub mod config;
 /// 配置生效视图（plan26 3.1）：GET /api/config/effective。
 pub mod config_effective;
+/// 配置快照导出/导入与三层漂移对比（plan26 阶段 5）。
+pub mod config_snapshot;
 #[cfg(feature = "crypto-gm")]
 pub mod crypto;
 #[cfg(feature = "datafusion-integration")]

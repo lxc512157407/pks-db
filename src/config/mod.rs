@@ -181,6 +181,17 @@ impl PksConfig {
     /// 从 TOML 文件加载配置，缺失字段使用默认值填充，未知字段输出 Warning，
     /// 然后应用环境变量覆盖（铁律 20）。
     pub fn load<P: AsRef<Path>>(path: P) -> PksResult<Self> {
+        let mut config = Self::load_without_env(&path)?;
+        env_override::apply_env_overrides(&mut config)?;
+        Ok(config)
+    }
+
+    /// 加载配置文件但**不应用 env 覆盖**（plan26 5.3 drift 对比用）。
+    ///
+    /// 与 [`PksConfig::load`] 的差异仅在最后一步：保留 toml + defaults
+    /// 的中间态，供调用方与"toml+env"全量加载结果逐字段 diff——差集即
+    /// env 层实际覆盖的字段。未知字段告警与 load 同一行为。
+    pub fn load_without_env<P: AsRef<Path>>(path: P) -> PksResult<Self> {
         let content = std::fs::read_to_string(path.as_ref())?;
 
         // 反序列化同时检测被忽略的未知字段（对标 PostgreSQL/TiKV 行为）
@@ -205,7 +216,6 @@ impl PksConfig {
         }
 
         merge::fill_defaults(&mut config);
-        env_override::apply_env_overrides(&mut config)?;
         Ok(config)
     }
 

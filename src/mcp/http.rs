@@ -886,6 +886,12 @@ where
         ("POST", "/api/config/reload") => admin::config::handle_reload_config(req, server),
         // 生效配置 + 来源层（plan26 3.1）：default / toml|env / runtime
         ("GET", "/api/config/effective") => admin::config_effective::handle_effective_config(server),
+        // 配置快照导出/导入 + 三层漂移（plan26 阶段 5）
+        ("GET", "/api/config/snapshot") => admin::config_snapshot::handle_get_snapshot(server),
+        ("POST", "/api/config/snapshot") => {
+            admin::config_snapshot::handle_post_snapshot(req, server).await
+        }
+        ("GET", "/api/config/drift") => admin::config_snapshot::handle_drift(server),
         // hook 挂载只读视图（plan26 3.8）：插件范式自查入口
         ("GET", "/api/hooks") => admin::hooks::handle_hooks(server),
         // 速率限制（plan26 3.4）：window/max_requests A 类热调
