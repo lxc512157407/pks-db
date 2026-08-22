@@ -720,7 +720,10 @@ fn generate_lineitem_rows() -> Vec<Value> {
             // 年份 1992..1997：覆盖 Q15（1996 Q1 窗口）在内的所有查询日期范围
             let year = 1992 + rng.range(6);
             let month = 1 + rng.range(12);
-            let day = 1 + rng.range(20); // 留 8 天余量给 commit/receipt 偏移
+            // 留 9 天余量给 ship/commit/receipt 偏移（最大 19+9=28），
+            // 保证任何月份（含平年 2 月）都是合法日历日期——DuckDB DATE 列
+            // 严格校验，"1995-02-29" 这类非法串会被拒。
+            let day = 1 + rng.range(19);
             let qty = 1 + rng.range(50);
             let price = rng.decimal_str();
             let discount = rng.discount_str();
@@ -1354,6 +1357,13 @@ fn main() {
         run_datafusion_floor();
         return;
     }
+    // TPCH_DUCKDB=1：DuckDB 外部对照（须 --features duckdb-bench）——同数据
+    // 同 SQL 跑业界成熟嵌入式 OLAP，给 PKS/地板双路补外部锚点。
+    #[cfg(feature = "duckdb-bench")]
+    if std::env::var("TPCH_DUCKDB").is_ok() {
+        run_duckdb_floor();
+        return;
+    }
     // TPCH_DIFF=1：值级 diff——同数据同 SQL 双路执行，结果集逐单元格比对。
     // 行数 diff 只能抓"行丢了"（Decimal 清零即如此）；SUM/AVG 的值级静默错误
     // （符号/精度/类型转换）须逐格比才能暴露。
@@ -1746,6 +1756,226 @@ fn run_datafusion_floor() {
         "\n═══ DataFusion 裸地板完成：{} ✓ / {} ✗ ═══",
         ok, err
     );
+    if err > 0 {
+        std::process::exit(1);
+    }
+}
+
+/// FieldType → DuckDB DDL 类型。
+/// 口径声明：Decimal 列以 DOUBLE 近似承载（定位基准测的是执行性能，非值级
+/// 精度对拍——生成器产 canonical 字符串，parse 后 f64；SUM/AVG 与 PKS
+/// Decimal128 精确值可能差 1e-9 级，本模式不做值级 diff，只对照行数+耗时）。
+/// 日期字段（schema 侧 FieldType::String，ISO 字符串）在 DuckDB 侧建为 DATE：
+/// Q7/Q8/Q9 的 extract(year ...) 需要 date_part(DATE)，VARCHAR 会 Binder Error；
+/// ISO 'YYYY-MM-DD' 字面量 DuckDB 隐式 cast 成 DATE，行为与 DataFusion 的
+/// 字典序比较语义一致。
+#[cfg(feature = "duckdb-bench")]
+fn duckdb_type_of(ft: &FieldType) -> &'static str {
+    match ft {
+        FieldType::I64 | FieldType::Serial => "BIGINT",
+        FieldType::F64 | FieldType::Decimal { .. } => "DOUBLE",
+        _ => "VARCHAR",
+    }
+}
+
+/// DuckDB 建表列类型（含日期列名白名单升级）。
+#[cfg(feature = "duckdb-bench")]
+fn duckdb_col_type(fname: &str, ft: &FieldType) -> &'static str {
+    const DATE_COLS: &[&str] = &[
+        "l_shipdate", "l_commitdate", "l_receiptdate", "o_orderdate",
+    ];
+    if DATE_COLS.contains(&fname) {
+        "DATE"
+    } else {
+        duckdb_type_of(ft)
+    }
+}
+
+/// JSON 值 → DuckDB 参数（按 DDL 类型归一）。
+#[cfg(feature = "duckdb-bench")]
+fn duck_param(v: Option<&Value>, ddl: &str) -> Box<dyn duckdb::ToSql> {
+    // DATE 列与 VARCHAR 同走字符串直传（ISO 'YYYY-MM-DD'），转换由 INSERT 侧
+    // CAST(? AS DATE) 收口；其余非 VARCHAR 列才做数值归一。
+    let str_like = ddl == "VARCHAR" || ddl == "DATE";
+    match v {
+        None | Some(Value::Null) => {
+            if str_like {
+                Box::new(None::<String>)
+            } else {
+                Box::new(None::<f64>)
+            }
+        }
+        Some(Value::Number(n)) => {
+            if str_like {
+                Box::new(n.to_string())
+            } else if let Some(i) = n.as_i64() {
+                Box::new(i)
+            } else {
+                Box::new(n.as_f64().unwrap_or(0.0))
+            }
+        }
+        Some(Value::String(s)) => {
+            if str_like {
+                Box::new(s.clone())
+            } else {
+                // Decimal canonical 字符串（"34.00"）→ f64
+                Box::new(s.parse::<f64>().unwrap_or(0.0))
+            }
+        }
+        Some(other) => Box::new(other.to_string()),
+    }
+}
+
+/// TPCH_DUCKDB=1：DuckDB 外部对照——同数据同 SQL，嵌入式 bundled 实例
+/// （无需安装数据库）。给"PKS vs 地板（DataFusion）"补一个业界成熟
+/// OLAP 引擎的外部锚点。
+#[cfg(feature = "duckdb-bench")]
+fn run_duckdb_floor() {
+    println!("═════════════════════════════════════════════════════════");
+    println!(
+        "  DuckDB 外部对照（TPCH_SF={}，{} 行 lineitem）",
+        sf_scale(),
+        fmt_thousands(lineitem_rows() as u64)
+    );
+    println!("  同数据同 SQL；Decimal 列以 DOUBLE 近似（timing 口径，非值级对拍）");
+    println!("═════════════════════════════════════════════════════════\n");
+
+    // 逐表"生成→加载→释放"流水：serde_json::Value 树的内存放大
+    // （每字段一枚举节点+堆分配）使 8 表全量驻留在 SF=0.5 即达 45GB 级
+    // （2026-08-23 实测压到 0.7GB free 死线）。流水化后峰值=单表最大
+    // （lineitem），SF=0.5 实测安全。
+    let table_fns: Vec<(&str, fn() -> EntityDef, fn() -> Vec<Value>)> = vec![
+        ("nation", nation_entity, generate_nation_rows),
+        ("region", region_entity, generate_region_rows),
+        ("supplier", supplier_entity, generate_supplier_rows),
+        ("customer", customer_entity, generate_customer_rows),
+        ("part", part_entity, generate_part_rows),
+        ("partsupp", partsupp_entity, generate_partsupp_rows),
+        ("orders", orders_entity, generate_orders_rows),
+        ("lineitem", lineitem_entity, generate_lineitem_rows),
+    ];
+
+    let conn = duckdb::Connection::open_in_memory().expect("duckdb open_in_memory");
+
+    // ── 建表 + 逐表加载（Appender 列式批量；prepared INSERT 逐行只有
+    // ~0.3ms/行，SF=1 的 6000 万行外推 5 小时不可行；加载耗时单独报告
+    // 不计入查询）──
+    for (name, entity_of, rows_of) in &table_fns {
+        let t0 = Instant::now();
+        let entity = entity_of();
+        let cols: Vec<String> = entity
+            .fields
+            .iter()
+            .map(|f| format!("\"{}\" {}", f.name, duckdb_col_type(&f.name, &f.field_type)))
+            .collect();
+        conn.execute_batch(&format!("CREATE TABLE \"{name}\" ({})", cols.join(", ")))
+            .unwrap_or_else(|e| panic!("duckdb CREATE {name}: {e}"));
+        let rows = rows_of();
+        let rows_loaded = rows.len();
+        let mut app = conn
+            .appender(name)
+            .unwrap_or_else(|e| panic!("duckdb appender {name}: {e}"));
+        for row in rows {
+            let obj = row.as_object().expect("行须为 JSON object");
+            let boxes: Vec<Box<dyn duckdb::ToSql>> = entity
+                .fields
+                .iter()
+                .map(|f| duck_param(obj.get(&f.name), duckdb_col_type(&f.name, &f.field_type)))
+                .collect();
+            let params: Vec<&dyn duckdb::ToSql> = boxes.iter().map(|b| &**b).collect();
+            app.append_row(params.as_slice())
+                .unwrap_or_else(|e| panic!("duckdb append {name}: {e}"));
+        }
+        app.flush()
+            .unwrap_or_else(|e| panic!("duckdb flush {name}: {e}"));
+        drop(app);
+        drop(rows); // 立即释放本表 JSON（流水化的关键）
+        println!(
+            "  {} {:>8} rows loaded in {:.1}s",
+            name,
+            fmt_thousands(rows_loaded as u64),
+            t0.elapsed().as_secs_f64()
+        );
+    }
+    println!();
+
+    // ── 同 22 条 SQL（prepare + query + 全量物化，与 floor 的 collect 口径对齐）──
+    println!("▶ 执行 TPC-H 22 查询（纯 DuckDB 执行）...");
+    let mut results: Vec<QueryResult> = Vec::new();
+    for (label, sql) in TPCH_QUERIES {
+        let t0 = Instant::now();
+        let outcome: Result<usize, String> = (|| {
+            let mut stmt = conn.prepare(sql).map_err(|e| format!("{e}"))?;
+            let mut rows = stmt
+                .query(&[] as &[&dyn duckdb::ToSql])
+                .map_err(|e| format!("{e}"))?;
+            let mut n = 0usize;
+            while let Some(_r) = rows.next().map_err(|e| format!("{e}"))? {
+                n += 1;
+            }
+            Ok(n)
+        })();
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        match outcome {
+            Ok(n) => {
+                results.push(QueryResult {
+                    label,
+                    sql,
+                    rows_returned: n,
+                    elapsed_ms,
+                    error: None,
+                });
+                println!("  {} ✓ {} rows in {:.1}ms", label, n, elapsed_ms);
+            }
+            Err(msg) => {
+                println!("  {} ✗ ERROR: {}", label, &msg[..msg.len().min(120)]);
+                results.push(QueryResult {
+                    label,
+                    sql,
+                    rows_returned: 0,
+                    elapsed_ms,
+                    error: Some(msg),
+                });
+            }
+        }
+    }
+
+    // ── 报告 ──
+    let dir = Path::new(REPORT_DIR);
+    let _ = fs::create_dir_all(dir);
+    let mut md = String::new();
+    md.push_str("# TPC-H DuckDB 外部对照报告\n\n");
+    md.push_str(&format!(
+        "- 日期：{}\n- TPCH_SF={}（等效规范 SF={}，lineitem {} 行）\n",
+        chrono_now(),
+        sf_scale(),
+        sf_scale() / 100.0,
+        fmt_thousands(lineitem_rows() as u64)
+    ));
+    md.push_str("- 路径：同数据同 SQL，DuckDB 嵌入式 bundled（Decimal 以 DOUBLE 近似，timing 口径）\n\n");
+    md.push_str("| 查询 | 行数 | 耗时(ms) |\n|:--|--:|--:|\n");
+    for r in &results {
+        md.push_str(&format!(
+            "| {} | {} | {:.1} |\n",
+            r.label,
+            if r.error.is_some() { "ERR".into() } else { r.rows_returned.to_string() },
+            r.elapsed_ms
+        ));
+    }
+    let ok = results.iter().filter(|r| r.error.is_none()).count();
+    md.push_str(&format!(
+        "\n**{ok}/{} 成功**，中位耗时 {:.1}ms\n",
+        results.len(),
+        median_of(&results)
+    ));
+    let path = dir.join("tpch_duckdb_report.md");
+    match fs::write(&path, md) {
+        Ok(_) => println!("\n✓ 报告已写 {}", path.display()),
+        Err(e) => eprintln!("⚠️ 写报告失败：{e}"),
+    }
+
+    let err = results.len() - ok;
+    println!("\n═══ DuckDB 对照完成：{} ✓ / {} ✗ ═══", ok, err);
     if err > 0 {
         std::process::exit(1);
     }
