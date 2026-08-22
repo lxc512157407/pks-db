@@ -320,6 +320,14 @@ export interface ClusterNodesResp {
   message?: string
 }
 
+/** 钩子挂载只读视图（plan26 3.8：GET /api/hooks） */
+export interface HooksView {
+  count: number
+  hooks: string[]
+  mount_points: { name: string; desc: string; short_circuit: boolean }[]
+  notes: string
+}
+
 export const api = {
   getInfo: () => request<ApiResponse<SystemInfo>>('/api/info'),
   getHealth: () => request<ApiResponse<HealthInfo>>('/api/health'),
@@ -331,6 +339,9 @@ export const api = {
       body: JSON.stringify({ config, persist }),
     }),
   reloadConfig: () => request<ApiResponse<any>>('/api/config/reload', { method: 'POST' }),
+
+  // 钩子挂载只读视图（plan26 3.8）
+  getHooks: () => request<ApiResponse<HooksView>>('/api/hooks'),
 
   // GPU
   getGpu: () => request<ApiResponse<any>>('/api/gpu'),

@@ -1,6 +1,6 @@
-import { useState } from 'react'
-import { KeyRound, Check, Bot, Zap } from 'lucide-react'
-import { setApiKey, checkApiKey } from '../lib/api'
+import { useEffect, useState } from 'react'
+import { KeyRound, Check, Bot, Zap, Puzzle } from 'lucide-react'
+import { setApiKey, checkApiKey, api, HooksView } from '../lib/api'
 import { getLlmConfig, setLlmConfig, clearLlmConfig, LLM_PRESETS } from '../lib/llm'
 
 export default function Settings() {
@@ -13,6 +13,16 @@ export default function Settings() {
     setDbSaved(true)
     setTimeout(() => setDbSaved(false), 3000)
   }
+
+  // ── Hooks 挂载视图（plan26 3.8） ──
+  const [hooks, setHooks] = useState<HooksView | null>(null)
+  const [hooksError, setHooksError] = useState('')
+
+  useEffect(() => {
+    api.getHooks()
+      .then((r) => setHooks(r.data))
+      .catch((e) => setHooksError(e.message))
+  }, [])
 
   // ── LLM Config ──
   const existing = getLlmConfig()
@@ -184,6 +194,54 @@ export default function Settings() {
           <p>3. LLM 通过 Function Calling 自主调用 DSQP 操作</p>
           <p>4. 执行结果回传 LLM，生成自然语言回复</p>
         </div>
+      </section>
+
+      {/* ── 钩子挂载视图（plan26 3.8） ── */}
+      <section className="rounded-xl border border-border bg-bg-card p-5 space-y-3">
+        <h2 className="flex items-center gap-2 text-sm font-medium text-text-primary">
+          <Puzzle className="h-4 w-4 text-accent" /> 钩子挂载
+          {hooks && (
+            <span className="rounded bg-accent-dim px-1.5 py-0.5 text-[10px] text-accent">
+              {hooks.count} 个已注册
+            </span>
+          )}
+        </h2>
+        {hooksError && <p className="text-xs text-danger">{hooksError}</p>}
+        {hooks && (
+          <>
+            <p className="text-xs text-text-muted">
+              横切能力（权限/审计/加密/监控…）以 PksHook 插件形式挂在管道挂载点上，按注册顺序执行。
+              未注册任何钩子 = 插件全关。
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {hooks.count === 0 ? (
+                <span className="text-xs text-text-muted">无已注册钩子（插件全关，主流程直通）</span>
+              ) : (
+                hooks.hooks.map((name) => (
+                  <code key={name} className="rounded bg-bg-panel border border-border px-2 py-0.5 text-xs text-text-secondary">
+                    {name}
+                  </code>
+                ))
+              )}
+            </div>
+            <details className="text-xs text-text-muted">
+              <summary className="cursor-pointer select-none hover:text-text-secondary">
+                10 个挂载点（管道②~⑤·节点）
+              </summary>
+              <ul className="mt-2 space-y-1">
+                {hooks.mount_points.map((m) => (
+                  <li key={m.name} className="flex items-baseline gap-2">
+                    <code className="rounded bg-bg-hover px-1 text-[11px]">{m.name}</code>
+                    <span className="text-[11px]">{m.desc}</span>
+                    {m.short_circuit && (
+                      <span className="rounded bg-warning/10 px-1 text-[10px] text-warning">可短路</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          </>
+        )}
       </section>
     </div>
   )
