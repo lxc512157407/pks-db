@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { KeyRound, Check, Bot, Zap, Puzzle, Gauge } from 'lucide-react'
-import { setApiKey, checkApiKey, api, HooksView, LimitsView } from '../lib/api'
+import { KeyRound, Check, Bot, Zap, Puzzle, Gauge, Users, Trash2, BrushCleaning } from 'lucide-react'
+import { setApiKey, checkApiKey, api } from '../lib/api'
+import type { HooksView, LimitsView, SessionsView } from '../lib/api'
 import { getLlmConfig, setLlmConfig, clearLlmConfig, LLM_PRESETS } from '../lib/llm'
 
 export default function Settings() {
@@ -55,6 +56,50 @@ export default function Settings() {
       loadLimits()
     } catch (e: any) {
       setLimitsError(e.message)
+    }
+  }
+
+  // ── 会话管理（plan26 3.7：列表脱敏 / seq 踢出 B 类 / 清扫） ──
+  const [sess, setSess] = useState<SessionsView | null>(null)
+  const [sessError, setSessError] = useState('')
+  const [adminKey, setAdminKey] = useState(localStorage.getItem('pks_admin_key') || '')
+  const [kicking, setKicking] = useState<number | null>(null)
+
+  function loadSessions() {
+    api.getSessions()
+      .then((r) => setSess(r.data))
+      .catch((e) => setSessError(e.message))
+  }
+
+  useEffect(() => { loadSessions() }, [])
+
+  function saveAdminKey() {
+    if (adminKey) localStorage.setItem('pks_admin_key', adminKey)
+    else localStorage.removeItem('pks_admin_key')
+  }
+
+  async function kickSession(seq: number) {
+    // B 类危险操作：二次确认
+    if (!window.confirm(`确定踢出会话 #${seq}？该连接的下一个请求将立即失效。`)) return
+    setKicking(seq)
+    setSessError('')
+    try {
+      await api.kickSession(seq)
+      loadSessions()
+    } catch (e: any) {
+      setSessError(e.message)
+    } finally {
+      setKicking(null)
+    }
+  }
+
+  async function sweepSessions() {
+    setSessError('')
+    try {
+      await api.sweepSessions()
+      loadSessions()
+    } catch (e: any) {
+      setSessError(e.message)
     }
   }
 
@@ -331,6 +376,98 @@ export default function Settings() {
               >
                 {limitsSaved ? <Check className="h-3 w-3" /> : null}
                 {limitsSaved ? '已生效' : '热调生效'}
+              </button>
+            </div>
+          </>
+        )}
+      </section>
+
+      {/* ── 会话管理（plan26 3.7） ── */}
+      <section className="rounded-xl border border-border bg-bg-card p-5 space-y-3">
+        <h2 className="flex items-center gap-2 text-sm font-medium text-text-primary">
+          <Users className="h-4 w-4 text-accent" /> 认证会话
+          {sess?.running && (
+            <span className="rounded bg-success/15 px-1.5 py-0.5 text-[10px] text-success">
+              {sess.active_count} 个活跃
+            </span>
+          )}
+        </h2>
+        {sessError && <p className="text-xs text-danger">{sessError}</p>}
+        {sess && !sess.running && (
+          <p className="text-xs text-text-muted">{sess.message}</p>
+        )}
+        {sess?.running && (
+          <>
+            <p className="text-xs text-text-muted">
+              TTL / 每用户并发上限 / 新鲜度窗口为构建期参数（C 类·重启生效，只读展示）；
+              列表与踢出是运行时管理操作。会话 ID 不出服务端，踢出句柄用内部序号（seq）。
+            </p>
+            {sess.policy && (
+              <div className="flex flex-wrap gap-3 text-[11px] text-text-muted">
+                <span>TTL = {sess.policy.ttl_secs}s</span>
+                <span>并发上限/用户 = {sess.policy.max_sessions_per_principal}</span>
+                <span>Write 新鲜窗 = {sess.policy.write_freshness_window_secs}s</span>
+                <span>Schema 新鲜窗 = {sess.policy.schema_freshness_window_secs}s</span>
+              </div>
+            )}
+            {(sess.sessions?.length ?? 0) === 0 ? (
+              <p className="text-xs text-text-muted">当前无活跃认证会话。</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-border text-left text-[10px] uppercase text-text-muted">
+                      <th className="py-1.5 pr-3">seq</th>
+                      <th className="py-1.5 pr-3">主体</th>
+                      <th className="py-1.5 pr-3">创建时间</th>
+                      <th className="py-1.5 pr-3">最后活跃</th>
+                      <th className="py-1.5 pr-3">过期时间</th>
+                      <th className="py-1.5 pr-3"></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sess.sessions!.map((s) => (
+                      <tr key={s.seq} className="border-b border-border/50">
+                        <td className="py-1.5 pr-3 font-mono">#{s.seq}</td>
+                        <td className="py-1.5 pr-3 text-text-primary">{s.principal_id}</td>
+                        <td className="py-1.5 pr-3 text-text-muted">{new Date(s.created_at * 1000).toLocaleString()}</td>
+                        <td className="py-1.5 pr-3 text-text-muted">{new Date(s.last_active * 1000).toLocaleTimeString()}</td>
+                        <td className="py-1.5 pr-3 text-text-muted">{new Date(s.expires_at * 1000).toLocaleTimeString()}</td>
+                        <td className="py-1.5 pr-3">
+                          <button
+                            onClick={() => kickSession(s.seq)}
+                            disabled={kicking === s.seq}
+                            className="flex items-center gap-1 rounded border border-danger/40 px-2 py-0.5 text-[10px] text-danger hover:bg-danger/10 disabled:opacity-40"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            {kicking === s.seq ? '踢出中…' : '踢出'}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div className="flex items-end justify-between gap-3">
+              <label className="flex-1 space-y-1">
+                <span className="text-xs text-text-muted">
+                  管理员密钥（B 类踢出需 X-Admin-Key，即 PKS_SERVER_ADMIN_API_KEY）
+                </span>
+                <input
+                  type="password"
+                  value={adminKey}
+                  onChange={(e) => setAdminKey(e.target.value)}
+                  onBlur={saveAdminKey}
+                  placeholder="PKS_SERVER_ADMIN_API_KEY 的值..."
+                  className="w-full rounded-lg border border-border bg-bg-panel px-3 py-1.5 text-xs focus:border-accent focus:outline-none"
+                />
+              </label>
+              <button
+                onClick={sweepSessions}
+                className="flex items-center gap-1.5 rounded-lg border border-border bg-bg-panel px-3 py-1.5 text-xs text-text-secondary hover:bg-bg-hover"
+              >
+                <BrushCleaning className="h-3 w-3" /> 清扫过期
               </button>
             </div>
           </>

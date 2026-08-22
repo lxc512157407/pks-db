@@ -374,6 +374,32 @@ export interface WalView {
   message?: string
 }
 
+/** 会话管理视图（plan26 3.7：GET /api/sessions） */
+export interface SessionsView {
+  running: boolean
+  active_count?: number
+  sessions?: {
+    seq: number
+    principal_id: string
+    created_at: number
+    last_active: number
+    expires_at: number
+    last_auth: number
+  }[]
+  policy?: {
+    ttl_secs: number
+    max_sessions_per_principal: number
+    write_freshness_window_secs: number
+    schema_freshness_window_secs: number
+  }
+  notes?: string
+  message?: string
+}
+
+function getAdminKey(): string {
+  return localStorage.getItem('pks_admin_key') || ''
+}
+
 export const api = {
   getInfo: () => request<ApiResponse<SystemInfo>>('/api/info'),
   getHealth: () => request<ApiResponse<HealthInfo>>('/api/health'),
@@ -421,6 +447,19 @@ export const api = {
     request<ApiResponse<{ policy: Partial<WalView>; message?: string }>>('/api/wal', {
       method: 'PUT',
       body: JSON.stringify(policy),
+    }),
+
+  // 会话管理（plan26 3.7：列表脱敏/seq 踢出 B 类 admin 门/清扫）
+  getSessions: () => request<ApiResponse<SessionsView>>('/api/sessions'),
+  sweepSessions: () =>
+    request<ApiResponse<{ swept: number; active_count: number }>>('/api/sessions/sweep', {
+      method: 'POST',
+    }),
+  kickSession: (seq: number) =>
+    request<ApiResponse<{ kicked: number; message?: string }>>(`/api/sessions/${seq}`, {
+      method: 'DELETE',
+      // B 类操作：踢出会话需管理员凭证（PKS_SERVER_ADMIN_API_KEY）
+      headers: getAdminKey() ? { 'X-Admin-Key': getAdminKey() } : undefined,
     }),
 
   // GPU
