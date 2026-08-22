@@ -77,25 +77,25 @@
 ## 4. 阶段计划
 
 ### 阶段 0：载体与断点修复（轮 1）
-- **0.1 dashboard 嵌入接线**：http.rs 静态路由挂载 dist（include_bytes!），构建链文档。⚠️ http.rs 是 rmcp Wave C 同事活跃域，改前双查。
-- **0.2 storage stats/test 接线**：handler 已存在（`src/mcp/admin/storage.rs:98/:210`），补 `admin/mod.rs` 声明 + http.rs 路由。
-- **0.3 `PUT /api/crypto/sign`**：admin/crypto.rs handler，走 `server.db.executor.crypto_guard`（Mutex<Option<CryptoGuard>>，注意 crypto-gm cfg 门控下 no-op 变体）。B 类：本阶段先接线，权限门随 1.4 补。
-- **0.4 `GET /api/crypto/env`**：只读返回各密钥 env **是否已配置的 bool**，绝不回传值。
+- **0.1 dashboard 嵌入接线** ✅ `6bb96567`：build.rs `gen_dashboard_manifest` 动态枚举 dist（Vite hash 名适配）→ `http_static.rs` serve_asset/serve_index + SPA fallback（`is_spa_route` 排除 /api/ /metrics /health /mcp /dsqp /sql）；dist 缺失空清单+引导 JSON 不破编译。测试 `tests/plan26_dashboard_static.rs` 3 例。
+- **0.2 storage stats/test 接线** ✅ `fabd0a3a`：handler 已存在（`src/mcp/admin/storage.rs:98/:210`），补 `admin/mod.rs` 声明 + http.rs 路由。
+- **0.3 `PUT /api/crypto/sign`** ✅ `fabd0a3a`：admin/crypto.rs handler，走 `server.db.executor.crypto_guard`（Mutex<Option<CryptoGuard>>，注意 crypto-gm cfg 门控下 no-op 变体）。B 类：本阶段先接线，权限门随 1.4 补。
+- **0.4 `GET /api/crypto/env`** ✅ `fabd0a3a`：只读返回各密钥 env **是否已配置的 bool**，绝不回传值。
 - 验收：嵌入形态起服务 curl 四组端点 + Crypto/StorageTier 页面走通；`cargo check --lib` 零错误。
 
 ### 阶段 1：地基（轮 1）
 - **1.1 本文档 + 分类学附录 A**（先文档后代码）。
-- **1.2 apply_config 增量 diff 应用**：diff 新旧快照只调变化字段的 setter；部分失败收集返回 partial 报告（已应用清单+失败原因），不再 `?` 早退；单元测试覆盖 diff 与部分失败路径。
-- **1.3 配置变更审计**：PUT /api/config 记录 变更字段/旧→新值/操作者/时间戳 入审计线。优先评估 hook（after_gate 前无对应挂载点则 handler 层记录，PR 说明理由：admin 入口层，参照 AccessLogHook on_access 归属逻辑）。
-- **1.4 B 类权限门**：新增 `PKS_SERVER_ADMIN_API_KEY`（未设置=退化同 api_key + 启动 warn）；B 类字段修改要求 admin 凭证；C 类运行时修改返回明确错误码（i18n 政策：错误码+英文消息）。
+- **1.2 apply_config 增量 diff 应用** ✅（随 `d5289c79` 入库）：diff 新旧快照只调变化字段的 setter；部分失败收集返回 partial 报告（已应用清单+失败原因），不再 `?` 早退；`revert_failed_fields` 失败字段回退旧值。
+- **1.3 配置变更审计** ✅（随 `d5289c79` 入库）：`diff_config_fields` JSON 递归 diff → `record_config_change` 入审计线（handler 层记录——admin 入口层，参照 AccessLogHook on_access 归属逻辑）。
+- **1.4 B 类权限门** ✅（随 `d5289c79` 入库）：`PKS_SERVER_ADMIN_API_KEY` + `admin_gate_from_header` 三态决策（Allow/DevAllowed/Deny），prod 无 admin key fail-closed；B 类字段清单 `is_b_class_field`（security.* 前缀 + bitcask 加密对）。
 
 ### 阶段 2：热切换接线（轮 2，按分类学分批独立提交）
-- 2a `security.rls_mode` → `set_rls_mode`（B 类全管控链路：权限门+审计+前端二次确认）；~~batch_buffer_kb~~（已降级 C，见§2）
-- 2b hnsw.ef_search / bm25.k1/b/delta/variant：原子参数模式（参照 `src/storage/gpu/thresholds.rs` AtomicUsize statics）
+- 2a `security.rls_mode` → `set_rls_mode` ✅ `aa60286a`（B 类全管控链路：权限门+审计随 1.3/1.4 复用，engine 层只生效）；~~batch_buffer_kb~~（已降级 C，见§2——实际消费者是 CAMAL 自适应调优器，静态热切换与 tuner 打架，前置核验结论）
+- 2b hnsw.ef_search / bm25.k1/b ✅ `aa60286a`：读侧原子覆盖（`EF_SEARCH_RUNTIME` 0=回落构建期配置；`K1_RUNTIME`/`B_RUNTIME`），hnsw 8 搜索消费点 + bm25 GPU/CPU 评分路径全接线；覆盖优先于 auto_tune；delta/variant 维持 unwired（低频参数，有需求再接）
 - 2c semantic_cache.max_entries：`set_max_entries` 内部可变性改造 + PksDb→vector store 通路打通（中风险独立提交）
 - 2d security 段 B 类其余项（tls_min_version/actuate_whitelist/key_zeroize）setter + 二次确认 + 审计联动
 - 2e learning 段：UI 标注"预留"，warn 改明确文案
-- 验收：**回读值=生效值**——export_config 对新段补 getter 覆盖；性能型参数不以行为变化为验收。
+- 验收：**回读值=生效值**——export_config 对新段补 getter 覆盖；性能型参数不以行为变化为验收。⚠️ 2a/2b 已实现 diff 应用与原子生效；export_config 回读 getter 覆盖待补（当前 export 返回 ConfigHolder 快照，含热切换后新值——语义已一致，但 effective vs configured 的区分要等 3.1）。
 
 ### 阶段 3：生效可视化 + 新配置域（轮 3）
 - 3.1 `GET /api/config/effective`：生效值 + 来源层（default/toml/env/instance/table/runtime），合并 ConfigHierarchy 三级
