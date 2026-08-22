@@ -101,7 +101,7 @@
 - 3.1 ✅ `GET /api/config/effective`：生效值 + 来源层（default/toml|env/runtime 三层合并；ConfigHierarchy 的 instance/table 零运行时消费，诚实返回空并 note 说明）——bd9abb34；fields 为扁平点路径键（如 `hnsw.ef_search`）→ {value, source}
 - 3.2 ✅ Config.tsx 来源徽标 + runtime 覆盖警告——cad284c5；FieldRow/NestedField 渲染 SourceBadge（三色+title），runtime_overrides 非空时顶部警告条"原子覆盖压制配置基线与自适应调参，重启后回落"；加载失败静默降级
 - 3.3 ✅ 集群 nodes 拓扑管理——前置核验定案：Raft 成员无运行时变更 API（build 时固化）→ 拓扑/身份/rf/mode/enabled/cdc/cache 六组 **C 类明确拒绝**（class-C 错误+回退，假热切换清零）；auto_split/auto_scale/threshold **A 类接线**（threshold 原子化 AtomicU64 + setter）——8048874a；Cluster.tsx 重构 A/C 双卡片（原"enabled 等支持热切换"文案是假话已纠正）；附带修 plan26_effective_config 并行竞态（RuntimeParamGuard）
-- 3.4 限流：rate_limiter ArcSwap 化（http.rs:122 现固定 with_defaults）+ `GET/PUT /api/limits` + UI
+- 3.4 ✅ 限流：RateLimiter window/max_requests 原子覆盖（0=回落 [rate_limit] 段基线，max_clients/cleanup 构建期定死）+ PksConfig [rate_limit] 段 + GET/PUT /api/limits（GLOBAL_LIMITER 进程级注册）+ Settings 面板——3b75778f
 - 3.5 监控：MonitoringConfig `GET/PUT` + Overview 内联面板
 - 3.6 WAL/攒批窗口：RaftLogConfig::update_config 已有（raft_log.rs:270，注释明示为 dashboard 调优而设）只差 HTTP 端点；WalConfig 前置核验 GroupCommitWal 热调能力；PerformanceTuning 加"WAL 与攒批"卡片
 - 3.7 会话策略：session.rs 常量改配置读取 + 会话列表/踢出（核验会话注册表存在性；TTL/并发数归 B 类）
