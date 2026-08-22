@@ -145,10 +145,12 @@ async fn snapshot_apply_hotswap_field() {
     );
 
     // 审计线：config_change 记录存在（agent = config-snapshot-import）。
-    // GET /api/audit 挂 datafusion-integration feature 门（http.rs 路由 cfg）；
-    // 未启用时端点 404——该 feature 集下跳过 HTTP 断言（审计写入本身经
-    // record_config_change，handler 单元已在 plan26_audit 覆盖）。
-    #[cfg(feature = "datafusion-integration")]
+    // GET /api/audit 已移出 datafusion-integration 门（handler 零 datafusion
+    // 依赖），任何 feature 集下均可断言。
+    //
+    // 审计写入是 channel 异步攒批（AUDIT_FLUSH_TIMEOUT=500ms，audit_log.rs），
+    // POST 返回 ≠ 已落表——先等 flush 窗口过去再查。
+    tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
     {
         let resp = dispatch(
             build_test_request(

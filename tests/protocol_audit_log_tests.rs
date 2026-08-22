@@ -24,6 +24,17 @@ fn wait_audit_flush() {
     std::thread::sleep(std::time::Duration::from_millis(900));
 }
 
+/// 以 super_admin 身份执行一次 db.execute。
+/// S23.1 后 RBAC fail-closed：匿名（public 角色）仅 Select，DML 需显式授权
+/// （与 db_stress.rs exec_as_admin / datafusion_integration_tests.rs 同模式）。
+fn exec_as_admin(db: &PksDb, req: &DsqpRequest) -> pks_db::error::PksResult<pks_db::protocol::DsqpResponse> {
+    pks_db::auth::principal_context::scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("audit-test")),
+        None,
+        || db.execute(req),
+    )
+}
+
 /// 建一张带 i64 主键的测试表（id 字段）。
 fn ensure_test_table(db: &PksDb, name: &str) {
     let entity = EntityDef {
@@ -125,7 +136,7 @@ fn audit_entry_extend_skipped_when_none() {
 fn insert_operation_is_audited_to_table() {
     let db = PksDb::open_memory().expect("打开内存数据库失败");
     ensure_test_table(&db, "users");
-    db.execute(&dsqp_insert("users", 1)).expect("插入失败");
+    exec_as_admin(&db, &dsqp_insert("users", 1)).expect("插入失败");
     wait_audit_flush();
 
     let entries = db.query_audit_log(100, None);
@@ -143,7 +154,7 @@ fn audit_log_count_increments_after_insert() {
     let db = PksDb::open_memory().expect("打开内存数据库失败");
     ensure_test_table(&db, "t");
     let before = db.audit_log_count();
-    db.execute(&dsqp_insert("t", 1)).expect("插入失败");
+    exec_as_admin(&db, &dsqp_insert("t", 1)).expect("插入失败");
     wait_audit_flush();
     let after = db.audit_log_count();
     assert!(
@@ -157,9 +168,9 @@ fn query_with_table_filter_isolates_audit_table() {
     let db = PksDb::open_memory().expect("打开内存数据库失败");
     ensure_test_table(&db, "users");
     ensure_test_table(&db, "orders");
-    db.execute(&dsqp_insert("users", 1))
+    exec_as_admin(&db, &dsqp_insert("users", 1))
         .expect("插入 users 失败");
-    db.execute(&dsqp_insert("orders", 1))
+    exec_as_admin(&db, &dsqp_insert("orders", 1))
         .expect("插入 orders 失败");
     wait_audit_flush();
 
@@ -223,7 +234,7 @@ fn drop_audit_log_is_rejected() {
 fn select_on_audit_log_is_allowed() {
     let db = PksDb::open_memory().expect("打开内存数据库失败");
     ensure_test_table(&db, "t");
-    db.execute(&dsqp_insert("t", 1)).expect("插入失败");
+    exec_as_admin(&db, &dsqp_insert("t", 1)).expect("插入失败");
     wait_audit_flush();
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
@@ -244,7 +255,7 @@ fn select_on_audit_log_is_allowed() {
 fn clear_all_schemas_preserves_audit_table() {
     let db = PksDb::open_memory().expect("打开内存数据库失败");
     ensure_test_table(&db, "t");
-    db.execute(&dsqp_insert("t", 1)).expect("插入失败");
+    exec_as_admin(&db, &dsqp_insert("t", 1)).expect("插入失败");
     wait_audit_flush();
     let before = db.audit_log_count();
     assert!(before > 0, "clear 前应有审计记录");
