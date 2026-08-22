@@ -396,6 +396,27 @@ export interface SessionsView {
   message?: string
 }
 
+/** 审计状态视图（plan26 3.9：GET /api/audit/status） */
+export interface AuditStatusView {
+  total: number
+  retention: {
+    retention_days: number
+    archive_dir: string
+    gc_interval_secs: number
+    enabled: boolean
+  }
+  audit_enabled: boolean
+  notes?: string
+}
+
+/** 审计链校验结果（plan26 3.9：POST /api/audit/verify） */
+export interface AuditVerifyResult {
+  chain_intact: boolean
+  checked: number
+  first_break?: string
+  message: string
+}
+
 function getAdminKey(): string {
   return localStorage.getItem('pks_admin_key') || ''
 }
@@ -461,6 +482,11 @@ export const api = {
       // B 类操作：踢出会话需管理员凭证（PKS_SERVER_ADMIN_API_KEY）
       headers: getAdminKey() ? { 'X-Admin-Key': getAdminKey() } : undefined,
     }),
+
+  // 审计状态与链校验（plan26 3.9：retention 构建期只读 + SM3 链完整性）
+  getAuditStatus: () => request<ApiResponse<AuditStatusView>>('/api/audit/status'),
+  verifyAuditChain: () =>
+    request<ApiResponse<AuditVerifyResult>>('/api/audit/verify', { method: 'POST' }),
 
   // GPU
   getGpu: () => request<ApiResponse<any>>('/api/gpu'),

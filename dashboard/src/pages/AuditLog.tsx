@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
-import { ScrollText, RefreshCw } from 'lucide-react'
+import { ScrollText, RefreshCw, ShieldCheck, ShieldAlert, Loader2 } from 'lucide-react'
 import { api } from '../lib/api'
+import type { AuditStatusView, AuditVerifyResult } from '../lib/api'
 
 interface AuditEntry {
   timestamp: string
@@ -22,6 +23,11 @@ export default function AuditLog() {
   const [tableFilter, setTableFilter] = useState('')
   const [limit] = useState(100)
 
+  // ── 审计状态 + 链校验（plan26 3.9） ──
+  const [status, setStatus] = useState<AuditStatusView | null>(null)
+  const [verifyResult, setVerifyResult] = useState<AuditVerifyResult | null>(null)
+  const [verifying, setVerifying] = useState(false)
+
   async function loadLog() {
     setLoading(true)
     setError('')
@@ -36,8 +42,28 @@ export default function AuditLog() {
     }
   }
 
+  function loadStatus() {
+    api.getAuditStatus()
+      .then((r) => setStatus(r.data))
+      .catch(() => {}) // 状态卡失败不阻塞列表
+  }
+
+  async function verifyChain() {
+    setVerifying(true)
+    setVerifyResult(null)
+    try {
+      const r = await api.verifyAuditChain()
+      setVerifyResult(r.data)
+    } catch (e: any) {
+      setError(e.message)
+    } finally {
+      setVerifying(false)
+    }
+  }
+
   useEffect(() => {
     loadLog()
+    loadStatus()
   }, [tableFilter])
 
   return (
@@ -67,6 +93,58 @@ export default function AuditLog() {
       <p className="text-xs text-text-muted">
         最近 {entries.length} 条审计记录（共 {total} 条）。展示所有写操作（import / export / localize / query）的审计 trail。
       </p>
+
+      {/* ── 审计状态与完整性（plan26 3.9） ── */}
+      {status && (
+        <div className="rounded-xl border border-border bg-bg-card p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-4 text-[11px] text-text-muted">
+              <span className="flex items-center gap-1">
+                {verifyResult ? (
+                  verifyResult.chain_intact ? (
+                    <ShieldCheck className="h-3.5 w-3.5 text-success" />
+                  ) : (
+                    <ShieldAlert className="h-3.5 w-3.5 text-danger" />
+                  )
+                ) : (
+                  <ShieldCheck className="h-3.5 w-3.5 text-accent" />
+                )}
+                SM3 哈希链
+                {verifyResult &&
+                  (verifyResult.chain_intact ? '完整' : '断裂')}
+              </span>
+              {status.retention.enabled ? (
+                <>
+                  <span>保留 {status.retention.retention_days} 天</span>
+                  <span>归档目录 {status.retention.archive_dir}</span>
+                  <span>GC 间隔 {status.retention.gc_interval_secs}s</span>
+                </>
+              ) : (
+                <span>无限留存（retention_days=0，GC 未启动）</span>
+              )}
+            </div>
+            <button
+              onClick={verifyChain}
+              disabled={verifying}
+              className="flex items-center gap-1.5 rounded-lg border border-border bg-bg-panel px-3 py-1.5 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-40"
+            >
+              {verifying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
+              {verifying ? '校验中…' : '校验哈希链'}
+            </button>
+          </div>
+          {verifyResult && (
+            <p className={`mt-2 text-[11px] ${verifyResult.chain_intact ? 'text-success' : 'text-danger'}`}>
+              {verifyResult.chain_intact
+                ? `已校验 ${verifyResult.checked} 条记录：链完整，未检测到篡改。`
+                : `链断裂（已检 ${verifyResult.checked} 条）：${verifyResult.first_break}`}
+            </p>
+          )}
+          <p className="mt-1.5 text-[10px] text-text-muted">
+            保留期 / 归档目录 / GC 间隔为构建期参数（C 类·重启生效，配置走 pks.toml [audit] 段）；
+            超 retention_days 的记录由后台线程先归档 WORM 文件再从热表删除，链首锚点随之推进（链不断裂）。
+          </p>
+        </div>
+      )}
 
       {error && (
         <div className="rounded-xl border border-danger/30 bg-danger/5 p-3 text-sm text-danger">
