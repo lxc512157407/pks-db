@@ -14,6 +14,8 @@ pub mod config;
 pub mod crypto;
 #[cfg(feature = "datafusion-integration")]
 pub mod export;
+/// hook 挂载只读视图（plan26 3.8）：GET /api/hooks。
+pub mod hooks;
 pub mod gpu;
 #[cfg(feature = "datafusion-integration")]
 pub mod import;

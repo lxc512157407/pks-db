@@ -302,6 +302,19 @@ impl HookRegistry {
         self.hooks.read().unwrap().is_empty()
     }
 
+    /// 按注册顺序列出已注册钩子名（plan26 3.8：dashboard 挂载只读视图）。
+    ///
+    /// 只回名不回 trait 对象——挂载点是编译期语义（trait 方法默认 noop，
+    /// 运行时无法探测哪些被 override），前端展示按 name 对静态表。
+    pub fn names(&self) -> Vec<&'static str> {
+        self.hooks
+            .read()
+            .unwrap()
+            .iter()
+            .map(|h| h.name())
+            .collect()
+    }
+
     // ── ② 访问记录 ──
 
     /// 执行 `on_access`（认证之前，凡到即记）。访问日志/合规追溯钩子挂这。
