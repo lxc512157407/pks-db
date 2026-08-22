@@ -143,9 +143,17 @@ export default function MigrationTasks() {
       </div>
 
       {error && (
-        <div className="flex items-center gap-2 rounded-xl border border-danger/30 bg-danger/5 p-3 text-sm text-danger">
-          <AlertTriangle className="h-4 w-4 shrink-0" />
-          {error}
+        <div className="space-y-1 rounded-xl border border-danger/30 bg-danger/5 p-3 text-sm text-danger">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            {error}
+          </div>
+          {error.includes('404') && (
+            <p className="pl-6 text-xs text-text-muted">
+              迁移任务 API 未编译进当前服务端（datafusion-integration feature 编译期门控）——
+              需要数据迁移请启用 feature 重新构建。
+            </p>
+          )}
         </div>
       )}
 
