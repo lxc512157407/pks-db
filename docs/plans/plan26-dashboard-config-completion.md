@@ -120,7 +120,7 @@
 
 ### 阶段 5：快照/回滚/drift（轮 4 尾或独立）✅ 2026-08-22 完成
 - ✅ 配置快照导出/导入（JSON）：GET/POST /api/config/snapshot（apply=false 预览 diff / apply=true 走 update_config 全链 + 审计 config-snapshot-import；格式版本只拒更新版）+ Config 页导出下载/两段式导入
-- ✅ 变更历史列表：Config 页区块（auditLog(50,'pks_config')——审计线 record_config_change 已有，字段级 old→new 表格；404 降级文案说明 datafusion-integration feature 门）
+- ✅ 变更历史列表：Config 页区块（auditLog(50,'pks_config')——审计线 record_config_change 已有，字段级 old→new 表格）；**GET /api/audit 已移出 datafusion-integration feature 门**（走查轮：handler 零 datafusion 依赖，属 cargo-cult 门控——审计可见性不应随查询引擎 feature 起伏）
 - ✅ env vs TOML vs runtime drift：GET /api/config/drift 三层对比（PksConfig::load 拆 load_without_env 分离 toml/env 层）+ Config 页双栏面板；**f64 diff 走 ±1ULP 容差**（serde_json 非 arbitrary_precision 往返 1ULP 假差异，hnsw.level_mult 实证）
 - 测试 4/4 绿（tests/plan26_snapshot.rs，独立目标）
 

@@ -460,9 +460,7 @@ export default function Config() {
           <History className="h-3 w-3" /> 加载历史
         </button>
         {changesError && (
-          <p className="text-xs text-text-muted">
-            无法加载（{changesError}）——审计日志查询端点随 datafusion-integration feature 编译，未启用时不可用。
-          </p>
+          <p className="text-xs text-text-muted">无法加载（{changesError}）。</p>
         )}
         {changes.length === 0 && !changesError && (
           <p className="text-[11px] text-text-muted">尚无记录（或未加载）。</p>
