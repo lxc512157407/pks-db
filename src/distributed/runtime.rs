@@ -83,8 +83,9 @@ pub struct DistributedRuntime {
     auto_split_enabled: Arc<std::sync::atomic::AtomicBool>,
     /// D3：per-shard 写入计数（热度指标，后台线程据此决定是否 split）
     shard_write_counts: Arc<parking_lot::Mutex<HashMap<super::shard_router::ShardId, u64>>>,
-    /// D3：自动分裂的写入阈值（默认 100_000）
-    auto_split_threshold: u64,
+    /// D3：自动分裂的写入阈值（默认 100_000）。原子化以支持运行时热调
+    /// （plan26 3.3：后台线程与 trigger_split_if_hot 均读当前值）。
+    auto_split_threshold: Arc<std::sync::atomic::AtomicU64>,
     /// D6：自动负载均衡调度器（None = 未注入）
     cluster_scaler: Option<Arc<super::scaler::ClusterScaler>>,
     /// D6：自动扩缩容开关（默认关）
@@ -261,6 +262,13 @@ impl DistributedRuntime {
             .store(enabled, std::sync::atomic::Ordering::SeqCst);
     }
 
+    /// D3：设置自动分裂写入阈值（运行时热调，plan26 3.3）。
+    /// 原子存储，后台线程与 trigger_split_if_hot 均读当前值。
+    pub fn set_auto_split_threshold(&self, threshold: u64) {
+        self.auto_split_threshold
+            .store(threshold.max(1), std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// D3：查询各 shard 累计写入热度（监控/测试用）。
     pub fn shard_write_counts(&self) -> HashMap<super::shard_router::ShardId, u64> {
         self.shard_write_counts.lock().clone()
@@ -272,16 +280,17 @@ impl DistributedRuntime {
     /// 需 shard_router + rpc_client 已注入（否则返回 Err 提示接线缺失）。
     pub fn trigger_split_if_hot(&self) -> PksResult<()> {
         let snapshot = self.shard_write_counts.lock().clone();
+        let threshold = self.auto_split_threshold.load(std::sync::atomic::Ordering::SeqCst);
         let hot: Vec<_> = snapshot
             .into_iter()
-            .filter(|(_, c)| *c >= self.auto_split_threshold)
+            .filter(|(_, c)| *c >= threshold)
             .collect();
         if hot.is_empty() {
             return Ok(());
         }
         tracing::info!(
             ?hot,
-            threshold = self.auto_split_threshold,
+            threshold = threshold,
             "D3: 触发自动分裂"
         );
         // split_shards 对全集群生效（shard_count 翻倍），传空表 = 作用于全部表。
@@ -407,7 +416,7 @@ impl DistributedRuntime {
         {
             let auto_split = self.auto_split_enabled.clone();
             let counts = self.shard_write_counts.clone();
-            let threshold = self.auto_split_threshold;
+            let threshold = self.auto_split_threshold.clone();
             let split_stop = stop.clone();
             let trigger = self.split_trigger.clone();
             std::thread::Builder::new()
@@ -418,6 +427,8 @@ impl DistributedRuntime {
                         if !auto_split.load(std::sync::atomic::Ordering::SeqCst) {
                             continue;
                         }
+                        let threshold =
+                            threshold.load(std::sync::atomic::Ordering::SeqCst);
                         let snapshot = counts.lock().clone();
                         let hot_shards: Vec<_> = snapshot
                             .iter()
@@ -1328,7 +1339,9 @@ impl DistributedRuntimeBuilder {
                 self.auto_split_enabled.unwrap_or(false),
             )),
             shard_write_counts,
-            auto_split_threshold: self.auto_split_threshold.unwrap_or(100_000),
+            auto_split_threshold: Arc::new(std::sync::atomic::AtomicU64::new(
+                self.auto_split_threshold.unwrap_or(100_000),
+            )),
             cluster_scaler: self.cluster_scaler.clone(),
             auto_scale_enabled: Arc::new(std::sync::atomic::AtomicBool::new(
                 self.auto_scale_enabled.unwrap_or(false),

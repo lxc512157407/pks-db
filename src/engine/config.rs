@@ -487,6 +487,78 @@ impl PksDb {
                 });
             }
         }
+        // cluster 段（plan26 3.3 前置核验结论）：
+        // - 拓扑/身份/复制因子 = C 类结构参数：Raft 成员与 shard map 在 build 时
+        //   固化（无 add_learner/change_membership 运行时变更 API，storage_peer
+        //   拓扑不重算），热改明确拒绝——重启生效（改 pks.toml 后 restart）。
+        // - auto_split/auto_split_threshold/auto_scale = A 类读侧开关：runtime
+        //   持有 AtomicBool/AtomicU64，已有 set_auto_split/set_auto_scale setter，
+        //   threshold setter 本轮补齐（原子化）。
+        // - cdc_enabled/compute_local_cache = C 类：builder 时注入物（CDC manager
+        //   / 本地缓存实例）运行中不可注入移除。
+        // - cluster.enabled = B 类核心开关：翻转等价于单机↔分布式切换，
+        //   存储路径完全不同，按 C 类处理（明确拒绝）。
+        #[cfg(feature = "distributed")]
+        {
+            let (c_old, c_new) = (&old.cluster, &new.cluster);
+            if let Some(rt) = self.distributed.as_ref() {
+                if c_old.auto_split != c_new.auto_split {
+                    rt.set_auto_split(c_new.auto_split);
+                    record_outcome(&mut report, "cluster.auto_split", Ok(()));
+                }
+                if c_old.auto_split_threshold != c_new.auto_split_threshold {
+                    let t = c_new.auto_split_threshold;
+                    let outcome = if t == 0 {
+                        Err(PksError::ConfigError(
+                            "invalid cluster.auto_split_threshold: must be >= 1".into(),
+                        ))
+                    } else {
+                        rt.set_auto_split_threshold(t);
+                        Ok(())
+                    };
+                    record_outcome(&mut report, "cluster.auto_split_threshold", outcome);
+                }
+                if c_old.auto_scale != c_new.auto_scale {
+                    rt.set_auto_scale(c_new.auto_scale);
+                    record_outcome(&mut report, "cluster.auto_scale", Ok(()));
+                }
+            }
+        }
+        let (c_old, c_new) = (&old.cluster, &new.cluster);
+        for (field, changed) in [
+            (
+                "cluster.enabled",
+                c_old.enabled != c_new.enabled,
+            ),
+            (
+                "cluster.nodes/local_id/replication_factor/mode",
+                c_old.local_id != c_new.local_id
+                    || c_old.nodes != c_new.nodes
+                    || c_old.replication_factor != c_new.replication_factor
+                    || c_old.mode != c_new.mode,
+            ),
+            (
+                "cluster.cdc_enabled/compute_local_cache",
+                c_old.cdc_enabled != c_new.cdc_enabled
+                    || c_old.compute_local_cache != c_new.compute_local_cache,
+            ),
+        ] {
+            if changed {
+                report.failed.push(ConfigFieldFailure {
+                    field: field.to_string(),
+                    error: "class-C field: cluster topology/identity is fixed at \
+                            build time (no runtime Raft membership change), \
+                            restart with updated config required"
+                        .to_string(),
+                });
+            }
+        }
+        #[cfg(not(feature = "distributed"))]
+        if old.cluster != new.cluster {
+            report.unwired_sections.push(
+                "cluster(distributed feature not compiled)".to_string(),
+            );
+        }
         if b_old.batch_buffer_kb != b_new.batch_buffer_kb {
             report.unwired_sections.push("bitcask.batch_buffer_kb".to_string());
         }
@@ -570,6 +642,20 @@ pub fn revert_failed_fields(
             "bm25.b" => new.bm25.b = old.bm25.b,
             "semantic_cache.max_entries" => {
                 new.semantic_cache.max_entries = old.semantic_cache.max_entries
+            }
+            // cluster C 类拒绝字段回退（plan26 3.3）：拓扑/身份/复制因子成组回退
+            "cluster.enabled" => {
+                new.cluster.enabled = old.cluster.enabled;
+            }
+            "cluster.nodes/local_id/replication_factor/mode" => {
+                new.cluster.local_id = old.cluster.local_id;
+                new.cluster.nodes = old.cluster.nodes.clone();
+                new.cluster.replication_factor = old.cluster.replication_factor;
+                new.cluster.mode = old.cluster.mode;
+            }
+            "cluster.cdc_enabled/compute_local_cache" => {
+                new.cluster.cdc_enabled = old.cluster.cdc_enabled;
+                new.cluster.compute_local_cache = old.cluster.compute_local_cache;
             }
             _ => {}
         }

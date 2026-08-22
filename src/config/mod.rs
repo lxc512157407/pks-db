@@ -16,7 +16,7 @@ mod r#override;
 mod override_types;
 mod subconfigs;
 
-pub use cluster::{ClusterConfigSection, ClusterMode};
+pub use cluster::{ClusterConfigSection, ClusterMode, NodeConfigEntry};
 pub use hierarchy::ConfigHierarchy;
 pub use r#override::{
     BitcaskConfigOverride, Bm25ConfigOverride, ConfigOverride, HnswConfigOverride,
@@ -317,6 +317,13 @@ impl PksConfig {
                     "[audit].fsync_interval_secs 已废弃（v2 审计改用内置表 __audit_log），此配置值不再生效"
                 );
             }
+        }
+
+        // plan26 3.3：cluster 段阈值下限（0 会让后台线程每 30s 必触发分裂）
+        if self.cluster.auto_split_threshold == 0 {
+            return Err(PksError::ConfigError(
+                "cluster.auto_split_threshold 必须大于等于 1".to_string(),
+            ));
         }
 
         Ok(())

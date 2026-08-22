@@ -553,14 +553,69 @@ export default function Cluster() {
                 </div>
               </div>
 
-              {/* 可编辑配置 */}
+              {/* A 类：运行时可热切换（读写侧开关，原子生效） */}
               <div className="rounded-xl border border-border bg-bg-card">
                 <div className="border-b border-border px-4 py-2.5">
-                  <h2 className="text-sm font-medium text-text-primary">
-                    运行时配置
+                  <h2 className="flex items-center gap-2 text-sm font-medium text-text-primary">
+                    运行时可热切换
+                    <span className="rounded bg-success/15 px-1.5 py-px text-[10px] font-normal text-success">
+                      A 类 · 即时生效
+                    </span>
                   </h2>
                   <p className="text-[11px] text-text-muted">
-                    enabled / auto_split / auto_scale 等字段支持运行时热切换。
+                    auto_split / auto_scale 为运行时原子开关（AtomicBool），阈值原子热调。
+                    需分布式编译（--features distributed）且集群已启用；否则仅写入 pks.toml，重启生效。
+                  </p>
+                </div>
+                <div className="p-4 space-y-3">
+                  {/* auto_split */}
+                  <ConfigRow label="auto_split（自动分片分裂）">
+                    <Toggle
+                      value={!!clusterCfg?.auto_split}
+                      onChange={(v) => updateCluster('auto_split', v)}
+                    />
+                  </ConfigRow>
+
+                  {/* auto_split_threshold */}
+                  <ConfigRow label="auto_split_threshold（分裂写入阈值）">
+                    <input
+                      type="number"
+                      min={1}
+                      value={clusterCfg?.auto_split_threshold ?? 100000}
+                      onChange={(e) =>
+                        updateCluster(
+                          'auto_split_threshold',
+                          Math.max(1, Number(e.target.value)),
+                        )
+                      }
+                      disabled={!clusterCfg?.auto_split}
+                      className="w-32 rounded-lg border border-border bg-bg-panel px-2 py-1 text-right text-xs font-mono text-text-primary focus:border-accent focus:outline-none disabled:opacity-40"
+                    />
+                  </ConfigRow>
+
+                  {/* auto_scale */}
+                  <ConfigRow label="auto_scale（自动扩缩容）">
+                    <Toggle
+                      value={!!clusterCfg?.auto_scale}
+                      onChange={(v) => updateCluster('auto_scale', v)}
+                    />
+                  </ConfigRow>
+                </div>
+              </div>
+
+              {/* C 类：启动期固化，重启生效 */}
+              <div className="rounded-xl border border-border bg-bg-card">
+                <div className="border-b border-border px-4 py-2.5">
+                  <h2 className="flex items-center gap-2 text-sm font-medium text-text-primary">
+                    启动配置（重启生效）
+                    <span className="rounded bg-warning/15 px-1.5 py-px text-[10px] font-normal text-warning">
+                      C 类 · 保存后需重启
+                    </span>
+                  </h2>
+                  <p className="text-[11px] text-text-muted">
+                    拓扑/身份/复制因子在构建期固化（无运行时 Raft 成员变更 API）；
+                    cdc_enabled / compute_local_cache 为构建期注入物。
+                    保存仅写入 pks.toml，重启后生效——运行时热切换请求会被后端明确拒绝（不静默吞掉）。
                   </p>
                 </div>
                 <div className="p-4 space-y-3">
@@ -604,39 +659,6 @@ export default function Cluster() {
                     />
                   </ConfigRow>
 
-                  {/* auto_split */}
-                  <ConfigRow label="auto_split（自动分片分裂）">
-                    <Toggle
-                      value={!!clusterCfg?.auto_split}
-                      onChange={(v) => updateCluster('auto_split', v)}
-                    />
-                  </ConfigRow>
-
-                  {/* auto_split_threshold */}
-                  <ConfigRow label="auto_split_threshold（分裂写入阈值）">
-                    <input
-                      type="number"
-                      min={1}
-                      value={clusterCfg?.auto_split_threshold ?? 100000}
-                      onChange={(e) =>
-                        updateCluster(
-                          'auto_split_threshold',
-                          Math.max(1, Number(e.target.value)),
-                        )
-                      }
-                      disabled={!clusterCfg?.auto_split}
-                      className="w-32 rounded-lg border border-border bg-bg-panel px-2 py-1 text-right text-xs font-mono text-text-primary focus:border-accent focus:outline-none disabled:opacity-40"
-                    />
-                  </ConfigRow>
-
-                  {/* auto_scale */}
-                  <ConfigRow label="auto_scale（自动扩缩容）">
-                    <Toggle
-                      value={!!clusterCfg?.auto_scale}
-                      onChange={(v) => updateCluster('auto_scale', v)}
-                    />
-                  </ConfigRow>
-
                   {/* cdc_enabled */}
                   <ConfigRow label="cdc_enabled（变更捕获）">
                     <Toggle
@@ -664,7 +686,7 @@ export default function Cluster() {
                   <span>
                     修改将写入
                     <code className="mx-1 rounded bg-bg-panel px-1 py-0.5">pks.toml</code>
-                    并热切换生效
+                    ；A 类即时生效，C 类重启后生效
                   </span>
                 </div>
                 <div className="flex gap-2">

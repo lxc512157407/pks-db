@@ -59,9 +59,35 @@ async fn body_json(resp: hyper::Response<Full<Bytes>>) -> serde_json::Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
+/// 进程级原子参数串行锁 + Drop 清零（ParamGuard 模式）：
+/// EF_SEARCH_RUNTIME 是全局 static，--test-threads=2 下 hot-swap 用例写入
+/// 会与 all_defaults 的 flatten 断言窗口交叉（曾实测 flaky）。
+struct RuntimeParamGuard {
+    _guard: std::sync::MutexGuard<'static, ()>,
+}
+impl RuntimeParamGuard {
+    fn new() -> Self {
+        static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> =
+            std::sync::OnceLock::new();
+        let guard = LOCK
+            .get_or_init(|| std::sync::Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        Self { _guard: guard }
+    }
+}
+impl Drop for RuntimeParamGuard {
+    fn drop(&mut self) {
+        #[cfg(feature = "vector-search")]
+        pks_db::storage::vector::EF_SEARCH_RUNTIME
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// 全默认配置：所有字段 source=default；runtime_overrides 空。
 #[tokio::test]
 async fn effective_config_all_defaults() {
+    let _guard = RuntimeParamGuard::new();
     let (db, _temp) = setup_test_db();
     let server = McpServer::new(db);
 
@@ -95,6 +121,7 @@ async fn effective_config_all_defaults() {
 /// 热切换后：变更字段 source=runtime（无 pks.toml 时）。
 #[tokio::test]
 async fn effective_config_marks_hot_swapped_field_runtime() {
+    let _guard = RuntimeParamGuard::new();
     let (db, _temp) = setup_test_db();
     // 先热切换 hnsw.ef_search（走 PUT 语义的底层通道，避免拼 HTTP body）
     let mut cfg = db.config().as_ref().clone();
@@ -121,9 +148,5 @@ async fn effective_config_marks_hot_swapped_field_runtime() {
         overrides.iter().any(|o| o["field"] == "hnsw.ef_search"),
         "override must be reported: {overrides:?}"
     );
-
-    // 清理进程级覆盖，避免污染其它用例
-    #[cfg(feature = "vector-search")]
-    pks_db::storage::vector::EF_SEARCH_RUNTIME
-        .store(0, std::sync::atomic::Ordering::Relaxed);
+    // 清理由 RuntimeParamGuard::drop 统一承担（panic 路径也清零）
 }
