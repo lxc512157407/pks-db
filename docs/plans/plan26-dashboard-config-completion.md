@@ -116,10 +116,13 @@
 - ✅ 前端校验镜像——核验零缺口：Config.tsx `validateConfig()` 六条规则已与后端 validate() 一一对应
 - ✅ feature 编译期门控项灰显——核验 Gpu.tsx 已消费 feature_enabled、Spatial.tsx 已删；Crypto 页 404 文案补"编译期决定"
 - ✅ 文档纠偏：00-index 三节状态刷新（轻量项/断点四类/全绿）；02/03 头部过时断点标注修正
-- ⬜ pnpm build + 嵌入形态人工走查清单（附录 B）——留待统一交付验证
+- ✅ pnpm build 零错误（阶段 4 收官轮已验）；⬜ 嵌入形态人工走查清单（附录 B）——留待统一交付验证
 
-### 阶段 5：快照/回滚/drift（轮 4 尾或独立）
-- 配置快照导出/导入（JSON）；变更历史列表（依赖 1.3）；env vs TOML vs runtime drift 对比（依赖 3.1）
+### 阶段 5：快照/回滚/drift（轮 4 尾或独立）✅ 2026-08-22 完成
+- ✅ 配置快照导出/导入（JSON）：GET/POST /api/config/snapshot（apply=false 预览 diff / apply=true 走 update_config 全链 + 审计 config-snapshot-import；格式版本只拒更新版）+ Config 页导出下载/两段式导入
+- ✅ 变更历史列表：Config 页区块（auditLog(50,'pks_config')——审计线 record_config_change 已有，字段级 old→new 表格；404 降级文案说明 datafusion-integration feature 门）
+- ✅ env vs TOML vs runtime drift：GET /api/config/drift 三层对比（PksConfig::load 拆 load_without_env 分离 toml/env 层）+ Config 页双栏面板；**f64 diff 走 ±1ULP 容差**（serde_json 非 arbitrary_precision 往返 1ULP 假差异，hnsw.level_mult 实证）
+- 测试 4/4 绿（tests/plan26_snapshot.rs，独立目标）
 
 ## 5. 交付轮次
 
