@@ -892,6 +892,9 @@ where
         ("PUT", "/api/monitoring") => {
             admin::monitoring::handle_put_monitoring(req, server).await
         }
+        // WAL/攒批窗口（plan26 3.6）：group-commit 批参数 A 类热调
+        ("GET", "/api/wal") => admin::wal::handle_get_wal(server),
+        ("PUT", "/api/wal") => admin::wal::handle_put_wal(req, server).await,
         // GPU 加速
         ("GET", "/api/gpu") => admin::gpu::handle_gpu_info(),
         ("PUT", "/api/gpu/thresholds") => admin::gpu::handle_set_thresholds(req).await,

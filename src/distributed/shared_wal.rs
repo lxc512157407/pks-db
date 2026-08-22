@@ -85,6 +85,14 @@ pub trait SharedWal: Send + Sync {
 
     /// 获取 Leader 地址（用于客户端重定向）
     fn leader_addr(&self) -> Option<std::net::SocketAddr>;
+
+    /// plan26 3.6：本地形态向下转型钩子（默认 None）。
+    ///
+    /// 仅 LocalSharedWal 覆写——供 admin 层触达底层 GroupCommitWal 做
+    /// 攒批参数热调（GET/PUT /api/wal）。远程形态返回 None（无本地攒批）。
+    fn as_local(&self) -> Option<&LocalSharedWal> {
+        None
+    }
 }
 
 // ────────────────────────────────────────────────────────────────────────────────
@@ -186,6 +194,11 @@ impl LocalSharedWal {
 }
 
 impl SharedWal for LocalSharedWal {
+    /// plan26 3.6：本地形态转型钩子（admin WAL 热调链路）
+    fn as_local(&self) -> Option<&LocalSharedWal> {
+        Some(self)
+    }
+
     fn append(&self, entries: &[WalEntry], ack_level: AckLevel) -> PksResult<Vec<u64>> {
         if entries.is_empty() {
             return Ok(Vec::new());

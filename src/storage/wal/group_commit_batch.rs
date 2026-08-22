@@ -31,6 +31,63 @@ pub struct BatchPolicy {
     pub flush_bytes_threshold: usize,
 }
 
+/// plan26 3.6：BatchPolicy 的运行时热调层（Arc 共享进后台线程）。
+///
+/// Group Commit 的三个读侧阈值（max_batch / max_wait /
+/// flush_bytes_threshold）每轮攒批循环重新读取——热调在下一批立即生效。
+/// max_size（文件轮转阈值）同样进原子层。0 值字段 = 沿用构建期基线。
+#[derive(Debug)]
+pub struct BatchPolicyRuntime {
+    /// 热调 max_batch（0 = 用基线）
+    pub max_batch: std::sync::atomic::AtomicUsize,
+    /// 热调 max_wait 毫秒（0 = 用基线）
+    pub max_wait_ms: std::sync::atomic::AtomicU64,
+    /// 热调 flush_bytes_threshold（usize::MAX = 用基线；0 = 显式禁用字节触发）
+    pub flush_bytes_threshold: std::sync::atomic::AtomicUsize,
+    /// 热调 max_size 字节（0 = 用基线）
+    pub max_size: std::sync::atomic::AtomicU64,
+}
+
+impl Default for BatchPolicyRuntime {
+    /// flush_bytes_threshold 哨兵是 usize::MAX 而非 0（0 是合法值"禁用字节触发"），
+    /// derive(Default) 会给 AtomicUsize 填 0、把基线 4096 误判成显式禁用——手写。
+    fn default() -> Self {
+        Self {
+            max_batch: std::sync::atomic::AtomicUsize::new(0),
+            max_wait_ms: std::sync::atomic::AtomicU64::new(0),
+            flush_bytes_threshold: std::sync::atomic::AtomicUsize::new(usize::MAX),
+            max_size: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+}
+
+impl BatchPolicyRuntime {
+    /// 生效策略快照：热调值（非哨兵）> 构建期基线。
+    pub(crate) fn effective(&self, baseline: &BatchPolicy) -> BatchPolicy {
+        let mb = self.max_batch.load(std::sync::atomic::Ordering::Relaxed);
+        let mw = self.max_wait_ms.load(std::sync::atomic::Ordering::Relaxed);
+        let ft = self
+            .flush_bytes_threshold
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let ms = self.max_size.load(std::sync::atomic::Ordering::Relaxed);
+        BatchPolicy {
+            max_batch: if mb > 0 { mb } else { baseline.max_batch },
+            max_wait: if mw > 0 {
+                Duration::from_millis(mw)
+            } else {
+                baseline.max_wait
+            },
+            // usize::MAX 哨兵 = 未覆盖；0 是合法值（显式禁用字节触发）
+            flush_bytes_threshold: if ft != usize::MAX {
+                ft
+            } else {
+                baseline.flush_bytes_threshold
+            },
+            max_size: if ms > 0 { ms } else { baseline.max_size },
+        }
+    }
+}
+
 impl GroupCommitWal {
     /// Group Commit 后台循环
     pub(crate) fn group_commit_loop(
@@ -39,20 +96,27 @@ impl GroupCommitWal {
         shutdown: Arc<AtomicBool>,
         _lsn: Arc<AtomicU64>,
         policy: BatchPolicy,
+        runtime: std::sync::Arc<BatchPolicyRuntime>,
     ) {
-        let max_batch = policy.max_batch;
-        let max_wait = policy.max_wait;
-        let max_size = policy.max_size;
-        let flush_bytes_threshold = policy.flush_bytes_threshold;
+        // plan26 3.6：每轮循环重读生效策略（热调下一批生效）；
+        // recv_timeout 用最短等待（热调收紧窗口后最多一个旧窗口的滞后）。
         let mut writer = match Self::open_wal_writer(wal_path) {
             Some(w) => w,
             None => return,
         };
         let mut file_size: u64 = 0;
-        let mut batch: Vec<WalWriteRequest> = Vec::with_capacity(max_batch);
+        let mut batch: Vec<WalWriteRequest> = Vec::with_capacity(policy.max_batch);
         let mut done_senders: Vec<(std::sync::mpsc::Sender<Result<u64, String>>, u64)> = Vec::new();
 
         loop {
+            // 热调参数刷新（下一批生效）
+            let BatchPolicy {
+                max_batch,
+                max_wait,
+                max_size,
+                flush_bytes_threshold,
+            } = runtime.effective(&policy);
+
             batch.clear();
             done_senders.clear();
             // 关闭前：排空通道中剩余请求

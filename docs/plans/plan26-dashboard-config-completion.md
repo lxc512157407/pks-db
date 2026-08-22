@@ -103,7 +103,7 @@
 - 3.3 ✅ 集群 nodes 拓扑管理——前置核验定案：Raft 成员无运行时变更 API（build 时固化）→ 拓扑/身份/rf/mode/enabled/cdc/cache 六组 **C 类明确拒绝**（class-C 错误+回退，假热切换清零）；auto_split/auto_scale/threshold **A 类接线**（threshold 原子化 AtomicU64 + setter）——8048874a；Cluster.tsx 重构 A/C 双卡片（原"enabled 等支持热切换"文案是假话已纠正）；附带修 plan26_effective_config 并行竞态（RuntimeParamGuard）
 - 3.4 ✅ 限流：RateLimiter window/max_requests 原子覆盖（0=回落 [rate_limit] 段基线，max_clients/cleanup 构建期定死）+ PksConfig [rate_limit] 段 + GET/PUT /api/limits（GLOBAL_LIMITER 进程级注册）+ Settings 面板——3b75778f
 - 3.5 ✅ 监控：MonitoringSystem slow_query_threshold_ms 原子覆盖（0=回落基线；enable_* 与 logger/tracer 构建绑定不热调）+ GET/PUT /api/monitoring + Overview 内联面板——7811db67
-- 3.6 WAL/攒批窗口：RaftLogConfig::update_config 已有（raft_log.rs:270，注释明示为 dashboard 调优而设）只差 HTTP 端点；WalConfig 前置核验 GroupCommitWal 热调能力；PerformanceTuning 加"WAL 与攒批"卡片
+- 3.6 ✅ WAL/攒批窗口——前置核验定案：①GroupCommitWal 的 BatchPolicy 构建期 move 进后台线程 → 原子化改造（BatchPolicyRuntime：max_batch/max_wait/flush_bytes_threshold/max_size，循环每轮重读，热调下一批生效）；②RaftLogStore::update_config 虽有（raft_log.rs:270）但 &mut self 经 Arc 不可达且每 shard 独立 store 无统一注册表 → Raft 日志攒批诚实不提供热调。访问链 SharedWal::as_local()（trait 默认方法向下转型）→ LocalSharedWal::inner()。GET/PUT /api/wal（PUT 0=解除覆盖；flush 的 0 是合法值"禁用字节触发"需专用 release；嵌入式无 shared_wal → running=false/409 诚实降级）；PerformanceTuning"WAL 与攒批"卡片。**测试抓出哨兵真 bug**：derive(Default) 给 flush 哨兵 AtomicUsize 填 0（应为 usize::MAX），未热调实例的 OPT-2 基线 4096 被误判"显式禁用"——手写 Default 修复
 - 3.7 会话策略：session.rs 常量改配置读取 + 会话列表/踢出（核验会话注册表存在性；TTL/并发数归 B 类）
 - 3.8 ✅ hook 挂载只读视图：`GET /api/hooks`（hooks 数组 + 10 挂载点静态表 MOUNT_POINTS，before_gate 唯一可短路）——后端 e4bb43c4 + Settings 钩子面板（count 徽标 + 插件 chips + 挂载点折叠）——前端 614020fc
 - 3.9 审计保留期/归档/GC 消费接线 + AuditLog.tsx 配置区（含 enabled 开关）

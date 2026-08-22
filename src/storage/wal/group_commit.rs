@@ -24,6 +24,10 @@ pub struct GroupCommitWal {
     handle: Option<thread::JoinHandle<()>>,
     /// 关闭标志
     shutdown: Arc<AtomicBool>,
+    /// plan26 3.6：热调参数原子层（后台线程每轮循环重读）
+    runtime: Arc<super::group_commit_batch::BatchPolicyRuntime>,
+    /// 构建期基线（effective_config 的回落值）
+    baseline: super::group_commit_batch::BatchPolicy,
 }
 
 impl GroupCommitWal {
@@ -56,11 +60,20 @@ impl GroupCommitWal {
         };
         let shutdown_clone = shutdown.clone();
         let lsn_clone = lsn.clone();
+        let runtime = Arc::new(super::group_commit_batch::BatchPolicyRuntime::default());
+        let runtime_clone = runtime.clone();
 
         let handle = thread::Builder::new()
             .name("pks-wal-group-commit".to_string())
             .spawn(move || {
-                Self::group_commit_loop(&wal_path, rx, shutdown_clone, lsn_clone, policy);
+                Self::group_commit_loop(
+                    &wal_path,
+                    rx,
+                    shutdown_clone,
+                    lsn_clone,
+                    policy,
+                    runtime_clone,
+                );
             })?;
 
         Ok(Self {
@@ -68,7 +81,49 @@ impl GroupCommitWal {
             tx,
             handle: Some(handle),
             shutdown,
+            runtime,
+            baseline: policy,
         })
+    }
+
+    /// plan26 3.6：运行时热调攒批参数（A 类，下一批生效）。
+    ///
+    /// 参数语义：None 字段不动；`max_batch=Some(0)` / `max_wait_ms=Some(0)` /
+    /// `max_size=Some(0)` = 解除该字段覆盖回落构建期基线；
+    /// `flush_bytes_threshold=Some(0)` 是合法值（显式禁用字节触发），
+    /// 解除覆盖用 [`Self::release_flush_bytes_override`]。
+    pub fn set_runtime_policy(
+        &self,
+        max_batch: Option<usize>,
+        max_wait_ms: Option<u64>,
+        flush_bytes_threshold: Option<usize>,
+        max_size: Option<u64>,
+    ) {
+        use std::sync::atomic::Ordering::Relaxed;
+        if let Some(v) = max_batch {
+            self.runtime.max_batch.store(v, Relaxed);
+        }
+        if let Some(v) = max_wait_ms {
+            self.runtime.max_wait_ms.store(v, Relaxed);
+        }
+        if let Some(v) = flush_bytes_threshold {
+            self.runtime.flush_bytes_threshold.store(v, Relaxed);
+        }
+        if let Some(v) = max_size {
+            self.runtime.max_size.store(v, Relaxed);
+        }
+    }
+
+    /// 解除 flush_bytes_threshold 覆盖（0 是合法值故需专用方法）。
+    pub fn release_flush_bytes_override(&self) {
+        self.runtime
+            .flush_bytes_threshold
+            .store(usize::MAX, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// 当前生效攒批策略快照（GET /api/wal 数据源）。
+    pub fn effective_policy(&self) -> super::group_commit_batch::BatchPolicy {
+        self.runtime.effective(&self.baseline)
     }
 
     /// 同步写入 WAL（阻塞等待 Group Commit 完成）

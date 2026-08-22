@@ -26,5 +26,6 @@ pub mod types;
 
 // 重新导出公共 API
 pub use group_commit::GroupCommitWal;
+pub use group_commit_batch::BatchPolicy;
 pub use reader::WalReader;
 pub use types::{GlobalLsn, ObserveLsn, TxnId, WalConfig, WalEntry, WalLsn, WalOpType};
