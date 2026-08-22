@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+# Monaco 同源运行时（scripts/copy-monaco.mjs 从 node_modules 派生，plan31 1.4）
+public/vs
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

@@ -15,6 +15,21 @@
  */
 import localforage from 'localforage'
 
+/** ID 生成：crypto.randomUUID 仅在安全上下文（https/localhost）可用；
+ *  非 localhost 的 http 部署（如局域网 IP 访问 dashboard）没有该 API——
+ *  兜底走 getRandomValues 手拼 v4。 */
+function genId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  const b = new Uint8Array(16)
+  crypto.getRandomValues(b)
+  b[6] = (b[6] & 0x0f) | 0x40
+  b[8] = (b[8] & 0x3f) | 0x80
+  const hex = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
 /** 查询历史条目（QueryEditor 写入） */
 export interface QueryHistoryEntry {
   id: string
@@ -73,7 +88,7 @@ export async function addHistory(entry: Omit<QueryHistoryEntry, 'id' | 'createdA
     await historyStore.setItem(HISTORY_KEY, list)
     return
   }
-  list.unshift({ ...entry, id: crypto.randomUUID(), createdAt: Date.now() })
+  list.unshift({ ...entry, id: genId(), createdAt: Date.now() })
   await historyStore.setItem(HISTORY_KEY, list.slice(0, HISTORY_MAX))
 }
 
@@ -94,7 +109,7 @@ export async function addFavorite(entry: { sql: string }): Promise<QueryHistoryE
   if (list.some((f) => f.sql === entry.sql)) return list.find((f) => f.sql === entry.sql)!
   const fav: QueryHistoryEntry = {
     ...entry,
-    id: crypto.randomUUID(),
+    id: genId(),
     success: true,
     createdAt: Date.now(),
   }
@@ -114,7 +129,7 @@ export async function removeFavorite(id: string): Promise<void> {
 // ── 结果集快照 ──────────────────────────────────────────────
 
 export async function saveSnapshot(snap: Omit<ResultSnapshot, 'id' | 'createdAt'>): Promise<ResultSnapshot> {
-  const full: ResultSnapshot = { ...snap, id: crypto.randomUUID(), createdAt: Date.now() }
+  const full: ResultSnapshot = { ...snap, id: genId(), createdAt: Date.now() }
   await snapshotStore.setItem(full.id, full)
   // 环形淘汰：只留最近 SNAPSHOT_MAX 份（localforage keys() 保序不够可靠，按 createdAt 排序）
   const all = await listSnapshots()

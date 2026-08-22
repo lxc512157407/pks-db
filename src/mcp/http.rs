@@ -698,6 +698,11 @@ where
         ("GET", "/favicon.svg") | ("GET", "/icons.svg") => Ok(http_static::serve_asset(path)),
         #[cfg(feature = "http-server")]
         ("GET", path) if path.starts_with("/assets/") => Ok(http_static::serve_asset(path)),
+        // Monaco 编辑器运行时（dashboard/public/vs → dist/vs，嵌入清单同源提供）。
+        // 不挂此分支会落进 SPA fallback 回 index.html——loader 拿到 HTML 当 JS
+        // 解析失败，编辑器区挂 Loading 且连带 rpc 模式交互失效（plan31 1.4）。
+        #[cfg(feature = "http-server")]
+        ("GET", path) if path.starts_with("/vs/") => Ok(http_static::serve_asset(path)),
         // SPA 深链 fallback：非 API/协议前缀的 GET 一律回 index.html（前端路由接管）
         #[cfg(feature = "http-server")]
         ("GET", path) if is_spa_route(path) => Ok(http_static::serve_index()),
