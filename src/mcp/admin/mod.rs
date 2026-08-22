@@ -23,6 +23,8 @@ pub mod gpu;
 pub mod import;
 /// 速率限制视图（plan26 3.4：GET/PUT /api/limits）
 pub mod limits;
+/// 监控配置视图（plan26 3.5：GET/PUT /api/monitoring）
+pub mod monitoring;
 #[cfg(feature = "datafusion-integration")]
 pub mod migration;
 /// 冷层/存储分层管理（stats 无 feature 要求；test 端点内部 object-store 门控）。

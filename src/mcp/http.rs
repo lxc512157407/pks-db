@@ -887,6 +887,11 @@ where
         // 速率限制（plan26 3.4）：window/max_requests A 类热调
         ("GET", "/api/limits") => admin::limits::handle_get_limits(),
         ("PUT", "/api/limits") => admin::limits::handle_put_limits(req).await,
+        // 监控配置（plan26 3.5）：slow_query_threshold_ms A 类热调
+        ("GET", "/api/monitoring") => admin::monitoring::handle_get_monitoring(server),
+        ("PUT", "/api/monitoring") => {
+            admin::monitoring::handle_put_monitoring(req, server).await
+        }
         // GPU 加速
         ("GET", "/api/gpu") => admin::gpu::handle_gpu_info(),
         ("PUT", "/api/gpu/thresholds") => admin::gpu::handle_set_thresholds(req).await,

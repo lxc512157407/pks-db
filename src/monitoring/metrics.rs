@@ -229,6 +229,10 @@ pub struct MonitoringSystem {
     tracer: Option<Arc<super::QueryTracer>>,
     /// 启动时间
     start_time: std::time::Instant,
+    /// plan26 3.5：热调参数原子覆盖层（None 字段回落 config 基线）。
+    /// slow_query_threshold_ms 是读侧参数（慢查询判定线），运行时可调；
+    /// enable_* 开关与 logger/tracer 的存在绑定（构建期决定），不热调。
+    slow_query_threshold_runtime: std::sync::atomic::AtomicU64,
 }
 
 impl MonitoringSystem {
@@ -252,12 +256,39 @@ impl MonitoringSystem {
             logger,
             tracer,
             start_time: std::time::Instant::now(),
+            slow_query_threshold_runtime: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
     /// 使用默认配置创建
     pub fn with_defaults() -> Self {
         Self::new(super::MonitoringConfig::default())
+    }
+
+    /// plan26 3.5：运行时热调慢查询阈值（0 = 解除覆盖回落 config 基线）。
+    pub fn set_slow_query_threshold(&self, threshold_ms: u64) {
+        self.slow_query_threshold_runtime
+            .store(threshold_ms, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// 生效慢查询阈值（毫秒）：运行时覆盖 > config 基线。
+    pub fn effective_slow_query_threshold_ms(&self) -> u64 {
+        let t = self
+            .slow_query_threshold_runtime
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if t > 0 {
+            t
+        } else {
+            self.config.slow_query_threshold_ms
+        }
+    }
+
+    /// 当前配置快照（含热调覆盖后的生效值；GET /api/monitoring 数据源）。
+    pub fn effective_config(&self) -> super::MonitoringConfig {
+        super::MonitoringConfig {
+            slow_query_threshold_ms: self.effective_slow_query_threshold_ms(),
+            ..self.config.clone()
+        }
     }
 
     /// 记录查询完成
@@ -289,7 +320,7 @@ impl MonitoringSystem {
         // 原实现把日志调用嵌在 enable_performance 块内，导致
         // enable_logging=true + enable_performance=false 时查询日志静默丢失。
         if let Some(ref logger) = self.logger {
-            let is_slow = latency_us >= self.config.slow_query_threshold_ms * 1000;
+            let is_slow = latency_us >= self.effective_slow_query_threshold_ms() * 1000;
             logger.log_query_with_trace(query_type, success, latency_us, trace_id, table, is_slow);
         }
     }

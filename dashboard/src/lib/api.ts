@@ -339,6 +339,18 @@ export interface EffectiveConfigView {
   notes: string
 }
 
+/** 监控配置视图（plan26 3.5：GET /api/monitoring） */
+export interface MonitoringView {
+  enable_performance: boolean
+  enable_cache: boolean
+  enable_logging: boolean
+  enable_tracing: boolean
+  metrics_retention_secs: number
+  histogram_percentiles: number[]
+  slow_query_threshold_ms: number
+  notes?: string
+}
+
 /** 速率限制视图（plan26 3.4：GET /api/limits） */
 export interface LimitsView {
   running: boolean
@@ -368,6 +380,14 @@ export const api = {
 
   // 生效配置视图（plan26 3.1：实际生效值 + 来源层）
   getEffectiveConfig: () => request<ApiResponse<EffectiveConfigView>>('/api/config/effective'),
+
+  // 监控配置（plan26 3.5：slow_query_threshold_ms A 类热调）
+  getMonitoring: () => request<ApiResponse<MonitoringView>>('/api/monitoring'),
+  putMonitoring: (body: { slow_query_threshold_ms: number }) =>
+    request<ApiResponse<MonitoringView>>('/api/monitoring', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
 
   // 速率限制（plan26 3.4：window/max_requests A 类热调）
   getLimits: () => request<ApiResponse<LimitsView>>('/api/limits'),

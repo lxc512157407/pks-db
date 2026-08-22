@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Activity, AlertCircle, Database, Gauge, Zap, TrendingUp } from 'lucide-react'
-import { api, type MetricsInfo, type SystemInfo } from '../lib/api'
+import { api, type MetricsInfo, type SystemInfo, type MonitoringView } from '../lib/api'
 import { formatLatency, formatNumber, formatPercent } from '../lib/utils'
 
 export default function Overview() {
@@ -8,6 +8,39 @@ export default function Overview() {
   const [metrics, setMetrics] = useState<MetricsInfo | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+
+  // ── 监控配置（plan26 3.5：慢查询阈值 A 类热调） ──
+  const [monCfg, setMonCfg] = useState<MonitoringView | null>(null)
+  const [slowThreshold, setSlowThreshold] = useState('')
+  const [monSaved, setMonSaved] = useState(false)
+  const [monError, setMonError] = useState('')
+
+  function loadMonitoring() {
+    api.getMonitoring()
+      .then((r) => {
+        setMonCfg(r.data)
+        setSlowThreshold(String(r.data.slow_query_threshold_ms))
+      })
+      .catch(() => {}) // 面板可选，加载失败不阻塞主页面
+  }
+
+  async function saveSlowThreshold() {
+    setMonError('')
+    setMonSaved(false)
+    const t = Number(slowThreshold)
+    if (!Number.isFinite(t) || t < 0) {
+      setMonError('阈值须为非负整数（毫秒）')
+      return
+    }
+    try {
+      await api.putMonitoring({ slow_query_threshold_ms: t })
+      setMonSaved(true)
+      setTimeout(() => setMonSaved(false), 3000)
+      loadMonitoring()
+    } catch (e: any) {
+      setMonError(e.message)
+    }
+  }
 
   async function refresh() {
     setLoading(true)
@@ -25,6 +58,7 @@ export default function Overview() {
 
   useEffect(() => {
     refresh()
+    loadMonitoring()
     const timer = setInterval(refresh, 5000)
     return () => clearInterval(timer)
   }, [])
@@ -158,6 +192,53 @@ export default function Overview() {
           </div>
         </div>
       </div>
+
+      {/* 监控配置内联面板（plan26 3.5）：慢查询阈值热调 */}
+      {monCfg && (
+        <div className="rounded-xl border border-border bg-bg-card p-5 space-y-3">
+          <h2 className="text-sm font-medium text-text-primary">监控配置</h2>
+          {monError && <p className="text-xs text-danger">{monError}</p>}
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="space-y-1">
+              <span className="text-xs text-text-muted">slow_query_threshold_ms（慢查询判定线）</span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={0}
+                  value={slowThreshold}
+                  onChange={(e) => setSlowThreshold(e.target.value)}
+                  className="w-32 rounded-lg border border-border bg-bg-panel px-3 py-1.5 text-xs font-mono text-text-primary focus:border-accent focus:outline-none"
+                />
+                <span className="text-xs text-text-muted">ms</span>
+                <button
+                  onClick={saveSlowThreshold}
+                  className="rounded-lg bg-accent px-3 py-1.5 text-xs text-white hover:bg-accent-hover"
+                >
+                  {monSaved ? '已生效' : '热调'}
+                </button>
+              </div>
+            </label>
+            <div className="flex gap-3 text-[11px] text-text-muted">
+              <span className={monCfg.enable_performance ? 'text-success' : ''}>
+                performance {monCfg.enable_performance ? 'ON' : 'OFF'}
+              </span>
+              <span className={monCfg.enable_cache ? 'text-success' : ''}>
+                cache {monCfg.enable_cache ? 'ON' : 'OFF'}
+              </span>
+              <span className={monCfg.enable_logging ? 'text-success' : ''}>
+                logging {monCfg.enable_logging ? 'ON' : 'OFF'}
+              </span>
+              <span className={monCfg.enable_tracing ? 'text-success' : ''}>
+                tracing {monCfg.enable_tracing ? 'ON' : 'OFF'}
+              </span>
+            </div>
+          </div>
+          <p className="text-[11px] text-text-muted">
+            阈值为运行时热调（即时生效，重启回落构建期基线）；enable_* 开关与 logger/tracer
+            构建绑定，调整需改配置重启。
+          </p>
+        </div>
+      )}
     </div>
   )
 }
