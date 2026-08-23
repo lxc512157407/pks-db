@@ -78,7 +78,8 @@ pub mod cli;
 pub mod config;
 pub mod crypto;
 pub mod engine;
-pub mod entity;
+/// 实体模型（Plan34：迁至 `pks-common` crate；此处别名保持全库零改动）。
+pub use pks_common::entity;
 /// 分层错误类型（Plan34 S1-3 迁至 `pks-common` crate；此处别名保持
 /// 全库 `crate::error::` 引用零改动）。
 pub use pks_common::error;

@@ -11,10 +11,10 @@
 //! 5. 边界条件 (空值/特殊字符)
 //! 6. 资源泄漏 (文件句柄)
 
-use crate::engine::entity_persist::{
+use pks_db::engine::entity_persist::{
     clear_entity_schemas, delete_entity_schema, load_entity_graph, save_entity_graph,
 };
-use crate::entity::{EntityDef, RelationGraph};
+use pks_db::entity::{EntityDef, RelationGraph};
 use dashmap::DashMap;
 use std::path::PathBuf;
 use std::sync::Arc;

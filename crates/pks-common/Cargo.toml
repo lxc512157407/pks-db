@@ -24,6 +24,11 @@ toml = "0.8"
 serde_json = "1"
 # 共享类型 serde derive（DistanceMetric 等，批 A 起）
 serde = { version = "1", features = ["derive"] }
+# entity（批：2026-08-23 迁入）的时间类型依赖；规格与根包一致（serde feature 由实体 derive 需要）
+chrono = { version = "0.4", features = ["serde"] }
+# entity registry/graph 的并发容器与锁；规格与根包逐字一致
+dashmap = "7.0.0-rc2"
+parking_lot = "0.12"
 # 操作层序列化（PksError::Postcard 变体负载；规格与根包逐字一致）
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 # 版本规格与根包逐字一致（避免 workspace 内出现两份 datafusion）
@@ -31,3 +36,9 @@ datafusion = { version = "54", optional = true }
 # error 变体承载（规格与根包逐字一致；仅 datafusion-integration 面编译）
 reqwest = { version = "0.12", features = ["json", "blocking"], optional = true }
 calamine = { version = "0.26", optional = true }
+
+[dev-dependencies]
+# entity 域 cfg(test) 文件所需（随迁自带；规格与根包 dev-deps 一致）
+rstest = "0.26.1"
+proptest = "1.0"
+tempfile = "3"

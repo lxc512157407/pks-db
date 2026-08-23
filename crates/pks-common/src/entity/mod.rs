@@ -40,7 +40,6 @@ mod entity_field_tests;
 mod entity_graph_bug_verification_tests;
 
 #[cfg(test)]
-mod entity_persist_bug_verification_tests;
 
 #[cfg(test)]
 mod entity_relation_tests;

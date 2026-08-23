@@ -136,7 +136,11 @@ pub struct FieldDef {
     /// 字符串字段的最大长度限制（仅对 FieldType::String / Bytes 有意义）。
     /// 设定时，字段映射引擎会检测源数据超长 → LengthTruncation 风险。
     /// None 表示无限制（默认）。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ///
+    /// 禁止加 `skip_serializing_if`：postcard 是非自描述格式，跳过写入会让
+    /// 按位置读取的反序列化错位（schema roundtrip 断裂，2026-08 实测）；
+    /// 该属性只适用于 JSON 等自描述格式。
+    #[serde(default)]
     pub max_length: Option<usize>,
 }
 
