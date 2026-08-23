@@ -257,6 +257,13 @@ S3-b pks-protocol 画像定稿（2026-08-24，纯文件工作完成）：
 - **执行序裁定：S3-b 阻塞于热区**——核心解法 = StorageBackend trait 下沉 pks-common（pks_backend/mod.rs:430，999 行文件核心 trait，pax_backend 同事热区实现它）+ SagaStep/PipelineStep 类型下沉（saga/types.rs 56 行 + pipeline.rs 162 行中纯数据段，蓝图既定项）。动 pks_backend/mod.rs 必须等同事批落账，与 S3-c 同窗口。
 - ChangeEvent 下沉（S3-a5）已为 S3-b 预清了一块（event.rs→common）。
 
+S3-b 类型/trait 下沉手术（2026-08-24 凌晨，同事 bench 执行期窗口完成，验收待 cargo 窗口）：
+- **预清两笔**：saga_types.rs（SagaStep/SagaResult/SagaStepResult，56 行字节级平移）+ pipeline_types.rs（PipelineStep 全家 + WhenCondition 求值器 275 行 + PipelineExecutor 薄构造器）下沉 pks-common；原位 saga/types.rs、pipeline.rs、pipeline_condition.rs 改 re-export shim（executor/pipeline 的 `self as pipe` 别名形态与 saga executor 的 `super::types::` 形态全覆盖）。
+- **主手术：StorageBackend trait 下沉**——pks_backend/mod.rs:430-999 trait 块（66 方法 570 行）平移至 pks_common::storage_backend；画像证明默认体只引 crate::error（34）+ crate::entity（1），零 cfg 门控。连坐三笔：①CamalParamsCache 改引 crate::storage_config（已在 common）②Transaction/TransactionStatus（29 行纯数据）下沉 common::transaction ③SealedRegionMeta + RangeBound/NumericOrStr/RangeHint（剪枝提示族 48 行）随迁。mod.rs 999→388 行，原位三段 re-export，35 消费文件零改动。
+- 静态核验：新模块非注释 crate:: 引用仅 {error,entity,value,transaction,storage_config}；trait 使用的全部类型名（9 种）逐一验证 resolved；方法数 66 一致。
+- **验收销账（2026-08-24 晨，bench 05:50 结束后窗口）**：check 抓出静态盲区 3 处（ColumnarChunk 词序陷阱、utils:: 相对路径、SmallStr/HashMap/Value import）+ 连坐面 2 笔（ChunkColumn/ColumnarChunk ~300 行、VarLenBuffer 含手写 Deserialize）+ values_to_compact——全部迁入 storage_backend.rs（1096 行）。验收成绩单：check -p pks-common 绿零警告；根包 check --lib 绿（37.58s）；saga 32 + pipeline 157 + pks_backend 41 + columnar_store 177 全绿。commit `5a513404`。另：同事 WIP pax_backend/tests.rs:564 一行叠加修复（SmallStr::new 返回 Option 补 .unwrap()，解 lib test 编译堵，不涉语义）。mod.rs 终态 999→89 行。
+- **S3-b 剩余主体**：pks-protocol crate 本体（63 文件迁移）需 protocol/ 同事脏文件落账后同窗口做；config::AuditConfig + crypto::sm3 两点小依赖随后。
+
 当前验收欠账（bench 占机押后）：pks-spatial/pks-learned-index check+测试、ChangeEvent 下沉的 check --lib、S3-a3~a5 三批 commit。窗口到达后顺序：①check -p pks-spatial ②check -p pks-learned-index ③check --lib ④根包 spatial/learned 过滤测试 ⑤分批 commit。
 
 S3-a3~a5 验收销账（2026-08-24 凌晨验收窗口，bench 结束后）：
@@ -265,7 +272,7 @@ S3-a3~a5 验收销账（2026-08-24 凌晨验收窗口，bench 结束后）：
 - 根包：check --lib 绿；rtree/spatial 过滤 6 + learned_index 过滤 36 全绿；pks-common 187 全绿 + ChangeEvent 消费面 57+1。
 - **意外插曲（已修复）**：S3-a3/a4 的 27 个 git mv 暂存被同事 02:12 dashboard commit `66eaba30` 搭车带入（无路径 git commit 打包 index），该提交缺 shim/Cargo.toml/storage 配套，HEAD 树编译断裂。`dd01c674` 补齐全部配套修复断裂（rename 历史无损，坏事变好事：mv 主体提前落库）。
 - 另：误跑一次 `git stash push --keep-index` 后立即 pop（RC=0）——核验无损（冲突标记扫描零、3 关键文件在、同事 stash@{0} 未动），事故根因同上（暂存被搭车带走、pop 只还原未暂存部分，视觉上"暂存消失"）。
-- **mcp_dsqp_routing_attack_tests 6 失败台账（pre-existing/同事热区，本批零触碰）**：delete_with_empty_filters / delete_with_specific / insert_ttl×2 / nosql_ne×2——**6 个失败恰好是全部"断言数据存在"的测试**（空 filters delete 后表非空、id=2 可查、ttl insert Ok、$ne 查回 2 行）；17 个通过者无一断言数据存在（gsi/empty_object 等断言 0 行与空表相容）。失败模式 = make_server 建表/seed 静默失败（`let _ =` 吞错）或 insert/query 链路 Err。候选根因：同事 pax WIP insert 覆盖写改动（backend_impl.rs，热区不代修）或 08-13 后回归。等 cargo 窗口复现定论，留热区所有者/S6。
+- **mcp_dsqp_routing_attack_tests 6 失败台账（2026-08-24 晨归因闭环，临时诊断测试实测拿到真实 Err）**：delete_with_empty_filters / delete_with_specific / insert_ttl×2 / nosql_ne×2——真实错误 = `authorization denied: anonymous lacks permission on test for Insert`（dispatch_guard.rs:131 Deny 分支）。**根因链**：①`614c28b0` 08-11 BATCH17/18 把 public 角色改为匿名仅 Select（fail-closed 安全策略，注释明说"原全 CRUD 是安全漏洞"）②`d21e53fa` 08-11 authorize() 接入 execute_dispatch ③open_memory 全链注入 RbacAuthorizer（engine/mod.rs:201）④测试 08-13 成稿（`a5d41460` fmt 批仅保证编译绿），断言匿名 DML 成功 → **自诞生即注定红**。query 放行（Select 白名单）解释了"query 正常返回 0 行、insert/delete 全 Err"的失败形态。与同事 pax WIP 无关（此前嫌疑排除）。**修复需语义裁定**（归 mcp/auth 热区所有者或 S6）：测试面注入授权 principal（scope_with_auth super_admin）或 builder 免注入授权器；产品面裁定嵌入式 open_memory 默认是否该挂全链 RBAC。不代拍。
 
 S3-c pks-storage 资产清单（2026-08-24 夜间画像，只读盘点）：
 - **pks-storage 主体**（等热区落账后迁入）：pax_backend 13.0K（蓝图 11.6K 已过期，同事活跃增长中）/ pks_backend 2.1K / wal 1.3K / region 1.0K / gc_worker 1.2K / saga 387 / pax_compress 1.5K / pax_incremental 0.9K / tiered_store 2.1K / filter_optimizer 1.1K / secondary_index 0.4K / field_index 0.3K / table 0.1K / storage_strategy 0.4K / secure_record 1.0K / sandbox 0.2K / pipeline_core 0.7K / planner 1.2K / columnar_store 3.7K / binary_codec 0.7K / alt_index 0.7K + 顶层散装生产件（adaptive_cache/aeris_filter/bloom/column_chunk_secure/compact/core/crdt/crdt_merge/io_util/observe/observer/pax_double_buffer/pax_parallel/persistence/pipeline/pipeline_condition/snapshot/text_dedup/ttl/value_compress/zone_map）≈ **33K**
