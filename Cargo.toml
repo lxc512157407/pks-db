@@ -21,6 +21,19 @@ features = ["full"]
 rustdoc-args = ["--cfg", "docsrs"]
 all-features = true
 
+# Plan34 S1-1：workspace 骨架落地。根 package 为首个隐式成员；
+# crates/* 成员自 S1-3 起逐批加入（members 列表为空 = 仅根包，行为与单包完全一致）。
+# 四个独立子包暂 exclude——保持其独立构建/独立 lock 语义不变，
+# 待 pks-db 成员 crate 成型后再评估挂靠（挂靠会引入 feature 统一，需单独验证批）。
+[workspace]
+members = []
+exclude = [
+    "fuzz",
+    "plugins/obs-prometheus",
+    "plugins/sec-xinchuang",
+    "scripts/gen_data",
+]
+
 [lib]
 name = "pks_db"
 crate-type = ["rlib", "cdylib"]
