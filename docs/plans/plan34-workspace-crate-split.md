@@ -190,3 +190,13 @@ S2-1 关键裁定（执行中定稿）：
 - **SM 面与 GPU 域分离**：#2 环实态 = crypto→gpu 9 处热路径（阈值/检测/批量计算入口）+ gpu→crypto 仅在 CPU fallback 内。破法：GPU 域（Vulkan 管线，sm_gpu.rs/sm3_gpu.rs 均不依赖 crypto）整迁 pks-gpu；SM 计算入口 + CPU fallback（依赖根包 U256/Sm2Curve/Fp/Sm3Hash，orphan 方向性不可下沉）留根包 src/storage/gpu/sm_api_gpu.rs，经 shim `crate::storage::gpu::` 原 API 面供 crypto 调用——单向化成立。
 - **pks-gpu 非 optional**（修正蓝图直觉）：历史语义 gpu 模块无条件编译（crypto 侧 9 处引用不 cfg 门控，gpu-off 时 is_gpu_available() 返回 false），故 pks-gpu 为普通依赖，`gpu` feature 仅经 `pks-gpu/gpu` 控制 ash/Vulkan 面；根包 ash 直接依赖删除（用点全随迁）。
 - 验收六棒全绿：check -p pks-gpu 关闭面（9 dead-code warning 历史同构）+ gpu 面（tree 确认 ash 激活）+ check --lib + gpu-off 全开面 + pks-gpu 31 测试 + 根包 gpu 域 127 过 0 挂；tests.rs 随迁复活挂载（原死文件）；encode_i64_ordered 迁移时即死（HEAD 零引用核验）标注保留。
+
+
+
+| `7120f273` | **pks-crypto crate 诞生**：src/crypto 113 文件 22.9K 行整域 git mv + sm_api_gpu 随迁（#2 终态：pks-crypto → pks-gpu 单向）；5 跨域测试留根（S3 随 crypto_guard 归位）；6 feature 门控随域接线（manual-bench/test-vectors/sm4-*/sm2-pki 根包纯转发，der/pem 挪入）；4 死文件复活 + 3 过时断言修齐（🟡-18.68/A-71/Solinas） | #2 终态 |
+
+S2-2 关键裁定（执行中定稿）：
+- **sm_api_gpu 随 crypto 迁入**：S2-1 时 SM 面留根包是 orphan 方向性约束（CPU fallback 依赖根包 crypto）；crypto 域整体独立后约束自动消解，sm_api_gpu.rs 归位 pks-crypto，storage::gpu shim 改双跳转发（pks_gpu::* + pks_crypto::crypto::{batch_sm*}）。
+- **feature 泄漏接线**：6 个 cfg 门控点随域迁入但 feature 声明留根包（拆分即静默失效）——根包同名 feature 改纯转发修复；sm4-aesni 零用点（死 feature）不动；sm2-pki 面历史上从未编译绿（Cargo.toml 注释"待完成"佐证），一行修绿（Zeroizing deref）。
+- **死文件复活显形 3 处过时断言**（同 S1 uptime 先例）：fp 零逆元（🟡-18.68 有意 panic vs 死文件期"不崩溃"）、SM4 仅 IV 密文（A-71 随机 IV 重构 vs 死文件期固定 IV 格式）、SM2 Solinas（手写 limb 常量 2^256-2 是未约简输入，改 sub_mod 构造）——全部修断言对齐现行语义，不回退实现。
+- pre-existing 台账：crypto-gm off 面 3 处 E0433（auth/user_registry.rs:205,752 + mcp/admin/users.rs:417 引 sm3 无 cfg 门控，2026-08-23 plan31 R2.1 两提交 40ba3856/05365150 引入）——auth/mcp 为同事热区，不代拍修复语义（sm3 off 时 API key 哈希应有降级路径），留 S6 或热区所有者处理。
