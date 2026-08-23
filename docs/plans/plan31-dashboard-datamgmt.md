@@ -272,11 +272,17 @@ access 三档 auto/explicit/private（默认 auto）。
   QPS 时序（前端 5s 采样 120 点 ring buffer，counter 回退防负值）+ 平均/
   P95/P99 延迟三线 + 存储分层饼图（与 StorageTier 页共享 storage-stats
   缓存键）；慢查询页耗时散点（时间×对数轴，成败两色）+ 小时×星期热力图，
-  均随过滤器联动。tsc 零错误 + build 1578KB/gzip 469KB。第二波候选：
-  审计页事件时序、集群页节点负载、RAG 观测（P2 一并）。
+  均随过滤器联动。tsc 零错误 + build 1578KB/gzip 469KB。
+  **第二波** ✅ 2026-08-23（c1de06e7）：审计页操作分布环形图 + 事件时间线
+  散点（表名过滤联动）；集群页节点请求量条形图（role 着色，单节点也渲染）。
+  仅 +3KB（按需引入只补 BarChart）。剩余候选：RAG 观测图（等 P2 后端接口）。
 - **P2 RAG 质量观测（AI 原生差异化）**：召回率@k 曲线、embedding 覆盖率、
   Agent 检索延迟分布——HNSW/DiskANN/embedding 数据源已在，缺聚合展示面。
-  预估 2~3 天。经典库没有的形态，顶论主战场。
+  预估 2~3 天。经典库没有的形态，顶论主战场。**评估结论（2026-08-23）**：
+  召回率估计已在引擎层（engine_router/router_search.rs A28 UTune 滑窗 +
+  utune_stats），但**无任何 API 暴露**（grep 核验：utune_stats 仅测试调用，
+  executor/mcp 零消费）——需先加后端观测接口（编译窗口后），纯前端做会是
+  空壳，不做。
 - **P2 告警维度扩展**：AlertWebhookHook 第二期——慢查询/磁盘/错误率维度接
   MonitoringSystem 数据源（首期只有访问失败维度）。
 - **P3 CBO 小步**：不追完整规划器——统计收集（ANALYZE：行数/NDV/区间直方图）
