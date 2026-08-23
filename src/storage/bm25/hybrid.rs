@@ -16,8 +16,8 @@
 /// - 支持带结构化过滤的混合搜索
 use std::collections::HashMap;
 
-use super::index::TextPostingIndex;
-use super::rrf::{HybridResult, RrfParams, reciprocal_rank_fusion};
+use crate::storage::bm25::TextPostingIndex;
+use crate::storage::bm25::{HybridResult, RrfParams, reciprocal_rank_fusion};
 use crate::storage::vector::VectorStore;
 
 /// 混合搜索引擎：BM25 + HNSW + RRF 备用实现

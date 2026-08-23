@@ -136,7 +136,7 @@ impl TextPostingIndex {
     /// 对单个 term 的 posting list 评分：posting 量超阈值且 Classic 变体走 GPU 批量路径，否则走 CPU 标量路径。
     fn score_term(&self, posting_list: &[Posting], idf: f32, scores: &mut HashMap<u64, f32>) {
         let threshold =
-            crate::storage::gpu::GPU_BM25_THRESHOLD.load(std::sync::atomic::Ordering::Relaxed);
+            pks_gpu::gpu::GPU_BM25_THRESHOLD.load(std::sync::atomic::Ordering::Relaxed);
 
         if posting_list.len() >= threshold && self.params.variant == Bm25Variant::Classic {
             self.score_term_via_gpu(posting_list, idf, scores);
@@ -163,17 +163,17 @@ impl TextPostingIndex {
             dl_vec.push(d.len as f32);
             valid_postings.push(posting);
         }
-        let batch_input = crate::storage::gpu::Bm25BatchInput {
+        let batch_input = pks_gpu::gpu::Bm25BatchInput {
             tf: tf_vec,
             doc_len: dl_vec,
         };
-        let batch_params = crate::storage::gpu::Bm25BatchParams {
+        let batch_params = pks_gpu::gpu::Bm25BatchParams {
             k1: super::types::effective_k1(self.params.k1),
             b: super::types::effective_b(self.params.b),
             avgdl: self.data.avg_doc_len as f32,
             idf,
         };
-        let batch_scores = crate::storage::gpu::batch_bm25_score(&batch_input, &batch_params);
+        let batch_scores = pks_gpu::gpu::batch_bm25_score(&batch_input, &batch_params);
         for (i, posting) in valid_postings.iter().enumerate() {
             *scores.entry(posting.doc_id).or_insert(0.0) += batch_scores[i];
         }

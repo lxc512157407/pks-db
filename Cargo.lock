@@ -4819,6 +4819,7 @@ dependencies = [
  "pgwire",
  "pks-common",
  "pks-crypto",
+ "pks-fulltext",
  "pks-gpu",
  "pks-hooks",
  "pks-obs",
@@ -4867,6 +4868,15 @@ dependencies = [
  "wiremock",
  "zeroize",
  "zstd",
+]
+
+[[package]]
+name = "pks-fulltext"
+version = "0.9.2"
+dependencies = [
+ "pks-common",
+ "pks-gpu",
+ "tracing",
 ]
 
 [[package]]

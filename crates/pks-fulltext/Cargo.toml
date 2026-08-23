@@ -1,0 +1,24 @@
+# pks-fulltext — PKS-DB 全文检索域（Plan34 S2-4）
+#
+# 定位（plan34 §6 L1 独立引擎）：BM25 倒排索引 + RRF 混合融合 + 查询负载
+# 预测 + 自适应分词器。纯算法域，零 vector 依赖——HybridSearcher（依赖
+# storage::vector::VectorStore，BM25+HNSW 桥接）留根包 S3 随 pks-vector
+# 归位。
+# 依赖纪律：pks-common（lock_util）+ pks-gpu（BM25 批量评分阈值/内核）。
+[package]
+name = "pks-fulltext"
+version = "0.9.2"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+description = "PKS-DB full-text search (BM25/RRF/tokenizer)"
+
+[features]
+default = []
+# 与根包 fulltext feature 1:1（模块门控在根包声明面，本 crate 纯转发）
+fulltext = []
+
+[dependencies]
+pks-common = { path = "../pks-common" }
+pks-gpu = { path = "../pks-gpu" }
+tracing = "0.1"

@@ -26,7 +26,7 @@ all-features = true
 # 四个独立子包暂 exclude——保持其独立构建/独立 lock 语义不变，
 # 待 pks-db 成员 crate 成型后再评估挂靠（挂靠会引入 feature 统一，需单独验证批）。
 [workspace]
-members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto"]
+members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext"]
 exclude = [
     "fuzz",
     "plugins/obs-prometheus",
@@ -194,7 +194,7 @@ full = ["http-server", "remote-embed", "sec-xinchuang"]
 # 向量检索：HNSW/DiskANN/IVF-PQ + SIMD 距离计算（distance 模块始终编译供 config 使用）
 vector-search = []
 # 全文检索：BM25 倒排索引 + 分词器
-fulltext = []
+fulltext = []  # 门控在 mod 声明面；算法域已迁 pks-fulltext（普通依赖常驻）
 # 知识图谱：GraphRAG + 图存储 + KG 推理（硬依赖 vector-search + fulltext + ai-native）
 graph = ["vector-search", "fulltext", "ai-native"]
 # AI 原生：自动向量化嵌入 + Agent 记忆（EmbedConfig/EmbedGlobalConfig 始终编译供 config 使用）
@@ -232,6 +232,7 @@ pks-obs = { path = "crates/pks-obs" }
 pks-gpu = { path = "crates/pks-gpu" }
 # Plan34 S2-2：国密域。非 optional——rng（session/选举消费）无 crypto-gm 门控常编
 pks-crypto = { path = "crates/pks-crypto" }
+pks-fulltext = { path = "crates/pks-fulltext" }
 # 日期时间处理（sql_compat CURRENT_DATE 等函数）
 chrono = "0.4"
 # SIMD 加速 JSON 解析（P2：替换 DSQP/MCP 热点解析入口）

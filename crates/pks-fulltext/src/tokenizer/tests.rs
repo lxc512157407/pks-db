@@ -3,7 +3,7 @@ use super::aho_corasick::AhoCorasick;
 use super::char_util::is_cjk;
 use super::cooccurrence::CooccurrenceEngine;
 use super::tokenize;
-use crate::storage::bm25::TextPostingIndex;
+use crate::bm25::TextPostingIndex;
 
 // -------- AC 自动机基础测试 --------
 
