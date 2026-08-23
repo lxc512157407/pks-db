@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   HardDrive,
@@ -15,6 +15,20 @@ import {
   TestTube2,
 } from 'lucide-react'
 import { api } from '../lib/api'
+import EChart, { CHART_COLORS, CHART_TEXT, darkTooltip } from '../components/EChart'
+
+/** 分层趋势采样点（30s 轮询到点时采一次；页面停留积累，离开即弃——
+ *  分层迁移是慢过程，趋势窗口 30 分钟足够看降级/晋升活动） */
+interface TierPoint {
+  at: number
+  hot: number
+  warm: number
+  cold: number
+  demotions: number
+  promotions: number
+}
+
+const MAX_TIER_POINTS = 60 // 30s × 60 = 30 分钟
 
 /* ─── 常量 ─── */
 const COLD_TIERS = [
@@ -155,6 +169,36 @@ export default function StorageTier() {
     if (cfgQuery.error) setError((cfgQuery.error as any).message)
   }, [cfgQuery.error])
 
+  // ── 分层趋势采样（ECharts 第三波）：30s 轮询到点采一次，页面停留积累 ──
+  const [tierSeries, setTierSeries] = useState<TierPoint[]>([])
+  const lastTierRef = useRef<{ dem: number; pro: number; at: number } | null>(null)
+  useEffect(() => {
+    const t = statsQuery.data?.totals
+    if (!t) return
+    const now = Date.now()
+    const prev = lastTierRef.current
+    // counter 回退（服务重启）→ 丢弃迁移增量点，等下一拍重建基线
+    if (prev && t.demotions >= prev.dem && t.promotions >= prev.pro && now > prev.at) {
+      setTierSeries((s) => [
+        ...s.slice(-(MAX_TIER_POINTS - 1)),
+        {
+          at: now,
+          hot: t.hot_blocks,
+          warm: t.warm_blocks,
+          cold: t.cold_blocks,
+          demotions: t.demotions - prev.dem,
+          promotions: t.promotions - prev.pro,
+        },
+      ])
+    } else {
+      setTierSeries((s) => [
+        ...s.slice(-(MAX_TIER_POINTS - 1)),
+        { at: now, hot: t.hot_blocks, warm: t.warm_blocks, cold: t.cold_blocks, demotions: 0, promotions: 0 },
+      ])
+    }
+    lastTierRef.current = { dem: t.demotions, pro: t.promotions, at: now }
+  }, [statsQuery.data])
+
   const stats = statsQuery.data ?? null
   const loading = cfgQuery.isPending
   const statsLoading = statsQuery.isFetching
@@ -166,6 +210,58 @@ export default function StorageTier() {
   function loadStats() {
     statsQuery.refetch()
   }
+
+  // ── 图表 options（ECharts 第三波） ──
+  const tierAxisCommon = {
+    axisLine: { lineStyle: { color: '#2a2a44' } },
+    axisLabel: { color: CHART_TEXT.muted, fontSize: 10 },
+    splitLine: { lineStyle: { color: 'rgba(42,42,68,0.5)' } },
+  }
+  const tierTrendOption = useMemo(
+    () => ({
+      grid: { left: 44, right: 44, top: 28, bottom: 24 },
+      tooltip: { ...darkTooltip, trigger: 'axis' as const },
+      legend: { textStyle: { color: CHART_TEXT.secondary, fontSize: 10 }, top: 0, itemWidth: 14, itemHeight: 8 },
+      xAxis: { type: 'time' as const, ...tierAxisCommon, splitLine: { show: false } },
+      yAxis: [
+        { type: 'value' as const, name: '块数', nameTextStyle: { color: CHART_TEXT.muted }, ...tierAxisCommon },
+        { type: 'value' as const, name: '迁移/拍', nameTextStyle: { color: CHART_TEXT.muted }, ...tierAxisCommon, splitLine: { show: false } },
+      ],
+      series: [
+        { name: 'Hot', type: 'line' as const, showSymbol: false, itemStyle: { color: CHART_COLORS[2] }, lineStyle: { width: 1.5 }, data: tierSeries.map((p) => [p.at, p.hot]) },
+        { name: 'Warm', type: 'line' as const, showSymbol: false, itemStyle: { color: CHART_COLORS[1] }, lineStyle: { width: 1.5 }, data: tierSeries.map((p) => [p.at, p.warm]) },
+        { name: 'Cold', type: 'line' as const, showSymbol: false, itemStyle: { color: CHART_COLORS[3] }, lineStyle: { width: 1.5 }, data: tierSeries.map((p) => [p.at, p.cold]) },
+        { name: '降级', type: 'bar' as const, yAxisIndex: 1, barMaxWidth: 6, itemStyle: { color: 'rgba(255,184,77,0.55)' }, data: tierSeries.map((p) => [p.at, p.demotions]) },
+        { name: '晋升', type: 'bar' as const, yAxisIndex: 1, barMaxWidth: 6, itemStyle: { color: 'rgba(61,220,151,0.55)' }, data: tierSeries.map((p) => [p.at, p.promotions]) },
+      ],
+    }),
+    [tierSeries],
+  )
+  const perTableOption = useMemo(() => {
+    const rows = (stats?.per_table ?? []).slice().sort((a, b) => b.hot_blocks + b.warm_blocks + b.cold_blocks - (a.hot_blocks + a.warm_blocks + a.cold_blocks)).slice(0, 15)
+    return {
+      grid: { left: 8, right: 16, top: 28, bottom: 24, containLabel: true },
+      tooltip: {
+        ...darkTooltip,
+        trigger: 'axis' as const,
+        valueFormatter: (v: number) => `${v} 块`,
+      },
+      legend: { textStyle: { color: CHART_TEXT.secondary, fontSize: 10 }, top: 0, itemWidth: 14, itemHeight: 8 },
+      xAxis: {
+        type: 'category' as const,
+        data: rows.map((r) => r.table),
+        ...tierAxisCommon,
+        splitLine: { show: false },
+        axisLabel: { ...tierAxisCommon.axisLabel, interval: 0, rotate: rows.length > 6 ? 30 : 0 },
+      },
+      yAxis: { type: 'value' as const, name: '块数', nameTextStyle: { color: CHART_TEXT.muted }, ...tierAxisCommon },
+      series: [
+        { name: 'Hot', type: 'bar' as const, stack: 'tier' as const, barMaxWidth: 22, itemStyle: { color: CHART_COLORS[2] }, data: rows.map((r) => r.hot_blocks) },
+        { name: 'Warm', type: 'bar' as const, stack: 'tier' as const, itemStyle: { color: CHART_COLORS[1] }, data: rows.map((r) => r.warm_blocks) },
+        { name: 'Cold', type: 'bar' as const, stack: 'tier' as const, itemStyle: { color: CHART_COLORS[3] }, data: rows.map((r) => r.cold_blocks) },
+      ],
+    }
+  }, [stats])
 
   // ── 保存 ──
   async function save() {
@@ -543,6 +639,23 @@ export default function StorageTier() {
               <StatCard title="晋升 (Warm→Hot)" value={String(stats.totals.promotions)} />
               <StatCard title="淘汰 (Warm→Cold)" value={String(stats.totals.evictions)} />
             </div>
+
+            {/* 图表（ECharts 第三波）：分层趋势（30s 采样，页面停留积累）+ per-table 分布 */}
+            {tierSeries.length >= 2 && (
+              <div className="rounded-lg border border-border bg-bg-panel p-3">
+                <div className="mb-1 flex items-center justify-between">
+                  <h3 className="text-xs font-medium text-text-secondary">分层块数趋势与迁移活动（30 分钟窗口）</h3>
+                  <span className="text-[11px] text-text-muted">{tierSeries.length} / {MAX_TIER_POINTS} 采样点</span>
+                </div>
+                <EChart option={tierTrendOption} height={220} />
+              </div>
+            )}
+            {stats.per_table.length > 0 && (
+              <div className="rounded-lg border border-border bg-bg-panel p-3">
+                <h3 className="mb-1 text-xs font-medium text-text-secondary">各表分层块分布（Top 15，按总块数）</h3>
+                <EChart option={perTableOption} height={240} />
+              </div>
+            )}
 
             {/* 明细表 */}
             {stats.per_table.length > 0 && (
