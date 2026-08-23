@@ -241,7 +241,7 @@ S3-a2 关键裁定（执行中定稿）：
 - 外部阻塞插曲：根包门曾被同事 WIP E0382（pax_backend/backend_impl.rs:187 borrow 错）挡住 13 分钟，同事 01:18 自行修复（key_existed 快照），未代修热区。
 - 验收成绩单：check --lib 绿（默认+remote-embed+no-default 三面）；pks-graph crate 236 测试全绿 + remote-embed 面绿；根包 graph/kg 过滤 253 全绿 + auto_embed 132 全绿 + embedding boundary 9 全绿。
 
-S3-a 段收口裁定（2026-08-24，a3~a7 五批窗口期定稿）：
+S3-a 段收口裁定（2026-08-24，a3~a7 五批窗口期定稿；a3~a5 已于同日验收销账 + commit `dd01c674`/`b1285d1e` 落库）：
 
 | 批 | 内容 | 状态 |
 |:---|:---|:---|
@@ -258,6 +258,14 @@ S3-b pks-protocol 画像定稿（2026-08-24，纯文件工作完成）：
 - ChangeEvent 下沉（S3-a5）已为 S3-b 预清了一块（event.rs→common）。
 
 当前验收欠账（bench 占机押后）：pks-spatial/pks-learned-index check+测试、ChangeEvent 下沉的 check --lib、S3-a3~a5 三批 commit。窗口到达后顺序：①check -p pks-spatial ②check -p pks-learned-index ③check --lib ④根包 spatial/learned 过滤测试 ⑤分批 commit。
+
+S3-a3~a5 验收销账（2026-08-24 凌晨验收窗口，bench 结束后）：
+- pks-spatial：check 绿 + 43 测试（1 失败 = rtree persist 断言 contains("过短") vs 消息已英文化 "file too short"，c169d63c 08-23 i18n 批漏改断言，pre-existing 台账第 8 笔，同 embedding 9 处病根）。
+- pks-learned-index：check 绿 + 131 测试全绿。
+- 根包：check --lib 绿；rtree/spatial 过滤 6 + learned_index 过滤 36 全绿；pks-common 187 全绿 + ChangeEvent 消费面 57+1。
+- **意外插曲（已修复）**：S3-a3/a4 的 27 个 git mv 暂存被同事 02:12 dashboard commit `66eaba30` 搭车带入（无路径 git commit 打包 index），该提交缺 shim/Cargo.toml/storage 配套，HEAD 树编译断裂。`dd01c674` 补齐全部配套修复断裂（rename 历史无损，坏事变好事：mv 主体提前落库）。
+- 另：误跑一次 `git stash push --keep-index` 后立即 pop（RC=0）——核验无损（冲突标记扫描零、3 关键文件在、同事 stash@{0} 未动），事故根因同上（暂存被搭车带走、pop 只还原未暂存部分，视觉上"暂存消失"）。
+- **mcp_dsqp_routing_attack_tests 6 失败台账（pre-existing/同事热区，本批零触碰）**：delete_with_empty_filters / delete_with_specific / insert_ttl×2 / nosql_ne×2——**6 个失败恰好是全部"断言数据存在"的测试**（空 filters delete 后表非空、id=2 可查、ttl insert Ok、$ne 查回 2 行）；17 个通过者无一断言数据存在（gsi/empty_object 等断言 0 行与空表相容）。失败模式 = make_server 建表/seed 静默失败（`let _ =` 吞错）或 insert/query 链路 Err。候选根因：同事 pax WIP insert 覆盖写改动（backend_impl.rs，热区不代修）或 08-13 后回归。等 cargo 窗口复现定论，留热区所有者/S6。
 
 S3-c pks-storage 资产清单（2026-08-24 夜间画像，只读盘点）：
 - **pks-storage 主体**（等热区落账后迁入）：pax_backend 13.0K（蓝图 11.6K 已过期，同事活跃增长中）/ pks_backend 2.1K / wal 1.3K / region 1.0K / gc_worker 1.2K / saga 387 / pax_compress 1.5K / pax_incremental 0.9K / tiered_store 2.1K / filter_optimizer 1.1K / secondary_index 0.4K / field_index 0.3K / table 0.1K / storage_strategy 0.4K / secure_record 1.0K / sandbox 0.2K / pipeline_core 0.7K / planner 1.2K / columnar_store 3.7K / binary_codec 0.7K / alt_index 0.7K + 顶层散装生产件（adaptive_cache/aeris_filter/bloom/column_chunk_secure/compact/core/crdt/crdt_merge/io_util/observe/observer/pax_double_buffer/pax_parallel/persistence/pipeline/pipeline_condition/snapshot/text_dedup/ttl/value_compress/zone_map）≈ **33K**
