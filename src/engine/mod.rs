@@ -704,6 +704,12 @@ impl PksDb {
         &self.entity_graph
     }
 
+    /// 关系图句柄（plan31 2.3：ER 图页 /api/schema/relations 数据源；
+    /// 与 entity_graph_handle 同为诊断/运维只读访问）。
+    pub fn relation_graph(&self) -> &Arc<RelationGraph> {
+        &self.relation_graph
+    }
+
     /// 清空缓存
     pub fn clear_cache(&self) {
         // F6: 迁移到实例级 cache_manager

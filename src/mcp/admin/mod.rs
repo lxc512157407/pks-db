@@ -12,6 +12,8 @@ pub mod auth_changes;
 pub mod roles;
 /// 用户与凭证管理（plan31 2.1）：/api/users 与 /api/users/{id}/credentials（B 类 admin 门）。
 pub mod users;
+/// ER 图数据源（plan31 2.3）：GET /api/schema/relations（entity_graph + relation_graph 只读全图）。
+pub mod schema;
 /// Admin API 模块 — 为 Dashboard 提供 RESTful 管理接口
 ///
 /// 设计原则：**DSQP/MCP 已暴露的能力不重复造轮子**。

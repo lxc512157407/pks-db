@@ -927,6 +927,11 @@ where
         ("PUT", "/api/monitoring") => {
             admin::monitoring::handle_put_monitoring(req, server).await
         }
+        // 慢查询日志（plan31 2.2）：环形快照 + 清空，阈值与上方热调联动
+        ("GET", "/api/queries/slow") => admin::monitoring::handle_get_slow_queries(server),
+        ("DELETE", "/api/queries/slow") => admin::monitoring::handle_clear_slow_queries(server),
+        // ER 图（plan31 2.3）：实体关系全图（节点=表+字段摘要，边=关联）
+        ("GET", "/api/schema/relations") => admin::schema::handle_schema_relations(server),
         // WAL/攒批窗口（plan26 3.6）：group-commit 批参数 A 类热调
         ("GET", "/api/wal") => admin::wal::handle_get_wal(server),
         ("PUT", "/api/wal") => admin::wal::handle_put_wal(req, server).await,
