@@ -92,3 +92,45 @@ where
     });
     Ok(json_response(StatusCode::OK, &ok(data)))
 }
+
+/// GET /api/queries/slow —— 慢查询环形日志快照（plan31 2.2：慢查询页数据源）。
+///
+/// 返回最新在前的记录列表 + 生效阈值 + 环形容量口径。判定线与 PUT
+/// /api/monitoring 的热调阈值实时联动（同一 AtomicU64 覆盖层）。
+/// DELETE 同路径清空日志（A 类只读观测数据的重置，无 confirm 要求——
+/// 清的是内存环形缓冲，不落任何持久层）。
+pub fn handle_get_slow_queries(
+    server: &McpServer,
+) -> Result<Response<Full<Bytes>>, hyper::Error> {
+    let log = server.db.executor.metrics.slow_query_log();
+    let records: Vec<_> = log
+        .snapshot()
+        .into_iter()
+        .map(|r| {
+            json!({
+                "finished_at_ms": r.finished_at_ms,
+                "latency_us": r.latency_us,
+                "query_type": r.query_type,
+                "table": r.table,
+                "success": r.success,
+                "trace_id": r.trace_id,
+            })
+        })
+        .collect();
+    let data = json!({
+        "records": records,
+        "count": log.len(),
+        "total_slow_ever": log.total_slow(),
+        "slow_query_threshold_ms": server.db.executor.metrics.effective_slow_query_threshold_ms(),
+    });
+    Ok(json_response(StatusCode::OK, &ok(data)))
+}
+
+/// DELETE /api/queries/slow —— 清空慢查询环形日志。
+pub fn handle_clear_slow_queries(
+    server: &McpServer,
+) -> Result<Response<Full<Bytes>>, hyper::Error> {
+    server.db.executor.metrics.slow_query_log().clear();
+    let data = json!({ "cleared": true });
+    Ok(json_response(StatusCode::OK, &ok(data)))
+}

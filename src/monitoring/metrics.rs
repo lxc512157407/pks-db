@@ -3,9 +3,93 @@
 //! 收集系统运行的关键性能指标
 
 use crate::monitoring::histogram::LatencyHistogram;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
+
+/// 单条慢查询记录（plan31 2.2：慢查询页数据源）。
+///
+/// 与 `QueryTracker`（表×操作聚合统计）不同，本结构保存**逐条**慢查询事件，
+/// 供 dashboard 按 trace_id/table/latency 排查。时间戳是 Unix 毫秒（前端
+/// 直接格式化）；不带请求体（可能含敏感过滤值），只有定位所需的最小字段。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SlowQueryRecord {
+    /// 完成时刻（Unix epoch 毫秒）
+    pub finished_at_ms: u64,
+    /// 耗时（微秒）
+    pub latency_us: u64,
+    /// 操作类型（DSQP 操作名，如 "select"）
+    pub query_type: String,
+    /// 目标表（部分操作无表，为空串）
+    pub table: String,
+    /// 是否成功
+    pub success: bool,
+    /// 请求级追踪 ID（可缺失）
+    pub trace_id: Option<String>,
+}
+
+/// 慢查询环形日志（有界，默认保留最近 200 条）。
+///
+/// 满了覆盖最旧记录（VecDeque 环语义），不阻塞查询路径——单 Mutex 短临界区
+/// 仅做 push + pop，微秒级；判定/入队都发生在 `record_query_detailed` 内，
+/// 该函数本身已在查询完成后的非热路径上。
+#[derive(Debug)]
+pub struct SlowQueryLog {
+    records: Mutex<VecDeque<SlowQueryRecord>>,
+    max_records: usize,
+    /// 累计被阈值判定为慢查询的总数（含已被环形覆盖的，用于"丢弃了多少"的口径）
+    total_slow: AtomicU64,
+}
+
+impl SlowQueryLog {
+    pub fn new(max_records: usize) -> Self {
+        SlowQueryLog {
+            records: Mutex::new(VecDeque::with_capacity(max_records.min(1024))),
+            max_records: max_records.max(1),
+            total_slow: AtomicU64::new(0),
+        }
+    }
+
+    /// 追加一条慢查询记录（环形覆盖最旧）。
+    pub fn push(&self, record: SlowQueryRecord) {
+        self.total_slow.fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut q) = self.records.lock() {
+            if q.len() >= self.max_records {
+                q.pop_front();
+            }
+            q.push_back(record);
+        }
+    }
+
+    /// 快照（最新在前）。锁中毒时返回空——观测数据不值得让查询路径 panic。
+    pub fn snapshot(&self) -> Vec<SlowQueryRecord> {
+        self.records
+            .lock()
+            .map(|q| q.iter().rev().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// 累计慢查询总数（含已被环形覆盖的）。
+    pub fn total_slow(&self) -> u64 {
+        self.total_slow.load(Ordering::Relaxed)
+    }
+
+    /// 当前保留条数。
+    pub fn len(&self) -> usize {
+        self.records.lock().map(|q| q.len()).unwrap_or(0)
+    }
+
+    /// 是否为空。
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn clear(&self) {
+        if let Ok(mut q) = self.records.lock() {
+            q.clear();
+        }
+    }
+}
 
 /// 性能指标收集器
 pub struct PerformanceMetrics {
@@ -233,6 +317,8 @@ pub struct MonitoringSystem {
     /// slow_query_threshold_ms 是读侧参数（慢查询判定线），运行时可调；
     /// enable_* 开关与 logger/tracer 的存在绑定（构建期决定），不热调。
     slow_query_threshold_runtime: std::sync::atomic::AtomicU64,
+    /// 慢查询环形日志（plan31 2.2：GET /api/queries/slow 数据源）。
+    slow_query_log: SlowQueryLog,
 }
 
 impl MonitoringSystem {
@@ -257,6 +343,7 @@ impl MonitoringSystem {
             tracer,
             start_time: std::time::Instant::now(),
             slow_query_threshold_runtime: std::sync::atomic::AtomicU64::new(0),
+            slow_query_log: SlowQueryLog::new(200),
         }
     }
 
@@ -281,6 +368,11 @@ impl MonitoringSystem {
         } else {
             self.config.slow_query_threshold_ms
         }
+    }
+
+    /// 慢查询环形日志句柄（plan31 2.2：admin handler 快照入口）。
+    pub fn slow_query_log(&self) -> &SlowQueryLog {
+        &self.slow_query_log
     }
 
     /// 当前配置快照（含热调覆盖后的生效值；GET /api/monitoring 数据源）。
@@ -316,11 +408,28 @@ impl MonitoringSystem {
                 .record_query(query_type, success, latency_us);
         }
 
+        // 慢查询环形日志（plan31 2.2）：判定线与 logger 同一阈值（热调生效），
+        // 独立于 enable_logging——页面数据源不应随日志开关消失。
+        let threshold_us = self.effective_slow_query_threshold_ms() * 1000;
+        if latency_us >= threshold_us {
+            self.slow_query_log.push(SlowQueryRecord {
+                finished_at_ms: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0),
+                latency_us,
+                query_type: query_type.to_string(),
+                table: table.to_string(),
+                success,
+                trace_id: trace_id.map(|s| s.to_string()),
+            });
+        }
+
         // 结构化日志：独立于性能标志——只要 logger 存在就记录。
         // 原实现把日志调用嵌在 enable_performance 块内，导致
         // enable_logging=true + enable_performance=false 时查询日志静默丢失。
         if let Some(ref logger) = self.logger {
-            let is_slow = latency_us >= self.effective_slow_query_threshold_ms() * 1000;
+            let is_slow = latency_us >= threshold_us;
             logger.log_query_with_trace(query_type, success, latency_us, trace_id, table, is_slow);
         }
     }
@@ -456,5 +565,67 @@ impl MonitoringSystem {
         }
 
         output
+    }
+}
+
+#[cfg(test)]
+mod slow_query_tests {
+    use super::*;
+
+    #[test]
+    fn slow_query_log_ring_overwrites_oldest() {
+        let log = SlowQueryLog::new(3);
+        for i in 0..5 {
+            log.push(SlowQueryRecord {
+                finished_at_ms: i,
+                latency_us: 1_000,
+                query_type: "select".into(),
+                table: format!("t{i}"),
+                success: true,
+                trace_id: None,
+            });
+        }
+        assert_eq!(log.len(), 3, "ring keeps last 3");
+        assert_eq!(log.total_slow(), 5, "total counts evicted too");
+        let snap = log.snapshot();
+        assert_eq!(snap[0].table, "t4", "newest first");
+        assert_eq!(snap[2].table, "t2", "oldest kept is t2");
+    }
+
+    #[test]
+    fn monitoring_system_records_above_threshold() {
+        let sys = MonitoringSystem::new(crate::monitoring::MonitoringConfig {
+            enable_logging: false,
+            ..Default::default()
+        });
+        sys.set_slow_query_threshold(1);
+        // 500ms 假延迟不可注入（record 用真实 Instant），用阈值 0 = 回落基线不可行——
+        // 改为验证判定线联动：阈值 1ms 下手动调用 record_query_detailed，凡 >=1ms 即入队。
+        // 本测试机执行耗时通常 >10µs >1ms 阈值，故必入队。
+        sys.record_query_detailed("select", true, 2_000, Some("tr-1"), "orders");
+        let snap = sys.slow_query_log().snapshot();
+        assert_eq!(snap.len(), 1);
+        assert_eq!(snap[0].query_type, "select");
+        assert_eq!(snap[0].table, "orders");
+        assert_eq!(snap[0].trace_id.as_deref(), Some("tr-1"));
+        // 低于阈值不入队
+        sys.record_query_detailed("select", true, 100, None, "orders");
+        assert_eq!(sys.slow_query_log().len(), 1, "below threshold not recorded");
+    }
+
+    #[test]
+    fn clear_resets_ring() {
+        let log = SlowQueryLog::new(4);
+        log.push(SlowQueryRecord {
+            finished_at_ms: 0,
+            latency_us: 1,
+            query_type: "x".into(),
+            table: "t".into(),
+            success: true,
+            trace_id: None,
+        });
+        log.clear();
+        assert!(log.is_empty());
+        assert_eq!(log.total_slow(), 1, "total survives clear (cumulative)");
     }
 }

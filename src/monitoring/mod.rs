@@ -17,6 +17,8 @@ pub mod tracer;
 pub use histogram::{Histogram, LatencyHistogram};
 pub use logger::StructuredLogger;
 pub use metrics::{MonitoringSystem, PerformanceMetrics};
+// 慢查询日志（plan31 2.2：慢查询页数据源）
+pub use metrics::{SlowQueryLog, SlowQueryRecord};
 pub use tracer::{QueryTracer, TraceContext};
 
 // 导出快照类型
