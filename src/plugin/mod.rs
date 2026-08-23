@@ -71,6 +71,11 @@ impl PluginExt for PaxEnginePlugin {
 
 // RTreeIndexPlugin 的 PluginExt impl 随其本体在 index_impl/rtree.rs（spatial feature）。
 
+// 非存储/索引插件显式采用 PluginExt 默认（finder 返回 None）——语义文档化，
+// 同时保住「具体类型上 .as_storage_engine() 可调」的测试面。
+impl PluginExt for DsqpProtocolPlugin {}
+impl PluginExt for SmCryptoPlugin {}
+
 /// 从契约层 Any 通道恢复 `&dyn StorageEnginePlugin`（Plan34 破环#4）。
 ///
 /// 实现域插件以 `Some(self)` 覆写 `Plugin::as_storage_engine_any`；

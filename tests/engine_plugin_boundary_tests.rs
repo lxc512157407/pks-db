@@ -15,7 +15,7 @@ use pks_db::plugin::registry::RegistryError;
 use pks_db::plugin::{
     BitcaskEnginePlugin, DsqpProtocolPlugin, IndexPlugin, ObservabilityPlugin, PaxEnginePlugin,
     Plugin, PluginCategory, PluginRegistry, PluginRegistryExt, SmCryptoPlugin,
-    StorageEnginePlugin,
+    StorageEnginePlugin, registry_defaults,
 };
 use pks_db::plugin::PluginExt;
 use rstest::rstest;
@@ -360,7 +360,7 @@ fn engine_open_with_config_temp_directory_path_has_no_tables() {
 fn plugin_pax_persistent_backend_succeeds() {
     // Arrange
     let tmp = tempdir().expect("创建临时目录失败");
-    let registry = PluginRegistry::with_defaults();
+    let registry = registry_defaults();
 
     // Act
     let result = registry.create_persistent_backend_by("pax", tmp.path());
@@ -380,7 +380,7 @@ fn plugin_pax_persistent_backend_succeeds() {
 #[case::case_mismatch("Bitcask")]
 fn plugin_storage_backend_unknown_engine_returns_database_error(#[case] engine: &str) {
     // Arrange
-    let registry = PluginRegistry::with_defaults();
+    let registry = registry_defaults();
 
     // Act
     let result = registry.create_memory_backend_by(engine);

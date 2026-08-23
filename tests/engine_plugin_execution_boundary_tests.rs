@@ -30,7 +30,7 @@ use pks_db::execution::{Bitmap, Predicate};
 use pks_db::plugin::types::is_valid_plugin_name;
 use pks_db::plugin::{
     BitcaskEnginePlugin, DsqpProtocolPlugin, PaxEnginePlugin, Plugin, PluginCategory,
-    PluginRegistry, PluginRegistryExt, RegistryError, SmCryptoPlugin,
+    PluginRegistry, PluginRegistryExt, RegistryError, SmCryptoPlugin, registry_defaults,
 };
 use pks_db::storage::columnar_store::ColumnValue;
 use pks_db::storage::pks_backend::Row;
@@ -497,7 +497,7 @@ fn from_config_selective_enable_registers_only_specified() {
 #[test]
 fn get_by_category_returns_matching_plugins() {
     // Arrange
-    let registry = PluginRegistry::with_defaults();
+    let registry = registry_defaults();
 
     // Act
     let storage_plugins = registry.get_by_category(PluginCategory::Storage);
@@ -535,7 +535,7 @@ fn create_memory_backend_by_unknown_engine_returns_database_error() {
 #[test]
 fn create_persistent_backend_by_pax_succeeds() {
     // Arrange
-    let registry = PluginRegistry::with_defaults();
+    let registry = registry_defaults();
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
 
     // Act

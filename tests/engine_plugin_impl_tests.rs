@@ -14,7 +14,7 @@ use pks_db::plugin::security::SecurityPlugin;
 use pks_db::plugin::storage::StorageEnginePlugin;
 use pks_db::plugin::{
     BitcaskEnginePlugin, DsqpProtocolPlugin, PaxEnginePlugin, Plugin, PluginCategory,
-    PluginRegistryExt, SmCryptoPlugin,
+    PluginRegistryExt, SmCryptoPlugin, registry_defaults,
 };
 use pks_db::plugin::PluginExt;
 
@@ -210,13 +210,13 @@ fn dsqp_protocol_plugin_identity_is_exact() {
 
 // ============ 端到端：通过 PluginRegistry 验证插件真实可发现 ============
 
-/// 验证 PluginRegistry::with_defaults() 注册的生产插件能被 create_*_backend_by 发现。
+/// 验证 registry_defaults() 注册的生产插件能被 create_*_backend_by 发现。
 /// 这触达 registry → plugin → backend 的完整链路，非单元测试。
 #[test]
 fn registry_discovers_real_bitcask_and_pax_plugins() {
     use pks_db::plugin::PluginRegistry;
 
-    let registry = PluginRegistry::with_defaults();
+    let registry = registry_defaults();
 
     // Bitcask 引擎可发现并可创建后端
     let bitcask = registry

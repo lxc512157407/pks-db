@@ -17,7 +17,7 @@ use pks_db::plugin::registry::RegistryError;
 use pks_db::plugin::security::SecurityPlugin;
 use pks_db::plugin::{
     BitcaskEnginePlugin, DsqpProtocolPlugin, PaxEnginePlugin, Plugin, PluginCategory,
-    PluginRegistry, PluginRegistryExt, SmCryptoPlugin, StorageEnginePlugin,
+    PluginRegistry, PluginRegistryExt, SmCryptoPlugin, StorageEnginePlugin, registry_defaults,
 };
 use pks_db::plugin::PluginExt;
 use rstest::rstest;
@@ -691,7 +691,7 @@ fn get_by_category_filters_correctly() {
 #[test]
 fn with_defaults_registers_all_core_plugins() {
     // Arrange & Act
-    let registry = PluginRegistry::with_defaults();
+    let registry = registry_defaults();
 
     // Assert
     assert_eq!(registry.count(), 4, "with_defaults 应注册 4 个核心插件");
@@ -714,7 +714,7 @@ fn with_defaults_registers_all_core_plugins() {
 #[test]
 fn with_defaults_version_queryable() {
     // Arrange & Act
-    let registry = PluginRegistry::with_defaults();
+    let registry = registry_defaults();
     let dsqp_ver = registry.version("protocol:pks.dsqp");
 
     // Assert
@@ -888,7 +888,7 @@ fn pax_persistent_backend_returns_error() {
 #[test]
 fn create_memory_backend_by_unknown_engine_returns_error() {
     // Arrange
-    let registry = PluginRegistry::with_defaults();
+    let registry = registry_defaults();
 
     // Act
     let result = registry.create_memory_backend_by("nonexistent_engine");
@@ -901,7 +901,7 @@ fn create_memory_backend_by_unknown_engine_returns_error() {
 #[test]
 fn create_persistent_backend_by_unknown_engine_returns_error() {
     // Arrange
-    let registry = PluginRegistry::with_defaults();
+    let registry = registry_defaults();
 
     // Act
     let result = registry.create_persistent_backend_by("ghost_engine", Path::new("/tmp/ghost"));
@@ -914,7 +914,7 @@ fn create_persistent_backend_by_unknown_engine_returns_error() {
 #[test]
 fn create_persistent_backend_by_pax_succeeds() {
     // Arrange
-    let registry = PluginRegistry::with_defaults();
+    let registry = registry_defaults();
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
 
     // Act
