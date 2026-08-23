@@ -26,7 +26,7 @@ all-features = true
 # 四个独立子包暂 exclude——保持其独立构建/独立 lock 语义不变，
 # 待 pks-db 成员 crate 成型后再评估挂靠（挂靠会引入 feature 统一，需单独验证批）。
 [workspace]
-members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext"]
+members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector"]
 exclude = [
     "fuzz",
     "plugins/obs-prometheus",
@@ -120,7 +120,7 @@ path = "src/cli/main.rs"
 [features]
 default = ["gpu", "distributed", "crypto-gm", "vector-search", "fulltext", "graph", "ai-native", "learned-index", "spatial", "approx-query", "mat-view"]
 http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]
-gpu = ["pks-gpu/gpu", "pks-crypto/gpu"]
+gpu = ["pks-gpu/gpu", "pks-crypto/gpu", "pks-vector/gpu"]
 manual-bench = ["pks-crypto/manual-bench"]
 # TPC-H bench 的 DuckDB 外部对照模式（TPCH_DUCKDB=1）——bundled C++ 编译较重，
 # 独立 feature 按需启用：cargo bench --features "manual-bench sql-full duckdb-bench"
@@ -132,7 +132,7 @@ test-vectors = ["pks-crypto/test-vectors"]
 # rng（通用 CSPRNG）始终常驻，不随此 feature 关闭。
 crypto-gm = ["pks-crypto/crypto-gm"]
 # OPT-3: ARM NEON 向量距离加速（嵌入式 ARM 平台）
-neon = []
+neon = ["pks-vector/neon"]
 remote-embed = ["dep:reqwest"]
 sql-compat = ["dep:sqlparser"]
 # 分布式复制（plans/分布式.md Phase 1）：Raft 主从复制 + 自动故障切换。
@@ -192,7 +192,7 @@ full = ["http-server", "remote-embed", "sec-xinchuang"]
 # 设计原则与 crypto-gm/distributed 一致：安装即生效，不安装即不存在。
 
 # 向量检索：HNSW/DiskANN/IVF-PQ + SIMD 距离计算（distance 模块始终编译供 config 使用）
-vector-search = []
+vector-search = ["dep:pks-vector", "pks-vector/vector-search"]
 # 全文检索：BM25 倒排索引 + 分词器
 fulltext = []  # 门控在 mod 声明面；算法域已迁 pks-fulltext（普通依赖常驻）
 # 知识图谱：GraphRAG + 图存储 + KG 推理（硬依赖 vector-search + fulltext + ai-native）
@@ -233,6 +233,8 @@ pks-gpu = { path = "crates/pks-gpu" }
 # Plan34 S2-2：国密域。非 optional——rng（session/选举消费）无 crypto-gm 门控常编
 pks-crypto = { path = "crates/pks-crypto" }
 pks-fulltext = { path = "crates/pks-fulltext" }
+# Plan34 S3-a1：向量域（optional，随 vector-search feature）
+pks-vector = { path = "crates/pks-vector", optional = true }
 # 日期时间处理（sql_compat CURRENT_DATE 等函数）
 chrono = "0.4"
 # SIMD 加速 JSON 解析（P2：替换 DSQP/MCP 热点解析入口）

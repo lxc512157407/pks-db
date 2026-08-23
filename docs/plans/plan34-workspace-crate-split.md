@@ -209,3 +209,22 @@ S2-4 关键裁定（执行中定稿）：
 - pre-existing 台账（3 处，全部实现早于断言、断言未同步，本批零改动两文件）：round27_tokenizer ×2（035344d6 07-04 下划线定分隔符 vs 69bdffff 08-13 断言保留）、plan0_bm25 df=0（A46 query expansion 扩展词命中已索引词 vs e326611c 07-13 断言）。
 
 S2 剩余：**S2-3 pks-bitcask 外部阻塞**——B2-1 合批确认单（bitcask 家族迁回+归位+去前缀与 S2 批合批执行）需 plan25 所有者签字，战役启动前置条件未满足。S2 已完成三批：pks-gpu（36763be8，#2 破环）/ pks-crypto（7120f273，#2 终态）/ pks-fulltext（aeb5dc51，lock_util 下沉）。bitcask 签字后随时可插队执行（bitcask+bitcask_backend+camal_tuner ≈16.9K 行画像已在 dep_map_report）。
+
+### S3 战役（存储/协议域 + feature crates）
+
+执行序修正（2026-08-23）：蓝图原序 c(storage 核心)→b(protocol)→a(feature crates)；因 pax_backend/pks_backend 为同事 WIP 活跃热区（S3 画像时 git status 实锤），改为 **a → b → c**：feature crates（vector 先行）→ pks-protocol（同事脏面仅 4 个测试文件，可叠加）→ pks-storage 核心（等同事批落账）。
+
+| commit | 内容 | 破环 |
+|:---|:---|:---|
+| S3-a1 | **pks-vector crate 诞生**：vector 全树（170 文件）+ diskann（1843 行）+ quotient_filter + hnsw_persist 五体同批 git mv；根包 4 shim 薄 re-export；S2-4 留根的 hybrid.rs/tests.rs 随本批收编归位 | — |
+
+S3-a1 关键裁定（执行中定稿）：
+- **diskann 与 vector 双向耦合同批并入**：vector→diskann 7 处（VectorStore 持 DiskAnnIndex 等）+ diskann→vector（DistanceMetric/distance），拆两 crate 必成环；quotient_filter + hnsw_persist 生产消费者仅本域与 executor::vector_ops，同批并入。DistanceMetric 已在 pks_common（S1 下沉）零工作。
+- **hybrid.rs 收编兑现 S2-4 预告**：HybridSearcher 硬依赖 VectorStore 的阻塞随本批消解，hybrid.rs + tests.rs 随域迁入 pks-vector；bm25 shim（S2-4 根包壳）同步收缩。
+- **feature 泄漏第二例（S2-2 同款，双向接线修复）**：`svfusion/types.rs:152` `cfg(gpu)`（detect_gpu/Vulkan 一致性测试）与 `hnsw/search.rs:52` `cfg(neon)`（ARM NEON 内核）门控点随域迁入但 feature 声明留根包——pks-vector 补声明 gpu/neon feature，根包同名 feature 改转发（gpu = ["pks-gpu/gpu","pks-crypto/gpu","pks-vector/gpu"]；neon = ["pks-vector/neon"]）。复活测试 test_detect_gpu_matches_vulkan_availability 补测通过。
+- **pub 提升面三处**（根包消费所需）：transql `mod inference` pub(crate)→pub；VectorStore `router/metadata` 字段 pub；VectorEngineRouter `hnsw` 字段 pub。
+- **跨域测试回迁根包 5 件**（引 engine::PksDb/根包域）：vector_engine_vector_persist_tests 等，改 crate::storage:: 路径形态。
+- pre-existing 台账（2 笔，本批零语义改动，字节级 diff 核验）：
+  - `diskann_build_multiple_search_topk` 失败（diskann_index_tests.rs:187，确定性复现 3/3）：断言 PQ 近似搜索 top-1 精确性（期望距离 0 的自身向量），但 `DiskAnnIndex::search` 是 PQ 近似（无精确重排，rerank 需显式调 search_and_rerank）。时间线：测试引入 e326611c 07-13，search 实现自 b561cd42 07-02 未变，其后唯一触碰 078529ba 08-10 对 diskann 纯插 34 行注释（grep 核验零代码行）——实现早于断言、断言过度，与 tokenizer/bm25 同构。
+  - `svfusion engine.rs preprocess` dead-code warning：🟠-18.59 修复将归一化逻辑内联进 search 后遗留孤儿方法，全工作区零调用点。
+- 验收成绩单：check -p pks-vector 全 feature 面绿 + 关闭面绿；check --lib 绿（32.81s）；pks-vector 284 测试全绿 + 复活 gpu 测试 3 绿；根包 vector 267 全绿 + quotient 121 全绿 + diskann 97（96 绿 + 1 pre-existing）+ svfusion 22 全绿。

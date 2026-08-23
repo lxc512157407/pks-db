@@ -1,0 +1,41 @@
+# pks-vector — PKS-DB 向量检索域（Plan34 S3-a1，feature: vector-search）
+#
+# 定位（plan34 §6 L2 optional feature crate）：HNSW/DiskANN/IVF-PQ/SQ/
+# turbo-quant/crack-IVF/quake 自适应/transql/gptuner/svfusion + distance
+# SIMD 底座 + quotient_filter/hnsw_persist（生产消费者仅本域与
+# executor::vector_ops）。
+# 铁律：不依赖根包任何业务域——距离类型经 pks_common::types（DistanceMetric
+# 已下沉），GPU 批量距离经 pks-gpu 单向。
+[package]
+name = "pks-vector"
+version = "0.9.2"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+description = "PKS-DB vector search (HNSW/DiskANN/IVF/SQ)"
+
+[features]
+default = []
+# 与根包 vector-search feature 1:1（门控面在域内 mod 声明，cfg 名不变）
+vector-search = []
+# GPU 探测/Vulkan 面测试门控（svfusion detect_gpu 一致性测试）；根包 gpu 转发
+gpu = ["pks-gpu/gpu"]
+# OPT-3: ARM NEON 向量距离加速（hnsw/search.rs NEON 内核）；根包 neon 转发
+neon = []
+
+[dependencies]
+pks-common = { path = "../pks-common" }
+pks-gpu = { path = "../pks-gpu" }
+# 规格与根包逐字一致
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+parking_lot = "0.12"
+smallvec = "1"
+tracing = "0.1"
+rayon = "1.10"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "macros", "net", "signal", "time", "fs", "io-util"] }
+
+[dev-dependencies]
+proptest = "1.0"
+rstest = "0.26.1"
+tempfile = "3"

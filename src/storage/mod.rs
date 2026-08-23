@@ -1320,3 +1320,18 @@ mod zone_map_round09_boundary_tests;
 
 #[cfg(test)]
 mod zset_view_round16_boundary_tests;
+#[cfg(test)]
+mod vector_engine_vector_persist_tests;
+
+#[cfg(test)]
+mod vector_round24_dedup_vector_diskann_tests;
+
+#[cfg(test)]
+mod vector_round25_vector_search_boundary_tests;
+
+#[cfg(test)]
+mod vector_round5_vector_tests;
+
+#[cfg(test)]
+mod vector_vector_sq_tests;
+

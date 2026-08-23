@@ -4824,6 +4824,7 @@ dependencies = [
  "pks-hooks",
  "pks-obs",
  "pks-plugin-core",
+ "pks-vector",
  "postcard",
  "postgres-types",
  "pretty_assertions",
@@ -4914,6 +4915,24 @@ name = "pks-plugin-core"
 version = "0.9.2"
 dependencies = [
  "pks-common",
+ "tracing",
+]
+
+[[package]]
+name = "pks-vector"
+version = "0.9.2"
+dependencies = [
+ "parking_lot",
+ "pks-common",
+ "pks-gpu",
+ "proptest",
+ "rayon",
+ "rstest",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "tempfile",
+ "tokio",
  "tracing",
 ]
 
