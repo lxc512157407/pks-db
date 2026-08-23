@@ -179,3 +179,14 @@ S1 关键裁定（执行中定稿）：
 - pre-existing 测试失败归因（不入本批）：embedding 域 9 失败（同事 i18n 批改文案未同步断言）、plugin_integration 5 失败（count 硬编码 4 vs spatial 在 default；open_with_config 硬编码 pax 无回退，HEAD 同构）。
 
 S1 剩余：无——**S1 收口完成（2026-08-23）**。四契约 crate（pks-common/pks-hooks/pks-plugin-core/pks-obs）全部落地；破环 #7/#10/#4 已收，#1/#6/#12 方向性破除（类型下沉）；pre-existing 失败台账：embedding 9（i18n 文案）、plugin_integration 5（count 硬编码 + open_with_config 硬编码 pax）、tests/ 6（F2a 默认引擎改 pax 与 spatial 进 default 未同步断言）——全部有 commit 级归因，留 S6 清算。下一步：S2 独立引擎（pks-gpu → pks-crypto → pks-bitcask → pks-fulltext，破环 #2）。
+
+### S2 战役（独立引擎，#2/#3 破环）
+
+| commit | 内容 | 破环 |
+|:---|:---|:---|
+| `36763be8` | **pks-gpu crate 诞生**：src/storage/gpu 22 文件整域 git mv（Vulkan 管线/GpuExecutor 路由/动态阈值/RL 调优）+ naga build.rs 与 9 个 .comp shader 随迁；SM 面（batch_sm2/sm3/sm9 + CPU fallback）留根包 sm_api_gpu.rs；根包 shim 薄 re-export，crypto 9 处热路径引用零改动 | **#2 收**（gpu 域不依赖 crypto，单向化） |
+
+S2-1 关键裁定（执行中定稿）：
+- **SM 面与 GPU 域分离**：#2 环实态 = crypto→gpu 9 处热路径（阈值/检测/批量计算入口）+ gpu→crypto 仅在 CPU fallback 内。破法：GPU 域（Vulkan 管线，sm_gpu.rs/sm3_gpu.rs 均不依赖 crypto）整迁 pks-gpu；SM 计算入口 + CPU fallback（依赖根包 U256/Sm2Curve/Fp/Sm3Hash，orphan 方向性不可下沉）留根包 src/storage/gpu/sm_api_gpu.rs，经 shim `crate::storage::gpu::` 原 API 面供 crypto 调用——单向化成立。
+- **pks-gpu 非 optional**（修正蓝图直觉）：历史语义 gpu 模块无条件编译（crypto 侧 9 处引用不 cfg 门控，gpu-off 时 is_gpu_available() 返回 false），故 pks-gpu 为普通依赖，`gpu` feature 仅经 `pks-gpu/gpu` 控制 ash/Vulkan 面；根包 ash 直接依赖删除（用点全随迁）。
+- 验收六棒全绿：check -p pks-gpu 关闭面（9 dead-code warning 历史同构）+ gpu 面（tree 确认 ash 激活）+ check --lib + gpu-off 全开面 + pks-gpu 31 测试 + 根包 gpu 域 127 过 0 挂；tests.rs 随迁复活挂载（原死文件）；encode_i64_ordered 迁移时即死（HEAD 零引用核验）标注保留。
