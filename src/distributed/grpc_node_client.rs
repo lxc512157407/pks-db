@@ -68,7 +68,7 @@ impl GrpcNodeClient {
         let addr = self
             .peer_addrs
             .get(&target)
-            .ok_or_else(|| PksError::Internal(format!("未知节点: {}", target)))?;
+            .ok_or_else(|| PksError::Internal(format!("unknown node: {}", target)))?;
 
         let mut req = self
             .client
@@ -102,12 +102,12 @@ impl GrpcNodeClient {
         let response = req
             .body(final_body)
             .send()
-            .map_err(|e| PksError::Internal(format!("DSQP 转发失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("DSQP forwarding failed: {}", e)))?;
 
         let status = response.status();
         let body = response
             .text()
-            .map_err(|e| PksError::Internal(format!("响应读取失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("response read failed: {}", e)))?;
 
         if !status.is_success() {
             return Err(PksError::Internal(format!(
@@ -172,7 +172,7 @@ impl NodeRpcClient for GrpcNodeClient {
 
         // 解析响应（收割修复：业务失败（error 字段）旧代码静默当空结果）
         let resp_json: serde_json::Value = serde_json::from_str(&resp)
-            .map_err(|e| PksError::Internal(format!("JSON 解析失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("JSON parsing failed: {}", e)))?;
         if let Some(err) = resp_json.get("error") {
             return Err(PksError::Internal(format!(
                 "远程 DSQP 拒绝: {}",
@@ -225,7 +225,7 @@ impl NodeRpcClient for GrpcNodeClient {
         let resp = self.send_dsqp(target, &body.to_string())?;
 
         let resp_json: serde_json::Value = serde_json::from_str(&resp)
-            .map_err(|e| PksError::Internal(format!("JSON 解析失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("JSON parsing failed: {}", e)))?;
         if let Some(err) = resp_json.get("error") {
             return Err(PksError::Internal(format!(
                 "远程 DSQP 拒绝: {}",
@@ -306,7 +306,7 @@ impl NodeRpcClient for GrpcNodeClient {
         let resp = self.send_dsqp(target, &body.to_string())?;
         // 响应 JSON: {"vote": "ack" | "nack"}
         let resp_json: serde_json::Value = serde_json::from_str(&resp)
-            .map_err(|e| PksError::Internal(format!("JSON 解析失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("JSON parsing failed: {}", e)))?;
         Ok(resp_json["vote"].as_str() == Some("ack"))
     }
 
@@ -338,7 +338,7 @@ impl NodeRpcClient for GrpcNodeClient {
 /// 对端拒绝（RBAC/校验失败）也被当成功 → 分布式写静默丢失（收割时实锤修复）。
 fn check_dsqp_success(body: &str) -> PksResult<()> {
     let v: serde_json::Value = serde_json::from_str(body)
-        .map_err(|e| PksError::Internal(format!("DSQP 响应解析失败: {}", e)))?;
+        .map_err(|e| PksError::Internal(format!("DSQP response parsing failed: {}", e)))?;
     if v.get("error").is_some() {
         return Err(PksError::Internal(format!(
             "远程 DSQP 拒绝: {}",

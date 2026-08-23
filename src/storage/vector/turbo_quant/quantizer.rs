@@ -63,7 +63,7 @@ impl TurboQuantizer {
                 bad_code = bad,
                 max_code,
                 codebook_len = self.codebook.len(),
-                "dequantize: 遇到非法量化码值（≥ codebook 长度），该码映射为 0.0"
+                "dequantize: illegal quantization code encountered (≥ codebook length); that code maps to 0.0"
             );
         }
         let rotated: Vec<f32> = codes
@@ -86,7 +86,7 @@ impl TurboQuantizer {
         if codes.iter().any(|&c| c >= max_code) {
             tracing::error!(
                 codebook_len = self.codebook.len(),
-                "B100: 非法量化码值，返回 f32::MAX（损坏向量不参与近邻）"
+                "B100: illegal quantization code, returning f32::MAX (corrupted vector excluded from NN)"
             );
             return f32::MAX;
         }
@@ -96,7 +96,7 @@ impl TurboQuantizer {
             tracing::warn!(
                 query_dim = query.len(),
                 recon_dim = reconstructed.len(),
-                "B101: 查询向量与重建向量维度不匹配，返回 f32::MAX（最大距离）"
+                "B101: query/reconstructed vector dimension mismatch, returning f32::MAX (max distance)"
             );
             return f32::MAX;
         }
@@ -118,7 +118,7 @@ impl TurboQuantizer {
         let code = ((normalized * max_val as f32).round() as u8).min(max_val as u8);
         debug_assert!(
             (code as usize) < self.codebook.len(),
-            "quantize_scalar 产出越界码 {} (codebook len {})",
+            "quantize_scalar produced out-of-range code {} (codebook len {})",
             code,
             self.codebook.len()
         );

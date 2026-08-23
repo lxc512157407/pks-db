@@ -62,7 +62,7 @@ pub fn read_column_block_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, usi
     if data_count > MAX_COL_DATA {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("PAX 列 data_count 过大: {data_count}"),
+            format!("PAX column data_count too large: {data_count}"),
         ));
     }
     let enc_tag = read_u32_from(data, &mut pos, "PAX column encoding truncated")?;
@@ -93,7 +93,7 @@ fn read_lz4_column(
     if raw_size > MAX_RAW_SIZE {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("PAX LZ4 raw_size 过大: {raw_size}"),
+            format!("PAX LZ4 raw_size too large: {raw_size}"),
         ));
     }
     let compressed_size = read_u32_from(data, pos, "PAX LZ4 size truncated")? as usize;
@@ -118,7 +118,7 @@ fn read_zstd_column(
     if raw_size > MAX_RAW_SIZE {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("PAX ZSTD raw_size 过大: {raw_size}"),
+            format!("PAX ZSTD raw_size too large: {raw_size}"),
         ));
     }
     let compressed_size = read_u32_from(data, pos, "PAX ZSTD size truncated")? as usize;
@@ -133,7 +133,7 @@ fn read_zstd_column(
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
-                "PAX ZSTD 解压大小不匹配: expected {raw_size}, got {}",
+                "PAX ZSTD decompressed size mismatch: expected {raw_size}, got {}",
                 raw.len()
             ),
         ));

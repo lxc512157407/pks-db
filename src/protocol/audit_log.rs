@@ -295,7 +295,7 @@ impl AuditLogManager {
                 );
             })
             .map_err(|e| {
-                crate::error::PksError::Internal(format!("启动审计 writer 线程失败: {e}"))
+                crate::error::PksError::Internal(format!("failed to start audit writer thread: {e}"))
             })?;
 
         // 关闭旧 writer（幂等重入场景）
@@ -610,7 +610,7 @@ impl AuditLogManager {
             let batch_end = cursor.saturating_add(BATCH);
             let rows = storage
                 .scan_range(SYS_AUDIT_LOG, cursor, batch_end)
-                .map_err(|e| format!("审计表范围扫描失败 (cursor={}): {e}", cursor))?;
+                .map_err(|e| format!("audit log range scan failed (cursor={}): {e}", cursor))?;
             if rows.is_empty() {
                 break;
             }
@@ -628,7 +628,7 @@ impl AuditLogManager {
                     }
                     Some(hex) => {
                         let actual = hex_to_bytes32(hex).map_err(|_| {
-                            format!("key={} 的 prev_hash 不是合法 hex: {}", row.key, hex)
+                            format!("prev_hash of key={} is not valid hex: {}", row.key, hex)
                         })?;
                         if actual != expected {
                             return Err(format!(
@@ -750,7 +750,7 @@ impl AuditLogManager {
             }
         }
         crate::storage::io_util::pks_sync_append(&archive_path, &worm_data)
-            .map_err(|e| crate::error::PksError::Internal(format!("WORM 归档写入失败: {e}")))?;
+            .map_err(|e| crate::error::PksError::Internal(format!("WORM archive write failed: {e}")))?;
         tracing::info!(
             archive = %archive_path.display(),
             count = expired.len(),
@@ -1072,7 +1072,7 @@ fn persist_head_hash(archive_dir: &str, hash: &[u8; 32]) -> PksResult<()> {
     }
     let hex = bytes32_to_hex(hash);
     crate::storage::io_util::pks_atomic_write(&path, hex.as_bytes())
-        .map_err(|e| crate::error::PksError::Internal(format!(".chain_head 持久化失败: {e}")))
+        .map_err(|e| crate::error::PksError::Internal(format!("failed to persist .chain_head: {e}")))
 }
 
 /// 从 `{archive_dir}/.chain_head` 恢复 head_hash（无文件返回全零）。

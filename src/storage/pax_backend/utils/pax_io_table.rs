@@ -48,7 +48,36 @@ pub fn load_table_from_file(
 
     load_blocks(data, &mut pos, &mut table, num_columns)?;
 
+    // plan33：尾部聚类键 TLV 段（reserved[0]==1 才有）。v2 文件无段 → None。
+    // 尾段短/截断/非 UTF-8 = 数据损坏，容忍降级 None（聚类只是优化，键读
+    // 不回不该让整表不可用——与"排序失败 ≠ 错误"同款铁律）
+    let header = read_header(data)?;
+    if header.reserved[0] == 1 && pos < data.len() {
+        match read_cluster_trailer(&data[pos..]) {
+            Some(key) => table.cluster_by = Some(key),
+            None => table.cluster_by = None,
+        }
+    }
+
     Ok(table)
+}
+
+/// 读尾部聚类键 TLV：`[u8 flag][u32 len][bytes]`。
+/// flag 0x00 = 无键；0x01 = 键在后续字节；其它/截断/非 UTF-8 → None（降级）。
+fn read_cluster_trailer(tail: &[u8]) -> Option<String> {
+    let flag = *tail.first()?;
+    match flag {
+        0x00 => None,
+        0x01 => {
+            if tail.len() < 5 {
+                return None;
+            }
+            let len = u32::from_le_bytes([tail[1], tail[2], tail[3], tail[4]]) as usize;
+            let kb = tail.get(5..5 + len)?;
+            std::str::from_utf8(kb).ok().map(|s| s.to_string())
+        }
+        _ => None,
+    }
 }
 
 /// 从字节切片安全读取 PaxFileHeader（避免 packed struct UB）

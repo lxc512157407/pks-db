@@ -450,12 +450,15 @@ fn legacy_var_indexed_result_whole_item() {
     );
 }
 
-/// resolve_legacy_var 其它字段（非 rows_affected/result）→ None → false。
+/// resolve_legacy_var 其它字段（非 rows_affected/result）→ data.get(field)（035344d6 修复：
+/// "修复：支持普通字段访问（如 count, name, success 等）"）。原断言 None→false 是修复前行为。
 #[test]
 fn legacy_var_other_field_returns_none() {
     let mut ctx = HashMap::new();
     ctx.insert("s1".into(), json!({"custom": 1}));
-    assert!(!WhenCondition::Expr("${s1.custom} == 1".into()).evaluate(&ctx));
+    assert!(WhenCondition::Expr("${s1.custom} == 1".into()).evaluate(&ctx));
+    // 不存在的字段仍 → None → false
+    assert!(!WhenCondition::Expr("${s1.missing} == 1".into()).evaluate(&ctx));
 }
 
 // ====================================================================

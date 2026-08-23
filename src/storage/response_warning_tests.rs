@@ -58,7 +58,10 @@ fn ambiguous_field_generates_correct_code_and_table_dot_field() {
         "消息应包含字段名, 实际: {}",
         w.message
     );
-    assert!(w.message.contains("多个表"), "消息应提示多表歧义");
+    assert!(
+        w.message.contains("multiple tables"),
+        "消息应提示多表歧义"
+    );
     assert_eq!(
         w.fields,
         Some(vec!["users.name".to_string(), "orders.name".to_string()])
@@ -94,7 +97,7 @@ fn result_truncated_generates_correct_code_and_message() {
         "消息应包含 limit 值, 实际: {}",
         w.message
     );
-    assert!(w.message.contains("截断"), "消息应提示截断");
+    assert!(w.message.contains("truncated"), "消息应提示截断");
     assert_eq!(w.fields, None, "result_truncated 不应设置 fields");
 }
 

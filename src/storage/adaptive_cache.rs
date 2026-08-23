@@ -182,7 +182,7 @@ impl QueryTracker {
             let total = total_hits + total_misses;
 
             let (strategy, reason, estimated) = if total == 0 {
-                (CacheStrategy::Lru, "无数据，默认LRU".into(), 0.0)
+                (CacheStrategy::Lru, "no data; defaulting to LRU".into(), 0.0)
             } else {
                 let hit_ratio = total_hits as f32 / total as f32;
                 let avg_heat: f32 =
@@ -191,19 +191,19 @@ impl QueryTracker {
                 if hit_ratio > 0.7 && avg_heat > 0.5 {
                     (
                         CacheStrategy::Lfu,
-                        format!("高命中率({:.0}%)，高频访问模式", hit_ratio * 100.0),
+                        format!("high hit rate ({:.0}%), hot access pattern", hit_ratio * 100.0),
                         hit_ratio,
                     )
                 } else if hit_ratio < 0.3 {
                     (
                         CacheStrategy::Lru,
-                        format!("低命中率({:.0}%)，长尾访问模式", hit_ratio * 100.0),
+                        format!("low hit rate ({:.0}%), long-tail access pattern", hit_ratio * 100.0),
                         hit_ratio + 0.2,
                     )
                 } else {
                     (
                         CacheStrategy::Adaptive,
-                        format!("混合模式，命中率{:.0}%", hit_ratio * 100.0),
+                        format!("mixed pattern, hit rate {:.0}%", hit_ratio * 100.0),
                         hit_ratio + 0.1,
                     )
                 }

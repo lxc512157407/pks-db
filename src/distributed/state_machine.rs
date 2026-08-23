@@ -599,7 +599,7 @@ impl PksDbStateMachine {
             return Ok(());
         };
         let role: crate::auth::rbac::Role = serde_json::from_slice(&entry.data).map_err(|e| {
-            crate::error::PksError::Internal(format!("CreateRole 反序列化失败: {e}"))
+            crate::error::PksError::Internal(format!("CreateRole deserialization failed: {e}"))
         })?;
         registry.create_role(role)?;
         Ok(())
@@ -612,7 +612,7 @@ impl PksDbStateMachine {
             return Ok(());
         };
         let role_name = String::from_utf8(entry.data.clone())
-            .map_err(|e| crate::error::PksError::Internal(format!("DropRole 解码失败: {e}")))?;
+            .map_err(|e| crate::error::PksError::Internal(format!("DropRole decoding failed: {e}")))?;
         registry.drop_role(&role_name)?;
         Ok(())
     }
@@ -783,7 +783,7 @@ impl RaftStateMachine for PksDbStateMachine {
                 ));
             }
             let table = std::str::from_utf8(&data[pos..pos + name_len])
-                .map_err(|e| crate::error::PksError::Internal(format!("表名 UTF-8 错误: {}", e)))?
+                .map_err(|e| crate::error::PksError::Internal(format!("table name UTF-8 error: {}", e)))?
                 .to_string();
             pos += name_len;
             snapshot_tables.push(table.clone());

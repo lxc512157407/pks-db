@@ -53,7 +53,7 @@ impl PdxBlock {
         for (_, vec) in &vectors[1..] {
             if vec.len() != d {
                 tracing::warn!(
-                    "PdxBlock::from_vectors 维度不一致: 期望 {}, 实际 {}",
+                    "PdxBlock::from_vectors dimension mismatch: expected {}, got {}",
                     d,
                     vec.len()
                 );
@@ -87,7 +87,7 @@ impl PdxBlock {
                 v,
                 dimensions = self.dimensions,
                 num_vectors = self.num_vectors,
-                "PdxBlock::try_get 越界"
+                "PdxBlock::try_get out of range"
             );
             return None;
         }
@@ -107,7 +107,7 @@ impl PdxBlock {
             tracing::warn!(
                 d,
                 dimensions = self.dimensions,
-                "PdxBlock::try_dimension_slice 越界"
+                "PdxBlock::try_dimension_slice out of range"
             );
             return None;
         }

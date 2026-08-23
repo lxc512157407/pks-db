@@ -75,7 +75,7 @@ impl DsqpExecutor {
         let mut tuners = self
             .camal_tuners()
             .write()
-            .map_err(|e| PksError::Internal(format!("获取 CAMAL 调优器锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire CAMAL tuner lock: {}", e)))?;
         // 🟠-18.10 修复：原 or_insert_with 只首次创建用请求参数，后续 retune 复用陈旧 profile。
         // 改为：已存在则 reconfigure 更新 workload/weights（保留探索历史），不存在则新建。
         let tuner = tuners
@@ -141,12 +141,12 @@ impl DsqpExecutor {
         // 1. region_size → RegionManager.max_region_bytes
         let region_bytes = params.region_size_mb * 1024 * 1024;
         if let Err(e) = self.storage.set_region_size(region_bytes) {
-            tracing::warn!(error = %e, "CAMAL: region_size 应用失败");
+            tracing::warn!(error = %e, "CAMAL: failed to apply region_size");
         }
 
         // 2. gc_threshold_regions → BitcaskBackend.gc_threshold_regions
         if let Err(e) = self.storage.set_gc_threshold(params.gc_threshold_regions) {
-            tracing::warn!(error = %e, "CAMAL: gc_threshold 应用失败");
+            tracing::warn!(error = %e, "CAMAL: failed to apply gc_threshold");
         }
 
         // 3. batch_buffer_kb + flush_interval_ms → JournalWriter
@@ -156,7 +156,7 @@ impl DsqpExecutor {
             self.storage
                 .apply_camal_config(batch_bytes, batch_count, params.flush_interval_ms)
         {
-            tracing::warn!(error = %e, "CAMAL: batch/flush 参数应用失败");
+            tracing::warn!(error = %e, "CAMAL: failed to apply batch/flush parameters");
         }
 
         tracing::info!(
@@ -164,7 +164,7 @@ impl DsqpExecutor {
             gc_threshold = params.gc_threshold_regions,
             batch_buffer_kb = params.batch_buffer_kb,
             flush_interval_ms = params.flush_interval_ms,
-            "CAMAL 参数已应用到 Bitcask 引擎"
+            "CAMAL parameters applied to the Bitcask engine"
         );
     }
 
@@ -219,7 +219,7 @@ impl DsqpExecutor {
             sm2_threshold = sm2_thresh,
             sm3_threshold = sm3_thresh,
             sm9_threshold = sm9_thresh,
-            "A78: CAMAL 已根据工作负载动态调整密码学 GPU 阈值"
+            "A78: CAMAL dynamically adjusted crypto GPU thresholds based on workload"
         );
     }
 
@@ -228,7 +228,7 @@ impl DsqpExecutor {
         let tuners = self
             .camal_tuners()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取 CAMAL 调优器锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire CAMAL tuner lock: {}", e)))?;
         if let Some(tuner) = tuners.get(&req.table) {
             let summary = tuner.summary();
             Ok(DsqpResponse {
@@ -271,7 +271,7 @@ impl DsqpExecutor {
                 total: Some(0),
                 operation: "camal_status".into(),
                 table: req.table.clone(),
-                error: Some("CAMAL 调优器不存在，请先执行 camal_tune".into()),
+                error: Some("CAMAL tuner not found; run camal_tune first".into()),
                 error_code: None,
                 ..Default::default()
             })

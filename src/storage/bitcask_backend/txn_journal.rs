@@ -141,7 +141,7 @@ impl TxnJournal {
                 tracing::warn!(
                     path = %path.display(),
                     error = %e,
-                    "txn_journal.wal 回放失败，按空日志处理（崩溃恢复可能不完整）"
+                    "txn_journal.wal replay failed; treating as an empty log (crash recovery may be incomplete)"
                 );
                 (HashMap::new(), 0)
             }
@@ -344,7 +344,7 @@ impl TxnJournal {
                         path = %path.display(),
                         pos = pos_before,
                         reason = %msg,
-                        "WAL 回放遇到 corrupt/truncated 帧，截断到最后有效位置"
+                        "WAL replay hit a corrupt/truncated frame; truncating to the last valid position"
                     );
                     let _ = file.set_len(valid_bytes);
                     break;
@@ -363,12 +363,12 @@ impl TxnJournal {
             if e.kind() == std::io::ErrorKind::UnexpectedEof {
                 ReplayError::Eof
             } else {
-                ReplayError::Corrupt(format!("读 magic 失败: {e}"))
+                ReplayError::Corrupt(format!("failed to read magic: {e}"))
             }
         })?;
         if buf[0] != FRAME_MAGIC {
             return Err(ReplayError::Corrupt(format!(
-                "magic 不匹配: 0x{:02X} ≠ 0x{:02X}",
+                "magic mismatch: 0x{:02X} ≠ 0x{:02X}",
                 buf[0], FRAME_MAGIC
             )));
         }
@@ -376,7 +376,7 @@ impl TxnJournal {
         // op
         read_exact_or_eof(file, &mut buf)?;
         let op = WalOp::from_u8(buf[0])
-            .ok_or_else(|| ReplayError::Corrupt(format!("未知 op: {}", buf[0])))?;
+            .ok_or_else(|| ReplayError::Corrupt(format!("unknown op: {}", buf[0])))?;
 
         // txn_id_len
         let mut len_buf = [0u8; 2];
@@ -384,7 +384,7 @@ impl TxnJournal {
             if e.kind() == std::io::ErrorKind::UnexpectedEof {
                 ReplayError::Eof
             } else {
-                ReplayError::Corrupt(format!("读 txn_id_len 失败: {e}"))
+                ReplayError::Corrupt(format!("failed to read txn_id_len: {e}"))
             }
         })?;
         let txn_id_len = u16::from_le_bytes(len_buf) as usize;
@@ -393,9 +393,9 @@ impl TxnJournal {
         let mut txn_id_buf = vec![0u8; txn_id_len];
         file.read_exact(&mut txn_id_buf).map_err(|e| {
             if e.kind() == std::io::ErrorKind::UnexpectedEof {
-                ReplayError::Corrupt("txn_id 截断".into())
+                ReplayError::Corrupt("txn_id truncated".into())
             } else {
-                ReplayError::Corrupt(format!("读 txn_id 失败: {e}"))
+                ReplayError::Corrupt(format!("failed to read txn_id: {e}"))
             }
         })?;
         let txn_id = String::from_utf8_lossy(&txn_id_buf).into_owned();
@@ -409,9 +409,9 @@ impl TxnJournal {
                 let mut sk_len_buf = [0u8; 2];
                 file.read_exact(&mut sk_len_buf).map_err(|e| {
                     if e.kind() == std::io::ErrorKind::UnexpectedEof {
-                        ReplayError::Corrupt("undo payload snapshot_key_len 截断".into())
+                        ReplayError::Corrupt("undo payload snapshot_key_len truncated".into())
                     } else {
-                        ReplayError::Corrupt(format!("读 sk_len 失败: {e}"))
+                        ReplayError::Corrupt(format!("failed to read sk_len: {e}"))
                     }
                 })?;
                 let sk_len = u16::from_le_bytes(sk_len_buf) as usize;
@@ -421,9 +421,9 @@ impl TxnJournal {
                 let mut rest = vec![0u8; rest_len];
                 file.read_exact(&mut rest).map_err(|e| {
                     if e.kind() == std::io::ErrorKind::UnexpectedEof {
-                        ReplayError::Corrupt("undo payload body 截断".into())
+                        ReplayError::Corrupt("undo payload body truncated".into())
                     } else {
-                        ReplayError::Corrupt(format!("读 undo body 失败: {e}"))
+                        ReplayError::Corrupt(format!("failed to read undo body: {e}"))
                     }
                 })?;
 
@@ -438,9 +438,9 @@ impl TxnJournal {
                 let mut old_bytes = vec![0u8; old_bytes_len];
                 file.read_exact(&mut old_bytes).map_err(|e| {
                     if e.kind() == std::io::ErrorKind::UnexpectedEof {
-                        ReplayError::Corrupt("undo old_bytes 截断".into())
+                        ReplayError::Corrupt("undo old_bytes truncated".into())
                     } else {
-                        ReplayError::Corrupt(format!("读 old_bytes 失败: {e}"))
+                        ReplayError::Corrupt(format!("failed to read old_bytes: {e}"))
                     }
                 })?;
 
@@ -458,9 +458,9 @@ impl TxnJournal {
         let mut crc_buf = [0u8; 4];
         file.read_exact(&mut crc_buf).map_err(|e| {
             if e.kind() == std::io::ErrorKind::UnexpectedEof {
-                ReplayError::Corrupt("crc32 截断".into())
+                ReplayError::Corrupt("crc32 truncated".into())
             } else {
-                ReplayError::Corrupt(format!("读 crc32 失败: {e}"))
+                ReplayError::Corrupt(format!("failed to read crc32: {e}"))
             }
         })?;
         let expected_crc = u32::from_le_bytes(crc_buf);
@@ -477,7 +477,7 @@ impl TxnJournal {
 
         if actual_crc != expected_crc {
             return Err(ReplayError::Corrupt(format!(
-                "CRC 不匹配: 计算值 0x{:08X} ≠ 帧内值 0x{:08X}",
+                "CRC mismatch: computed 0x{:08X} ≠ in-frame value 0x{:08X}",
                 actual_crc, expected_crc
             )));
         }
@@ -493,7 +493,7 @@ impl TxnJournal {
         // 有终态记录才值得压缩（records 少但文件大 = 大量终态垃圾）
         // 用启发式：文件大小远大于当前 records 需要的空间
         if let Err(e) = self.compact() {
-            tracing::warn!(error = %e, "WAL 压缩失败（不影响正确性）");
+            tracing::warn!(error = %e, "WAL compaction failed (correctness unaffected)");
         }
     }
 
@@ -531,7 +531,7 @@ impl TxnJournal {
         if let Ok(dir) = std::fs::File::open(self.path.parent().unwrap_or(Path::new("."))) {
             // 🟡-18.47: 目录 fsync 失败不应静默吞掉，至少 warn 以便排查持久性问题。
             if let Err(e) = dir.sync_all() {
-                tracing::warn!(error = %e, "txn_journal compact 目录 fsync 失败（rename 持久性受影响）");
+                tracing::warn!(error = %e, "txn_journal compact directory fsync failed (rename durability affected)");
             }
         }
 
@@ -546,7 +546,7 @@ impl TxnJournal {
             path = %self.path.display(),
             size = self.wal_size,
             pending = self.records.len(),
-            "WAL 压缩完成"
+            "WAL compaction completed"
         );
         Ok(())
     }
@@ -556,7 +556,7 @@ impl TxnJournal {
         tracing::info!(
             old = %old_path.display(),
             new = %new_path.display(),
-            "检测到旧格式 txn_journal.dat，迁移到追加式 WAL"
+            "legacy-format txn_journal.dat detected; migrating to append-only WAL"
         );
 
         /// 旧格式反序列化结构（serde_json + hex 编码的 old_bytes）。
@@ -605,7 +605,7 @@ impl TxnJournal {
         let content = match std::fs::read_to_string(old_path) {
             Ok(c) => c,
             Err(e) => {
-                tracing::warn!(error = %e, "读取旧 txn_journal.dat 失败，跳过迁移");
+                tracing::warn!(error = %e, "failed to read legacy txn_journal.dat, skipping migration");
                 return;
             }
         };
@@ -613,7 +613,7 @@ impl TxnJournal {
         let old_records: HashMap<String, LegacyTxnRecord> = match serde_json::from_str(&content) {
             Ok(r) => r,
             Err(e) => {
-                tracing::warn!(error = %e, "解析旧 txn_journal.dat 失败，跳过迁移");
+                tracing::warn!(error = %e, "failed to parse legacy txn_journal.dat, skipping migration");
                 return;
             }
         };
@@ -704,7 +704,7 @@ fn read_exact_or_eof(file: &mut std::fs::File, buf: &mut [u8; 1]) -> Result<(), 
         if e.kind() == std::io::ErrorKind::UnexpectedEof {
             ReplayError::Eof
         } else {
-            ReplayError::Corrupt(format!("读取失败: {e}"))
+            ReplayError::Corrupt(format!("read failed: {e}"))
         }
     })
 }

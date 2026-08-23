@@ -131,7 +131,7 @@ impl PksEngine {
                         offset,
                         segment_id = vlog_segment,
                         vlog_offset,
-                        "VLog 读取失败，字段倒排索引将缺少此记录（主键索引不受影响）: {}",
+                        "VLog read failed; the field inverted index will lack this record (primary-key index unaffected): {}",
                         e
                     );
                 }

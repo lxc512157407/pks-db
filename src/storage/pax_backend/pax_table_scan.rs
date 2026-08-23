@@ -79,7 +79,7 @@ impl super::PaxTable {
                     tracing::error!(
                         block = i,
                         table = %self.table_name,
-                        "scan_all 遇到 evicted 空壳块（回提缺失）——该块行被跳过，数据不完整！"
+                        "scan_all hit an evicted shell block (re-fetch missing) — rows of that block skipped, data incomplete!"
                     );
                     return Vec::new();
                 }
@@ -92,7 +92,7 @@ impl super::PaxTable {
                     tracing::error!(
                         block = i,
                         table = %self.table_name,
-                        "scan_all 遇到 evicted 空壳块（回提缺失）——该块行被跳过，数据不完整！"
+                        "scan_all hit an evicted shell block (re-fetch missing) — rows of that block skipped, data incomplete!"
                     );
                     continue;
                 }
@@ -152,7 +152,7 @@ impl super::PaxTable {
                     tracing::error!(
                         block = i,
                         table = %self.table_name,
-                        "scan_projected 遇到 evicted 空壳块（回提缺失）——该块行被跳过，数据不完整！"
+                        "scan_projected hit an evicted shell block (re-fetch missing) — rows of that block skipped, data incomplete!"
                     );
                     return Vec::new();
                 }
@@ -165,7 +165,7 @@ impl super::PaxTable {
                     tracing::error!(
                         block = i,
                         table = %self.table_name,
-                        "scan_projected 遇到 evicted 空壳块（回提缺失）——该块行被跳过，数据不完整！"
+                        "scan_projected hit an evicted shell block (re-fetch missing) — rows of that block skipped, data incomplete!"
                     );
                     continue;
                 }
@@ -331,6 +331,103 @@ impl super::PaxTable {
         fields: &[String],
         exclude_keys: &std::collections::HashSet<i64>,
     ) -> Vec<crate::storage::pks_backend::ColumnarChunk> {
+        self.scan_columns_impl(fields, exclude_keys, &Default::default())
+    }
+
+    /// plan30：带块级剪枝提示的列直出。
+    ///
+    /// hints 只用于跳块（zone map 与区间交空 → 整块不 gather），不做任何值过滤
+    /// ——过滤权威在 DataFusion FilterExec。hint 列不在本表 / 无 zone map / 类型
+    /// 拿不准一律放行（保守多扫不算错）。热区 buffer 尾块无 zone map，恒全量。
+    pub fn scan_columns_pruned(
+        &self,
+        fields: &[String],
+        exclude_keys: &std::collections::HashSet<i64>,
+        hints: &std::collections::HashMap<String, crate::storage::pks_backend::RangeHint>,
+    ) -> Vec<crate::storage::pks_backend::ColumnarChunk> {
+        self.scan_columns_impl(fields, exclude_keys, hints)
+    }
+
+    /// plan32 W2.5：仅键扫描——空投影（count(*) 等无列聚合）不需要任何数据列。
+    ///
+    /// 剪枝（zone map × hint 交空跳块）/删除/热区覆盖过滤语义与
+    /// `scan_columns_impl` 一致（判定逐字相同），但完全不触碰列数据——
+    /// 无 gather、无共享判定、无缓冲行组装，只收集存活行键。
+    /// 返回 chunk 的 columns/field_names 恒空，行数由 keys 携带
+    /// （消费侧 PksScanExec 0 列分支只读 num_rows）。
+    pub fn scan_keys_pruned(
+        &self,
+        exclude_keys: &std::collections::HashSet<i64>,
+        hints: &std::collections::HashMap<String, crate::storage::pks_backend::RangeHint>,
+    ) -> Vec<crate::storage::pks_backend::ColumnarChunk> {
+        // 预解析 hint → 列索引（与 scan_columns_impl 同规则：列不在表 = 恒放行）
+        let pruned_hints: Vec<(usize, &crate::storage::pks_backend::RangeHint)> = hints
+            .iter()
+            .filter_map(|(name, h)| self.field_index.get(name).map(|&i| (i, h)))
+            .collect();
+
+        let mut chunks: Vec<crate::storage::pks_backend::ColumnarChunk> = Vec::new();
+        for block in &self.blocks {
+            // 块剪枝判定与 scan_columns_impl 逐字一致（AND 语义，无 zone map 恒放行）
+            if !pruned_hints.is_empty()
+                && pruned_hints.iter().any(|(col_idx, h)| {
+                    block
+                        .columns
+                        .get(*col_idx)
+                        .and_then(|c| c.zone_map.as_ref())
+                        .is_some_and(|zm| !super::utils::zone_overlaps_hint(zm, h))
+                })
+            {
+                continue;
+            }
+            let keys: Vec<i64> = (0..block.row_count)
+                .filter(|&o| {
+                    !block.deleted.get(o).copied().unwrap_or(true)
+                        && !exclude_keys.contains(&block.keys[o])
+                })
+                .map(|o| block.keys[o])
+                .collect();
+            if keys.is_empty() {
+                continue;
+            }
+            chunks.push(crate::storage::pks_backend::ColumnarChunk {
+                keys,
+                columns: Vec::new(),
+                field_names: Vec::new(),
+            });
+        }
+
+        // 行格式缓冲区尾行（少量未旋转行）：只取键，不组装投影行
+        let tail_keys = self.tail_keys_from_buffers(exclude_keys);
+        if !tail_keys.is_empty() {
+            chunks.push(crate::storage::pks_backend::ColumnarChunk {
+                keys: tail_keys,
+                columns: Vec::new(),
+                field_names: Vec::new(),
+            });
+        }
+        chunks
+    }
+
+    /// scan_keys_pruned 的缓冲区部分：buffer/buffer_compact 中未被热区覆盖的键。
+    fn tail_keys_from_buffers(
+        &self,
+        exclude_keys: &std::collections::HashSet<i64>,
+    ) -> Vec<i64> {
+        self.buffer
+            .iter()
+            .map(|(k, _)| *k)
+            .chain(self.buffer_compact.iter().map(|(k, _)| *k))
+            .filter(|k| !exclude_keys.contains(k))
+            .collect()
+    }
+
+    fn scan_columns_impl(
+        &self,
+        fields: &[String],
+        exclude_keys: &std::collections::HashSet<i64>,
+        hints: &std::collections::HashMap<String, crate::storage::pks_backend::RangeHint>,
+    ) -> Vec<crate::storage::pks_backend::ColumnarChunk> {
         use crate::storage::pks_backend::ChunkColumn;
 
         let (proj_fields, col_indices): (Vec<String>, Vec<usize>) = if fields.is_empty() {
@@ -348,10 +445,91 @@ impl super::PaxTable {
             )
         };
 
+        // 预解析 hint → 列索引（块循环外一次；列不在表 = 恒放行，不进判定集）
+        let pruned_hints: Vec<(usize, &crate::storage::pks_backend::RangeHint)> = hints
+            .iter()
+            .filter_map(|(name, h)| self.field_index.get(name).map(|&i| (i, h)))
+            .collect();
+
         let mut chunks: Vec<crate::storage::pks_backend::ColumnarChunk> = Vec::new();
 
         // 1. 已旋转列块：按列 typed 批量 gather（主收益路径——不经行组装）
-        for block in &self.blocks {
+        // plan32：热区覆盖键 → 块索引一次性映射（O(m)，块循环外；key_index 只
+        // 登记已旋转块，热区 buffer 行不入索引——映射只用于判定块干净性，语义精确）
+        let hot_blocks: std::collections::HashSet<usize> = if exclude_keys.is_empty() {
+            std::collections::HashSet::new()
+        } else {
+            exclude_keys
+                .iter()
+                .filter_map(|k| self.key_index.get(*k).map(|(bidx, _)| bidx))
+                .collect()
+        };
+
+        for (block_idx, block) in self.blocks.iter().enumerate() {
+            // plan30 块剪枝：任一 hinted 列 zone map 与区间交空 → 跳块（AND 语义，
+            // 与 FilterExec 多条件 AND 一致；无 zone map 的 hinted 列恒放行）
+            if !pruned_hints.is_empty()
+                && pruned_hints.iter().any(|(col_idx, h)| {
+                    block
+                        .columns
+                        .get(*col_idx)
+                        .and_then(|c| c.zone_map.as_ref())
+                        .is_some_and(|zm| {
+                            !super::utils::zone_overlaps_hint(
+                                zm,
+                                h,
+                            )
+                        })
+                })
+            {
+                continue;
+            }
+            // plan32 G2 干净块快路径：无删除标记 + 无热区覆盖 + 列已 finalize 时
+            // 跳过逐行 live-index gather，整块列 buffer 以 Arc 共享直出（列零拷贝；
+            // nulls 位图同享，null 语义由消费侧 validity 承载，plan32 审查修订）。
+            // null 不影响共享；脏块（有删除/热区覆盖/未 finalize 列）照旧 gather。
+            // data.len()==row_count 守卫：gather 对短列有 .get(o).unwrap_or 兜底，
+            // 共享无兜底——长度不齐的罕见块必须回退 gather 保逐值等价。
+            let block_clean = !hot_blocks.contains(&block_idx)
+                && !block.deleted.iter().any(|&d| d)
+                && block.columns.iter().all(|c| {
+                    c.pending.is_empty()
+                        && c.data.len() == block.row_count
+                        && c.null_bitmap.len() == block.row_count
+                });
+            if block_clean && !block.columns.is_empty() && block.row_count > 0 {
+                let keys = block.keys.clone();
+                let mut columns: Vec<ChunkColumn> = Vec::with_capacity(col_indices.len());
+                let all_rows: Vec<usize> = (0..block.row_count).collect();
+                for &col_idx in &col_indices {
+                    if col_idx >= block.columns.len() {
+                        // 投影列不在本块：全 Null（语义与 gather 路径一致）
+                        columns.push(ChunkColumn::Compact(vec![
+                            CompactValue::Null;
+                            block.row_count
+                        ]));
+                        continue;
+                    }
+                    let cb = &block.columns[col_idx];
+                    match shared_chunk_column(cb) {
+                        Some(col) => columns.push(col),
+                        // backing 不在共享集（窄整数/I4/Json/Uuid/…）：该列回退
+                        // 逐行 gather（live = 全行恒等序列），块内其余列仍共享
+                        None => columns.push(gather_typed_column(
+                            cb,
+                            &all_rows,
+                            &self.field_types,
+                            col_idx,
+                        )),
+                    }
+                }
+                chunks.push(crate::storage::pks_backend::ColumnarChunk {
+                    keys,
+                    columns,
+                    field_names: proj_fields.clone(),
+                });
+                continue;
+            }
             let live: Vec<usize> = (0..block.row_count)
                 .filter(|&o| {
                     !block.deleted.get(o).copied().unwrap_or(true)
@@ -446,6 +624,80 @@ impl super::PaxTable {
         }
         tail_rows
     }
+}
+
+/// plan32 G2：干净块的列 buffer → Shared ChunkColumn（Arc 共享，零 gather）。
+///
+/// 只覆盖 Arrow 同构的 backing（I64/I32/U64/F64/Bool/Str/Decimal128/Date/Time/
+/// Timestamp）；窄整数（I8/I16/U8/U16/F32/I4）与罕见 backing（Json/Uuid/IPv/
+/// Point/Rect/Bytes）返回 None，由调用方逐行 gather 回退（值映射与 gather 路径
+/// 逐一相同：窄整数 widen、Bytes hex——回退语义零偏差）。
+/// nulls 共享块级 null_bitmap 的 Arc 化拷贝（O(n) bool 拷贝，远小于逐值 gather）。
+fn shared_chunk_column(
+    col_block: &crate::storage::columnar_store::ColumnBlock,
+) -> Option<crate::storage::pks_backend::ChunkColumn> {
+    use crate::storage::columnar_store::types::TypedColumn as TC;
+    use crate::storage::pks_backend::ChunkColumn;
+    use std::sync::Arc;
+
+    // pending 非空（未 finalize / update 过的列）不能共享——调用方已保证，双保险
+    if !col_block.pending.is_empty() {
+        return None;
+    }
+    let nulls = Arc::new(col_block.null_bitmap.clone());
+    Some(match &col_block.data {
+        TC::I64(v) | TC::Time(v) | TC::Timestamp(v) => ChunkColumn::SharedI64 {
+            values: Arc::clone(v),
+            nulls,
+        },
+        TC::I32(v) => ChunkColumn::SharedI64 {
+            values: Arc::new(v.iter().map(|&x| x as i64).collect()),
+            nulls,
+        },
+        TC::Date(v) => ChunkColumn::SharedI64 {
+            values: Arc::new(v.iter().map(|&x| x as i64).collect()),
+            nulls,
+        },
+        TC::U64(_) => {
+            // U64 走 gather 产出 ChunkColumn::U64（CompactValue::U64 语义：超大值
+            // 在 Arrow 侧转 null）。共享为 I64 会把超大 u64 变负数 i64——语义漂移，
+            // 且 U64 列仅 schemaless 路径产出（罕见），回退 gather 保精确对拍。
+            return None;
+        }
+        TC::F64(v) => ChunkColumn::SharedF64 {
+            values: Arc::clone(v),
+            nulls,
+        },
+        TC::Bool(v) => ChunkColumn::SharedBool {
+            values: Arc::clone(v),
+            nulls,
+        },
+        TC::Str(v) => ChunkColumn::SharedVarStr {
+            buf: Arc::clone(v),
+            nulls,
+        },
+        TC::Decimal128(v, scale) => ChunkColumn::SharedDecimal128 {
+            values: Arc::clone(v),
+            scale: *scale,
+            nulls,
+        },
+        // 窄整数/罕见 backing：回退 gather（映射语义与 gather_typed_column 相同）
+        TC::I4(_)
+        | TC::I8(_)
+        | TC::I16(_)
+        | TC::U8(_)
+        | TC::U16(_)
+        | TC::U32(_)
+        | TC::F32(_)
+        | TC::Bytes(_)
+        | TC::Json(_)
+        | TC::Uuid(_)
+        | TC::IPv4(_)
+        | TC::IPv6(_)
+        | TC::MacAddr(_)
+        | TC::Point(_)
+        | TC::Rect(_) => return None,
+    })
 }
 
 /// 单列 typed 批量 gather：按 live 行偏移整列收集，每列一次 match 分派。

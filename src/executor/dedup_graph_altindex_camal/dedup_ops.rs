@@ -21,7 +21,7 @@ impl DsqpExecutor {
             .or_else(|| req.data.get("content").and_then(|v| v.as_str()))
             .or_else(|| req.data.get("text").and_then(|v| v.as_str()))
             .ok_or_else(|| {
-                PksError::ValidationError("dedup_check 需要 query_text 或 data.content".into())
+                PksError::ValidationError("dedup_check requires query_text or data.content".into())
             })?;
 
         let threshold = req.dedup_threshold.unwrap_or(0.8);
@@ -33,7 +33,7 @@ impl DsqpExecutor {
         let mut indexes = self
             .dedup_indexes()
             .write()
-            .map_err(|e| PksError::Internal(format!("获取去重索引锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire dedup-index lock: {}", e)))?;
         let index = indexes
             .entry(req.table.clone())
             .or_insert_with(|| TextDedupIndex::new(config));
@@ -63,7 +63,7 @@ impl DsqpExecutor {
             .as_deref()
             .or_else(|| req.data.get("content").and_then(|v| v.as_str()))
             .ok_or_else(|| {
-                PksError::ValidationError("dedup_find 需要 query_text 或 data.content".into())
+                PksError::ValidationError("dedup_find requires query_text or data.content".into())
             })?;
 
         let threshold = req.dedup_threshold.unwrap_or(0.7);
@@ -72,7 +72,7 @@ impl DsqpExecutor {
         let indexes = self
             .dedup_indexes()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取去重索引锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire dedup-index lock: {}", e)))?;
         if let Some(index) = indexes.get(&req.table) {
             let results = index.find_near_duplicates(text, threshold, top_k);
             let result = dedup::build_dedup_find_response(&req.table, &results);

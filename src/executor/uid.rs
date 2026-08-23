@@ -129,7 +129,7 @@ pub fn backfill_uids(
             Ok(Some(r)) => r,
             Ok(None) => continue, // 行已删，跳过
             Err(e) => {
-                tracing::warn!(table = %table, key, error = %e, "uid回填: 读行失败，跳过");
+                tracing::warn!(table = %table, key, error = %e, "uid backfill: failed to read row, skipped");
                 continue;
             }
         };
@@ -149,7 +149,7 @@ pub fn backfill_uids(
         let mut patch = std::collections::HashMap::new();
         patch.insert(UID_FIELD.to_string(), serde_json::json!(uid));
         if let Err(e) = storage.update_with_txn(&table, key, patch, None) {
-            tracing::warn!(table = %table, key, error = %e, "uid回填: update 失败");
+            tracing::warn!(table = %table, key, error = %e, "uid backfill: update failed");
         }
     }
 }

@@ -134,7 +134,7 @@ pub fn extract_binary_op_filter(
         BinaryOperator::Gt => "$gt",
         BinaryOperator::LtEq => "$lte",
         BinaryOperator::GtEq => "$gte",
-        _ => return Err(format!("暂不支持运算符: {:?}", op)),
+        _ => return Err(format!("operator not yet supported: {:?}", op)),
     };
 
     let value = extract_expr_value(right)?

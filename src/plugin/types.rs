@@ -39,12 +39,12 @@ impl std::fmt::Display for RegistryError {
         match self {
             Self::NameConflict(name, old, new) => write!(
                 f,
-                "插件名称冲突: '{}'(已有 v{}.{}.{}，尝试注册 v{}.{}.{})",
+                "plugin name conflict: '{}' (existing v{}.{}.{}, trying to register v{}.{}.{})",
                 name, old.0, old.1, old.2, new.0, new.1, new.2
             ),
-            Self::NotFound(name) => write!(f, "插件未找到: '{}'", name),
-            Self::InvalidName(name) => write!(f, "无效的插件名称: '{}'", name),
-            Self::LockPoisoned(ctx) => write!(f, "插件注册表锁中毒: {}", ctx),
+            Self::NotFound(name) => write!(f, "plugin not found: '{}'", name),
+            Self::InvalidName(name) => write!(f, "invalid plugin name: '{}'", name),
+            Self::LockPoisoned(ctx) => write!(f, "plugin registry lock poisoned: {}", ctx),
         }
     }
 }

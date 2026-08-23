@@ -36,7 +36,7 @@ use super::pattern::{
 pub fn parse_cypher(input: &str) -> Result<GraphPattern, String> {
     let normalized = input.trim();
     if normalized.is_empty() {
-        return Err("空查询".to_string());
+        return Err("empty query".to_string());
     }
 
     let mut parser = CypherParser::new(normalized);
@@ -100,7 +100,7 @@ impl<'a> CypherParser<'a> {
             Ok(())
         } else {
             Err(format!(
-                "期望关键字 '{}'，但找到 '{}'",
+                "expected keyword '{}', found '{}'",
                 keyword,
                 &self.remaining()[..self.remaining().chars().take(20).collect::<String>().len()]
             ))
@@ -322,21 +322,21 @@ impl<'a> CypherParser<'a> {
             } else {
                 lo_str
                     .parse()
-                    .map_err(|_| format!("无效范围下界: {}", lo_str))?
+                    .map_err(|_| format!("invalid range lower bound: {}", lo_str))?
             };
             let hi: usize = if hi_str.is_empty() {
                 lo + 5 // 默认 5 跳上限
             } else {
                 hi_str
                     .parse()
-                    .map_err(|_| format!("无效范围上界: {}", hi_str))?
+                    .map_err(|_| format!("invalid range upper bound: {}", hi_str))?
             };
             Ok((lo, hi))
         } else {
             // 固定值 *3 = 正好 3 跳
             let n: usize = range_str
                 .parse()
-                .map_err(|_| format!("无效范围: {}", range_str))?;
+                .map_err(|_| format!("invalid range: {}", range_str))?;
             Ok((n, n))
         }
     }
@@ -367,7 +367,7 @@ impl<'a> CypherParser<'a> {
                 self.advance();
                 break;
             } else {
-                return Err("属性解析错误，期望 ',' 或 '}'".to_string());
+                return Err("property parse error, expected ',' or '}'".to_string());
             }
         }
 
@@ -389,7 +389,7 @@ impl<'a> CypherParser<'a> {
                     Ok(PropValue::Bool(false))
                 } else {
                     Err(format!(
-                        "无法解析值: '{}'",
+                        "cannot parse value: '{}'",
                         self.remaining().chars().take(10).collect::<String>()
                     ))
                 }
@@ -409,7 +409,7 @@ impl<'a> CypherParser<'a> {
             }
             self.advance();
         }
-        Err("未闭合的字符串".to_string())
+        Err("unterminated string".to_string())
     }
 
     /// 解析数字字面量（整数或浮点）。调用方已确认首字符为数字或 '-'。
@@ -423,12 +423,12 @@ impl<'a> CypherParser<'a> {
         if has_dot {
             let f: f64 = num_str
                 .parse()
-                .map_err(|_| format!("无效浮点数: {}", num_str))?;
+                .map_err(|_| format!("invalid float: {}", num_str))?;
             Ok(PropValue::Float(f))
         } else {
             let i: i64 = num_str
                 .parse()
-                .map_err(|_| format!("无效整数: {}", num_str))?;
+                .map_err(|_| format!("invalid integer: {}", num_str))?;
             Ok(PropValue::Int(i))
         }
     }
@@ -505,7 +505,7 @@ impl<'a> CypherParser<'a> {
         self.skip_ws();
         let var = self.parse_identifier();
         if var.is_empty() {
-            return Err("WHERE 表达式缺少节点变量名".to_string());
+            return Err("WHERE expression missing the node variable name".to_string());
         }
         self.skip_ws();
         self.expect_char('.')?;
@@ -532,7 +532,7 @@ impl<'a> CypherParser<'a> {
                     self.advance();
                     break;
                 } else {
-                    return Err("IN 列表解析错误，期望 ',' 或 ')'".to_string());
+                    return Err("IN-list parse error, expected ',' or ')'".to_string());
                 }
             }
             return Ok(FilterExpr::In {
@@ -555,7 +555,7 @@ impl<'a> CypherParser<'a> {
                         pattern: s,
                     });
                 }
-                _ => return Err("LIKE 模式必须是字符串".to_string()),
+                _ => return Err("LIKE pattern must be a string".to_string()),
             }
         }
 
@@ -590,7 +590,7 @@ impl<'a> CypherParser<'a> {
             }
             _ => {
                 return Err(format!(
-                    "WHERE 不支持的运算符（支持 = != > < >= <= IN LIKE）：找到 '{}'",
+                    "WHERE unsupported operator (supported: = != > < >= <= IN LIKE): found '{}'",
                     self.peek().unwrap_or(' ')
                 ));
             }
@@ -639,7 +639,7 @@ impl<'a> CypherParser<'a> {
             Ok(())
         } else {
             Err(format!(
-                "期望 '{}'，但找到 '{}'",
+                "expected '{}', found '{}'",
                 expected,
                 self.peek().unwrap_or(' ')
             ))
@@ -650,7 +650,7 @@ impl<'a> CypherParser<'a> {
 /// 格式化匹配结果为字符串表格（调试用）
 pub fn format_results(results: &[MatchResult], returns: &[String]) -> String {
     if results.is_empty() {
-        return "(无结果)".to_string();
+        return "(no results)".to_string();
     }
 
     let mut output = String::new();

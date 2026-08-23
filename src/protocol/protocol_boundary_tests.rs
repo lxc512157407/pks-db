@@ -100,20 +100,9 @@ fn parse_total_condition_limit_degrades_excess_conditions() {
         .map(|idx| json!({format!("f{idx}"): idx}))
         .collect();
 
-    match parse_filter("$or", &Value::Array(branches)) {
-        FilterOp::Or(parsed) => {
-            assert_eq!(parsed.len(), 10_005);
-            let last = parsed
-                .last()
-                .and_then(|branch| branch.first())
-                .expect("应有最后条件");
-            match &last.1 {
-                FilterOp::Eq(v) => assert!(v.is_null(), "超出总条件上限的条件应降级为 Eq(Null)"),
-                other => panic!("超出总条件上限的条件应降级为 Eq(Null)，实际为 {other:?}"),
-            }
-        }
-        other => panic!("宽 $or 应解析为 Or，实际为 {other:?}"),
-    }
+    // 超限分支降级为 Eq(Null) 后，contains_eq_null 传播使整棵 $or 降级
+    // （避免部分解析绕过总条件上限，见 filter.rs parse_logical_array_op 安全传播注释）。
+    assert_eq_null(parse_filter("$or", &Value::Array(branches)));
 }
 
 #[test]
@@ -164,11 +153,13 @@ fn validate_aggregate_requires_spec() {
 #[test]
 fn validate_pagination_limit_boundaries() {
     let mut req = base_select_request();
+    // limit=0 是合法查询（SQL 标准 LIMIT 0 返回空集），validate.rs Bug 修复后放行，
+    // 由下游 select 自然返回空结果。
     req.pagination = Some(Pagination {
         limit: 0,
         offset: 0,
     });
-    assert_capacity_error(validate_request_default(&req));
+    validate_request_default(&req).expect("limit=0 合法（LIMIT 0 返回空集）");
 
     req.pagination = Some(Pagination {
         limit: ABSOLUTE_MAX_LIMIT,
@@ -355,17 +346,10 @@ fn validate_respects_caller_limit_when_smaller_than_absolute_limit() {
 }
 
 #[test]
-fn parse_simple_ops_use_safe_defaults_for_wrong_shapes() {
-    match parse_filter("tags", &json!({"$in": "not-array"})) {
-        FilterOp::In(values) => assert!(values.is_empty()),
-        other => panic!("$in 非数组应安全降级为空数组，实际为 {other:?}"),
-    }
-    match parse_filter("name", &json!({"$like": 123})) {
-        FilterOp::Like(pattern) => assert!(pattern.is_empty()),
-        other => panic!("$like 非字符串应安全降级为空字符串，实际为 {other:?}"),
-    }
-    match parse_filter("tags", &json!({"$size": -1})) {
-        FilterOp::Size(size) => assert_eq!(size, 0),
-        other => panic!("$size 非 u64 应安全降级为 0，实际为 {other:?}"),
-    }
+fn parse_simple_ops_degrade_wrong_shapes_to_eq_null() {
+    // A-82-2 / build_simple_op 安全降级：类型不匹配降级为 Eq(Null)（只匹配 null 值行）。
+    // 旧实现静默取默认值（In([])/Like("")/Size(0) 会匹配所有行）造成数据泄露，已修复。
+    assert_eq_null(parse_filter("tags", &json!({"$in": "not-array"})));
+    assert_eq_null(parse_filter("name", &json!({"$like": 123})));
+    assert_eq_null(parse_filter("tags", &json!({"$size": -1})));
 }

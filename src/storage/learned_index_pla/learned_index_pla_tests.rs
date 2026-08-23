@@ -45,8 +45,9 @@ fn pla_train_builds_segments_and_predicts_trained_key() {
 
     idx.train(&[1.0, 2.0, 3.0, 4.0], &[0, 10, 20, 30]);
 
-    // 4 点 → 2 段（每段覆盖相邻 2 点）
-    assert_eq!(idx.segment_count(), 2);
+    // 4 点完美线性（pos = 10×key − 10，逐点误差 0）在 max_error=8 下贪心合并为
+    // 1 段（原注释"每段覆盖相邻 2 点"的假设不成立：误差界足以吞下全部线性点）
+    assert_eq!(idx.segment_count(), 1);
     assert_eq!(idx.trained_samples(), 4);
     // 训练键 2.0 的预测应贴近真实位置 10（且在误差界内）
     let (pos, err) = idx.predict(2.0);

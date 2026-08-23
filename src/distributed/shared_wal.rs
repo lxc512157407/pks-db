@@ -241,7 +241,7 @@ impl SharedWal for LocalSharedWal {
             .hook
             .on_batch_flushed(&wal_entries, ack)
             .map(|_| ())
-            .map_err(|e| crate::error::PksError::Internal(format!("Raft 复制失败: {}", e)));
+            .map_err(|e| crate::error::PksError::Internal(format!("Raft replication failed: {}", e)));
 
         // 【统一钩子体系】⑤ 攒批后 → after_batch（批量已发出、完成前的观测终点）。
         Self::run_hook_on_first(&self.hook_registry, &wal_entries, |reg, hctx| {
@@ -267,7 +267,7 @@ impl SharedWal for LocalSharedWal {
         reader
             .filter(|r| r.as_ref().map(|e| e.lsn.0 >= start_lsn).unwrap_or(true))
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| crate::error::PksError::Internal(format!("WAL 读取失败: {}", e)))
+            .map_err(|e| crate::error::PksError::Internal(format!("WAL read failed: {}", e)))
     }
 
     fn read_last(&self, n: usize) -> PksResult<Vec<WalEntry>> {

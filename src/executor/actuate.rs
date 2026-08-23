@@ -46,19 +46,19 @@ impl DsqpExecutor {
     /// 防止 `target` 携带 shell 元字符（`;` `|` `&` ``` ` ``` `$`）或路径遍历（`..`）。
     fn validate_actuate_target(target: &str) -> PksResult<()> {
         if target.is_empty() {
-            return Err(PksError::ValidationError("actuate target 不能为空".into()));
+            return Err(PksError::ValidationError("actuate target must not be empty".into()));
         }
         // B73: 拒绝 shell 注入字符和路径遍历
         const FORBIDDEN_CHARS: &[char] = &[';', '|', '&', '$', '`', '\n', '\r', '\0'];
         if target.chars().any(|c| FORBIDDEN_CHARS.contains(&c)) {
             return Err(PksError::ValidationError(format!(
-                "actuate target 包含非法字符（禁止 ; | & $ ` 换行等 shell 元字符）: {:?}",
+                "actuate target contains illegal characters (shell metacharacters ; | & $ ` newline etc. are forbidden): {:?}",
                 target
             )));
         }
         if target.contains("..") {
             return Err(PksError::ValidationError(format!(
-                "actuate target 包含路径遍历序列 '..': {:?}",
+                "actuate target contains path traversal sequence '..': {:?}",
                 target
             )));
         }
@@ -77,7 +77,7 @@ impl DsqpExecutor {
             .data
             .get("target")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| PksError::ValidationError("Actuate 需要 target 字段".into()))?;
+            .ok_or_else(|| PksError::ValidationError("Actuate requires the target field".into()))?;
 
         // B72: 入口统一鉴权 — 所有 actuate 类型都必须通过 target 安全校验
         Self::validate_actuate_target(target)?;
@@ -112,7 +112,7 @@ impl DsqpExecutor {
     /// 执行内部触发器 — 查找已注册触发器并标记触发（写入 trigger_log 表）
     fn execute_trigger(&self, name: &str, payload: &Value) -> PksResult<Value> {
         if name.is_empty() {
-            return Err(PksError::ValidationError("触发器名称不能为空".into()));
+            return Err(PksError::ValidationError("trigger name must not be empty".into()));
         }
 
         let mut filter = HashMap::new();
@@ -140,7 +140,7 @@ impl DsqpExecutor {
             trigger = %name,
             key = key,
             registered = !registered.is_empty(),
-            "触发器已触发并持久化到 trigger_log 表"
+            "trigger fired and persisted to trigger_log table"
         );
 
         Ok(json!({
@@ -157,7 +157,7 @@ impl DsqpExecutor {
         let valid = ["email", "sms", "push", "slack"];
         if !valid.contains(&channel) {
             return Err(PksError::ValidationError(format!(
-                "不支持的通知渠道: {}",
+                "unsupported notification channel: {}",
                 channel
             )));
         }
@@ -182,7 +182,7 @@ impl DsqpExecutor {
         tracing::info!(
             channel = %channel,
             key = key,
-            "通知已持久化到 notification_log 表（待外部消费者投递）"
+            "notification persisted to notification_log table (pending delivery by external consumer)"
         );
 
         Ok(json!({
@@ -196,7 +196,7 @@ impl DsqpExecutor {
     /// 执行自定义脚本 — 通过 SandboxRegistry 权限检查后写入 script_log 表
     fn execute_script(&self, name: &str, params: &Value) -> PksResult<Value> {
         if name.is_empty() {
-            return Err(PksError::ValidationError("脚本名称不能为空".into()));
+            return Err(PksError::ValidationError("script name must not be empty".into()));
         }
         // B73: 严格白名单模式 — 只允许 [a-zA-Z0-9_-] 字符，防止命令注入
         // 原来的 dangerous 黑名单（rm/del/format/shutdown）可被改名绕过，
@@ -206,7 +206,7 @@ impl DsqpExecutor {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
         {
             return Err(PksError::ValidationError(format!(
-                "脚本名称包含非法字符（仅允许字母、数字、下划线、连字符）: {:?}",
+                "script name contains illegal characters (only letters, digits, underscore and hyphen are allowed): {:?}",
                 name
             )));
         }
@@ -215,7 +215,7 @@ impl DsqpExecutor {
         let name_lower = name.to_lowercase();
         if dangerous.contains(&name_lower.as_str()) {
             return Err(PksError::ValidationError(format!(
-                "禁止执行危险脚本: {}",
+                "execution of dangerous script is forbidden: {}",
                 name
             )));
         }
@@ -223,7 +223,7 @@ impl DsqpExecutor {
         let mut sandbox = match self.sandbox.lock() {
             Ok(sandbox) => sandbox,
             Err(poisoned) => {
-                tracing::error!("SANDBOX 锁中毒，恢复并继续 actuate_script 权限检查");
+                tracing::error!("SANDBOX lock poisoned; recovering and continuing actuate_script permission check");
                 poisoned.into_inner()
             }
         };
@@ -239,7 +239,7 @@ impl DsqpExecutor {
             }
             if !allowed {
                 return Err(PksError::PermissionDenied(format!(
-                    "沙箱拒绝执行脚本: {}（无任何策略授权 actuate_script 操作）",
+                    "sandbox refused to execute script: {} (no policy authorizes the actuate_script operation)",
                     name
                 )));
             }
@@ -261,7 +261,7 @@ impl DsqpExecutor {
         tracing::info!(
             script = %name,
             key = key,
-            "脚本执行已通过沙箱校验并持久化到 script_log 表"
+            "script execution passed sandbox validation and was persisted to script_log table"
         );
 
         Ok(json!({

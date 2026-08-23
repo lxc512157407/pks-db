@@ -160,7 +160,7 @@ pub fn save_auto_id_to_file(
     let json = serde_json::to_string_pretty(&map).map_err(|e| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            format!("序列化 auto_id 失败: {}", e),
+            format!("failed to serialize auto_id: {}", e),
         )
     })?;
     crate::storage::io_util::pks_atomic_write(&path, json.as_bytes())

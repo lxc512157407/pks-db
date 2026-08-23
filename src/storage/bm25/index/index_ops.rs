@@ -31,7 +31,7 @@ impl TextPostingIndex {
                 doc_id,
                 len = text.len(),
                 cut,
-                "文本超过索引上限，截断后索引"
+                "text exceeds the index limit; indexed after truncation"
             );
             &text[..cut]
         } else {

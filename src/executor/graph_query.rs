@@ -33,14 +33,14 @@ impl DsqpExecutor {
         let cypher = req
             .query_text
             .as_deref()
-            .ok_or_else(|| PksError::ValidationError("GraphMatch 需要 query_text 参数".into()))?;
+            .ok_or_else(|| PksError::ValidationError("GraphMatch requires the query_text parameter".into()))?;
 
         let pattern = parse_cypher(cypher).map_err(PksError::ValidationError)?;
 
         let graphs = self
             .kg_graphs()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取知识图谱失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to get knowledge graph: {}", e)))?;
 
         let graph = match graphs.get(&req.table) {
             Some(g) => g,
@@ -51,7 +51,7 @@ impl DsqpExecutor {
                     total: Some(0),
                     operation: "graph_match".into(),
                     table: req.table.clone(),
-                    error: Some(format!("知识图谱 '{}' 不存在", req.table)),
+                    error: Some(format!("knowledge graph '{}' not found", req.table)),
                     error_code: Some(DsqpErrorCode::TableNotFound),
                     ..Default::default()
                 });
@@ -103,14 +103,14 @@ impl DsqpExecutor {
         let node = req
             .node
             .as_deref()
-            .ok_or_else(|| PksError::ValidationError("GraphKhop 需要 node 参数".into()))?;
+            .ok_or_else(|| PksError::ValidationError("GraphKhop requires the node parameter".into()))?;
 
         let k = req.max_depth.unwrap_or(1);
 
         let graphs = self
             .kg_graphs()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取知识图谱失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to get knowledge graph: {}", e)))?;
 
         let graph = match graphs.get(&req.table) {
             Some(g) => g,
@@ -121,7 +121,7 @@ impl DsqpExecutor {
                     total: Some(0),
                     operation: "graph_khop".into(),
                     table: req.table.clone(),
-                    error: Some(format!("知识图谱 '{}' 不存在", req.table)),
+                    error: Some(format!("knowledge graph '{}' not found", req.table)),
                     error_code: Some(DsqpErrorCode::TableNotFound),
                     ..Default::default()
                 });
@@ -139,7 +139,7 @@ impl DsqpExecutor {
                     total: Some(0),
                     operation: "graph_khop".into(),
                     table: req.table.clone(),
-                    error: Some(format!("节点 '{}' 不存在", node)),
+                    error: Some(format!("node '{}' not found", node)),
                     error_code: None,
                     ..Default::default()
                 });
@@ -187,17 +187,17 @@ impl DsqpExecutor {
         let src = req
             .src
             .as_deref()
-            .ok_or_else(|| PksError::ValidationError("GraphShortestPath 需要 src 参数".into()))?;
+            .ok_or_else(|| PksError::ValidationError("GraphShortestPath requires the src parameter".into()))?;
 
         let dst = req
             .dst
             .as_deref()
-            .ok_or_else(|| PksError::ValidationError("GraphShortestPath 需要 dst 参数".into()))?;
+            .ok_or_else(|| PksError::ValidationError("GraphShortestPath requires the dst parameter".into()))?;
 
         let graphs = self
             .kg_graphs()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取知识图谱失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to get knowledge graph: {}", e)))?;
 
         let graph = match graphs.get(&req.table) {
             Some(g) => g,
@@ -208,7 +208,7 @@ impl DsqpExecutor {
                     total: Some(0),
                     operation: "graph_shortest_path".into(),
                     table: req.table.clone(),
-                    error: Some(format!("知识图谱 '{}' 不存在", req.table)),
+                    error: Some(format!("knowledge graph '{}' not found", req.table)),
                     error_code: Some(DsqpErrorCode::TableNotFound),
                     ..Default::default()
                 });
@@ -226,7 +226,7 @@ impl DsqpExecutor {
                     total: Some(0),
                     operation: "graph_shortest_path".into(),
                     table: req.table.clone(),
-                    error: Some(format!("源节点 '{}' 不存在", src)),
+                    error: Some(format!("source node '{}' not found", src)),
                     error_code: None,
                     ..Default::default()
                 });
@@ -242,7 +242,7 @@ impl DsqpExecutor {
                     total: Some(0),
                     operation: "graph_shortest_path".into(),
                     table: req.table.clone(),
-                    error: Some(format!("目标节点 '{}' 不存在", dst)),
+                    error: Some(format!("target node '{}' not found", dst)),
                     error_code: None,
                     ..Default::default()
                 });
@@ -280,7 +280,7 @@ impl DsqpExecutor {
                 total: Some(0),
                 operation: "graph_shortest_path".into(),
                 table: req.table.clone(),
-                error: Some(format!("{} → {} 不可达", src, dst)),
+                error: Some(format!("{} → {} unreachable", src, dst)),
                 error_code: None,
                 ..Default::default()
             }),
@@ -303,7 +303,7 @@ impl DsqpExecutor {
         let graphs = self
             .kg_graphs()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取知识图谱失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to get knowledge graph: {}", e)))?;
 
         let graph = match graphs.get(&req.table) {
             Some(g) => g,
@@ -314,7 +314,7 @@ impl DsqpExecutor {
                     total: Some(0),
                     operation: "graph_pagerank".into(),
                     table: req.table.clone(),
-                    error: Some(format!("知识图谱 '{}' 不存在", req.table)),
+                    error: Some(format!("knowledge graph '{}' not found", req.table)),
                     error_code: Some(DsqpErrorCode::TableNotFound),
                     ..Default::default()
                 });

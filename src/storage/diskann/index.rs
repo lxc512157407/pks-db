@@ -215,7 +215,7 @@ impl DiskAnnIndex {
             // into_inner 取回底层 File handle（已 flush），用于 sync_all
             writer
                 .into_inner()
-                .map_err(|e| io::Error::other(format!("BufWriter into_inner 失败: {e}")))?
+                .map_err(|e| io::Error::other(format!("BufWriter into_inner failed: {e}")))?
         };
         // 2. fsync 索引内容到磁盘（flush 仅清空 BufWriter 到 File，sync_all 才落盘）
         file.sync_all()?;

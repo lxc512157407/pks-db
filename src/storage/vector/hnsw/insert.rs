@@ -22,7 +22,7 @@ impl HnswIndex {
                 id = ?id,
                 got = vector.len(),
                 expected = self.config.dim,
-                "HNSW insert 被拒：维度不匹配"
+                "HNSW insert rejected: dimension mismatch"
             );
             return;
         }
@@ -30,7 +30,7 @@ impl HnswIndex {
         // NaN/Inf 毒化召回率，见该处注释。
         if vector.iter().any(|x| !x.is_finite()) {
             // 🟠-18.60: NaN/Inf 不再静默丢弃——记 warn 让运维可感知
-            tracing::warn!(id = ?id, "HNSW insert 被拒：向量含 NaN/Inf");
+            tracing::warn!(id = ?id, "HNSW insert rejected: vector contains NaN/Inf");
             return;
         }
 
@@ -249,7 +249,7 @@ impl HnswIndex {
                 node_id = nid,
                 num_layers = compressed.num_layers(),
                 layer0_len = compressed.layer_len(0),
-                "节点邻居压缩完成"
+                "node neighbor compression completed"
             );
             total_saved += compressed
                 .original_size()

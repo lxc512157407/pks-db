@@ -8,13 +8,12 @@
 //! - 后端可选择性覆盖 JSON 接口以优化特定场景
 //!
 //! 模块结构：
-//! - types：SmallStr, CompactValue, Row 类型定义
-//! - compact_value_impl：CompactValue trait 实现
+//! - types：SmallStr/CompactValue/Row（Plan34 已下沉 pks_common::value，此处 re-export）
+//! - decimal：定点数工具（Plan34 已下沉 pks_common::decimal，此处 re-export）
 //! - serialize：序列化/反序列化函数
 //! - transaction：事务类型定义
 //! - utils：工具函数
 
-pub mod compact_value_impl;
 pub mod decimal;
 pub mod serialize;
 pub mod timestamp;
@@ -40,6 +39,43 @@ pub struct SealedRegionMeta {
     pub region_id: u32,
     /// 字段 → (min, max) ZoneMap
     pub field_ranges: std::collections::HashMap<String, (Option<f64>, Option<f64>)>,
+}
+
+/// 剪枝提示的区间端点（plan30）。
+///
+/// 数值族（I64/U64/F64/Date/Timestamp/Decimal）为数值序；字符串为 UTF-8 字典序
+/// （`YYYY-MM-DD` 等定长格式字典序 = 时间序，可安全剪枝）。端点 None = 该侧无界。
+#[derive(Debug, Clone, PartialEq)]
+pub enum RangeBound {
+    /// 含端点（>= low / <= high）
+    Inclusive(NumericOrStr),
+    /// 不含端点（> low / < high）
+    Exclusive(NumericOrStr),
+}
+
+/// `RangeBound` 承载的单值：数值族或字符串（字典序）。
+#[derive(Debug, Clone, PartialEq)]
+pub enum NumericOrStr {
+    I64(i64),
+    U64(u64),
+    F64(f64),
+    /// Decimal 裸 i128 unscaled + scale（跨 scale 由剪枝侧 rescale 归一，禁走 f64）
+    Decimal128(i128, u8),
+    Str(String),
+}
+
+/// 块级剪枝提示（plan30）：列 → 值域区间。
+///
+/// 语义：块内该列的值域与区间**求交，交空可安全跳块**；实现拿不准（类型不匹配/
+/// zone map 缺失/更新后未重算）必须放行整块——**允许保守多扫，漏扫才是错**。
+/// 过滤权威始终在 DataFusion FilterExec（provider 侧 `supports_filters_pushdown`
+/// 维持 Unsupported），本提示只减少数据搬运。
+#[derive(Debug, Clone, Default)]
+pub struct RangeHint {
+    /// 下界（None = 无下界）
+    pub low: Option<RangeBound>,
+    /// 上界（None = 无上界）
+    pub high: Option<RangeBound>,
 }
 
 /// 列块的单列载体——同构 typed 向量，消除逐值 `CompactValue` 枚举分派。
@@ -74,6 +110,36 @@ pub enum ChunkColumn {
     },
     /// 逐值回退（Json/Uuid/IPv/Point/Rect backing、行存尾块、待 finalize 块）
     Compact(Vec<CompactValue>),
+    /// plan32 G0：干净块零拷贝共享——values/nulls 直接 Arc 引用 PaxBlock 列
+    /// buffer（存储层不依赖 Arrow；适配层负责 Arc→Arrow 包装）。语义与同名
+    /// owned 变体逐一相同（nulls[i]==true = NULL）；产生条件：块无删除标记且
+    /// 无热区覆盖（`PaxTable::scan_columns_impl` 快路径）。gather 降级为回退
+    /// 路径而非删除——脏块/热区尾块照旧走 owned 变体。
+    SharedI64 {
+        values: std::sync::Arc<Vec<i64>>,
+        nulls: std::sync::Arc<Vec<bool>>,
+    },
+    /// 同 `SharedI64`（F64 列）
+    SharedF64 {
+        values: std::sync::Arc<Vec<f64>>,
+        nulls: std::sync::Arc<Vec<bool>>,
+    },
+    /// 同 `SharedI64`（Bool 列）
+    SharedBool {
+        values: std::sync::Arc<Vec<bool>>,
+        nulls: std::sync::Arc<Vec<bool>>,
+    },
+    /// 同 `SharedI64`（Str 列：共享 Arrow 布局的 VarLenBuffer）
+    SharedVarStr {
+        buf: std::sync::Arc<crate::storage::columnar_store::types::VarLenBuffer>,
+        nulls: std::sync::Arc<Vec<bool>>,
+    },
+    /// 同 `SharedI64`（Decimal 列：unscaled i128 + scale）
+    SharedDecimal128 {
+        values: std::sync::Arc<Vec<i128>>,
+        scale: u8,
+        nulls: std::sync::Arc<Vec<bool>>,
+    },
 }
 
 impl ChunkColumn {
@@ -87,6 +153,11 @@ impl ChunkColumn {
             ChunkColumn::VarStr { offsets, .. } => offsets.len().saturating_sub(1),
             ChunkColumn::Decimal128 { values, .. } => values.len(),
             ChunkColumn::Compact(v) => v.len(),
+            ChunkColumn::SharedI64 { values, .. } => values.len(),
+            ChunkColumn::SharedF64 { values, .. } => values.len(),
+            ChunkColumn::SharedBool { values, .. } => values.len(),
+            ChunkColumn::SharedDecimal128 { values, .. } => values.len(),
+            ChunkColumn::SharedVarStr { buf, .. } => buf.len(),
         }
     }
 
@@ -180,6 +251,69 @@ impl ChunkColumn {
                         values.get(i).copied().unwrap_or(0),
                         *scale,
                     )
+                }
+            }
+            // plan32 Shared：与同名 owned 变体逐值等价（对拍测试锁定）
+            ChunkColumn::SharedI64 { values, nulls } => {
+                if nulls.get(i).copied().unwrap_or(true) {
+                    CompactValue::Null
+                } else {
+                    values
+                        .get(i)
+                        .copied()
+                        .map(CompactValue::I64)
+                        .unwrap_or(CompactValue::Null)
+                }
+            }
+            ChunkColumn::SharedF64 { values, nulls } => {
+                if nulls.get(i).copied().unwrap_or(true) {
+                    CompactValue::Null
+                } else {
+                    values
+                        .get(i)
+                        .copied()
+                        .map(CompactValue::F64)
+                        .unwrap_or(CompactValue::Null)
+                }
+            }
+            ChunkColumn::SharedBool { values, nulls } => {
+                if nulls.get(i).copied().unwrap_or(true) {
+                    CompactValue::Null
+                } else {
+                    values
+                        .get(i)
+                        .copied()
+                        .map(CompactValue::Bool)
+                        .unwrap_or(CompactValue::Null)
+                }
+            }
+            ChunkColumn::SharedVarStr { buf, nulls } => {
+                if nulls.get(i).copied().unwrap_or(true) {
+                    return CompactValue::Null;
+                }
+                match buf.get(i) {
+                    Some(b) => match std::str::from_utf8(b) {
+                        Ok(txt) => {
+                            if let Some(ss) = SmallStr::new(txt) {
+                                CompactValue::SmallStr(ss)
+                            } else {
+                                CompactValue::String(txt.to_string())
+                            }
+                        }
+                        Err(_) => CompactValue::Null,
+                    },
+                    None => CompactValue::Null,
+                }
+            }
+            ChunkColumn::SharedDecimal128 {
+                values,
+                scale,
+                nulls,
+            } => {
+                if nulls.get(i).copied().unwrap_or(true) {
+                    CompactValue::Null
+                } else {
+                    CompactValue::Decimal128(values.get(i).copied().unwrap_or(0), *scale)
                 }
             }
         }
@@ -622,6 +756,42 @@ pub trait StorageBackend: Send + Sync {
         }
         let rows = self.scan_projected(table, &fields)?;
         Ok(vec![ColumnarChunk::from_rows(rows, &fields)])
+    }
+
+    /// 列式投影扫描 + 块级 zone-map 剪枝（plan30）。
+    ///
+    /// **hints 是剪枝提示不是过滤承诺**：允许保守多扫（该剪不剪只是慢），
+    /// 漏扫才是错——实现方拿不准一律放行整块。值过滤权威始终在
+    /// DataFusion FilterExec，本接口只减少搬运的数据量。
+    /// 默认实现忽略 hints 直接回退 `scan_columns`——非 pax 后端零改动、永远正确。
+    fn scan_columns_pruned(
+        &self,
+        table: &str,
+        fields: &[String],
+        hints: &std::collections::HashMap<String, RangeHint>,
+    ) -> crate::error::PksResult<Vec<ColumnarChunk>> {
+        let _ = hints;
+        self.scan_columns(table, fields)
+    }
+
+    /// 仅键扫描（plan32 W2.5）：空投影（count(*) 等无列聚合）不需要任何数据列。
+    ///
+    /// 语义：返回 chunk 仅 keys 有值（columns/field_names 恒空），删除/热区
+    /// 过滤与 `scan_columns_pruned` 一致；hints 仅用于跳块（同一保守性契约：
+    /// 允许多扫，漏扫才是错）。默认实现回退 `scan` 行路径取键——任何后端
+    /// 不覆写也正确，只是慢；PaxBackend 覆写以完全跳过列 gather。
+    fn scan_keys_pruned(
+        &self,
+        table: &str,
+        hints: &std::collections::HashMap<String, RangeHint>,
+    ) -> crate::error::PksResult<Vec<ColumnarChunk>> {
+        let _ = hints;
+        let rows = self.scan(table)?;
+        Ok(vec![ColumnarChunk {
+            keys: rows.iter().map(|r| r.key).collect(),
+            columns: Vec::new(),
+            field_names: Vec::new(),
+        }])
     }
 
     /// 排序索引二分范围查找（扫描 + 数值过滤实现）

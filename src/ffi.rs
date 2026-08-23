@@ -263,14 +263,14 @@ fn execute_on_db(db: &PksDb, input: &[u8]) -> Vec<u8> {
     let mut buf = input.to_vec();
     let req = match simd_json::serde::from_slice::<DsqpRequest>(&mut buf) {
         Ok(r) => r,
-        Err(e) => return serialize_error_response("unknown", "", &format!("JSON 解析错误: {}", e)),
+        Err(e) => return serialize_error_response("unknown", "", &format!("JSON parse error: {}", e)),
     };
     match db.execute(&req) {
         Ok(resp) => serde_json::to_vec(&resp).unwrap_or_else(|e| {
             serialize_error_response(
                 &req.operation.to_string(),
                 &req.table,
-                &format!("序列化失败: {}", e),
+                &format!("serialization failed: {}", e),
             )
         }),
         Err(e) => serialize_error_response(&req.operation.to_string(), &req.table, &e.to_string()),

@@ -98,7 +98,7 @@ pub fn decode_record(payload: &[u8]) -> io::Result<Record<'_>> {
                 let meta_len = read_u16(payload, &mut pos)? as usize;
                 if meta_len > 0 && pos + meta_len <= payload.len() {
                     serde_json::from_slice(&payload[pos..pos + meta_len]).unwrap_or_else(|e| {
-                        eprintln!("[pks-db] indexed_fields 反序列化失败: {}", e);
+                        eprintln!("[pks-db] failed to deserialize indexed_fields: {}", e);
                         Vec::new()
                     })
                 } else {

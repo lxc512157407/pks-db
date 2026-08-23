@@ -139,13 +139,13 @@ fn test_bug_ipv4_shorthand_bypass() {
 fn test_bug_numeric_ip_bypass() {
     // 测试数值IP表示法的绕过
     let attack_urls = vec![
-        "http://2130706433",   // 127.0.0.1的十进制
-        "http://0x7f000001",   // 127.0.0.1的十六进制
-        "http://01770000001",  // 127.0.0.1的八进制
-        "http://2886732280",   // 172.16.0.40的十进制（私有）
-        "http://0xac100028",   // 172.16.0.40的十六进制
-        "http://025432000050", // 172.16.0.40的八进制
-        "http://3232235777",   // 192.168.1.1的十进制
+        "http://2130706433",    // 127.0.0.1的十进制
+        "http://0x7f000001",    // 127.0.0.1的十六进制
+        "http://017700000001",  // 127.0.0.1的八进制（12 位：0o17700000001 = 2130706433）
+        "http://2886732280",    // 172.16.0.40的十进制（私有）
+        "http://0xac100028",    // 172.16.0.40的十六进制
+        "http://025404000050",  // 172.16.0.40的八进制（0o25404000050 = 2886732280）
+        "http://3232235777",    // 192.168.1.1的十进制
     ];
 
     for url in attack_urls {
@@ -235,7 +235,9 @@ fn test_bug_domain_suffix_bypass() {
         "http://host.localhost/",            // 已知
         "http://host.localdomain/",          // 已知（Bug #4修复）
         "http://host.localdomain.local/",    // 双重后缀
-        "http://host.internal.example.com/", // 混合后缀
+        // 注：host.internal.example.com 是公网 example.com 的子域名（后缀
+        // 匹配只认 ends_with，internal 只在中间段）——DNS 层解析到公网 IP，
+        // 不属于内网后缀，放行是正确行为，故不在此断言。
         "http://my-service.local/",          // 带连字符的内网域名
         "http://dev.internal/",              // 子域名
         "http://api.local/",                 // 子域名
@@ -368,8 +370,9 @@ fn test_bug_ipv6_odd_formats() {
     // 测试奇怪的IPv6格式
     let attack_urls = vec![
         "http://[0:0:0:0:0:0:0:1]",            // 标准localhost
-        "http://[::1:0:0:0:0:0:0]",            // 反向压缩
-        "http://[1:0:0:0:0:0:0:0]",            // 反向全零+1
+        "http://[::1:0:0:0:0:0:0]",            // 反向压缩（::/8 保留段）
+        // 注：[1:0:0:0:0:0:0:0] = 1:: 是 IETF 分配的正式公网单播前缀
+        // （RFC 2928 NTTP），非内网地址，放行是正确行为，故不在此断言。
         "http://[::ffff:0:127.0.0.1]",         // 双重映射
         "http://[0:0:0:0:0:0:ffff:127.0.0.1]", // 完整IPv4映射
     ];

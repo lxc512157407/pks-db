@@ -154,7 +154,7 @@ impl MaterializedViewManager {
         }
 
         Ok(format!(
-            "物化视图 '{}' 创建成功，监听表 '{}'",
+            "materialized view '{}' created successfully, listening on table '{}'",
             view_name, source_table
         ))
     }
@@ -205,7 +205,7 @@ impl MaterializedViewManager {
                 }
             }
             Err(e) => {
-                tracing::error!(error = ?e, view = name, "B122: drop_view 写锁中毒，视图未删除");
+                tracing::error!(error = ?e, view = name, "B122: drop_view write lock poisoned, view not deleted");
                 false
             }
         }
@@ -216,7 +216,7 @@ impl MaterializedViewManager {
         match self.views.read() {
             Ok(views) => views.values().map(|s| s.definition.clone()).collect(),
             Err(e) => {
-                tracing::error!(error = ?e, "B122: list_views 读锁中毒，返回空列表");
+                tracing::error!(error = ?e, "B122: list_views read lock poisoned, returning empty list");
                 vec![]
             }
         }

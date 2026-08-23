@@ -18,7 +18,7 @@ impl DsqpExecutor {
     /// 执行聚合查询
     pub fn execute_aggregate(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let agg_spec = req.aggregate.as_ref().ok_or_else(|| {
-            PksError::ValidationError("Aggregate 操作必须提供 aggregate 规格".into())
+            PksError::ValidationError("the Aggregate operation requires an aggregate spec".into())
         })?;
 
         // A60: 检测并执行跨表 JOIN 聚合

@@ -27,7 +27,9 @@ fn is_ipv4_unsafe_addr(v4: Ipv4Addr) -> bool {
         || v4.is_unspecified() // 0.0.0.0
         || v4.is_private() // 10 / 172.16-31 / 192.168
         || v4.is_link_local() // 169.254（含云元数据 169.254.169.254）
+        || v4.is_broadcast() // 255.255.255.255（受限广播）
         || a == 0 // 0.0.0.0/8 本网络（std is_unspecified 仅判全 0）
+        || a == 10 // 显式 10/8（std is_private 已含，保留防御性）
         || (a == 192 && b == 0) // 192.0.0.0/24 (TEST-NET-1)
         || (a == 198 && b == 51) // 198.51.100.0/24 (TEST-NET-2)
         || (a == 203 && b == 0 && v4.octets()[2] == 113) // 203.0.113.0/24 (TEST-NET-3)
@@ -50,6 +52,63 @@ fn is_ipv6_unsafe_addr(v6: &Ipv6Addr) -> bool {
     }
     // fc00::/7：前 7 位 = 1111110（覆盖 0xfc00..=0xfdff，含 fd00:: 常见 ULA 分配）
     if o[0] >> 9 == 0x7e {
+        return true;
+    }
+    // IPv4-compatible（::a.b.c.d 的纯十六进制段形式，如 ::7f00:1 = 127.0.0.1）：
+    // 前 96 位全零即视为兼容地址（deprecated 但部分栈仍路由），末 32 位按 IPv4 复检。
+    if o[..6].iter().all(|&s| s == 0) {
+        let compat = Ipv4Addr::new(
+            (o[6] >> 8) as u8,
+            o[6] as u8,
+            (o[7] >> 8) as u8,
+            o[7] as u8,
+        );
+        if is_ipv4_unsafe_addr(compat) {
+            return true;
+        }
+    }
+    // 6to4（2002::/16）：groups[1]:groups[2] 编码 IPv4，路由时封装回该 IPv4。
+    // 内嵌私有/回环/链路本地 = SSRF 绕过（公网 6to4 如 2002:0808:0808:: 放行）。
+    if o[0] == 0x2002 {
+        let embedded = Ipv4Addr::new(
+            (o[1] >> 8) as u8,
+            o[1] as u8,
+            (o[2] >> 8) as u8,
+            o[2] as u8,
+        );
+        if is_ipv4_unsafe_addr(embedded) {
+            return true;
+        }
+    }
+    // Teredo（2001:0000::/32）：末两组（o[6]/o[7]）编码客户端 IPv4（客户端地址
+    // 带混淆 ~x；原值与取反值都查——公网 IPv4 取反后仍是公网，不误伤）。
+    if o[0] == 0x2001 && o[1] == 0x0000 {
+        for g6 in [o[6], !o[6]] {
+            for g7 in [o[7], !o[7]] {
+                let embedded =
+                    Ipv4Addr::new((g6 >> 8) as u8, g6 as u8, (g7 >> 8) as u8, g7 as u8);
+                if is_ipv4_unsafe_addr(embedded) {
+                    return true;
+                }
+            }
+        }
+    }
+    // NAT64（64:ff9b::/96）：末 32 位即 IPv4（Well-Known Prefix，无混淆）。
+    if o[0] == 0x0064 && o[1] == 0xff9b && o[..6].iter().all(|&s| s == 0) {
+        let embedded = Ipv4Addr::new(
+            (o[6] >> 8) as u8,
+            o[6] as u8,
+            (o[7] >> 8) as u8,
+            o[7] as u8,
+        );
+        if is_ipv4_unsafe_addr(embedded) {
+            return true;
+        }
+    }
+    // ::/8 其余保留空间（IETF reserved；含 0:1:: 与 ::1:0:0:0:0:0:0 等段布局
+    // 变体）：无合法公网用途，fail-closed 一律视为受限。IPv4-mapped（o[5]=0xffff）
+    // 与 NAT64 已在上方按内嵌 IPv4 判定，公网映射/NAT64 地址不受此规则影响。
+    if o[0] == 0 && o[5] != 0xffff {
         return true;
     }
     false
@@ -264,6 +323,16 @@ pub fn extract_host(after_scheme: &str) -> &str {
 pub fn is_unsafe_host(host: &str) -> bool {
     let host = host.trim().trim_end_matches('.');
 
+    // 百分号编码/反斜杠/zone-id：RFC 3986 host 不允许这些字符——reqwest 会
+    // 原样交给 DNS/网关，属于解析层差分向量（%31%32%37.0.0.1、双重编码 %2531、
+    // unicode 转义 \u0068、zone-id [::1%25eth0]），一律 fail-closed 拒绝。
+    // 不做解码复检：解码一次挡不住双重编码，且编码 host 本身就是非法 URL。
+    if host.contains('%') || host.contains('\\') {
+        return true;
+    }
+
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+
     // 回环域名
     if host.eq_ignore_ascii_case("localhost") || host.eq_ignore_ascii_case("localhost.localdomain")
     {
@@ -275,8 +344,12 @@ pub fn is_unsafe_host(host: &str) -> bool {
         return true;
     }
 
-    // 内部域名后缀
-    if host.ends_with(".internal") || host.ends_with(".local") || host.ends_with(".localhost") {
+    // 内部域名后缀（host.localdomain：localdomain 与 local 同为 mDNS/内网解析域）
+    if host.ends_with(".internal")
+        || host.ends_with(".local")
+        || host.ends_with(".localhost")
+        || host.ends_with(".localdomain")
+    {
         return true;
     }
 

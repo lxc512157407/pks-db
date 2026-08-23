@@ -14,7 +14,7 @@ pub fn seal_record(provider: &dyn CryptoProvider, plaintext: &[u8]) -> PksResult
     // H100 修复：生成 16 字节随机 nonce，包含在 hash 计算中，防止重放攻击
     let mut nonce = [0u8; 16];
     crate::crypto::rng::fill_random(&mut nonce)
-        .map_err(|_| PksError::StorageError("生成防重放 nonce 失败".into()))?;
+        .map_err(|_| PksError::StorageError("failed to generate anti-replay nonce".into()))?;
 
     // hash = SM3(plaintext || nonce)，相同明文 + 不同 nonce → 不同 hash
     let mut hash_input = Vec::with_capacity(plaintext.len() + 16);
@@ -43,9 +43,9 @@ pub fn open_record(provider: Option<&dyn CryptoProvider>, data: &[u8]) -> PksRes
         return Ok(data.to_vec());
     }
     let provider =
-        provider.ok_or_else(|| PksError::StorageError("缺少 SecureRecord Provider".into()))?;
+        provider.ok_or_else(|| PksError::StorageError("missing SecureRecord provider".into()))?;
     let record = decode_record(data)
-        .ok_or_else(|| PksError::StorageError("SecureRecord 格式损坏".into()))?;
+        .ok_or_else(|| PksError::StorageError("SecureRecord format corrupted".into()))?;
     verify_provider(provider, &record)?;
     let plaintext = open_encrypted(provider, &record)?;
     verify_plaintext(provider, &record, &plaintext)?;
@@ -81,17 +81,17 @@ fn open_encrypted(provider: &dyn CryptoProvider, record: &SecureRecord) -> PksRe
 
 fn dek_to_key(dek: &[u8]) -> PksResult<[u8; DEK_LEN]> {
     dek.try_into()
-        .map_err(|_| PksError::StorageError("SM9 DEK 长度错误".into()))
+        .map_err(|_| PksError::StorageError("SM9 DEK length incorrect".into()))
 }
 
 fn verify_provider(provider: &dyn CryptoProvider, record: &SecureRecord) -> PksResult<()> {
     if record.provider_id != provider.provider_id() {
         return Err(PksError::StorageError(
-            "SecureRecord Provider 不匹配".into(),
+            "SecureRecord provider mismatch".into(),
         ));
     }
     if !is_supported_signature(record.signature_alg) {
-        return Err(PksError::StorageError("SecureRecord 签名算法不支持".into()));
+        return Err(PksError::StorageError("SecureRecord signature algorithm unsupported".into()));
     }
     Ok(())
 }
@@ -107,10 +107,10 @@ fn verify_plaintext(
     hash_input.extend_from_slice(&record.nonce);
     let actual_hash = provider.sm3_hash(&hash_input);
     if actual_hash != record.sm3_hash {
-        return Err(PksError::StorageError("SecureRecord SM3 摘要不匹配".into()));
+        return Err(PksError::StorageError("SecureRecord SM3 digest mismatch".into()));
     }
     if !provider.sm2_verify(&record.sm3_hash, &record.signature)? {
-        return Err(PksError::StorageError("SecureRecord SM2 验签失败".into()));
+        return Err(PksError::StorageError("SecureRecord SM2 signature verification failed".into()));
     }
     Ok(())
 }

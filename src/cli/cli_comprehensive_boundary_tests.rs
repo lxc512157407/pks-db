@@ -216,7 +216,7 @@ fn test_exec_nonexistent_json_file() {
     match result {
         Err(CliError::Exec(msg)) => {
             assert!(
-                msg.contains("文件") || msg.contains("读取") || msg.contains("不存在"),
+                msg.contains("文件") || msg.contains("读取") || msg.contains("不存在") || msg.contains("read"),
                 "错误消息应该提到文件读取问题"
             );
         }
@@ -332,7 +332,7 @@ fn test_exec_nonexistent_database() {
         Err(CliError::Exec(msg)) => {
             // 可能的错误：表不存在（数据库创建成功，但查询失败）
             assert!(
-                !msg.contains("打开数据库失败"),
+                !msg.contains("打开数据库失败") && !msg.contains("failed to open database"),
                 "数据库应该自动创建，不应该返回打开失败错误"
             );
         }
@@ -515,7 +515,7 @@ fn test_unknown_subcommand() {
     match result {
         Err(CliError::Usage(msg)) => {
             assert!(
-                msg.contains("未知") || msg.contains("子命令"),
+                msg.contains("未知") || msg.contains("子命令") || msg.contains("unknown"),
                 "未知子命令应该返回 Usage 错误"
             );
         }
@@ -533,7 +533,7 @@ fn test_no_subcommand() {
     match result {
         Err(CliError::Usage(msg)) => {
             assert!(
-                msg.contains("子命令") || msg.contains("缺少"),
+                msg.contains("子命令") || msg.contains("缺少") || msg.contains("subcommand"),
                 "缺少子命令应该返回 Usage 错误"
             );
         }
@@ -593,7 +593,7 @@ fn test_case_sensitive_subcommands() {
         Err(CliError::Usage(msg)) => {
             // 子命令应该大小写敏感
             assert!(
-                msg.contains("未知") || msg.contains("子命令"),
+                msg.contains("未知") || msg.contains("子命令") || msg.contains("unknown"),
                 "大写子命令应该被拒绝"
             );
         }

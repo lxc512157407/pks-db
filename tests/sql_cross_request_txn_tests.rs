@@ -27,7 +27,7 @@ async fn exec(
 }
 
 /// 从 BEGIN 响应的 message 里提取 txn_id。
-/// message 格式："事务已开始；后续请求请带 {"transaction_id": "txn_sql_N"}，..."
+/// message format: "transaction started; include {"transaction_id": "txn_sql_N"} ..."
 fn extract_txn_id(resp: &pks_db::sql_compat::SqlResponse) -> Option<String> {
     let msg = resp.message.as_ref()?;
     // 找 "txn_sql_" 后跟数字的部分
@@ -96,8 +96,8 @@ async fn commit_without_txn_id_errors() {
     let resp = exec(&db, "COMMIT", None).await;
     assert!(!resp.success, "无 txn_id 的 COMMIT 应失败");
     assert!(
-        resp.message.as_deref().unwrap_or("").contains("必须携带"),
-        "错误信息应提示需要 transaction_id: {:?}",
+        resp.message.as_deref().unwrap_or("").contains("must carry"),
+        "error message should mention transaction_id: {:?}",
         resp.message
     );
 }
@@ -119,8 +119,8 @@ async fn unknown_txn_id_errors() {
     let resp = exec(&db, "SELECT 1", Some("txn_sql_nonexistent")).await;
     assert!(!resp.success, "不存在的 txn_id 应失败");
     assert!(
-        resp.message.as_deref().unwrap_or("").contains("不存在"),
-        "错误信息应提示 txn_id 不存在: {:?}",
+        resp.message.as_deref().unwrap_or("").contains("does not exist"),
+        "error message should say txn_id does not exist: {:?}",
         resp.message
     );
 }

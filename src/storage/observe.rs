@@ -130,7 +130,7 @@ impl ChangeBus {
                         // channel 满但订阅者仍活着：保留，本次事件丢失
                         tracing::warn!(
                             table = %table,
-                            "ChangeBus 订阅者 channel 满，丢弃事件 (lsn={})",
+                            "ChangeBus subscriber channel full, dropping event (lsn={})",
                             lsn
                         );
                         true
@@ -148,7 +148,7 @@ impl ChangeBus {
                     Err(std::sync::mpsc::TrySendError::Full(_)) => {
                         tracing::warn!(
                             table = %table,
-                            "表级订阅者 channel 满，丢弃事件 (lsn={})",
+                            "table-level subscriber channel full, dropping event (lsn={})",
                             lsn
                         );
                         true

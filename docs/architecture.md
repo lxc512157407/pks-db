@@ -904,6 +904,7 @@ value 是 CompactValue 自描述二进制（非 JSON）
 └─────────────┴──────────────────────┴───────────────┴──────────────┘
 ★ 零拷贝：内存布局 = 磁盘布局 = 传输布局（无 Serialize），只在请求边界序列化
 ★ 列裁剪：读时只取目标列 + zone_map 跳过不匹配块，延迟物化。过滤+投影组合扫描（`scan_filtered_projected`）将投影下推到过滤路径——WHERE 过滤后命中的行只组装投影列，不读无关列（`pax_scan_filter.rs` ProjectionSpec + `select.rs` fetch_rows 调度）
+★ 块级范围剪枝（plan30）：列直出路径 `scan_columns_pruned` 接收 DataFusion 下推的 RangeHint（provider 从 WHERE 谓词提取，范围算子声明 Inexact——谓词进 scan 但 FilterExec 保留过滤兜底），块 zone map 与区间交空则整块跳过不 gather。剪枝是提示不是承诺：多扫不算错，漏扫才是错。I64/F64 数值比、Decimal128 跨 scale rescale i128 精确比、Str 字典序（`YYYY-MM-DD` 定长日期字典序=时间序）、跨族保守放行（`utils/zone_map.rs`）。热区 buffer 尾块无 zone map 恒全量
 ```
 
 ### 二进制编解码边界

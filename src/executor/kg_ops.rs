@@ -29,23 +29,23 @@ impl DsqpExecutor {
             .subject
             .as_deref()
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| PksError::ValidationError("subject 字段不能为空".into()))?;
+            .ok_or_else(|| PksError::ValidationError("the subject field must not be empty".into()))?;
         let predicate = req
             .predicate
             .as_deref()
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| PksError::ValidationError("predicate 字段不能为空".into()))?;
+            .ok_or_else(|| PksError::ValidationError("the predicate field must not be empty".into()))?;
         let object = req
             .object
             .as_deref()
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| PksError::ValidationError("object 字段不能为空".into()))?;
+            .ok_or_else(|| PksError::ValidationError("the object field must not be empty".into()))?;
 
         // 2. 获取知识图谱
         let mut graphs = self
             .kg_graphs()
             .write()
-            .map_err(|e| PksError::Internal(format!("获取知识图谱失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to get knowledge graph: {}", e)))?;
         let mut graph = graphs.get_or_create(&req.table);
 
         // 3. 批量添加（如果包含 entries）
@@ -107,7 +107,7 @@ impl DsqpExecutor {
         let graphs = self
             .kg_graphs()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取知识图谱失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to get knowledge graph: {}", e)))?;
 
         if let Some(graph) = graphs.get(&req.table) {
             // 3. 执行查询（query_immutable 不更新统计，无需写锁）
@@ -144,7 +144,7 @@ impl DsqpExecutor {
                 total: Some(0),
                 operation: "kg_query".into(),
                 table: req.table.clone(),
-                error: Some("知识图谱不存在".into()),
+                error: Some("knowledge graph not found".into()),
                 error_code: None,
                 ..Default::default()
             })

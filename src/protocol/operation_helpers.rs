@@ -96,7 +96,18 @@ impl FromStr for DsqpOperation {
             "query_view" => Self::QueryView,
             "drop_table" => Self::DropTable,
             "metrics" => Self::Metrics,
-            _ => return Err(format!("未知操作 '{}'（可能是拼写错误）", s)),
+            // v3.9 GraphStore 原生图查询 + v5.0 空间索引（R-Tree）：
+            // 枚举经 declare_dsqp_operations! 新增后 from_str 漏补这 8 臂，
+            // 导致 all_operation_names 报告的操作名 FromStr 拒收（MCP 清单与实际解析不一致）。
+            "graph_match" => Self::GraphMatch,
+            "graph_khop" => Self::GraphKhop,
+            "graph_shortest_path" => Self::GraphShortestPath,
+            "graph_pagerank" => Self::GraphPageRank,
+            "spatial_search" => Self::SpatialSearch,
+            "spatial_knn" => Self::SpatialKnn,
+            "spatial_build_index" => Self::SpatialBuildIndex,
+            "spatial_persist" => Self::SpatialPersist,
+            _ => return Err(format!("unknown operation '{}' (possible typo)", s)),
         };
         Ok(op)
     }

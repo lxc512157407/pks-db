@@ -236,6 +236,15 @@ mod error_message_tests {
         // Arrange
         let ctx = "测试锁";
         let lock = std::sync::Arc::new(std::sync::Mutex::new(0));
+        // 先制造中毒：子线程持锁 panic（原先拿全新 Mutex 期望 lock() 返回
+        // Err——出生即红；std 语义只有中毒后 lock() 才给 PoisonError）
+        let lock2 = lock.clone();
+        std::thread::spawn(move || {
+            let _g = lock2.lock().unwrap();
+            panic!();
+        })
+        .join()
+        .unwrap_err();
         let poison_error = match lock.lock() {
             Ok(_) => panic!("应该获取到 PoisonError"),
             Err(e) => e,
@@ -248,8 +257,15 @@ mod error_message_tests {
         match error {
             crate::error::PksError::Internal(msg) => {
                 assert!(msg.contains("测试锁"), "错误消息应包含上下文");
-                assert!(msg.contains("失败"), "错误消息应包含'失败'");
-                assert!(msg.contains("PoisonError"), "错误消息应包含原始错误类型");
+                assert!(
+                    msg.contains("failed") || msg.contains("失败"),
+                    "错误消息应包含失败提示"
+                );
+                // PoisonError 的 Display 是 "poisoned lock: ..."（小写）
+                assert!(
+                    msg.contains("poisoned") || msg.contains("PoisonError"),
+                    "错误消息应包含原始错误类型"
+                );
             }
             other => panic!("期望 Internal 错误，实际: {:?}", other),
         }
@@ -284,6 +300,14 @@ mod error_message_tests {
     fn lock_err_static_lifetime_works() {
         // Arrange - 这个测试验证锁错误辅助函数可以存储和传递
         let lock = std::sync::Arc::new(std::sync::Mutex::new(0));
+        // 先制造中毒（原先拿全新 Mutex 期望 lock() 返回 Err——出生即红）
+        let lock2 = lock.clone();
+        std::thread::spawn(move || {
+            let _g = lock2.lock().unwrap();
+            panic!();
+        })
+        .join()
+        .unwrap_err();
 
         // Act
         let poison_error = match lock.lock() {
@@ -380,16 +404,23 @@ mod edge_case_tests {
         for cycle in 0..5 {
             let lock_clone = Arc::clone(&lock);
             let handle = thread::spawn(move || {
-                let mut guard = lock_clone.lock().unwrap();
+                // poison 标志一旦置位永不清除（std 语义）——后续轮次裸
+                // lock().unwrap() 会直接 Err，必须用容忍中毒的获取方式
+                let mut guard = lock_or_recover(&lock_clone);
                 *guard += 1;
                 panic!("循环 {} 中毒", cycle);
             });
 
             let _ = handle.join();
 
-            // 恢复并验证
-            let guard = lock_or_recover(&lock);
-            assert_eq!(*guard, cycle + 1, "循环 {} 应该正确恢复", cycle);
+            // 恢复并验证（作用域包裹：guard 必须先 drop 才能再次加锁——
+            // std::sync::Mutex 同线程重入是未定义/死锁，此处原先靠变量
+            // shadow 不 drop guard 就二次 lock_or_recover，出生即挂）
+            {
+                let guard = lock_or_recover(&lock);
+                // 累积模型：每轮 panic 线程 +1、恢复后 +10，第 n 轮中途值 = 11n+1
+                assert_eq!(*guard, cycle * 11 + 1, "循环 {} 应该正确恢复", cycle);
+            }
 
             // 正常使用
             let mut guard = lock_or_recover(&lock);

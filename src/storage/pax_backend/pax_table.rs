@@ -51,6 +51,10 @@ pub struct PaxTable {
     pub tiered: TieredStore,
     /// 冷分层持久化后端（Phase 3 TieredStore-SharedWal 集成）
     pub persistence: Option<Arc<dyn BlockPersistence + Send + Sync>>,
+    /// 聚类键列名（plan33 W1）：旋转时按此列排序使块 zone map 收缩。
+    /// None = 不聚类（默认）。v1 唯一设键通道 = `recluster_table`；
+    /// 持久化在 .pax v3 尾 TLV 段（v2 文件读回 None）。
+    pub cluster_by: Option<String>,
 }
 
 impl PaxTable {
@@ -81,6 +85,7 @@ impl PaxTable {
             block_dirty: BlockDirtyMap::new(),
             tiered: TieredStore::with_default(),
             persistence: None,
+            cluster_by: None,
         }
     }
 
@@ -167,7 +172,7 @@ impl PaxTable {
             if block.evicted {
                 tracing::error!(
                     table = %self.table_name, key, block_idx,
-                    "get 命中 evicted 空壳块（点查路径缺 force 回提）——该行暂不可见，数据不完整！"
+                    "get hit an evicted shell block (point-lookup path lacks forced re-fetch) — the row is temporarily invisible, data incomplete!"
                 );
                 return None;
             }

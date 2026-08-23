@@ -44,7 +44,7 @@ impl DsqpExecutor {
         // H74 修复：批量搜索是只读操作，使用 read() + clone Arc 避免写锁阻塞
         let store_arc = {
             let stores = self.vector_stores().read().map_err(|e| {
-                crate::error::PksError::Internal(format!("获取向量索引失败: {}", e))
+                crate::error::PksError::Internal(format!("failed to get vector index: {}", e))
             })?;
             match stores.get(&store_key) {
                 Some(s) => std::sync::Arc::clone(s),
@@ -222,7 +222,7 @@ impl DsqpExecutor {
         if self.entity_graph.get(&req.table).is_none() {
             return Ok(invalid_view_response(
                 &req.table,
-                format!("源表 '{}' 不存在", req.table),
+                format!("source table '{}' not found", req.table),
             ));
         }
         let def = ViewDefinition {

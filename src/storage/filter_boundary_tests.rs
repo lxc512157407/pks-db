@@ -376,76 +376,78 @@ fn bughunt11_not_multiple_conditions_ok() {
 // 维度 B（边界·简单算子类型降级）
 // ══════════════════════════════════════════════════════════════
 
-/// $in/$nin/$all 非数组时应降级为空数组。
+/// $in/$nin/$all 非数组时降级为 Eq(Null)（A-82-2 安全降级：静默空数组会匹配所有行）。
 #[test]
 fn bughunt11_array_ops_non_array_empty_vec() {
     for op_key in &["$in", "$nin", "$all"] {
         let val = json!({ *op_key: "not_array" });
         let op = parse_filter("k", &val);
-        let is_empty = match &op {
-            FilterOp::In(v) | FilterOp::Nin(v) | FilterOp::All(v) => v.is_empty(),
-            _ => false,
-        };
-        assert!(is_empty, "{} 非数组应降级为空，实际: {:?}", op_key, op);
+        assert!(
+            matches!(op, FilterOp::Eq(ref v) if v.is_null()),
+            "{} 非数组应降级为 Eq(Null)，实际: {:?}",
+            op_key,
+            op
+        );
     }
 }
 
-/// $like/$not_like/$regex/$contains 非字符串时应降级为空字符串。
+/// $like/$not_like/$regex/$contains 非字符串时降级为 Eq(Null)（A-82-2 安全降级）。
 #[test]
 fn bughunt11_string_ops_non_string_empty_str() {
     for op_key in &["$like", "$not_like", "$regex", "$contains"] {
         let val = json!({ *op_key: 123 });
         let op = parse_filter("k", &val);
-        let is_empty = match &op {
-            FilterOp::Like(s)
-            | FilterOp::NotLike(s)
-            | FilterOp::Regex(s)
-            | FilterOp::Contains(s) => s.is_empty(),
-            _ => false,
-        };
-        assert!(is_empty, "{} 非字符串应降级为空，实际: {:?}", op_key, op);
+        assert!(
+            matches!(op, FilterOp::Eq(ref v) if v.is_null()),
+            "{} 非字符串应降级为 Eq(Null)，实际: {:?}",
+            op_key,
+            op
+        );
     }
 }
 
-/// $is_null 非布尔值时应默认为 true。
+/// $is_null 非布尔值时降级为 Eq(Null)（旧 IsNull(true) 默认值会造成数据泄露）。
 #[test]
 fn bughunt11_is_null_non_bool_defaults_true() {
     let val = json!({ "$is_null": "yes" });
     let op = parse_filter("k", &val);
     assert!(
-        matches!(op, FilterOp::IsNull(true)),
-        "$is_null 非布尔应默认 true"
+        matches!(op, FilterOp::Eq(ref v) if v.is_null()),
+        "$is_null 非布尔应降级为 Eq(Null)"
     );
 }
 
-/// $exists 非布尔值时应默认为 true。
+/// $exists 非布尔值时降级为 Eq(Null)。
 #[test]
 fn bughunt11_exists_non_bool_defaults_true() {
     let val = json!({ "$exists": 0 });
     let op = parse_filter("k", &val);
     assert!(
-        matches!(op, FilterOp::Exists(true)),
-        "$exists 非布尔应默认 true"
+        matches!(op, FilterOp::Eq(ref v) if v.is_null()),
+        "$exists 非布尔应降级为 Eq(Null)"
     );
 }
 
-/// $type 非字符串时应默认为 "string"。
+/// $type 非字符串时降级为 Eq(Null)。
 #[test]
 fn bughunt11_type_non_string_defaults_string() {
     let val = json!({ "$type": 42 });
     let op = parse_filter("k", &val);
     assert!(
-        matches!(op, FilterOp::Type(ref s) if s == "string"),
-        "$type 非字符串应默认 \"string\""
+        matches!(op, FilterOp::Eq(ref v) if v.is_null()),
+        "$type 非字符串应降级为 Eq(Null)"
     );
 }
 
-/// $size 非数字时应默认为 0。
+/// $size 非数字时降级为 Eq(Null)。
 #[test]
 fn bughunt11_size_non_number_defaults_zero() {
     let val = json!({ "$size": "big" });
     let op = parse_filter("k", &val);
-    assert!(matches!(op, FilterOp::Size(0)), "$size 非数字应默认 0");
+    assert!(
+        matches!(op, FilterOp::Eq(ref v) if v.is_null()),
+        "$size 非数字应降级为 Eq(Null)"
+    );
 }
 
 /// $size 超大数（i64::MAX）应正常解析。

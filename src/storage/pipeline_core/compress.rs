@@ -101,7 +101,7 @@ impl Compressor for RleCompressor {
                 let compressed = &input[1..];
                 if !compressed.len().is_multiple_of(2) {
                     return Err(crate::error::PksError::ValidationError(
-                        "RLE 压缩数据长度非法".into(),
+                        "RLE compressed-data length invalid".into(),
                     ));
                 }
                 let mut output = Vec::with_capacity(compressed.len() * 2);
@@ -115,7 +115,7 @@ impl Compressor for RleCompressor {
                 Ok(output)
             }
             _ => Err(crate::error::PksError::ValidationError(format!(
-                "无效的压缩标记: 0x{:02X}",
+                "invalid compression marker: 0x{:02X}",
                 flag
             ))),
         }

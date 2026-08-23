@@ -11,9 +11,22 @@
 //! - 路由分发边界（所有操作类型、未知操作）
 
 use crate::PksDb;
+use crate::auth::Principal;
+use crate::auth::principal_context::scope_with_auth_sync;
 use crate::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+
+/// 以 super_admin 身份执行请求（DML 类测试需已认证主体，见 🔴-18.99/S23.1；
+/// 只读 Select 测试无需，保持 db.execute 原样）。
+fn execute_as_admin(
+    db: &PksDb,
+    req: &DsqpRequest,
+) -> crate::error::PksResult<crate::protocol::DsqpResponse> {
+    scope_with_auth_sync(Some(Principal::super_admin("dispatch-test")), None, || {
+        db.execute(req)
+    })
+}
 
 /// 创建测试用的数据库
 fn create_test_db() -> PksDb {
@@ -335,7 +348,7 @@ fn bug_19_214_transaction_operations_without_table() {
         req.operation = op_clone;
         req.table = "nonexistent_table".to_string();
 
-        let result = db.execute(&req);
+        let result = execute_as_admin(&db, &req);
 
         // 事务操作不应该因为表不存在而 panic（表校验被跳过）。
         // Begin 返回 Ok；Commit/Rollback 因缺 transaction_id 返回 Err。
@@ -607,10 +620,21 @@ fn bug_19_225_all_knowledge_graph_operations() {
 
         let result = db.execute(&req);
 
-        // 所有知识图谱操作都不应该 panic（表 users 未注册 → Err(TableNotFound)）
+        // Kg* 已加入 verify_entity_table 豁免名单（kg_graphs 动态建图，不走
+        // entity_graph），不再因表未注册返回 Err(TableNotFound)。各操作真实语义：
+        // - KgAddTriple（写）：匿名 fail-closed（🔴-18.99）→ Err(PermissionDenied)
+        // - KgQuery/KgTransitiveClosure/KgForwardReason/KgStats：图不存在 →
+        //   Ok（error 字段 "knowledge graph not found"，kg_ops.rs/kg_reasoning.rs
+        //   既定语义，见 kg_ops 批 bug_19_414）
+        // - KgPathQuery：handler 入口校验缺 subject → Err(ValidationError)
+        // 断言核心 = 已越过表验证闸（错误不再是 TableNotFound），不约束 Ok/Err 形态。
+        let not_table_not_found = !matches!(
+            result,
+            Err(crate::error::PksError::TableNotFound(_))
+        );
         assert!(
-            result.is_err(),
-            "Should handle KG op {:?} gracefully",
+            not_table_not_found,
+            "{:?} should bypass verify_entity_table after Kg whitelist fix",
             operation
         );
     }
@@ -699,18 +723,19 @@ fn bug_19_228_concurrent_idempotency_key() {
     let result2 = db.execute(&req);
     let result3 = db.execute(&req);
 
-    // 所有执行都不应该 panic（表 users 未注册 → Err(TableNotFound)）
+    // 幂等缓存分类语义（dispatch.rs execute）：确定性错误（如 TableNotFound）
+    // 也进缓存防重试风暴——同 key 重试直接返回缓存错误响应（Ok 而非再次 Err）。
     assert!(
         result1.is_err(),
-        "Should handle concurrent idempotency key gracefully"
+        "首次执行应返回 Err(TableNotFound)"
     );
     assert!(
-        result2.is_err(),
-        "Should handle concurrent idempotency key gracefully"
+        result2.is_ok(),
+        "同 key 重试应命中幂等缓存返回缓存错误响应（Ok）"
     );
     assert!(
-        result3.is_err(),
-        "Should handle concurrent idempotency key gracefully"
+        result3.is_ok(),
+        "同 key 再试仍命中缓存（Ok）"
     );
 }
 

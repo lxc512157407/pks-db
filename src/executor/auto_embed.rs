@@ -111,7 +111,7 @@ fn create_manager_from_config(
             _ => {
                 // 远程服务预设
                 let mut config = preset.default_config().ok_or_else(|| {
-                    crate::error::PksError::ConfigError(format!("预设 {} 不支持远程配置", provider))
+                    crate::error::PksError::ConfigError(format!("preset {} does not support remote configuration", provider))
                 })?;
 
                 // 设置 API Key
@@ -119,7 +119,7 @@ fn create_manager_from_config(
                     config.api_key = key.to_string();
                 } else if config.api_key.is_empty() && preset.is_remote() {
                     return Err(crate::error::PksError::ConfigError(format!(
-                        "provider {} 需要 api_key",
+                        "provider {} requires api_key",
                         provider
                     )));
                 }
@@ -145,7 +145,7 @@ fn create_manager_from_config(
 
     // 未知 provider，返回错误
     Err(crate::error::PksError::ConfigError(format!(
-        "未知的 provider: {}，支持的值：dummy/passthrough/zhipu/tongyi/moonshot/baidu/ollama/localai/openai/cohere/volcengine",
+        "unknown provider: {}, supported values: dummy/passthrough/zhipu/tongyi/moonshot/baidu/ollama/localai/openai/cohere/volcengine",
         provider
     )))
 }
@@ -192,13 +192,13 @@ impl DsqpExecutor {
         // 更新全局状态
         {
             let mut cfg = self.embed_config().write().map_err(|e| {
-                crate::error::PksError::Internal(format!("获取嵌入配置锁失败: {}", e))
+                crate::error::PksError::Internal(format!("failed to acquire embedding-config lock: {}", e))
             })?;
             *cfg = config;
         }
         {
             let mut mgr = self.embed_manager().write().map_err(|e| {
-                crate::error::PksError::Internal(format!("获取嵌入管理器锁失败: {}", e))
+                crate::error::PksError::Internal(format!("failed to acquire embedding-manager lock: {}", e))
             })?;
             *mgr = manager;
         }
@@ -206,7 +206,7 @@ impl DsqpExecutor {
         let cfg = self
             .embed_config()
             .read()
-            .map_err(|e| crate::error::PksError::Internal(format!("获取嵌入配置锁失败: {}", e)))?;
+            .map_err(|e| crate::error::PksError::Internal(format!("failed to acquire embedding-config lock: {}", e)))?;
         Ok(DsqpResponse {
             status: "success".into(),
             data: vec![HashMap::from([
@@ -229,9 +229,9 @@ impl DsqpExecutor {
         let cfg = self
             .embed_config()
             .read()
-            .map_err(|e| crate::error::PksError::Internal(format!("获取嵌入配置锁失败: {}", e)))?;
+            .map_err(|e| crate::error::PksError::Internal(format!("failed to acquire embedding-config lock: {}", e)))?;
         let mgr = self.embed_manager().read().map_err(|e| {
-            crate::error::PksError::Internal(format!("获取嵌入管理器锁失败: {}", e))
+            crate::error::PksError::Internal(format!("failed to acquire embedding-manager lock: {}", e))
         })?;
 
         Ok(DsqpResponse {
@@ -257,10 +257,10 @@ impl DsqpExecutor {
             .data
             .get("text")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| crate::error::PksError::ValidationError("需要 text 字段".into()))?;
+            .ok_or_else(|| crate::error::PksError::ValidationError("missing required field: text".into()))?;
 
         let mgr = self.embed_manager().read().map_err(|e| {
-            crate::error::PksError::Internal(format!("获取嵌入管理器锁失败: {}", e))
+            crate::error::PksError::Internal(format!("failed to acquire embedding-manager lock: {}", e))
         })?;
         let embedding = mgr.embed(text)?;
         let provider_name = mgr.provider_name().to_string();

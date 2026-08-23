@@ -502,7 +502,7 @@ impl MigrationExecutor {
                 if report.errors.len() < max_errors {
                     report
                         .errors
-                        .push(format!("table={}, key={}: 新路由计算失败", table, row.key));
+                        .push(format!("table={}, key={}: new routing computation failed", table, row.key));
                 }
                 return;
             }

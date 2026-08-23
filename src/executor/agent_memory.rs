@@ -84,7 +84,7 @@ impl DsqpExecutor {
 
         if content.is_empty() {
             return Err(PksError::ValidationError(
-                "remember content 不能为空".into(),
+                "remember content must not be empty".into(),
             ));
         }
 
@@ -138,7 +138,7 @@ impl DsqpExecutor {
             let _index_write_guard = self
                 .index_rebuild_lock
                 .write()
-                .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("failed to acquire index-rebuild write lock: {}", e)))?;
             self.index_text_if_present(&req.table, key, &values);
         }
 
@@ -196,7 +196,7 @@ impl DsqpExecutor {
                 tracing::warn!(
                     error = %e,
                     table = %req.table,
-                    "B84: execute_recall TextSearch 失败，降级到 Select 模式"
+                    "B84: execute_recall TextSearch failed, falling back to Select mode"
                 );
                 let fallback = DsqpRequest {
                     operation: DsqpOperation::Select,
@@ -225,7 +225,7 @@ impl DsqpExecutor {
                 let _index_write_guard = self
                     .index_rebuild_lock
                     .write()
-                    .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
+                    .map_err(|e| PksError::Internal(format!("failed to acquire index-rebuild write lock: {}", e)))?;
                 self.remove_vector_index(&req.table, id);
                 self.remove_text_index(&req.table, id);
                 let mut data = HashMap::new();
@@ -234,7 +234,7 @@ impl DsqpExecutor {
                 Ok(DsqpResponse::ok("forget", &req.table, vec![data], Some(1)))
             }
             None => Err(PksError::ValidationError(
-                "forget 操作需要提供 id 字段".into(),
+                "the forget operation requires the id field".into(),
             )),
         }
     }

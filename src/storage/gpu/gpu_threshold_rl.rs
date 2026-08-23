@@ -100,7 +100,7 @@ impl CryptoThresholdAgent {
             .map(|(i, arm)| (i, arm.ucb_score(total)))
             .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
             .unwrap_or_else(|| {
-                tracing::error!("A-81 S-1: CryptoThresholdAgent.arms 意外为空，回退到阈值 0");
+                tracing::error!("A-81 S-1: CryptoThresholdAgent.arms unexpectedly empty, falling back to threshold 0");
                 (0, 0.0)
             });
         self.current_arm = idx;
@@ -168,7 +168,7 @@ impl GpuThresholdRLManager {
             sm2_threshold = sm2_t,
             sm3_threshold = sm3_t,
             sm9_threshold = sm9_t,
-            "A78 RL: GPU 密码学阈值已决策应用（UCB1）"
+            "A78 RL: GPU crypto threshold decision applied (UCB1)"
         );
     }
 
@@ -224,7 +224,7 @@ pub fn run_rl_decision(data_size: u64, write_ratio: f64) {
         tracing::debug!(
             data_size,
             write_ratio,
-            "A78: RL 决策已应用，等待批量操作吞吐反馈"
+            "A78: RL decision applied, waiting for batch throughput feedback"
         );
     }
 }

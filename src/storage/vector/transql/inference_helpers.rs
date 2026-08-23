@@ -67,7 +67,7 @@ pub(super) fn merge_history_recommendation(
             recommended_strategy = %strategy,
             history_intent = ?history_intent,
             history_weight = history_weight,
-            "A7+Q53: 历史推荐策略覆盖低置信度分类器（连续加权融合）"
+            "A7+Q53: historical recommendation policy overrides low-confidence classifier (continuously weighted fusion)"
         );
         history_intent
     } else {

@@ -97,7 +97,7 @@ fn test_cli_no_args_returns_usage_error() {
     assert!(result.is_err());
     match result.unwrap_err() {
         CliError::Usage(msg) => {
-            assert!(msg.contains("缺少子命令"));
+            assert!(msg.contains("缺少子命令") || msg.contains("missing subcommand"));
         }
         CliError::Exec(_) => {
             panic!("应该是 Usage 错误");
@@ -117,7 +117,7 @@ fn test_cli_unknown_subcommand() {
     assert!(result.is_err());
     match result.unwrap_err() {
         CliError::Usage(msg) => {
-            assert!(msg.contains("未知子命令"));
+            assert!(msg.contains("未知子命令") || msg.contains("unknown subcommand"));
         }
         CliError::Exec(_) => {
             panic!("应该是 Usage 错误");

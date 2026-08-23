@@ -68,7 +68,7 @@ impl CryptoProvider for InternalProvider {
 
     fn sm9_wrap_dek(&self, _key_len: usize) -> PksResult<(Vec<u8>, Vec<u8>, Vec<u8>)> {
         Err(PksError::StorageError(
-            "internal Provider 未启用 SM9 DEK 封装".into(),
+            "internal provider has SM9 DEK sealing disabled".into(),
         ))
     }
 
@@ -79,7 +79,7 @@ impl CryptoProvider for InternalProvider {
         _key_len: usize,
     ) -> PksResult<Vec<u8>> {
         Err(PksError::StorageError(
-            "internal Provider 未启用 SM9 DEK 解封".into(),
+            "internal provider has SM9 DEK unsealing disabled".into(),
         ))
     }
 }

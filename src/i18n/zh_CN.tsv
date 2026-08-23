@@ -1,0 +1,808 @@
+# zh_CN 消息目录（i18n 方案 A：msgid=源码英文串，msgstr=迁移前中文原文）
+# 格式：msgid<TAB>msgstr；`#` 开头为注释。由 S2 迁移逐批追加（i18n-design.md §4.3）。
+# 占位符规则：msgid 与 msgstr 的 {}/{name} 个数与顺序一致，运行时由调用方 format! 填充。
+#
+# ── S2 批 1：plugin/embedding_impl（provider 句式 + HTTP 客户端组，2026-08-22）──
+Tongyi does not support embedding of {:?} content type	阿里通义不支持 {:?} 类型的向量化
+Volcengine does not support embedding of {:?} content type	火山引擎不支持 {:?} 类型的向量化
+Zhipu AI does not support embedding of {:?} content type	智谱 AI 不支持 {:?} 类型的向量化
+OpenAI does not support embedding of {:?} content type	OpenAI 不支持 {:?} 类型的向量化
+Ollama does not support embedding of {:?} content type	Ollama 不支持 {:?} 类型的向量化
+Cohere does not support embedding of {:?} content type	Cohere 不支持 {:?} 类型的向量化
+Cohere embedding requires the remote-embed feature	Cohere向量化需要启用remote-embed feature
+Cohere image embedding requires the remote-embed feature	Cohere图片向量化需要启用remote-embed feature
+Ollama embedding requires the remote-embed feature	Ollama向量化需要启用remote-embed feature
+Ollama image embedding requires the remote-embed feature	Ollama图片向量化需要启用remote-embed feature
+OpenAI embedding requires the remote-embed feature	OpenAI向量化需要启用remote-embed feature
+Tongyi embedding requires the remote-embed feature	通义向量化需要启用remote-embed feature
+Tongyi image embedding requires the remote-embed feature	通义图片向量化需要启用remote-embed feature
+Tongyi audio embedding requires the remote-embed feature	通义音频向量化需要启用remote-embed feature
+Tongyi video embedding requires the remote-embed feature	通义视频向量化需要启用remote-embed feature
+Volcengine embedding requires the remote-embed feature	火山引擎向量化需要启用remote-embed feature
+Volcengine image embedding requires the remote-embed feature	火山引擎图片向量化需要启用remote-embed feature
+Zhipu AI embedding requires the remote-embed feature	智谱AI向量化需要启用remote-embed feature
+failed to create HTTP client: {}	创建HTTP客户端失败: {}
+HTTP request failed: {}	HTTP请求失败: {}
+API returned error status: {}	API返回错误状态: {}
+failed to parse response: {}	解析响应失败: {}
+embedding result is empty	向量化结果为空
+invalid response format	无效的响应格式
+#
+# ── S2 批 1：executor/auto_embed + storage/auto_embed（provider 配置/锁/B127，2026-08-22）──
+unknown provider_type '{}', supported: dummy / passthrough / remote	未知的 provider_type '{}'，支持的类型：dummy / passthrough / remote
+preset {} does not support remote configuration	预设 {} 不支持远程配置
+provider {} requires api_key	provider {} 需要 api_key
+unknown provider: {}, supported values: dummy/passthrough/zhipu/tongyi/moonshot/baidu/ollama/localai/openai/cohere/volcengine	未知的 provider: {}，支持的值：dummy/passthrough/zhipu/tongyi/moonshot/baidu/ollama/localai/openai/cohere/volcengine
+failed to acquire embedding-config lock: {}	获取嵌入配置锁失败: {}
+failed to acquire embedding-manager lock: {}	获取嵌入管理器锁失败: {}
+missing required field: text	需要 text 字段
+B127: remote embedding failed; silent degradation to DummyProvider is forbidden: {}	B127: Remote embedding failed，禁止静默降级为 DummyProvider: {}
+B127: RemoteProvider is configured but the remote-embed feature is disabled; silent degradation to DummyProvider is forbidden	B127: RemoteProvider 已配置但 remote-embed feature 未启用，禁止静默降级为 DummyProvider
+unknown provider: {} ({})	未知的 provider: {} ({})
+provider {} does not support remote configuration	provider {} 不支持远程配置
+
+# ── S2 批 2：executor 主链路（format! + PksError 字面量，2026-08-22）──
+2PC DML execution failed, triggering rollback	2PC DML 执行失败，触发 rollback
+2PC operation returned an error status, triggering rollback	2PC 操作返回错误状态，触发 rollback
+A12: drift triggered an actual HNSW index rebuild (rebuild_hnsw_from_vectors)	A12: 漂移触发 HNSW 索引实际重建（rebuild_hnsw_from_vectors）
+A50: sandbox refused the operation	A50: 沙箱拒绝操作
+A78: CAMAL dynamically adjusted crypto GPU thresholds based on workload	A78: CAMAL 已根据工作负载动态调整密码学 GPU 阈值
+ALT-Index not found	ALT-Index 不存在
+Actuate requires the target field	Actuate 需要 target 字段
+B127: embedding failed for one query; error result recorded	B127: 单个 query 嵌入失败，已记录错误结果
+B130: text_indexes write lock poisoned; text-index cleanup not executed	B130: text_indexes 写锁中毒，文本索引清理未执行
+B130: vector_stores write lock poisoned; index cleanup not executed (index remnants remain)	B130: vector_stores 写锁中毒，索引清理未执行（索引残留）
+B2: invalid CryptoGuard configuration; silent degradation to disabled state is forbidden	B2: CryptoGuard 配置非法，禁止静默降级为未启用状态
+B84: execute_recall TextSearch failed, falling back to Select mode	B84: execute_recall TextSearch 失败，降级到 Select 模式
+B85: search panicked for one query; that query was skipped	B85: 单个 query 搜索触发 panic，已跳过该 query
+Backup requires the backup_path field	Backup 需要 backup_path 字段
+CAMAL parameters applied to the Bitcask engine	CAMAL 参数已应用到 Bitcask 引擎
+CAMAL tuner not found; run camal_tune first	CAMAL 调优器不存在，请先执行 camal_tune
+CAMAL: failed to apply batch/flush parameters	CAMAL: batch/flush 参数应用失败
+CAMAL: failed to apply gc_threshold	CAMAL: gc_threshold 应用失败
+CAMAL: failed to apply region_size	CAMAL: region_size 应用失败
+CRYPTO_GUARD lock poisoned; recovering and continuing SM3 integrity check	CRYPTO_GUARD 锁中毒，恢复并继续 SM3 完整性检查
+Call requires the target field	Call 需要 target 字段
+CryptoGuard SM3 integrity check executed	CryptoGuard SM3 完整性校验已执行
+DedupVector requires the vector field	DedupVector 需要 vector 字段
+DiskANN index built from VectorStore	DiskANN 索引从 VectorStore 构建
+DiskAnnSearch requires the vector field	DiskAnnSearch 需要 vector 字段
+Entity deserialization failed: {}	Entity 反序列化失败: {}
+Entity serialization failed: {}	Entity 序列化失败: {}
+F4: GNN-RAG automatically enabled	F4: GNN-RAG 已自动启用
+F4: batch transaction commit failed, rolling back	F4: 批量事务 commit 失败，执行回滚
+F4: batch transaction rollback failed; KV data may be inconsistent (index rollback was already limited)	F4: 批量事务回滚失败，KV 数据可能不一致（索引回滚本就有限制）
+F4: failed to clean up batch transaction start time	F4: 清理批量事务开始时间失败
+F4: rollback also failed after commit failure; KV data may be inconsistent	F4: commit 失败后回滚也失败，KV 数据可能不一致
+GraphEdge deserialization failed: {}	GraphEdge 反序列化失败: {}
+GraphEdge serialization failed: {}	GraphEdge 序列化失败: {}
+GraphKhop requires the node parameter	GraphKhop 需要 node 参数
+GraphMatch requires the query_text parameter	GraphMatch 需要 query_text 参数
+GraphShortestPath requires the dst parameter	GraphShortestPath 需要 dst 参数
+GraphShortestPath requires the src parameter	GraphShortestPath 需要 src 参数
+H6: scan_filtered single-pass filtering (block-level + row-level both done inside the storage layer)	H6: scan_filtered 单次过滤（块级+行级均由存储层内部完成）
+HTTP calls require the remote-embed feature	HTTP 调用需要启用 remote-embed feature
+HTTPS webhook requires TLS support which is not enabled; enable the remote-embed feature (reqwest). URL: {}	HTTPS Webhook 需要 TLS 支持，当前未启用。请启用 remote-embed feature (reqwest)。URL: {}
+HybridSearch requires the query_text field	HybridSearch 需要 query_text 字段
+HybridSearch: AutoEmbed failed to generate vector ({}); degrading to pure BM25	HybridSearch: AutoEmbed 生成向量失败({})，降级到纯 BM25
+HybridSearch: AutoEmbed not enabled; degrading to pure BM25	HybridSearch: AutoEmbed 未启用，降级到纯 BM25
+HybridSearch: no vector provided by user; auto-generated via AutoEmbed({})	HybridSearch: 用户未提供 vector，已通过 AutoEmbed({}) 自动生成
+IO error: {}	IO 错误: {}
+KG JSON length {} exceeds limit {} (EXEC-003 guard)	KG JSON 长度 {} 超过上限 {}（EXEC-003 防护）
+KG triple deserialization failed: {}	KG 三元组反序列化失败: {}
+KG triple serialization failed: {}	KG 三元组序列化失败: {}
+KV row count {} exceeds limit {} (EXEC-003 guard)	KV 行数 {} 超过上限 {}（EXEC-003 防护）
+KV row length {} exceeds limit {} (EXEC-003 guard)	KV 行长度 {} 超过上限 {}（EXEC-003 防护）
+KV table count {} exceeds limit {} (EXEC-003 guard)	KV 表数 {} 超过上限 {}（EXEC-003 防护）
+KV table name length {} exceeds limit {} (EXEC-003 guard)	KV 表名长度 {} 超过上限 {}（EXEC-003 防护）
+L10: {} unfinished saga journal entries found; refusing to start a new saga	L10: 发现 {} 条未完成 saga 日志，拒绝启动新 saga
+L9: failed to serialize pipeline step_results: {}; step_results unavailable	L9: pipeline step_results 序列化失败: {}; step_results 不可用
+NOT NULL column '{}' (type {:?}) is missing; cannot insert Null	NOT NULL 列 '{}'（类型 {:?}）缺失，不可插入 Null
+OPT-7: cache miss, compiled	OPT-7: 缓存未命中，已编译
+OPT-7: filter conditions compiled and cached	OPT-7: 过滤条件已编译缓存
+OPT-7: filter plan cache hit	OPT-7: filter plan 命中缓存
+Restore requires the backup_path field	Restore 需要 backup_path 字段
+S23.0: authorization denied	S23.0: 授权拒绝
+SANDBOX lock poisoned; recovering and continuing actuate_script permission check	SANDBOX 锁中毒，恢复并继续 actuate_script 权限检查
+SANDBOX lock poisoned; recovering and continuing sandbox permission check	SANDBOX 锁中毒，恢复并继续沙箱权限检查
+TextSearch requires the query_text field	TextSearch 需要 query_text 字段
+Upsert updated all matching rows	Upsert 更新了所有匹配行
+VectorRangeSearch requires score_threshold as the search radius	VectorRangeSearch 需要 score_threshold 作为搜索半径
+VectorRangeSearch requires the vector field	VectorRangeSearch 需要 vector 字段
+VectorSearch requires the vector field	VectorSearch 需要 vector 字段
+WorkloadTuner recommended a search algorithm	WorkloadTuner 推荐搜索算法
+actuate target contains illegal characters (shell metacharacters ; | & $ ` newline etc. are forbidden): {:?}	actuate target 包含非法字符（禁止 ; | & $ ` 换行等 shell 元字符）: {:?}
+actuate target contains path traversal sequence '..': {:?}	actuate target 包含路径遍历序列 '..': {:?}
+actuate target must not be empty	actuate target 不能为空
+add confirm: \"yes\" to the request to execute {}	添加 confirm: \"yes\" 到请求中即可执行 {}
+alt_index_build: some entries dropped due to key/value type mismatch	alt_index_build: 部分条目因 key/value 类型不匹配被丢弃
+approximate-query cache hit	近似查询缓存命中
+authorization denied: only read-only operations are allowed when no Authorizer is injected (fail-closed)	授权拒绝：未注入 Authorizer 时仅允许只读操作（fail-closed）
+authorization denied: {:?} operations are forbidden without a configured Authorizer (inject an Authorizer or use read-only mode)	授权拒绝：未配置 Authorizer 时禁止 {:?} 操作（需注入 Authorizer 或使用只读模式）
+authorization denied: {} lacks permission on {} for {:?}	授权拒绝：{} 无权对 {} 执行 {:?}
+auto-embed failed, skipping $vector write	自动嵌入失败，跳过写入 $vector
+backup file checksum mismatch; file may be corrupted or tampered with	备份文件校验和不匹配，文件可能已损坏或被篡改
+backup file declares {} tables, exceeding limit {} (CPU exhaustion refused)	备份文件声明 {} 个表，超过上限 {}（拒绝 CPU 耗尽）
+backup file size {} bytes exceeds limit {} bytes (OOM risk refused)	备份文件大小 {} 字节超过上限 {} 字节（拒绝 OOM 风险）
+backup file too small to contain a checksum	备份文件过小，无法包含校验和
+backup requires the vector-search feature (.pksb format is vector-index-centric)	备份功能需要启用 vector-search 特性（.pksb 格式以向量索引为中心）
+backup_path points to a symlink; restore refused (possible TOCTOU/out-of-bounds read): {}	backup_path 指向符号链接，拒绝恢复（可能的 TOCTOU/越权读取）: {}
+batch step count {} exceeds limit {}	批量操作步数 {} 超过上限 {}
+batch transaction rolled back because an operation returned an error status	批量事务因操作返回错误状态而回滚
+batch transaction rolled back due to an execution error	批量事务因执行错误而回滚
+batch transactions must not contain Begin/Commit/Rollback operations (the transaction is managed implicitly by the batch); offending op: {}	批量事务不允许包含 Begin/Commit/Rollback 操作（事务由批量隐式管理），违规 op: {}
+column {}.{} is empty or does not exist	列 {}.{} 为空或不存在
+column {}.{} is not of Point/Rect type (row {})	列 {}.{} 不是 Point/Rect 类型（第 {} 行）
+column {}.{} is not of Point/Rect type, or is empty	列 {}.{} 不是 Point/Rect 类型，或为空
+columnar table {} not found	列存表 {} 不存在
+data is empty; insert/update operations require the data field	data 为空，insert/update 操作需要 data 字段
+data must be a JSON object	data 必须是 JSON 对象
+data.columns must not be empty	data.columns 不能为空
+data.path must be a string (target .pksr file path)	data.path 必须是字符串（目标 .pksr 文件路径）
+data.rows must not be empty	data.rows 不能为空
+data.{} must be a numeric array of length {}	data.{} 必须是长度为 {} 的数字数组
+data.{} must be an array of {} elements, got {}	data.{} 必须是 {} 元素数组，实际 {}
+data.{}[{}] must be numeric	data.{}[{}] 必须是数字
+dedup_check requires query_text or data.content	dedup_check 需要 query_text 或 data.content
+dedup_find requires query_text or data.content	dedup_find 需要 query_text 或 data.content
+deleting vector index file: {}	删除向量索引文件: {}
+dependency must be removed first: {} → {}	需先解除依赖关系：{} → {}
+dimension {} is invalid, must be within 1-{} (EXEC-003 guard)	维度 {} 不合法，须在 1-{} 范围内（EXEC-003 防护）
+entity JSON length {} exceeds limit {} (EXEC-003 guard)	Entity JSON 长度 {} 超过上限 {}（EXEC-003 防护）
+entity and KV row data written to main backup file	实体和 KV 行数据已写入主备份文件
+entity count {} exceeds limit {} (EXEC-003 guard)	Entity 数 {} 超过上限 {}（EXEC-003 防护）
+entries count {} exceeds limit {}	entries 数量 {} 超过上限 {}
+execution of dangerous script is forbidden: {}	禁止执行危险脚本: {}
+failed to acquire ALT-index lock: {}	获取 ALT 索引锁失败: {}
+failed to acquire CAMAL tuner lock: {}	获取 CAMAL 调优器锁失败: {}
+failed to acquire DiskANN index read lock: {}	获取 DiskANN 索引读锁失败: {}
+failed to acquire DiskANN index write lock: {}	获取 DiskANN 索引写锁失败: {}
+failed to acquire GraphIndex read lock: {}	获取 GraphIndex 读锁失败: {}
+failed to acquire GraphIndex write lock: {}	获取 GraphIndex 写锁失败: {}
+failed to acquire GraphRAG engine lock: {}	获取 GraphRag 引擎锁失败: {}
+failed to acquire KG read lock: {}	获取 KG 读锁失败: {}
+failed to acquire KG write lock: {}	获取 KG 写锁失败: {}
+failed to acquire TextIndex read lock: {}	获取 TextIndex 读锁失败: {}
+failed to acquire TextIndex write lock: {}	获取 TextIndex 写锁失败: {}
+failed to acquire TransQL engine lock: {}	TransQL 引擎锁获取失败: {}
+failed to acquire built_indices read lock: {}	built_indices 读锁失败: {}
+failed to acquire built_indices write lock: {}	built_indices 写锁失败: {}
+failed to acquire columnar-manager lock: {}	获取列存管理器锁失败: {}
+failed to acquire dedup-index lock: {}	获取去重索引锁失败: {}
+failed to acquire graph-index lock: {}	获取图索引锁失败: {}
+failed to acquire index-rebuild write lock: {}	获取索引重建写锁失败: {}
+failed to acquire index_plugins write lock: {}	index_plugins 写锁失败: {}
+failed to acquire knowledge-graph lock: {}	获取知识图谱锁失败: {}
+failed to acquire text-index read lock: {}	获取文本索引读锁失败: {}
+failed to acquire transaction timetable lock (batch begin): {}	获取事务时间表锁失败（batch begin）: {}
+failed to acquire transaction timetable lock (begin): {}	获取事务时间表锁失败（begin）: {}
+failed to acquire transaction timetable lock (commit): {}	获取事务时间表锁失败（commit）: {}
+failed to acquire transaction timetable lock (rollback): {}	获取事务时间表锁失败（rollback）: {}
+failed to acquire transaction-timesheet lock (2PC prepare): {}	获取事务时间表锁失败（2PC prepare）: {}
+failed to acquire vector-index read lock: {}	获取向量索引读锁失败: {}
+failed to acquire vector-index write lock: {}	获取向量索引写锁失败: {}
+failed to atomically replace backup file: {}	原子替换备份文件失败: {}
+failed to build HTTP client: {}	HTTP 客户端构建失败: {}
+failed to create backup temp file: {}	创建备份临时文件失败: {}
+failed to decode graph name: {}	图谱名解码失败: {}
+failed to decode table name: {}	表名解码失败: {}
+failed to delete vector index file: {} - {}	删除向量索引文件失败: {} - {}
+failed to delete vector index files of table {}: {}	删除表 {} 的向量索引文件失败: {}
+failed to fsync backup file: {}	同步备份文件落盘失败: {}
+failed to get columnar manager: {}	获取列存管理器失败: {}
+failed to get graph index: {}	获取图索引失败: {}
+failed to get knowledge graph: {}	获取知识图谱失败: {}
+failed to get vector index: {}	获取向量索引失败: {}
+failed to open backup temp file: {}	打开备份临时文件失败: {}
+failed to parse HTTP URL: {}	无法解析 HTTP URL: {}
+failed to read HTTP response: {}	读取 HTTP 响应失败: {}
+failed to read backup file: {}	读取备份文件失败: {}
+failed to read backup temp file: {}	读取备份临时文件失败: {}
+failed to read backup-file metadata: {}	读取备份文件元数据失败: {}
+failed to resolve host to IP: {}	无法解析 host 为 IP: {}
+failed to serialize auto_id: {}	序列化 auto_id 失败: {}
+failed to set read timeout: {}	设置读超时失败: {}
+failed to set write timeout: {}	设置写超时失败: {}
+failed to write checksum: {}	写入校验和失败: {}
+field '{}' not in schema of table '{}'	字段 '{}' 不在表 '{}' 的 schema 中
+filter_op must not be empty ($gt/$lt/$eq/$gte/$lte/$ne)	filter_op 不能为空 ($gt/$lt/$eq/$gte/$lte/$ne)
+filter_value must not be empty	filter_value 不能为空
+filters is empty; update/delete operations require filters to bound the scope	filters 为空，update/delete 操作需要 filters 限定范围
+flush checksum failed: {}	刷盘校验和失败: {}
+flush failed: {}	刷盘失败: {}
+from must not be an empty string	from 不能为空字符串
+from must not be empty	from 不能为空
+graph count {} exceeds limit {} (EXEC-003 guard)	图谱数 {} 超过上限 {}（EXEC-003 防护）
+graph edge JSON length {} exceeds limit {} (EXEC-003 guard)	Graph 边 JSON 长度 {} 超过上限 {}（EXEC-003 防护）
+graph edge-table count {} exceeds limit {} (EXEC-003 guard)	Graph 边表数 {} 超过上限 {}（EXEC-003 防护）
+graph edge-table name length {} exceeds limit {} (EXEC-003 guard)	Graph 边表名长度 {} 超过上限 {}（EXEC-003 防护）
+graph name length {} exceeds limit {} (EXEC-003 guard)	图谱名长度 {} 超过上限 {}（EXEC-003 防护）
+graph stream index not found	图流索引不存在
+graph_query_degree requires node	graph_query_degree 需要 node
+held_write_tables lock poisoned	held_write_tables 锁中毒
+index type mismatch, expected RTreeIndex	索引类型不匹配，期望 RTreeIndex
+index {} not built; call spatial_build_index first	索引 {} 未构建，请先调用 spatial_build_index
+internal function '{}' is not yet implemented; use the corresponding management API (HTTP /api/* endpoints)	内部函数 '{}' 尚未实现，请使用对应的管理 API（HTTP /api/* 端点）
+invalid Webhook URL	无效的 Webhook URL
+invalid backup file format	无效的备份文件格式
+key {} not found	键 {} 未找到
+kg_forward_reason reached the injected-rule limit; excess rules ignored (audit 23 red-1)	kg_forward_reason 注入规则数达上限，多余规则已忽略（审计 23 🔴-1）
+knowledge graph '{}' not found	知识图谱 '{}' 不存在
+knowledge graph not found	知识图谱不存在
+metadata length {} exceeds limit {} (EXEC-003 guard)	元数据长度 {} 超过上限 {}（EXEC-003 防护）
+no association path found from {} to {}	找不到从 {} 到 {} 的关联路径
+node '{}' not found	节点 '{}' 不存在
+notification persisted to notification_log table (pending delivery by external consumer)	通知已持久化到 notification_log 表（待外部消费者投递）
+operation '{}' is not yet implemented	操作 '{}' 尚未实现
+operation '{}' requires confirmation; add \"confirm\": \"yes\" to the request and retry	操作 '{}' 需要二次确认，请在请求中添加 \"confirm\": \"yes\" 后重试
+parallel pipeline step thread panicked	并行 Pipeline 步骤执行线程 panic
+parallel pipeline step {} contains a when condition; parallel mode does not support cross-step condition context, use a serial pipeline instead	并行 Pipeline 步骤 {} 包含 when 条件；并行模式不支持跨步骤条件上下文，请改用串行 pipeline
+payload serialization failed: {}	payload 序列化失败: {}
+pipeline parallel step count {} exceeds limit {}	Pipeline 并行步数 {} 超过上限 {}
+pipeline step count {} exceeds limit {}	Pipeline 步数 {} 超过上限 {}
+pipeline steps must not be empty	pipeline 步骤不能为空
+query plan generated (A39)	查询计划已生成 (A39)
+refusing to delete vector index: table name contains dangerous characters '{}'	拒绝删除向量索引：表名含危险字符 '{}'
+remember content must not be empty	remember content 不能为空
+request with idempotency_key '{}' is in progress; retry later	idempotency_key '{}' 的请求正在处理中，请稍后重试
+restore requires the vector-search feature (.pksb format is vector-index-centric)	恢复功能需要启用 vector-search 特性（.pksb 格式以向量索引为中心）
+row must be a JSON object, got: {}	行必须是 JSON 对象，实际: {}
+saga compensation steps partially failed; manual intervention may be required	saga 补偿步骤部分失败，可能需要人工介入
+saga journal write failed: {journal_err}; compensation_results={compensation_results:?}; mark_complete={complete_result:?}	saga journal 写入失败: {journal_err}; compensation_results={compensation_results:?}; mark_complete={complete_result:?}
+saga steps must not be empty	saga 步骤不能为空
+sandbox refused to execute script: {} (no policy authorizes the actuate_script operation)	沙箱拒绝执行脚本: {}（无任何策略授权 actuate_script 操作）
+sandbox refused: {}	沙箱拒绝: {}
+script execution passed sandbox validation and was persisted to script_log table	脚本执行已通过沙箱校验并持久化到 script_log 表
+script name contains illegal characters (only letters, digits, underscore and hyphen are allowed): {:?}	脚本名称包含非法字符（仅允许字母、数字、下划线、连字符）: {:?}
+script name must not be empty	脚本名称不能为空
+select field '{}' not in table '{}'	select 字段 '{}' 不在表 '{}' 中
+skipping suspicious vector file (contains path characters): {}	跳过可疑向量文件（含路径字符）: {}
+sort failed	排序失败
+source node '{}' not found	源节点 '{}' 不存在
+source table '{}' not found	源表 '{}' 不存在
+step '{}' failed (skipped by Continue policy): {}	步骤 '{}' 失败（Continue 策略已跳过）: {}
+stored procedure name must not be empty	存储过程名称不能为空
+table '{}' contains {} rows; deletion is permanent. Add \"confirm\": \"force\" to confirm	表 '{}' 包含 {} 条数据，删除将永久丢失。如确认删除，请添加 \"confirm\": \"force\"
+table '{}' has not initialized GraphRAG	表 '{}' 尚未初始化 GraphRAG
+table '{}' has not initialized GraphRAG; run graph_rag_insert first	表 '{}' 尚未初始化 GraphRAG，请先执行 graph_rag_insert
+table '{}' is referenced by: {}; delete these relationship definitions first	表 '{}' 被以下表引用：{}，请先删除这些表的关系定义
+table '{}' not found; cannot delete	表 '{}' 不存在，无法删除
+table '{}': writes require an authenticated principal ({})	表 '{}'：写入需要已认证主体（{}）
+table name length {} exceeds limit {} (EXEC-003 guard)	表名长度 {} 超过上限 {}（EXEC-003 防护）
+table name must not be empty	表名不能为空
+table {} has {} rows; set confirm=force to force deletion	表 {} 有 {} 条数据，如需强制删除请设置 confirm=force
+table {}: deleted {} vector index files	已删除表 {} 的 {} 个向量索引文件
+target node '{}' not found	目标节点 '{}' 不存在
+text-index table count {} exceeds limit {} (EXEC-003 guard)	Text 索引表数 {} 超过上限 {}（EXEC-003 防护）
+text-index table name length {} exceeds limit {} (EXEC-003 guard)	Text 索引表名长度 {} 超过上限 {}（EXEC-003 防护）
+the Aggregate operation requires an aggregate spec	Aggregate 操作必须提供 aggregate 规格
+the agg_type field must not be empty (count/sum/avg/min/max/count_distinct)	agg_type 字段不能为空 (count/sum/avg/min/max/count_distinct)
+the column field must not be empty	column 字段不能为空
+the doc_id field is required	需要 doc_id 字段
+the forget operation requires the id field	forget 操作需要提供 id 字段
+the key field must not be empty	key 字段不能为空
+the object field must not be empty	object 字段不能为空
+the predicate field must not be empty	predicate 字段不能为空
+the predicates field must not be empty (comma-separated predicate chain)	predicates 字段不能为空（逗号分隔谓词链）
+the queries array field is required	需要 queries 数组字段
+the query field is required	需要 query 字段
+the subject field must not be empty	subject 字段不能为空
+the text field is required	需要 text 字段
+timed out acquiring table lock (possible deadlock or long-transaction blocking)	获取表锁超时（疑似死锁或长事务阻塞）
+timed out waiting for table read lock (possible deadlock)	表读锁等待超时（疑似死锁）
+timed out waiting for table write lock (possible deadlock)	表写锁等待超时（疑似死锁）
+to must not be an empty string	to 不能为空字符串
+to must not be empty	to 不能为空
+transaction committed (A63)	事务已提交 (A63)
+transaction rolled back: storage backend restores data from the transaction snapshot	事务回滚：由存储后端按事务快照恢复数据
+transaction started (A63, L8 TTL={}s)	事务已开始 (A63, L8 TTL={}s)
+transaction {} timed out ({}s > TTL {}s); commit/rollback refused; please reopen the transaction	事务 {} 已超时（{}s > TTL {}s），拒绝提交/回滚；请重新开启事务
+transaction-timesheet read lock poisoned; continuing TTL check after recovery	事务时间表读锁中毒，恢复后继续 TTL 检查
+transaction_id must not be empty	transaction_id 不能为空
+trigger fired and persisted to trigger_log table	触发器已触发并持久化到 trigger_log 表
+trigger name must not be empty	触发器名称不能为空
+type mismatch for column {}: expected {:?}, got {:?}	列 {} 的类型不匹配: 期望 {:?}, 实际 {:?}
+uid backfill: failed to read row, skipped	uid回填: 读行失败，跳过
+uid backfill: update failed	uid回填: update 失败
+unknown aggregate type: {}	未知聚合类型: {}
+unknown column '{}' (not in table schema; will be silently dropped — check column names)	未知列 '{}'（不在表 schema 中，将被静默丢弃——请检查列名）
+unknown error	未知错误
+unknown filter operator '{}', supported: {}	未知的过滤运算符 '{}'，支持的运算符: {}
+unknown filter_op '{}'; supported operators are {}	未知的 filter_op '{}'：支持的操作符为 {}
+unknown internal function: {}	未知的内部函数: {}
+unsupported HTTP method: {}	不支持的 HTTP 方法: {}
+unsupported notification channel: {}	不支持的通知渠道: {}
+updating primary key {} ({}→{}) is not allowed; use delete+insert	不允许 update 修改主键 {} ({}→{})，请使用 delete+insert
+vector count {} exceeds limit {} (EXEC-003 guard)	向量数 {} 超过上限 {}（EXEC-003 防护）
+vector dimension {} exceeds limit {}	向量维度 {} 超过上限 {}
+vector index not found	未找到向量索引
+vector insert failed: contains NaN/Inf components or dimension mismatch (field={}, dim={})	向量插入失败：含 NaN/Inf 分量或维度不匹配 (field={}, dim={})
+watch push requires subscription_id	watch push 需要 subscription_id
+watch stop requires subscription_id	watch stop 需要 subscription_id
+webhook HTTP POST request sent	Webhook HTTP POST 请求已发送
+webhook HTTPS POST request sent	Webhook HTTPS POST 请求已发送
+webhook response exceeds the 1MB limit	Webhook 响应超过 1MB 限制
+webhook: HTTPS request failed: {}	Webhook HTTPS 请求失败: {}
+webhook: TCP connect failed ({}): {}	Webhook TCP 连接失败 ({}): {}
+webhook: failed to read response: {}	Webhook 读取响应失败: {}
+webhook: write failed: {}	Webhook 写入失败: {}
+weight must not be NaN	weight 不能为 NaN
+weight must not be infinite	weight 不能为无限大
+weight must not be negative	weight 不能为负数
+weight {} is outside the representable range	weight {} 超出可表示范围
+{} dimension mismatch: expected {}, actual {}	{} 维度不匹配: expected {}, actual {}
+{} steps failed: {} — {}	{} 个步骤失败: {} — {}
+{} unfinished saga journal entries found; complete recovery before starting a new saga	发现 {} 条未完成 saga 日志，请先完成恢复后再执行新 saga
+{} → {} unreachable	{} → {} 不可达
+{}: failed to serialize step_results: {}; step_results unavailable	{}: step_results 序列化失败: {}; step_results 不可用
+{}[{}] must be a number, got {}	{}[{}] 必须是数字，实际值为 {}
+🟠-23: candidate regions empty, early termination	🟠-23: 候选 Region 为空，提前终止
+🟠-23: filter conditions not prunable, degrading to full-table scan	🟠-23: 过滤条件不可裁剪，退化为全表扫描
+🟠-23: filter_optimizer pruning failed, degrading to full-table scan_filtered	🟠-23: filter_optimizer 裁剪失败，退化为全表 scan_filtered
+🟠-23: filter_optimizer region pruning complete	🟠-23: filter_optimizer 区域裁剪完成
+🟠-23: no sealed regions, degrading to full-table scan	🟠-23: 无已封印 Region，退化为全表扫描
+🟠-23: pruning has no benefit, degrading to full-table scan	🟠-23: 裁剪无收益，退化为全表扫描
+
+# ── S2 批 3：storage 域（存储引擎/事务/WAL/加密/向量/pksg，2026-08-22）──
+(no results)	(无结果)
+=== testing wide-and-shallow filters ===	=== 测试宽而浅的过滤器 ===
+A-81 S-1: CryptoThresholdAgent.arms unexpectedly empty, falling back to threshold 0	A-81 S-1: CryptoThresholdAgent.arms 意外为空，回退到阈值 0
+A12: RL agent exploration rate increased (pulls halved)	A12: RL agent 探索率已提升（pulls 减半）
+A12: drift detection triggered classifier retraining flag	A12: 漂移检测触发分类器重训练标记
+A12: drift detection triggered learned-index rebuild flag	A12: 漂移检测触发学习索引重建标记
+A12: drift detection triggered parameter adaptation (higher exploration rate)	A12: 漂移检测触发参数自适应调整（提升探索率）
+A20: semantic cache hit	A20: 语义缓存命中
+A24/M40: negative samples generated from real query features (minimum-sample gate passed)	A24/M40: 使用真实查询特征生成负样本（已过最低样本数门禁）
+A26: GustANN scheduler partition selection	A26: GustANN 调度器分区选择
+A32: LSH ANN candidate set reduced	A32: LSH ANN 候选集缩小
+A34: vector watermark embedded (one-shot)	A34: 向量水印已嵌入（一次性）
+A34: vector watermark integrity verification	A34: 向量水印完整性校验
+A62: ZoneMap policy thresholds updated online	A62: ZoneMap 策略阈值在线更新
+A62: ZoneMap pruned {} results outside the target region	A62: ZoneMap 裁剪了 {} 个不在目标 region 中的结果
+A7+Q53: historical recommendation policy overrides low-confidence classifier (continuously weighted fusion)	A7+Q53: 历史推荐策略覆盖低置信度分类器（连续加权融合）
+A78 RL: GPU crypto threshold decision applied (UCB1)	A78 RL: GPU 密码学阈值已决策应用（UCB1）
+A78: RL decision applied, waiting for batch throughput feedback	A78: RL 决策已应用，等待批量操作吞吐反馈
+ART insert: hit an Inner node at max depth=8 (theoretically unreachable), insert dropped	ART insert: 在 max depth=8 命中 Inner 节点（理论不可达），丢弃插入
+ART insert: two different keys hit the same Leaf at max depth=8, insert dropped	ART insert: 两个不同 key 在 max depth=8 命中同一 Leaf，丢弃插入
+AsyncFlush flush failed	AsyncFlush flush 失败
+AsyncFlush sync_all (old file) failed	AsyncFlush sync_all(旧文件) 失败
+AsyncFlush sync_data failed	AsyncFlush sync_data 失败
+AsyncFlush thread-exit sync_all failed	AsyncFlush 线程退出 sync_all 失败
+AsyncFlush write_all failed	AsyncFlush write_all 失败
+B100: illegal quantization code, returning f32::MAX (corrupted vector excluded from NN)	B100: 非法量化码值，返回 f32::MAX（损坏向量不参与近邻）
+B101: query/reconstructed vector dimension mismatch, returning f32::MAX (max distance)	B101: 查询向量与重建向量维度不匹配，返回 f32::MAX（最大距离）
+B102: empty dataset, skipping DIGRA index rebuild	B102: 空数据集，跳过 DIGRA 索引重建
+B119: ColumnValue::Bytes silently nulled on the TargetType::Str path (length={})	B119: ColumnValue::Bytes 在 TargetType::Str 路径下静默置 null（长度={}）
+B119: ColumnValue::Json silently nulled on the TargetType::Str path (length={})	B119: ColumnValue::Json 在 TargetType::Str 路径下静默置 null（长度={}）
+B119: ColumnValue::Wkb silently nulled on the TargetType::Str path (length={})	B119: ColumnValue::Wkb 在 TargetType::Str 路径下静默置 null（长度={}）
+B120: AerisFilter internal data inconsistent, skipping training	B120: AerisFilter 内部数据不一致，跳过训练
+B121: block_mins.len()={} inconsistent with block_maxs.len()={}, truncating to the shorter	B121: block_mins.len()={} 与 block_maxs.len()={} 不一致，截断到较短长度
+B122: drop_view write lock poisoned, view not deleted	B122: drop_view 写锁中毒，视图未删除
+B122: list_views read lock poisoned, returning empty list	B122: list_views 读锁中毒，返回空列表
+B15: watermark-state persistence failed; in-memory state rolled back: {e}	B15: 水印状态持久化失败，已回滚内存状态: {e}
+B48: sealed_mmaps LRU evicted old segment mmaps	B48: sealed_mmaps LRU 淘汰旧 segment mmap
+B82: densify both-direction searches failed, filled u64::MAX; later Jaccard computation may misbehave	B82: densify 左右搜索均失败，填充 u64::MAX，后续 Jaccard 计算可能异常
+B83: NaN detected during Jaccard similarity sort, degrading to Equal for stability	B83: Jaccard 相似度排序中检测到 NaN，降级为 Equal 保持稳定
+B91: build_gnn_from_kg received an empty embedding map; all nodes will use zero-vector placeholders	B91: build_gnn_from_kg 接收到空嵌入映射，所有节点将使用零向量占位
+B91: embedding dimension is 0, skipping GNN node init (returning an empty retriever)	B91: 嵌入维度为 0，跳过 GNN 节点初始化（返回空检索器）
+B99: codebook index out of range, skipping that subspace	B99: 码本索引越界，跳过该子空间
+BATCH16-🔴-9: query vector and node embedding dimension mismatch, skipping that node	BATCH16-🔴-9: 查询向量与节点嵌入维度不匹配，跳过该节点
+BM25 full-text	BM25全文
+BUG: NaN accepted	BUG: NaN 被接受
+BitcaskBackend::open() is unavailable; use BitcaskBackend::open_path() or open_memory()	BitcaskBackend::open() 不可用，请使用 BitcaskBackend::open_path() 或 open_memory()
+Bloom filter	布隆过滤器
+BufWriter into_inner failed: {e}	BufWriter into_inner 失败: {e}
+CAMAL config applied to {} regions	CAMAL 配置已应用到 {} 个 region
+CDC / ChangeBus observation-stream LSN (`ChangeBus.lsn` / `cdc.rs` pseudo_lsn) — a different space from WalLsn.	CDC / ChangeBus 观察流 LSN（`ChangeBus.lsn` / `cdc.rs` pseudo_lsn）——与 WalLsn 不同空间。
+CRC mismatch: computed 0x{:08X} ≠ in-frame value 0x{:08X}	CRC 不匹配: 计算值 0x{:08X} ≠ 帧内值 0x{:08X}
+ChangeBus subscriber channel full, dropping event (lsn={})	ChangeBus 订阅者 channel 满，丢弃事件 (lsn={})
+ColumnChunkSecureRecord truncated	ColumnChunkSecureRecord 截断
+DIGRA index automatically rebuilt	DIGRA 索引已自动重建
+DOT pruning: skipping unimportant parameters to speed up convergence	DOT 剪枝：跳过不重要参数以加速收敛
+Distributed global LSN (`SharedWal.global_lsn`) — a **different numbering space** from WalLsn; not interchangeable.	分布式全局 LSN（`SharedWal.global_lsn`）——与 WalLsn 是**不同的编号空间**，不可互赋。
+ESTune: configuration evaluation completed	ESTune: 配置评估完成
+ESTune: recording performance segment	ESTune: 记录性能段
+F2: drop_table failed to delete one key, continuing to clean the rest	F2: drop_table 删除单个 key 失败，继续清理其余 key
+F2: drop_table failed to resolve namespace (unregistered?), skipping physical deletion	F2: drop_table 取 namespace 失败（namespace 未注册？），跳过物理删除
+FewShot: adaptation and meta-training	FewShot: 适应与元训练
+FewShot: adapting to new workload	FewShot: 适应新工作负载
+FewShot: initializing MAML adapter	FewShot: 初始化 MAML 适配器
+FewShot: loss not converged (MAML meta-init may be ineffective), skipping meta-training this round	FewShot: 损失未收敛（MAML 元初始化可能失效），跳过元训练本轮
+GC compact deferred: active transaction detected (min_active_ts={}), skipping this compaction round	GC compact 推迟：检测到活跃事务（min_active_ts={}），跳过本轮压缩
+GNN message passing completed, graph-structure statistics	GNN 消息传递完成，图结构关系统计
+GNN-RAG retrieval results	GNN-RAG 检索结果
+GPU feature not enabled	GPU feature 未启用
+GPU fence wait timed out (5s) — possible GPU hang/TDR	GPU fence wait timed out (5s) — 疑似 GPU hang/TDR
+GPU fence wait timed out or failed; continuing best-effort resource destruction	GPU fence 等待超时或失败，继续 best-effort 销毁资源
+H40: Bloom Filter predicted negative, but the learned filter has false-negative risk; continuing the search	H40: Bloom Filter 预测查询为负，但学习型过滤器存在假阴性风险，继续执行搜索
+HNSW insert rejected: dimension mismatch	HNSW insert 被拒：维度不匹配
+HNSW insert rejected: vector contains NaN/Inf	HNSW insert 被拒：向量含 NaN/Inf
+HNSW vector	HNSW向量
+HashMap non-empty (len > MAX)	HashMap 非空（len > MAX）
+HeatPredictor TTL tuning	HeatPredictor TTL 调优
+I4 logical row count exceeds buffer capacity	I4 逻辑行数超出缓冲容量
+IN-list parse error, expected ',' or ')'	IN 列表解析错误，期望 ',' 或 ')'
+IVF-PQ new: dim={} not divisible by m={}, train will be skipped	IVF-PQ new: dim={} 不被 m={} 整除，train 将被跳过
+IVF-PQ train: dim {} must be divisible by m {}, skipping training	IVF-PQ train: dim {} 必须能被 m {} 整除，跳过训练
+IVF-PQ train: nlist=0, skipping training	IVF-PQ train: nlist=0，跳过训练
+IVF-PQ train: training data {} insufficient, at least {} required, skipping training	IVF-PQ train: 训练数据量 {} 不足，至少需要 {} 条，跳过训练
+IVF2 insert dimension mismatch: expected {}, got {}, skipping vector {}	IVF2 insert 维度不匹配: 期望 {}, 实际 {}, 跳过向量 {}
+LIKE pattern must be a string	LIKE 模式必须是字符串
+LZ4 declared decompressed size too large ({}B > {}B); refusing to decompress to prevent OOM	LZ4 声明解压尺寸过大 ({}B > {}B)，拒绝解压防 OOM
+LZ4 decompression failed (magic=0xFF): {}	LZ4 解压失败 (magic=0xFF): {}
+M40: insufficient real query features, skipping bloom oracle training until more samples accumulate	M40: 真实查询特征不足，跳过 bloom oracle 训练，等待样本累积后再触发
+M50: some metadata entries skipped due to oversized payload	M50: 部分元数据条目因超大被跳过
+OS randomness source unavailable; cannot generate secure nonce	OS 随机源不可用，无法生成安全 nonce
+PAX LZ4 raw_size too large: {raw_size}	PAX LZ4 raw_size 过大: {raw_size}
+PAX ZSTD decompressed size mismatch: expected {raw_size}, got {}	PAX ZSTD 解压大小不匹配: expected {raw_size}, got {}
+PAX ZSTD raw_size too large: {raw_size}	PAX ZSTD raw_size 过大: {raw_size}
+PAX column data_count too large: {data_count}	PAX 列 data_count 过大: {data_count}
+PDX columnar layout first-element sampling	PDX 列式布局首元素采样
+PKSDB_SM9_MASTER_KEY cannot construct the SM9 master key: {}	PKSDB_SM9_MASTER_KEY 无法构造 SM9 主密钥: {}
+PKSDB_SM9_MASTER_KEY invalid format (64-character hex string required)	PKSDB_SM9_MASTER_KEY 格式无效（需要 64 字符十六进制字符串）
+PKSV version >= 2 but PQ segment marker unreadable; file may be corrupted or truncated	PKSV version >= 2 但无法读取 PQ 段标记，文件可能已损坏或截断
+PartitionedIndex::indexes must not be empty	PartitionedIndex::indexes 不能为空
+PdxBlock::from_vectors dimension mismatch: expected {}, got {}	PdxBlock::from_vectors 维度不一致: 期望 {}, 实际 {}
+PdxBlock::try_dimension_slice out of range	PdxBlock::try_dimension_slice 越界
+PdxBlock::try_get out of range	PdxBlock::try_get 越界
+QPS limit exceeded ({})	超过 QPS 限制 ({})
+RLE compressed-data length invalid	RLE 压缩数据长度非法
+RTreeIndex: node ID does not exist or already released	RTreeIndex: 节点 ID 不存在或已释放
+SEFRQO: recording query execution	SEFRQO: 记录查询执行
+SM4 decryption failed	SM4 解密失败
+SM4 decryption failed: ciphertext shorter than 16 bytes (missing IV prefix)	SM4 解密失败：密文长度不足 16 字节（缺少 IV 前缀）
+SM4 key must be 16 bytes	SM4 密钥必须为 16 字节
+SM4-GCM ciphertext too short	SM4-GCM 密文长度不足
+SM4-GCM decryption or authentication failed	SM4-GCM 解密或认证失败
+SM4-GCM plaintext exceeds length limit	SM4-GCM 明文超过长度上限
+SM4-GCM tag length incorrect	SM4-GCM tag 长度错误
+SM9 DEK length incorrect	SM9 DEK 长度错误
+SM9 user identifier mismatch	SM9 用户标识不匹配
+SQ codec must be trained before decoding	SQ codec 必须先训练才能解码
+SQ codec must be trained before encoding	SQ codec 必须先训练才能编码
+SVFUSION: dim={dim} exceeds limit {MAX_DIM}	SVFUSION: dim={dim} 超过上限 {MAX_DIM}
+SecureRecord SM2 signature verification failed	SecureRecord SM2 验签失败
+SecureRecord SM3 digest mismatch	SecureRecord SM3 摘要不匹配
+SecureRecord format corrupted	SecureRecord 格式损坏
+SecureRecord provider mismatch	SecureRecord Provider 不匹配
+SecureRecord signature algorithm unsupported	SecureRecord 签名算法不支持
+Self-Designing auto-selects the optimal index	Self-Designing 自动选择最优索引
+SharedPartitionScan: vectors data insufficient, silently truncated	SharedPartitionScan: vectors 数据不足，静默截断
+Transaction ID (`WalEntry.txn_id`, 0 = non-transactional system operation).	事务 ID（`WalEntry.txn_id`，0 = 非事务系统操作）。
+TurboQuant quantization enabled	TurboQuant 量化已启用
+VLog read failed; the field inverted index will lack this record (primary-key index unaffected): {}	VLog 读取失败，字段倒排索引将缺少此记录（主键索引不受影响）: {}
+VarLenBuffer offsets invariant check failed (non-empty/first-0/monotonic/upper-bound)	VarLenBuffer offsets 不变量校验失败（非空/首0/单调/上界）
+VectorStore::new: dim={dim} exceeds limit {MAX_DIM} (persistent file may be corrupted)	VectorStore::new: dim={dim} 超过上限 {MAX_DIM}（可能是持久化文件损坏）
+W10: self-learning engine diagnostics	W10: 自学习引擎诊断
+WAL compaction completed	WAL 压缩完成
+WAL compaction failed (correctness unaffected)	WAL 压缩失败（不影响正确性）
+WAL final flush failed; acked data may be lost	WAL 最终 flush 失败，可能丢失已 ack 的数据
+WAL fsync timed out after 30s; background thread may be hung	WAL fsync 超时 30s，后台线程可能已 hang
+WAL replay failed: {}	WAL 重放失败: {}
+WAL replay hit a corrupt/truncated frame; truncating to the last valid position	WAL 回放遇到 corrupt/truncated 帧，截断到最后有效位置
+WAL write failed: {}	WAL 写入失败: {}
+WAL write_batch_sync fsync timed out after 30s; background thread may be hung	WAL write_batch_sync fsync 超时 30s，后台线程可能已 hang
+WAL-local Log Sequence Number (`WalEntry.lsn` / `prev_lsn` / the LSN allocated by GroupCommitWal).	WAL 本地 Log Sequence Number（`WalEntry.lsn` / `prev_lsn` / GroupCommitWal 分配的 LSN）。
+WHERE expression missing the node variable name	WHERE 表达式缺少节点变量名
+WHERE unsupported operator (supported: = != > < >= <= IN LIKE): found '{}'	WHERE 不支持的运算符（支持 = != > < >= <= IN LIKE）：找到 '{}'
+XorEncryptor key must not be empty	XorEncryptor key 不能为空
+XorEncryptor provides no security; use Sm4CbcEncryptor	XorEncryptor 不提供安全性，请使用 Sm4CbcEncryptor
+[pks-db] failed to deserialize indexed_fields: {}	[pks-db] indexed_fields 反序列化失败: {}
+[pks-db] failed to serialize indexed_fields: {}	[pks-db] indexed_fields 序列化失败: {}
+acquire_ec_buffers guarantees Some	acquire_ec_buffers 已保证 Some
+applying background graph-optimization results	应用后台图优化结果
+approx query cache skipped writing	approx query cache 跳过写入
+async delete task panicked; table {table_name} may have uncleaned keys left	异步 delete 任务 panic，表 {table_name} 可能残留未清理的 keys
+async delete: table {table_name} has {key_count} keys to clean	异步 delete: 表 {table_name} 待清理 {key_count} keys
+auto-recommendation from workload profile: dim={}, k={}, filter={:.0}%, qps={:.0}, vectors={}, algo={}	基于工作负载画像自动推荐: dim={}, k={}, filter={:.0}%, qps={:.0}, vectors={}, algo={}
+background FastHNSW optimization completed	后台 FastHNSW 优化完成
+background GC compaction failed: {:?}	后台 GC 压缩失败: {:?}
+background RevisitingPG optimization completed	后台 RevisitingPG 优化完成
+background graph-optimization thread exited abnormally; discarding this optimization round	后台图优化线程异常退出，丢弃本轮优化
+batch_sm2_scalar_mul_cpu: scalars length not a multiple of 8, returning empty result	batch_sm2_scalar_mul_cpu: scalars 长度不是 8 的倍数，返回空结果
+cannot parse value: '{}'	无法解析值: '{}'
+classifier retrained (drift recovery)	分类器已重训练（漂移恢复）
+compact(A-44): space reclamation completed	compact(A-44): 空间回收完成
+composite	复合
+correct: NaN rejected - {}	正确: NaN 被拒绝 - {}
+crash recovery: uncommitted transactions found, starting undo replay	崩溃恢复：发现未提交事务，开始回放 undo
+crash-recovery undo completed	崩溃恢复 undo 完成
+crash-recovery undo failed: {} undos unsuccessful (phantom rows/stale values remain); database started with dirty data	崩溃恢复 undo 失败: {} 条 undo 未成功(幻影行/旧值残留)，数据库带脏数据启动
+crash-recovery undo failed; uncommitted data may remain	崩溃恢复 undo 失败，可能残留未提交数据
+crc32 truncated	crc32 截断
+crypto-gm feature disabled; SM4-GCM unavailable	crypto-gm feature 关闭，SM4-GCM 不可用
+crypto-gm feature disabled; SecureRecord provider unavailable	crypto-gm feature 关闭，SecureRecord Provider 不可用
+crypto_guard key_version reached its limit	crypto_guard key_version 已达到上限
+crypto_guard rotate_key requires a 32-byte SM9 master private key	crypto_guard rotate_key 需要 32 字节 SM9 主私钥
+data {} | dim {} | filter selectivity {:.0}% | memory {}MB → ef={}, M={}, nprobe={}	数据量{} | 维度{} | 过滤选择率{:.0}% | 内存{}MB → ef={}, M={}, nprobe={}
+dequantize: illegal quantization code encountered (≥ codebook length); that code maps to 0.0	dequantize: 遇到非法量化码值（≥ codebook 长度），该码映射为 0.0
+deserialization failed: {e}	反序列化失败: {e}
+deserialize_row_json: no valid key field found in JSON; dropping the row	deserialize_row_json: JSON 中未找到有效的 key 字段，丢弃该行
+divisor must not be zero	除数不能为零
+drift detected	检测到漂移
+empty query	空查询
+executing range-filtered search	执行范围过滤搜索
+expected '{}', found '{}'	期望 '{}'，但找到 '{}'
+expected keyword '{}', found '{}'	期望关键字 '{}'，但找到 '{}'
+failed to acquire transaction lock	事务锁获取失败
+failed to acquire transaction read lock	事务读锁获取失败
+failed to clean journal transaction records	清理 journal 事务记录失败
+failed to generate anti-replay nonce	生成防重放 nonce 失败
+failed to initialize KV namespace table: {:?}	KV 命名空间表初始化失败: {:?}
+failed to load watermark state; starting with a blank state: {}	水印状态加载失败，将以空白状态启动: {}
+failed to parse legacy txn_journal.dat, skipping migration	解析旧 txn_journal.dat 失败，跳过迁移
+failed to parse watermark state: {e}	解析水印状态失败: {e}
+failed to read crc32: {e}	读 crc32 失败: {e}
+failed to read file {:?}: {e}	读取文件失败 {:?}: {e}
+failed to read legacy txn_journal.dat, skipping migration	读取旧 txn_journal.dat 失败，跳过迁移
+failed to read magic: {e}	读 magic 失败: {e}
+failed to read old_bytes: {e}	读 old_bytes 失败: {e}
+failed to read sk_len: {e}	读 sk_len 失败: {e}
+failed to read txn_id: {e}	读 txn_id 失败: {e}
+failed to read txn_id_len: {e}	读 txn_id_len 失败: {e}
+failed to read undo body: {e}	读 undo body 失败: {e}
+failed to read watermark state: {e}	读取水印状态失败: {e}
+failed to serialize row JSON (key={}): {}	Row JSON 序列化失败 (key={}): {}
+failed to serialize watermark state: {e}	序列化水印状态失败: {e}
+failed to write file {:?}: {e}	写入文件失败 {:?}: {e}
+failed to write watermark state: {e}	写入水印状态失败: {e}
+field	字段
+field count {} exceeds u16::MAX (65535); only the first 65535 fields are encoded (STORAGE-009)	字段数 {} 超过 u16::MAX (65535)，仅编码前 65535 个字段 (STORAGE-009)
+field {} used in {} queries ({} mode, selectivity {:.1}%), {} index recommended	字段 {} 在 {} 次查询中被使用（{}模式，选择性 {:.1}%），推荐 {} 索引
+file too short ({} bytes); not a valid .pksr file	文件过短（{} 字节），不是有效的 .pksr 文件
+forward-inference bindings reached the limit and were truncated (audit 23 🔴-1: anti cartesian-join DoS)	前向推理绑定数达到上限并截断（审计 23 🔴-1：防笛卡尔积 join DoS）
+frame payload too large: payload_len={payload_len}	帧载荷过大: payload_len={payload_len}
+full-table scan	全表扫描
+get hit an evicted shell block (point-lookup path lacks forced re-fetch) — the row is temporarily invisible, data incomplete!	get 命中 evicted 空壳块（点查路径缺 force 回提）——该行暂不可见，数据不完整！
+high hit rate ({:.0}%), hot access pattern	高命中率({:.0}%)，高频访问模式
+in-memory mode background GC compaction failed: {:?}	内存模式后台 GC 压缩失败: {:?}
+index config enables PQ, but the file has no PQ segment data	索引配置启用了 PQ，但文件中无 PQ 段数据
+index observation statistics	索引观测统计
+initial configuration	初始配置
+internal provider has SM9 DEK sealing disabled	internal Provider 未启用 SM9 DEK 封装
+internal provider has SM9 DEK unsealing disabled	internal Provider 未启用 SM9 DEK 解封
+invalid PKSV file format	无效的 PKSV 文件格式
+invalid compression marker: 0x{:02X}	无效的压缩标记: 0x{:02X}
+invalid float: {}	无效浮点数: {}
+invalid integer: {}	无效整数: {}
+invalid range lower bound: {}	无效范围下界: {}
+invalid range upper bound: {}	无效范围上界: {}
+invalid range: {}	无效范围: {}
+invalid vector dimension: dim={dim}	向量维度非法: dim={dim}
+invalid vector header: dim={dim}, count={count}	向量头非法: dim={dim}, count={count}
+ivf_pq search dimension mismatch, returning empty result	ivf_pq search 维度不匹配，返回空结果
+journal record length {len} exceeds limit {MAX_ENTRY_SIZE}; file may be corrupted	日志记录长度 {len} 超出上限 {MAX_ENTRY_SIZE}，文件可能已损坏
+latency spiked to {}us; RL fine-tuning parameters	延迟飙升至 {}us，RL 微调参数
+legacy-format txn_journal.dat detected; migrating to append-only WAL	检测到旧格式 txn_journal.dat，迁移到追加式 WAL
+lethe continual-learning statistics	lethe 持续学习统计
+low hit rate ({:.0}%), long-tail access pattern	低命中率({:.0}%)，长尾访问模式
+magic mismatch: 0x{:02X} ≠ 0x{:02X}	magic 不匹配: 0x{:02X} ≠ 0x{:02X}
+magic mismatch; not a valid .pksr file	magic 不匹配，不是有效的 .pksr 文件
+materialized view '{}' created successfully, listening on table '{}'	物化视图 '{}' 创建成功，监听表 '{}'
+missing PAX secure provider	缺少 PAX Secure Provider
+missing SecureRecord provider	缺少 SecureRecord Provider
+mixed pattern, hit rate {:.0}%	混合模式，命中率{:.0}%
+namespace ID about to overflow u16 range, wrapping around	命名空间 ID 即将溢出 u16 范围，回绕
+no data; defaulting to LRU	无数据，默认LRU
+no transparent node found; cannot embed watermark	没有找到透明节点，无法嵌入水印
+node neighbor compression completed	节点邻居压缩完成
+numeric operation result must not be negative	数值操作结果不能为负数
+operation '{}' not whitelisted	操作 '{}' 未在白名单中
+parse_value_to_json: all format decoding failed; the row is excluded from ZoneMap (range queries may miss rows)	parse_value_to_json: 所有格式解码失败，该行将从 ZoneMap 排除（范围查询可能漏行）
+partition-aware index selection	分区感知索引选择
+persist cold block failed; rolling back eviction, block kept in warm tier	persist cold block failed; 回滚淘汰，块保留在 warm 层
+pksg: atomic rename failed: {e}	pksg: 原子 rename 失败: {e}
+pksg: failed to create directory: {e}	pksg: 创建目录失败: {e}
+pksg: failed to create temp file: {e}	pksg: 创建临时文件失败: {e}
+pksg: failed to read magic: {e}	pksg: 读取 magic 失败: {e}
+pksg: failed to read string: {e}	pksg: 读取字符串失败: {e}
+pksg: failed to read u32: {e}	pksg: 读取 u32 失败: {e}
+pksg: failed to read u64: {e}	pksg: 读取 u64 失败: {e}
+pksg: failed to read u8: {e}	pksg: 读取 u8 失败: {e}
+pksg: failed to write temp file: {e}	pksg: 写临时文件失败: {e}
+pksg: file declares vertex_count={vertex_count} edge_count={edge_count} exceeding remaining data capacity (max_v={max_vertices}, max_e={max_edges})	pksg: 文件声明 vertex_count={vertex_count} edge_count={edge_count} 超过剩余数据容量 (max_v={max_vertices}, max_e={max_edges})
+pksg: file read failed: {e}	pksg: 读文件失败: {e}
+pksg: fsync failed: {e}	pksg: fsync 失败: {e}
+pksg: invalid UTF-8: {e}	pksg: 无效 UTF-8: {e}
+pksg: invalid file header	pksg: 无效的文件头
+pksg: invalid file header (magic mismatch)	pksg: 无效的文件头（magic 不匹配）
+pksg: version incompatible (expected {VERSION}, got {version})	pksg: 版本不兼容（期望 {VERSION}, 得到 {version}）
+point lookup	点查
+points and row_ids length mismatch	points 和 row_ids 长度不匹配
+post-crash-recovery flush failed	崩溃恢复后 flush 失败
+producer thread panicked	Producer 线程 panic
+property parse error, expected ',' or '}'	属性解析错误，期望 ',' 或 '}'
+quake partition statistics and engine selection	quake 分区统计与引擎选择
+quantize_scalar produced out-of-range code {} (codebook len {})	quantize_scalar 产出越界码 {} (codebook len {})
+query plan cache hit, skipping rebuild	查询计划缓存命中，跳过重建
+query vector dimension mismatch with index, returning empty result	查询向量维度与索引不匹配，返回空结果
+query-planning request summary	查询规划请求摘要
+range scan	范围扫描
+read failed: {e}	读取失败: {e}
+recall dropped to {:.1}%; RL fine-tuning parameters	recall 降至 {:.1}%，RL 微调参数
+recommended from similar workload history (score {:.2})	基于相似工作负载历史推荐（效果得分 {:.2}）
+recovery_scan hit data corruption, stopping the scan ({} valid records read)	recovery_scan 遇到数据损坏，停止扫描（已读 {} 条有效记录）
+rects and row_ids length mismatch	rects 和 row_ids 长度不匹配
+refusing to insert a vector with NaN/Inf components	拒绝插入含 NaN/Inf 分量的向量
+replaying foreground deletes during optimization into the new index	重放优化期间的前台删除到新索引
+replaying foreground inserts during optimization into the new index	重放优化期间的前台插入到新索引
+rotate skipped keys with active readers (ref+TTL protection)	rotate 跳过有活跃 reader 的 key（ref+TTL 保护）
+scan_all hit an evicted shell block (re-fetch missing) — rows of that block skipped, data incomplete!	scan_all 遇到 evicted 空壳块（回提缺失）——该块行被跳过，数据不完整！
+scan_projected hit an evicted shell block (re-fetch missing) — rows of that block skipped, data incomplete!	scan_projected 遇到 evicted 空壳块（回提缺失）——该块行被跳过，数据不完整！
+search_approx: sample_dims=0, skipping approximate search	search_approx: sample_dims=0, 跳过近似搜索
+serialization failed: {e}	序列化失败: {e}
+shared partition scan completed	共享分区扫描完成
+starting online oracle training	开始 oracle 在线训练
+starting tokio runtime	启动 tokio runtime
+table '{}' not authorized for access	表 '{}' 未授权访问
+table {table_name}: all keys have active readers, skipping this rotate	表 {table_name} 所有 key 有活跃 reader，跳过本次 rotate
+table {} already exists; create_table refuses to overwrite (drop_table first to rebuild)	表 {} 已存在，create_table 拒绝覆盖（如需重建请先 drop_table）
+table {} not found	表 {} 不存在
+table-level subscriber channel full, dropping event (lsn={})	表级订阅者 channel 满，丢弃事件 (lsn={})
+text exceeds the index limit; indexed after truncation	文本超过索引上限，截断后索引
+text search	文本检索
+transaction {} already exists	事务 {} 已存在
+transaction {} has invalid state	事务 {} 状态无效
+transaction {} not found	事务 {} 不存在
+txn_id truncated	txn_id 截断
+txn_journal compact directory fsync failed (rename durability affected)	txn_journal compact 目录 fsync 失败（rename 持久性受影响）
+txn_journal lock poisoned; cannot mark the transaction as Committed	txn_journal 锁中毒，无法标记事务为 Committed
+txn_journal lock poisoned; skipping crash-recovery undo	txn_journal 锁中毒，跳过崩溃恢复 undo
+txn_journal.wal replay failed; treating as an empty log (crash recovery may be incomplete)	txn_journal.wal 回放失败，按空日志处理（崩溃恢复可能不完整）
+undo entry format invalid, skipped	undo 条目格式非法，跳过
+undo insert key parse failed, skipped	undo insert key 解析失败，跳过
+undo insert-remove failed (row may already be gone; idempotent)	undo insert-remove 失败（可能行已不存在，幂等）
+undo old_bytes truncated	undo old_bytes 截断
+undo payload body truncated	undo payload body 截断
+undo payload snapshot_key_len truncated	undo payload snapshot_key_len 截断
+undo update key parse failed, skipped	undo update key 解析失败，跳过
+undo update-restore failed	undo update-restore 失败
+unknown crypto_guard key_version: {}	未知 crypto_guard key_version: {}
+unknown object_store backend: {other} (supported: memory/local/s3)	未知 object_store backend: {other}（支持 memory/local/s3）
+unknown op: {}	未知 op: {}
+unregistered agent: {}	未注册的 Agent: {}
+unsupported .pksr version: {} (currently supported: {})	不支持的 .pksr 版本: {}（当前支持 {}）
+unsupported atomic operation type	不支持的原子操作类型
+unsupported encryption algorithm	不支持的加密算法
+unterminated string	未闭合的字符串
+using cached selectivity statistics	使用缓存的选择性统计
+vector count too large: count={count}	向量数量过大: count={count}
+vector dimensions must match	向量维度必须相同
+vector metadata too long: meta_len={meta_len}	向量元数据过长: meta_len={meta_len}
+vector search	向量检索
+vector stream processing panicked: {:?}	向量流处理 panic: {:?}
+warm block col {i}: neither compressed nor raw data present (block corrupted)	warm block col {i}: 无压缩数据也无原始数据（块损坏）
+warm block col {i}: row_count inconsistent (column {} vs block {})	warm block col {i}: row_count 不一致（列 {} vs 块 {}）
+watermark data must not be empty	水印数据不能为空
+watermark feature not enabled; call enable_watermark() first	水印功能未启用，请先调用 enable_watermark()
+λ-Tune: workload profiling	λ-Tune: 工作负载画像
+🟠-18.125 parent-directory fsync failed; rename durability not guaranteed on Linux	🟠-18.125 父目录 fsync 失败，rename 持久性在 Linux 上不受保证
+🟠-18.38 mark_rolled_back also failed after flush failure	🟠-18.38 flush 失败后 mark_rolled_back 也失败
+index '{}' does not support build	索引 '{}' 不支持 build
+index '{}' does not support search	索引 '{}' 不支持 search
+index '{}' does not support persist	索引 '{}' 不支持 persist
+index '{}' does not support load	索引 '{}' 不支持 load
+plugin name conflict: '{}' (existing v{}.{}.{}, trying to register v{}.{}.{})	插件名称冲突: '{}'(已有 v{}.{}.{}，尝试注册 v{}.{}.{})
+plugin not found: '{}'	插件未找到: '{}'
+invalid plugin name: '{}'	无效的插件名称: '{}'
+plugin registry lock poisoned: {}	插件注册表锁中毒: {}
+unknown node: {}	未知节点: {}
+DSQP forwarding failed: {}	DSQP 转发失败: {}
+response read failed: {}	响应读取失败: {}
+JSON parsing failed: {}	JSON 解析失败: {}
+DSQP response parsing failed: {}	DSQP 响应解析失败: {}
+node message signing failed: {}	节点消息签名失败: {}
+node message serialization failed: {}	节点消息序列化失败: {}
+gRPC request failed: {}	gRPC 请求失败: {}
+protobuf decoding failed: {}	protobuf 解码失败: {}
+unknown WalOpType: {}	未知 WalOpType: {}
+node {} does not exist	节点 {} 不存在
+membership change validation failed: {}	成员变更校验失败: {}
+membership change replication failed: {}	成员变更复制失败: {}
+node {} is not in the cluster	节点 {} 不在集群中
+table={}, key={}: new routing computation failed	table={}, key={}: 新路由计算失败
+Raft replication failed: {}	Raft 复制失败: {}
+WAL read failed: {}	WAL 读取失败: {}
+CreateRole deserialization failed: {e}	CreateRole 反序列化失败: {e}
+DropRole decoding failed: {e}	DropRole 解码失败: {e}
+table name UTF-8 error: {}	表名 UTF-8 错误: {}
+node {} already exists	节点 {} 已存在
+execution failed: {e}	执行失败: {e}
+transaction begin failed: {e}	开启事务失败: {e}
+in-transaction execution failed: {e}	事务内执行失败: {e}
+SQL parsing failed: {}	SQL 解析失败: {}
+SQL translation failed: {}	SQL 转译失败: {}
+execution failed: {}	执行失败: {}
+DROP TABLE failed: {err}	DROP TABLE 失败: {err}
+showing {} tables	显示 {} 个表
+column '{}' type parsing failed: {e}	列 '{}' 类型解析失败: {e}
+CREATE TABLE '{leaf}' executed successfully (no primary key defined)	CREATE TABLE '{leaf}' 执行成功（未定义主键）
+CREATE TABLE '{leaf}' executed successfully	CREATE TABLE '{leaf}' 执行成功
+CREATE TABLE failed: {e}	CREATE TABLE 失败: {e}
+DDL statement received but not yet supported for execution	DDL 语句已接收但暂不支持执行
+SQL parsing failed (PksDialect/PostgreSQL dialect: {})	SQL 解析失败 (PksDialect/PostgreSQL 方言: {})
+SQL parsing failed (MySQL dialect: {})	SQL 解析失败 (MySQL 方言: {})
+SQL parsing failed (PostgreSQL: {}, MySQL: {})	SQL 解析失败 (PostgreSQL: {}, MySQL: {})
+ST_{} argument format not supported (List form required)	ST_{} 参数格式不支持（需 List 形式）
+ST_{} first argument must be a column name	ST_{} 第一个参数必须是列名
+ST_{} first argument column name is empty	ST_{} 第一个参数列名为空
+ST_{} argument {} must be a numeric expression	ST_{} 参数 {} 必须是数字表达式
+ST_{} argument {} parsing failed: {}	ST_{} 参数 {} 解析失败: {}
+ST_{} argument {} must be a constant	ST_{} argument {} 必须是常量
+ST_{} argument {} must be a number	ST_{} 参数 {} 必须是数字
+BOX contains non-numeric value: {}	BOX 内含非数字: {}
+operator not yet supported: {:?}	暂不支持运算符: {:?}
+only single-statement queries are supported (batch statements not yet supported)	仅支持单语句查询（批量语句暂不支持）
+CREATE INDEX not yet supported: index creation is not implemented; use the kernel API to create indexes	CREATE INDEX 暂不支持：索引创建功能尚未实现。请通过内核 API 创建索引
+DROP TABLE executed successfully	DROP TABLE 执行成功
+TRUNCATE TABLE not yet supported; use DELETE FROM <table> (without WHERE) for full-table deletion	TRUNCATE TABLE 暂不支持。请用 DELETE FROM <table>（无 WHERE）全表删除
+DESCRIBE operation received (concrete behavior not yet implemented)	DESCRIBE 操作已接收（待实现具体操作）
+ALTER TABLE not yet supported: the PKS-DB kernel has no column-level ALTER capability; manage schemas via the DSQP schema API	ALTER TABLE 暂不支持：PKS-DB 内核尚无列级改表能力，请通过 DSQP schema API 管理表结构
+CREATE TABLE requires at least one column	CREATE TABLE 需至少定义一列
+bbox argument must be a string literal or constant	bbox 参数必须是字符串字面量或常量
+bbox argument format not supported	bbox 参数格式不支持
+INSERT missing VALUES source	INSERT 缺少 VALUES 源
+unsupported SQL type (only SELECT/INSERT/UPDATE/DELETE + DDL are supported)	暂不支持的 SQL 类型（仅支持 SELECT/INSERT/UPDATE/DELETE + DDL）
+unsupported INSERT target (only table names)	不支持的 INSERT 目标（仅支持表名）
+DELETE missing FROM table	DELETE 缺少 FROM 表
+cannot extract table name from SELECT	无法从 SELECT 中提取表名
+UPDATE must include a WHERE clause (to prevent full-table update)	UPDATE 必须包含 WHERE 条件（防止全表更新）
+DELETE must include a WHERE clause (to prevent full-table deletion)	DELETE 必须包含 WHERE 条件（防止全表删除）
+unsupported table reference format	不支持的表引用格式
+unsupported assignment target	不支持的赋值目标
+INSERT row count exceeds limit ({}), current: {}	INSERT 行数超过上限 ({}), 当前: {}
+INSERT-SELECT not yet supported	INSERT-SELECT 暂不支持
+{kind} must carry transaction_id (the id returned by BEGIN when the transaction started)	{kind} 必须携带 transaction_id（事务由 BEGIN 开始时返回的 id）
+transaction_id={txn_id} does not exist or has timed out (please BEGIN again)	transaction_id={txn_id} 不存在或已超时注销（请重新 BEGIN）
+usage error: {}	用法错误: {}
+missing subcommand	缺少子命令
+unknown subcommand '{}'	未知子命令 '{}'
+cannot create directory '{}': {}	无法创建目录 '{}': {}
+failed to open database: {}	打开数据库失败: {}
+initialized PKS-DB database: {}	已初始化 PKS-DB 数据库: {}
+registered tables: {}	已注册表数: {}
+init requires a <path> argument	init 需要参数 <path>
+exec requires a <path> argument	exec 需要参数 <path>
+exec requires a <dsqp.json> argument	exec 需要参数 <dsqp.json>
+cannot read query file '{}': {}	无法读取查询文件 '{}': {}
+failed to parse DSQP JSON: {}	DSQP JSON 解析失败: {}
+failed to serialize response: {}	响应序列化失败: {}
+stats requires a <path> argument	stats 需要参数 <path>
+database does not exist: {}	数据库不存在: {}
+failed to get metrics: {}	获取 metrics 失败: {}
+=== PKS-DB status ===	=== PKS-DB 状态 ===
+path: {}	路径: {}
+registered tables: {} ({})	已注册表: {} 个 ({})
+cache entries: {}	缓存条目: {}
+cache hits: {}	缓存命中: {}
+total queries: {}	查询总数: {}
+total errors: {}	错误总数: {}
+average latency: {} us	平均延迟: {} us
+PKS-DB v{} minimal CLI	PKS-DB v{} 最小 CLI
+usage:	用法:
+  pks-cli init <path>            initialize/open a persistent database	  pks-cli init <path>            初始化/打开持久化数据库
+  pks-cli exec <path> <dsqp.json> execute a DSQP JSON file	  pks-cli exec <path> <dsqp.json> 执行 DSQP JSON 文件
+  pks-cli stats <path>           print cache and metrics status	  pks-cli stats <path>           输出缓存与 metrics 状态
+{} requires a non-empty <path> argument (got empty string)	{} 需要非空 <path> 参数（收到空字符串）
+path does not exist	路径不存在
+permission denied	权限不足
+path already exists and is not empty	路径已存在且非空
+JSON parse error: {}	JSON 解析错误: {}
+serialization failed: {}	序列化失败: {}
+failed to acquire {}: {}	获取{}失败: {}
+failed to acquire embedding manager lock: {}	获取嵌入管理器锁失败: {}
+failed to acquire embedding config lock: {}	获取嵌入配置锁失败: {}
+failed to serialize entity_graph: {}	序列化 entity_graph 失败: {}
+failed to read entity_graph.json: {}	读取 entity_graph.json 失败: {}
+failed to deserialize entity_graph: {}	反序列化 entity_graph 失败: {}
+failed to persist auto_id.dat: {}	持久化 auto_id.dat 失败: {}
+task panicked: {}	任务执行 panic: {}
+task execution error: {}	任务执行异常: {}
+failed to start audit writer thread: {e}	启动审计 writer 线程失败: {e}
+audit log range scan failed (cursor={}): {e}	审计表范围扫描失败 (cursor={}): {e}
+prev_hash of key={} is not valid hex: {}	key={} 的 prev_hash 不是合法 hex: {}
+WORM archive write failed: {e}	WORM 归档写入失败: {e}
+failed to persist .chain_head: {e}	.chain_head 持久化失败: {e}
+unknown operation '{}' (possible typo)	未知操作 '{}'（可能是拼写错误）
+field '{}' exists in multiple tables; all returned	字段 '{}' 在多个表中存在，已全部返回
+result truncated to {} rows due to limit	结果超过上限被截断，仅返回 {} 条

@@ -40,7 +40,7 @@ impl QueryPlanner {
         // join_hops / region 剪枝的重建。计划缓存经工作项3（executor 复用）已跨请求
         // 共享——此前 plan() 只写不读（cached_plan() 从未被调用），现在激活读取。
         if let Some(cached) = self.cached_plan(req) {
-            tracing::debug!("查询计划缓存命中，跳过重建");
+            tracing::debug!("query plan cache hit, skipping rebuild");
             return cached;
         }
         let tables = self.extract_tables(req);
@@ -53,7 +53,7 @@ impl QueryPlanner {
             table = %req.table,
             filter_count = req.filters.len(),
             field_count = req.fields.values().map(Vec::len).sum::<usize>(),
-            "查询规划请求摘要"
+            "query-planning request summary"
         );
 
         let fingerprint = cache::fingerprint(

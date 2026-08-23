@@ -267,7 +267,7 @@ impl HeatPredictor {
             hit_ratio_pct,
             old_ttl_ms = current_ttl,
             new_ttl_ms = clamped,
-            "HeatPredictor TTL 调优"
+            "HeatPredictor TTL tuning"
         );
 
         // 重置统计窗口
@@ -403,6 +403,10 @@ impl HotRegionManager {
     ///
     /// 此方法在 **同一个 write lock** 内检查 ref_count 并删除，消除竞态窗口。
     /// 如果 ref_count > 0（reader 在检查期间 acquire 了），返回 false 不删除。
+    ///
+    /// 无条目（key 未 register，如 insert_many_binary 批量路径）= 无 reader 保护，
+    /// 返回 true 允许删除——此前返回 `is_some()` 把无条目误判为"有活跃 reader"，
+    /// 导致 rotate 后 bitcask 已旋转数据永不清理（泄漏 + 每次全量重转）。
     pub fn try_remove_if_no_readers(&self, table: &str, key: i64) -> bool {
         let k = Self::entry_key(table, key);
         let mut entries = self.entries.write();
@@ -411,7 +415,8 @@ impl HotRegionManager {
         {
             return false; // reader 在检查期间 acquire 了，放弃删除
         }
-        entries.remove(&k).is_some()
+        entries.remove(&k);
+        true
     }
 
     /// 扫描所有可淘汰的 key（后台线程调用）

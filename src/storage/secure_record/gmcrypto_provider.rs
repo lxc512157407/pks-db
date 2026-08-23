@@ -91,7 +91,7 @@ impl CryptoProvider for GmCryptoProvider {
 
     fn sm9_unwrap_dek(&self, user_id: &[u8], wrapped: &[u8], key_len: usize) -> PksResult<Vec<u8>> {
         if user_id != self.sm9_user.user_id.as_slice() {
-            return Err(PksError::StorageError("SM9 用户标识不匹配".into()));
+            return Err(PksError::StorageError("SM9 user identifier mismatch".into()));
         }
         sm9_unwrap(&self.sm9_master.master_public, wrapped, key_len, user_id)
     }
@@ -103,12 +103,12 @@ impl CryptoProvider for GmCryptoProvider {
 fn load_sm9_master() -> Option<Sm9MasterKey> {
     let hex = std::env::var("PKSDB_SM9_MASTER_KEY").ok()?;
     let bytes = decode_hex_32(&hex).or_else(|| {
-        tracing::error!("PKSDB_SM9_MASTER_KEY 格式无效（需要 64 字符十六进制字符串）");
+        tracing::error!("PKSDB_SM9_MASTER_KEY invalid format (64-character hex string required)");
         None
     })?;
     Sm9MasterKey::from_private_key(&bytes)
         .map_err(|e| {
-            tracing::error!("PKSDB_SM9_MASTER_KEY 无法构造 SM9 主密钥: {}", e);
+            tracing::error!("PKSDB_SM9_MASTER_KEY cannot construct the SM9 master key: {}", e);
             e
         })
         .ok()

@@ -93,8 +93,12 @@ fn passthrough_provider_embed_batch_multiple_returns_empty_vecs() {
     // 所以 embed_batch 应该返回 Ok(vec![vec![], vec![], vec![]])
     assert_eq!(
         embeddings.len(),
-        0,
-        "PassthroughProvider embed_batch 默认实现返回空 Vec"
+        3,
+        "trait 契约：每文本一向量（Passthrough 每个都是空向量）"
+    );
+    assert!(
+        embeddings.iter().all(|v| v.is_empty()),
+        "PassthroughProvider 每个向量应为空"
     );
 }
 
@@ -309,7 +313,7 @@ fn dummy_provider_same_text_same_instance_same_vector() {
     assert_eq!(vec1, vec2, "同一实例相同文本应产生相同向量");
 }
 
-/// 不同实例相同文本产生不同向量（salt 隔离）
+/// 不同实例相同文本产生相同向量（🔴-2 固定 salt 语义）
 #[test]
 fn dummy_provider_same_text_different_instances_different_vectors() {
     // Arrange
@@ -322,7 +326,10 @@ fn dummy_provider_same_text_different_instances_different_vectors() {
     let vec2 = provider2.embed(text).unwrap();
 
     // Assert
-    assert_ne!(vec1, vec2, "不同实例应有不同 salt，产生不同向量");
+    // 原"不同实例不同向量（salt 隔离）"预期在 a25df928 🔴-2 修复后出生即红：
+    // 时间戳+计数器 salt 会导致重启后 $vector 不可比较、向量索引静默损坏，
+    // 修复改为固定常量 DUMMY_PROVIDER_SALT，跨实例/跨重启确定性是既定设计。
+    assert_eq!(vec1, vec2, "固定 salt 下不同实例应产生相同向量（跨重启可比较）");
 }
 
 // ============================================================
@@ -354,7 +361,11 @@ fn remote_provider_without_feature_returns_error() {
         "错误消息应包含 feature 名称"
     );
     assert!(
-        err_msg.contains("禁止静默降级"),
+        err_msg.contains("remote-embed"),
+        "错误消息应包含 feature 名称"
+    );
+    assert!(
+        err_msg.contains("forbidden"),
         "错误消息应说明禁止静默降级"
     );
 }

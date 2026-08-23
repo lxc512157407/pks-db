@@ -234,7 +234,7 @@ fn lock_err_error_message_contains_failure_indicator() {
     // Assert — PksError::Internal 格式化包含 "失败"
     let msg = format!("{}", err);
     assert!(
-        msg.contains("失败") || msg.contains("Failed") || msg.contains("poison"),
+        msg.contains("失败") || msg.contains("Failed") || msg.contains("failed") || msg.contains("poison"),
         "消息应含失败/poison 指示: {}",
         msg
     );
@@ -314,10 +314,10 @@ fn lock_or_recover_recovers_from_poison() {
 
     let _ = handle.join();
 
-    // 恢复后应能获取锁
-    let guard = m.lock().map_err(lock_err("中毒锁"));
-    assert!(guard.is_ok(), "恢复后应能正常获取锁");
-    assert_eq!(*guard.unwrap(), 0);
+    // 恢复后应能获取锁（lock_or_recover 降级恢复；裸 lock 对中毒锁永远 Err，
+    // 该测试原误用 m.lock() 出生即红——历史盲区测试首次真跑暴露）
+    let guard = lock_or_recover(&m);
+    assert_eq!(*guard, 0);
 }
 
 #[test]

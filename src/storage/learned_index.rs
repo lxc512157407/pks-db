@@ -135,24 +135,24 @@ impl QueryLearner {
             };
 
             let reason = format!(
-                "字段 {} 在 {} 次查询中被使用（{}模式，选择性 {:.1}%），推荐 {} 索引",
+                "field {} used in {} queries ({} mode, selectivity {:.1}%), {} index recommended",
                 feature.field,
                 feature.query_count,
                 match &feature.query_type {
-                    QueryType::PointLookup => "点查",
-                    QueryType::RangeScan => "范围扫描",
-                    QueryType::FullScan => "全表扫描",
-                    QueryType::VectorSearch => "向量检索",
-                    QueryType::TextSearch => "文本检索",
+                    QueryType::PointLookup => "point lookup",
+                    QueryType::RangeScan => "range scan",
+                    QueryType::FullScan => "full-table scan",
+                    QueryType::VectorSearch => "vector search",
+                    QueryType::TextSearch => "text search",
                 },
                 feature.selectivity * 100.0,
                 match &index_type {
-                    IndexType::FieldIndex => "字段",
-                    IndexType::BloomFilter => "布隆过滤器",
+                    IndexType::FieldIndex => "field",
+                    IndexType::BloomFilter => "Bloom filter",
                     IndexType::ZoneMap => "Zone Map",
-                    IndexType::HnswVector => "HNSW向量",
-                    IndexType::Bm25Text => "BM25全文",
-                    IndexType::Composite => "复合",
+                    IndexType::HnswVector => "HNSW vector",
+                    IndexType::Bm25Text => "BM25 full-text",
+                    IndexType::Composite => "composite",
                 }
             );
 

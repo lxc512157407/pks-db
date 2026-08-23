@@ -197,7 +197,7 @@ impl VectorStore {
         if dim > MAX_DIM {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                format!("SVFUSION: dim={dim} 超过上限 {MAX_DIM}"),
+                format!("SVFUSION: dim={dim} exceeds limit {MAX_DIM}"),
             ));
         }
 

@@ -159,7 +159,7 @@ fn test_materialized_view_manager_create_projection_view() {
     let result = manager.create_view(&observers, definition);
 
     assert!(result.is_ok());
-    assert!(result.unwrap().contains("创建成功"));
+    assert!(result.unwrap().contains("created successfully"));
 
     let views = manager.list_views();
     assert_eq!(views.len(), 1);

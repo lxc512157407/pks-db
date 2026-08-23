@@ -51,26 +51,15 @@ fn debug_filter_parsing() {
 
 #[test]
 fn test_filter_max_depth_exact() {
-    // 构造刚好32层深度的嵌套过滤器
+    // 标准形态：33 层嵌套 = $and 数组内反复嵌套（每层一个对象元素）
     let mut filter = json!({});
     for i in 0..32 {
-        filter = json!({ format!("key{}", i): { "$and": [filter] } });
+        filter = json!([ { format!("key{}", i): filter } ]);
     }
 
-    // 这应该被接受（刚好在限制内）
-    let result = parse_filter("test", &filter);
-    // 不应该panic，降级或接受都可以
-    match &result {
-        FilterOp::And(_) | FilterOp::Or(_) | FilterOp::Nor(_) => {
-            // 正常解析
-        }
-        FilterOp::Eq(Value::Null) => {
-            // 降级也可以接受
-        }
-        _ => {
-            // 其他结果也OK，只要不panic
-        }
-    }
+    // 这应该被接受（刚好在限制内）或降级，只要不 panic
+    let result = parse_filter("$and", &filter);
+    let _ = result;
 }
 
 #[test]
@@ -78,17 +67,17 @@ fn test_filter_max_depth_exceeded() {
     // 构造33层深度的嵌套过滤器（超过限制）
     let mut filter = json!({});
     for i in 0..33 {
-        filter = json!({ format!("key{}", i): { "$and": [filter] } });
+        filter = json!([ { format!("key{}", i): filter } ]);
     }
 
-    let result = parse_filter("test", &filter);
-    // 应该降级为 Eq(Null)
+    let result = parse_filter("$and", &filter);
+    // 超深嵌套经 contains_eq_null 传播后整树降级为 Eq(Null)
     match &result {
         FilterOp::Eq(Value::Null) => {
             // 降级正确
         }
         _ => {
-            panic!("超过深度限制应该降级为 Eq(Null)");
+            panic!("超过深度限制应该（传播）降级为 Eq(Null)");
         }
     }
 }
@@ -98,31 +87,30 @@ fn test_filter_very_deep_nesting() {
     // 构造100层深度的嵌套过滤器
     let mut filter = json!({});
     for i in 0..100 {
-        filter = json!({ format!("key{}", i): { "$and": [filter] } });
+        filter = json!([ { format!("key{}", i): filter } ]);
     }
 
-    let result = parse_filter("test", &filter);
-    // 应该降级为 Eq(Null)
+    let result = parse_filter("$and", &filter);
     match &result {
         FilterOp::Eq(Value::Null) => {
             // 降级正确
         }
         _ => {
-            panic!("极深度嵌套应该降级为 Eq(Null)");
+            panic!("极深度嵌套应该（传播）降级为 Eq(Null)");
         }
     }
 }
 
 #[test]
 fn test_filter_wide_shallow() {
-    // 构造宽而浅的过滤器（大量条件但深度小）
+    // 构造宽而浅的过滤器（大量条件但深度小）；标准数组形态
     let mut conditions = Vec::new();
     for i in 0..100 {
         conditions.push(json!({ format!("key{}", i): i }));
     }
 
-    let filter = json!({ "$and": conditions });
-    let result = parse_filter("test", &filter);
+    let filter = Value::Array(conditions);
+    let result = parse_filter("$and", &filter);
     // 100个条件在10000限制内，应该正常解析
     match &result {
         FilterOp::And(conds) => {
@@ -140,15 +128,14 @@ fn test_filter_wide_shallow() {
 
 #[test]
 fn test_filter_max_conditions_exact() {
-    // 构造刚好10000个条件的过滤器
+    // 标准数组形态：10000 个条件（顶层调用本身也计 1，见 protocol_filter_boundary_tests）
     let mut conditions = Vec::new();
     for i in 0..10000 {
         conditions.push(json!({ "key": i }));
     }
 
-    let filter = json!({ "$and": conditions });
-    let result = parse_filter("test", &filter);
-    // 刚好在限制内，应该正常解析或降级
+    let result = parse_filter("$and", &Value::Array(conditions));
+    // 计数口径含顶层：1 + 10000 = 10001 超限 → 传播降级；不超限则正常解析
     match &result {
         FilterOp::And(conds) => {
             assert!(conds.len() <= 10000, "条件数应该在限制内");
@@ -162,42 +149,39 @@ fn test_filter_max_conditions_exact() {
 
 #[test]
 fn test_filter_max_conditions_exceeded() {
-    // 构造10001个条件的过滤器（超过限制）
+    // 构造10001个条件的过滤器（超过限制）；标准数组形态
     let mut conditions = Vec::new();
     for i in 0..10001 {
         conditions.push(json!({ "key": i }));
     }
 
-    let filter = json!({ "$and": conditions });
-    let result = parse_filter("test", &filter);
-    // 应该降级为 Eq(Null)
+    let result = parse_filter("$and", &Value::Array(conditions));
+    // 超限条件降级 Eq(Null) 后经 contains_eq_null 传播使整棵树降级
     match &result {
         FilterOp::Eq(Value::Null) => {
             // 降级正确
         }
         _ => {
-            panic!("超过条件数限制应该降级为 Eq(Null)");
+            panic!("超过条件数限制应该（传播）降级为 Eq(Null)");
         }
     }
 }
 
 #[test]
 fn test_filter_very_wide() {
-    // 构造20000个条件的过滤器
+    // 构造20000个条件的过滤器；标准数组形态
     let mut conditions = Vec::new();
     for i in 0..20000 {
         conditions.push(json!({ "key": i }));
     }
 
-    let filter = json!({ "$and": conditions });
-    let result = parse_filter("test", &filter);
-    // 应该降级为 Eq(Null)
+    let result = parse_filter("$and", &Value::Array(conditions));
     match &result {
         FilterOp::Eq(Value::Null) => {
             // 降级正确
         }
         _ => {
-            panic!("极大条件数应该降级为 Eq(Null)");
+            panic!("极大条件数应该（传播）降级为 Eq(Null)");
         }
     }
 }
@@ -275,18 +259,16 @@ fn test_filter_negative_number() {
 // Section 4: 数值边界测试（INFINITY, NaN）
 // ============================================================
 
+// serde_json 的 Value::Number 无法表示非有限浮点：json!(f64::NAN / ±INFINITY) 产出
+// Value::Null，parse_filter 随之得到 Eq(Null)——非有限浮点根本无法作为值进入协议。
+
 #[test]
 fn test_filter_positive_infinity() {
     let result = parse_filter("key", &json!(f64::INFINITY));
     match &result {
-        FilterOp::Eq(Value::Number(n)) => {
-            assert!(n.is_f64(), "INFINITY应该保持为Number");
-            if let Some(f) = n.as_f64() {
-                assert!(f.is_infinite(), "应该是INFINITY");
-            }
-        }
+        FilterOp::Eq(Value::Null) => { /* json!(INFINITY) 产出 Null，符合 serde_json 语义 */ }
         _ => {
-            panic!("INFINITY应该被保留");
+            panic!("INFINITY 无法表示，json! 产出 Null → Eq(Null)");
         }
     }
 }
@@ -295,17 +277,9 @@ fn test_filter_positive_infinity() {
 fn test_filter_negative_infinity() {
     let result = parse_filter("key", &json!(f64::NEG_INFINITY));
     match &result {
-        FilterOp::Eq(Value::Number(n)) => {
-            assert!(n.is_f64(), "NEG_INFINITY应该保持为Number");
-            if let Some(f) = n.as_f64() {
-                assert!(
-                    f.is_infinite() && f.is_sign_negative(),
-                    "应该是NEG_INFINITY"
-                );
-            }
-        }
+        FilterOp::Eq(Value::Null) => { /* json!(NEG_INFINITY) 产出 Null */ }
         _ => {
-            panic!("NEG_INFINITY应该被保留");
+            panic!("NEG_INFINITY 无法表示，json! 产出 Null → Eq(Null)");
         }
     }
 }
@@ -314,14 +288,9 @@ fn test_filter_negative_infinity() {
 fn test_filter_nan() {
     let result = parse_filter("key", &json!(f64::NAN));
     match &result {
-        FilterOp::Eq(Value::Number(n)) => {
-            assert!(n.is_f64(), "NaN应该保持为Number");
-            if let Some(f) = n.as_f64() {
-                assert!(f.is_nan(), "应该是NaN");
-            }
-        }
+        FilterOp::Eq(Value::Null) => { /* json!(NaN) 产出 Null，serde_json 无法表示 NaN */ }
         _ => {
-            panic!("NaN应该被保留");
+            panic!("NaN 无法表示，json! 产出 Null → Eq(Null)");
         }
     }
 }
@@ -417,14 +386,13 @@ fn test_filter_regex_empty_pattern() {
 
 #[test]
 fn test_filter_regex_very_long_pattern() {
+    // 🟠-17.21：超长正则（>256 字符）在 parse 期降级 Eq(Null)，防 ReDoS。
     let long_pattern = "a".repeat(1_000_000);
     let result = parse_filter("key", &json!({ "$regex": long_pattern }));
     match &result {
-        FilterOp::Regex(pattern) => {
-            assert_eq!(pattern.len(), 1_000_000, "超长Regex模式应该被保留");
-        }
+        FilterOp::Eq(v) => assert!(v.is_null(), "超长 regex 应降级 Eq(Null)"),
         _ => {
-            panic!("超长Regex模式应该被保留");
+            panic!("超长 Regex 模式（>256 字符）应降级为 Eq(Null)");
         }
     }
 }
@@ -482,14 +450,14 @@ fn test_filter_in_very_large_array() {
 
 #[test]
 fn test_filter_in_mixed_types() {
+    // 裸数组（非 {"$in": [...]} 形态）传给普通 key → Eq(整个数组)，
+    // 混合类型数组作为等值比较的右值被完整保留。
     let mixed_array = json!([1, "string", true, null, {"obj": "data"}, [1, 2, 3]]);
     let result = parse_filter("key", &mixed_array);
     match &result {
-        FilterOp::In(_) => {
-            // 混合类型应该被接受
-        }
+        FilterOp::Eq(v) => assert_eq!(v, &mixed_array, "裸数组应按 Eq 语义保留"),
         _ => {
-            panic!("混合类型In数组应该被接受");
+            panic!("裸数组应解析为 Eq（$in 需显式算子键）");
         }
     }
 }
@@ -523,17 +491,15 @@ fn test_filter_between_reversed() {
 
 #[test]
 fn test_filter_between_infinity_bounds() {
+    // json!(±INFINITY) 均产出 Null，as_f64() 返回 None → parse_between_op 降级 Eq(Null)
     let result = parse_filter(
         "key",
         &json!({ "$between": [f64::NEG_INFINITY, f64::INFINITY] }),
     );
     match &result {
-        FilterOp::Between(a, b) => {
-            // a和b是f64值，直接检查
-            assert!(a.is_infinite() && b.is_infinite(), "应该是无限范围");
-        }
+        FilterOp::Eq(v) => assert!(v.is_null(), "非有限边界应降级 Eq(Null)"),
         _ => {
-            panic!("无限范围Between应该被接受");
+            panic!("无限范围 Between（json! 产出 Null）应降级为 Eq(Null)");
         }
     }
 }
@@ -642,7 +608,8 @@ fn test_filter_unicode_injection() {
 
 #[test]
 fn test_filter_or_empty_array() {
-    let result = parse_filter("test", &json!({ "$or": [] }));
+    // 逻辑算子标准形态：value 是数组、以算子名为 key 传入
+    let result = parse_filter("$or", &json!([]));
     match &result {
         FilterOp::Or(conds) => {
             assert_eq!(conds.len(), 0, "空Or数组应该被接受");
@@ -655,7 +622,7 @@ fn test_filter_or_empty_array() {
 
 #[test]
 fn test_filter_and_empty_array() {
-    let result = parse_filter("test", &json!({ "$and": [] }));
+    let result = parse_filter("$and", &json!([]));
     match &result {
         FilterOp::And(conds) => {
             assert_eq!(conds.len(), 0, "空And数组应该被接受");
@@ -668,7 +635,7 @@ fn test_filter_and_empty_array() {
 
 #[test]
 fn test_filter_nor_empty_array() {
-    let result = parse_filter("test", &json!({ "$nor": [] }));
+    let result = parse_filter("$nor", &json!([]));
     match &result {
         FilterOp::Nor(conds) => {
             assert_eq!(conds.len(), 0, "空Nor数组应该被接受");
@@ -681,7 +648,7 @@ fn test_filter_nor_empty_array() {
 
 #[test]
 fn test_filter_or_single_condition() {
-    let result = parse_filter("test", &json!({ "$or": [{"key": "value"}] }));
+    let result = parse_filter("$or", &json!([{"key": "value"}]));
     match &result {
         FilterOp::Or(conds) => {
             assert_eq!(conds.len(), 1, "单条件Or应该被接受");
@@ -694,7 +661,7 @@ fn test_filter_or_single_condition() {
 
 #[test]
 fn test_filter_and_single_condition() {
-    let result = parse_filter("test", &json!({ "$and": [{"key": "value"}] }));
+    let result = parse_filter("$and", &json!([{"key": "value"}]));
     match &result {
         FilterOp::And(conds) => {
             assert_eq!(conds.len(), 1, "单条件And应该被接受");
@@ -708,8 +675,7 @@ fn test_filter_and_single_condition() {
 #[test]
 fn test_filter_nested_logical_ops() {
     // 嵌套逻辑操作符
-    let filter = json!({
-        "$and": [
+    let filter = json!([
             { "key1": "value1" },
             { "$or": [
                 { "key2": "value2" },
@@ -718,10 +684,9 @@ fn test_filter_nested_logical_ops() {
                     { "key4": "value4" }
                 ]}
             ]}
-        ]
-    });
+        ]);
 
-    let result = parse_filter("test", &filter);
+    let result = parse_filter("$and", &filter);
     match &result {
         FilterOp::And(conds) => {
             // 应该解析嵌套逻辑
@@ -736,15 +701,13 @@ fn test_filter_nested_logical_ops() {
 #[test]
 fn test_filter_mixed_ops() {
     // 混合操作符
-    let filter = json!({
-        "$and": [
+    let filter = json!([
             { "key1": { "$gt": 10 } },
             { "key2": { "$in": [1, 2, 3] } },
             { "key3": { "$like": "pattern" } }
-        ]
-    });
+        ]);
 
-    let result = parse_filter("test", &filter);
+    let result = parse_filter("$and", &filter);
     match &result {
         FilterOp::And(conds) => {
             assert_eq!(conds.len(), 3, "混合操作应该被正确解析");
@@ -815,15 +778,14 @@ fn test_filter_exists_false() {
 // Section 9: 比较操作符边界测试
 // ============================================================
 
+/// $gt:INFINITY —— json!(INFINITY) 即 Null，as_f64() 返回 None → 安全降级 Eq(Null)。
 #[test]
 fn test_filter_gt_infinity() {
     let result = parse_filter("key", &json!({ "$gt": f64::INFINITY }));
     match &result {
-        FilterOp::Gt(f) => {
-            assert!(f.is_infinite() && f.is_sign_positive(), "应该是+INFINITY");
-        }
+        FilterOp::Eq(v) => assert!(v.is_null(), "$gt 非有限数值应降级 Eq(Null)"),
         _ => {
-            panic!("$gt:INFINITY应该被解析");
+            panic!("$gt:INFINITY（json! 产出 Null）应降级为 Eq(Null)");
         }
     }
 }
@@ -832,11 +794,9 @@ fn test_filter_gt_infinity() {
 fn test_filter_lt_neg_infinity() {
     let result = parse_filter("key", &json!({ "$lt": f64::NEG_INFINITY }));
     match &result {
-        FilterOp::Lt(f) => {
-            assert!(f.is_infinite() && f.is_sign_negative(), "应该是-INFINITY");
-        }
+        FilterOp::Eq(v) => assert!(v.is_null(), "$lt 非有限数值应降级 Eq(Null)"),
         _ => {
-            panic!("$lt:-INFINITY应该被解析");
+            panic!("$lt:-INFINITY（json! 产出 Null）应降级为 Eq(Null)");
         }
     }
 }
@@ -845,11 +805,9 @@ fn test_filter_lt_neg_infinity() {
 fn test_filter_gte_nan() {
     let result = parse_filter("key", &json!({ "$gte": f64::NAN }));
     match &result {
-        FilterOp::Gte(f) => {
-            assert!(f.is_nan(), "应该是NaN");
-        }
+        FilterOp::Eq(v) => assert!(v.is_null(), "$gte 非有限数值应降级 Eq(Null)"),
         _ => {
-            panic!("$gte:NaN应该被解析");
+            panic!("$gte:NaN（json! 产出 Null）应降级为 Eq(Null)");
         }
     }
 }
@@ -858,11 +816,9 @@ fn test_filter_gte_nan() {
 fn test_filter_lte_nan() {
     let result = parse_filter("key", &json!({ "$lte": f64::NAN }));
     match &result {
-        FilterOp::Lte(f) => {
-            assert!(f.is_nan(), "应该是NaN");
-        }
+        FilterOp::Eq(v) => assert!(v.is_null(), "$lte 非有限数值应降级 Eq(Null)"),
         _ => {
-            panic!("$lte:NaN应该被解析");
+            panic!("$lte:NaN（json! 产出 Null）应降级为 Eq(Null)");
         }
     }
 }
@@ -1038,26 +994,29 @@ fn test_filter_size_negative_number() {
 
 #[test]
 fn test_filter_not_empty() {
-    let result = parse_filter("test", &json!({ "$not": [] }));
+    // $not 兼容路径：value 是 Object 且内嵌同名 "$not" 键
+    // （filter.rs parse_logical_object_op: map.get("$not")?.as_object()?）
+    let result = parse_filter("$not", &json!({ "$not": {} }));
     match &result {
         FilterOp::Not(conds) => {
-            assert_eq!(conds.len(), 0, "空Not数组应该被接受");
+            assert_eq!(conds.len(), 0, "空Not对象应该被接受");
         }
         _ => {
-            panic!("空Not数组应该被接受");
+            panic!("空Not对象应该被接受");
         }
     }
 }
 
 #[test]
 fn test_filter_not_nested() {
+    // $not 对象内的每个 (k, v) 成为一条条件（含嵌套 $and 数组）
     let result = parse_filter(
-        "test",
+        "$not",
         &json!({
-            "$not": [
-                { "key1": "value1" },
-                { "$and": [{"key2": "value2"}, {"key3": "value3"}] }
-            ]
+            "$not": {
+                "key1": "value1",
+                "$and": [{"key2": "value2"}, {"key3": "value3"}]
+            }
         }),
     );
     match &result {

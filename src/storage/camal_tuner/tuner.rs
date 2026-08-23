@@ -127,7 +127,7 @@ impl CamalTuner {
             params: self.best_params.clone(),
             estimated_cost: self.cost_model.estimate(&self.best_params, &self.workload),
             improvement_pct: 0.0,
-            reason: "初始配置".into(),
+            reason: "initial configuration".into(),
         };
 
         for _ in 0..rounds {

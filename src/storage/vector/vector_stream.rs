@@ -151,7 +151,7 @@ impl VectorStreamEngine {
         match panic_result {
             Ok(_) => results,
             Err(e) => {
-                tracing::error!("向量流处理 panic: {:?}", e);
+                tracing::error!("vector stream processing panicked: {:?}", e);
                 vec![StreamResult::Noop]
             }
         }

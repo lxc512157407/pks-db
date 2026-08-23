@@ -68,7 +68,7 @@ impl RTreeIndex {
 
     /// 从 TypedColumn::Point 提取 MBR 并构建
     pub fn build_from_points(points: &[[f64; 2]], row_ids: &[RowId], config: RTreeConfig) -> Self {
-        debug_assert_eq!(points.len(), row_ids.len(), "points 和 row_ids 长度不匹配");
+        debug_assert_eq!(points.len(), row_ids.len(), "points and row_ids length mismatch");
         let items: Vec<Item> = points
             .iter()
             .zip(row_ids.iter())
@@ -79,7 +79,7 @@ impl RTreeIndex {
 
     /// 从 TypedColumn::Rect 提取 MBR 并构建
     pub fn build_from_rects(rects: &[[f64; 4]], row_ids: &[RowId], config: RTreeConfig) -> Self {
-        debug_assert_eq!(rects.len(), row_ids.len(), "rects 和 row_ids 长度不匹配");
+        debug_assert_eq!(rects.len(), row_ids.len(), "rects and row_ids length mismatch");
         let items: Vec<Item> = rects
             .iter()
             .zip(row_ids.iter())

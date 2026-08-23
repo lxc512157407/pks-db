@@ -256,6 +256,81 @@ pub fn columnar_chunk_into_record_batch(
                         nulls,
                     }),
                 ) => decimal_from_parts(bytes, offsets, nulls, *precision, *scale as i8),
+                // ── plan32 G2：干净块共享列的零拷贝包装（Arc→Arrow，无 gather）──
+                // values/nulls 直接 from_custom_allocation（Arc<dyn Allocation>
+                // blanket impl），与 owned 路径逐值等价（对拍测试锁定）。
+                (FieldType::I64 | FieldType::Serial, Some(ChunkColumn::SharedI64 { values, nulls })) => {
+                    primitive_shared(DataType::Int64, Arc::clone(&values), &nulls)
+                }
+                (
+                    FieldType::Timestamp,
+                    Some(ChunkColumn::SharedI64 { values, nulls }),
+                ) => primitive_shared(
+                    DataType::Timestamp(datafusion::arrow::datatypes::TimeUnit::Second, None),
+                    Arc::clone(&values),
+                    &nulls,
+                ),
+                (FieldType::Date, Some(ChunkColumn::SharedI64 { values, nulls })) => {
+                    // Date 语义：i64 域窄化为 i32 必须重表示（与 owned 路径一致）
+                    let vals: Vec<i32> = values.iter().map(|&x| x as i32).collect();
+                    primitive_i32_from_parts(DataType::Date32, vals, nulls.as_ref().clone())
+                }
+                (FieldType::F64, Some(ChunkColumn::SharedF64 { values, nulls })) => {
+                    primitive_shared(DataType::Float64, Arc::clone(&values), &nulls)
+                }
+                (FieldType::Bool, Some(ChunkColumn::SharedBool { values, nulls })) => {
+                    boolean_from_parts(values.as_ref().clone(), nulls.as_ref().clone())
+                }
+                (
+                    FieldType::String | FieldType::Json | FieldType::Enum { .. },
+                    Some(ChunkColumn::SharedVarStr { buf, nulls }),
+                ) => Ok(utf8_shared_from_parts(Arc::clone(&buf), nulls.as_ref().clone())
+                    .unwrap_or_else(|| {
+                        // 整块含无效 UTF-8：回落借用版逐值路径（坏值→null 旧语义）
+                        let col = shared_varstr_to_borrowed(&buf, &nulls);
+                        build_column_from_chunk(&f.field_type, &col)
+                    })),
+                (
+                    FieldType::Decimal { precision, scale },
+                    Some(ChunkColumn::SharedDecimal128 {
+                        values,
+                        scale: col_scale,
+                        nulls,
+                    }),
+                ) => {
+                    let s_i8: i8 = *scale as i8;
+                    if col_scale as i8 == s_i8 {
+                        primitive_shared(
+                            DataType::Decimal128(*precision, s_i8),
+                            Arc::clone(&values),
+                            &nulls,
+                        )
+                    } else {
+                        // scale 不一致：逐值 rescale（与 owned 路径同构）
+                        let v: Vec<Option<i128>> = values
+                            .iter()
+                            .zip(nulls.iter())
+                            .map(|(&raw, &nl)| {
+                                if nl {
+                                    None
+                                } else {
+                                    Some(
+                                        crate::storage::pks_backend::decimal::rescale_i128(
+                                            raw, col_scale, *scale,
+                                        )
+                                        .unwrap_or(raw),
+                                    )
+                                }
+                            })
+                            .collect();
+                        let arr: ArrayRef = Arc::new(
+                            Decimal128Array::from(v)
+                                .with_precision_and_scale(*precision, s_i8)
+                                .expect("precision/scale 在 FieldType::Decimal 约束内"),
+                        );
+                        Ok(arr)
+                    }
+                }
                 // 类型不匹配（如 I64 字段遇 U64/Compact 列）：借用回落，语义与旧路径一致
                 (ft, Some(other)) => Ok(build_column_from_chunk(ft, &other)),
                 // chunk 缺此列 → 全 null（与借用版 field_names 缺失语义一致）
@@ -301,6 +376,100 @@ fn primitive_i32_from_parts(dt: DataType, values: Vec<i32>, nulls: Vec<bool>) ->
 
 fn primitive_f64_from_parts(dt: DataType, values: Vec<f64>, nulls: Vec<bool>) -> ArrowResult<ArrayRef> {
     primitive_data_builder(dt, values.len(), Buffer::from_vec(values), nulls)
+}
+
+// ===== plan32 G2：干净块共享列的 Arc→Arrow 零拷贝包装 =====
+
+/// `ArrowNativeType` 的内部替身（arrow 门面未 re-export 该 trait）。
+/// 约束覆盖 `Allocation` blanket impl（`RefUnwindSafe + Send + Sync`）所需。
+trait SharedNative: std::panic::RefUnwindSafe + Send + Sync + 'static {}
+impl SharedNative for i64 {}
+impl SharedNative for f64 {}
+impl SharedNative for i128 {}
+
+/// 共享列（`Arc<Vec<T>>`）→ Arrow 原生数组（values 零拷贝，nulls 位打包）。
+///
+/// SAFETY（`Buffer::from_custom_allocation` 契约）：ptr/len 来自 owner 持有的
+/// `Vec<T>` 堆内存；owner（Arc 本体）移进 Buffer 的 Custom deallocation，
+/// 引用计数保证 ptr 在 Buffer 存活期间有效。本函数之后无人通过原 Arc 改写
+/// 该 Vec——共享仅发生在干净块（无删除/无热区覆盖/已 finalize），update 走
+/// unfinalize→pending 整值替换，不原地改 Arc 内 Vec。
+/// nulls 语义与 owned 路径一致（true=NULL → validity 取反）；全 false 省略。
+fn primitive_shared<T: SharedNative>(
+    dt: DataType,
+    values: Arc<Vec<T>>,
+    nulls: &Arc<Vec<bool>>,
+) -> ArrowResult<ArrayRef> {
+    let byte_len = values.len() * std::mem::size_of::<T>();
+    // 取元素数据指针：`Arc::as_ptr` 给的是 Vec 结构体（头三字）的地址，
+    // 必须再 deref 一层拿 Vec 的堆缓冲（p0 e2e 曾在此翻车：头部字节当值读）。
+    let ptr = values.as_ptr() as *const u8 as *mut u8;
+    // SAFETY：见函数文档
+    let buf = unsafe {
+        datafusion::arrow::buffer::Buffer::from_custom_allocation(
+            std::ptr::NonNull::new(ptr).expect("Vec allocation is non-null"),
+            byte_len,
+            values,
+        )
+    };
+    let mut b = ArrayDataBuilder::new(dt).len(nulls.len()).add_buffer(buf);
+    if nulls.iter().any(|&x| x) {
+        let validity: Vec<bool> = nulls.iter().map(|x| !x).collect();
+        b = b.nulls(Some(NullBuffer::from(validity)));
+    }
+    Ok(make_array(b.build()?))
+}
+
+/// SharedVarStr → Utf8 `StringArray`：bytes 缓冲零拷贝（owner = Arc<VarLenBuffer>），
+/// offsets 单遍 u32→i32、nulls 位打包（与 owned 路径 `utf8_from_parts` 同构）。
+/// 整块 UTF-8 预检失败返回 None（调用方回落借用版逐值路径，坏值→null 旧语义）。
+fn utf8_shared_from_parts(
+    buf: Arc<crate::storage::columnar_store::types::VarLenBuffer>,
+    nulls: Vec<bool>,
+) -> Option<ArrayRef> {
+    if simdutf8::basic::from_utf8(buf.raw_bytes()).is_err() {
+        return None;
+    }
+    debug_assert!(
+        buf.raw_bytes().len() <= i32::MAX as usize,
+        "chunk 级 VarStr bytes 超出 i32 偏移域（应由分块保证）"
+    );
+    let offs: Vec<i32> = buf.offsets().iter().map(|&o| o as i32).collect();
+    let byte_len = buf.raw_bytes().len();
+    let ptr = buf.raw_bytes().as_ptr() as *mut u8;
+    // SAFETY：ptr/len 来自 owner（Arc<VarLenBuffer>）持有的 bytes Vec；owner
+    // clone 移交 Buffer 后由 Custom deallocation 保管，VarLenBuffer 不可变
+    // （干净块才共享）。先绑定再传参，让 Arc<VarLenBuffer>→Arc<dyn Allocation>
+    // 的 unsized coercion 落在函数参数位置。
+    let owner: Arc<crate::storage::columnar_store::types::VarLenBuffer> = Arc::clone(&buf);
+    let bytes_buf = unsafe {
+        datafusion::arrow::buffer::Buffer::from_custom_allocation(
+            std::ptr::NonNull::new(ptr).expect("VarLenBuffer bytes allocation is non-null"),
+            byte_len,
+            owner,
+        )
+    };
+    let mut b = ArrayDataBuilder::new(DataType::Utf8)
+        .len(nulls.len())
+        .add_buffer(Buffer::from_vec(offs))
+        .add_buffer(bytes_buf);
+    if nulls.iter().any(|&x| x) {
+        let validity: Vec<bool> = nulls.iter().map(|x| !x).collect();
+        b = b.nulls(Some(NullBuffer::from(validity)));
+    }
+    Some(make_array(b.build().expect("offsets 单调 + UTF-8 已预检")))
+}
+
+/// SharedVarStr → 借用版 VarStr（整块 UTF-8 预检失败的回落路径用）。
+fn shared_varstr_to_borrowed(
+    buf: &Arc<crate::storage::columnar_store::types::VarLenBuffer>,
+    nulls: &Arc<Vec<bool>>,
+) -> ChunkColumn {
+    ChunkColumn::VarStr {
+        bytes: buf.raw_bytes().to_vec(),
+        offsets: buf.offsets().to_vec(),
+        nulls: nulls.as_ref().clone(),
+    }
 }
 
 /// 布尔列一次位打包（plan27 W4）。

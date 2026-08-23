@@ -174,7 +174,7 @@ pub struct LockTimeout;
 
 impl std::fmt::Display for LockTimeout {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "获取表锁超时（疑似死锁或长事务阻塞）")
+        write!(f, "timed out acquiring table lock (possible deadlock or long-transaction blocking)")
     }
 }
 

@@ -2134,8 +2134,8 @@ mod tests {
 
     // ── AlertWebhookHook（plan31 3.2）────────────────────────────────
 
-    fn alert_ctx(path: &str, agent: &str) -> super::AccessCtx {
-        super::AccessCtx {
+    fn alert_ctx(path: &str, agent: &str) -> crate::hooks::AccessCtx {
+        crate::hooks::AccessCtx {
             method: "POST".into(),
             path: path.into(),
             agent_id: agent.into(),
@@ -2155,15 +2155,15 @@ mod tests {
             cooldown_secs: 300,
         });
         // 两次失败：未达阈值，不告警
-        hook.on_access(&alert_ctx("/dsqp", "a"), super::AccessResult::AuthFailed);
-        hook.on_access(&alert_ctx("/dsqp", "a"), super::AccessResult::RateLimited);
+        hook.on_access(&alert_ctx("/dsqp", "a"), crate::hooks::AccessResult::AuthFailed);
+        hook.on_access(&alert_ctx("/dsqp", "a"), crate::hooks::AccessResult::RateLimited);
         // 第三次：达到阈值 → 触发（投递失败由后台线程消化）
-        hook.on_access(&alert_ctx("/dsqp", "a"), super::AccessResult::Denied);
+        hook.on_access(&alert_ctx("/dsqp", "a"), crate::hooks::AccessResult::Denied);
         // 冷却期内第四、五次：计数继续但不重发（无法直接观测"没发"——用窗口计数
         // 语义验证：第六次仍在冷却期内，record 逻辑不再改 last_alert_ms）
-        hook.on_access(&alert_ctx("/dsqp", "b"), super::AccessResult::AuthFailed);
+        hook.on_access(&alert_ctx("/dsqp", "b"), crate::hooks::AccessResult::AuthFailed);
         // success 不计数
-        hook.on_access(&alert_ctx("/dsqp", "ok"), super::AccessResult::Success);
+        hook.on_access(&alert_ctx("/dsqp", "ok"), crate::hooks::AccessResult::Success);
         let failures = hook.failures.lock().unwrap();
         assert_eq!(failures.len(), 4, "3 trigger + 1 after, success not counted");
     }
@@ -2194,7 +2194,7 @@ mod tests {
             url: String::new(),
             ..Default::default()
         });
-        hook.on_access(&alert_ctx("/dsqp", "a"), super::AccessResult::AuthFailed);
+        hook.on_access(&alert_ctx("/dsqp", "a"), crate::hooks::AccessResult::AuthFailed);
         assert!(
             hook.failures.lock().unwrap().is_empty(),
             "disabled hook must not count"

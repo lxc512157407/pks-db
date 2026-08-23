@@ -32,7 +32,7 @@ impl super::core::SelfLearningEngine {
         if !convergence_ok {
             tracing::warn!(
                 ?losses,
-                "FewShot: 损失未收敛（MAML 元初始化可能失效），跳过元训练本轮"
+                "FewShot: loss not converged (MAML meta-init may be ineffective), skipping meta-training this round"
             );
         } else {
             let meta_tasks = vec![fs_samples];
@@ -46,7 +46,7 @@ impl super::core::SelfLearningEngine {
             meta_train_steps = meta_steps,
             adapted_count,
             loss_curve = ?losses,
-            "FewShot: 适应与元训练"
+            "FewShot: adaptation and meta-training"
         );
         (fs_pred, losses)
     }
@@ -61,7 +61,7 @@ impl super::core::SelfLearningEngine {
             knowledge_total = total_units,
             knowledge_active = active_units,
             avg_importance,
-            "lethe 持续学习统计"
+            "lethe continual-learning statistics"
         );
     }
 }

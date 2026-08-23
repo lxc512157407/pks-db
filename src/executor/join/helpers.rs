@@ -21,7 +21,7 @@ pub(super) fn validate_join_paths(
     for t in join_tables {
         if !paths.contains_key(t) {
             return Err(PksError::ValidationError(format!(
-                "找不到从 {} 到 {} 的关联路径",
+                "no association path found from {} to {}",
                 source_table, t
             )));
         }

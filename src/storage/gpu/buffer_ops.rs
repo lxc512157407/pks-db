@@ -390,7 +390,7 @@ impl GpuContext {
             {
                 Ok(()) => Ok(()),
                 Err(vk::Result::TIMEOUT) => {
-                    Err("GPU fence wait timed out (5s) — 疑似 GPU hang/TDR".into())
+                    Err("GPU fence wait timed out (5s) — possible GPU hang/TDR".into())
                 }
                 Err(e) => Err(format!("Failed to wait fence: {}", e)),
             }
@@ -415,7 +415,7 @@ impl GpuContext {
             {
                 Ok(()) => Ok(()),
                 Err(vk::Result::TIMEOUT) => {
-                    Err("GPU fence wait timed out (5s) — 疑似 GPU hang/TDR".into())
+                    Err("GPU fence wait timed out (5s) — possible GPU hang/TDR".into())
                 }
                 Err(e) => Err(format!("Failed to wait fence: {}", e)),
             }

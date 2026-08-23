@@ -77,7 +77,7 @@ impl VectorWatermark {
             state_path,
         };
         let _ = wm.load_state().inspect_err(|e| {
-            tracing::warn!("水印状态加载失败，将以空白状态启动: {}", e);
+            tracing::warn!("failed to load watermark state; starting with a blank state: {}", e);
         });
         wm
     }
@@ -92,8 +92,8 @@ impl VectorWatermark {
                 &self.query_frequency,
             );
             let json =
-                serde_json::to_string(&state).map_err(|e| format!("序列化水印状态失败: {e}"))?;
-            std::fs::write(p, json).map_err(|e| format!("写入水印状态失败: {e}"))?;
+                serde_json::to_string(&state).map_err(|e| format!("failed to serialize watermark state: {e}"))?;
+            std::fs::write(p, json).map_err(|e| format!("failed to write watermark state: {e}"))?;
         }
         Ok(())
     }
@@ -107,14 +107,14 @@ impl VectorWatermark {
         if !path.exists() {
             return Ok(());
         }
-        let json = std::fs::read_to_string(path).map_err(|e| format!("读取水印状态失败: {e}"))?;
+        let json = std::fs::read_to_string(path).map_err(|e| format!("failed to read watermark state: {e}"))?;
         #[allow(clippy::type_complexity)]
         let (pairs, nodes, data, freq): (
             HashMap<NodeId, (NodeId, NodeId)>,
             Vec<NodeId>,
             Vec<u8>,
             HashMap<NodeId, u64>,
-        ) = serde_json::from_str(&json).map_err(|e| format!("解析水印状态失败: {e}"))?;
+        ) = serde_json::from_str(&json).map_err(|e| format!("failed to parse watermark state: {e}"))?;
         self.original_neighbor_pairs = pairs;
         self.watermarked_nodes = nodes;
         self.watermark_data = data;
@@ -170,12 +170,12 @@ impl VectorWatermark {
     /// - 奇排列 = bit 1
     pub fn embed(&mut self, index: &mut HnswIndex, data: &[u8]) -> Result<usize, String> {
         if data.is_empty() {
-            return Err("水印数据不能为空".to_string());
+            return Err("watermark data must not be empty".to_string());
         }
 
         let transparent = self.find_transparent_nodes(index);
         if transparent.is_empty() {
-            return Err("没有找到透明节点，无法嵌入水印".to_string());
+            return Err("no transparent node found; cannot embed watermark".to_string());
         }
 
         // 将水印数据转为 bits
@@ -231,7 +231,7 @@ impl VectorWatermark {
             // 持久化失败：回滚内存状态，保证 in-memory 与磁盘一致
             self.watermark_data.clear();
             self.watermarked_nodes.clear();
-            return Err(format!("B15: 水印状态持久化失败，已回滚内存状态: {e}"));
+            return Err(format!("B15: watermark-state persistence failed; in-memory state rolled back: {e}"));
         }
 
         Ok(bit_idx)

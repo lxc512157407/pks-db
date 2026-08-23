@@ -145,7 +145,7 @@ fn load_header<R: std::io::Read>(
     if &magic != b"PKSV" {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            "无效的 PKSV 文件格式",
+            "invalid PKSV file format",
         ));
     }
 
@@ -160,7 +160,7 @@ fn load_header<R: std::io::Read>(
     if dim > MAX_DIM {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            format!("向量维度非法: dim={dim}"),
+            format!("invalid vector dimension: dim={dim}"),
         ));
     }
     r.read_exact(&mut buf4)?;
@@ -177,7 +177,7 @@ fn load_header<R: std::io::Read>(
     if count > MAX_VECTORS {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            format!("向量数量过大: count={count}"),
+            format!("vector count too large: count={count}"),
         ));
     }
 
@@ -209,7 +209,7 @@ fn load_vectors<R: std::io::Read>(
         if meta_len > MAX_META_LEN {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                format!("向量元数据过长: meta_len={meta_len}"),
+                format!("vector metadata too long: meta_len={meta_len}"),
             ));
         }
         let meta_raw = if meta_len > 0 {
@@ -238,7 +238,7 @@ fn load_pq_section<R: std::io::Read>(
         tracing::error!(
             path = %path.display(),
             error = %e,
-            "PKSV version >= 2 但无法读取 PQ 段标记，文件可能已损坏或截断"
+            "PKSV version >= 2 but PQ segment marker unreadable; file may be corrupted or truncated"
         );
         e
     })?;
@@ -298,11 +298,11 @@ fn load_pq_section<R: std::io::Read>(
         tracing::error!(
             path = %path.display(),
             pq_m = store.config().pq_m,
-            "索引配置启用了 PQ，但文件中无 PQ 段数据"
+            "index config enables PQ, but the file has no PQ segment data"
         );
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            "索引配置启用了 PQ，但文件中无 PQ 段数据",
+            "index config enables PQ, but the file has no PQ segment data",
         ));
     }
     Ok(())

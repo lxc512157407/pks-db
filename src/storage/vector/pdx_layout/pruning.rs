@@ -66,7 +66,7 @@ impl PdxStore {
 
             // L43 修复：防止 sample_dims=0 导致除零
             if dims_to_use == 0 {
-                tracing::warn!("search_approx: sample_dims=0, 跳过近似搜索");
+                tracing::warn!("search_approx: sample_dims=0, skipping approximate search");
                 continue;
             }
             let scale = self.dimensions as f32 / dims_to_use as f32;
@@ -100,7 +100,7 @@ impl PdxStore {
             let _sample = first_block.get(0, 0);
             tracing::trace!(
                 first_dim_sample = first_block.get(0, 0),
-                "PDX 列式布局首元素采样"
+                "PDX columnar layout first-element sampling"
             );
         }
 

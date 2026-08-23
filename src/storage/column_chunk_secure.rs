@@ -44,7 +44,7 @@ pub fn seal_column_chunk_if_enabled(raw: &[u8]) -> io::Result<Vec<u8>> {
         return Ok(raw.to_vec());
     }
     let provider =
-        cached_pax_provider().ok_or_else(|| io::Error::other("缺少 PAX Secure Provider"))?;
+        cached_pax_provider().ok_or_else(|| io::Error::other("missing PAX secure provider"))?;
     seal_column_chunk(provider.as_ref(), raw).map_err(to_io_error)
 }
 
@@ -62,7 +62,7 @@ pub fn open_column_chunk_if_secure(data: &[u8]) -> io::Result<Option<(Vec<u8>, u
         ));
     }
     let provider =
-        cached_pax_provider().ok_or_else(|| io::Error::other("缺少 PAX Secure Provider"))?;
+        cached_pax_provider().ok_or_else(|| io::Error::other("missing PAX secure provider"))?;
     let opened = open_column_chunk(Some(provider.as_ref()), &data[..end]).map_err(to_io_error)?;
     Ok(Some((opened, end)))
 }
@@ -86,7 +86,7 @@ pub fn open_column_chunk(provider: Option<&dyn CryptoProvider>, data: &[u8]) -> 
     let end = HEADER_LEN + payload_len;
     if data.len() < end {
         return Err(PksError::StorageError(
-            "ColumnChunkSecureRecord 截断".into(),
+            "ColumnChunkSecureRecord truncated".into(),
         ));
     }
     open_record(provider, &data[HEADER_LEN..end])

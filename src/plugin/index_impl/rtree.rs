@@ -227,7 +227,7 @@ mod tests {
     #[test]
     fn test_plugin_build_rejects_wrong_type() {
         let plugin = RTreeIndexPlugin::new_default();
-        let column = TypedColumn::I32(vec![1, 2, 3]);
+        let column = TypedColumn::I32(std::sync::Arc::new(vec![1, 2, 3]));
         let result = plugin.build(&column, &[0, 1, 2]);
         assert!(result.is_err());
     }

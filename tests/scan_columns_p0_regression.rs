@@ -306,13 +306,25 @@ async fn provider_scan_columns_end_to_end_sql() {
 
     let ctx = PksSessionContext::new(&db);
 
-    // COUNT(*)：行数守卫
+    // COUNT(*)：行数守卫 + 值守卫（plan32 W2.5 起空投影走 scan_keys_pruned，
+    // 列零接触——值错即快路径行集错）
     let batches = ctx
         .sql("SELECT COUNT(*) FROM chunk_test")
         .await
         .expect("count");
     let total: usize = batches.iter().map(|b| b.num_rows()).sum();
     assert_eq!(total, 1);
+    let count_val: i64 = batches
+        .iter()
+        .map(|b| {
+            b.column(0)
+                .as_any()
+                .downcast_ref::<datafusion::arrow::array::Int64Array>()
+                .expect("COUNT(*) 输出 Int64")
+                .value(0)
+        })
+        .sum();
+    assert_eq!(count_val, 300, "count(*) 值 = 插入 300 行");
 
     // 投影 + 过滤 + 聚合（列直出 → Arrow → executor 全链路）
     let batches = ctx

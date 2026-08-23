@@ -303,7 +303,7 @@ fn read_vector_rows(
     if dim > MAX_DIM || count > MAX_VECTORS {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("向量头非法: dim={dim}, count={count}"),
+            format!("invalid vector header: dim={dim}, count={count}"),
         ));
     }
     let mut vectors = Vec::with_capacity(count);

@@ -133,7 +133,7 @@ impl VectorStore {
         const MAX_DIM: usize = 1 << 16; // 65536，远超真实向量维度
         assert!(
             dim <= MAX_DIM,
-            "VectorStore::new: dim={dim} 超过上限 {MAX_DIM}（可能是持久化文件损坏）"
+            "VectorStore::new: dim={dim} exceeds limit {MAX_DIM} (persistent file may be corrupted)"
         );
         Self::with_router(VectorEngineRouter::new(RouterConfig {
             dim,
@@ -192,7 +192,7 @@ impl VectorStore {
         // → cosine 返回 NaN → 堆排序非传递 → 邻居选择损坏）。拒绝含 NaN/Inf 的向量，
         // 与 turbo_quant/quantizer.rs:44 的 is_finite 守卫对齐。
         if vector.iter().any(|x| !x.is_finite()) {
-            tracing::warn!(dim = self.dim(), "拒绝插入含 NaN/Inf 分量的向量");
+            tracing::warn!(dim = self.dim(), "refusing to insert a vector with NaN/Inf components");
             return false;
         }
         self.store_metadata_if_present(id, meta);
@@ -303,7 +303,7 @@ impl VectorStore {
             tracing::debug!(
                 vector_id = id,
                 watermark_bits = bits,
-                "A34: 向量水印已嵌入（一次性）"
+                "A34: vector watermark embedded (one-shot)"
             );
         }
     }

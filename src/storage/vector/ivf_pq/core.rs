@@ -76,7 +76,7 @@ impl IvfPqIndex {
             tracing::warn!(
                 config.dim,
                 config.m,
-                "IVF-PQ new: dim={} 不被 m={} 整除，train 将被跳过",
+                "IVF-PQ new: dim={} not divisible by m={}, train will be skipped",
                 config.dim,
                 config.m
             );
@@ -266,7 +266,7 @@ impl IvfPqIndex {
                     sub,
                     code_byte,
                     codebook_size,
-                    "B99: 码本索引越界，跳过该子空间"
+                    "B99: codebook index out of range, skipping that subspace"
                 );
                 continue;
             }

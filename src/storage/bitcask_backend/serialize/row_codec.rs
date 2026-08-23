@@ -202,7 +202,7 @@ pub fn deserialize_row_json(bytes: &[u8]) -> Option<Row> {
     let key = match map.get("key").and_then(|v| v.as_i64()) {
         Some(k) => k,
         None => {
-            tracing::warn!("deserialize_row_json: JSON 中未找到有效的 key 字段，丢弃该行");
+            tracing::warn!("deserialize_row_json: no valid key field found in JSON; dropping the row");
             return None;
         }
     };

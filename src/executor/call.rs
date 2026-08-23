@@ -45,7 +45,7 @@ impl DsqpExecutor {
             .data
             .get("target")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| PksError::ValidationError("Call 需要 target 字段".into()))?;
+            .ok_or_else(|| PksError::ValidationError("Call requires the target field".into()))?;
 
         let method = req
             .data
@@ -94,7 +94,7 @@ impl DsqpExecutor {
         let valid = ["GET", "POST", "PUT", "DELETE", "PATCH"];
         if !valid.contains(&method_upper.as_str()) {
             return Err(PksError::ValidationError(format!(
-                "不支持的 HTTP 方法: {}",
+                "unsupported HTTP method: {}",
                 method
             )));
         }
@@ -112,7 +112,7 @@ impl DsqpExecutor {
                 .timeout(Duration::from_secs(30))
                 .redirect(reqwest::redirect::Policy::none()) // A4：禁跟随重定向，堵 redirect SSRF
                 .build()
-                .map_err(|e| PksError::Internal(format!("创建 HTTP 客户端失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("failed to create HTTP client: {}", e)))?;
 
             let builder = match method_upper.as_str() {
                 "GET" => client.get(url).query(params),
@@ -125,11 +125,11 @@ impl DsqpExecutor {
 
             let response = builder
                 .send()
-                .map_err(|e| PksError::Internal(format!("HTTP 请求失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("HTTP request failed: {}", e)))?;
             let status = response.status().as_u16();
             let body = response
                 .text()
-                .map_err(|e| PksError::Internal(format!("读取 HTTP 响应失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("failed to read HTTP response: {}", e)))?;
             let parsed = serde_json::from_str(&body).unwrap_or_else(|_| json!(body));
 
             Ok(json!({
@@ -144,7 +144,7 @@ impl DsqpExecutor {
         {
             let _ = (url, params);
             Err(PksError::ValidationError(
-                "HTTP 调用需要启用 remote-embed feature".into(),
+                "HTTP calls require the remote-embed feature".into(),
             ))
         }
     }
@@ -171,13 +171,13 @@ impl DsqpExecutor {
             // 操作者收到 "executed" 但实际什么都没做。现返回明确 "未实现" 错误。
             "clear_cache" | "compact" | "backup" => {
                 return Err(PksError::Internal(format!(
-                    "内部函数 '{}' 尚未实现，请使用对应的管理 API（HTTP /api/* 端点）",
+                    "internal function '{}' is not yet implemented; use the corresponding management API (HTTP /api/* endpoints)",
                     func
                 )));
             }
             _ => {
                 return Err(PksError::ValidationError(format!(
-                    "未知的内部函数: {}",
+                    "unknown internal function: {}",
                     func
                 )));
             }
@@ -192,7 +192,7 @@ impl DsqpExecutor {
         params: &serde_json::Value,
     ) -> PksResult<serde_json::Value> {
         if name.is_empty() {
-            return Err(PksError::ValidationError("存储过程名称不能为空".into()));
+            return Err(PksError::ValidationError("stored procedure name must not be empty".into()));
         }
         Ok(json!({"status": "executed", "procedure": name, "params": params}))
     }

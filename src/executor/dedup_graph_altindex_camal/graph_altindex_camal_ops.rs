@@ -22,12 +22,12 @@ impl DsqpExecutor {
             .node
             .as_deref()
             .or_else(|| req.data.get("node").and_then(|v| v.as_str()))
-            .ok_or_else(|| PksError::ValidationError("graph_query_degree 需要 node".into()))?;
+            .ok_or_else(|| PksError::ValidationError("graph_query_degree requires node".into()))?;
 
         let indexes = self
             .graph_indexes()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取图索引锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire graph-index lock: {}", e)))?;
         if let Some(index) = indexes.get(&req.table) {
             let result = index.query_degree(node);
             let resp = gs::build_degree_query_response(&req.table, &result);
@@ -46,7 +46,7 @@ impl DsqpExecutor {
                 "graph_query_degree",
                 &req.table,
                 DsqpErrorCode::EngineError,
-                "图流索引不存在",
+                "graph stream index not found",
             ))
         }
     }
@@ -58,7 +58,7 @@ impl DsqpExecutor {
         let indexes = self
             .graph_indexes()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取图索引锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire graph-index lock: {}", e)))?;
         if let Some(index) = indexes.get(&req.table) {
             let results = index.top_nodes(top_k);
             let maps: Vec<HashMap<String, serde_json::Value>> = results
@@ -86,7 +86,7 @@ impl DsqpExecutor {
                 total: Some(0),
                 operation: "graph_top_nodes".into(),
                 table: req.table.clone(),
-                error: Some("图流索引不存在".into()),
+                error: Some("graph stream index not found".into()),
                 error_code: None,
                 ..Default::default()
             })
@@ -110,7 +110,7 @@ impl DsqpExecutor {
         let mut indexes = self
             .alt_indexes()
             .write()
-            .map_err(|e| PksError::Internal(format!("获取 ALT 索引锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire ALT-index lock: {}", e)))?;
         let idx = indexes.get_or_create(&req.table, config);
 
         // 🟡-18.15: 非法条目不再静默丢弃——统计 dropped 数写进响应，调用方可感知数据丢失
@@ -121,7 +121,7 @@ impl DsqpExecutor {
                 return Ok(DsqpResponse {
                     status: "error".into(),
                     error: Some(format!(
-                        "entries 数量 {} 超过上限 {}",
+                        "entries count {} exceeds limit {}",
                         entries.len(),
                         MAX_ENTRIES
                     )),
@@ -147,7 +147,7 @@ impl DsqpExecutor {
                 tracing::warn!(
                     table = %req.table,
                     dropped,
-                    "alt_index_build: 部分条目因 key/value 类型不匹配被丢弃"
+                    "alt_index_build: some entries dropped due to key/value type mismatch"
                 );
             }
         }
@@ -180,14 +180,14 @@ impl DsqpExecutor {
     pub fn execute_alt_index_lookup(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let key = req
             .key
-            .ok_or_else(|| PksError::ValidationError("key 字段不能为空".into()))?;
+            .ok_or_else(|| PksError::ValidationError("the key field must not be empty".into()))?;
 
         // NOTE: lookup() 需要 &mut self（内部可能触发 build() + 更新统计），
         // 因此必须使用 write() 锁。若未来拆分纯只读查询路径，可改用 read()。
         let mut indexes = self
             .alt_indexes()
             .write()
-            .map_err(|e| PksError::Internal(format!("获取 ALT 索引锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire ALT-index lock: {}", e)))?;
         if let Some(idx) = indexes.get_mut(&req.table) {
             match idx.lookup(key) {
                 Some(value) => Ok(DsqpResponse {
@@ -209,7 +209,7 @@ impl DsqpExecutor {
                     total: Some(0),
                     operation: "alt_index_lookup".into(),
                     table: req.table.clone(),
-                    error: Some(format!("键 {} 未找到", key)),
+                    error: Some(format!("key {} not found", key)),
                     error_code: None,
                     ..Default::default()
                 }),
@@ -221,7 +221,7 @@ impl DsqpExecutor {
                 total: Some(0),
                 operation: "alt_index_lookup".into(),
                 table: req.table.clone(),
-                error: Some("ALT-Index 不存在".into()),
+                error: Some("ALT-Index not found".into()),
                 error_code: None,
                 ..Default::default()
             })
@@ -234,7 +234,7 @@ impl DsqpExecutor {
         let indexes = self
             .alt_indexes()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取 ALT 索引锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire ALT-index lock: {}", e)))?;
         if let Some(idx) = indexes.get(&req.table) {
             let stats = idx.stats();
             Ok(DsqpResponse {
@@ -263,7 +263,7 @@ impl DsqpExecutor {
                 total: Some(0),
                 operation: "alt_index_stats".into(),
                 table: req.table.clone(),
-                error: Some("ALT-Index 不存在".into()),
+                error: Some("ALT-Index not found".into()),
                 error_code: None,
                 ..Default::default()
             })

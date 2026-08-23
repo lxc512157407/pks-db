@@ -215,7 +215,7 @@ impl LiTuneOptimizer {
                 tracing::debug!(
                     step = self.training_steps,
                     skipped = ?skipped,
-                    "DOT 剪枝：跳过不重要参数以加速收敛"
+                    "DOT pruning: skipping unimportant parameters to speed up convergence"
                 );
             }
         }

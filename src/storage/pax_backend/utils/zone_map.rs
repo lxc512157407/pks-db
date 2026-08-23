@@ -117,7 +117,126 @@ pub fn block_may_match(
     true
 }
 
-/// 单个 filter 值（等值字面量或 `$in` 对象）对 zone map 的可能命中判定。
+// ============================================================================
+// plan30：列扫（scan_columns_pruned）的块级 RangeHint 剪枝
+// ============================================================================
+
+/// 单列 zone map 与 RangeHint 求交判定：交空 → false（可跳块）。
+///
+/// 类型语义（拿不准一律 true 放行——保守多扫不算错，漏扫才是错）：
+/// - I64 族 zone × I64/F64 hint：数值比（F64 hint 会失真的大整数保守放行）
+/// - Decimal128 zone × Decimal128 hint：rescale 到同一 scale 后 i128 精确比（禁 f64）
+/// - Str zone × Str hint：UTF-8 字典序（`YYYY-MM-DD` 定长格式字典序 = 时间序）
+/// - 跨族（数值 zone × Str hint 等）：true 放行
+/// - Exclusive 端点：交恰为端点单值时视为空（[a,a] ∩ (a,∞) = ∅）
+pub fn zone_overlaps_hint(zm: &ZoneMap, hint: &crate::storage::pks_backend::RangeHint) -> bool {
+    // 下界：块内最大值须 >= low（Exclusive 时须 > low）
+    if let Some(low) = &hint.low
+        && !bound_satisfied(&zm.max, low, true)
+    {
+        return false;
+    }
+    // 上界：块内最小值须 <= high（Exclusive 时须 < high）
+    if let Some(high) = &hint.high
+        && !bound_satisfied(&zm.min, high, false)
+    {
+        return false;
+    }
+    true
+}
+
+/// 区间端点判定：`zone_v` 是块的 max（is_low=true 判 `zone_v OP low`）或 min
+/// （is_low=false 判 `zone_v OP high`）。OP = >=（Inclusive）/ >（Exclusive）。
+fn bound_satisfied(zone_v: &ColumnValue, bound: &crate::storage::pks_backend::RangeBound, is_low: bool) -> bool {
+    use crate::storage::pks_backend::{NumericOrStr, RangeBound};
+
+    // 低界：需 block_max >= low（含）或 > low（不含）；高界：需 block_min <= high 或 < high
+    let ord_pass = |ord: std::cmp::Ordering, inclusive: bool| -> bool {
+        match (is_low, inclusive) {
+            (true, true) => ord != std::cmp::Ordering::Less,
+            (true, false) => ord == std::cmp::Ordering::Greater,
+            (false, true) => ord != std::cmp::Ordering::Greater,
+            (false, false) => ord == std::cmp::Ordering::Less,
+        }
+    };
+
+    match (zone_v, bound) {
+        // ── Decimal × Decimal：rescale 归一后 i128 精确比 ──
+        (
+            ColumnValue::Decimal128(zv, zscale),
+            RangeBound::Inclusive(NumericOrStr::Decimal128(hv, hscale))
+            | RangeBound::Exclusive(NumericOrStr::Decimal128(hv, hscale)),
+        ) => {
+            let inclusive = matches!(bound, RangeBound::Inclusive(_));
+            // 双向归一到较大 scale（截断只发生在缩 scale 侧，比较语义不变）
+            let target = (*zscale).max(*hscale);
+            match (
+                crate::storage::pks_backend::decimal::rescale_i128(*zv, *zscale, target),
+                crate::storage::pks_backend::decimal::rescale_i128(*hv, *hscale, target),
+            ) {
+                (Some(z), Some(h)) => ord_pass(z.cmp(&h), inclusive),
+                // 溢出（38 位极限附近）拿不准 → 放行
+                (None, _) | (_, None) => true,
+            }
+        }
+        // ── Str × Str：UTF-8 字典序（compare_values 同语义）──
+        (
+            ColumnValue::Str(zs),
+            RangeBound::Inclusive(NumericOrStr::Str(hs))
+            | RangeBound::Exclusive(NumericOrStr::Str(hs)),
+        ) => {
+            let inclusive = matches!(bound, RangeBound::Inclusive(_));
+            ord_pass(zs.as_str().cmp(hs.as_str()), inclusive)
+        }
+        // ── I64 族 × I64/F64 hint：转 i128 消除符号位陷阱后精确比 ──
+        (z, RangeBound::Inclusive(NumericOrStr::I64(h)))
+        | (z, RangeBound::Exclusive(NumericOrStr::I64(h))) => {
+            let inclusive = matches!(bound, RangeBound::Inclusive(_));
+            match signed_int_of(z) {
+                Some(zi) => ord_pass(zi.cmp(&(*h as i128)), inclusive),
+                None => true,
+            }
+        }
+        (z, RangeBound::Inclusive(NumericOrStr::U64(h)))
+        | (z, RangeBound::Exclusive(NumericOrStr::U64(h))) => {
+            let inclusive = matches!(bound, RangeBound::Inclusive(_));
+            match signed_int_of(z) {
+                Some(zi) => ord_pass(zi.cmp(&(*h as i128)), inclusive),
+                None => true,
+            }
+        }
+        // F64 hint：只有 F64 zone 精确可比；整数 zone 转 f64 在 2^53 以上失真 → 放行
+        (ColumnValue::F64(zf), RangeBound::Inclusive(NumericOrStr::F64(hf)))
+        | (ColumnValue::F64(zf), RangeBound::Exclusive(NumericOrStr::F64(hf))) => {
+            let inclusive = matches!(bound, RangeBound::Inclusive(_));
+            match zf.partial_cmp(hf) {
+                Some(ord) => ord_pass(ord, inclusive),
+                // NaN 拿不准 → 放行（与 may_contain 的 BUG-13 对策一致）
+                None => true,
+            }
+        }
+        // 跨族/未覆盖组合：保守放行
+        _ => true,
+    }
+}
+
+/// 有符号整数族 zone 值 → i128（I4~I64/Date/Time/Timestamp；U64 > i64::MAX 拒判）。
+fn signed_int_of(v: &ColumnValue) -> Option<i128> {
+    match v {
+        ColumnValue::I4(x) => Some(*x as i128),
+        ColumnValue::I8(x) => Some(*x as i128),
+        ColumnValue::I16(x) => Some(*x as i128),
+        ColumnValue::I32(x) => Some(*x as i128),
+        ColumnValue::I64(x) => Some(*x as i128),
+        ColumnValue::Date(x) => Some(*x as i128),
+        ColumnValue::Time(x) => Some(*x as i128),
+        ColumnValue::Timestamp(x) => Some(*x as i128),
+        ColumnValue::U64(x) if *x <= i64::MAX as u64 => Some(*x as i128),
+        _ => None,
+    }
+}
+
+/// 单个 filter 值（等值字面量或 `$in`/范围对象）对 zone map 的可能命中判定。
 fn value_may_match(zm: &crate::storage::zone_map::ZoneMap, filter_value: &Value) -> bool {
     match filter_value {
         Value::Object(obj) => match obj.get("$in") {
@@ -128,10 +247,82 @@ fn value_may_match(zm: &crate::storage::zone_map::ZoneMap, filter_value: &Value)
                 }
                 arr.iter().any(|v| zm.may_contain(&json_to_column_value(v)))
             }
-            // 其它对象算子（$gte/$like 等 zone map 语义复杂）保守放行。
-            _ => true,
+            // plan30 G5：范围算子对象（`{"$gte": a, "$lt": b}` 等）→ 逐算子
+            // 构造单侧 RangeHint 判 zone_overlaps_hint，AND 语义全过才保留
+            // （与合并双界判等价，且免同侧合并的方向问题）。此前对范围对象
+            // 恒放行——DSQP 范围查询完全不剪块。数值/字符串界；Decimal
+            // 字符串形态 vs Decimal128 zone 跨族 → bound_satisfied 保守放行。
+            // $ne/$like/未知算子或不可归值：整对象保守放行。
+            _ => {
+                let mut any_range = false;
+                for (op, v) in obj {
+                    let bound = json_bound(v);
+                    let hint = crate::storage::pks_backend::RangeHint {
+                        low: None,
+                        high: None,
+                    };
+                    let (hint, ok) = match (op.as_str(), bound) {
+                        ("$gte", Some(b)) => (
+                            crate::storage::pks_backend::RangeHint {
+                                low: Some(crate::storage::pks_backend::RangeBound::Inclusive(b)),
+                                high: None,
+                            },
+                            true,
+                        ),
+                        ("$gt", Some(b)) => (
+                            crate::storage::pks_backend::RangeHint {
+                                low: Some(crate::storage::pks_backend::RangeBound::Exclusive(b)),
+                                high: None,
+                            },
+                            true,
+                        ),
+                        ("$lte", Some(b)) => (
+                            crate::storage::pks_backend::RangeHint {
+                                low: None,
+                                high: Some(crate::storage::pks_backend::RangeBound::Inclusive(b)),
+                            },
+                            true,
+                        ),
+                        ("$lt", Some(b)) => (
+                            crate::storage::pks_backend::RangeHint {
+                                low: None,
+                                high: Some(crate::storage::pks_backend::RangeBound::Exclusive(b)),
+                            },
+                            true,
+                        ),
+                        // 未知算子（$ne/$like/…）或不可归值：整对象保守放行
+                        _ => (hint, false),
+                    };
+                    if !ok {
+                        return true;
+                    }
+                    any_range = true;
+                    // AND 语义：任一算子交空 → 整块剪掉
+                    if !zone_overlaps_hint(zm, &hint) {
+                        return false;
+                    }
+                }
+                let _ = any_range; // 空对象自然落到 true（无算子 = 无剪枝依据）
+                true
+            }
         },
         other => zm.may_contain(&json_to_column_value(other)),
+    }
+}
+
+/// JSON 值 → RangeBound 承载值（数值/字符串；其它形态 None = 不产界）。
+fn json_bound(v: &Value) -> Option<crate::storage::pks_backend::NumericOrStr> {
+    use crate::storage::pks_backend::NumericOrStr;
+    match v {
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Some(NumericOrStr::I64(i))
+            } else {
+                n.as_f64().map(NumericOrStr::F64)
+            }
+        }
+        Value::String(s) => Some(NumericOrStr::Str(s.clone())),
+        _ => None,
     }
 }
 
@@ -186,15 +377,30 @@ mod tests {
         assert!(!block_may_match(&block, &filters, &idx));
     }
 
-    /// 非 $in 对象算子（如 $gte）→ 保守放行（zone map 语义复杂，宁可多扫不误剪）。
+    /// 未知对象算子（$ne/$like/…）→ 保守放行（zone map 语义复杂，宁可多扫不误剪）。
+    /// plan30 G5 起 $gte/$gt/$lte/$lt 是已知范围算子，Str zone 字典序精确剪枝
+    /// ——与过滤权威 eval_filter_op 一致（字符串行数值比较 as_f64 恒 None→false，
+    /// 全块零命中），剪块零误删，不再保守放行。
     #[test]
     fn other_object_op_stays_conservative() {
         let (block, idx) = block_with_owner_zone("t1:alice", "t1:carol");
         let filters = HashMap::from([(
             "_pks_owner".to_string(),
+            serde_json::json!({ "$ne": "t1:zzz" }),
+        )]);
+        assert!(
+            block_may_match(&block, &filters, &idx),
+            "未知算子必须保守放行"
+        );
+        // plan30 G5：$gte 范围算子精确剪枝——块 max "t1:carol" < "t1:zzz" 交空
+        let filters = HashMap::from([(
+            "_pks_owner".to_string(),
             serde_json::json!({ "$gte": "t1:zzz" }),
         )]);
-        assert!(block_may_match(&block, &filters, &idx));
+        assert!(
+            !block_may_match(&block, &filters, &idx),
+            "范围算子交空应剪块（字符串行数值比较恒不中，剪块零误删）"
+        );
     }
 
     /// 等值字符串（v1 单 owner 语义）：区间外 → 剪块（字符串剪枝修复的回归锚）。

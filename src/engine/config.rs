@@ -174,14 +174,14 @@ impl PksDb {
         #[cfg(feature = "ai-native")]
         {
             let mut mgr = db.executor.embed_manager().write().map_err(|e| {
-                crate::error::PksError::Internal(format!("获取嵌入管理器锁失败: {}", e))
+                crate::error::PksError::Internal(format!("failed to acquire embedding manager lock: {}", e))
             })?;
             *mgr = embed_manager;
         }
         #[cfg(feature = "ai-native")]
         {
             let mut cfg = db.executor.embed_config().write().map_err(|e| {
-                crate::error::PksError::Internal(format!("获取嵌入配置锁失败: {}", e))
+                crate::error::PksError::Internal(format!("failed to acquire embedding config lock: {}", e))
             })?;
             *cfg = embed_config;
         }

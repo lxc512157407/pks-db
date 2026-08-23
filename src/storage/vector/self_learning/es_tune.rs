@@ -100,7 +100,7 @@ impl ESTuneManager {
         tracing::debug!(
             obs_config_id = obs.config_id,
             segment_count = obs.segment_metrics.len(),
-            "ESTune: 记录性能段"
+            "ESTune: recording performance segment"
         );
         obs.segment_metrics.push(segment_value);
 
@@ -154,7 +154,7 @@ impl ESTuneManager {
             config_id,
             final_perf,
             completed_count = self.completed_count,
-            "ESTune: 配置评估完成"
+            "ESTune: configuration evaluation completed"
         );
     }
 

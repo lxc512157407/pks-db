@@ -43,7 +43,7 @@ fn bug_31_001_empty_view_name() {
     // 或者可能返回错误，取决于实现
     match result {
         Ok(msg) => {
-            assert!(msg.contains("创建成功"), "空名称视图创建应该成功");
+            assert!(msg.contains("created successfully"), "空名称视图创建应该成功");
         }
         Err(_) => {
             // 返回错误也是可接受的实现
@@ -71,7 +71,7 @@ fn bug_31_002_empty_source_table() {
     // 空源表名称可能被允许，或者返回错误
     match result {
         Ok(msg) => {
-            assert!(msg.contains("创建成功"), "空源表名称视图创建可能成功");
+            assert!(msg.contains("created successfully"), "空源表名称视图创建可能成功");
         }
         Err(_) => {
             // 返回错误也是合理的
@@ -100,7 +100,7 @@ fn bug_31_003_oversized_view_name() {
     // 超长名称应该优雅处理，不应该 panic
     match result {
         Ok(msg) => {
-            assert!(msg.contains("创建成功"), "超长名称视图创建应该成功");
+            assert!(msg.contains("created successfully"), "超长名称视图创建应该成功");
         }
         Err(e) => {
             // 返回错误也是可接受的
@@ -170,7 +170,7 @@ fn bug_31_005_projection_empty_fields() {
 
     match result {
         Ok(msg) => {
-            assert!(msg.contains("创建成功"), "空字段投影视图应该创建成功");
+            assert!(msg.contains("created successfully"), "空字段投影视图应该创建成功");
             // 验证查询返回空结果集
             let query_result = query_view("test_view");
             assert!(query_result.is_some(), "应该能查询到视图");
@@ -221,7 +221,7 @@ fn bug_31_007_projection_duplicate_fields() {
     // 重复字段可能被允许（取决于实现）
     match result {
         Ok(msg) => {
-            assert!(msg.contains("创建成功"), "重复字段投影视图可能创建成功");
+            assert!(msg.contains("created successfully"), "重复字段投影视图可能创建成功");
         }
         Err(_) => {
             // 或者返回错误（去重失败）
@@ -248,7 +248,7 @@ fn bug_31_008_projection_oversized_fields() {
     // 超多字段应该优雅处理，不应该 panic
     match result {
         Ok(msg) => {
-            assert!(msg.contains("创建成功"), "超多字段投影视图应该创建成功");
+            assert!(msg.contains("created successfully"), "超多字段投影视图应该创建成功");
         }
         Err(e) => {
             // 返回错误也是可接受的
@@ -280,7 +280,7 @@ fn bug_31_009_filter_empty_condition() {
 
     match result {
         Ok(msg) => {
-            assert!(msg.contains("创建成功"), "空条件过滤视图应该创建成功");
+            assert!(msg.contains("created successfully"), "空条件过滤视图应该创建成功");
         }
         Err(_) => {
             // 返回错误也是合理的（空条件无意义）
@@ -381,7 +381,7 @@ fn bug_31_012_aggregate_empty_field() {
     // 空字段名可能被允许，或者返回错误
     match result {
         Ok(msg) => {
-            assert!(msg.contains("创建成功"), "空字段名聚合视图可能创建成功");
+            assert!(msg.contains("created successfully"), "空字段名聚合视图可能创建成功");
         }
         Err(_) => {
             // 返回错误也是合理的

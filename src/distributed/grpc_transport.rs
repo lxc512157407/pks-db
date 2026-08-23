@@ -191,9 +191,9 @@ impl GrpcTransport {
                 .as_millis() as u64;
             let signed = auth
                 .sign_message(body_bytes.clone(), now_ms)
-                .map_err(|e| TransportError::Other(format!("节点消息签名失败: {}", e)))?;
+                .map_err(|e| TransportError::Other(format!("node message signing failed: {}", e)))?;
             let sig_bytes = postcard::to_allocvec(&signed)
-                .map_err(|e| TransportError::Other(format!("节点消息序列化失败: {}", e)))?;
+                .map_err(|e| TransportError::Other(format!("node message serialization failed: {}", e)))?;
             request_builder = request_builder.header(
                 HEADER_NODE_SIGNATURE,
                 base64::Engine::encode(&base64::engine::general_purpose::STANDARD, sig_bytes),
@@ -210,12 +210,12 @@ impl GrpcTransport {
         let response = request_builder
             .body(frame)
             .send()
-            .map_err(|e| TransportError::Other(format!("gRPC 请求失败: {}", e)))?;
+            .map_err(|e| TransportError::Other(format!("gRPC request failed: {}", e)))?;
 
         let status = response.status();
         let resp_body = response
             .bytes()
-            .map_err(|e| TransportError::Other(format!("响应读取失败: {}", e)))?;
+            .map_err(|e| TransportError::Other(format!("response read failed: {}", e)))?;
 
         if !status.is_success() {
             return Err(TransportError::Other(format!(
@@ -228,7 +228,7 @@ impl GrpcTransport {
         // 解码 gRPC 帧
         let msg_body = decode_grpc_frame(&resp_body)?;
         let resp = Resp::decode(msg_body)
-            .map_err(|e| TransportError::Other(format!("protobuf 解码失败: {}", e)))?;
+            .map_err(|e| TransportError::Other(format!("protobuf decoding failed: {}", e)))?;
 
         Ok(resp)
     }

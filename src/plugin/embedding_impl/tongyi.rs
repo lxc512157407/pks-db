@@ -87,7 +87,7 @@ impl EmbeddingPlugin for TongyiEmbeddingPlugin {
             ContentType::Image => self.embed_image(content),
             ContentType::Audio => self.embed_audio(content),
             ContentType::Video => self.embed_video(content),
-            _ => Err(format!("阿里通义不支持 {:?} 类型的向量化", content_type)),
+            _ => Err(format!("Tongyi does not support embedding of {:?} content type", content_type)),
         }
     }
 
@@ -106,7 +106,7 @@ impl TongyiEmbeddingPlugin {
         #[cfg(not(feature = "remote-embed"))]
         {
             let _text = text;
-            Err("通义向量化需要启用remote-embed feature".to_string())
+            Err("Tongyi embedding requires the remote-embed feature".to_string())
         }
 
         #[cfg(feature = "remote-embed")]
@@ -124,7 +124,7 @@ impl TongyiEmbeddingPlugin {
             let client = reqwest::blocking::Client::builder()
                 .timeout(std::time::Duration::from_secs(30))
                 .build()
-                .map_err(|e| format!("创建HTTP客户端失败: {}", e))?;
+                .map_err(|e| format!("failed to create HTTP client: {}", e))?;
 
             let resp = client
                 .post(endpoint)
@@ -132,14 +132,14 @@ impl TongyiEmbeddingPlugin {
                 .header("Content-Type", "application/json")
                 .json(&body)
                 .send()
-                .map_err(|e| format!("HTTP请求失败: {}", e))?;
+                .map_err(|e| format!("HTTP request failed: {}", e))?;
 
             if !resp.status().is_success() {
-                return Err(format!("API返回错误状态: {}", resp.status()));
+                return Err(format!("API returned error status: {}", resp.status()));
             }
 
             let resp_json: serde_json::Value =
-                resp.json().map_err(|e| format!("解析响应失败: {}", e))?;
+                resp.json().map_err(|e| format!("failed to parse response: {}", e))?;
 
             crate::plugin::embedding_impl::response_parse::parse_tongyi(&resp_json)
         }
@@ -156,7 +156,7 @@ impl TongyiEmbeddingPlugin {
         #[cfg(not(feature = "remote-embed"))]
         {
             let _image_url = image_url;
-            Err("通义图片向量化需要启用remote-embed feature".to_string())
+            Err("Tongyi image embedding requires the remote-embed feature".to_string())
         }
 
         #[cfg(feature = "remote-embed")]
@@ -171,7 +171,7 @@ impl TongyiEmbeddingPlugin {
             let client = reqwest::blocking::Client::builder()
                 .timeout(std::time::Duration::from_secs(30))
                 .build()
-                .map_err(|e| format!("创建HTTP客户端失败: {}", e))?;
+                .map_err(|e| format!("failed to create HTTP client: {}", e))?;
 
             let resp = client
                 .post(endpoint)
@@ -179,14 +179,14 @@ impl TongyiEmbeddingPlugin {
                 .header("Content-Type", "application/json")
                 .json(&body)
                 .send()
-                .map_err(|e| format!("HTTP请求失败: {}", e))?;
+                .map_err(|e| format!("HTTP request failed: {}", e))?;
 
             if !resp.status().is_success() {
-                return Err(format!("API返回错误状态: {}", resp.status()));
+                return Err(format!("API returned error status: {}", resp.status()));
             }
 
             let resp_json: serde_json::Value =
-                resp.json().map_err(|e| format!("解析响应失败: {}", e))?;
+                resp.json().map_err(|e| format!("failed to parse response: {}", e))?;
 
             crate::plugin::embedding_impl::response_parse::parse_tongyi(&resp_json)
         }
@@ -202,7 +202,7 @@ impl TongyiEmbeddingPlugin {
         #[cfg(not(feature = "remote-embed"))]
         {
             let _audio_url = audio_url;
-            Err("通义音频向量化需要启用remote-embed feature".to_string())
+            Err("Tongyi audio embedding requires the remote-embed feature".to_string())
         }
 
         #[cfg(feature = "remote-embed")]
@@ -217,7 +217,7 @@ impl TongyiEmbeddingPlugin {
             let client = reqwest::blocking::Client::builder()
                 .timeout(std::time::Duration::from_secs(30))
                 .build()
-                .map_err(|e| format!("创建HTTP客户端失败: {}", e))?;
+                .map_err(|e| format!("failed to create HTTP client: {}", e))?;
 
             let resp = client
                 .post(endpoint)
@@ -225,14 +225,14 @@ impl TongyiEmbeddingPlugin {
                 .header("Content-Type", "application/json")
                 .json(&body)
                 .send()
-                .map_err(|e| format!("HTTP请求失败: {}", e))?;
+                .map_err(|e| format!("HTTP request failed: {}", e))?;
 
             if !resp.status().is_success() {
-                return Err(format!("API返回错误状态: {}", resp.status()));
+                return Err(format!("API returned error status: {}", resp.status()));
             }
 
             let resp_json: serde_json::Value =
-                resp.json().map_err(|e| format!("解析响应失败: {}", e))?;
+                resp.json().map_err(|e| format!("failed to parse response: {}", e))?;
 
             crate::plugin::embedding_impl::response_parse::parse_tongyi(&resp_json)
         }
@@ -248,7 +248,7 @@ impl TongyiEmbeddingPlugin {
         #[cfg(not(feature = "remote-embed"))]
         {
             let _video_url = video_url;
-            Err("通义视频向量化需要启用remote-embed feature".to_string())
+            Err("Tongyi video embedding requires the remote-embed feature".to_string())
         }
 
         #[cfg(feature = "remote-embed")]
@@ -263,7 +263,7 @@ impl TongyiEmbeddingPlugin {
             let client = reqwest::blocking::Client::builder()
                 .timeout(std::time::Duration::from_secs(30))
                 .build()
-                .map_err(|e| format!("创建HTTP客户端失败: {}", e))?;
+                .map_err(|e| format!("failed to create HTTP client: {}", e))?;
 
             let resp = client
                 .post(endpoint)
@@ -271,14 +271,14 @@ impl TongyiEmbeddingPlugin {
                 .header("Content-Type", "application/json")
                 .json(&body)
                 .send()
-                .map_err(|e| format!("HTTP请求失败: {}", e))?;
+                .map_err(|e| format!("HTTP request failed: {}", e))?;
 
             if !resp.status().is_success() {
-                return Err(format!("API返回错误状态: {}", resp.status()));
+                return Err(format!("API returned error status: {}", resp.status()));
             }
 
             let resp_json: serde_json::Value =
-                resp.json().map_err(|e| format!("解析响应失败: {}", e))?;
+                resp.json().map_err(|e| format!("failed to parse response: {}", e))?;
 
             crate::plugin::embedding_impl::response_parse::parse_tongyi(&resp_json)
         }

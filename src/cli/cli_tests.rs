@@ -197,7 +197,10 @@ fn unknown_subcommand_returns_usage_error() {
     let result = run(&args("pks-cli", &["frobnicate"]));
     assert!(result.is_err(), "未知子命令必须返回错误");
     match result.unwrap_err() {
-        CliError::Usage(msg) => assert!(msg.contains("未知"), "应提示未知子命令"),
+        CliError::Usage(msg) => assert!(
+            msg.contains("未知") || msg.contains("unknown"),
+            "应提示未知子命令"
+        ),
         other => panic!("期望 Usage 错误，实际: {:?}", other),
     }
 }

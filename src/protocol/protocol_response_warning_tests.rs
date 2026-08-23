@@ -27,7 +27,7 @@ fn ambiguous_field_populates_all_fields() {
 
     // Assert
     assert_eq!(w.code, "AMBIGUOUS_FIELD");
-    assert_eq!(w.message, "字段 'name' 在多个表中存在，已全部返回");
+    assert_eq!(w.message, "field 'name' exists in multiple tables; all returned");
     let fields = w.fields.expect("fields 应为 Some");
     assert_eq!(fields, vec!["users.name", "orders.name"]);
 }
@@ -74,7 +74,7 @@ fn result_truncated_sets_code_and_message_fields_none() {
 
     // Assert
     assert_eq!(w.code, "RESULT_TRUNCATED");
-    assert_eq!(w.message, "结果超过上限被截断，仅返回 100 条");
+    assert_eq!(w.message, "result truncated to 100 rows due to limit");
     assert!(w.fields.is_none(), "result_truncated 的 fields 必须为 None");
 }
 
@@ -85,7 +85,7 @@ fn result_truncated_zero_limit_preserved() {
     let w = DsqpWarning::result_truncated(0);
 
     // Assert
-    assert_eq!(w.message, "结果超过上限被截断，仅返回 0 条");
+    assert_eq!(w.message, "result truncated to 0 rows due to limit");
     assert!(w.fields.is_none());
 }
 

@@ -9,7 +9,7 @@ use serde_json::Value;
 /// 从 JSON 数组提取 f32 向量：逐元素 `as_f64()` 转 `f32`；空（或全部非数字）→ Err。
 ///
 /// 行为文档化：非数字元素被 `filter_map` **静默丢弃**，不报错；仅当结果为空时才报
-/// 「向量化结果为空」。调用方若需严格校验，应在上游断言。
+/// 「embedding result is empty」。调用方若需严格校验，应在上游断言。
 pub fn extract_f32_array(arr: &[Value]) -> Result<Vec<f32>, String> {
     let vec: Vec<f32> = arr
         .iter()
@@ -17,7 +17,7 @@ pub fn extract_f32_array(arr: &[Value]) -> Result<Vec<f32>, String> {
         .map(|v| v as f32)
         .collect();
     if vec.is_empty() {
-        return Err("向量化结果为空".to_string());
+        return Err("embedding result is empty".to_string());
     }
     Ok(vec)
 }
@@ -41,7 +41,7 @@ pub fn parse_cohere(resp: &Value) -> Result<Vec<f32>, String> {
         .and_then(|r| r.get(0))
         .and_then(|r| r.get("embedding"))
         .and_then(|e| e.as_array())
-        .ok_or_else(|| "无效的响应格式".to_string())?;
+        .ok_or_else(|| "invalid response format".to_string())?;
     extract_f32_array(arr)
 }
 
@@ -50,7 +50,7 @@ pub fn parse_ollama(resp: &Value) -> Result<Vec<f32>, String> {
     let arr = resp
         .get("embedding")
         .and_then(|e| e.as_array())
-        .ok_or_else(|| "无效的响应格式".to_string())?;
+        .ok_or_else(|| "invalid response format".to_string())?;
     extract_f32_array(arr)
 }
 
@@ -61,7 +61,7 @@ pub fn parse_data_embedding(resp: &Value) -> Result<Vec<f32>, String> {
         .and_then(|d| d.get(0))
         .and_then(|d| d.get("embedding"))
         .and_then(|e| e.as_array())
-        .ok_or_else(|| "无效的响应格式".to_string())?;
+        .ok_or_else(|| "invalid response format".to_string())?;
     extract_f32_array(arr)
 }
 
@@ -73,6 +73,6 @@ pub fn parse_tongyi(resp: &Value) -> Result<Vec<f32>, String> {
         .and_then(|e| e.get(0))
         .and_then(|e| e.get("embedding"))
         .and_then(|e| e.as_array())
-        .ok_or_else(|| "无效的响应格式".to_string())?;
+        .ok_or_else(|| "invalid response format".to_string())?;
     extract_f32_array(arr)
 }

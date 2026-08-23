@@ -170,7 +170,8 @@ fn test_init_with_windows_unc_path() {
         Err(CliError::Exec(msg)) => {
             // UNC 路径在大多数环境下应该失败
             assert!(
-                msg.contains("路径") || msg.contains("无法") || msg.contains("网络"),
+                msg.contains("路径") || msg.contains("无法") || msg.contains("网络")
+                    || msg.contains("path") || msg.contains("directory"),
                 "UNC 路径失败应该有相关错误消息: {}",
                 msg
             );
@@ -611,7 +612,8 @@ fn test_error_messages_do_not_leak_paths() {
         }
         // 错误消息应该使用友好描述，而不是直接显示路径
         assert!(
-            msg.contains("无法") || msg.contains("失败") || msg.contains("路径"),
+            msg.contains("无法") || msg.contains("失败") || msg.contains("路径")
+                || msg.contains("failed") || msg.contains("read") || msg.contains("path"),
             "错误消息应该是用户友好的: {}",
             msg
         );

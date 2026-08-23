@@ -38,7 +38,7 @@ pub fn read_frame<R: Read>(
     if payload_len > MAX_FRAME_PAYLOAD {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("帧载荷过大: payload_len={payload_len}"),
+            format!("frame payload too large: payload_len={payload_len}"),
         ));
     }
 

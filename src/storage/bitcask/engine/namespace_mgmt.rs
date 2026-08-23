@@ -10,7 +10,7 @@ impl super::PksEngine {
     fn allocate_namespace_id(&self) -> EngineResult<u16> {
         let raw = self.next_ns_id.fetch_add(1, Ordering::AcqRel);
         let candidate = if raw > u16::MAX as u64 {
-            tracing::error!(ns_id = raw, "命名空间 ID 即将溢出 u16 范围，回绕");
+            tracing::error!(ns_id = raw, "namespace ID about to overflow u16 range, wrapping around");
             (raw % (u16::MAX as u64 - 1) + 1) as u16
         } else {
             raw as u16

@@ -133,7 +133,7 @@ impl GPTuner {
 
         // 生成推荐理由
         let rationale = format!(
-            "数据量{} | 维度{} | 过滤选择率{:.0}% | 内存{}MB → ef={}, M={}, nprobe={}",
+            "data {} | dim {} | filter selectivity {:.0}% | memory {}MB → ef={}, M={}, nprobe={}",
             format_count(profile.vector_count),
             profile.dimensions,
             profile.filter_selectivity * 100.0,
@@ -209,12 +209,12 @@ impl GPTuner {
                 let new_params = rl.get_params().clone();
                 let reason = if recall_drop {
                     format!(
-                        "recall 降至 {:.1}%，RL 微调参数",
+                        "recall dropped to {:.1}%; RL fine-tuning parameters",
                         observation.recall * 100.0
                     )
                 } else {
                     format!(
-                        "延迟飙升至 {}us，RL 微调参数",
+                        "latency spiked to {}us; RL fine-tuning parameters",
                         observation.latency_us as u32
                     )
                 };

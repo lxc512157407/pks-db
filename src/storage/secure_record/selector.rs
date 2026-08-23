@@ -71,7 +71,7 @@ pub fn provider_for_test(key: [u8; 16]) -> crate::error::PksResult<SharedCryptoP
     {
         // crypto-gm 关闭时无 Provider 实现，返回明确错误。
         Err(crate::error::PksError::StorageError(
-            "crypto-gm feature 关闭，SecureRecord Provider 不可用".into(),
+            "crypto-gm feature disabled; SecureRecord provider unavailable".into(),
         ))
     }
     #[cfg(feature = "crypto-gm")]

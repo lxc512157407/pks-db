@@ -1,6 +1,8 @@
 /// PAX 存储引擎测试
 use super::*;
 use crate::entity::{EntityDef, FieldDef, FieldType};
+use crate::storage::columnar_store::types::ColumnValue;
+use crate::storage::pax_backend::utils::CompressionAlgo;
 use crate::storage::pks_backend::{CompactValue, StorageBackend};
 use std::sync::Mutex;
 
@@ -471,4 +473,315 @@ fn test_pax_bitcask_insert_get() {
     let row = backend.get("users", 1).unwrap().unwrap();
     assert_eq!(row.key, 1);
     assert_eq!(row.get("name").unwrap().as_str(), Some("user_1"));
+}
+
+// ========================================================================
+// Plan33 W2 — recluster 集成测试
+// ========================================================================
+
+/// 辅助：数一块内 key 列 zone 覆盖（max-min），量化聚类前后 chunk 收缩
+fn key_zone_spread(backend: &PaxBackend, table: &str, key: &str) -> Vec<i64> {
+    let table_arc = backend.tables.get(table).unwrap();
+    let t = table_arc.lock();
+    let col = t.field_index.get(key).copied().unwrap();
+    let mut spreads = Vec::new();
+    for b in &t.blocks {
+        if let Some(cb) = b.columns.get(col)
+            && let Some(zm) = &cb.zone_map
+            && let (ColumnValue::I64(min), ColumnValue::I64(max)) = (&zm.min, &zm.max)
+        {
+            spreads.push(max - min);
+        }
+    }
+    spreads
+}
+
+/// 对拍门：recluster 前后 scan 值集完全一致（聚类只重排不改数据）
+#[test]
+fn test_recluster_parity_scan_values_unchanged() {
+    let backend = PaxBackend::new();
+    backend.create_table(&make_test_entity()).unwrap();
+    // 乱序插入 8000 行（键 age 随机分布，模拟未聚类写入）
+    let mut keys: Vec<i64> = (0..8000).collect();
+    make_rng_shuffle(&mut keys);
+    for &i in &keys {
+        backend
+            .insert("users", i, make_user_values(i))
+            .unwrap();
+    }
+
+    let before: Vec<(i64, i64)> = backend
+        .scan("users")
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.key, r.get("age").unwrap().as_i64().unwrap()))
+        .collect();
+
+    let n = backend.recluster_table("users", Some("age")).unwrap();
+    assert_eq!(n, 8000, "重排不应丢行");
+
+    let after: Vec<(i64, i64)> = backend
+        .scan("users")
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.key, r.get("age").unwrap().as_i64().unwrap()))
+        .collect();
+
+    // 值集对拍（顺序无关——聚类改变物理序）
+    let mut b = before;
+    let mut a = after;
+    b.sort();
+    a.sort();
+    assert_eq!(a, b, "recluster 后 (key, age) 值集必须与重排前一致");
+}
+
+/// 删除语义门：重排前删除的行不得复活（recluster = 压实）
+#[test]
+fn test_recluster_compacts_deleted_rows() {
+    let backend = PaxBackend::new();
+    backend.create_table(&make_test_entity()).unwrap();
+    for i in 0..3000i64 {
+        backend.insert("users", i, make_user_values(i)).unwrap();
+    }
+    // 删 500 行（先于 recluster，且删除行散布各块）
+    for i in (0..3000i64).step_by(6) {
+        backend.delete("users", i).unwrap();
+    }
+    let alive_before = backend.scan("users").unwrap().len();
+    assert_eq!(alive_before, 2500);
+
+    let n = backend.recluster_table("users", Some("age")).unwrap();
+    assert_eq!(n, 2500, "返回值应为存活行数（删除行压实）");
+
+    let alive_after = backend.scan("users").unwrap().len();
+    assert_eq!(alive_after, 2500, "删除行不得复活");
+    assert!(backend.get("users", 0).unwrap().is_none());
+    assert!(backend.get("users", 6).unwrap().is_none());
+    assert!(backend.get("users", 1).unwrap().is_some());
+}
+
+/// 量化门：聚类后 age 列块内 zone 覆盖必须显著收缩（乱序 vs 按 age 聚类）
+#[test]
+fn test_recluster_zone_map_shrinks() {
+    let backend = PaxBackend::new();
+    backend.create_table(&make_test_entity()).unwrap();
+    let mut keys: Vec<i64> = (0..8000).collect();
+    make_rng_shuffle(&mut keys);
+    for &i in &keys {
+        backend.insert("users", i, make_user_values(i)).unwrap();
+    }
+
+    // 乱序态：每块 age 覆盖接近全域（age = 25 + id%50 ∈ [25,74]）
+    let before = key_zone_spread(&backend, "users", "age");
+    assert!(!before.is_empty(), "旋转后应有块存在");
+    let avg_before: f64 = before.iter().map(|&s| s as f64).sum::<f64>() / before.len() as f64;
+    // 乱序写入 → 块内 age 基本铺满 [25,74]，平均覆盖应接近 49（(50-1)）
+    assert!(
+        avg_before > 40.0,
+        "乱序态平均 zone 覆盖应铺满大半值域，实测 {avg_before}"
+    );
+
+    backend.recluster_table("users", Some("age")).unwrap();
+    let after = key_zone_spread(&backend, "users", "age");
+    let avg_after: f64 = after.iter().map(|&s| s as f64).sum::<f64>() / after.len() as f64;
+    // 聚类态：8000 行 / 50 个 age 值 → 每块 ~160 同值行，覆盖应接近 0
+    assert!(
+        avg_after < avg_before / 4.0,
+        "聚类后平均 zone 覆盖应 < 乱序态 1/4：before={avg_before}, after={avg_after}"
+    );
+}
+
+/// 错误面：不存在的键 / 不支持的类型（Str）拒绝；None 清键不炸
+#[test]
+fn test_recluster_rejects_bad_key() {
+    let backend = PaxBackend::new();
+    backend.create_table(&make_test_entity()).unwrap();
+    for i in 0..100i64 {
+        backend.insert("users", i, make_user_values(i)).unwrap();
+    }
+    // 不存在的列
+    assert!(backend.recluster_table("users", Some("no_such_col")).is_err());
+    // Str 列 v1 不支持
+    assert!(backend.recluster_table("users", Some("name")).is_err());
+    // 不存在的表
+    assert!(backend.recluster_table("ghost", Some("age")).is_err());
+    // None = 清键，合法
+    assert!(backend.recluster_table("users", None).is_ok());
+}
+
+/// 对分诊断：不带 recluster 的 flush→load（隔离 W1 尾 TLV vs W2 重排）
+#[test]
+fn test_pax_flush_load_plain_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("users.pax");
+    let path_nocomp = dir.path().join("users_nc.pax");
+
+    {
+        let backend = PaxBackend::new();
+        backend.create_table(&make_test_entity()).unwrap();
+        for i in 0..2000i64 {
+            backend.insert("users", i, make_user_values(i)).unwrap();
+        }
+        let entity = make_test_entity();
+        let fnames: Vec<String> =
+            entity.fields.iter().map(|f| f.name.clone()).collect();
+        let t = backend.tables.get("users").unwrap();
+        let mut t = t.lock();
+        crate::storage::pax_backend::utils::flush_table_to_file(&mut t, &path, &fnames).unwrap();
+        crate::storage::pax_backend::utils::flush_table_to_file_with(
+            &mut t,
+            &path_nocomp,
+            &fnames,
+            CompressionAlgo::None,
+        )
+        .unwrap();
+    }
+
+    // 不压缩对照：若过 → 断裂在压缩框；若也挂 → 断裂在更基础处
+    let entity = make_test_entity();
+    let t_nc =
+        crate::storage::pax_backend::utils::load_table_from_file(&path_nocomp, &entity).unwrap();
+    assert_eq!(t_nc.total_rows, 2000);
+
+    let t = crate::storage::pax_backend::utils::load_table_from_file(&path, &entity).unwrap();
+    assert_eq!(t.cluster_by, None);
+    assert_eq!(t.total_rows, 2000);
+}
+
+/// .pax v3 门：recluster 后 save → load，cluster_by 声明经尾 TLV 往返
+#[test]
+fn test_recluster_cluster_by_persists_across_save_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("users.pax");
+
+    {
+        let backend = PaxBackend::new();
+        backend.create_table(&make_test_entity()).unwrap();
+        for i in 0..2000i64 {
+            backend.insert("users", i, make_user_values(i)).unwrap();
+        }
+        backend.recluster_table("users", Some("age")).unwrap();
+        let entity = make_test_entity();
+        let t = backend.tables.get("users").unwrap();
+        let mut t = t.lock();
+        crate::storage::pax_backend::utils::flush_table_to_file(
+            &mut t,
+            &path,
+            &entity.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>(),
+        )
+        .unwrap();
+    }
+
+    let entity = make_test_entity();
+    let t = crate::storage::pax_backend::utils::load_table_from_file(&path, &entity).unwrap();
+    assert_eq!(t.cluster_by.as_deref(), Some("age"), "v3 尾 TLV 应往返存活");
+    // 数据也在
+    assert_eq!(t.total_rows, 2000);
+}
+
+/// plan33 W3 旋转吞吐门：聚类开/关的 rotate 全程耗时差 <15%。
+/// 数据集 10 万行二进制（触发 register_binary_blocks 的排序挂载路径），
+/// 同数据集 A/B 两表（未设键 vs 设键），force 旋转计时对比。
+#[test]
+#[ignore] // 大数据量计时门：cargo test rotate_throughput_gate -- --ignored --test-threads=1
+fn rotate_throughput_gate() {
+    use crate::storage::pks_backend::StorageBackend;
+
+    let n = 100_000i64;
+
+    // 批量 8000 行 < BULK_THRESHOLD(8192)：数据走 bitcask 热区 → rotate
+    // 真正执行（≥8192 会走 bulk_insert_columnar 直写列存、绕过旋转路径）。
+    let build_batch = |prefix: &str| -> Vec<Vec<(i64, Vec<CompactValue>)>> {
+        let mut keys: Vec<i64> = (0..n).collect();
+        make_rng_shuffle(&mut keys);
+        keys.chunks(8_000)
+            .map(|chunk| {
+                chunk
+                    .iter()
+                    .map(|&i| {
+                        (
+                            i,
+                            vec![
+                                CompactValue::I64(i),
+                                CompactValue::String(format!("{prefix}_{i}")),
+                                CompactValue::I64(25 + i % 50),
+                                CompactValue::F64(50000.0 + i as f64 * 100.0),
+                                CompactValue::String("active".into()),
+                            ],
+                        )
+                    })
+                    .collect()
+            })
+            .collect()
+    };
+
+    // A：未设键（对照组）
+    let backend_a = PaxBackend::new();
+    backend_a.create_table(&make_test_entity()).unwrap();
+    for batch in build_batch("a") {
+        let refs: Vec<(i64, &[CompactValue])> =
+            batch.iter().map(|(k, v)| (*k, v.as_slice())).collect();
+        backend_a.insert_many_binary("users", &refs).unwrap();
+    }
+    let t_a = std::time::Instant::now();
+    backend_a.rotate_hot_to_cold_force("users").unwrap();
+    let ms_a = t_a.elapsed().as_secs_f64() * 1000.0;
+
+    // B：设键。v1 设键通道是 recluster_table——先灌少量行设键，删光，
+    // 再灌全量（PaxTable 上的键声明不随行删丢）。
+    // 键用 id（idx=0）：键列前无 Str 物理列，旋转排序真实执行
+    // （age 前有 name Str 列，会触发整窗放弃——那测的是跳过路径）。
+    let backend_b = PaxBackend::new();
+    backend_b.create_table(&make_test_entity()).unwrap();
+    for i in 0..10i64 {
+        backend_b.insert("users", i, make_user_values(i)).unwrap();
+    }
+    backend_b.recluster_table("users", Some("id")).unwrap();
+    for i in 0..10i64 {
+        backend_b.delete("users", i).unwrap();
+    }
+    backend_b.rotate_hot_to_cold_force("users").unwrap(); // 清残留热区
+    for batch in build_batch("b") {
+        let refs: Vec<(i64, &[CompactValue])> =
+            batch.iter().map(|(k, v)| (*k, v.as_slice())).collect();
+        backend_b.insert_many_binary("users", &refs).unwrap();
+    }
+    let t_b = std::time::Instant::now();
+    backend_b.rotate_hot_to_cold_force("users").unwrap();
+    let ms_b = t_b.elapsed().as_secs_f64() * 1000.0;
+
+    // 键声明在位性核验 + 排序真实生效核验（id 键乱序写入 → 块内 id 单调）
+    let tb = backend_b.tables.get("users").unwrap();
+    {
+        let t = tb.lock();
+        assert_eq!(t.cluster_by.as_deref(), Some("id"));
+        for b in &t.blocks {
+            let ids: Vec<i64> = b.keys.to_vec();
+            let mut sorted = ids.clone();
+            sorted.sort();
+            assert_eq!(ids, sorted, "聚类后块内 id 应单调（排序路径真实执行）");
+        }
+    }
+
+    let overhead = (ms_b - ms_a).abs() / ms_a.max(1.0) * 100.0;
+    eprintln!("ROTATE_GATE: plain={ms_a:.1}ms clustered={ms_b:.1}ms overhead={overhead:.1}%");
+    assert!(
+        overhead < 15.0,
+        "聚类旋转开销 {overhead:.1}% 超门 15%（plain={ms_a:.1}ms clustered={ms_b:.1}ms）"
+    );
+}
+
+/// 乱序 shuffle（xorshift，无外部依赖；测试数据打乱足够）
+fn make_rng_shuffle(v: &mut [i64]) {
+    let mut state: u64 = 0x9E3779B97F4A7C15;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for i in (1..v.len()).rev() {
+        let j = (next() % (i as u64 + 1)) as usize;
+        v.swap(i, j);
+    }
 }

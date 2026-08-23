@@ -64,6 +64,21 @@ SQL → DataFusion 计划 → PksTableProvider.scan()
 | P1 | Decimal 走原生 i128 紧凑编码（替代 String） | 消除每次 scan 的字符串解析 | 中 |
 | P2 | TPC-H bench 数据加载换 ColumnarInsert 路径 | 加载数十倍（仅基准口径） | 小 |
 
+### 2026-08-22 更新（三）：§4 路径表状态对账（源码核验）
+
+| 路径表原项 | 状态 | 依据 |
+|:---|:---|:---|
+| P0 零拷贝（PAX block → Arrow） | ✅ **plan27 完成**（938fc092） | 消费型 `columnar_chunk_into_record_batch` + `Buffer::from_vec` 移交；单项 80ms→57.9ms，TPCH_DIFF 22/22；对拍单测 `tests/arrow_conv_zerocopy_parity.rs` 7/7 |
+| P1 Decimal 原生 i128 | ✅ **plan28 完成**（d5289c79 + 后续归一提交） | 块内原生 `TypedColumn::Decimal128`（写侧 `pax_table_write.rs:1126-1164` post-pass，带数值 zone map）→ 列扫直读（`pax_table_scan.rs:433`）→ `ChunkColumn::Decimal128` → `Decimal128Array` 原生快路径；聚合 i128 精确累加（`aggregate_helpers.rs`）。盘上/跨节点仍 canonical 字符串（有意取舍，只付一次 parse） |
+| P0 流式 ExecutionPlan | ✅ **plan29 已实施**（`docs/plans/plan29-streaming-execution.md`） | `PksScanExec`（`src/datafusion/pks_scan_exec.rs`）惰性流式替换 MemTable 包装；对拍 6/6 + TPCH_DIFF 22/22（SF=0.1 口径）；SF=1 性能复测待空闲窗口（内存门，见用户级 AGENTS ③b） |
+| P1 zone-map 剪枝 | ✅ **plan30 完成**（2026-08-23，`docs/plans/plan30-columnar-zone-map-pruning.md`） | **落点修正**：不是复活范围谓词下推（provider 侧有意不下推——低选择性范围下推会全表行化），而是列扫带谓词接口（`scan_columns_pruned`）+ pax 块级 zone map 剪枝，FilterExec 保持过滤权威。范围算子声明 **Inexact**（DF54 optimizer 会把 Unsupported 谓词挡在 scan.filters 之外）。SF=0.5 实测：中位 28.2→25.4ms（-10%）、**Q19 232.8→184.8ms（-21%）**、Q10 356.5→318.3ms；TPCH_DIFF 22/22（值级门抓出并修复 `ScalarValue::Decimal128` precision/scale 字段序陷阱——precision 误当 scale 使剪枝界失真 10^13 倍剪光全表）。**顺带修复生产 bug**：`hot_region.rs try_remove_if_no_readers` 无条目误判"有 reader"，`insert_many_binary` 批量路径 rotate 后 bitcask 永不清理（泄漏+全量重转） |
+| P0 gather 税（新拆出） | ✅ **plan32 完成**（2026-08-23，`docs/plans/plan32-pax-zerocopy-arrow-sharing.md` §11 交付记录） | gather 54.6ms 中拷贝仅 ≈4-5ms，**~50ms 是逐行 live-index 间接**——税在"逐行"不在"拷贝"。已落：`TypedColumn` 10 变体 Arc 化 + `ChunkColumn` 5 个 Shared 变体（存储层 Arrow-free）+ 干净块零拷贝快路径（`shared_chunk_column`，脏块/热区尾块/罕见 backing 回退 gather）+ Arrow 侧 `Buffer::from_custom_allocation` Arc 直移交 + **W2.5 keys-only**（`scan_keys_pruned`：空投影 count(*) 列零接触）。**W3 决策改判 Route A（零改动）**：`ColumnBlock::set()` update 即 O(n) unfinalize 回 pending，脏列自然退出共享窗口。**实测（release-fast）**：gather 探针 SF=1（60 万行）scan_columns **54.6 → 3.0ms**（<10ms 验收线）；TPCH_DIFF SF=0.5 **22/22 值级一致**，中位 **25.4 → 16.4ms（-35%）**、均值 45.1 → 40.2ms，Q10/Q19 离群点持平（剩余瓶颈在 join/聚合执行非 scan，→ plan33 聚类候选）。事务回归门 `tests/plan32_txn_regression.rs` 4/4。e2e 抓到真 bug：`Arc::as_ptr` 指 Vec 结构头非元素数据（修复 `values.as_ptr()`）。旧匿名事务测试挂 = plan31 R2.1 fail-closed 设计行为非本项 |
+| 后续候选 | 🟡 plan33 候选 | 旋转窗口聚类：bitcask→pax 旋转本就要重写块，按查询热点列排序近零成本，让 zone map 在无序负载下有效（2026-06 arXiv decode-throughput 定律"clustering-gated"结论的直接对策）；Databricks Liquid Clustering 要付整文件重写税，我们免费送 |
+| P2 ColumnarInsert 加载 | ⬜ 未动 | `benches/tpch_bench.rs` 仍 DSQP Insert 行批（每批 1000 行）；**plan25 所有权禁触清单内**（`docs/plans/plan25.md:27`），动前须过所有权流程 |
+
+> 基线注意：plan27 验收口径（PKS 中位 68.7ms / 地板 5.7ms / 探针 scan_columns 131.5ms +
+> into_record_batch 57.9ms）为 **plan28 Decimal128 落地前**测量；plan29 实施前须按同口径复测。
+
 ## 5. 本次修复的正确性问题（比性能更重要）
 
 上线前测试发现并修复两个**静默数据丢失** bug：

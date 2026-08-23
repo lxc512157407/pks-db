@@ -31,6 +31,7 @@ pub mod migration_executor;
 pub mod migration_scheduler;
 pub mod migration_tasks;
 pub mod pks_provider;
+pub mod pks_scan_exec;
 #[cfg(feature = "sql-compat")]
 pub mod router;
 #[cfg(feature = "sql-compat")]

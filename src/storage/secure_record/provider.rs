@@ -37,7 +37,7 @@ pub trait CryptoProvider: Send + Sync {
         {
             let _ = (key, plaintext, aad);
             Err(PksError::StorageError(
-                "crypto-gm feature 关闭，SM4-GCM 不可用".into(),
+                "crypto-gm feature disabled; SM4-GCM unavailable".into(),
             ))
         }
     }
@@ -56,7 +56,7 @@ pub trait CryptoProvider: Send + Sync {
         {
             let _ = (key, blob, aad);
             Err(PksError::StorageError(
-                "crypto-gm feature 关闭，SM4-GCM 不可用".into(),
+                "crypto-gm feature disabled; SM4-GCM unavailable".into(),
             ))
         }
     }

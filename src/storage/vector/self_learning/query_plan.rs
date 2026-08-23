@@ -120,7 +120,7 @@ impl QueryPlanLearner {
             latency_us = record.latency_us,
             result_count = record.result_count,
             has_recall = record.recall.is_some(),
-            "SEFRQO: 记录查询执行"
+            "SEFRQO: recording query execution"
         );
 
         self.total_learnings += 1;

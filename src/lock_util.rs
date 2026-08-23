@@ -50,5 +50,5 @@ pub fn write_or_recover<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
 pub fn lock_err<T>(
     ctx: &'static str,
 ) -> impl FnOnce(std::sync::PoisonError<T>) -> crate::error::PksError {
-    move |e| crate::error::PksError::Internal(format!("获取{}失败: {}", ctx, e))
+    move |e| crate::error::PksError::Internal(format!("failed to acquire {}: {}", ctx, e))
 }

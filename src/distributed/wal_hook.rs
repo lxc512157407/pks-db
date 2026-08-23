@@ -329,7 +329,7 @@ impl ReplicatedWal {
         // Hook 只负责将 batch 转发给 Raft 层
         self.hook
             .on_batch_flushed(&[entry], self.default_ack_level)
-            .map_err(|e| std::io::Error::other(format!("Raft 复制失败: {}", e)))?;
+            .map_err(|e| std::io::Error::other(format!("Raft replication failed: {}", e)))?;
 
         Ok(lsn)
     }

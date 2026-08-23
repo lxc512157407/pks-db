@@ -20,7 +20,7 @@ impl IvfPqIndex {
             tracing::warn!(
                 query_len = query.len(),
                 expected_dim = self.config.dim,
-                "ivf_pq search 维度不匹配，返回空结果"
+                "ivf_pq search dimension mismatch, returning empty result"
             );
             return vec![];
         }

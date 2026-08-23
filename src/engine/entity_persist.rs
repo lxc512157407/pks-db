@@ -62,7 +62,7 @@ pub fn save_entity_graph(
     let snapshot = EntityGraphSnapshot { entities };
     let path = schema_dir.join("entity_graph.json");
     let json = serde_json::to_string_pretty(&snapshot).map_err(|e| {
-        crate::error::PksError::Internal(format!("序列化 entity_graph 失败: {}", e))
+        crate::error::PksError::Internal(format!("failed to serialize entity_graph: {}", e))
     })?;
 
     // F3: 原子写入 — 先写临时文件再 rename，避免写入中途崩溃导致 entity_graph.json
@@ -111,10 +111,10 @@ pub fn load_entity_graph(
     }
 
     let json = std::fs::read_to_string(&path).map_err(|e| {
-        crate::error::PksError::IoError(format!("读取 entity_graph.json 失败: {}", e))
+        crate::error::PksError::IoError(format!("failed to read entity_graph.json: {}", e))
     })?;
     let snapshot: EntityGraphSnapshot = serde_json::from_str(&json).map_err(|e| {
-        crate::error::PksError::Internal(format!("反序列化 entity_graph 失败: {}", e))
+        crate::error::PksError::Internal(format!("failed to deserialize entity_graph: {}", e))
     })?;
 
     // 恢复到 entity_graph

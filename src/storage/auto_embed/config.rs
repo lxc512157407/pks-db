@@ -111,7 +111,7 @@ impl EmbedConfig {
             other => {
                 // B129: 未知 provider_type 返回错误，不再静默回退
                 return Err(format!(
-                    "未知的 provider_type '{}'，支持的类型：dummy / passthrough / remote",
+                    "unknown provider_type '{}', supported: dummy / passthrough / remote",
                     other
                 ));
             }

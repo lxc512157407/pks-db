@@ -36,14 +36,14 @@ impl DsqpExecutor {
 
         if query.is_empty() {
             return Err(crate::error::PksError::ValidationError(
-                "DiskAnnSearch 需要 vector 字段".into(),
+                "DiskAnnSearch requires the vector field".into(),
             ));
         }
 
         {
             // S-3: migrated from global static to instance field
             let mut indices = self.diskann_indices.write().map_err(|e| {
-                crate::error::PksError::Internal(format!("获取 DiskANN 索引写锁失败: {}", e))
+                crate::error::PksError::Internal(format!("failed to acquire DiskANN index write lock: {}", e))
             })?;
 
             // 自动创建索引（如果不存在）
@@ -57,7 +57,7 @@ impl DsqpExecutor {
         }
 
         let indices = self.diskann_indices.read().map_err(|e| {
-            crate::error::PksError::Internal(format!("获取 DiskANN 索引读锁失败: {}", e))
+            crate::error::PksError::Internal(format!("failed to acquire DiskANN index read lock: {}", e))
         })?;
         let results = indices
             .get(&req.table)
@@ -116,7 +116,7 @@ impl DsqpExecutor {
         tracing::info!(
             table = table,
             vectors = vectors.len(),
-            "DiskANN 索引从 VectorStore 构建"
+            "DiskANN index built from VectorStore"
         );
         index.build(&vectors);
     }

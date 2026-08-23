@@ -24,6 +24,7 @@ mod pax_table_aggregate;
 mod pax_table_scan;
 mod pax_table_tiered;
 mod pax_table_write;
+mod rotation_cluster;
 mod sharded_key_index;
 #[cfg(test)]
 mod tests;

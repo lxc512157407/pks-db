@@ -1527,6 +1527,26 @@ fn main() {
     }
     println!();
 
+    // ── plan33 聚类口径：load 后对大表按 JOIN 键 recluster ──
+    // TPCH_RECLUSTER=1 时启用。lineitem 按 l_orderkey（与 orders 的 JOIN 键，
+    // range 谓词 + JOIN 都受益）；orders 按 o_orderkey。开销计时打印。
+    if std::env::var("TPCH_RECLUSTER").is_ok() {
+        println!("▶ TPCH_RECLUSTER：load 后 recluster（plan33 聚类口径）...");
+        let storage = db.storage();
+        let pax = storage
+            .as_any()
+            .downcast_ref::<pks_db::storage::pax_backend::PaxBackend>()
+            .expect("pax engine");
+        for (table, key) in [("lineitem", "l_orderkey"), ("orders", "o_orderkey")] {
+            let t0 = Instant::now();
+            let n = pax
+                .recluster_table(table, Some(key))
+                .unwrap_or_else(|e| panic!("recluster {table} by {key}: {e:?}"));
+            println!("  {table} by {key}: {n} rows in {:.1}s", t0.elapsed().as_secs_f64());
+        }
+        println!();
+    }
+
     // ── 执行 6 个查询 ──
     println!("▶ 执行 TPC-H 查询（经 DataFusion PksSessionContext）...");
     let rt = tokio::runtime::Runtime::new().expect("create tokio runtime");

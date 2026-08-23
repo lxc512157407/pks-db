@@ -46,11 +46,11 @@ impl DsqpExecutor {
         // 用 IP 直接连接（IP pinning），避免二次 DNS 解析导致 rebinding。
         let safe_addrs = crate::net_guard::resolve_and_validate(url)?;
         if !url.starts_with("http://") && !url.starts_with("https://") {
-            return Err(PksError::ValidationError("无效的 Webhook URL".into()));
+            return Err(PksError::ValidationError("invalid Webhook URL".into()));
         }
 
         let body = serde_json::to_string(payload)
-            .map_err(|e| PksError::JsonError(format!("payload 序列化失败: {}", e)))?;
+            .map_err(|e| PksError::JsonError(format!("payload serialization failed: {}", e)))?;
 
         // HTTPS 分支
         #[cfg(feature = "remote-embed")]
@@ -61,14 +61,14 @@ impl DsqpExecutor {
         #[cfg(not(feature = "remote-embed"))]
         if url.starts_with("https://") {
             return Err(PksError::Internal(format!(
-                "HTTPS Webhook 需要 TLS 支持，当前未启用。请启用 remote-embed feature (reqwest)。URL: {}",
+                "HTTPS webhook requires TLS support which is not enabled; enable the remote-embed feature (reqwest). URL: {}",
                 url
             )));
         }
 
         // HTTP 分支：用 std::net::TcpStream 发送原始 HTTP POST
         let (host, port, path) = parse_http_url(url)
-            .ok_or_else(|| PksError::ValidationError(format!("无法解析 HTTP URL: {}", url)))?;
+            .ok_or_else(|| PksError::ValidationError(format!("failed to parse HTTP URL: {}", url)))?;
 
         let req_str = format!(
             "POST {} HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\nUser-Agent: pks-db/actuate\r\n\r\n{}",
@@ -88,23 +88,23 @@ impl DsqpExecutor {
             // host 本身是 IP（已通过校验），或解析结果为空（IP 直连场景）
             std::net::SocketAddr::new(
                 host.parse()
-                    .map_err(|_| PksError::Internal(format!("无法解析 host 为 IP: {}", host)))?,
+                    .map_err(|_| PksError::Internal(format!("failed to resolve host to IP: {}", host)))?,
                 port,
             )
         };
         let mut stream = TcpStream::connect(connect_target).map_err(|e| {
-            PksError::Internal(format!("Webhook TCP 连接失败 ({}): {}", connect_target, e))
+            PksError::Internal(format!("webhook: TCP connect failed ({}): {}", connect_target, e))
         })?;
         stream
             .set_read_timeout(Some(Duration::from_secs(15)))
-            .map_err(|e| PksError::Internal(format!("设置读超时失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to set read timeout: {}", e)))?;
         stream
             .set_write_timeout(Some(Duration::from_secs(15)))
-            .map_err(|e| PksError::Internal(format!("设置写超时失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to set write timeout: {}", e)))?;
 
         stream
             .write_all(req_str.as_bytes())
-            .map_err(|e| PksError::Internal(format!("Webhook 写入失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("webhook: write failed: {}", e)))?;
 
         let mut resp_raw = String::new();
         // H9 修复：限制响应大小为 1MB，防止内存耗尽
@@ -117,12 +117,12 @@ impl DsqpExecutor {
                 Ok(n) => {
                     total_read += n;
                     if total_read > MAX_RESPONSE_SIZE {
-                        return Err(PksError::Internal("Webhook 响应超过 1MB 限制".into()));
+                        return Err(PksError::Internal("webhook response exceeds the 1MB limit".into()));
                     }
                     resp_raw.push_str(&String::from_utf8_lossy(&buf[..n]));
                 }
                 Err(e) => {
-                    return Err(PksError::Internal(format!("Webhook 读取响应失败: {}", e)));
+                    return Err(PksError::Internal(format!("webhook: failed to read response: {}", e)));
                 }
             }
         }
@@ -138,7 +138,7 @@ impl DsqpExecutor {
             url = %url,
             http_status = %status_code,
             payload_size = body.len(),
-            "Webhook HTTP POST 请求已发送"
+            "webhook HTTP POST request sent"
         );
 
         Ok(json!({
@@ -156,7 +156,7 @@ impl DsqpExecutor {
             .timeout(Duration::from_secs(15))
             .redirect(reqwest::redirect::Policy::none()) // A4：禁跟随重定向，堵 redirect SSRF
             .build()
-            .map_err(|e| PksError::Internal(format!("HTTP 客户端构建失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to build HTTP client: {}", e)))?;
 
         let resp = client
             .post(url)
@@ -164,14 +164,14 @@ impl DsqpExecutor {
             .header("User-Agent", "pks-db/actuate")
             .body(body.to_string())
             .send()
-            .map_err(|e| PksError::Internal(format!("Webhook HTTPS 请求失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("webhook: HTTPS request failed: {}", e)))?;
 
         let status = resp.status().as_u16();
         tracing::info!(
             url = %url,
             http_status = status,
             payload_size = body.len(),
-            "Webhook HTTPS POST 请求已发送"
+            "webhook HTTPS POST request sent"
         );
 
         Ok(json!({

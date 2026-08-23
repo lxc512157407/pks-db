@@ -116,7 +116,7 @@ pub async fn handle_sql_post(sql_request: SqlRequest, db: &Arc<PksDb>) -> SqlRes
                 message: None,
                 execution_time_us: Some(start.elapsed().as_micros() as u64),
             },
-            Err(e) => SqlResponse::error(format!("执行失败: {e}")),
+            Err(e) => SqlResponse::error(format!("execution failed: {e}")),
         };
     }
 
@@ -152,11 +152,11 @@ async fn handle_txn_control(
                     success: true,
                     rows: vec![],
                     message: Some(format!(
-                        "事务已开始；后续请求请带 {{\"transaction_id\": \"{txn_id}\"}}，直到 COMMIT/ROLLBACK"
+                        "transaction started; include {{\"transaction_id\": \"{txn_id}\"}} in subsequent requests until COMMIT/ROLLBACK"
                     )),
                     execution_time_us: Some(start.elapsed().as_micros() as u64),
                 },
-                Err(e) => SqlResponse::error(format!("开启事务失败: {e}")),
+                Err(e) => SqlResponse::error(format!("transaction begin failed: {e}")),
             }
         }
         "commit" | "rollback" => {
@@ -164,7 +164,7 @@ async fn handle_txn_control(
                 Some(id) => id,
                 None => {
                     return SqlResponse::error(format!(
-                        "{kind} 必须携带 transaction_id（事务由 BEGIN 开始时返回的 id）"
+                        "{kind} must carry transaction_id (the id returned by BEGIN when the transaction started)"
                     ));
                 }
             };
@@ -187,7 +187,7 @@ async fn handle_txn_control(
                     }
                 }
                 None => SqlResponse::error(format!(
-                    "transaction_id={txn_id} 不存在或已超时注销（请重新 BEGIN）"
+                    "transaction_id={txn_id} does not exist or has timed out (please BEGIN again)"
                 )),
             }
         }
@@ -214,11 +214,11 @@ async fn execute_in_txn(
                     message: Some(format!("（事务 {txn_id} 内执行）")),
                     execution_time_us: Some(start.elapsed().as_micros() as u64),
                 },
-                Err(e) => SqlResponse::error(format!("事务内执行失败: {e}")),
+                Err(e) => SqlResponse::error(format!("in-transaction execution failed: {e}")),
             }
         }
         None => SqlResponse::error(format!(
-            "transaction_id={txn_id} 不存在或已超时注销（请重新 BEGIN）"
+            "transaction_id={txn_id} does not exist or has timed out (please BEGIN again)"
         )),
     }
 }

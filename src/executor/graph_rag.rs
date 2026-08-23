@@ -25,27 +25,27 @@ impl DsqpExecutor {
             .data
             .get("text")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| crate::error::PksError::ValidationError("需要 text 字段".into()))?;
+            .ok_or_else(|| crate::error::PksError::ValidationError("the text field is required".into()))?;
 
         let doc_id: u64 = req
             .data
             .get("doc_id")
             .and_then(|v| v.as_u64())
-            .ok_or_else(|| crate::error::PksError::ValidationError("需要 doc_id 字段".into()))?;
+            .ok_or_else(|| crate::error::PksError::ValidationError("the doc_id field is required".into()))?;
 
         // GraphRagEngine.insert_doc 一次性完成实体抽取 + 向量化 + KG 构建，
         // 并返回已抽取的三元组。修复双图漂移：GraphRagEngine 与 KgManager
         // 共享同一个 Arc<RwLock<KnowledgeGraph>>，不再需要重复写入 KG_GRAPHS。
         let extracted = {
             let mut engines = self.graph_rag_engines().write().map_err(|e| {
-                crate::error::PksError::Internal(format!("获取 GraphRag 引擎锁失败: {}", e))
+                crate::error::PksError::Internal(format!("failed to acquire GraphRAG engine lock: {}", e))
             })?;
 
             // 修复双图漂移：从 KgManager 获取共享 KG Arc，
             // 注入 GraphRagEngine::with_shared_kg() → 两个引擎共享同一份图数据
             let shared_kg = {
                 let mut kg = self.kg_graphs().write().map_err(|e| {
-                    crate::error::PksError::Internal(format!("获取知识图谱锁失败: {}", e))
+                    crate::error::PksError::Internal(format!("failed to acquire knowledge-graph lock: {}", e))
                 })?;
                 kg.shared_arc(&req.table)
             };
@@ -85,7 +85,7 @@ impl DsqpExecutor {
             .data
             .get("query")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| crate::error::PksError::ValidationError("需要 query 字段".into()))?;
+            .ok_or_else(|| crate::error::PksError::ValidationError("the query field is required".into()))?;
 
         let top_k = req
             .data
@@ -95,12 +95,12 @@ impl DsqpExecutor {
             .min(10_000) as usize;
 
         let mut engines = self.graph_rag_engines().write().map_err(|e| {
-            crate::error::PksError::Internal(format!("获取 GraphRag 引擎锁失败: {}", e))
+            crate::error::PksError::Internal(format!("failed to acquire GraphRAG engine lock: {}", e))
         })?;
 
         let engine = engines.get_mut(&req.table).ok_or_else(|| {
             crate::error::PksError::ValidationError(format!(
-                "表 '{}' 尚未初始化 GraphRAG，请先执行 graph_rag_insert",
+                "table '{}' has not initialized GraphRAG; run graph_rag_insert first",
                 req.table
             ))
         })?;
@@ -115,7 +115,7 @@ impl DsqpExecutor {
                 .unwrap_or(2)
                 .min(32) as usize;
             engine.enable_gnn_rag(num_layers)?;
-            tracing::info!(table = %req.table, num_layers, "F4: GNN-RAG 已自动启用");
+            tracing::info!(table = %req.table, num_layers, "F4: GNN-RAG automatically enabled");
         }
 
         let results = engine.search(query, top_k)?;
@@ -144,12 +144,12 @@ impl DsqpExecutor {
     /// 执行 GraphRAG 社区发现
     pub fn execute_graph_rag_communities(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let mut engines = self.graph_rag_engines().write().map_err(|e| {
-            crate::error::PksError::Internal(format!("获取 GraphRag 引擎锁失败: {}", e))
+            crate::error::PksError::Internal(format!("failed to acquire GraphRAG engine lock: {}", e))
         })?;
 
         let engine = engines.get_mut(&req.table).ok_or_else(|| {
             crate::error::PksError::ValidationError(format!(
-                "表 '{}' 尚未初始化 GraphRAG，请先执行 graph_rag_insert",
+                "table '{}' has not initialized GraphRAG; run graph_rag_insert first",
                 req.table
             ))
         })?;
@@ -182,7 +182,7 @@ impl DsqpExecutor {
             .get("queries")
             .and_then(|v| v.as_array())
             .ok_or_else(|| {
-                crate::error::PksError::ValidationError("需要 queries 数组字段".into())
+                crate::error::PksError::ValidationError("the queries array field is required".into())
             })?;
 
         tracing::info!("graph_rag batch_search: {} queries", queries.len());
@@ -195,12 +195,12 @@ impl DsqpExecutor {
             .min(10_000) as usize;
 
         let mut engines = self.graph_rag_engines().write().map_err(|e| {
-            crate::error::PksError::Internal(format!("获取 GraphRag 引擎锁失败: {}", e))
+            crate::error::PksError::Internal(format!("failed to acquire GraphRAG engine lock: {}", e))
         })?;
 
         let engine = engines.get_mut(&req.table).ok_or_else(|| {
             crate::error::PksError::ValidationError(format!(
-                "表 '{}' 尚未初始化 GraphRAG",
+                "table '{}' has not initialized GraphRAG",
                 req.table
             ))
         })?;
@@ -226,7 +226,7 @@ impl DsqpExecutor {
                         tracing::error!(
                             error = %e,
                             query = query_str,
-                            "B127: 单个 query 嵌入失败，已记录错误结果"
+                            "B127: embedding failed for one query; error result recorded"
                         );
                         all_results.push(json!({
                             "query": query_str,
@@ -238,7 +238,7 @@ impl DsqpExecutor {
                     Err(_) => {
                         tracing::error!(
                             query = query_str,
-                            "B85: 单个 query 搜索触发 panic，已跳过该 query"
+                            "B85: search panicked for one query; that query was skipped"
                         );
                         all_results.push(json!({
                             "query": query_str,

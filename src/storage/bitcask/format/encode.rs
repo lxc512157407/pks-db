@@ -132,7 +132,7 @@ pub fn encode_namespace_payload(
         // `serde_json::to_vec(indexed_fields).map_err(|e| PksError::ValidationError(...))?;`
         // 保留当前 swallow 设计是因为 namespace 创建是控制面操作，失败已在调用侧处理。
         serde_json::to_vec(indexed_fields).unwrap_or_else(|e| {
-            eprintln!("[pks-db] indexed_fields 序列化失败: {}", e);
+            eprintln!("[pks-db] failed to serialize indexed_fields: {}", e);
             Vec::new()
         })
     };

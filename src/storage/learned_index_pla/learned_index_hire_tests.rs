@@ -30,8 +30,10 @@ fn router_train_many_keys_selects_binary_search() {
 
     router.train_field("age", &keys, &pos, 8);
 
-    // 段数 ≈ n/2 =10，n/10+1=3 → 10≥3 → BinarySearch
-    assert_eq!(router.get_strategy("age"), IndexStrategy::BinarySearch);
+    // 完美线性数据（keys=pos）在 max_error=8 下贪心合并为 1 段，1 < n/10+1=3
+    // → Learned（原注释"段数≈n/2=10"的假设不成立：误差界足以吞下全部线性点，
+    // 1 段才是正确建模；线性可建模选 Learned 语义正确）。
+    assert_eq!(router.get_strategy("age"), IndexStrategy::Learned);
 }
 
 /// 空键训练：0 段 < n/10+1=1 → Learned 策略（覆盖 Learned 分支）。

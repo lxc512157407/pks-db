@@ -17,6 +17,7 @@ use crate::storage::columnar_store::BLOCK_SIZE;
 use crate::storage::columnar_store::types::{ColumnValue, TypedColumn, VarLenBuffer};
 use crate::storage::columnar_store::zone_map::ZoneMap;
 use crate::storage::pax_parallel::adaptive_threshold;
+use crate::storage::pax_backend::sharded_key_index::ShardedKeyIndex;
 use crate::storage::pks_backend::CompactValue;
 use rayon::prelude::*;
 use serde_json::Value;
@@ -45,7 +46,8 @@ pub(super) fn adaptive_block_size(row_count: usize) -> usize {
 /// 有 schema 时从 FieldType 直接确定（零扫描）；
 /// 无 schema 时从第一个非 Null 值确定（first-row-wins，极快）。
 #[derive(Clone, Copy, PartialEq)]
-enum ColKind {
+/// 列物理类型（plan33 起对 rotation_cluster 可见：提键器按此镜像布局）
+pub(crate) enum ColKind {
     I64,
     F64,
     Bool,
@@ -63,7 +65,7 @@ enum ColAcc {
 impl ColKind {
     /// 从 schema 的 FieldType 推断（零扫描，直接 match）
     #[inline]
-    fn from_field_type(ft: &FieldType) -> Self {
+    pub(crate) fn from_field_type(ft: &FieldType) -> Self {
         match ft {
             FieldType::F64 => ColKind::F64,
             FieldType::Bool => ColKind::Bool,
@@ -155,7 +157,7 @@ fn build_i64_value_column(
             _ => buf.push(0),
         }
     }
-    TypedColumn::I64(buf)
+    TypedColumn::I64(std::sync::Arc::new(buf))
 }
 
 /// F64 列：Number→f64，String→parse，Bool→0.0/1.0，Null/缺省置 0.0 并标 null。
@@ -177,7 +179,7 @@ fn build_f64_value_column(
             _ => buf.push(0.0),
         }
     }
-    TypedColumn::F64(buf)
+    TypedColumn::F64(std::sync::Arc::new(buf))
 }
 
 /// Bool 列：Bool→bool，Number→!=0，String→"true"/"1"，Null/缺省置 false 并标 null。
@@ -199,7 +201,7 @@ fn build_bool_value_column(
             _ => buf.push(false),
         }
     }
-    TypedColumn::Bool(buf)
+    TypedColumn::Bool(std::sync::Arc::new(buf))
 }
 
 /// Str 列：写入 VarLenBuffer + bloom 过滤器，Null/缺省标 null 并写空字节。
@@ -239,7 +241,7 @@ fn build_str_value_column(
             }
         }
     }
-    TypedColumn::Str(buf)
+    TypedColumn::Str(std::sync::Arc::new(buf))
 }
 
 /// Decimal 列：从 Vec<Value> 解析一次存 i128（schema 驱动，零推断）。
@@ -270,7 +272,7 @@ fn build_decimal_value_column(
             }
         }
     }
-    TypedColumn::Decimal128(buf, scale)
+    TypedColumn::Decimal128(std::sync::Arc::new(buf), scale)
 }
 
 // ========================================================================
@@ -301,7 +303,7 @@ fn build_typed_i64_column(data: &[i64]) -> (TypedColumn, Option<ZoneMap>) {
             distinct_count: 0,
         })
     };
-    (TypedColumn::I64(buf), zone_map)
+    (TypedColumn::I64(std::sync::Arc::new(buf)), zone_map)
 }
 
 /// F64 列 fuse 构建：memcpy + 单遍 min/max；非空时附 zone_map。
@@ -328,7 +330,7 @@ fn build_typed_f64_column(data: &[f64]) -> (TypedColumn, Option<ZoneMap>) {
             distinct_count: 0,
         })
     };
-    (TypedColumn::F64(buf), zone_map)
+    (TypedColumn::F64(std::sync::Arc::new(buf)), zone_map)
 }
 
 /// Str 列构建：写入 VarLenBuffer + bloom 过滤器。
@@ -346,7 +348,7 @@ fn build_typed_str_column(
         bf.insert_str(s);
         buf.push(s.as_bytes());
     }
-    TypedColumn::Str(buf)
+    TypedColumn::Str(std::sync::Arc::new(buf))
 }
 
 impl super::PaxTable {
@@ -577,10 +579,15 @@ impl super::PaxTable {
         }
         let zone_min = min_v.map_or(ColumnValue::Null, |v| ColumnValue::Decimal128(v, scale));
         let zone_max = max_v.map_or(ColumnValue::Null, |v| ColumnValue::Decimal128(v, scale));
-        (TypedColumn::Decimal128(buf, scale), zone_min, zone_max)
+        (TypedColumn::Decimal128(std::sync::Arc::new(buf), scale), zone_min, zone_max)
     }
 
     /// build_block_generic 辅助：Str 列构建（全类型 to_string + bloom fuse；无 zone_map）。
+    /// build_block_generic 辅助：Str 列构建 + fuse 字典序 zone map（plan30 补产
+    /// ——原返回 Null/Null，generic 旋转路径的块 Str 剪枝静默失效）。null 推空
+    /// bytes 占位保行对齐，min/max 按 null_bitmap 跳 null；与 finalize_column
+    /// ColAcc::Str 分支同构（两路产出的 zone map 语义一致）。
+    #[allow(clippy::type_complexity)]
     fn build_gen_col_str<C: AsRef<[CompactValue]>>(
         rows: &[(i64, C)],
         col_idx: usize,
@@ -591,6 +598,8 @@ impl super::PaxTable {
     ) -> (TypedColumn, ColumnValue, ColumnValue) {
         let n = rows.len();
         let mut buf = VarLenBuffer::with_capacity(n);
+        let mut min_s: Option<String> = None;
+        let mut max_s: Option<String> = None;
         let bf = bloom.get_or_create(field_name, n as u32);
         for (i, (_, cvs)) in rows.iter().enumerate() {
             let slice = cvs.as_ref();
@@ -599,50 +608,57 @@ impl super::PaxTable {
             } else {
                 &CompactValue::Null
             };
+            let mut as_str: Option<std::borrow::Cow<str>> = None;
             match cv {
                 CompactValue::String(s) => {
                     bf.insert_str(s);
-                    buf.push(s.as_bytes());
+                    as_str = Some(std::borrow::Cow::Borrowed(s.as_str()));
                 }
                 CompactValue::SmallStr(s) => {
                     let st = s.as_str();
                     bf.insert_str(st);
-                    buf.push(st.as_bytes());
+                    as_str = Some(std::borrow::Cow::Borrowed(st));
                 }
                 CompactValue::Json(val) => {
                     let s = val.to_string();
                     bf.insert_str(&s);
-                    buf.push(s.as_bytes());
+                    as_str = Some(std::borrow::Cow::Owned(s));
                 }
                 CompactValue::Null => {
                     null_bitmap[i] = true;
                     *null_count += 1;
-                    buf.push(&[]);
                 }
-                CompactValue::I64(x) => {
-                    let s = x.to_string();
-                    buf.push(s.as_bytes());
-                }
-                CompactValue::U64(x) => {
-                    let s = x.to_string();
-                    buf.push(s.as_bytes());
-                }
-                CompactValue::F64(x) => {
-                    let s = x.to_string();
-                    buf.push(s.as_bytes());
-                }
-                CompactValue::Bool(b) => {
-                    let s = b.to_string();
-                    buf.push(s.as_bytes());
-                }
+                CompactValue::I64(x) => as_str = Some(std::borrow::Cow::Owned(x.to_string())),
+                CompactValue::U64(x) => as_str = Some(std::borrow::Cow::Owned(x.to_string())),
+                CompactValue::F64(x) => as_str = Some(std::borrow::Cow::Owned(x.to_string())),
+                CompactValue::Bool(b) => as_str = Some(std::borrow::Cow::Owned(b.to_string())),
                 // plan28：schemaless/Str 列收到定点数 → canonical 字符串落 Str
-                CompactValue::Decimal128(v, scale) => {
-                    let s = crate::storage::pks_backend::decimal::format_decimal_i128(*v, *scale);
+                CompactValue::Decimal128(v, scale) => as_str = Some(
+                    std::borrow::Cow::Owned(
+                        crate::storage::pks_backend::decimal::format_decimal_i128(*v, *scale),
+                    ),
+                ),
+            }
+            match as_str {
+                Some(s) => {
+                    if min_s.as_deref().is_none_or(|m| s.as_ref() < m) {
+                        min_s = Some(s.to_string());
+                    }
+                    if max_s.as_deref().is_none_or(|m| s.as_ref() > m) {
+                        max_s = Some(s.to_string());
+                    }
                     buf.push(s.as_bytes());
                 }
+                None => buf.push(&[]),
             }
         }
-        (TypedColumn::Str(buf), ColumnValue::Null, ColumnValue::Null)
+        let (zmin, zmax) = match (min_s, max_s) {
+            (Some(a), Some(b)) => (ColumnValue::Str(a), ColumnValue::Str(b)),
+            (None, None) => (ColumnValue::Null, ColumnValue::Null),
+            // 单侧 None = null 处理不一致（理论不可达），保守无统计
+            _ => (ColumnValue::Null, ColumnValue::Null),
+        };
+        (TypedColumn::Str(std::sync::Arc::new(buf)), zmin, zmax)
     }
 
     /// build_block_generic 辅助：Bool 列构建（无 zone_map）。
@@ -670,7 +686,7 @@ impl super::PaxTable {
                 _ => buf.push(false),
             }
         }
-        (TypedColumn::Bool(buf), ColumnValue::Null, ColumnValue::Null)
+        (TypedColumn::Bool(std::sync::Arc::new(buf)), ColumnValue::Null, ColumnValue::Null)
     }
 
     /// build_block_generic 辅助：F64 列构建（含 B9 fast-path：首非Null为 F64 则纯 F64 提取）。
@@ -722,7 +738,7 @@ impl super::PaxTable {
         } else {
             (ColumnValue::Null, ColumnValue::Null)
         };
-        (TypedColumn::F64(buf), mn, mx)
+        (TypedColumn::F64(std::sync::Arc::new(buf)), mn, mx)
     }
 
     /// build_block_generic 辅助：F64 fast-path（纯 F64 提取，不匹配当 Null）。
@@ -869,7 +885,7 @@ impl super::PaxTable {
         } else {
             (ColumnValue::Null, ColumnValue::Null)
         };
-        (TypedColumn::I64(buf), mn, mx)
+        (TypedColumn::I64(std::sync::Arc::new(buf)), mn, mx)
     }
 
     /// build_block_generic 辅助：I64 fast-path（纯 I64 提取，不匹配当 Null）。
@@ -988,7 +1004,7 @@ impl super::PaxTable {
                     col.zone_map = zone_map;
                 }
                 super::TypedColumnSlice::Bool(data) => {
-                    col.data = TypedColumn::Bool(data.to_vec());
+                    col.data = TypedColumn::Bool(std::sync::Arc::new(data.to_vec()));
                 }
                 super::TypedColumnSlice::Str(data) => {
                     col.data =
@@ -1160,7 +1176,7 @@ impl super::PaxTable {
                     null_count,
                     distinct_count: 0,
                 });
-                col.data = TypedColumn::Decimal128(values, scale);
+                col.data = TypedColumn::Decimal128(std::sync::Arc::new(values), scale);
             } else {
                 Self::finalize_column(col, acc, &mut bloom, field_name, num_rows);
             }
@@ -1178,7 +1194,7 @@ impl super::PaxTable {
     }
 
     /// 计算每列的 ColKind（build_block_from_raw 辅助）
-    fn compute_col_kinds(num_cols: usize, field_types: &[FieldType]) -> Vec<ColKind> {
+    pub(crate) fn compute_col_kinds(num_cols: usize, field_types: &[FieldType]) -> Vec<ColKind> {
         let has_schema = !field_types.is_empty();
         (0..num_cols)
             .map(|i| {
@@ -1252,7 +1268,7 @@ impl super::PaxTable {
                     null_count,
                     distinct_count: 0,
                 });
-                col.data = TypedColumn::I64(v);
+                col.data = TypedColumn::I64(std::sync::Arc::new(v));
             }
             ColAcc::F64(v, min_v, max_v) => {
                 let null_count = col.null_bitmap.iter().filter(|&&n| n).count();
@@ -1267,19 +1283,48 @@ impl super::PaxTable {
                     null_count,
                     distinct_count: 0,
                 });
-                col.data = TypedColumn::F64(v);
+                col.data = TypedColumn::F64(std::sync::Arc::new(v));
             }
             ColAcc::Bool(v) => {
-                col.data = TypedColumn::Bool(v);
+                col.data = TypedColumn::Bool(std::sync::Arc::new(v));
                 // Bool 无 zone_map（语义上 min/max 无意义）
             }
             ColAcc::Str(buf) => {
                 let bf = bloom.get_or_create(field_name, num_rows as u32);
-                for s in buf.iter_str() {
-                    bf.insert_str(s);
-                }
-                col.data = TypedColumn::Str(buf);
-                // Str zone_map 用 ColumnValue::Str，需遍历——保持延迟（compute_zone_map 会在首次查询时触发）
+                // plan30：fuse 字典序 zone map（null 推空 bytes 占位保行对齐，
+                // min/max 遍历按 null_bitmap 跳 null）。定长格式（YYYY-MM-DD 等）
+                // 字典序 = 时间序，列扫剪枝可用；非定长串只是剪不掉了，不出错。
+                let null_count = col.null_bitmap.iter().filter(|&&n| n).count();
+                let (zmin, zmax) = if null_count < num_rows {
+                    let mut min_s: Option<&str> = None;
+                    let mut max_s: Option<&str> = None;
+                    for (i, s) in buf.iter_str().enumerate() {
+                        if col.null_bitmap.get(i).copied().unwrap_or(false) {
+                            continue;
+                        }
+                        bf.insert_str(s);
+                        if min_s.is_none_or(|m| s < m) {
+                            min_s = Some(s);
+                        }
+                        if max_s.is_none_or(|m| s > m) {
+                            max_s = Some(s);
+                        }
+                    }
+                    match (min_s, max_s) {
+                        (Some(a), Some(b)) => (ColumnValue::Str(a.into()), ColumnValue::Str(b.into())),
+                        // 全 null（理论不可达：null_count < num_rows 已保证）保守无统计
+                        _ => (ColumnValue::Null, ColumnValue::Null),
+                    }
+                } else {
+                    (ColumnValue::Null, ColumnValue::Null)
+                };
+                col.zone_map = Some(ZoneMap {
+                    min: zmin,
+                    max: zmax,
+                    null_count,
+                    distinct_count: 0,
+                });
+                col.data = TypedColumn::Str(std::sync::Arc::new(buf));
             }
         }
     }
@@ -1939,5 +1984,120 @@ impl super::PaxTable {
             Self::build_block_from_values(&self.buffer, &self.field_names, &self.field_types);
         self.register_block(block);
         self.buffer.clear();
+    }
+
+    /// plan33 W2：按聚类键全表重排（列级，不走行解码）。
+    ///
+    /// 步骤：块列 + bitcask 尾行统一物化到 CompactValue 域 → 提键生成
+    /// 排序索引（null 键稳定尾部）→ 整表按索引 permute → 清空 blocks/
+    /// key_index/tiered 状态 → `insert_compact_batch` 重建（走满载 chunk
+    /// 构建器，块构建时 zone map 自动收缩）。
+    ///
+    /// 调用前必须已设 `self.cluster_by`（backend 层 recluster_table 负责
+    /// 验证键合法 + 设键）；键为 None 时调用 = 仅按现有键重排（无键则
+    /// 无操作）。表锁由调用方持有（独占，backend 层保证）。
+    ///
+    /// 返回重排行数（含删除行——重排不丢删除位图，见 deleted 保留）。
+    pub fn recluster_sorted(&mut self) -> usize {
+        let Some(key_name) = self.cluster_by.clone() else {
+            return 0;
+        };
+        let Some(key_col) = self.field_index.get(&key_name).copied() else {
+            return 0;
+        };
+
+        // 1. 全表行物化到 CompactValue 域（块列直读 + buffer 尾行）。
+        //    重排是 O(全表) 显式操作，此处的逐值物化（column_get_compact）
+        //    成本可接受——真正的零物化 gather 路径要按 25 变体镜像，复杂度
+        //    不成比例。deleted 位图随行携带，重排不丢删除语义。
+        let mut rows: Vec<(i64, Vec<CompactValue>, bool)> = Vec::with_capacity(self.total_rows);
+        for block in &self.blocks {
+            for off in 0..block.row_count {
+                let values: Vec<CompactValue> = (0..self.field_names.len())
+                    .map(|ci| {
+                        block
+                            .columns
+                            .get(ci)
+                            .map(|cb| super::pax_blocks::column_get_compact(cb, off))
+                            .unwrap_or(CompactValue::Null)
+                    })
+                    .collect();
+                rows.push((
+                    block.keys[off],
+                    values,
+                    block.deleted.get(off).copied().unwrap_or(false),
+                ));
+            }
+        }
+        // buffer（JSON）与 buffer_compact 尾行
+        for (key, vals) in &self.buffer {
+            let values: Vec<CompactValue> = (0..self.field_names.len())
+                .map(|ci| {
+                    vals.get(ci)
+                        .map(|v| CompactValue::from_json_value(v.clone()))
+                        .unwrap_or(CompactValue::Null)
+                })
+                .collect();
+            rows.push((*key, values, false));
+        }
+        for (key, cvs) in &self.buffer_compact {
+            let values: Vec<CompactValue> = (0..self.field_names.len())
+                .map(|ci| cvs.get(ci).cloned().unwrap_or(CompactValue::Null))
+                .collect();
+            rows.push((*key, values, false));
+        }
+        if rows.is_empty() {
+            return 0;
+        }
+
+        // 2. 排序索引：键值 → 可比序（null 尾部稳定；F64/I64/U64 统一 f64 域
+        //    比较——重排只求聚类不求精确全序，等值相邻即可）
+        let key_of = |v: &CompactValue| -> Option<f64> {
+            match v {
+                CompactValue::I64(x) => Some(*x as f64),
+                CompactValue::U64(x) => Some(*x as f64),
+                CompactValue::F64(x) => Some(*x),
+                _ => None, // Null/Str/其它 → null 键尾部
+            }
+        };
+        let mut keyed: Vec<(Option<f64>, u32)> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, (_, vals, _))| {
+                (key_of(vals.get(key_col).unwrap_or(&CompactValue::Null)), i as u32)
+            })
+            .collect();
+        // 稳定排序：null 键排尾部（键值相等保持原相对序）
+        keyed.sort_by(|a, b| match (&a.0, &b.0) {
+            (Some(x), Some(y)) => x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        });
+
+        // 3. 清空旧状态（tiered 冷层引用与旧块绑定，一并弃置——重排后旧块
+        //    作废，冷层数据由下次 save 重建）
+        self.blocks.clear();
+        self.key_index = ShardedKeyIndex::new();
+        self.total_rows = 0;
+        self.buffer.clear();
+        self.buffer_compact.clear();
+        self.block_dirty = crate::storage::pax_incremental::BlockDirtyMap::new();
+        self.dirty.mark_all_dirty();
+
+        // 4. 重建（deleted 位图已并入 rows——重新物化时删除行如何不复活？
+        //    见 deleted 注：insert_compact_batch 不知道删除位。重排后删除行
+        //    以普通行回来会复活——**重排前由 backend 层先做压实清死行**，
+        //    此处保守过滤（deleted=true 的行不进重建集，等价全表压实）。
+        let mut live_rows: Vec<(i64, Vec<CompactValue>)> = Vec::with_capacity(keyed.len());
+        for (_, idx) in keyed {
+            let row = &mut rows[idx as usize];
+            if !row.2 {
+                live_rows.push((row.0, std::mem::take(&mut row.1)));
+            }
+        }
+        let n = live_rows.len();
+        self.insert_compact_batch(live_rows);
+        n
     }
 }

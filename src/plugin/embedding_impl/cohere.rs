@@ -66,7 +66,7 @@ impl EmbeddingPlugin for CohereEmbeddingPlugin {
         match content_type {
             ContentType::Text => self.embed_text(content),
             ContentType::Image => self.embed_image(content),
-            _ => Err(format!("Cohere 不支持 {:?} 类型的向量化", content_type)),
+            _ => Err(format!("Cohere does not support embedding of {:?} content type", content_type)),
         }
     }
 
@@ -85,7 +85,7 @@ impl CohereEmbeddingPlugin {
         #[cfg(not(feature = "remote-embed"))]
         {
             let _text = text;
-            Err("Cohere向量化需要启用remote-embed feature".to_string())
+            Err("Cohere embedding requires the remote-embed feature".to_string())
         }
 
         #[cfg(feature = "remote-embed")]
@@ -101,7 +101,7 @@ impl CohereEmbeddingPlugin {
             let client = reqwest::blocking::Client::builder()
                 .timeout(std::time::Duration::from_secs(30))
                 .build()
-                .map_err(|e| format!("创建HTTP客户端失败: {}", e))?;
+                .map_err(|e| format!("failed to create HTTP client: {}", e))?;
 
             let resp = client
                 .post(endpoint)
@@ -109,14 +109,14 @@ impl CohereEmbeddingPlugin {
                 .header("Content-Type", "application/json")
                 .json(&body)
                 .send()
-                .map_err(|e| format!("HTTP请求失败: {}", e))?;
+                .map_err(|e| format!("HTTP request failed: {}", e))?;
 
             if !resp.status().is_success() {
-                return Err(format!("API返回错误状态: {}", resp.status()));
+                return Err(format!("API returned error status: {}", resp.status()));
             }
 
             let resp_json: serde_json::Value =
-                resp.json().map_err(|e| format!("解析响应失败: {}", e))?;
+                resp.json().map_err(|e| format!("failed to parse response: {}", e))?;
 
             // 解析Cohere格式: {"responses": [{"embedding": [...]}]}
             crate::plugin::embedding_impl::response_parse::parse_cohere(&resp_json)
@@ -135,7 +135,7 @@ impl CohereEmbeddingPlugin {
         #[cfg(not(feature = "remote-embed"))]
         {
             let _image_url = image_url;
-            Err("Cohere图片向量化需要启用remote-embed feature".to_string())
+            Err("Cohere image embedding requires the remote-embed feature".to_string())
         }
 
         #[cfg(feature = "remote-embed")]
@@ -151,7 +151,7 @@ impl CohereEmbeddingPlugin {
             let client = reqwest::blocking::Client::builder()
                 .timeout(std::time::Duration::from_secs(30))
                 .build()
-                .map_err(|e| format!("创建HTTP客户端失败: {}", e))?;
+                .map_err(|e| format!("failed to create HTTP client: {}", e))?;
 
             let resp = client
                 .post(endpoint)
@@ -159,14 +159,14 @@ impl CohereEmbeddingPlugin {
                 .header("Content-Type", "application/json")
                 .json(&body)
                 .send()
-                .map_err(|e| format!("HTTP请求失败: {}", e))?;
+                .map_err(|e| format!("HTTP request failed: {}", e))?;
 
             if !resp.status().is_success() {
-                return Err(format!("API返回错误状态: {}", resp.status()));
+                return Err(format!("API returned error status: {}", resp.status()));
             }
 
             let resp_json: serde_json::Value =
-                resp.json().map_err(|e| format!("解析响应失败: {}", e))?;
+                resp.json().map_err(|e| format!("failed to parse response: {}", e))?;
 
             // 解析Cohere格式: {"responses": [{"embedding": [...]}]}
             crate::plugin::embedding_impl::response_parse::parse_cohere(&resp_json)

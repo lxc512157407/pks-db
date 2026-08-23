@@ -35,7 +35,7 @@ impl DsqpExecutor {
             });
 
         let id = sub_id
-            .ok_or_else(|| PksError::ValidationError("watch push 需要 subscription_id".into()))?;
+            .ok_or_else(|| PksError::ValidationError("watch push requires subscription_id".into()))?;
 
         let pending_count = self.observers.has_push_events(id);
         let events = self.observers.drain_push_events(id);
@@ -85,7 +85,7 @@ impl DsqpExecutor {
             });
 
         let id = sub_id
-            .ok_or_else(|| PksError::ValidationError("watch stop 需要 subscription_id".into()))?;
+            .ok_or_else(|| PksError::ValidationError("watch stop requires subscription_id".into()))?;
 
         let cancelled = self.observers.unregister_observer(id);
         self.observers.cleanup_push_subscription(id);

@@ -47,7 +47,7 @@ impl DsqpExecutor {
                 .map(|(idx, v)| {
                     v.as_f64().map(|f| f as f32).ok_or_else(|| {
                         PksError::ValidationError(format!(
-                            "{}[{}] 必须是数字，实际值为 {}",
+                            "{}[{}] must be a number, got {}",
                             field_name, idx, v
                         ))
                     })
@@ -69,7 +69,7 @@ impl DsqpExecutor {
         let mut stores = self
             .vector_stores()
             .write()
-            .map_err(|e| PksError::Internal(format!("获取向量索引写锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire vector-index write lock: {}", e)))?;
         let store = stores
             .entry(store_key)
             .or_insert_with(|| Arc::new(PLMutex::new(VectorStore::new_featured(dim))));
@@ -77,7 +77,7 @@ impl DsqpExecutor {
         let expected = store.dim();
         if expected != dim {
             return Err(PksError::ValidationError(format!(
-                "{} 维度不匹配: expected {}, actual {}",
+                "{} dimension mismatch: expected {}, actual {}",
                 field_name, expected, dim
             )));
         }
@@ -86,7 +86,7 @@ impl DsqpExecutor {
         // 原实况静默丢弃 bool → 上层报 Ok(()) 但向量未入库。
         if !store.insert(key as u64, vector, meta) {
             return Err(PksError::ValidationError(format!(
-                "向量插入失败：含 NaN/Inf 分量或维度不匹配 (field={}, dim={})",
+                "vector insert failed: contains NaN/Inf components or dimension mismatch (field={}, dim={})",
                 field_name, dim
             )));
         }
@@ -100,7 +100,7 @@ impl DsqpExecutor {
         let mut stores = self
             .vector_stores()
             .write()
-            .map_err(|e| PksError::Internal(format!("获取向量索引写锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire vector-index write lock: {}", e)))?;
 
         let (fragment_rate, live_count) = match stores.get_mut(&store_key) {
             Some(store) => {
@@ -111,7 +111,7 @@ impl DsqpExecutor {
                 return Ok(DsqpResponse::ok(
                     "vector_compact",
                     &req.table,
-                    vec![HashMap::from([("message".into(), json!("未找到向量索引"))])],
+                    vec![HashMap::from([("message".into(), json!("vector index not found"))])],
                     Some(0),
                 ));
             }
@@ -138,7 +138,7 @@ impl DsqpExecutor {
         let stores = self
             .vector_stores()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取向量索引读锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire vector-index read lock: {}", e)))?;
 
         let data = match stores.get(&store_key) {
             Some(store) => {
@@ -163,7 +163,7 @@ impl DsqpExecutor {
                 return Ok(DsqpResponse::ok(
                     "vector_stats",
                     &req.table,
-                    vec![HashMap::from([("message".into(), json!("未找到向量索引"))])],
+                    vec![HashMap::from([("message".into(), json!("vector index not found"))])],
                     Some(0),
                 ));
             }

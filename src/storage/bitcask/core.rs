@@ -39,7 +39,7 @@ impl BitcaskCore {
     /// 确保 KV 命名空间表存在
     fn ensure_kv_table(&self) {
         if let Err(e) = self.backend.ensure_namespace(DEFAULT_KV_TABLE) {
-            tracing::error!("KV 命名空间表初始化失败: {:?}", e);
+            tracing::error!("failed to initialize KV namespace table: {:?}", e);
         }
     }
 

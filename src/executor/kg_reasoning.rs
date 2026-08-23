@@ -20,7 +20,7 @@ fn graph_not_found(req: &DsqpRequest, operation: &str) -> DsqpResponse {
         total: Some(0),
         operation: operation.into(),
         table: req.table.clone(),
-        error: Some("知识图谱不存在".into()),
+        error: Some("knowledge graph not found".into()),
         error_code: None,
         ..Default::default()
     }
@@ -32,9 +32,9 @@ impl DsqpExecutor {
         let subject = req
             .subject
             .as_deref()
-            .ok_or_else(|| PksError::ValidationError("subject 字段不能为空".into()))?;
+            .ok_or_else(|| PksError::ValidationError("the subject field must not be empty".into()))?;
         let predicates_str = req.predicates.as_deref().ok_or_else(|| {
-            PksError::ValidationError("predicates 字段不能为空（逗号分隔谓词链）".into())
+            PksError::ValidationError("the predicates field must not be empty (comma-separated predicate chain)".into())
         })?;
         let predicates: Vec<String> = predicates_str
             .split(',')
@@ -45,7 +45,7 @@ impl DsqpExecutor {
         let graphs = self
             .kg_graphs()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取知识图谱锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire knowledge-graph lock: {}", e)))?;
         if let Some(graph) = graphs.get(&req.table) {
             let targets = graph.path_query(subject, &predicates);
             Ok(DsqpResponse {
@@ -73,18 +73,18 @@ impl DsqpExecutor {
         let subject = req
             .subject
             .as_deref()
-            .ok_or_else(|| PksError::ValidationError("subject 字段不能为空".into()))?;
+            .ok_or_else(|| PksError::ValidationError("the subject field must not be empty".into()))?;
         let predicate = req
             .predicate
             .as_deref()
-            .ok_or_else(|| PksError::ValidationError("predicate 字段不能为空".into()))?;
+            .ok_or_else(|| PksError::ValidationError("the predicate field must not be empty".into()))?;
         let max_depth = req.max_depth.unwrap_or(10);
 
         // B75: transitive_closure 是只读操作，使用读锁
         let graphs = self
             .kg_graphs()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取知识图谱锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire knowledge-graph lock: {}", e)))?;
         if let Some(graph) = graphs.get(&req.table) {
             let closure = graph.transitive_closure(subject, predicate, max_depth);
             let targets: Vec<String> = closure.into_iter().collect();
@@ -114,7 +114,7 @@ impl DsqpExecutor {
         let mut graphs = self
             .kg_graphs()
             .write()
-            .map_err(|e| PksError::Internal(format!("获取知识图谱锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire knowledge-graph lock: {}", e)))?;
         if let Some(mut graph) = graphs.get_mut(&req.table) {
             if let Some(rules) = req.data.get("rules").and_then(|v| v.as_array()) {
                 // 审计 23 🔴-1：限制单次请求注入的规则数（防 fixpoint 10 轮 × 海量规则放大）。
@@ -125,7 +125,7 @@ impl DsqpExecutor {
                     if added >= MAX_RULES_PER_REQUEST {
                         tracing::warn!(
                             limit = MAX_RULES_PER_REQUEST,
-                            "kg_forward_reason 注入规则数达上限，多余规则已忽略（审计 23 🔴-1）"
+                            "kg_forward_reason reached the injected-rule limit; excess rules ignored (audit 23 red-1)"
                         );
                         break;
                     }
@@ -165,7 +165,7 @@ impl DsqpExecutor {
         let graphs = self
             .kg_graphs()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取知识图谱锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire knowledge-graph lock: {}", e)))?;
         if let Some(graph) = graphs.get(&req.table) {
             let stats = graph.stats();
             Ok(DsqpResponse {

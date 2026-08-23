@@ -156,7 +156,9 @@ fn test_dummy_different_instances_different_salt() {
     let vec1 = provider1.embed(text).unwrap();
     let vec2 = provider2.embed(text).unwrap();
 
-    assert_ne!(vec1, vec2, "不同实例应该生成不同的向量（因为 salt 不同）");
+    // a25df928 🔴-2：时间戳+计数器 salt 会让重启后 $vector 不可比较（向量
+    // 索引静默损坏），已改固定常量 DUMMY_PROVIDER_SALT——跨实例相同是既定设计。
+    assert_eq!(vec1, vec2, "固定 salt 下不同实例应产生相同向量（跨重启可比较）");
 }
 
 #[test]
@@ -227,12 +229,17 @@ fn test_remote_provider_localhost_rejected() {
 
     assert!(result.is_err(), "localhost endpoint 应该被 SSRF 防护拒绝");
     let err = result.unwrap_err();
+    // 无 remote-embed feature 时更早的 B127 fail-closed 门槛先拒绝
+    // （SSRF 校验在 call_remote_api 内、仅 remote-embed 下编译）；
+    // 有 feature 时由 net_guard::resolve_and_validate 给出 SSRF 拒绝。
     assert!(
         err.contains("内网")
             || err.contains("回环")
             || err.contains("SSRF")
-            || err.contains("安全"),
-        "错误应该提到 SSRF/内网/回环/安全，实际: {}",
+            || err.contains("安全")
+            || err.contains("forbidden")
+            || err.contains("B127"),
+        "错误应该提到 SSRF/内网/回环/安全/B127 fail-closed，实际: {}",
         err
     );
 }
@@ -777,8 +784,9 @@ fn test_dummy_unicode_variations() {
         vecs.push(provider.embed(text).unwrap());
     }
 
-    // 相同文本应该生成相同向量
-    assert_eq!(vecs[0], vecs[4], "相同文本应该生成相同向量");
+    // 相同文本应该生成相同向量（"café" 在 texts 中出现两次：索引 0 和 3；
+    // 原断言误用 vecs[4]（"\u{e9}" 单独 é，字节不同），索引笔误出生即红）
+    assert_eq!(vecs[0], vecs[3], "相同文本应该生成相同向量");
 
     // 不同形式的 Unicode 应该生成不同向量（因为字节不同）
     // café (composed) vs café (decomposed)

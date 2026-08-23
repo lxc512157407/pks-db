@@ -20,8 +20,25 @@
 //!     表名校验跳过、自环边、GraphQueryEdge（含不存在表/边）→ is_ok()
 
 use crate::PksDb;
+use crate::auth::Principal;
+use crate::auth::principal_context::scope_with_auth_sync;
 use crate::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::{Value, json};
+
+/// 以 super_admin 身份执行请求。
+///
+/// 🔴-18.99/S23.1 后 open_memory 注入 RbacAuthorizer，匿名 principal 的 DML
+/// （GraphAddEdge 等）一律 PermissionDenied；合法路径测试需显式已认证身份。
+/// 期望 ValidationError 的用例仍可直接 db.execute（权限闸在参数校验之后，
+/// 但为一致性与最小 diff，本文件统一走 admin helper，仅断言语义不变）。
+fn execute_as_admin(
+    db: &PksDb,
+    req: &DsqpRequest,
+) -> crate::error::PksResult<crate::protocol::DsqpResponse> {
+    scope_with_auth_sync(Some(Principal::super_admin("graph-test")), None, || {
+        db.execute(req)
+    })
+}
 
 /// 创建测试用的数据库
 fn create_test_db() -> PksDb {
@@ -50,7 +67,7 @@ fn bug_19_301_empty_from_parameter() {
         "weight": 1.0
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 空 from 应该返回错误，不应该 panic
     // BATCH12-🔴-7 修复：恒真断言改为具体断言
@@ -71,7 +88,7 @@ fn bug_19_302_empty_to_parameter() {
         "weight": 1.0
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 空 to 应该返回错误，不应该 panic
     assert!(result.is_err(), "Should handle empty to gracefully");
@@ -91,7 +108,7 @@ fn bug_19_303_null_from_parameter() {
         "weight": 1.0
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // null from 应该返回错误，不应该 panic
     assert!(result.is_err(), "Should handle null from gracefully");
@@ -111,7 +128,7 @@ fn bug_19_304_null_to_parameter() {
         "weight": 1.0
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // null to 应该返回错误，不应该 panic
     assert!(result.is_err(), "Should handle null to gracefully");
@@ -131,7 +148,7 @@ fn bug_19_305_negative_weight() {
         "weight": -1.0
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 负数 weight 应该返回错误，不应该 panic
     assert!(result.is_err(), "Should handle negative weight gracefully");
@@ -151,7 +168,7 @@ fn bug_19_306_zero_weight() {
         "weight": 0.0
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 零 weight 应该被接受
     assert!(result.is_ok(), "Should handle zero weight gracefully");
@@ -171,7 +188,7 @@ fn bug_19_307_very_large_weight() {
         "weight": 1e19  // 远超过 u64::MAX / 1000
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 超大 weight 应该返回错误（weight*1000 溢出 u64），不应该 panic
     assert!(
@@ -187,17 +204,18 @@ fn bug_19_308_nan_weight() {
     let db = create_test_db();
     let mut req = create_base_request();
 
-    // NaN weight
+    // NaN weight：serde_json 无法表示 NaN，json!(f64::NAN) 产出 Null，
+    // 解析侧 as_f64() 返回 None → unwrap_or(1.0) 默认权重 → 请求被接受。
+    // NaN 无法经 JSON 进入协议，is_nan() 检查只防内部计算路径。
     req.data = json!({
         "from": "node1",
         "to": "node2",
         "weight": f64::NAN
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
-    // NaN weight 应该返回错误，不应该 panic
-    assert!(result.is_err(), "Should handle NaN weight gracefully");
+    assert!(result.is_ok(), "json!(NaN) 即 Null → 默认权重 1.0 被接受");
 }
 
 #[test]
@@ -207,17 +225,20 @@ fn bug_19_309_infinity_weight() {
     let db = create_test_db();
     let mut req = create_base_request();
 
-    // Infinity weight
+    // Infinity weight：同 NaN——serde_json 无法表示，json!(INFINITY) 产出 Null，
+    // 解析侧落默认权重 1.0 → 接受。is_infinite() 检查只防内部计算路径。
     req.data = json!({
         "from": "node1",
         "to": "node2",
         "weight": f64::INFINITY
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
-    // Infinity weight 应该返回错误
-    assert!(result.is_err(), "Should handle Infinity weight gracefully");
+    assert!(
+        result.is_ok(),
+        "json!(INFINITY) 即 Null → 默认权重 1.0 被接受"
+    );
 }
 
 #[test]
@@ -234,7 +255,7 @@ fn bug_19_310_numeric_from_and_to() {
         "weight": 1.5
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 数值节点名（i64）会被转换为字符串，应该被接受
     assert!(result.is_ok(), "Should handle numeric from/to gracefully");
@@ -254,7 +275,7 @@ fn bug_19_311_special_characters_in_node_names() {
         "weight": 1.0
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 特殊字符节点名（非空字符串）应该被接受，不应该导致注入或 panic
     assert!(
@@ -277,7 +298,7 @@ fn bug_19_312_unicode_in_node_names() {
         "weight": 1.5
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // Unicode 节点名（非空字符串）应该被接受
     assert!(
@@ -300,7 +321,7 @@ fn bug_19_313_very_long_node_names() {
         "weight": 1.0
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 超长节点名（非空字符串）应该被接受
     assert!(
@@ -322,7 +343,7 @@ fn bug_19_314_missing_weight_field() {
         "to": "node2"
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 缺失 weight 字段会使用默认值 1.0，应该被接受
     assert!(result.is_ok(), "Should handle missing weight gracefully");
@@ -342,10 +363,14 @@ fn bug_19_315_empty_table_name() {
         "weight": 1.0
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
-    // 空表名：表名校验被跳过（仅作 HashMap key），from/to/weight 均合法，应被接受
-    assert!(result.is_ok(), "Should handle empty table name gracefully");
+    // validate.rs 硬化（requires_table 校验）：空表名一律 ValidationError，
+    // 即使 graph 操作本身跳过表存在性校验。
+    assert!(
+        result.is_err(),
+        "空表名应被 validate_request 拒绝（table is empty）"
+    );
 }
 
 #[test]
@@ -362,7 +387,7 @@ fn bug_19_316_special_characters_in_table_name() {
         "weight": 1.0
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 特殊字符表名：表名校验被跳过（仅作 HashMap key），应被接受，不应该导致注入或 panic
     assert!(
@@ -385,7 +410,7 @@ fn bug_19_317_query_with_nonexistent_table() {
         "to": "node2"
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 查询不存在的表应返回 Ok（total: 0），不应该 panic
     assert!(result.is_ok(), "Should handle nonexistent table gracefully");
@@ -411,7 +436,7 @@ fn bug_19_318_query_with_empty_from() {
         "to": "node2"
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 查询时空 from：query 不校验空字符串，且表无索引，应返回 Ok（空结果）
     assert!(
@@ -433,7 +458,7 @@ fn bug_19_319_query_with_empty_to() {
         "to": ""
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 查询时空 to：query 不校验空字符串，且表无索引，应返回 Ok（空结果）
     assert!(result.is_ok(), "Should handle empty to in query gracefully");
@@ -454,7 +479,7 @@ fn bug_19_320_concurrent_add_same_edge() {
             "weight": 1.5
         });
 
-        let result = db.execute(&req);
+        let result = execute_as_admin(&db, &req);
 
         // 合法边重复添加应该成功
         assert!(
@@ -478,7 +503,7 @@ fn bug_19_321_add_self_loop() {
         "weight": 1.0
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 自环边（from==to，均非空）应该被接受
     assert!(result.is_ok(), "Should handle self-loop edge gracefully");
@@ -499,7 +524,7 @@ fn bug_19_322_add_multiple_edges_same_pair() {
             "weight": i as f64 * 0.5
         });
 
-        let result = db.execute(&req);
+        let result = execute_as_admin(&db, &req);
 
         // 重复添加合法边应该成功
         assert!(result.is_ok(), "Should handle multiple adds gracefully");
@@ -516,7 +541,7 @@ fn bug_19_323_null_data_field() {
     // null data
     req.data = Value::Null;
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // null data（Value::Null）：get("from") 返回 None，应返回错误
     assert!(result.is_err(), "Should handle null data gracefully");
@@ -532,7 +557,7 @@ fn bug_19_324_empty_data_object() {
     // 空 data 对象
     req.data = json!({});
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 空 data 对象（缺少 from/to）应该返回错误，不应该 panic
     assert!(result.is_err(), "Should handle empty data gracefully");
@@ -548,7 +573,7 @@ fn bug_19_325_array_data_instead_of_object() {
     // 数组 data
     req.data = json!(["node1", "node2", 1.0]);
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 数组 data：数组上 get("from") 返回 None，应返回错误
     assert!(result.is_err(), "Should handle array data gracefully");
@@ -568,7 +593,7 @@ fn bug_19_326_string_from_and_to() {
         "weight": 2.5
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 字符串节点名（合法）应该正常工作
     assert!(result.is_ok(), "Should handle string from/to gracefully");
@@ -588,7 +613,7 @@ fn bug_19_327_mixed_type_from_to() {
         "weight": 1.5
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 混合类型（字符串 from + i64 to）都会被转换为字符串，应该被接受
     assert!(
@@ -611,7 +636,7 @@ fn bug_19_328_query_after_add() {
         "weight": 1.5
     });
 
-    let add_result = db.execute(&add_req);
+    let add_result = execute_as_admin(&db, &add_req);
 
     // 添加合法边应该成功
     assert!(add_result.is_ok(), "Add edge should not panic");
@@ -624,7 +649,7 @@ fn bug_19_328_query_after_add() {
         "to": "node2"
     });
 
-    let query_result = db.execute(&query_req);
+    let query_result = execute_as_admin(&db, &query_req);
 
     // 查询已添加的边应该成功
     assert!(query_result.is_ok(), "Query edge should not panic");
@@ -653,7 +678,7 @@ fn bug_19_329_query_nonexistent_edge() {
         "to": "nonexistent_node2"
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 查询不存在的边应返回 Ok（空结果），不应该 panic
     assert!(result.is_ok(), "Should handle nonexistent edge gracefully");
@@ -673,7 +698,7 @@ fn bug_19_330_very_small_weight() {
         "weight": 0.000001
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 小正数 weight 应该被接受
     assert!(result.is_ok(), "Should handle very small weight gracefully");

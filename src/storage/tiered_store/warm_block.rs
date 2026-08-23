@@ -136,12 +136,12 @@ impl WarmBlock {
                 Self::column_from_raw(raw, self.row_count)
             } else {
                 return Err(io::Error::other(format!(
-                    "warm block col {i}: 无压缩数据也无原始数据（块损坏）"
+                    "warm block col {i}: neither compressed nor raw data present (block corrupted)"
                 )));
             };
             if col.row_count != self.row_count {
                 return Err(io::Error::other(format!(
-                    "warm block col {i}: row_count 不一致（列 {} vs 块 {}）",
+                    "warm block col {i}: row_count inconsistent (column {} vs block {})",
                     col.row_count, self.row_count
                 )));
             }

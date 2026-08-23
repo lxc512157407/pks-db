@@ -57,7 +57,7 @@ impl AerisFilter {
     pub fn build(mut block_mins: Vec<i64>, mut block_maxs: Vec<i64>) -> Self {
         if block_mins.len() != block_maxs.len() {
             tracing::warn!(
-                "B121: block_mins.len()={} 与 block_maxs.len()={} 不一致，截断到较短长度",
+                "B121: block_mins.len()={} inconsistent with block_maxs.len()={}, truncating to the shorter",
                 block_mins.len(),
                 block_maxs.len()
             );
@@ -91,7 +91,7 @@ impl AerisFilter {
                 num_blocks = self.num_blocks,
                 mins_len,
                 maxs_len,
-                "B120: AerisFilter 内部数据不一致，跳过训练"
+                "B120: AerisFilter internal data inconsistent, skipping training"
             );
             return;
         }

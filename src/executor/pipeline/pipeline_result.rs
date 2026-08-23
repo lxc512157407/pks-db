@@ -18,7 +18,7 @@ fn serialize_pipeline_step_results<T: Serialize>(results: &T) -> Value {
         Ok(val) => val,
         Err(e) => {
             tracing::error!(
-                "L9: pipeline step_results 序列化失败: {}; step_results 不可用",
+                "L9: failed to serialize pipeline step_results: {}; step_results unavailable",
                 e
             );
             json!({"error": format!("step_results unavailable: {}", e)})

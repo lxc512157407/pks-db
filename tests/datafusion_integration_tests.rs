@@ -644,17 +644,20 @@ fn filter_pushdown_marks_comparison_exact() {
         .expect("pushdown decision");
     assert_eq!(d1, vec![TableProviderFilterPushDown::Exact], "等值应可下推");
 
-    // age >= 28 → 范围算子声明 Unsupported：交 DataFusion FilterExec 向量化过滤
-    // （provider 仅对 $eq 声明 Exact——与 scan() 的 build_eq_filters 严格一致，
-    // 避免字符串范围在存储层降级 Eq(Null) → 0 行）
+    // age >= 28 → 范围算子声明 Inexact（plan30）：谓词传入 scan() 供
+    // build_range_hints 提取 RangeHint 做块级 zone map 剪枝，DataFusion
+    // FilterExec 保留兜底（Inexact = "可能应用"，多扫不算错）。此前返回
+    // Unsupported 会导致 optimizer 把谓词挡在 TableScan.filters 之外，
+    // 剪枝拿不到谓词（datafusion-optimizer push_down_filter.rs 只把
+    // 非 Unsupported 谓词放进 scan.filters）。
     let gte = col("age").gt_eq(lit(28i64));
     let d2 = provider
         .supports_filters_pushdown(&[&gte])
         .expect("pushdown decision");
     assert_eq!(
         d2,
-        vec![TableProviderFilterPushDown::Unsupported],
-        "范围算子应交 DataFusion 过滤（provider 仅 $eq 声明 Exact）"
+        vec![TableProviderFilterPushDown::Inexact],
+        "范围算子应声明 Inexact（谓词进 scan 供剪枝，FilterExec 兜底）"
     );
 
     // age > id（列 op 列）→ 不可下推
@@ -1384,4 +1387,86 @@ async fn sql_three_table_join() {
         .await
         .expect("exec");
     assert_eq!(route_row_count(&r), 1, "3 表 JOIN 应返回 1 行");
+}
+
+// ============================================================================
+// plan30 Q6 回归锚：Decimal 列范围谓词的块级剪枝不得误剪
+// ============================================================================
+
+/// DF54 `ScalarValue::Decimal128(Option<i128>, precision, scale)` 字段序陷阱：
+/// bound_value 曾把第 2 字段 precision(15) 当 scale，`qty < 24.0` 的剪枝界
+/// 从 Decimal128(2400, 2)（=24.00）变成 Decimal128(2400, 15)（=2.4e-12），
+/// 全部块 zone map 与之交空被剪光 → COUNT=0 / SUM=NULL（TPC-H Q6 值级门
+/// 暴露：PKS 返回 NULL vs DuckDB 11298959917）。
+///
+/// 本测试走 bench 真实链路：DSQP 批量 Insert（PaxTable buffer 满 1024 flush
+/// 成块，Decimal 列 zone 为 Decimal128 形态）→ DF SQL 范围过滤。数据 qty
+/// 1..=50 均匀循环 → 任何成块的 zone 都跨 24 → 正确剪枝一个块都不能剪。
+#[tokio::test]
+async fn decimal_range_prune_keeps_all_matching_rows() {
+    use pks_db::entity::{EntityDef, FieldDef, FieldType};
+
+    let entity = EntityDef {
+        table_name: "dec_prune".into(),
+        fields: vec![
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "qty".into(),
+                field_type: FieldType::Decimal { precision: 15, scale: 2 },
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let handle = TestDbBuilder::new().with_table(entity).build();
+    let table = handle.tables[0].clone(); // with_table 附加唯一后缀，取真实表名
+    let db = &handle.db;
+
+    // 3×1000 行（buffer 2×1024 成块 + 952 尾块），qty=1..=50 循环。
+    // qty < 24 ⇔ qty ∈ {1..=23} ⇔ d%50 ∈ {0..=22} → 每 50 行 23 行，
+    // 3000/50×23 = 1380。
+    for batch in 0..3i64 {
+        let rows: Vec<_> = (0..1000)
+            .map(|i| {
+                let d = batch * 1000 + i;
+                json!({"id": d, "qty": format!("{}.00", 1 + (d % 50))})
+            })
+            .collect();
+        let req = DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: table.clone(),
+            data: json!(rows),
+            ..Default::default()
+        };
+        use pks_db::auth::principal_context::scope_with_auth_sync;
+        let resp = scope_with_auth_sync(Some(Principal::super_admin("df-test")), None, || {
+            db.execute(&req)
+        })
+        .expect("insert failed");
+        assert_eq!(resp.status, "success", "insert error: {:?}", resp.error);
+    }
+
+    let ctx = PksSessionContext::new(db);
+    let batches = ctx
+        .sql(&format!("SELECT COUNT(*) FROM {table} WHERE qty < 24.0"))
+        .await
+        .expect("sql failed");
+    let count = batches
+        .iter()
+        .filter_map(|b| {
+            b.column(0)
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .map(|a| a.value(0))
+        })
+        .sum::<i64>();
+    assert_eq!(
+        count, 1380,
+        "Decimal 范围剪枝误剪：块 zone 全跨 24 却被剪（precision/scale 字段序回归）"
+    );
 }

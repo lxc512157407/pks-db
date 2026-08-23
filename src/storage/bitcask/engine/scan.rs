@@ -165,7 +165,7 @@ impl super::PksEngine {
                     zone_map_remaining = filtered.len(),
                     match_ratio,
                     threshold,
-                    "A62: ZoneMap 裁剪了 {} 个不在目标 region 中的结果",
+                    "A62: ZoneMap pruned {} results outside the target region",
                     before - filtered.len()
                 );
             }
@@ -237,7 +237,7 @@ impl super::PksEngine {
                 inverted_us_per_row = stats.inverted_avg_us_per_row,
                 zonemap_us_per_row = stats.zonemap_avg_us_per_row,
                 new_threshold = clamped_threshold,
-                "A62: ZoneMap 策略阈值在线更新"
+                "A62: ZoneMap policy thresholds updated online"
             );
         }
     }

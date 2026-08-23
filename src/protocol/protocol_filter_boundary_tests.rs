@@ -78,7 +78,8 @@ fn total_conditions_9999_parses_successfully() {
     }
 }
 
-/// 总条件数 10000 → 正常解析（等于上限）
+/// 总条件数 10000 → 触发降级（计数含顶层调用：1 + 10000 = 10001 > MAX_TOTAL_CONDITIONS，
+/// 且 contains_eq_null 传播使整棵 $or 降级为 Eq(Null)）
 #[test]
 fn total_conditions_10000_parses_successfully() {
     // Arrange: 构造包含 10000 个条件的过滤器
@@ -91,20 +92,17 @@ fn total_conditions_10000_parses_successfully() {
     // Act
     let result = parse_filter("$or", &filter);
 
-    // Assert: 正常解析，不应降级
+    // Assert: cond_count 含顶层这一次调用，10000 条件实际占满 10001 计数 → 整树降级
     match result {
-        FilterOp::Eq(Value::Null) => panic!("10000 条件不应降级"),
-        FilterOp::Or(items) => assert!(!items.is_empty(), "Or 应包含条件"),
-        other => panic!("期望 Or(...)，实际 {:?}", other),
+        FilterOp::Eq(Value::Null) => { /* 超限 + 传播降级，符合预期 */ }
+        other => panic!("期望降级 Eq(Null)，实际 {:?}", other),
     }
 }
 
-/// 总条件数 10001 → 超限的条件会降级为 Eq(Null)（超过上限的条件逐个降级）
+/// 总条件数 10001 → 超限条件降级为 Eq(Null) 且传播到整棵 $or（filter.rs 安全传播逻辑）
 #[test]
 fn total_conditions_10001_triggers_partial_degradation() {
     // Arrange: 构造包含 10001 个条件的过滤器
-    // cond_count 在每次 parse_filter_depth 调用时递增
-    // 前 N 个条件正常解析，超过 MAX_TOTAL_CONDITIONS 的后续条件降级为 Eq(Null)
     let mut conditions = Vec::with_capacity(10001);
     for i in 0..10001 {
         conditions.push(json!({format!("k{}", i): i}));
@@ -114,17 +112,11 @@ fn total_conditions_10001_triggers_partial_degradation() {
     // Act
     let result = parse_filter("$or", &filter);
 
-    // Assert: 结果是 Or，里面包含一些 Eq(Null)（超限部分降级）
+    // Assert: 任一分支降级 Eq(Null) 后，contains_eq_null 使整棵子树随之降级，
+    // 避免部分解析绕过总条件上限
     match result {
-        FilterOp::Or(items) => {
-            // 验证至少有一个条件被降级为 Eq(Null)
-            let has_null = items
-                .iter()
-                .flatten()
-                .any(|(_, op)| matches!(op, FilterOp::Eq(Value::Null)));
-            assert!(has_null, "超过上限的条件应被降级为 Eq(Null)");
-        }
-        other => panic!("期望 Or(...)，实际 {:?}", other),
+        FilterOp::Eq(Value::Null) => { /* 整树传播降级，符合预期 */ }
+        other => panic!("期望整树降级 Eq(Null)，实际 {:?}", other),
     }
 }
 

@@ -107,7 +107,7 @@ fn parse_col_bbox_args(
 ) -> Result<(String, [f64; 4]), String> {
     let arg_list = match args {
         FunctionArguments::List(list) => &list.args,
-        _ => return Err(format!("ST_{} 参数格式不支持（需 List 形式）", st_name)),
+        _ => return Err(format!("ST_{} argument format not supported (List form required)", st_name)),
     };
     if arg_list.len() != 5 {
         return Err(format!(
@@ -120,21 +120,21 @@ fn parse_col_bbox_args(
     let col = arg_list
         .first()
         .and_then(|a| function_arg_expr(a).map(extract_column_name))
-        .ok_or_else(|| format!("ST_{} 第一个参数必须是列名", st_name))?;
+        .ok_or_else(|| format!("ST_{} first argument must be a column name", st_name))?;
     if col.is_empty() {
-        return Err(format!("ST_{} 第一个参数列名为空", st_name));
+        return Err(format!("ST_{} first argument column name is empty", st_name));
     }
     // 后 4 个参数必须是数字
     let mut coords = [0.0f64; 4];
     for (i, slot) in coords.iter_mut().enumerate() {
         let arg_expr = function_arg_expr(&arg_list[i + 1])
-            .ok_or_else(|| format!("ST_{} 参数 {} 必须是数字表达式", st_name, i + 2))?;
+            .ok_or_else(|| format!("ST_{} argument {} must be a numeric expression", st_name, i + 2))?;
         let val = extract_expr_value(arg_expr)
-            .map_err(|e| format!("ST_{} 参数 {} 解析失败: {}", st_name, i + 2, e))?
-            .ok_or_else(|| format!("ST_{} 参数 {} 必须是常量", st_name, i + 2))?;
+            .map_err(|e| format!("ST_{} argument {} parsing failed: {}", st_name, i + 2, e))?
+            .ok_or_else(|| format!("ST_{} argument {} must be a constant", st_name, i + 2))?;
         *slot = val
             .as_f64()
-            .ok_or_else(|| format!("ST_{} 参数 {} 必须是数字", st_name, i + 2))?;
+            .ok_or_else(|| format!("ST_{} argument {} must be a number", st_name, i + 2))?;
     }
     Ok((col, coords))
 }
@@ -210,7 +210,7 @@ fn parse_bbox_from_expr(expr: &Expr) -> Result<[f64; 4], String> {
         return parse_box_string(&s);
     }
     // 尝试作为裸数字表达式
-    let val = extract_expr_value(expr)?.ok_or("bbox 参数必须是字符串字面量或常量")?;
+    let val = extract_expr_value(expr)?.ok_or("bbox argument must be a string literal or constant")?;
     // 单个数字？不支持
     if let Some(n) = val.as_f64() {
         return Err(format!(
@@ -218,7 +218,7 @@ fn parse_bbox_from_expr(expr: &Expr) -> Result<[f64; 4], String> {
             n
         ));
     }
-    Err("bbox 参数格式不支持".into())
+    Err("bbox argument format not supported".into())
 }
 
 /// 提取 SQL 字符串字面量（SingleQuotedString / DoubleQuotedString）。
@@ -264,7 +264,7 @@ fn parse_box_string(s: &str) -> Result<[f64; 4], String> {
             for tok in p.split_whitespace() {
                 let n: f64 = tok
                     .parse()
-                    .map_err(|_| format!("BOX 内含非数字: {}", tok))?;
+                    .map_err(|_| format!("BOX contains non-numeric value: {}", tok))?;
                 all.push(n);
             }
         }
@@ -277,7 +277,7 @@ fn parse_box_string(s: &str) -> Result<[f64; 4], String> {
             if t.is_empty() {
                 continue;
             }
-            let n: f64 = t.parse().map_err(|_| format!("BOX 内含非数字: {}", t))?;
+            let n: f64 = t.parse().map_err(|_| format!("BOX contains non-numeric value: {}", t))?;
             all.push(n);
         }
         all

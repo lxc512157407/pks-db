@@ -17,7 +17,7 @@ fn serialize_step_results<T: Serialize>(results: &T, audit_id: &str) -> Value {
         Ok(val) => val,
         Err(e) => {
             tracing::error!(
-                "{}: step_results 序列化失败: {}; step_results 不可用",
+                "{}: failed to serialize step_results: {}; step_results unavailable",
                 audit_id,
                 e
             );

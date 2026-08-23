@@ -111,21 +111,33 @@ fn test_unsafe_schemes() {
 
 #[test]
 fn test_mixed_case_scheme() {
-    let test_cases = vec![
+    // RFC 3986：scheme 大小写不敏感——HTTP://example.com 是合法安全 URL，
+    // 不应因大小写误拒；受限目标的大写 scheme 形式仍必须被 host 层拦截。
+    let safe_cases = vec![
         "HTTP://example.com",
         "HTTPS://example.com",
         "HtTp://example.com",
         "HtTpS://example.com",
     ];
-
-    for url in test_cases {
-        // Act
+    for url in safe_cases {
         let result = validate_safe_url(url);
+        assert!(
+            result.is_ok(),
+            "Mixed-case scheme with safe host should be accepted (RFC 3986): {}",
+            url
+        );
+    }
 
-        // Assert
+    let unsafe_cases = vec![
+        "HTTP://127.0.0.1",
+        "HTTPS://169.254.169.254/latest/meta-data",
+        "HtTp://localhost/admin",
+    ];
+    for url in unsafe_cases {
+        let result = validate_safe_url(url);
         assert!(
             result.is_err(),
-            "Mixed-case http/https should be rejected: {}",
+            "Mixed-case scheme must not weaken host checks: {}",
             url
         );
     }
@@ -427,12 +439,12 @@ fn test_ipv4_hexadecimal_notation() {
 
 #[test]
 fn test_ipv4_octal_notation() {
-    // 017700000001 = 127.0.0.1 (octal)
-    // 030010500001 = 192.168.1.1 (octal)
+    // 017700000001 = 127.0.0.1 (octal, 12 位：0o17700000001 = 2130706433)
+    // 030052000401 = 192.168.1.1 (octal, 0o30052000401 = 3232235777)
     let octal_urls = vec![
         "http://017700000001",
-        "http://030010500001",
-        "http://077.0.0.1",  // Mixed: octet 0 in octal
+        "http://030052000401",
+        "http://012.0.0.1",  // 0o12 = 10 → 10.0.0.1（私有段）
         "http://0177.0.0.1", // Mixed: first octet in octal
     ];
 

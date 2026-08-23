@@ -58,7 +58,7 @@ impl EmbeddingPlugin for ZhipuEmbeddingPlugin {
     fn embed(&self, content: &str, content_type: ContentType) -> Result<Vec<f32>, String> {
         match content_type {
             ContentType::Text => self.embed_text(content),
-            _ => Err(format!("智谱 AI 不支持 {:?} 类型的向量化", content_type)),
+            _ => Err(format!("Zhipu AI does not support embedding of {:?} content type", content_type)),
         }
     }
 
@@ -77,7 +77,7 @@ impl ZhipuEmbeddingPlugin {
         #[cfg(not(feature = "remote-embed"))]
         {
             let _text = text;
-            Err("智谱AI向量化需要启用remote-embed feature".to_string())
+            Err("Zhipu AI embedding requires the remote-embed feature".to_string())
         }
 
         #[cfg(feature = "remote-embed")]
@@ -90,7 +90,7 @@ impl ZhipuEmbeddingPlugin {
             let client = reqwest::blocking::Client::builder()
                 .timeout(std::time::Duration::from_secs(30))
                 .build()
-                .map_err(|e| format!("创建HTTP客户端失败: {}", e))?;
+                .map_err(|e| format!("failed to create HTTP client: {}", e))?;
 
             let resp = client
                 .post(endpoint)
@@ -98,14 +98,14 @@ impl ZhipuEmbeddingPlugin {
                 .header("Content-Type", "application/json")
                 .json(&body)
                 .send()
-                .map_err(|e| format!("HTTP请求失败: {}", e))?;
+                .map_err(|e| format!("HTTP request failed: {}", e))?;
 
             if !resp.status().is_success() {
-                return Err(format!("API返回错误状态: {}", resp.status()));
+                return Err(format!("API returned error status: {}", resp.status()));
             }
 
             let resp_json: serde_json::Value =
-                resp.json().map_err(|e| format!("解析响应失败: {}", e))?;
+                resp.json().map_err(|e| format!("failed to parse response: {}", e))?;
 
             crate::plugin::embedding_impl::response_parse::parse_data_embedding(&resp_json)
         }

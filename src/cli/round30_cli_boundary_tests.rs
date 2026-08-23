@@ -25,7 +25,7 @@ fn bug_30_001_cli_no_arguments() {
 
     match result {
         Err(CliError::Usage(msg)) => {
-            assert!(msg.contains("缺少子命令"), "错误消息应该提到缺少子命令");
+            assert!(msg.contains("缺少子命令") || msg.contains("missing subcommand"), "错误消息应该提到缺少子命令");
         }
         _ => panic!("无参数应该返回 Usage 错误"),
     }
@@ -41,7 +41,7 @@ fn bug_30_002_cli_unknown_subcommand() {
 
     match result {
         Err(CliError::Usage(msg)) => {
-            assert!(msg.contains("未知子命令"), "错误消息应该提到未知子命令");
+            assert!(msg.contains("未知子命令") || msg.contains("unknown subcommand"), "错误消息应该提到未知子命令");
             assert!(msg.contains("unknown"), "错误消息应该包含错误的子命令名");
         }
         _ => panic!("未知子命令应该返回 Usage 错误"),
@@ -74,7 +74,7 @@ fn bug_30_004_init_missing_path() {
 
     match result {
         Err(CliError::Usage(msg)) => {
-            assert!(msg.contains("init 需要参数"), "错误消息应该提到需要参数");
+            assert!(msg.contains("init 需要参数") || msg.contains("init requires"), "错误消息应该提到需要参数");
         }
         _ => panic!("init 缺少路径应该返回 Usage 错误"),
     }
@@ -168,7 +168,7 @@ fn bug_30_008_exec_missing_path() {
 
     match result {
         Err(CliError::Usage(msg)) => {
-            assert!(msg.contains("exec 需要参数"), "错误消息应该提到需要参数");
+            assert!(msg.contains("exec 需要参数") || msg.contains("exec requires"), "错误消息应该提到需要参数");
         }
         _ => panic!("exec 缺少路径应该返回 Usage 错误"),
     }
@@ -188,7 +188,7 @@ fn bug_30_009_exec_missing_json_file() {
 
     match result {
         Err(CliError::Usage(msg)) => {
-            assert!(msg.contains("exec 需要参数"), "错误消息应该提到需要参数");
+            assert!(msg.contains("exec 需要参数") || msg.contains("exec requires"), "错误消息应该提到需要参数");
             assert!(msg.contains("dsqp.json"), "错误消息应该提到 dsqp.json");
         }
         _ => panic!("exec 缺少 JSON 文件应该返回 Usage 错误"),
@@ -210,7 +210,7 @@ fn bug_30_010_exec_nonexistent_json_file() {
 
     match result {
         Err(CliError::Exec(msg)) => {
-            assert!(msg.contains("无法读取文件"), "错误消息应该提到文件读取失败");
+            assert!(msg.contains("无法读取文件") || msg.contains("cannot read query file"), "错误消息应该提到文件读取失败");
             // 铁律 19：错误消息应该不暴露内部文件路径
             assert!(
                 !msg.contains("nonexistent.json") || msg.len() < 200,
@@ -258,7 +258,7 @@ fn bug_30_012_exec_empty_filename() {
     let result = run(&args);
 
     if let Err(CliError::Exec(msg)) = result {
-        assert!(msg.contains("无法读取文件"), "空文件名应该导致文件读取失败");
+        assert!(msg.contains("无法读取文件") || msg.contains("cannot read query file"), "空文件名应该导致文件读取失败");
     }
 }
 
@@ -276,7 +276,10 @@ fn bug_30_013_stats_missing_path() {
 
     match result {
         Err(CliError::Usage(msg)) => {
-            assert!(msg.contains("stats 需要参数"), "错误消息应该提到需要参数");
+            assert!(
+                msg.contains("stats 需要参数") || msg.contains("stats requires"),
+                "错误消息应该提到需要参数"
+            );
         }
         _ => panic!("stats 缺少路径应该返回 Usage 错误"),
     }
@@ -305,18 +308,26 @@ fn bug_30_014_stats_empty_path() {
 /// 测试 stats 命令不存在的数据库路径
 #[test]
 fn bug_30_015_stats_nonexistent_database() {
+    // Windows 上 "/nonexistent/db/path" 解析到当前盘根，历史跑废后真实
+    // 存在（出生即红）。tempfile 唯一路径保持"不存在→打开失败"语义。
+    let tmp = tempfile::TempDir::new().expect("创建临时目录失败");
+    let db_path = tmp.path().join("definitely_missing_db.pks");
     let args = vec![
         "pks-cli".to_string(),
         "stats".to_string(),
-        "/nonexistent/db/path".to_string(),
+        db_path.to_str().unwrap().to_string(),
     ];
     let result = run(&args);
 
     match result {
         Err(CliError::Exec(msg)) => {
+            // cmd_stats 对不存在路径的闸门错误是 "database does not exist"
+            // （打开失败是另一分支：路径存在但 open 失败）
             assert!(
-                msg.contains("打开数据库失败"),
-                "错误消息应该提到数据库打开失败"
+                msg.contains("database does not exist")
+                    || msg.contains("打开数据库失败")
+                    || msg.contains("failed to open database"),
+                "错误消息应该提到数据库不存在或打开失败"
             );
             // 铁律 19：错误消息应该用户友好
             assert!(

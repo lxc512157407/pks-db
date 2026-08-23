@@ -129,7 +129,7 @@ impl DsqpExecutor {
             let _index_write_guard = self
                 .index_rebuild_lock
                 .write()
-                .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("failed to acquire index-rebuild write lock: {}", e)))?;
             for row in &rows {
                 self.gsi_remove(row.key);
                 self.remove_vector_index(table, row.key);

@@ -95,14 +95,14 @@ impl SqlCompatPlugin {
         // Step 1: 解析 SQL
         let statements = match parser::parse_sql(sql) {
             Ok(stmts) => stmts,
-            Err(e) => return SqlResponse::error(format!("SQL 解析失败: {}", e)),
+            Err(e) => return SqlResponse::error(format!("SQL parsing failed: {}", e)),
         };
 
         // 仅支持单语句查询
         let statement = if statements.len() == 1 {
             statements.into_iter().next().unwrap()
         } else {
-            return SqlResponse::error("仅支持单语句查询（批量语句暂不支持）".into());
+            return SqlResponse::error("only single-statement queries are supported (batch statements not yet supported)".into());
         };
 
         // Step 2: 尝试转译为 DsqpRequest（用于DML语句）
@@ -124,7 +124,7 @@ impl SqlCompatPlugin {
                 // DDL 语句处理
                 return self.handle_ddl_statement(statement, sql, start).await;
             }
-            return SqlResponse::error(format!("SQL 转译失败: {}", msg));
+            return SqlResponse::error(format!("SQL translation failed: {}", msg));
         }
 
         // Step 4: 执行 DsqpRequest（复用现有执行层）
@@ -145,7 +145,7 @@ impl SqlCompatPlugin {
                     execution_time_us: Some(execution_time),
                 }
             }
-            Err(e) => SqlResponse::error(format!("执行失败: {}", e)),
+            Err(e) => SqlResponse::error(format!("execution failed: {}", e)),
         };
 
         result
@@ -170,7 +170,7 @@ impl SqlCompatPlugin {
                     success: false,
                     rows: vec![],
                     message: Some(
-                        "CREATE INDEX 暂不支持：索引创建功能尚未实现。请通过内核 API 创建索引"
+                        "CREATE INDEX not yet supported: index creation is not implemented; use the kernel API to create indexes"
                             .into(),
                     ),
                     execution_time_us: Some(execution_time),
@@ -209,14 +209,14 @@ impl SqlCompatPlugin {
                     SqlResponse {
                         success: false,
                         rows: vec![],
-                        message: Some(format!("DROP TABLE 失败: {err}")),
+                        message: Some(format!("DROP TABLE failed: {err}")),
                         execution_time_us: Some(execution_time),
                     }
                 } else {
                     SqlResponse {
                         success: true,
                         rows: vec![],
-                        message: Some("DROP TABLE 执行成功".into()),
+                        message: Some("DROP TABLE executed successfully".into()),
                         execution_time_us: Some(execution_time),
                     }
                 }
@@ -231,7 +231,7 @@ impl SqlCompatPlugin {
                     success: false,
                     rows: vec![],
                     message: Some(
-                        "TRUNCATE TABLE 暂不支持。请用 DELETE FROM <table>（无 WHERE）全表删除"
+                        "TRUNCATE TABLE not yet supported; use DELETE FROM <table> (without WHERE) for full-table deletion"
                             .into(),
                     ),
                     execution_time_us: Some(execution_time),
@@ -257,7 +257,7 @@ impl SqlCompatPlugin {
                 SqlResponse {
                     success: true,
                     rows,
-                    message: Some(format!("显示 {} 个表", table_names.len())),
+                    message: Some(format!("showing {} tables", table_names.len())),
                     execution_time_us: Some(execution_time),
                 }
             }
@@ -271,7 +271,7 @@ impl SqlCompatPlugin {
                 SqlResponse {
                     success: true,
                     rows: vec![],
-                    message: Some("DESCRIBE 操作已接收（待实现具体操作）".into()),
+                    message: Some("DESCRIBE operation received (concrete behavior not yet implemented)".into()),
                     execution_time_us: Some(execution_time),
                 }
             }
@@ -284,7 +284,7 @@ impl SqlCompatPlugin {
                     success: false,
                     rows: vec![],
                     message: Some(
-                        "ALTER TABLE 暂不支持：PKS-DB 内核尚无列级改表能力，请通过 DSQP schema API 管理表结构".into(),
+                        "ALTER TABLE not yet supported: the PKS-DB kernel has no column-level ALTER capability; manage schemas via the DSQP schema API".into(),
                     ),
                     execution_time_us: Some(execution_time),
                 }
@@ -314,7 +314,7 @@ impl SqlCompatPlugin {
                             return SqlResponse {
                                 success: false,
                                 rows: vec![],
-                                message: Some(format!("列 '{}' 类型解析失败: {e}", col.name)),
+                                message: Some(format!("column '{}' type parsing failed: {e}", col.name)),
                                 execution_time_us: Some(execution_time),
                             };
                         }
@@ -359,7 +359,7 @@ impl SqlCompatPlugin {
                     return SqlResponse {
                         success: false,
                         rows: vec![],
-                        message: Some("CREATE TABLE 需至少定义一列".into()),
+                        message: Some("CREATE TABLE requires at least one column".into()),
                         execution_time_us: Some(execution_time),
                     };
                 }
@@ -371,9 +371,9 @@ impl SqlCompatPlugin {
                 match self.db.create_table(entity) {
                     Ok(()) => {
                         let msg = if pk_set {
-                            format!("CREATE TABLE '{leaf}' 执行成功")
+                            format!("CREATE TABLE '{leaf}' executed successfully")
                         } else {
-                            format!("CREATE TABLE '{leaf}' 执行成功（未定义主键）")
+                            format!("CREATE TABLE '{leaf}' executed successfully (no primary key defined)")
                         };
                         SqlResponse {
                             success: true,
@@ -387,7 +387,7 @@ impl SqlCompatPlugin {
                     Err(e) => SqlResponse {
                         success: false,
                         rows: vec![],
-                        message: Some(format!("CREATE TABLE 失败: {e}")),
+                        message: Some(format!("CREATE TABLE failed: {e}")),
                         execution_time_us: Some(execution_time),
                     },
                 }
@@ -399,7 +399,7 @@ impl SqlCompatPlugin {
                 SqlResponse {
                     success: false,
                     rows: vec![],
-                    message: Some(format!("DDL 语句已接收但暂不支持执行")),
+                    message: Some(format!("DDL statement received but not yet supported for execution")),
                     execution_time_us: Some(execution_time),
                 }
             }

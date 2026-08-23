@@ -3,7 +3,7 @@ use crate::protocol::filter::{FilterOp, parse_filter};
 use serde_json::json;
 
 fn main() {
-    println!("=== 测试宽而浅的过滤器 ===");
+    println!("=== testing wide-and-shallow filters ===");
     let mut conditions = Vec::new();
     for i in 0..5 {
         conditions.push(json!({ "key": i }));

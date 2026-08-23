@@ -287,11 +287,11 @@ impl EmbedServiceConfig {
     /// 创建 RemoteProviderConfig
     pub fn to_remote_config(&self) -> Result<RemoteProviderConfig, String> {
         let preset = EmbedPreset::from_str(&self.provider)
-            .map_err(|e| format!("未知的 provider: {} ({})", self.provider, e))?;
+            .map_err(|e| format!("unknown provider: {} ({})", self.provider, e))?;
 
         let mut config = preset
             .default_config()
-            .ok_or_else(|| format!("provider {} 不支持远程配置", self.provider))?;
+            .ok_or_else(|| format!("provider {} does not support remote configuration", self.provider))?;
 
         // 覆盖预设默认值
         if let Some(ref api_key) = self.api_key {
@@ -312,7 +312,7 @@ impl EmbedServiceConfig {
 
         // 验证 API Key
         if preset.is_remote() && config.api_key.is_empty() {
-            return Err(format!("provider {} 需要 api_key", self.provider));
+            return Err(format!("provider {} requires api_key", self.provider));
         }
 
         Ok(config)

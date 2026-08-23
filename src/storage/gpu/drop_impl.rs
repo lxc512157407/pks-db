@@ -23,7 +23,7 @@ impl Drop for GpuContext {
                 tracing::error!(
                     error = ?e,
                     timeout_secs = GPU_DROP_WAIT_TIMEOUT.as_secs(),
-                    "GPU fence 等待超时或失败，继续 best-effort 销毁资源"
+                    "GPU fence wait timed out or failed; continuing best-effort resource destruction"
                 );
             }
             self.destroy_gpu_resources();

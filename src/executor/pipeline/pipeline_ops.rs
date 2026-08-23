@@ -22,7 +22,7 @@ impl DsqpExecutor {
         // BUG-18-001 修复：空步骤应该被拒绝，无论 on_error 是否为空
         // on_error 只在有步骤失败时才会执行，空步骤时无法触发
         if !has_serial && !has_parallel {
-            return Err(PksError::ValidationError("pipeline 步骤不能为空".into()));
+            return Err(PksError::ValidationError("pipeline steps must not be empty".into()));
         }
 
         // §10.3.4: 批量操作步数上限（仅适用于串行模式）
@@ -47,7 +47,7 @@ impl DsqpExecutor {
                 operation: "pipeline".into(),
                 table: req.table.clone(),
                 error: Some(format!(
-                    "批量操作步数 {} 超过上限 {}",
+                    "batch step count {} exceeds limit {}",
                     total_steps, MAX_BATCH_STEPS
                 )),
                 error_code: Some(DsqpErrorCode::BatchLimitExceeded),

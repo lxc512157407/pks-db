@@ -46,7 +46,7 @@ pub fn sm4_gcm_encrypt(key: &[u8; 16], plaintext: &[u8], aad: &[u8]) -> PksResul
     use crate::crypto::sm4::gcm;
     let nonce = generate_nonce()?;
     let (ciphertext, tag) = gcm::sm4_gcm_encrypt(key, &nonce, aad, plaintext)
-        .ok_or_else(|| PksError::StorageError("SM4-GCM 明文超过长度上限".into()))?;
+        .ok_or_else(|| PksError::StorageError("SM4-GCM plaintext exceeds length limit".into()))?;
     let mut out = Vec::with_capacity(SM4_NONCE_SIZE + ciphertext.len() + tag.len());
     out.extend_from_slice(&nonce);
     out.extend_from_slice(&ciphertext);
@@ -59,16 +59,16 @@ pub fn sm4_gcm_encrypt(key: &[u8; 16], plaintext: &[u8], aad: &[u8]) -> PksResul
 pub fn sm4_gcm_decrypt(key: &[u8; 16], aad: &[u8], data: &[u8]) -> PksResult<Vec<u8>> {
     use crate::crypto::sm4::gcm;
     if data.len() < SM4_OVERHEAD {
-        return Err(PksError::StorageError("SM4-GCM 密文长度不足".into()));
+        return Err(PksError::StorageError("SM4-GCM ciphertext too short".into()));
     }
     let nonce = &data[..SM4_NONCE_SIZE];
     let tag_start = data.len() - SM4_TAG_SIZE;
     let ciphertext = &data[SM4_NONCE_SIZE..tag_start];
     let tag: &[u8; SM4_TAG_SIZE] = data[tag_start..]
         .try_into()
-        .map_err(|_| PksError::StorageError("SM4-GCM tag 长度错误".into()))?;
+        .map_err(|_| PksError::StorageError("SM4-GCM tag length incorrect".into()))?;
     gcm::sm4_gcm_decrypt(key, nonce, aad, ciphertext, tag)
-        .ok_or_else(|| PksError::StorageError("SM4-GCM 解密或认证失败".into()))
+        .ok_or_else(|| PksError::StorageError("SM4-GCM decryption or authentication failed".into()))
 }
 
 /// SM4-GCM 加密并封装为 EncryptedBlob（共享实现，消除双 provider 重复）。
@@ -98,7 +98,7 @@ pub fn sm4_gcm_decrypt_blob(
     aad: &[u8],
 ) -> PksResult<Vec<u8>> {
     if blob.alg != ENC_SM4_GCM {
-        return Err(PksError::StorageError("不支持的加密算法".into()));
+        return Err(PksError::StorageError("unsupported encryption algorithm".into()));
     }
     sm4_gcm_decrypt(key, aad, &blob.ciphertext)
 }
@@ -150,7 +150,7 @@ fn decode_hex_16(hex: &str) -> Option<[u8; SM4_KEY_SIZE]> {
 #[cfg(feature = "crypto-gm")]
 fn fill_random(buf: &mut [u8]) -> PksResult<()> {
     fill_os_random(buf)
-        .map_err(|_| PksError::Internal("OS 随机源不可用，无法生成安全 nonce".into()))
+        .map_err(|_| PksError::Internal("OS randomness source unavailable; cannot generate secure nonce".into()))
 }
 
 #[cfg(all(target_os = "windows", feature = "crypto-gm"))]

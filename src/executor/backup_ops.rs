@@ -79,7 +79,7 @@ impl DsqpExecutor {
             // 未启用 vector-search 时不存在 VectorStore，该格式无意义，返回明确错误而非崩溃。
             let _ = req;
             return Err(PksError::Internal(
-                "备份功能需要启用 vector-search 特性（.pksb 格式以向量索引为中心）".into(),
+                "backup requires the vector-search feature (.pksb format is vector-index-centric)".into(),
             ));
         }
         #[cfg(feature = "vector-search")]
@@ -93,13 +93,13 @@ impl DsqpExecutor {
         let path_str = req
             .backup_path
             .as_ref()
-            .ok_or_else(|| PksError::ValidationError("Backup 需要 backup_path 字段".into()))?;
+            .ok_or_else(|| PksError::ValidationError("Backup requires the backup_path field".into()))?;
         let path = Path::new(path_str);
 
         let stores = self
             .vector_stores()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取向量索引读锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire vector-index read lock: {}", e)))?;
 
         // 先刷盘 KV 数据
         self.storage.flush()?;
@@ -111,7 +111,7 @@ impl DsqpExecutor {
         ));
         let write_result: PksResult<(usize, usize, u64, u64, u32, u64)> = (|| {
             let file = std::fs::File::create(&tmp_path)
-                .map_err(|e| PksError::Internal(format!("创建备份临时文件失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("failed to create backup temp file: {}", e)))?;
             let mut w = std::io::BufWriter::new(file);
 
             // 写入头部（B14: version 3 支持 KG/TextIndex/GraphIndex）
@@ -138,7 +138,7 @@ impl DsqpExecutor {
             // B14: 写入 v3 扩展段（KG 三元组 + 文本索引表名 + 图流边）
             let (kg_triples, text_tables, graph_edges) = self.write_v3_extra_sections(&mut w)?;
             w.flush()
-                .map_err(|e| PksError::Internal(format!("刷盘失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("flush failed: {}", e)))?;
 
             // M8 修复：写入 SM3 校验和到文件末尾
             // 关闭 BufWriter 以确保所有数据写入文件
@@ -146,22 +146,22 @@ impl DsqpExecutor {
 
             // 重新读取临时文件内容计算 SM3
             let content = std::fs::read(&tmp_path)
-                .map_err(|e| PksError::Internal(format!("读取备份临时文件失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("failed to read backup temp file: {}", e)))?;
             let checksum = backup_checksum(&content);
 
             // 追加校验和到临时文件末尾
             let mut file = std::fs::OpenOptions::new()
                 .append(true)
                 .open(&tmp_path)
-                .map_err(|e| PksError::Internal(format!("打开备份临时文件失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("failed to open backup temp file: {}", e)))?;
             file.write_all(&checksum)
-                .map_err(|e| PksError::Internal(format!("写入校验和失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("failed to write checksum: {}", e)))?;
             file.flush()
-                .map_err(|e| PksError::Internal(format!("刷盘校验和失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("flush checksum failed: {}", e)))?;
             // 🔴-18.4 修复：flush 仅推 page cache，不保证落盘。
             // 崩溃/断电后 .pksb 文件可能截断或丢失→ restore 时 SM3 校验失败。
             file.sync_all()
-                .map_err(|e| PksError::Internal(format!("同步备份文件落盘失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("failed to fsync backup file: {}", e)))?;
             drop(file);
 
             Ok((
@@ -185,13 +185,13 @@ impl DsqpExecutor {
 
         if let Err(e) = std::fs::rename(&tmp_path, path) {
             let _ = std::fs::remove_file(&tmp_path);
-            return Err(PksError::Internal(format!("原子替换备份文件失败: {}", e)));
+            return Err(PksError::Internal(format!("failed to atomically replace backup file: {}", e)));
         }
 
         tracing::info!(
             entities = entity_count,
             rows = total_kv_rows,
-            "实体和 KV 行数据已写入主备份文件"
+            "entity and KV row data written to main backup file"
         );
 
         Ok(DsqpResponse::ok(
@@ -219,7 +219,7 @@ impl DsqpExecutor {
             // 未启用 vector-search 时不存在 VectorStore，恢复该格式无意义，返回明确错误。
             let _ = req;
             return Err(PksError::Internal(
-                "恢复功能需要启用 vector-search 特性（.pksb 格式以向量索引为中心）".into(),
+                "restore requires the vector-search feature (.pksb format is vector-index-centric)".into(),
             ));
         }
         #[cfg(feature = "vector-search")]
@@ -234,7 +234,7 @@ impl DsqpExecutor {
         let path_str = req
             .backup_path
             .as_ref()
-            .ok_or_else(|| PksError::ValidationError("Restore 需要 backup_path 字段".into()))?;
+            .ok_or_else(|| PksError::ValidationError("Restore requires the backup_path field".into()))?;
         let path = Path::new(path_str);
 
         // 安全修复：拒绝符号链接。std::fs::read 会跟随 symlink，攻击者若能在
@@ -242,10 +242,10 @@ impl DsqpExecutor {
         // 目标文件读入内存（即使后续 SM3 校验失败，读取本身已是泄露面）。
         // symlink_metadata 不解析 symlink，用 file_type().is_symlink() 检测。
         let meta = std::fs::symlink_metadata(path)
-            .map_err(|e| PksError::Internal(format!("读取备份文件元数据失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to read backup-file metadata: {}", e)))?;
         if meta.file_type().is_symlink() {
             return Err(PksError::ValidationError(format!(
-                "backup_path 指向符号链接，拒绝恢复（可能的 TOCTOU/越权读取）: {}",
+                "backup_path points to a symlink; restore refused (possible TOCTOU/out-of-bounds read): {}",
                 path_str
             )));
         }
@@ -255,22 +255,22 @@ impl DsqpExecutor {
         let file_len = meta.len();
         if file_len > MAX_BACKUP_RESTORE_SIZE {
             return Err(PksError::CapacityExceeded(format!(
-                "备份文件大小 {} 字节超过上限 {} 字节（拒绝 OOM 风险）",
+                "backup file size {} bytes exceeds limit {} bytes (OOM risk refused)",
                 file_len, MAX_BACKUP_RESTORE_SIZE
             )));
         }
 
         // M8 修复：验证备份文件 SM3 校验和
         let all_bytes = std::fs::read(path)
-            .map_err(|e| PksError::Internal(format!("读取备份文件失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to read backup file: {}", e)))?;
         if all_bytes.len() < 32 {
-            return Err(PksError::Internal("备份文件过小，无法包含校验和".into()));
+            return Err(PksError::Internal("backup file too small to contain a checksum".into()));
         }
         let (content, stored_checksum) = all_bytes.split_at(all_bytes.len() - 32);
         let computed_checksum = backup_checksum(content);
         if computed_checksum != stored_checksum {
             return Err(PksError::Internal(
-                "备份文件校验和不匹配，文件可能已损坏或被篡改".into(),
+                "backup file checksum mismatch; file may be corrupted or tampered with".into(),
             ));
         }
 
@@ -285,7 +285,7 @@ impl DsqpExecutor {
         let mut magic = [0u8; 4];
         r.read_exact(&mut magic).map_err(Self::io_err)?;
         if &magic != b"PKSB" {
-            return Err(PksError::Internal("无效的备份文件格式".into()));
+            return Err(PksError::Internal("invalid backup file format".into()));
         }
         let mut buf4 = [0u8; 4];
         r.read_exact(&mut buf4).map_err(Self::io_err)?;
@@ -298,7 +298,7 @@ impl DsqpExecutor {
         const MAX_TOPLEVEL_TABLES: usize = 100_000;
         if num_tables > MAX_TOPLEVEL_TABLES {
             return Err(PksError::CapacityExceeded(format!(
-                "备份文件声明 {} 个表，超过上限 {}（拒绝 CPU 耗尽）",
+                "backup file declares {} tables, exceeding limit {} (CPU exhaustion refused)",
                 num_tables, MAX_TOPLEVEL_TABLES
             )));
         }
@@ -307,7 +307,7 @@ impl DsqpExecutor {
         let mut stores = self
             .vector_stores()
             .write()
-            .map_err(|e| PksError::Internal(format!("获取向量索引写锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire vector-index write lock: {}", e)))?;
 
         let mut total_restored = 0usize;
         for _ in 0..num_tables {

@@ -163,7 +163,7 @@ impl OphSketch {
             if filled.is_none() {
                 tracing::warn!(
                     bin_index = i,
-                    "B82: densify 左右搜索均失败，填充 u64::MAX，后续 Jaccard 计算可能异常"
+                    "B82: densify both-direction searches failed, filled u64::MAX; later Jaccard computation may misbehave"
                 );
             }
             self.bins[i] = filled.unwrap_or(u64::MAX);
@@ -243,7 +243,7 @@ impl TextDedupIndex {
             if let Some(cmp) = b.1.partial_cmp(&a.1) {
                 cmp
             } else {
-                tracing::warn!("B83: Jaccard 相似度排序中检测到 NaN，降级为 Equal 保持稳定");
+                tracing::warn!("B83: NaN detected during Jaccard similarity sort, degrading to Equal for stability");
                 std::cmp::Ordering::Equal
             }
         });

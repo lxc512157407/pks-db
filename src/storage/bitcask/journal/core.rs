@@ -50,7 +50,7 @@ impl AsyncIoWorker {
         }
         // 线程退出前最后一次 sync，确保所有 pending 数据落盘
         if let Err(e) = file.sync_all() {
-            tracing::error!(error = %e, "AsyncFlush 线程退出 sync_all 失败");
+            tracing::error!(error = %e, "AsyncFlush thread-exit sync_all failed");
         }
     }
 
@@ -60,16 +60,16 @@ impl AsyncIoWorker {
         match task {
             AsyncTask::Write(chunk) => {
                 if let Err(e) = file.write_all(&chunk) {
-                    tracing::error!(error = %e, "AsyncFlush write_all 失败");
+                    tracing::error!(error = %e, "AsyncFlush write_all failed");
                 }
                 IoLoopControl::Continue
             }
             AsyncTask::Sync(ack) => {
                 if let Err(e) = file.flush() {
-                    tracing::error!(error = %e, "AsyncFlush flush 失败");
+                    tracing::error!(error = %e, "AsyncFlush flush failed");
                 }
                 if let Err(e) = file.sync_data() {
-                    tracing::error!(error = %e, "AsyncFlush sync_data 失败");
+                    tracing::error!(error = %e, "AsyncFlush sync_data failed");
                 }
                 let _ = ack.send(());
                 IoLoopControl::Continue
@@ -77,7 +77,7 @@ impl AsyncIoWorker {
             AsyncTask::UpdateFile(new_file, ack) => {
                 // 先 sync 旧文件，再切换到新文件
                 if let Err(e) = file.sync_all() {
-                    tracing::error!(error = %e, "AsyncFlush sync_all(旧文件) 失败");
+                    tracing::error!(error = %e, "AsyncFlush sync_all (old file) failed");
                 }
                 *file = new_file;
                 let _ = ack.send(());

@@ -110,6 +110,9 @@ pub fn flush_table_to_file_with(
         for block in &table.blocks {
             write_pax_block_with(w, block, algo)?;
         }
+        // plan33：尾部聚类键 TLV（reserved[0] 标志有段；v2 读侧见标志不识
+        // 也无碍——它根本不读尾段）
+        write_cluster_trailer(w, &table.cluster_by)?;
         Ok(())
     })
 }
@@ -135,7 +138,12 @@ fn write_header(
         num_blocks: table.blocks.len() as u32,
         num_columns: field_names.len() as u32,
         block_size: BLOCK_SIZE as u32,
-        reserved: [0u8; 12],
+        // plan33：reserved[0] = 尾部聚类键 TLV 段标志（v2 读侧忽略 reserved，
+        // 旧版本可读 v3 数据块但丢键声明——降级安全）
+        reserved: [
+            if table.cluster_by.is_some() { 1 } else { 0 },
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ],
     };
     // 逐字段写入，避免对 packed struct 取引用
     w.write_all(&header.magic)?;
@@ -144,6 +152,21 @@ fn write_header(
     w.write_all(&header.num_columns.to_le_bytes())?;
     w.write_all(&header.block_size.to_le_bytes())?;
     w.write_all(&header.reserved)?;
+    Ok(())
+}
+
+/// plan33：尾部聚类键 TLV 段——`[u8 0x01][u32 len][key bytes]`。
+/// v2 文件（reserved[0]==0）无此段；flag 0x00 = 显式无键（防尾段歧义）。
+fn write_cluster_trailer(w: &mut BufWriter<File>, cluster_by: &Option<String>) -> io::Result<()> {
+    match cluster_by {
+        Some(key) => {
+            let kb = key.as_bytes();
+            w.write_all(&[0x01])?;
+            w.write_all(&(kb.len() as u32).to_le_bytes())?;
+            w.write_all(kb)?;
+        }
+        None => w.write_all(&[0x00])?,
+    }
     Ok(())
 }
 
@@ -303,12 +326,24 @@ fn try_write_compressed<W: PaxBlockWriter>(
         }
         CompressionAlgo::Lz4 => {
             if payload.len() >= LZ4_COMPRESS_THRESHOLD {
-                let compressed = lz4_flex::compress(payload);
-                let ratio = compressed.len() as f64 / payload.len() as f64;
+                // 帧对齐修复（pre-existing 断裂）：payload =
+                // [data_count][enc_tag][cv_buf][null_bitmap][zone_map]，而读侧
+                // （pax_io_column::read_column_block_from_slice）期望压缩帧为
+                // [data_count][COMP_TAG][raw_size][comp_size][compressed(body)]，
+                // body = 去头 8B 的 cv_buf+null_bitmap+zone_map（解压后 parse
+                // 直接从 CV 值开始）。旧实现缺外层 data_count 且压缩体含 8B
+                // 头 → 读侧把 COMP_TAG 当 data_count、orig_len 当 enc_tag，
+                // 错位读出随机巨值（明文 LZ4 save→load 自 P5 起即不可用）。
+                let data_count =
+                    u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]);
+                let body = &payload[8..];
+                let compressed = lz4_flex::compress(body);
+                let ratio = compressed.len() as f64 / body.len() as f64;
                 if ratio < LZ4_MIN_RATIO {
-                    let mut out = Vec::with_capacity(12 + compressed.len());
+                    let mut out = Vec::with_capacity(16 + compressed.len());
+                    out.extend_from_slice(&data_count.to_le_bytes());
                     out.extend_from_slice(&COMP_TAG_LZ4.to_le_bytes());
-                    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+                    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
                     out.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
                     out.extend_from_slice(&compressed);
                     out
@@ -321,13 +356,19 @@ fn try_write_compressed<W: PaxBlockWriter>(
         }
         CompressionAlgo::Zstd => {
             if payload.len() >= ZSTD_COMPRESS_THRESHOLD {
+                // 帧对齐修复：同 LZ4 分支（读侧期望 data_count 在压缩帧头部、
+                // 压缩体不含 [data_count][enc_tag] 8B 头）。
+                let data_count =
+                    u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]);
+                let body = &payload[8..];
                 let compressed =
-                    zstd::stream::encode_all(payload, ZSTD_LEVEL).map_err(io::Error::other)?;
-                let ratio = compressed.len() as f64 / payload.len() as f64;
+                    zstd::stream::encode_all(body, ZSTD_LEVEL).map_err(io::Error::other)?;
+                let ratio = compressed.len() as f64 / body.len() as f64;
                 if ratio < ZSTD_MIN_RATIO {
-                    let mut out = Vec::with_capacity(12 + compressed.len());
+                    let mut out = Vec::with_capacity(16 + compressed.len());
+                    out.extend_from_slice(&data_count.to_le_bytes());
                     out.extend_from_slice(&COMP_TAG_ZSTD.to_le_bytes());
-                    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+                    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
                     out.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
                     out.extend_from_slice(&compressed);
                     out

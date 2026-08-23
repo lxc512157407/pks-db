@@ -23,7 +23,7 @@ impl DsqpExecutor {
         let query = req
             .query_text
             .as_ref()
-            .ok_or_else(|| PksError::ValidationError("TextSearch 需要 query_text 字段".into()))?;
+            .ok_or_else(|| PksError::ValidationError("TextSearch requires the query_text field".into()))?;
         let k = req.top_k.unwrap_or(10);
         let _index_read_guard = self.index_rebuild_lock().read();
 
@@ -31,7 +31,7 @@ impl DsqpExecutor {
         let indexes = self
             .text_indexes()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取文本索引读锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire text-index read lock: {}", e)))?;
         let idx = match indexes.get(&req.table) {
             Some(s) => s,
             None => {
@@ -87,7 +87,7 @@ impl DsqpExecutor {
         let query_text = req
             .query_text
             .as_ref()
-            .ok_or_else(|| PksError::ValidationError("HybridSearch 需要 query_text 字段".into()))?;
+            .ok_or_else(|| PksError::ValidationError("HybridSearch requires the query_text field".into()))?;
         let k = req.top_k.unwrap_or(10);
         let rrf_k = req.rrf_k.unwrap_or(60);
         let _index_read_guard = self.index_rebuild_lock().read();
@@ -133,7 +133,7 @@ impl DsqpExecutor {
         let indexes = self
             .text_indexes()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取文本索引读锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire text-index read lock: {}", e)))?;
         Ok(match indexes.get(table) {
             Some(idx) => idx.search(query_text, k * 3),
             None => vec![],
@@ -153,18 +153,18 @@ impl DsqpExecutor {
             Ok(mgr) if mgr.is_enabled() => match mgr.try_embed(query_text) {
                 Ok(embedding) => {
                     tracing::info!(
-                        "HybridSearch: 用户未提供 vector，已通过 AutoEmbed({}) 自动生成",
+                        "HybridSearch: no vector provided by user; auto-generated via AutoEmbed({})",
                         mgr.provider_name()
                     );
                     Ok((Some(embedding), "hybrid_auto_embed"))
                 }
                 Err(e) => {
-                    tracing::warn!("HybridSearch: AutoEmbed 生成向量失败({})，降级到纯 BM25", e);
+                    tracing::warn!("HybridSearch: AutoEmbed failed to generate vector ({}); degrading to pure BM25", e);
                     Ok((None, "text_only_fallback"))
                 }
             },
             _ => {
-                tracing::info!("HybridSearch: AutoEmbed 未启用，降级到纯 BM25");
+                tracing::info!("HybridSearch: AutoEmbed not enabled; degrading to pure BM25");
                 Ok((None, "text_only_fallback"))
             }
         }
@@ -182,7 +182,7 @@ impl DsqpExecutor {
                 let stores = self
                     .vector_stores()
                     .read()
-                    .map_err(|e| PksError::Internal(format!("获取向量索引读锁失败: {}", e)))?;
+                    .map_err(|e| PksError::Internal(format!("failed to acquire vector-index read lock: {}", e)))?;
                 // 🟡-18.14 修复：原用裸表名 `table` 查找 store，与 execute_vector_search
                 //（用 `vector_store_key(table, field)` 复合键）不一致——命名向量字段
                 //（field != None/$vector）对 HybridSearch 不可见，静默返回空 dense 结果。

@@ -29,7 +29,7 @@ impl DsqpExecutor {
                     .and_then(|v| v.as_i64())
                     .map(|n| n.to_string())
             })
-            .ok_or_else(|| PksError::ValidationError("from 不能为空".into()))?;
+            .ok_or_else(|| PksError::ValidationError("from must not be empty".into()))?;
 
         let to = req
             .data
@@ -41,14 +41,14 @@ impl DsqpExecutor {
                     .and_then(|v| v.as_i64())
                     .map(|n| n.to_string())
             })
-            .ok_or_else(|| PksError::ValidationError("to 不能为空".into()))?;
+            .ok_or_else(|| PksError::ValidationError("to must not be empty".into()))?;
 
         // BUG-24-003 FIX: 检查空字符串
         if from.is_empty() {
-            return Err(PksError::ValidationError("from 不能为空字符串".into()));
+            return Err(PksError::ValidationError("from must not be an empty string".into()));
         }
         if to.is_empty() {
-            return Err(PksError::ValidationError("to 不能为空字符串".into()));
+            return Err(PksError::ValidationError("to must not be an empty string".into()));
         }
 
         let weight = req
@@ -59,20 +59,20 @@ impl DsqpExecutor {
 
         // BUG-24-002 FIX: 使用 is_sign_negative() 捕获负零和负数
         if weight.is_sign_negative() {
-            return Err(PksError::ValidationError("weight 不能为负数".into()));
+            return Err(PksError::ValidationError("weight must not be negative".into()));
         }
         // BUG-24-004 FIX: 先检查 NaN 和 INFINITY，避免后续计算问题
         if weight.is_nan() {
-            return Err(PksError::ValidationError("weight 不能为 NaN".into()));
+            return Err(PksError::ValidationError("weight must not be NaN".into()));
         }
         if weight.is_infinite() {
-            return Err(PksError::ValidationError("weight 不能为无限大".into()));
+            return Err(PksError::ValidationError("weight must not be infinite".into()));
         }
         // B24: 检查溢出，weight * 1000.0 不能超过 u64 范围
         let weight_scaled = weight * 1000.0;
         if weight_scaled > u64::MAX as f64 {
             return Err(PksError::ValidationError(format!(
-                "weight {} 超出可表示范围",
+                "weight {} is outside the representable range",
                 weight
             )));
         }
@@ -82,7 +82,7 @@ impl DsqpExecutor {
         let mut indexes = self
             .graph_indexes()
             .write()
-            .map_err(|e| PksError::Internal(format!("获取图索引失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to get graph index: {}", e)))?;
 
         let index = indexes
             .entry(req.table.clone())
@@ -136,7 +136,7 @@ impl DsqpExecutor {
         let indexes = self
             .graph_indexes()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取图索引失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to get graph index: {}", e)))?;
 
         let index = match indexes.get(&req.table) {
             Some(i) => i,

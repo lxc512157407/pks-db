@@ -203,7 +203,7 @@ impl super::PaxTable {
                             tracing::warn!(
                                 block = warm.block_idx,
                                 error = %e,
-                                "persist cold block failed; 回滚淘汰，块保留在 warm 层"
+                                "persist cold block failed; rolling back eviction, block kept in warm tier"
                             );
                             rollback.push(warm);
                         }

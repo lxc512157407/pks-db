@@ -180,10 +180,10 @@ impl VectorEngineRouter {
         let (tx, rx) = mpsc::channel::<HnswIndex>();
         std::thread::spawn(move || {
             let stats = snapshot.optimize_fasthnsw();
-            tracing::debug!(pruned = stats.pruned_edges, "后台 FastHNSW 优化完成");
+            tracing::debug!(pruned = stats.pruned_edges, "background FastHNSW optimization completed");
             if include_revisiting_pg {
                 let stats = snapshot.optimize_revisiting_pg();
-                tracing::debug!(pruned = stats.total_pruned, "后台 RevisitingPG 优化完成");
+                tracing::debug!(pruned = stats.total_pruned, "background RevisitingPG optimization completed");
             }
             // 优化完成后回送（若接收端已丢弃则忽略错误）
             let _ = tx.send(snapshot);
@@ -203,7 +203,7 @@ impl VectorEngineRouter {
                 // 防止用后台快照（旧版本）覆盖前台索引丢失插入数据。
                 let delta = std::mem::take(&mut self.optimization_delta_log);
                 if !delta.is_empty() {
-                    tracing::debug!(replayed = delta.len(), "重放优化期间的前台插入到新索引");
+                    tracing::debug!(replayed = delta.len(), "replaying foreground inserts during optimization into the new index");
                     for (id, vector) in delta {
                         new_hnsw.insert(id, vector);
                     }
@@ -214,7 +214,7 @@ impl VectorEngineRouter {
                 if !tombstones.is_empty() {
                     tracing::debug!(
                         replayed = tombstones.len(),
-                        "重放优化期间的前台删除到新索引"
+                        "replaying foreground deletes during optimization into the new index"
                     );
                     for id in tombstones {
                         new_hnsw.remove(id);
@@ -223,7 +223,7 @@ impl VectorEngineRouter {
                 // 后台优化完成，原子替换前台索引
                 self.hnsw = new_hnsw;
                 *guard = None;
-                tracing::debug!("应用后台图优化结果");
+                tracing::debug!("applying background graph-optimization results");
             }
             Err(mpsc::TryRecvError::Empty) => {
                 // 后台仍在执行，保留 receiver 等待下次尝试
@@ -234,7 +234,7 @@ impl VectorEngineRouter {
                 // 后台已无产出，之前累积的 delta/tombstone 已落入前台 self.hnsw，无需重放
                 self.optimization_delta_log.clear();
                 self.optimization_tombstone_log.clear();
-                tracing::warn!("后台图优化线程异常退出，丢弃本轮优化");
+                tracing::warn!("background graph-optimization thread exited abnormally; discarding this optimization round");
             }
         }
     }

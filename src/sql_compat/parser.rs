@@ -42,15 +42,15 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
     match Parser::new(&dialect).try_with_sql(sql) {
         Ok(mut parser) => parser
             .parse_statements()
-            .map_err(|e| format!("SQL 解析失败 (PksDialect/PostgreSQL 方言: {})", e)),
+            .map_err(|e| format!("SQL parsing failed (PksDialect/PostgreSQL dialect: {})", e)),
         Err(e) => {
             let mysql_dialect = MySqlDialect {};
             match Parser::new(&mysql_dialect).try_with_sql(sql) {
                 Ok(mut parser) => parser
                     .parse_statements()
-                    .map_err(|e| format!("SQL 解析失败 (MySQL 方言: {})", e)),
+                    .map_err(|e| format!("SQL parsing failed (MySQL dialect: {})", e)),
                 Err(mysql_e) => Err(format!(
-                    "SQL 解析失败 (PostgreSQL: {}, MySQL: {})",
+                    "SQL parsing failed (PostgreSQL: {}, MySQL: {})",
                     e, mysql_e
                 )),
             }

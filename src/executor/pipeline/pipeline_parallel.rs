@@ -36,7 +36,7 @@ impl DsqpExecutor {
                 operation: "pipeline".into(),
                 table: req.table.clone(),
                 error: Some(format!(
-                    "Pipeline 并行步数 {} 超过上限 {}",
+                    "pipeline parallel step count {} exceeds limit {}",
                     parallel_steps.len(),
                     MAX_PIPELINE_STEPS
                 )),
@@ -60,7 +60,7 @@ impl DsqpExecutor {
                 operation: "pipeline".into(),
                 table: req.table.clone(),
                 error: Some(format!(
-                    "并行 Pipeline 步骤 {} 包含 when 条件；并行模式不支持跨步骤条件上下文，请改用串行 pipeline",
+                    "parallel pipeline step {} contains a when condition; parallel mode does not support cross-step condition context, use a serial pipeline instead",
                     step.name
                 )),
                 error_code: Some(DsqpErrorCode::InvalidRequest),
@@ -148,7 +148,7 @@ impl DsqpExecutor {
                         error!(
                             step = %step_name,
                             error = %msg,
-                            "并行 Pipeline 步骤执行线程 panic"
+                            "parallel pipeline step thread panicked"
                         );
                         PipelineStepResult {
                             name: step_name,
@@ -199,7 +199,7 @@ impl DsqpExecutor {
             (
                 "partial_success".into(),
                 Some(format!(
-                    "{} 个步骤失败: {} — {}",
+                    "{} steps failed: {} — {}",
                     failed_names.len(),
                     failed_names.join(", "),
                     failed_errors.join("; ")

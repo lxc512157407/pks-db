@@ -297,7 +297,13 @@ mod numerical_stability_tests {
 
         // Assert
         assert_eq!(l2, 0.0, "相同向量的 L2 距离应该为 0");
-        assert_eq!(cosine, 0.0, "相同向量的余弦距离应该为 0（cos(θ) = 1）");
+        // f32 下 1.0 - dot/(sqrt(Σa²)·sqrt(Σa²)) 的舍入误差可达 2^-24 ≈ 5.96e-8，
+        // 相同向量精确断言 0.0 是出生即红，改为容差断言。
+        assert!(
+            cosine.abs() < 1e-6,
+            "相同向量的余弦距离应近似 0，实际 {}",
+            cosine
+        );
     }
 
     /// 测试正交向量（余弦距离应该为 1）
@@ -351,9 +357,10 @@ mod metric_specific_tests {
         // Act
         let inner_product = distance_neon(&a, &b, DistanceMetric::InnerProduct);
 
-        // Assert - 内积距离 = 1 - (a·b)
+        // Assert - 内积距离 = -(a·b)（distance_simd 全路径约定：内积越大越相似
+        // 翻转为距离越小，返回 -dot 而非 1-dot）
         // a·b = 1*4 + 2*5 + 3*6 = 4 + 10 + 18 = 32
-        let expected = 1.0 - 32.0;
+        let expected = -32.0;
         assert_eq!(inner_product, expected, "内积距离应该使用标准实现");
     }
 
@@ -401,8 +408,10 @@ mod metric_specific_tests {
         // Act & Assert
         for (a, b) in test_cases {
             let cosine = distance_neon(&a, &b, DistanceMetric::Cosine);
+            // f32 舍入可使平行向量的距离略负（实测 -1.19e-7），
+            // 闭区间 [0,2] 断言需放宽下界 epsilon。
             assert!(
-                (0.0..=2.0).contains(&cosine),
+                (-1e-6..=2.0 + 1e-6).contains(&cosine),
                 "余弦距离应该在 [0, 2] 范围内，实际: {}",
                 cosine
             );

@@ -101,7 +101,7 @@ impl TransqlEngine {
         if self.classifier_needs_retrain {
             self.intent_classifier = super::intent::IntentWeights::default();
             self.classifier_needs_retrain = false;
-            tracing::info!("分类器已重训练（漂移恢复）");
+            tracing::info!("classifier retrained (drift recovery)");
         }
 
         // SelfLearning: 先咨询自学习引擎获取推荐策略
@@ -140,7 +140,7 @@ impl TransqlEngine {
             action = ?drift.action,
             drift_type = ?drift.drift_type,
             severity = drift.severity,
-            "检测到漂移"
+            "drift detected"
         );
         self.apply_drift_action(drift.action);
     }
@@ -156,15 +156,15 @@ impl TransqlEngine {
             DriftAction::RetrainClassifier | DriftAction::FullRetrain => {
                 // 下次 classify_query 时触发实际重置
                 self.classifier_needs_retrain = true;
-                tracing::warn!("A12: 漂移检测触发分类器重训练标记");
+                tracing::warn!("A12: drift detection triggered classifier retraining flag");
             }
             DriftAction::AdjustParams => {
                 self.rl_agent.boost_exploration();
-                tracing::info!("A12: 漂移检测触发参数自适应调整（提升探索率）");
+                tracing::info!("A12: drift detection triggered parameter adaptation (higher exploration rate)");
             }
             DriftAction::RetrainIndex => {
                 self.index_needs_rebuild = true;
-                tracing::warn!("A12: 漂移检测触发学习索引重建标记");
+                tracing::warn!("A12: drift detection triggered learned-index rebuild flag");
             }
             _ => {}
         }

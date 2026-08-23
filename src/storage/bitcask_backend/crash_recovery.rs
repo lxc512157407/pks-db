@@ -77,7 +77,7 @@ impl BitcaskBackend {
 
         tracing::info!(
             pending_txn_count = pending.len(),
-            "崩溃恢复：发现未提交事务，开始回放 undo"
+            "crash recovery: uncommitted transactions found, starting undo replay"
         );
 
         let (undone_count, failed_count, txn_ids_done) = self.replay_pending(pending);
@@ -87,14 +87,14 @@ impl BitcaskBackend {
 
         // 恢复完成后 flush 一次，确保 undo 物化到 journal 落盘（防二次崩溃）
         if let Err(e) = self.engine.flush() {
-            tracing::warn!(error = %e, "崩溃恢复后 flush 失败");
+            tracing::warn!(error = %e, "post-crash-recovery flush failed");
         }
 
         // 🟠-2 修复：undo 失败(幻影行残留 / 旧值未恢复)不应静默带脏启动。
         // 若 failed_count > 0,返回 Err 让运维介入,而非伪装成功。
         if failed_count > 0 {
             return Err(PksError::TransactionError(format!(
-                "崩溃恢复 undo 失败: {} 条 undo 未成功(幻影行/旧值残留)，数据库带脏数据启动",
+                "crash-recovery undo failed: {} undos unsuccessful (phantom rows/stale values remain); database started with dirty data",
                 failed_count
             )));
         }
@@ -103,7 +103,7 @@ impl BitcaskBackend {
             undone = undone_count,
             failed = failed_count,
             txns = txn_ids_done.len(),
-            "崩溃恢复 undo 完成"
+            "crash-recovery undo completed"
         );
 
         Ok(())
@@ -114,7 +114,7 @@ impl BitcaskBackend {
         let journal = match self.txn_journal.lock() {
             Ok(j) => j,
             Err(_) => {
-                tracing::error!("txn_journal 锁中毒，跳过崩溃恢复 undo");
+                tracing::error!("txn_journal lock poisoned; skipping crash-recovery undo");
                 return None;
             }
         };
@@ -161,7 +161,7 @@ impl BitcaskBackend {
             tracing::warn!(
                 txn_id = %txn_id,
                 key = %entry.snapshot_key,
-                "undo 条目格式非法，跳过"
+                "undo entry format invalid, skipped"
             );
             return UndoResult::Failed;
         }
@@ -182,7 +182,7 @@ impl BitcaskBackend {
         let key_val = match key_str.parse::<i64>() {
             Ok(k) => k,
             Err(_) => {
-                tracing::warn!(key = key_str, "undo insert key 解析失败，跳过");
+                tracing::warn!(key = key_str, "undo insert key parse failed, skipped");
                 return UndoResult::Failed;
             }
         };
@@ -197,7 +197,7 @@ impl BitcaskBackend {
                     table = table,
                     key = key_val,
                     error = %e,
-                    "undo insert-remove 失败（可能行已不存在，幂等）"
+                    "undo insert-remove failed (row may already be gone; idempotent)"
                 );
                 UndoResult::Skipped
             }
@@ -221,7 +221,7 @@ impl BitcaskBackend {
         let key_val = match key_str.parse::<i64>() {
             Ok(k) => k,
             Err(_) => {
-                tracing::warn!(key = key_str, "undo update key 解析失败，跳过");
+                tracing::warn!(key = key_str, "undo update key parse failed, skipped");
                 return UndoResult::Failed;
             }
         };
@@ -235,7 +235,7 @@ impl BitcaskBackend {
                 table = table,
                 key = key_val,
                 error = %e,
-                "undo update-restore 失败"
+                "undo update-restore failed"
             );
             return UndoResult::Failed;
         }
@@ -276,7 +276,7 @@ impl BitcaskBackend {
         };
         for txn_id in txn_ids {
             if let Err(e) = journal.mark_rolled_back(txn_id) {
-                tracing::warn!(txn_id = %txn_id, error = %e, "清理 journal 事务记录失败");
+                tracing::warn!(txn_id = %txn_id, error = %e, "failed to clean journal transaction records");
             }
         }
     }

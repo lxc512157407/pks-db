@@ -12,7 +12,7 @@ impl VectorStore {
             tracing::warn!(
                 query_dim = query.len(),
                 store_dim = self.dim(),
-                "查询向量维度与索引不匹配，返回空结果"
+                "query vector dimension mismatch with index, returning empty result"
             );
             return Vec::new();
         }
@@ -29,14 +29,14 @@ impl VectorStore {
             ];
             if !bf.contains(&query_features) {
                 tracing::debug!(
-                    "H40: Bloom Filter 预测查询为负，但学习型过滤器存在假阴性风险，继续执行搜索"
+                    "H40: Bloom Filter predicted negative, but the learned filter has false-negative risk; continuing the search"
                 );
             }
         }
 
         // A20: 先查语义缓存，命中则直接返回
         if let Some(cached) = self.semantic_cache_optimizer.lookup(query) {
-            tracing::debug!(results = cached.len(), "A20: 语义缓存命中");
+            tracing::debug!(results = cached.len(), "A20: semantic cache hit");
             return cached
                 .into_iter()
                 .map(|(id, score)| SearchResult { id, score })
@@ -60,7 +60,7 @@ impl VectorStore {
                     matched = wm.matched_bits,
                     total = wm.total_bits,
                     detected = wm.detected,
-                    "A34: 向量水印完整性校验"
+                    "A34: vector watermark integrity verification"
                 );
             }
         }
@@ -347,7 +347,7 @@ impl VectorStore {
     fn log_self_learning_diagnosis(&mut self) {
         if self.total_search_count.is_multiple_of(100) && self.total_search_count > 0 {
             let diagnosis = self.diagnose_self_learning();
-            tracing::debug!(diagnosis = %diagnosis, "W10: 自学习引擎诊断");
+            tracing::debug!(diagnosis = %diagnosis, "W10: self-learning engine diagnostics");
         }
     }
 

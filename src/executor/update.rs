@@ -176,7 +176,7 @@ impl DsqpExecutor {
                     operation: "update".into(),
                     table: req.table.clone(),
                     error: Some(format!(
-                        "不允许 update 修改主键 {} ({}→{})，请使用 delete+insert",
+                        "updating primary key {} ({}→{}) is not allowed; use delete+insert",
                         pk, row.key, new_pk
                     )),
                     error_code: None,
@@ -249,7 +249,7 @@ impl DsqpExecutor {
         let _index_write_guard = self
             .index_rebuild_lock
             .write()
-            .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire index-rebuild write lock: {}", e)))?;
         for key in keys {
             self.remove_vector_index(&req.table, *key);
             self.remove_text_index(&req.table, *key);

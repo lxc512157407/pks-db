@@ -112,7 +112,7 @@ impl PqCodec {
                     subspace = s,
                     code_byte = code_byte,
                     codebook_len = self.codebooks[s].len(),
-                    "B100: 非法量化码值，返回 f32::MAX（损坏向量不参与近邻）"
+                    "B100: illegal quantization code, returning f32::MAX (corrupted vector excluded from NN)"
                 );
                 return f32::MAX;
             }

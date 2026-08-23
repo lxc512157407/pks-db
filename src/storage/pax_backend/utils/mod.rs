@@ -15,7 +15,7 @@ pub use type_convert::{
 };
 
 // Zone Map
-pub use zone_map::{block_may_match, compute_zone_map};
+pub use zone_map::{block_may_match, compute_zone_map, zone_overlaps_hint};
 
 // 过滤
 pub use filter::{

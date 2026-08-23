@@ -324,7 +324,7 @@ fn recommend_reason_contains_field_info() {
     }
     let recs = learner.recommend(5);
     assert!(recs[0].reason.contains("age"));
-    assert!(recs[0].reason.contains("范围扫描"));
+    assert!(recs[0].reason.contains("range scan"));
 }
 
 #[test]

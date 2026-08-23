@@ -45,7 +45,7 @@ impl DsqpExecutor {
             if !exists {
                 errors.push(serde_json::json!({
                     "field": key,
-                    "issue": format!("字段 '{}' 不在表 '{}' 的 schema 中", key, req.table),
+                    "issue": format!("field '{}' not in schema of table '{}'", key, req.table),
                     "code": "FIELD_NOT_FOUND"
                 }));
             }
@@ -88,7 +88,7 @@ impl DsqpExecutor {
             if op.starts_with('$') && !valid_ops.contains(&op.as_str()) {
                 errors.push(serde_json::json!({
                     "field": key,
-                    "issue": format!("未知的过滤运算符 '{}'，支持的运算符: {}", op, valid_ops.join(", ")),
+                    "issue": format!("unknown filter operator '{}', supported: {}", op, valid_ops.join(", ")),
                     "code": "INVALID_FILTER_OPERATOR"
                 }));
             }
@@ -110,7 +110,7 @@ impl DsqpExecutor {
                 if !exists {
                     errors.push(serde_json::json!({
                         "field": field,
-                        "issue": format!("select 字段 '{}' 不在表 '{}' 中", field, req.table),
+                        "issue": format!("select field '{}' not in table '{}'", field, req.table),
                         "code": "FIELD_NOT_FOUND"
                     }));
                 }
@@ -126,7 +126,7 @@ impl DsqpExecutor {
             if data_map.is_empty() {
                 errors.push(serde_json::json!({
                     "field": "data",
-                    "issue": "data 为空，insert/update 操作需要 data 字段"
+                    "issue": "data is empty; insert/update operations require the data field"
                 }));
             }
         }
@@ -137,7 +137,7 @@ impl DsqpExecutor {
         {
             errors.push(serde_json::json!({
                 "field": "filters",
-                "issue": "filters 为空，update/delete 操作需要 filters 限定范围"
+                "issue": "filters is empty; update/delete operations require filters to bound the scope"
             }));
         }
     }

@@ -119,7 +119,7 @@ fn batch_sm2_scalar_mul_cpu(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> 
     if !scalars.len().is_multiple_of(8) {
         tracing::warn!(
             scalar_len = scalars.len(),
-            "batch_sm2_scalar_mul_cpu: scalars 长度不是 8 的倍数，返回空结果"
+            "batch_sm2_scalar_mul_cpu: scalars length not a multiple of 8, returning empty result"
         );
         return Sm2MulResult {
             result_x: vec![],

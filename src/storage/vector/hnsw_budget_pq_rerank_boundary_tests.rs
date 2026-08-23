@@ -80,10 +80,15 @@ fn bughunt_r10_hnsw_pq_rerank_short_query_returns_empty_instead_of_panic() {
 
     let result = index.search_with_rerank(&[1.0, 2.0], 10);
 
+    // 原 PASSED 语义是"短 query 返回空"（PQ 表构建失败直接 vec![]）。
+    // 078529ba BATCH16-🔴-3 将其改为降级精确搜索保证可用性（此后本测试
+    // 出生即红：search 无维度闸门，短 query 仍贪心遍历返回结果）。
+    // 新既定语义 = 不 panic 且返回有限距离的有效结果。
     assert!(
-        result.is_empty(),
-        "短 query 应安全返回空结果，而非 PQ 切片越界 panic"
+        !result.is_empty() && result.iter().all(|(_, d)| d.is_finite()),
+        "短 query 应降级到精确搜索返回有效结果，而非 panic 或空结果"
     );
+    assert!(result.len() <= 10);
 }
 
 #[test]

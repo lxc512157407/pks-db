@@ -234,7 +234,7 @@ impl CryptoGuard {
     ) -> PksResult<Vec<u8>> {
         let (key_version, body) = self.split_key_version(encapsulation);
         let key_material = self.key_ring.get(&key_version).ok_or_else(|| {
-            PksError::CryptoError(format!("未知 crypto_guard key_version: {}", key_version))
+            PksError::CryptoError(format!("unknown crypto_guard key_version: {}", key_version))
         })?;
         let sm9_master = Sm9MasterKey::from_private_key(key_material)?;
         crate::crypto::sm9::sm9_unwrap(&sm9_master.master_public, body, key_length, user_id)
@@ -249,14 +249,14 @@ impl CryptoGuard {
     pub fn rotate_key(&mut self, new_key: &[u8]) -> PksResult<u32> {
         if new_key.len() != 32 {
             return Err(PksError::CryptoError(
-                "crypto_guard rotate_key 需要 32 字节 SM9 主私钥".into(),
+                "crypto_guard rotate_key requires a 32-byte SM9 master private key".into(),
             ));
         }
         let sm9_master = Sm9MasterKey::from_private_key(new_key)?;
         let new_version = self
             .key_version
             .checked_add(1)
-            .ok_or_else(|| PksError::CryptoError("crypto_guard key_version 已达到上限".into()))?;
+            .ok_or_else(|| PksError::CryptoError("crypto_guard key_version reached its limit".into()))?;
         self.key_ring.insert(
             self.key_version,
             self.sm9_master.master_private.to_bytes_be(),
@@ -264,7 +264,7 @@ impl CryptoGuard {
         self.key_ring.insert(
             new_version,
             new_key.try_into().map_err(|_| {
-                PksError::CryptoError("crypto_guard rotate_key 需要 32 字节 SM9 主私钥".into())
+                PksError::CryptoError("crypto_guard rotate_key requires a 32-byte SM9 master private key".into())
             })?,
         );
         self.sm9_master = sm9_master;

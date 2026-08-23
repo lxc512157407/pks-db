@@ -155,7 +155,7 @@ impl Journal {
                             path = %self.path.display(),
                             offset,
                             error = %e,
-                            "recovery_scan 遇到数据损坏，停止扫描（已读 {} 条有效记录）",
+                            "recovery_scan hit data corruption, stopping the scan ({} valid records read)",
                             results.len()
                         );
                         break;

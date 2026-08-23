@@ -27,7 +27,7 @@ use super::distance::DistanceMetric;
 pub unsafe fn cosine_distance_neon(a: &[f32], b: &[f32]) -> f32 {
     use std::arch::aarch64::*;
 
-    debug_assert_eq!(a.len(), b.len(), "向量维度必须相同");
+    debug_assert_eq!(a.len(), b.len(), "vector dimensions must match");
 
     // 🟠-18.64 修复：取 min length 防止 a.len() > b.len() 时 NEON load 越界（UB）。
     let n = a.len().min(b.len());
@@ -81,7 +81,7 @@ pub unsafe fn cosine_distance_neon(a: &[f32], b: &[f32]) -> f32 {
 pub unsafe fn l2_distance_neon(a: &[f32], b: &[f32]) -> f32 {
     use std::arch::aarch64::*;
 
-    debug_assert_eq!(a.len(), b.len(), "向量维度必须相同");
+    debug_assert_eq!(a.len(), b.len(), "vector dimensions must match");
 
     // 🟠-18.64 修复：取 min length 防止 a.len() > b.len() 时 NEON load 越界（UB）。
     let n = a.len().min(b.len());

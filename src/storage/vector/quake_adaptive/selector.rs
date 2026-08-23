@@ -156,7 +156,7 @@ impl UTuneIndexSelector {
                 avg_latency_us = avg,
                 avg_recall,
                 sample_count = obs.len(),
-                "索引观测统计"
+                "index observation statistics"
             );
             stats.push((idx, avg, obs.len()));
         }
@@ -184,7 +184,7 @@ impl UTuneIndexSelector {
             uncertainty = self.uncertainty(),
             has_hot = hot.is_some(),
             has_cold = cold.is_some(),
-            "分区感知索引选择"
+            "partition-aware index selection"
         );
 
         let (candidate, explored) = self.select();

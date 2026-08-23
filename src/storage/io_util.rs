@@ -69,7 +69,7 @@ pub fn pks_atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
         && let Ok(dir) = File::open(parent)
         && let Err(e) = dir.sync_all()
     {
-        tracing::warn!(parent = %parent.display(), error = ?e, "🟠-18.125 父目录 fsync 失败，rename 持久性在 Linux 上不受保证");
+        tracing::warn!(parent = %parent.display(), error = ?e, "🟠-18.125 parent-directory fsync failed; rename durability not guaranteed on Linux");
     }
     Ok(())
 }
@@ -107,7 +107,7 @@ where
         && let Ok(dir) = File::open(parent)
         && let Err(e) = dir.sync_all()
     {
-        tracing::warn!(parent = %parent.display(), error = ?e, "🟠-18.125 父目录 fsync 失败，rename 持久性在 Linux 上不受保证");
+        tracing::warn!(parent = %parent.display(), error = ?e, "🟠-18.125 parent-directory fsync failed; rename durability not guaranteed on Linux");
     }
     Ok(())
 }

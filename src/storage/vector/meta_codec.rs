@@ -33,7 +33,7 @@ pub fn encode_meta_from_json(json_str: &str) -> Option<Vec<u8>> {
         tracing::warn!(
             skipped,
             total = obj.len(),
-            "M50: 部分元数据条目因超大被跳过"
+            "M50: some metadata entries skipped due to oversized payload"
         );
     }
     if buf.is_empty() { None } else { Some(buf) }

@@ -65,7 +65,7 @@ impl ObjectStoreBlockPersistence {
     pub fn with_store(store: Arc<dyn ObjectStore>, prefix: impl Into<String>) -> Self {
         Self {
             store,
-            rt: Runtime::new().expect("启动 tokio runtime"),
+            rt: Runtime::new().expect("starting tokio runtime"),
             prefix: prefix.into(),
             index: Mutex::new(std::collections::HashMap::new()),
         }
@@ -117,7 +117,7 @@ impl ObjectStoreBlockPersistence {
             }
             other => {
                 return Err(format!(
-                    "未知 object_store backend: {other}（支持 memory/local/s3）"
+                    "unknown object_store backend: {other} (supported: memory/local/s3)"
                 ));
             }
         };

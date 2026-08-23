@@ -112,7 +112,7 @@ impl Ivf2Index {
         // 维度校验：维度不匹配时拒绝插入
         if vector.len() != self.config.dim {
             tracing::warn!(
-                "IVF2 insert 维度不匹配: 期望 {}, 实际 {}, 跳过向量 {}",
+                "IVF2 insert dimension mismatch: expected {}, got {}, skipping vector {}",
                 self.config.dim,
                 vector.len(),
                 id

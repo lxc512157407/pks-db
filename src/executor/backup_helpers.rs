@@ -64,7 +64,7 @@ impl DsqpExecutor {
         w.write_all(&(defs.len() as u32).to_le_bytes())?;
         for def in defs {
             let json = serde_json::to_vec(def)
-                .map_err(|e| PksError::Internal(format!("Entity 序列化失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("Entity serialization failed: {}", e)))?;
             w.write_all(&(json.len() as u32).to_le_bytes())?;
             w.write_all(&json)?;
         }
@@ -110,20 +110,20 @@ impl DsqpExecutor {
         let name_len = u32::from_le_bytes(buf4) as usize;
         if name_len > MAX_NAME_LEN {
             return Err(PksError::CapacityExceeded(format!(
-                "表名长度 {} 超过上限 {}（EXEC-003 防护）",
+                "table name length {} exceeds limit {} (EXEC-003 guard)",
                 name_len, MAX_NAME_LEN
             )));
         }
         let mut name_buf = vec![0u8; name_len];
         r.read_exact(&mut name_buf).map_err(Self::io_err)?;
         let table_name = String::from_utf8(name_buf)
-            .map_err(|e| PksError::Internal(format!("表名解码失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to decode table name: {}", e)))?;
 
         r.read_exact(&mut buf4).map_err(Self::io_err)?;
         let dim = u32::from_le_bytes(buf4) as usize;
         if dim == 0 || dim > MAX_DIM {
             return Err(PksError::CapacityExceeded(format!(
-                "维度 {} 不合法，须在 1-{} 范围内（EXEC-003 防护）",
+                "dimension {} is invalid, must be within 1-{} (EXEC-003 guard)",
                 dim, MAX_DIM
             )));
         }
@@ -131,7 +131,7 @@ impl DsqpExecutor {
         let num_vectors = u32::from_le_bytes(buf4) as usize;
         if num_vectors > MAX_VECTORS {
             return Err(PksError::CapacityExceeded(format!(
-                "向量数 {} 超过上限 {}（EXEC-003 防护）",
+                "vector count {} exceeds limit {} (EXEC-003 guard)",
                 num_vectors, MAX_VECTORS
             )));
         }
@@ -153,7 +153,7 @@ impl DsqpExecutor {
             let meta_len = u32::from_le_bytes(buf4) as usize;
             if meta_len > MAX_META_LEN {
                 return Err(PksError::CapacityExceeded(format!(
-                    "元数据长度 {} 超过上限 {}（EXEC-003 防护）",
+                    "metadata length {} exceeds limit {} (EXEC-003 guard)",
                     meta_len, MAX_META_LEN
                 )));
             }
@@ -184,7 +184,7 @@ impl DsqpExecutor {
         let count = u32::from_le_bytes(buf4) as usize;
         if count > MAX_ENTITIES {
             return Err(PksError::CapacityExceeded(format!(
-                "Entity 数 {} 超过上限 {}（EXEC-003 防护）",
+                "entity count {} exceeds limit {} (EXEC-003 guard)",
                 count, MAX_ENTITIES
             )));
         }
@@ -193,14 +193,14 @@ impl DsqpExecutor {
             let len = u32::from_le_bytes(buf4) as usize;
             if len > MAX_ENTITY_JSON {
                 return Err(PksError::CapacityExceeded(format!(
-                    "Entity JSON 长度 {} 超过上限 {}（EXEC-003 防护）",
+                    "entity JSON length {} exceeds limit {} (EXEC-003 guard)",
                     len, MAX_ENTITY_JSON
                 )));
             }
             let mut json = vec![0u8; len];
             r.read_exact(&mut json).map_err(Self::io_err)?;
             let def: crate::entity::EntityDef = serde_json::from_slice(&json)
-                .map_err(|e| PksError::Internal(format!("Entity 反序列化失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("Entity deserialization failed: {}", e)))?;
             crate::entity::register_entity(&self.entity_graph, &self.relation_graph, def);
         }
         Ok(())
@@ -221,7 +221,7 @@ impl DsqpExecutor {
         let table_count = u32::from_le_bytes(buf4) as usize;
         if table_count > MAX_TABLES {
             return Err(PksError::CapacityExceeded(format!(
-                "KV 表数 {} 超过上限 {}（EXEC-003 防护）",
+                "KV table count {} exceeds limit {} (EXEC-003 guard)",
                 table_count, MAX_TABLES
             )));
         }
@@ -230,19 +230,19 @@ impl DsqpExecutor {
             let name_len = u32::from_le_bytes(buf4) as usize;
             if name_len > MAX_NAME_LEN {
                 return Err(PksError::CapacityExceeded(format!(
-                    "KV 表名长度 {} 超过上限 {}（EXEC-003 防护）",
+                    "KV table name length {} exceeds limit {} (EXEC-003 guard)",
                     name_len, MAX_NAME_LEN
                 )));
             }
             let mut name_buf = vec![0u8; name_len];
             r.read_exact(&mut name_buf).map_err(Self::io_err)?;
             let table_name = String::from_utf8(name_buf)
-                .map_err(|e| PksError::Internal(format!("表名解码失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("failed to decode table name: {}", e)))?;
             r.read_exact(&mut buf4).map_err(Self::io_err)?;
             let row_count = u32::from_le_bytes(buf4) as usize;
             if row_count > MAX_ROWS_PER_TABLE {
                 return Err(PksError::CapacityExceeded(format!(
-                    "KV 行数 {} 超过上限 {}（EXEC-003 防护）",
+                    "KV row count {} exceeds limit {} (EXEC-003 guard)",
                     row_count, MAX_ROWS_PER_TABLE
                 )));
             }
@@ -253,7 +253,7 @@ impl DsqpExecutor {
                 let row_len = u32::from_le_bytes(buf4) as usize;
                 if row_len > MAX_ROW_LEN {
                     return Err(PksError::CapacityExceeded(format!(
-                        "KV 行长度 {} 超过上限 {}（EXEC-003 防护）",
+                        "KV row length {} exceeds limit {} (EXEC-003 guard)",
                         row_len, MAX_ROW_LEN
                     )));
                 }
@@ -281,6 +281,6 @@ impl DsqpExecutor {
 
     /// 统一将 IO 错误转为 PksError::Internal
     pub(super) fn io_err(e: std::io::Error) -> PksError {
-        PksError::Internal(format!("IO 错误: {}", e))
+        PksError::Internal(format!("IO error: {}", e))
     }
 }

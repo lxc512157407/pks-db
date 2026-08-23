@@ -447,7 +447,7 @@ impl DsqpExecutor {
                 #[cfg(feature = "crypto-gm")]
                 {
                     crate::storage::crypto_guard::CryptoGuard::from_env()
-                        .expect("B2: CryptoGuard 配置非法，禁止静默降级为未启用状态")
+                        .expect("B2: invalid CryptoGuard configuration; silent degradation to disabled state is forbidden")
                 }
                 #[cfg(not(feature = "crypto-gm"))]
                 {
@@ -748,7 +748,7 @@ impl DsqpExecutor {
             .clone();
         let guard = lock
             .try_write_for(txn_id, Self::TABLE_LOCK_TIMEOUT)
-            .map_err(|_| PksError::DatabaseError("表写锁等待超时（疑似死锁）".into()))?;
+            .map_err(|_| PksError::DatabaseError("timed out waiting for table write lock (possible deadlock)".into()))?;
         // 显式事务：持久持有到 commit/rollback
         if let Some(tid) = txn_id {
             self.store_write_guard(tid.to_string(), table.to_string(), guard);
@@ -781,7 +781,7 @@ impl DsqpExecutor {
         // 不生效。详见 table_lock.rs try_read_for 文档。
         let guard = lock
             .try_read_for(Self::TABLE_LOCK_TIMEOUT, txn_id)
-            .map_err(|_| PksError::DatabaseError("表读锁等待超时（疑似死锁）".into()))?;
+            .map_err(|_| PksError::DatabaseError("timed out waiting for table read lock (possible deadlock)".into()))?;
         Ok(Some(guard))
     }
 
@@ -826,7 +826,7 @@ impl DsqpExecutor {
         let mut held = self
             .held_write_tables
             .write()
-            .expect("held_write_tables 锁中毒");
+            .expect("held_write_tables lock poisoned");
         held.entry(txn_id.to_string())
             .or_default()
             .insert(table.to_string());
@@ -837,7 +837,7 @@ impl DsqpExecutor {
         let mut held = self
             .held_write_tables
             .write()
-            .expect("held_write_tables 锁中毒");
+            .expect("held_write_tables lock poisoned");
         held.remove(txn_id);
     }
 
@@ -846,7 +846,7 @@ impl DsqpExecutor {
         let held = self
             .held_write_tables
             .read()
-            .expect("held_write_tables 锁中毒");
+            .expect("held_write_tables lock poisoned");
         held.get(txn_id).cloned()
     }
 
@@ -1107,7 +1107,7 @@ impl DsqpExecutor {
                 .write()
                 .map_err(|e| {
                     PksError::TransactionError(format!(
-                        "获取事务时间表锁失败（2PC prepare）: {}",
+                        "failed to acquire transaction-timesheet lock (2PC prepare): {}",
                         e
                     ))
                 })?
@@ -1124,7 +1124,7 @@ impl DsqpExecutor {
                     let _ = self.storage.rollback_two_phase(&txn_id);
                     self.remove_batch_txn_start(&txn_id);
                     return Err(PksError::InvalidOperation(format!(
-                        "批量事务不允许包含 Begin/Commit/Rollback 操作（事务由批量隐式管理），违规 op: {}",
+                        "batch transactions must not contain Begin/Commit/Rollback operations (the transaction is managed implicitly by the batch); offending op: {}",
                         op.operation
                     )));
                 }
@@ -1133,14 +1133,14 @@ impl DsqpExecutor {
                 let resp = match self.execute(&tagged) {
                     Ok(r) => r,
                     Err(e) => {
-                        tracing::warn!(txn_id = %txn_id, error = %e, "2PC DML 执行失败，触发 rollback");
+                        tracing::warn!(txn_id = %txn_id, error = %e, "2PC DML execution failed, triggering rollback");
                         let _ = self.storage.rollback_two_phase(&txn_id);
                         self.remove_batch_txn_start(&txn_id);
                         return Err(e);
                     }
                 };
                 if resp.error.is_some() {
-                    tracing::warn!(txn_id = %txn_id, "2PC 操作返回错误状态，触发 rollback");
+                    tracing::warn!(txn_id = %txn_id, "2PC operation returned an error status, triggering rollback");
                     let _ = self.storage.rollback_two_phase(&txn_id);
                     self.remove_batch_txn_start(&txn_id);
                     return Ok(vec![resp]);
@@ -1159,7 +1159,7 @@ impl DsqpExecutor {
         self.txn_start_times()
             .write()
             .map_err(|e| {
-                PksError::TransactionError(format!("获取事务时间表锁失败（batch begin）: {}", e))
+                PksError::TransactionError(format!("failed to acquire transaction timetable lock (batch begin): {}", e))
             })?
             .insert(txn_id.clone(), std::time::Instant::now());
 
@@ -1173,7 +1173,7 @@ impl DsqpExecutor {
                 let _ = self.storage.rollback(&txn_id);
                 self.remove_batch_txn_start(&txn_id);
                 return Err(PksError::InvalidOperation(format!(
-                    "批量事务不允许包含 Begin/Commit/Rollback 操作（事务由批量隐式管理），违规 op: {}",
+                    "batch transactions must not contain Begin/Commit/Rollback operations (the transaction is managed implicitly by the batch); offending op: {}",
                     op.operation
                 )));
             }
@@ -1185,11 +1185,11 @@ impl DsqpExecutor {
             let resp = match self.execute(&tagged) {
                 Ok(r) => r,
                 Err(e) => {
-                    tracing::warn!(txn_id = %txn_id, error = %e, "批量事务因执行错误而回滚");
+                    tracing::warn!(txn_id = %txn_id, error = %e, "batch transaction rolled back due to an execution error");
                     if let Err(re) = self.storage.rollback(&txn_id) {
                         tracing::error!(
                             txn_id = %txn_id, error = %re,
-                            "F4: 批量事务回滚失败，KV 数据可能不一致（索引回滚本就有限制）"
+                            "F4: batch transaction rollback failed; KV data may be inconsistent (index rollback was already limited)"
                         );
                     }
                     self.remove_batch_txn_start(&txn_id);
@@ -1198,11 +1198,11 @@ impl DsqpExecutor {
             };
             if resp.error.is_some() {
                 // 任一失败 → 回滚整个批量，恢复 KV 数据
-                tracing::warn!(txn_id = %txn_id, "批量事务因操作返回错误状态而回滚");
+                tracing::warn!(txn_id = %txn_id, "batch transaction rolled back because an operation returned an error status");
                 if let Err(re) = self.storage.rollback(&txn_id) {
                     tracing::error!(
                         txn_id = %txn_id, error = %re,
-                        "F4: 批量事务回滚失败，KV 数据可能不一致（索引回滚本就有限制）"
+                        "F4: batch transaction rollback failed; KV data may be inconsistent (index rollback was already limited)"
                     );
                 }
                 self.remove_batch_txn_start(&txn_id);
@@ -1214,11 +1214,11 @@ impl DsqpExecutor {
         // 全部成功 → 提交。commit 本身也可能失败（存储 flush 错误），此时必须回滚 +
         // 清理，否则会泄漏事务快照与 txn_start_times 记录，且数据停留在半提交状态。
         if let Err(e) = self.storage.commit(&txn_id) {
-            tracing::error!(txn_id = %txn_id, error = %e, "F4: 批量事务 commit 失败，执行回滚");
+            tracing::error!(txn_id = %txn_id, error = %e, "F4: batch transaction commit failed, rolling back");
             if let Err(re) = self.storage.rollback(&txn_id) {
                 tracing::error!(
                     txn_id = %txn_id, error = %re,
-                    "F4: commit 失败后回滚也失败，KV 数据可能不一致"
+                    "F4: rollback also failed after commit failure; KV data may be inconsistent"
                 );
             }
             self.remove_batch_txn_start(&txn_id);
@@ -1236,7 +1236,7 @@ impl DsqpExecutor {
                 times.remove(txn_id);
             }
             Err(e) => {
-                tracing::error!(txn_id = %txn_id, error = %e, "F4: 清理批量事务开始时间失败");
+                tracing::error!(txn_id = %txn_id, error = %e, "F4: failed to clean up batch transaction start time");
             }
         }
     }

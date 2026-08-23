@@ -304,7 +304,7 @@ impl PksEngine {
         self.regions.sync()?;
         self.vlog.sync()?;
 
-        tracing::info!("compact(A-44): 空间回收完成");
+        tracing::info!("compact(A-44): space reclamation completed");
         Ok(())
     }
 

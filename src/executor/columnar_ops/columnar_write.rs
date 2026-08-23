@@ -26,7 +26,7 @@ impl DsqpExecutor {
             .data
             .get("columns")
             .and_then(|v| v.as_array())
-            .ok_or_else(|| PksError::ValidationError("data.columns 不能为空".into()))?;
+            .ok_or_else(|| PksError::ValidationError("data.columns must not be empty".into()))?;
 
         let mut columns = Vec::new();
         for col_val in columns_data {
@@ -65,7 +65,7 @@ impl DsqpExecutor {
         let mut tables = self
             .columnar_tables()
             .write()
-            .map_err(|e| PksError::Internal(format!("获取列存管理器失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to get columnar manager: {}", e)))?;
         tables.create_table(schema);
 
         // 4. 构建响应
@@ -94,16 +94,16 @@ impl DsqpExecutor {
             .data
             .get("rows")
             .and_then(|v| v.as_array())
-            .ok_or_else(|| PksError::ValidationError("data.rows 不能为空".into()))?;
+            .ok_or_else(|| PksError::ValidationError("data.rows must not be empty".into()))?;
 
         // 2. 获取列存表
         let mut tables = self
             .columnar_tables()
             .write()
-            .map_err(|e| PksError::Internal(format!("获取列存管理器失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to get columnar manager: {}", e)))?;
         let table = tables
             .get_table_mut(&req.table)
-            .ok_or_else(|| PksError::ValidationError(format!("列存表 {} 不存在", req.table)))?;
+            .ok_or_else(|| PksError::ValidationError(format!("columnar table {} not found", req.table)))?;
 
         // 3. 构建列类型映射用于校验（克隆以避免与 insert_row 的可变借用冲突）
         let col_type_map: HashMap<String, (ColumnType, bool)> = table
@@ -176,13 +176,13 @@ impl DsqpExecutor {
     ) -> Result<HashMap<String, ColumnValue>, DsqpResponse> {
         let map = row_val.as_object().ok_or_else(|| Self::columnar_row_error(
             req_table,
-            format!("行必须是 JSON 对象，实际: {}", row_val),
+            format!("row must be a JSON object, got: {}", row_val),
         ))?;
         // H3a：未知列拒绝（insert_batch 按 schema 取值，未知列会静默丢失）
         if let Some(k) = map.keys().find(|k| !col_type_map.contains_key(*k)) {
             return Err(Self::columnar_row_error(
                 req_table,
-                format!("未知列 '{}'（不在表 schema 中，将被静默丢弃——请检查列名）", k),
+                format!("unknown column '{}' (not in table schema; will be silently dropped — check column names)", k),
             ));
         }
         let mut row = HashMap::new();
@@ -195,7 +195,7 @@ impl DsqpExecutor {
                 return Err(Self::columnar_row_error(
                     req_table,
                     format!(
-                        "列 {} 的类型不匹配: 期望 {:?}, 实际 {:?}",
+                        "type mismatch for column {}: expected {:?}, got {:?}",
                         k, expected_type, cv
                     ),
                 ));
@@ -213,7 +213,7 @@ impl DsqpExecutor {
             return Err(Self::columnar_row_error(
                 req_table,
                 format!(
-                    "NOT NULL 列 '{}'（类型 {:?}）缺失，不可插入 Null",
+                    "NOT NULL column '{}' (type {:?}) is missing; cannot insert Null",
                     name, ty
                 ),
             ));

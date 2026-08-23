@@ -32,7 +32,7 @@ impl DsqpExecutor {
             .vector_normalized
             .as_ref()
             .or(req.vector.as_ref())
-            .ok_or_else(|| PksError::ValidationError("VectorSearch 需要 vector 字段".into()))?;
+            .ok_or_else(|| PksError::ValidationError("VectorSearch requires the vector field".into()))?;
 
         // §10.3.3: 向量维度上限检查
         const MAX_VECTOR_DIM: usize = 4096;
@@ -44,7 +44,7 @@ impl DsqpExecutor {
                 operation: "VectorSearch".into(),
                 table: req.table.clone(),
                 error: Some(format!(
-                    "向量维度 {} 超过上限 {}",
+                    "vector dimension {} exceeds limit {}",
                     query.len(),
                     MAX_VECTOR_DIM
                 )),
@@ -64,7 +64,7 @@ impl DsqpExecutor {
             let stores = self
                 .vector_stores()
                 .read()
-                .map_err(|e| PksError::Internal(format!("获取向量索引失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("failed to get vector index: {}", e)))?;
             match stores.get(&store_key) {
                 Some(s) => Arc::clone(s),
                 None => {
@@ -89,7 +89,7 @@ impl DsqpExecutor {
         let mut transql = self
             .transql_engine()
             .write()
-            .map_err(|e| PksError::Internal(format!("TransQL 引擎锁获取失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire TransQL engine lock: {}", e)))?;
         let query_norm = query.iter().map(|x| x * x).sum::<f32>().sqrt();
         let features = QueryFeatures {
             query_norm,
@@ -117,7 +117,7 @@ impl DsqpExecutor {
             tracing::warn!(
                 rebuilt_vectors = vectors.len(),
                 dim,
-                "A12: 漂移触发 HNSW 索引实际重建（rebuild_hnsw_from_vectors）"
+                "A12: drift triggered an actual HNSW index rebuild (rebuild_hnsw_from_vectors)"
             );
         }
 

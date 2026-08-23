@@ -39,11 +39,11 @@ impl DsqpExecutor {
         self.txn_start_times()
             .write()
             .map_err(|e| {
-                PksError::TransactionError(format!("获取事务时间表锁失败（begin）: {}", e))
+                PksError::TransactionError(format!("failed to acquire transaction timetable lock (begin): {}", e))
             })?
             .insert(txn_id.clone(), std::time::Instant::now());
 
-        tracing::info!(txn_id = %txn_id, table = %req.table, "事务已开始 (A63, L8 TTL={}s)", TXN_TTL_SECS);
+        tracing::info!(txn_id = %txn_id, table = %req.table, "transaction started (A63, L8 TTL={}s)", TXN_TTL_SECS);
 
         // 3. 构建响应
         Ok(DsqpResponse {
@@ -75,7 +75,7 @@ impl DsqpExecutor {
         // 修复前只查 data，忽略 via，导致通过 via 传 transaction_id 的调用方被误拒。
         let txn_id = req
             .transaction_id()
-            .ok_or_else(|| PksError::ValidationError("transaction_id 不能为空".into()))?;
+            .ok_or_else(|| PksError::ValidationError("transaction_id must not be empty".into()))?;
 
         // L8 修复：TTL 检查 — 僵尸事务拒绝 commit，避免长时间持有快照
         self.check_txn_ttl(txn_id)?;
@@ -110,11 +110,11 @@ impl DsqpExecutor {
         self.txn_start_times()
             .write()
             .map_err(|e| {
-                PksError::TransactionError(format!("获取事务时间表锁失败（commit）: {}", e))
+                PksError::TransactionError(format!("failed to acquire transaction timetable lock (commit): {}", e))
             })?
             .remove(txn_id);
 
-        tracing::info!(txn_id = %txn_id, table = %req.table, "事务已提交 (A63)");
+        tracing::info!(txn_id = %txn_id, table = %req.table, "transaction committed (A63)");
 
         // 3. 构建响应
         Ok(DsqpResponse {
@@ -144,7 +144,7 @@ impl DsqpExecutor {
         // Bug修复：使用 req.transaction_id() 统一入口（支持 via 和 data 两种来源）。
         let txn_id = req
             .transaction_id()
-            .ok_or_else(|| PksError::ValidationError("transaction_id 不能为空".into()))?;
+            .ok_or_else(|| PksError::ValidationError("transaction_id must not be empty".into()))?;
 
         // L8 修复：TTL 检查 — 僵尸事务拒绝 rollback（回滚旧快照可能覆盖新写入）
         self.check_txn_ttl(txn_id)?;
@@ -155,7 +155,7 @@ impl DsqpExecutor {
         tracing::info!(
             txn_id = %txn_id,
             table = %req.table,
-            "事务回滚：由存储后端按事务快照恢复数据"
+            "transaction rolled back: storage backend restores data from the transaction snapshot"
         );
 
         // 2. 调用存储后端回滚事务
@@ -170,7 +170,7 @@ impl DsqpExecutor {
         self.txn_start_times()
             .write()
             .map_err(|e| {
-                PksError::TransactionError(format!("获取事务时间表锁失败（rollback）: {}", e))
+                PksError::TransactionError(format!("failed to acquire transaction timetable lock (rollback): {}", e))
             })?
             .remove(txn_id);
 
@@ -200,7 +200,7 @@ impl DsqpExecutor {
         let elapsed = match self.txn_start_times().read() {
             Ok(times) => times.get(txn_id).map(|t| t.elapsed()),
             Err(poisoned) => {
-                tracing::error!(txn_id = %txn_id, "事务时间表读锁中毒，恢复后继续 TTL 检查");
+                tracing::error!(txn_id = %txn_id, "transaction-timesheet read lock poisoned; continuing TTL check after recovery");
                 poisoned.into_inner().get(txn_id).map(|t| t.elapsed())
             }
         };
@@ -208,7 +208,7 @@ impl DsqpExecutor {
             && elapsed.as_secs() > TXN_TTL_SECS
         {
             return Err(PksError::InvalidOperation(format!(
-                "事务 {} 已超时（{}s > TTL {}s），拒绝提交/回滚；请重新开启事务",
+                "transaction {} timed out ({}s > TTL {}s); commit/rollback refused; please reopen the transaction",
                 txn_id,
                 elapsed.as_secs(),
                 TXN_TTL_SECS
@@ -406,7 +406,7 @@ impl DsqpExecutor {
         let _index_write_guard = self
             .index_rebuild_lock
             .write()
-            .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire index-rebuild write lock: {}", e)))?;
         for (key, pw) in writes.iter() {
             self.rebuild_index_for_write(table, *key, pw)?;
         }

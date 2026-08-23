@@ -60,7 +60,7 @@ impl FewShotAdapter {
             outer_lr = adapter.outer_lr,
             meta_train_steps = adapter.meta_train_steps,
             inner_lr = adapter.inner_lr,
-            "FewShot: 初始化 MAML 适配器"
+            "FewShot: initializing MAML adapter"
         );
         adapter
     }
@@ -115,7 +115,7 @@ impl FewShotAdapter {
             tracing::debug!(
                 workload_label = %descriptor.label,
                 feature_dim = descriptor.features.len(),
-                "FewShot: 适应新工作负载"
+                "FewShot: adapting to new workload"
             );
         }
 

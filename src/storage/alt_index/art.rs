@@ -51,7 +51,7 @@ impl ArtNode {
                         tracing::warn!(
                             ?key,
                             existing_key = ?leaf_key,
-                            "ART insert: 两个不同 key 在 max depth=8 命中同一 Leaf，丢弃插入"
+                            "ART insert: two different keys hit the same Leaf at max depth=8, insert dropped"
                         );
                     }
                 }
@@ -61,7 +61,7 @@ impl ArtNode {
                 ArtNode::Inner { .. } => {
                     tracing::warn!(
                         ?key,
-                        "ART insert: 在 max depth=8 命中 Inner 节点（理论不可达），丢弃插入"
+                        "ART insert: hit an Inner node at max depth=8 (theoretically unreachable), insert dropped"
                     );
                 }
             }

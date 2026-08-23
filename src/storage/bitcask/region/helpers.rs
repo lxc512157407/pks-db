@@ -112,7 +112,7 @@ pub(crate) fn parse_value_to_json(
             tracing::warn!(
                 value_len = value.len(),
                 first_byte = value.first().copied(),
-                "parse_value_to_json: 所有格式解码失败，该行将从 ZoneMap 排除（范围查询可能漏行）"
+                "parse_value_to_json: all format decoding failed; the row is excluded from ZoneMap (range queries may miss rows)"
             );
         }
         result

@@ -59,14 +59,14 @@ impl IvfPqIndex {
 pub(crate) fn kmeans_validate_config(dim: usize, m: usize, data_len: usize, nlist: usize) -> bool {
     // BugHunt-10 FIX: nlist=0 导致 kmeans_assign_clusters 中 clusters[0] panic
     if nlist == 0 {
-        tracing::warn!(nlist, "IVF-PQ train: nlist=0，跳过训练");
+        tracing::warn!(nlist, "IVF-PQ train: nlist=0, skipping training");
         return false;
     }
     if !dim.is_multiple_of(m) {
         tracing::warn!(
             dim,
             m,
-            "IVF-PQ train: dim {} 必须能被 m {} 整除，跳过训练",
+            "IVF-PQ train: dim {} must be divisible by m {}, skipping training",
             dim,
             m
         );
@@ -76,7 +76,7 @@ pub(crate) fn kmeans_validate_config(dim: usize, m: usize, data_len: usize, nlis
         tracing::warn!(
             data_len,
             nlist,
-            "IVF-PQ train: 训练数据量 {} 不足，至少需要 {} 条，跳过训练",
+            "IVF-PQ train: training data {} insufficient, at least {} required, skipping training",
             data_len,
             nlist
         );

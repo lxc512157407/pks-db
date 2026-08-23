@@ -1,11 +1,13 @@
-//! CompactValue 和 Row 的 trait 实现与辅助方法（拆分自 types.rs）
+//! CompactValue 和 Row 的 trait 实现与辅助方法（Plan34：随 value.rs 自
+//! src/storage/pks_backend/compact_value_impl.rs 迁入；类型与其 trait impl
+//! 必须同 crate（orphan 规则））
 
 use serde_json::Value;
 use smallvec::SmallVec;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::types::{CompactValue, Row, SmallStr};
+use crate::value::{CompactValue, Row, SmallStr};
 
 // ---------------------------------------------------------------------------
 // CompactValue trait implementations
@@ -193,5 +195,5 @@ impl Row {
 }
 
 #[cfg(test)]
-#[path = "compact_value_impl_tests.rs"]
+#[path = "value_impl_tests.rs"]
 mod tests;

@@ -155,7 +155,7 @@ impl SelfDesigningIndex {
             index_type = ?best,
             avg_error = best_avg_error,
             memory_bytes = best_memory_bytes,
-            "Self-Designing 自动选择最优索引"
+            "Self-Designing auto-selects the optimal index"
         );
 
         self.selected = best;

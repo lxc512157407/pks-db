@@ -946,8 +946,8 @@ fn registry_error_lockpoisoned_display_is_user_friendly() {
 
     // Assert — Display 说明锁中毒且不含源码路径
     assert!(
-        display.contains("锁中毒"),
-        "Display 应说明锁中毒，实际: {display}"
+        display.contains("lock poisoned"),
+        "Display should mention lock poisoning, actual: {display}"
     );
     assert!(
         !display.contains("src\\") && !display.contains("src/"),

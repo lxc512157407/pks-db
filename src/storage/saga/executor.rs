@@ -137,7 +137,7 @@ impl SagaExecutor {
             const MAX_ENTRY_SIZE: usize = 256 * 1024 * 1024;
             if len > MAX_ENTRY_SIZE {
                 return Err(PksError::StorageError(format!(
-                    "日志记录长度 {len} 超出上限 {MAX_ENTRY_SIZE}，文件可能已损坏",
+                    "journal record length {len} exceeds limit {MAX_ENTRY_SIZE}; file may be corrupted",
                 )));
             }
 

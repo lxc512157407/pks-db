@@ -303,7 +303,7 @@ impl NodeRpcClient for InMemoryRpc {
         let backend = self
             .backends
             .get(&target)
-            .ok_or_else(|| PksError::Internal(format!("未知节点: {}", target)))?;
+            .ok_or_else(|| PksError::Internal(format!("unknown node: {}", target)))?;
         backend.insert_binary(table, key, values)
     }
 
@@ -317,7 +317,7 @@ impl NodeRpcClient for InMemoryRpc {
         let backend = self
             .backends
             .get(&target)
-            .ok_or_else(|| PksError::Internal(format!("未知节点: {}", target)))?;
+            .ok_or_else(|| PksError::Internal(format!("unknown node: {}", target)))?;
         backend.update_binary(table, key, values)
     }
 
@@ -325,7 +325,7 @@ impl NodeRpcClient for InMemoryRpc {
         let backend = self
             .backends
             .get(&target)
-            .ok_or_else(|| PksError::Internal(format!("未知节点: {}", target)))?;
+            .ok_or_else(|| PksError::Internal(format!("unknown node: {}", target)))?;
         backend.get(table, key)
     }
 
@@ -338,7 +338,7 @@ impl NodeRpcClient for InMemoryRpc {
         let backend = self
             .backends
             .get(&target)
-            .ok_or_else(|| PksError::Internal(format!("未知节点: {}", target)))?;
+            .ok_or_else(|| PksError::Internal(format!("unknown node: {}", target)))?;
         if filters.is_empty() {
             backend.scan(table)
         } else {
@@ -350,7 +350,7 @@ impl NodeRpcClient for InMemoryRpc {
         let backend = self
             .backends
             .get(&target)
-            .ok_or_else(|| PksError::Internal(format!("未知节点: {}", target)))?;
+            .ok_or_else(|| PksError::Internal(format!("unknown node: {}", target)))?;
         backend.delete_binary(table, key)
     }
 
@@ -363,7 +363,7 @@ impl NodeRpcClient for InMemoryRpc {
         let backend = self
             .backends
             .get(&target)
-            .ok_or_else(|| PksError::Internal(format!("未知节点: {}", target)))?;
+            .ok_or_else(|| PksError::Internal(format!("unknown node: {}", target)))?;
         // 模拟 prepare：begin + 执行所有操作（成功=可提交，失败=不可提交）
         backend.begin(txn_id)?;
         for (table, key, values) in ops {
@@ -390,7 +390,7 @@ impl NodeRpcClient for InMemoryRpc {
         let backend = self
             .backends
             .get(&target)
-            .ok_or_else(|| PksError::Internal(format!("未知节点: {}", target)))?;
+            .ok_or_else(|| PksError::Internal(format!("unknown node: {}", target)))?;
         backend.commit(txn_id)
     }
 
@@ -398,7 +398,7 @@ impl NodeRpcClient for InMemoryRpc {
         let backend = self
             .backends
             .get(&target)
-            .ok_or_else(|| PksError::Internal(format!("未知节点: {}", target)))?;
+            .ok_or_else(|| PksError::Internal(format!("unknown node: {}", target)))?;
         backend.rollback(txn_id)
     }
 }

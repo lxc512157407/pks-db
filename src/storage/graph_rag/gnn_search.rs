@@ -45,12 +45,12 @@ pub(crate) fn build_gnn_from_kg(
     // 同步实体节点（用已有 embedding 或零向量占位）
     // B91: 空嵌入边界处理 — embeddings 为空时跳过而非创建无效 1 维零向量
     if embeddings.is_empty() {
-        tracing::warn!("B91: build_gnn_from_kg 接收到空嵌入映射，所有节点将使用零向量占位");
+        tracing::warn!("B91: build_gnn_from_kg received an empty embedding map; all nodes will use zero-vector placeholders");
     }
     let dim = embeddings.values().next().map(|v| v.len()).unwrap_or(0);
     // B91: dim==0 时无有效嵌入维度，跳过节点添加避免创建无效图结构
     if dim == 0 {
-        tracing::warn!("B91: 嵌入维度为 0，跳过 GNN 节点初始化（返回空检索器）");
+        tracing::warn!("B91: embedding dimension is 0, skipping GNN node init (returning an empty retriever)");
         return retriever;
     }
     for entity in entities {

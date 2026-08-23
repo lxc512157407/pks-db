@@ -20,7 +20,7 @@ impl VectorStore {
         if self.turbo_quantizer.is_none() {
             let tq = super::super::turbo_quant::TurboQuantizer::new(self.dim());
             let ratio = tq.compression_ratio();
-            tracing::info!(compression_ratio = ratio, "TurboQuant 量化已启用");
+            tracing::info!(compression_ratio = ratio, "TurboQuant quantization enabled");
             self.turbo_quantizer = Some(tq);
             let num_partitions = 4;
             let gpu_batch_size = 256;
@@ -99,7 +99,7 @@ impl VectorStore {
                 tracing::warn!(
                     real_samples = self.recent_query_features.len(),
                     required_min = MIN_REAL_SAMPLES_FOR_BLOOM_TRAIN,
-                    "M40: 真实查询特征不足，跳过 bloom oracle 训练，等待样本累积后再触发"
+                    "M40: insufficient real query features, skipping bloom oracle training until more samples accumulate"
                 );
                 return;
             }
@@ -124,7 +124,7 @@ impl VectorStore {
             tracing::info!(
                 real_features = self.recent_query_features.len(),
                 generated_negatives = negs.len(),
-                "A24/M40: 使用真实查询特征生成负样本（已过最低样本数门禁）"
+                "A24/M40: negative samples generated from real query features (minimum-sample gate passed)"
             );
             bf.train_oracles(&negs);
         }
@@ -170,7 +170,7 @@ impl VectorStore {
         if let Some(ref mut wm) = self.watermark {
             wm.embed(&mut self.router.hnsw, data)
         } else {
-            Err("水印功能未启用，请先调用 enable_watermark()".into())
+            Err("watermark feature not enabled; call enable_watermark() first".into())
         }
     }
 

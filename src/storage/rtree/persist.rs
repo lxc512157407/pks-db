@@ -71,7 +71,7 @@ impl RTreeIndex {
         };
 
         let payload =
-            postcard::to_allocvec(&snapshot).map_err(|e| format!("序列化失败: {e}"))?;
+            postcard::to_allocvec(&snapshot).map_err(|e| format!("serialization failed: {e}"))?;
 
         // 写入文件：magic + version + payload
         let mut file_content = Vec::with_capacity(MAGIC.len() + 1 + payload.len());
@@ -80,7 +80,7 @@ impl RTreeIndex {
         file_content.extend_from_slice(&payload);
 
         std::fs::write(path, &file_content)
-            .map_err(|e| format!("写入文件失败 {:?}: {e}", path))?;
+            .map_err(|e| format!("failed to write file {:?}: {e}", path))?;
         Ok(())
     }
 
@@ -92,26 +92,26 @@ impl RTreeIndex {
     /// 3. 重建 nodes Vec（恢复 None 空位到 free_list）
     pub fn load_from_path(path: &Path) -> Result<Self, String> {
         let file_content =
-            std::fs::read(path).map_err(|e| format!("读取文件失败 {:?}: {e}", path))?;
+            std::fs::read(path).map_err(|e| format!("failed to read file {:?}: {e}", path))?;
 
         // 校验最小长度
         if file_content.len() < MAGIC.len() + 1 {
             return Err(format!(
-                "文件过短（{} 字节），不是有效的 .pksr 文件",
+                "file too short ({} bytes); not a valid .pksr file",
                 file_content.len()
             ));
         }
 
         // 校验 magic
         if &file_content[..MAGIC.len()] != MAGIC {
-            return Err("magic 不匹配，不是有效的 .pksr 文件".into());
+            return Err("magic mismatch; not a valid .pksr file".into());
         }
 
         // 校验版本
         let version = file_content[MAGIC.len()];
         if version != FORMAT_VERSION {
             return Err(format!(
-                "不支持的 .pksr 版本: {}（当前支持 {}）",
+                "unsupported .pksr version: {} (currently supported: {})",
                 version, FORMAT_VERSION
             ));
         }
@@ -119,7 +119,7 @@ impl RTreeIndex {
         // 反序列化 payload
         let payload = &file_content[MAGIC.len() + 1..];
         let snapshot: RTreeSnapshot =
-            postcard::from_bytes(payload).map_err(|e| format!("反序列化失败: {e}"))?;
+            postcard::from_bytes(payload).map_err(|e| format!("deserialization failed: {e}"))?;
 
         // 重建 RTreeIndex
         let max_id = snapshot.nodes.iter().map(|(id, _)| *id).max().unwrap_or(0);

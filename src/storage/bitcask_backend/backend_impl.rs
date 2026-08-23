@@ -15,7 +15,7 @@ impl StorageBackend for BitcaskBackend {
     fn open(&self, _path: &Path) -> PksResult<()> {
         // BitcaskBackend 不走 trait open() 路径，应使用 open_path() 或 open_memory()
         Err(PksError::InvalidOperation(
-            "BitcaskBackend::open() 不可用，请使用 BitcaskBackend::open_path() 或 open_memory()"
+            "BitcaskBackend::open() is unavailable; use BitcaskBackend::open_path() or open_memory()"
                 .into(),
         ))
     }
@@ -29,7 +29,7 @@ impl StorageBackend for BitcaskBackend {
         let eg = self.entity_graph.write();
         if eg.contains_key(&entity.table_name) {
             return Err(crate::error::PksError::ValidationError(format!(
-                "表 {} 已存在，create_table 拒绝覆盖（如需重建请先 drop_table）",
+                "table {} already exists; create_table refuses to overwrite (drop_table first to rebuild)",
                 entity.table_name
             )));
         }
@@ -69,7 +69,7 @@ impl StorageBackend for BitcaskBackend {
                         tracing::warn!(
                             table = %table,
                             error = %e,
-                            "F2: drop_table 删除单个 key 失败，继续清理其余 key"
+                            "F2: drop_table failed to delete one key, continuing to clean the rest"
                         );
                     }
                 }
@@ -78,7 +78,7 @@ impl StorageBackend for BitcaskBackend {
                 tracing::warn!(
                     table = %table,
                     error = %e,
-                    "F2: drop_table 取 namespace 失败（namespace 未注册？），跳过物理删除"
+                    "F2: drop_table failed to resolve namespace (unregistered?), skipping physical deletion"
                 );
             }
         }

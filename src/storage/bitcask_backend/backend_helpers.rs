@@ -20,11 +20,11 @@ impl BitcaskBackend {
         let mut txns = self
             .transactions
             .write()
-            .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
+            .map_err(|_| PksError::DatabaseError("failed to acquire transaction lock".into()))?;
 
         if txns.contains_key(txn_id) {
             return Err(PksError::TransactionError(format!(
-                "事务 {} 已存在",
+                "transaction {} already exists",
                 txn_id
             )));
         }
@@ -76,15 +76,15 @@ impl BitcaskBackend {
         let mut txns = self
             .transactions
             .write()
-            .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
+            .map_err(|_| PksError::DatabaseError("failed to acquire transaction lock".into()))?;
 
         let txn = txns
             .get(txn_id)
-            .ok_or_else(|| PksError::TransactionError(format!("事务 {} 不存在", txn_id)))?;
+            .ok_or_else(|| PksError::TransactionError(format!("transaction {} not found", txn_id)))?;
 
         if txn.status != TransactionStatus::Active {
             return Err(PksError::TransactionError(format!(
-                "事务 {} 状态无效",
+                "transaction {} has invalid state",
                 txn_id
             )));
         }
@@ -98,7 +98,7 @@ impl BitcaskBackend {
             // BATCH14-🔴-1: 锁中毒必须传播，否则 txn 从 txns 移除但 WAL 未标记 committed，
             // 重启后 recover_pending_txns 会 undo 已 flush 的数据。
             return Err(PksError::DatabaseError(
-                "txn_journal 锁中毒，无法标记事务为 Committed".into(),
+                "txn_journal lock poisoned; cannot mark the transaction as Committed".into(),
             ));
         };
 
@@ -112,7 +112,7 @@ impl BitcaskBackend {
             && let Ok(mut journal) = self.txn_journal.lock()
             && let Err(rollback_err) = journal.mark_rolled_back(txn_id)
         {
-            tracing::warn!(error = %rollback_err, "🟠-18.38 flush 失败后 mark_rolled_back 也失败");
+            tracing::warn!(error = %rollback_err, "🟠-18.38 mark_rolled_back also failed after flush failure");
         }
         mark_committed_result.map_err(PksError::Io)?;
         flush_result?;
@@ -130,15 +130,15 @@ impl BitcaskBackend {
             let txns = self
                 .transactions
                 .read()
-                .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
+                .map_err(|_| PksError::DatabaseError("failed to acquire transaction lock".into()))?;
 
             let txn = txns
                 .get(txn_id)
-                .ok_or_else(|| PksError::TransactionError(format!("事务 {} 不存在", txn_id)))?;
+                .ok_or_else(|| PksError::TransactionError(format!("transaction {} not found", txn_id)))?;
 
             if txn.status != TransactionStatus::Active {
                 return Err(PksError::TransactionError(format!(
-                    "事务 {} 状态无效",
+                    "transaction {} has invalid state",
                     txn_id
                 )));
             }
@@ -198,7 +198,7 @@ impl BitcaskBackend {
 
         self.transactions
             .write()
-            .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?
+            .map_err(|_| PksError::DatabaseError("failed to acquire transaction lock".into()))?
             .remove(txn_id);
 
         // Phase 4：数据已还原且事务已移除 → 持久化 RolledBack 终态并 GC 清理 undo。

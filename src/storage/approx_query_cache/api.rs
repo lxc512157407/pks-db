@@ -75,7 +75,7 @@ impl ApproxQueryCache {
         let binary = match encode_rows_binary(&data) {
             Ok(binary) => binary,
             Err(reason) => {
-                tracing::warn!(table = %table, reason = %reason, "approx query cache 跳过写入");
+                tracing::warn!(table = %table, reason = %reason, "approx query cache skipped writing");
                 return;
             }
         };

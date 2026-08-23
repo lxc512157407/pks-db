@@ -164,7 +164,7 @@ impl RLTuningAgent {
             }
         }
         self.total_pulls /= 2;
-        tracing::info!("A12: RL agent 探索率已提升（pulls 减半）");
+        tracing::info!("A12: RL agent exploration rate increased (pulls halved)");
     }
 
     /// 获取当前每种意图的最优参数

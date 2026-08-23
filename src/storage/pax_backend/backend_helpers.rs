@@ -119,7 +119,7 @@ impl PaxBackend {
     pub(super) fn do_scan(&self, table: &str) -> PksResult<Vec<Row>> {
         self.promote_warm_blocks(table);
         let Some(table_arc) = self.tables.get(table) else {
-            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+            return Err(PksError::StorageError(format!("table {} not found", table)));
         };
         let t = table_arc.lock();
         Ok(t.scan_all())
@@ -129,7 +129,7 @@ impl PaxBackend {
     pub(super) fn do_scan_projected(&self, table: &str, fields: &[String]) -> PksResult<Vec<Row>> {
         self.promote_warm_blocks(table);
         let Some(table_arc) = self.tables.get(table) else {
-            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+            return Err(PksError::StorageError(format!("table {} not found", table)));
         };
         let t = table_arc.lock();
         Ok(t.scan_projected(fields))
@@ -143,7 +143,7 @@ impl PaxBackend {
     ) -> PksResult<Vec<Row>> {
         self.promote_warm_blocks(table);
         let Some(table_arc) = self.tables.get(table) else {
-            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+            return Err(PksError::StorageError(format!("table {} not found", table)));
         };
         let t = table_arc.lock();
         if let Some(gpu_rows) = self.gpu_scan_filtered(&t, filters) {
@@ -161,7 +161,7 @@ impl PaxBackend {
     ) -> PksResult<Vec<Row>> {
         self.promote_warm_blocks(table);
         let Some(table_arc) = self.tables.get(table) else {
-            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+            return Err(PksError::StorageError(format!("table {} not found", table)));
         };
         let t = table_arc.lock();
         // GPU 路径暂不支持投影组合，退化为全列过滤
@@ -174,7 +174,7 @@ impl PaxBackend {
     /// 原始二进制扫描
     pub(super) fn do_scan_raw(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
         let Some(table_arc) = self.tables.get(table) else {
-            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+            return Err(PksError::StorageError(format!("table {} not found", table)));
         };
         let t = table_arc.lock();
         let rows = t.scan_all();
@@ -195,7 +195,7 @@ impl PaxBackend {
     pub(super) fn do_scan_range(&self, table: &str, start: i64, end: i64) -> PksResult<Vec<Row>> {
         self.promote_warm_blocks(table);
         let Some(table_arc) = self.tables.get(table) else {
-            return Err(PksError::StorageError(format!("表 {} 不存在", table)));
+            return Err(PksError::StorageError(format!("table {} not found", table)));
         };
         let t = table_arc.lock();
         let matched_keys: Vec<i64> = t.key_index.collect_keys(|k| k >= start && k <= end);
@@ -453,10 +453,56 @@ impl PaxBackend {
             return;
         };
         // clone field_names/field_types 避免 borrow 冲突（register_block 需要 &mut t）
-        let (field_names, field_types) = {
+        // plan33 W1：顺带取聚类键与列物理类型（同一次锁内，排序用）
+        let (field_names, field_types, cluster_by) = {
             let t = table_arc.lock();
-            (t.field_names.clone(), t.field_types.clone())
+            (
+                t.field_names.clone(),
+                t.field_types.clone(),
+                t.cluster_by.clone(),
+            )
         };
+
+        // ── plan33 W1 旋转聚类：无锁窗口内索引化排序（schema lock 已 drop）──
+        // 键列定位 + 物理类型镜像（与块构建 compute_col_kinds 同源）。
+        // 排序返回 None（窗口太小/键前有 Str 列/null 过多/无键）= 原路径，
+        // 排序失败 ≠ 错误。
+        let (v3_sorted, v2_sorted) = if let Some(key) = &cluster_by {
+            let key_kind = field_names
+                .iter()
+                .position(|n| n == key)
+                .filter(|&i| i < field_types.len())
+                .map(|i| super::pax_table_write::ColKind::from_field_type(&field_types[i]));
+            match key_kind {
+                Some(kind) if kind != super::pax_table_write::ColKind::Str => {
+                    let key_field_idx = field_names.iter().position(|n| n == key).unwrap();
+                    let col_kinds =
+                        super::PaxTable::compute_col_kinds(field_names.len(), &field_types);
+                    (
+                        super::rotation_cluster::sort_rows_by_cluster_key(
+                            v3_rows,
+                            key_field_idx,
+                            &col_kinds,
+                            false,
+                            adaptive_bs,
+                        ),
+                        super::rotation_cluster::sort_rows_by_cluster_key(
+                            v2_rows,
+                            key_field_idx,
+                            &col_kinds,
+                            true,
+                            adaptive_bs,
+                        ),
+                    )
+                }
+                _ => (None, None),
+            }
+        } else {
+            (None, None)
+        };
+        // 排序结果借用原 slice 生命周期；未排序/降级时回退原引用
+        let v3_rows: &[(i64, &[u8])] = v3_sorted.as_deref().unwrap_or(v3_rows);
+        let v2_rows: &[(i64, &[u8])] = v2_sorted.as_deref().unwrap_or(v2_rows);
 
         // P2: V3 无 tag 直解路径
         if !v3_rows.is_empty() {
@@ -484,6 +530,58 @@ impl PaxBackend {
             for block in blocks {
                 t.register_block(block);
             }
+        }
+    }
+
+    /// plan33 W2：设聚类键并全表重排（v1 唯一设键通道）。
+    ///
+    /// - `cluster_by = Some(col)`：验证列存在且类型受支持（数值/日期族，
+    ///   `rotation_cluster::cluster_key_supported`）→ 设键 → 强制旋转热区
+    ///   → 持表锁重排（列级，删除行顺带压实）。
+    /// - `cluster_by = None`：清除键声明（不重排——清键后块序无所谓）。
+    ///
+    /// 语义注：重排等同一次全表压实（deleted 行物理清除）——与
+    /// scan 侧 deleted 过滤语义一致，查询结果不变，仅 count(*) 的
+    /// "含删计数"口径（若消费方依赖）会变。返回重排后存活行数。
+    pub fn recluster_table(&self, table: &str, cluster_by: Option<&str>) -> PksResult<usize> {
+        if let Some(key) = cluster_by {
+            // 键验证：列存在 + 类型受支持（Str/Bool/Decimal v1 拒绝）
+            let entity = self
+                .entity_graph_arc()
+                .get(table)
+                .map(|e| e.clone())
+                .ok_or_else(|| PksError::TableNotFound(table.to_string()))?;
+            let fd = entity
+                .fields
+                .iter()
+                .find(|f| f.name == key)
+                .ok_or_else(|| {
+                    PksError::ValidationError(format!(
+                        "cluster key column '{}' not found on table '{}'",
+                        key, table
+                    ))
+                })?;
+            if !super::rotation_cluster::cluster_key_supported(&fd.field_type) {
+                return Err(PksError::ValidationError(format!(
+                    "cluster key '{}' type {:?} not supported (v1: numeric/date family)",
+                    key, fd.field_type
+                )));
+            }
+        }
+
+        // 强制旋转热区（重排要求全量行在 blocks/buffer，bitcask 里的行
+        // 旋转后并入）——与 save 同款 force 语义
+        self.rotate_hot_to_cold_force(table)?;
+
+        let Some(table_arc) = self.tables.get(table) else {
+            return Err(PksError::TableNotFound(table.to_string()));
+        };
+        let mut t = table_arc.lock();
+        t.cluster_by = cluster_by.map(|s| s.to_string());
+        if cluster_by.is_some() {
+            Ok(t.recluster_sorted())
+        } else {
+            Ok(t.total_rows)
         }
     }
 
@@ -520,10 +618,10 @@ impl PaxBackend {
             .collect();
         let key_count = delete_keys.len();
         if key_count == 0 {
-            tracing::debug!("表 {table_name} 所有 key 有活跃 reader，跳过本次 rotate");
+            tracing::debug!("table {table_name}: all keys have active readers, skipping this rotate");
             return;
         }
-        tracing::debug!("异步 delete: 表 {table_name} 待清理 {key_count} keys");
+        tracing::debug!("async delete: table {table_name} has {key_count} keys to clean");
 
         // 清理已旋转 key 的热区元数据
         // TOCTOU 安全：try_remove_if_no_readers 在同一个 write lock 内检查 ref_count + 删除，
@@ -552,7 +650,7 @@ impl PaxBackend {
                 }
             }));
             if result.is_err() {
-                tracing::error!("异步 delete 任务 panic，表 {table_name} 可能残留未清理的 keys");
+                tracing::error!("async delete task panicked; table {table_name} may have uncleaned keys left");
             }
         });
     }
@@ -563,7 +661,7 @@ impl PaxBackend {
         if !safe {
             tracing::debug!(
                 table = %table_name, key = k,
-                "rotate 跳过有活跃 reader 的 key（ref+TTL 保护）"
+                "rotate skipped keys with active readers (ref+TTL protection)"
             );
         }
         safe

@@ -100,7 +100,7 @@ impl WorkloadTuner {
             avg_k = profile.avg_k,
             read_ratio = profile.read_ratio,
             qps = profile.qps,
-            "λ-Tune: 工作负载画像"
+            "λ-Tune: workload profiling"
         );
 
         // 先查历史，找最相似的工作负载
@@ -116,7 +116,7 @@ impl WorkloadTuner {
         let algorithm = self.recommend_algorithm(profile);
 
         let reason = format!(
-            "基于工作负载画像自动推荐: dim={}, k={}, filter={:.0}%, qps={:.0}, vectors={}, algo={}",
+            "auto-recommendation from workload profile: dim={}, k={}, filter={:.0}%, qps={:.0}, vectors={}, algo={}",
             profile.avg_dim,
             profile.avg_k,
             profile.filter_ratio * 100.0,
@@ -257,7 +257,7 @@ impl WorkloadTuner {
             batch_size: rec.batch_size,
             cache_size_mb: rec.cache_size_mb,
             algorithm: rec.algorithm.clone(),
-            reason: format!("基于相似工作负载历史推荐（效果得分 {:.2}）", score),
+            reason: format!("recommended from similar workload history (score {:.2})", score),
         })
     }
 

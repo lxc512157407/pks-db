@@ -307,7 +307,7 @@ fn recover_oversized_entry_returns_error() {
     assert!(result.is_err());
     let err = result.unwrap_err().to_string();
     assert!(
-        err.contains("超出上限") || err.contains("损坏"),
+        err.contains("exceeds limit") || err.contains("corrupted"),
         "错误信息应提及超限/损坏,实际: {err}"
     );
 }

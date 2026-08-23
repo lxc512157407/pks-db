@@ -43,7 +43,7 @@ impl BitcaskBackend {
             let txns = self
                 .transactions
                 .read()
-                .map_err(|_| PksError::DatabaseError("事务读锁获取失败".into()))?;
+                .map_err(|_| PksError::DatabaseError("failed to acquire transaction read lock".into()))?;
             let Some(txn) = txns.get(target_id) else {
                 return Ok(());
             };
@@ -59,7 +59,7 @@ impl BitcaskBackend {
         let mut txns = self
             .transactions
             .write()
-            .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
+            .map_err(|_| PksError::DatabaseError("failed to acquire transaction lock".into()))?;
 
         // Phase 4：同时把旧值镜像到持久化撤销日志，使崩溃后可还原（与内存 snapshot
         // 同步，保持单一真相源：内存 snapshot 用于运行期 rollback，journal 用于崩溃恢复）。
@@ -106,7 +106,7 @@ impl BitcaskBackend {
             let txns = self
                 .transactions
                 .read()
-                .map_err(|_| PksError::DatabaseError("事务读锁获取失败".into()))?;
+                .map_err(|_| PksError::DatabaseError("failed to acquire transaction read lock".into()))?;
             let Some(txn) = txns.get(target_id) else {
                 return Ok(());
             };
@@ -121,7 +121,7 @@ impl BitcaskBackend {
         let mut txns = self
             .transactions
             .write()
-            .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
+            .map_err(|_| PksError::DatabaseError("failed to acquire transaction lock".into()))?;
 
         // Phase 4：镜像 insert undo 到持久化日志（old_bytes 为空，崩溃恢复时 engine.remove）
         // append_undo 立即 persist，落盘先于 engine.insert（调用方在 insert 前调用本方法）。

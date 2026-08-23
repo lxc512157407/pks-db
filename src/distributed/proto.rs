@@ -63,7 +63,7 @@ impl TryFrom<WalEntryProto> for WalEntry {
 
     fn try_from(p: WalEntryProto) -> Result<Self, Self::Error> {
         let op_type = u32_to_wal_op_type(p.op_type)
-            .ok_or_else(|| format!("未知 WalOpType: {}", p.op_type))?;
+            .ok_or_else(|| format!("unknown WalOpType: {}", p.op_type))?;
         Ok(Self {
             lsn: WalLsn(p.lsn),
             txn_id: TxnId(p.txn_id),

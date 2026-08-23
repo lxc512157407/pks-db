@@ -71,7 +71,7 @@ impl HybridSearchOptimizer {
             tracing::debug!(
                 cached_sample_count = stats.sample_count,
                 cached_selectivity = stats.selectivity,
-                "使用缓存的选择性统计"
+                "using cached selectivity statistics"
             );
             stats.selectivity
         } else {

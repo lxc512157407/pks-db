@@ -33,7 +33,7 @@ impl Encryptor for PassthroughEncryptor {
 
 /// XorEncryptor 仅做字节级异或，不提供任何密码学安全性。
 /// 保留仅为向后兼容和测试，生产环境请使用 Sm4CbcEncryptor。
-#[deprecated(note = "XorEncryptor 不提供安全性，请使用 Sm4CbcEncryptor")]
+#[deprecated(note = "XorEncryptor provides no security; use Sm4CbcEncryptor")]
 pub struct XorEncryptor {
     key: Vec<u8>,
 }
@@ -44,7 +44,7 @@ impl XorEncryptor {
     pub fn new(key: Vec<u8>) -> PksResult<Self> {
         if key.is_empty() {
             return Err(crate::error::PksError::ValidationError(
-                "XorEncryptor key 不能为空".to_string(),
+                "XorEncryptor key must not be empty".to_string(),
             ));
         }
         Ok(Self { key })
@@ -80,7 +80,7 @@ impl Sm4CbcEncryptor {
     pub fn new(key: &[u8], iv: &[u8; 16]) -> PksResult<Self> {
         if key.len() != 16 {
             return Err(crate::error::PksError::StorageError(
-                "SM4 密钥必须为 16 字节".to_string(),
+                "SM4 key must be 16 bytes".to_string(),
             ));
         }
         let mut key_arr = [0u8; 16];
@@ -110,14 +110,14 @@ impl Encryptor for Sm4CbcEncryptor {
         // A-71：密文前 16 字节为随机 IV，其余为实际密文。
         if ciphertext.len() < 16 {
             return Err(crate::error::PksError::StorageError(
-                "SM4 解密失败：密文长度不足 16 字节（缺少 IV 前缀）".to_string(),
+                "SM4 decryption failed: ciphertext shorter than 16 bytes (missing IV prefix)".to_string(),
             ));
         }
         let mut iv = [0u8; 16];
         iv.copy_from_slice(&ciphertext[..16]);
         self.cipher
             .decrypt_cbc(&iv, &ciphertext[16..])
-            .ok_or_else(|| crate::error::PksError::StorageError("SM4 解密失败".to_string()))
+            .ok_or_else(|| crate::error::PksError::StorageError("SM4 decryption failed".to_string()))
     }
 }
 

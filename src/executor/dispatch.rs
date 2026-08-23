@@ -292,7 +292,7 @@ impl DsqpExecutor {
                 }
                 crate::protocol::IdempotencyHit::Pending => {
                     return Err(crate::error::PksError::ValidationError(format!(
-                        "idempotency_key '{}' 的请求正在处理中，请稍后重试",
+                        "request with idempotency_key '{}' is in progress; retry later",
                         key
                     )));
                 }
@@ -349,7 +349,7 @@ impl DsqpExecutor {
                 req.distinct,
             ) {
                 let rows = approx_query_cache::decode_rows_binary(&binary);
-                tracing::debug!(table = %req.table, rows = rows.len(), "近似查询缓存命中");
+                tracing::debug!(table = %req.table, rows = rows.len(), "approximate-query cache hit");
                 // 自适应缓存追踪：近似缓存命中
                 self.query_tracker.lock().track(
                     &req.table,
@@ -395,10 +395,19 @@ impl DsqpExecutor {
                 | DsqpOperation::GraphQueryEdge
                 | DsqpOperation::GraphQueryDegree
                 | DsqpOperation::GraphTopNodes    // Phase 5 FIX: 遗漏导致 graph_top_nodes 对动态图表失败
-                | DsqpOperation::GraphMatch    // v3.9: GraphStore 原生查询，KG 图动态创建
-                | DsqpOperation::GraphKhop
-                | DsqpOperation::GraphShortestPath
-                | DsqpOperation::GraphPageRank
+            | DsqpOperation::GraphMatch    // v3.9: GraphStore 原生查询，KG 图动态创建
+            | DsqpOperation::GraphKhop
+            | DsqpOperation::GraphShortestPath
+            | DsqpOperation::GraphPageRank
+            // Kg* 系列：kg_graphs 内存注册表 get_or_create 动态建图（kg_ops.rs），
+            // 不走 entity_graph 表——遗漏导致首次 KgAddTriple 即 TableNotFound。
+            // 与 Graph* 豁免同语义（BUG-24-001/Phase 5 先例：动态图操作跳过表验证）。
+            | DsqpOperation::KgAddTriple
+            | DsqpOperation::KgQuery
+            | DsqpOperation::KgPathQuery
+            | DsqpOperation::KgTransitiveClosure
+            | DsqpOperation::KgForwardReason
+            | DsqpOperation::KgStats
                 // v5.0: 空间索引操作列存表，不走 entity_graph 验证
                 | DsqpOperation::SpatialBuildIndex
                 | DsqpOperation::SpatialSearch
@@ -445,13 +454,13 @@ impl DsqpExecutor {
                 operation: req.operation.to_string(),
                 table: req.table.clone(),
                 error: Some(format!(
-                    "操作 '{}' 需要二次确认，请在请求中添加 \"confirm\": \"yes\" 后重试",
+                    "operation '{}' requires confirmation; add \"confirm\": \"yes\" to the request and retry",
                     req.operation
                 )),
                 error_code: Some(DsqpErrorCode::ConfirmRequired),
                 retryable: Some(true),
                 suggestion: Some(DsqpSuggestion {
-                    message: format!("添加 confirm: \"yes\" 到请求中即可执行 {}", req.operation),
+                    message: format!("add confirm: \"yes\" to the request to execute {}", req.operation),
                     corrected_query: None,
                 }),
                 ..Default::default()
@@ -637,7 +646,7 @@ impl DsqpExecutor {
             // B80: 兜底分支返回 Err 而非 Ok(error_response)，让调用方能区分"成功执行但返回错误状态"和"操作不支持"
             op => {
                 return Err(crate::error::PksError::InvalidOperation(format!(
-                    "操作 '{}' 尚未实现",
+                    "operation '{}' is not yet implemented",
                     op
                 )));
             }

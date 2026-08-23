@@ -344,16 +344,16 @@ fn legacy_value_containing_operator_chars() {
     assert!(WhenCondition::Expr("${step.result[0].k} == a==b".into()).evaluate(&ctx));
 }
 
-/// legacy 格式不解析任意直接字段（仅 rows_affected / result[N]），与新格式 resolve_field 不同。
-/// 钉死该差异，防回归时被误改。
+/// legacy 与新格式均解析直接字段（035344d6 起 legacy else 分支 = data.get(field)，
+/// "修复：支持普通字段访问"）。钉死新旧行为一致，防回归时被误改。
 #[test]
 fn legacy_does_not_resolve_direct_field() {
     let mut ctx = HashMap::new();
     ctx.insert("step".into(), json!({"custom": 42}));
-    // 新格式能解析直接字段 "custom"；legacy `${step.custom}` 返回 None → false
+    // legacy `${step.custom}` 解析直接字段 → 42 == 42 → true（与新格式一致）
     assert!(
-        !WhenCondition::Expr("${step.custom} == 42".into()).evaluate(&ctx),
-        "legacy 不解析直接字段 custom → None → false"
+        WhenCondition::Expr("${step.custom} == 42".into()).evaluate(&ctx),
+        "legacy resolves direct field custom since 035344d6"
     );
     assert!(
         eval(&leaf("step", "custom", "equals", json!(42)), &ctx),

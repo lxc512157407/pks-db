@@ -75,7 +75,7 @@ impl super::PksEngine {
             memtable_size,
             batch_count,
             flush_interval_ms,
-            "CAMAL 配置已应用到 {} 个 region",
+            "CAMAL config applied to {} regions",
             self.regions.metas().len()
         );
         Ok(())

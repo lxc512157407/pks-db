@@ -164,7 +164,7 @@ pub fn translate_statement_to_dsqp_with_schema(
             let columns: Vec<String> = insert.columns.iter().map(extract_object_name).collect();
             let source = insert
                 .source
-                .ok_or_else(|| "INSERT 缺少 VALUES 源".to_string())?;
+                .ok_or_else(|| "INSERT missing VALUES source".to_string())?;
             translate_insert(table_name, columns, *source, schema_columns)
         }
 
@@ -192,7 +192,7 @@ pub fn translate_statement_to_dsqp_with_schema(
         Statement::Truncate { .. } => Err("DDL_STATEMENT:TRUNCATE".into()),
 
         // 其他语句暂不支持
-        _ => Err("暂不支持的 SQL 类型（仅支持 SELECT/INSERT/UPDATE/DELETE + DDL）".into()),
+        _ => Err("unsupported SQL type (only SELECT/INSERT/UPDATE/DELETE + DDL are supported)".into()),
     }
 }
 
@@ -220,7 +220,7 @@ fn insert_table_name(table: &sqlparser::ast::TableObject) -> Result<String, Stri
                 .map(|(_, b)| b.to_string())
                 .unwrap_or(full))
         }
-        _ => Err("不支持的 INSERT 目标（仅支持表名）".into()),
+        _ => Err("unsupported INSERT target (only table names)".into()),
     }
 }
 
@@ -232,7 +232,7 @@ fn delete_table_name(from: &sqlparser::ast::FromTable) -> Result<String, String>
     };
     let first = twj
         .first()
-        .ok_or_else(|| "DELETE 缺少 FROM 表".to_string())?;
+        .ok_or_else(|| "DELETE missing FROM table".to_string())?;
     extract_table_from_table_with_joins(first)
 }
 
@@ -256,7 +256,7 @@ fn extract_ident_from_object_name(obj_name: sqlparser::ast::ObjectName) -> sqlpa
 fn translate_select(query: Query) -> Result<DsqpRequest, String> {
     // 提取表名
     let table_name = crate::sql_compat::parser::extract_table_from_body(&query.body)
-        .ok_or("无法从 SELECT 中提取表名")?;
+        .ok_or("cannot extract table name from SELECT")?;
 
     // 提取字段
     let fields = extract_projection(&query.body, &table_name)?;
@@ -372,7 +372,7 @@ fn translate_update(
     let filters = if let Some(sel) = selection {
         extract_filters_from_expr(&sel)?
     } else {
-        return Err("UPDATE 必须包含 WHERE 条件（防止全表更新）".into());
+        return Err("UPDATE must include a WHERE clause (to prevent full-table update)".into());
     };
 
     Ok(DsqpRequest {
@@ -389,7 +389,7 @@ fn translate_delete(table_name: String, selection: Option<Expr>) -> Result<DsqpR
     let filters = if let Some(sel) = selection {
         extract_filters_from_expr(&sel)?
     } else {
-        return Err("DELETE 必须包含 WHERE 条件（防止全表删除）".into());
+        return Err("DELETE must include a WHERE clause (to prevent full-table deletion)".into());
     };
 
     Ok(DsqpRequest {
@@ -413,7 +413,7 @@ fn extract_table_from_table_with_joins(
 fn extract_table_from_table_factor(table: &sqlparser::ast::TableFactor) -> Result<String, String> {
     match table {
         sqlparser::ast::TableFactor::Table { name, .. } => Ok(extract_object_name(name)),
-        _ => Err("不支持的表引用格式".into()),
+        _ => Err("unsupported table reference format".into()),
     }
 }
 
@@ -468,7 +468,7 @@ fn extract_projection(
 fn extract_target_column(target: &sqlparser::ast::AssignmentTarget) -> Result<String, String> {
     match target {
         sqlparser::ast::AssignmentTarget::ColumnName(obj_name) => Ok(extract_object_name(obj_name)),
-        _ => Err("不支持的赋值目标".into()),
+        _ => Err("unsupported assignment target".into()),
     }
 }
 
@@ -551,14 +551,14 @@ fn extract_values_from_query(query: Query) -> Result<Vec<Vec<serde_json::Value>>
                 .collect::<Result<_, _>>()?;
             if rows.len() > MAX_INSERT_ROWS {
                 return Err(format!(
-                    "INSERT 行数超过上限 ({}), 当前: {}",
+                    "INSERT row count exceeds limit ({}), current: {}",
                     MAX_INSERT_ROWS,
                     rows.len()
                 ));
             }
             Ok(rows)
         }
-        _ => Err("INSERT-SELECT 暂不支持".into()),
+        _ => Err("INSERT-SELECT not yet supported".into()),
     }
 }
 

@@ -199,7 +199,7 @@ impl RTreeIndex {
     pub(crate) fn get_node(&self, id: NodeId) -> &RTreeNode {
         self.nodes[id as usize]
             .as_ref()
-            .expect("RTreeIndex: 节点 ID 不存在或已释放")
+            .expect("RTreeIndex: node ID does not exist or already released")
     }
 
     /// 获取节点可变引用
@@ -207,7 +207,7 @@ impl RTreeIndex {
     pub(crate) fn get_node_mut(&mut self, id: NodeId) -> &mut RTreeNode {
         self.nodes[id as usize]
             .as_mut()
-            .expect("RTreeIndex: 节点 ID 不存在或已释放")
+            .expect("RTreeIndex: node ID does not exist or already released")
     }
 
     /// 根节点 MBR（整棵树的外包矩形）

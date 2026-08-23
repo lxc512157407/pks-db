@@ -16,7 +16,7 @@ pub fn apply_update_operation_to_value(
         UpdateOperation::Mul(v) => numeric_update(value, |f| Ok(f * v))?,
         UpdateOperation::Div(v) => {
             if *v == 0.0 {
-                return Err(PksError::ValidationError("除数不能为零".into()));
+                return Err(PksError::ValidationError("divisor must not be zero".into()));
             }
             numeric_update(value, |f| Ok(f / v))?
         }
@@ -33,7 +33,7 @@ where
     F: FnOnce(f64) -> PksResult<f64>,
 {
     let Some(number) = value.as_f64() else {
-        return Err(PksError::ValidationError("不支持的原子操作类型".into()));
+        return Err(PksError::ValidationError("unsupported atomic operation type".into()));
     };
 
     let result = f(number)?;
@@ -88,7 +88,7 @@ fn float_to_u64_saturating(f: f64) -> Option<u64> {
 
 fn checked_non_negative(value: f64) -> PksResult<f64> {
     if value < 0.0 {
-        Err(PksError::ValidationError("数值操作结果不能为负数".into()))
+        Err(PksError::ValidationError("numeric operation result must not be negative".into()))
     } else {
         Ok(value)
     }

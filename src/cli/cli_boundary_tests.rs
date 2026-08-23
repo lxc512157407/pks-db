@@ -271,7 +271,12 @@ mod cli_stats_tests {
     /// 测试：stats 不存在的数据库
     #[test]
     fn test_stats_nonexistent_database() {
-        let args = make_args(&["pks-cli", "stats", "/nonexistent/path"]);
+        // Windows 上 "/nonexistent/path" 解析到当前盘根，历史上被测试跑废
+        // 后真实存在 → exists 闸门失效（出生即红）。改用 tempfile 保证唯一、
+        // 确定不存在的路径，保持"路径不存在时 stats 必须报错"的语义。
+        let tmp = tempfile::TempDir::new().expect("创建临时目录失败");
+        let db_path = tmp.path().join("definitely_not_here.pks");
+        let args = make_args(&["pks-cli", "stats", db_path.to_str().unwrap()]);
         let result = cmd_stats(&args);
         assert!(result.is_err(), "不存在的数据库应返回错误");
     }

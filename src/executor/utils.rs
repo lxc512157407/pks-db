@@ -121,7 +121,7 @@ impl DsqpExecutor {
                         error = %e,
                         table,
                         key,
-                        "B130: vector_stores 写锁中毒，索引清理未执行（索引残留）"
+                        "B130: vector_stores write lock poisoned; index cleanup not executed (index remnants remain)"
                     );
                     return;
                 }
@@ -152,7 +152,7 @@ impl DsqpExecutor {
             let mut indexes = match self.text_indexes().write() {
                 Ok(s) => s,
                 Err(e) => {
-                    tracing::error!(error = ?e, table = table, "B130: text_indexes 写锁中毒，文本索引清理未执行");
+                    tracing::error!(error = ?e, table = table, "B130: text_indexes write lock poisoned; text-index cleanup not executed");
                     return;
                 }
             };
@@ -248,7 +248,7 @@ impl DsqpExecutor {
                         );
                     }
                     Err(e) => {
-                        tracing::error!(error = %e, "自动嵌入失败，跳过写入 $vector");
+                        tracing::error!(error = %e, "auto-embed failed, skipping $vector write");
                     }
                 }
             }

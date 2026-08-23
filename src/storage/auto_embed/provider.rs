@@ -49,9 +49,9 @@ impl EmbeddingProvider for PassthroughProvider {
         Ok(Vec::new())
     }
 
-    fn embed_batch(&self, _texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
-        Ok(Vec::new())
-    }
+    // 不再 override embed_batch：原 override 返回 Ok(Vec::new())（0 个向量），
+    // 违反 trait 契约"每文本一向量"（默认实现按文本映射），
+    // 调用方 zip(texts, vecs) 会静默错位。默认实现语义等价且维度正确。
 
     fn dimension(&self) -> usize {
         0
@@ -335,7 +335,7 @@ impl EmbeddingProvider for RemoteProvider {
                     self.degraded
                         .store(true, std::sync::atomic::Ordering::Relaxed);
                     Err(format!(
-                        "B127: Remote embedding failed，禁止静默降级为 DummyProvider: {}",
+                        "B127: remote embedding failed; silent degradation to DummyProvider is forbidden: {}",
                         e
                     ))
                 }
@@ -346,7 +346,7 @@ impl EmbeddingProvider for RemoteProvider {
         {
             self.degraded
                 .store(true, std::sync::atomic::Ordering::Relaxed);
-            Err("B127: RemoteProvider 已配置但 remote-embed feature 未启用，禁止静默降级为 DummyProvider".to_string())
+            Err("B127: RemoteProvider is configured but the remote-embed feature is disabled; silent degradation to DummyProvider is forbidden".to_string())
         }
     }
 

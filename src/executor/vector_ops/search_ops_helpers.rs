@@ -139,7 +139,7 @@ pub(super) fn select_search_algorithm(
     tracing::debug!(
         algo = %rec.algorithm,
         reason = %rec.reason,
-        "WorkloadTuner 推荐搜索算法"
+        "WorkloadTuner recommended a search algorithm"
     );
     rec.algorithm
 }

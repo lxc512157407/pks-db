@@ -80,7 +80,7 @@ impl VectorEngineRouter {
             hot_partition_id = hot_pid,
             latest_query_time = latest_query,
             selected_engine = ?effective_engine,
-            "quake 分区统计与引擎选择"
+            "quake partition statistics and engine selection"
         );
     }
 
@@ -260,7 +260,7 @@ impl VectorEngineRouter {
                 num_partitions = num_parts,
                 avg_load,
                 total_scheduled,
-                "A26: GustANN 调度器分区选择"
+                "A26: GustANN scheduler partition selection"
             );
             partition
         };

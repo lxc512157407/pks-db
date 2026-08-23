@@ -19,10 +19,10 @@ impl DsqpExecutor {
     /// A81: 使用读锁 + 内部 Mutex，不阻塞并发向量操作。
     pub fn execute_vector_range_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let query = req.vector.as_ref().ok_or_else(|| {
-            PksError::ValidationError("VectorRangeSearch 需要 vector 字段".into())
+            PksError::ValidationError("VectorRangeSearch requires the vector field".into())
         })?;
         let radius = req.score_threshold.ok_or_else(|| {
-            PksError::ValidationError("VectorRangeSearch 需要 score_threshold 作为搜索半径".into())
+            PksError::ValidationError("VectorRangeSearch requires score_threshold as the search radius".into())
         })?;
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
 
@@ -30,7 +30,7 @@ impl DsqpExecutor {
             let stores = self
                 .vector_stores()
                 .read()
-                .map_err(|e| PksError::Internal(format!("获取向量索引失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("failed to get vector index: {}", e)))?;
             match stores.get(&store_key) {
                 Some(s) => Arc::clone(s),
                 None => {
@@ -79,7 +79,7 @@ impl DsqpExecutor {
         let query = req
             .vector
             .as_ref()
-            .ok_or_else(|| PksError::ValidationError("DedupVector 需要 vector 字段".into()))?;
+            .ok_or_else(|| PksError::ValidationError("DedupVector requires the vector field".into()))?;
         let threshold = req.score_threshold.unwrap_or(0.01);
         let _index_read_guard = self.index_rebuild_lock.read();
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
@@ -88,7 +88,7 @@ impl DsqpExecutor {
             let stores = self
                 .vector_stores()
                 .read()
-                .map_err(|e| PksError::Internal(format!("获取向量索引失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("failed to get vector index: {}", e)))?;
             match stores.get(&store_key) {
                 Some(s) => Arc::clone(s),
                 None => {

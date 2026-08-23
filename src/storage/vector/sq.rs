@@ -117,7 +117,7 @@ impl SqCodec {
     pub fn encode(&self, vector: &[f32]) -> PksResult<Vec<u8>> {
         if !self.trained {
             return Err(PksError::ValidationError(
-                "SQ codec 必须先训练才能编码".to_string(),
+                "SQ codec must be trained before encoding".to_string(),
             ));
         }
         let dim = self.config.dim;
@@ -147,7 +147,7 @@ impl SqCodec {
     pub fn decode(&self, code: &[u8]) -> PksResult<Vec<f32>> {
         if !self.trained {
             return Err(PksError::ValidationError(
-                "SQ codec 必须先训练才能解码".to_string(),
+                "SQ codec must be trained before decoding".to_string(),
             ));
         }
         let dim = self.config.dim;

@@ -132,7 +132,7 @@ impl DsqpExecutor {
             operation: "pipeline".into(),
             table: req.table.clone(),
             error: Some(format!(
-                "Pipeline 步数 {} 超过上限 {}",
+                "pipeline step count {} exceeds limit {}",
                 all_steps.len(),
                 MAX_PIPELINE_STEPS
             )),
@@ -372,9 +372,9 @@ impl DsqpExecutor {
             .map(|r| DsqpWarning {
                 code: "PIPELINE_STEP_FAILED".into(),
                 message: format!(
-                    "步骤 '{}' 失败（Continue 策略已跳过）: {}",
+                    "step '{}' failed (skipped by Continue policy): {}",
                     r.name,
-                    r.error.as_deref().unwrap_or("未知错误")
+                    r.error.as_deref().unwrap_or("unknown error")
                 ),
                 fields: Some(vec![r.name.clone()]),
             })

@@ -7,8 +7,8 @@
 
 use crate::error::{PksError, PksResult};
 use crate::net_guard_core::{
-    check_ipv4, extract_host, ipv6_embedded_ipv4, is_ip_unsafe, is_ipv4_mapped_unsafe,
-    is_unsafe_host, is_unsafe_ipv6, normalize_ipv6,
+    extract_host, is_ip_unsafe, is_ipv4_mapped_unsafe, is_unsafe_host, is_unsafe_ipv6,
+    normalize_ipv6,
 };
 use std::net::{IpAddr, ToSocketAddrs};
 
@@ -42,12 +42,9 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
         ));
     }
 
-    // 1.5 防止协议大小写绕过（如 HttP://example.com）
-    if !url.starts_with("http://") && !url.starts_with("https://") {
-        return Err(PksError::ValidationError(
-            "协议大小写异常：必须全小写 http 或 https".into(),
-        ));
-    }
+    // （协议大小写：RFC 3986 scheme 大小写不敏感，上面 url_lower 判定即可——
+    //  HttP://api.example.com 是合法安全 URL 不应误拒；受限目标的拦截与
+    //  scheme 大小写无关，host 检查始终生效。）
 
     // 2. 提取 host 部分（去除 scheme 和路径）
     let after_scheme = if url_lower.starts_with("http://") {
@@ -63,6 +60,21 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
 
     let host = extract_host(after_scheme);
 
+    // 2.6. host 字符合法性：含空白/控制字符（含 CR/LF/制表）的 host 一律拒绝。
+    // `127.0.0.1 .evil.com`（空格分隔）、`host\r\n.evil.com`（CRLF 注入）等
+    // 在 URL 层就是非法 host；放行后 http 客户端的宽容解析可能指向内网。
+    if host.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(PksError::ValidationError(format!(
+            "host 含空白或控制字符: {:?}",
+            host
+        )));
+    }
+
+    // 2.7. 空 host（`http://:`、`http:///path`）拒绝。
+    if host.is_empty() {
+        return Err(PksError::ValidationError("host 为空".into()));
+    }
+
     // 2.5. 去除尾部点号（防止 127.0.0.1. 绕过）
     let host = host.trim_end_matches('.');
 
@@ -74,35 +86,32 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
         )));
     }
 
-    // 4. IPv6 特殊处理：规范化并检查映射的私有地址
+    // 4. IPv6 特殊处理：优先用标准库 parse（覆盖 8 段完整、:: 压缩、前导零、
+    // IPv4 后缀等全部合法书写——normalize_ipv6 的手写展开对这些形式会失败），
+    // 解析成功即用 is_ipv6_unsafe_addr 的全量黑名单（含 6to4/Teredo/NAT64 解包）。
     if host.contains(':') {
-        let normalized_host = normalize_ipv6(host);
-
-        // 4.1. 检查 IPv6 localhost 形式（::1, [::], 0::1 等）
-        if is_unsafe_ipv6(&normalized_host) {
-            return Err(PksError::ValidationError(format!(
-                "IPv6 地址指向受限内网: {}",
-                host
-            )));
+        let bracketless = host.trim_start_matches('[').trim_end_matches(']');
+        if let Ok(ip) = bracketless.parse::<std::net::Ipv6Addr>() {
+            let ip = std::net::IpAddr::V6(ip);
+            if crate::net_guard_core::is_ip_unsafe(ip) {
+                return Err(PksError::ValidationError(format!(
+                    "IPv6 地址指向受限内网: {}",
+                    host
+                )));
+            }
+            // 公网 IPv6：parse 成功且黑名单未命中 → 放行（下面的文本层
+            // 辅助检查针对的是 parse 不认的畸形形式）
+            return Ok(());
         }
 
-        // 4.2. 检查 IPv4 映射的 IPv6 地址（::127.0.0.1, ::ffff:192.168.1.1 等）
-        if is_ipv4_mapped_unsafe(host) {
-            return Err(PksError::ValidationError(format!(
-                "IPv6 映射的 IPv4 地址指向受限内网: {}",
-                host
-            )));
-        }
-
-        // 4.3. 检查十六进制冒号形式嵌入的 IPv4（6to4, ISATAP 等）
-        if let Some(embedded) = ipv6_embedded_ipv4(&normalized_host)
-            && check_ipv4(&embedded) == Some(true)
-        {
-            return Err(PksError::ValidationError(format!(
-                "IPv6 地址嵌入的 IPv4 地址指向受限内网: {} (嵌入: {})",
-                host, embedded
-            )));
-        }
+        // 4a. parse 不认（9 段、双 ::、非法段值等畸形形式）：fail-closed 直接
+        // 拒绝——标准库 parser 覆盖全部合法 IPv6 书写，parse 失败的 host 交给
+        // HTTP 客户端只会产生解析层差分（http 客户端宽容解析可能指向内网）。
+        // 旧的文本层 normalize_ipv6/is_unsafe_ipv6 回退已被此规则取代。
+        return Err(PksError::ValidationError(format!(
+            "IPv6 地址格式非法（无法解析）: {}",
+            host
+        )));
     }
 
     Ok(())
@@ -377,11 +386,14 @@ mod tests {
     }
 
     #[test]
-    fn validate_safe_url_blocks_mixed_case_protocol() {
-        // 大小写混合协议
-        assert!(validate_safe_url("HttP://example.com").is_err());
-        assert!(validate_safe_url("HtTp://example.com").is_err());
-        assert!(validate_safe_url("hTTP://example.com").is_err());
+    fn validate_safe_url_accepts_mixed_case_protocol_for_safe_hosts() {
+        // RFC 3986：scheme 大小写不敏感——安全 host 的混合大小写 scheme 不应误拒
+        assert!(validate_safe_url("HttP://example.com").is_ok());
+        assert!(validate_safe_url("HtTp://example.com").is_ok());
+        assert!(validate_safe_url("hTTP://example.com").is_ok());
+        // 但混合大小写 scheme 指向受限目标仍必须拦截
+        assert!(validate_safe_url("HttP://127.0.0.1").is_err());
+        assert!(validate_safe_url("hTtPs://[::1]/").is_err());
     }
 
     #[test]

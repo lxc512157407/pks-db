@@ -17,11 +17,12 @@ use std::str::FromStr;
 #[test]
 fn from_str_parses_all_variant_names() {
     let names = DsqpOperation::all_operation_names();
-    // 确保 names 非空且数量正确（66 个变体：W8 BulkInsert/BulkUpsert + v3.5 AutoEmbed）
+    // 确保 names 非空且数量正确（74 个变体：截至 rtree spatial_persist /
+    // 分布式批次操作等新增；数量变化时更新此数字）
     assert_eq!(
         names.len(),
-        66,
-        "all_operation_names 应返回 66 个名称，若数字变化需更新测试"
+        74,
+        "all_operation_names 应返回 74 个名称，若数字变化需更新测试"
     );
 
     let mut parsed = 0usize;
@@ -50,7 +51,7 @@ fn from_str_parses_all_variant_names() {
         "FromStr 未能解析以下名称: {:?}",
         failures
     );
-    assert_eq!(parsed, 66, "应成功解析全部 66 个变体，实际解析 {parsed}");
+    assert_eq!(parsed, 74, "应成功解析全部 74 个变体，实际解析 {parsed}");
 }
 
 // =========================================================================
@@ -142,8 +143,8 @@ fn from_str_error_message_contains_original_input() {
         "错误消息应包含原始输入 'BadOp!'，实际: {err}"
     );
     assert!(
-        err.contains("未知操作") || err.contains("拼写错误"),
-        "错误消息应包含中文提示，实际: {err}"
+        err.contains("unknown operation") || err.contains("typo"),
+        "错误消息应包含未知操作提示，实际: {err}"
     );
 }
 

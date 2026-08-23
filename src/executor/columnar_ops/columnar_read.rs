@@ -23,16 +23,16 @@ impl DsqpExecutor {
         let col_name = req
             .column
             .as_deref()
-            .ok_or_else(|| PksError::ValidationError("column 字段不能为空".into()))?;
+            .ok_or_else(|| PksError::ValidationError("the column field must not be empty".into()))?;
 
         // 2. 获取列存表
         let tables = self
             .columnar_tables()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取列存管理器失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to get columnar manager: {}", e)))?;
         let table = tables
             .get_table(&req.table)
-            .ok_or_else(|| PksError::ValidationError(format!("列存表 {} 不存在", req.table)))?;
+            .ok_or_else(|| PksError::ValidationError(format!("columnar table {} not found", req.table)))?;
 
         // 3. 扫描列数据
         let values = table.scan_column(col_name);
@@ -67,10 +67,10 @@ impl DsqpExecutor {
         let col_name = req
             .column
             .as_deref()
-            .ok_or_else(|| PksError::ValidationError("column 字段不能为空".into()))?;
+            .ok_or_else(|| PksError::ValidationError("the column field must not be empty".into()))?;
         let agg_type = req.agg_type.as_deref().ok_or_else(|| {
             PksError::ValidationError(
-                "agg_type 字段不能为空 (count/sum/avg/min/max/count_distinct)".into(),
+                "the agg_type field must not be empty (count/sum/avg/min/max/count_distinct)".into(),
             )
         })?;
 
@@ -84,7 +84,7 @@ impl DsqpExecutor {
             "count_distinct" => Aggregation::CountDistinct,
             _ => {
                 return Err(PksError::ValidationError(format!(
-                    "未知聚合类型: {}",
+                    "unknown aggregate type: {}",
                     agg_type
                 )));
             }
@@ -93,10 +93,10 @@ impl DsqpExecutor {
         let tables = self
             .columnar_tables()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取列存管理器锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire columnar-manager lock: {}", e)))?;
         let table = tables
             .get_table(&req.table)
-            .ok_or_else(|| PksError::ValidationError(format!("列存表 {} 不存在", req.table)))?;
+            .ok_or_else(|| PksError::ValidationError(format!("columnar table {} not found", req.table)))?;
 
         let result = table.aggregate(col_name, &agg);
 
@@ -121,22 +121,22 @@ impl DsqpExecutor {
         let col_name = req
             .column
             .as_deref()
-            .ok_or_else(|| PksError::ValidationError("column 字段不能为空".into()))?;
+            .ok_or_else(|| PksError::ValidationError("the column field must not be empty".into()))?;
         let filter_op = req.filter_op.as_deref().ok_or_else(|| {
-            PksError::ValidationError("filter_op 不能为空 ($gt/$lt/$eq/$gte/$lte/$ne)".into())
+            PksError::ValidationError("filter_op must not be empty ($gt/$lt/$eq/$gte/$lte/$ne)".into())
         })?;
         let filter_val = req
             .filter_value
             .as_ref()
-            .ok_or_else(|| PksError::ValidationError("filter_value 不能为空".into()))?;
+            .ok_or_else(|| PksError::ValidationError("filter_value must not be empty".into()))?;
 
         let tables = self
             .columnar_tables()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取列存管理器锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire columnar-manager lock: {}", e)))?;
         let table = tables
             .get_table(&req.table)
-            .ok_or_else(|| PksError::ValidationError(format!("列存表 {} 不存在", req.table)))?;
+            .ok_or_else(|| PksError::ValidationError(format!("columnar table {} not found", req.table)))?;
 
         // 将 JSON filter_val 转为 ColumnValue 进行比较
         let target = match filter_val {
@@ -159,7 +159,7 @@ impl DsqpExecutor {
         const KNOWN_FILTER_OPS: &[&str] = &["$eq", "$ne", "$neq", "$gt", "$lt", "$gte", "$lte"];
         if !KNOWN_FILTER_OPS.contains(&filter_op) {
             return Err(PksError::ValidationError(format!(
-                "未知的 filter_op '{}'：支持的操作符为 {}",
+                "unknown filter_op '{}'; supported operators are {}",
                 filter_op,
                 KNOWN_FILTER_OPS.join("/")
             )));

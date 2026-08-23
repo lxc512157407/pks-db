@@ -147,7 +147,7 @@ impl GroupCommitWal {
             Ok(Err(e)) => Err(io::Error::other(e)),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(io::Error::new(
                 io::ErrorKind::TimedOut,
-                "WAL fsync 超时 30s，后台线程可能已 hang",
+                "WAL fsync timed out after 30s; background thread may be hung",
             )),
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(io::Error::new(
                 io::ErrorKind::BrokenPipe,
@@ -239,7 +239,7 @@ impl GroupCommitWal {
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
-                    "WAL write_batch_sync fsync 超时 30s，后台线程可能已 hang",
+                    "WAL write_batch_sync fsync timed out after 30s; background thread may be hung",
                 ));
             }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {

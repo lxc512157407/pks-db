@@ -16,11 +16,11 @@ impl DsqpExecutor {
             return Ok(());
         }
         tracing::error!(
-            "L10: 发现 {} 条未完成 saga 日志，拒绝启动新 saga",
+            "L10: {} unfinished saga journal entries found; refusing to start a new saga",
             pending.len()
         );
         Err(PksError::TransactionError(format!(
-            "发现 {} 条未完成 saga 日志，请先完成恢复后再执行新 saga",
+            "{} unfinished saga journal entries found; complete recovery before starting a new saga",
             pending.len()
         )))
     }
@@ -92,7 +92,7 @@ impl DsqpExecutor {
     /// Saga 跨表事务编排（完整实现，含 SagaStepResult 结构化结果）
     pub fn execute_saga(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         if req.steps.is_empty() {
-            return Err(PksError::ValidationError("saga 步骤不能为空".into()));
+            return Err(PksError::ValidationError("saga steps must not be empty".into()));
         }
 
         // §10.3.4: 批量操作步数上限
@@ -105,7 +105,7 @@ impl DsqpExecutor {
                 operation: "saga".into(),
                 table: req.table.clone(),
                 error: Some(format!(
-                    "批量操作步数 {} 超过上限 {}",
+                    "batch step count {} exceeds limit {}",
                     req.steps.len(),
                     MAX_BATCH_STEPS
                 )),
@@ -180,7 +180,7 @@ impl DsqpExecutor {
                         let complete_result =
                             SagaExecutor::mark_saga_complete(&journal_path, &saga_id);
                         return Err(PksError::StorageError(format!(
-                            "saga journal 写入失败: {journal_err}; compensation_results={compensation_results:?}; mark_complete={complete_result:?}",
+                            "saga journal write failed: {journal_err}; compensation_results={compensation_results:?}; mark_complete={complete_result:?}",
                         )));
                     }
                 }
@@ -256,7 +256,7 @@ impl DsqpExecutor {
         }
         if had_error {
             Err(PksError::Internal(
-                "saga 补偿步骤部分失败，可能需要人工介入".to_string(),
+                "saga compensation steps partially failed; manual intervention may be required".to_string(),
             ))
         } else {
             Ok(results)

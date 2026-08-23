@@ -304,7 +304,7 @@ fn load_store_wrong_magic() {
     match result {
         Err(err) => {
             assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
-            assert!(err.to_string().contains("无效的 PKSV"));
+            assert!(err.to_string().contains("invalid PKSV"));
         }
         Ok(_) => panic!("错误魔数应返回错误"),
     }

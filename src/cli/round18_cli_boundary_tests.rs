@@ -42,7 +42,7 @@ fn cli_no_args_returns_usage_error() {
     match result.unwrap_err() {
         CliError::Usage(msg) => {
             assert!(
-                msg.contains("缺少子命令"),
+                msg.contains("缺少子命令") || msg.contains("missing subcommand"),
                 "错误信息应提及缺少子命令: {}",
                 msg
             );
@@ -269,7 +269,7 @@ fn cli_exec_nonexistent_json_file_returns_error() {
     match result.unwrap_err() {
         CliError::Exec(msg) => {
             assert!(
-                msg.contains("无法读取查询文件") || msg.contains("不存在"),
+                msg.contains("无法读取查询文件") || msg.contains("不存在") || msg.contains("cannot read query file") || msg.contains("does not exist"),
                 "错误信息应提及文件读取失败: {}",
                 msg
             );
@@ -383,7 +383,7 @@ fn cli_exec_valid_json_nonexistent_db_returns_error() {
     match result.unwrap_err() {
         CliError::Exec(msg) => {
             assert!(
-                msg.contains("打开数据库失败") || msg.contains("数据库"),
+                msg.contains("打开数据库失败") || msg.contains("数据库") || msg.contains("failed to open database"),
                 "错误信息应提及数据库打开失败: {}",
                 msg
             );
@@ -420,7 +420,7 @@ fn cli_exec_json_with_special_chars() {
         Err(CliError::Exec(msg)) => {
             // 期望的结果：数据库不存在，但 JSON 解析成功
             assert!(
-                msg.contains("打开数据库失败") || msg.contains("数据库"),
+                msg.contains("打开数据库失败") || msg.contains("数据库") || msg.contains("failed to open database"),
                 "应该是数据库打开失败，而非 JSON 解析失败: {}",
                 msg
             );
@@ -477,7 +477,7 @@ fn cli_stats_nonexistent_db_returns_error() {
     match result.unwrap_err() {
         CliError::Exec(msg) => {
             assert!(
-                msg.contains("打开数据库失败") || msg.contains("数据库"),
+                msg.contains("打开数据库失败") || msg.contains("数据库") || msg.contains("failed to open database"),
                 "错误信息应提及数据库打开失败: {}",
                 msg
             );
@@ -545,7 +545,7 @@ fn cli_error_messages_user_friendly_chinese() {
     if let Err(CliError::Usage(msg)) = result {
         // 错误消息应该是中文
         assert!(
-            msg.contains("未知子命令") || msg.contains("用法"),
+            msg.contains("未知子命令") || msg.contains("用法") || msg.contains("unknown subcommand") || msg.contains("usage"),
             "错误消息应使用友好的中文提示: {}",
             msg
         );

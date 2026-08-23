@@ -214,7 +214,7 @@ impl GpuContext {
             .bufs
             .as_ref()
             .copied()
-            .expect("acquire_ec_buffers 已保证 Some");
+            .expect("acquire_ec_buffers guarantees Some");
         // 上传输入 + 描述符（upload 复用已绑定内存，零分配）
         let ds = self.setup_ec_descriptors(
             &bufs,

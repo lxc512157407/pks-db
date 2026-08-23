@@ -37,7 +37,7 @@ impl DsqpExecutor {
         let mut sandbox = match self.sandbox.lock() {
             Ok(s) => s,
             Err(poisoned) => {
-                tracing::error!("SANDBOX 锁中毒，恢复并继续沙箱权限检查");
+                tracing::error!("SANDBOX lock poisoned; recovering and continuing sandbox permission check");
                 poisoned.into_inner()
             }
         };
@@ -56,10 +56,10 @@ impl DsqpExecutor {
                 op = %req.operation,
                 table = %req.table,
                 reason = %result.reason,
-                "A50: 沙箱拒绝操作"
+                "A50: sandbox refused the operation"
             );
             return Err(crate::error::PksError::PermissionDenied(format!(
-                "沙箱拒绝: {}",
+                "sandbox refused: {}",
                 result.reason
             )));
         }
@@ -100,10 +100,10 @@ impl DsqpExecutor {
                         tracing::warn!(
                             op = %req.operation,
                             table = %req.table,
-                            "授权拒绝：未注入 Authorizer 时仅允许只读操作（fail-closed）"
+                            "authorization denied: only read-only operations are allowed when no Authorizer is injected (fail-closed)"
                         );
                         Err(crate::error::PksError::PermissionDenied(format!(
-                            "授权拒绝：未配置 Authorizer 时禁止 {:?} 操作（需注入 Authorizer 或使用只读模式）",
+                            "authorization denied: {:?} operations are forbidden without a configured Authorizer (inject an Authorizer or use read-only mode)",
                             req.operation
                         )))
                     }
@@ -125,10 +125,10 @@ impl DsqpExecutor {
                     principal_id = %principal.id,
                     op = %req.operation,
                     table = %req.table,
-                    "S23.0: 授权拒绝"
+                    "S23.0: authorization denied"
                 );
                 Err(crate::error::PksError::PermissionDenied(format!(
-                    "授权拒绝：{} 无权对 {} 执行 {:?}",
+                    "authorization denied: {} lacks permission on {} for {:?}",
                     principal.id, req.table, req.operation
                 )))
             }
@@ -159,7 +159,7 @@ impl DsqpExecutor {
         let guard = match self.crypto_guard.lock() {
             Ok(guard) => guard,
             Err(poisoned) => {
-                tracing::error!("CRYPTO_GUARD 锁中毒，恢复并继续 SM3 完整性检查");
+                tracing::error!("CRYPTO_GUARD lock poisoned; recovering and continuing SM3 integrity check");
                 poisoned.into_inner()
             }
         };
@@ -170,7 +170,7 @@ impl DsqpExecutor {
             tracing::debug!(
                 table = %req.table,
                 op = %req.operation,
-                "CryptoGuard SM3 完整性校验已执行"
+                "CryptoGuard SM3 integrity check executed"
             );
         }
         // crypto-gm 关闭时 crypto_guard 永远为 None，此函数为 no-op。

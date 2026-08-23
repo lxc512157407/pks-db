@@ -26,7 +26,7 @@ impl crate::executor::DsqpExecutor {
                 total: Some(0),
                 operation: "drop_table".into(),
                 table: String::new(),
-                error: Some("表名不能为空".into()),
+                error: Some("table name must not be empty".into()),
                 error_code: Some(DsqpErrorCode::TableNotFound),
                 ..Default::default()
             });
@@ -39,7 +39,7 @@ impl crate::executor::DsqpExecutor {
                 total: Some(0),
                 operation: "drop_table".into(),
                 table: table.clone(),
-                error: Some(format!("表 '{}' 不存在，无法删除", table)),
+                error: Some(format!("table '{}' not found; cannot delete", table)),
                 error_code: Some(DsqpErrorCode::TableNotFound),
                 ..Default::default()
             });
@@ -56,14 +56,14 @@ impl crate::executor::DsqpExecutor {
                 operation: "drop_table".into(),
                 table: table.clone(),
                 error: Some(format!(
-                    "表 '{}' 包含 {} 条数据，删除将永久丢失。如确认删除，请添加 \"confirm\": \"force\"",
+                    "table '{}' contains {} rows; deletion is permanent. Add \"confirm\": \"force\" to confirm",
                     table, row_count
                 )),
                 error_code: Some(DsqpErrorCode::ConfirmRequired),
                 retryable: Some(true),
                 suggestion: Some(DsqpSuggestion {
                     message: format!(
-                        "表 {} 有 {} 条数据，如需强制删除请设置 confirm=force",
+                        "table {} has {} rows; set confirm=force to force deletion",
                         table, row_count
                     ),
                     corrected_query: None,
@@ -137,13 +137,13 @@ impl crate::executor::DsqpExecutor {
                 operation: "drop_table".into(),
                 table: table.clone(),
                 error: Some(format!(
-                    "表 '{}' 被以下表引用：{}，请先删除这些表的关系定义",
+                    "table '{}' is referenced by: {}; delete these relationship definitions first",
                     table,
                     dependents.join(", ")
                 )),
                 error_code: Some(DsqpErrorCode::TableNotFound),
                 suggestion: Some(DsqpSuggestion {
-                    message: format!("需先解除依赖关系：{} → {}", dependents.join(", "), table),
+                    message: format!("dependency must be removed first: {} → {}", dependents.join(", "), table),
                     corrected_query: None,
                 }),
                 ..Default::default()
@@ -173,7 +173,7 @@ impl crate::executor::DsqpExecutor {
         // BUG-NEW-B FIX: 清理被删表的向量索引 .pksv 文件，防止重启后幽灵索引重现
         // 删除 {dir}/vectors/{table}__*.pksv（复用 save_vector_stores 的 CWE-22 路径校验）
         if let Err(e) = self.cleanup_vector_index_files(table) {
-            tracing::warn!("删除表 {} 的向量索引文件失败: {}", table, e);
+            tracing::warn!("failed to delete vector index files of table {}: {}", table, e);
         }
 
         let mut result = HashMap::new();
@@ -207,7 +207,7 @@ impl crate::executor::DsqpExecutor {
             || table.contains('\0')
         {
             return Err(crate::error::PksError::IoError(format!(
-                "拒绝删除向量索引：表名含危险字符 '{}'",
+                "refusing to delete vector index: table name contains dangerous characters '{}'",
                 table
             )));
         }
@@ -244,17 +244,17 @@ impl crate::executor::DsqpExecutor {
                         || file_name.contains("..")
                         || file_name.contains('\0')
                     {
-                        tracing::warn!("跳过可疑向量文件（含路径字符）: {}", file_name);
+                        tracing::warn!("skipping suspicious vector file (contains path characters): {}", file_name);
                         continue;
                     }
 
                     match std::fs::remove_file(&path) {
                         Ok(()) => {
                             deleted_count += 1;
-                            tracing::debug!("删除向量索引文件: {}", path.display());
+                            tracing::debug!("deleting vector index file: {}", path.display());
                         }
                         Err(e) => {
-                            tracing::warn!("删除向量索引文件失败: {} - {}", path.display(), e);
+                            tracing::warn!("failed to delete vector index file: {} - {}", path.display(), e);
                         }
                     }
                 }
@@ -262,7 +262,7 @@ impl crate::executor::DsqpExecutor {
         }
 
         if deleted_count > 0 {
-            tracing::info!("已删除表 {} 的 {} 个向量索引文件", table, deleted_count);
+            tracing::info!("table {}: deleted {} vector index files", table, deleted_count);
         }
 
         Ok(())

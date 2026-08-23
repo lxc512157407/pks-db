@@ -118,7 +118,7 @@ impl DsqpExecutor {
             fast_path = plan.fast_path,
             indexed_fields = ?plan.indexed_filter_fields,
             candidate_regions = ?plan.candidate_regions,
-            "查询计划已生成 (A39)"
+            "query plan generated (A39)"
         );
         plan
     }
@@ -127,14 +127,14 @@ impl DsqpExecutor {
     fn resolve_filters(&self, req: &DsqpRequest) -> PksResult<HashMap<String, Value>> {
         if let Some(ref fid) = req.filter_id {
             if let Some(fp) = self.cache_manager.get_filter_plan(fid) {
-                tracing::debug!(filter_id = %fid, "OPT-7: filter plan 命中缓存");
+                tracing::debug!(filter_id = %fid, "OPT-7: filter plan cache hit");
                 return Ok(fp.to_filters_map());
             }
             // 缓存未命中，回退到正常解析并编译缓存
             let f = self.extract_table_filters(&req.filters, &req.table)?;
             if !f.is_empty() {
                 let new_fid = self.cache_manager.prepare_filter(&f);
-                tracing::debug!(filter_id = %new_fid, "OPT-7: 缓存未命中，已编译");
+                tracing::debug!(filter_id = %new_fid, "OPT-7: cache miss, compiled");
             }
             return Ok(f);
         }
@@ -142,7 +142,7 @@ impl DsqpExecutor {
         let f = self.extract_table_filters(&req.filters, &req.table)?;
         if !f.is_empty() {
             let fid = self.cache_manager.prepare_filter(&f);
-            tracing::debug!(filter_id = %fid, "OPT-7: 过滤条件已编译缓存");
+            tracing::debug!(filter_id = %fid, "OPT-7: filter conditions compiled and cached");
         }
         Ok(f)
     }
@@ -225,7 +225,7 @@ impl DsqpExecutor {
                     Err(e) => {
                         tracing::warn!(
                             error = %e,
-                            "🟠-23: filter_optimizer 裁剪失败，退化为全表 scan_filtered"
+                            "🟠-23: filter_optimizer pruning failed, degrading to full-table scan_filtered"
                         );
                         Ok((self.storage.scan_filtered(&req.table, filters)?, true))
                     }
@@ -252,7 +252,7 @@ impl DsqpExecutor {
                 return DsqpResponse::from_error(
                     "select",
                     &req.table,
-                    &crate::error::PksError::Internal("排序失败".into()),
+                    &crate::error::PksError::Internal("sort failed".into()),
                 );
             }
         };
@@ -672,7 +672,7 @@ impl DsqpExecutor {
         tracing::debug!(
             table = %req.table,
             scanned = rows.len(),
-            "H6: scan_filtered 单次过滤（块级+行级均由存储层内部完成）"
+            "H6: scan_filtered single-pass filtering (block-level + row-level both done inside the storage layer)"
         );
         Ok(rows)
     }
@@ -698,7 +698,7 @@ impl DsqpExecutor {
         // 1. 获取已封印 Region 元数据
         let sealed = self.storage.sealed_region_metas(&req.table)?;
         if sealed.is_empty() {
-            tracing::debug!(table = %req.table, "🟠-23: 无已封印 Region，退化为全表扫描");
+            tracing::debug!(table = %req.table, "🟠-23: no sealed regions, degrading to full-table scan");
             return self.storage.scan_filtered(&req.table, filters);
         }
 
@@ -711,7 +711,7 @@ impl DsqpExecutor {
             _ => {
                 tracing::debug!(
                     table = %req.table,
-                    "🟠-23: 过滤条件不可裁剪，退化为全表扫描"
+                    "🟠-23: filter conditions not prunable, degrading to full-table scan"
                 );
                 return self.storage.scan_filtered(&req.table, filters);
             }
@@ -726,18 +726,18 @@ impl DsqpExecutor {
             total_regions = stats.total_blocks,
             after_prune = stats.final_candidates,
             after_zone_map = stats.after_zone_map,
-            "🟠-23: filter_optimizer 区域裁剪完成"
+            "🟠-23: filter_optimizer region pruning complete"
         );
 
         // 空候选 → 提前终止，无需扫描
         if candidates.is_empty() {
-            tracing::debug!(table = %req.table, "🟠-23: 候选 Region 为空，提前终止");
+            tracing::debug!(table = %req.table, "🟠-23: candidate regions empty, early termination");
             return Ok(Vec::new());
         }
 
         // 裁剪无收益（候选 = 全部）→ 退化为全表扫描避免额外开销
         if candidates.len() == sealed.len() {
-            tracing::debug!(table = %req.table, "🟠-23: 裁剪无收益，退化为全表扫描");
+            tracing::debug!(table = %req.table, "🟠-23: pruning has no benefit, degrading to full-table scan");
             return self.storage.scan_filtered(&req.table, filters);
         }
 

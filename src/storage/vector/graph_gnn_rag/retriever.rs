@@ -156,7 +156,7 @@ impl GnnRagRetriever {
             gnn_layers = self.num_layers,
             unique_relation_types = unique_relations.len(),
             edge_count = self.edges.len(),
-            "GNN 消息传递完成，图结构关系统计"
+            "GNN message passing completed, graph-structure statistics"
         );
     }
 
@@ -174,7 +174,7 @@ impl GnnRagRetriever {
                         id,
                         query_dim = query.len(),
                         emb_dim = emb.len(),
-                        "BATCH16-🔴-9: 查询向量与节点嵌入维度不匹配，跳过该节点"
+                        "BATCH16-🔴-9: query vector and node embedding dimension mismatch, skipping that node"
                     );
                     None
                 } else {
@@ -199,7 +199,7 @@ impl GnnRagRetriever {
                 node_id = id,
                 score,
                 label = %label,
-                "GNN-RAG 检索结果"
+                "GNN-RAG retrieval results"
             );
         }
 

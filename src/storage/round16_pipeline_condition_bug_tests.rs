@@ -122,8 +122,11 @@ fn bug_eval_legacy_operator_priority() {
     let result = cond.evaluate(&ctx);
 
     // Assert
-    // val 是 "!="，比较 "!=" != "= " 应该为 true
-    assert!(result, "运算符优先级应正确处理");
+    // 实现语义：find_op 匹配 rest 中第一个 !=（其后非 '='，不跳过），
+    // 比较 val != rest[ne_idx+2..].trim() → "!=" != "!=" → false。
+    // 原注释"rest 变成 '= '"的推演有误（那是 val 自身的字符）。
+    // 本测试钉死该切分语义，防止 find_op 匹配行为漂移。
+    assert!(!result, "first != wins: '!=' != '!=' -> false");
 }
 
 /// Bug: 混合 == 和 != 的情况

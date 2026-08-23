@@ -64,7 +64,7 @@ impl SandboxRegistry {
             None => {
                 return SandboxCheckResult {
                     allowed: false,
-                    reason: format!("未注册的 Agent: {}", agent_id),
+                    reason: format!("unregistered agent: {}", agent_id),
                 };
             }
         };
@@ -78,7 +78,7 @@ impl SandboxRegistry {
         {
             return SandboxCheckResult {
                 allowed: false,
-                reason: format!("操作 '{}' 未在白名单中", operation),
+                reason: format!("operation '{}' not whitelisted", operation),
             };
         }
 
@@ -88,7 +88,7 @@ impl SandboxRegistry {
         {
             return SandboxCheckResult {
                 allowed: false,
-                reason: format!("表 '{}' 未授权访问", table),
+                reason: format!("table '{}' not authorized for access", table),
             };
         }
 
@@ -111,7 +111,7 @@ impl SandboxRegistry {
             if state.request_times.len() as u64 >= state.policy.max_qps {
                 return SandboxCheckResult {
                     allowed: false,
-                    reason: format!("超过 QPS 限制 ({})", state.policy.max_qps),
+                    reason: format!("QPS limit exceeded ({})", state.policy.max_qps),
                 };
             }
 

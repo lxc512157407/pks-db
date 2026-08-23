@@ -81,7 +81,7 @@ impl DsqpExecutor {
                 None => {
                     if crate::auth::rls_mode() != crate::auth::RlsMode::Off {
                         return Err(crate::error::PksError::PermissionDenied(format!(
-                            "表 '{}'：写入需要已认证主体（{}）",
+                            "table '{}': writes require an authenticated principal ({})",
                             req.table,
                             crate::auth::DENY_OR_MISSING
                         )));
@@ -320,7 +320,7 @@ impl DsqpExecutor {
         let _index_write_guard = self
             .index_rebuild_lock
             .write()
-            .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire index-rebuild write lock: {}", e)))?;
         for (key, values) in batch_refs {
             #[cfg(feature = "vector-search")]
             self.index_vector_if_present(&req.table, *key, values)?;
@@ -438,7 +438,7 @@ impl DsqpExecutor {
             let _index_write_guard = self
                 .index_rebuild_lock
                 .write()
-                .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("failed to acquire index-rebuild write lock: {}", e)))?;
             self.remove_vector_index(&req.table, key);
             self.remove_text_index(&req.table, key);
             let mut row_data = data_map.clone();
@@ -467,7 +467,7 @@ impl DsqpExecutor {
         tracing::info!(
             matched = existing.len(),
             updated = updated.len(),
-            "Upsert 更新了所有匹配行"
+            "Upsert updated all matching rows"
         );
         Ok(updated)
     }

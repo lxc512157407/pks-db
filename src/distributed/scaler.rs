@@ -261,7 +261,7 @@ impl ClusterScaler {
         let mut nodes = self.nodes.write();
         let desc = nodes
             .get_mut(&node_id)
-            .ok_or_else(|| PksError::Internal(format!("节点 {} 不在集群中", node_id)))?;
+            .ok_or_else(|| PksError::Internal(format!("node {} is not in the cluster", node_id)))?;
         desc.state = ComputeNodeState::Draining;
         tracing::info!(node_id = ?node_id, "节点开始 draining");
         Ok(())
@@ -272,7 +272,7 @@ impl ClusterScaler {
         let mut nodes = self.nodes.write();
         let desc = nodes
             .get_mut(&node_id)
-            .ok_or_else(|| PksError::Internal(format!("节点 {} 不在集群中", node_id)))?;
+            .ok_or_else(|| PksError::Internal(format!("node {} is not in the cluster", node_id)))?;
         desc.state = ComputeNodeState::Serving;
         desc.start_ts = Some(
             std::time::SystemTime::now()
@@ -292,7 +292,7 @@ impl ClusterScaler {
         let mut nodes = self.nodes.write();
         let desc = nodes
             .get_mut(&node_id)
-            .ok_or_else(|| PksError::Internal(format!("节点 {} 不在集群中", node_id)))?;
+            .ok_or_else(|| PksError::Internal(format!("node {} is not in the cluster", node_id)))?;
         desc.state = ComputeNodeState::Failed;
         tracing::warn!(node_id = ?node_id, "节点标记为 failed");
         Ok(())

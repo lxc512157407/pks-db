@@ -45,7 +45,7 @@ impl Default for ColumnBlock {
 impl ColumnBlock {
     pub fn new() -> Self {
         ColumnBlock {
-            data: TypedColumn::I64(Vec::new()),
+            data: TypedColumn::I64(std::sync::Arc::new(Vec::new())),
             pending: Vec::with_capacity(BLOCK_SIZE),
             null_bitmap: Vec::with_capacity(BLOCK_SIZE),
             zone_map: None,

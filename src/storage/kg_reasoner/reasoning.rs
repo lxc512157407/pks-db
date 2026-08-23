@@ -109,7 +109,7 @@ impl KnowledgeGraph {
             tracing::warn!(
                 rule_name = %rule.name,
                 limit = MAX_RULE_BINDINGS,
-                "前向推理绑定数达到上限并截断（审计 23 🔴-1：防笛卡尔积 join DoS）"
+                "forward-inference bindings reached the limit and were truncated (audit 23 🔴-1: anti cartesian-join DoS)"
             );
         }
 

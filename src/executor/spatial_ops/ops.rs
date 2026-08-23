@@ -35,7 +35,7 @@ fn index_key(table: &str, column: &str) -> String {
 fn parse_column(req: &DsqpRequest) -> PksResult<&str> {
     req.column
         .as_deref()
-        .ok_or_else(|| PksError::ValidationError("column 字段不能为空".into()))
+        .ok_or_else(|| PksError::ValidationError("the column field must not be empty".into()))
 }
 
 /// 从请求解析 [f64; N] 数组
@@ -45,11 +45,11 @@ fn parse_f64_array(
     n: usize,
 ) -> PksResult<Vec<f64>> {
     let arr = data.get(key).and_then(|v| v.as_array()).ok_or_else(|| {
-        PksError::ValidationError(format!("data.{} 必须是长度为 {} 的数字数组", key, n))
+        PksError::ValidationError(format!("data.{} must be a numeric array of length {}", key, n))
     })?;
     if arr.len() != n {
         return Err(PksError::ValidationError(format!(
-            "data.{} 必须是 {} 元素数组，实际 {}",
+            "data.{} must be an array of {} elements, got {}",
             key,
             n,
             arr.len()
@@ -59,7 +59,7 @@ fn parse_f64_array(
         .enumerate()
         .map(|(i, v)| {
             v.as_f64()
-                .ok_or_else(|| PksError::ValidationError(format!("data.{}[{}] 必须是数字", key, i)))
+                .ok_or_else(|| PksError::ValidationError(format!("data.{}[{}] must be numeric", key, i)))
         })
         .collect()
 }
@@ -82,7 +82,7 @@ pub fn execute_spatial_build_index(
         RTreeIndex::build_from_rects(&rects, &row_ids, RTreeConfig::default())
     } else {
         return Err(PksError::ValidationError(format!(
-            "列 {}.{} 不是 Point/Rect 类型，或为空",
+            "column {}.{} is not of Point/Rect type, or is empty",
             req.table, col_name
         )));
     };
@@ -96,7 +96,7 @@ pub fn execute_spatial_build_index(
         let mut built = executor
             .built_indices
             .write()
-            .map_err(|e| PksError::Internal(format!("built_indices 写锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire built_indices write lock: {}", e)))?;
         built.insert(key.clone(), Box::new(tree));
     }
 
@@ -105,7 +105,7 @@ pub fn execute_spatial_build_index(
         let mut plugins = executor
             .index_plugins
             .write()
-            .map_err(|e| PksError::Internal(format!("index_plugins 写锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire index_plugins write lock: {}", e)))?;
         plugins
             .entry("rtree".to_string())
             .or_insert_with(|| Arc::new(RTreeIndexPlugin::new_default()));
@@ -142,7 +142,7 @@ pub fn execute_spatial_search(
     let data_obj = req
         .data
         .as_object()
-        .ok_or_else(|| PksError::ValidationError("data 必须是 JSON 对象".into()))?;
+        .ok_or_else(|| PksError::ValidationError("data must be a JSON object".into()))?;
     let bbox = parse_f64_array(data_obj, "bbox", 4)?;
     let bbox_arr = [bbox[0], bbox[1], bbox[2], bbox[3]];
 
@@ -151,13 +151,13 @@ pub fn execute_spatial_search(
         let built = executor
             .built_indices
             .read()
-            .map_err(|e| PksError::Internal(format!("built_indices 读锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire built_indices read lock: {}", e)))?;
         let any = built.get(&key).ok_or_else(|| {
-            PksError::ValidationError(format!("索引 {} 未构建，请先调用 spatial_build_index", key))
+            PksError::ValidationError(format!("index {} not built; call spatial_build_index first", key))
         })?;
         let tree = any
             .downcast_ref::<RTreeIndex>()
-            .ok_or_else(|| PksError::Internal("索引类型不匹配，期望 RTreeIndex".into()))?;
+            .ok_or_else(|| PksError::Internal("index type mismatch, expected RTreeIndex".into()))?;
         let mbr = Mbr::from_rect(bbox_arr);
         tree.search_window(&mbr)
     };
@@ -189,7 +189,7 @@ pub fn execute_spatial_knn(
     let data_obj = req
         .data
         .as_object()
-        .ok_or_else(|| PksError::ValidationError("data 必须是 JSON 对象".into()))?;
+        .ok_or_else(|| PksError::ValidationError("data must be a JSON object".into()))?;
     let point = parse_f64_array(data_obj, "point", 2)?;
     let top_k = req.top_k.unwrap_or(10).min(1000);
 
@@ -198,13 +198,13 @@ pub fn execute_spatial_knn(
         let built = executor
             .built_indices
             .read()
-            .map_err(|e| PksError::Internal(format!("built_indices 读锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire built_indices read lock: {}", e)))?;
         let any = built.get(&key).ok_or_else(|| {
-            PksError::ValidationError(format!("索引 {} 未构建，请先调用 spatial_build_index", key))
+            PksError::ValidationError(format!("index {} not built; call spatial_build_index first", key))
         })?;
         let tree = any
             .downcast_ref::<RTreeIndex>()
-            .ok_or_else(|| PksError::Internal("索引类型不匹配，期望 RTreeIndex".into()))?;
+            .ok_or_else(|| PksError::Internal("index type mismatch, expected RTreeIndex".into()))?;
         tree.search_knn([point[0] as f32, point[1] as f32], top_k)
     };
 
@@ -254,11 +254,11 @@ pub fn execute_spatial_persist(
     let data_obj = req
         .data
         .as_object()
-        .ok_or_else(|| PksError::ValidationError("data 必须是 JSON 对象".into()))?;
+        .ok_or_else(|| PksError::ValidationError("data must be a JSON object".into()))?;
     let path_str = data_obj
         .get("path")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| PksError::ValidationError("data.path 必须是字符串（目标 .pksr 文件路径）".into()))?;
+        .ok_or_else(|| PksError::ValidationError("data.path must be a string (target .pksr file path)".into()))?;
     let path = std::path::Path::new(path_str);
 
     // 2. 获取索引并序列化
@@ -266,16 +266,16 @@ pub fn execute_spatial_persist(
         let built = executor
             .built_indices
             .read()
-            .map_err(|e| PksError::Internal(format!("built_indices 读锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire built_indices read lock: {}", e)))?;
         let any = built.get(&key).ok_or_else(|| {
             PksError::ValidationError(format!(
-                "索引 {} 未构建，请先调用 spatial_build_index",
+                "index {} not built; call spatial_build_index first",
                 key
             ))
         })?;
         let tree = any
             .downcast_ref::<RTreeIndex>()
-            .ok_or_else(|| PksError::Internal("索引类型不匹配，期望 RTreeIndex".into()))?;
+            .ok_or_else(|| PksError::Internal("index type mismatch, expected RTreeIndex".into()))?;
         let stats = (tree.node_count(), tree.height(), tree.len());
         tree.save_to_path(path).map_err(PksError::StorageError)?;
         stats
@@ -310,15 +310,15 @@ fn extract_spatial_column(
     let tables = executor
         .columnar_tables()
         .read()
-        .map_err(|e| PksError::Internal(format!("获取列存管理器失败: {}", e)))?;
+        .map_err(|e| PksError::Internal(format!("failed to get columnar manager: {}", e)))?;
     let table_ref = tables
         .get_table(table)
-        .ok_or_else(|| PksError::ValidationError(format!("列存表 {} 不存在", table)))?;
+        .ok_or_else(|| PksError::ValidationError(format!("columnar table {} not found", table)))?;
 
     let values = table_ref.scan_column(col_name);
     if values.is_empty() {
         return Err(PksError::ValidationError(format!(
-            "列 {}.{} 为空或不存在",
+            "column {}.{} is empty or does not exist",
             table, col_name
         )));
     }
@@ -339,7 +339,7 @@ fn extract_spatial_column(
             }
             _ => {
                 return Err(PksError::ValidationError(format!(
-                    "列 {}.{} 不是 Point/Rect 类型（第 {} 行）",
+                    "column {}.{} is not of Point/Rect type (row {})",
                     table, col_name, i
                 )));
             }
@@ -361,10 +361,10 @@ fn fetch_rows_by_ids(
     let tables = executor
         .columnar_tables()
         .read()
-        .map_err(|e| PksError::Internal(format!("获取列存管理器失败: {}", e)))?;
+        .map_err(|e| PksError::Internal(format!("failed to get columnar manager: {}", e)))?;
     let table_ref = tables
         .get_table(table)
-        .ok_or_else(|| PksError::ValidationError(format!("列存表 {} 不存在", table)))?;
+        .ok_or_else(|| PksError::ValidationError(format!("columnar table {} not found", table)))?;
 
     let mut result = Vec::with_capacity(row_ids.len());
     for &rowid in row_ids {

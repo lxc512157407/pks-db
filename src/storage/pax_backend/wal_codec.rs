@@ -141,7 +141,7 @@ fn encode_fields(buf: &mut Vec<u8>, fields: &HashMap<String, serde_json::Value>)
     if fields.len() > u16::MAX as usize {
         tracing::error!(
             field_count = fields.len(),
-            "字段数 {} 超过 u16::MAX (65535)，仅编码前 65535 个字段 (STORAGE-009)",
+            "field count {} exceeds u16::MAX (65535); only the first 65535 fields are encoded (STORAGE-009)",
             fields.len()
         );
     }

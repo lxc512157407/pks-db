@@ -250,7 +250,7 @@ impl ReplicationCoordinator {
         let change = {
             let config = self.config.read();
             super::membership::MembershipChange::remove_node_by_id(node_id, &config)
-                .ok_or_else(|| PksError::Internal(format!("节点 {} 不存在", node_id)))?
+                .ok_or_else(|| PksError::Internal(format!("node {} does not exist", node_id)))?
         };
         self.propose_membership_change(change)
     }
@@ -267,7 +267,7 @@ impl ReplicationCoordinator {
         {
             let config = self.config.read();
             if let Err(reason) = config.validate_membership_change(&change) {
-                return Err(PksError::Internal(format!("成员变更校验失败: {}", reason)));
+                return Err(PksError::Internal(format!("membership change validation failed: {}", reason)));
             }
         }
 
@@ -311,7 +311,7 @@ impl ReplicationCoordinator {
             }
             Err(e) => {
                 tracing::warn!(error = %e, "成员变更复制失败");
-                return Err(PksError::Internal(format!("成员变更复制失败: {}", e)));
+                return Err(PksError::Internal(format!("membership change replication failed: {}", e)));
             }
         }
 

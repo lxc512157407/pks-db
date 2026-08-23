@@ -21,7 +21,7 @@ impl DsqpWarning {
         let fields: Vec<String> = tables.iter().map(|t| format!("{}.{}", t, field)).collect();
         Self {
             code: "AMBIGUOUS_FIELD".into(),
-            message: format!("字段 '{}' 在多个表中存在，已全部返回", field),
+            message: format!("field '{}' exists in multiple tables; all returned", field),
             fields: Some(fields),
         }
     }
@@ -30,7 +30,7 @@ impl DsqpWarning {
     pub fn result_truncated(limit: usize) -> Self {
         Self {
             code: "RESULT_TRUNCATED".into(),
-            message: format!("结果超过上限被截断，仅返回 {} 条", limit),
+            message: format!("result truncated to {} rows due to limit", limit),
             fields: None,
         }
     }

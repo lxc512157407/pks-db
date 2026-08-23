@@ -118,7 +118,7 @@ impl EnsembleLearnedBloomFilter {
             feature_dim = self.feature_dim,
             oracle_count = self.oracles.len(),
             negative_count = negatives.len(),
-            "开始 oracle 在线训练"
+            "starting online oracle training"
         );
         let lr = 0.01;
         for oracle in &mut self.oracles {

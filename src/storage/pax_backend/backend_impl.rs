@@ -83,7 +83,7 @@ impl StorageBackend for PaxBackend {
             }
             Ok(())
         })
-        .map_err(|e| PksError::DatabaseError(format!("WAL 重放失败: {}", e)))?;
+        .map_err(|e| PksError::DatabaseError(format!("WAL replay failed: {}", e)))?;
 
         self.sync_entity_graph();
         Ok(())
@@ -172,7 +172,7 @@ impl StorageBackend for PaxBackend {
         let old_row = self.get(table, key)?.map(|r| (*r).clone());
         self.save_txn_snapshot(txn_id, table, key, old_row)?;
         self.wal_append(table, key, wal_codec::PaxWalOp::Insert(values.clone()))
-            .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
+            .map_err(|e| PksError::DatabaseError(format!("WAL write failed: {}", e)))?;
         let Some(table_arc) = self.tables.get(table) else {
             return Err(PksError::TableNotFound(table.to_string()));
         };
@@ -185,7 +185,7 @@ impl StorageBackend for PaxBackend {
     fn insert_many(&self, table: &str, rows: &[(i64, HashMap<String, Value>)]) -> PksResult<()> {
         for (key, values) in rows {
             self.wal_append(table, *key, wal_codec::PaxWalOp::Insert(values.clone()))
-                .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
+                .map_err(|e| PksError::DatabaseError(format!("WAL write failed: {}", e)))?;
         }
         let Some(table_arc) = self.tables.get(table) else {
             return Err(PksError::TableNotFound(table.to_string()));
@@ -209,7 +209,7 @@ impl StorageBackend for PaxBackend {
         let value_map =
             super::backend_helpers::compact_values_to_map(table, values, &self.entity_graph_arc());
         self.wal_append(table, key, wal_codec::PaxWalOp::Insert(value_map))
-            .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
+            .map_err(|e| PksError::DatabaseError(format!("WAL write failed: {}", e)))?;
         // A3: 注册热区条目
         self.hot_region.register(table, key);
         Ok(())
@@ -227,7 +227,7 @@ impl StorageBackend for PaxBackend {
         let value_map =
             super::backend_helpers::compact_values_to_map(table, values, &self.entity_graph_arc());
         self.wal_append(table, key, wal_codec::PaxWalOp::Insert(value_map))
-            .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
+            .map_err(|e| PksError::DatabaseError(format!("WAL write failed: {}", e)))?;
         // A3: 注册热区条目（ref+TTL 追踪）
         self.hot_region.register(table, key);
         Ok(())
@@ -302,7 +302,7 @@ impl StorageBackend for PaxBackend {
         // 修复：先把 CompactValue 转成 HashMap，再写入 WAL（原代码写空 HashMap，崩溃恢复丢失更新）
         let values = compact_values_to_map(table, updates, &self.entity_graph_arc());
         self.wal_append(table, key, wal_codec::PaxWalOp::Update(values.clone()))
-            .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
+            .map_err(|e| PksError::DatabaseError(format!("WAL write failed: {}", e)))?;
         let Some(table_arc) = self.tables.get(table) else {
             return Err(PksError::TableNotFound(table.to_string()));
         };
@@ -325,7 +325,7 @@ impl StorageBackend for PaxBackend {
         let old_row = self.get(table, key)?.map(|r| (*r).clone());
         self.save_txn_snapshot(txn_id, table, key, old_row)?;
         self.wal_append(table, key, wal_codec::PaxWalOp::Update(values.clone()))
-            .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
+            .map_err(|e| PksError::DatabaseError(format!("WAL write failed: {}", e)))?;
         let Some(table_arc) = self.tables.get(table) else {
             return Err(PksError::TableNotFound(table.to_string()));
         };
@@ -353,7 +353,7 @@ impl StorageBackend for PaxBackend {
         self.save_txn_snapshot(txn_id, table, key, old_row)?;
         // 修复：原子列更新原代码没写 WAL，崩溃恢复丢失更新
         self.wal_append(table, key, wal_codec::PaxWalOp::Update(atomic_data.clone()))
-            .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
+            .map_err(|e| PksError::DatabaseError(format!("WAL write failed: {}", e)))?;
         let Some(table_arc) = self.tables.get(table) else {
             return Err(PksError::TableNotFound(table.to_string()));
         };
@@ -371,7 +371,7 @@ impl StorageBackend for PaxBackend {
         let old_row = self.get(table, key)?.map(|r| (*r).clone());
         self.save_txn_snapshot(txn_id, table, key, old_row)?;
         self.wal_append(table, key, wal_codec::PaxWalOp::Delete)
-            .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
+            .map_err(|e| PksError::DatabaseError(format!("WAL write failed: {}", e)))?;
         // 从 bitcask 热区删除（insert_many_binary 小批量走 bitcask，删除须同步）
         crate::storage::pks_backend::StorageBackend::delete_with_txn(
             &self.bitcask,
@@ -435,6 +435,87 @@ impl StorageBackend for PaxBackend {
                 hot_rows,
                 &field_names,
             ));
+        }
+        Ok(chunks)
+    }
+
+    /// plan30：带块级剪枝提示的列直出。pax 块按 zone map × hint 交空跳块（
+    /// `PaxTable::scan_columns_pruned`），热区尾块无 zone map 恒全量——正确性
+    /// 由 DataFusion FilterExec 兜底，hints 仅减少 gather 数据量。
+    fn scan_columns_pruned(
+        &self,
+        table: &str,
+        fields: &[String],
+        hints: &std::collections::HashMap<String, crate::storage::pks_backend::RangeHint>,
+    ) -> PksResult<Vec<crate::storage::pks_backend::ColumnarChunk>> {
+        // 1. 热区投影行先行（需其 key 集合来剔除 pax 侧旧行）——与 scan_columns 一致
+        let hot_rows = self.scan_projected_bitcask(table, fields)?;
+        if !hot_rows.is_empty() {
+            self.touch_heat(table);
+        }
+        let hot_keys: std::collections::HashSet<i64> = hot_rows.iter().map(|r| r.key).collect();
+
+        // 2. pax 列直出（带剪枝）
+        self.promote_warm_blocks(table);
+        let pax_chunks = {
+            let Some(table_arc) = self.tables.get(table) else {
+                return Err(PksError::TableNotFound(table.to_string()));
+            };
+            let t = table_arc.lock();
+            t.scan_columns_pruned(fields, &hot_keys, hints)
+        };
+
+        // 3. 热区行转列追加（无 zone map，不参与剪枝——FilterExec 兜底）
+        let mut chunks = pax_chunks;
+        if !hot_rows.is_empty() {
+            let field_names: Vec<String> = if fields.is_empty() {
+                hot_rows
+                    .first()
+                    .map(|r| (*r.field_names).clone())
+                    .unwrap_or_default()
+            } else {
+                fields.to_vec()
+            };
+            chunks.push(crate::storage::pks_backend::ColumnarChunk::from_rows(
+                hot_rows,
+                &field_names,
+            ));
+        }
+        Ok(chunks)
+    }
+
+    /// plan32 W2.5：仅键扫描——空投影（count(*) 等无列聚合）不需要任何数据列。
+    /// pax 侧零列接触（`PaxTable::scan_keys_pruned`：存活键 + zone map 剪枝）；
+    /// 热区行存本就少量，仍走行路径取键（覆盖语义：热区 key 先剔除 pax 旧行）。
+    fn scan_keys_pruned(
+        &self,
+        table: &str,
+        hints: &std::collections::HashMap<String, crate::storage::pks_backend::RangeHint>,
+    ) -> PksResult<Vec<crate::storage::pks_backend::ColumnarChunk>> {
+        // 1. 热区键先行（其 key 集合用于剔除 pax 侧旧行）——与 scan_columns_pruned 一致
+        let hot_rows = self.scan_projected_bitcask(table, &[])?;
+        if !hot_rows.is_empty() {
+            self.touch_heat(table);
+        }
+        let hot_keys: std::collections::HashSet<i64> = hot_rows.iter().map(|r| r.key).collect();
+
+        // 2. pax 仅键扫描（带剪枝，零列接触）
+        self.promote_warm_blocks(table);
+        let mut chunks = {
+            let Some(table_arc) = self.tables.get(table) else {
+                return Err(PksError::TableNotFound(table.to_string()));
+            };
+            let t = table_arc.lock();
+            t.scan_keys_pruned(&hot_keys, hints)
+        };
+
+        // 3. 热区键追加（覆盖语义已由第 2 步剔除保证）
+        if !hot_rows.is_empty() {
+            chunks.push(crate::storage::pks_backend::ColumnarChunk {
+                keys: hot_rows.iter().map(|r| r.key).collect(),
+                columns: Vec::new(),
+                field_names: Vec::new(),
+            });
         }
         Ok(chunks)
     }

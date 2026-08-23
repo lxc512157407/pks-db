@@ -11,8 +11,21 @@
 //! - 特殊字符节点名、Unicode、超长字符串
 
 use crate::PksDb;
+use crate::auth::Principal;
+use crate::auth::principal_context::scope_with_auth_sync;
 use crate::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
+
+/// 以 super_admin 身份执行请求（DML 类测试需已认证主体，见 🔴-18.99/S23.1；
+/// KgQuery 只读亦可走 admin，统一入口）。
+fn execute_as_admin(
+    db: &PksDb,
+    req: &DsqpRequest,
+) -> crate::error::PksResult<crate::protocol::DsqpResponse> {
+    scope_with_auth_sync(Some(Principal::super_admin("kg-ops-test")), None, || {
+        db.execute(req)
+    })
+}
 
 /// 创建测试用的数据库
 fn create_test_db() -> PksDb {
@@ -39,7 +52,7 @@ fn bug_19_401_empty_subject() {
     req.predicate = Some("predicate1".to_string());
     req.object = Some("object1".to_string());
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // BATCH12-🔴-7 修复：恒真断言改为具体断言
     // 空 subject 应该返回错误，不应该 panic
@@ -58,7 +71,7 @@ fn bug_19_402_empty_predicate() {
     req.predicate = Some("".to_string());
     req.object = Some("object1".to_string());
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 空 predicate 应该返回错误，不应该 panic
     assert!(result.is_err(), "Should handle empty predicate gracefully");
@@ -76,7 +89,7 @@ fn bug_19_403_empty_object() {
     req.predicate = Some("predicate1".to_string());
     req.object = Some("".to_string());
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 空 object 应该返回错误，不应该 panic
     assert!(result.is_err(), "Should handle empty object gracefully");
@@ -94,7 +107,7 @@ fn bug_19_404_all_empty_parameters() {
     req.predicate = Some("".to_string());
     req.object = Some("".to_string());
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 全空参数应该返回错误，不应该 panic
     assert!(
@@ -115,7 +128,7 @@ fn bug_19_405_special_characters_in_subject() {
     req.predicate = Some("predicate1".to_string());
     req.object = Some("object1".to_string());
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 特殊字符不应该导致注入或 panic
     assert!(result.is_ok(), "Should handle special characters safely");
@@ -133,7 +146,7 @@ fn bug_19_406_unicode_in_subject() {
     req.predicate = Some("谓词1".to_string());
     req.object = Some("对象1".to_string());
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // Unicode 字符不应该 panic
     assert!(result.is_ok(), "Should handle Unicode gracefully");
@@ -151,7 +164,7 @@ fn bug_19_407_very_long_subject() {
     req.predicate = Some("predicate1".to_string());
     req.object = Some("object1".to_string());
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 超长 subject 不应该 panic
     assert!(result.is_ok(), "Should handle very long subject gracefully");
@@ -170,7 +183,7 @@ fn bug_19_408_empty_entries_array() {
     req.object = Some("object1".to_string());
     req.data = json!({"entries": []});
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 空 entries 不应该 panic
     assert!(result.is_ok(), "Should handle empty entries gracefully");
@@ -189,7 +202,7 @@ fn bug_19_409_malformed_entries_not_array() {
     req.object = Some("object1".to_string());
     req.data = json!({"entries": "not an array"});
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 错误格式不应该 panic
     assert!(result.is_ok(), "Should handle malformed entries gracefully");
@@ -214,7 +227,7 @@ fn bug_19_410_entries_with_non_object_elements() {
         ]
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 非对象元素不应该 panic
     assert!(
@@ -242,7 +255,7 @@ fn bug_19_411_entries_with_missing_fields() {
         ]
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 缺失字段不应该 panic
     assert!(
@@ -274,7 +287,7 @@ fn bug_19_412_massive_entries_array() {
     req.object = Some("object1".to_string());
     req.data = json!({"entries": entries});
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 大量 entries 不应该 panic
     assert!(result.is_ok(), "Should handle massive entries gracefully");
@@ -294,7 +307,7 @@ fn bug_19_413_query_with_empty_pattern() {
     req.predicate = Some("".to_string());
     req.object = Some("".to_string());
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 空模式不应该 panic
     assert!(
@@ -314,7 +327,7 @@ fn bug_19_414_query_with_nonexistent_table() {
     req.table = "nonexistent_kg".to_string();
     req.subject = Some("subject1".to_string());
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 查询不存在的表应该返回错误，不应该 panic
     // 注：kg_query 在表不存在时返回 Ok，错误在响应体的 status/error 中
@@ -340,7 +353,7 @@ fn bug_19_415_add_then_query_same_triple() {
     add_req.predicate = Some("knows".to_string());
     add_req.object = Some("Bob".to_string());
 
-    let add_result = db.execute(&add_req);
+    let add_result = execute_as_admin(&db, &add_req);
 
     // 添加不应该 panic
     assert!(add_result.is_ok(), "Add triple should not panic");
@@ -352,7 +365,7 @@ fn bug_19_415_add_then_query_same_triple() {
     query_req.predicate = Some("knows".to_string());
     query_req.object = Some("Bob".to_string());
 
-    let query_result = db.execute(&query_req);
+    let query_result = execute_as_admin(&db, &query_req);
 
     // 查询不应该 panic
     assert!(query_result.is_ok(), "Query should not panic");
@@ -381,7 +394,7 @@ fn bug_19_416_query_wildcard_subject() {
     req.predicate = Some("knows".to_string());
     req.object = Some("Bob".to_string());
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 通配符不应该 panic
     assert!(result.is_ok(), "Should handle wildcard gracefully");
@@ -400,7 +413,7 @@ fn bug_19_417_query_wildcard_predicate() {
     req.predicate = Some("*".to_string());
     req.object = Some("Bob".to_string());
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 通配符不应该 panic
     assert!(result.is_ok(), "Should handle wildcard gracefully");
@@ -419,7 +432,7 @@ fn bug_19_418_query_wildcard_object() {
     req.predicate = Some("knows".to_string());
     req.object = Some("*".to_string());
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 通配符不应该 panic
     assert!(result.is_ok(), "Should handle wildcard gracefully");
@@ -437,7 +450,7 @@ fn bug_19_419_null_parameters() {
     req.predicate = Some("null_predicate".to_string());
     req.object = Some("null_object".to_string());
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 特殊 null 字符串不应该 panic
     assert!(
@@ -459,7 +472,7 @@ fn bug_19_420_duplicate_triple_add() {
         req.predicate = Some("knows".to_string());
         req.object = Some("Bob".to_string());
 
-        let result = db.execute(&req);
+        let result = execute_as_admin(&db, &req);
 
         // 重复添加不应该 panic
         assert!(
@@ -482,7 +495,7 @@ fn bug_19_421_concurrent_triple_adds() {
         req.predicate = Some("predicate_knows".to_string());
         req.object = Some(format!("object_{}", i));
 
-        let result = db.execute(&req);
+        let result = execute_as_admin(&db, &req);
 
         // 并发添加不应该 panic
         assert!(result.is_ok(), "Should handle concurrent adds gracefully");
@@ -501,10 +514,15 @@ fn bug_19_422_empty_table_name() {
     req.predicate = Some("predicate1".to_string());
     req.object = Some("object1".to_string());
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
-    // 空表名不应该 panic
-    assert!(result.is_ok(), "Should handle empty table name gracefully");
+    // 空表名：KgAddTriple requires_table()=true，协议层 validate_request 拒绝
+    // （ValidationError "table is empty"）——KG 图按表名隔离，无名图非法。
+    // 优雅处理 = 返回 Err 而非 panic（与空 subject/predicate/object 同语义）。
+    assert!(
+        result.is_err(),
+        "Should reject empty table name with ValidationError"
+    );
 }
 
 #[test]
@@ -519,7 +537,7 @@ fn bug_19_423_special_characters_in_table_name() {
     req.predicate = Some("predicate1".to_string());
     req.object = Some("object1".to_string());
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 特殊字符不应该导致注入或 panic
     assert!(result.is_ok(), "Should handle special characters safely");
@@ -543,7 +561,7 @@ fn bug_19_424_entries_override_defaults() {
         ]
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // entries 覆盖不应该 panic
     assert!(result.is_ok(), "Should handle entries override gracefully");
@@ -568,7 +586,7 @@ fn bug_19_425_nested_entries_structure() {
         ]
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 嵌套结构不应该 panic
     assert!(result.is_ok(), "Should handle nested entries gracefully");
@@ -586,7 +604,7 @@ fn bug_19_426_numeric_subject_and_object() {
     req.predicate = Some("predicate1".to_string());
     req.object = Some("67890".to_string());
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 数值节点名不应该 panic
     assert!(
@@ -607,7 +625,7 @@ fn bug_19_427_query_with_no_matching_results() {
     req.predicate = Some("nonexistent_predicate".to_string());
     req.object = Some("nonexistent_object".to_string());
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 空查询结果不应该 panic
     assert!(
@@ -639,7 +657,7 @@ fn bug_19_428_add_with_empty_object_override() {
         ]
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 空 object 覆盖不应该 panic
     assert!(
@@ -660,7 +678,7 @@ fn bug_19_429_very_long_all_parameters() {
     req.predicate = Some("b".repeat(10000));
     req.object = Some("c".repeat(10000));
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 超长参数不应该 panic
     assert!(
@@ -680,7 +698,7 @@ fn bug_19_430_query_with_only_subject() {
     req.subject = Some("Alice".to_string());
     // predicate 和 object 都不提供
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 部分参数不应该 panic
     assert!(
@@ -700,7 +718,7 @@ fn bug_19_431_query_with_only_predicate() {
     req.predicate = Some("knows".to_string());
     // subject 和 object 都不提供
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 部分参数不应该 panic
     assert!(
@@ -720,7 +738,7 @@ fn bug_19_432_query_with_only_object() {
     req.object = Some("Bob".to_string());
     // subject 和 predicate 都不提供
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 部分参数不应该 panic
     assert!(
@@ -741,7 +759,7 @@ fn bug_19_433_add_with_null_data() {
     req.object = Some("object1".to_string());
     req.data = json!(null);
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // null data 不应该 panic
     assert!(result.is_ok(), "Should handle null data gracefully");
@@ -759,7 +777,7 @@ fn bug_19_434_query_with_unicode_pattern() {
     req.predicate = Some("关系1".to_string());
     req.object = Some("对象1".to_string());
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // Unicode 模式不应该 panic
     assert!(result.is_ok(), "Should handle Unicode pattern gracefully");
@@ -784,7 +802,7 @@ fn bug_19_435_very_long_entries_objects() {
         ]
     });
 
-    let result = db.execute(&req);
+    let result = execute_as_admin(&db, &req);
 
     // 超长字段值不应该 panic
     assert!(

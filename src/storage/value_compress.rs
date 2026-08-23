@@ -97,7 +97,7 @@ pub fn decompress(data: &[u8]) -> Option<Vec<u8>> {
         let declared_size = u32::from_le_bytes(size_bytes) as usize;
         if declared_size > MAX_DECOMPRESSED_SIZE {
             tracing::warn!(
-                "LZ4 声明解压尺寸过大 ({}B > {}B)，拒绝解压防 OOM",
+                "LZ4 declared decompressed size too large ({}B > {}B); refusing to decompress to prevent OOM",
                 declared_size,
                 MAX_DECOMPRESSED_SIZE
             );
@@ -109,7 +109,7 @@ pub fn decompress(data: &[u8]) -> Option<Vec<u8>> {
                 // 解压失败：返回 None 让调用方明确感知失败，
                 // 而不是静默返回包含 magic byte 的原始数据。
                 // 注意：这可能是加密数据首字节碰巧为 0xFF 的情况。
-                tracing::warn!("LZ4 解压失败 (magic=0xFF): {}", e);
+                tracing::warn!("LZ4 decompression failed (magic=0xFF): {}", e);
                 None
             }
         }

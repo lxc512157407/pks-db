@@ -89,7 +89,7 @@ impl PartitionedIndex {
         if self.indexes.len() <= 1 {
             assert!(
                 !self.indexes.is_empty(),
-                "PartitionedIndex::indexes 不能为空"
+                "PartitionedIndex::indexes must not be empty"
             );
             return &self.indexes[0];
         }
@@ -120,7 +120,7 @@ impl PartitionedIndex {
         if self.indexes.len() <= 1 {
             assert!(
                 !self.indexes.is_empty(),
-                "PartitionedIndex::indexes 不能为空"
+                "PartitionedIndex::indexes must not be empty"
             );
             return self.indexes[0].replace_batch(items, key_verifier);
         }

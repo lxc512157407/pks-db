@@ -52,14 +52,14 @@ impl DsqpExecutor {
         let kg = self
             .kg_graphs()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取 KG 读锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire KG read lock: {}", e)))?;
         let all_triples = kg.export_all_triples();
         let mut total = 0u64;
         w.write_all(&(all_triples.len() as u32).to_le_bytes())?;
         for (graph_name, triples) in &all_triples {
             Self::write_string_entry(w, graph_name)?;
             let json = serde_json::to_vec(triples)
-                .map_err(|e| PksError::Internal(format!("KG 三元组序列化失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("KG triple serialization failed: {}", e)))?;
             w.write_all(&(json.len() as u32).to_le_bytes())?;
             w.write_all(&json)?;
             total += triples.len() as u64;
@@ -73,7 +73,7 @@ impl DsqpExecutor {
         let indexes = self
             .text_indexes()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取 TextIndex 读锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire TextIndex read lock: {}", e)))?;
         let table_names: Vec<&String> = indexes.keys().collect();
         w.write_all(&(table_names.len() as u32).to_le_bytes())?;
         for name in &table_names {
@@ -88,7 +88,7 @@ impl DsqpExecutor {
         let indexes = self
             .graph_indexes()
             .read()
-            .map_err(|e| PksError::Internal(format!("获取 GraphIndex 读锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire GraphIndex read lock: {}", e)))?;
         w.write_all(&(indexes.len() as u32).to_le_bytes())?;
         let mut total = 0u64;
         for (table_name, index) in indexes.iter() {
@@ -99,7 +99,7 @@ impl DsqpExecutor {
                 .map(|e| json!({ "src": e.src, "dst": e.dst, "weight": e.weight }))
                 .collect();
             let json = serde_json::to_vec(&edges)
-                .map_err(|e| PksError::Internal(format!("GraphEdge 序列化失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("GraphEdge serialization failed: {}", e)))?;
             w.write_all(&(json.len() as u32).to_le_bytes())?;
             w.write_all(&json)?;
             total += edges.len() as u64;
@@ -129,7 +129,7 @@ impl DsqpExecutor {
         let num_graphs = u32::from_le_bytes(buf4) as usize;
         if num_graphs > MAX_GRAPHS {
             return Err(PksError::CapacityExceeded(format!(
-                "图谱数 {} 超过上限 {}（EXEC-003 防护）",
+                "graph count {} exceeds limit {} (EXEC-003 guard)",
                 num_graphs, MAX_GRAPHS
             )));
         }
@@ -138,27 +138,27 @@ impl DsqpExecutor {
         let mut kg = self
             .kg_graphs()
             .write()
-            .map_err(|e| PksError::Internal(format!("获取 KG 写锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire KG write lock: {}", e)))?;
 
         for _ in 0..num_graphs {
             r.read_exact(&mut buf4).map_err(Self::io_err)?;
             let name_len = u32::from_le_bytes(buf4) as usize;
             if name_len > MAX_NAME_LEN {
                 return Err(PksError::CapacityExceeded(format!(
-                    "图谱名长度 {} 超过上限 {}（EXEC-003 防护）",
+                    "graph name length {} exceeds limit {} (EXEC-003 guard)",
                     name_len, MAX_NAME_LEN
                 )));
             }
             let mut name_buf = vec![0u8; name_len];
             r.read_exact(&mut name_buf).map_err(Self::io_err)?;
             let graph_name = String::from_utf8(name_buf)
-                .map_err(|e| PksError::Internal(format!("图谱名解码失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("failed to decode graph name: {}", e)))?;
 
             r.read_exact(&mut buf4).map_err(Self::io_err)?;
             let json_len = u32::from_le_bytes(buf4) as usize;
             if json_len > MAX_JSON_LEN {
                 return Err(PksError::CapacityExceeded(format!(
-                    "KG JSON 长度 {} 超过上限 {}（EXEC-003 防护）",
+                    "KG JSON length {} exceeds limit {} (EXEC-003 guard)",
                     json_len, MAX_JSON_LEN
                 )));
             }
@@ -167,7 +167,7 @@ impl DsqpExecutor {
 
             let triples: Vec<crate::storage::kg_reasoner::Triple> =
                 serde_json::from_slice(&json_buf)
-                    .map_err(|e| PksError::Internal(format!("KG 三元组反序列化失败: {}", e)))?;
+                    .map_err(|e| PksError::Internal(format!("KG triple deserialization failed: {}", e)))?;
             total += triples.len() as u64;
             kg.import_triples(&graph_name, &triples);
         }
@@ -189,7 +189,7 @@ impl DsqpExecutor {
         let num_tables = u32::from_le_bytes(buf4) as usize;
         if num_tables > MAX_TABLES {
             return Err(PksError::CapacityExceeded(format!(
-                "Text 索引表数 {} 超过上限 {}（EXEC-003 防护）",
+                "text-index table count {} exceeds limit {} (EXEC-003 guard)",
                 num_tables, MAX_TABLES
             )));
         }
@@ -200,14 +200,14 @@ impl DsqpExecutor {
             let name_len = u32::from_le_bytes(buf4) as usize;
             if name_len > MAX_NAME_LEN {
                 return Err(PksError::CapacityExceeded(format!(
-                    "Text 索引表名长度 {} 超过上限 {}（EXEC-003 防护）",
+                    "text-index table name length {} exceeds limit {} (EXEC-003 guard)",
                     name_len, MAX_NAME_LEN
                 )));
             }
             let mut name_buf = vec![0u8; name_len];
             r.read_exact(&mut name_buf).map_err(Self::io_err)?;
             let table_name = String::from_utf8(name_buf)
-                .map_err(|e| PksError::Internal(format!("表名解码失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("failed to decode table name: {}", e)))?;
 
             let rows = self.storage.scan(&table_name)?;
             if rows.is_empty() {
@@ -217,7 +217,7 @@ impl DsqpExecutor {
             let mut indexes = self
                 .text_indexes()
                 .write()
-                .map_err(|e| PksError::Internal(format!("获取 TextIndex 写锁失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("failed to acquire TextIndex write lock: {}", e)))?;
             let index = indexes
                 .entry(table_name.clone())
                 .or_insert_with(crate::storage::bm25::TextPostingIndex::new);
@@ -264,7 +264,7 @@ impl DsqpExecutor {
         let num_tables = u32::from_le_bytes(buf4) as usize;
         if num_tables > MAX_TABLES {
             return Err(PksError::CapacityExceeded(format!(
-                "Graph 边表数 {} 超过上限 {}（EXEC-003 防护）",
+                "graph edge-table count {} exceeds limit {} (EXEC-003 guard)",
                 num_tables, MAX_TABLES
             )));
         }
@@ -273,27 +273,27 @@ impl DsqpExecutor {
         let mut indexes = self
             .graph_indexes()
             .write()
-            .map_err(|e| PksError::Internal(format!("获取 GraphIndex 写锁失败: {}", e)))?;
+            .map_err(|e| PksError::Internal(format!("failed to acquire GraphIndex write lock: {}", e)))?;
 
         for _ in 0..num_tables {
             r.read_exact(&mut buf4).map_err(Self::io_err)?;
             let name_len = u32::from_le_bytes(buf4) as usize;
             if name_len > MAX_NAME_LEN {
                 return Err(PksError::CapacityExceeded(format!(
-                    "Graph 边表名长度 {} 超过上限 {}（EXEC-003 防护）",
+                    "graph edge-table name length {} exceeds limit {} (EXEC-003 guard)",
                     name_len, MAX_NAME_LEN
                 )));
             }
             let mut name_buf = vec![0u8; name_len];
             r.read_exact(&mut name_buf).map_err(Self::io_err)?;
             let table_name = String::from_utf8(name_buf)
-                .map_err(|e| PksError::Internal(format!("表名解码失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("failed to decode table name: {}", e)))?;
 
             r.read_exact(&mut buf4).map_err(Self::io_err)?;
             let json_len = u32::from_le_bytes(buf4) as usize;
             if json_len > MAX_JSON_LEN {
                 return Err(PksError::CapacityExceeded(format!(
-                    "Graph 边 JSON 长度 {} 超过上限 {}（EXEC-003 防护）",
+                    "graph edge JSON length {} exceeds limit {} (EXEC-003 guard)",
                     json_len, MAX_JSON_LEN
                 )));
             }
@@ -301,7 +301,7 @@ impl DsqpExecutor {
             r.read_exact(&mut json_buf).map_err(Self::io_err)?;
 
             let edges: Vec<serde_json::Value> = serde_json::from_slice(&json_buf)
-                .map_err(|e| PksError::Internal(format!("GraphEdge 反序列化失败: {}", e)))?;
+                .map_err(|e| PksError::Internal(format!("GraphEdge deserialization failed: {}", e)))?;
 
             let index = indexes
                 .entry(table_name)

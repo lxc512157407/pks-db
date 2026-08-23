@@ -71,7 +71,7 @@ impl DigraIndex {
             // 导致 rebuild_for_range(+inf, -inf) 过滤掉所有数据。
             // 空数据集时跳过重建（保持现有图结构不变）。
             if self.field_values.is_empty() {
-                tracing::debug!("B102: 空数据集，跳过 DIGRA 索引重建");
+                tracing::debug!("B102: empty dataset, skipping DIGRA index rebuild");
                 return;
             }
             // 查询感知图重构：按当前数据范围重建
@@ -86,7 +86,7 @@ impl DigraIndex {
                 .cloned()
                 .fold(f64::NEG_INFINITY, f64::max);
             self.rebuild_for_range(low, high);
-            tracing::debug!(insert_count = self.insert_count, "DIGRA 索引已自动重建");
+            tracing::debug!(insert_count = self.insert_count, "DIGRA index automatically rebuilt");
         }
     }
 
@@ -98,7 +98,7 @@ impl DigraIndex {
             filter_field = %filter_field,
             low = filter.low,
             high = filter.high,
-            "执行范围过滤搜索"
+            "executing range-filtered search"
         );
         self.field_values
             .iter()

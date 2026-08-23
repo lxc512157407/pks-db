@@ -83,6 +83,9 @@ fn plan4_vector_index_isolation() {
 /// PksDb Insert + VectorSearch 端到端验证，防止隔离改造破坏向量路径。
 #[test]
 fn plan4_debug_vector_insert_search() {
+    use crate::auth::principal_context::scope_with_auth_sync;
+    use crate::auth::Principal;
+
     let db = super::PksDb::open_memory().expect("创建失败");
     db.create_table(crate::entity::EntityDef {
         table_name: "vec_debug".into(),
@@ -90,13 +93,21 @@ fn plan4_debug_vector_insert_search() {
     })
     .expect("建表失败");
 
+    // 🔴-18.99/S23.1 fail-closed：匿名 Insert 一律 PermissionDenied，
+    // 以 super_admin 身份执行（kg_ops_boundary_tests.rs 同款先例）。
+    let admin_scope = |req: &crate::protocol::DsqpRequest| {
+        scope_with_auth_sync(Some(Principal::super_admin("plan4-test")), None, || {
+            db.execute(req)
+        })
+    };
+
     let insert_req = crate::protocol::DsqpRequest {
         operation: crate::protocol::DsqpOperation::Insert,
         table: "vec_debug".into(),
         data: serde_json::json!({"key": "v1", "$vector": [1.0, 0.0, 0.0, 0.0]}),
         ..Default::default()
     };
-    let resp = db.execute(&insert_req).expect("插入失败");
+    let resp = admin_scope(&insert_req).expect("插入失败");
     assert!(resp.error.is_none(), "插入错误: {:?}", resp.error);
 
     let stores = db.executor.vector_stores().read().unwrap();
@@ -115,7 +126,7 @@ fn plan4_debug_vector_insert_search() {
         top_k: Some(10),
         ..Default::default()
     };
-    let search_resp = db.execute(&search_req).expect("搜索失败");
+    let search_resp = admin_scope(&search_req).expect("搜索失败");
     assert!(
         search_resp.total.unwrap_or(0) > 0,
         "搜索应返回结果, total={:?}, error={:?}",

@@ -7,10 +7,10 @@
 //! 本 provider 收 RecordBatch → 转 PKS 行 → storage.insert_many）。
 
 use crate::datafusion::arrow_conv::{
-    columnar_chunk_into_record_batch, entity_to_arrow_schema, fields_to_schema,
-    record_batches_to_pk_rows, rows_to_record_batch,
+    entity_to_arrow_schema, fields_to_schema, record_batches_to_pk_rows, rows_to_record_batch,
 };
 use crate::entity::{EntityDef, FieldDef, FieldType};
+use crate::storage::pks_backend::{NumericOrStr, RangeBound};
 use crate::storage::pks_backend::StorageBackend;
 use async_trait::async_trait;
 use datafusion::arrow::array::UInt64Array;
@@ -164,39 +164,60 @@ impl TableProvider for PksTableProvider {
         // P0 列直出路径（无谓词下推的投影/全表扫描）：scan_columns 直接产出列块
         // （pax 列存零行组装），每 chunk 一个 RecordBatch 分区——大表不再单 batch
         // 全量物化（OOM 上限解除 + DataFusion 分区并行解锁）。
-        let field_names: Vec<String> = target_fields.iter().map(|f| f.name.clone()).collect();
-        let chunks = self
-            .storage
-            .scan_columns(&self.table, &field_names)
-            .map_err(|e| {
-                DataFusionError::External(format!("PKS scan_columns failed: {e}").into())
-            })?;
-        let mut batches = Vec::with_capacity(chunks.len());
-        for chunk in chunks {
-            if chunk.num_rows() == 0 {
-                continue;
-            }
-            // plan27：消费型零拷贝转换（Buffer::from_vec 移交，chunk 转换后即弃）
-            let batch = columnar_chunk_into_record_batch(chunk, target_fields).map_err(|e| {
-                DataFusionError::External(format!("Arrow conversion failed: {e}").into())
-            })?;
-            batches.push(batch);
-        }
-        if batches.is_empty() {
-            // 空表：0 行 batch 维持 schema（DataFusion 空分区语义）
-            batches.push(RecordBatch::new_empty(Arc::clone(&schema)));
-        }
-        // MemTable 每 partition 一个 batch 向 → 分区级并行
-        let mem_table = MemTable::try_new(schema, vec![batches])?;
-        mem_table.scan(state, mem_projection, &[], limit).await
+        // plan29：eager MemTable 包装替换为 PksScanExec 流式 plan——chunk→batch
+        // 转换在流被 poll 时才做（惰性），消灭"全表 chunks + 全部 batches 双份驻留"。
+        //
+        // 空投影（count(*) 等无列聚合，优化器传 Some(&[])）：上方 projected 把它
+        // 降级为全字段——旧路径靠 MemTable 应用空投影出 0 列 batch；PksScanExec
+        // 无投影层可套，须显式走 0 列分支，否则物理 schema 列数与逻辑投影不符，
+        // DataFusion 物理计划校验直接报错。行数由 chunk.keys 携带，列数据被
+        // 0 列分支忽略。
+        //
+        // plan32 W2.5：空投影改走 scan_keys_pruned——列零接触（旧路径按 trait
+        // 契约"空字段=全列"拉全列只为拿行数），且与 plan30 剪枝叠加时只数
+        // 未剪块。DSQP count(*) 不走本链路（executor O(1) 快路径），不受影响。
+        //
+        // plan30：范围谓词提取为 RangeHint 传入——块级 zone map 与区间交空 →
+        // 整块跳过。过滤权威仍在 FilterExec（范围算子声明 Inexact：谓词进 scan
+        // 但 DF 保留过滤兜底），hints 纯减少数据搬运。
+        let hints = build_range_hints(filters, &self.visible_fields);
+        let (chunks, out_fields, out_schema) =
+            if projection.is_some_and(|idx| idx.is_empty()) {
+                let chunks = self
+                    .storage
+                    .scan_keys_pruned(&self.table, &hints)
+                    .map_err(|e| {
+                        DataFusionError::External(format!("PKS scan_keys failed: {e}").into())
+                    })?;
+                (chunks, Vec::new(), fields_to_schema(&[]))
+            } else {
+                let names: Vec<String> = target_fields.iter().map(|f| f.name.clone()).collect();
+                let chunks = self
+                    .storage
+                    .scan_columns_pruned(&self.table, &names, &hints)
+                    .map_err(|e| {
+                        DataFusionError::External(format!("PKS scan_columns failed: {e}").into())
+                    })?;
+                (chunks, target_fields.to_vec(), schema)
+            };
+        let _ = mem_projection; // 投影索引已由 projected/空投影分支消化，不再下传
+        Ok(Arc::new(crate::datafusion::pks_scan_exec::PksScanExec::new(
+            chunks,
+            out_fields,
+            out_schema,
+        )))
     }
 
     /// 声明哪些 filter 可在 scan 期间由本 provider 应用。
     ///
-    /// `列 op 字面量`（=,!=,<,<=,>,>=）返回 Exact —— 但**仅当该列在所有可下推 filter 中只出现一次**。
-    /// 因为 DSQP 过滤格式 `{col: {"$op": v}}` 一列只能表达一个算子；同列多算子（如 BETWEEN 展开成
-    /// `age>=26 AND age<=35`、或 NOT IN 展开成多个 `<>`）合并后存储层只读首个算子 → 丢条件 → 错误。
-    /// 故同列多 filter 一律 Unsupported，交 DataFusion 兜底（正确）。其它形式（字面量在左、列 op 列、函数）同样 Unsupported。
+    /// - `列 = 字面量` 且该列只出现一次 → **Exact**：DSQP 过滤格式 `{col: v}` 一列
+    ///   一算子，同列多算子（BETWEEN 展开 / NOT IN 展开）合并会丢条件，故同列
+    ///   多 op 的 $eq 不 Exact。
+    /// - 其余可解析的 `列 op 字面量`（</<=/>/>=/!=、同列多 op）→ **Inexact**（plan30）：
+    ///   谓词传入 scan() 供 build_range_hints 提取块级剪枝提示，FilterExec 保留
+    ///   兜底（Inexact = "可能应用"，多扫不算错）。
+    /// - 不可解析形式（字面量在左、列 op 列、函数、OR）→ Unsupported：optimizer
+    ///   不传给 scan()（与 Inexact 的区别就是谓词进不进 TableScan.filters）。
     fn supports_filters_pushdown(
         &self,
         filters: &[&Expr],
@@ -213,19 +234,19 @@ impl TableProvider for PksTableProvider {
                 let Some((col, op, _)) = p else {
                     return TableProviderFilterPushDown::Unsupported;
                 };
-                // 同列多 op → Unsupported（DSQP 格式一列只能一个算子）。
-                if counts.get(col.as_str()) != Some(&1) {
-                    return TableProviderFilterPushDown::Unsupported;
-                }
                 // 仅 $eq 点查声明 Exact——与 scan() 的 build_eq_filters 严格一致
                 // （Exact = provider 保证过滤生效；两处集合不一致 = 丢过滤器）。
-                // 范围算子一律 Unsupported：交 DataFusion FilterExec 向量化过滤，
-                // 配合列直出路径；也避免字符串范围在存储层降级 Eq(Null) → 0 行。
-                if op == "$eq" {
-                    TableProviderFilterPushDown::Exact
-                } else {
-                    TableProviderFilterPushDown::Unsupported
+                // 同列多 op 的 $eq 同样不能 Exact（DSQP 一列一算子）。
+                if op == "$eq" && counts.get(col.as_str()) == Some(&1) {
+                    return TableProviderFilterPushDown::Exact;
                 }
+                // plan30：其余可解析的 `列 op 字面量`（范围/$ne/同列多 op）声明
+                // Inexact——谓词随 scan(filters) 传入供 build_range_hints 提取
+                // RangeHint 做块级剪枝，DataFusion FilterExec 保留兜底（多扫不
+                // 算错，漏扫才是错）。此前范围算子返回 Unsupported，optimizer
+                // 直接把谓词挡在 TableScan.filters 之外（push_down_filter.rs
+                // `res != &Unsupported` 过滤），剪枝从未拿到过谓词。
+                TableProviderFilterPushDown::Inexact
             })
             .collect())
     }
@@ -749,9 +770,157 @@ fn build_eq_filters(filters: &[Expr]) -> HashMap<String, serde_json::Value> {
     map
 }
 
+/// plan30：从 DataFusion 茓词提取块剪枝 RangeHint。
+///
+/// 与 eq 点查路径互斥（eq_filters 非空时列直出不执行）——本函数只服务列直出
+/// 分支的 `scan_columns_pruned`。规则（plan30 §4 W3 修订版）：
+/// - **同列多算子合并取交集**（`>= a AND <= b` = BETWEEN 展开 → low=a + high=b；
+///   同侧多界取更紧者）。"同列单算子"是 eq 下推的 DSQP 格式约束，RangeHint
+///   自带 low/high 双槽不受此限。
+/// - **数值列与字符串列都参与**：字符串走 UTF-8 字典序（`YYYY-MM-DD` 定长格式
+///   字典序 = 时间序；Arrow Utf8 比较同为字节序，正确性无条件成立）。
+/// - `$eq` 供双侧 Inclusive 点区间；`$ne` 不产界；`$in`/函数/字面量在左等
+///   不产 hint（保守多扫不算错）。
+/// - Decimal 字面量：ScalarValue::Decimal128 带 scale → NumericOrStr::Decimal128
+///   （i128 精确比）；字符串列的 Decimal 字面量走 Str 分支（字典序）。
+///
+/// hints 是剪枝提示不是过滤承诺：过滤权威在 DataFusion FilterExec。
+fn build_range_hints(
+    filters: &[Expr],
+    fields: &[FieldDef],
+) -> HashMap<String, crate::storage::pks_backend::RangeHint> {
+    use crate::storage::pks_backend::{NumericOrStr, RangeHint};
+
+    // 字面量 → 界值（按列 FieldType 定形态；类型不认得 = 该谓词不产界）
+    fn bound_value(
+        val: &serde_json::Value,
+        ft: &FieldType,
+        literal: &ScalarValue,
+    ) -> Option<NumericOrStr> {
+        match ft {
+            FieldType::I64 => val.as_i64().map(NumericOrStr::I64),
+            FieldType::F64 => val.as_f64().map(NumericOrStr::F64),
+            FieldType::String => val.as_str().map(|s| NumericOrStr::Str(s.to_string())),
+            FieldType::Decimal { .. } => match literal {
+                // DF54 Decimal128(Option<i128>, precision, scale)——字段序是
+                // 值/精度/标度（第 2 字段是 precision！曾误当 scale 用，Q6 的
+                // 24.00 变 2400e-15 剪光全表）。scale 为 i8 可负，负值无定点
+                // 语义 → 不产界
+                ScalarValue::Decimal128(Some(v), _, scale) if *scale >= 0 => {
+                    Some(NumericOrStr::Decimal128(*v, *scale as u8))
+                }
+                // 非原生 Decimal 字面量（如字符串形态）不产界——跨形态比较需
+                // parse 归一，留待实测有信号再加
+                _ => None,
+            },
+            // Bool/Json/Bytes/时间列等：不走列直出剪枝（时间列在建表侧多为
+            // String，走上面的 Str 分支）
+            _ => None,
+        }
+    }
+
+    let field_types: HashMap<&str, &FieldType> = fields
+        .iter()
+        .map(|f| (f.name.as_str(), &f.field_type))
+        .collect();
+    // 字面量随谓词保留（Decimal128 不在 JSON 里，须从 ScalarValue 取）
+    let parsed: Vec<(String, String, serde_json::Value, &ScalarValue)> = filters
+        .iter()
+        .filter_map(|e| try_push_filter_with_scalar(e))
+        .collect();
+
+    let mut hints: HashMap<String, RangeHint> = HashMap::new();
+    for (col, op, val, lit) in parsed {
+        let Some(ft) = field_types.get(col.as_str()) else {
+            continue; // 列不在本表 schema（隐藏列/别名）——不产界
+        };
+        let Some(v) = bound_value(&val, ft, lit) else {
+            continue;
+        };
+        let entry = hints.entry(col).or_default();
+        match op.as_str() {
+            "$gte" => tighten_low(&mut entry.low, RangeBound::Inclusive(v)),
+            "$gt" => tighten_low(&mut entry.low, RangeBound::Exclusive(v)),
+            "$lte" => tighten_high(&mut entry.high, RangeBound::Inclusive(v)),
+            "$lt" => tighten_high(&mut entry.high, RangeBound::Exclusive(v)),
+            "$eq" => {
+                tighten_low(&mut entry.low, RangeBound::Inclusive(v.clone()));
+                tighten_high(&mut entry.high, RangeBound::Inclusive(v));
+            }
+            _ => {}
+        }
+    }
+    hints
+}
+
+/// 同侧下界收紧：留更紧（更大）的界。不同闭开性比较：同值时 Inclusive 更紧
+/// （区间更小）——`c > 5 AND c >= 5` 的交集是 `(5, ∞)`，故 Exclusive 优先保留。
+fn tighten_low(slot: &mut Option<RangeBound>, cand: RangeBound) {
+    match slot.take() {
+        None => *slot = Some(cand),
+        Some(old) => *slot = Some(match (old, cand) {
+            (a, b) if bound_key(&a) > bound_key(&b) => a,
+            (a, b) if bound_key(&a) < bound_key(&b) => b,
+            // 界值相等：Exclusive 更紧
+            (a, b) => {
+                if matches!(a, RangeBound::Exclusive(_)) {
+                    a
+                } else {
+                    b
+                }
+            }
+        }),
+    }
+}
+
+/// 同侧上界收紧：留更紧（更小）的界；界值相等时 Exclusive 更紧。
+fn tighten_high(slot: &mut Option<RangeBound>, cand: RangeBound) {
+    match slot.take() {
+        None => *slot = Some(cand),
+        Some(old) => *slot = Some(match (old, cand) {
+            (a, b) if bound_key(&a) < bound_key(&b) => a,
+            (a, b) if bound_key(&a) > bound_key(&b) => b,
+            (a, b) => {
+                if matches!(a, RangeBound::Exclusive(_)) {
+                    a
+                } else {
+                    b
+                }
+            }
+        }),
+    }
+}
+
+/// 界值的可比键（f64 折算仅用于同侧排序——i64/u64 安全，Decimal i128 在
+/// 2^53 外失真但仅影响"两个 hint 谁更紧"的取舍，剪枝正确性不依赖于此：
+/// 取错更松的界 = 多扫，不漏扫）。
+fn bound_key(b: &RangeBound) -> f64 {
+    match b {
+        RangeBound::Inclusive(v) | RangeBound::Exclusive(v) => match v {
+            NumericOrStr::I64(x) => *x as f64,
+            NumericOrStr::U64(x) => *x as f64,
+            NumericOrStr::F64(x) => *x,
+            NumericOrStr::Decimal128(raw, scale) => {
+                *raw as f64 / 10f64.powi(*scale as i32)
+            }
+            // Str 无数值键——同列 Str 多界（罕见）靠相等判断退化为后到优先
+            NumericOrStr::Str(s) => s.parse::<f64>().unwrap_or(f64::NAN),
+        },
+    }
+}
+
 /// 尝试把单个 DataFusion `Expr` 比较谓词翻成 `(列名, "$op", 值)`。
 /// 支持 `列 op 字面量`（=,!=,<,<=,>,>=）；字面量在左 / 列 op 列 / 其它返回 None（DataFusion 兜底）。
 fn try_push_filter(expr: &Expr) -> Option<(String, String, serde_json::Value)> {
+    let (col, op, value, _lit) = try_push_filter_with_scalar(expr)?;
+    Some((col, op, value))
+}
+
+/// [try_push_filter] 的完整版：额外携带 `ScalarValue`（Decimal128 等 JSON 表达
+/// 不了的类型从这里取——plan30 RangeHint 的 Decimal 精确界依赖它）。
+fn try_push_filter_with_scalar(
+    expr: &Expr,
+) -> Option<(String, String, serde_json::Value, &ScalarValue)> {
     let Expr::BinaryExpr(be) = expr else {
         return None;
     };
@@ -768,8 +937,16 @@ fn try_push_filter(expr: &Expr) -> Option<(String, String, serde_json::Value)> {
         (Expr::Column(c), Expr::Literal(s, _)) => (c.name.clone(), s),
         _ => return None, // 字面量在左 / 非列-字面量 → 不下推
     };
-    let value = scalar_to_json(scalar)?;
-    Some((col, op_str.to_string(), value))
+    // Decimal128：JSON 无 i128——值槽放字符串占位（build_push_filters 的 DSQP
+    // 侧不会收到它：Decimal 列范围下推在 is_numeric_field+parse_numeric_op
+    // 已另有处理；此处仅为让 hint 提取拿到 ScalarValue）
+    let value = match scalar {
+        ScalarValue::Decimal128(Some(_), _, _) => {
+            scalar_to_json(scalar).unwrap_or(serde_json::json!(""))
+        }
+        _ => scalar_to_json(scalar)?,
+    };
+    Some((col, op_str.to_string(), value, scalar))
 }
 
 /// `ScalarValue` → JSON（仅常见标量类型且非 NULL；NULL/其它 → None 不下推）。

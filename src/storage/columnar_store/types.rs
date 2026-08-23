@@ -16,6 +16,7 @@
 //! 两者并存，互不替代。删任一都会导致全链路返工或语义退化。
 
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use tracing::warn;
 
 // ========================================================================
@@ -56,7 +57,7 @@ impl<'de> Deserialize<'de> for VarLenBuffer {
         }
         let raw = Raw::deserialize(deserializer)?;
         VarLenBuffer::from_raw(raw.bytes, raw.offsets).ok_or_else(|| {
-            serde::de::Error::custom("VarLenBuffer offsets 不变量校验失败（非空/首0/单调/上界）")
+            serde::de::Error::custom("VarLenBuffer offsets invariant check failed (non-empty/first-0/monotonic/upper-bound)")
         })
     }
 }
@@ -365,7 +366,7 @@ pub struct I4Buffer {
 impl I4Buffer {
     /// 从已打包字节构造（逻辑行数必须 ≤ buf.len()*2）
     pub fn from_packed(buf: Vec<u8>, len: usize) -> Self {
-        debug_assert!(len <= buf.len() * 2, "I4 逻辑行数超出缓冲容量");
+        debug_assert!(len <= buf.len() * 2, "I4 logical row count exceeds buffer capacity");
         Self { buf, len }
     }
     #[inline]
@@ -389,6 +390,11 @@ impl I4Buffer {
 ///
 /// 构造方式：`TypedColumn::from_values(Vec<ColumnValue>)` 自动归一化。
 /// 禁止手动构造异质列（from_values 保证单变体）。
+///
+/// plan32 G1：读多写少的"Arrow 同构"变体（I64/I32/Date/Time/Timestamp/U64/F64/
+/// Bool/Decimal128/Str）内部 Vec 包 `Arc`——块列 buffer 可被 scan 零拷贝共享
+/// （clone Arc = 指针拷贝），写侧走 pending→finalize 整值替换（本类型无原地
+/// 写点，无需 make_mut）。窄整数/Bytes/Json 等不参与共享的变体保持裸 Vec。
 #[derive(Debug, Clone)]
 pub enum TypedColumn {
     // ── 整数（有符号）──
@@ -396,30 +402,30 @@ pub enum TypedColumn {
     I4(I4Buffer),
     I8(Vec<i8>),
     I16(Vec<i16>),
-    I32(Vec<i32>),
-    I64(Vec<i64>),
+    I32(Arc<Vec<i32>>),
+    I64(Arc<Vec<i64>>),
     // ── 整数（无符号）──
     U8(Vec<u8>),
     U16(Vec<u16>),
     U32(Vec<u32>),
-    U64(Vec<u64>),
+    U64(Arc<Vec<u64>>),
     // ── 浮点 ──
     F32(Vec<f32>),
-    F64(Vec<f64>),
+    F64(Arc<Vec<f64>>),
     // ── 时间（物理为整数，SIMD 完全兼容）──
-    Date(Vec<i32>),
-    Time(Vec<i64>),
-    Timestamp(Vec<i64>),
+    Date(Arc<Vec<i32>>),
+    Time(Arc<Vec<i64>>),
+    Timestamp(Arc<Vec<i64>>),
     // ── 其他 ──
-    Bool(Vec<bool>),
+    Bool(Arc<Vec<bool>>),
     /// 变长字符串列（Arrow UTF-8 布局：字节连续 + offsets 索引）
-    Str(VarLenBuffer),
+    Str(Arc<VarLenBuffer>),
     /// 变长二进制列（Arrow Binary 布局）
     Bytes(VarLenBuffer),
     /// JSON 列（Arrow Binary 布局，存序列化字节）
     Json(VarLenBuffer),
     /// 128 位定点数（scale 由列 schema 携带，此处只存裸 i128）
-    Decimal128(Vec<i128>, u8),
+    Decimal128(Arc<Vec<i128>>, u8),
     // ── 标识符与网络（定长二进制）──
     /// UUID（连续 u128，128 位比较可拆为 u64×2）
     Uuid(Vec<u128>),
@@ -647,7 +653,7 @@ impl TypedColumn {
 
         // 空输入默认 I64（最常见的整数列）
         if n == 0 {
-            return (TypedColumn::I64(Vec::new()), null_bitmap);
+            return (TypedColumn::I64(Arc::new(Vec::new())), null_bitmap);
         }
 
         // 第一遍：确定目标类型（跳过 Null）
@@ -667,14 +673,14 @@ impl TypedColumn {
                 }))
             }
             TargetType::I32 => {
-                TypedColumn::I32(Self::fill_scalar(values, &mut null_bitmap, 0, |x| {
+                TypedColumn::I32(Arc::new(Self::fill_scalar(values, &mut null_bitmap, 0, |x| {
                     x.as_i64().unwrap_or(0) as i32
-                }))
+                })))
             }
             TargetType::I64 => {
-                TypedColumn::I64(Self::fill_scalar(values, &mut null_bitmap, 0, |x| {
+                TypedColumn::I64(Arc::new(Self::fill_scalar(values, &mut null_bitmap, 0, |x| {
                     x.as_i64().unwrap_or(0)
-                }))
+                })))
             }
             TargetType::U8 => {
                 TypedColumn::U8(Self::fill_scalar(values, &mut null_bitmap, 0, |x| {
@@ -698,17 +704,17 @@ impl TypedColumn {
                 }))
             }
             TargetType::F64 => {
-                TypedColumn::F64(Self::fill_scalar(values, &mut null_bitmap, 0.0, |x| {
+                TypedColumn::F64(Arc::new(Self::fill_scalar(values, &mut null_bitmap, 0.0, |x| {
                     x.as_f64().unwrap_or(0.0)
-                }))
+                })))
             }
             TargetType::Date => Self::fill_date(values, &mut null_bitmap),
             TargetType::Time => Self::fill_time(values, &mut null_bitmap),
             TargetType::Timestamp => Self::fill_timestamp(values, &mut null_bitmap),
             TargetType::Bool => {
-                TypedColumn::Bool(Self::fill_scalar(values, &mut null_bitmap, false, |x| {
+                TypedColumn::Bool(Arc::new(Self::fill_scalar(values, &mut null_bitmap, false, |x| {
                     x.as_bool().unwrap_or(false)
-                }))
+                })))
             }
             TargetType::Decimal128 => Self::fill_decimal128(values, &mut null_bitmap),
             TargetType::Bytes => Self::fill_bytes(values, &mut null_bitmap),
@@ -779,7 +785,7 @@ impl TypedColumn {
                 v.push(x.as_i64().unwrap_or(0) as u64);
             }
         }
-        TypedColumn::U64(v)
+        TypedColumn::U64(Arc::new(v))
     }
 
     /// from_values 辅助：Date（原值保留，其余强转）。
@@ -795,7 +801,7 @@ impl TypedColumn {
                 _ => v.push(x.as_i64().unwrap_or(0) as i32),
             }
         }
-        TypedColumn::Date(v)
+        TypedColumn::Date(Arc::new(v))
     }
 
     /// from_values 辅助：Time（原值保留，其余强转）。
@@ -805,13 +811,13 @@ impl TypedColumn {
             if let ColumnValue::Null = x {
                 null_bitmap[i] = true;
                 v.push(0);
-            } else if let ColumnValue::Time(t) = x {
-                v.push(*t);
-            } else {
-                v.push(x.as_i64().unwrap_or(0));
+                } else if let ColumnValue::Time(t) = x {
+                    v.push(*t);
+                } else {
+                    v.push(x.as_i64().unwrap_or(0));
+                }
             }
-        }
-        TypedColumn::Time(v)
+        TypedColumn::Time(Arc::new(v))
     }
 
     /// from_values 辅助：Timestamp（原值保留，其余强转）。
@@ -821,13 +827,13 @@ impl TypedColumn {
             if let ColumnValue::Null = x {
                 null_bitmap[i] = true;
                 v.push(0);
-            } else if let ColumnValue::Timestamp(t) = x {
-                v.push(*t);
-            } else {
-                v.push(x.as_i64().unwrap_or(0));
+                } else if let ColumnValue::Timestamp(t) = x {
+                    v.push(*t);
+                } else {
+                    v.push(x.as_i64().unwrap_or(0));
+                }
             }
-        }
-        TypedColumn::Timestamp(v)
+        TypedColumn::Timestamp(Arc::new(v))
     }
 
     /// from_values 辅助：Decimal128（原值保留，其余强转）。
@@ -851,7 +857,7 @@ impl TypedColumn {
                 _ => v.push(x.as_i64().unwrap_or(0) as i128),
             }
         }
-        TypedColumn::Decimal128(v, scale.unwrap_or(0))
+        TypedColumn::Decimal128(Arc::new(v), scale.unwrap_or(0))
     }
 
     /// from_values 辅助：Bytes（Bytes/Json/Wkb 保留，其余 str→bytes）。
@@ -938,7 +944,7 @@ impl TypedColumn {
                 // 二进制类型无法无损转 Str：标记 null + 空串
                 ColumnValue::Bytes(b) => {
                     warn!(
-                        "B119: ColumnValue::Bytes 在 TargetType::Str 路径下静默置 null（长度={}）",
+                        "B119: ColumnValue::Bytes silently nulled on the TargetType::Str path (length={})",
                         b.len()
                     );
                     null_bitmap[i] = true;
@@ -946,7 +952,7 @@ impl TypedColumn {
                 }
                 ColumnValue::Json(j) => {
                     warn!(
-                        "B119: ColumnValue::Json 在 TargetType::Str 路径下静默置 null（长度={}）",
+                        "B119: ColumnValue::Json silently nulled on the TargetType::Str path (length={})",
                         j.len()
                     );
                     null_bitmap[i] = true;
@@ -954,7 +960,7 @@ impl TypedColumn {
                 }
                 ColumnValue::Wkb(w) => {
                     warn!(
-                        "B119: ColumnValue::Wkb 在 TargetType::Str 路径下静默置 null（长度={}）",
+                        "B119: ColumnValue::Wkb silently nulled on the TargetType::Str path (length={})",
                         w.len()
                     );
                     null_bitmap[i] = true;
@@ -962,7 +968,7 @@ impl TypedColumn {
                 }
             }
         }
-        TypedColumn::Str(v)
+        TypedColumn::Str(Arc::new(v))
     }
 
     /// from_values 辅助：Uuid（原值保留，其余 0）。

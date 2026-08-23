@@ -113,7 +113,7 @@ impl SharedPartitionScan {
                     vec_end,
                     vectors_len = vectors.len(),
                     dim,
-                    "SharedPartitionScan: vectors 数据不足，静默截断"
+                    "SharedPartitionScan: vectors data insufficient, silently truncated"
                 );
                 break;
             }
@@ -155,7 +155,7 @@ impl SharedPartitionScan {
                 tracing::debug!(
                     query_id = first.query_id,
                     result_count = results.len(),
-                    "共享分区扫描完成"
+                    "shared partition scan completed"
                 );
             }
         }

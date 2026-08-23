@@ -68,7 +68,7 @@ pub fn row_to_json_bytes(row: &Row) -> Vec<u8> {
     match serde_json::to_vec(&obj) {
         Ok(bytes) => bytes,
         Err(e) => {
-            tracing::error!("Row JSON 序列化失败 (key={}): {}", row.key, e);
+            tracing::error!("failed to serialize row JSON (key={}): {}", row.key, e);
             Vec::new()
         }
     }

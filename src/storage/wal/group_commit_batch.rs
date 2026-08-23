@@ -176,7 +176,7 @@ impl GroupCommitWal {
             tracing::error!(
                 error = %e,
                 file_size,
-                "WAL 最终 flush 失败，可能丢失已 ack 的数据"
+                "WAL final flush failed; acked data may be lost"
             );
         }
     }

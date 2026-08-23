@@ -255,7 +255,7 @@ impl GraphVectorIndex {
             total_nodes = n,
             candidate_nodes = candidate_ids.len(),
             lsh_speedup = n as f32 / candidate_ids.len().max(1) as f32,
-            "A32: LSH ANN 候选集缩小"
+            "A32: LSH ANN candidate set reduced"
         );
 
         scored
