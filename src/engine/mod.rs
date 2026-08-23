@@ -1088,6 +1088,36 @@ pub(crate) fn build_hook_registry(
                 Arc::clone(final_storage),
             )));
         }
+        // plan31 3.2：告警 webhook 钩子——PKS_ALERT_WEBHOOK_URL 设置即安装
+        //（未设 = 不存在，插件语义）。阈值/窗口/冷却可选覆盖（_THRESHOLD/_WINDOW/
+        // _COOLDOWN 秒），默认 10 次/60s 窗口/300s 冷却。
+        if let Ok(url) = std::env::var("PKS_ALERT_WEBHOOK_URL")
+            && !url.is_empty()
+        {
+            use crate::hooks::adapters::{AlertWebhookConfig, AlertWebhookHook};
+            let cfg = AlertWebhookConfig {
+                url,
+                threshold: std::env::var("PKS_ALERT_WEBHOOK_THRESHOLD")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(10),
+                window_secs: std::env::var("PKS_ALERT_WEBHOOK_WINDOW_SECS")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(60),
+                cooldown_secs: std::env::var("PKS_ALERT_WEBHOOK_COOLDOWN_SECS")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(300),
+            };
+            tracing::info!(
+                threshold = cfg.threshold,
+                window_secs = cfg.window_secs,
+                cooldown_secs = cfg.cooldown_secs,
+                "alert webhook hook installed"
+            );
+            reg = reg.with(Arc::new(AlertWebhookHook::new(cfg)));
+        }
         Some(Arc::new(reg))
     }
 }
