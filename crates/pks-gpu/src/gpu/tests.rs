@@ -1,7 +1,7 @@
 use super::executor;
 use super::types;
 use super::*;
-use crate::storage::gpu::{FilterOp, FilterValue, GpuExecutorRouter};
+use crate::gpu::{FilterOp, FilterValue, GpuExecutorRouter};
 
 #[test]
 fn test_cpu_batch_distance_l2() {

@@ -26,7 +26,7 @@ all-features = true
 # 四个独立子包暂 exclude——保持其独立构建/独立 lock 语义不变，
 # 待 pks-db 成员 crate 成型后再评估挂靠（挂靠会引入 feature 统一，需单独验证批）。
 [workspace]
-members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs"]
+members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu"]
 exclude = [
     "fuzz",
     "plugins/obs-prometheus",
@@ -120,7 +120,7 @@ path = "src/cli/main.rs"
 [features]
 default = ["gpu", "distributed", "crypto-gm", "vector-search", "fulltext", "graph", "ai-native", "learned-index", "spatial", "approx-query", "mat-view"]
 http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]
-gpu = ["dep:ash"]
+gpu = ["pks-gpu/gpu"]
 manual-bench = []
 # TPC-H bench 的 DuckDB 外部对照模式（TPCH_DUCKDB=1）——bundled C++ 编译较重，
 # 独立 feature 按需启用：cargo bench --features "manual-bench sql-full duckdb-bench"
@@ -226,6 +226,10 @@ pks-common = { path = "crates/pks-common" }
 pks-hooks = { path = "crates/pks-hooks" }
 pks-plugin-core = { path = "crates/pks-plugin-core" }
 pks-obs = { path = "crates/pks-obs" }
+# Plan34 S2-1：GPU 域。非 optional——历史语义是 storage::gpu 模块无条件编译
+#（crypto 侧 9 处阈值/检测引用不 cfg 门控，gpu feature 关闭时 is_gpu_available()
+# 返回 false）；ash 仅经 gpu = ["pks-gpu/gpu"] 在 feature 开启时进入。
+pks-gpu = { path = "crates/pks-gpu" }
 # 日期时间处理（sql_compat CURRENT_DATE 等函数）
 chrono = "0.4"
 # SIMD 加速 JSON 解析（P2：替换 DSQP/MCP 热点解析入口）
@@ -264,8 +268,6 @@ sha2 = "0.10"
 # RustCrypto 大数运算（safegcd 模逆 / 常量时间原语）
 # Plan 14 §S14.6：替代自研 safegcd，用已知正确实现（铁律：禁止重复造轮子）
 crypto-bigint = "0.7"
-# GPU 加速 — ash Vulkan 绑定（可选，默认不启用）
-ash = { version = "0.38", optional = true }
 # 自研 Bitcask 引擎依赖
 memmap2 = "0.9.11"  # 0.9.10 有 unsound 指针漏洞（RUSTSEC-2026-0186），0.9.11 已修复
 crc32fast = "1"

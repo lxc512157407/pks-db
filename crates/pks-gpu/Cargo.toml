@@ -1,0 +1,33 @@
+# pks-gpu — PKS-DB GPU 加速域（Plan34 S2-1：ash + Vulkan Compute Shader）
+#
+# 定位（plan34 §6 L1 独立引擎）：向量距离/BM25/scan/reduce/topk 的 GPU 加速
+# 与 GpuExecutor 路由、动态阈值。naga build.rs（shader 编译）随迁。
+# 铁律：不依赖任何 pks-* 业务 crate——SM 面的 CPU fallback（依赖根包 crypto）
+# 留根包 src/storage/sm_api_gpu.rs，本 crate 只含 Vulkan 管线与纯计算件。
+[package]
+name = "pks-gpu"
+version = "0.9.2"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+description = "PKS-DB GPU acceleration (Vulkan compute)"
+
+[features]
+default = []
+# 与根包 gpu feature 1:1 转发（根包经 "pks-gpu/gpu" 拉起）
+gpu = ["dep:ash"]
+
+[dependencies]
+# 阈值 RL 与执行器日志（规格与根包逐字一致）
+tracing = "0.1"
+parking_lot = "0.12"
+
+# optional：仅 gpu feature 下编译 Vulkan 面
+ash = { version = "0.38", optional = true }
+
+[build-dependencies]
+# GLSL → SPIR-V 编译（build.rs 随迁，规格与根包逐字一致：naga 29 glsl-in）
+naga = { version = "29", features = ["glsl-in", "spv-out"] }
+
+[dev-dependencies]
+tempfile = "3"

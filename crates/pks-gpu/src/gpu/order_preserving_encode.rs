@@ -9,7 +9,8 @@
 //!
 //! 这样映射后 u64 的自然序 == f64 的升序。
 //!
-//! 注意：与 [simd.rs](crate::storage::binary_codec::simd) 的批量解码编码不同——
+//! 注意：与根包 binary_codec::simd（crate::storage::binary_codec::simd，留在 pks-db）
+//! 的批量解码编码不同——
 //! 那里是 XOR 0x8000...（仅翻转符号位），用于编解码往返；
 //! 这里是完整的保序编码（负数翻转所有位），用于 GPU 比较语义正确性。
 
@@ -31,7 +32,11 @@ pub fn encode_f64_ordered(f: f64) -> u64 {
 /// 注意：i64 → f64 在 |v| > 2^53 时会丢精度。
 /// 这与 CPU 路径 [filter_value_to_f64](super::executor_helpers::filter_value_to_f64) 行为一致，
 /// 保证 GPU/CPU 结果一致。
+///
+/// 迁移时即无消费者（2026-08 HEAD 核验零引用；活副本在根包 binary_codec），
+/// 保留以维持本模块编码函数族完整。
 #[inline]
+#[allow(dead_code)]
 pub fn encode_i64_ordered(v: i64) -> u64 {
     encode_f64_ordered(v as f64)
 }

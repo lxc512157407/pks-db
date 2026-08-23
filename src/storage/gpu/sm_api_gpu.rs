@@ -1,95 +1,14 @@
-/// GPU 加速公共 API 与 CPU 回退实现
-///
-/// 提供统一的公共接口，自动在 GPU/CPU 之间切换
-/// 包含：向量距离、SM2/SM9 标量乘法、SM3 哈希、BM25 评分
-use super::types::{Bm25BatchInput, Bm25BatchParams};
+//! GPU SM 面 API（Plan34 S2-1：crypto-gm 门控的 SM2/SM9/SM3 批量计算）。
+//!
+//! 留根包原因：CPU fallback 依赖根包 crypto 域（U256/Sm2Curve/Fp/Sm3Hash），
+//! pks-gpu crate 不可反向依赖 crypto（#2 破环方向）。GPU 侧实现（Vulkan 管线）
+//! 已随域迁入 pks_gpu（sm_gpu.rs/sm3_gpu.rs，不依赖 crypto）；
+//! 本文件经 `crate::storage::gpu::` 原 API 面零改动。
+
+#[cfg(feature = "gpu")]
+use pks_gpu::gpu::with_gpu_lock;
 #[cfg(feature = "crypto-gm")]
-use super::types::{Sm2MulResult, Sm9MulResult};
-
-// ========================================================================
-// GPU 上下文缓存
-// ========================================================================
-
-/// 静态 GPU 上下文缓存（全局单例，初始化一次）
-#[cfg(feature = "gpu")]
-// STATIC_OK: OnceLock GPU上下文初始化后只读
-static GPU_CTX: std::sync::OnceLock<Result<std::sync::Mutex<super::types::GpuContext>, String>> =
-    std::sync::OnceLock::new();
-
-/// 获取全局 GPU 上下文
-#[cfg(feature = "gpu")]
-fn get_gpu_ctx() -> Option<&'static std::sync::Mutex<super::types::GpuContext>> {
-    GPU_CTX
-        .get_or_init(|| super::types::GpuContext::new().map(std::sync::Mutex::new))
-        .as_ref()
-        .ok()
-}
-
-/// 在 GPU 上下文锁保护下执行操作（防止并发 Vulkan 调用）
-///
-/// 锁中毒时恢复 inner 继续串行执行，避免绕过统一锁边界。
-#[cfg(feature = "gpu")]
-fn with_gpu_lock<F, R>(f: F) -> Option<R>
-where
-    F: FnOnce(&super::types::GpuContext) -> R,
-{
-    let ctx = get_gpu_ctx()?;
-    let guard = match ctx.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => {
-            tracing::error!("GPU context mutex poisoned; recovering inner context");
-            poisoned.into_inner()
-        }
-    };
-    Some(f(&guard))
-}
-
-// ========================================================================
-// 向量距离计算
-// ========================================================================
-
-/// GPU 批量距离计算（静态缓存 GPU 上下文，无重复创建开销）
-pub fn batch_distance(query: &[f32], data: &[f32], dim: usize) -> Vec<f32> {
-    // 边界检查：dim=0 时返回空向量（防止 GPU 除零 panic）
-    if dim == 0 || data.is_empty() {
-        return vec![];
-    }
-    #[cfg(feature = "gpu")]
-    {
-        if let Some(result) = with_gpu_lock(|ctx| ctx.batch_distance_l2(query, data, dim))
-            && let Ok(distances) = result
-        {
-            return distances;
-        }
-    }
-    batch_distance_cpu(query, data, dim)
-}
-
-/// CPU 回退：标量 L2 距离计算
-pub(crate) fn batch_distance_cpu(query: &[f32], data: &[f32], dim: usize) -> Vec<f32> {
-    // BugHunt-R2 FIX (BUG-15): dim=0 或 data 未对齐时返回空向量
-    if dim == 0 || data.is_empty() {
-        return vec![];
-    }
-    // BUG-15: data.len() 必须是 dim 的倍数，否则切片越界
-    if !data.len().is_multiple_of(dim) {
-        return vec![];
-    }
-    let count = data.len() / dim;
-    let mut distances = Vec::with_capacity(count);
-    for i in 0..count {
-        let start = i * dim;
-        let end = start + dim;
-        let dist: f32 = query
-            .iter()
-            .zip(&data[start..end])
-            .map(|(a, b)| (a - b) * (a - b))
-            .sum::<f32>()
-            .sqrt();
-        distances.push(dist);
-    }
-    distances
-}
+use pks_gpu::gpu::types::{Sm2MulResult, Sm9MulResult};
 
 // ========================================================================
 // SM2 标量乘法
@@ -263,56 +182,3 @@ fn batch_sm3_hash_cpu(messages: &[u32]) -> Vec<u32> {
     result
 }
 
-// ========================================================================
-// BM25 批量评分
-// ========================================================================
-
-/// 批量 BM25 评分（GPU/CPU 自动切换）
-pub fn batch_bm25_score(input: &Bm25BatchInput, params: &Bm25BatchParams) -> Vec<f32> {
-    // BM25 计算天然适合 SIMD（纯 f32 数组运算），当前使用 CPU 批量计算
-    batch_bm25_score_cpu(input, params)
-}
-
-/// CPU 批量 BM25 评分（chunk 批处理，缓存友好）
-pub(crate) fn batch_bm25_score_cpu(input: &Bm25BatchInput, params: &Bm25BatchParams) -> Vec<f32> {
-    let n = input.tf.len();
-    let doc_len_n = input.doc_len.len();
-    let mut scores = Vec::with_capacity(n);
-    let k1 = params.k1;
-    let b = params.b;
-    let avgdl = params.avgdl.max(0.001);
-    let idf = params.idf;
-    let k1_plus_1 = k1 + 1.0;
-    let one_minus_b = 1.0 - b;
-    const CHUNK: usize = 64;
-    for chunk_start in (0..n).step_by(CHUNK) {
-        let chunk_end = (chunk_start + CHUNK).min(n);
-        for i in chunk_start..chunk_end {
-            let tf = input.tf[i];
-            // 边界检查：doc_len 长度不足时使用默认值
-            let dl = if i < doc_len_n {
-                input.doc_len[i]
-            } else {
-                params.avgdl
-            };
-            let norm = one_minus_b + b * (dl / avgdl);
-            let score = idf * (tf * k1_plus_1) / (tf + k1 * norm);
-            scores.push(score);
-        }
-    }
-    scores
-}
-
-/// BM25 批量评分（GPU Compute Shader，需要 gpu feature）
-#[cfg(feature = "gpu")]
-pub fn batch_bm25_score_gpu(
-    _ctx: &super::types::GpuContext,
-    input: &Bm25BatchInput,
-    params: &Bm25BatchParams,
-) -> Result<Vec<f32>, String> {
-    if input.tf.is_empty() {
-        return Ok(vec![]);
-    }
-    // GPU BM25 pipeline 留作后续优化，当前回退 CPU
-    Ok(batch_bm25_score_cpu(input, params))
-}

@@ -4762,7 +4762,6 @@ dependencies = [
  "arbitrary",
  "arc-swap",
  "argon2",
- "ash",
  "async-trait",
  "base64 0.22.1",
  "bytes",
@@ -4803,6 +4802,7 @@ dependencies = [
  "pem",
  "pgwire",
  "pks-common",
+ "pks-gpu",
  "pks-hooks",
  "pks-obs",
  "pks-plugin-core",
@@ -4850,6 +4850,17 @@ dependencies = [
  "wiremock",
  "zeroize",
  "zstd",
+]
+
+[[package]]
+name = "pks-gpu"
+version = "0.9.2"
+dependencies = [
+ "ash",
+ "naga",
+ "parking_lot",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]
