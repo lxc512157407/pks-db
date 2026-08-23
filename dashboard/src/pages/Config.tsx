@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Settings, Save, RefreshCw, Loader2, CheckCircle, FileText, AlertTriangle, Camera, Upload, GitCompare, History, Download } from 'lucide-react'
 import { api } from '../lib/api'
 
@@ -89,7 +90,6 @@ function validateConfig(config: Record<string, any>): string[] {
 export default function Config() {
   const [config, setConfig] = useState<Record<string, any>>({})
   const [fileInfo, setFileInfo] = useState<{ path: string; exists: boolean } | null>(null)
-  const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [persist, setPersist] = useState(true)
@@ -100,33 +100,47 @@ export default function Config() {
   const [sources, setSources] = useState<Record<string, FieldSource>>({})
   const [runtimeOverrides, setRuntimeOverrides] = useState<string[]>([])
 
-  const load = useCallback(async () => {
-    setLoading(true)
-    try {
-      api.getEffectiveConfig()
-        .then((r) => {
-          const map: Record<string, FieldSource> = {}
-          for (const [path, info] of Object.entries(r.data.fields || {})) {
-            map[path] = (info as any)?.source ?? 'unknown'
-          }
-          setSources(map)
-          setRuntimeOverrides(
-            (r.data.runtime_overrides || []).map((o: any) => o.field as string),
-          )
-        })
-        .catch(() => {})
-      const resp = await api.getConfig()
-      setConfig(resp.data.config)
-      setFileInfo(resp.data.file)
-      setError('')
-    } catch (e: any) {
-      setError(e.message)
-    } finally {
-      setLoading(false)
-    }
-  }, [])
+  // ── 数据加载（plan31 3.3：服务端状态走 useQuery） ──
+  const configQuery = useQuery({
+    queryKey: ['config'],
+    queryFn: () => api.getConfig().then((r) => r.data),
+    // 配置是编辑器：不自动刷新，保存后 refetch（避免覆盖编辑中的表单）
+  })
+  const effQuery = useQuery({
+    queryKey: ['config-effective'],
+    queryFn: () => api.getEffectiveConfig().then((r) => r.data),
+    retry: false,
+  })
 
-  useEffect(() => { load() }, [load])
+  // 查询结果同步到本地编辑态（返回/保存后刷新时）
+  useEffect(() => {
+    if (configQuery.data) {
+      setConfig(configQuery.data.config)
+      setFileInfo(configQuery.data.file)
+    }
+  }, [configQuery.data])
+
+  // 来源徽标（失败静默——徽标是增强信息）
+  useEffect(() => {
+    if (effQuery.data) {
+      const map: Record<string, FieldSource> = {}
+      for (const [path, info] of Object.entries(effQuery.data.fields || {})) {
+        map[path] = (info as any)?.source ?? 'unknown'
+      }
+      setSources(map)
+      setRuntimeOverrides(
+        (effQuery.data.runtime_overrides || []).map((o: any) => o.field as string),
+      )
+    }
+  }, [effQuery.data])
+
+  const loading = configQuery.isPending
+  const configError = configQuery.error?.message || ''
+
+  const load = useCallback(() => {
+    configQuery.refetch()
+    effQuery.refetch()
+  }, [configQuery, effQuery])
 
   async function save() {
     setSaving(true)
@@ -232,7 +246,7 @@ export default function Config() {
   }
 
   if (loading) return <div className="flex h-full items-center justify-center"><Loader2 className="h-5 w-5 animate-spin text-text-muted" /></div>
-  if (error && Object.keys(config).length === 0) return <div className="flex h-full items-center justify-center text-danger">{error}</div>
+  if (error && Object.keys(config).length === 0) return <div className="flex h-full items-center justify-center text-danger">{error || configError}</div>
 
   const sections = Object.entries(config).filter(([k]) => k !== 'version')
   const validationErrors = validateConfig(config)
@@ -270,7 +284,7 @@ export default function Config() {
         </div>
       )}
 
-      {error && <p className="text-sm text-danger">{error}</p>}
+      {error && <p className="text-sm text-danger">{error || configError}</p>}
 
       {/* 管理员原子覆盖警告：runtime 层压制配置基线（plan26 3.2） */}
       {runtimeOverrides.length > 0 && (

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import {
   Sparkles, Play, Loader2, Settings2, CheckCircle, Zap, Key, Globe, Cpu, Cloud, Save, RefreshCw,
   ChevronDown, ChevronRight, Database, LifeBuoy,
@@ -29,8 +30,10 @@ const PROVIDERS = [
 const GROUPS = ['本地', '国内', '海外']
 
 export default function EmbedPlayground() {
-  const [status, setStatus] = useState<any>(null)
-  const [loading, setLoading] = useState(true)
+  // 动作类错误（配置/测试）本地态——与 query 加载错误分离
+  const [actionErr, setActionErr] = useState('')
+
+
 
   // 配置
   const [provider, setProvider] = useState('dummy')
@@ -43,7 +46,7 @@ export default function EmbedPlayground() {
   const [embedResult, setEmbedResult] = useState<any>(null)
 
   const [busy, setBusy] = useState('')
-  const [error, setError] = useState('')
+
 
   // 缓存/降级折叠配置区（plan26 4.2）：读 GET /api/config 的 embed 段，
   // 保存走 PUT /api/config + persist——后端把 embed 段归 C 类 unwired
@@ -98,19 +101,26 @@ export default function EmbedPlayground() {
   const selectedProvider = PROVIDERS.find((p) => p.value === provider)!
   const isRemote = selectedProvider.group !== '本地' || provider === 'ollama' || provider === 'localai'
 
-  async function loadStatus() {
-    setLoading(true)
-    try {
-      const resp = await db.actuate('auto_embed_status')
-      setStatus(resp)
+  // ── 服务端状态 useQuery 化（plan31 3.3）：auto_embed 状态开机自拉 + 缓存回放 ──
+  const statusQuery = useQuery({
+    queryKey: ['embed-status'],
+    queryFn: () => db.actuate('auto_embed_status'),
+  })
+  const loading = statusQuery.isPending
+  const error = statusQuery.error?.message || ''
+  const status = statusQuery.data ?? null
+
+  useEffect(() => {
+    const resp = statusQuery.data
+    if (resp) {
       if (resp?.provider) setProvider(resp.provider)
       if (resp?.dimension) setDimension(resp.dimension)
-      setError('')
-    } catch (e: any) { setError(e.message) }
-    finally { setLoading(false) }
-  }
+    }
+  }, [statusQuery.data])
 
-  useEffect(() => { loadStatus() }, [])
+  function loadStatus() {
+    statusQuery.refetch()
+  }
 
   function selectProvider(p: string) {
     const preset = PROVIDERS.find((x) => x.value === p)!
@@ -121,7 +131,7 @@ export default function EmbedPlayground() {
 
   async function applyConfig() {
     setBusy('config')
-    setError('')
+    setActionErr('')
     try {
       await db.actuate('auto_embed_config', {
         provider,
@@ -130,18 +140,18 @@ export default function EmbedPlayground() {
         endpoint: endpoint || undefined,
       })
       await loadStatus()
-    } catch (e: any) { setError(e.message) }
+    } catch (e: any) { setActionErr(e.message) }
     finally { setBusy('') }
   }
 
   async function testEmbed() {
     setBusy('embed')
-    setError('')
+    setActionErr('')
     setEmbedResult(null)
     try {
       const resp = await db.actuate('auto_embed', { text: testText })
       setEmbedResult(resp)
-    } catch (e: any) { setError(e.message) }
+    } catch (e: any) { setActionErr(e.message) }
     finally { setBusy('') }
   }
 
@@ -358,7 +368,7 @@ export default function EmbedPlayground() {
         )}
       </div>
 
-      {error && <p className="text-sm text-danger">{error}</p>}
+      {error && <p className="text-sm text-danger">{error || actionErr}</p>}
     </div>
   )
 }

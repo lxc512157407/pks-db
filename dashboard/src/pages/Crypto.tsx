@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Shield, Loader2, Play, Lock, Unlock, KeyRound, FileLock2, Save, AlertTriangle, Info } from 'lucide-react'
 import { api } from '../lib/api'
 
@@ -7,10 +8,25 @@ type Tab = 'tools' | 'policy'
 export default function Crypto() {
   const [tab, setTab] = useState<Tab>('tools')
 
-  // ── Tab 1: 自检工具 ──
-  const [info, setInfo] = useState<any>(null)
-  const [toolsLoading, setToolsLoading] = useState(true)
-  const [toolsError, setToolsError] = useState('')
+  // ── Tab 1: 自检工具 —— 服务端状态 useQuery 化（plan31 3.3） ──
+  const cryptoQuery = useQuery({
+    queryKey: ['crypto'],
+    queryFn: () => api.getCrypto().then((r) => r.data),
+  })
+  const sm9Query = useQuery({
+    queryKey: ['sm9'],
+    queryFn: () => api.getSm9().then((r) => r.data),
+    retry: false, // SM9 未配置 4xx 是常态
+  })
+  const info = cryptoQuery.data ?? null
+  const sm9Info = sm9Query.data ?? null
+  const toolsLoading = cryptoQuery.isPending
+  const toolsError = cryptoQuery.error?.message || ''
+
+  function loadTools() {
+    cryptoQuery.refetch()
+    sm9Query.refetch()
+  }
 
   // SM3 自检
   const [sm3Input, setSm3Input] = useState('hello pks-db')
@@ -25,7 +41,6 @@ export default function Crypto() {
   const [sm2Message, setSm2Message] = useState('pks-db dashboard self-test')
   const [sm2Result, setSm2Result] = useState<any>(null)
 
-  const [sm9Info, setSm9Info] = useState<any>(null)
   const [toolsBusy, setToolsBusy] = useState('')
 
   // ── Tab 2: 安全策略 ──
@@ -44,8 +59,6 @@ export default function Crypto() {
   const policyLoadedRef = useRef(false)
 
   // Tab 1 加载（启动时执行一次）
-  useEffect(() => { loadTools() }, [])
-
   // Tab 2 切换时加载
   useEffect(() => {
     if (tab === 'policy' && !policyLoadedRef.current) {
@@ -53,21 +66,7 @@ export default function Crypto() {
     }
   }, [tab])
 
-  // ── Tab 1 逻辑 ──
-
-  async function loadTools() {
-    setToolsLoading(true)
-    try {
-      const [cryptoResp, sm9Resp] = await Promise.all([api.getCrypto(), api.getSm9()])
-      setInfo(cryptoResp.data)
-      setSm9Info(sm9Resp.data)
-      setToolsError('')
-    } catch (e: any) {
-      setToolsError(e.message)
-    } finally {
-      setToolsLoading(false)
-    }
-  }
+  // ── Tab 1 逻辑（loadTools 已由 useQuery 取代，按钮重试走 refetch）──
 
   async function runSm3() {
     setToolsBusy('sm3')

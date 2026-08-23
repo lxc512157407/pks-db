@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
 import { api, type MappingTemplateDto } from '../lib/api'
 
@@ -26,21 +27,20 @@ export default function TemplateManager({
   editableMappings,
   onApplyMappings,
 }: TemplateManagerProps) {
-  const [templates, setTemplates] = useState<MappingTemplateDto[]>([])
-  const [templatesLoaded, setTemplatesLoaded] = useState(false)
+  // 服务端状态 useQuery 化（plan31 3.3）：模板清单自动拉取（原手动"加载"按钮语义
+  // 保留为 refetch 兜底）；模板 CRUD 后 refetch 保持新鲜。
+  const templatesQuery = useQuery({
+    queryKey: ['mapping-templates'],
+    queryFn: () => api.templateList().then((r) => (r.data.templates || []) as MappingTemplateDto[]),
+  })
+  const templates = templatesQuery.data || []
+  const templatesLoaded = templatesQuery.isSuccess || templatesQuery.isError
   const [templateName, setTemplateName] = useState('')
   const [savingTemplate, setSavingTemplate] = useState(false)
-  const [templateError, setTemplateError] = useState('')
+  const [templateError, setTemplateError] = useState(templatesQuery.error?.message || '')
 
-  async function loadTemplates() {
-    try {
-      const resp = await api.templateList()
-      setTemplates(resp.data.templates || [])
-    } catch (e: any) {
-      setTemplateError(e.message)
-    } finally {
-      setTemplatesLoaded(true)
-    }
+  function loadTemplates() {
+    templatesQuery.refetch()
   }
 
   async function saveAsTemplate() {

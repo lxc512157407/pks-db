@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Gauge, Save, RefreshCw, Loader2, CheckCircle, AlertTriangle, Info, HardDrive } from 'lucide-react'
 import { api, DEFAULT_BATCH_SIZE, getPerfConfig, setPerfConfig, type PerfConfig, type WalView } from '../lib/api'
 
@@ -109,33 +110,38 @@ export default function PerformanceTuning() {
   // §十 性能调优配置（8 字段，覆盖 batch_size + 7 高级参数）
   const [perf, setPerf] = useState<PerfConfig>(getPerfConfig())
   const [perfSaved, setPerfSaved] = useState(false)
-  const [loading, setLoading] = useState(true)
+
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [persist, setPersist] = useState(true)
-  const [error, setError] = useState('')
+
   const [result, setResult] = useState<any>(null)
   // plan26 3.6：WAL/攒批策略（独立 /api/wal 端点，不落盘）
   const [wal, setWal] = useState<WalView | null>(null)
   const [walDraft, setWalDraft] = useState<Record<string, number>>({})
   const [walSaving, setWalSaving] = useState(false)
   const [walSaved, setWalSaved] = useState(false)
-  const [walError, setWalError] = useState('')
 
-  const load = useCallback(async () => {
-    setLoading(true)
-    try {
-      const resp = await api.getConfig()
-      setConfig(resp.data.config || {})
-      setError('')
-    } catch (e: any) {
-      setError(e.message)
-    } finally {
-      setLoading(false)
-    }
-    // plan26 3.6：WAL/攒批策略独立加载（失败不阻塞主配置面）
-    api.getWal().then((r) => {
-      const w = r.data
+
+  // ── 数据加载（plan31 3.3：服务端状态 useQuery 化）──
+  const configQuery = useQuery({
+    queryKey: ['config'],
+    queryFn: () => api.getConfig().then((r) => r.data.config || {}),
+    // 编辑器语义：不自动刷新，保存后 refetch
+  })
+  const walQuery = useQuery({
+    queryKey: ['wal'],
+    queryFn: () => api.getWal().then((r) => r.data as WalView),
+    retry: false, // WAL/攒批策略失败不阻塞主配置面（原独立加载同语义）
+  })
+
+  useEffect(() => {
+    if (configQuery.data) setConfig(configQuery.data)
+  }, [configQuery.data])
+
+  useEffect(() => {
+    const w = walQuery.data
+    if (w) {
       setWal(w)
       setWalDraft({
         max_batch: w.max_batch ?? 0,
@@ -143,10 +149,17 @@ export default function PerformanceTuning() {
         flush_bytes_threshold: w.flush_bytes_threshold ?? 0,
         max_size: w.max_size ?? 0,
       })
-    }).catch((e: any) => setWalError(e.message))
-  }, [])
+    }
+  }, [walQuery.data])
 
-  useEffect(() => { load() }, [load])
+  const loading = configQuery.isPending
+  const error = configQuery.error?.message || ''
+  const walError = walQuery.error?.message || ''
+
+  const load = useCallback(() => {
+    configQuery.refetch()
+    walQuery.refetch()
+  }, [configQuery, walQuery])
 
   async function save() {
     setSaving(true)
@@ -158,14 +171,14 @@ export default function PerformanceTuning() {
       setSaved(true)
       setTimeout(() => setSaved(false), 5000)
     } catch (e: any) {
-      setError(e.message)
+      setResult({ applied: false, error: e.message })
     } finally {
       setSaving(false)
     }
   }
 
   function reload() {
-    api.reloadConfig().then(() => load()).catch((e: any) => setError(e.message))
+    api.reloadConfig().then(() => load()).catch(() => load())
   }
 
   function updateBitcask(field: string, value: number) {
@@ -214,7 +227,6 @@ export default function PerformanceTuning() {
   async function saveWal() {
     setWalSaving(true)
     setWalSaved(false)
-    setWalError('')
     try {
       await api.putWal({
         max_batch: walDraft.max_batch,
@@ -235,7 +247,7 @@ export default function PerformanceTuning() {
       setWalSaved(true)
       setTimeout(() => setWalSaved(false), 3000)
     } catch (e: any) {
-      setWalError(e.message)
+      walQuery.refetch()
     } finally {
       setWalSaving(false)
     }

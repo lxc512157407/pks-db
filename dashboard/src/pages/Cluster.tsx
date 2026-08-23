@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import {
   Network,
   Server,
@@ -14,7 +15,7 @@ import {
   RotateCcw,
 } from 'lucide-react'
 import { api } from '../lib/api'
-import type { ClusterInfo, ClusterNode, ClusterNodesResp } from '../lib/api'
+import type { ClusterNode } from '../lib/api'
 import { formatNumber } from '../lib/utils'
 
 /* ─── 工具函数 ─── */
@@ -113,16 +114,9 @@ const TABS: { key: TabKey; label: string }[] = [
 export default function Cluster() {
   const [activeTab, setActiveTab] = useState<TabKey>('topology')
 
-  // 共享状态（拓扑 + 节点）
-  const [clusterInfo, setClusterInfo] = useState<ClusterInfo | null>(null)
-  const [nodes, setNodes] = useState<ClusterNodesResp | null>(null)
-  const [sharedLoading, setSharedLoading] = useState(true)
-  const [sharedError, setSharedError] = useState('')
-
   // 配置 Tab 独立状态（避免自动刷新覆盖用户编辑）
   const [fullConfig, setFullConfig] = useState<any>(null)
   const [clusterCfg, setClusterCfg] = useState<any>(null)
-  const [configLoading, setConfigLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [configResult, setConfigResult] = useState<any>(null)
@@ -134,53 +128,43 @@ export default function Cluster() {
   const [restorePath, setRestorePath] = useState('')
   const [opsMsg, setOpsMsg] = useState('')
 
-  /* ─── 数据加载 ─── */
+  /* ─── 数据加载（plan31 3.3：服务端状态走 useQuery；拓扑 5s 自动刷新） ─── */
 
-  async function loadShared() {
-    try {
-      const [cRes, nRes] = await Promise.all([
-        api.getCluster(),
-        api.getClusterNodes(),
-      ])
-      setClusterInfo(cRes.data)
-      setNodes(nRes.data)
-      setSharedError('')
-    } catch (e: any) {
-      setSharedError(e.message)
-    } finally {
-      setSharedLoading(false)
-    }
-  }
+  const clusterQuery = useQuery({
+    queryKey: ['cluster-info'],
+    queryFn: () => Promise.all([api.getCluster(), api.getClusterNodes()]).then(([c, n]) => ({
+      info: c.data,
+      nodes: n.data,
+    })),
+    refetchInterval: 5000,
+  })
+  const configQuery = useQuery({
+    queryKey: ['config'],
+    queryFn: () => api.getConfig().then((r) => r.data.config),
+    // 配置不自动刷新，避免覆盖编辑中的表单
+  })
 
-  async function loadConfig() {
-    try {
-      const resp = await api.getConfig()
-      const cfg = resp.data.config
-      setFullConfig(cfg)
-      setClusterCfg(cfg?.cluster ?? {})
-      setConfigLoading(false)
-    } catch (e: any) {
-      setSharedError(e.message)
-      setConfigLoading(false)
-    }
-  }
+  // 共享状态（拓扑 + 节点）—— 派生自 clusterQuery
+  const clusterInfo = clusterQuery.data?.info ?? null
+  const nodes = clusterQuery.data?.nodes ?? null
+  const sharedLoading = clusterQuery.isPending
+  const sharedError = clusterQuery.error?.message || ''
+  const configLoading = configQuery.isPending
 
-  async function loadAll() {
-    setSharedLoading(true)
-    setConfigLoading(true)
-    await Promise.all([loadShared(), loadConfig()])
-  }
-
-  // 初始加载
+  // 配置回填（返回/手动刷新时同步到本地编辑态）
   useEffect(() => {
-    loadAll()
-    // 拓扑/运维数据每 5 秒自动刷新（配置 Tab 不刷新，避免覆盖编辑）
-    const timer = setInterval(() => {
-      loadShared()
-    }, 5000)
-    return () => clearInterval(timer)
-  }, [])
+    if (configQuery.data) {
+      setFullConfig(configQuery.data)
+      setClusterCfg(configQuery.data?.cluster ?? {})
+    }
+  }, [configQuery.data])
 
+  function loadShared() {
+    clusterQuery.refetch()
+  }
+  function loadConfig() {
+    configQuery.refetch()
+  }
   /* ─── 配置保存 ─── */
 
   async function saveConfig() {
@@ -198,7 +182,7 @@ export default function Cluster() {
       setSaved(true)
       setTimeout(() => setSaved(false), 4000)
     } catch (e: any) {
-      setSharedError(e.message)
+      setConfigResult({ applied: false, error: e.message })
     } finally {
       setSaving(false)
     }

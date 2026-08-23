@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import {
   HardDrive,
   Save,
@@ -91,17 +92,11 @@ export default function StorageTier() {
     object_store: null,
     rpc: null,
   })
-  const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [persist, setPersist] = useState(true)
   const [error, setError] = useState('')
   const [result, setResult] = useState<any>(null)
-
-  // 统计
-  const [stats, setStats] = useState<StorageStatsResponse | null>(null)
-  const [statsLoading, setStatsLoading] = useState(true)
-  const [statsError, setStatsError] = useState('')
 
   // 连接测试
   const [testing, setTesting] = useState(false)
@@ -110,70 +105,67 @@ export default function StorageTier() {
   // 原始 config（用于回退）
   const [rawConfig, setRawConfig] = useState<any>(null)
 
-  // ── 加载配置 ──
-  const load = useCallback(async () => {
-    setLoading(true)
-    try {
-      const resp = await api.getConfig()
-      const cfg = resp.data.config
-      setRawConfig(cfg)
+  // ── 加载配置 + 统计（plan31 3.3：服务端状态走 useQuery；统计 30s 自动刷新） ──
+  const cfgQuery = useQuery({
+    queryKey: ['config'],
+    queryFn: () => api.getConfig().then((r) => r.data.config),
+  })
+  const statsQuery = useQuery({
+    queryKey: ['storage-stats'],
+    queryFn: () =>
+      api.getStorageStats().then((r) => {
+        if (r.data.success) return r.data.data as StorageStatsResponse
+        throw new Error(r.data.error || '获取统计失败')
+      }),
+    refetchInterval: 30_000,
+  })
 
-      const storage = cfg.storage || {}
-      const coldTier = (storage.cold_tier as ColdTier) || 'local_file'
+  // 配置回填本地可编辑态（服务端值 → 表单）：查询返回/刷新时同步
+  useEffect(() => {
+    const cfg = cfgQuery.data
+    if (!cfg) return
+    setRawConfig(cfg)
 
-      // object_store 配置：如果 cold_tier 不是 object_store，仍然加载以便编辑
-      const objectStore: ObjectStoreConfig | null = storage.object_store
-        ? {
-            backend: String(storage.object_store.backend ?? 'memory'),
-            endpoint: String(storage.object_store.endpoint ?? ''),
-            bucket: String(storage.object_store.bucket ?? 'pks-db'),
-            prefix: String(storage.object_store.prefix ?? 'cold'),
-            region: String(storage.object_store.region ?? ''),
-            access_key_id: String(storage.object_store.access_key_id ?? ''),
-            secret_access_key: String(storage.object_store.secret_access_key ?? ''),
-            allow_http: Boolean(storage.object_store.allow_http),
-          }
-        : null
+    const storage = cfg.storage || {}
+    const coldTier = (storage.cold_tier as ColdTier) || 'local_file'
 
-      const rpc: RpcConfig | null = storage.rpc
-        ? { target_node: Number(storage.rpc.target_node ?? 0) }
-        : null
+    // object_store 配置：如果 cold_tier 不是 object_store，仍然加载以便编辑
+    const objectStore: ObjectStoreConfig | null = storage.object_store
+      ? {
+          backend: String(storage.object_store.backend ?? 'memory'),
+          endpoint: String(storage.object_store.endpoint ?? ''),
+          bucket: String(storage.object_store.bucket ?? 'pks-db'),
+          prefix: String(storage.object_store.prefix ?? 'cold'),
+          region: String(storage.object_store.region ?? ''),
+          access_key_id: String(storage.object_store.access_key_id ?? ''),
+          secret_access_key: String(storage.object_store.secret_access_key ?? ''),
+          allow_http: Boolean(storage.object_store.allow_http),
+        }
+      : null
 
-      setConfig({
-        cold_tier: coldTier,
-        object_store: objectStore,
-        rpc: rpc,
-      })
-      setError('')
-    } catch (e: any) {
-      setError(e.message)
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  // ── 加载统计 ──
-  const loadStats = useCallback(async () => {
-    setStatsLoading(true)
-    setStatsError('')
-    try {
-      const resp = await api.getStorageStats()
-      if (resp.data.success) {
-        setStats(resp.data.data)
-      } else {
-        setStatsError(resp.data.error || '获取统计失败')
-      }
-    } catch (e: any) {
-      setStatsError(e.message)
-    } finally {
-      setStatsLoading(false)
-    }
-  }, [])
+    setConfig({
+      cold_tier: coldTier,
+      object_store: objectStore,
+      rpc: storage.rpc ? { target_node: Number(storage.rpc.target_node ?? 0) } : null,
+    })
+    setError('')
+  }, [cfgQuery.data])
 
   useEffect(() => {
-    load()
-    loadStats()
-  }, [load, loadStats])
+    if (cfgQuery.error) setError((cfgQuery.error as any).message)
+  }, [cfgQuery.error])
+
+  const stats = statsQuery.data ?? null
+  const loading = cfgQuery.isPending
+  const statsLoading = statsQuery.isFetching
+  const statsError = statsQuery.error?.message || ''
+
+  function load() {
+    cfgQuery.refetch()
+  }
+  function loadStats() {
+    statsQuery.refetch()
+  }
 
   // ── 保存 ──
   async function save() {

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Users as UsersIcon, KeyRound, Plus, Trash2, Shield, Loader2, Copy, Check, RefreshCw } from 'lucide-react'
 import { api, type AdminRoleView, type AdminUserView, type CredentialView } from '../lib/api'
 
@@ -12,11 +13,20 @@ import { api, type AdminRoleView, type AdminUserView, type CredentialView } from
  */
 
 export default function Users() {
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+  // 服务端状态走 useQuery（plan31 3.3）；用户/角色变更后统一 invalidate 刷新。
+  const queryClient = useQueryClient()
+  const usersQuery = useQuery({
+    queryKey: ['admin-users'],
+    queryFn: () => api.listUsers().then((r) => (r.data?.users || []) as AdminUserView[]),
+  })
+  const rolesQuery = useQuery({
+    queryKey: ['admin-roles'],
+    queryFn: () => api.listRoles().then((r) => (r.data?.roles || []) as AdminRoleView[]),
+  })
+  const users = usersQuery.data || []
+  const roles = rolesQuery.data || []
+  const loading = usersQuery.isPending || rolesQuery.isPending
   const [notice, setNotice] = useState('')
-  const [users, setUsers] = useState<AdminUserView[]>([])
-  const [roles, setRoles] = useState<AdminRoleView[]>([])
 
   // 创建用户表单
   const [showCreate, setShowCreate] = useState(false)
@@ -38,21 +48,10 @@ export default function Users() {
   const [showRoleEditor, setShowRoleEditor] = useState(false)
   const [editingRole, setEditingRole] = useState<{ name: string; permissions: { privilege: string; resource: string; grantable: boolean }[]; is_builtin: boolean } | null>(null)
 
-  async function load() {
-    setLoading(true)
-    setError('')
-    try {
-      const [u, r] = await Promise.all([api.listUsers(), api.listRoles()])
-      setUsers(u.data?.users || [])
-      setRoles(r.data?.roles || [])
-    } catch (e: any) {
-      setError(e.message || '加载失败')
-    } finally {
-      setLoading(false)
-    }
+  function load() {
+    queryClient.invalidateQueries({ queryKey: ['admin-users'] })
+    queryClient.invalidateQueries({ queryKey: ['admin-roles'] })
   }
-
-  useEffect(() => { load() }, [])
 
   function flash(msg: string) {
     setNotice(msg)
@@ -68,7 +67,7 @@ export default function Users() {
       setShowCreate(false)
       setNewUserId(''); setNewUserRoles([]); setNewTenantId('')
       load()
-    } catch (e: any) { setError(e.message) } finally { setBusy(false) }
+    } catch (e: any) { setNotice(e.message) } finally { setBusy(false) }
   }
 
   async function toggleEnabled(u: AdminUserView) {
@@ -77,7 +76,7 @@ export default function Users() {
         await api.updateUser(u.user_id, { enabled: !u.enabled })
         flash(`${u.user_id} 已${u.enabled ? '禁用' : '启用'}`)
         load()
-      } catch (e: any) { setError(e.message) }
+      } catch (e: any) { setNotice(e.message) }
     }
   }
 
@@ -90,7 +89,7 @@ export default function Users() {
       await api.updateUser(u.user_id, { roles: next })
       flash(`${u.user_id} 角色已更新（其会话已重置，需重新登录）`)
       load()
-    } catch (e: any) { setError(e.message) }
+    } catch (e: any) { setNotice(e.message) }
   }
 
   async function deleteUser(u: AdminUserView) {
@@ -99,7 +98,7 @@ export default function Users() {
       await api.deleteUser(u.user_id)
       flash(`用户 ${u.user_id} 已删除`)
       load()
-    } catch (e: any) { setError(e.message) }
+    } catch (e: any) { setNotice(e.message) }
   }
 
   async function openCredentials(u: AdminUserView) {
@@ -109,7 +108,7 @@ export default function Users() {
     try {
       const r = await api.listCredentials(u.user_id)
       setCredentials(r.data?.credentials || [])
-    } catch (e: any) { setError(e.message) } finally { setCredLoading(false) }
+    } catch (e: any) { setNotice(e.message) } finally { setCredLoading(false) }
   }
 
   async function issueApiKey() {
@@ -120,11 +119,11 @@ export default function Users() {
       setOneTimeKey(r.data?.api_key || '')
       const list = await api.listCredentials(credUser.user_id)
       setCredentials(list.data?.credentials || [])
-    } catch (e: any) { setError(e.message) } finally { setBusy(false) }
+    } catch (e: any) { setNotice(e.message) } finally { setBusy(false) }
   }
 
   async function setPassword() {
-    if (!credUser || newPassword.length < 8) { setError('密码至少 8 位'); return }
+    if (!credUser || newPassword.length < 8) { setNotice('密码至少 8 位'); return }
     setBusy(true)
     try {
       await api.createCredential(credUser.user_id, { kind: 'password', password: newPassword })
@@ -132,7 +131,7 @@ export default function Users() {
       flash('密码凭证已创建')
       const list = await api.listCredentials(credUser.user_id)
       setCredentials(list.data?.credentials || [])
-    } catch (e: any) { setError(e.message) } finally { setBusy(false) }
+    } catch (e: any) { setNotice(e.message) } finally { setBusy(false) }
   }
 
   async function revokeCredential(c: CredentialView) {
@@ -143,7 +142,7 @@ export default function Users() {
       flash('凭证已吊销')
       const list = await api.listCredentials(credUser.user_id)
       setCredentials(list.data?.credentials || [])
-    } catch (e: any) { setError(e.message) }
+    } catch (e: any) { setNotice(e.message) }
   }
 
   function copyKey() {
@@ -169,7 +168,7 @@ export default function Users() {
       flash(`角色 ${editingRole.name} 已保存`)
       setShowRoleEditor(false); setEditingRole(null)
       load()
-    } catch (e: any) { setError(e.message) } finally { setBusy(false) }
+    } catch (e: any) { setNotice(e.message) } finally { setBusy(false) }
   }
 
   async function deleteRole(r: AdminRoleView) {
@@ -178,7 +177,7 @@ export default function Users() {
       await api.deleteRole(r.name)
       flash(`角色 ${r.name} 已删除`)
       load()
-    } catch (e: any) { setError(e.message) }
+    } catch (e: any) { setNotice(e.message) }
   }
 
   const PRIVILEGES = ['Select', 'Insert', 'Update', 'Delete', 'Drop', 'CreateTable', 'Alter', 'Truncate', 'Backup', 'Export', 'Execute', 'TransactionControl', 'ManageUsers', 'ManageRoles', 'ClusterAdmin', 'CreateNamespace', 'References', 'Usage']
@@ -204,11 +203,7 @@ export default function Users() {
         </div>
       </div>
 
-      {error && <div className="flex items-center justify-between rounded-xl border border-danger/30 bg-danger/5 p-3 text-sm text-danger">
-        <span>{error}</span>
-        <button onClick={() => setError('')} className="text-xs hover:opacity-70">✕</button>
-      </div>}
-      {notice && <div className="rounded-xl border border-success/30 bg-success/5 p-3 text-sm text-success">{notice}</div>}
+      {notice && <div className="rounded-xl border border-info/30 bg-info/5 p-3 text-sm text-info">{notice}</div>}
 
       {loading ? (
         <div className="flex justify-center p-12"><Loader2 className="h-6 w-6 animate-spin text-accent" /></div>

@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import {
   CalendarClock, Plus, Trash2, Loader2, AlertTriangle, X, Clock, Play, Pencil,
 } from 'lucide-react'
@@ -33,8 +34,13 @@ const CRON_PRESETS = [
 ]
 
 export default function MigrationSchedules() {
-  const [rules, setRules] = useState<ScheduleRule[]>([])
-  const [loading, setLoading] = useState(false)
+  // 服务端状态 useQuery 化（plan31 3.3）：调度规则清单缓存回放
+  const rulesQuery = useQuery({
+    queryKey: ['migration-schedules'],
+    queryFn: () => api.scheduleList().then((r) => (r.data?.schedules || []) as ScheduleRule[]),
+  })
+  const rules = rulesQuery.data || []
+  const loading = rulesQuery.isPending
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [showCreate, setShowCreate] = useState(false)
@@ -55,22 +61,9 @@ export default function MigrationSchedules() {
   const [retryBackoff, setRetryBackoff] = useState(60)
   const [notifyUrl, setNotifyUrl] = useState('')
 
-  async function loadList() {
-    setLoading(true)
-    setError('')
-    try {
-      const resp = await api.scheduleList()
-      setRules(resp.data?.schedules || [])
-    } catch (e: any) {
-      setError(e.message)
-    } finally {
-      setLoading(false)
-    }
+  function loadList() {
+    rulesQuery.refetch()
   }
-
-  useEffect(() => {
-    loadList()
-  }, [])
 
   async function deleteRule(rule_id: string) {
     if (!confirm('确定删除此调度规则？')) return

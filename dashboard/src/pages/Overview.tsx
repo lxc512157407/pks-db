@@ -1,28 +1,45 @@
 import { useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Activity, AlertCircle, Database, Gauge, Zap, TrendingUp } from 'lucide-react'
-import { api, type MetricsInfo, type SystemInfo, type MonitoringView } from '../lib/api'
+import { api } from '../lib/api'
 import { formatLatency, formatNumber, formatPercent } from '../lib/utils'
 
 export default function Overview() {
-  const [info, setInfo] = useState<SystemInfo | null>(null)
-  const [metrics, setMetrics] = useState<MetricsInfo | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+  // ── 服务端状态走 useQuery（plan31 3.3）：刷新/离线先回放 IndexedDB 缓存再拉新 ──
+  const infoQuery = useQuery({
+    queryKey: ['info'],
+    queryFn: () => api.getInfo().then((r) => r.data),
+  })
+  const metricsQuery = useQuery({
+    queryKey: ['metrics'],
+    queryFn: () => api.getMetrics().then((r) => r.data),
+    refetchInterval: 5000, // 保留原 5s 自动刷新语义
+  })
+  const info = infoQuery.data ?? null
+  const metrics = metricsQuery.data ?? null
+  const loading = infoQuery.isLoading || metricsQuery.isLoading
+  const error = infoQuery.error?.message || metricsQuery.error?.message || ''
+
+  function refresh() {
+    infoQuery.refetch()
+    metricsQuery.refetch()
+  }
 
   // ── 监控配置（plan26 3.5：慢查询阈值 A 类热调） ──
-  const [monCfg, setMonCfg] = useState<MonitoringView | null>(null)
+  const monQuery = useQuery({
+    queryKey: ['monitoring'],
+    queryFn: () => api.getMonitoring().then((r) => r.data),
+    // 面板可选：加载失败不阻塞主页面（原本 catch 吞错，这里静默降级同语义）
+    retry: false,
+  })
+  const monCfg = monQuery.data ?? null
   const [slowThreshold, setSlowThreshold] = useState('')
   const [monSaved, setMonSaved] = useState(false)
   const [monError, setMonError] = useState('')
 
-  function loadMonitoring() {
-    api.getMonitoring()
-      .then((r) => {
-        setMonCfg(r.data)
-        setSlowThreshold(String(r.data.slow_query_threshold_ms))
-      })
-      .catch(() => {}) // 面板可选，加载失败不阻塞主页面
-  }
+  useEffect(() => {
+    if (monQuery.data) setSlowThreshold(String(monQuery.data.slow_query_threshold_ms))
+  }, [monQuery.data])
 
   async function saveSlowThreshold() {
     setMonError('')
@@ -36,32 +53,11 @@ export default function Overview() {
       await api.putMonitoring({ slow_query_threshold_ms: t })
       setMonSaved(true)
       setTimeout(() => setMonSaved(false), 3000)
-      loadMonitoring()
+      monQuery.refetch()
     } catch (e: any) {
       setMonError(e.message)
     }
   }
-
-  async function refresh() {
-    setLoading(true)
-    setError('')
-    try {
-      const [infoResp, metricsResp] = await Promise.all([api.getInfo(), api.getMetrics()])
-      setInfo(infoResp.data)
-      setMetrics(metricsResp.data)
-    } catch (e: any) {
-      setError(e.message)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    refresh()
-    loadMonitoring()
-    const timer = setInterval(refresh, 5000)
-    return () => clearInterval(timer)
-  }, [])
 
   if (loading && !metrics) {
     return (

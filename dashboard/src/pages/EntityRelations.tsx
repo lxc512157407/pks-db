@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Share2, RefreshCw, Loader2 } from 'lucide-react'
 import { api } from '../lib/api'
 import type { SchemaRelationsView, SchemaNode } from '../lib/api'
@@ -10,27 +11,22 @@ import ReactForceGraph2D from 'react-force-graph-2d'
  * 节点在侧栏展开字段清单；边带 source_key → target_key 标签。
  */
 export default function EntityRelations() {
-  const [view, setView] = useState<SchemaRelationsView | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
+  // 服务端状态走 useQuery（plan31 3.3）：schema 全图持久化回放（离线兜底），
+  // DDL 后由页面 invalidate（建/删表处已有 invalidateSchemaCache 同类钩子）。
+  const relQuery = useQuery({
+    queryKey: ['schema-relations'],
+    queryFn: () => api.getSchemaRelations().then((r) => (r.data || null) as SchemaRelationsView | null),
+  })
+  const view = relQuery.data ?? null
+  const loading = relQuery.isFetching
+  const error = relQuery.error?.message || ''
   const [selected, setSelected] = useState<SchemaNode | null>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const [height, setHeight] = useState(520)
 
-  async function load() {
-    setLoading(true)
-    setError('')
-    try {
-      const r = await api.getSchemaRelations()
-      setView(r.data || null)
-    } catch (e: any) {
-      setError(e.message)
-    } finally {
-      setLoading(false)
-    }
+  function load() {
+    relQuery.refetch()
   }
-
-  useEffect(() => { load() }, [])
 
   useEffect(() => {
     function onResize() {

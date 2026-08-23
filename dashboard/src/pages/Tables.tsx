@@ -1,41 +1,41 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Database, Plus, Trash2, RefreshCw, Loader2, ChevronDown, ChevronRight, Key, Lock, EyeOff, Search, Sparkles } from 'lucide-react'
 import { db, type TableSchema } from '../lib/dsqp'
 import { saveSchemaCache, getSchemaCacheStale, invalidateSchemaCache } from '../lib/localdb'
 
 export default function Tables() {
-  const [schemas, setSchemas] = useState<TableSchema[]>([])
-  const [loading, setLoading] = useState(true)
-  const [offlineAt, setOfflineAt] = useState<number | null>(null)
+  // 服务端状态走 useQuery（plan31 3.3）；离线兜底保留 localdb 的 TTL 契约
+  //（react-query 缓存无 TTL 语义标注，schema 的"离线过期"提示仍靠 cachedAt）。
+  const queryClient = useQueryClient()
+  const schemaQuery = useQuery({
+    queryKey: ['table-schemas'],
+    queryFn: async () => {
+      try {
+        const resp = await db.tableSchemas()
+        const tables = resp?.tables || []
+        saveSchemaCache(tables) // 写穿透（新鲜度契约：成功即刷新本地副本）
+        return { tables: tables as TableSchema[], offlineAt: null as number | null }
+      } catch (e: any) {
+        // 失败回退 IndexedDB 兜底（带 TTL；过期抛原错误）
+        const cached = await getSchemaCacheStale()
+        if (cached) return { tables: (cached.tables as TableSchema[]) || [], offlineAt: cached.cachedAt }
+        throw e
+      }
+    },
+  })
+  const schemas = schemaQuery.data?.tables || []
+  const offlineAt = schemaQuery.data?.offlineAt ?? null
+  const loading = schemaQuery.isPending
   const [expanded, setExpanded] = useState<string | null>(null)
   const [showCreate, setShowCreate] = useState(false)
   const [newTableName, setNewTableName] = useState('')
   const [newFields, setNewFields] = useState('id:i64, name:string')
   const [error, setError] = useState('')
 
-  // 新鲜度契约（plan31）：正常路径先服务端 + 写穿透；失败才离线兜底（UI 标注时间戳）
-  async function refresh() {
-    setLoading(true)
-    try {
-      const resp = await db.tableSchemas()
-      setSchemas(resp?.tables || [])
-      setOfflineAt(null)
-      setError('')
-      saveSchemaCache(resp?.tables || [])
-    } catch (e: any) {
-      const cached = await getSchemaCacheStale()
-      if (cached) {
-        setSchemas((cached.tables as TableSchema[]) || [])
-        setOfflineAt(cached.cachedAt)
-      } else {
-        setError(e.message)
-      }
-    } finally {
-      setLoading(false)
-    }
+  function refresh() {
+    schemaQuery.refetch()
   }
-
-  useEffect(() => { refresh() }, [])
 
   async function create() {
     if (!newTableName.trim()) return
@@ -49,7 +49,7 @@ export default function Tables() {
       setNewFields('id:i64, name:string')
       setShowCreate(false)
       invalidateSchemaCache()
-      refresh()
+      queryClient.invalidateQueries({ queryKey: ['table-schemas'] })
     } catch (e: any) {
       setError(e.message)
     }
@@ -61,7 +61,7 @@ export default function Tables() {
       await db.dropTable(name)
       if (expanded === name) setExpanded(null)
       invalidateSchemaCache()
-      refresh()
+      queryClient.invalidateQueries({ queryKey: ['table-schemas'] })
     } catch (e: any) {
       setError(e.message)
     }

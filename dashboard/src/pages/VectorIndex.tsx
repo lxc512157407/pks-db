@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Wrench, Play, Loader2, CheckCircle, Gauge, GitMerge, TrendingUp, BarChart3 } from 'lucide-react'
 import { db } from '../lib/api'
 
@@ -38,7 +39,6 @@ export default function VectorIndex() {
   const [params, setParams] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<any>(null)
-  const [statsResult, setStatsResult] = useState<any>(null)
   const [error, setError] = useState('')
 
   const op = OPERATIONS.find((o) => o.action === selected)!
@@ -60,24 +60,27 @@ export default function VectorIndex() {
     finally { setBusy(false) }
   }
 
-  async function loadStats() {
-    setBusy(true)
-    setError('')
-    try {
-      const resp = await db.actuate('camal_status')
-      setStatsResult(resp)
-    } catch (e: any) { setError(e.message) }
-    finally { setBusy(false) }
-  }
+  // 统计查询 useQuery 化（plan31 3.3）：两键独立，按钮触发 refetch（保留原手动语义，
+  // 不开机自拉——维护统计只在需要时看）。
+  const camalQuery = useQuery({
+    queryKey: ['camal-status'],
+    queryFn: () => db.actuate('camal_status'),
+    enabled: false,
+  })
+  const altQuery = useQuery({
+    queryKey: ['alt-stats'],
+    queryFn: () => db.actuate('alt_stats', {}),
+    enabled: false,
+  })
+  const statsLoading = camalQuery.isFetching || altQuery.isFetching
+  const statsError = camalQuery.error?.message || altQuery.error?.message || ''
+  const statsResult = camalQuery.data ?? altQuery.data ?? null
 
-  async function loadAltStats() {
-    setBusy(true)
-    setError('')
-    try {
-      const resp = await db.actuate('alt_stats', {})
-      setStatsResult(resp)
-    } catch (e: any) { setError(e.message) }
-    finally { setBusy(false) }
+  function loadStats() {
+    camalQuery.refetch()
+  }
+  function loadAltStats() {
+    altQuery.refetch()
   }
 
   return (
@@ -127,10 +130,11 @@ export default function VectorIndex() {
             <h2 className="flex items-center gap-2 text-sm font-medium text-text-primary">
               <Gauge className="h-4 w-4 text-accent" /> CAMAL 状态
             </h2>
-            <button onClick={loadStats} disabled={busy} className="rounded border border-border px-2 py-1 text-[11px] text-text-secondary hover:bg-bg-hover">
+            <button onClick={loadStats} disabled={busy || statsLoading} className="rounded border border-border px-2 py-1 text-[11px] text-text-secondary hover:bg-bg-hover">
               查询
             </button>
           </div>
+          {statsError && <p className="text-xs text-danger">{statsError}</p>}
           {statsResult && (
             <pre className="max-h-40 overflow-auto rounded-lg bg-bg-base p-2 font-mono text-[10px] text-text-muted">{JSON.stringify(statsResult, null, 2)}</pre>
           )}
@@ -140,7 +144,7 @@ export default function VectorIndex() {
             <h2 className="flex items-center gap-2 text-sm font-medium text-text-primary">
               <BarChart3 className="h-4 w-4 text-accent" /> ALT-Index 状态
             </h2>
-            <button onClick={loadAltStats} disabled={busy} className="rounded border border-border px-2 py-1 text-[11px] text-text-secondary hover:bg-bg-hover">
+            <button onClick={loadAltStats} disabled={busy || statsLoading} className="rounded border border-border px-2 py-1 text-[11px] text-text-secondary hover:bg-bg-hover">
               查询
             </button>
           </div>

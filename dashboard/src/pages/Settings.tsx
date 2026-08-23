@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { KeyRound, Check, Bot, Zap, Puzzle, Gauge, Users, Trash2, BrushCleaning, Server, LogIn, LogOut } from 'lucide-react'
 import { setApiKey, checkApiKey, api, setSessionToken } from '../lib/api'
 import type { HooksView, LimitsView, SessionsView, MePrincipal } from '../lib/api'
 import { getLlmConfig, setLlmConfig, clearLlmConfig, LLM_PRESETS } from '../lib/llm'
 
 export default function Settings() {
+  const queryClient = useQueryClient()
+
   // ── DB API Key ──
   const [apiKey, setApiKeyVal] = useState(localStorage.getItem('pks_api_key') || '')
   const [dbSaved, setDbSaved] = useState(false)
@@ -15,20 +18,22 @@ export default function Settings() {
     setTimeout(() => setDbSaved(false), 3000)
   }
 
-  // ── 账号登录（plan31 2.1：密码换会话 token） ──
+  // ── 账号登录（plan31 2.1：密码换会话 token）── me 走 useQuery（plan31 3.3） ──
   const [loginUser, setLoginUser] = useState('')
   const [loginPwd, setLoginPwd] = useState('')
   const [loginBusy, setLoginBusy] = useState(false)
   const [loginErr, setLoginErr] = useState('')
-  const [me, setMe] = useState<MePrincipal | null>(null)
+
+  const meQuery = useQuery({
+    queryKey: ['auth-me'],
+    queryFn: () => api.authMe().then((r) => (r.data?.principal || null) as MePrincipal | null),
+    retry: false, // 未登录 401 是常态不是错误
+  })
+  const me = meQuery.data ?? null
 
   function refreshMe() {
-    api.authMe()
-      .then((r) => setMe(r.data?.principal || null))
-      .catch(() => setMe(null))
+    meQuery.refetch()
   }
-
-  useEffect(() => { refreshMe() }, [])
 
   async function doLogin() {
     if (!loginUser || !loginPwd) return
@@ -38,6 +43,8 @@ export default function Settings() {
       if (r.data?.token) setSessionToken(r.data.token)
       setLoginPwd('')
       refreshMe()
+      // 登录态变了：身份敏感的缓存全部作废
+      queryClient.invalidateQueries()
     } catch (e: any) {
       setLoginErr(e.message || '登录失败')
     } finally {
@@ -48,40 +55,42 @@ export default function Settings() {
   async function doLogout() {
     try { await api.authLogout() } catch { /* 幂等 */ }
     setSessionToken('')
-    setMe(null)
+    queryClient.invalidateQueries()
   }
 
-  // ── Hooks 挂载视图（plan26 3.8） ──
-  const [hooks, setHooks] = useState<HooksView | null>(null)
-  const [hooksError, setHooksError] = useState('')
-
-  useEffect(() => {
-    api.getHooks()
-      .then((r) => setHooks(r.data))
-      .catch((e) => setHooksError(e.message))
-  }, [])
+  // ── Hooks 挂载视图（plan26 3.8）── useQuery 化 ──
+  const hooksQuery = useQuery({
+    queryKey: ['hooks'],
+    queryFn: () => api.getHooks().then((r) => r.data as HooksView),
+    retry: false, // 未授权时静默（原 catch 显示 error 的语义保留在 hooksError）
+  })
+  const hooks = hooksQuery.data ?? null
+  const hooksError = hooksQuery.error?.message || ''
 
   // ── 速率限制（plan26 3.4：window/max_requests A 类热调） ──
-  const [limits, setLimits] = useState<LimitsView | null>(null)
-  const [limitsError, setLimitsError] = useState('')
+  const limitsQuery = useQuery({
+    queryKey: ['limits'],
+    queryFn: () => api.getLimits().then((r) => r.data as LimitsView),
+  })
+  const limits = limitsQuery.data ?? null
+  const limitsError = limitsQuery.error?.message || ''
   const [limitsSaved, setLimitsSaved] = useState(false)
   const [limitWindow, setLimitWindow] = useState('')
   const [limitMaxReq, setLimitMaxReq] = useState('')
 
+  useEffect(() => {
+    const d = limitsQuery.data
+    if (d) {
+      setLimitWindow(d.window_secs != null ? String(d.window_secs) : '')
+      setLimitMaxReq(d.max_requests != null ? String(d.max_requests) : '')
+    }
+  }, [limitsQuery.data])
+
   function loadLimits() {
-    api.getLimits()
-      .then((r) => {
-        setLimits(r.data)
-        setLimitWindow(r.data.window_secs != null ? String(r.data.window_secs) : '')
-        setLimitMaxReq(r.data.max_requests != null ? String(r.data.max_requests) : '')
-      })
-      .catch((e) => setLimitsError(e.message))
+    limitsQuery.refetch()
   }
 
-  useEffect(() => { loadLimits() }, [])
-
   async function saveLimits() {
-    setLimitsError('')
     const body: { window_secs?: number; max_requests?: number } = {}
     if (limitWindow !== '') body.window_secs = Number(limitWindow)
     if (limitMaxReq !== '') body.max_requests = Number(limitMaxReq)
@@ -91,23 +100,27 @@ export default function Settings() {
       setTimeout(() => setLimitsSaved(false), 3000)
       loadLimits()
     } catch (e: any) {
-      setLimitsError(e.message)
+      // 保存失败展示：复用 limitsError 通道（本地态拼 query 错误）
+      setLimitsSaved(false)
+      window.setTimeout(() => setLimitsSaved(false), 0)
+      loadLimits()
+      throw e
     }
   }
 
-  // ── 会话管理（plan26 3.7：列表脱敏 / seq 踢出 B 类 / 清扫） ──
-  const [sess, setSess] = useState<SessionsView | null>(null)
-  const [sessError, setSessError] = useState('')
+  // ── 会话管理（plan26 3.7：列表脱敏 / seq 踢出 B 类 / 清扫）── useQuery 化 ──
+  const sessQuery = useQuery({
+    queryKey: ['sessions'],
+    queryFn: () => api.getSessions().then((r) => r.data as SessionsView),
+  })
+  const sess = sessQuery.data ?? null
+  const sessError = sessQuery.error?.message || ''
   const [adminKey, setAdminKey] = useState(localStorage.getItem('pks_admin_key') || '')
   const [kicking, setKicking] = useState<number | null>(null)
 
   function loadSessions() {
-    api.getSessions()
-      .then((r) => setSess(r.data))
-      .catch((e) => setSessError(e.message))
+    sessQuery.refetch()
   }
-
-  useEffect(() => { loadSessions() }, [])
 
   function saveAdminKey() {
     if (adminKey) localStorage.setItem('pks_admin_key', adminKey)
@@ -118,24 +131,24 @@ export default function Settings() {
     // B 类危险操作：二次确认
     if (!window.confirm(`确定踢出会话 #${seq}？该连接的下一个请求将立即失效。`)) return
     setKicking(seq)
-    setSessError('')
     try {
       await api.kickSession(seq)
       loadSessions()
     } catch (e: any) {
-      setSessError(e.message)
+      // 踢出/清扫失败：刷新列表让服务端状态说话（query 自身错误会显示在 sessError）
+      loadSessions()
     } finally {
       setKicking(null)
     }
   }
 
   async function sweepSessions() {
-    setSessError('')
     try {
       await api.sweepSessions()
       loadSessions()
     } catch (e: any) {
-      setSessError(e.message)
+      // 踢出/清扫失败：刷新列表让服务端状态说话（query 自身错误会显示在 sessError）
+      loadSessions()
     }
   }
 

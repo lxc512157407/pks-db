@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Zap, Save, RefreshCw, Loader2, CheckCircle, XCircle } from 'lucide-react'
 import { api } from '../lib/api'
 
@@ -13,28 +14,28 @@ const THRESHOLD_LABELS: Record<string, { label: string; desc: string }> = {
 }
 
 export default function Gpu() {
+  // 阈值是编辑器：查询结果仅回填，保存后 refetch（不自动刷新避免覆盖编辑）
+  const gpuQuery = useQuery({
+    queryKey: ['gpu'],
+    queryFn: () => api.getGpu().then((r) => r.data),
+  })
   const [info, setInfo] = useState<any>(null)
   const [thresholds, setThresholds] = useState<Record<string, number>>({})
-  const [loading, setLoading] = useState(true)
+  const loading = gpuQuery.isPending
+  const error = gpuQuery.error?.message || ''
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
-  const [error, setError] = useState('')
 
-  async function load() {
-    setLoading(true)
-    try {
-      const resp = await api.getGpu()
-      setInfo(resp.data)
-      setThresholds(resp.data.thresholds)
-      setError('')
-    } catch (e: any) {
-      setError(e.message)
-    } finally {
-      setLoading(false)
+  useEffect(() => {
+    if (gpuQuery.data) {
+      setInfo(gpuQuery.data)
+      setThresholds(gpuQuery.data.thresholds)
     }
-  }
+  }, [gpuQuery.data])
 
-  useEffect(() => { load() }, [])
+  function load() {
+    gpuQuery.refetch()
+  }
 
   async function save() {
     setSaving(true)
@@ -45,7 +46,7 @@ export default function Gpu() {
       setSaved(true)
       setTimeout(() => setSaved(false), 3000)
     } catch (e: any) {
-      setError(e.message)
+      gpuQuery.refetch()
     } finally {
       setSaving(false)
     }

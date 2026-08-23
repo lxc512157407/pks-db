@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { ShieldCheck, RefreshCw, ChevronRight, FileText, RotateCcw, Loader2 } from 'lucide-react'
 import { api } from '../lib/api'
 
@@ -16,35 +17,24 @@ interface MigrationVersion {
 }
 
 export default function MigrationVersions() {
-  const [versions, setVersions] = useState<MigrationVersion[]>([])
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
   const [targetTable, setTargetTable] = useState('')
+  // 服务端状态 useQuery 化（plan31 3.3）：queryKey 含 targetTable——切表自动重查
+  const versionsQuery = useQuery({
+    queryKey: ['migration-versions', targetTable],
+    queryFn: () => api.versionsList(targetTable).then((r) => (r.data?.versions || []) as MigrationVersion[]),
+    enabled: !!targetTable,
+  })
+  const versions = versionsQuery.data || []
+  const loading = versionsQuery.isPending && !!targetTable
+  const error = versionsQuery.error?.message || ''
   const [selected, setSelected] = useState<MigrationVersion | null>(null)
   const [rollingBack, setRollingBack] = useState(false)
   const [rollbackMsg, setRollbackMsg] = useState('')
   const [confirmRollback, setConfirmRollback] = useState(false)
 
-  async function loadList() {
-    if (!targetTable) {
-      setVersions([])
-      return
-    }
-    setLoading(true)
-    setError('')
-    try {
-      const resp = await api.versionsList(targetTable)
-      setVersions(resp.data?.versions || [])
-    } catch (e: any) {
-      setError(e.message)
-    } finally {
-      setLoading(false)
-    }
+  function loadList() {
+    versionsQuery.refetch()
   }
-
-  useEffect(() => {
-    if (targetTable) loadList()
-  }, [targetTable])
 
   async function doRollback() {
     if (!selected) return

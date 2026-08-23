@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Gauge, RefreshCw, Trash2, Loader2 } from 'lucide-react'
 import { api } from '../lib/api'
-import type { SlowQueryRecord } from '../lib/api'
+import type { SlowQueriesView } from '../lib/api'
 
 /** 慢查询页（plan31 2.2）：环形日志快照 + 阈值联动热调。
  *
@@ -10,49 +11,52 @@ import type { SlowQueryRecord } from '../lib/api'
  * 直接热调阈值即时改变入队判定。
  */
 export default function SlowQueries() {
-  const [records, setRecords] = useState<SlowQueryRecord[]>([])
-  const [totalSlowEver, setTotalSlowEver] = useState(0)
+  // 服务端状态走 useQuery（plan31 3.3）；内存环形日志无持久化价值，
+  // 但回放缓存可让刷新后先见上次快照（后台拉新覆盖），不传 persister: false。
+  const queryClient = useQueryClient()
+  const slowQuery = useQuery({
+    queryKey: ['slow-queries'],
+    queryFn: () => api.getSlowQueries().then((r) => r.data as SlowQueriesView),
+  })
+  const records = slowQuery.data?.records || []
+  const totalSlowEver = slowQuery.data?.total_slow_ever || 0
+  const loading = slowQuery.isFetching
+  const error = slowQuery.error?.message || ''
+
   const [threshold, setThreshold] = useState(100)
   const [thresholdInput, setThresholdInput] = useState('100')
-  const [loading, setLoading] = useState(false)
   const [savingThreshold, setSavingThreshold] = useState(false)
-  const [error, setError] = useState('')
+  const [saveError, setSaveError] = useState('')
   const [tableFilter, setTableFilter] = useState('')
   const [typeFilter, setTypeFilter] = useState('')
 
-  async function load() {
-    setLoading(true)
-    setError('')
-    try {
-      const r = await api.getSlowQueries()
-      setRecords(r.data?.records || [])
-      setTotalSlowEver(r.data?.total_slow_ever || 0)
-      if (r.data?.slow_query_threshold_ms) {
-        setThreshold(r.data.slow_query_threshold_ms)
-        setThresholdInput(String(r.data.slow_query_threshold_ms))
-      }
-    } catch (e: any) {
-      setError(e.message)
-    } finally {
-      setLoading(false)
+  useEffect(() => {
+    const t = slowQuery.data?.slow_query_threshold_ms
+    if (t) {
+      setThreshold(t)
+      setThresholdInput(String(t))
     }
-  }
+  }, [slowQuery.data?.slow_query_threshold_ms])
 
-  useEffect(() => { load() }, [])
+  function load() {
+    slowQuery.refetch()
+  }
 
   async function saveThreshold() {
     const t = parseInt(thresholdInput, 10)
     if (!Number.isFinite(t) || t < 0) {
-      setError('阈值必须是非负整数（毫秒）')
+      setSaveError('阈值必须是非负整数（毫秒）')
       return
     }
     setSavingThreshold(true)
-    setError('')
+    setSaveError('')
     try {
       const r = await api.putMonitoring({ slow_query_threshold_ms: t })
       setThreshold(r.data?.slow_query_threshold_ms ?? t)
+      // 阈值变了，入队判定线跟着变——联动刷新慢日志快照
+      queryClient.invalidateQueries({ queryKey: ['slow-queries'] })
     } catch (e: any) {
-      setError(e.message)
+      setSaveError(e.message)
     } finally {
       setSavingThreshold(false)
     }
@@ -62,9 +66,9 @@ export default function SlowQueries() {
     if (!window.confirm('清空慢查询日志？（仅内存环形缓冲，不影响持久数据）')) return
     try {
       await api.clearSlowQueries()
-      await load()
+      await slowQuery.refetch()
     } catch (e: any) {
-      setError(e.message)
+      setSaveError(e.message)
     }
   }
 
@@ -150,7 +154,7 @@ export default function SlowQueries() {
         />
       </div>
 
-      {error && <p className="text-xs text-danger">{error}</p>}
+      {(error || saveError) && <p className="text-xs text-danger">{error || saveError}</p>}
 
       <div className="overflow-hidden rounded-lg border border-border">
         <table className="w-full text-left text-sm">

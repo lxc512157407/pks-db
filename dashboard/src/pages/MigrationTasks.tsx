@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Plus, Play, Pause, Trash2, Loader2, Clock, AlertTriangle, X } from 'lucide-react'
 import { api } from '../lib/api'
 
@@ -42,8 +43,14 @@ const STATUS_CONFIG: Record<TaskStatus, { bg: string; text: string; label: strin
 }
 
 export default function MigrationTasks() {
-  const [tasks, setTasks] = useState<MigrationTaskDto[]>([])
-  const [loading, setLoading] = useState(false)
+  // 服务端状态 useQuery 化（plan31 3.3）：任务列表缓存回放；10s 轮询跟踪运行中任务
+  const tasksQuery = useQuery({
+    queryKey: ['migration-tasks'],
+    queryFn: () => api.taskList().then((r) => (r.data?.tasks || []) as MigrationTaskDto[]),
+    refetchInterval: 10_000,
+  })
+  const tasks = tasksQuery.data || []
+  const loading = tasksQuery.isPending
   const [error, setError] = useState('')
   const [showCreate, setShowCreate] = useState(false)
   const [name, setName] = useState('')
@@ -53,22 +60,9 @@ export default function MigrationTasks() {
   const [condition, setCondition] = useState('1=1')
   const [batchSize, setBatchSize] = useState(10000)
 
-  async function loadList() {
-    setLoading(true)
-    setError('')
-    try {
-      const resp = await api.taskList()
-      setTasks(resp.data?.tasks || [])
-    } catch (e: any) {
-      setError(e.message)
-    } finally {
-      setLoading(false)
-    }
+  function loadList() {
+    tasksQuery.refetch()
   }
-
-  useEffect(() => {
-    loadList()
-  }, [])
 
   async function createTask() {
     if (!name || !source || !target) return

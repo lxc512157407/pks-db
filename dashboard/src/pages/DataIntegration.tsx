@@ -1,27 +1,18 @@
-import { useState, useEffect } from 'react'
 import {
   Database, Upload, CloudUpload, ArrowRight,
   AlertTriangle, Zap, Search,
 } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
 import { api, type ForeignLocalizationInfo } from '../lib/api'
 
 export default function DataIntegration() {
-  const [tables, setTables] = useState<ForeignLocalizationInfo[]>([])
-  const [error, setError] = useState('')
-
-  async function loadList() {
-    setError('')
-    try {
-      const resp = await api.foreignStats()
-      setTables(resp.data.tables || [])
-    } catch (e: any) {
-      setError(e.message)
-    }
-  }
-
-  useEffect(() => {
-    loadList()
-  }, [])
+  // 服务端状态 useQuery 化（plan31 3.3）：外部源清单缓存回放
+  const statsQuery = useQuery({
+    queryKey: ['foreign-stats'],
+    queryFn: () => api.foreignStats().then((r) => (r.data.tables || []) as ForeignLocalizationInfo[]),
+  })
+  const tables = statsQuery.data || []
+  const error = statsQuery.error?.message || ''
 
   const localized = tables.filter((t) => t.localized)
   const transitioning = tables.filter((t) => !t.localized && t.rows_copied > 0)

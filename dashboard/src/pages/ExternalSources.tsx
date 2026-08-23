@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useCallback } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import {
   Database,
   Loader2,
@@ -90,8 +91,6 @@ export default function ExternalSources() {
   const [testResult, setTestResult] = useState<ForeignTestResult | null>(null)
 
   // ===== 列表 =====
-  const [tables, setTables] = useState<ForeignLocalizationInfo[]>([])
-  const [loading, setLoading] = useState(false)
 
   // ===== 编辑弹窗 =====
   const [editing, setEditing] = useState<ForeignLocalizationInfo | null>(null)
@@ -112,23 +111,18 @@ export default function ExternalSources() {
   const isFile = isFileType(form.sourceType)
   const editIsFile = editing ? isFileType(editForm.sourceType) : true
 
-  // ===== 加载列表 =====
-  const loadList = useCallback(async () => {
-    setLoading(true)
-    setError('')
-    try {
-      const resp = await api.foreignStats()
-      setTables(resp.data.tables || [])
-    } catch (e: any) {
-      setError(e.message)
-    } finally {
-      setLoading(false)
-    }
-  }, [])
+  // ===== 加载列表（plan31 3.3：useQuery 化，与 DataIntegration 共享 ['foreign-stats'] 键
+  // ——两页切换零重拉） =====
+  const statsQuery = useQuery({
+    queryKey: ['foreign-stats'],
+    queryFn: () => api.foreignStats().then((r) => (r.data.tables || []) as ForeignLocalizationInfo[]),
+  })
+  const tables = statsQuery.data || []
+  const loading = statsQuery.isPending
 
-  useEffect(() => {
-    loadList()
-  }, [loadList])
+  const loadList = useCallback(() => {
+    statsQuery.refetch()
+  }, [statsQuery])
 
   // ===== 注册 =====
   const register = async () => {

@@ -1,11 +1,11 @@
 import { useState, useEffect } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Database, ChevronLeft, ChevronRight, RefreshCw, Loader2, Plus, Pencil, Trash2, X, Check } from 'lucide-react'
 import { db } from '../lib/api'
 
 const PAGE_SIZE = 20
 
 export default function Browser() {
-  const [tables, setTables] = useState<string[]>([])
   const [table, setTable] = useState('')
   const [rows, setRows] = useState<any[]>([])
   const [total, setTotal] = useState(0)
@@ -20,12 +20,20 @@ export default function Browser() {
   const [editing, setEditing] = useState<number | null>(null)
   const [edits, setEdits] = useState<Record<string, string>>({})
 
+  // 表清单走 useQuery（plan31 3.3）：与 Tables 页共享 ['table-schemas'] 族
+  // 之外的轻量键 ['table-list']，DDL 后靠手动刷新/切页失效。
+  const tablesQuery = useQuery({
+    queryKey: ['table-list'],
+    queryFn: () => db.listTables().then((r) => (r?.tables || []) as string[]),
+  })
+  const tables = tablesQuery.data || []
+
+  useEffect(() => {
+    if (!table && tables.length) setTable(tables[0])
+  }, [tables])
+
   async function loadTables() {
-    try {
-      const resp = await db.listTables()
-      setTables(resp?.tables || [])
-      if (!table && resp?.tables?.length) setTable(resp.tables[0])
-    } catch (e: any) { setError(e.message) }
+    tablesQuery.refetch()
   }
 
   async function loadData() {
@@ -40,7 +48,6 @@ export default function Browser() {
     } catch (e: any) { setError(e.message) } finally { setLoading(false) }
   }
 
-  useEffect(() => { loadTables() }, [])
   useEffect(() => { if (table) loadData() }, [table, page])
 
   async function doInsert() {
@@ -117,7 +124,7 @@ export default function Browser() {
           <Database className="h-5 w-5 text-accent" /> 数据浏览
         </h1>
         <div className="flex gap-2">
-          <button onClick={loadData} className="flex items-center gap-1.5 rounded-lg border border-border bg-bg-card px-3 py-1.5 text-xs text-text-secondary hover:bg-bg-hover">
+          <button onClick={() => { loadTables(); loadData() }} className="flex items-center gap-1.5 rounded-lg border border-border bg-bg-card px-3 py-1.5 text-xs text-text-secondary hover:bg-bg-hover">
             <RefreshCw className="h-3 w-3" /> 刷新
           </button>
           <button onClick={() => setShowInsert(!showInsert)} className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs text-white hover:bg-accent-hover">

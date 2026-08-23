@@ -1,7 +1,8 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { ScrollText, RefreshCw, ShieldCheck, ShieldAlert, Loader2 } from 'lucide-react'
 import { api } from '../lib/api'
-import type { AuditStatusView, AuditVerifyResult } from '../lib/api'
+import type { AuditVerifyResult } from '../lib/api'
 
 interface AuditEntry {
   timestamp: string
@@ -16,37 +17,37 @@ interface AuditEntry {
 }
 
 export default function AuditLog() {
-  const [entries, setEntries] = useState<AuditEntry[]>([])
-  const [total, setTotal] = useState(0)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
   const [tableFilter, setTableFilter] = useState('')
   const [limit] = useState(100)
 
-  // ── 审计状态 + 链校验（plan26 3.9） ──
-  const [status, setStatus] = useState<AuditStatusView | null>(null)
+  // ── 服务端状态走 useQuery（plan31 3.3）：审计日志离线可查（合规追溯兜底） ──
+  // queryKey 含 tableFilter——过滤词变化自动重查（替代原 useEffect 依赖触发）。
+  const logQuery = useQuery({
+    queryKey: ['audit-log', limit, tableFilter],
+    queryFn: () =>
+      api.auditLog(limit, tableFilter || undefined).then((r) => ({
+        entries: (r.data?.entries || []) as AuditEntry[],
+        total: r.data?.total || 0,
+      })),
+  })
+  const entries = logQuery.data?.entries || []
+  const total = logQuery.data?.total || 0
+  const loading = logQuery.isFetching
+  const error = logQuery.error?.message || ''
+
+  function loadLog() {
+    logQuery.refetch()
+  }
+
+  // ── 审计状态 + 链校验（plan26 3.9）；状态卡失败不阻塞列表（retry:false 静默） ──
+  const statusQuery = useQuery({
+    queryKey: ['audit-status'],
+    queryFn: () => api.getAuditStatus().then((r) => r.data),
+    retry: false,
+  })
+  const status = statusQuery.data ?? null
   const [verifyResult, setVerifyResult] = useState<AuditVerifyResult | null>(null)
   const [verifying, setVerifying] = useState(false)
-
-  async function loadLog() {
-    setLoading(true)
-    setError('')
-    try {
-      const resp = await api.auditLog(limit, tableFilter || undefined)
-      setEntries(resp.data?.entries || [])
-      setTotal(resp.data?.total || 0)
-    } catch (e: any) {
-      setError(e.message)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  function loadStatus() {
-    api.getAuditStatus()
-      .then((r) => setStatus(r.data))
-      .catch(() => {}) // 状态卡失败不阻塞列表
-  }
 
   async function verifyChain() {
     setVerifying(true)
@@ -55,16 +56,12 @@ export default function AuditLog() {
       const r = await api.verifyAuditChain()
       setVerifyResult(r.data)
     } catch (e: any) {
-      setError(e.message)
+      // 链校验请求失败也按"校验未通过"展示（不与列表 error 混流）
+      setVerifyResult({ chain_intact: false, checked: 0, message: e.message })
     } finally {
       setVerifying(false)
     }
   }
-
-  useEffect(() => {
-    loadLog()
-    loadStatus()
-  }, [tableFilter])
 
   return (
     <div className="animate-fade-in space-y-4">
