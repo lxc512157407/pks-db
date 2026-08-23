@@ -293,8 +293,10 @@ fn test_monitoring_system_uptime() {
 
     thread::sleep(Duration::from_millis(100));
 
+    // uptime_secs 返回整秒截断值——100ms 内两次读取大概率同秒（uptime2 == uptime1
+    // 合法），跨秒边界时 +1。断言语义应为"单调不减"而非"严格递增"。
     let uptime2 = system.uptime_secs();
-    assert!(uptime2 > uptime1);
+    assert!(uptime2 >= uptime1);
 }
 
 #[test]

@@ -4804,6 +4804,7 @@ dependencies = [
  "pgwire",
  "pks-common",
  "pks-hooks",
+ "pks-obs",
  "pks-plugin-core",
  "postcard",
  "postgres-types",
@@ -4856,6 +4857,18 @@ name = "pks-hooks"
 version = "0.9.2"
 dependencies = [
  "pks-common",
+]
+
+[[package]]
+name = "pks-obs"
+version = "0.9.2"
+dependencies = [
+ "chrono",
+ "pks-common",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]

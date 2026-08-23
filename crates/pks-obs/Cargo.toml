@@ -1,0 +1,23 @@
+# pks-obs — PKS-DB 运行时观测件（Plan34 S1：metrics/monitoring/net_guard*/k8s）
+#
+# 定位（plan34 §6）：不进 pks-common（防 god-crate）的运行时观测能力集合。
+# 铁律：不依赖任何 pks-* 业务 crate（仅 pks-common error）。
+[package]
+name = "pks-obs"
+version = "0.9.2"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+description = "PKS-DB runtime observability components"
+
+[dependencies]
+pks-common = { path = "../pks-common" }
+# monitoring/metrics.rs 埋点导出
+tracing = "0.1"
+# 监控快照时间戳（规格与根包逐字一致）
+chrono = { version = "0.4", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
