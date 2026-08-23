@@ -240,3 +240,29 @@ S3-a2 关键裁定（执行中定稿）：
 - pre-existing 台账（3 笔）：① edge_props 死字段（f84f8085 07-31 诞生即死，git grep 零消费者，crate 化后 dead_code warning 显形，同 S2-1 encode_i64_ordered）② embedding 9 测试断言漂移（c169d63c 08-23 i18n 英文化改消息 "不支持"→"does not support"，断言 contains("不支持") 未同步）③ hash_collision_attack_tests::attack_repeated_pattern_keys sum overflow（hash.rs 与测试 08-13 后零改动，本批零触碰 bitcask）。
 - 外部阻塞插曲：根包门曾被同事 WIP E0382（pax_backend/backend_impl.rs:187 borrow 错）挡住 13 分钟，同事 01:18 自行修复（key_existed 快照），未代修热区。
 - 验收成绩单：check --lib 绿（默认+remote-embed+no-default 三面）；pks-graph crate 236 测试全绿 + remote-embed 面绿；根包 graph/kg 过滤 253 全绿 + auto_embed 132 全绿 + embedding boundary 9 全绿。
+
+S3-a 段收口裁定（2026-08-24，a3~a7 五批窗口期定稿）：
+
+| 批 | 内容 | 状态 |
+|:---|:---|:---|
+| S3-a3 | **pks-spatial crate 诞生**：rtree（1989 行 7 文件）整域 git mv；画像极干净（零外部域依赖，仅 serde+tempfile-dev）。根包 rtree/mod.rs shim；`spatial = ["dep:pks-spatial"]` optional 语义保真（消费者 executor/spatial_ops、plugin/index_impl 均在 cfg(spatial) 门内） | 手术完，验收押后 |
+| S3-a4 | **pks-learned-index crate 诞生**：learned_index.rs（顶层散件）+ learned_index/ helpers + learned_index_pla 全家（~4.9K 行）整域 git mv。唯一跨域依赖 pla.rs→vector quake_adaptive（QueryWorkloadPredictor）——同 S3-a2 模式依赖 pks-vector(vector-search)。round51/65 测试回根；`learned-index = ["vector-search","dep:pks-learned-index"]` | 手术完，验收押后 |
+| S3-a5 | **裁定反转：approx 留根**。画像显示 approx_query_cache api.rs 的 put() 签名即根包协议类型（observer ObserverSystem + protocol OrderBy/Pagination），trait 反转手术收益（1.3K 行）不配成本。**仅 ChangeEvent 下沉 pks-common**（change_event.rs，36 行纯数据 8 处全域消费者），protocol/event.rs 原位 re-export | 手术完，验收押后 |
+| S3-a6 | **裁定：matview 留根**。依赖面=observer（签名耦合同 approx）+ pks_backend::CompactValue（common 已有，但 observer 耦合主导）+ engine/executor view_manager 状态部件——与 approx 同为"observer 系统协作件"，归 S3-c storage 核心批统一处理 | 不动 |
+| S3-a7 | **裁定：ai 域留根**。蓝图原案 auto_embed+agent_memory 已萎缩：auto_embed 随 graph 迁走（S3-a2），agent_memory 双处（storage 115 + executor 432 行）深耦合 protocol DsqpRequest/Response + distributed CdcStream——归 S5 pks-engine/pks-protocol 批 | 不动 |
+
+S3-b pks-protocol 画像定稿（2026-08-24，纯文件工作完成）：
+- 域体量：63 文件 25.9K 行；根包消费面 222 文件。
+- 依赖拓扑四点：①error/entity 已在 pks-common 零工作 ②audit_log.rs（1486 行）引 StorageBackend trait + PaxBackend 实例 + io_util ③request.rs 引 saga::SagaStep + pipeline::PipelineStep ④config::AuditConfig 2 处 + crypto::sm3 1 处。
+- **执行序裁定：S3-b 阻塞于热区**——核心解法 = StorageBackend trait 下沉 pks-common（pks_backend/mod.rs:430，999 行文件核心 trait，pax_backend 同事热区实现它）+ SagaStep/PipelineStep 类型下沉（saga/types.rs 56 行 + pipeline.rs 162 行中纯数据段，蓝图既定项）。动 pks_backend/mod.rs 必须等同事批落账，与 S3-c 同窗口。
+- ChangeEvent 下沉（S3-a5）已为 S3-b 预清了一块（event.rs→common）。
+
+当前验收欠账（bench 占机押后）：pks-spatial/pks-learned-index check+测试、ChangeEvent 下沉的 check --lib、S3-a3~a5 三批 commit。窗口到达后顺序：①check -p pks-spatial ②check -p pks-learned-index ③check --lib ④根包 spatial/learned 过滤测试 ⑤分批 commit。
+
+S3-c pks-storage 资产清单（2026-08-24 夜间画像，只读盘点）：
+- **pks-storage 主体**（等热区落账后迁入）：pax_backend 13.0K（蓝图 11.6K 已过期，同事活跃增长中）/ pks_backend 2.1K / wal 1.3K / region 1.0K / gc_worker 1.2K / saga 387 / pax_compress 1.5K / pax_incremental 0.9K / tiered_store 2.1K / filter_optimizer 1.1K / secondary_index 0.4K / field_index 0.3K / table 0.1K / storage_strategy 0.4K / secure_record 1.0K / sandbox 0.2K / pipeline_core 0.7K / planner 1.2K / columnar_store 3.7K / binary_codec 0.7K / alt_index 0.7K + 顶层散装生产件（adaptive_cache/aeris_filter/bloom/column_chunk_secure/compact/core/crdt/crdt_merge/io_util/observe/observer/pax_double_buffer/pax_parallel/persistence/pipeline/pipeline_condition/snapshot/text_dedup/ttl/value_compress/zone_map）≈ **33K**
+- **S2-3 pks-bitcask**（B2-1 签字阻塞）：bitcask 20.1K + bitcask_backend 5.4K + camal_tuner 1.0K ≈ 26.5K（蓝图 16.9K 偏旧，bitcask 域含测试口径需核）
+- **crypto_guard 归位 pks-crypto**（S2-2 遗留预告）：643 行 + 5 个留根跨域测试
+- **留根裁定件**（本会话 a5-a7）：approx_query_cache 0.5K / approximate_query 0.8K / materialized_view×2 1.1K / agent_memory(storage) 0.1K / observer+observe 0.4K——observer 系统协作件，S5 归 engine 或随 storage 核心批 trait 反转
+- **已 shim 完毕**：gpu/crypto(S2)、vector/diskann/quotient/hnsw_persist(a1)、graph 四模块+auto_embed(a2)、rtree(a3)、learned_index×2(a4)、bm25/tokenizer(S2-4)
+- 处置件：debug_*/round*/cov_*（死文件/测试归位，随批或 S6）
