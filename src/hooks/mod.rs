@@ -40,33 +40,14 @@
 #[cfg(feature = "distributed")]
 pub mod adapters;
 
-/// AckLevel fallback（distributed feature 关闭时）。
-///
-/// `PksHook::on_batch` 的签名用到 `AckLevel`，但 `AckLevel` 定义在 `distributed` 模块。
-/// 关掉 distributed 时，提供等价的枚举让 trait 签名不变，钩子体系仍可用（on_batch 永远是 LeaderOnly）。
-#[cfg(not(feature = "distributed"))]
-mod ack_level_fallback {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    pub enum AckLevel {
-        Majority,
-        LeaderOnly,
-        Parallel,
-    }
-    impl Default for AckLevel {
-        fn default() -> Self {
-            Self::LeaderOnly
-        }
-    }
-}
-
 use crate::auth::Principal;
-#[cfg(feature = "distributed")]
-use crate::distributed::types::AckLevel;
 use crate::error::PksResult;
-#[cfg(not(feature = "distributed"))]
-use crate::hooks::ack_level_fallback::AckLevel;
 use crate::storage::pks_backend::types::CompactValue;
 use crate::storage::wal::{WalEntry, WalOpType};
+// AckLevel 已下沉 pks-common（Plan34 破环#10）：hooks 与 distributed 共引一份定义，
+// cfg(not(distributed)) 的 fallback 枚举已删（原"关掉 distributed 时签名不变"的
+// 绕环手段不再需要——hooks 不再依赖 distributed 模块）。
+pub use pks_common::types::AckLevel;
 
 use std::net::SocketAddr;
 use std::sync::Arc;

@@ -172,47 +172,10 @@ impl RaftLogEntry {
 // 复制确认级别
 // ────────────────────────────────────────────────────────────────────────────────
 
-/// 复制确认级别（表级或请求级可配）
-///
-/// 参见 [plans/分布式.md §三-3.3](file:///f:/datachain/pks-db/plans/分布式.md) 复制确认级别。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum AckLevel {
-    /// 等多数派确认（默认）。RPO = 0。
-    /// 返回时机：本地 fsync 完成 **且** majority ACK 收到。
-    #[default]
-    Majority,
-    /// 只等 Leader 本地 fsync，复制异步进行。延迟接近单机。
-    /// ⚠️ Leader 宕机时可能静默丢失最后若干窗口的数据。
-    /// 仅用于可容忍丢失的数据（日志/埋点/监控）。
-    LeaderOnly,
-    /// ParallelRaft 模式：本地 fsync 与网络复制并行执行。
-    /// 返回时机：majority ACK 收到（不强制等本地 fsync）。
-    /// 安全性：多数派已持有日志 → Leader 宕机新 Leader 仍有数据 → RPO = 0。
-    /// 延迟：max(T_fsync, T_rtt)，比 Majority 的 T_fsync + T_rtt 更低。
-    /// 参考：PolarFS ParallelRaft (VLDB 2018) / eBay NuRaft Parallel Log Appending。
-    Parallel,
-}
-
-impl AckLevel {
-    /// 两条 AckLevel 的"更严格"判断
-    pub fn stricter(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Majority, _) | (_, Self::Majority) => Self::Majority,
-            (Self::Parallel, _) | (_, Self::Parallel) => Self::Parallel,
-            (Self::LeaderOnly, Self::LeaderOnly) => Self::LeaderOnly,
-        }
-    }
-
-    /// 是否需要同步等待本地 fsync
-    pub fn needs_sync_fsync(self) -> bool {
-        matches!(self, Self::Majority | Self::LeaderOnly)
-    }
-
-    /// 是否需要等待 majority ACK
-    pub fn needs_majority_ack(self) -> bool {
-        matches!(self, Self::Majority | Self::Parallel)
-    }
-}
+/// 复制确认级别（Plan34 破环#10 已下沉 `pks_common::types`；此处 re-export
+/// 保持全库 `crate::distributed::types::AckLevel` / `crate::distributed::AckLevel`
+/// 引用零改动）。hooks 域直引 common 定义，cfg(not(distributed)) fallback 已删。
+pub use pks_common::types::AckLevel;
 
 // ────────────────────────────────────────────────────────────────────────────────
 // 复制配置
@@ -394,13 +357,13 @@ impl ClusterConfig {
         match change.kind {
             super::membership::MembershipChangeKind::AddNode => {
                 if self.nodes.iter().any(|n| n.id == change.node.id) {
-                    return Err(format!("节点 {} 已存在", change.node.id));
+                    return Err(format!("node {} already exists", change.node.id));
                 }
                 Ok(())
             }
             super::membership::MembershipChangeKind::RemoveNode => {
                 if !self.nodes.iter().any(|n| n.id == change.node.id) {
-                    return Err(format!("节点 {} 不存在", change.node.id));
+                    return Err(format!("node {} does not exist", change.node.id));
                 }
                 if self.nodes.len() <= 1 {
                     return Err("不能移除集群中最后一个节点".into());

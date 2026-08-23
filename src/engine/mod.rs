@@ -443,7 +443,7 @@ impl PksDb {
         if !auto_id_loaded {
             // F10: 持久化失败不再静默吞掉 —— AUTO_ID 丢失会导致重启后覆盖既有数据。
             crate::executor::save_auto_id_to_file(&self.executor, path).map_err(|e| {
-                crate::error::PksError::IoError(format!("持久化 auto_id.dat 失败: {}", e))
+                crate::error::PksError::IoError(format!("failed to persist auto_id.dat: {}", e))
             })?;
         }
         Ok(())
@@ -518,7 +518,7 @@ impl PksDb {
         // F10: 持久化失败不再静默吞掉（原 let _ 会掩盖磁盘满/权限错误）。
         if let Some(ref dir) = self.persist_dir {
             crate::executor::save_auto_id_to_file(&self.executor, dir).map_err(|e| {
-                crate::error::PksError::IoError(format!("持久化 auto_id.dat 失败: {}", e))
+                crate::error::PksError::IoError(format!("failed to persist auto_id.dat: {}", e))
             })?;
         }
         // 🟡-1 修复：DDL 审计失败不阻塞建表，但需可观测（避免合规证据悄悄丢失）。
@@ -922,7 +922,7 @@ impl PksDb {
                             total: None,
                             operation: op_str,
                             table: table_str,
-                            error: Some(format!("任务执行 panic: {}", msg)),
+                            error: Some(format!("task panicked: {}", msg)),
                             error_code: None,
                             ..Default::default()
                         }
@@ -976,7 +976,7 @@ impl PksDb {
                             total: None,
                             operation: "unknown".into(),
                             table: String::new(),
-                            error: Some(format!("任务执行异常: {}", e)),
+                            error: Some(format!("task execution error: {}", e)),
                             error_code: None,
                             ..Default::default()
                         },
@@ -1034,8 +1034,9 @@ pub(crate) fn build_hook_registry(
     #[cfg(feature = "distributed")]
     cdc_manager: Option<&Arc<crate::distributed::cdc::DistributedCdcManager>>,
 ) -> Option<Arc<crate::hooks::HookRegistry>> {
-    // distributed 关闭时适配器模块不编译（adapters.rs 依赖 distributed::types::AckLevel
-    // 和 distributed::wal_hook::WalReplicationHook），钩子注册跳过。
+    // distributed 关闭时适配器模块不编译（adapters.rs 依赖
+    // distributed::wal_hook::WalReplicationHook 等 distributed 内部件），钩子注册跳过。
+    // （AckLevel 已下沉 pks_common::types，不再是此处 cfg 的原因——Plan34 破环#10。）
     #[cfg(not(feature = "distributed"))]
     {
         // 避免 unused 警告（参数仅在 distributed 路径引用）
