@@ -1196,6 +1196,10 @@ incremental = true
 
 [profile.dev]
 opt-level = 1
+# line-tables-only：保留行号级调试信息（panic 栈可定位到行），去掉完整变量/类型信息。
+# 显著缩小 target/ 与链接体积（低配机/增量迭代收益）；test profile 继承 dev 自动生效。
+# Plan34 0a（2026-08-23），release 的 strip=true 不动。
+debug = "line-tables-only"
 
 # failpoints feature 由 CI sed 动态启用，本地编译时 rustc 不认识该 cfg 值。
 # 声明 checked cfg 消除 unexpected_cfgs 警告（不实际启用 feature，仅让编译器知道此 cfg 合法）。
