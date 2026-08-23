@@ -117,8 +117,8 @@ while IFS= read -r -d '' dpath; do
     fi
     dname="$(basename "$dpath")"
     case "$dname" in
-        # 标准Rust项目目录
-        src|tests|benches|examples|docs|scripts) ;;  # 核心项目目录
+        # 标准Rust项目目录（crates — Plan34 workspace 成员 crate 目录，cargo 标准布局）
+        src|tests|benches|examples|docs|scripts|crates) ;;  # 核心项目目录
         # 开发相关目录
         dashboard|node_modules|fuzz|memory|plans|plugins|questions|sbom|sdk|shaders|target) ;;  # 开发目录
         # 部署相关目录（Helm chart + K8s manifests + Docker compose）

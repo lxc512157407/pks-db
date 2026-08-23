@@ -79,12 +79,17 @@ pub mod config;
 pub mod crypto;
 pub mod engine;
 pub mod entity;
-pub mod error;
+/// 分层错误类型（Plan34 S1-3 迁至 `pks-common` crate；此处别名保持
+/// 全库 `crate::error::` 引用零改动）。
+pub use pks_common::error;
 pub mod execution;
 pub mod executor;
 pub mod ffi;
 /// 统一钩子体系（PksHook）—— 写数据流 ③~节点 的横切面入口。
 pub mod hooks;
+/// i18n 消息目录（方案 A：英文源码串 = msgid，zh_CN 显示走目录回填）。
+/// 设计见 docs/i18n-design.md §4.3。
+pub mod i18n;
 /// B109: 锁中毒统一恢复工具
 pub mod lock_util;
 pub mod mcp;

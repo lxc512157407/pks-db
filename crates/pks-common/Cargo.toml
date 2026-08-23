@@ -1,0 +1,26 @@
+# pks-common — PKS-DB 契约与公共原语（Plan34 S1-3 首个成员 crate）
+#
+# 定位：仅存放全库契约级类型（error 核心 / 后续：entity、codec、线上值类型、lock_util 等）。
+# 铁律：不依赖任何 pks-* 业务 crate；外部依赖只允许 thiserror/toml/serde_json 级别的轻量件
+# 与 optional datafusion（error 变体历史遗留，S5 抽 pks-datafusion 时做 From 重分布后移除）。
+[package]
+name = "pks-common"
+version = "0.9.2"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+description = "PKS-DB common contracts and primitives"
+
+[features]
+default = []
+# 与根包 datafusion-integration 同名转发（根包 feature 经 "pks-common/datafusion-integration" 拉起）
+datafusion-integration = ["dep:datafusion"]
+
+[dependencies]
+thiserror = "2"
+toml = "0.8"
+serde_json = "1"
+# 操作层序列化（PksError::Postcard 变体负载；规格与根包逐字一致）
+postcard = { version = "1.1", default-features = false, features = ["alloc"] }
+# 版本规格与根包逐字一致（避免 workspace 内出现两份 datafusion）
+datafusion = { version = "54", optional = true }

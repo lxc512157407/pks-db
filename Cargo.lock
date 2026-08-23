@@ -4731,6 +4731,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19f132c84eca552bf34cab8ec81f1c1dcc229b811638f9d283dceabe58c5569e"
 
 [[package]]
+name = "pks-common"
+version = "0.9.2"
+dependencies = [
+ "datafusion",
+ "postcard",
+ "serde_json",
+ "thiserror",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "pks-db"
 version = "0.9.2"
 dependencies = [
@@ -4778,6 +4789,7 @@ dependencies = [
  "parquet",
  "pem",
  "pgwire",
+ "pks-common",
  "postcard",
  "postgres-types",
  "pretty_assertions",
