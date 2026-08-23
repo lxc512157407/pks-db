@@ -6,6 +6,11 @@ use smallvec::SmallVec;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+// （Plan34 S3-b：values_to_compact 已下沉 pks_common::storage_backend
+// （StorageBackend trait 默认体消费），原位 re-export 保持
+// `crate::storage::pks_backend::utils::values_to_compact` 零改动。）
+pub use pks_common::storage_backend::values_to_compact;
+
 // ============================================================================
 // 铁律 29 阶段 1-2 测试：project 覆盖率测试
 // ============================================================================
@@ -118,22 +123,6 @@ mod project_tests {
             assert_eq!(result.len(), n);
         }
     }
-}
-
-/// 将 HashMap<String, Value> 转换为 CompactValue 数组
-pub fn values_to_compact(
-    values: &HashMap<String, Value>,
-    field_names: &[String],
-) -> Vec<CompactValue> {
-    field_names
-        .iter()
-        .map(|name| {
-            values
-                .get(name)
-                .map(|v| CompactValue::from_json_value(v.clone()))
-                .unwrap_or(CompactValue::Null)
-        })
-        .collect()
 }
 
 /// 投影字段
