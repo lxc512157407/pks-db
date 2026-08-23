@@ -207,3 +207,5 @@ S2-4 关键裁定（执行中定稿）：
 - **hybrid.rs 留根**：HybridSearcher 直接持有 `VectorStore`（struct 非 trait，vector 域 170 文件 37K 行）——bm25 域整体迁走后 hybrid 成为唯一跨域桥接件，与 tests.rs（引 hybrid）、bench 双死文件（mod 声明 a5d08012 已删）同留根包 src/storage/bm25/，S3 随 pks-vector 归位时收编。
 - **lock_util 下沉 pks-common**（S1 预期项补账）：54 行纯原语 3 函数零依赖，tokenizer/adaptive 8 处引用驱动；根包 src/lock_util.rs 薄 re-export。
 - pre-existing 台账（3 处，全部实现早于断言、断言未同步，本批零改动两文件）：round27_tokenizer ×2（035344d6 07-04 下划线定分隔符 vs 69bdffff 08-13 断言保留）、plan0_bm25 df=0（A46 query expansion 扩展词命中已索引词 vs e326611c 07-13 断言）。
+
+S2 剩余：**S2-3 pks-bitcask 外部阻塞**——B2-1 合批确认单（bitcask 家族迁回+归位+去前缀与 S2 批合批执行）需 plan25 所有者签字，战役启动前置条件未满足。S2 已完成三批：pks-gpu（36763be8，#2 破环）/ pks-crypto（7120f273，#2 终态）/ pks-fulltext（aeb5dc51，lock_util 下沉）。bitcask 签字后随时可插队执行（bitcask+bitcask_backend+camal_tuner ≈16.9K 行画像已在 dep_map_report）。
