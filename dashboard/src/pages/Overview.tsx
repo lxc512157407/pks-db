@@ -1,8 +1,20 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Activity, AlertCircle, Database, Gauge, Zap, TrendingUp } from 'lucide-react'
 import { api } from '../lib/api'
 import { formatLatency, formatNumber, formatPercent } from '../lib/utils'
+import EChart, { CHART_COLORS, CHART_TEXT, darkTooltip } from '../components/EChart'
+
+/** 时序点（QPS 由前端按 query_count 增量 / 采样间隔推得；null = 间隔异常跳过） */
+interface MetricPoint {
+  at: number
+  qps: number | null
+  avgMs: number
+  p95Ms: number
+  p99Ms: number
+}
+
+const MAX_POINTS = 120 // 5s 采样 × 120 = 10 分钟窗口
 
 export default function Overview() {
   // ── 服务端状态走 useQuery（plan31 3.3）：刷新/离线先回放 IndexedDB 缓存再拉新 ──
@@ -19,6 +31,38 @@ export default function Overview() {
   const metrics = metricsQuery.data ?? null
   const loading = infoQuery.isLoading || metricsQuery.isLoading
   const error = infoQuery.error?.message || metricsQuery.error?.message || ''
+
+  // ── 时序积累（plan31 4.2 P1 图表）：metrics 是累计快照，历史序列由前端采样 ──
+  // 每 5s 轮询到点时算 QPS 增量；counter 回退（服务重启）丢弃该点，等下一拍重建基线。
+  const [series, setSeries] = useState<MetricPoint[]>([])
+  const lastCountRef = useRef<{ count: number; at: number } | null>(null)
+  useEffect(() => {
+    const m = metricsQuery.data
+    if (!m) return
+    const now = Date.now()
+    const prev = lastCountRef.current
+    let qps: number | null = null
+    if (prev && m.query_count >= prev.count) {
+      const dt = (now - prev.at) / 1000
+      if (dt > 0.5) qps = (m.query_count - prev.count) / dt
+    }
+    lastCountRef.current = { count: m.query_count, at: now }
+    setSeries((s) => [
+      ...s.slice(-(MAX_POINTS - 1)),
+      { at: now, qps, avgMs: (m.avg_latency_us || 0) / 1000, p95Ms: (m.p95_latency_us || 0) / 1000, p99Ms: (m.p99_latency_us || 0) / 1000 },
+    ])
+  }, [metricsQuery.data])
+
+  // ── 存储分层（与 StorageTier 页共享 ['storage-stats'] 缓存键，切页零重拉） ──
+  const statsQuery = useQuery({
+    queryKey: ['storage-stats'],
+    queryFn: () =>
+      api.getStorageStats().then((r) => {
+        if (r.data.success) return r.data.data
+        throw new Error(r.data.error || '获取存储统计失败')
+      }),
+  })
+  const tierTotals = statsQuery.data?.totals ?? null
 
   function refresh() {
     infoQuery.refetch()
@@ -84,6 +128,76 @@ export default function Overview() {
     )
   }
 
+  const axisCommon = {
+    axisLine: { lineStyle: { color: '#2a2a44' } },
+    axisLabel: { color: CHART_TEXT.muted, fontSize: 10 },
+    splitLine: { lineStyle: { color: 'rgba(42,42,68,0.5)' } },
+  }
+  const qpsOption = useMemo(
+    () => ({
+      grid: { left: 44, right: 12, top: 28, bottom: 24 },
+      tooltip: {
+        ...darkTooltip,
+        trigger: 'axis' as const,
+        formatter: (ps: any[]) => {
+          const p = ps[0]
+          const q = series[p.dataIndex]?.qps
+          return `${new Date(p.value[0]).toLocaleTimeString()}<br/>QPS：${q == null ? '—' : q.toFixed(2)}`
+        },
+      },
+      xAxis: { type: 'time' as const, ...axisCommon, splitLine: { show: false } },
+      yAxis: { type: 'value' as const, name: 'QPS', nameTextStyle: { color: CHART_TEXT.muted }, ...axisCommon },
+      series: [
+        {
+          type: 'line' as const,
+          showSymbol: false,
+          step: 'end' as const,
+          itemStyle: { color: CHART_COLORS[0] },
+          lineStyle: { width: 1.5 },
+          areaStyle: { opacity: 0.12 },
+          data: series.filter((p) => p.qps != null).map((p) => [p.at, p.qps as number]),
+        },
+      ],
+    }),
+    [series],
+  )
+  const latencyOption = useMemo(
+    () => ({
+      grid: { left: 48, right: 12, top: 28, bottom: 24 },
+      tooltip: { ...darkTooltip, trigger: 'axis' as const, valueFormatter: (v: number) => `${v.toFixed(2)} ms` },
+      legend: { textStyle: { color: CHART_TEXT.secondary, fontSize: 10 }, top: 0, itemWidth: 14, itemHeight: 8 },
+      xAxis: { type: 'time' as const, ...axisCommon, splitLine: { show: false } },
+      yAxis: { type: 'value' as const, name: 'ms', nameTextStyle: { color: CHART_TEXT.muted }, ...axisCommon },
+      series: [
+        { name: '平均', type: 'line' as const, showSymbol: false, itemStyle: { color: CHART_COLORS[2] }, lineStyle: { width: 1.5 }, data: series.map((p) => [p.at, p.avgMs]) },
+        { name: 'P95', type: 'line' as const, showSymbol: false, itemStyle: { color: CHART_COLORS[3] }, lineStyle: { width: 1.5 }, data: series.map((p) => [p.at, p.p95Ms]) },
+        { name: 'P99', type: 'line' as const, showSymbol: false, itemStyle: { color: CHART_COLORS[4] }, lineStyle: { width: 1.5, type: 'dashed' as const }, data: series.map((p) => [p.at, p.p99Ms]) },
+      ],
+    }),
+    [series],
+  )
+  const tierOption = useMemo(() => {
+    const t = tierTotals
+    const data = [
+      { name: `热层 ${t?.hot_blocks ?? 0} 块`, value: t?.hot_blocks ?? 0, itemStyle: { color: CHART_COLORS[2] } },
+      { name: `温层 ${t?.warm_blocks ?? 0} 块`, value: t?.warm_blocks ?? 0, itemStyle: { color: CHART_COLORS[1] } },
+      { name: `冷层 ${t?.cold_blocks ?? 0} 块`, value: t?.cold_blocks ?? 0, itemStyle: { color: CHART_COLORS[3] } },
+    ].filter((d) => d.value > 0)
+    return {
+      tooltip: { ...darkTooltip, trigger: 'item' as const },
+      series: [
+        {
+          type: 'pie' as const,
+          radius: ['52%', '76%'],
+          center: ['50%', '54%'],
+          label: { color: CHART_TEXT.secondary, fontSize: 10 },
+          itemStyle: { borderColor: '#12121f', borderWidth: 2 },
+          data,
+        },
+      ],
+    }
+  }, [tierTotals])
+
   const cards = [
     {
       label: '总查询数',
@@ -145,24 +259,74 @@ export default function Overview() {
         ))}
       </div>
 
-      {/* 表列表 */}
-      <div className="rounded-xl border border-border bg-bg-card p-5">
-        <h2 className="mb-3 text-sm font-medium text-text-primary">数据库表</h2>
-        {info?.tables?.length ? (
-          <div className="grid grid-cols-3 gap-2">
-            {info.tables.map((table) => (
-              <div
-                key={table}
-                className="flex items-center gap-2 rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm"
-              >
-                <Database className="h-3.5 w-3.5 text-text-muted" />
-                <span className="text-text-secondary">{table}</span>
-              </div>
-            ))}
+      {/* 实时图表（plan31 4.2 P1）：metrics 为累计快照，时序由前端 5s 采样积累 */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="rounded-xl border border-border bg-bg-card p-4">
+          <div className="mb-1 flex items-center justify-between">
+            <h2 className="text-sm font-medium text-text-primary">吞吐（QPS）</h2>
+            <span className="text-[11px] text-text-muted">{series.length} / {MAX_POINTS} 采样点 · 10 分钟窗口</span>
           </div>
-        ) : (
-          <p className="py-8 text-center text-sm text-text-muted">暂无表，请通过 DSQP 或 SQL 创建</p>
-        )}
+          {series.length < 2 ? (
+            <div className="flex items-center justify-center text-xs text-text-muted" style={{ height: 220 }}>
+              采集中——随 5s 轮询积累…
+            </div>
+          ) : (
+            <EChart option={qpsOption} height={220} />
+          )}
+        </div>
+        <div className="rounded-xl border border-border bg-bg-card p-4">
+          <h2 className="mb-1 text-sm font-medium text-text-primary">延迟趋势（平均 / P95 / P99）</h2>
+          {series.length < 2 ? (
+            <div className="flex items-center justify-center text-xs text-text-muted" style={{ height: 220 }}>
+              采集中——随 5s 轮询积累…
+            </div>
+          ) : (
+            <EChart option={latencyOption} height={220} />
+          )}
+        </div>
+      </div>
+
+      {/* 表列表 + 存储分层饼图（与存储分层页共享数据源） */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="rounded-xl border border-border bg-bg-card p-5">
+          <h2 className="mb-3 text-sm font-medium text-text-primary">数据库表</h2>
+          {info?.tables?.length ? (
+            <div className="grid grid-cols-2 gap-2">
+              {info.tables.map((table) => (
+                <div
+                  key={table}
+                  className="flex items-center gap-2 rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm"
+                >
+                  <Database className="h-3.5 w-3.5 text-text-muted" />
+                  <span className="truncate text-text-secondary">{table}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="py-8 text-center text-sm text-text-muted">暂无表，请通过 DSQP 或 SQL 创建</p>
+          )}
+        </div>
+
+        <div className="rounded-xl border border-border bg-bg-card p-4">
+          <div className="mb-1 flex items-center justify-between">
+            <h2 className="text-sm font-medium text-text-primary">存储分层分布（块数）</h2>
+            {tierTotals && (
+              <span className="text-[11px] text-text-muted">
+                降 {tierTotals.demotions} / 升 {tierTotals.promotions}
+              </span>
+            )}
+          </div>
+          {!tierTotals || (tierTotals.hot_blocks + tierTotals.warm_blocks + tierTotals.cold_blocks === 0) ? (
+            <div className="flex items-center justify-center text-xs text-text-muted" style={{ height: 240 }}>
+              {statsQuery.error ? '存储统计不可用' : '暂无分层块——数据全在热层或尚无数据'}
+            </div>
+          ) : (
+            <EChart option={tierOption} height={240} />
+          )}
+          <p className="mt-1 text-[11px] text-text-muted">
+            热层常驻内存 / 温层本地 / 冷层 {statsQuery.data?.cold_tier || 'local_file'}；块迁移：降 {tierTotals?.demotions ?? 0}、升 {tierTotals?.promotions ?? 0}、逐出 {tierTotals?.evictions ?? 0}
+          </p>
+        </div>
       </div>
 
       {/* 详细指标 */}

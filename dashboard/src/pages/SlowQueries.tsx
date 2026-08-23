@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Gauge, RefreshCw, Trash2, Loader2 } from 'lucide-react'
 import { api } from '../lib/api'
 import type { SlowQueriesView } from '../lib/api'
+import EChart, { CHART_COLORS, CHART_TEXT, darkTooltip } from '../components/EChart'
 
 /** 慢查询页（plan31 2.2）：环形日志快照 + 阈值联动热调。
  *
@@ -77,6 +78,102 @@ export default function SlowQueries() {
     if (typeFilter && !r.query_type.toLowerCase().includes(typeFilter.toLowerCase())) return false
     return true
   })
+
+  // ── 图表（plan31 4.2 P1）：与表格同一 filtered 数据源，过滤器联动 ──
+  const axisCommon = {
+    axisLine: { lineStyle: { color: '#2a2a44' } },
+    axisLabel: { color: CHART_TEXT.muted, fontSize: 10 },
+    splitLine: { lineStyle: { color: 'rgba(42,42,68,0.5)' } },
+  }
+  const fmtUs = (us: number) =>
+    us >= 1_000_000 ? `${(us / 1_000_000).toFixed(2)} s` : us >= 1_000 ? `${(us / 1_000).toFixed(1)} ms` : `${us} µs`
+
+  const scatterOption = useMemo(
+    () => ({
+      grid: { left: 56, right: 12, top: 28, bottom: 24 },
+      tooltip: {
+        ...darkTooltip,
+        trigger: 'item' as const,
+        formatter: (p: any) => {
+          const r = filtered[p.dataIndex]
+          if (!r) return ''
+          return `${new Date(r.finished_at_ms).toLocaleString()}<br/>${fmtUs(r.latency_us)} · ${r.query_type}${r.table ? ` · ${r.table}` : ''}${r.success ? '' : ' · <span style="color:#ff5c7c">失败</span>'}`
+        },
+      },
+      legend: { textStyle: { color: CHART_TEXT.secondary, fontSize: 10 }, top: 0, itemWidth: 12, itemHeight: 8 },
+      xAxis: { type: 'time' as const, ...axisCommon, splitLine: { show: false } },
+      yAxis: {
+        type: 'log' as const,
+        name: '耗时',
+        nameTextStyle: { color: CHART_TEXT.muted },
+        ...axisCommon,
+        axisLabel: { ...axisCommon.axisLabel, formatter: (v: number) => fmtUs(v) },
+      },
+      series: [
+        {
+          name: '成功',
+          type: 'scatter' as const,
+          symbolSize: 7,
+          itemStyle: { color: CHART_COLORS[0], opacity: 0.75 },
+          data: filtered.filter((r) => r.success).map((r) => [r.finished_at_ms, Math.max(1, r.latency_us)]),
+        },
+        {
+          name: '失败',
+          type: 'scatter' as const,
+          symbolSize: 8,
+          itemStyle: { color: CHART_COLORS[4] },
+          data: filtered.filter((r) => !r.success).map((r) => [r.finished_at_ms, Math.max(1, r.latency_us)]),
+        },
+      ],
+    }),
+    [filtered],
+  )
+
+  const DAY_LABELS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+  const heatOption = useMemo(() => {
+    // 7 天 × 24 小时全格子（含 0），visualMap 以实际最大计数定色阶
+    const cells = Array.from({ length: 7 }, () => Array(24).fill(0) as number[])
+    for (const r of filtered) {
+      const d = new Date(r.finished_at_ms)
+      cells[d.getDay()][d.getHours()] += 1
+    }
+    const max = Math.max(1, ...cells.flat())
+    const data: [number, number, number][] = []
+    for (let day = 0; day < 7; day++) for (let h = 0; h < 24; h++) data.push([h, day, cells[day][h]])
+    return {
+      grid: { left: 44, right: 12, top: 10, bottom: 52 },
+      tooltip: {
+        ...darkTooltip,
+        formatter: (p: any) => `${DAY_LABELS[p.value[1]]} ${String(p.value[0]).padStart(2, '0')}:00<br/>${p.value[2]} 条慢查询`,
+      },
+      xAxis: {
+        type: 'category' as const,
+        data: Array.from({ length: 24 }, (_, i) => (i % 3 === 0 ? `${String(i).padStart(2, '0')}` : '')),
+        ...axisCommon,
+        splitLine: { show: false },
+      },
+      yAxis: { type: 'category' as const, data: DAY_LABELS, ...axisCommon, splitLine: { show: false } },
+      visualMap: {
+        min: 0,
+        max,
+        orient: 'horizontal' as const,
+        left: 'center',
+        bottom: 0,
+        itemWidth: 10,
+        itemHeight: 80,
+        textStyle: { color: CHART_TEXT.muted, fontSize: 10 },
+        inRange: { color: ['#1a1a2e', '#4d3a9e', '#7c5cff', '#ff5c7c'] },
+      },
+      series: [
+        {
+          type: 'heatmap' as const,
+          itemStyle: { borderColor: '#0a0a14', borderWidth: 1 },
+          emphasis: { itemStyle: { borderColor: '#e8e8f0' } },
+          data,
+        },
+      ],
+    }
+  }, [filtered])
 
   function fmtTime(ms: number): string {
     if (!ms) return '—'
@@ -155,6 +252,20 @@ export default function SlowQueries() {
       </div>
 
       {(error || saveError) && <p className="text-xs text-danger">{error || saveError}</p>}
+
+      {/* 图表（plan31 4.2 P1）：随过滤器联动 */}
+      {filtered.length > 0 && (
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+          <div className="rounded-lg border border-border bg-bg-card p-3">
+            <h2 className="mb-1 text-xs font-medium text-text-secondary">耗时分布（对数轴，颜色区分成败）</h2>
+            <EChart option={scatterOption} height={230} />
+          </div>
+          <div className="rounded-lg border border-border bg-bg-card p-3">
+            <h2 className="mb-1 text-xs font-medium text-text-secondary">慢查询时段热力（小时 × 星期）</h2>
+            <EChart option={heatOption} height={230} />
+          </div>
+        </div>
+      )}
 
       <div className="overflow-hidden rounded-lg border border-border">
         <table className="w-full text-left text-sm">
