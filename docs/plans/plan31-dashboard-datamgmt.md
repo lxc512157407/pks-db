@@ -255,15 +255,25 @@ access 三档 auto/explicit/private（默认 auto）。
    不再单独立轮。
 4. **既有发现跟踪**：bitcask namespace 脏重启丢失三系统表（open.rs/crash_recovery
    同事 WIP 域，只记录）；check_auth RFC6750 大小写 pre-existing 失败（同事域）。
+5. **浏览器实测环境故障（2026-08-23 记录）**：ECharts 第一波实测时本机 loopback
+   网络栈故障——pks-db 服务 LISTENING 但 connect 超时，独立 Python HTTP 服务
+   同样连不通（隔离排除服务自身问题），free 内存 30GB 正常。判定为 rustc 满载
+   （9.2GB）期间机器资源耗尽边缘症状；实测并入编译窗口后一起验批次
+   （同批：rls 下拉/relations 出边/告警触发/persister 离线回放/ECharts 五图）。
 
 ### 4.2 新功能候选（债务清完后按此序）
 
 - **P1 查询取消（kill query）**：慢查询页"能看不能杀"只做了半件事——cancel
-  通道 + 慢查询页杀按钮，预估 0.5 天。性价比最高的止血阀。
-- **P1 ECharts 仪表盘**：装 echarts（当前零图表库全表格）。第一波：概览页
-  QPS/延迟时序折线 + P95/P99 趋势 + 存储分层饼图；慢查询页耗时散点图 +
-  小时×星期热力图。数据源全在（MonitoringSystem 直方图/慢查询日志/审计线/
-  WAL/集群），纯前端消费，预估 1~2 天。
+  通道 + 慢查询页杀按钮，预估 0.5 天。性价比最高的止血阀。（需 Rust 侧改动，
+  等编译窗口。）
+- **P1 ECharts 仪表盘** ✅ 第一波 2026-08-23（b3776b9a，等编译窗口浏览器实测）：
+  装 echarts 6.1.0（按需引入 echarts/core），EChart.tsx 轻量封装（深空主题
+  对齐 tailwind 色板 + notMerge 防旧序列残留 + ResizeObserver）。概览页
+  QPS 时序（前端 5s 采样 120 点 ring buffer，counter 回退防负值）+ 平均/
+  P95/P99 延迟三线 + 存储分层饼图（与 StorageTier 页共享 storage-stats
+  缓存键）；慢查询页耗时散点（时间×对数轴，成败两色）+ 小时×星期热力图，
+  均随过滤器联动。tsc 零错误 + build 1578KB/gzip 469KB。第二波候选：
+  审计页事件时序、集群页节点负载、RAG 观测（P2 一并）。
 - **P2 RAG 质量观测（AI 原生差异化）**：召回率@k 曲线、embedding 覆盖率、
   Agent 检索延迟分布——HNSW/DiskANN/embedding 数据源已在，缺聚合展示面。
   预估 2~3 天。经典库没有的形态，顶论主战场。
