@@ -1,6 +1,6 @@
 # Plan 34：workspace 多 crate 拆分 + 测试归位改名（终态蓝图，六段连续战役）
 
-> 状态：**S1 执行中**（2026-08-23）——S0 全部交付；S1 已落账 7 commit（pks-common 契约下沉六批 + pks-hooks + pks-plugin-core，破环 #7/#10/#4 收口），剩 pks-obs 与批 B（同事 WIP 错峰）。
+> 状态：**S1 收口完成**（2026-08-23）——四契约 crate（pks-common/pks-hooks/pks-plugin-core/pks-obs）全部落地，12 commit；S2 独立引擎战役待启动。
 > 数据源：[`docs/reports/dep_map_report.md`](../reports/dep_map_report.md)（`scripts/dep_map.sh` 复跑）。
 > 前置阅读：[`benches/reports/build_profile_report.md`](../../benches/reports/build_profile_report.md)（dev-deps 必编税的原始论证）。
 
@@ -169,10 +169,13 @@ pks-vector / pks-crypto / pks-protocol / pks-executor / pks-storage 内部不再
 | `fcc641a8` | Principal + CURRENT_PRINCIPAL task-local 下沉 + **pks-hooks crate 诞生**（PksHook trait + HookRegistry，仅依赖 common） | — |
 | 同事 `c169d63c` | 工作区全量入库（收走 value/decimal 下沉批，注明 plan34 配套） | — |
 | `0760ae4f` | **pks-plugin-core crate 诞生**（Plugin/PluginRegistry/能力 trait 契约层）+ Any 通道 trait 反转；storage_config.rs（BitcaskConfig/CamalParamsCache）下沉 | #4（#12 方向） |
+| `8f9711a0` | 批 B：io_util 下沉（fsync 范式 5 函数，原位薄 re-export）+ Embed 三类型下沉（TableEmbedConfig/EmbedCacheConfig/EmbedFallbackConfig）；EmbedGlobalConfig 因八字段引用留守 EmbedServiceConfig 留根包 | #1 方向 |
+| `d9fdcb72` | tests/ 四目标编译修复（with_defaults→registry_defaults ×11 + Dsqp/SmCrypto 默认 PluginExt）；运行失败 6 项全部归因 pre-existing | — |
+| `6c1437be` | **pks-obs crate 诞生**（metrics/net_guard×2/monitoring×7/k8s，仅依赖 common+tracing/chrono）——S1 四契约 crate 收口；随迁复活 metrics_tests 死文件并修 uptime 整秒截断断言 | — |
 
 S1 关键裁定（执行中定稿）：
 - **StorageBackend trait 不下沉**：签名引用 ColumnarChunk/RangeHint/SealedRegionMeta/Transaction 等 storage 内核类型（试下沉 E0425×17 后回退，mod.rs 从 HEAD 字节级恢复）；trait 随 pks-storage 留根包，§6 蓝图相应修正。
 - **Any 通道取代 blanket extension trait**：dyn `Arc<dyn Plugin>` 上无法恢复根包 trait 对象（E0277），改 `Plugin: 'static` + `as_storage_engine_any()`（契约层默认 None）+ 根包逐型 downcast；PluginExt 逐型 impl（Bitcask/Pax/RTree），PluginRegistryExt 保工厂方法调用面零改动。
 - pre-existing 测试失败归因（不入本批）：embedding 域 9 失败（同事 i18n 批改文案未同步断言）、plugin_integration 5 失败（count 硬编码 4 vs spatial 在 default；open_with_config 硬编码 pax 无回退，HEAD 同构）。
 
-S1 剩余：pks-obs（metrics/monitoring/net_guard*/k8s，net_guard 同事 WIP 错峰）；批 B（io_util 下沉 + EmbedGlobalConfig 归位，压在同事 auto_embed WIP 上）。
+S1 剩余：无——**S1 收口完成（2026-08-23）**。四契约 crate（pks-common/pks-hooks/pks-plugin-core/pks-obs）全部落地；破环 #7/#10/#4 已收，#1/#6/#12 方向性破除（类型下沉）；pre-existing 失败台账：embedding 9（i18n 文案）、plugin_integration 5（count 硬编码 + open_with_config 硬编码 pax）、tests/ 6（F2a 默认引擎改 pax 与 spatial 进 default 未同步断言）——全部有 commit 级归因，留 S6 清算。下一步：S2 独立引擎（pks-gpu → pks-crypto → pks-bitcask → pks-fulltext，破环 #2）。
