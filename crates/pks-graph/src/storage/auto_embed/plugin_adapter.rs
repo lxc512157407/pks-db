@@ -3,7 +3,7 @@
 //! 将 `EmbeddingPlugin` trait 适配为 `EmbeddingProvider` trait，
 //! 使 `auto_embed` 系统可以直接使用 `embedding_impl` 中的云厂商插件。
 
-use crate::plugin::embedding::{ContentType, EmbeddingPlugin};
+use pks_plugin_core::embedding::{ContentType, EmbeddingPlugin};
 use crate::storage::auto_embed::provider::EmbeddingProvider;
 
 /// 将 `Arc<dyn EmbeddingPlugin>` 包装为 `EmbeddingProvider`

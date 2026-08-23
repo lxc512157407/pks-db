@@ -26,7 +26,7 @@ all-features = true
 # 四个独立子包暂 exclude——保持其独立构建/独立 lock 语义不变，
 # 待 pks-db 成员 crate 成型后再评估挂靠（挂靠会引入 feature 统一，需单独验证批）。
 [workspace]
-members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector"]
+members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph"]
 exclude = [
     "fuzz",
     "plugins/obs-prometheus",
@@ -133,7 +133,7 @@ test-vectors = ["pks-crypto/test-vectors"]
 crypto-gm = ["pks-crypto/crypto-gm"]
 # OPT-3: ARM NEON 向量距离加速（嵌入式 ARM 平台）
 neon = ["pks-vector/neon"]
-remote-embed = ["dep:reqwest"]
+remote-embed = ["dep:reqwest", "pks-graph/remote-embed"]
 sql-compat = ["dep:sqlparser"]
 # 分布式复制（plans/分布式.md Phase 1）：Raft 主从复制 + 自动故障切换。
 # 统一日志流（WalEntry 即 Raft Log Entry 载荷），复用 GroupCommitWal 攒批窗口。
@@ -192,7 +192,7 @@ full = ["http-server", "remote-embed", "sec-xinchuang"]
 # 设计原则与 crypto-gm/distributed 一致：安装即生效，不安装即不存在。
 
 # 向量检索：HNSW/DiskANN/IVF-PQ + SIMD 距离计算（distance 模块始终编译供 config 使用）
-vector-search = ["dep:pks-vector", "pks-vector/vector-search"]
+vector-search = ["pks-vector/vector-search"]
 # 全文检索：BM25 倒排索引 + 分词器
 fulltext = []  # 门控在 mod 声明面；算法域已迁 pks-fulltext（普通依赖常驻）
 # 知识图谱：GraphRAG + 图存储 + KG 推理（硬依赖 vector-search + fulltext + ai-native）
@@ -234,7 +234,12 @@ pks-gpu = { path = "crates/pks-gpu" }
 pks-crypto = { path = "crates/pks-crypto" }
 pks-fulltext = { path = "crates/pks-fulltext" }
 # Plan34 S3-a1：向量域（optional，随 vector-search feature）
-pks-vector = { path = "crates/pks-vector", optional = true }
+# pks-vector 非 optional：vector 模块历史语义始终编译（distance 供 config 用），
+# vector-search 重子模块经根包 feature 转发门控
+pks-vector = { path = "crates/pks-vector" }
+# pks-graph 非 optional：auto_embed/embedding_impl 历史语义无条件编译（config 层依赖
+# EmbedGlobalConfig），graph 四模块面经根包 graph feature 门控 shim
+pks-graph = { path = "crates/pks-graph" }
 # 日期时间处理（sql_compat CURRENT_DATE 等函数）
 chrono = "0.4"
 # SIMD 加速 JSON 解析（P2：替换 DSQP/MCP 热点解析入口）

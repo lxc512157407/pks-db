@@ -1,0 +1,43 @@
+# pks-graph — PKS-DB 图域（Plan34 S3-a2，feature: graph）
+#
+# 定位（plan34 §6 L2 optional feature crate）：graph_rag / graph_store /
+# graph_stream / kg_reasoner 四模块（~9.8K 行）。
+# 铁律：不依赖根包任何业务域——错误经 pks_common::error，列值契约经
+# pks_common::column_value（ColumnValue 已下沉）。
+[package]
+name = "pks-graph"
+version = "0.9.2"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+description = "PKS-DB graph store/rag/stream and KG reasoning"
+
+[dependencies]
+pks-common = { path = "../pks-common" }
+# graph_rag 生产依赖：VectorStore/graph_gnn_rag（pks-vector）、bm25 RRF（pks-fulltext）
+pks-vector = { path = "../pks-vector", features = ["vector-search"] }
+pks-fulltext = { path = "../pks-fulltext" }
+# embedding 插件 trait 契约（EmbeddingPlugin/ContentType）
+pks-plugin-core = { path = "../pks-plugin-core" }
+# 规格与根包逐字一致
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+tracing = "0.1"
+# auto_embed：EmbedCache（Mutex）与 provider 缓存
+parking_lot = "0.12"
+# SSRF 防护（net_guard，S1 已下沉 pks-obs）
+pks-obs = { path = "../pks-obs" }
+
+# auto_embed 远程 embedding（reqwest blocking，SSRF 防护经 pks-obs）
+[dependencies.reqwest]
+version = "0.12"
+optional = true
+features = ["json", "blocking"]
+
+[features]
+# 与根包 remote-embed feature 1:1（provider.rs RemoteProvider 门控）
+remote-embed = ["dep:reqwest"]
+
+[dev-dependencies]
+proptest = "1.0"
+rstest = "0.26.1"

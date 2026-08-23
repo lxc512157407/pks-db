@@ -24,7 +24,7 @@ impl KnowledgeGraph {
     /// - object 固定 → CSR 入边邻居 + 过滤（O(degree)）
     /// - predicate 固定 → predicate_to_eids 索引 + 过滤
     /// - 全通配 → 全图边扫描 + 过滤
-    pub(crate) fn query_immutable(&self, pattern: &TriplePattern) -> Vec<Triple> {
+    pub fn query_immutable(&self, pattern: &TriplePattern) -> Vec<Triple> {
         let is_fixed = |opt: &Option<String>| opt.as_ref().is_some_and(|s| !s.starts_with('?'));
 
         let s_fixed = is_fixed(&pattern.subject);

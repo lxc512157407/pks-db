@@ -9,7 +9,9 @@
 //! （as_storage_engine/as_index_plugin）与 PluginRegistry 的核心插件装配/存储工厂
 //! 方法——它们依赖本包实现域类型，调用面 `use crate::plugin::PluginExt` 不变。
 
-pub mod embedding_impl;
+// Plan34 S3-a2：embedding_impl 已迁 crates/pks-graph，模块别名保持
+// 全库 `crate::plugin::embedding_impl::X` 路径零改动
+pub use pks_graph::plugin::embedding_impl;
 pub mod index;
 pub mod index_impl;
 pub mod storage;
@@ -33,7 +35,7 @@ pub use index::{IndexCapability, IndexHit, IndexQuery};
 #[cfg(feature = "spatial")]
 pub use index_impl::RTreeIndexPlugin;
 pub use storage::{BitcaskEnginePlugin, PaxEnginePlugin, StorageEnginePlugin};
-pub use embedding_impl::{
+pub use pks_graph::plugin::embedding_impl::{
     CohereEmbeddingPlugin, OllamaEmbeddingPlugin, OpenAIEmbeddingPlugin, TongyiEmbeddingPlugin,
     VolcEngineEmbeddingPlugin, ZhipuEmbeddingPlugin,
 };

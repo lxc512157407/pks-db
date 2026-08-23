@@ -1,66 +1,47 @@
-//! Ollama Embedding 插件
+//! Cohere Embedding 插件
 //!
-//! 支持本地 Ollama 服务，支持文本和图片向量化。
-//! API 地址：http://localhost:11434/api/embeddings
+//! 支持 Cohere Embed v3 API，支持文本和图片向量化。
+//! API 地址：https://api.cohere.com/v1/embed
 
-use crate::plugin::embedding::EmbeddingPluginConfig;
-use crate::plugin::embedding::{ContentType, EmbeddingPlugin};
-use crate::plugin::registry::{Plugin, PluginCategory};
+use pks_plugin_core::embedding::EmbeddingPluginConfig;
+use pks_plugin_core::embedding::{ContentType, EmbeddingPlugin};
+use pks_plugin_core::registry::{Plugin, PluginCategory};
 
-/// 判断 endpoint 是否指向本地回环（Ollama 默认本地服务，放行不触发 SSRF 拦截）。
-/// 审计 12 🟠-3：原 starts_with 前缀匹配可被 localhost.evil.com / 127.0.0.1@evil.com 绕过，
-/// 改为精确提取 URL authority host（剥离 scheme/path/userinfo/port）后比对。
-fn is_local_loopback_endpoint(endpoint: &str) -> bool {
-    let after_scheme = endpoint
-        .split_once("://")
-        .map(|(_, r)| r)
-        .unwrap_or(endpoint);
-    let authority = after_scheme
-        .split_once('/')
-        .map(|(a, _)| a)
-        .unwrap_or(after_scheme);
-    let host = authority
-        .rsplit_once('@')
-        .map(|(_, h)| h)
-        .unwrap_or(authority);
-    let host = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host);
-    host == "localhost" || host == "127.0.0.1"
-}
-
-/// Ollama Embedding 插件
-pub struct OllamaEmbeddingPlugin {
-    endpoint: String,
+/// Cohere Embedding 插件
+pub struct CohereEmbeddingPlugin {
     dimension: usize,
+    #[cfg(feature = "remote-embed")]
+    api_key: String,
     #[cfg(feature = "remote-embed")]
     text_model: String,
     #[cfg(feature = "remote-embed")]
     image_model: String,
 }
 
-impl OllamaEmbeddingPlugin {
+impl CohereEmbeddingPlugin {
     /// 从配置创建插件
     pub fn from_config(config: &EmbeddingPluginConfig) -> Self {
         Self {
-            endpoint: config
-                .extra
-                .get("endpoint")
-                .cloned()
-                .unwrap_or_else(|| "http://localhost:11434/api/embeddings".into()),
-            dimension: 768,
+            dimension: 1024,
+            #[cfg(feature = "remote-embed")]
+            api_key: config.api_key.clone().unwrap_or_default(),
             #[cfg(feature = "remote-embed")]
             text_model: config
                 .text_model
                 .clone()
-                .unwrap_or_else(|| "nomic-embed-text".into()),
+                .unwrap_or_else(|| "embed-english-v3.0".into()),
             #[cfg(feature = "remote-embed")]
-            image_model: config.image_model.clone().unwrap_or_else(|| "llava".into()),
+            image_model: config
+                .image_model
+                .clone()
+                .unwrap_or_else(|| "embed-english-v3.0".into()),
         }
     }
 }
 
-impl Plugin for OllamaEmbeddingPlugin {
+impl Plugin for CohereEmbeddingPlugin {
     fn name(&self) -> &str {
-        "embedding:ollama.local"
+        "embedding:cohere.embed"
     }
 
     fn version(&self) -> (u32, u32, u32) {
@@ -76,7 +57,7 @@ impl Plugin for OllamaEmbeddingPlugin {
     }
 }
 
-impl EmbeddingPlugin for OllamaEmbeddingPlugin {
+impl EmbeddingPlugin for CohereEmbeddingPlugin {
     fn supported_content_types(&self) -> Vec<ContentType> {
         vec![ContentType::Text, ContentType::Image]
     }
@@ -85,7 +66,7 @@ impl EmbeddingPlugin for OllamaEmbeddingPlugin {
         match content_type {
             ContentType::Text => self.embed_text(content),
             ContentType::Image => self.embed_image(content),
-            _ => Err(format!("Ollama does not support embedding of {:?} content type", content_type)),
+            _ => Err(format!("Cohere does not support embedding of {:?} content type", content_type)),
         }
     }
 
@@ -94,27 +75,26 @@ impl EmbeddingPlugin for OllamaEmbeddingPlugin {
     }
 }
 
-impl OllamaEmbeddingPlugin {
+impl CohereEmbeddingPlugin {
     fn embed_text(&self, text: &str) -> Result<Vec<f32>, String> {
-        let endpoint = self.endpoint.as_str();
+        let endpoint = "https://api.cohere.com/v1/embed";
 
-        // SSRF 防护：验证URL安全性（本地localhost除外）
-        if !is_local_loopback_endpoint(endpoint) {
-            crate::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
-        }
+        // SSRF 防护：验证URL安全性
+        pks_obs::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
 
         #[cfg(not(feature = "remote-embed"))]
         {
             let _text = text;
-            Err("Ollama embedding requires the remote-embed feature".to_string())
+            Err("Cohere embedding requires the remote-embed feature".to_string())
         }
 
         #[cfg(feature = "remote-embed")]
         {
-            // 构造请求体（Ollama API格式）
+            // 构造请求体（Cohere API格式）
             let body = serde_json::json!({
+                "texts": [text],
                 "model": self.text_model,
-                "prompt": text
+                "input_type": "search_document"
             });
 
             // 使用reqwest客户端发送HTTP POST请求
@@ -125,6 +105,7 @@ impl OllamaEmbeddingPlugin {
 
             let resp = client
                 .post(endpoint)
+                .header("Authorization", format!("Bearer {}", self.api_key))
                 .header("Content-Type", "application/json")
                 .json(&body)
                 .send()
@@ -137,32 +118,33 @@ impl OllamaEmbeddingPlugin {
             let resp_json: serde_json::Value =
                 resp.json().map_err(|e| format!("failed to parse response: {}", e))?;
 
-            // 解析Ollama格式: {"embedding": [...]}
-            crate::plugin::embedding_impl::response_parse::parse_ollama(&resp_json)
+            // 解析Cohere格式: {"responses": [{"embedding": [...]}]}
+            crate::plugin::embedding_impl::response_parse::parse_cohere(&resp_json)
         }
     }
 
-    fn embed_image(&self, image_path: &str) -> Result<Vec<f32>, String> {
-        let endpoint = self.endpoint.as_str();
+    fn embed_image(&self, image_url: &str) -> Result<Vec<f32>, String> {
+        let endpoint = "https://api.cohere.com/v1/embed";
 
-        // SSRF 防护：本地URL允许
-        if !is_local_loopback_endpoint(endpoint) {
-            crate::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
-        }
+        // SSRF 防护：验证URL安全性
+        pks_obs::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
+
+        // 图片URL SSRF防护：验证图片来源URL安全性
+        pks_obs::net_guard::validate_safe_url(image_url).map_err(|e| e.to_string())?;
 
         #[cfg(not(feature = "remote-embed"))]
         {
-            let _image_path = image_path;
-            Err("Ollama image embedding requires the remote-embed feature".to_string())
+            let _image_url = image_url;
+            Err("Cohere image embedding requires the remote-embed feature".to_string())
         }
 
         #[cfg(feature = "remote-embed")]
         {
-            // 构造请求体（Ollama图片API格式）
+            // 构造请求体（Cohere API格式）
             let body = serde_json::json!({
+                "images": [image_url],
                 "model": self.image_model,
-                "prompt": "describe this image",
-                "images": [image_path]
+                "input_type": "search_document"
             });
 
             // 使用reqwest客户端发送HTTP POST请求
@@ -173,6 +155,7 @@ impl OllamaEmbeddingPlugin {
 
             let resp = client
                 .post(endpoint)
+                .header("Authorization", format!("Bearer {}", self.api_key))
                 .header("Content-Type", "application/json")
                 .json(&body)
                 .send()
@@ -185,8 +168,8 @@ impl OllamaEmbeddingPlugin {
             let resp_json: serde_json::Value =
                 resp.json().map_err(|e| format!("failed to parse response: {}", e))?;
 
-            // 解析Ollama格式: {"embedding": [...]}
-            crate::plugin::embedding_impl::response_parse::parse_ollama(&resp_json)
+            // 解析Cohere格式: {"responses": [{"embedding": [...]}]}
+            crate::plugin::embedding_impl::response_parse::parse_cohere(&resp_json)
         }
     }
 }

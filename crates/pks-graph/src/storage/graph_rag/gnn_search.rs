@@ -13,7 +13,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::super::kg_reasoner::Triple;
-use super::super::vector::graph_gnn_rag::{
+use pks_vector::vector::graph_gnn_rag::{
     DifferentiableRetriever, DigraIndex, GnnRagRetriever, GraphEdge, GraphNode, RangeFilter,
 };
 
@@ -118,10 +118,10 @@ pub(crate) fn gnn_retrieve_and_fuse(
     let sparse: Vec<(u64, f32)> = fused.iter().map(|(id, s)| (*id, *s as f32)).collect();
     let dense: Vec<(u64, f32)> = doc_scores.into_iter().collect();
 
-    super::super::bm25::reciprocal_rank_fusion(
+    pks_fulltext::bm25::reciprocal_rank_fusion(
         &sparse,
         &dense,
-        &super::super::bm25::RrfParams::default(),
+        &pks_fulltext::bm25::RrfParams::default(),
     )
 }
 

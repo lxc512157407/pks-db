@@ -3,9 +3,9 @@
 //! 支持火山引擎方舟平台 API，支持文本和图片向量化。
 //! API 地址：https://ark.cn-beijing.volces.com/api/v3/embeddings
 
-use crate::plugin::embedding::EmbeddingPluginConfig;
-use crate::plugin::embedding::{ContentType, EmbeddingPlugin};
-use crate::plugin::registry::{Plugin, PluginCategory};
+use pks_plugin_core::embedding::EmbeddingPluginConfig;
+use pks_plugin_core::embedding::{ContentType, EmbeddingPlugin};
+use pks_plugin_core::registry::{Plugin, PluginCategory};
 
 /// 火山引擎 Embedding 插件
 pub struct VolcEngineEmbeddingPlugin {
@@ -20,7 +20,7 @@ pub struct VolcEngineEmbeddingPlugin {
 
 impl VolcEngineEmbeddingPlugin {
     /// 从配置创建插件
-    pub fn from_config(_config: &EmbeddingPluginConfig) -> Self {
+    pub fn from_config(config: &EmbeddingPluginConfig) -> Self {
         Self {
             dimension: 2048,
             #[cfg(feature = "remote-embed")]
@@ -80,7 +80,7 @@ impl VolcEngineEmbeddingPlugin {
         let endpoint = "https://ark.cn-beijing.volces.com/api/v3/embeddings";
 
         // SSRF 防护
-        crate::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
+        pks_obs::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
 
         #[cfg(not(feature = "remote-embed"))]
         {
@@ -123,8 +123,8 @@ impl VolcEngineEmbeddingPlugin {
         let endpoint = "https://ark.cn-beijing.volces.com/api/v3/embeddings";
 
         // SSRF 防护
-        crate::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
-        crate::net_guard::validate_safe_url(image_url).map_err(|e| e.to_string())?;
+        pks_obs::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
+        pks_obs::net_guard::validate_safe_url(image_url).map_err(|e| e.to_string())?;
 
         #[cfg(not(feature = "remote-embed"))]
         {

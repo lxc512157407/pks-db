@@ -487,11 +487,7 @@ mod gpu_pipelined_tests;
 #[cfg(test)]
 mod gpu_tests;
 
-#[cfg(test)]
-mod graph_stream_boundary_tests;
 
-#[cfg(test)]
-mod graph_stream_sketch_boundary_tests;
 
 #[cfg(test)]
 mod graph_via_bug_verification_tests;
@@ -1258,8 +1254,6 @@ mod fingerprint_boundary_tests;
 #[cfg(test)]
 mod graph_ops_boundary_tests;
 
-#[cfg(test)]
-mod graph_sketch_boundary_tests;
 
 #[cfg(test)]
 mod hybrid_search_boundary_tests;
@@ -1335,3 +1329,6 @@ mod vector_round5_vector_tests;
 #[cfg(test)]
 mod vector_vector_sq_tests;
 
+
+#[cfg(all(test, feature = "graph"))]
+mod graph_rag_round49_graph_rag_boundary_tests;

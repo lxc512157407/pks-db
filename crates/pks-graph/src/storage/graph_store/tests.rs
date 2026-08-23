@@ -538,7 +538,7 @@ fn test_match_chain() {
 
 #[test]
 fn test_vertex_properties() {
-    use crate::storage::columnar_store::ColumnValue;
+    use pks_common::column_value::ColumnValue;
 
     let mut store = GraphStore::new();
     let v0 = store.add_vertex(0, "Person");

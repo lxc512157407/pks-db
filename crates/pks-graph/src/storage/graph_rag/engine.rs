@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use super::super::auto_embed::AutoEmbedManager;
 use super::super::graph_stream::HourglassSketch;
 use super::super::kg_reasoner::KnowledgeGraph;
-use super::super::vector::VectorStore;
-use super::super::vector::graph_gnn_rag::{DifferentiableRetriever, DigraIndex, GnnRagRetriever};
+use pks_vector::vector::VectorStore;
+use pks_vector::vector::graph_gnn_rag::{DifferentiableRetriever, DigraIndex, GnnRagRetriever};
 use super::community::{Community, detect_communities};
 use super::extractor::EntityExtractor;
 use super::gnn_search;
@@ -212,7 +212,7 @@ impl GraphRagEngine {
         let entity_results = self.entity_match_search(&expanded_entities, &ripple_scores);
 
         // RRF 融合
-        let fused = super::super::bm25::reciprocal_rank_fusion(
+        let fused = pks_fulltext::bm25::reciprocal_rank_fusion(
             &entity_results
                 .iter()
                 .map(|&(id, score)| (id, score as f32))
@@ -221,7 +221,7 @@ impl GraphRagEngine {
                 .iter()
                 .map(|&(id, score)| (id, score as f32))
                 .collect::<Vec<_>>(),
-            &super::super::bm25::RrfParams::default(),
+            &pks_fulltext::bm25::RrfParams::default(),
         );
 
         // GNN 三路融合：如果 GNN 启用，将 GNN 检索结果作为第三路融合

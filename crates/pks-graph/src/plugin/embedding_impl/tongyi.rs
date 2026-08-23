@@ -3,9 +3,9 @@
 //! 支持 DashScope API，支持文本、图片、音频、视频向量化。
 //! API 地址：https://dashscope.aliyuncs.com/api/v1/services/embeddings/text-embedding
 
-use crate::plugin::embedding::EmbeddingPluginConfig;
-use crate::plugin::embedding::{ContentType, EmbeddingPlugin};
-use crate::plugin::registry::{Plugin, PluginCategory};
+use pks_plugin_core::embedding::EmbeddingPluginConfig;
+use pks_plugin_core::embedding::{ContentType, EmbeddingPlugin};
+use pks_plugin_core::registry::{Plugin, PluginCategory};
 
 /// 阿里通义千问 Embedding 插件
 pub struct TongyiEmbeddingPlugin {
@@ -24,7 +24,7 @@ pub struct TongyiEmbeddingPlugin {
 
 impl TongyiEmbeddingPlugin {
     /// 从配置创建插件
-    pub fn from_config(_config: &EmbeddingPluginConfig) -> Self {
+    pub fn from_config(config: &EmbeddingPluginConfig) -> Self {
         Self {
             dimension: 1024,
             #[cfg(feature = "remote-embed")]
@@ -101,7 +101,7 @@ impl TongyiEmbeddingPlugin {
         let endpoint = "https://dashscope.aliyuncs.com/api/v1/services/embeddings/text-embedding";
 
         // SSRF 防护
-        crate::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
+        pks_obs::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
 
         #[cfg(not(feature = "remote-embed"))]
         {
@@ -150,8 +150,8 @@ impl TongyiEmbeddingPlugin {
             "https://dashscope.aliyuncs.com/api/v1/services/embeddings/multimodal-embedding";
 
         // SSRF 防护
-        crate::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
-        crate::net_guard::validate_safe_url(image_url).map_err(|e| e.to_string())?;
+        pks_obs::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
+        pks_obs::net_guard::validate_safe_url(image_url).map_err(|e| e.to_string())?;
 
         #[cfg(not(feature = "remote-embed"))]
         {
@@ -196,8 +196,8 @@ impl TongyiEmbeddingPlugin {
         let endpoint = "https://dashscope.aliyuncs.com/api/v1/services/embeddings/audio-embedding";
 
         // SSRF 防护
-        crate::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
-        crate::net_guard::validate_safe_url(audio_url).map_err(|e| e.to_string())?;
+        pks_obs::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
+        pks_obs::net_guard::validate_safe_url(audio_url).map_err(|e| e.to_string())?;
 
         #[cfg(not(feature = "remote-embed"))]
         {
@@ -242,8 +242,8 @@ impl TongyiEmbeddingPlugin {
         let endpoint = "https://dashscope.aliyuncs.com/api/v1/services/embeddings/video-embedding";
 
         // SSRF 防护
-        crate::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
-        crate::net_guard::validate_safe_url(video_url).map_err(|e| e.to_string())?;
+        pks_obs::net_guard::validate_safe_url(endpoint).map_err(|e| e.to_string())?;
+        pks_obs::net_guard::validate_safe_url(video_url).map_err(|e| e.to_string())?;
 
         #[cfg(not(feature = "remote-embed"))]
         {

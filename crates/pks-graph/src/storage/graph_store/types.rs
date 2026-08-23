@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 
-use crate::storage::columnar_store::ColumnValue;
+use pks_common::column_value::ColumnValue;
 
 /// 顶点 ID（内部连续编号，和 rowid 双向映射）
 pub type VertexId = u64;

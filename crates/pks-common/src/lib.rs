@@ -13,6 +13,7 @@
 //!   全库 `crate::error::` 引用零改动（Plan34 别名迁移技巧首个全链路验证）。
 
 pub mod decimal;
+pub mod column_value;
 pub mod entity;
 pub mod error;
 pub mod pks_codec;

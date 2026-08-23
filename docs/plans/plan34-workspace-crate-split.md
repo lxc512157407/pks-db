@@ -228,3 +228,15 @@ S3-a1 关键裁定（执行中定稿）：
   - `diskann_build_multiple_search_topk` 失败（diskann_index_tests.rs:187，确定性复现 3/3）：断言 PQ 近似搜索 top-1 精确性（期望距离 0 的自身向量），但 `DiskAnnIndex::search` 是 PQ 近似（无精确重排，rerank 需显式调 search_and_rerank）。时间线：测试引入 e326611c 07-13，search 实现自 b561cd42 07-02 未变，其后唯一触碰 078529ba 08-10 对 diskann 纯插 34 行注释（grep 核验零代码行）——实现早于断言、断言过度，与 tokenizer/bm25 同构。
   - `svfusion engine.rs preprocess` dead-code warning：🟠-18.59 修复将归一化逻辑内联进 search 后遗留孤儿方法，全工作区零调用点。
 - 验收成绩单：check -p pks-vector 全 feature 面绿 + 关闭面绿；check --lib 绿（32.81s）；pks-vector 284 测试全绿 + 复活 gpu 测试 3 绿；根包 vector 267 全绿 + quotient 121 全绿 + diskann 97（96 绿 + 1 pre-existing）+ svfusion 22 全绿。
+
+| S3-a2 | **pks-graph crate 诞生**：graph_rag/graph_store/graph_stream/kg_reasoner 四模块 + auto_embed + embedding_impl 整域 git mv；ColumnValue 下沉 pks-common；pks-vector/pks-graph 修正为非 optional（历史语义=始终编译） | — |
+
+S3-a2 关键裁定（执行中定稿）：
+- **graph_rag 生产依赖显形（画像盲区修正）**：`super::super::vector::VectorStore/graph_gnn_rag` + `super::super::bm25::RRF` + auto_embed（embed_manager 字段）——grep `crate::` 形态画像漏了 super 形态。修法：pks-graph 依赖 pks-vector(features=vector-search)+pks-fulltext，5 处路径改写；auto_embed（1067 行，plugin trait 已在 pks-plugin-core）+ embedding_impl（云厂商 HTTP 插件，executor 生产消费）连坐迁入。
+- **ColumnValue 下沉 pks-common**（S1 线上类型先例第二例）：graph_store 唯一外部依赖是 columnar_store::ColumnValue（3 处浅用：props 存储 + 5 getter）；columnar_store 本体（3888 行）消费者遍布根包留 S3-c。下沉面：enum 28 变体 + as_i64/as_f64/as_str/as_bool/as_bytes/is_null/is_numeric；columnar_store 原位 `pub use pks_common::column_value::ColumnValue;` 全库零改动。
+- **pks-graph 与 pks-vector 修正为非 optional**（S3-a1 遗留补账）：no-default 关闭面抽查暴露历史语义矛盾——`auto_embed`/`vector` 注释明写"始终编译"（config 层依赖 EmbedGlobalConfig/DistanceMetric），optional 依赖使关闭面 E0433 断裂。修法对齐 pks-gpu 先例：普通依赖 + 根包 feature 纯转发门控重子模块。
+- **query_immutable pub 提升**（E0624）：executor/kg_ops.rs 跨 crate 访问 kg_reasoner pub(crate) 方法。
+- **remote-embed 死面显形 5 处**（S2-2 sm2-pki 同款）：from_config 参数 `_config`（下划线）与体内 `config` 引用不匹配，该 feature 面历史从未编译绿；一行修绿（去下划线）。reqwest 规格逐字对齐根包。
+- pre-existing 台账（3 笔）：① edge_props 死字段（f84f8085 07-31 诞生即死，git grep 零消费者，crate 化后 dead_code warning 显形，同 S2-1 encode_i64_ordered）② embedding 9 测试断言漂移（c169d63c 08-23 i18n 英文化改消息 "不支持"→"does not support"，断言 contains("不支持") 未同步）③ hash_collision_attack_tests::attack_repeated_pattern_keys sum overflow（hash.rs 与测试 08-13 后零改动，本批零触碰 bitcask）。
+- 外部阻塞插曲：根包门曾被同事 WIP E0382（pax_backend/backend_impl.rs:187 borrow 错）挡住 13 分钟，同事 01:18 自行修复（key_existed 快照），未代修热区。
+- 验收成绩单：check --lib 绿（默认+remote-embed+no-default 三面）；pks-graph crate 236 测试全绿 + remote-embed 面绿；根包 graph/kg 过滤 253 全绿 + auto_embed 132 全绿 + embedding boundary 9 全绿。

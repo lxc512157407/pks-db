@@ -462,7 +462,7 @@ impl GraphStore {
     fn prop_matches_column(
         &self,
         prop: &super::pattern::PropValue,
-        col_val: &crate::storage::columnar_store::ColumnValue,
+        col_val: &pks_common::column_value::ColumnValue,
     ) -> bool {
         use super::pattern::PropValue;
         match prop {
