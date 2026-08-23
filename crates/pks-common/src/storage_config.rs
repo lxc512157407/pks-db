@@ -129,3 +129,70 @@ impl CamalParamsCache {
         self.get_camal_params(&table)
     }
 }
+
+// ===========================================================================
+// Embed 向量化配置（Plan34 批 B：原 src/storage/auto_embed/presets.rs 纯数据类型。
+// EmbedPreset/EmbedServiceConfig 依赖 RemoteProviderConfig 留守实现域。）
+// ===========================================================================
+
+/// per-table 向量化配置
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TableEmbedConfig {
+    /// 该表使用的 provider
+    pub provider: String,
+    /// 向量维度
+    pub dimension: usize,
+    /// 需要向量化的字段（为空则向量化所有文本字段）
+    pub vectorize_fields: Vec<String>,
+    /// 跳过的字段
+    pub skip_fields: Vec<String>,
+}
+
+impl Default for TableEmbedConfig {
+    fn default() -> Self {
+        Self {
+            provider: "passthrough".into(),
+            dimension: 0,
+            vectorize_fields: Vec::new(),
+            skip_fields: Vec::new(),
+        }
+    }
+}
+
+/// 缓存配置
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct EmbedCacheConfig {
+    pub enabled: bool,
+    pub capacity: usize,
+    pub ttl_secs: u64,
+}
+
+impl Default for EmbedCacheConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            capacity: 10000,
+            ttl_secs: 3600,
+        }
+    }
+}
+
+/// 降级配置
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct EmbedFallbackConfig {
+    pub enabled: bool,
+    pub strategy: String,
+    pub warn_user: bool,
+}
+
+impl Default for EmbedFallbackConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            strategy: "bm25".into(),
+            warn_user: true,
+        }
+    }
+}
+
+

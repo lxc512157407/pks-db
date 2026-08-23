@@ -31,6 +31,8 @@ dashmap = "7.0.0-rc2"
 parking_lot = "0.12"
 # 操作层序列化（PksError::Postcard 变体负载；规格与根包逐字一致）
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }
+# io_util 原子写范式的 fsync 失败告警（Plan34 批 B 随迁）
+tracing = "0.1"
 # WalEntry checksum（wal.rs 下沉随迁；规格与根包逐字一致）
 crc32fast = "1"
 # Row 的 SmallVec 内联数组（value.rs 下沉随迁；规格与根包逐字一致）

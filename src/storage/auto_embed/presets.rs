@@ -319,29 +319,13 @@ impl EmbedServiceConfig {
     }
 }
 
-/// per-table 向量化配置
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct TableEmbedConfig {
-    /// 该表使用的 provider
-    pub provider: String,
-    /// 向量维度
-    pub dimension: usize,
-    /// 需要向量化的字段（为空则向量化所有文本字段）
-    pub vectorize_fields: Vec<String>,
-    /// 跳过的字段
-    pub skip_fields: Vec<String>,
-}
-
-impl Default for TableEmbedConfig {
-    fn default() -> Self {
-        Self {
-            provider: "passthrough".into(),
-            dimension: 0,
-            vectorize_fields: Vec::new(),
-            skip_fields: Vec::new(),
-        }
-    }
-}
+// Plan34 批 B：Embed 配置纯数据类型下沉 pks_common::storage_config
+// （EmbedGlobalConfig/EmbedCacheConfig/EmbedFallbackConfig/TableEmbedConfig）。
+// EmbedPreset/EmbedServiceConfig 依赖 RemoteProviderConfig（provider.rs 实现域）留守。
+// 此处 re-export 保持 `crate::storage::auto_embed::` 引用零改动。
+pub use pks_common::storage_config::{
+    EmbedCacheConfig, EmbedFallbackConfig, TableEmbedConfig,
+};
 
 /// 全局向量化配置
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -367,42 +351,6 @@ pub struct EmbedGlobalConfig {
     pub fallback: EmbedFallbackConfig,
 }
 
-/// 缓存配置
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct EmbedCacheConfig {
-    pub enabled: bool,
-    pub capacity: usize,
-    pub ttl_secs: u64,
-}
-
-impl Default for EmbedCacheConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            capacity: 10000,
-            ttl_secs: 3600,
-        }
-    }
-}
-
-/// 降级配置
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct EmbedFallbackConfig {
-    pub enabled: bool,
-    pub strategy: String,
-    pub warn_user: bool,
-}
-
-impl Default for EmbedFallbackConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            strategy: "bm25".into(),
-            warn_user: true,
-        }
-    }
-}
-
 impl Default for EmbedGlobalConfig {
     fn default() -> Self {
         Self {
@@ -422,6 +370,7 @@ impl Default for EmbedGlobalConfig {
         }
     }
 }
+
 
 impl EmbedGlobalConfig {
     /// 获取指定表的配置

@@ -17,6 +17,7 @@ pub mod entity;
 pub mod error;
 pub mod pks_codec;
 pub mod principal;
+pub mod io_util;
 pub mod storage_config;
 pub mod principal_ctx;
 pub mod types;
