@@ -67,16 +67,6 @@ impl ExtendedValue {
         Ok(ExtendedValue::Date(days_since_epoch))
     }
 
-    /// 日期转天数（与 chrono 对齐的内部辅助）
-    fn days_since_epoch(year: i32, month: u32, day: u32) -> i32 {
-        let date = match chrono::NaiveDate::from_ymd_opt(year, month, day) {
-            Some(d) => d,
-            None => return 0,
-        };
-        let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap();
-        (date - epoch).num_days() as i32
-    }
-
     /// 创建时间戳值（当前时间戳）
     pub fn timestamp_now() -> Self {
         use std::time::{SystemTime, UNIX_EPOCH};

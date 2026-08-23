@@ -31,6 +31,8 @@ dashmap = "7.0.0-rc2"
 parking_lot = "0.12"
 # 操作层序列化（PksError::Postcard 变体负载；规格与根包逐字一致）
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }
+# WalEntry checksum（wal.rs 下沉随迁；规格与根包逐字一致）
+crc32fast = "1"
 # 版本规格与根包逐字一致（避免 workspace 内出现两份 datafusion）
 datafusion = { version = "54", optional = true }
 # error 变体承载（规格与根包逐字一致；仅 datafusion-integration 面编译）

@@ -16,5 +16,6 @@ pub mod entity;
 pub mod error;
 pub mod pks_codec;
 pub mod types;
+pub mod wal;
 
 pub use error::{PksError, PksResult};
