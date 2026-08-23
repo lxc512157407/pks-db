@@ -243,12 +243,16 @@ access 三档 auto/explicit/private（默认 auto）。
 
 ### 4.1 债务清单（先还，编译窗口放行后按序执行）
 
-1. **编译验证门**：三处 Rust 改动（tools_admin relations 透传 / AlertWebhookHook
-   / engine 安装点）`cargo check --lib`；6 个新单测（metrics 3 + alert 3）；
-   protocol:: 单测回归（lib-test 全量重编 ≈40GB 口径，需大窗口）。
-2. **二进制重建 + 浏览器实测**：新 dist（含 rls 下拉/persister 基建）重嵌入；
-   实测项：rls_mode 下拉热调、create_table relations → ER 图出边、告警 webhook
-   触发（PKS_ALERT_WEBHOOK_URL 起 + 制造认证失败）、慢查询/ER 图两页回归。
+1. **编译验证门** ✅ 部分 2026-08-23（短暂窗口 50.2s 抢完）：三处 Rust 改动
+   `cargo check --lib` 零错误；随后两笔提交落账（d9fd2839 relations 透传 /
+   facd924a AlertWebhookHook）。**未完**：6 个新单测（metrics 3 + alert 3）+
+   protocol:: 单测回归——lib-test 全量重编 ≈40GB 口径，窗口期间 free 35.5GB
+   不满足门，继续等大窗口。
+2. **二进制重建 + 浏览器实测**：新 dist（含 rls 下拉/persister/ECharts 七图）
+   重嵌入；实测项：rls_mode 下拉热调、create_table relations → ER 图出边、
+   告警 webhook 触发、慢查询/ER 图两页回归。**实测受阻**：本机 loopback
+   网络栈故障（见 4.1.5），恢复后 dev server 直连 18321 即可先验前端
+   （不必等二进制重建）。
 3. **persister 完整版收尾**：基建已落（queryCache.ts：IndexedDB persister 挂
    defaultOptions + App.tsx 换 PersistQueryClientProvider 前只剩 Provider 确认）；
    全站 33 处 load 迁移 useQuery 降级为"新页面默认 useQuery、旧页面顺手迁"，
