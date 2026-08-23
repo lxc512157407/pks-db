@@ -35,6 +35,8 @@ import PerformanceTuning from './pages/PerformanceTuning'
 import Cluster from './pages/Cluster'
 import StorageTier from './pages/StorageTier'
 import Users from './pages/Users'
+import SlowQueries from './pages/SlowQueries'
+import EntityRelations from './pages/EntityRelations'
 
 const queryClient = new QueryClient()
 
@@ -80,6 +82,8 @@ export default function App() {
               <Route path="/performance" element={<PerformanceTuning />} />
               <Route path="/storage-tier" element={<StorageTier />} />
               <Route path="/users" element={<Users />} />
+              <Route path="/slow-queries" element={<SlowQueries />} />
+              <Route path="/entity-relations" element={<EntityRelations />} />
             </Routes>
           </main>
         </div>

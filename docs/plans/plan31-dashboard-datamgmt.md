@@ -76,8 +76,8 @@
 
 ### 轮 2（P1，约 1 周）：管理后端标配
 - 2.1 RBAC 管理页（后端接线：`/api/roles` CRUD admin handler + RoleRegistry 读写；UI 角色列表/权限矩阵）✅ 2026-08-23（扩容为"用户与角色管理"整域落地，见下交付记录）
-- 2.2 慢查询页（QueryTracker 数据源 + 阈值联动）
-- 2.3 ER 图页（RelationGraph → force-graph 渲染）
+- 2.2 慢查询页（QueryTracker 数据源 + 阈值联动）✅ 2026-08-23（数据源落地为 SlowQueryLog 逐条环形日志，见下交付记录）
+- 2.3 ER 图页（RelationGraph → force-graph 渲染）✅ 2026-08-23
 
 **轮 2.1 交付记录（2026-08-23，5 笔提交 40ba3856/38467fb3/3419f667/05365150/+前端）**：
 - **范围扩容**：原计划只有"角色 CRUD 页"；实施时按用户拍板扩为完整用户管理域——
@@ -108,6 +108,42 @@
   消费（管理面靠 admin_key 双轨——PostgreSQL 引导期同款）；pgwire per-user 密码；
   成员变更 propose 通道复用；cedar/zanzibar 插件；双节点 mini 集群 WAL 收敛
   实测（apply 链已有单测覆盖，环境限制记录在案）。
+
+**轮 2.2 交付记录（2026-08-23）**：
+- **数据源**：`SlowQueryLog` 逐条环形日志（默认 200 条，VecDeque+Mutex 覆盖最旧，
+  total_slow 累计口径含已覆盖），`record_query_detailed` 内阈值判定入队——与
+  executor 埋点（dispatch.rs execute() 外层，Ok/Err 都计）同一实例同一阈值，
+  独立于 enable_logging 开关。记录不含请求体（敏感过滤值），只有
+  finished_at_ms/latency_us/query_type/table/success/trace_id 最小字段。
+- **管理面**：GET/DELETE `/api/queries/slow`（快照最新在前 + 清空；A 类只读
+  观测重置，内存环形不落盘无 confirm）；阈值热调复用既有 PUT /api/monitoring。
+- **前端**：SlowQueries.tsx——阈值热调（输入+应用，putMonitoring 联动）+
+  统计行（生效阈值/保留 N/200/累计）+ 表名/操作类型过滤 + 记录表格 +
+  清空（window.confirm）。
+- **实测口径**（127.0.0.1:18321 持久目录）：curl 全链路（阈值 1ms 生效 →
+  500 行批量 insert 1.49s 入队 + select 2.1ms 入队 + trace_id 透传回显）+
+  浏览器页（3 条记录渲染、表名/类型过滤命中与空匹配、阈值 1→50ms 应用后
+  生效值回显、清空 confirm→DELETE→count:0 累计保留）。runtime override
+  重启回退基线 100ms 语义顺手验证。
+- 单测：metrics.rs slow_query_tests 3 例（环形覆盖/阈值入队/清空保累计）已写，
+  待编译窗口跑（见文末回归改期说明）。
+
+**轮 2.3 交付记录（2026-08-23）**：
+- **数据源**：GET `/api/schema/relations`——entity_graph（DashMap 全表）为节点
+  （table + fields 摘要 name/type/PK/indexed）+ relation_graph.adjacency 出边
+  （source/target/source_key/target_key），排序稳定输出。
+  `PksDb::relation_graph()` 只读访问器（engine/mod.rs）。
+- **前端**：EntityRelations.tsx——react-force-graph-2d 力导向图，nodeCanvasObject
+  画表节点（roundRect + 表名 + 字段数），linkCanvasObject 画 source_key→target_key
+  边标签，点击节点右侧展开字段清单（PK/IX 徽标 + 类型）。
+- **实测口径**：curl（5 节点带字段摘要 + 1 边 ref_a→id）；浏览器（canvas 渲染
+  像素采样定位节点 → 点击选中 plan31_slow_probe → 字段面板 4 字段全渲染）。
+- **发现（不属本轮范围，记录在案）**：①create_table DSQP 面不透传 relations
+  （tools_admin.rs `..Default::default()`），建表时无法声明外键——ER 边目前
+  只能经 entity_graph.json 落盘文件注入；②测试目录脏重启后 bitcask namespace
+  清单只含 __audit_log（pks.data），三系统表写路径报 NamespaceNotFound
+  （PksError::BitcaskEngine 不匹配 is_table_missing 只认 TableNotFound/StorageError
+  两变体），open.rs/crash_recovery 域同事活跃，留给存储侧跟进。
 
 **轮 2.1 第 6 笔（bc6f1d9e，集成测试 + 敏感表拦截）**：
 - **集成测试揭出的真缺口**：三表进 SYSTEM_TABLES 白名单后，J1 接缝修复使白名单表

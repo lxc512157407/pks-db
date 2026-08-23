@@ -30,6 +30,7 @@ import {
   ScrollText,
   Gauge,
   Users,
+  Timer,
 } from 'lucide-react'
 import { cn } from '../lib/utils'
 
@@ -79,6 +80,8 @@ const navGroups = [
     title: '系统',
     items: [
       { to: '/users', icon: Users, label: '用户与角色' },
+      { to: '/slow-queries', icon: Timer, label: '慢查询' },
+      { to: '/entity-relations', icon: Share2, label: 'ER 图' },
       { to: '/gpu', icon: Zap, label: 'GPU 加速' },
       { to: '/crypto', icon: Shield, label: '国密安全' },
       { to: '/config', icon: Settings, label: '配置管理' },
