@@ -369,6 +369,52 @@ export interface MonitoringView {
   notes?: string
 }
 
+/** 慢查询记录（plan31 2.2：GET /api/queries/slow） */
+export interface SlowQueryRecord {
+  finished_at_ms: number
+  latency_us: number
+  query_type: string
+  table: string
+  success: boolean
+  trace_id?: string | null
+}
+
+/** 慢查询日志视图（plan31 2.2） */
+export interface SlowQueriesView {
+  records: SlowQueryRecord[]
+  count: number
+  total_slow_ever: number
+  slow_query_threshold_ms: number
+}
+
+/** ER 图边（plan31 2.3） */
+export interface SchemaEdge {
+  source: string
+  target: string
+  source_key: string
+  target_key: string
+}
+
+/** ER 图节点字段摘要（plan31 2.3） */
+export interface SchemaField {
+  name: string
+  type: string
+  primary_key: boolean
+  indexed: boolean
+}
+
+/** ER 图节点（plan31 2.3） */
+export interface SchemaNode {
+  table: string
+  fields: SchemaField[]
+}
+
+/** ER 图视图（plan31 2.3：GET /api/schema/relations） */
+export interface SchemaRelationsView {
+  nodes: SchemaNode[]
+  edges: SchemaEdge[]
+}
+
 /** 速率限制视图（plan26 3.4：GET /api/limits） */
 export interface LimitsView {
   running: boolean
@@ -513,6 +559,14 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
+
+  // 慢查询日志（plan31 2.2：环形快照 + 清空；阈值与 putMonitoring 联动）
+  getSlowQueries: () => request<ApiResponse<SlowQueriesView>>('/api/queries/slow'),
+  clearSlowQueries: () =>
+    request<ApiResponse<{ cleared: boolean }>>('/api/queries/slow', { method: 'DELETE' }),
+
+  // ER 图（plan31 2.3：实体关系全图）
+  getSchemaRelations: () => request<ApiResponse<SchemaRelationsView>>('/api/schema/relations'),
 
   // 速率限制（plan26 3.4：window/max_requests A 类热调）
   getLimits: () => request<ApiResponse<LimitsView>>('/api/limits'),
