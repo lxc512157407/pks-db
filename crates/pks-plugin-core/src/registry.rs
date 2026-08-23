@@ -18,7 +18,7 @@ pub use super::types::{PluginCategory, RegistryError};
 /// 所有插件必须实现此 trait。
 /// 子 trait（ProtocolPlugin、StorageEnginePlugin 等）需继承 Plugin。
 /// trait object 安全：全部方法接收 &self，无泛型参数。
-pub trait Plugin: Send + Sync {
+pub trait Plugin: Send + Sync + 'static {
     /// 插件唯一名称，格式 "<category>:<vendor>.<name>"（如 "protocol:pks.dsqp"、"storage:pks.bitcask"）
     fn name(&self) -> &str;
 
@@ -28,24 +28,20 @@ pub trait Plugin: Send + Sync {
     /// 插件分类
     fn category(&self) -> PluginCategory;
 
-    /// 如果此插件也是存储引擎，返回 StorageEnginePlugin 引用。
-    /// 默认返回 None（非存储引擎插件）。
-    /// 子 trait 实现者应重写此方法返回 Some(self)。
-    fn as_storage_engine(&self) -> Option<&dyn crate::plugin::StorageEnginePlugin> {
-        None
-    }
-
     /// 如果此插件也是 Embedding 插件，返回 EmbeddingPlugin 引用。
     /// 默认返回 None（非 Embedding 插件）。
     /// 子 trait 实现者应重写此方法返回 Some(self)。
-    fn as_embedding_plugin(&self) -> Option<&dyn crate::plugin::EmbeddingPlugin> {
+    fn as_embedding_plugin(&self) -> Option<&dyn crate::embedding::EmbeddingPlugin> {
         None
     }
 
-    /// 如果此插件也是索引插件，返回 IndexPlugin 引用。
-    /// 默认返回 None（非索引插件）。
-    /// 子 trait 实现者应重写此方法返回 Some(self)。
-    fn as_index_plugin(&self) -> Option<&dyn crate::plugin::IndexPlugin> {
+    /// 存储引擎插件的型擦除通道（Plan34 破环#4）。
+    ///
+    /// 目标 trait 型 StorageEnginePlugin 留在根包实现域（依赖 StorageBackend
+    /// 工厂），契约层无法直接声明该 finder；实现域插件覆写此方法
+    /// 返回 Some(self)，根包工厂经 downcast 恢复 `&dyn StorageEnginePlugin`。
+    /// 默认 None（非存储引擎插件无需覆写）。
+    fn as_storage_engine_any(&self) -> Option<&dyn std::any::Any> {
         None
     }
 }
@@ -134,70 +130,9 @@ impl PluginRegistry {
         }
     }
 
-    /// 使用默认核心插件预填充。
-    pub fn with_defaults() -> Self {
-        let registry = Self::new();
-        // B123: 核心插件注册失败应 panic 而非静默继续，
-        // 这些是编译时已知的内部插件，名称冲突意味着代码 bug
-        registry
-            .register(Arc::new(crate::plugin::DsqpProtocolPlugin))
-            .expect("B123: 核心插件 DsqpProtocolPlugin 注册失败（不应发生）");
-        registry
-            .register(Arc::new(crate::plugin::BitcaskEnginePlugin))
-            .expect("B123: 核心插件 BitcaskEnginePlugin 注册失败（不应发生）");
-        registry
-            .register(Arc::new(crate::plugin::PaxEnginePlugin))
-            .expect("B123: 核心插件 PaxEnginePlugin 注册失败（不应发生）");
-        registry
-            .register(Arc::new(crate::plugin::SmCryptoPlugin))
-            .expect("B123: 核心插件 SmCryptoPlugin 注册失败（不应发生）");
-        #[cfg(feature = "spatial")]
-        registry
-            .register(Arc::new(crate::plugin::RTreeIndexPlugin::new_default()))
-            .expect("B123: 核心插件 RTreeIndexPlugin 注册失败（不应发生）");
-        registry
-    }
-
-    /// 根据配置启用/禁用核心插件构建注册中心。
-    pub fn from_config(config: &crate::config::PluginConfig) -> Self {
-        let registry = Self::new();
-        registry.register_core_plugins(config);
-        registry
-    }
-
-    /// 按配置在当前注册中心上注册核心插件。
-    ///
-    /// 每个核心插件独立注册：若某插件因名称冲突（同名异版本）等原因注册失败，
-    /// 记录 error 后继续，不中断其余插件注册（容错）。拆为独立 `&self` 方法，
-    /// 便于针对已存在冲突的注册中心测试容错路径（from_config 恒起新空表，
-    /// 冲突分支无法经其触发）。
-    pub fn register_core_plugins(&self, config: &crate::config::PluginConfig) {
-        if config.dsqp_enabled {
-            self.register_core_plugin(
-                Arc::new(crate::plugin::DsqpProtocolPlugin),
-                "DsqpProtocolPlugin",
-            );
-        }
-        if config.bitcask_enabled {
-            self.register_core_plugin(
-                Arc::new(crate::plugin::BitcaskEnginePlugin),
-                "BitcaskEnginePlugin",
-            );
-        }
-        if config.pax_enabled {
-            self.register_core_plugin(Arc::new(crate::plugin::PaxEnginePlugin), "PaxEnginePlugin");
-        }
-        if config.crypto_enabled {
-            self.register_core_plugin(Arc::new(crate::plugin::SmCryptoPlugin), "SmCryptoPlugin");
-        }
-    }
-
-    /// 注册单个核心插件：失败时记录 error 但不中断后续插件注册（容错）。
-    fn register_core_plugin(&self, plugin: Arc<dyn Plugin>, name: &str) {
-        if let Err(e) = self.register(plugin) {
-            tracing::error!("核心插件 {} 注册失败: {:?}", name, e);
-        }
-    }
+    // Plan34 破环#4：with_defaults/from_config/register_core_plugins 三个具体
+    // 插件装配方法移至根包 extension（注册 DsqpProtocolPlugin 等根包实现域
+    // 插件），见根包 src/plugin/mod.rs 的 PluginRegistryExt。
 
     /// 注册插件
     ///
@@ -349,85 +284,29 @@ impl PluginRegistry {
         guard.get(name).map(|p| p.category())
     }
 
-    /// 查询某存储引擎类型是否已注册（不创建后端）。
-    ///
-    /// 供 builder 校正默认引擎：PluginConfig 禁用某引擎插件时（如 pax_enabled=false），
-    /// 默认引擎须回退到仍可用的引擎，而不是创建时才报"未注册"。
-    pub fn has_engine(&self, engine_type: &str) -> bool {
-        let Ok(guard) = self.plugins.read() else {
-            return false;
+    /// 按名称获取插件共享引用（Plan34 破环#4：extension trait 的工厂方法
+    /// 需要按名取插件；锁中毒恢复与 get_by_category 同策略）。
+    pub fn get(&self, name: &str) -> Option<Arc<dyn Plugin>> {
+        let plugins = match self.plugins.read() {
+            Ok(p) => p,
+            Err(poisoned) => poisoned.into_inner(),
         };
-        guard.values().any(|plugin| {
-            plugin.category() == PluginCategory::Storage
-                && plugin
-                    .as_storage_engine()
-                    .is_some_and(|se| se.engine_type() == engine_type)
-        })
+        plugins.get(name).cloned()
     }
 
-    /// 按引擎类型查找存储引擎插件，并创建内存后端。
-    pub fn create_memory_backend_by(
-        &self,
-        engine_type: &str,
-    ) -> crate::error::PksResult<Arc<dyn crate::storage::pks_backend::StorageBackend>> {
-        let guard = self
-            .plugins
-            .read()
-            .map_err(|_| crate::error::PksError::DatabaseError("registry lock poisoned".into()))?;
-        for plugin in guard.values() {
-            if plugin.category() == PluginCategory::Storage
-                && let Some(se) = plugin.as_storage_engine()
-                && se.engine_type() == engine_type
-            {
-                return se.create_memory_backend();
-            }
+    /// 遍历全部已注册插件（Plan34 破环#4：extension 工厂按引擎类型扫描用）。
+    pub fn for_each_plugin<F: FnMut(&Arc<dyn Plugin>)>(&self, mut f: F) {
+        let plugins = match self.plugins.read() {
+            Ok(p) => p,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        for plugin in plugins.values() {
+            f(plugin);
         }
-        Err(crate::error::PksError::DatabaseError(format!(
-            "存储引擎 '{engine_type}' 未注册"
-        )))
     }
 
-    /// 按引擎类型查找存储引擎插件，并创建持久化后端。
-    pub fn create_persistent_backend_by(
-        &self,
-        engine_type: &str,
-        path: &std::path::Path,
-    ) -> crate::error::PksResult<Arc<dyn crate::storage::pks_backend::StorageBackend>> {
-        let guard = self
-            .plugins
-            .read()
-            .map_err(|_| crate::error::PksError::DatabaseError("registry lock poisoned".into()))?;
-        for plugin in guard.values() {
-            if plugin.category() == PluginCategory::Storage
-                && let Some(se) = plugin.as_storage_engine()
-                && se.engine_type() == engine_type
-            {
-                return se.create_persistent_backend(path);
-            }
-        }
-        Err(crate::error::PksError::DatabaseError(format!(
-            "存储引擎 '{engine_type}' 未注册"
-        )))
-    }
+    // Plan34 破环#4：has_engine/create_memory_backend_by/create_persistent_
+    // backend_by/create_storage_backend 四个存储工厂方法依赖
+    // StorageEnginePlugin（根包实现域 trait），移至根包 extension trait。
 
-    /// 统一的存储后端创建入口（path=None → 内存，path=Some → 持久化）
-    ///
-    /// 委托给 create_memory_backend_by 或 create_persistent_backend_by，
-    /// 避免调用方在 guard 作用域外持有存储引擎引用（铁律 9：真正修复借用问题）。
-    /// 统一存储后端工厂入口（Option<Path> 自动分派 memory/persistent）。
-    ///
-    /// 预留 API：当前调用方直接用 create_memory_backend_by / create_persistent_backend_by
-    /// 二分法（更明确），此统一入口待 Plan 10+ 动态路由场景启用。禁止删除。
-    #[allow(dead_code)]
-    pub fn create_storage_backend(
-        &self,
-        engine_type: &str,
-        path: Option<&std::path::Path>,
-    ) -> crate::error::PksResult<Arc<dyn crate::storage::pks_backend::StorageBackend>> {
-        if let Some(p) = path {
-            self.create_persistent_backend_by(engine_type, p)
-        } else {
-            self.create_memory_backend_by(engine_type)
-        }
-    }
 }

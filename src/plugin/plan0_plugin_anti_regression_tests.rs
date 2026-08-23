@@ -10,7 +10,7 @@
 //!
 //! 同时验证不存在硬编码 fallback（方案 2 反模式）：空 registry 创建必须报错。
 
-use crate::plugin::{BitcaskEnginePlugin, PaxEnginePlugin, Plugin, PluginRegistry};
+use crate::plugin::{BitcaskEnginePlugin, PaxEnginePlugin, Plugin, PluginExt, PluginRegistry, PluginRegistryExt};
 
 // ============ 闸门 1（最精准）：插件 trait 层 ============
 

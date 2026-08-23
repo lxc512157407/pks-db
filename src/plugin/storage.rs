@@ -39,9 +39,9 @@ impl Plugin for BitcaskEnginePlugin {
     }
 
     /// 标记此插件同时也是存储引擎。
-    /// 使 PluginRegistry::create_memory_backend_by 能通过
-    /// as_storage_engine() 向下转型找到此插件（不写则默认 None，引擎不可被发现）。
-    fn as_storage_engine(&self) -> Option<&dyn crate::plugin::StorageEnginePlugin> {
+    /// PluginRegistry 的后端工厂经 as_storage_engine_any() + 根包 downcast
+    /// 找到此插件（不写则默认 None，引擎不可被发现）。
+    fn as_storage_engine_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
 }
@@ -83,8 +83,8 @@ impl Plugin for PaxEnginePlugin {
         PluginCategory::Storage
     }
 
-    /// 标记此插件同时也是存储引擎。
-    fn as_storage_engine(&self) -> Option<&dyn crate::plugin::StorageEnginePlugin> {
+    /// 标记此插件同时也是存储引擎（as_storage_engine_any + 根包 downcast）。
+    fn as_storage_engine_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
 }

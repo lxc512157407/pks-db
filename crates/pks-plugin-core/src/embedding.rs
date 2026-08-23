@@ -9,7 +9,7 @@
 //!   - 支持多种内容类型（文本、图片、音频、视频、文档）
 //!   - 支持云厂商 API、AI 框架、本地模型
 
-use crate::plugin::registry::Plugin;
+use crate::registry::Plugin;
 use std::collections::HashMap;
 
 /// 内容类型

@@ -6,6 +6,7 @@
 
 use crate::config::PluginConfig;
 use crate::plugin::registry::{Plugin, PluginCategory, PluginRegistry, RegistryError};
+use crate::plugin::{PluginRegistryExt, registry_defaults};
 use std::error::Error;
 use std::sync::Arc;
 
@@ -433,7 +434,7 @@ fn bulk_register_500_plugins() {
 /// IndexPlugin 未实现时查询返回 false。
 #[test]
 fn reserved_index_trait_returns_false() {
-    let reg = PluginRegistry::with_defaults();
+    let reg = registry_defaults();
     assert!(
         !reg.contains("index:pks.hnsw"),
         "IndexPlugin 未实现，查询应返回 false"
@@ -445,7 +446,7 @@ fn reserved_index_trait_returns_false() {
 /// ObservabilityPlugin 未实现时查询返回 false。
 #[test]
 fn reserved_observability_trait_returns_false() {
-    let reg = PluginRegistry::with_defaults();
+    let reg = registry_defaults();
     assert!(
         !reg.contains("metrics"),
         "ObservabilityPlugin 未实现，查询应返回 false"
@@ -456,7 +457,7 @@ fn reserved_observability_trait_returns_false() {
 /// QueryOptimizerPlugin 未实现时查询返回 false。
 #[test]
 fn reserved_optimizer_trait_returns_false() {
-    let reg = PluginRegistry::with_defaults();
+    let reg = registry_defaults();
     assert!(
         !reg.contains("cost_based"),
         "QueryOptimizerPlugin 未实现，查询应返回 false"
@@ -818,7 +819,7 @@ fn from_config_with_defaults_registers_all_core_plugins() {
     let cfg = PluginConfig::default();
 
     // Act
-    let reg = PluginRegistry::from_config(&cfg);
+    let reg = PluginRegistry::from_config_ext(&cfg);
 
     // Assert — 四个核心插件均以真实版本注册成功
     assert_eq!(reg.count(), 4, "默认配置应注册四个核心插件");
@@ -840,7 +841,7 @@ fn from_config_with_all_disabled_registers_nothing() {
     };
 
     // Act
-    let reg = PluginRegistry::from_config(&cfg);
+    let reg = PluginRegistry::from_config_ext(&cfg);
 
     // Assert
     assert_eq!(reg.count(), 0, "全关时应注册零个插件");
@@ -898,7 +899,7 @@ fn register_core_plugins_skips_conflicting_core_plugin() {
 #[test]
 fn create_storage_backend_without_path_creates_memory_backend() {
     // Arrange — 默认注册中心含 bitcask/pax 存储插件
-    let reg = PluginRegistry::with_defaults();
+    let reg = registry_defaults();
 
     // Act — path=None → 内存后端
     let backend = reg.create_storage_backend("bitcask", None);
@@ -918,7 +919,7 @@ fn create_storage_backend_without_path_creates_memory_backend() {
 #[test]
 fn create_storage_backend_with_path_creates_persistent_backend() {
     // Arrange
-    let reg = PluginRegistry::with_defaults();
+    let reg = registry_defaults();
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
 
     // Act — path=Some → 持久化后端

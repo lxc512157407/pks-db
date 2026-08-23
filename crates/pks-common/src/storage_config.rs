@@ -1,0 +1,131 @@
+//! 存储契约配置与调优缓存（Plan34：破环#4 配套下沉）
+//!
+//! BitcaskConfig（自 src/config/subconfigs.rs）与 CamalParamsCache
+//! （自 src/storage/camal_tuner/mod.rs）是 StorageBackend trait 签名的
+//! 依赖类型（set_camal_cache 参数链），随 trait 下沉保持契约完整。
+//! config/storage 域原位 re-export，全库引用零改动。
+
+use std::collections::HashMap;
+use std::sync::RwLock;
+
+use serde::{Deserialize, Serialize};
+
+/// `BitcaskParams` 是 `BitcaskConfig` 的历史别名（S1.23 统一前的旧名，
+/// 调优器/存储层大量沿用）——原定义在 storage/camal_tuner/params.rs。
+pub type BitcaskParams = BitcaskConfig;
+
+/// Bitcask 存储引擎配置
+///
+/// 统一定义 Bitcask 引擎的所有可调参数，替代旧的 `BitcaskParams`（S1.23）。
+/// 字段类型统一为 `u64`/`usize`，避免 `u32` 溢出风险。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct BitcaskConfig {
+    /// 单个 region 封存阈值（MB），默认 64MB
+    pub region_size_mb: u64,
+    /// GC 触发阈值：已封存 region 数量达到该值时触发，默认 4
+    pub gc_threshold_regions: usize,
+    /// Journal 刷盘间隔（毫秒），默认 10ms
+    ///
+    /// 该字段仍被 Bitcask JournalWriter、CAMAL 调优、运行时配置导出/热更新使用，
+    /// 不能标记为 deprecated，否则会掩盖真实配置链路。
+    pub flush_interval_ms: u64,
+    /// 写入缓冲区大小（KB），攒批后一次刷盘，默认 256KB
+    ///
+    /// CAMAL 调优器专属参数，控制 batch 最大字节数。
+    pub batch_buffer_kb: u64,
+    /// 🟠-24：是否启用存储加密（SecureRecord 国密套件 SM3+SM2+SM9+SM4-GCM）。
+    ///
+    /// 默认 false（零行为变更）。启用后写入时 seal_record 加密、读取时 open_record 解密。
+    /// 替代旧的环境变量 `PKSDB_SECURE_RECORD=1`，支持 Dashboard 热切换。
+    ///
+    /// 注意：WAL/压缩不在此配置，WAL 由入口处 PksDb.shared_wal 统一处理，
+    /// 压缩由 pipeline_core 独立管理。
+    pub enable_encryption: bool,
+    /// 🟠-24：加密 provider 选择，默认 "gmcrypto"（SM4-GCM），可选 "internal"。
+    ///
+    /// 仅当 enable_encryption=true 时生效。
+    pub crypto_provider: String,
+    /// 是否启用 LZ4 值压缩。
+    ///
+    /// 默认 false。启用后写入时先 LZ4 压缩明文再 seal（加密），读取时先 open（解密）再解压。
+    /// 基于 magic 探测（0xFF 首字节）实现新旧数据混存兼容。
+    pub enable_compression: bool,
+}
+
+impl Default for BitcaskConfig {
+    fn default() -> Self {
+        Self {
+            region_size_mb: 64,
+            gc_threshold_regions: 4,
+            flush_interval_ms: 10,
+            batch_buffer_kb: 256,
+            enable_encryption: false,
+            crypto_provider: "gmcrypto".to_string(),
+            enable_compression: false,
+        }
+    }
+}
+
+/// S-3 FIXED: 实例级 CAMAL 调优参数缓存 — 支持多实例隔离
+///
+/// auto_tune 完成后将 best_params 写入此缓存，
+/// 存储层（RegionManager / JournalWriter 等）可在 rotate/flush 时读取。
+pub struct CamalParamsCache {
+    /// table -> BitcaskParams 映射
+    params: RwLock<HashMap<String, BitcaskParams>>,
+    /// H64 修复：记录最近一次写入的表名，使 get_latest_camal_params 返回确定结果
+    latest_table: RwLock<Option<String>>,
+}
+
+impl Default for CamalParamsCache {
+    fn default() -> Self {
+        Self {
+            params: RwLock::new(HashMap::new()),
+            latest_table: RwLock::new(None),
+        }
+    }
+}
+
+impl CamalParamsCache {
+    /// 创建新的 CAMAL 参数缓存
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 将调优后的 best_params 存入缓存
+    ///
+    /// 由 executor 层在 auto_tune 完成后调用。
+    pub fn store_camal_params(&self, table: &str, params: BitcaskParams) {
+        if let Ok(mut cache) = self.params.write() {
+            cache.insert(table.to_string(), params);
+        }
+        // H64: 同步更新最近写入的表名，保证 get_latest_camal_params 确定性
+        if let Ok(mut latest) = self.latest_table.write() {
+            *latest = Some(table.to_string());
+        }
+    }
+
+    /// 读取指定表的 CAMAL 调优参数
+    ///
+    /// 供存储层（RegionManager / JournalWriter）在 rotate/flush 时调用，
+    /// 以获取最新的调优结果并应用到运行时配置。
+    pub fn get_camal_params(&self, table: &str) -> Option<BitcaskParams> {
+        self.params
+            .read()
+            .ok()
+            .and_then(|cache| cache.get(table).cloned())
+    }
+
+    /// 读取全局最新的 CAMAL 调优参数（任意表）
+    ///
+    /// 供不持有 table 上下文的底层组件（如 RegionManager）使用，
+    /// 返回缓存中最后写入的一组参数。
+    ///
+    /// H64 修复：之前用 HashMap::values().last()，迭代顺序不确定，
+    /// 现在通过 LATEST_CAMAL_TABLE 跟踪最近写入的表名，返回确定结果。
+    pub fn get_latest_camal_params(&self) -> Option<BitcaskParams> {
+        let table = self.latest_table.read().ok().and_then(|t| t.clone())?;
+        self.get_camal_params(&table)
+    }
+}

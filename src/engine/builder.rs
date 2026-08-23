@@ -4,7 +4,7 @@
 
 use crate::engine::PksDb;
 use crate::error::{PksError, PksResult};
-use crate::plugin::PluginRegistry;
+use crate::plugin::{PluginRegistry, PluginRegistryExt, registry_defaults};
 use crate::storage::pks_backend::StorageBackend;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -99,7 +99,7 @@ impl PksDbBuilder {
         Self {
             path: None,
             engine: "pax".to_string(),
-            registry: Arc::new(PluginRegistry::with_defaults()),
+            registry: Arc::new(registry_defaults()),
             registry_explicit: false,
             engine_explicit: false,
             #[cfg(feature = "distributed")]
@@ -153,7 +153,7 @@ impl PksDbBuilder {
         Self {
             path: Some(path.as_ref().to_path_buf()),
             engine: "pax".to_string(),
-            registry: Arc::new(PluginRegistry::with_defaults()),
+            registry: Arc::new(registry_defaults()),
             registry_explicit: false,
             #[cfg(feature = "distributed")]
             cluster_config: None,
@@ -407,7 +407,7 @@ impl PksDbBuilder {
     /// 调用此方法后，仅注册 config 中 enabled=true 的插件，使 `PluginConfig`
     /// 在所有 open_* 入口（不限于 open_with_config）都生效。
     pub fn with_plugin_config(mut self, config: &crate::config::PluginConfig) -> Self {
-        self.registry = Arc::new(PluginRegistry::from_config(config));
+        self.registry = Arc::new(PluginRegistry::from_config_ext(config));
         self.registry_explicit = true;
         self
     }
@@ -798,7 +798,7 @@ impl PksDbBuilder {
         }
         match crate::config::PksConfig::load(&cfg_path) {
             Ok(config) => {
-                self.registry = Arc::new(PluginRegistry::from_config(&config.plugins));
+                self.registry = Arc::new(PluginRegistry::from_config_ext(&config.plugins));
                 // 冷层后端配置（[storage] 段，所有 feature 下生效）
                 self.storage_config = config.storage.clone();
                 // 审计配置（[audit] 段）：retention/GC 从 pks.toml 进 builder 路径

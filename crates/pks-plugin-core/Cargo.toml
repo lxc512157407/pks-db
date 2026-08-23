@@ -1,0 +1,15 @@
+# pks-plugin-core — PKS-DB 插件系统契约层（Plan34 S1 破环#4）
+#
+# Plugin trait + PluginRegistry + 能力 trait 契约；仅依赖 pks-common + tracing。
+# 具体实现（存储引擎/索引/embedding http 实现）留根包 src/plugin/。
+[package]
+name = "pks-plugin-core"
+version = "0.9.2"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+description = "PKS-DB plugin system contracts (Plugin trait + PluginRegistry)"
+
+[dependencies]
+pks-common = { path = "../pks-common" }
+tracing = "0.1"

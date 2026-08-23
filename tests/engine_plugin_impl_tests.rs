@@ -14,8 +14,9 @@ use pks_db::plugin::security::SecurityPlugin;
 use pks_db::plugin::storage::StorageEnginePlugin;
 use pks_db::plugin::{
     BitcaskEnginePlugin, DsqpProtocolPlugin, PaxEnginePlugin, Plugin, PluginCategory,
-    SmCryptoPlugin,
+    PluginRegistryExt, SmCryptoPlugin,
 };
+use pks_db::plugin::PluginExt;
 
 // ============ BitcaskEnginePlugin ============
 

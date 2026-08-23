@@ -14,8 +14,10 @@ use pks_db::error::PksError;
 use pks_db::plugin::registry::RegistryError;
 use pks_db::plugin::{
     BitcaskEnginePlugin, DsqpProtocolPlugin, IndexPlugin, ObservabilityPlugin, PaxEnginePlugin,
-    Plugin, PluginCategory, PluginRegistry, SmCryptoPlugin, StorageEnginePlugin,
+    Plugin, PluginCategory, PluginRegistry, PluginRegistryExt, SmCryptoPlugin,
+    StorageEnginePlugin,
 };
+use pks_db::plugin::PluginExt;
 use rstest::rstest;
 use std::collections::HashMap;
 use std::sync::Arc;

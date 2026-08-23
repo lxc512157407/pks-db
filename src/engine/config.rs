@@ -7,7 +7,7 @@ use crate::auth::RoleRegistry;
 use crate::auth::rbac::RbacAuthorizer;
 use crate::config::{ConfigApplyReport, ConfigFieldFailure, PksConfig};
 use crate::error::{PksError, PksResult};
-use crate::plugin::PluginRegistry;
+use crate::plugin::{PluginRegistry, PluginRegistryExt};
 #[cfg(feature = "ai-native")]
 use crate::storage::auto_embed::{AutoEmbedManager, EmbedPreset};
 
@@ -69,7 +69,7 @@ impl PksDb {
     /// 配置经校验后应用到存储后端，并加载已持久化的向量索引。
     pub fn open_with_config(path: &std::path::Path, config: PksConfig) -> PksResult<Self> {
         config.validate()?;
-        let registry = Arc::new(PluginRegistry::from_config(&config.plugins));
+        let registry = Arc::new(PluginRegistry::from_config_ext(&config.plugins));
         // F2a 修复：默认引擎从 "bitcask" 改为 "pax"。裸 BitcaskBackend 是纯行存形态
         // （永不旋转成列、无 GroupCommitWal），违反"存储只有 PAX 列存、bitcask 仅作
         // PaxBackend L0 行缓冲"的架构；PaxBackend::open_path 在同一目录打开 bitcask

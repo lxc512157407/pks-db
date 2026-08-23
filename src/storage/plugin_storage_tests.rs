@@ -7,6 +7,7 @@
 /// create_memory_backend / create_persistent_backend 由 engine/ API 间接覆盖。
 use crate::plugin::registry::{Plugin, PluginCategory};
 use crate::plugin::storage::{BitcaskEnginePlugin, PaxEnginePlugin, StorageEnginePlugin};
+use crate::plugin::PluginExt;
 
 // ---------------------------------------------------------------------------
 // BitcaskEnginePlugin — Plugin trait

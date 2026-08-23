@@ -3,7 +3,7 @@
 //! 预留接口：查询优化策略的可插拔扩展。
 //! 当前为占位实现，Tier 1 不做具体逻辑。
 
-use crate::plugin::registry::Plugin;
+use crate::registry::Plugin;
 
 /// 查询优化器插件接口
 pub trait QueryOptimizerPlugin: Plugin {

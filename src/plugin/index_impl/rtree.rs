@@ -11,6 +11,7 @@ use std::any::Any;
 use crate::error::PksResult;
 use crate::plugin::index::{IndexCapability, IndexHit, IndexPlugin, IndexQuery};
 use crate::plugin::registry::Plugin;
+use crate::plugin::PluginExt;
 use crate::plugin::types::PluginCategory;
 use crate::storage::columnar_store::types::TypedColumn;
 use crate::storage::rtree::geom::Mbr;
@@ -45,7 +46,9 @@ impl Plugin for RTreeIndexPlugin {
     fn category(&self) -> PluginCategory {
         PluginCategory::Index
     }
+}
 
+impl PluginExt for RTreeIndexPlugin {
     fn as_index_plugin(&self) -> Option<&dyn IndexPlugin> {
         Some(self)
     }

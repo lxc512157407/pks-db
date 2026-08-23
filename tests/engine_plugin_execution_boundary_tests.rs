@@ -30,7 +30,7 @@ use pks_db::execution::{Bitmap, Predicate};
 use pks_db::plugin::types::is_valid_plugin_name;
 use pks_db::plugin::{
     BitcaskEnginePlugin, DsqpProtocolPlugin, PaxEnginePlugin, Plugin, PluginCategory,
-    PluginRegistry, RegistryError, SmCryptoPlugin,
+    PluginRegistry, PluginRegistryExt, RegistryError, SmCryptoPlugin,
 };
 use pks_db::storage::columnar_store::ColumnValue;
 use pks_db::storage::pks_backend::Row;
@@ -461,7 +461,7 @@ fn from_config_all_enabled_registers_four_plugins() {
     };
 
     // Act
-    let registry = PluginRegistry::from_config(&config);
+    let registry = PluginRegistry::from_config_ext(&config);
 
     // Assert
     assert_eq!(registry.count(), 4, "全部启用应有 4 个插件");
@@ -483,7 +483,7 @@ fn from_config_selective_enable_registers_only_specified() {
     };
 
     // Act
-    let registry = PluginRegistry::from_config(&config);
+    let registry = PluginRegistry::from_config_ext(&config);
 
     // Assert
     assert_eq!(registry.count(), 2, "只应注册 2 个插件");

@@ -17,8 +17,9 @@ use pks_db::plugin::registry::RegistryError;
 use pks_db::plugin::security::SecurityPlugin;
 use pks_db::plugin::{
     BitcaskEnginePlugin, DsqpProtocolPlugin, PaxEnginePlugin, Plugin, PluginCategory,
-    PluginRegistry, SmCryptoPlugin, StorageEnginePlugin,
+    PluginRegistry, PluginRegistryExt, SmCryptoPlugin, StorageEnginePlugin,
 };
+use pks_db::plugin::PluginExt;
 use rstest::rstest;
 use std::path::Path;
 use std::sync::Arc;

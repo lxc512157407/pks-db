@@ -26,7 +26,7 @@ all-features = true
 # 四个独立子包暂 exclude——保持其独立构建/独立 lock 语义不变，
 # 待 pks-db 成员 crate 成型后再评估挂靠（挂靠会引入 feature 统一，需单独验证批）。
 [workspace]
-members = ["crates/pks-common", "crates/pks-hooks"]
+members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core"]
 exclude = [
     "fuzz",
     "plugins/obs-prometheus",
@@ -224,6 +224,7 @@ serde_json = "1"
 # Plan34 S1-3：契约 crate（error 核心；后续 entity/codec/线上类型分批迁入）
 pks-common = { path = "crates/pks-common" }
 pks-hooks = { path = "crates/pks-hooks" }
+pks-plugin-core = { path = "crates/pks-plugin-core" }
 # 日期时间处理（sql_compat CURRENT_DATE 等函数）
 chrono = "0.4"
 # SIMD 加速 JSON 解析（P2：替换 DSQP/MCP 热点解析入口）
@@ -399,7 +400,7 @@ mimalloc = "0.1"
 rustc-hash = "2.0"
 
 # ⚠️ S14.7 信创插件暂不在此声明（避免循环依赖：pks-db ↔ pks-plugin-sec-xinchuang）
-# 待 Plan 18 抽出 pks-plugin-core crate 后，改为：
+# Plan34 S1 已抽出 pks-plugin-core（crates/pks-plugin-core），后续可改为：
 #   pks-plugin-sec-xinchuang = { path = "plugins/sec-xinchuang", optional = true }
 # 当前插件 crate 以独立方式存在：cargo build --manifest-path plugins/sec-xinchuang/Cargo.toml
 
