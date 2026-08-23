@@ -146,9 +146,12 @@ pub enum PksError {
     #[error("功能未实现: {0}")]
     NotImplemented(String),
 
-    /// 包装 bitcask 引擎错误，保留 source 链（铁律 19）
+    /// 包装 bitcask 引擎错误，保留 source 链（铁律 19）。
+    /// Plan34 破环#1：负载从具体 EngineError 改为 trait 对象——error 将迁 pks-common，
+    /// 不可依赖 storage；From<EngineError> 转换移至 bitcask/engine/error.rs
+    /// （orphan 规则允许：EngineError 为本地类型）。`?`/`.into()` 传播点零改动。
     #[error("Bitcask 引擎错误: {0}")]
-    BitcaskEngine(#[from] crate::storage::bitcask::EngineError),
+    BitcaskEngine(#[source] Box<dyn std::error::Error + Send + Sync + 'static>),
 }
 
 impl PksError {
@@ -285,9 +288,9 @@ mod tests {
             .code(),
             PksError::Internal(String::new()).code(),
             PksError::NotImplemented(String::new()).code(),
-            PksError::BitcaskEngine(crate::storage::bitcask::EngineError::InvalidConfig(
-                "test".to_string(),
-            ))
+            PksError::BitcaskEngine(Box::new(std::io::Error::other(
+                "test engine error",
+            )))
             .code(),
         ];
         let total = codes.len();

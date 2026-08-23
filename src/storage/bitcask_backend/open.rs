@@ -123,13 +123,13 @@ impl BitcaskBackend {
             // 二次确认：check→compact 之间可能新开了事务
             if oracle_for_compact.active_count() > 0 {
                 tracing::info!(
-                    "GC compact 推迟：检测到活跃事务（min_active_ts={}），跳过本轮压缩",
+                    "GC compact deferred: active transaction detected (min_active_ts={}), skipping this compaction round",
                     oracle_for_compact.min_active_ts()
                 );
                 return;
             }
             if let Err(e) = engine_for_compact.compact() {
-                tracing::warn!("内存模式后台 GC 压缩失败: {:?}", e);
+                tracing::warn!("in-memory mode background GC compaction failed: {:?}", e);
             }
         });
         let gc_worker = GcWorker::start_with_callbacks(check_fn, compact_fn);
@@ -202,13 +202,13 @@ impl BitcaskBackend {
             // 二次确认：check→compact 之间可能新开了事务
             if oracle_for_compact.active_count() > 0 {
                 tracing::info!(
-                    "GC compact 推迟：检测到活跃事务（min_active_ts={}），跳过本轮压缩",
+                    "GC compact deferred: active transaction detected (min_active_ts={}), skipping this compaction round",
                     oracle_for_compact.min_active_ts()
                 );
                 return;
             }
             if let Err(e) = engine_for_compact.compact() {
-                tracing::warn!("后台 GC 压缩失败: {:?}", e);
+                tracing::warn!("background GC compaction failed: {:?}", e);
             }
         });
         let gc_worker = GcWorker::start_with_callbacks(check_fn, compact_fn);
@@ -236,7 +236,7 @@ impl BitcaskBackend {
         // 未提交幻影行），此处回放 txn_journal 中未 Committed 事务的 undo，消除幻影行
         // /恢复被覆盖旧值，保证重启后无悬挂脏数据（ACID Atomicity 跨重启）。
         if let Err(e) = backend.recover_pending_txns() {
-            tracing::error!(error = %e, "崩溃恢复 undo 失败，可能残留未提交数据");
+            tracing::error!(error = %e, "crash-recovery undo failed; uncommitted data may remain");
             return Err(e);
         }
 
@@ -317,7 +317,7 @@ impl BitcaskBackend {
                         // 并发或恢复场景：namespace 已被 recover_runtime_state / 其他线程创建，
                         // 直接使用即可，不返回错误。
                     }
-                    Err(e) => return Err(PksError::BitcaskEngine(e)),
+                    Err(e) => return Err(PksError::BitcaskEngine(Box::new(e))),
                 }
             } else {
                 match self.engine.create_namespace_with_index(table, &indexed) {
@@ -325,7 +325,7 @@ impl BitcaskBackend {
                     Err(crate::storage::bitcask::engine::EngineError::NamespaceExists(_)) => {
                         // 并发或恢复场景：namespace 已存在，直接使用。
                     }
-                    Err(e) => return Err(PksError::BitcaskEngine(e)),
+                    Err(e) => return Err(PksError::BitcaskEngine(Box::new(e))),
                 }
             }
 
