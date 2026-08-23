@@ -1,6 +1,6 @@
 # Plan 34：workspace 多 crate 拆分 + 测试归位改名（终态蓝图，六段连续战役）
 
-> 状态：**S0 已执行**（2026-08-23）——测绘报告、悬案裁定、BEFORE 基线俱备；S1-S6 战役待启动。
+> 状态：**S1 执行中**（2026-08-23）——S0 全部交付；S1 已落账 7 commit（pks-common 契约下沉六批 + pks-hooks + pks-plugin-core，破环 #7/#10/#4 收口），剩 pks-obs 与批 B（同事 WIP 错峰）。
 > 数据源：[`docs/reports/dep_map_report.md`](../reports/dep_map_report.md)（`scripts/dep_map.sh` 复跑）。
 > 前置阅读：[`benches/reports/build_profile_report.md`](../../benches/reports/build_profile_report.md)（dev-deps 必编税的原始论证）。
 
@@ -158,3 +158,21 @@ pks-vector / pks-crypto / pks-protocol / pks-executor / pks-storage 内部不再
 - `docs/reports/dep_map_report.md`（两级矩阵 + 17 环甄别数据 + 6 悬案裁定数据 + 74 死文件/伪装者核查 + rename map 初稿 216 条 + pub(crate) 1032 处分模块）
 - `docs/plans/plan34-workspace-crate-split.md`（本文档）
 - 根 Cargo.toml `[profile.dev] debug = "line-tables-only"`（0a，独立 commit 素材）
+
+## 附：S1 落账记录（2026-08-23）
+
+| commit | 内容 | 破环 |
+|:---|:---|:---|
+| `6ad52895` | entity 域迁入 pks-common（15 文件 git mv + 原位 re-export）+ postcard skip_serializing_if 修复（FieldDef::max_length，非自描述格式陷阱） | #7 |
+| `44543220` | AckLevel 下沉 pks-common::types + pks-hooks 前置① | #10 |
+| `6cb148fd` | WalEntry/WalOpType/LSN newtype 族下沉 pks-common::wal | — |
+| `fcc641a8` | Principal + CURRENT_PRINCIPAL task-local 下沉 + **pks-hooks crate 诞生**（PksHook trait + HookRegistry，仅依赖 common） | — |
+| 同事 `c169d63c` | 工作区全量入库（收走 value/decimal 下沉批，注明 plan34 配套） | — |
+| `0760ae4f` | **pks-plugin-core crate 诞生**（Plugin/PluginRegistry/能力 trait 契约层）+ Any 通道 trait 反转；storage_config.rs（BitcaskConfig/CamalParamsCache）下沉 | #4（#12 方向） |
+
+S1 关键裁定（执行中定稿）：
+- **StorageBackend trait 不下沉**：签名引用 ColumnarChunk/RangeHint/SealedRegionMeta/Transaction 等 storage 内核类型（试下沉 E0425×17 后回退，mod.rs 从 HEAD 字节级恢复）；trait 随 pks-storage 留根包，§6 蓝图相应修正。
+- **Any 通道取代 blanket extension trait**：dyn `Arc<dyn Plugin>` 上无法恢复根包 trait 对象（E0277），改 `Plugin: 'static` + `as_storage_engine_any()`（契约层默认 None）+ 根包逐型 downcast；PluginExt 逐型 impl（Bitcask/Pax/RTree），PluginRegistryExt 保工厂方法调用面零改动。
+- pre-existing 测试失败归因（不入本批）：embedding 域 9 失败（同事 i18n 批改文案未同步断言）、plugin_integration 5 失败（count 硬编码 4 vs spatial 在 default；open_with_config 硬编码 pax 无回退，HEAD 同构）。
+
+S1 剩余：pks-obs（metrics/monitoring/net_guard*/k8s，net_guard 同事 WIP 错峰）；批 B（io_util 下沉 + EmbedGlobalConfig 归位，压在同事 auto_embed WIP 上）。
