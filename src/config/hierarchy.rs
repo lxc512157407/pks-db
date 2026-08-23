@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::PksConfig;
 use super::r#override::ConfigOverride;
 use crate::error::{PksError, PksResult};
-use crate::storage::binary_codec::pks_codec;
+use pks_common::pks_codec;
 
 /// 分层配置：支持 global / instance / table 三级覆盖
 ///

@@ -14,7 +14,9 @@
 pub mod batch_decode;
 pub mod decoding;
 pub mod encoding;
-pub mod pks_codec;
+/// Plan34 批 C：pks_codec 下沉 pks-common（操作层序列化适配层，无 storage 类型依赖）。
+/// 此处 re-export 保持 `crate::storage::binary_codec::pks_codec` 路径零改动。
+pub use pks_common::pks_codec;
 pub mod simd;
 
 /// 二进制格式版本号

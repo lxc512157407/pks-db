@@ -13,6 +13,7 @@
 //!   全库 `crate::error::` 引用零改动（Plan34 别名迁移技巧首个全链路验证）。
 
 pub mod error;
+pub mod pks_codec;
 pub mod types;
 
 pub use error::{PksError, PksResult};

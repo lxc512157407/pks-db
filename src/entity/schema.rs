@@ -4,7 +4,7 @@
 /// 项目尚无旧数据包袱，移除原 JSON 回退路径（B28 引入的兼容层）。
 use crate::entity::entity_def::EntityDef;
 use crate::error::{PksError, PksResult};
-use crate::storage::binary_codec::pks_codec;
+use pks_common::pks_codec;
 
 /// 实体定义持久化的内部命名空间
 pub const SCHEMA_NAMESPACE: &str = "__schema";
