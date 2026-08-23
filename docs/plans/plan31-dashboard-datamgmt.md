@@ -178,9 +178,49 @@
   是 §7 债务（PostgreSQL 引导期同款）。管理操作需退出登录回到全局 Key 态。
 
 ### 轮 3（P2，差异化）
-- 3.1 RLS 策略管理 UI
-- 3.2 告警通知（慢查询/磁盘/错误率 → webhook，走 PksHook 插件范式）
-- 3.3 react-query persister 全局化 + 离线降级体验
+- 3.1 RLS 策略管理 UI ✅ 2026-08-23（评估后收敛：模式档位已在配置页可管理，
+  加专用下拉 + 档位说明；per-table tenant 列配置见下说明）
+- 3.2 告警通知（慢查询/磁盘/错误率 → webhook，走 PksHook 插件范式）✅ 2026-08-23
+  （首期落地：访问失败告警——auth_failed/rate_limited/denied 窗口计数 → webhook，
+  见下交付记录；慢查询/磁盘维度接 MonitoringSystem 数据源，后续增量）
+- 3.3 react-query persister 全局化 + 离线降级体验 ⏸ 再评估：dashboard 目前
+  **零个 react-query hook 消费方**（只有 App.tsx 的 Provider 挂了空 QueryClient），
+  且 `@tanstack/query-persist-client-core` 未安装——persister 无落点。等首个
+  真正的 useQuery 消费页出现（届时表列表/schema 走 useQuery + localStorage
+  persister）再做，避免为架构而架构。
+
+**轮 3.1 交付记录（2026-08-23）**：
+- **评估结论**：RLS 在 PKS-DB 是两层——①全局档位 `security.rls_mode`
+  （off/owner/strict，plan26 2a 已接 AtomicU8 热调，PUT /api/config 增量 diff
+  即时生效）；②per-table 租户列 `RlsConfig.tables`（executor 字段，
+  `with_rls_config` **生产路径零调用方**——config 无对应段、builder 不注入，
+  纯测试用面）。UI 落点收敛在①：配置页 security 段 rls_mode 原是裸文本框。
+- **改动**：Config.tsx FieldRow 对 security.rls_mode 渲染专用下拉（三档 +
+  档位语义说明，镜像 owner_stamp.rs 三档注释）；前端校验词表已有（off/owner/
+  strict）不变。tsc -b --force 零错误 + vite build 通过。
+- **不做（记录）**：per-table 租户列管理 UI——数据源（RlsConfig）无配置面/
+  持久化/热调链路，做 UI 就是空壳；等后端接 `[security].rls_tables` 配置段
+  再做。`__pks_users.tenant_id` 已在建用户时可填（轮 2.1），档位调 owner 后
+  生效路径完整。
+
+**轮 3.2 交付记录（2026-08-23，代码完成待编译窗口验证）**：
+- **插件**：`AlertWebhookHook`（hooks/adapters.rs，on_access 挂载点）——认证失败/
+  限流/权限拒绝三类事件滑动窗口计数（Vec+Mutex 弹窗），达阈值（默认 10 次/60s）
+  触发 webhook POST，冷却 300s 防风暴。计数纳秒级原子操作；投递在独立后台线程
+  （SyncSender 队列容量 8，满即丢——告警可丢不可阻塞业务）。
+- **SSRF 防护**：URL 复用 `net_guard::resolve_and_validate`（DNS 复检 + IP pinning），
+  与 actuate webhook 同一防护面；HTTPS 走 reqwest（remote-embed feature，禁重定向），
+  HTTP 走 std TcpStream（零依赖，手工 POST 与 actuate 同款）。
+- **安装**：`build_hook_registry` 尾部按环境变量安装——`PKS_ALERT_WEBHOOK_URL`
+  设置即挂载（未设 = 不存在，插件语义）；`_THRESHOLD`/`_WINDOW_SECS`/`_COOLDOWN_SECS`
+  可选覆盖。主路径 import 零新增（use 在 if 块内）。
+- **单测**：3 例（阈值触发+success 不计数 / 滑窗弹出过期条目 / URL 空 = 禁用态
+  不计数），与 metrics 3 例一起等编译窗口。
+
+**补遗（plan31 2.3 发现的落地修复）**：create_table DSQP 面透传 `relations`
+数组（tools_admin.rs +70 行）——声明外键关联 → RelationGraph 出边，ER 图页
+数据源可直接建。key 必须是本表已声明字段（防手滑），target_table 允许前向引用，
+access 三档 auto/explicit/private（默认 auto）。
 
 ## 4. 纪律红线（不变）
 

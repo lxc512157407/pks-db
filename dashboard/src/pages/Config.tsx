@@ -515,6 +515,33 @@ function FieldRow({ section, field, value, onChange, source }: {
   const isNum = typeof value === 'number'
   const isNull = value === null
 
+  // rls_mode 三档枚举（plan31 3.1）：热调即生效（AtomicU8），配下拉 + 档位说明，
+  // 替代裸文本框——档位语义（off/owner/strict）见 owner_stamp.rs 三档注释。
+  const isRlsMode = section === 'security' && field === 'rls_mode'
+  const RLS_OPTIONS: { value: string; label: string; desc: string }[] = [
+    { value: 'off', label: 'off', desc: '关闭过滤（数据仍盖章归属列）' },
+    { value: 'owner', label: 'owner', desc: '有归属列的表按 owner 过滤，存量表放行' },
+    { value: 'strict', label: 'strict', desc: '无归属列的表对非管理员不可见' },
+  ]
+  if (isRlsMode) {
+    const cur = RLS_OPTIONS.find((o) => o.value === value)
+    return (
+      <div className="flex items-center justify-between gap-2 py-0.5">
+        <span className="flex shrink-0 items-center gap-1 text-xs text-text-muted">
+          rls_mode（行级安全档位）
+          {source && <SourceBadge source={source} />}
+        </span>
+        <div className="flex items-center gap-2">
+          <select value={String(value)} onChange={(e) => onChange(section, field, e.target.value)}
+            className="rounded border border-border bg-bg-panel px-2 py-0.5 text-xs font-mono text-text-primary focus:border-accent focus:outline-none">
+            {RLS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+          <span className="max-w-52 truncate text-[10px] text-text-muted" title={cur?.desc}>{cur?.desc}</span>
+        </div>
+      </div>
+    )
+  }
+
   if (isNull) {
     return (
       <div className="flex items-center justify-between py-0.5">
