@@ -14,13 +14,20 @@ description = "PKS-DB common contracts and primitives"
 [features]
 default = []
 # 与根包 datafusion-integration 同名转发（根包 feature 经 "pks-common/datafusion-integration" 拉起）
-datafusion-integration = ["dep:datafusion"]
+# reqwest/calamine 为 error 变体（Reqwest/Calamine，随 datafusion-integration 门控）
+# 的承载依赖——S1-3 迁移时遗漏声明，default 面不触发，根包开 df 集成即 E0433。
+datafusion-integration = ["dep:datafusion", "dep:reqwest", "dep:calamine"]
 
 [dependencies]
 thiserror = "2"
 toml = "0.8"
 serde_json = "1"
+# 共享类型 serde derive（DistanceMetric 等，批 A 起）
+serde = { version = "1", features = ["derive"] }
 # 操作层序列化（PksError::Postcard 变体负载；规格与根包逐字一致）
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 # 版本规格与根包逐字一致（避免 workspace 内出现两份 datafusion）
 datafusion = { version = "54", optional = true }
+# error 变体承载（规格与根包逐字一致；仅 datafusion-integration 面编译）
+reqwest = { version = "0.12", features = ["json", "blocking"], optional = true }
+calamine = { version = "0.26", optional = true }

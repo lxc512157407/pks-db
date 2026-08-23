@@ -4734,8 +4734,11 @@ checksum = "19f132c84eca552bf34cab8ec81f1c1dcc229b811638f9d283dceabe58c5569e"
 name = "pks-common"
 version = "0.9.2"
 dependencies = [
+ "calamine",
  "datafusion",
  "postcard",
+ "reqwest",
+ "serde",
  "serde_json",
  "thiserror",
  "toml 0.8.23",

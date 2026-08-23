@@ -10,7 +10,7 @@
 //! `std::env::var`），测试代码传 `MockEnv`（纯内存 HashMap）。这样测试完全不
 //! 碰真实环境变量，天然并行安全，无需 serial_test crate。
 use crate::error::{PksError, PksResult};
-use crate::storage::vector::DistanceMetric;
+use pks_common::types::DistanceMetric;
 
 use super::subconfigs::*;
 

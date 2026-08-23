@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::subconfigs::Bm25Variant;
-use crate::storage::vector::DistanceMetric;
+use pks_common::types::DistanceMetric;
 
 /// Bitcask 配置覆盖
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

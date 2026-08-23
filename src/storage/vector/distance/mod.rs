@@ -13,16 +13,9 @@ mod distance_simd;
 
 use std::cmp::Ordering;
 
-/// 距离度量类型
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
-pub enum DistanceMetric {
-    /// 余弦距离 = 1 - cos(a,b)
-    Cosine,
-    /// L2 欧几里得距离
-    L2,
-    /// 内积距离 = -dot(a,b)，适用于已归一化的最大内积搜索
-    InnerProduct,
-}
+/// 距离度量类型（Plan34 破环#12 批 A：定义下沉 pks-common，此处原位 re-export
+/// 保持全库 `crate::storage::vector::DistanceMetric` 引用零改动）
+pub use pks_common::types::DistanceMetric;
 
 /// 计算两个向量之间的距离（SIMD 优化）
 pub fn distance(a: &[f32], b: &[f32], metric: DistanceMetric) -> f32 {

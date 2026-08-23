@@ -4,7 +4,7 @@
 /// 默认值保持当前代码中的硬编码值，确保零配置即可运行。
 use serde::{Deserialize, Serialize};
 
-use crate::storage::vector::DistanceMetric;
+use pks_common::types::DistanceMetric;
 
 /// Bitcask 存储引擎配置
 ///
