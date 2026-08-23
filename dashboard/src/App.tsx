@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { queryClient } from './lib/queryCache'
 import Sidebar from './components/Sidebar'
 import Overview from './pages/Overview'
 import Tables from './pages/Tables'
@@ -37,8 +38,6 @@ import StorageTier from './pages/StorageTier'
 import Users from './pages/Users'
 import SlowQueries from './pages/SlowQueries'
 import EntityRelations from './pages/EntityRelations'
-
-const queryClient = new QueryClient()
 
 export default function App() {
   return (

@@ -219,8 +219,60 @@
 
 **补遗（plan31 2.3 发现的落地修复）**：create_table DSQP 面透传 `relations`
 数组（tools_admin.rs +70 行）——声明外键关联 → RelationGraph 出边，ER 图页
-数据源可直接建。key 必须是本表已声明字段（防手滑），target_table 允许前向引用，
+数据源可以直接建。key 必须是本表已声明字段（防手滑），target_table 允许前向引用，
 access 三档 auto/explicit/private（默认 auto）。
+
+## 4. 下一程规划（2026-08-23 上帝视角盘点，用户拍板"先还债再起新功能"）
+
+盘点口径：对比经典数据库（PostgreSQL 参照系）+ 顶论思想（管道+横切面、
+插件优先、AI 原生差异化）。所有"缺失"断言均经源码 grep 核验。
+
+### 4.1 债务清单（先还，编译窗口放行后按序执行）
+
+1. **编译验证门**：三处 Rust 改动（tools_admin relations 透传 / AlertWebhookHook
+   / engine 安装点）`cargo check --lib`；6 个新单测（metrics 3 + alert 3）；
+   protocol:: 单测回归（lib-test 全量重编 ≈40GB 口径，需大窗口）。
+2. **二进制重建 + 浏览器实测**：新 dist（含 rls 下拉/persister 基建）重嵌入；
+   实测项：rls_mode 下拉热调、create_table relations → ER 图出边、告警 webhook
+   触发（PKS_ALERT_WEBHOOK_URL 起 + 制造认证失败）、慢查询/ER 图两页回归。
+3. **persister 完整版收尾**：基建已落（queryCache.ts：IndexedDB persister 挂
+   defaultOptions + App.tsx 换 PersistQueryClientProvider 前只剩 Provider 确认）；
+   全站 33 处 load 迁移 useQuery 降级为"新页面默认 useQuery、旧页面顺手迁"，
+   不再单独立轮。
+4. **既有发现跟踪**：bitcask namespace 脏重启丢失三系统表（open.rs/crash_recovery
+   同事 WIP 域，只记录）；check_auth RFC6750 大小写 pre-existing 失败（同事域）。
+
+### 4.2 新功能候选（债务清完后按此序）
+
+- **P1 查询取消（kill query）**：慢查询页"能看不能杀"只做了半件事——cancel
+  通道 + 慢查询页杀按钮，预估 0.5 天。性价比最高的止血阀。
+- **P1 ECharts 仪表盘**：装 echarts（当前零图表库全表格）。第一波：概览页
+  QPS/延迟时序折线 + P95/P99 趋势 + 存储分层饼图；慢查询页耗时散点图 +
+  小时×星期热力图。数据源全在（MonitoringSystem 直方图/慢查询日志/审计线/
+  WAL/集群），纯前端消费，预估 1~2 天。
+- **P2 RAG 质量观测（AI 原生差异化）**：召回率@k 曲线、embedding 覆盖率、
+  Agent 检索延迟分布——HNSW/DiskANN/embedding 数据源已在，缺聚合展示面。
+  预估 2~3 天。经典库没有的形态，顶论主战场。
+- **P2 告警维度扩展**：AlertWebhookHook 第二期——慢查询/磁盘/错误率维度接
+  MonitoringSystem 数据源（首期只有访问失败维度）。
+- **P3 CBO 小步**：不追完整规划器——统计收集（ANALYZE：行数/NDV/区间直方图）
+  + 基于 zone_map/学习型索引的代价估计 + join 顺序选择；EXPLAIN 展示出口
+  已有（dispatch.rs:431 execute_explain 骨架在）。预估 1 周+。
+- **P3 SQL 完整性**：窗口函数/CTE/递归——原生层无（grep 核验仅 datafusion
+  可选 feature 有）；评估是否把 datafusion-integration 提为默认 feature
+  而非自研 parser。
+
+### 4.3 明确记录的经典库差距（未排期，防漏）
+
+约束体系（UNIQUE/FK/CHECK 强制——现 relations 只声明不强制）；用户可建
+二级索引（CREATE INDEX 面，现只有 seal 时 zone_map/indexed 标记）；
+ALTER TABLE（在线 schema 演进）；RlsConfig.tables 的 [security].rls_tables
+配置段接线（per-table 租户列管理 UI 的前置）。
+
+### 4.4 已废弃/降级
+
+- ~~3.3 persister 全站单独立轮~~ → 降级为顺手迁（见 4.1.3）。
+- 3.2 慢查询/磁盘/错误率告警维度 → 顺延为 P2 扩展（见 4.2）。
 
 ## 4. 纪律红线（不变）
 
