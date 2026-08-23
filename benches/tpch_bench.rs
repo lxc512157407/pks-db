@@ -702,72 +702,121 @@ fn generate_orders_rows() -> Vec<Value> {
         .collect()
 }
 
-fn generate_lineitem_rows() -> Vec<Value> {
-    let mut rng = Lcg::new(600);
-    let target = lineitem_rows();
-    let n_part = part_rows();
-    let n_supp = supplier_rows();
-    let mut rows = Vec::with_capacity(target);
-    let mut orderkey = 0i64;
-    // l_pk 代理键：行序号，全局唯一（l_orderkey 一单多行会重复）
-    let mut pk = 0i64;
-    while (rows.len() as usize) < target {
-        let n_lines = 1 + rng.range(7) as usize; // 1~7 行/订单
-        for lineno in 1..=n_lines as i64 {
-            if rows.len() >= target {
-                break;
-            }
-            // 年份 1992..1997：覆盖 Q15（1996 Q1 窗口）在内的所有查询日期范围
-            let year = 1992 + rng.range(6);
-            let month = 1 + rng.range(12);
-            // 留 9 天余量给 ship/commit/receipt 偏移（最大 19+9=28），
-            // 保证任何月份（含平年 2 月）都是合法日历日期——DuckDB DATE 列
-            // 严格校验，"1995-02-29" 这类非法串会被拒。
-            let day = 1 + rng.range(19);
-            let qty = 1 + rng.range(50);
-            let price = rng.decimal_str();
-            let discount = rng.discount_str();
-            let tax = format!("0.{:02}", rng.range(9));
-            // TPC-H 语义：shipdate < commitdate < receiptdate（Q4/Q12/Q19 依赖此序）；
-            // ~10% 行"失败"（receipt < commit），供 Q21（未准时交付计数）命中
-            let ship_off = rng.range(3);
-            let commit_off = ship_off + 1 + rng.range(3);
-            let receipt_off = if rng.range(10) == 0 {
-                ship_off // 失败行：receipt 早于 commit
-            } else {
-                commit_off + 1 + rng.range(4)
-            };
-            rows.push(json!({
-                "l_pk": pk,
-                "l_orderkey": orderkey,
-                "l_partkey": rng.range(n_part as u64) as i64,
-                "l_suppkey": rng.range(n_supp as u64) as i64,
-                "l_linenumber": lineno,
-                "l_quantity": format!("{}.00", qty),
-                "l_extendedprice": price,
-                "l_discount": discount,
-                "l_tax": tax,
-                "l_returnflag": if rng.range(2) == 0 { "N" } else { "R" },
-                "l_linestatus": if rng.range(2) == 0 { "O" } else { "F" },
-                "l_shipdate": format!("{year}-{month:02}-{:02}", day + ship_off),
-                "l_commitdate": format!("{year}-{month:02}-{:02}", day + commit_off),
-                "l_receiptdate": format!("{year}-{month:02}-{:02}", day + receipt_off),
-                // Q12 需要 MAIL/SHIP；Q19 需要 TRUCK/RAIL/SHIP → 覆盖全部三种
-                "l_shipmode": match rng.range(3) {
-                    0 => "MAIL",
-                    1 => "SHIP",
-                    _ => "TRUCK",
-                },
-                "l_shipinstruct": match rng.range(3) {
-                    0 => "DELIVER IN PERSON",
-                    1 => "COLLECT COD",
-                    _ => "NONE",
-                },
-                "l_comment": format!("line comment {}", rows.len()),
-            }));
-            pk += 1;
+/// lineitem 逐行生成器（状态机迭代）。
+///
+/// 存在意义：3000 万行（SF=0.5）的 serde_json::Value 全表 Vec 驻留实测
+/// ~36GB（每字段一枚举 tag + Map entry + 字符串堆分配），逐表流水化也
+/// 压不住单表；行级流式（生成→append→丢弃）峰值只剩 DuckDB 列存。
+///
+/// **rng 调用序列与 json! 字段求值顺序严格复刻自原 Vec 版**——同种子
+/// 产出逐位相同的数据，主基准/diff/DuckDB 对照三方同口径。
+struct LineitemGen {
+    rng: Lcg,
+    target: usize,
+    n_part: u64,
+    n_supp: u64,
+    orderkey: i64,
+    /// l_pk 代理键：行序号，全局唯一（l_orderkey 一单多行会重复）
+    pk: i64,
+    generated: usize,
+    /// 当前订单剩余行数（0 = 需抽新订单）
+    n_lines: usize,
+    /// 当前订单内的行号（1 起，递增——与原 Vec 版 for lineno 1..=n_lines 一致）
+    lineno: i64,
+}
+
+impl LineitemGen {
+    fn new() -> Self {
+        Self {
+            rng: Lcg::new(600),
+            target: lineitem_rows(),
+            n_part: part_rows() as u64,
+            n_supp: supplier_rows() as u64,
+            orderkey: 0,
+            pk: 0,
+            generated: 0,
+            n_lines: 0,
+            lineno: 0,
         }
-        orderkey += 1;
+    }
+
+    fn next_row(&mut self) -> Option<Value> {
+        if self.generated >= self.target {
+            return None;
+        }
+        if self.n_lines == 0 {
+            self.n_lines = 1 + self.rng.range(7) as usize; // 1~7 行/订单
+            self.lineno = 0;
+        }
+        self.lineno += 1;
+        // 年份 1992..1997：覆盖 Q15（1996 Q1 窗口）在内的所有查询日期范围
+        let year = 1992 + self.rng.range(6);
+        let month = 1 + self.rng.range(12);
+        // 留 9 天余量给 ship/commit/receipt 偏移（最大 19+9=28），
+        // 保证任何月份（含平年 2 月）都是合法日历日期——DuckDB DATE 列
+        // 严格校验，"1995-02-29" 这类非法串会被拒。
+        let day = 1 + self.rng.range(19);
+        let qty = 1 + self.rng.range(50);
+        let price = self.rng.decimal_str();
+        let discount = self.rng.discount_str();
+        let tax = format!("0.{:02}", self.rng.range(9));
+        // TPC-H 语义：shipdate < commitdate < receiptdate（Q4/Q12/Q19 依赖此序）；
+        // ~10% 行"失败"（receipt < commit），供 Q21（未准时交付计数）命中
+        let ship_off = self.rng.range(3);
+        let commit_off = ship_off + 1 + self.rng.range(3);
+        let receipt_off = if self.rng.range(10) == 0 {
+            ship_off // 失败行：receipt 早于 commit
+        } else {
+            commit_off + 1 + self.rng.range(4)
+        };
+        let row = json!({
+            "l_pk": self.pk,
+            "l_orderkey": self.orderkey,
+            "l_partkey": self.rng.range(self.n_part) as i64,
+            "l_suppkey": self.rng.range(self.n_supp) as i64,
+            "l_linenumber": self.lineno,
+            "l_quantity": format!("{}.00", qty),
+            "l_extendedprice": price,
+            "l_discount": discount,
+            "l_tax": tax,
+            "l_returnflag": if self.rng.range(2) == 0 { "N" } else { "R" },
+            "l_linestatus": if self.rng.range(2) == 0 { "O" } else { "F" },
+            "l_shipdate": format!("{year}-{month:02}-{:02}", day + ship_off),
+            "l_commitdate": format!("{year}-{month:02}-{:02}", day + commit_off),
+            "l_receiptdate": format!("{year}-{month:02}-{:02}", day + receipt_off),
+            // Q12 需要 MAIL/SHIP；Q19 需要 TRUCK/RAIL/SHIP → 覆盖全部三种
+            "l_shipmode": match self.rng.range(3) {
+                0 => "MAIL",
+                1 => "SHIP",
+                _ => "TRUCK",
+            },
+            "l_shipinstruct": match self.rng.range(3) {
+                0 => "DELIVER IN PERSON",
+                1 => "COLLECT COD",
+                _ => "NONE",
+            },
+            "l_comment": format!("line comment {}", self.generated),
+        });
+        self.pk += 1;
+        self.generated += 1;
+        self.n_lines -= 1;
+        if self.n_lines == 0 {
+            self.orderkey += 1;
+        }
+        Some(row)
+    }
+}
+
+// floor 分块转换用的跨块状态（lineitem 3000 万行不能整体驻留）。
+thread_local! {
+    static LINEITEM_CELL: std::cell::RefCell<Option<LineitemGen>> = const { std::cell::RefCell::new(None) };
+}
+
+fn generate_lineitem_rows() -> Vec<Value> {
+    let mut it = LineitemGen::new();
+    let mut rows = Vec::with_capacity(lineitem_rows());
+    while let Some(r) = it.next_row() {
+        rows.push(r);
     }
     rows
 }
@@ -1404,61 +1453,63 @@ fn main() {
     // ── 生成 + 加载数据 ──
     let mut load_times: Vec<(&str, usize, f64)> = Vec::new();
 
-    println!("▶ 生成数据...");
-    let nation_rows = generate_nation_rows();
-    let region_rows = generate_region_rows();
-    let supplier_rows = generate_supplier_rows();
-    let customer_rows = generate_customer_rows();
-    let part_rows = generate_part_rows();
-    let partsupp_rows = generate_partsupp_rows();
-    let orders_rows = generate_orders_rows();
-    let lineitem_rows = generate_lineitem_rows();
-    println!(
-        "  ✓ nation={}, region={}, supplier={}, customer={}",
-        nation_rows.len(),
-        region_rows.len(),
-        supplier_rows.len(),
-        customer_rows.len()
-    );
-    println!(
-        "  ✓ part={}, partsupp={}, orders={}, lineitem={}",
-        part_rows.len(),
-        partsupp_rows.len(),
-        orders_rows.len(),
-        lineitem_rows.len()
-    );
-    println!();
-
-    println!("▶ 加载数据（DSQP Insert 批量，每批 1000 行）...");
-    let load_plan: &[(&str, &[Value])] = &[
-        ("nation", &nation_rows),
-        ("region", &region_rows),
-        ("supplier", &supplier_rows),
-        ("customer", &customer_rows),
-        ("part", &part_rows),
-        ("partsupp", &partsupp_rows),
-        ("orders", &orders_rows),
+    println!("▶ 生成 + 加载数据（DSQP Insert 批量，每批 1000 行）...");
+    // 逐表"生成→加载→drop"：8 表 serde_json Value 全量驻留在 SF=0.5 实测
+    // ~45GB（DuckDB 路径 2026-08-23 两次压到死线）；lineitem 单表即 ~36GB，
+    // 走 LineitemGen 流式分批，峰值 = 批 JSON + PAX 列存。
+    let load_plan: Vec<(&str, fn() -> Vec<Value>)> = vec![
+        ("nation", generate_nation_rows),
+        ("region", generate_region_rows),
+        ("supplier", generate_supplier_rows),
+        ("customer", generate_customer_rows),
+        ("part", generate_part_rows),
+        ("partsupp", generate_partsupp_rows),
+        ("orders", generate_orders_rows),
     ];
-    for (table, rows) in load_plan {
-        let dur = load_table(&db, table, rows);
+    for (table, rows_of) in &load_plan {
+        let rows = rows_of();
+        let n = rows.len();
+        let dur = load_table(&db, table, &rows);
         let secs = dur.as_secs_f64();
-        println!("  {} {:>8} rows in {:.1}s", table, rows.len(), secs);
-        load_times.push((table, rows.len(), secs));
+        println!("  {} {:>8} rows in {:.1}s", table, n, secs);
+        load_times.push((table, n, secs));
+        drop(rows);
     }
-    // lineitem 分批加载（量大）。同 load_table：super_admin scope + 失败即 panic。
+    // lineitem 流式加载（量大）。同 load_table：super_admin scope + 失败即 panic。
     {
-        print!("  lineitem {:>8} rows... ", lineitem_rows.len());
+        let target = lineitem_rows();
+        print!("  lineitem {:>8} rows... ", target);
         let _ = std::io::stdout().flush();
         let t0 = Instant::now();
         let rt = tokio::runtime::Runtime::new().expect("create tokio runtime");
         rt.block_on(scope_principal(
             Some(Principal::super_admin("tpch-bench")),
             async {
-                for chunk in lineitem_rows.chunks(LINEITEM_BATCH) {
+                let mut it = LineitemGen::new();
+                let mut buf: Vec<Value> = Vec::with_capacity(LINEITEM_BATCH);
+                while let Some(row) = it.next_row() {
+                    buf.push(row);
+                    if buf.len() >= LINEITEM_BATCH {
+                        let resp = db.execute(&DsqpRequest {
+                            operation: DsqpOperation::Insert,
+                            table: "lineitem".into(),
+                            data: json!(buf),
+                            ..Default::default()
+                        })
+                        .expect("lineitem insert 请求失败");
+                        assert_eq!(
+                            resp.status, "success",
+                            "lineitem insert 被拒绝: {:?}",
+                            resp.error
+                        );
+                        buf.clear();
+                    }
+                }
+                if !buf.is_empty() {
                     let resp = db.execute(&DsqpRequest {
                         operation: DsqpOperation::Insert,
                         table: "lineitem".into(),
-                        data: json!(chunk),
+                        data: json!(buf),
                         ..Default::default()
                     })
                     .expect("lineitem insert 请求失败");
@@ -1472,7 +1523,7 @@ fn main() {
         ));
         let secs = t0.elapsed().as_secs_f64();
         println!("{:.1}s", secs);
-        load_times.push(("lineitem", lineitem_rows.len(), secs));
+        load_times.push(("lineitem", target, secs));
     }
     println!();
 
@@ -1620,44 +1671,99 @@ fn run_datafusion_floor() {
     println!("  同数据同 SQL 直喂 DataFusion MemTable——适配层税标尺");
     println!("═════════════════════════════════════════════════════════\n");
 
-    // ── 生成数据（与主基准同一份生成器，确定性随机 → 数据一致）──
-    let tables: Vec<(&str, EntityDef, Vec<Value>)> = vec![
-        ("nation", nation_entity(), generate_nation_rows()),
-        ("region", region_entity(), generate_region_rows()),
-        ("supplier", supplier_entity(), generate_supplier_rows()),
-        ("customer", customer_entity(), generate_customer_rows()),
-        ("part", part_entity(), generate_part_rows()),
-        ("partsupp", partsupp_entity(), generate_partsupp_rows()),
-        ("orders", orders_entity(), generate_orders_rows()),
-        ("lineitem", lineitem_entity(), generate_lineitem_rows()),
+    // ── 注册 8 张表为 MemTable（行→Arrow 列一次转换，之后全是 DataFusion 原生执行）。
+    // 逐表生成→转换→注册→drop JSON：serde_json Value 树全量驻留在 SF=0.5
+    // 实测 ~45GB（DuckDB 路径 2026-08-23 两次压到死线）；Arrow 列存内存
+    // 放大约 3-5x 于原始数据，峰值=单表 Arrow（lineitem SF=0.5 约 3GB）。──
+    let table_fns: Vec<(&str, fn() -> EntityDef, fn() -> Vec<Value>)> = vec![
+        ("nation", nation_entity, generate_nation_rows),
+        ("region", region_entity, generate_region_rows),
+        ("supplier", supplier_entity, generate_supplier_rows),
+        ("customer", customer_entity, generate_customer_rows),
+        ("part", part_entity, generate_part_rows),
+        ("partsupp", partsupp_entity, generate_partsupp_rows),
+        ("orders", orders_entity, generate_orders_rows),
+        ("lineitem", lineitem_entity, generate_lineitem_rows),
     ];
 
     let rt = tokio::runtime::Runtime::new().expect("create tokio runtime");
     let ctx = SessionContext::new();
 
-    // ── 注册 8 张表为 MemTable（行→Arrow 列一次转换，之后全是 DataFusion 原生执行）──
-    for (name, entity, rows) in &tables {
+    for (name, entity_of, rows_of) in &table_fns {
         let t0 = Instant::now();
+        let entity = entity_of();
+        // lineitem 单表（SF=0.5 即 3000 万行）JSON 树 ~36GB，与 Arrow 列存
+        // （~3GB）重叠期会把机器压到死线（2026-08-23 实测 2.0GB free 紧急
+        // 终止）。分块：每 CHUNK 行生成→转 RecordBatch→立即释放 JSON，
+        // 峰值 = 单块 JSON + 全表 Arrow。其余表规模小，一块即全部。
+        const CHUNK: usize = 1_000_000;
+        let mut batches: Vec<RecordBatch> = Vec::new();
+        let mut rows_n: usize = 0;
         let arrow_fields: Vec<ArrowField> = entity
             .fields
             .iter()
             .map(|f| ArrowField::new(&f.name, arrow_type_of(&f.field_type), f.nullable))
             .collect();
         let schema = StdArc::new(ArrowSchema::new(arrow_fields));
-        let columns: Vec<ArrayRef> = entity
-            .fields
-            .iter()
-            .map(|f| json_col_to_arrow(entity, rows, &f.name))
-            .collect();
-        let batch = RecordBatch::try_new(StdArc::clone(&schema), columns)
-            .expect("floor: RecordBatch 构建失败");
-        let mem = MemTable::try_new(schema, vec![vec![batch]]).expect("floor: MemTable 构建失败");
+        loop {
+            // lineitem 分块（每块 CHUNK 上限，直到 target 取尽）；其余表
+            // 规模小，一圈生成全表（usize::MAX 语义 = 不截断）。
+            let want = if *name == "lineitem" {
+                CHUNK.min(lineitem_rows().saturating_sub(rows_n))
+            } else if rows_n == 0 {
+                usize::MAX
+            } else {
+                0
+            };
+            if want == 0 {
+                break;
+            }
+            let rows: Vec<Value> = if *name == "lineitem" {
+                // 流式续读 LineitemGen——分块生成，块间状态保持
+                LINEITEM_CELL.with(|c| {
+                    let mut slot = c.borrow_mut();
+                    if slot.is_none() {
+                        *slot = Some(LineitemGen::new());
+                    }
+                    let g = slot.as_mut().unwrap();
+                    let mut part = Vec::with_capacity(want);
+                    while part.len() < want {
+                        match g.next_row() {
+                            Some(r) => part.push(r),
+                            None => break,
+                        }
+                    }
+                    part
+                })
+            } else {
+                rows_of()
+            };
+            if rows.is_empty() {
+                break;
+            }
+            rows_n += rows.len();
+            let columns: Vec<ArrayRef> = entity
+                .fields
+                .iter()
+                .map(|f| json_col_to_arrow(&entity, &rows, &f.name))
+                .collect();
+            drop(rows); // 块 JSON 立即释放（Arrow 已持有数据）
+            batches.push(
+                RecordBatch::try_new(StdArc::clone(&schema), columns)
+                    .expect("floor: RecordBatch 构建失败"),
+            );
+            if *name != "lineitem" {
+                break; // 非 lineitem 一圈即全表
+            }
+        }
+        let mem = MemTable::try_new(schema, vec![batches])
+            .expect("floor: MemTable 构建失败");
         ctx.register_table(*name, StdArc::new(mem))
             .expect("floor: 注册表失败");
         println!(
             "  {} {:>8} rows registered in {:.1}ms",
             name,
-            rows.len(),
+            rows_n,
             t0.elapsed().as_secs_f64() * 1000.0
         );
     }
@@ -1668,26 +1774,13 @@ fn run_datafusion_floor() {
     let mut results: Vec<QueryResult> = Vec::new();
     for (label, sql) in TPCH_QUERIES {
         let t0 = Instant::now();
-        let outcome = rt.block_on(ctx.sql(sql));
+        // ctx.sql() 只产出逻辑计划（惰性），真实执行在 collect()——
+        // 计时必须收口到 collect 完成，否则只测了 planner（SF=0.5 实测
+        // 计划 0.3-1ms，会被误当成总耗时）。
+        let outcome = rt.block_on(async { ctx.sql(sql).await?.collect().await });
         let elapsed = t0.elapsed();
         match outcome {
-            Ok(df) => {
-                // DataFrame → collect 物化（与主基准 PksSessionContext.sql 返回 Vec<RecordBatch> 对齐）
-                let batches = match rt.block_on(df.collect()) {
-                    Ok(b) => b,
-                    Err(e) => {
-                        let msg = format!("{e}");
-                        println!("  {} ✗ COLLECT ERROR: {}", label, &msg[..msg.len().min(120)]);
-                        results.push(QueryResult {
-                            label,
-                            sql,
-                            rows_returned: 0,
-                            elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
-                            error: Some(msg),
-                        });
-                        continue;
-                    }
-                };
+            Ok(batches) => {
                 let rows_returned: usize = batches.iter().map(|b| b.num_rows()).sum();
                 results.push(QueryResult {
                     label,
@@ -1842,8 +1935,8 @@ fn run_duckdb_floor() {
 
     // 逐表"生成→加载→释放"流水：serde_json::Value 树的内存放大
     // （每字段一枚举节点+堆分配）使 8 表全量驻留在 SF=0.5 即达 45GB 级
-    // （2026-08-23 实测压到 0.7GB free 死线）。流水化后峰值=单表最大
-    // （lineitem），SF=0.5 实测安全。
+    // （2026-08-23 实测压到 0.7GB free 死线）。流水化后峰值=单表最大。
+    // lineitem 例外：单表 3000 万行 JSON 树仍 ~36GB，走行级流式（见下）。
     let table_fns: Vec<(&str, fn() -> EntityDef, fn() -> Vec<Value>)> = vec![
         ("nation", nation_entity, generate_nation_rows),
         ("region", region_entity, generate_region_rows),
@@ -1852,7 +1945,6 @@ fn run_duckdb_floor() {
         ("part", part_entity, generate_part_rows),
         ("partsupp", partsupp_entity, generate_partsupp_rows),
         ("orders", orders_entity, generate_orders_rows),
-        ("lineitem", lineitem_entity, generate_lineitem_rows),
     ];
 
     let conn = duckdb::Connection::open_in_memory().expect("duckdb open_in_memory");
@@ -1875,7 +1967,7 @@ fn run_duckdb_floor() {
         let mut app = conn
             .appender(name)
             .unwrap_or_else(|e| panic!("duckdb appender {name}: {e}"));
-        for row in rows {
+        for row in &rows {
             let obj = row.as_object().expect("行须为 JSON object");
             let boxes: Vec<Box<dyn duckdb::ToSql>> = entity
                 .fields
@@ -1894,6 +1986,49 @@ fn run_duckdb_floor() {
             "  {} {:>8} rows loaded in {:.1}s",
             name,
             fmt_thousands(rows_loaded as u64),
+            t0.elapsed().as_secs_f64()
+        );
+    }
+
+    // ── lineitem 行级流式：3000 万行 JSON 树单表驻留即 ~36GB（两次实测
+    // 压到 0.1/0.9GB free 死线紧急终止）；逐行生成→append→丢弃，峰值
+    // 只剩 DuckDB 列存（SF=0.5 约 2-3GB）。同 LineitemGen 同种子，
+    // 与主基准/diff 数据逐位一致。──
+    {
+        let name = "lineitem";
+        let t0 = Instant::now();
+        let entity = lineitem_entity();
+        let cols: Vec<String> = entity
+            .fields
+            .iter()
+            .map(|f| format!("\"{}\" {}", f.name, duckdb_col_type(&f.name, &f.field_type)))
+            .collect();
+        conn.execute_batch(&format!("CREATE TABLE \"{name}\" ({})", cols.join(", ")))
+            .unwrap_or_else(|e| panic!("duckdb CREATE {name}: {e}"));
+        let mut app = conn
+            .appender(name)
+            .unwrap_or_else(|e| panic!("duckdb appender {name}: {e}"));
+        let mut it = LineitemGen::new();
+        let mut rows_loaded: u64 = 0;
+        while let Some(row) = it.next_row() {
+            let obj = row.as_object().expect("行须为 JSON object");
+            let boxes: Vec<Box<dyn duckdb::ToSql>> = entity
+                .fields
+                .iter()
+                .map(|f| duck_param(obj.get(&f.name), duckdb_col_type(&f.name, &f.field_type)))
+                .collect();
+            let params: Vec<&dyn duckdb::ToSql> = boxes.iter().map(|b| &**b).collect();
+            app.append_row(params.as_slice())
+                .unwrap_or_else(|e| panic!("duckdb append {name}: {e}"));
+            rows_loaded += 1;
+        }
+        app.flush()
+            .unwrap_or_else(|e| panic!("duckdb flush {name}: {e}"));
+        drop(app);
+        println!(
+            "  {} {:>8} rows loaded in {:.1}s",
+            name,
+            fmt_thousands(rows_loaded),
             t0.elapsed().as_secs_f64()
         );
     }
