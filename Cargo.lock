@@ -4823,8 +4823,10 @@ dependencies = [
  "pks-gpu",
  "pks-graph",
  "pks-hooks",
+ "pks-learned-index",
  "pks-obs",
  "pks-plugin-core",
+ "pks-spatial",
  "pks-vector",
  "postcard",
  "postgres-types",
@@ -4918,6 +4920,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pks-learned-index"
+version = "0.9.2"
+dependencies = [
+ "pks-vector",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "pks-obs"
 version = "0.9.2"
 dependencies = [
@@ -4935,6 +4948,15 @@ version = "0.9.2"
 dependencies = [
  "pks-common",
  "tracing",
+]
+
+[[package]]
+name = "pks-spatial"
+version = "0.9.2"
+dependencies = [
+ "postcard",
+ "serde",
+ "tempfile",
 ]
 
 [[package]]

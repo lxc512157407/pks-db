@@ -19,7 +19,7 @@
 use serde::{Deserialize, Serialize};
 use std::sync::RwLock;
 
-use crate::storage::vector::quake_adaptive::{QueryRange, QueryWorkloadPredictor};
+use pks_vector::vector::quake_adaptive::{QueryRange, QueryWorkloadPredictor};
 
 const DEFAULT_REBUILD_THRESHOLD: usize = 64;
 

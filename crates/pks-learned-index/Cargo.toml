@@ -1,0 +1,25 @@
+# pks-learned-index — PKS-DB 学习索引域（Plan34 S3-a4，feature: learned-index）
+#
+# 定位（plan34 §6 L2 optional feature crate）：AdaptiveRouter（顶层散件）+
+# learned_index_pla（PLA/LIPP/HIRE/Walden/self-designing/tiny_model，~4.9K 行）。
+# 铁律：唯一跨域依赖 = pks-vector quake_adaptive（QueryWorkloadPredictor），
+# 经 pks-vector(vector-search) 单向。
+[package]
+name = "pks-learned-index"
+version = "0.9.2"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+description = "PKS-DB learned index (PLA/LIPP/HIRE/Walden)"
+
+[dependencies]
+pks-vector = { path = "../pks-vector", features = ["vector-search"] }
+# 规格与根包逐字一致
+serde = { version = "1", features = ["derive"] }
+# self_designing.rs 生产代码用 tracing::debug!（缺失=lib 编译断）
+tracing = "0.1"
+
+[dev-dependencies]
+proptest = "1.0"
+# 序列化 roundtrip 测试（hire_tests / learned_index*_tests）用，仅测试代码
+serde_json = "1"

@@ -260,7 +260,7 @@ impl RTreeIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::rtree::types::RTreeConfig;
+    use crate::rtree::types::RTreeConfig;
 
     fn build_test_tree() -> RTreeIndex {
         // 构建一个 100 个点的树，分布在 10×10 网格上

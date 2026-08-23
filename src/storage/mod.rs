@@ -1332,3 +1332,9 @@ mod vector_vector_sq_tests;
 
 #[cfg(all(test, feature = "graph"))]
 mod graph_rag_round49_graph_rag_boundary_tests;
+
+#[cfg(all(test, feature = "learned-index"))]
+mod learned_index_pla_round51_boundary_tests;
+
+#[cfg(all(test, feature = "learned-index"))]
+mod learned_index_pla_round65_boundary_tests;

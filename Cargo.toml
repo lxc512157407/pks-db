@@ -26,7 +26,7 @@ all-features = true
 # 四个独立子包暂 exclude——保持其独立构建/独立 lock 语义不变，
 # 待 pks-db 成员 crate 成型后再评估挂靠（挂靠会引入 feature 统一，需单独验证批）。
 [workspace]
-members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph"]
+members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index"]
 exclude = [
     "fuzz",
     "plugins/obs-prometheus",
@@ -200,9 +200,9 @@ graph = ["vector-search", "fulltext", "ai-native"]
 # AI 原生：自动向量化嵌入 + Agent 记忆（EmbedConfig/EmbedGlobalConfig 始终编译供 config 使用）
 ai-native = []
 # 学习索引：PLA/LIPP/WALDEN/HIRE + 备选索引（ART/GPL）（PLA 内部用 quake_adaptive 预测器）
-learned-index = ["vector-search"]
+learned-index = ["vector-search", "dep:pks-learned-index"]
 # 空间索引：R-Tree
-spatial = []
+spatial = ["dep:pks-spatial"]
 # 近似查询：采样聚合 + 查询结果缓存
 approx-query = []
 # 物化视图：增量维护视图 + 物化视图管理器
@@ -240,6 +240,8 @@ pks-vector = { path = "crates/pks-vector" }
 # pks-graph 非 optional：auto_embed/embedding_impl 历史语义无条件编译（config 层依赖
 # EmbedGlobalConfig），graph 四模块面经根包 graph feature 门控 shim
 pks-graph = { path = "crates/pks-graph" }
+pks-spatial = { path = "crates/pks-spatial", optional = true }
+pks-learned-index = { path = "crates/pks-learned-index", optional = true }
 # 日期时间处理（sql_compat CURRENT_DATE 等函数）
 chrono = "0.4"
 # SIMD 加速 JSON 解析（P2：替换 DSQP/MCP 热点解析入口）

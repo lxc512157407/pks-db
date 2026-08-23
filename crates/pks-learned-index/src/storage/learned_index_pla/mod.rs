@@ -59,8 +59,4 @@ mod learned_index_tiny_model_tests;
 #[cfg(test)]
 mod learned_index_walden_tests;
 #[cfg(test)]
-mod round51_learned_index_boundary_tests;
-#[cfg(test)]
-mod round65_learned_index_pla_boundary_tests;
-#[cfg(test)]
 mod storage_learned_index_tests;
