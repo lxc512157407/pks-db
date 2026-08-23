@@ -4,7 +4,7 @@
 //! 修复的正确性——这两处是数据完整性的正确性关键，既有 types_tests.rs 完全未测跨类型。
 //! CompactValue 仅实现 PartialEq（不实现 Eq，因 F64 NaN 不满足自反性）。
 
-use crate::storage::pks_backend::{CompactValue, SmallStr};
+use crate::value::{CompactValue, SmallStr};
 
 /// 构造 SmallStr（短字符串）。
 fn ss(s: &str) -> SmallStr {

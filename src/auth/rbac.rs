@@ -24,17 +24,21 @@ use crate::protocol::DsqpOperation;
 use super::Principal;
 
 // ── 内置角色名常量 ────────────────────────────────────────────────────
+//
+// BUILTIN_SUPER_ADMIN/BUILTIN_PUBLIC 已随 Principal 下沉 pks_common::principal
+// （Principal 构造器引用）；此处 re-export 保持 `crate::auth::rbac::BUILTIN_*`
+// 引用零改动。其余角色名常量与权限模型留 auth 域。
 
 /// 超管（短路授权，等价现有全局 API Key 持有者）
-pub const BUILTIN_SUPER_ADMIN: &str = "super_admin";
+pub use pks_common::principal::BUILTIN_SUPER_ADMIN;
+/// 公共（最小权限，匿名主体默认）
+pub use pks_common::principal::BUILTIN_PUBLIC;
 /// DBA（建表/改结构/管理索引，无用户管理）
 pub const BUILTIN_DBA: &str = "dba";
 /// 读写（CRUD，无 DDL/无管理）
 pub const BUILTIN_READ_WRITE: &str = "read_write";
 /// 只读（query/get/search 系列）
 pub const BUILTIN_READ_ONLY: &str = "read_only";
-/// 公共（最小权限，匿名主体默认）
-pub const BUILTIN_PUBLIC: &str = "public";
 /// Agent 作用域（= 现有沙箱：绑定具体表/操作 + QPS）
 pub const BUILTIN_AGENT_SCOPED: &str = "agent_scoped";
 /// 向量检索专用（折叠 [`crate::storage::vector::rbac`]）

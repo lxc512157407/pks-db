@@ -26,7 +26,7 @@ all-features = true
 # 四个独立子包暂 exclude——保持其独立构建/独立 lock 语义不变，
 # 待 pks-db 成员 crate 成型后再评估挂靠（挂靠会引入 feature 统一，需单独验证批）。
 [workspace]
-members = ["crates/pks-common"]
+members = ["crates/pks-common", "crates/pks-hooks"]
 exclude = [
     "fuzz",
     "plugins/obs-prometheus",
@@ -223,6 +223,7 @@ serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 # Plan34 S1-3：契约 crate（error 核心；后续 entity/codec/线上类型分批迁入）
 pks-common = { path = "crates/pks-common" }
+pks-hooks = { path = "crates/pks-hooks" }
 # 日期时间处理（sql_compat CURRENT_DATE 等函数）
 chrono = "0.4"
 # SIMD 加速 JSON 解析（P2：替换 DSQP/MCP 热点解析入口）

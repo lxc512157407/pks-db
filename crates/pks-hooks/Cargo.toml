@@ -1,0 +1,18 @@
+# pks-hooks — PKS-DB 统一钩子体系（PksHook trait + HookRegistry）
+#
+# Plan34 S1 抽取：只含契约（trait + registry + ctx），仅依赖 pks-common。
+# 具体插件实现（adapters.rs：AuditValueHook/RaftFlowHook 等，依赖 distributed/
+# engine/auth 内部件）留根包 src/hooks/，未来随 pks-engine 收编。
+[package]
+name = "pks-hooks"
+version = "0.9.2"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+description = "PKS-DB unified hook system (PksHook trait + HookRegistry)"
+
+[dependencies]
+pks-common = { path = "../pks-common" }
+
+[dev-dependencies]
+# 内嵌 tests（TraceHook/DenyHook）仅用 std；无额外 dev 依赖
