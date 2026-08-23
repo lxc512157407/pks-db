@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useState, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ScrollText, RefreshCw, ShieldCheck, ShieldAlert, Loader2 } from 'lucide-react'
 import { api } from '../lib/api'
 import type { AuditVerifyResult } from '../lib/api'
+import EChart, { CHART_COLORS, CHART_TEXT, darkTooltip } from '../components/EChart'
 
 interface AuditEntry {
   timestamp: string
@@ -62,6 +63,92 @@ export default function AuditLog() {
       setVerifying(false)
     }
   }
+
+  // ── 图表 options（ECharts 第二波）：entries 变化重算 ──
+  const opDistOption = useMemo(() => {
+    const byOp = new Map<string, number>()
+    for (const e of entries) byOp.set(e.operation, (byOp.get(e.operation) || 0) + 1)
+    return {
+      tooltip: { ...darkTooltip, trigger: 'item' as const },
+      legend: {
+        type: 'scroll' as const,
+        orient: 'vertical' as const,
+        right: 0,
+        top: 'middle',
+        textStyle: { color: CHART_TEXT.secondary, fontSize: 10 },
+        itemWidth: 12,
+        itemHeight: 8,
+      },
+      series: [
+        {
+          type: 'pie' as const,
+          radius: ['40%', '68%'],
+          center: ['38%', '52%'],
+          label: { show: false },
+          itemStyle: { borderColor: '#12121f', borderWidth: 2 },
+          data: [...byOp.entries()]
+            .sort((a, b) => b[1] - a[1])
+            .map(([name, value], i) => ({
+              name,
+              value,
+              itemStyle: { color: CHART_COLORS[i % CHART_COLORS.length] },
+            })),
+        },
+      ],
+    }
+  }, [entries])
+
+  const timelineOption = useMemo(() => {
+    const ops = [...new Set(entries.map((e) => e.operation))].sort()
+    const opIdx = new Map(ops.map((op, i) => [op, i]))
+    const okData = entries
+      .filter((e) => e.result === 'success')
+      .map((e) => [Date.parse(e.timestamp), opIdx.get(e.operation) ?? 0])
+    const failData = entries
+      .filter((e) => e.result !== 'success')
+      .map((e) => [Date.parse(e.timestamp), opIdx.get(e.operation) ?? 0])
+    return {
+      grid: { left: 12, right: 12, top: 10, bottom: 24 },
+      tooltip: {
+        ...darkTooltip,
+        trigger: 'item' as const,
+        formatter: (p: any) => {
+          const e = entries[p.dataIndex]
+          if (!e) return ''
+          return `${e.timestamp}<br/>${e.operation} · ${e.table || '—'} · ${e.result === 'success' ? '成功' : '失败'}`
+        },
+      },
+      legend: { textStyle: { color: CHART_TEXT.secondary, fontSize: 10 }, top: 0, right: 0, itemWidth: 12, itemHeight: 8 },
+      xAxis: {
+        type: 'time' as const,
+        axisLine: { lineStyle: { color: '#2a2a44' } },
+        axisLabel: { color: CHART_TEXT.muted, fontSize: 10 },
+      },
+      yAxis: {
+        type: 'category' as const,
+        data: ops,
+        axisLine: { lineStyle: { color: '#2a2a44' } },
+        axisLabel: { color: CHART_TEXT.secondary, fontSize: 10 },
+        splitLine: { lineStyle: { color: 'rgba(42,42,68,0.4)' } },
+      },
+      series: [
+        {
+          name: '成功',
+          type: 'scatter' as const,
+          symbolSize: 6,
+          itemStyle: { color: CHART_COLORS[2], opacity: 0.8 },
+          data: okData,
+        },
+        {
+          name: '失败',
+          type: 'scatter' as const,
+          symbolSize: 8,
+          itemStyle: { color: CHART_COLORS[4] },
+          data: failData,
+        },
+      ],
+    }
+  }, [entries])
 
   return (
     <div className="animate-fade-in space-y-4">
@@ -146,6 +233,20 @@ export default function AuditLog() {
       {error && (
         <div className="rounded-xl border border-danger/30 bg-danger/5 p-3 text-sm text-danger">
           {error}
+        </div>
+      )}
+
+      {/* ── 图表（ECharts 第二波）：操作分布 + 事件时间线，随表名过滤联动 ── */}
+      {entries.length > 0 && (
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+          <div className="rounded-xl border border-border bg-bg-card p-3">
+            <h2 className="mb-1 text-xs font-medium text-text-secondary">操作类型分布（近期 {entries.length} 条）</h2>
+            <EChart option={opDistOption} height={220} />
+          </div>
+          <div className="rounded-xl border border-border bg-bg-card p-3">
+            <h2 className="mb-1 text-xs font-medium text-text-secondary">事件时间线（Y 轴=操作类型，颜色=成败）</h2>
+            <EChart option={timelineOption} height={220} />
+          </div>
         </div>
       )}
 

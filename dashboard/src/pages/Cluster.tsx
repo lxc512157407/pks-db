@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Network,
@@ -17,6 +17,7 @@ import {
 import { api } from '../lib/api'
 import type { ClusterNode } from '../lib/api'
 import { formatNumber } from '../lib/utils'
+import EChart, { darkTooltip } from '../components/EChart'
 
 /* ─── 工具函数 ─── */
 
@@ -150,6 +151,49 @@ export default function Cluster() {
   const sharedLoading = clusterQuery.isPending
   const sharedError = clusterQuery.error?.message || ''
   const configLoading = configQuery.isPending
+
+  // 节点请求量图（ECharts 第二波）：leader 紫 / follower 蓝 / 其他灰，非 serving α 降半
+  const nodeReqOption = useMemo(() => {
+    const all = (nodes?.all ?? []) as ClusterNode[]
+    const colorFor = (n: ClusterNode) => {
+      const base =
+        n.role === 'Leader' ? '#7c5cff' : n.role === 'Follower' ? '#4dabf7' : '#9494b8'
+      return n.state === 'Serving' || n.state === 'serving' ? base : `${base}66`
+    }
+    return {
+      grid: { left: 8, right: 16, top: 10, bottom: 24, containLabel: true },
+      tooltip: {
+        ...darkTooltip,
+        trigger: 'item' as const,
+        formatter: (p: any) => {
+          const n = all[p.dataIndex]
+          if (!n) return ''
+          const hb = n.last_heartbeat
+            ? new Date(n.last_heartbeat > 1e12 ? n.last_heartbeat : n.last_heartbeat * 1000).toLocaleTimeString()
+            : '—'
+          return `节点 ${n.node_id}（${n.role} / ${n.state}）<br/>请求量 ${n.request_count.toLocaleString()}<br/>最近心跳 ${hb}`
+        },
+      },
+      xAxis: {
+        type: 'value' as const,
+        axisLabel: { color: '#6a6a8a', fontSize: 10 },
+        splitLine: { lineStyle: { color: 'rgba(42,42,68,0.5)' } },
+      },
+      yAxis: {
+        type: 'category' as const,
+        data: all.map((n) => `节点 ${n.node_id}`),
+        axisLine: { lineStyle: { color: '#2a2a44' } },
+        axisLabel: { color: '#9494b8', fontSize: 10 },
+      },
+      series: [
+        {
+          type: 'bar' as const,
+          barMaxWidth: 16,
+          data: all.map((n) => ({ value: n.request_count, itemStyle: { color: colorFor(n) } })),
+        },
+      ],
+    }
+  }, [nodes])
 
   // 配置回填（返回/手动刷新时同步到本地编辑态）
   useEffect(() => {
@@ -372,6 +416,16 @@ export default function Cluster() {
               hint={clusterInfo?.read_mode ? `读模式 ${clusterInfo.read_mode}` : undefined}
             />
           </div>
+
+          {/* 节点请求量图（ECharts 第二波）：role 着色，单节点形态也渲染（1 条） */}
+          {(nodes?.all ?? []).length > 0 && (
+            <div className="rounded-xl border border-border bg-bg-card p-3">
+              <h2 className="mb-1 text-xs font-medium text-text-secondary">
+                节点请求量（条色 = 角色色调，α 标记 = 非 serving 态）
+              </h2>
+              <EChart option={nodeReqOption} height={200} />
+            </div>
+          )}
 
           {/* 节点表格 */}
           <div className="rounded-xl border border-border bg-bg-card">
