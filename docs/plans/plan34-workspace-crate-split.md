@@ -200,3 +200,10 @@ S2-2 关键裁定（执行中定稿）：
 - **feature 泄漏接线**：6 个 cfg 门控点随域迁入但 feature 声明留根包（拆分即静默失效）——根包同名 feature 改纯转发修复；sm4-aesni 零用点（死 feature）不动；sm2-pki 面历史上从未编译绿（Cargo.toml 注释"待完成"佐证），一行修绿（Zeroizing deref）。
 - **死文件复活显形 3 处过时断言**（同 S1 uptime 先例）：fp 零逆元（🟡-18.68 有意 panic vs 死文件期"不崩溃"）、SM4 仅 IV 密文（A-71 随机 IV 重构 vs 死文件期固定 IV 格式）、SM2 Solinas（手写 limb 常量 2^256-2 是未约简输入，改 sub_mod 构造）——全部修断言对齐现行语义，不回退实现。
 - pre-existing 台账：crypto-gm off 面 3 处 E0433（auth/user_registry.rs:205,752 + mcp/admin/users.rs:417 引 sm3 无 cfg 门控，2026-08-23 plan31 R2.1 两提交 40ba3856/05365150 引入）——auth/mcp 为同事热区，不代拍修复语义（sm3 off 时 API key 哈希应有降级路径），留 S6 或热区所有者处理。
+
+| `aeb5dc51` | **pks-fulltext crate 诞生**：bm25（index/rrf/predictor）+ tokenizer 14 文件纯算法域 git mv；hybrid/tests/bench 留根（HybridSearcher 硬依赖 vector 域，S3 随 pks-vector 归位）；lock_util 下沉 pks-common | — |
+
+S2-4 关键裁定（执行中定稿）：
+- **hybrid.rs 留根**：HybridSearcher 直接持有 `VectorStore`（struct 非 trait，vector 域 170 文件 37K 行）——bm25 域整体迁走后 hybrid 成为唯一跨域桥接件，与 tests.rs（引 hybrid）、bench 双死文件（mod 声明 a5d08012 已删）同留根包 src/storage/bm25/，S3 随 pks-vector 归位时收编。
+- **lock_util 下沉 pks-common**（S1 预期项补账）：54 行纯原语 3 函数零依赖，tokenizer/adaptive 8 处引用驱动；根包 src/lock_util.rs 薄 re-export。
+- pre-existing 台账（3 处，全部实现早于断言、断言未同步，本批零改动两文件）：round27_tokenizer ×2（035344d6 07-04 下划线定分隔符 vs 69bdffff 08-13 断言保留）、plan0_bm25 df=0（A46 query expansion 扩展词命中已索引词 vs e326611c 07-13 断言）。
