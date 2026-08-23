@@ -1,0 +1,54 @@
+# pks-crypto — PKS-DB 国密密码域（Plan34 S2-2）
+#
+# 定位（plan34 §6 L1 独立引擎）：SM2/SM3/SM4/SM9 全栈 + 大数/域/曲线原语 +
+# 常时安全 + hedged nonce。#2 环终态：pks-crypto → pks-gpu 单向
+#（GPU 阈值探测/RL 遥测引 pks_gpu；SM 面批量计算的 CPU fallback 原依赖
+# 根包 crypto，随域迁入后 orphan 方向性问题自动消解——sm_api_gpu.rs 本批迁入）。
+# 铁律：不依赖任何 pks-* 业务 crate（仅 pks-common error 契约 + pks-gpu）。
+[package]
+name = "pks-crypto"
+version = "0.9.2"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+description = "PKS-DB cryptography domain (SM2/SM3/SM4/SM9, GM features)"
+
+[features]
+default = []
+# 与根包 crypto-gm feature 1:1 转发（SM 系模块门控；rng 无门控常编）
+crypto-gm = []
+# GPU 阈值检测/批量计算 GPU 分支（sm3/hash.rs 等的 cfg(feature="gpu") 块；
+# 经根包 gpu feature 转发拉起 ash 面）
+gpu = ["pks-gpu/gpu"]
+# ---- 以下 6 个 feature 门控点随域迁入，根包同名 feature 纯转发 ----
+# bench 专用代码面（montgomery cios_bench 等）
+manual-bench = []
+# KAT/test-vector 测试门控（sign_deterministic 仅在此 feature 下可用）
+test-vectors = []
+# SM4 查表 S-box（高性能，缓存时序侧信道风险；安全关键场景用默认 bitsliced）
+sm4-table-sbox = []
+# SM4 AVX2 gather 8 块并行（需 sm4-table-sbox T-table 常量）
+sm4-avx2 = ["sm4-table-sbox"]
+# SM4 恒时安全 AVX2 packed bitsliced（Itoh-Tsujii 字节并行）
+sm4-avx2-ct = []
+# SM2 PEM/PKCS#8 纯 Rust 序列化（der/pem 用点 spki.rs/pkcs8.rs 随域迁入）
+sm2-pki = ["dep:der", "dep:pem"]
+
+[dependencies]
+pks-common = { path = "../pks-common" }
+pks-gpu = { path = "../pks-gpu" }
+# 规格与根包逐字一致（zeroize 带 zeroize_derive）
+zeroize = { version = "1", features = ["zeroize_derive"] }
+subtle = "2"
+crypto-bigint = "0.7"
+tracing = "0.1"
+# sm2 批量验签/key 生成并行（与根包规格一致）
+rayon = "1.10"
+# sm2-pki feature 的序列化依赖（用点 spki.rs/pkcs8.rs，根包侧零用点）
+der = { version = "0.7", optional = true }
+pem = { version = "3", optional = true }
+
+[dev-dependencies]
+proptest = "1.0"
+hex = "0.4"
+rstest = "0.26.1"

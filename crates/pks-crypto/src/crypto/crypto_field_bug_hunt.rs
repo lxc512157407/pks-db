@@ -173,8 +173,13 @@ mod fp_multiplication_group_tests {
         assert_eq!(result.v, U256::ONE, "a * a^(-1) = 1 应该成立");
     }
 
-    /// **BUG-FP-9**: 零元素的乘法逆元（应该返回零或错误，不应崩溃）
+    /// **BUG-FP-9**: 零元素的乘法逆元（现行语义：panic 即时暴露调用方错误）
+    ///
+    /// 死文件时代断言"不崩溃、返回任意值"；🟡-18.68 后 `Fp::inv()` 对零元素
+    /// 有意 panic（防"零逆元"静默传播到 Fp6/Fp12 产生无意义结果仍"成功"）。
+    /// 本测试随语义演进改为断言 panic 发生（should_panic 对齐现行契约）。
     #[test]
+    #[should_panic(expected = "零元素不可逆")]
     fn fp_zero_inverse_should_not_crash() {
         let p = U256::new(
             0xFFFFFFFEFFFFFFFF,
@@ -183,16 +188,7 @@ mod fp_multiplication_group_tests {
             0xFFFFFFFFFFFFFFFF,
         );
         let zero = Fp::zero(p);
-
-        // 0的逆元是未定义的，但实现应该不会崩溃
-        let zero_inv = zero.inv();
-
-        // 某些实现返回0，某些返回错误，关键是不能崩溃
-        // safegcd会fallback到Fermat，返回某个值
-        assert!(
-            zero_inv.is_zero() || !zero_inv.is_zero(),
-            "零的逆元计算应该不崩溃（行为未定义但必须安全）"
-        );
+        zero.inv();
     }
 }
 
@@ -489,6 +485,9 @@ mod fp_montgomery_tests {
     use super::*;
 
     /// **BUG-FP-21**: SM2素数乘法应该使用Solinas约简
+    ///
+    /// 死文件时代手写 limb 常量构造 a，实际值为 2^256-2（≥ p 的未约简输入，
+    /// 该文件从未编译运行故未显形）；改为 sub_mod 构造真 p-1。
     #[test]
     fn fp_sm2_multiplication_should_be_correct() {
         let sm2_p = U256::new(
@@ -498,15 +497,7 @@ mod fp_montgomery_tests {
             0xFFFFFFFEFFFFFFFF,
         );
 
-        let a = Fp::new(
-            U256::new(
-                0xFFFFFFFFFFFFFFFE,
-                0xFFFFFFFFFFFFFFFF,
-                0xFFFFFFFFFFFFFFFF,
-                0xFFFFFFFFFFFFFFFF,
-            ),
-            sm2_p,
-        );
+        let a = Fp::new(sm2_p.sub_mod(&U256::ONE, &sm2_p), sm2_p);
         let b = Fp::new(U256::new(2, 0, 0, 0), sm2_p);
 
         let result = a.mul(&b);

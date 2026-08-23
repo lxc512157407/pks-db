@@ -62,6 +62,10 @@ fn bug_sm4_decrypt_corrupted_ciphertext() {
 }
 
 /// BUG: SM4 密文长度正好 16 字节（只有 IV）
+///
+/// A-71 安全修复后语义：decrypt 要求密文 = 16 字节 IV 前缀 + ≥1 块实际密文；
+/// 恰好 16 字节意味着零密文块，decrypt_cbc 返回 None → Err。
+/// （死文件时代断言 is_ok 是固定 IV 旧格式——相同明文产生相同密文，已废弃。）
 #[test]
 fn bug_sm4_decrypt_only_iv() {
     let key = vec![1u8; 16];
@@ -71,8 +75,8 @@ fn bug_sm4_decrypt_only_iv() {
     // 只有 IV，没有实际密文
     let ciphertext = vec![0u8; 16];
     let result = encryptor.decrypt(&ciphertext);
-    // 应该成功解密空数据
-    assert!(result.is_ok());
+    // 现行契约：拒绝（零密文块无合法 padding）
+    assert!(result.is_err());
 }
 
 /// BUG: PassthroughCryptoLayer 往返一致性

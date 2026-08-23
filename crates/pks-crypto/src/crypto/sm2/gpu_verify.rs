@@ -33,8 +33,8 @@ use crate::crypto::sm3::Sm3Hash;
 #[inline]
 pub fn should_use_gpu(n: usize) -> bool {
     use std::sync::atomic::Ordering;
-    crate::storage::gpu::thresholds::is_gpu_available()
-        && n >= crate::storage::gpu::thresholds::GPU_SM2_VERIFY_THRESHOLD.load(Ordering::Relaxed)
+    pks_gpu::gpu::thresholds::is_gpu_available()
+        && n >= pks_gpu::gpu::thresholds::GPU_SM2_VERIFY_THRESHOLD.load(Ordering::Relaxed)
 }
 
 /// 批量并行验签（同公钥场景）
@@ -146,7 +146,7 @@ fn batch_verify_gpu_impl(
     messages: &[&[u8]],
     sigs: &[Sm2Signature],
 ) -> Vec<bool> {
-    use crate::storage::gpu::batch_sm2_scalar_mul;
+    use crate::crypto::batch_sm2_scalar_mul;
 
     let n = sigs.len();
     if n == 0 {

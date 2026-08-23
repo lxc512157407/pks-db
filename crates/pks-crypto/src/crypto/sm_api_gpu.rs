@@ -1,9 +1,9 @@
 //! GPU SM 面 API（Plan34 S2-1：crypto-gm 门控的 SM2/SM9/SM3 批量计算）。
 //!
-//! 留根包原因：CPU fallback 依赖根包 crypto 域（U256/Sm2Curve/Fp/Sm3Hash），
-//! pks-gpu crate 不可反向依赖 crypto（#2 破环方向）。GPU 侧实现（Vulkan 管线）
+//! Plan34 S2-2 随 crypto 域迁入 pks-crypto：CPU fallback 依赖域内原语
+//! （U256/Sm2Curve/Fp/Sm3Hash 就在本 crate）。GPU 侧实现（Vulkan 管线）
 //! 已随域迁入 pks_gpu（sm_gpu.rs/sm3_gpu.rs，不依赖 crypto）；
-//! 本文件经 `crate::storage::gpu::` 原 API 面零改动。
+//! 根包 `crate::storage::gpu::` 门面继续 re-export 本面，全库引用零改动。
 
 #[cfg(feature = "gpu")]
 use pks_gpu::gpu::with_gpu_lock;

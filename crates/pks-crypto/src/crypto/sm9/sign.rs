@@ -287,8 +287,8 @@ impl Sm9Signature {
         }
 
         use std::sync::atomic::Ordering;
-        let threshold = crate::storage::gpu::GPU_SM9_VERIFY_THRESHOLD.load(Ordering::Relaxed);
-        let gpu_ok = crate::storage::gpu::is_gpu_available();
+        let threshold = pks_gpu::gpu::GPU_SM9_VERIFY_THRESHOLD.load(Ordering::Relaxed);
+        let gpu_ok = pks_gpu::gpu::is_gpu_available();
 
         // 小批量：直接 CPU 逐个验证
         if !gpu_ok || signatures.len() < threshold {

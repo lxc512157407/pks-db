@@ -26,7 +26,7 @@ all-features = true
 # 四个独立子包暂 exclude——保持其独立构建/独立 lock 语义不变，
 # 待 pks-db 成员 crate 成型后再评估挂靠（挂靠会引入 feature 统一，需单独验证批）。
 [workspace]
-members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu"]
+members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto"]
 exclude = [
     "fuzz",
     "plugins/obs-prometheus",
@@ -120,17 +120,17 @@ path = "src/cli/main.rs"
 [features]
 default = ["gpu", "distributed", "crypto-gm", "vector-search", "fulltext", "graph", "ai-native", "learned-index", "spatial", "approx-query", "mat-view"]
 http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]
-gpu = ["pks-gpu/gpu"]
-manual-bench = []
+gpu = ["pks-gpu/gpu", "pks-crypto/gpu"]
+manual-bench = ["pks-crypto/manual-bench"]
 # TPC-H bench 的 DuckDB 外部对照模式（TPCH_DUCKDB=1）——bundled C++ 编译较重，
 # 独立 feature 按需启用：cargo bench --features "manual-bench sql-full duckdb-bench"
 duckdb-bench = ["dep:duckdb"]
 # KAT/test-vector 测试门控（09-crypto 🟠-2：sign_deterministic 仅在此 feature 下可用）
-test-vectors = []
+test-vectors = ["pks-crypto/test-vectors"]
 # 国密算法层（SM2/SM3/SM4/SM9 + big_int/field/ec/kdf/safegcd 等基础设施）。
 # 关掉 = 纯明文存储 + API Key 认证（无国密），二进制更小。
 # rng（通用 CSPRNG）始终常驻，不随此 feature 关闭。
-crypto-gm = []
+crypto-gm = ["pks-crypto/crypto-gm"]
 # OPT-3: ARM NEON 向量距离加速（嵌入式 ARM 平台）
 neon = []
 remote-embed = ["dep:reqwest"]
@@ -161,17 +161,17 @@ mcp-sdk = ["dep:rmcp", "dep:tower-service"]
 # sha2 已是非可选依赖，无需 dep: 门控。
 auth-oauth = ["dep:jsonwebtoken", "dep:rsa"]
 # SM2 PEM/PKCS#8 纯 Rust 序列化（Plan 15 S15.2）— 待完成：der/pem 依赖待添加
-sm2-pki = ["dep:der", "dep:pem"]
+sm2-pki = ["pks-crypto/sm2-pki"]
 # Plan 21 SM4 优化：查表 S-box feature（高性能，存在缓存时序侧信道风险）
 # 仅适用于性能优先场景，安全关键场景仍使用默认的 bitsliced 常量时间实现
-sm4-table-sbox = []
+sm4-table-sbox = ["pks-crypto/sm4-table-sbox"]
 # Plan 21 SM4 优化：AVX2 gather 8 块并行（需同时启用 sm4-table-sbox 提供 T-table 常量）
 # 仅 x86_64 + AVX2，运行时通过 is_x86_feature_detected!("avx2") 自动分发
 # 实测 ~487 MB/s（vs 标量 T-table ~183 MB/s），2.9x 加速
-sm4-avx2 = ["sm4-table-sbox"]
+sm4-avx2 = ["pks-crypto/sm4-avx2"]
 # Plan 21 SM4 优化：恒时安全 AVX2 packed bitsliced（Itoh-Tsujii 字节并行）
 # 纯 SIMD 位运算，无查表，抗 cache-timing 攻击。仅 x86_64 + AVX2。
-sm4-avx2-ct = []
+sm4-avx2-ct = ["pks-crypto/sm4-avx2-ct"]
 # Plan 21 SM4 优化：AES-NI 硬件加速（需要 x86_64 + AES-NI 支持）
 # 利用 Intel 仿射等价专利，通过 AESENCLAST 指令加速 SM4 S-box，约 170x 提升
 sm4-aesni = []
@@ -230,6 +230,8 @@ pks-obs = { path = "crates/pks-obs" }
 #（crypto 侧 9 处阈值/检测引用不 cfg 门控，gpu feature 关闭时 is_gpu_available()
 # 返回 false）；ash 仅经 gpu = ["pks-gpu/gpu"] 在 feature 开启时进入。
 pks-gpu = { path = "crates/pks-gpu" }
+# Plan34 S2-2：国密域。非 optional——rng（session/选举消费）无 crypto-gm 门控常编
+pks-crypto = { path = "crates/pks-crypto" }
 # 日期时间处理（sql_compat CURRENT_DATE 等函数）
 chrono = "0.4"
 # SIMD 加速 JSON 解析（P2：替换 DSQP/MCP 热点解析入口）
@@ -366,8 +368,8 @@ prost = { version = "0.13", optional = true }
 # 帧格式：[压缩标志(1B)] [长度(4B BE)] [protobuf 消息体]
 
 # SM2 PEM/PKCS#8 纯 Rust 序列化（Plan 15 S15.2，可选）
-der = { version = "0.7", optional = true }
-pem = { version = "3", optional = true }
+
+
 
 # SQL 兼容插件（Plan 18 Phase 9，可选）
 sqlparser = { version = "0.62", optional = true }

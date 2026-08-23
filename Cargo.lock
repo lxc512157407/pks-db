@@ -4755,6 +4755,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "pks-crypto"
+version = "0.9.2"
+dependencies = [
+ "crypto-bigint",
+ "der",
+ "hex",
+ "pem",
+ "pks-common",
+ "pks-gpu",
+ "proptest",
+ "rayon",
+ "rstest",
+ "subtle",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
 name = "pks-db"
 version = "0.9.2"
 dependencies = [
@@ -4777,7 +4795,6 @@ dependencies = [
  "dashmap 7.0.0-rc2",
  "datafusion",
  "datafusion-table-providers",
- "der",
  "duckdb",
  "expect-test",
  "futures",
@@ -4799,9 +4816,9 @@ dependencies = [
  "once_cell",
  "parking_lot",
  "parquet",
- "pem",
  "pgwire",
  "pks-common",
+ "pks-crypto",
  "pks-gpu",
  "pks-hooks",
  "pks-obs",

@@ -60,7 +60,7 @@ fn encode_ec_private_key(kp: &Sm2KeyPair) -> PksResult<Vec<u8>> {
     let priv_bytes = kp.export_private_key(); // 32 bytes
 
     let version = der_tag_length(0x02, &[0x01]); // INTEGER 1
-    let priv_octet = der_tag_length(0x04, &priv_bytes); // OCTET STRING
+    let priv_octet = der_tag_length(0x04, &priv_bytes[..]); // OCTET STRING
     let params = der_context_constructed(0, SM2_OID_DER); // [0] EXPLICIT OID
 
     let pub_bytes = kp.export_public_key(); // 65 bytes: 04||x||y

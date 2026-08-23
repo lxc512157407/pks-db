@@ -225,8 +225,8 @@ impl Sm3Hash {
             let elapsed = start.elapsed().as_secs_f64();
             if elapsed > 0.0 {
                 let throughput = messages.len() as f64 / elapsed;
-                crate::storage::gpu::gpu_threshold_rl::report_throughput(
-                    crate::storage::gpu::gpu_threshold_rl::CryptoOp::Sm3Hash,
+                pks_gpu::gpu::gpu_threshold_rl::report_throughput(
+                    pks_gpu::gpu::gpu_threshold_rl::CryptoOp::Sm3Hash,
                     throughput,
                 );
             }
@@ -235,8 +235,8 @@ impl Sm3Hash {
         #[cfg(feature = "gpu")]
         {
             use std::sync::atomic::Ordering;
-            let threshold = crate::storage::gpu::GPU_SM3_HASH_THRESHOLD.load(Ordering::Relaxed);
-            let gpu_ok = crate::storage::gpu::is_gpu_available();
+            let threshold = pks_gpu::gpu::GPU_SM3_HASH_THRESHOLD.load(Ordering::Relaxed);
+            let gpu_ok = pks_gpu::gpu::is_gpu_available();
             let result = if gpu_ok && messages.len() >= threshold {
                 tracing::debug!(
                     batch_size = messages.len(),
@@ -305,7 +305,7 @@ impl Sm3Hash {
         }
 
         // 调用 GPU 批量哈希
-        let gpu_results = crate::storage::gpu::batch_sm3_hash(&padded_blocks);
+        let gpu_results = crate::crypto::batch_sm3_hash(&padded_blocks);
 
         // 提取每个消息的最终哈希结果
         let mut results = Vec::with_capacity(messages.len());
