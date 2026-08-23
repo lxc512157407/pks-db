@@ -183,11 +183,25 @@
 - 3.2 告警通知（慢查询/磁盘/错误率 → webhook，走 PksHook 插件范式）✅ 2026-08-23
   （首期落地：访问失败告警——auth_failed/rate_limited/denied 窗口计数 → webhook，
   见下交付记录；慢查询/磁盘维度接 MonitoringSystem 数据源，后续增量）
-- 3.3 react-query persister 全局化 + 离线降级体验 ⏸ 再评估：dashboard 目前
-  **零个 react-query hook 消费方**（只有 App.tsx 的 Provider 挂了空 QueryClient），
-  且 `@tanstack/query-persist-client-core` 未安装——persister 无落点。等首个
-  真正的 useQuery 消费页出现（届时表列表/schema 走 useQuery + localStorage
-  persister）再做，避免为架构而架构。
+- 3.3 react-query persister 全局化 + 离线降级体验 ✅ 2026-08-23（用户拍板升级
+  完整版：基建 + 全站迁移两笔提交 c4259238/4332b230，见下交付记录）
+
+**轮 3.3 交付记录（2026-08-23，完整版）**：
+- **基建**（c4259238）：queryCache.ts——IndexedDB persister（localforage
+  react_query_cache store）挂 queryClient defaultOptions.queries.persister，
+  所有 useQuery 自动持久化；buster v1（结构变更改字符串整体作废旧缓存）+
+  24h maxAge + refetchOnRestore（回放后立即拉新，缓存只用于"先展示"）；
+  staleTime 30s / gcTime 10min / retry 1。App.tsx 换单例 queryClient。
+- **全站迁移**（4332b230）：22 页 35 查询点 on-mount load → useQuery。
+  语义保持：编辑器型页面（Config/GPU/StorageTier/Cluster 配置 Tab/
+  PerformanceTuning）不自动刷新防覆盖表单；轮询保留（Overview 5s/
+  StorageTier 30s/Cluster 拓扑 5s/迁移任务 10s）；VectorIndex 维护统计
+  按钮触发（enabled:false）。跨页共享键（foreign-stats/config/table-schemas）
+  切页零重拉；登录/登出全局 invalidate。Tables 离线兜底契约保留
+  （queryFn 内 localdb TTL 回退 + offlineAt 标注）。剩余 19 页为命令型
+  操作页（无 on-mount 服务端读）无迁移面。
+- 验证口径：tsc -b --force 零错误 + vite build 通过；浏览器离线回放/
+  跨页去重实测合并进"一起验"批次（编译窗口后二进制重建）。
 
 **轮 3.1 交付记录（2026-08-23）**：
 - **评估结论**：RLS 在 PKS-DB 是两层——①全局档位 `security.rls_mode`
