@@ -64,14 +64,83 @@ impl super::McpServer {
             });
         }
 
+        // 可选 relations 数组（plan31 2.3 补）：声明外键关联 → RelationGraph 出边，
+        // ER 图页/跨表 join 路径的数据源。缺失 = 无关联（向后兼容）。
+        // access 三档 auto/explicit/private（默认 auto）；key 必须是本表已声明
+        // 字段（防手滑），target_table 允许前向引用（先建从表后建主表）。
+        let mut relations = std::collections::HashMap::new();
+        if let Some(rel_arr) = args.get("relations").and_then(|v| v.as_array()) {
+            let field_names: std::collections::HashSet<&str> =
+                fields.iter().map(|f| f.name.as_str()).collect();
+            for r in rel_arr {
+                let target_table = r
+                    .get("target_table")
+                    .and_then(|v| v.as_str())
+                    .ok_or("relation missing target_table")?;
+                let key = r
+                    .get("key")
+                    .and_then(|v| v.as_str())
+                    .ok_or("relation missing key (source field)")?;
+                let target_key = r
+                    .get("target_key")
+                    .and_then(|v| v.as_str())
+                    .ok_or("relation missing target_key")?;
+                if !field_names.contains(key) {
+                    return Err(format!(
+                        "relation key '{}' is not a declared field of table '{}'",
+                        key, table_name
+                    ));
+                }
+                let access = match r.get("access").and_then(|v| v.as_str()) {
+                    None => crate::entity::relation::AccessLevel::Auto,
+                    Some(s) if s.eq_ignore_ascii_case("auto") => {
+                        crate::entity::relation::AccessLevel::Auto
+                    }
+                    Some(s) if s.eq_ignore_ascii_case("explicit") => {
+                        crate::entity::relation::AccessLevel::Explicit
+                    }
+                    Some(s) if s.eq_ignore_ascii_case("private") => {
+                        crate::entity::relation::AccessLevel::Private
+                    }
+                    Some(s) => {
+                        return Err(format!(
+                            "unknown relation access '{}'. Expected one of: auto|explicit|private",
+                            s
+                        ))
+                    }
+                };
+                let name = r
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| format!("rel_{}_{}", key, target_table));
+                relations.insert(
+                    name,
+                    crate::entity::relation::RelationDef {
+                        target_table: target_table.to_string(),
+                        key: key.to_string(),
+                        target_key: target_key.to_string(),
+                        access,
+                    },
+                );
+            }
+        }
+
         let entity = EntityDef {
             table_name: table_name.to_string(),
             fields,
+            relations,
             ..Default::default()
         };
 
         self.db.create_table(entity).map_err(|e| e.to_string())?;
-        Ok(json!({ "status": "ok", "table": table_name, "fields": fields_arr.len() }).to_string())
+        Ok(json!({
+            "status": "ok",
+            "table": table_name,
+            "fields": fields_arr.len(),
+            "relations": args.get("relations").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0),
+        })
+        .to_string())
     }
 
     /// list_tables：列出所有表
