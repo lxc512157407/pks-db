@@ -1,0 +1,160 @@
+# Plan 34：workspace 多 crate 拆分 + 测试归位改名（终态蓝图，六段连续战役）
+
+> 状态：**S0 已执行**（2026-08-23）——测绘报告、悬案裁定、BEFORE 基线俱备；S1-S6 战役待启动。
+> 数据源：[`docs/reports/dep_map_report.md`](../reports/dep_map_report.md)（`scripts/dep_map.sh` 复跑）。
+> 前置阅读：[`benches/reports/build_profile_report.md`](../../benches/reports/build_profile_report.md)（dev-deps 必编税的原始论证）。
+
+## 0. 定位与哲学
+
+- 根治**问题 A**（改一行 → 全量重编 + 链接 5-8 分钟）：拆 workspace 后按 crate 增量/并行编译、测试二进制小型化、dev-deps 随域下放。
+- **问题 B**（低配机冷编译）不解决——拆分对冷编译无收益（crate 边界还有轻微元数据开销）；仅 README 补预期 + 依托既有 CI rust-cache@v2。
+- **一次买单**：终态蓝图本文档一次定死、执行零返工、同一批文件绝无二次翻搅；≠ 不可中断的瀑布。中断仅由同事冲突协议触发，恢复后零返工。工期现实区间 **2-6 周**（Cargo 串行铁律 + 热区错峰决定上限；预估 ~55-65 commit）。
+- 编号 plan34（plan33 已被 plan32 尾注预留聚类方向）。
+- 铁律全程：Cargo 串行（同时刻 1 个 cargo）、内存双向门（≥10GB 且 ≥需求+余量）、禁全量 `cargo test --lib`、禁 git reset/checkout/restore、动文件前双查（git status + tasklist 查空两次）。
+
+## 1. 现状基线（S0 实测）
+
+- 单 package `pks-db` 0.9.2（edition 2024 / rust 1.95），无 [workspace]；src/ 1617 文件 48 万行。
+- storage/ 生产 11.3 万行 + 测试 17.1 万行；**storage 顶层趴着 394 个已挂载测试文件 + 74 个死文件**（见 §4）。
+- 15 bins / 17 benches / 23 examples / 107 [[test]] 显式注册根 Cargo.toml；fuzz、plugins×2、scripts/gen_data 为 4 个 path 依赖包。
+- 生产 pub(crate) **1032 处**（拆 crate 后需升 pub 的机械改动面，dep_map ⑤）。
+- **生产环 17 对（机器复算）= 13 对真环 + 4 对伪影**，逐一甄别见 §2。
+- storage 子目录与 Cargo feature 1:1（`storage/mod.rs:33-143`）——拆分 = 把 feature 门控翻译成 optional dependency。
+
+## 2. 环治理（17 复算对 → 13 真环 + 4 伪影）
+
+机器复算（dep_map ②）发现 17 对双向生产边，甄别结论：
+
+| # | 环 | 真伪 | 甄别证据 |
+|:--|:--|:--|:--|
+| 1 | error ↔ storage | **真** | `src/error.rs:151,288` `BitcaskEngine(#[from] crate::storage::bitcask::EngineError)` |
+| 2 | entity ↔ storage | **真** | `entity/schema.rs:7` `use crate::storage::binary_codec::pks_codec` |
+| 3 | crypto ↔ storage | **真** | `crypto/sm3/hash.rs:228-239`、`sm2/gpu_verify.rs:36`、`sm9/sign.rs:290`（GPU 阈值探测收在 storage::gpu） |
+| 4 | protocol ↔ storage | **真** | `protocol/audit_log.rs:40` CompactValue/Row、`request.rs:79` SagaStep |
+| 5 | storage ↔ distributed | **真**(gate) | `storage/tiered_store/backends/rpc.rs:24-25` NodeRpcClient/NodeId（cfg(distributed)） |
+| 6 | engine ↔ executor | **真** | `executor/paper_ops/drop_table.rs:168` 唯一反边 |
+| 7 | engine ↔ auth | **真** | `auth/user_registry.rs:450,704,712` ensure_user_tables(&PksDb) |
+| 8 | engine ↔ datafusion | **真** | `engine/mod.rs:73,222,251` TxnSessionRegistry |
+| 9 | datafusion ↔ sql_compat | **真** | `sql_compat/handler.rs:111,209` PksSqlRouter::new |
+| 10 | hooks ↔ distributed | **真**(gate) | `hooks/mod.rs:64` AckLevel 反向 |
+| 11 | storage ↔ plugin | **真** | `storage/table/handle.rs:7` IndexPlugin、`auto_embed/plugin_adapter.rs:6` |
+| 12 | storage ↔ config | **真** | `config/subconfigs.rs:7` DistanceMetric、`camal_tuner/params.rs:27` BitcaskParams 别名 |
+| 13 | storage ↔ cache | **真**(弱) | `cache/ttl_bridge.rs:5`（自声明测试 shim 却参与生产编译） |
+| 14 | datafusion ↔ storage | **伪** | storage→datafusion 仅 `pattern_cache_unit_test.rs`（死文件，未挂载） |
+| 15 | engine ↔ storage | **伪** | storage→engine 全部在 cfg(test) 挂载的 round* 文件（挂载核实见 §4） |
+| 16 | auth ↔ hooks / auth ↔ mcp | **伪** | auth→hooks/mcp 各 1-2 处均为 `//!`/`///` 文档注释（`auth/leader_dml_hooks.rs:6,44`、`auth/mod.rs:28`） |
+
+## 3. 悬案裁定（S0 数据定稿，不再"待定"）
+
+| 悬案 | 裁定 | 依据 |
+|:--|:--|:--|
+| columnar_store（3.9K） | **留 pks-storage** | 被引用主体是 storage 内部 51 处（pax_backend/planner/executor 列算子共享的列格式）；executor 仅 8 处、datafusion 3 处——搬走反而制造新环 |
+| planner（1.2K） | **留 pks-storage** | 自身出边 protocol(9)/entity(7)/cache(6)——是存储层计划下推，非 executor 域；executor 引用仅 3 处单向 |
+| storage 顶层 62 散装生产文件 | **分流四类**（见 §4 死文件/伪装者/测试归位） | dep_map 6.3 逐文件行数+引用表 |
+| duckdb 依赖 | **无需隔离动作** | src 内唯一命中是 `mcp/admin/export.rs:349` 文档注释；duckdb 只在 benches（[[bench]] 门控 manual-bench）使用 |
+| crypto_guard（643 行） | **随 pks-crypto crate** | 自身出边 crypto(29)/error(2)——本质是国密存储加密器，与 crypto 同生命周期；外部引用 executor 8/crypto 4/mcp 3/storage 2 全为类型引用，随 crypto 重导出即可 |
+| agent_memory 同名双处 | **两处保留、各归其位** | `storage/agent_memory.rs`（AI 记忆存储引擎：TTL/BM25/Vector，依赖 storage::ttl）vs `executor/agent_memory.rs`（DSQP 操作算子：Observe/Subscribe/Remember/Recall，`use crate::storage::agent_memory` 单向依赖前者）——**不是重复实现，是存储层 vs 算子层的合法分层**；前者随域测试文件 `storage_agent_memory_tests` 归 pks-storage::ai，后者归 pks-executor |
+
+## 4. 死文件与伪装者（S0 全量盘点，战役 S3 一并处置）
+
+**74 个死文件**（storage 顶层 grep `mod <stem>;` 全仓零挂载，含 mod.rs 声明、#[path]、include! 三种形态核实）：
+- 测试类 ~55 个：`round16~46_*`（约 30 个）、`cov_r7~r10_*`（4）、`crypto_field_bug_hunt`、`crdt_tests`、`common_tests`、`auto_embed_tests`、`camal_tuner_boundary_tests`、`storage_bitcask_*_tests`(6) 等——**历史轮次测试从未挂载编译**，与 origin-map（tests/bughunt/ 迁回任务）核对：不属 B2-1 迁回清单（B2-1 只迁 tests/bughunt/ 下已注册目标），S3 处置=逐个确认后归档或挂载，不与 B2-1 冲突。
+- 调试工具类 ~9 个：`debug_actuate_errors`/`debug_filter`/`debug_graph_weight`/`debug_nan_fix`/`bitcask_debug_test`/`h1_debug_test` 等——实为 Cargo.toml 显式 [[bin]] 注册（dep_map ⑦），**不是死代码**，归 facade bins。
+- 生产名死文件 3 个待人工复核：`compact.rs`（vector/hnsw 有同名 mod，但顶层 compact.rs 本身零引用）、`persistence.rs`（tiered_store 内有同名，顶层零引用）、`gpu_diag.rs`（仅注释提及）——S3 人工读后定删/定挂。
+- 其余散件（`observer.rs`/`observe.rs`/`pipeline*.rs`/`ttl.rs`/`zone_map.rs` 等带跨域引用表者）按 dep_map 6.3 表随域归位。
+
+**11 个伪装者**：`pattern_cache_unit_test.rs`(cache+storage 双份) 等 7 个 [[bin]] 注册调试工具（归 facade）+ 4 个真死代码（随死文件批处置）。
+
+## 5. 测试归位与命名规范（定稿）
+
+1. 后缀统一复数 `*_tests.rs`（保留 540 条 `mod xxx_tests;` 分文件惯例；不内联 mod tests）。
+2. 删 round*/bughunt* 历史编号，按被测行为命名（如 `round33_saga_operations_boundary_tests.rs` → `saga_operations_tests.rs`）。
+3. 位置：域内测试随 crate；跨域集成留 facade tests/；引用 executor/engine 的 13 个 storage 已挂载测试随消费 crate。
+4. CI 按名引用的 9+1 个（db_stress/sqllogictest_runner/cold_tier_minio_test 等，ci.yml:348-516 + justfile:43）**保持原名**；tests/ 顶层 39 个无后缀者补 `_tests.rs` 并联动 107 条 [[test]] 改名（S6 合批，ci.yml 专门窗口）。
+5. rename map 初稿已入 dep_map ⑧（216 个文件）；S3/S6 按引用复核后定稿归档 `docs/reports/rename_map_final.md`。
+6. B2-1 余批（value_compress/bitcask 家族/cli×2/vector）与拆分合批执行；plan25 所有者确认后 origin-map 标注失效。
+7. audit_archive 95 个冷归档不动；`check-test-ratio.sh` 每批验证继续过。
+
+## 5b. 死文件处置原则（新增，S0 发现）
+
+- 74 个死文件**不随拆分静默搬运**：S3 每域拆出时同步处置（挂载归位 / 归档 tests/audit_archive/ / 删除），处置决定记录在 rename map 终稿附表。
+- 原则：测试类死文件优先**挂载恢复**（它们是写完从未编译的回归资产，符合 plan25 B2-1 精神）；调试 bin 保留 [[bin]] 注册随 facade；真死代码删除需 grep 引用+git log 溯源双确认。
+
+## 6. 目标架构（一次定死，~26 crate + facade）
+
+```
+facade:  pks-db（保号：15+7 bins / 17 benches / 23 examples / 跨域集成 tests / ffi.rs / cli 全留根；
+         全量 pub use 重导出 + `pub use pks_x as x` 模块别名 → 下游 cargo add pks-db 零感知）
+L5 出口: pks-mcp(rmcp 隔离 26.2K) / pks-pgwire(pgwire 隔离) / pks-datafusion(13.5K) / pks-sql-compat(3.6K)
+L4 组装: pks-engine(PksDb 装配 + 全部具体 hooks 插件 + ensure_user_tables 胶水)
+L3 执行: pks-distributed(22.7K) / pks-executor(24K+cache 4.7K+execution 0.3K≈29K) / pks-auth(5.6K)
+L2 存储/协议: pks-storage(PAX 核心 ~26K + columnar_store + planner) / pks-protocol(25.9K)
+  optional feature crate（feature 1:1 = optional dep）：
+    pks-vector(25.5K|vector-search) / pks-graph(8.2K|graph) / pks-spatial(rtree|spatial)
+    / pks-learned-index(2.1K|learned-index) / pks-approx(1.2K|approx-query) / pks-matview(mat-view)
+    / pks-ai(auto_embed + agent_memory 存储层 + text_dedup 相关|ai-native)
+L1 独立引擎: pks-crypto(28K + crypto_guard 随迁) / pks-gpu(5.2K, naga build.rs 随迁)
+             / pks-bitcask(16.9K, L0 行缓冲) / pks-fulltext(3K)
+L0 契约:  pks-common(error 核心+zh_CN+entity+codec+下沉线上类型+lock_util+i18n ~12K)
+         pks-obs(metrics/monitoring/net_guard*/k8s) / pks-hooks(trait+registry, 仅依赖 common)
+         / pks-plugin-core(IndexPlugin+插件 ABI；解 sec-xinchuang 环，兑现 Cargo.toml:386)
+```
+
+- 统一规则：**每个能力 feature = 一个 optional crate**（feature 与 storage 子域 1:1）；微 crate（approx/matview）保留只因规则统一性。
+- 治理：workspace.package(version 0.9.2/rust 1.95/edition 2024)/lints(cognitive_complexity=deny)/dependencies 版本收拢；成员一律 `publish = false` 仅发布 facade；[profile.*] 上移 workspace 根（release 的 strip=true 不动）；facade 对外 feature 名与 default 集不变（兼容 CI/docs.rs/下游）。
+- 重依赖隔离记分卡：datafusion/duckdb(benches)/rmcp/pgwire/naga/object_store 各只出现一个 crate。
+- **inherent 成本（明写接受）**：①crate 边界 pub(crate)→pub 可见性放松（1032 处，受控于 publish=false）；②低配机冷编译无改善；③CI rust-cache 一次性全失效重暖；④216 文件改名后 blame 噪声（rename map 缓解）；⑤语义回归验证深度依仗 CI 全量（本机禁全量 lib test）。
+
+## 7. 执行战役（六段连续，环随批破）
+
+| 段 | 内容 | 同批破环 |
+|:--|:--|:--|
+| **S1 骨架+契约** | [workspace] 骨架（fuzz/plugins/gen_data 挂靠）→ pks-common（error From 重分布 + entity/codec/线上类型下沉）→ pks-obs → pks-hooks → pks-plugin-core | #1 error↔storage、#2 entity↔storage、#12 storage↔config、#10 hooks↔distributed、#11 storage↔plugin |
+| **S2 独立引擎** | pks-gpu（naga build.rs 随迁）→ pks-crypto（crypto_guard 随迁）→ pks-bitcask（B2-1 bitcask 家族合批）→ pks-fulltext | #3 crypto↔storage |
+| **S3 storage/协议域** | pks-storage 核心（columnar_store/planner 留此）→ pks-protocol → 7 feature crate；407 顶层测试+74 死文件+94 round* 同批分流处置 | #4 protocol↔storage、#5 storage↔distributed、#13 storage↔cache |
+| **S4 执行层** | pks-auth → pks-executor(cache/execution 折叠) → pks-distributed | #7 engine↔auth、#6 engine↔executor |
+| **S5 组装+出口** | pks-engine(含具体插件) → pks-sql-compat → pks-datafusion → pks-mcp → pks-pgwire → facade 定型 | #8 engine↔datafusion、#9 datafusion↔sql_compat |
+| **S6 收尾验收** | dev-deps 随域瘦身 + [[test]] 收缩与 tests/ 改名合批；三档 feature 全检；api-stability 零断裂；三指标 AFTER 对比归档；文档清扫（architecture.md 分层图/AGENTS.md 路径/README 冷编译预期 + grep 陈旧路径门）；rename map 终稿归档 | — |
+
+## 8. 每批验证门（DoD）
+
+① `cargo check --lib`（巨石期）/`cargo check --workspace`（拆分期）绿；② 被触碰域单元测试 `--test-threads=2` 过；③ 三档 feature 抽查（default / no-default / 单 feature，S1 起）；④ check-test-ratio.sh 过；⑤ 生产环计数复跑 dep_map（S3/S5 里程碑必须 = 13→逐步递减→0）；⑥ S6 终检：api-stability 零断裂 + 三指标 AFTER 达标。
+
+## 9. 关键技巧与风险对策
+
+- **别名迁移**：整目录搬 `crates/pks-x/src/` + 旧位 lib.rs `pub use pks_x as x;` → 全库 `crate::x::` 零改动；crate 内自引用文本重写（storage 实测 598 处/563 文件）+ rustfmt；改名+移动同批保 git rename 检测。
+- **pub(crate)→pub**：按 dep_map ⑤ 清单机械改，成员 publish=false 受控。
+- **同事 WIP**：plan34 内建所有权分区（crate→执行窗口）；热区（mcp/auth/distributed/Cargo.toml/ci.yml）动前所有者点头 + tasklist 查空两次错峰；**B2-1 合批确认单是战役启动前置条件**。
+- **feature unification**：--workspace 测试统一拉高 feature（测试态编译量上升），用 per-crate 测试纪律 + 三档抽查控制；edition 2024 → resolver 已是 v3。
+- **宏**：`#[macro_export]`（secondary_index 1 处）随 crate 迁移同步调用点；docs.rs metadata 留 facade。
+
+## 10. 三指标 BEFORE 基线（S0 实测，2026-08-23）
+
+> AFTER 测量（S6）须同口径同机器。环境：CARGO_BUILD_JOBS=4，共享 target（D:/pks-cache），空闲内存 ~30GB。
+
+| 指标 | BEFORE 实测 | 备注 |
+|:--|:--|:--|
+| 冷 `cargo check --lib` | **不实测**，锚点引用 [`build_profile_report.md`](../../benches/reports/build_profile_report.md):53 = **5m28s**（2026-08-20 清缓存实测） | 本次不清缓存——共享 target 是同事的增量状态，清空属破坏性动作 |
+| 暖态 `cargo check --lib` | **3m51s** | 兼 0a（debug=line-tables-only）验证门：绿 Finished |
+| touch 单 storage 文件 → 增量 `cargo check --lib` | **4.5s** | check 是 metadata 级增量，很快——**check 不是问题 A 的痛点所在** |
+| touch 单 storage 文件 → `cargo build --lib` | **2m12s** | **问题 A 实证**：改一行 = 全 crate codegen 2 分钟起步（48 万行单 crate 不可增量切割） |
+| 单 [[test]] 目标构建（--no-run） | **受阻于同事 WIP**：`pax_table_write.rs:2036-2046` cfg(test) 路径 5 错误（文件 git status ` M`，同事编辑中，非本 plan 引入）。部分证据：单 test 目标触发 **501 构建单元**（criterion/loom/proptest 等 dev-deps 全家桶可见），53s 时仍在编 dev-deps 未触及 lib | S6 补测口径：`cargo test --test <t> --no-run` 计时 + 测试二进制 .exe 体积 |
+
+结论：问题 A 的定量画像 = **build/test 的 codegen+链接**（2m12s/次 + 单 test 501 单元），check 增量无恙——拆分收益验证应以 build/test 口径为准，这也修正了本 plan 早期"check 慢"的模糊表述。
+
+## 11. 永不二次拆分清单
+
+pks-vector / pks-crypto / pks-protocol / pks-executor / pks-storage 内部不再细拆（25K 级单 crate 是 datafusion/tokio 子 crate 正常体量）；新能力一律 feature→optional crate 规则处理。
+
+## 12. 战役启动前置条件
+
+1. plan25 所有者签字：B2-1 余批（value_compress/bitcask 家族/cli×2/vector）与 S2 bitcask 批合批执行。
+2. 各 crate 执行窗口的所有权分区表过一遍 git status 活跃域（当前热区：dashboard/mcp/auth/distributed）。
+3. Cargo.toml / ci.yml 的协调窗口（S0 的 0a 已确认窗口；S6 的 [[test]] 收缩需另约）。
+
+## 附：S0 交付物清单
+
+- `scripts/dep_map.sh`（测绘脚本，纯 grep，复跑无损）
+- `docs/reports/dep_map_report.md`（两级矩阵 + 17 环甄别数据 + 6 悬案裁定数据 + 74 死文件/伪装者核查 + rename map 初稿 216 条 + pub(crate) 1032 处分模块）
+- `docs/plans/plan34-workspace-crate-split.md`（本文档）
+- 根 Cargo.toml `[profile.dev] debug = "line-tables-only"`（0a，独立 commit 素材）
