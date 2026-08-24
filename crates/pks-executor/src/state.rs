@@ -48,7 +48,7 @@ pub struct DsqpExecutor {
     ///
     /// 由 PksDb 持有共享 `Arc<DashMap>`，所有衍生执行器（async/backup/restore）
     /// 通过 `with_entity_graph` 注入同一份引用，确保实例内一致、跨实例隔离。
-    pub(crate) entity_graph: Arc<DashMap<String, EntityDef>>,
+    pub entity_graph: Arc<DashMap<String, EntityDef>>,
     /// 关系图实例（实例级隔离，Plan 4 P4.R1：替代全局 RELATION_GRAPH）
     ///
     /// 与 entity_graph 同源，由 PksDb 持有共享 Arc，所有衍生 executor 通过
@@ -141,7 +141,7 @@ pub struct DsqpExecutor {
     ///
     /// 通过 execute() 入口/出口埋点记录，避免侵入各操作处理器。
     /// 多实例隔离：每个 DsqpExecutor 持有独立 MonitoringSystem，不共享全局状态。
-    pub(crate) metrics: crate::monitoring::MonitoringSystem,
+    pub metrics: crate::monitoring::MonitoringSystem,
     /// B81: 实例级查询计划缓存（替代全局 PLAN_CACHE_VALUE）
     pub(crate) plan_cache: Arc<crate::cache::PlanCache<Value>>,
     /// 下一代 Region 架构：后端无关的 RegionManager 视图（供 planner_core / gc_worker 使用）。
@@ -155,7 +155,7 @@ pub struct DsqpExecutor {
     /// B81: 实例级全局二级索引（替代全局 GSI）
     pub(crate) gsi: parking_lot::RwLock<crate::storage::secondary_index::GlobalSecondaryIndex>,
     /// B126: 实例级观察者系统（替代全局 observer statics）
-    pub(crate) observers: Arc<crate::storage::observer::ObserverSystem>,
+    pub observers: Arc<crate::storage::observer::ObserverSystem>,
     /// Phase 4: CDC 变更数据捕获管理器（None = 未启用 CDC）
     #[cfg(feature = "distributed")]
     pub(crate) cdc_manager: Option<Arc<crate::distributed::cdc::DistributedCdcManager>>,
@@ -191,9 +191,9 @@ pub struct DsqpExecutor {
     /// crypto-gm 关闭时 CryptoGuard 不编译，该字段退化为 `Option<()>` 占位
     /// （永远为 None，完整性哈希路径跳过）。
     #[cfg(feature = "crypto-gm")]
-    pub(crate) crypto_guard: std::sync::Mutex<Option<crate::storage::crypto_guard::CryptoGuard>>,
+    pub crypto_guard: std::sync::Mutex<Option<crate::storage::crypto_guard::CryptoGuard>>,
     #[cfg(not(feature = "crypto-gm"))]
-    pub(crate) crypto_guard: std::sync::Mutex<Option<()>>,
+    pub crypto_guard: std::sync::Mutex<Option<()>>,
     /// A58: 最近一次 SM3 完整性哈希（实例级隔离）
     pub(crate) last_integrity_hash: std::sync::RwLock<[u8; 32]>,
     /// 钩子注册中心（🔴-17.6/18.116：将 HookRegistry 接入 dispatch 路径，
@@ -201,7 +201,7 @@ pub struct DsqpExecutor {
     ///
     /// `None` = 未注册钩子（默认，零开销）；
     /// `Some` = execute_dispatch 在 authorize 后调 run_before_gate / run_on_access。
-    pub(crate) hook_registry: Option<Arc<crate::hooks::HookRegistry>>,
+    pub hook_registry: Option<Arc<crate::hooks::HookRegistry>>,
     /// 权限系统（Plan 23 S23.0）：可选授权器。
     ///
     /// `None` = 未启用（默认，非破坏，等价现有行为——所有请求放行，仅沙箱生效）。
@@ -211,10 +211,10 @@ pub struct DsqpExecutor {
     /// HTTP/gRPC 边界（S23.0 收尾）由 `PksDbBuilder` 从 `[auth]` 配置构造并注入。
     pub(crate) authorizer: Option<Arc<dyn crate::auth::Authorizer>>,
     /// S-3 修复：实例级TTL管理器（替代全局静态TTL）
-    pub(crate) ttl_manager: Arc<crate::storage::ttl::TtlManager>,
+    pub ttl_manager: Arc<crate::storage::ttl::TtlManager>,
     /// D1：实例级审计日志管理器（替代全局 GLOBAL_AUDIT_MANAGER，消除多实例审计串扰）。
     /// 内部已自带 RwLock，外层只 Arc 共享。PksDb 注入同一份，确保衍生执行器审计一致。
-    pub(crate) audit_manager: Arc<crate::protocol::audit_log::AuditLogManager>,
+    pub audit_manager: Arc<crate::protocol::audit_log::AuditLogManager>,
     /// L2 行级安全（RLS）配置：哪些表启用多租户行过滤。
     /// 默认空（不启用）。由 builder/config 注入；executor 的 extract_table_filters 自动应用。
     pub(crate) rls_config: crate::auth::RlsConfig,
@@ -225,7 +225,7 @@ pub struct DsqpExecutor {
     /// 自适应缓存查询追踪器：记录查询模式（表+操作+命中/未命中），生成缓存策略推荐。
     /// 在 dispatch_post 的 finalize_response 中被喂入数据（SELECT/DML 均记录）。
     /// recommend() 可通过 admin API 暴露为只读咨询。
-    pub(crate) query_tracker: parking_lot::Mutex<crate::storage::adaptive_cache::QueryTracker>,
+    pub query_tracker: parking_lot::Mutex<crate::storage::adaptive_cache::QueryTracker>,
     /// D3：实例级物化视图管理器（替代全局 GLOBAL_VIEW_MANAGER，消除多实例视图定义/数据串扰）。
     /// 内部已自带 Arc<RwLock>，外层只 Arc 共享。
     #[cfg(feature = "mat-view")]
@@ -1249,13 +1249,13 @@ impl DsqpExecutor {
     /// 获取向量存储实例映射的引用
     #[cfg(feature = "vector-search")]
     #[allow(dead_code)]
-    pub(crate) fn vector_stores(&self) -> &RwLock<HashMap<String, Arc<PLMutex<VectorStore>>>> {
+    pub fn vector_stores(&self) -> &RwLock<HashMap<String, Arc<PLMutex<VectorStore>>>> {
         &self.vector_stores
     }
 
     /// 获取文本索引实例映射的引用
     #[cfg(feature = "fulltext")]
-    pub(crate) fn text_indexes(&self) -> &RwLock<HashMap<String, TextPostingIndex>> {
+    pub fn text_indexes(&self) -> &RwLock<HashMap<String, TextPostingIndex>> {
         &self.text_indexes
     }
 
@@ -1312,13 +1312,13 @@ impl DsqpExecutor {
 
     /// 获取自动嵌入管理器的引用
     #[cfg(feature = "ai-native")]
-    pub(crate) fn embed_manager(&self) -> &RwLock<crate::storage::auto_embed::AutoEmbedManager> {
+    pub fn embed_manager(&self) -> &RwLock<crate::storage::auto_embed::AutoEmbedManager> {
         &self.embed_manager
     }
 
     /// 获取嵌入配置的引用
     #[cfg(feature = "ai-native")]
-    pub(crate) fn embed_config(&self) -> &RwLock<crate::storage::auto_embed::EmbedConfig> {
+    pub fn embed_config(&self) -> &RwLock<crate::storage::auto_embed::EmbedConfig> {
         &self.embed_config
     }
 
@@ -1331,7 +1331,7 @@ impl DsqpExecutor {
 
     /// 获取 TransQL 引擎的 RwLock 引用
     #[cfg(feature = "vector-search")]
-    pub(crate) fn transql_engine(&self) -> &RwLock<crate::storage::vector::transql::TransqlEngine> {
+    pub fn transql_engine(&self) -> &RwLock<crate::storage::vector::transql::TransqlEngine> {
         &self.learning_state.transql.engine
     }
 

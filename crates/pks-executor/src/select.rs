@@ -26,7 +26,7 @@ use std::collections::HashMap;
 
 impl DsqpExecutor {
     /// 清空查询计划缓存。schema/table 变更后调用，避免复用陈旧计划。
-    pub(crate) fn clear_plan_cache(&self) {
+    pub fn clear_plan_cache(&self) {
         // B81: 清理实例级 plan_cache
         self.plan_cache.clear();
     }

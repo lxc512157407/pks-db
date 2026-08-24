@@ -73,8 +73,8 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 pub mod auth;
-/// 查询缓存域（Plan34 S4-2：折叠进 executor；别名保持全库 `crate::cache::` 零改动）。
-pub use executor::cache;
+/// 查询缓存域（Plan34 S4-2 折叠 executor；S4-批C 后 executor 已 crate 化）。
+pub use pks_executor::cache;
 pub mod cli;
 pub mod config;
 pub mod crypto;

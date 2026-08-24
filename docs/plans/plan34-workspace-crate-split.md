@@ -374,3 +374,26 @@ S4-1 pks-auth 画像（2026-08-24 晨，纯文件工作；热区状态：user_re
 **验证门**：`-p pks-distributed --features distributed` 绿；`-p pks-distributed` default 面绿；root `--lib`/`--lib --tests`/`--no-default-features`/`--no-default-features --features distributed` 四档全绿；check-test-ratio.sh 过。
 
 **遗留（S4-批C/夜间窗口处理）**：integration_tests.rs（860L，15 测试）已随迁 crate 内（#[cfg(test)] 挂载原样）；跨 crate 集成测试面 root tests/ 8 文件引 `pks_db::distributed::` 经转发层零改动。
+
+## S4-批C 落账（2026-08-24）：pks-executor 立 crate（S4 全段收官）
+
+**迁移**：src/executor 127 文件（22.7K 行）整体 git mv → crates/pks-executor/src；secondary_index（root storage 侧 420L 实码，生产消费方仅 executor 的 state.rs/select_gsi.rs）随域同迁，root storage/mod.rs 转发。root 原位薄转发（src/executor/mod.rs 重写 + lib.rs cache 转发）。workspace 第 20 员。
+
+**零改动技巧（别名区）**：lib.rs 别名区含 storage（41 子域：pks_storage/pks_bitcask 直转 + pks_common 转发 binary_codec/io_util/pipeline/pks_backend + feature 门控面 diskann/hnsw_persist/graph_rag/rtree/tokenizer/vector 等 + secondary_index/gpu 自域）+ error/entity/lock_util→pks_common + protocol（含 audit_log 回转本 crate audit）+ auth/hooks/monitoring/net_guard/crypto→pks_obs + config（audit_config）+ plugin（pks_plugin_core index + pks_graph embedding_impl）+ distributed（含 CacheInvalidator）+ executor 自指（显式符号列 + DISTRIBUTED_HLC cfg 门转发）。
+
+**门控与结构实查修正（16+ 轮收敛）**：
+1. **gpu 门定性修正**：root 时代 storage/gpu 是无 cfg 门薄门面（`pub use pks_gpu::gpu::*`，pks-gpu 为 root 非 optional 依赖，ash 由 pks-gpu 内部 gpu feature 门控自降级，gpu 在 default）→ pks-executor 同构：pks-gpu 非 optional + 别名区无门 + `gpu = []` 空 feature（root "pks-executor/gpu" 转发保持）。
+2. **approx-query 档拉 pks-storage/approx-query**：ObserverSystem: TableChangeNotifier impl 在 pks-storage 且门在 approx-query feature。
+3. **差一档修正**：pks_matview::materialized_view::*（vector/learned_index 同类）。
+4. **pks-common protocol_types 补顶层 re-export**：AggregateField/AggregateFunction/AggregateSpec/OrderBy/Pagination/SortDirection/UpdateOperation。
+5. **幽灵 cfg 残留**：失败脚本拼接残留 `#[cfg(feature = "executor")]` 把别名块整段门掉——逐字节定位 `}#[cfg` 拼接处删除。
+6. **E0364/E0365 可见性**：aggregate/actuate/actuate_helpers 等 14 模块升 pub；DISTRIBUTED_HLC pub(crate)→pub。
+7. **root 装配面 pub(crate)→pub（publish=false 受控口径）**：DsqpExecutor 8 字段（metrics/observers/crypto_guard×2cfg/hook_registry/ttl_manager/audit_manager/query_tracker）+ 5 方法（vector_stores/embed_manager/embed_config/transql_engine/clear_plan_cache）+ 测试面 2 项（text_indexes/entity_graph 字段）——mcp/admin 与 engine/config 直字段访问面。
+8. **补依赖**：regex/tokio(rt,sync)/smallvec/crossbeam-channel + sha2/rayon/unicode-normalization；PKS_DB_VERSION 以 `env!("CARGO_PKG_VERSION")` 等价重建。
+
+**feature 面（与 root 同名 1:1）**：vector-search/graph/spatial/fulltext/approx-query/mat-view/learned-index/gpu(空)/ai-native/distributed/crypto-gm；root Cargo.toml 9+1 feature 各补 "pks-executor/X" 转发。deps：pks-common/bitcask/storage/protocol/auth/hooks/plugin-core/obs/crypto（常编）+ optional pks-distributed/vector/graph/spatial/fulltext/approx/matview/learned-index/gpu/ai。
+
+**验证门**：`-p pks-executor --features "全 11 feature"` 绿；`-p pks-executor` default 面绿；root `--lib`/`--lib --tests`/`--no-default-features`/`--no-default-features --features spatial`(与 approx-query)/`--workspace` 六档全绿；check-test-ratio.sh 过（仅既有 date_functions 建议性告警）。
+
+**遗留（夜间窗口）**：executor 域测试运行时验证（--tests 面仅类型检查）；dedup/error_handling_boundary 两文件救回；state.rs 38 warning（unused import 居多，非阻断）。
+

@@ -26,5 +26,8 @@ pub use response_batch::{DsqpBatchTransaction, DsqpInteractiveTransaction};
 pub use response_error::{DsqpError, DsqpSuggestion};
 pub use response_error_code::DsqpErrorCode;
 pub use response_warning::DsqpWarning;
-pub use types::{AggregateSpec, OrderBy, Pagination, UpdateOperation};
+pub use types::{
+    AggregateField, AggregateFunction, AggregateSpec, OrderBy, Pagination, SortDirection,
+    UpdateOperation,
+};
 pub use update_operations::parse_update_operation;

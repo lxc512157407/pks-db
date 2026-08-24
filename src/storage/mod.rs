@@ -104,7 +104,9 @@ pub use pks_bitcask::region;
 pub mod rtree;
 pub use pks_storage::saga;
 pub use pks_storage::sandbox;
-pub mod secondary_index;
+// Plan34 S4-批C：secondary_index 已随 executor 迁 crates/pks-executor（生产
+// 消费方仅 executor 域 state.rs/select_gsi.rs）；原位转发保零改动。
+pub use pks_executor::secondary_index;
 pub use pks_bitcask::secure_record;
 pub mod snapshot;
 pub use pks_bitcask::storage_strategy;
