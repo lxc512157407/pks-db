@@ -8,7 +8,7 @@
 
 use crate::storage::bitcask::engine::PksEngine;
 use crate::storage::test_helpers::setup_test_engine;
-use std::sync::Arc;
+
 
 // ==================== 无效命名空间错误测试 ====================
 
@@ -151,7 +151,7 @@ fn test_concurrent_operations_with_errors() {
 
                 // 混合有效和无效操作
                 let valid_key = format!("valid_{}", i);
-                let invalid_key = format!("invalid_{}", i);
+                let _invalid_key = format!("invalid_{}", i);
 
                 let valid_result = engine.insert("test_ns", valid_key.as_bytes(), b"value");
                 let invalid_result = engine.insert("test_ns", b"", b"value"); // empty key
@@ -312,7 +312,7 @@ fn test_error_under_load() {
 
     // 在高负载下执行错误操作
     let start = std::time::Instant::now();
-    for i in 1000u64..1010 {
+    for _i in 1000u64..1010 {
         let invalid_key = vec![0xFF; 1000];
         let result = engine.insert("test_ns", &invalid_key, b"value");
         assert!(

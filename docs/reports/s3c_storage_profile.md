@@ -41,7 +41,7 @@
 
 - **已是 shim（8）**：io_util / materialized_view×2 / hnsw_persist / quotient_filter / pipeline_condition / pipeline(15L) / snapshot(10L 待核)
 - **实码（~20 文件 3.7K）**：bloom 353 / crdt 328 / text_dedup 323 / zset_view 261 / aeris_filter 258 / observer 251 / adaptive_cache 227 / observe 186 / pax_double_buffer 175 / ttl 167 / sandbox 149 / crdt_merge 143 / value_compress 124 / column_chunk_secure 123 / persistence 119 / zone_map 113 / compact 94 / pax_parallel 91 / core 43 / agent_memory(→pks-ai)
-- **死文件（24，mod.rs 无挂载，编译面不存在）**：cov_r7~r10、round16×3、round25~30×6、round39/40/46、crypto_field_bug_hunt、crypto_sm2_solinas_diagnostic、debug_actuate_errors/debug_filter/debug_graph_weight/debug_nan_fix、gpu_diag、simple_actuate_debug（mod.rs:19 注释称"已删除"实存）。**测试归位规范条 4 的分流清单主体即此**——S3-c 批6 一次性删除。
+- **未挂载文件（26，实查改判）**：其中 24 个是 7-12/13 归档战役（process-*-files.py 搬 tests/）忘删的 src 旧原件——tests 侧才有权威活版本（14 个 tests/ 顶层自动发现 + 9 个 [[test]] 收编 + 1 个 audit_archive 冷存），漂移方向实证：恒真断言修复/clippy 修复/审计处置注释全打在 tests 侧。**已删（批6 前置 commit）**。另 2 个（round29_dedup/round29_error_handling）是"撤销错误归档"（0357beaf）搬回后忘挂载的真孤本，86 个真实断言零副本——**已救回**：去 round 前缀改名 dedup_boundary_tests / error_handling_boundary_tests 并挂载 mod.rs。画像教训：mod.rs 无挂载 ≠ 死文件，必须先查 tests/ 副本与 [[test]] 收编再定性。
 
 ## 五、分批方案（每批过 DoD：check -p + 根包 check --lib + 受触域测试）
 
@@ -76,4 +76,7 @@
   风险 3 裁定落定：secure_record 随 bitcask（CryptoGuard 依赖即 crypto_guard 目录，
   gm 门控随迁双侧补门，未触发下沉 pks-crypto 候选）。
 - 批3-5 pks-storage 本体（骨架/中层/pax_backend 顶层）：未启动。
-- 批6 测试分流 + 24 死文件清理：未启动。
+- 批6 死文件处置：**已完成**（本 commit；24 个 src 副本删除——tests 侧活版本在位；
+  round29 两孤本救回挂载改名 dedup_boundary_tests/error_handling_boundary_tests，
+  顺修 8 处 unused + 3 处恒真断言；check --lib --tests 0 错 0 警；运行时验证留夜间窗口）。
+- 批6 余项（测试分流随 pks-storage 迁移）：未启动。

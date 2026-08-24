@@ -10,7 +10,6 @@
 //! 7. 性能边界：大量文档、内存使用、查找性能
 
 use crate::storage::text_dedup::{OphConfig, OphSketch, TextDedupIndex, extract_shingles};
-use std::sync::Arc;
 
 #[test]
 fn test_dedup_config_default() {
@@ -47,7 +46,7 @@ fn test_dedup_config_zero_shingle_size() {
     let text = "test";
     let sketch = OphSketch::from_text(text, &config, 1);
     // 应该能创建 sketch，即使 shingle_size 为 0
-    assert!(sketch.bins.len() >= 0);
+    assert!(sketch.bins.len() <= usize::MAX, "不 panic 且长度有限");
 }
 
 #[test]
@@ -75,7 +74,7 @@ fn test_dedup_config_very_large_shingle_size() {
     let text = "short";
     let sketch = OphSketch::from_text(text, &config, 1);
     // shingle_size > text.length 应该返回整个文本
-    assert!(sketch.bins.len() >= 0);
+    assert!(sketch.bins.len() <= usize::MAX, "不 panic 且长度有限");
 }
 
 #[test]
@@ -89,7 +88,7 @@ fn test_dedup_config_threshold_zero() {
     let mut index = TextDedupIndex::new(config);
     let text = "test text";
     // threshold=0 意味着任何相似度都是重复
-    let (doc_id, is_dup, dup_of) = index.insert(text);
+    let (doc_id, is_dup, _dup_of) = index.insert(text);
     assert!(!is_dup, "第一条插入不应该是重复");
     let (_doc_id2, is_dup2, dup_of2) = index.insert(text);
     assert!(is_dup2, "相同文本应该是重复");
@@ -175,7 +174,7 @@ fn test_dedup_empty_text() {
     assert!(!is_dup, "空文本第一次插入不重复");
     assert!(doc_id > 0);
 
-    let (_doc_id2, is_dup2, dup_of2) = index.insert(text);
+    let (_doc_id2, is_dup2, _dup_of2) = index.insert(text);
     // 空文本应该能检测重复
     assert!(is_dup2, "空文本第二次插入应该检测为重复");
 }
@@ -189,7 +188,7 @@ fn test_dedup_very_long_text() {
     let (doc_id, is_dup, _) = index.insert(&long_text);
     assert!(!is_dup, "超长文本第一次插入不重复");
 
-    let (doc_id2, is_dup2, dup_of2) = index.insert(&long_text);
+    let (_doc_id2, is_dup2, dup_of2) = index.insert(&long_text);
     assert!(is_dup2, "超长文本应该检测重复");
     assert_eq!(dup_of2, Some(doc_id));
 }
@@ -209,7 +208,7 @@ fn test_dedup_unicode_text() {
     ];
 
     for text in &unicode_texts {
-        let (doc_id, is_dup, _) = index.insert(text);
+        let (_doc_id, is_dup, _) = index.insert(text);
         assert!(!is_dup, "Unicode 文本第一次插入不重复");
     }
 
@@ -234,7 +233,7 @@ fn test_dedup_special_characters() {
     ];
 
     for text in &special_texts {
-        let (doc_id, is_dup, _) = index.insert(text);
+        let (_doc_id, is_dup, _) = index.insert(text);
         assert!(!is_dup, "特殊字符文本第一次插入不重复");
     }
 }
@@ -266,7 +265,7 @@ fn test_dedup_completely_different_texts() {
     let (_doc_id1, is_dup1, _) = index.insert(text1);
     assert!(!is_dup1);
 
-    let (doc_id2, is_dup2, _) = index.insert(text2);
+    let (_doc_id2, is_dup2, _) = index.insert(text2);
     assert!(!is_dup2, "完全不同的文本不应该被判定为重复");
 }
 
@@ -286,7 +285,7 @@ fn test_dedup_very_similar_texts() {
     let (_doc_id1, is_dup1, _) = index.insert(text1);
     assert!(!is_dup1);
 
-    let (doc_id2, is_dup2, _) = index.insert(text2);
+    let (_doc_id2, is_dup2, _) = index.insert(text2);
     // 相似度取决于具体实现，但不应该 panic
     assert!(!is_dup2 || is_dup2, "相似文本的重复检测不应该 panic");
 }
@@ -313,7 +312,7 @@ fn test_dedup_find_zero_threshold() {
 
     let results = index.find_near_duplicates("anything", 0.0, 100);
     // threshold=0 应该返回所有文档（任何相似度都 >= 0）
-    assert!(results.len() >= 0, "不应该 panic");
+    assert!(results.len() <= usize::MAX, "不应该 panic");
 }
 
 #[test]

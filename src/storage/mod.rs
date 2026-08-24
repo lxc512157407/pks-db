@@ -394,6 +394,9 @@ mod delta_silent_corruption_regression_tests;
 mod delta_tests;
 
 #[cfg(test)]
+mod dedup_boundary_tests;
+
+#[cfg(test)]
 mod direct_scan_helpers_tests;
 
 #[cfg(test)]
@@ -428,6 +431,9 @@ mod ensemble_bloom_learner_tests;
 
 #[cfg(test)]
 mod error_coverage_supplement_tests;
+
+#[cfg(test)]
+mod error_handling_boundary_tests;
 
 #[cfg(test)]
 mod error_tests;
