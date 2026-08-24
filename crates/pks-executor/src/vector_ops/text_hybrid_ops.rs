@@ -149,25 +149,31 @@ impl DsqpExecutor {
             return Ok((Some(v.clone()), "hybrid"));
         }
 
-        match self.embed_manager().read() {
-            Ok(mgr) if mgr.is_enabled() => match mgr.try_embed(query_text) {
-                Ok(embedding) => {
-                    tracing::info!(
-                        "HybridSearch: no vector provided by user; auto-generated via AutoEmbed({})",
-                        mgr.provider_name()
-                    );
-                    Ok((Some(embedding), "hybrid_auto_embed"))
+        // 自动嵌入回退仅 ai-native 档可用（AutoEmbedManager 字段 cfg 降级为 ()）；
+        // 非 ai-native 档无自动嵌入能力，直接走纯 BM25（与 root 时代
+        // vector-search+fulltext 双门在 default 掩护下的行为显式对齐）
+        #[cfg(feature = "ai-native")]
+        {
+            match self.embed_manager().read() {
+                Ok(mgr) if mgr.is_enabled() => match mgr.try_embed(query_text) {
+                    Ok(embedding) => {
+                        tracing::info!(
+                            "HybridSearch: no vector provided by user; auto-generated via AutoEmbed({})",
+                            mgr.provider_name()
+                        );
+                        return Ok((Some(embedding), "hybrid_auto_embed"));
+                    }
+                    Err(e) => {
+                        tracing::warn!("HybridSearch: AutoEmbed failed to generate vector ({}); degrading to pure BM25", e);
+                        return Ok((None, "text_only_fallback"));
+                    }
+                },
+                _ => {
+                    tracing::info!("HybridSearch: AutoEmbed not enabled; degrading to pure BM25");
                 }
-                Err(e) => {
-                    tracing::warn!("HybridSearch: AutoEmbed failed to generate vector ({}); degrading to pure BM25", e);
-                    Ok((None, "text_only_fallback"))
-                }
-            },
-            _ => {
-                tracing::info!("HybridSearch: AutoEmbed not enabled; degrading to pure BM25");
-                Ok((None, "text_only_fallback"))
             }
         }
+        Ok((None, "text_only_fallback"))
     }
 
     fn dense_search(

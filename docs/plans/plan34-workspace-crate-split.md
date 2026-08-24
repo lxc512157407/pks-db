@@ -413,4 +413,24 @@ S4-1 pks-auth 画像（2026-08-24 晨，纯文件工作；热区状态：user_re
 
 **下一步 S5-批A**：pks-engine（15 文件 6.9K + hooks 具体插件 2.4K）——crate::config 别名将转指 pks-config。
 
+## S5-批A 落账（2026-08-24）：pks-engine 立 crate（装配层核心，workspace 第 22 员）
+
+**迁移**：src/engine 15 文件（6.9K）+ src/hooks 3 文件（adapters/write_logger 具体插件，2.1K）+ src/plugin 生产件 4 文件（mod/storage/index/index_impl，PluginRegistryExt 装配面）+ plugin 8 测试文件归 tests/。root 三处薄转发（engine/hooks/plugin mod.rs 重写）。config.rs→engine_config.rs 改名（避让 config 别名块——root 时代 crate::engine::config 自指路径在 lib.rs re-export）。
+
+**别名区（本批最复杂）**：13 域合成——error/entity/lock_util→pks_common；storage 14 子域合成门面（pks_backend 带 types/decimal 子模块→pks_common::value、auto_embed→pks_graph、materialized_view→pks_matview、region/camal_tuner/bitcask_backend→pks_bitcask、bm25→pks_fulltext、vector→pks_vector）；protocol 合成块（+event/audit_log/audit_table 回转 executor）；auth 合成块（+write_logger 族回转本 crate hooks，root leader_dml_hooks shim 同构）；executor 合成块（+cfg 门 init_distributed_hlc）；config 合成块；distributed 合成块（cfg 门 + node_auth crypto-gm 门）；crypto/monitoring/net_guard/plugin。
+
+**feature 隐性依赖显式化（本批核心发现——root 时代暗门三处）**：
+1. **ai-native→fulltext+vector-search**：agent_memory 的 Recall 引 execute_text_search（双门定义在 text_hybrid_ops），root 靠 default 三含掩护——engine 的 ai-native/vector-search 档补拉 executor 双档。
+2. **fulltext 单开暗门**：dispatch.rs TextSearch 分支门 fulltext 但定义门 all(vector-search,fulltext)——root 时代 fulltext 单开必红、从未单查过。dispatch 门改 all 对齐。
+3. **embedding_impl 无门**：executor 别名区误加 graph 门（真身 pks-graph 无门常编，auto_embed 的 ai-native 面依赖）——摘门；pks-graph 在 executor 内恢复非 optional。
+4. **embed getter 暗门**：embed_manager/embed_config getter cfg(ai-native) 但 text_hybrid_ops 无门调用——match 块改 cfg 门结构 + 纯 BM25 回退显式化。
+5. **mat-view→approx-query**：paper_ops 的 ObserverSystem: TableChangeNotifier impl 在 pks-storage 门后。
+
+**root 侧**：distributed/crypto-gm/vector-search/graph/spatial/mat-view/ai-native 七档补 "pks-engine/X" 转发；PksDb 8 字段升 pub（mcp/cli 直访面，publish=false 受控）。
+
+**验证门**：pks-engine default + 全 7 feature 面绿；root --lib/--lib --tests/--no-default-features + 8 单档抽查（vector-search/ai-native/graph/spatial/fulltext/mat-view/approx-query/learned-index）全绿；check-test-ratio.sh 过。
+
+**遗留（夜间窗口）**：engine/hooks 域测试运行时验证；S5-批B 起 pks-sql-compat（3.4K）→ pks-datafusion（13.6K）→ pks-mcp（26.5K 热区）→ pks-pgwire（0.6K）。
+
+
 

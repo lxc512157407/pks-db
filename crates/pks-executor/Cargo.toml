@@ -26,7 +26,7 @@ pks-crypto = { path = "../pks-crypto" }
 pks-distributed = { path = "../pks-distributed", optional = true }
 # feature crate 面（与 root feature 1:1）
 pks-vector = { path = "../pks-vector", optional = true }
-pks-graph = { path = "../pks-graph", optional = true }
+pks-graph = { path = "../pks-graph" }
 pks-spatial = { path = "../pks-spatial", optional = true }
 pks-fulltext = { path = "../pks-fulltext", optional = true }
 pks-approx = { path = "../pks-approx", optional = true }
@@ -53,7 +53,8 @@ crossbeam-channel = "0.5"
 [features]
 default = []
 vector-search = ["dep:pks-vector"]
-graph = ["dep:pks-graph"]
+# graph：pks-graph 为非 optional 常编依赖（auto_embed 类型面；root 同构）
+graph = []
 spatial = ["dep:pks-spatial"]
 fulltext = ["dep:pks-fulltext"]
 approx-query = ["dep:pks-approx", "pks-storage/approx-query"]

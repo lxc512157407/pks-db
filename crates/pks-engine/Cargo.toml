@@ -1,0 +1,57 @@
+[package]
+name = "pks-engine"
+version = "0.9.2"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[dependencies]
+# 契约底座
+pks-common = { path = "../pks-common" }
+# 钩子契约（HookRegistry/PksHook）
+pks-hooks = { path = "../pks-hooks" }
+# 插件契约（Plugin/PluginRegistry/IndexPlugin）
+pks-plugin-core = { path = "../pks-plugin-core" }
+# 观测（monitoring/net_guard 面）
+pks-obs = { path = "../pks-obs" }
+# 各执行/存储/协议域
+pks-auth = { path = "../pks-auth" }
+pks-bitcask = { path = "../pks-bitcask" }
+pks-storage = { path = "../pks-storage" }
+pks-protocol = { path = "../pks-protocol" }
+pks-executor = { path = "../pks-executor" }
+pks-config = { path = "../pks-config" }
+pks-matview = { path = "../pks-matview" }
+# plugin 实现域依赖：spatial（RTreeIndexPlugin 本体常编，spatial feature 只门调用面）
+pks-spatial = { path = "../pks-spatial" }
+pks-graph = { path = "../pks-graph" }
+pks-fulltext = { path = "../pks-fulltext" }
+pks-vector = { path = "../pks-vector" }
+pks-crypto = { path = "../pks-crypto" }
+
+# feature 门 crate
+pks-distributed = { path = "../pks-distributed", optional = true }
+pks-ai = { path = "../pks-ai", optional = true }
+
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+dashmap = "7.0.0-rc2"
+parking_lot = "0.12"
+tokio = { version = "1", features = ["rt", "sync"] }
+tracing = "0.1"
+tempfile = "3"
+arc-swap = "1"
+
+[features]
+default = []
+# 与根包同名 feature 1:1 转发
+distributed = ["dep:pks-distributed", "pks-distributed/distributed", "pks-config/distributed", "pks-executor/distributed"]
+crypto-gm = ["pks-auth/crypto-gm", "pks-crypto/crypto-gm", "pks-bitcask/crypto-gm", "pks-executor/crypto-gm", "pks-distributed/crypto-gm"]
+vector-search = ["pks-executor/vector-search", "pks-executor/fulltext"]
+graph = ["pks-executor/graph"]
+spatial = ["pks-executor/spatial"]
+mat-view = ["pks-executor/mat-view", "pks-executor/approx-query"]
+datafusion-integration = []
+ai-native = ["pks-executor/ai-native", "pks-executor/vector-search", "pks-executor/fulltext", "pks-ai"]
+object-store = ["pks-storage/object-store"]
+

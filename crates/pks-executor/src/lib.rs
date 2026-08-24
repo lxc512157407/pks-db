@@ -103,7 +103,7 @@ pub mod storage {
     pub mod approximate_query {
         pub use pks_approx::approximate_query::*;
     }
-    #[cfg(feature = "ai-native")]
+    // auto_embed 类型面常编（config 层 EmbedGlobalConfig 依赖；getter 无 ai-native 专属逻辑）
     pub mod auto_embed {
         pub use pks_graph::storage::auto_embed::*;
     }
@@ -266,7 +266,8 @@ pub mod plugin {
     pub use pks_plugin_core::registry;
     pub use pks_plugin_core::types;
     pub use pks_plugin_core::embedding;
-    #[cfg(feature = "graph")]
+    // embedding_impl 无门常编（pks-graph 侧无 cfg；auto_embed 的 ai-native 面依赖，
+    // root 时代 src/plugin/embedding_impl 同样无门）
     pub use pks_graph::plugin::embedding_impl;
     #[cfg(feature = "spatial")]
     pub use pks_spatial::rtree_plugin::RTreeIndexPlugin;

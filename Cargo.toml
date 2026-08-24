@@ -26,7 +26,7 @@ all-features = true
 # 四个独立子包暂 exclude——保持其独立构建/独立 lock 语义不变，
 # 待 pks-db 成员 crate 成型后再评估挂靠（挂靠会引入 feature 统一，需单独验证批）。
 [workspace]
-members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask", "crates/pks-storage", "crates/pks-ai", "crates/pks-distributed", "crates/pks-executor", "crates/pks-config"]
+members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask", "crates/pks-storage", "crates/pks-ai", "crates/pks-distributed", "crates/pks-executor", "crates/pks-config", "crates/pks-engine"]
 exclude = [
     "fuzz",
     "plugins/obs-prometheus",
@@ -130,7 +130,7 @@ test-vectors = ["pks-crypto/test-vectors"]
 # 国密算法层（SM2/SM3/SM4/SM9 + big_int/field/ec/kdf/safegcd 等基础设施）。
 # 关掉 = 纯明文存储 + API Key 认证（无国密），二进制更小。
 # rng（通用 CSPRNG）始终常驻，不随此 feature 关闭。
-crypto-gm = ["pks-crypto/crypto-gm", "pks-auth/crypto-gm", "pks-bitcask/crypto-gm", "pks-storage/crypto-gm", "pks-distributed/crypto-gm", "pks-executor/crypto-gm"]
+crypto-gm = ["pks-crypto/crypto-gm", "pks-auth/crypto-gm", "pks-bitcask/crypto-gm", "pks-storage/crypto-gm", "pks-distributed/crypto-gm", "pks-executor/crypto-gm", "pks-engine/crypto-gm"]
 # OPT-3: ARM NEON 向量距离加速（嵌入式 ARM 平台）
 neon = ["pks-vector/neon"]
 remote-embed = ["dep:reqwest", "pks-graph/remote-embed"]
@@ -139,7 +139,7 @@ sql-compat = ["dep:sqlparser"]
 # 统一日志流（WalEntry 即 Raft Log Entry 载荷），复用 GroupCommitWal 攒批窗口。
 # 单节点模式为 passthrough，零开销。配 [cluster] 多节点时自动启动 gRPC 复制服务端，
 # 用户无需知道 feature flag——配置驱动，不是编译开关。
-distributed = ["dep:prost", "dep:reqwest", "http-server", "dep:pks-distributed", "pks-distributed/distributed", "pks-executor/distributed", "pks-config/distributed"]
+distributed = ["dep:prost", "dep:reqwest", "http-server", "dep:pks-distributed", "pks-distributed/distributed", "pks-executor/distributed", "pks-config/distributed", "pks-engine/distributed"]
 # 对象存储冷层后端（S3/OSS/MinIO/Azure/GCS）— [storage].cold_tier = "object_store"
 # 同时启用 object_store 的 aws/gcp/azure 协议支持；memory/local 默认即有。
 object-store = ["dep:object_store", "dep:bytes", "object_store/aws", "object_store/gcp", "object_store/azure", "pks-storage/object-store"]
@@ -192,21 +192,21 @@ full = ["http-server", "remote-embed", "sec-xinchuang"]
 # 设计原则与 crypto-gm/distributed 一致：安装即生效，不安装即不存在。
 
 # 向量检索：HNSW/DiskANN/IVF-PQ + SIMD 距离计算（distance 模块始终编译供 config 使用）
-vector-search = ["pks-vector/vector-search", "pks-executor/vector-search"]
+vector-search = ["pks-vector/vector-search", "pks-executor/vector-search", "pks-engine/vector-search"]
 # 全文检索：BM25 倒排索引 + 分词器
 fulltext = ["pks-executor/fulltext"]  # 门控在 mod 声明面；算法域已迁 pks-fulltext（普通依赖常驻）
 # 知识图谱：GraphRAG + 图存储 + KG 推理（硬依赖 vector-search + fulltext + ai-native）
-graph = ["vector-search", "fulltext", "ai-native", "pks-executor/graph"]
+graph = ["vector-search", "fulltext", "ai-native", "pks-executor/graph", "pks-engine/graph"]
 # AI 原生：自动向量化嵌入 + Agent 记忆（EmbedConfig/EmbedGlobalConfig 始终编译供 config 使用）
-ai-native = ["dep:pks-ai", "pks-executor/ai-native"]
+ai-native = ["dep:pks-ai", "pks-executor/ai-native", "pks-engine/ai-native"]
 # 学习索引：PLA/LIPP/WALDEN/HIRE + 备选索引（ART/GPL）（PLA 内部用 quake_adaptive 预测器）
 learned-index = ["vector-search", "dep:pks-learned-index", "pks-bitcask/learned-index", "pks-executor/learned-index"]
 # 空间索引：R-Tree
-spatial = ["dep:pks-spatial", "pks-executor/spatial"]
+spatial = ["dep:pks-spatial", "pks-executor/spatial", "pks-engine/spatial"]
 # 近似查询：采样聚合 + 查询结果缓存（Plan34 S3-d 起经 pks-approx crate）
 approx-query = ["dep:pks-approx", "pks-storage/approx-query", "pks-executor/approx-query"]
 # 物化视图：增量维护视图 + 物化视图管理器（Plan34 S3-e 起经 pks-matview crate）
-mat-view = ["dep:pks-matview", "pks-executor/mat-view"]
+mat-view = ["dep:pks-matview", "pks-executor/mat-view", "pks-engine/mat-view"]
 # 故障注入点（crash 注入测试用）。启用后生产代码中的 fail::fail_point! 宏生效。
 # 关闭时（默认）宏展开为空操作，零开销、零代码体积影响。
 # 用法：cargo test --features failpoints -- storage::crash_injection_tests
@@ -258,6 +258,7 @@ pks-storage = { path = "crates/pks-storage" }
 pks-ai = { path = "crates/pks-ai", optional = true }
 pks-distributed = { path = "crates/pks-distributed", optional = true }
 pks-config = { path = "crates/pks-config" }
+pks-engine = { path = "crates/pks-engine" }
 # Plan34 S4-批C：执行器域（cache/audit/secondary_index 随行）。非 optional——
 # engine/cli/mcp 装配面常编消费。
 pks-executor = { path = "crates/pks-executor" }

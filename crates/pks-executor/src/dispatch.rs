@@ -504,7 +504,7 @@ impl DsqpExecutor {
             // 向量检索
             #[cfg(feature = "vector-search")]
             DsqpOperation::VectorSearch => self.execute_vector_search(req)?,
-            #[cfg(feature = "fulltext")]
+            #[cfg(all(feature = "vector-search", feature = "fulltext"))]
             DsqpOperation::TextSearch => self.execute_text_search(req)?,
             #[cfg(all(feature = "vector-search", feature = "fulltext"))]
             DsqpOperation::HybridSearch => self.execute_hybrid_search(req)?,
