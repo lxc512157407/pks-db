@@ -42,6 +42,13 @@ mod dispatch_validate;
 /// 挪入 executor 后依赖方向 engine→executor 合法，反向环消除）
 pub mod entity_persist;
 pub mod field_security;
+/// 查询缓存域（Plan34 S4-2 折叠入：cache→storage 零生产依赖，planner 归位后
+/// L2→L3 反向消除；lib.rs 处 `pub use executor::cache` 保持全库旧路径零改动）
+pub mod cache;
+/// FFX 执行引擎（Plan34 S4-2 折叠入 executor）
+pub mod execution;
+/// 查询计划器（Plan34 S4-2/#3 破环自 storage 挪入：生产消费方仅本域 select.rs）
+pub mod planner;
 #[cfg(feature = "graph")]
 mod graph_ops;
 #[cfg(feature = "graph")]

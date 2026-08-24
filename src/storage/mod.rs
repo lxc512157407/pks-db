@@ -90,7 +90,9 @@ pub mod pipeline;
 pub mod pipeline_condition;
 pub mod pipeline_core;
 pub mod pks_backend;
-pub mod planner;
+/// 查询计划器（Plan34 S4-2/#3 破环：挪 executor 域——生产消费方仅 executor/select.rs，
+/// 挪移后 storage→cache 环随行消除；别名保持 `crate::storage::planner` 零改动）。
+pub use crate::executor::planner;
 pub mod quotient_filter;
 pub mod region;
 #[cfg(feature = "spatial")]

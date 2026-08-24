@@ -73,7 +73,8 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 pub mod auth;
-pub mod cache;
+/// 查询缓存域（Plan34 S4-2：折叠进 executor；别名保持全库 `crate::cache::` 零改动）。
+pub use executor::cache;
 pub mod cli;
 pub mod config;
 pub mod crypto;
@@ -83,7 +84,8 @@ pub use pks_common::entity;
 /// 分层错误类型（Plan34 S1-3 迁至 `pks-common` crate；此处别名保持
 /// 全库 `crate::error::` 引用零改动）。
 pub use pks_common::error;
-pub mod execution;
+/// FFX 执行引擎（Plan34 S4-2：折叠进 executor；别名保持全库 `crate::execution::` 零改动）。
+pub use executor::execution;
 pub mod executor;
 pub mod ffi;
 /// 统一钩子体系（PksHook）—— 写数据流 ③~节点 的横切面入口。
