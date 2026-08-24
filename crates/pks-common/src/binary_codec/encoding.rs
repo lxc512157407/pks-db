@@ -8,7 +8,7 @@
 //! - 数值类型使用 XOR 编码保持排序语义
 //! - 字符串使用长度前缀 + UTF-8 字节
 
-use crate::storage::pks_backend::CompactValue;
+use crate::value::CompactValue;
 use serde_json::Value;
 use std::cmp::Ordering;
 
@@ -147,7 +147,7 @@ pub fn encode_value_to_bytes(value: &CompactValue, buf: &mut Vec<u8>) {
         // 与 V3 buffer 线格式策略一致
         CompactValue::Decimal128(v, scale) => {
             buf.push(0x05);
-            let s = crate::storage::pks_backend::decimal::format_decimal_i128(*v, *scale);
+            let s = crate::decimal::format_decimal_i128(*v, *scale);
             buf.extend_from_slice(&(s.len() as u32).to_le_bytes());
             buf.extend_from_slice(s.as_bytes());
         }

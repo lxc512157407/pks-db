@@ -3,7 +3,7 @@
 //! 提供从二进制字节解码 CompactValue 的能力，
 //! 以及跳过未知值的快速定位功能。
 
-use crate::storage::pks_backend::{CompactValue, SmallStr};
+use crate::value::{CompactValue, SmallStr};
 use serde_json::Value;
 
 /// 解码递归深度上限。与 skip_value_depth 保持一致（审查 #6）。
@@ -305,7 +305,7 @@ pub fn decode_compact_values(data: &[u8]) -> Vec<CompactValue> {
 pub fn encode_compact_values(values: &[CompactValue]) -> Vec<u8> {
     let mut buf = Vec::with_capacity(values.len() * 16);
     for val in values {
-        crate::storage::binary_codec::encode_value_to_bytes(val, &mut buf);
+        crate::binary_codec::encode_value_to_bytes(val, &mut buf);
     }
     buf
 }
