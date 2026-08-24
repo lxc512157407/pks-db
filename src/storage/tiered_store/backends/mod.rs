@@ -17,8 +17,10 @@ pub mod local_file;
 #[cfg(feature = "object-store")]
 pub mod object_store;
 
+/// 存算分离 RPC 后端（plan34 #11 破环挪至 `distributed::tiered_rpc`——依赖
+/// NodeRpcClient 在 distributed 域；此 re-export 保持 `backends::rpc::*` 路径零改动）
 #[cfg(feature = "distributed")]
-pub mod rpc;
+pub use crate::distributed::tiered_rpc as rpc;
 
 #[cfg(feature = "distributed")]
 pub use rpc::{serve_fetch_block, serve_store_block};

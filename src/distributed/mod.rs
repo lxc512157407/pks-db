@@ -28,6 +28,10 @@ pub mod membership;
 pub mod remote_backend;
 pub mod replication;
 pub mod state_machine;
+/// 存算分离冷层 RPC 后端（plan34 #11 破环自 storage/tiered_store/backends 挪入：
+/// 依赖 NodeRpcClient/NodeId 在本域，挪入后 storage→distributed 生产依赖归零；
+/// storage 原位 re-export 保持 `backends::RemoteBlockPersistence` 路径零改动）
+pub mod tiered_rpc;
 pub mod transport;
 pub mod txn_id;
 pub mod types;
