@@ -16,3 +16,6 @@ pub use storage::diskann;
 pub use storage::quotient_filter;
 #[cfg(feature = "vector-search")]
 pub use storage::hnsw_persist;
+// bm25 hybrid（Plan34 S3 尾批归位）：mod storage 私有，符号直转对外
+#[cfg(feature = "vector-search")]
+pub use storage::bm25::HybridSearcher;

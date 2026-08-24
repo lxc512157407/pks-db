@@ -9,11 +9,11 @@ use super::hybrid::HybridSearcher;
 /// - 混合搜索引擎
 /// - 查询预测器
 /// - 自适应调参
-use crate::storage::bm25::{Bm25Params, Bm25Variant, TextPostingIndex};
-use crate::storage::bm25::QueryPredictor;
-use crate::storage::bm25::{HybridMode, RrfParams, auto_select_mode, reciprocal_rank_fusion};
+use pks_fulltext::bm25::{Bm25Params, Bm25Variant, TextPostingIndex};
+use pks_fulltext::bm25::QueryPredictor;
+use pks_fulltext::bm25::{HybridMode, RrfParams, auto_select_mode, reciprocal_rank_fusion};
 
-use crate::storage::tokenizer::tokenize;
+use pks_fulltext::tokenizer::tokenize;
 use std::collections::HashMap;
 
 #[test]

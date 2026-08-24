@@ -25,6 +25,8 @@ neon = []
 
 [dependencies]
 pks-common = { path = "../pks-common" }
+# bm25 hybrid（BM25+HNSW+RRF 桥接）随 vector 域归位（Plan34 S3 尾批）
+pks-fulltext = { path = "../pks-fulltext" }
 pks-gpu = { path = "../pks-gpu" }
 # 规格与根包逐字一致
 serde = { version = "1", features = ["derive", "rc"] }

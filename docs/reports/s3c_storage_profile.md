@@ -89,3 +89,6 @@
 - 批5 pax_backend+tiered_store+filter_optimizer：**已完成**（本 commit；~16.2K 三目录；
   dashmap 双版本/rpc 断链直引/object-store 依赖组五项实查修正；S3-c 收官——
   pks-storage 终态落成，root storage 仅剩转发+测试+两处归位残留）。
+- S3 尾批：**已完成**（pks-ai 立 crate + bm25 hybrid 归位 pks-vector；
+  agent_memory 同名双处裁定兑现——存储层→pks-ai、方法面→S4 pks-executor）。
+  **S3 全段收官**。
