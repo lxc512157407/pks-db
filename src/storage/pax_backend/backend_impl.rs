@@ -93,7 +93,8 @@ impl StorageBackend for PaxBackend {
         // 硬化：表名路径遍历校验（defense-in-depth，与 validate_request 互补）。
         // 系统变体：放行 SYSTEM_TABLES 白名单精确表名（内部 ensure 路径建
         // `__audit_log`/`__pks_identity_links` 等；用户仿冒 `__fake` 仍拒）。
-        crate::protocol::validate::validate_table_name_system(&entity.table_name)?;
+        // Plan34 S3-b：DSQP 校验已 crate 化（pks-protocol），storage 直引跨 crate 路径
+        pks_protocol::validate::validate_table_name_system(&entity.table_name)?;
 
         // 同步在 bitcask 热区创建 namespace（insert/get/scan 需要）
         crate::storage::pks_backend::StorageBackend::create_table(&self.bitcask, entity)?;
@@ -124,7 +125,7 @@ impl StorageBackend for PaxBackend {
 
     fn drop_table(&self, table: &str) -> PksResult<()> {
         // 硬化：表名路径遍历校验（defense-in-depth）
-        crate::protocol::validate::validate_table_name(table)?;
+        pks_protocol::validate::validate_table_name(table)?;
         // 同步清理 bitcask 热区 namespace
         let _ = crate::storage::pks_backend::StorageBackend::drop_table(&self.bitcask, table);
         // 清理 entity_graph 注册

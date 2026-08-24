@@ -1,0 +1,26 @@
+# pks-protocol — PKS-DB DSQP 线协议运行件（Plan34 S3-b 自 root src/protocol 迁出）
+#
+# 定位：DSQP 线协议的校验/限流/幂等缓存/系统表保护运行件。
+# 协议数据类型本体在 pks_common::protocol_types（#12 破环批次A 起下沉），
+# 本 crate 转发之——随迁模块 `super::operation` / 测试 `crate::DsqpResponse`
+# 等既有路径零改动。root src/protocol/mod.rs 保留纯转发层（audit shim 除外）。
+[package]
+name = "pks-protocol"
+version = "0.9.2"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+description = "PKS-DB DSQP wire-protocol runtime (validation, rate limiting, idempotency cache, system-table guard)"
+
+[dependencies]
+pks-common = { path = "../pks-common" }
+# validate.rs 校验 filter 值 / idempotency_cache.rs 负载（规格与根包一致）
+serde_json = "1"
+# idempotency_cache 的并发缓存（规格与根包一致）
+moka = { version = "0.12", features = ["sync"] }
+# idempotency_cache 命中/未命中日志（规格与根包一致）
+tracing = "0.1"
+
+[dev-dependencies]
+# validate_coverage_tests 的 proptest! 宏（规格与根包 dev-deps 一致）
+proptest = "1.0"

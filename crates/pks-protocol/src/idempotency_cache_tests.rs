@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod idempotency_cache_tests {
-    use crate::protocol::DsqpResponse;
-    use crate::protocol::idempotency_cache::{IdempotencyCache, IdempotencyCacheConfig};
+    use crate::DsqpResponse;
+    use crate::idempotency_cache::{IdempotencyCache, IdempotencyCacheConfig};
     use serde_json::json;
 
     #[test]

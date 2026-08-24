@@ -14,15 +14,15 @@ pub const ABSOLUTE_MAX_LIMIT: u64 = 100_000;
 ///
 /// 使用 `ABSOLUTE_MAX_LIMIT` 作为既定上限，调用方无需传参，
 /// 也无法通过传入 u64::MAX 让限制形同虚设。
-pub fn validate_request_default(req: &DsqpRequest) -> crate::error::PksResult<()> {
+pub fn validate_request_default(req: &DsqpRequest) -> pks_common::error::PksResult<()> {
     validate_request(req, ABSOLUTE_MAX_LIMIT)
 }
 
-pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksResult<()> {
+pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> pks_common::error::PksResult<()> {
     // P1-3 修复：使用 DsqpOperation::requires_table() 方法消除硬编码操作列表
     // 将"哪些操作需要表名字段"的判断逻辑集中到 enum 定义处，避免手动同步错误
     if req.operation.requires_table() && req.table.is_empty() {
-        return Err(crate::error::PksError::ValidationError(
+        return Err(pks_common::error::PksError::ValidationError(
             "table is empty".into(),
         ));
     }
@@ -43,7 +43,7 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
         // 管理面走内部 storage 扫描，不经此层。注意与不可变表（限改不限读）
         // 语义不同：本分支在 op 判断之前，读也拒。
         if super::system_tables::is_credential_sensitive_table(&req.table) {
-            return Err(crate::error::PksError::PermissionDenied(format!(
+            return Err(pks_common::error::PksError::PermissionDenied(format!(
                 "table '{}' holds credential material; external DSQP access is not allowed \
                  (manage users/roles via the admin API)",
                 req.table
@@ -54,7 +54,7 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
         if super::system_tables::is_immutable_table(&req.table)
             && !super::system_tables::is_op_allowed_on_immutable(&req.operation)
         {
-            return Err(crate::error::PksError::PermissionDenied(format!(
+            return Err(pks_common::error::PksError::PermissionDenied(format!(
                 "表 '{}' 为不可变系统表（append-only），禁止 {:?} 操作（仅允许 select/insert）",
                 req.table, req.operation
             )));
@@ -67,14 +67,14 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
         // 修复前 limit==0 与超限一起被拒绝，违反用户直觉。
         // 仅校验上限；limit=0 由下游 select 自然返回空。
         if pag.limit > effective_limit {
-            return Err(crate::error::PksError::CapacityExceeded(format!(
+            return Err(pks_common::error::PksError::CapacityExceeded(format!(
                 "limit must be 0-{} (absolute max enforced)",
                 effective_limit
             )));
         }
         // M24 修复：offset 上限校验，防止 u64::MAX 透传到下游扫描层
         if pag.offset > ABSOLUTE_MAX_LIMIT {
-            return Err(crate::error::PksError::CapacityExceeded(format!(
+            return Err(pks_common::error::PksError::CapacityExceeded(format!(
                 "offset {} exceeds absolute max {} (use a smaller page)",
                 pag.offset, ABSOLUTE_MAX_LIMIT
             )));
@@ -87,14 +87,14 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
         // 将触发深度/节点超限的键名附入错误消息，便于定位 offending filter（debuggability）。
         // 保留原 "nesting exceeds / node count exceeds" 子串，既有断言不受影响。
         validate_value_depth(val, 4).map_err(|e| match e {
-            crate::error::PksError::ValidationError(msg) => {
-                crate::error::PksError::ValidationError(format!("filter '{key}': {msg}"))
+            pks_common::error::PksError::ValidationError(msg) => {
+                pks_common::error::PksError::ValidationError(format!("filter '{key}': {msg}"))
             }
             other => other,
         })?;
     }
     if req.operation == DsqpOperation::Aggregate && req.aggregate.is_none() {
-        return Err(crate::error::PksError::ValidationError(
+        return Err(pks_common::error::PksError::ValidationError(
             "Aggregate requires aggregate spec".into(),
         ));
     }
@@ -102,7 +102,7 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
     const MAX_DATA_SIZE: usize = 16 * 1024 * 1024; // 16 MB
     let data_size = serde_json::to_vec(&req.data).map(|v| v.len()).unwrap_or(0);
     if data_size > MAX_DATA_SIZE {
-        return Err(crate::error::PksError::CapacityExceeded(format!(
+        return Err(pks_common::error::PksError::CapacityExceeded(format!(
             "data payload size {} bytes exceeds limit {} bytes",
             data_size, MAX_DATA_SIZE
         )));
@@ -113,8 +113,8 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
     // 编码/解码栈。此处补齐对称校验：data 深度放宽到 32 层（比 filters 的 4 层
     // 宽松，因为真实文档嵌套更常见），节点数仍受 MAX_VALUE_NODES=100k 约束。
     validate_value_depth(&req.data, 32).map_err(|e| match e {
-        crate::error::PksError::ValidationError(msg) => {
-            crate::error::PksError::ValidationError(format!("data: {msg}"))
+        pks_common::error::PksError::ValidationError(msg) => {
+            pks_common::error::PksError::ValidationError(format!("data: {msg}"))
         }
         other => other,
     })?;
@@ -141,26 +141,26 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
 /// - 包含路径分隔符 `/` `\`
 /// - 包含 `..`（路径遍历）
 /// - 以 `.` 或 `-` 开头（避免 `.` 隐藏文件 / `-` 被误解析为 CLI flag）
-pub fn validate_table_name(name: &str) -> crate::error::PksResult<()> {
+pub fn validate_table_name(name: &str) -> pks_common::error::PksResult<()> {
     if name.is_empty() {
-        return Err(crate::error::PksError::ValidationError(
+        return Err(pks_common::error::PksError::ValidationError(
             "table name is empty".into(),
         ));
     }
     if name.len() > 256 {
-        return Err(crate::error::PksError::ValidationError(format!(
+        return Err(pks_common::error::PksError::ValidationError(format!(
             "table name too long: {} chars (max 256)",
             name.len()
         )));
     }
     if name.contains('\0') {
-        return Err(crate::error::PksError::ValidationError(
+        return Err(pks_common::error::PksError::ValidationError(
             "table name contains null byte".into(),
         ));
     }
     // 路径分隔符与遍历组件：表名只应是单段标识符
     if name.contains('/') || name.contains('\\') || name.contains("..") {
-        return Err(crate::error::PksError::ValidationError(format!(
+        return Err(pks_common::error::PksError::ValidationError(format!(
             "table name contains path separator or '..' (forbidden): {}",
             name
         )));
@@ -168,7 +168,7 @@ pub fn validate_table_name(name: &str) -> crate::error::PksResult<()> {
     // Windows 保留名（CON/PRN/AUX/NUL/COM1-9/LPT1-9）也会破坏文件创建，
     // 但多数场景下表名含扩展名后缀（.pax），不会真正撞上保留名，这里不额外列举。
     if name.starts_with('.') || name.starts_with('-') {
-        return Err(crate::error::PksError::ValidationError(format!(
+        return Err(pks_common::error::PksError::ValidationError(format!(
             "table name cannot start with '.' or '-' (forbidden): {}",
             name
         )));
@@ -177,7 +177,7 @@ pub fn validate_table_name(name: &str) -> crate::error::PksResult<()> {
     // 混淆内部表豁免判定（`__` 前缀 = 审计/CDC 等内部表，绕过归属注入/
     // 过滤）或伪造系统列语义（`_pks_` 前缀 = _pks_uid/_pks_owner 系统列）。
     if name.starts_with("__") || name.starts_with("_pks_") {
-        return Err(crate::error::PksError::ValidationError(format!(
+        return Err(pks_common::error::PksError::ValidationError(format!(
             "table name cannot start with system-reserved prefix '__' or '_pks_' (forbidden): {}",
             name,
         )));
@@ -191,8 +191,8 @@ pub fn validate_table_name(name: &str) -> crate::error::PksResult<()> {
 ///
 /// B9 边界不变：白名单是精确匹配——`__fake`、`__audit_log_x` 等仿冒名
 /// 依旧被拒；只有可信内部代码以字面量常量调用才进得来。
-pub(crate) fn validate_table_name_system(name: &str) -> crate::error::PksResult<()> {
-    if crate::protocol::system_tables::is_system_table(name) {
+pub fn validate_table_name_system(name: &str) -> pks_common::error::PksResult<()> {
+    if crate::system_tables::is_system_table(name) {
         return Ok(());
     }
     validate_table_name(name)
@@ -206,15 +206,15 @@ pub(crate) fn validate_table_name_system(name: &str) -> crate::error::PksResult<
 /// 安全修复：除了拒绝 .. / 绝对路径 / null 字节外，
 /// 还强制 backup_path 必须以 .pksb 扩展名结尾，防止覆盖系统配置文件
 /// （如 .env / Cargo.toml / config/settings.json）。
-pub(crate) fn validate_backup_path(path: &str) -> crate::error::PksResult<()> {
+pub fn validate_backup_path(path: &str) -> pks_common::error::PksResult<()> {
     if path.is_empty() {
-        return Err(crate::error::PksError::ValidationError(
+        return Err(pks_common::error::PksError::ValidationError(
             "backup_path is empty".into(),
         ));
     }
     // null 字节注入防护
     if path.contains('\0') {
-        return Err(crate::error::PksError::ValidationError(
+        return Err(pks_common::error::PksError::ValidationError(
             "backup_path contains null byte".into(),
         ));
     }
@@ -224,19 +224,19 @@ pub(crate) fn validate_backup_path(path: &str) -> crate::error::PksResult<()> {
         use std::path::Component;
         match component {
             Component::ParentDir => {
-                return Err(crate::error::PksError::ValidationError(format!(
+                return Err(pks_common::error::PksError::ValidationError(format!(
                     "backup_path contains '..' (path traversal forbidden): {}",
                     path
                 )));
             }
             Component::RootDir => {
-                return Err(crate::error::PksError::ValidationError(format!(
+                return Err(pks_common::error::PksError::ValidationError(format!(
                     "backup_path must be relative (absolute path forbidden): {}",
                     path
                 )));
             }
             Component::Prefix(_) => {
-                return Err(crate::error::PksError::ValidationError(format!(
+                return Err(pks_common::error::PksError::ValidationError(format!(
                     "backup_path contains drive prefix (forbidden): {}",
                     path
                 )));
@@ -246,7 +246,7 @@ pub(crate) fn validate_backup_path(path: &str) -> crate::error::PksResult<()> {
     }
     // 安全修复：强制 .pksb 扩展名，防止覆盖系统文件（.env / Cargo.toml 等）
     if !path.ends_with(".pksb") {
-        return Err(crate::error::PksError::ValidationError(format!(
+        return Err(pks_common::error::PksError::ValidationError(format!(
             "backup_path must end with '.pksb' extension (got: {}). This prevents overwriting system files.",
             path
         )));
@@ -259,7 +259,7 @@ pub(crate) fn validate_backup_path(path: &str) -> crate::error::PksResult<()> {
             && s != "."
             && s != ".."
         {
-            return Err(crate::error::PksError::ValidationError(format!(
+            return Err(pks_common::error::PksError::ValidationError(format!(
                 "backup_path contains hidden file component '{}': {}",
                 s, path
             )));
@@ -271,14 +271,14 @@ pub(crate) fn validate_backup_path(path: &str) -> crate::error::PksResult<()> {
 /// 🟠-18.104: 校验目录路径（backup/restore 端点用）。
 /// 拒绝 `..` / null 字节 / 绝对路径 / Windows 盘符前缀 / 隐藏文件。
 /// 与 `validate_backup_path` 区别：不强求 `.pksb` 扩展名（目录可含多文件）。
-pub(crate) fn validate_dir_path(path: &str) -> crate::error::PksResult<()> {
+pub fn validate_dir_path(path: &str) -> pks_common::error::PksResult<()> {
     if path.is_empty() {
-        return Err(crate::error::PksError::ValidationError(
+        return Err(pks_common::error::PksError::ValidationError(
             "dir path is empty".into(),
         ));
     }
     if path.contains('\0') {
-        return Err(crate::error::PksError::ValidationError(
+        return Err(pks_common::error::PksError::ValidationError(
             "dir path contains null byte".into(),
         ));
     }
@@ -287,19 +287,19 @@ pub(crate) fn validate_dir_path(path: &str) -> crate::error::PksResult<()> {
         use std::path::Component;
         match component {
             Component::ParentDir => {
-                return Err(crate::error::PksError::ValidationError(format!(
+                return Err(pks_common::error::PksError::ValidationError(format!(
                     "dir path contains '..' (path traversal forbidden): {}",
                     path
                 )));
             }
             Component::RootDir => {
-                return Err(crate::error::PksError::ValidationError(format!(
+                return Err(pks_common::error::PksError::ValidationError(format!(
                     "dir path must be relative (absolute path forbidden): {}",
                     path
                 )));
             }
             Component::Prefix(_) => {
-                return Err(crate::error::PksError::ValidationError(format!(
+                return Err(pks_common::error::PksError::ValidationError(format!(
                     "dir path contains drive prefix (forbidden): {}",
                     path
                 )));
@@ -314,7 +314,7 @@ pub(crate) fn validate_dir_path(path: &str) -> crate::error::PksResult<()> {
             && s != "."
             && s != ".."
         {
-            return Err(crate::error::PksError::ValidationError(format!(
+            return Err(pks_common::error::PksError::ValidationError(format!(
                 "dir path contains hidden component '{}': {}",
                 s, path
             )));
@@ -323,7 +323,7 @@ pub(crate) fn validate_dir_path(path: &str) -> crate::error::PksResult<()> {
     Ok(())
 }
 
-fn validate_value_depth(val: &Value, max_depth: usize) -> crate::error::PksResult<()> {
+fn validate_value_depth(val: &Value, max_depth: usize) -> pks_common::error::PksResult<()> {
     // VAL2 修复：增加总节点计数限制，防止宽而浅的 JSON 导致遍历开销过大
     let mut node_count = 0usize;
     validate_depth(val, 0, max_depth, &mut node_count)
@@ -337,17 +337,17 @@ fn validate_depth(
     current: usize,
     max: usize,
     node_count: &mut usize,
-) -> crate::error::PksResult<()> {
+) -> pks_common::error::PksResult<()> {
     *node_count += 1;
     // VAL2: 超过总节点数上限则拒绝，防止 DoS
     if *node_count > MAX_VALUE_NODES {
-        return Err(crate::error::PksError::ValidationError(format!(
+        return Err(pks_common::error::PksError::ValidationError(format!(
             "value node count exceeds {} limit",
             MAX_VALUE_NODES
         )));
     }
     if current > max {
-        return Err(crate::error::PksError::ValidationError(format!(
+        return Err(pks_common::error::PksError::ValidationError(format!(
             "nesting exceeds {} levels",
             max
         )));

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use moka::sync::Cache;
 
-use crate::protocol::DsqpResponse;
+use crate::DsqpResponse;
 
 /// 幂等缓存配置
 #[derive(Debug, Clone)]
@@ -246,7 +246,7 @@ impl<'a> Drop for IdempotencySentinelGuard<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::DsqpResponse;
+    use crate::DsqpResponse;
 
     #[test]
     fn test_cache_miss_then_hit() {
@@ -297,7 +297,7 @@ mod tests {
         let err_resp = DsqpResponse {
             status: "error".to_string(),
             error: Some("DSQP 校验失败: id 必须为正".to_string()),
-            error_code: Some(crate::protocol::response_error_code::DsqpErrorCode::Unknown(
+            error_code: Some(crate::response_error_code::DsqpErrorCode::Unknown(
                 "PKS-VALIDATION-0001".to_string(),
             )),
             ..Default::default()
@@ -306,11 +306,11 @@ mod tests {
 
         // 同 key 再走 check_or_reserve：应命中缓存的错误响应（Miss 才会再执行）
         match cache.check_or_reserve(key) {
-            crate::protocol::IdempotencyHit::Hit(resp) => {
+            crate::IdempotencyHit::Hit(resp) => {
                 assert_eq!(resp.status, "error");
                 assert!(matches!(
                     resp.error_code,
-                    Some(crate::protocol::response_error_code::DsqpErrorCode::Unknown(ref code))
+                    Some(crate::response_error_code::DsqpErrorCode::Unknown(ref code))
                         if code == "PKS-VALIDATION-0001"
                 ));
             }

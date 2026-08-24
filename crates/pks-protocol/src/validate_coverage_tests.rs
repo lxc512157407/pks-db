@@ -1,8 +1,8 @@
-use crate::protocol::types::{AggregateField, AggregateFunction, AggregateSpec, Pagination};
+use crate::types::{AggregateField, AggregateFunction, AggregateSpec, Pagination};
 /// 覆盖率驱动测试：src/protocol/validate.rs 剩余边界条件
 ///
 /// 专注于未覆盖的边界条件和错误路径，补充到100%覆盖率
-use crate::protocol::{
+use crate::{
     ABSOLUTE_MAX_LIMIT, DsqpOperation, DsqpRequest, validate_request, validate_request_default,
 };
 use serde_json::json;
@@ -70,7 +70,9 @@ fn validate_backup_path_with_current_dir_prefix() {
     let req = DsqpRequest {
         operation: DsqpOperation::Backup,
         table: String::new(),
-        backup_path: Some("./backup/data".to_string()),
+        // .pksb 强制是后加的安全修复（validate.rs 安全修复注释），
+        // 陈旧断言补扩展名以保住"./ 前缀合法"这一测试本意
+        backup_path: Some("./backup/data.pksb".to_string()),
         ..Default::default()
     };
 
@@ -84,7 +86,7 @@ fn validate_backup_path_with_deep_relative_path() {
     let req = DsqpRequest {
         operation: DsqpOperation::Backup,
         table: String::new(),
-        backup_path: Some("a/b/c/d/e/f/g/backup".to_string()),
+        backup_path: Some("a/b/c/d/e/f/g/backup.pksb".to_string()),
         ..Default::default()
     };
 
@@ -153,22 +155,34 @@ fn validate_filter_depth_just_exceeds_limit() {
 
 #[test]
 fn validate_node_count_exact_limit() {
-    // 测试节点数正好在限制边界
-    let mut large_object = serde_json::Map::new();
-    for i in 0..100_000 {
-        large_object.insert(format!("key_{}", i), json!(i));
+    // 节点数限制按单个 filter 值计（validate_value_depth 每键独立计数器，
+    // 非全 filters map 总量——原断言按总量计，机制性陈旧）。
+    // 数组根 + N 个元素 = N+1 节点；判定为严格 > MAX_VALUE_NODES(100_000)。
+    let at_limit: Vec<serde_json::Value> = (0..99_999).map(|i| json!(i)).collect();
+    let over_limit: Vec<serde_json::Value> = (0..100_000).map(|i| json!(i)).collect();
+
+    for (values, expect_ok, label) in [
+        (at_limit, true, "exactly at limit"),
+        (over_limit, false, "over limit"),
+    ] {
+        let mut filters = serde_json::Map::new();
+        filters.insert("ids".to_string(), serde_json::Value::Array(values));
+        let req = DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "test".to_string(),
+            filters: map_to_hashmap(&filters),
+            ..Default::default()
+        };
+
+        let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
+        assert_eq!(
+            result.is_ok(),
+            expect_ok,
+            "node count {} ({:?})",
+            label,
+            result.err()
+        );
     }
-
-    let req = DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "test".to_string(),
-        filters: map_to_hashmap(&large_object),
-        ..Default::default()
-    };
-
-    // 节点数 = 100,000 个键 + 100,000 个值 = 200,000 个节点，超过限制
-    let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
-    assert!(result.is_err(), "Should exceed node count limit");
 }
 
 #[test]
@@ -413,11 +427,11 @@ fn validate_pagination_with_limit_at_custom_max() {
 fn validate_backup_path_with_special_chars() {
     // 测试包含特殊字符但合法的路径
     let special_paths = vec![
-        "backup_2023-07-15",
-        "backup.data",
-        "backup@server",
-        "backup[1]",
-        "backup(test)",
+        "backup_2023-07-15.pksb",
+        "backup.data.pksb",
+        "backup@server.pksb",
+        "backup[1].pksb",
+        "backup(test).pksb",
     ];
 
     for path in special_paths {
@@ -440,7 +454,11 @@ fn validate_backup_path_with_special_chars() {
 #[test]
 fn validate_backup_path_with_unicode_emoji() {
     // 测试包含emoji的路径
-    let emoji_paths = vec!["backup/📁/data", "backup/🗄️/2023", "backup/💾/files"];
+    let emoji_paths = vec![
+        "backup/📁/data.pksb",
+        "backup/🗄️/2023.pksb",
+        "backup/💾/files.pksb",
+    ];
 
     for path in emoji_paths {
         let req = DsqpRequest {

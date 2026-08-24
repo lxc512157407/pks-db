@@ -1,6 +1,6 @@
 #[cfg(test)]
 mod rate_limiter_tests {
-    use crate::protocol::rate_limiter::{RateLimitConfig, RateLimiter};
+    use crate::rate_limiter::{RateLimitConfig, RateLimiter};
     use std::sync::{Arc, Mutex};
     use std::thread;
     use std::time::Duration;

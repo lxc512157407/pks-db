@@ -26,7 +26,7 @@ all-features = true
 # 四个独立子包暂 exclude——保持其独立构建/独立 lock 语义不变，
 # 待 pks-db 成员 crate 成型后再评估挂靠（挂靠会引入 feature 统一，需单独验证批）。
 [workspace]
-members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview"]
+members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol"]
 exclude = [
     "fuzz",
     "plugins/obs-prometheus",
@@ -248,6 +248,9 @@ pks-learned-index = { path = "crates/pks-learned-index", optional = true }
 pks-approx = { path = "crates/pks-approx", optional = true }
 # Plan34 S3-e：物化视图域（optional，随 mat-view feature）
 pks-matview = { path = "crates/pks-matview", optional = true }
+# Plan34 S3-b：DSQP 线协议运行件（validate/限流/幂等缓存/系统表保护）。
+# 非 optional——validate 被 engine/storage/mcp 跨域常编引用。
+pks-protocol = { path = "crates/pks-protocol" }
 # 日期时间处理（sql_compat CURRENT_DATE 等函数）
 chrono = "0.4"
 # SIMD 加速 JSON 解析（P2：替换 DSQP/MCP 热点解析入口）

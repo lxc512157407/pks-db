@@ -36,8 +36,8 @@ shim/文档注释/测试伪装者。基线 = S0 初跑（13 环清单）。
 
 ## 剩余非环依赖（S3-b/S3-c/S5 crate 化时随行处理）
 
-- storage→protocol 2 处（backend_impl.rs:96/127 validate_table_name*）：
-  单向合法边，pks-protocol 立起后改 pks_protocol 路径
+- ~~storage→protocol 2 处（backend_impl.rs:96/127 validate_table_name*）~~：
+  S3-b 已收口改 pks_protocol 直引
 - datafusion→engine ~25 处 PksDb / datafusion→sql_compat 9 处纯函数：
   蓝图 L5→L4/L5 同层单向，保留
 - executor→storage 194 / executor→protocol 82：pks-executor crate 化的
@@ -45,7 +45,11 @@ shim/文档注释/测试伪装者。基线 = S0 初跑（13 环清单）。
 
 ## 环境统计
 
-- crate 家族：14 员（本日新增 pks-auth/pks-approx/pks-matview；plugin-core 补 index）
+- crate 家族：15 员（本日新增 pks-auth/pks-approx/pks-matview/pks-protocol；
+  plugin-core 补 index）
 - **13 环全破**；DoD ⑤ S3+S5 双里程碑生产环计数达成
-- 下一跑道：S3-b pks-protocol crate（画像已清洁）→ S3-c pks-storage →
-  executor/distributed 本体 crate 化（194+82 引用面）
+- S3-b pks-protocol crate 已立（validate/rate_limiter/idempotency_cache/
+  system_tables 四实件 + 3 测试迁入；storage 2 处 validate_table_name* 已改
+  pks_protocol 直引收口）
+- 下一跑道：S3-c pks-storage → executor/distributed 本体 crate 化
+  （194+82 引用面）

@@ -4,14 +4,17 @@
 pub use crate::executor::audit::audit_log;
 pub use crate::executor::audit::audit_log_helpers;
 pub use crate::executor::audit::audit_table;
+// Plan34 S3-b：validate/rate_limiter/idempotency_cache/system_tables 四个实文件
+// 已迁 crates/pks-protocol（DSQP 线协议运行件），本模块保留纯转发层——
+// `crate::protocol::validate::X` 等全库路径零改动。
+pub use pks_protocol::idempotency_cache;
 pub mod event;
 pub mod filter;
-pub mod idempotency_cache;
 pub mod operation;
 mod operation_helpers;
 #[cfg(test)]
 mod protocol_fuzz_corpus_supplement_tests;
-pub mod rate_limiter;
+pub use pks_protocol::rate_limiter;
 pub mod request;
 pub mod response;
 pub mod response_batch;
@@ -20,10 +23,10 @@ pub mod response_error;
 pub mod response_error_code;
 pub mod response_warning;
 /// 系统不可变表保护机制（append-only 系统表清单 + 校验 helper）。
-pub mod system_tables;
+pub use pks_protocol::system_tables;
 pub mod types;
 pub mod update_operations;
-pub mod validate;
+pub use pks_protocol::validate;
 
 // Re-export all public types so external `use crate::protocol::X` still works
 pub use event::{ChangeEvent, ChangeEventType};
@@ -136,15 +139,6 @@ mod protocol_types_invariant_tests;
 
 #[cfg(test)]
 mod protocol_types_tests;
-
-#[cfg(test)]
-mod protocol_validate_coverage_tests;
-
-#[cfg(test)]
-mod rate_limiter_tests;
-
-#[cfg(test)]
-mod idempotency_cache_tests;
 
 #[cfg(test)]
 mod protocol_boundary_bug_hunt_tests;

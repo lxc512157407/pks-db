@@ -4863,6 +4863,7 @@ dependencies = [
  "pks-matview",
  "pks-obs",
  "pks-plugin-core",
+ "pks-protocol",
  "pks-spatial",
  "pks-vector",
  "postcard",
@@ -4996,6 +4997,17 @@ name = "pks-plugin-core"
 version = "0.9.2"
 dependencies = [
  "pks-common",
+ "tracing",
+]
+
+[[package]]
+name = "pks-protocol"
+version = "0.9.2"
+dependencies = [
+ "moka",
+ "pks-common",
+ "proptest",
+ "serde_json",
  "tracing",
 ]
 
