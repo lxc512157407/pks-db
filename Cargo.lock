@@ -4731,6 +4731,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19f132c84eca552bf34cab8ec81f1c1dcc229b811638f9d283dceabe58c5569e"
 
 [[package]]
+name = "pks-auth"
+version = "0.9.2"
+dependencies = [
+ "argon2",
+ "base64 0.22.1",
+ "chrono",
+ "dashmap 7.0.0-rc2",
+ "hex",
+ "once_cell",
+ "parking_lot",
+ "pks-common",
+ "pks-crypto",
+ "rstest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "pks-common"
 version = "0.9.2"
 dependencies = [
@@ -4817,6 +4840,7 @@ dependencies = [
  "parking_lot",
  "parquet",
  "pgwire",
+ "pks-auth",
  "pks-common",
  "pks-crypto",
  "pks-fulltext",

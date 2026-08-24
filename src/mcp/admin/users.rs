@@ -414,7 +414,7 @@ where
         Ok(v) => v,
         Err(e) => return Ok(json_response(StatusCode::BAD_REQUEST, &err(&e.to_string()))),
     };
-    let key_hash = hex::encode(crate::crypto::sm3::Sm3Hash::hash(plaintext.as_bytes()));
+    let key_hash = hex::encode(user_registry::credential_hash(plaintext.as_bytes()));
     let row = credential_row(&uid, &cred_id, "api_key", &key_hash, expires_at);
     let entries = match auth_changes::dml_entry(
         crate::storage::wal::WalOpType::Insert,
