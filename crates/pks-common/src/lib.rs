@@ -18,6 +18,7 @@ pub mod column_value;
 pub mod entity;
 pub mod error;
 pub mod pipeline_types;
+pub mod protocol_types;
 pub mod pks_codec;
 pub mod principal;
 pub mod io_util;

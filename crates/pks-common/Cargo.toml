@@ -23,7 +23,8 @@ thiserror = "2"
 toml = "0.8"
 serde_json = "1"
 # 共享类型 serde derive（DistanceMetric 等，批 A 起）
-serde = { version = "1", features = ["derive"] }
+# "rc"：protocol_types::request.rs 的 Option<Arc<str>> filter_id（OPT-7）需 Arc 反序列化（根包同款）
+serde = { version = "1", features = ["derive", "rc"] }
 # entity（批：2026-08-23 迁入）的时间类型依赖；规格与根包一致（serde feature 由实体 derive 需要）
 chrono = { version = "0.4", features = ["serde"] }
 # entity registry/graph 的并发容器与锁；规格与根包逐字一致

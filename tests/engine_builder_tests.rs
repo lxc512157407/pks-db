@@ -7,6 +7,7 @@ use std::sync::Arc;
 use pks_db::config::PluginConfig;
 use pks_db::engine::PksDbBuilder;
 use pks_db::plugin::PluginRegistry;
+use pks_db::plugin::registry_defaults;
 
 // ========================================================================
 // memory() — 内存数据库 Builder
@@ -103,7 +104,7 @@ fn with_engine_empty_string_builds() {
 #[test]
 fn with_registry_marks_explicit() {
     // Arrange
-    let registry = Arc::new(PluginRegistry::with_defaults());
+    let registry = Arc::new(registry_defaults());
     let tmp_dir = std::env::current_dir()
         .expect("获取当前目录失败")
         .join("tests")
@@ -292,7 +293,7 @@ fn build_nonexistent_directory_fails_gracefully() {
 #[test]
 fn chained_persistent_with_engine_and_registry() {
     // Arrange
-    let registry = Arc::new(PluginRegistry::with_defaults());
+    let registry = Arc::new(registry_defaults());
     let tmp_dir = std::env::current_dir()
         .expect("获取当前目录失败")
         .join("tests")

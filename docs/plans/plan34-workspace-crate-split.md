@@ -281,3 +281,21 @@ S3-c pks-storage 资产清单（2026-08-24 夜间画像，只读盘点）：
 - **留根裁定件**（本会话 a5-a7）：approx_query_cache 0.5K / approximate_query 0.8K / materialized_view×2 1.1K / agent_memory(storage) 0.1K / observer+observe 0.4K——observer 系统协作件，S5 归 engine 或随 storage 核心批 trait 反转
 - **已 shim 完毕**：gpu/crypto(S2)、vector/diskann/quotient/hnsw_persist(a1)、graph 四模块+auto_embed(a2)、rtree(a3)、learned_index×2(a4)、bm25/tokenizer(S2-4)
 - 处置件：debug_*/round*/cov_*（死文件/测试归位，随批或 S6）
+
+### S4 战役（执行层，#13/#8 破环）
+
+S4-1 pks-auth 画像（2026-08-24 晨，纯文件工作；热区状态：user_registry.rs 1 个同事 WIP 文件，1029 行最大件）：
+- 域体量：13 文件 5462 行；根包消费面 55 文件（`crate::auth::` 引用）。
+- **依赖拓扑（比预期干净得多）**：
+  - `pks_common` 已就位：principal.rs/principal_context.rs 是 S1 下沉的 re-export 壳（principal_ctx 直接 use pks_common）。
+  - `crypto`（sm9_auth/sm9_node，638+195 行）：`crate::crypto::sm9`——**依赖方向正确**（pks-auth → pks-crypto，L3 → L1 无环），crypto-gm feature 门控在 mod.rs:42-82。
+  - `entity`（owner_stamp 512 行 1 处 FieldDef/FieldType）——entity 已在 common，迁后改 pks_common 路径。
+  - `storage` 四处中**生产面仅 2 处**：identity_group.rs:159/315 是 `use crate::storage::StorageBackend`/`CompactValue`（load_from_storage/persist 系统表读写——**StorageBackend trait 已下沉 common，CompactValue 亦然**，S3-b 已预清！）；leader_dml_hooks.rs 的 `crate::storage::wal::WalOpType`（1 处，纯枚举匹配）。column_security/user_registry 的 storage 引用全在 #[cfg(test)] 区。
+  - `protocol`（rbac 1 处 DsqpOperation + leader_dml_hooks 1 处 audit_log + column_security 2 处 DsqpResponse 生产面）：**这是唯一的硬耦合**——DsqpOperation/DsqpResponse 在 pks-protocol（S3-b 本体），audit_log 亦然。方向 auth→protocol 不成环（protocol 不依赖 auth），但要求 pks-protocol 先立或类型先下沉。
+  - `executor`（column_security 2 处）**全在 cfg(test)**——测试随 crate 迁走时需回根或 mock。
+- **执行序裁定：pks-auth 可在 pks-protocol 立起后立即动**（依赖链 auth→protocol→common 单向）；或者先把 DsqpOperation/DsqpResponse/DsqpRequest 三个协议枚举下沉 pks-common（它们是 serde 纯数据，与 ChangeEvent 同款手术）则 auth 完全解阻塞。**推荐后者**：约 200-300 行下沉换 S4 提前解锁，不赌 protocol 热区时间。
+- 其余 S4 前置：#13 ensure_user_tables 挪 engine 侧（auth/user_registry.rs:450,704,712，同事热区内）；#8 drop_table.rs:168 EntityPersister trait 反转（executor 域）。
+
+**协议类型族下沉（2026-08-24 晨，S4 解锁批，手术完待验收）**：operation（661 行，含 declare_dsqp_operations 文件内私有宏）/request（350）/response（221）/response_error（83）/response_error_code（178）/response_warning（37）/types（84）/response_batch（32）八文件 ≈1645 行整族下沉 `pks_common::protocol_types`（目录模块）。画像零意外：operation/types/error×3/warning 五文件零 crate 依赖（serde only）；request 的 saga/pipeline 引用 S3-b 预清已就位（改 common 内路径）；response 的 PksError 已在 common；batch 纯数据连坐。原位八文件全改 `pub use pks_common::protocol_types::x::*;` shim——`crate::protocol::DsqpOperation/Request/Response` 顶层路径经 mod.rs pub use 链零改动（全库 222 消费文件）。**auth→protocol 硬耦合就此斩断**（auth 引的恰是这三个类型 + audit_log；audit_log 待 S3-b 本体）。
+
+**验收落账（2026-08-24）**：四错误两轮清——①E0277×3：request.rs `Option<Arc<str>>` filter_id 需 serde "rc" feature（pks-common Cargo.toml 补齐，根包同款）；②静态画像盲区再现：`impl FromStr for DsqpOperation`（operation_helpers.rs）与 `impl DsqpResponse` 扩展构造器（response_builders.rs，ok_with_pagination/ok_with_warnings/dry_run_result/explain_result）**孤儿/固有 impl 必须随类型同 crate**——E0117/E0116/E0599 三连暴露，两 impl 块整体下沉（FromStr→operation.rs 尾部、构造器→response.rs 尾部），原位两文件转空壳说明（mod 声明与外部路径不变）。验收门全绿：check -p pks-common ✓ / check --lib 0 错 ✓ / check --tests 955 目标全绿 ✓ / pks-common crate 测试 197 全绿 ✓。**顺手清偿 S1 破环#4 遗留债**：tests/engine_builder_tests.rs 两处 `PluginRegistry::with_defaults()` 旧关联函数 API → `registry_defaults()`（根包自由函数，Plan34 破环#4 迁移时漏改，check --tests 首查即暴露）。经验固化：类型下沉清单必须含**孤儿 impl/固有 impl/trait impl 三类连坐排查**（grep `impl.*for Type`/`impl Type {` 于全库），仅看类型定义文件会漏。
