@@ -51,5 +51,6 @@ shim/文档注释/测试伪装者。基线 = S0 初跑（13 环清单）。
 - S3-b pks-protocol crate 已立（validate/rate_limiter/idempotency_cache/
   system_tables 四实件 + 3 测试迁入；storage 2 处 validate_table_name* 已改
   pks_protocol 直引收口）
-- 下一跑道：S3-c pks-storage → executor/distributed 本体 crate 化
-  （194+82 引用面）
+- 下一跑道：S3-c pks-storage（画像已出：docs/reports/s3c_storage_profile.md，
+  33K 本体 + pks-bitcask 前置批 26.5K + 24 死文件清理，六批方案）→
+  executor/distributed 本体 crate 化（194+82 引用面）
