@@ -487,3 +487,19 @@ S4-1 pks-auth 画像（2026-08-24 晨，纯文件工作；热区状态：user_re
 **验证门**：pks-mcp default + 全 feature 面（9 feature 全开）绿；root --lib/--lib --tests/--no-default-features + mcp-sdk+sql-compat+dfi 组合档全绿；check-test-ratio.sh 过；63 rename 全 100% + lib.rs 单文件 RM（别名区 125 行）。
 
 **S5 全段完成**：config→engine→sql-compat→datafusion(+pgwire 回挂)→mcp 五批七 crate，L4/L5 层全部就位。剩 facade 定型（root 重导出+bin/cli/bench/ffi 收口）+ S6 收尾。
+
+## facade 定型落账（2026-08-25）：root 重导出面冻结 + bin/cli/bench/ffi 收口
+
+**验证矩阵（全绿）**：
+- `cargo check --lib`（default + no-default）
+- `cargo check --lib --tests`
+- `cargo check --bins`（pks-db + benchmark）
+- `cargo check --benches`
+- `cargo check --examples`
+- `check-test-ratio.sh` 过
+
+**导出面审计**：grep 全库 `pks_db::X` 消费，tests 450 文件 + bin/cli/bench/ffi 全部 21 个顶级路径（auth/cache/cli/config/crypto/datafusion/distributed/engine/entity/error/execution/executor/hooks/mcp/metrics/monitoring/net_guard/pgwire/plugin/protocol/sql_compat/storage）在位；标量符号 PksDb/PksError/PksResult/DsqpOperation/DsqpRequest/DsqpResponse/PKS_DB_VERSION/memory_db 全部 pub use 导出。
+
+**src 残余结构（S6 收口）**：shim 30 个（auth 14 / crypto 6 / protocol 51 含测试 / storage 430 含测试 / 顶层散装 10）+ 461 个 tests 文件。lib.rs 挂载点冻结——后续只做测试归位改名，不动生产路径。
+
+**no-default 面已知缺口（归 S6）**：`tests/storage_tokenizer_tests.rs`（bm25/tokenizer 需 fulltext/vector-search）、`tests/executor_text_hybrid_ops_tests.rs`（execute_text_search 需 vector-search）、`src/storage/alt_index_*_tests.rs`（alt_index 需 feature）、`src/storage/agent_memory_tests.rs`（agent_memory 需 ai-native）——共 4 处，全是 feature 门后测试直引，S6 测试归位时一并修正。
