@@ -13,7 +13,7 @@ rem   注意：可锁屏；电源计划必须设为"从不睡眠"，屏幕可关
 rem   报告：benches\reports\tpch_report.md（每晚覆盖，重要数据记得归档）
 rem ============================================================
 
-set "BIN_NAME=tpch_bench-0e2838b15ba878d7.exe"
+set "BIN_NAME=tpch_bench-3c458ef75bf52b6e.exe"
 set "BIN=D:\pks-cache\pks-db\target\release\deps\%BIN_NAME%"
 set "VBS=F:\datachain\pks-db\benches\nightly_launch.vbs"
 set "GATELOG=F:\datachain\pks-db\benches\reports\nightly_gate.log"
@@ -56,7 +56,7 @@ rem ---------------- 全部门控通过，发射 ----------------
 > "%VBS%" echo Set sh = CreateObject("WScript.Shell")
 >> "%VBS%" echo sh.Environment("PROCESS")("TPCH_SF") = "50"
 >> "%VBS%" echo sh.CurrentDirectory = "F:\datachain\pks-db"
->> "%VBS%" echo sh.Run "cmd /c D:\pks-cache\pks-db\target\release\deps\tpch_bench-0e2838b15ba878d7.exe > F:\datachain\pks-db\benches\reports\main_sf05_run.log 2>&1", 0, False
+>> "%VBS%" echo sh.Run "cmd /c %BIN% > F:\datachain\pks-db\benches\reports\main_sf05_run.log 2>&1", 0, False
 
 wscript.exe "%VBS%"
 echo [%date% %time%] LAUNCHED free=%FREE%GB >> "%GATELOG%"
