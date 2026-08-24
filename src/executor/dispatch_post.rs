@@ -224,7 +224,7 @@ impl DsqpExecutor {
             // 缓存永远不命中的 bug。
             #[cfg(feature = "approx-query")]
             self.approx_cache.put(
-                &self.observers,
+                self.observers.as_ref(),
                 &req.table,
                 &req.filters,
                 &all_fields,

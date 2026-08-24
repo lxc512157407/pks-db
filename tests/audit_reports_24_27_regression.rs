@@ -123,7 +123,7 @@ fn r27_o2_approx_cache_invalidate_then_get_misses() {
     let observers = std::sync::Arc::new(ObserverSystem::new());
     // 9c660467 后缓存键维度扩到 order_by/pagination/distinct，测试注入补齐三维
     cache.put(
-        &observers,
+        observers.as_ref(),
         "tbl",
         &filters,
         &fields,

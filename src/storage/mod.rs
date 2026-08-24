@@ -40,6 +40,27 @@ pub mod approx_query_cache;
 #[cfg(feature = "approx-query")]
 pub mod approximate_query;
 pub mod auto_embed;
+
+/// `ObserverSystem` 实现 pks-approx 的 `TableChangeNotifier` 窄 trait
+/// （plan34 S3-d 孤儿规则落位：trait 在 pks-approx、类型在根包，impl 必须在
+/// 根包。`&Arc<ObserverSystem>` 不能 blanket impl——Arc 覆盖本地类型，E0117；
+/// 调用点统一 `arc.as_ref()` 传 `&ObserverSystem`）。
+#[cfg(feature = "approx-query")]
+mod approx_notifier_impl {
+    use crate::storage::approx_query_cache::TableChangeNotifier;
+    use crate::storage::observer::ObserverSystem;
+    use pks_common::change_event::ChangeEvent;
+
+    impl TableChangeNotifier for ObserverSystem {
+        fn register_change_observer(
+            &self,
+            table: &str,
+            callback: Box<dyn Fn(&ChangeEvent) + Send + Sync>,
+        ) -> u64 {
+            self.register_observer(table, move |event| callback(event))
+        }
+    }
+}
 pub mod binary_codec;
 pub mod bitcask;
 pub mod bitcask_backend;

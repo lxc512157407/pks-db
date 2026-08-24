@@ -1,0 +1,22 @@
+# pks-approx — PKS-DB 近似查询域（Plan34 S3-d，feature: approx-query）
+#
+# 定位（plan34 §6 L2 optional feature crate）：approximate_query（采样聚合 +
+# HyperLogLog 基数估算，ICDE'25/SIGMOD'25 自适应采样）+ approx_query_cache
+# （查询指纹 + 二进制缓存 + 语义近似匹配，~1.2K 行）。
+# 铁律：零业务域依赖——协议类型（OrderBy/Pagination/SortDirection/ChangeEvent）
+# 全部取自 pks-common；ObserverSystem 依赖经 TableChangeNotifier 窄 trait 反转
+# （根包 impl 到 ObserverSystem）。
+[package]
+name = "pks-approx"
+version = "0.9.2"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+description = "PKS-DB approximate query engine + cache"
+
+[dependencies]
+pks-common = { path = "../pks-common" }
+# 规格与根包逐字一致
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"

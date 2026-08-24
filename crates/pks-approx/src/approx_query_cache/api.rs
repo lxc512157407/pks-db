@@ -5,10 +5,24 @@
 //! 实现成熟度: [Partial]
 
 use super::cache::{encode_rows_binary, ApproxCache};
-use crate::storage::observer::ObserverSystem;
+use pks_common::change_event::ChangeEvent;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
+
+/// 表变更通知源（pks-approx crate 内窄 trait，plan34 S3-d）。
+///
+/// 根包 `ObserverSystem` 的 impl 在根包 `src/storage/mod.rs`（孤儿规则：
+/// trait 在本 crate、ObserverSystem 在根包，同根包 impl 合法）。语义与
+/// `ObserverSystem::register_observer` 一致：注册按表回调，返回观测者 id。
+/// `&Arc<ObserverSystem>` 直传的 blanket impl 同样在根包。
+pub trait TableChangeNotifier {
+    fn register_change_observer(
+        &self,
+        table: &str,
+        callback: Box<dyn Fn(&ChangeEvent) + Send + Sync>,
+    ) -> u64;
+}
 
 /// 实例级近似查询缓存。
 pub struct ApproxQueryCache {
@@ -34,8 +48,8 @@ impl ApproxQueryCache {
         table: &str,
         filters: &HashMap<String, Value>,
         fields: &[String],
-        order_by: &[crate::protocol::OrderBy],
-        pagination: Option<&crate::protocol::Pagination>,
+        order_by: &[pks_common::protocol_types::OrderBy],
+        pagination: Option<&pks_common::protocol_types::Pagination>,
         distinct: bool,
     ) -> Option<(Vec<u8>, u64)> {
         let key = query_fingerprint(table, filters, fields, order_by, pagination, distinct);
@@ -55,14 +69,14 @@ impl ApproxQueryCache {
     /// 写入缓存（二进制序列化 + 智能适配）。
     ///
     /// 🔴 键维度与 get 对齐（order_by/pagination/distinct），否则写读键不一致。
-    pub fn put(
+    pub fn put<N: TableChangeNotifier + ?Sized>(
         &self,
-        observers: &Arc<ObserverSystem>,
+        observers: &N,
         table: &str,
         filters: &HashMap<String, Value>,
         fields: &[String],
-        order_by: &[crate::protocol::OrderBy],
-        pagination: Option<&crate::protocol::Pagination>,
+        order_by: &[pks_common::protocol_types::OrderBy],
+        pagination: Option<&pks_common::protocol_types::Pagination>,
         distinct: bool,
         data: Vec<HashMap<String, Value>>,
         total: u64,
@@ -89,10 +103,11 @@ impl ApproxQueryCache {
             .expect("registered tables lock poisoned");
         if !tables.iter().any(|t| t == table) {
             let cache_arc = Arc::clone(&self.cache);
-            let _observer_id = observers.register_observer(table, move |event| {
-                let mut cache = cache_arc.write().unwrap_or_else(|p| p.into_inner());
-                cache.invalidate_table(&event.table);
-            });
+            let _observer_id = observers
+                .register_change_observer(table, Box::new(move |event| {
+                    let mut cache = cache_arc.write().unwrap_or_else(|p| p.into_inner());
+                    cache.invalidate_table(&event.table);
+                }));
             tables.push(table.to_string());
         }
     }
@@ -139,8 +154,8 @@ pub fn query_fingerprint(
     table: &str,
     filters: &HashMap<String, Value>,
     fields: &[String],
-    order_by: &[crate::protocol::OrderBy],
-    pagination: Option<&crate::protocol::Pagination>,
+    order_by: &[pks_common::protocol_types::OrderBy],
+    pagination: Option<&pks_common::protocol_types::Pagination>,
     distinct: bool,
 ) -> String {
     use std::collections::BTreeMap;
@@ -153,7 +168,7 @@ pub fn query_fingerprint(
             format!(
                 "{}:{}",
                 o.field,
-                if o.direction == crate::protocol::SortDirection::Desc {
+                if o.direction == pks_common::protocol_types::types::SortDirection::Desc {
                     "desc"
                 } else {
                     "asc"

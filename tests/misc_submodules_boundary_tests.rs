@@ -803,7 +803,7 @@ fn approx_query_cache_put_under_ten_rows_skips_storage() {
 
     // Act
     cache.put(
-        &observers,
+        observers.as_ref(),
         &table,
         &query_filters,
         &fields,

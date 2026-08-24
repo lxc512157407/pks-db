@@ -34,7 +34,7 @@ fn max_entries_zero_does_not_store_entries() {
     let fields = vec!["id".to_string(), "name".to_string()];
 
     cache.put(
-        &observers,
+        observers.as_ref(),
         "approx_zero_capacity",
         &query_filters,
         &fields,
@@ -62,7 +62,7 @@ fn ttl_zero_entries_are_immediately_unavailable_and_removed_on_exact_lookup() {
     let fields = vec!["id".to_string()];
 
     cache.put(
-        &observers,
+        observers.as_ref(),
         "approx_ttl_zero",
         &query_filters,
         &fields,
@@ -94,7 +94,7 @@ fn cache_put_skips_rows_with_key_longer_than_binary_format_limit() {
     let data = vec![oversized; 10];
 
     cache.put(
-        &observers,
+        observers.as_ref(),
         "approx_long_key",
         &query_filters,
         &fields,
@@ -125,7 +125,7 @@ fn cache_put_skips_rows_with_value_longer_than_binary_format_limit() {
     let data = vec![oversized; 10];
 
     cache.put(
-        &observers,
+        observers.as_ref(),
         "approx_long_value",
         &query_filters,
         &fields,
@@ -183,7 +183,7 @@ fn invalidate_table_removes_exact_and_semantic_hits_for_that_table_only() {
     let fields = vec!["id".to_string()];
 
     cache.put(
-        &observers,
+        observers.as_ref(),
         "approx_invalidate_a",
         &query_filters,
         &fields,
@@ -194,7 +194,7 @@ fn invalidate_table_removes_exact_and_semantic_hits_for_that_table_only() {
         10,
     );
     cache.put(
-        &observers,
+        observers.as_ref(),
         "approx_invalidate_b",
         &query_filters,
         &fields,
