@@ -4772,6 +4772,7 @@ dependencies = [
  "crc32fast",
  "dashmap 7.0.0-rc2",
  "datafusion",
+ "once_cell",
  "parking_lot",
  "postcard",
  "proptest",

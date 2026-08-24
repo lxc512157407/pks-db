@@ -1,7 +1,7 @@
 /// 更新操作和快照键解析
 use crate::error::{PksError, PksResult};
-use pks_common::protocol_types::UpdateOperation;
-use crate::storage::pks_backend::types::CompactValue;
+use crate::protocol_types::UpdateOperation;
+use crate::value::CompactValue;
 
 /// 应用更新操作（公共函数，供 bitcask_backend 复用）
 pub fn apply_update_operation_to_value(

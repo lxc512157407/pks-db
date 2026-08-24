@@ -3,12 +3,12 @@
 /// 提供 Row 与 JSON 字节之间的转换：
 /// - deserialize_row_json：支持新旧两种格式
 /// - row_to_json_bytes：新格式序列化
-use crate::storage::binary_codec;
+use crate::binary_codec;
 use serde_json::Value;
 use smallvec::SmallVec;
 use std::sync::Arc;
 
-use super::types::{CompactValue, Row};
+use crate::value::{CompactValue, Row};
 
 /// JSON 反序列化兼容层 — 支持新旧两种 Row 格式
 /// 旧格式: {"key":1,"values":{"field":value,...}}

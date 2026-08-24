@@ -15,19 +15,22 @@
 //! - utils：工具函数
 
 pub mod decimal;
-pub mod serialize;
-pub mod timestamp;
-pub mod transaction;
+/// serialize/timestamp/transaction/utils 已下沉 pks_common::backend_utils
+/// （Plan34 S3-c 批2A），原位 re-export 保持全库
+/// `crate::storage::pks_backend::X` 路径零改动。
+pub use pks_common::backend_utils::serialize;
+pub use pks_common::backend_utils::timestamp;
+pub use pks_common::backend_utils::transaction;
 pub mod types;
-pub mod utils;
+pub use pks_common::backend_utils::utils;
 
 // Re-export types
-pub use timestamp::TimestampOracle;
-pub use transaction::{Transaction, TransactionStatus};
 pub use types::{CompactValue, Row, SmallStr};
+pub use pks_common::backend_utils::TimestampOracle;
+pub use pks_common::backend_utils::{Transaction, TransactionStatus};
 
 // Re-export utilities for external use
-pub use utils::{apply_update_operation_to_value, eval_filter_op, filter_rows, project_fields};
+pub use pks_common::backend_utils::utils::{apply_update_operation_to_value, eval_filter_op, filter_rows, project_fields};
 
 /// （Plan34 S3-b：SealedRegionMeta/RangeBound/NumericOrStr/RangeHint 已下沉
 /// pks_common::storage_backend，原位 re-export 保持

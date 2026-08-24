@@ -1,15 +1,15 @@
 #![allow(clippy::items_after_test_module)]
 /// 字段投影和值转换
-use crate::storage::pks_backend::types::{CompactValue, Row};
+use crate::value::{CompactValue, Row};
 use serde_json::Value;
 use smallvec::SmallVec;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-// （Plan34 S3-b：values_to_compact 已下沉 pks_common::storage_backend
+// （Plan34 S3-b：values_to_compact 已下沉 crate::storage_backend
 // （StorageBackend trait 默认体消费），原位 re-export 保持
 // `crate::storage::pks_backend::utils::values_to_compact` 零改动。）
-pub use pks_common::storage_backend::values_to_compact;
+pub use crate::storage_backend::values_to_compact;
 
 // ============================================================================
 // 铁律 29 阶段 1-2 测试：project 覆盖率测试

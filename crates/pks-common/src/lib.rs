@@ -14,6 +14,7 @@
 
 pub mod change_event;
 pub mod binary_codec;
+pub mod backend_utils;
 pub mod columnar_types;
 pub mod decimal;
 pub mod column_value;
