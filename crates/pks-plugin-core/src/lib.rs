@@ -15,6 +15,7 @@
 //! 根包经 `pub use pks_plugin_core::...` 别名保持全库 `crate::plugin::` 零改动。
 
 pub mod embedding;
+pub mod index;
 pub mod observability;
 pub mod optimizer;
 pub mod protocol;
