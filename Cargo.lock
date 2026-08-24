@@ -4901,6 +4901,7 @@ dependencies = [
  "pks-plugin-core",
  "pks-protocol",
  "pks-spatial",
+ "pks-storage",
  "pks-vector",
  "postcard",
  "postgres-types",
@@ -5054,6 +5055,21 @@ dependencies = [
  "postcard",
  "serde",
  "tempfile",
+]
+
+[[package]]
+name = "pks-storage"
+version = "0.9.2"
+dependencies = [
+ "pks-approx",
+ "pks-bitcask",
+ "pks-common",
+ "pks-plugin-core",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]

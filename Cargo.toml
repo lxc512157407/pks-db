@@ -26,7 +26,7 @@ all-features = true
 # 四个独立子包暂 exclude——保持其独立构建/独立 lock 语义不变，
 # 待 pks-db 成员 crate 成型后再评估挂靠（挂靠会引入 feature 统一，需单独验证批）。
 [workspace]
-members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask"]
+members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask", "crates/pks-storage"]
 exclude = [
     "fuzz",
     "plugins/obs-prometheus",
@@ -204,7 +204,7 @@ learned-index = ["vector-search", "dep:pks-learned-index", "pks-bitcask/learned-
 # 空间索引：R-Tree
 spatial = ["dep:pks-spatial"]
 # 近似查询：采样聚合 + 查询结果缓存（Plan34 S3-d 起经 pks-approx crate）
-approx-query = ["dep:pks-approx"]
+approx-query = ["dep:pks-approx", "pks-storage/approx-query"]
 # 物化视图：增量维护视图 + 物化视图管理器（Plan34 S3-e 起经 pks-matview crate）
 mat-view = ["dep:pks-matview"]
 # 故障注入点（crash 注入测试用）。启用后生产代码中的 fail::fail_point! 宏生效。
@@ -254,6 +254,7 @@ pks-protocol = { path = "crates/pks-protocol" }
 # Plan34 S3-c 批2：L0 热区行缓冲引擎（bitcask 家族 + region/gc/secure/strategy
 # 随行件）。非 optional——pax_backend 与 StorageCore 消费链常编。
 pks-bitcask = { path = "crates/pks-bitcask" }
+pks-storage = { path = "crates/pks-storage" }
 # 日期时间处理（sql_compat CURRENT_DATE 等函数）
 chrono = "0.4"
 # SIMD 加速 JSON 解析（P2：替换 DSQP/MCP 热点解析入口）

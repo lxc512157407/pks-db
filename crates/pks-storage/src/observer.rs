@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
-use crate::error::PksResult;
+use pks_common::error::PksResult;
 use pks_common::change_event::ChangeEvent;
 
 // STATIC_OK: 原子事件序列号 — 仅用于生成唯一 ID，无数据竞争风险
@@ -80,7 +80,7 @@ impl ObserverSystem {
             filters: None,
             callback: Arc::new(callback),
         };
-        crate::lock_util::write_or_recover(&self.observers).push(entry);
+        pks_common::lock_util::write_or_recover(&self.observers).push(entry);
         id
     }
 
@@ -99,13 +99,13 @@ impl ObserverSystem {
             filters: Some(filters),
             callback: Arc::new(callback),
         };
-        crate::lock_util::write_or_recover(&self.observers).push(entry);
+        pks_common::lock_util::write_or_recover(&self.observers).push(entry);
         id
     }
 
     /// 取消注册观察者
     pub fn unregister_observer(&self, observer_id: u64) -> bool {
-        let mut observers = crate::lock_util::write_or_recover(&self.observers);
+        let mut observers = pks_common::lock_util::write_or_recover(&self.observers);
         let len_before = observers.len();
         observers.retain(|entry| entry.id != observer_id);
         observers.len() != len_before
@@ -117,7 +117,7 @@ impl ObserverSystem {
     pub fn dispatch_event(&self, event: ChangeEvent) {
         const MAX_EVENTS_PER_TABLE: usize = 10000;
         {
-            let mut buffer = crate::lock_util::write_or_recover(&self.event_buffer);
+            let mut buffer = pks_common::lock_util::write_or_recover(&self.event_buffer);
             let evts = buffer.entry(event.table.clone()).or_default();
             evts.push(event.clone());
             if evts.len() > MAX_EVENTS_PER_TABLE {
@@ -126,7 +126,7 @@ impl ObserverSystem {
         }
         // B40: 先持读锁收集匹配的 callback，释放锁后再调用
         let matched_callbacks: Vec<ObserverCallback> = {
-            let observers = crate::lock_util::read_or_recover(&self.observers);
+            let observers = pks_common::lock_util::read_or_recover(&self.observers);
             observers
                 .iter()
                 .filter(|entry| entry.table == event.table)
@@ -146,7 +146,7 @@ impl ObserverSystem {
 
     /// Pull events (Pull/Subscribe mode) - returns events since timestamp
     pub fn pull_events(&self, table: &str, since: u64, limit: usize) -> Vec<ChangeEvent> {
-        let buffer = crate::lock_util::read_or_recover(&self.event_buffer);
+        let buffer = pks_common::lock_util::read_or_recover(&self.event_buffer);
         match buffer.get(table) {
             Some(evts) => evts
                 .iter()
@@ -172,12 +172,12 @@ impl ObserverSystem {
         filters: Option<HashMap<String, serde_json::Value>>,
     ) -> PksResult<u64> {
         let id = EVENT_SEQ.fetch_add(1, Ordering::Relaxed);
-        crate::lock_util::write_or_recover(&self.push_queues).insert(id, Vec::new());
+        pks_common::lock_util::write_or_recover(&self.push_queues).insert(id, Vec::new());
 
         let queue_id = id;
         let this = Arc::clone(self);
         let cb = move |event: &ChangeEvent| {
-            let mut queues = crate::lock_util::write_or_recover(&this.push_queues);
+            let mut queues = pks_common::lock_util::write_or_recover(&this.push_queues);
             if let Some(q) = queues.get_mut(&queue_id)
                 && q.len() < 1000
             {
@@ -190,7 +190,7 @@ impl ObserverSystem {
         } else {
             self.register_observer(table, cb)
         };
-        crate::lock_util::write_or_recover(&self.push_observer_map).insert(id, observer_id);
+        pks_common::lock_util::write_or_recover(&self.push_observer_map).insert(id, observer_id);
         Ok(id)
     }
 
@@ -200,7 +200,7 @@ impl ObserverSystem {
     /// 在单 API key 模式下（当前默认鉴权模式）不存在 IDOR 问题——所有请求共享同一 key。
     /// 未来引入多用户/多租户时，需在此处校验 subscription_id 归属。
     pub fn drain_push_events(&self, subscription_id: u64) -> Vec<ChangeEvent> {
-        let mut queues = crate::lock_util::write_or_recover(&self.push_queues);
+        let mut queues = pks_common::lock_util::write_or_recover(&self.push_queues);
         queues
             .get_mut(&subscription_id)
             .map(std::mem::take)
@@ -209,26 +209,26 @@ impl ObserverSystem {
 
     /// 检查 push 队列是否有待推送事件
     pub fn has_push_events(&self, subscription_id: u64) -> usize {
-        let queues = crate::lock_util::read_or_recover(&self.push_queues);
+        let queues = pks_common::lock_util::read_or_recover(&self.push_queues);
         queues.get(&subscription_id).map(|q| q.len()).unwrap_or(0)
     }
 
     /// 清理 push 队列（取消订阅时调用）
     pub fn cleanup_push_subscription(&self, subscription_id: u64) {
         let observer_id = {
-            let mut map = crate::lock_util::write_or_recover(&self.push_observer_map);
+            let mut map = pks_common::lock_util::write_or_recover(&self.push_observer_map);
             map.remove(&subscription_id)
         };
         if let Some(observer_id) = observer_id {
             self.unregister_observer(observer_id);
         }
-        crate::lock_util::write_or_recover(&self.push_queues).remove(&subscription_id);
+        pks_common::lock_util::write_or_recover(&self.push_queues).remove(&subscription_id);
     }
 
     /// 裁剪事件缓冲区
     #[allow(dead_code)]
     pub fn prune_events(&self, table: &str, keep_last: usize) {
-        let mut buffer = crate::lock_util::write_or_recover(&self.event_buffer);
+        let mut buffer = pks_common::lock_util::write_or_recover(&self.event_buffer);
         if let Some(evts) = buffer.get_mut(table)
             && evts.len() > keep_last
         {

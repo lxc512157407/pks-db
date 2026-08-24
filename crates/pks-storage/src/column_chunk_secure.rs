@@ -2,8 +2,8 @@
 //!
 //! 只作用于 .pax 文件里的列块字节，不改变内存中的 ColumnBlock 结构，避免破坏列裁剪和向量化扫描。
 
-use crate::error::{PksError, PksResult};
-use crate::storage::secure_record::{CryptoProvider, open_record, provider_from_env, seal_record};
+use pks_common::error::{PksError, PksResult};
+use pks_bitcask::secure_record::{CryptoProvider, open_record, provider_from_env, seal_record};
 use std::io;
 use std::sync::OnceLock;
 
@@ -21,10 +21,10 @@ const HEADER_LEN: usize = 8;
 /// 修复：用 OnceLock 在进程内缓存首个成功构造的 provider，保证同一进程内 seal
 /// 与 open 共享同一组签名密钥。（CryptoProvider: Send + Sync，Arc<dyn> 可安全
 /// 放入 OnceLock。）
-static PAX_PROVIDER: OnceLock<Option<crate::storage::secure_record::SharedCryptoProvider>> =
+static PAX_PROVIDER: OnceLock<Option<pks_bitcask::secure_record::SharedCryptoProvider>> =
     OnceLock::new();
 
-fn cached_pax_provider() -> Option<crate::storage::secure_record::SharedCryptoProvider> {
+fn cached_pax_provider() -> Option<pks_bitcask::secure_record::SharedCryptoProvider> {
     PAX_PROVIDER.get_or_init(provider_from_env).clone()
 }
 
@@ -109,7 +109,7 @@ fn to_io_error(err: PksError) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::secure_record::provider_for_test;
+    use pks_bitcask::secure_record::provider_for_test;
 
     #[test]
     fn test_column_chunk_secure_roundtrip() {

@@ -80,3 +80,6 @@
   round29 两孤本救回挂载改名 dedup_boundary_tests/error_handling_boundary_tests，
   顺修 8 处 unused + 3 处恒真断言；check --lib --tests 0 错 0 警；运行时验证留夜间窗口）。
 - 批6 余项（测试分流随 pks-storage 迁移）：未启动。
+- 批3 pks-storage 骨架+叶子层：**已完成**（本 commit；15 散装叶 + table + columnar_store；
+  孤儿 impl 随 ObserverSystem 挪入；approx-query feature 门控跨 crate impl 首例；
+  check --lib/--tests/三档 feature 0 错）。

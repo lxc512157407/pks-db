@@ -6,7 +6,7 @@
 //! 本模块作为 storage 层统一 ZoneMap 实现，
 //! 供 columnar_store、pax_backend、filter_optimizer 等模块共享。
 
-use crate::storage::columnar_store::ColumnValue;
+use crate::columnar_store::ColumnValue;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 

@@ -2,7 +2,7 @@
 ///
 /// 覆盖 compact 后数据完整性、tombstone 清理、空间回收
 /// 注意：compact 需要持久化引擎（内存模式不支持文件 swap）
-use crate::storage::bitcask::engine::PksEngine;
+use pks_bitcask::bitcask::engine::PksEngine;
 
 #[test]
 fn test_compact_preserves_live_data() {

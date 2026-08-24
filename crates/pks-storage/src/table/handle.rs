@@ -2,11 +2,12 @@
 //!
 //! 该结构把存储引擎、索引插件和统计收集器组合在单个表级入口，避免继续扩张执行器状态。
 
-use crate::entity::EntityDef;
-use crate::error::PksResult;
-use crate::plugin::IndexPlugin;
-use crate::storage::pks_backend::{CompactValue, Row, StorageBackend};
-use crate::storage::table::{StatsCollector, TableStats};
+use pks_common::entity::EntityDef;
+use pks_common::error::PksResult;
+use pks_plugin_core::index::IndexPlugin;
+use pks_common::storage_backend::StorageBackend;
+use pks_common::value::{CompactValue, Row};
+use crate::table::{StatsCollector, TableStats};
 use std::sync::Arc;
 
 /// 表级组合根。

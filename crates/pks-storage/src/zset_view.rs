@@ -190,16 +190,16 @@ impl ZSetView {
     /// Insert → +1 权重
     /// Delete → -1 权重
     /// Update → 先 -1 再 +1（语义上等价于删除旧值插入新值）
-    pub fn apply_change(&mut self, table: &str, key: &[u8], op: crate::storage::ChangeOp) {
+    pub fn apply_change(&mut self, table: &str, key: &[u8], op: crate::observe::ChangeOp) {
         let zset = self.tables.entry(table.to_string()).or_default();
         match op {
-            crate::storage::ChangeOp::Insert => {
+            crate::observe::ChangeOp::Insert => {
                 zset.add_weight(key.to_vec(), 1);
             }
-            crate::storage::ChangeOp::Delete => {
+            crate::observe::ChangeOp::Delete => {
                 zset.add_weight(key.to_vec(), -1);
             }
-            crate::storage::ChangeOp::Update => {
+            crate::observe::ChangeOp::Update => {
                 // Update = Delete + Insert（key 相同时净权重不变，但触发状态更新）
                 zset.add_weight(key.to_vec(), -1);
                 zset.add_weight(key.to_vec(), 1);
@@ -210,7 +210,7 @@ impl ZSetView {
     /// 批量应用变更流（DBSP 积分运算 I）
     pub fn apply_changes<'a, I>(&mut self, table: &str, changes: I)
     where
-        I: IntoIterator<Item = (&'a [u8], crate::storage::ChangeOp)>,
+        I: IntoIterator<Item = (&'a [u8], crate::observe::ChangeOp)>,
     {
         for (key, op) in changes {
             self.apply_change(table, key, op);

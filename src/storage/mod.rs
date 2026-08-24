@@ -28,8 +28,8 @@
 #[cfg(test)]
 pub mod test_helpers;
 
-pub mod adaptive_cache;
-pub mod aeris_filter;
+pub use pks_storage::adaptive_cache;
+pub use pks_storage::aeris_filter;
 #[cfg(feature = "ai-native")]
 pub mod agent_memory;
 // auto_embed 始终编译：EmbedGlobalConfig/EmbedConfig 是 PksConfig 字段类型（纯数据结构，~1120行）
@@ -41,30 +41,6 @@ pub mod approx_query_cache;
 pub mod approximate_query;
 pub mod auto_embed;
 
-/// `ObserverSystem` 实现 pks-approx 的 `TableChangeNotifier` 窄 trait
-/// （plan34 S3-d 孤儿规则落位：trait 在 pks-approx、类型在根包，impl 必须在
-/// 根包。`&Arc<ObserverSystem>` 不能 blanket impl——Arc 覆盖本地类型，E0117；
-/// 调用点统一 `arc.as_ref()` 传 `&ObserverSystem`）。
-#[cfg(feature = "approx-query")]
-mod approx_notifier_impl {
-    use crate::storage::approx_query_cache::TableChangeNotifier;
-    use crate::storage::observer::ObserverSystem;
-    use pks_common::change_event::ChangeEvent;
-
-    impl TableChangeNotifier for ObserverSystem {
-        fn register_change_observer(
-            &self,
-            table: &str,
-            callback: Box<dyn Fn(&ChangeEvent) + Send + Sync>,
-        ) -> u64 {
-            self.register_observer(table, move |event| callback(event))
-        }
-
-        fn unregister_change_observer(&self, observer_id: u64) -> bool {
-            self.unregister_observer(observer_id)
-        }
-    }
-}
 pub mod binary_codec;
 /// Plan34 S3-c 批2B：bitcask 家族+随行件已迁 crates/pks-bitcask，原位转发。
 pub use pks_bitcask::bitcask;
@@ -73,8 +49,10 @@ pub use pks_bitcask::bloom;
 #[cfg(feature = "fulltext")]
 pub mod bm25;
 pub use pks_bitcask::camal_tuner;
-pub mod column_chunk_secure;
-pub mod columnar_store;
+pub use pks_storage::column_chunk_secure;
+pub use pks_storage::columnar_store;
+pub use pks_storage::compact;
+pub use pks_storage::persistence;
 /// 存储后端
 pub use pks_bitcask::core;
 pub use pks_bitcask::crdt;
@@ -106,13 +84,13 @@ pub mod learned_index_pla;
 pub mod materialized_view;
 #[cfg(feature = "mat-view")]
 pub mod materialized_view_helpers;
-pub mod observe;
-pub mod observer;
+pub use pks_storage::observe;
+pub use pks_storage::observer;
 pub mod pax_backend;
 pub mod pax_compress;
-pub mod pax_double_buffer;
+pub use pks_storage::pax_double_buffer;
 pub mod pax_incremental;
-pub mod pax_parallel;
+pub use pks_storage::pax_parallel;
 pub mod pipeline;
 pub mod pipeline_condition;
 pub mod pipeline_core;
@@ -125,25 +103,25 @@ pub use pks_bitcask::region;
 #[cfg(feature = "spatial")]
 pub mod rtree;
 pub mod saga;
-pub mod sandbox;
+pub use pks_storage::sandbox;
 pub mod secondary_index;
 pub use pks_bitcask::secure_record;
 pub mod snapshot;
 pub use pks_bitcask::storage_strategy;
-pub mod table;
-pub mod text_dedup;
+pub use pks_storage::table;
+pub use pks_storage::text_dedup;
 pub mod tiered_store;
 #[cfg(feature = "fulltext")]
 pub mod tokenizer;
-pub mod ttl;
+pub use pks_storage::ttl;
 pub use pks_bitcask::value_compress;
 // vector 始终编译（distance 模块供 config DistanceMetric 使用），
 // 但内部重子模块在 vector/mod.rs 内按 vector-search feature 门控
 pub mod io_util;
 pub mod vector;
 pub mod wal;
-pub mod zone_map;
-pub mod zset_view;
+pub use pks_storage::zone_map;
+pub use pks_storage::zset_view;
 
 // auto_embed 重导出始终可用（config 层依赖 EmbedGlobalConfig/EmbedConfig）
 pub use auto_embed::{
