@@ -137,9 +137,9 @@ mod tests {
     #[test]
     fn login_roundtrip() {
         let db = crate::engine::PksDb::open_memory().expect("db");
-        user_registry::ensure_user_tables(&db).expect("ensure");
+        user_registry::ensure_user_tables(db.storage().as_ref(), &db.entity_graph()).expect("ensure");
         user_registry::write_user_row(
-            &db,
+            db.storage().as_ref(),
             &user_registry::UserEntry {
                 user_id: "alice".into(),
                 kind: "user".into(),
@@ -150,7 +150,7 @@ mod tests {
             },
         )
         .expect("write");
-        user_registry::create_password_credential(&db, "alice", "pw-secret-123", 0).expect("cred");
+        user_registry::create_password_credential(db.storage().as_ref(), "alice", "pw-secret-123", 0).expect("cred");
 
         let reg = user_registry::global();
         reg.attach_storage(db.storage());
@@ -165,7 +165,7 @@ mod tests {
 
         // 禁用即时生效：write_user_row 已 bump epoch，登录直接被拒
         user_registry::write_user_row(
-            &db,
+            db.storage().as_ref(),
             &user_registry::UserEntry {
                 user_id: "alice".into(),
                 kind: "user".into(),

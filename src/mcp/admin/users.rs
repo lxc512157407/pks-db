@@ -181,7 +181,7 @@ where
             ]),
             entries,
             local: Box::new(move || {
-                user_registry::write_user_row(&db, &e2)?;
+                user_registry::write_user_row(db.storage().as_ref(), &e2)?;
                 Ok(serde_json::json!({ "user_id": e2.user_id }))
             }),
         },
@@ -243,7 +243,7 @@ where
             ]),
             entries,
             local: Box::new(move || {
-                user_registry::write_user_row(&db, &e2)?;
+                user_registry::write_user_row(db.storage().as_ref(), &e2)?;
                 if kick_needed {
                     kick_sessions(&uid);
                 }
@@ -304,7 +304,7 @@ where
             ]),
             entries,
             local: Box::new(move || {
-                let n = user_registry::delete_user_rows(&db, &uid)?;
+                let n = user_registry::delete_user_rows(db.storage().as_ref(), &uid)?;
                 kick_sessions(&uid);
                 Ok(serde_json::json!({ "user_id": uid, "credentials_removed": n }))
             }),
@@ -398,7 +398,7 @@ where
                 ]),
                 entries,
                 local: Box::new(move || {
-                    user_registry::write_credential_row_direct(&db, &cred_row)?;
+                    user_registry::write_credential_row_direct(db.storage().as_ref(), &cred_row)?;
                     kick_sessions(&uid);
                     Ok(serde_json::json!({ "cred_id": cred_row.cred_id, "kind": "password" }))
                 }),
@@ -444,7 +444,7 @@ where
                     expires_at,
                     created_at: now_secs(),
                 };
-                user_registry::write_credential_row_direct(&db, &entry)?;
+                user_registry::write_credential_row_direct(db.storage().as_ref(), &entry)?;
                 // 新凭证不需要踢会话（旧会话继续有效，新凭证可用）
                 Ok(serde_json::json!({
                     "cred_id": cred_id,
@@ -508,7 +508,7 @@ where
             ]),
             entries,
             local: Box::new(move || {
-                user_registry::delete_credential_row(&db, &cid)?;
+                user_registry::delete_credential_row(db.storage().as_ref(), &cid)?;
                 // 🔴 评审修复：吊销后该用户全部会话即死（防 TTL 窗口期旧权限）
                 kick_sessions(&uid);
                 Ok(serde_json::json!({ "revoked": cid }))

@@ -470,7 +470,12 @@ impl PksDb {
         // 硬化：表名路径遍历校验（在进入存储层前拦截）。
         // 表名会进入 format!("{}.pax", name) 等路径拼接（见 pax_backend/mod.rs），
         // 含 ../ 或 / 会跨目录读写。PaxBackend::create_table 有同等校验（defense-in-depth）。
-        crate::protocol::validate::validate_table_name(&entity.table_name)?;
+        // 用 system 变体：白名单系统表（__mapping_templates/__migration_* 等
+        // datafusion 内部 ensure 路径）放行精确表名，其余用户表同规则拒绝
+        // `__`/`_pks_` 仿冒前缀——与 PaxBackend::create_table（backend_impl.rs）
+        // 的 storage 层校验一致。DSQP 协议面无 CreateTable 操作，此入口仅
+        // 内部代码可达，无外部占用系统表名风险。
+        crate::protocol::validate::validate_table_name_system(&entity.table_name)?;
 
         // 自动注入系统全局标识列 _pks_uid（数据湖语义，对用户透明）。
         // 仅当 entity 未定义该字段，且 entity 已有用户业务字段时注入——避免空 entity
@@ -744,7 +749,8 @@ impl PksDb {
     /// 语义详见 [`crate::auth::identity_group`] 模块文档。
     pub fn link_identity(&self, agent_id: &str, user_id: &str) -> PksResult<()> {
         crate::auth::identity_group::link_identity(
-            self,
+            self.storage().as_ref(),
+            &self.entity_graph(),
             &crate::auth::identity_group::global_registry(),
             agent_id,
             user_id,
@@ -754,7 +760,7 @@ impl PksDb {
     /// P1a 身份组：解除映射（超管专用，内存 + 系统表行删除；幂等）。
     pub fn unlink_identity(&self, agent_id: &str) -> PksResult<()> {
         crate::auth::identity_group::unlink_identity(
-            self,
+            self.storage().as_ref(),
             &crate::auth::identity_group::global_registry(),
             agent_id,
         )

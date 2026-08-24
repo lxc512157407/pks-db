@@ -625,7 +625,10 @@ impl PksDbBuilder {
     /// 失败只降级用户认证面（per-user key/login 不可用，全局 API Key 不受影响），
     /// 不阻断启动。
     fn init_user_registry(db: &PksDb, role_registry: &crate::auth::RoleRegistry) {
-        if let Err(e) = crate::auth::user_registry::ensure_user_tables(db) {
+        if let Err(e) = crate::auth::user_registry::ensure_user_tables(
+            db.storage().as_ref(),
+            &db.entity_graph(),
+        ) {
             tracing::warn!(error = %e, "user tables ensure 失败（用户认证面降级为不可用）");
             return;
         }

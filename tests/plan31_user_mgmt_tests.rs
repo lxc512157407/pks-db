@@ -73,7 +73,7 @@ async fn setup() -> (Arc<McpServer>, TempDir) {
     let server = Arc::new(McpServer::new(db));
     // 用户目录系统表 + 全局 registry 挂载（attach 后显式重扫——多测试共享
     // 全局单例，epoch 未变时懒重载不会自动切到新 storage）
-    pks_db::auth::user_registry::ensure_user_tables(server.db()).unwrap();
+    pks_db::auth::user_registry::ensure_user_tables(server.db().storage().as_ref(), &server.db().entity_graph()).unwrap();
     let reg = pks_db::auth::user_registry::global();
     reg.attach_storage(server.db().storage());
     reg.reload_from_storage().unwrap();
@@ -133,13 +133,13 @@ fn create_user_with_key(
 ) -> (String, String) {
     write_user(db, user_id, roles, true);
     let (cred_id, plaintext) =
-        pks_db::auth::user_registry::create_api_key_credential(db, user_id, 0).unwrap();
+        pks_db::auth::user_registry::create_api_key_credential(db.storage().as_ref(), user_id, 0).unwrap();
     (cred_id, plaintext)
 }
 
 fn write_user(db: &Arc<PksDb>, user_id: &str, roles: &[&str], enabled: bool) {
     pks_db::auth::user_registry::write_user_row(
-        db,
+        db.storage().as_ref(),
         &pks_db::auth::user_registry::UserEntry {
             user_id: user_id.into(),
             kind: "user".into(),
@@ -209,7 +209,7 @@ async fn user_api_key_rbac_and_immediate_effect() {
 async fn login_session_lifecycle_and_logout() {
     let (server, _t) = setup().await;
     create_user_with_key(server.db(), "bob", &["read_write"]);
-    pks_db::auth::user_registry::create_password_credential(server.db(), "bob", "pw-12345678", 0)
+    pks_db::auth::user_registry::create_password_credential(server.db().storage().as_ref(), "bob", "pw-12345678", 0)
         .unwrap();
 
     // login 成功 → token
@@ -260,7 +260,7 @@ async fn login_session_lifecycle_and_logout() {
 async fn me_and_logout_kills_session() {
     let (server, _t) = setup().await;
     create_user_with_key(server.db(), "carol", &["read_write"]);
-    pks_db::auth::user_registry::create_password_credential(server.db(), "carol", "pw-12345678", 0)
+    pks_db::auth::user_registry::create_password_credential(server.db().storage().as_ref(), "carol", "pw-12345678", 0)
         .unwrap();
 
     let (_, body) = call(
@@ -299,7 +299,7 @@ async fn credential_revocation_kills_key() {
     let (cred_id, key) = create_user_with_key(server.db(), "dave", &["read_write"]);
     assert!(insert_allowed(&server, vec![("Authorization", &format!("Bearer {}", key))]).await);
 
-    pks_db::auth::user_registry::delete_credential_row(server.db(), &cred_id).unwrap();
+    pks_db::auth::user_registry::delete_credential_row(server.db().storage().as_ref(), &cred_id).unwrap();
     assert!(
         !insert_allowed(&server, vec![("Authorization", &format!("Bearer {}", key))]).await,
         "revoked credential must fail immediately"

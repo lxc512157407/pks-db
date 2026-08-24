@@ -447,8 +447,12 @@ fn entity_def(table: &str, fields: Vec<crate::entity::field::FieldDef>) -> crate
 
 /// ensure 三张系统表（幂等；storage 直建 + entity_graph 补注册——
 /// `ensure_identity_links_table` 先例，不走 PksDb::create_table 用户面）。
-pub fn ensure_user_tables(db: &crate::engine::PksDb) -> PksResult<()> {
-    let storage = db.storage();
+///
+/// Plan34 破环#13：签名由 `&PksDb` 改为 storage 抽象（auth 不再依赖 engine）。
+pub fn ensure_user_tables(
+    storage: &dyn crate::storage::pks_backend::StorageBackend,
+    entity_graph: &dashmap::DashMap<String, crate::entity::EntityDef>,
+) -> PksResult<()> {
     let defs = [
         (
             SYS_USERS,
@@ -496,7 +500,7 @@ pub fn ensure_user_tables(db: &crate::engine::PksDb) -> PksResult<()> {
             Ok(_) => {}
             Err(e) if is_table_missing(&e) => {
                 storage.create_table(&entity)?;
-                db.entity_graph().insert(entity.table_name.clone(), entity);
+                entity_graph.insert(entity.table_name.clone(), entity);
             }
             Err(e) => return Err(e),
         }
@@ -701,16 +705,22 @@ pub fn load_custom_roles_into(
 // ── 写原语（单节点直写路径；集群形态由 WAL apply 写表 + bump_epoch）────
 
 /// 写/覆盖用户行（upsert 语义）+ bump epoch。
-pub fn write_user_row(db: &crate::engine::PksDb, u: &UserEntry) -> PksResult<()> {
-    db.storage()
-        .insert(SYS_USERS, stable_str_key(&u.user_id), user_row_values(u))?;
+///
+/// Plan34 破环#13：签名由 `&PksDb` 改为 storage 抽象（auth 不再依赖 engine）。
+pub fn write_user_row(
+    storage: &dyn crate::storage::pks_backend::StorageBackend,
+    u: &UserEntry,
+) -> PksResult<()> {
+    storage.insert(SYS_USERS, stable_str_key(&u.user_id), user_row_values(u))?;
     bump_epoch();
     Ok(())
 }
 
 /// 删用户行 + 连带删其全部凭证行 + bump epoch。
-pub fn delete_user_rows(db: &crate::engine::PksDb, user_id: &str) -> PksResult<usize> {
-    let storage = db.storage();
+pub fn delete_user_rows(
+    storage: &dyn crate::storage::pks_backend::StorageBackend,
+    user_id: &str,
+) -> PksResult<usize> {
     let mut n = 0;
     if let Ok(rows) = storage.scan(SYS_CREDENTIALS) {
         for row in rows {
@@ -743,7 +753,7 @@ pub fn delete_user_rows(db: &crate::engine::PksDb, user_id: &str) -> PksResult<u
 
 /// 新建 API Key 凭证：CSPRNG 生成 + 写行，**明文仅返回这一次**。
 pub fn create_api_key_credential(
-    db: &crate::engine::PksDb,
+    storage: &dyn crate::storage::pks_backend::StorageBackend,
     user_id: &str,
     expires_at: i64,
 ) -> PksResult<(String, String)> {
@@ -758,7 +768,7 @@ pub fn create_api_key_credential(
         expires_at,
         created_at: now_secs_i64(),
     };
-    db.storage()
+    storage
         .insert(SYS_CREDENTIALS, stable_str_key(&cred_id), credential_row_values(&entry))?;
     bump_epoch();
     Ok((cred_id, plaintext))
@@ -766,7 +776,7 @@ pub fn create_api_key_credential(
 
 /// 新建口令凭证（argon2 哈希后写行；明文不落任何地方）。
 pub fn create_password_credential(
-    db: &crate::engine::PksDb,
+    storage: &dyn crate::storage::pks_backend::StorageBackend,
     user_id: &str,
     password: &str,
     expires_at: i64,
@@ -780,16 +790,18 @@ pub fn create_password_credential(
         expires_at,
         created_at: now_secs_i64(),
     };
-    db.storage()
+    storage
         .insert(SYS_CREDENTIALS, stable_str_key(&cred_id), credential_row_values(&entry))?;
     bump_epoch();
     Ok(cred_id)
 }
 
 /// 删凭证行 + bump epoch。
-pub fn delete_credential_row(db: &crate::engine::PksDb, cred_id: &str) -> PksResult<()> {
-    db.storage()
-        .delete(SYS_CREDENTIALS, stable_str_key(cred_id))?;
+pub fn delete_credential_row(
+    storage: &dyn crate::storage::pks_backend::StorageBackend,
+    cred_id: &str,
+) -> PksResult<()> {
+    storage.delete(SYS_CREDENTIALS, stable_str_key(cred_id))?;
     bump_epoch();
     Ok(())
 }
@@ -797,10 +809,10 @@ pub fn delete_credential_row(db: &crate::engine::PksDb, cred_id: &str) -> PksRes
 /// 写/覆盖凭证行（handler 层预生成 cred_id/哈希后的直写口——Raft entry 的
 /// 载荷与此行内容一致，见 admin/users.rs）。
 pub fn write_credential_row_direct(
-    db: &crate::engine::PksDb,
+    storage: &dyn crate::storage::pks_backend::StorageBackend,
     entry: &CredentialEntry,
 ) -> PksResult<()> {
-    db.storage().insert(
+    storage.insert(
         SYS_CREDENTIALS,
         stable_str_key(&entry.cred_id),
         credential_row_values(entry),
@@ -810,20 +822,26 @@ pub fn write_credential_row_direct(
 }
 
 /// 写/覆盖自定义角色行（builtin 拒绝——代码是 builtin 的事实源）。
-pub fn write_role_row(db: &crate::engine::PksDb, role: &super::rbac::Role) -> PksResult<()> {
+pub fn write_role_row(
+    storage: &dyn crate::storage::pks_backend::StorageBackend,
+    role: &super::rbac::Role,
+) -> PksResult<()> {
     if role.is_builtin {
         return Err(PksError::PermissionDenied(
             "builtin roles are defined in code, not persistable".into(),
         ));
     }
-    db.storage()
+    storage
         .insert(SYS_ROLES, stable_str_key(&role.name), role_row_values(role, now_secs_i64()))?;
     bump_epoch();
     Ok(())
 }
 
 /// 删自定义角色行（幂等；builtin 拒绝）。
-pub fn delete_role_row(db: &crate::engine::PksDb, role_name: &str) -> PksResult<()> {
+pub fn delete_role_row(
+    storage: &dyn crate::storage::pks_backend::StorageBackend,
+    role_name: &str,
+) -> PksResult<()> {
     if super::rbac::Role::builtin_roles()
         .iter()
         .any(|r| r.name == role_name)
@@ -832,7 +850,7 @@ pub fn delete_role_row(db: &crate::engine::PksDb, role_name: &str) -> PksResult<
             "cannot drop builtin role".into(),
         ));
     }
-    db.storage().delete(SYS_ROLES, stable_str_key(role_name))?;
+    storage.delete(SYS_ROLES, stable_str_key(role_name))?;
     bump_epoch();
     Ok(())
 }
@@ -959,13 +977,15 @@ mod tests {
     #[test]
     fn storage_roundtrip_and_epoch_reload() {
         let db = crate::engine::PksDb::open_memory().expect("open_memory");
-        ensure_user_tables(&db).expect("ensure");
+        ensure_user_tables(db.storage().as_ref(), &db.entity_graph()).expect("ensure");
 
         // 直写用户 + api_key 凭证（单节点写原语路径）
-        write_user_row(&db, &entry("alice", &["read_write"], true)).expect("write user");
+        write_user_row(db.storage().as_ref(), &entry("alice", &["read_write"], true))
+            .expect("write user");
         let (cred_id, plaintext) =
-            create_api_key_credential(&db, "alice", 0).expect("create key");
-        let phc_cred = create_password_credential(&db, "alice", "pw-secret", 0).expect("pwd");
+            create_api_key_credential(db.storage().as_ref(), "alice", 0).expect("create key");
+        let phc_cred =
+            create_password_credential(db.storage().as_ref(), "alice", "pw-secret", 0).expect("pwd");
 
         // 新注册表（挂同一 storage）→ 重载恢复
         let reg = UserRegistry::new_detached();
@@ -981,16 +1001,17 @@ mod tests {
         assert!(reg.verify_password("alice", "nope").is_none());
 
         // write_user_row 已 bump epoch → 无需手动 reload，读路径自动收敛
-        write_user_row(&db, &entry("alice", &["read_only"], true)).expect("demote");
+        write_user_row(db.storage().as_ref(), &entry("alice", &["read_only"], true))
+            .expect("demote");
         let p3 = reg.verify_api_key(&plaintext).expect("still verifies");
         assert_eq!(p3.roles, vec!["read_only".to_string()], "epoch 懒重载生效");
 
         // 删凭证 → key 立即失效
-        delete_credential_row(&db, &cred_id).expect("del cred");
+        delete_credential_row(db.storage().as_ref(), &cred_id).expect("del cred");
         assert!(reg.verify_api_key(&plaintext).is_none(), "revoked key dead");
 
         // 删用户 → 密码也失效
-        delete_user_rows(&db, "alice").expect("del user");
+        delete_user_rows(db.storage().as_ref(), "alice").expect("del user");
         assert!(reg.verify_password("alice", "pw-secret").is_none());
         assert!(reg.find_credential(&phc_cred).is_none(), "cascade credential delete");
 
@@ -1004,7 +1025,7 @@ mod tests {
     #[test]
     fn custom_role_persist_and_reload() {
         let db = crate::engine::PksDb::open_memory().expect("open_memory");
-        ensure_user_tables(&db).expect("ensure");
+        ensure_user_tables(db.storage().as_ref(), &db.entity_graph()).expect("ensure");
         let role = super::super::rbac::Role {
             name: "analytics_ro".into(),
             permissions: vec![super::super::rbac::Permission {
@@ -1014,7 +1035,7 @@ mod tests {
             }],
             is_builtin: false,
         };
-        write_role_row(&db, &role).expect("write role");
+        write_role_row(db.storage().as_ref(), &role).expect("write role");
         let reg2 = crate::auth::rbac::RoleRegistry::default();
         let n = load_custom_roles_into(&reg2, db.storage().as_ref()).expect("reload");
         assert_eq!(n, 1);
@@ -1023,7 +1044,7 @@ mod tests {
 
         // builtin 拒绝持久化
         let builtin = super::super::rbac::Role::builtin_roles().remove(0);
-        assert!(write_role_row(&db, &builtin).is_err());
-        assert!(delete_role_row(&db, "super_admin").is_err());
+        assert!(write_role_row(db.storage().as_ref(), &builtin).is_err());
+        assert!(delete_role_row(db.storage().as_ref(), "super_admin").is_err());
     }
 }

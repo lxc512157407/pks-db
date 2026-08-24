@@ -195,7 +195,10 @@ impl PksDb {
         // UserRegistry 加载 + 自定义角色回灌。open_memory 简单路径（无既有表）
         // 在 ensure 时静默建空表，代价一次 scan。
         {
-            if let Err(e) = crate::auth::user_registry::ensure_user_tables(&db) {
+            if let Err(e) = crate::auth::user_registry::ensure_user_tables(
+                db.storage().as_ref(),
+                &db.entity_graph(),
+            ) {
                 tracing::warn!(error = %e, "user tables ensure 失败（用户认证面降级为不可用）");
             } else {
                 let reg = crate::auth::user_registry::global();

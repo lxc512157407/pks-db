@@ -204,7 +204,12 @@ fn is_table_missing(e: &crate::error::PksError) -> bool {
     match e {
         crate::error::PksError::TableNotFound(_) => true,
         crate::error::PksError::StorageError(msg) => {
-            msg.contains("namespace not found") || msg.contains("不存在")
+            // PaxBackend scan 对未建表回 "table X not found"（TableNotFound 在
+            // storage 层被拍平成 StorageError 的口径——见 AUDIT-SOP 拍平清零；
+            // user_registry::is_table_missing 同款匹配）
+            msg.contains("namespace not found")
+                || msg.contains("不存在")
+                || (msg.contains("table ") && msg.contains(" not found"))
         }
         _ => false,
     }
@@ -250,15 +255,17 @@ pub fn identity_links_entity_def() -> crate::entity::EntityDef {
 /// 系统列、触发审计，且对 `__` 前缀名执行 B9 用户面校验（拒绝）。storage
 /// 层校验是系统白名单变体（`validate_table_name_system`），凭精确表名放行。
 /// 本表无外键，无需注册 relation_graph。
-pub fn ensure_identity_links_table(db: &crate::engine::PksDb) -> crate::error::PksResult<()> {
-    let storage = db.storage();
+pub fn ensure_identity_links_table(
+    storage: &dyn crate::storage::pks_backend::StorageBackend,
+    entity_graph: &dashmap::DashMap<String, crate::entity::EntityDef>,
+) -> crate::error::PksResult<()> {
     match storage.scan(SYS_IDENTITY_LINKS) {
         Ok(_) => Ok(()),
         Err(e) if is_table_missing(&e) => {
             let entity = identity_links_entity_def();
             storage.create_table(&entity)?;
             // 补注册 PksDb 侧 entity_graph（storage 层建表只注册 storage 自己的）
-            db.entity_graph().insert(entity.table_name.clone(), entity);
+            entity_graph.insert(entity.table_name.clone(), entity);
             Ok(())
         }
         Err(e) => Err(e),
@@ -271,7 +278,8 @@ pub fn ensure_identity_links_table(db: &crate::engine::PksDb) -> crate::error::P
 /// key 用 agent_id 的稳定哈希（SipHash，同 `__foreign_tables` 键策略——
 /// 字符串 key 防碰撞）。
 pub fn link_identity(
-    db: &crate::engine::PksDb,
+    storage: &dyn crate::storage::pks_backend::StorageBackend,
+    entity_graph: &dashmap::DashMap<String, crate::entity::EntityDef>,
     registry: &IdentityGroupRegistry,
     agent_id: &str,
     user_id: &str,
@@ -287,31 +295,31 @@ pub fn link_identity(
             "agent_id/user_id 不得为空".into(),
         ));
     }
-    ensure_identity_links_table(db)?;
+    ensure_identity_links_table(storage, entity_graph)?;
     let key = stable_str_key(agent_id);
     let values: HashMap<String, Value> = HashMap::from([
         ("agent_id".into(), Value::String(agent_id.into())),
         ("user_id".into(), Value::String(user_id.into())),
     ]);
-    db.storage().insert(SYS_IDENTITY_LINKS, key, values)?;
+    storage.insert(SYS_IDENTITY_LINKS, key, values)?;
     registry.link(agent_id, user_id);
     Ok(())
 }
 
 /// 超管 DML：解除映射（内存 + 系统表行删除）。幂等：未知 agent_id 也 Ok。
 pub fn unlink_identity(
-    db: &crate::engine::PksDb,
+    storage: &dyn crate::storage::pks_backend::StorageBackend,
     registry: &IdentityGroupRegistry,
     agent_id: &str,
 ) -> crate::error::PksResult<()> {
     let p = principal_context::current();
     if !p.as_ref().is_some_and(|p| p.is_super_admin()) {
         return Err(crate::error::PksError::PermissionDenied(
-            "身份组映射管理仅超管可用".into(),
+            "身份组映射管理仅超管可用（agent 不能自证归属）".into(),
         ));
     }
     registry.unlink(agent_id);
-    if let Ok(rows) = db.storage().scan(SYS_IDENTITY_LINKS) {
+    if let Ok(rows) = storage.scan(SYS_IDENTITY_LINKS) {
         use crate::storage::pks_backend::CompactValue;
         for row in rows {
             let is_target = row
@@ -326,7 +334,7 @@ pub fn unlink_identity(
                 })
                 .unwrap_or(false);
             if is_target {
-                db.storage().delete(SYS_IDENTITY_LINKS, row.key)?;
+                storage.delete(SYS_IDENTITY_LINKS, row.key)?;
             }
         }
     }
@@ -474,7 +482,13 @@ mod tests {
         // 非超管（普通 Agent 身份）link → PermissionDenied（不能自证归属）。
         let denied =
             principal_context::scope_with_auth_sync(Some(user("agent-1", None)), None, || {
-                link_identity(&db, &reg, "agent-1", "xiaowang")
+                link_identity(
+                    db.storage().as_ref(),
+                    &db.entity_graph(),
+                    &reg,
+                    "agent-1",
+                    "xiaowang",
+                )
             });
         assert!(
             matches!(denied, Err(crate::error::PksError::PermissionDenied(_))),
@@ -483,7 +497,13 @@ mod tests {
 
         // 超管 link → 成功（含首次自动建表）。
         principal_context::scope_with_auth_sync(Some(Principal::super_admin("root")), None, || {
-            link_identity(&db, &reg, "agent-1", "xiaowang")
+            link_identity(
+                db.storage().as_ref(),
+                &db.entity_graph(),
+                &reg,
+                "agent-1",
+                "xiaowang",
+            )
         })
         .expect("超管 link 应成功");
         assert_eq!(reg.linked_user("agent-1").as_deref(), Some("xiaowang"));
@@ -498,7 +518,7 @@ mod tests {
 
         // 超管 unlink → 内存 + 持久层都清（再重载为 0）。
         principal_context::scope_with_auth_sync(Some(Principal::super_admin("root")), None, || {
-            unlink_identity(&db, &reg2, "agent-1")
+            unlink_identity(db.storage().as_ref(), &reg2, "agent-1")
         })
         .expect("超管 unlink 应成功");
         let reg3 = IdentityGroupRegistry::new();

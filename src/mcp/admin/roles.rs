@@ -182,7 +182,7 @@ where
         move || {
             let reg = db.role_registry();
             reg.register(role.clone());
-            user_registry::write_role_row(&db, &role)?;
+            user_registry::write_role_row(db.storage().as_ref(), &role)?;
             Ok(serde_json::json!({ "role": role.name }))
         },
     )
@@ -272,7 +272,7 @@ where
         move || {
             let reg = db.role_registry();
             reg.register(role.clone());
-            user_registry::write_role_row(&db, &role)?;
+            user_registry::write_role_row(db.storage().as_ref(), &role)?;
             Ok(serde_json::json!({ "role": role_name }))
         },
     )
@@ -336,7 +336,7 @@ where
         move || {
             let reg = db.role_registry();
             reg.drop_role(&role_name)?;
-            user_registry::delete_role_row(&db, &role_name)?;
+            user_registry::delete_role_row(db.storage().as_ref(), &role_name)?;
             Ok(serde_json::json!({ "dropped": role_name }))
         },
     )
