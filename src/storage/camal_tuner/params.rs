@@ -7,7 +7,7 @@
 //!   原论文搜索 LSM 参数（size_ratio / compaction_style / bloom_bits）
 //!   本实现搜索 Bitcask 参数（region_size / gc_threshold / batch_buffer / flush_interval）
 //!
-//! S1.23 配置统一：`BitcaskParams` 现为 `crate::config::BitcaskConfig` 的类型别名，
+//! S1.23 配置统一：`BitcaskParams` 现为 `pks_common::storage_config::BitcaskConfig` 的类型别名，
 //! 全项目使用单一来源的 Bitcask 配置定义（字段类型 u64/usize，字段名 gc_threshold_regions）。
 //!
 //! Bitcask 参数空间：
@@ -20,11 +20,11 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Bitcask 存储引擎配置参数（统一来源：`crate::config::BitcaskConfig`）
+/// Bitcask 存储引擎配置参数（统一来源：`pks_common::storage_config::BitcaskConfig`）
 ///
 /// S1.23 起 `BitcaskParams` 不再独立定义，而是 `BitcaskConfig` 的类型别名，
-/// 避免配置双写、字段类型/命名漂移。字段定义见 `crate::config::subconfigs`。
-pub type BitcaskParams = crate::config::BitcaskConfig;
+/// 避免配置双写、字段类型/命名漂移。字段定义见 `pks_common::storage_config`。
+pub type BitcaskParams = pks_common::storage_config::BitcaskConfig;
 
 /// 工作负载特征（保留原 CAMAL 的负载画像）
 #[derive(Debug, Clone, Serialize, Deserialize)]

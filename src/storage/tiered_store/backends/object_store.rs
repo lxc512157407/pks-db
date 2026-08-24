@@ -26,7 +26,7 @@ use parking_lot::Mutex;
 use postcard::{from_bytes, to_allocvec};
 use tokio::runtime::Runtime;
 
-use crate::config::ObjectStoreConfig;
+use pks_common::storage_config::ObjectStoreConfig;
 use crate::storage::tiered_store::{BlockHandle, BlockPersistence, WarmBlock};
 
 /// 表名安全化：仅 [A-Za-z0-9_]，防 object key 注入 / 路径越界。

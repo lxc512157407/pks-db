@@ -275,45 +275,9 @@ pub enum ColdTierBackend {
     Rpc,
 }
 
-/// 对象存储（S3/OSS/MinIO/Azure Blob/GCS）配置。
-///
-/// 用 `object_store` crate 统一适配，`backend` 字段选择协议。
-/// 本地/MinIO 测试用 `memory`（InMemoryStore，无需外部环境）或 `local`（本地文件作 mock）。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(default)]
-pub struct ObjectStoreConfig {
-    /// 后端协议：s3 | azure | gcs | local | memory
-    pub backend: String,
-    /// endpoint URL（S3: https://s3.amazonaws.com；MinIO: http://localhost:9000）
-    pub endpoint: String,
-    /// bucket / container 名
-    pub bucket: String,
-    /// 对象 key 前缀（多租户隔离 / 路径分区），如 `pks-db/cold`
-    pub prefix: String,
-    /// region（S3 用，如 us-east-1）
-    pub region: String,
-    /// access key id（生产建议走环境变量 / IAM role，此处留空）
-    pub access_key_id: String,
-    /// secret access key（同上）
-    pub secret_access_key: String,
-    /// 是否允许非 HTTPS（MinIO 本地测试用）
-    pub allow_http: bool,
-}
-
-impl Default for ObjectStoreConfig {
-    fn default() -> Self {
-        Self {
-            backend: "memory".to_string(),
-            endpoint: String::new(),
-            bucket: "pks-db".to_string(),
-            prefix: "cold".to_string(),
-            region: String::new(),
-            access_key_id: String::new(),
-            secret_access_key: String::new(),
-            allow_http: false,
-        }
-    }
-}
+/// ObjectStoreConfig 已下沉 `pks_common::storage_config`（Plan34 #6 破环）。
+/// 此处 re-export 保持 `crate::config::ObjectStoreConfig` 引用零改动。
+pub use pks_common::storage_config::ObjectStoreConfig;
 
 /// 存算分离 RPC 存储节点配置（计算节点 → 存储节点）。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

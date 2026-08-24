@@ -69,7 +69,7 @@ impl ConfigHierarchy {
     pub fn save_binary<P: AsRef<Path>>(&self, path: P) -> PksResult<()> {
         let bytes = pks_codec::serialize(self)?;
         // 审计 10 🟠-3：分层配置（instance/table 覆盖）断电丢失防护，改用 atomic_write
-        crate::storage::io_util::pks_atomic_write(path.as_ref(), &bytes)
+        pks_common::io_util::pks_atomic_write(path.as_ref(), &bytes)
             .map_err(|e| PksError::ConfigError(format!("分层配置写入失败: {}", e)))?;
         Ok(())
     }

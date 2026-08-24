@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 use crate::error::{PksError, PksResult};
-use crate::storage::auto_embed::EmbedGlobalConfig;
+use pks_graph::storage::auto_embed::EmbedGlobalConfig;
 
 mod cluster;
 pub mod env_override;
@@ -224,7 +224,7 @@ impl PksConfig {
         // 错误通过 #[from] ConfigSerialize 传播，保留完整 source 链（铁律 19）
         let content = toml::to_string_pretty(self)?;
         // 审计 10 🟠-3：原 std::fs::write 无 fsync，断电配置丢。改用 atomic_write（write tmp→fsync→rename→fsync 父目录）
-        crate::storage::io_util::pks_atomic_write(path.as_ref(), content.as_bytes())
+        pks_common::io_util::pks_atomic_write(path.as_ref(), content.as_bytes())
             .map_err(|e| PksError::ConfigError(format!("配置写入失败: {}", e)))?;
         Ok(())
     }

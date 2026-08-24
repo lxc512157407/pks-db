@@ -42,7 +42,7 @@ pub struct ConfigOverride {
     pub plugins: Option<PluginConfigOverride>,
     /// 自动向量化配置覆盖（暂不支持，沿用 base）
     #[serde(default, skip)]
-    pub embed: Option<crate::storage::auto_embed::EmbedGlobalConfig>,
+    pub embed: Option<pks_graph::storage::auto_embed::EmbedGlobalConfig>,
 }
 
 impl ConfigOverride {
