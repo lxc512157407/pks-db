@@ -1,110 +1,62 @@
-//! PKS-DB 分布式层模块（Feature: `distributed`）
+//! PKS-DB 分布式层（Plan34 S4-批B：已整体迁 crates/pks-distributed）
 //!
-//! 遵循 [plans/分布式.md](file:///f:/datachain/pks-db/plans/分布式.md) 设计文档。
-//!
-//! ## 架构定位
-//!
-//! 分布式能力是 `PksSqlRouter` 和 `DsqpExecutor` 的横向扩展，通过 `Arc<dyn StorageBackend>`
-//! trait 替换实现透明化。统一日志流（Raft Log = WAL），不复双写。
-//!
-//! ## 模块结构
-//!
-//! - `types`: 核心类型（RaftLogEntry, AckLevel, NodeId, ReplicationConfig, ClusterConfig）
-//! - `hlc`: HLC 混合逻辑时钟（去中心化全局时间戳）
-//! - `transport`: 复制传输抽象 trait（`ReplicationTransport`）
-//! - `state_machine`: Raft 状态机抽象（`RaftStateMachine`）
-//! - `replication`: 复制协调器（接入 GroupCommitWal 攒批 → Raft Pipeline）
-//!
-//! ## 单节点模式
-//!
-//! 当 `ClusterConfig::nodes == 1` 时，复制层为 **passthrough**：
-//! - 不启动 Raft 线程
-//! - `Majority` 等价 `LeaderOnly`（多数派 = 自己）
-//! - 零性能开销
+//! 此处薄转发层保持全库 `crate::distributed::X` 引用零改动。
+//! 域内 cfg 面与 root 对齐：crypto-gm（node_auth）、distributed（proto/
+//! grpc_transport/grpc_node_client/w3c_trace）。
 
-pub mod election;
-pub mod hlc;
-pub mod membership;
-pub mod remote_backend;
-pub mod replication;
-pub mod state_machine;
-/// 存算分离冷层 RPC 后端（plan34 #11 破环自 storage/tiered_store/backends 挪入：
-/// 依赖 NodeRpcClient/NodeId 在本域，挪入后 storage→distributed 生产依赖归零；
-/// storage 原位 re-export 保持 `backends::RemoteBlockPersistence` 路径零改动）
-pub mod tiered_rpc;
-pub mod transport;
-pub mod txn_id;
-pub mod types;
-pub mod wal_hook;
-
-pub mod background;
-pub mod block_persistence;
-pub mod cdc;
-pub mod compute_cache;
-pub mod cxl_memory;
-pub mod leader_lease;
-pub mod leader_redirect;
+pub use pks_distributed::background;
+pub use pks_distributed::block_persistence;
+pub use pks_distributed::cdc;
+pub use pks_distributed::compute_cache;
+pub use pks_distributed::cxl_memory;
+pub use pks_distributed::election;
+pub use pks_distributed::hlc;
+pub use pks_distributed::leader_lease;
+pub use pks_distributed::leader_redirect;
+pub use pks_distributed::membership;
+pub use pks_distributed::raft_log;
+pub use pks_distributed::remote_backend;
+pub use pks_distributed::replication;
+pub use pks_distributed::runtime;
+pub use pks_distributed::scaler;
+pub use pks_distributed::shard_router;
+pub use pks_distributed::shard_split;
+pub use pks_distributed::shared_wal;
+pub use pks_distributed::snapshot;
+pub use pks_distributed::state_machine;
+pub use pks_distributed::stateless_compute;
+#[cfg(feature = "distributed")]
+pub use pks_distributed::tiered_rpc;
+pub use pks_distributed::transport;
+pub use pks_distributed::two_phase;
+pub use pks_distributed::txn_id;
+pub use pks_distributed::types;
+pub use pks_distributed::wal_hook;
 #[cfg(feature = "crypto-gm")]
-pub mod node_auth;
-pub mod raft_log;
-pub mod runtime;
-pub mod scaler;
-pub mod shard_router;
-pub mod shard_split;
-pub mod shared_wal;
-pub mod snapshot;
-pub mod stateless_compute;
-pub mod two_phase;
-
+pub use pks_distributed::node_auth;
 #[cfg(feature = "distributed")]
-pub mod proto;
-
+pub use pks_distributed::proto;
 #[cfg(feature = "distributed")]
-pub mod grpc_transport;
-
-/// 消息级故障注入传输层（测试/混沌工程用）。
-/// 包装任意 `ReplicationTransport`，按 seeded RNG 注入 drop/delay/duplicate。
-pub mod faulty_transport;
-
+pub use pks_distributed::grpc_transport;
+pub use pks_distributed::faulty_transport;
 #[cfg(feature = "distributed")]
-pub mod grpc_node_client;
-
-/// W3C Trace Context 传播（traceparent 解析/生成/线程局部上下文）。
-///
-/// P5：分布式追踪基础设施，不依赖完整 opentelemetry crate。
-/// `distributed` feature 关闭时也不编译（追踪上下文仅服务于分布式链路）。
+pub use pks_distributed::grpc_node_client;
 #[cfg(feature = "distributed")]
-pub mod w3c_trace;
+pub use pks_distributed::w3c_trace;
 
-pub use block_persistence::SharedWalBlockPersistence;
-pub use cdc::{
-    CdcChangeSet, CdcEvent, CdcPosition, CdcProcessor, CdcStream, DistributedCdcManager,
-    LocalCdcStream,
+// 顶层符号 re-export（原 mod.rs 尾部 pub use 面）
+pub use pks_distributed::{
+    AckLevel, AutoScaleAction, CdcChangeSet, CdcEvent, CdcPosition, CdcProcessor, CdcStream,
+    ClusterConfig, ClusterScaler, ClusterSummary, ComputeNodeCache, ComputeNodeDesc,
+    ComputeNodeState, CxlBlock, CxlMemoryPool, CxlPoolConfig, CxlRegionId, DistributedCdcManager,
+    ElectionManager, ElectionState, ElectionTimer, HlcClock, InMemoryRpc, LocalCdcStream,
+    MembershipChange, MembershipChangeKind, NodeId, NodeRole, NodeRpcClient, NoopReplicationHook,
+    PalfLogEntry, PalfWal, PassthroughRpc, RaftLogEntry, RaftReplicationHook, RaftStateMachine,
+    RemoteMemoryBackend, RemoteShardBackend, ReplicatedWal, ReplicationConfig,
+    ReplicationCoordinator, ReplicationTransport, ShardConfig, ShardId, ShardMap, ShardPlacement,
+    ShardRouter, ShardStrategy, SharedWal, StatelessComputeNode, TxnIdGenerator, WalReplicationHook,
+    AffinityGroup, build_default_shard_map, local_shared_wal, single_node_shared_wal,
 };
-pub use compute_cache::ComputeNodeCache;
-pub use cxl_memory::{CxlBlock, CxlMemoryPool, CxlPoolConfig, CxlRegionId, RemoteMemoryBackend};
-pub use election::{ElectionManager, ElectionState, ElectionTimer};
-pub use hlc::HlcClock;
-pub use membership::{MembershipChange, MembershipChangeKind};
-pub use remote_backend::{InMemoryRpc, NodeRpcClient, PassthroughRpc, RemoteShardBackend};
-pub use replication::ReplicationCoordinator;
-pub use scaler::{
-    AutoScaleAction, ClusterScaler, ClusterSummary, ComputeNodeDesc, ComputeNodeState,
-};
-pub use shard_router::{
-    AffinityGroup, ShardConfig, ShardId, ShardMap, ShardPlacement, ShardRouter, ShardStrategy,
-    build_default_shard_map,
-};
-pub use shared_wal::{PalfLogEntry, PalfWal, SharedWal, local_shared_wal, single_node_shared_wal};
-pub use state_machine::RaftStateMachine;
-pub use stateless_compute::StatelessComputeNode;
-pub use transport::ReplicationTransport;
-pub use txn_id::TxnIdGenerator;
-pub use types::{AckLevel, ClusterConfig, NodeId, NodeRole, RaftLogEntry, ReplicationConfig};
-pub use wal_hook::{NoopReplicationHook, RaftReplicationHook, ReplicatedWal, WalReplicationHook};
 
-#[cfg(test)]
-mod integration_tests;
-
-#[cfg(test)]
-pub(crate) use integration_tests::TestStorage;
+// 跨 crate 集成测试（原 #[cfg(test)] mod integration_tests 引 engine 装配面，
+// 留 root 侧 tests/ 收编——S6 测试归位批次处理；此处不再挂载）。

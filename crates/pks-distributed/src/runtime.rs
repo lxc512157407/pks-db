@@ -24,6 +24,15 @@
 //! └─────────────────────────────────────────────┘
 //! ```
 
+/// 缓存失效弱依赖（Plan34 S4-批B 破环）：root 时代 `Arc<CacheInvalidator>`
+/// （executor 域）改为 trait 注入——distributed 不能反向依赖 executor。
+/// root 装配面经 `DistributedRuntimeBuilder::cache_invalidation(...)` 注入
+/// executor 侧 CacheManager（其 impl 本 trait，root src/lib.rs 装配段）。
+pub trait CacheInvalidator: Send + Sync {
+    /// 失效指定命名空间键（`{instance_id}::{table}`）下的全部缓存条目。
+    fn invalidate_table(&self, cache_key: &str);
+}
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -505,6 +514,7 @@ impl DistributedRuntime {
     /// hyper 是 tokio-based，因此服务端需要自己的 tokio runtime。
     /// 这个 runtime 与主 MCP server 的 runtime 隔离，互不干扰——
     /// 入站连接管理正是 tokio async 的主场。
+    #[cfg(feature = "distributed")]
     pub fn start_raft_server(&self) {
         use crate::distributed::grpc_transport::{CoordinatorRpcHandler, RaftGrpcServer};
 
@@ -932,7 +942,9 @@ impl DistributedRuntime {
 
     /// 启动恢复（审查 #2）：从 shard_map.json 加载上次 ShardConfig+ShardMap。
     /// build 时调用，存在则应用到 router，否则保持默认（0 重建）。
-    pub(crate) fn load_shard_map_snapshot(&self) {
+    /// Plan34 S4-批B：pub(crate)→pub——root engine/builder 装配面调用（publish=false
+/// 受控口径，与 AltIndex 同例）。
+    pub fn load_shard_map_snapshot(&self) {
         let dir = match &self.raft_dir {
             Some(d) => d,
             None => return,
@@ -1033,7 +1045,7 @@ pub struct DistributedRuntimeBuilder {
     /// 缓存中毒修复（Phase 2 分布式）：DML apply 后跨节点失效缓存所需的共享引用。
     /// 三者同源（来自 DsqpExecutor）：cache_manager 失效本地结果缓存，
     /// table_generations 推进版本号（SELECT fencing），instance_id 用于命名空间隔离。
-    cache_manager: Option<Arc<crate::cache::CacheManager>>,
+    cache_manager: Option<Arc<dyn CacheInvalidator>>,
     table_generations: Option<Arc<dashmap::DashMap<String, Arc<std::sync::atomic::AtomicU64>>>>,
     instance_id: Option<u64>,
     /// G2: Raft 日志/状态持久化目录。
@@ -1104,7 +1116,7 @@ impl DistributedRuntimeBuilder {
     /// 在 Leader 与所有 Follower 上统一失效本地缓存 + 推进 generation（跨节点失效）。
     pub fn cache_invalidation(
         mut self,
-        cache_manager: Arc<crate::cache::CacheManager>,
+        cache_manager: Arc<dyn CacheInvalidator>,
         table_generations: Arc<dashmap::DashMap<String, Arc<std::sync::atomic::AtomicU64>>>,
         instance_id: u64,
     ) -> Self {
@@ -1392,7 +1404,7 @@ fn install_shard_config_hook(
 /// 保证 DML 在所有节点统一失效本地缓存 + 推进 generation（跨节点失效天然成立）。
 fn install_invalidate_hook(
     sm: &Arc<PksDbStateMachine>,
-    cache_manager: &Option<Arc<crate::cache::CacheManager>>,
+    cache_manager: &Option<Arc<dyn CacheInvalidator>>,
     table_generations: &Option<Arc<dashmap::DashMap<String, Arc<std::sync::atomic::AtomicU64>>>>,
     instance_id: Option<u64>,
 ) {
@@ -1408,7 +1420,7 @@ fn install_invalidate_hook(
     sm.set_invalidate_hook(move |table: &str| {
         // 命名空间与 executor.cache_table_key 一致：{instance_id}::{table}
         let cache_key = format!("{}::{}", inst_id, table);
-        cache_mgr.invalidate_table(&cache_key);
+        cache_mgr.invalidate_table(cache_key.as_str());
         // 推进 generation（fetch_add 幂等，多次调用无害）
         if let Some(g) = gens.get(table) {
             g.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -2077,6 +2089,7 @@ mod tests {
 
     /// E4：MultiShardRpcHandler 按 shard_id 路由（gRPC 层隔离）。
     #[test]
+    #[cfg(feature = "distributed")]
     fn multi_shard_rpc_handler_routes_by_shard() {
         use crate::distributed::grpc_transport::{MultiShardRpcHandler, RpcHandler};
         use crate::distributed::proto::RequestVoteRequestProto;

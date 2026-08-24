@@ -36,6 +36,17 @@ pub struct CacheManager {
     filter_plan_cache: plan_cache::PlanCache<filter_plan::FilterPlan>,
 }
 
+/// Plan34 S4-批B 破环配套：CacheManager 实现 pks-distributed 的
+/// CacheInvalidator（runtime.rs 缓存中毒修复注入面）。distributed 侧持
+/// `Arc<dyn CacheInvalidator>` 弱依赖，不再反向依赖 executor 域。
+#[cfg(feature = "distributed")]
+impl pks_distributed::runtime::CacheInvalidator for CacheManager {
+    fn invalidate_table(&self, cache_key: &str) {
+        // 与本文件 invalidate_table(&str) 同一实现路径（key 已是 `{instance}::{table}` 命名空间键）
+        self.invalidate_table(cache_key);
+    }
+}
+
 impl CacheManager {
     /// 创建新的缓存管理器
     ///

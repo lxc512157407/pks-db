@@ -356,3 +356,21 @@ S4-1 pks-auth 画像（2026-08-24 晨，纯文件工作；热区状态：user_re
 **实查修正两笔**：①postcard 在 pks-spatial 是**生产**依赖（persist.rs wire format），S3-a3 误置 dev-deps，本批随 rtree_plugin 入 lib 暴露并修正；②plugin/mod.rs 的 PluginExt 空实现（DsqpProtocolPlugin/SmCryptoPlugin）随 trait 下沉入 ext.rs，具体引擎插件 impl 留 root（impl 跟随具体类型）。
 
 **验证门**：`cargo check -p pks-plugin-core -p pks-spatial -p pks-common` 绿；root `cargo check --lib` 绿（5 warning 皆既有）；root `cargo check --lib --tests` 绿（0 error，白天轻量口径）；check-test-ratio.sh 过。E0603 私有 trait 一笔（storage.rs use→pub use）当场修复。
+
+
+## S4-批B 落账（2026-08-24）：pks-distributed 立 crate（S4 最大单域收官）
+
+**迁移**：src/distributed 35 文件（22.0K 行）整体 git mv → crates/pks-distributed/src；root 原位薄转发（src/distributed/mod.rs，cfg 面与 root 对齐：crypto-gm→node_auth、distributed→proto/grpc_transport/grpc_node_client/w3c_trace）。workspace 第 19 员。
+
+**零改动技巧（别名区）**：域内 35 文件的 `crate::storage::X` 等 root 时代路径原样保留——lib.rs 顶部建同名 pub mod 别名区（storage→pks_storage/pks_common/pks_bitcask、error/entity/lock_util→pks_common、auth→pks_auth、protocol→pks_protocol+change_event、hooks→pks_hooks、crypto→pks_crypto、distributed→自指全列）。域内文件仅 2 处实质改动。
+
+**破环与门控实查修正**：
+1. **cache 反向依赖**（runtime.rs 3 处 `crate::cache::CacheManager` 真身 executor 域）→ `CacheInvalidator` trait 弱依赖注入（pub trait + `Arc<dyn>` 三处 + root src/executor/cache/mod.rs 挂 impl）；调用点 invalidate_table(&str) 签名对齐。
+2. **start_raft_server 补 cfg 门**：root 时代该方法常编但引用 cfg(distributed) 模块，靠 default 含 distributed 掩护从未在无 grpc 面编译——S4-批B 补 `#[cfg(feature = "distributed")]`（同修 mod tests 内 multi_shard 测试）。
+3. **feature 双档**：crate 内 `distributed = ["grpc"]` 别名（保域内 cfg 文本零改动）+ `grpc`（真依赖档：prost/tokio/hyper/hyper-util/http-body-util/reqwest）+ `crypto-gm`（pks-crypto/pks-auth 转发 + base64 optional）。root 转发：distributed→"pks-distributed/distributed"、crypto-gm 数组补 "pks-distributed/crypto-gm"。
+4. **依赖面实查**：postcard/tiered_rpc 生产依赖非 dev；hex/base64/prost 补齐（版本逐字对齐根包）；pks-auth/pks-crypto 非 optional（remote_backend 常编引 owner_stamp/principal）。
+5. **pub(crate)→pub**：load_shard_map_snapshot（root engine/builder 装配面调用，publish=false 受控口径）。
+
+**验证门**：`-p pks-distributed --features distributed` 绿；`-p pks-distributed` default 面绿；root `--lib`/`--lib --tests`/`--no-default-features`/`--no-default-features --features distributed` 四档全绿；check-test-ratio.sh 过。
+
+**遗留（S4-批C/夜间窗口处理）**：integration_tests.rs（860L，15 测试）已随迁 crate 内（#[cfg(test)] 挂载原样）；跨 crate 集成测试面 root tests/ 8 文件引 `pks_db::distributed::` 经转发层零改动。
