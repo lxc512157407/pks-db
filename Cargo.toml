@@ -26,7 +26,7 @@ all-features = true
 # 四个独立子包暂 exclude——保持其独立构建/独立 lock 语义不变，
 # 待 pks-db 成员 crate 成型后再评估挂靠（挂靠会引入 feature 统一，需单独验证批）。
 [workspace]
-members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask", "crates/pks-storage", "crates/pks-ai", "crates/pks-distributed", "crates/pks-executor", "crates/pks-config", "crates/pks-engine", "crates/pks-sql-compat", "crates/pks-datafusion", "crates/pks-pgwire"]
+members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask", "crates/pks-storage", "crates/pks-ai", "crates/pks-distributed", "crates/pks-executor", "crates/pks-config", "crates/pks-engine", "crates/pks-sql-compat", "crates/pks-datafusion", "crates/pks-pgwire", "crates/pks-mcp"]
 exclude = [
     "fuzz",
     "plugins/obs-prometheus",
@@ -119,7 +119,7 @@ path = "src/cli/main.rs"
 
 [features]
 default = ["gpu", "distributed", "crypto-gm", "vector-search", "fulltext", "graph", "ai-native", "learned-index", "spatial", "approx-query", "mat-view"]
-http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]
+http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util", "pks-mcp/http-server"]
 gpu = ["pks-gpu/gpu", "pks-crypto/gpu", "pks-vector/gpu", "pks-executor/gpu"]
 manual-bench = ["pks-crypto/manual-bench"]
 # TPC-H bench 的 DuckDB 外部对照模式（TPCH_DUCKDB=1）——bundled C++ 编译较重，
@@ -130,23 +130,23 @@ test-vectors = ["pks-crypto/test-vectors"]
 # 国密算法层（SM2/SM3/SM4/SM9 + big_int/field/ec/kdf/safegcd 等基础设施）。
 # 关掉 = 纯明文存储 + API Key 认证（无国密），二进制更小。
 # rng（通用 CSPRNG）始终常驻，不随此 feature 关闭。
-crypto-gm = ["pks-crypto/crypto-gm", "pks-auth/crypto-gm", "pks-bitcask/crypto-gm", "pks-storage/crypto-gm", "pks-distributed/crypto-gm", "pks-executor/crypto-gm", "pks-engine/crypto-gm"]
+crypto-gm = ["pks-crypto/crypto-gm", "pks-auth/crypto-gm", "pks-bitcask/crypto-gm", "pks-storage/crypto-gm", "pks-distributed/crypto-gm", "pks-executor/crypto-gm", "pks-engine/crypto-gm", "pks-mcp/crypto-gm"]
 # OPT-3: ARM NEON 向量距离加速（嵌入式 ARM 平台）
 neon = ["pks-vector/neon"]
 remote-embed = ["dep:reqwest", "pks-graph/remote-embed"]
-sql-compat = ["dep:sqlparser", "dep:pks-sql-compat", "pks-sql-compat/sql-compat"]
+sql-compat = ["dep:sqlparser", "dep:pks-sql-compat", "pks-sql-compat/sql-compat", "pks-mcp/sql-compat"]
 # 分布式复制（plans/分布式.md Phase 1）：Raft 主从复制 + 自动故障切换。
 # 统一日志流（WalEntry 即 Raft Log Entry 载荷），复用 GroupCommitWal 攒批窗口。
 # 单节点模式为 passthrough，零开销。配 [cluster] 多节点时自动启动 gRPC 复制服务端，
 # 用户无需知道 feature flag——配置驱动，不是编译开关。
-distributed = ["dep:prost", "dep:reqwest", "http-server", "dep:pks-distributed", "pks-distributed/distributed", "pks-executor/distributed", "pks-config/distributed", "pks-engine/distributed"]
+distributed = ["dep:prost", "dep:reqwest", "http-server", "dep:pks-distributed", "pks-distributed/distributed", "pks-executor/distributed", "pks-config/distributed", "pks-engine/distributed", "pks-mcp/distributed"]
 # 对象存储冷层后端（S3/OSS/MinIO/Azure/GCS）— [storage].cold_tier = "object_store"
 # 同时启用 object_store 的 aws/gcp/azure 协议支持；memory/local 默认即有。
-object-store = ["dep:object_store", "dep:bytes", "object_store/aws", "object_store/gcp", "object_store/azure", "pks-storage/object-store"]
+object-store = ["dep:object_store", "dep:bytes", "object_store/aws", "object_store/gcp", "object_store/azure", "pks-storage/object-store", "pks-mcp/object-store"]
 # DataFusion 集成插件（docs/plan-datafusion-integration.md）：
 # 作为与 sql_compat 平行的插件存在，**只读**复用 PksDb 现有公开访问器，不改底层存储/执行核心。
 # 复杂 SQL（JOIN/子查询/聚合，无法转译 DSQP）走 DataFusion，简单 CRUD 仍走 DSQP（双路由）。
-datafusion-integration = ["dep:datafusion", "dep:async-trait", "dep:parquet", "dep:reqwest", "dep:datafusion-table-providers", "dep:secrecy", "dep:futures", "dep:simdutf8", "sql-compat", "pks-common/datafusion-integration", "pks-sql-compat/datafusion-integration", "pks-engine/datafusion-integration", "dep:pks-datafusion", "pks-datafusion/datafusion-integration", "pks-datafusion/sql-compat"]
+datafusion-integration = ["dep:datafusion", "dep:async-trait", "dep:parquet", "dep:reqwest", "dep:datafusion-table-providers", "dep:secrecy", "dep:futures", "dep:simdutf8", "sql-compat", "pks-common/datafusion-integration", "pks-sql-compat/datafusion-integration", "pks-engine/datafusion-integration", "dep:pks-datafusion", "pks-datafusion/datafusion-integration", "pks-datafusion/sql-compat", "pks-mcp/datafusion-integration"]
 # SQL 全栈便捷开关：sql_compat 解析转译（简单→DSQP）+ datafusion 兜底（复杂→DataFusion）。
 sql-full = ["sql-compat", "datafusion-integration"]
 # Plan 14 §S14.7：信创合规增强门禁。插件 crate 独立构建，主 crate 提供 feature 门禁入口。
@@ -155,7 +155,7 @@ sec-xinchuang = []
 # rmcp 版本 pin 见 docs/plans/plan24.md §依赖 pin。
 # 2026-08-20 已验证：transport-streamable-http-server 为有效 feature 名（rmcp Cargo.toml:160）。
 # 2026-08-21 收割修正：空 feature 没拉可选依赖，rmcp_engine 在 mcp-sdk 下反而编不过——补 dep:rmcp。
-mcp-sdk = ["dep:rmcp", "dep:tower-service"]
+mcp-sdk = ["dep:rmcp", "dep:tower-service", "pks-mcp/mcp-sdk"]
 # Plan 24 P0b：JWT/OAuth 外部身份认证（__pks_identity_map，docs/features/token-identity-map.md）。
 # 关掉 = 现状（SM9/APIKey only）零影响。全部 RustCrypto 系纯 Rust（信创可 fork）。
 # sha2 已是非可选依赖，无需 dep: 门控。
@@ -192,9 +192,9 @@ full = ["http-server", "remote-embed", "sec-xinchuang"]
 # 设计原则与 crypto-gm/distributed 一致：安装即生效，不安装即不存在。
 
 # 向量检索：HNSW/DiskANN/IVF-PQ + SIMD 距离计算（distance 模块始终编译供 config 使用）
-vector-search = ["pks-vector/vector-search", "pks-executor/vector-search", "pks-engine/vector-search"]
+vector-search = ["pks-vector/vector-search", "pks-executor/vector-search", "pks-engine/vector-search", "pks-mcp/vector-search"]
 # 全文检索：BM25 倒排索引 + 分词器
-fulltext = ["pks-executor/fulltext"]  # 门控在 mod 声明面；算法域已迁 pks-fulltext（普通依赖常驻）
+fulltext = ["pks-executor/fulltext", "pks-mcp/fulltext"]  # 门控在 mod 声明面；算法域已迁 pks-fulltext（普通依赖常驻）
 # 知识图谱：GraphRAG + 图存储 + KG 推理（硬依赖 vector-search + fulltext + ai-native）
 graph = ["vector-search", "fulltext", "ai-native", "pks-executor/graph", "pks-engine/graph"]
 # AI 原生：自动向量化嵌入 + Agent 记忆（EmbedConfig/EmbedGlobalConfig 始终编译供 config 使用）
@@ -262,6 +262,7 @@ pks-engine = { path = "crates/pks-engine" }
 pks-sql-compat = { path = "crates/pks-sql-compat", optional = true }
 pks-datafusion = { path = "crates/pks-datafusion", optional = true }
 pks-pgwire = { path = "crates/pks-pgwire", optional = true }
+pks-mcp = { path = "crates/pks-mcp" }
 # Plan34 S4-批C：执行器域（cache/audit/secondary_index 随行）。非 optional——
 # engine/cli/mcp 装配面常编消费。
 pks-executor = { path = "crates/pks-executor" }

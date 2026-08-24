@@ -471,3 +471,19 @@ S4-1 pks-auth 画像（2026-08-24 晨，纯文件工作；热区状态：user_re
 **验证门**：pks-datafusion default+全面绿；pks-pgwire pg-wire+dfi 档绿（default 空 lib `#![cfg]`）；root --lib（default/no-default/tests/pg-wire/dfi/sql-full 五档）全绿；check-test-ratio.sh 过。
 
 **下一步 S5-批D**：pks-mcp（26.5K/65 文件）——同事热区，动前协调窗口（git status 双查 + tasklist 查空两次）。
+
+## S5-批D 落账（2026-08-25）：pks-mcp 立 crate（S5 收官，workspace 第 26 员）
+
+**迁移**：src/mcp 65 文件（26.5K：生产 43 文件 15K + 测试 22 文件 11.5K 内联 cfg(test)）→ crates/pks-mcp（mod.rs→lib.rs）；root src/mcp/mod.rs 薄转发层。**build.rs 随迁**：dashboard 静态资源清单生成（dist 真身在仓库根，路径 ../../dashboard/dist 上跳两级；collect_dist_files 容错实现逐字对齐 root）。
+
+**别名区（15 域）**：engine/executor/config/crypto(rng 经 pks_crypto::crypto 子模块)/hooks/sql_compat(datafusion-integration 门)/datafusion(dfi 门)/distributed(distributed 门)→crate re-export；protocol/monitoring 合成块（+audit_log 族回转 pks_executor / HealthStatusValue 经 pks_obs::monitoring）；error/entity→pks_common；storage 合成块 15 子域（pks_backend→common 门面、adaptive_cache/pax_backend/saga/tiered_store/wal→pks_storage、pipeline→common::pipeline_types、binary_codec→common、bm25/vector→fulltext/pks-vector(vector-search 门)、gpu→pks_gpu）；mcp 自指块。
+
+**default 面对齐 root**：mcp 域 root 时代常编（lib.rs 挂载无门）——default = [http-server, distributed, crypto-gm, vector-search, fulltext]（root default 同款主面）。
+
+**feature 转发链修正（暗门显式化 4 处）**：①distributed 档漏 pks-engine/distributed + pks-executor/distributed（PksDb.distributed/cluster_scaler 字段与 is_distributed 方法全在门后）；②crypto-gm 档漏 pks-executor/crypto-gm（crypto_guard 字段退化为 `Option<()>` 占位——&mut () 无 set_sign_enabled 的报错形态）；③vector-search 档漏 pks-executor/vector-search（transql_engine getter 门后方法）；④root 七档（http-server/mcp-sdk/sql-compat/dfi/crypto-gm/distributed/vector-search/fulltext/object-store）补 pks-mcp/X 转发。
+
+**依赖补齐（8 轮）**：pks-executor/pks-gpu/hex/chrono/rust_xlsxwriter/parquet(optional)/futures(optional)/simd-json(0.14，http_sql 的 serde::from_slice)。
+
+**验证门**：pks-mcp default + 全 feature 面（9 feature 全开）绿；root --lib/--lib --tests/--no-default-features + mcp-sdk+sql-compat+dfi 组合档全绿；check-test-ratio.sh 过；63 rename 全 100% + lib.rs 单文件 RM（别名区 125 行）。
+
+**S5 全段完成**：config→engine→sql-compat→datafusion(+pgwire 回挂)→mcp 五批七 crate，L4/L5 层全部就位。剩 facade 定型（root 重导出+bin/cli/bench/ffi 收口）+ S6 收尾。

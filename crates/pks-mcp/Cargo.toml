@@ -1,0 +1,63 @@
+[package]
+name = "pks-mcp"
+version = "0.9.2"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[dependencies]
+pks-common = { path = "../pks-common" }
+pks-engine = { path = "../pks-engine" }
+pks-executor = { path = "../pks-executor" }
+pks-protocol = { path = "../pks-protocol" }
+pks-auth = { path = "../pks-auth" }
+pks-storage = { path = "../pks-storage" }
+pks-bitcask = { path = "../pks-bitcask" }
+pks-crypto = { path = "../pks-crypto" }
+pks-hooks = { path = "../pks-hooks" }
+pks-obs = { path = "../pks-obs" }
+pks-vector = { path = "../pks-vector", optional = true }
+pks-fulltext = { path = "../pks-fulltext", optional = true }
+pks-sql-compat = { path = "../pks-sql-compat", optional = true }
+pks-datafusion = { path = "../pks-datafusion", optional = true }
+pks-distributed = { path = "../pks-distributed", optional = true }
+pks-config = { path = "../pks-config" }
+pks-gpu = { path = "../pks-gpu" }
+
+hyper = { version = "1", features = ["server", "http1", "http2"], optional = true }
+hyper-util = { version = "0.1", features = ["tokio"], optional = true }
+http-body-util = { version = "0.1", optional = true }
+rmcp = { version = "=3.1.4", default-features = false, features = ["server", "client", "transport-streamable-http-server"], optional = true }
+tower-service = { version = "0.3.3", optional = true }
+subtle = "2"
+hex = "0.4"
+chrono = "0.4"
+simd-json = "0.14"
+rust_xlsxwriter = "0.79"
+parquet = { version = "58", optional = true, default-features = false, features = ["arrow"] }
+dashmap = "7.0.0-rc2"
+futures = { version = "0.3", optional = true }
+sqlparser = { version = "0.62", optional = true }
+datafusion = { version = "54", optional = true }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "macros", "net", "signal", "time", "fs", "io-util"] }
+tracing = "0.1"
+
+[dev-dependencies]
+rstest = "0.26.1"
+proptest = "1.0"
+serial_test = "3.5.0"
+tempfile = "3"
+
+[features]
+default = ["http-server", "distributed", "crypto-gm", "vector-search", "fulltext"]
+http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]
+mcp-sdk = ["dep:rmcp", "dep:tower-service"]
+sql-compat = ["dep:sqlparser", "dep:pks-sql-compat", "pks-sql-compat/sql-compat"]
+datafusion-integration = ["dep:datafusion", "dep:futures", "dep:parquet", "sql-compat", "pks-datafusion/datafusion-integration", "pks-datafusion/sql-compat", "pks-common/datafusion-integration"]
+crypto-gm = ["pks-crypto/crypto-gm", "pks-auth/crypto-gm", "pks-storage/crypto-gm", "pks-distributed/crypto-gm", "pks-executor/crypto-gm", "pks-engine/crypto-gm"]
+distributed = ["dep:pks-distributed", "pks-distributed/distributed", "pks-engine/distributed", "pks-executor/distributed"]
+object-store = ["pks-storage/object-store"]
+vector-search = ["dep:pks-vector", "dep:pks-fulltext", "pks-vector/vector-search", "pks-executor/vector-search"]
+fulltext = ["dep:pks-fulltext"]
