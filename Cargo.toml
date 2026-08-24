@@ -142,7 +142,7 @@ sql-compat = ["dep:sqlparser"]
 distributed = ["dep:prost", "dep:reqwest", "http-server"]
 # 对象存储冷层后端（S3/OSS/MinIO/Azure/GCS）— [storage].cold_tier = "object_store"
 # 同时启用 object_store 的 aws/gcp/azure 协议支持；memory/local 默认即有。
-object-store = ["dep:object_store", "dep:bytes", "object_store/aws", "object_store/gcp", "object_store/azure"]
+object-store = ["dep:object_store", "dep:bytes", "object_store/aws", "object_store/gcp", "object_store/azure", "pks-storage/object-store"]
 # DataFusion 集成插件（docs/plan-datafusion-integration.md）：
 # 作为与 sql_compat 平行的插件存在，**只读**复用 PksDb 现有公开访问器，不改底层存储/执行核心。
 # 复杂 SQL（JOIN/子查询/聚合，无法转译 DSQP）走 DataFusion，简单 CRUD 仍走 DSQP（双路由）。

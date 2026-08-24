@@ -86,3 +86,6 @@
 - 批4 pks-storage 中层：**已完成**（本 commit；wal/saga/pipeline_core/pax_compress/
   pax_incremental/field_index/alt_index 七目录 ~5.8K；crypto-gm feature 转发链补齐——
   批3 埋下的断裂在 gm 面暴露，新 crate 含门控代码必须同批挂根包 feature 转发）。
+- 批5 pax_backend+tiered_store+filter_optimizer：**已完成**（本 commit；~16.2K 三目录；
+  dashmap 双版本/rpc 断链直引/object-store 依赖组五项实查修正；S3-c 收官——
+  pks-storage 终态落成，root storage 仅剩转发+测试+两处归位残留）。

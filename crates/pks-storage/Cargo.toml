@@ -9,6 +9,12 @@ publish = false
 pks-common = { path = "../pks-common" }
 pks-bitcask = { path = "../pks-bitcask" }
 pks-plugin-core = { path = "../pks-plugin-core" }
+pks-gpu = { path = "../pks-gpu" }
+pks-protocol = { path = "../pks-protocol" }
+object_store = { package = "object_store", version = "0.11", optional = true }
+# object-store 面的 async 运行时（block_on 拉取冷层块）
+tokio = { version = "1", features = ["rt", "rt-multi-thread"], optional = true }
+futures = { version = "0.3", optional = true }
 pks-approx = { path = "../pks-approx", optional = true }
 pks-crypto = { path = "../pks-crypto", optional = true }
 
@@ -21,6 +27,13 @@ parking_lot = "0.12"
 zstd = "0.13"
 crc32fast = "1"
 crossbeam-channel = "0.5"
+dashmap = "7.0.0-rc2"
+lz4_flex = "0.11"
+memmap2 = "0.9"
+smallvec = "1"
+bytes = "1"
+rustc-hash = "2.0"
+postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 tempfile = "3"
@@ -28,3 +41,4 @@ tempfile = "3"
 [features]
 approx-query = ["dep:pks-approx"]
 crypto-gm = ["dep:pks-crypto", "pks-crypto/crypto-gm"]
+object-store = ["dep:object_store", "dep:tokio", "dep:futures", "object_store/aws", "object_store/gcp", "object_store/azure"]

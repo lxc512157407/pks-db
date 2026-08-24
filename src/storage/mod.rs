@@ -63,7 +63,7 @@ pub use pks_bitcask::crypto_guard;
 #[cfg(feature = "vector-search")]
 pub mod diskann;
 pub use pks_storage::field_index;
-pub mod filter_optimizer;
+pub use pks_storage::filter_optimizer;
 pub use pks_bitcask::gc_worker;
 pub mod gpu;
 #[cfg(feature = "graph")]
@@ -86,7 +86,7 @@ pub mod materialized_view;
 pub mod materialized_view_helpers;
 pub use pks_storage::observe;
 pub use pks_storage::observer;
-pub mod pax_backend;
+pub use pks_storage::pax_backend;
 pub use pks_storage::pax_compress;
 pub use pks_storage::pax_double_buffer;
 pub use pks_storage::pax_incremental;
@@ -110,7 +110,7 @@ pub mod snapshot;
 pub use pks_bitcask::storage_strategy;
 pub use pks_storage::table;
 pub use pks_storage::text_dedup;
-pub mod tiered_store;
+pub use pks_storage::tiered_store;
 #[cfg(feature = "fulltext")]
 pub mod tokenizer;
 pub use pks_storage::ttl;

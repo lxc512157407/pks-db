@@ -14,7 +14,8 @@ use pks_db::distributed::remote_backend::NodeRpcClient;
 use pks_db::distributed::types::NodeId;
 use pks_db::error::{PksError, PksResult};
 use pks_db::storage::pks_backend::{CompactValue, Row};
-use pks_db::storage::tiered_store::backends::{LocalFileBlockPersistence, RemoteBlockPersistence};
+use pks_db::distributed::tiered_rpc::RemoteBlockPersistence;
+use pks_db::storage::tiered_store::backends::LocalFileBlockPersistence;
 use pks_db::storage::tiered_store::{BlockPersistence, WarmBlock};
 use tempfile::TempDir;
 
@@ -79,7 +80,7 @@ impl NodeRpcClient for TestRpc {
         handle: &[u8],
     ) -> PksResult<Vec<u8>> {
         let handle_vec: Vec<u8> = handle.to_vec();
-        pks_db::storage::tiered_store::backends::serve_fetch_block(
+        pks_db::distributed::tiered_rpc::serve_fetch_block(
             self.storage_node_backend.as_ref(),
             table,
             block_idx,
@@ -94,7 +95,7 @@ impl NodeRpcClient for TestRpc {
         block_idx: usize,
         warm_bytes: &[u8],
     ) -> PksResult<Vec<u8>> {
-        pks_db::storage::tiered_store::backends::serve_store_block(
+        pks_db::distributed::tiered_rpc::serve_store_block(
             self.storage_node_backend.as_ref(),
             table,
             block_idx,
