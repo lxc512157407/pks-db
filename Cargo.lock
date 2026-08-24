@@ -4832,6 +4832,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "pks-config"
+version = "0.9.2"
+dependencies = [
+ "pks-auth",
+ "pks-common",
+ "pks-distributed",
+ "pks-graph",
+ "serde",
+ "serde_ignored",
+ "serde_json",
+ "tempfile",
+ "toml 0.8.23",
+ "tracing",
+]
+
+[[package]]
 name = "pks-crypto"
 version = "0.9.2"
 dependencies = [
@@ -4899,6 +4915,7 @@ dependencies = [
  "pks-auth",
  "pks-bitcask",
  "pks-common",
+ "pks-config",
  "pks-crypto",
  "pks-distributed",
  "pks-executor",

@@ -26,7 +26,7 @@ all-features = true
 # 四个独立子包暂 exclude——保持其独立构建/独立 lock 语义不变，
 # 待 pks-db 成员 crate 成型后再评估挂靠（挂靠会引入 feature 统一，需单独验证批）。
 [workspace]
-members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask", "crates/pks-storage", "crates/pks-ai", "crates/pks-distributed", "crates/pks-executor"]
+members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask", "crates/pks-storage", "crates/pks-ai", "crates/pks-distributed", "crates/pks-executor", "crates/pks-config"]
 exclude = [
     "fuzz",
     "plugins/obs-prometheus",
@@ -139,7 +139,7 @@ sql-compat = ["dep:sqlparser"]
 # 统一日志流（WalEntry 即 Raft Log Entry 载荷），复用 GroupCommitWal 攒批窗口。
 # 单节点模式为 passthrough，零开销。配 [cluster] 多节点时自动启动 gRPC 复制服务端，
 # 用户无需知道 feature flag——配置驱动，不是编译开关。
-distributed = ["dep:prost", "dep:reqwest", "http-server", "dep:pks-distributed", "pks-distributed/distributed", "pks-executor/distributed"]
+distributed = ["dep:prost", "dep:reqwest", "http-server", "dep:pks-distributed", "pks-distributed/distributed", "pks-executor/distributed", "pks-config/distributed"]
 # 对象存储冷层后端（S3/OSS/MinIO/Azure/GCS）— [storage].cold_tier = "object_store"
 # 同时启用 object_store 的 aws/gcp/azure 协议支持；memory/local 默认即有。
 object-store = ["dep:object_store", "dep:bytes", "object_store/aws", "object_store/gcp", "object_store/azure", "pks-storage/object-store"]
@@ -257,6 +257,7 @@ pks-bitcask = { path = "crates/pks-bitcask" }
 pks-storage = { path = "crates/pks-storage" }
 pks-ai = { path = "crates/pks-ai", optional = true }
 pks-distributed = { path = "crates/pks-distributed", optional = true }
+pks-config = { path = "crates/pks-config" }
 # Plan34 S4-批C：执行器域（cache/audit/secondary_index 随行）。非 optional——
 # engine/cli/mcp 装配面常编消费。
 pks-executor = { path = "crates/pks-executor" }

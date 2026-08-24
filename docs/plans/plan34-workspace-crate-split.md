@@ -397,3 +397,20 @@ S4-1 pks-auth 画像（2026-08-24 晨，纯文件工作；热区状态：user_re
 
 **遗留（夜间窗口）**：executor 域测试运行时验证（--tests 面仅类型检查）；dedup/error_handling_boundary 两文件救回；state.rs 38 warning（unused import 居多，非阻断）。
 
+## S5-批A0 落账（2026-08-24）：pks-config 立 crate（engine 前置裁定）
+
+**顺序修正**：原计划 S5 首批 pks-engine，但 engine 引 `crate::config` 19 处（PksConfig/ClusterMode/StorageConfig/AuditConfig 满屏）而 config 真身仍在 root——config 不独立则 engine 的 crate::config 别名无真身可指。config 画像极窄（16 文件 5.0K 行；跨域仅 error 6/distributed types 2/auth RlsMode 2/storage 1，全部已 crate 化）→ **pks-config 先行**。workspace 第 21 员。
+
+**迁移**：src/config 16 文件 git mv（R100×15 + lib.rs 改造）；root src/config/mod.rs 重写薄转发（符号面按全库消费实测：PksConfig/Cluster 族/engine·mcp 面子配置/ConfigHierarchy·ConfigOverride 族 tests 面/env_override 模块）。
+
+**别名区**：error→pks_common、auth→pks_auth（RlsMode）、distributed→pks_distributed（cfg 门）、storage→pks_storage（仅测试）、config 自指块（域内测试 root 时代 crate::config::X 路径）。
+
+**feature 双档**：crate 内 `distributed = ["dep:pks-distributed"]`（cluster.rs to_cluster_config 门 + 别名区同步 cfg）；root `distributed` 数组补 "pks-config/distributed"。**pks-config 本体非 optional**（root 时代 config 常编无门同构）。
+
+**实查修正**：①tracing 漏依赖；②cluster/hierarchy/r#override/override_types/subconfigs/env_override 六模块升 pub（root 转发面需要）；③pks-distributed 在 crate 内 optional（root 时代 cluster.rs to_cluster_config 有 cfg(distributed) 门，同构）。
+
+**验证门**：`-p pks-config` default 面 + `--features distributed` 双绿；root `--lib`/`--lib --tests`/`--no-default-features` 三档绿；check-test-ratio.sh 过。
+
+**下一步 S5-批A**：pks-engine（15 文件 6.9K + hooks 具体插件 2.4K）——crate::config 别名将转指 pks-config。
+
+
