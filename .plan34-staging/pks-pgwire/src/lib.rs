@@ -32,6 +32,19 @@
 
 #![cfg(feature = "pg-wire")]
 
+// Plan34 别名区：域内文件 root 时代 crate:: 路径零改动
+pub use pks_engine as engine;
+pub use pks_auth as auth;
+pub use pks_sql_compat as sql_compat;
+// datafusion → root datafusion 域尚未 crate 化（S5-批C）。
+// handlers 引 PksSessionContext——此处前向声明桥：批C 后改指 pks-datafusion。
+// 过渡期该类型由本 crate 依赖注入不可行（会成环），改经 pks-engine 侧无法提供。
+// 方案：pgwire 对 datafusion 域的依赖在 root 侧编译面由 facade 完成——
+// 本 crate 的 datafusion 引用走 root feature 统一面（root 编译时 crate 内
+// handlers 的 crate::datafusion 路径由下方桥模块接管，真身在 root src/datafusion，
+// 批C 前 pgwire crate 仅作为 root 内嵌域编译目标存在）。
+pub mod datafusion_bridge {}
+
 pub mod encode;
 pub mod handlers;
 pub mod serve;

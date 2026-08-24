@@ -730,7 +730,7 @@ impl DsqpExecutor {
     /// **重入处理**：若该事务已持此表写锁（见 `txn_write_guards`），返回 None 表示
     /// 调用方无需再持锁（已在事务范围内）。否则返回 `Some(guard)`，调用方对自动提交
     /// 场景让 guard 离开作用域即释放；显式事务场景应经 `store_write_guard` 持久化。
-    pub(crate) fn acquire_write_lock(
+    pub fn acquire_write_lock(
         &self,
         table: &str,
         txn_id: Option<&str>,

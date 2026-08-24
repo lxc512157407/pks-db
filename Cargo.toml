@@ -26,7 +26,7 @@ all-features = true
 # 四个独立子包暂 exclude——保持其独立构建/独立 lock 语义不变，
 # 待 pks-db 成员 crate 成型后再评估挂靠（挂靠会引入 feature 统一，需单独验证批）。
 [workspace]
-members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask", "crates/pks-storage", "crates/pks-ai", "crates/pks-distributed", "crates/pks-executor", "crates/pks-config", "crates/pks-engine"]
+members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask", "crates/pks-storage", "crates/pks-ai", "crates/pks-distributed", "crates/pks-executor", "crates/pks-config", "crates/pks-engine", "crates/pks-sql-compat"]
 exclude = [
     "fuzz",
     "plugins/obs-prometheus",
@@ -134,7 +134,7 @@ crypto-gm = ["pks-crypto/crypto-gm", "pks-auth/crypto-gm", "pks-bitcask/crypto-g
 # OPT-3: ARM NEON 向量距离加速（嵌入式 ARM 平台）
 neon = ["pks-vector/neon"]
 remote-embed = ["dep:reqwest", "pks-graph/remote-embed"]
-sql-compat = ["dep:sqlparser"]
+sql-compat = ["dep:sqlparser", "dep:pks-sql-compat", "pks-sql-compat/sql-compat"]
 # 分布式复制（plans/分布式.md Phase 1）：Raft 主从复制 + 自动故障切换。
 # 统一日志流（WalEntry 即 Raft Log Entry 载荷），复用 GroupCommitWal 攒批窗口。
 # 单节点模式为 passthrough，零开销。配 [cluster] 多节点时自动启动 gRPC 复制服务端，
@@ -146,7 +146,7 @@ object-store = ["dep:object_store", "dep:bytes", "object_store/aws", "object_sto
 # DataFusion 集成插件（docs/plan-datafusion-integration.md）：
 # 作为与 sql_compat 平行的插件存在，**只读**复用 PksDb 现有公开访问器，不改底层存储/执行核心。
 # 复杂 SQL（JOIN/子查询/聚合，无法转译 DSQP）走 DataFusion，简单 CRUD 仍走 DSQP（双路由）。
-datafusion-integration = ["dep:datafusion", "dep:async-trait", "dep:parquet", "dep:reqwest", "dep:datafusion-table-providers", "dep:secrecy", "dep:futures", "dep:simdutf8", "sql-compat", "pks-common/datafusion-integration"]
+datafusion-integration = ["dep:datafusion", "dep:async-trait", "dep:parquet", "dep:reqwest", "dep:datafusion-table-providers", "dep:secrecy", "dep:futures", "dep:simdutf8", "sql-compat", "pks-common/datafusion-integration", "pks-sql-compat/datafusion-integration", "pks-engine/datafusion-integration"]
 # SQL 全栈便捷开关：sql_compat 解析转译（简单→DSQP）+ datafusion 兜底（复杂→DataFusion）。
 sql-full = ["sql-compat", "datafusion-integration"]
 # Plan 14 §S14.7：信创合规增强门禁。插件 crate 独立构建，主 crate 提供 feature 门禁入口。
@@ -259,6 +259,7 @@ pks-ai = { path = "crates/pks-ai", optional = true }
 pks-distributed = { path = "crates/pks-distributed", optional = true }
 pks-config = { path = "crates/pks-config" }
 pks-engine = { path = "crates/pks-engine" }
+pks-sql-compat = { path = "crates/pks-sql-compat", optional = true }
 # Plan34 S4-批C：执行器域（cache/audit/secondary_index 随行）。非 optional——
 # engine/cli/mcp 装配面常编消费。
 pks-executor = { path = "crates/pks-executor" }

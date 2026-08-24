@@ -1,0 +1,26 @@
+[package]
+name = "pks-pgwire"
+version = "0.9.2"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[dependencies]
+# 生态接入：engine（PksDb）/sql_compat（parse_sql）/auth（Principal）
+pks-engine = { path = "../pks-engine" }
+pks-sql-compat = { path = "../pks-sql-compat" }
+pks-auth = { path = "../pks-auth" }
+
+pgwire = { version = "0.40", default-features = false, features = ["server-api-ring"], optional = true }
+postgres-types = { version = "0.2", optional = true }
+tokio = { version = "1", features = ["net", "io-util", "rt", "macros"] }
+tracing = "0.1"
+serde_json = "1"
+
+[features]
+default = []
+# 与根包 pg-wire feature 1:1（lib.rs #![cfg(feature = "pg-wire")] 同构）
+pg-wire = ["dep:pgwire", "dep:postgres-types"]
+# datafusion 面（handlers 引 PksSessionContext——pks-datafusion 尚未立 crate，
+# 该类型经 datafusion 域 root shim 转发；暂以 root 依赖注入，S5-批C 后收编）
+datafusion-integration = []

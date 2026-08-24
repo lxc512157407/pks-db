@@ -434,3 +434,21 @@ S4-1 pks-auth 画像（2026-08-24 晨，纯文件工作；热区状态：user_re
 
 
 
+
+## S5-批B 落账（2026-08-24）：pks-sql-compat 立 crate + pks-pgwire 暂存（workspace 第 23 员）
+
+**迁移**：src/sql_compat 9 文件（3.4K）→ crates/pks-sql-compat（mod.rs→lib.rs）。root src/sql_compat/mod.rs 薄转发层重建（`pub use pks_sql_compat::*`，datafusion×3/mcp export.rs 消费点零改动——全在 datafusion-integration 门内，该档已含 sql-compat）。
+
+**别名区**：engine/protocol→crate re-export；error/entity→pks_common；sql_compat 自指块（parser/translator/functions/spatial_functions/translator_filters 门 sql-compat；functions 实际双门 all(sql-compat, datafusion-integration)——真身模块声明原样迁来，自指块对齐）。
+
+**依赖补齐（首检 2+1 错）**：①Cargo.toml 漏 pks-engine（别名区 `pub use pks_engine as engine` 需要）；②漏 csv（array_enum_uuid_functions.rs:50 csv::ReaderBuilder）；③pks-protocol 根补 types 7 符号重导出（OrderBy/Pagination/SortDirection/AggregateField/AggregateFunction/AggregateSpec/UpdateOperation——root src/protocol/mod.rs:44 转发面 crate 根原本只有 3 个 Dsqp 符号，translator.rs:7 消费暴露）。
+
+**feature 暗门显式化（单 crate default 面 8 错暴露）**：root 时代整模块挂载点 `#[cfg(feature="sql-compat")]` 罩住一切，default 面从未编译过 lib.rs 根自身——crate 化后根永编。修正：lib.rs 根体（SqlCompatPlugin/extract_* 3 fn/sqlparser 导入）补 cfg(sql-compat)；自指块同门。default 面剩 date/decimal_functions 无门常编（真身声明无门，保持）。
+
+**root 侧 feature 转发**：sql-compat 档 = [dep:sqlparser, dep:pks-sql-compat, pks-sql-compat/sql-compat]；datafusion-integration 档补 pks-sql-compat/datafusion-integration + **pks-engine/datafusion-integration**（PksDb::sql_txn_registry_slot cfg 门方法——root datafusion 域 txn_session_registry.rs:64 消费，engine 侧门从未被 root 档拉起过，暗门显式化）；pks-executor state.rs acquire_write_lock pub(crate)→pub（copy_engine/migration_tasks 消费，root datafusion 域 S5-批C 迁移前置）。
+
+**pgwire 暂存裁定**：pgwire handlers 依赖 PksSessionContext（src/datafusion，S5-批C 才迁）——顺序改 sql-compat→datafusion→pgwire。src/pgwire 4 文件 git mv .plan34-staging/pks-pgwire/（保 rename 记录），root lib.rs pg-wire 挂载点改 compile_error! 熔断（注记回挂条件）。pg-wire 档本批不删（回挂时原样接回）。
+
+**验证门**：pks-sql-compat default + 全 feature 双面绿；root --lib（含 sql-compat+datafusion-integration 档）/--lib --tests/--no-default-features + 单档抽查（sql-compat/datafusion-integration/pg-wire 熔断面）全绿；check-test-ratio.sh 过。
+
+**下一步 S5-批C**：pks-datafusion（13.6K/17 文件）——完成后回挂 .plan34-staging/pks-pgwire 为 workspace 成员（handlers 引 PksSessionContext）。

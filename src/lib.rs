@@ -127,7 +127,7 @@ pub mod k8s;
 // PostgreSQL wire 协议前端（可选，pg-wire feature）：psql/psycopg/BI 工具直连的
 // 生态接入面。协议引擎用 pgwire crate（不重复造轮子），只写 PKS 编排层。
 #[cfg(feature = "pg-wire")]
-pub mod pgwire;
+compile_error!("pgwire domain staged in .plan34-staging/pks-pgwire; lands back after S5-批C pks-datafusion (dep: PksSessionContext)");
 
 pub use engine::PksDb;
 pub use error::{PksError, PksResult};

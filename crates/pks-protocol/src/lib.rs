@@ -22,6 +22,10 @@ pub use pks_common::protocol_types::types;
 pub use pks_common::protocol_types::operation::DsqpOperation;
 pub use pks_common::protocol_types::request::DsqpRequest;
 pub use pks_common::protocol_types::response::DsqpResponse;
+pub use pks_common::protocol_types::types::{
+    AggregateField, AggregateFunction, AggregateSpec, OrderBy, Pagination, SortDirection,
+    UpdateOperation,
+};
 pub use idempotency_cache::{IdempotencyCache, IdempotencyCacheConfig, IdempotencyHit};
 pub use rate_limiter::{RateLimitConfig, RateLimiter};
 pub use system_tables::{IMMUTABLE_TABLES, is_immutable_table, is_op_allowed_on_immutable};

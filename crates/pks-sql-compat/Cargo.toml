@@ -1,0 +1,28 @@
+[package]
+name = "pks-sql-compat"
+version = "0.9.2"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[dependencies]
+# 契约底座（error/entity FieldType/protocol Dsqp 类型）
+pks-common = { path = "../pks-common" }
+pks-protocol = { path = "../pks-protocol" }
+pks-engine = { path = "../pks-engine" }
+
+sqlparser = { version = "0.62", optional = true }
+chrono = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+csv = "1"
+
+# datafusion-integration 面（87 处 cfg 门：函数实现 ScalarValue/DataType）
+datafusion = { version = "54", optional = true }
+
+[features]
+default = []
+# 与根包 sql-compat feature 1:1
+sql-compat = ["dep:sqlparser"]
+# 与根包 datafusion-integration feature 1:1（函数面 UDF 桥）
+datafusion-integration = ["dep:datafusion"]
