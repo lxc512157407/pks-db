@@ -6,7 +6,7 @@
 /// 提取为宏或 trait 会降低代码可读性（调用链变深、错误位置不直观）。
 /// 若未来新增 20+ 处类似转换，再考虑 `map_storage_err!()` 宏。
 use crate::error::PksResult;
-use crate::protocol::parse_update_operation;
+use pks_common::protocol_types::parse_update_operation;
 use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::bitcask_backend::serialize::{deserialize_row_with_graph, serialize_row_safe};
 use crate::storage::bitcask_backend::utils::get_field_names;

@@ -354,7 +354,7 @@ fn number_to_filter_value(v: &Value) -> Option<FilterValue> {
 pub fn row_matches_filters(row: &Row, filters: &HashMap<String, Value>) -> bool {
     for (field_name, filter_value) in filters {
         if let Some(cv) = row.get(field_name) {
-            let op = crate::protocol::parse_filter(field_name, filter_value);
+            let op = pks_common::protocol_types::parse_filter(field_name, filter_value);
             if !crate::storage::pks_backend::utils::eval_filter_op(cv, &op) {
                 return false;
             }

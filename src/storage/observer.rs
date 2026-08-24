@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use crate::error::PksResult;
-use crate::protocol::ChangeEvent;
+use pks_common::change_event::ChangeEvent;
 
 // STATIC_OK: 原子事件序列号 — 仅用于生成唯一 ID，无数据竞争风险
 static EVENT_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -62,7 +62,7 @@ impl ObserverSystem {
     /// 公开事件缓冲区访问器（CDC / 订阅拉取使用）
     pub fn event_buffer(
         &self,
-    ) -> &std::sync::RwLock<std::collections::HashMap<String, Vec<crate::protocol::ChangeEvent>>>
+    ) -> &std::sync::RwLock<std::collections::HashMap<String, Vec<ChangeEvent>>>
     {
         &self.event_buffer
     }

@@ -1,6 +1,6 @@
 /// 更新操作和快照键解析
 use crate::error::{PksError, PksResult};
-use crate::protocol::UpdateOperation;
+use pks_common::protocol_types::UpdateOperation;
 use crate::storage::pks_backend::types::CompactValue;
 
 /// 应用更新操作（公共函数，供 bitcask_backend 复用）

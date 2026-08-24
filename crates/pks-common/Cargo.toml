@@ -34,6 +34,8 @@ parking_lot = "0.12"
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 # io_util 原子写范式的 fsync 失败告警（Plan34 批 B 随迁）
 tracing = "0.1"
+# FilterOp $regex parse 期 dry-run 编译（filter.rs 下沉随迁 #12 破环；规格与根包一致）
+regex = "1"
 # WalEntry checksum（wal.rs 下沉随迁；规格与根包逐字一致）
 crc32fast = "1"
 # Row 的 SmallVec 内联数组（value.rs 下沉随迁；规格与根包逐字一致）

@@ -4,6 +4,7 @@
 //! 每个子函数不超过 30 行，保持原有业务逻辑不变。
 
 use crate::storage::pks_backend::{CompactValue, Row};
+use pks_common::protocol_types::FilterOp;
 use serde_json::Value;
 use smallvec::SmallVec;
 use std::collections::HashMap;
@@ -49,13 +50,13 @@ impl super::PaxTable {
     pub(super) fn precompute_filter_specs(
         &self,
         filters: &HashMap<String, Value>,
-    ) -> Vec<(usize, crate::protocol::FilterOp)> {
+    ) -> Vec<(usize, FilterOp)> {
         filters
             .iter()
             .filter_map(|(name, val)| {
                 self.field_index
                     .get(name)
-                    .map(|&idx| (idx, crate::protocol::parse_filter(name, val)))
+                    .map(|&idx| (idx, pks_common::protocol_types::parse_filter(name, val)))
             })
             .collect()
     }
@@ -180,7 +181,7 @@ impl super::PaxTable {
     fn simd_scan_block_op(
         block: &super::pax_blocks::PaxBlock,
         col_idx: usize,
-        op: &crate::protocol::FilterOp,
+        op: &FilterOp,
         field_names_arc: &Arc<Vec<String>>,
         num_fields: usize,
         proj: Option<&ProjectionSpec>,
@@ -204,28 +205,28 @@ impl super::PaxTable {
 
         // 将 FilterOp 映射到 (target_i64, SimdCmp)，非数值操作返回 None
         let (target, cmp) = match op {
-            crate::protocol::FilterOp::Eq(v) => (v.as_i64()?, SimdCmp::Eq),
-            crate::protocol::FilterOp::Ne(v) => (v.as_i64()?, SimdCmp::Ne),
-            crate::protocol::FilterOp::Gt(n) => {
+            FilterOp::Eq(v) => (v.as_i64()?, SimdCmp::Eq),
+            FilterOp::Ne(v) => (v.as_i64()?, SimdCmp::Ne),
+            FilterOp::Gt(n) => {
                 // f64 → i64，截断检查：非整数不走 SIMD
                 if n.fract() != 0.0 || !n.is_finite() {
                     return None;
                 }
                 (*n as i64, SimdCmp::Gt)
             }
-            crate::protocol::FilterOp::Gte(n) => {
+            FilterOp::Gte(n) => {
                 if n.fract() != 0.0 || !n.is_finite() {
                     return None;
                 }
                 (*n as i64, SimdCmp::Gte)
             }
-            crate::protocol::FilterOp::Lt(n) => {
+            FilterOp::Lt(n) => {
                 if n.fract() != 0.0 || !n.is_finite() {
                     return None;
                 }
                 (*n as i64, SimdCmp::Lt)
             }
-            crate::protocol::FilterOp::Lte(n) => {
+            FilterOp::Lte(n) => {
                 if n.fract() != 0.0 || !n.is_finite() {
                     return None;
                 }
@@ -256,7 +257,7 @@ impl super::PaxTable {
     /// 每个过滤条件经 `eval_filter_op` 对列内 `ColumnValue`（转 CompactValue）求值。
     fn scalar_scan_block(
         block: &super::pax_blocks::PaxBlock,
-        filter_specs: &[(usize, crate::protocol::FilterOp)],
+        filter_specs: &[(usize, FilterOp)],
         field_names_arc: &Arc<Vec<String>>,
         num_fields: usize,
         proj: Option<&ProjectionSpec>,
@@ -340,7 +341,7 @@ impl super::PaxTable {
     pub(super) fn scan_single_block(
         &self,
         block_idx: usize,
-        filter_specs: &[(usize, crate::protocol::FilterOp)],
+        filter_specs: &[(usize, FilterOp)],
         filters: &HashMap<String, Value>,
         field_names_arc: &Arc<Vec<String>>,
         num_fields: usize,

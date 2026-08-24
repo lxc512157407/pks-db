@@ -1,6 +1,6 @@
 /// 过滤扫描实现
 use crate::error::PksResult;
-use crate::protocol::FilterOp;
+use pks_common::protocol_types::FilterOp;
 use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::bitcask_backend::serialize::{
     deserialize_row_shared, raw_field_matches_binary,

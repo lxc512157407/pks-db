@@ -7,6 +7,7 @@
 //! 依赖面（下沉时点）：全部类型已在 pks-common 内——SagaStep/PipelineStep
 //! （saga_types/pipeline_types，S3-b 预清）、PksError（error）。零外部依赖。
 
+pub mod filter;
 pub mod operation;
 pub mod request;
 pub mod response;
@@ -15,7 +16,9 @@ pub mod response_error;
 pub mod response_error_code;
 pub mod response_warning;
 pub mod types;
+pub mod update_operations;
 
+pub use filter::{FilterOp, parse_filter};
 pub use operation::DsqpOperation;
 pub use request::{DsqpRequest, RequestBudget, UpdateMode};
 pub use response::DsqpResponse;
@@ -23,4 +26,5 @@ pub use response_batch::{DsqpBatchTransaction, DsqpInteractiveTransaction};
 pub use response_error::{DsqpError, DsqpSuggestion};
 pub use response_error_code::DsqpErrorCode;
 pub use response_warning::DsqpWarning;
-pub use types::{AggregateSpec, OrderBy, Pagination};
+pub use types::{AggregateSpec, OrderBy, Pagination, UpdateOperation};
+pub use update_operations::parse_update_operation;

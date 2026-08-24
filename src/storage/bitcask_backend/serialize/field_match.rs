@@ -3,7 +3,7 @@
 /// 提供在未反序列化的原始字节上进行字段值匹配的能力，
 /// 避免完整的 Row 反序列化开销，用于过滤查询加速。
 /// 铁律一合规：FORMAT_BINCODE 分支使用自描述二进制格式匹配。
-use crate::protocol::FilterOp;
+use pks_common::protocol_types::FilterOp;
 use crate::storage::binary_codec::{
     FORMAT_V2, encode_value_to_bytes, eval_filter_binary, skip_value,
 };
