@@ -8,7 +8,7 @@
 //! - `engine::config` — open_with_config / update_config 的 validate() 全部 Err 分支
 //! - `engine::ConfigHolder` — store/load 往返、default 快照
 //! - `engine::PksDbBuilder` — 未知引擎 Err、pax 引擎构建、plugin_config 开关
-//! - `engine::entity_persist` — None persist_dir、损坏 JSON、save/load 往返
+//! - `executor::entity_persist` — None persist_dir、损坏 JSON、save/load 往返
 //!
 //! 重点：每条 Err 分支必须有测试，边界值（0/MAX/越界/空）必须覆盖。
 
@@ -18,7 +18,7 @@ use pks_db::config::PksConfig;
 use pks_db::engine::ConfigHolder;
 use pks_db::engine::PksDb;
 use pks_db::engine::PksDbBuilder;
-use pks_db::engine::entity_persist;
+use pks_db::executor::entity_persist;
 use pks_db::entity::field::{FieldDef, FieldType};
 use pks_db::entity::{EntityDef, RelationGraph};
 use pks_db::error::PksError;

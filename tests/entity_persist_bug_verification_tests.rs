@@ -1,7 +1,7 @@
 //! Entity Persist 模块Bug猎杀测试
 //!
 //! 目标模块：
-//! - engine/entity_persist.rs: 持久化功能
+//! - executor/entity_persist.rs: 持久化功能
 //!
 //! 攻击性测试重点：
 //! 1. 路径遍历漏洞 (../../../etc/passwd)
@@ -11,7 +11,7 @@
 //! 5. 边界条件 (空值/特殊字符)
 //! 6. 资源泄漏 (文件句柄)
 
-use pks_db::engine::entity_persist::{
+use pks_db::executor::entity_persist::{
     clear_entity_schemas, delete_entity_schema, load_entity_graph, save_entity_graph,
 };
 use pks_db::entity::{EntityDef, RelationGraph};

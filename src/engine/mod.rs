@@ -14,8 +14,6 @@ use tokio::task::JoinSet;
 mod builder;
 mod config;
 mod config_holder;
-#[doc(hidden)]
-pub mod entity_persist;
 mod table_handles;
 #[cfg(feature = "vector-search")]
 mod vector_persist;
@@ -389,7 +387,7 @@ impl PksDb {
         #[cfg(feature = "vector-search")]
         vector_persist::load_vector_stores(&self.persist_dir, &self.executor);
         // P4.R1: 恢复 entity_graph + storage 注册 + AUTO_ID（reopen 后表可查、id 不覆盖）
-        entity_persist::load_entity_graph(
+        crate::executor::entity_persist::load_entity_graph(
             &self.persist_dir,
             &self.entity_graph,
             &self.relation_graph,
@@ -518,7 +516,7 @@ impl PksDb {
         // F6: 迁移到实例级 cache_manager（原全局 crate::cache::* 已移除）
         self.cache_manager.invalidate_on_ddl(&entity.table_name);
         // 持久化 entity_graph 到磁盘（reopen 时恢复）
-        entity_persist::save_entity_graph(&self.persist_dir, &self.entity_graph)?;
+        crate::executor::entity_persist::save_entity_graph(&self.persist_dir, &self.entity_graph)?;
         // 持久化 per-table AUTO_ID，避免下次启动全表扫描
         // F10: 持久化失败不再静默吞掉（原 let _ 会掩盖磁盘满/权限错误）。
         if let Some(ref dir) = self.persist_dir {
@@ -577,7 +575,7 @@ impl PksDb {
         // F6: 迁移到实例级 cache_manager
         self.cache_manager.invalidate_on_ddl(table);
         // 持久化更新后的 entity_graph（覆盖写入最新快照）
-        entity_persist::save_entity_graph(&self.persist_dir, &self.entity_graph)?;
+        crate::executor::entity_persist::save_entity_graph(&self.persist_dir, &self.entity_graph)?;
         // 🟡-1 修复：DDL 审计失败不阻塞删表，但需可观测。
         if let Err(e) = self.executor.audit_manager.audit(
             "system",
@@ -645,7 +643,7 @@ impl PksDb {
         }
         self.executor.clear_plan_cache();
         // 清空持久化的 schema 目录
-        entity_persist::clear_entity_schemas(&self.persist_dir);
+        crate::executor::entity_persist::clear_entity_schemas(&self.persist_dir);
         let _ = self.executor.audit_manager.audit(
             "system",
             crate::protocol::audit_log::AuditInput {

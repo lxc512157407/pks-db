@@ -12,7 +12,7 @@
 //! 铁16/17：集成测试放 tests/，AAA 三段式，精确断言
 //! 覆盖率驱动：针对公共API的深度测试（避免文件锁问题）
 
-use pks_db::engine::entity_persist::clear_entity_schemas;
+use pks_db::executor::entity_persist::clear_entity_schemas;
 use pks_db::engine::{PksDb, PksDbBuilder};
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};

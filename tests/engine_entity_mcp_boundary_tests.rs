@@ -639,7 +639,7 @@ fn entity_persist_save_with_none_dir_is_noop() {
     let none_dir: Option<std::path::PathBuf> = None;
 
     // Act
-    let result = pks_db::engine::entity_persist::save_entity_graph(&none_dir, &eg);
+    let result = pks_db::executor::entity_persist::save_entity_graph(&none_dir, &eg);
 
     // Assert
     assert!(result.is_ok(), "None 目录应直接返回 Ok（no-op）");
@@ -654,7 +654,7 @@ fn entity_persist_load_with_none_dir_is_noop() {
     let none_dir: Option<std::path::PathBuf> = None;
 
     // Act
-    let result = pks_db::engine::entity_persist::load_entity_graph(&none_dir, &eg, &rg);
+    let result = pks_db::executor::entity_persist::load_entity_graph(&none_dir, &eg, &rg);
 
     // Assert
     assert!(result.is_ok(), "None 目录加载应返回 Ok");
@@ -673,13 +673,13 @@ fn entity_persist_save_load_roundtrip_restores_table_name() {
     register_entity(&eg, &rg, make_simple_entity("persisted_table"));
 
     // Act — 保存
-    let save_result = pks_db::engine::entity_persist::save_entity_graph(&Some(dir.clone()), &eg);
+    let save_result = pks_db::executor::entity_persist::save_entity_graph(&Some(dir.clone()), &eg);
     assert!(save_result.is_ok(), "保存应成功");
 
     // 加载到新实例
     let eg2: Arc<DashMap<String, EntityDef>> = Arc::new(DashMap::new());
     let rg2 = Arc::new(RelationGraph::new());
-    let load_result = pks_db::engine::entity_persist::load_entity_graph(&Some(dir), &eg2, &rg2);
+    let load_result = pks_db::executor::entity_persist::load_entity_graph(&Some(dir), &eg2, &rg2);
 
     // Assert
     assert!(load_result.is_ok(), "加载应成功");

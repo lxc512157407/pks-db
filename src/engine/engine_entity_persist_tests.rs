@@ -1,11 +1,11 @@
-//! src/engine/entity_persist.rs 覆盖率驱动测试
+//! entity_persist（plan34 #8 破环后位于 src/executor/entity_persist.rs）覆盖率驱动测试
 //!
 //! 直接测试 4 个公开函数的全部分支（通过 #[doc(hidden)] pub 暴露）：
 //! - save_entity_graph: None/Some+目录/Some+文件/parent None/create_dir 成功+AlreadyExists+失败/write 失败
 //! - load_entity_graph: None/Some+文件/no parent/path 不存在/读取成功+反序列化+恢复/读取失败
 //! - delete_entity_schema: None/Some+目录/Some+文件/no parent
 //! - clear_entity_schemas: None/Some+目录/不存在/存在+删除
-use crate::engine::entity_persist::{
+use crate::executor::entity_persist::{
     clear_entity_schemas, delete_entity_schema, load_entity_graph, save_entity_graph,
 };
 use crate::entity::{EntityDef, RelationGraph};
