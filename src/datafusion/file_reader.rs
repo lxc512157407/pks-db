@@ -36,19 +36,19 @@ fn df_err(e: datafusion::common::DataFusionError) -> crate::error::PksError {
 /// 流程不受影响。生产环境设 `PKS_IMPORT_DIR=/var/pks-import` 收紧范围。
 pub fn validate_import_path(file_path: &str) -> PksResult<std::path::PathBuf> {
     let path = std::fs::canonicalize(file_path)
-        .map_err(|e| PksError::ValidationError(format!("无效或不存在路径 '{file_path}': {e}")))?;
+        .map_err(|e| PksError::ValidationError(format!("invalid or nonexistent path '{file_path}': {e}")))?;
 
     // 白名单根目录：优先 PKS_IMPORT_DIR，回退到 temp_dir（与 upload 一致）
     let import_root = match std::env::var("PKS_IMPORT_DIR") {
         Ok(dir) if !dir.is_empty() => std::fs::canonicalize(&dir).map_err(|e| {
-            PksError::ValidationError(format!("PKS_IMPORT_DIR='{dir}' 无效或不存在: {e}"))
+            PksError::ValidationError(format!("PKS_IMPORT_DIR='{dir}' invalid or nonexistent: {e}"))
         })?,
         _ => std::env::temp_dir(),
     };
 
     if !path.starts_with(&import_root) {
         return Err(PksError::ValidationError(format!(
-            "路径超出导入目录白名单: {} 不在 {} 内（设置 PKS_IMPORT_DIR 环境变量可调整白名单）",
+            "path outside import directory whitelist: {} is not within {} (set PKS_IMPORT_DIR to adjust the whitelist)",
             path.display(),
             import_root.display()
         )));
@@ -353,7 +353,7 @@ pub async fn preview_file(
             };
             if file_size > EXCEL_PREVIEW_MAX_BYTES {
                 return Err(crate::error::PksError::StorageError(format!(
-                    "Excel 预览限制 {EXCEL_PREVIEW_MAX_BYTES}MB（当前 {file_size} 字节）"
+                    "Excel preview limited to {EXCEL_PREVIEW_MAX_BYTES}MB (current {file_size} bytes)"
                 )));
             }
 

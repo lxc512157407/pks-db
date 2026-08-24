@@ -358,7 +358,7 @@ pub async fn rollback_version(
                 version_id: version_id.into(),
                 target_table: String::new(),
                 executed: false,
-                message: format!("版本 {version_id} 不存在"),
+                message: format!("version {version_id} does not exist"),
             });
         }
     };
@@ -369,7 +369,7 @@ pub async fn rollback_version(
             version_id: version.version_id.clone(),
             target_table: version.target_table.clone(),
             executed: false,
-            message: "该版本已回滚（终态，不可重复回滚）".into(),
+            message: "version already rolled back (terminal state, cannot roll back again)".into(),
         });
     }
 
@@ -381,7 +381,7 @@ pub async fn rollback_version(
                 version_id,
                 min,
                 max,
-                "key_range_min > key_range_max，区间非法"
+                "key_range_min > key_range_max, invalid interval"
             );
         } else {
             // 安全防护：区间异常大时拒绝（防误删全表）
@@ -392,7 +392,7 @@ pub async fn rollback_version(
                     target_table: version.target_table.clone(),
                     executed: false,
                     message: format!(
-                        "key 区间跨度过大（{range_span}，上限 10_000_000），疑似数据错误，拒绝回滚"
+                        "key range span too large ({range_span}, limit 10_000_000), suspected data corruption, refusing rollback"
                     ),
                 });
             }
@@ -417,7 +417,7 @@ pub async fn rollback_version(
                 target_table: version.target_table.clone(),
                 executed: true,
                 message: format!(
-                    "已精确回滚：删除 {deleted} 行（key 区间 [{min}, {max}]），版本标记为已回滚"
+                    "precise rollback done: {deleted} rows deleted (key range [{min}, {max}]), version marked as rolled back"
                 ),
             });
         }
@@ -431,7 +431,7 @@ pub async fn rollback_version(
                 version_id: version.version_id.clone(),
                 target_table: version.target_table.clone(),
                 executed: false,
-                message: "该版本未记录 key 区间或回滚脚本，无法回滚".into(),
+                message: "version has no recorded key range or rollback script, cannot roll back".into(),
             });
         }
     };
@@ -455,7 +455,7 @@ pub async fn rollback_version(
         target_table: version.target_table.clone(),
         executed: true,
         message: format!(
-            "已执行回滚脚本（影响 {} 行导入数据），版本标记为已回滚",
+            "rollback script executed ({} imported rows affected), version marked as rolled back",
             version.rows_processed
         ),
     })
@@ -1049,12 +1049,12 @@ pub fn recover_orphan_tasks(db: &PksDb) -> PksResult<usize> {
 pub fn update_task_status(db: &PksDb, task_id: &str, new_status: TaskStatus) -> PksResult<()> {
     let _guard = task_lock(task_id);
     let mut task = get_task(db, task_id)?
-        .ok_or_else(|| crate::error::PksError::StorageError(format!("任务 '{task_id}' 不存在")))?;
+        .ok_or_else(|| crate::error::PksError::StorageError(format!("task '{task_id}' not found")))?;
 
     // 终态不可变更
     if task.status.is_terminal() {
         return Err(crate::error::PksError::StorageError(format!(
-            "任务 '{task_id}' 已是终态 {:?}，不可变更",
+            "task '{task_id}' is already terminal {:?}, cannot be modified",
             task.status
         )));
     }
@@ -1089,7 +1089,7 @@ pub fn update_task_progress(
 ) -> PksResult<()> {
     let _guard = task_lock(task_id);
     let mut task = get_task(db, task_id)?
-        .ok_or_else(|| crate::error::PksError::StorageError(format!("任务 '{task_id}' 不存在")))?;
+        .ok_or_else(|| crate::error::PksError::StorageError(format!("task '{task_id}' not found")))?;
     task.rows_processed = rows_processed;
     task.rows_skipped = rows_skipped;
     task.last_offset = last_offset;
@@ -1103,7 +1103,7 @@ pub fn update_task_progress(
 pub fn set_task_total_rows(db: &PksDb, task_id: &str, total_rows: i64) -> PksResult<()> {
     let _guard = task_lock(task_id);
     let mut task = get_task(db, task_id)?
-        .ok_or_else(|| crate::error::PksError::StorageError(format!("任务 '{task_id}' 不存在")))?;
+        .ok_or_else(|| crate::error::PksError::StorageError(format!("task '{task_id}' not found")))?;
     task.total_rows = total_rows;
     let values = task_to_values(&task);
     let key = task_key(task_id);
@@ -1114,7 +1114,7 @@ pub fn set_task_total_rows(db: &PksDb, task_id: &str, total_rows: i64) -> PksRes
 pub fn fail_task(db: &PksDb, task_id: &str, error: &str) -> PksResult<()> {
     let _guard = task_lock(task_id);
     let mut task = get_task(db, task_id)?
-        .ok_or_else(|| crate::error::PksError::StorageError(format!("任务 '{task_id}' 不存在")))?;
+        .ok_or_else(|| crate::error::PksError::StorageError(format!("task '{task_id}' not found")))?;
     task.status = TaskStatus::Failed;
     task.error_message = Some(error.to_string());
     task.completed_at = Some(chrono::Utc::now().to_rfc3339());
@@ -1133,7 +1133,7 @@ pub fn delete_task(db: &PksDb, task_id: &str) -> PksResult<bool> {
     if let Some(t) = &task {
         if !t.status.is_terminal() {
             return Err(crate::error::PksError::StorageError(format!(
-                "任务 '{task_id}' 非终态（{:?}），不可删除。请先取消。",
+                "task '{task_id}' is not terminal ({:?}), cannot be deleted. Cancel it first.",
                 t.status
             )));
         }

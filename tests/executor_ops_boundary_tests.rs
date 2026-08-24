@@ -21,6 +21,8 @@ use rstest::rstest;
 use serde_json::{Value, json};
 
 use pks_db::PksDb;
+use pks_db::auth::Principal;
+use pks_db::auth::principal_context::scope_with_auth_sync;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::executor::DsqpExecutor;
 use pks_db::executor::columnar_ops::columnar_join;
@@ -29,6 +31,14 @@ use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pipeline::PipelineStep;
 use pks_db::storage::pks_backend::StorageBackend;
+
+/// 权限闸门先于表操作（fail-closed）：以 super_admin scope 执行请求。
+/// 测试关注执行器语义而非权限，统一经此入口绕过匿名拒绝。
+fn exec_as_admin(db: &PksDb, req: &DsqpRequest) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    scope_with_auth_sync(Some(Principal::super_admin("exec-ops-test")), None, || {
+        db.execute(req)
+    })
+}
 
 // ============================================================
 // 辅助构造函数
@@ -461,7 +471,7 @@ fn columnar_insert_type_mismatch_returns_invalid_type() {
     assert_eq!(resp.status, "error", "类型不匹配应 status=error");
     assert_eq!(resp.error_code, Some(DsqpErrorCode::InvalidType));
     assert!(
-        resp.error.unwrap().contains("类型不匹配"),
+        resp.error.unwrap().contains("type mismatch"),
         "错误应说明类型不匹配"
     );
 }
@@ -520,7 +530,7 @@ fn columnar_aggregate_unknown_type_returns_error() {
         })
         .expect_err("未知 agg_type 应失败");
 
-    assert!(format!("{}", err).contains("未知聚合类型"));
+    assert!(format!("{}", err).contains("unknown aggregate type"));
 }
 
 /// 列存过滤缺少 filter_op 返回 ValidationError。
@@ -572,7 +582,9 @@ fn columnar_filter_unknown_op_matches_zero() {
     })
     .expect("插入失败");
 
-    let resp = exec
+    // 🟡-18.13：未知 filter_op 提前校验返回 ValidationError（fail-fast），
+    // 不再静默返回 0 行（拼错操作符让调用方误以为无匹配数据）
+    let err = exec
         .execute_columnar_filter(&DsqpRequest {
             table: "fil3".into(),
             column: Some("id".into()),
@@ -580,12 +592,11 @@ fn columnar_filter_unknown_op_matches_zero() {
             filter_value: Some(json!(1)),
             ..Default::default()
         })
-        .expect("未知 op 应以 Ok 返回");
+        .expect_err("未知 op 应以 ValidationError 失败");
 
-    assert_eq!(
-        resp.data[0]["matched_count"],
-        json!(0),
-        "未知运算符应匹配 0 行"
+    assert!(
+        format!("{}", err).contains("unknown filter_op"),
+        "应提示未知操作符，实际: {err}"
     );
 }
 
@@ -674,9 +685,9 @@ fn columnar_aggregate_count_non_null_skips_nulls() {
         })
         .expect("聚合应成功");
 
-    // name non-null count is 1; ColumnValue::I64(1) serializes as {"Int64": 1}
+    // name non-null count is 1（serde externally-tagged：I64(1) → {"I64": 1}）
     assert_eq!(
-        resp.data[0]["value"]["Int64"],
+        resp.data[0]["value"]["I64"],
         json!(1),
         "count_non_null should skip null values"
     );
@@ -697,10 +708,10 @@ fn columnar_aggregate_sum_empty_table_returns_zero() {
         })
         .expect("空表聚合应成功");
 
-    // ColumnValue::F64(0.0) serializes as {"Float64": 0.0};
+    // ColumnValue::F64(0.0) serializes as {"F64": 0.0}（externally-tagged）;
     // use as_f64() so -0.0 == 0.0 comparison succeeds
     assert_eq!(
-        resp.data[0]["value"]["Float64"].as_f64(),
+        resp.data[0]["value"]["F64"].as_f64(),
         Some(0.0),
         "empty table sum should be 0.0"
     );
@@ -724,7 +735,7 @@ fn pipeline_empty_steps_returns_validation_error() {
         .expect_err("空 pipeline 应返回 Err");
 
     assert!(
-        format!("{}", err).contains("步骤不能为空"),
+        format!("{}", err).contains("pipeline steps must not be empty"),
         "应提示步骤为空，实际: {err}"
     );
 }
@@ -866,11 +877,11 @@ fn dispatch_idempotency_key_caches_first_result() {
         idempotency_key: Some("key-001".into()),
         ..Default::default()
     };
-    let resp1 = db.execute(&req1).expect("首次查询应成功");
+    let resp1 = exec_as_admin(&db, &req1).expect("首次查询应成功");
     assert_eq!(resp1.total, Some(0), "空表首次查询应为 0 行");
 
     // 插入数据改变表状态
-    db.execute(&DsqpRequest {
+    exec_as_admin(&db, &DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "idem".into(),
         data: json!([{"v": 99}]),
@@ -885,7 +896,7 @@ fn dispatch_idempotency_key_caches_first_result() {
         idempotency_key: Some("key-001".into()),
         ..Default::default()
     };
-    let resp2 = db.execute(&req2).expect("幂等查询应成功");
+    let resp2 = exec_as_admin(&db, &req2).expect("幂等查询应成功");
 
     assert_eq!(
         resp2.total,
@@ -900,7 +911,7 @@ fn dispatch_very_long_table_name_handled_safely() {
     let db = PksDb::open_memory().expect("open db");
     let long_name = "t".repeat(2000);
 
-    let result = db.execute(&DsqpRequest {
+    let result = exec_as_admin(&db, &DsqpRequest {
         operation: DsqpOperation::Select,
         table: long_name,
         ..Default::default()
@@ -932,8 +943,8 @@ fn dispatch_actuate_without_confirm_returns_confirm_required() {
     })
     .expect("create table failed");
 
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db,
+        &DsqpRequest {
             operation: DsqpOperation::Actuate,
             table: "any".into(),
             ..Default::default()
@@ -967,8 +978,8 @@ fn dispatch_vector_compact_without_confirm_returns_confirm_required() {
     })
     .expect("create table failed");
 
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db,
+        &DsqpRequest {
             operation: DsqpOperation::VectorCompact,
             table: "any".into(),
             ..Default::default()
@@ -983,7 +994,7 @@ fn dispatch_vector_compact_without_confirm_returns_confirm_required() {
 fn dispatch_actuate_with_confirm_confirm_passes_check() {
     let db = PksDb::open_memory().expect("open db");
 
-    let result = db.execute(&DsqpRequest {
+    let result = exec_as_admin(&db, &DsqpRequest {
         operation: DsqpOperation::Actuate,
         table: "any".into(),
         confirm: Some("confirm".into()),
@@ -1018,7 +1029,7 @@ fn aggregate_single_element_all_functions_correct() {
         ..Default::default()
     })
     .expect("建表失败");
-    db.execute(&DsqpRequest {
+    exec_as_admin(&db, &DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "single".into(),
         data: json!([{"id": 42}]),
@@ -1027,8 +1038,8 @@ fn aggregate_single_element_all_functions_correct() {
     .expect("插入失败");
 
     use pks_db::protocol::{AggregateField, AggregateFunction, AggregateSpec};
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db,
+        &DsqpRequest {
             operation: DsqpOperation::Aggregate,
             table: "single".into(),
             aggregate: Some(AggregateSpec {
@@ -1104,7 +1115,7 @@ fn aggregate_sum_all_null_field_returns_null() {
     .expect("建表失败");
     // 插入 3 行 v=null
     for _ in 0..3 {
-        db.execute(&DsqpRequest {
+        exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "nulls".into(),
             data: json!([{"v": null}]),
@@ -1114,8 +1125,8 @@ fn aggregate_sum_all_null_field_returns_null() {
     }
 
     use pks_db::protocol::{AggregateField, AggregateFunction, AggregateSpec};
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db,
+        &DsqpRequest {
             operation: DsqpOperation::Aggregate,
             table: "nulls".into(),
             aggregate: Some(AggregateSpec {
@@ -1160,7 +1171,7 @@ fn aggregate_sum_string_field_returns_null() {
         ..Default::default()
     })
     .expect("建表失败");
-    db.execute(&DsqpRequest {
+    exec_as_admin(&db, &DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "strs".into(),
         data: json!([{"label": "foo"}, {"label": "bar"}]),
@@ -1169,8 +1180,8 @@ fn aggregate_sum_string_field_returns_null() {
     .expect("插入失败");
 
     use pks_db::protocol::{AggregateField, AggregateFunction, AggregateSpec};
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db,
+        &DsqpRequest {
             operation: DsqpOperation::Aggregate,
             table: "strs".into(),
             aggregate: Some(AggregateSpec {

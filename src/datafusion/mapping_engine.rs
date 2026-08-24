@@ -73,13 +73,13 @@ impl RiskLevel {
     pub fn message(&self) -> &'static str {
         match self {
             RiskLevel::TypeNarrowing { .. } => {
-                "类型缩窄：源列为文本，目标为数值，无法解析的行将被跳过"
+                "type narrowing: source column is text, target is numeric; unparseable rows will be skipped"
             }
             RiskLevel::PrecisionLoss { .. } => {
-                "精度丢失：源为高精度小数，目标为整数/浮点，小数位将丢失"
+                "precision loss: source is high-precision decimal, target is integer/float; decimal digits will be lost"
             }
-            RiskLevel::LengthTruncation { .. } => "长度截断：源字符串超过目标最大长度，将被截断",
-            RiskLevel::MissingRequired { .. } => "必填缺失：目标字段为必填，但源数据无对应字段",
+            RiskLevel::LengthTruncation { .. } => "length truncation: source string exceeds target max length and will be truncated",
+            RiskLevel::MissingRequired { .. } => "missing required field: target field is required but source has no matching field",
         }
     }
 
@@ -426,7 +426,7 @@ impl MappingEngine {
             (DataType::Utf8 | DataType::Utf8View | DataType::LargeUtf8, FieldType::I64) => {
                 let risk = Some(RiskLevel::TypeNarrowing {
                     detail: format!(
-                        "源列为文本 '{}'，目标为 I64，无法解析的行将被跳过",
+                        "source column is text '{}', target is I64; unparseable rows will be skipped",
                         source.name
                     ),
                 });
@@ -437,7 +437,7 @@ impl MappingEngine {
             (DataType::Utf8 | DataType::Utf8View | DataType::LargeUtf8, FieldType::F64) => {
                 let risk = Some(RiskLevel::TypeNarrowing {
                     detail: format!(
-                        "源列为文本 '{}'，目标为 F64，无法解析的行将被跳过",
+                        "source column is text '{}', target is F64; unparseable rows will be skipped",
                         source.name
                     ),
                 });
@@ -447,7 +447,7 @@ impl MappingEngine {
             // Decimal → F64（精度丢失）
             (DataType::Decimal128(_, _), FieldType::F64) => {
                 let risk = Some(RiskLevel::PrecisionLoss {
-                    detail: format!("源 Decimal → 目标 F64，{} 的小数位将丢失", source.name),
+                    detail: format!("source Decimal -> target F64, decimal digits of {} will be lost", source.name),
                 });
                 (Direct, risk)
             }
@@ -456,7 +456,7 @@ impl MappingEngine {
             (DataType::Decimal128(_, _), FieldType::I64) => {
                 let risk = Some(RiskLevel::PrecisionLoss {
                     detail: format!(
-                        "源 Decimal → 目标 I64，{} 的小数位和整数范围将丢失",
+                        "source Decimal -> target I64, decimal digits and integer range of {} will be lost",
                         source.name
                     ),
                 });
@@ -669,7 +669,7 @@ fn round_float64(
     let src = array
         .as_any()
         .downcast_ref::<Float64Array>()
-        .ok_or_else(|| crate::error::PksError::StorageError("Round 需要 Float64 源列".into()))?;
+        .ok_or_else(|| crate::error::PksError::StorageError("Round requires a Float64 source column".into()))?;
     let rounded: Vec<Option<f64>> = src
         .iter()
         .map(|v| v.map(|x| (x * factor).round() / factor))
@@ -686,7 +686,7 @@ fn truncate_utf8(
     let src = array
         .as_any()
         .downcast_ref::<StringArray>()
-        .ok_or_else(|| crate::error::PksError::StorageError("Truncate 需要 Utf8 源列".into()))?;
+        .ok_or_else(|| crate::error::PksError::StorageError("Truncate requires a Utf8 source column".into()))?;
     let mut truncated = Vec::with_capacity(src.len());
     for v in src.iter() {
         truncated.push(v.map(|s| {
@@ -797,7 +797,7 @@ fn parse_to_int64(array: &StdArc<dyn Array>) -> crate::error::PksResult<StdArc<d
     let string_arr = array
         .as_any()
         .downcast_ref::<StringArray>()
-        .ok_or_else(|| crate::error::PksError::StorageError("ParseInt 需要 Utf8 源列".into()))?;
+        .ok_or_else(|| crate::error::PksError::StorageError("ParseInt requires a Utf8 source column".into()))?;
 
     let len = string_arr.len();
     let mut vals = Vec::with_capacity(len);
@@ -816,7 +816,7 @@ fn parse_to_float64(array: &StdArc<dyn Array>) -> crate::error::PksResult<StdArc
     let string_arr = array
         .as_any()
         .downcast_ref::<StringArray>()
-        .ok_or_else(|| crate::error::PksError::StorageError("ParseFloat 需要 Utf8 源列".into()))?;
+        .ok_or_else(|| crate::error::PksError::StorageError("ParseFloat requires a Utf8 source column".into()))?;
 
     let len = string_arr.len();
     let mut vals = Vec::with_capacity(len);
@@ -981,14 +981,18 @@ fn migrate_template_keys(db: &crate::engine::PksDb) -> PksResult<()> {
     Ok(())
 }
 
-/// 判断错误是否表示"表/命名空间不存在"（两种形态都要识别）。
+/// 判断错误是否表示"表/命名空间不存在"（三种形态都要识别）。
 ///
-/// 存储层（bitcask）对不存在的表 scan 会返回 `StorageError("namespace not found: X")`，
-/// 而非 `TableNotFound`。`ensure_*` 函数需要两者都当作"表缺失 → 可创建"。
+/// 存储层对不存在表的 scan 有多种错误形态：`TableNotFound`（语义化）、
+/// `StorageError("namespace not found: X")`（bitcask 路径）、
+/// `StorageError("table X not found")`（PaxBackend do_scan 等 helper）。
+/// `ensure_*` 函数需要全部当作"表缺失 → 可创建"。
 pub(crate) fn is_table_missing(e: &crate::error::PksError) -> bool {
     match e {
         crate::error::PksError::TableNotFound(_) => true,
-        crate::error::PksError::StorageError(msg) => msg.contains("namespace not found"),
+        crate::error::PksError::StorageError(msg) => {
+            msg.contains("namespace not found") || msg.contains("not found")
+        }
         _ => false,
     }
 }
@@ -1132,7 +1136,7 @@ pub fn delete_template(db: &crate::engine::PksDb, name: &str) -> PksResult<bool>
 /// 记录一次模板套用：use_count += 1，last_used = now。
 pub fn record_template_use(db: &crate::engine::PksDb, name: &str) -> PksResult<()> {
     let mut t = load_template(db, name)?
-        .ok_or_else(|| crate::error::PksError::StorageError(format!("模板 '{name}' 不存在")))?;
+        .ok_or_else(|| crate::error::PksError::StorageError(format!("template '{name}' does not exist")))?;
     t.use_count += 1;
     t.last_used = Some(chrono::Utc::now().to_rfc3339());
     // save 会保留旧 use_count/last_used，所以这里先临时覆盖再存——

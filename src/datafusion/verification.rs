@@ -142,7 +142,7 @@ pub async fn verify_migration(
     let source_count = match count_rows(session, source_table).await {
         Ok(n) => n,
         Err(e) => {
-            errors.push(format!("无法统计源表 '{source_table}' 行数: {e}"));
+            errors.push(format!("failed to count rows of source table '{source_table}': {e}"));
             return Ok(VerificationReport {
                 source_table: source_table.into(),
                 target_table: target_table.into(),
@@ -170,7 +170,7 @@ pub async fn verify_migration(
         Err(_) => match count_rows(session, target_table).await {
             Ok(n) => n,
             Err(e) => {
-                errors.push(format!("无法统计目标表 '{target_table}' 行数: {e}"));
+                errors.push(format!("failed to count rows of target table '{target_table}': {e}"));
                 return Ok(VerificationReport {
                     source_table: source_table.into(),
                     target_table: target_table.into(),
@@ -194,7 +194,7 @@ pub async fn verify_migration(
 
     if source_count != target_count {
         errors.push(format!(
-            "行数不一致：源 {source_count} 行 vs 目标 {target_count} 行"
+            "row count mismatch: source {source_count} rows vs target {target_count} rows"
         ));
     }
 
@@ -202,7 +202,7 @@ pub async fn verify_migration(
     let source_schema = match probe_schema(session, source_table).await {
         Ok(s) => s,
         Err(e) => {
-            errors.push(format!("无法探测源表 schema: {e}"));
+            errors.push(format!("failed to probe source table schema: {e}"));
             return Ok(VerificationReport {
                 source_table: source_table.into(),
                 target_table: target_table.into(),
@@ -238,7 +238,7 @@ pub async fn verify_migration(
     // 因此字段数差异记为 **警告**（非致命），避免阻断验证流程。
     if target_field_count > 0 && field_count != target_field_count {
         precision_warnings.push(format!(
-            "字段数量差异：源 {field_count} 字段 vs 目标 {target_field_count} 字段（可能因 schema 推断差异，仅供参考）"
+            "field count difference: source {field_count} fields vs target {target_field_count} fields (possibly due to schema inference differences, for reference only)"
         ));
     }
 
@@ -249,17 +249,17 @@ pub async fn verify_migration(
         for risk in &mapping.risks {
             match risk {
                 RiskLevel::PrecisionLoss { detail } => {
-                    precision_warnings.push(format!("精度丢失: {detail}"));
+                    precision_warnings.push(format!("precision loss: {detail}"));
                 }
                 RiskLevel::TypeNarrowing { detail } => {
-                    precision_warnings.push(format!("类型缩窄: {detail}"));
+                    precision_warnings.push(format!("type narrowing: {detail}"));
                 }
                 _ => {}
             }
         }
     } else {
         precision_warnings.push(format!(
-            "目标表 '{target_table}' 无 EntityDef，跳过精度风险检测"
+            "target table '{target_table}' has no EntityDef, skipping precision risk detection"
         ));
     }
 
@@ -270,13 +270,13 @@ pub async fn verify_migration(
             Ok((count, samples)) => {
                 if count > 0 {
                     errors.push(format!(
-                        "主键重复：目标表 '{target_table}' 有 {count} 条主键重复记录"
+                        "duplicate primary keys: target table '{target_table}' has {count} duplicate key records"
                     ));
                 }
                 (count, samples)
             }
             Err(e) => {
-                errors.push(format!("主键唯一性检查失败: {e}"));
+                errors.push(format!("primary key uniqueness check failed: {e}"));
                 (0, vec![])
             }
         };
@@ -287,7 +287,7 @@ pub async fn verify_migration(
             Ok(s) => s,
             Err(e) => {
                 // 抽样失败不致命，记录后继续
-                errors.push(format!("抽样比对失败: {e}"));
+                errors.push(format!("sampling comparison failed: {e}"));
                 vec![]
             }
         };
@@ -307,20 +307,20 @@ pub async fn verify_migration(
             let count = samples.len() as u64;
             if count > 0 {
                 errors.push(format!(
-                    "空值丢失：检测到 {count} 个字段出现「源非空 → 目标变空」"
+                    "null loss: {count} fields exhibit 'source non-null -> target null'"
                 ));
             }
             samples
         }
         Err(e) => {
             // 空值丢失检测失败不致命
-            errors.push(format!("空值丢失检测失败: {e}"));
+            errors.push(format!("null loss detection failed: {e}"));
             vec![]
         }
     };
 
     // 8. 汇总状态
-    let status = if errors.iter().any(|e| e.contains("行数不一致")) {
+    let status = if errors.iter().any(|e| e.contains("row count mismatch")) {
         VerificationStatus::RowCountMismatch
     } else if !errors.is_empty() {
         VerificationStatus::Failed
@@ -547,11 +547,11 @@ async fn check_null_loss(
             results.push(SampleComparison {
                 row_index: 0,
                 field: field.clone(),
-                source_value: serde_json::json!(format!("非空 ×{src_non_null}")),
-                target_value: serde_json::json!(format!("非空 ×{tgt_non_null}")),
+                source_value: serde_json::json!(format!("non-null x{src_non_null}")),
+                target_value: serde_json::json!(format!("non-null x{tgt_non_null}")),
                 status: SampleStatus::Mismatch,
                 diff_note: format!(
-                    "空值丢失：源非空 {src_non_null} 个 → 目标非空仅 {tgt_non_null} 个（丢失 {}）",
+                    "null loss: source has {src_non_null} non-null -> target only {tgt_non_null} non-null ({} lost)",
                     src_non_null - tgt_non_null
                 ),
             });
@@ -575,7 +575,7 @@ async fn count_rows(session: &PksSessionContext, table: &str) -> PksResult<u64> 
 fn extract_count(batches: &[RecordBatch]) -> PksResult<u64> {
     let batch = batches
         .first()
-        .ok_or_else(|| crate::error::PksError::StorageError("COUNT 结果为空".into()))?;
+        .ok_or_else(|| crate::error::PksError::StorageError("COUNT result is empty".into()))?;
 
     if batch.num_columns() == 0 || batch.num_rows() == 0 {
         return Ok(0);
@@ -602,7 +602,7 @@ fn extract_count(batches: &[RecordBatch]) -> PksResult<u64> {
 
     Err(crate::error::PksError::DataFusion(
         datafusion::error::DataFusionError::Execution(format!(
-            "COUNT 结果类型无法解析: {:?}",
+            "COUNT result type unparseable: {:?}",
             col.data_type()
         )),
     ))
@@ -628,7 +628,7 @@ async fn probe_schema(
     }
     // 空结果也应有 schema（DataFusion 通常返回 1 个空 batch）
     Err(crate::error::PksError::StorageError(
-        "schema 探测结果为空（表可能不存在或无列）".into(),
+        "schema probe returned empty (table may not exist or has no columns)".into(),
     ))
 }
 
@@ -722,7 +722,7 @@ async fn sample_comparison(
                 target_value: serde_json::Value::Null,
                 status: SampleStatus::Mismatch,
                 diff_note: format!(
-                    "源中存在但目标缺失（源 {} 次，目标 {} 次）",
+                    "present in source but missing in target (source {} times, target {} times)",
                     count, tgt_count
                 ),
             });
@@ -745,7 +745,7 @@ async fn sample_comparison(
                 target_value: tgt_val,
                 status: SampleStatus::Mismatch,
                 diff_note: format!(
-                    "目标中存在但源缺失（目标 {} 次，源 {} 次）",
+                    "present in target but missing in source (target {} times, source {} times)",
                     count, src_count
                 ),
             });
@@ -809,7 +809,7 @@ fn compare_values(
         return (
             SampleStatus::Mismatch,
             format!(
-                "空值差异：源={} 目标={}",
+                "null difference: source={} target={}",
                 value_brief(source),
                 value_brief(target)
             ),
@@ -831,12 +831,12 @@ fn compare_values(
         if diff < 1.0 && (s.fract() != 0.0 || t.fract() != 0.0) {
             return (
                 SampleStatus::Warning,
-                format!("数值精度差异: 源={s} 目标={t} (差 {diff})"),
+                format!("numeric precision difference: source={s} target={t} (diff {diff})"),
             );
         }
         return (
             SampleStatus::Mismatch,
-            format!("数值不一致: 源={s} 目标={t}"),
+            format!("numeric mismatch: source={s} target={t}"),
         );
     }
 
@@ -844,7 +844,7 @@ fn compare_values(
     (
         SampleStatus::Mismatch,
         format!(
-            "值差异: 源={} 目标={}",
+            "value difference: source={} target={}",
             value_brief(source),
             value_brief(target)
         ),
@@ -893,7 +893,10 @@ mod tests {
             .await
             .unwrap();
 
-        let _ = ctx.session_context().deregister_table(&source_name);
+        // 用 unregister_external（catalog + foreign_tables DashMap 一起清），
+        // 不能裸 deregister_table：DashMap 残留 meta 会让后续 sql() 的
+        // register_foreign_all 认为该表待重注册，与 helper 复用同名外部源冲突。
+        let _ = ctx.unregister_external(&source_name);
         (table_name.to_string(), stats)
     }
 
@@ -969,7 +972,7 @@ mod tests {
             "行数不同应为 RowCountMismatch"
         );
         assert!(
-            report.errors.iter().any(|e| e.contains("行数不一致")),
+            report.errors.iter().any(|e| e.contains("row count mismatch")),
             "errors 应包含行数不一致说明"
         );
 
@@ -1002,7 +1005,7 @@ mod tests {
         // 小数位差异 → Warning
         let (status, note) = compare_values(&serde_json::json!(100.5), &serde_json::json!(100));
         assert_eq!(status, SampleStatus::Warning);
-        assert!(note.contains("精度差异"));
+        assert!(note.contains("precision difference"));
     }
 
     #[test]

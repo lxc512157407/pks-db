@@ -127,7 +127,7 @@ impl TableProvider for PksTableProvider {
             }
             crate::auth::OwnerReadDecision::DenyAll => {
                 return Err(DataFusionError::Execution(format!(
-                    "表 '{}'：{}",
+                    "table '{}': {}",
                     self.table,
                     crate::auth::DENY_OR_MISSING
                 )));
@@ -339,7 +339,7 @@ impl TableProvider for PksTableProvider {
             match &principal {
                 Some(p) => {
                     crate::auth::stamp_insert_rows(&mut rows, p).map_err(|e| {
-                        DataFusionError::External(format!("归属盖章失败: {e}").into())
+                        DataFusionError::External(format!("ownership stamping failed: {e}").into())
                     })?;
                 }
                 None => {
@@ -359,7 +359,7 @@ impl TableProvider for PksTableProvider {
         // 5. 写入（复用 CopyEngine 同款 storage.insert_many 路径）
         if !rows.is_empty() {
             self.storage.insert_many(&self.table, &rows).map_err(|e| {
-                DataFusionError::External(format!("PKS insert_many 失败: {e}").into())
+                DataFusionError::External(format!("PKS insert_many failed: {e}").into())
             })?;
         }
 
@@ -383,7 +383,7 @@ impl TableProvider for PksTableProvider {
         // 不可变表保护（第二层防御）
         if crate::protocol::system_tables::is_immutable_table(&self.table) {
             return Err(DataFusionError::External(
-                format!("表 '{}' 为不可变系统表，禁止 DELETE", self.table).into(),
+                format!("table '{}' is an immutable system table, DELETE is forbidden", self.table).into(),
             ));
         }
         let mut push_filters = build_push_filters(&filters, &self.entity.fields);
@@ -400,7 +400,7 @@ impl TableProvider for PksTableProvider {
             self.storage
                 .scan_filtered(&self.table, &push_filters)
                 .map_err(|e| {
-                    DataFusionError::External(format!("PKS scan_filtered 失败: {e}").into())
+                    DataFusionError::External(format!("PKS scan_filtered failed: {e}").into())
                 })?
         } else {
             // 无 filter 且无归属注入（off 档 / 超管 / 内部表）= DELETE FROM t（全删）
@@ -452,7 +452,7 @@ impl TableProvider for PksTableProvider {
         // 不可变表保护（第二层防御）
         if crate::protocol::system_tables::is_immutable_table(&self.table) {
             return Err(DataFusionError::External(
-                format!("表 '{}' 为不可变系统表，禁止 UPDATE", self.table).into(),
+                format!("table '{}' is an immutable system table, UPDATE is forbidden", self.table).into(),
             ));
         }
         // assignments → HashMap<列, 新值>（仅字面量）
@@ -483,12 +483,12 @@ impl TableProvider for PksTableProvider {
             self.storage
                 .scan_filtered(&self.table, &push_filters)
                 .map_err(|e| {
-                    DataFusionError::External(format!("PKS scan_filtered 失败: {e}").into())
+                    DataFusionError::External(format!("PKS scan_filtered failed: {e}").into())
                 })?
         } else {
             self.storage
                 .scan(&self.table)
-                .map_err(|e| DataFusionError::External(format!("PKS scan 失败: {e}").into()))?
+                .map_err(|e| DataFusionError::External(format!("PKS scan failed: {e}").into()))?
         };
 
         let mut updated: u64 = 0;
@@ -513,7 +513,7 @@ impl TableProvider for PksTableProvider {
                 self.storage
                     .update(&self.table, row.key, new_values)
                     .map_err(|e| {
-                        DataFusionError::External(format!("PKS update 失败: {e}").into())
+                        DataFusionError::External(format!("PKS update failed: {e}").into())
                     })?;
                 updated += 1;
             }
@@ -529,7 +529,7 @@ impl TableProvider for PksTableProvider {
         // 不可变表保护（第二层防御）
         if crate::protocol::system_tables::is_immutable_table(&self.table) {
             return Err(DataFusionError::External(
-                format!("表 '{}' 为不可变系统表，禁止 TRUNCATE", self.table).into(),
+                format!("table '{}' is an immutable system table, TRUNCATE is forbidden", self.table).into(),
             ));
         }
         if crate::auth::rls_mode() != crate::auth::RlsMode::Off
@@ -537,7 +537,7 @@ impl TableProvider for PksTableProvider {
             && !crate::auth::current_principal().is_some_and(|p| p.is_super_admin())
         {
             return Err(DataFusionError::Execution(format!(
-                "表 '{}'：{}（TRUNCATE 需要管理员）",
+                "table '{}': {}（TRUNCATE 需要管理员）",
                 self.table,
                 crate::auth::DENY_OR_MISSING
             )));
@@ -561,7 +561,7 @@ impl PksTableProvider {
             && !crate::auth::current_principal().is_some_and(|p| p.is_super_admin())
         {
             return Err(DataFusionError::Execution(format!(
-                "表 '{}'：{}（全表清空需要管理员）",
+                "table '{}': {}（全表清空需要管理员）",
                 self.table,
                 crate::auth::DENY_OR_MISSING
             )));
@@ -569,7 +569,7 @@ impl PksTableProvider {
         let rows = self
             .storage
             .scan(&self.table)
-            .map_err(|e| DataFusionError::External(format!("PKS scan 失败: {e}").into()))?;
+            .map_err(|e| DataFusionError::External(format!("PKS scan failed: {e}").into()))?;
         // 🟠-17c.1 修复：原先 `let _ = delete(...)` 静默忽略每行失败——truncate 不完整
         // 但返回 Ok(())。现累计失败数并 error log，让操作者发现部分删除失败。
         let mut failed: u64 = 0;
@@ -625,9 +625,9 @@ async fn count_plan(state: &dyn Session, count: u64) -> Result<Arc<dyn Execution
     )]));
     let array = Arc::new(UInt64Array::from(vec![count]));
     let batch = RecordBatch::try_new(schema.clone(), vec![array])
-        .map_err(|e| DataFusionError::External(format!("count batch 构造失败: {e}").into()))?;
+        .map_err(|e| DataFusionError::External(format!("count batch construction failed: {e}").into()))?;
     let mem_table = MemTable::try_new(schema, vec![vec![batch]])
-        .map_err(|e| DataFusionError::External(format!("MemTable 构造失败: {e}").into()))?;
+        .map_err(|e| DataFusionError::External(format!("MemTable construction failed: {e}").into()))?;
     // 复用 scan 的调用模式（与 pks_provider.rs:124 一致）：scan(state, projection, &[], limit)
     mem_table.scan(state, None, &[], None).await
 }

@@ -64,7 +64,7 @@ fn load_type_mismatch_returns_parse_error(#[case] toml_content: &str) {
     let err = result.expect_err("类型不匹配应返回错误");
     let msg = format!("{}", err);
     assert!(
-        msg.contains("配置解析错误"),
+        msg.contains("config parse error"),
         "类型不匹配应返回 ConfigParse（Display=配置解析错误），实际: {}",
         msg
     );
@@ -99,7 +99,7 @@ fn load_syntax_error_returns_parse_error(#[case] toml_content: &str) {
     let err = result.expect_err("语法错误应返回错误");
     let msg = format!("{}", err);
     assert!(
-        msg.contains("配置解析错误"),
+        msg.contains("config parse error"),
         "TOML 语法错误应返回 ConfigParse，实际: {}",
         msg
     );
@@ -126,7 +126,7 @@ fn load_nonexistent_file_returns_io_error_with_source() {
     let err = result.expect_err("不存在的文件应返回错误");
     let msg = format!("{}", err);
     assert!(
-        msg.contains("IO 错误"),
+        msg.contains("IO error"),
         "不存在文件应返回 IO 错误，实际: {}",
         msg
     );
@@ -150,7 +150,7 @@ fn load_directory_path_returns_io_error() {
     let err = result.expect_err("指向目录的路径应返回 IO 错误");
     let msg = format!("{}", err);
     assert!(
-        msg.contains("IO 错误"),
+        msg.contains("IO error"),
         "目录路径应返回 IO 错误，实际: {}",
         msg
     );
@@ -286,7 +286,7 @@ fn env_invalid_value_returns_config_error(#[case] key: &str, #[case] val: &str) 
     let err = result.expect_err("非法环境变量值应返回错误");
     let msg = format!("{}", err);
     assert!(
-        msg.contains("配置错误"),
+        msg.contains("config error"),
         "应为 ConfigError（Display=配置错误），实际: {}",
         msg
     );
@@ -482,7 +482,7 @@ fn config_parse_debug_more_verbose_than_display() {
         debug.len()
     );
     assert!(
-        display.contains("配置解析错误"),
+        display.contains("config parse error"),
         "Display 应用户友好: {}",
         display
     );

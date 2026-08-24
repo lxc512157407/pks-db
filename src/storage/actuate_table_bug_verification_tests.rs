@@ -1,5 +1,7 @@
 //! Bug verification: Actuate operations bypass validation when table doesn't exist
 use crate::PksDb;
+use crate::auth::Principal;
+use crate::auth::principal_context::scope_with_auth_sync;
 use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
@@ -10,8 +12,8 @@ fn verify_actuate_bug_with_nonexistent_table() {
 
     // Test: Actuate with non-existent table and dangerous target.
     // With confirm: "yes", check_dangerous_confirm passes through.
-    // Then validate_actuate_target("rm -rf /") runs — '/' is NOT in FORBIDDEN_CHARS,
-    // but execute_script applies a strict whitelist [a-zA-Z0-9_-], so "rm -rf /" is rejected.
+    // Then validate_actuate_target("rm -rf /") runs — execute_script applies
+    // a strict whitelist [a-zA-Z0-9_-] (actuate.rs B73), so "rm -rf /" is rejected.
     let req = DsqpRequest {
         operation: DsqpOperation::Actuate,
         table: "nonexistent_table".to_string(),
@@ -24,14 +26,18 @@ fn verify_actuate_bug_with_nonexistent_table() {
         ..Default::default()
     };
 
-    match db.execute(&req) {
+    // 权限闸门先于表检查（fail-closed）——需 super_admin scope 才能走到脚本校验
+    let result = scope_with_auth_sync(Some(Principal::super_admin("actuate-test")), None, || {
+        db.execute(&req)
+    });
+    match result {
         Ok(_) => panic!("UNEXPECTED: dangerous script succeeded"),
         Err(e) => {
             let error_msg = e.to_string();
             // Actuate skips table verification, so we should hit script validation,
-            // NOT "表不存在".
+            // NOT "table not found".
             assert!(
-                error_msg.contains("非法字符") || error_msg.contains("脚本名称"),
+                error_msg.contains("illegal characters"),
                 "Should fail with security validation (table check skipped for Actuate), got: {}",
                 error_msg
             );
@@ -75,15 +81,19 @@ fn verify_actuate_works_with_existing_table() {
         ..Default::default()
     };
 
-    match db.execute(&req) {
+    // 权限闸门先于表检查（fail-closed）——需 super_admin scope 才能走到脚本校验
+    let result = scope_with_auth_sync(Some(Principal::super_admin("actuate-test")), None, || {
+        db.execute(&req)
+    });
+    match result {
         Ok(_) => panic!("UNEXPECTED: dangerous script succeeded"),
         Err(e) => {
             let error_msg = e.to_string();
             // With existing table, validation DOES run and reject dangerous script name
             assert!(
-                error_msg.contains("非法字符")
-                    || error_msg.contains("危险")
-                    || error_msg.contains("脚本名称"),
+                error_msg.contains("illegal characters")
+                    || error_msg.contains("dangerous script")
+                    || error_msg.contains("sandbox"),
                 "Should fail with security validation, got: {}",
                 error_msg
             );

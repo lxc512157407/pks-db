@@ -192,7 +192,11 @@ pub fn ensure_schedules_table(db: &PksDb) -> PksResult<()> {
     let storage = db.storage();
     match storage.scan(SYS_MIGRATION_SCHEDULES) {
         Ok(_) => Ok(()),
-        Err(PksError::TableNotFound(_)) => db.create_table(schedules_entity_def()),
+        // 存储层对缺失表可能返回 StorageError("namespace not found") 而非
+        // TableNotFound（migration_tasks 同款），两种形态都按"表缺失 → 可创建"
+        Err(e) if crate::datafusion::mapping_engine::is_table_missing(&e) => {
+            db.create_table(schedules_entity_def())
+        }
         Err(e) => Err(e),
     }
 }
@@ -333,7 +337,7 @@ async fn notify_webhook(url: &str, payload: &serde_json::Value) -> PksResult<()>
         .map_err(crate::error::PksError::Reqwest)?;
     if !resp.status().is_success() {
         return Err(crate::error::PksError::StorageError(format!(
-            "webhook 返回非成功状态: {}",
+            "webhook returned non-success status: {}",
             resp.status()
         )));
     }
@@ -349,7 +353,7 @@ pub fn cron_match(cron: &str, dt: &DateTime<Utc>) -> Result<bool, String> {
     let fields: Vec<&str> = cron.split_whitespace().collect();
     if fields.len() != 5 {
         return Err(format!(
-            "cron 表达式需要 5 个字段，得到 {}: {cron}",
+            "cron expression requires 5 fields, got {}: {cron}",
             fields.len()
         ));
     }
@@ -372,9 +376,9 @@ pub fn cron_match(cron: &str, dt: &DateTime<Utc>) -> Result<bool, String> {
 fn match_field(field: &str, min: i32, max: i32) -> Result<Vec<i32>, String> {
     // 步进：*/N 或 N-M/S
     if let Some(rest) = field.strip_prefix("*/") {
-        let step: i32 = rest.parse().map_err(|_| format!("无效步进: {field}"))?;
+        let step: i32 = rest.parse().map_err(|_| format!("invalid step: {field}"))?;
         if step <= 0 {
-            return Err(format!("步进必须 > 0: {field}"));
+            return Err(format!("step must be > 0: {field}"));
         }
         return Ok((min..=max).step_by(step as usize).collect());
     }
@@ -382,14 +386,14 @@ fn match_field(field: &str, min: i32, max: i32) -> Result<Vec<i32>, String> {
     if field.contains('-') {
         let parts: Vec<&str> = field.splitn(2, '-').collect();
         if parts.len() != 2 {
-            return Err(format!("无效范围: {field}"));
+            return Err(format!("invalid range: {field}"));
         }
         let start: i32 = parts[0]
             .parse()
-            .map_err(|_| format!("无效范围起始: {field}"))?;
+            .map_err(|_| format!("invalid range start: {field}"))?;
         let end: i32 = parts[1]
             .parse()
-            .map_err(|_| format!("无效范围结束: {field}"))?;
+            .map_err(|_| format!("invalid range end: {field}"))?;
         return Ok((start..=end).collect());
     }
     // 任意值
@@ -397,9 +401,9 @@ fn match_field(field: &str, min: i32, max: i32) -> Result<Vec<i32>, String> {
         return Ok((min..=max).collect());
     }
     // 固定值
-    let val: i32 = field.parse().map_err(|_| format!("无效值: {field}"))?;
+    let val: i32 = field.parse().map_err(|_| format!("invalid value: {field}"))?;
     if val < min || val > max {
-        return Err(format!("值 {val} 超出范围 [{min}, {max}]"));
+        return Err(format!("value {val} out of range [{min}, {max}]"));
     }
     Ok(vec![val])
 }

@@ -124,12 +124,12 @@ impl ExecutionPlan for PksScanExec {
                 )));
             }
             return Err(DataFusionError::Execution(format!(
-                "PksScanExec: 分区 {partition} 越界（共 1 个空分区）"
+                "PksScanExec: partition {partition} out of bounds (1 empty partition total)"
             )));
         }
         let slot = self.chunks.get(partition).ok_or_else(|| {
             DataFusionError::Execution(format!(
-                "PksScanExec: 分区 {partition} 越界（共 {} 个）",
+                "PksScanExec: partition {partition} out of bounds ({} total)",
                 self.chunks.len()
             ))
         })?;
@@ -137,12 +137,12 @@ impl ExecutionPlan for PksScanExec {
         let chunk = slot
             .lock()
             .map_err(|_| {
-                DataFusionError::Execution("PksScanExec: 分区锁中毒".to_string())
+                DataFusionError::Execution("PksScanExec: partition lock poisoned".to_string())
             })?
             .take()
             .ok_or_else(|| {
                 DataFusionError::Execution(format!(
-                    "PksScanExec: 分区 {partition} 已被消费（同一 plan 实例不可重复 execute，须重新 scan）"
+                    "PksScanExec: partition {partition} already consumed (same plan instance cannot execute twice; re-scan required)"
                 ))
             })?;
         // 惰性转换核心：闭包持有 chunk 所有权，流被 poll 时才调

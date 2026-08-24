@@ -19,26 +19,26 @@ use thiserror::Error;
 #[derive(Error, Debug)]
 pub enum PksError {
     // 协议与请求层
-    #[error("无效的 DSQP 操作: {0}")]
+    #[error("invalid DSQP operation: {0}")]
     InvalidOperation(String),
 
-    #[error("DSQP 校验失败: {0}")]
+    #[error("DSQP validation failed: {0}")]
     ValidationError(String),
 
-    #[error("过滤器格式错误: {0}")]
+    #[error("invalid filter format: {0}")]
     InvalidFilter(String),
 
     // 配置层
     /// 纯校验消息（无底层 source）
-    #[error("配置错误: {0}")]
+    #[error("config error: {0}")]
     ConfigError(String),
 
     /// 包装 toml 解析错误，保留 source 链（铁律 19）
-    #[error("配置解析错误")]
+    #[error("config parse error")]
     ConfigParse(#[from] toml::de::Error),
 
     /// 包装 toml 序列化错误，保留 source 链（铁律 19）
-    #[error("配置序列化错误")]
+    #[error("config serialization error")]
     ConfigSerialize(#[from] toml::ser::Error),
 
     /// 包装 postcard 序列化/反序列化错误，保留 source 链（铁律 19）
@@ -47,20 +47,20 @@ pub enum PksError {
     /// 经 `pks_codec` 适配层统一入口触发。
     /// Display 输出"操作层序列化错误"（用户友好），
     /// Debug 输出完整 postcard::Error 链（开发者可追溯根因）。
-    #[error("操作层序列化错误")]
+    #[error("operation-layer serialization error")]
     Postcard(#[from] postcard::Error),
 
     // 元数据层
-    #[error("表不存在: {0}")]
+    #[error("table not found: {0}")]
     TableNotFound(String),
 
-    #[error("字段不存在: {0}")]
+    #[error("field not found: {0}")]
     FieldNotFound(String),
 
-    #[error("表定义错误: {0}")]
+    #[error("table definition error: {0}")]
     TableDefinitionError(String),
 
-    #[error("类型不匹配: 字段 {field} 期望 {expected}, 得到 {actual}")]
+    #[error("type mismatch: field {field} expected {expected}, got {actual}")]
     TypeMismatch {
         field: String,
         expected: String,
@@ -68,66 +68,66 @@ pub enum PksError {
     },
 
     // 存储与引擎层
-    #[error("存储引擎错误: {0}")]
+    #[error("storage engine error: {0}")]
     StorageError(String),
 
-    #[error("数据库错误: {0}")]
+    #[error("database error: {0}")]
     DatabaseError(String),
 
-    #[error("容量超限: {0}")]
+    #[error("capacity exceeded: {0}")]
     CapacityExceeded(String),
 
     // DataFusion / Arrow 错误（仅在 datafusion-integration feature 下使用）
     /// 包装 datafusion::common::DataFusionError，保留 source 链（铁律 19）
-    #[error("DataFusion 错误: {0}")]
+    #[error("DataFusion error: {0}")]
     #[cfg(feature = "datafusion-integration")]
     DataFusion(#[from] datafusion::common::DataFusionError),
 
     /// 包装 Arrow 错误，保留 source 链（铁律 19）
-    #[error("Arrow 错误: {0}")]
+    #[error("Arrow error: {0}")]
     #[cfg(feature = "datafusion-integration")]
     ArrowError(#[from] datafusion::arrow::error::ArrowError),
 
     /// 包装 reqwest 错误，保留 source 链（铁律 19）
-    #[error("HTTP 请求失败: {0}")]
+    #[error("HTTP request failed: {0}")]
     #[cfg(feature = "datafusion-integration")]
     Reqwest(#[from] reqwest::Error),
 
     /// 包装 calamine 错误，保留 source 链（铁律 19）
-    #[error("文件解析错误: {0}")]
+    #[error("file parse error: {0}")]
     #[cfg(feature = "datafusion-integration")]
     Calamine(#[from] calamine::Error),
 
     // 事务层
-    #[error("事务错误: {0}")]
+    #[error("transaction error: {0}")]
     TransactionError(String),
 
     // 插件层（为 Plan 6 插件化预留）
-    #[error("插件错误: {0}")]
+    #[error("plugin error: {0}")]
     PluginError(String),
 
     // 安全层
-    #[error("权限不足: {0}")]
+    #[error("permission denied: {0}")]
     PermissionDenied(String),
 
-    #[error("密码学错误: {0}")]
+    #[error("cryptographic error: {0}")]
     CryptoError(String),
 
     // 序列化与 IO 层
     /// 带 context 的 JSON 错误消息（手动构造，保留上下文）
-    #[error("JSON 序列化错误: {0}")]
+    #[error("JSON serialization error: {0}")]
     JsonError(String),
 
     /// 包装 serde_json::Error，保留 source 链（铁律 19）
-    #[error("JSON 序列化错误")]
+    #[error("JSON serialization error")]
     Json(#[from] serde_json::Error),
 
     /// 带 context 的 IO 错误消息（手动构造，保留上下文）
-    #[error("IO 错误: {0}")]
+    #[error("IO error: {0}")]
     IoError(String),
 
     /// 包装 std::io::Error，保留 source 链（铁律 19）
-    #[error("IO 错误")]
+    #[error("IO error")]
     Io(#[from] std::io::Error),
 
     /// 带操作上下文的 IO 错误：context 描述"做什么"，source 保留底层 io::Error 源链（铁律 19）
@@ -139,18 +139,18 @@ pub enum PksError {
     },
 
     // 内部错误
-    #[error("内部错误: {0}")]
+    #[error("internal error: {0}")]
     Internal(String),
 
     /// 功能未实现（用于 trait 默认实现）
-    #[error("功能未实现: {0}")]
+    #[error("not implemented: {0}")]
     NotImplemented(String),
 
     /// 包装 bitcask 引擎错误，保留 source 链（铁律 19）。
     /// Plan34 破环#1：负载从具体 EngineError 改为 trait 对象——error 将迁 pks-common，
     /// 不可依赖 storage；From<EngineError> 转换移至 bitcask/engine/error.rs
     /// （orphan 规则允许：EngineError 为本地类型）。`?`/`.into()` 传播点零改动。
-    #[error("Bitcask 引擎错误: {0}")]
+    #[error("Bitcask engine error: {0}")]
     BitcaskEngine(#[source] Box<dyn std::error::Error + Send + Sync + 'static>),
 }
 

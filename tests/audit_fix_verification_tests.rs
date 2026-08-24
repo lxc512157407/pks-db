@@ -99,6 +99,8 @@ fn b82_dedup_index_short_text_roundtrip() {
 // B62: execute_drop_table 拆分验证 — 行为与原内联实现一致
 // ============================================================================
 
+use pks_db::auth::Principal;
+use pks_db::auth::principal_context::scope_with_auth_sync;
 use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
@@ -129,9 +131,11 @@ fn b62_drop_nonexistent_table_returns_error() {
         table: "ghost_table_b62".into(),
         ..Default::default()
     };
-    let resp = db
-        .execute(&req)
-        .expect("execute drop_table 不应 panic，应返回错误响应");
+    // 权限闸门先于表检查（fail-closed）——super_admin scope 内执行
+    let resp = scope_with_auth_sync(Some(Principal::super_admin("b62-test")), None, || {
+        db.execute(&req)
+    })
+    .expect("execute drop_table 不应 panic，应返回错误响应");
 
     // Assert — 拆分后行为不变：返回 error 状态 + TableNotFound
     assert_eq!(resp.status, "error", "删除不存在的表应返回 error 状态");
@@ -156,7 +160,10 @@ fn b62_drop_empty_table_succeeds() {
         table: "b62_empty".into(),
         ..Default::default()
     };
-    let resp = db.execute(&req).expect("execute 不应 panic");
+    let resp = scope_with_auth_sync(Some(Principal::super_admin("b62-test")), None, || {
+        db.execute(&req)
+    })
+    .expect("execute 不应 panic");
 
     // Assert
     assert_eq!(resp.status, "success", "删除空表应成功");
@@ -177,15 +184,21 @@ fn b62_drop_table_with_data_requires_confirm() {
         data: json!({"id": 1}),
         ..Default::default()
     };
-    db.execute(&insert_req).expect("插入失败");
+    scope_with_auth_sync(Some(Principal::super_admin("b62-test")), None, || {
+        db.execute(&insert_req)
+    })
+    .expect("插入失败");
 
-    // Act — 不带 confirm
+    // Act — 不带 confirm（super_admin scope：权限闸门先于表操作）
     let req = DsqpRequest {
         operation: DsqpOperation::DropTable,
         table: "b62_data".into(),
         ..Default::default()
     };
-    let resp = db.execute(&req).expect("execute 不应 panic");
+    let resp = scope_with_auth_sync(Some(Principal::super_admin("b62-test")), None, || {
+        db.execute(&req)
+    })
+    .expect("execute 不应 panic");
 
     // Assert — 应要求 confirm
     assert_eq!(resp.status, "error");
@@ -202,7 +215,10 @@ fn b62_drop_table_with_data_requires_confirm() {
         confirm: Some("force".into()),
         ..Default::default()
     };
-    let resp2 = db.execute(&req_force).expect("execute 不应 panic");
+    let resp2 = scope_with_auth_sync(Some(Principal::super_admin("b62-test")), None, || {
+        db.execute(&req_force)
+    })
+    .expect("execute 不应 panic");
 
     // Assert 2 — 应成功
     assert_eq!(resp2.status, "success", "带 confirm=force 应删除成功");
@@ -617,7 +633,7 @@ fn b64_pkserror_display_user_friendly() {
 
     // Assert — Display 应是用户友好消息
     assert!(
-        display.contains("配置错误"),
+        display.contains("config error"),
         "Display 应包含用户友好前缀，实际: {}",
         display
     );

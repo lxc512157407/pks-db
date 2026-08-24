@@ -311,7 +311,7 @@ fn scan_exec_double_execute_errors_loudly() {
     match exec.execute(0, ctx) {
         Ok(_) => panic!("重复 execute 同一分区应报错，实际返回了流"),
         Err(err) => assert!(
-            err.to_string().contains("不可重复 execute"),
+            err.to_string().contains("cannot execute twice"),
             "错误信息应说明不可重复执行，实际：{err}"
         ),
     }

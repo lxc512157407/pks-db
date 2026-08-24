@@ -3,67 +3,67 @@ use crate::{PksError, PksResult};
 #[test]
 fn test_display_invalid_operation() {
     let err = PksError::InvalidOperation("bad op".into());
-    assert_eq!(err.to_string(), "无效的 DSQP 操作: bad op");
+    assert_eq!(err.to_string(), "invalid DSQP operation: bad op");
 }
 
 #[test]
 fn test_display_table_not_found() {
     let err = PksError::TableNotFound("users".into());
-    assert_eq!(err.to_string(), "表不存在: users");
+    assert_eq!(err.to_string(), "table not found: users");
 }
 
 #[test]
 fn test_display_field_not_found() {
     let err = PksError::FieldNotFound("email".into());
-    assert_eq!(err.to_string(), "字段不存在: email");
+    assert_eq!(err.to_string(), "field not found: email");
 }
 
 #[test]
 fn test_display_invalid_filter() {
     let err = PksError::InvalidFilter("bad filter".into());
-    assert_eq!(err.to_string(), "过滤器格式错误: bad filter");
+    assert_eq!(err.to_string(), "invalid filter format: bad filter");
 }
 
 #[test]
 fn test_display_validation_error() {
     let err = PksError::ValidationError("invalid data".into());
-    assert_eq!(err.to_string(), "DSQP 校验失败: invalid data");
+    assert_eq!(err.to_string(), "DSQP validation failed: invalid data");
 }
 
 #[test]
 fn test_display_storage_error() {
     let err = PksError::StorageError("disk full".into());
-    assert_eq!(err.to_string(), "存储引擎错误: disk full");
+    assert_eq!(err.to_string(), "storage engine error: disk full");
 }
 
 #[test]
 fn test_display_database_error() {
     let err = PksError::DatabaseError("connection lost".into());
-    assert_eq!(err.to_string(), "数据库错误: connection lost");
+    assert_eq!(err.to_string(), "database error: connection lost");
 }
 
 #[test]
 fn test_display_transaction_error() {
     let err = PksError::TransactionError("rollback".into());
-    assert_eq!(err.to_string(), "事务错误: rollback");
+    assert_eq!(err.to_string(), "transaction error: rollback");
 }
 
 #[test]
 fn test_display_table_definition_error() {
     let err = PksError::TableDefinitionError("duplicate column".into());
-    assert_eq!(err.to_string(), "表定义错误: duplicate column");
+    assert_eq!(err.to_string(), "table definition error: duplicate column");
 }
 
 #[test]
 fn test_display_json_error() {
     let err = PksError::JsonError("parse failure".into());
-    assert_eq!(err.to_string(), "JSON 序列化错误: parse failure");
+    assert_eq!(err.to_string(), "JSON serialization error: parse failure");
 }
 
 #[test]
 fn test_display_io_error() {
     let err = PksError::IoError("permission denied".into());
-    assert_eq!(err.to_string(), "IO 错误: permission denied");
+    assert_eq!(err.to_string(), "IO error: permission denied");
 }
 
 #[test]
@@ -75,20 +75,20 @@ fn test_display_type_mismatch() {
     };
     assert_eq!(
         err.to_string(),
-        "类型不匹配: 字段 age 期望 i32, 得到 String"
+        "type mismatch: field age expected i32, got String"
     );
 }
 
 #[test]
 fn test_display_capacity_exceeded() {
     let err = PksError::CapacityExceeded("max rows".into());
-    assert_eq!(err.to_string(), "容量超限: max rows");
+    assert_eq!(err.to_string(), "capacity exceeded: max rows");
 }
 
 #[test]
 fn test_display_permission_denied() {
     let err = PksError::PermissionDenied("read-only".into());
-    assert_eq!(err.to_string(), "权限不足: read-only");
+    assert_eq!(err.to_string(), "permission denied: read-only");
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn test_from_serde_json_error() {
     let pks_err: PksError = json_err.into();
     // 铁律 19：#[from] 转换到 Json 变体（保留 source 链）
     assert!(matches!(pks_err, PksError::Json(_)));
-    assert!(pks_err.to_string().contains("JSON 序列化错误"));
+    assert!(pks_err.to_string().contains("JSON serialization error"));
 }
 
 #[test]
@@ -106,7 +106,7 @@ fn test_from_io_error() {
     let pks_err: PksError = io_err.into();
     // 铁律 19：#[from] 转换到 Io 变体（保留 source 链）
     assert!(matches!(pks_err, PksError::Io(_)));
-    assert!(pks_err.to_string().contains("IO 错误"));
+    assert!(pks_err.to_string().contains("IO error"));
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn test_pks_result_ok() {
 fn test_pks_result_err() {
     let result: PksResult<i32> = Err(PksError::DatabaseError("fail".into()));
     assert!(result.is_err());
-    assert!(result.unwrap_err().to_string().contains("数据库错误"));
+    assert!(result.unwrap_err().to_string().contains("database error"));
 }
 
 // ── 以下为追加的高质量测试 ──────────────────────────────────────
@@ -184,13 +184,13 @@ fn test_debug_type_mismatch() {
 #[test]
 fn test_display_empty_message() {
     let err = PksError::InvalidOperation("".into());
-    assert_eq!(err.to_string(), "无效的 DSQP 操作: ");
+    assert_eq!(err.to_string(), "invalid DSQP operation: ");
 }
 
 #[test]
 fn test_display_table_not_found_empty() {
     let err = PksError::TableNotFound("".into());
-    assert_eq!(err.to_string(), "表不存在: ");
+    assert_eq!(err.to_string(), "table not found: ");
 }
 
 #[test]
@@ -203,7 +203,7 @@ fn test_display_special_characters() {
 #[test]
 fn test_display_unicode_message() {
     let err = PksError::StorageError("磁盘已满 🔥".into());
-    assert_eq!(err.to_string(), "存储引擎错误: 磁盘已满 🔥");
+    assert_eq!(err.to_string(), "storage engine error: 磁盘已满 🔥");
 }
 
 #[test]
@@ -212,7 +212,7 @@ fn test_display_long_message() {
     let err = PksError::DatabaseError(long_msg.clone());
     let msg = err.to_string();
     assert!(msg.ends_with(&long_msg));
-    assert!(msg.starts_with("数据库错误"));
+    assert!(msg.starts_with("database error"));
 }
 
 #[test]
@@ -226,7 +226,7 @@ fn test_error_propagation_with_question_mark() {
     let err = result.unwrap_err();
     // 铁律 19：? 运算符通过 #[from] 转换到 Io 变体
     assert!(matches!(err, PksError::Io(_)));
-    assert!(err.to_string().contains("IO 错误"));
+    assert!(err.to_string().contains("IO error"));
 }
 
 #[test]
@@ -321,12 +321,12 @@ fn test_type_mismatch_display_with_identical_values() {
     };
     // 虽然 expected == actual，仍然正常格式化
     let msg = err.to_string();
-    assert_eq!(msg, "类型不匹配: 字段 id 期望 String, 得到 String");
+    assert_eq!(msg, "type mismatch: field id expected String, got String");
 }
 
 #[test]
 fn test_error_as_dyn_std_error() {
     let err = PksError::TransactionError("timeout".into());
     let dyn_err: &dyn std::error::Error = &err;
-    assert_eq!(dyn_err.to_string(), "事务错误: timeout");
+    assert_eq!(dyn_err.to_string(), "transaction error: timeout");
 }

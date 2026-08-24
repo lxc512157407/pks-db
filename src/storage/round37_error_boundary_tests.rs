@@ -25,7 +25,7 @@ fn test_error_invalid_operation_empty_message() {
     let display = format!("{}", error);
 
     // 空消息应该仍然能正确格式化
-    assert!(display.contains("无效的 DSQP 操作"), "错误类型应该正确显示");
+    assert!(display.contains("invalid DSQP operation"), "错误类型应该正确显示");
 }
 
 #[test]
@@ -36,7 +36,7 @@ fn test_error_invalid_operation_very_long_message() {
     let display = format!("{}", error);
 
     // 超长消息应该仍然能正确格式化
-    assert!(display.contains("无效的 DSQP 操作"), "错误类型应该正确显示");
+    assert!(display.contains("invalid DSQP operation"), "错误类型应该正确显示");
 }
 
 #[test]
@@ -65,7 +65,7 @@ fn test_error_validation_error() {
     let error = PksError::ValidationError("test validation failed".to_string());
     let display = format!("{}", error);
 
-    assert!(display.contains("DSQP 校验失败"), "错误类型应该正确显示");
+    assert!(display.contains("DSQP validation failed"), "错误类型应该正确显示");
 }
 
 #[test]
@@ -74,7 +74,7 @@ fn test_error_invalid_filter() {
     let error = PksError::InvalidFilter("invalid filter syntax".to_string());
     let display = format!("{}", error);
 
-    assert!(display.contains("过滤器格式错误"), "错误类型应该正确显示");
+    assert!(display.contains("invalid filter format"), "错误类型应该正确显示");
 }
 
 #[test]
@@ -83,7 +83,7 @@ fn test_error_config_error() {
     let error = PksError::ConfigError("configuration invalid".to_string());
     let display = format!("{}", error);
 
-    assert!(display.contains("配置错误"), "错误类型应该正确显示");
+    assert!(display.contains("config error"), "错误类型应该正确显示");
 }
 
 #[test]
@@ -92,7 +92,7 @@ fn test_error_table_not_found() {
     let error = PksError::TableNotFound("nonexistent_table".to_string());
     let display = format!("{}", error);
 
-    assert!(display.contains("表不存在"), "错误类型应该正确显示");
+    assert!(display.contains("table not found"), "错误类型应该正确显示");
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn test_error_field_not_found() {
     let error = PksError::FieldNotFound("nonexistent_field".to_string());
     let display = format!("{}", error);
 
-    assert!(display.contains("字段不存在"), "错误类型应该正确显示");
+    assert!(display.contains("field not found"), "错误类型应该正确显示");
 }
 
 #[test]
@@ -114,7 +114,7 @@ fn test_error_type_mismatch() {
     };
     let display = format!("{}", error);
 
-    assert!(display.contains("类型不匹配"), "错误类型应该正确显示");
+    assert!(display.contains("type mismatch"), "错误类型应该正确显示");
     assert!(display.contains("age"), "应该包含字段名");
     assert!(display.contains("Integer"), "应该包含期望类型");
     assert!(display.contains("String"), "应该包含实际类型");
@@ -126,7 +126,7 @@ fn test_error_storage_error() {
     let error = PksError::StorageError("disk full".to_string());
     let display = format!("{}", error);
 
-    assert!(display.contains("存储引擎错误"), "错误类型应该正确显示");
+    assert!(display.contains("storage engine error"), "错误类型应该正确显示");
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn test_error_database_error() {
     let error = PksError::DatabaseError("connection failed".to_string());
     let display = format!("{}", error);
 
-    assert!(display.contains("数据库错误"), "错误类型应该正确显示");
+    assert!(display.contains("database error"), "错误类型应该正确显示");
 }
 
 #[test]
@@ -144,7 +144,7 @@ fn test_error_capacity_exceeded() {
     let error = PksError::CapacityExceeded("limit reached".to_string());
     let display = format!("{}", error);
 
-    assert!(display.contains("容量超限"), "错误类型应该正确显示");
+    assert!(display.contains("capacity exceeded"), "错误类型应该正确显示");
 }
 
 #[test]
@@ -153,7 +153,7 @@ fn test_error_transaction_error() {
     let error = PksError::TransactionError("transaction aborted".to_string());
     let display = format!("{}", error);
 
-    assert!(display.contains("事务错误"), "错误类型应该正确显示");
+    assert!(display.contains("transaction error"), "错误类型应该正确显示");
 }
 
 #[test]
@@ -162,7 +162,7 @@ fn test_error_plugin_error() {
     let error = PksError::PluginError("plugin load failed".to_string());
     let display = format!("{}", error);
 
-    assert!(display.contains("插件错误"), "错误类型应该正确显示");
+    assert!(display.contains("plugin error"), "错误类型应该正确显示");
 }
 
 #[test]
@@ -171,7 +171,7 @@ fn test_error_permission_denied() {
     let error = PksError::PermissionDenied("access denied".to_string());
     let display = format!("{}", error);
 
-    assert!(display.contains("权限不足"), "错误类型应该正确显示");
+    assert!(display.contains("permission denied"), "错误类型应该正确显示");
 }
 
 #[test]
@@ -180,7 +180,7 @@ fn test_error_crypto_error() {
     let error = PksError::CryptoError("encryption failed".to_string());
     let display = format!("{}", error);
 
-    assert!(display.contains("密码学错误"), "错误类型应该正确显示");
+    assert!(display.contains("cryptographic error"), "错误类型应该正确显示");
 }
 
 #[test]
@@ -189,7 +189,7 @@ fn test_error_json_error() {
     let error = PksError::JsonError("invalid JSON".to_string());
     let display = format!("{}", error);
 
-    assert!(display.contains("JSON 序列化错误"), "错误类型应该正确显示");
+    assert!(display.contains("JSON serialization error"), "错误类型应该正确显示");
 }
 
 #[test]
@@ -198,7 +198,7 @@ fn test_error_io_error() {
     let error = PksError::IoError("file not found".to_string());
     let display = format!("{}", error);
 
-    assert!(display.contains("IO 错误"), "错误类型应该正确显示");
+    assert!(display.contains("IO error"), "错误类型应该正确显示");
 }
 
 #[test]
@@ -207,7 +207,7 @@ fn test_error_internal() {
     let error = PksError::Internal("unexpected state".to_string());
     let display = format!("{}", error);
 
-    assert!(display.contains("内部错误"), "错误类型应该正确显示");
+    assert!(display.contains("internal error"), "错误类型应该正确显示");
 }
 
 #[test]
@@ -216,7 +216,7 @@ fn test_error_not_implemented() {
     let error = PksError::NotImplemented("feature X".to_string());
     let display = format!("{}", error);
 
-    assert!(display.contains("功能未实现"), "错误类型应该正确显示");
+    assert!(display.contains("not implemented"), "错误类型应该正确显示");
 }
 
 // ===========================================================================
@@ -231,7 +231,7 @@ fn test_error_from_io_error() {
 
     // 应该转换为 Io 错误变体
     let display = format!("{}", pks_err);
-    assert!(display.contains("IO 错误"), "应该转换为 IO 错误");
+    assert!(display.contains("IO error"), "应该转换为 IO 错误");
 }
 
 #[test]
@@ -243,7 +243,7 @@ fn test_error_from_json_error() {
 
     // 应该转换为 Json 错误变体
     let display = format!("{}", pks_err);
-    assert!(display.contains("JSON 序列化错误"), "应该转换为 JSON 错误");
+    assert!(display.contains("JSON serialization error"), "应该转换为 JSON 错误");
 }
 
 // ===========================================================================
@@ -286,7 +286,7 @@ fn test_error_display_user_friendly() {
     let display = format!("{}", pks_err);
 
     // Display 输出应该用户友好（不包含内部路径）
-    assert!(display.contains("IO 错误"), "应该包含友好的错误消息");
+    assert!(display.contains("IO error"), "应该包含友好的错误消息");
 }
 
 // ===========================================================================
@@ -314,7 +314,7 @@ fn test_result_err() {
         Ok(_) => unreachable!("应该是 Err"),
     };
     let display = format!("{}", error);
-    assert!(display.contains("无效的 DSQP 操作"), "错误消息应该正确");
+    assert!(display.contains("invalid DSQP operation"), "错误消息应该正确");
 }
 
 #[test]

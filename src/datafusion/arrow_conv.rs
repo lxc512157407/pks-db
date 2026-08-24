@@ -243,7 +243,7 @@ pub fn columnar_chunk_into_record_batch(
                         let arr: ArrayRef = Arc::new(
                             Decimal128Array::from(v)
                                 .with_precision_and_scale(*precision, s_i8)
-                                .expect("precision/scale 在 FieldType::Decimal 约束内"),
+                                .expect("precision/scale within FieldType::Decimal constraints"),
                         );
                         Ok(arr)
                     }
@@ -326,7 +326,7 @@ pub fn columnar_chunk_into_record_batch(
                         let arr: ArrayRef = Arc::new(
                             Decimal128Array::from(v)
                                 .with_precision_and_scale(*precision, s_i8)
-                                .expect("precision/scale 在 FieldType::Decimal 约束内"),
+                                .expect("precision/scale within FieldType::Decimal constraints"),
                         );
                         Ok(arr)
                     }
@@ -432,7 +432,7 @@ fn utf8_shared_from_parts(
     }
     debug_assert!(
         buf.raw_bytes().len() <= i32::MAX as usize,
-        "chunk 级 VarStr bytes 超出 i32 偏移域（应由分块保证）"
+        "chunk-level VarStr bytes exceed i32 offset domain (guaranteed by chunking)"
     );
     let offs: Vec<i32> = buf.offsets().iter().map(|&o| o as i32).collect();
     let byte_len = buf.raw_bytes().len();
@@ -457,7 +457,7 @@ fn utf8_shared_from_parts(
         let validity: Vec<bool> = nulls.iter().map(|x| !x).collect();
         b = b.nulls(Some(NullBuffer::from(validity)));
     }
-    Some(make_array(b.build().expect("offsets 单调 + UTF-8 已预检")))
+    Some(make_array(b.build().expect("offsets monotonic + UTF-8 pre-checked")))
 }
 
 /// SharedVarStr → 借用版 VarStr（整块 UTF-8 预检失败的回落路径用）。
@@ -494,7 +494,7 @@ fn boolean_from_parts(values: Vec<bool>, nulls: Vec<bool>) -> ArrowResult<ArrayR
 fn utf8_from_parts(bytes: Vec<u8>, offsets: Vec<u32>, nulls: Vec<bool>) -> ArrowResult<ArrayRef> {
     debug_assert!(
         bytes.len() <= i32::MAX as usize,
-        "chunk 级 VarStr bytes 超出 i32 偏移域（应由分块保证）"
+        "chunk-level VarStr bytes exceed i32 offset domain (guaranteed by chunking)"
     );
     let offs: Vec<i32> = offsets.into_iter().map(|o| o as i32).collect();
     let mut b = ArrayDataBuilder::new(DataType::Utf8)
@@ -659,7 +659,7 @@ fn build_column_from_chunk(ft: &FieldType, col: &crate::storage::pks_backend::Ch
             Arc::new(
                 Decimal128Array::from(v)
                     .with_precision_and_scale(p, s_i8)
-                    .expect("precision/scale 在 FieldType::Decimal 约束内"),
+                    .expect("precision/scale within FieldType::Decimal constraints"),
             )
         }
         // Decimal ← VarStr chunk：从 &str 切片直解 i128，无中间 String
@@ -687,7 +687,7 @@ fn build_column_from_chunk(ft: &FieldType, col: &crate::storage::pks_backend::Ch
             Arc::new(
                 Decimal128Array::from(v)
                     .with_precision_and_scale(p, s_i8)
-                    .expect("precision/scale 在 FieldType::Decimal 约束内"),
+                    .expect("precision/scale within FieldType::Decimal constraints"),
             )
         }
         // 其余组合（类型不匹配 / Compact 回退列）：逐值还原走旧路径，语义零偏差
@@ -868,7 +868,7 @@ fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> ArrayRef {
             Arc::new(
                 Decimal128Array::from(v)
                     .with_precision_and_scale(p, s_i8)
-                    .expect("precision/scale 在 FieldType::Decimal 约束内"),
+                    .expect("precision/scale within FieldType::Decimal constraints"),
             )
         }
         FieldType::Enum { .. } => {
@@ -964,7 +964,7 @@ pub fn record_batches_to_pk_rows(
             .iter()
             .position(|f| f.name() == pk_field_name)
             .ok_or_else(|| {
-                format!("batch 缺少主键列 '{pk_field_name}'（无法转换，请确认 schema）")
+                format!("batch is missing primary key column '{pk_field_name}' (cannot convert, check schema)")
             })?;
         let pk_array = batch.column(pk_idx);
         for i in 0..batch.num_rows() {
@@ -991,7 +991,7 @@ fn extract_i64(col: &dyn Array, i: usize) -> Result<i64, String> {
         UInt64Array,
     };
     if col.is_null(i) {
-        return Err("主键字段为 NULL".into());
+        return Err("primary key field is NULL".into());
     }
     let any = col.as_any();
     if let Some(a) = any.downcast_ref::<Int64Array>() {
@@ -1013,7 +1013,7 @@ fn extract_i64(col: &dyn Array, i: usize) -> Result<i64, String> {
         Ok(a.value(i) as i64)
     } else {
         Err(format!(
-            "主键列类型 {:?} 不是整数（无法作 i64 主键）",
+            "primary key column type {:?} is not an integer (cannot serve as i64 primary key)",
             col.data_type()
         ))
     }

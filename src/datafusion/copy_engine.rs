@@ -93,14 +93,14 @@ pub fn validate_condition(condition: &str) -> PksResult<()> {
     // 禁止分号（多语句注入）
     if lower.contains(';') {
         return Err(crate::error::PksError::StorageError(
-            "WHERE 条件不允许分号（;）".into(),
+            "semicolons (;) are not allowed in WHERE clauses".into(),
         ));
     }
 
     // 禁止 SQL 注释
     if lower.contains("--") || lower.contains("/*") || lower.contains("*/") {
         return Err(crate::error::PksError::StorageError(
-            "WHERE 条件不允许 SQL 注释".into(),
+            "SQL comments are not allowed in WHERE clauses".into(),
         ));
     }
 
@@ -123,7 +123,7 @@ pub fn validate_condition(condition: &str) -> PksResult<()> {
     for kw in &forbidden {
         if lower.contains(kw) {
             return Err(crate::error::PksError::ValidationError(format!(
-                "WHERE 条件不允许关键字: {}",
+                "keyword not allowed in WHERE clause: {}",
                 kw.trim()
             )));
         }
@@ -426,7 +426,7 @@ impl<'a> CopyEngine<'a> {
                     written,
                     skipped,
                     skipped_errors,
-                    "复制被取消（用户暂停/取消），返回当前进度"
+                    "copy cancelled (user paused/cancelled), returning current progress"
                 );
                 return Ok(CopyStats {
                     rows_copied: written,
@@ -512,7 +512,7 @@ impl<'a> CopyEngine<'a> {
                     batch_ok = ok,
                     batch_fail = fail,
                     crc32 = crc,
-                    "批次校验和已记录"
+                    "batch checksum recorded"
                 );
             }
         }
@@ -580,7 +580,7 @@ impl<'a> CopyEngine<'a> {
                             table = pks_table,
                             error = %batch_err,
                             batch_size = rows.len(),
-                            "整批写入失败，降级为逐行写入以隔离错误行"
+                            "batch write failed, falling back to row-by-row writes to isolate bad rows"
                         );
                     }
                 }
@@ -592,7 +592,7 @@ impl<'a> CopyEngine<'a> {
                         table = pks_table,
                         error = %batch_err,
                         batch_size = rows.len(),
-                        "整批 Upsert 写入失败，降级为逐行写入以隔离错误行"
+                        "batch upsert failed, falling back to row-by-row writes to isolate bad rows"
                     );
                 }
             },
@@ -620,7 +620,7 @@ impl<'a> CopyEngine<'a> {
                             table = pks_table,
                             row_key = key,
                             error = %e,
-                            "跳过类型转换错误行"
+                            "skipping rows with type conversion errors"
                         );
                     }
                 }
@@ -845,10 +845,13 @@ impl<'a> CopyEngine<'a> {
         storage: &dyn StorageBackend,
         table: &str,
     ) -> crate::error::PksResult<bool> {
-        // 通过 scan 尝试读取（若表不存在会报错）
+        // 通过 scan 尝试读取（若表不存在会报错）。
+        // 存储层表缺失有多形态：TableNotFound / bitcask "namespace not found" /
+        // PaxBackend do_scan "table X not found"——统一交给 is_table_missing 判定，
+        // 否则 Overwrite/Append 建表分支会被第三形态错误直接打断（copy 中途失败）。
         match storage.scan(table) {
             Ok(_) => Ok(true),
-            Err(crate::error::PksError::TableNotFound(_)) => Ok(false),
+            Err(e) if crate::datafusion::mapping_engine::is_table_missing(&e) => Ok(false),
             Err(e) => Err(e),
         }
     }

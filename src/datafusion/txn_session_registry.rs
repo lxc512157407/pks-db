@@ -81,7 +81,7 @@ impl TxnSessionRegistry {
             }
             Err(e) => {
                 return Err(PksError::Internal(format!(
-                    "TxnSessionRegistry 锁中毒: {e}"
+                    "TxnSessionRegistry lock poisoned: {e}"
                 )));
             }
         }

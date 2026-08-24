@@ -17,35 +17,35 @@ use std::error::Error as StdError;
 #[test]
 fn display_config_error() {
     let err = PksError::ConfigError("region_size_mb 不能为 0".to_string());
-    assert_eq!(err.to_string(), "配置错误: region_size_mb 不能为 0");
+    assert_eq!(err.to_string(), "config error: region_size_mb 不能为 0");
 }
 
 /// PluginError 应显示插件错误消息。
 #[test]
 fn display_plugin_error() {
     let err = PksError::PluginError("插件加载失败: bitcask".to_string());
-    assert_eq!(err.to_string(), "插件错误: 插件加载失败: bitcask");
+    assert_eq!(err.to_string(), "plugin error: 插件加载失败: bitcask");
 }
 
 /// CryptoError 应显示密码学错误消息。
 #[test]
 fn display_crypto_error() {
     let err = PksError::CryptoError("SM3 签名验证失败".to_string());
-    assert_eq!(err.to_string(), "密码学错误: SM3 签名验证失败");
+    assert_eq!(err.to_string(), "cryptographic error: SM3 签名验证失败");
 }
 
 /// Internal 应显示内部错误消息。
 #[test]
 fn display_internal() {
     let err = PksError::Internal("意外的数据结构状态".to_string());
-    assert_eq!(err.to_string(), "内部错误: 意外的数据结构状态");
+    assert_eq!(err.to_string(), "internal error: 意外的数据结构状态");
 }
 
 /// NotImplemented 应显示功能未实现消息。
 #[test]
 fn display_not_implemented() {
     let err = PksError::NotImplemented("批量插入".to_string());
-    assert_eq!(err.to_string(), "功能未实现: 批量插入");
+    assert_eq!(err.to_string(), "not implemented: 批量插入");
 }
 
 // ------------------------------------------------------------------------
@@ -62,7 +62,7 @@ fn display_type_mismatch() {
     };
     assert_eq!(
         err.to_string(),
-        "类型不匹配: 字段 age 期望 integer, 得到 string"
+        "type mismatch: field age expected integer, got string"
     );
 }
 
@@ -96,7 +96,7 @@ fn config_parse_has_source() {
 
     // Display 应显示用户友好消息（不含内部路径）
     let display = err.to_string();
-    assert_eq!(display, "配置解析错误", "Display 应为用户友好消息");
+    assert_eq!(display, "config parse error", "Display 应为用户友好消息");
 }
 
 /// ConfigSerialize 应保留底层 toml::ser::Error 的 source 链。
@@ -112,7 +112,7 @@ fn config_serialize_has_source() {
 
     // Display 应显示用户友好消息
     let display = err.to_string();
-    assert_eq!(display, "配置序列化错误", "Display 应为用户友好消息");
+    assert_eq!(display, "config serialization error", "Display 应为用户友好消息");
 }
 
 /// Postcard 错误应保留底层 postcard::Error 的 source 链。
@@ -127,7 +127,7 @@ fn postcard_error_has_source() {
 
     // Display 应显示用户友好消息
     let display = err.to_string();
-    assert_eq!(display, "操作层序列化错误", "Display 应为用户友好消息");
+    assert_eq!(display, "operation-layer serialization error", "Display 应为用户友好消息");
 }
 
 /// Json 错误应保留底层 serde_json::Error 的 source 链。
@@ -142,7 +142,7 @@ fn json_error_has_source() {
 
     // Display 应显示用户友好消息
     let display = err.to_string();
-    assert_eq!(display, "JSON 序列化错误", "Display 应为用户友好消息");
+    assert_eq!(display, "JSON serialization error", "Display 应为用户友好消息");
 }
 
 /// Io 错误应保留底层 std::io::Error 的 source 链。
@@ -157,7 +157,7 @@ fn io_error_has_source() {
 
     // Display 应显示用户友好消息
     let display = err.to_string();
-    assert_eq!(display, "IO 错误", "Display 应为用户友好消息");
+    assert_eq!(display, "IO error", "Display 应为用户友好消息");
 }
 
 // ------------------------------------------------------------------------

@@ -49,9 +49,9 @@ pub enum RouteResult {
 /// 路由执行错误。
 #[derive(Debug, Error)]
 pub enum RouterError {
-    #[error("DSQP 执行失败: {0}")]
+    #[error("DSQP execution failed: {0}")]
     Dsqp(#[from] crate::error::PksError),
-    #[error("DataFusion 执行失败: {0}")]
+    #[error("DataFusion execution failed: {0}")]
     DataFusion(#[from] datafusion::common::DataFusionError),
 }
 
@@ -476,7 +476,7 @@ impl PksSqlRouter {
             if let Statement::AlterTable(..) = stmt {
                 return Err(RouterError::DataFusion(
                     datafusion::common::DataFusionError::NotImplemented(
-                        "ALTER TABLE 暂不支持：PKS-DB 内核尚无列级改表能力，请通过 DSQP schema API 管理表结构".into(),
+                        "ALTER TABLE not supported yet: the PKS-DB kernel has no column-level DDL; manage schema via the DSQP schema API".into(),
                     ),
                 ));
             }
@@ -494,7 +494,7 @@ impl PksSqlRouter {
                         Ok(ft) => ft,
                         Err(e) => {
                             return Err(RouterError::Dsqp(crate::error::PksError::Internal(
-                                format!("列 '{}' 类型解析失败: {e}", col.name),
+                                format!("failed to parse type of column '{}': {e}", col.name),
                             )));
                         }
                     };

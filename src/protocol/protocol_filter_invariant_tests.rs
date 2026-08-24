@@ -138,19 +138,35 @@ proptest! {
             Some(UpdateOperation::Set(s)) => prop_assert_eq!(&s, &v, "$set 应保留值"),
             o => prop_assert!(false, "$set 期望 Set，实际 {:?}", o),
         }
-        // $unset / $inc / $dec 忽略值，恒为对应变体（v 非Copy，逐次 clone）
+        // $unset 忽略值恒为 Unset（v 非 Copy，逐次 clone）
         prop_assert!(
             matches!(parse_update_operation(&json!({"$unset": v.clone()})), Some(UpdateOperation::Unset)),
             "$unset 应恒为 Unset"
         );
-        prop_assert!(
-            matches!(parse_update_operation(&json!({"$inc": v.clone()})), Some(UpdateOperation::Inc)),
-            "$inc 应恒为 Inc"
-        );
-        prop_assert!(
-            matches!(parse_update_operation(&json!({"$dec": v})), Some(UpdateOperation::Dec)),
-            "$dec 应恒为 Dec"
-        );
+        // $inc/$dec 为 MongoDB 语义（update_operations.rs build_update_op）：
+        // 数字参数 → Add(n)/Sub(n)；非数字（null/字符串等）→ Inc/Dec（±1 向后兼容）
+        let inc_op = parse_update_operation(&json!({"$inc": v.clone()}));
+        match v.as_f64() {
+            Some(n) => prop_assert!(
+                matches!(&inc_op, Some(UpdateOperation::Add(a)) if *a == n),
+                "$inc 数字应解析为 Add(n)，实际 {inc_op:?}"
+            ),
+            None => prop_assert!(
+                matches!(&inc_op, Some(UpdateOperation::Inc)),
+                "$inc 非数字应恒为 Inc，实际 {inc_op:?}"
+            ),
+        }
+        let dec_op = parse_update_operation(&json!({"$dec": v}));
+        match v.as_f64() {
+            Some(n) => prop_assert!(
+                matches!(&dec_op, Some(UpdateOperation::Sub(s)) if *s == n),
+                "$dec 数字应解析为 Sub(n)，实际 {dec_op:?}"
+            ),
+            None => prop_assert!(
+                matches!(&dec_op, Some(UpdateOperation::Dec)),
+                "$dec 非数字应恒为 Dec，实际 {dec_op:?}"
+            ),
+        }
     }
 }
 

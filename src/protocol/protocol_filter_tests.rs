@@ -478,28 +478,21 @@ fn parse_filter_valid_depth_31_parses_normally() {
 // 总条件数上限（MAX_TOTAL_CONDITIONS = 10_000）
 // ════════════════════════════════════════════════════════════════
 
-/// 超过 10000 个条件 → 外层仍是 Or，但超限叶子降级为 Eq(Null)
+/// 超过 10000 个条件 → contains_eq_null 传播：整棵树降级 Eq(Null)
+/// （parse_logical_array_op 的安全 propagated 设计：任一叶子超限降级，
+/// 整棵子树随之降级，防止部分解析绕过限制）
 #[test]
-fn parse_filter_excessive_conditions_returns_or_with_degraded_leaves() {
+fn parse_filter_excessive_conditions_degrades_whole_tree() {
     let mut items = Vec::with_capacity(10001);
     for i in 0..10001u32 {
         items.push(json!({format!("k{}", i): i}));
     }
     let v = json!({"$or": items});
     let op = parse_filter("$or", &v);
-    match op {
-        FilterOp::Or(ref groups) => {
-            assert_eq!(groups.len(), 10001, "应保留所有分组");
-            // 前 9999 个分组正常（1 个初始条件 + 9999 个子条件 = 10000，刚好不超）
-            // 第 10000 个分组（索引 9999）起，子条件降级为 Eq(Null)
-            let has_null_leaf = groups.iter().skip(9999).any(|g| {
-                g.iter()
-                    .any(|(_, op)| matches!(op, FilterOp::Eq(v) if v.is_null()))
-            });
-            assert!(has_null_leaf, "超限叶子应为 Eq(Null)");
-        }
-        _ => panic!("期望 Or"),
-    }
+    assert!(
+        matches!(&op, FilterOp::Eq(v) if v.is_null()),
+        "整树应降级 Eq(Null)，实际 {op:?}"
+    );
 }
 
 /// 9999 个条件（含初始 = 10000，= MAX）不应触发降级
@@ -529,73 +522,73 @@ fn parse_filter_at_max_conditions_not_degraded() {
 // build_simple_op 类型不匹配 unwrap_or 降级路径
 // ════════════════════════════════════════════════════════════════
 
-/// $is_null 传非 bool → unwrap_or(true)
+/// $is_null 传非 bool → A-82-2 严格降级 Eq(Null)（同族：数值算子传非数字）
 #[test]
-fn parse_filter_is_null_non_bool_defaults_true() {
+fn parse_filter_is_null_non_bool_degrades_to_null() {
     let op = parse_filter("f", &json!({"$is_null": 42}));
     match op {
-        FilterOp::IsNull(true) => {}
-        other => panic!("期望 IsNull(true)，实际 {:?}", other),
+        FilterOp::Eq(ref v) => assert!(v.is_null(), "期望 Eq(Null)，实际 Eq({v:?})"),
+        other => panic!("期望 Eq(Null)，实际 {:?}", other),
     }
 }
 
-/// $exists 传非 bool → unwrap_or(true)
+/// $exists 传非 bool → A-82-2 严格降级 Eq(Null)
 #[test]
-fn parse_filter_exists_non_bool_defaults_true() {
+fn parse_filter_exists_non_bool_degrades_to_null() {
     let op = parse_filter("f", &json!({"$exists": "yes"}));
     match op {
-        FilterOp::Exists(true) => {}
-        other => panic!("期望 Exists(true)，实际 {:?}", other),
+        FilterOp::Eq(ref v) => assert!(v.is_null(), "期望 Eq(Null)，实际 Eq({v:?})"),
+        other => panic!("期望 Eq(Null)，实际 {:?}", other),
     }
 }
 
-/// $like 传非字符串 → unwrap_or("")
+/// $like 传非字符串 → A-82-2 严格降级 Eq(Null)
 #[test]
-fn parse_filter_like_non_string_defaults_empty() {
+fn parse_filter_like_non_string_degrades_to_null() {
     let op = parse_filter("f", &json!({"$like": 123}));
     match op {
-        FilterOp::Like(ref s) => assert!(s.is_empty()),
-        other => panic!("期望 Like(\"\")，实际 {:?}", other),
+        FilterOp::Eq(ref v) => assert!(v.is_null(), "期望 Eq(Null)，实际 Eq({v:?})"),
+        other => panic!("期望 Eq(Null)，实际 {:?}", other),
     }
 }
 
-/// $type 传非字符串 → unwrap_or("string")
+/// $type 传非字符串 → A-82-2 严格降级 Eq(Null)
 #[test]
-fn parse_filter_type_non_string_defaults_string() {
+fn parse_filter_type_non_string_degrades_to_null() {
     let op = parse_filter("f", &json!({"$type": true}));
     match op {
-        FilterOp::Type(ref s) => assert_eq!(s, "string"),
-        other => panic!("期望 Type(\"string\")，实际 {:?}", other),
+        FilterOp::Eq(ref v) => assert!(v.is_null(), "期望 Eq(Null)，实际 Eq({v:?})"),
+        other => panic!("期望 Eq(Null)，实际 {:?}", other),
     }
 }
 
-/// $all 传非数组 → unwrap_or_default() ≡ []
+/// $all 传非数组 → A-82-2 严格降级 Eq(Null)
 #[test]
-fn parse_filter_all_non_array_defaults_empty() {
+fn parse_filter_all_non_array_degrades_to_null() {
     let op = parse_filter("f", &json!({"$all": "not-an-array"}));
     match op {
-        FilterOp::All(ref v) => assert!(v.is_empty()),
-        other => panic!("期望 All([])，实际 {:?}", other),
+        FilterOp::Eq(ref v) => assert!(v.is_null(), "期望 Eq(Null)，实际 Eq({v:?})"),
+        other => panic!("期望 Eq(Null)，实际 {:?}", other),
     }
 }
 
-/// $in 传非数组 → unwrap_or_default() ≡ []
+/// $in 传非数组 → A-82-2 严格降级 Eq(Null)
 #[test]
-fn parse_filter_in_non_array_defaults_empty() {
+fn parse_filter_in_non_array_degrades_to_null() {
     let op = parse_filter("f", &json!({"$in": 999}));
     match op {
-        FilterOp::In(ref v) => assert!(v.is_empty()),
-        other => panic!("期望 In([])，实际 {:?}", other),
+        FilterOp::Eq(ref v) => assert!(v.is_null(), "期望 Eq(Null)，实际 Eq({v:?})"),
+        other => panic!("期望 Eq(Null)，实际 {:?}", other),
     }
 }
 
-/// $size 传非数字 → unwrap_or(0)
+/// $size 传非数字 → A-82-2 严格降级 Eq(Null)
 #[test]
-fn parse_filter_size_non_numeric_defaults_zero() {
+fn parse_filter_size_non_numeric_degrades_to_null() {
     let op = parse_filter("f", &json!({"$size": "big"}));
     match op {
-        FilterOp::Size(n) => assert_eq!(n, 0),
-        other => panic!("期望 Size(0)，实际 {:?}", other),
+        FilterOp::Eq(ref v) => assert!(v.is_null(), "期望 Eq(Null)，实际 Eq({v:?})"),
+        other => panic!("期望 Eq(Null)，实际 {:?}", other),
     }
 }
 
