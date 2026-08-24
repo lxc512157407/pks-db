@@ -62,3 +62,18 @@
 1. bitcask 20K 单批迁移面大——必要时内部再分两步（engine 先、backend 后），但同一 commit 原则不变。
 2. `crate::storage::` 全库消费面（executor 194 + 根包其他域）在批 3-5 期间全部经 root `pub use pks_storage::x` shim 兜底，批 6 收口。
 3. secure_record 归属（bitcask 依赖）：若批 2 时发现 secure_record 无法解耦，候选下沉 pks-crypto/pks-common，执行时现场裁定（幻影教训：先实查真身）。
+
+
+## 七、执行进度（滚动更新）
+
+- 批1 binary_codec 下沉 pks_common：**已完成**（d9c2e189，5 文件 742L，root 原位 glob shim）。
+- 批2A pks_backend 契约纯件（serialize/timestamp/transaction/utils 七文件）下沉
+  pks_common::backend_utils：**已完成**（0458df7e；随迁 once_cell/REGEX_CACHE）。
+- 批2B pks-bitcask 立 crate：**已完成**（本 commit；bitcask+bitcask_backend+camal_tuner
+  +region+gc_worker+secure_record+storage_strategy+value_compress+crdt/crdt_merge+bloom
+  +core+crypto_guard 119 文件整体迁入；孤儿 From impl 随 RegionMeta；advapi32 显式链接；
+  pub(crate) 升 pub 15 符号；三面 check 0 错 + 测试 151/151 绿（crypto-gm 面））。
+  风险 3 裁定落定：secure_record 随 bitcask（CryptoGuard 依赖即 crypto_guard 目录，
+  gm 门控随迁双侧补门，未触发下沉 pks-crypto 候选）。
+- 批3-5 pks-storage 本体（骨架/中层/pax_backend 顶层）：未启动。
+- 批6 测试分流 + 24 死文件清理：未启动。

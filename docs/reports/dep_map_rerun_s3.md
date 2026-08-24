@@ -54,3 +54,9 @@ shim/文档注释/测试伪装者。基线 = S0 初跑（13 环清单）。
 - 下一跑道：S3-c pks-storage（画像已出：docs/reports/s3c_storage_profile.md，
   33K 本体 + pks-bitcask 前置批 26.5K + 24 死文件清理，六批方案）→
   executor/distributed 本体 crate 化（194+82 引用面）
+
+- S3-c 批1+批2 已落：binary_codec → pks_common（d9c2e189）、backend_utils →
+  pks_common（0458df7e）、pks-bitcask 立 crate（119 文件，本 commit）——
+  workspace 现第 16 员，root storage/mod.rs 12 组 pub use 转发兜底
+- 下一跑道不变：S3-c 批3-5 pks-storage 本体（33K，子树矩阵
+  pks_backend(7)>columnar_store(5)>bitcask(4,已毕)>binary_codec(5,已毕)）

@@ -43,46 +43,6 @@ pub use pks_common::storage_backend::{ChunkColumn, ColumnarChunk};
 
 // ========================================================================
 // 类型兼容：region::RegionMeta → SealedRegionMeta（下一代架构 Breaking Change）
-// ========================================================================
-
-impl From<crate::storage::region::RegionMeta> for SealedRegionMeta {
-    fn from(meta: crate::storage::region::RegionMeta) -> Self {
-        let mut field_ranges: std::collections::HashMap<String, (Option<f64>, Option<f64>)> =
-            std::collections::HashMap::new();
-        for stripe in &meta.stripe_stats {
-            for (field, min_val) in &stripe.field_min {
-                let max_val = stripe.field_max.get(field);
-                let min_f64 = match min_val {
-                    serde_json::Value::Number(n) => n.as_f64(),
-                    _ => None,
-                };
-                let max_f64 = max_val.and_then(|v| match v {
-                    serde_json::Value::Number(n) => n.as_f64(),
-                    _ => None,
-                });
-                field_ranges
-                    .entry(field.clone())
-                    .and_modify(|(cur_min, cur_max)| {
-                        if let Some(new_min) = min_f64
-                            && cur_min.is_none_or(|cur| new_min < cur)
-                        {
-                            *cur_min = Some(new_min);
-                        }
-                        if let Some(new_max) = max_f64
-                            && cur_max.is_none_or(|cur| new_max > cur)
-                        {
-                            *cur_max = Some(new_max);
-                        }
-                    })
-                    .or_insert((min_f64, max_f64));
-            }
-        }
-        Self {
-            region_id: meta.region_id,
-            field_ranges,
-        }
-    }
-}
 
 /// StorageBackend trait — 统一存储后端接口
 ///

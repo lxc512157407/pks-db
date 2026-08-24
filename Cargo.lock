@@ -4764,6 +4764,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "pks-bitcask"
+version = "0.9.2"
+dependencies = [
+ "arc-swap",
+ "bytes",
+ "chrono",
+ "crc32fast",
+ "crossbeam-channel",
+ "dashmap 7.0.0-rc2",
+ "hex",
+ "lz4_flex 0.11.6",
+ "memmap2",
+ "moka",
+ "once_cell",
+ "parking_lot",
+ "pks-common",
+ "pks-crypto",
+ "pks-gpu",
+ "pks-learned-index",
+ "pretty_assertions",
+ "proptest",
+ "raw-cpuid",
+ "regex",
+ "rstest",
+ "serde",
+ "serde_json",
+ "serial_test",
+ "smallvec",
+ "tempfile",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
 name = "pks-common"
 version = "0.9.2"
 dependencies = [
@@ -4854,6 +4888,7 @@ dependencies = [
  "pgwire",
  "pks-approx",
  "pks-auth",
+ "pks-bitcask",
  "pks-common",
  "pks-crypto",
  "pks-fulltext",

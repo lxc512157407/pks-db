@@ -66,25 +66,27 @@ mod approx_notifier_impl {
     }
 }
 pub mod binary_codec;
-pub mod bitcask;
-pub mod bitcask_backend;
-pub mod bloom;
+/// Plan34 S3-c 批2B：bitcask 家族+随行件已迁 crates/pks-bitcask，原位转发。
+pub use pks_bitcask::bitcask;
+pub use pks_bitcask::bitcask_backend;
+pub use pks_bitcask::bloom;
 #[cfg(feature = "fulltext")]
 pub mod bm25;
-pub mod camal_tuner;
+pub use pks_bitcask::camal_tuner;
 pub mod column_chunk_secure;
 pub mod columnar_store;
 /// 存储后端
-pub mod core;
-pub mod crdt;
-pub mod crdt_merge;
+pub use pks_bitcask::core;
+pub use pks_bitcask::crdt;
+pub use pks_bitcask::crdt_merge;
 #[cfg(feature = "crypto-gm")]
-pub mod crypto_guard;
+#[cfg(feature = "crypto-gm")]
+pub use pks_bitcask::crypto_guard;
 #[cfg(feature = "vector-search")]
 pub mod diskann;
 pub mod field_index;
 pub mod filter_optimizer;
-pub mod gc_worker;
+pub use pks_bitcask::gc_worker;
 pub mod gpu;
 #[cfg(feature = "graph")]
 pub mod graph_rag;
@@ -119,22 +121,22 @@ pub mod pks_backend;
 /// 挪移后 storage→cache 环随行消除；别名保持 `crate::storage::planner` 零改动）。
 pub use crate::executor::planner;
 pub mod quotient_filter;
-pub mod region;
+pub use pks_bitcask::region;
 #[cfg(feature = "spatial")]
 pub mod rtree;
 pub mod saga;
 pub mod sandbox;
 pub mod secondary_index;
-pub mod secure_record;
+pub use pks_bitcask::secure_record;
 pub mod snapshot;
-pub mod storage_strategy;
+pub use pks_bitcask::storage_strategy;
 pub mod table;
 pub mod text_dedup;
 pub mod tiered_store;
 #[cfg(feature = "fulltext")]
 pub mod tokenizer;
 pub mod ttl;
-pub mod value_compress;
+pub use pks_bitcask::value_compress;
 // vector 始终编译（distance 模块供 config DistanceMetric 使用），
 // 但内部重子模块在 vector/mod.rs 内按 vector-search feature 门控
 pub mod io_util;

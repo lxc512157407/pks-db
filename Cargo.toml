@@ -26,7 +26,7 @@ all-features = true
 # 四个独立子包暂 exclude——保持其独立构建/独立 lock 语义不变，
 # 待 pks-db 成员 crate 成型后再评估挂靠（挂靠会引入 feature 统一，需单独验证批）。
 [workspace]
-members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol"]
+members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask"]
 exclude = [
     "fuzz",
     "plugins/obs-prometheus",
@@ -130,7 +130,7 @@ test-vectors = ["pks-crypto/test-vectors"]
 # 国密算法层（SM2/SM3/SM4/SM9 + big_int/field/ec/kdf/safegcd 等基础设施）。
 # 关掉 = 纯明文存储 + API Key 认证（无国密），二进制更小。
 # rng（通用 CSPRNG）始终常驻，不随此 feature 关闭。
-crypto-gm = ["pks-crypto/crypto-gm", "pks-auth/crypto-gm"]
+crypto-gm = ["pks-crypto/crypto-gm", "pks-auth/crypto-gm", "pks-bitcask/crypto-gm"]
 # OPT-3: ARM NEON 向量距离加速（嵌入式 ARM 平台）
 neon = ["pks-vector/neon"]
 remote-embed = ["dep:reqwest", "pks-graph/remote-embed"]
@@ -200,7 +200,7 @@ graph = ["vector-search", "fulltext", "ai-native"]
 # AI 原生：自动向量化嵌入 + Agent 记忆（EmbedConfig/EmbedGlobalConfig 始终编译供 config 使用）
 ai-native = []
 # 学习索引：PLA/LIPP/WALDEN/HIRE + 备选索引（ART/GPL）（PLA 内部用 quake_adaptive 预测器）
-learned-index = ["vector-search", "dep:pks-learned-index"]
+learned-index = ["vector-search", "dep:pks-learned-index", "pks-bitcask/learned-index"]
 # 空间索引：R-Tree
 spatial = ["dep:pks-spatial"]
 # 近似查询：采样聚合 + 查询结果缓存（Plan34 S3-d 起经 pks-approx crate）
@@ -251,6 +251,9 @@ pks-matview = { path = "crates/pks-matview", optional = true }
 # Plan34 S3-b：DSQP 线协议运行件（validate/限流/幂等缓存/系统表保护）。
 # 非 optional——validate 被 engine/storage/mcp 跨域常编引用。
 pks-protocol = { path = "crates/pks-protocol" }
+# Plan34 S3-c 批2：L0 热区行缓冲引擎（bitcask 家族 + region/gc/secure/strategy
+# 随行件）。非 optional——pax_backend 与 StorageCore 消费链常编。
+pks-bitcask = { path = "crates/pks-bitcask" }
 # 日期时间处理（sql_compat CURRENT_DATE 等函数）
 chrono = "0.4"
 # SIMD 加速 JSON 解析（P2：替换 DSQP/MCP 热点解析入口）
