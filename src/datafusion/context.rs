@@ -141,15 +141,27 @@ impl PksSessionContext {
     /// 关闭该 feature 时 `register_external_db` 只记元数据、catalog 不注册（文件类
     /// CSV/Parquet/JSON 走 `register_external_file` 不受此限，可正常恢复）。
     pub async fn register_foreign_all(&self) {
-        for entry in self.foreign_tables.iter() {
-            let name = entry.key().clone();
-            let meta = match entry.value().read() {
-                Ok(m) => m.clone(),
-                Err(_) => {
-                    tracing::warn!(table = %name, "外部表 meta 锁中毒，跳过重注册");
-                    continue;
-                }
-            };
+        // 必须先快照再迭代：register_from_meta → register_external_file →
+        // wrap_foreign_provider 会对 foreign_tables 同 key insert（分片写锁），
+        // 而 iter() 在循环期间持有该分片读锁——同线程读写同分片互等 =
+        // 死锁（RwLock 不可重入）。任何"DashMap 持锁迭代中调用会写回同一
+        // map 的函数"都有此坑，先 collect 成 Vec 释放读锁再逐条注册。
+        let pending: Vec<(String, ForeignTableMeta)> = self
+            .foreign_tables
+            .iter()
+            .filter_map(|entry| {
+                let meta = match entry.value().read() {
+                    Ok(m) => m.clone(),
+                    Err(_) => {
+                        tracing::warn!(table = %entry.key(), "外部表 meta 锁中毒，跳过重注册");
+                        return None;
+                    }
+                };
+                Some((entry.key().clone(), meta))
+            })
+            .collect();
+
+        for (name, meta) in pending {
             // 已本地化：表已在 entity_graph，由 register_all 注册为 pks_table 名。
             // 此处若以 source_id 重复注册会与 pks_table 产生同名冲突或语义混淆，跳过。
             if meta.localized {
@@ -186,7 +198,8 @@ impl PksSessionContext {
         self.register_all()?;
         self.register_foreign_all().await;
         let df = self.ctx.sql(sql).await?;
-        df.collect().await
+        let out = df.collect().await;
+        out
     }
 
     /// 同 [`sql`]，但返回未执行的 `DataFrame`（供流式消费 `execute_stream`）。
@@ -700,13 +713,13 @@ impl PksSessionContext {
                         ExternalSourceKind::Json { .. } => "JSON",
                         _ => "Arrow",
                     };
-                    (true, format!("{} 文件存在（{} 字节）", type_name, size))
+                    (true, format!("{} file exists ({} bytes)", type_name, size))
                 }
-                Err(e) => (false, format!("文件不可达: {e}")),
+                Err(e) => (false, format!("file unreachable: {e}")),
             },
             ExternalSourceKind::Sqlite { path, .. } => match std::fs::metadata(path) {
-                Ok(_) => (true, "SQLite 文件存在".to_string()),
-                Err(e) => (false, format!("SQLite 文件不可达: {e}")),
+                Ok(_) => (true, "SQLite file exists".to_string()),
+                Err(e) => (false, format!("SQLite file unreachable: {e}")),
             },
             #[cfg(feature = "datafusion-integration")]
             ExternalSourceKind::Postgres {
@@ -720,14 +733,14 @@ impl PksSessionContext {
             ExternalSourceKind::Generic { conn_str, table } => (
                 false,
                 format!(
-                    "Generic 类型暂不支持连接测试，请改用 PostgreSQL/MySQL 协议（conn_str={}, table={}）",
+                    "Generic source type does not support connection testing yet; use PostgreSQL/MySQL protocol instead (conn_str={}, table={})",
                     conn_str, table
                 ),
             ),
             #[cfg(not(feature = "datafusion-integration"))]
             _ => (
                 false,
-                "DB 连接测试需要 datafusion-integration feature".to_string(),
+                "DB connection testing requires the datafusion-integration feature".to_string(),
             ),
         }
     }

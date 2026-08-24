@@ -199,3 +199,36 @@ W1 声明+索引化排序 1 天；W2 列级重排 recluster（含改键通道 + 
   （外层补 data_count、压缩体去 8B 头）。旧文件本就不可读，无兼容回归。
   往返门测试 `test_pax_flush_load_plain_roundtrip`（None + LZ4 双口径）
   已入 tests.rs 防复发。
+- **另修复 pre-existing：pks-common 漏声明 reqwest/calamine optional 依赖**
+  （同事 plan34 S1-3 提交 cf2a0178 的坑）：`PksError::Reqwest/Calamine`
+  变体挂 `datafusion-integration` feature 但 crate Cargo.toml 未声明这俩
+  依赖——default 面不触发（`cargo check --lib` 绿），任何开 df 集成的
+  构建（bench/tests）即 E0433。已补 optional 依赖并挂进 feature。
+- **W3 门进度**：check 两面绿（default 面）；pax_backend 模块 57/57；
+  事务门 plan32_txn_regression 4/4；旋转吞吐门实测 **+10.9% < 15%**
+  （10 万行 force 旋转，plain=51.7ms clustered=57.4ms；乱序写入经
+  bitcask→rotate 后块内 id 单调断言确认排序真实执行。注意：首批
+  ≥8192 行走 `bulk_insert_columnar` 直写列存绕过旋转，吞吐门用
+  8000/批 才真正测到排序路径）；TPCH_RECLUSTER=1 口径已加进
+  tpch_bench（load 后 lineitem 按 l_orderkey、orders 按 o_orderkey
+  重排再跑 22 查），SF=0.5 量化收益**待同事 plan34 crate 重构落地、
+  lib 稳定后补测**（重构期间 lib 流态，E0583 瞬时错误不可归因）。
+- **重构窗口内追加两笔（纯代码核验，2026-08-23 晚）**：
+  1. **tiered/aeris 重置 bug（自抓自查）**：`recluster_sorted` 原实现
+     只清 blocks/key_index/buffers，未重置 `tiered`/`aeris`——旧块的
+     warm/cold 副本按 block_idx 组织，重排后新块占用相同 idx，后续
+     淘汰回提（`promote_block`/`get_cold_handle`）会捞回重排前旧数据
+     （数据回退）。原注释"冷层数据由下次 save 重建"是注释撒谎。修复：
+     整替 `TieredStore::with_default()` + `AerisFilter::new()`（cold
+     持久化后端挂 PaxTable.persistence 不在 TieredStore 内，整替不断链）。
+     回归测试 `test_recluster_resets_tiered_state`（手动 demote 块 0 →
+     recluster → promote_block(0) 必须返回 None）。
+  2. **事务拒绝语义补齐（计划 §W2 承诺兑现）**：`recluster_table` 在
+     force 旋转后检查 `transactions.read().is_empty()`，任一活跃事务
+     即拒绝（`TransactionError`，409 语义）——重排清空重建
+     blocks/key_index 会让事务快照引用悬空。测试
+     `test_recluster_rejected_during_active_txn`（活跃时拒绝 →
+     rollback 后放行）。
+     注：两测试与修复的 check 验证被同事 plan34 S1 的 storage_trait
+     迁移中间态挡住（`pks-common` E0425 `Row` 未迁），**待重构落地后
+     跑 pax_backend 模块测试收口**。
