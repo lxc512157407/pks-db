@@ -433,12 +433,16 @@ impl DsqpExecutor {
         }
 
         // 危险操作检查
+        // VectorCompact/DedupVector 重写向量存储（is_write_op 同列），
+        // 与 Backup/Restore 同级破坏性，无 confirm 时拒绝执行。
         let is_dangerous = matches!(
             req.operation,
             DsqpOperation::Actuate
                 | DsqpOperation::Backup
                 | DsqpOperation::Restore
                 | DsqpOperation::DropView
+                | DsqpOperation::VectorCompact
+                | DsqpOperation::DedupVector
         );
         // A74: 检查 confirm 值是否为真正的确认（yes/true/confirm/1），而非仅检查存在性
         let confirmed = req

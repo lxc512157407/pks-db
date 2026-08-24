@@ -58,6 +58,10 @@ pub const SYSTEM_TABLES: &[&str] = &[
     "__foreign_tables",
     "__mapping_templates",
     "__pks_identity_links",
+    // datafusion 迁移域两系统表（migration_tasks.rs / migration_scheduler.rs
+    // 的内部 ensure 路径建表）：任务与调度元数据，B9 精确表名放行。
+    "__migration_tasks",
+    "__migration_schedules",
     // plan31 2.1：用户目录三系统表（src/auth/user_registry.rs）。进白名单 =
     // 双重效果：storage 层放行建表 + 协议层 validate 拒绝一切外部 DSQP 访问
     // （含 Select）——key_hash（SM3/argon2 PHC）结构性不可读，管理面走内部
