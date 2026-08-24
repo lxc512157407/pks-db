@@ -171,7 +171,7 @@ impl PksPgWireHandlers {
             ctx,
             api_key,
             max_rows,
-            server_version: format!("PKS-DB {} (pgwire v1)", crate::PKS_DB_VERSION),
+            server_version: format!("PKS-DB {} (pgwire v1)", pks_executor::PKS_DB_VERSION),
         }
     }
 }

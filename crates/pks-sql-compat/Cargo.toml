@@ -23,6 +23,6 @@ datafusion = { version = "54", optional = true }
 [features]
 default = []
 # 与根包 sql-compat feature 1:1
-sql-compat = ["dep:sqlparser"]
+sql-compat = ["dep:sqlparser", "datafusion-integration"]
 # 与根包 datafusion-integration feature 1:1（函数面 UDF 桥）
 datafusion-integration = ["dep:datafusion"]

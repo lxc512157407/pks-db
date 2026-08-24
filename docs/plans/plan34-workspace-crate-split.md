@@ -452,3 +452,22 @@ S4-1 pks-auth 画像（2026-08-24 晨，纯文件工作；热区状态：user_re
 **验证门**：pks-sql-compat default + 全 feature 双面绿；root --lib（含 sql-compat+datafusion-integration 档）/--lib --tests/--no-default-features + 单档抽查（sql-compat/datafusion-integration/pg-wire 熔断面）全绿；check-test-ratio.sh 过。
 
 **下一步 S5-批C**：pks-datafusion（13.6K/17 文件）——完成后回挂 .plan34-staging/pks-pgwire 为 workspace 成员（handlers 引 PksSessionContext）。
+
+## S5-批C 落账（2026-08-24）：pks-datafusion 立 crate + pks-pgwire 回挂（workspace 第 24/25 员）
+
+**迁移**：src/datafusion 17 文件（13.6K）→ crates/pks-datafusion（mod.rs→lib.rs）；root src/datafusion/mod.rs 薄转发层重建。**pgwire 回挂**：.plan34-staging/pks-pgwire → crates/pks-pgwire（git mv 双跳保 rename 记录），staging 目录清空；root lib.rs 熔断 compile_error! 改薄转发 mod。
+
+**别名区（datafusion）**：engine/sql_compat/protocol→crate re-export；auth→pks_auth；net_guard→pks_obs；error/entity→pks_common；storage 合成块（pks_backend→pks_common 门面 + columnar_store→pks_storage）；datafusion 自指块。**（pgwire）**：engine/auth/datafusion→crate re-export + pgwire 自指块；PKS_DB_VERSION 本地化改引 pks_executor。
+
+**依赖补齐（首检暴露 6 轮）**：datafusion-table-providers/reqwest/dashmap/once_cell/crc32fast/pks-auth；feature 转发 pks-common/datafusion-integration（PksError::DataFusion 变体门）+ pks-engine/datafusion-integration（sql_txn_registry_slot 门方法）。
+
+**feature 暗门显式化（3 处）**：
+1. **foreign_provider 的 router 暗依赖**：Debug impl 引 sql-compat 门后的 mask_conn_str，root 靠 dfi 档含 sql-compat 掩护——crate 化 default 面暴露。修正：双门降级（sql-compat 档用真身；无档用 scheme://***@host 遮蔽，保"不泄漏明文密码"不变量）；mask_conn_str pub(crate)→pub。
+2. **sql-compat 与 datafusion-integration 单开均断**：context.rs 消费 sql_compat::functions（双门模块）、域本体 87 处依赖 datafusion crate——两 crate 的 sql-compat 档均显式拉 datafusion-integration。
+3. **root dfi 档未拉 pks-datafusion/sql-compat**：mcp import.rs/sql_http_handler.rs 消费 PksSqlRouter（router 重导出在 sql-compat 门后）——root dfi 档补 pks-datafusion/sql-compat 转发。
+
+**pgwire 回挂修法**：datafusion-integration 档 = [dep:pks-datafusion, pks-datafusion/datafusion-integration, dep:datafusion, dep:async-trait, dep:futures]；pg-wire 档 = [dep:pgwire, dep:postgres-types, datafusion-integration, dep:sqlparser, pks-sql-compat/sql-compat]（handlers 引 parse_sql）。
+
+**验证门**：pks-datafusion default+全面绿；pks-pgwire pg-wire+dfi 档绿（default 空 lib `#![cfg]`）；root --lib（default/no-default/tests/pg-wire/dfi/sql-full 五档）全绿；check-test-ratio.sh 过。
+
+**下一步 S5-批D**：pks-mcp（26.5K/65 文件）——同事热区，动前协调窗口（git status 双查 + tasklist 查空两次）。

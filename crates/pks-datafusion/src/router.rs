@@ -86,7 +86,7 @@ pub struct PksSqlRouter {
 /// 输出格式：`postgres://user:***@host:port/db`
 ///
 /// 文件路径（无 `://`）原样返回。
-pub(crate) fn mask_conn_str(conn_str: &str) -> String {
+pub fn mask_conn_str(conn_str: &str) -> String {
     // 非 URL 格式（如 SQLite 路径）直接返回
     if !conn_str.contains("://") {
         return conn_str.to_string();

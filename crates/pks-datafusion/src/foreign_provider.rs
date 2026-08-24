@@ -65,7 +65,21 @@ impl std::fmt::Debug for ExternalSourceKind {
     /// 🟡-17c.4：手动实现 Debug，用 `mask_conn_str` 遮蔽 conn_str 中的密码，
     /// 避免 derive(Debug) 把明文连接串写入日志/panic 信息。
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Plan34 S5-批C：mask_conn_str 真身在 router（sql-compat 门后）——
+        // 无 sql-compat 档用降级遮蔽（保 "不泄漏明文密码" 不变量）。
+        #[cfg(feature = "sql-compat")]
         use super::router::mask_conn_str;
+        #[cfg(not(feature = "sql-compat"))]
+        fn mask_conn_str(conn_str: &str) -> String {
+            // 降级遮蔽：scheme://user:pass@... → scheme://***@...
+            match conn_str.split_once("://") {
+                Some((scheme, rest)) => match rest.split_once('@') {
+                    Some((_, host_part)) => format!("{scheme}://***@{host_part}"),
+                    None => format!("{scheme}://***"),
+                },
+                None => "***".to_string(),
+            }
+        }
         match self {
             Self::Csv { path } => f.debug_struct("Csv").field("path", path).finish(),
             Self::Parquet { path } => f.debug_struct("Parquet").field("path", path).finish(),

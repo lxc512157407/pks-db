@@ -26,7 +26,7 @@ all-features = true
 # 四个独立子包暂 exclude——保持其独立构建/独立 lock 语义不变，
 # 待 pks-db 成员 crate 成型后再评估挂靠（挂靠会引入 feature 统一，需单独验证批）。
 [workspace]
-members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask", "crates/pks-storage", "crates/pks-ai", "crates/pks-distributed", "crates/pks-executor", "crates/pks-config", "crates/pks-engine", "crates/pks-sql-compat"]
+members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask", "crates/pks-storage", "crates/pks-ai", "crates/pks-distributed", "crates/pks-executor", "crates/pks-config", "crates/pks-engine", "crates/pks-sql-compat", "crates/pks-datafusion", "crates/pks-pgwire"]
 exclude = [
     "fuzz",
     "plugins/obs-prometheus",
@@ -146,7 +146,7 @@ object-store = ["dep:object_store", "dep:bytes", "object_store/aws", "object_sto
 # DataFusion 集成插件（docs/plan-datafusion-integration.md）：
 # 作为与 sql_compat 平行的插件存在，**只读**复用 PksDb 现有公开访问器，不改底层存储/执行核心。
 # 复杂 SQL（JOIN/子查询/聚合，无法转译 DSQP）走 DataFusion，简单 CRUD 仍走 DSQP（双路由）。
-datafusion-integration = ["dep:datafusion", "dep:async-trait", "dep:parquet", "dep:reqwest", "dep:datafusion-table-providers", "dep:secrecy", "dep:futures", "dep:simdutf8", "sql-compat", "pks-common/datafusion-integration", "pks-sql-compat/datafusion-integration", "pks-engine/datafusion-integration"]
+datafusion-integration = ["dep:datafusion", "dep:async-trait", "dep:parquet", "dep:reqwest", "dep:datafusion-table-providers", "dep:secrecy", "dep:futures", "dep:simdutf8", "sql-compat", "pks-common/datafusion-integration", "pks-sql-compat/datafusion-integration", "pks-engine/datafusion-integration", "dep:pks-datafusion", "pks-datafusion/datafusion-integration", "pks-datafusion/sql-compat"]
 # SQL 全栈便捷开关：sql_compat 解析转译（简单→DSQP）+ datafusion 兜底（复杂→DataFusion）。
 sql-full = ["sql-compat", "datafusion-integration"]
 # Plan 14 §S14.7：信创合规增强门禁。插件 crate 独立构建，主 crate 提供 feature 门禁入口。
@@ -181,7 +181,7 @@ experimental-cxl = ["distributed"]
 # server-api-ring：纯 Rust TLS 栈（ring），不用默认的 aws-lc-rs（C 构建，信创红线）。
 # 依赖 datafusion-integration（PksSessionContext 执行 SQL + arrow 类型映射）。
 # 关掉 = 无 PG 兼容入口，零依赖净增（pgwire/postgres-types 均不编译）。
-pg-wire = ["dep:pgwire", "dep:postgres-types", "datafusion-integration"]
+pg-wire = ["dep:pgwire", "dep:postgres-types", "datafusion-integration", "dep:pks-pgwire", "pks-pgwire/pg-wire", "pks-pgwire/datafusion-integration"]
 # metrics feature 已移除（2026-06-26）：prometheus crate 为死依赖，metrics feature 启用即编译失败
 # （group_commit_batch.rs 调了不存在的 metrics::counter!）。obs-prometheus 插件零依赖手拼文本，不走此 crate。
 full = ["http-server", "remote-embed", "sec-xinchuang"]
@@ -260,6 +260,8 @@ pks-distributed = { path = "crates/pks-distributed", optional = true }
 pks-config = { path = "crates/pks-config" }
 pks-engine = { path = "crates/pks-engine" }
 pks-sql-compat = { path = "crates/pks-sql-compat", optional = true }
+pks-datafusion = { path = "crates/pks-datafusion", optional = true }
+pks-pgwire = { path = "crates/pks-pgwire", optional = true }
 # Plan34 S4-批C：执行器域（cache/audit/secondary_index 随行）。非 optional——
 # engine/cli/mcp 装配面常编消费。
 pks-executor = { path = "crates/pks-executor" }

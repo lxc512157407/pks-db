@@ -10,9 +10,15 @@ publish = false
 pks-engine = { path = "../pks-engine" }
 pks-sql-compat = { path = "../pks-sql-compat" }
 pks-auth = { path = "../pks-auth" }
+pks-datafusion = { path = "../pks-datafusion", optional = true }
+pks-executor = { path = "../pks-executor" }
+sqlparser = { version = "0.62", optional = true }
 
 pgwire = { version = "0.40", default-features = false, features = ["server-api-ring"], optional = true }
 postgres-types = { version = "0.2", optional = true }
+datafusion = { version = "54", optional = true }
+async-trait = { version = "0.1", optional = true }
+futures = { version = "0.3", optional = true }
 tokio = { version = "1", features = ["net", "io-util", "rt", "macros"] }
 tracing = "0.1"
 serde_json = "1"
@@ -20,7 +26,6 @@ serde_json = "1"
 [features]
 default = []
 # 与根包 pg-wire feature 1:1（lib.rs #![cfg(feature = "pg-wire")] 同构）
-pg-wire = ["dep:pgwire", "dep:postgres-types"]
-# datafusion 面（handlers 引 PksSessionContext——pks-datafusion 尚未立 crate，
-# 该类型经 datafusion 域 root shim 转发；暂以 root 依赖注入，S5-批C 后收编）
-datafusion-integration = []
+pg-wire = ["dep:pgwire", "dep:postgres-types", "datafusion-integration", "dep:sqlparser", "pks-sql-compat/sql-compat"]
+# datafusion 面（handlers 引 PksSessionContext）——批C 回挂后指向真 crate
+datafusion-integration = ["dep:pks-datafusion", "pks-datafusion/datafusion-integration", "dep:datafusion", "dep:async-trait", "dep:futures"]
