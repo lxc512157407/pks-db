@@ -1,8 +1,9 @@
-pub mod audit_log;
-/// DSQP protocol v0.5 -- Dynamic Static Query Protocol
-pub mod audit_log_helpers;
-/// 审计日志内置系统表定义（`__audit_log`）与惰性建表。
-pub mod audit_table;
+/// 审计日志域（Plan34 #12 破环批次B：已挪 src/executor/audit/——真身是
+/// 横切持久化服务而非线协议，protocol→storage 生产依赖全部来自该域）。
+/// 原位 re-export 保持全库 `crate::protocol::audit_log::X` 零改动。
+pub use crate::executor::audit::audit_log;
+pub use crate::executor::audit::audit_log_helpers;
+pub use crate::executor::audit::audit_table;
 pub mod event;
 pub mod filter;
 pub mod idempotency_cache;
@@ -52,10 +53,8 @@ mod round40_security_hunt_hardening_tests;
 mod round05_filter_injection_tests;
 
 #[cfg(test)]
-mod protocol_audit_log_helpers_tests;
 
 #[cfg(test)]
-mod protocol_audit_log_tests;
 
 #[cfg(test)]
 mod protocol_event_tests;

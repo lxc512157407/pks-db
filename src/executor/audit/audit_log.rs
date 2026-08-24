@@ -5,13 +5,13 @@
 //!
 //! # 实现：内置审计表 `__audit_log`（v2）
 //!
-//! 审计记录存于一张内置系统表 [`crate::protocol::audit_table::SYS_AUDIT_LOG`]，
+//! 审计记录存于一张内置系统表 [`crate::executor::audit::audit_table::SYS_AUDIT_LOG`]，
 //! 与普通用户表走完全一致的存储路径（Bitcask journal 内存 buffer + 阈值刷盘
 //! + 崩溃重放），从而：
 //! - 重启后审计记录持久留存
 //! - 可经 DSQP `SELECT` / MCP `pks://audit` / HTTP `GET /api/audit` 查询
 //! - 天然享有冷热区（内存热区 + 磁盘冷区），无需额外持久化代码
-//! - 通过 [`crate::protocol::system_tables`] 不可变表保护，只增不删不改
+//! - 通过 [`crate::protocol::system_tables`] 不可变表保护，只增不删不改（留在 protocol：纯常量清单）
 //!
 //! # 异步写入
 //!
@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::PksResult;
-use crate::protocol::audit_table::{self, SYS_AUDIT_LOG, fields};
+use crate::executor::audit::audit_table::{self, SYS_AUDIT_LOG, fields};
 use crate::storage::pks_backend::{CompactValue, Row, StorageBackend};
 
 /// 后台 writer 攒批阈值：达到此条数立即 flush（兼顾延迟与吞吐）。

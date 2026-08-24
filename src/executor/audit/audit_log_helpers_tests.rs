@@ -3,7 +3,7 @@
 //! 测试 unix_to_utc（Unix 时间戳→UTC 日历组件）和 is_leap_year（闰年判定）。
 //! 函数原为 pub(super)，按铁律 17 方案 2 用 #[doc(hidden)] pub 暴露以支持集成测试。
 
-use crate::protocol::audit_log_helpers::{is_leap_year, unix_to_utc};
+use crate::executor::audit::audit_log_helpers::{is_leap_year, unix_to_utc};
 
 // ========================================================================
 // is_leap_year 测试

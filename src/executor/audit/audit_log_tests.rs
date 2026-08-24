@@ -1,4 +1,4 @@
-//! protocol/audit_log.rs 覆盖率驱动测试（v2：基于内置审计表）
+//! executor/audit/audit_log.rs 覆盖率驱动测试（v2：基于内置审计表；Plan34 自 protocol 挪入）
 //!
 //! v2 变更：审计记录从内存环形 buffer 迁移到内置系统表 `__audit_log`。
 //! 原有的 buffer 环形覆盖测试已删除（buffer 不复存在）。本文件覆盖：
@@ -8,7 +8,7 @@
 //!
 //! 注：表写入/查询的端到端测试在 tests/ 集成测试中（需真实 PksDb + storage）。
 
-use crate::protocol::audit_log::{AuditEntry, AuditInput, audit, audit_log_count, query_audit_log};
+use crate::executor::audit::audit_log::{AuditEntry, AuditInput, audit, audit_log_count, query_audit_log};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 

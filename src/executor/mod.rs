@@ -11,6 +11,9 @@ use std::sync::atomic::Ordering;
 // 引入子模块（拆分的功能模块）
 // actuate: 模块已收紧为私有，仅导出 ActionType 供边界测试使用。
 mod actuate;
+
+/// 审计日志域（#12 破环自 protocol 挪入；见 audit/mod.rs 域注释）。
+pub mod audit;
 pub use actuate::ActionType;
 mod actuate_helpers;
 mod admin;
