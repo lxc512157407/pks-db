@@ -29,13 +29,13 @@ fn create_projection_view_then_query() {
             fields: vec!["id".into(), "name".into()],
         },
     };
-    let result = mgr.create_view(&observers, def);
+    let result = mgr.create_view(&*observers.as_ref(), def);
     assert!(result.is_ok(), "创建投影视图应成功");
 
     let query_result = mgr.query_view("test_proj_view");
     assert!(query_result.is_some(), "查询已创建的视图应返回 Some");
 
-    mgr.drop_view(&observers, "test_proj_view");
+    mgr.drop_view(&*observers.as_ref(), "test_proj_view");
 }
 
 /// 聚合视图创建后应返回初始零值
@@ -52,12 +52,12 @@ fn create_aggregate_view_returns_initial_zero() {
             function: AggFn::Count,
         },
     };
-    mgr.create_view(&observers, def).unwrap();
+    mgr.create_view(&*observers.as_ref(), def).unwrap();
 
     let result = mgr.query_view("test_agg_view");
     assert!(result.is_some());
 
-    mgr.drop_view(&observers, "test_agg_view");
+    mgr.drop_view(&*observers.as_ref(), "test_agg_view");
 }
 
 /// 删除已存在的视图应返回 true，删除不存在的视图应返回 false
@@ -73,14 +73,14 @@ fn drop_view_returns_true_for_existing_false_for_missing() {
             fields: vec!["id".into()],
         },
     };
-    mgr.create_view(&observers, def).unwrap();
+    mgr.create_view(&*observers.as_ref(), def).unwrap();
 
     assert!(
-        mgr.drop_view(&observers, "test_drop_view"),
+        mgr.drop_view(&*observers.as_ref(), "test_drop_view"),
         "删除存在的视图应返回 true"
     );
     assert!(
-        !mgr.drop_view(&observers, "test_drop_view"),
+        !mgr.drop_view(&*observers.as_ref(), "test_drop_view"),
         "再次删除应返回 false"
     );
 }
@@ -99,7 +99,7 @@ fn list_views_includes_created_view() {
             condition: HashMap::new(),
         },
     };
-    mgr.create_view(&observers, def).unwrap();
+    mgr.create_view(&*observers.as_ref(), def).unwrap();
 
     let views = mgr.list_views();
     assert!(
@@ -107,7 +107,7 @@ fn list_views_includes_created_view() {
         "list_views 应包含刚创建的视图"
     );
 
-    mgr.drop_view(&observers, view_name);
+    mgr.drop_view(&*observers.as_ref(), view_name);
 }
 
 /// 查询不存在的视图应返回 None
@@ -184,7 +184,7 @@ fn mv_create_projection_returns_ok_with_names() {
     let def = proj_def(&name, "users", &["id", "name"]);
 
     // Act
-    let result = create_view(&observers, def);
+    let result = create_view(&*observers.as_ref(), def);
 
     // Assert
     assert!(result.is_ok());
@@ -193,7 +193,7 @@ fn mv_create_projection_returns_ok_with_names() {
     assert!(msg.contains("users"), "消息应包含源表名");
 
     // Cleanup
-    let _ = drop_view(&observers, &name);
+    let _ = drop_view(&*observers.as_ref(), &name);
 }
 
 /// 创建过滤视图应返回 Ok
@@ -203,11 +203,11 @@ fn mv_create_filter_returns_ok() {
     let name = unique_name("filt");
     let def = filter_def(&name, "orders", vec![("status", json!("active"))]);
 
-    let result = create_view(&observers, def);
+    let result = create_view(&*observers.as_ref(), def);
 
     assert!(result.is_ok());
     assert!(result.unwrap().contains(&name));
-    let _ = drop_view(&observers, &name);
+    let _ = drop_view(&*observers.as_ref(), &name);
 }
 
 /// 创建聚合视图应返回 Ok
@@ -217,11 +217,11 @@ fn mv_create_aggregate_returns_ok() {
     let name = unique_name("agg");
     let def = agg_def(&name, "sales", "amount", AggFn::Sum);
 
-    let result = create_view(&observers, def);
+    let result = create_view(&*observers.as_ref(), def);
 
     assert!(result.is_ok());
     assert!(result.unwrap().contains(&name));
-    let _ = drop_view(&observers, &name);
+    let _ = drop_view(&*observers.as_ref(), &name);
 }
 
 /// 查询不存在的视图返回 None
@@ -236,7 +236,7 @@ fn mv_projection_insert_appends_projected_fields_only() {
     // Arrange
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("proj_ins");
-    create_view(&observers, proj_def(&name, "users", &["id", "name"])).unwrap();
+    create_view(&*observers.as_ref(), proj_def(&name, "users", &["id", "name"])).unwrap();
 
     // Act — data 含 extra 字段，投影只保留 id/name
     observers.dispatch_event(make_event(
@@ -266,7 +266,7 @@ fn mv_projection_insert_appends_projected_fields_only() {
 fn mv_projection_nonexistent_field_returns_empty_rows() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("proj_empty");
-    create_view(&observers, proj_def(&name, "users", &["nonexistent_field"])).unwrap();
+    create_view(&*observers.as_ref(), proj_def(&name, "users", &["nonexistent_field"])).unwrap();
 
     observers.dispatch_event(make_event(
         ChangeEventType::Insert,
@@ -287,7 +287,7 @@ fn mv_projection_nonexistent_field_returns_empty_rows() {
 fn mv_projection_delete_removes_matching_id() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("proj_del");
-    create_view(&observers, proj_def(&name, "users", &["id", "name"])).unwrap();
+    create_view(&*observers.as_ref(), proj_def(&name, "users", &["id", "name"])).unwrap();
 
     observers.dispatch_event(make_event(
         ChangeEventType::Insert,
@@ -319,7 +319,7 @@ fn mv_projection_delete_removes_matching_id() {
 fn mv_projection_delete_without_id_is_noop() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("proj_del_noid");
-    create_view(&observers, proj_def(&name, "users", &["id", "name"])).unwrap();
+    create_view(&*observers.as_ref(), proj_def(&name, "users", &["id", "name"])).unwrap();
 
     observers.dispatch_event(make_event(
         ChangeEventType::Insert,
@@ -346,7 +346,7 @@ fn mv_projection_delete_without_id_is_noop() {
 fn mv_projection_update_existing_row_modifies_fields() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("proj_upd");
-    create_view(&observers, proj_def(&name, "users", &["id", "name"])).unwrap();
+    create_view(&*observers.as_ref(), proj_def(&name, "users", &["id", "name"])).unwrap();
 
     observers.dispatch_event(make_event(
         ChangeEventType::Insert,
@@ -373,7 +373,7 @@ fn mv_projection_update_existing_row_modifies_fields() {
 fn mv_projection_update_absent_row_inserts() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("proj_upd_ins");
-    create_view(&observers, proj_def(&name, "users", &["id", "name"])).unwrap();
+    create_view(&*observers.as_ref(), proj_def(&name, "users", &["id", "name"])).unwrap();
 
     observers.dispatch_event(make_event(
         ChangeEventType::Update,
@@ -395,7 +395,7 @@ fn mv_projection_update_absent_row_inserts() {
 fn mv_projection_update_without_id_is_noop() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("proj_upd_noid");
-    create_view(&observers, proj_def(&name, "users", &["id", "name"])).unwrap();
+    create_view(&*observers.as_ref(), proj_def(&name, "users", &["id", "name"])).unwrap();
 
     observers.dispatch_event(make_event(
         ChangeEventType::Insert,
@@ -428,7 +428,7 @@ fn mv_filter_insert_matching_appends_full_row() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("filt_ins_match");
     create_view(
-        &observers,
+        observers.as_ref(),
         filter_def(&name, "orders", vec![("status", json!("active"))]),
     )
     .unwrap();
@@ -459,7 +459,7 @@ fn mv_filter_insert_non_matching_skips() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("filt_ins_nomatch");
     create_view(
-        &observers,
+        observers.as_ref(),
         filter_def(&name, "orders", vec![("status", json!("active"))]),
     )
     .unwrap();
@@ -484,7 +484,7 @@ fn mv_filter_update_still_matching_replaces_row() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("filt_upd_tt");
     create_view(
-        &observers,
+        observers.as_ref(),
         filter_def(&name, "orders", vec![("status", json!("active"))]),
     )
     .unwrap();
@@ -523,7 +523,7 @@ fn mv_filter_update_now_matching_inserts_row() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("filt_upd_tf");
     create_view(
-        &observers,
+        observers.as_ref(),
         filter_def(&name, "orders", vec![("status", json!("active"))]),
     )
     .unwrap();
@@ -554,7 +554,7 @@ fn mv_filter_update_no_longer_matching_removes_row() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("filt_upd_ft");
     create_view(
-        &observers,
+        observers.as_ref(),
         filter_def(&name, "orders", vec![("status", json!("active"))]),
     )
     .unwrap();
@@ -584,7 +584,7 @@ fn mv_filter_update_neither_matched_is_noop() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("filt_upd_ff");
     create_view(
-        &observers,
+        observers.as_ref(),
         filter_def(&name, "orders", vec![("status", json!("active"))]),
     )
     .unwrap();
@@ -616,7 +616,7 @@ fn mv_filter_update_without_id_is_noop() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("filt_upd_noid");
     create_view(
-        &observers,
+        observers.as_ref(),
         filter_def(&name, "orders", vec![("status", json!("active"))]),
     )
     .unwrap();
@@ -647,7 +647,7 @@ fn mv_filter_delete_removes_matching_id() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("filt_del");
     create_view(
-        &observers,
+        observers.as_ref(),
         filter_def(&name, "orders", vec![("status", json!("active"))]),
     )
     .unwrap();
@@ -676,7 +676,7 @@ fn mv_filter_delete_removes_matching_id() {
 fn mv_aggregate_insert_increments_count_and_sum() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("agg_ins");
-    create_view(&observers, agg_def(&name, "sales", "amount", AggFn::Sum)).unwrap();
+    create_view(&*observers.as_ref(), agg_def(&name, "sales", "amount", AggFn::Sum)).unwrap();
 
     observers.dispatch_event(make_event(
         ChangeEventType::Insert,
@@ -704,7 +704,7 @@ fn mv_aggregate_insert_increments_count_and_sum() {
 fn mv_aggregate_insert_without_field_only_increments_count() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("agg_ins_nofield");
-    create_view(&observers, agg_def(&name, "sales", "amount", AggFn::Sum)).unwrap();
+    create_view(&*observers.as_ref(), agg_def(&name, "sales", "amount", AggFn::Sum)).unwrap();
 
     observers.dispatch_event(make_event(
         ChangeEventType::Insert,
@@ -734,7 +734,7 @@ fn mv_aggregate_insert_without_field_only_increments_count() {
 fn mv_aggregate_delete_decrements_using_record_values() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("agg_del");
-    create_view(&observers, agg_def(&name, "sales", "amount", AggFn::Sum)).unwrap();
+    create_view(&*observers.as_ref(), agg_def(&name, "sales", "amount", AggFn::Sum)).unwrap();
 
     observers.dispatch_event(make_event(
         ChangeEventType::Insert,
@@ -766,7 +766,7 @@ fn mv_aggregate_delete_decrements_using_record_values() {
 fn mv_aggregate_delete_unknown_id_is_noop() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("agg_del_unknown");
-    create_view(&observers, agg_def(&name, "sales", "amount", AggFn::Sum)).unwrap();
+    create_view(&*observers.as_ref(), agg_def(&name, "sales", "amount", AggFn::Sum)).unwrap();
 
     observers.dispatch_event(make_event(
         ChangeEventType::Insert,
@@ -793,7 +793,7 @@ fn mv_aggregate_delete_unknown_id_is_noop() {
 fn mv_aggregate_update_existing_record_adjusts_sum() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("agg_upd_exist");
-    create_view(&observers, agg_def(&name, "sales", "amount", AggFn::Sum)).unwrap();
+    create_view(&*observers.as_ref(), agg_def(&name, "sales", "amount", AggFn::Sum)).unwrap();
 
     observers.dispatch_event(make_event(
         ChangeEventType::Insert,
@@ -828,7 +828,7 @@ fn mv_aggregate_update_existing_record_adjusts_sum() {
 fn mv_aggregate_update_new_record_increments_count() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("agg_upd_new");
-    create_view(&observers, agg_def(&name, "sales", "amount", AggFn::Sum)).unwrap();
+    create_view(&*observers.as_ref(), agg_def(&name, "sales", "amount", AggFn::Sum)).unwrap();
 
     observers.dispatch_event(make_event(
         ChangeEventType::Update,
@@ -854,7 +854,7 @@ fn mv_aggregate_update_new_record_increments_count() {
 fn mv_aggregate_zero_count_has_no_avg() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("agg_empty");
-    create_view(&observers, agg_def(&name, "sales", "amount", AggFn::Avg)).unwrap();
+    create_view(&*observers.as_ref(), agg_def(&name, "sales", "amount", AggFn::Avg)).unwrap();
 
     match query_view(&name) {
         Some(ViewQueryResult::Aggregate(map)) => {
@@ -873,9 +873,9 @@ fn mv_aggregate_zero_count_has_no_avg() {
 fn mv_drop_existing_view_returns_true_and_removes() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("drop_ok");
-    create_view(&observers, proj_def(&name, "users", &["id"])).unwrap();
+    create_view(&*observers.as_ref(), proj_def(&name, "users", &["id"])).unwrap();
 
-    let removed = drop_view(&observers, &name);
+    let removed = drop_view(&*observers.as_ref(), &name);
 
     assert!(removed, "删除存在的视图应返回 true");
     assert!(query_view(&name).is_none(), "删除后查询应为 None");
@@ -885,7 +885,7 @@ fn mv_drop_existing_view_returns_true_and_removes() {
 #[test]
 fn mv_drop_nonexistent_returns_false() {
     let observers = Arc::new(ObserverSystem::new());
-    let removed = drop_view(&observers, "never_created_view_999");
+    let removed = drop_view(&*observers.as_ref(), "never_created_view_999");
     assert!(!removed);
 }
 
@@ -894,13 +894,13 @@ fn mv_drop_nonexistent_returns_false() {
 fn mv_list_views_includes_created_view() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("list");
-    create_view(&observers, proj_def(&name, "users", &["id"])).unwrap();
+    create_view(&*observers.as_ref(), proj_def(&name, "users", &["id"])).unwrap();
 
     let views = list_views();
     let found = views.iter().any(|v| v.name == name);
     assert!(found, "list_views 应包含刚创建的视图");
 
-    let _ = drop_view(&observers, &name);
+    let _ = drop_view(&*observers.as_ref(), &name);
 }
 
 /// list_views 不应包含已 drop 的视图
@@ -908,8 +908,8 @@ fn mv_list_views_includes_created_view() {
 fn mv_list_views_excludes_dropped_view() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("list_drop");
-    create_view(&observers, proj_def(&name, "users", &["id"])).unwrap();
-    drop_view(&observers, &name);
+    create_view(&*observers.as_ref(), proj_def(&name, "users", &["id"])).unwrap();
+    drop_view(&*observers.as_ref(), &name);
 
     let views = list_views();
     let found = views.iter().any(|v| v.name == name);
@@ -921,7 +921,7 @@ fn mv_list_views_excludes_dropped_view() {
 fn mv_dispatch_to_wrong_table_does_not_update_view() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("isolate");
-    create_view(&observers, proj_def(&name, "users", &["id"])).unwrap();
+    create_view(&*observers.as_ref(), proj_def(&name, "users", &["id"])).unwrap();
 
     // dispatch 到 orders 表（视图监听 users）
     observers.dispatch_event(make_event(
@@ -943,7 +943,7 @@ fn mv_dispatch_to_wrong_table_does_not_update_view() {
 fn mv_projection_multiple_inserts_same_id_appends_multiple_rows() {
     let observers = Arc::new(ObserverSystem::new());
     let name = unique_name("proj_multi");
-    create_view(&observers, proj_def(&name, "users", &["id", "name"])).unwrap();
+    create_view(&*observers.as_ref(), proj_def(&name, "users", &["id", "name"])).unwrap();
 
     observers.dispatch_event(make_event(
         ChangeEventType::Insert,

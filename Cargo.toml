@@ -26,7 +26,7 @@ all-features = true
 # 四个独立子包暂 exclude——保持其独立构建/独立 lock 语义不变，
 # 待 pks-db 成员 crate 成型后再评估挂靠（挂靠会引入 feature 统一，需单独验证批）。
 [workspace]
-members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx"]
+members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview"]
 exclude = [
     "fuzz",
     "plugins/obs-prometheus",
@@ -205,8 +205,8 @@ learned-index = ["vector-search", "dep:pks-learned-index"]
 spatial = ["dep:pks-spatial"]
 # 近似查询：采样聚合 + 查询结果缓存（Plan34 S3-d 起经 pks-approx crate）
 approx-query = ["dep:pks-approx"]
-# 物化视图：增量维护视图 + 物化视图管理器
-mat-view = []
+# 物化视图：增量维护视图 + 物化视图管理器（Plan34 S3-e 起经 pks-matview crate）
+mat-view = ["dep:pks-matview"]
 # 故障注入点（crash 注入测试用）。启用后生产代码中的 fail::fail_point! 宏生效。
 # 关闭时（默认）宏展开为空操作，零开销、零代码体积影响。
 # 用法：cargo test --features failpoints -- storage::crash_injection_tests
@@ -246,6 +246,8 @@ pks-spatial = { path = "crates/pks-spatial", optional = true }
 pks-learned-index = { path = "crates/pks-learned-index", optional = true }
 # Plan34 S3-d：近似查询域（optional，随 approx-query feature）
 pks-approx = { path = "crates/pks-approx", optional = true }
+# Plan34 S3-e：物化视图域（optional，随 mat-view feature）
+pks-matview = { path = "crates/pks-matview", optional = true }
 # 日期时间处理（sql_compat CURRENT_DATE 等函数）
 chrono = "0.4"
 # SIMD 加速 JSON 解析（P2：替换 DSQP/MCP 热点解析入口）

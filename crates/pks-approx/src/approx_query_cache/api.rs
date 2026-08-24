@@ -15,13 +15,21 @@ use std::sync::{Arc, Mutex, RwLock};
 /// 根包 `ObserverSystem` 的 impl 在根包 `src/storage/mod.rs`（孤儿规则：
 /// trait 在本 crate、ObserverSystem 在根包，同根包 impl 合法）。语义与
 /// `ObserverSystem::register_observer` 一致：注册按表回调，返回观测者 id。
-/// `&Arc<ObserverSystem>` 直传的 blanket impl 同样在根包。
+///
+/// plan34 S3-e：pks-matview 复用本 trait（物化视图增量维护同源通知面），
+/// 补 `unregister_change_observer`（注销——drop_view 时移除观测者）。
 pub trait TableChangeNotifier {
     fn register_change_observer(
         &self,
         table: &str,
         callback: Box<dyn Fn(&ChangeEvent) + Send + Sync>,
     ) -> u64;
+
+    /// 注销观测者（返回是否成功移除）。默认 no-op（仅注册消费方可不实现）。
+    fn unregister_change_observer(&self, observer_id: u64) -> bool {
+        let _ = observer_id;
+        false
+    }
 }
 
 /// 实例级近似查询缓存。

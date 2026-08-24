@@ -4859,6 +4859,7 @@ dependencies = [
  "pks-graph",
  "pks-hooks",
  "pks-learned-index",
+ "pks-matview",
  "pks-obs",
  "pks-plugin-core",
  "pks-spatial",
@@ -4960,6 +4961,18 @@ version = "0.9.2"
 dependencies = [
  "pks-vector",
  "proptest",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "pks-matview"
+version = "0.9.2"
+dependencies = [
+ "once_cell",
+ "pks-approx",
+ "pks-common",
  "serde",
  "serde_json",
  "tracing",

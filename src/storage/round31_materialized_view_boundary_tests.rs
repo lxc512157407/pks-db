@@ -37,7 +37,7 @@ fn bug_31_001_empty_view_name() {
         },
     };
 
-    let result = create_view(&observers, definition);
+    let result = create_view(&*observers.as_ref(), definition);
 
     // 空视图名称应该被允许（可能有特殊用途）
     // 或者可能返回错误，取决于实现
@@ -66,7 +66,7 @@ fn bug_31_002_empty_source_table() {
         },
     };
 
-    let result = create_view(&observers, definition);
+    let result = create_view(&*observers.as_ref(), definition);
 
     // 空源表名称可能被允许，或者返回错误
     match result {
@@ -95,7 +95,7 @@ fn bug_31_003_oversized_view_name() {
         },
     };
 
-    let result = create_view(&observers, definition);
+    let result = create_view(&*observers.as_ref(), definition);
 
     // 超长名称应该优雅处理，不应该 panic
     match result {
@@ -135,7 +135,7 @@ fn bug_31_004_special_char_view_names() {
             },
         };
 
-        let result = create_view(&observers, definition.clone());
+        let result = create_view(&*observers.as_ref(), definition.clone());
 
         // 特殊字符名称应该优雅处理，不应该 panic
         match result {
@@ -166,7 +166,7 @@ fn bug_31_005_projection_empty_fields() {
         view_type: ViewType::Projection { fields: vec![] },
     };
 
-    let result = create_view(&observers, definition);
+    let result = create_view(&*observers.as_ref(), definition);
 
     match result {
         Ok(msg) => {
@@ -196,7 +196,7 @@ fn bug_31_006_projection_single_field() {
         },
     };
 
-    let result = create_view(&observers, definition);
+    let result = create_view(&*observers.as_ref(), definition);
 
     assert!(result.is_ok(), "单字段投影视图应该创建成功");
 }
@@ -216,7 +216,7 @@ fn bug_31_007_projection_duplicate_fields() {
         },
     };
 
-    let result = create_view(&observers, definition);
+    let result = create_view(&*observers.as_ref(), definition);
 
     // 重复字段可能被允许（取决于实现）
     match result {
@@ -243,7 +243,7 @@ fn bug_31_008_projection_oversized_fields() {
         view_type: ViewType::Projection { fields },
     };
 
-    let result = create_view(&observers, definition);
+    let result = create_view(&*observers.as_ref(), definition);
 
     // 超多字段应该优雅处理，不应该 panic
     match result {
@@ -276,7 +276,7 @@ fn bug_31_009_filter_empty_condition() {
         },
     };
 
-    let result = create_view(&observers, definition);
+    let result = create_view(&*observers.as_ref(), definition);
 
     match result {
         Ok(msg) => {
@@ -304,7 +304,7 @@ fn bug_31_010_filter_single_condition() {
         view_type: ViewType::Filter { condition },
     };
 
-    let result = create_view(&observers, definition);
+    let result = create_view(&*observers.as_ref(), definition);
 
     assert!(result.is_ok(), "单条件过滤视图应该创建成功");
 }
@@ -342,7 +342,7 @@ fn bug_31_011_filter_special_value_conditions() {
             },
         };
 
-        let result = create_view(&observers, definition);
+        let result = create_view(&*observers.as_ref(), definition);
 
         // 特殊值条件应该优雅处理
         match result {
@@ -376,7 +376,7 @@ fn bug_31_012_aggregate_empty_field() {
         },
     };
 
-    let result = create_view(&observers, definition);
+    let result = create_view(&*observers.as_ref(), definition);
 
     // 空字段名可能被允许，或者返回错误
     match result {
@@ -405,7 +405,7 @@ fn bug_31_013_count_aggregation_function() {
         },
     };
 
-    let result = create_view(&observers, definition);
+    let result = create_view(&*observers.as_ref(), definition);
 
     assert!(result.is_ok(), "Count 聚合视图应该创建成功");
 
@@ -438,7 +438,7 @@ fn bug_31_014_sum_aggregation_function() {
         },
     };
 
-    let result = create_view(&observers, definition);
+    let result = create_view(&*observers.as_ref(), definition);
 
     assert!(result.is_ok(), "Sum 聚合视图应该创建成功");
 
@@ -474,7 +474,7 @@ fn bug_31_015_avg_aggregation_function() {
         },
     };
 
-    let result = create_view(&observers, definition);
+    let result = create_view(&*observers.as_ref(), definition);
 
     assert!(result.is_ok(), "Avg 聚合视图应该创建成功");
 
@@ -553,7 +553,7 @@ fn bug_31_018_query_special_char_view_names() {
 #[test]
 fn bug_31_019_drop_nonexistent_view() {
     let observers = Arc::new(ObserverSystem::new());
-    let result = drop_view(&observers, "nonexistent_view");
+    let result = drop_view(&*observers.as_ref(), "nonexistent_view");
 
     assert!(!result, "删除不存在的视图应该返回 false");
 }
@@ -564,7 +564,7 @@ fn bug_31_019_drop_nonexistent_view() {
 #[test]
 fn bug_31_020_drop_empty_view_name() {
     let observers = Arc::new(ObserverSystem::new());
-    let result = drop_view(&observers, "");
+    let result = drop_view(&*observers.as_ref(), "");
 
     // 空名称视图删除可能成功（如果存在）或失败（如果不存在）
     // 两种情况都是合理的
@@ -594,13 +594,13 @@ fn bug_31_021_drop_view_idempotency() {
     };
 
     // 创建视图
-    if create_view(&observers, definition.clone()).is_ok() {
+    if create_view(&*observers.as_ref(), definition.clone()).is_ok() {
         // 第一次删除应该成功
-        let result1 = drop_view(&observers, "test_view");
+        let result1 = drop_view(&*observers.as_ref(), "test_view");
         assert!(result1, "第一次删除应该成功");
 
         // 第二次删除应该失败（幂等性）
-        let result2 = drop_view(&observers, "test_view");
+        let result2 = drop_view(&*observers.as_ref(), "test_view");
         assert!(!result2, "第二次删除应该返回 false");
     }
 }
@@ -638,7 +638,7 @@ fn bug_31_023_large_views_list() {
                 fields: vec!["id".to_string()],
             },
         };
-        let _ = create_view(&observers, definition);
+        let _ = create_view(&*observers.as_ref(), definition);
     }
 
     let views = list_views();
@@ -688,7 +688,7 @@ fn bug_31_024_mixed_type_views_list() {
     ];
 
     for definition in views_to_create {
-        let _ = create_view(&observers, definition);
+        let _ = create_view(&*observers.as_ref(), definition);
     }
 
     let views = list_views();
@@ -717,9 +717,9 @@ fn bug_31_025_concurrent_create_same_view() {
     };
 
     // 尝试多次创建同名视图
-    let result1 = create_view(&observers, definition.clone());
-    let result2 = create_view(&observers, definition.clone());
-    let result3 = create_view(&observers, definition);
+    let result1 = create_view(&*observers.as_ref(), definition.clone());
+    let result2 = create_view(&*observers.as_ref(), definition.clone());
+    let result3 = create_view(&*observers.as_ref(), definition);
 
     // 至少应该有一次成功
     let success_count = [result1, result2, result3]
@@ -729,7 +729,7 @@ fn bug_31_025_concurrent_create_same_view() {
     assert!(success_count >= 1, "至少应该有一次创建成功");
 
     // 清理
-    let _ = drop_view(&observers, "test_view");
+    let _ = drop_view(&*observers.as_ref(), "test_view");
 }
 
 /// BUG-31-026: 并发删除和查询
@@ -748,9 +748,9 @@ fn bug_31_026_concurrent_drop_and_query() {
     };
 
     // 创建视图
-    if create_view(&observers, definition).is_ok() {
+    if create_view(&*observers.as_ref(), definition).is_ok() {
         // 并发删除和查询
-        let _ = drop_view(&observers, "test_view");
+        let _ = drop_view(&*observers.as_ref(), "test_view");
         let _query_result = query_view("test_view");
 
         // 查询可能返回 None（如果删除先完成）或 Some（如果查询先完成）
@@ -775,7 +775,7 @@ fn bug_31_027_concurrent_list_and_create() {
                 fields: vec!["id".to_string()],
             },
         };
-        let _ = create_view(&observers, definition);
+        let _ = create_view(&*observers.as_ref(), definition);
     }
 
     // 并发列表和创建新视图
@@ -788,7 +788,7 @@ fn bug_31_027_concurrent_list_and_create() {
             fields: vec!["id".to_string()],
         },
     };
-    let create_result = create_view(&observers, definition);
+    let create_result = create_view(&*observers.as_ref(), definition);
 
     // 列表应该成功，创建也应该成功
     assert!(list_result.len() >= 5, "列表应该返回至少 5 个视图");
@@ -796,7 +796,7 @@ fn bug_31_027_concurrent_list_and_create() {
 
     // 清理
     for i in 0..5 {
-        let _ = drop_view(&observers, &format!("test_view_{}", i));
+        let _ = drop_view(&*observers.as_ref(), &format!("test_view_{}", i));
     }
-    let _ = drop_view(&observers, "new_view");
+    let _ = drop_view(&*observers.as_ref(), "new_view");
 }

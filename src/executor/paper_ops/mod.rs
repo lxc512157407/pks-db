@@ -232,7 +232,7 @@ impl DsqpExecutor {
             // BATCH4-🔴-10：默认 "id" 主键；未来从 schema 读取真实主键名
             primary_key: "id".to_string(),
         };
-        match self.view_manager.create_view(&self.observers, def) {
+        match self.view_manager.create_view(self.observers.as_ref(), def) {
             Ok(_) => Ok(build_view_created_response(
                 &view_name,
                 &view_type_str,
@@ -259,7 +259,7 @@ impl DsqpExecutor {
                 ..Default::default()
             });
         }
-        let dropped = self.view_manager.drop_view(&self.observers, view_name);
+        let dropped = self.view_manager.drop_view(self.observers.as_ref(), view_name);
         let mut result = HashMap::new();
         result.insert("view_name".into(), json!(view_name));
         result.insert("dropped".into(), json!(dropped));

@@ -59,6 +59,10 @@ mod approx_notifier_impl {
         ) -> u64 {
             self.register_observer(table, move |event| callback(event))
         }
+
+        fn unregister_change_observer(&self, observer_id: u64) -> bool {
+            self.unregister_observer(observer_id)
+        }
     }
 }
 pub mod binary_codec;

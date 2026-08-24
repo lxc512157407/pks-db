@@ -156,7 +156,7 @@ fn test_materialized_view_manager_create_projection_view() {
         },
     };
 
-    let result = manager.create_view(&observers, definition);
+    let result = manager.create_view(&*observers.as_ref(), definition);
 
     assert!(result.is_ok());
     assert!(result.unwrap().contains("created successfully"));
@@ -181,7 +181,7 @@ fn test_materialized_view_manager_create_filter_view() {
         view_type: ViewType::Filter { condition },
     };
 
-    let result = manager.create_view(&observers, definition);
+    let result = manager.create_view(&*observers.as_ref(), definition);
 
     assert!(result.is_ok());
 
@@ -205,7 +205,7 @@ fn test_materialized_view_manager_create_aggregate_view() {
         },
     };
 
-    let result = manager.create_view(&observers, definition);
+    let result = manager.create_view(&*observers.as_ref(), definition);
 
     assert!(result.is_ok());
 
@@ -237,7 +237,7 @@ fn test_materialized_view_manager_query_aggregate_view_empty() {
         },
     };
 
-    manager.create_view(&observers, definition).unwrap();
+    manager.create_view(&*observers.as_ref(), definition).unwrap();
 
     let result = manager.query_view("empty_aggregate");
 
@@ -266,7 +266,7 @@ fn test_materialized_view_manager_query_projection_view_empty() {
         },
     };
 
-    manager.create_view(&observers, definition).unwrap();
+    manager.create_view(&*observers.as_ref(), definition).unwrap();
 
     let result = manager.query_view("empty_projection");
 
@@ -294,10 +294,10 @@ fn test_materialized_view_manager_drop_existing_view() {
         },
     };
 
-    manager.create_view(&observers, definition).unwrap();
+    manager.create_view(&*observers.as_ref(), definition).unwrap();
     assert_eq!(manager.list_views().len(), 1);
 
-    let dropped = manager.drop_view(&observers, "to_drop");
+    let dropped = manager.drop_view(&*observers.as_ref(), "to_drop");
 
     assert!(dropped);
     assert_eq!(manager.list_views().len(), 0);
@@ -308,7 +308,7 @@ fn test_materialized_view_manager_drop_nonexistent_view() {
     let manager = MaterializedViewManager::new();
     let observers = Arc::new(ObserverSystem::new());
 
-    let dropped = manager.drop_view(&observers, "nonexistent");
+    let dropped = manager.drop_view(&*observers.as_ref(), "nonexistent");
 
     assert!(!dropped);
 }
@@ -328,7 +328,7 @@ fn test_materialized_view_manager_list_multiple_views() {
             },
         };
 
-        manager.create_view(&observers, definition).unwrap();
+        manager.create_view(&*observers.as_ref(), definition).unwrap();
     }
 
     let views = manager.list_views();
@@ -472,12 +472,12 @@ fn test_materialized_view_manager_multiple_operations() {
     ];
 
     for definition in views {
-        manager.create_view(&observers, definition).unwrap();
+        manager.create_view(&*observers.as_ref(), definition).unwrap();
     }
 
     assert_eq!(manager.list_views().len(), 2);
 
     // 删除一个视图
-    manager.drop_view(&observers, "view1");
+    manager.drop_view(&*observers.as_ref(), "view1");
     assert_eq!(manager.list_views().len(), 1);
 }
