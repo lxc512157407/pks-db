@@ -62,13 +62,14 @@ pub struct PksDb {
     pub(crate) cache_manager: Arc<CacheManager>,
     /// S-3 修复：实例级TTL管理器（替代全局静态TTL）
     ttl_manager: Arc<TtlManager>,
-    /// SQL 跨请求事务的 SessionContext 注册表（实例级，跨 HTTP 请求共享）。
+    /// SQL 跨请求事务注册表槽（实例级，跨 HTTP 请求共享）。
     ///
-    /// 让 `BEGIN/COMMIT/ROLLBACK` 能跨请求工作：BEGIN 时分配 txn_id 并存专属 context，
-    /// 后续请求带 txn_id 取出复用，COMMIT/ROLLBACK 注销。详见 `txn_session_registry` 模块。
+    /// 让 `BEGIN/COMMIT/ROLLBACK` 能跨请求工作（见 datafusion 域 txn_session_registry 模块）。
+    /// Plan34 #5 破环：槽位类型擦除（Any）——engine 不 import datafusion 域具体
+    /// 类型（L4 ↛ L5），具体 TxnSessionRegistry 由 datafusion 域 registry_for
+    /// 惰性构建（get_or_init）并 downcast 取回。
     #[cfg(feature = "datafusion-integration")]
-    pub(crate) txn_session_registry:
-        Arc<crate::datafusion::txn_session_registry::TxnSessionRegistry>,
+    pub sql_txn_registry_slot: std::sync::OnceLock<Arc<dyn std::any::Any + Send + Sync>>,
     /// 分布式运行时（启用 distributed feature 时可用）
     #[cfg(feature = "distributed")]
     pub(crate) distributed: Option<Arc<crate::distributed::runtime::DistributedRuntime>>,
@@ -216,9 +217,7 @@ impl PksDb {
             cache_manager,
             ttl_manager,
             #[cfg(feature = "datafusion-integration")]
-            txn_session_registry: Arc::new(
-                crate::datafusion::txn_session_registry::TxnSessionRegistry::new(),
-            ),
+            sql_txn_registry_slot: std::sync::OnceLock::new(),
             #[cfg(feature = "distributed")]
             distributed: None,
             #[cfg(feature = "distributed")]
@@ -242,12 +241,12 @@ impl PksDb {
         PksDbBuilder::memory().build()
     }
 
-    /// SQL 跨请求事务的 SessionContext 注册表（供 `/api/sql` handler BEGIN/COMMIT/ROLLBACK）。
+    /// SQL 事务注册表槽访问器（datafusion 域 registry_for 惰性填充 + downcast）。
     #[cfg(feature = "datafusion-integration")]
-    pub fn txn_session_registry(
+    pub fn sql_txn_registry_slot(
         &self,
-    ) -> &Arc<crate::datafusion::txn_session_registry::TxnSessionRegistry> {
-        &self.txn_session_registry
+    ) -> &std::sync::OnceLock<Arc<dyn std::any::Any + Send + Sync>> {
+        &self.sql_txn_registry_slot
     }
 
     /// 获取分布式运行时（仅启用 distributed feature 且通过 with_cluster_config 构建时可用）

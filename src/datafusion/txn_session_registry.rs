@@ -55,6 +55,21 @@ impl Default for TxnSessionRegistry {
     }
 }
 
+/// 从 `PksDb` 取本实例的注册表（Plan34 #5 破环配套）。
+///
+/// PksDb 上只挂类型擦除槽（engine 不 import 本域类型，L4 ↛ L5）；本函数
+/// get_or_init 惰性构建具体 `TxnSessionRegistry` 填槽并 downcast 取回。
+/// 首次访问前（无事务开启）等价于空注册表，与旧版构建期即时创建行为一致。
+pub fn registry_for(db: &crate::engine::PksDb) -> &TxnSessionRegistry {
+    let slot = db.sql_txn_registry_slot();
+    slot.get_or_init(|| {
+        let reg: Arc<TxnSessionRegistry> = Arc::new(TxnSessionRegistry::new());
+        reg as Arc<dyn std::any::Any + Send + Sync>
+    })
+    .downcast_ref::<TxnSessionRegistry>()
+    .expect("sql_txn_registry_slot only ever initialized by registry_for")
+}
+
 impl TxnSessionRegistry {
     pub fn new() -> Self {
         Self::default()

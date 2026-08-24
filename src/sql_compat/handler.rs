@@ -137,7 +137,7 @@ async fn handle_txn_control(
     db: &Arc<PksDb>,
     start: std::time::Instant,
 ) -> SqlResponse {
-    let registry = db.txn_session_registry();
+    let registry = crate::datafusion::txn_session_registry::registry_for(db);
     match kind {
         "begin" => {
             // BEGIN：若请求已带 transaction_id，视为续接已有事务（幂等返回原 id 对应的新 context）。
@@ -203,7 +203,7 @@ async fn execute_in_txn(
     db: &Arc<PksDb>,
     start: std::time::Instant,
 ) -> SqlResponse {
-    let registry = db.txn_session_registry();
+    let registry = crate::datafusion::txn_session_registry::registry_for(db);
     match registry.get(txn_id) {
         Some(ctx) => {
             let router = crate::datafusion::PksSqlRouter::with_context(Arc::clone(db), ctx);

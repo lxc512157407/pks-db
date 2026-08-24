@@ -50,7 +50,7 @@ async fn begin_returns_txn_id_and_registers_context() {
 
     // 注册表里应该有 1 个条目
     assert_eq!(
-        db.txn_session_registry().len(),
+        pks_db::datafusion::txn_session_registry::registry_for(&db).len(),
         1,
         "BEGIN 后注册表应有 1 条"
     );
@@ -62,14 +62,14 @@ async fn commit_removes_context_from_registry() {
 
     let begin_resp = exec(&db, "BEGIN", None).await;
     let txn_id = extract_txn_id(&begin_resp).expect("BEGIN 应返回 txn_id");
-    assert_eq!(db.txn_session_registry().len(), 1);
+    assert_eq!(pks_db::datafusion::txn_session_registry::registry_for(&db).len(), 1);
 
     // COMMIT 必须带 transaction_id
     let resp = exec(&db, "COMMIT", Some(&txn_id)).await;
     assert!(resp.success, "COMMIT 应成功: {:?}", resp.message);
 
     // 注册表应清空
-    assert_eq!(db.txn_session_registry().len(), 0, "COMMIT 后注册表应清空");
+    assert_eq!(pks_db::datafusion::txn_session_registry::registry_for(&db).len(), 0, "COMMIT 后注册表应清空");
 }
 
 #[tokio::test]
@@ -82,7 +82,7 @@ async fn rollback_removes_context_from_registry() {
     let resp = exec(&db, "ROLLBACK", Some(&txn_id)).await;
     assert!(resp.success, "ROLLBACK 应成功: {:?}", resp.message);
     assert_eq!(
-        db.txn_session_registry().len(),
+        pks_db::datafusion::txn_session_registry::registry_for(&db).len(),
         0,
         "ROLLBACK 后注册表应清空"
     );

@@ -433,6 +433,11 @@ pub mod decimal_functions;
 pub mod functions;
 #[cfg(feature = "sql-compat")]
 pub mod handler;
+
+// `/api/sql` 入口（tests/sql_cross_request_txn_tests.rs 消费面；此前测试
+// 引用路径自诞生即断——E0432，本行随 #5 破环批补通）
+#[cfg(all(feature = "sql-compat", feature = "datafusion-integration"))]
+pub use handler::handle_sql_post;
 #[cfg(feature = "sql-compat")]
 pub mod parser;
 #[cfg(feature = "sql-compat")]
