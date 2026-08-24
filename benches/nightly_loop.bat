@@ -86,7 +86,7 @@ echo [%date% %time%] LAUNCH round=%RUN% free=%FREE%GB log=%RUNLOG% >> "%GATELOG%
 
 rem 看门狗：每60s轮询；进程消失=本轮结束；free<3GB 熔断
 :watch
-timeout /t 60 /nobreak >nul
+%SystemRoot%\System32\timeout.exe /t 60 /nobreak >nul
 tasklist | findstr /I "tpch_bench" >nul 2>&1
 if errorlevel 1 goto round_done
 for /f %%a in ('powershell -NoProfile -Command "[math]::Floor((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1MB)"') do set FREE=%%a

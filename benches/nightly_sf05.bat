@@ -67,7 +67,7 @@ echo      报告产出：benches\reports\tpch_report.md
 echo.
 
 :watch
-timeout /t 60 /nobreak >nul
+%SystemRoot%\System32\timeout.exe /t 60 /nobreak >nul
 tasklist | findstr /I "%BIN_NAME%" >nul 2>&1
 if errorlevel 1 goto done
 for /f %%a in ('powershell -NoProfile -Command "[math]::Floor((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1MB)"') do set FREE=%%a
