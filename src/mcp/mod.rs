@@ -38,6 +38,11 @@ pub mod http_static;
 #[cfg(feature = "http-server")]
 #[cfg(feature = "sql-compat")]
 mod http_sql;
+/// `/api/sql` HTTP 入口胶水（Plan34 #9 环破：自 sql_compat/handler.rs 挪入——
+/// 它消费 PksSqlRouter/TxnSessionRegistry 是 sql_compat→datafusion 反向边的
+/// 唯一实体；归位 HTTP 服务域后 sql_compat 留纯翻译层，环断）。
+#[cfg(feature = "sql-compat")]
+pub mod sql_http_handler;
 #[cfg(feature = "http-server")]
 #[cfg(feature = "crypto-gm")]
 mod sm9_auth_middleware;

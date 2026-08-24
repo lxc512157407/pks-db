@@ -431,13 +431,8 @@ pub mod date_functions;
 pub mod decimal_functions;
 #[cfg(all(feature = "sql-compat", feature = "datafusion-integration"))]
 pub mod functions;
-#[cfg(feature = "sql-compat")]
-pub mod handler;
-
-// `/api/sql` 入口（tests/sql_cross_request_txn_tests.rs 消费面；此前测试
-// 引用路径自诞生即断——E0432，本行随 #5 破环批补通）
-#[cfg(all(feature = "sql-compat", feature = "datafusion-integration"))]
-pub use handler::handle_sql_post;
+// handler（/api/sql HTTP 入口胶水）已挪 mcp/sql_http_handler.rs（#9 破环：
+// 它消费 PksSqlRouter/TxnSessionRegistry 是本域→datafusion 反向边唯一实体）。
 #[cfg(feature = "sql-compat")]
 pub mod parser;
 #[cfg(feature = "sql-compat")]

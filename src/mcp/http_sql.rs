@@ -3,7 +3,7 @@
 /// 提供 SQL 兼容性接口，允许通过 HTTP 执行 SQL 查询。
 /// 仅在启用 sql-compat feature 时可用。
 use crate::engine::PksDb;
-use crate::sql_compat::handler::handle_sql_post;
+use crate::mcp::sql_http_handler::handle_sql_post;
 use crate::sql_compat::{SqlRequest, SqlResponse};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;

@@ -939,7 +939,7 @@ async fn router_execute_rows_json() {
 #[tokio::test]
 async fn http_sql_handler_returns_rows() {
     use pks_db::sql_compat::SqlRequest;
-    use pks_db::sql_compat::handler::handle_sql_post;
+    use pks_db::mcp::sql_http_handler::handle_sql_post;
     let handle = TestDbBuilder::new().with_users_table().build();
     let table = handle.first_table().to_string();
     let db = Arc::new(handle.db);
@@ -970,7 +970,7 @@ async fn http_sql_handler_returns_rows() {
 async fn http_sql_handler_complex_via_datafusion() {
     // 复杂查询（JOIN）经 handler → router → DataFusion，验证 HTTP 路径也走 DataFusion 兜底
     use pks_db::sql_compat::SqlRequest;
-    use pks_db::sql_compat::handler::handle_sql_post;
+    use pks_db::mcp::sql_http_handler::handle_sql_post;
     let handle = TestDbBuilder::new().with_users_orders().build();
     let users = handle.tables[0].clone();
     let orders = handle.tables[1].clone();

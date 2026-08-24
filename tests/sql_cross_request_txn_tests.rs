@@ -8,7 +8,8 @@
 #![cfg(feature = "datafusion-integration")]
 
 use pks_db::engine::PksDb;
-use pks_db::sql_compat::{SqlRequest, handle_sql_post};
+use pks_db::mcp::sql_http_handler::handle_sql_post;
+use pks_db::sql_compat::SqlRequest;
 
 /// 辅助：发一条 SQL，返回 SqlResponse。
 async fn exec(

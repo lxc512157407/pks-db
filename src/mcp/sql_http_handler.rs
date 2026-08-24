@@ -1,4 +1,4 @@
-//! SQL 兼容插件 - HTTP Handler
+//! SQL 兼容插件 - HTTP Handler（Plan34 #9 破环：自 sql_compat/handler.rs 挪入 mcp 域）
 //!
 //! 处理 POST /sql 请求，复用现有HTTP服务框架。
 //!
