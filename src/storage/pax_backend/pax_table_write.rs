@@ -902,18 +902,35 @@ impl super::PaxTable {
             let slice = cvs.as_ref();
             if col_idx < slice.len() {
                 let cv = unsafe { slice.get_unchecked(col_idx) };
-                if let CompactValue::I64(x) = cv {
-                    buf.push(*x);
-                    if *x < *min_v {
-                        *min_v = *x;
+                // U64 与 I64 同属 ColKind::I64（typed_get_compact 对 U 列产 U64、
+                // I 列产 I64），recluster 全表物化会把两种块混进同一 chunk——
+                // 此处只认 I64 会把 U64 行静默标 null+清零（TPCH SF=0.5 B 轮
+                // Q3/Q12/Q18 实锤）。与 slow path 语义对齐：U64 也转换入列。
+                match cv {
+                    CompactValue::I64(x) => {
+                        buf.push(*x);
+                        if *x < *min_v {
+                            *min_v = *x;
+                        }
+                        if *x > *max_v {
+                            *max_v = *x;
+                        }
                     }
-                    if *x > *max_v {
-                        *max_v = *x;
+                    CompactValue::U64(x) => {
+                        let v = *x as i64;
+                        buf.push(v);
+                        if v < *min_v {
+                            *min_v = v;
+                        }
+                        if v > *max_v {
+                            *max_v = v;
+                        }
                     }
-                } else {
-                    null_bitmap[i] = true;
-                    *null_count += 1;
-                    buf.push(0);
+                    _ => {
+                        null_bitmap[i] = true;
+                        *null_count += 1;
+                        buf.push(0);
+                    }
                 }
             } else {
                 null_bitmap[i] = true;
@@ -965,7 +982,13 @@ impl super::PaxTable {
                     *null_count += 1;
                     buf.push(0);
                 }
-                _ => buf.push(0),
+                // 类型不匹配（Str/F64 混入整数列）不能静默清零——必须标 null，
+                // 否则值 0 会冒充真实数据（2026-08-24 复查 fast/slow 对齐时补）
+                _ => {
+                    null_bitmap[i] = true;
+                    *null_count += 1;
+                    buf.push(0);
+                }
             }
         }
     }
@@ -1988,16 +2011,19 @@ impl super::PaxTable {
 
     /// plan33 W2：按聚类键全表重排（列级，不走行解码）。
     ///
-    /// 步骤：块列 + bitcask 尾行统一物化到 CompactValue 域 → 提键生成
-    /// 排序索引（null 键稳定尾部）→ 整表按索引 permute → 清空 blocks/
-    /// key_index/tiered 状态 → `insert_compact_batch` 重建（走满载 chunk
-    /// 构建器，块构建时 zone map 自动收缩）。
+    /// 两遍内存受界重建（2026-08-24 改版，TPCH SF=0.5 实锤教训）：
+    /// ① 只物化**键列**生成排序索引（每行 ~32B 定位元组，30M 行 ≈ 1GB）；
+    /// ② 旧块/buffer 移交本地 → 按排序序逐行 gather，攒满 BLOCK_SIZE 即建块
+    ///    注册。行物化窗口恒为单块（1024 行），峰值内存 = 旧表 + 新表 ≈ 2×。
+    /// 首版整表 CompactValue 物化（30M × 16 列 ≈ 16GB+ 额外峰值）在 SF=0.5
+    /// 把机器压进换页（B#1 recluster 3454s，orders 7.5M 行仅 93s）乃至直接
+    /// OOM 无声死亡（B#3），不可用于生产规模。
     ///
     /// 调用前必须已设 `self.cluster_by`（backend 层 recluster_table 负责
     /// 验证键合法 + 设键）；键为 None 时调用 = 仅按现有键重排（无键则
     /// 无操作）。表锁由调用方持有（独占，backend 层保证）。
     ///
-    /// 返回重排行数（含删除行——重排不丢删除位图，见 deleted 保留）。
+    /// 返回重排存活行数（deleted 行在 gather 处跳过 = 全表压实语义）。
     pub fn recluster_sorted(&mut self) -> usize {
         let Some(key_name) = self.cluster_by.clone() else {
             return 0;
@@ -2006,52 +2032,15 @@ impl super::PaxTable {
             return 0;
         };
 
-        // 1. 全表行物化到 CompactValue 域（块列直读 + buffer 尾行）。
-        //    重排是 O(全表) 显式操作，此处的逐值物化（column_get_compact）
-        //    成本可接受——真正的零物化 gather 路径要按 25 变体镜像，复杂度
-        //    不成比例。deleted 位图随行携带，重排不丢删除语义。
-        let mut rows: Vec<(i64, Vec<CompactValue>, bool)> = Vec::with_capacity(self.total_rows);
-        for block in &self.blocks {
-            for off in 0..block.row_count {
-                let values: Vec<CompactValue> = (0..self.field_names.len())
-                    .map(|ci| {
-                        block
-                            .columns
-                            .get(ci)
-                            .map(|cb| super::pax_blocks::column_get_compact(cb, off))
-                            .unwrap_or(CompactValue::Null)
-                    })
-                    .collect();
-                rows.push((
-                    block.keys[off],
-                    values,
-                    block.deleted.get(off).copied().unwrap_or(false),
-                ));
-            }
+        // 1. 键索引：只读键列 + 行定位（内存受界的核心）。
+        //    键值 → 可比序（null 尾部稳定；F64/I64/U64 统一 f64 域比较——
+        //    重排只求聚类不求精确全序，等值相邻即可）。
+        #[derive(Clone, Copy)]
+        enum Loc {
+            Block(u32, u32),
+            Buf(u32),
+            BufC(u32),
         }
-        // buffer（JSON）与 buffer_compact 尾行
-        for (key, vals) in &self.buffer {
-            let values: Vec<CompactValue> = (0..self.field_names.len())
-                .map(|ci| {
-                    vals.get(ci)
-                        .map(|v| CompactValue::from_json_value(v.clone()))
-                        .unwrap_or(CompactValue::Null)
-                })
-                .collect();
-            rows.push((*key, values, false));
-        }
-        for (key, cvs) in &self.buffer_compact {
-            let values: Vec<CompactValue> = (0..self.field_names.len())
-                .map(|ci| cvs.get(ci).cloned().unwrap_or(CompactValue::Null))
-                .collect();
-            rows.push((*key, values, false));
-        }
-        if rows.is_empty() {
-            return 0;
-        }
-
-        // 2. 排序索引：键值 → 可比序（null 尾部稳定；F64/I64/U64 统一 f64 域
-        //    比较——重排只求聚类不求精确全序，等值相邻即可）
         let key_of = |v: &CompactValue| -> Option<f64> {
             match v {
                 CompactValue::I64(x) => Some(*x as f64),
@@ -2060,14 +2049,33 @@ impl super::PaxTable {
                 _ => None, // Null/Str/其它 → null 键尾部
             }
         };
-        let mut keyed: Vec<(Option<f64>, u32)> = rows
-            .iter()
-            .enumerate()
-            .map(|(i, (_, vals, _))| {
-                (key_of(vals.get(key_col).unwrap_or(&CompactValue::Null)), i as u32)
-            })
-            .collect();
-        // 稳定排序：null 键排尾部（键值相等保持原相对序）
+        let mut keyed: Vec<(Option<f64>, Loc)> = Vec::new();
+        for (bi, block) in self.blocks.iter().enumerate() {
+            for off in 0..block.row_count {
+                let cv = block
+                    .columns
+                    .get(key_col)
+                    .map(|cb| super::pax_blocks::column_get_compact(cb, off))
+                    .unwrap_or(CompactValue::Null);
+                keyed.push((key_of(&cv), Loc::Block(bi as u32, off as u32)));
+            }
+        }
+        // buffer（JSON）与 buffer_compact 尾行
+        for (i, (_, vals)) in self.buffer.iter().enumerate() {
+            let cv = vals
+                .get(key_col)
+                .map(|v| CompactValue::from_json_value(v.clone()))
+                .unwrap_or(CompactValue::Null);
+            keyed.push((key_of(&cv), Loc::Buf(i as u32)));
+        }
+        for (i, (_, cvs)) in self.buffer_compact.iter().enumerate() {
+            let cv = cvs.get(key_col).cloned().unwrap_or(CompactValue::Null);
+            keyed.push((key_of(&cv), Loc::BufC(i as u32)));
+        }
+        if keyed.is_empty() {
+            return 0;
+        }
+        // 稳定排序：null 键排尾部（键值相等保持原物理序）
         keyed.sort_by(|a, b| match (&a.0, &b.0) {
             (Some(x), Some(y)) => x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal),
             (Some(_), None) => std::cmp::Ordering::Less,
@@ -2075,29 +2083,78 @@ impl super::PaxTable {
             (None, None) => std::cmp::Ordering::Equal,
         });
 
-        // 3. 清空旧状态（tiered 冷层引用与旧块绑定，一并弃置——重排后旧块
-        //    作废，冷层数据由下次 save 重建）
-        self.blocks.clear();
+        // 2. 源移交 + 清旧状态。旧块/buffer 先 take 到本地（gather 仍要读，
+        //    函数结束 drop）。tiered/aeris 必须一并重置：旧块的 warm/cold 副本
+        //    与 min/max 统计按 block_idx 组织，重排后新块占用相同 idx——若残留，
+        //    后续淘汰回提（promote_block/warm_blocks、get_cold_handle→旧文件）
+        //    会捞回重排前的旧数据（数据回退）。cold 持久化后端挂在
+        //    PaxTable.persistence（不在 TieredStore 内），整替不断链。
+        let old_blocks = std::mem::take(&mut self.blocks);
+        let old_buffer = std::mem::take(&mut self.buffer);
+        let old_buffer_compact = std::mem::take(&mut self.buffer_compact);
         self.key_index = ShardedKeyIndex::new();
         self.total_rows = 0;
-        self.buffer.clear();
-        self.buffer_compact.clear();
         self.block_dirty = crate::storage::pax_incremental::BlockDirtyMap::new();
+        self.tiered = crate::storage::tiered_store::TieredStore::with_default();
+        self.aeris = crate::storage::aeris_filter::AerisFilter::new();
         self.dirty.mark_all_dirty();
 
-        // 4. 重建（deleted 位图已并入 rows——重新物化时删除行如何不复活？
-        //    见 deleted 注：insert_compact_batch 不知道删除位。重排后删除行
-        //    以普通行回来会复活——**重排前由 backend 层先做压实清死行**，
-        //    此处保守过滤（deleted=true 的行不进重建集，等价全表压实）。
-        let mut live_rows: Vec<(i64, Vec<CompactValue>)> = Vec::with_capacity(keyed.len());
-        for (_, idx) in keyed {
-            let row = &mut rows[idx as usize];
-            if !row.2 {
-                live_rows.push((row.0, std::mem::take(&mut row.1)));
+        // 3. 受界重建：按排序序逐行 gather（deleted 行跳过 = 压实不复活），
+        //    攒满 BLOCK_SIZE 建块注册；尾批 < BLOCK_SIZE 落 buffer_compact
+        //    （与 insert_compact_batch 尾部语义一致）。
+        let field_names = self.field_names.clone();
+        let field_types = self.field_types.clone();
+        let mut batch: Vec<(i64, Vec<CompactValue>)> = Vec::with_capacity(BLOCK_SIZE);
+        let mut live = 0usize;
+        for (_, loc) in &keyed {
+            let row = match loc {
+                Loc::Block(bi, off) => {
+                    let block = &old_blocks[*bi as usize];
+                    if block.deleted.get(*off as usize).copied().unwrap_or(false) {
+                        continue;
+                    }
+                    let values: Vec<CompactValue> = (0..field_names.len())
+                        .map(|ci| {
+                            block
+                                .columns
+                                .get(ci)
+                                .map(|cb| {
+                                    super::pax_blocks::column_get_compact(cb, *off as usize)
+                                })
+                                .unwrap_or(CompactValue::Null)
+                        })
+                        .collect();
+                    (block.keys[*off as usize], values)
+                }
+                Loc::Buf(i) => {
+                    let (key, vals) = &old_buffer[*i as usize];
+                    let values: Vec<CompactValue> = (0..field_names.len())
+                        .map(|ci| {
+                            vals.get(ci)
+                                .map(|v| CompactValue::from_json_value(v.clone()))
+                                .unwrap_or(CompactValue::Null)
+                        })
+                        .collect();
+                    (*key, values)
+                }
+                Loc::BufC(i) => {
+                    let (key, cvs) = &old_buffer_compact[*i as usize];
+                    let values: Vec<CompactValue> = (0..field_names.len())
+                        .map(|ci| cvs.get(ci).cloned().unwrap_or(CompactValue::Null))
+                        .collect();
+                    (*key, values)
+                }
+            };
+            batch.push(row);
+            live += 1;
+            if batch.len() == BLOCK_SIZE {
+                let block =
+                    Self::build_block_from_compact_values(&batch, &field_names, &field_types);
+                self.register_block(block);
+                batch.clear();
             }
         }
-        let n = live_rows.len();
-        self.insert_compact_batch(live_rows);
-        n
+        self.buffer_compact = batch;
+        live
     }
 }

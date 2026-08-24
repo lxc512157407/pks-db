@@ -535,6 +535,62 @@ fn test_recluster_parity_scan_values_unchanged() {
     assert_eq!(a, b, "recluster 后 (key, age) 值集必须与重排前一致");
 }
 
+/// I64/U64 混合流重建门（2026-08-24 TPCH SF=0.5 B 轮实锤）：
+/// recluster 全表物化会把 U 列块（U64）与 I 列块（I64）混进同一 chunk，
+/// `build_gen_i64_fast` 只认 I64 时 U64 行被静默标 null+清零——
+/// lineitem.l_orderkey 报 non-nullable null、Q9 行数漂移。
+/// 此测试直接走 insert_compact_batch（recluster 重建同路径）构造混合流。
+#[test]
+fn test_rebuild_mixed_i64_u64_no_null_corruption() {
+    let backend = PaxBackend::new();
+    backend.create_table(&make_test_entity()).unwrap();
+    let table_arc = backend.tables.get("users").unwrap().clone();
+    let mut t = table_arc.lock();
+
+    // 3000 行（≥3 chunks，触发 fast-path 首扫判定）：首行 I64（fast path 选中），
+    // 之后偶数行 U64——修复前这些行全部变 null+0。
+    let n = 3000i64;
+    let mut rows: Vec<(i64, Vec<CompactValue>)> = Vec::with_capacity(n as usize);
+    for i in 0..n {
+        let age = if i % 2 == 0 {
+            CompactValue::U64(i as u64)
+        } else {
+            CompactValue::I64(i)
+        };
+        rows.push((
+            i,
+            vec![
+                CompactValue::I64(i),
+                CompactValue::SmallStr(crate::storage::pks_backend::SmallStr::new("m").unwrap()),
+                age,
+                CompactValue::F64(i as f64),
+            ],
+        ));
+    }
+    t.insert_compact_batch(rows);
+
+    // 块级断言：age 列（idx=2）不得有任何 null 位
+    let mut null_bits = 0usize;
+    for block in &t.blocks {
+        if let Some(col) = block.columns.get(2) {
+            null_bits += col.null_bitmap.iter().filter(|&&x| x).count();
+        }
+    }
+    assert_eq!(null_bits, 0, "混合 I64/U64 流不得引入 null（fast-path U64 丢失）");
+
+    // 值级断言：scan 回的 age 值集与输入一致（无 0 冒充、无丢失）
+    drop(t);
+    let mut ages: Vec<i64> = backend
+        .scan("users")
+        .unwrap()
+        .into_iter()
+        .map(|r| r.get("age").unwrap().as_i64().unwrap())
+        .collect();
+    ages.sort();
+    let expect: Vec<i64> = (0..n).collect();
+    assert_eq!(ages, expect, "age 值集必须原样保留");
+}
+
 /// 删除语义门：重排前删除的行不得复活（recluster = 压实）
 #[test]
 fn test_recluster_compacts_deleted_rows() {
@@ -677,6 +733,88 @@ fn test_recluster_cluster_by_persists_across_save_load() {
     assert_eq!(t.cluster_by.as_deref(), Some("age"), "v3 尾 TLV 应往返存活");
     // 数据也在
     assert_eq!(t.total_rows, 2000);
+}
+
+/// plan33 tiered 重置门：重排前有块被淘汰到 warm 层，重排后新块不得
+/// 从 warm/cold 捞回旧数据（block_idx 复用陷阱）。
+///
+/// 构造：表灌 2000 行 → 手动 demote 块 0 到 warm（旧数据副本）→
+/// recluster（重建块 0）→ promote_block(0) 必须返回 None（warm 无残留）。
+/// 修复前：recluster 不清 tiered，后续淘汰回提会捞回重排前旧副本。
+#[test]
+fn test_recluster_resets_tiered_state() {
+    let backend = PaxBackend::new();
+    backend.create_table(&make_test_entity()).unwrap();
+    for i in 0..2000i64 {
+        backend.insert("users", i, make_user_values(i)).unwrap();
+    }
+
+    // 手动把块 0 demote 到 warm 层（模拟内存压力淘汰；无 persistence
+    // 不会到 cold，warm 即可复现 idx 复用陷阱）
+    let table_arc = backend.tables.get("users").unwrap();
+    {
+        let mut t = table_arc.lock();
+        let mut keys = Vec::new();
+        let mut deleted = Vec::new();
+        let mut row_count = 0usize;
+        let mut columns: Vec<crate::storage::columnar_store::ColumnBlock> = Vec::new();
+        if let Some(b) = t.blocks.get(0) {
+            keys = b.keys.clone();
+            deleted = b.deleted.clone();
+            row_count = b.row_count;
+            columns = b.columns.clone();
+        }
+        t.tiered
+            .demote_block(0, keys, deleted, row_count, &columns);
+        // 此处 warm_blocks[0] 持有重排前的旧数据副本
+    }
+
+    // 重排（修复后应整替 tiered → warm_blocks 清空）
+    let n = backend.recluster_table("users", Some("age")).unwrap();
+    assert_eq!(n, 2000);
+
+    {
+        let mut t = table_arc.lock();
+        // warm 层不得残留 idx 0（修复前 promote 可捞回旧数据 = 数据回退）
+        let promoted = t.tiered.promote_block(0);
+        assert!(
+            promoted.is_none(),
+            "recluster 后 warm 层不得残留旧块 idx（数据回退陷阱）"
+        );
+    }
+    // 重排后读路径仍正确
+    let row = backend.get("users", 500).unwrap().unwrap();
+    assert_eq!(row.get("name").unwrap().as_str(), Some("user_500"));
+}
+
+/// plan33 事务拒绝门：活跃事务期间 recluster 拒绝（409 语义）
+#[test]
+fn test_recluster_rejected_during_active_txn() {
+    use crate::storage::pks_backend::StorageBackend as _;
+
+    let backend = PaxBackend::new();
+    backend.create_table(&make_test_entity()).unwrap();
+    for i in 0..100i64 {
+        backend.insert("users", i, make_user_values(i)).unwrap();
+    }
+
+    // 开一个事务占位（storage 层 trait 方法）
+    let txn = StorageBackend::begin(&backend, "plan33-txn").expect("begin txn");
+
+    let res = backend.recluster_table("users", Some("age"));
+    assert!(
+        res.is_err(),
+        "活跃事务期间 recluster 必须拒绝，实际 Ok({res:?})"
+    );
+    let err_str = format!("{:?}", res.unwrap_err());
+    assert!(
+        err_str.contains("Transaction") || err_str.contains("active transaction"),
+        "错误应为事务冲突语义：{err_str}"
+    );
+
+    // 回滚后放行
+    StorageBackend::rollback(&backend, &txn.txn_id).expect("rollback");
+    assert!(backend.recluster_table("users", Some("age")).is_ok());
 }
 
 /// plan33 W3 旋转吞吐门：聚类开/关的 rotate 全程耗时差 <15%。

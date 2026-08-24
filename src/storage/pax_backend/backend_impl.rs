@@ -170,13 +170,28 @@ impl StorageBackend for PaxBackend {
         txn_id: Option<&str>,
     ) -> PksResult<()> {
         let old_row = self.get(table, key)?.map(|r| (*r).clone());
+        let key_existed = old_row.is_some();
         self.save_txn_snapshot(txn_id, table, key, old_row)?;
         self.wal_append(table, key, wal_codec::PaxWalOp::Insert(values.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL write failed: {}", e)))?;
         let Some(table_arc) = self.tables.get(table) else {
             return Err(PksError::TableNotFound(table.to_string()));
         };
-        table_arc.lock().insert_row(key, values);
+        let mut t = table_arc.lock();
+        // 同 key 已存在（pax 块内，get_with_promote 已处理 evicted）→ 覆盖写
+        // 走 update_row 原地改，维持"每 key 至多一行"不变量。纯追加
+        // insert_row 会让 scan_all（平铺无去重）把旧行排在前、读回旧值，
+        // 与点查 get 的 LWW 语义分裂——RMW 调用方（迁移任务 update_task_
+        // status、模板 force_save_template 等）整行重写即中招。
+        // update_row 返回 false（旧行在 bitcask 热区而非 pax）时回退追加，
+        // 保持混合路径的既有行为。
+        if key_existed {
+            if !t.update_row(key, &values) {
+                t.insert_row(key, values);
+            }
+        } else {
+            t.insert_row(key, values);
+        }
         // A3: 注册热区条目（ref+TTL 追踪）
         self.hot_region.register(table, key);
         Ok(())

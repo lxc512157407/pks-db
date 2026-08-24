@@ -573,6 +573,15 @@ impl PaxBackend {
         // 旋转后并入）——与 save 同款 force 语义
         self.rotate_hot_to_cold_force(table)?;
 
+        // 事务拒绝（409 语义，plan33 §W2）：重排会清空重建 blocks/key_index，
+        // 活跃事务的快照引用将悬空。全表独占操作，任一活跃事务即拒绝。
+        if !self.transactions.read().is_empty() {
+            return Err(PksError::TransactionError(format!(
+                "recluster '{}' rejected: active transaction in progress",
+                table
+            )));
+        }
+
         let Some(table_arc) = self.tables.get(table) else {
             return Err(PksError::TableNotFound(table.to_string()));
         };
