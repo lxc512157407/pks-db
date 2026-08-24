@@ -33,7 +33,7 @@ pub struct AltIndexStats {
 }
 
 /// ALT-Index 内部数据
-pub(crate) struct AltIndexData {
+pub struct AltIndexData {
     /// 当前可供查询使用的 GPL 分割线性段
     pub(crate) active_segments: Vec<LinearSegment>,
     /// 当前可供查询使用的 ART 层
@@ -43,7 +43,7 @@ pub(crate) struct AltIndexData {
     /// 配置
     pub(crate) config: AltIndexConfig,
     /// 是否需要重建索引
-    pub(crate) dirty: bool,
+    pub dirty: bool,
     /// 自上次 build() 以来的脏操作数（insert/remove）
     /// 用于增量重建阈值判断，避免少量写入触发 O(n) 全量重建
     pub(crate) dirty_count: usize,

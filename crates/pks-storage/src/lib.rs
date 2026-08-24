@@ -10,6 +10,13 @@
 //! root `src/storage/mod.rs` 保留 `pub use pks_storage::x;` 转发，
 //! 全库 `crate::x` 旧路径零改动。
 
+pub mod alt_index;
+pub mod field_index;
+pub mod pax_compress;
+pub mod pax_incremental;
+pub mod pipeline_core;
+pub mod saga;
+pub mod wal;
 pub mod adaptive_cache;
 pub mod aeris_filter;
 pub mod column_chunk_secure;

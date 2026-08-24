@@ -1,7 +1,7 @@
 //! pax_compress 模块测试
 
 use super::*;
-use crate::storage::columnar_store::{ColumnBlock, ColumnValue};
+use crate::columnar_store::{ColumnBlock, ColumnValue};
 
 fn make_int_column(values: &[i64]) -> ColumnBlock {
     let mut col = ColumnBlock::new();

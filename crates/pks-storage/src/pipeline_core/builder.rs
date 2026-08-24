@@ -9,11 +9,11 @@
 //!
 //! 读取时按相反顺序解包。
 
-use crate::error::PksResult;
-use crate::storage::core::StorageCore;
-use crate::storage::pipeline_core::compress::{CompressionLayer, Compressor, NoopCompressor};
-use crate::storage::pipeline_core::crypto::{CryptoLayer, Encryptor, PassthroughEncryptor};
-use crate::storage::pipeline_core::wal::{InMemoryWal, WalLayer, WalStore};
+use pks_common::error::PksResult;
+use pks_bitcask::core::StorageCore;
+use crate::pipeline_core::compress::{CompressionLayer, Compressor, NoopCompressor};
+use crate::pipeline_core::crypto::{CryptoLayer, Encryptor, PassthroughEncryptor};
+use crate::pipeline_core::wal::{InMemoryWal, WalLayer, WalStore};
 use std::sync::Arc;
 
 /// 管道配置 — 控制各层是否启用

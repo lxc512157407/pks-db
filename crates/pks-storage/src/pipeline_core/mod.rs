@@ -16,8 +16,8 @@ pub mod compress;
 pub mod crypto;
 pub mod wal;
 
-use crate::error::PksResult;
-use crate::storage::core::StorageCore;
+use pks_common::error::PksResult;
+use pks_bitcask::core::StorageCore;
 
 /// 管道阶段 trait — 标记可组合的存储层
 ///

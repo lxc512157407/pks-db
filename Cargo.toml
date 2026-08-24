@@ -130,7 +130,7 @@ test-vectors = ["pks-crypto/test-vectors"]
 # 国密算法层（SM2/SM3/SM4/SM9 + big_int/field/ec/kdf/safegcd 等基础设施）。
 # 关掉 = 纯明文存储 + API Key 认证（无国密），二进制更小。
 # rng（通用 CSPRNG）始终常驻，不随此 feature 关闭。
-crypto-gm = ["pks-crypto/crypto-gm", "pks-auth/crypto-gm", "pks-bitcask/crypto-gm"]
+crypto-gm = ["pks-crypto/crypto-gm", "pks-auth/crypto-gm", "pks-bitcask/crypto-gm", "pks-storage/crypto-gm"]
 # OPT-3: ARM NEON 向量距离加速（嵌入式 ARM 平台）
 neon = ["pks-vector/neon"]
 remote-embed = ["dep:reqwest", "pks-graph/remote-embed"]

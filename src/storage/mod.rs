@@ -34,7 +34,7 @@ pub use pks_storage::aeris_filter;
 pub mod agent_memory;
 // auto_embed 始终编译：EmbedGlobalConfig/EmbedConfig 是 PksConfig 字段类型（纯数据结构，~1120行）
 #[cfg(feature = "learned-index")]
-pub mod alt_index;
+pub use pks_storage::alt_index;
 #[cfg(feature = "approx-query")]
 pub mod approx_query_cache;
 #[cfg(feature = "approx-query")]
@@ -62,7 +62,7 @@ pub use pks_bitcask::crdt_merge;
 pub use pks_bitcask::crypto_guard;
 #[cfg(feature = "vector-search")]
 pub mod diskann;
-pub mod field_index;
+pub use pks_storage::field_index;
 pub mod filter_optimizer;
 pub use pks_bitcask::gc_worker;
 pub mod gpu;
@@ -87,13 +87,13 @@ pub mod materialized_view_helpers;
 pub use pks_storage::observe;
 pub use pks_storage::observer;
 pub mod pax_backend;
-pub mod pax_compress;
+pub use pks_storage::pax_compress;
 pub use pks_storage::pax_double_buffer;
-pub mod pax_incremental;
+pub use pks_storage::pax_incremental;
 pub use pks_storage::pax_parallel;
 pub mod pipeline;
 pub mod pipeline_condition;
-pub mod pipeline_core;
+pub use pks_storage::pipeline_core;
 pub mod pks_backend;
 /// 查询计划器（Plan34 S4-2/#3 破环：挪 executor 域——生产消费方仅 executor/select.rs，
 /// 挪移后 storage→cache 环随行消除；别名保持 `crate::storage::planner` 零改动）。
@@ -102,7 +102,7 @@ pub mod quotient_filter;
 pub use pks_bitcask::region;
 #[cfg(feature = "spatial")]
 pub mod rtree;
-pub mod saga;
+pub use pks_storage::saga;
 pub use pks_storage::sandbox;
 pub mod secondary_index;
 pub use pks_bitcask::secure_record;
@@ -119,7 +119,7 @@ pub use pks_bitcask::value_compress;
 // 但内部重子模块在 vector/mod.rs 内按 vector-search feature 门控
 pub mod io_util;
 pub mod vector;
-pub mod wal;
+pub use pks_storage::wal;
 pub use pks_storage::zone_map;
 pub use pks_storage::zset_view;
 

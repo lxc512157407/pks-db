@@ -7,8 +7,8 @@
 ///   写入：put(k,v) → [记录 WAL: PUT k v] → Core.put(k, v)
 ///   读取：get(k)   → Core.get(k)（WAL 不参与读取）
 /// ```
-use crate::error::PksResult;
-use crate::storage::core::StorageCore;
+use pks_common::error::PksResult;
+use pks_bitcask::core::StorageCore;
 use parking_lot::Mutex;
 use std::sync::Arc;
 

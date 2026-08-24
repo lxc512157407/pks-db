@@ -83,3 +83,6 @@
 - 批3 pks-storage 骨架+叶子层：**已完成**（本 commit；15 散装叶 + table + columnar_store；
   孤儿 impl 随 ObserverSystem 挪入；approx-query feature 门控跨 crate impl 首例；
   check --lib/--tests/三档 feature 0 错）。
+- 批4 pks-storage 中层：**已完成**（本 commit；wal/saga/pipeline_core/pax_compress/
+  pax_incremental/field_index/alt_index 七目录 ~5.8K；crypto-gm feature 转发链补齐——
+  批3 埋下的断裂在 gm 面暴露，新 crate 含门控代码必须同批挂根包 feature 转发）。

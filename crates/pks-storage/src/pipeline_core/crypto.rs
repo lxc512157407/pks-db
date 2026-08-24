@@ -10,9 +10,10 @@
 ///
 /// 注意：key 不加密（否则无法索引）
 #[cfg(feature = "crypto-gm")]
-use crate::crypto::sm4::Sm4Cipher;
-use crate::error::PksResult;
-use crate::storage::core::StorageCore;
+#[cfg(feature = "crypto-gm")]
+use pks_crypto::crypto::sm4::Sm4Cipher;
+use pks_common::error::PksResult;
+use pks_bitcask::core::StorageCore;
 
 pub trait Encryptor: Send + Sync {
     fn encrypt(&self, plaintext: &[u8]) -> PksResult<Vec<u8>>;
@@ -43,7 +44,7 @@ impl XorEncryptor {
     /// 创建 XorEncryptor，key 不能为空（空 key 会导致 encrypt/decrypt 除零 panic）。
     pub fn new(key: Vec<u8>) -> PksResult<Self> {
         if key.is_empty() {
-            return Err(crate::error::PksError::ValidationError(
+            return Err(pks_common::error::PksError::ValidationError(
                 "XorEncryptor key must not be empty".to_string(),
             ));
         }
@@ -79,7 +80,7 @@ impl Sm4CbcEncryptor {
     #[cfg(feature = "crypto-gm")]
     pub fn new(key: &[u8], iv: &[u8; 16]) -> PksResult<Self> {
         if key.len() != 16 {
-            return Err(crate::error::PksError::StorageError(
+            return Err(pks_common::error::PksError::StorageError(
                 "SM4 key must be 16 bytes".to_string(),
             ));
         }
@@ -98,7 +99,7 @@ impl Encryptor for Sm4CbcEncryptor {
         // A-71 修复：每次加密生成随机 IV，作为密文前缀传输。
         // CBC 固定 IV 是密码学致命错误：相同明文 → 相同密文 + 模式泄露。
         let mut iv = [0u8; 16];
-        crate::crypto::rng::fill_random(&mut iv)?;
+        pks_crypto::crypto::rng::fill_random(&mut iv)?;
         let ct = self.cipher.encrypt_cbc(&iv, plaintext);
         let mut result = Vec::with_capacity(16 + ct.len());
         result.extend_from_slice(&iv);
@@ -109,7 +110,7 @@ impl Encryptor for Sm4CbcEncryptor {
     fn decrypt(&self, ciphertext: &[u8]) -> PksResult<Vec<u8>> {
         // A-71：密文前 16 字节为随机 IV，其余为实际密文。
         if ciphertext.len() < 16 {
-            return Err(crate::error::PksError::StorageError(
+            return Err(pks_common::error::PksError::StorageError(
                 "SM4 decryption failed: ciphertext shorter than 16 bytes (missing IV prefix)".to_string(),
             ));
         }
@@ -117,7 +118,7 @@ impl Encryptor for Sm4CbcEncryptor {
         iv.copy_from_slice(&ciphertext[..16]);
         self.cipher
             .decrypt_cbc(&iv, &ciphertext[16..])
-            .ok_or_else(|| crate::error::PksError::StorageError("SM4 decryption failed".to_string()))
+            .ok_or_else(|| pks_common::error::PksError::StorageError("SM4 decryption failed".to_string()))
     }
 }
 

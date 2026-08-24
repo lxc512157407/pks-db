@@ -146,7 +146,7 @@ impl IncrementalCheckpoint {
         // 写入中途崩溃 → .pax_delta 损坏（0 字节/torn），而 save_incremental 可能已轮转 WAL →
         // 重启时增量脏块无法重放 → 数据丢失。临时文件 + rename 保证原子替换。
         let dirty_ref = &dirty;
-        crate::storage::io_util::pks_atomic_write_stream(&delta_path, |w| {
+        pks_common::io_util::pks_atomic_write_stream(&delta_path, |w| {
             self.write_delta_header(w, dirty_ref, total_blocks)?;
             for &block_idx in dirty_ref {
                 self.write_delta_block(w, block_idx, &write_block_fn)?;

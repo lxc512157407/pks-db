@@ -24,7 +24,7 @@
 //!
 //! 4. **Raw**（不编码）：数据太短或无规律 → 原样存（仍走 zstd）
 
-use crate::storage::columnar_store::ColumnValue;
+use crate::columnar_store::ColumnValue;
 use std::io;
 
 // ─── 编码类型标签 ──────────────────────────────────────────────
@@ -207,7 +207,7 @@ pub fn encode_column(values: &[ColumnValue]) -> Vec<u8> {
     match encoding {
         ColumnEncoding::Raw => {
             // 原样存：后续由 zstd 压缩
-            let serialized = crate::storage::pax_compress::serialize_column_values(values);
+            let serialized = crate::pax_compress::serialize_column_values(values);
             buf.extend_from_slice(&serialized);
         }
         ColumnEncoding::Rle => encode_rle(values, &mut buf),
@@ -233,7 +233,7 @@ pub fn decode_column(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
     let payload = &data[1..];
 
     match encoding {
-        ColumnEncoding::Raw => crate::storage::pax_compress::deserialize_column(payload),
+        ColumnEncoding::Raw => crate::pax_compress::deserialize_column(payload),
         ColumnEncoding::Rle => decode_rle(payload),
         ColumnEncoding::Delta => decode_delta(payload),
         ColumnEncoding::BitPack => decode_bitpack(payload),
@@ -626,7 +626,7 @@ fn decode_single_value(data: &[u8], pos: usize) -> io::Result<(ColumnValue, usiz
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::columnar_store::ColumnValue;
+    use crate::columnar_store::ColumnValue;
 
     #[test]
     fn choose_rle_for_repetitive_i64() {

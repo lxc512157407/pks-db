@@ -7,8 +7,8 @@
 ///   写入：put(k,v) → compress(v) → Core.put(k, compressed_v)
 ///   读取：get(k)   → Core.get(k) → decompress(v)
 /// ```
-use crate::error::PksResult;
-use crate::storage::core::StorageCore;
+use pks_common::error::PksResult;
+use pks_bitcask::core::StorageCore;
 
 /// 压缩器 trait
 pub trait Compressor: Send + Sync {
@@ -100,7 +100,7 @@ impl Compressor for RleCompressor {
             0x00 => {
                 let compressed = &input[1..];
                 if !compressed.len().is_multiple_of(2) {
-                    return Err(crate::error::PksError::ValidationError(
+                    return Err(pks_common::error::PksError::ValidationError(
                         "RLE compressed-data length invalid".into(),
                     ));
                 }
@@ -114,7 +114,7 @@ impl Compressor for RleCompressor {
                 }
                 Ok(output)
             }
-            _ => Err(crate::error::PksError::ValidationError(format!(
+            _ => Err(pks_common::error::PksError::ValidationError(format!(
                 "invalid compression marker: 0x{:02X}",
                 flag
             ))),

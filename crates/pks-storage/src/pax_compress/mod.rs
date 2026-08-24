@@ -26,8 +26,8 @@ pub use types::{CompressConfig, CompressStats, CompressedColumn, MAX_DECOMPRESS_
 /// 序列化 &[ColumnValue] 为字节流（供 encoding.rs 的 Raw 路径使用）
 ///
 /// 与 `serialize_column` 逻辑一致，但接收 `&[ColumnValue]` 而非 `&ColumnBlock`。
-pub fn serialize_column_values(values: &[crate::storage::columnar_store::ColumnValue]) -> Vec<u8> {
-    use crate::storage::columnar_store::ColumnBlock;
+pub fn serialize_column_values(values: &[crate::columnar_store::ColumnValue]) -> Vec<u8> {
+    use crate::columnar_store::ColumnBlock;
     // 构造临时 ColumnBlock（零拷贝语义：ColumnBlock 内部就是 Vec<ColumnValue>）
     let block = ColumnBlock::from_values(values.to_vec());
     serialize_column(&block)

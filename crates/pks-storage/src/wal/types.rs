@@ -3,7 +3,7 @@ use std::time::Duration;
 
 /// WAL 线上契约类型已下沉 `pks_common::wal`（Plan34：WalEntry/WalOpType/LSN newtype 族
 /// 为 storage/distributed/hooks/executor 四域线上契约）。此处 re-export 保持
-/// 全库 `crate::storage::wal::types::*` 引用零改动。本文件仅保留 storage 内部类型
+/// 全库 `crate::wal::types::*` 引用零改动。本文件仅保留 storage 内部类型
 /// （WalWriteRequest 通道消息 / WalConfig 存储配置）。
 pub use pks_common::wal::{GlobalLsn, ObserveLsn, TxnId, WalEntry, WalLsn, WalOpType};
 

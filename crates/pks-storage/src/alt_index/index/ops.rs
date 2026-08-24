@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 /// ALT-Index — 两层混合学习型索引
 pub struct AltIndex {
-    pub(crate) data: AltIndexData,
+    pub data: AltIndexData,
 }
 
 impl AltIndex {

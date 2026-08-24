@@ -15,7 +15,7 @@
 //!   0x18 Point 0x19 Rect
 //!   0x1A Xml   0x1B Wkb
 
-use crate::storage::columnar_store::{ColumnBlock, ColumnValue};
+use crate::columnar_store::{ColumnBlock, ColumnValue};
 use std::io;
 
 /// 将 ColumnBlock 序列化为字节（逐行 tag+payload）

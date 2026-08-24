@@ -4,7 +4,7 @@
 
 use super::codec::{deserialize_column, serialize_column};
 use super::types::{CompressConfig, CompressedColumn, MAX_DECOMPRESS_SIZE};
-use crate::storage::columnar_store::ColumnBlock;
+use crate::columnar_store::ColumnBlock;
 use std::io;
 
 /// 压缩列数据
@@ -42,7 +42,7 @@ pub fn compress_column(column: &ColumnBlock, config: &CompressConfig) -> Option<
 /// 解压列数据
 pub fn decompress_column(
     compressed: &CompressedColumn,
-) -> io::Result<Vec<crate::storage::columnar_store::ColumnValue>> {
+) -> io::Result<Vec<crate::columnar_store::ColumnValue>> {
     decompress_column_with_limit(compressed, MAX_DECOMPRESS_SIZE)
 }
 
@@ -50,14 +50,14 @@ pub fn decompress_column(
 pub fn decompress_column_with_config(
     compressed: &CompressedColumn,
     config: &CompressConfig,
-) -> io::Result<Vec<crate::storage::columnar_store::ColumnValue>> {
+) -> io::Result<Vec<crate::columnar_store::ColumnValue>> {
     decompress_column_with_limit(compressed, config.max_decompress_size)
 }
 
 fn decompress_column_with_limit(
     compressed: &CompressedColumn,
     max_decompress_size: usize,
-) -> io::Result<Vec<crate::storage::columnar_store::ColumnValue>> {
+) -> io::Result<Vec<crate::columnar_store::ColumnValue>> {
     if compressed.original_size > max_decompress_size {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,

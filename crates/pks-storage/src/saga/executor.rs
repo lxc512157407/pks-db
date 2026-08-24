@@ -7,7 +7,7 @@
 //!   4. 返回完整的执行报告
 
 use super::types::SagaStepResult;
-use crate::error::{PksError, PksResult};
+use pks_common::error::{PksError, PksResult};
 use serde::{Deserialize, Serialize};
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -79,7 +79,7 @@ impl SagaExecutor {
             .unwrap_or_else(|_| journal_path.to_path_buf());
 
         // 铁律 1：操作层用二进制序列化（禁止 JSON 文本）
-        let encoded = crate::storage::binary_codec::pks_codec::serialize(entry)?;
+        let encoded = pks_common::binary_codec::pks_codec::serialize(entry)?;
         let len = encoded.len() as u32;
 
         // 🔴-18.123 修复：每次写操作 open/append/sync/close，不使用全局句柄缓存。
@@ -145,7 +145,7 @@ impl SagaExecutor {
             let mut data = vec![0u8; len];
             reader.read_exact(&mut data)?;
 
-            let entry: SagaJournalEntry = crate::storage::binary_codec::pks_codec::deserialize(&data)?;
+            let entry: SagaJournalEntry = pks_common::binary_codec::pks_codec::deserialize(&data)?;
 
             if entry.step_name == "__completed__" {
                 completed_ids.insert(entry.saga_id.clone());
