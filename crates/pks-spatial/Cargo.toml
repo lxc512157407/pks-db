@@ -12,6 +12,8 @@ publish = false
 description = "PKS-DB spatial index (R-Tree)"
 
 [dependencies]
+pks-common = { path = "../pks-common" }
+pks-plugin-core = { path = "../pks-plugin-core" }
 serde = { version = "1", features = ["derive"] }
 # rtree .pksr 持久化 wire format 冻结在 postcard（persist.rs to_allocvec/
 # from_bytes）；缺此依赖编译即断。选型理由同根 Cargo.toml:254-257。

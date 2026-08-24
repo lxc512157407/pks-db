@@ -5061,6 +5061,8 @@ dependencies = [
 name = "pks-spatial"
 version = "0.9.2"
 dependencies = [
+ "pks-common",
+ "pks-plugin-core",
  "postcard",
  "serde",
  "tempfile",

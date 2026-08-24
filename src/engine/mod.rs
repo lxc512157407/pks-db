@@ -15,6 +15,8 @@ mod builder;
 mod config;
 mod config_holder;
 mod table_handles;
+pub mod learner;
+pub use learner::{NoopUnifiedLearner, TableStatsSnapshot, UnifiedLearner};
 #[cfg(feature = "vector-search")]
 mod vector_persist;
 

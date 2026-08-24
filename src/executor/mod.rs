@@ -73,7 +73,9 @@ mod kg_ops;
 mod kg_reasoning;
 /// 统一学习器接口 — BugHunt-19 深度边界测试需要访问
 #[cfg(feature = "vector-search")]
-pub mod learner;
+// Plan34 S4-批A：learner 已迁 engine 侧（消费面全在 engine 域，mod learner 挂载在 engine/mod.rs）；
+// 此处原位转发保持 crate::executor::learner::X 引用零改动。
+pub use crate::engine::learner;
 /// 表级学习状态管理 — 集成测试通过 pks_db::executor::learning 访问
 #[cfg(feature = "vector-search")]
 pub mod learning;

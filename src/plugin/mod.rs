@@ -1,13 +1,16 @@
 //! 插件化架构模块 —— Plan34 S1 破环#4 后的根包侧布局
 //!
 //! - `pks_plugin_core`（crates/pks-plugin-core）：契约层——Plugin trait +
-//!   PluginRegistry + 能力 trait（协议/安全/可观测/优化器/Embedding）。已下沉。
-//! - 本模块：实现域——storage.rs（Bitcask/Pax 引擎插件）、index.rs（IndexPlugin，
-//!   依赖列存 TypedColumn）、embedding_impl/index_impl（HTTP/RTree 实现）+ 全部测试。
+//!   PluginRegistry + 能力 trait（协议/安全/可观测/优化器/Embedding）+
+//!   StorageEnginePlugin trait + PluginExt finder（S4-批A 随 StorageBackend/
+//!   TypedColumn 契约化彻底零实现域依赖，随之入契约 crate）。已下沉。
+//! - 本模块：实现域——storage.rs（Bitcask/Pax 具体引擎插件 + PluginRegistryExt
+//!   装配/存储工厂，依赖 crate::config 与实现域后端）、index_impl（薄 shim，
+//!   RTreeIndexPlugin 已迁 pks-spatial）+ 全部测试。
 //!
-//! `PluginExt` extension trait 补回因契约下沉而移出的 Plugin trait finder
-//! （as_storage_engine/as_index_plugin）与 PluginRegistry 的核心插件装配/存储工厂
-//! 方法——它们依赖本包实现域类型，调用面 `use crate::plugin::PluginExt` 不变。
+//! `PluginRegistryExt` extension trait 补回 PluginRegistry 的核心插件装配/
+//! 存储工厂方法——它们依赖本包实现域插件类型，调用面
+//! `use crate::plugin::PluginRegistryExt` 不变。
 
 // Plan34 S3-a2：embedding_impl 已迁 crates/pks-graph，模块别名保持
 // 全库 `crate::plugin::embedding_impl::X` 路径零改动
@@ -34,31 +37,20 @@ pub use index::IndexPlugin;
 pub use index::{IndexCapability, IndexHit, IndexQuery};
 #[cfg(feature = "spatial")]
 pub use index_impl::RTreeIndexPlugin;
-pub use storage::{BitcaskEnginePlugin, PaxEnginePlugin, StorageEnginePlugin};
+pub use storage::{BitcaskEnginePlugin, PaxEnginePlugin};
+pub use pks_plugin_core::StorageEnginePlugin;
+pub use pks_plugin_core::PluginExt;
 pub use pks_graph::plugin::embedding_impl::{
     CohereEmbeddingPlugin, OllamaEmbeddingPlugin, OpenAIEmbeddingPlugin, TongyiEmbeddingPlugin,
     VolcEngineEmbeddingPlugin, ZhipuEmbeddingPlugin,
 };
 
-/// Plan34 破环#4 trait 反转：Plugin 的实现域 finder（目标 trait 在本包）。
+/// Plan34 破环#4 + S4-批A：Plugin trait finder trait（PluginExt）与
+/// StorageEnginePlugin trait 均已契约化入 pks_plugin_core（ext.rs/
+/// storage_engine.rs）；此处保留具体引擎插件的 PluginExt impl
+/// （impl 跟随具体类型走，具体插件在实现域）。
 ///
-/// 原为 Plugin trait 内建方法；因 StorageEnginePlugin/IndexPlugin 依赖
-/// StorageBackend 工厂/TypedColumn（实现域类型），随契约下沉移到这里。
-/// 不做 blanket impl（dyn `Arc<dyn Plugin>` 上无法恢复根包 trait 对象），
-/// 由各实现域插件显式 impl；调用面 `use crate::plugin::PluginExt` 后
-/// `.as_storage_engine()`/`.as_index_plugin()` 行为不变。
-pub trait PluginExt: pks_plugin_core::registry::Plugin {
-    /// 如果此插件也是存储引擎，返回 StorageEnginePlugin 引用。
-    fn as_storage_engine(&self) -> Option<&dyn StorageEnginePlugin> {
-        None
-    }
-
-    /// 如果此插件也是索引插件，返回 IndexPlugin 引用。
-    fn as_index_plugin(&self) -> Option<&dyn IndexPlugin> {
-        None
-    }
-}
-
+/// RTreeIndexPlugin 的 PluginExt impl 随其本体在 pks-spatial（spatial feature）。
 impl PluginExt for BitcaskEnginePlugin {
     fn as_storage_engine(&self) -> Option<&dyn StorageEnginePlugin> {
         Some(self)
@@ -70,13 +62,6 @@ impl PluginExt for PaxEnginePlugin {
         Some(self)
     }
 }
-
-// RTreeIndexPlugin 的 PluginExt impl 随其本体在 index_impl/rtree.rs（spatial feature）。
-
-// 非存储/索引插件显式采用 PluginExt 默认（finder 返回 None）——语义文档化，
-// 同时保住「具体类型上 .as_storage_engine() 可调」的测试面。
-impl PluginExt for DsqpProtocolPlugin {}
-impl PluginExt for SmCryptoPlugin {}
 
 /// 从契约层 Any 通道恢复 `&dyn StorageEnginePlugin`（Plan34 破环#4）。
 ///

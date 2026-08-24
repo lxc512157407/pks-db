@@ -1,26 +1,16 @@
-//! 存储引擎插件 trait — 存储后端的抽象接口
+//! 存储引擎插件（Plan34 S4-批A：trait 已下沉 pks-plugin-core/storage_engine.rs）
 //!
-//! 所有存储引擎（Bitcask、PAX 等）均需实现此 trait，
-//! 由 PluginRegistry 统一管理，PksDb 按配置选择引擎。
+//! StorageEnginePlugin trait 随 StorageBackend 契约化（pks-common）彻底
+//! 零实现域依赖，已入契约 crate。具体插件（BitcaskEnginePlugin/
+//! PaxEnginePlugin）依赖 pks-bitcask/pks-storage 实现域后端，随根包
+//! PluginRegistryExt 装配逻辑留在本文件——S4-批C pks-executor crate 化时
+//! 随装配域整体裁定去向。
 
-use crate::plugin::registry::{Plugin, PluginCategory};
+use crate::plugin::registry::Plugin;
+use crate::plugin::types::PluginCategory;
 use crate::storage::pks_backend::StorageBackend;
+pub use pks_plugin_core::StorageEnginePlugin;
 use std::sync::Arc;
-
-/// 存储引擎插件接口
-pub trait StorageEnginePlugin: Plugin {
-    /// 创建存储后端实例（内存模式）
-    fn create_memory_backend(&self) -> crate::error::PksResult<Arc<dyn StorageBackend>>;
-
-    /// 创建存储后端实例（持久化模式）
-    fn create_persistent_backend(
-        &self,
-        path: &std::path::Path,
-    ) -> crate::error::PksResult<Arc<dyn StorageBackend>>;
-
-    /// 引擎类型标识（如 "bitcask"、"pax"）
-    fn engine_type(&self) -> &str;
-}
 
 /// Bitcask 存储引擎插件。
 pub struct BitcaskEnginePlugin;

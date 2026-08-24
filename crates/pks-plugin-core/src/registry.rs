@@ -35,11 +35,11 @@ pub trait Plugin: Send + Sync + 'static {
         None
     }
 
-    /// 存储引擎插件的型擦除通道（Plan34 破环#4）。
+    /// 存储引擎插件的型擦除通道（Plan34 破环#4；S4-批A 注释更新）。
     ///
-    /// 目标 trait 型 StorageEnginePlugin 留在根包实现域（依赖 StorageBackend
-    /// 工厂），契约层无法直接声明该 finder；实现域插件覆写此方法
-    /// 返回 Some(self)，根包工厂经 downcast 恢复 `&dyn StorageEnginePlugin`。
+    /// 目标 trait 型 StorageEnginePlugin 已入本 crate（storage_engine.rs），
+    /// 但根包 PluginRegistryExt 的存储工厂经 downcast 恢复具体插件类型，
+    /// Any 通道保留；实现域插件覆写此方法返回 Some(self)。
     /// 默认 None（非存储引擎插件无需覆写）。
     fn as_storage_engine_any(&self) -> Option<&dyn std::any::Any> {
         None

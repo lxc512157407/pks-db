@@ -6,3 +6,6 @@
 //! 铁律：纯算法 crate，零业务域依赖。
 
 pub mod rtree;
+pub mod rtree_plugin;
+
+pub use rtree_plugin::RTreeIndexPlugin;
