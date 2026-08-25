@@ -137,9 +137,12 @@ exit /b 0
 
 rem ==================== plan33 B#4：一次性 recluster 轮（子过程） ====================
 rem 触发：benches\reports\run_plan33_recluster_once.flag 存在（干净跑完自删）
-rem 口径：TPCH_SF=%SF% + TPCH_RECLUSTER=1（load 后 lineitem 按 l_orderkey、
-rem       orders 按 o_orderkey 重排再跑 22 查），profile=release-fast——与已
-rem       归档的 A 轮 baseline（tpch_report_A_baseline_sf05.md）同档，A/B 可比。
+rem 口径：TPCH_SF=%SF% + TPCH_RECLUSTER=1 + TPCH_DATASET=off（load 后 lineitem 按
+rem       l_orderkey、orders 按 o_orderkey 重排再跑 22 查），profile=release-fast
+rem       ——与已归档的 A 轮 baseline（tpch_report_A_baseline_sf05.md）同档，A/B 可比。
+rem       TPCH_DATASET=off 必须：plan36 后数据集模式默认开，而 bench 的 recluster
+rem       有 !dataset_mode 守卫（按序生成天然聚类，物化路径免键索引税）——2026-08-25
+rem       首跑漏设此变量，重排被静默跳过，归档了一份数据集模式报告冒充 B 轮。
 rem       先重建 bench：当前源码含受界 recluster + U64 修复（旧二进制跑 v1
 rem       整表物化会再次压死机器，不可用）。
 rem 门控：无同事构建 / cargo 在 PATH；失败只记日志不跑，flag 保留明晚再试。
@@ -183,6 +186,7 @@ echo [%date% %time%] RECLUSTER-LAUNCH bin=%RC_BIN_NAME% >> "%GATELOG%"
 > "%VBS%" echo Set sh = CreateObject("WScript.Shell")
 >> "%VBS%" echo sh.Environment("PROCESS")("TPCH_SF") = "%SF%"
 >> "%VBS%" echo sh.Environment("PROCESS")("TPCH_RECLUSTER") = "1"
+>> "%VBS%" echo sh.Environment("PROCESS")("TPCH_DATASET") = "off"
 >> "%VBS%" echo sh.CurrentDirectory = "F:\datachain\pks-db"
 >> "%VBS%" echo sh.Run "cmd /c %RC_BIN% > %RC_LOG% 2>&1", 0, False
 wscript.exe "%VBS%"
