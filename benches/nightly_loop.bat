@@ -58,17 +58,24 @@ if exist "%REP%\run_plan33_recluster_once.flag" call :plan33_recluster_once
 
 set RUN=1
 :loop
+rem 收工窗口=早上 10~11 点（END_HOUR 起一小时间内）。不能简单 NOW>=END 数值比较：
+rem 傍晚启动（18~23 点）会被立即误判收工（2026-08-25 两次实证：19:35/20:10）。
+rem 12~23 点=晚间轮次继续跑；00~09=夜轮继续；10~11=过窗收工。
 for /f "tokens=1 delims=:" %%h in ("%time: =0%") do set NOW_H=%%h
-if %NOW_H% GEQ %END_HOUR% (
+set NOW_HP=0%NOW_H%
+set NOW_HP=%NOW_HP:~-2%
+if %NOW_HP% GEQ %END_HOUR% if %NOW_HP% LEQ 11 (
   echo [%date% %time%] 到达结束时刻 %END_HOUR%:00，循环收工。已跑 %RUN% 轮 >> "%GATELOG%"
   goto done
 )
 
-rem 每轮前门控：可用内存(Available 口径, 含 standby) >=36GB + 无同事构建
+rem 每轮前门控：可用内存(Available 口径, 含 standby) >=28GB + 无同事构建
+rem （2026-08-25 用户授权白天起跑，轮门 36→28：SF=0.5 峰值 ~20GB + 8GB 余量；
+rem   看门狗 3GB 熔断不变，机器保护不受影响）
 for /f %%a in ('powershell -NoProfile -Command "[math]::Floor((Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory).AvailableBytes/1GB)"') do set FREE=%%a
 set FREEP=0%FREE%
 set FREEP=%FREEP:~-2%
-if %FREEP% LSS 36 (
+if %FREEP% LSS 28 (
   echo [%date% %time%] ABORT: 空闲内存 %FREE%GB 不足 36GB，停止后续轮次 >> "%GATELOG%"
   goto done
 )
@@ -105,9 +112,19 @@ if %FREEP% LSS 03 (
 goto watch
 
 :round_done
+rem 归档防误判（2026-08-25 实证：run3 仅存活 1min 即崩，但归档的是上一轮
+rem 完整报告——bench 开跑时不删旧 tpch_report.md，进程消失≠本轮完成）。
+rem 校验本轮日志含完成标记（check_round_complete.ps1，码点构造防代码页转码）；
+rem 崩溃/被杀的轮归档日志为 _partial 且不搬运报告（旧报告不冒充本轮结果）。
 if not exist "%REP%\archive" mkdir "%REP%\archive"
-if exist "%REP%\tpch_report.md" copy /y "%REP%\tpch_report.md" "%REP%\archive\tpch_report_run%RUN%_%STAMP%.md" >nul 2>&1
-echo [%date% %time%] round %RUN% done（报告已归档） >> "%GATELOG%"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%REP%\..\check_round_complete.ps1" -LogPath "%RUNLOG%" >nul 2>&1
+if errorlevel 1 (
+  if exist "%RUNLOG%" copy /y "%RUNLOG%" "%REP%\archive\tpch_partial_run%RUN%_%STAMP%.log" >nul 2>&1
+  echo [%date% %time%] round %RUN% PARTIAL：日志无完成标记（崩溃/被杀），仅归档日志不归档报告 >> "%GATELOG%"
+) else (
+  if exist "%REP%\tpch_report.md" copy /y "%REP%\tpch_report.md" "%REP%\archive\tpch_report_run%RUN%_%STAMP%.md" >nul 2>&1
+  echo [%date% %time%] round %RUN% done（报告已归档） >> "%GATELOG%"
+)
 set /a RUN+=1
 goto loop
 
@@ -186,10 +203,13 @@ if %FREEP% LSS 03 (
 goto :rc_watch
 
 :rc_round_done
+rem 与主循环 round_done 同防误判：进程消失≠完成，须日志含完成标记。
+rem 被 KILL 或崩溃（无标记）一律按 partial 处理：只归档日志，flag 保留。
 if not exist "%REP%\archive" mkdir "%REP%\archive"
-if defined RC_KILLED (
-  if exist "%REP%\tpch_report.md" copy /y "%REP%\tpch_report.md" "%REP%\archive\tpch_report_B_recluster_partial.md" >nul
-  echo [%date% %time%] RECLUSTER-KILLED（partial 已归档，flag 保留明晚重试） >> "%GATELOG%"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%REP%\..\check_round_complete.ps1" -LogPath "%RC_LOG%" >nul 2>&1
+if errorlevel 1 (
+  if exist "%RC_LOG%" copy /y "%RC_LOG%" "%REP%\archive\tpch_partial_B_recluster.log" >nul 2>&1
+  echo [%date% %time%] RECLUSTER-PARTIAL：日志无完成标记（崩溃/被杀），仅归档日志，flag 保留明晚重试 >> "%GATELOG%"
 ) else (
   if exist "%REP%\archive\tpch_report_B_recluster_sf05.md" del /q "%REP%\archive\tpch_report_B_recluster_sf05.md"
   if exist "%REP%\tpch_report.md" copy /y "%REP%\tpch_report.md" "%REP%\archive\tpch_report_B_recluster_sf05.md" >nul
