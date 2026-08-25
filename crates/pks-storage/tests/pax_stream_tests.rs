@@ -1,0 +1,186 @@
+//! plan36 S1a 前置门：.pax 流式物化 writer 的正确性测试。
+//!
+//! 验收链：流式写（PaxStreamTableWriter + Zstd）→ 读回必须与
+//! `load_table_from_file`（eager 读路径）完全兼容——行数、键序、列值、
+//! 尾部聚类键 TLV、旁车 idx 偏移全部对上。这是 S2 惰性扫描的地基：
+//! eager-vs-lazy 差分测试依赖"流式产物 == 官方读路径可读"先成立。
+
+use pks_common::entity::{EntityDef, FieldDef, FieldType};
+use pks_storage::pax_backend::utils::pax_stream::{PaxStreamTableWriter, read_pax_idx};
+use pks_storage::pax_backend::utils::{load_table_from_file, CompressionAlgo};
+use serde_json::json;
+
+fn stream_entity() -> EntityDef {
+    EntityDef {
+        table_name: "stream_t".into(),
+        fields: vec![
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "score".into(),
+                field_type: FieldType::F64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "note".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    }
+}
+
+fn row_json(i: i64) -> serde_json::Value {
+    json!({
+        "id": i,
+        "name": format!("name_{:05}", i * 7 % 1000),
+        "score": (i as f64) * 1.5,
+        "note": if i % 3 == 0 { serde_json::Value::Null } else { json!(format!("note {i}")) },
+    })
+}
+
+#[test]
+fn pax_stream_zstd_roundtrip_rows_keys_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let entity = stream_entity();
+    let path = dir.path().join("stream_t.pax");
+
+    // 3000 行 = 2 个满块 + 976 残余块，覆盖满块/尾块两条路径
+    let total = 3000u64;
+    let mut w =
+        PaxStreamTableWriter::create(&path, &entity, total, CompressionAlgo::Zstd, true).unwrap();
+    for i in 0..total as i64 {
+        w.push_row(i, row_json(i)).unwrap();
+    }
+    let blocks = w.finish().unwrap();
+    assert_eq!(blocks, 3, "3000 行 / 1024 = 2 满 + 1 尾");
+
+    // 官方 eager 读路径读回
+    let t = load_table_from_file(&path, &entity).unwrap();
+    assert_eq!(t.total_rows, 3000);
+    assert_eq!(t.cluster_by, None, "流式写无聚类键，尾 TLV 应为显式无键");
+
+    // 逐键逐列校验（点查路径 = key_index + 单行旋转）
+    for i in [0i64, 1, 1023, 1024, 2047, 2048, 2999] {
+        let row = t.get(i).expect("key 必须可点查");
+        let name = row.values[row
+            .field_names
+            .iter()
+            .position(|n| n == "name")
+            .unwrap()]
+        .clone();
+        let name_str: Option<String> = match &name {
+            pks_common::value::CompactValue::SmallStr(s) => Some(s.to_string()),
+            pks_common::value::CompactValue::String(s) => Some(s.clone()),
+            other => panic!("name 列应为字符串，got {other:?}"),
+        };
+        assert_eq!(
+            name_str.as_deref(),
+            Some(format!("name_{:05}", i * 7 % 1000).as_str())
+        );
+    }
+
+    // 全表抽查 null 语义与字符串值：i%3==0 的 note 为 Null
+    for i in [0i64, 1, 2, 3, 6, 1026] {
+        let row = t.get(i).unwrap();
+        let note_idx = row.field_names.iter().position(|n| n == "note").unwrap();
+        let note = row.values[note_idx].clone();
+        let note_str: Option<String> = match &note {
+            pks_common::value::CompactValue::SmallStr(s) => Some(s.to_string()),
+            pks_common::value::CompactValue::String(s) => Some(s.clone()),
+            pks_common::value::CompactValue::Null => None,
+            other => panic!("note 应为字符串/Null，got {other:?}"),
+        };
+        if i % 3 == 0 {
+            assert_eq!(note_str, None, "i={i} 的 note 应为 Null");
+        } else {
+            assert_eq!(note_str.as_deref(), Some(format!("note {i}").as_str()));
+        }
+    }
+}
+
+#[test]
+fn pax_stream_idx_offsets_point_at_block_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let entity = stream_entity();
+    let path = dir.path().join("stream_t.pax");
+
+    let total = 2048u64;
+    let mut w =
+        PaxStreamTableWriter::create(&path, &entity, total, CompressionAlgo::Zstd, true).unwrap();
+    for i in 0..total as i64 {
+        w.push_row(i, row_json(i)).unwrap();
+    }
+    w.finish().unwrap();
+
+    let idx = read_pax_idx(&path.with_extension("pax.idx"))
+        .unwrap()
+        .expect("idx 应存在");
+    assert_eq!(idx.len(), 2);
+    // 块 0 起始 = header(32) + 字段名表（4+len × 4 字段）
+    let names_bytes: usize = ["id", "name", "score", "note"]
+        .iter()
+        .map(|n| 4 + n.len())
+        .sum();
+    assert_eq!(idx[0].0, (32 + names_bytes) as u64);
+    // 块 1 紧随块 0 之后（偏移链无空洞）
+    assert_eq!(idx[1].0 > idx[0].0, true);
+    // 每块行数与 key 区间
+    assert_eq!(idx[0].1, 1024);
+    assert_eq!((idx[0].2, idx[0].3), (0, 1023));
+    assert_eq!(idx[1].1, 1024);
+    assert_eq!((idx[1].2, idx[1].3), (1024, 2047));
+
+    // 用 idx 偏移直接读块（S2 惰性扫描的姿势）验证可达
+    let bytes = std::fs::read(&path).unwrap();
+    let (block, consumed) =
+        pks_storage::pax_backend::utils::read_pax_block_from_slice(&bytes[idx[1].0 as usize..], 4)
+            .unwrap();
+    assert_eq!(block.row_count, 1024);
+    assert_eq!(block.keys.first(), Some(&1024));
+    assert!(consumed > 0 && consumed <= bytes.len() - idx[1].0 as usize);
+}
+
+#[test]
+fn pax_stream_rejects_wrong_total_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let entity = stream_entity();
+    let path = dir.path().join("stream_t.pax");
+
+    // 声称 2048 行但只推 1000 行 → finish 必须报块数不符
+    let mut w =
+        PaxStreamTableWriter::create(&path, &entity, 2048, CompressionAlgo::Zstd, true).unwrap();
+    for i in 0..1000i64 {
+        w.push_row(i, row_json(i)).unwrap();
+    }
+    let err = w.finish().unwrap_err();
+    assert!(err.to_string().contains("块数不符"), "got: {err}");
+}
+
+#[test]
+fn pax_stream_lz4_and_none_roundtrip() {
+    // 算法全覆盖：LZ4（默认）与 None（不压缩）路径同样可读回
+    for algo in [CompressionAlgo::Lz4, CompressionAlgo::None] {
+        let dir = tempfile::tempdir().unwrap();
+        let entity = stream_entity();
+        let path = dir.path().join("stream_t.pax");
+        let mut w = PaxStreamTableWriter::create(&path, &entity, 1024, algo, false).unwrap();
+        for i in 0..1024i64 {
+            w.push_row(i, row_json(i)).unwrap();
+        }
+        assert_eq!(w.finish().unwrap(), 1);
+        let t = load_table_from_file(&path, &entity).unwrap();
+        assert_eq!(t.total_rows, 1024, "{algo:?}");
+    }
+}

@@ -5,6 +5,7 @@ mod pax_io;
 mod pax_io_column;
 mod pax_io_read;
 mod pax_io_table;
+pub mod pax_stream;
 mod type_convert;
 mod zone_map;
 

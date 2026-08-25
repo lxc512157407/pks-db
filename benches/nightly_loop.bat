@@ -9,7 +9,9 @@ rem  直到指定结束时刻（默认 10:00），每轮报告自动归档。
 rem   用法：nightly_loop.bat [结束小时(默认10)] [TPCH_SF(默认50)]
 rem   二进制自动取 target\release\deps 下最新的 tpch_bench-*.exe
 rem   门控：起跑前/每轮前 无同事构建(cargo/rustc) + 空闲内存>=36GB
-rem   看门狗：运行中空闲内存 <3GB -> 熔断本轮（保机器）
+rem   看门狗：运行中可用内存(Available=free+standby, WMI PerfOS_Memory 口径) <3GB -> 熔断本轮（保机器）
+rem   注意：不用 FreePhysicalMemory——它不含 standby(page cache)，mmap 重负载下
+rem         free 趴低位而机器健康，会误杀健康轮（plan36 S0 修正）
 rem   记录：nightly_loop_gate.log（总览）；每轮 main_sf05_run<N>_<时间>.log；
 rem         每轮报告归档 reports\archive\tpch_report_run<N>_<时间>.md
 rem ============================================================
@@ -50,6 +52,10 @@ if not errorlevel 1 (
   exit /b 1
 )
 
+rem ==== plan33 B#4 一次性 recluster 轮（flag 存在才执行，子过程在文件末）====
+rem 触发文件：benches\reports\run_plan33_recluster_once.flag（成功后自删，只跑一次）
+if exist "%REP%\run_plan33_recluster_once.flag" call :plan33_recluster_once
+
 set RUN=1
 :loop
 for /f "tokens=1 delims=:" %%h in ("%time: =0%") do set NOW_H=%%h
@@ -58,8 +64,8 @@ if %NOW_H% GEQ %END_HOUR% (
   goto done
 )
 
-rem 每轮前门控：空闲内存 >=36GB + 无同事构建
-for /f %%a in ('powershell -NoProfile -Command "[math]::Floor((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1MB)"') do set FREE=%%a
+rem 每轮前门控：可用内存(Available 口径, 含 standby) >=36GB + 无同事构建
+for /f %%a in ('powershell -NoProfile -Command "[math]::Floor((Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory).AvailableBytes/1GB)"') do set FREE=%%a
 set FREEP=0%FREE%
 set FREEP=%FREEP:~-2%
 if %FREEP% LSS 36 (
@@ -84,12 +90,12 @@ set RUNLOG=%REP%\main_sf05_run%RUN%_%STAMP%.log
 wscript.exe "%VBS%"
 echo [%date% %time%] LAUNCH round=%RUN% free=%FREE%GB log=%RUNLOG% >> "%GATELOG%"
 
-rem 看门狗：每60s轮询；进程消失=本轮结束；free<3GB 熔断
+rem 看门狗：每60s轮询；进程消失=本轮结束；可用内存(Available) <3GB 熔断
 :watch
 %SystemRoot%\System32\timeout.exe /t 60 /nobreak >nul
 tasklist | findstr /I "tpch_bench" >nul 2>&1
 if errorlevel 1 goto round_done
-for /f %%a in ('powershell -NoProfile -Command "[math]::Floor((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1MB)"') do set FREE=%%a
+for /f %%a in ('powershell -NoProfile -Command "[math]::Floor((Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory).AvailableBytes/1GB)"') do set FREE=%%a
 set FREEP=0%FREE%
 set FREEP=%FREEP:~-2%
 if %FREEP% LSS 03 (
@@ -110,3 +116,84 @@ echo [%date% %time%] ==== 通宵循环结束 ==== >> "%GATELOG%"
 echo.
 echo 循环结束。总览日志：benches\reports\nightly_loop_gate.log
 pause
+exit /b 0
+
+rem ==================== plan33 B#4：一次性 recluster 轮（子过程） ====================
+rem 触发：benches\reports\run_plan33_recluster_once.flag 存在（干净跑完自删）
+rem 口径：TPCH_SF=%SF% + TPCH_RECLUSTER=1（load 后 lineitem 按 l_orderkey、
+rem       orders 按 o_orderkey 重排再跑 22 查），profile=release-fast——与已
+rem       归档的 A 轮 baseline（tpch_report_A_baseline_sf05.md）同档，A/B 可比。
+rem       先重建 bench：当前源码含受界 recluster + U64 修复（旧二进制跑 v1
+rem       整表物化会再次压死机器，不可用）。
+rem 门控：无同事构建 / cargo 在 PATH；失败只记日志不跑，flag 保留明晚再试。
+rem 看门狗：与主循环一致（Available<3GB 熔断，按精确映像名杀）；被熔断的轮
+rem       报告归档为 _partial 且 flag 保留（明晚重试），干净轮才删 flag。
+
+:plan33_recluster_once
+set "RC_DEPS=D:\pks-cache\pks-db\target\release-fast\deps"
+set "RC_LOG=%REP%\main_sf05_recluster.log"
+set "RC_BUILDLOG=%REP%\recluster_build.log"
+set "RC_KILLED="
+set CARGO_BUILD_JOBS=4
+
+where cargo >nul 2>&1
+if errorlevel 1 (
+  echo [%date% %time%] RECLUSTER-SKIP: cargo 不在 PATH >> "%GATELOG%"
+  goto :eof
+)
+tasklist | findstr /I "cargo rustc" >nul 2>&1
+if not errorlevel 1 (
+  echo [%date% %time%] RECLUSTER-SKIP: 同事构建在场，明晚再试 >> "%GATELOG%"
+  goto :eof
+)
+
+echo [%date% %time%] RECLUSTER-BUILD: release-fast 编译 bench（约 5 分钟） >> "%GATELOG%"
+cargo test --bench tpch_bench --features manual-bench,sql-full --profile release-fast --no-run > "%RC_BUILDLOG%" 2>&1
+if errorlevel 1 (
+  echo [%date% %time%] RECLUSTER-SKIP: 编译失败，见 recluster_build.log，明晚再试 >> "%GATELOG%"
+  goto :eof
+)
+
+set "RC_BIN="
+for /f "delims=" %%f in ('dir /b /o-d "%RC_DEPS%\tpch_bench-*.exe" 2^>nul') do if not defined RC_BIN set "RC_BIN=%RC_DEPS%\%%f"
+if not defined RC_BIN (
+  echo [%date% %time%] RECLUSTER-SKIP: release-fast deps 未找到 bench 二进制 >> "%GATELOG%"
+  goto :eof
+)
+for %%I in ("%RC_BIN%") do set "RC_BIN_NAME=%%~nxI"
+echo [%date% %time%] RECLUSTER-LAUNCH bin=%RC_BIN_NAME% >> "%GATELOG%"
+
+> "%VBS%" echo Set sh = CreateObject("WScript.Shell")
+>> "%VBS%" echo sh.Environment("PROCESS")("TPCH_SF") = "%SF%"
+>> "%VBS%" echo sh.Environment("PROCESS")("TPCH_RECLUSTER") = "1"
+>> "%VBS%" echo sh.CurrentDirectory = "F:\datachain\pks-db"
+>> "%VBS%" echo sh.Run "cmd /c %RC_BIN% > %RC_LOG% 2>&1", 0, False
+wscript.exe "%VBS%"
+
+:rc_watch
+%SystemRoot%\System32\timeout.exe /t 60 /nobreak >nul
+tasklist | findstr /I "tpch_bench" >nul 2>&1
+if errorlevel 1 goto :rc_round_done
+for /f %%a in ('powershell -NoProfile -Command "[math]::Floor((Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory).AvailableBytes/1GB)"') do set FREE=%%a
+set FREEP=0%FREE%
+set FREEP=%FREEP:~-2%
+if %FREEP% LSS 03 (
+  echo [%date% %time%] RECLUSTER-KILL: 可用内存 %FREE%GB 触熔断，终止 recluster 轮 >> "%GATELOG%"
+  taskkill /IM "%RC_BIN_NAME%" /F >nul 2>&1
+  set RC_KILLED=1
+  goto :rc_round_done
+)
+goto :rc_watch
+
+:rc_round_done
+if not exist "%REP%\archive" mkdir "%REP%\archive"
+if defined RC_KILLED (
+  if exist "%REP%\tpch_report.md" copy /y "%REP%\tpch_report.md" "%REP%\archive\tpch_report_B_recluster_partial.md" >nul
+  echo [%date% %time%] RECLUSTER-KILLED（partial 已归档，flag 保留明晚重试） >> "%GATELOG%"
+) else (
+  if exist "%REP%\archive\tpch_report_B_recluster_sf05.md" del /q "%REP%\archive\tpch_report_B_recluster_sf05.md"
+  if exist "%REP%\tpch_report.md" copy /y "%REP%\tpch_report.md" "%REP%\archive\tpch_report_B_recluster_sf05.md" >nul
+  del /q "%REP%\run_plan33_recluster_once.flag" >nul 2>&1
+  echo [%date% %time%] RECLUSTER-DONE（报告已归档 tpch_report_B_recluster_sf05.md，flag 已删） >> "%GATELOG%"
+)
+goto :eof
