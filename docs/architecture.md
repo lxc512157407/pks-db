@@ -69,7 +69,7 @@ PKS-DB 的架构核心不是“五层堆叠”，而是**一条二进制处理�
 > **这是开发规范，不是建议。** 新功能默认按此范式开发；现有功能改造时也优先
 > 朝这个方向重构（如 SM2/SM9 加密、CDC、脱敏、监控都可作为插件挪出去）。
 
-钩子管道已建好（[`src/hooks/`](../src/hooks/)：`PksHook` trait 10 挂载点 + `HookRegistry`）。
+钩子管道已建好（[`crates/pks-hooks/`](../crates/pks-hooks/)：`PksHook` trait 10 挂载点 + `HookRegistry`；具体插件在 [`crates/pks-engine/src/hooks/adapters.rs`](../crates/pks-engine/src/hooks/adapters.rs)——Plan34 拆分后 root `src/hooks/` 仅余转发 shim）。
 **任何横切能力，先做成插件，再挂到挂载点——而不是写进主路径。**
 
 **开发三步法**：
@@ -128,11 +128,25 @@ PKS-DB 的架构核心不是“五层堆叠”，而是**一条二进制处理�
 └─────────────────────────────────────────────────────────────┘
 ```
 
+### 物理 crate 布局（Plan34 workspace 拆分，2026-08）
+
+逻辑分层之上还有物理包边界——26 个成员 crate + 根包 `pks-db`（facade，保号：bins/benches/examples/跨域集成 tests 全留根，`pub use pks_x as x` 重导出使下游零感知）。速查（完整依赖图见 [plan34-workspace-crate-split.md](plans/plan34-workspace-crate-split.md)）：
+
+| 层 | crate |
+|:--|:--|
+| L0 契约 | `pks-common`（error/entity/codec/线上类型）· `pks-obs` · `pks-hooks` · `pks-plugin-core` |
+| L1 独立引擎 | `pks-crypto` · `pks-gpu` · `pks-bitcask`（L0 行缓冲）· `pks-fulltext` |
+| L2 存储/协议 | `pks-storage`（PAX 核心）· `pks-protocol`（DSQP 运行件）· feature crate×7（`pks-vector`/`pks-graph`/`pks-spatial`/`pks-learned-index`/`pks-approx`/`pks-matview`/`pks-ai`，feature 1:1 = optional dep） |
+| L3 执行 | `pks-distributed` · `pks-executor` · `pks-auth` |
+| L4/L5 组装+出口 | `pks-engine`（装配+具体 hooks 插件）· `pks-config` · `pks-sql-compat` · `pks-datafusion` · `pks-mcp` · `pks-pgwire` |
+
+root `src/` 各域目录（storage/executor/crypto/…）现在是**薄转发层**（`pub use pks_x::…`），既有 `crate::x::y` 内部路径全库零改动。
+
 ### L1 — Storage Engine（存储引擎）
 
 **真正的引擎是 PaxBackend（PAX 列存）**，不是 Bitcask。Bitcask 只是 PaxBackend 的 **L0 热区行缓冲**——一个常被误读为"独立 KV 引擎"的组件，实际是引擎内部的写入入口。
 
-**两层分工**（源码 [`pax_backend/mod.rs:168`](../src/storage/pax_backend/mod.rs)）：
+**两层分工**（源码 [`pax_backend/mod.rs:168`](../crates/pks-storage/src/pax_backend/mod.rs)）：
 - **L0 热区 = Bitcask**：写入先落 bitcask region，**追加写快、立即可读**（durability + 热区可见同时达成）。`BitcaskBackend` 自身 `Sync`，直接持有不加外层 Mutex（否则会序列化所有写、摧毁多核扩展性）。
 - **冷区 = PAX 列存**：后台观察 sealed region 热度，**冷区异步旋转成 PaxBlock**（`rotate_hot_to_cold`：行缓冲 → 一次性转置成列块 × N，~20µs，然后丢弃原行）。读时优先查 bitcask，miss 再走 pax 列存、只读目标列 + zone_map 跳过不匹配块（延迟物化）。
 - **热区 ↔ 冷区双向**：写满/不再读 → 降级冷区；被读一次产生引用 → 升迁回热区（详见数据流图「热区↔冷区双向」）。
@@ -146,9 +160,9 @@ PKS-DB 的架构核心不是“五层堆叠”，而是**一条二进制处理�
 - **PaxBlock 零拷贝**：冷区列块内存布局 = 磁盘布局 = 传输布局（无 Serialize，只在请求边界序列化）
 
 **模块结构**：
-- PaxBackend 引擎：[`pax_backend/`](../src/storage/pax_backend/) — `mod.rs`（引擎主体）/ `backend_impl.rs`（insert/update/delete）/ `pax_blocks.rs`（列块，旋转生成）/ `hot_region.rs`（热区 ref+TTL+EWMA）/ `wal_codec.rs`（WAL entry 编解码，替代已删 pax_wal）
-- L0 热区缓冲：[`bitcask/engine/`](../src/storage/bitcask/engine/) — `mod.rs` / `insert.rs` / `get.rs` / `scan.rs` / `direct_scan.rs` / `namespace_mgmt.rs`
-- 冷区后端可插拔：[`pax_backend/`](../src/storage/pax_backend/) 的 `BlockPersistence`（LocalFile 默认 / object-store / RPC 存算分离）
+- PaxBackend 引擎：[`pax_backend/`](../crates/pks-storage/src/pax_backend/) — `mod.rs`（引擎主体）/ `backend_impl.rs`（insert/update/delete）/ `pax_blocks.rs`（列块，旋转生成）/ `hot_region.rs`（热区 ref+TTL+EWMA）/ `wal_codec.rs`（WAL entry 编解码，替代已删 pax_wal）
+- L0 热区缓冲：[`bitcask/engine/`](../crates/pks-bitcask/src/bitcask/engine/) — `mod.rs` / `insert.rs` / `get.rs` / `scan.rs` / `direct_scan.rs` / `namespace_mgmt.rs`
+- 冷区后端可插拔：[`pax_backend/`](../crates/pks-storage/src/pax_backend/) 的 `BlockPersistence`（LocalFile 默认 / object-store / RPC 存算分离）
 
 **不选什么**：B-Tree 原地更新（写放大严重）、LSM-Tree（compaction 开销大）、独立 KV 引擎当存储层（bitcask 做行写入口够用，但查询要列存——故 PAX）。
 
@@ -290,7 +304,7 @@ flowchart LR
 - `RaftReplicationHook::on_batch_flushed`（`wal_hook.rs:198`）：Multi-Raft 按 shard 分组，不同 shard 走不同 Raft 日志，完全独立并发
 - `GroupCommitWal`（`group_commit.rs`）：多个客户端并发写入，在同一个 1ms（默认，可配 max_batch_wait；预设 high_throughput=2ms / embedded_emmc=100ms）窗口内被合并为一次 fsync
 
-**为什么攒批是钩子、且在节点外**：WAL 的 after 钩子（现源码名 `on_batch_flushed`，[`wal_hook.rs:37`](../src/distributed/wal_hook.rs)；统一钩子 trait 后叫 `on_batch`）在 WAL flush 后触发，接收的是已攒成批的 `&[WalEntry]`，做的就是"攒批 + Raft flow 复制"。把攒批抽象成这个钩子，意味着**节点接到的永远是批量**——节点设计因此简化：只管处理批量（判行写/列写），不再自己收集、不再等窗口。**批量根本不触发这个钩子**（数量已知，直接组装写，不经窗口）；只有并发走 ⑤。多节点的 Raft flow 也是钩子的一部分（攒成批后一次性复制，比逐条复制高效）；单节点这个 flow 被跳过，只攒批——这就是"单节点=分布式特例"：同一套骨架，单节点只是少了 flow 复制。
+**为什么攒批是钩子、且在节点外**：WAL 的 after 钩子（现源码名 `on_batch_flushed`，[`wal_hook.rs:37`](../crates/pks-distributed/src/wal_hook.rs)；统一钩子 trait 后叫 `on_batch`）在 WAL flush 后触发，接收的是已攒成批的 `&[WalEntry]`，做的就是"攒批 + Raft flow 复制"。把攒批抽象成这个钩子，意味着**节点接到的永远是批量**——节点设计因此简化：只管处理批量（判行写/列写），不再自己收集、不再等窗口。**批量根本不触发这个钩子**（数量已知，直接组装写，不经窗口）；只有并发走 ⑤。多节点的 Raft flow 也是钩子的一部分（攒成批后一次性复制，比逐条复制高效）；单节点这个 flow 被跳过，只攒批——这就是"单节点=分布式特例"：同一套骨架，单节点只是少了 flow 复制。
 
 **批量直接写、并发提前组装（投机列拼装）**：WAL 在 ④ 就知道这批是**批量**还是**并发**——这是后续路径的分水岭，画成和"判列写阈值"一样的判断框（`批量?`）。
 
@@ -311,11 +325,11 @@ flowchart LR
 
 图中虚框 `before_node` / `after_node` 是节点前/后的观测点。要测"闸门到节点总延迟"就 `before_gate` + `after_node`，不用改 trait。命名一律 `before_x`/`after_x`（动词在前），禁 `x_before`/`x_after`——IDE 里输入 `before_`/`after_` 即列出全部前后置钩子。详见下节「钩子体系」。
 
-**统一 Hook trait 已落地（旧 trait 已全删）**：`src/hooks/mod.rs` 定义统一 `PksHook` trait（10 挂载点：`on_access`(②) + before_gate/after_gate/before_wal/after_wal/before_batch/on_batch/after_batch/before_node/after_node，默认全 noop）+ `HookCtx`/`AccessCtx` + `HookRegistry`。`src/hooks/adapters.rs` 把横切能力直接实现为 `PksHook`（9 插件：Authz/Freshness/AuditLeader/AuditNode/RaftFlow + AccessLogHook(on_access 访问记录)、HotRegionHook(after_wal 热区注册)、AuditValueHook(after_wal 审计取值)、CdcHook(after_wal CDC 事件捕获)），逻辑内联不再委托旧 impl。`HookRegistry` 存入 `PksDb.hook_registry`（入口层共享），HTTP/mcp 层和分布式层共同触发。详见 [`docs/deep-dive/hook-system-design.md`]。旧 4 trait（`LeaderDmlBeforeHook`/`LeaderDmlAfterHook`/`ApplyBeforeHook`/`ApplyAfterHook` + `HookManager`）已删；仅留 `WriteLogger`（审计 logger trait，被审计适配器持有）+ `WalReplicationHook`（Raft 复制核心，被 `RaftFlowHook` 包装）。
+**统一 Hook trait 已落地（旧 trait 已全删）**：`crates/pks-hooks/src/lib.rs`（root `src/hooks/mod.rs` 转发）定义统一 `PksHook` trait（10 挂载点：`on_access`(②) + before_gate/after_gate/before_wal/after_wal/before_batch/on_batch/after_batch/before_node/after_node，默认全 noop）+ `HookCtx`/`AccessCtx` + `HookRegistry`。`crates/pks-engine/src/hooks/adapters.rs` 把横切能力直接实现为 `PksHook`（9 插件：Authz/Freshness/AuditLeader/AuditNode/RaftFlow + AccessLogHook(on_access 访问记录)、HotRegionHook(after_wal 热区注册)、AuditValueHook(after_wal 审计取值)、CdcHook(after_wal CDC 事件捕获)），逻辑内联不再委托旧 impl。`HookRegistry` 存入 `PksDb.hook_registry`（入口层共享），HTTP/mcp 层和分布式层共同触发。详见 [`docs/deep-dive/hook-system-design.md`]。旧 4 trait（`LeaderDmlBeforeHook`/`LeaderDmlAfterHook`/`ApplyBeforeHook`/`ApplyAfterHook` + `HookManager`）已删；仅留 `WriteLogger`（审计 logger trait，被审计适配器持有）+ `WalReplicationHook`（Raft 复制核心，被 `RaftFlowHook` 包装）。
 
 **挂载点接入状态（9/10 已接入主路径）**：on_access（sm9_auth_middleware 5处）/ before_gate·after_gate（remote_backend 闸门短路+单/多节点后置）/ before_wal·after_wal（shared_wal WAL写前后 + remote_backend 单节点）/ before_batch·after_batch（shared_wal 攒批前后）/ before_node·after_node（state_machine apply 前后）。**唯一例外 `on_batch`（Raft flow）仍走 `WalReplicationHook::on_batch_flushed`**——这是有意的：Raft 复制是关键路径，不冒风险接管，`RaftFlowHook` 适配器预留给后续全量迁移。
 
-**热区注册提到 WAL 同级（性能关键）**：热区注册做成 `after_wal` 钩子，和 WAL/攒批钩子在同一层（④~⑤），**写入瞬间就注册进热区**。读路径直接命中热区内存，不用往下穿透到 PaxBackend 引擎层。当前实现里热区注册在 PaxBackend 深处（[`pax_backend/backend_impl.rs:180`](../src/storage/pax_backend/backend_impl.rs) 等每个 insert/update/delete 内部），读要穿透好几层——提上来后路径变浅、更快。这也统一了热区和 WAL 的生命周期：WAL 落盘的瞬间热区就生效，两者不再错位。
+**热区注册提到 WAL 同级（性能关键）**：热区注册做成 `after_wal` 钩子，和 WAL/攒批钩子在同一层（④~⑤），**写入瞬间就注册进热区**。读路径直接命中热区内存，不用往下穿透到 PaxBackend 引擎层。当前实现里热区注册在 PaxBackend 深处（[`pax_backend/backend_impl.rs:180`](../crates/pks-storage/src/pax_backend/backend_impl.rs) 等每个 insert/update/delete 内部），读要穿透好几层——提上来后路径变浅、更快。这也统一了热区和 WAL 的生命周期：WAL 落盘的瞬间热区就生效，两者不再错位。
 
 **热区↔冷区双向（升迁 + 降级）**：热区不是只进不出的单向漏斗，它和冷区是一对对称的缓存层级——
 - **降级（HOT → COLD）**：TTL 到 + 无访问 → 淘汰到冷区。写得多、不再读的数据下沉。
@@ -513,10 +527,10 @@ flowchart LR
 
 | 能力 | 当前状态 | 代码锚点 |
 |:---|:---|:---|
-| **冷层后端可插拔** | ✅ 已实现。`BlockPersistence` trait 四后端：`LocalFile`（默认）/ `ObjectStore`（feature `object-store`）/ `Remote`（RPC 存算分离）/ `SharedWal`（Phase3 全局 LSN） | `src/storage/tiered_store/backends/` + `src/distributed/block_persistence.rs` |
-| **无状态计算节点** | ✅ 已接线。`StatelessComputeNode` 接入 PksDb + 增量重放 + `--compute-node` 入口 | `src/distributed/stateless_compute.rs` |
-| **存算分离模式切换** | ✅ 已实现。`[cluster].mode = Coupled \| Disaggregated` + `with_shared_wal` 语义拆分 | `src/engine/builder.rs` |
-| **PAX 冷层零拷贝** | ✅ 已实现。PaxBlock 内存布局=磁盘布局=传输布局，对象存储读出的字节可直接使用 | `src/storage/pax_backend/pax_blocks.rs` |
+| **冷层后端可插拔** | ✅ 已实现。`BlockPersistence` trait 四后端：`LocalFile`（默认）/ `ObjectStore`（feature `object-store`）/ `Remote`（RPC 存算分离）/ `SharedWal`（Phase3 全局 LSN） | `crates/pks-storage/src/tiered_store/backends/` + `crates/pks-distributed/src/block_persistence.rs` |
+| **无状态计算节点** | ✅ 已接线。`StatelessComputeNode` 接入 PksDb + 增量重放 + `--compute-node` 入口 | `crates/pks-distributed/src/stateless_compute.rs` |
+| **存算分离模式切换** | ✅ 已实现。`[cluster].mode = Coupled \| Disaggregated` + `with_shared_wal` 语义拆分 | `crates/pks-engine/src/builder.rs` |
+| **PAX 冷层零拷贝** | ✅ 已实现。PaxBlock 内存布局=磁盘布局=传输布局，对象存储读出的字节可直接使用 | `crates/pks-storage/src/pax_backend/pax_blocks.rs` |
 
 #### 云原生缺口（三阶段路线图）
 
@@ -557,7 +571,7 @@ flowchart LR
 | `GET /healthz` | Liveness probe（进程存活） | `k8s_healthz_response()` 固定返回 `{"status":"ok"}` |
 | `GET /readyz` | Readiness probe（服务就绪） | `k8s_readyz_response()` 检查 `PksDb::is_distributed()` + `distributed().is_some()` |
 
-- 代码：`src/mcp/http.rs:355-356` 路由 + `src/mcp/http_helpers.rs:24-41` 响应构造
+- 代码：`crates/pks-mcp/src/http.rs:355-356` 路由 + `crates/pks-mcp/src/http_helpers.rs:24-41` 响应构造
 - 无 auth，K8s kubelet 可直接调用（无需 API Key）
 
 **优雅关闭**：
@@ -565,7 +579,7 @@ flowchart LR
 - SIGTERM（K8s 默认）+ SIGINT（Ctrl+C）双信号监听
 - Unix：`tokio::signal::unix::signal(SignalKind::terminate())` + `ctrl_c()`
 - 非 Unix：回退到仅 Ctrl+C
-- 代码：`src/mcp/http.rs:210-230`
+- 代码：`crates/pks-mcp/src/http.rs:210-230`
 
 **Dockerfile**：
 
@@ -614,10 +628,10 @@ flowchart LR
 
 | 算法 | 用途 | 代码位置 |
 |:---|:---|:---|
-| **SM9（IBC）** | 身份认证（分布式 / AI / 多租户首选） | `src/crypto/sm9/` |
-| **SM2** | 独立密钥对签名（超管 bootstrap / 外部 IdP 桥 / HSM） | `src/crypto/sm2/` |
-| **SM3** | 凭证哈希 + 请求规范化 + 审计哈希链 | `src/crypto/sm3/` |
-| **SM4-GCM** | 凭证落盘加密 + 会话令牌加密 | `src/storage/secure_record/`（codec.rs / gmcrypto_provider.rs / internal_provider.rs） |
+| **SM9（IBC）** | 身份认证（分布式 / AI / 多租户首选） | `crates/pks-crypto/src/crypto/sm9/` |
+| **SM2** | 独立密钥对签名（超管 bootstrap / 外部 IdP 桥 / HSM） | `crates/pks-crypto/src/crypto/sm2/` |
+| **SM3** | 凭证哈希 + 请求规范化 + 审计哈希链 | `crates/pks-crypto/src/crypto/sm3/` |
+| **SM4-GCM** | 凭证落盘加密 + 会话令牌加密 | `crates/pks-bitcask/src/secure_record/`（codec.rs / gmcrypto_provider.rs / internal_provider.rs） |
 
 > **`crypto-gm` Feature 门控**：上表全部国密算法（SM2/SM3/SM4/SM9 + big_int/field/ec 等基础设施）受 `crypto-gm` feature 门控（`Cargo.toml`，默认启用）。关闭后降级：SM9 认证→API Key、SM3 哈希链→SHA-256、SM4 加密→PassthroughEncryptor 明文、crypto_guard→跳过。`rng`（通用 CSPRNG）始终常驻。
 
@@ -664,27 +678,27 @@ L0  Principal + SM9/SM2/API-Key/密码（已验证，绑入 via）
 
 | 组件 | 状态 | 代码锚点 |
 |:---|:---|:---|
-| RBAC 主干（角色×操作矩阵） | **部分实现（fail-closed）**。`dispatch_guard::authorize` 默认 DML 拒绝（仅只读 Select/Aggregate/VectorSearch/TextSearch/HybridSearch 放行），需注入 `RbacAuthorizer` 才放行 DML（🔴-18.99 修复）；SQL DCL 仍不支持 | `src/executor/dispatch_guard.rs:69`（authorize doc） |
-| RLS 行过滤 | **两层已实现**。① 租户过滤（`auth/rls.rs`，按 tenant_id 注入 WHERE）；② **归属章默认行级安全**（`auth/owner_stamp.rs`，`_pks_owner` 系统列 + strip-then-inject + OwnershipGateHook WAL 前闸门，C/S·分布式·云默认 owner 档——每用户默认只见自己的行，零策略配置）。注意：`sensitive/hidden` 字段是**列脱敏**（FieldSecurity），非 RLS 行过滤——两者互补 | `src/auth/rls.rs` / `src/auth/owner_stamp.rs` / [`docs/features/ownership-rls.md`](features/ownership-rls.md) |
-| 列级权限（等保/GDPR 场景） | **已实现**（`auth/column_security.rs`，`ColumnSecurityPolicy` 注册 `(table,column)→allowed_roles`，SELECT 响应构建自动移除不可见列；`DsqpExecutor::with_column_security` 注入） | `src/auth/column_security.rs` / `src/executor/select.rs` |
-| 输出脱敏（最低成本方案） | **部分实现**。`sensitive` 字段展示层 mask，非访问控制 | `src/executor/field_security.rs` |
+| RBAC 主干（角色×操作矩阵） | **部分实现（fail-closed）**。`dispatch_guard::authorize` 默认 DML 拒绝（仅只读 Select/Aggregate/VectorSearch/TextSearch/HybridSearch 放行），需注入 `RbacAuthorizer` 才放行 DML（🔴-18.99 修复）；SQL DCL 仍不支持 | `crates/pks-executor/src/dispatch_guard.rs:69`（authorize doc） |
+| RLS 行过滤 | **两层已实现**。① 租户过滤（`auth/rls.rs`，按 tenant_id 注入 WHERE）；② **归属章默认行级安全**（`auth/owner_stamp.rs`，`_pks_owner` 系统列 + strip-then-inject + OwnershipGateHook WAL 前闸门，C/S·分布式·云默认 owner 档——每用户默认只见自己的行，零策略配置）。注意：`sensitive/hidden` 字段是**列脱敏**（FieldSecurity），非 RLS 行过滤——两者互补 | `crates/pks-auth/src/rls.rs` / `crates/pks-auth/src/owner_stamp.rs` / [`docs/features/ownership-rls.md`](features/ownership-rls.md) |
+| 列级权限（等保/GDPR 场景） | **已实现**（`auth/column_security.rs`，`ColumnSecurityPolicy` 注册 `(table,column)→allowed_roles`，SELECT 响应构建自动移除不可见列；`DsqpExecutor::with_column_security` 注入） | `crates/pks-auth/src/column_security.rs` / `crates/pks-executor/src/select.rs` |
+| 输出脱敏（最低成本方案） | **部分实现**。`sensitive` 字段展示层 mask，非访问控制 | `crates/pks-executor/src/field_security.rs` |
 
 ### 当前代码状态
 
 | 组件 | 状态 | 代码锚点 |
 |:---|:---|:---|
-| SM9 密钥生成 + 签名 + 验签 | **已实现** | `src/crypto/sm9/key.rs` / `sign.rs` |
-| SM2 密钥对 + 签名 + 验签 | **已实现** | `src/crypto/sm2/` |
-| SM3 摘要 | **已实现** | `src/crypto/sm3/` |
-| SM4-GCM 行级加密（SecureRecord） | **已实现** | `src/storage/secure_record/` |
-| 全局 API Key（check_auth） | **已实现** | `src/mcp/http_security.rs:82` |
-| 沙箱模式（操作白名单 + 表级权限 + QPS） | **已实现，默认关闭** | `src/storage/sandbox.rs` |
-| SM9 客户端认证（HTTP 中间件） | **已接线**。`Sm9Authenticator::verify_request` 在 `sm9_auth_middleware.rs` 验证客户端签名 + `SessionStore` 会话管理 | `src/mcp/sm9_auth_middleware.rs:61` / `src/auth/sm9_auth.rs` |
-| SM9 节点间认证（Raft 通信） | **已接线（opt-in，默认关）**。`NodeAuthenticator` 在 `distributed/node_auth.rs` 对 RPC 消息签名/验签；`node_auth_config` 默认 `None`，需 `.with_node_auth()` 显式启用 | `src/distributed/node_auth.rs` |
-| 权限前置钩子（AuthzHook） | **已实现（PksHook 插件）** | `src/hooks/adapters.rs`（`AuthzHook`，`before_gate` 可短路；挂载点接入 remote_backend.rs `run_before_gate`） |
-| 归属章闸门（OwnershipGateHook） | **已实现（PksHook 插件，默认启用）**。WAL 前按行 owner 强制：Insert 盖章值+key 碰撞校验 / Update·Delete 现有行匹配；批量整批判；孤儿行仅超管 | `src/hooks/adapters.rs:435` / [`docs/features/ownership-rls.md`](features/ownership-rls.md) |
-| RBAC + RLS + 列级权限 | **已实现**。RBAC fail-closed 默认（无 Authorizer 时 DML 拒绝）+ `RbacAuthorizer` 可注入 + 租户过滤 + 归属章行级安全 + 列级权限（ColumnSecurity）均接线 | `src/executor/dispatch_guard.rs:69` / `src/auth/rls.rs` / `src/auth/owner_stamp.rs` / `src/auth/column_security.rs` |
-| dispatch_guard 内 SM9 用法 | **已修复**（S23.0）。原自签自验已移除；模块头注释（`:5`）+ `authorize` doc（`:69`）说明 fail-closed 策略。正确客户端认证在 `sm9_auth_middleware.rs` | `src/executor/dispatch_guard.rs:5`（模块头）/ `:69`（authorize doc） |
+| SM9 密钥生成 + 签名 + 验签 | **已实现** | `crates/pks-crypto/src/crypto/sm9/key.rs` / `sign.rs` |
+| SM2 密钥对 + 签名 + 验签 | **已实现** | `crates/pks-crypto/src/crypto/sm2/` |
+| SM3 摘要 | **已实现** | `crates/pks-crypto/src/crypto/sm3/` |
+| SM4-GCM 行级加密（SecureRecord） | **已实现** | `crates/pks-bitcask/src/secure_record/` |
+| 全局 API Key（check_auth） | **已实现** | `crates/pks-mcp/src/http_security.rs:82` |
+| 沙箱模式（操作白名单 + 表级权限 + QPS） | **已实现，默认关闭** | `crates/pks-storage/src/sandbox.rs` |
+| SM9 客户端认证（HTTP 中间件） | **已接线**。`Sm9Authenticator::verify_request` 在 `sm9_auth_middleware.rs` 验证客户端签名 + `SessionStore` 会话管理 | `crates/pks-mcp/src/sm9_auth_middleware.rs:61` / `crates/pks-auth/src/sm9_auth.rs` |
+| SM9 节点间认证（Raft 通信） | **已接线（opt-in，默认关）**。`NodeAuthenticator` 在 `distributed/node_auth.rs` 对 RPC 消息签名/验签；`node_auth_config` 默认 `None`，需 `.with_node_auth()` 显式启用 | `crates/pks-distributed/src/node_auth.rs` |
+| 权限前置钩子（AuthzHook） | **已实现（PksHook 插件）** | `crates/pks-engine/src/hooks/adapters.rs`（`AuthzHook`，`before_gate` 可短路；挂载点接入 remote_backend.rs `run_before_gate`） |
+| 归属章闸门（OwnershipGateHook） | **已实现（PksHook 插件，默认启用）**。WAL 前按行 owner 强制：Insert 盖章值+key 碰撞校验 / Update·Delete 现有行匹配；批量整批判；孤儿行仅超管 | `crates/pks-engine/src/hooks/adapters.rs:435` / [`docs/features/ownership-rls.md`](features/ownership-rls.md) |
+| RBAC + RLS + 列级权限 | **已实现**。RBAC fail-closed 默认（无 Authorizer 时 DML 拒绝）+ `RbacAuthorizer` 可注入 + 租户过滤 + 归属章行级安全 + 列级权限（ColumnSecurity）均接线 | `crates/pks-executor/src/dispatch_guard.rs:69` / `crates/pks-auth/src/rls.rs` / `crates/pks-auth/src/owner_stamp.rs` / `crates/pks-auth/src/column_security.rs` |
+| dispatch_guard 内 SM9 用法 | **已修复**（S23.0）。原自签自验已移除；模块头注释（`:5`）+ `authorize` doc（`:69`）说明 fail-closed 策略。正确客户端认证在 `sm9_auth_middleware.rs` | `crates/pks-executor/src/dispatch_guard.rs:5`（模块头）/ `:69`（authorize doc） |
 | Cedar/Zanzibar/JIT/Macaroon 插件 | **未实现**。`SecurityPolicyPlugin` trait 占位 | `src/auth/` |
 
 ### 执行点
@@ -700,9 +714,9 @@ L0  Principal + SM9/SM2/API-Key/密码（已验证，绑入 via）
 
 | 层 | 模块 | 触发时机 | 内容 | 持久化 | 代码锚点 |
 |:---|:---|:---|:---|:---|:---|
-| **访问记录** | `AuditLogManager::record_access` / `on_access` 钩子 | ②（认证之前，凡到即记） | 谁/何时/调了什么/耗时/成功否 | 异步 append-only 表 `__audit_log` | `src/protocol/audit_log.rs` |
-| **WAL** | `GroupCommitWal` / `RaftLogStore` | ④（认证后、攒批分流前） | 原子化写动作（redo） | 本地 WAL 文件 + Raft 日志 | `src/storage/wal/` / `src/distributed/raft_log.rs` |
-| **审计日志** | `AuditLogManager::audit` + 钩子 | ④b（数据实际变更时） | Old/New Value + 影响行 + 操作人 | 异步 append-only 表 `__audit_log`（WORM + SM3 链） | `src/protocol/audit_log.rs` |
+| **访问记录** | `AuditLogManager::record_access` / `on_access` 钩子 | ②（认证之前，凡到即记） | 谁/何时/调了什么/耗时/成功否 | 异步 append-only 表 `__audit_log` | `crates/pks-executor/src/audit/audit_log.rs` |
+| **WAL** | `GroupCommitWal` / `RaftLogStore` | ④（认证后、攒批分流前） | 原子化写动作（redo） | 本地 WAL 文件 + Raft 日志 | `crates/pks-storage/src/wal/` / `crates/pks-distributed/src/raft_log.rs` |
+| **审计日志** | `AuditLogManager::audit` + 钩子 | ④b（数据实际变更时） | Old/New Value + 影响行 + 操作人 | 异步 append-only 表 `__audit_log`（WORM + SM3 链） | `crates/pks-executor/src/audit/audit_log.rs` |
 
 ### WriteLogger 插件体系
 
@@ -722,7 +736,7 @@ pub trait WriteLogger: Send + Sync {
 - `LogContext` 包含 `agent_id / operation / table / filters / result / rows_affected / trace_id / ip / extend`
 
 **当前代码状态**：
-- 插件 trait 已定义（`src/auth/leader_dml_hooks.rs`），`WriteLogger` 由 `AuditLeaderHook`/`AuditNodeHook` 两个 PksHook 适配器持有（`src/hooks/adapters.rs`）
+- 插件 trait 已定义（`crates/pks-engine/src/hooks/write_logger.rs（WriteLogger trait 所在）`），`WriteLogger` 由 `AuditLeaderHook`/`AuditNodeHook` 两个 PksHook 适配器持有（`crates/pks-engine/src/hooks/adapters.rs`）
 - 当前生产路径只注册 `AuditLogManagerLogger`（内置，builder 构造时注入两个适配器）
 - 无外部日志 sink 的现成实现（Kafka/Elasticsearch/Syslog 需扩展 builder 注入或为 HookRegistry 增加便捷方法）
 
@@ -734,11 +748,11 @@ pub trait WriteLogger: Send + Sync {
 
 | 系统表 | 用途 | 主键 / Key 策略 | 读路径 | 不可变 | Key 迁移历史 | 定义位置 |
 |:---|:---|:---|:---|:---|:---|:---|
-| `__audit_log` | 审计日志（Old/New Value + 操作人 + 影响行 + `prev_hash`(SM3链) + `record_type`(access/audit)） | I64 自增主键（与存储 key 同值） | scan（倒序取最新） | **是**（`IMMUTABLE_TABLES` 保护） | 无 | `src/protocol/audit_table.rs:35` |
-| `__foreign_tables` | 外部表本地化元数据（source_id → pks_table 映射） | `stable_str_key(source_id)`（SipHash） | scan + 按 source_id 过滤 | 否 | 字节求和 → SipHash（`migrate_foreign_table_keys`） | `src/datafusion/copy_engine.rs:1079` |
-| `__migration_tasks` | 迁移任务状态（rows_processed / last_offset / status） | `stable_str_key(task_id)`（SipHash） | scan + 按 task_id 过滤 | 否 | 字节求和 → SipHash（`migrate_version_keys` 同时处理 tasks+versions） | `src/datafusion/migration_tasks.rs:34` |
-| `__migration_versions` | 迁移版本记录（版本 ID / 回滚脚本 / 行数） | `stable_str_key(version_id)`（SipHash） | scan + 按 version_id 过滤 | 否 | `wrapping_add` → SipHash（`migrate_version_keys`） | `src/datafusion/migration_tasks.rs:124` |
-| `__mapping_templates` | 映射模板（name → mapping 配置） | `stable_str_key(name)`（SipHash） | scan + 按 name 过滤 | 否 | 字节求和 → SipHash（`migrate_template_keys`） | `src/datafusion/mapping_engine.rs:892` |
+| `__audit_log` | 审计日志（Old/New Value + 操作人 + 影响行 + `prev_hash`(SM3链) + `record_type`(access/audit)） | I64 自增主键（与存储 key 同值） | scan（倒序取最新） | **是**（`IMMUTABLE_TABLES` 保护） | 无 | `crates/pks-executor/src/audit/audit_table.rs:35` |
+| `__foreign_tables` | 外部表本地化元数据（source_id → pks_table 映射） | `stable_str_key(source_id)`（SipHash） | scan + 按 source_id 过滤 | 否 | 字节求和 → SipHash（`migrate_foreign_table_keys`） | `crates/pks-datafusion/src/copy_engine.rs:1079` |
+| `__migration_tasks` | 迁移任务状态（rows_processed / last_offset / status） | `stable_str_key(task_id)`（SipHash） | scan + 按 task_id 过滤 | 否 | 字节求和 → SipHash（`migrate_version_keys` 同时处理 tasks+versions） | `crates/pks-datafusion/src/migration_tasks.rs:34` |
+| `__migration_versions` | 迁移版本记录（版本 ID / 回滚脚本 / 行数） | `stable_str_key(version_id)`（SipHash） | scan + 按 version_id 过滤 | 否 | `wrapping_add` → SipHash（`migrate_version_keys`） | `crates/pks-datafusion/src/migration_tasks.rs:124` |
+| `__mapping_templates` | 映射模板（name → mapping 配置） | `stable_str_key(name)`（SipHash） | scan + 按 name 过滤 | 否 | 字节求和 → SipHash（`migrate_template_keys`） | `crates/pks-datafusion/src/mapping_engine.rs:892` |
 
 **Key 策略说明**：
 - `stable_str_key`：SipHash（`DefaultHasher` 固定种子），碰撞概率 ~2^-64，工程上可忽略。
@@ -746,7 +760,7 @@ pub trait WriteLogger: Send + Sync {
 - 除 `__audit_log` 外，其余系统表读路径均为 `scan` + Rust 端按主键字段过滤。原因：bitcask 的 `get()` 对刚创建的 namespace 有兼容性问题（返回 `namespace not found`），且系统表行数少（几十到几百行量级），scan 开销可忽略。
 
 **不可变保护**：
-- 运行时只有 `__audit_log` 被标记为不可变（`src/protocol/system_tables.rs:27`），禁止 DELETE/TRUNCATE。
+- 运行时只有 `__audit_log` 被标记为不可变（`crates/pks-protocol/src/system_tables.rs:27`），禁止 DELETE/TRUNCATE。
 - 其他系统表可正常 DML（迁移任务会暂停/恢复/重试，必须可写）。
 
 ## 已建未接线模块（built-but-not-wired）
@@ -774,27 +788,27 @@ pub trait WriteLogger: Send + Sync {
 
 | 组件 / 能力 | 架构目标 | 当前代码状态 | 代码锚点 | 缺口类型 |
 |:---|:---|:---|:---|:---|
-| **访问记录（②）** | 认证之前记录所有到达请求（含认证失败/权限拒绝），凡到即记 | **已实现（钩子化）**。`on_access` 挂载点（PksHook，认证之前触发）+ `AccessLogHook`（钩子实现，调 `record_access`）。SM9 路径 `dispatch_sm9` 在各阶段经 `hook_registry.run_on_access` 触发（attempt→auth_failed/rate_limited/success）；API Key 路径直接调（行为等价） | `src/hooks/mod.rs`（on_access）/ `src/hooks/adapters.rs`（AccessLogHook）/ `src/mcp/sm9_auth_middleware.rs:214` | 已落地 |
-| **投机列拼装** | 并发攒批窗口空闲时异步拼列，窗口关闭时手里已有行数组 + 列两份，达阈值直接用列 | **未实现**。当前 `GroupCommitWal` 仅攒行数组，无异步拼列逻辑 | `src/storage/wal/group_commit_batch.rs` | 未实现 |
-| **批量快路径** | 批量（数量已知）直接组装写，不经攒批窗口 | **已实现**。当前批量直接走组装写路径 | `src/storage/wal/group_commit_batch.rs` | — |
-| **审计 Old/New Value 同步取值** | `after_wal` 钩子同步读旧值 + 组装新值，时机正确（数据未覆盖） | **已实现**。`AuditEntry` 有 `old_value`/`new_value` 字段（audit_log.rs:82/85），executor 捕获；`AuditValueHook`（PksHook）在 `after_wal` 叠加触发 | `src/protocol/audit_log.rs:82` / `src/hooks/adapters.rs` | 已落地 |
-| **审计 SM3 哈希链** | 每条审计记录含前一条 hash，断裂告警，WORM | **已实现**。`AuditEntry.prev_hash` + `flush_batch` 链式 SM3 + `attach_storage` 恢复 last_hash 续链 + `verify_audit_chain()` 校验 | `src/protocol/audit_log.rs` / `src/crypto/sm3` | 已落地 |
-| **RLS 行过滤** | 按 principal.tenant_id 注入 WHERE 条件，限制用户只能读写本租户的行 | **已实现**。`auth/rls.rs`（`RlsConfig` + `apply_rls_filters`）在 executor `extract_table_filters` 自动注入；select/update/delete 三路覆盖；越权（传别人 tenant_id）拒绝。注意：`FieldSecurity`（select.rs:230）是**列脱敏**非行过滤，两者互补 | `src/auth/rls.rs` / `src/executor/utils.rs:52` | 已落地 |
-| **列级权限** | 等保/GDPR 场景下控制用户可见列 | **已实现**。`ColumnSecurityPolicy` 注册 `(table,column)→allowed_roles`；`ColumnSecurity::filter_response` 在 SELECT 响应构建时按当前 Principal 角色移除不可见列；`DsqpExecutor::with_column_security` 注入；super_admin 始终可见 | `src/auth/column_security.rs` / `src/executor/select.rs:263` / `src/executor/state.rs:218` | 已落地 |
-| **统一 Hook trait** | 全链路 `before_x`/`after_x` 钩子，默认 noop，横切面插入 | **已落地（旧 trait 已全删，统一为 PksHook）**。`src/hooks/mod.rs` 定义 `PksHook` trait（**10 挂载点**默认全 noop：`on_access`+`before_gate/after_gate/before_wal/after_wal/before_batch/on_batch/after_batch/before_node/after_node`）+ `HookCtx`/`AccessCtx` + `HookRegistry`；`src/hooks/adapters.rs` 有 **9 个插件实现**（Authz/Freshness/AuditLeader/AuditNode/RaftFlow + AccessLogHook/HotRegionHook/AuditValueHook/CdcHook，均直接 `impl PksHook` 不再委托旧 impl）。挂载点 9/10 接入主路径（`on_batch` 有意走旧 Raft flow）；`builder.enable_unified_hooks()` 注入。旧 4 trait（`LeaderDmlBeforeHook`/`LeaderDmlAfterHook`/`ApplyBeforeHook`/`ApplyAfterHook` + `HookManager`）已删，逻辑内联进适配器；仅留 `WriteLogger`（审计 logger trait，被审计适配器持有）+ `WalReplicationHook`（Raft 复制核心，被 `RaftFlowHook` 包装） | `src/hooks/mod.rs` / `src/hooks/adapters.rs` | 已落地 |
-| **热区注册位置** | `after_wal` 钩子（和 WAL 同级），写入瞬间注册，读路径直接命中 | **已提至 after_wal**。`HotRegionHook`（PksHook）在 `after_wal` 叠加触发注册；PaxBackend 深处的 `register` 调用保留（幂等）。`hot_region` 字段改为 `Arc<HotRegionManager>` 供钩子共享 | `src/hooks/adapters.rs`（HotRegionHook）/ `src/storage/pax_backend/mod.rs:183` | 已落地 |
-| **filter_optimizer/** | 四级瀑布框架，决定扫哪些 Block，减少 IO | **已接线**。`scan_filtered_optimized`（`select.rs:207`）在非 fast_path 且有 filters 时自动触发裁剪 | `src/executor/select.rs:704`（FilterOptimizer::new 实例化）/ `src/executor/select.rs:913`（测试端到端裁剪），含完整单测 | 已落地 |
+| **访问记录（②）** | 认证之前记录所有到达请求（含认证失败/权限拒绝），凡到即记 | **已实现（钩子化）**。`on_access` 挂载点（PksHook，认证之前触发）+ `AccessLogHook`（钩子实现，调 `record_access`）。SM9 路径 `dispatch_sm9` 在各阶段经 `hook_registry.run_on_access` 触发（attempt→auth_failed/rate_limited/success）；API Key 路径直接调（行为等价） | `crates/pks-hooks/src/lib.rs`（on_access）/ `crates/pks-engine/src/hooks/adapters.rs`（AccessLogHook）/ `crates/pks-mcp/src/sm9_auth_middleware.rs:214` | 已落地 |
+| **投机列拼装** | 并发攒批窗口空闲时异步拼列，窗口关闭时手里已有行数组 + 列两份，达阈值直接用列 | **未实现**。当前 `GroupCommitWal` 仅攒行数组，无异步拼列逻辑 | `crates/pks-storage/src/wal/group_commit_batch.rs` | 未实现 |
+| **批量快路径** | 批量（数量已知）直接组装写，不经攒批窗口 | **已实现**。当前批量直接走组装写路径 | `crates/pks-storage/src/wal/group_commit_batch.rs` | — |
+| **审计 Old/New Value 同步取值** | `after_wal` 钩子同步读旧值 + 组装新值，时机正确（数据未覆盖） | **已实现**。`AuditEntry` 有 `old_value`/`new_value` 字段（audit_log.rs:82/85），executor 捕获；`AuditValueHook`（PksHook）在 `after_wal` 叠加触发 | `crates/pks-executor/src/audit/audit_log.rs:82` / `crates/pks-engine/src/hooks/adapters.rs` | 已落地 |
+| **审计 SM3 哈希链** | 每条审计记录含前一条 hash，断裂告警，WORM | **已实现**。`AuditEntry.prev_hash` + `flush_batch` 链式 SM3 + `attach_storage` 恢复 last_hash 续链 + `verify_audit_chain()` 校验 | `crates/pks-executor/src/audit/audit_log.rs` / `crates/pks-crypto/src/crypto/sm3` | 已落地 |
+| **RLS 行过滤** | 按 principal.tenant_id 注入 WHERE 条件，限制用户只能读写本租户的行 | **已实现**。`auth/rls.rs`（`RlsConfig` + `apply_rls_filters`）在 executor `extract_table_filters` 自动注入；select/update/delete 三路覆盖；越权（传别人 tenant_id）拒绝。注意：`FieldSecurity`（select.rs:230）是**列脱敏**非行过滤，两者互补 | `crates/pks-auth/src/rls.rs` / `crates/pks-executor/src/utils.rs:52` | 已落地 |
+| **列级权限** | 等保/GDPR 场景下控制用户可见列 | **已实现**。`ColumnSecurityPolicy` 注册 `(table,column)→allowed_roles`；`ColumnSecurity::filter_response` 在 SELECT 响应构建时按当前 Principal 角色移除不可见列；`DsqpExecutor::with_column_security` 注入；super_admin 始终可见 | `crates/pks-auth/src/column_security.rs` / `crates/pks-executor/src/select.rs:263` / `crates/pks-executor/src/state.rs:218` | 已落地 |
+| **统一 Hook trait** | 全链路 `before_x`/`after_x` 钩子，默认 noop，横切面插入 | **已落地（旧 trait 已全删，统一为 PksHook）**。`crates/pks-hooks/src/lib.rs` 定义 `PksHook` trait（**10 挂载点**默认全 noop：`on_access`+`before_gate/after_gate/before_wal/after_wal/before_batch/on_batch/after_batch/before_node/after_node`）+ `HookCtx`/`AccessCtx` + `HookRegistry`；`crates/pks-engine/src/hooks/adapters.rs` 有 **9 个插件实现**（Authz/Freshness/AuditLeader/AuditNode/RaftFlow + AccessLogHook/HotRegionHook/AuditValueHook/CdcHook，均直接 `impl PksHook` 不再委托旧 impl）。挂载点 9/10 接入主路径（`on_batch` 有意走旧 Raft flow）；`builder.enable_unified_hooks()` 注入。旧 4 trait（`LeaderDmlBeforeHook`/`LeaderDmlAfterHook`/`ApplyBeforeHook`/`ApplyAfterHook` + `HookManager`）已删，逻辑内联进适配器；仅留 `WriteLogger`（审计 logger trait，被审计适配器持有）+ `WalReplicationHook`（Raft 复制核心，被 `RaftFlowHook` 包装） | `crates/pks-hooks/src/lib.rs` / `crates/pks-engine/src/hooks/adapters.rs` | 已落地 |
+| **热区注册位置** | `after_wal` 钩子（和 WAL 同级），写入瞬间注册，读路径直接命中 | **已提至 after_wal**。`HotRegionHook`（PksHook）在 `after_wal` 叠加触发注册；PaxBackend 深处的 `register` 调用保留（幂等）。`hot_region` 字段改为 `Arc<HotRegionManager>` 供钩子共享 | `crates/pks-engine/src/hooks/adapters.rs`（HotRegionHook）/ `crates/pks-storage/src/pax_backend/mod.rs:183` | 已落地 |
+| **filter_optimizer/** | 四级瀑布框架，决定扫哪些 Block，减少 IO | **已接线**。`scan_filtered_optimized`（`select.rs:207`）在非 fast_path 且有 filters 时自动触发裁剪 | `crates/pks-executor/src/select.rs:704`（FilterOptimizer::new 实例化）/ `crates/pks-executor/src/select.rs:913`（测试端到端裁剪），含完整单测 | 已落地 |
 | **pipeline_core/** | 装饰器栈统一管理 IO 加密 + 异步批处理 | **不接线（降级为原语库）**。`BitcaskBackend.pipeline` 字段（恒 None）+ `init_pipeline` + 启动探针 + `BitcaskEngineCore` + `SecureRecordEncryptor` 适配器已删除；生产加密/压缩/WAL 由 `seal_value_bytes` + 入口 `GroupCommitWal` 担纲 | `pipeline_core/{crypto,compress,wal}.rs` 保留原语 | 不接线（架构已标准化为单 WAL 入口） |
-| **region/** | ZoneMap/Bloom/GC 为 filter_optimizer 提供裁剪数据 | **类型桥梁已建（Breaking Change 入口）**。`region::RegionMeta` 加 `From<bitcask::RegionMeta>`；`bitcask::region::manager::ops.rs` 加 `region_metas()` 返回后端无关快照；`pks_backend::SealedRegionMeta` 加 `From<region::RegionMeta>` 打通 filter_optimizer 链路；`planner_core::plan()` 已传入真实视图 | `src/storage/region/types.rs`（From 实现）/ `src/storage/bitcask/region/manager/ops.rs:123`（region_metas）/ `src/executor/select.rs:107`（传入 region_mgr） | 已落地（类型兼容） |
-| **monitoring/** | 5 子模块完整，Dashboard 可观测性 | **已接线**。`MonitoringSystem` 接入 executor 状态 + admin API；查询路径记录性能指标 + trace_id 传播 + 慢查询检测（`record_query_detailed` 超 `slow_query_threshold_ms` 阈值 WARN） | `src/executor/state.rs:145`（`metrics` 字段）/ `src/executor/dispatch.rs:91`（`record_query_detailed`）/ `src/mcp/admin/system.rs:42`（`health_status` + `cache_advice`） | 已落地 |
-| **冷层对象存储后端** | S3/OSS 冷层，存算分离基础 | **已实现（待实战验证）**。`BlockPersistence` trait **四后端**（`LocalFile` 默认 / `ObjectStore` feature object-store / `Remote` RPC 存算分离 / `SharedWal` Phase3 全局 LSN）+ `[storage]` 配置驱动；LocalFile 消除 None 死路径 | `src/storage/tiered_store/backends/`（LocalFile/ObjectStore/Remote）+ `src/distributed/block_persistence.rs`（SharedWal） | 已落地 |
-| **无状态计算节点** | 存算分离计算节点，秒级扩缩容 | **已接线**。`StatelessComputeNode` 接入 PksDb + 增量重放 + `--compute-node` 入口；`[cluster].mode=Coupled\|Disaggregated` + `with_shared_wal` 语义拆分 | `src/distributed/stateless_compute.rs` / `src/engine/builder.rs` | 已落地 |
-| **服务发现 + 自动加入集群** | 节点启动自动注册、感知拓扑 | **已实现**。`ClusterScaler` 自动注册 + 10s 心跳 + `serving_nodes()` 30s 存活过滤 + HTTP Admin API；拓扑动态感知（新节点加入/离开自动更新 shard map）**已实现**（`force_rebalance` 标志 + `mark_serving` 即时触发 rebalance + `target_count` 自动吸收新节点） | `src/distributed/scaler.rs` / `src/distributed/stateless_compute.rs` | 已落地 |
+| **region/** | ZoneMap/Bloom/GC 为 filter_optimizer 提供裁剪数据 | **类型桥梁已建（Breaking Change 入口）**。`region::RegionMeta` 加 `From<bitcask::RegionMeta>`；`bitcask::region::manager::ops.rs` 加 `region_metas()` 返回后端无关快照；`pks_backend::SealedRegionMeta` 加 `From<region::RegionMeta>` 打通 filter_optimizer 链路；`planner_core::plan()` 已传入真实视图 | `crates/pks-bitcask/src/region/types.rs`（From 实现）/ `crates/pks-bitcask/src/bitcask/region/manager/ops.rs:123`（region_metas）/ `crates/pks-executor/src/select.rs:107`（传入 region_mgr） | 已落地（类型兼容） |
+| **monitoring/** | 5 子模块完整，Dashboard 可观测性 | **已接线**。`MonitoringSystem` 接入 executor 状态 + admin API；查询路径记录性能指标 + trace_id 传播 + 慢查询检测（`record_query_detailed` 超 `slow_query_threshold_ms` 阈值 WARN） | `crates/pks-executor/src/state.rs:145`（`metrics` 字段）/ `crates/pks-executor/src/dispatch.rs:91`（`record_query_detailed`）/ `crates/pks-mcp/src/admin/system.rs:42`（`health_status` + `cache_advice`） | 已落地 |
+| **冷层对象存储后端** | S3/OSS 冷层，存算分离基础 | **已实现（待实战验证）**。`BlockPersistence` trait **四后端**（`LocalFile` 默认 / `ObjectStore` feature object-store / `Remote` RPC 存算分离 / `SharedWal` Phase3 全局 LSN）+ `[storage]` 配置驱动；LocalFile 消除 None 死路径 | `crates/pks-storage/src/tiered_store/backends/`（LocalFile/ObjectStore/Remote）+ `crates/pks-distributed/src/block_persistence.rs`（SharedWal） | 已落地 |
+| **无状态计算节点** | 存算分离计算节点，秒级扩缩容 | **已接线**。`StatelessComputeNode` 接入 PksDb + 增量重放 + `--compute-node` 入口；`[cluster].mode=Coupled\|Disaggregated` + `with_shared_wal` 语义拆分 | `crates/pks-distributed/src/stateless_compute.rs` / `crates/pks-engine/src/builder.rs` | 已落地 |
+| **服务发现 + 自动加入集群** | 节点启动自动注册、感知拓扑 | **已实现**。`ClusterScaler` 自动注册 + 10s 心跳 + `serving_nodes()` 30s 存活过滤 + HTTP Admin API；拓扑动态感知（新节点加入/离开自动更新 shard map）**已实现**（`force_rebalance` 标志 + `mark_serving` 即时触发 rebalance + `target_count` 自动吸收新节点） | `crates/pks-distributed/src/scaler.rs` / `crates/pks-distributed/src/stateless_compute.rs` | 已落地 |
 | **K8s Operator (CRD)** | 声明式管理集群生命周期 | **Helm Chart 已实现**（`deploy/chart/`）；CRD + controller **未实现** | `deploy/chart/` | 部分落地 |
-| **D6 自动负载均衡 ScaleIn** | ClusterScaler 回调 ScaleOut/ScaleIn → rebalance_shards 行迁移 | **已接线**。回调签名 `Fn(i32)`（正数 ScaleOut / 负数 ScaleIn）；scaler→runtime→rebalance 全链路通；默认关需 `[cluster].auto_scale=true` | `src/distributed/scaler.rs` / `src/distributed/runtime.rs`（callback + run_migration） | 已落地 |
-| **D8 集群备份恢复 HTTP** | 集群级快照备份/恢复（各 shard snapshot → 目录 + manifest）+ 冷层块备份/恢复到对象存储 | **已接线**。集群级：`cluster_backup`/`cluster_restore` 库级 API + `POST /api/cluster/backup` + `/restore`（仍限本地 Leader 视图）。冷层块级：`BackupManager.backup_table`/`restore_table` + target URI 解析（memory/local/s3）+ `POST /api/backup/table` + `/api/backup/all` + `/api/restore/table` | `src/distributed/runtime.rs:656/730` / `src/mcp/admin/cluster.rs` / `src/storage/pax_backend/backup.rs`（BackupManager）/ `src/mcp/admin/backup.rs`（HTTP + target URI 解析）/ `src/mcp/http.rs` | 已落地 |
-| **D9 CDC 跨节点事件流** | 数据变更实时推送到其他节点（CDC 订阅消费） | **已接线（钩子统一）**。`CdcHook`(PksHook after_wal) 复用 `capture_old_new` 投递真实 after 载荷到 `DistributedCdcManager.dispatch_local`；`wire_cdc_peer_observers` builder 自动接线；`source_node`/`leader_id` 用实际节点 ID | `src/hooks/adapters.rs`（CdcHook）/ `src/distributed/cdc.rs`（dispatch_local + set_local_observer）/ `src/engine/builder.rs` | 已落地 |
-| **MVCC 读路径** | 表级 2PL 升级为 MVCC + 行级锁，高并发 OLTP | **不适用（已有等价覆盖）**。OCC 写延迟 + 工作区（`executor/write_buffer.rs`）+ Repeatable-Read 快照（首次读冻结）+ 写写 2PL（`executor/table_lock.rs`）已完整覆盖；`hot_region.rs:5` 明确"替代 MVCC 版本链，用更简单的 ref+TTL"——架构有意拒绝版本链 | `executor/write_buffer.rs` / `executor/table_lock.rs` / `src/storage/pax_backend/hot_region.rs:5` | 不适用 |
+| **D6 自动负载均衡 ScaleIn** | ClusterScaler 回调 ScaleOut/ScaleIn → rebalance_shards 行迁移 | **已接线**。回调签名 `Fn(i32)`（正数 ScaleOut / 负数 ScaleIn）；scaler→runtime→rebalance 全链路通；默认关需 `[cluster].auto_scale=true` | `crates/pks-distributed/src/scaler.rs` / `crates/pks-distributed/src/runtime.rs`（callback + run_migration） | 已落地 |
+| **D8 集群备份恢复 HTTP** | 集群级快照备份/恢复（各 shard snapshot → 目录 + manifest）+ 冷层块备份/恢复到对象存储 | **已接线**。集群级：`cluster_backup`/`cluster_restore` 库级 API + `POST /api/cluster/backup` + `/restore`（仍限本地 Leader 视图）。冷层块级：`BackupManager.backup_table`/`restore_table` + target URI 解析（memory/local/s3）+ `POST /api/backup/table` + `/api/backup/all` + `/api/restore/table` | `crates/pks-distributed/src/runtime.rs:656/730` / `crates/pks-mcp/src/admin/cluster.rs` / `crates/pks-storage/src/pax_backend/backup.rs`（BackupManager）/ `crates/pks-mcp/src/admin/backup.rs`（HTTP + target URI 解析）/ `crates/pks-mcp/src/http.rs` | 已落地 |
+| **D9 CDC 跨节点事件流** | 数据变更实时推送到其他节点（CDC 订阅消费） | **已接线（钩子统一）**。`CdcHook`(PksHook after_wal) 复用 `capture_old_new` 投递真实 after 载荷到 `DistributedCdcManager.dispatch_local`；`wire_cdc_peer_observers` builder 自动接线；`source_node`/`leader_id` 用实际节点 ID | `crates/pks-engine/src/hooks/adapters.rs`（CdcHook）/ `crates/pks-distributed/src/cdc.rs`（dispatch_local + set_local_observer）/ `crates/pks-engine/src/builder.rs` | 已落地 |
+| **MVCC 读路径** | 表级 2PL 升级为 MVCC + 行级锁，高并发 OLTP | **不适用（已有等价覆盖）**。OCC 写延迟 + 工作区（`executor/write_buffer.rs`）+ Repeatable-Read 快照（首次读冻结）+ 写写 2PL（`executor/table_lock.rs`）已完整覆盖；`hot_region.rs:5` 明确"替代 MVCC 版本链，用更简单的 ref+TTL"——架构有意拒绝版本链 | `executor/write_buffer.rs` / `executor/table_lock.rs` / `crates/pks-storage/src/pax_backend/hot_region.rs:5` | 不适用 |
 
 **按 AUDIT-SOP 定级**：
 - ✅ **合规红线（已全部闭合）**：访问记录（已实现 `record_access`）、审计 Old/New Value（已实现 `AuditValueHook` + dispatch_post 双线互补）、审计 SM3 链（已实现 `prev_hash` + `flush_batch` 链式 + `verify_audit_chain`）
@@ -847,17 +861,17 @@ pub trait WriteLogger: Send + Sync {
 
 **三条入口统一抽象为 `DsqpRequest`，一条出口统一为 `DsqpResponse`。**
 
-入口层（`src/mcp/http.rs`）暴露三个 HTTP/MCP 端点：
+入口层（`crates/pks-mcp/src/http.rs`）暴露三个 HTTP/MCP 端点：
 - `/mcp`：MCP stdio 协议（AI Agent 原生）
 - `/dsqp`：HTTP JSON-RPC（DSQP 原生）
 - `/sql`：HTTP（SQL 兼容入口）
 
-三条入口在 `DsqpRequest` / `DsqpOperation` 处归一（`src/protocol/request.rs`），后续路径完全一致。
+三条入口在 `DsqpRequest` / `DsqpOperation` 处归一（`crates/pks-protocol 转发 pks_common::protocol_types（root src/protocol/request.rs 为 shim）`），后续路径完全一致。
 这是**唯一**的序列化入口（JSON ⇄ 二进制内部表示）。
 
-**SQL → DSQP 翻译**：`/sql` 入口的 SQL 文本经 `translate_statement_to_dsqp`（`src/sql_compat/translator.rs`）翻译为 `DsqpOperation`，再套上 `DsqpRequest`。翻译层只做语法转换，不改变执行语义——SELECT/INSERT/UPDATE/DELETE 对应 DSQP 的 query/insert/update/delete。
+**SQL → DSQP 翻译**：`/sql` 入口的 SQL 文本经 `translate_statement_to_dsqp`（`crates/pks-sql-compat/src/translator.rs`）翻译为 `DsqpOperation`，再套上 `DsqpRequest`。翻译层只做语法转换，不改变执行语义——SELECT/INSERT/UPDATE/DELETE 对应 DSQP 的 query/insert/update/delete。
 
-**执行器分发**：`DsqpExecutor::execute`（`src/executor/dispatch.rs`）根据 `DsqpOperation` 的 `op` 字段智能路由到 65+ 内部实现。MCP 暴露 9 个高层操作，内部路由到最优实现：
+**执行器分发**：`DsqpExecutor::execute`（`crates/pks-executor/src/dispatch.rs`）根据 `DsqpOperation` 的 `op` 字段智能路由到 65+ 内部实现。MCP 暴露 9 个高层操作，内部路由到最优实现：
 
 | 分类 | MCP 操作 | 内部路由目标（示例） |
 |:---|:---|---|
@@ -916,10 +930,10 @@ PKS-DB 在二进制管道内部使用 `CompactValue` 作为统一内部表示，
 
 | 编解码点 | 位置 | 作用 | 是否序列化边界 |
 |:---|:---|:---|:---|
-| `encode_value_to_bytes` | `src/storage/binary_codec/encoding.rs:105` | `CompactValue` → 字节数组（写入 bitcask / PaxBlock 前） | **否**（二进制域内） |
-| `decode_value_from_bytes` | `src/storage/binary_codec/decoding.rs:19` | 字节数组 → `CompactValue`（从 bitcask / PaxBlock 读出后） | **否**（二进制域内） |
-| `encode_rows_binary` | `src/storage/approx_query_cache/cache.rs:42` | `[CompactValue]` → 紧凑字节（查询缓存序列化） | **否**（缓存内部格式） |
-| `decode_rows_binary` | `src/storage/approx_query_cache/cache.rs:91` | 紧凑字节 → `[CompactValue]`（查询缓存反序列化） | **否**（缓存内部格式） |
+| `encode_value_to_bytes` | `crates/pks-common/src/binary_codec/encoding.rs:105` | `CompactValue` → 字节数组（写入 bitcask / PaxBlock 前） | **否**（二进制域内） |
+| `decode_value_from_bytes` | `crates/pks-common/src/binary_codec/decoding.rs:19` | 字节数组 → `CompactValue`（从 bitcask / PaxBlock 读出后） | **否**（二进制域内） |
+| `encode_rows_binary` | `crates/pks-approx/src/approx_query_cache/cache.rs:42` | `[CompactValue]` → 紧凑字节（查询缓存序列化） | **否**（缓存内部格式） |
+| `decode_rows_binary` | `crates/pks-approx/src/approx_query_cache/cache.rs:91` | 紧凑字节 → `[CompactValue]`（查询缓存反序列化） | **否**（缓存内部格式） |
 
 **为什么需要 CompactValue**：
 - JSON 是文本格式，解析慢、内存占用大、字段类型丢失

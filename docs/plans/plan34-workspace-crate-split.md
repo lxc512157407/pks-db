@@ -519,3 +519,28 @@ S4-1 pks-auth 画像（2026-08-24 晨，纯文件工作；热区状态：user_re
 **src 残余结构（S6 收口）**：shim 30 个（auth 14 / crypto 6 / protocol 51 含测试 / storage 430 含测试 / 顶层散装 10）+ 461 个 tests 文件。lib.rs 挂载点冻结——后续只做测试归位改名，不动生产路径。
 
 **no-default 面已知缺口（归 S6）**：`tests/storage_tokenizer_tests.rs`（bm25/tokenizer 需 fulltext/vector-search）、`tests/executor_text_hybrid_ops_tests.rs`（execute_text_search 需 vector-search）、`src/storage/alt_index_*_tests.rs`（alt_index 需 feature）、`src/storage/agent_memory_tests.rs`（agent_memory 需 ai-native）——共 4 处，全是 feature 门后测试直引，S6 测试归位时一并修正。
+
+## S6 收尾落账（2026-08-25）：测试归位全批完成 + 三档全检 + 三指标 AFTER
+
+**测试归位（三批 + facade 定型）**：
+- protocol 35（33→tests/，3 撞名留 crate）；cli 9 + crypto 5 + auth 1（4 死文件救活，i18n/行为断言对齐）；storage 412（40→pks-storage/tests 绿；331 活 + 38 死→root tests/）。死文件救活暴露并修复：approx/crdt/observer/wal 导入缺失、observer 臆造 ObserverEvent 改真实 ChangeEvent、sm4_encrypt_tests 判定死文件测已删 API（332d750e 删，处置删除）。
+- 真 bug 修复：`PaxBlock::rotate_from_rows` row_count 双计数（plan36 重构引入；pks_blocks.rs 显式赋值+push 自增叠加；3 消费方复跑绿）；zset_view 81 测试补 S23.0 fail-closed 后的 admin 授权惯例。
+- 抽样运行：14 文件 ~330 测试全绿（--test-threads=2）。
+
+**三档 feature 全检（四档全绿）**：default / no-default / bare+sql-compat / default+sql-full。no-default 首次全检暴露存量缺口：36 测试文件补 `#![cfg]` 门（与生产侧 #[cfg] 对齐）+ 6 文件剥 UTF-8 BOM；sqlparser 0.62 `parse_statements(&mut self)` 签名对齐；pattern_cache 跨 mod helper 引用；ChunkColumn plan32 G0 Shared* 5 变体补 exhaustive match。
+
+**三指标 AFTER（docs/reports/plan34_s6_metrics_after.md，同机同口径 CARGO_BUILD_JOBS=4）**：
+| 指标 | BEFORE | AFTER |
+|:--|:--|:--|
+| touch storage → 增量 build --lib | 2m12s | **1m20s（↓39%）** |
+| touch storage → 单 test 目标构建 | 未完成（501 单元 53s 未及 lib） | **14.6s** |
+| touch storage → 增量 check --lib | 4.5s | 2.8s |
+冷编译无改善（如实）：代码总量不变，README 已写明预期。
+
+**[[test]] 审计**：108 条全健康（87 指向 audit_archive path 属性在）；ci.yml 8 处 --test 引用零缺失；改名文件全部 autodiscovered 无需联动。
+
+**文档清扫**：architecture.md 死链清零（58 处 src/ 路径全数对账到 crates/ 真身或确认 shim；分层图后补物理 crate 布局速查表）；AGENTS.md hooks 路径改 crates/；README 补 workspace 布局与冷编译预期；rename map 双档归档（storage 412 条 + cli/crypto/auth 批 + feature 门清单）。
+
+**S6 余项（夜间窗口）**：dedup/error_handling_boundary 运行验证 + executor/distributed/config/engine/mcp 域运行时验证 + S1 pre-existing 台账清算（embedding 9 / plugin_integration 5 / tests/ 6）。
+
+**死副本收尾（2026-08-25 补）**：§4 清单尾巴 7 个 src/storage 零挂载死副本（bitcask_memory/golden/sm2_gpu_mod/sm2_gpu_step/pattern_cache_unit 五个 tests/ 同名活版本 + bitcask_debug/h1_debug 两个 [[bin]] path 指向 audit_archive 版）函数集逐一对账一致后 git rm，零丢失；删除后 check --lib 绿 + --tests 0 错。至此 src/ 仅余 3 个有意保留的 #[path] engine 测试 + 1 个合法 [[bin]]，**测试归位全批闭合**。

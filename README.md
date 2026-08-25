@@ -157,7 +157,7 @@ PKS-DB 的核心设计理念：**任何横切能力（权限/审计/加密/脱�
                          after_gate ◄──── after_wal ◄──── after_batch ◄──── after_node
 ```
 
-已有插件先例（`src/hooks/adapters.rs`）：
+已有插件先例（`crates/pks-engine/src/hooks/adapters.rs`）：
 - `AccessLogHook` (on_access) — 访问记录
 - `AuthzHook` / `FreshnessHook` (before_gate) — 权限/新鲜度
 - `HotRegionHook` / `AuditValueHook` (after_wal) — 热区/审计
@@ -193,6 +193,21 @@ cargo test --features manual-bench --test bench_csv_100m_stress   # 重型基准
 ```
 
 首次全量编译前建议 `export CARGO_BUILD_JOBS=4`（4 核 8G 机器）。
+
+### workspace 多 crate 布局与编译预期（Plan34）
+
+本仓库是 Cargo workspace：26 个成员 crate（`crates/pks-*`）+ 根包 `pks-db`
+（facade——bins/benches/examples/跨域集成测试留根，`pub use pks_x as x`
+重导出使 `cargo add pks-db` 下游零感知）。
+
+**编译预期（如实）**：
+- **冷编译无改善**——代码总量不变，冷缓存全量编译时长与拆分前同级
+  （CI 靠 rust-cache 增量；本机冷 `cargo check --lib` 锚点 ~5.5 分钟，
+  见 benches/reports/build_profile_report.md）。拆分解决的是
+  **改一行→全量重编**（增量 build 2m12s→1m20s，touch 后单测构建
+  14.6s），不是冷启动。
+- **单 crate 迭代**：改 `crates/pks-storage` 等成员 crate 后，
+  `cargo check -p pks-storage` 只编该 crate 及其依赖，秒级。
 完整分层说明与 BEFORE/AFTER 构建数据见 `benches/reports/build_profile_report.md`。
 
 ### Python 使用（零安装，ctypes 直调）
