@@ -135,3 +135,6 @@ bench_gpu_report.md
 # 夜间基准运行时生成的 VBS 启动器（不入库）
 benches/nightly_launch.vbs
 benches/nightly_loop_launch.vbs
+
+# plan36 S1a: TPC-H 物化数据集（.pax 落盘，按 SF 分桶；生成一次终身复用）
+benches/tpch_data/

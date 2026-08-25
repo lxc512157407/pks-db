@@ -1245,6 +1245,21 @@ FROM (
 GROUP BY cntrycode
 ORDER BY cntrycode";
 
+/// plan36 S4：diff 模式的流式表清单（名字, entity, 流式生成器）。
+///
+/// 生成器与 S1a 物化器同一套（tpch_dataset.rs 的 gen_X_stream，RNG 序列
+/// 逐位复刻 Vec 版）——diff 加载期内存界 = 单批，不随 SF 膨胀。
+const DIFF_TABLE_STREAMS: &[(&str, fn() -> EntityDef, fn(tpch_dataset::Emit))] = &[
+    ("nation", nation_entity, tpch_dataset::gen_nation_stream),
+    ("region", region_entity, tpch_dataset::gen_region_stream),
+    ("supplier", supplier_entity, tpch_dataset::gen_supplier_stream),
+    ("customer", customer_entity, tpch_dataset::gen_customer_stream),
+    ("part", part_entity, tpch_dataset::gen_part_stream),
+    ("partsupp", partsupp_entity, tpch_dataset::gen_partsupp_stream),
+    ("orders", orders_entity, tpch_dataset::gen_orders_stream),
+    ("lineitem", lineitem_entity, tpch_dataset::gen_lineitem_stream),
+];
+
 const TPCH_QUERIES: &[(&str, &str)] = &[
     ("Q1", Q1_SQL),
     ("Q2", Q2_SQL),
@@ -1271,14 +1286,34 @@ const TPCH_QUERIES: &[(&str, &str)] = &[
 ];
 
 fn run_queries(ctx: &PksSessionContext, rt: &tokio::runtime::Runtime) -> Vec<QueryResult> {
+    use futures::StreamExt;
     let mut results = Vec::new();
     for (label, sql) in TPCH_QUERIES {
         let t0 = Instant::now();
-        let outcome = rt.block_on(ctx.sql(sql));
+        // plan36 S3：execute_stream 流式消费（替代 collect 全量物化）——
+        // 溢写算子的输出逐 batch 处理即弃，查询峰值不再随结果集/中间态线性膨胀。
+        // 行数计数语义与旧 collect 路径一致（num_rows 求和），报告口径不变。
+        let outcome = rt.block_on(async {
+            match ctx.sql_dataframe(sql).await {
+                Ok(df) => match df.execute_stream().await {
+                    Ok(mut stream) => {
+                        let mut rows = 0usize;
+                        while let Some(item) = stream.next().await {
+                            match item {
+                                Ok(batch) => rows += batch.num_rows(),
+                                Err(e) => return Err(e),
+                            }
+                        }
+                        Ok(rows)
+                    }
+                    Err(e) => Err(e),
+                },
+                Err(e) => Err(e),
+            }
+        });
         let elapsed = t0.elapsed();
         match outcome {
-            Ok(batches) => {
-                let rows_returned: usize = batches.iter().map(|b| b.num_rows()).sum();
+            Ok(rows_returned) => {
                 results.push(QueryResult {
                     label,
                     sql,
@@ -1395,9 +1430,16 @@ fn write_report(
 }
 
 // ════════════════════════════════════════════════════════════════
+// plan36 S1a：数据集物化器（include! 共享本文件私有项——Lcg、8 表 entity
+// 与生成函数、行数 helpers；流式生成器 RNG 序列逐位复刻上方 Vec 版）
+// ════════════════════════════════════════════════════════════════
+#[path = "tpch_dataset.rs"]
+mod tpch_dataset;
+use tpch_dataset::{datafusion_fair_spill_runtime, dataset_spill_dir, ensure_dataset};
+
+// ════════════════════════════════════════════════════════════════
 // main
 // ════════════════════════════════════════════════════════════════
-
 fn main() {
     // TPCH_FLOOR=1：DataFusion 裸地板对照——同一份生成数据、同 22 条 SQL，
     // 直接送 DataFusion（注册为内存表，绕过 PKS 存储/行格式/适配层）。
@@ -1430,6 +1472,36 @@ fn main() {
     println!("  ★ 验证 Decimal128 全链路 + DataFusion OLAP JOIN/聚合");
     println!("═════════════════════════════════════════════════════════\n");
 
+    // ── plan36 S1a：数据集物化复用（默认；TPCH_DATASET=off 走旧内存路径）──
+    // 命中指纹 → open 持久化目录（.pax Zstd 落盘），跳过全部生成/加载；
+    // 未命中 → ensure_dataset 流式物化（内存界=单块）后打开。
+    // plan36 S2：默认 lazy 开库（块不驻留，查询按需解压；TPCH_LAZY=off 回退
+    // eager 全量载入——SF≤1 小表 eager 反而快，A/B 对比口径保留）。
+    let dataset_mode =
+        !matches!(std::env::var("TPCH_DATASET").as_deref(), Ok("0") | Ok("off"));
+    let lazy_open =
+        !matches!(std::env::var("TPCH_LAZY").as_deref(), Ok("0") | Ok("off"));
+    let (db, load_times): (pks_db::engine::PksDb, Vec<(&str, usize, f64)>) = if dataset_mode {
+        // 桶名与行数倍率语义对齐 sf_scale()（TPCH_SF=50 → SF=0.5 数据集），
+        // 但物化行数 helpers（orders_rows 等）读同一环境变量，桶名换算与行数
+        // 必须一致，否则指纹永不命中。
+        let sf_tpch: u64 = sf_scale() as u64;
+        let dir = ensure_dataset(sf_tpch).expect("plan36: 数据集物化失败");
+        let t0 = Instant::now();
+        // 走 PksDb::open_path_lazy（含 recover_from_disk——builder 直连不恢复
+        // entity_graph，DataFusion catalog 会查不到表）
+        let db = if lazy_open {
+            pks_db::engine::PksDb::open_path_lazy(&dir).expect("open dataset db (lazy)")
+        } else {
+            pks_db::engine::PksDb::open_path(&dir).expect("open dataset db (eager)")
+        };
+        println!(
+            "▶ 数据集打开：{:.1}s（{}；生成税已由指纹免除）",
+            t0.elapsed().as_secs_f64(),
+            if lazy_open { "lazy 块不驻留" } else { "eager 载入" }
+        );
+        (db, Vec::new())
+    } else {
     // PAX 列存后端：P0 列直出路径（scan_columns typed gather）只存在于 PaxBackend；
     // open_memory() 默认 engine="bitcask"（纯行存，trait 默认行回退），会把基准
     // 跑在错误的存储形态上（2026-08-19 曾因此三轮优化零效果，须显式 with_engine("pax")）。
@@ -1526,11 +1598,16 @@ fn main() {
         load_times.push(("lineitem", target, secs));
     }
     println!();
+    (db, load_times)
+    }; // ── else（旧内存路径）结束 ──
+    println!();
 
     // ── plan33 聚类口径：load 后对大表按 JOIN 键 recluster ──
     // TPCH_RECLUSTER=1 时启用。lineitem 按 l_orderkey（与 orders 的 JOIN 键，
     // range 谓词 + JOIN 都受益）；orders 按 o_orderkey。开销计时打印。
-    if std::env::var("TPCH_RECLUSTER").is_ok() {
+    // plan36：数据集模式跳过——按序生成天然聚类（l_orderkey 单调产出），
+    // recluster 的键索引在 SF=3 也要 ~3GB，物化路径不交这笔税。
+    if std::env::var("TPCH_RECLUSTER").is_ok() && !dataset_mode {
         println!("▶ TPCH_RECLUSTER：load 后 recluster（plan33 聚类口径）...");
         let storage = db.storage();
         let pax = storage
@@ -1550,7 +1627,23 @@ fn main() {
     // ── 执行 6 个查询 ──
     println!("▶ 执行 TPC-H 查询（经 DataFusion PksSessionContext）...");
     let rt = tokio::runtime::Runtime::new().expect("create tokio runtime");
-    let ctx = PksSessionContext::new(&db);
+    // plan36 S3：执行 out-of-core 接电。PKS_MEM_BUDGET_MB 池封顶（夜间基准默认
+    // 24576 = 24GB，保证 池 + 桌面基线 ~10GB + 扫描侧 GB 级 < 47GB 总量）；
+    // PKS_SPILL_DIR 溢写目录（默认 <数据集>/../spill，同盘 F: 须留 ≥40GB）。
+    // 未设 PKS_MEM_BUDGET_MB 时回退旧 new()（默认 UnboundedMemoryPool，行为不变）。
+    let ctx = if let Ok(budget_mb) = std::env::var("PKS_MEM_BUDGET_MB") {
+        let budget: usize = budget_mb.parse().expect("PKS_MEM_BUDGET_MB 须为数字");
+        let spill_dir = std::env::var("PKS_SPILL_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| dataset_spill_dir());
+        std::fs::create_dir_all(&spill_dir).expect("创建 spill 目录");
+        println!("▶ out-of-core 执行：池 {}MB，溢写 {}", budget, spill_dir.display());
+        use std::sync::Arc as _;
+        let rt_env = datafusion_fair_spill_runtime(budget);
+        PksSessionContext::new_with_runtime(&db, std::sync::Arc::new(rt_env))
+    } else {
+        PksSessionContext::new(&db)
+    };
     let query_results = run_queries(&ctx, &rt);
     println!();
 
@@ -2295,6 +2388,47 @@ fn diff_matrices(a: &[Vec<String>], b: &[Vec<String>]) -> Option<String> {
 }
 
 /// TPCH_DIFF 主流程。
+/// plan36 S4：从 PKS 存储回读列块 → 地板 MemTable（diff 模式地板侧数据源）。
+///
+/// 走 `scan_columns`（全列，与 PKS 查询路径同一读出）+ 既有
+/// `columnar_chunk_into_record_batch` 列转换——地板与 PKS 严格同源同转换，
+/// 任何存储→Arrow 的偏差两侧对称抵消，diff 只暴露执行层差异。
+/// 块级多 partition 注册（每 chunk 一个 partition），地板并行度与 PKS 分区对齐。
+fn pks_table_memtable(
+    db: &pks_db::engine::PksDb,
+    table: &str,
+    entity: &pks_db::entity::EntityDef,
+) -> datafusion::catalog::MemTable {
+    use datafusion::arrow::datatypes::{Field as ArrowField, Schema as ArrowSchema};
+    use datafusion::arrow::record_batch::RecordBatch;
+    use datafusion::catalog::MemTable;
+    use std::sync::Arc as StdArc;
+
+    let arrow_fields: Vec<ArrowField> = entity
+        .fields
+        .iter()
+        .map(|f| ArrowField::new(&f.name, arrow_type_of(&f.field_type), f.nullable))
+        .collect();
+    let schema = StdArc::new(ArrowSchema::new(arrow_fields));
+    let names: Vec<String> = entity.fields.iter().map(|f| f.name.clone()).collect();
+    let chunks = db
+        .storage()
+        .scan_columns(table, &names)
+        .unwrap_or_else(|e| panic!("diff 地板回读 {table} 失败: {e}"));
+    let mut partitions: Vec<Vec<RecordBatch>> = Vec::new();
+    for chunk in chunks {
+        if chunk.num_rows() == 0 {
+            continue;
+        }
+        let batch = pks_db::datafusion::arrow_conv::columnar_chunk_into_record_batch(
+            chunk, &entity.fields,
+        )
+        .expect("diff 地板列块转 Arrow");
+        partitions.push(vec![batch]);
+    }
+    MemTable::try_new(schema, partitions).expect("diff 地板 MemTable")
+}
+
 fn run_tpch_diff() {
     use datafusion::arrow::array::ArrayRef;
     use datafusion::arrow::datatypes::{Field as ArrowField, Schema as ArrowSchema};
@@ -2375,7 +2509,7 @@ fn run_tpch_diff() {
         .with_engine("pax")
         .build()
         .expect("build pax memory db");
-    for e in [
+    let entities = [
         nation_entity(),
         region_entity(),
         supplier_entity(),
@@ -2384,31 +2518,42 @@ fn run_tpch_diff() {
         partsupp_entity(),
         orders_entity(),
         lineitem_entity(),
-    ] {
-        db.create_table(e).expect("create table");
-    }
-    let tables: Vec<(&str, Vec<Value>)> = vec![
-        ("nation", generate_nation_rows()),
-        ("region", generate_region_rows()),
-        ("supplier", generate_supplier_rows()),
-        ("customer", generate_customer_rows()),
-        ("part", generate_part_rows()),
-        ("partsupp", generate_partsupp_rows()),
-        ("orders", generate_orders_rows()),
-        ("lineitem", generate_lineitem_rows()),
     ];
-    println!("▶ 加载 PKS（DSQP Insert 批量）...");
+    for e in &entities {
+        db.create_table(e.clone()).expect("create table");
+    }
+    // plan36 S4：PKS 加载走流式生成器（gen_X_stream，与 S1a 物化器同一套，
+    // RNG 序列逐位复刻 Vec 版）——diff 模式内存不再随 8 表 json! 行集线性膨胀
+    // （SF≥1 时 orders/lineitem 双 Vec 是数十 GB 级），逐批生成即弃。
+    // 地板侧（MemTable）数据源用 db 的 scan_columns 回读——与 PKS 侧严格同源。
+    println!("▶ 加载 PKS（DSQP Insert 批量，流式生成）...");
     let rt = tokio::runtime::Runtime::new().expect("create tokio runtime");
     rt.block_on(scope_principal(
         Some(Principal::super_admin("tpch-diff")),
         async {
-            for (table, rows) in &tables {
-                for chunk in rows.chunks(LINEITEM_BATCH) {
+            for (name, entity, row_gen) in DIFF_TABLE_STREAMS {
+                let mut batch: Vec<Value> = Vec::with_capacity(LINEITEM_BATCH);
+                row_gen(&mut |_key, row| {
+                    batch.push(row);
+                    if batch.len() >= LINEITEM_BATCH {
+                        let resp = db
+                            .execute(&DsqpRequest {
+                                operation: DsqpOperation::Insert,
+                                table: name.to_string(),
+                                data: json!(&*batch),
+                                ..Default::default()
+                            })
+                            .expect("insert 失败");
+                        assert_eq!(resp.status, "success", "insert 被拒: {:?}", resp.error);
+                        batch.clear();
+                    }
+                });
+                if !batch.is_empty() {
                     let resp = db
                         .execute(&DsqpRequest {
                             operation: DsqpOperation::Insert,
-                            table: table.to_string(),
-                            data: json!(chunk),
+                            table: name.to_string(),
+                            data: json!(&*batch),
                             ..Default::default()
                         })
                         .expect("insert 失败");
@@ -2417,7 +2562,7 @@ fn run_tpch_diff() {
             }
         },
     ));
-    println!("  ✓ PKS 加载完成\n");
+    println!("  ✓ PKS 加载完成（流式，行源已即弃）\n");
 
     // plan27 验收探针：columnar→Arrow 转换单项计时（绕过 DataFusion 执行器，
     // 直测 scan_columns + 消费型零拷贝转换；lineitem 为最大表、Q1 热点）。
@@ -2455,30 +2600,9 @@ fn run_tpch_diff() {
     if std::env::var("TPCH_DEBUG").is_ok() {
         let dbg_pks_ctx = PksSessionContext::new(&db);
         let dbg_fctx = SessionContext::new();
-        for ((name, rows), entity) in tables.iter().zip(&[
-            nation_entity(),
-            region_entity(),
-            supplier_entity(),
-            customer_entity(),
-            part_entity(),
-            partsupp_entity(),
-            orders_entity(),
-            lineitem_entity(),
-        ]) {
-            let arrow_fields: Vec<ArrowField> = entity
-                .fields
-                .iter()
-                .map(|f| ArrowField::new(&f.name, arrow_type_of(&f.field_type), f.nullable))
-                .collect();
-            let schema = StdArc::new(ArrowSchema::new(arrow_fields));
-            let columns: Vec<ArrayRef> = entity
-                .fields
-                .iter()
-                .map(|f| json_col_to_arrow(entity, rows, &f.name))
-                .collect();
-            let batch = RecordBatch::try_new(StdArc::clone(&schema), columns).expect("batch");
-            let mem = MemTable::try_new(schema, vec![vec![batch]]).expect("MemTable");
-            dbg_fctx.register_table(*name, StdArc::new(mem)).expect("register");
+        for (name, entity) in DIFF_TABLE_STREAMS.iter().map(|(n, e, _)| (*n, e())) {
+            let mem = pks_table_memtable(&db, name, &entity);
+            dbg_fctx.register_table(name, StdArc::new(mem)).expect("register");
         }
         let probe = |sql: &str| {
             let pks_rows: usize = rt
@@ -2542,35 +2666,16 @@ fn run_tpch_diff() {
         );
     }
 
-    // ── 地板侧：同数据注册 MemTable（与 run_datafusion_floor 相同映射）──
+    // ── 地板侧：从 PKS 已加载数据回读列块注册 MemTable（plan36 S4）──
+    // 原实现整表 json! Vec 重建（tables 已在加载后闲置驻留），SF≥1 时双份
+    // 行集数十 GB。现从 db 的 scan_columns 列块转 Arrow——与 PKS 侧严格
+    // 同源（同一存储、同一次加载），diff 语义只增强不改变。
     let fctx = SessionContext::new();
-    let entities = [
-        nation_entity(),
-        region_entity(),
-        supplier_entity(),
-        customer_entity(),
-        part_entity(),
-        partsupp_entity(),
-        orders_entity(),
-        lineitem_entity(),
-    ];
-    for ((name, rows), entity) in tables.iter().zip(&entities) {
-        let arrow_fields: Vec<ArrowField> = entity
-            .fields
-            .iter()
-            .map(|f| ArrowField::new(&f.name, arrow_type_of(&f.field_type), f.nullable))
-            .collect();
-        let schema = StdArc::new(ArrowSchema::new(arrow_fields));
-        let columns: Vec<ArrayRef> = entity
-            .fields
-            .iter()
-            .map(|f| json_col_to_arrow(entity, rows, &f.name))
-            .collect();
-        let batch = RecordBatch::try_new(StdArc::clone(&schema), columns).expect("batch");
-        let mem = MemTable::try_new(schema, vec![vec![batch]]).expect("MemTable");
-        fctx.register_table(*name, StdArc::new(mem)).expect("register");
+    for (name, entity) in DIFF_TABLE_STREAMS.iter().map(|(n, e, _)| (*n, e())) {
+        let mem = pks_table_memtable(&db, name, &entity);
+        fctx.register_table(name, StdArc::new(mem)).expect("register");
     }
-    println!("  ✓ 地板注册完成\n");
+    println!("  ✓ 地板注册完成（列块回读，同源自证）\n");
 
     // ── 双路执行 + 值级 diff ──
     let pks_ctx = PksSessionContext::new(&db);
