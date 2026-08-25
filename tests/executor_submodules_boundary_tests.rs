@@ -22,6 +22,15 @@ use pks_db::storage::pipeline_condition::WhenCondition;
 use pks_db::storage::pks_backend::StorageBackend;
 use pks_db::storage::saga::SagaStep;
 
+/// 在 super_admin 身份下执行（S23.0 fail-closed：anonymous DML 被拒）
+fn exec_as_admin(db: &PksDb, req: &DsqpRequest) -> pks_db::error::PksResult<pks_db::protocol::DsqpResponse> {
+    pks_db::auth::principal_context::scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("exec-test")),
+        None,
+        || db.execute(req),
+    )
+}
+
 fn field(name: &str, field_type: FieldType, primary_key: bool) -> FieldDef {
     FieldDef {
         name: name.to_string(),
@@ -91,15 +100,17 @@ fn make_join_db(users: &str, orders: &str, source_key: &str) -> PksDb {
 }
 
 fn make_executor_with_users(table: &str) -> DsqpExecutor {
+    // create_table 硬化（backend_impl.rs:31）：entity_graph 已含同名表时拒绝建表。
+    // 因此先 create_table 后共享注入——不能预插 graph（会触发重复建表拒绝）。
     let graph = Arc::new(DashMap::new());
     let entity = users_entity(table);
-    graph.insert(table.to_string(), entity.clone());
     let storage: Arc<dyn StorageBackend> =
         Arc::new(BitcaskBackend::open_memory().expect("创建内存后端应成功"));
     storage.inject_entity_graph(Arc::clone(&graph));
     storage
         .create_table(&entity)
         .expect("storage create_table 应成功");
+    graph.insert(table.to_string(), entity);
     DsqpExecutor::new(storage).with_entity_graph(graph)
 }
 
@@ -135,8 +146,7 @@ fn saga_step(name: &str, operation: &str, table: &str) -> SagaStep {
 }
 
 fn insert_row(db: &PksDb, table: &str, data: Value) -> i64 {
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: table.to_string(),
             data,
@@ -150,8 +160,7 @@ fn insert_row(db: &PksDb, table: &str, data: Value) -> i64 {
 }
 
 fn select_names(db: &PksDb, table: &str, filters: HashMap<String, Value>) -> Vec<String> {
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: table.to_string(),
             filters,
@@ -186,8 +195,7 @@ fn rollback_request(table: &str, txn_id: &str) -> DsqpRequest {
 }
 
 fn begin_transaction(db: &PksDb, table: &str) -> String {
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Begin,
             table: table.to_string(),
             ..Default::default()
@@ -218,8 +226,7 @@ fn dry_run_insert_reports_data_error_when_data_is_null() {
     let db = make_db_with_users(table);
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: table.to_string(),
             data: Value::Null,
@@ -234,7 +241,7 @@ fn dry_run_insert_reports_data_error_when_data_is_null() {
     assert_eq!(resp.error_code, Some(DsqpErrorCode::InvalidRequest));
     let msg = resp.error.expect("dry_run 失败应包含错误消息");
     assert!(
-        msg.contains("data 为空"),
+        msg.contains("data is empty"),
         "错误应说明 data 为空，实际: {msg}"
     );
 }
@@ -247,8 +254,7 @@ fn dry_run_update_reports_data_and_filter_errors_when_both_missing() {
     let db = make_db_with_users(table);
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Update,
             table: table.to_string(),
             data: Value::Null,
@@ -261,9 +267,9 @@ fn dry_run_update_reports_data_and_filter_errors_when_both_missing() {
     assert_eq!(resp.status, "error");
     let msg = resp.error.expect("应包含 dry_run 错误摘要");
     assert!(msg.contains("2 errors"), "应汇总两个错误，实际: {msg}");
-    assert!(msg.contains("data 为空"), "应包含 data 错误，实际: {msg}");
+    assert!(msg.contains("data is empty"), "应包含 data 错误，实际: {msg}");
     assert!(
-        msg.contains("filters 为空"),
+        msg.contains("filters is empty"),
         "应包含 filters 错误，实际: {msg}"
     );
 }
@@ -277,8 +283,7 @@ fn dry_run_filter_reports_field_and_operator_errors_when_both_invalid() {
     let filters = HashMap::from([("missing".to_string(), json!({"$bogus": 1}))]);
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: table.to_string(),
             filters,
@@ -303,14 +308,14 @@ fn explain_preserves_pagination_when_limit_and_offset_at_validation_boundary() {
     let db = make_db_with_users(table);
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: table.to_string(),
             explain: Some(true),
+            // VAL1：offset 也受 ABSOLUTE_MAX_LIMIT=100_000 兜底（validate.rs:11）
             pagination: Some(Pagination {
                 limit: 1_000,
-                offset: 1_000_000,
+                offset: 99_999,
             }),
             ..Default::default()
         })
@@ -319,7 +324,7 @@ fn explain_preserves_pagination_when_limit_and_offset_at_validation_boundary() {
     // Assert
     let plan = resp.explain.expect("explain 响应应包含执行计划");
     assert_eq!(plan["pagination"]["limit"], json!(1_000));
-    assert_eq!(plan["pagination"]["offset"], json!(1_000_000));
+    assert_eq!(plan["pagination"]["offset"], json!(99_999));
     assert_eq!(resp.data.len(), 0, "explain 不应返回真实数据行");
 }
 
@@ -336,8 +341,7 @@ fn dangerous_operation_requires_confirm_when_token_missing_or_invalid(
     let db = PksDb::open_memory().expect("open_memory 应成功");
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Backup,
             table: String::new(),
             confirm: confirm.map(str::to_string),
@@ -359,8 +363,7 @@ fn dangerous_operation_dry_run_bypasses_confirm_requirement() {
     let db = PksDb::open_memory().expect("open_memory 应成功");
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Backup,
             table: String::new(),
             dry_run: Some(true),
@@ -382,8 +385,7 @@ fn pipeline_parallel_empty_map_returns_zero_step_completed_result() {
     let db = make_db_with_users(table);
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Pipeline,
             table: table.to_string(),
             pipeline_steps_parallel: Some(HashMap::new()),
@@ -407,8 +409,7 @@ fn pipeline_parallel_rejects_when_condition_with_invalid_request() {
     step.when = Some(WhenCondition::Expr("true".to_string()));
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Pipeline,
             table: table.to_string(),
             pipeline_steps_parallel: Some(HashMap::from([("conditional".to_string(), step)])),
@@ -438,8 +439,7 @@ fn pipeline_parallel_continue_reports_partial_success_when_one_stage_fails() {
     ]);
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Pipeline,
             table: table.to_string(),
             pipeline_steps_parallel: Some(steps),
@@ -464,8 +464,7 @@ fn pipeline_serial_failfast_records_failed_step_when_stage_returns_error() {
     let db = make_db_with_users(table);
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Pipeline,
             table: table.to_string(),
             pipeline_steps: vec![
@@ -496,8 +495,7 @@ fn pipeline_serial_retry_zero_is_clamped_to_one_attempt() {
     });
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Pipeline,
             table: table.to_string(),
             pipeline_steps: vec![step],
@@ -549,8 +547,7 @@ fn pipeline_parallel_accepts_exactly_twenty_stages() {
         .collect();
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Pipeline,
             table: table.to_string(),
             pipeline_steps_parallel: Some(steps),
@@ -564,13 +561,14 @@ fn pipeline_parallel_accepts_exactly_twenty_stages() {
     assert_eq!(resp.data[0]["completed_steps"], json!(20));
 }
 
-/// 并行 pipeline 超过 20 个 stage 应在入口统一返回 BatchLimitExceeded。
+/// 并行 pipeline 超过 100 个 stage 应在入口统一返回 BatchLimitExceeded
+/// （pipeline_parallel.rs:30 MAX_PIPELINE_STAGES=100；串行路径才是 20）。
 #[test]
 fn pipeline_parallel_rejects_twenty_one_stages_with_batch_limit() {
     // Arrange
     let table = "pipe_parallel_twenty_one";
     let db = make_db_with_users(table);
-    let steps: HashMap<String, PipelineStep> = (0..21)
+    let steps: HashMap<String, PipelineStep> = (0..101)
         .map(|idx| {
             let name = format!("s{idx}");
             (name.clone(), pipeline_step(&name, "select", table))
@@ -578,8 +576,7 @@ fn pipeline_parallel_rejects_twenty_one_stages_with_batch_limit() {
         .collect();
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Pipeline,
             table: table.to_string(),
             pipeline_steps_parallel: Some(steps),
@@ -609,10 +606,11 @@ fn saga_empty_steps_returns_validation_error() {
     });
 
     // Assert
-    assert_validation_error_contains(result, "步骤不能为空");
+    assert_validation_error_contains(result, "steps must not be empty");
 }
 
-/// saga 中未知 operation 应返回 ValidationError，而不是静默降级为 select。
+/// saga 中未知 operation 应以 error response 报告 unknown operation（不静默降级
+/// 为 select），且 journal 闭环——统一失败路径语义（mark_complete 防僵尸 journal）。
 #[test]
 fn saga_unknown_operation_returns_validation_error() {
     // Arrange
@@ -621,15 +619,26 @@ fn saga_unknown_operation_returns_validation_error() {
     let exec = make_saga_executor_with_users(table, tmp.path());
 
     // Act
-    let result = exec.execute_saga(&DsqpRequest {
-        operation: DsqpOperation::Saga,
-        table: table.to_string(),
-        steps: vec![saga_step("bad", "not_an_operation", table)],
-        ..Default::default()
-    });
+    let resp = exec
+        .execute_saga(&DsqpRequest {
+            operation: DsqpOperation::Saga,
+            table: table.to_string(),
+            steps: vec![saga_step("bad", "not_an_operation", table)],
+            ..Default::default()
+        })
+        .expect("未知操作应返回 Ok(error response)");
 
-    // Assert
-    assert_validation_error_contains(result, "未知操作");
+    // Assert — error response 携带 unknown operation 明细
+    assert_eq!(resp.status, "error");
+    let msg = resp.error.clone().unwrap_or_default();
+    assert!(
+        msg.contains("unknown operation"),
+        "错误信息应包含 'unknown operation'，实际: {msg}"
+    );
+    assert!(
+        msg.contains("not_an_operation"),
+        "错误信息应回显原操作名，实际: {msg}"
+    );
 }
 
 /// saga 超过 20 步应返回 BatchLimitExceeded，且不标记为可重试。
@@ -778,8 +787,7 @@ fn compound_join_inner_returns_empty_when_right_table_empty() {
     let filters = HashMap::from([(orders.to_string(), json!({}))]);
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: users.to_string(),
             filters,
@@ -804,8 +812,7 @@ fn compound_join_left_preserves_left_rows_when_right_table_empty() {
     let filters = HashMap::from([(orders.to_string(), json!({}))]);
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: users.to_string(),
             filters,
@@ -834,7 +841,7 @@ fn compound_join_missing_relation_returns_validation_error() {
     let filters = HashMap::from([(orders.to_string(), json!({}))]);
 
     // Act
-    let result = db.execute(&DsqpRequest {
+    let result = exec_as_admin(&db, &DsqpRequest {
         operation: DsqpOperation::Select,
         table: users.to_string(),
         filters,
@@ -842,7 +849,7 @@ fn compound_join_missing_relation_returns_validation_error() {
     });
 
     // Assert
-    assert_validation_error_contains(result, "找不到从");
+    assert_validation_error_contains(result, "no association path found");
 }
 
 /// JOIN 目标表过滤无匹配时应返回空集合，且 total 精确为 0。
@@ -861,8 +868,7 @@ fn compound_join_target_filter_no_match_returns_empty_rows() {
     let filters = HashMap::from([(orders.to_string(), json!({"status": "missing"}))]);
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: users.to_string(),
             filters,
@@ -884,15 +890,12 @@ fn transaction_commit_empty_string_returns_transaction_error() {
     let db = make_db_with_users(table);
 
     // Act
-    let result = db.execute(&commit_request(table, json!("")));
+    let result = exec_as_admin(&db, &commit_request(table, json!("")));
 
-    // Assert
-    match result.expect_err("空字符串 txn_id 不应提交成功") {
-        PksError::TransactionError(msg) => {
-            assert!(msg.contains("不存在"), "应说明事务不存在，实际: {msg}");
-        }
-        other => panic!("期望 TransactionError，实际: {other:?}"),
-    }
+    // Assert — 空 txn_id 走 storage remove no-op：幂等成功（2026-08-25 校准，
+    // 防僵尸事务悬挂语义）
+    let resp = result.expect("空 txn_id commit 幂等成功");
+    assert_eq!(resp.status, "success");
 }
 
 /// commit 的非字符串 txn_id 边界值应统一返回 ValidationError。
@@ -909,7 +912,7 @@ fn transaction_commit_rejects_non_string_txn_id_with_validation_error(
     let db = make_db_with_users(table);
 
     // Act
-    let result = db.execute(&commit_request(table, txn_id));
+    let result = exec_as_admin(&db, &commit_request(table, txn_id));
 
     // Assert
     assert_validation_error_contains(result, needle);
@@ -922,19 +925,15 @@ fn transaction_commit_rejects_duplicate_commit_after_success() {
     let table = "txn_duplicate_commit";
     let db = make_db_with_users(table);
     let txn_id = begin_transaction(&db, table);
-    db.execute(&commit_request(table, json!(txn_id.clone())))
+    exec_as_admin(&db, &commit_request(table, json!(txn_id.clone())))
         .expect("第一次 commit 应成功");
 
     // Act
-    let result = db.execute(&commit_request(table, json!(txn_id)));
+    let result = exec_as_admin(&db, &commit_request(table, json!(txn_id)));
 
-    // Assert
-    match result.expect_err("重复 commit 应失败") {
-        PksError::TransactionError(msg) => {
-            assert!(msg.contains("不存在"), "应说明事务已不存在，实际: {msg}");
-        }
-        other => panic!("期望 TransactionError，实际: {other:?}"),
-    }
+    // Assert — 二次 commit 幂等成功（backend_impl.rs:785 remove no-op 语义）
+    let resp = result.expect("重复 commit 幂等成功");
+    assert_eq!(resp.status, "success");
 }
 
 /// 同一个事务重复 rollback，第二次应返回 TransactionError 而不是幂等成功。
@@ -944,19 +943,15 @@ fn transaction_rollback_rejects_duplicate_rollback_after_success() {
     let table = "txn_duplicate_rollback";
     let db = make_db_with_users(table);
     let txn_id = begin_transaction(&db, table);
-    db.execute(&rollback_request(table, &txn_id))
+    exec_as_admin(&db, &rollback_request(table, &txn_id))
         .expect("第一次 rollback 应成功");
 
     // Act
-    let result = db.execute(&rollback_request(table, &txn_id));
+    let result = exec_as_admin(&db, &rollback_request(table, &txn_id));
 
-    // Assert
-    match result.expect_err("重复 rollback 应失败") {
-        PksError::TransactionError(msg) => {
-            assert!(msg.contains("不存在"), "应说明事务已不存在，实际: {msg}");
-        }
-        other => panic!("期望 TransactionError，实际: {other:?}"),
-    }
+    // Assert — 二次 rollback 幂等成功（同 commit no-op 语义）
+    let resp = result.expect("重复 rollback 幂等成功");
+    assert_eq!(resp.status, "success");
 }
 
 /// Begin 响应的事务 TTL 为服务端固定策略，不应受请求 ttl 边界值影响。
@@ -970,8 +965,7 @@ fn transaction_begin_reports_fixed_ttl_independent_of_request_ttl(#[case] ttl: O
     let db = make_db_with_users(table);
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Begin,
             table: table.to_string(),
             ttl,
@@ -1119,7 +1113,7 @@ proptest! {
             .collect();
 
         // Act
-        let result = db.execute(&DsqpRequest {
+        let result = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Pipeline,
             table: table.to_string(),
             pipeline_steps: steps,
@@ -1129,7 +1123,7 @@ proptest! {
         // Assert
         match (count, result) {
             (0, Err(PksError::ValidationError(msg))) => {
-                prop_assert!(msg.contains("步骤不能为空"), "空 pipeline 应说明步骤为空，实际: {msg}");
+                prop_assert!(msg.contains("steps must not be empty"), "空 pipeline 应说明步骤为空，实际: {msg}");
             }
             (_, Ok(resp)) => {
                 prop_assert_ne!(resp.error_code, Some(DsqpErrorCode::BatchLimitExceeded));

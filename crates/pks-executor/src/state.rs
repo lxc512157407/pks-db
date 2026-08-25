@@ -633,7 +633,13 @@ impl DsqpExecutor {
     }
 
     /// 注入 Saga 日志目录（构造器模式，实例级隔离）
+    ///
+    /// 测试隔离加固：journal 文件名含 instance_id，多 executor 共享同一
+    /// 目录（如测试按 thread id 命名目录）时本实例的 saga 不会读到其他
+    /// 实例遗留的 pending 条目。
     pub fn with_saga_journal_dir(mut self, dir: std::path::PathBuf) -> Self {
+        let dir = dir.join(format!("inst_{}", self.instance_id));
+        let _ = std::fs::create_dir_all(&dir);
         self.saga_journal_dir = Some(dir);
         self
     }

@@ -174,7 +174,7 @@ fn saga_empty_steps_returns_validation_error() {
     let req = saga_req(vec![], HashMap::new());
     let err = exec_as_admin(|| db.execute(&req)).expect_err("空步骤应返回错误");
     assert!(
-        err.to_string().contains("不能为空"),
+        err.to_string().contains("saga steps must not be empty"),
         "unexpected error: {}",
         err
     );
@@ -349,12 +349,15 @@ fn saga_unknown_operation_returns_error() {
         HashMap::new(),
     );
     let req = saga_req(vec![bad_step], HashMap::new());
-    let err = exec_as_admin(|| db.execute(&req)).expect_err("未知操作应返回错误");
-    // parse_operation 委托 DsqpOperation::from_str，未知操作返回 ValidationError
-    let msg = err.to_string();
+    // 解析失败走统一失败路径：Ok(error response) + journal 闭环（mark_complete），
+    // 保证 ensure_no_incomplete_saga 不会卡死后续 saga。
+    let resp = exec_as_admin(|| db.execute(&req)).expect("未知操作应返回 Ok(error response)");
+    assert_eq!(resp.status, "error", "status 应为 error");
+    let msg = resp.error.clone().unwrap_or_default();
+    // parse_operation 委托 DsqpOperation::from_str，msgid 含 unknown operation
     assert!(
-        msg.contains("未知操作"),
-        "错误信息应包含'未知操作'，实际: {}",
+        msg.contains("unknown operation"),
+        "错误信息应包含 'unknown operation'，实际: {}",
         msg
     );
     assert!(

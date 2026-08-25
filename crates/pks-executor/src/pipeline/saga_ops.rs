@@ -133,8 +133,34 @@ impl DsqpExecutor {
         let mut snapshots: HashMap<String, serde_json::Value> = HashMap::new();
 
         for step in &req.steps {
+            // 解析失败（如 unknown operation）也走统一失败路径：记结果→补偿→
+            // mark_complete→Ok(error response)。若在此提前 `?` 返回，先前步骤
+            // 的 journal 条目将永远收不到完成标记，journal 变僵尸，
+            // ensure_no_incomplete_saga 从此拒绝该实例的所有后续 saga。
+            let step_operation = match Self::parse_operation(&step.operation) {
+                Ok(op) => op,
+                Err(parse_err) => {
+                    let error_msg = parse_err.to_string();
+                    step_results.push(SagaStepResult {
+                        name: step.name.clone(),
+                        success: false,
+                        rows_affected: 0,
+                        error: Some(error_msg.clone()),
+                    });
+                    let compensation_results =
+                        self.run_saga_compensations(req, &completed_names, &snapshots)?;
+                    let result = SagaExecutor::failure_with_compensation(
+                        step_results,
+                        step.name.clone(),
+                        error_msg,
+                        compensation_results,
+                    );
+                    SagaExecutor::mark_saga_complete(&journal_path, &saga_id)?;
+                    return Ok(Self::build_saga_failure_response(result, &req.table));
+                }
+            };
             let step_req = DsqpRequest {
-                operation: Self::parse_operation(&step.operation)?,
+                operation: step_operation,
                 table: step.table.clone(),
                 data: serde_json::Value::Object(step.data.clone().into_iter().collect()),
                 filters: step.filters.clone(),
@@ -193,10 +219,20 @@ impl DsqpExecutor {
                         error: Some(error_msg.clone()),
                     });
 
-                    // 失败：逆序执行补偿
+                    // 失败：逆序执行补偿（best-effort，单步补偿失败记入结果）
                     let compensation_results =
                         self.run_saga_compensations(req, &completed_names, &snapshots)?;
-
+                    // 审计 25 🔴-3：任一补偿失败需人工介入——打告警日志；明细经
+                    // failure_with_compensation 写入响应 step_results，不静默。
+                    // （不可整支返回 Err：那会丢弃补偿明细，且跳过 mark_saga_complete
+                    // 使 journal 永久僵尸——ensure_no_incomplete_saga 从此拒绝
+                    // 同 journal 的所有后续 saga。）
+                    if compensation_results.iter().any(|r| !r.success) {
+                        tracing::error!(
+                            saga_id = %saga_id,
+                            "saga compensation steps partially failed; manual intervention may be required"
+                        );
+                    }
                     let result = SagaExecutor::failure_with_compensation(
                         step_results,
                         step.name.clone(),
@@ -219,7 +255,8 @@ impl DsqpExecutor {
     ///
     /// 审计 25 🔴-3 修复：原实现对单步失败仅记录 error 并继续循环，最后返回 Ok，
     /// 导致 saga 整体失败被掩盖。现改为 best-effort 执行（尽力补偿每一步），
-    /// 但任一补偿失败即返回 Err，由调用方决定是否标记 saga 需人工介入。
+    /// 失败明细记录在返回的 SagaStepResult 中，由调用方打告警日志并写入
+    /// 响应 step_results（不静默，也不丢失明细）。
     fn run_saga_compensations(
         &self,
         req: &DsqpRequest,
@@ -227,7 +264,6 @@ impl DsqpExecutor {
         snapshots: &HashMap<String, serde_json::Value>,
     ) -> PksResult<Vec<SagaStepResult>> {
         let mut results = Vec::new();
-        let mut had_error = false;
         for comp_name in completed_names.iter().rev() {
             let snapshot_data = snapshots.get(comp_name);
             let comp_reqs = match self.build_compensation_request(req, comp_name, snapshot_data)? {
@@ -243,7 +279,6 @@ impl DsqpExecutor {
                         error: None,
                     }),
                     Err(comp_err) => {
-                        had_error = true;
                         results.push(SagaStepResult {
                             name: format!("compensate_{}", comp_name),
                             success: false,
@@ -254,13 +289,7 @@ impl DsqpExecutor {
                 }
             }
         }
-        if had_error {
-            Err(PksError::Internal(
-                "saga compensation steps partially failed; manual intervention may be required".to_string(),
-            ))
-        } else {
-            Ok(results)
-        }
+        Ok(results)
     }
 
     /// B12: 构建单个补偿请求（快照优先，其次用户定义）

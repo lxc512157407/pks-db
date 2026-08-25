@@ -9,13 +9,37 @@
 use super::types::SagaStepResult;
 use pks_common::error::{PksError, PksResult};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
+use std::sync::Mutex;
 
 // B44: 移除全局文件句柄缓存（🔴-18.123）。
 // 原缓存按路径做 key，文件外部删除/重建后句柄指向旧 inode→写入静默丢失。
 // 改为每次写操作 open/append/sync/close，保证正确性；saga journal 非高频路径，fd 开销可接受。
+//
+// 🔴-18.123 回归补丁：旧实现的全局缓存锁同时串行化了同进程并发 append（10 线程
+// 并发写不撕裂）；删除缓存后该保护一并消失——多线程对同一 journal 交错
+// write_all(4B len) + write_all(body) 会产生撕裂帧，恢复期反序列化失败。
+// journal 按 instance_id 单实例独占，进程内 per-path 互斥即可恢复原子性，
+// 不回退句柄缓存。
+static JOURNAL_WRITE_LOCKS: Mutex<Option<HashMap<std::path::PathBuf, std::sync::Arc<Mutex<()>>>>> =
+    Mutex::new(None);
+
+/// 获取（惰性创建）指定 journal 路径的进程内写互斥锁
+fn journal_write_lock(journal_path: &Path) -> std::sync::Arc<Mutex<()>> {
+    let canonical = journal_path
+        .canonicalize()
+        .unwrap_or_else(|_| journal_path.to_path_buf());
+    let mut guard = JOURNAL_WRITE_LOCKS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let map = guard.get_or_insert_with(HashMap::new);
+    map.entry(canonical)
+        .or_insert_with(|| std::sync::Arc::new(Mutex::new(())))
+        .clone()
+}
 
 /// Saga 执行日志条目（用于崩溃恢复）
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,18 +96,17 @@ impl SagaExecutor {
     /// 格式：[4 字节 LE u32 长度前缀][postcard 序列化数据]
     /// P3.1：写入后 sync_all() 保证落盘（WAL 持久化核心保证）
     ///
-    /// B44: 使用全局文件句柄缓存，避免每次写日志都 open/close 造成 fd 压力
+    /// 🔴-18.123：每次写操作 open/append/sync/close，不使用全局句柄缓存
+    /// （避免缓存陈旧句柄指向已删除 inode 导致写入静默丢失）。
+    /// 进程内 per-path 互斥保证并发 append 的帧原子性（见文件头注释）。
     pub fn write_journal_entry(journal_path: &Path, entry: &SagaJournalEntry) -> PksResult<()> {
-        let _canonical = journal_path
-            .canonicalize()
-            .unwrap_or_else(|_| journal_path.to_path_buf());
+        let lock = journal_write_lock(journal_path);
+        let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
 
         // 铁律 1：操作层用二进制序列化（禁止 JSON 文本）
         let encoded = pks_common::binary_codec::pks_codec::serialize(entry)?;
         let len = encoded.len() as u32;
 
-        // 🔴-18.123 修复：每次写操作 open/append/sync/close，不使用全局句柄缓存。
-        // 避免缓存陈旧句柄指向已删除 inode 导致写入静默丢失。
         let mut file = OpenOptions::new()
             .create(true)
             .append(true)
@@ -123,13 +146,35 @@ impl SagaExecutor {
 
         // 按长度前缀逐条流式解析 postcard 记录
         loop {
-            // 读取 4 字节长度前缀
+            // 读取 4 字节长度前缀。read_exact 无法区分"文件干净结束"（0 字节
+            // 可读，正常收尾）与"撕裂前缀"（读到 1~3 字节就 EOF）——先探测
+            // 实际可读字节数：0 = 干净 EOF；1~3 = 撕裂，按损坏报错。
             use std::io::Read;
             let mut len_buf = [0u8; 4];
-            match reader.read_exact(&mut len_buf) {
+            let mut probed = 0usize;
+            let prefix_read = loop {
+                match reader.read(&mut len_buf[probed..probed + 1]) {
+                    Ok(0) => break Err(probed), // EOF：probed = 已读到的字节数
+                    Ok(_) => {
+                        probed += 1;
+                        if probed == 4 {
+                            break Ok(());
+                        }
+                    }
+                    Err(e) => return Err(PksError::Io(e)),
+                }
+            };
+            match prefix_read {
                 Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-                Err(e) => return Err(PksError::Io(e)),
+                Err(0) => break, // 干净 EOF：所有记录完整读完
+                Err(n) => {
+                    return Err(PksError::StorageError(format!(
+                        "journal has torn length prefix ({n} of 4 bytes) after {} entries; \
+                         recovery requires manual inspection: {}",
+                        entries.len(),
+                        journal_path.display()
+                    )));
+                }
             }
             let len = u32::from_le_bytes(len_buf) as usize;
 
@@ -141,9 +186,21 @@ impl SagaExecutor {
                 )));
             }
 
-            // 读取记录体
+            // 读取记录体：长度前缀后数据不完整 = 撕裂帧（崩溃/并发写坏）。
+            // 恢复期必须报错而非静默截断——部分恢复会让 pending saga 判定失真。
             let mut data = vec![0u8; len];
-            reader.read_exact(&mut data)?;
+            match reader.read_exact(&mut data) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                    return Err(PksError::StorageError(format!(
+                        "journal truncated mid-record (torn tail) at offset after {} entries; \
+                         recovery requires manual inspection: {}",
+                        entries.len(),
+                        journal_path.display()
+                    )));
+                }
+                Err(e) => return Err(PksError::Io(e)),
+            }
 
             let entry: SagaJournalEntry = pks_common::binary_codec::pks_codec::deserialize(&data)?;
 

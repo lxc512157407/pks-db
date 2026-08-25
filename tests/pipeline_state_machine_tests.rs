@@ -252,12 +252,18 @@ fn test_saga_state_machine_correctness() {
         ..Default::default()
     };
     let result_saga_fail = executor.execute_saga(&req_saga_fail);
-    // Saga应该在失败后尝试补偿
-    // 补偿操作可能会失败（因为步骤1是无效的），但Saga应该处理这个错误
-    assert!(
-        result_saga_fail.is_err(),
-        "Saga should fail and attempt compensation"
-    );
+    // Saga 失败统一返回 Ok(error response)（含 step_results 明细），
+    // 并 mark_saga_complete 闭环 journal——语义与 saga_ops/hardening 测试一致。
+    match result_saga_fail {
+        Ok(resp) => {
+            assert_eq!(
+                resp.status, "error",
+                "失败 saga 响应状态应为 error，实际: {}",
+                resp.status
+            );
+        }
+        Err(e) => panic!("saga 失败应返回 Ok(error response) 而非 Err: {e:?}"),
+    }
 }
 
 /// 测试Pipeline条件路由的正确性
@@ -364,10 +370,11 @@ fn test_pipeline_empty_steps_handling() {
         ..Default::default()
     };
     let result_empty_with_on_error = executor.execute_pipeline(&req_empty_with_on_error);
-    // 源码允许只有on_error的情况
+    // BUG-18-001（2026-08-24）：空 steps 一律拒绝——仅 on_error 不再豁免，
+    // 避免空 pipeline 静默成功返回误导性响应。
     assert!(
-        result_empty_with_on_error.is_ok(),
-        "Empty steps with on_error should be accepted"
+        result_empty_with_on_error.is_err(),
+        "Empty steps with only on_error should be rejected (BUG-18-001)"
     );
 
     // 测试完全空的请求

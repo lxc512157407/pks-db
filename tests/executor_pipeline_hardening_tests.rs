@@ -27,6 +27,15 @@ use pks_db::storage::pipeline::{
 };
 use pks_db::storage::saga::{SagaExecutor, SagaStep, SagaStepResult};
 
+/// 在 super_admin 身份下执行（S23.0 fail-closed：anonymous DML 被拒）
+fn exec_as_admin(db: &PksDb, req: &DsqpRequest) -> pks_db::error::PksResult<pks_db::protocol::DsqpResponse> {
+    pks_db::auth::principal_context::scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("exec-test")),
+        None,
+        || db.execute(req),
+    )
+}
+
 // ============================================================================
 // 测试 fixture
 // ============================================================================
@@ -256,7 +265,7 @@ proptest! {
         let req = serial_req(steps, Some("FailFast"));
 
         // Act
-        let resp = db.execute(&req).expect("pipeline 应成功");
+        let resp = exec_as_admin(&db, &req).expect("pipeline 应成功");
 
         // Assert — 插入 N 行后查询应得到 N 行
         prop_assert_eq!(&resp.status, "success", "全部成功应返回 success");
@@ -351,7 +360,7 @@ proptest! {
         let req = saga_req(steps, compensations);
 
         // Act
-        let resp = db.execute(&req).expect("saga 失败应返回 Ok(error response)");
+        let resp = exec_as_admin(&db, &req).expect("saga 失败应返回 Ok(error response)");
 
         // Assert — 补偿结果数精确等于 N
         let step_results = resp.data[0]
@@ -396,7 +405,7 @@ fn pipeline_serial_single_step_completes_precisely() {
     let req = serial_req(vec![insert_step("only", 1, "solo", 42)], Some("FailFast"));
 
     // Act
-    let resp = db.execute(&req).expect("单步 pipeline 应成功");
+    let resp = exec_as_admin(&db, &req).expect("单步 pipeline 应成功");
 
     // Assert
     assert_eq!(resp.status, "success");
@@ -423,7 +432,7 @@ fn pipeline_parallel_single_step_completes_precisely() {
     let req = parallel_req(steps, Some("FailFast"));
 
     // Act
-    let resp = db.execute(&req).expect("单步并行 pipeline 应成功");
+    let resp = exec_as_admin(&db, &req).expect("单步并行 pipeline 应成功");
 
     // Assert
     assert_eq!(resp.status, "success");
@@ -443,8 +452,7 @@ fn pipeline_serial_huge_batch_rejected_at_entry_limit() {
     let req = serial_req(steps, Some("FailFast"));
 
     // Act
-    let resp = db
-        .execute(&req)
+    let resp = exec_as_admin(&db, &req)
         .expect("超限应返回 Ok(error response) 而非 Err");
 
     // Assert
@@ -478,7 +486,7 @@ fn pipeline_continue_all_steps_failed_zero_success() {
     );
 
     // Act
-    let resp = db.execute(&req).expect("Continue 应返回 Ok");
+    let resp = exec_as_admin(&db, &req).expect("Continue 应返回 Ok");
 
     // Assert — 所有步骤都失败
     assert_eq!(resp.status, "partial_success");
@@ -508,7 +516,7 @@ fn pipeline_continue_mixed_steps_precise_partition() {
     );
 
     // Act
-    let resp = db.execute(&req).expect("Continue 应返回 Ok");
+    let resp = exec_as_admin(&db, &req).expect("Continue 应返回 Ok");
 
     // Assert
     assert_eq!(resp.status, "partial_success");
@@ -530,7 +538,7 @@ fn pipeline_parallel_all_fail_continue_all_marked_failed() {
     let req = parallel_req(steps, Some("Continue"));
 
     // Act
-    let resp = db.execute(&req).expect("Continue 应返回 Ok");
+    let resp = exec_as_admin(&db, &req).expect("Continue 应返回 Ok");
 
     // Assert
     assert_eq!(resp.status, "partial_success");
@@ -561,37 +569,33 @@ fn pipeline_unknown_operation_returns_validation_error_clean_display() {
     let req = saga_req(vec![bad_step], HashMap::new());
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
-    // Assert — 必须返回 Err（不是 Ok error response）
-    let err = result.expect_err("未知操作应返回 Err 而非 Ok");
-    // 精确 variant 匹配
+    // Assert — 统一失败路径：Ok(error response) + journal 闭环（mark_complete），
+    // 保证 ensure_no_incomplete_saga 不会卡死后续 saga。
+    let resp = result.expect("未知操作应返回 Ok(error response)");
+    assert_eq!(resp.status, "error", "status 应为 error");
+    let display = resp.error.clone().unwrap_or_default();
+    // msgid（i18n 方案 A：源码英文 msgid，文本是本地化叶子）：含操作名
     assert!(
-        matches!(err, PksError::ValidationError(_)),
-        "应为 ValidationError variant，实际 {:?}",
-        err
-    );
-    // Display 用户友好（铁律 19）：含"未知操作"和操作名
-    let display = err.to_string();
-    assert!(
-        display.contains("未知操作"),
-        "Display 应含 '未知操作'，实际：{}",
+        display.contains("unknown operation"),
+        "错误信息应含 'unknown operation'，实际：{}",
         display
     );
     assert!(
         display.contains("totally_bogus_op"),
-        "Display 应回显操作名，实际：{}",
+        "错误信息应回显操作名，实际：{}",
         display
     );
-    // Display 不含内部文件路径（铁律 19）
+    // 不含内部文件路径（铁律 19）
     assert!(
         !display.contains("src/"),
-        "Display 不应暴露内部路径，实际：{}",
+        "错误信息不应暴露内部路径，实际：{}",
         display
     );
     assert!(
         !display.contains(".rs"),
-        "Display 不应暴露 .rs 后缀，实际：{}",
+        "错误信息不应暴露 .rs 后缀，实际：{}",
         display
     );
 }
@@ -604,13 +608,13 @@ fn pipeline_empty_steps_returns_validation_error_variant() {
     let req = serial_req(vec![], None);
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // Assert — 精确 variant
     let err = result.expect_err("空步骤应返回 Err");
     assert!(
-        matches!(err, PksError::ValidationError(ref msg) if msg.contains("不能为空")),
-        "应为 ValidationError 含 '不能为空'，实际 {:?}",
+        matches!(err, PksError::ValidationError(ref msg) if msg.contains("pipeline steps must not be empty")),
+        "应为 ValidationError 含 'pipeline steps must not be empty'，实际 {:?}",
         err
     );
 }
@@ -623,13 +627,13 @@ fn saga_empty_steps_returns_validation_error_variant() {
     let req = saga_req(vec![], HashMap::new());
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // Assert
     let err = result.expect_err("空 saga 步骤应返回 Err");
     assert!(
-        matches!(err, PksError::ValidationError(ref msg) if msg.contains("不能为空")),
-        "应为 ValidationError 含 '不能为空'，实际 {:?}",
+        matches!(err, PksError::ValidationError(ref msg) if msg.contains("saga steps must not be empty")),
+        "应为 ValidationError 含 'saga steps must not be empty'，实际 {:?}",
         err
     );
 }
@@ -711,7 +715,7 @@ fn saga_forward_compensation_pairs_one_to_one_precisely() {
     );
 
     // Act
-    let resp = db.execute(&req).expect("saga 失败应返回 Ok");
+    let resp = exec_as_admin(&db, &req).expect("saga 失败应返回 Ok");
 
     // Assert — 补偿结果精确 2 条
     assert_eq!(resp.status, "error");
@@ -767,7 +771,7 @@ fn saga_compensation_failure_recorded_not_silent() {
     );
 
     // Act
-    let resp = db.execute(&req).expect("saga 失败应返回 Ok");
+    let resp = exec_as_admin(&db, &req).expect("saga 失败应返回 Ok");
 
     // Assert — 补偿失败被记录（不静默）
     assert_eq!(resp.status, "error");
@@ -829,7 +833,7 @@ fn saga_partial_completion_only_compensates_successful_steps() {
     );
 
     // Act
-    let resp = db.execute(&req).expect("saga 失败应返回 Ok");
+    let resp = exec_as_admin(&db, &req).expect("saga 失败应返回 Ok");
 
     // Assert — 只有 s1 被补偿（s3 从未执行）
     let step_results = resp.data[0]
@@ -880,7 +884,7 @@ fn pipeline_failfast_failure_completed_excludes_failed_step() {
     );
 
     // Act
-    let resp = db.execute(&req).expect("FailFast 失败应返回 Ok(error)");
+    let resp = exec_as_admin(&db, &req).expect("FailFast 失败应返回 Ok(error)");
 
     // Assert
     assert_eq!(resp.status, "error");
@@ -924,7 +928,7 @@ fn pipeline_continue_completed_steps_currently_includes_failed_steps_known_bug()
     );
 
     // Act
-    let resp = db.execute(&req).expect("Continue 应返回 Ok");
+    let resp = exec_as_admin(&db, &req).expect("Continue 应返回 Ok");
 
     // Assert — 当前行为（BUG）：completed_steps 包含失败步骤
     assert_eq!(resp.status, "partial_success");
@@ -959,7 +963,7 @@ fn pipeline_result_data_contains_all_seven_fields() {
     );
 
     // Act
-    let resp = db.execute(&req).expect("pipeline 应返回结果");
+    let resp = exec_as_admin(&db, &req).expect("pipeline 应返回结果");
     let data = &resp.data[0];
 
     // Assert — 7 个字段全部存在
@@ -986,7 +990,7 @@ fn pipeline_abort_response_contains_rollback_and_reason() {
     );
 
     // Act
-    let resp = db.execute(&req).expect("Abort 应返回 Ok");
+    let resp = exec_as_admin(&db, &req).expect("Abort 应返回 Ok");
 
     // Assert — rollback 数组非空
     assert_eq!(resp.status, "aborted");

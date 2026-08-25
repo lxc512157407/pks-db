@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc c316d08d4340270714394692650281da315ad2fb1ceba31763f38f2cf608e8be # shrinks to pairs = [("a", 34)]
+cc dcb1e2536734276d588a5735f85b1bae584f9122e515dbfb627503192304e308 # shrinks to count = 0
