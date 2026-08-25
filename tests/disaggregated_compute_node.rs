@@ -204,7 +204,10 @@ fn compute_node_auto_registers_with_scaler() {
     let scaler = Arc::new(ClusterScaler::new());
 
     let node = StatelessComputeNode::new(NodeId(2), wal, rpc, make_router())
-        .with_cluster_scaler(scaler.clone());
+        .with_cluster_scaler(scaler.clone())
+        // start() 的 scaler 注册分支要求 rpc_addr 同时存在（stateless_compute.rs:340
+        // 的 if let (Some(scaler), Some(rpc_addr))），缺 rpc_addr 会静默跳过注册
+        .with_rpc_addr("127.0.0.1:8002".parse().unwrap());
 
     node.start().unwrap();
 

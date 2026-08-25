@@ -5078,6 +5078,7 @@ dependencies = [
  "pks-spatial",
  "pks-storage",
  "pks-vector",
+ "proptest",
  "serde",
  "serde_json",
  "tempfile",
