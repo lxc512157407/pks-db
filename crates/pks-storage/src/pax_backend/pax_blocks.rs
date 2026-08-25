@@ -254,7 +254,6 @@ impl PaxBlock {
         let mut bloom = FieldBloomFilters::new();
         for (col_idx, field_name) in field_names.iter().enumerate() {
             let col = &mut block.columns[col_idx];
-            col.row_count = num_rows;
 
             for (_, values) in rows.iter() {
                 let cv = match values.get(field_name) {

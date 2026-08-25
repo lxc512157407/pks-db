@@ -1,3 +1,4 @@
+#![cfg(feature = "crypto-gm")]
 //! executor/dispatch_guard.rs 覆盖率测试
 //!
 //! 覆盖 DsqpExecutor::check_sandbox / crypto_pre_check / last_integrity_hash 全分支：

@@ -1,3 +1,4 @@
+#![cfg(feature = "graph")]
 //! kg_reasoner/reasoning.rs 覆盖率驱动测试
 //!
 //! 对标源文件：src/storage/kg_reasoner/reasoning.rs（248 行）。

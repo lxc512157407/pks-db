@@ -1,3 +1,4 @@
+#![cfg(feature = "vector-search")]
 //! vector 核心子模块（distance / hnsw / ivf_pq / diskann）阶段 2 深度加固测试
 //!
 //! 对标铁律 29 阶段 2 / test-quality-hardening 步骤 B（边界盲区）+ 步骤 G（错误路径）+

@@ -1,4 +1,5 @@
 #![allow(clippy::unnecessary_get_then_check)]
+#![cfg(feature = "vector-search")]
 //! executor/vector_ops/text_hybrid_ops.rs 覆盖率驱动集成测试
 //!
 //! 覆盖 DsqpExecutor 文本与混合检索方法：

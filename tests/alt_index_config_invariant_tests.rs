@@ -1,3 +1,4 @@
+#![cfg(feature = "learned-index")]
 //! storage::alt_index 配置/统计 serde 不变量（铁律 29 阶段 2 加固）
 //! AltIndexConfig / AltIndexStats serde 往返保持字段（随机 max_error / ratio）。
 

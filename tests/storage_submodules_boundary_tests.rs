@@ -1,3 +1,4 @@
+#![cfg(feature = "fulltext")]
 //! storage 子模块（wal / saga / tokenizer / pax_incremental / secondary_index）边界 + 异常测试。
 //!
 //! 铁律 29 阶段 2 深度加固（步骤 B 边界 + 步骤 G 异常路径）。

@@ -1,4 +1,5 @@
 #![allow(clippy::unnecessary_get_then_check)]
+#![cfg(feature = "vector-search")]
 //! execute_hybrid_search 边界与正常路径集成测试
 //!
 //! 补全 executor_text_hybrid_ops_coverage_tests.rs 缺失的场景：

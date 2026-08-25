@@ -1,3 +1,4 @@
+#![cfg(feature = "vector-search")]
 //! executor/insert.rs 覆盖率驱动集成测试
 //!
 //! 覆盖 DsqpExecutor::execute_insert / execute_upsert：

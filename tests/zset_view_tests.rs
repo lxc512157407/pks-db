@@ -9,11 +9,26 @@
 //! 5. 执行器集成：Insert → execute_query_view → zset_cardinality
 
 use pks_db::PksDb;
+use pks_db::auth::Principal;
+use pks_db::auth::principal_context::scope_with_auth_sync;
 use pks_db::entity::EntityDef;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::ChangeOp;
 use pks_db::storage::zset_view::{ZSet, ZSetView};
 use serde_json::json;
+
+/// 以 super_admin 身份执行请求。
+///
+/// 🔴-18.99/S23.1 后匿名 principal 的 DML 一律 PermissionDenied（fail-closed），
+/// 执行器集成用例需显式已认证身份（与 tests/graph_ops_boundary_tests.rs 同款）。
+fn execute_as_admin(
+    db: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::error::PksResult<pks_db::protocol::DsqpResponse> {
+    scope_with_auth_sync(Some(Principal::super_admin("zset-test")), None, || {
+        db.execute(req)
+    })
+}
 
 // ── Z-set 代数测试 ──────────────────────────────────────────────
 
@@ -170,7 +185,7 @@ fn executor_insert_updates_zset_cardinality() {
             data: json!({"id": i, "name": format!("user_{i}")}),
             ..Default::default()
         };
-        let resp = db.execute(&req).expect("插入应成功");
+        let resp = execute_as_admin(&db, &req).expect("插入应成功");
         assert!(resp.error.is_none(), "插入不应有错误: {:?}", resp.error);
     }
 
@@ -181,7 +196,7 @@ fn executor_insert_updates_zset_cardinality() {
         data: json!({"view_name": "nonexistent_view"}),
         ..Default::default()
     };
-    let resp = db.execute(&query_req).expect("查询应成功");
+    let resp = execute_as_admin(&db, &query_req).expect("查询应成功");
     assert_eq!(resp.status, "success");
     let card = resp.data[0]
         .get("zset_cardinality")
@@ -211,7 +226,7 @@ fn executor_delete_updates_zset_cardinality() {
             data: json!({"id": i, "val": format!("v{i}")}),
             ..Default::default()
         };
-        let resp = db.execute(&req).expect("插入应成功");
+        let resp = execute_as_admin(&db, &req).expect("插入应成功");
         let id = resp.data[0]
             .get("id")
             .and_then(|v| v.as_i64())
@@ -228,7 +243,7 @@ fn executor_delete_updates_zset_cardinality() {
         filters: del_filters,
         ..Default::default()
     };
-    db.execute(&del_req).expect("删除应成功");
+    execute_as_admin(&db, &del_req).expect("删除应成功");
 
     // 查询基数
     let query_req = DsqpRequest {
@@ -237,7 +252,7 @@ fn executor_delete_updates_zset_cardinality() {
         data: json!({"view_name": "nonexistent"}),
         ..Default::default()
     };
-    let resp = db.execute(&query_req).expect("查询应成功");
+    let resp = execute_as_admin(&db, &query_req).expect("查询应成功");
     let card = resp.data[0]
         .get("zset_cardinality")
         .and_then(|v| v.as_u64())

@@ -1,3 +1,4 @@
+#![cfg(feature = "fulltext")]
 //! Plan 0 Golden Tests — 功能保全行为基线（铁律 23 防线 1）
 //!
 //! 本文件固化 CRUD / 向量检索 / BM25 / 事务 4 大模块的关键输入→输出行为，

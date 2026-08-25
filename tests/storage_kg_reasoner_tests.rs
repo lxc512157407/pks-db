@@ -1,3 +1,4 @@
+#![cfg(feature = "graph")]
 /// KG Reasoner - 测试
 use pks_db::storage::kg_reasoner::batch::*;
 use pks_db::storage::kg_reasoner::graph::*;

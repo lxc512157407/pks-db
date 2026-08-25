@@ -1,3 +1,4 @@
+#![cfg(feature = "vector-search")]
 //! Plan 0 / S0.12 向量检索模块覆盖率补测（审核者补充场景 P0 优先级）
 //!
 //! 本文件针对 `docs/test-scenarios/vector_search.md` 列出的"审核者补充场景"

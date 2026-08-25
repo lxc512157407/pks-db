@@ -1,3 +1,4 @@
+#![cfg(feature = "crypto-gm")]
 //! SM2 GPU 批量标量乘法性能测试
 //!
 //! 测试不同 batch 大小下 GPU 的吞吐。

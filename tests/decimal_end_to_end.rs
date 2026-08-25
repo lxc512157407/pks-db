@@ -101,6 +101,12 @@ fn chunk_variant_name(c: &ChunkColumn) -> &'static str {
         ChunkColumn::VarStr { .. } => "VarStr",
         ChunkColumn::Compact(_) => "Compact",
         ChunkColumn::Decimal128 { .. } => "Decimal128",
+        // plan32 G0 零拷贝共享变体：语义与同名 owned 变体一致
+        ChunkColumn::SharedI64 { .. } => "SharedI64",
+        ChunkColumn::SharedF64 { .. } => "SharedF64",
+        ChunkColumn::SharedBool { .. } => "SharedBool",
+        ChunkColumn::SharedVarStr { .. } => "SharedVarStr",
+        ChunkColumn::SharedDecimal128 { .. } => "SharedDecimal128",
     }
 }
 

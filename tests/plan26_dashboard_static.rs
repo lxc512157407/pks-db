@@ -1,3 +1,4 @@
+#![cfg(feature = "http-server")]
 //! Plan 26 0.1：Dashboard 静态资源嵌入服务集成测试。
 //!
 //! 铁律 17：AAA + 精确断言。独立小测试目标（--test plan26_dashboard_static）。

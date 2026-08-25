@@ -125,7 +125,7 @@ mod pattern_cache_tests {
     }
 
     // 辅助函数：模拟 SQL 模式提取
-    fn extract_pattern_from_sql(sql: &str) -> String {
+    pub(crate) fn extract_pattern_from_sql(sql: &str) -> String {
         let mut result = sql.to_string();
         let mut chars = result.chars().peekable();
         let mut output = String::new();
@@ -206,7 +206,7 @@ mod integration_tests {
         for _ in 0..iterations {
             let start = std::time::Instant::now();
             // 模拟解析开销
-            let _ = extract_pattern_from_sql(queries[0]);
+            let _ = pattern_cache_tests::extract_pattern_from_sql(queries[0]);
             total_time_without_cache += start.elapsed().as_micros();
         }
 
@@ -214,7 +214,7 @@ mod integration_tests {
         let start = std::time::Instant::now();
         for i in 0..iterations {
             if i == 0 {
-                let _ = extract_pattern_from_sql(queries[0]);
+                let _ = pattern_cache_tests::extract_pattern_from_sql(queries[0]);
             } else {
                 // 缓存命中：几乎零开销
             }

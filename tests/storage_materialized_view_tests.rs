@@ -1,4 +1,5 @@
 #![allow(clippy::unnecessary_get_then_check)]
+#![cfg(feature = "mat-view")]
 //! MaterializedView 集成测试（铁律 17：每个 public API 至少 1 个测试）
 //!
 //! materialized_view.rs 原为零测试覆盖。

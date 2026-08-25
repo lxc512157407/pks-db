@@ -1,3 +1,4 @@
+#![cfg(feature = "vector-search")]
 //! Vamana Graph 边界值与异常值测试
 //!
 //! 遵循铁律 29 阶段 2 要求：

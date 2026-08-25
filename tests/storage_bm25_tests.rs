@@ -1,3 +1,5 @@
+// bm25/tokenizer 模块随 fulltext feature 门控；fulltext 关闭时本文件不参与编译。
+#![cfg(feature = "fulltext")]
 use pks_db::storage::bm25::HybridSearcher;
 use pks_db::storage::bm25::QueryPredictor;
 /// BM25 模块核心测试

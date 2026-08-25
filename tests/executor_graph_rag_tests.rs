@@ -1,4 +1,5 @@
 #![allow(clippy::unnecessary_get_then_check)]
+#![cfg(feature = "graph")]
 //! executor/graph_rag.rs 覆盖率驱动集成测试
 //!
 //! 覆盖 DsqpExecutor 的 4 个 GraphRAG 公共方法：

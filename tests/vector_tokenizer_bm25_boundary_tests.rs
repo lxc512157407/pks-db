@@ -1,3 +1,4 @@
+#![cfg(all(feature = "vector-search", feature = "fulltext"))]
 //! 向量索引、分词器、BM25 全文检索、近似查询的边界值与异常值测试
 //!
 //! 本文件专注于边界值和异常值场景，覆盖以下模块：

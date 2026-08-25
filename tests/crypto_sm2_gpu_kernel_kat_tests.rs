@@ -1,3 +1,4 @@
+#![cfg(feature = "crypto-gm")]
 //! SM2 GPU kernel KAT 测试
 //!
 //! 验证 `batch_sm2_scalar_mul`（GPU/CPU 自动路由）与 CPU 参考实现

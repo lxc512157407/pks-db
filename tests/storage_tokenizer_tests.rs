@@ -1,3 +1,4 @@
+#![cfg(feature = "fulltext")]
 // storage_tokenizer 测试 - 使用私有 adaptive 模块，已注释
 // use pks_db::storage::tokenizer::adaptive::AdaptiveTokenizer;
 use pks_db::storage::bm25::TextPostingIndex;

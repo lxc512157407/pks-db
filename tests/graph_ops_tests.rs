@@ -1,3 +1,4 @@
+#![cfg(feature = "graph")]
 //! executor/graph_ops.rs coverage tests
 //!
 //! 覆盖 DsqpExecutor::execute_graph_add_edge 和 execute_graph_query_edge 的所有分支：

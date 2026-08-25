@@ -1,3 +1,5 @@
+// auto_embed（executor 侧 impl 块）随 ai-native feature 门控；关闭时本文件不参与编译。
+#![cfg(feature = "ai-native")]
 //! executor/auto_embed.rs coverage tests
 //!
 //! Targets: 3 pub fn of DsqpExecutor - 100% reachable lines

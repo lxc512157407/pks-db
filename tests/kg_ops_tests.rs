@@ -1,3 +1,5 @@
+// kg_ops（知识图谱三元组操作）随 graph feature 门控；关闭时本文件不参与编译。
+#![cfg(feature = "graph")]
 //! executor/kg_ops.rs coverage tests
 //!
 //! 覆盖 execute_kg_add_triple 和 execute_kg_query 的所有分支：

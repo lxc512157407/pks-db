@@ -1,3 +1,4 @@
+#![cfg(feature = "learned-index")]
 //! storage::alt_index 配置/统计类型集成测试
 //! 覆盖 storage/alt_index/index/types.rs：AltIndexConfig（Default + serde）、AltIndexStats（构造 + serde）。
 

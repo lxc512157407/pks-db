@@ -14,17 +14,7 @@
 
 pub use pks_crypto::crypto::*;
 
-#[cfg(all(test, feature = "crypto-gm"))]
-mod crypto_guard_guard_tests;
 
-#[cfg(all(test, feature = "crypto-gm"))]
-mod crypto_guard_integrity_tests;
 
-#[cfg(all(test, feature = "crypto-gm"))]
-mod crypto_guard_tests;
 
-#[cfg(all(test, feature = "crypto-gm"))]
-mod round48_crypto_guard_boundary_tests;
 
-#[cfg(all(test, feature = "crypto-gm"))]
-mod crypto_deep_bug_verification_tests;

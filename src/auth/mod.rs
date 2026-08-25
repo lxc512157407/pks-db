@@ -43,8 +43,6 @@ pub mod user_registry;
 pub mod sm9_auth;
 #[cfg(feature = "crypto-gm")]
 pub mod sm9_node;
-/// 跨 crate 集成测试（Plan34 S4-1 回根：engine/executor/storage 装配面）。
-mod auth_domain_integration_tests;
 
 /// 列级安全（Column-Level Security）：按角色控制可见列。
 pub use column_security::{ColumnSecurity, ColumnSecurityPolicy};

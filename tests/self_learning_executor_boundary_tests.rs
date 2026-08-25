@@ -1,3 +1,5 @@
+// learning（表级学习状态）随 vector-search feature 门控；关闭时本文件不参与编译。
+#![cfg(feature = "vector-search")]
 //! 阶段 2 深度加固：self_learning + executor 边界值与异常值测试
 //!
 //! 覆盖模块：

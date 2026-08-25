@@ -1,3 +1,4 @@
+#![cfg(feature = "vector-search")]
 // Tests for DiskANN module - 使用私有 SimpleRng，已注释
 // use pks_db::storage::diskann::pq::{kmeans, PqCodec, PqConfig};
 // use pks_db::storage::diskann::helpers::SimpleRng;

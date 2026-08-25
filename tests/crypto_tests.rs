@@ -1,3 +1,5 @@
+// CryptoGuard/国密算法层随 crypto-gm feature 门控；关闭时本文件不参与编译。
+#![cfg(feature = "crypto-gm")]
 //! Crypto 安全机制专项测试
 //!
 //! 本文件专注密码学安全机制的验证（常量时间比较、私钥清零、重试退避）。

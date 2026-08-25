@@ -1,4 +1,4 @@
-﻿//! executor/select_gsi.rs coverage tests
+//! executor/select_gsi.rs coverage tests
 //!
 //! 覆盖 GSI（全局二级索引）的所有分支：
 //! - gsi_update：insert 触发 GSI 写入 + 多字段索引 + id/_id 跳过

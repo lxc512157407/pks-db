@@ -1,3 +1,4 @@
+#![cfg(feature = "crypto-gm")]
 //! 审计修复验证测试（铁律 16：集成测试位于 tests/ 目录）
 //!
 //! 针对 NON_CRYPTO_AUDIT 修复点编写回归测试：

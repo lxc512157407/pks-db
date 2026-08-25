@@ -1,3 +1,4 @@
+#![cfg(feature = "distributed")]
 //! 端到端真网络 TCP 测试 — 3 节点 Raft 集群
 //!
 //! 验证 [plans/分布式.md Phase 1](file:///f:/datachain/pks-db/plans/分布式.md) 验收标准。

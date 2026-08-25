@@ -1,3 +1,5 @@
+// crypto_guard 随 crypto-gm feature 门控；关闭时本文件不参与编译。
+#![cfg(feature = "crypto-gm")]
 //! crypto_guard::integrity 覆盖率加固测试
 //!
 //! 覆盖 src/storage/crypto_guard/integrity.rs：

@@ -1,3 +1,4 @@
+#![cfg(feature = "approx-query")]
 //! 低优先级子模块边界值与异常值深度加固测试。
 //!
 //! 覆盖 cache / entity / ffi / metrics / mcp / approximate_query 等阶段 2 步骤 B+G 盲区。

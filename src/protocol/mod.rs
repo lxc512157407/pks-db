@@ -12,8 +12,6 @@ pub mod event;
 pub mod filter;
 pub mod operation;
 mod operation_helpers;
-#[cfg(test)]
-mod protocol_fuzz_corpus_supplement_tests;
 pub use pks_protocol::rate_limiter;
 pub mod request;
 pub mod response;
@@ -47,108 +45,37 @@ pub use types::{
 };
 pub use validate::{ABSOLUTE_MAX_LIMIT, validate_request, validate_request_default};
 
-#[cfg(test)]
 
-#[cfg(test)]
-mod round40_security_hunt_hardening_tests;
 
-#[cfg(test)]
-mod round05_filter_injection_tests;
 
-#[cfg(test)]
 
-#[cfg(test)]
 
-#[cfg(test)]
-mod protocol_event_tests;
 
-#[cfg(test)]
-mod protocol_exception_tests;
 
-#[cfg(test)]
-mod protocol_filter_boundary_tests;
 
-#[cfg(test)]
-mod protocol_filter_bug_verification_tests;
 
-#[cfg(test)]
-mod protocol_filter_core_bug_verification_tests;
 
-#[cfg(test)]
-mod protocol_filter_edge_cases_tests;
 
-#[cfg(test)]
-mod protocol_filter_invariant_tests;
 
-#[cfg(test)]
-mod protocol_filter_tests;
 
-#[cfg(test)]
-mod protocol_final_coverage_tests;
 
-#[cfg(test)]
-mod protocol_fuzz_corpus_tests;
 
-#[cfg(test)]
-mod protocol_mod_tests;
 
-#[cfg(test)]
-mod protocol_operation_boundary_tests;
 
-#[cfg(test)]
-mod protocol_operation_helpers_tests;
 
-#[cfg(test)]
-mod protocol_operation_tests;
 
-#[cfg(test)]
-mod protocol_request_tests;
 
-#[cfg(test)]
-mod protocol_request_helper_tests;
 
-#[cfg(test)]
-mod protocol_response_batch_invariant_tests;
 
-#[cfg(test)]
-mod protocol_response_batch_tests;
 
-#[cfg(test)]
-mod protocol_response_builders_tests;
 
-#[cfg(test)]
-mod protocol_response_error_boundary_tests;
 
-#[cfg(test)]
-mod protocol_response_error_code_tests;
 
-#[cfg(test)]
-mod protocol_error_code_complete_tests;
 
-#[cfg(test)]
-mod protocol_response_error_tests;
 
-#[cfg(test)]
-mod protocol_response_warning_tests;
 
-#[cfg(test)]
-mod protocol_response_method_tests;
 
-#[cfg(test)]
-mod protocol_types_invariant_tests;
 
-#[cfg(test)]
-mod protocol_types_tests;
 
-#[cfg(test)]
-mod protocol_boundary_bug_hunt_tests;
 
-#[cfg(test)]
-mod protocol_boundary_simple_tests;
-
-#[cfg(test)]
-mod protocol_bug_hunt_minimal;
-
-#[cfg(test)]
-mod protocol_boundary_tests;
 

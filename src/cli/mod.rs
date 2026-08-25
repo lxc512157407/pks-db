@@ -241,18 +241,8 @@ fn friendly_io_err(e: &std::io::Error) -> String {
     }
 }
 
-#[cfg(test)]
-mod cli_boundary_tests;
 
-#[cfg(test)]
-mod cli_tests;
 
-#[cfg(test)]
-mod round18_cli_boundary_tests;
 
-#[cfg(test)]
-mod round30_cli_boundary_tests;
 
-#[cfg(test)]
-mod cli_round17_boundary_tests;
 

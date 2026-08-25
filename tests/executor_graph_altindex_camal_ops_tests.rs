@@ -1,4 +1,5 @@
 #![allow(clippy::unnecessary_get_then_check)]
+#![cfg(all(feature = "graph", feature = "learned-index"))]
 //! executor/dedup_graph_altindex_camal/graph_altindex_camal_ops.rs 覆盖率测试。
 //!
 //! 覆盖 DsqpExecutor 的 5 个公共方法：

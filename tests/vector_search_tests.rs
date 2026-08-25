@@ -1,4 +1,5 @@
 #![allow(clippy::unnecessary_get_then_check)]
+#![cfg(feature = "vector-search")]
 //! executor/vector_search.rs coverage tests
 //!
 //! 覆盖 execute_vector_range_search 和 execute_vector_dedup 的所有分支：

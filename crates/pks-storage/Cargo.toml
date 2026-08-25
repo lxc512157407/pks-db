@@ -37,8 +37,15 @@ postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 tempfile = "3"
+# zone_map_tests 等（S6 自 root tests/ 随迁）的属性测试
+proptest = "1.0"
+serial_test = "3"
+rstest = "0.26.1"
 
 [features]
 approx-query = ["dep:pks-approx"]
-crypto-gm = ["dep:pks-crypto", "pks-crypto/crypto-gm"]
+# crypto-gm 需转发 pks-bitcask：column_chunk_secure 的 provider_from_env
+# cfg 门在 pks-bitcask 侧，漏转发则单 crate 测试 secure 链断（missing PAX
+# secure provider，2026-08-25 单测实锤）。与根包 Cargo.toml crypto-gm 转发面对齐。
+crypto-gm = ["dep:pks-crypto", "pks-crypto/crypto-gm", "pks-bitcask/crypto-gm"]
 object-store = ["dep:object_store", "dep:tokio", "dep:futures", "object_store/aws", "object_store/gcp", "object_store/azure"]
