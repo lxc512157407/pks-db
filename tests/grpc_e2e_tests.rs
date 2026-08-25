@@ -57,8 +57,8 @@ fn start_raft_server(coordinator: Arc<ReplicationCoordinator>, addr: SocketAddr)
             });
         })
         .unwrap();
-    // 等 server bind 完成（hyper bind 是异步的，给 100ms 缓冲）
-    std::thread::sleep(Duration::from_millis(100));
+    // 等 server bind 完成（hyper bind 是异步的，Windows 下 100ms 不够，放宽到 500ms）
+    std::thread::sleep(Duration::from_millis(500));
 }
 
 /// 🟢 验证门：Leader 通过 GrpcTransport 发 AppendEntries，

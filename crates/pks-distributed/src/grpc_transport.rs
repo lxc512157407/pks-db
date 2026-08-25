@@ -135,6 +135,10 @@ impl GrpcTransport {
 
         let client = reqwest::blocking::Client::builder()
             .http2_prior_knowledge()
+            // 节点间 Raft 通信直连 peer（localhost/内网），必须绕过系统代理：
+            // 本机代理软件会劫持 127.0.0.1 流量且常不支持 h2 prior-knowledge，
+            // 导致 grpc e2e 在开着代理的机器上假失败。
+            .no_proxy()
             .timeout(Duration::from_secs(5))
             .build()
             .expect("gRPC HTTP/2 client 构建失败");
