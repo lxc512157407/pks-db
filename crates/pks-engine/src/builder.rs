@@ -13,6 +13,9 @@ use std::sync::Arc;
 pub struct PksDbBuilder {
     path: Option<PathBuf>,
     engine: String,
+    /// plan36 S2：pax 持久化开库用 `open_path_lazy`（块不驻留，扫描按需解压）。
+    /// 默认 false（eager `open_path`，既有语义零变化）；仅 engine=pax + 有 path 生效。
+    pax_lazy_open: bool,
     registry: Arc<PluginRegistry>,
     /// 用户是否已显式设置 registry（via with_registry / with_plugin_config）。
     /// false → build() 会尝试从数据目录的 pks.toml 加载 PluginConfig 自动注册。
@@ -99,6 +102,7 @@ impl PksDbBuilder {
         Self {
             path: None,
             engine: "pax".to_string(),
+            pax_lazy_open: false,
             registry: Arc::new(registry_defaults()),
             registry_explicit: false,
             engine_explicit: false,
@@ -153,6 +157,7 @@ impl PksDbBuilder {
         Self {
             path: Some(path.as_ref().to_path_buf()),
             engine: "pax".to_string(),
+            pax_lazy_open: false,
             registry: Arc::new(registry_defaults()),
             registry_explicit: false,
             #[cfg(feature = "distributed")]
@@ -391,6 +396,17 @@ impl PksDbBuilder {
     pub fn with_engine(mut self, engine: impl Into<String>) -> Self {
         self.engine = engine.into();
         self.engine_explicit = true;
+        self
+    }
+
+    /// plan36 S2：pax 持久化开库走 lazy 模式（`PaxBackend::open_path_lazy`）。
+    ///
+    /// 数据块不驻留内存（mmap + .pax.idx 按需解压单块），查询期内存界 =
+    /// 在飞块 × 分区数，与表规模解耦——SF=3+ 大表基准的入场配置。
+    /// 仅 engine=pax + 有 path 时生效，其余组合静默忽略。
+    /// idx 缺失的表自动降级 eager 全量加载（引擎内 warn）。
+    pub fn with_pax_lazy_open(mut self) -> Self {
+        self.pax_lazy_open = true;
         self
     }
 
@@ -1205,6 +1221,17 @@ impl PksDbBuilder {
     }
 
     fn create_storage(&self) -> PksResult<Arc<dyn StorageBackend>> {
+        // plan36 S2：opt-in lazy 开库——绕过插件工厂直连 PaxBackend::open_path_lazy
+        // （插件 trait 面不为此加方法，避免波及 bitcask 等其他引擎实现）。
+        // 此后 build() 的后续注入（block_persistence / tiered GC / hooks）照常进行，
+        // 与工厂产物无异。
+        if self.pax_lazy_open && self.engine == "pax" {
+            if let Some(path) = &self.path {
+                return Ok(Arc::new(
+                    crate::storage::pax_backend::PaxBackend::open_path_lazy(path)?,
+                ));
+            }
+        }
         match &self.path {
             Some(path) => self
                 .registry

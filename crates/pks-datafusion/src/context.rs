@@ -48,6 +48,27 @@ impl PksSessionContext {
     /// **Phase 1-4**：自动从 `__foreign_tables` 系统表恢复外部表本地化进度。
     pub fn new(db: &PksDb) -> Self {
         let ctx = SessionContext::new();
+        Self::with_session(ctx, db)
+    }
+
+    /// plan36 S3：带 RuntimeEnv 构建——执行层 out-of-core 接电。
+    ///
+    /// 与 `new()` 的唯一区别是 DataFusion 会话用调用方传入的 `RuntimeEnv`
+    /// （典型配置：`FairSpillPool` 内存池 + `DiskManager` 溢写目录 +
+    /// target_partitions/batch_size）。外部算子（external sort / spillable
+    /// aggregate / partitioned hash join）据此获得真溢写能力，查询内存由
+    /// 池封顶，而非默认 `UnboundedMemoryPool`。
+    ///
+    /// 注意：扫描侧（PksScanExec 的块解压分配）不进 DataFusion 内存池的账
+    /// ——那是存储层开销，报告口径须分开记录（plan36 文档已注明）。
+    pub fn new_with_runtime(db: &PksDb, rt: Arc<datafusion::execution::runtime_env::RuntimeEnv>) -> Self {
+        let config = datafusion::prelude::SessionConfig::new();
+        let ctx = SessionContext::new_with_config_rt(config, rt);
+        Self::with_session(ctx, db)
+    }
+
+    /// 共用构造 body（`new`/`new_with_runtime` 共享：自定义函数注册 + 外部表恢复）。
+    fn with_session(ctx: SessionContext, db: &PksDb) -> Self {
 
         // 🎯 注册自定义 SQL 函数（仅在启用 sql-compat feature 时）
         #[cfg(feature = "sql-compat")]

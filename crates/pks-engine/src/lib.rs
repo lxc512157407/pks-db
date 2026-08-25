@@ -499,6 +499,19 @@ impl PksDb {
         Ok(db)
     }
 
+    /// plan36 S2：`open_path` 的 lazy 变体——`PaxBackend::open_path_lazy` 开库
+    /// （数据块不驻留，扫描按需解压）+ 完整 `recover_from_disk`（entity_graph /
+    /// 向量索引 / AUTO_ID）。注意 builder 直连工厂的调用方不会自动 recovery——
+    /// entity_graph 为空时 DataFusion catalog 查不到任何表（SF=0.01 实测），
+    /// 走本入口避免该坑。
+    pub fn open_path_lazy(path: &std::path::Path) -> PksResult<Self> {
+        let db = PksDbBuilder::persistent(path)
+            .with_pax_lazy_open()
+            .build()?;
+        db.recover_from_disk()?;
+        Ok(db)
+    }
+
     /// 从持久化目录恢复向量索引 / entity_graph / storage 表注册 / AUTO_ID。
     ///
     /// F8/F18: `open_path` 与 `open_with_config` 共用此方法，保证两条打开路径的
