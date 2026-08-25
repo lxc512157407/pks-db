@@ -13,6 +13,7 @@
 use serde_json::json;
 
 use pks_db::PksDb;
+use pks_db::auth::principal_context::scope_with_auth_sync;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 
@@ -62,9 +63,10 @@ fn kg_add_triple_single_returns_added_one() {
     let db = make_db();
 
     // Act
-    let resp = db
-        .execute(&add_req("kg", "alice", "knows", "bob"))
-        .expect("添加失败");
+    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("kg-test")), None, || {
+        scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("kg-test")), None, || db.execute(&add_req("kg", "alice", "knows", "bob")))
+    })
+    .expect("添加失败");
 
     // Assert
     assert_eq!(resp.status, "success");
@@ -90,7 +92,7 @@ fn kg_add_triple_missing_subject_returns_error() {
     };
 
     // Act
-    let result = db.execute(&req);
+    let result = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("kg-test")), None, || db.execute(&req));
 
     // Assert
     assert!(result.is_err(), "缺失 subject 应返回 Err");
@@ -110,7 +112,7 @@ fn kg_add_triple_missing_predicate_returns_error() {
     };
 
     // Act
-    let result = db.execute(&req);
+    let result = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("kg-test")), None, || db.execute(&req));
 
     // Assert
     assert!(result.is_err(), "缺失 predicate 应返回 Err");
@@ -130,7 +132,7 @@ fn kg_add_triple_missing_object_returns_error() {
     };
 
     // Act
-    let result = db.execute(&req);
+    let result = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("kg-test")), None, || db.execute(&req));
 
     // Assert
     assert!(result.is_err(), "缺失 object 应返回 Err");
@@ -158,7 +160,7 @@ fn kg_add_triple_batch_entries() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("批量添加失败");
+    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("kg-test")), None, || db.execute(&req)).expect("批量添加失败");
 
     // Assert
     assert_eq!(resp.status, "success");
@@ -174,13 +176,14 @@ fn kg_add_triple_batch_entries() {
 fn kg_add_triple_duplicate_returns_added_zero() {
     // Arrange
     let db = make_db();
-    db.execute(&add_req("kg", "alice", "knows", "bob"))
+    scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("kg-test")), None, || db.execute(&add_req("kg", "alice", "knows", "bob")))
         .expect("第一次添加失败");
 
     // Act — 再次添加相同三元组
-    let resp = db
-        .execute(&add_req("kg", "alice", "knows", "bob"))
-        .expect("第二次添加失败");
+    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("kg-test")), None, || {
+        scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("kg-test")), None, || db.execute(&add_req("kg", "alice", "knows", "bob")))
+    })
+    .expect("第二次添加失败");
 
     // Assert
     assert_eq!(
@@ -210,7 +213,7 @@ fn kg_query_nonexistent_graph_returns_error() {
     db.create_table(entity).expect("create_table 失败");
 
     // Act — 查询 other 表的 kg（没有添加过三元组）
-    let resp = db.execute(&query_req("other")).expect("KgQuery 应返回 Ok");
+    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("kg-test")), None, || db.execute(&query_req("other"))).expect("KgQuery 应返回 Ok");
 
     // Assert — 图谱存在但为空，应返回 success + 空数据；
     // 或者如果 get_or_create 未被触发，返回 error"知识图谱不存在"
@@ -226,13 +229,13 @@ fn kg_query_nonexistent_graph_returns_error() {
 fn kg_add_then_query_roundtrip() {
     // Arrange
     let db = make_db();
-    db.execute(&add_req("kg", "alice", "knows", "bob"))
+    scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("kg-test")), None, || db.execute(&add_req("kg", "alice", "knows", "bob")))
         .expect("添加失败");
-    db.execute(&add_req("kg", "carol", "knows", "dave"))
+    scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("kg-test")), None, || db.execute(&add_req("kg", "carol", "knows", "dave")))
         .expect("添加失败");
 
     // Act — 查询所有三元组（无模式约束）
-    let resp = db.execute(&query_req("kg")).expect("查询失败");
+    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("kg-test")), None, || db.execute(&query_req("kg"))).expect("查询失败");
 
     // Assert
     assert_eq!(resp.status, "success");
@@ -252,11 +255,11 @@ fn kg_add_then_query_roundtrip() {
 fn kg_query_pattern_match_by_subject() {
     // Arrange
     let db = make_db();
-    db.execute(&add_req("kg", "alice", "knows", "bob"))
+    scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("kg-test")), None, || db.execute(&add_req("kg", "alice", "knows", "bob")))
         .expect("添加失败");
-    db.execute(&add_req("kg", "alice", "likes", "icecream"))
+    scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("kg-test")), None, || db.execute(&add_req("kg", "alice", "likes", "icecream")))
         .expect("添加失败");
-    db.execute(&add_req("kg", "carol", "knows", "dave"))
+    scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("kg-test")), None, || db.execute(&add_req("kg", "carol", "knows", "dave")))
         .expect("添加失败");
 
     // Act — 只查询 alice 相关的三元组
@@ -266,7 +269,7 @@ fn kg_query_pattern_match_by_subject() {
         subject: Some("alice".into()),
         ..Default::default()
     };
-    let resp = db.execute(&req).expect("查询失败");
+    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("kg-test")), None, || db.execute(&req)).expect("查询失败");
 
     // Assert — 应只返回 alice 的三元组
     assert_eq!(resp.status, "success");
@@ -302,7 +305,7 @@ fn kg_add_triple_entries_partial_fields_use_defaults() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("批量添加失败");
+    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("kg-test")), None, || db.execute(&req)).expect("批量添加失败");
 
     // Assert — 两条 entries 都应添加成功（用默认值填充缺失字段）
     assert_eq!(

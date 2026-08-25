@@ -25,6 +25,15 @@ use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
+/// 在 super_admin 身份下执行（S23.0 fail-closed：anonymous DML/事务控制被拒）
+fn exec_as_admin(db: &PksDb, req: &DsqpRequest) -> pks_db::error::PksResult<pks_db::protocol::DsqpResponse> {
+    pks_db::auth::principal_context::scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("exec-test")),
+        None,
+        || db.execute(req),
+    )
+}
+
 // ============================================================
 // helpers
 // ============================================================
@@ -130,7 +139,7 @@ fn select_propagates_trace_id_to_response() {
         ..Default::default()
     };
 
-    let resp = db.execute(&req).expect("select should succeed");
+    let resp = exec_as_admin(&db, &req).expect("select should succeed");
 
     assert_eq!(
         resp.trace_id.as_deref(),
@@ -144,8 +153,7 @@ fn select_propagates_trace_id_to_response() {
 fn select_without_trace_id_keeps_response_trace_id_none() {
     let db = make_db_with_users();
 
-    let resp = db
-        .execute(&select_req("users"))
+    let resp = exec_as_admin(&db, &select_req("users"))
         .expect("select should succeed");
 
     assert!(
@@ -168,7 +176,7 @@ fn insert_propagates_trace_id_to_response() {
         ..Default::default()
     };
 
-    let resp = db.execute(&req).expect("insert should succeed");
+    let resp = exec_as_admin(&db, &req).expect("insert should succeed");
 
     assert_eq!(
         resp.trace_id.as_deref(),
@@ -195,7 +203,7 @@ fn insert_with_idempotency_key_caches_response_for_replay() {
         ..Default::default()
     };
 
-    let first = db.execute(&req).expect("first insert should succeed");
+    let first = exec_as_admin(&db, &req).expect("first insert should succeed");
     let first_id = first.data[0]
         .get("id")
         .expect("row should have id")
@@ -204,7 +212,7 @@ fn insert_with_idempotency_key_caches_response_for_replay() {
 
     // Second execute with the same idempotency_key must hit the cache and
     // return the same id (cache path short-circuits route_operation).
-    let second = db.execute(&req).expect("replay should succeed");
+    let second = exec_as_admin(&db, &req).expect("replay should succeed");
 
     let second_id = second.data[0]
         .get("id")
@@ -238,11 +246,11 @@ fn insert_with_distinct_idempotency_keys_generate_distinct_rows() {
         ..Default::default()
     };
 
-    let id_a = db.execute(&req_a).expect("insert a").data[0]
+    let id_a = exec_as_admin(&db, &req_a).expect("insert a").data[0]
         .get("id")
         .and_then(|v| v.as_i64())
         .expect("id a");
-    let id_b = db.execute(&req_b).expect("insert b").data[0]
+    let id_b = exec_as_admin(&db, &req_b).expect("insert b").data[0]
         .get("id")
         .and_then(|v| v.as_i64())
         .expect("id b");
@@ -261,15 +269,15 @@ fn insert_invalidates_prior_select_cache() {
     let db = make_db_with_users();
 
     // First select on empty table — gets cached.
-    let empty = db.execute(&select_req("users")).expect("first select");
+    let empty = exec_as_admin(&db, &select_req("users")).expect("first select");
     assert!(empty.data.is_empty(), "table should be empty initially");
 
     // Insert a row — must invalidate the cached empty result.
-    db.execute(&insert_req("users", json!({"name": "alice"})))
+    exec_as_admin(&db, &insert_req("users", json!({"name": "alice"})))
         .expect("insert");
 
     // Second select must observe the new row (cache was invalidated).
-    let after = db.execute(&select_req("users")).expect("second select");
+    let after = exec_as_admin(&db, &select_req("users")).expect("second select");
     assert_eq!(
         after.data.len(),
         1,
@@ -282,13 +290,12 @@ fn insert_invalidates_prior_select_cache() {
 fn update_invalidates_select_cache() {
     let db = make_db_with_users();
 
-    let ins = db
-        .execute(&insert_req("users", json!({"name": "alice", "age": 30})))
+    let ins = exec_as_admin(&db, &insert_req("users", json!({"name": "alice", "age": 30})))
         .expect("insert");
     let id = ins.data[0].get("id").and_then(|v| v.as_i64()).expect("id");
 
     // Prime the cache with a select.
-    let before = db.execute(&select_req("users")).expect("select before");
+    let before = exec_as_admin(&db, &select_req("users")).expect("select before");
     assert_eq!(before.data.len(), 1);
 
     // Update the row.
@@ -301,10 +308,10 @@ fn update_invalidates_select_cache() {
         data: json!({"age": 31}),
         ..Default::default()
     };
-    db.execute(&upd_req).expect("update");
+    exec_as_admin(&db, &upd_req).expect("update");
 
     // Select again — cache invalidated, reflects new value.
-    let after = db.execute(&select_req("users")).expect("select after");
+    let after = exec_as_admin(&db, &select_req("users")).expect("select after");
     let age = after.data[0]
         .get("age")
         .and_then(|v| v.as_i64())
@@ -322,7 +329,7 @@ fn insert_records_audit_log_entry() {
     let table = "aud_ins_tbl";
     let db = make_db_with_table(table);
 
-    db.execute(&insert_req(table, json!({"name": "x"})))
+    exec_as_admin(&db, &insert_req(table, json!({"name": "x"})))
         .expect("insert");
     // 审计写入是异步的（后台 writer 攒批 flush），等待落表
     std::thread::sleep(std::time::Duration::from_millis(900));
@@ -343,12 +350,11 @@ fn delete_records_audit_log_entry() {
     let table = "aud_del_tbl";
     let db = make_db_with_table(table);
 
-    let ins = db
-        .execute(&insert_req(table, json!({"name": "x"})))
+    let ins = exec_as_admin(&db, &insert_req(table, json!({"name": "x"})))
         .expect("insert");
     let id = ins.data[0].get("id").and_then(|v| v.as_i64()).expect("id");
 
-    db.execute(&delete_by_id_req(table, id)).expect("delete");
+    exec_as_admin(&db, &delete_by_id_req(table, id)).expect("delete");
     std::thread::sleep(std::time::Duration::from_millis(900));
 
     let entries = db.query_audit_log(1000, Some(table));
@@ -369,12 +375,30 @@ fn select_does_not_record_audit_log_entry() {
     // 等待 make_db_with_table 触发的 create_table 审计落表，避免它干扰 before/after 对比
     std::thread::sleep(std::time::Duration::from_millis(900));
 
-    let before = db.query_audit_log(1000, Some(table)).len();
-    db.execute(&select_req(table)).expect("select");
+    let before = db
+        .query_audit_log(1000, Some(table))
+        .iter()
+        .filter(|e| e.operation != "access")
+        .count();
+    exec_as_admin(&db, &select_req(table)).expect("select");
     std::thread::sleep(std::time::Duration::from_millis(900));
-    let after = db.query_audit_log(1000, Some(table)).len();
+    // 访问记录（on_access 凡到即记）会为 select 留痕，但**审计日志**
+    // （AuditLogManager，只记值变更）不得有 select 条目——过滤后对比。
+    let after = db
+        .query_audit_log(1000, Some(table))
+        .iter()
+        .filter(|e| e.operation != "access")
+        .count();
 
-    assert_eq!(after, before, "select must not produce any audit entry");
+    let delta: Vec<String> = db
+        .query_audit_log(1000, Some(table))
+        .iter()
+        .map(|e| format!("{}:{}", e.operation, e.table))
+        .collect();
+    assert_eq!(
+        after, before,
+        "select must not produce any audit entry, entries: {delta:?}"
+    );
 }
 
 /// audit_log_count increases globally after a write op (cross-table smoke).
@@ -384,7 +408,7 @@ fn audit_log_count_increases_after_insert() {
     let db = make_db_with_table(table);
 
     let before = db.audit_log_count();
-    db.execute(&insert_req(table, json!({"name": "y"})))
+    exec_as_admin(&db, &insert_req(table, json!({"name": "y"})))
         .expect("insert");
     std::thread::sleep(std::time::Duration::from_millis(900));
     let after = db.audit_log_count();
@@ -414,7 +438,7 @@ fn insert_with_numeric_id_dispatches_change_event_safely() {
         ..Default::default()
     };
 
-    let resp = db.execute(&req).expect("insert should succeed");
+    let resp = exec_as_admin(&db, &req).expect("insert should succeed");
 
     // execute_insert auto-assigns an `id`; dispatch_change_events reads it.
     let id = resp.data[0]
@@ -444,7 +468,7 @@ fn insert_with_non_numeric_id_skips_change_event_dispatch() {
         ..Default::default()
     };
 
-    let resp = db.execute(&req).expect("insert should succeed");
+    let resp = exec_as_admin(&db, &req).expect("insert should succeed");
     // Response still returns; no panic from event dispatch path.
     assert_eq!(resp.data.len(), 1);
 }
@@ -455,13 +479,11 @@ fn delete_dispatches_change_event_safely() {
     let table = "ce_del";
     let db = make_db_with_table(table);
 
-    let ins = db
-        .execute(&insert_req(table, json!({"name": "tmp"})))
+    let ins = exec_as_admin(&db, &insert_req(table, json!({"name": "tmp"})))
         .expect("insert");
     let id = ins.data[0].get("id").and_then(|v| v.as_i64()).expect("id");
 
-    let resp = db
-        .execute(&delete_by_id_req(table, id))
+    let resp = exec_as_admin(&db, &delete_by_id_req(table, id))
         .expect("delete should succeed");
     assert!(resp.error.is_none(), "delete should not error");
 }
@@ -477,12 +499,12 @@ fn select_with_empty_filters_records_full_scan_in_lai() {
     let db = make_db_with_users();
 
     // Prime: insert one row so the table is non-empty.
-    db.execute(&insert_req("users", json!({"name": "a"})))
+    exec_as_admin(&db, &insert_req("users", json!({"name": "a"})))
         .expect("insert");
 
     // Select with empty filters -> classify_lai_query_type returns FullScan
     // (L91-93). record_lai_query then records (table, "_pk", FullScan, ...).
-    let resp = db.execute(&select_req("users")).expect("select");
+    let resp = exec_as_admin(&db, &select_req("users")).expect("select");
 
     assert!(resp.error.is_none(), "select should succeed");
     assert!(
@@ -496,9 +518,9 @@ fn select_with_empty_filters_records_full_scan_in_lai() {
 fn select_with_range_filter_records_range_scan_in_lai() {
     let db = make_db_with_users();
 
-    db.execute(&insert_req("users", json!({"name": "a", "age": 20})))
+    exec_as_admin(&db, &insert_req("users", json!({"name": "a", "age": 20})))
         .expect("insert");
-    db.execute(&insert_req("users", json!({"name": "b", "age": 40})))
+    exec_as_admin(&db, &insert_req("users", json!({"name": "b", "age": 40})))
         .expect("insert");
 
     let mut filters = HashMap::new();
@@ -511,7 +533,7 @@ fn select_with_range_filter_records_range_scan_in_lai() {
     };
 
     // Range filter -> classify_lai_query_type detects $gt -> RangeScan (L94-102).
-    let resp = db.execute(&req).expect("select with range filter");
+    let resp = exec_as_admin(&db, &req).expect("select with range filter");
     assert!(resp.error.is_none());
 }
 
@@ -520,7 +542,7 @@ fn select_with_range_filter_records_range_scan_in_lai() {
 fn select_with_equality_filter_records_point_lookup_in_lai() {
     let db = make_db_with_users();
 
-    db.execute(&insert_req("users", json!({"name": "a", "age": 20})))
+    exec_as_admin(&db, &insert_req("users", json!({"name": "a", "age": 20})))
         .expect("insert");
 
     let mut filters = HashMap::new();
@@ -533,7 +555,7 @@ fn select_with_equality_filter_records_point_lookup_in_lai() {
     };
 
     // Equality filter (no range operators) -> PointLookup (L103-107).
-    let resp = db.execute(&req).expect("select with equality filter");
+    let resp = exec_as_admin(&db, &req).expect("select with equality filter");
     assert!(resp.error.is_none());
 }
 
@@ -543,7 +565,7 @@ fn select_with_equality_filter_records_point_lookup_in_lai() {
 fn select_with_between_filter_records_range_scan_in_lai() {
     let db = make_db_with_users();
 
-    db.execute(&insert_req("users", json!({"name": "a", "age": 20})))
+    exec_as_admin(&db, &insert_req("users", json!({"name": "a", "age": 20})))
         .expect("insert");
 
     let mut filters = HashMap::new();
@@ -555,7 +577,7 @@ fn select_with_between_filter_records_range_scan_in_lai() {
         ..Default::default()
     };
 
-    let resp = db.execute(&req).expect("select with between filter");
+    let resp = exec_as_admin(&db, &req).expect("select with between filter");
     assert!(resp.error.is_none());
 }
 
@@ -571,11 +593,11 @@ fn select_with_between_filter_records_range_scan_in_lai() {
 fn select_writes_result_into_query_cache() {
     let db = make_db_with_users();
 
-    db.execute(&insert_req("users", json!({"name": "cached"})))
+    exec_as_admin(&db, &insert_req("users", json!({"name": "cached"})))
         .expect("insert");
 
-    let first = db.execute(&select_req("users")).expect("first select");
-    let second = db.execute(&select_req("users")).expect("second select");
+    let first = exec_as_admin(&db, &select_req("users")).expect("first select");
+    let second = exec_as_admin(&db, &select_req("users")).expect("second select");
 
     assert_eq!(
         first.data.len(),
@@ -595,7 +617,7 @@ fn select_writes_result_into_query_cache() {
 fn select_with_trace_id_returns_enriched_response_from_cache_path() {
     let db = make_db_with_users();
 
-    db.execute(&insert_req("users", json!({"name": "z"})))
+    exec_as_admin(&db, &insert_req("users", json!({"name": "z"})))
         .expect("insert");
 
     let req = DsqpRequest {
@@ -605,7 +627,7 @@ fn select_with_trace_id_returns_enriched_response_from_cache_path() {
         ..Default::default()
     };
 
-    let resp = db.execute(&req).expect("select");
+    let resp = exec_as_admin(&db, &req).expect("select");
     // Select path returns Ok(Arc::try_unwrap(...).unwrap_or_else(clone))
     // after enrich_response_metadata set trace_id.
     assert_eq!(
@@ -633,8 +655,7 @@ fn select_with_trace_id_returns_enriched_response_from_cache_path() {
 fn insert_skips_select_cache_and_lai_block() {
     let db = make_db_with_users();
 
-    let resp = db
-        .execute(&insert_req("users", json!({"name": "skip"})))
+    let resp = exec_as_admin(&db, &insert_req("users", json!({"name": "skip"})))
         .expect("insert");
 
     assert!(

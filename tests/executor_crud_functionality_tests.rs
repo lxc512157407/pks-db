@@ -20,6 +20,15 @@ use serde_json::json;
 use std::collections::HashMap;
 use tempfile::TempDir;
 
+/// 在 super_admin 身份下执行写操作（S23.0 fail-closed：anonymous DML 被拒）
+fn exec_as_admin(db: &PksDb, req: &DsqpRequest) -> pks_db::error::PksResult<pks_db::protocol::DsqpResponse> {
+    pks_db::auth::principal_context::scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("exec-test")),
+        None,
+        || db.execute(req),
+    )
+}
+
 // ============================================================================
 // 测试辅助函数
 // ============================================================================
@@ -93,7 +102,7 @@ fn test_executor_insert_single_row() {
     };
 
     // Act: 执行插入
-    let result = db.execute(&insert_req);
+    let result = exec_as_admin(&db, &insert_req);
 
     // Assert: 验证插入成功
     assert!(result.is_ok());
@@ -123,7 +132,7 @@ fn test_executor_insert_multiple_rows() {
     };
 
     // Act: 执行批量插入
-    let result = db.execute(&insert_req);
+    let result = exec_as_admin(&db, &insert_req);
 
     // Assert: 验证批量插入成功
     assert!(result.is_ok());
@@ -151,7 +160,7 @@ fn test_executor_insert_with_null_field() {
     };
 
     // Act: 执行插入
-    let result = db.execute(&insert_req);
+    let result = exec_as_admin(&db, &insert_req);
 
     // Assert: 验证插入成功
     assert!(result.is_ok());
@@ -174,7 +183,7 @@ fn test_executor_insert_duplicate_key() {
         data: serde_json::to_value(data1).unwrap(),
         ..Default::default()
     };
-    db.execute(&insert_req1).unwrap();
+    exec_as_admin(&db, &insert_req1).unwrap();
 
     // Act: 尝试插入相同主键的记录
     let mut data2 = HashMap::new();
@@ -187,7 +196,7 @@ fn test_executor_insert_duplicate_key() {
         data: serde_json::to_value(data2).unwrap(),
         ..Default::default()
     };
-    let result = db.execute(&insert_req2);
+    let result = exec_as_admin(&db, &insert_req2);
 
     // Assert: 验证系统行为（可能成功覆盖或失败拒绝）
     // 根据实际系统行为调整断言：仅确保不 panic
@@ -211,7 +220,7 @@ fn test_executor_insert_invalid_table() {
     };
 
     // Act: 尝试插入
-    let result = db.execute(&insert_req);
+    let result = exec_as_admin(&db, &insert_req);
 
     // Assert: 应返回错误
     assert!(result.is_err());
@@ -239,7 +248,7 @@ fn test_executor_update_single_field() {
         data: serde_json::to_value(insert_data).unwrap(),
         ..Default::default()
     };
-    db.execute(&insert_req).unwrap();
+    exec_as_admin(&db, &insert_req).unwrap();
 
     // Act: 更新name字段
     let mut update_data = HashMap::new();
@@ -251,7 +260,7 @@ fn test_executor_update_single_field() {
         data: serde_json::to_value(update_data).unwrap(),
         ..Default::default()
     };
-    let result = db.execute(&update_req);
+    let result = exec_as_admin(&db, &update_req);
 
     // Assert: 验证更新成功
     assert!(result.is_ok());
@@ -276,7 +285,7 @@ fn test_executor_update_with_filters() {
             data: serde_json::to_value(data).unwrap(),
             ..Default::default()
         };
-        db.execute(&insert_req).unwrap();
+        exec_as_admin(&db, &insert_req).unwrap();
     }
 
     // Act: 更新age>21的记录
@@ -293,7 +302,7 @@ fn test_executor_update_with_filters() {
         filters,
         ..Default::default()
     };
-    let result = db.execute(&update_req);
+    let result = exec_as_admin(&db, &update_req);
 
     // Assert: 验证更新成功
     assert!(result.is_ok());
@@ -321,7 +330,7 @@ fn test_executor_update_nonexistent_record() {
     };
 
     // Act: 尝试更新
-    let result = db.execute(&update_req);
+    let result = exec_as_admin(&db, &update_req);
 
     // Assert: 可能成功（影响0行）但不应panic
     assert!(result.is_ok());
@@ -348,7 +357,7 @@ fn test_executor_delete_single_record() {
         data: serde_json::to_value(insert_data).unwrap(),
         ..Default::default()
     };
-    db.execute(&insert_req).unwrap();
+    exec_as_admin(&db, &insert_req).unwrap();
 
     // Act: 删除记录
     let mut filters = HashMap::new();
@@ -360,7 +369,7 @@ fn test_executor_delete_single_record() {
         filters,
         ..Default::default()
     };
-    let result = db.execute(&delete_req);
+    let result = exec_as_admin(&db, &delete_req);
 
     // Assert: 验证删除成功
     assert!(result.is_ok());
@@ -387,7 +396,7 @@ fn test_executor_delete_with_conditions() {
             data: serde_json::to_value(data).unwrap(),
             ..Default::default()
         };
-        db.execute(&insert_req).unwrap();
+        exec_as_admin(&db, &insert_req).unwrap();
     }
 
     // Act: 删除age<25的记录
@@ -400,7 +409,7 @@ fn test_executor_delete_with_conditions() {
         filters,
         ..Default::default()
     };
-    let result = db.execute(&delete_req);
+    let result = exec_as_admin(&db, &delete_req);
 
     // Assert: 验证删除成功
     assert!(result.is_ok());
@@ -424,7 +433,7 @@ fn test_executor_delete_all_records() {
             data: serde_json::to_value(data).unwrap(),
             ..Default::default()
         };
-        db.execute(&insert_req).unwrap();
+        exec_as_admin(&db, &insert_req).unwrap();
     }
 
     // Act: 删除所有记录
@@ -433,7 +442,7 @@ fn test_executor_delete_all_records() {
         table: "users".to_string(),
         ..Default::default()
     };
-    let result = db.execute(&delete_req);
+    let result = exec_as_admin(&db, &delete_req);
 
     // Assert: 验证删除成功
     assert!(result.is_ok());
@@ -461,7 +470,7 @@ fn test_executor_select_all_records() {
             data: serde_json::to_value(data).unwrap(),
             ..Default::default()
         };
-        db.execute(&insert_req).unwrap();
+        exec_as_admin(&db, &insert_req).unwrap();
     }
 
     // Act: 查询所有记录
@@ -470,7 +479,7 @@ fn test_executor_select_all_records() {
         table: "users".to_string(),
         ..Default::default()
     };
-    let result = db.execute(&select_req);
+    let result = exec_as_admin(&db, &select_req);
 
     // Assert: 验证查询结果
     assert!(result.is_ok());
@@ -498,7 +507,7 @@ fn test_executor_select_with_filters() {
             data: serde_json::to_value(data).unwrap(),
             ..Default::default()
         };
-        db.execute(&insert_req).unwrap();
+        exec_as_admin(&db, &insert_req).unwrap();
     }
 
     // Act: 查询age>=30的记录
@@ -511,7 +520,7 @@ fn test_executor_select_with_filters() {
         filters,
         ..Default::default()
     };
-    let result = db.execute(&select_req);
+    let result = exec_as_admin(&db, &select_req);
 
     // Assert: 验证查询结果
     assert!(result.is_ok());
@@ -538,7 +547,7 @@ fn test_executor_select_with_field_limit() {
         data: serde_json::to_value(data).unwrap(),
         ..Default::default()
     };
-    db.execute(&insert_req).unwrap();
+    exec_as_admin(&db, &insert_req).unwrap();
 
     // Act: 只查询name字段
     let mut fields = HashMap::new();
@@ -550,7 +559,7 @@ fn test_executor_select_with_field_limit() {
         fields,
         ..Default::default()
     };
-    let result = db.execute(&select_req);
+    let result = exec_as_admin(&db, &select_req);
 
     // Assert: 验证字段限制生效
     assert!(result.is_ok());
@@ -570,7 +579,7 @@ fn test_executor_select_empty_table() {
         table: "users".to_string(),
         ..Default::default()
     };
-    let result = db.execute(&select_req);
+    let result = exec_as_admin(&db, &select_req);
 
     // Assert: 应返回空结果
     assert!(result.is_ok());
@@ -595,7 +604,7 @@ fn test_executor_begin_transaction() {
         table: "users".to_string(),
         ..Default::default()
     };
-    let result = db.execute(&begin_req);
+    let result = exec_as_admin(&db, &begin_req);
 
     // Assert: 验证事务开始成功
     assert!(result.is_ok());
@@ -623,7 +632,7 @@ fn test_executor_transaction_commit() {
         table: "users".to_string(),
         ..Default::default()
     };
-    let begin_result = db.execute(&begin_req).unwrap();
+    let begin_result = exec_as_admin(&db, &begin_req).unwrap();
     let txn_id = begin_result
         .data
         .first()
@@ -643,7 +652,7 @@ fn test_executor_transaction_commit() {
         via,
         ..Default::default()
     };
-    let result = db.execute(&commit_req);
+    let result = exec_as_admin(&db, &commit_req);
 
     // Assert: 验证提交成功
     assert!(result.is_ok());
@@ -663,7 +672,7 @@ fn test_executor_transaction_rollback() {
         table: "users".to_string(),
         ..Default::default()
     };
-    let begin_result = db.execute(&begin_req).unwrap();
+    let begin_result = exec_as_admin(&db, &begin_req).unwrap();
     let txn_id = begin_result
         .data
         .first()
@@ -683,7 +692,7 @@ fn test_executor_transaction_rollback() {
         via,
         ..Default::default()
     };
-    let result = db.execute(&rollback_req);
+    let result = exec_as_admin(&db, &rollback_req);
 
     // Assert: 验证回滚成功
     assert!(result.is_ok());
@@ -706,7 +715,7 @@ fn test_executor_operation_without_table() {
         table: "".to_string(),
         ..Default::default()
     };
-    let result = db.execute(&select_req);
+    let result = exec_as_admin(&db, &select_req);
 
     // Assert: 应返回错误
     assert!(result.is_err());
@@ -723,7 +732,7 @@ fn test_executor_invalid_operation_on_table() {
         table: "nonexistent_table".to_string(),
         ..Default::default()
     };
-    let result = db.execute(&select_req);
+    let result = exec_as_admin(&db, &select_req);
 
     // Assert: 应返回错误
     assert!(result.is_err());
@@ -742,7 +751,7 @@ fn test_executor_malformed_data_request() {
         data: serde_json::json!("invalid_data_format"),
         ..Default::default()
     };
-    let result = db.execute(&insert_req);
+    let result = exec_as_admin(&db, &insert_req);
 
     // Assert: 验证系统行为（可能成功容错或失败拒绝）：仅确保不 panic
     let _ = result;

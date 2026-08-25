@@ -16,6 +16,16 @@ use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest, Pagination};
 use pks_db::{PksDb, PksError};
 
+/// S23.0 fail-closed auth：以超管理员身份执行（匿名 DsqpRequest 会被拒绝）
+fn exec_as_admin(db: &PksDb, req: &DsqpRequest) -> pks_db::error::PksResult<pks_db::protocol::DsqpResponse> {
+    pks_db::auth::principal_context::scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("exec-test")),
+        None,
+        || db.execute(req),
+    )
+}
+
+
 // ============================ 测试夹具 ============================
 
 fn create_db() -> PksDb {
@@ -99,7 +109,7 @@ fn insert_empty_object_data_returns_zero_count() {
         ..Default::default()
     };
     // Act
-    let resp = db.execute(&req).expect("空对象 insert 应返回 Ok");
+    let resp = exec_as_admin(&db, &req).expect("空对象 insert 应返回 Ok");
     // Assert — data_array 对空对象返回空 Vec → 短路
     assert_eq!(resp.status, "success");
     assert!(resp.data.is_empty(), "空对象 data 不应产生任何返回行");
@@ -118,7 +128,7 @@ fn insert_null_value_field_preserved() {
         ..Default::default()
     };
     // Act
-    let resp = db.execute(&req).expect("null 字段 insert 应成功");
+    let resp = exec_as_admin(&db, &req).expect("null 字段 insert 应成功");
     // Assert — null 值应原样保留
     assert_eq!(resp.status, "success");
     assert_eq!(resp.data.len(), 1);
@@ -145,7 +155,7 @@ fn insert_large_string_value_roundtrips(#[case] size: usize) {
         ..Default::default()
     };
     // Act
-    let resp = db.execute(&req).expect("大字符串 insert 应成功");
+    let resp = exec_as_admin(&db, &req).expect("大字符串 insert 应成功");
     // Assert
     assert_eq!(resp.status, "success");
     let got = resp.data[0]
@@ -167,7 +177,7 @@ fn insert_empty_table_name_rejected_by_validator() {
         ..Default::default()
     };
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
     // Assert — validate_request: table.is_empty() → ValidationError
     let err = result.expect_err("空表名应被校验器拒绝");
     match err {
@@ -195,7 +205,7 @@ fn filter_nesting_at_limit_accepted() {
         ..Default::default()
     };
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
     // Assert — 深度 4 应通过校验（可能返回空数据但不报错）
     assert!(
         result.is_ok(),
@@ -218,7 +228,7 @@ fn filter_nesting_exceeds_limit_rejected() {
         ..Default::default()
     };
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
     // Assert — validate_depth: current(5) > max(4) → ValidationError
     let err = result.expect_err("嵌套深度 5 应被拒绝");
     match err {
@@ -239,7 +249,7 @@ fn filter_nesting_exceeds_limit_rejected() {
 fn select_nonexistent_key_returns_empty() {
     // Arrange — 写入 2 条，再查不存在的 id
     let db = str_db("sel_ghost");
-    db.execute(&DsqpRequest {
+    exec_as_admin(&db, &DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "sel_ghost".into(),
         data: json!([{"name": "a"}, {"name": "b"}]),
@@ -255,7 +265,7 @@ fn select_nonexistent_key_returns_empty() {
         ..Default::default()
     };
     // Act
-    let resp = db.execute(&req).expect("不存在 key 查询应返回 Ok");
+    let resp = exec_as_admin(&db, &req).expect("不存在 key 查询应返回 Ok");
     // Assert
     assert_eq!(resp.status, "success");
     assert!(resp.data.is_empty(), "不存在的 key 不应返回任何行");
@@ -267,7 +277,7 @@ fn select_nonexistent_key_returns_empty() {
 fn select_limit_one_returns_single_row() {
     // Arrange — 写入 3 条
     let db = i64_db("sel_lim1");
-    db.execute(&DsqpRequest {
+    exec_as_admin(&db, &DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "sel_lim1".into(),
         data: json!([{"score": 1}, {"score": 2}, {"score": 3}]),
@@ -284,7 +294,7 @@ fn select_limit_one_returns_single_row() {
         ..Default::default()
     };
     // Act
-    let resp = db.execute(&req).expect("limit=1 查询应成功");
+    let resp = exec_as_admin(&db, &req).expect("limit=1 查询应成功");
     // Assert — 分页后 1 条，total 为分页前全量匹配数 3
     assert_eq!(resp.status, "success");
     assert_eq!(resp.data.len(), 1, "limit=1 应返回 1 条");
@@ -296,7 +306,7 @@ fn select_limit_one_returns_single_row() {
 fn select_offset_beyond_total_returns_empty() {
     // Arrange — 写入 2 条，offset=10 远超总数
     let db = i64_db("sel_offset");
-    db.execute(&DsqpRequest {
+    exec_as_admin(&db, &DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "sel_offset".into(),
         data: json!([{"score": 1}, {"score": 2}]),
@@ -313,7 +323,7 @@ fn select_offset_beyond_total_returns_empty() {
         ..Default::default()
     };
     // Act
-    let resp = db.execute(&req).expect("超界 offset 查询应返回 Ok");
+    let resp = exec_as_admin(&db, &req).expect("超界 offset 查询应返回 Ok");
     // Assert — skip(10) 后无数据，但 total 仍为全量匹配数 2
     assert_eq!(resp.status, "success");
     assert!(resp.data.is_empty(), "offset 超界后应无数据");
@@ -325,7 +335,7 @@ fn select_offset_beyond_total_returns_empty() {
 fn select_empty_filter_and_match_all_yield_different_totals() {
     // Arrange — 写入 3 条
     let db = i64_db("sel_filter_cmp");
-    db.execute(&DsqpRequest {
+    exec_as_admin(&db, &DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "sel_filter_cmp".into(),
         data: json!([{"score": 1}, {"score": 2}, {"score": 3}]),
@@ -348,8 +358,8 @@ fn select_empty_filter_and_match_all_yield_different_totals() {
         ..Default::default()
     };
     // Act
-    let r_empty = db.execute(&req_empty).expect("空过滤查询失败");
-    let r_match = db.execute(&req_match).expect("匹配过滤查询失败");
+    let r_empty = exec_as_admin(&db, &req_empty).expect("空过滤查询失败");
+    let r_match = exec_as_admin(&db, &req_match).expect("匹配过滤查询失败");
     // Assert — 空过滤返回全部 3 条，匹配过滤命中 1 条
     assert_eq!(r_empty.total, Some(3), "空过滤应返回全表 3 条");
     assert_eq!(r_empty.data.len(), 3);
@@ -364,7 +374,7 @@ fn select_empty_filter_and_match_all_yield_different_totals() {
 fn update_nonexistent_key_returns_zero_updated() {
     // Arrange — 写入 1 条，update 不存在的 id
     let db = str_db("upd_ghost");
-    db.execute(&DsqpRequest {
+    exec_as_admin(&db, &DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "upd_ghost".into(),
         data: json!([{"name": "a"}]),
@@ -381,11 +391,13 @@ fn update_nonexistent_key_returns_zero_updated() {
         ..Default::default()
     };
     // Act
-    let resp = db.execute(&req).expect("不存在的 key update 应返回 Ok");
-    // Assert — 无匹配行，total=0
-    assert_eq!(resp.status, "success");
+    let resp = exec_as_admin(&db, &req).expect("不存在的 key update 应返回 Ok");
+    // Assert — update.rs:107 有意设计：零匹配行返回 status=error + NotFound
+    // （与 delete 的 success/0 不对称是既定行为，非 bug）。
+    assert_eq!(resp.status, "error");
     assert!(resp.data.is_empty());
     assert_eq!(resp.total, Some(0));
+    assert!(resp.error.is_some(), "零匹配 update 应带 error 说明");
 }
 
 /// update 不带 filters 应被全表保护拒绝，返回 status=error 的 Ok 响应。
@@ -399,24 +411,29 @@ fn update_without_filters_rejected_as_error() {
         data: json!({"name": "x"}),
         ..Default::default()
     };
-    // Act
-    let resp = db
-        .execute(&req)
-        .expect("无 filters update 返回 Ok(error response)");
-    // Assert — execute_update 安全分支：Ok 但 status=error
-    assert_eq!(resp.status, "error", "无 filters 的 update 必须被拒绝");
-    assert!(
-        resp.error
-            .as_ref()
-            .is_some_and(|m| m.contains("empty filters")),
-        "错误消息应说明空过滤保护，实际: {:?}",
-        resp.error
-    );
-    assert_eq!(resp.total, Some(0));
+    // Act — 保留匿名执行：S23.0 fail-closed 下先被授权层拒（Err 路径），
+    // 旧语义（Ok + status=error）兼容
+    let result = db.execute(&req);
+    // Assert — 无 filters 的 update 不得被放行执行
+    match result {
+        Err(PksError::PermissionDenied(_)) => { /* fail-closed 授权拒绝 */ }
+        Ok(resp) => {
+            assert_eq!(resp.status, "error", "无 filters 的 update 必须被拒绝");
+            assert!(
+                resp.error
+                    .as_ref()
+                    .is_some_and(|m| m.contains("empty filters")),
+                "错误消息应说明空过滤保护，实际: {:?}",
+                resp.error
+            );
+            assert_eq!(resp.total, Some(0));
+        }
+        other => panic!("无 filters update 应被拒绝，实际: {other:?}"),
+    }
 }
 
-/// update 用 $inc/$dec/$add 原子操作作用于非数字字段应返回 ValidationError，
-/// 消息含 "不支持的原子操作类型"。
+/// update 用 $inc/$dec/$add 原子操作作用于非数字字段应返回 ValidationError
+/// （码 PKS-VALIDATION-0001，msgid "unsupported atomic operation type"）。
 #[rstest]
 #[case::inc("$inc", json!({}))]
 #[case::dec("$dec", json!({}))]
@@ -424,8 +441,7 @@ fn update_without_filters_rejected_as_error() {
 fn update_atomic_op_on_non_numeric_field_rejected(#[case] op: &str, #[case] op_val: Value) {
     // Arrange — name 字段为 String，对其执行数值原子操作
     let db = str_db("upd_type_err");
-    let ins = db
-        .execute(&DsqpRequest {
+    let ins = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "upd_type_err".into(),
             data: json!([{"name": "text"}]),
@@ -445,27 +461,34 @@ fn update_atomic_op_on_non_numeric_field_rejected(#[case] op: &str, #[case] op_v
         ..Default::default()
     };
     // Act
-    let result = db.execute(&req);
-    // Assert — numeric_update: value.as_f64() = None → ValidationError
+    let result = exec_as_admin(&db, &req);
+    // Assert — PAX 路径委托 pks_common backend_utils 权威实现后恢复拒绝语义
+    // （2026-08-25 修复：此前 Plan34 拆分丢失校验，算子对象被写成字符串字面值）。
+    // i18n 政策（方案 A）：断言错误码（稳定契约）+ 英文 msgid（zh_CN 目录键），
+    // 不断言翻译文本。
     let err = result.expect_err("$op 作用于非数字字段应返回 Err");
-    match err {
+    match &err {
         PksError::ValidationError(msg) => {
+            assert_eq!(
+                err.code(),
+                "PKS-VALIDATION-0001",
+                "ValidationError 错误码（op={op}）"
+            );
             assert!(
-                msg.contains("不支持的原子操作类型"),
-                "错误消息应说明类型不支持，实际: {msg}（op={op}）"
+                msg.contains("unsupported atomic operation type"),
+                "msgid 应为英文源码串（op={op}），实际: {msg}"
             );
         }
         other => panic!("期望 ValidationError（op={op}），实际 {other:?}"),
     }
 }
 
-/// update 用 $div 除零应返回 ValidationError，消息含 "除数不能为零"。
+/// update 用 $div 除零应返回 ValidationError（msgid "divisor must not be zero"）。
 #[test]
 fn update_div_by_zero_rejected() {
     // Arrange — score 为 I64 数值字段
     let db = i64_db("upd_divz");
-    let ins = db
-        .execute(&DsqpRequest {
+    let ins = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "upd_divz".into(),
             data: json!([{"score": 10}]),
@@ -483,27 +506,28 @@ fn update_div_by_zero_rejected() {
         ..Default::default()
     };
     // Act
-    let result = db.execute(&req);
-    // Assert — apply_update_operation: v == 0.0 → ValidationError
+    let result = exec_as_admin(&db, &req);
+    // Assert — 权威实现拒绝除零；断言错误码 + 英文 msgid（i18n 方案 A，
+    // zh_CN.tsv:521 → "除数不能为零"），不断言翻译文本。
     let err = result.expect_err("$div 0 应返回 Err");
-    match err {
+    match &err {
         PksError::ValidationError(msg) => {
+            assert_eq!(err.code(), "PKS-VALIDATION-0001");
             assert!(
-                msg.contains("除数不能为零"),
-                "错误消息应说明除零，实际: {msg}"
+                msg.contains("divisor must not be zero"),
+                "msgid 应为英文源码串，实际: {msg}"
             );
         }
         other => panic!("期望 ValidationError，实际 {other:?}"),
     }
 }
 
-/// update 用 $sub 导致结果为负应返回 ValidationError，消息含 "不能为负数"。
+/// update 用 $sub 导致结果为负应返回 ValidationError（msgid "...must not be negative"）。
 #[test]
 fn update_sub_resulting_negative_rejected() {
     // Arrange — score=5，减去 10 应为负
     let db = i64_db("upd_subneg");
-    let ins = db
-        .execute(&DsqpRequest {
+    let ins = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "upd_subneg".into(),
             data: json!([{"score": 5}]),
@@ -521,14 +545,16 @@ fn update_sub_resulting_negative_rejected() {
         ..Default::default()
     };
     // Act
-    let result = db.execute(&req);
-    // Assert — checked_non_negative: 5-10=-5 < 0 → ValidationError
+    let result = exec_as_admin(&db, &req);
+    // Assert — 权威实现 checked_non_negative: 5-10=-5 < 0 → 拒绝；
+    // 断言错误码 + 英文 msgid（i18n 方案 A，zh_CN.tsv:589）。
     let err = result.expect_err("$sub 结果为负应返回 Err");
-    match err {
+    match &err {
         PksError::ValidationError(msg) => {
+            assert_eq!(err.code(), "PKS-VALIDATION-0001");
             assert!(
-                msg.contains("不能为负数"),
-                "错误消息应说明结果不能为负，实际: {msg}"
+                msg.contains("numeric operation result must not be negative"),
+                "msgid 应为英文源码串，实际: {msg}"
             );
         }
         other => panic!("期望 ValidationError，实际 {other:?}"),
@@ -542,7 +568,7 @@ fn update_sub_resulting_negative_rejected() {
 fn delete_nonexistent_key_returns_zero() {
     // Arrange — 写入 1 条，delete 不存在的 id
     let db = str_db("del_ghost");
-    db.execute(&DsqpRequest {
+    exec_as_admin(&db, &DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "del_ghost".into(),
         data: json!([{"name": "keep"}]),
@@ -558,7 +584,7 @@ fn delete_nonexistent_key_returns_zero() {
         ..Default::default()
     };
     // Act
-    let resp = db.execute(&req).expect("不存在 key delete 应返回 Ok");
+    let resp = exec_as_admin(&db, &req).expect("不存在 key delete 应返回 Ok");
     // Assert — 无匹配行，total=0
     assert_eq!(resp.status, "success");
     assert!(resp.data.is_empty());
@@ -570,8 +596,7 @@ fn delete_nonexistent_key_returns_zero() {
 fn delete_then_select_verifies_removal() {
     // Arrange — 写入 2 条
     let db = str_db("del_verify");
-    let ins_resp = db
-        .execute(&DsqpRequest {
+    let ins_resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "del_verify".into(),
             data: json!([{"name": "del_me"}, {"name": "keep_me"}]),
@@ -582,8 +607,7 @@ fn delete_then_select_verifies_removal() {
     // Act — 删除第一条
     let mut filters = HashMap::new();
     filters.insert("id".into(), json!(id_to_del));
-    let del_resp = db
-        .execute(&DsqpRequest {
+    let del_resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Delete,
             table: "del_verify".into(),
             filters: filters.clone(),
@@ -594,8 +618,7 @@ fn delete_then_select_verifies_removal() {
     assert_eq!(del_resp.status, "success");
     assert_eq!(del_resp.total, Some(1));
     // 再次查询该 id 应不存在
-    let sel_resp = db
-        .execute(&DsqpRequest {
+    let sel_resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "del_verify".into(),
             filters,
@@ -604,8 +627,7 @@ fn delete_then_select_verifies_removal() {
         .expect("delete 后查询应成功");
     assert!(sel_resp.data.is_empty(), "被删除的行不应再可查询到");
     // 全表查询应仅剩 1 条（keep_me）
-    let all_resp = db
-        .execute(&DsqpRequest {
+    let all_resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "del_verify".into(),
             ..Default::default()

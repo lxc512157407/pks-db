@@ -10,11 +10,20 @@
 //! 铁律 16/17：集成测试放 tests/，AAA + 精确断言
 
 use pks_db::engine::PksDb;
+use pks_db::auth::Principal;
+use pks_db::auth::principal_context::scope_with_auth_sync;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest, OrderBy, Pagination, SortDirection};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use tempfile::TempDir;
+
+/// S23.0 fail-closed auth：以超管理员身份执行（匿名 DsqpRequest 会被拒绝）
+fn exec_as_admin(db: &PksDb, req: &DsqpRequest) -> pks_db::error::PksResult<pks_db::protocol::DsqpResponse> {
+    scope_with_auth_sync(Some(Principal::super_admin("exec-test")), None, || {
+        db.execute(req)
+    })
+}
 
 /// 创建测试数据库
 fn setup_db() -> (PksDb, TempDir) {
@@ -64,7 +73,7 @@ fn insert_test_data(db: &PksDb, count: i64) {
             data: json!([{"id": i, "name": format!("User{}", i), "age": 20 + i}]),
             ..Default::default()
         };
-        db.execute(&req).expect("插入失败");
+        exec_as_admin(&db, &req).expect("插入失败");
     }
 }
 
@@ -93,7 +102,7 @@ mod executor_filter_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&req);
+        let result = exec_as_admin(&db, &req);
         assert!(result.is_ok(), "等于过滤应成功");
     }
 
@@ -111,7 +120,7 @@ mod executor_filter_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&req);
+        let result = exec_as_admin(&db, &req);
         assert!(result.is_ok(), "大于过滤应成功");
     }
 
@@ -132,7 +141,7 @@ mod executor_filter_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&req);
+        let result = exec_as_admin(&db, &req);
         assert!(result.is_ok(), "范围过滤应成功");
     }
 }
@@ -158,7 +167,7 @@ mod executor_pagination_tests {
             }),
             ..Default::default()
         };
-        let result1 = db.execute(&req1);
+        let result1 = exec_as_admin(&db, &req1);
         assert!(result1.is_ok(), "第一页应成功");
 
         // 第二页
@@ -171,7 +180,7 @@ mod executor_pagination_tests {
             }),
             ..Default::default()
         };
-        let result2 = db.execute(&req2);
+        let result2 = exec_as_admin(&db, &req2);
         assert!(result2.is_ok(), "第二页应成功");
     }
 
@@ -192,7 +201,7 @@ mod executor_pagination_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&req);
+        let result = exec_as_admin(&db, &req);
         // limit 为 0 可能返回错误或空结果
         let _ = result;
     }
@@ -214,7 +223,7 @@ mod executor_pagination_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&req);
+        let result = exec_as_admin(&db, &req);
         assert!(result.is_ok(), "大 offset 应成功");
     }
 }
@@ -229,14 +238,16 @@ mod executor_order_by_tests {
         let (db, _temp_dir) = setup_db();
         db.create_table(create_user_table()).expect("创建表失败");
 
-        for i in [3, 1, 4, 1, 5, 9, 2, 6] {
+        // Insert 对重复 PK 一律拒绝（insert.rs ensure_pk_unique 硬化），
+        // 排序数据不能含重复主键
+        for i in [3, 1, 4, 5, 9, 2, 6] {
             let req = DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "users".to_string(),
                 data: json!([{"id": i, "name": format!("User{}", i)}]),
                 ..Default::default()
             };
-            db.execute(&req).expect("插入失败");
+            exec_as_admin(&db, &req).expect("插入失败");
         }
 
         let req = DsqpRequest {
@@ -249,7 +260,7 @@ mod executor_order_by_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&req);
+        let result = exec_as_admin(&db, &req);
         assert!(result.is_ok(), "升序排序应成功");
     }
 
@@ -270,7 +281,7 @@ mod executor_order_by_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&req);
+        let result = exec_as_admin(&db, &req);
         assert!(result.is_ok(), "降序排序应成功");
     }
 }
@@ -293,7 +304,7 @@ mod executor_distinct_tests {
                 data: json!([{"id": i, "name": "Alice"}]),
                 ..Default::default()
             };
-            db.execute(&req).expect("插入失败");
+            exec_as_admin(&db, &req).expect("插入失败");
         }
 
         let req = DsqpRequest {
@@ -303,7 +314,7 @@ mod executor_distinct_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&req);
+        let result = exec_as_admin(&db, &req);
         assert!(result.is_ok(), "去重查询应成功");
     }
 }
@@ -325,17 +336,19 @@ mod executor_upsert_tests {
             data: json!([{"id": 1, "name": "Alice", "age": 30}]),
             ..Default::default()
         };
-        let result1 = db.execute(&req1);
+        let result1 = exec_as_admin(&db, &req1);
         assert!(result1.is_ok(), "第一次 upsert 应成功");
 
-        // 第二次 upsert（更新）
+        // 第二次 upsert（更新）——upsert 按 filters 定位已有行（insert.rs:374），
+        // 不带 filters 会走 insert 分支并因 PK 重复被拒
         let req2 = DsqpRequest {
             operation: DsqpOperation::Upsert,
             table: "users".to_string(),
-            data: json!([{"id": 1, "name": "Alice Updated", "age": 31}]),
+            filters: make_filter("id", json!(1)),
+            data: json!({"id": 1, "name": "Alice Updated", "age": 31}),
             ..Default::default()
         };
-        let result2 = db.execute(&req2);
+        let result2 = exec_as_admin(&db, &req2);
         assert!(result2.is_ok(), "第二次 upsert 应成功");
     }
 }
@@ -357,7 +370,7 @@ mod executor_update_tests {
             data: json!([{"id": 1, "name": "Alice", "age": 30}]),
             ..Default::default()
         };
-        db.execute(&insert_req).expect("插入失败");
+        exec_as_admin(&db, &insert_req).expect("插入失败");
 
         // 更新数据
         let update_req = DsqpRequest {
@@ -367,7 +380,7 @@ mod executor_update_tests {
             data: json!({"age": 31}),
             ..Default::default()
         };
-        let result = db.execute(&update_req);
+        let result = exec_as_admin(&db, &update_req);
         assert!(result.is_ok(), "更新操作应成功");
     }
 }
@@ -389,7 +402,7 @@ mod executor_delete_tests {
             data: json!([{"id": 1, "name": "Alice"}]),
             ..Default::default()
         };
-        db.execute(&insert_req).expect("插入失败");
+        exec_as_admin(&db, &insert_req).expect("插入失败");
 
         // 删除数据
         let delete_req = DsqpRequest {
@@ -398,7 +411,7 @@ mod executor_delete_tests {
             filters: make_filter("id", json!(1)),
             ..Default::default()
         };
-        let result = db.execute(&delete_req);
+        let result = exec_as_admin(&db, &delete_req);
         assert!(result.is_ok(), "删除操作应成功");
     }
 
@@ -414,7 +427,7 @@ mod executor_delete_tests {
             filters: make_filter("id", json!(999)),
             ..Default::default()
         };
-        let result = db.execute(&delete_req);
+        let result = exec_as_admin(&db, &delete_req);
         assert!(result.is_ok(), "删除不存在的数据应成功");
     }
 }

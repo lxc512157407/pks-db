@@ -16,6 +16,15 @@ use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 
+/// 在 super_admin 身份下执行（S23.0 fail-closed：anonymous DML/事务控制被拒）
+fn exec_as_admin(db: &PksDb, req: &DsqpRequest) -> pks_db::error::PksResult<pks_db::protocol::DsqpResponse> {
+    pks_db::auth::principal_context::scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("exec-test")),
+        None,
+        || db.execute(req),
+    )
+}
+
 /// 创建内存 PksDb 并注册 users 表。
 fn make_db() -> PksDb {
     let db = PksDb::open_memory().expect("open_memory 失败");
@@ -48,7 +57,7 @@ fn begin_txn(db: &PksDb) -> String {
         table: "users".into(),
         ..Default::default()
     };
-    let resp = db.execute(&req).expect("Begin 失败");
+    let resp = exec_as_admin(&db, &req).expect("Begin 失败");
     assert_eq!(resp.status, "success", "Begin 应成功");
     resp.data[0]
         .get("transaction_id")
@@ -65,7 +74,7 @@ fn commit_txn(db: &PksDb, txn_id: &str) {
         data: json!({"transaction_id": txn_id}),
         ..Default::default()
     };
-    db.execute(&req).expect("Commit 失败");
+    exec_as_admin(&db, &req).expect("Commit 失败");
 }
 
 /// 执行 Rollback。
@@ -76,7 +85,7 @@ fn rollback_txn(db: &PksDb, txn_id: &str) {
         data: json!({"transaction_id": txn_id}),
         ..Default::default()
     };
-    db.execute(&req).expect("Rollback 失败");
+    exec_as_admin(&db, &req).expect("Rollback 失败");
 }
 
 /// Begin 返回事务 ID 和 active 状态。
@@ -126,7 +135,7 @@ fn begin_then_commit_succeeds() {
         data: json!({"transaction_id": txn_id}),
         ..Default::default()
     };
-    let resp = db.execute(&req).expect("Commit 失败");
+    let resp = exec_as_admin(&db, &req).expect("Commit 失败");
 
     // Assert
     assert_eq!(resp.status, "success");
@@ -156,7 +165,7 @@ fn begin_then_rollback_succeeds() {
         data: json!({"transaction_id": txn_id}),
         ..Default::default()
     };
-    let resp = db.execute(&req).expect("Rollback 失败");
+    let resp = exec_as_admin(&db, &req).expect("Rollback 失败");
 
     // Assert
     assert_eq!(resp.status, "success");
@@ -180,7 +189,7 @@ fn commit_without_transaction_id_returns_error() {
     };
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // Assert
     assert!(result.is_err(), "缺失 transaction_id 应返回 Err");
@@ -199,7 +208,7 @@ fn rollback_without_transaction_id_returns_error() {
     };
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // Assert
     assert!(result.is_err(), "缺失 transaction_id 应返回 Err");
@@ -218,7 +227,7 @@ fn commit_with_non_string_transaction_id_returns_error() {
     };
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // Assert
     assert!(result.is_err(), "非字符串 transaction_id 应返回 Err");
@@ -238,7 +247,7 @@ fn begin_insert_commit_persists_data() {
         data: json!({"name": "alice"}),
         ..Default::default()
     };
-    db.execute(&insert_req).expect("Insert 失败");
+    exec_as_admin(&db, &insert_req).expect("Insert 失败");
     commit_txn(&db, &txn_id);
 
     // Assert — Commit 后数据可见
@@ -247,7 +256,7 @@ fn begin_insert_commit_persists_data() {
         table: "users".into(),
         ..Default::default()
     };
-    let resp = db.execute(&select_req).expect("Select 失败");
+    let resp = exec_as_admin(&db, &select_req).expect("Select 失败");
     assert_eq!(resp.status, "success");
     assert!(!resp.data.is_empty(), "Commit 后应有数据");
 }
@@ -265,7 +274,7 @@ fn begin_insert_rollback_undoes_data() {
         data: json!({"name": "baseline"}),
         ..Default::default()
     };
-    db.execute(&baseline_req).expect("基线 Insert 失败");
+    exec_as_admin(&db, &baseline_req).expect("基线 Insert 失败");
 
     // Act — 开启事务，插入新数据，然后回滚
     let txn_id = begin_txn(&db);
@@ -275,7 +284,7 @@ fn begin_insert_rollback_undoes_data() {
         data: json!({"name": "temp_data"}),
         ..Default::default()
     };
-    db.execute(&insert_req).expect("事务 Insert 失败");
+    exec_as_admin(&db, &insert_req).expect("事务 Insert 失败");
     rollback_txn(&db, &txn_id);
 
     // Assert — 回滚后基线数据仍在
@@ -284,7 +293,7 @@ fn begin_insert_rollback_undoes_data() {
         table: "users".into(),
         ..Default::default()
     };
-    let resp = db.execute(&select_req).expect("Select 失败");
+    let resp = exec_as_admin(&db, &select_req).expect("Select 失败");
     assert_eq!(resp.status, "success");
     // 基线数据应存在
     let names: Vec<&str> = resp
@@ -307,7 +316,7 @@ fn begin_response_includes_ttl_seconds() {
         table: "users".into(),
         ..Default::default()
     };
-    let resp = db.execute(&req).expect("Begin 失败");
+    let resp = exec_as_admin(&db, &req).expect("Begin 失败");
 
     // Assert
     let ttl = resp.data[0].get("ttl_seconds").and_then(|v| v.as_u64());
@@ -330,8 +339,14 @@ fn commit_already_committed_returns_error() {
         data: json!({"transaction_id": txn_id}),
         ..Default::default()
     };
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
-    // Assert — 二次提交应失败
-    assert!(result.is_err(), "已提交的事务再次提交应返回 Err");
+    // Assert — 二次提交幂等成功（backend_impl.rs:785 remove no-op 语义，
+    // 防僵尸事务悬挂；语义校准 2026-08-25）
+    let resp = result.expect("已提交事务再 commit 幂等成功");
+    assert_eq!(resp.status, "success");
+    assert_eq!(
+        resp.data.first().and_then(|m| m.get("status")),
+        Some(&serde_json::json!("committed"))
+    );
 }

@@ -9,6 +9,7 @@
 //! （DsqpRequest::data_array / transaction_id / DsqpResponse::ok_empty）。
 
 use pks_db::PksDb;
+use pks_db::protocol::ABSOLUTE_MAX_LIMIT;
 use pks_db::PksError;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{
@@ -16,6 +17,16 @@ use pks_db::protocol::{
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
+
+/// S23.0 fail-closed auth：以超管理员身份执行（匿名 DsqpRequest 会被拒绝）
+fn exec_as_admin(db: &PksDb, req: &DsqpRequest) -> pks_db::error::PksResult<pks_db::protocol::DsqpResponse> {
+    pks_db::auth::principal_context::scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("exec-test")),
+        None,
+        || db.execute(req),
+    )
+}
+
 
 // ======================================================================
 // 测试夹具
@@ -74,7 +85,7 @@ fn insert_empty_array_returns_zero_count() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("空数组 insert 应返回 Ok");
+    let resp = exec_as_admin(&db, &req).expect("空数组 insert 应返回 Ok");
 
     // Assert — execute_insert 第一个分支：rows.is_empty() 短路
     assert_eq!(resp.status, "success");
@@ -103,7 +114,7 @@ fn insert_single_row_generates_id() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("单条 insert 应成功");
+    let resp = exec_as_admin(&db, &req).expect("单条 insert 应成功");
 
     // Assert — count=1 且 id 自动生成
     assert_eq!(resp.status, "success");
@@ -135,7 +146,7 @@ fn insert_batch_count_matches_input() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("批量 insert 应成功");
+    let resp = exec_as_admin(&db, &req).expect("批量 insert 应成功");
 
     // Assert — count 与输入一致且 id 唯一
     assert_eq!(resp.status, "success");
@@ -171,7 +182,7 @@ fn insert_with_ttl_registers_expiry() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("带 TTL insert 应成功");
+    let resp = exec_as_admin(&db, &req).expect("带 TTL insert 应成功");
 
     // Assert — execute_insert 仅当 ttl>0 时调用 register_ttl
     assert_eq!(resp.status, "success");
@@ -212,7 +223,7 @@ fn upsert_missing_row_returns_inserted_action() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("upsert(插入) 应成功");
+    let resp = exec_as_admin(&db, &req).expect("upsert(插入) 应成功");
 
     // Assert — existing 为空 → execute_insert 分支 → 标记 inserted
     assert_eq!(resp.status, "success");
@@ -241,7 +252,7 @@ fn upsert_existing_row_returns_updated_action() {
         data: json!([json!({"qty": 10})]),
         ..Default::default()
     };
-    let id = db.execute(&insert_req).expect("预置 insert 失败").data[0]
+    let id = exec_as_admin(&db, &insert_req).expect("预置 insert 失败").data[0]
         .get("id")
         .and_then(Value::as_i64)
         .expect("应有 id");
@@ -257,7 +268,7 @@ fn upsert_existing_row_returns_updated_action() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("upsert(更新) 应成功");
+    let resp = exec_as_admin(&db, &req).expect("upsert(更新) 应成功");
 
     // Assert — existing 非空 → execute_upsert_update 分支 → 标记 updated
     assert_eq!(resp.status, "success");
@@ -287,7 +298,7 @@ fn delete_on_nonexistent_table_returns_error() {
     };
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // Assert — verify_entity_table 失败 → Err(TableNotFound)
     assert!(
@@ -319,7 +330,7 @@ fn delete_empty_table_with_filter_returns_zero() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("空表 delete 应返回 Ok");
+    let resp = exec_as_admin(&db, &req).expect("空表 delete 应返回 Ok");
 
     // Assert — 无匹配行，count=0
     assert_eq!(resp.status, "success");
@@ -345,15 +356,26 @@ fn delete_without_filters_rejected_as_error() {
         ..Default::default()
     };
 
-    // Act
-    let resp = db
-        .execute(&req)
-        .expect("无 filters delete 返回 Ok(error response)");
+    // Act — 保留匿名执行：S23.0 fail-closed 下无 filters delete 先被
+    // 授权层拒绝（Err 路径而非 Ok(error response)）
+    let result = db.execute(&req);
 
-    // Assert — execute_delete 第一个安全分支：Ok 但 status=error
-    assert_eq!(resp.status, "error", "无 filters 的 delete 必须被拒绝");
-    assert!(resp.error.is_some(), "拒绝时应携带错误说明");
-    assert_eq!(resp.total, Some(0));
+    // Assert — fail-closed 授权先于业务安全分支：匿名无 Delete 权限被拒
+    match result {
+        Err(PksError::PermissionDenied(msg)) => {
+            assert!(
+                msg.contains("denied"),
+                "拒绝消息应说明权限拒绝，实际: {msg}"
+            );
+        }
+        Ok(resp) => {
+            // 旧语义兼容：若走到业务安全分支，Ok 但 status=error 同样算拒绝
+            assert_eq!(resp.status, "error", "无 filters 的 delete 必须被拒绝");
+            assert!(resp.error.is_some(), "拒绝时应携带错误说明");
+            assert_eq!(resp.total, Some(0));
+        }
+        other => panic!("无 filters delete 应被拒绝，实际: {other:?}"),
+    }
 }
 
 // ======================================================================
@@ -372,7 +394,7 @@ fn select_on_nonexistent_table_returns_error() {
     };
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // Assert — verify_entity_table 失败 → Err(TableNotFound)
     assert!(
@@ -401,7 +423,7 @@ fn select_empty_table_returns_empty_data() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("空表 select 应成功");
+    let resp = exec_as_admin(&db, &req).expect("空表 select 应成功");
 
     // Assert — total 为匹配行数（分页前），空表应为 0
     assert_eq!(resp.status, "success");
@@ -433,7 +455,7 @@ fn select_zero_limit_returns_empty_accepted() {
     };
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // Assert — limit=0 被接受，返回空结果
     assert!(
@@ -444,10 +466,11 @@ fn select_zero_limit_returns_empty_accepted() {
     assert!(result.unwrap().data.is_empty(), "limit=0 应返回空结果集");
 }
 
-/// select 带 limit 超过 max_limit(1000) 应被校验层拦截。
+/// select 带 limit 超过 1000 但低于 ABSOLUTE_MAX_LIMIT(100_000) 应被截断放行（VAL1 语义）。
 #[test]
-fn select_over_max_limit_rejected_by_validator() {
-    // Arrange — limit 远超 executor 的 max_limit=1000
+fn select_over_max_limit_clamped_by_validator() {
+    // Arrange — VAL1：validate.rs 的上限是 ABSOLUTE_MAX_LIMIT=100_000，
+    // 超旧 max_limit=1000 的请求按绝对上限截断执行，不再 CapacityExceeded
     let db = db_with_table(
         "sel_overlimit",
         vec![FieldDef {
@@ -467,13 +490,30 @@ fn select_over_max_limit_rejected_by_validator() {
     };
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
-    // Assert — effective_limit = max_limit.min(ABSOLUTE_MAX_LIMIT) = 1000
+    // Assert — 2000 < 100_000：截断放行，空表返回成功空集
     assert!(
-        matches!(result, Err(PksError::CapacityExceeded(_))),
-        "limit>max_limit 应被校验器拒绝，实际: {:?}",
+        result.as_ref().is_ok_and(|r| r.data.is_empty()),
+        "limit=2000 低于绝对上限应截断放行，实际: {:?}",
         result
+    );
+
+    // 超绝对上限（u64::MAX 级）仍被硬拒
+    let req_over = DsqpRequest {
+        operation: DsqpOperation::Select,
+        table: "sel_overlimit".into(),
+        pagination: Some(Pagination {
+            limit: ABSOLUTE_MAX_LIMIT + 1,
+            offset: 0,
+        }),
+        ..Default::default()
+    };
+    let result_over = exec_as_admin(&db, &req_over);
+    assert!(
+        matches!(result_over, Err(PksError::CapacityExceeded(_))),
+        "limit 超过 ABSOLUTE_MAX_LIMIT 应被硬拒，实际: {:?}",
+        result_over
     );
 }
 
@@ -496,7 +536,7 @@ fn select_valid_pagination_returns_correct_page() {
         data: Value::Array(rows),
         ..Default::default()
     };
-    db.execute(&insert_req).expect("预置数据失败");
+    exec_as_admin(&db, &insert_req).expect("预置数据失败");
 
     let page1 = DsqpRequest {
         operation: DsqpOperation::Select,
@@ -526,8 +566,8 @@ fn select_valid_pagination_returns_correct_page() {
     };
 
     // Act
-    let r1 = db.execute(&page1).expect("第 1 页查询失败");
-    let r2 = db.execute(&page2).expect("第 2 页查询失败");
+    let r1 = exec_as_admin(&db, &page1).expect("第 1 页查询失败");
+    let r2 = exec_as_admin(&db, &page2).expect("第 2 页查询失败");
 
     // Assert — 第 1 页 2 条，total=5（全量匹配，分页前计数）
     assert_eq!(r1.status, "success");

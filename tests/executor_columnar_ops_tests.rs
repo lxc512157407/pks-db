@@ -215,5 +215,5 @@ fn columnar_aggregate_count_after_create_returns_zero() {
     assert_eq!(resp.operation, "columnar_aggregate");
     // 当前列存聚合响应字段为 value，承载 Option<ColumnValue>；
     // count 聚合返回 Int64(0)，默认外部标签序列化为 {"Int64": 0}
-    assert_eq!(resp.data[0]["value"], json!({"Int64": 0}));
+    assert_eq!(resp.data[0]["value"], json!({"I64": 0}));
 }

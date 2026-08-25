@@ -28,8 +28,26 @@ fn setup_executor() -> (PksDb, DsqpExecutor, TempDir) {
     let temp_dir = TempDir::new().unwrap();
     let db_path = temp_dir.path().join("test.db");
     let db = PksDb::open_path(&db_path).unwrap();
-    let executor = DsqpExecutor::new(db.storage()).with_entity_graph(db.entity_graph());
+    // S23.0 fail-closed：无 Authorizer 时 DML 拒绝。注入默认 RbacAuthorizer
+    // （builtin roles），写操作在 super_admin principal scope 内执行。
+    let executor = DsqpExecutor::new(db.storage())
+        .with_entity_graph(db.entity_graph())
+        .with_authorizer(std::sync::Arc::new(pks_db::auth::RbacAuthorizer::new(
+            std::sync::Arc::new(pks_db::auth::RoleRegistry::default()),
+        )));
     (db, executor, temp_dir)
+}
+
+/// 在 super_admin 身份下执行 executor 请求（S23.0 授权语义）
+fn exec_as_admin<F, R>(f: F) -> R
+where
+    F: FnOnce() -> R,
+{
+    pks_db::auth::principal_context::scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("exec-test")),
+        None,
+        f,
+    )
 }
 
 /// 创建测试表
@@ -87,7 +105,7 @@ mod executor_crud_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(result.is_ok(), "insert 应该成功");
@@ -112,7 +130,7 @@ mod executor_crud_tests {
             data: json!([{"id": 1, "name": "Alice"}]),
             ..Default::default()
         };
-        let _ = executor.execute(&insert_req);
+        let _ = exec_as_admin(|| executor.execute(&insert_req));
 
         let request = DsqpRequest {
             operation: DsqpOperation::Select,
@@ -121,7 +139,7 @@ mod executor_crud_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(result.is_ok(), "select 应该成功");
@@ -142,7 +160,7 @@ mod executor_crud_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         // Update 可能影响 0 行，但不应该 panic
@@ -163,7 +181,7 @@ mod executor_crud_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         // Delete 可能影响 0 行，但不应该 panic
@@ -192,7 +210,7 @@ mod executor_transaction_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(result.is_ok(), "begin 应该成功");
@@ -210,7 +228,7 @@ mod executor_transaction_tests {
             table: "users".to_string(),
             ..Default::default()
         };
-        let _ = executor.execute(&begin_req);
+        let _ = exec_as_admin(|| executor.execute(&begin_req));
 
         let commit_req = DsqpRequest {
             operation: DsqpOperation::Commit,
@@ -219,7 +237,7 @@ mod executor_transaction_tests {
         };
 
         // Act
-        let result = executor.execute(&commit_req);
+        let result = exec_as_admin(|| executor.execute(&commit_req));
 
         // Assert
         // 可能因为没有事务而失败，但不应该 panic
@@ -239,7 +257,7 @@ mod executor_transaction_tests {
         };
 
         // Act
-        let result = executor.execute(&rollback_req);
+        let result = exec_as_admin(|| executor.execute(&rollback_req));
 
         // Assert
         // Rollback 即使没有事务也不应该 panic
@@ -273,7 +291,7 @@ mod executor_batch_tests {
         ];
 
         // Act: execute_batch 处理批量请求（使用 execute_batch）
-        let results = executor.execute_batch(&requests);
+        let results = exec_as_admin(|| executor.execute_batch(&requests));
 
         // Assert
         assert_eq!(results.len(), 2, "应该返回 2 个结果");
@@ -297,7 +315,7 @@ mod executor_batch_tests {
         let requests = vec![];
 
         // Act
-        let results = executor.execute_batch(&requests);
+        let results = exec_as_admin(|| executor.execute_batch(&requests));
 
         // Assert
         assert_eq!(results.len(), 0, "空列表应该返回空结果");
@@ -309,14 +327,19 @@ mod executor_batch_tests {
         // Arrange
         let (_db, executor, _temp_dir) = setup_executor();
 
+        // state.rs:1122 语义：批量事务隐式管理 Begin/Commit/Rollback，
+        // 显式传入被拒（InvalidOperation）——这里用纯 DML 构造合法批次。
+        setup_test_table(&_db, "users");
         let requests = vec![
             DsqpRequest {
-                operation: DsqpOperation::Begin,
+                operation: DsqpOperation::Insert,
                 table: "users".to_string(),
+                data: json!([{"id": 1, "name": "Alice"}]),
                 ..Default::default()
             },
             DsqpRequest {
-                operation: DsqpOperation::Metrics,
+                operation: DsqpOperation::Select,
+                table: "users".to_string(),
                 ..Default::default()
             },
         ];
@@ -327,8 +350,9 @@ mod executor_batch_tests {
             isolation_level: None,
             timeout_ms: None,
         };
-        let results = executor
-            .execute_batch_transaction(&batch)
+        let results = exec_as_admin(|| {
+            executor.execute_batch_transaction(&batch)
+        })
             .expect("execute_batch_transaction 应该成功");
 
         // Assert
@@ -356,7 +380,7 @@ mod executor_special_ops_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(result.is_ok(), "metrics 应该成功");
@@ -378,7 +402,7 @@ mod executor_special_ops_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         // Backup 可能成功或失败，但不应该 panic
@@ -399,7 +423,7 @@ mod executor_special_ops_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         // Restore 可能因为文件不存在而失败，但不应该 panic
@@ -427,7 +451,7 @@ mod executor_vector_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         // 可能因为没有索引而失败，但不应该 panic
@@ -449,7 +473,7 @@ mod executor_vector_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(
@@ -479,7 +503,7 @@ mod executor_graph_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(
@@ -500,7 +524,7 @@ mod executor_graph_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(result.is_ok() || result.is_err(), "kg_query 应该有明确结果");
@@ -527,7 +551,7 @@ mod executor_agent_memory_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(result.is_ok() || result.is_err(), "observe 应该有明确结果");
@@ -545,7 +569,7 @@ mod executor_agent_memory_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(result.is_ok() || result.is_err(), "remember 应该有明确结果");
@@ -563,7 +587,7 @@ mod executor_agent_memory_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(result.is_ok() || result.is_err(), "recall 应该有明确结果");
@@ -581,7 +605,7 @@ mod executor_agent_memory_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(result.is_ok() || result.is_err(), "forget 应该有明确结果");
@@ -608,7 +632,7 @@ mod executor_pipeline_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         // Pipeline 可能因为配置不完整而失败，但不应该 panic
@@ -627,7 +651,7 @@ mod executor_pipeline_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(result.is_ok() || result.is_err(), "saga 应该有明确结果");
@@ -654,7 +678,7 @@ mod executor_auto_embed_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(
@@ -675,7 +699,7 @@ mod executor_auto_embed_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(
@@ -696,7 +720,7 @@ mod executor_auto_embed_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(
@@ -726,7 +750,7 @@ mod executor_view_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(
@@ -747,7 +771,7 @@ mod executor_view_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(
@@ -768,7 +792,7 @@ mod executor_view_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(
@@ -798,7 +822,7 @@ mod executor_diskann_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(
@@ -830,7 +854,7 @@ mod executor_error_handling_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         // 应该返回错误
@@ -850,7 +874,7 @@ mod executor_error_handling_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         // 可能返回空结果或错误，但不应该 panic
@@ -880,7 +904,7 @@ mod executor_error_handling_tests {
         ];
 
         // Act: execute_batch 处理批量请求（使用 execute_batch）
-        let results = executor.execute_batch(&requests);
+        let results = exec_as_admin(|| executor.execute_batch(&requests));
 
         // Assert
         assert_eq!(results.len(), 2, "应该返回 2 个结果");
@@ -907,9 +931,9 @@ mod executor_error_handling_tests {
         };
 
         // Act: 执行多次
-        let result1 = executor.execute(&request);
-        let result2 = executor.execute(&request);
-        let result3 = executor.execute(&request);
+        let result1 = exec_as_admin(|| executor.execute(&request));
+        let result2 = exec_as_admin(|| executor.execute(&request));
+        let result3 = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(result1.is_ok(), "第一次执行应该成功");
@@ -975,7 +999,7 @@ mod executor_advanced_search_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(
@@ -996,7 +1020,7 @@ mod executor_advanced_search_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(
@@ -1026,7 +1050,7 @@ mod executor_altindex_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(
@@ -1047,7 +1071,7 @@ mod executor_altindex_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(
@@ -1068,7 +1092,7 @@ mod executor_altindex_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(
@@ -1098,7 +1122,7 @@ mod executor_camal_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(
@@ -1119,7 +1143,7 @@ mod executor_camal_tests {
         };
 
         // Act
-        let result = executor.execute(&request);
+        let result = exec_as_admin(|| executor.execute(&request));
 
         // Assert
         assert!(

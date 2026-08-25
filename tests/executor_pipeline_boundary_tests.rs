@@ -11,6 +11,15 @@ use pks_db::storage::saga::SagaStep;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// 在 super_admin 身份下执行（S23.0 fail-closed：anonymous DML 被拒）
+fn exec_as_admin(db: &pks_db::engine::PksDb, req: &DsqpRequest) -> pks_db::error::PksResult<pks_db::protocol::DsqpResponse> {
+    pks_db::auth::principal_context::scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("exec-test")),
+        None,
+        || db.execute(req),
+    )
+}
+
 /// 创建内存数据库实例
 fn make_executor() -> DsqpExecutor {
     let storage: Arc<dyn StorageBackend> =
@@ -56,7 +65,7 @@ fn test_execute_pipeline_empty_steps() {
     assert!(result.is_err());
     let err = result.unwrap_err();
     let err_msg = err.to_string();
-    assert!(err_msg.contains("pipeline 步骤不能为空") || err_msg.contains("步骤不能为空"));
+    assert!(err_msg.contains("steps must not be empty"), "msgid 应为英文源码串，实际: {err_msg}");
 }
 
 #[test]
@@ -82,7 +91,7 @@ fn test_execute_pipeline_exceeds_max_steps() {
     assert!(result.is_ok()); // execute_pipeline 返回 Ok(Response) 即使失败
     let resp = result.unwrap();
     assert_eq!(resp.status, "error");
-    assert!(resp.error.as_ref().unwrap().contains("超过上限"));
+    assert!(resp.error.as_ref().unwrap().contains("exceeds limit"));
     assert_eq!(resp.error_code, Some(DsqpErrorCode::BatchLimitExceeded));
     assert_eq!(resp.retryable, Some(false));
 }
@@ -201,13 +210,10 @@ fn test_execute_pipeline_only_on_error() {
 
     let result = executor.execute_pipeline(&req);
 
-    // 源码允许仅有 on_error 步骤的情况（pipeline_ops.rs L21）
-    // 当 !has_serial && !has_parallel && req.on_error.is_empty() 时才返回错误
-    // 因此这里应返回 Ok，不是 Err
-    assert!(
-        result.is_ok(),
-        "仅有 on_error 步骤应被允许（无需 pipeline_steps）"
-    );
+    // BUG-18-001 修复后：空步骤一律拒绝（on_error 只在有步骤失败时触发，
+    // 空步骤时无法触发）。校准 2026-08-25。
+    let err = result.expect_err("仅有 on_error（无主步骤）应返回 ValidationError");
+    assert!(err.to_string().contains("steps must not be empty"));
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -348,7 +354,7 @@ fn test_execute_saga_empty_steps() {
     assert!(result.is_err());
     let err = result.unwrap_err();
     let err_msg = err.to_string();
-    assert!(err_msg.contains("saga 步骤不能为空") || err_msg.contains("步骤不能为空"));
+    assert!(err_msg.contains("steps must not be empty"), "msgid 应为英文源码串，实际: {err_msg}");
 }
 
 #[test]

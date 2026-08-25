@@ -16,6 +16,7 @@ use serde_json::json;
 use std::collections::HashMap;
 
 use pks_db::PksDb;
+use pks_db::auth::principal_context::scope_with_auth_sync;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest, SortDirection};
 
@@ -57,7 +58,10 @@ fn insert(db: &PksDb, data: serde_json::Value) {
         data,
         ..Default::default()
     };
-    db.execute(&req).expect("Insert 失败");
+    scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("compound-test")), None, || {
+        db.execute(&req)
+    })
+    .expect("Insert 失败");
 }
 
 /// 执行带复合过滤的 Select。
@@ -85,9 +89,10 @@ fn compound_or_adds_rows_from_or_conditions() {
     filters.insert("$or".to_string(), json!([{"name": "bob"}]));
 
     // Act
-    let resp = db
-        .execute(&select_with_filters(filters))
-        .expect("Select 失败");
+    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("compound-test")), None, || {
+        db.execute(&select_with_filters(filters))
+    })
+    .expect("Select 失败");
 
     // Assert — table filter 给 alice，$or 追加 bob，carol 不在其中
     assert_eq!(resp.status, "success");
@@ -116,9 +121,10 @@ fn compound_not_excludes_matching() {
     filters.insert("$not".to_string(), json!({"name": "alice"}));
 
     // Act
-    let resp = db
-        .execute(&select_with_filters(filters))
-        .expect("Select 失败");
+    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("compound-test")), None, || {
+        db.execute(&select_with_filters(filters))
+    })
+    .expect("Select 失败");
 
     // Assert — 应排除 alice，返回 bob + carol
     assert_eq!(resp.status, "success");
@@ -147,9 +153,10 @@ fn compound_and_intersects() {
     filters.insert("$and".to_string(), json!([{"age": {"$gt": 28}}]));
 
     // Act
-    let resp = db
-        .execute(&select_with_filters(filters))
-        .expect("Select 失败");
+    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("compound-test")), None, || {
+        db.execute(&select_with_filters(filters))
+    })
+    .expect("Select 失败");
 
     // Assert — 应只返回 age > 28 的行（alice + carol）
     assert_eq!(resp.status, "success");
@@ -181,9 +188,10 @@ fn compound_or_no_new_matches_keeps_existing() {
     filters.insert("$or".to_string(), json!([{"name": "nonexistent"}]));
 
     // Act
-    let resp = db
-        .execute(&select_with_filters(filters))
-        .expect("Select 失败");
+    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("compound-test")), None, || {
+        db.execute(&select_with_filters(filters))
+    })
+    .expect("Select 失败");
 
     // Assert — 只有 table filter 匹配的 alice，$or 无追加
     assert_eq!(resp.status, "success");
@@ -208,9 +216,10 @@ fn compound_nor_excludes_matching() {
     );
 
     // Act
-    let resp = db
-        .execute(&select_with_filters(filters))
-        .expect("Select 失败");
+    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("compound-test")), None, || {
+        db.execute(&select_with_filters(filters))
+    })
+    .expect("Select 失败");
 
     // Assert — NOR 排除 alice 和 carol，只保留 bob
     assert_eq!(resp.status, "success");
@@ -250,7 +259,8 @@ fn compound_not_with_sort_desc() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("Select 失败");
+    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("compound-test")), None, || db.execute(&req))
+        .expect("Select 失败");
 
     // Assert — 排除 bob 后，按 age 降序：carol(40) > alice(30)
     assert_eq!(resp.status, "success");
@@ -286,7 +296,8 @@ fn compound_or_with_pagination_limit() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("Select 失败");
+    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("compound-test")), None, || db.execute(&req))
+        .expect("Select 失败");
 
     // Assert — $or 匹配全部 3 行，但 limit=1 只返回 1 行
     assert_eq!(resp.status, "success");

@@ -18,6 +18,15 @@ use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest, OrderBy, Pagination, SortDirection};
 
+/// 在 super_admin 身份下执行（S23.0 fail-closed：anonymous DML 被拒）
+fn exec_as_admin(db: &PksDb, req: &DsqpRequest) -> pks_db::error::PksResult<pks_db::protocol::DsqpResponse> {
+    pks_db::auth::principal_context::scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("exec-test")),
+        None,
+        || db.execute(req),
+    )
+}
+
 /// 创建内存 PksDb 并注册 users 表（含 hidden/sensitive 字段）。
 fn make_db() -> PksDb {
     let db = PksDb::open_memory().expect("open_memory 失败");
@@ -73,12 +82,12 @@ fn insert_row(db: &PksDb, data: Value) {
         data,
         ..Default::default()
     };
-    db.execute(&req).expect("Insert 失败");
+    exec_as_admin(&db, &req).expect("Insert 失败");
 }
 
 /// 执行 Select 并返回响应。
 fn select(db: &PksDb, req: DsqpRequest) -> Vec<HashMap<String, Value>> {
-    let resp = db.execute(&req).expect("Select 失败");
+    let resp = exec_as_admin(&db, &req).expect("Select 失败");
     assert_eq!(resp.status, "success", "Select 应成功");
     resp.data
 }

@@ -17,6 +17,15 @@ use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 
+/// 在 super_admin 身份下执行（S23.0 fail-closed：anonymous DML 被拒）
+fn exec_as_admin(db: &PksDb, req: &DsqpRequest) -> pks_db::error::PksResult<pks_db::protocol::DsqpResponse> {
+    pks_db::auth::principal_context::scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("exec-test")),
+        None,
+        || db.execute(req),
+    )
+}
+
 /// 创建内存 PksDb 并注册 kg 表（KgAddTriple 需要表存在）。
 fn make_db() -> PksDb {
     let db = PksDb::open_memory().expect("open_memory 失败");
@@ -37,7 +46,7 @@ fn make_db() -> PksDb {
 
 /// 灌一条三元组。
 fn add_triple(db: &PksDb, table: &str, subject: &str, predicate: &str, object: &str) {
-    db.execute(&DsqpRequest {
+    exec_as_admin(&db, &DsqpRequest {
         operation: DsqpOperation::KgAddTriple,
         table: table.into(),
         subject: Some(subject.into()),
@@ -72,7 +81,7 @@ fn kg_path_query_missing_subject_returns_error() {
     };
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // Assert
     assert!(result.is_err(), "缺 subject 应返回 Err");
@@ -91,7 +100,7 @@ fn kg_path_query_missing_predicates_returns_error() {
     };
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // Assert
     assert!(result.is_err(), "缺 predicates 应返回 Err");
@@ -111,11 +120,11 @@ fn kg_path_query_unknown_graph_returns_error_status() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("execute 应返回 Ok(error 响应)");
+    let resp = exec_as_admin(&db, &req).expect("execute 应返回 Ok(error 响应)");
 
     // Assert
     assert_eq!(resp.status, "error");
-    assert_eq!(resp.error.as_deref(), Some("知识图谱不存在"));
+    assert_eq!(resp.error.as_deref(), Some("knowledge graph not found"));
     assert_eq!(resp.operation, "kg_path_query");
 }
 
@@ -135,7 +144,7 @@ fn kg_path_query_returns_targets_along_predicate_chain() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("execute 失败");
+    let resp = exec_as_admin(&db, &req).expect("execute 失败");
 
     // Assert
     assert_eq!(resp.status, "success");
@@ -161,7 +170,7 @@ fn kg_transitive_closure_missing_subject_returns_error() {
     };
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // Assert
     assert!(result.is_err(), "缺 subject 应返回 Err");
@@ -180,7 +189,7 @@ fn kg_transitive_closure_missing_predicate_returns_error() {
     };
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // Assert
     assert!(result.is_err(), "缺 predicate 应返回 Err");
@@ -200,11 +209,11 @@ fn kg_transitive_closure_unknown_graph_returns_error_status() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("execute 应返回 Ok(error 响应)");
+    let resp = exec_as_admin(&db, &req).expect("execute 应返回 Ok(error 响应)");
 
     // Assert
     assert_eq!(resp.status, "error");
-    assert_eq!(resp.error.as_deref(), Some("知识图谱不存在"));
+    assert_eq!(resp.error.as_deref(), Some("knowledge graph not found"));
     assert_eq!(resp.operation, "kg_transitive_closure");
 }
 
@@ -225,7 +234,7 @@ fn kg_transitive_closure_returns_reachable_set() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("execute 失败");
+    let resp = exec_as_admin(&db, &req).expect("execute 失败");
 
     // Assert
     assert_eq!(resp.status, "success");
@@ -255,11 +264,11 @@ fn kg_forward_reason_unknown_graph_returns_error_status() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("execute 应返回 Ok(error 响应)");
+    let resp = exec_as_admin(&db, &req).expect("execute 应返回 Ok(error 响应)");
 
     // Assert
     assert_eq!(resp.status, "error");
-    assert_eq!(resp.error.as_deref(), Some("知识图谱不存在"));
+    assert_eq!(resp.error.as_deref(), Some("knowledge graph not found"));
     assert_eq!(resp.operation, "kg_forward_reason");
 }
 
@@ -284,7 +293,7 @@ fn kg_forward_reason_applies_rule_and_derives_triples() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("execute 失败");
+    let resp = exec_as_admin(&db, &req).expect("execute 失败");
 
     // Assert — 推理引擎正确性由 storage::kg_reasoner 测试覆盖，此处验证包装层
     // 成功组装响应（status + derived_triples 数值字段存在）
@@ -316,11 +325,11 @@ fn kg_stats_unknown_graph_returns_error_status() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("execute 应返回 Ok(error 响应)");
+    let resp = exec_as_admin(&db, &req).expect("execute 应返回 Ok(error 响应)");
 
     // Assert
     assert_eq!(resp.status, "error");
-    assert_eq!(resp.error.as_deref(), Some("知识图谱不存在"));
+    assert_eq!(resp.error.as_deref(), Some("knowledge graph not found"));
     assert_eq!(resp.operation, "kg_stats");
 }
 
@@ -338,7 +347,7 @@ fn kg_stats_returns_triple_count() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("execute 失败");
+    let resp = exec_as_admin(&db, &req).expect("execute 失败");
 
     // Assert
     assert_eq!(resp.status, "success");

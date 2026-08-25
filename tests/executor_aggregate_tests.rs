@@ -22,6 +22,15 @@ use pks_db::protocol::{
 };
 use serde_json::{Value, json};
 
+/// 在 super_admin 身份下执行（S23.0 fail-closed：anonymous DML 被拒）
+fn exec_as_admin(db: &PksDb, req: &DsqpRequest) -> pks_db::error::PksResult<pks_db::protocol::DsqpResponse> {
+    pks_db::auth::principal_context::scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("exec-test")),
+        None,
+        || db.execute(req),
+    )
+}
+
 // ============================================================================
 // 测试 fixture
 // ============================================================================
@@ -74,7 +83,7 @@ fn make_db_with_data() -> PksDb {
             data: record,
             ..Default::default()
         };
-        db.execute(&req).expect("Insert 失败");
+        exec_as_admin(&db, &req).expect("Insert 失败");
     }
     db
 }
@@ -108,8 +117,7 @@ fn count_star_fast_path_returns_total_rows() {
     let db = make_db_with_data();
 
     // Act
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Count,
                 field: None,
@@ -133,8 +141,7 @@ fn count_star_with_custom_alias() {
     let db = make_db_with_data();
 
     // Act
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Count,
                 field: None,
@@ -157,8 +164,7 @@ fn count_star_with_custom_alias() {
 #[test]
 fn count_field_returns_non_null_count() {
     let db = make_db_with_data();
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Count,
                 field: Some("age".into()),
@@ -175,8 +181,7 @@ fn count_field_returns_non_null_count() {
 #[test]
 fn count_distinct_returns_unique_value_count() {
     let db = make_db_with_data();
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::CountDistinct,
                 field: Some("age".into()),
@@ -194,8 +199,7 @@ fn count_distinct_returns_unique_value_count() {
 #[test]
 fn sum_returns_total_sum() {
     let db = make_db_with_data();
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Sum,
                 field: Some("age".into()),
@@ -217,8 +221,7 @@ fn sum_returns_total_sum() {
 #[test]
 fn avg_returns_mean_value() {
     let db = make_db_with_data();
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Avg,
                 field: Some("age".into()),
@@ -240,8 +243,7 @@ fn avg_returns_mean_value() {
 #[test]
 fn min_returns_smallest_value() {
     let db = make_db_with_data();
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Min,
                 field: Some("age".into()),
@@ -259,8 +261,7 @@ fn min_returns_smallest_value() {
 #[test]
 fn max_returns_largest_value() {
     let db = make_db_with_data();
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Max,
                 field: Some("age".into()),
@@ -292,8 +293,7 @@ fn sum_on_empty_group_returns_null() {
     db.create_table(entity).expect("create table");
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Aggregate,
             table: "empty".to_string(),
             aggregate: Some(AggregateSpec {
@@ -325,8 +325,7 @@ fn sum_nonexistent_field_triggers_null_branch() {
     let db = make_db_with_data();
 
     // Act — SUM 一个不存在的字段
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Sum,
                 field: Some("nonexistent".into()),
@@ -354,8 +353,7 @@ fn sum_nonexistent_field_triggers_null_branch() {
 #[test]
 fn group_by_city_with_count() {
     let db = make_db_with_data();
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Count,
                 field: None,
@@ -378,8 +376,7 @@ fn group_by_city_with_count() {
 #[test]
 fn group_by_city_with_sum() {
     let db = make_db_with_data();
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Sum,
                 field: Some("age".into()),
@@ -406,8 +403,7 @@ fn group_by_city_with_sum() {
 #[test]
 fn group_by_city_with_min_and_max() {
     let db = make_db_with_data();
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![
                 AggregateField {
                     function: AggregateFunction::Min,
@@ -444,8 +440,7 @@ fn group_by_city_with_min_and_max() {
 #[test]
 fn group_by_age_produces_three_groups() {
     let db = make_db_with_data();
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Count,
                 field: None,
@@ -470,8 +465,7 @@ fn having_gte_keeps_groups_meeting_threshold() {
     let db = make_db_with_data();
     let mut having = HashMap::new();
     having.insert("cnt".into(), json!({">=": 2}));
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Count,
                 field: None,
@@ -492,8 +486,7 @@ fn having_gt_filters_out_all_groups() {
     let db = make_db_with_data();
     let mut having = HashMap::new();
     having.insert("cnt".into(), json!({">": 2}));
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Count,
                 field: None,
@@ -514,8 +507,7 @@ fn having_mongodb_gte_operator() {
     let db = make_db_with_data();
     let mut having = HashMap::new();
     having.insert("cnt".into(), json!({"$gte": 2}));
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Count,
                 field: None,
@@ -535,8 +527,7 @@ fn having_mongodb_lt_operator() {
     let db = make_db_with_data();
     let mut having = HashMap::new();
     having.insert("cnt".into(), json!({"$lt": 2}));
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Count,
                 field: None,
@@ -557,8 +548,7 @@ fn having_scalar_equality_match() {
     let mut having = HashMap::new();
     // city = "NYC" — 标量值，非对象 → 直接 == 比较
     having.insert("city".into(), json!("NYC"));
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Count,
                 field: None,
@@ -580,8 +570,7 @@ fn having_nonexistent_field_filters_out() {
     let db = make_db_with_data();
     let mut having = HashMap::new();
     having.insert("nonexistent".into(), json!({">=": 0}));
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Count,
                 field: None,
@@ -602,8 +591,7 @@ fn having_ne_operator_excludes_specific_value() {
     let db = make_db_with_data();
     let mut having = HashMap::new();
     having.insert("cnt".into(), json!({"!=": 2}));
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Count,
                 field: None,
@@ -624,8 +612,7 @@ fn having_eq_operator_exact_match() {
     let db = make_db_with_data();
     let mut having = HashMap::new();
     having.insert("cnt".into(), json!({"=": 2}));
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Count,
                 field: None,
@@ -646,8 +633,7 @@ fn having_multiple_fields_all_must_pass() {
     let mut having = HashMap::new();
     having.insert("cnt".into(), json!({">=": 1}));
     having.insert("city".into(), json!("LA"));
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Count,
                 field: None,
@@ -669,8 +655,7 @@ fn having_mongodb_eq_operator() {
     let db = make_db_with_data();
     let mut having = HashMap::new();
     having.insert("cnt".into(), json!({"$eq": 2}));
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Count,
                 field: None,
@@ -690,8 +675,7 @@ fn having_mongodb_ne_operator() {
     let db = make_db_with_data();
     let mut having = HashMap::new();
     having.insert("cnt".into(), json!({"$ne": 1}));
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Count,
                 field: None,
@@ -712,8 +696,7 @@ fn having_unknown_operator_passes_conservatively() {
     let db = make_db_with_data();
     let mut having = HashMap::new();
     having.insert("cnt".into(), json!({"~=": 999}));
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Count,
                 field: None,
@@ -736,8 +719,7 @@ fn having_unknown_operator_passes_conservatively() {
 #[test]
 fn default_alias_uses_function_and_field() {
     let db = make_db_with_data();
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Sum,
                 field: Some("age".into()),
@@ -761,8 +743,7 @@ fn default_alias_uses_function_and_field() {
 #[test]
 fn default_alias_uses_star_for_none_field() {
     let db = make_db_with_data();
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![AggregateField {
                 function: AggregateFunction::Count,
                 field: None,
@@ -790,8 +771,7 @@ fn default_alias_uses_star_for_none_field() {
 #[test]
 fn multiple_aggregates_in_single_request() {
     let db = make_db_with_data();
-    let resp = db
-        .execute(&agg_req(
+    let resp = exec_as_admin(&db, &agg_req(
             vec![
                 AggregateField {
                     function: AggregateFunction::Count,

@@ -36,9 +36,10 @@ fn req_with_data(table: &str, data: Value) -> DsqpRequest {
 // execute_auto_embed_config - happy paths
 // ============================================================
 
-/// Missing provider falls back to "dummy"; missing dimension defaults to 128.
+/// Missing provider falls back to "dummy"; missing dimension → dummy 最小维度 256
+/// （b917e4b4 起响应报告实际生效维度 manager.dimension()，dummy 钳到 ≥256）。
 #[test]
-fn config_defaults_to_dummy_provider_and_dim_128() {
+fn config_defaults_to_dummy_provider_and_dim_256() {
     let executor = make_executor();
     let req = req_with_data("t", json!({}));
 
@@ -52,27 +53,29 @@ fn config_defaults_to_dummy_provider_and_dim_128() {
     let row = &resp.data[0];
     assert_eq!(row["status"], Value::from("configured"));
     assert_eq!(row["provider"], Value::from("dummy"));
-    assert_eq!(row["dimension"], Value::from(128u64));
+    assert_eq!(row["dimension"], Value::from(256u64));
     assert_eq!(row["enabled"], Value::from(true));
 }
 
-/// Explicit provider="dummy" + dimension=64 should be reflected precisely.
+/// Explicit provider="dummy" + dimension=320 (≥256) should be reflected precisely.
+/// （<256 会被钳到 256——dummy 最小维度契约。）
 #[test]
 fn config_dummy_provider_with_custom_dimension() {
     let executor = make_executor();
-    let req = req_with_data("tbl", json!({"provider": "dummy", "dimension": 64}));
+    let req = req_with_data("tbl", json!({"provider": "dummy", "dimension": 320}));
 
     let resp = executor
         .execute_auto_embed_config(&req)
-        .expect("dummy + dim=64 should succeed");
+        .expect("dummy + dim=320 should succeed");
 
     let row = &resp.data[0];
     assert_eq!(row["provider"], Value::from("dummy"));
-    assert_eq!(row["dimension"], Value::from(64u64));
+    assert_eq!(row["dimension"], Value::from(320u64));
     assert_eq!(row["enabled"], Value::from(true));
 }
 
 /// provider="passthrough" creates a manager; response echoes cfg.provider_type.
+/// PassthroughProvider::dimension() = 0（不做嵌入，无维度概念）。
 #[test]
 fn config_passthrough_provider_reflected_in_response() {
     let executor = make_executor();
@@ -84,26 +87,30 @@ fn config_passthrough_provider_reflected_in_response() {
 
     let row = &resp.data[0];
     assert_eq!(row["provider"], Value::from("passthrough"));
-    assert_eq!(row["dimension"], Value::from(128u64));
+    assert_eq!(row["dimension"], Value::from(0u64));
     assert_eq!(row["enabled"], Value::from(true));
 }
 
 /// provider="remote" with remote_endpoint should succeed.
 #[test]
 fn config_remote_provider_with_endpoint() {
+    // "remote" 不再是合法 provider 名（远程服务一律经预设 zhipu/tongyi/… 或
+    // embedding_impl 插件配置）——应显式拒绝而非静默接受。
     let executor = make_executor();
     let req = req_with_data(
         "t",
         json!({"provider": "remote", "remote_endpoint": "http://localhost:11434/api"}),
     );
 
-    let resp = executor
+    let err = executor
         .execute_auto_embed_config(&req)
-        .expect("remote + endpoint should succeed");
-
-    let row = &resp.data[0];
-    assert_eq!(row["provider"], Value::from("remote"));
-    assert_eq!(row["dimension"], Value::from(128u64));
+        .expect_err("unknown provider 'remote' must be rejected");
+    let msg = format!("{}", err);
+    assert!(
+        msg.contains("unknown provider"),
+        "error should mention unknown provider, got: {}",
+        msg
+    );
 }
 
 /// The table field propagates from request to response.
@@ -220,7 +227,7 @@ fn status_default_executor_reports_dummy_dim_256() {
 fn status_after_config_reflects_new_state() {
     let executor = make_executor();
 
-    let cfg_req = req_with_data("t", json!({"provider": "dummy", "dimension": 64}));
+    let cfg_req = req_with_data("t", json!({"provider": "dummy", "dimension": 320}));
     executor
         .execute_auto_embed_config(&cfg_req)
         .expect("config should succeed");
@@ -230,7 +237,7 @@ fn status_after_config_reflects_new_state() {
         .expect("status query should succeed");
 
     let row = &resp.data[0];
-    assert_eq!(row["dimension"], Value::from(64u64));
+    assert_eq!(row["dimension"], Value::from(320u64));
     // DummyProvider::name() returns "dummy-hash"
     assert_eq!(row["provider"], Value::from("dummy-hash"));
 }
@@ -323,7 +330,7 @@ fn embed_with_non_string_text_returns_validation_error() {
 fn embed_after_config_uses_new_dimension() {
     let executor = make_executor();
 
-    let cfg_req = req_with_data("t", json!({"provider": "dummy", "dimension": 32}));
+    let cfg_req = req_with_data("t", json!({"provider": "dummy", "dimension": 320}));
     executor
         .execute_auto_embed_config(&cfg_req)
         .expect("config should succeed");
@@ -334,9 +341,9 @@ fn embed_after_config_uses_new_dimension() {
         .expect("embed should succeed");
 
     let row = &resp.data[0];
-    assert_eq!(row["length"], Value::from(32u64));
+    assert_eq!(row["length"], Value::from(320u64));
     let vec = row["vector"].as_array().expect("vector should be an array");
-    assert_eq!(vec.len(), 32);
+    assert_eq!(vec.len(), 320);
 }
 
 /// The table field propagates from request to response.

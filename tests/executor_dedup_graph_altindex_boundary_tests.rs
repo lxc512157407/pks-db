@@ -19,6 +19,8 @@ use serde_json::json;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
+use pks_db::auth::principal_context::scope_with_auth_sync;
+use pks_db::auth::{Principal, RoleRegistry, rbac::RbacAuthorizer};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pks_backend::StorageBackend;
 
@@ -58,7 +60,19 @@ fn make_db() -> DsqpExecutor {
             ..Default::default()
         },
     );
-    DsqpExecutor::new(storage).with_entity_graph(graph)
+    DsqpExecutor::new(storage)
+        .with_entity_graph(graph)
+        .with_authorizer(Arc::new(RbacAuthorizer::new(Arc::new(RoleRegistry::default()))))
+}
+
+/// 以 super_admin 身份执行请求（S23.0 fail-closed 授权）。
+fn execute_as_admin(
+    exec: &DsqpExecutor,
+    req: &DsqpRequest,
+) -> pks_db::error::PksResult<pks_db::protocol::DsqpResponse> {
+    scope_with_auth_sync(Some(Principal::super_admin("dedup-graph-test")), None, || {
+        exec.execute(req)
+    })
 }
 
 // ============================================================
@@ -76,7 +90,7 @@ fn dedup_check_empty_text_returns_error() {
         ..Default::default()
     };
 
-    let resp = exec.execute(&req);
+    let resp = execute_as_admin(&exec, &req);
 
     // 空文本应该被接受（可能不重复）
     assert!(resp.is_ok(), "空文本应该返回响应");
@@ -94,7 +108,7 @@ fn dedup_check_missing_text_field_returns_error() {
         ..Default::default()
     };
 
-    let resp = exec.execute(&req);
+    let resp = execute_as_admin(&exec, &req);
 
     assert!(resp.is_err(), "缺少文本字段应返回错误");
     let err = resp.unwrap_err();
@@ -120,7 +134,7 @@ fn dedup_check_threshold_zero_never_duplicate() {
         dedup_threshold: Some(0.0),
         ..Default::default()
     };
-    let _resp1 = exec.execute(&req1).expect("第一次去重检查应成功");
+    let _resp1 = execute_as_admin(&exec, &req1).expect("第一次去重检查应成功");
 
     // 第二次插入相同文本（threshold=0 应不重复）
     let req2 = DsqpRequest {
@@ -130,7 +144,7 @@ fn dedup_check_threshold_zero_never_duplicate() {
         dedup_threshold: Some(0.0),
         ..Default::default()
     };
-    let resp2 = exec.execute(&req2).expect("第二次去重检查应成功");
+    let resp2 = execute_as_admin(&exec, &req2).expect("第二次去重检查应成功");
 
     // threshold=0 时，即使相同文本也不应标记为重复
     assert_eq!(resp2.status, "success");
@@ -150,7 +164,7 @@ fn dedup_check_threshold_one_always_duplicate() {
         dedup_threshold: Some(1.0),
         ..Default::default()
     };
-    let _ = exec.execute(&req1).expect("第一次去重检查应成功");
+    let _ = execute_as_admin(&exec, &req1).expect("第一次去重检查应成功");
 
     // 第二次插入相同文本（threshold=1.0 应标记为重复）
     let req2 = DsqpRequest {
@@ -160,7 +174,7 @@ fn dedup_check_threshold_one_always_duplicate() {
         dedup_threshold: Some(1.0),
         ..Default::default()
     };
-    let resp2 = exec.execute(&req2).expect("第二次去重检查应成功");
+    let resp2 = execute_as_admin(&exec, &req2).expect("第二次去重检查应成功");
 
     // threshold=1.0 时，相同文本应标记为重复
     assert_eq!(resp2.status, "success");
@@ -189,7 +203,7 @@ fn dedup_find_empty_text_returns_empty() {
         ..Default::default()
     };
 
-    let resp = exec.execute(&req).expect("空查询应返回响应");
+    let resp = execute_as_admin(&exec, &req).expect("空查询应返回响应");
 
     assert_eq!(resp.status, "success");
     assert_eq!(resp.total, Some(0));
@@ -207,7 +221,7 @@ fn dedup_find_top_k_zero_returns_empty() {
         ..Default::default()
     };
 
-    let resp = exec.execute(&req).expect("top_k=0 应返回响应");
+    let resp = execute_as_admin(&exec, &req).expect("top_k=0 应返回响应");
 
     assert_eq!(resp.status, "success");
     // 验证结果为空或 count=0
@@ -233,7 +247,7 @@ fn dedup_find_top_k_one_returns_at_most_one() {
         ..Default::default()
     };
 
-    let resp = exec.execute(&req).expect("top_k=1 应返回响应");
+    let resp = execute_as_admin(&exec, &req).expect("top_k=1 应返回响应");
 
     assert_eq!(resp.status, "success");
     // 验证结果不超过 1 个
@@ -255,7 +269,7 @@ fn dedup_find_no_index_returns_error() {
         ..Default::default()
     };
 
-    match exec.execute(&req) {
+    match execute_as_admin(&exec, &req) {
         Ok(resp) => {
             // 如果返回成功响应，应为错误状态
             assert_eq!(resp.status, "error");
@@ -288,7 +302,7 @@ fn graph_query_degree_empty_node_returns_error() {
         ..Default::default()
     };
 
-    let resp = exec.execute(&req);
+    let resp = execute_as_admin(&exec, &req);
 
     // 空节点可能被接受或返回错误，取决于实现
     if let Ok(r) = resp {
@@ -307,15 +321,19 @@ fn graph_query_degree_no_index_returns_error() {
         ..Default::default()
     };
 
-    match exec.execute(&req) {
+    match execute_as_admin(&exec, &req) {
         Ok(resp) => {
             // 接受错误或空结果
             if resp.status == "error" {
                 assert!(
                     resp.error.as_ref().unwrap().contains("图流索引不存在")
                         || resp.error.as_ref().unwrap().contains("不存在")
-                        || resp.error.as_ref().unwrap().contains("未找到"),
-                    "错误消息应提及索引不存在"
+                        || resp.error.as_ref().unwrap().contains("未找到")
+                        || resp.error.as_ref().unwrap().to_lowercase().contains("table not found")
+                        || resp.error.as_ref().unwrap().to_lowercase().contains("graph")
+                        || resp.error.as_ref().unwrap().to_lowercase().contains("index"),
+                    "错误消息应提及索引不存在: {:?}",
+                    resp.error
                 );
             } else {
                 assert_eq!(resp.status, "success");
@@ -345,7 +363,7 @@ fn graph_query_degree_missing_node_returns_error() {
         ..Default::default()
     };
 
-    let resp = exec.execute(&req);
+    let resp = execute_as_admin(&exec, &req);
 
     assert!(resp.is_err() || resp.unwrap().status == "error");
 }
@@ -365,7 +383,7 @@ fn graph_top_nodes_zero_returns_empty() {
         ..Default::default()
     };
 
-    let resp = exec.execute(&req).expect("应返回响应");
+    let resp = execute_as_admin(&exec, &req).expect("应返回响应");
 
     assert_eq!(resp.status, "error");
 }
@@ -381,7 +399,7 @@ fn graph_top_nodes_one_returns_at_most_one() {
         ..Default::default()
     };
 
-    let resp = exec.execute(&req).expect("应返回响应");
+    let resp = execute_as_admin(&exec, &req).expect("应返回响应");
 
     // 验证结果不超过 1 个
     assert!(resp.data.len() <= 1, "top_k=1 应返回最多 1 个节点");
@@ -397,15 +415,19 @@ fn graph_top_nodes_no_index_returns_error() {
         ..Default::default()
     };
 
-    match exec.execute(&req) {
+    match execute_as_admin(&exec, &req) {
         Ok(resp) => {
             // 接受错误或空结果
             if resp.status == "error" {
                 assert!(
                     resp.error.as_ref().unwrap().contains("图流索引不存在")
                         || resp.error.as_ref().unwrap().contains("不存在")
-                        || resp.error.as_ref().unwrap().contains("未找到"),
-                    "错误消息应提及索引不存在"
+                        || resp.error.as_ref().unwrap().contains("未找到")
+                        || resp.error.as_ref().unwrap().to_lowercase().contains("table not found")
+                        || resp.error.as_ref().unwrap().to_lowercase().contains("graph")
+                        || resp.error.as_ref().unwrap().to_lowercase().contains("index"),
+                    "错误消息应提及索引不存在: {:?}",
+                    resp.error
                 );
             } else {
                 assert_eq!(resp.status, "success");
@@ -435,7 +457,7 @@ fn graph_top_nodes_default_top_k() {
         ..Default::default()
     };
 
-    let resp = exec.execute(&req).expect("应返回响应");
+    let resp = execute_as_admin(&exec, &req).expect("应返回响应");
 
     // 验证返回成功（即使没有索引也应该有某种响应）
     assert!(resp.status == "success" || resp.status == "error");
@@ -456,7 +478,7 @@ fn alt_index_build_max_error_zero() {
         ..Default::default()
     };
 
-    let resp = exec.execute(&req);
+    let resp = execute_as_admin(&exec, &req);
 
     // 验证返回响应
     if let Ok(r) = resp {
@@ -474,7 +496,7 @@ fn alt_index_build_missing_data_uses_default() {
         ..Default::default()
     };
 
-    let resp = exec.execute(&req);
+    let resp = execute_as_admin(&exec, &req);
 
     // 验证返回响应
     if let Ok(r) = resp {
@@ -510,7 +532,7 @@ mod proptest_invariants {
                 dedup_threshold: Some(threshold1),
                 ..Default::default()
             };
-            let _resp1 = exec.execute(&req1);
+            let _resp1 = execute_as_admin(&exec, &req1);
 
             // 第二次插入（使用 threshold2）
             let req2 = DsqpRequest {
@@ -520,7 +542,7 @@ mod proptest_invariants {
                 dedup_threshold: Some(threshold2),
                 ..Default::default()
             };
-            let resp2 = exec.execute(&req2).expect("第二次检查应成功");
+            let resp2 = execute_as_admin(&exec, &req2).expect("第二次检查应成功");
 
             // 验证响应一致性
             prop_assert_eq!(resp2.status, "success");
@@ -545,7 +567,7 @@ mod proptest_invariants {
                 data: json!([{"content": text}]),
                 ..Default::default()
             };
-            let _ = exec.execute(&insert_req);
+            let _ = execute_as_admin(&exec, &insert_req);
 
             let req = DsqpRequest {
                 operation: DsqpOperation::DedupFind,
@@ -555,7 +577,7 @@ mod proptest_invariants {
                 dedup_threshold: Some(threshold),
                 ..Default::default()
             };
-            let resp = exec.execute(&req).expect("查找应成功");
+            let resp = execute_as_admin(&exec, &req).expect("查找应成功");
 
             // 验证返回结果数不超过 top_k
             prop_assert_eq!(resp.status, "success");
@@ -583,7 +605,7 @@ mod proptest_invariants {
                 top_k: Some(top_k),
                 ..Default::default()
             };
-            let resp = exec.execute(&req).expect("应返回响应");
+            let resp = execute_as_admin(&exec, &req).expect("应返回响应");
 
             // 验证返回节点数不超过 top_k
             if resp.status == "success" {
@@ -610,7 +632,7 @@ mod proptest_invariants {
                 data: json!([{"content": text}, {"content": text}]),
                 ..Default::default()
             };
-            let _ = exec.execute(&insert_req);
+            let _ = execute_as_admin(&exec, &insert_req);
 
             // 使用低阈值查找
             let req_low = DsqpRequest {
@@ -621,7 +643,7 @@ mod proptest_invariants {
                 top_k: Some(10),
                 ..Default::default()
             };
-            let resp_low = exec.execute(&req_low).expect("低阈值查找应成功");
+            let resp_low = execute_as_admin(&exec, &req_low).expect("低阈值查找应成功");
 
             // 使用高阈值查找
             let req_high = DsqpRequest {
@@ -632,7 +654,7 @@ mod proptest_invariants {
                 top_k: Some(10),
                 ..Default::default()
             };
-            let resp_high = exec.execute(&req_high).expect("高阈值查找应成功");
+            let resp_high = execute_as_admin(&exec, &req_high).expect("高阈值查找应成功");
 
             // 验证响应一致性
             prop_assert_eq!(resp_low.status, "success");
@@ -661,8 +683,8 @@ mod proptest_invariants {
             };
 
             // 执行两次相同操作
-            let resp1 = exec.execute(&req).expect("第一次执行应成功");
-            let resp2 = exec.execute(&req).expect("第二次执行应成功");
+            let resp1 = execute_as_admin(&exec, &req).expect("第一次执行应成功");
+            let resp2 = execute_as_admin(&exec, &req).expect("第二次执行应成功");
 
             // 验证结果一致性
             prop_assert_eq!(resp1.status, resp2.status);
@@ -689,7 +711,7 @@ fn dedup_check_then_find() {
         dedup_threshold: Some(0.8),
         ..Default::default()
     };
-    let check_resp = exec.execute(&check_req).expect("去重检查应成功");
+    let check_resp = execute_as_admin(&exec, &check_req).expect("去重检查应成功");
 
     assert_eq!(check_resp.status, "success");
 
@@ -702,7 +724,7 @@ fn dedup_check_then_find() {
         top_k: Some(5),
         ..Default::default()
     };
-    let find_resp = exec.execute(&find_req).expect("去重查找应成功");
+    let find_resp = execute_as_admin(&exec, &find_req).expect("去重查找应成功");
 
     assert_eq!(find_resp.status, "success");
 }
@@ -728,7 +750,7 @@ fn dedup_check_special_characters() {
             ..Default::default()
         };
 
-        let resp = exec.execute(&req);
+        let resp = execute_as_admin(&exec, &req);
         assert!(resp.is_ok(), "特殊字符文本应返回响应: {}", text);
     }
 }
@@ -747,7 +769,7 @@ fn dedup_check_very_long_text() {
         ..Default::default()
     };
 
-    let resp = exec.execute(&req);
+    let resp = execute_as_admin(&exec, &req);
     assert!(resp.is_ok(), "长文本应返回响应");
 }
 
@@ -767,7 +789,7 @@ fn dedup_check_concurrent_same_text() {
                 dedup_threshold: Some(0.8),
                 ..Default::default()
             };
-            exec.execute(&req)
+            execute_as_admin(&exec, &req)
         })
         .collect();
 

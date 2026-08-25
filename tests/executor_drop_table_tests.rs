@@ -12,6 +12,7 @@
 //! 对标铁律 16（测试分离）+ 铁律 17（AAA + 通过 public API 间接测试）。
 
 use pks_db::PksDb;
+use pks_db::auth::principal_context::scope_with_auth_sync;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
 use std::collections::HashMap;
@@ -73,8 +74,9 @@ fn drop_table_nonexistent_returns_table_not_found() {
     let db = make_db();
 
     // Act
-    let resp = db
-        .execute(&drop_req("no_such_table", None))
+    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || {
+        db.execute(&drop_req("no_such_table", None))
+    })
         .expect("DropTable 应返回 Ok(error_response)");
 
     // Assert
@@ -93,8 +95,9 @@ fn drop_table_empty_succeeds_without_confirm() {
     let db = make_db();
 
     // Act
-    let resp = db
-        .execute(&drop_req("users", None))
+    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || {
+        db.execute(&drop_req("users", None))
+    })
         .expect("删除空表应返回 Ok");
 
     // Assert
@@ -118,11 +121,13 @@ fn drop_table_with_data_without_confirm_returns_confirm_required() {
         data: serde_json::json!({"name": "alice"}),
         ..Default::default()
     });
-    db.execute(&insert_req).expect("Insert 失败");
+    scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || db.execute(&insert_req))
+    .expect("Insert 失败");
 
     // Act
-    let resp = db
-        .execute(&drop_req("users", None))
+    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || {
+        db.execute(&drop_req("users", None))
+    })
         .expect("应返回 Ok(error_response)");
 
     // Assert
@@ -149,11 +154,13 @@ fn drop_table_with_data_confirm_force_succeeds() {
         data: serde_json::json!({"name": "alice"}),
         ..Default::default()
     });
-    db.execute(&insert_req).expect("Insert 失败");
+    scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || db.execute(&insert_req))
+    .expect("Insert 失败");
 
     // Act
-    let resp = db
-        .execute(&drop_req("users", Some("force")))
+    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || {
+        db.execute(&drop_req("users", Some("force")))
+    })
         .expect("confirm=force 应返回 Ok");
 
     // Assert
@@ -178,7 +185,8 @@ fn drop_table_with_data_confirm_force_succeeds() {
 fn drop_table_makes_table_inaccessible() {
     // Arrange
     let db = make_db();
-    db.execute(&drop_req("users", None)).expect("删除空表失败");
+    scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || db.execute(&drop_req("users", None)))
+        .expect("删除空表失败");
 
     // Act — 删除后查询应失败
     let select_req = DsqpRequest {
@@ -186,7 +194,7 @@ fn drop_table_makes_table_inaccessible() {
         table: "users".into(),
         ..Default::default()
     };
-    let result = db.execute(&select_req);
+    let result = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || db.execute(&select_req));
 
     // Assert
     assert!(
@@ -202,14 +210,16 @@ fn drop_table_twice_second_returns_error() {
     let db = make_db();
 
     // Act — 第一次删除成功
-    let resp1 = db
-        .execute(&drop_req("users", None))
+    let resp1 = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || {
+        db.execute(&drop_req("users", None))
+    })
         .expect("第一次删除应返回 Ok");
     assert_eq!(resp1.status, "success");
 
     // 第二次删除应失败
-    let resp2 = db
-        .execute(&drop_req("users", None))
+    let resp2 = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || {
+        db.execute(&drop_req("users", None))
+    })
         .expect("DropTable 应返回 Ok(error_response)");
 
     // Assert
@@ -228,8 +238,9 @@ fn drop_table_empty_response_rows_deleted_zero() {
     let db = make_db();
 
     // Act
-    let resp = db
-        .execute(&drop_req("users", None))
+    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || {
+        db.execute(&drop_req("users", None))
+    })
         .expect("删除空表应返回 Ok");
 
     // Assert
@@ -256,11 +267,13 @@ fn drop_table_with_data_confirm_yes_still_requires_force() {
         data: serde_json::json!({"name": "bob"}),
         ..Default::default()
     });
-    db.execute(&insert_req).expect("Insert 失败");
+    scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || db.execute(&insert_req))
+    .expect("Insert 失败");
 
     // Act — confirm=yes 不是 force，应仍被拦截
-    let resp = db
-        .execute(&drop_req("users", Some("yes")))
+    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || {
+        db.execute(&drop_req("users", Some("yes")))
+    })
         .expect("应返回 Ok(error_response)");
 
     // Assert — drop_table 要求 confirm=force，yes 不够

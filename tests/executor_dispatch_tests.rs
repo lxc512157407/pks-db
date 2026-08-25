@@ -13,6 +13,15 @@ use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
 
+/// 在 super_admin 身份下执行（S23.0 fail-closed：anonymous DML/事务控制被拒）
+fn exec_as_admin(db: &PksDb, req: &DsqpRequest) -> pks_db::error::PksResult<pks_db::protocol::DsqpResponse> {
+    pks_db::auth::principal_context::scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("exec-test")),
+        None,
+        || db.execute(req),
+    )
+}
+
 /// 创建内存 PksDb 并注册 users 表（含 id/name 字段）。
 fn make_db() -> PksDb {
     let db = PksDb::open_memory().expect("open_memory 失败");
@@ -52,7 +61,7 @@ fn select_nonexistent_table_returns_error() {
     };
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // Assert
     assert!(result.is_err(), "查询不存在的表应返回 Err（TableNotFound）");
@@ -70,7 +79,7 @@ fn begin_skips_table_existence_check() {
     };
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // Assert — Begin 跳过表检查，不应返回 TableNotFound
     assert!(
@@ -91,7 +100,7 @@ fn metrics_skips_table_existence_check() {
     };
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // Assert — Metrics 跳过表检查
     assert!(result.is_ok(), "Metrics 应跳过表存在性检查");
@@ -111,8 +120,7 @@ fn backup_without_confirm_returns_confirm_required() {
     };
 
     // Act
-    let resp = db
-        .execute(&req)
+    let resp = exec_as_admin(&db, &req)
         .expect("未确认的危险操作应返回 Ok(error_response)，而非 Err");
 
     // Assert
@@ -141,7 +149,7 @@ fn restore_without_confirm_returns_confirm_required() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("应返回 Ok(error_response)");
+    let resp = exec_as_admin(&db, &req).expect("应返回 Ok(error_response)");
 
     // Assert
     assert_eq!(resp.error_code, Some(DsqpErrorCode::ConfirmRequired));
@@ -159,7 +167,7 @@ fn drop_view_without_confirm_returns_confirm_required() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("应返回 Ok(error_response)");
+    let resp = exec_as_admin(&db, &req).expect("应返回 Ok(error_response)");
 
     // Assert
     assert_eq!(resp.error_code, Some(DsqpErrorCode::ConfirmRequired));
@@ -178,7 +186,7 @@ fn backup_with_confirm_yes_passes_danger_check() {
     };
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // Assert — confirm=yes 后不再返回 ConfirmRequired；
     // 操作本身可能成功或因其他原因失败，但绝不应是 ConfirmRequired
@@ -209,7 +217,7 @@ fn backup_with_confirm_no_still_requires_confirmation() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("应返回 Ok(error_response)");
+    let resp = exec_as_admin(&db, &req).expect("应返回 Ok(error_response)");
 
     // Assert — confirm=no 不等于确认
     assert_eq!(
@@ -232,7 +240,7 @@ fn backup_with_confirm_one_passes_danger_check() {
     };
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // Assert — confirm=1 后不再返回 ConfirmRequired
     if let Ok(resp) = result {
@@ -259,7 +267,7 @@ fn dry_run_valid_select_returns_success_without_execution() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("dry_run 应返回 Ok");
+    let resp = exec_as_admin(&db, &req).expect("dry_run 应返回 Ok");
 
     // Assert — dry_run 不执行实际查询，data 应为空
     assert_eq!(resp.status, "success", "合法 dry_run 应 status=success");
@@ -283,7 +291,7 @@ fn dry_run_select_with_unknown_field_returns_error() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("dry_run 应返回 Ok");
+    let resp = exec_as_admin(&db, &req).expect("dry_run 应返回 Ok");
 
     // Assert — 非法字段应被检测到
     assert_eq!(resp.status, "error", "含非法字段的 dry_run 应 status=error");
@@ -303,7 +311,7 @@ fn explain_returns_execution_plan_without_execution() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("explain 应返回 Ok");
+    let resp = exec_as_admin(&db, &req).expect("explain 应返回 Ok");
 
     // Assert — explain 返回执行计划，不返回实际数据
     assert!(resp.data.is_empty(), "explain 不应返回实际数据");

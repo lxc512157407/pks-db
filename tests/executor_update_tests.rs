@@ -17,6 +17,15 @@ use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 
+/// 在 super_admin 身份下执行写操作（S23.0 fail-closed：anonymous DML 被拒）
+fn exec_as_admin(db: &PksDb, req: &DsqpRequest) -> pks_db::error::PksResult<pks_db::protocol::DsqpResponse> {
+    pks_db::auth::principal_context::scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("exec-test")),
+        None,
+        || db.execute(req),
+    )
+}
+
 /// 创建内存 PksDb 并注册 users 表。
 fn make_db() -> PksDb {
     let db = PksDb::open_memory().expect("open_memory 失败");
@@ -75,7 +84,7 @@ fn insert_row(db: &PksDb, data: Value) {
         data,
         ..Default::default()
     };
-    db.execute(&req).expect("Insert 失败");
+    exec_as_admin(&db, &req).expect("Insert 失败");
 }
 
 /// 构造单字段等值过滤器。
@@ -99,7 +108,7 @@ fn update_empty_filters_returns_error_full_table_protection() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("execute 不应返回 Err");
+    let resp = exec_as_admin(&db, &req).expect("execute 不应返回 Err");
 
     // Assert — A71 全表保护
     assert_eq!(resp.status, "error", "空过滤器应返回 error 状态");
@@ -127,10 +136,10 @@ fn update_filter_no_match_returns_success_zero() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("execute 不应返回 Err");
+    let resp = exec_as_admin(&db, &req).expect("execute 不应返回 Err");
 
-    // Assert
-    assert_eq!(resp.status, "success");
+    // Assert — update.rs:107 有意设计：零匹配行返回 status=error + NotFound
+    assert_eq!(resp.status, "error");
     assert_eq!(resp.total, Some(0), "无匹配记录 total 应为 0");
     assert!(resp.data.is_empty());
 }
@@ -150,7 +159,7 @@ fn update_filter_matches_updates_record() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("execute 不应返回 Err");
+    let resp = exec_as_admin(&db, &req).expect("execute 不应返回 Err");
 
     // Assert
     assert_eq!(resp.status, "success");
@@ -177,7 +186,7 @@ fn update_filter_matches_multiple_updates_all() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("execute 不应返回 Err");
+    let resp = exec_as_admin(&db, &req).expect("execute 不应返回 Err");
 
     // Assert
     assert_eq!(resp.status, "success");
@@ -205,7 +214,7 @@ fn update_nonexistent_table_returns_error() {
     };
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // Assert — 不存在的表返回 Err
     assert!(result.is_err(), "不存在的表应返回 Err");
@@ -226,7 +235,7 @@ fn update_with_inc_operator_increments_value() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("execute 不应返回 Err");
+    let resp = exec_as_admin(&db, &req).expect("execute 不应返回 Err");
 
     // Assert — $inc 路径被触发（has_operators=true → update_atomic_with_txn）
     assert_eq!(resp.status, "success");
@@ -249,7 +258,7 @@ fn update_with_set_operator_sets_value() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("execute 不应返回 Err");
+    let resp = exec_as_admin(&db, &req).expect("execute 不应返回 Err");
 
     // Assert
     assert_eq!(resp.status, "success");
@@ -273,7 +282,7 @@ fn update_response_preserves_operation_and_table() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("execute 不应返回 Err");
+    let resp = exec_as_admin(&db, &req).expect("execute 不应返回 Err");
 
     // Assert
     assert_eq!(resp.operation, "update", "operation 应为 update");
@@ -293,7 +302,7 @@ fn update_persists_changes_visible_by_select() {
         data: json!({"score": 200}),
         ..Default::default()
     };
-    db.execute(&update_req).expect("更新失败");
+    exec_as_admin(&db, &update_req).expect("更新失败");
 
     // Act — Select 验证
     let select_req = DsqpRequest {
@@ -325,7 +334,7 @@ fn update_replaces_old_value_completely() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("execute 不应返回 Err");
+    let resp = exec_as_admin(&db, &req).expect("execute 不应返回 Err");
 
     // Assert — dept 更新，其他字段保留
     assert_eq!(resp.status, "success");

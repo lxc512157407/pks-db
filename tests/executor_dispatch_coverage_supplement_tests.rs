@@ -19,6 +19,15 @@ use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
 use serde_json::json;
 
+/// 在 super_admin 身份下执行（S23.0 fail-closed：anonymous DML/事务控制被拒）
+fn exec_as_admin(db: &PksDb, req: &DsqpRequest) -> pks_db::error::PksResult<pks_db::protocol::DsqpResponse> {
+    pks_db::auth::principal_context::scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("exec-test")),
+        None,
+        || db.execute(req),
+    )
+}
+
 /// 构造内存数据库。
 fn make_db() -> PksDb {
     PksDb::open_memory().expect("open_memory failed")
@@ -59,8 +68,7 @@ fn backup_with_confirm_true_passes_check() {
 
     // Act — 用合法 confirm 值 "true" + 合法 backup_path
     // PROTO-002：backup_path 必须为相对路径（拒绝绝对路径/驱动器前缀）
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Backup,
             confirm: Some("true".into()),
             backup_path: Some("target-amh/tmp/dispatch-true-bk.pksb".into()),
@@ -84,8 +92,7 @@ fn backup_with_confirm_keyword_passes_check() {
     let db = make_db();
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Backup,
             confirm: Some("confirm".into()),
             backup_path: Some("target-amh/tmp/dispatch-kw-bk.pksb".into()),
@@ -109,8 +116,7 @@ fn backup_with_confirm_one_passes_check() {
     let db = make_db();
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Backup,
             confirm: Some("1".into()),
             backup_path: Some("target-amh/tmp/dispatch-one-bk.pksb".into()),
@@ -139,8 +145,7 @@ fn vector_compact_without_confirm_returns_confirm_required() {
     create_simple_table(&db, "vc");
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::VectorCompact,
             table: "vc".into(),
             ..Default::default()
@@ -297,7 +302,7 @@ fn select_cache_hit_returns_consistent_data_on_repeat() {
     create_simple_table(&db, "cache_t");
 
     // 插入一条数据
-    db.execute(&DsqpRequest {
+    exec_as_admin(&db, &DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "cache_t".into(),
         data: json!({"name": "alice"}),
@@ -312,8 +317,8 @@ fn select_cache_hit_returns_consistent_data_on_repeat() {
     };
 
     // Act — 第一次 Select 写入缓存，第二次命中缓存
-    let first = db.execute(&select_req).expect("first select");
-    let second = db.execute(&select_req).expect("second select (cached)");
+    let first = exec_as_admin(&db, &select_req).expect("first select");
+    let second = exec_as_admin(&db, &select_req).expect("second select (cached)");
 
     // Assert — 两次返回一致（无论是否走缓存，数据应相同）
     assert_eq!(first.status, "success");
@@ -344,8 +349,7 @@ fn select_without_confirm_executes_normally() {
     create_simple_table(&db, "safe_t");
 
     // Act — Select 不带 confirm
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "safe_t".into(),
             ..Default::default()
@@ -369,8 +373,7 @@ fn insert_without_confirm_executes_normally() {
     create_simple_table(&db, "ins_t");
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "ins_t".into(),
             data: json!({"name": "bob"}),

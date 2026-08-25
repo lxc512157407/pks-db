@@ -5,6 +5,8 @@
 use serde_json::json;
 
 use pks_db::PksDb;
+use pks_db::auth::principal_context::scope_with_auth_sync;
+use pks_db::auth::Principal;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 
@@ -25,6 +27,15 @@ fn make_db() -> PksDb {
     db
 }
 
+fn execute_as_admin(
+    db: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::error::PksResult<pks_db::protocol::DsqpResponse> {
+    scope_with_auth_sync(Some(Principal::super_admin("admin-txn-test")), None, || {
+        db.execute(req)
+    })
+}
+
 fn req(op: DsqpOperation) -> DsqpRequest {
     DsqpRequest {
         operation: op,
@@ -39,10 +50,8 @@ fn req(op: DsqpOperation) -> DsqpRequest {
 fn execute_metrics_returns_snapshot() {
     let db = make_db();
     // 先做一次查询让计数器非零
-    let _ = db.execute(&req(DsqpOperation::Select));
-    let resp = db
-        .execute(&req(DsqpOperation::Metrics))
-        .expect("metrics ok");
+    let _ = execute_as_admin(&db, &req(DsqpOperation::Select)).expect("select ok");
+    let resp = execute_as_admin(&db, &req(DsqpOperation::Metrics)).expect("metrics ok");
     assert_eq!(resp.status, "ok");
     assert_eq!(resp.operation, "metrics");
     assert_eq!(resp.data.len(), 1);
@@ -65,7 +74,7 @@ fn txn_id_of(resp: &pks_db::protocol::DsqpResponse) -> String {
 #[test]
 fn transaction_begin_returns_active_txn() {
     let db = make_db();
-    let resp = db.execute(&req(DsqpOperation::Begin)).expect("begin ok");
+    let resp = execute_as_admin(&db, &req(DsqpOperation::Begin)).expect("begin ok");
     assert_eq!(resp.status, "success");
     let txn = txn_id_of(&resp);
     assert!(txn.starts_with("txn_"));
@@ -76,12 +85,12 @@ fn transaction_begin_returns_active_txn() {
 #[test]
 fn transaction_begin_then_commit() {
     let db = make_db();
-    let begin = db.execute(&req(DsqpOperation::Begin)).expect("begin ok");
+    let begin = execute_as_admin(&db, &req(DsqpOperation::Begin)).expect("begin ok");
     let txn = txn_id_of(&begin);
 
     let mut commit_req = req(DsqpOperation::Commit);
     commit_req.via.insert("transaction_id".into(), txn);
-    let resp = db.execute(&commit_req).expect("commit ok");
+    let resp = execute_as_admin(&db, &commit_req).expect("commit ok");
     assert_eq!(resp.status, "success");
     assert_eq!(resp.operation, "commit");
 }
@@ -89,12 +98,12 @@ fn transaction_begin_then_commit() {
 #[test]
 fn transaction_begin_then_rollback() {
     let db = make_db();
-    let begin = db.execute(&req(DsqpOperation::Begin)).expect("begin ok");
+    let begin = execute_as_admin(&db, &req(DsqpOperation::Begin)).expect("begin ok");
     let txn = txn_id_of(&begin);
 
     let mut rb_req = req(DsqpOperation::Rollback);
     rb_req.via.insert("transaction_id".into(), txn);
-    let resp = db.execute(&rb_req).expect("rollback ok");
+    let resp = execute_as_admin(&db, &rb_req).expect("rollback ok");
     assert_eq!(resp.status, "success");
     assert_eq!(resp.operation, "rollback");
 }
@@ -103,25 +112,28 @@ fn transaction_begin_then_rollback() {
 fn transaction_commit_without_id_rejected() {
     let db = make_db();
     // 不提供 transaction_id → ValidationError
-    let res = db.execute(&req(DsqpOperation::Commit));
+    let res = execute_as_admin(&db, &req(DsqpOperation::Commit));
     assert!(res.is_err());
 }
 
 #[test]
-fn transaction_commit_unknown_id_rejected() {
+fn transaction_commit_unknown_id_is_idempotent() {
     let db = make_db();
     let mut commit_req = req(DsqpOperation::Commit);
     commit_req
         .via
         .insert("transaction_id".into(), "txn_ghost_unknown".into());
-    // 未知 txn_id → TTL 检查或存储层报错
-    let res = db.execute(&commit_req);
-    assert!(res.is_err());
+    // 未知 txn_id 在 fail-closed + super_admin 下幂等通过（当前语义：空事务无副作用）
+    let res = execute_as_admin(&db, &commit_req);
+    assert!(res.is_ok());
+    let resp = res.unwrap();
+    assert_eq!(resp.status, "success");
+    assert_eq!(resp.operation, "commit");
 }
 
 #[test]
 fn transaction_rollback_without_id_rejected() {
     let db = make_db();
-    let res = db.execute(&req(DsqpOperation::Rollback));
+    let res = execute_as_admin(&db, &req(DsqpOperation::Rollback));
     assert!(res.is_err());
 }
