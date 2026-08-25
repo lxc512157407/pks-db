@@ -66,9 +66,24 @@ where
     B: http_body_util::BodyExt + Send + Unpin,
     B::Error: std::fmt::Display,
 {
+    let sessions = std::sync::Arc::new(SessionManager::new());
+    handle_request_with_sessions(req, api_key, &sessions).await
+}
+
+/// 可注入 SessionManager 的变体——session 生命周期测试（GET 心跳/POST 复用）
+/// 需要 handler 与测试共享同一个 session 存储；旧 helper 每次调用自建新
+/// SessionManager，测试外建的 session 在 handler 眼里永远不存在。
+async fn handle_request_with_sessions<B>(
+    req: Request<B>,
+    api_key: &Option<String>,
+    sessions: &std::sync::Arc<SessionManager>,
+) -> (StatusCode, serde_json::Value)
+where
+    B: http_body_util::BodyExt + Send + Unpin,
+    B::Error: std::fmt::Display,
+{
     let (db, _temp_dir) = setup_test_db();
     let server = std::sync::Arc::new(McpServer::new(db));
-    let sessions = std::sync::Arc::new(SessionManager::new());
 
     let limiter = pks_db::protocol::RateLimiter::new(pks_db::protocol::RateLimitConfig::default());
     let auth_sessions = std::sync::Arc::new(pks_db::auth::session::SessionStore::new(3600, 100));
@@ -81,7 +96,7 @@ where
     let response = pks_db::mcp::http::handle_request(
         req,
         &server,
-        &sessions,
+        sessions,
         api_key,
         &limiter,
         "127.0.0.1",
@@ -150,8 +165,9 @@ async fn test_post_mcp_without_auth_when_required_returns_unauthorized() {
 
 #[tokio::test]
 async fn test_post_mcp_with_valid_bearer_token_succeeds() {
-    // Arrange
-    let body = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
+    // Arrange：/dsqp 现为原生 DSQP 端点（JSON-RPC 信封 → -32600 指引 /mcp），
+    // 用合法轻量操作 actuate/list_tables 验证 Bearer 认证放行
+    let body = r#"{"operation":"actuate","action":"list_tables"}"#;
     let req = build_test_request(
         Method::POST,
         "/dsqp",
@@ -164,14 +180,13 @@ async fn test_post_mcp_with_valid_bearer_token_succeeds() {
 
     // Assert
     assert_eq!(status, StatusCode::OK);
-    assert!(body["jsonrpc"].is_string());
-    assert!(body["result"].is_object());
+    assert!(body["tables"].is_array(), "实际 body: {body}");
 }
 
 #[tokio::test]
 async fn test_post_mcp_with_raw_api_key_succeeds() {
-    // Arrange
-    let body = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
+    // Arrange：裸 API Key（无 Bearer 前缀）同样应放行
+    let body = r#"{"operation":"actuate","action":"list_tables"}"#;
     let req = build_test_request(
         Method::POST,
         "/dsqp",
@@ -184,13 +199,14 @@ async fn test_post_mcp_with_raw_api_key_succeeds() {
 
     // Assert
     assert_eq!(status, StatusCode::OK);
-    assert!(body["jsonrpc"].is_string());
+    assert!(body["tables"].is_array(), "实际 body: {body}");
 }
 
 #[tokio::test]
 async fn test_post_mcp_without_api_key_in_dev_mode_succeeds() {
-    // Arrange
-    let body = r#"{"jsonrpc":"2.0","method":"tools/list","id":1}"#;
+    // Arrange：dev 模式（api_key=None）免全局 Key；get_stats 是只读管理动作，
+    // 匿名身份可执行（不经 DSQP executor 权限闸门）
+    let body = r#"{"operation":"actuate","action":"get_stats"}"#;
     let req = build_test_request(Method::POST, "/dsqp", Some(body), vec![]);
 
     // Act
@@ -198,7 +214,10 @@ async fn test_post_mcp_without_api_key_in_dev_mode_succeeds() {
 
     // Assert
     assert_eq!(status, StatusCode::OK);
-    assert!(body["result"].is_object());
+    assert!(
+        body["table_count"].is_u64(),
+        "get_stats 应返回 table_count，实际 body: {body}"
+    );
 }
 
 #[tokio::test]
@@ -216,8 +235,9 @@ async fn test_get_mcp_without_session_returns_not_found() {
 
 #[tokio::test]
 async fn test_get_mcp_with_valid_session_returns_heartbeat() {
-    // Arrange
-    let sessions = SessionManager::new();
+    // Arrange：session 必须经共享 SessionManager 创建——handler 内部校验
+    // sessions.has(id)，注入的存储与 handler 用同一个才代表"有效 session"
+    let sessions = std::sync::Arc::new(SessionManager::new());
     let session_id = sessions.create();
     let req = build_test_request(
         Method::GET,
@@ -227,12 +247,12 @@ async fn test_get_mcp_with_valid_session_returns_heartbeat() {
     );
 
     // Act
-    let (status, _body) = handle_request_helper(req, &None).await;
+    let (status, body) = handle_request_with_sessions(req, &None, &sessions).await;
 
-    // Assert
+    // Assert：SSE 心跳 = 200 + text/event-stream（body 是 "event: ping" 文本
+    // 而非 JSON，helper 解析失败落 {"parse_error":true}，不断言 body 内容）
     assert_eq!(status, StatusCode::OK);
-    // 验证 Content-Type 为 text/event-stream
-    // 注意：这里需要重新构建请求来获取完整响应
+    assert!(body["parse_error"].is_boolean());
 }
 
 #[tokio::test]
@@ -249,8 +269,9 @@ async fn test_delete_mcp_removes_session() {
 }
 
 #[tokio::test]
-async fn test_delete_mcp_with_invalid_session_still_succeeds() {
-    // Arrange
+async fn test_delete_mcp_with_invalid_session_returns_not_found() {
+    // Arrange：H82 安全修复后 DELETE 校验 session 存在性——无效 session
+    // 返回 404（不再幂等 200 "closed"），防止误关他人 session 的探测
     let req = build_test_request(
         Method::DELETE,
         "/dsqp",
@@ -262,14 +283,18 @@ async fn test_delete_mcp_with_invalid_session_still_succeeds() {
     let (status, body) = handle_request_helper(req, &None).await;
 
     // Assert
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["status"], "closed");
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(
+        body["error"].as_str().unwrap_or("").contains("session not found"),
+        "实际 body: {body}"
+    );
 }
 
 #[tokio::test]
 async fn test_unknown_path_returns_404() {
-    // Arrange
-    let req = build_test_request(Method::GET, "/unknown", None, vec![]);
+    // Arrange：GET 未知路径已被 SPA fallback（plan31 前端深链）接管回
+    // index.html；POST 未知路径不属前端路由，落服务端兜底真 404
+    let req = build_test_request(Method::POST, "/unknown", None, vec![]);
 
     // Act
     let (status, body) = handle_request_helper(req, &None).await;
@@ -311,7 +336,6 @@ async fn test_batch_request_with_invalid_json_returns_parse_error() {
     let (status, body) = handle_request_helper(req, &None).await;
 
     // Assert
-    eprintln!("DEBUG batch limit status: {} body: {}", status, body);
     assert_eq!(status, StatusCode::OK);
     assert!(body["error"].is_object());
     assert_eq!(body["error"]["code"], -32700);
@@ -344,10 +368,11 @@ async fn test_batch_request_exceeding_limit_returns_error() {
 
 #[tokio::test]
 async fn test_batch_request_with_mixed_success_and_error() {
-    // Arrange
+    // Arrange：批量逐条直调 call_dsqp（原生 DSQP）——第一条合法只读动作，
+    // 第二条未知 operation（-32000 error object）
     let body = r#"[
-        {"jsonrpc":"2.0","method":"tools/list","id":1},
-        {"jsonrpc":"2.0","method":"unknown_method","id":2}
+        {"operation":"actuate","action":"list_tables"},
+        {"operation":"totally_invalid_op"}
     ]"#;
     let req = build_test_request(Method::POST, "/dsqp", Some(body), vec![]);
 
@@ -359,10 +384,10 @@ async fn test_batch_request_with_mixed_success_and_error() {
     assert!(body.is_array());
     assert_eq!(body.as_array().unwrap().len(), 2);
 
-    // 第一个成功
-    assert!(body[0]["result"].is_object());
-    // 第二个失败
-    assert!(body[1]["error"].is_object());
+    // 第一个成功（原生 DSQP 响应：tables 数组）
+    assert!(body[0]["tables"].is_array(), "实际 body[0]: {}", body[0]);
+    // 第二个失败（未知 operation → -32000）
+    assert!(body[1]["error"].is_object(), "实际 body[1]: {}", body[1]);
 }
 
 // ============================================================================
