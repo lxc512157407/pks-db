@@ -927,7 +927,11 @@ mod tests {
             "完全相同的表应通过验证，errors: {:?}",
             report.errors
         );
-        assert!(report.sample_results.is_empty(), "一致数据不应产生差异记录");
+        assert!(
+            report.sample_results.is_empty(),
+            "一致数据不应产生差异记录，实际: {:#?}",
+            report.sample_results
+        );
         assert_eq!(
             report.pk_duplicate_count, 0,
             "无重复主键，pk_duplicate_count 应为 0"

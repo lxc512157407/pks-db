@@ -909,11 +909,25 @@ impl<'a> CopyEngine<'a> {
         let sql = format!("SELECT * FROM {} LIMIT 0", quote_ident(external_table));
         let batches = self.session.sql(&sql).await.map_err(crate::error::PksError::DataFusion)?;
         if batches.is_empty() {
-            // 极端情况：外部表为空 → 返回空 schema（后续可用 DDL 调整）
-            return Ok(EntityDef {
-                table_name: pks_table.into(),
-                ..Default::default()
-            });
+            // LIMIT 0 在部分路径（如 collect 空 batch 被过滤）返回空——不能就此
+            // 放弃推断：空 EntityDef 建表 = 零字段表，后续 insert_row 按字段名
+            // 映射会把所有列丢掉，写入全空行（scan 出 3 行 key 在但 values=[]）。
+            // 回退 LIMIT 1 取 schema（列定义在 batch 上，与行数无关）。
+            let sql1 = format!("SELECT * FROM {} LIMIT 1", quote_ident(external_table));
+            let batches1 = self
+                .session
+                .sql(&sql1)
+                .await
+                .map_err(crate::error::PksError::DataFusion)?;
+            if batches1.is_empty() {
+                // 真空表/不可读 → 空 schema（后续可用 DDL 调整）
+                return Ok(EntityDef {
+                    table_name: pks_table.into(),
+                    ..Default::default()
+                });
+            }
+            let schema = batches1[0].schema();
+            return Ok(arrow_conv::arrow_schema_to_entity(&schema, pks_table));
         }
         let schema = batches[0].schema();
         Ok(arrow_conv::arrow_schema_to_entity(&schema, pks_table))

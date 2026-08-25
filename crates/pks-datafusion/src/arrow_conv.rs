@@ -1171,7 +1171,7 @@ mod tests {
     }
 
     fn small_str(s: &str) -> CompactValue {
-        CompactValue::SmallStr(crate::storage::pks_backend::SmallStr::new(s).unwrap())
+        CompactValue::SmallStr(crate::storage::pks_backend::types::SmallStr::new(s).unwrap())
     }
 
     #[test]

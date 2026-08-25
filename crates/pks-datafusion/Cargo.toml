@@ -22,6 +22,7 @@ secrecy = { version = "0.10", optional = true }
 datafusion-table-providers = { version = "0.13", optional = true, default-features = false, features = ["postgres", "mysql", "sqlite"] }
 reqwest = { version = "0.12", features = ["json", "blocking"], optional = true }
 dashmap = "7.0.0-rc2"
+smallvec = "1"
 once_cell = "1"
 crc32fast = "1"
 simdutf8 = { version = "0.1", optional = true, default-features = false }
