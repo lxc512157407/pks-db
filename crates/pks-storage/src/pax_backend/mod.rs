@@ -200,6 +200,15 @@ pub struct PaxBackend {
     block_persistence: parking_lot::RwLock<
         Option<Arc<dyn crate::tiered_store::BlockPersistence + Send + Sync>>,
     >,
+
+    /// plan36 S2：lazy 表的磁盘块源（表名 → mmap + .pax.idx）。
+    ///
+    /// 仅 `open_path_lazy` 填充（opt-in）；默认 `open_path`（eager）恒空，
+    /// `tables` 路径行为零变化。lazy 表在 `tables` 里另有空内存表承载
+    /// WAL replay / 后续写入（delta 层），扫描时与磁盘基线（stable 层）合并
+    /// ——TiFlash DeltaTree 同构：行 delta + 列 stable。
+    lazy_sources:
+        dashmap::DashMap<String, Arc<utils::pax_lazy::LazyPaxSource>>,
 }
 
 impl PaxBackend {
@@ -219,6 +228,7 @@ impl PaxBackend {
             bitcask,
             hot_region: Arc::new(hot_region::HotRegionManager::new()),
             block_persistence: parking_lot::RwLock::new(None),
+            lazy_sources: dashmap::DashMap::new(),
         };
         backend.sync_entity_graph();
         backend
@@ -245,6 +255,7 @@ impl PaxBackend {
             bitcask,
             hot_region: Arc::new(hot_region::HotRegionManager::new()),
             block_persistence: parking_lot::RwLock::new(None),
+            lazy_sources: dashmap::DashMap::new(),
         };
         backend.sync_entity_graph();
         Ok(backend)
@@ -936,6 +947,24 @@ impl PaxBackend {
     /// 若目录不存在或为空，返回空引擎（首次启动场景，非错误）。
     /// 加载后的 backend 会打开同目录的 WAL，后续写入自动记录。
     pub fn open_path(dir: impl AsRef<Path>) -> PksResult<Self> {
+        Self::open_path_inner(dir, false)
+    }
+
+    /// plan36 S2：惰性打开——磁盘块不驻留内存，扫描时按需解压单块。
+    ///
+    /// 与 `open_path`（eager）的差异仅在数据块加载：schema/WAL replay/
+    /// 增量 delta 逻辑完全共用（见 `open_path_inner`）。lazy 表在 `tables`
+    /// 注册**空内存表**作 delta 层（WAL replay 与后续写入落于此），磁盘基线
+    /// 经 `lazy_sources` 按需读取（stable 层）——TiFlash DeltaTree 同构。
+    ///
+    /// 单块 .pax.idx 缺失（旧版 checkpoint 产物）时该表降级 eager 全量加载
+    /// （warn 提示），不报错——增量检查点路径未接旁车 idx，lazy 是尽力而为。
+    pub fn open_path_lazy(dir: impl AsRef<Path>) -> PksResult<Self> {
+        Self::open_path_inner(dir, true)
+    }
+
+    /// `open_path` / `open_path_lazy` 的共用实现（`lazy` 切换数据块加载方式）。
+    fn open_path_inner(dir: impl AsRef<Path>, lazy: bool) -> PksResult<Self> {
         let dir = dir.as_ref();
         // 创建带 WAL 的引擎；若目录不存在则先创建
         std::fs::create_dir_all(dir).map_err(|e| PksError::IoContext {
@@ -978,6 +1007,18 @@ impl PaxBackend {
         }
         // 注入 entity_graph（与 with_entity_graph 相同路径）
         *backend.entity_graph.get_mut() = Arc::new(eg);
+        // 替换后同步给 bitcask（ensure_namespace 要查 indexed 字段建命名空间索引，
+        // 不同步则 bitcask 侧 entity_graph 还是构造时的空表）
+        backend.sync_entity_graph();
+        // 为 schema 里的表预建 bitcask namespace：open_path 后不经 create_table
+        // 直接 insert/update 的调用方（PksDb 之外的直接使用者 / WAL 未 checkpoint
+        // 的首轮写）会在 bitcask 点查/写入路径触发 NamespaceNotFound。幂等
+        // （已存在的 namespace 跳过），失败仅 warn——热区写入时仍会重试。
+        for name in &table_names {
+            if let Err(e) = backend.bitcask.ensure_namespace(name) {
+                tracing::warn!(table = %name, error = %e, "预建 bitcask namespace 失败（写入时重试）");
+            }
+        }
 
         // 加载每个表的列存数据（<name>.pax）
         // 先收集 (name, entity) 对，避免在写 tables 时持有 entity_graph 读锁
@@ -992,6 +1033,29 @@ impl PaxBackend {
                 Some(e) => e.clone(),
                 None => continue, // schema 被并发删除，跳过
             };
+            // plan36 S2：lazy 模式优先 mmap + idx（块不驻留）；idx 缺失/校验
+            // 失败降级 eager 全量加载（增量检查点路径无旁车 idx）。
+            if lazy {
+                match utils::pax_lazy::LazyPaxSource::open(&pax_path, &entity) {
+                    Ok(src) => {
+                        backend.lazy_sources.insert(name.clone(), Arc::new(src));
+                        // delta 层：空内存表承接 WAL replay / 后续写入
+                        // （bitcask namespace 已在上方统一预建）
+                        backend.tables.insert(
+                            name.clone(),
+                            Arc::new(backend.create_pax_table(&entity)),
+                        );
+                        continue;
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            table = %name,
+                            error = %e,
+                            "lazy 打开失败，降级 eager 全量加载"
+                        );
+                    }
+                }
+            }
             let mut table = utils::load_table_from_file(&pax_path, &entity).map_err(|e| {
                 PksError::IoContext {
                     context: format!("加载 PAX 文件 {} 失败", pax_path.display()),

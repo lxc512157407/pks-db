@@ -893,6 +893,34 @@ pub trait StorageBackend: Send + Sync {
         }])
     }
 
+    /// 流式列扫描（plan36 S2）：逐 chunk 拉取，内存界 = 在飞 chunk 而非全表。
+    ///
+    /// 语义与 `scan_columns_pruned` 一致（fields 投影、空=全列、hints 仅剪枝
+    /// 提示），返回分区数供物理计划对齐。默认实现打包 Vec 版——任何后端不
+    /// 覆写也正确，只是失去流式性质；PaxBackend lazy 模式覆写为按需解压
+    /// 单块迭代。迭代器 Send（跨分区并发消费），锁不跨 chunk 产出。
+    fn scan_columns_iter(
+        &self,
+        table: &str,
+        fields: &[String],
+        hints: &std::collections::HashMap<String, RangeHint>,
+    ) -> crate::error::PksResult<(
+        Box<dyn Iterator<Item = crate::error::PksResult<ColumnarChunk>> + Send>,
+        usize,
+    )> {
+        let chunks = self.scan_columns_pruned(table, fields, hints)?;
+        let partitions = chunks.len();
+        Ok((Box::new(chunks.into_iter().map(Ok)), partitions))
+    }
+
+    /// 该表是否在流式扫描路径上（plan36 S2 lazy 模式）。
+    ///
+    /// provider 据此选择流式 plan（scan_columns_iter）而非 Vec 版一次性
+    /// gather——eager 表返回 false 走原路径，行为零变化。
+    fn has_lazy_scan(&self, _table: &str) -> bool {
+        false
+    }
+
     /// 排序索引二分范围查找（扫描 + 数值过滤实现）
     fn find_range_sorted(&self, _field: &str, _low: f64, _high: f64) -> Vec<u64> {
         Vec::new()

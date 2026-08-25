@@ -13,11 +13,13 @@
 //! - **空投影**（count(*) 等无列聚合）：0 列 batch 用 `row_count` 钉住块行数
 //!   （旧路径由 MemTable 应用空投影达成同一语义）。
 //!
-//! 注意：`scan_columns` 仍在 provider 侧一次性调用（存储契约未动），惰性化的
-//! 是 Arrow 转换与 batch 驻留，不是存储层拉取——后者若 profiling 证明必要再立项。
+//! plan36 S2 新增 `Streaming` 源：lazy 块扫描的 chunk 来自共享迭代器（按需
+//! 解压、即产即弃），多分区 work-stealing 抢 chunk——内存界 = 在飞块 × 并发
+//! 分区，与表规模解耦（SF=3 的入场券）。`Chunks` 源语义与 plan29 完全不变。
 
 use crate::datafusion::arrow_conv::columnar_chunk_into_record_batch;
 use crate::entity::FieldDef;
+use crate::error::PksResult;
 use crate::storage::pks_backend::ColumnarChunk;
 use datafusion::arrow::datatypes::SchemaRef;
 use datafusion::arrow::record_batch::{RecordBatch, RecordBatchOptions};
@@ -32,17 +34,26 @@ use datafusion::physical_plan::{
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
+/// chunk 来源：eager 已全量在手 / plan36 S2 流式逐块拉取。
+enum ScanSource {
+    /// eager：chunks 按 provider `scan_columns` 调用序原样持有（多块表 = 块序，
+    /// 与旧 MemTable 路径分区序一致——对拍等价性的锚点之一）。
+    ///
+    /// 每分区 `Mutex<Option<ColumnarChunk>>`：`execute(&self)` 只能借出共享引用，
+    /// 而消费型转换需要 chunk 所有权——execute 时 `take()` 一次性移交。
+    /// DataFusion 对同一 plan 的多次执行会重新调 `scan()`（新 plan 新 chunks），
+    /// 但防御性兜底：同一 plan 实例重复 execute 同一分区 = 响亮报错，不静默空数据。
+    Chunks(Vec<Mutex<Option<ColumnarChunk>>>),
+    /// plan36 S2：lazy 块迭代器（存储侧按需解压单块）。共享 `Mutex` 包箱——
+    /// N 个 DataFusion 分区 execute 时各自 `next()` 抢 chunk（锁只在取下一块
+    /// 的瞬间持有，不跨 chunk→batch 转换），自然 work-stealing。
+    /// 迭代器耗尽后各分区收空流（分区数是并行度上限，不是数据切分承诺）。
+    Streaming(Mutex<Box<dyn Iterator<Item = PksResult<ColumnarChunk>> + Send>>),
+}
+
 /// PKS 列直出数据源 plan（叶子节点，无 children）。
-///
-/// chunks 按 provider `scan_columns` 调用序原样持有（多块表 = 块序，
-/// 与旧路径分区序一致——对拍等价性的锚点之一）。
-///
-/// 每分区 `Mutex<Option<ColumnarChunk>>`：`execute(&self)` 只能借出共享引用，
-/// 而消费型转换需要 chunk 所有权——execute 时 `take()` 一次性移交。
-/// DataFusion 对同一 plan 的多次执行会重新调 `scan()`（新 plan 新 chunks），
-/// 但防御性兜底：同一 plan 实例重复 execute 同一分区 = 响亮报错，不静默空数据。
 pub struct PksScanExec {
-    chunks: Vec<Mutex<Option<ColumnarChunk>>>,
+    source: ScanSource,
     fields: Vec<FieldDef>,
     schema: SchemaRef,
     properties: Arc<PlanProperties>,
@@ -59,13 +70,51 @@ impl PksScanExec {
             Boundedness::Bounded,
         ));
         Self {
-            chunks: chunks
-                .into_iter()
-                .map(|c| Mutex::new(Some(c)))
-                .collect(),
+            source: ScanSource::Chunks(
+                chunks
+                    .into_iter()
+                    .map(|c| Mutex::new(Some(c)))
+                    .collect(),
+            ),
             fields,
             schema,
             properties,
+        }
+    }
+
+    /// plan36 S2 流式构造：chunk 由 `iter` 逐块产出（lazy 按需解压），
+    /// `partitions` 为并行度上限（与块总数解耦——DataFusion 按 target_partitions
+    /// 拉流，迭代器侧 work-stealing）。
+    pub fn new_streaming(
+        iter: Box<dyn Iterator<Item = PksResult<ColumnarChunk>> + Send>,
+        partitions: usize,
+        fields: Vec<FieldDef>,
+        schema: SchemaRef,
+    ) -> Self {
+        let partitions = partitions.max(1);
+        let properties = Arc::new(PlanProperties::new(
+            EquivalenceProperties::new(Arc::clone(&schema)),
+            Partitioning::UnknownPartitioning(partitions),
+            EmissionType::Final,
+            Boundedness::Bounded,
+        ));
+        Self {
+            source: ScanSource::Streaming(Mutex::new(iter)),
+            fields,
+            schema,
+            properties,
+        }
+    }
+
+    /// 分区数（两种源统一口径）
+    fn partition_count(&self) -> usize {
+        match &self.source {
+            ScanSource::Chunks(v) => v.len().max(1),
+            ScanSource::Streaming(_) => match self.properties.partitioning {
+                Partitioning::UnknownPartitioning(n) => n.max(1),
+                Partitioning::Hash(_, n) => n.max(1),
+                Partitioning::RoundRobinBatch(n) => n.max(1),
+            },
         }
     }
 }
@@ -73,18 +122,14 @@ impl PksScanExec {
 impl fmt::Debug for PksScanExec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PksScanExec")
-            .field("partitions", &self.chunks.len().max(1))
+            .field("partitions", &self.partition_count())
             .finish()
     }
 }
 
 impl DisplayAs for PksScanExec {
     fn fmt_as(&self, _t: DisplayFormatType, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "PksScanExec: partitions={}",
-            self.chunks.len().max(1)
-        )
+        write!(f, "PksScanExec: partitions={}", self.partition_count())
     }
 }
 
@@ -113,42 +158,100 @@ impl ExecutionPlan for PksScanExec {
         partition: usize,
         _context: Arc<TaskContext>,
     ) -> Result<SendableRecordBatchStream> {
-        // 空表（chunks 为空）时构造函数保证 partitions=1，取 0 号分区出空 batch。
-        if self.chunks.is_empty() {
-            if partition == 0 {
-                let schema = Arc::clone(&self.schema);
-                let fut = futures::future::ready(Ok(RecordBatch::new_empty(schema)));
-                return Ok(Box::pin(RecordBatchStreamAdapter::new(
-                    Arc::clone(&self.schema),
-                    futures::stream::once(fut),
-                )));
-            }
+        let total = self.partition_count();
+        if partition >= total {
             return Err(DataFusionError::Execution(format!(
-                "PksScanExec: partition {partition} out of bounds (1 empty partition total)"
+                "PksScanExec: partition {partition} out of bounds ({total} total)"
             )));
         }
-        let slot = self.chunks.get(partition).ok_or_else(|| {
-            DataFusionError::Execution(format!(
-                "PksScanExec: partition {partition} out of bounds ({} total)",
-                self.chunks.len()
-            ))
-        })?;
-        // take 所有权（重复执行同分区 = 上一次已消费 → 此处 None → 响亮报错）
-        let chunk = slot
-            .lock()
-            .map_err(|_| {
-                DataFusionError::Execution("PksScanExec: partition lock poisoned".to_string())
-            })?
-            .take()
-            .ok_or_else(|| {
-                DataFusionError::Execution(format!(
-                    "PksScanExec: partition {partition} already consumed (same plan instance cannot execute twice; re-scan required)"
-                ))
-            })?;
-        // 惰性转换核心：闭包持有 chunk 所有权，流被 poll 时才调
-        // columnar_chunk_into_record_batch（Buffer::from_vec 消费 Vec）。
-        // 空行 chunk 与旧路径一致地出空 batch（分区在但零行——DataFusion
-        // 对零行 batch 与跳过分区等价处理）。
+        match &self.source {
+            ScanSource::Chunks(chunks) => {
+                // 空表（chunks 为空）时构造函数保证 partitions=1，取 0 号分区出空 batch。
+                if chunks.is_empty() {
+                    let schema = Arc::clone(&self.schema);
+                    let fut = futures::future::ready(Ok(RecordBatch::new_empty(schema)));
+                    return Ok(Box::pin(RecordBatchStreamAdapter::new(
+                        Arc::clone(&self.schema),
+                        futures::stream::once(fut),
+                    )));
+                }
+                let slot = &chunks[partition];
+                // take 所有权（重复执行同分区 = 上一次已消费 → 此处 None → 响亮报错）
+                let chunk = slot
+                    .lock()
+                    .map_err(|_| {
+                        DataFusionError::Execution("PksScanExec: partition lock poisoned".to_string())
+                    })?
+                    .take()
+                    .ok_or_else(|| {
+                        DataFusionError::Execution(format!(
+                            "PksScanExec: partition {partition} already consumed (same plan instance cannot execute twice; re-scan required)"
+                        ))
+                    })?;
+                self.execute_chunk(chunk)
+            }
+            ScanSource::Streaming(iter_lock) => {
+                // work-stealing：锁内只取下一块（不解码不转换——解码已在迭代器
+                // next() 内完成，锁窗口 = 状态推进本身），空 = 本分区无事可做。
+                let next = iter_lock
+                    .lock()
+                    .map_err(|_| {
+                        DataFusionError::Execution("PksScanExec: stream lock poisoned".to_string())
+                    })?
+                    .next();
+                match next {
+                    None => {
+                        // 迭代器耗尽：空流（分区存在但零数据——与其他分区共享
+                        // 同一迭代器，数据不会丢，只会被别的分区消费）
+                        Ok(Box::pin(RecordBatchStreamAdapter::new(
+                            Arc::clone(&self.schema),
+                            futures::stream::empty(),
+                        )))
+                    }
+                    Some(Err(e)) => Err(DataFusionError::Execution(format!(
+                        "PksScanExec: lazy scan failed: {e}"
+                    ))),
+                    Some(Ok(chunk)) => self.execute_chunk(chunk),
+                }
+            }
+        }
+    }
+
+    fn partition_statistics(&self, partition: Option<usize>) -> Result<Arc<Statistics>> {
+        // 行数在 take 前可精确报告（chunk 自带 num_rows）；take 后（执行中）
+        // 统计已不再被 CBO 使用，缺省 Unknown 即可。
+        // Streaming 源行数未知（块未解压）——报告 Unknown，DataFusion 容忍
+        // 未知统计（与外部数据源同待遇）。
+        let rows = match (&self.source, partition) {
+            (ScanSource::Chunks(chunks), Some(p)) => chunks
+                .get(p)
+                .and_then(|m| m.lock().ok())
+                .map(|g| g.as_ref().map(|c| c.num_rows()).unwrap_or(0))
+                .unwrap_or(0),
+            (ScanSource::Chunks(chunks), None) => chunks
+                .iter()
+                .map(|m| {
+                    m.lock()
+                        .map(|g| g.as_ref().map(|c| c.num_rows()).unwrap_or(0))
+                        .unwrap_or(0)
+                })
+                .sum(),
+            (ScanSource::Streaming(_), _) => 0,
+        };
+        let mut stats = Statistics::new_unknown(self.schema.as_ref());
+        stats.num_rows = datafusion::common::stats::Precision::Exact(rows);
+        Ok(Arc::new(stats))
+    }
+}
+
+impl PksScanExec {
+    /// 单 chunk → 单 batch 流（两种源共用：转换语义只有一份）。
+    ///
+    /// 惰性转换核心：闭包持有 chunk 所有权，流被 poll 时才调
+    /// `columnar_chunk_into_record_batch`（`Buffer::from_vec` 消费 `Vec`）。
+    /// 空行 chunk 与旧路径一致地出空 batch（分区在但零行——DataFusion
+    /// 对零行 batch 与跳过分区等价处理）。
+    fn execute_chunk(&self, chunk: ColumnarChunk) -> Result<SendableRecordBatchStream> {
         let fields = self.fields.clone();
         let schema = Arc::clone(&self.schema);
         let fut = async move {
@@ -174,30 +277,5 @@ impl ExecutionPlan for PksScanExec {
             Arc::clone(&self.schema),
             futures::stream::once(fut),
         )))
-    }
-
-    fn partition_statistics(&self, partition: Option<usize>) -> Result<Arc<Statistics>> {
-        // 行数在 take 前可精确报告（chunk 自带 num_rows）；take 后（执行中）
-        // 统计已不再被 CBO 使用，缺省 Unknown 即可。
-        let rows = match partition {
-            Some(p) => self
-                .chunks
-                .get(p)
-                .and_then(|m| m.lock().ok())
-                .map(|g| g.as_ref().map(|c| c.num_rows()).unwrap_or(0))
-                .unwrap_or(0),
-            None => self
-                .chunks
-                .iter()
-                .map(|m| {
-                    m.lock()
-                        .map(|g| g.as_ref().map(|c| c.num_rows()).unwrap_or(0))
-                        .unwrap_or(0)
-                })
-                .sum(),
-        };
-        let mut stats = Statistics::new_unknown(self.schema.as_ref());
-        stats.num_rows = datafusion::common::stats::Precision::Exact(rows);
-        Ok(Arc::new(stats))
     }
 }

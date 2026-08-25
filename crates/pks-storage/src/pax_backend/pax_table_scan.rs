@@ -575,13 +575,14 @@ impl super::PaxTable {
     }
 
     /// scan_columns 的缓冲区部分：buffer/buffer_compact 中未被热区覆盖的行
-    /// 组装为投影行（Row.field_names 为全 schema，from_rows 再按 proj_fields 转列）。
+    /// 组装为投影行。Row.values 按投影序填充，field_names 必须同为投影序——
+    /// from_rows 按 field_names position 取值，两序列错位会把子集投影读成全 Null。
     fn tail_rows_from_buffers(
         &self,
         proj_fields: &[String],
         exclude_keys: &std::collections::HashSet<i64>,
     ) -> Vec<Row> {
-        let field_names_arc = &self.field_names_arc;
+        let proj_names_arc = std::sync::Arc::new(proj_fields.to_vec());
         let mut tail_rows: Vec<Row> = Vec::new();
         for (key, vals) in &self.buffer {
             if exclude_keys.contains(key) {
@@ -600,7 +601,7 @@ impl super::PaxTable {
             }
             tail_rows.push(Row {
                 key: *key,
-                field_names: Arc::clone(field_names_arc),
+                field_names: Arc::clone(&proj_names_arc),
                 values,
             });
         }
@@ -618,7 +619,7 @@ impl super::PaxTable {
             }
             tail_rows.push(Row {
                 key: *key,
-                field_names: Arc::clone(field_names_arc),
+                field_names: Arc::clone(&proj_names_arc),
                 values,
             });
         }
@@ -819,6 +820,69 @@ fn gather_typed_column(
             }
             ChunkColumn::Compact(col)
         }
+    }
+}
+
+/// plan36 S2：单个磁盘块 → ColumnarChunk（lazy 扫描专用）。
+///
+/// 懒加载块刚解压即消：无删除（deleted 恒 false）、pending 恒空——eager
+/// `scan_columns_impl` 对这种块的唯一合法产出就是「gather」，本函数以同一
+/// `gather_typed_column` 走**同一转换器**（差分测试的等价性锚点，不是第二
+/// 套实现）。`exclude_keys` = delta 层（WAL replay/后续写入）已覆盖的键——
+/// 覆盖语义与 eager 的热区排除一致（stable 旧行剔除，delta 新行由尾块补充）。
+/// fields 空 = 全列；fields 含表外列 → 全 Null 列（与 eager 投影语义一致）。
+pub(crate) fn lazy_block_chunk(
+    block: &crate::pax_backend::pax_blocks::PaxBlock,
+    entity: &pks_common::entity::EntityDef,
+    fields: &[String],
+    exclude_keys: &std::collections::HashSet<i64>,
+) -> pks_common::storage_backend::ColumnarChunk {
+    use pks_common::storage_backend::ChunkColumn;
+
+    let field_names: Vec<String> = entity.fields.iter().map(|f| f.name.clone()).collect();
+    let n = block.row_count;
+    let col_indices: Vec<usize> = if fields.is_empty() {
+        (0..field_names.len()).collect()
+    } else {
+        fields
+            .iter()
+            .map(|f| field_names.iter().position(|nm| nm == f).unwrap_or(usize::MAX))
+            .collect()
+    };
+    let field_types: Vec<pks_common::entity::FieldType> =
+        entity.fields.iter().map(|f| f.field_type.clone()).collect();
+
+    // 行级排除（delta 覆盖键；空集 = 恒等序列，与 eager live 序列同构）
+    let live: Vec<usize> = (0..n)
+        .filter(|&o| !exclude_keys.contains(&block.keys[o]))
+        .collect();
+
+    let mut columns: Vec<ChunkColumn> = Vec::with_capacity(col_indices.len());
+    for &col_idx in &col_indices {
+        if col_idx == usize::MAX || col_idx >= block.columns.len() {
+            // 投影列不在本块：全 Null（语义与 eager gather 路径一致）
+            columns.push(ChunkColumn::Compact(vec![
+                pks_common::value::CompactValue::Null;
+                live.len()
+            ]));
+            continue;
+        }
+        columns.push(gather_typed_column(
+            &block.columns[col_idx],
+            &live,
+            &field_types,
+            col_idx,
+        ));
+    }
+    let proj_fields: Vec<String> = if fields.is_empty() {
+        field_names
+    } else {
+        fields.to_vec()
+    };
+    pks_common::storage_backend::ColumnarChunk {
+        keys: live.iter().map(|&o| block.keys[o]).collect(),
+        columns,
+        field_names: proj_fields,
     }
 }
 

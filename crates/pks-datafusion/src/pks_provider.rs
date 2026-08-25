@@ -146,19 +146,24 @@ impl TableProvider for PksTableProvider {
         };
 
         if !eq_filters.is_empty() {
-            // 等值点查路径：行语义接口（scan_filtered），Aeris+SIMD 剪枝、命中行少。
-            // 下推的谓词已声明 Exact，DataFusion 不再重复过滤 → MemTable 不传 filter。
-            let rows = self
-                .storage
-                .scan_filtered(&self.table, &eq_filters)
-                .map_err(|e| {
-                    DataFusionError::External(format!("PKS scan_filtered failed: {e}").into())
+            // plan36 S2 守卫：lazy 表键索引在磁盘 idx 里，scan_filtered 点查路径
+            // 只查内存表会静默漏数据——回退全表流式扫描 + FilterExec 兜底
+            // （正确性优先；点查快路径等 idx 点查索引再接）。
+            if !self.storage.has_lazy_scan(&self.table) {
+                // 等值点查路径：行语义接口（scan_filtered），Aeris+SIMD 剪枝、命中行少。
+                // 下推的谓词已声明 Exact，DataFusion 不再重复过滤 → MemTable 不传 filter。
+                let rows = self
+                    .storage
+                    .scan_filtered(&self.table, &eq_filters)
+                    .map_err(|e| {
+                        DataFusionError::External(format!("PKS scan_filtered failed: {e}").into())
+                    })?;
+                let batch = rows_to_record_batch(&rows, target_fields).map_err(|e| {
+                    DataFusionError::External(format!("Arrow conversion failed: {e}").into())
                 })?;
-            let batch = rows_to_record_batch(&rows, target_fields).map_err(|e| {
-                DataFusionError::External(format!("Arrow conversion failed: {e}").into())
-            })?;
-            let mem_table = MemTable::try_new(schema, vec![vec![batch]])?;
-            return mem_table.scan(state, mem_projection, &[], limit).await;
+                let mem_table = MemTable::try_new(schema, vec![vec![batch]])?;
+                return mem_table.scan(state, mem_projection, &[], limit).await;
+            }
         }
 
         // P0 列直出路径（无谓词下推的投影/全表扫描）：scan_columns 直接产出列块
@@ -181,6 +186,46 @@ impl TableProvider for PksTableProvider {
         // 整块跳过。过滤权威仍在 FilterExec（范围算子声明 Inexact：谓词进 scan
         // 但 DF 保留过滤兜底），hints 纯减少数据搬运。
         let hints = build_range_hints(filters, &self.visible_fields);
+        // plan36 S2：lazy 表走流式扫描——chunk 按需解压（iter），分区数 =
+        // 块数（并行度上限）。eager 表维持 plan29 Vec 语义（行为零变化）。
+        if self.storage.has_lazy_scan(&self.table) {
+            if projection.is_some_and(|idx| idx.is_empty()) {
+                // 空投影（count(*) 等）：流式路径同 ColumnarChunk::from_rows 语义——
+                // 出 0 列 chunk 靠 keys 钉行数。lazy 表 count 走 traits O(1) 计数，
+                // 这里保守全扫（列零接触，idx 行数求和优化留后续）。
+                let (iter, partitions) = self
+                    .storage
+                    .scan_columns_iter(&self.table, &[], &hints)
+                    .map_err(|e| {
+                        DataFusionError::External(
+                            format!("PKS scan_columns_iter failed: {e}").into(),
+                        )
+                    })?;
+                return Ok(Arc::new(
+                    crate::datafusion::pks_scan_exec::PksScanExec::new_streaming(
+                        iter,
+                        partitions,
+                        Vec::new(),
+                        fields_to_schema(&[]),
+                    ),
+                ));
+            }
+            let names: Vec<String> = target_fields.iter().map(|f| f.name.clone()).collect();
+            let (iter, partitions) = self
+                .storage
+                .scan_columns_iter(&self.table, &names, &hints)
+                .map_err(|e| {
+                    DataFusionError::External(format!("PKS scan_columns_iter failed: {e}").into())
+                })?;
+            return Ok(Arc::new(
+                crate::datafusion::pks_scan_exec::PksScanExec::new_streaming(
+                    iter,
+                    partitions,
+                    target_fields.to_vec(),
+                    schema,
+                ),
+            ));
+        }
         let (chunks, out_fields, out_schema) =
             if projection.is_some_and(|idx| idx.is_empty()) {
                 let chunks = self

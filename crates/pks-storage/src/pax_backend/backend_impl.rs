@@ -538,6 +538,132 @@ impl StorageBackend for PaxBackend {
         Ok(chunks)
     }
 
+    /// plan36 S2：流式列扫描。lazy 表按需解压磁盘块逐块产出（chunk 即弃，
+    /// 内存界 = 在飞块）；eager 表走默认实现（Vec 打包）。
+    ///
+    /// 惰性块刚解压：无删除标记、pending 空、无热区覆盖——delta/stable 合并
+    /// 语义退化为「stable 键集 ∖ delta 键集」判定（键集从 idx 区间推，不触块）。
+    fn scan_columns_iter(
+        &self,
+        table: &str,
+        fields: &[String],
+        hints: &std::collections::HashMap<String, pks_common::storage_backend::RangeHint>,
+    ) -> PksResult<(
+        Box<dyn Iterator<Item = PksResult<pks_common::storage_backend::ColumnarChunk>> + Send>,
+        usize,
+    )> {
+        let Some(src_ref) = self.lazy_sources.get(table) else {
+            return <Self as pks_common::storage_backend::StorageBackend>::
+                scan_columns_iter(self, table, fields, hints);
+        };
+        let src = Arc::clone(src_ref.value());
+        drop(src_ref); // 释放 DashMap 分片锁——锁不跨 chunk 产出
+
+        // delta 层键集（WAL replay / 开库后写入覆盖的 stable 键）
+        let delta_keys: std::collections::HashSet<i64> = self
+            .tables
+            .get(table)
+            .map(|t| {
+                let t = t.lock();
+                t.key_index
+                    .collect_keys(|_| true)
+                    .into_iter()
+                    .chain(t.buffer.iter().map(|(k, _)| *k))
+                    .chain(t.buffer_compact.iter().map(|(k, _)| *k))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        // v1 剪枝：主键范围 hint（idx 带每块 key 区间）。列级 zone map 在块内，
+        // 剪枝权威仍在 FilterExec——多扫不算错，漏扫才是错。
+        use pks_common::storage_backend::{NumericOrStr, RangeBound};
+        let key_range = hints
+            .get(&src.entity().primary_key().map(|f| f.name.clone()).unwrap_or_default())
+            .and_then(|h| {
+                let num = |b: &RangeBound| match b {
+                    RangeBound::Inclusive(NumericOrStr::I64(v))
+                    | RangeBound::Exclusive(NumericOrStr::I64(v)) => Some(*v),
+                    RangeBound::Inclusive(NumericOrStr::F64(v))
+                    | RangeBound::Exclusive(NumericOrStr::F64(v)) => Some(*v as i64),
+                    RangeBound::Inclusive(NumericOrStr::U64(v))
+                    | RangeBound::Exclusive(NumericOrStr::U64(v)) => Some(*v as i64),
+                    _ => None,
+                };
+                let lo = match &h.low {
+                    Some(RangeBound::Inclusive(v)) => num(&RangeBound::Inclusive(v.clone())),
+                    Some(RangeBound::Exclusive(v)) => num(&RangeBound::Exclusive(v.clone())),
+                    None => None,
+                };
+                let hi = match &h.high {
+                    Some(RangeBound::Inclusive(v)) => num(&RangeBound::Inclusive(v.clone())),
+                    Some(RangeBound::Exclusive(v)) => num(&RangeBound::Exclusive(v.clone())),
+                    None => None,
+                };
+                Some((lo?, hi?))
+            });
+
+        let entity = src.entity().clone();
+        let fields_owned: Vec<String> = fields.to_vec();
+        let table_owned = table.to_string();
+        let total_blocks = src.num_blocks();
+        // delta 尾块：delta 表行（WAL replay / 开库后写入）经 eager `scan_columns`
+        // 产出（buffer→行→列的既有路径，块为空 = 纯尾行；量级 = delta 行数，
+        // 与 stable 规模无关）。stable 侧排除这些键（覆盖语义，见下）。
+        let delta_keys_arc = Arc::new(delta_keys);
+        let delta_keys_for_map = Arc::clone(&delta_keys_arc);
+        let delta_tail: Vec<pks_common::storage_backend::ColumnarChunk> = self
+            .tables
+            .get(table)
+            .map(|t| {
+                let t = t.lock();
+                if t.buffer.is_empty() && t.buffer_compact.is_empty() && t.blocks.is_empty() {
+                    Vec::new()
+                } else {
+                    t.scan_columns(fields, &std::collections::HashSet::new())
+                }
+            })
+            .unwrap_or_default();
+        let has_delta_tail = !delta_tail.is_empty();
+        // owned 迭代器：块解码发生在 next() 被消费方调时（真流式——拉一块
+        // 解压一块，内存界 = 在飞块，全表不驻留）。
+        let iter = src
+            .iter_blocks_owned(key_range)
+            .filter(move |res| match res {
+                Ok(block) => {
+                    // 全部键被 delta 覆盖的块整块跳过（行级排除在 map 内做，
+                    // 这里只是免解压优化——部分覆盖的块仍要解压取存活行）
+                    !block.keys.iter().all(|k| delta_keys_arc.contains(k))
+                }
+                Err(_) => true, // 错误透传给消费方
+            })
+            .map(move |res| {
+                res.map_err(|e| PksError::IoContext {
+                    context: format!("lazy 块读取失败（表 {table_owned}）"),
+                    source: e,
+                })
+                .map(|block| {
+                    super::pax_table_scan::lazy_block_chunk(
+                        &block,
+                        &entity,
+                        &fields_owned,
+                        &delta_keys_for_map,
+                    )
+                })
+            })
+            .chain(delta_tail.into_iter().map(Ok));
+        let partitions = if has_delta_tail {
+            total_blocks + 1
+        } else {
+            total_blocks
+        };
+        Ok((Box::new(iter), partitions))
+    }
+
+    /// plan36 S2：lazy 表标记（provider 据此走流式 plan）。
+    fn has_lazy_scan(&self, table: &str) -> bool {
+        self.lazy_sources.contains_key(table)
+    }
+
     fn scan_projected(&self, table: &str, fields: &[String]) -> PksResult<Vec<Row>> {
         let mut rows = self.do_scan_projected(table, fields)?;
         let hot_rows = self.scan_projected_bitcask(table, fields)?;
@@ -596,6 +722,22 @@ impl StorageBackend for PaxBackend {
     }
 
     fn count(&self, table: &str) -> PksResult<u64> {
+        // plan36 S2：lazy 表 O(1) 计数——idx 行数求和（stable）+ delta 表键数。
+        // delta 键集 = key_index + 未旋转 buffer（与 eager count 同口径）。
+        if let Some(src) = self.lazy_sources.get(table) {
+            let delta = self
+                .tables
+                .get(table)
+                .map(|t| {
+                    let t = t.lock();
+                    t.key_index.len() + t.buffer_compact.len() + t.buffer.len()
+                })
+                .unwrap_or(0);
+            // delta 层行可能重写 stable 同 key（覆盖语义）→ 计数会偏大。
+            // lazy 开库时 delta 恒空（无未 checkpoint 写入是物化器前置），
+            // 开库后若有写入，此处保守取 max 保证不下漏。
+            return Ok((src.total_rows() as usize).max(delta) as u64);
+        }
         // Q1: 直接用 key_index.len()，跳过全表 scan + HashSet 去重
         if let Some(table_arc) = self.tables.get(table) {
             let t = table_arc.lock();

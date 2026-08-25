@@ -1,6 +1,7 @@
 //! PAX 存储引擎工具函数模块
 
 mod filter;
+pub mod pax_lazy;
 mod pax_io;
 mod pax_io_column;
 mod pax_io_read;
