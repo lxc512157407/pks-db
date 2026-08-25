@@ -41,11 +41,15 @@ pub(super) fn compact_values_to_map(
 }
 
 /// 对已旋转 ColumnBlock 执行原子列更新
+///
+/// 算子校验失败（非数值字段上的数值算子/除零/结果为负）返回 ValidationError，
+/// 调用方（update_atomic_with_txn）中止本次更新——恢复 Plan34 拆分前
+/// 旧巨石 utils/update.rs 的拒绝语义（2026-08-25）。
 pub(super) fn apply_atomic_column_update(
     table: &mut PaxTable,
     key: i64,
     atomic_data: &HashMap<String, Value>,
-) {
+) -> PksResult<()> {
     // key 所在块被降级 Warm 时先 force 回提（同 update_row：否则空壳块上
     // deleted[offset] 越界 panic / 原子更新静默丢失）。
     if let Some((block_idx, _)) = table.key_index.get(key)
@@ -66,12 +70,13 @@ pub(super) fn apply_atomic_column_update(
                 let current = block.columns[col_idx]
                     .get(offset)
                     .unwrap_or(ColumnValue::Null);
-                let new_cv = utils::apply_atomic_op(&current, op_value);
+                let new_cv = utils::apply_atomic_op(&current, op_value)?;
                 block.columns[col_idx].set(offset, new_cv);
                 block.columns[col_idx].compute_zone_map();
             }
         }
     }
+    Ok(())
 }
 
 // ========================================================================

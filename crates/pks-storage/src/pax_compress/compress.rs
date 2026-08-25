@@ -11,7 +11,10 @@ use std::io;
 ///
 /// 返回 None 如果压缩不值得（压缩比不达标）
 pub fn compress_column(column: &ColumnBlock, config: &CompressConfig) -> Option<CompressedColumn> {
-    if !config.enabled || column.data.is_empty() {
+    // 判空用 row_count（push/get/from_slice 一致维护的权威行数），不能用
+    // data.is_empty()——push 构造的块值在 pending 缓冲、data 仍为初始空
+    // TypedColumn，按 data 判空会把未 finalize 的非空列静默跳过（真数据丢失压缩）。
+    if !config.enabled || column.row_count == 0 {
         return None;
     }
 
@@ -32,7 +35,9 @@ pub fn compress_column(column: &ColumnBlock, config: &CompressConfig) -> Option<
 
     Some(CompressedColumn {
         data: compressed,
-        row_count: column.data.len(),
+        // row_count 用权威行数（与判空门同源）：push 构造的块 data 仍为空
+        // TypedColumn，data.len() 会把未 finalize 的列记成 0 行。
+        row_count: column.row_count,
         original_size,
         compressed_size,
         ratio,

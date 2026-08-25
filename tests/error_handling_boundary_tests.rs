@@ -82,15 +82,16 @@ fn test_error_very_long_key() {
 
     let result = engine.insert("test_ns", &too_long_key, b"value");
     assert!(
-        result.is_ok(),
-        "Very long key on valid ns should be accepted"
+        result.is_err(),
+        "Very long key (100KB > u16::MAX 65535) should be rejected by encode_insert_payload"
     );
     if let Err(e) = result {
         let err_msg = e.to_string();
         assert!(
             err_msg.contains("key too long")
                 || err_msg.contains("exceeds")
-                || err_msg.contains("too large"),
+                || err_msg.contains("too large")
+                || err_msg.contains("validation"),
             "Expected key size error, got: {}",
             err_msg
         );
@@ -295,7 +296,7 @@ fn test_error_combination_valid_ns_invalid_key() {
 
     let too_long_key = vec![1u8; 100000];
     let result = engine.insert("test_ns", &too_long_key, b"value");
-    assert!(result.is_ok(), "Valid ns + large key should be accepted");
+    assert!(result.is_err(), "Valid ns + large key (100KB > u16::MAX) should be rejected");
 }
 
 // ==================== 性能压力错误测试 ====================

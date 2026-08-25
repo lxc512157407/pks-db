@@ -5,7 +5,7 @@
 use super::sharded_key_index::ShardedKeyIndex;
 use pks_common::entity::{EntityDef, FieldType};
 use crate::aeris_filter::AerisFilter;
-use crate::columnar_store::BLOCK_SIZE;
+use crate::columnar_store::{ColumnValue, BLOCK_SIZE};
 use crate::pax_double_buffer::DirtyBitmap;
 use crate::pax_incremental::BlockDirtyMap;
 use pks_common::value::{CompactValue, Row};
@@ -221,7 +221,21 @@ impl PaxTable {
                     && col_idx < block.columns.len()
                 {
                     let col = &mut block.columns[col_idx];
-                    let cv = super::utils::json_to_column_value(new_value);
+                    // WAL 重放的 Update 条目可能是原子算子对象（update_atomic_with_txn
+                    // 写 WAL 在 apply 之前）：直接字面值写入会把 {"$inc":1} 变成
+                    // 字符串污染字段。算子对象按原子语义对当前值求值；校验失败
+                    // （非数值/除零）跳过该字段，保持重放前值。
+                    let cv = if pks_common::protocol_types::parse_update_operation(new_value)
+                        .is_some()
+                    {
+                        let current = col.get(offset).unwrap_or(ColumnValue::Null);
+                        match super::utils::apply_atomic_op(&current, new_value) {
+                            Ok(v) => v,
+                            Err(_) => continue,
+                        }
+                    } else {
+                        super::utils::json_to_column_value(new_value)
+                    };
                     if offset < col.row_count {
                         col.set(offset, cv);
                         col.compute_zone_map();

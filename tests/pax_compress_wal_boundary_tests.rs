@@ -208,7 +208,7 @@ fn deserialize_truncated_bool_returns_eof() {
     );
 }
 
-/// deserialize 未知 tag（0xFF）→ InvalidData 且消息含 "Unknown column value tag: 255"。
+/// deserialize 未知 tag（0xFF）→ InvalidData 且消息含 "Unknown column value tag: 0xFF"。
 #[test]
 fn deserialize_unknown_tag_returns_invalid_data_with_tag_value() {
     let data = [0xFFu8];
@@ -221,7 +221,8 @@ fn deserialize_unknown_tag_returns_invalid_data_with_tag_value() {
         msg.contains("Unknown column value tag"),
         "消息应含 Unknown column value tag，实际：{msg}"
     );
-    assert!(msg.contains("255"), "消息应含 tag 值 255，实际：{msg}");
+    // codec.rs 用 0x{:02X} 十六进制格式（"0xFF"），非十进制 "255"
+    assert!(msg.contains("0xFF"), "消息应含 tag 值 0xFF，实际：{msg}");
 }
 
 // ── rstest 参数化：各 ColumnValue 变体 serialize→deserialize roundtrip（铁律 22）──

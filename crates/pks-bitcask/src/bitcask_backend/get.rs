@@ -26,13 +26,15 @@ impl BitcaskBackend {
             return Ok(Some(row.clone()));
         }
 
-        let bytes = match self
-            .engine
-            .get(table, &key_bytes)
-            ?
-        {
-            Some(b) => b,
-            None => return Ok(None),
+        let bytes = match self.engine.get(table, &key_bytes) {
+            Ok(Some(b)) => b,
+            // namespace 尚不存在 = 表从未写入/建表 → 无行可取，语义为 Ok(None)。
+            // 否则"显式主键首行插入"的前置查重（ensure_pk_unique）会在
+            // insert_many_with_txn 的 ensure_namespace 之前点查，误报
+            // NamespaceNotFound 拒绝合法插入。
+            Err(crate::bitcask::engine::EngineError::NamespaceNotFound(_)) => return Ok(None),
+            Err(e) => return Err(e.into()),
+            Ok(None) => return Ok(None),
         };
 
         let bytes = self.open_value_bytes(&bytes)?;

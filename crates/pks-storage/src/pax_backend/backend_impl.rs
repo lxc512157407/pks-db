@@ -377,7 +377,7 @@ impl StorageBackend for PaxBackend {
         };
         let mut t = table_arc.lock();
         t.flush_buffer();
-        apply_atomic_column_update(&mut t, key, atomic_data);
+        apply_atomic_column_update(&mut t, key, atomic_data)?;
         Ok(())
     }
 

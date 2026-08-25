@@ -6,6 +6,7 @@
 
 use crate::columnar_store::{ColumnBlock, ColumnValue};
 use pks_gpu::gpu::{FilterOp, FilterValue};
+use pks_common::error::{PksError, PksResult};
 use pks_common::value::Row;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -364,23 +365,48 @@ pub fn row_matches_filters(row: &Row, filters: &HashMap<String, Value>) -> bool 
 }
 
 /// 原子操作（如 increment）
-pub fn apply_atomic_op(current: &ColumnValue, op: &Value) -> ColumnValue {
+///
+/// op 两种形态（executor update_atomic 路径传的是算子对象）：
+/// - 算子对象 `{"$inc": 5}` / `{"$set": v}` / `{"$mul": 3}` …：先经
+///   `parse_update_operation` 解析为 UpdateOperation，委托权威实现
+///   `pks_common::backend_utils::apply_update_operation_to_value` 求值
+///   （div-zero / 非数值字段 / 结果为负 → ValidationError）；
+/// - 裸数值：保持旧语义（数值字段上加法）。
+///
+/// 修复史：2026-08-25 前旧路径只匹配裸 `Value::Number`，算子对象落入
+/// catch-all 被序列化成字符串写入字段（数值字段静默写坏为 `{"$div":0}`
+/// 字面值）。且 Plan34 拆分时 PAX 路径丢失了旧巨石 utils/update.rs 的
+/// 校验语义（该实现现居 pks-common backend_utils，bitcask 路径一直在用），
+/// 本次委托恢复统一语义。
+pub fn apply_atomic_op(current: &ColumnValue, op: &Value) -> PksResult<ColumnValue> {
+    use pks_common::backend_utils::apply_update_operation_to_value;
+
+    // 算子对象形态：解析后委托权威实现（含校验）
+    if op.is_object()
+        && let Some(parsed) = pks_common::protocol_types::parse_update_operation(op)
+    {
+        let mut cv = super::type_convert::column_value_to_compact(current);
+        apply_update_operation_to_value(&mut cv, &parsed)?;
+        return Ok(super::type_convert::json_to_column_value(&cv.to_json_value()));
+    }
+
+    // 裸数值：旧语义（数值字段加法），类型不匹配降级为字面值写入
     match (current, op) {
         (ColumnValue::I64(cur), Value::Number(n)) => {
             if let Some(delta) = n.as_i64() {
-                ColumnValue::I64(cur + delta)
+                Ok(ColumnValue::I64(cur + delta))
             } else {
-                json_to_column_value(op)
+                Ok(json_to_column_value(op))
             }
         }
         (ColumnValue::F64(cur), Value::Number(n)) => {
             if let Some(delta) = n.as_f64() {
-                ColumnValue::F64(cur + delta)
+                Ok(ColumnValue::F64(cur + delta))
             } else {
-                json_to_column_value(op)
+                Ok(json_to_column_value(op))
             }
         }
-        _ => json_to_column_value(op),
+        _ => Ok(json_to_column_value(op)),
     }
 }
 
