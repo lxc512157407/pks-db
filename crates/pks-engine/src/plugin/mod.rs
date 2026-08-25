@@ -226,27 +226,35 @@ impl PluginRegistryExt for PluginRegistry {
 use std::sync::Arc;
 
 #[cfg(test)]
+#[path = "tests/embedding_plugin_boundary_tests.rs"]
 mod embedding_plugin_boundary_tests;
 
 #[cfg(test)]
+#[path = "tests/embedding_plugin_response_parse_tests.rs"]
 mod embedding_plugin_response_parse_tests;
 
 #[cfg(test)]
+#[path = "tests/embedding_plugin_tests.rs"]
 mod embedding_plugin_tests;
 
 #[cfg(test)]
+#[path = "tests/plan0_plugin_anti_regression_tests.rs"]
 mod plan0_plugin_anti_regression_tests;
 
 #[cfg(test)]
+#[path = "tests/plugin_integration_tests.rs"]
 mod plugin_integration_tests;
 
 #[cfg(test)]
+#[path = "tests/plugin_protocol_tests.rs"]
 mod plugin_protocol_tests;
 
 #[cfg(test)]
+#[path = "tests/plugin_registry_invariant_tests.rs"]
 mod plugin_registry_invariant_tests;
 
 #[cfg(test)]
+#[path = "tests/plugin_registry_tests.rs"]
 mod plugin_registry_tests;
 
 /// 默认核心插件预填充（Plan34 破环#4：原 PluginRegistry::with_defaults 关联函数，

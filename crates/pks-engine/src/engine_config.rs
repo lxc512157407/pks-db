@@ -74,7 +74,18 @@ impl PksDb {
         // （永不旋转成列、无 GroupCommitWal），违反"存储只有 PAX 列存、bitcask 仅作
         // PaxBackend L0 行缓冲"的架构；PaxBackend::open_path 在同一目录打开 bitcask
         // 数据当 L0，存量数据目录天然迁移。
-        let storage = registry.create_persistent_backend_by("pax", path)?;
+        // F2a 配套（与 builder.rs build() 的回退一致）：PluginConfig 可能禁用 pax
+        // （pax_enabled=false）而留 bitcask——此时回退 bitcask，保持"禁 bitcask 留
+        // pax（或反之）"配置可用；两者皆禁用时由 create_persistent_backend_by 报错。
+        let engine_type = if registry.has_engine("pax") {
+            "pax"
+        } else if registry.has_engine("bitcask") {
+            tracing::warn!("pax 未注册（PluginConfig 禁用），open_with_config 回退 bitcask");
+            "bitcask"
+        } else {
+            "pax"
+        };
+        let storage = registry.create_persistent_backend_by(engine_type, path)?;
         let entity_graph = Arc::new(dashmap::DashMap::new());
         let relation_graph = Arc::new(crate::entity::RelationGraph::new());
         // P4.R1：把 entity_graph 注入到 storage 后端，使其与 PksDb 共享同一份注册表
@@ -406,7 +417,6 @@ impl PksDb {
         }
         // bm25.k1/b（plan26 阶段 2b）：读侧原子覆盖；运行时覆盖优先于
         // auto_tune 自适应结果（管理员显式设置 > 自动调参）。
-        #[cfg(feature = "fulltext")]
         if old.bm25.k1 != new.bm25.k1 {
             let k1 = new.bm25.k1;
             let outcome = if k1 <= 0.0 {
@@ -419,7 +429,7 @@ impl PksDb {
             };
             record_outcome(&mut report, "bm25.k1", outcome);
         }
-        #[cfg(feature = "fulltext")]
+
         if old.bm25.b != new.bm25.b {
             let b = new.bm25.b;
             let outcome = if !(0.0..=1.0).contains(&b) {

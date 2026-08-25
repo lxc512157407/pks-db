@@ -252,7 +252,7 @@ fn assert_feature_off_embed_paths<P: EmbeddingPlugin>(plugin: &P) {
         .embed(FEATURE_OFF_PAYLOAD, ContentType::Document)
         .expect_err("不支持的内容类型应返回 Err");
     assert!(
-        err.contains("不支持"),
+        err.contains("does not support") || err.contains("不支持"),
         "Document 应触发 `_ =>` 不支持错误，实际: {err}"
     );
 

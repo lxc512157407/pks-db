@@ -245,7 +245,11 @@ mod tests {
         std::fs::write(tmp.path(), b"ab").unwrap();
         let result = RTreeIndex::load_from_path(tmp.path());
         assert!(result.is_err());
-        assert!(result.unwrap_err().contains("过短"));
+        let err = result.unwrap_err();
+        assert!(
+            err.contains("too short") || err.contains("过短"),
+            "实际错误消息: {err}"
+        );
     }
 
     #[test]

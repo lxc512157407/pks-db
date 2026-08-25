@@ -312,7 +312,13 @@ fn plugin_actually_creates_storage() {
         "registry 应包含 bitcask 插件"
     );
     assert!(!db.registry().contains("storage:pks.pax"), "pax 应未注册");
-    assert!(db.list_tables().is_empty(), "新数据库应无表");
+    // 系统表（__audit_log/__pks_users 等）随库自动创建，用户表应为空
+    let user_tables: Vec<_> = db
+        .list_tables()
+        .into_iter()
+        .filter(|t| !t.starts_with("__"))
+        .collect();
+    assert!(user_tables.is_empty(), "新数据库应无用户表");
     drop(db);
 
     // 场景 2：bitcask 禁用 → 存储创建失败

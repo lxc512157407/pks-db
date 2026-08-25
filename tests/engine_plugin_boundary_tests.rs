@@ -217,9 +217,10 @@ fn plugin_registry_duplicate_registration_is_idempotent_or_conflict() {
     assert_eq!(registry.version("index:pks.dup_boundary"), Some((1, 0, 0)));
 }
 
-/// 禁用 bitcask 插件后，builder 构建默认 bitcask 引擎应返回 PluginError。
+/// 禁用 bitcask 插件但保留 pax 时，builder 默认引擎应回退到 pax 并成功构建
+/// （F2a 配套：默认引擎 pax，禁 bitcask 留 pax 的配置合法，见 builder.rs 回退逻辑）。
 #[test]
-fn engine_builder_rejects_disabled_storage_plugin() {
+fn engine_builder_falls_back_when_bitcask_disabled() {
     // Arrange
     let config = PluginConfig {
         bitcask_enabled: false,
@@ -231,19 +232,12 @@ fn engine_builder_rejects_disabled_storage_plugin() {
     // Act
     let result = PksDbBuilder::memory().with_plugin_config(&config).build();
 
-    // Assert
-    match result {
-        Err(PksError::PluginError(msg)) => {
-            assert!(
-                msg.contains("bitcask"),
-                "错误消息应指出 bitcask 未注册，实际: {msg}"
-            );
-        }
-        other => panic!(
-            "禁用 bitcask 后默认构建应返回 PluginError，实际类型非预期: {}",
-            other.is_ok()
-        ),
-    }
+    // Assert：pax 仍可用，构建成功（不再期待 PluginError）
+    let db = result.expect("禁 bitcask 留 pax 时构建应成功（回退语义）");
+    assert!(
+        db.registry().contains("storage:pks.pax"),
+        "pax 插件应已注册"
+    );
 }
 
 /// builder 多次 build 使用不同实例应互不共享表句柄状态。
@@ -289,9 +283,10 @@ fn engine_table_handle_missing_boundaries_return_none(#[case] table: &str) {
     );
 }
 
-/// create_table 对重复表名应保持幂等，且不会产生第二份表名。
+/// create_table 对重复表名应报错拒绝（防 schema 覆盖致数据损坏），
+/// 且不产生第二份表名、原句柄不受影响（bitcask_backend backend_impl.rs:33 硬化语义）。
 #[test]
-fn engine_create_table_duplicate_table_name_is_idempotent() {
+fn engine_create_table_duplicate_table_name_is_rejected() {
     // Arrange
     let db = PksDbBuilder::memory().build().expect("内存 DB 应构建成功");
     let table = "dup_table_boundary";
@@ -301,12 +296,16 @@ fn engine_create_table_duplicate_table_name_is_idempotent() {
     let result = db.create_table(make_entity(table));
 
     // Assert
-    assert!(result.is_ok(), "当前建表语义为重复同名幂等成功");
+    let err = result.expect_err("重复建表应报错拒绝（不允许静默覆盖 schema）");
+    assert!(
+        err.to_string().contains("already exists"),
+        "错误消息应指出表已存在，实际: {err}"
+    );
     let occurrences = db.list_tables().into_iter().filter(|t| t == table).count();
-    assert_eq!(occurrences, 1, "重复建表不得产生第二份表定义");
+    assert_eq!(occurrences, 1, "拒绝后不得产生第二份表定义");
     assert!(
         db.get_table_handle(table).is_some(),
-        "幂等建表后句柄仍应存在"
+        "拒绝后原表句柄仍应存在"
     );
 }
 
@@ -320,11 +319,16 @@ fn engine_open_path_empty_directory_has_no_tables() {
     // Act
     let db = PksDb::open_path(&path).expect("空持久化路径应可打开");
 
-    // Assert
-    assert_eq!(
-        db.list_tables(),
-        Vec::<String>::new(),
-        "空目录不应加载出表定义"
+    // Assert：系统表（__audit_log/__pks_users 等）随库自动建，用户表应为空
+    let user_tables: Vec<String> = db
+        .list_tables()
+        .into_iter()
+        .filter(|t| !t.starts_with("__"))
+        .collect();
+    assert!(
+        user_tables.is_empty(),
+        "空目录不应加载出用户表定义，实际: {:?}",
+        user_tables
     );
     assert!(
         db.get_table_handle("missing").is_none(),
@@ -343,11 +347,16 @@ fn engine_open_with_config_temp_directory_path_has_no_tables() {
     // Act
     let db = PksDb::open_with_config(&path, config).expect("临时目录路径应可打开");
 
-    // Assert
-    assert_eq!(
-        db.list_tables(),
-        Vec::<String>::new(),
-        "新配置库不应包含表定义"
+    // Assert：系统表（__audit_log/__pks_users 等）随库自动建，用户表应为空
+    let user_tables: Vec<String> = db
+        .list_tables()
+        .into_iter()
+        .filter(|t| !t.starts_with("__"))
+        .collect();
+    assert!(
+        user_tables.is_empty(),
+        "新配置库不应包含用户表定义，实际: {:?}",
+        user_tables
     );
     assert!(
         db.get_table_handle("missing").is_none(),

@@ -509,26 +509,31 @@ fn hierarchy_set_instance_same_key_overwrites_previous() {
     assert_eq!(eff.bitcask.region_size_mb, 512, "应采用最后一次注册的值");
 }
 
-/// save_binary 写入不存在目录应返回 IO 错误
+/// save_binary 写入不存在目录应自动创建父目录并成功（🟠-6 审计修复后语义，
+/// io_util.rs pks_atomic_write 内建 create_dir_all），且 load_binary 可完整恢复。
 #[test]
-fn hierarchy_save_binary_nonexistent_dir_returns_error() {
-    let hier = ConfigHierarchy::new(PksConfig::default());
+fn hierarchy_save_binary_nonexistent_dir_auto_creates_parent() {
+    let mut hier = ConfigHierarchy::new(PksConfig::default());
+    hier.set_instance(
+        "inst",
+        ConfigOverride {
+            bitcask: Some(BitcaskConfigOverride {
+                region_size_mb: Some(128),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
     let path = tmp.path().join("nonexistent_subdir").join("h.bin");
 
-    let result = hier.save_binary(&path);
+    hier.save_binary(&path)
+        .expect("自动创建父目录后写入应成功");
 
-    let err = result.expect_err("不存在的目录应返回 IO 错误");
-    assert!(
-        matches!(err, PksError::Io(_)),
-        "应为 Io 错误，实际: {err:?}"
-    );
-    assert!(
-        format!("{err:?}").to_lowercase().contains("notfound")
-            || format!("{err:?}").to_lowercase().contains("os error 3")
-            || format!("{err:?}").to_lowercase().contains("os error 2"),
-        "Debug 错误链应保留底层目录不存在信息，实际: {err:?}"
-    );
+    assert!(path.exists(), "文件应已落盘");
+    let loaded = ConfigHierarchy::load_binary(&path).expect("落盘文件应可加载");
+    let eff = loaded.get(Some("inst"), None);
+    assert_eq!(eff.bitcask.region_size_mb, 128, "实例级覆盖应完整恢复");
 }
 
 // ========================================================================

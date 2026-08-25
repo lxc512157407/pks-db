@@ -173,23 +173,35 @@ fn test_wal_entry_empty_table_name() {
 #[test]
 fn test_wal_entry_very_long_table_name() {
     // BUG-28-011: WalEntry 超长表名应该安全处理
+    // STORAGE-003 硬化：table_len 字段为 u16，> u16::MAX 的表名拒绝写入
+    // （防静默截断导致 WAL 帧错位损坏，group_commit_io.rs write_record）。
+    // 边界精确验证：u16::MAX 字节合法写入，u16::MAX+1 明确报错。
     let config = WalConfig::new("test_long_table.wal");
     let wal = GroupCommitWal::new(config).unwrap();
 
-    let long_table_name = "a".repeat(100_000);
-    let entry = WalEntry::new(
+    let max_ok = WalEntry::new(
         WalLsn(0),
         TxnId(0),
         WalLsn(0),
         WalOpType::Insert,
-        long_table_name,
+        "a".repeat(u16::MAX as usize),
         1,
         vec![1, 2, 3],
     );
+    let result = wal.write(max_ok);
+    assert!(result.is_ok(), "u16::MAX 长度表名应可写入");
 
-    // 应该能写入超长表名，或返回明确错误
-    let result = wal.write(entry);
-    assert!(result.is_ok(), "不应该 panic");
+    let too_long = WalEntry::new(
+        WalLsn(0),
+        TxnId(0),
+        WalLsn(0),
+        WalOpType::Insert,
+        "a".repeat(u16::MAX as usize + 1),
+        1,
+        vec![1, 2, 3],
+    );
+    let result = wal.write(too_long);
+    assert!(result.is_err(), "超过 u16::MAX 的表名应明确报错（拒绝截断写入）");
 }
 
 #[test]
@@ -389,12 +401,18 @@ fn test_wal_drop_immediately() {
 
 #[test]
 fn test_wal_invalid_path() {
-    // BUG-28-020: 无效路径应该返回错误
-    let config = WalConfig::new("/nonexistent/path/test.wal");
+    // BUG-28-020: 父目录无法创建时应该返回错误
+    // 注：`/nonexistent/...` 在 Windows 上解析到盘根且可被 create_dir_all 创建，
+    // 并非真正无效路径；用"普通文件占位当目录"构造必然失败的父目录。
+    let tmp = tempfile::tempdir().expect("创建临时目录失败");
+    let blocker = tmp.path().join("blocker.txt");
+    std::fs::write(&blocker, b"file, not dir").expect("写占位文件失败");
 
-    // 如果父目录无法创建，应该返回错误
+    let config = WalConfig::new(blocker.join("sub").join("test.wal").to_str().unwrap());
+
+    // 父目录组件是普通文件，create_dir_all 必然失败
     let wal = GroupCommitWal::new(config);
-    assert!(wal.is_err(), "不应该 panic");
+    assert!(wal.is_err(), "父目录为普通文件时应返回错误");
 }
 
 #[test]

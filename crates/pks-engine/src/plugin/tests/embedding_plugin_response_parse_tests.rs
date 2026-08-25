@@ -27,7 +27,10 @@ fn extract_f32_array_numeric_returns_ok() {
 fn extract_f32_array_empty_returns_err() {
     let v = json!([]);
     let err = extract_f32_array(v.as_array().unwrap()).unwrap_err();
-    assert!(err.contains("向量化结果为空"), "实际: {err}");
+    assert!(
+        err.contains("embedding result is empty") || err.contains("向量化结果为空"),
+        "实际: {err}"
+    );
 }
 
 /// 混合：非数字被静默丢弃；全非数字 → 结果空 → Err。
@@ -81,7 +84,10 @@ fn parse_tongyi_valid_response() {
 fn parse_cohere_wrong_path_returns_err() {
     let resp = json!({"data": [{}]});
     let err = parse_cohere(&resp).unwrap_err();
-    assert!(err.contains("无效的响应格式"), "实际: {err}");
+    assert!(
+        err.contains("invalid response format") || err.contains("无效的响应格式"),
+        "实际: {err}"
+    );
 }
 
 /// embedding 字段为空数组 → Err「向量化结果为空」。
@@ -89,7 +95,10 @@ fn parse_cohere_wrong_path_returns_err() {
 fn parse_data_embedding_empty_embedding_returns_empty_err() {
     let resp = json!({"data": [{"embedding": []}]});
     let err = parse_data_embedding(&resp).unwrap_err();
-    assert!(err.contains("向量化结果为空"), "实际: {err}");
+    assert!(
+        err.contains("embedding result is empty") || err.contains("向量化结果为空"),
+        "实际: {err}"
+    );
 }
 
 /// data[0] 缺 embedding 字段 → Err。
