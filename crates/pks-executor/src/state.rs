@@ -289,6 +289,8 @@ pub struct DsqpExecutor {
     pub(crate) intent_gate: crate::intent_gate::IntentGate,
     /// Plan37 S1：策略查询缓存（系统表 → 内存，5s 新鲜度）。
     pub(crate) intent_policy_store: crate::intent_gate::policy::IntentPolicyStore,
+    /// v1.6 S3：admin 双通道开关（DSQP Admin + MCP admin 工具）。
+    pub admin_enabled: bool,
 }
 
 impl DsqpExecutor {
@@ -527,6 +529,8 @@ impl DsqpExecutor {
             intent_gate: crate::intent_gate::IntentGate::new(),
             // Plan37 S1：策略查询缓存（共享 storage；get 对表不存在等退化）。
             intent_policy_store: crate::intent_gate::policy::IntentPolicyStore::new(storage_for_policy),
+            // v1.6 S3：admin 双通道开关（默认 false；由 PksDb::from_components 设置）。
+            admin_enabled: false,
         }
     }
 
@@ -555,6 +559,12 @@ impl DsqpExecutor {
     /// 注入共享关系图实例（构造器模式，Plan 4 P4.R1 实例隔离）
     pub fn with_relation_graph(mut self, relation_graph: Arc<RelationGraph>) -> Self {
         self.relation_graph = relation_graph;
+        self
+    }
+
+    /// v1.6 S3：注入 admin 双通道开关（DSQP Admin + MCP admin 工具）。
+    pub fn with_admin_enabled(mut self, enabled: bool) -> Self {
+        self.admin_enabled = enabled;
         self
     }
 

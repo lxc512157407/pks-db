@@ -123,6 +123,17 @@ impl DsqpExecutor {
     fn execute_dispatch(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         validate_request(req, self.max_limit)?;
 
+        // v1.6 S4：response_format 载荷协商校验（None|"json"|"arrow"；非法值拒）。
+        // 提前到一切副作用之前——编码协商失败不应消耗幂等键/触发闸门 token。
+        if let Some(fmt) = req.response_format.as_deref()
+            && fmt != "json"
+            && fmt != "arrow"
+        {
+            return Err(crate::error::PksError::ValidationError(format!(
+                "unsupported response_format '{fmt}': valid values are \"json\" (default) and \"arrow\""
+            )));
+        }
+
         // 前置处理：幂等 / 缓存 / 表校验 / 确认
         if let Some(cached) = self.check_idempotency_and_cache(req)? {
             return Ok(cached);
@@ -142,6 +153,7 @@ impl DsqpExecutor {
         } else {
             // check_intent_gate 返回 None = 闸门放行（或非闸门操作）。
             // 仅闸门操作盖章（destructive/危险集请求），非闸门操作零影响。
+            // S4：Pass 的 L1 判定（matched|observed）随戳记录，供审计 extend。
             _intent_pass_guard = self.intent_pass_stamp_for(req);
         }
 
@@ -159,7 +171,10 @@ impl DsqpExecutor {
         // Plan 23 S23.0：授权检查。生产构建路径恒注入 RbacAuthorizer（engine/mod.rs
         // from_components / config.rs open_with_config），无注入时 fail-closed 拒绝 DML
         // 仅放行只读（dispatch_guard.rs authorize）。
-        self.authorize(req)?;
+        // v1.6 S3：Admin 操作跳过 RBAC（execute_admin 内有超管校验，不走 RbacAuthorizer）。
+        if req.operation != DsqpOperation::Admin {
+            self.authorize(req)?;
+        }
 
         // 🔴-17.6/18.116 修复：HookRegistry 钩子闸门——对写操作触发 AuthzHook/FreshnessHook。
         // 与 distributed leader_dml 路径一致（该路径只对写操作调 run_before_gate）。
@@ -407,6 +422,7 @@ impl DsqpExecutor {
                 | DsqpOperation::DropTable
                 | DsqpOperation::Metrics
                 | DsqpOperation::Actuate    // BUG-17-1 FIX: Actuate 需跳过表验证，否则安全检查会被绕过
+                | DsqpOperation::Admin     // v1.6 S3：admin 双通道跳过表验证（create_table 创建新表，其余读操作不需表）
                 | DsqpOperation::GraphAddEdge   // BUG-24-001 FIX: Graph操作跳过表验证，因为graph index动态创建
                 | DsqpOperation::GraphQueryEdge
                 | DsqpOperation::GraphQueryDegree
@@ -485,7 +501,12 @@ impl DsqpExecutor {
             audit: None,
         };
         match self.intent_gate.check(&g, policy.as_ref()) {
-            crate::intent_gate::GateOutcome::Pass { .. } => Ok(None),
+            crate::intent_gate::GateOutcome::Pass { intent_match_result } => {
+                // S4：L1 判定随放行戳 thread_local 记录（stamp 与本调用同线程，
+                // intent_pass_stamp_for 在 else 分支立即读取）。
+                self.set_gate_match_result(intent_match_result);
+                Ok(None)
+            }
             crate::intent_gate::GateOutcome::Pending {
                 impact,
                 token,
@@ -514,6 +535,7 @@ impl DsqpExecutor {
 
     /// 闸门放行后按需盖章（仅闸门覆盖的操作——毁灭集/危险集——需要戳；
     /// 普通操作不盖，防 S5 防线钩子对非闸门操作的语义混淆）。
+    /// S4：读取 check_intent_gate 记录的 L1 判定（matched|observed）随戳传递。
     fn intent_pass_stamp_for(
         &self,
         req: &DsqpRequest,
@@ -530,10 +552,25 @@ impl DsqpExecutor {
                     | DsqpOperation::DedupVector
             );
         if in_gate {
+            // 非闸门操作无记录（None）时按 matched 退化（审计口径保守值）；
+            // take 语义取走后，stamp_intent_pass 盖章时重新写入（防 audit 侧空读）。
+            let m = self.take_gate_match_result().unwrap_or("matched");
+            crate::intent_gate::stamp::record_gate_match(m);
             Some(crate::intent_gate::stamp_intent_pass())
         } else {
             None
         }
+    }
+
+    /// S4：check_intent_gate 的 Pass 判定暂存（thread_local，同 execute
+    /// 调用栈内 write→take 配对；Cell 字段不可行——executor 需跨线程 Sync）。
+    fn set_gate_match_result(&self, m: &'static str) {
+        crate::intent_gate::stamp::record_gate_match(m);
+    }
+
+    /// S4：取出 Pass 判定（take 语义防跨请求残留；None = 非闸门操作）。
+    fn take_gate_match_result(&self) -> Option<&'static str> {
+        crate::intent_gate::stamp::take_gate_match()
     }
 
     // ─── 路由分发 ───
@@ -708,6 +745,9 @@ impl DsqpExecutor {
 
             // Plan 10 M3：metrics 查询
             DsqpOperation::Metrics => self.execute_metrics(req)?,
+
+            // v1.6 S3：admin 双通道（DSQP Admin + MCP admin 工具；两入口一实现）
+            DsqpOperation::Admin => self.execute_admin(req)?,
 
             // 未实现操作
             // B80: 兜底分支返回 Err 而非 Ok(error_response)，让调用方能区分"成功执行但返回错误状态"和"操作不支持"

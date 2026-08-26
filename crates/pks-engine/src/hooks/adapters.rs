@@ -759,6 +759,86 @@ impl PksHook for FreshnessHook {
     }
 }
 
+// ── 意图防线钩子（before_gate，v1.6 plan37 S5）────────────────────────
+
+/// 意图防线钩子：enforce 档表的写操作必须携带「意图放行戳」（task-local，
+/// 由 dispatch 侧意图闸门通过后盖章），缺戳即拦——防 SQL 直写路径绕过
+/// DSQP 意图闸门对 enforce 表的治理。
+///
+/// # 行为
+///
+/// - **非写操作**（`is_write_wal_op` = false）→ `Continue`（只读零约束）。
+/// - **表无策略 / observe 档** → `Continue`（防线只针对 enforce 档）。
+/// - **enforce 档 + 持戳**（`intent_gate_passed`）→ `Continue`（主闸门已放行）。
+/// - **enforce 档 + 缺戳** → `ShortCircuit(PermissionDenied)`（fail-closed）。
+///
+/// # 挂载顺序
+///
+/// 挂在 [`AuthzHook`]/[`FreshnessHook`] 之后：先过权限/新鲜度，再验意图戳。
+/// 顺序不敏感（各查各的），但放后面能让权限拒绝优先于意图拒绝暴露。
+pub struct IntentDefenseHook {
+    /// 策略仓（与 executor 侧 IntentPolicyStore 同源——读 `__pks_intent_policy`）。
+    policy_store: pks_executor::intent_gate::IntentPolicyStore,
+}
+
+impl IntentDefenseHook {
+    pub fn new(storage: Arc<dyn crate::storage::pks_backend::StorageBackend>) -> Self {
+        Self {
+            policy_store: pks_executor::intent_gate::IntentPolicyStore::new(storage),
+        }
+    }
+}
+
+/// 写操作判定（HookCtx.op_type 维度；与 AuthzHook 的写集对齐）。
+fn is_write_wal_op(op: &crate::storage::wal::WalOpType) -> bool {
+    use crate::storage::wal::WalOpType;
+    matches!(
+        op,
+        WalOpType::Insert
+            | WalOpType::Update
+            | WalOpType::Delete
+            | WalOpType::CreateTable
+            | WalOpType::DropTable
+    )
+}
+
+impl PksHook for IntentDefenseHook {
+    fn name(&self) -> &'static str {
+        "intent_defense"
+    }
+    fn before_gate(&self, ctx: &HookCtx) -> GateAction {
+        // 1. 只看写操作
+        if !is_write_wal_op(&ctx.op_type) {
+            return GateAction::Continue;
+        }
+        // 2. 查表策略（无策略/observe = 不归本防线管）
+        let policy = match self.policy_store.get(&ctx.table) {
+            Ok(Some(p)) => p,
+            _ => return GateAction::Continue,
+        };
+        if policy.governance_mode != pks_executor::intent_gate::GovernanceMode::Enforce {
+            return GateAction::Continue;
+        }
+        // 3. enforce 档：验放行戳（主闸门通过后同栈盖章）
+        if pks_executor::intent_gate::intent_gate_passed() {
+            return GateAction::Continue;
+        }
+        // 4. 缺戳拦截（fail-closed）——SQL 直写/内部写入绕过 dispatch 闸的场景
+        tracing::warn!(
+            table = %ctx.table,
+            op = ?ctx.op_type,
+            principal = ?ctx.principal.as_ref().map(|p| p.id.as_str()),
+            "意图防线：enforce 表写入缺意图放行戳（绕过 DSQP 意图闸门），已拦截"
+        );
+        GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
+            "intent defense: table '{}' is under enforce-mode intent governance; \
+             writes must go through the DSQP intent gate (declare meta.why and \
+             confirm), direct writes are denied",
+            ctx.table
+        ))))
+    }
+}
+
 // ── 请求层审计后置钩子（after_gate）──────────────────────────────────
 
 /// 请求层审计钩子：在 `after_gate`（闸门已通过、WAL 前）记 DML 操作尝试。

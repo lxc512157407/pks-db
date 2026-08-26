@@ -130,7 +130,8 @@ impl PksDb {
             .with_relation_graph(Arc::clone(&relation_graph))
             .with_cache_manager(Arc::clone(&cache_manager))
             .with_ttl_manager(Arc::clone(&ttl_manager))
-            .with_audit_manager(Arc::clone(&audit_manager));
+            .with_audit_manager(Arc::clone(&audit_manager))
+            .with_admin_enabled(config.admin_enabled);
         #[cfg(feature = "mat-view")]
         let executor = executor.with_view_manager(view_manager);
         let _executor = executor
@@ -183,6 +184,7 @@ impl PksDb {
             None,
             Some(Arc::clone(&role_registry)),
             hook_registry,
+            config.admin_enabled,
         )?;
 
         // 更新 executor 的 embed 状态（from_components 创建的 executor 需要单独设置）

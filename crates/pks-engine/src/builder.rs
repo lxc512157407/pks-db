@@ -94,6 +94,8 @@ pub struct PksDbBuilder {
     node_auth_config: Option<Arc<crate::distributed::node_auth::NodeAuthConfig>>,
     /// 归属章模式已显式设置（with_rls_mode）——pks.toml [security] 段不再覆盖。
     rls_mode_explicit: bool,
+    /// v1.6 S3：admin 双通道开关（默认 false）。
+    admin_enabled: bool,
 }
 
 impl PksDbBuilder {
@@ -149,6 +151,7 @@ impl PksDbBuilder {
             #[cfg(all(feature = "distributed", feature = "crypto-gm"))]
             node_auth_config: None,
             rls_mode_explicit: false,
+            admin_enabled: false,
         }
     }
 
@@ -204,6 +207,7 @@ impl PksDbBuilder {
             node_auth_config: None,
             rls_mode_explicit: false,
             engine_explicit: false,
+            admin_enabled: false,
         }
     }
 
@@ -225,6 +229,13 @@ impl PksDbBuilder {
         crate::auth::set_rls_mode(mode);
         // 标记已显式设置，防止 load_pks_toml_if_needed 的 [security] 段覆盖。
         self.rls_mode_explicit = true;
+        self
+    }
+
+    /// v1.6 S3：开启 admin 双通道（DSQP `operation: Admin` + MCP `admin` 工具）。
+    /// 默认 false（行为变更 #6：MCP admin 工具族默认不可用）。
+    pub fn with_admin_enabled(mut self, enabled: bool) -> Self {
+        self.admin_enabled = enabled;
         self
     }
 
@@ -615,6 +626,7 @@ impl PksDbBuilder {
             compute_node,
             Some(Arc::clone(&role_registry)),
             hook_registry,
+            self.admin_enabled,
         )?;
         #[cfg(not(feature = "distributed"))]
         let mut db = PksDb::from_components(
@@ -624,6 +636,7 @@ impl PksDbBuilder {
             audit_manager.clone(),
             Some(Arc::clone(&role_registry)),
             hook_registry,
+            self.admin_enabled,
         )?;
 
         #[cfg(feature = "distributed")]

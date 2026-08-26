@@ -24,5 +24,7 @@ pub use policy::{
     ensure_intent_policy_table, intent_policy_entity_def, GovernanceMode, IntentPolicy,
     IntentPolicyStore, SYS_INTENT_POLICY,
 };
-pub use stamp::{intent_gate_passed, stamp_intent_pass, IntentPassGuard, INTENT_PASS_STAMP};
+pub use stamp::{
+    intent_gate_passed, intent_match_result, stamp_intent_pass, IntentPassGuard, INTENT_PASS_STAMP,
+};
 pub use tokens::{operation_fingerprint, ConfirmTokenRegistry};

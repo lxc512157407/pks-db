@@ -69,6 +69,10 @@ pub const SYSTEM_TABLES: &[&str] = &[
     "__pks_users",
     "__pks_credentials",
     "__pks_roles",
+    // plan37 v1.6 S3/S5：意图策略系统表（intent_gate/policy.rs ensure 路径建，
+    // admin set_intent_policy / IntentDefenseHook 读）。策略治理元数据，
+    // 协议面不可直访（管理走 admin 双通道）。
+    "__pks_intent_policy",
 ];
 
 /// 判断表名是否为白名单内部系统表（精确匹配，非前缀）。

@@ -256,6 +256,13 @@ impl IntentPolicyStore {
                     .find(|(_, n)| n.as_str() == fields::POLICY)
                     .map(|(v, _)| v.to_json_value())
                     .unwrap_or(Value::Null);
+                // V3 编码往返兼容：Json 列经 bitcask 热区往返后退化为 String
+                // （fast_scan decode_v3_string 统一返回 SmallStr/String）——
+                // 字符串形态的 JSON 文本在此重新解析为对象。
+                let policy_json = match policy_json {
+                    Value::String(s) => serde_json::from_str::<Value>(&s).unwrap_or(Value::Null),
+                    other => other,
+                };
                 return match serde_json::from_value::<IntentPolicy>(policy_json) {
                     Ok(p) => Ok(Some(p)),
                     Err(e) => Err(crate::error::PksError::ValidationError(format!(

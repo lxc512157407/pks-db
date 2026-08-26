@@ -5,12 +5,23 @@
 mod tests {
     use super::record_lai_query;
     use crate::entity::EntityDef;
+    use crate::protocol::response::DsqpResponse;
     use crate::storage::learned_index::AdaptiveRouter;
     use dashmap::DashMap;
+    use serde_json::json;
     use serde_json::Value;
     use std::collections::HashMap;
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::RwLock;
+
+    #[cfg(feature = "payload_formats")]
+    use arrow_array::{Array, BooleanArray, Float64Array, Int64Array, StringArray};
+    #[cfg(feature = "payload_formats")]
+    use arrow_ipc::reader::StreamReader;
+    #[cfg(feature = "payload_formats")]
+    use arrow_schema::DataType;
+    #[cfg(feature = "payload_formats")]
+    use base64::Engine;
 
     #[test]
     fn l1_record_lai_query_recovers_from_poisoned_router_lock() {
@@ -33,6 +44,101 @@ mod tests {
         assert_eq!(features[0].table, "orders");
         assert_eq!(features[0].field, "_pk");
         assert_eq!(features[0].query_count, 1);
+    }
+
+    // ── v1.6 S4 验收：Arrow 往返 + JSON wire 零变化 ──────────────────
+
+    /// 验证 DsqpResponse 默认序列化不含 v1.6 新增字段（wire 零变化）。
+    #[test]
+    fn s4_json_wire_zero_change() {
+        let v = serde_json::to_value(&DsqpResponse::ok_empty("select", "t")).unwrap();
+        // v1.6 新增字段仅在显式设置时出现
+        assert!(v.get("response_format").is_none(), "response_format 应 skip_serializing_if");
+        assert!(v.get("data_arrow").is_none(), "data_arrow 应 skip_serializing_if");
+        assert!(v.get("impact").is_none());
+        assert!(v.get("confirm_token").is_none());
+        // 原有字段不变
+        assert_eq!(v.get("status").and_then(|s| s.as_str()), Some("success"));
+        assert_eq!(v.get("operation").and_then(|s| s.as_str()), Some("select"));
+    }
+
+    /// 验证 encode_data_arrow 空数据返回 None（不触发编码）。
+    #[cfg(feature = "payload_formats")]
+    #[test]
+    fn s4_encode_data_arrow_empty_returns_none() {
+        let result = DsqpExecutor::encode_data_arrow(&[]);
+        assert!(result.is_none());
+    }
+
+    /// 验证 encode_data_arrow 往返：编码 → 解码 → 行数据相等。
+    #[cfg(feature = "payload_formats")]
+    #[test]
+    fn s4_encode_data_arrow_roundtrip() {
+        let data: Vec<HashMap<String, Value>> = vec![
+            HashMap::from([
+                ("id".into(), json!(1)),
+                ("name".into(), json!("alice")),
+                ("score".into(), json!(95.5)),
+                ("active".into(), json!(true)),
+            ]),
+            HashMap::from([
+                ("id".into(), json!(2)),
+                ("name".into(), json!("bob")),
+                ("score".into(), json!(87.0)),
+                ("active".into(), json!(false)),
+            ]),
+        ];
+
+        let b64 = DsqpExecutor::encode_data_arrow(&data).expect("encode 应成功");
+        assert!(!b64.is_empty());
+
+        // 解码 base64 → Arrow IPC stream
+        let bytes = base64::engine::general_purpose::STANDARD.decode(&b64).unwrap();
+        let mut reader = arrow_ipc::reader::StreamReader::try_new(bytes.as_slice()).unwrap();
+        let batch = reader.next().unwrap().unwrap();
+
+        // 验证 schema 列名与类型
+        let fields: Vec<_> = batch.schema().fields().iter().map(|f| f.name()).collect();
+        assert_eq!(fields, vec!["id", "name", "score", "active"]);
+
+        // 验证行数据还原
+        let rows: Vec<HashMap<String, Value>> = (0..batch.num_rows())
+            .map(|i| {
+                let mut row = HashMap::new();
+                for (col_idx, col_name) in fields.iter().enumerate() {
+                    let col = batch.column(col_idx);
+                    let val = match col.data_type() {
+                        arrow_schema::DataType::Int64 => {
+                            let arr = col.as_any().downcast_ref::<arrow_array::Int64Array>().unwrap();
+                            Value::Number(if arr.is_null(i) { 0.into() } else { arr.value(i).into() })
+                        }
+                        arrow_schema::DataType::Float64 => {
+                            let arr = col.as_any().downcast_ref::<arrow_array::Float64Array>().unwrap();
+                            Value::Number(if arr.is_null(i) { 0.0.into() } else { serde_json::Number::from_f64(arr.value(i)).unwrap() })
+                        }
+                        arrow_schema::DataType::Boolean => {
+                            let arr = col.as_any().downcast_ref::<arrow_array::BooleanArray>().unwrap();
+                            Value::Bool(if arr.is_null(i) { false } else { arr.value(i) })
+                        }
+                        arrow_schema::DataType::Utf8 => {
+                            let arr = col.as_any().downcast_ref::<arrow_array::StringArray>().unwrap();
+                            Value::String(if arr.is_null(i) { String::new() } else { arr.value(i).to_string() })
+                        }
+                        _ => Value::Null,
+                    };
+                    row.insert(col_name.to_string(), val);
+                }
+                row
+            })
+            .collect();
+
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].get("id").and_then(|v| v.as_u64()), Some(1));
+        assert_eq!(rows[0].get("name").and_then(|v| v.as_str()), Some("alice"));
+        assert_eq!(rows[0].get("score").and_then(|v| v.as_f64()), Some(95.5));
+        assert_eq!(rows[0].get("active").and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(rows[1].get("id").and_then(|v| v.as_u64()), Some(2));
+        assert_eq!(rows[1].get("name").and_then(|v| v.as_str()), Some("bob"));
     }
 }
 
@@ -168,6 +274,21 @@ impl DsqpExecutor {
         self.enrich_response_metadata(req, &mut response);
         self.dispatch_change_events(req, &response);
         self.handle_cache_and_idempotent(req, &mut response);
+
+        // v1.6 S4：Arrow 载荷编码（response_format="arrow" 时触发；
+        // select/aggregate 两读路径；写响应数据量小维持 json）。
+        #[cfg(feature = "payload_formats")]
+        if req.response_format.as_deref() == Some("arrow")
+            && (req.operation == DsqpOperation::Select
+                || req.operation == DsqpOperation::Aggregate)
+            && response.error.is_none()
+        {
+            if let Some(b64) = crate::arrow_util::encode_data_arrow(&response.data) {
+                response.data_arrow = Some(b64);
+                response.data.clear();
+                response.response_format = Some("arrow".to_string());
+            }
+        }
 
         if req.operation == DsqpOperation::Select {
             #[cfg(feature = "learned-index")]
@@ -308,8 +429,17 @@ impl DsqpExecutor {
             // 安全修复：审计写入失败不再静默忽略（fail-open）。
             // 原实现 `let _ =` 丢弃错误，锁中毒后所有操作无审计记录。
             // 现在记录 warning 日志（不阻塞主流程，但留下痕迹供运维排查）。
+            //
+            // v1.6 S4 审计扩展：
+            // - agent_id 修正——原 "mcp-agent" 常量使所有主体归因失真；改取
+            //   task-local principal_ctx（无认证退化为常量，与 distributed
+            //   钩子路径 adapters.rs 同语义——ADR-039 主体口径要求）。
+            // - extend 写 {meta_why, meta_approval, intent_match_result}
+            //   （on_behalf_of 先例，零 schema 变更）。
+            let audit_agent_id = crate::intent_gate::gate::current_subject();
+            let extend = self.audit_extend_for(req);
             if let Err(e) = self.audit_manager.audit(
-                "mcp-agent",
+                &audit_agent_id,
                 crate::protocol::audit_log::AuditInput {
                     operation: &req.operation.to_string(),
                     table: &req.table,
@@ -322,7 +452,7 @@ impl DsqpExecutor {
                     rows_affected: response.data.len() as u64,
                     trace_id: req.trace_id.as_deref(),
                     ip: None,
-                    extend: None,
+                    extend: extend.as_ref(),
                     old_value: response.old_values.as_ref(),
                     new_value: response.new_values.as_ref(),
                 },
@@ -335,6 +465,33 @@ impl DsqpExecutor {
                 );
             }
         }
+    }
+
+    /// v1.6 S4：审计 extend 载荷——`{meta_why, meta_approval, intent_match_result}`。
+    ///
+    /// - `meta_why`/`meta_approval`：请求意图声明原值留痕（合规证据）。
+    /// - `intent_match_result`：闸门 L1 判定（matched|observed），经放行戳
+    ///   thread_local 传递；非闸门操作（无戳）不写该键。
+    /// 三键全空时返回 None（零 schema 变更，on_behalf_of 先例）。
+    fn audit_extend_for(&self, req: &DsqpRequest) -> Option<Value> {
+        let meta = req.meta.as_ref();
+        let why = meta.and_then(|m| m.why.as_deref());
+        let approval = meta.and_then(|m| m.approval.as_ref());
+        let match_result = crate::intent_gate::stamp::intent_match_result();
+        if why.is_none() && approval.is_none() && match_result.is_none() {
+            return None;
+        }
+        let mut obj = serde_json::Map::new();
+        if let Some(why) = why {
+            obj.insert("meta_why".into(), Value::String(why.to_string()));
+        }
+        if let Some(ap) = approval {
+            obj.insert("meta_approval".into(), ap.clone());
+        }
+        if let Some(m) = match_result {
+            obj.insert("intent_match_result".into(), Value::String(m.to_string()));
+        }
+        Some(Value::Object(obj))
     }
 
     /// 丰富响应元数据：trace_id, has_more, integrity_hash
@@ -482,5 +639,14 @@ impl DsqpExecutor {
             zv.apply_change(&req.table, key.as_bytes(), change_op);
         }
         true
+    }
+
+    // ── v1.6 S4：Arrow 载荷编码（委托 arrow_util）─────────────────────
+
+    /// 将 `Vec<HashMap<String, Value>>` 编码为 Arrow IPC stream 的 base64。
+    /// 实现见 `arrow_util.rs`（此处 delegte 保持历史位置）。
+    #[cfg(feature = "payload_formats")]
+    pub fn encode_data_arrow(data: &[HashMap<String, Value>]) -> Option<String> {
+        crate::arrow_util::encode_data_arrow(data)
     }
 }

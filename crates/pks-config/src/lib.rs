@@ -178,6 +178,9 @@ pub struct PksConfig {
     pub learning: LearningConfig,
     /// 安全配置
     pub security: SecurityConfig,
+    /// 管理双通道开关（v1.6 S3：DSQP Admin + MCP admin 工具；默认 false 关闭）
+    #[serde(default)]
+    pub admin_enabled: bool,
     /// 插件开关配置
     pub plugins: PluginConfig,
     /// 自动向量化配置（AI 原生核心功能）
@@ -202,6 +205,7 @@ impl Default for PksConfig {
             semantic_cache: SemanticCacheConfig::default(),
             learning: LearningConfig::default(),
             security: SecurityConfig::default(),
+            admin_enabled: false,
             plugins: PluginConfig::default(),
             embed: EmbedGlobalConfig::default(),
             audit: AuditConfig::default(),

@@ -17,22 +17,22 @@ use crate::protocol::{DsqpRequest, DsqpResponse};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-/// 动作类型枚举
+/// 动作类型枚举（对齐 DSQP v1.6 spec :793 target 轴：device/service/notification/internal）
 #[derive(Debug, Clone)]
 pub enum ActionType {
     Webhook,
     Trigger,
-    Notify,
+    Notification,
     Script,
 }
 
 impl ActionType {
-    /// 从字符串解析动作类型
+    /// 从字符串解析动作类型（支持旧名 "notify" 与 spec 对齐名 "notification"）
     #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Self {
         match s.to_lowercase().as_str() {
             "webhook" => ActionType::Webhook,
-            "notify" => ActionType::Notify,
+            "notify" | "notification" => ActionType::Notification,
             "script" => ActionType::Script,
             _ => ActionType::Trigger,
         }
@@ -88,7 +88,7 @@ impl DsqpExecutor {
         let result = match action {
             ActionType::Webhook => self.execute_webhook(target, &payload)?,
             ActionType::Trigger => self.execute_trigger(target, &payload)?,
-            ActionType::Notify => self.execute_notify(target, &payload)?,
+            ActionType::Notification => self.execute_notify(target, &payload)?,
             ActionType::Script => self.execute_script(target, &payload)?,
         };
 

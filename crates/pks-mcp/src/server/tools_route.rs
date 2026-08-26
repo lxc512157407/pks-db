@@ -16,8 +16,9 @@ pub fn route_operation(op: &str, args: &Value) -> Result<DsqpOperation, String> 
         "watch" => route_watch(args),
         "graph" => route_graph(args),
         "actuate" => route_actuate(args),
+        "admin" => Ok(DsqpOperation::Admin),
         _ => Err(format!(
-            "unknown operation: '{}' (expected: insert|query|update|delete|transact|memory|watch|graph|actuate)",
+            "unknown operation: '{}' (expected: insert|query|update|delete|transact|memory|watch|graph|actuate|admin)",
             op
         )),
     }

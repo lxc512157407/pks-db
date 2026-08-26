@@ -8,7 +8,6 @@
 use crate::entity::EntityDef;
 use crate::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::{Value, json};
-
 impl super::McpServer {
     // ════════════════════════════════════════════════════════════════════
     //  管理工具
@@ -194,37 +193,41 @@ impl super::McpServer {
         .to_string())
     }
 
-    /// admin：管理操作（backup/restore）
+    /// admin：管理操作（v1.6 S3 双通道共享动作层）
+    ///
+    /// 动作清单：
+    /// - create_table / list_tables / get_stats
+    /// - get_intent_policy / set_intent_policy
+    /// - add_intent_label / revoke_intent_label
+    /// - backup / restore
+    ///
+    /// 闸门：
+    /// - `admin_enabled == false` → 直接返回错误
+    /// - 超管校验由执行器层 `execute_admin` 负责
     pub fn call_admin(&self, args: &Value) -> Result<String, String> {
+        // v1.6 S3：admin_enabled 闸门（默认 false）
+        if !self.db.admin_enabled {
+            return Err(
+                "admin operations are disabled (set admin_enabled=true in config)".into(),
+            );
+        }
+
         let action = args
             .get("action")
             .and_then(|v| v.as_str())
-            .ok_or("missing 'action' field. Expected: backup|restore")?;
-        let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            .ok_or("missing 'action' field. Expected one of: create_table|list_tables|get_stats|get_intent_policy|set_intent_policy|add_intent_label|revoke_intent_label|backup|restore")?;
 
-        // 🟠-2 修复（batch 12 审计）：backup/restore 路径必须在 MCP 层做第一次校验，
-        // 防止恶意路径遍历（如 "../../../etc/passwd"）绕过后续执行器逻辑。
-        // validate_backup_path 会拒绝 .. / 绝对路径 / null 字节 + 强制 .pksb 扩展名。
+        // 路径校验：backup / restore 必须在 MCP 层做第一次校验
         if matches!(action, "backup" | "restore") {
+            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
             crate::protocol::validate::validate_backup_path(path).map_err(|e| e.to_string())?;
         }
 
-        let operation = match action {
-            "backup" => DsqpOperation::Backup,
-            "restore" => DsqpOperation::Restore,
-            _ => {
-                return Err(format!(
-                    "unknown admin action: '{}' (expected: backup|restore)",
-                    action
-                ));
-            }
-        };
-
+        // v1.6 S3：通过 DSQP Admin 协议通道走共享动作层（两入口一实现，D5）
         let req = DsqpRequest {
-            operation,
-            // EPMC-002 修复：执行器读 backup_path（非 data.path）。原写 data.path 导致
-            // execute_backup/restore 拿不到路径必报错，且连带绕过 validate_backup_path 路径校验。
-            backup_path: Some(path.to_string()),
+            operation: DsqpOperation::Admin,
+            action: Some(action.to_string()),
+            data: args.clone(),
             ..Default::default()
         };
 

@@ -1,10 +1,11 @@
 # Plan 37：DSQP v1.6 意图闸门落地（meta.why / pending_confirmation / admin 策略面）
 
-> **状态**：🚧 实施中（S0 ✅ 2026-08-26 完成，见 §5 阶段标记；下一阶段 S1）
+> **状态**：✅ 已完成（S0-S6 全绿，2026-08-27 收官；各阶段标记见 §5）
 > **规范依据**：`docs/dsqp.md` v1.6（2026-08-25 定稿，commit 966a24c3 入库）——§10.3.16 意图闸门、§10.3.5 admin 通道、DC-1（ADR-034）、ADR-010 分页、变更日志 :1843；**另含 2026-08-26 工作树未提交的 ADR-039 确认链安全加固修订**（dsqp.md:2318-2360：指纹含 meta.why / 原子消费 / 主体作用域 / TOCTOU 临界区 / 幂等作用域键 / token 生命周期审计——已并入本计划，行号按工作树口径）
 > **来源**：`docs/reports/20260825-todo.md` §0.6 v1.6 跟进清单 #1-#5
 > **前置**：plan34 拆分已闭合（feature 转发修复 1ab73d49）；registry 已申报 v1.6 版本号（未申报意图闸门能力）
 > **预计周期**：10.5~13.5 个工作日（S0-S6 七阶段；2026-08-26 拍板后扩权：admin 协议通道 +1 天、response_format +2 天、ADR-039 加固 +1 天；同日复核补 internal call 整链预检 +0.5 天）
+> **收官记录（2026-08-27）**：S1 闸门核心（16 单测）；S2 DC-1 物理删除 + 全量切闸；S3 admin 双通道（15 测）；S4 审计扩展 + 分页 legacy 拒绝 + response_format 校验 + arrow 编码（payload_formats feature 门控，5 验收测）+ rows_affected 口径统一 + actuate notification 枚举；S5 IntentDefenseHook（6 测）+ 随修两处真实缺口：`__pks_intent_policy` 漏 SYSTEM_TABLES 白名单（pks-protocol/system_tables.rs）、Json 列 bitcask V3 往返退化 String 的读取兼容（intent_gate/policy.rs load_from_table）；S6 registry 申报收割（intent_gate/pending_confirmation/meta_intent/admin_protocol/intent_defense + 条件 payload_formats）+ dsqp.md response_format 落章 + 全量回归绿（plan37 17 + admin 17 + s5 6 + arrow 5 + actuate 35 + mcp-sdk 6）。
 
 ---
 

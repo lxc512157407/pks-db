@@ -10,7 +10,7 @@
 use super::DsqpExecutor;
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 
 impl DsqpExecutor {
@@ -62,5 +62,567 @@ impl DsqpExecutor {
             error_code: None,
             ..Default::default()
         })
+    }
+}
+
+// ── S3 admin 双通道共享动作实现层 ───────────────────────────────────
+
+// v1.6 S3：admin 双通道共享动作实现层（两入口一实现，D5）。
+//
+// 提供 MCP `tools_admin` 与 DSQP `DsqpOperation::Admin` 共用的动作校验 /
+// 超管校验 / 审计收口一层。动作清单：
+// - create_table（可选 `security_policy` 写入意图策略表）
+// - list_tables / get_stats
+// - get_intent_policy / set_intent_policy
+// - add_intent_label / revoke_intent_label
+// - backup / restore
+
+/// Admin 动作名（DSQP `request.action` / MCP `args.action` 双入口统一）。
+pub mod actions {
+    pub const CREATE_TABLE: &str = "create_table";
+    pub const LIST_TABLES: &str = "list_tables";
+    pub const GET_STATS: &str = "get_stats";
+    pub const GET_INTENT_POLICY: &str = "get_intent_policy";
+    pub const SET_INTENT_POLICY: &str = "set_intent_policy";
+    pub const ADD_INTENT_LABEL: &str = "add_intent_label";
+    pub const REVOKE_INTENT_LABEL: &str = "revoke_intent_label";
+    pub const BACKUP: &str = "backup";
+    pub const RESTORE: &str = "restore";
+
+    pub const ALL: &[&str] = &[
+        CREATE_TABLE,
+        LIST_TABLES,
+        GET_STATS,
+        GET_INTENT_POLICY,
+        SET_INTENT_POLICY,
+        ADD_INTENT_LABEL,
+        REVOKE_INTENT_LABEL,
+        BACKUP,
+        RESTORE,
+    ];
+}
+
+/// Admin 动作分发入口（DSQP Admin + MCP admin 共用）。
+///
+/// 前置条件（调用方保证）：
+/// - `admin_enabled == true`（DSQP 路由 / MCP call_dsqp 已闸门）
+/// - `principal.is_super_admin()`（动作层超管校验）
+///
+/// 返回 `DsqpResponse`（DSQP 协议面）或 MCP 工具可自行包装为 JSON 字符串。
+pub fn dispatch_admin_action(
+    storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
+    action: &str,
+    args: &Value,
+) -> PksResult<DsqpResponse> {
+    match action {
+        actions::CREATE_TABLE => execute_create_table(storage, args),
+        actions::LIST_TABLES => execute_list_tables(storage),
+        actions::GET_STATS => execute_get_stats(storage),
+        actions::GET_INTENT_POLICY => execute_get_intent_policy(storage, args),
+        actions::SET_INTENT_POLICY => execute_set_intent_policy(storage, args),
+        actions::ADD_INTENT_LABEL => execute_add_intent_label(storage, args),
+        actions::REVOKE_INTENT_LABEL => execute_revoke_intent_label(storage, args),
+        actions::BACKUP => execute_backup(storage, args),
+        actions::RESTORE => execute_restore(storage, args),
+        _ => Err(crate::error::PksError::ValidationError(format!(
+            "unknown admin action: '{}' (expected: {})",
+            action,
+            actions::ALL.join("|")
+        ))),
+    }
+}
+
+// ── create_table ─────────────────────────────────────────────────────
+
+fn execute_create_table(
+    storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
+    args: &Value,
+) -> PksResult<DsqpResponse> {
+    let table_name = args
+        .get("table_name")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| {
+            crate::error::PksError::ValidationError("missing table_name".into())
+        })?;
+
+    let fields_arr = args
+        .get("fields")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| {
+            crate::error::PksError::ValidationError("missing fields array".into())
+        })?;
+
+    let mut fields = Vec::with_capacity(fields_arr.len());
+    for f in fields_arr {
+        let name = f
+            .get("name")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| {
+                crate::error::PksError::ValidationError("field missing name".into())
+            })?;
+        let ft_str = f
+            .get("field_type")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| {
+                crate::error::PksError::ValidationError(
+                    "field missing field_type".into(),
+                )
+            })?;
+        let field_type = match ft_str.to_lowercase().as_str() {
+            "i64" | "int64" | "int" => crate::entity::FieldType::I64,
+            "f64" | "float64" | "float" => crate::entity::FieldType::F64,
+            "string" | "str" => crate::entity::FieldType::String,
+            "bool" | "boolean" => crate::entity::FieldType::Bool,
+            "bytes" | "binary" => crate::entity::FieldType::Bytes,
+            _ => {
+                return Err(crate::error::PksError::ValidationError(format!(
+                    "unknown field_type: {}",
+                    ft_str
+                )))
+            }
+        };
+        fields.push(crate::entity::FieldDef {
+            name: name.to_string(),
+            field_type,
+            primary_key: f
+                .get("primary_key")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            nullable: f
+                .get("nullable")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            sensitive: f
+                .get("sensitive")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            hidden: f.get("hidden").and_then(|v| v.as_bool()).unwrap_or(false),
+            indexed: f.get("indexed").and_then(|v| v.as_bool()).unwrap_or(false),
+            zone_map: f.get("zone_map").and_then(|v| v.as_bool()).unwrap_or(false),
+            embed: f.get("embed").and_then(|v| v.as_bool()).unwrap_or(false),
+            ..Default::default()
+        });
+    }
+
+    // 可选 relations（plan31 2.3）。
+    let mut relations = std::collections::HashMap::new();
+    if let Some(rel_arr) = args.get("relations").and_then(|v| v.as_array()) {
+        let field_names: std::collections::HashSet<&str> =
+            fields.iter().map(|f| f.name.as_str()).collect();
+        for r in rel_arr {
+            let target_table = r
+                .get("target_table")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| {
+                    crate::error::PksError::ValidationError(
+                        "relation missing target_table".into(),
+                    )
+                })?;
+            let key = r
+                .get("key")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| {
+                    crate::error::PksError::ValidationError(
+                        "relation missing key (source field)".into(),
+                    )
+                })?;
+            let target_key = r
+                .get("target_key")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| {
+                    crate::error::PksError::ValidationError(
+                        "relation missing target_key".into(),
+                    )
+                })?;
+            if !field_names.contains(key) {
+                return Err(crate::error::PksError::ValidationError(format!(
+                    "relation key '{}' is not a declared field of table '{}'",
+                    key, table_name
+                )));
+            }
+            let access = match r.get("access").and_then(|v| v.as_str()) {
+                None | Some("auto") => crate::entity::relation::AccessLevel::Auto,
+                Some("explicit") => crate::entity::relation::AccessLevel::Explicit,
+                Some("private") => crate::entity::relation::AccessLevel::Private,
+                Some(s) => {
+                    return Err(crate::error::PksError::ValidationError(format!(
+                        "unknown relation access '{}'. Expected one of: auto|explicit|private",
+                        s
+                    )))
+                }
+            };
+            let name = r
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| format!("rel_{}_{}", key, target_table));
+            relations.insert(
+                name,
+                crate::entity::relation::RelationDef {
+                    target_table: target_table.to_string(),
+                    key: key.to_string(),
+                    target_key: target_key.to_string(),
+                    access,
+                },
+            );
+        }
+    }
+
+    let entity = crate::entity::EntityDef {
+        table_name: table_name.to_string(),
+        fields,
+        relations,
+        ..Default::default()
+    };
+
+    storage.create_table(&entity)?;
+
+    // v1.6 S3：create_table 可带 `security_policy` → 写意图策略系统表。
+    if let Some(policy_val) = args.get("security_policy") {
+        let policy: crate::intent_gate::IntentPolicy =
+            serde_json::from_value(policy_val.clone()).map_err(|e| {
+                crate::error::PksError::ValidationError(format!(
+                    "security_policy JSON 反序列化失败: {}",
+                    e
+                ))
+            })?;
+        // 标签晋升防蠕变：校验标签格式 + 上限。
+        for label in &policy.intent_labels {
+            if !crate::protocol::is_valid_why_label(label) {
+                return Err(crate::error::PksError::ValidationError(format!(
+                    "security_policy intent_labels 含非法标签 '{}'（需 ^[a-z][a-z0-9_]*$）",
+                    label
+                )));
+            }
+        }
+        if policy.intent_labels.len() > policy.label_cap {
+            return Err(crate::error::PksError::ValidationError(format!(
+                "intent_labels 数量 {} 超过 label_cap {}",
+                policy.intent_labels.len(),
+                policy.label_cap
+            )));
+        }
+        let store =
+            crate::intent_gate::IntentPolicyStore::new(std::sync::Arc::clone(storage));
+        store.set(table_name, &policy, "admin:create_table")?;
+    }
+
+    Ok(DsqpResponse {
+        status: "success".into(),
+        operation: crate::admin::actions::CREATE_TABLE.into(),
+        data: vec![serde_json::from_value(json!({
+            "table": table_name,
+            "fields": fields_arr.len(),
+        })).unwrap()],
+        ..Default::default()
+    })
+}
+
+// ── list_tables / get_stats ──────────────────────────────────────────
+
+fn execute_list_tables(
+    storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
+) -> PksResult<DsqpResponse> {
+    let tables = storage.list_tables()?;
+    let table_info: Vec<Value> = tables.iter().map(|t| json!({ "name": t })).collect();
+    Ok(DsqpResponse {
+        status: "success".into(),
+        operation: crate::admin::actions::LIST_TABLES.into(),
+        data: vec![serde_json::from_value(json!({ "tables": table_info })).unwrap()],
+        ..Default::default()
+    })
+}
+
+fn execute_get_stats(
+    storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
+) -> PksResult<DsqpResponse> {
+    let tables = storage.list_tables()?;
+    Ok(DsqpResponse {
+        status: "success".into(),
+        operation: crate::admin::actions::GET_STATS.into(),
+        data: vec![serde_json::from_value(json!({
+            "table_count": tables.len(),
+            "tables": tables,
+        })).unwrap()],
+        ..Default::default()
+    })
+}
+
+// ── intent policy 四动作 ─────────────────────────────────────────────
+
+fn execute_get_intent_policy(
+    storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
+    args: &Value,
+) -> PksResult<DsqpResponse> {
+    let table = args
+        .get("table")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| {
+            crate::error::PksError::ValidationError(
+                "get_intent_policy 缺少 table".into(),
+            )
+        })?;
+    let store =
+        crate::intent_gate::IntentPolicyStore::new(std::sync::Arc::clone(storage));
+    let policy = store.get(table)?;
+    Ok(DsqpResponse {
+        status: "success".into(),
+        operation: crate::admin::actions::GET_INTENT_POLICY.into(),
+        data: vec![serde_json::from_value(json!({
+            "table": table,
+            "policy": policy,
+        })).unwrap()],
+        ..Default::default()
+    })
+}
+
+fn execute_set_intent_policy(
+    storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
+    args: &Value,
+) -> PksResult<DsqpResponse> {
+    let table = args
+        .get("table")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| {
+            crate::error::PksError::ValidationError(
+                "set_intent_policy 缺少 table".into(),
+            )
+        })?;
+    let policy_val = args
+        .get("policy")
+        .ok_or_else(|| {
+            crate::error::PksError::ValidationError(
+                "set_intent_policy 缺少 policy".into(),
+            )
+        })?;
+    let mut policy: crate::intent_gate::IntentPolicy =
+        serde_json::from_value(policy_val.clone()).map_err(|e| {
+            crate::error::PksError::ValidationError(format!(
+                "security_policy JSON 反序列化失败: {}",
+                e
+            ))
+        })?;
+    // 标签晋升防蠕变：格式 + 上限校验。
+    for label in &policy.intent_labels {
+        if !crate::protocol::is_valid_why_label(label) {
+            return Err(crate::error::PksError::ValidationError(format!(
+                "intent_labels 含非法标签 '{}'（需 ^[a-z][a-z0-9_]*$）",
+                label
+            )));
+        }
+    }
+    if policy.intent_labels.len() > policy.label_cap {
+        return Err(crate::error::PksError::ValidationError(format!(
+            "intent_labels 数量 {} 超过 label_cap {}",
+            policy.intent_labels.len(),
+            policy.label_cap
+        )));
+    }
+    // 标签到期时间默认值：未设 TTL 时补 7 天（防蠕变）。
+    if policy.label_expires.is_empty() && !policy.intent_labels.is_empty() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        policy.label_expires = policy
+            .intent_labels
+            .iter()
+            .map(|l| (l.clone(), now + 7 * 24 * 3600))
+            .collect();
+    }
+    let store =
+        crate::intent_gate::IntentPolicyStore::new(std::sync::Arc::clone(storage));
+    let old = store.get(table)?;
+    store.set(table, &policy, "admin:set_intent_policy")?;
+    Ok(DsqpResponse {
+        status: "success".into(),
+        operation: crate::admin::actions::SET_INTENT_POLICY.into(),
+        data: vec![serde_json::from_value(json!({
+            "table": table,
+            "old_policy": old,
+            "new_policy": policy,
+        })).unwrap()],
+        ..Default::default()
+    })
+}
+
+fn execute_add_intent_label(
+    storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
+    args: &Value,
+) -> PksResult<DsqpResponse> {
+    let table = args
+        .get("table")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| {
+            crate::error::PksError::ValidationError(
+                "add_intent_label 缺少 table".into(),
+            )
+        })?;
+    let label = args
+        .get("label")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| {
+            crate::error::PksError::ValidationError(
+                "add_intent_label 缺少 label".into(),
+            )
+        })?;
+    if !crate::protocol::is_valid_why_label(label) {
+        return Err(crate::error::PksError::ValidationError(format!(
+            "非法标签 '{}'（需 ^[a-z][a-z0-9_]*$）",
+            label
+        )));
+    }
+    let ttl_secs = args
+        .get("ttl_secs")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(7 * 24 * 3600);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let expires = now + ttl_secs;
+
+    let store =
+        crate::intent_gate::IntentPolicyStore::new(std::sync::Arc::clone(storage));
+    let mut policy = store.get(table)?.unwrap_or_default();
+    if !policy.intent_labels.contains(&label.to_string()) {
+        policy.intent_labels.push(label.to_string());
+    }
+    policy
+        .label_expires
+        .insert(label.to_string(), expires);
+    if policy.intent_labels.len() > policy.label_cap {
+        return Err(crate::error::PksError::ValidationError(format!(
+            "intent_labels 数量 {} 超过 label_cap {}（标签晋升防蠕变）",
+            policy.intent_labels.len(),
+            policy.label_cap
+        )));
+    }
+    store.set(table, &policy, "admin:add_intent_label")?;
+    Ok(DsqpResponse {
+        status: "success".into(),
+        operation: crate::admin::actions::ADD_INTENT_LABEL.into(),
+        data: vec![serde_json::from_value(json!({
+            "table": table,
+            "label": label,
+            "expires": expires,
+        })).unwrap()],
+        ..Default::default()
+    })
+}
+
+fn execute_revoke_intent_label(
+    storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
+    args: &Value,
+) -> PksResult<DsqpResponse> {
+    let table = args
+        .get("table")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| {
+            crate::error::PksError::ValidationError(
+                "revoke_intent_label 缺少 table".into(),
+            )
+        })?;
+    let label = args
+        .get("label")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| {
+            crate::error::PksError::ValidationError(
+                "revoke_intent_label 缺少 label".into(),
+            )
+        })?;
+
+    let store =
+        crate::intent_gate::IntentPolicyStore::new(std::sync::Arc::clone(storage));
+    let mut policy = store.get(table)?.unwrap_or_default();
+    policy.intent_labels.retain(|l| l != label);
+    policy.label_expires.remove(label);
+    store.set(table, &policy, "admin:revoke_intent_label")?;
+    Ok(DsqpResponse {
+        status: "success".into(),
+        operation: crate::admin::actions::REVOKE_INTENT_LABEL.into(),
+        data: vec![serde_json::from_value(json!({
+            "table": table,
+            "label": label,
+        })).unwrap()],
+        ..Default::default()
+    })
+}
+
+// ── backup / restore（复用 executor 现有路径） ──────────────────────
+
+fn execute_backup(
+    storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
+    args: &Value,
+) -> PksResult<DsqpResponse> {
+    let path = args
+        .get("path")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| {
+            crate::error::PksError::ValidationError("backup 缺少 path".into())
+        })?;
+    crate::protocol::validate::validate_backup_path(path)?;
+    // TODO(S3 接线): 复用 DsqpExecutor::execute_backup 路径（需 extract 公法人）
+    Err(crate::error::PksError::Internal(
+        "admin backup 路径待 dispatch 接线（execute_backup_direct）".into(),
+    ))
+}
+
+fn execute_restore(
+    storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
+    args: &Value,
+) -> PksResult<DsqpResponse> {
+    let path = args
+        .get("path")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| {
+            crate::error::PksError::ValidationError("restore 缺少 path".into())
+        })?;
+    crate::protocol::validate::validate_backup_path(path)?;
+    // TODO(S3 接线): 复用 DsqpExecutor::execute_restore 路径
+    Err(crate::error::PksError::Internal(
+        "admin restore 路径待 dispatch 接线（execute_restore_direct）".into(),
+    ))
+}
+
+// ── DsqpExecutor 入口 ────────────────────────────────────────────────
+
+impl DsqpExecutor {
+    /// v1.6 S3：DSQP Admin 协议通道入口。
+    ///
+    /// 1. `admin_enabled` 闸门（false → `OPERATION_NOT_SUPPORTED`）
+    /// 2. `action` 非空校验
+    /// 3. 超管校验（`principal.is_super_admin()`）
+    /// 4. 分派共享动作层 `dispatch_admin_action`
+    pub fn execute_admin(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        if !self.admin_enabled {
+            return Ok(DsqpResponse {
+                status: "error".into(),
+                error_code: Some(crate::protocol::DsqpErrorCode::OperationNotSupported),
+                error: Some(
+                    "admin operations are disabled (set admin_enabled=true in config)".into(),
+                ),
+                operation: "admin".into(),
+                ..Default::default()
+            });
+        }
+
+        let action = req.action.as_deref().ok_or_else(|| {
+            crate::error::PksError::ValidationError("admin action is required".into())
+        })?;
+
+        let principal = crate::auth::principal_context::current()
+            .unwrap_or_else(crate::auth::Principal::anonymous);
+        if !principal.is_super_admin() {
+            return Ok(DsqpResponse {
+                status: "error".into(),
+                error_code: Some(crate::protocol::DsqpErrorCode::ActionNotAllowed),
+                error: Some("admin actions require super_admin".into()),
+                operation: "admin".into(),
+                ..Default::default()
+            });
+        }
+
+        dispatch_admin_action(&self.storage, action, &req.data)
     }
 }

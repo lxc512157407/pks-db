@@ -45,13 +45,14 @@ macro_rules! declare_dsqp_operations {
             pub fn requires_table(&self) -> bool {
                 !matches!(
                     self,
-                    Self::Metrics
-                        | Self::Backup
-                        | Self::Restore
-                        | Self::Begin
-                        | Self::Commit
-                        | Self::Rollback
-                        | Self::DropTable // DDL操作不需要table字段参数
+            Self::Metrics
+                | Self::Backup
+                | Self::Restore
+                | Self::Begin
+                | Self::Commit
+                | Self::Rollback
+                | Self::DropTable
+                | Self::Admin // 管理操作不依赖 table 字段（由 action 路由）
                 )
             }
         }
@@ -182,6 +183,11 @@ declare_dsqp_operations! {
     /// 查询基础监控指标（Plan 10 M3：返回 query_count/error_count/latency 快照）
     Metrics => "metrics",
 
+    // v1.6：admin 双通道（DSQP 协议 + MCP 工具；两入口一实现）
+    /// 管理动作路由（create_table/list_tables/get_stats/admin/get_intent_policy/
+    /// set_intent_policy/add_intent_label/revoke_intent_label），`action` 字段必填。
+    Admin => "admin",
+
     // v5.0: 空间索引（R-Tree）
     /// 空间窗口查询：MBR 与给定 bbox 相交的所有条目
     SpatialSearch => "spatial_search",
@@ -282,6 +288,8 @@ impl std::str::FromStr for DsqpOperation {
             "query_view" => Self::QueryView,
             "drop_table" => Self::DropTable,
             "metrics" => Self::Metrics,
+            // v1.6 admin 双通道
+            "admin" => Self::Admin,
             // v3.9 GraphStore 原生图查询 + v5.0 空间索引（R-Tree）：
             // 枚举经 declare_dsqp_operations! 新增后 from_str 漏补这 8 臂，
             // 导致 all_operation_names 报告的操作名 FromStr 拒收（MCP 清单与实际解析不一致）。

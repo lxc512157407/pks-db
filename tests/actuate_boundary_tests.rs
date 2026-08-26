@@ -45,8 +45,9 @@ mod actuate_boundary_tests {
             ActionType::Trigger
         ));
 
-        assert!(matches!(ActionType::from_str("notify"), ActionType::Notify));
-        assert!(matches!(ActionType::from_str("NOTIFY"), ActionType::Notify));
+        assert!(matches!(ActionType::from_str("notify"), ActionType::Notification));
+        assert!(matches!(ActionType::from_str("NOTIFY"), ActionType::Notification));
+        assert!(matches!(ActionType::from_str("notification"), ActionType::Notification));
 
         assert!(matches!(ActionType::from_str("script"), ActionType::Script));
         assert!(matches!(ActionType::from_str("SCRIPT"), ActionType::Script));
@@ -593,7 +594,7 @@ mod actuate_proptests {
             // 任何输入都应该返回有效的 ActionType（默认为 Trigger）
             match action {
                 ActionType::Webhook | ActionType::Trigger |
-                ActionType::Notify | ActionType::Script => {
+                ActionType::Notification | ActionType::Script => {
                     // 所有变体都是有效的
                 }
             }

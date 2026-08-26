@@ -185,6 +185,8 @@ pg-wire = ["dep:pgwire", "dep:postgres-types", "datafusion-integration", "dep:pk
 # metrics feature 已移除（2026-06-26）：prometheus crate 为死依赖，metrics feature 启用即编译失败
 # （group_commit_batch.rs 调了不存在的 metrics::counter!）。obs-prometheus 插件零依赖手拼文本，不走此 crate。
 full = ["http-server", "remote-embed", "sec-xinchuang"]
+# v1.6 S4：Arrow IPC 载荷编码（默认关闭，按需启用）
+payload_formats = ["pks-executor/payload_formats"]
 
 # ── 存储层增值能力 feature 化（编译时按需打包）──────────────────────────
 # 核心引擎（bitcask + pax_backend + pks_backend + codec + wal）永远编译。
@@ -480,6 +482,11 @@ static_assertions = "1.1"  # 编译时断言
 sqllogictest = "0.29.1"
 # 性能分析辅助
 # criterion-cycles = "0.1"  # CPU周期精确测量 - 暂时注释，包不可用
+# v1.6 S4：Arrow 往返测试依赖（payload_formats feature 门控）
+arrow-ipc = { version = "58" }
+arrow-array = { version = "58" }
+arrow-schema = { version = "58" }
+base64 = "0.22"
 
 [build-dependencies]
 # GLSL → SPIR-V 编译（纯 Rust，gpu feature 启用时使用）

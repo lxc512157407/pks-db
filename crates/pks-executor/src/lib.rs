@@ -318,6 +318,7 @@ mod dispatch;
 // mod dispatch_optimized;
 mod dispatch_guard;
 mod dispatch_post;
+mod arrow_util;
 mod dispatch_validate;
 /// Entity 定义持久化（plan34 #8 破环自 engine 挪入：engine 与 executor 均消费，
 /// 挪入 executor 后依赖方向 engine→executor 合法，反向环消除）

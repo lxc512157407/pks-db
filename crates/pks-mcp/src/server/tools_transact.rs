@@ -5,7 +5,7 @@
 /// - build_request_legacy：旧版格式直接使用底层 operation 字段构建请求
 ///
 /// legacy 操作解析复用 tools_translate::parse_legacy_operation。
-use crate::protocol::{DsqpOperation, DsqpRequest, Pagination};
+use crate::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -243,13 +243,14 @@ impl super::McpServer {
                     .collect(),
             );
         }
-        if let Some(limit) = args.get("limit").and_then(|v| v.as_u64()) {
-            let offset = args.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
-            // limit 上界限制（DSQP v1.5 标准：与 v2 路径 page_size.min(10000) 一致）
-            req.pagination = Some(Pagination {
-                limit: limit.min(10000),
-                offset,
-            });
+        // v1.6 S4：legacy limit/offset 收参物理删除（与 v2 路径 apply_pagination
+        // 同一口径——拍板 #2 无过渡窗，ADR-010 分页唯一口径 page/page_size）
+        if args.get("limit").is_some() || args.get("offset").is_some() {
+            return Err(
+                "invalid_request: legacy pagination parameters 'limit'/'offset' were removed \
+                 in DSQP v1.6; use 'page' (1-based) and 'page_size' instead"
+                    .to_string(),
+            );
         }
         // B55: score_threshold 非有限值忽略
         if let Some(v) = args.get("score_threshold").and_then(|v| v.as_f64())

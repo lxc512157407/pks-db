@@ -84,6 +84,14 @@ pub struct DsqpResponse {
     /// token 过期时刻（RFC 3339；默认 5 分钟 TTL）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<String>,
+    // ── DSQP v1.6 载荷协商（§10.3.16 变更日志 :1843，plan37 S4）──
+    /// 回显请求方协商结果：`"arrow"`（None/json = 默认 JSON wire，零变化）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_format: Option<String>,
+    /// Arrow IPC stream 的 base64（仅 response_format="arrow" 时承载；
+    /// 此时 `data` 为空数组——载荷改由本字段承载，见 plan37 S4 缺省设计）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_arrow: Option<String>,
 }
 
 impl Default for DsqpResponse {
@@ -113,6 +121,8 @@ impl Default for DsqpResponse {
             impact: None,
             confirm_token: None,
             expires_at: None,
+            response_format: None,
+            data_arrow: None,
         }
     }
 }
@@ -153,6 +163,8 @@ impl DsqpResponse {
             impact: None,
             confirm_token: None,
             expires_at: None,
+            response_format: None,
+            data_arrow: None,
         }
     }
 
@@ -186,6 +198,8 @@ impl DsqpResponse {
             impact: None,
             confirm_token: None,
             expires_at: None,
+            response_format: None,
+            data_arrow: None,
         }
     }
 
@@ -225,6 +239,8 @@ impl DsqpResponse {
             impact: None,
             confirm_token: None,
             expires_at: None,
+            response_format: None,
+            data_arrow: None,
         }
     }
 
@@ -347,6 +363,8 @@ impl DsqpResponse {
             impact: None,
             confirm_token: None,
             expires_at: None,
+            response_format: None,
+            data_arrow: None,
         }
     }
 
@@ -379,6 +397,8 @@ impl DsqpResponse {
             impact: None,
             confirm_token: None,
             expires_at: None,
+            response_format: None,
+            data_arrow: None,
         }
     }
 
@@ -420,6 +440,8 @@ impl DsqpResponse {
             impact: Some(impact),
             confirm_token: Some(confirm_token),
             expires_at: Some(expires_at),
+            response_format: None,
+            data_arrow: None,
         }
     }
 }

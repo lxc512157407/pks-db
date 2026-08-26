@@ -214,6 +214,8 @@ pub struct PksDb {
     /// 统一钩子注册中心（PksHook）。入口层共享实例——HTTP/mcp（访问记录②）
     /// 和分布式层（③闸门/④WAL/节点）都经此触发。None = 走旧路径（兼容）。
     pub hook_registry: Option<Arc<crate::hooks::HookRegistry>>,
+    /// v1.6 S3：admin 双通道开关（DSQP Admin + MCP admin 工具）。
+    pub admin_enabled: bool,
     /// plan31 2.1：实例持有 RoleRegistry 引用（管理面 CRUD 用；与
     /// executor/AuthzHook/state_machine 共享同一份实例）。
     pub(crate) role_registry: Arc<crate::auth::rbac::RoleRegistry>,
@@ -242,6 +244,7 @@ impl PksDb {
         >,
         role_registry: Option<Arc<crate::auth::rbac::RoleRegistry>>,
         hook_registry: Option<Arc<crate::hooks::HookRegistry>>,
+        admin_enabled: bool,
     ) -> PksResult<Self> {
         let entity_graph = Arc::new(dashmap::DashMap::new());
         let relation_graph = Arc::new(RelationGraph::new());
@@ -295,7 +298,8 @@ impl PksDb {
             .with_region_manager(region_mgr)
             .with_cache_manager(Arc::clone(&cache_manager))
             .with_ttl_manager(Arc::clone(&ttl_manager))
-            .with_audit_manager(audit_manager);
+            .with_audit_manager(audit_manager)
+            .with_admin_enabled(admin_enabled);
         #[cfg(feature = "mat-view")]
         let executor = executor.with_view_manager(view_manager);
         // D6/D9：注入 cdc_manager 和 cluster_scaler（在 Arc 包裹前）
@@ -355,6 +359,7 @@ impl PksDb {
             hook_registry,
             role_registry: role_registry
                 .unwrap_or_else(|| Arc::new(crate::auth::RoleRegistry::default())),
+            admin_enabled,
         })
     }
 

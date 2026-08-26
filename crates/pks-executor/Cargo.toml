@@ -51,6 +51,11 @@ smallvec = "1"
 crossbeam-channel = "0.5"
 # actuate webhook HTTPS 分支（remote-embed 门控；plan34 拆分漏转发——20260825 审计 🔴-1c）
 reqwest = { version = "0.12", features = ["json", "blocking"], optional = true }
+# v1.6 S4：response_format="arrow" 编码 + base64（DSQP 载荷协商）
+arrow-ipc = { version = "58", optional = true, default-features = false }
+arrow-array = { version = "58", optional = true, default-features = false }
+arrow-schema = { version = "58", optional = true, default-features = false }
+base64 = "0.22"
 
 [features]
 default = []
@@ -62,6 +67,8 @@ fulltext = ["dep:pks-fulltext"]
 approx-query = ["dep:pks-approx", "pks-storage/approx-query"]
 mat-view = ["dep:pks-matview"]
 learned-index = ["dep:pks-learned-index"]
+# v1.6 S4：DSQP response_format="arrow" 载荷协商（默认关闭——json 零变化）
+payload_formats = ["dep:arrow-ipc", "dep:arrow-array", "dep:arrow-schema"]
 # gpu：pks-gpu 为非 optional 常编依赖（root 同构，无 dep: 拉起）；
 # ash 重依赖由 pks-gpu 内部 gpu feature 门控自降级
 gpu = []

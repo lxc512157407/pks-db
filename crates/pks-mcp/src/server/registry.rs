@@ -258,22 +258,29 @@ pub const DSQP_EXTENSION_ID: &str = "io.pksdb/dsqp";
 /// **版本锚定**：version 必须与 `docs/dsqp.md` 头部版本一致（当前 v1.6，
 /// 2026-08-25）。规范升版时同步此处 + `tests/rmcp_spike_smoke.rs` 版本断言。
 ///
-/// **申报纪律**：features 只申报**已实现**能力。plan37 S0-S2 已实现意图闸门
-/// （meta.why / pending_confirmation / confirm_token / CONFIRM_INVALID 挑战-确认
-/// 链）并完成 DC-1（confirm 通道物理删除）；admin 协议通道（S3）与
-/// response_format（S4）未完，暂不申报——S6 全绿后统一收割。
+/// **申报纪律**：features 只申报**已实现**能力。plan37 S0-S6 已全部落地：
+/// 意图闸门（S1，meta.why / pending_confirmation / confirm_token /
+/// CONFIRM_INVALID 挑战-确认链）、DC-1 confirm 物理删除（S2）、admin 双通道
+/// （S3，DsqpOperation::Admin + MCP admin 工具一实现两入口）、载荷协商
+/// （S4，response_format="arrow" + data_arrow，feature payload_formats 门控）、
+/// IntentDefenseHook 防线（S5，enforce 表缺放行戳直写拦截）。
 pub fn dsqp_extension_settings() -> Value {
     let all_ops = crate::protocol::DsqpOperation::all_operation_names();
+    // payload_formats 为编译期可选能力（arrow 编码 feature 门控），按需申报
+    let mut features: Vec<&str> = vec![
+        "dry_run", "explain", "warnings", "type_safety",
+        "watch_poll", "watch_notification_push", "watch_stop",
+        "pipeline_serial", "pipeline_parallel",
+        "saga", "memory_scoped", "contains_filter",
+        "structured_when_conditions",
+        "intent_gate", "pending_confirmation", "meta_intent",
+        "admin_protocol", "intent_defense",
+    ];
+    #[cfg(feature = "payload_formats")]
+    features.push("payload_formats");
     json!({
         "version": "1.6",
         "supported_operations": all_ops,
-        "features": [
-            "dry_run", "explain", "warnings", "type_safety",
-            "watch_poll", "watch_notification_push", "watch_stop",
-            "pipeline_serial", "pipeline_parallel",
-            "saga", "memory_scoped", "contains_filter",
-            "structured_when_conditions",
-            "intent_gate", "pending_confirmation", "meta_intent"
-        ]
+        "features": features
     })
 }

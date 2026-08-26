@@ -146,6 +146,11 @@ pub struct DsqpRequest {
     /// 备份/恢复路径（Backup/Restore 使用）
     #[serde(default)]
     pub backup_path: Option<String>,
+    /// Admin 子动作（`operation: Admin` 时必填：create_table / list_tables /
+    /// get_stats / get_intent_policy / set_intent_policy /
+    /// add_intent_label / revoke_intent_label）。
+    #[serde(default)]
+    pub action: Option<String>,
     /// 向量字段名（多向量字段支持，默认 "$vector"）
     #[serde(default)]
     pub vector_field: Option<String>,
@@ -282,6 +287,7 @@ impl Default for DsqpRequest {
             filter_op: None,
             filter_value: None,
             backup_path: None,
+            action: None,
             vector_field: None,
             join_type: None,
             dry_run: None,

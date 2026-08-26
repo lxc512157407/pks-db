@@ -1127,6 +1127,18 @@ AI 发送：{"filters": {"status": "completed"}}
 
 > 分页响应字段：`total` 为符合条件总行数（不受 `page_size` 影响）；`has_more` 指示是否还有更多数据，AI 在下一次请求中将 `page`+1 即可翻页。`page`/`page_size` 是唯一分页接口（ADR-010）。
 
+### 载荷格式协商（v1.6）
+
+请求可携带 `response_format` 字段协商响应载荷格式：
+
+| 值 | 行为 |
+|:---|:---|
+| 省略 / `"json"` | 默认 JSON wire（`data` 数组承载行数据，零变化） |
+| `"arrow"` | 读类操作（Select/Aggregate）成功响应改由 `data_arrow` 承载 Arrow IPC stream 的 base64；此时 `data` 为空数组，`response_format` 回显 `"arrow"` |
+| 其他值 | `INVALID_REQUEST` 拒绝 |
+
+> 说明：`arrow` 为编译期可选能力（`payload_formats` feature，默认关闭）；未编译进二进制时协商 `"arrow"` 同样按非法值拒绝。空结果集不触发编码——`data_arrow` 缺省、`data` 保持空数组，与 json wire 一致。`data_arrow`/`response_format` 字段均 `skip_serializing_if`——默认 JSON wire 的响应序列化零变化。
+
 ### 智能错误响应
 
 当 AI 发送的请求有误时，数据库不仅返回错误信息，还返回**修正建议**和**正确的请求格式**：

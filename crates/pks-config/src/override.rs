@@ -80,6 +80,7 @@ impl ConfigOverride {
                 .as_ref()
                 .map(|o| o.apply(&base.security))
                 .unwrap_or_else(|| base.security.clone()),
+            admin_enabled: base.admin_enabled,
             plugins: self
                 .plugins
                 .as_ref()

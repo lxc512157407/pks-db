@@ -23,7 +23,7 @@ mod actuate_simple_tests {
             ActionType::from_str("trigger"),
             ActionType::Trigger
         ));
-        assert!(matches!(ActionType::from_str("notify"), ActionType::Notify));
+        assert!(matches!(ActionType::from_str("notify"), ActionType::Notification));
         assert!(matches!(ActionType::from_str("script"), ActionType::Script));
     }
 
@@ -38,7 +38,7 @@ mod actuate_simple_tests {
             ActionType::from_str("TRIGGER"),
             ActionType::Trigger
         ));
-        assert!(matches!(ActionType::from_str("NOTIFY"), ActionType::Notify));
+        assert!(matches!(ActionType::from_str("NOTIFY"), ActionType::Notification));
         assert!(matches!(ActionType::from_str("SCRIPT"), ActionType::Script));
     }
 
@@ -67,7 +67,7 @@ mod actuate_simple_tests {
             ActionType::from_str("WebHook"),
             ActionType::Webhook
         ));
-        assert!(matches!(ActionType::from_str("NoTIfY"), ActionType::Notify));
+        assert!(matches!(ActionType::from_str("NoTIfY"), ActionType::Notification));
         assert!(matches!(ActionType::from_str("ScRiPt"), ActionType::Script));
     }
 

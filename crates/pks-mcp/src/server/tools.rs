@@ -13,8 +13,8 @@
 /// - tools_route：9 个 DSQP 操作 → 内部 DsqpOperation 的智能路由
 /// - tools_translate：过滤器翻译、select 解析、聚合函数解析、legacy 操作解析等辅助函数
 use crate::protocol::{
-    AggregateField, AggregateFunction, AggregateSpec, DsqpRequest, OrderBy, Pagination,
-    SortDirection,
+    AggregateField, AggregateFunction, AggregateSpec, DsqpOperation, DsqpRequest, OrderBy,
+    Pagination, SortDirection,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -99,7 +99,15 @@ impl super::McpServer {
                 | "watch"
                 | "graph"
                 | "actuate"
+                | "admin"
         );
+
+        // v1.6 S3：admin 双通道闸门（admin_enabled == false → 拒绝）
+        if op_str == "admin" && !self.db.admin_enabled {
+            return Err(
+                "admin operations are disabled (set admin_enabled=true in config)".into(),
+            );
+        }
 
         // actuate 管理子动作拦截：create_table/list_tables/drop_table/get_stats/
         // backup|restore 这组能力只存在于 McpServer 层（tools_admin）。
@@ -214,6 +222,20 @@ impl super::McpServer {
     fn build_request_v2(&self, args: &Value, op: &str) -> Result<DsqpRequest, String> {
         let operation = route_operation(op, args)?;
 
+        // v1.6 S3：admin 双通道 — 直接透传 action + data，不走通用字段翻译
+        if operation == DsqpOperation::Admin {
+            let action = args
+                .get("action")
+                .and_then(|v| v.as_str())
+                .ok_or("missing 'action' field for admin operation")?;
+            return Ok(DsqpRequest {
+                operation: DsqpOperation::Admin,
+                action: Some(action.to_string()),
+                data: args.clone(),
+                ..Default::default()
+            });
+        }
+
         let table = args
             .get("table")
             .and_then(|v| v.as_str())
@@ -270,7 +292,7 @@ impl super::McpServer {
 
         // 分段填充各可选字段组（每段独立，互不依赖）
         self.apply_common_optional_fields(&mut req, args);
-        self.apply_pagination(&mut req, args);
+        self.apply_pagination(&mut req, args)?;
         self.apply_order_by(&mut req, args);
         self.apply_aggregate(&mut req, args)?;
         self.apply_dsqp_v15_fields(&mut req, args);
@@ -326,8 +348,17 @@ impl super::McpServer {
         }
     }
 
-    /// 分页（page/page_size 或旧版 limit/offset）
-    fn apply_pagination(&self, req: &mut DsqpRequest, args: &Value) {
+    /// 分页（page/page_size；v1.6 S4 物理删除 legacy limit/offset 收参——
+    /// 拍板 #2：无 deprecation 过渡窗，直接 INVALID_REQUEST + suggestion）
+    fn apply_pagination(&self, req: &mut DsqpRequest, args: &Value) -> Result<(), String> {
+        // legacy 参数物理删除：见到即拒（plan37 §4 行为变更——ADR-010 分页唯一口径）
+        if args.get("limit").is_some() || args.get("offset").is_some() {
+            return Err(
+                "invalid_request: legacy pagination parameters 'limit'/'offset' were removed \
+                 in DSQP v1.6; use 'page' (1-based) and 'page_size' instead"
+                    .to_string(),
+            );
+        }
         let page = args.get("page").and_then(|v| v.as_u64()).unwrap_or(1);
         // page_size 上界限制（DSQP v1.5 标准：最多 10000）
         let page_size = args
@@ -335,14 +366,7 @@ impl super::McpServer {
             .and_then(|v| v.as_u64())
             .unwrap_or(20)
             .min(10000);
-        if let Some(limit) = args.get("limit").and_then(|v| v.as_u64()) {
-            // 硬化：limit 也必须经过上限截断（与 page_size 一致），
-            // 否则用 limit 的客户端可请求 100x 的行数（最多到 validate_request
-            // 的 ABSOLUTE_MAX_LIMIT = 1M）。这里统一为 10000 上限。
-            let limit = limit.min(10000);
-            let offset = args.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
-            req.pagination = Some(Pagination { limit, offset });
-        } else if page > 1 || page_size != 20 {
+        if page > 1 || page_size != 20 {
             // 硬化：page 为 u64 且未封顶，(page-1)*page_size 用普通乘法会在
             // release 下静默回绕（debug 下 panic），回绕后的小 offset 可能绕过
             // 下游 validate_request 的 offset≤1M 校验。
@@ -354,6 +378,7 @@ impl super::McpServer {
                 offset: page.saturating_sub(1).saturating_mul(page_size),
             });
         }
+        Ok(())
     }
 
     /// 排序（支持 dir: "asc"/"desc" 新格式，向后兼容 desc: bool 旧格式）

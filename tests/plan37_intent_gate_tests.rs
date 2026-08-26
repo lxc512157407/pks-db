@@ -364,3 +364,19 @@ fn response_pending_confirmation_shape() {
     assert!(v.get("confirm_token").is_none());
     assert!(v.get("expires_at").is_none());
 }
+
+// ── v1.6 S4 验收：JSON wire 零变化 + Arrow 往返 ─────────────────────
+
+/// 验证 DsqpResponse 默认序列化不含 v1.6 新增字段（wire 零变化）。
+#[test]
+fn s4_json_wire_zero_change() {
+    let v = serde_json::to_value(&DsqpResponse::ok_empty("select", "t")).unwrap();
+    // v1.6 新增字段仅在显式设置时出现
+    assert!(v.get("response_format").is_none(), "response_format 应 skip_serializing_if");
+    assert!(v.get("data_arrow").is_none(), "data_arrow 应 skip_serializing_if");
+    assert!(v.get("impact").is_none());
+    assert!(v.get("confirm_token").is_none());
+    // 原有字段不变
+    assert_eq!(v.get("status").and_then(|s| s.as_str()), Some("success"));
+    assert_eq!(v.get("operation").and_then(|s| s.as_str()), Some("select"));
+}
