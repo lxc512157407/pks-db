@@ -139,6 +139,9 @@ pub mod distributed {
     #[cfg(feature = "distributed")]
     pub use crate::proto;
     pub use crate::raft_log;
+    pub use crate::reconciliation;
+    #[cfg(test)]
+    pub(crate) use crate::integration_tests::TestStorage;
     pub use crate::remote_backend;
     pub use crate::replication;
     pub use crate::runtime;
@@ -162,6 +165,9 @@ pub mod distributed {
 pub mod election;
 pub mod hlc;
 pub mod membership;
+/// 分布式对账（校验体系 ⑥）：Leader/Follower Raft 日志区间链式摘要比对，
+/// `ReconciliationHook` 挂 ⑤ after_batch 周期探测（插件优先，不装零开销）。
+pub mod reconciliation;
 pub mod remote_backend;
 pub mod replication;
 pub mod state_machine;

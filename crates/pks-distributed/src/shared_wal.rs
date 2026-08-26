@@ -449,6 +449,9 @@ impl SharedWal for PalfWal {
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let mut entry_clone = e.clone();
             entry_clone.lsn = WalLsn(lsn);
+            // LSN 重分配后 checksum 必须重算（checksum 覆盖 lsn 字段，
+            // 沿用写入方旧值 = read_from 侧 verify_checksum 必败）。
+            entry_clone.checksum = entry_clone.compute_checksum();
             let entry = PalfLogEntry::new(lsn, entry_clone, self.node_id, 0);
             guard.push(entry);
             lsns.push(lsn);

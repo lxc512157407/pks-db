@@ -104,8 +104,37 @@ pub struct InstallSnapshotRequest {
 pub struct InstallSnapshotResponse {
     /// 分片 ID（回显请求的 shard_id）
     pub shard_id: u32,
-    /// 响应方的当前任期号
+    /// 响方的当前任期号
     pub term: u64,
+}
+
+/// 对账探测请求（Leader → Follower，校验体系 ⑥ 区间摘要比对）
+///
+/// 与 AppendEntries 不同：不传日志本体，只请求 [start_index, end_index] 闭区间的
+/// 链式摘要（`reconciliation::digest_entries`）。响应摘要与 Leader 本地计算不一致
+/// = 该 Follower 日志区间分叉（静默损坏/位翻转/错位应用），触发对账告警。
+#[derive(Debug, Clone)]
+pub struct ReconcileRequest {
+    pub shard_id: u32,
+    pub term: u64,
+    pub leader_id: NodeId,
+    /// 区间起始 raft index（含）
+    pub start_index: u64,
+    /// 区间结束 raft index（含）
+    pub end_index: u64,
+}
+
+/// 对账探测响应
+#[derive(Debug, Clone)]
+pub struct ReconcileResponse {
+    pub shard_id: u32,
+    pub term: u64,
+    /// 实际计算的区间终点（Follower 日志短于请求区间时 < end_index，本身即分叉信号）
+    pub end_index: u64,
+    /// 区间链式摘要（32 字节，PKS-RECON-V1 域分隔种子）
+    pub digest: [u8; 32],
+    /// 区间条目数
+    pub entry_count: u64,
 }
 
 /// 复制传输抽象 trait
@@ -139,6 +168,20 @@ pub trait ReplicationTransport: Send + Sync {
         target: NodeId,
         request: InstallSnapshotRequest,
     ) -> Result<InstallSnapshotResponse, TransportError>;
+
+    /// 发送对账探测 RPC（Leader → Follower）：请求区间链式摘要并比对。
+    ///
+    /// 默认不支持——旧传输实现（含 gRPC 生产传输，proto 面未扩）返回错误，
+    /// `ReconciliationChecker` 将其归类为"不可达/不支持"，**不**误判为分叉。
+    fn reconcile(
+        &self,
+        _target: NodeId,
+        _request: ReconcileRequest,
+    ) -> Result<ReconcileResponse, TransportError> {
+        Err(TransportError::Other(
+            "reconcile unsupported by this transport".into(),
+        ))
+    }
 
     /// 获取传输层统计信息（可选，用于监控）
     fn stats(&self) -> TransportStats {
@@ -277,6 +320,12 @@ pub enum RpcMessage {
         request: InstallSnapshotRequest,
         reply_tx: crossbeam_channel::Sender<Result<InstallSnapshotResponse, TransportError>>,
     },
+    /// 对账探测（校验体系 ⑥）：测试侧从 receiver 循环里取请求、按自身日志副本
+    /// 计算 `digest_entries` 后回包。
+    Reconcile {
+        request: ReconcileRequest,
+        reply_tx: crossbeam_channel::Sender<Result<ReconcileResponse, TransportError>>,
+    },
 }
 
 impl InMemoryTransport {
@@ -377,6 +426,26 @@ impl ReplicationTransport for InMemoryTransport {
         let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         peer.tx
             .send(RpcMessage::InstallSnapshot { request, reply_tx })
+            .map_err(|_| TransportError::Unreachable(target))?;
+
+        reply_rx
+            .recv_timeout(self.rpc_timeout)
+            .map_err(|_| TransportError::Timeout(target))?
+    }
+
+    fn reconcile(
+        &self,
+        target: NodeId,
+        request: ReconcileRequest,
+    ) -> Result<ReconcileResponse, TransportError> {
+        let peers = self.peers.read();
+        let peer = peers
+            .get(&target)
+            .ok_or(TransportError::Unreachable(target))?;
+
+        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+        peer.tx
+            .send(RpcMessage::Reconcile { request, reply_tx })
             .map_err(|_| TransportError::Unreachable(target))?;
 
         reply_rx
