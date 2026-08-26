@@ -188,43 +188,42 @@ impl TableProvider for PksTableProvider {
         let hints = build_range_hints(filters, &self.visible_fields);
         // plan36 S2：lazy 表走流式扫描——chunk 按需解压（iter），分区数 =
         // 块数（并行度上限）。eager 表维持 plan29 Vec 语义（行为零变化）。
+        // plan37：无锁并行流（LazyChunkStream 直取，解码不串行化）。
         if self.storage.has_lazy_scan(&self.table) {
-            if projection.is_some_and(|idx| idx.is_empty()) {
-                // 空投影（count(*) 等）：流式路径同 ColumnarChunk::from_rows 语义——
-                // 出 0 列 chunk 靠 keys 钉行数。lazy 表 count 走 traits O(1) 计数，
-                // 这里保守全扫（列零接触，idx 行数求和优化留后续）。
-                let (iter, partitions) = self
-                    .storage
-                    .scan_columns_iter(&self.table, &[], &hints)
-                    .map_err(|e| {
-                        DataFusionError::External(
-                            format!("PKS scan_columns_iter failed: {e}").into(),
-                        )
-                    })?;
+            let names: Vec<String> = if projection.is_some_and(|idx| idx.is_empty()) {
+                // 空投影（count(*) 等）：出 0 列 chunk 靠 keys 钉行数
+                Vec::new()
+            } else {
+                target_fields.iter().map(|f| f.name.clone()).collect()
+            };
+            let out_fields = if projection.is_some_and(|idx| idx.is_empty()) {
+                Vec::new()
+            } else {
+                target_fields.to_vec()
+            };
+            let schema = fields_to_schema(&out_fields);
+            let stream = self
+                .storage
+                .as_any()
+                .downcast_ref::<crate::storage::pks_backend::PaxBackend>()
+                .map(|pax| {
+                    pax.lazy_chunk_stream(&self.table, &names, &hints)
+                        .map_err(|e| {
+                            DataFusionError::External(format!(
+                                "PKS lazy_chunk_stream failed: {e}"
+                            ).into())
+                        })
+                })
+                .transpose()?
+                .flatten();
+            if let Some((stream, _)) = stream {
                 return Ok(Arc::new(
                     crate::datafusion::pks_scan_exec::PksScanExec::new_streaming(
-                        iter,
-                        partitions,
-                        Vec::new(),
-                        fields_to_schema(&[]),
+                        stream, out_fields, schema,
                     ),
                 ));
             }
-            let names: Vec<String> = target_fields.iter().map(|f| f.name.clone()).collect();
-            let (iter, partitions) = self
-                .storage
-                .scan_columns_iter(&self.table, &names, &hints)
-                .map_err(|e| {
-                    DataFusionError::External(format!("PKS scan_columns_iter failed: {e}").into())
-                })?;
-            return Ok(Arc::new(
-                crate::datafusion::pks_scan_exec::PksScanExec::new_streaming(
-                    iter,
-                    partitions,
-                    target_fields.to_vec(),
-                    schema,
-                ),
-            ));
+            // lazy 源竞态消失（表被并发重开等极端情况）→ 落 eager 路径兜底
         }
         let (chunks, out_fields, out_schema) =
             if projection.is_some_and(|idx| idx.is_empty()) {

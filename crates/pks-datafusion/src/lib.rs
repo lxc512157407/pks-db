@@ -33,6 +33,9 @@ pub mod storage {
     pub mod pks_backend {
         pub use pks_common::storage_backend::*;
         pub use pks_common::value::{CompactValue, Row};
+        // plan37：无锁并行流需要真实 PaxBackend（downcast）与 LazyChunkStream
+        pub use pks_storage::pax_backend::pax_lazy_stream;
+        pub use pks_storage::pax_backend::PaxBackend;
         pub mod types {
             pub use pks_common::value::{CompactValue, Row, SmallStr};
         }

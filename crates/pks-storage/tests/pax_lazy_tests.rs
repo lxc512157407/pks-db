@@ -288,3 +288,50 @@ fn lazy_scan_merges_wal_delta() {
         "delta 行 qty=999 应可见"
     );
 }
+
+/// plan37：无锁并行流的游标正确性——4 线程争抢 next_chunk，行数/键集
+/// 不重不漏（与串行迭代器同语义，只是消费方并行）。
+#[test]
+fn lazy_parallel_stream_no_dup_no_miss() {
+    let dir = tempfile::tempdir().unwrap();
+    let rows_total: i64 = 50_000;
+    materialize(dir.path(), rows_total, CompressionAlgo::Zstd);
+
+    let lazy = PaxBackend::open_path_lazy(dir.path()).unwrap();
+    let (stream, partitions) = lazy
+        .lazy_chunk_stream("diff_t", &[], &HashMap::new())
+        .unwrap()
+        .expect("lazy 表应产出并行流");
+
+    let seen = std::sync::Mutex::new(std::collections::HashSet::<i64>::new());
+    let row_sum = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            let stream = &stream;
+            let seen = &seen;
+            let row_sum = &row_sum;
+            s.spawn(move || {
+                while let Some(res) = stream.next_chunk() {
+                    let chunk = res.expect("并行解码失败");
+                    row_sum.fetch_add(chunk.num_rows(), std::sync::atomic::Ordering::Relaxed);
+                    let mut g = seen.lock().unwrap();
+                    for k in &chunk.keys {
+                        assert!(g.insert(*k), "键 {k} 被重复产出");
+                    }
+                }
+            });
+        }
+    });
+
+    assert_eq!(
+        row_sum.load(std::sync::atomic::Ordering::Relaxed),
+        rows_total as usize,
+        "行数应无遗漏"
+    );
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        rows_total as usize,
+        "键集应无重复无遗漏"
+    );
+    assert!(partitions >= 1);
+}

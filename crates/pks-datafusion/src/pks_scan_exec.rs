@@ -44,11 +44,11 @@ enum ScanSource {
     /// DataFusion 对同一 plan 的多次执行会重新调 `scan()`（新 plan 新 chunks），
     /// 但防御性兜底：同一 plan 实例重复 execute 同一分区 = 响亮报错，不静默空数据。
     Chunks(Vec<Mutex<Option<ColumnarChunk>>>),
-    /// plan36 S2：lazy 块迭代器（存储侧按需解压单块）。共享 `Mutex` 包箱——
-    /// N 个 DataFusion 分区 execute 时各自 `next()` 抢 chunk（锁只在取下一块
-    /// 的瞬间持有，不跨 chunk→batch 转换），自然 work-stealing。
-    /// 迭代器耗尽后各分区收空流（分区数是并行度上限，不是数据切分承诺）。
-    Streaming(Mutex<Box<dyn Iterator<Item = PksResult<ColumnarChunk>> + Send>>),
+    /// plan37：lazy 无锁并行流。旧版把迭代器包 `Mutex`，`next()` 内的解压+解码
+    /// 被串行化（N 分区 work-stealing 退化为单线程解码，实测 29K 块 × 0.75ms
+    /// ≈ 22s/查询）。`LazyChunkStream::next_chunk` 以 AtomicUsize 游标推进，
+    /// 各分区并行解码同一只读 mmap——锁零持有，解码墙钟 ÷ 分区数。
+    Streaming(Arc<crate::storage::pks_backend::pax_lazy_stream::LazyChunkStream>),
 }
 
 /// PKS 列直出数据源 plan（叶子节点，无 children）。
@@ -82,16 +82,15 @@ impl PksScanExec {
         }
     }
 
-    /// plan36 S2 流式构造：chunk 由 `iter` 逐块产出（lazy 按需解压），
-    /// `partitions` 为并行度上限（与块总数解耦——DataFusion 按 target_partitions
-    /// 拉流，迭代器侧 work-stealing）。
+    /// plan37 无锁流式构造：chunk 由 `LazyChunkStream::next_chunk` 并行产出
+    /// （游标原子推进，解码锁外并行），`partitions` 由流自身报告
+    /// （并行度上限，与块总数解耦）。
     pub fn new_streaming(
-        iter: Box<dyn Iterator<Item = PksResult<ColumnarChunk>> + Send>,
-        partitions: usize,
+        stream: Arc<crate::storage::pks_backend::pax_lazy_stream::LazyChunkStream>,
         fields: Vec<FieldDef>,
         schema: SchemaRef,
     ) -> Self {
-        let partitions = partitions.max(1);
+        let partitions = stream.partitions().max(1);
         let properties = Arc::new(PlanProperties::new(
             EquivalenceProperties::new(Arc::clone(&schema)),
             Partitioning::UnknownPartitioning(partitions),
@@ -99,7 +98,7 @@ impl PksScanExec {
             Boundedness::Bounded,
         ));
         Self {
-            source: ScanSource::Streaming(Mutex::new(iter)),
+            source: ScanSource::Streaming(stream),
             fields,
             schema,
             properties,
@@ -190,19 +189,13 @@ impl ExecutionPlan for PksScanExec {
                     })?;
                 self.execute_chunk(chunk)
             }
-            ScanSource::Streaming(iter_lock) => {
-                // work-stealing：锁内只取下一块（不解码不转换——解码已在迭代器
-                // next() 内完成，锁窗口 = 状态推进本身），空 = 本分区无事可做。
-                let next = iter_lock
-                    .lock()
-                    .map_err(|_| {
-                        DataFusionError::Execution("PksScanExec: stream lock poisoned".to_string())
-                    })?
-                    .next();
-                match next {
+            ScanSource::Streaming(stream) => {
+                // plan37 无锁取块：游标 fetch_add 原子推进，解码（next_chunk 内
+                // 解压+转换）在各分区线程并行执行——不持有任何锁。
+                match stream.next_chunk() {
                     None => {
-                        // 迭代器耗尽：空流（分区存在但零数据——与其他分区共享
-                        // 同一迭代器，数据不会丢，只会被别的分区消费）
+                        // 流耗尽：空流（分区存在但零数据——与其他分区共享
+                        // 同一游标，数据不会丢，只会被别的分区消费）
                         Ok(Box::pin(RecordBatchStreamAdapter::new(
                             Arc::clone(&self.schema),
                             futures::stream::empty(),
