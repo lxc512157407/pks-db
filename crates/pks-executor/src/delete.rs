@@ -57,8 +57,11 @@ impl DsqpExecutor {
             });
         }
 
-        // 提供了 filters 但解析不出条件，同样拒绝删除（防止误删全表）
-        if filters.is_empty() {
+        // 提供了 filters 但解析不出条件，同样拒绝删除（防止误删全表）。
+        // 例外（v1.6 行为变更 #3）：意图闸门放行的空 filters Delete（确认重放
+        // 持戳）——客户端本就未提供 filters（req.filters 为空），解析结果为空
+        // 是预期形态而非"提供了却解析不出"，放行走全表删除（闸门已确认）。
+        if filters.is_empty() && !crate::intent_gate::intent_gate_passed() {
             return Ok(DsqpResponse {
                 status: "error".into(),
                 data: vec![],

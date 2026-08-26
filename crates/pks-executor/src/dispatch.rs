@@ -670,60 +670,42 @@ impl DsqpExecutor {
                 continue;
             }
             let policy = self.intent_policy_store.get(table)?;
-            if !dangerous {
-                // enforce 档写入：外层 meta.why 已过 L1 即视为覆盖（外层闸门已验）
-                if let Some(p) = policy
-                    && p.governance_mode == crate::intent_gate::GovernanceMode::Enforce
-                    && !crate::intent_gate::intent_gate_passed() // 外层未持戳 = 外层闸门没放行过
-                {
-                    return Ok(Some(DsqpResponse {
-                        status: "error".into(),
-                        operation: req.operation.to_string(),
-                        table: table.clone(),
-                        error: Some(format!(
-                            "pipeline step '{}' on table '{table}' is under enforce-mode \
-                             intent governance; declare meta.why on the outer request",
-                            req.operation
-                        )),
-                        error_code: Some(crate::protocol::DsqpErrorCode::MetaWhyRequired),
-                        retryable: Some(false),
-                        ..Default::default()
-                    }));
-                }
-                continue;
+            // enforce 档 + （危险步骤 | 任意写步骤）→ 外层声明匹配 why 才放行。
+            // 判据统一用「外层 meta.why 匹配」而非放行戳：外层 Saga/Pipeline
+            // 本身不是闸门操作（永不持戳），但内层步骤语义上继承外层声明——
+            // ADR-039 整链单确认：声明在外层验一次，内层零重发。
+            let under_enforce = policy
+                .as_ref()
+                .is_some_and(|p| p.governance_mode == crate::intent_gate::GovernanceMode::Enforce);
+            if !under_enforce {
+                continue; // observe/无策略：整链放行（毁灭性主闸门语义覆盖外层）
             }
-            // 危险步骤：策略 observe/无策略 = 外层放行（毁灭性主闸门语义已覆盖外层）；
-            // enforce 档 = 外层必须带匹配 why（闸门在外层已判定，此处只挡"外层
-            // 根本没过闸"的窗口——route 内层 EXEC-001 兜底仍在）。
-            if let Some(p) = policy
-                && p.governance_mode == crate::intent_gate::GovernanceMode::Enforce
-                && !crate::intent_gate::intent_gate_passed()
-            {
-                let meta_why = req.meta.as_ref().and_then(|m| m.why.as_deref());
-                let why_ok = meta_why
-                    .map(|w| {
-                        let now = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_secs();
-                        crate::protocol::is_valid_why_label(w) && p.matches(Some(w), now)
-                    })
-                    .unwrap_or(false);
-                if !why_ok {
-                    return Ok(Some(DsqpResponse {
-                        status: "error".into(),
-                        operation: req.operation.to_string(),
-                        table: table.clone(),
-                        error: Some(format!(
-                            "pipeline step '{op_str}' on table '{table}' is destructive \
-                             under enforce-mode governance; outer request requires \
-                             matching meta.why"
-                        )),
-                        error_code: Some(crate::protocol::DsqpErrorCode::MetaWhyRequired),
-                        retryable: Some(false),
-                        ..Default::default()
-                    }));
-                }
+            let meta_why = req.meta.as_ref().and_then(|m| m.why.as_deref());
+            let why_ok = meta_why
+                .map(|w| {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs();
+                    crate::protocol::is_valid_why_label(w)
+                        && policy
+                            .as_ref()
+                            .is_some_and(|p| p.matches(Some(w), now))
+                })
+                .unwrap_or(false);
+            if !why_ok {
+                return Ok(Some(DsqpResponse {
+                    status: "error".into(),
+                    operation: req.operation.to_string(),
+                    table: table.clone(),
+                    error: Some(format!(
+                        "pipeline step '{op_str}' on table '{table}' is under enforce-mode \
+                         intent governance; declare matching meta.why on the outer request"
+                    )),
+                    error_code: Some(crate::protocol::DsqpErrorCode::MetaWhyRequired),
+                    retryable: Some(false),
+                    ..Default::default()
+                }));
             }
         }
         Ok(None)

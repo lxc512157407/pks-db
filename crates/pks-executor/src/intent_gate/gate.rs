@@ -63,6 +63,9 @@ pub struct AuditEvent {
 pub struct IntentGate {
     tokens: ConfirmTokenRegistry,
     verifier: Box<dyn ApprovalVerifier>,
+    /// verify 档工单仓（与 record-only verifier 并行持有；策略
+    /// `approval_mode = "verify"` 时生效）。
+    ticket_verifier: std::sync::Arc<super::approval::StaticTicketVerifier>,
 }
 
 impl Default for IntentGate {
@@ -76,12 +79,20 @@ impl IntentGate {
         Self {
             tokens: ConfirmTokenRegistry::default(),
             verifier: Box::new(RecordOnlyVerifier),
+            ticket_verifier: std::sync::Arc::new(
+                super::approval::StaticTicketVerifier::new(),
+            ),
         }
     }
 
     pub fn with_verifier(mut self, v: Box<dyn ApprovalVerifier>) -> Self {
         self.verifier = v;
         self
+    }
+
+    /// verify 档工单仓访问（admin 工单动作管理面：upsert/revoke/枚举）。
+    pub fn ticket_verifier(&self) -> &std::sync::Arc<super::approval::StaticTicketVerifier> {
+        &self.ticket_verifier
     }
 
     /// token TTL（幂等 pending 缓存对齐用）。
@@ -182,11 +193,28 @@ impl IntentGate {
                 estimated_rows: g.estimated_rows,
                 why: Some(why),
             };
-            match self.verifier.verify(&check) {
-                ApprovalOutcome::Approved | ApprovalOutcome::Missing => {
-                    // Missing 不在此拦——verify 档由 ApprovalVerifier 自己拒；
-                    // record-only 档 Missing 时 pending 响应会提示带 approval 重发
+            // 审批档位分派：verify 走工单仓五维校验；record_only 走格式校验
+            let verify_mode = policy.is_some_and(|p| {
+                p.approval_mode == super::policy::ApprovalMode::Verify
+            });
+            let outcome = if verify_mode {
+                self.ticket_verifier.verify(&check)
+            } else {
+                self.verifier.verify(&check)
+            };
+            match outcome {
+                ApprovalOutcome::Approved => {}
+                // verify 档：缺凭据即拒（工单仓语义——凭证是唯一放行通道）；
+                // record-only 档：Missing 时 pending 响应提示带 approval 重发。
+                ApprovalOutcome::Missing if verify_mode => {
+                    return GateOutcome::Reject {
+                        code: crate::protocol::DsqpErrorCode::ApprovalRequired,
+                        message: "approval required: meta.approval with \
+                                  {ticket_id, token} is required for this table"
+                            .into(),
+                    };
                 }
+                ApprovalOutcome::Missing => {}
                 ApprovalOutcome::Rejected(reason) => {
                     return GateOutcome::Reject {
                         code: crate::protocol::DsqpErrorCode::ApprovalRequired,

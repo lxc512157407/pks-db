@@ -61,7 +61,7 @@ impl ApprovalVerifier for RecordOnlyVerifier {
 /// ```
 /// 工单面（tick_id → 状态/授权意图/行数上限/指定消费人）由审批器持有，
 /// 客户端只带 ticket_id + token（token 即"工单被批准"的持有证明）。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ApprovalTicket {
     /// 工单号（凭据匹配键）。
     pub ticket_id: String,
@@ -108,6 +108,11 @@ impl StaticTicketVerifier {
 
     pub fn is_empty(&self) -> bool {
         self.tickets.is_empty()
+    }
+
+    /// 枚举在册工单 ID（admin list 面；不回显 token）。
+    pub fn ticket_ids(&self) -> Vec<String> {
+        self.tickets.iter().map(|e| e.key().clone()).collect()
     }
 }
 

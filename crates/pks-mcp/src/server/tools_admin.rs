@@ -218,7 +218,7 @@ impl super::McpServer {
         let action = args
             .get("action")
             .and_then(|v| v.as_str())
-            .ok_or("missing 'action' field. Expected one of: create_table|list_tables|get_stats|get_intent_policy|set_intent_policy|add_intent_label|revoke_intent_label|backup|restore")?;
+            .ok_or("missing 'action' field. Expected one of: create_table|list_tables|get_stats|get_intent_policy|set_intent_policy|add_intent_label|revoke_intent_label|backup|restore|set_approval_ticket|revoke_approval_ticket|list_approval_tickets")?;
 
         // 路径校验：backup / restore 必须在 MCP 层做第一次校验
         if matches!(action, "backup" | "restore") {

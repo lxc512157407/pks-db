@@ -41,6 +41,17 @@ pub enum GovernanceMode {
     Enforce,
 }
 
+/// L3 审批档位（v1.6 收尾：spec 审批双档的档位选择面）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalMode {
+    /// 只做凭据格式校验 + 审计留痕（默认）。
+    #[default]
+    RecordOnly,
+    /// 工单仓五维校验（token 相等/一次性消费/授权意图/行数上限/跨主体）。
+    Verify,
+}
+
 /// 表级意图策略（policy 列的 JSON 结构）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IntentPolicy {
@@ -56,6 +67,11 @@ pub struct IntentPolicy {
     /// 是否要求 L3 审批凭据（verify 档走 ApprovalVerifier）。
     #[serde(default)]
     pub approval_required: bool,
+    /// 审批档位（v1.6 收尾：`"record_only"`（默认，格式校验+留痕）/
+    /// `"verify"`（StaticTicketVerifier 工单仓五维校验））。仅当
+    /// `approval_required = true` 时生效。
+    #[serde(default)]
+    pub approval_mode: ApprovalMode,
     /// 超过该行数的影响必须走 L2 确认（0 = 恒走确认，按毁灭性判定）。
     #[serde(default)]
     pub row_threshold: u64,
@@ -72,6 +88,7 @@ impl Default for IntentPolicy {
             label_expires: std::collections::HashMap::new(),
             governance_mode: GovernanceMode::Observe,
             approval_required: false,
+            approval_mode: ApprovalMode::RecordOnly,
             row_threshold: 0,
             label_cap: default_label_cap(),
         }

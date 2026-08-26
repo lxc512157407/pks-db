@@ -88,6 +88,10 @@ pub mod actions {
     pub const REVOKE_INTENT_LABEL: &str = "revoke_intent_label";
     pub const BACKUP: &str = "backup";
     pub const RESTORE: &str = "restore";
+    // v1.6 收尾：verify 档审批工单管理（StaticTicketVerifier 仓）
+    pub const SET_APPROVAL_TICKET: &str = "set_approval_ticket";
+    pub const REVOKE_APPROVAL_TICKET: &str = "revoke_approval_ticket";
+    pub const LIST_APPROVAL_TICKETS: &str = "list_approval_tickets";
 
     pub const ALL: &[&str] = &[
         CREATE_TABLE,
@@ -99,6 +103,9 @@ pub mod actions {
         REVOKE_INTENT_LABEL,
         BACKUP,
         RESTORE,
+        SET_APPROVAL_TICKET,
+        REVOKE_APPROVAL_TICKET,
+        LIST_APPROVAL_TICKETS,
     ];
 }
 
@@ -124,6 +131,21 @@ pub fn dispatch_admin_action(
         actions::REVOKE_INTENT_LABEL => execute_revoke_intent_label(storage, args),
         actions::BACKUP => execute_backup(storage, args),
         actions::RESTORE => execute_restore(storage, args),
+        actions::SET_APPROVAL_TICKET => Err(crate::error::PksError::ValidationError(
+            "set_approval_ticket requires the intent_gate ticket verifier; \
+             use the executor-bound dispatch path"
+                .into(),
+        )),
+        actions::REVOKE_APPROVAL_TICKET => Err(crate::error::PksError::ValidationError(
+            "revoke_approval_ticket requires the intent_gate ticket verifier; \
+             use the executor-bound dispatch path"
+                .into(),
+        )),
+        actions::LIST_APPROVAL_TICKETS => Err(crate::error::PksError::ValidationError(
+            "list_approval_tickets requires the intent_gate ticket verifier; \
+             use the executor-bound dispatch path"
+                .into(),
+        )),
         _ => Err(crate::error::PksError::ValidationError(format!(
             "unknown admin action: '{}' (expected: {})",
             action,
@@ -623,6 +645,84 @@ impl DsqpExecutor {
             });
         }
 
-        dispatch_admin_action(&self.storage, action, &req.data)
+        // v1.6 收尾：工单管理动作在 executor 侧处理（需要 intent_gate 的
+        // 工单仓——静态分发层无 executor 引用）。与其余动作共享超管闸门。
+        match action {
+            actions::SET_APPROVAL_TICKET => self.admin_set_approval_ticket(&req.data),
+            actions::REVOKE_APPROVAL_TICKET => self.admin_revoke_approval_ticket(&req.data),
+            actions::LIST_APPROVAL_TICKETS => self.admin_list_approval_tickets(),
+            _ => dispatch_admin_action(&self.storage, action, &req.data),
+        }
+    }
+
+    /// admin `set_approval_ticket`：写 verify 档工单（upsert 语义）。
+    fn admin_set_approval_ticket(&self, args: &Value) -> PksResult<DsqpResponse> {
+        let t: crate::intent_gate::approval::ApprovalTicket = serde_json::from_value(args.clone())
+            .map_err(|e| {
+                crate::error::PksError::ValidationError(format!(
+                    "approval ticket 反序列化失败（需 ticket_id/token/allowed_why/max_rows/subject）: {e}"
+                ))
+            })?;
+        if t.ticket_id.is_empty() || t.token.is_empty() {
+            return Err(crate::error::PksError::ValidationError(
+                "ticket_id/token must not be empty".into(),
+            ));
+        }
+        self.intent_gate.ticket_verifier().upsert(t.clone());
+        Ok(DsqpResponse {
+            status: "success".into(),
+            operation: actions::SET_APPROVAL_TICKET.into(),
+            data: vec![serde_json::from_value(json!({
+                "ticket_id": t.ticket_id,
+                "subject": t.subject,
+                "allowed_why": t.allowed_why,
+                "max_rows": t.max_rows,
+            }))
+            .unwrap()],
+            ..Default::default()
+        })
+    }
+
+    /// admin `revoke_approval_ticket`：撤销工单（幂等；不存在返回 found=false）。
+    fn admin_revoke_approval_ticket(&self, args: &Value) -> PksResult<DsqpResponse> {
+        let ticket_id = args
+            .get("ticket_id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| {
+                crate::error::PksError::ValidationError("missing ticket_id".into())
+            })?;
+        let found = self.intent_gate.ticket_verifier().revoke(ticket_id);
+        Ok(DsqpResponse {
+            status: "success".into(),
+            operation: actions::REVOKE_APPROVAL_TICKET.into(),
+            data: vec![serde_json::from_value(json!({
+                "ticket_id": ticket_id,
+                "found": found,
+            }))
+            .unwrap()],
+            ..Default::default()
+        })
+    }
+
+    /// admin `list_approval_tickets`：枚举在册工单（不回显 token——持有证明
+    /// 不暴露管理面）。
+    fn admin_list_approval_tickets(&self) -> PksResult<DsqpResponse> {
+        let ids: Vec<Value> = self
+            .intent_gate
+            .ticket_verifier()
+            .ticket_ids()
+            .into_iter()
+            .map(Value::String)
+            .collect();
+        Ok(DsqpResponse {
+            status: "success".into(),
+            operation: actions::LIST_APPROVAL_TICKETS.into(),
+            data: vec![serde_json::from_value(json!({
+                "ticket_ids": ids,
+                "count": ids.len(),
+            }))
+            .unwrap()],
+            ..Default::default()
+        })
     }
 }
