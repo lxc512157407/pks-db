@@ -27,18 +27,34 @@ rem   FreePhysicalMemory（plan36 S0 审计修正，误杀健康轮）。
 rem   报告：benches\reports\tpch_report.md（跑完自动按档位归档副本）
 rem ============================================================
 
-set "SF_MULT=100"
-set "BIN_NAME=tpch_bench-36e4bd306650d6fd.exe"
-set "BIN=F:\datachain\pks-db\target-plan36\release\deps\%BIN_NAME%"
+set "SF_MULT=%1"
+if "%SF_MULT%"=="" set "SF_MULT=100"
+rem 二进制自动发现：先从 release-fast deps 取最新 tpch_bench-*.exe
+rem （哈希随构建变，不可硬编码；构建步骤在门控后——确保含最新源码，
+rem 如 plan37 并行解码）。
+set "BIN="
+for /f "delims=" %%f in ('dir /b /o-d "D:\pks-cache\pks-db\target\release-fast\deps\tpch_bench-*.exe" 2^>nul') do if not defined BIN set "BIN=D:\pks-cache\pks-db\target\release-fast\deps\%%f"
+for %%I in ("%BIN%") do set "BIN_NAME=%%~nxI"
 set "VBS=F:\datachain\pks-db\benches\nightly_plan36_launch.vbs"
 set "GATELOG=F:\datachain\pks-db\benches\reports\nightly_plan36_gate.log"
 set "RUNLOG=F:\datachain\pks-db\benches\reports\plan36_sf%SF_MULT%_run.log"
 
 echo [%date% %time%] plan36 gate check SF_MULT=%SF_MULT% >> "%GATELOG%"
 
-if not exist "%BIN%" (
-  echo [X] 基准二进制不存在：%BIN%
-  echo [%date% %time%] ABORT: binary missing >> "%GATELOG%"
+rem 无条件重建 bench（release-fast，约 3-5 分钟）：哈希随构建变，旧的
+rem 未必含最新优化（如 plan37 并行解码）——3-5 分钟换正确性。
+echo [%date% %time%] BUILD: release-fast 重建 bench >> "%GATELOG%"
+cargo test --bench tpch_bench --features manual-bench,sql-full --profile release-fast --no-run > "F:\datachain\pks-db\benches\reports\plan36_build.log" 2>&1
+if errorlevel 1 (
+  echo [%date% %time%] ABORT: bench 构建失败，见 plan36_build.log >> "%GATELOG%"
+  pause
+  exit /b 1
+)
+set "BIN="
+for /f "delims=" %%f in ('dir /b /o-d "D:\pks-cache\pks-db\target\release-fast\deps\tpch_bench-*.exe" 2^>nul') do if not defined BIN set "BIN=D:\pks-cache\pks-db\target\release-fast\deps\%%f"
+for %%I in ("%BIN%") do set "BIN_NAME=%%~nxI"
+if not defined BIN (
+  echo [%date% %time%] ABORT: 构建后未找到 bench 二进制 >> "%GATELOG%"
   pause
   exit /b 1
 )
@@ -95,7 +111,7 @@ echo      这个窗口保持开着当看门狗（可最小化、可锁屏；别�
 echo      报告产出：benches\reports\tpch_report.md（跑完自动归档 plan36_sf%SF_MULT%_report.md）
 
 :watch
-%SystemRoot%\System32\timeout.exe /t 60 /nobreak >nul
+%SystemRoot%\System32\timeout.exe /t 60 /nobreak >nul 2>nul || ping -n 61 127.0.0.1 >nul
 tasklist | findstr /I "%BIN_NAME%" >nul 2>&1
 if errorlevel 1 goto done
 for /f %%a in ('powershell -NoProfile -Command "[math]::Floor((Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory).AvailableBytes/1GB)"') do set FREE=%%a
@@ -108,6 +124,14 @@ if %FREE% LSS 3 (
 goto watch
 
 :done
+rem 归档前校验本轮日志含完成标记（2026-08-25 实证：进程消失 ≠ 完成，
+rem 崩溃轮的 tpch_report.md 是上一轮的，不可冒充）。
+powershell -NoProfile -ExecutionPolicy Bypass -File "F:\datachain\pks-db\benches\check_round_complete.ps1" -LogPath "%RUNLOG%" >nul 2>&1
+if errorlevel 1 (
+  echo [!] 日志无完成标记（崩溃/被杀）——不归档报告，保留日志备查。
+  echo [%date% %time%] PARTIAL: sf=%SF_MULT% 无完成标记，仅日志 %RUNLOG% >> "%GATELOG%"
+  goto done_pause
+)
 if exist "F:\datachain\pks-db\benches\reports\tpch_report.md" copy /y "F:\datachain\pks-db\benches\reports\tpch_report.md" "F:\datachain\pks-db\benches\reports\plan36_sf%SF_MULT%_report.md" >nul
 echo.
 echo ==============================
@@ -115,4 +139,5 @@ echo plan36 基准结束（SF_MULT=%SF_MULT%）。
 echo 报告：benches\reports\tpch_report.md（归档副本 plan36_sf%SF_MULT%_report.md）
 echo 运行日志：%RUNLOG%
 echo [%date% %time%] DONE >> "%GATELOG%"
+:done_pause
 pause
