@@ -1,0 +1,288 @@
+//! 意图策略仓（DSQP v1.6 §10.3.16，plan37 S1）。
+//!
+//! 策略存系统表 `__pks_intent_policy`（table_name PK / policy JSON /
+//! updated_at / updated_by），ensure_* 惯例 storage-direct 建（绕开
+//! create_table 防审计/闸门递归）。内存缓存 + 系统表回源：
+//! 读路径（每请求 L1 查询）不扫盘，写路径（admin 动作）双写。
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use dashmap::DashMap;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::entity::entity_def::EntityDef;
+use crate::entity::field::{FieldDef, FieldType};
+use crate::entity::graph::RelationGraph;
+use crate::entity::registry::register_entity;
+use crate::error::PksResult;
+use crate::storage::pks_backend::{CompactValue, StorageBackend};
+
+/// 意图策略系统表名（双下划线前缀 = 系统内部表）。
+pub const SYS_INTENT_POLICY: &str = "__pks_intent_policy";
+
+/// 表字段名常量。
+pub mod fields {
+    pub const TABLE_NAME: &str = "table_name";
+    pub const POLICY: &str = "policy";
+    pub const UPDATED_AT: &str = "updated_at";
+    pub const UPDATED_BY: &str = "updated_by";
+}
+
+/// 治理档位（spec §10.3.16）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GovernanceMode {
+    /// 不匹配放行 + warnings 回传 + 强制审计 `intent_match_result: "observed"`。
+    #[default]
+    Observe,
+    /// 不命中即拦截（`INTENT_MISMATCH`）。
+    Enforce,
+}
+
+/// 表级意图策略（policy 列的 JSON 结构）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IntentPolicy {
+    /// 允许的意图标签集（L1 匹配面）。空集 + enforce = 全拦。
+    #[serde(default)]
+    pub intent_labels: Vec<String>,
+    /// 临时标签的到期时间（Unix 秒；标签晋升防蠕变——超期视为已撤销）。
+    #[serde(default)]
+    pub label_expires: std::collections::HashMap<String, u64>,
+    /// 治理档位（默认 observe）。
+    #[serde(default)]
+    pub governance_mode: GovernanceMode,
+    /// 是否要求 L3 审批凭据（verify 档走 ApprovalVerifier）。
+    #[serde(default)]
+    pub approval_required: bool,
+    /// 超过该行数的影响必须走 L2 确认（0 = 恒走确认，按毁灭性判定）。
+    #[serde(default)]
+    pub row_threshold: u64,
+    /// 每表标签上限（防蠕变；默认 20，超限 fail-closed）。
+    #[serde(default = "default_label_cap")]
+    pub label_cap: usize,
+}
+
+impl Default for IntentPolicy {
+    fn default() -> Self {
+        // 手写：serde(default = …) 只在反序列化生效，derive Default 会给 0
+        Self {
+            intent_labels: Vec::new(),
+            label_expires: std::collections::HashMap::new(),
+            governance_mode: GovernanceMode::Observe,
+            approval_required: false,
+            row_threshold: 0,
+            label_cap: default_label_cap(),
+        }
+    }
+}
+
+fn default_label_cap() -> usize {
+    20
+}
+
+/// 临时标签默认 TTL（秒）：7 天（spec 标签晋升防蠕变）。
+pub const DEFAULT_LABEL_TTL_SECS: u64 = 7 * 24 * 3600;
+
+impl IntentPolicy {
+    /// 当前时刻生效的标签集（过滤已过期临时标签）。
+    pub fn effective_labels(&self, now_unix: u64) -> Vec<String> {
+        self.intent_labels
+            .iter()
+            .filter(|l| {
+                self.label_expires
+                    .get(*l)
+                    .map(|&exp| now_unix < exp)
+                    .unwrap_or(true) // 永久标签无到期记录
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// L1 匹配：`meta.why` 是否命中生效标签集。
+    pub fn matches(&self, why: Option<&str>, now_unix: u64) -> bool {
+        match why {
+            Some(w) => self.effective_labels(now_unix).iter().any(|l| l == w),
+            None => false,
+        }
+    }
+}
+
+/// `__pks_intent_policy` 表定义（ensure_* 惯例，同 audit_table）。
+pub fn intent_policy_entity_def() -> EntityDef {
+    EntityDef {
+        table_name: SYS_INTENT_POLICY.into(),
+        fields: vec![
+            FieldDef {
+                name: fields::TABLE_NAME.into(),
+                field_type: FieldType::String,
+                primary_key: true,
+                indexed: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: fields::POLICY.into(),
+                field_type: FieldType::Json,
+                ..Default::default()
+            },
+            FieldDef {
+                name: fields::UPDATED_AT.into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: fields::UPDATED_BY.into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    }
+}
+
+/// 判断「表不存在」（与 audit_table::is_table_missing 同款语义，避免跨模块私有依赖）。
+fn is_table_missing(e: &crate::error::PksError) -> bool {
+    match e {
+        crate::error::PksError::TableNotFound(_) => true,
+        crate::error::PksError::StorageError(msg) => msg.contains("namespace not found"),
+        _ => false,
+    }
+}
+
+/// 确保策略表存在（幂等；storage namespace + entity_graph 双注册）。
+pub fn ensure_intent_policy_table(
+    storage: &Arc<dyn StorageBackend>,
+    entity_graph: &DashMap<String, EntityDef>,
+    relation_graph: &Arc<RelationGraph>,
+) -> PksResult<()> {
+    let registered = entity_graph.contains_key(SYS_INTENT_POLICY);
+    let ns_exists = storage.scan(SYS_INTENT_POLICY).is_ok();
+    if registered && ns_exists {
+        return Ok(());
+    }
+    let entity = intent_policy_entity_def();
+    if !ns_exists {
+        storage.create_table(&entity)?;
+    }
+    if !registered {
+        register_entity(entity_graph, relation_graph, entity);
+    }
+    Ok(())
+}
+
+/// 策略仓：内存缓存 + 系统表回源。
+///
+/// 缓存行有 5s 新鲜度（admin 改策略后至多 5s 生效——单机进程内；
+/// 表写路径 [`IntentPolicyStore::set`] 双写缓存保证本节点即刻生效）。
+pub struct IntentPolicyStore {
+    storage: Arc<dyn StorageBackend>,
+    cache: DashMap<String, (Option<IntentPolicy>, Instant)>,
+}
+
+impl IntentPolicyStore {
+    pub fn new(storage: Arc<dyn StorageBackend>) -> Self {
+        Self {
+            storage,
+            cache: DashMap::new(),
+        }
+    }
+
+    /// 查表策略。`None` = 无策略（D8：默认 observe 档语义，由 gate 处理）。
+    /// 系统表不存在（未 ensure）视为无策略——闸门静默放行非毁灭操作。
+    pub fn get(&self, table: &str) -> PksResult<Option<IntentPolicy>> {
+        if let Some(entry) = self.cache.get(table) {
+            let (cached, at) = entry.value();
+            if at.elapsed().as_secs() < 5 {
+                return Ok(cached.clone());
+            }
+        }
+        let loaded = self.load_from_table(table)?;
+        self.cache.insert(
+            table.to_string(),
+            (loaded.clone(), Instant::now()),
+        );
+        Ok(loaded)
+    }
+
+    /// 写表策略（admin 动作路径；写盘 + 双写缓存）。
+    pub fn set(
+        &self,
+        table: &str,
+        policy: &IntentPolicy,
+        updated_by: &str,
+    ) -> PksResult<()> {
+        let now = unix_now();
+        let policy_json = serde_json::to_value(policy)
+            .map_err(|e| crate::error::PksError::ValidationError(format!(
+                "intent policy serialize failed: {e}"
+            )))?;
+        let values = vec![
+            CompactValue::from_json_value(Value::String(table.to_string())),
+            CompactValue::from_json_value(policy_json),
+            CompactValue::from_json_value(Value::String(rfc3339_now())),
+            CompactValue::from_json_value(Value::String(updated_by.to_string())),
+        ];
+        // upsert 语义：replace_binary = PUT（主键相同覆盖，量级 = 每表一行）
+        let key = table_name_key(table);
+        self.storage.replace_binary(SYS_INTENT_POLICY, key, &values)?;
+        self.cache
+            .insert(table.to_string(), (Some(policy.clone()), Instant::now()));
+        Ok(())
+    }
+
+    fn load_from_table(&self, table: &str) -> PksResult<Option<IntentPolicy>> {
+        let rows = match self.storage.scan(SYS_INTENT_POLICY) {
+            Ok(r) => r,
+            Err(e) if is_table_missing(&e) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        for row in rows {
+            let hit = row
+                .values
+                .iter()
+                .zip(row.field_names.iter())
+                .find(|(_, n)| n.as_str() == fields::TABLE_NAME)
+                .and_then(|(v, _)| v.to_json_value().as_str().map(str::to_string))
+                .is_some_and(|t| t == table);
+            if hit {
+                let policy_json = row
+                    .values
+                    .iter()
+                    .zip(row.field_names.iter())
+                    .find(|(_, n)| n.as_str() == fields::POLICY)
+                    .map(|(v, _)| v.to_json_value())
+                    .unwrap_or(Value::Null);
+                return match serde_json::from_value::<IntentPolicy>(policy_json) {
+                    Ok(p) => Ok(Some(p)),
+                    Err(e) => Err(crate::error::PksError::ValidationError(format!(
+                        "corrupted intent policy for table '{table}': {e}"
+                    ))),
+                };
+            }
+        }
+        Ok(None)
+    }
+}
+
+fn table_name_key(table: &str) -> i64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in table.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    (h as i64).abs()
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn rfc3339_now() -> String {
+    // 秒级精度够用（策略表 updated_at 仅供人读；不做时区格式化）
+    format!("{}", unix_now())
+}
+

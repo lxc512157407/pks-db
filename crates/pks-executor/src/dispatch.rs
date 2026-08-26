@@ -137,6 +137,11 @@ impl DsqpExecutor {
             return Ok(reject);
         }
 
+        // Plan37 S1：意图闸门（仅策略表写操作走 L1/L2/L3）
+        if let Some(gate_resp) = self.check_intent_gate(req)? {
+            return Ok(gate_resp);
+        }
+
         // A50: 多租户安全沙箱检查 — 仅当已注册沙箱策略时生效（默认开放模式）
         self.check_sandbox(req)?;
 
@@ -471,6 +476,73 @@ impl DsqpExecutor {
             }));
         }
         Ok(None)
+    }
+
+    /// Plan37 S1：意图闸门预检（仅毁灭性写操作进入 L1/L2/L3）。
+    ///
+    /// - 非写操作直接跳过
+    /// - 非毁灭性写操作（有 filter 的 Delete、普通 Insert/Update）直接跳过
+    /// - 其余请求查策略表 → IntentGate::check → 可能返回 Pending/Reject 响应
+    fn check_intent_gate(
+        &self,
+        req: &DsqpRequest,
+    ) -> PksResult<Option<DsqpResponse>> {
+        if !is_write_op(&req.operation) {
+            return Ok(None);
+        }
+        let destructive = matches!(
+            req.operation,
+            DsqpOperation::Delete | DsqpOperation::DropTable | DsqpOperation::DropView
+        ) && req.filters.is_empty();
+        if !destructive
+            && !matches!(
+                req.operation,
+                DsqpOperation::Backup | DsqpOperation::Restore,
+            )
+        {
+            return Ok(None);
+        }
+        let policy = self.intent_policy_store.get(&req.table)?;
+        if policy.is_none() && !destructive {
+            return Ok(None);
+        }
+        let estimated_rows = match req.operation {
+            DsqpOperation::Insert
+            | DsqpOperation::Upsert
+            | DsqpOperation::BulkInsert
+            | DsqpOperation::BulkUpsert => 0,
+            _ => 0,
+        };
+        let subject = crate::intent_gate::gate::current_subject();
+        let g = crate::intent_gate::GateRequest {
+            req,
+            subject,
+            destructive,
+            estimated_rows,
+            audit: None,
+        };
+        match self.intent_gate.check(&g, policy.as_ref()) {
+            crate::intent_gate::GateOutcome::Pass { .. } => Ok(None),
+            crate::intent_gate::GateOutcome::Pending {
+                impact,
+                token,
+                expires_at_unix,
+            } => Ok(Some(DsqpResponse::pending_confirmation(
+                &req.operation.to_string(),
+                &req.table,
+                impact.to_json(),
+                token,
+                expires_at_unix.to_string(),
+            ))),
+            crate::intent_gate::GateOutcome::Reject { code, message } => Ok(Some(DsqpResponse {
+                status: "error".into(),
+                operation: req.operation.to_string(),
+                table: req.table.clone(),
+                error: Some(message),
+                error_code: Some(code),
+                ..Default::default()
+            })),
+        }
     }
 
     // ─── 路由分发 ───

@@ -290,6 +290,8 @@ pub mod actuate;
 
 /// 审计日志域（#12 破环自 protocol 挪入；见 audit/mod.rs 域注释）。
 pub mod audit;
+/// 意图闸门（DSQP v1.6 §10.3.16，plan37）：三层判定横切组件。
+pub mod intent_gate;
 pub use actuate::ActionType;
 pub mod actuate_helpers;
 mod admin;

@@ -285,11 +285,16 @@ pub struct DsqpExecutor {
     ///
     /// 非分布式模式下 `next_txn_id()` 使用此字段；分布式模式由 HLC 接管。
     pub(crate) txn_id_counter: AtomicU64,
+    /// Plan37 S1：意图闸门（token 仓 + 审批器 + 策略编排）。
+    pub(crate) intent_gate: crate::intent_gate::IntentGate,
+    /// Plan37 S1：策略查询缓存（系统表 → 内存，5s 新鲜度）。
+    pub(crate) intent_policy_store: crate::intent_gate::policy::IntentPolicyStore,
 }
 
 impl DsqpExecutor {
     /// 创建新的执行器实例
     pub fn new(storage: Arc<dyn StorageBackend>) -> Self {
+        let storage_for_policy = Arc::clone(&storage);
         Self {
             storage,
             entity_graph: Arc::new(DashMap::new()),
@@ -518,6 +523,10 @@ impl DsqpExecutor {
             // TXN_ID_COUNTER 迁移：实例级 txn_id 计数器，替代进程级 static。
             // 非分布式模式下 next_txn_id() 使用此字段；分布式模式由 HLC 接管。
             txn_id_counter: AtomicU64::new(1),
+            // Plan37 S1：意图闸门默认实例（零配置；S3 admin 双通道可换 verifier）。
+            intent_gate: crate::intent_gate::IntentGate::new(),
+            // Plan37 S1：策略查询缓存（共享 storage；get 对表不存在等退化）。
+            intent_policy_store: crate::intent_gate::policy::IntentPolicyStore::new(storage_for_policy),
         }
     }
 

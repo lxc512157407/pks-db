@@ -72,6 +72,18 @@ pub struct DsqpResponse {
     pub old_values: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub new_values: Option<Value>,
+    // ── DSQP v1.6 意图闸门（§10.3.16，plan37 S1）──
+    /// L2 影响预计算摘要（pending_confirmation 响应携带）：
+    /// `{table, estimated_rows, reversibility, delete_mode}`。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub impact: Option<Value>,
+    /// 确认令牌：客户端原样放入 `meta.confirm_token` 重发同一请求。
+    /// 按认证主体作用域隔离 + 绑定操作全值指纹（ADR-039）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirm_token: Option<String>,
+    /// token 过期时刻（RFC 3339；默认 5 分钟 TTL）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
 }
 
 impl Default for DsqpResponse {
@@ -98,6 +110,9 @@ impl Default for DsqpResponse {
             search_mode: None,
             old_values: None,
             new_values: None,
+            impact: None,
+            confirm_token: None,
+            expires_at: None,
         }
     }
 }
@@ -135,6 +150,9 @@ impl DsqpResponse {
             search_mode: None,
             old_values: None,
             new_values: None,
+            impact: None,
+            confirm_token: None,
+            expires_at: None,
         }
     }
 
@@ -165,6 +183,9 @@ impl DsqpResponse {
             search_mode: None,
             old_values: None,
             new_values: None,
+            impact: None,
+            confirm_token: None,
+            expires_at: None,
         }
     }
 
@@ -201,6 +222,9 @@ impl DsqpResponse {
             search_mode: None,
             old_values: None,
             new_values: None,
+            impact: None,
+            confirm_token: None,
+            expires_at: None,
         }
     }
 
@@ -320,6 +344,9 @@ impl DsqpResponse {
             search_mode: None,
             old_values: None,
             new_values: None,
+            impact: None,
+            confirm_token: None,
+            expires_at: None,
         }
     }
 
@@ -349,6 +376,50 @@ impl DsqpResponse {
             search_mode: None,
             old_values: None,
             new_values: None,
+            impact: None,
+            confirm_token: None,
+            expires_at: None,
+        }
+    }
+
+    /// 构造 `pending_confirmation` 响应（DSQP v1.6 §10.3.16 L2 挑战）。
+    ///
+    /// `status = "pending_confirmation"`（success/error 之外的第三态）；
+    /// `impact` 为影响预计算摘要（table/estimated_rows/reversibility/delete_mode）；
+    /// 客户端将 `confirm_token` 原样放入 `meta.confirm_token` 重发同一请求；
+    /// `expires_at` 为 token 过期时刻（RFC 3339）。提示语走 `message` 字段。
+    pub fn pending_confirmation(
+        operation: &str,
+        table: &str,
+        impact: Value,
+        confirm_token: String,
+        expires_at: String,
+    ) -> Self {
+        Self {
+            status: "pending_confirmation".into(),
+            data: vec![],
+            total: None,
+            operation: operation.into(),
+            table: table.into(),
+            integrity_hash: None,
+            page: None,
+            page_size: None,
+            error: None,
+            error_code: None,
+            retryable: Some(false),
+            suggestion: None,
+            warnings: Vec::new(),
+            explain: None,
+            valid: None,
+            trace_id: None,
+            has_more: None,
+            truncated: None,
+            search_mode: None,
+            old_values: None,
+            new_values: None,
+            impact: Some(impact),
+            confirm_token: Some(confirm_token),
+            expires_at: Some(expires_at),
         }
     }
 }

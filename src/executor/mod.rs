@@ -13,6 +13,7 @@ pub use pks_executor::dedup_graph_altindex_camal;
 pub use pks_executor::entity_persist;
 pub use pks_executor::execution;
 pub use pks_executor::field_security;
+pub use pks_executor::intent_gate;
 pub use pks_executor::paper_ops;
 pub use pks_executor::pipeline;
 pub use pks_executor::planner;
