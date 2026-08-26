@@ -108,9 +108,25 @@ pub fn flush_table_to_file_with(
     // 而 WAL 可能已轮转不再重放 → 检查点数据丢失。临时文件 + rename 保证目标路径
     // 要么是完整的旧文件、要么是完整的新文件，绝不出现中间态。
     pks_common::io_util::pks_atomic_write_stream(path, |w| {
+        // 故障注入（failpoints feature）：写路径 IO 失败必须干净上抛，
+        // 目标文件保持原状（原子性）+ tmp 清理（io_util 错误路径）。
+        #[cfg(feature = "failpoints")]
+        fail::fail_point!("pax_flush_write", |_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "injected pax_flush_write failure",
+            ))
+        });
         write_header(w, table, field_names)?;
         write_field_names(w, field_names)?;
         for block in &table.blocks {
+            #[cfg(feature = "failpoints")]
+        fail::fail_point!("pax_block_write", |_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    "injected pax_block_write failure",
+                ))
+            });
             write_pax_block_with(w, block, algo)?;
         }
         // plan33：尾部聚类键 TLV（reserved[0] 标志有段；v2 读侧见标志不识

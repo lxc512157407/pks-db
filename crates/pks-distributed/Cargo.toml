@@ -15,6 +15,7 @@ publish = false
 description = "PKS-DB distributed layer (Raft/CDC/sharding/scaling)"
 
 [dependencies]
+fail = { version = "0.5", optional = true }
 pks-common = { path = "../pks-common" }
 pks-bitcask = { path = "../pks-bitcask" }
 pks-storage = { path = "../pks-storage" }
@@ -46,6 +47,7 @@ hyper-util = { version = "0.1", features = ["tokio"], optional = true }
 http-body-util = { version = "0.1", optional = true }
 
 [features]
+failpoints = ["dep:fail", "fail/failpoints"]
 default = []
 # grpc 面（与根包 distributed feature 对齐：proto + http-server）
 distributed = ["grpc"]

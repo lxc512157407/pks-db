@@ -6,6 +6,7 @@ rust-version = "1.95"
 publish = false
 
 [dependencies]
+fail = { version = "0.5", optional = true }
 pks-common = { path = "../pks-common" }
 pks-bitcask = { path = "../pks-bitcask" }
 pks-plugin-core = { path = "../pks-plugin-core" }
@@ -44,6 +45,8 @@ serial_test = "3"
 rstest = "0.26.1"
 
 [features]
+# fail-rs 故障注入（仅 failpoints feature；与 pks-bitcask 同款门控）
+failpoints = ["dep:fail", "fail/failpoints"]
 approx-query = ["dep:pks-approx"]
 # crypto-gm 需转发 pks-bitcask：column_chunk_secure 的 provider_from_env
 # cfg 门在 pks-bitcask 侧，漏转发则单 crate 测试 secure 链断（missing PAX

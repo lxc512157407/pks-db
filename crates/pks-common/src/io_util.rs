@@ -89,16 +89,25 @@ where
     }
     let tmp_path = atomic_tmp_path(path);
     {
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .open(&tmp_path)?;
-        let mut w = std::io::BufWriter::new(file);
-        write_fn(&mut w)?;
-        w.flush()?;
-        // fsync 文件内容（rename 前必须确保数据落盘）
-        w.get_ref().sync_all()?;
+        let result = (|| -> std::io::Result<()> {
+            let file = OpenOptions::new()
+                .create(true)
+                .truncate(true)
+                .write(true)
+                .open(&tmp_path)?;
+            let mut w = std::io::BufWriter::new(file);
+            write_fn(&mut w)?;
+            w.flush()?;
+            // fsync 文件内容（rename 前必须确保数据落盘）
+            w.get_ref().sync_all()?;
+            Ok(())
+        })();
+        if let Err(e) = result {
+            // 写入失败：目标路径保持原状（原子性保证），tmp 须清理——
+            // 此前泄漏（PID+TID 命名文件残留磁盘），故障注入测试可复现。
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(e);
+        }
     }
     // 原子 rename（同文件系统内目录项交换）
     std::fs::rename(&tmp_path, path)?;

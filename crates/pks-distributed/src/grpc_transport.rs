@@ -170,6 +170,15 @@ impl GrpcTransport {
         Req: ProstMessage,
         Resp: ProstMessage + Default,
     {
+        // 故障注入（failpoints feature）：2PC/Raft RPC 发送失败必须干净
+        // 上抛（调用方重试/熔断），不得 panic。
+        #[cfg(feature = "failpoints")]
+        fail::fail_point!("grpc_send_unary", |_| {
+            Err(TransportError::Other(format!(
+                "injected grpc_send_unary failure for node {}",
+                target.0
+            )))
+        });
         let addr = self
             .peer_addrs
             .get(&target)

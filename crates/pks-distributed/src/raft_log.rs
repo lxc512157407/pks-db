@@ -356,6 +356,13 @@ impl RaftLogStore {
             return Ok(());
         }
 
+        // 故障注入（failpoints feature）：写 WAL 失败必须干净上抛，
+        // 不得 panic 或静默吞（组提交调用方据此决定重试/报错）。
+        #[cfg(feature = "failpoints")]
+        fail::fail_point!("raft_log_append", |_| {
+            Err(io::Error::new(io::ErrorKind::Other, "injected raft_log_append failure"))
+        });
+
         // 1. 序列化并写入 BufWriter
         let mut buf = Vec::new();
         for entry in entries {
@@ -422,6 +429,10 @@ impl RaftLogStore {
 
     /// 同步 fsync（阻塞等待完成）
     pub fn sync(&mut self) -> io::Result<()> {
+        #[cfg(feature = "failpoints")]
+        fail::fail_point!("raft_log_sync", |_| {
+            Err(io::Error::new(io::ErrorKind::Other, "injected raft_log_sync failure"))
+        });
         self.file.flush()?;
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let last_index = self.next_index.saturating_sub(1);

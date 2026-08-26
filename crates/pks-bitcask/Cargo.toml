@@ -20,7 +20,7 @@ learned-index = ["dep:pks-learned-index"]
 crypto-gm = ["pks-crypto/crypto-gm"]
 # 与根包 failpoints 同名转发：journal/core.rs append/sync 路径 fail-rs 注入点
 # （plan34 拆分后注入点随迁，但 feature/依赖漏声明——宏在所有构建形态下不编译，20260825 审计 🔴-2）
-failpoints = ["dep:fail"]
+failpoints = ["dep:fail", "fail/failpoints"]
 
 [dependencies]
 pks-common = { path = "../pks-common" }
