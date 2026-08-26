@@ -1,7 +1,7 @@
 //! PAX 持久化：表级加载
 
 use super::pax_io::{PAX_MAGIC, PAX_VERSION, PaxFileHeader};
-use super::pax_io_read::read_pax_block_from_slice;
+use super::pax_io_read::{read_pax_block_from_slice, read_pax_block_v3_from_slice};
 use pks_common::entity::EntityDef;
 use memmap2::Mmap;
 use std::fs::File;
@@ -144,7 +144,8 @@ fn validate_header(data: &[u8], pos: &mut usize) -> io::Result<()> {
             "Invalid PAX magic",
         ));
     }
-    if header.version != PAX_VERSION && !(header.version == 1 && PAX_VERSION == 2) {
+    // v1/v2 旧文件仍可读（块帧无 CRC，读侧按版本选路）；仅拒绝未知高版本。
+    if header.version == 0 || header.version > PAX_VERSION {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "Unsupported PAX version",
@@ -163,8 +164,13 @@ fn load_blocks(
     // 重新读取 header 获取 num_blocks（已在 validate 中消费）
     let header = read_header(data)?;
 
+    let has_block_crc = header.version >= 3;
     for _ in 0..header.num_blocks {
-        let (block, new_pos) = read_pax_block_from_slice(&data[*pos..], num_columns)?;
+        let (block, new_pos) = if has_block_crc {
+            read_pax_block_v3_from_slice(&data[*pos..], num_columns)?
+        } else {
+            read_pax_block_from_slice(&data[*pos..], num_columns)?
+        };
         *pos += new_pos;
         let block_idx = table.blocks.len();
 

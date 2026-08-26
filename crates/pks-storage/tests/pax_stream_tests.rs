@@ -142,11 +142,15 @@ fn pax_stream_idx_offsets_point_at_block_boundaries() {
     assert_eq!(idx[1].1, 1024);
     assert_eq!((idx[1].2, idx[1].3), (1024, 2047));
 
-    // 用 idx 偏移直接读块（S2 惰性扫描的姿势）验证可达
+    // 用 idx 偏移直接读块（S2 惰性扫描的姿势）验证可达。
+    // v3 帧：偏移指向块帧首 = CRC32 前缀，须走 v3 读器（校验和必验）。
     let bytes = std::fs::read(&path).unwrap();
     let (block, consumed) =
-        pks_storage::pax_backend::utils::read_pax_block_from_slice(&bytes[idx[1].0 as usize..], 4)
-            .unwrap();
+        pks_storage::pax_backend::utils::read_pax_block_v3_from_slice(
+            &bytes[idx[1].0 as usize..],
+            4,
+        )
+        .unwrap();
     assert_eq!(block.row_count, 1024);
     assert_eq!(block.keys.first(), Some(&1024));
     assert!(consumed > 0 && consumed <= bytes.len() - idx[1].0 as usize);

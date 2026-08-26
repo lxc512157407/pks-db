@@ -8,6 +8,32 @@ use std::io::{self};
 // ========================================================================
 
 /// 从字节切片解析 PaxBlock（生产路径：pax_io_table.rs::load_blocks 调用）
+/// v3 块帧：`[crc32:u32][payload]`——解析 payload 后校验 CRC，损坏响亮报错。
+/// v1/v2 文件（无 CRC）走 [`read_pax_block_from_slice`]（调用方按文件版本选路）。
+pub fn read_pax_block_v3_from_slice(
+    data: &[u8],
+    num_columns: usize,
+) -> io::Result<(PaxBlock, usize)> {
+    if data.len() < 4 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "v3 block too small (missing CRC prefix)",
+        ));
+    }
+    let expect = u32::from_le_bytes(data[0..4].try_into().unwrap());
+    let (block, consumed) = read_pax_block_from_slice(&data[4..], num_columns)?;
+    let actual = crc32fast::hash(&data[4..4 + consumed]);
+    if actual != expect {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "block CRC mismatch: stored {expect:#010x} computed {actual:#010x} (possible corruption)"
+            ),
+        ));
+    }
+    Ok((block, consumed + 4))
+}
+
 pub fn read_pax_block_from_slice(data: &[u8], num_columns: usize) -> io::Result<(PaxBlock, usize)> {
     let mut pos = 0;
 

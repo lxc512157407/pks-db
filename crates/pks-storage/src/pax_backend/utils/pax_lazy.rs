@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use memmap2::Mmap;
 
-use super::pax_io_read::read_pax_block_from_slice;
+use super::pax_io_read::{read_pax_block_from_slice, read_pax_block_v3_from_slice};
 use super::pax_stream::read_pax_idx;
 use crate::pax_backend::pax_blocks::PaxBlock;
 use pks_common::entity::EntityDef;
@@ -31,6 +31,8 @@ pub struct LazyPaxSource {
     blocks: Vec<(u64, u32, i64, i64)>,
     /// 数据块区起始偏移（header + 字段名表之后）
     data_start: usize,
+    /// v3 起块帧带 CRC32 前缀（v1/v2 无——读侧按版本选路）
+    block_crc: bool,
     num_columns: usize,
     entity: EntityDef,
     total_rows: u64,
@@ -53,6 +55,8 @@ impl LazyPaxSource {
         }
         let num_columns = u32::from_le_bytes(data[12..16].try_into().unwrap()) as usize;
         let num_blocks = u32::from_le_bytes(data[8..12].try_into().unwrap()) as usize;
+        let version = u32::from_le_bytes(data[4..8].try_into().unwrap());
+        let block_crc = version >= 3;
 
         // 跳过字段名表（与 load_table_from_file 同款遍历——校验长度防越界）
         let mut pos = 32usize;
@@ -92,6 +96,7 @@ impl LazyPaxSource {
             mmap,
             blocks,
             data_start,
+            block_crc,
             num_columns,
             entity: entity.clone(),
             total_rows,
@@ -134,7 +139,12 @@ impl LazyPaxSource {
             .get(i + 1)
             .map(|&(next, ..)| next as usize)
             .unwrap_or_else(|| self.block_region_end());
-        let (block, _consumed) = read_pax_block_from_slice(&self.mmap[start..end], self.num_columns)?;
+        let slice = &self.mmap[start..end];
+        let (block, _consumed) = if self.block_crc {
+            read_pax_block_v3_from_slice(slice, self.num_columns)?
+        } else {
+            read_pax_block_from_slice(slice, self.num_columns)?
+        };
         Ok(Some(block))
     }
 

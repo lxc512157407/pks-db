@@ -335,3 +335,53 @@ fn lazy_parallel_stream_no_dup_no_miss() {
     );
     assert!(partitions >= 1);
 }
+
+/// 校验体系补课 ①：位翻转损坏必须响亮报错（eager 与 lazy 两读侧）。
+/// v3 块帧带 CRC32——翻转 payload 任意字节后 reopen 必须 CRC mismatch，
+/// 不得静默读出错值。
+#[test]
+fn corrupt_block_detected_by_crc_in_both_readers() {
+    let dir = tempfile::tempdir().unwrap();
+    materialize(dir.path(), 5_000, CompressionAlgo::Zstd);
+
+    // 定位 lineitem... 定位 diff_t.pax 的块区：header 32B + 字段名表。
+    let pax_path = dir.path().join("diff_t.pax");
+    let mut bytes = std::fs::read(&pax_path).unwrap();
+    // 字段名表长度：diff_t 5 字段（id/qty/price/flag/note）
+    let mut pos = 32usize;
+    for _ in 0..5 {
+        let l = u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
+        pos += 4 + l;
+    }
+    // 第一块：CRC(4) + row_count(4) + keys(8×1024) → 翻转 keys 区中间一字节
+    let flip_at = pos + 4 + 4 + 8 * 300;
+    bytes[flip_at] ^= 0x01;
+    std::fs::write(&pax_path, &bytes).unwrap();
+
+    // eager：CRC 校验必须失败且报错含 CRC 字样
+    let eager_err = match PaxBackend::open_path(dir.path()) {
+        Ok(_) => panic!("eager 读侧应检测到损坏"),
+        Err(e) => e,
+    };
+    let eager_msg = format!("{eager_err:?}");
+    assert!(
+        eager_msg.contains("CRC"),
+        "eager 读侧应报 CRC 错误，实际: {eager_msg}"
+    );
+
+    // lazy：open 本身不触块（mmap+idx），块级 CRC 校验在扫描时触发——
+    // 扫到损坏块必须响亮报错，不得静默产出错值
+    let lazy = PaxBackend::open_path_lazy(dir.path()).expect("lazy open 不触块应成功");
+    let (iter, _) = lazy
+        .scan_columns_iter("diff_t", &[], &HashMap::new())
+        .unwrap();
+    let scan_res: Result<Vec<_>, _> = iter.collect();
+    let lazy_msg = match scan_res {
+        Ok(_) => panic!("lazy 扫描应检测到损坏块"),
+        Err(e) => format!("{e:?}"),
+    };
+    assert!(
+        lazy_msg.contains("CRC"),
+        "lazy 读侧应报 CRC 错误，实际: {lazy_msg}"
+    );
+}

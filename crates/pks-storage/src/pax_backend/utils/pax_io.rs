@@ -18,7 +18,10 @@ impl PaxBlockWriter for Vec<u8> {}
 // ========================================================================
 
 pub(crate) const PAX_MAGIC: &[u8; 4] = b"PAX1";
-pub(crate) const PAX_VERSION: u32 = 2;
+/// v3：块帧加 CRC32 前缀 `[crc32:u32][payload]`（校验体系补课 ①——
+/// 存储层此前零校验和，位翻转静默读出错值；v1/v2 无校验和，读侧按版本
+/// 选路，v3 起块级显式校验，损坏即响亮报错）。
+pub(crate) const PAX_VERSION: u32 = 3;
 
 /// PAX 文件头 (32 bytes)
 #[derive(Copy, Clone)]
@@ -191,20 +194,26 @@ pub(crate) fn write_pax_block_with<W: PaxBlockWriter>(
     block: &PaxBlock,
     algo: CompressionAlgo,
 ) -> io::Result<()> {
-    w.write_all(&(block.row_count as u32).to_le_bytes())?;
+    // v3 帧：[crc32:u32][payload]。先组 payload 到临时缓冲（块 ~100KB 级，
+    // 缓冲代价可忽略）算 CRC——流式直写无法回填校验和。
+    let mut payload: Vec<u8> = Vec::with_capacity(block.row_count * 12);
+    payload.extend_from_slice(&(block.row_count as u32).to_le_bytes());
     for &key in &block.keys {
-        w.write_all(&key.to_le_bytes())?;
+        payload.extend_from_slice(&key.to_le_bytes());
     }
     for &d in &block.deleted {
-        w.write_all(&[d as u8])?;
+        payload.push(d as u8);
     }
     for col in &block.columns {
         // B2: 写盘前自动选择最优列编码（RLE/Delta/BitPack/Dictionary）
         // 原 analyze_encoding 从未被调用，encoding 恒为 Plain。
         // 现在在写盘路径用 choose_encoding 决定编码，压缩率提升 3-5×。
         let optimized = optimize_column_encoding(col);
-        write_column_block_with(w, &optimized, algo)?;
+        write_column_block_with(&mut payload, &optimized, algo)?;
     }
+    let crc = crc32fast::hash(&payload);
+    w.write_all(&crc.to_le_bytes())?;
+    w.write_all(&payload)?;
     Ok(())
 }
 

@@ -30,7 +30,7 @@ pub(crate) use pax_io::write_pax_block;
 pub use pax_io::{CompressionAlgo, flush_table_to_file, flush_table_to_file_with};
 
 // PAX 持久化 - 块级读取
-pub use pax_io_read::read_pax_block_from_slice;
+pub use pax_io_read::{read_pax_block_from_slice, read_pax_block_v3_from_slice};
 
 // PAX 持久化 - 列级读取
 pub use pax_io_column::{read_column_block_from_slice, read_cv_from_slice};

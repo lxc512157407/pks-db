@@ -2,7 +2,7 @@
 //!
 //! 验证 Z-set 代数公理和 DBSP 增量视图语义不变量。
 
-use pks_storage::ChangeOp;
+use pks_storage::observe::ChangeOp;
 use pks_storage::zset_view::{ZSet, ZSetView};
 use proptest::prelude::*;
 
