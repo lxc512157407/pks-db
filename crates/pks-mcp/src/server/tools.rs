@@ -558,5 +558,10 @@ impl super::McpServer {
         if let Some(v) = args.get("scope").and_then(|v| v.as_str()) {
             req.scope = Some(v.to_string());
         }
+        // v1.6 S4：载荷格式协商（"json"|"arrow"）——dispatch 入口校验合法值，
+        // 此处仅透传（非法值由 dispatch 拒并带 suggestion）。
+        if let Some(v) = args.get("response_format").and_then(|v| v.as_str()) {
+            req.response_format = Some(v.to_string());
+        }
     }
 }

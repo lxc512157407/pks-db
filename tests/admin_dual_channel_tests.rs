@@ -446,6 +446,88 @@ fn test_admin_enabled_config_roundtrip() {
     fs::remove_dir_all(&tmp_dir).ok();
 }
 
+// ── 上帝视角审计回归（2026-08-27）：admin 写的策略必须对闸门可见 ────
+
+/// 缺陷 1 回归锚：admin `set_intent_policy` 写入后，**独立 store 实例**（模拟
+/// executor 常驻闸门 store / IntentDefenseHook store 首次回源）必须能从系统表
+/// 读回策略。原缺陷：`set` 走 bitcask ensure_namespace 只建热区 namespace，
+/// pax tables/entity_graph 未注册 → 新 store `scan` 报 table not found →
+/// `Ok(None)` 静默吞——策略写入即丢，且同 store 缓存命中让既有测试全绿（假象）。
+#[test]
+fn test_admin_set_policy_visible_to_independent_store() {
+    use pks_db::executor::intent_gate::{GovernanceMode, IntentPolicyStore};
+    use pks_db::storage::StorageBackend;
+
+    let db = PksDbBuilder::memory()
+        .with_admin_enabled(true)
+        .build()
+        .expect("build 应成功");
+
+    exec_admin(|| {
+        let set_req = DsqpRequest {
+            operation: DsqpOperation::Admin,
+            action: Some("set_intent_policy".into()),
+            data: json!({
+                "table": "audit_visibility_t",
+                "policy": {
+                    "intent_labels": ["debug"],
+                    "governance_mode": "enforce",
+                    "label_cap": 10,
+                }
+            }),
+            ..Default::default()
+        };
+        let resp = db.execute(&set_req).expect("set_intent_policy 应成功");
+        assert_eq!(resp.status, "success");
+    });
+
+    // executor 闸门视角：全新 store（无缓存），必须走表回源读到策略
+    let gate_store = IntentPolicyStore::new(db.storage());
+    let policy = gate_store
+        .get("audit_visibility_t")
+        .expect("回源读不应报错")
+        .expect("策略必须存在（写入即丢 = 缺陷 1 回归）");
+    assert_eq!(policy.governance_mode, GovernanceMode::Enforce);
+    assert!(policy.intent_labels.contains(&"debug".to_string()));
+}
+
+/// 缺陷 1 同源场景：建表即颁策略（create_table security_policy）路径同样落表。
+#[test]
+fn test_admin_create_table_policy_visible_to_independent_store() {
+    use pks_db::executor::intent_gate::IntentPolicyStore;
+
+    let db = PksDbBuilder::memory()
+        .with_admin_enabled(true)
+        .build()
+        .expect("build 应成功");
+
+    exec_admin(|| {
+        let create_req = DsqpRequest {
+            operation: DsqpOperation::Admin,
+            action: Some("create_table".into()),
+            data: json!({
+                "table_name": "audit_create_policy_t",
+                "fields": [
+                    {"name": "id", "field_type": "i64", "primary_key": true},
+                ],
+                "security_policy": {
+                    "intent_labels": ["debug"],
+                    "label_cap": 10,
+                }
+            }),
+            ..Default::default()
+        };
+        db.execute(&create_req).expect("create_table 应成功");
+    });
+
+    let gate_store = IntentPolicyStore::new(db.storage());
+    let policy = gate_store
+        .get("audit_create_policy_t")
+        .expect("回源读不应报错")
+        .expect("建表即颁的策略必须存在");
+    assert!(policy.intent_labels.contains(&"debug".to_string()));
+}
+
 // ── v1.6 S4 验收：分页 legacy limit/offset 拒绝 + page/page_size 正常 ──
 
 #[test]

@@ -1196,7 +1196,7 @@ pub(crate) fn build_hook_registry(
         use crate::auth::{AuditLogManagerLogger, WriteLogger};
         use crate::hooks::adapters::{
             AccessLogHook, AuditLeaderHook, AuditNodeHook, AuthzHook, FreshnessHook,
-            OwnershipGateHook, StorageRowOwnerResolver,
+            IntentDefenseHook, OwnershipGateHook, StorageRowOwnerResolver,
         };
         let attached = audit_manager.clone();
         let logger: Arc<dyn WriteLogger> = Arc::new(AuditLogManagerLogger::new(attached.clone()));
@@ -1226,7 +1226,12 @@ pub(crate) fn build_hook_registry(
             .with(Arc::new(FreshnessHook::new()))
             .with(Arc::new(AuditLeaderHook::new(vec![Arc::clone(&logger)])))
             .with(Arc::new(AuditNodeHook::new(vec![Arc::clone(&logger)])))
-            .with(Arc::new(AccessLogHook::new(attached.clone())));
+            .with(Arc::new(AccessLogHook::new(attached.clone())))
+            // v1.6 S5：意图防线（enforce 档表缺放行戳直写拦截）。
+            // 放链尾：权限/归属/新鲜度拒绝优先暴露。戳由 dispatch 意图闸门
+            // 通过后同线程盖章（executor → leader_dml → run_before_gate 直调链），
+            // SQL 直写/内部写入绕闸场景缺戳即拦（fail-closed）。
+            .with(Arc::new(IntentDefenseHook::new(Arc::clone(final_storage))));
         reg = inject_value_hot_hooks(reg, &attached, final_storage);
         // D9: CDC 钩子——cdc_enabled 时注册，复用 capture_old_new 投递真实 after 载荷。
         // 统一走 PksHook 管道，替代原 WAL 转换旁路（after 恒空的问题）。

@@ -209,12 +209,24 @@ impl IntentPolicyStore {
     }
 
     /// 写表策略（admin 动作路径；写盘 + 双写缓存）。
+    ///
+    /// 写前确保系统表存在：`replace_binary` 走 bitcask ensure_namespace 只建
+    /// 热区 namespace，pax `tables` map 与 entity_graph 不会注册——后续任何
+    /// 新 store 实例（executor 闸门 / IntentDefenseHook）按表回源 `scan`
+    /// 直接 table not found，策略写入即丢（2026-08-27 上帝视角审计实锤）。
+    /// `create_table` 是全注册路径（pax 表 + bitcask namespace + entity_graph
+    /// + schemas 落盘），幂等可重入。
     pub fn set(
         &self,
         table: &str,
         policy: &IntentPolicy,
         updated_by: &str,
     ) -> PksResult<()> {
+        // 缺表（scan 报错且非"行级空"）→ 建表；已存在 → create_table 幂等跳过
+        let entity = intent_policy_entity_def();
+        if self.storage.scan(SYS_INTENT_POLICY).is_err() {
+            self.storage.create_table(&entity)?;
+        }
         let now = unix_now();
         let policy_json = serde_json::to_value(policy)
             .map_err(|e| crate::error::PksError::ValidationError(format!(

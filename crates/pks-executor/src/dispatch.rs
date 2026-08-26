@@ -482,6 +482,61 @@ impl DsqpExecutor {
                 | DsqpOperation::DedupVector
         );
         if !destructive && !unconditionally_dangerous {
+            // v1.6 S5：enforce 档表的非毁灭写也过 L1 标签匹配——IntentDefenseHook
+            // 拦"enforce 表缺放行戳直写"，主闸门必须给合规写盖章，否则普通
+            // Insert/Update 会被防线误拦。L1-only：非毁灭不走 L2 pending/L3
+            // （影响确认是毁灭性操作专属治理）。
+            if let Ok(Some(p)) = self.intent_policy_store.get(&req.table)
+                && p.governance_mode == crate::intent_gate::GovernanceMode::Enforce
+            {
+                let meta_why = req.meta.as_ref().and_then(|m| m.why.as_deref());
+                let reject = |code: crate::protocol::DsqpErrorCode, message: String| {
+                    Some(DsqpResponse {
+                        status: "error".into(),
+                        operation: req.operation.to_string(),
+                        table: req.table.clone(),
+                        error: Some(message),
+                        error_code: Some(code),
+                        retryable: Some(false),
+                        ..Default::default()
+                    })
+                };
+                let Some(why) = meta_why else {
+                    return Ok(reject(
+                        crate::protocol::DsqpErrorCode::MetaWhyRequired,
+                        format!(
+                            "table '{}' is under enforce-mode intent governance; \
+                             writes require meta.why (intent label) declared",
+                            req.table
+                        ),
+                    ));
+                };
+                if !crate::protocol::is_valid_why_label(why) {
+                    return Ok(reject(
+                        crate::protocol::DsqpErrorCode::MetaWhyRequired,
+                        format!(
+                            "meta.why '{why}' is not a valid intent label \
+                             (expected ^[a-z][a-z0-9_]*$)"
+                        ),
+                    ));
+                }
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                if !p.matches(Some(why), now) {
+                    return Ok(reject(
+                        crate::protocol::DsqpErrorCode::IntentMismatch,
+                        format!(
+                            "intent label '{why}' is not in the enforced policy of \
+                             table '{}'; contact admin to grant or adjust the label",
+                            req.table
+                        ),
+                    ));
+                }
+                // L1 通过：记录判定并放行（stamp 由 intent_pass_stamp_for 补盖）
+                self.set_gate_match_result("matched");
+            }
             return Ok(None);
         }
         let policy = self.intent_policy_store.get(&req.table)?;
@@ -533,8 +588,10 @@ impl DsqpExecutor {
         }
     }
 
-    /// 闸门放行后按需盖章（仅闸门覆盖的操作——毁灭集/危险集——需要戳；
-    /// 普通操作不盖，防 S5 防线钩子对非闸门操作的语义混淆）。
+    /// 闸门放行后按需盖章。两类操作需要戳：
+    /// ①毁灭集/危险集（原 v1.6 主闸门覆盖面）；
+    /// ②enforce 档表的非毁灭写（S5：IntentDefenseHook 按"enforce 表缺戳即拦"
+    ///   防直写绕闸——主闸门 L1 通过的合规写必须持戳过防线）。
     /// S4：读取 check_intent_gate 记录的 L1 判定（matched|observed）随戳传递。
     fn intent_pass_stamp_for(
         &self,
@@ -558,6 +615,18 @@ impl DsqpExecutor {
             crate::intent_gate::stamp::record_gate_match(m);
             Some(crate::intent_gate::stamp_intent_pass())
         } else {
+            // enforce 档非毁灭写：check_intent_gate 已做 L1（记录过判定），
+            // 此处查策略档位决定是否盖章（observe/无策略 = 不盖，零开销）。
+            let enforce_write = is_write_op(&req.operation)
+                && matches!(
+                    self.intent_policy_store.get(&req.table),
+                    Ok(Some(p)) if p.governance_mode == crate::intent_gate::GovernanceMode::Enforce
+                );
+            if enforce_write {
+                let m = self.take_gate_match_result().unwrap_or("matched");
+                crate::intent_gate::stamp::record_gate_match(m);
+                return Some(crate::intent_gate::stamp_intent_pass());
+            }
             None
         }
     }
