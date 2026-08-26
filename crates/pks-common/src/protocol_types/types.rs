@@ -14,6 +14,19 @@ pub struct Pagination {
     pub offset: u64,
 }
 
+impl Pagination {
+    /// DSQP v1.6 分页唯一口径（ADR-010）：`page`（1 起）/ `page_size` → 内部 limit/offset。
+    /// wire 兼容构造器：既有 `limit/offset` 字段不变，page 语义入口由 MCP/协议层翻译。
+    pub fn from_page(page: u64, page_size: u64) -> Self {
+        let page = page.max(1);
+        let page_size = page_size.max(1);
+        Self {
+            limit: page_size,
+            offset: (page - 1) * page_size,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct OrderBy {
     pub field: String,

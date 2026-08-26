@@ -166,6 +166,11 @@ pub struct DsqpRequest {
     #[serde(default)]
     pub idempotency_key: Option<String>,
     /// 敏感操作确认令牌（admin/backup 等操作需要二次确认）
+    ///
+    /// DC-1（v1.6/ADR-034）废弃通道：plan37 S2 与其全部读者
+    /// （dispatch.rs check_dangerous_confirm / drop_table.rs force 闸 /
+    /// MCP tools.rs 转发）同批物理删除，唯一确认通道改为
+    /// `pending_confirmation` + `meta.confirm_token`。此期间禁止新增读者。
     #[serde(default)]
     pub confirm: Option<String>,
     /// memory 作用域: session / agent / user
@@ -178,6 +183,47 @@ pub struct DsqpRequest {
     /// 存在时 executor 走 `pitr_scan_as_of` 回放 WAL，而非当前态 scan。
     #[serde(default)]
     pub as_of: Option<u64>,
+    // ── DSQP v1.6 意图闸门（§10.3.16，plan37）──
+    /// 意图声明容器（why 标签 / note 备注 / approval 审批凭据 / confirm_token 确认令牌）。
+    /// 毁灭性操作缺 `meta.why` → `META_WHY_REQUIRED`；确认重发时原样携带 token。
+    #[serde(default)]
+    pub meta: Option<RequestMeta>,
+    /// 响应载荷格式协商：`None | "json"`（默认，现行为）| `"arrow"`（S4 生效：
+    /// `data_arrow` = base64(Arrow IPC stream)；非法值 → `INVALID_REQUEST`）。
+    #[serde(default)]
+    pub response_format: Option<String>,
+}
+
+/// DSQP v1.6 意图声明容器（§10.3.16）。
+///
+/// 全字段可选：闸门按操作性质逐层要求（L1 缺 why 拒绝；L2 pending 后
+/// 重发必须携带 `confirm_token` 且 `why` 与首发一致——token 指纹绑定原值）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RequestMeta {
+    /// 意图标签：`^[a-z][a-z0-9_]*$`（见 [`is_valid_why_label`]）。
+    /// 毁灭性操作必填；确认期间不得更换（token 指纹含原值，ADR-039）。
+    #[serde(default)]
+    pub why: Option<String>,
+    /// 自由文本备注（审计原值留痕，不参与判定）。
+    #[serde(default)]
+    pub note: Option<String>,
+    /// L3 审批凭据（record-only 档仅格式校验 + 留痕；verify 档走 ApprovalVerifier）。
+    #[serde(default)]
+    pub approval: Option<Value>,
+    /// L2 确认令牌：`pending_confirmation` 响应原样重发；按认证主体作用域隔离（ADR-039）。
+    #[serde(default)]
+    pub confirm_token: Option<String>,
+}
+
+/// `meta.why` 标签格式校验：`^[a-z][a-z0-9_]*$`
+/// （首字符小写字母，后续为小写字母/数字/下划线；DSQP v1.6 §10.3.16）。
+pub fn is_valid_why_label(label: &str) -> bool {
+    let mut chars = label.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_lowercase() => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
 /// DSQP 请求级执行预算。
@@ -254,6 +300,8 @@ impl Default for DsqpRequest {
             scope: None,
             budget: None,
             as_of: None,
+            meta: None,
+            response_format: None,
         }
     }
 }
@@ -346,5 +394,63 @@ impl DsqpRequest {
     /// data 是否为批量（数组）
     pub fn is_bulk(&self) -> bool {
         matches!(&self.data, Value::Array(_))
+    }
+}
+
+#[cfg(test)]
+mod v16_tests {
+    use super::*;
+
+    #[test]
+    fn meta_roundtrip() {
+        let json = r#"{"operation":"delete","table":"t","filters":{},
+            "meta":{"why":"migration_cleanup","note":"purge stale rows",
+                    "approval":{"ticket":"OPS-42"}}}"#;
+        let req: DsqpRequest = serde_json::from_str(json).unwrap();
+        let meta = req.meta.as_ref().expect("meta parsed");
+        assert_eq!(meta.why.as_deref(), Some("migration_cleanup"));
+        assert_eq!(meta.note.as_deref(), Some("purge stale rows"));
+        assert!(meta.approval.is_some());
+        assert!(meta.confirm_token.is_none());
+        // 序列化往返：容器字段原样保留
+        let back = serde_json::to_value(&req).unwrap();
+        assert_eq!(
+            back["meta"]["why"].as_str(),
+            Some("migration_cleanup")
+        );
+    }
+
+    #[test]
+    fn wire_compat_meta_and_response_format_default_absent() {
+        // v1.5 请求（无 meta/response_format）反序列化为 None——wire 零变化
+        let req: DsqpRequest =
+            serde_json::from_str(r#"{"operation":"select","table":"t"}"#).unwrap();
+        assert!(req.meta.is_none());
+        assert!(req.response_format.is_none());
+        // None 字段序列化为 null（与 idempotency_key 等既有 Option 字段同款 wire 行为）
+        let back = serde_json::to_value(&req).unwrap();
+        assert!(back["meta"].is_null());
+    }
+
+    #[test]
+    fn why_label_validation() {
+        assert!(is_valid_why_label("migration_cleanup"));
+        assert!(is_valid_why_label("a"));
+        assert!(is_valid_why_label("ops2purge"));
+        // 大写 / 数字开头 / 空串 / 连字符 / 空格 → 拒
+        assert!(!is_valid_why_label("Migration"));
+        assert!(!is_valid_why_label("2ops"));
+        assert!(!is_valid_why_label(""));
+        assert!(!is_valid_why_label("ops-purge"));
+        assert!(!is_valid_why_label("ops purge"));
+    }
+
+    #[test]
+    fn response_format_passthrough() {
+        let req: DsqpRequest = serde_json::from_str(
+            r#"{"operation":"select","table":"t","response_format":"arrow"}"#,
+        )
+        .unwrap();
+        assert_eq!(req.response_format.as_deref(), Some("arrow"));
     }
 }

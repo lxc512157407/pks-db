@@ -33,8 +33,15 @@ pub enum DsqpErrorCode {
     VectorDimLimit,
     ResultTruncated,
     RateLimited,
-    // 版本协商不匹配 (docs/dsqp.md §10.3.3 版本协商)
-    NotSupported,
+    // ── DSQP v1.6 意图闸门（§10.3.16，plan37）──
+    /// 毁灭性操作缺 `meta.why` 意图声明
+    MetaWhyRequired,
+    /// `meta.why` 标签与表策略不匹配（enforce 档拦截）
+    IntentMismatch,
+    /// L3 审批凭据缺失/无效（verify 档）
+    ApprovalRequired,
+    /// `meta.confirm_token` 不符/过期/已消费/跨主体（ADR-039）
+    ConfirmInvalid,
     // 5xx 服务端错误
     EngineError,
     Timeout,
@@ -75,7 +82,10 @@ impl DsqpErrorCode {
             Self::VectorDimLimit => "VECTOR_DIM_LIMIT",
             Self::ResultTruncated => "RESULT_TRUNCATED",
             Self::RateLimited => "RATE_LIMITED",
-            Self::NotSupported => "NOT_SUPPORTED",
+            Self::MetaWhyRequired => "META_WHY_REQUIRED",
+            Self::IntentMismatch => "INTENT_MISMATCH",
+            Self::ApprovalRequired => "APPROVAL_REQUIRED",
+            Self::ConfirmInvalid => "CONFIRM_INVALID",
             Self::EngineError => "ENGINE_ERROR",
             Self::Timeout => "TIMEOUT",
             Self::ServiceUnavailable => "SERVICE_UNAVAILABLE",
@@ -147,7 +157,10 @@ impl DsqpErrorCode {
             "VECTOR_DIM_LIMIT" => Self::VectorDimLimit,
             "RESULT_TRUNCATED" => Self::ResultTruncated,
             "RATE_LIMITED" => Self::RateLimited,
-            "NOT_SUPPORTED" => Self::NotSupported,
+            "META_WHY_REQUIRED" => Self::MetaWhyRequired,
+            "INTENT_MISMATCH" => Self::IntentMismatch,
+            "APPROVAL_REQUIRED" => Self::ApprovalRequired,
+            "CONFIRM_INVALID" => Self::ConfirmInvalid,
             "ENGINE_ERROR" => Self::EngineError,
             "TIMEOUT" => Self::Timeout,
             "SERVICE_UNAVAILABLE" => Self::ServiceUnavailable,

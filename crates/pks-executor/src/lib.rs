@@ -245,7 +245,7 @@ pub mod executor {
     pub use crate::actuate::ActionType;
     pub use crate::{aggregate, audit, cache, columnar_ops, compound, dedup_graph_altindex_camal, execution, planner};
     pub use crate::join;
-    pub use crate::{entity_persist, field_security, intent, paper_ops, pipeline, secondary_index, uid};
+    pub use crate::{entity_persist, field_security, paper_ops, pipeline, secondary_index, uid};
     #[cfg(feature = "vector-search")]
     pub use crate::vector_ops;
     #[cfg(feature = "vector-search")]
@@ -341,7 +341,6 @@ pub mod graph_rag;
 #[cfg(feature = "fulltext")]
 pub mod hybrid_search;
 mod insert;
-pub mod intent;
 pub mod join;
 pub mod uid;
 /// JOIN 规约（execute_vectorized_join/execute_smart_join 的入参聚合，需对外可见以供调用方构造）

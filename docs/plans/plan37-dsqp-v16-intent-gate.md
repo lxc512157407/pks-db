@@ -1,6 +1,6 @@
 # Plan 37：DSQP v1.6 意图闸门落地（meta.why / pending_confirmation / admin 策略面）
 
-> **状态**：📋 已立项待开工（2026-08-26 制定，同日拍板扩权——见 §8 拍板记录）
+> **状态**：🚧 实施中（S0 ✅ 2026-08-26 完成，见 §5 阶段标记；下一阶段 S1）
 > **规范依据**：`docs/dsqp.md` v1.6（2026-08-25 定稿，commit 966a24c3 入库）——§10.3.16 意图闸门、§10.3.5 admin 通道、DC-1（ADR-034）、ADR-010 分页、变更日志 :1843；**另含 2026-08-26 工作树未提交的 ADR-039 确认链安全加固修订**（dsqp.md:2318-2360：指纹含 meta.why / 原子消费 / 主体作用域 / TOCTOU 临界区 / 幂等作用域键 / token 生命周期审计——已并入本计划，行号按工作树口径）
 > **来源**：`docs/reports/20260825-todo.md` §0.6 v1.6 跟进清单 #1-#5
 > **前置**：plan34 拆分已闭合（feature 转发修复 1ab73d49）；registry 已申报 v1.6 版本号（未申报意图闸门能力）
@@ -121,13 +121,14 @@ watch 的 `since`、memory/graph 的 `top_k` **不是分页**（时间游标/Top
 
 ## 5. 阶段分解（依赖序 S0→S1→S2→{S3,S4 并行}→S5→S6）
 
-### S0 协议类型地基（~0.5 天）
-- `request.rs`：删 `confirm` 字段（:168-170，Default 同步）；加 `meta: Option<RequestMeta>`——`RequestMeta{why, note, approval: Option<Value>, confirm_token}`，`why` 校验 `^[a-z][a-z0-9_]*$`；加 `response_format: Option<String>`（`"json"|"arrow"`，默认 json——S4 消费，本阶段仅类型 + serde）。
-- `response.rs`：加 `impact: Option<Value>`、`confirm_token: Option<String>`、`expires_at: Option<String>`（全 `skip_serializing_if = None`，wire 兼容）。
-- `response_error_code.rs`：加 `MetaWhyRequired`/`IntentMismatch`/`ApprovalRequired`/`ConfirmInvalid`（retryable=false）；删 `NotSupported`（统一 `OperationNotSupported`，全仓引用迁移）。**ConfirmRequired 此阶段保留**（S2 才删，保编译面平稳）。
-- `Pagination` 加 serde `page`/`page_size` 别名构造（types.rs）。
-- 吸收 `intent.rs` 桩进新模块（或删桩，防死代码冒充）。
-- **验收门**：`cargo check --lib` 绿；既有响应 wire 零变化（serde 测试）。
+### S0 协议类型地基（~0.5 天）✅ 2026-08-26 完成
+- ✅ `request.rs`：加 `meta: Option<RequestMeta>`（`RequestMeta{why, note, approval, confirm_token}`）+ `is_valid_why_label()`（`^[a-z][a-z0-9_]*$`）+ `response_format: Option<String>`（S4 消费）。**confirm 字段未删——时序修正**：其读者（dispatch.rs:449 / drop_table.rs:49 / MCP tools.rs:541 转发）S0 删除即断链，改打 DC-1 墓碑注释，S2 与读者同批死（与「MCP actuate args.confirm S2 改流」同步）。
+- ⏭ **时序修正 2**：响应载体字段（`impact`/`confirm_token`/`expires_at`）从 S0 挪至 **S1 开场**——`DsqpResponse` 全仓 ~200 处字面量构造（编译器强制逐处补字段），不属「0.5 天地基」的可吞 churn；与 `pending_confirmation` 构造器（集中迁移点）同批做。
+- ✅ `response_error_code.rs`：加 `MetaWhyRequired`/`IntentMismatch`/`ApprovalRequired`/`ConfirmInvalid`（四编辑齐；均不进 retryable 集 = retryable false）。删 `NotSupported` 死变体（定义处外全仓零引用实证，物理删除零迁移）——**OPERATION_NOT_SUPPORTED 统一完成**（变更日志 :1843 硬债项之一在本阶段提前收口）。ConfirmRequired 保留（S2 删）。
+- ✅ `Pagination::from_page(page, page_size)` 构造器（types.rs；wire 字段仍 limit/offset，page 语义由 MCP/协议层翻译）。
+- ✅ `intent.rs` Plan 5 占位桩删除（防死代码冒充；连带清 pks-executor lib.rs `pub mod`/再导出 + root src/executor/mod.rs 转发 shim 两处引用）。
+- ✅ 单测 4 个（request.rs `v16_tests`：meta 往返 / wire 兼容 / why 校验全分支 / response_format 透传）。
+- **验收门 ✅**：全工作区 632 crate `cargo check --lib` 绿（CARGO_TARGET_DIR 独立目录，同事编译窗口未打断）；pks-common lib 测试 247/247 绿；既有响应 wire 零变化（wire 兼容用例实证）。
 
 ### S1 意图闸门核心（~3.5-4.5 天，本 plan 主菜；含 ADR-039 加固 + internal call 预检）
 新模块 `crates/pks-executor/src/intent_gate/`：
