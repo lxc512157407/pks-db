@@ -221,3 +221,11 @@ fn execute_as_admin(
 （saga×4：补偿静默/解析失败僵尸 journal/并发 torn frame/撕裂尾静默截断；bitcask get-ns 误报）。
 2026-08-26 终局：mcp 7 失败修复（25/25 绿，协议演进过期断言）；grpc_e2e 防火墙环境解
 （网卡改 Private，4/4 绿）。**台账全部清零，无遗留 pre-existing 项。**
+
+### 补录（2026-08-26 白天，校验体系补课批次中发现）
+
+| 项 | 状态 | 说明 |
+|:---|:---|:---|
+| `crates/pks-storage/tests/table_handles_tests.rs` | pre-existing | S6 测试归位误迁：`use crate::PksDb` 在 pks-storage 无此类型（应属 pks-engine），编译断。归位待同事 |
+| `crates/pks-storage/tests/zset_view_invariant_tests.rs` | ✅ 已修 | 同类迁移残渣：`ChangeOp` 根导出缺失 → 改 `pks_storage::observe::ChangeOp` |
+| `column_chunk_secure_tests` | pre-existing | feature 配置校准：无 crypto-gm 时 3 个 provider 依赖测试失败；有 crypto-gm 时 `no_provider_returns_error` 前提被 feature 默认 provider 破坏。seal 层与块帧无关 |
