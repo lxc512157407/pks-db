@@ -13,3 +13,7 @@ description = "PKS-DB plugin system contracts (Plugin trait + PluginRegistry)"
 [dependencies]
 pks-common = { path = "../pks-common" }
 tracing = "0.1"
+
+# plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
+[lints]
+workspace = true

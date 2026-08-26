@@ -1074,6 +1074,9 @@ impl super::PaxTable {
 
     /// tagged=true → V2 (有 tag + XOR 编码)
     /// tagged=false → V3 (无 tag + raw LE 编码)
+    // 双格式分支（V2 tag 流 / V3 raw 流）× null bitmap × 变长列三件一体，
+    // 拆分会产生两条半成品解码路径（格式对称性不可破坏）
+    #[allow(clippy::cognitive_complexity)]
     fn build_block_from_raw(
         rows: &[(i64, &[u8])],
         field_names: &[String],

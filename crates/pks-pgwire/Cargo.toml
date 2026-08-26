@@ -29,3 +29,7 @@ default = []
 pg-wire = ["dep:pgwire", "dep:postgres-types", "datafusion-integration", "dep:sqlparser", "pks-sql-compat/sql-compat"]
 # datafusion 面（handlers 引 PksSessionContext）——批C 回挂后指向真 crate
 datafusion-integration = ["dep:pks-datafusion", "pks-datafusion/datafusion-integration", "dep:datafusion", "dep:async-trait", "dep:futures"]
+
+# plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
+[lints]
+workspace = true

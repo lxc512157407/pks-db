@@ -26,3 +26,7 @@ default = []
 sql-compat = ["dep:sqlparser", "datafusion-integration"]
 # 与根包 datafusion-integration feature 1:1（函数面 UDF 桥）
 datafusion-integration = ["dep:datafusion"]
+
+# plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
+[lints]
+workspace = true

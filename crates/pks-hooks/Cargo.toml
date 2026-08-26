@@ -16,3 +16,7 @@ pks-common = { path = "../pks-common" }
 
 [dev-dependencies]
 # 内嵌 tests（TraceHook/DenyHook）仅用 std；无额外 dev 依赖
+
+# plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
+[lints]
+workspace = true

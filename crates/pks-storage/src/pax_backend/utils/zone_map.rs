@@ -147,6 +147,8 @@ pub fn zone_overlaps_hint(zm: &ZoneMap, hint: &pks_common::storage_backend::Rang
 
 /// 区间端点判定：`zone_v` 是块的 max（is_low=true 判 `zone_v OP low`）或 min
 /// （is_low=false 判 `zone_v OP high`）。OP = >=（Inclusive）/ >（Exclusive）。
+// 双向端点 × 含/不含 × 数值/字符串三轴枚举是判定矩阵本体，拆分散射矩阵行
+#[allow(clippy::cognitive_complexity)]
 fn bound_satisfied(zone_v: &ColumnValue, bound: &pks_common::storage_backend::RangeBound, is_low: bool) -> bool {
     use pks_common::storage_backend::{NumericOrStr, RangeBound};
 

@@ -11,6 +11,9 @@
 /// - 小数点位置由字符串本身决定，scale 参数控制**保留几位小数**
 ///   （不足补 0，超出截断）
 /// - 非数字字符 / 溢出 → `None`
+// 逐字符状态机（符号/整数/小数/溢出一体），拆分会破坏与旧 arrow_conv 实现的
+// 逐行对齐性（workspace lints 收口评估豁免，2026-08-27）
+#[allow(clippy::cognitive_complexity)]
 pub fn parse_decimal_to_i128(s: &str, scale: u8) -> Option<i128> {
     let s = s.trim();
     if s.is_empty() {

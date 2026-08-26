@@ -65,3 +65,7 @@ vector-search = ["dep:pks-vector", "dep:pks-fulltext", "pks-vector/vector-search
 fulltext = ["dep:pks-fulltext"]
 # v1.6 S4/S6：Arrow 载荷协商转发（registry features 申报门控）
 payload_formats = ["pks-executor/payload_formats"]
+
+# plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
+[lints]
+workspace = true

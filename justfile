@@ -198,9 +198,12 @@ semver:
 semver-list:
     cargo semver-checks --list
 
-# cargo doc 零 warning 检查（公开 API 文档覆盖）
+# cargo doc 零 warning 检查（公开 API 文档覆盖）+ 陈旧路径门
+# （plan34 §7 S6 承诺补落地：拆分后旧路径不得回归实体文件——shim 化的
+# 转发层一旦被塞回实现，全库 crate::x::y 路径会静默绑回根包巨石）
 doc-check:
     cargo doc --no-deps
+    python scripts/check_stale_paths.py
 
 # --- 发布前完整检查 ---
 

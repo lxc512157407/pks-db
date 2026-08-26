@@ -22,3 +22,7 @@ fulltext = []
 pks-common = { path = "../pks-common" }
 pks-gpu = { path = "../pks-gpu" }
 tracing = "0.1"
+
+# plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
+[lints]
+workspace = true

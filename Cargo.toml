@@ -635,6 +635,24 @@ name = "pax_transcode"
 path = "examples/pax_transcode.rs"
 required-features = ["manual-bench"]
 
+# plan37 后续②：PAX v2→v4 值级对拍（逐块逐列逐值，格式迁移终局门）
+[[example]]
+name = "pax_v2_v4_diff"
+path = "examples/pax_v2_v4_diff.rs"
+required-features = ["manual-bench"]
+
+# plan37 ②c：v4d 数据集 lazy 扫描最小复现（排障工具）
+[[example]]
+name = "lazy_scan_probe"
+path = "examples/lazy_scan_probe.rs"
+required-features = ["manual-bench", "datafusion-integration"]
+
+# plan36 §10.5 后续：Q1 分相诊断（5.4s vs 地板 86ms 构成拆账）
+[[example]]
+name = "q1_breakdown"
+path = "examples/q1_breakdown.rs"
+required-features = ["manual-bench", "datafusion-integration"]
+
 [[example]]
 name = "vector_search"
 path = "examples/vector_search.rs"
@@ -1283,8 +1301,14 @@ debug = "line-tables-only"
 
 # failpoints feature 由 CI sed 动态启用，本地编译时 rustc 不认识该 cfg 值。
 # 声明 checked cfg 消除 unexpected_cfgs 警告（不实际启用 feature，仅让编译器知道此 cfg 合法）。
-[lints.rust]
+# plan34 🟠-5 收口（2026-08-27）：lints 上收 [workspace.lints]——26 成员 crate
+# 经 `lints.workspace = true` 继承，cognitive_complexity=deny 不再只辖根包。
+[workspace.lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("failpoints"))'] }
 
-[lints.clippy]
+[workspace.lints.clippy]
 cognitive_complexity = "deny"
+
+# 根包自身消费 workspace lints（root package 不自动继承 workspace.lints）
+[lints]
+workspace = true

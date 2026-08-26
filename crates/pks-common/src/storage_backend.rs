@@ -262,6 +262,8 @@ impl ChunkColumn {
 
     /// 取第 i 值还原为 `CompactValue`（typed 逆映射；测试/DSQP 出口用）。
     /// VarStr → SmallStr/String（与 str_to_compact 同规则）。
+    // 五变体 typed 逆映射本就是一个 match 的事，拆分反而散射
+    #[allow(clippy::cognitive_complexity)]
     pub fn get_compact(&self, i: usize) -> CompactValue {
         match self {
             ChunkColumn::Compact(v) => v.get(i).cloned().unwrap_or(CompactValue::Null),

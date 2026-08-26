@@ -24,3 +24,7 @@ tracing = "0.1"
 [dev-dependencies]
 # validate_coverage_tests 的 proptest! 宏（规格与根包 dev-deps 一致）
 proptest = "1.0"
+
+# plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
+[lints]
+workspace = true

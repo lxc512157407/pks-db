@@ -23,3 +23,7 @@ tracing = "0.1"
 proptest = "1.0"
 # 序列化 roundtrip 测试（hire_tests / learned_index*_tests）用，仅测试代码
 serde_json = "1"
+
+# plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
+[lints]
+workspace = true

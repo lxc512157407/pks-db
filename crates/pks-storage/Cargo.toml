@@ -56,3 +56,7 @@ approx-query = ["dep:pks-approx"]
 # secure provider，2026-08-25 单测实锤）。与根包 Cargo.toml crypto-gm 转发面对齐。
 crypto-gm = ["dep:pks-crypto", "pks-crypto/crypto-gm", "pks-bitcask/crypto-gm"]
 object-store = ["dep:object_store", "dep:tokio", "dep:futures", "object_store/aws", "object_store/gcp", "object_store/azure"]
+
+# plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
+[lints]
+workspace = true

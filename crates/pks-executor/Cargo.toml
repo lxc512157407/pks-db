@@ -77,3 +77,7 @@ distributed = ["dep:pks-distributed", "pks-distributed/distributed"]
 crypto-gm = ["pks-auth/crypto-gm", "pks-crypto/crypto-gm", "pks-bitcask/crypto-gm"]
 # 与根包 remote-embed 同名转发（actuate webhook HTTPS reqwest 分支）
 remote-embed = ["dep:reqwest"]
+
+# plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
+[lints]
+workspace = true

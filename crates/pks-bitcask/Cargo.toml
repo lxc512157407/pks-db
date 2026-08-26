@@ -63,3 +63,7 @@ rstest = "0.26.1"
 pretty_assertions = "1.4.1"
 serial_test = "3.5.0"
 tempfile = "3"
+
+# plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
+[lints]
+workspace = true

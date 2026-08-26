@@ -35,6 +35,9 @@ fn is_ipv4_unsafe_addr(v4: Ipv4Addr) -> bool {
         || (a == 203 && b == 0 && v4.octets()[2] == 113) // 203.0.113.0/24 (TEST-NET-3)
 }
 
+// SSRF 向量清单本体就是多分支枚举（loopback/unspecified/IPv4 嵌入/Ula 前缀），
+// 逐项可读性优先（安全清单函数拆分反而 obscures 审计面）
+#[allow(clippy::cognitive_complexity)]
 fn is_ipv6_unsafe_addr(v6: &Ipv6Addr) -> bool {
     if v6.is_loopback() || v6.is_unspecified() {
         return true;

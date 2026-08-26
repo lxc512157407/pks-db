@@ -52,3 +52,7 @@ pem = { version = "3", optional = true }
 proptest = "1.0"
 hex = "0.4"
 rstest = "0.26.1"
+
+# plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
+[lints]
+workspace = true

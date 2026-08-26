@@ -117,6 +117,7 @@ L0 契约:  pks-common(error 核心+zh_CN+entity+codec+下沉线上类型+lock_u
 | **S4 执行层** | pks-auth → pks-executor(cache/execution 折叠) → pks-distributed | #7 engine↔auth、#6 engine↔executor |
 | **S5 组装+出口** | pks-engine(含具体插件) → pks-sql-compat → pks-datafusion → pks-mcp → pks-pgwire → facade 定型 | #8 engine↔datafusion、#9 datafusion↔sql_compat |
 | **S6 收尾验收** | dev-deps 随域瘦身 + [[test]] 收缩与 tests/ 改名合批；三档 feature 全检；api-stability 零断裂；三指标 AFTER 对比归档；文档清扫（architecture.md 分层图/AGENTS.md 路径/README 冷编译预期 + grep 陈旧路径门）；rename map 终稿归档 | — |
+| **S6 尾巴清账（2026-08-27，20260825-todo 🟠-5）** | ① grep 陈旧路径门补落地：`scripts/check_stale_paths.py`（shim 清单 + 迁移位前缀守，挂 justfile `doc-check`）；② fuzz/plugins×2/gen_data 四子包 **exclude 裁定**：S1 骨架行曾列「挂靠」，实施时改为 exclude——fuzz 需 cargo-fuzz 工具链独立 target、plugins 两子包有独立发布节奏、gen_data 是 scripts 级代码生成器，挂靠会强制全 workspace 共担其 dev-deps 编译税（S6 dev-deps 瘦身目标冲突），维持 exclude 属有意决策非遗漏；③ `_tests_tests.rs` 双后缀 38 文件收敛（S2 批改名脚本对已带 `_tests` 文件重复拼接的 bug 遗留） | — |
 
 ## 8. 每批验证门（DoD）
 

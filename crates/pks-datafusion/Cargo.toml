@@ -56,3 +56,7 @@ datafusion-integration = [
 sql-compat = ["dep:sqlparser", "dep:pks-sql-compat", "pks-sql-compat/sql-compat", "datafusion-integration"]
 # 与根包 crypto-gm 同名转发：copy_engine 的 §十迁移加密（encrypt_rows/PERF_ENCRYPT_KEY）
 crypto-gm = ["dep:pks-crypto", "pks-crypto/crypto-gm"]
+
+# plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
+[lints]
+workspace = true
