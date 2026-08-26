@@ -831,7 +831,9 @@ fn gather_typed_column(
 /// 套实现）。`exclude_keys` = delta 层（WAL replay/后续写入）已覆盖的键——
 /// 覆盖语义与 eager 的热区排除一致（stable 旧行剔除，delta 新行由尾块补充）。
 /// fields 空 = 全列；fields 含表外列 → 全 Null 列（与 eager 投影语义一致）。
-pub(crate) fn lazy_block_chunk(
+/// pub：诊断工具（examples/q1_q6_phase_timing.rs 分相计时）与外部消费方需要
+/// 直接驱动"块 → chunk"转换；转换器本体仍是 `gather_typed_column` 单份实现。
+pub fn lazy_block_chunk(
     block: &crate::pax_backend::pax_blocks::PaxBlock,
     entity: &pks_common::entity::EntityDef,
     fields: &[String],

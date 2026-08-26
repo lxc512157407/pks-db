@@ -4,7 +4,7 @@ mod filter;
 pub mod pax_lazy;
 mod pax_io;
 mod pax_io_column;
-mod pax_io_read;
+pub mod pax_io_read;
 mod pax_io_table;
 pub mod pax_stream;
 mod type_convert;
@@ -27,7 +27,7 @@ pub use filter::{
 
 // PAX 持久化 - 写入（write_pax_block 仅供 crate 内部使用）
 pub(crate) use pax_io::write_pax_block;
-pub use pax_io::{CompressionAlgo, flush_table_to_file, flush_table_to_file_with};
+pub use pax_io::{CompressionAlgo, PaxBlockWriter, flush_table_to_file, flush_table_to_file_with, write_pax_block_with};
 
 // PAX 持久化 - 块级读取
 pub use pax_io_read::{read_pax_block_from_slice, read_pax_block_v3_from_slice};

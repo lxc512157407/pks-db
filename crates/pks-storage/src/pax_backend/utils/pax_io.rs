@@ -8,7 +8,7 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write as IoWrite};
 use std::path::Path;
 
-pub(crate) trait PaxBlockWriter: IoWrite {}
+pub trait PaxBlockWriter: IoWrite {}
 
 impl PaxBlockWriter for BufWriter<File> {}
 impl PaxBlockWriter for Vec<u8> {}
@@ -204,8 +204,9 @@ pub(crate) fn write_pax_block<W: PaxBlockWriter>(w: &mut W, block: &PaxBlock) ->
     write_pax_block_with(w, block, CompressionAlgo::default())
 }
 
-/// 写一个 PaxBlock 到文件（指定压缩算法，P5）
-pub(crate) fn write_pax_block_with<W: PaxBlockWriter>(
+/// 写一个 PaxBlock 到文件（指定压缩算法，P5）。pub：转码工具（pax_transcode）
+/// 需要块级重编码；帧格式仍单份实现（write_pax_block 同源）。
+pub fn write_pax_block_with<W: PaxBlockWriter>(
     w: &mut W,
     block: &PaxBlock,
     algo: CompressionAlgo,

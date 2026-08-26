@@ -21,7 +21,7 @@ mod pax_blocks;
 mod pax_scan_filter;
 mod pax_table;
 mod pax_table_aggregate;
-mod pax_table_scan;
+pub mod pax_table_scan;
 pub mod pax_block_cache;
 pub mod pax_lazy_stream;
 mod pax_table_tiered;

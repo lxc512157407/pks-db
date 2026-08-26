@@ -616,6 +616,18 @@ name = "q10_profile"
 path = "examples/q10_profile.rs"
 required-features = ["manual-bench", "sql-full"]
 
+# plan37 ①：SF=50 单遍扫描分相计时（解压/列转换/Arrow 三相拆账）
+[[example]]
+name = "q1_q6_phase_timing"
+path = "examples/q1_q6_phase_timing.rs"
+required-features = ["manual-bench", "datafusion-integration"]
+
+# plan37 ①：PAX 数据集压缩转码（Zstd↔LZ4 对照实验）
+[[example]]
+name = "pax_transcode"
+path = "examples/pax_transcode.rs"
+required-features = ["manual-bench"]
+
 [[example]]
 name = "vector_search"
 path = "examples/vector_search.rs"
