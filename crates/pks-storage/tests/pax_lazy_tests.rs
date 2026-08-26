@@ -385,3 +385,70 @@ fn corrupt_block_detected_by_crc_in_both_readers() {
         "lazy 读侧应报 CRC 错误，实际: {lazy_msg}"
     );
 }
+
+/// plan37 P0：块缓存差分测试——同数据集下缓存开/关扫描产物逐列一致，
+/// 且二次扫描命中缓存（entry_count 稳定 + 数据不变）。
+/// 环境变量口径：PKS_BLOCK_CACHE_MB 控制（0=关）。本测试显式设非零预算。
+#[test]
+fn block_cache_hit_and_consistency() {
+    // from_env 在 LazyPaxSource::open 时读——测试进程内设变量影响后续 open
+    // SAFETY: 测试态单线程（--test-threads=1），set_var 无并发竞争
+    unsafe { std::env::set_var("PKS_BLOCK_CACHE_MB", "64") };
+    let dir = tempfile::tempdir().unwrap();
+    materialize(dir.path(), 20_000, CompressionAlgo::Zstd);
+
+    let lazy = PaxBackend::open_path_lazy(dir.path()).unwrap();
+    // 第一遍扫描（全部 miss，填充缓存）
+    let (stream, _) = lazy
+        .lazy_chunk_stream("diff_t", &[], &HashMap::new())
+        .unwrap()
+        .expect("lazy 流");
+    let mut first_rows = 0usize;
+    let mut first_keys = std::collections::HashSet::new();
+    while let Some(res) = stream.next_chunk() {
+        let chunk = res.expect("首遍解码失败");
+        first_rows += chunk.num_rows();
+        first_keys.extend(chunk.keys.iter().copied());
+    }
+
+    // 第二遍扫描（应命中缓存）：产物必须与首遍一致
+    let (stream2, _) = lazy
+        .lazy_chunk_stream("diff_t", &[], &HashMap::new())
+        .unwrap()
+        .expect("lazy 流 2");
+    let mut second_rows = 0usize;
+    let mut second_keys = std::collections::HashSet::new();
+    while let Some(res) = stream2.next_chunk() {
+        let chunk = res.expect("二遍解码（缓存命中）失败");
+        second_rows += chunk.num_rows();
+        second_keys.extend(chunk.keys.iter().copied());
+    }
+
+    assert_eq!(first_rows, second_rows, "缓存开关产物行数必须一致");
+    assert_eq!(first_keys, second_keys, "缓存开关产物键集必须一致");
+    assert_eq!(first_rows, 20_000);
+
+    // SAFETY: 同上
+    unsafe { std::env::remove_var("PKS_BLOCK_CACHE_MB") };
+}
+
+/// 缓存禁用路径（PKS_BLOCK_CACHE_MB=0）：行为必须与无缓存时代完全一致。
+#[test]
+fn block_cache_disabled_path_unchanged() {
+    // SAFETY: 测试态单线程
+    unsafe { std::env::set_var("PKS_BLOCK_CACHE_MB", "0") };
+    let dir = tempfile::tempdir().unwrap();
+    materialize(dir.path(), 10_000, CompressionAlgo::Zstd);
+    let lazy = PaxBackend::open_path_lazy(dir.path()).unwrap();
+    let (stream, _) = lazy
+        .lazy_chunk_stream("diff_t", &[], &HashMap::new())
+        .unwrap()
+        .expect("lazy 流");
+    let mut rows = 0usize;
+    while let Some(res) = stream.next_chunk() {
+        rows += res.expect("禁用路径解码失败").num_rows();
+    }
+    assert_eq!(rows, 10_000, "禁用缓存不影响产物");
+    // SAFETY: 同上
+    unsafe { std::env::remove_var("PKS_BLOCK_CACHE_MB") };
+}

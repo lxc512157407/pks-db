@@ -36,6 +36,8 @@ pub struct LazyPaxSource {
     num_columns: usize,
     entity: EntityDef,
     total_rows: u64,
+    /// plan37 P0：解压块 LRU（跨查询共享；None = 禁用——预算 0 或未开）。
+    block_cache: Option<crate::pax_backend::pax_block_cache::BlockCache>,
 }
 
 impl LazyPaxSource {
@@ -100,6 +102,7 @@ impl LazyPaxSource {
             num_columns,
             entity: entity.clone(),
             total_rows,
+            block_cache: crate::pax_backend::pax_block_cache::BlockCache::from_env(),
         })
     }
 
@@ -151,12 +154,27 @@ impl LazyPaxSource {
                 ),
             ));
         }
+        // plan37 P0：缓存命中免解压（跨查询/JOIN 重扫热点；键 = 块号——
+        // 同一 LazyPaxSource 的块号与 mmap 偏移一一对应，稳定不变）。
+        if let Some(cache) = &self.block_cache
+            && let Some(hit) = cache.get(i)
+        {
+            return Ok(Some((*hit).clone()));
+        }
         let slice = &self.mmap[start..end];
         let (block, _consumed) = if self.block_crc {
             read_pax_block_v3_from_slice(slice, self.num_columns)?
         } else {
             read_pax_block_from_slice(slice, self.num_columns)?
         };
+        // estimated_size 归零的旧块（未走 register 估算路径）按行×列近似计费
+        let mut block = block;
+        if block.estimated_size == 0 {
+            block.estimated_size = block.row_count * block.columns.len() * 16;
+        }
+        if let Some(cache) = &self.block_cache {
+            return Ok(Some((*cache.put(i, block)).clone()));
+        }
         Ok(Some(block))
     }
 

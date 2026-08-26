@@ -5361,6 +5361,7 @@ dependencies = [
  "futures",
  "lz4_flex 0.11.6",
  "memmap2",
+ "moka",
  "object_store 0.11.2",
  "omnizip-fsst",
  "parking_lot",

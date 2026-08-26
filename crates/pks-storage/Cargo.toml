@@ -29,6 +29,9 @@ zstd = "0.13"
 crc32fast = "1"
 crossbeam-channel = "0.5"
 dashmap = "7.0.0-rc2"
+# plan37 块缓存（解压后 PaxBlock 的 LRU，消 JOIN 重复解压）——与
+# pks-executor/pks-datafusion 同版本（铁律：版本逐字对齐根包）
+moka = { version = "0.12", features = ["sync"] }
 lz4_flex = "0.11"
 memmap2 = "0.9"
 smallvec = "1"
