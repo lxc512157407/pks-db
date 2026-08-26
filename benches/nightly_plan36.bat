@@ -28,7 +28,7 @@ rem   报告：benches\reports\tpch_report.md（跑完自动按档位归档副�
 rem ============================================================
 
 set "SF_MULT=%1"
-if "%SF_MULT%"=="" set "SF_MULT=100"
+if "%SF_MULT%"=="" set "SF_MULT=3"
 rem 二进制自动发现：先从 release-fast deps 取最新 tpch_bench-*.exe
 rem （哈希随构建变，不可硬编码；构建步骤在门控后——确保含最新源码，
 rem 如 plan37 并行解码）。
@@ -77,9 +77,14 @@ if not errorlevel 1 (
 
 for /f %%a in ('powershell -NoProfile -Command "[math]::Floor((Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory).AvailableBytes/1GB)"') do set FREE=%%a
 echo 当前可用内存（Available 口径）：%FREE% GB
-if %FREE% LSS 36 (
-  echo [X] 可用内存不足 36GB，为保护机器今晚不跑。
-  echo [%date% %time%] ABORT: available=%FREE%GB below 36 >> "%GATELOG%"
+rem 分档内存门（2026-08-26 白天档用户解禁 SF 爬梯）：36GB 是 SF=100 时代
+rem 口径；小档位按需求+余量放行（SF<=5 需 ~10GB+8 余量=18；SF<=10 =24）。
+set "MEM_FLOOR=36"
+if %SF_MULT% LEQ 5 set "MEM_FLOOR=18"
+if %SF_MULT% GTR 5 if %SF_MULT% LEQ 10 set "MEM_FLOOR=24"
+if %FREE% LSS %MEM_FLOOR% (
+  echo [X] 可用内存 %FREE%GB 不足分档门 %MEM_FLOOR%GB（SF=%SF_MULT%），为保护机器不跑。
+  echo [%date% %time%] ABORT: available=%FREE%GB below tiered %MEM_FLOOR%GB >> "%GATELOG%"
   pause
   exit /b 1
 )
