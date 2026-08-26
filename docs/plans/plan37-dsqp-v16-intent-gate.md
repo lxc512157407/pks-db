@@ -6,6 +6,12 @@
 > **前置**：plan34 拆分已闭合（feature 转发修复 1ab73d49）；registry 已申报 v1.6 版本号（未申报意图闸门能力）
 > **预计周期**：10.5~13.5 个工作日（S0-S6 七阶段；2026-08-26 拍板后扩权：admin 协议通道 +1 天、response_format +2 天、ADR-039 加固 +1 天；同日复核补 internal call 整链预检 +0.5 天）
 > **收官记录（2026-08-27）**：S1 闸门核心（16 单测）；S2 DC-1 物理删除 + 全量切闸；S3 admin 双通道（15 测）；S4 审计扩展 + 分页 legacy 拒绝 + response_format 校验 + arrow 编码（payload_formats feature 门控，5 验收测）+ rows_affected 口径统一 + actuate notification 枚举；S5 IntentDefenseHook（6 测）+ 随修两处真实缺口：`__pks_intent_policy` 漏 SYSTEM_TABLES 白名单（pks-protocol/system_tables.rs）、Json 列 bitcask V3 往返退化 String 的读取兼容（intent_gate/policy.rs load_from_table）；S6 registry 申报收割（intent_gate/pending_confirmation/meta_intent/admin_protocol/intent_defense + 条件 payload_formats）+ dsqp.md response_format 落章 + 全量回归绿（plan37 17 + admin 17 + s5 6 + arrow 5 + actuate 35 + mcp-sdk 6）。
+>
+> **上帝视角三轮审计与补全（2026-08-27 续，三次追加提交）**：
+> ① `825745f8` 三缺陷修复——策略写入即丢（set 走 bitcask ensure_namespace 只建热区，独立 store 回源 scan 静默 None；同 store 缓存命中造成测试假绿）/ IntentDefenseHook 死代码（零构造点）→ 接线 build_hook_registry 链尾 + 主闸门补 enforce 档非毁灭写 L1（防线拦"enforce 表一切写缺戳"会误拦普通 Insert）/ MCP response_format 断链（apply_dsqp_v15_fields 不透传）。e2e 3 测锚定。
+> ② `9d07ba74` v1.6 收尾六项——token 生命周期审计入链（原 audit:None 全落 debug 日志）/ L3 verify 档 StaticTicketVerifier（五维校验）/ internal call 整链预检 + meta 透传（saga/serial/parallel 三处）/ rows_affected 响应统一（columnar_write 残留）/ x- 扩展点（flatten 收集）/ HTTP 同源核实 + admin disabled 码对齐。
+> ③ `ec95d9a5` 收尾验证三件 + 两个真 bug——**确认重放链路断链**（delete.rs:61 二次空 filters 检查无持戳豁免，token 消费成功后永远 error；S1 组件单测从未走通 e2e 链路）/ **整链预检判据错误**（用放行戳判据但外层 Saga 永不持戳，带 why 也被拒；改「外层 meta.why 匹配」）/ verify 档 Missing 被吞（缺凭据静默进 pending）。补：token 审计落表断言 + 整链预检专测 + verify 档生产接线（approval_mode 策略字段 + IntentGate 双 verifier + admin set/revoke/list_approval_ticket 工单动作 + e2e 全生命周期，tests/v16_finalization_tests.rs 4 测）。
+> **最终状态**：v1.6 变更日志 20 项全部有实现 + 专测 + e2e 语义验证；无已知缺位（验证档工单仓为内存 DashMap，跨重启不持久——与 spec「标准只定接口语义」一致，生产接外部工单系统时实现同 trait 替换）。
 
 ---
 

@@ -343,10 +343,17 @@ fn test_saga_invalid_operation_in_step() {
     let result = executor.execute_saga(&req);
 
     // Assert
-    // Should fail when encountering invalid operation
+    // 统一失败路径（saga_ops.rs 注释即设计）：解析失败走「记结果→补偿→
+    // mark_complete→Ok(error response)」，提前 `?` 返回会让 journal 僵尸
+    // （ensure_no_incomplete_saga 从此拒绝该实例所有后续 saga）。
+    // 断言对齐设计：Ok 且业务 status=error，步骤结果含解析错误。
+    let resp = result.expect("invalid operation 走统一失败路径应返回 Ok(error response)");
+    assert_eq!(resp.status, "error", "业务状态应为 error");
     assert!(
-        result.is_err(),
-        "Saga should fail when encountering invalid operation"
+        resp.error.is_some() || resp.data.iter().any(|row| row.values().any(|v| v.is_string())),
+        "应含失败详情: error={:?} data={:?}",
+        resp.error,
+        resp.data
     );
 }
 

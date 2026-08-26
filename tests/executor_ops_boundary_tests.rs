@@ -945,17 +945,28 @@ fn dispatch_actuate_without_target_returns_validation_error() {
     })
     .expect("create table failed");
 
-    // Actuate 无 target：不再是 confirm 拦截（通道已删），直落 target 校验
-    let resp = exec_as_admin(&db,
+    // Actuate 无 target：不再是 confirm 拦截（通道已删），直落 target 校验。
+    // actuate.rs:80 返回 Err(ValidationError) 且 execute 顶层透传（幂等键
+    // 分支才转 error response）——校验失败走 Err 是设计行为。
+    let result = exec_as_admin(&db,
         &DsqpRequest {
             operation: DsqpOperation::Actuate,
             table: "any".into(),
             ..Default::default()
-        })
-        .expect("actuate without target returns business error, not Err");
-
-    // 无 target 的 Actuate 属业务校验失败（Ok(error_response) 或正常执行）
-    assert_ne!(resp.status, "pending_confirmation");
+        });
+    match result {
+        Err(e) => {
+            let msg = e.to_string();
+            assert!(
+                msg.contains("target"),
+                "错误应为 target 校验语义: {msg}"
+            );
+        }
+        Ok(resp) => {
+            // 若未来改为业务错误响应（Ok(error)），也不是 pending
+            assert_ne!(resp.status, "pending_confirmation");
+        }
+    }
 }
 
 /// VectorCompact 危险操作缺 meta.why 返回 META_WHY_REQUIRED（v1.6 闸门）。
