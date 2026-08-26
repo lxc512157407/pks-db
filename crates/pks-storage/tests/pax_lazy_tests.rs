@@ -9,7 +9,9 @@
 //! 多算法（Zstd/LZ4/None）/ 行数与键序。
 
 use pks_common::entity::{EntityDef, FieldDef, FieldType};
-use pks_common::storage_backend::{ChunkColumn, ColumnarChunk, StorageBackend};
+use pks_common::storage_backend::{
+    ChunkColumn, ColumnarChunk, NumericOrStr, RangeBound, RangeHint, StorageBackend,
+};
 use pks_common::value::CompactValue;
 use pks_storage::pax_backend::PaxBackend;
 use pks_storage::pax_backend::utils::pax_stream::PaxStreamTableWriter;
@@ -334,6 +336,74 @@ fn lazy_parallel_stream_no_dup_no_miss() {
         "键集应无重复无遗漏"
     );
     assert!(partitions >= 1);
+}
+
+/// plan37 P1：estimated_rows 是 CBO 统计口径——①无 range 时 = 全表行数；
+/// ②有 range 时只算交叠块（剪掉的不计）；③恒 ≥ 实际产出（保守上界）。
+#[test]
+fn lazy_stream_estimated_rows_bounds() {
+    let dir = tempfile::tempdir().unwrap();
+    let rows_total: i64 = 50_000;
+    materialize(dir.path(), rows_total, CompressionAlgo::Zstd);
+
+    let lazy = PaxBackend::open_path_lazy(dir.path()).unwrap();
+    // ① 无 range：估算 = 全表（此处无 delta，tail 空）
+    let (stream, _) = lazy
+        .lazy_chunk_stream("diff_t", &[], &HashMap::new())
+        .unwrap()
+        .expect("lazy 表应产出并行流");
+    assert_eq!(stream.estimated_rows(), rows_total as u64);
+
+    // ② range 交叠：行按 key 排序物化（materialize 顺序写），取后半区间
+    // 估算必须 < 全表且 ≥ 该 range 实际产出行数
+    let (lo, hi) = (rows_total / 2, rows_total - 1);
+    let mut hints = HashMap::new();
+    hints.insert(
+        "id".to_string(),
+        RangeHint {
+            low: Some(RangeBound::Inclusive(
+                NumericOrStr::I64(lo),
+            )),
+            high: Some(RangeBound::Inclusive(
+                NumericOrStr::I64(hi),
+            )),
+        },
+    );
+    let (pruned, _) = lazy
+        .lazy_chunk_stream("diff_t", &["id".to_string()], &hints)
+        .unwrap()
+        .expect("range 查询应产出并行流");
+    let est = pruned.estimated_rows();
+    assert!(
+        est < rows_total as u64,
+        "交叠估算 {est} 应小于全表 {rows_total}"
+    );
+    let actual: usize = std::iter::from_fn(|| pruned.next_chunk())
+        .map(|r| r.expect("解码失败").num_rows())
+        .sum();
+    assert!(
+        est >= actual as u64,
+        "估算 {est} 必须是实际产出 {actual} 的上界（CBO 保守口径）"
+    );
+
+    // ③ 不相交 range：估算 0（全部块剪掉）
+    let mut none = HashMap::new();
+    none.insert(
+        "id".to_string(),
+        RangeHint {
+            low: Some(RangeBound::Inclusive(
+                NumericOrStr::I64(rows_total + 100),
+            )),
+            high: Some(RangeBound::Inclusive(
+                NumericOrStr::I64(rows_total + 200),
+            )),
+        },
+    );
+    let (empty, _) = lazy
+        .lazy_chunk_stream("diff_t", &["id".to_string()], &none)
+        .unwrap()
+        .expect("空 range 查询应产出并行流");
+    assert_eq!(empty.estimated_rows(), 0, "无交叠块时估算应为 0");
 }
 
 /// 校验体系补课 ①：位翻转损坏必须响亮报错（eager 与 lazy 两读侧）。

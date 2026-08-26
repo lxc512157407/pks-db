@@ -33,6 +33,8 @@ pub struct LazyChunkStream {
     /// delta 尾块（开库后写入的行）：顺序消费，与旧路径 `.chain(delta_tail)` 同语义
     tail: Vec<Mutex<Option<ColumnarChunk>>>,
     tail_cursor: AtomicUsize,
+    /// 尾块行数合计（构造时快照——`next_tail` 会 take 走 chunk，统计口径需先留底）
+    tail_rows: u64,
     table: String,
 }
 
@@ -47,6 +49,7 @@ impl LazyChunkStream {
         tail: Vec<ColumnarChunk>,
         table: String,
     ) -> Self {
+        let tail_rows = tail.iter().map(|c| c.num_rows() as u64).sum();
         Self {
             src,
             block_cursor: AtomicUsize::new(0),
@@ -56,6 +59,7 @@ impl LazyChunkStream {
             delta_keys: Arc::new(delta_keys),
             tail: tail.into_iter().map(|c| Mutex::new(Some(c))).collect(),
             tail_cursor: AtomicUsize::new(0),
+            tail_rows,
             table,
         }
     }
@@ -68,6 +72,29 @@ impl LazyChunkStream {
     /// 分区数 = 块数 + 尾块数（并行度上限，与旧路径同口径）
     pub fn partitions(&self) -> usize {
         self.total_blocks() + self.tail.len()
+    }
+
+    /// CBO 统计口径行数：key_range 交叠块的行数和 + 尾块行数（快照）。
+    ///
+    /// O(块数) 只读 .pax.idx 内存元数据（`block_meta`，免解压）。delta 行级
+    /// 排除与交叠块内剪枝会让实际产出更少——这是保守上界，量级正确即可
+    /// （用途是 Join 顺序/构建侧等代价决策）。P1：修物理层统计报 Exact(0)
+    /// 误导 CBO 的问题（provider 层 `statistics()` 已另报精确 count）。
+    pub fn estimated_rows(&self) -> u64 {
+        let (lo, hi) = match self.key_range {
+            Some((lo, hi)) => (lo, hi),
+            None => (i64::MIN, i64::MAX),
+        };
+        let mut rows = 0u64;
+        for i in 0..self.src.num_blocks() {
+            if let Some((_, rc, kmin, kmax)) = self.src.block_meta(i)
+                && kmax >= lo
+                && kmin <= hi
+            {
+                rows += rc as u64;
+            }
+        }
+        rows + self.tail_rows
     }
 
     /// 无锁取下一个 chunk：stable 块按需解码（剪枝跳过），耗尽后收 delta 尾块。

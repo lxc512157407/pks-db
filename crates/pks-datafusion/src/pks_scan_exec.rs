@@ -213,26 +213,44 @@ impl ExecutionPlan for PksScanExec {
     fn partition_statistics(&self, partition: Option<usize>) -> Result<Arc<Statistics>> {
         // 行数在 take 前可精确报告（chunk 自带 num_rows）；take 后（执行中）
         // 统计已不再被 CBO 使用，缺省 Unknown 即可。
-        // Streaming 源行数未知（块未解压）——报告 Unknown，DataFusion 容忍
-        // 未知统计（与外部数据源同待遇）。
-        let rows = match (&self.source, partition) {
-            (ScanSource::Chunks(chunks), Some(p)) => chunks
-                .get(p)
-                .and_then(|m| m.lock().ok())
-                .map(|g| g.as_ref().map(|c| c.num_rows()).unwrap_or(0))
-                .unwrap_or(0),
-            (ScanSource::Chunks(chunks), None) => chunks
-                .iter()
-                .map(|m| {
-                    m.lock()
-                        .map(|g| g.as_ref().map(|c| c.num_rows()).unwrap_or(0))
-                        .unwrap_or(0)
-                })
-                .sum(),
-            (ScanSource::Streaming(_), _) => 0,
+        //
+        // Streaming 源（plan37 P1）：免解压从 .pax.idx 元数据估算（key_range
+        // 交叠块行数和 + 尾块），报 **Inexact**——旧版此处报 Exact(0) 是主动
+        // 谎报"0 行表"，物理优化器按行数选 build 侧/Join 策略时被系统性误导。
+        // delta 行级排除与块内剪枝使实际产出 ≤ 估算（保守上界，量级正确）。
+        // 单分区（Some(p)）是 work-stealing 消费槽而非固定块区间，均摊值。
+        let (rows, exact) = match (&self.source, partition) {
+            (ScanSource::Chunks(chunks), Some(p)) => (
+                chunks
+                    .get(p)
+                    .and_then(|m| m.lock().ok())
+                    .map(|g| g.as_ref().map(|c| c.num_rows()).unwrap_or(0))
+                    .unwrap_or(0),
+                true,
+            ),
+            (ScanSource::Chunks(chunks), None) => (
+                chunks
+                    .iter()
+                    .map(|m| {
+                        m.lock()
+                            .map(|g| g.as_ref().map(|c| c.num_rows()).unwrap_or(0))
+                            .unwrap_or(0)
+                    })
+                    .sum(),
+                true,
+            ),
+            (ScanSource::Streaming(s), None) => (s.estimated_rows() as usize, false),
+            (ScanSource::Streaming(s), Some(_)) => {
+                let parts = self.partition_count().max(1);
+                (s.estimated_rows() as usize / parts, false)
+            }
         };
         let mut stats = Statistics::new_unknown(self.schema.as_ref());
-        stats.num_rows = datafusion::common::stats::Precision::Exact(rows);
+        stats.num_rows = if exact {
+            datafusion::common::stats::Precision::Exact(rows)
+        } else {
+            datafusion::common::stats::Precision::Inexact(rows)
+        };
         Ok(Arc::new(stats))
     }
 }
