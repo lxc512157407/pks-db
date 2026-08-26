@@ -120,7 +120,7 @@ path = "src/cli/main.rs"
 [features]
 default = ["gpu", "distributed", "crypto-gm", "vector-search", "fulltext", "graph", "ai-native", "learned-index", "spatial", "approx-query", "mat-view"]
 http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util", "pks-mcp/http-server"]
-gpu = ["pks-gpu/gpu", "pks-crypto/gpu", "pks-vector/gpu", "pks-executor/gpu"]
+gpu = ["pks-gpu/gpu", "pks-crypto/gpu", "pks-vector/gpu", "pks-executor/gpu", "pks-mcp/gpu"]
 manual-bench = ["pks-crypto/manual-bench"]
 # TPC-H bench 的 DuckDB 外部对照模式（TPCH_DUCKDB=1）——bundled C++ 编译较重，
 # 独立 feature 按需启用：cargo bench --features "manual-bench sql-full duckdb-bench"
@@ -130,10 +130,10 @@ test-vectors = ["pks-crypto/test-vectors"]
 # 国密算法层（SM2/SM3/SM4/SM9 + big_int/field/ec/kdf/safegcd 等基础设施）。
 # 关掉 = 纯明文存储 + API Key 认证（无国密），二进制更小。
 # rng（通用 CSPRNG）始终常驻，不随此 feature 关闭。
-crypto-gm = ["pks-crypto/crypto-gm", "pks-auth/crypto-gm", "pks-bitcask/crypto-gm", "pks-storage/crypto-gm", "pks-distributed/crypto-gm", "pks-executor/crypto-gm", "pks-engine/crypto-gm", "pks-mcp/crypto-gm"]
+crypto-gm = ["pks-crypto/crypto-gm", "pks-auth/crypto-gm", "pks-bitcask/crypto-gm", "pks-storage/crypto-gm", "pks-distributed/crypto-gm", "pks-executor/crypto-gm", "pks-engine/crypto-gm", "pks-mcp/crypto-gm", "pks-config/crypto-gm", "pks-datafusion/crypto-gm"]
 # OPT-3: ARM NEON 向量距离加速（嵌入式 ARM 平台）
 neon = ["pks-vector/neon"]
-remote-embed = ["dep:reqwest", "pks-graph/remote-embed"]
+remote-embed = ["dep:reqwest", "pks-graph/remote-embed", "pks-engine/remote-embed", "pks-executor/remote-embed"]
 sql-compat = ["dep:sqlparser", "dep:pks-sql-compat", "pks-sql-compat/sql-compat", "pks-mcp/sql-compat"]
 # 分布式复制（plans/分布式.md Phase 1）：Raft 主从复制 + 自动故障切换。
 # 统一日志流（WalEntry 即 Raft Log Entry 载荷），复用 GroupCommitWal 攒批窗口。
@@ -160,7 +160,7 @@ mcp-sdk = ["dep:rmcp", "dep:tower-service", "pks-mcp/mcp-sdk"]
 # 关掉 = 现状（SM9/APIKey only）零影响。全部 RustCrypto 系纯 Rust（信创可 fork）。
 # sha2 已是非可选依赖，无需 dep: 门控。
 auth-oauth = ["dep:jsonwebtoken", "dep:rsa"]
-# SM2 PEM/PKCS#8 纯 Rust 序列化（Plan 15 S15.2）— 待完成：der/pem 依赖待添加
+# SM2 PEM/PKCS#8 纯 Rust 序列化（Plan 15 S15.2，pks-crypto sm2/pkcs8.rs 已实现）
 sm2-pki = ["pks-crypto/sm2-pki"]
 # Plan 21 SM4 优化：查表 S-box feature（高性能，存在缓存时序侧信道风险）
 # 仅适用于性能优先场景，安全关键场景仍使用默认的 bitsliced 常量时间实现
@@ -216,7 +216,7 @@ mat-view = ["dep:pks-matview", "pks-executor/mat-view", "pks-engine/mat-view"]
 #   2. cargo fetch（联网下载 fail crate）
 #   3. cargo test --features failpoints
 # CI 通过 sed 自动取消注释 dep:fail 行；feature 声明保留以避免 clippy unexpected cfg 警告。
-# failpoints = ["dep:fail"]  # CI sed 启用
+# failpoints = ["dep:fail", "pks-bitcask/failpoints"]  # CI sed 启用（含 bitcask 注入点转发）
 
 [dependencies]
 serde = { version = "1", features = ["derive", "rc"] }
@@ -380,7 +380,7 @@ rmcp = { version = "=3.1.4", default-features = false,
 # Plan 24 P0b：JWT 解码/验签（可选，auth-oauth feature 门控）。
 # RustCrypto 系纯 Rust，无 aws_lc_rs C 依赖（信创红线）。
 jsonwebtoken = { version = "=9.3.0", default-features = false, optional = true }
-# Plan 24 P0：tower Service trait（mcp-sdk 门控）——/mcp/v2 旁路调
+# Plan 24 P0：tower Service trait（mcp-sdk 门控）——/mcp 旁路调
 # StreamableHttpService::call 需要 trait 在作用域；版本对齐 rmcp 传递依赖 0.3.3。
 tower-service = { version = "0.3.3", optional = true }
 # Plan 24 P0b：RSA 公钥解析（JWKS RSA 密钥，可选，auth-oauth feature 门控）。
@@ -610,6 +610,11 @@ path = "examples/p2_optimizations_integration.rs"
 [[example]]
 name = "pax_bitcask_smoke"
 path = "examples/pax_bitcask_smoke.rs"
+
+[[example]]
+name = "q10_profile"
+path = "examples/q10_profile.rs"
+required-features = ["manual-bench", "sql-full"]
 
 [[example]]
 name = "vector_search"
