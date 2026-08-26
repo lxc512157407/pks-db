@@ -4,7 +4,7 @@
 > **规范依据**：`docs/dsqp.md` v1.6（2026-08-25 定稿，commit 966a24c3 入库）——§10.3.16 意图闸门、§10.3.5 admin 通道、DC-1（ADR-034）、ADR-010 分页、变更日志 :1843；**另含 2026-08-26 工作树未提交的 ADR-039 确认链安全加固修订**（dsqp.md:2318-2360：指纹含 meta.why / 原子消费 / 主体作用域 / TOCTOU 临界区 / 幂等作用域键 / token 生命周期审计——已并入本计划，行号按工作树口径）
 > **来源**：`docs/reports/20260825-todo.md` §0.6 v1.6 跟进清单 #1-#5
 > **前置**：plan34 拆分已闭合（feature 转发修复 1ab73d49）；registry 已申报 v1.6 版本号（未申报意图闸门能力）
-> **预计周期**：10~13 个工作日（S0-S6 七阶段；2026-08-26 拍板后扩权：admin 协议通道 +1 天、response_format +2 天、ADR-039 加固 +1 天）
+> **预计周期**：10.5~13.5 个工作日（S0-S6 七阶段；2026-08-26 拍板后扩权：admin 协议通道 +1 天、response_format +2 天、ADR-039 加固 +1 天；同日复核补 internal call 整链预检 +0.5 天）
 
 ---
 
@@ -34,7 +34,7 @@
 | `DsqpRequest` 有 `confirm`/`idempotency_key`，**无 `meta`** | `crates/pks-common/src/protocol_types/request.rs:167,170` |
 | `DsqpResponse.status` 是自由 String（可装 `pending_confirmation`，无需改类型） | `crates/pks-common/src/protocol_types/response.rs:22` |
 | 响应无 `impact`/`confirm_token`/`expires_at` 载体（`data` 是行数组，形状不合） | response.rs:23-58 |
-| 幂等缓存完整可用（moka LRU+TTL，`EntryState::{Completed,Pending}`） | `crates/pks-protocol/src/idempotency_cache.rs:33-67`；消费点 `pks-executor/src/dispatch.rs:275-303` |
+| 幂等缓存**键是裸 `idempotency_key` 字符串，不含主体**（2026-08-26 复核实锤：同函数内 Select 结果缓存已修「跨用户中毒」并显式做主体指纹 `fingerprint_for_subject`，幂等键漏修——不同主体复用同键互相命中对方响应）；消费语义为 get+insert 两步（源码注释自认非严格原子）；缓存挂 DsqpExecutor 进程内一份，分布式转发是存储级行转发**不带 idempotency_key** → 跨网关节点幂等本就失效（存量限制） | `crates/pks-protocol/src/idempotency_cache.rs:55-58,99-122`；`pks-executor/src/dispatch.rs:283-288`（裸键）vs `:318-330`（同函数结果缓存主体隔离）；`crates/pks-distributed/src/grpc_node_client.rs:131-139` |
 | 分页：wire 层仍 `Pagination{limit,offset}`；page/page_size 只在 MCP 工具层翻译 | `types.rs:10-15`、`pks-mcp/src/server/tools.rs:337-364`（legacy limit/offset 仍收 :345-351） |
 | `response_format`：spec 仅变更日志一句（:1843），无字段细则；代码零命中；pks-common 无 arrow 依赖 | grep 全仓实证（2026-08-26） |
 | `intent.rs` 是 Plan 5 占位桩（QueryIntent 空壳） | `crates/pks-executor/src/intent.rs:1-10` |
@@ -56,6 +56,7 @@
 | 权限闸门终位 = `RemoteShardBackend::leader_dml` 开头（WAL/Raft 前，单决策点，follower 永不见被拦写入） | `crates/pks-distributed/src/remote_backend.rs:705,727-736`；`docs/architecture.md:706` |
 | 非分布式路径的 executor 侧闸门（现 confirm 闸所在层） | `pks-executor/src/dispatch.rs:148-167` |
 | 审计记录有 **`extend: Option<Value>` JSON 兜底槽**（`on_behalf_of` 先例）——意图字段零 schema 变更落点 | `pks-executor/src/audit/audit_log.rs:70-73`；先例 `adapters.rs:820-829` |
+| 审计写线 `agent_id` 现状混写：executor 默认路径**硬编码 `"mcp-agent"`**（归因缺失但不可冒充）；distributed 钩子路径才用 `principal.id`；访问线 `extract_agent_id` 从**未验签** Authorization 头提取（可冒充，仅认证前访问记录用）。主体口径唯一正脉 = task-local `principal_ctx`（设值点全在认证后，授权面只认它） | `dispatch_post.rs:311-312`（mcp-agent）、`adapters.rs:792-796`、`crates/pks-mcp/src/http.rs:78-90`、`crates/pks-common/src/principal_ctx.rs:30-57`、`dispatch_guard.rs:113-115` |
 | 审计链 SM3（crypto-gm 关时 SHA-256 回退） | audit_log.rs:994-1010 |
 | 钩子注册链（Authz→Ownership→Freshness→Audit…，注册序即执行序，首个 ShortCircuit 后面的钩子不跑） | `pks-engine/src/lib.rs:1216-1224`、`pks-hooks/src/lib.rs:313-320` |
 
@@ -128,18 +129,19 @@ watch 的 `since`、memory/graph 的 `top_k` **不是分页**（时间游标/Top
 - 吸收 `intent.rs` 桩进新模块（或删桩，防死代码冒充）。
 - **验收门**：`cargo check --lib` 绿；既有响应 wire 零变化（serde 测试）。
 
-### S1 意图闸门核心（~3-4 天，本 plan 主菜；含 ADR-039 加固）
+### S1 意图闸门核心（~3.5-4.5 天，本 plan 主菜；含 ADR-039 加固 + internal call 预检）
 新模块 `crates/pks-executor/src/intent_gate/`：
 - `policy.rs`：`IntentPolicy` 类型 + `__pks_intent_policy` ensure/读写（storage-direct 惯例）；`IntentPolicyStore`（内存缓存 + 系统表回源）。
 - `tokens.rs`：`ConfirmTokenRegistry`（D3：指纹含 `meta.why` 原值 / 原子 test-and-set / 主体作用域隔离 / TTL）。
 - `approval.rs`：`ApprovalVerifier` trait（`verify(credential, scope, rows, consumer_principal) -> Result`——校验输入含消费主体，他人已批工单跨主体消费必拒，ADR-039）+ `RecordOnlyVerifier`（默认档：格式校验+审计留痕）。
 - `impact.rs`：`estimate_impact(op, table, filters) -> Impact{estimated_rows, reversibility, delete_mode}`——delete 复用 select 过滤路径计数，drop_table 用 `storage.count`（现成 :48）。
 - `gate.rs`：`IntentGate::check(req, policy) -> GateOutcome{Pass, Pending{impact, token, expires_at}, Reject(DsqpErrorCode, msg)}` 三层编排 + TOCTOU `recheck(actual, snapshot, tolerance)`。
-- **ADR-039 主体作用域贯通**：principal 从认证层注入口径取（无认证部署取常量）；token 仓 / 幂等缓存 / 审批消费三处按主体隔离；幂等缓存键改复合键（主体 + `idempotency_key`）——既有幂等行为变更（§4 行 7），老客户端同键跨主体复用从此互不可见。
+- **ADR-039 主体作用域贯通**：principal **必须取 task-local `principal_ctx::current()`**（认证绑定，授权面同款正脉；无认证部署自然退化为匿名/常量）——**禁用 `extract_agent_id` 作作用域键**（未验签自报，http.rs:78-90，用它隔离可被冒充击穿）。token 仓 / 幂等缓存 / 审批消费三处按主体隔离；幂等缓存键改复合键（主体 + `idempotency_key`）——**修存量缺陷**（裸键跨主体互见，见 §2.1 锚点），同时是行为变更 §4 行 7，老客户端同键跨主体复用从此互不可见。
+- **internal call 整链预检（ADR-039，2026-08-26 补）**：pipeline/saga/batch 的内层步骤请求今日以 `..Default::default()` 构造、**顶层字段（confirm/meta/idempotency_key）一概不透传**（`pipeline/pipeline_serial.rs:178-185`、`pipeline/saga_ops.rs:180/274`、`state.rs:1054/1139/1191`）——闸门若在 dispatch 内层逐条判定，内层危险 op（如 saga 补偿 Delete、batch 内 DropTable）会拿不到外层声明而被拒或误发 token。落法：`execute()` 外层对 Saga/Pipeline/Batch 操作**先展开步骤集做整链预检**，token 永远只发在外层请求；`build_step_request` 同批补 meta 透传。B 组连带（drop 级联清理/restore 内部覆盖/actuate 日志表 storage-direct）维持「外层单确认覆盖整链」语义，计划内豁免。
 - **TOCTOU 临界区**：复核与执行构成不可分割临界区（spec :2327「同事务或等价串行化」）——复用 executor 同表写路径串行化（写锁/批次互斥），容差只覆盖自然漂移、不覆盖主动竞速。
 - dispatch 接线：`execute_dispatch` 在现 confirm 检查处先查策略——**仅策略表走新闸**（无策略表维持旧行为，S1 零默认影响）。
 - 幂等 × pending 三规则：`IdempotencyCache` 增 pending 响应缓存态（同键重发同 token；确认后键消费；token 缺失/不符 → `CONFIRM_INVALID`；缓存 TTL 与 token TTL 一致）。
-- **验收门**：单测覆盖三层 + TOCTOU 三分支 + token 指纹绑定（篡改任一字段**或换 `meta.why`** → CONFIRM_INVALID）+ TTL 过期 + 一次性消费**（并发原子 test-and-set 恰好一个成功）** + 主体作用域（跨主体 token / 跨主体幂等键必拒、无认证常量退化）；`cargo check --lib` 绿。
+- **验收门**：单测覆盖三层 + TOCTOU 三分支 + token 指纹绑定（篡改任一字段**或换 `meta.why`** → CONFIRM_INVALID）+ TTL 过期 + 一次性消费**（并发原子 test-and-set 恰好一个成功）** + 主体作用域（跨主体 token / 跨主体幂等键必拒、无认证常量退化）+ **internal call 整链预检（saga/pipeline/batch 内层危险 op 不误发 token、走外层确认）**；`cargo check --lib` 绿。
 
 ### S2 DC-1 物理删除 + 全量切闸（~1-1.5 天）
 - dispatch.rs:426-474 `check_dangerous_confirm` 与 drop_table.rs:19-76 force 闸**整体删除**，危险集（§3 D4）全走 IntentGate。
@@ -157,7 +159,7 @@ watch 的 `since`、memory/graph 的 `top_k` **不是分页**（时间游标/Top
 - **验收门**：4 动作**双入口**往返结果一致 + 审计链含策略变更记录 + 无策略 DML 拒绝 + `admin_enabled=false` 双入口全拒 / `=true` 全通对拍。
 
 ### S4 审计扩展 + 分页收尾 + response_format + 硬债小项（~2.5-3 天，可与 S3 并行）
-- 审计：`AuditInput.extend` 写 `{meta_why, meta_approval, intent_match_result: matched|observed|blocked}`（on_behalf_of 先例，零 schema 变更）+ **token 生命周期事件**（issued/consumed/invalidated 各记一条：主体、指纹摘要、失效原因=过期/指纹不符/跨主体/并发竞争败者——ADR-039 :2357）。
+- 审计：`AuditInput.extend` 写 `{meta_why, meta_approval, intent_match_result: matched|observed|blocked}`（on_behalf_of 先例，零 schema 变更）+ **token 生命周期事件**（issued/consumed/invalidated 各记一条：主体、指纹摘要、失效原因=过期/指纹不符/跨主体/并发竞争败者——ADR-039 :2357）+ **executor 写线 agent_id 修正**：`"mcp-agent"` 常量改 `principal_ctx::current()` 取主体（无认证退化为常量，与 distributed 钩子路径 `adapters.rs:792-796` 对齐——token 生命周期事件若挂常量则归因全失，ADR-039 主体口径要求）。
 - 分页：MCP 层删 legacy limit/offset 收参（tools.rs:345-351）→ `INVALID_REQUEST` + suggestion；Pagination serde 别名落地。
 - **response_format 载荷协商（json/arrow）**（2026-08-26 拍板并入，不单独立项）：
   - spec 空白声明：变更日志 :1843 仅一句、无字段细则（已核实 grep 全 spec 仅 1 命中）；按下列缺省设计实现，**S6 落账时回写 dsqp.md 补充字段语义**（防 spec 与实现漂移）。
@@ -196,6 +198,7 @@ watch 的 `since`、memory/graph 的 `top_k` **不是分页**（时间游标/Top
 | TOCTOU | 实际 ≤ 快照放行；≤ 容差（默认 10% 且 ≥1 行）放行+警告审计；超容差拦截+token 作废；临界区内竞速写入被串行化 |
 | 幂等 ×3 | pending 态同键同 token；确认后键消费重放结果；已消费缺 token → CONFIRM_INVALID |
 | 毁灭判定 | delete 空 filters（新路径）；drop_table/restore/actuate destructive 标记 |
+| internal call | saga 补偿/pipeline 内层危险 op 不误发 token（外层整链预检）；batch 内 DropTable 走外层确认 |
 | admin | 4 动作**双入口**往返一致；建表即颁策略；标签 TTL/上限 fail-closed；策略变更入审计链；`admin_enabled=false` 双入口全拒 |
 | response_format | json 默认 wire 零变化；arrow 编码解码往返相等；非法值 INVALID_REQUEST |
 | 物理删除 | grep 门零命中；MCP actuate args.confirm 不再被读 |
