@@ -82,6 +82,9 @@ rem 口径；小档位按需求+余量放行（SF<=5 需 ~10GB+8 余量=18；SF<
 set "MEM_FLOOR=36"
 if %SF_MULT% LEQ 5 set "MEM_FLOOR=18"
 if %SF_MULT% GTR 5 if %SF_MULT% LEQ 10 set "MEM_FLOOR=24"
+rem SF<=30：数据 0.5GB 级 + 溢写池按需（24GB 池≠24GB 驻留，溢写盘化）。
+rem 实测 SF=10 峰值可用内存未跌离 26GB 基线，需求口径远低于 SF=100 时代。
+if %SF_MULT% GTR 10 if %SF_MULT% LEQ 30 set "MEM_FLOOR=24"
 if %FREE% LSS %MEM_FLOOR% (
   echo [X] 可用内存 %FREE%GB 不足分档门 %MEM_FLOOR%GB（SF=%SF_MULT%），为保护机器不跑。
   echo [%date% %time%] ABORT: available=%FREE%GB below tiered %MEM_FLOOR%GB >> "%GATELOG%"
