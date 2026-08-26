@@ -2,9 +2,9 @@
 
 **DSQP**（Declarative System Query Protocol，声明式系统查询协议）— AI Agent 与系统交互的结构化协议
 
-> 版本：v1.5  
+> 版本：v1.6  
 > 状态：草案（Draft）  
-> 日期：2026-06-13
+> 日期：2026-08-25
 
 ---
 
@@ -25,7 +25,8 @@ AI 通过 MCP 调用 PKS-DB：
        "table": "users",
        "select": ["name", "age"],
        "filters": {"city": "北京", "status": "active"},
-       "limit": 10
+       "page": 1,
+       "page_size": 10
      }
 
     ↓ 数据库执行
@@ -39,7 +40,9 @@ AI 通过 MCP 调用 PKS-DB：
       ...
     ],
     "total": 156,
-    "next_cursor": "eyJpZCI6MTB9"  ← 分页游标，翻页时传入此值即可
+    "page": 1,
+    "page_size": 10,
+    "has_more": true  ← 是否还有更多数据，翻页时 page+1 即可
   }
 
     ↓ AI 看到结果，回复用户
@@ -48,7 +51,7 @@ AI："北京共有 156 位活跃用户，前 10 位如下：张三（25岁）、
     需要查看更多吗？"
 ```
 
-**AI 做了什么？** 选了 9 个操作中的 `query`，用了点号格式的 select/filters，指定了 limit。
+**AI 做了什么？** 选了 9 个数据操作中的 `query`，用了点号格式的 select/filters，指定了 page_size。
 **AI 没有做什么？** 没有写 SQL、没有选引擎、没有写 JOIN、没有担心注入。
 **结果**：一次交互，零错误，完整数据。
 
@@ -92,7 +95,7 @@ AI 生成：
 }
 
 优势：
-  ✅ AI 只需掌握 9 个操作（vs SQL 上百个关键字）
+  ✅ AI 只需掌握 9 个数据操作（vs SQL 上百个关键字）
   ✅ JSON 结构无法注入（没有字符串拼接）
   ✅ 数学运算符（>/≥/</≤），全球通用，AI 零学习成本
   ✅ 协议层可验证操作合法性
@@ -147,7 +150,7 @@ DSQP 不是又一种 SQL，不是重复造轮子。以下是和现有主流协�
 | 控制设备 | ❌ | ❌ | ❌ | ✅ | ✅ | ✅（actuate） | |
 | 调用外部服务 | ❌ | ❌ | ❌ | ✅ | ❌ | ✅（actuate） | |
 | 事务编排（Saga） | ❌ | ❌ | ❌ | ❌ | ❌ | ✅（transact） | |
-| AI Agent 原生 | ❌ | ❌ | ❌ | ❌ | ❌ | ✅（9 个操作） | |
+| AI Agent 原生 | ❌ | ❌ | ❌ | ❌ | ❌ | ✅（9 个数据操作） | |
 | 无注入风险 | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | |
 | 数据库无关 | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | |
 | 协议层验证 | ❌ | ✅（schema） | ❌ | ✅（OpenAPI） | ❌ | ✅ | |
@@ -166,7 +169,7 @@ DSQP：  {"operation":"query","table":"users","filters":{"age":{">":20}}}
 ```
 GraphQL：需要定义 Schema、Resolver、Mutation、Subscription，学习成本高
          AI 需要学习 GraphQL 类型系统和查询语法
-DSQP：   9 个操作 + JSON 参数，AI 零学习成本
+DSQP：   9 个数据操作 + JSON 参数，AI 零学习成本
          内置智能路由，不需要手动选择查询策略
 ```
 
@@ -231,7 +234,7 @@ DSQP：   {"operation":"query","table":"users","filters":{"age":{">":20}}}
 │  ┌──────▼──────────────────────────────────────────────┐    │
 │  │ DSQP                                                  │    │
 │  │ ← AI 描述操作意图的查询协议                             │    │
-│  │   （本协议定义：9 个操作 + JSON 格式）                  │    │
+│  │   （本协议定义：9 个数据操作 + JSON 格式）                  │    │
 │  │   定义了"AI 到底想对外部系统做什么"                     │    │
 │  └──────────────────────────────────────────────────────┘    │
 └─────────────────────────────────────────────────────────────┘
@@ -280,9 +283,9 @@ DSQP             = 通话内容（定义了你说什么话）
 
 ---
 
-## 二、9 个操作（面向 AI 和开发者的全部接口）
+## 二、9 个数据操作 + 1 个管理通道（面向 AI 和开发者的全部接口）
 
-DSQP 只定义 **9 个操作**，覆盖所有数据库和数据交互场景。
+DSQP 只定义 **9 个数据操作 + 1 个管理通道（admin，默认禁用）**，覆盖所有数据库和数据交互场景。
 
 ### 2.0 操作速查表
 
@@ -297,6 +300,7 @@ DSQP 只定义 **9 个操作**，覆盖所有数据库和数据交互场景。
 | `watch` | 实时订阅 | "监听数据变化，获取增量推送" | （实时数据流） |
 | `graph` | 图操作 | "处理实体间的关系" | 图数据库 / 知识图谱 |
 | `actuate` | 执行动作 | "控制设备/触发动作/调用外部服务" | （AI Agent 与系统交互） |
+| `admin` | 管理通道 | "建表/备份恢复/意图策略（默认禁用，非数据操作）" | DDL / 运维 |
 
 ### 2.1 insert — 写入数据
 
@@ -377,15 +381,15 @@ DSQP 只定义 **9 个操作**，覆盖所有数据库和数据交互场景。
   "filters": {"status": "active"}
 }
 
-// 排序 + 游标分页（AI 不需要计算 offset，用上一次返回的 cursor）
+// 排序 + 页码分页（page/page_size 是唯一分页接口；游标是服务端内部实现优化，不对调用方暴露）
 {
   "operation": "query",
   "table": "users",
   "select": ["name", "age"],
   "filters": {"age": {">": 20}},
   "order_by": [{"field": "age", "dir": "desc"}],
-  "limit": 10,
-  "cursor": "eyJpZCI6MzB9"
+  "page": 2,
+  "page_size": 20
 }
 ```
 
@@ -856,6 +860,32 @@ AI 不仅能查数据，还能：
   "action": "restore",
   "path": "/data/backup/users.bak"
 }
+
+// 创建表时声明意图策略（v1.6 新增，可选）
+{
+  "operation": "admin",
+  "action": "create_table",
+  "table_name": "orders",
+  "fields": [
+    {"name": "order_id", "field_type": "i64", "primary_key": true},
+    {"name": "status", "field_type": "string"}
+  ],
+  "security_policy": {
+    "intent_labels": [
+      {"label_id": "clean_expired", "description": "清理过期数据"},
+      {"label_id": "bulk_migration", "description": "批量迁移", "temporary": true, "expires_at": "2026-09-01T00:00:00Z"}
+    ],
+    "approval_required": "verify",
+    "row_threshold": 1000,
+    "governance_mode": "enforce"
+  }
+}
+
+// 意图策略管理（v1.6 新增，可由治理角色在建表后颁布/调整，均入审计链）
+{"operation": "admin", "action": "get_intent_policy", "table_name": "orders"}
+{"operation": "admin", "action": "set_intent_policy", "table_name": "orders", "security_policy": {"...": "同上结构，含临时标签转正"}}
+{"operation": "admin", "action": "add_intent_label", "table_name": "orders", "label": {"label_id": "archival", "description": "归档"}}
+{"operation": "admin", "action": "revoke_intent_label", "table_name": "orders", "label_id": "bulk_migration"}
 ```
 
 ---
@@ -868,18 +898,18 @@ AI 不仅能查数据，还能：
 
 | 参数 | 类型 | 必填 | 说明 |
 |------|------|------|------|
-| `operation` | string | 是 | 操作类型，10 选 1 |
+| `operation` | string | 是 | 操作类型：9 个数据操作 + 1 个管理通道（admin） |
 | `table` | string | 是 | 目标表名（主表） |
 | `data` | object/array | 否 | 操作数据（insert/update 时使用） |
 | `filters` | object | 否 | 过滤条件（query/update/delete 时使用） |
 | `select` | array/object | 否 | 返回字段投影（query 时使用，对应 SQL 的 SELECT） |
-| `limit` | integer | 否 | 返回结果数量上限（默认 100） |
-| `cursor` | string | 否 | 游标分页（用上一次返回的 cursor，AI 不需要计算 offset） |
-| `offset` | integer | 否 | 偏移量分页（仅在不用 cursor 时使用） |
+| `page` | integer | 否 | 页码（从 1 开始，与 `page_size` 组成唯一分页接口） |
+| `page_size` | integer | 否 | 每页条数（默认 20；游标/偏移是服务端内部实现优化，不对调用方暴露） |
 | `order_by` | array | 否 | 排序规则（默认按主键排序） |
 | `distinct` | boolean | 否 | 是否去重（做标签/类型查询时使用） |
 | `ttl` | integer | 否 | 数据过期时间（秒，仅 insert 有效） |
 | `dry_run` | boolean | 否 | 预校验模式（只验证不执行，AI 用于检查请求格式） |
+| `meta` | object | 否 | 意图元数据容器（v1.6 新增）：`why`（意图标签 ID）、`approval`（审批凭据）、`confirm_token`（二次确认令牌）、`note`（审计旁注）。毁灭性操作必填 `meta.why`，详见 10.3.16 意图闸门 |
 
 ### 3.2 `select` 参数（字段投影）
 
@@ -932,10 +962,10 @@ select 永远是数组，只有一种格式：
 
 > **只有一种格式，AI 不需要做任何选择。** 不写表名前缀 = 主表字段；写表名前缀 = 关联表字段。
 
-> **一对多关联注意**：当查询一对多关联时（如一个用户有多个订单），结果行数会膨胀（用户行重复）。建议使用 `limit` 或聚合操作控制数据量：
+> **一对多关联注意**：当查询一对多关联时（如一个用户有多个订单），结果行数会膨胀（用户行重复）。建议使用 `page_size` 分页或聚合操作控制数据量：
 > ```json
 > // 一个用户有 5 个订单 → 返回 5 行（用户信息重复）
-> {"operation": "query", "table": "users", "select": ["name", "orders.amount"], "limit": 10}
+> {"operation": "query", "table": "users", "select": ["name", "orders.amount"], "page_size": 10}
 > ```
 
 ### 3.3 `filters` 参数（过滤条件）
@@ -1088,12 +1118,14 @@ AI 发送：{"filters": {"status": "completed"}}
     {"name": "张三", "age": 25},
     {"name": "李四", "age": 30}
   ],
-  "total": 2,
-  "cursor": "eyJpZCI6MzB9"
+  "total": 156,
+  "page": 1,
+  "page_size": 2,
+  "has_more": true
 }
 ```
 
-> `cursor` 字段：游标分页令牌。AI 在下一次请求中将此值填入 `cursor` 参数即可翻页，无需计算 offset。
+> 分页响应字段：`total` 为符合条件总行数（不受 `page_size` 影响）；`has_more` 指示是否还有更多数据，AI 在下一次请求中将 `page`+1 即可翻页。`page`/`page_size` 是唯一分页接口（ADR-010）。
 
 ### 智能错误响应
 
@@ -1174,10 +1206,13 @@ AI 需要程序化处理错误，因此所有错误响应包含标准化的 `err
 | `NOT_FOUND` | 4xx | 目标数据不存在 | false |
 | `ACTION_NOT_ALLOWED` | 4xx | actuate 操作不在白名单中 | false |
 | `SSRF_BLOCKED` | 4xx | 目标地址被安全策略拦截 | false |
-| `CONFIRM_REQUIRED` | 4xx | 敏感操作需要二次确认 | true（携带 confirm 重试） |
+| `META_WHY_REQUIRED` | 4xx | 毁灭性操作缺少 `meta.why` 意图声明（v1.6） | false |
+| `INTENT_MISMATCH` | 4xx | 意图标签与表策略不匹配：enforce 档拦截；observe 档放行并以 warning 回传（v1.6） | false |
+| `CONFIRM_INVALID` | 4xx | `confirm_token` 无效：指纹不符 / 已过期 / 已消费（v1.6） | false |
+| `APPROVAL_REQUIRED` | 4xx | 操作需要审批凭据 `meta.approval`（v1.6） | false |
 | `BATCH_LIMIT_EXCEEDED` | 4xx | 超过批量操作上限 | false |
 | `VECTOR_DIM_LIMIT` | 4xx | 向量维度超过上限（≤4096） | false |
-| `RESULT_TRUNCATED` | 4xx | 结果超过上限被截断 | false（加 limit 重试） |
+| `RESULT_TRUNCATED` | 4xx | 结果超过上限被截断 | false（加 page_size 分页重试） |
 | `ENGINE_ERROR` | 5xx | 存储引擎内部错误 | true |
 | `TIMEOUT` | 5xx | 执行超时 | true |
 | `SERVICE_UNAVAILABLE` | 5xx | 服务暂时不可用 | true |
@@ -1201,34 +1236,36 @@ AI 需要程序化处理错误，因此所有错误响应包含标准化的 `err
 
 ### 聚合操作完整语法
 
-`query` 操作支持多聚合函数、`group_by`、`having`：
+`query` 操作支持多聚合函数、`group_by`、`having`。唯一合法形态为**对象格式**（v1.6 统一，ADR-030）：
 
 ```json
 {
   "operation": "query",
   "table": "orders",
-  "aggregate": [
-    {"func": "sum", "field": "amount", "alias": "total_amount"},
-    {"func": "avg", "field": "amount", "alias": "avg_amount"},
-    {"func": "count", "field": "*", "alias": "order_count"},
-    {"func": "min", "field": "amount", "alias": "min_amount"},
-    {"func": "max", "field": "amount", "alias": "max_amount"}
-  ],
-  "group_by": ["city", "status"],
-  "having": {"total_amount": {">": 10000}},
+  "aggregate": {
+    "aggregates": [
+      {"function": "sum", "field": "amount", "alias": "total_amount"},
+      {"function": "avg", "field": "amount", "alias": "avg_amount"},
+      {"function": "count", "field": "*", "alias": "order_count"},
+      {"function": "min", "field": "amount", "alias": "min_amount"},
+      {"function": "max", "field": "amount", "alias": "max_amount"}
+    ],
+    "group_by": ["city", "status"],
+    "having": {"total_amount": {">": 10000}}
+  },
   "filters": {"status": "completed"}
 }
 ```
 
-支持的聚合函数：
+支持的聚合函数（五函数封闭枚举）：
 
 | 函数 | 说明 | 示例 |
 |------|------|------|
-| `count` | 计数 | `{"func":"count","field":"*"}` |
-| `sum` | 求和 | `{"func":"sum","field":"amount"}` |
-| `avg` | 平均值 | `{"func":"avg","field":"age"}` |
-| `min` | 最小值 | `{"func":"min","field":"price"}` |
-| `max` | 最大值 | `{"func":"max","field":"price"}` |
+| `count` | 计数 | `{"function":"count","field":"*"}` |
+| `sum` | 求和 | `{"function":"sum","field":"amount"}` |
+| `avg` | 平均值 | `{"function":"avg","field":"age"}` |
+| `min` | 最小值 | `{"function":"min","field":"price"}` |
+| `max` | 最大值 | `{"function":"max","field":"price"}` |
 
 ### 嵌套字段路径与关联表字段
 
@@ -1566,9 +1603,8 @@ AI 少写字段不会导致错误，数据库提供合理默认：
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
 | `select` | 全部字段 | 等同 SQL 的 `SELECT *` |
-| `limit` | 100 | 防止意外返回百万行 |
-| `order_by` | 按主键排序 | 结果确定性，方便游标分页 |
-| `offset` | 0 | 从第一条开始 |
+| `page_size` | 20 | 防止意外返回百万行（页码分页，唯一分页接口） |
+| `order_by` | 按主键排序 | 结果确定性，翻页结果稳定 |
 
 ### 7.3 错误率对比
 
@@ -1612,7 +1648,7 @@ DSQP 通过 MCP 的 `dsqp_execute` 工具暴露给 AI Agent：
 ```json
 {
   "name": "dsqp_execute",
-  "description": "执行 DSQP 操作。支持 9 个操作：insert/query/update/delete/transact/memory/watch/graph/actuate",
+  "description": "执行 DSQP 操作。支持 9 个数据操作：insert/query/update/delete/transact/memory/watch/graph/actuate（另含 admin 管理通道，默认禁用）",
   "inputSchema": {
     "oneOf": [
       {
@@ -1635,8 +1671,8 @@ DSQP 通过 MCP 的 `dsqp_execute` 工具暴露给 AI Agent：
           "select": {"description": "返回字段。永远为数组。主表字段直接写名，关联表字段用点号：[\"name\", \"orders.amount\"]"},
           "filters": {"type": "object", "description": "过滤条件。运算符: > >= < <= = != $in $contains $or $and $not"},
           "query_text": {"type": "string", "description": "搜索文本（全文/向量/混合搜索）"},
-          "limit": {"type": "integer", "description": "返回数量上限，默认100"},
-          "cursor": {"type": "string", "description": "分页游标（上一次返回的 next_cursor）"},
+          "page": {"type": "integer", "description": "页码，从 1 开始（唯一分页接口）"},
+          "page_size": {"type": "integer", "description": "每页条数，默认 20"},
           "distinct": {"type": "boolean", "description": "去重"},
           "dry_run": {"type": "boolean", "description": "仅验证格式不执行"},
           "explain": {"type": "boolean", "description": "返回执行计划不执行"}
@@ -1704,7 +1740,7 @@ DSQP 通过 MCP 的 `dsqp_execute` 工具暴露给 AI Agent：
         "title": "graph — 图/知识图谱",
         "properties": {
           "operation": {"const": "graph"},
-          "action": {"enum": ["add_edge", "query_edge", "query_degree", "top_nodes", "kg_add", "kg_query", "kg_path", "kg_stats"]},
+          "action": {"enum": ["add_edge", "query_edge", "query_degree", "top_nodes", "kg_add", "kg_query", "kg_path"]},
           "data": {"type": "object"}
         },
         "required": ["operation", "action"]
@@ -1714,10 +1750,10 @@ DSQP 通过 MCP 的 `dsqp_execute` 工具暴露给 AI Agent：
         "title": "actuate — 执行动作",
         "properties": {
           "operation": {"const": "actuate"},
-          "target": {"enum": ["device", "service", "internal"]},
+          "target": {"enum": ["device", "service", "notification", "internal"], "description": "部署自定义目标以 x- 扩展表达，不进标准枚举"},
           "action": {"type": "string", "description": "动作名称（需在白名单中）"},
           "params": {"type": "object", "description": "动作参数"},
-          "confirm": {"type": "string", "description": "敏感操作的确认令牌"}
+          "meta": {"type": "object", "description": "意图容器（v1.6）：why/approval/confirm_token/note"}
         },
         "required": ["operation", "target", "action"]
       }
@@ -1728,7 +1764,9 @@ DSQP 通过 MCP 的 `dsqp_execute` 工具暴露给 AI Agent：
 
 > **为什么用 `oneOf`（discriminated union）而不是扁平结构？**
 >
-> MCP 的 `inputSchema` 需要精确描述每种操作的参数。9 个操作的参数差异很大（insert 需要 data、watch 需要 subscription_id、actuate 需要 target）。用 `oneOf` 让 AI 清楚地看到每种操作需要什么参数，而不是面对一个包含 20+ 字段的扁平对象。这显著降低了 AI 构造错误参数的概率。
+> MCP 的 `inputSchema` 需要精确描述每种操作的参数。9 个数据操作的参数差异很大（insert 需要 data、watch 需要 subscription_id、actuate 需要 target）。用 `oneOf` 让 AI 清楚地看到每种操作需要什么参数，而不是面对一个包含 20+ 字段的扁平对象。这显著降低了 AI 构造错误参数的概率。
+
+> **v1.6**：所有操作的 inputSchema 均可携带 `meta` 意图容器（`why` / `approval` / `confirm_token` / `note`），毁灭性操作必填 `meta.why`——详见 10.3.16 意图闸门。
 
 ### 8.2 AI Agent 的完整使用流程
 
@@ -1802,6 +1840,7 @@ AI 拿到 schema 后可以知道：
 | v1.3 | 2026-06-13 | 技术评审后增强：标准错误码体系（retryable 标志）；聚合语法扩展（sum/min/max/having）；嵌套字段路径；指纹规范化规则；两层缓存区分；缓存互斥锁；动态语言桥接错误处理；actuate 三层安全防护（SSRF+RBAC+确认）；admin 默认禁用+确认；审计日志；敏感数据掩码；MCP inputSchema discriminated union；watch SSE 推送模式；cursor 语义明确化 |
 | v1.4 | 2026-06-13 | select/filters 统一为点号格式（消除 1层/2层 判断）；幂等性支持（idempotency_key）；pipeline 部分失败返回格式；memory 作用域（session/agent/user）；图操作与表数据耦合（node_type/node_id）；传输层加密要求（TLS 1.2+） |
 | v1.5 | 2026-06-13 | 新增"快速开始"章节；速率限制规范（6 项默认限制）；分布式追踪（trace_id/span_id） |
+| v1.6 | 2026-08-25 | 意图闸门：meta 意图容器（why/approval/confirm_token/note）；毁灭性操作判定机制；三层闸门（标签匹配→影响预计算→审批）；pending_confirmation 状态 + confirm_token 挑战-响应（全值指纹/一次性/TTL 5 分钟）；TOCTOU 复核容差模型；幂等×pending 三规则；observe/enforce 治理档位；标签晋升防蠕变（TTL/上限/人工转正）；审批双档（record-only/verify）；审计扩展；admin 意图策略（security_policy + 4 个 policy action）；新增错误码 META_WHY_REQUIRED / INTENT_MISMATCH / CONFIRM_INVALID / APPROVAL_REQUIRED。协议硬债收口：变更响应统一 `rows_affected`（删除 deleted/inserted/updated/affected 旧写法）；聚合唯一对象格式（`aggregate.aggregates` 的 function/field/alias）；分页唯一口径 `page`/`page_size`（删除 limit/cursor/offset 对外暴露，响应含 total/has_more）；顶层 `confirm` 通道与 `CONFIRM_REQUIRED` 错误码物理删除（确认唯一通道 = pending_confirmation + meta.confirm_token）；`x-` 命名空间扩展点；actuate target 补 `notification`；`response_format` 载荷格式协商（json/arrow）；错误码统一 `OPERATION_NOT_SUPPORTED` |
 
 ---
 
@@ -1813,7 +1852,7 @@ AI 拿到 schema 后可以知道：
 |---|------|------|
 | 1 | AI 首次正确率 99.5% | SQL 约 80%，数量级差距 |
 | 2 | 零注入风险 | JSON 结构化，不可能注入 |
-| 3 | 9 个操作覆盖全部场景 | 学习成本极低 |
+| 3 | 9 个数据操作覆盖全部场景 | 学习成本极低 |
 | 4 | 声明式 | AI 只描述意图，不描述执行方式 |
 | 5 | 统一协议 | 一套 JSON 搞定数据 + 设备 + 服务 |
 | 6 | 数据库无关 | 不绑定任何具体数据库 |
@@ -1955,24 +1994,26 @@ AI 可以在执行前预检查询计划，了解性能影响：
 | 敏感操作确认 | `target: "device"` 的操作需要二次确认（confirm 参数） |
 | 参数长度限制 | params 的 JSON 不超过 10KB |
 
-敏感操作确认示例：
+敏感操作确认示例（v1.6 挑战-响应，唯一确认通道）：
 ```json
-// 首次请求（缺少 confirm）：
-{
-  "operation": "actuate",
-  "target": "device",
-  "action": "turn_off",
-  "params": {"device_id": "server-1"}
-}
-// 响应：{"confirm_required": true, "confirm_token": "abc123", "message": "确认关闭设备 server-1？"}
-
-// 二次确认（携带 confirm）：
+// 首次请求（需确认的敏感操作，携带意图声明）：
 {
   "operation": "actuate",
   "target": "device",
   "action": "turn_off",
   "params": {"device_id": "server-1"},
-  "confirm": "abc123"
+  "meta": {"why": "maintenance_poweroff"}
+}
+// 响应（pending_confirmation 非错误状态，含后果摘要与确认令牌）：
+{"status": "pending_confirmation", "impact": {"estimated_rows": 1, "reversibility": "reversible"}, "confirm_token": "ctk_abc123", "message": "确认关闭设备 server-1？"}
+
+// 确认重发（同一请求 + meta.confirm_token）：
+{
+  "operation": "actuate",
+  "target": "device",
+  "action": "turn_off",
+  "params": {"device_id": "server-1"},
+  "meta": {"why": "maintenance_poweroff", "confirm_token": "ctk_abc123"}
 }
 // 响应：{"status": "executed", "action": "turn_off", "device_id": "server-1"}
 ```
@@ -2025,18 +2066,20 @@ AI 可以在执行前预检查询计划，了解性能影响：
 `admin` 操作（backup/restore/create_table/drop_table）具有破坏性：
 
 - **默认禁用**：需要服务端显式配置 `admin_enabled: true`
-- **二次确认**：所有 admin 操作需要 `confirm` 参数
+- **意图声明与确认**：毁灭性操作（drop_table/restore 等）必填 `meta.why`；影响预计算超阈值走 `pending_confirmation` 挑战-响应（`meta.confirm_token`）
 - **审计日志**：所有 admin 操作记录完整的操作者、时间、参数
 
 ```json
-// 首次请求：
-{"operation": "admin", "action": "drop_table", "table": "temp_data"}
-// 响应：{"confirm_required": true, "confirm_token": "xyz789", "message": "确认删除表 temp_data？此操作不可恢复"}
+// 首次请求（携带意图声明）：
+{"operation": "admin", "action": "drop_table", "table": "temp_data", "meta": {"why": "migration_cleanup"}}
+// 响应：{"status": "pending_confirmation", "impact": {"table": "temp_data", "estimated_rows": 0, "reversibility": "irreversible"}, "confirm_token": "ctk_xyz789", "message": "确认删除表 temp_data？此操作不可恢复"}
 
-// 二次确认：
-{"operation": "admin", "action": "drop_table", "table": "temp_data", "confirm": "xyz789"}
+// 确认重发：
+{"operation": "admin", "action": "drop_table", "table": "temp_data", "meta": {"why": "migration_cleanup", "confirm_token": "ctk_xyz789"}}
 // 响应：{"status": "executed", "action": "drop_table", "table": "temp_data"}
 ```
+
+> **v1.6 升级（DC-1，ADR-034）**：确认唯一通道 = `pending_confirmation` 状态 + `meta.confirm_token`（挑战-响应：token 绑定操作全值指纹——键名排序 + 标准 JSON 序列化、值参与哈希；一次性消费；TTL 默认 5 分钟）。顶层 `confirm` 字段、`confirm_required`/`confirm_token` 错误通道字段与 `CONFIRM_REQUIRED` 错误码已**物理删除**，不留兼容读取尾巴。详见 10.3.16。
 
 #### 10.3.6 审计日志与合规
 
@@ -2067,11 +2110,11 @@ Schema 中标记 `sensitive: true` 的字段，响应中自动脱敏：
 {"name": "张三", "phone": "138****5678"}
 ```
 
-#### 10.3.8 cursor 分页语义
+#### 10.3.8 分页语义
 
-- cursor 为**不透明字符串**，由服务端生成，客户端不解析
-- cursor 编码了排序字段的最后值 + 查询指纹，确保翻页一致性
-- 当排序字段被修改或 schema 变更时，旧 cursor 失效，返回 `CACHE_STALE` 错误，AI 需重新发起查询
+- `page`/`page_size` 是**唯一分页接口**（ADR-010）：`page` 从 1 开始，`page_size` 默认 20
+- 响应返回 `total`（符合条件总行数，不受 page_size 影响）与 `has_more`（是否还有更多数据）
+- 游标（cursor）、偏移（offset）是服务端**内部实现优化**（键集分页/seek 法），不对调用方暴露
 
 #### 10.3.9 传输层加密
 
@@ -2201,6 +2244,116 @@ DSQP Server 应实现全局速率限制，防止恶意或失控的 AI Agent 耗�
 // 返回：[{"id": 2, "name": "李四", ...}, {"id": 3, "name": "王五", ...}]
 ```
 
+#### 10.3.16 意图闸门（meta 意图声明，v1.6 新增）
+
+**设计目标**：让 AI 的每一次高危操作都携带**机器可校验的意图声明**（`meta.why`），系统在执行前判定"意图与操作是否匹配"，不匹配即拦截——把"AI 误操作"从人工事后追责升级为协议层事前拦截。
+
+**meta 容器**（请求顶层新增字段）：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `meta.why` | string | 意图标签 ID，受限字符集 `^[a-z][a-z0-9_]*$`，与表策略标签集**字面量精确匹配**（不支持通配符、无大小写变体）。毁灭性操作必填 |
+| `meta.note` | string | 自由文本旁注，仅入审计，不参与匹配 |
+| `meta.approval` | object | 审批凭据（需要审批的操作，见"审批双档"） |
+| `meta.confirm_token` | string | 二次确认令牌（挑战-响应，见下） |
+
+> 顶层 `confirm` 字段与 `CONFIRM_REQUIRED` 错误码已**物理删除**（v1.6 DC-1，ADR-034）——确认唯一通道 = `pending_confirmation` 状态 + `meta.confirm_token`，无兼容读取尾巴。
+
+```json
+// 示例：带意图声明的删除
+{
+  "operation": "delete",
+  "table": "orders",
+  "filters": {"expired": true},
+  "meta": {"why": "clean_expired", "note": "清理过期订单"}
+}
+```
+
+**毁灭性操作判定（机制而非名单）**：
+
+| 判定规则 | 说明 |
+|----------|------|
+| `delete` + `"filters": {}` | 全表删除，视为毁灭性 |
+| admin `drop_table` / `restore` | 结构性破坏 |
+| actuate | 由部署白名单条目的 `destructive` 标记位判定；`target: "internal"` 的 call 递归按被调用操作自身规则判定 |
+
+具体动作名不写入标准——协议只定义判定机制，名单由部署配置。
+
+**三层闸门**（成本递增，逐层短路）：
+
+| 层 | 判定内容 | 拦截动作 | 放行动作 |
+|----|---------|---------|---------|
+| L1 标签匹配 | `meta.why` ∈ 表策略标签集 | 缺 why → `META_WHY_REQUIRED`；不命中且 enforce 档 → `INTENT_MISMATCH` | 进入 L2 |
+| L2 影响预计算 | 估算影响行数 + 可逆性 | 返回 `pending_confirmation`（含 impact 摘要 + confirm_token） | 进入 L3 或执行 |
+| L3 审批 | `meta.approval` 凭据校验 | `APPROVAL_REQUIRED` | 执行 |
+
+**治理档位**（表级 `governance_mode`）：
+
+| 档位 | 行为 |
+|------|------|
+| `observe` | 放行 + 响应 warnings 回传 `INTENT_MISMATCH` + 强制审计（`intent_match_result: "observed"`）。告警导出通道（Webhook/邮件等）由部署配置，标准不定义 |
+| `enforce` | 标签不命中即拦截，返回 `INTENT_MISMATCH` |
+
+**pending_confirmation 响应**（独立状态，非 error 通道）：
+
+```json
+{
+  "status": "pending_confirmation",
+  "impact": {
+    "table": "orders",
+    "operation": "delete",
+    "estimated_rows": 15230,
+    "reversibility": "irreversible",
+    "delete_mode": "filtered"
+  },
+  "confirm_token": "ctk_9f3a...",
+  "expires_at": "2026-08-25T10:35:00Z",
+  "message": "预计删除 15,230 行且不可逆，请确认后重发"
+}
+```
+
+AI 将 `confirm_token` 原样放入 `meta.confirm_token` 重发同一请求即完成确认。
+
+**confirm_token 挑战-响应规则**：
+
+- token 绑定**操作指纹** = SHA-256(规范化序列化(`operation`, `table`, `filters`/`action`/`params` 的**全值**——键名递归排序 + 标准 JSON 序列化，禁止忽略值, `estimated_rows`, `issued_at`))
+- **一次性消费**；TTL 默认 5 分钟（RECOMMENDED）
+- 指纹不符 / 过期 / 已消费 → `CONFIRM_INVALID`（换 filters 复用旧 token 必被拒）
+
+**TOCTOU 复核**（确认后、执行前复核影响行数）：
+
+| 实际行数 vs 快照 | 处置 |
+|-----------------|------|
+| 实际 ≤ 快照 | 放行 |
+| 超出 ≤ 容差（默认 10% 且至少 1 行，可配） | 放行 + 警告审计 |
+| 超出 > 容差 | 拦截，token 作废，要求重新确认 |
+
+**幂等键 × pending 三规则**：
+
+1. pending 拦截时携带 `idempotency_key` → 服务端缓存拦截状态（含 confirm_token，缓存 TTL 与 token TTL 一致），同键重试返回**相同** pending 响应，不换发新 token
+2. 确认请求与首次同键 → 确认成功后键标记已消费，后续同键请求返回执行结果，不重复执行
+3. 键已消费但 token 缺失/不一致 → `CONFIRM_INVALID`
+
+**审批双档**：
+
+| 档位 | 行为 |
+|------|------|
+| record-only（默认） | 格式校验 + 审计留痕，不验证工单状态 |
+| verify（可选） | ApprovalVerifier 抽象接口：校验状态 + 授权范围 + 行数上限 + 一次性消费（消费记录入审计链）。标准只定接口语义，不规定工单系统对接方式 |
+
+**标签晋升防蠕变**：
+
+- 临时标签必须带 TTL（默认 7 天，RECOMMENDED）；每表临时标签上限默认 20，**超限 fail-closed** 返回 `INTENT_MISMATCH`
+- 命中阈值（默认 10 次）仅为提醒信号，通过审计事件（`intent_match_result: "observed"`）由部署侧监控订阅，标准不定义提醒通道
+- **晋升必须人工裁定**：治理角色通过 admin `set_intent_policy` 将临时标签转正，操作入审计链（操作人/理由/时间戳）；**禁止自动晋升**
+
+**审计扩展**（10.3.6 审计记录新增字段）：
+
+| 字段 | 说明 |
+|------|------|
+| `meta.why` / `meta.approval` | 原值留痕 |
+| `intent_match_result` | `matched` / `observed` / `blocked` |
+
 ---
 
 ## 十一、DSQP 与 PKS-DB 的相互论证
@@ -2226,7 +2379,7 @@ DSQP 作为协议规范，需要证明其设计不是空中楼阁——**协议�
 - **DSQP 的先进性** → 通过 PKS-DB 的论文和实现来证明
 - **PKS-DB 的信创价值** → 通过 DSQP 的标准化来放大
 
-### 11.2 DSQP 9 个操作与 PKS-DB 引擎的映射
+### 11.2 DSQP 9 个数据操作与 PKS-DB 引擎的映射
 
 | DSQP 操作 | PKS-DB 引擎 | 学术基础 |
 |-----------|-------------|---------|
@@ -2296,6 +2449,7 @@ DSQP 查询在 PKS-DB 上的典型延迟：
 | 术语 | 解释 |
 |------|------|
 | **DSQP** | Declarative System Query Protocol（声明式系统查询协议），用 JSON 结构声明操作意图，一套协议替代 SQL + REST API + MQTT |
+| **operation** | 操作类型，DSQP 必填字段，取值为 9 个数据操作之一（另含 admin 管理通道，默认禁用，schema 枚举共 10 值）：insert/query/update/delete/transact/memory/watch/graph/actuate |
 | **MCP** | Model Context Protocol，AI Agent 与外部工具连接的传输协议 |
 | **智能路由** | 数据库根据请求内容自动选择最优执行路径（引擎/索引/策略） |
 | **指纹** | 根据查询结构生成的唯一标识，用于 SQL 模板缓存 |
@@ -2303,7 +2457,7 @@ DSQP 查询在 PKS-DB 上的典型延迟：
 | **filters 过滤** | 指定查询条件，只返回符合条件的数据 |
 | **点号路径** | select/filters 中用 `表名.字段名` 格式指定关联表字段，如 `orders.amount`。不写表名前缀时自动推断到主表 |
 | **自动推断** | 当字段不在主表中，数据库通过 Entity Graph 自动找到关联表并 JOIN |
-| **游标分页** | 用 cursor 令牌翻页，AI 不需要计算 offset。首次查询不传 cursor，响应中返回 next_cursor，下次请求传上一次的 next_cursor 即可翻页 |
+| **页码分页** | `page`/`page_size` 唯一分页接口：`page` 从 1 开始，响应返回 `total` + `has_more`，翻页时 `page`+1。游标/偏移是服务端内部实现优化，不对调用方暴露 |
 | **dry_run** | 预校验模式，只验证请求格式不执行查询 |
 | **distinct 去重** | 返回不重复的值，常用于标签/类型查询 |
 | **动静分离** | 固定的走静态语言（Rust 高速），变动的走动态语言（Python 等） |
@@ -2319,9 +2473,14 @@ DSQP 查询在 PKS-DB 上的典型延迟：
 | **upsert** | 存在则更新、不存在则插入的写入模式（insert + mode: "upsert"） |
 | **subscription_id** | watch 操作返回的订阅标识，用于后续 poll 和 stop |
 | **SSRF** | Server-Side Request Forgery（服务端请求伪造），actuate 操作的安全防护之一，禁止 AI 通过服务调用访问内网地址，且禁止外部 URL 重定向到内网 |
-| **oneOf** | JSON Schema 的 discriminated union 模式，MCP inputSchema 用它为 9 个操作分别定义参数结构 |
+| **oneOf** | JSON Schema 的 discriminated union 模式，MCP inputSchema 用它为 9 个数据操作分别定义参数结构 |
 | **idempotency_key** | 幂等键，相同 key 的重复请求直接返回首次结果，防止网络重试导致重复操作 |
 | **node_type / node_id** | graph 操作中节点与表行的映射，如 `{"node_type": "users", "node_id": 1}` |
 | **memory scope** | 记忆作用域：session（会话级）、agent（Agent全局）、user（用户级跨Agent） |
 | **trace_id / span_id** | 分布式追踪标识，用于追踪请求在多个服务间的完整链路 |
 | **rate limiting** | 速率限制，防止单个 Agent 耗尽系统资源 |
+| **meta.why** | 意图标签 ID（v1.6）：毁灭性操作必填，与表策略标签集字面量精确匹配 |
+| **意图闸门** | 执行前判定"意图与操作是否匹配"的三层协议机制：标签匹配 → 影响预计算 → 审批（v1.6） |
+| **pending_confirmation** | 二次确认中间状态（v1.6）：返回 impact 影响摘要 + confirm_token，AI 确认后重发执行 |
+| **confirm_token** | 服务端发放的一次性确认令牌（v1.6）：绑定操作全值指纹，TTL 默认 5 分钟 |
+| **治理档位** | 表级意图策略开关（v1.6）：observe（放行+警告+审计）/ enforce（不命中即拦截） |

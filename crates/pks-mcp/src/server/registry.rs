@@ -250,15 +250,22 @@ pub fn mcp_tools() -> Vec<Value> {
 /// `io.pksdb` 为自申报 vendor prefix，PKS-DB 未注册官方命名权威，仅遵守键格式约定）。
 pub const DSQP_EXTENSION_ID: &str = "io.pksdb/dsqp";
 
-/// DSQP 扩展能力声明——旧引擎 initialize 平铺字段与 rmcp 引擎 extensions 挂载的
-/// **单一事实源**（双轨期共用，防漂移；收割期随 registry 一起演进）。
+/// DSQP 扩展能力声明——rmcp 引擎 extensions 挂载的**单一事实源**。
 ///
-/// 形状：`{"version": "1.5", "supported_operations": [...], "features": [...]}`
+/// 形状：`{"version": "1.6", "supported_operations": [...], "features": [...]}`
 /// （operations 从 DsqpOperation 自动派生；features 为产品能力清单，新增特性在此登记）。
+///
+/// **版本锚定**：version 必须与 `docs/dsqp.md` 头部版本一致（当前 v1.6，
+/// 2026-08-25）。规范升版时同步此处 + `tests/rmcp_spike_smoke.rs` 版本断言。
+///
+/// **申报纪律**：features 只申报**已实现**能力——v1.6 规范新增的意图闸门
+/// （meta.why / pending_confirmation / confirm_token / INTENT_MISMATCH）与
+/// CONFIRM_REQUIRED 物理删除（DC-1）**尚未实现**，不得列入 features，
+/// 详见 docs/reports/20260825-todo.md v1.6 跟进清单。
 pub fn dsqp_extension_settings() -> Value {
     let all_ops = crate::protocol::DsqpOperation::all_operation_names();
     json!({
-        "version": "1.5",
+        "version": "1.6",
         "supported_operations": all_ops,
         "features": [
             "dry_run", "explain", "warnings", "type_safety",

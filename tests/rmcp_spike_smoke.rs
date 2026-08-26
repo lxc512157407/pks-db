@@ -80,7 +80,7 @@ async fn rmcp_full_roundtrip_initialize_list_call() {
     let dsqp = extensions
         .get(pks_db::mcp::server::registry::DSQP_EXTENSION_ID)
         .expect("extensions 必须含 io.pksdb/dsqp");
-    assert_eq!(dsqp.get("version"), Some(&serde_json::json!("1.5")));
+    assert_eq!(dsqp.get("version"), Some(&serde_json::json!("1.6")));
     let ops = dsqp
         .get("supported_operations")
         .and_then(|v| v.as_array())
