@@ -139,6 +139,18 @@ impl LazyPaxSource {
             .get(i + 1)
             .map(|&(next, ..)| next as usize)
             .unwrap_or_else(|| self.block_region_end());
+        // 校验体系补课 ⑤（fuzz 实证）：idx 偏移被篡改/损坏时 mmap[start..end]
+        // 直接 panic（越界切片）——损坏文件能把进程硬崩。切片前做边界校验，
+        // 损坏一律显式 InvalidData，不让 panic 逃出读路径。
+        if start > end || end > self.mmap.len() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "idx 块偏移越界 {start}..{end}（文件 {} 字节，possible corruption）",
+                    self.mmap.len()
+                ),
+            ));
+        }
         let slice = &self.mmap[start..end];
         let (block, _consumed) = if self.block_crc {
             read_pax_block_v3_from_slice(slice, self.num_columns)?

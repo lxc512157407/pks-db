@@ -54,6 +54,16 @@ pub fn read_pax_block_from_slice(data: &[u8], num_columns: usize) -> io::Result<
             format!("row_count {row_count} exceeds MAX_ROWS {MAX_ROWS} (possible corruption)"),
         ));
     }
+    // 校验体系补课 ⑤（fuzz 实证）：row_count == 0 不是合法块——合法块恒
+    // ≥1 行（rotation 只在 buffer 满时产块）。零行块的 payload 为空、
+    // CRC32(空) = 0，会让"偏移指向文件零字节区"的畸形 idx 静默读成
+    // 空块（静默丢行）——结构性拒绝，不依赖校验和。
+    if row_count == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "row_count 0 is not a valid block (possible corruption)",
+        ));
+    }
     pos += 4;
 
     let keys = read_keys_from_slice(data, &mut pos, row_count)?;
