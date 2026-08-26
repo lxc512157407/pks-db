@@ -425,6 +425,7 @@ fn bench_pax_compact_25col() {
             }
         })
         .collect();
+    let field_types: Vec<FieldType> = fields.iter().map(|f| f.field_type.clone()).collect();
     let entity = EntityDef {
         table_name: "wide25".to_string(),
         fields,
@@ -488,7 +489,7 @@ fn bench_pax_compact_25col() {
         let mut rows_iter = rows.clone().into_iter();
         for _ in 0..num_blocks {
             let chunk: Vec<_> = (&mut rows_iter).take(block_size).collect();
-            let blk = PaxTable::build_block_only(chunk, &field_names);
+            let blk = PaxTable::build_block_only(chunk, &field_names, &field_types);
             blocks.push(blk);
         }
         std::hint::black_box(blocks);
@@ -512,7 +513,7 @@ fn bench_pax_compact_25col() {
         let mut rows_iter = i64_rows.clone().into_iter();
         for _ in 0..num_blocks {
             let chunk: Vec<_> = (&mut rows_iter).take(block_size).collect();
-            let blk = PaxTable::build_block_only(chunk, &field_names);
+            let blk = PaxTable::build_block_only(chunk, &field_names, &field_types);
             blocks.push(blk);
         }
         std::hint::black_box(blocks);
