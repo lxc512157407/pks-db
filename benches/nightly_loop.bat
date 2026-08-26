@@ -99,7 +99,7 @@ echo [%date% %time%] LAUNCH round=%RUN% free=%FREE%GB log=%RUNLOG% >> "%GATELOG%
 
 rem 看门狗：每60s轮询；进程消失=本轮结束；可用内存(Available) <3GB 熔断
 :watch
-%SystemRoot%\System32\timeout.exe /t 60 /nobreak >nul
+%SystemRoot%\System32\timeout.exe /t 60 /nobreak >nul 2>nul || ping -n 61 127.0.0.1 >nul
 tasklist | findstr /I "tpch_bench" >nul 2>&1
 if errorlevel 1 goto round_done
 for /f %%a in ('powershell -NoProfile -Command "[math]::Floor((Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory).AvailableBytes/1GB)"') do set FREE=%%a
@@ -117,7 +117,7 @@ rem 完整报告——bench 开跑时不删旧 tpch_report.md，进程消失≠�
 rem 校验本轮日志含完成标记（check_round_complete.ps1，码点构造防代码页转码）；
 rem 崩溃/被杀的轮归档日志为 _partial 且不搬运报告（旧报告不冒充本轮结果）。
 if not exist "%REP%\archive" mkdir "%REP%\archive"
-powershell -NoProfile -ExecutionPolicy Bypass -File "%REP%\..\check_round_complete.ps1" -LogPath "%RUNLOG%" >nul 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -File "%REP%\..\check_round_complete.ps1" -LogPath "%REP%\main_sf05_run%RUN%_*.log" >nul 2>&1
 if errorlevel 1 (
   if exist "%RUNLOG%" copy /y "%RUNLOG%" "%REP%\archive\tpch_partial_run%RUN%_%STAMP%.log" >nul 2>&1
   echo [%date% %time%] round %RUN% PARTIAL：日志无完成标记（崩溃/被杀），仅归档日志不归档报告 >> "%GATELOG%"
@@ -192,7 +192,7 @@ echo [%date% %time%] RECLUSTER-LAUNCH bin=%RC_BIN_NAME% >> "%GATELOG%"
 wscript.exe "%VBS%"
 
 :rc_watch
-%SystemRoot%\System32\timeout.exe /t 60 /nobreak >nul
+%SystemRoot%\System32\timeout.exe /t 60 /nobreak >nul 2>nul || ping -n 61 127.0.0.1 >nul
 tasklist | findstr /I "tpch_bench" >nul 2>&1
 if errorlevel 1 goto :rc_round_done
 for /f %%a in ('powershell -NoProfile -Command "[math]::Floor((Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory).AvailableBytes/1GB)"') do set FREE=%%a

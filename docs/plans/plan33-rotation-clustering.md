@@ -232,3 +232,66 @@ W1 声明+索引化排序 1 天；W2 列级重排 recluster（含改键通道 + 
      注：两测试与修复的 check 验证被同事 plan34 S1 的 storage_trait
      迁移中间态挡住（`pks-common` E0425 `Row` 未迁），**待重构落地后
      跑 pax_backend 模块测试收口**。
+
+### 2026-08-24~25：TPCH 实测两连爆 → 两真修 + 受界改版 + crate 迁移适配
+
+**收口状态**：重构落地后模块测试 60/60 全绿（旧根包口径 59/59→60/60，
+crate 化后 `cargo test -p pks-storage --lib --features crypto-gm
+pax_backend::` 60/60）。SF=0.5 B 轮干净 A/B 仍待夜窗补测（白天禁 TPCH，
+2026-08-24 用户拍板）。
+
+- **A 轮 baseline（SF=0.5）**：22/22 全过。总查询 ~602s（Q10 254.7s、
+  Q19 91.4s、Q21 10.7s 为大头）。报告备份 `benches/reports/
+  tpch_report_A_baseline_sf05.md`（B 轮会覆盖 tpch_report.md）。
+- **B#1（TPCH_RECLUSTER=1）暴露真数据损坏**：19/22，Q3/Q12/Q18 报
+  `l_orderkey non-nullable but contains null`，Q9 行数 50→51。根因：
+  `typed_get_compact` 对 U 列产 `U64`、I 列产 `I64`（同属 ColKind::I64），
+  recluster 全表物化把两种块混进同一 chunk 后，`build_gen_i64_fast`
+  只认 `I64(x)`——U64 行**静默标 null + 清零**。A 轮不重排时各块类型
+  同构永不混合；8000 行单测全 I64 列也测不到。修复：fast path 补
+  U64 分支（转 i64 入列参与 min/max）；slow path 相邻坑一并修
+  （`_ => buf.push(0)` 静默清零 → 标 null）。回归测试
+  `test_rebuild_mixed_i64_u64_no_null_corruption`（3000 行 I64/U64
+  交替直打 insert_compact_batch，块级零 null 位 + 值集原样）。
+- **B#3 无声死亡 → recluster 受界改版**：B#3 在 recluster 阶段进程
+  无声消失（无 panic 无错误）。根因：v1 `recluster_sorted` 整表
+  CompactValue 物化（30M 行 × 16 列 ≈ 16GB+ 额外峰值）压垮 47GB
+  机器——B#1 是换页挣扎（lineitem recluster 3454s vs orders 7.5M 行
+  仅 93s，37 倍异常），B#3 直接死。**改版为两遍内存受界重建**：
+  ①只物化键列做排序索引（30M 行 ≈ 1GB 定位元组）；②旧块/buffer
+  take 到本地，按排序序逐行 gather，攒满 BLOCK_SIZE 建块注册。
+  峰值 ≈ 旧表+新表 ≈ 2×表大小，行物化窗口恒为单块。60/60 验证过
+  （recluster 家族 7 测试全绿，语义与 v1 等价：parity/压实/tiered
+  重置/事务拒绝/zone 收缩/TLV 持久化）。
+- **同事 plan34 crate 迁移适配核验**：pax_backend 全域迁
+  `crates/pks-storage/src/pax_backend/`，我的三笔修复 + 七测试完整
+  随迁，路径适配同事做完（`crate::storage::` 前缀清零），根包
+  re-export 保留（bench 的 `pks_db::storage::pax_backend::PaxBackend`
+  不断链）。**测试口径变更：`cargo test -p pks-storage --lib
+  pax_backend::`**（根包 `--lib storage::pax_backend::` 现匹配 0 个）。
+- **顺手修同事迁移缺口第三笔**：pks-storage 的 `crypto-gm` feature
+  漏转发 `pks-bitcask/crypto-gm`——`provider_from_env` cfg 门在
+  pks-bitcask 侧，单 crate 测试 secure 链断（`missing PAX secure
+  provider`，secure chunk 持久化 + 我的 TLV 测试双红）。Cargo.toml
+  补转发后 60/60。累计三笔：pks-spatial postcard / pks-learned-index
+  tracing+serde_json / pks-storage crypto-gm 转发。
+- **纪律新增（2026-08-24 用户拍板）**：TPCH 白天禁跑；必要验证用
+  小额度（模块测试级）白天可跑。B#4（受界版 SF=0.5 + RECLUSTER=1
+  干净 A/B + 30M 行内存表现）留夜窗。
+- **B#4 实测（2026-08-26 凌晨，值守记录）**：SF=0.5 两连熔断定论——
+  load 段吃 ~35GB 空闲、受界 recluster 还要 +5GB，47GB 机器在
+  ZCode 会话常驻下（夜间有效余量 30-36GB）**SF=0.5 本机不可跑**
+  （第 1 次 recluster 起步 Available 0.55GB 手动杀；第 2 次 load 段
+  Available 1GB 看门狗熔断）。**降档 SF=0.25 干净 A/B 已拿到**
+  （同二进制 release-fast，各一轮）：A 82.9s / B 75.1s（-9.4%），
+  Q10 46.2→39.4s（-14.8%）、Q11 -38.7%、Q12 -26.1%、Q1 -23.7%；
+  Q6/Q14/Q16 scan 型几乎无感（+5%/-4.6%/-3.7%）；Q8/Q13/Q22 回退
+  （+107%/+46%/+80%，Q22 不触重排表=噪声地板，Q8/Q13 疑似
+  l_partkey 局部性被打散，单轮样本不定论）。recluster 一次性
+  332.4s（lineitem 15M 行 324.8s + orders 3.75M 行 7.6s）vs 每轮省
+  7.8s——**需 40+ 轮复用才回本**；plan36 数据集模式按序生成天然聚类
+  已覆盖该收益，TPCH_RECLUSTER 口径价值收窄为「乱序插入负载下
+  cluster_by 正确性/受界性验证」。门 #4 SF=0.5 口径数字留待
+  40GB+ 空闲机器（与本机 SF=1 同约束），报告：
+  `archive/tpch_report_A_sf025_baseline.md` /
+  `archive/tpch_report_B_recluster_sf025.md`。
