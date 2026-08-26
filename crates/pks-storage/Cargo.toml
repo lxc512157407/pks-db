@@ -34,6 +34,7 @@ smallvec = "1"
 bytes = "1"
 rustc-hash = "2.0"
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }
+omnizip-fsst = "0.16.96"
 
 [dev-dependencies]
 tempfile = "3"

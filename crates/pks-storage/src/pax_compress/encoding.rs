@@ -43,6 +43,12 @@ pub enum ColumnEncoding {
     BitPack = 0x03,
     /// Dictionary（字典编码，低基数字符串）
     Dictionary = 0x04,
+    /// FSST（Fast Static Symbol Table，高频子串符号表编码——高基数长字符串）。
+    ///
+    /// plan36 S1b 口径；crate 用 omnizip-fsst（纯 Rust 移植，自包含
+    /// "序列化符号表 + 转义文本"载荷）而非 fsst v10——后者依赖 arrow-array
+    /// 的 OffsetSizeTrait，违反 plan32 "存储层 Arrow-free" 原则。
+    Fsst = 0x05,
 }
 
 impl ColumnEncoding {
@@ -54,6 +60,7 @@ impl ColumnEncoding {
             0x02 => Some(Self::Delta),
             0x03 => Some(Self::BitPack),
             0x04 => Some(Self::Dictionary),
+            0x05 => Some(Self::Fsst),
             _ => None,
         }
     }
@@ -93,7 +100,7 @@ pub fn choose_encoding(values: &[ColumnValue]) -> ColumnEncoding {
         return choose_i64_encoding(&i64s);
     }
 
-    // 检查 Str 列（低基数 → Dictionary）
+    // 检查 Str 列（低基数 → Dictionary；高基数长串 → Fsst 候选）
     if values
         .iter()
         .all(|v| matches!(v, ColumnValue::Str(_) | ColumnValue::Null))
@@ -102,9 +109,32 @@ pub fn choose_encoding(values: &[ColumnValue]) -> ColumnEncoding {
         if unique_count < values.len() / 2 {
             return ColumnEncoding::Dictionary;
         }
+        // FSST：高基数字符串，字节量与平均串长达标才值得符号表
+        // （omnizip-fsst 的载荷 = 序列化符号表 + 转义文本，小数据会亏表开销）
+        if is_fsst_candidate(values) {
+            return ColumnEncoding::Fsst;
+        }
     }
 
     ColumnEncoding::Raw
+}
+
+/// FSST 候选判定：总字节数 ≥ 4KB 且平均串长 ≥ 8（短串无子串可压，
+/// 符号表开销倒挂——参考实现 FSST_LEAST_INPUT_MAX_LENGTH=5，这里取
+/// 更保守的 8，宁可少选不可错选）。
+fn is_fsst_candidate(values: &[ColumnValue]) -> bool {
+    let mut total = 0usize;
+    let mut count = 0usize;
+    for v in values {
+        if let ColumnValue::Str(s) = v {
+            total += s.len();
+            count += 1;
+        }
+    }
+    if count == 0 || total < 4096 {
+        return false;
+    }
+    (total / count) >= 8
 }
 
 /// I64 列编码选择
@@ -214,6 +244,18 @@ pub fn encode_column(values: &[ColumnValue]) -> Vec<u8> {
         ColumnEncoding::Delta => encode_delta(values, &mut buf),
         ColumnEncoding::BitPack => encode_bitpack(values, &mut buf),
         ColumnEncoding::Dictionary => encode_dictionary(values, &mut buf),
+        ColumnEncoding::Fsst => {
+            // 大小对账：FSST 载荷含序列化符号表，数据无高频子串时会倒挂
+            // 原样序列化——此时改写标签为 Raw（写前比较，防亏本）。
+            let raw = crate::pax_compress::serialize_column_values(values);
+            let payload = encode_fsst_payload(values);
+            if payload.len() >= raw.len() {
+                buf[0] = ColumnEncoding::Raw as u8;
+                buf.extend_from_slice(&raw);
+            } else {
+                buf.extend_from_slice(&payload);
+            }
+        }
     }
 
     buf
@@ -238,6 +280,7 @@ pub fn decode_column(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
         ColumnEncoding::Delta => decode_delta(payload),
         ColumnEncoding::BitPack => decode_bitpack(payload),
         ColumnEncoding::Dictionary => decode_dictionary(payload),
+        ColumnEncoding::Fsst => decode_fsst(payload),
     }
 }
 
@@ -544,6 +587,119 @@ fn decode_dictionary(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
     Ok(values)
 }
 
+// ─── FSST 编码（plan36 S1b 口径；omnizip-fsst 纯 Rust 移植） ─────
+//
+// 载荷格式：[null_bitmask_len:u32][bitmask words:u64...][blob_len:u32][blob]
+// blob = omnizip_fsst::compress(concat)，concat = 逐非空串 [len:u32][bytes]。
+// 符号表随 blob 序列化（omnizip 的 compress 输出自包含），解码零外部状态。
+// 与 Dictionary 的取舍：Dictionary 对低基数（重复整串）最优；FSST 对
+// 高基数长串里的高频子串（8 字节内）有效——两者由 choose_encoding 分诊。
+
+fn encode_fsst_payload(values: &[ColumnValue]) -> Vec<u8> {
+    let mut concat: Vec<u8> = Vec::new();
+    let mut null_bitmask: Vec<u64> = Vec::new();
+    for (row, v) in values.iter().enumerate() {
+        if v.is_null() {
+            let word = row / 64;
+            if word >= null_bitmask.len() {
+                null_bitmask.resize(word + 1, 0);
+            }
+            null_bitmask[word] |= 1u64 << (row % 64);
+            continue;
+        }
+        let s = match v {
+            ColumnValue::Str(s) => s.as_str(),
+            _ => "",
+        };
+        concat.extend_from_slice(&(s.len() as u32).to_le_bytes());
+        concat.extend_from_slice(s.as_bytes());
+    }
+    // omnizip 压缩失败（无内部失败路径外的情况）→ 原样 concat 兜底，
+    // 大小对账在 encode_column 的 Fsst 分支做（倒挂即回退 Raw）。
+    let blob = omnizip_fsst::compress(&concat).unwrap_or(concat);
+
+    let mut out = Vec::with_capacity(8 + null_bitmask.len() * 8 + blob.len());
+    out.extend_from_slice(&(null_bitmask.len() as u32).to_le_bytes());
+    for w in &null_bitmask {
+        out.extend_from_slice(&w.to_le_bytes());
+    }
+    out.extend_from_slice(&(blob.len() as u32).to_le_bytes());
+    out.extend_from_slice(&blob);
+    out
+}
+
+fn decode_fsst(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
+    if data.len() < 4 {
+        return Ok(Vec::new());
+    }
+    let mut pos = 0;
+    let mask_len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
+    pos += 4;
+    let mut null_words: Vec<u64> = Vec::with_capacity(mask_len);
+    for _ in 0..mask_len {
+        if pos + 8 > data.len() {
+            return Ok(Vec::new());
+        }
+        null_words.push(u64::from_le_bytes(data[pos..pos + 8].try_into().unwrap()));
+        pos += 8;
+    }
+    if pos + 4 > data.len() {
+        return Ok(Vec::new());
+    }
+    let blob_len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
+    pos += 4;
+    if pos + blob_len > data.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "FSST blob 长度越界",
+        ));
+    }
+    let concat = omnizip_fsst::decompress(&data[pos..pos + blob_len]).map_err(|e| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("FSST 解码失败: {e}"),
+        )
+    })?;
+
+    // 重建字符串序列（逐 [len:u32][bytes] 走）
+    let mut strings: Vec<String> = Vec::new();
+    let mut p = 0;
+    while p + 4 <= concat.len() {
+        let len = u32::from_le_bytes(concat[p..p + 4].try_into().unwrap()) as usize;
+        p += 4;
+        if p + len > concat.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "FSST 字符串序列截断",
+            ));
+        }
+        strings.push(String::from_utf8_lossy(&concat[p..p + len]).into_owned());
+        p += len;
+    }
+    let null_total: usize = null_words.iter().map(|w| w.count_ones() as usize).sum();
+    let total = strings.len() + null_total;
+
+    // 按位掩码交织 Null 与字符串
+    let mut values = Vec::with_capacity(total);
+    let mut si = 0usize;
+    for row in 0..total {
+        let word = row / 64;
+        let is_null = word < null_words.len() && (null_words[word] & (1u64 << (row % 64))) != 0;
+        if is_null {
+            values.push(ColumnValue::Null);
+        } else if si < strings.len() {
+            values.push(ColumnValue::Str(strings[si].clone()));
+            si += 1;
+        } else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "FSST 字符串数不足（位掩码与序列不匹配）",
+            ));
+        }
+    }
+    Ok(values)
+}
+
 // ─── 单值编解码辅助 ────────────────────────────────────────────
 
 fn encode_single_value(v: &ColumnValue, buf: &mut Vec<u8>) {
@@ -627,6 +783,100 @@ fn decode_single_value(data: &[u8], pos: usize) -> io::Result<(ColumnValue, usiz
 mod tests {
     use super::*;
     use crate::columnar_store::ColumnValue;
+
+    // ── FSST（plan36 S1b 口径） ──────────────────────────────────
+
+    /// TPC-H 风格的评论文本：高基数 + 高频子串（"regular accounts"、
+    /// "special requests"、"carefully " 等），FSST 的目标剖面。
+    fn tpc_h_like_comments(n: usize) -> Vec<ColumnValue> {
+        let words = [
+            "regular", "accounts", "special", "requests", "carefully", "final", "quickly",
+            "silently", "alongside", "the", "furiously", "express", "packages",
+        ];
+        (0..n)
+            .map(|i| {
+                let mut s = String::new();
+                for j in 0..6 {
+                    s.push_str(words[(i * 3 + j * 7 + i / 5) % words.len()]);
+                    s.push(' ');
+                }
+                s.push_str(&format!(" id-{:06} entry-{:03}", i % 1000, i % 137));
+                ColumnValue::Str(s)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn fsst_chosen_for_high_cardinality_long_strings() {
+        let values = tpc_h_like_comments(2048);
+        let unique: std::collections::HashSet<_> = values
+            .iter()
+            .filter_map(|v| match v {
+                ColumnValue::Str(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(unique.len() > values.len() / 2, "前置：高基数");
+        assert_eq!(choose_encoding(&values), ColumnEncoding::Fsst);
+    }
+
+    #[test]
+    fn fsst_roundtrip_with_nulls_and_unicode() {
+        let mut values = tpc_h_like_comments(3000);
+        // 混入 Null 与 Unicode
+        for i in (0..values.len()).step_by(7) {
+            values[i] = ColumnValue::Null;
+        }
+        for i in (0..values.len()).step_by(11) {
+            values[i] = ColumnValue::Str(format!("备注 特別記事 {} ٧عربية", i));
+        }
+        let encoded = encode_column(&values);
+        assert_eq!(encoded[0], ColumnEncoding::Fsst as u8, "应选 FSST");
+        let decoded = decode_column(&encoded).unwrap();
+        assert_eq!(decoded, values, "FSST roundtrip 逐值一致");
+    }
+
+    #[test]
+    fn fsst_compresses_repetitive_text() {
+        let values = tpc_h_like_comments(4096);
+        let encoded = encode_column(&values);
+        assert_eq!(encoded[0], ColumnEncoding::Fsst as u8);
+        let raw_size = crate::pax_compress::serialize_column_values(&values).len();
+        assert!(
+            encoded.len() < raw_size,
+            "FSST 应压缩重复子串文本：encoded {} vs raw {}",
+            encoded.len(),
+            raw_size
+        );
+    }
+
+    #[test]
+    fn fsst_falls_back_to_raw_when_no_gain() {
+        // 高熵字符串（确定性 LCG）：无高频子串，FSST 表开销倒挂 → 回退 Raw
+        let mut state = 0x2545F4914F6CDD1Du64;
+        let values: Vec<ColumnValue> = (0..1024)
+            .map(|_| {
+                let mut s = String::with_capacity(48);
+                for _ in 0..48 {
+                    state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                    s.push((b'a' + ((state >> 33) % 26) as u8) as char);
+                }
+                ColumnValue::Str(s)
+            })
+            .collect();
+        let encoded = encode_column(&values);
+        // 选择器可能直接选 Raw（平均长 48 ≥ 8、字节量 48KB 达标 → 会进
+        // Fsst 候选），encode 侧大小对账再回退——两种路径标签都应为 Raw
+        assert_eq!(encoded[0], ColumnEncoding::Raw as u8);
+        let decoded = decode_column(&encoded).unwrap();
+        assert_eq!(decoded, values);
+    }
+
+    #[test]
+    fn fsst_from_u8_roundtrip() {
+        assert_eq!(ColumnEncoding::from_u8(0x05), Some(ColumnEncoding::Fsst));
+        assert_eq!(ColumnEncoding::Fsst as u8, 0x05);
+    }
 
     #[test]
     fn choose_rle_for_repetitive_i64() {
