@@ -205,10 +205,13 @@ impl super::McpServer {
     /// - `admin_enabled == false` → 直接返回错误
     /// - 超管校验由执行器层 `execute_admin` 负责
     pub fn call_admin(&self, args: &Value) -> Result<String, String> {
-        // v1.6 S3：admin_enabled 闸门（默认 false）
+        // v1.6 S3：admin_enabled 闸门（默认 false）。
+        // 错误码口径与 DSQP 通道一致：OPERATION_NOT_SUPPORTED（spec §8）
         if !self.db.admin_enabled {
             return Err(
-                "admin operations are disabled (set admin_enabled=true in config)".into(),
+                "operation_not_supported: admin operations are disabled \
+                 (set admin_enabled=true in config)"
+                    .into(),
             );
         }
 

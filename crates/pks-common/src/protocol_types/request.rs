@@ -189,6 +189,17 @@ pub struct DsqpRequest {
     /// `data_arrow` = base64(Arrow IPC stream)；非法值 → `INVALID_REQUEST`）。
     #[serde(default)]
     pub response_format: Option<String>,
+    // ── DSQP v1.6 `x-` 命名空间扩展点（spec 变更日志 :1843）──
+    /// 客户端自定义扩展键（wire 上即顶层 `x-*` 字段；serde flatten 收集）。
+    /// 引擎不解释内容——透传到审计 extend（`x_extensions` 键）与响应回显。
+    /// 非 `x-` 前缀的未知字段仍被 serde 忽略（deny 不开，向前兼容）。
+    #[serde(flatten, skip_serializing_if = "x_extensions_is_empty")]
+    pub x_extensions: std::collections::HashMap<String, Value>,
+}
+
+/// `x_extensions` 空判（skip_serializing_if 用；空 map 不产生 wire 字段）。
+fn x_extensions_is_empty(m: &std::collections::HashMap<String, Value>) -> bool {
+    m.is_empty()
 }
 
 /// DSQP v1.6 意图声明容器（§10.3.16）。
@@ -299,6 +310,7 @@ impl Default for DsqpRequest {
             as_of: None,
             meta: None,
             response_format: None,
+            x_extensions: std::collections::HashMap::new(),
         }
     }
 }
@@ -397,6 +409,7 @@ impl DsqpRequest {
 #[cfg(test)]
 mod v16_tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn meta_roundtrip() {
@@ -449,5 +462,47 @@ mod v16_tests {
         )
         .unwrap();
         assert_eq!(req.response_format.as_deref(), Some("arrow"));
+    }
+
+    // ── v1.6 x- 扩展点（spec :1843）──
+
+    #[test]
+    fn x_extensions_collect_and_roundtrip() {
+        // 顶层 x-* 字段被 flatten 收集进 x_extensions
+        let req: DsqpRequest = serde_json::from_str(
+            r#"{"operation":"select","table":"t","x-trace-src":"cli","x-tenant":"acme"}"#,
+        )
+        .unwrap();
+        assert_eq!(req.x_extensions.get("x-trace-src"), Some(&json!("cli")));
+        assert_eq!(req.x_extensions.get("x-tenant"), Some(&json!("acme")));
+        // 序列化回顶层 x-*（flatten 对称）
+        let back = serde_json::to_value(&req).unwrap();
+        assert_eq!(back["x-trace-src"], json!("cli"));
+        assert_eq!(back["x-tenant"], json!("acme"));
+    }
+
+    #[test]
+    fn x_extensions_empty_zero_wire_change() {
+        // 无 x-* 字段的请求：x_extensions 空 map 不产生任何 wire 字段
+        let req: DsqpRequest =
+            serde_json::from_str(r#"{"operation":"select","table":"t"}"#).unwrap();
+        assert!(req.x_extensions.is_empty());
+        let v = serde_json::to_value(&req).unwrap();
+        assert!(
+            v.as_object().unwrap().keys().all(|k| !k.starts_with("x-")),
+            "空扩展不应产生 x-* wire 字段"
+        );
+    }
+
+    #[test]
+    fn x_extensions_accept_structured_values() {
+        // x-* 值可为任意 JSON（对象/数组），引擎不解释
+        let req: DsqpRequest = serde_json::from_str(
+            r#"{"operation":"select","table":"t","x-canvas":{"page":1,"tags":["a","b"]}}"#,
+        )
+        .unwrap();
+        let v = req.x_extensions.get("x-canvas").unwrap();
+        assert_eq!(v["page"], json!(1));
+        assert_eq!(v["tags"][1], json!("b"));
     }
 }

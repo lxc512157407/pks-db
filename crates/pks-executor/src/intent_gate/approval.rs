@@ -51,3 +51,212 @@ impl ApprovalVerifier for RecordOnlyVerifier {
     }
 }
 
+// ── verify 档：静态凭据审批器（v1.6 补全——spec 审批双档的 verify 实现）──
+
+/// 静态凭据条目（admin `set_approval_credential` 动作写入）。
+///
+/// 凭据形状（`meta.approval` 对象）：
+/// ```json
+/// {"ticket_id": "AP-001", "token": "<随机凭据>"}
+/// ```
+/// 工单面（tick_id → 状态/授权意图/行数上限/指定消费人）由审批器持有，
+/// 客户端只带 ticket_id + token（token 即"工单被批准"的持有证明）。
+#[derive(Debug, Clone)]
+pub struct ApprovalTicket {
+    /// 工单号（凭据匹配键）。
+    pub ticket_id: String,
+    /// 工单持有 token（与凭据 token 严格相等才通过）。
+    pub token: String,
+    /// 授权意图标签（None = 不限意图；Some 则必须覆盖 check.why）。
+    pub allowed_why: Option<String>,
+    /// 行数上限（0 = 不限）。
+    pub max_rows: u64,
+    /// 指定消费主体（None = 任何主体；Some 则跨主体消费必拒——ADR-039）。
+    pub subject: Option<String>,
+}
+
+/// verify 档实现：静态工单仓（内存 DashMap；一次性消费 = verify 成功即移除）。
+///
+/// 五维校验：token 相等 / 状态（存在即 approved，不存在 = 已消费或不存在
+/// 同拒防枚举）/ 授权范围 / 行数上限 / 跨主体。生产对接外部工单系统时
+/// 实现同 trait 替换（标准只定接口语义）。
+pub struct StaticTicketVerifier {
+    tickets: dashmap::DashMap<String, ApprovalTicket>,
+}
+
+impl StaticTicketVerifier {
+    pub fn new() -> Self {
+        Self {
+            tickets: dashmap::DashMap::new(),
+        }
+    }
+
+    /// 注册/覆盖工单（admin 动作路径调用）。
+    pub fn upsert(&self, t: ApprovalTicket) {
+        self.tickets.insert(t.ticket_id.clone(), t);
+    }
+
+    /// 撤销工单。
+    pub fn revoke(&self, ticket_id: &str) -> bool {
+        self.tickets.remove(ticket_id).is_some()
+    }
+
+    /// 在册工单数（admin 面只读）。
+    pub fn len(&self) -> usize {
+        self.tickets.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tickets.is_empty()
+    }
+}
+
+impl Default for StaticTicketVerifier {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ApprovalVerifier for StaticTicketVerifier {
+    fn verify(&self, check: &ApprovalCheck<'_>) -> ApprovalOutcome {
+        // 凭据形状校验（与 record-only 同格式要求）
+        let Some(Value::Object(map)) = check.credential else {
+            return ApprovalOutcome::Missing;
+        };
+        let ticket_id = map.get("ticket_id").and_then(|v| v.as_str());
+        let token = map.get("token").and_then(|v| v.as_str());
+        let (Some(ticket_id), Some(token)) = (ticket_id, token) else {
+            return ApprovalOutcome::Rejected(
+                "meta.approval must contain {ticket_id, token} (string fields)".into(),
+            );
+        };
+        // 工单存在性 + token 相等（take 语义：匹配即移除——一次性消费）
+        let Some((_, t)) = self.tickets.remove(ticket_id) else {
+            return ApprovalOutcome::Rejected(format!(
+                "approval ticket '{ticket_id}' not found or already consumed"
+            ));
+        };
+        if t.token != token {
+            return ApprovalOutcome::Rejected(format!(
+                "approval ticket '{ticket_id}' token mismatch"
+            ));
+        }
+        // ADR-039：他人已批工单跨主体消费必拒
+        if let Some(allowed_sub) = &t.subject
+            && allowed_sub != check.consumer_subject
+        {
+            return ApprovalOutcome::Rejected(format!(
+                "approval ticket '{ticket_id}' is bound to subject '{allowed_sub}', \
+                 not consumable by '{}'",
+                check.consumer_subject
+            ));
+        }
+        // 授权范围：工单限定意图时必须覆盖本次 why
+        if let Some(allowed_why) = &t.allowed_why
+            && check.why != Some(allowed_why.as_str())
+        {
+            return ApprovalOutcome::Rejected(format!(
+                "approval ticket '{ticket_id}' authorizes intent '{allowed_why}' only, \
+                 not '{:?}'",
+                check.why
+            ));
+        }
+        // 行数上限
+        if t.max_rows > 0 && check.estimated_rows > t.max_rows {
+            return ApprovalOutcome::Rejected(format!(
+                "approval ticket '{ticket_id}' caps at {} rows, operation estimates {}",
+                t.max_rows, check.estimated_rows
+            ));
+        }
+        ApprovalOutcome::Approved
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn check<'a>(
+        subject: &'a str,
+        cred: Option<&'a Value>,
+        rows: u64,
+        why: Option<&'a str>,
+    ) -> ApprovalCheck<'a> {
+        ApprovalCheck {
+            consumer_subject: subject,
+            credential: cred,
+            estimated_rows: rows,
+            why,
+        }
+    }
+
+    #[test]
+    fn verify_full_lifecycle() {
+        let v = StaticTicketVerifier::new();
+        v.upsert(ApprovalTicket {
+            ticket_id: "AP-001".into(),
+            token: "tok9".into(),
+            allowed_why: Some("data_migration".into()),
+            max_rows: 100,
+            subject: Some("alice".into()),
+        });
+
+        // 缺凭据 → Missing
+        assert_eq!(v.verify(&check("alice", None, 10, Some("data_migration"))), ApprovalOutcome::Missing);
+        // 非法形状 → Rejected
+        let bad = json!("not-object");
+        assert!(matches!(v.verify(&check("alice", Some(&bad), 10, None)), ApprovalOutcome::Rejected(_)));
+        // token 错 → Rejected（工单被消费——take 语义已移除，重放同拒）
+        let wrong = json!({"ticket_id": "AP-001", "token": "wrong"});
+        assert!(matches!(v.verify(&check("alice", Some(&wrong), 10, None)), ApprovalOutcome::Rejected(_)));
+        // 工单已在上一轮被 take 消费 → 不存在拒（一次性消费实证）
+        let good = json!({"ticket_id": "AP-001", "token": "tok9"});
+        assert!(matches!(v.verify(&check("alice", Some(&good), 10, Some("data_migration"))), ApprovalOutcome::Rejected(_)));
+
+        // 重注工单走全维校验
+        v.upsert(ApprovalTicket {
+            ticket_id: "AP-002".into(),
+            token: "tok2".into(),
+            allowed_why: Some("data_migration".into()),
+            max_rows: 50,
+            subject: Some("alice".into()),
+        });
+        // 跨主体拒
+        let good2 = json!({"ticket_id": "AP-002", "token": "tok2"});
+        assert!(matches!(v.verify(&check("bob", Some(&good2), 10, Some("data_migration"))), ApprovalOutcome::Rejected(_)));
+        // 意图不覆盖拒（重注）
+        v.upsert(ApprovalTicket {
+            ticket_id: "AP-003".into(),
+            token: "tok3".into(),
+            allowed_why: Some("data_migration".into()),
+            max_rows: 0,
+            subject: None,
+        });
+        let good3 = json!({"ticket_id": "AP-003", "token": "tok3"});
+        assert!(matches!(v.verify(&check("bob", Some(&good3), 10, Some("other_intent"))), ApprovalOutcome::Rejected(_)));
+        // 行数超限拒（重注）
+        v.upsert(ApprovalTicket {
+            ticket_id: "AP-004".into(),
+            token: "tok4".into(),
+            allowed_why: None,
+            max_rows: 5,
+            subject: None,
+        });
+        let good4 = json!({"ticket_id": "AP-004", "token": "tok4"});
+        assert!(matches!(v.verify(&check("bob", Some(&good4), 100, None)), ApprovalOutcome::Rejected(_)));
+        // 全维通过（重注）
+        v.upsert(ApprovalTicket {
+            ticket_id: "AP-005".into(),
+            token: "tok5".into(),
+            allowed_why: None,
+            max_rows: 0,
+            subject: None,
+        });
+        let good5 = json!({"ticket_id": "AP-005", "token": "tok5"});
+        assert_eq!(v.verify(&check("anyone", Some(&good5), 0, None)), ApprovalOutcome::Approved);
+        // 已消费重放拒
+        assert!(matches!(v.verify(&check("anyone", Some(&good5), 0, None)), ApprovalOutcome::Rejected(_)));
+    }
+}
+

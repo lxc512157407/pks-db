@@ -40,7 +40,11 @@ impl DsqpExecutor {
             }
             // 构建步骤请求，如果失败则记录错误并根据策略决定是否继续
             let step_req = match Self::build_step_request(step) {
-                Ok(req) => req,
+                Ok(mut r) => {
+                    // ADR-039 meta 透传：外层意图声明继承到内层（整链单确认）
+                    r.meta = req.meta.clone();
+                    r
+                }
                 Err(error) => {
                     Self::record_step_failure(
                         step,

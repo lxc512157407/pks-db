@@ -155,6 +155,11 @@ impl DsqpExecutor {
             // 仅闸门操作盖章（destructive/危险集请求），非闸门操作零影响。
             // S4：Pass 的 L1 判定（matched|observed）随戳记录，供审计 extend。
             _intent_pass_guard = self.intent_pass_stamp_for(req);
+            // ADR-039 internal call 整链预检：Saga/Pipeline 展开步骤集判定，
+            // 外层单确认覆盖整链（持戳窗口内执行——内层危险步骤不重发 token）。
+            if let Some(preflight_resp) = self.intent_preflight_internal_chain(req)? {
+                return Ok(preflight_resp);
+            }
         }
 
         // dry_run / explain 在意图闸门之后执行（L1 已观察/验证意图声明）
@@ -548,12 +553,37 @@ impl DsqpExecutor {
             _ => 0,
         };
         let subject = crate::intent_gate::gate::current_subject();
+        // ADR-039 token 生命周期审计接线：gate 内 token_issued/consumed/
+        // invalidated/blocked 事件经此闭包落 AuditLogManager（operation 前缀
+        // intent_gate: 区分于业务操作审计；详情进 extend）。
+        let audit_mgr = std::sync::Arc::clone(&self.audit_manager);
+        let audit_subject = subject.clone();
+        let audit_cb = move |ev: crate::intent_gate::gate::AuditEvent| {
+            let input = crate::protocol::audit_log::AuditInput {
+                operation: &format!("intent_gate:{}", ev.kind),
+                table: &ev.table,
+                filters: &std::collections::HashMap::new(),
+                result: "ok",
+                rows_affected: 0,
+                trace_id: None,
+                ip: None,
+                extend: Some(&serde_json::json!({
+                    "subject": ev.subject,
+                    "detail": ev.detail,
+                })),
+                old_value: None,
+                new_value: None,
+            };
+            if let Err(e) = audit_mgr.audit(&audit_subject, input) {
+                tracing::warn!(error = %e, kind = ev.kind, "token 生命周期审计写入失败");
+            }
+        };
         let g = crate::intent_gate::GateRequest {
             req,
             subject,
             destructive: destructive || unconditionally_dangerous,
             estimated_rows,
-            audit: None,
+            audit: Some(&audit_cb),
         };
         match self.intent_gate.check(&g, policy.as_ref()) {
             crate::intent_gate::GateOutcome::Pass { intent_match_result } => {
@@ -586,6 +616,117 @@ impl DsqpExecutor {
                 }))
             }
         }
+    }
+
+    /// internal call 整链预检（ADR-039）：Saga/Pipeline 外层请求展开步骤集，
+    /// 每个危险步骤按 (表, 操作) 独立过意图闸门语义判定——**外层单确认覆盖整链**：
+    /// token 永远只发在外层请求，内层步骤经 meta 透传继承外层声明（不重发
+    /// token 不二次挑战）。预检发现任何步骤会被拒/挑战时，直接把该判定作为
+    /// 外层响应返回（pending 挑战或拒绝），步骤零执行。
+    ///
+    /// 返回 None = 整链可执行（外层已过闸或步骤全非危险且非 enforce 表）。
+    fn intent_preflight_internal_chain(&self, req: &DsqpRequest) -> PksResult<Option<DsqpResponse>> {
+        // 展开步骤集：(operation, table, filters 空?)
+        let mut steps: Vec<(String, String, bool)> = Vec::new(); // (op_str, table, filters_empty)
+        match req.operation {
+            DsqpOperation::Saga => {
+                for s in &req.steps {
+                    steps.push((s.operation.clone(), s.table.clone(), s.filters.is_empty()));
+                }
+            }
+            DsqpOperation::Pipeline => {
+                for s in &req.pipeline_steps {
+                    steps.push((s.operation.clone(), s.table.clone(), s.filters.is_empty()));
+                }
+                if let Some(par_map) = &req.pipeline_steps_parallel {
+                    for s in par_map.values() {
+                        steps.push((s.operation.clone(), s.table.clone(), s.filters.is_empty()));
+                    }
+                }
+            }
+            _ => return Ok(None),
+        }
+        if steps.is_empty() {
+            return Ok(None);
+        }
+        // 逐步骤语义判定：危险步骤查策略走 L1；enforce 表写入同（S5 防线内层也生效）
+        for (op_str, table, filters_empty) in &steps {
+            let Ok(op) = op_str.parse::<DsqpOperation>() else {
+                continue; // 未知操作名由内层执行时报错，预检不拦
+            };
+            let dangerous = (matches!(
+                op,
+                DsqpOperation::Delete | DsqpOperation::DropTable | DsqpOperation::DropView
+            ) && *filters_empty)
+                || matches!(
+                    op,
+                    DsqpOperation::Backup
+                        | DsqpOperation::Restore
+                        | DsqpOperation::VectorCompact
+                        | DsqpOperation::DedupVector
+                );
+            let enforce_write = is_write_op(&op);
+            if !dangerous && !enforce_write {
+                continue;
+            }
+            let policy = self.intent_policy_store.get(table)?;
+            if !dangerous {
+                // enforce 档写入：外层 meta.why 已过 L1 即视为覆盖（外层闸门已验）
+                if let Some(p) = policy
+                    && p.governance_mode == crate::intent_gate::GovernanceMode::Enforce
+                    && !crate::intent_gate::intent_gate_passed() // 外层未持戳 = 外层闸门没放行过
+                {
+                    return Ok(Some(DsqpResponse {
+                        status: "error".into(),
+                        operation: req.operation.to_string(),
+                        table: table.clone(),
+                        error: Some(format!(
+                            "pipeline step '{}' on table '{table}' is under enforce-mode \
+                             intent governance; declare meta.why on the outer request",
+                            req.operation
+                        )),
+                        error_code: Some(crate::protocol::DsqpErrorCode::MetaWhyRequired),
+                        retryable: Some(false),
+                        ..Default::default()
+                    }));
+                }
+                continue;
+            }
+            // 危险步骤：策略 observe/无策略 = 外层放行（毁灭性主闸门语义已覆盖外层）；
+            // enforce 档 = 外层必须带匹配 why（闸门在外层已判定，此处只挡"外层
+            // 根本没过闸"的窗口——route 内层 EXEC-001 兜底仍在）。
+            if let Some(p) = policy
+                && p.governance_mode == crate::intent_gate::GovernanceMode::Enforce
+                && !crate::intent_gate::intent_gate_passed()
+            {
+                let meta_why = req.meta.as_ref().and_then(|m| m.why.as_deref());
+                let why_ok = meta_why
+                    .map(|w| {
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs();
+                        crate::protocol::is_valid_why_label(w) && p.matches(Some(w), now)
+                    })
+                    .unwrap_or(false);
+                if !why_ok {
+                    return Ok(Some(DsqpResponse {
+                        status: "error".into(),
+                        operation: req.operation.to_string(),
+                        table: table.clone(),
+                        error: Some(format!(
+                            "pipeline step '{op_str}' on table '{table}' is destructive \
+                             under enforce-mode governance; outer request requires \
+                             matching meta.why"
+                        )),
+                        error_code: Some(crate::protocol::DsqpErrorCode::MetaWhyRequired),
+                        retryable: Some(false),
+                        ..Default::default()
+                    }));
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// 闸门放行后按需盖章。两类操作需要戳：

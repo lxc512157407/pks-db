@@ -97,6 +97,8 @@ impl DsqpExecutor {
                         table: step.table.clone(),
                         data: serde_json::Value::Object(step.data.clone().into_iter().collect()),
                         filters: step.filters.clone(),
+                        // ADR-039 meta 透传：外层意图声明继承到内层（整链单确认）
+                        meta: req.meta.clone(),
                         ..Default::default()
                     };
 

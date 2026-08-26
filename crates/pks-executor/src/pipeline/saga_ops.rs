@@ -164,6 +164,9 @@ impl DsqpExecutor {
                 table: step.table.clone(),
                 data: serde_json::Value::Object(step.data.clone().into_iter().collect()),
                 filters: step.filters.clone(),
+                // ADR-039 meta 透传：外层声明的意图（why/approval）继承到内层
+                // 步骤——整链单确认语义（外层闸门已过，内层不重发 token）。
+                meta: req.meta.clone(),
                 ..Default::default()
             };
 

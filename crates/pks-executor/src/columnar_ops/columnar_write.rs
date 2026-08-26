@@ -145,13 +145,14 @@ impl DsqpExecutor {
         let inserted = validated_rows.len();
         table.insert_batch(validated_rows);
 
-        // 5. 构建响应（H3b：inserted 报实际落库行数。原实现报 rows_data.len()
-        // 原始数——非对象行被跳过/校验拒绝时虚报。此处校验失败已提前返回，
-        // 两者恒等，写成实际数防御未来校验逻辑变化时口径漂移。）
+        // 5. 构建响应（v1.6 协议硬债：变更响应行数统一 `rows_affected`
+        // ——spec 变更日志 :1843 删除 deleted/inserted/updated/affected 旧写法。
+        // H3b 语义保留：报实际落库行数，校验失败已提前返回两者恒等，
+        // 写成实际数防御未来校验逻辑变化时口径漂移。）
         Ok(DsqpResponse {
             status: "success".into(),
             data: vec![HashMap::from([
-                ("inserted".into(), json!(inserted)),
+                ("rows_affected".into(), json!(inserted)),
                 ("total_rows".into(), json!(table.row_count())),
             ])],
             total: Some(inserted as u64),

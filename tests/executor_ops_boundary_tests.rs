@@ -511,7 +511,8 @@ fn columnar_insert_batch_increments_row_count() {
         })
         .expect("批量插入应成功");
 
-    assert_eq!(resp.data[0]["inserted"], json!(2));
+    // v1.6 协议硬债：变更响应行数统一 rows_affected（旧 "inserted" 写法已删）
+    assert_eq!(resp.data[0]["rows_affected"], json!(2));
     assert_eq!(resp.data[0]["total_rows"], json!(2));
 }
 
