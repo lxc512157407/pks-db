@@ -536,7 +536,7 @@ pub async fn handle_schedule_delete<B>(req: Request<B>, server: &McpServer) -> B
         }
         Ok(false) => Ok(json_response(
             StatusCode::NOT_FOUND,
-            &err(&format!("调度规则 '{rule_id}' 不存在")),
+            &err(&format!("schedule rule '{rule_id}' not found")),
         )),
         Err(e) => Ok(json_response(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -597,7 +597,7 @@ where
         Ok(None) => {
             return Ok(json_response(
                 StatusCode::NOT_FOUND,
-                &err(&format!("调度规则 '{rule_id}' 不存在")),
+                &err(&format!("schedule rule '{rule_id}' not found")),
             ));
         }
         Err(e) => {
@@ -694,7 +694,7 @@ where
         }
         Ok(false) => Ok(json_response(
             StatusCode::NOT_FOUND,
-            &err(&format!("调度规则 '{rule_id}' 不存在")),
+            &err(&format!("schedule rule '{rule_id}' not found")),
         )),
         Err(e) => Ok(json_response(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -754,7 +754,7 @@ where
         }
         Ok(None) => Ok(json_response(
             StatusCode::NOT_FOUND,
-            &err(&format!("调度规则 '{rule_id}' 不存在")),
+            &err(&format!("schedule rule '{rule_id}' not found")),
         )),
         Err(e) => Ok(json_response(
             StatusCode::INTERNAL_SERVER_ERROR,

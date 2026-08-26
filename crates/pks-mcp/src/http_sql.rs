@@ -68,7 +68,7 @@ where
     let sql_request = match simd_json::serde::from_slice::<SqlRequest>(&mut buf) {
         Ok(req) => req,
         Err(e) => {
-            let error_resp = SqlResponse::error(format!("JSON 解析失败: {}", e));
+            let error_resp = SqlResponse::error(format!("JSON parse failed: {}", e));
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &serde_json::to_value(&error_resp)

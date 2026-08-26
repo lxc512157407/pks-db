@@ -1,9 +1,9 @@
 # Plan 30：列扫 zone-map 块剪枝 — gap_analysis §4 最后的 P1 性能项
 
-> 日期：2026-08-22。状态：**实施中**（2026-08-23：W1/W2 已落盘过编译——
-> RangeHint/RangeBound/NumericOrStr 类型 + trait `scan_columns_pruned` 默认回退
-> + 剪枝纯函数 `zone_overlaps_hint` + Str 字典序 zone map 补产 + PaxTable/
-> PaxBackend 剪枝链；W3 provider 接线进行中）。
+> 日期：2026-08-22。状态：**✅ 已完成**（2026-08-23 W4 收口，验收六门全过——
+> 见 :147 W4 收口记录；W1-W3 全链落地：RangeHint/RangeBound/NumericOrStr
+> 类型 + trait `scan_columns_pruned` 默认回退 + 剪枝纯函数 `zone_overlaps_hint`
+> + Str 字典序 zone map 补产 + PaxTable/PaxBackend 剪枝链 + W3 provider 接线）。
 > 依据：tpch_gap_analysis §4 P1 项"zone-map 谓词剪枝" + 2026-08-22 状态对账表的
 > 落点修正（**不是复活范围谓词下推**——provider 侧有意不下推，见 §2）。
 > 定位：**列直出路径（scan_columns → PksScanExec）的块级剪枝**；不改行式

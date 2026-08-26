@@ -1,6 +1,8 @@
 # Plan 34：workspace 多 crate 拆分 + 测试归位改名（终态蓝图，六段连续战役）
 
-> 状态：**S1 收口完成**（2026-08-23）——四契约 crate（pks-common/pks-hooks/pks-plugin-core/pks-obs）全部落地，12 commit；S2 独立引擎战役待启动。
+> 状态：**✅ S1-S6 全部收官**（2026-08-23 S1 四契约 crate 落地 → 2026-08-25 S6
+> 测试归位全批闭合 + 三档全检 + 三指标 AFTER 实测，见 :523 S6 收尾落账；
+> S6 余项清单见 :544）。
 > 数据源：[`docs/reports/dep_map_report.md`](../reports/dep_map_report.md)（`scripts/dep_map.sh` 复跑）。
 > 前置阅读：[`benches/reports/build_profile_report.md`](../../benches/reports/build_profile_report.md)（dev-deps 必编税的原始论证）。
 

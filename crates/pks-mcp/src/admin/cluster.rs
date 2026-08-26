@@ -173,7 +173,7 @@ where
                 StatusCode::OK,
                 &ok(json!({
                     "target": target,
-                    "message": format!("目标节点数已调整为 {}", target),
+                    "message": format!("target node count adjusted to {}", target),
                 })),
             ));
         }
@@ -237,14 +237,14 @@ where
                         StatusCode::OK,
                         &ok(json!({
                             "node_id": node_id.0,
-                            "message": format!("节点 {} 开始 draining", node_id.0),
+                            "message": format!("node {} draining started", node_id.0),
                         })),
                     ));
                 }
                 Err(e) => {
                     return Ok(json_response(
                         StatusCode::NOT_FOUND,
-                        &err(&format!("drain_node 失败: {}", e)),
+                        &err(&format!("drain_node failed: {}", e)),
                     ));
                 }
             }
@@ -319,14 +319,14 @@ where
                         StatusCode::OK,
                         &ok(json!({
                             "path": path,
-                            "message": format!("集群备份已写入 {}", path),
+                            "message": format!("cluster backup written to {}", path),
                         })),
                     ));
                 }
                 Err(e) => {
                     return Ok(json_response(
                         StatusCode::INTERNAL_SERVER_ERROR,
-                        &err(&format!("cluster_backup 失败: {}", e)),
+                        &err(&format!("cluster_backup failed: {}", e)),
                     ));
                 }
             }
@@ -401,14 +401,14 @@ where
                         StatusCode::OK,
                         &ok(json!({
                             "path": path,
-                            "message": format!("集群状态已从 {} 恢复", path),
+                            "message": format!("cluster state restored from {}", path),
                         })),
                     ));
                 }
                 Err(e) => {
                     return Ok(json_response(
                         StatusCode::INTERNAL_SERVER_ERROR,
-                        &err(&format!("cluster_restore 失败: {}", e)),
+                        &err(&format!("cluster_restore failed: {}", e)),
                     ));
                 }
             }

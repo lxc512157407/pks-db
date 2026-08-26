@@ -945,3 +945,39 @@ internal error: {0}	内部错误: {0}
 not implemented: {0}	功能未实现: {0}
 Bitcask engine error: {0}	Bitcask 引擎错误: {0}
 JSON serialization failed: {e}	JSON 序列化失败: {e}
+
+# ── S2 批 9：mcp 域 defer 解禁（admin/cluster/export/import/migration/storage + transact/sql_http，2026-08-27）──
+target node count adjusted to {}	目标节点数已调整为 {}
+node {} draining started	节点 {} 开始 draining
+drain_node failed: {}	drain_node 失败: {}
+cluster backup written to {}	集群备份已写入 {}
+cluster_backup failed: {}	cluster_backup 失败: {}
+cluster state restored from {}	集群状态已从 {} 恢复
+cluster_restore failed: {}	cluster_restore 失败: {}
+query failed: {e}	查询失败: {e}
+export failed: {e}	导出失败: {e}
+CSV write failed: {e}	CSV 写入失败: {e}
+Excel worksheet creation failed: {e}	Excel 工作表创建失败: {e}
+Excel write-out failed: {e}	Excel 写出失败: {e}
+Excel header write failed: {e}	Excel 表头写入失败: {e}
+Parquet writer construction failed: {e}	Parquet writer 构造失败: {e}
+Parquet write failed: {e}	Parquet 写入失败: {e}
+Parquet close failed: {e}	Parquet close 失败: {e}
+external datasource host validation failed: {e}	外部数据源主机校验失败: {e}
+external source \"{}\" not found; register it first	外部源 \"{}\" 不存在，请先注册
+temp file write failed: {e}	写入临时文件失败: {e}
+template '{name}' not found	模板 '{name}' 不存在
+task '{task_id}' not found	任务 '{task_id}' 不存在
+task '{}' not found	任务 '{}' 不存在
+database host validation failed: {e}	数据库主机校验失败: {e}
+schedule rule '{rule_id}' not found	调度规则 '{rule_id}' 不存在
+storage backend construction failed: {e}	构造存储后端失败: {e}
+connection ok (list returned {} test objects)	连接成功（list 返回 {} 个测试对象）
+connection test failed: {e}	连接测试失败: {e}
+JSON parse failed: {}	JSON 解析失败: {}
+filters deserialization failed: {}	filters 反序列化失败: {}
+step '{}' filters deserialization failed: {}	step '{}' filters 反序列化失败: {}
+step '{}' data deserialization failed: {}	step '{}' data 反序列化失败: {}
+transaction {kind} completed (txn_id={txn_id})	事务 {kind} 完成（txn_id={txn_id}）
+unknown transaction control statement: {kind}	未知事务控制语句: {kind}
+(executed in transaction {txn_id})	（事务 {txn_id} 内执行）

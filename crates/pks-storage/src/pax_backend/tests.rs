@@ -924,3 +924,59 @@ fn make_rng_shuffle(v: &mut [i64]) {
         v.swap(i, j);
     }
 }
+
+// ── plan33 验收 #3：chunk 数量化门（同谓词下聚类 chunk < 非聚类 50%）──
+
+/// 同范围谓词下，按 age 聚类的表 `scan_columns_pruned` 命中 chunk 数
+/// 必须显著少于乱序表（plan33 §验收 #3——20260825-todo 🟠-4 缺口）。
+/// 机制：乱序写入每块 age zone 铺满全域 → 谓词 age∈[30,40] 全块命中；
+/// 聚类后同值聚块 → 只有少数块 zone 与谓词相交。
+#[test]
+fn test_pruned_chunk_count_clustered_vs_unsorted() {
+    use pks_common::storage_backend::{NumericOrStr, RangeBound, RangeHint};
+
+    // 谓词：age ∈ [30, 40]（含端点）
+    let mut hints = std::collections::HashMap::new();
+    hints.insert(
+        "age".to_string(),
+        RangeHint {
+            low: Some(RangeBound::Inclusive(NumericOrStr::I64(30))),
+            high: Some(RangeBound::Inclusive(NumericOrStr::I64(40))),
+        },
+    );
+    let fields = vec!["id".to_string(), "age".to_string()];
+
+    let count_pruned_chunks = |backend: &PaxBackend| -> usize {
+        backend
+            .scan_columns_pruned("users", &fields, &hints)
+            .unwrap()
+            .len()
+    };
+
+    // 乱序表（对照组）：16000 行 = 16 块（BLOCK_SIZE=1024），乱序态每块
+    // age zone 铺满 [25,74] -> 谓词 age∈[30,40] 全 16 块命中
+    let unsorted = PaxBackend::new();
+    unsorted.create_table(&make_test_entity()).unwrap();
+    let mut keys: Vec<i64> = (0..16000).collect();
+    make_rng_shuffle(&mut keys);
+    for &i in &keys {
+        unsorted.insert("users", i, make_user_values(i)).unwrap();
+    }
+    let n_unsorted = count_pruned_chunks(&unsorted);
+
+    // 聚类表（实验组）：同数据同插入序，多一步按 age 重排。16000 行 / 50 个
+    // age 值 = 每值 320 行，按 age 聚块后谓词覆盖的 11 个值 ≈ 2~4 块
+    let clustered = PaxBackend::new();
+    clustered.create_table(&make_test_entity()).unwrap();
+    for &i in &keys {
+        clustered.insert("users", i, make_user_values(i)).unwrap();
+    }
+    clustered.recluster_table("users", Some("age")).unwrap();
+    let n_clustered = count_pruned_chunks(&clustered);
+
+    assert!(n_unsorted > 0, "乱序表剪枝后应有 chunk（zone 全域命中）");
+    assert!(
+        n_clustered * 2 < n_unsorted,
+        "plan33 验收 #3：聚类 chunk ({n_clustered}) 应 < 非聚类 ({n_unsorted}) 的 50%"
+    );
+}

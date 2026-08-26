@@ -228,7 +228,7 @@ where
                 StatusCode::OK,
                 &ok(json!({
                     "ok": false,
-                    "error": format!("构造存储后端失败: {e}"),
+                    "error": format!("storage backend construction failed: {e}"),
                     "detail": "from_config 构造失败，通常是配置参数错误（如 backend 名称不支持）",
                 })),
             ));
@@ -242,7 +242,7 @@ where
             StatusCode::OK,
             &ok(json!({
                 "ok": true,
-                "message": format!("连接成功（list 返回 {} 个测试对象）", blocks.len()),
+                "message": format!("connection ok (list returned {} test objects)", blocks.len()),
                 "backend": cfg.backend,
                 "bucket": cfg.bucket,
                 "prefix": cfg.prefix,
@@ -252,7 +252,7 @@ where
             StatusCode::OK,
             &ok(json!({
                 "ok": false,
-                "error": format!("连接测试失败: {e}"),
+                "error": format!("connection test failed: {e}"),
                 "detail": "对象存储可达但 list 操作失败，检查 bucket/prefix 权限或 endpoint 正确性",
             })),
         )),

@@ -104,7 +104,7 @@ where
         Err(e) => {
             return Ok(json_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &err(&format!("查询失败: {e}")),
+                &err(&format!("query failed: {e}")),
             ));
         }
     };
@@ -138,7 +138,7 @@ where
             audit_export(server, table, format, "error", 0);
             Ok(json_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &err(&format!("导出失败: {e}")),
+                &err(&format!("export failed: {e}")),
             ))
         }
     }
@@ -200,7 +200,7 @@ where
         Err(e) => {
             return Ok(json_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &err(&format!("查询失败: {e}")),
+                &err(&format!("query failed: {e}")),
             ));
         }
     };
@@ -229,7 +229,7 @@ where
             audit_export(server, "query_result", format, "error", 0);
             Ok(json_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &err(&format!("导出失败: {e}")),
+                &err(&format!("export failed: {e}")),
             ))
         }
     }
@@ -270,7 +270,7 @@ fn export_csv(batches: &[datafusion::arrow::record_batch::RecordBatch]) -> Resul
         for batch in batches {
             writer
                 .write(batch)
-                .map_err(|e| format!("CSV 写入失败: {e}"))?;
+                .map_err(|e| format!("CSV write failed: {e}"))?;
         }
     }
     Ok(Bytes::from(buf))
@@ -299,14 +299,14 @@ fn export_xlsx(
     let worksheet = workbook
         .add_worksheet()
         .set_name(sanitize_sheet_name(table_name))
-        .map_err(|e| format!("Excel 工作表创建失败: {e}"))?;
+        .map_err(|e| format!("Excel worksheet creation failed: {e}"))?;
 
     // 写入表头
     if batches.is_empty() {
         return Ok(Bytes::from(
             workbook
                 .save_to_buffer()
-                .map_err(|e| format!("Excel 写出失败: {e}"))?,
+                .map_err(|e| format!("Excel write-out failed: {e}"))?,
         ));
     }
 
@@ -315,7 +315,7 @@ fn export_xlsx(
     for (col_idx, field) in schema.fields().iter().enumerate() {
         worksheet
             .write_with_format(0, col_idx as u16, field.name(), &header_format)
-            .map_err(|e| format!("Excel 表头写入失败: {e}"))?;
+            .map_err(|e| format!("Excel header write failed: {e}"))?;
     }
 
     // 写入数据行
@@ -339,7 +339,7 @@ fn export_xlsx(
 
     let buf = workbook
         .save_to_buffer()
-        .map_err(|e| format!("Excel 写出失败: {e}"))?;
+        .map_err(|e| format!("Excel write-out failed: {e}"))?;
     Ok(Bytes::from(buf))
 }
 
@@ -371,15 +371,15 @@ fn export_parquet(
 
     // ArrowWriter 需要 Write；Vec<u8> 满足。
     let mut writer = ArrowWriter::try_new(&mut buf, schema, Some(props))
-        .map_err(|e| format!("Parquet writer 构造失败: {e}"))?;
+        .map_err(|e| format!("Parquet writer construction failed: {e}"))?;
     for batch in batches {
         writer
             .write(batch)
-            .map_err(|e| format!("Parquet 写入失败: {e}"))?;
+            .map_err(|e| format!("Parquet write failed: {e}"))?;
     }
     writer
         .close()
-        .map_err(|e| format!("Parquet close 失败: {e}"))?;
+        .map_err(|e| format!("Parquet close failed: {e}"))?;
     Ok(Bytes::from(buf))
 }
 

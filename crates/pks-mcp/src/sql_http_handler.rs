@@ -178,7 +178,7 @@ async fn handle_txn_control(
                         Ok(_batches) => SqlResponse {
                             success: true,
                             rows: vec![],
-                            message: Some(format!("事务 {kind} 完成（txn_id={txn_id}）")),
+                            message: Some(format!("transaction {kind} completed (txn_id={txn_id})")),
                             execution_time_us: Some(start.elapsed().as_micros() as u64),
                         },
                         Err(e) => SqlResponse::error(format!(
@@ -191,7 +191,7 @@ async fn handle_txn_control(
                 )),
             }
         }
-        _ => SqlResponse::error(format!("未知事务控制语句: {kind}")),
+        _ => SqlResponse::error(format!("unknown transaction control statement: {kind}")),
     }
 }
 
@@ -211,7 +211,7 @@ async fn execute_in_txn(
                 Ok(rows) => SqlResponse {
                     success: true,
                     rows,
-                    message: Some(format!("（事务 {txn_id} 内执行）")),
+                    message: Some(format!("(executed in transaction {txn_id})")),
                     execution_time_us: Some(start.elapsed().as_micros() as u64),
                 },
                 Err(e) => SqlResponse::error(format!("in-transaction execution failed: {e}")),

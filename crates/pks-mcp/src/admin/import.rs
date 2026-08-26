@@ -136,7 +136,7 @@ where
     if let Err(e) = std::fs::write(&tmp_path, &bytes) {
         return Ok(json_response(
             StatusCode::INTERNAL_SERVER_ERROR,
-            &err(&format!("写入临时文件失败: {e}")),
+            &err(&format!("temp file write failed: {e}")),
         ));
     }
 
@@ -240,7 +240,7 @@ where
             if let Err(e) = crate::net_guard::validate_db_host(host) {
                 return Ok(json_response(
                     StatusCode::BAD_REQUEST,
-                    &err(&format!("数据库主机校验失败: {e}")),
+                    &err(&format!("database host validation failed: {e}")),
                 ));
             }
         }
@@ -503,7 +503,7 @@ where
             if let Err(e) = crate::net_guard::validate_db_host(host) {
                 return Ok(json_response(
                     StatusCode::BAD_REQUEST,
-                    &err(&format!("数据库主机校验失败: {e}")),
+                    &err(&format!("database host validation failed: {e}")),
                 ));
             }
         }
@@ -1009,7 +1009,7 @@ where
             if let Err(e) = crate::net_guard::validate_db_conn_str(conn_str) {
                 return Ok(json_response(
                     StatusCode::BAD_REQUEST,
-                    &err(&format!("外部数据源主机校验失败: {e}")),
+                    &err(&format!("external datasource host validation failed: {e}")),
                 ));
             }
         }
@@ -1144,7 +1144,7 @@ where
         if let Err(e) = crate::net_guard::validate_db_conn_str(conn_str) {
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
-                &err(&format!("外部数据源主机校验失败: {e}")),
+                &err(&format!("external datasource host validation failed: {e}")),
             ));
         }
     }
@@ -1221,7 +1221,7 @@ where
         if let Err(e) = crate::net_guard::validate_db_conn_str(conn_str) {
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
-                &err(&format!("外部数据源主机校验失败: {e}")),
+                &err(&format!("external datasource host validation failed: {e}")),
             ));
         }
     }
@@ -1232,7 +1232,7 @@ where
     if !ctx.is_foreign_table(source_id) {
         return Ok(json_response(
             StatusCode::NOT_FOUND,
-            &err(&format!("外部源 \"{}\" 不存在，请先注册", source_id)),
+            &err(&format!("external source \"{}\" not found; register it first", source_id)),
         ));
     }
 
@@ -1498,7 +1498,7 @@ where
         )),
         None => Ok(json_response(
             StatusCode::NOT_FOUND,
-            &err(&format!("模板 '{name}' 不存在")),
+            &err(&format!("template '{name}' not found")),
         )),
     }
 }
@@ -1529,7 +1529,7 @@ where
         )),
         Ok(false) => Ok(json_response(
             StatusCode::NOT_FOUND,
-            &err(&format!("模板 '{name}' 不存在")),
+            &err(&format!("template '{name}' not found")),
         )),
         Err(e) => Ok(json_response(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1834,7 +1834,7 @@ pub async fn handle_task_detail<B>(req: Request<B>, server: &McpServer) -> BoxRe
         Ok(Some(task)) => Ok(json_response(StatusCode::OK, &ok(json!({ "task": task })))),
         Ok(None) => Ok(json_response(
             StatusCode::NOT_FOUND,
-            &err(&format!("任务 '{task_id}' 不存在")),
+            &err(&format!("task '{task_id}' not found")),
         )),
         Err(e) => Ok(json_response(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1923,7 +1923,7 @@ pub async fn handle_task_progress_sse(
                 }
                 Ok(None) => {
                     let payload = serde_json::json!({
-                        "error": format!("任务 '{}' 不存在", task_id),
+                        "error": format!("task '{}' not found", task_id),
                     });
                     ("error", payload, true)
                 }
@@ -1974,7 +1974,7 @@ async fn resume_migration_task(task_id: &str, server: &McpServer) -> BoxRes {
         Ok(None) => {
             return Ok(json_response(
                 StatusCode::NOT_FOUND,
-                &err(&format!("任务 '{task_id}' 不存在")),
+                &err(&format!("task '{task_id}' not found")),
             ));
         }
         Err(e) => {
@@ -2204,7 +2204,7 @@ pub async fn handle_task_delete<B>(req: Request<B>, server: &McpServer) -> BoxRe
         )),
         Ok(false) => Ok(json_response(
             StatusCode::NOT_FOUND,
-            &err(&format!("任务 '{task_id}' 不存在")),
+            &err(&format!("task '{task_id}' not found")),
         )),
         Err(e) => Ok(json_response(
             StatusCode::INTERNAL_SERVER_ERROR,

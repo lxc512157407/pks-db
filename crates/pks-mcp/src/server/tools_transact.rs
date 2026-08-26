@@ -51,13 +51,13 @@ impl super::McpServer {
                         // B54: filters/data 反序列化失败必须拒绝请求，避免静默全表操作
                         let filters: HashMap<String, Value> = match s.get("filters") {
                             Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
-                                format!("step '{}' filters 反序列化失败: {}", step_name, e)
+                                format!("step '{}' filters deserialization failed: {}", step_name, e)
                             })?,
                             None => HashMap::new(),
                         };
                         let data: HashMap<String, Value> = match s.get("data") {
                             Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
-                                format!("step '{}' data 反序列化失败: {}", step_name, e)
+                                format!("step '{}' data deserialization failed: {}", step_name, e)
                             })?,
                             None => HashMap::new(),
                         };
@@ -142,13 +142,13 @@ impl super::McpServer {
                         // B54: filters/data 反序列化失败必须拒绝请求
                         let filters: HashMap<String, Value> = match s.get("filters") {
                             Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
-                                format!("step '{}' filters 反序列化失败: {}", step_name, e)
+                                format!("step '{}' filters deserialization failed: {}", step_name, e)
                             })?,
                             None => HashMap::new(),
                         };
                         let data: HashMap<String, Value> = match s.get("data") {
                             Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
-                                format!("step '{}' data 反序列化失败: {}", step_name, e)
+                                format!("step '{}' data deserialization failed: {}", step_name, e)
                             })?,
                             None => HashMap::new(),
                         };
@@ -209,7 +209,7 @@ impl super::McpServer {
         // B54: legacy filters 反序列化失败必须拒绝请求
         let filters: HashMap<String, Value> = match args.get("filters") {
             Some(v) => serde_json::from_value(v.clone())
-                .map_err(|e| format!("filters 反序列化失败: {}", e))?,
+                .map_err(|e| format!("filters deserialization failed: {}", e))?,
             None => HashMap::new(),
         };
         let fields: HashMap<String, Vec<String>> = args
