@@ -258,10 +258,10 @@ pub const DSQP_EXTENSION_ID: &str = "io.pksdb/dsqp";
 /// **版本锚定**：version 必须与 `docs/dsqp.md` 头部版本一致（当前 v1.6，
 /// 2026-08-25）。规范升版时同步此处 + `tests/rmcp_spike_smoke.rs` 版本断言。
 ///
-/// **申报纪律**：features 只申报**已实现**能力——v1.6 规范新增的意图闸门
-/// （meta.why / pending_confirmation / confirm_token / INTENT_MISMATCH）与
-/// CONFIRM_REQUIRED 物理删除（DC-1）**尚未实现**，不得列入 features，
-/// 详见 docs/reports/20260825-todo.md v1.6 跟进清单。
+/// **申报纪律**：features 只申报**已实现**能力。plan37 S0-S2 已实现意图闸门
+/// （meta.why / pending_confirmation / confirm_token / CONFIRM_INVALID 挑战-确认
+/// 链）并完成 DC-1（confirm 通道物理删除）；admin 协议通道（S3）与
+/// response_format（S4）未完，暂不申报——S6 全绿后统一收割。
 pub fn dsqp_extension_settings() -> Value {
     let all_ops = crate::protocol::DsqpOperation::all_operation_names();
     json!({
@@ -272,7 +272,8 @@ pub fn dsqp_extension_settings() -> Value {
             "watch_poll", "watch_notification_push", "watch_stop",
             "pipeline_serial", "pipeline_parallel",
             "saga", "memory_scoped", "contains_filter",
-            "structured_when_conditions"
+            "structured_when_conditions",
+            "intent_gate", "pending_confirmation", "meta_intent"
         ]
     })
 }

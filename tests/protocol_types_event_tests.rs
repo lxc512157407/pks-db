@@ -186,11 +186,11 @@ fn error_with_suggestion() {
         message: "try again".into(),
         corrected_query: Some(json!({"op": "scan"})),
     };
-    let e = DsqpError::with_suggestion(DsqpErrorCode::ConfirmRequired, "need confirm", sug);
+    let e = DsqpError::with_suggestion(DsqpErrorCode::Timeout, "timed out", sug);
     let s = e.suggestion.as_ref().unwrap();
     assert_eq!(s.message, "try again");
     assert!(s.corrected_query.is_some());
-    // ConfirmRequired 可重试
+    // Timeout 可重试
     assert!(e.retryable());
     // corrected_query 为 Some 时不被 skip
     let v = serde_json::to_value(&e).unwrap();

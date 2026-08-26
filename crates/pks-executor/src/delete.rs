@@ -31,11 +31,16 @@ impl DsqpExecutor {
 
         // 2. 安全检查：防止误删全表（EXEC-001 修复）
         // 空过滤条件拒绝删除全表——不带 filters 的 Delete 会清空整张表，
-        // 无确认无回滚，属于高危操作。需要清空全表请使用专用 API。
+        // 属高危操作。v1.6（plan37 行为变更 #3）：意图闸门确认重放
+        // （meta.why + confirm_token 消费成功）后的空 filters Delete 放行——
+        // 规范把「无过滤删除」从一刀切禁止改为「意图声明 + 影响确认 + 审计」治理。
         // 例外（B1 归属章语义）：行级过滤注入的 `_pks_owner` 条件不算"客户端
         // 未提供 filters"——普通用户 `DELETE FROM t` 在 owner 档下等价于
         // `DELETE WHERE _pks_owner = 自己`，只删自己的行，正是安全语义而非误删。
-        if req.filters.is_empty() && !filters.contains_key(crate::auth::OWNER_FIELD) {
+        if req.filters.is_empty()
+            && !filters.contains_key(crate::auth::OWNER_FIELD)
+            && !crate::intent_gate::intent_gate_passed()
+        {
             return Ok(DsqpResponse {
                 status: "error".into(),
                 data: vec![],

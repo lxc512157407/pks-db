@@ -10,9 +10,16 @@
 //! - 缺 backup_path / 文件不存在 / 文件过小 / 校验和不匹配 / magic 不对 / 无 confirm
 
 use pks_db::PksDb;
+use pks_db::auth::Principal;
+use pks_db::auth::principal_context::scope_with_auth_sync;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpOperation, DsqpRequest};
+use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest, RequestMeta};
 use serde_json::json;
+
+/// super_admin 身份执行（S23.0 fail-closed：anonymous DML 被拒，测试需显式身份）。
+fn exec_admin<R>(f: impl FnOnce() -> R) -> R {
+    scope_with_auth_sync(Some(Principal::super_admin("backup-test")), None, f)
+}
 
 // =========================================================================
 // 辅助函数
@@ -30,6 +37,7 @@ fn setup_tmp() -> tempfile::TempDir {
     };
 
     tempfile::Builder::new()
+        .prefix("pksbkt-")
         .tempdir_in(&base)
         .expect("创建临时目录失败")
 }
@@ -77,27 +85,63 @@ fn setup_db_with_data() -> PksDb {
             data: json!({ "payload": payload }),
             ..Default::default()
         };
-        db.execute(&req).expect("insert 失败");
+        exec_admin(|| db.execute(&req)).expect("insert 失败");
     }
     db
 }
 
-/// 构造已确认的 Backup 请求（绕过危险操作二次确认）。
-fn confirmed_backup(path: &str) -> DsqpRequest {
+/// 构造已确认的 Backup 请求（plan37 S2：meta.why 首发 + token 重放两跳）。
+fn confirmed_backup(db: &PksDb, path: &str) -> DsqpRequest {
+    let first = DsqpRequest {
+        operation: DsqpOperation::Backup,
+        backup_path: Some(path.to_string()),
+        meta: Some(RequestMeta {
+            why: Some("coverage_backup".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pending = exec_admin(|| db.execute(&first)).expect("backup 首发应返回 pending");
+    let token = pending
+        .confirm_token
+        .clone()
+        .expect("pending 必须携带 confirm_token");
     DsqpRequest {
         operation: DsqpOperation::Backup,
-        confirm: Some("yes".into()),
         backup_path: Some(path.to_string()),
+        meta: Some(RequestMeta {
+            why: Some("coverage_backup".into()),
+            confirm_token: Some(token),
+            ..Default::default()
+        }),
         ..Default::default()
     }
 }
 
-/// 构造已确认的 Restore 请求。
-fn confirmed_restore(path: &str) -> DsqpRequest {
+/// 构造已确认的 Restore 请求（token 从执行库自身获取）。
+fn confirmed_restore(db: &PksDb, path: &str) -> DsqpRequest {
+    let first = DsqpRequest {
+        operation: DsqpOperation::Restore,
+        backup_path: Some(path.to_string()),
+        meta: Some(RequestMeta {
+            why: Some("coverage_restore".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pending = exec_admin(|| db.execute(&first)).expect("restore 首发应返回 pending");
+    let token = pending
+        .confirm_token
+        .clone()
+        .expect("pending 必须携带 confirm_token");
     DsqpRequest {
         operation: DsqpOperation::Restore,
-        confirm: Some("yes".into()),
         backup_path: Some(path.to_string()),
+        meta: Some(RequestMeta {
+            why: Some("coverage_restore".into()),
+            confirm_token: Some(token),
+            ..Default::default()
+        }),
         ..Default::default()
     }
 }
@@ -114,15 +158,15 @@ fn backup_then_restore_roundtrip_recovers_kv_rows() {
     let backup_path_str = rel_path(&tmp, "roundtrip.pksb");
 
     let src_db = setup_db_with_data();
-    let backup_resp = src_db
-        .execute(&confirmed_backup(&backup_path_str))
+    let backup_resp = exec_admin(|| src_db
+        .execute(&confirmed_backup(&src_db, &backup_path_str)))
         .expect("backup 失败");
     assert_eq!(backup_resp.status, "success", "backup 应成功");
 
     // Act — 新实例恢复
     let dst_db = PksDb::open_memory().expect("打开目标数据库失败");
-    let restore_resp = dst_db
-        .execute(&confirmed_restore(&backup_path_str))
+    let restore_resp = exec_admin(|| dst_db
+        .execute(&confirmed_restore(&dst_db, &backup_path_str)))
         .expect("restore 失败");
 
     // Assert — restore 应成功且恢复行数 ≥ 2
@@ -146,8 +190,8 @@ fn backup_response_contains_stats_fields() {
     let db = setup_db_with_data();
 
     // Act
-    let resp = db
-        .execute(&confirmed_backup(&backup_path))
+    let resp = exec_admin(|| db
+        .execute(&confirmed_backup(&db, &backup_path)))
         .expect("backup 失败");
 
     // Assert — 关键统计字段必须存在
@@ -168,14 +212,22 @@ fn backup_empty_database_succeeds() {
     let db = PksDb::open_memory().expect("打开空数据库失败");
 
     // Act
-    let resp = db
-        .execute(&confirmed_backup(&backup_path))
+    let resp = exec_admin(|| db
+        .execute(&confirmed_backup(&db, &backup_path)))
         .expect("backup 失败");
 
-    // Assert — 空数据库应能成功备份
+    // Assert — 空数据库应能成功备份（系统表随启动注册：__audit_log +
+    // ensure_user_tables 三张 auth 表 → entities 为系统表数，非 0）
     assert_eq!(resp.status, "success");
     let entities = resp.data[0]["entities"].as_u64().unwrap_or(0);
-    assert_eq!(entities, 0, "空数据库 entities 应为 0");
+    assert!(
+        entities > 0 && entities <= 8,
+        "空库（无用户表）entities 应为系统表数（约 4），实际: {}",
+        entities
+    );
+    // 关键断言：无用户表数据 → kv_rows 为 0
+    let kv = resp.data[0]["kv_rows"].as_u64().unwrap_or(0);
+    assert_eq!(kv, 0, "空库 kv_rows 应为 0（系统表无数据行）");
 }
 
 /// backup 生成的文件应以 "PKSB" 魔数开头。
@@ -187,7 +239,7 @@ fn backup_creates_valid_pksb_magic_header() {
     let db = setup_db_with_data();
 
     // Act
-    db.execute(&confirmed_backup(&backup_path))
+    exec_admin(|| db.execute(&confirmed_backup(&db, &backup_path)))
         .expect("backup 失败");
 
     // Assert — 文件前 4 字节必须是 "PKSB"（用相对路径读，与 executor 同一 CWD）
@@ -203,41 +255,64 @@ fn backup_creates_valid_pksb_magic_header() {
 /// 缺 backup_path 的 Backup 请求应返回 ValidationError。
 #[test]
 fn backup_without_path_returns_error() {
-    // Arrange — 已确认但无 backup_path
+    // Arrange — 无 backup_path 的请求：v1.6 下闸门先行（Backup 属危险集，
+    // 缺 meta.why 即拦；带 why 则 pending）——路径校验在 route 层。
+    // 本测试验证缺 why + 缺 path 的组合：闸门先拦 META_WHY_REQUIRED。
     let db = setup_db_with_data();
     let req = DsqpRequest {
         operation: DsqpOperation::Backup,
-        confirm: Some("yes".into()),
+        // backup_path: None
         ..Default::default()
     };
 
     // Act
-    let result = db.execute(&req);
+    let resp = exec_admin(|| db.execute(&req)).expect("闸门拒绝返回 Ok");
 
-    // Assert
-    assert!(result.is_err(), "缺 backup_path 应返回 Err");
+    // Assert — 缺意图声明先被闸门拦截（路径校验不可达）
+    assert_eq!(
+        resp.error_code,
+        Some(DsqpErrorCode::MetaWhyRequired),
+        "缺 meta.why 的 Backup 应先被意图闸门拦截"
+    );
+
+    // 补充：带 why 但缺 path → pending（闸门通过；路径校验在确认重放后）
+    let req2 = DsqpRequest {
+        operation: DsqpOperation::Backup,
+        meta: Some(RequestMeta {
+            why: Some("coverage_backup".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let resp2 = exec_admin(|| db.execute(&req2)).expect("首发返回 pending");
+    assert_eq!(resp2.status, "pending_confirmation");
 }
 
-/// Restore 不带 confirm 应返回 error 响应（危险操作二次确认拦截）。
+/// Restore 不带 meta.why 应被意图闸门拦截（META_WHY_REQUIRED）。
 #[test]
-fn restore_rejects_without_confirm() {
+fn restore_rejects_without_meta_why() {
     // Arrange
     let tmp = setup_tmp();
     let backup_path = rel_path(&tmp, "reject.pksb");
     let db = setup_db_with_data();
-    db.execute(&confirmed_backup(&backup_path))
+    exec_admin(|| db.execute(&confirmed_backup(&db, &backup_path)))
         .expect("backup 失败");
 
-    // Act — restore 不传 confirm
+    // Act — restore 不带 meta（无 why / 无 token）
     let req = DsqpRequest {
         operation: DsqpOperation::Restore,
         backup_path: Some(backup_path),
         ..Default::default()
     };
-    let resp = db.execute(&req).expect("不应 Err");
+    let resp = exec_admin(|| db.execute(&req)).expect("不应 Err");
 
-    // Assert — 返回 error 响应（非 Err），提示需要 confirm
+    // Assert — 闸门拦截：META_WHY_REQUIRED（缺意图声明）
     assert_eq!(resp.status, "error");
+    assert_eq!(
+        resp.error_code,
+        Some(DsqpErrorCode::MetaWhyRequired),
+        "缺 meta.why 应被意图闸门拦截"
+    );
     assert!(resp.error.is_some(), "应有 error 描述");
 }
 
@@ -250,7 +325,7 @@ fn restore_nonexistent_file_returns_error() {
     let db = PksDb::open_memory().expect("打开数据库失败");
 
     // Act
-    let result = db.execute(&confirmed_restore(&bogus));
+    let result = exec_admin(|| db.execute(&confirmed_restore(&db, &bogus)));
 
     // Assert — IO 错误经 io_err 转为 PksError
     assert!(result.is_err(), "不存在的文件应返回 Err");
@@ -266,14 +341,14 @@ fn restore_too_small_file_returns_error() {
     let db = PksDb::open_memory().expect("打开数据库失败");
 
     // Act
-    let result = db.execute(&confirmed_restore(&tiny));
+    let result = exec_admin(|| db.execute(&confirmed_restore(&db, &tiny)));
 
     // Assert
     assert!(result.is_err(), "过小文件应返回 Err");
     let msg = format!("{}", result.unwrap_err());
     assert!(
-        msg.contains("过小") || msg.contains("校验和"),
-        "错误信息应提及文件过小或校验和，实际: {}",
+        msg.contains("too small") || msg.contains("checksum"),
+        "错误信息应提及文件过小或校验和（i18n 英文源码），实际: {}",
         msg
     );
 }
@@ -285,7 +360,7 @@ fn restore_checksum_mismatch_returns_error() {
     let tmp = setup_tmp();
     let backup_path = rel_path(&tmp, "tampered.pksb");
     let db = setup_db_with_data();
-    db.execute(&confirmed_backup(&backup_path))
+    exec_admin(|| db.execute(&confirmed_backup(&db, &backup_path)))
         .expect("backup 失败");
 
     let mut content = std::fs::read(&backup_path).expect("读取备份文件失败");
@@ -296,14 +371,14 @@ fn restore_checksum_mismatch_returns_error() {
     std::fs::write(&backup_path, &content).expect("写回篡改文件失败");
 
     // Act
-    let result = db.execute(&confirmed_restore(&backup_path));
+    let result = exec_admin(|| db.execute(&confirmed_restore(&db, &backup_path)));
 
     // Assert
     assert!(result.is_err(), "篡改内容应导致校验和不匹配");
     let msg = format!("{}", result.unwrap_err());
     assert!(
-        msg.contains("校验和") || msg.contains("损坏"),
-        "错误应提及校验和不匹配，实际: {}",
+        msg.contains("checksum") || msg.contains("corrupt"),
+        "错误应提及校验和不匹配（i18n 英文源码），实际: {}",
         msg
     );
 }
@@ -324,14 +399,14 @@ fn restore_invalid_magic_returns_error() {
     let db = PksDb::open_memory().expect("打开数据库失败");
 
     // Act
-    let result = db.execute(&confirmed_restore(&bogus));
+    let result = exec_admin(|| db.execute(&confirmed_restore(&db, &bogus)));
 
     // Assert — checksum 匹配后进入 magic 检查，应返回"无效格式"
     assert!(result.is_err(), "非 PKSB magic 应返回 Err");
     let msg = format!("{}", result.unwrap_err());
     assert!(
-        msg.contains("格式") || msg.contains("PKSB"),
-        "错误应提及无效格式，实际: {}",
+        msg.contains("magic") || msg.contains("PKSB") || msg.contains("format"),
+        "错误应提及无效格式（i18n 英文源码），实际: {}",
         msg
     );
 }

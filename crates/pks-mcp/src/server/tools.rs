@@ -102,20 +102,13 @@ impl super::McpServer {
         );
 
         // actuate 管理子动作拦截：create_table/list_tables/drop_table/get_stats/
-        // backup|restore 这组能力只存在于 McpServer 层（tools_admin），DSQP executor
-        // 的 Actuate 分支是 webhook/trigger 语义（要求 target 字段）——不拦截则
-        // 这组 action 落进 executor 报 "Actuate requires the target field"，
-        // /dsqp（无 MCP 工具面）上永远不可达（plan31 1.2）。
-        // 信任级与 /mcp 工具面一致：入口认证（HTTP 边界 API key / stdio 本地），
-        // 破坏性动作（create/drop/backup/restore）要求 confirm:"yes"，
-        // 与 executor check_dangerous_confirm 的 A74 语义对齐。
+        // backup|restore 这组能力只存在于 McpServer 层（tools_admin）。
+        // DC-1（v1.6/ADR-034）已移除 confirm 通道；毁灭性操作的确认唯一走
+        // DSQP 意图闸门（meta.why / pending_confirmation / confirm_token）。
+        // MCP 入口认证（HTTP API key / stdio 本地）承担入口鉴权，
+        // 不在此层重复实现确认逻辑。
         if op_str == "actuate" {
             if let Some(action) = args.get("action").and_then(|v| v.as_str()) {
-                let confirmed = args
-                    .get("confirm")
-                    .and_then(|v| v.as_str())
-                    .map(|c| matches!(c, "yes" | "true" | "confirm" | "1"))
-                    .unwrap_or(false);
                 match action {
                     "list_tables" | "get_stats" => {
                         return if action == "list_tables" {
@@ -124,7 +117,7 @@ impl super::McpServer {
                             self.call_get_stats()
                         }
                     }
-                    "create_table" if confirmed => {
+                    "create_table" => {
                         // 参数适配：DSQP 协议面用 table 字段（与 select/insert 一致），
                         // call_create_table 期望 table_name（/mcp 工具 schema 形态）
                         if args.get("table_name").is_none()
@@ -138,7 +131,7 @@ impl super::McpServer {
                         }
                         return self.call_create_table(args);
                     }
-                    "drop_table" if confirmed => {
+                    "drop_table" => {
                         let table = args
                             .get("table")
                             .and_then(|v| v.as_str())
@@ -152,7 +145,7 @@ impl super::McpServer {
                             })
                             .map_err(|e| e.to_string());
                     }
-                    "backup" | "restore" if confirmed => {
+                    "backup" | "restore" => {
                         return self.call_admin(args);
                     }
                     _ => {}
@@ -523,7 +516,7 @@ impl super::McpServer {
         Ok(())
     }
 
-    /// DSQP v1.5 协议字段：dry_run / explain / trace_id / idempotency_key / confirm / scope
+    /// DSQP v1.5 协议字段：dry_run / explain / trace_id / idempotency_key / scope
     fn apply_dsqp_v15_fields(&self, req: &mut DsqpRequest, args: &Value) {
         if let Some(v) = args.get("dry_run").and_then(|v| v.as_bool()) {
             req.dry_run = Some(v);
@@ -536,9 +529,6 @@ impl super::McpServer {
         }
         if let Some(v) = args.get("idempotency_key").and_then(|v| v.as_str()) {
             req.idempotency_key = Some(v.to_string());
-        }
-        if let Some(v) = args.get("confirm").and_then(|v| v.as_str()) {
-            req.confirm = Some(v.to_string());
         }
         if let Some(v) = args.get("scope").and_then(|v| v.as_str()) {
             req.scope = Some(v.to_string());

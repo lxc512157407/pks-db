@@ -10,11 +10,13 @@
 //! - [`approval`]：L3 审批双档（record-only / verify trait）
 //! - [`impact`]：L2 影响摘要 + TOCTOU 复核判定
 //! - [`gate`]：三层编排器
+//! - [`stamp`]：意图放行戳（闸门通过后盖章；下游执行器据此放行毁灭性收尾动作）
 
 pub mod approval;
 pub mod gate;
 pub mod impact;
 pub mod policy;
+pub mod stamp;
 pub mod tokens;
 
 pub use gate::{current_subject, GateOutcome, GateRequest, IntentGate};
@@ -22,4 +24,5 @@ pub use policy::{
     ensure_intent_policy_table, intent_policy_entity_def, GovernanceMode, IntentPolicy,
     IntentPolicyStore, SYS_INTENT_POLICY,
 };
+pub use stamp::{intent_gate_passed, stamp_intent_pass, IntentPassGuard, INTENT_PASS_STAMP};
 pub use tokens::{operation_fingerprint, ConfirmTokenRegistry};

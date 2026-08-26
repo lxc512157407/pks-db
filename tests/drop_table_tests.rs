@@ -2,21 +2,24 @@
 //!
 //! 验证 drop_table 安全检查 + 全链路清理：
 //! - 表不存在检查
-//! - 数据量检查（有数据需 confirm="force"）
+//! - 意图闸门（v1.6：毁灭性操作走 meta.why + pending + token 两跳确认）
 //! - 关系依赖检查
 //! - executor 层清理（entity_graph + relation_graph + 衍生索引）
 
 use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpOperation, DsqpRequest};
+use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest, RequestMeta};
 use serde_json::json;
 
 /// 构造带 super_admin RBAC 的 DropTable 请求（通过 authorize 检查）。
-fn drop_req(table: &str, confirm: Option<&str>) -> DsqpRequest {
+fn drop_req(table: &str, confirmed: bool) -> DsqpRequest {
     let mut req = DsqpRequest {
         operation: DsqpOperation::DropTable,
         table: table.into(),
-        confirm: confirm.map(String::from),
+        meta: Some(RequestMeta {
+            why: Some("test_schema_cleanup".into()),
+            ..Default::default()
+        }),
         ..Default::default()
     };
     req.via
@@ -25,7 +28,34 @@ fn drop_req(table: &str, confirm: Option<&str>) -> DsqpRequest {
         .insert("_verified_kind".to_string(), "user".to_string());
     req.via
         .insert("_verified_roles".to_string(), "super_admin".to_string());
+    if !confirmed {
+        // 未确认 = 去掉 why（闸门将拦 META_WHY_REQUIRED）
+        req.meta = None;
+    }
     req
+}
+
+/// 两跳确认链：首发拿 token → 重放请求（v1.6 确认客户端行为）。
+fn confirmed_drop(db: &PksDb, table: &str) -> DsqpResponseAlias {
+    let first = drop_req(table, true);
+    let pending = db.execute(&first).expect("首发应返回 pending");
+    let token = pending
+        .confirm_token
+        .clone()
+        .expect("pending 必须携带 confirm_token");
+    let mut replay = drop_req(table, true);
+    req_meta_with_token(&mut replay, &token);
+    db.execute(&replay).expect("token 重放应执行删除")
+}
+
+/// DsqpResponse 类型别名（缩短签名）。
+type DsqpResponseAlias = pks_db::protocol::DsqpResponse;
+
+/// 给请求 meta 注入 confirm_token。
+fn req_meta_with_token(req: &mut DsqpRequest, token: &str) {
+    let mut meta = req.meta.clone().unwrap_or_default();
+    meta.confirm_token = Some(token.to_string());
+    req.meta = Some(meta);
 }
 
 /// 构造带 super_admin RBAC 的通用请求。
@@ -137,13 +167,21 @@ fn drop_table_preserves_other_tables() {
 // DSQP 协议层测试（execute_drop_table 的安全检查）
 // ============================================================================
 
-/// 验证删除不存在的表返回友好错误（不是 panic）
+/// 验证删除不存在的表返回友好错误（不是 panic；v1.6 两跳链路，token 消费后进 handler）
 #[test]
 fn drop_table_nonexistent_returns_error() {
     let db = PksDb::open_memory().expect("创建内存引擎失败");
 
-    let req = drop_req("ghost_dt7", Some("force"));
-    let resp = db.execute(&req).expect("execute 失败");
+    // 首发拿 token（表不存在不影响闸门挑战）
+    let first = drop_req("ghost_dt7", true);
+    let pending = db.execute(&first).expect("首发应返回 pending");
+    let token = pending
+        .confirm_token
+        .clone()
+        .expect("pending 必须携带 token");
+    let mut replay = drop_req("ghost_dt7", true);
+    req_meta_with_token(&mut replay, &token);
+    let resp = db.execute(&replay).expect("execute 失败");
 
     assert_eq!(resp.status, "error", "删除不存在的表应返回 error");
     assert!(
@@ -156,26 +194,34 @@ fn drop_table_nonexistent_returns_error() {
     );
 }
 
-/// 验证空表可以直接删除（不需要 force）
+/// 验证空表删表走两跳确认后成功（v1.6：空表也属毁灭性 DropTable）
 #[test]
-fn drop_table_empty_succeeds_without_force() {
+fn drop_table_empty_succeeds_via_intent_gate() {
     let db = PksDb::open_memory().expect("创建内存引擎失败");
     db.create_table(make_entity("empty_dt8")).expect("建表失败");
     // 不插入任何数据
 
-    let req = drop_req("empty_dt8", None);
+    // 未声明意图 → 拦截
+    let req = drop_req("empty_dt8", false);
     let resp = db.execute(&req).expect("execute 失败");
-
     assert_eq!(
-        resp.status, "success",
-        "空表应可直接删除，实际 error: {:?}",
-        resp.error
+        resp.error_code,
+        Some(DsqpErrorCode::MetaWhyRequired),
+        "缺 meta.why 应被意图闸门拦截"
+    );
+
+    // 两跳确认 → 成功
+    let resp2 = confirmed_drop(&db, "empty_dt8");
+    assert_eq!(
+        resp2.status, "success",
+        "确认后空表应可删除，实际 error: {:?}",
+        resp2.error
     );
 }
 
-/// 验证有数据的表不带 force 时被拒绝
+/// 验证有数据的表必须走意图闸门（无 why 拒绝；确认后成功且行数正确）
 #[test]
-fn drop_table_with_data_requires_force() {
+fn drop_table_with_data_requires_intent_confirmation() {
     let db = PksDb::open_memory().expect("创建内存引擎失败");
     db.create_table(make_entity("data_dt9")).expect("建表失败");
 
@@ -188,25 +234,24 @@ fn drop_table_with_data_requires_force() {
     });
     db.execute(&insert).expect("插入数据失败");
 
-    // 不带 force 尝试删除
-    let req = drop_req("data_dt9", None);
+    // 不带意图声明尝试删除 → 拦截
+    let req = drop_req("data_dt9", false);
     let resp = db.execute(&req).expect("execute 失败");
 
-    assert_eq!(resp.status, "error", "有数据的表不应被直接删除");
-    assert!(
-        resp.error
-            .as_ref()
-            .map(|e| e.contains("1 条数据"))
-            .unwrap_or(false),
-        "应提示数据量，实际 error: {:?}",
-        resp.error
+    assert_eq!(
+        resp.error_code,
+        Some(DsqpErrorCode::MetaWhyRequired),
+        "有数据的表删除缺意图声明应被闸门拦截"
     );
-    assert_eq!(resp.total, Some(1), "应返回表中的数据行数");
+
+    // 两跳确认后成功
+    let resp2 = confirmed_drop(&db, "data_dt9");
+    assert_eq!(resp2.status, "success", "确认后应成功删除有数据的表");
 }
 
-/// 验证有数据的表带 force 时成功删除
+/// 验证有数据的表带 token 确认后成功删除
 #[test]
-fn drop_table_with_data_and_force_succeeds() {
+fn drop_table_with_data_and_token_succeeds() {
     let db = PksDb::open_memory().expect("创建内存引擎失败");
     db.create_table(make_entity("forced_dt10"))
         .expect("建表失败");
@@ -222,11 +267,10 @@ fn drop_table_with_data_and_force_succeeds() {
         db.execute(&insert).expect("插入数据失败");
     }
 
-    // 带 force 删除
-    let req = drop_req("forced_dt10", Some("force"));
-    let resp = db.execute(&req).expect("execute 失败");
+    // 两跳确认删除
+    let resp = confirmed_drop(&db, "forced_dt10");
 
-    assert_eq!(resp.status, "success", "带 force 应成功删除有数据的表");
+    assert_eq!(resp.status, "success", "token 确认应成功删除有数据的表");
 
     // 验证返回的删除行数
     let data = &resp.data[0];

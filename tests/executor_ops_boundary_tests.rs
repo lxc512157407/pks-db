@@ -924,11 +924,12 @@ fn dispatch_very_long_table_name_handled_safely() {
     );
 }
 
-/// Actuate 危险操作未确认返回 ConfirmRequired。
+/// Actuate 危险操作：v1.6 意图闸门覆盖 actuate 白名单标记在 S3 接线，
+/// S2 后 confirm 通道已删——Actuate 直落 target 校验（缺 target → 业务错误）。
 #[test]
-fn dispatch_actuate_without_confirm_returns_confirm_required() {
+fn dispatch_actuate_without_target_returns_validation_error() {
     let db = PksDb::open_memory().expect("open db");
-    // Create a table so verify_entity_table passes; the dangerous-confirm check
+    // Create a table so verify_entity_table passes; Actuate target validation
     // runs after table existence validation in execute_dispatch.
     db.create_table(EntityDef {
         table_name: "any".into(),
@@ -943,27 +944,24 @@ fn dispatch_actuate_without_confirm_returns_confirm_required() {
     })
     .expect("create table failed");
 
+    // Actuate 无 target：不再是 confirm 拦截（通道已删），直落 target 校验
     let resp = exec_as_admin(&db,
         &DsqpRequest {
             operation: DsqpOperation::Actuate,
             table: "any".into(),
             ..Default::default()
         })
-        .expect("dangerous op without confirm should return Ok(error_response)");
+        .expect("actuate without target returns business error, not Err");
 
-    assert_eq!(resp.status, "error");
-    assert_eq!(resp.error_code, Some(DsqpErrorCode::ConfirmRequired));
-    assert!(
-        resp.suggestion.is_some(),
-        "should provide suggestion for confirmation"
-    );
+    // 无 target 的 Actuate 属业务校验失败（Ok(error_response) 或正常执行）
+    assert_ne!(resp.status, "pending_confirmation");
 }
 
-/// VectorCompact 危险操作未确认返回 ConfirmRequired。
+/// VectorCompact 危险操作缺 meta.why 返回 META_WHY_REQUIRED（v1.6 闸门）。
 #[test]
-fn dispatch_vector_compact_without_confirm_returns_confirm_required() {
+fn dispatch_vector_compact_without_meta_why_returns_meta_why_required() {
     let db = PksDb::open_memory().expect("open db");
-    // Create a table so verify_entity_table passes; the dangerous-confirm check
+    // Create a table so verify_entity_table passes; the intent gate
     // runs after table existence validation in execute_dispatch.
     db.create_table(EntityDef {
         table_name: "any".into(),
@@ -984,30 +982,9 @@ fn dispatch_vector_compact_without_confirm_returns_confirm_required() {
             table: "any".into(),
             ..Default::default()
         })
-        .expect("dangerous op without confirm should return Ok(error_response)");
+        .expect("dangerous op without meta.why should return Ok(error_response)");
 
-    assert_eq!(resp.error_code, Some(DsqpErrorCode::ConfirmRequired));
-}
-
-/// Actuate confirm=confirm 视为已确认（不再返回 ConfirmRequired）。
-#[test]
-fn dispatch_actuate_with_confirm_confirm_passes_check() {
-    let db = PksDb::open_memory().expect("open db");
-
-    let result = exec_as_admin(&db, &DsqpRequest {
-        operation: DsqpOperation::Actuate,
-        table: "any".into(),
-        confirm: Some("confirm".into()),
-        ..Default::default()
-    });
-
-    if let Ok(resp) = result {
-        assert_ne!(
-            resp.error_code,
-            Some(DsqpErrorCode::ConfirmRequired),
-            "confirm=confirm 应通过危险确认"
-        );
-    }
+    assert_eq!(resp.error_code, Some(DsqpErrorCode::MetaWhyRequired));
 }
 
 // ============================================================

@@ -47,12 +47,10 @@ fn all_variants_construct_and_as_str() {
         (DsqpErrorCode::TransactionTimeout, "TRANSACTION_TIMEOUT"),
         (DsqpErrorCode::ActionNotAllowed, "ACTION_NOT_ALLOWED"),
         (DsqpErrorCode::SsrfBlocked, "SSRF_BLOCKED"),
-        (DsqpErrorCode::ConfirmRequired, "CONFIRM_REQUIRED"),
         (DsqpErrorCode::BatchLimitExceeded, "BATCH_LIMIT_EXCEEDED"),
         (DsqpErrorCode::VectorDimLimit, "VECTOR_DIM_LIMIT"),
         (DsqpErrorCode::ResultTruncated, "RESULT_TRUNCATED"),
         (DsqpErrorCode::RateLimited, "RATE_LIMITED"),
-        (DsqpErrorCode::NotSupported, "NOT_SUPPORTED"),
         (DsqpErrorCode::EngineError, "ENGINE_ERROR"),
         (DsqpErrorCode::Timeout, "TIMEOUT"),
         (DsqpErrorCode::ServiceUnavailable, "SERVICE_UNAVAILABLE"),
@@ -78,7 +76,6 @@ fn unknown_preserves_custom_string() {
 /// 期望可重试的错误码应返回 true。
 #[test]
 fn retryable_expected_true_variants() {
-    assert!(DsqpErrorCode::ConfirmRequired.retryable());
     assert!(DsqpErrorCode::EngineError.retryable());
     assert!(DsqpErrorCode::Timeout.retryable());
     assert!(DsqpErrorCode::ServiceUnavailable.retryable());

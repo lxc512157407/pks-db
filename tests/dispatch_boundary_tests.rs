@@ -157,107 +157,120 @@ fn bug_19_206_special_characters_in_table_name() {
 
 #[test]
 fn bug_19_207_empty_confirm_with_dangerous_operation() {
-    /// BUG-19-207: 危险操作使用空确认值
-    /// 测试目标：验证系统对空确认值的正确处理
+    /// BUG-19-207: 危险操作使用空意图声明
+    /// 测试目标：验证系统对空 meta.why 的正确处理（plan37 S2 后 confirm 通道已删）
     let db = create_test_db();
     let mut req = create_base_request();
 
-    // 危险操作（Backup）
+    // 危险操作（Backup）+ 空 why 标签
     req.operation = DsqpOperation::Backup;
-    req.confirm = Some("".to_string());
+    req.meta = Some(pks_db::protocol::RequestMeta {
+        why: Some("".to_string()),
+        ..Default::default()
+    });
 
     let result = db.execute(&req);
 
-    // 空确认应该返回确认错误，不应该 panic（Ok + response.error_code=ConfirmRequired）
-    assert!(result.is_ok(), "Should handle empty confirm gracefully");
+    // 空 why 应被闸门拒绝，不应该 panic（Ok + error_code=META_WHY_REQUIRED）
+    assert!(result.is_ok(), "Should handle empty why gracefully");
 
     if let Ok(response) = result {
-        // 验证返回确认错误
-        if response.error_code.is_some() {
-            assert_eq!(
-                response.error_code,
-                Some(pks_db::protocol::DsqpErrorCode::ConfirmRequired)
-            );
-        }
-    }
-}
-
-#[test]
-fn bug_19_208_invalid_confirm_value() {
-    /// BUG-19-208: 无效的确认值
-    /// 测试目标：验证系统对无效确认值的正确处理
-    let db = create_test_db();
-    let mut req = create_base_request();
-
-    // 危险操作
-    req.operation = DsqpOperation::Backup;
-    req.confirm = Some("invalid".to_string());
-
-    let result = db.execute(&req);
-
-    // 无效确认应该返回确认错误，不应该 panic（Ok + response.error_code=ConfirmRequired）
-    assert!(result.is_ok(), "Should handle invalid confirm gracefully");
-
-    if let Ok(response) = result {
-        // 验证返回确认错误
-        if response.error_code.is_some() {
-            assert_eq!(
-                response.error_code,
-                Some(pks_db::protocol::DsqpErrorCode::ConfirmRequired)
-            );
-        }
-    }
-}
-
-#[test]
-fn bug_19_209_all_valid_confirm_values() {
-    /// BUG-19-209: 所有有效的确认值
-    /// 测试目标：验证系统对所有有效确认值的正确处理
-    let db = create_test_db();
-
-    for confirm_value in ["yes", "true", "confirm", "1"] {
-        let mut req = create_base_request();
-        req.operation = DsqpOperation::Backup;
-        req.confirm = Some(confirm_value.to_string());
-
-        let result = db.execute(&req);
-
-        // 有效确认值不应该 panic（即使表不存在）— confirm 通过后被授权层拒绝
-        assert!(
-            result.is_err(),
-            "Should handle valid confirm '{}' gracefully",
-            confirm_value
+        assert_eq!(
+            response.error_code,
+            Some(pks_db::protocol::DsqpErrorCode::MetaWhyRequired),
+            "空 why 标签应被意图闸门拒绝"
         );
     }
 }
 
 #[test]
-fn bug_19_210_case_sensitive_confirm() {
-    /// BUG-19-210: 确认值大小写敏感
-    /// 测试目标：验证确认值是否大小写敏感
+fn bug_19_208_invalid_confirm_value() {
+    /// BUG-19-208: 非法 why 标签（大写字母，违反 `^[a-z][a-z0-9_]*$`）
+    /// 测试目标：验证系统对非法意图标签的正确处理
     let db = create_test_db();
     let mut req = create_base_request();
 
-    // 危险操作
+    // 危险操作 + 非法标签（大写）
     req.operation = DsqpOperation::Backup;
-    req.confirm = Some("YES".to_string()); // 大写
+    req.meta = Some(pks_db::protocol::RequestMeta {
+        why: Some("InvalidLabel".to_string()),
+        ..Default::default()
+    });
 
     let result = db.execute(&req);
 
-    // 大写 YES 应该被拒绝（要求小写 yes）（Ok + response.error_code=ConfirmRequired）
+    // 非法标签应被闸门拒绝，不应该 panic（Ok + error_code=META_WHY_REQUIRED）
+    assert!(result.is_ok(), "Should handle invalid why label gracefully");
+
+    if let Ok(response) = result {
+        assert_eq!(
+            response.error_code,
+            Some(pks_db::protocol::DsqpErrorCode::MetaWhyRequired),
+            "非法 why 标签应被拒绝"
+        );
+    }
+}
+
+#[test]
+fn bug_19_209_all_valid_confirm_values() {
+    /// BUG-19-209: 合法 why 标签首发均返回 pending_confirmation
+    /// 测试目标：验证系统对合法意图标签的处理（不 panic，统一进 L2 挑战）
+    let db = create_test_db();
+
+    for why_label in ["cleanup", "nightly_backup", "data_maintenance", "bulk_purge"] {
+        let mut req = create_base_request();
+        req.operation = DsqpOperation::Backup;
+        req.meta = Some(pks_db::protocol::RequestMeta {
+            why: Some(why_label.to_string()),
+            ..Default::default()
+        });
+
+        let result = db.execute(&req);
+
+        // 合法标签不 panic：返回 pending（Ok）或执行层错误（Err），均为妥善处理
+        match result {
+            Ok(resp) => {
+                assert_eq!(
+                    resp.status, "pending_confirmation",
+                    "合法标签 {} 应返回 pending_confirmation",
+                    why_label
+                );
+            }
+            Err(_) => {
+                // 执行层错误也是妥善处理（未 panic）
+            }
+        }
+    }
+}
+
+#[test]
+fn bug_19_210_case_sensitive_confirm() {
+    /// BUG-19-210: why 标签大小写敏感
+    /// 测试目标：验证 why 标签格式校验拒绝大写开头
+    let db = create_test_db();
+    let mut req = create_base_request();
+
+    // 危险操作 + 大写开头标签
+    req.operation = DsqpOperation::Backup;
+    req.meta = Some(pks_db::protocol::RequestMeta {
+        why: Some("Backup".to_string()), // 大写开头
+        ..Default::default()
+    });
+
+    let result = db.execute(&req);
+
+    // 大写开头应该被拒绝（要求小写字母开头）（Ok + error_code=META_WHY_REQUIRED）
     assert!(
         result.is_ok(),
-        "Should handle case-sensitive confirm gracefully"
+        "Should handle case-sensitive why label gracefully"
     );
 
     if let Ok(response) = result {
-        // 验证返回确认错误
-        if response.error_code.is_some() {
-            assert_eq!(
-                response.error_code,
-                Some(pks_db::protocol::DsqpErrorCode::ConfirmRequired)
-            );
-        }
+        assert_eq!(
+            response.error_code,
+            Some(pks_db::protocol::DsqpErrorCode::MetaWhyRequired),
+            "大写开头标签应被拒绝"
+        );
     }
 }
 
@@ -442,7 +455,6 @@ fn bug_19_218_null_values_in_request_fields() {
     // 各种 null 值（使用空字符串代替）
     req.table = "null".to_string();
     req.idempotency_key = Some("null_key".to_string());
-    req.confirm = Some("null_confirm".to_string());
     req.trace_id = Some("null_trace".to_string());
     req.query_text = Some("null_query".to_string());
 

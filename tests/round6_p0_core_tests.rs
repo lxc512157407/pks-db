@@ -220,7 +220,9 @@ fn test_dispatch_table_not_found_returns_error() {
 }
 
 #[test]
-fn test_dispatch_dangerous_actuate_requires_confirm() {
+fn test_dispatch_actuate_without_target_rejected() {
+    // v1.6（plan37 S2）：confirm 通道已删；Actuate 白名单闸门 S3 接线前，
+    // 无 target 的 Actuate 落 target 校验（业务错误而非确认错误）
     let (_db, _guard) = setup_test_db();
     let req = DsqpRequest {
         operation: DsqpOperation::Actuate,
@@ -228,47 +230,29 @@ fn test_dispatch_dangerous_actuate_requires_confirm() {
         data: json!({"target": "test_script"}),
         ..Default::default()
     };
-    let resp = _db.execute(&req).unwrap();
-    assert_eq!(resp.status, "error");
-    assert_eq!(resp.error_code, Some(DsqpErrorCode::ConfirmRequired));
-    assert_eq!(resp.retryable, Some(true));
-}
-
-#[test]
-fn test_dispatch_confirm_variants_accepted() {
-    let (_db, _guard) = setup_test_db();
-    // "yes" 应被接受（actuate 仍会因 target 无效而失败，但不返回 ConfirmRequired）
-    for val in &["yes", "true", "confirm", "1"] {
-        let req = DsqpRequest {
-            operation: DsqpOperation::Actuate,
-            table: "users".into(),
-            data: json!({"target": "test_script"}),
-            confirm: Some(val.to_string()),
-            ..Default::default()
-        };
-        let resp = _db.execute(&req).unwrap();
-        assert_ne!(
-            resp.error_code,
-            Some(DsqpErrorCode::ConfirmRequired),
-            "confirm='{}' 应被接受",
-            val
-        );
+    let resp = _db.execute(&req);
+    // 无 action_type 的 Actuate 是业务校验失败（Ok(error) 或 Err 均非 panic）
+    match resp {
+        Ok(r) => assert_ne!(r.status, "pending_confirmation", "Actuate 不在闸门集（S3 前）"),
+        Err(_) => {}
     }
 }
 
 #[test]
-fn test_dispatch_invalid_confirm_value_rejected() {
+fn test_dispatch_actuate_with_target_not_confirmation_gated() {
+    // v1.6：Actuate 无确认通道；带 target 的请求直落业务校验/执行
     let (_db, _guard) = setup_test_db();
     let req = DsqpRequest {
         operation: DsqpOperation::Actuate,
         table: "users".into(),
         data: json!({"target": "test_script"}),
-        confirm: Some("maybe".to_string()),
         ..Default::default()
     };
-    let resp = _db.execute(&req).unwrap();
-    assert_eq!(resp.status, "error");
-    assert_eq!(resp.error_code, Some(DsqpErrorCode::ConfirmRequired));
+    let resp = _db.execute(&req);
+    match resp {
+        Ok(r) => assert_ne!(r.status, "pending_confirmation"),
+        Err(_) => {}
+    }
 }
 
 #[test]
@@ -383,7 +367,7 @@ fn test_dispatch_backup_restore_requires_confirm() {
         ..Default::default()
     };
     let resp = _db.execute(&req).unwrap();
-    assert_eq!(resp.error_code, Some(DsqpErrorCode::ConfirmRequired));
+    assert_eq!(resp.error_code, Some(DsqpErrorCode::MetaWhyRequired));
 }
 
 // =====================================================================
@@ -1299,7 +1283,7 @@ fn test_pks_error_from_io_error() {
 #[test]
 fn test_dsqp_error_retryable_codes() {
     // 可重试
-    assert!(DsqpErrorCode::ConfirmRequired.retryable());
+    assert!(!DsqpErrorCode::MetaWhyRequired.retryable());
     assert!(DsqpErrorCode::EngineError.retryable());
     assert!(DsqpErrorCode::Timeout.retryable());
     assert!(DsqpErrorCode::ServiceUnavailable.retryable());
@@ -1367,7 +1351,6 @@ fn test_request_default_values() {
     assert!(req.top_k.is_none());
     assert!(req.ttl.is_none());
     assert!(req.since.is_none());
-    assert!(req.confirm.is_none());
     assert!(req.dry_run.is_none());
     assert!(req.explain.is_none());
     assert!(req.trace_id.is_none());
@@ -1510,7 +1493,7 @@ fn test_response_err_constructor() {
 
 #[test]
 fn test_response_err_retryable_propagation() {
-    let err = DsqpError::new(DsqpErrorCode::ConfirmRequired, "need confirm");
+    let err = DsqpError::new(DsqpErrorCode::MetaWhyRequired, "need meta.why");
     let resp = DsqpResponse::err("actuate", "t", err);
     assert_eq!(resp.retryable, Some(true));
 }
@@ -1787,7 +1770,7 @@ fn test_error_code_serialize_deserialize_roundtrip() {
         DsqpErrorCode::TransactionConflict,
         DsqpErrorCode::TransactionTimeout,
         DsqpErrorCode::ActionNotAllowed,
-        DsqpErrorCode::ConfirmRequired,
+        DsqpErrorCode::MetaWhyRequired,
         DsqpErrorCode::EngineError,
         DsqpErrorCode::Timeout,
         DsqpErrorCode::ServiceUnavailable,

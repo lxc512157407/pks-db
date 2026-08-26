@@ -84,7 +84,6 @@ fn default_optionals_are_none() {
     assert!(req.explain.is_none());
     assert!(req.trace_id.is_none());
     assert!(req.idempotency_key.is_none());
-    assert!(req.confirm.is_none());
     assert!(req.scope.is_none());
     assert!(req.budget.is_none());
     assert!(req.pipeline_steps_parallel.is_none());

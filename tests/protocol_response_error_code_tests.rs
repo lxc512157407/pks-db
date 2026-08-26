@@ -110,11 +110,6 @@ as_str_test!(
     "SSRF_BLOCKED"
 );
 as_str_test!(
-    confirm_required_as_str,
-    DsqpErrorCode::ConfirmRequired,
-    "CONFIRM_REQUIRED"
-);
-as_str_test!(
     batch_limit_exceeded_as_str,
     DsqpErrorCode::BatchLimitExceeded,
     "BATCH_LIMIT_EXCEEDED"
@@ -135,9 +130,24 @@ as_str_test!(
     "RATE_LIMITED"
 );
 as_str_test!(
-    not_supported_as_str,
-    DsqpErrorCode::NotSupported,
-    "NOT_SUPPORTED"
+    meta_why_required_as_str,
+    DsqpErrorCode::MetaWhyRequired,
+    "META_WHY_REQUIRED"
+);
+as_str_test!(
+    intent_mismatch_as_str,
+    DsqpErrorCode::IntentMismatch,
+    "INTENT_MISMATCH"
+);
+as_str_test!(
+    approval_required_as_str,
+    DsqpErrorCode::ApprovalRequired,
+    "APPROVAL_REQUIRED"
+);
+as_str_test!(
+    confirm_invalid_as_str,
+    DsqpErrorCode::ConfirmInvalid,
+    "CONFIRM_INVALID"
 );
 
 // 5xx 服务端错误
@@ -205,12 +215,7 @@ macro_rules! retryable_test {
     };
 }
 
-// 可重试的 8 个错误码
-retryable_test!(
-    confirm_required_retryable,
-    DsqpErrorCode::ConfirmRequired,
-    true
-);
+// 可重试的错误码
 retryable_test!(engine_error_retryable, DsqpErrorCode::EngineError, true);
 retryable_test!(timeout_retryable, DsqpErrorCode::Timeout, true);
 retryable_test!(
@@ -253,8 +258,8 @@ retryable_test!(
     false
 );
 retryable_test!(
-    not_supported_not_retryable,
-    DsqpErrorCode::NotSupported,
+    operation_not_supported_not_retryable,
+    DsqpErrorCode::OperationNotSupported,
     false
 );
 retryable_test!(
@@ -557,12 +562,14 @@ fn roundtrip_all_standard_variants() {
         DsqpErrorCode::TransactionTimeout,
         DsqpErrorCode::ActionNotAllowed,
         DsqpErrorCode::SsrfBlocked,
-        DsqpErrorCode::ConfirmRequired,
         DsqpErrorCode::BatchLimitExceeded,
         DsqpErrorCode::VectorDimLimit,
         DsqpErrorCode::ResultTruncated,
         DsqpErrorCode::RateLimited,
-        DsqpErrorCode::NotSupported,
+        DsqpErrorCode::MetaWhyRequired,
+        DsqpErrorCode::IntentMismatch,
+        DsqpErrorCode::ApprovalRequired,
+        DsqpErrorCode::ConfirmInvalid,
         DsqpErrorCode::EngineError,
         DsqpErrorCode::Timeout,
         DsqpErrorCode::ServiceUnavailable,
@@ -680,7 +687,7 @@ fn as_str_output_roundtrip_through_from_str() {
         DsqpErrorCode::TableNotFound,
         DsqpErrorCode::Timeout,
         DsqpErrorCode::InternalError,
-        DsqpErrorCode::ConfirmRequired,
+        DsqpErrorCode::MetaWhyRequired,
         DsqpErrorCode::DuplicateKey,
     ];
 
@@ -698,8 +705,9 @@ fn as_str_output_roundtrip_through_from_str() {
     }
 }
 
-/// 所有 27 个标准变体 + Unknown 至少一个都出现在测试中
-/// 此函数统计覆盖，确保没有遗漏的变体
+/// 所有标准变体 + Unknown 至少一个都出现在测试中
+/// 此函数统计覆盖，确保没有遗漏的变体（v1.6：-ConfirmRequired/-NotSupported
+/// +MetaWhyRequired/IntentMismatch/ApprovalRequired/ConfirmInvalid）
 #[test]
 fn all_variants_are_tested() {
     // 构造所有变体的集合
@@ -721,12 +729,14 @@ fn all_variants_are_tested() {
         DsqpErrorCode::TransactionTimeout,
         DsqpErrorCode::ActionNotAllowed,
         DsqpErrorCode::SsrfBlocked,
-        DsqpErrorCode::ConfirmRequired,
         DsqpErrorCode::BatchLimitExceeded,
         DsqpErrorCode::VectorDimLimit,
         DsqpErrorCode::ResultTruncated,
         DsqpErrorCode::RateLimited,
-        DsqpErrorCode::NotSupported,
+        DsqpErrorCode::MetaWhyRequired,
+        DsqpErrorCode::IntentMismatch,
+        DsqpErrorCode::ApprovalRequired,
+        DsqpErrorCode::ConfirmInvalid,
         DsqpErrorCode::EngineError,
         DsqpErrorCode::Timeout,
         DsqpErrorCode::ServiceUnavailable,
@@ -734,7 +744,7 @@ fn all_variants_are_tested() {
         DsqpErrorCode::InternalError,
     ];
 
-    assert_eq!(all.len(), 28, "应有 28 个标准变体");
+    assert_eq!(all.len(), 30, "应有 30 个标准变体（v1.6 口径）");
 
     // 每个变体 at least 出现在 as_str 测试中（编译时宏保证）
     for variant in &all {
@@ -774,7 +784,7 @@ proptest! {
     /// 所有标准 SCREAMING_SNAKE_CASE 的反序列化 → as_str 一致性
     #[test]
     fn standard_code_serialize_then_deserialize_identity(
-        idx in 0usize..28usize
+        idx in 0usize..30usize
     ) {
         let all = [
             DsqpErrorCode::TableNotFound,
@@ -794,12 +804,14 @@ proptest! {
             DsqpErrorCode::TransactionTimeout,
             DsqpErrorCode::ActionNotAllowed,
             DsqpErrorCode::SsrfBlocked,
-            DsqpErrorCode::ConfirmRequired,
             DsqpErrorCode::BatchLimitExceeded,
             DsqpErrorCode::VectorDimLimit,
             DsqpErrorCode::ResultTruncated,
             DsqpErrorCode::RateLimited,
-            DsqpErrorCode::NotSupported,
+            DsqpErrorCode::MetaWhyRequired,
+            DsqpErrorCode::IntentMismatch,
+            DsqpErrorCode::ApprovalRequired,
+            DsqpErrorCode::ConfirmInvalid,
             DsqpErrorCode::EngineError,
             DsqpErrorCode::Timeout,
             DsqpErrorCode::ServiceUnavailable,

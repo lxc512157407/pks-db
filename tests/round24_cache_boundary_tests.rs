@@ -140,6 +140,9 @@ fn create_simple_response(table: &str, id: i64) -> DsqpResponse {
         old_values: None,
         new_values: None,
         truncated: None,
+        impact: None,
+        confirm_token: None,
+        expires_at: None,
     }
 }
 
@@ -312,6 +315,9 @@ fn bug_24_006_result_cache_empty_response() {
         old_values: None,
         new_values: None,
         truncated: None,
+        impact: None,
+        confirm_token: None,
+        expires_at: None,
     };
 
     let arc = put(fp.clone(), response, None, "test_table");

@@ -37,12 +37,12 @@ fn setup_db() -> PksDb {
     db
 }
 
-/// 构造 webhook 类型的 Actuate 请求（已通过三道闸门：table + confirm + entity）。
+/// 构造 webhook 类型的 Actuate 请求（已通过闸门：table + entity；
+/// plan37 S2 后 Actuate 意图闸门走 meta.why，webhook 测试直用 actuate 表名）。
 fn webhook_req(url: &str, payload: Value) -> DsqpRequest {
     DsqpRequest {
         operation: DsqpOperation::Actuate,
         table: "actuate".into(),
-        confirm: Some("yes".into()),
         data: json!({
             "action_type": "webhook",
             "target": url,
@@ -258,7 +258,6 @@ fn trigger_execution_invokes_now_secs() {
     let req = DsqpRequest {
         operation: DsqpOperation::Actuate,
         table: "actuate".into(),
-        confirm: Some("yes".into()),
         data: json!({
             "action_type": "trigger",
             "target": "hook_a",

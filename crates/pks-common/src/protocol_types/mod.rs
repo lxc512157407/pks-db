@@ -20,7 +20,7 @@ pub mod update_operations;
 
 pub use filter::{FilterOp, parse_filter};
 pub use operation::DsqpOperation;
-pub use request::{DsqpRequest, RequestBudget, UpdateMode};
+pub use request::{is_valid_why_label, DsqpRequest, RequestBudget, RequestMeta, UpdateMode};
 pub use response::DsqpResponse;
 pub use response_batch::{DsqpBatchTransaction, DsqpInteractiveTransaction};
 pub use response_error::{DsqpError, DsqpSuggestion};

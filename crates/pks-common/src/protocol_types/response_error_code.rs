@@ -28,7 +28,6 @@ pub enum DsqpErrorCode {
     TransactionTimeout,
     ActionNotAllowed,
     SsrfBlocked,
-    ConfirmRequired,
     BatchLimitExceeded,
     VectorDimLimit,
     ResultTruncated,
@@ -77,7 +76,6 @@ impl DsqpErrorCode {
             Self::TransactionTimeout => "TRANSACTION_TIMEOUT",
             Self::ActionNotAllowed => "ACTION_NOT_ALLOWED",
             Self::SsrfBlocked => "SSRF_BLOCKED",
-            Self::ConfirmRequired => "CONFIRM_REQUIRED",
             Self::BatchLimitExceeded => "BATCH_LIMIT_EXCEEDED",
             Self::VectorDimLimit => "VECTOR_DIM_LIMIT",
             Self::ResultTruncated => "RESULT_TRUNCATED",
@@ -100,8 +98,7 @@ impl DsqpErrorCode {
     pub fn retryable(&self) -> bool {
         matches!(
             self,
-            Self::ConfirmRequired
-                | Self::EngineError
+            Self::EngineError
                 | Self::Timeout
                 | Self::ServiceUnavailable
                 | Self::CacheStale
@@ -152,7 +149,6 @@ impl DsqpErrorCode {
             "TRANSACTION_TIMEOUT" => Self::TransactionTimeout,
             "ACTION_NOT_ALLOWED" => Self::ActionNotAllowed,
             "SSRF_BLOCKED" => Self::SsrfBlocked,
-            "CONFIRM_REQUIRED" => Self::ConfirmRequired,
             "BATCH_LIMIT_EXCEEDED" => Self::BatchLimitExceeded,
             "VECTOR_DIM_LIMIT" => Self::VectorDimLimit,
             "RESULT_TRUNCATED" => Self::ResultTruncated,

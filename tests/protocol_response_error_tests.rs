@@ -109,7 +109,6 @@ fn dsqp_error_retryable_returns_false_for_non_retryable_codes() {
         DsqpErrorCode::BatchLimitExceeded,
         DsqpErrorCode::VectorDimLimit,
         DsqpErrorCode::ResultTruncated,
-        DsqpErrorCode::NotSupported,
         DsqpErrorCode::InternalError,
     ];
     for code in codes {

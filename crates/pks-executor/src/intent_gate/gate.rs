@@ -125,6 +125,17 @@ impl IntentGate {
                 ),
             };
         };
+        // 标签格式校验（`^[a-z][a-z0-9_]*$`，v1.6 §10.3.16）：非法标签同码拒绝
+        // ——格式是声明的一部分，防止自由文本混进策略匹配面。
+        if !crate::protocol::is_valid_why_label(why) {
+            return GateOutcome::Reject {
+                code: crate::protocol::DsqpErrorCode::MetaWhyRequired,
+                message: format!(
+                    "meta.why '{why}' is not a valid intent label \
+                     (expected ^[a-z][a-z0-9_]*$); resend with a lowercase snake_case label"
+                ),
+            };
+        }
 
         let (mode, matched) = match policy {
             Some(p) => {

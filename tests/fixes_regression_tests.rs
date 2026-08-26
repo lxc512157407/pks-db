@@ -73,11 +73,29 @@ fn f_new_drop_table_op_updates_persisted_schema() {
         .expect("F3: entity_graph.json 应为合法 JSON");
     assert!(before.contains("ghost_t"), "建表后应持久化 ghost_t");
 
-    // 通过 DSQP 操作删表（有数据 → 需要 confirm=force）
+    // 通过 DSQP 操作删表（v1.6 意图闸门：meta.why 首发 → token 重放两跳）
+    let drop_first = DsqpRequest {
+        operation: DsqpOperation::DropTable,
+        table: "ghost_t".into(),
+        meta: Some(pks_db::protocol::RequestMeta {
+            why: Some("schema_cleanup".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pending = db.execute(&drop_first).expect("DropTable 首发应返回 pending");
+    let token = pending
+        .confirm_token
+        .clone()
+        .expect("pending 必须携带 confirm_token");
     let drop_req = DsqpRequest {
         operation: DsqpOperation::DropTable,
         table: "ghost_t".into(),
-        confirm: Some("force".into()),
+        meta: Some(pks_db::protocol::RequestMeta {
+            why: Some("schema_cleanup".into()),
+            confirm_token: Some(token),
+            ..Default::default()
+        }),
         ..Default::default()
     };
     let resp = db.execute(&drop_req).expect("DropTable 执行返回 Err");

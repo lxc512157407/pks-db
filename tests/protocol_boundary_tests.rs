@@ -559,13 +559,14 @@ fn dsqp_error_code_unknown_preserves_original_value() {
 
 /// DsqpErrorCode retryable 判定正确
 #[rstest]
-#[case(DsqpErrorCode::ConfirmRequired, true)]
 #[case(DsqpErrorCode::EngineError, true)]
 #[case(DsqpErrorCode::Timeout, true)]
 #[case(DsqpErrorCode::ServiceUnavailable, true)]
 #[case(DsqpErrorCode::RateLimited, true)]
 #[case(DsqpErrorCode::TransactionConflict, true)]
 #[case(DsqpErrorCode::TransactionTimeout, true)]
+#[case(DsqpErrorCode::MetaWhyRequired, false)]
+#[case(DsqpErrorCode::ConfirmInvalid, false)]
 #[case(DsqpErrorCode::TableNotFound, false)]
 #[case(DsqpErrorCode::InvalidFilter, false)]
 #[case(DsqpErrorCode::InternalError, false)]

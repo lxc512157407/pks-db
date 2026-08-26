@@ -4,13 +4,13 @@
 //! - execute / record_metrics：成功/失败/Metrics 跳过三种埋点路径
 //! - execute_dispatch：前置处理 → 路由 → 后置
 //! - verify_entity_table：豁免操作 / 表存在 / 表不存在
-//! - check_dangerous_confirm：危险操作未确认 / 已确认 / dry_run / explain
+//! - check_intent_gate（plan37 S2 后唯一确认通道）：毁灭操作缺 why / pending / dry_run / explain
 //! - check_idempotency_and_cache：幂等 key 命中 / 未命中
 //! - route_operation：大 match 各分支由其他模块间接覆盖，此处聚焦兜底前置逻辑
 
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
+use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest, RequestMeta};
 use serde_json::json;
 
 /// 构造内存数据库。
@@ -186,12 +186,12 @@ fn transaction_begin_bypasses_table_check() {
 }
 
 // ============================================================
-// check_dangerous_confirm — 危险操作二次确认
+// 意图闸门（plan37 S2，DC-1 后唯一确认通道）— 毁灭性操作
 // ============================================================
 
-/// Backup 未提供 confirm 应返回 ConfirmRequired 拒绝响应（is_dangerous && !confirmed 分支）。
+/// Backup 缺 meta.why → META_WHY_REQUIRED（L1 最小声明）。
 #[test]
-fn backup_without_confirm_returns_confirm_required() {
+fn backup_without_meta_why_returns_meta_why_required() {
     let db = make_db();
 
     let resp = db
@@ -200,50 +200,49 @@ fn backup_without_confirm_returns_confirm_required() {
             data: json!({"backup_path": "F:/datachain/pks-db/target-amh/tmp/bk.pksb"}),
             ..Default::default()
         })
-        .expect("dangerous reject is Ok(reject_response)");
+        .expect("gate reject is Ok(reject_response)");
 
-    // Assert — 拒绝响应特征：status=error, error_code=ConfirmRequired
-    assert_eq!(resp.status, "error", "未确认危险操作应为 error 状态");
+    // Assert — 拒绝响应特征：status=error, error_code=META_WHY_REQUIRED（不可重试）
+    assert_eq!(resp.status, "error", "未声明意图的危险操作应为 error 状态");
     assert_eq!(
         resp.error_code,
-        Some(DsqpErrorCode::ConfirmRequired),
-        "error_code 应为 ConfirmRequired"
+        Some(DsqpErrorCode::MetaWhyRequired),
+        "error_code 应为 META_WHY_REQUIRED"
     );
     assert!(resp.error.is_some(), "拒绝响应必须带 error 描述");
-    assert_eq!(resp.retryable, Some(true), "ConfirmRequired 应标记为可重试");
-    assert!(resp.suggestion.is_some(), "应提供 suggestion 引导用户");
+    assert_ne!(resp.retryable, Some(true), "META_WHY_REQUIRED 不可重试");
 }
 
-/// Backup 提供合法 confirm 后应越过确认关卡（进入 route_operation）。
+/// Backup 带 meta.why 首发 → pending_confirmation + confirm_token + impact（L2 挑战）。
 #[test]
-fn backup_with_confirm_passes_check() {
+fn backup_with_meta_why_returns_pending_confirmation() {
     let db = make_db();
 
-    // 用合法 confirm 值 "yes" + 合法 backup_path（顶层字段，非 data），
-    // 让 execute_backup 成功执行，证明 confirm 检查已通过。
-    // PROTO-002：backup_path 必须为相对路径（拒绝绝对路径/驱动器前缀/..）
-    let backup_path = "target-amh/tmp/dispatch-confirm-bk.pksb";
     let resp = db
         .execute(&DsqpRequest {
             operation: DsqpOperation::Backup,
-            confirm: Some("yes".into()),
-            backup_path: Some(backup_path.into()),
+            meta: Some(RequestMeta {
+                why: Some("nightly_backup".into()),
+                ..Default::default()
+            }),
+            backup_path: Some("target-amh/tmp/dispatch-gate-bk.pksb".into()),
             ..Default::default()
         })
-        .expect("confirmed backup should execute successfully");
+        .expect("gate pending is Ok(pending_response)");
 
-    // 不应再是 ConfirmRequired，且应成功执行
-    assert_ne!(
-        resp.error_code,
-        Some(DsqpErrorCode::ConfirmRequired),
-        "已确认后不应返回 ConfirmRequired"
-    );
-    assert_eq!(resp.status, "success", "合法 backup 应成功执行");
+    // Assert — pending 响应形状（v1.6 §10.3.16）：status + impact + confirm_token + expires_at
+    assert_eq!(resp.status, "pending_confirmation", "首发应返回 pending_confirmation");
+    assert!(resp.confirm_token.is_some(), "pending 响应必须携带 confirm_token");
+    assert!(resp.expires_at.is_some(), "pending 响应必须携带 expires_at");
+    assert!(resp.impact.is_some(), "pending 响应必须携带 impact 摘要");
+    let impact = resp.impact.expect("impact");
+    assert_eq!(impact["table"], "", "backup 影响摘要应回显目标表");
+    assert!(resp.error.is_none(), "pending 非错误态");
 }
 
-/// DropView 未确认应返回 ConfirmRequired（DropView 属于危险操作）。
+/// DropView 缺 meta.why → META_WHY_REQUIRED（DropView 属毁灭集）。
 #[test]
-fn dropview_without_confirm_returns_confirm_required() {
+fn dropview_without_meta_why_returns_meta_why_required() {
     let db = make_db();
 
     let resp = db
@@ -256,28 +255,7 @@ fn dropview_without_confirm_returns_confirm_required() {
         .expect("reject response is Ok");
 
     assert_eq!(resp.status, "error");
-    assert_eq!(resp.error_code, Some(DsqpErrorCode::ConfirmRequired));
-}
-
-/// 非法 confirm 值（如 "no"）不被接受，仍要求确认（matches! 不匹配分支）。
-#[test]
-fn backup_with_invalid_confirm_still_requires_confirmation() {
-    let db = make_db();
-
-    let resp = db
-        .execute(&DsqpRequest {
-            operation: DsqpOperation::Backup,
-            confirm: Some("no".into()),
-            data: json!({"backup_path": "F:/datachain/pks-db/target-amh/tmp/bk2.pksb"}),
-            ..Default::default()
-        })
-        .expect("Ok(reject)");
-
-    assert_eq!(
-        resp.error_code,
-        Some(DsqpErrorCode::ConfirmRequired),
-        "confirm=\"no\" 不应被视为合法确认"
-    );
+    assert_eq!(resp.error_code, Some(DsqpErrorCode::MetaWhyRequired));
 }
 
 // ============================================================

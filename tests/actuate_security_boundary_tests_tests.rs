@@ -98,7 +98,6 @@ fn create_test_request(action_type: &str, target: &str, payload: serde_json::Val
             "target": target,
             "payload": payload
         }),
-        confirm: Some("yes".to_string()), // 添加确认字段以绕过危险操作检查
         ..Default::default()
     }
 }

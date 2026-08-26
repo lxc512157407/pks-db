@@ -64,7 +64,6 @@ fn dsqp_request_default_impl() {
     assert!(request.explain.is_none());
     assert!(request.trace_id.is_none());
     assert!(request.idempotency_key.is_none());
-    assert!(request.confirm.is_none());
     assert!(request.scope.is_none());
     assert!(request.budget.is_none());
 }
@@ -444,6 +443,9 @@ fn serialize_deserialize_response_with_all_fields() {
         search_mode: Some("hybrid".to_string()),
         new_values: None,
         old_values: None,
+        impact: Some(json!({"table": "users", "estimated_rows": 1, "reversibility": "reversible", "delete_mode": false})),
+        confirm_token: Some("tok_v16_sample".to_string()),
+        expires_at: Some("2026-08-26T12:00:00Z".to_string()),
     };
 
     let serialized = serde_json::to_string(&response).unwrap();
@@ -453,6 +455,12 @@ fn serialize_deserialize_response_with_all_fields() {
     assert_eq!(deserialized.total, Some(1));
     assert_eq!(deserialized.integrity_hash.as_deref(), Some("hash_abc123"));
     assert_eq!(deserialized.search_mode.as_deref(), Some("hybrid"));
+    // v1.6 意图闸门字段往返
+    assert_eq!(
+        deserialized.confirm_token.as_deref(),
+        Some("tok_v16_sample")
+    );
+    assert!(deserialized.impact.is_some(), "impact 字段应往返保留");
 }
 
 // =========================================================================

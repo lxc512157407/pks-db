@@ -13,7 +13,7 @@ use crate::cache;
 use crate::error::PksResult;
 use crate::protocol::idempotency_cache::IdempotencySentinelGuard;
 use crate::protocol::{
-    DsqpErrorCode, DsqpOperation, DsqpRequest, DsqpResponse, DsqpSuggestion, validate_request,
+    DsqpOperation, DsqpRequest, DsqpResponse, validate_request,
 };
 #[cfg(feature = "approx-query")]
 use crate::storage::approx_query_cache;
@@ -133,13 +133,24 @@ impl DsqpExecutor {
         if !self.verify_entity_table(req) {
             return Err(crate::error::PksError::TableNotFound(req.table.clone()));
         }
-        if let Some(reject) = self.check_dangerous_confirm(req)? {
-            return Ok(reject);
-        }
-
         // Plan37 S1：意图闸门（仅策略表写操作走 L1/L2/L3）
+        // 注意：放行戳 guard 必须存活到本次 execute 调用栈结束（覆盖
+        // route_operation → execute_delete 的收尾动作放行），故绑定在此。
+        let mut _intent_pass_guard: Option<crate::intent_gate::IntentPassGuard> = None;
         if let Some(gate_resp) = self.check_intent_gate(req)? {
             return Ok(gate_resp);
+        } else {
+            // check_intent_gate 返回 None = 闸门放行（或非闸门操作）。
+            // 仅闸门操作盖章（destructive/危险集请求），非闸门操作零影响。
+            _intent_pass_guard = self.intent_pass_stamp_for(req);
+        }
+
+        // dry_run / explain 在意图闸门之后执行（L1 已观察/验证意图声明）
+        if req.dry_run.unwrap_or(false) {
+            return Ok(self.execute_dry_run(req));
+        }
+        if req.explain.unwrap_or(false) {
+            return Ok(self.execute_explain(req));
         }
 
         // A50: 多租户安全沙箱检查 — 仅当已注册沙箱策略时生效（默认开放模式）
@@ -427,62 +438,13 @@ impl DsqpExecutor {
         self.entity_graph.get(&req.table).is_some()
     }
 
-    /// 危险操作二次确认 + dry_run / explain 分发
-    fn check_dangerous_confirm(&self, req: &DsqpRequest) -> PksResult<Option<DsqpResponse>> {
-        // dry_run / explain 子路由
-        if req.dry_run.unwrap_or(false) {
-            return Ok(Some(self.execute_dry_run(req)));
-        }
-        if req.explain.unwrap_or(false) {
-            return Ok(Some(self.execute_explain(req)));
-        }
-
-        // 危险操作检查
-        // VectorCompact/DedupVector 重写向量存储（is_write_op 同列），
-        // 与 Backup/Restore 同级破坏性，无 confirm 时拒绝执行。
-        let is_dangerous = matches!(
-            req.operation,
-            DsqpOperation::Actuate
-                | DsqpOperation::Backup
-                | DsqpOperation::Restore
-                | DsqpOperation::DropView
-                | DsqpOperation::VectorCompact
-                | DsqpOperation::DedupVector
-        );
-        // A74: 检查 confirm 值是否为真正的确认（yes/true/confirm/1），而非仅检查存在性
-        let confirmed = req
-            .confirm
-            .as_ref()
-            .map(|c| matches!(c.as_str(), "yes" | "true" | "confirm" | "1"))
-            .unwrap_or(false);
-        if is_dangerous && !confirmed {
-            return Ok(Some(DsqpResponse {
-                status: "error".into(),
-                data: vec![],
-                total: None,
-                operation: req.operation.to_string(),
-                table: req.table.clone(),
-                error: Some(format!(
-                    "operation '{}' requires confirmation; add \"confirm\": \"yes\" to the request and retry",
-                    req.operation
-                )),
-                error_code: Some(DsqpErrorCode::ConfirmRequired),
-                retryable: Some(true),
-                suggestion: Some(DsqpSuggestion {
-                    message: format!("add confirm: \"yes\" to the request to execute {}", req.operation),
-                    corrected_query: None,
-                }),
-                ..Default::default()
-            }));
-        }
-        Ok(None)
-    }
-
-    /// Plan37 S1：意图闸门预检（仅毁灭性写操作进入 L1/L2/L3）。
+    /// Plan37 S1/S2：意图闸门预检（毁灭性写操作进入 L1/L2/L3）。
     ///
     /// - 非写操作直接跳过
     /// - 非毁灭性写操作（有 filter 的 Delete、普通 Insert/Update）直接跳过
-    /// - 其余请求查策略表 → IntentGate::check → 可能返回 Pending/Reject 响应
+    /// - 毁灭集 = §3 D4 机制判定：delete 空 filters / drop_table / drop_view /
+    ///   restore，以及 v1.5 危险集沿用（backup / vector_compact / dedup_vector），
+    ///   全部走 IntentGate（S2 删除 check_dangerous_confirm 后唯一确认通道）
     fn check_intent_gate(
         &self,
         req: &DsqpRequest,
@@ -494,18 +456,19 @@ impl DsqpExecutor {
             req.operation,
             DsqpOperation::Delete | DsqpOperation::DropTable | DsqpOperation::DropView
         ) && req.filters.is_empty();
-        if !destructive
-            && !matches!(
-                req.operation,
-                DsqpOperation::Backup | DsqpOperation::Restore,
-            )
-        {
+        // v1.5 危险集沿用（D4「沿用现行危险集，全部改走闸门」）：
+        // 这些操作无条件毁灭性（重写存储/覆盖库），不依赖 filters 判定。
+        let unconditionally_dangerous = matches!(
+            req.operation,
+            DsqpOperation::Backup
+                | DsqpOperation::Restore
+                | DsqpOperation::VectorCompact
+                | DsqpOperation::DedupVector
+        );
+        if !destructive && !unconditionally_dangerous {
             return Ok(None);
         }
         let policy = self.intent_policy_store.get(&req.table)?;
-        if policy.is_none() && !destructive {
-            return Ok(None);
-        }
         let estimated_rows = match req.operation {
             DsqpOperation::Insert
             | DsqpOperation::Upsert
@@ -517,7 +480,7 @@ impl DsqpExecutor {
         let g = crate::intent_gate::GateRequest {
             req,
             subject,
-            destructive,
+            destructive: destructive || unconditionally_dangerous,
             estimated_rows,
             audit: None,
         };
@@ -534,14 +497,42 @@ impl DsqpExecutor {
                 token,
                 expires_at_unix.to_string(),
             ))),
-            crate::intent_gate::GateOutcome::Reject { code, message } => Ok(Some(DsqpResponse {
-                status: "error".into(),
-                operation: req.operation.to_string(),
-                table: req.table.clone(),
-                error: Some(message),
-                error_code: Some(code),
-                ..Default::default()
-            })),
+            crate::intent_gate::GateOutcome::Reject { code, message } => {
+                let retryable = code.retryable();
+                Ok(Some(DsqpResponse {
+                    status: "error".into(),
+                    operation: req.operation.to_string(),
+                    table: req.table.clone(),
+                    error: Some(message),
+                    error_code: Some(code),
+                    retryable: Some(retryable),
+                    ..Default::default()
+                }))
+            }
+        }
+    }
+
+    /// 闸门放行后按需盖章（仅闸门覆盖的操作——毁灭集/危险集——需要戳；
+    /// 普通操作不盖，防 S5 防线钩子对非闸门操作的语义混淆）。
+    fn intent_pass_stamp_for(
+        &self,
+        req: &DsqpRequest,
+    ) -> Option<crate::intent_gate::IntentPassGuard> {
+        let in_gate = (matches!(
+            req.operation,
+            DsqpOperation::Delete | DsqpOperation::DropTable | DsqpOperation::DropView
+        ) && req.filters.is_empty())
+            || matches!(
+                req.operation,
+                DsqpOperation::Backup
+                    | DsqpOperation::Restore
+                    | DsqpOperation::VectorCompact
+                    | DsqpOperation::DedupVector
+            );
+        if in_gate {
+            Some(crate::intent_gate::stamp_intent_pass())
+        } else {
+            None
         }
     }
 

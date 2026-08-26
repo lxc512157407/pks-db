@@ -20,7 +20,7 @@
 
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpOperation, DsqpRequest};
+use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest, RequestMeta};
 use serde_json::json;
 
 /// 创建内存 PksDb 并注册 users 表。
@@ -100,24 +100,37 @@ fn aggregate_route_executes() {
 // 危险操作 — Restore
 // ═══════════════════════════════════════════════════════════════
 
-/// Restore 未确认返回 ConfirmRequired。
+/// Restore 缺 meta.why 返回 META_WHY_REQUIRED（v1.6 意图闸门）。
 #[test]
-fn restore_without_confirm_returns_confirm_required() {
+fn restore_without_meta_why_returns_meta_why_required() {
     let db = make_db();
     let result = db.execute(&req(DsqpOperation::Restore, "users"));
-    let resp = result.expect("Restore 未确认应返回 Ok(error_response)");
+    let resp = result.expect("Restore 缺意图声明应返回 Ok(error_response)");
     assert_eq!(resp.status, "error");
-    assert!(resp.error_code.is_some());
+    assert_eq!(
+        resp.error_code,
+        Some(DsqpErrorCode::MetaWhyRequired),
+        "Restore 属无条件危险集，缺 meta.why 应被闸门拦截"
+    );
 }
 
-/// Restore 带 confirm=yes 放行（handler 可能返回错误，但路由分支被覆盖）。
+/// Restore 带 meta.why 首发 → pending（路由分支在闸门后；两跳链路覆盖）。
 #[test]
-fn restore_with_confirm_routes_to_handler() {
+fn restore_with_meta_why_returns_pending() {
     let db = make_db();
     let mut r = req(DsqpOperation::Restore, "users");
-    r.confirm = Some("yes".into());
-    let _ = db.execute(&r);
-    // Restore handler 可能返回错误，但 route_operation 分支已覆盖
+    r.meta = Some(RequestMeta {
+        why: Some("disaster_recovery".into()),
+        ..Default::default()
+    });
+    let resp = db
+        .execute(&r)
+        .expect("Restore 首发应返回 Ok(pending_response)");
+    assert_eq!(
+        resp.status, "pending_confirmation",
+        "Restore 首发应返回 pending_confirmation（L2 挑战）"
+    );
+    assert!(resp.confirm_token.is_some(), "pending 必须携带 token");
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -527,20 +540,30 @@ fn call_route_executes() {
     let _ = db.execute(&req(DsqpOperation::Call, "users"));
 }
 
-/// Actuate 路由（危险操作，需 confirm）。
+/// Actuate 路由（S3 前不在意图闸门内——白名单标记接线后移）。
 #[test]
-fn actuate_without_confirm_returns_confirm_required() {
+fn actuate_route_executes() {
     let db = make_db();
     let result = db.execute(&req(DsqpOperation::Actuate, "users"));
-    let resp = result.expect("Actuate 未确认应返回 Ok(error_response)");
-    assert_eq!(resp.status, "error");
+    let resp = result.expect("Actuate 应返回 Ok（业务校验或执行）");
+    // 无 target 的 Actuate 返回业务错误响应
+    assert_ne!(resp.status, "pending_confirmation");
 }
 
-/// VectorCompact 带 confirm 放行路由。
+/// VectorCompact 带 meta.why 首发 → pending（v1.6 意图闸门挑战）。
 #[test]
-fn vector_compact_with_confirm_routes_to_handler() {
+fn vector_compact_with_meta_why_returns_pending() {
     let db = make_db();
     let mut r = req(DsqpOperation::VectorCompact, "users");
-    r.confirm = Some("yes".into());
-    let _ = db.execute(&r);
+    r.meta = Some(RequestMeta {
+        why: Some("index_maintenance".into()),
+        ..Default::default()
+    });
+    let resp = db
+        .execute(&r)
+        .expect("VectorCompact 首发应返回 Ok(pending)");
+    assert_eq!(
+        resp.status, "pending_confirmation",
+        "VectorCompact 属危险集，首发应进 L2 挑战"
+    );
 }

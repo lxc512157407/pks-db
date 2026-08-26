@@ -46,31 +46,6 @@ impl crate::executor::DsqpExecutor {
         }
 
         let row_count = self.storage.count(table).unwrap_or(0);
-        let confirm = req.confirm.as_deref().unwrap_or("");
-
-        if row_count > 0 && confirm != "force" {
-            return Err(DsqpResponse {
-                status: "error".into(),
-                data: vec![],
-                total: Some(row_count),
-                operation: "drop_table".into(),
-                table: table.clone(),
-                error: Some(format!(
-                    "table '{}' contains {} rows; deletion is permanent. Add \"confirm\": \"force\" to confirm",
-                    table, row_count
-                )),
-                error_code: Some(DsqpErrorCode::ConfirmRequired),
-                retryable: Some(true),
-                suggestion: Some(DsqpSuggestion {
-                    message: format!(
-                        "table {} has {} rows; set confirm=force to force deletion",
-                        table, row_count
-                    ),
-                    corrected_query: None,
-                }),
-                ..Default::default()
-            });
-        }
 
         Ok(row_count)
     }
@@ -115,8 +90,8 @@ impl crate::executor::DsqpExecutor {
     ///
     /// 三层安全检查：
     /// 1. 表存在性检查：表不存在则返回 TableNotFound
-    /// 2. 数据量检查：表有数据时要求 confirm="force"
-    /// 3. 依赖检查：其他表通过 relation_graph 引用本表时拒绝删除
+    /// 2. 依赖检查：其他表通过 relation_graph 引用本表时拒绝删除
+    /// 3. 意图闸门（dispatch.rs check_intent_gate）：毁灭性操作需 meta.why + pending + token 确认
     pub fn execute_drop_table(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let table = &req.table;
 

@@ -1840,7 +1840,7 @@ AI 拿到 schema 后可以知道：
 | v1.3 | 2026-06-13 | 技术评审后增强：标准错误码体系（retryable 标志）；聚合语法扩展（sum/min/max/having）；嵌套字段路径；指纹规范化规则；两层缓存区分；缓存互斥锁；动态语言桥接错误处理；actuate 三层安全防护（SSRF+RBAC+确认）；admin 默认禁用+确认；审计日志；敏感数据掩码；MCP inputSchema discriminated union；watch SSE 推送模式；cursor 语义明确化 |
 | v1.4 | 2026-06-13 | select/filters 统一为点号格式（消除 1层/2层 判断）；幂等性支持（idempotency_key）；pipeline 部分失败返回格式；memory 作用域（session/agent/user）；图操作与表数据耦合（node_type/node_id）；传输层加密要求（TLS 1.2+） |
 | v1.5 | 2026-06-13 | 新增"快速开始"章节；速率限制规范（6 项默认限制）；分布式追踪（trace_id/span_id） |
-| v1.6 | 2026-08-25 | 意图闸门：meta 意图容器（why/approval/confirm_token/note）；毁灭性操作判定机制；三层闸门（标签匹配→影响预计算→审批）；pending_confirmation 状态 + confirm_token 挑战-响应（全值指纹/一次性/TTL 5 分钟）；TOCTOU 复核容差模型；幂等×pending 三规则；observe/enforce 治理档位；标签晋升防蠕变（TTL/上限/人工转正）；审批双档（record-only/verify）；审计扩展；admin 意图策略（security_policy + 4 个 policy action）；新增错误码 META_WHY_REQUIRED / INTENT_MISMATCH / CONFIRM_INVALID / APPROVAL_REQUIRED。协议硬债收口：变更响应统一 `rows_affected`（删除 deleted/inserted/updated/affected 旧写法）；聚合唯一对象格式（`aggregate.aggregates` 的 function/field/alias）；分页唯一口径 `page`/`page_size`（删除 limit/cursor/offset 对外暴露，响应含 total/has_more）；顶层 `confirm` 通道与 `CONFIRM_REQUIRED` 错误码物理删除（确认唯一通道 = pending_confirmation + meta.confirm_token）；`x-` 命名空间扩展点；actuate target 补 `notification`；`response_format` 载荷格式协商（json/arrow）；错误码统一 `OPERATION_NOT_SUPPORTED` |
+| v1.6 | 2026-08-25 | 意图闸门：meta 意图容器（why/approval/confirm_token/note）；毁灭性操作判定机制；三层闸门（标签匹配→影响预计算→审批）；pending_confirmation 状态 + confirm_token 挑战-响应（全值指纹含 meta.why/一次性原子消费/TTL 5 分钟）；确认链安全加固（ADR-039）：主体作用域隔离、TOCTOU 临界区、internal call 整链预检、token 生命周期审计；TOCTOU 复核容差模型；幂等×pending 三规则（作用域键 = 主体 + 键）；observe/enforce 治理档位；标签晋升防蠕变（TTL/上限/人工转正）；审批双档（record-only/verify）；审计扩展；admin 意图策略（security_policy + 4 个 policy action）；新增错误码 META_WHY_REQUIRED / INTENT_MISMATCH / CONFIRM_INVALID / APPROVAL_REQUIRED。协议硬债收口：变更响应统一 `rows_affected`（删除 deleted/inserted/updated/affected 旧写法）；聚合唯一对象格式（`aggregate.aggregates` 的 function/field/alias）；分页唯一口径 `page`/`page_size`（删除 limit/cursor/offset 对外暴露，响应含 total/has_more）；顶层 `confirm` 通道与 `CONFIRM_REQUIRED` 错误码物理删除（确认唯一通道 = pending_confirmation + meta.confirm_token）；`x-` 命名空间扩展点；actuate target 补 `notification`；`response_format` 载荷格式协商（json/arrow）；错误码统一 `OPERATION_NOT_SUPPORTED` |
 
 ---
 
@@ -2277,7 +2277,7 @@ DSQP Server 应实现全局速率限制，防止恶意或失控的 AI Agent 耗�
 | admin `drop_table` / `restore` | 结构性破坏 |
 | actuate | 由部署白名单条目的 `destructive` 标记位判定；`target: "internal"` 的 call 递归按被调用操作自身规则判定 |
 
-具体动作名不写入标准——协议只定义判定机制，名单由部署配置。
+具体动作名不写入标准——协议只定义判定机制，名单由部署配置。internal call 的嵌套操作在闸门**预检阶段整体判定**（ADR-039）：任一环节触发 `pending_confirmation` 时，token 发放在**外层请求**的指纹上，执行中途不悬停、不逐层发放。
 
 **三层闸门**（成本递增，逐层短路）：
 
@@ -2316,11 +2316,14 @@ AI 将 `confirm_token` 原样放入 `meta.confirm_token` 重发同一请求即�
 
 **confirm_token 挑战-响应规则**：
 
-- token 绑定**操作指纹** = SHA-256(规范化序列化(`operation`, `table`, `filters`/`action`/`params` 的**全值**——键名递归排序 + 标准 JSON 序列化，禁止忽略值, `estimated_rows`, `issued_at`))
-- **一次性消费**；TTL 默认 5 分钟（RECOMMENDED）
-- 指纹不符 / 过期 / 已消费 → `CONFIRM_INVALID`（换 filters 复用旧 token 必被拒）
+- token 绑定**操作指纹** = SHA-256(规范化序列化(`operation`, `table`, `filters`/`action`/`params` 的**全值**——键名递归排序 + 标准 JSON 序列化，禁止忽略值, `meta.why`（原值参与，确认期间不得换标签）, `estimated_rows`, `issued_at`))
+- **一次性消费**（原子 test-and-set：并发确认恰好一个成功）；失效对部署内全部实例生效；TTL 默认 5 分钟（RECOMMENDED）
+- **主体作用域**：token 的发放/消费/作废记录按承载层认证主体（`agent_id` 注入口径）隔离——跨主体呈现的 token 在另一主体作用域内不存在，必拒。无认证部署主体取常量，隔离自然退化（ADR-039）
+- 指纹不符 / 过期 / 已消费 / 跨主体 → `CONFIRM_INVALID`（换 filters 或换 why 复用旧 token 必被拒）
 
-**TOCTOU 复核**（确认后、执行前复核影响行数）：
+**安全边界（ADR-039）**：confirm_token 证明的是**同一主体通道内的操作连续性**（重发与被确认请求指纹一致），不证明"人类在场"——确认重发走的仍是与原请求相同的通道和主体。需要人类背书作为放行前提的部署必须用审批 verify 档（工单一次性消费记录即人类批准证据）。
+
+**TOCTOU 复核**（确认后、执行前复核影响行数；复核与执行构成不可分割临界区——同事务或等价串行化，容差覆盖自然漂移、不覆盖主动竞速）：
 
 | 实际行数 vs 快照 | 处置 |
 |-----------------|------|
@@ -2328,7 +2331,7 @@ AI 将 `confirm_token` 原样放入 `meta.confirm_token` 重发同一请求即�
 | 超出 ≤ 容差（默认 10% 且至少 1 行，可配） | 放行 + 警告审计 |
 | 超出 > 容差 | 拦截，token 作废，要求重新确认 |
 
-**幂等键 × pending 三规则**：
+**幂等键 × pending 三规则**（缓存作用域键 = 认证主体 + `idempotency_key`，不同主体复用同一键值互不可见——ADR-039）：
 
 1. pending 拦截时携带 `idempotency_key` → 服务端缓存拦截状态（含 confirm_token，缓存 TTL 与 token TTL 一致），同键重试返回**相同** pending 响应，不换发新 token
 2. 确认请求与首次同键 → 确认成功后键标记已消费，后续同键请求返回执行结果，不重复执行
@@ -2339,7 +2342,7 @@ AI 将 `confirm_token` 原样放入 `meta.confirm_token` 重发同一请求即�
 | 档位 | 行为 |
 |------|------|
 | record-only（默认） | 格式校验 + 审计留痕，不验证工单状态 |
-| verify（可选） | ApprovalVerifier 抽象接口：校验状态 + 授权范围 + 行数上限 + 一次性消费（消费记录入审计链）。标准只定接口语义，不规定工单系统对接方式 |
+| verify（可选） | ApprovalVerifier 抽象接口：校验状态 + 授权范围 + 行数上限 + 一次性消费（消费记录按主体作用域隔离并入审计链，校验输入含消费主体——他人已批工单跨主体消费必拒）。标准只定接口语义，不规定工单系统对接方式 |
 
 **标签晋升防蠕变**：
 
@@ -2353,6 +2356,7 @@ AI 将 `confirm_token` 原样放入 `meta.confirm_token` 重发同一请求即�
 |------|------|
 | `meta.why` / `meta.approval` | 原值留痕 |
 | `intent_match_result` | `matched` / `observed` / `blocked` |
+| token 生命周期事件 | `issued` / `consumed` / `invalidated` 各记一条（主体、指纹摘要、失效原因：过期/指纹不符/跨主体/并发竞争败者）——取证重建确认链的唯一依据（ADR-039） |
 
 ---
 
@@ -2482,5 +2486,5 @@ DSQP 查询在 PKS-DB 上的典型延迟：
 | **meta.why** | 意图标签 ID（v1.6）：毁灭性操作必填，与表策略标签集字面量精确匹配 |
 | **意图闸门** | 执行前判定"意图与操作是否匹配"的三层协议机制：标签匹配 → 影响预计算 → 审批（v1.6） |
 | **pending_confirmation** | 二次确认中间状态（v1.6）：返回 impact 影响摘要 + confirm_token，AI 确认后重发执行 |
-| **confirm_token** | 服务端发放的一次性确认令牌（v1.6）：绑定操作全值指纹，TTL 默认 5 分钟 |
+| **confirm_token** | 服务端发放的一次性确认令牌（v1.6）：绑定操作全值指纹（含 meta.why），原子一次性消费，按认证主体作用域隔离，TTL 默认 5 分钟 |
 | **治理档位** | 表级意图策略开关（v1.6）：observe（放行+警告+审计）/ enforce（不命中即拦截） |

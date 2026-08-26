@@ -141,11 +141,14 @@ pub fn intent_policy_entity_def() -> EntityDef {
     }
 }
 
-/// 判断「表不存在」（与 audit_table::is_table_missing 同款语义，避免跨模块私有依赖）。
+/// 判断「表不存在」（与 audit_table::is_table_missing 同款语义，避免跨模块私有依赖；
+/// 额外兼容 PaxBackend 的 `table X not found` 文案——内存后端 scan 走此路径）。
 fn is_table_missing(e: &crate::error::PksError) -> bool {
     match e {
         crate::error::PksError::TableNotFound(_) => true,
-        crate::error::PksError::StorageError(msg) => msg.contains("namespace not found"),
+        crate::error::PksError::StorageError(msg) => {
+            msg.contains("namespace not found") || msg.contains("table") && msg.contains("not found")
+        }
         _ => false,
     }
 }

@@ -11,7 +11,7 @@
 
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
+use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest, RequestMeta};
 
 /// 在 super_admin 身份下执行（S23.0 fail-closed：anonymous DML/事务控制被拒）
 fn exec_as_admin(db: &PksDb, req: &DsqpRequest) -> pks_db::error::PksResult<pks_db::protocol::DsqpResponse> {
@@ -106,11 +106,11 @@ fn metrics_skips_table_existence_check() {
     assert!(result.is_ok(), "Metrics 应跳过表存在性检查");
 }
 
-// ─── check_dangerous_confirm ───
+// ─── 意图闸门（plan37 S2：唯一确认通道）───
 
-/// Backup 未确认返回 error + ConfirmRequired。
+/// Backup 缺 meta.why 返回 error + META_WHY_REQUIRED。
 #[test]
-fn backup_without_confirm_returns_confirm_required() {
+fn backup_without_meta_why_returns_meta_why_required() {
     // Arrange — Backup 跳过表检查，无需建表
     let db = PksDb::open_memory().expect("open_memory 失败");
     let req = DsqpRequest {
@@ -121,25 +121,21 @@ fn backup_without_confirm_returns_confirm_required() {
 
     // Act
     let resp = exec_as_admin(&db, &req)
-        .expect("未确认的危险操作应返回 Ok(error_response)，而非 Err");
+        .expect("缺意图声明的危险操作应返回 Ok(error_response)，而非 Err");
 
     // Assert
-    assert_eq!(resp.status, "error", "未确认的 Backup 应 status=error");
+    assert_eq!(resp.status, "error", "缺 meta.why 的 Backup 应 status=error");
     assert_eq!(
         resp.error_code,
-        Some(DsqpErrorCode::ConfirmRequired),
-        "未确认的 Backup 应 error_code=ConfirmRequired"
+        Some(DsqpErrorCode::MetaWhyRequired),
+        "缺 meta.why 的 Backup 应 error_code=META_WHY_REQUIRED"
     );
-    assert!(resp.retryable.unwrap_or(false), "ConfirmRequired 应可重试");
-    assert!(
-        resp.suggestion.is_some(),
-        "应提供 suggestion 引导用户添加 confirm"
-    );
+    assert!(!resp.retryable.unwrap_or(true), "META_WHY_REQUIRED 不可重试");
 }
 
-/// Restore 未确认返回 error + ConfirmRequired。
+/// Restore 缺 meta.why 返回 error + META_WHY_REQUIRED。
 #[test]
-fn restore_without_confirm_returns_confirm_required() {
+fn restore_without_meta_why_returns_meta_why_required() {
     // Arrange
     let db = PksDb::open_memory().expect("open_memory 失败");
     let req = DsqpRequest {
@@ -152,12 +148,12 @@ fn restore_without_confirm_returns_confirm_required() {
     let resp = exec_as_admin(&db, &req).expect("应返回 Ok(error_response)");
 
     // Assert
-    assert_eq!(resp.error_code, Some(DsqpErrorCode::ConfirmRequired));
+    assert_eq!(resp.error_code, Some(DsqpErrorCode::MetaWhyRequired));
 }
 
-/// DropView 未确认返回 error + ConfirmRequired。
+/// DropView 缺 meta.why 返回 error + META_WHY_REQUIRED。
 #[test]
-fn drop_view_without_confirm_returns_confirm_required() {
+fn drop_view_without_meta_why_returns_meta_why_required() {
     // Arrange
     let db = PksDb::open_memory().expect("open_memory 失败");
     let req = DsqpRequest {
@@ -170,86 +166,61 @@ fn drop_view_without_confirm_returns_confirm_required() {
     let resp = exec_as_admin(&db, &req).expect("应返回 Ok(error_response)");
 
     // Assert
-    assert_eq!(resp.error_code, Some(DsqpErrorCode::ConfirmRequired));
+    assert_eq!(resp.error_code, Some(DsqpErrorCode::MetaWhyRequired));
 }
 
-/// Backup confirm=yes 通过危险确认（不再返回 ConfirmRequired）。
+/// Backup 带 meta.why 首发返回 pending_confirmation（闸门挑战，非直接执行）。
 #[test]
-fn backup_with_confirm_yes_passes_danger_check() {
+fn backup_with_meta_why_returns_pending_confirmation() {
     // Arrange
     let db = PksDb::open_memory().expect("open_memory 失败");
     let req = DsqpRequest {
         operation: DsqpOperation::Backup,
         table: "any".into(),
-        confirm: Some("yes".into()),
+        meta: Some(RequestMeta {
+            why: Some("nightly_backup".into()),
+            ..Default::default()
+        }),
         ..Default::default()
     };
 
     // Act
-    let result = exec_as_admin(&db, &req);
+    let resp = exec_as_admin(&db, &req).expect("首发应返回 Ok(pending)");
 
-    // Assert — confirm=yes 后不再返回 ConfirmRequired；
-    // 操作本身可能成功或因其他原因失败，但绝不应是 ConfirmRequired
-    match result {
-        Ok(resp) => {
-            assert_ne!(
-                resp.error_code,
-                Some(DsqpErrorCode::ConfirmRequired),
-                "confirm=yes 后不应再返回 ConfirmRequired"
-            );
-        }
-        Err(_) => {
-            // 操作本身可能失败（如缺少备份参数），这也是通过了危险确认的证明
-        }
-    }
+    // Assert — L2 挑战：pending + token + impact + expires_at
+    assert_eq!(
+        resp.status, "pending_confirmation",
+        "首发应返回 pending_confirmation"
+    );
+    assert!(resp.confirm_token.is_some(), "必须携带 confirm_token");
+    assert!(resp.expires_at.is_some(), "必须携带 expires_at");
+    assert!(resp.impact.is_some(), "必须携带 impact 摘要");
 }
 
-/// Backup confirm=no 仍视为未确认（返回 ConfirmRequired）。
+/// 非法 why 标签（大写/连字符）格式校验拒绝（is_valid_why_label 分支）。
 #[test]
-fn backup_with_confirm_no_still_requires_confirmation() {
-    // Arrange
+fn backup_with_invalid_why_label_rejected() {
+    // Arrange — why 标签格式 `^[a-z][a-z0-9_]*$`，"Bad-Label" 违反
     let db = PksDb::open_memory().expect("open_memory 失败");
     let req = DsqpRequest {
         operation: DsqpOperation::Backup,
         table: "any".into(),
-        confirm: Some("no".into()),
+        meta: Some(RequestMeta {
+            why: Some("Bad-Label".into()),
+            ..Default::default()
+        }),
         ..Default::default()
     };
 
     // Act
-    let resp = exec_as_admin(&db, &req).expect("应返回 Ok(error_response)");
+    let resp = exec_as_admin(&db, &req).expect("非法标签应返回 Ok(error_response)");
 
-    // Assert — confirm=no 不等于确认
+    // Assert — 非法标签被闸门拒绝（META_WHY_REQUIRED 含格式不符语义）
     assert_eq!(
         resp.error_code,
-        Some(DsqpErrorCode::ConfirmRequired),
-        "confirm=no 应视为未确认"
+        Some(DsqpErrorCode::MetaWhyRequired),
+        "非法 why 标签应被拒绝"
     );
-}
-
-/// Backup confirm=1 视为确认（通过危险检查）。
-#[test]
-fn backup_with_confirm_one_passes_danger_check() {
-    // Arrange
-    let db = PksDb::open_memory().expect("open_memory 失败");
-    let req = DsqpRequest {
-        operation: DsqpOperation::Backup,
-        table: "any".into(),
-        confirm: Some("1".into()),
-        ..Default::default()
-    };
-
-    // Act
-    let result = exec_as_admin(&db, &req);
-
-    // Assert — confirm=1 后不再返回 ConfirmRequired
-    if let Ok(resp) = result {
-        assert_ne!(
-            resp.error_code,
-            Some(DsqpErrorCode::ConfirmRequired),
-            "confirm=1 应视为确认"
-        );
-    }
 }
 
 // ─── dry_run / explain 分发 ───

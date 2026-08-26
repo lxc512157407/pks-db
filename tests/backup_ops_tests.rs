@@ -10,8 +10,15 @@
 //! - restore 后表数量一致
 
 use pks_db::PksDb;
+use pks_db::auth::Principal;
+use pks_db::auth::principal_context::scope_with_auth_sync;
+
+/// super_admin 身份执行（S23.0 fail-closed：anonymous DML 被拒，测试需显式身份）。
+fn exec_admin<R>(f: impl FnOnce() -> R) -> R {
+    scope_with_auth_sync(Some(Principal::super_admin("backup-test")), None, f)
+}
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpOperation, DsqpRequest};
+use pks_db::protocol::{DsqpOperation, DsqpRequest, RequestMeta};
 use serde_json::json;
 
 // =========================================================================
@@ -29,6 +36,7 @@ fn setup_tmp() -> tempfile::TempDir {
     };
 
     tempfile::Builder::new()
+        .prefix("pksbkt-")
         .tempdir_in(&base)
         .expect("创建临时目录失败")
 }
@@ -70,25 +78,67 @@ fn setup_db_with_tables() -> PksDb {
             data: json!({ "payload": format!("data-{}", name) }),
             ..Default::default()
         };
-        db.execute(&req).expect("insert 失败");
+        exec_admin(|| db.execute(&req)).expect("insert 失败");
     }
     db
 }
 
-fn confirmed_backup(path: &str) -> DsqpRequest {
+/// 意图闸门放行版 Backup（meta.why 声明 + 内部确认重放）。
+///
+/// plan37 S2 后 confirm 通道已删，唯一确认链 = meta.why 首发 →
+/// pending_confirmation + confirm_token → 原 token 重放。测试辅助函数
+/// 内完成两跳，模拟已确认客户端。
+fn confirmed_backup(db: &PksDb, path: &str) -> DsqpRequest {
+    let first = DsqpRequest {
+        operation: DsqpOperation::Backup,
+        backup_path: Some(path.to_string()),
+        meta: Some(RequestMeta {
+            why: Some("nightly_backup".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pending = exec_admin(|| db.execute(&first)).expect("backup 首发应返回 pending");
+    let token = pending
+        .confirm_token
+        .clone()
+        .expect("pending 响应必须携带 confirm_token");
     DsqpRequest {
         operation: DsqpOperation::Backup,
-        confirm: Some("yes".into()),
         backup_path: Some(path.to_string()),
+        meta: Some(RequestMeta {
+            why: Some("nightly_backup".into()),
+            confirm_token: Some(token),
+            ..Default::default()
+        }),
         ..Default::default()
     }
 }
 
-fn confirmed_restore(path: &str) -> DsqpRequest {
+/// 同上，Restore 版。
+fn confirmed_restore(db: &PksDb, path: &str) -> DsqpRequest {
+    let first = DsqpRequest {
+        operation: DsqpOperation::Restore,
+        backup_path: Some(path.to_string()),
+        meta: Some(RequestMeta {
+            why: Some("disaster_recovery".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pending = exec_admin(|| db.execute(&first)).expect("restore 首发应返回 pending");
+    let token = pending
+        .confirm_token
+        .clone()
+        .expect("pending 响应必须携带 confirm_token");
     DsqpRequest {
         operation: DsqpOperation::Restore,
-        confirm: Some("yes".into()),
         backup_path: Some(path.to_string()),
+        meta: Some(RequestMeta {
+            why: Some("disaster_recovery".into()),
+            confirm_token: Some(token),
+            ..Default::default()
+        }),
         ..Default::default()
     }
 }
@@ -107,7 +157,7 @@ fn backup_response_contains_v3_stats_fields() {
     let db = setup_db_with_tables();
 
     // Act
-    let resp = db.execute(&confirmed_backup(&path)).expect("backup 失败");
+    let resp = exec_admin(|| db.execute(&confirmed_backup(&db, &path))).expect("backup 失败");
 
     // Assert — v3 字段必须存在
     assert_eq!(resp.status, "success");
@@ -138,12 +188,12 @@ fn restore_response_contains_v3_recovery_fields() {
     let tmp = setup_tmp();
     let path = rel_path(&tmp, "restore-v3.pksb");
     let src = setup_db_with_tables();
-    src.execute(&confirmed_backup(&path)).expect("backup 失败");
+    exec_admin(|| src.execute(&confirmed_backup(&src, &path))).expect("backup 失败");
 
     // Act — 新实例 restore
     let dst = PksDb::open_memory().expect("打开目标库失败");
-    let resp = dst
-        .execute(&confirmed_restore(&path))
+    let resp = exec_admin(|| dst
+        .execute(&confirmed_restore(&dst, &path)))
         .expect("restore 失败");
 
     // Assert — v3 恢复字段必须存在
@@ -176,7 +226,7 @@ fn backup_overwrites_existing_file() {
     let db = setup_db_with_tables();
 
     // Act — backup 应覆盖旧文件
-    let resp = db.execute(&confirmed_backup(&path)).expect("backup 失败");
+    let resp = exec_admin(|| db.execute(&confirmed_backup(&db, &path))).expect("backup 失败");
 
     // Assert — 新文件以 PKSB 开头，旧内容已被替换
     assert_eq!(resp.status, "success");
@@ -195,11 +245,11 @@ fn backup_is_idempotent_across_runs() {
     let db = setup_db_with_tables();
 
     // Act — 连续两次 backup
-    let resp1 = db
-        .execute(&confirmed_backup(&path1))
+    let resp1 = exec_admin(|| db
+        .execute(&confirmed_backup(&db, &path1)))
         .expect("第一次 backup 失败");
-    let resp2 = db
-        .execute(&confirmed_backup(&path2))
+    let resp2 = exec_admin(|| db
+        .execute(&confirmed_backup(&db, &path2)))
         .expect("第二次 backup 失败");
 
     // Assert — 关键统计字段一致（表数/向量数/KV 行数/entities）
@@ -221,12 +271,12 @@ fn restore_preserves_table_count() {
     let path = rel_path(&tmp, "tables.pksb");
     let src = setup_db_with_tables();
     let src_tables = src.list_tables().len();
-    src.execute(&confirmed_backup(&path)).expect("backup 失败");
+    exec_admin(|| src.execute(&confirmed_backup(&src, &path))).expect("backup 失败");
 
     // Act
     let dst = PksDb::open_memory().expect("打开目标库失败");
-    let resp = dst
-        .execute(&confirmed_restore(&path))
+    let resp = exec_admin(|| dst
+        .execute(&confirmed_restore(&dst, &path)))
         .expect("restore 失败");
 
     // Assert — 恢复后表数量应与原始一致
@@ -246,12 +296,12 @@ fn restore_reports_kv_rows_count() {
     let tmp = setup_tmp();
     let path = rel_path(&tmp, "kvcount.pksb");
     let src = setup_db_with_tables();
-    src.execute(&confirmed_backup(&path)).expect("backup 失败");
+    exec_admin(|| src.execute(&confirmed_backup(&src, &path))).expect("backup 失败");
 
     // Act
     let dst = PksDb::open_memory().expect("打开目标库失败");
-    let resp = dst
-        .execute(&confirmed_restore(&path))
+    let resp = exec_admin(|| dst
+        .execute(&confirmed_restore(&dst, &path)))
         .expect("restore 失败");
 
     // Assert — 2 表各 1 行数据，kv_rows 应 ≥ 2

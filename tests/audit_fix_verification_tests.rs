@@ -104,7 +104,7 @@ use pks_db::auth::Principal;
 use pks_db::auth::principal_context::scope_with_auth_sync;
 use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
+use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest, RequestMeta};
 use serde_json::json;
 
 fn make_b62_entity(name: &str) -> EntityDef {
@@ -120,23 +120,41 @@ fn make_b62_entity(name: &str) -> EntityDef {
     }
 }
 
-/// 验证拆分后的 execute_drop_table 仍拒绝删除不存在的表。
+/// 验证拆分后的 execute_drop_table 仍拒绝删除不存在的表（v1.6：两跳链后
+/// token 消费放行，表校验在 handler 层报 TableNotFound）。
 #[test]
 fn b62_drop_nonexistent_table_returns_error() {
     // Arrange
     let db = PksDb::open_memory().expect("创建内存引擎失败");
 
-    // Act
-    let req = DsqpRequest {
-        operation: DsqpOperation::DropTable,
-        table: "ghost_table_b62".into(),
-        ..Default::default()
-    };
-    // 权限闸门先于表检查（fail-closed）——super_admin scope 内执行
+    // Act — 两跳确认链（表不存在不影响闸门挑战），token 重放进 handler
     let resp = scope_with_auth_sync(Some(Principal::super_admin("b62-test")), None, || {
-        db.execute(&req)
-    })
-    .expect("execute drop_table 不应 panic，应返回错误响应");
+        let first = DsqpRequest {
+            operation: DsqpOperation::DropTable,
+            table: "ghost_table_b62".into(),
+            meta: Some(RequestMeta {
+                why: Some("schema_cleanup".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let pending = db.execute(&first).expect("首发应返回 pending");
+        let token = pending
+            .confirm_token
+            .clone()
+            .expect("pending 必须携带 token");
+        let replay = DsqpRequest {
+            operation: DsqpOperation::DropTable,
+            table: "ghost_table_b62".into(),
+            meta: Some(RequestMeta {
+                why: Some("schema_cleanup".into()),
+                confirm_token: Some(token),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        db.execute(&replay).expect("execute 不应 panic，应返回错误响应")
+    });
 
     // Assert — 拆分后行为不变：返回 error 状态 + TableNotFound
     assert_eq!(resp.status, "error", "删除不存在的表应返回 error 状态");
@@ -147,7 +165,7 @@ fn b62_drop_nonexistent_table_returns_error() {
     );
 }
 
-/// 验证拆分后的 execute_drop_table 正常删除空表。
+/// 验证拆分后的 execute_drop_table 正常删除空表（v1.6：两跳确认链）。
 #[test]
 fn b62_drop_empty_table_succeeds() {
     // Arrange
@@ -155,23 +173,41 @@ fn b62_drop_empty_table_succeeds() {
     db.create_table(make_b62_entity("b62_empty"))
         .expect("建表失败");
 
-    // Act
-    let req = DsqpRequest {
-        operation: DsqpOperation::DropTable,
-        table: "b62_empty".into(),
-        ..Default::default()
-    };
+    // Act — 首发拿 token → 重放删表
     let resp = scope_with_auth_sync(Some(Principal::super_admin("b62-test")), None, || {
-        db.execute(&req)
-    })
-    .expect("execute 不应 panic");
+        let first = DsqpRequest {
+            operation: DsqpOperation::DropTable,
+            table: "b62_empty".into(),
+            meta: Some(RequestMeta {
+                why: Some("schema_cleanup".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let pending = db.execute(&first).expect("首发应返回 pending");
+        let token = pending
+            .confirm_token
+            .clone()
+            .expect("pending 必须携带 token");
+        let replay = DsqpRequest {
+            operation: DsqpOperation::DropTable,
+            table: "b62_empty".into(),
+            meta: Some(RequestMeta {
+                why: Some("schema_cleanup".into()),
+                confirm_token: Some(token),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        db.execute(&replay).expect("重放应执行删除")
+    });
 
     // Assert
     assert_eq!(resp.status, "success", "删除空表应成功");
     assert_eq!(resp.operation, "drop_table");
 }
 
-/// 验证拆分后有数据的表需 confirm="force" 才能删除。
+/// 验证拆分后有数据的表删表需走意图闸门（meta.why + token 确认）。
 #[test]
 fn b62_drop_table_with_data_requires_confirm() {
     // Arrange
@@ -190,7 +226,7 @@ fn b62_drop_table_with_data_requires_confirm() {
     })
     .expect("插入失败");
 
-    // Act — 不带 confirm（super_admin scope：权限闸门先于表操作）
+    // Act — 不带 meta.why（super_admin scope：权限闸门先于表操作）
     let req = DsqpRequest {
         operation: DsqpOperation::DropTable,
         table: "b62_data".into(),
@@ -201,19 +237,40 @@ fn b62_drop_table_with_data_requires_confirm() {
     })
     .expect("execute 不应 panic");
 
-    // Assert — 应要求 confirm
+    // Assert — 应要求 meta.why（意图闸门拦截）
     assert_eq!(resp.status, "error");
     assert_eq!(
         resp.error_code,
-        Some(DsqpErrorCode::ConfirmRequired),
-        "有数据的表删除应要求 confirm=force"
+        Some(DsqpErrorCode::MetaWhyRequired),
+        "有数据的表删除应要求 meta.why"
     );
 
-    // Act 2 — 带 confirm
+    // Act 2 — 带 meta.why 首发 → pending → token 重放
+    let req_first = DsqpRequest {
+        operation: DsqpOperation::DropTable,
+        table: "b62_data".into(),
+        meta: Some(RequestMeta {
+            why: Some("schema_cleanup".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pending = scope_with_auth_sync(Some(Principal::super_admin("b62-test")), None, || {
+        db.execute(&req_first)
+    })
+    .expect("首发应返回 pending");
+    let token = pending
+        .confirm_token
+        .clone()
+        .expect("pending 必须携带 confirm_token");
     let req_force = DsqpRequest {
         operation: DsqpOperation::DropTable,
         table: "b62_data".into(),
-        confirm: Some("force".into()),
+        meta: Some(RequestMeta {
+            why: Some("schema_cleanup".into()),
+            confirm_token: Some(token),
+            ..Default::default()
+        }),
         ..Default::default()
     };
     let resp2 = scope_with_auth_sync(Some(Principal::super_admin("b62-test")), None, || {
@@ -222,7 +279,7 @@ fn b62_drop_table_with_data_requires_confirm() {
     .expect("execute 不应 panic");
 
     // Assert 2 — 应成功
-    assert_eq!(resp2.status, "success", "带 confirm=force 应删除成功");
+    assert_eq!(resp2.status, "success", "token 确认重放应删除成功");
 }
 
 // ============================================================================

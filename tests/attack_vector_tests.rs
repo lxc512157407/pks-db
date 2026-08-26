@@ -207,7 +207,6 @@ mod cwe78_command_injection {
                     "target": payload,
                     "payload": {}
                 }),
-                confirm: Some("yes".to_string()),
                 ..Default::default()
             };
             let result = executor.execute(&req);
@@ -243,7 +242,6 @@ mod cwe78_command_injection {
                     "target": name,
                     "payload": {}
                 }),
-                confirm: Some("yes".to_string()),
                 ..Default::default()
             };
             let result = executor.execute(&req);
@@ -309,7 +307,6 @@ mod cwe113_crlf_injection {
                     "target": payload,
                     "payload": {}
                 }),
-                confirm: Some("yes".to_string()),
                 ..Default::default()
             };
             let result = executor.execute(&req);
@@ -523,51 +520,50 @@ mod ghsa_session_predictability {
 mod cwe639_authorization_bypass {
     use super::*;
 
-    /// 危险操作（Backup/Actuate）需要二次确认
-    /// 攻击者可能尝试用 "no" / "false" / 空字符串绕过
+    /// 危险操作（Backup/VectorCompact）缺 meta.why 应被意图闸门拒绝（v1.6）
+    /// 攻击者不再能通过字符串 confirm 绕过——确认链是密码学 token
     #[test]
-    fn attack_dangerous_op_confirm_bypass() {
+    fn attack_dangerous_op_without_intent_rejected() {
         let executor = setup_executor();
 
-        let bypass_values = vec!["no", "false", "0", "maybe", " ", "random"];
-
-        for val in bypass_values {
-            let req = DsqpRequest {
-                operation: DsqpOperation::Actuate,
-                table: String::new(),
-                data: json!({
-                    "action_type": "trigger",
-                    "target": "valid_trigger",
-                    "payload": {}
-                }),
-                confirm: Some(val.to_string()),
-                ..Default::default()
-            };
-            let result = executor.execute(&req);
-            assert!(
-                result.is_err(),
-                "CWE-639: 危险操作的 confirm='{}' 应被拒绝（仅允许 yes/true/confirm/1）",
-                val
-            );
-        }
+        let req = DsqpRequest {
+            operation: DsqpOperation::Backup,
+            table: String::new(),
+            backup_path: Some("attack-ssrf-test.pksb".into()),
+            ..Default::default()
+        };
+        let result = executor.execute(&req);
+        let resp = result.expect("闸门拒绝返回 Ok(error_response)");
+        assert_eq!(
+            resp.error_code,
+            Some(pks_db::protocol::DsqpErrorCode::MetaWhyRequired),
+            "CWE-639: 危险操作缺 meta.why 应被闸门拒绝"
+        );
     }
 
-    /// 危险操作缺少 confirm 字段也应被拒绝
+    /// 伪造 confirm_token（未发行值）应被拒绝——token 仓查无此票
     #[test]
-    fn attack_dangerous_op_missing_confirm() {
+    fn attack_forged_confirm_token_rejected() {
         let executor = setup_executor();
+
         let req = DsqpRequest {
-            operation: DsqpOperation::Actuate,
+            operation: DsqpOperation::Backup,
             table: String::new(),
-            data: json!({
-                "action_type": "trigger",
-                "target": "valid_trigger",
-                "payload": {}
+            backup_path: Some("attack-ssrf-test2.pksb".into()),
+            meta: Some(pks_db::protocol::RequestMeta {
+                why: Some("forged_token_attempt".into()),
+                confirm_token: Some("forged-token-not-issued-by-gate".into()),
+                ..Default::default()
             }),
             ..Default::default()
         };
         let result = executor.execute(&req);
-        assert!(result.is_err(), "CWE-639: 危险操作缺少 confirm 应被拒绝");
+        let resp = result.expect("伪 token 拒绝返回 Ok(error_response)");
+        assert_eq!(
+            resp.error_code,
+            Some(pks_db::protocol::DsqpErrorCode::ConfirmInvalid),
+            "CWE-639: 伪造 confirm_token 应返回 CONFIRM_INVALID"
+        );
     }
 }
 

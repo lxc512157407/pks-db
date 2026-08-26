@@ -22,7 +22,6 @@ fn verify_actuate_bug_with_nonexistent_table() {
             "target": "rm -rf /",  // DANGEROUS
             "payload": {},
         }),
-        confirm: Some("yes".to_string()), // bypass check_dangerous_confirm
         ..Default::default()
     };
 
@@ -77,7 +76,6 @@ fn verify_actuate_works_with_existing_table() {
             "target": "rm -rf /",  // DANGEROUS
             "payload": {},
         }),
-        confirm: Some("yes".to_string()), // bypass check_dangerous_confirm
         ..Default::default()
     };
 

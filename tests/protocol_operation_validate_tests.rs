@@ -182,7 +182,7 @@ fn response_err_with_suggestion_propagates() {
         message: "m".into(),
         corrected_query: Some(json!({"x": 1})),
     };
-    let e = DsqpError::with_suggestion(DsqpErrorCode::ConfirmRequired, "need", sug);
+    let e = DsqpError::with_suggestion(DsqpErrorCode::MetaWhyRequired, "need", sug);
     let r = DsqpResponse::err("update", "t", e);
     assert!(r.suggestion.is_some());
 }

@@ -49,7 +49,6 @@ fn error_code_as_str_4xx_variants_correct() {
         "ACTION_NOT_ALLOWED"
     );
     assert_eq!(DsqpErrorCode::SsrfBlocked.as_str(), "SSRF_BLOCKED");
-    assert_eq!(DsqpErrorCode::ConfirmRequired.as_str(), "CONFIRM_REQUIRED");
     assert_eq!(
         DsqpErrorCode::BatchLimitExceeded.as_str(),
         "BATCH_LIMIT_EXCEEDED"
@@ -57,7 +56,6 @@ fn error_code_as_str_4xx_variants_correct() {
     assert_eq!(DsqpErrorCode::VectorDimLimit.as_str(), "VECTOR_DIM_LIMIT");
     assert_eq!(DsqpErrorCode::ResultTruncated.as_str(), "RESULT_TRUNCATED");
     assert_eq!(DsqpErrorCode::RateLimited.as_str(), "RATE_LIMITED");
-    assert_eq!(DsqpErrorCode::NotSupported.as_str(), "NOT_SUPPORTED");
 }
 
 /// 5xx 服务端错误码 as_str 输出正确的 SCREAMING_SNAKE_CASE
@@ -94,7 +92,6 @@ fn error_code_as_str_unknown_empty_string() {
 /// 可重试错误码 retryable 返回 true
 #[test]
 fn error_code_retryable_variants_return_true() {
-    assert!(DsqpErrorCode::ConfirmRequired.retryable());
     assert!(DsqpErrorCode::EngineError.retryable());
     assert!(DsqpErrorCode::Timeout.retryable());
     assert!(DsqpErrorCode::ServiceUnavailable.retryable());
@@ -125,7 +122,6 @@ fn error_code_retryable_4xx_non_retryable_return_false() {
     assert!(!DsqpErrorCode::BatchLimitExceeded.retryable());
     assert!(!DsqpErrorCode::VectorDimLimit.retryable());
     assert!(!DsqpErrorCode::ResultTruncated.retryable());
-    assert!(!DsqpErrorCode::NotSupported.retryable());
 }
 
 /// 不可重试的 5xx 错误码 retryable 返回 false

@@ -165,14 +165,6 @@ pub struct DsqpRequest {
     /// 幂等键（24h TTL，相同 key 返回首次结果）
     #[serde(default)]
     pub idempotency_key: Option<String>,
-    /// 敏感操作确认令牌（admin/backup 等操作需要二次确认）
-    ///
-    /// DC-1（v1.6/ADR-034）废弃通道：plan37 S2 与其全部读者
-    /// （dispatch.rs check_dangerous_confirm / drop_table.rs force 闸 /
-    /// MCP tools.rs 转发）同批物理删除，唯一确认通道改为
-    /// `pending_confirmation` + `meta.confirm_token`。此期间禁止新增读者。
-    #[serde(default)]
-    pub confirm: Option<String>,
     /// memory 作用域: session / agent / user
     #[serde(default)]
     pub scope: Option<String>,
@@ -296,7 +288,6 @@ impl Default for DsqpRequest {
             explain: None,
             trace_id: None,
             idempotency_key: None,
-            confirm: None,
             scope: None,
             budget: None,
             as_of: None,

@@ -43,7 +43,6 @@ const OPS: &[(DsqpErrorCode, &str, bool)] = &[
     ),
     (DsqpErrorCode::ActionNotAllowed, "ACTION_NOT_ALLOWED", false),
     (DsqpErrorCode::SsrfBlocked, "SSRF_BLOCKED", false),
-    (DsqpErrorCode::ConfirmRequired, "CONFIRM_REQUIRED", true),
     (
         DsqpErrorCode::BatchLimitExceeded,
         "BATCH_LIMIT_EXCEEDED",
@@ -52,7 +51,6 @@ const OPS: &[(DsqpErrorCode, &str, bool)] = &[
     (DsqpErrorCode::VectorDimLimit, "VECTOR_DIM_LIMIT", false),
     (DsqpErrorCode::ResultTruncated, "RESULT_TRUNCATED", false),
     (DsqpErrorCode::RateLimited, "RATE_LIMITED", true),
-    (DsqpErrorCode::NotSupported, "NOT_SUPPORTED", false),
     (DsqpErrorCode::EngineError, "ENGINE_ERROR", true),
     (DsqpErrorCode::Timeout, "TIMEOUT", true),
     (
@@ -77,7 +75,7 @@ fn each_named_variant_maps_to_expected_str_and_retryability() {
         );
     }
     // 守护：变体数变化时此断言会提醒更新表
-    assert_eq!(OPS.len(), 28);
+    assert_eq!(OPS.len(), 27);
 }
 
 #[test]

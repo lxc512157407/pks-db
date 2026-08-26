@@ -2,21 +2,21 @@
 //!
 //! 既有 tests/dispatch_coverage_tests.rs 已覆盖：
 //!   execute success/failure/metrics-skip、verify_entity_table(missing/Begin)、
-//!   check_dangerous_confirm(backup no-confirm/with-confirm-yes、dropview、
-//!   invalid confirm "no"、dry_run、explain)、idempotency(同 key 命中/不同 key)。
+//!   意图闸门（backup 缺 why / pending、dropview、dry_run、explain）、
+//!   idempotency(同 key 命中/不同 key)。
 //!
-//! 本文件补充未覆盖分支：
-//!   1. check_dangerous_confirm：合法 confirm 值 "true"/"confirm"/"1" 三种
-//!   2. check_dangerous_confirm：VectorCompact 危险操作未确认拒绝
+//! 本文件补充未覆盖分支（plan37 S2 后 confirm 通道已删，改测意图闸门）：
+//!   1. 意图闸门：token 确认重放成功后 Backup 越过闸门（两跳链）
+//!   2. 意图闸门：VectorCompact 危险操作缺 meta.why 拒绝
 //!   3. verify_entity_table：Commit/Rollback/ColumnarCreate/Restore/DropTable/
 //!      Metrics 等豁免分支（不因表不存在被拦截）
 //!   4. verify_entity_table：VectorSearch 非豁免，表缺失时 TableNotFound
 //!   5. check_idempotency_and_cache：Select 普通结果缓存命中（cache::put→get）
-//!   6. check_dangerous_confirm：非危险操作（Select）不带 confirm 正常通过
+//!   6. 意图闸门：非危险操作（Select/Insert）无 meta 正常通过
 
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
+use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest, RequestMeta};
 use serde_json::json;
 
 /// 在 super_admin 身份下执行（S23.0 fail-closed：anonymous DML/事务控制被拒）
@@ -57,89 +57,58 @@ fn create_simple_table(db: &PksDb, name: &str) {
 }
 
 // ============================================================
-// check_dangerous_confirm — 合法 confirm 值（"true"/"confirm"/"1"）
+// 意图闸门 — 确认重放两跳链（v1.6：pending + token）
 // ============================================================
 
-/// confirm="true" 应被视为合法确认，Backup 越过确认关卡。
+/// meta.why 首发 → pending → token 重放 → Backup 成功执行（完整两跳链）。
 #[test]
-fn backup_with_confirm_true_passes_check() {
+fn backup_token_replay_passes_gate() {
     // Arrange
     let db = make_db();
-
-    // Act — 用合法 confirm 值 "true" + 合法 backup_path
     // PROTO-002：backup_path 必须为相对路径（拒绝绝对路径/驱动器前缀）
-    let resp = exec_as_admin(&db, &DsqpRequest {
+    let path = "target-amh/tmp/dispatch-replay-bk.pksb";
+
+    // Act — 第一跳：meta.why 声明 → pending_confirmation + token
+    let pending = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Backup,
-            confirm: Some("true".into()),
-            backup_path: Some("target-amh/tmp/dispatch-true-bk.pksb".into()),
+            backup_path: Some(path.into()),
+            meta: Some(RequestMeta {
+                why: Some("nightly_backup".into()),
+                ..Default::default()
+            }),
             ..Default::default()
         })
-        .expect("confirm=true 应越过确认关卡执行");
-
-    // Assert — 不再是 ConfirmRequired，且成功执行
-    assert_ne!(
-        resp.error_code,
-        Some(DsqpErrorCode::ConfirmRequired),
-        "confirm=\"true\" 应被视为合法确认"
+        .expect("首发应返回 pending 而非 Err");
+    assert_eq!(
+        pending.status, "pending_confirmation",
+        "首发应返回 pending_confirmation"
     );
-    assert_eq!(resp.status, "success", "合法 backup 应成功执行");
-}
+    let token = pending.confirm_token.expect("pending 必须携带 token");
 
-/// confirm="confirm" 应被视为合法确认。
-#[test]
-fn backup_with_confirm_keyword_passes_check() {
-    // Arrange
-    let db = make_db();
-
-    // Act
+    // Act — 第二跳：token 重放 → 闸门消费放行 → 实际执行
     let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Backup,
-            confirm: Some("confirm".into()),
-            backup_path: Some("target-amh/tmp/dispatch-kw-bk.pksb".into()),
+            backup_path: Some(path.into()),
+            meta: Some(RequestMeta {
+                why: Some("nightly_backup".into()),
+                confirm_token: Some(token),
+                ..Default::default()
+            }),
             ..Default::default()
         })
-        .expect("confirm=confirm 应越过确认关卡");
+        .expect("token 重放应越过闸门执行");
 
-    // Assert
-    assert_ne!(
-        resp.error_code,
-        Some(DsqpErrorCode::ConfirmRequired),
-        "confirm=\"confirm\" 应被视为合法确认"
-    );
-    assert_eq!(resp.status, "success");
-}
-
-/// confirm="1" 应被视为合法确认。
-#[test]
-fn backup_with_confirm_one_passes_check() {
-    // Arrange
-    let db = make_db();
-
-    // Act
-    let resp = exec_as_admin(&db, &DsqpRequest {
-            operation: DsqpOperation::Backup,
-            confirm: Some("1".into()),
-            backup_path: Some("target-amh/tmp/dispatch-one-bk.pksb".into()),
-            ..Default::default()
-        })
-        .expect("confirm=1 应越过确认关卡");
-
-    // Assert
-    assert_ne!(
-        resp.error_code,
-        Some(DsqpErrorCode::ConfirmRequired),
-        "confirm=\"1\" 应被视为合法确认"
-    );
-    assert_eq!(resp.status, "success");
+    // Assert — 成功执行
+    assert_eq!(resp.status, "success", "确认重放后 backup 应成功执行");
 }
 
 // ============================================================
-// check_dangerous_confirm — VectorCompact 危险操作
+// 意图闸门 — VectorCompact 危险操作
 // ============================================================
 
-/// VectorCompact 未提供 confirm 应返回 ConfirmRequired（VectorCompact 属危险操作）。
+/// VectorCompact 缺 meta.why 应被闸门拦截（VectorCompact 属危险集）。
 #[test]
-fn vector_compact_without_confirm_returns_confirm_required() {
+fn vector_compact_without_meta_why_returns_meta_why_required() {
     // Arrange
     let db = make_db();
     create_simple_table(&db, "vc");
@@ -150,16 +119,16 @@ fn vector_compact_without_confirm_returns_confirm_required() {
             table: "vc".into(),
             ..Default::default()
         })
-        .expect("dangerous reject is Ok(reject_response)");
+        .expect("gate reject is Ok(reject_response)");
 
-    // Assert — VectorCompact 是危险操作，未确认应被拦截
-    assert_eq!(resp.status, "error", "未确认 VectorCompact 应为 error 状态");
+    // Assert — VectorCompact 是危险操作，缺意图声明应被拦截
+    assert_eq!(resp.status, "error", "无 meta.why 的 VectorCompact 应为 error 状态");
     assert_eq!(
         resp.error_code,
-        Some(DsqpErrorCode::ConfirmRequired),
-        "VectorCompact 未确认应返回 ConfirmRequired"
+        Some(DsqpErrorCode::MetaWhyRequired),
+        "VectorCompact 缺 why 应返回 META_WHY_REQUIRED"
     );
-    assert!(resp.retryable == Some(true), "应标记为可重试");
+    assert_ne!(resp.retryable, Some(true), "META_WHY_REQUIRED 不可重试");
 }
 
 // ============================================================
@@ -242,11 +211,11 @@ fn drop_table_bypasses_table_check() {
     // Arrange
     let db = make_db();
 
-    // Act — DropTable 应豁免表校验
+    // Act — DropTable 应豁免表校验（闸门侧：表不存在时仍进 gate → 缺 why 拒绝；
+    // 本测试只验证不因表校验拦截）
     let result = db.execute(&DsqpRequest {
         operation: DsqpOperation::DropTable,
         table: "ghost_table".into(),
-        confirm: Some("yes".into()),
         ..Default::default()
     });
 
@@ -338,17 +307,17 @@ fn select_cache_hit_returns_consistent_data_on_repeat() {
 }
 
 // ============================================================
-// check_dangerous_confirm — 非危险操作无需 confirm
+// 意图闸门 — 非危险操作零干扰
 // ============================================================
 
-/// Select（非危险操作）不带 confirm 应正常执行，不触发确认关卡。
+/// Select（非危险操作）无 meta 应正常执行，不触发意图闸门。
 #[test]
-fn select_without_confirm_executes_normally() {
+fn select_without_meta_executes_normally() {
     // Arrange
     let db = make_db();
     create_simple_table(&db, "safe_t");
 
-    // Act — Select 不带 confirm
+    // Act — Select 不带 meta（非闸门操作）
     let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "safe_t".into(),
@@ -356,18 +325,14 @@ fn select_without_confirm_executes_normally() {
         })
         .expect("Select 应正常执行");
 
-    // Assert — 不是 ConfirmRequired，是正常成功响应
-    assert_ne!(
-        resp.error_code,
-        Some(DsqpErrorCode::ConfirmRequired),
-        "Select 非危险操作不应要求确认"
-    );
+    // Assert — 是正常成功响应（闸门零干扰）
+    assert!(resp.error_code.is_none(), "Select 非危险操作不应触发闸门");
     assert_eq!(resp.status, "success");
 }
 
-/// Insert（非危险操作）不带 confirm 应正常执行。
+/// Insert（非危险操作）无 meta 应正常执行。
 #[test]
-fn insert_without_confirm_executes_normally() {
+fn insert_without_meta_executes_normally() {
     // Arrange
     let db = make_db();
     create_simple_table(&db, "ins_t");
@@ -382,10 +347,6 @@ fn insert_without_confirm_executes_normally() {
         .expect("Insert 应正常执行");
 
     // Assert
-    assert_ne!(
-        resp.error_code,
-        Some(DsqpErrorCode::ConfirmRequired),
-        "Insert 非危险操作不应要求确认"
-    );
+    assert!(resp.error_code.is_none(), "Insert 非危险操作不应触发闸门");
     assert_eq!(resp.status, "success");
 }

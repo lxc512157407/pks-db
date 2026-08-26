@@ -32,7 +32,7 @@ pub use filter::{FilterOp, parse_filter, parse_update_operation};
 pub use idempotency_cache::{IdempotencyCache, IdempotencyCacheConfig, IdempotencyHit};
 pub use operation::DsqpOperation;
 pub use rate_limiter::{RateLimitConfig, RateLimiter};
-pub use request::DsqpRequest;
+pub use request::{DsqpRequest, RequestBudget, RequestMeta, UpdateMode};
 pub use response::DsqpResponse;
 pub use response_batch::{DsqpBatchTransaction, DsqpInteractiveTransaction};
 pub use response_error::{DsqpError, DsqpSuggestion};
