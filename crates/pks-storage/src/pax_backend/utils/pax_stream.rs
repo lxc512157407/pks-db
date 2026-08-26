@@ -50,6 +50,8 @@ pub struct PaxStreamTableWriter {
     expected_blocks: u32,
     /// 下一块在 .pax 中的起始偏移（idx 记账依赖块边界 flush 的真实文件位）
     next_offset: u64,
+    /// .pax 本体路径（finish 时目录项 sync 用）
+    path: std::path::PathBuf,
 }
 
 impl PaxStreamTableWriter {
@@ -81,6 +83,9 @@ impl PaxStreamTableWriter {
             w.write_all(nb)?;
         }
         w.flush()?;
+        // 目录项耐久：新建文件的目录项不 sync 父目录，掉电后 create 可能
+        // 丢失（文件 fsync 不覆盖目录项）——物化数据集是长存资产，必须钉住。
+        super::pax_io::sync_parent_dir(path);
 
         let idx = if write_idx {
             let mut idx = BufWriter::new(File::create(path.with_extension("pax.idx"))?);
@@ -88,6 +93,8 @@ impl PaxStreamTableWriter {
             idx.write_all(&PXI_VERSION.to_le_bytes())?;
             idx.write_all(&expected_blocks.to_le_bytes())?;
             idx.flush()?;
+            // 旁车 idx 同钉目录项
+            super::pax_io::sync_parent_dir(&path.with_extension("pax.idx"));
             Some(idx)
         } else {
             None
@@ -103,6 +110,7 @@ impl PaxStreamTableWriter {
             blocks_written: 0,
             expected_blocks,
             next_offset: (PAX_HEADER_SIZE + names_bytes) as u64,
+            path: path.to_path_buf(),
         })
     }
 
@@ -183,6 +191,9 @@ impl PaxStreamTableWriter {
             idx.flush()?;
             idx.get_ref().sync_data()?;
         }
+        // 最终目录项钉住（create 时 sync 过，这里覆盖全生命周期写入完成态；
+        // Windows 上目录句柄 sync 为 no-op，Linux 上保证写入持久）。
+        super::pax_io::sync_parent_dir(&self.path);
         Ok(self.blocks_written)
     }
 

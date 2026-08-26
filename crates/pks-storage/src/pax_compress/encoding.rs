@@ -784,6 +784,106 @@ mod tests {
     use super::*;
     use crate::columnar_store::ColumnValue;
 
+    /// 表驱动往返矩阵（校验体系补课 ③）：全编码 × 边界档案。
+    ///
+    /// 覆盖档案：空 / 单值 / 全 Null / 常量 / 顺序 / 小值域 / Null 交错 /
+    /// 空串 / Unicode / 超长串。各编码只测其类型前提内的组合——
+    /// Delta/BitPack 的 Null 守卫在 choose_encoding（有 Null 不选它们），
+    /// 这里不测越界组合（那是选择器的契约）。
+    macro_rules! rt {
+        ($enc:expr, $encode:expr, $decode:expr, $values:expr) => {{
+            let mut buf = Vec::new();
+            $encode(&$values, &mut buf);
+            let decoded = $decode(&buf).expect("decode 失败");
+            assert_eq!(&decoded, $values, "{} roundtrip 不逐值一致", $enc);
+        }};
+    }
+
+    #[test]
+    fn roundtrip_matrix_all_encodings() {
+        // ── I64 系档案 × {Rle, Delta, BitPack} ──
+        let i64_profiles: Vec<(&str, Vec<ColumnValue>)> = vec![
+            ("empty", vec![]),
+            ("single", vec![ColumnValue::I64(7)]),
+            ("all-null", vec![ColumnValue::Null; 64]),
+            ("const", vec![ColumnValue::I64(42); 512]),
+            ("seq", (0..1000i64).map(ColumnValue::I64).collect()),
+            (
+                "small-range",
+                (0..300i64).map(|i| ColumnValue::I64(i % 100)).collect(),
+            ),
+        ];
+        for (name, values) in &i64_profiles {
+            // RLE：Null 安全（encode_single_value 走 Null 标签）
+            rt!(format!("RLE/{}", name), encode_rle, decode_rle, values);
+            if !values.iter().any(|v| v.is_null()) {
+                // Delta/BitPack：Null 由 choose_encoding 挡，前提内才测
+                rt!(format!("Delta/{}", name), encode_delta, decode_delta, values);
+                rt!(format!("BitPack/{}", name), encode_bitpack, decode_bitpack, values);
+            }
+        }
+
+        // ── Str 系档案 × {Dictionary, Fsst, Raw} ──
+        let str_profiles: Vec<(&str, Vec<ColumnValue>)> = vec![
+            ("empty", vec![]),
+            ("single", vec![ColumnValue::Str("hello".into())]),
+            ("all-null", vec![ColumnValue::Null; 64]),
+            ("empty-strings", vec![ColumnValue::Str(String::new()); 256]),
+            (
+                "low-cardinality",
+                (0..512i64).map(|i| ColumnValue::Str(format!("k{}", i % 8))).collect(),
+            ),
+            (
+                "high-cardinality-long",
+                tpc_h_like_comments(2048),
+            ),
+            (
+                "unicode-mix",
+                (0..256i64)
+                    .map(|i| ColumnValue::Str(format!("备注-{}-日本語-٧عربية-🎉", i % 13)))
+                    .collect(),
+            ),
+            (
+                "very-long",
+                (0..64i64)
+                    .map(|i| ColumnValue::Str("x".repeat(1024) + &i.to_string()))
+                    .collect(),
+            ),
+            (
+                "null-interleaved",
+                (0..512i64)
+                    .map(|i| {
+                        if i % 7 == 0 {
+                            ColumnValue::Null
+                        } else {
+                            ColumnValue::Str(format!("row-{}", i % 40))
+                        }
+                    })
+                    .collect(),
+            ),
+        ];
+        for (name, values) in &str_profiles {
+            rt!(format!("Dictionary/{}", name), encode_dictionary, decode_dictionary, values);
+            rt!(
+                format!("Fsst/{}", name),
+                |v: &[ColumnValue], b: &mut Vec<u8>| b.extend_from_slice(&encode_fsst_payload(v)),
+                decode_fsst,
+                values
+            );
+            // Raw：serialize/deserialize 全档案
+            let raw = crate::pax_compress::serialize_column_values(values);
+            let back = crate::pax_compress::deserialize_column(&raw).expect("raw decode");
+            assert_eq!(back, *values, "Raw/{} roundtrip", name);
+        }
+
+        // ── 端到端：encode_column（自动选码）全档案往返 ──
+        for (name, values) in i64_profiles.iter().chain(str_profiles.iter()) {
+            let enc = encode_column(values);
+            let dec = decode_column(&enc).expect("decode_column 失败");
+            assert_eq!(dec, *values, "auto/{} roundtrip", name);
+        }
+    }
+
     // ── FSST（plan36 S1b 口径） ──────────────────────────────────
 
     /// TPC-H 风格的评论文本：高基数 + 高频子串（"regular accounts"、
