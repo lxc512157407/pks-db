@@ -1,5 +1,12 @@
 # Plan23：文档→实操 全链路验证
 
+> ⚠️ **入口契约已全面过期（2026-08-26 标注，未修订正文）**：Phase 2/3 描述的 CLI/env 契约
+> 与当前代码不符——`--mcp` 已改 `--dsqp`（原生 DSQP 行协议，MCP stdio 信封已收割）、
+> `--mcp-http` 已改 `--server`、`PKS_MCP_API_KEY/HOST` 已改 `PKS_SERVER_API_KEY/HOST`、
+> loopback 免认证已被 EPMC-001 反转（强制 API Key）、resources/prompts 处理器已物理删除。
+> 当前正确的验证入口：`pks-db --server 127.0.0.1:3000` + `docs/mcp/quickstart.md`。
+> 下方清单从未执行闭合（Phase 9 修正表为空），按原文执行会大面积误报。
+
 > **目标**：按文档从零走到生产可用，每一步都必须走通。走不通就是文档 bug。
 >
 > **前置**：Windows 10+, Rust 1.75+, Git

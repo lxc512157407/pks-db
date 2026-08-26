@@ -36,9 +36,13 @@ fn init_embed_manager(config: &PksConfig) -> AutoEmbedManager {
                 {
                     match service_config.to_remote_config() {
                         Ok(remote_config) => {
+                            // plan23 接线：[embed.<service>].max_retries 应用到 provider
+                            //（0/未设 = 单次尝试，B127 fail-fast 语义不变）
+                            let max_retries = service_config.max_retries.unwrap_or(0);
                             let mut mgr = AutoEmbedManager::new();
                             mgr.set_provider(Box::new(
-                                crate::storage::auto_embed::RemoteProvider::new(remote_config),
+                                crate::storage::auto_embed::RemoteProvider::new(remote_config)
+                                    .with_max_retries(max_retries),
                             ));
                             return mgr;
                         }

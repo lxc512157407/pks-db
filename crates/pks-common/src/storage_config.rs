@@ -136,6 +136,12 @@ impl CamalParamsCache {
 // ===========================================================================
 
 /// per-table 向量化配置
+///
+/// ⚠️ 半保留（20260825 审计定级）：本结构可从 `[embed.tables]` 解析，但
+/// `vectorize_fields`/`skip_fields` 无运行时消费方——表级字段选择的生效
+/// 机制是 schema 字段标记 `embed: true`（`entity_def.rs embed_fields()`，
+/// 消费方 `auto_embed_if_needed`）。在 per-table provider 路由（`provider`
+/// /`dimension` 字段）接线前，此处字段仅作解析占位，勿据此配置生产行为。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TableEmbedConfig {
     /// 该表使用的 provider

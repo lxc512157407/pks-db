@@ -1030,7 +1030,7 @@ const PERF_ENCRYPT_IV: [u8; 16] = *b"PKSMIGIV00000000";
 #[cfg(feature = "crypto-gm")]
 fn encrypt_rows(rows: &mut [(i64, HashMap<String, serde_json::Value>)]) {
     use base64::{Engine as _, engine::general_purpose};
-    let cipher = crate::crypto::Sm4Cipher::new(&PERF_ENCRYPT_KEY);
+    let cipher = pks_crypto::crypto::Sm4Cipher::new(&PERF_ENCRYPT_KEY);
     for (_, vals) in rows.iter_mut() {
         for v in vals.values_mut() {
             if let Some(s) = v.as_str() {

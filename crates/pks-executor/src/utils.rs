@@ -212,23 +212,18 @@ impl DsqpExecutor {
                     .iter()
                     .find_map(|f| data.get(f).and_then(|v| v.as_str()))
             } else {
-                // 无 schema 配置：检查全局 embed 是否启用
-                let embed_enabled = self
-                    .embed_config()
+                // 无 schema 配置：检查全局 embed 是否启用；
+                // 兜底字段序来自 EmbedConfig.target_fields（空清单 = 默认序，
+                // plan23 接线；此前为硬编码清单，配置字段不可达）
+                self.embed_config()
                     .read()
-                    .map(|c| c.enabled)
-                    .unwrap_or(false);
-                if !embed_enabled {
-                    return;
-                }
-                // 尝试常见文本字段
-                data.get("$text")
-                    .or_else(|| data.get("content"))
-                    .or_else(|| data.get("text"))
-                    .or_else(|| data.get("body"))
-                    .or_else(|| data.get("description"))
-                    .or_else(|| data.get("title"))
-                    .and_then(|v| v.as_str())
+                    .ok()
+                    .filter(|c| c.enabled)
+                    .and_then(|c| {
+                        c.effective_target_fields()
+                            .iter()
+                            .find_map(|f| data.get(*f).and_then(|v| v.as_str()))
+                    })
             };
 
             if let Some(text) = text

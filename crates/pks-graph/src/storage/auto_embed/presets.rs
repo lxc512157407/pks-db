@@ -244,7 +244,9 @@ pub struct EmbedServiceConfig {
     pub batch_size: Option<usize>,
     /// 超时时间（毫秒）
     pub timeout_ms: Option<u64>,
-    /// 最大重试次数
+    /// 最大重试次数（plan23 接线：引擎启动路径 `init_embed_manager` 经
+    /// `RemoteProvider::with_max_retries` 应用；0/未设 = 单次尝试即失败，
+    /// 保持 B127 fail-fast。重试为立即重试、无退避）
     pub max_retries: Option<u32>,
 }
 

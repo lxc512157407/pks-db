@@ -7,9 +7,9 @@
 //!     / `call_admin`（tools*.rs，rmcp ToolRouter 与 /dsqp 直调共用）
 //!   - registry.rs（工具元数据 + DSQP 扩展声明单一事实源）
 //!
-//! stdio 传输：`serve_stdio`（本模块尾部薄壳，逐行原生 DSQP JSON）。
-//! MCP 协议级 stdio（initialize 握手等）在 mcp-sdk feature 下由
-//! rmcp_engine（transport-io）承担，见 main.rs `--mcp` 入口。
+//! stdio 传输：`serve_stdio`（本模块尾部薄壳，逐行原生 DSQP JSON，main.rs `--dsqp`）。
+//! 注意：不存在 MCP 协议级 stdio 入口（rmcp 未启用 transport-io feature；
+//! 20260825 审计清理：旧注释虚构的 `--mcp` 入口已随收割删除）。
 
 mod tools;
 mod tools_admin;

@@ -464,6 +464,11 @@ impl PksDb {
         &self,
         consumer_id: impl Into<String>,
     ) -> Option<Arc<dyn crate::distributed::cdc::CdcStream + Send + Sync>> {
+        // SAFETY: CDC 流返回全量行变更（无 owner 过滤）。当前仅进程内 API，
+        // 无 HTTP/gRPC 外部端点，但任何调用方均可读取全库数据。未来暴露
+        // 网络端点时必须加 owner 过滤或限制为 super-admin。
+        // （plan24 P0a-1 安全网，20260825 审计发现拆分中丢失，补回。）
+        tracing::warn!(target = "security", "CDC stream accessed — no owner filter applies");
         self.cdc_manager
             .as_ref()
             .map(|mgr| mgr.create_stream(consumer_id))

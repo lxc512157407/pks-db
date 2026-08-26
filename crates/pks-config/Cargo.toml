@@ -26,3 +26,6 @@ tracing = "0.1"
 default = []
 # 与根包 distributed feature 1:1（cluster.rs to_cluster_config 门）
 distributed = ["dep:pks-distributed"]
+# 与根包 crypto-gm 同名转发：validate() 的 crypto_provider/gmcrypto 一致性校验门
+# （lib.rs 🟠-1 处 cfg!(feature = "crypto-gm")；plan34 拆分时漏转发——20260825 审计 🔴-1a）
+crypto-gm = []

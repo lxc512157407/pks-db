@@ -49,6 +49,8 @@ tempfile = "3"
 tokio = { version = "1", features = ["rt", "sync"] }
 smallvec = "1"
 crossbeam-channel = "0.5"
+# actuate webhook HTTPS 分支（remote-embed 门控；plan34 拆分漏转发——20260825 审计 🔴-1c）
+reqwest = { version = "0.12", features = ["json", "blocking"], optional = true }
 
 [features]
 default = []
@@ -66,3 +68,5 @@ gpu = []
 ai-native = ["dep:pks-ai"]
 distributed = ["dep:pks-distributed", "pks-distributed/distributed"]
 crypto-gm = ["pks-auth/crypto-gm", "pks-crypto/crypto-gm", "pks-bitcask/crypto-gm"]
+# 与根包 remote-embed 同名转发（actuate webhook HTTPS reqwest 分支）
+remote-embed = ["dep:reqwest"]

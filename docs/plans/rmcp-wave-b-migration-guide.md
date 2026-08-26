@@ -1,5 +1,11 @@
 # Plan24 Wave B 迁移指南：registry.rs → `#[tool]` 宏
 
+> ⚠️ **本文档方案已被推翻（2026-08-26 标注）**：Wave B 实际定案走 **ToolRouter + with_route**
+> （见 `rmcp-spike-checklist.md` Wave B 段「设计定案」）——registry.rs 保持工具元数据单一事实源，
+> rmcp 层经 `registry_tool()` 转换挂路由，**不用 `#[tool]` 宏**（理由：防宏与 registry 双写漂移）。
+> 本文的 §2 宏三式/§5 分日迁移路线均未实施且不再实施；§3 业务零改动与 §6 不动清单已按 ToolRouter
+> 方案兑现。勿按本文施工。
+
 > **前置**：rmcp Spike Go；Wave A 双轨骨架已建立
 > **目标**：`src/mcp/server/registry.rs` 手写 schema → rmcp `#[tool]` 宏自动生成
 > **铁律**：产品语义零改动，只改协议层包装

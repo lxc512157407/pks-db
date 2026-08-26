@@ -41,6 +41,8 @@ tokio = { version = "1", features = ["rt", "sync"] }
 tracing = "0.1"
 tempfile = "3"
 arc-swap = "1"
+# AlertWebhookHook HTTPS 分支（remote-embed 门控；plan34 拆分漏转发——20260825 审计 🔴-1c）
+reqwest = { version = "0.12", features = ["json", "blocking"], optional = true }
 
 [features]
 default = []
@@ -54,4 +56,9 @@ mat-view = ["pks-executor/mat-view", "pks-executor/approx-query"]
 datafusion-integration = []
 ai-native = ["pks-executor/ai-native", "pks-executor/vector-search", "pks-executor/fulltext", "pks-ai"]
 object-store = ["pks-storage/object-store"]
+experimental-cxl = ["distributed"]
+# 与根包 remote-embed 同名转发（AlertWebhookHook HTTPS reqwest 分支）
+remote-embed = ["dep:reqwest"]
 
+[dev-dependencies]
+proptest = "1"

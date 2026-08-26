@@ -19,6 +19,9 @@ pub struct EmbedConfig {
     /// 向量维度
     pub dimension: usize,
     /// 需要自动嵌入的字段名列表
+    ///
+    /// 无 schema `embed: true` 字段时的兜底字段序；空清单回退
+    /// [`DEFAULT_EMBED_FIELDS`] 默认序（消费方 `auto_embed_if_needed`，plan23 接线）。
     pub target_fields: Vec<String>,
     /// 远程 API 端点（仅 remote provider）
     pub remote_endpoint: Option<String>,
@@ -47,6 +50,18 @@ impl Default for EmbedConfig {
 }
 
 impl EmbedConfig {
+    /// 生效的兜底嵌入字段序：`target_fields` 为空时回退 [`DEFAULT_EMBED_FIELDS`]。
+    ///
+    /// 启动路径（`init_embed_manager`/`execute_auto_embed_config`）当前建空清单，
+    /// 空清单 = 默认序，与 `auto_embed_if_needed` 原硬编码行为一致（plan23 接线）。
+    pub fn effective_target_fields(&self) -> Vec<&str> {
+        if self.target_fields.is_empty() {
+            DEFAULT_EMBED_FIELDS.to_vec()
+        } else {
+            self.target_fields.iter().map(|s| s.as_str()).collect()
+        }
+    }
+
     /// 创建 Dummy 配置（测试用）
     pub fn dummy(dim: usize, fields: Vec<&str>) -> Self {
         EmbedConfig {

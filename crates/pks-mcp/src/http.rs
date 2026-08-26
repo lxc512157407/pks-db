@@ -195,8 +195,9 @@ pub async fn serve_http(
 
     let listener = TcpListener::bind(addr).await?;
 
-    // Plan 24 Wave A：rmcp 3.x 引擎双轨端点（/mcp）。/mcp 保持自研引擎不动，
-    // 30 天过渡期并行（plan24.md §双轨）。鉴权/限流/访问记录与 /mcp 同规则；
+    // Plan 24 Wave A：rmcp 3.x 引擎端点（/mcp）。2026-08-21 提前收割后旧自研
+    // JSON-RPC 引擎已物理删除，/mcp 为 rmcp 唯一实现（无双轨）。鉴权/限流/
+    // 访问记录与主路由同规则；
     // 身份随请求接线（API Key ≡ super_admin / SM9 验签 principal）。
     // 会话管理器跨请求共享（Mcp-Session-Id 复用），service 按请求构造（身份可变；
     // StreamableHttpService 全部共享态都在 Arc<M>，Clone 廉价，无需全局锁）。

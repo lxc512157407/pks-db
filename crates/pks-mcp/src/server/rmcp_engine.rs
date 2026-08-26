@@ -11,8 +11,9 @@
 //! 身份模型：API Key 持有者 ≡ super_admin（principal.rs 既有等价关系）；
 //! SM9 验签 principal 来自验签结果。到达本引擎的请求全部带真实身份。
 //!
-//! Spike 范围：tools（list/call）+ initialize（rmcp 自动协商）。resources/prompts
-//! 挂载留 Wave B（见 docs/plans/rmcp-wave-b-migration-guide.md）。
+//! 实现范围：tools（list/call）+ initialize（rmcp 自动协商）。resources/prompts
+//! 收割期已决策不实现（rmcp 3.x 已 deprecated，capabilities 只声明 tools——见
+//! initialize 处 Wave C 注释）。
 
 use std::borrow::Cow;
 use std::sync::Arc;

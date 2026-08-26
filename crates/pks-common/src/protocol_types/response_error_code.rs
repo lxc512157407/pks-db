@@ -33,7 +33,7 @@ pub enum DsqpErrorCode {
     VectorDimLimit,
     ResultTruncated,
     RateLimited,
-    // 版本协商不匹配 (§9.5.5)
+    // 版本协商不匹配 (docs/dsqp.md §10.3.3 版本协商)
     NotSupported,
     // 5xx 服务端错误
     EngineError,

@@ -53,7 +53,7 @@
 ## 3. 路线图
 
 ### 轮 1（P0，约 1 周）：数据管理底线
-- 1.1 Browser 行内编辑/删行/复制行（db.update/delete 已通，纯前端）✅ 2026-08-23
+- 1.1 Browser 行内编辑/删行 ✅ 2026-08-23；复制行 ❌ 未实现（20260825 审计复核：Browser.tsx 零 copy/clipboard 代码，原 ✅ 系并入误记，实做仅编辑+删行）
 - 1.2 Tables schema 详情（点表展开字段/类型；list_tables 数据源）✅ 2026-08-23
 - 1.3 IndexedDB 基础设施（lib/localdb.ts：历史/快照/游标分页）✅（localforage 落地）
 - 1.4 QueryEditor 查询历史 + 收藏（走 1.3）+ 结果导出 CSV（本地快照源）✅ 2026-08-23

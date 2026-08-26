@@ -516,8 +516,8 @@ pub enum NumericOrStr {
 ///
 /// 语义：块内该列的值域与区间**求交，交空可安全跳块**；实现拿不准（类型不匹配/
 /// zone map 缺失/更新后未重算）必须放行整块——**允许保守多扫，漏扫才是错**。
-/// 过滤权威始终在 DataFusion FilterExec（provider 侧 `supports_filters_pushdown`
-/// 维持 Unsupported），本提示只减少数据搬运。
+/// 过滤权威始终在 DataFusion FilterExec（provider 侧范围/`$ne` 算子声明
+/// `Inexact` 剪枝提示——DF54 的 Unsupported 会被挡在 scan 外），本提示只减少数据搬运。
 #[derive(Debug, Clone, Default)]
 pub struct RangeHint {
     /// 下界（None = 无下界）

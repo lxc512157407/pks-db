@@ -18,6 +18,9 @@ default = []
 learned-index = ["dep:pks-learned-index"]
 # 与根包 crypto-gm 同名转发：secure_record selector 的国密 Provider 门控
 crypto-gm = ["pks-crypto/crypto-gm"]
+# 与根包 failpoints 同名转发：journal/core.rs append/sync 路径 fail-rs 注入点
+# （plan34 拆分后注入点随迁，但 feature/依赖漏声明——宏在所有构建形态下不编译，20260825 审计 🔴-2）
+failpoints = ["dep:fail"]
 
 [dependencies]
 pks-common = { path = "../pks-common" }
@@ -51,6 +54,8 @@ raw-cpuid = "11"
 tempfile = "3"
 chrono = { version = "0.4", features = ["serde"] }
 dashmap = "7.0.0-rc2"
+# fail-rs 故障注入（仅 failpoints feature；与 root 注释掉的 optional 同款，CI sed 启用）
+fail = { version = "0.5", optional = true }
 
 [dev-dependencies]
 proptest = "1.0"

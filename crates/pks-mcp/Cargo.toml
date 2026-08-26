@@ -54,6 +54,8 @@ tempfile = "3"
 default = ["http-server", "distributed", "crypto-gm", "vector-search", "fulltext"]
 http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]
 mcp-sdk = ["dep:rmcp", "dep:tower-service"]
+# 与根包 gpu 同名转发：admin/gpu.rs feature_enabled 编译标志（plan34 拆分漏转发——20260825 审计 🔴-1d）
+gpu = []
 sql-compat = ["dep:sqlparser", "dep:pks-sql-compat", "pks-sql-compat/sql-compat"]
 datafusion-integration = ["dep:datafusion", "dep:futures", "dep:parquet", "sql-compat", "pks-datafusion/datafusion-integration", "pks-datafusion/sql-compat", "pks-common/datafusion-integration"]
 crypto-gm = ["pks-crypto/crypto-gm", "pks-auth/crypto-gm", "pks-storage/crypto-gm", "pks-distributed/crypto-gm", "pks-executor/crypto-gm", "pks-engine/crypto-gm"]

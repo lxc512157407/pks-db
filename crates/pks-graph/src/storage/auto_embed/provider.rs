@@ -221,6 +221,11 @@ pub struct RemoteProviderConfig {
 /// 未启用时拒绝执行，避免静默降级。
 pub struct RemoteProvider {
     config: RemoteProviderConfig,
+    /// 失败重试次数（plan23 接线：`EmbedServiceConfig.max_retries` 经引擎启动
+    /// 路径 `with_max_retries` 应用）。默认 0 = 单次尝试即失败（B127 fail-fast
+    /// 语义不变）。仅在 remote-embed feature 下被读取。
+    #[cfg_attr(not(feature = "remote-embed"), allow(dead_code))]
+    max_retries: u32,
     /// 缓存：text hash → vector（避免重复调用 API）
     cache: Mutex<EmbedCache>,
     #[cfg(feature = "remote-embed")]
@@ -237,6 +242,7 @@ impl RemoteProvider {
         let cache_capacity = config.cache_capacity;
         RemoteProvider {
             config,
+            max_retries: 0,
             cache: Mutex::new(EmbedCache::with_capacity(cache_capacity)),
             #[cfg(feature = "remote-embed")]
             client: reqwest::blocking::Client::builder()
@@ -250,6 +256,16 @@ impl RemoteProvider {
 
     fn text_hash(text: &str) -> u64 {
         DummyProvider::fnv1a_hash(text.as_bytes())
+    }
+
+    /// 设置失败重试次数（默认 0 = 不重试）。
+    ///
+    /// plan23 接线：配置文件 `[embed.<service>].max_retries` 经引擎启动路径
+    /// `init_embed_manager` 应用到此处。重试为立即重试（无退避）；全部尝试
+    /// 失败后仍按 B127 立即失败并置 degraded，不降级 DummyProvider。
+    pub fn with_max_retries(mut self, max_retries: u32) -> Self {
+        self.max_retries = max_retries;
+        self
     }
 
     /// 实际 HTTP 调用远程嵌入 API（需要 remote-embed feature）
@@ -321,23 +337,37 @@ impl EmbeddingProvider for RemoteProvider {
             return Ok(cached);
         }
 
-        // 实际 HTTP 调用（需要 remote-embed feature）
+        // 实际 HTTP 调用（需要 remote-embed feature）；
+        // max_retries > 0 时失败立即重试，重试耗尽仍按 B127 失败（不降级）。
         #[cfg(feature = "remote-embed")]
         {
-            match self.call_remote_api(text) {
-                Ok(vec) => {
-                    if let Ok(mut cache) = self.cache.lock() {
-                        cache.insert(hash, vec.clone());
+            let mut attempt: u32 = 0;
+            loop {
+                match self.call_remote_api(text) {
+                    Ok(vec) => {
+                        if let Ok(mut cache) = self.cache.lock() {
+                            cache.insert(hash, vec.clone());
+                        }
+                        return Ok(vec);
                     }
-                    Ok(vec)
-                }
-                Err(e) => {
-                    self.degraded
-                        .store(true, std::sync::atomic::Ordering::Relaxed);
-                    Err(format!(
-                        "B127: remote embedding failed; silent degradation to DummyProvider is forbidden: {}",
-                        e
-                    ))
+                    Err(e) => {
+                        if attempt >= self.max_retries {
+                            self.degraded
+                                .store(true, std::sync::atomic::Ordering::Relaxed);
+                            return Err(format!(
+                                "B127: remote embedding failed after {} attempt(s); silent degradation to DummyProvider is forbidden: {}",
+                                attempt + 1,
+                                e
+                            ));
+                        }
+                        attempt += 1;
+                        tracing::warn!(
+                            attempt,
+                            retries = self.max_retries,
+                            error = %e,
+                            "remote embedding failed, retrying immediately"
+                        );
+                    }
                 }
             }
         }

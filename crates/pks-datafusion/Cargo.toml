@@ -13,6 +13,8 @@ pks-protocol = { path = "../pks-protocol" }
 pks-sql-compat = { path = "../pks-sql-compat", optional = true }
 pks-obs = { path = "../pks-obs" }
 pks-auth = { path = "../pks-auth" }
+# copy_engine 迁移数据 SM4 加密（crypto-gm 门控；plan34 拆分时转发漏配——20260825 审计 🔴-1b）
+pks-crypto = { path = "../pks-crypto", optional = true }
 
 datafusion = { version = "54", optional = true }
 sqlparser = { version = "0.62", optional = true }
@@ -52,3 +54,5 @@ datafusion-integration = [
     "pks-engine/datafusion-integration",
 ]
 sql-compat = ["dep:sqlparser", "dep:pks-sql-compat", "pks-sql-compat/sql-compat", "datafusion-integration"]
+# 与根包 crypto-gm 同名转发：copy_engine 的 §十迁移加密（encrypt_rows/PERF_ENCRYPT_KEY）
+crypto-gm = ["dep:pks-crypto", "pks-crypto/crypto-gm"]
