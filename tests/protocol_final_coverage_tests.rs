@@ -446,6 +446,9 @@ fn serialize_deserialize_response_with_all_fields() {
         impact: Some(json!({"table": "users", "estimated_rows": 1, "reversibility": "reversible", "delete_mode": false})),
         confirm_token: Some("tok_v16_sample".to_string()),
         expires_at: Some("2026-08-26T12:00:00Z".to_string()),
+        // v1.6 S4 fields
+        response_format: None,
+        data_arrow: None,
     };
 
     let serialized = serde_json::to_string(&response).unwrap();

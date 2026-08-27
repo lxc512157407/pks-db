@@ -328,14 +328,14 @@ fn explain_preserves_pagination_when_limit_and_offset_at_validation_boundary() {
     assert_eq!(resp.data.len(), 0, "explain 不应返回真实数据行");
 }
 
-/// 危险操作未提供有效 confirm 时应返回 ConfirmRequired，而不是继续执行。
+/// 危险操作（Backup）缺 meta.why 时返回 META_WHY_REQUIRED（v1.6 S2 后语义：
+/// 顶层 confirm 通道已物理删除，唯一确认通道 = pending_confirmation +
+/// meta.confirm_token；首发缺 why 即被 L1 拦截）。
 #[rstest]
-#[case::missing(None)]
-#[case::empty(Some(""))]
-#[case::no(Some("no"))]
-#[case::false_token(Some("false"))]
-fn dangerous_operation_requires_confirm_when_token_missing_or_invalid(
-    #[case] confirm: Option<&str>,
+#[case::missing_why(None)]
+#[case::invalid_label(Some("Not-Snake"))]
+fn dangerous_operation_requires_meta_why_when_missing_or_invalid(
+    #[case] why: Option<&str>,
 ) {
     // Arrange
     let db = PksDb::open_memory().expect("open_memory 应成功");
@@ -344,16 +344,20 @@ fn dangerous_operation_requires_confirm_when_token_missing_or_invalid(
     let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Backup,
             table: String::new(),
-            confirm: confirm.map(str::to_string),
+            meta: why.map(|w| pks_db::protocol::request::RequestMeta {
+                why: Some(w.into()),
+                ..Default::default()
+            }),
             ..Default::default()
         })
-        .expect("危险操作确认失败应以响应承载");
+        .expect("危险操作闸门拦截应以响应承载");
 
     // Assert
     assert_eq!(resp.status, "error");
-    assert_eq!(resp.error_code, Some(DsqpErrorCode::ConfirmRequired));
-    let msg = resp.error.expect("应提示二次确认");
-    assert!(msg.contains("confirm"), "错误应提示 confirm，实际: {msg}");
+    let code = resp.error_code.map(|c| c.as_str().to_string());
+    assert_eq!(code.as_deref(), Some("META_WHY_REQUIRED"));
+    let msg = resp.error.expect("应提示意图声明");
+    assert!(msg.contains("meta.why"), "错误应提示 meta.why，实际: {msg}");
 }
 
 /// dry_run 优先级应高于危险操作 confirm 检查，避免预检也要求真实确认。

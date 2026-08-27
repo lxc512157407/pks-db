@@ -168,7 +168,8 @@ proptest! {
     #[test]
     fn fuzz_pax_block_no_panic(bytes in prop::collection::vec(any::<u8>(), 0..512)) {
         for num_columns in [1usize, 2, 4, 8] {
-            let _ = read_pax_block_from_slice(&bytes, num_columns);
+            // projected=None：全列解码路径（投影子集语义由专测覆盖）
+            let _ = read_pax_block_from_slice(&bytes, num_columns, None);
         }
     }
 }

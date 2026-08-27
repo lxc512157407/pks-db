@@ -2,8 +2,8 @@
 //!
 //! 覆盖 execute_drop_table（通过 PksDb::execute(DropTable) 公共入口间接驱动）：
 //! - validate_drop_preconditions：表不存在 → TableNotFound
-//! - validate_drop_preconditions：表有数据未确认 → ConfirmRequired
-//! - validate_drop_preconditions：表有数据 confirm=force → 放行
+//! - 意图闸门（v1.6 S2 后唯一确认通道）：空 filters DropTable = 毁灭性 →
+//!   缺 meta.why 拒 META_WHY_REQUIRED；带 why 走 L2 pending + confirm_token
 //! - check_drop_dependencies：被引用时拒绝删除（间接覆盖）
 //! - cascade_cleanup_indexes：删除后索引清理（间接覆盖）
 //! - 删除成功响应包含 dropped=true + rows_deleted
@@ -56,11 +56,15 @@ fn make_db() -> PksDb {
 }
 
 /// 构造 DropTable 请求（注入 super_admin RBAC，通过 authorize 检查）。
-fn drop_req(table: &str, confirm: Option<&str>) -> DsqpRequest {
+fn drop_req(table: &str, why: Option<&str>) -> DsqpRequest {
     let mut req = DsqpRequest {
         operation: DsqpOperation::DropTable,
         table: table.into(),
-        confirm: confirm.map(String::from),
+        // v1.6 S2：顶层 confirm 已物理删除，意图声明走 meta.why
+        meta: why.map(|w| pks_db::protocol::request::RequestMeta {
+            why: Some(w.into()),
+            ..Default::default()
+        }),
         ..Default::default()
     };
     req.via = admin_via();
@@ -74,10 +78,25 @@ fn drop_table_nonexistent_returns_table_not_found() {
     let db = make_db();
 
     // Act
-    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || {
-        db.execute(&drop_req("no_such_table", None))
+    // 闸门（L2 挑战）先于表存在性：确认流走到重放，execute_drop_table
+    // 对不存在表落 TableNotFound。
+    let pending = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || {
+        db.execute(&drop_req("no_such_table", Some("table_decommission")))
     })
-        .expect("DropTable 应返回 Ok(error_response)");
+        .expect("首发应返回 Ok(pending)");
+    assert_eq!(pending.status, "pending_confirmation", "首发进 L2 挑战");
+    let token = pending.confirm_token.expect("token");
+    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || {
+        db.execute(&DsqpRequest {
+            meta: Some(pks_db::protocol::request::RequestMeta {
+                why: Some("table_decommission".into()),
+                confirm_token: Some(token),
+                ..Default::default()
+            }),
+            ..drop_req("no_such_table", None)
+        })
+    })
+        .expect("重放应返回 Ok(error_response)");
 
     // Assert
     assert_eq!(resp.status, "error", "删除不存在的表应 status=error");
@@ -88,6 +107,34 @@ fn drop_table_nonexistent_returns_table_not_found() {
     );
 }
 
+
+/// v1.6 确认流完整删除：首发（why）→ pending → 确认重放（why+token）→ 执行。
+fn confirmed_drop(db: &pks_db::PksDb, table: &str) -> pks_db::protocol::DsqpResponse {
+    let pending = scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("drop-test")),
+        None,
+        || db.execute(&drop_req(table, Some("table_decommission"))),
+    )
+    .expect("首发应返回 Ok");
+    assert_eq!(pending.status, "pending_confirmation");
+    let token = pending.confirm_token.expect("token");
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("drop-test")),
+        None,
+        || {
+            db.execute(&DsqpRequest {
+                meta: Some(pks_db::protocol::request::RequestMeta {
+                    why: Some("table_decommission".into()),
+                    confirm_token: Some(token),
+                    ..Default::default()
+                }),
+                ..drop_req(table, None)
+            })
+        },
+    )
+    .expect("确认重放应返回 Ok")
+}
+
 /// 空表（无数据）可以直接删除成功。
 #[test]
 fn drop_table_empty_succeeds_without_confirm() {
@@ -95,10 +142,7 @@ fn drop_table_empty_succeeds_without_confirm() {
     let db = make_db();
 
     // Act
-    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || {
-        db.execute(&drop_req("users", None))
-    })
-        .expect("删除空表应返回 Ok");
+    let resp = confirmed_drop(&db, "users");
 
     // Assert
     assert_eq!(resp.status, "success", "删除空表应成功");
@@ -109,7 +153,7 @@ fn drop_table_empty_succeeds_without_confirm() {
     );
 }
 
-/// 表有数据未确认返回 error + ConfirmRequired。
+/// 意图闸门：有数据表缺 meta.why → META_WHY_REQUIRED（v1.6 S2 语义）。
 #[test]
 fn drop_table_with_data_without_confirm_returns_confirm_required() {
     // Arrange
@@ -131,19 +175,16 @@ fn drop_table_with_data_without_confirm_returns_confirm_required() {
         .expect("应返回 Ok(error_response)");
 
     // Assert
-    assert_eq!(resp.status, "error", "有数据未确认应 status=error");
+    assert_eq!(resp.status, "error", "缺意图声明应 status=error");
+    let code = resp.error_code.map(|c| c.as_str().to_string());
     assert_eq!(
-        resp.error_code,
-        Some(DsqpErrorCode::ConfirmRequired),
-        "应返回 ConfirmRequired"
-    );
-    assert!(
-        resp.suggestion.is_some(),
-        "应提供 suggestion 引导 confirm=force"
+        code.as_deref(),
+        Some("META_WHY_REQUIRED"),
+        "应返回 META_WHY_REQUIRED（v1.6 确认通道）"
     );
 }
 
-/// 表有数据 confirm=force 成功删除。
+/// 带 meta.why 的 DropTable 走 L2 挑战（pending_confirmation + token）。
 #[test]
 fn drop_table_with_data_confirm_force_succeeds() {
     // Arrange
@@ -157,14 +198,32 @@ fn drop_table_with_data_confirm_force_succeeds() {
     scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || db.execute(&insert_req))
     .expect("Insert 失败");
 
-    // Act
-    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || {
-        db.execute(&drop_req("users", Some("force")))
+    // Act — 首发（带 why）：L2 挑战
+    let pending = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || {
+        db.execute(&drop_req("users", Some("table_decommission")))
     })
-        .expect("confirm=force 应返回 Ok");
+        .expect("首发应返回 Ok");
+    assert_eq!(
+        pending.status, "pending_confirmation",
+        "首发带 why 应进入 L2 挑战"
+    );
+    let token = pending.confirm_token.expect("挑战应携带 token");
+
+    // 确认重放（同 why + token）：执行删除
+    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || {
+        db.execute(&DsqpRequest {
+            meta: Some(pks_db::protocol::request::RequestMeta {
+                why: Some("table_decommission".into()),
+                confirm_token: Some(token),
+                ..Default::default()
+            }),
+            ..drop_req("users", None)
+        })
+    })
+        .expect("确认重放应返回 Ok");
 
     // Assert
-    assert_eq!(resp.status, "success", "confirm=force 应成功");
+    assert_eq!(resp.status, "success", "确认后应成功");
     assert_eq!(
         resp.data[0].get("dropped").and_then(|v| v.as_bool()),
         Some(true),
@@ -185,8 +244,7 @@ fn drop_table_with_data_confirm_force_succeeds() {
 fn drop_table_makes_table_inaccessible() {
     // Arrange
     let db = make_db();
-    scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || db.execute(&drop_req("users", None)))
-        .expect("删除空表失败");
+    confirmed_drop(&db, "users");
 
     // Act — 删除后查询应失败
     let select_req = DsqpRequest {
@@ -209,18 +267,27 @@ fn drop_table_twice_second_returns_error() {
     // Arrange
     let db = make_db();
 
-    // Act — 第一次删除成功
-    let resp1 = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || {
-        db.execute(&drop_req("users", None))
-    })
-        .expect("第一次删除应返回 Ok");
+    // Act — 第一次删除成功（确认流）
+    let resp1 = confirmed_drop(&db, "users");
     assert_eq!(resp1.status, "success");
 
-    // 第二次删除应失败
-    let resp2 = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || {
-        db.execute(&drop_req("users", None))
+    // 第二次删除（确认流）：重放时表已不存在 → TableNotFound
+    let pending2 = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || {
+        db.execute(&drop_req("users", Some("table_decommission")))
     })
-        .expect("DropTable 应返回 Ok(error_response)");
+        .expect("第二次首发应返回 Ok(pending)");
+    let token2 = pending2.confirm_token.expect("token2");
+    let resp2 = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || {
+        db.execute(&DsqpRequest {
+            meta: Some(pks_db::protocol::request::RequestMeta {
+                why: Some("table_decommission".into()),
+                confirm_token: Some(token2),
+                ..Default::default()
+            }),
+            ..drop_req("users", None)
+        })
+    })
+        .expect("第二次重放应返回 Ok(error_response)");
 
     // Assert
     assert_eq!(resp2.status, "error", "二次删除应 status=error");
@@ -238,10 +305,7 @@ fn drop_table_empty_response_rows_deleted_zero() {
     let db = make_db();
 
     // Act
-    let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || {
-        db.execute(&drop_req("users", None))
-    })
-        .expect("删除空表应返回 Ok");
+    let resp = confirmed_drop(&db, "users");
 
     // Assert
     assert_eq!(
@@ -256,7 +320,7 @@ fn drop_table_empty_response_rows_deleted_zero() {
     );
 }
 
-/// confirm 非 force 值（如 yes）对有数据的表仍视为未确认。
+/// 确认重放缺 token（只带 why 重发）仍被 L2 挑战（不会静默放行）。
 #[test]
 fn drop_table_with_data_confirm_yes_still_requires_force() {
     // Arrange
@@ -270,16 +334,15 @@ fn drop_table_with_data_confirm_yes_still_requires_force() {
     scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || db.execute(&insert_req))
     .expect("Insert 失败");
 
-    // Act — confirm=yes 不是 force，应仍被拦截
+    // Act — 只带 why 不带 token 的重发 = 重新走 L2（再挑战，非放行）
     let resp = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("drop-test")), None, || {
-        db.execute(&drop_req("users", Some("yes")))
+        db.execute(&drop_req("users", Some("table_decommission")))
     })
-        .expect("应返回 Ok(error_response)");
+        .expect("应返回 Ok(pending)");
 
-    // Assert — drop_table 要求 confirm=force，yes 不够
+    // Assert — 未确认前不执行删除
     assert_eq!(
-        resp.error_code,
-        Some(DsqpErrorCode::ConfirmRequired),
-        "confirm=yes 不等于 force，应仍返回 ConfirmRequired"
+        resp.status, "pending_confirmation",
+        "无 token 重发应再次挑战而非放行"
     );
 }

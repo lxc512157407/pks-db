@@ -69,7 +69,10 @@ proptest! {
         cur in (i64::MIN / 4)..(i64::MAX / 4),
         delta in (i64::MIN / 4)..(i64::MAX / 4),
     ) {
-        let result = apply_atomic_op(&ColumnValue::I64(cur), &json!(delta));
+        // apply_atomic_op 现返回 PksResult（f84f8085 签名演进）——
+        // unwrap 后断言值语义（限幅范围内恒 Ok）。
+        let result = apply_atomic_op(&ColumnValue::I64(cur), &json!(delta))
+            .expect("限幅范围内的增量必须 Ok");
         prop_assert_eq!(
             result,
             ColumnValue::I64(cur + delta),

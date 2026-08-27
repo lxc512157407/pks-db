@@ -510,7 +510,7 @@ fn apply_atomic_op_int64_plus_integer_delta() {
     let result = apply_atomic_op(&cur, &json!(5));
 
     // Assert
-    assert_eq!(result, ColumnValue::I64(15));
+    assert_eq!(result.expect("apply_atomic_op"), ColumnValue::I64(15));
 }
 
 /// Int64 + 负数 delta → Int64 相减。
@@ -523,7 +523,7 @@ fn apply_atomic_op_int64_plus_negative_delta() {
     let result = apply_atomic_op(&cur, &json!(-3));
 
     // Assert
-    assert_eq!(result, ColumnValue::I64(7));
+    assert_eq!(result.expect("apply_atomic_op"), ColumnValue::I64(7));
 }
 
 /// Int64 + 非整数 delta（as_i64 失败）→ 回退为 json_to_column_value（替换而非相加）。
@@ -536,7 +536,7 @@ fn apply_atomic_op_int64_plus_float_falls_back_to_replace() {
     let result = apply_atomic_op(&cur, &json!(5.5));
 
     // Assert — 回退路径返回 json_to_column_value(5.5) = Float64(5.5)，而非 Int64(15.5)
-    assert_eq!(result, ColumnValue::F64(5.5));
+    assert_eq!(result.expect("apply_atomic_op"), ColumnValue::F64(5.5));
 }
 
 /// Float64 + 浮点 delta → Float64 相加。
@@ -549,7 +549,7 @@ fn apply_atomic_op_float64_plus_delta() {
     let result = apply_atomic_op(&cur, &json!(2));
 
     // Assert — 整数 2 的 as_f64() = Some(2.0)，走相加路径
-    assert_eq!(result, ColumnValue::F64(3.5));
+    assert_eq!(result.expect("apply_atomic_op"), ColumnValue::F64(3.5));
 }
 
 /// Null + 任意 op → 回退为 json_to_column_value（替换）。
@@ -562,7 +562,7 @@ fn apply_atomic_op_null_falls_back_to_replace() {
     let result = apply_atomic_op(&cur, &json!(42));
 
     // Assert
-    assert_eq!(result, ColumnValue::I64(42));
+    assert_eq!(result.expect("apply_atomic_op"), ColumnValue::I64(42));
 }
 
 /// 非数字 op（字符串）→ 回退为 json_to_column_value。
@@ -575,5 +575,5 @@ fn apply_atomic_op_string_op_replaces_value() {
     let result = apply_atomic_op(&cur, &json!("reset"));
 
     // Assert
-    assert_eq!(result, ColumnValue::Str("reset".into()));
+    assert_eq!(result.expect("apply_atomic_op"), ColumnValue::Str("reset".into()));
 }

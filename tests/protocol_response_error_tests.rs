@@ -72,8 +72,9 @@ fn dsqp_error_with_suggestion_no_corrected_query() {
 
 #[test]
 fn dsqp_error_retryable_returns_true_for_retryable_codes() {
+    // v1.6 S2(DC-1): ConfirmRequired removed; confirmation is a response
+    // state (pending_confirmation), not a retryable error code.
     let codes = [
-        DsqpErrorCode::ConfirmRequired,
         DsqpErrorCode::EngineError,
         DsqpErrorCode::Timeout,
         DsqpErrorCode::ServiceUnavailable,
