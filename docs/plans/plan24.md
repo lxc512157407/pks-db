@@ -3,6 +3,11 @@
 > **范围**：MCP 协议引擎 rmcp 迁移（最大化吞噬）+ 权限差距闭环
 > **前置**：Plan15/P1a 已入库（identity_group + zone-map + audit on_behalf_of）
 > **铁律**：AGENTS.md — 插件优先、feature 化、禁 git reset、先验证再断言、禁全量 lib test
+> **进度（2026-08-27）**：P0/P0a/P1 轨 A+轨 B 全部落地；**P0b = commit
+> `c9923435`**（JWT/OAuth Token 面，JwtAuthHook 插件式）；**P1 轨 B =
+> `200b43a7`**（向量行级 owner pre-filter）；**P2 立项 =
+> [`plan38-policy-observability-delegation.md`](plan38-policy-observability-delegation.md)**
+> （policy EXPLAIN / identity EAV 委派 / 条件脱敏，独立验收）。
 
 ---
 
