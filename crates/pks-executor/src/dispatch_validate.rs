@@ -173,11 +173,65 @@ impl DsqpExecutor {
         // 排序/分页
         self.resolve_sort_and_pagination(req, &mut plan);
 
+        // plan38 S1：policy EXPLAIN--回放 strip-then-inject 管道的决策过程
+        //（身份组 / 注入谓词 / 剥离的客户端引用 / 拒绝层）。对 filters 克隆
+        // 求值：explain 不执行，也不改变后续真实执行的判定结果。
+        if let Some(security) = self.explain_security(req) {
+            plan.insert("security".into(), security);
+        }
+
         DsqpResponse::explain_result(
             &req.operation.to_string(),
             &req.table,
             serde_json::Value::Object(plan),
         )
+    }
+
+    /// plan38 S1：对请求 filters 走一遍带 trace 的安全管道（不落任何状态），
+    /// 输出 policy 决策树。读类操作（Select/向量检索）有 owner/RLS 注入面；
+    /// 写类与内部表在此层无注入（skip 语义如实输出）。
+    fn explain_security(&self, req: &DsqpRequest) -> Option<serde_json::Value> {
+        let principal = crate::auth::current_principal();
+        let mut filters = req.filters.clone();
+        let mut owner_trace = crate::auth::OwnerDecisionTrace::default();
+        // RLS：与 extract_table_filters 同语义（越权时 Err -> 如实记 denied）
+        let rls_err = crate::auth::apply_rls_filters(&mut filters, &req.table, &self.rls_config)
+            .err()
+            .map(|e| e.to_string());
+        let has_col = self
+            .get_entity(&req.table)
+            .is_some_and(|e| crate::auth::has_owner_field(&e.fields));
+        let owner_err = crate::auth::apply_owner_read_filter_traced(
+            &mut filters,
+            &req.table,
+            has_col,
+            Some(&mut owner_trace),
+        )
+        .err()
+        .map(|e| e.to_string());
+
+        let denied_by = if owner_trace.denied {
+            Some("ownership")
+        } else if rls_err.is_some() {
+            Some("rls")
+        } else {
+            None
+        };
+        let security = serde_json::json!({
+            "principal": {
+                "id": principal.as_ref().map(|p| p.id.clone()),
+                "roles": principal.as_ref().map(|p| p.roles.clone()),
+                "tenant": principal.as_ref().and_then(|p| p.tenant_id.clone()),
+            },
+            "rls": {
+                "error": rls_err,
+            },
+            "ownership": &owner_trace,
+            "verdict": if denied_by.is_some() { "denied" } else { "allowed" },
+            "denied_by": denied_by,
+            "owner_error": owner_err,
+        });
+        Some(security)
     }
 
     /// 解析引擎选择策略

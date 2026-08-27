@@ -233,18 +233,81 @@ pub fn apply_owner_read_filter(
     table: &str,
     has_col: bool,
 ) -> pks_common::error::PksResult<bool> {
+    apply_owner_read_filter_traced(filters, table, has_col, None)
+}
+
+/// [`apply_owner_read_filter`] 的带痕变体（plan38 S1：policy EXPLAIN）。
+///
+/// `trace` = Some 时记录决策细节（注入的组 / 剥离的客户端引用 / 拒绝原因）；
+/// None = 与无痕版逐字节同路径（explain 关闭时零开销）。
+pub fn apply_owner_read_filter_traced(
+    filters: &mut HashMap<String, Value>,
+    table: &str,
+    has_col: bool,
+    mut trace: Option<&mut OwnerDecisionTrace>,
+) -> pks_common::error::PksResult<bool> {
     let principal = super::principal_context::current();
+    if let Some(t) = trace.as_deref_mut() {
+        t.table = Some(table.to_string());
+        t.has_owner_column = Some(has_col);
+        t.principal_id = principal.as_ref().map(|p| p.id.clone());
+    }
     match owner_read_decision(table, has_col, principal.as_ref()) {
-        OwnerReadDecision::Skip => Ok(false),
-        OwnerReadDecision::DenyAll => Err(pks_common::error::PksError::PermissionDenied(
-            DENY_OR_MISSING.into(),
-        )),
+        OwnerReadDecision::Skip => {
+            if let Some(t) = trace {
+                t.applied = false;
+            }
+            Ok(false)
+        }
+        OwnerReadDecision::DenyAll => {
+            if let Some(t) = trace {
+                t.applied = false;
+                t.denied = true;
+            }
+            Err(pks_common::error::PksError::PermissionDenied(
+                DENY_OR_MISSING.into(),
+            ))
+        }
         OwnerReadDecision::Inject(group) => {
+            if let Some(t) = trace.as_deref_mut() {
+                t.stripped_client_refs = client_owner_refs(filters);
+            }
             strip_owner_references(filters);
-            filters.insert(OWNER_FIELD.into(), serde_json::json!({ "$in": group }));
+            filters.insert(OWNER_FIELD.into(), serde_json::json!({ "$in": group.clone() }));
+            if let Some(t) = trace {
+                t.applied = true;
+                t.injected_group = group;
+            }
             Ok(true)
         }
     }
+}
+
+/// 收集 filters 顶层与嵌套值里对归属列的引用键路径（explain 用；
+/// 判定语义与 strip_owner_references 一致——只报顶层键名，嵌套细节以
+/// stripped 数量计）。
+fn client_owner_refs(filters: &HashMap<String, Value>) -> Vec<String> {
+    let mut refs = Vec::new();
+    if filters.contains_key(OWNER_FIELD) {
+        refs.push(OWNER_FIELD.to_string());
+    }
+    refs
+}
+
+/// plan38 S1：owner 过滤决策的可观测记录（policy EXPLAIN 的数据源）。
+#[derive(Debug, Default, Clone, serde::Serialize)]
+pub struct OwnerDecisionTrace {
+    pub table: Option<String>,
+    pub principal_id: Option<String>,
+    pub has_owner_column: Option<bool>,
+    /// 是否注入了 owner 谓词
+    pub applied: bool,
+    /// 注入的身份组（owners_of 产出）
+    pub injected_group: Vec<String>,
+    /// 被剥离的客户端归属引用（顶层）
+    pub stripped_client_refs: Vec<String>,
+    /// fail-closed 拒绝
+    pub denied: bool,
 }
 
 // ── 写侧盖章 ────────────────────────────────────────────────────────────
