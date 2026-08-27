@@ -1,4 +1,16 @@
 @echo off
+rem ============================================================
+rem  [DEPRECATED 2026-08-27] 本脚本已废弃，请用 nightly_plan36.bat
+rem   理由：
+rem   1. 固定指向旧哈希二进制 tpch_bench-3c458ef75bf52b6e.exe（plan36
+rem      前产物），不含 dataset 物化 / lazy 开库 / 溢写池口径；
+rem   2. 数据集为旧 v2 盘格式——20260827 循环轮交叉验证证实该格式有
+rem      ~20s 全列解压地板（见 plan33 门#4 归因 + plan36 §10.3），数字失真；
+rem   3. 引用的 nightly_launch.vbs 已删除，双击无法启动。
+rem   替代：nightly_plan36.bat SF_MULT（50/100/300/500 爬梯）。
+rem ============================================================
+
+@echo off
 chcp 65001 >nul
 setlocal
 title PKS-DB TPC-H SF=0.5 一键夜间基准

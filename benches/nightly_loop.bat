@@ -14,6 +14,9 @@ rem   注意：不用 FreePhysicalMemory——它不含 standby(page cache)，mm
 rem         free 趴低位而机器健康，会误杀健康轮（plan36 S0 修正）
 rem   记录：nightly_loop_gate.log（总览）；每轮 main_sf05_run<N>_<时间>.log；
 rem         每轮报告归档 reports\archive\tpch_report_run<N>_<时间>.md
+rem   ⚠ [2026-08-27] 不传第 3 参数 = 默认老 v2 数据集 benches\tpch_data\50：
+rem      循环轮交叉验证证实该格式有 ~20s 全列解压地板（plan33 门#4 归因 +
+rem      plan36 §10.3），数字失真。性能口径一律传 benches\tpch_data_v4d\50。
 rem ============================================================
 
 set "END_HOUR=%1"
@@ -22,6 +25,8 @@ set "END_HOUR=0%END_HOUR%"
 set "END_HOUR=%END_HOUR:~-2%"
 set "SF=%2"
 if "%SF%"=="" set "SF=50"
+rem plan36 §10.5 夜班：可选第 3 参数 = 数据目录（透传 TPCH_DATA_DIR；不传 = 老数据集）
+set "DATA_DIR=%3"
 
 set "DEPS=D:\pks-cache\pks-db\target\release\deps"
 set "REP=F:\datachain\pks-db\benches\reports"
@@ -92,6 +97,7 @@ set RUNLOG=%REP%\main_sf05_run%RUN%_%STAMP%.log
 > "%VBS%" echo Set sh = CreateObject("WScript.Shell")
 >> "%VBS%" echo sh.Environment("PROCESS")("TPCH_SF") = "%SF%"
 >> "%VBS%" echo sh.CurrentDirectory = "F:\datachain\pks-db"
+if not "%DATA_DIR%"=="" >> "%VBS%" echo sh.Environment("PROCESS")("TPCH_DATA_DIR") = "%DATA_DIR%"
 >> "%VBS%" echo sh.Run "cmd /c %BIN% > %RUNLOG% 2>&1", 0, False
 
 wscript.exe "%VBS%"
