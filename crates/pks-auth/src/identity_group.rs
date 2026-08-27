@@ -40,6 +40,10 @@ use super::{Principal, principal_context};
 
 /// 身份组映射系统表名（双下划线前缀 = 内部表，豁免归属注入/过滤 + B9 表名校验）。
 pub const SYS_IDENTITY_LINKS: &str = "__pks_identity_links";
+/// plan38 S2：link 属性表（EAV）——`(agent_id, attr_key) -> attr_value`。
+/// 保留键 `validity_start`/`validity_end`（Unix 秒）参与组判定；业务键透传。
+/// 旧表 soft deprecate：无属性行 = 永久有效（现状语义，零迁移）。
+pub const SYS_IDENTITY_ATTRS: &str = "__pks_identity_attrs";
 
 /// agent→user 映射的内存注册表（启动从系统表加载）。
 ///
@@ -53,6 +57,10 @@ pub const SYS_IDENTITY_LINKS: &str = "__pks_identity_links";
 pub struct IdentityGroupRegistry {
     links: DashMap<String, String>,
     user_agents: DashMap<String, std::collections::HashSet<String>>,
+    /// plan38 S2：link 属性（EAV）--`agent_id -> {attr_key: attr_value}`。
+    /// 保留键 `validity_start`/`validity_end`（Unix 秒字符串）参与组判定；
+    /// 其余键透传给上层。内存形 = [`IdentityAttrs`] 表的镜像。
+    attrs: DashMap<String, std::collections::HashMap<String, String>>,
 }
 
 impl IdentityGroupRegistry {
@@ -63,7 +71,7 @@ impl IdentityGroupRegistry {
     /// 注册映射（agent 服务于哪个用户身份）。幂等：重复 link 覆盖。
     pub fn link(&self, agent_id: impl Into<String>, user_id: impl Into<String>) {
         let (agent_id, user_id) = (agent_id.into(), user_id.into());
-        // 正向：旧的 agent→user 先从旧 user 的反向索引摘除（改挂场景）。
+        // 正向：旧的 agent->user 先从旧 user 的反向索引摘除（改挂场景）。
         if let Some(old_user) = self.links.insert(agent_id.clone(), user_id.clone())
             && old_user != user_id
             && let Some(mut set) = self.user_agents.get_mut(&old_user)
@@ -77,12 +85,14 @@ impl IdentityGroupRegistry {
     }
 
     /// 解除映射（回滚该 agent 的组归属，行为回到单元素组）。
+    /// plan38 S2：连带清该 agent 的属性（委派解除即失效窗口无意义）。
     pub fn unlink(&self, agent_id: &str) {
         if let Some((_, user_id)) = self.links.remove(agent_id)
             && let Some(mut set) = self.user_agents.get_mut(&user_id)
         {
             set.remove(agent_id);
         }
+        self.attrs.remove(agent_id);
     }
 
     /// 该 agent 映射到的用户身份（无映射 → None）。
@@ -111,6 +121,47 @@ impl IdentityGroupRegistry {
     pub fn clear(&self) {
         self.links.clear();
         self.user_agents.clear();
+        self.attrs.clear();
+    }
+
+    // ── plan38 S2：EAV 属性 + validity 时间窗 ────────────────────────────
+
+    /// 写一条属性（内存 + 调用方负责写表；upsert 语义）。
+    pub fn set_attr(&self, agent_id: &str, key: &str, value: &str) {
+        self.attrs
+            .entry(agent_id.to_string())
+            .or_default()
+            .insert(key.to_string(), value.to_string());
+    }
+
+    /// 删一条属性（内存；不存在 = no-op）。
+    pub fn remove_attr(&self, agent_id: &str, key: &str) {
+        if let Some(mut m) = self.attrs.get_mut(agent_id) {
+            m.remove(key);
+        }
+    }
+
+    /// 读一条属性（透传语义：本模块只消费 validity 两个保留键）。
+    pub fn attr_of(&self, agent_id: &str, key: &str) -> Option<String> {
+        self.attrs.get(agent_id).and_then(|m| m.get(key).cloned())
+    }
+
+    /// 该 link 当前是否在 validity 窗口内（无窗口属性 = 永久有效，现状语义）。
+    pub fn link_active_at(&self, agent_id: &str, now: i64) -> bool {
+        let parse = |k: &str| -> Option<i64> {
+            self.attr_of(agent_id, k).and_then(|v| v.parse().ok())
+        };
+        if let Some(start) = parse("validity_start")
+            && now < start
+        {
+            return false;
+        }
+        if let Some(end) = parse("validity_end")
+            && now > end
+        {
+            return false;
+        }
+        true
     }
 
     /// **核心判定**：principal 的身份组（owner 值集合）= **同一用户身份的
@@ -124,17 +175,23 @@ impl IdentityGroupRegistry {
     /// - **一层即止**：user 自身再被 link 到别的 user 不递归解析（链式 link
     ///   是配置错误，按"无额外扩展"处理——环/长链防御）。
     pub fn owners_of(&self, p: &Principal) -> Vec<String> {
+        let now = now_unix_secs();
         let tenant = p.tenant_id.as_deref().unwrap_or("_");
         let me = format!("{}:{}", tenant, p.id);
-        // 主身份：p 有映射 → 其 user；否则 p 自身。
+        // 主身份：p 有映射（且 link 在 validity 窗口内）→ 其 user；否则 p 自身。
         let head_id = self
             .linked_user(&p.id)
             .filter(|u| u != &p.id)
+            .filter(|_| self.link_active_at(&p.id, now))
             .unwrap_or_else(|| p.id.clone());
         let mut group = vec![format!("{}:{}", tenant, head_id)];
         // 全体成员：主身份 + 名下全部 agent（p 自身必在集合内——p 是 agent
-        // 时在 user_agents 里，p 是 user 时就是 head）。
+        // 时在 user_agents 里，p 是 user 时就是 head）。plan38 S2：过期 link
+        // 的 agent 从组里摘除（组收缩 = 委派到期即失效）。
         for a in self.agents_of(&head_id) {
+            if !self.link_active_at(&a, now) {
+                continue;
+            }
             let v = format!("{}:{}", tenant, a);
             if !group.contains(&v) {
                 group.push(v);
@@ -189,6 +246,46 @@ impl IdentityGroupRegistry {
                 }
             }
         }
+        // plan38 S2：属性表随行加载（表不存在 = 无属性 = 现状语义）。
+        let _ = self.load_attrs_from_storage(storage);
+        Ok(n)
+    }
+
+    /// 从 `__pks_identity_attrs` 加载属性（内部：load_from_storage 尾部调用；
+    /// 测试可单独调用）。行以 agent_id 列为归属（key = agent_id 的稳定哈希，
+    /// 与 links 表同源，但读侧直接用 agent_id 列更可调试）。
+    pub fn load_attrs_from_storage(
+        &self,
+        storage: &dyn pks_common::storage_backend::StorageBackend,
+    ) -> pks_common::error::PksResult<usize> {
+        use pks_common::value::CompactValue;
+        self.attrs.clear();
+        let rows = match storage.scan(SYS_IDENTITY_ATTRS) {
+            Ok(rows) => rows,
+            Err(e) if is_table_missing(&e) => return Ok(0),
+            Err(e) => return Err(e),
+        };
+        let mut n = 0;
+        for row in rows {
+            let get = |name: &str| -> Option<String> {
+                row.field_names
+                    .iter()
+                    .position(|f| f.as_str() == name)
+                    .and_then(|i| row.values.get(i))
+                    .and_then(|v| match v {
+                        CompactValue::SmallStr(s) => Some(s.as_str().to_string()),
+                        CompactValue::String(s) => Some(s.clone()),
+                        _ => None,
+                    })
+            };
+            match (get("agent_id"), get("attr_key"), get("attr_value")) {
+                (Some(a), Some(k), Some(v)) if !a.is_empty() && !k.is_empty() => {
+                    self.attrs.entry(a).or_default().insert(k, v);
+                    n += 1;
+                }
+                _ => tracing::warn!(key = row.key, "identity_attrs 脏数据行跳过"),
+            }
+        }
         Ok(n)
     }
 }
@@ -218,6 +315,14 @@ fn is_table_missing(e: &pks_common::error::PksError) -> bool {
 /// agent_id → 稳定行 key（SipHash，同 `__foreign_tables` 键策略——字符串 key
 /// 防 anagram 碰撞）。本地实现：`std` SipHasher13（datafusion::mapping_engine::
 /// stable_str_key 同算法语义，本地复制避免 feature 依赖）。
+/// 当前 Unix 秒（validity 窗口判定用；纯系统时钟）。
+fn now_unix_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
 fn stable_str_key(name: &str) -> i64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -356,6 +461,126 @@ pub fn current_owners() -> Vec<String> {
         Some(p) => global_registry().owners_of(&p),
         None => Vec::new(),
     }
+}
+
+
+// ── plan38 S2：__pks_identity_attrs 表定义 + 超管 DML ───────────────────
+
+/// `__pks_identity_attrs` 表定义（EAV：agent_id + attr_key + attr_value）。
+pub fn identity_attrs_entity_def() -> pks_common::entity::EntityDef {
+    use pks_common::entity::field::{FieldDef, FieldType};
+    pks_common::entity::EntityDef {
+        table_name: SYS_IDENTITY_ATTRS.into(),
+        fields: vec![
+            FieldDef { name: "agent_id".into(), field_type: FieldType::String, nullable: false, ..Default::default() },
+            FieldDef { name: "attr_key".into(), field_type: FieldType::String, nullable: false, ..Default::default() },
+            FieldDef { name: "attr_value".into(), field_type: FieldType::String, nullable: true, ..Default::default() },
+        ],
+        ..Default::default()
+    }
+}
+
+/// 确保属性表存在（幂等；storage 直建 + entity_graph 补注册，同 links 先例）。
+pub fn ensure_identity_attrs_table(
+    storage: &dyn pks_common::storage_backend::StorageBackend,
+    entity_graph: &dashmap::DashMap<String, pks_common::entity::EntityDef>,
+) -> pks_common::error::PksResult<()> {
+    match storage.scan(SYS_IDENTITY_ATTRS) {
+        Ok(_) => Ok(()),
+        Err(e) if is_table_missing(&e) => {
+            let entity = identity_attrs_entity_def();
+            storage.create_table(&entity)?;
+            entity_graph.insert(entity.table_name.clone(), entity);
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// 超管 DML：设置 link 属性（写穿内存 + 属性表，upsert 语义）。
+/// 保留键 validity_start/validity_end 值须为可解析 Unix 秒（防脚枪）。
+pub fn set_identity_attr(
+    storage: &dyn pks_common::storage_backend::StorageBackend,
+    entity_graph: &dashmap::DashMap<String, pks_common::entity::EntityDef>,
+    registry: &IdentityGroupRegistry,
+    agent_id: &str,
+    attr_key: &str,
+    attr_value: &str,
+) -> pks_common::error::PksResult<()> {
+    let p = principal_context::current();
+    if !p.as_ref().is_some_and(|p| p.is_super_admin()) {
+        return Err(pks_common::error::PksError::PermissionDenied(
+            "身份属性管理仅超管可用（委派窗口是信任根，不能自证）".into(),
+        ));
+    }
+    if agent_id.is_empty() || attr_key.is_empty() {
+        return Err(pks_common::error::PksError::ValidationError(
+            "agent_id/attr_key 不得为空".into(),
+        ));
+    }
+    if attr_key == "validity_start" || attr_key == "validity_end" {
+        if attr_value.parse::<i64>().is_err() {
+            return Err(pks_common::error::PksError::ValidationError(format!(
+                "{attr_key} 值必须为 Unix 秒数字符串（实际 {attr_value:?}）"
+            )));
+        }
+    }
+    ensure_identity_attrs_table(storage, entity_graph)?;
+    let key = stable_pair_key(agent_id, attr_key);
+    let values: HashMap<String, Value> = HashMap::from([
+        ("agent_id".into(), Value::String(agent_id.into())),
+        ("attr_key".into(), Value::String(attr_key.into())),
+        ("attr_value".into(), Value::String(attr_value.into())),
+    ]);
+    storage.insert(SYS_IDENTITY_ATTRS, key, values)?;
+    registry.set_attr(agent_id, attr_key, attr_value);
+    Ok(())
+}
+
+/// 超管 DML：删除 link 属性（内存 + 表行删除；幂等）。
+pub fn clear_identity_attr(
+    storage: &dyn pks_common::storage_backend::StorageBackend,
+    registry: &IdentityGroupRegistry,
+    agent_id: &str,
+    attr_key: &str,
+) -> pks_common::error::PksResult<()> {
+    let p = principal_context::current();
+    if !p.as_ref().is_some_and(|p| p.is_super_admin()) {
+        return Err(pks_common::error::PksError::PermissionDenied(
+            "身份属性管理仅超管可用".into(),
+        ));
+    }
+    registry.remove_attr(agent_id, attr_key);
+    if let Ok(rows) = storage.scan(SYS_IDENTITY_ATTRS) {
+        use pks_common::value::CompactValue;
+        for row in rows {
+            let val = |name: &str| -> Option<String> {
+                row.field_names
+                    .iter()
+                    .position(|f| f.as_str() == name)
+                    .and_then(|i| row.values.get(i))
+                    .and_then(|v| match v {
+                        CompactValue::SmallStr(s) => Some(s.as_str().to_string()),
+                        CompactValue::String(s) => Some(s.clone()),
+                        _ => None,
+                    })
+            };
+            if val("agent_id").as_deref() == Some(agent_id)
+                && val("attr_key").as_deref() == Some(attr_key)
+            {
+                storage.delete(SYS_IDENTITY_ATTRS, row.key)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `(agent_id, attr_key)` -> 稳定行 key（SipHash，复合键防碰撞）。
+fn stable_pair_key(a: &str, b: &str) -> i64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    format!("{a} {b}").hash(&mut h);
+    (h.finish() % (i64::MAX as u64)) as i64
 }
 
 #[cfg(test)]

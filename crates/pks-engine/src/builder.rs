@@ -687,6 +687,11 @@ impl PksDbBuilder {
         if let Err(e) = reg.load_from_storage(db.storage().as_ref()) {
             tracing::warn!(error = %e, "identity_links 启动加载失败（组判定降级为单元素组）");
         }
+        // plan38 S2：属性表（validity 时间窗等）在 load_from_storage 尾部已随行
+        // 加载；此处显式容错再试一次幂等（links 表缺失场景下 attrs 也未加载）。
+        if let Err(e) = reg.load_attrs_from_storage(db.storage().as_ref()) {
+            tracing::warn!(error = %e, "identity_attrs 启动加载失败（委派窗口按永久有效降级）");
+        }
     }
 
     /// build 辅助：把已注入的 block_persistence 接线到 PaxBackend（含补注入已存在表 + 冷块 GC）。

@@ -61,6 +61,9 @@ pub const SYSTEM_TABLES: &[&str] = &[
     // plan24 P0b：外部身份映射（auth/jwt_oauth.rs ensure 路径建表；承载
     // iss+sub↔principal_id 绑定，超管 DML 面，协议面不可直访）。
     "__pks_identity_map",
+    // plan38 S2：link 属性表（identity_group.rs EAV：validity 时间窗 +
+    // 业务键透传）。超管 DML 面，协议面不可直访。
+    "__pks_identity_attrs",
     // datafusion 迁移域两系统表（migration_tasks.rs / migration_scheduler.rs
     // 的内部 ensure 路径建表）：任务与调度元数据，B9 精确表名放行。
     "__migration_tasks",
@@ -76,6 +79,10 @@ pub const SYSTEM_TABLES: &[&str] = &[
     // admin set_intent_policy / IntentDefenseHook 读）。策略治理元数据，
     // 协议面不可直访（管理走 admin 双通道）。
     "__pks_intent_policy",
+    // DSQP v1.6 §2.6 spec 对拍（2026-08-27 e2e 收口）：AI 记忆专用内部表。
+    // memory wire 不带 table（spec 形态），executor execute_remember 懒建此表
+    // 落储；协议面经由 memory 操作访问，不开放直访。
+    "__agent_memory",
 ];
 
 /// 判断表名是否为白名单内部系统表（精确匹配，非前缀）。

@@ -896,7 +896,11 @@ impl PksDb {
             &crate::auth::identity_group::global_registry(),
             agent_id,
             user_id,
-        )
+        )?;
+        // 组变更影响全部受保护表的行可见性——精确值缓存按主体+表键控，
+        // 不含组维度，必须整体失效（否则旧组结果被后续查询命中）。
+        self.cache_manager.clear_results();
+        Ok(())
     }
 
     /// P1a 身份组：解除映射（超管专用，内存 + 系统表行删除；幂等）。
@@ -905,7 +909,41 @@ impl PksDb {
             self.storage().as_ref(),
             &crate::auth::identity_group::global_registry(),
             agent_id,
-        )
+        )?;
+        self.cache_manager.clear_results();
+        Ok(())
+    }
+
+    /// plan38 S2：设置 link 属性（超管 DML，写穿内存 + `__pks_identity_attrs`）。
+    /// 保留键 validity_start/validity_end = 委派时间窗（Unix 秒）。
+    pub fn set_identity_attr(
+        &self,
+        agent_id: &str,
+        attr_key: &str,
+        attr_value: &str,
+    ) -> PksResult<()> {
+        crate::auth::identity_group::set_identity_attr(
+            self.storage().as_ref(),
+            &self.entity_graph(),
+            &crate::auth::identity_group::global_registry(),
+            agent_id,
+            attr_key,
+            attr_value,
+        )?;
+        self.cache_manager.clear_results();
+        Ok(())
+    }
+
+    /// plan38 S2：删除 link 属性（超管 DML；窗口删除 = 回到永久有效）。
+    pub fn clear_identity_attr(&self, agent_id: &str, attr_key: &str) -> PksResult<()> {
+        crate::auth::identity_group::clear_identity_attr(
+            self.storage().as_ref(),
+            &crate::auth::identity_group::global_registry(),
+            agent_id,
+            attr_key,
+        )?;
+        self.cache_manager.clear_results();
+        Ok(())
     }
 
     /// 获取插件注册中心引用（Plan 6）
