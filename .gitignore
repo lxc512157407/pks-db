@@ -138,4 +138,5 @@ benches/nightly_loop_launch.vbs
 
 # plan36 S1a: TPC-H 物化数据集（.pax 落盘，按 SF 分桶；生成一次终身复用）
 benches/tpch_data/
+benches/tpch_data_v4d/
 benches/nightly_plan36_launch.vbs
