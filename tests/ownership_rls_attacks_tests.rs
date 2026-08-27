@@ -85,6 +85,37 @@ fn insert(table: &str, row: Value) -> DsqpRequest {
     }
 }
 
+/// plan37 v1.6：DELETE 全表是毁灭性操作——meta.why 意图声明为最小入闸条件，
+/// 空 filters 还会触发 L2 确认（pending_confirmation + confirm_token）。
+/// 本函数执行完整两段式：首发拿 token → 带 token 确认重放。
+async fn delete_all_confirmed(db: &PksDb, p: Option<Principal>, table: &str) -> pks_db::protocol::DsqpResponse {
+    let first = DsqpRequest {
+        operation: DsqpOperation::Delete,
+        table: table.into(),
+        meta: Some(pks_db::protocol::request::RequestMeta {
+            why: Some("cleanup".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pending = exec_as(db, p.clone(), &first).await.expect("首发应返回 Ok");
+    assert_eq!(pending.status, "pending_confirmation", "空 filters 应要求确认");
+    let token = pending
+        .confirm_token
+        .expect("pending_confirmation 应携带 confirm_token");
+    let replay = DsqpRequest {
+        meta: Some(pks_db::protocol::request::RequestMeta {
+            why: Some("cleanup".into()),
+            confirm_token: Some(token),
+            ..Default::default()
+        }),
+        ..first
+    };
+    let resp = exec_as(db, p, &replay).await.expect("确认重放应返回 Ok");
+    assert_eq!(resp.status, "success", "确认后应 success");
+    resp
+}
+
 fn select_all(table: &str) -> DsqpRequest {
     DsqpRequest {
         operation: DsqpOperation::Select,
@@ -224,17 +255,8 @@ async fn delete_without_where_only_own_rows() {
         .await;
     }
 
-    // alice DELETE 全表 → 只删自己的 2 行。
-    let _resp = exec_ok(
-        db,
-        Some(user("alice", Some("t1"))),
-        &DsqpRequest {
-            operation: DsqpOperation::Delete,
-            table: table.clone(),
-            ..Default::default()
-        },
-    )
-    .await;
+    // alice DELETE 全表 → 只删自己的 2 行。（v1.6：毁灭性操作走两段式确认）
+    let _resp = delete_all_confirmed(db, Some(user("alice", Some("t1"))), &table).await;
 
     // mallory 的行仍在。
     let resp = exec_ok(db, Some(user("mallory", Some("t1"))), &select_all(&table)).await;
@@ -533,16 +555,8 @@ async fn group_interop_read_write_update() {
     // 归属列是 hidden——用确定性证据：小王 unlink 后 agent-1 的行对小王仍可见
     // （归属=agent-1 ∈ 组），agent-2 的行不可见（归属≠xiaowang/agent-2 之外）。
     // 此处直接以 agent-2 DELETE 收尾：写互通的删除面。
-    let _resp = exec_ok(
-        db,
-        Some(agent("agent-2", Some("t1"))),
-        &DsqpRequest {
-            operation: DsqpOperation::Delete,
-            table: table.clone(),
-            ..Default::default()
-        },
-    )
-    .await;
+    // v1.6：毁灭性操作走两段式确认。
+    let _resp = delete_all_confirmed(db, Some(agent("agent-2", Some("t1"))), &table).await;
 
     // 删除后小王全组 0 行（DELETE 无 WHERE 只删组内行；若隔离破了这行会留下别人数据）。
     let resp = exec_ok(db, Some(user("xiaowang", Some("t1"))), &select_all(&table)).await;
