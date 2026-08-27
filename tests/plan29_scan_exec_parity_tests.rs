@@ -124,7 +124,7 @@ fn eager_batches(
             continue;
         }
         batches
-            .push(columnar_chunk_into_record_batch(chunk, fields).expect("eager 转换失败"));
+            .push(columnar_chunk_into_record_batch(chunk, fields, fields_to_schema(fields)).expect("eager 转换失败"));
     }
     if batches.is_empty() {
         batches.push(datafusion::arrow::record_batch::RecordBatch::new_empty(schema));

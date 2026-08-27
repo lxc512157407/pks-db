@@ -20,10 +20,23 @@
 mod common;
 
 use common::TestDbBuilder;
+use pks_db::auth::principal_context::scope_with_auth_sync;
+use pks_db::auth::Principal;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+
+/// S23.0 fail-closed RBAC：DSQP 执行以超管身份（与 builder 的 exec_as_admin
+/// 同口径；直调 db.execute 会以 anonymous 被拒）。
+fn execute_as_admin(
+    db: &pks_db::PksDb,
+    req: &DsqpRequest,
+) -> pks_db::error::PksResult<pks_db::protocol::DsqpResponse> {
+    scope_with_auth_sync(Some(Principal::super_admin("golden-test")), None, || {
+        db.execute(req)
+    })
+}
 
 // =====================================================================
 // 辅助函数：EntityDef 构造器
@@ -111,7 +124,7 @@ fn golden_crud_full_lifecycle_matches_baseline() {
             data: record.clone(),
             ..Default::default()
         };
-        let resp = handle.db.execute(&req).expect("insert 失败");
+        let resp = execute_as_admin(&handle.db, &req).expect("insert 失败");
         assert_eq!(resp.status, "success", "插入应成功");
     }
 
@@ -121,7 +134,7 @@ fn golden_crud_full_lifecycle_matches_baseline() {
         table: table.clone(),
         ..Default::default()
     };
-    let resp = handle.db.execute(&select_all).expect("select all 失败");
+    let resp = execute_as_admin(&handle.db, &select_all).expect("select all 失败");
     assert_eq!(resp_total(&resp), 3, "插入 3 条后 total 应为 3");
     assert_eq!(resp.data.len(), 3, "返回行数应为 3");
 
@@ -132,9 +145,7 @@ fn golden_crud_full_lifecycle_matches_baseline() {
         filters: HashMap::from([("age".to_string(), json!({"$gt": 25}))]),
         ..Default::default()
     };
-    let resp = handle
-        .db
-        .execute(&select_filtered)
+    let resp = execute_as_admin(&handle.db, &select_filtered)
         .expect("filtered select 失败");
     assert_eq!(
         resp_total(&resp),
@@ -149,7 +160,7 @@ fn golden_crud_full_lifecycle_matches_baseline() {
         filters: HashMap::from([("name".to_string(), json!("Bob"))]),
         ..Default::default()
     };
-    let resp = handle.db.execute(&delete_req).expect("delete 失败");
+    let resp = execute_as_admin(&handle.db, &delete_req).expect("delete 失败");
     assert_eq!(resp.status, "success", "删除应成功");
     // 删除响应应报告 1 条被删记录（Bob）
     assert_eq!(
@@ -168,9 +179,7 @@ fn golden_crud_full_lifecycle_matches_baseline() {
         filters: HashMap::from([("age".to_string(), json!({"$gt": 0}))]),
         ..Default::default()
     };
-    let resp = handle
-        .db
-        .execute(&post_delete_select)
+    let resp = execute_as_admin(&handle.db, &post_delete_select)
         .expect("post-delete select 失败");
     let names_after_delete: Vec<String> = resp
         .data
@@ -191,7 +200,7 @@ fn golden_crud_full_lifecycle_matches_baseline() {
         data: json!({"age": 31}),
         ..Default::default()
     };
-    let resp = handle.db.execute(&update_req).expect("update 失败");
+    let resp = execute_as_admin(&handle.db, &update_req).expect("update 失败");
     assert_eq!(resp.status, "success", "更新应成功");
 
     // Assert — 最终状态：Alice 的 age 应为 31，Charlie 仍在
@@ -202,7 +211,7 @@ fn golden_crud_full_lifecycle_matches_baseline() {
         filters: HashMap::from([("age".to_string(), json!({"$gte": 0}))]),
         ..Default::default()
     };
-    let resp = handle.db.execute(&final_select).expect("final select 失败");
+    let resp = execute_as_admin(&handle.db, &final_select).expect("final select 失败");
 
     // 提取所有记录的 name 列表
     let all_names: Vec<String> = resp
@@ -274,7 +283,7 @@ fn golden_vector_search_topk_order_matches_baseline() {
             data: json!({"title": title, "content": "vector doc", "$vector": vec}),
             ..Default::default()
         };
-        let resp = handle.db.execute(&req).expect("向量文档插入失败");
+        let resp = execute_as_admin(&handle.db, &req).expect("向量文档插入失败");
         assert_eq!(resp.status, "success", "插入 {} 失败", title);
     }
 
@@ -286,7 +295,7 @@ fn golden_vector_search_topk_order_matches_baseline() {
         top_k: Some(3),
         ..Default::default()
     };
-    let resp = handle.db.execute(&search_req).expect("向量搜索失败");
+    let resp = execute_as_admin(&handle.db, &search_req).expect("向量搜索失败");
 
     // Assert — top_k=3 应最多返回 3 条，且不应为空
     assert!(
@@ -337,7 +346,7 @@ fn golden_bm25_textsearch_returns_relevant_docs() {
             data: json!({"title": title, "content": content}),
             ..Default::default()
         };
-        let resp = handle.db.execute(&req).expect("文本文档插入失败");
+        let resp = execute_as_admin(&handle.db, &req).expect("文本文档插入失败");
         assert_eq!(resp.status, "success", "插入 {} 失败", title);
     }
 
@@ -348,7 +357,7 @@ fn golden_bm25_textsearch_returns_relevant_docs() {
         data: json!({"$text": "fox"}),
         ..Default::default()
     };
-    let result = handle.db.execute(&search_req);
+    let result = execute_as_admin(&handle.db, &search_req);
 
     // Assert — 搜索应成功返回相关文档
     // TextSearch 可能因实现差异返回 Ok(空) 或 Err，这里验证不 panic 且有合理行为
@@ -392,7 +401,7 @@ fn golden_transaction_commit_visible_rollback_invisible() {
         table: table.clone(),
         ..Default::default()
     };
-    let begin_resp = handle.db.execute(&begin_req).expect("Begin 失败");
+    let begin_resp = execute_as_admin(&handle.db, &begin_req).expect("Begin 失败");
     assert_eq!(begin_resp.status, "success", "Begin 状态应为 success");
     let txn_id = begin_resp.data[0]
         .get("transaction_id")
@@ -409,7 +418,7 @@ fn golden_transaction_commit_visible_rollback_invisible() {
             via: HashMap::from([("transaction_id".into(), txn_id.clone())]),
             ..Default::default()
         };
-        let resp = handle.db.execute(&insert_req).expect("事务内 insert 失败");
+        let resp = execute_as_admin(&handle.db, &insert_req).expect("事务内 insert 失败");
         assert_eq!(resp.status, "success", "事务内 insert 应成功");
     }
 
@@ -420,7 +429,7 @@ fn golden_transaction_commit_visible_rollback_invisible() {
         data: json!({"transaction_id": txn_id}),
         ..Default::default()
     };
-    let commit_resp = handle.db.execute(&commit_req).expect("Commit 失败");
+    let commit_resp = execute_as_admin(&handle.db, &commit_req).expect("Commit 失败");
     assert_eq!(commit_resp.status, "success", "Commit 状态应为 success");
 
     // Assert — Commit 后数据应可见（total >= 2）
@@ -429,10 +438,7 @@ fn golden_transaction_commit_visible_rollback_invisible() {
         table: table.clone(),
         ..Default::default()
     };
-    let resp = handle
-        .db
-        .execute(&select_req)
-        .expect("commit 后 select 失败");
+    let resp = execute_as_admin(&handle.db, &select_req).expect("commit 后 select 失败");
     assert!(
         resp_total(&resp) >= 2,
         "Commit 后应至少看到 2 条事务数据，实际 total={}",
@@ -450,7 +456,7 @@ fn golden_transaction_commit_visible_rollback_invisible() {
         table: table.clone(),
         ..Default::default()
     };
-    let begin_resp2 = handle.db.execute(&begin_req2).expect("第二次 Begin 失败");
+    let begin_resp2 = execute_as_admin(&handle.db, &begin_req2).expect("第二次 Begin 失败");
     let txn_id2 = begin_resp2.data[0]
         .get("transaction_id")
         .and_then(|v| v.as_str())
@@ -465,10 +471,7 @@ fn golden_transaction_commit_visible_rollback_invisible() {
         via: HashMap::from([("transaction_id".into(), txn_id2.clone())]),
         ..Default::default()
     };
-    handle
-        .db
-        .execute(&insert_rollback)
-        .expect("rollback 前 insert 失败");
+    let _ = execute_as_admin(&handle.db, &insert_rollback).expect("rollback 前 insert 失败");
 
     // Act — Rollback
     let rollback_req = DsqpRequest {
@@ -477,14 +480,11 @@ fn golden_transaction_commit_visible_rollback_invisible() {
         data: json!({"transaction_id": txn_id2}),
         ..Default::default()
     };
-    let rb_resp = handle.db.execute(&rollback_req).expect("Rollback 失败");
+    let rb_resp = execute_as_admin(&handle.db, &rollback_req).expect("Rollback 失败");
     assert_eq!(rb_resp.status, "success", "Rollback 状态应为 success");
 
     // Assert — Rollback 后 Charlie 不应可见，total 不增加
-    let resp = handle
-        .db
-        .execute(&select_req)
-        .expect("rollback 后 select 失败");
+    let resp = execute_as_admin(&handle.db, &select_req).expect("rollback 后 select 失败");
     assert_eq!(
         resp_total(&resp),
         count_before_rollback,

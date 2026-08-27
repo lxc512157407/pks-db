@@ -190,6 +190,12 @@ impl BitcaskBackend {
                             .or_default()
                             .insert(key_val, Arc::new(row));
                     }
+                    // Layer 5：恢复旧值必须清除 deleted_keys 墓碑——get_impl
+                    // 先查墓碑即返回 None，不清则「事务内 delete 后 rollback」
+                    // 恢复的行永远读不到（与 update 路径清墓碑对称）。
+                    if let Some(deleted) = self.deleted_keys.write().get_mut(table) {
+                        deleted.remove(&key_val);
+                    }
                 }
             }
         }

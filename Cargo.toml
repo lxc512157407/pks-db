@@ -753,68 +753,68 @@ name = "pgwire_smoke"
 required-features = ["pg-wire"]
 
 [[test]]
-name = "bench_5m_pax_vs_bitcask"
+name = "bench_5m_pax_vs_bitcask_tests"
 required-features = ["manual-bench"]
 
 [[test]]
-name = "bench_batch_insert_pax_vs_bitcask"
+name = "bench_batch_insert_pax_vs_bitcask_tests"
 required-features = ["manual-bench"]
 
 [[test]]
-name = "bench_build_detail"
+name = "bench_build_detail_tests"
 required-features = ["manual-bench"]
 
 [[test]]
-name = "bench_column_parallel"
+name = "bench_column_parallel_tests"
 required-features = ["manual-bench"]
 
 [[test]]
-name = "bench_column_vs_row"
+name = "bench_column_vs_row_tests"
 required-features = ["manual-bench"]
 
 [[test]]
-name = "bench_columnar_25_types"
+name = "bench_columnar_25_types_tests"
 required-features = ["manual-bench"]
 
 [[test]]
-name = "bench_csv_100m_stress"
+name = "bench_csv_100m_stress_tests"
 required-features = ["manual-bench"]
 
 [[test]]
-name = "bench_csv_5m_multicore"
+name = "bench_csv_5m_multicore_tests"
 required-features = ["manual-bench"]
 
 [[test]]
-name = "bench_find_crossover_n"
+name = "bench_find_crossover_n_tests"
 required-features = ["manual-bench"]
 
 [[test]]
-name = "bench_pax_bitcask_compare"
+name = "bench_pax_bitcask_compare_tests"
 required-features = ["manual-bench"]
 
 [[test]]
-name = "bench_pax_bitcask_concurrent"
+name = "bench_pax_bitcask_concurrent_tests"
 required-features = ["manual-bench"]
 
 [[test]]
-name = "bench_register_profile"
+name = "bench_register_profile_tests"
 required-features = ["manual-bench"]
 
 [[test]]
-name = "bench_transpose_strategies"
+name = "bench_transpose_strategies_tests"
 required-features = ["manual-bench"]
 
 [[test]]
-name = "bench_value_path"
+name = "bench_value_path_tests"
 required-features = ["manual-bench"]
 
 [[test]]
-name = "bitcask_delete_diag"
+name = "bitcask_delete_diag_tests"
 required-features = ["manual-bench"]
 
 # GPU 诊断（8 测试全部 #[ignore]，默认本就不运行，仅省编译）
 [[test]]
-name = "gpu_diag"
+name = "gpu_diag_tests"
 required-features = ["manual-bench"]
 
 [[test]]
@@ -823,7 +823,7 @@ required-features = ["manual-bench"]
 
 # 计时对比断言（binary_rate > json_rate）在低配机上易翻车，属性能断言非正确性
 [[test]]
-name = "quick_perf_test"
+name = "quick_perf_tests"
 required-features = ["manual-bench"]
 
 # 600K 行三层扫描诊断（tiered 修复对账工具）——重负载，按需跑

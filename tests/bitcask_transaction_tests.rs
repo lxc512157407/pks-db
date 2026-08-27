@@ -18,9 +18,10 @@ fn make_backend() -> BitcaskBackend {
         }],
         ..Default::default()
     };
-    // P4.R1：创建 entity_graph 并注入到 backend（实例级隔离）
+    // P4.R1：注入空 entity_graph（实例级隔离）后由 create_table 注册 schema。
+    // 注意不能在这里预插 accounts 再 create_table：backend_impl 的防覆盖门
+    // （contains_key 即拒绝）会以 "already exists" 拒之——预插与 create_table 二选一。
     let entity_graph = Arc::new(dashmap::DashMap::new());
-    entity_graph.insert(entity.table_name.clone(), entity.clone());
     backend.inject_entity_graph(entity_graph);
     backend.create_table(&entity).unwrap();
     backend
@@ -40,11 +41,13 @@ fn test_transaction_begin_commit() {
     let txn = backend.begin("tx1").unwrap();
     assert_eq!(txn.txn_id, "tx1");
 
+    // 事务内更新走 *_with_txn（快照归属事务），提交后新值可见。
     backend
-        .update(
+        .update_with_txn(
             "accounts",
             1,
             HashMap::from([("balance".into(), json!(200))]),
+            Some("tx1"),
         )
         .unwrap();
 
@@ -69,11 +72,14 @@ fn test_transaction_rollback() {
 
     backend.begin("tx1").unwrap();
 
+    // 事务内写入必须走 *_with_txn 路径：普通 update/delete 的 txn_id=None
+    // 不写 undo 快照，rollback 恢复不了旧值（rollback_impl 只回放 snapshot）。
     backend
-        .update(
+        .update_with_txn(
             "accounts",
             1,
             HashMap::from([("balance".into(), json!(999))]),
+            Some("tx1"),
         )
         .unwrap();
 
@@ -122,7 +128,8 @@ fn test_transaction_rollback_delete() {
         .unwrap();
 
     backend.begin("tx1").unwrap();
-    backend.delete("accounts", 1).unwrap();
+    // 事务内删除走 *_with_txn（快照恢复语义），同上。
+    backend.delete_with_txn("accounts", 1, Some("tx1")).unwrap();
     assert!(backend.get("accounts", 1).unwrap().is_none());
 
     backend.rollback("tx1").unwrap();
@@ -155,18 +162,21 @@ fn test_a_to_b_transfer() {
 
     backend.begin("transfer").unwrap();
 
+    // 事务内转账走 *_with_txn（快照归属事务）。
     backend
-        .update(
+        .update_with_txn(
             "accounts",
             1,
             HashMap::from([("balance".into(), json!(50))]),
+            Some("transfer"),
         )
         .unwrap();
     backend
-        .update(
+        .update_with_txn(
             "accounts",
             2,
             HashMap::from([("balance".into(), json!(150))]),
+            Some("transfer"),
         )
         .unwrap();
 

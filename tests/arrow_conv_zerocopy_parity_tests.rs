@@ -95,7 +95,7 @@ fn into_chunk_parities_i64_f64_bool_varstr() {
     };
     let borrowed =
         columnar_chunk_to_record_batch(&chunk, &fields).expect("borrowed 版构建失败");
-    let owned = columnar_chunk_into_record_batch(chunk, &fields).expect("owned 版构建失败");
+    let owned = columnar_chunk_into_record_batch(chunk, &fields, fields_to_schema(&fields)).expect("owned 版构建失败");
     assert_batches_equal(&borrowed, &owned);
 }
 
@@ -127,7 +127,7 @@ fn into_chunk_parity_decimal_and_timestamp_date() {
     };
     let borrowed =
         columnar_chunk_to_record_batch(&chunk, &fields).expect("borrowed 版构建失败");
-    let owned = columnar_chunk_into_record_batch(chunk, &fields).expect("owned 版构建失败");
+    let owned = columnar_chunk_into_record_batch(chunk, &fields, fields_to_schema(&fields)).expect("owned 版构建失败");
     assert_batches_equal(&borrowed, &owned);
 }
 
@@ -146,7 +146,7 @@ fn into_chunk_parity_invalid_utf8_falls_back() {
         }],
     };
     let borrowed = columnar_chunk_to_record_batch(&chunk, &fields).unwrap();
-    let owned = columnar_chunk_into_record_batch(chunk, &fields).unwrap();
+    let owned = columnar_chunk_into_record_batch(chunk, &fields, fields_to_schema(&fields)).unwrap();
     assert_batches_equal(&borrowed, &owned);
     // 直接断言语义：行 0 有效 "a"，行 1 坏 → null
     let sa = owned
@@ -189,7 +189,7 @@ fn into_chunk_parity_missing_column_and_compact_fallback() {
     };
     let borrowed =
         columnar_chunk_to_record_batch(&chunk, &fields).expect("borrowed 版构建失败");
-    let owned = columnar_chunk_into_record_batch(chunk, &fields).expect("owned 版构建失败");
+    let owned = columnar_chunk_into_record_batch(chunk, &fields, fields_to_schema(&fields)).expect("owned 版构建失败");
     assert_batches_equal(&borrowed, &owned);
 }
 
@@ -204,7 +204,7 @@ fn into_chunk_empty_chunk_zero_rows() {
             nulls: vec![],
         }],
     };
-    let batch = columnar_chunk_into_record_batch(chunk, &fields).unwrap();
+    let batch = columnar_chunk_into_record_batch(chunk, &fields, fields_to_schema(&fields)).unwrap();
     assert_eq!(batch.num_rows(), 0);
     assert_eq!(batch.num_columns(), 1);
 }
@@ -229,7 +229,7 @@ fn into_chunk_all_null_columns() {
         ],
     };
     let borrowed = columnar_chunk_to_record_batch(&chunk, &fields).unwrap();
-    let owned = columnar_chunk_into_record_batch(chunk, &fields).unwrap();
+    let owned = columnar_chunk_into_record_batch(chunk, &fields, fields_to_schema(&fields)).unwrap();
     assert_batches_equal(&borrowed, &owned);
     use datafusion::arrow::array::Array;
     for i in 0..3 {
@@ -259,7 +259,7 @@ fn into_chunk_single_row_and_schema_field_order() {
         ],
     };
     let borrowed = columnar_chunk_to_record_batch(&chunk, &fields).unwrap();
-    let owned = columnar_chunk_into_record_batch(chunk, &fields).unwrap();
+    let owned = columnar_chunk_into_record_batch(chunk, &fields, fields_to_schema(&fields)).unwrap();
     assert_batches_equal(&borrowed, &owned);
     assert_eq!(
         owned.schema().field(0).name(),
@@ -299,7 +299,7 @@ fn into_chunk_parity_decimal128_native_and_rescale() {
         ],
     };
     let borrowed = columnar_chunk_to_record_batch(&chunk, &fields).unwrap();
-    let owned = columnar_chunk_into_record_batch(chunk, &fields).unwrap();
+    let owned = columnar_chunk_into_record_batch(chunk, &fields, fields_to_schema(&fields)).unwrap();
     assert_batches_equal(&borrowed, &owned);
     // 绝对值断言（防两路径一起错）：Arrow 侧须是原生 Decimal128(15,2)，非字符串回退
     for batch in [&borrowed, &owned] {

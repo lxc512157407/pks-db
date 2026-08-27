@@ -317,8 +317,17 @@ mod tests {
         let handle = TestDbBuilder::new().with_users_table().build();
         assert_eq!(handle.tables.len(), 1);
         assert!(handle.first_table().starts_with("users_"));
+        // 201e425f（0822）起 open 路径幂等补注册 __audit_log + plan31 凭证三表
+        // （__pks_users/__pks_credentials/__pks_roles），list_tables 含系统表。
+        // 断言改为「含且仅含：用户表 1 张 + 系统表白名单」，不再硬编码 1。
         let tables = handle.db.list_tables();
-        assert_eq!(tables.len(), 1, "list_tables 应反映已注册的表");
+        let user_tables: Vec<_> = tables.iter().filter(|t| !t.starts_with("__")).collect();
+        assert_eq!(
+            user_tables.len(),
+            1,
+            "list_tables 应反映已注册的用户表（系统表 __* 不计），实际 {:?}",
+            tables
+        );
     }
 
     #[test]
