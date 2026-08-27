@@ -36,12 +36,20 @@ use crate::Principal;
 pub struct ColumnSecurityPolicy {
     /// (table_name, column_name) -> allowed role names
     rules: HashMap<(String, String), Vec<String>>,
+    /// plan38 S3：条件脱敏规则（与角色门叠加：角色门先、谓词后）。
+    conditional: Vec<ConditionalMask>,
 }
 
 impl ColumnSecurityPolicy {
     /// 创建空策略（所有列对所有角色可见）。
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// plan38 S3：注册条件脱敏规则（builder 风格）。
+    pub fn with_conditional(mut self, mask: ConditionalMask) -> Self {
+        self.conditional.push(mask);
+        self
     }
 
     /// 注册一条规则：指定表的指定列仅允许特定角色可见。
@@ -174,6 +182,32 @@ impl ColumnSecurity {
                 }
             }
         });
+        // plan38 S3：条件脱敏——角色门放行的列再按行数据求值谓词。
+        // Remove 动作把列名记入 removed（与角色门同形态审计）；掩码动作
+        // 值变形（列仍在，值脱敏）。
+        let applicable: Vec<&ConditionalMask> = self
+            .policy
+            .conditional
+            .iter()
+            .filter(|c| c.table == table && row.contains_key(&c.column))
+            .collect();
+        for c in applicable {
+            if !row_matches(row, &c.when) {
+                continue;
+            }
+            match c.action {
+                MaskAction::Remove => {
+                    if row.remove(&c.column).is_some() {
+                        removed.push(c.column.clone());
+                    }
+                }
+                ref act => {
+                    if let Some(v) = row.get(&c.column) {
+                        row.insert(c.column.clone(), act.apply(v));
+                    }
+                }
+            }
+        }
         removed
     }
 
@@ -193,6 +227,113 @@ impl ColumnSecurity {
             all_removed.extend(removed);
         }
         all_removed
+    }
+}
+
+// ── plan38 S3：条件脱敏（ConditionalMask）──────────────────────────────
+
+/// 脱敏动作。
+#[derive(Debug, Clone, PartialEq)]
+pub enum MaskAction {
+    /// 整列移除（与既有角色门同形态）
+    Remove,
+    /// 掩码为固定占位（"***"）
+    Mask,
+    /// 部分保留：保留前 N 个字符，其余以 '*' 填充（N=0 即全掩码）
+    Partial(usize),
+}
+
+impl MaskAction {
+    fn apply(&self, value: &serde_json::Value) -> serde_json::Value {
+        match self {
+            MaskAction::Remove => value.clone(),
+            MaskAction::Mask => serde_json::json!("***"),
+            MaskAction::Partial(n) => match value.as_str() {
+                Some(s) if s.len() > *n => {
+                    let keep = &s[..*n];
+                    let masked = "*".repeat(s.len() - *n);
+                    serde_json::json!(format!("{keep}{masked}"))
+                }
+                Some(_) => serde_json::json!("***"),
+                None => serde_json::json!("***"),
+            },
+        }
+    }
+}
+
+/// 条件脱敏规则：谓词命中**当前行数据**时对该列执行脱敏。
+///
+/// - `when` = 现有 filter 谓词子集（`$eq/$ne/$in/$gt/$gte/$lt/$lte`，标量值）；
+///   空 `when` = 无条件（恒命中，等价纯脱敏规则）；
+/// - 角色门（既有 allowed_roles）优先：不可见的列直接移除，条件规则
+///   只在角色门放行后叠加求值；
+/// - 谓词字段不存在于行 = 不命中（fail-open on predicate——谓词缺字段
+///   意味着规则作者的前提不成立，不脱敏；安全底线由角色门承担）。
+#[derive(Debug, Clone)]
+pub struct ConditionalMask {
+    pub table: String,
+    pub column: String,
+    pub when: HashMap<String, serde_json::Value>,
+    pub action: MaskAction,
+}
+
+/// 行级谓词求值（轻量实现，与 executor filter 语义对齐；auth 不依赖业务
+/// crate 铁律——此处只支持标量比较子集）。
+fn row_matches(row: &HashMap<String, serde_json::Value>, when: &HashMap<String, serde_json::Value>) -> bool {
+    for (field, cond) in when {
+        let Some(actual) = row.get(field) else {
+            return false; // 前提字段缺失 = 规则不成立
+        };
+        let ok = match cond {
+            serde_json::Value::Object(op) => {
+                // 操作子形态：{"$gt": v, ...}（多键 AND）
+                op.iter().all(|(opname, operand)| match opname.as_str() {
+                    "$eq" => actual == operand,
+                    "$ne" => actual != operand,
+                    "$in" => operand
+                        .as_array()
+                        .is_some_and(|cands| cands.contains(actual)),
+                    "$gt" | "$gte" | "$lt" | "$lte" => {
+                        cmp_numeric_or_str(actual, operand, opname)
+                    }
+                    _ => false, // 未知操作子 = 不命中（保守）
+                })
+            }
+            scalar => actual == scalar, // 裸值 = $eq
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+fn cmp_numeric_or_str(
+    a: &serde_json::Value,
+    b: &serde_json::Value,
+    op: &str,
+) -> bool {
+    let (x, y) = match (a.as_f64(), b.as_f64()) {
+        (Some(x), Some(y)) => (x, y),
+        _ => match (a.as_str(), b.as_str()) {
+            (Some(x), Some(y)) => {
+                return match op {
+                    "$gt" => x > y,
+                    "$gte" => x >= y,
+                    "$lt" => x < y,
+                    "$lte" => x <= y,
+                    _ => false,
+                };
+            }
+            _ => return false,
+        },
+    };
+    match op {
+        "$gt" => x > y,
+        "$gte" => x >= y,
+        "$lt" => x < y,
+        "$lte" => x <= y,
+        _ => false,
     }
 }
 

@@ -46,7 +46,7 @@ pub mod sm9_auth;
 pub mod sm9_node;
 
 /// 列级安全（Column-Level Security）：按角色控制可见列。
-pub use column_security::{ColumnSecurity, ColumnSecurityPolicy};
+pub use column_security::{ColumnSecurity, ColumnSecurityPolicy, ConditionalMask, MaskAction};
 /// 身份组（P1a）：一个用户身份的多 agent 共享行可见性（读侧组判定）。
 pub use identity_group::{
     SYS_IDENTITY_LINKS, IdentityGroupRegistry, current_owners, ensure_identity_links_table,
