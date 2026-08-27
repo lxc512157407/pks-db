@@ -516,11 +516,12 @@ fn bug_graph_cyclic_graph_handling() {
     let a_to_b = find_join_path(&graph, "table_a", "table_b", None);
     assert!(a_to_b.is_some(), "A→B 应该能找到路径");
 
-    // A → C 应该能找到（A → B → C）
+    // A → C：DSQP §3.3 关联双向语义（graph.rs 反向边注入后）——C 声明的
+    // to_a 关联产生 A→C 直达边，1 跳即达（旧单向图才是 A→B→C 的 2 跳）。
     let a_to_c = find_join_path(&graph, "table_a", "table_c", None);
     assert!(a_to_c.is_some(), "A→C 应该能找到路径");
     if let Some(path) = a_to_c {
-        assert_eq!(path.len(), 2, "A→C 应该是2跳");
+        assert_eq!(path.len(), 1, "A→C 双向语义下应为 1 跳（C.to_a 反向边直达）");
     }
 
     // 验证不会陷入死循环（超时保护）

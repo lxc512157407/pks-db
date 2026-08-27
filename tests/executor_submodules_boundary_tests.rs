@@ -360,24 +360,62 @@ fn dangerous_operation_requires_meta_why_when_missing_or_invalid(
     assert!(msg.contains("meta.why"), "错误应提示 meta.why，实际: {msg}");
 }
 
-/// dry_run 优先级应高于危险操作 confirm 检查，避免预检也要求真实确认。
+/// v1.6 顺序锚：意图闸门（dispatch.rs:151）先于 dry_run（:166）——
+/// 危险操作即使带 dry_run，首发仍须 meta.why（闸门是声明的最小前提，
+/// 预检不豁免意图声明；带 why 后 dry_run 短路返回校验结果，不进 L2）。
 #[test]
 fn dangerous_operation_dry_run_bypasses_confirm_requirement() {
     // Arrange
     let db = PksDb::open_memory().expect("open_memory 应成功");
 
-    // Act
+    // Act — 不带 why 的 dry_run Backup：被闸门拦（MetaWhyRequired）
     let resp = exec_as_admin(&db, &DsqpRequest {
             operation: DsqpOperation::Backup,
             table: String::new(),
             dry_run: Some(true),
             ..Default::default()
         })
-        .expect("dry_run backup 应返回校验响应");
+        .expect("响应承载");
+    assert_eq!(resp.status, "error");
+    assert_eq!(resp.error_code.clone().map(|c| c.as_str().to_string()), Some("META_WHY_REQUIRED".to_string()),
+        "dry_run 不豁免意图声明: {resp:?}");
 
-    // Assert
-    assert_eq!(resp.operation, "dry_run");
-    assert_eq!(resp.error_code, None, "dry_run 不应触发 ConfirmRequired");
+    // Act 2 — 带 why 的 dry_run Backup：闸门 L2 依旧先走——pending_confirmation
+    //（v1.6 现状：确认重放优先于一切执行面，dry_run 也不豁免影响确认；
+    //  dispatch.rs 注释「dry_run 在意图闸门之后」即此序）。本断言锁定该序。
+    let resp = exec_as_admin(&db, &DsqpRequest {
+            operation: DsqpOperation::Backup,
+            table: String::new(),
+            dry_run: Some(true),
+            meta: Some(pks_db::protocol::RequestMeta {
+                why: Some("preflight_check".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .expect("响应承载");
+
+    assert_eq!(resp.status, "pending_confirmation",
+        "危险操作首发（含 dry_run）先走 L2 影响确认: {resp:?}");
+    assert!(resp.confirm_token.is_some(), "pending 应携带 confirm_token");
+
+    // Act 3 — 带 token 确认重放 + dry_run：闸门消费 token 放行 → dry_run
+    // 短路返回校验响应（真实 Backup 不执行——dry_run 语义的最终落点）。
+    let token = resp.confirm_token.clone().unwrap();
+    let resp = exec_as_admin(&db, &DsqpRequest {
+            operation: DsqpOperation::Backup,
+            table: String::new(),
+            dry_run: Some(true),
+            meta: Some(pks_db::protocol::RequestMeta {
+                why: Some("preflight_check".into()),
+                confirm_token: Some(token),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .expect("确认重放应返回");
+
+    assert_eq!(resp.operation, "dry_run", "确认后 dry_run 短路: {resp:?}");
     assert_eq!(resp.valid, Some(true));
 }
 

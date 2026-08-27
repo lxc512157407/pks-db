@@ -85,7 +85,8 @@ fn graph_query_degree_via_data_node_field() {
     assert_eq!(resp.data[0].get("node").and_then(|v| v.as_str()), Some("A"));
 }
 
-/// 索引不存在时应返回 error 响应。
+/// 索引不存在：spec §3.3 零报错策略——未建图的表/节点 = 空关系，
+/// 返回 success + degree 0 + exists=false（旧语义报 ENGINE_ERROR 已废除）。
 #[test]
 fn graph_query_degree_on_missing_index_returns_error_response() {
     // Arrange
@@ -99,11 +100,12 @@ fn graph_query_degree_on_missing_index_returns_error_response() {
     // Act
     let resp = exec
         .execute_graph_query_degree(&req)
-        .expect("应返回错误响应而非异常");
+        .expect("应返回响应而非异常");
 
-    // Assert
-    assert_eq!(resp.status, "error");
-    assert!(resp.error.is_some());
+    // Assert — 零报错：degree=0 / exists=false，不报错
+    assert_eq!(resp.status, "success", "零报错策略: {resp:?}");
+    assert_eq!(resp.data[0].get("degree"), Some(&serde_json::json!(0)));
+    assert_eq!(resp.data[0].get("exists"), Some(&serde_json::json!(false)));
 }
 
 /// 命中时应返回精确的 out_degree/in_degree/total_weight。

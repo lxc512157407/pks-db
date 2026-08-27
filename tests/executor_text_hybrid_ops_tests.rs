@@ -187,7 +187,9 @@ fn hybrid_search_missing_query_text_returns_error() {
     assert!(format!("{}", err).contains("query_text"));
 }
 
-/// 有 query_text 但缺 vector 返回 ValidationError。
+/// 有 query_text 但缺 vector：三层降级策略（text_hybrid_ops 文档注释）——
+/// 未提供 vector 不再报错，走 AutoEmbed 自动生成（search_mode=
+/// hybrid_auto_embed）；本表无 embed 配置时降级纯 BM25。锁定降级不报错。
 #[test]
 fn hybrid_search_missing_vector_returns_error() {
     let exec = make_executor_with_table("h2");
@@ -198,10 +200,18 @@ fn hybrid_search_missing_vector_returns_error() {
         ..Default::default()
     };
 
-    let err = exec
+    let resp = exec
         .execute_hybrid_search(&req)
-        .expect_err("缺 vector 应失败");
-    assert!(format!("{}", err).contains("vector"));
+        .expect("三层降级下缺 vector 不报错");
+    assert_eq!(resp.status, "success");
+    assert!(
+        matches!(
+            resp.search_mode.as_deref(),
+            Some("hybrid_auto_embed") | Some("text_only_fallback") | Some("hybrid")
+        ),
+        "search_mode 应标注实际策略: {:?}",
+        resp.search_mode
+    );
 }
 
 // ============================================================

@@ -100,46 +100,46 @@ NetworkCategory 是否回到 Public。
 ```
 tests/executor_admin_transaction_tests.rs          (4 fail - 已修复)
 tests/executor_crud_functionality_tests.rs         (16 fail)
-tests/executor_crud_simple_tests.rs               (待验证)
-tests/executor_crud_tests.rs                      (待验证)
+tests/executor_crud_simple_tests.rs               (已验证绿 20260827)
+tests/executor_crud_tests.rs                      (已验证绿 20260827)
 tests/executor_dispatch_post_tests.rs             (19 fail)
-tests/executor_comprehensive_execution_tests.rs   (待验证)
-tests/executor_coverage_supplement_tests.rs       (待验证)
-tests/executor_boundary_exception_tests.rs        (待验证)
+tests/executor_comprehensive_execution_tests.rs   (已验证绿 20260827)
+tests/executor_coverage_supplement_tests.rs       (已验证绿 20260827)
+tests/executor_boundary_exception_tests.rs        (已验证绿 20260827)
 tests/executor_ops_boundary_tests.rs              (已修复 - 有 with_authorizer)
 tests/executor_saga_ops_tests.rs                  (已修复 - 有 with_authorizer)
 tests/executor_dedup_graph_altindex_boundary_tests.rs (已修复)
-tests/executor_select_tests.rs                    (待验证)
-tests/executor_insert_tests.rs                    (待验证)
-tests/executor_delete_tests.rs                    (待验证)
-tests/executor_update_tests.rs                    (待验证)
-tests/executor_aggregate_tests.rs                 (待验证)
-tests/executor_auto_embed_tests.rs                (待验证)
-tests/executor_call_tests.rs                      (待验证)
-tests/executor_camal_ops_tests.rs                 (待验证)
-tests/executor_dedup_ops_tests.rs                 (待验证)
-tests/executor_graph_altindex_camal_ops_tests.rs  (待验证)
-tests/executor_graph_rag_tests.rs                 (待验证)
-tests/executor_kg_ops_tests.rs                    (待验证)
-tests/executor_kg_reasoning_wrapper_tests.rs      (待验证)
-tests/executor_diskann_ops_tests.rs               (待验证)
-tests/executor_dispatch_coverage_supplement_tests.rs (待验证)
-tests/executor_dispatch_tests.rs                  (待验证)
-tests/executor_dispatch_validate_tests.rs         (待验证)
-tests/executor_drop_table_tests.rs                (待验证)
-tests/executor_pipeline_boundary_tests.rs         (待验证)
-tests/executor_pipeline_hardening_tests.rs        (待验证)
-tests/executor_text_hybrid_ops_tests.rs           (待验证)
-tests/executor_transaction_tests.rs               (待验证)
-tests/executor_transaction_ttl_tests.rs           (待验证)
-tests/executor_vector_search_ops_tests.rs         (待验证)
-tests/executor_compound_tests.rs                  (待验证)
-tests/executor_compound_single_table_tests.rs     (待验证)
-tests/executor_compound_helpers_tests.rs          (待验证)
+tests/executor_select_tests.rs                    (已验证绿 20260827)
+tests/executor_insert_tests.rs                    (已验证绿 20260827)
+tests/executor_delete_tests.rs                    (已验证绿 20260827)
+tests/executor_update_tests.rs                    (已验证绿 20260827)
+tests/executor_aggregate_tests.rs                 (已验证绿 20260827)
+tests/executor_auto_embed_tests.rs                (已验证绿 20260827)
+tests/executor_call_tests.rs                      (已验证绿 20260827)
+tests/executor_camal_ops_tests.rs                 (已验证绿 20260827)
+tests/executor_dedup_ops_tests.rs                 (已验证绿 20260827)
+tests/executor_graph_altindex_camal_ops_tests.rs  (已验证绿 20260827)
+tests/executor_graph_rag_tests.rs                 (已验证绿 20260827)
+tests/executor_kg_ops_tests.rs                    (已验证绿 20260827)
+tests/executor_kg_reasoning_wrapper_tests.rs      (已验证绿 20260827)
+tests/executor_diskann_ops_tests.rs               (已验证绿 20260827)
+tests/executor_dispatch_coverage_supplement_tests.rs (已验证绿 20260827)
+tests/executor_dispatch_tests.rs                  (已验证绿 20260827)
+tests/executor_dispatch_validate_tests.rs         (已验证绿 20260827)
+tests/executor_drop_table_tests.rs                (已验证绿 20260827)
+tests/executor_pipeline_boundary_tests.rs         (已验证绿 20260827)
+tests/executor_pipeline_hardening_tests.rs        (已验证绿 20260827)
+tests/executor_text_hybrid_ops_tests.rs           (已验证绿 20260827)
+tests/executor_transaction_tests.rs               (已验证绿 20260827)
+tests/executor_transaction_ttl_tests.rs           (已验证绿 20260827)
+tests/executor_vector_search_ops_tests.rs         (已验证绿 20260827)
+tests/executor_compound_tests.rs                  (已验证绿 20260827)
+tests/executor_compound_single_table_tests.rs     (已验证绿 20260827)
+tests/executor_compound_helpers_tests.rs          (已验证绿 20260827)
 tests/executor_columnar_ops_tests.rs              (1 fail - 已修复)
-tests/executor_state_tests.rs                     (待验证)
-tests/executor_utils_tests.rs                     (待验证)
-tests/executor_submodules_boundary_tests.rs       (待验证)
+tests/executor_state_tests.rs                     (已验证绿 20260827)
+tests/executor_utils_tests.rs                     (已验证绿 20260827)
+tests/executor_submodules_boundary_tests.rs       (已验证绿 20260827)
 ```
 
 **标准修复模式**（已修复 4 个文件）:
@@ -229,3 +229,22 @@ fn execute_as_admin(
 | `crates/pks-storage/tests/table_handles_tests.rs` | pre-existing | S6 测试归位误迁：`use crate::PksDb` 在 pks-storage 无此类型（应属 pks-engine），编译断。归位待同事 |
 | `crates/pks-storage/tests/zset_view_invariant_tests.rs` | ✅ 已修 | 同类迁移残渣：`ChangeOp` 根导出缺失 → 改 `pks_storage::observe::ChangeOp` |
 | `column_chunk_secure_tests` | pre-existing | feature 配置校准：无 crypto-gm 时 3 个 provider 依赖测试失败；有 crypto-gm 时 `no_provider_returns_error` 前提被 feature 默认 provider 破坏。seal 层与块帧无关 |
+
+
+---
+
+## 补录（2026-08-27 夜：executor 域 35 项"待验证"全清）
+
+全量实跑结论：**30 项此前已绿**（S23.0 auth 包装等修复在早前批次已覆盖），
+**5 项真修**（全部是断言滞后于行为演进，非生产 bug）：
+
+| 文件 | 根因 | 修法 |
+|:---|:---|:---|
+| executor_crud_simple_tests | 空 filters Delete：一刀切保护已改 v1.6 意图治理（MetaWhyRequired） | 断言改锁 v1.6 首发半边 |
+| executor_coverage_supplement_tests | graph.rs 反向边注入（DSQP §3.3 双向 JOIN，同事 WIP）后 A→C 变 1 跳 | 期望 2 跳→1 跳（双向语义） |
+| executor_graph_altindex_camal_ops_tests | graph_query_degree 缺索引：ENGINE_ERROR 已改 §3.3 零报错（degree 0 + exists=false，同事 WIP） | 断言对齐零报错策略 |
+| executor_text_hybrid_ops_tests | HybridSearch 缺 vector：已改三层降级（auto_embed→BM25 fallback），不再 ValidationError | 断言锁 search_mode 降级标注 |
+| executor_submodules_boundary_tests | dry_run×危险操作：v1.6 下意图闸门（L1+L2）先于 dry_run——首发必 pending_confirmation，确认重放后才短路 | 重写为三段式顺序锚（缺 why 拒 / 带 why pending / 带 token 后 dry_run 短路） |
+
+注：graph.rs 反向边与零报错策略是同事未落库 WIP 的行为，本批测试按**目标语义**
+对齐（其落库后无需再改）。executor 域 S23.0 fail-closed 项至此全部关闭。

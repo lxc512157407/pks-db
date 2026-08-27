@@ -531,10 +531,17 @@ mod delete_tests {
         // Act
         let result = exec_as_admin(&db, &delete_req);
 
-        // Assert — 空 filters 触发全表保护：删除 0 行（total=0），不删全表。
-        // 要真删 3 行须带真值过滤条件（本测试锁定保护语义）。
+        // Assert — v1.6（plan37 行为变更 #3）：空 filters Delete 不再是
+        // 一刀切"删 0 行保护"，而是意图闸门治理——首发被拒 META_WHY_REQUIRED
+        // （要求 meta.why），带 why + confirm_token 确认重放后放行（真删全表）。
+        // 本测锁定新语义的首发半边：拒绝 + 正确错误码。
         let resp = result.expect("delete 应返回 Ok");
-        assert_eq!(resp.total, Some(0), "空过滤全表保护应拒绝删除: {resp:?}");
+        assert_eq!(resp.status, "error", "空 filters Delete 首发应被意图闸门拦");
+        assert_eq!(
+            resp.error_code,
+            Some(pks_db::protocol::DsqpErrorCode::MetaWhyRequired),
+            "应要求 meta.why: {resp:?}"
+        );
     }
 }
 
