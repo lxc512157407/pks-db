@@ -62,6 +62,7 @@
                   | "begin" | "commit" | "rollback"
                   | "dedup_check" | "dedup_find"
                   | "graph_add_edge" | "graph_query_edge" | "graph_query_degree" | "graph_top_nodes"
+                  | "graph_match" | "graph_khop" | "graph_shortest_path" | "graph_pagerank"
                   | "alt_index_build" | "alt_index_lookup" | "alt_index_stats"
                   | "camal_tune" | "camal_status"
                   | "kg_add_triple" | "kg_query" | "kg_path_query" | "kg_transitive_closure" | "kg_forward_reason" | "kg_stats"
@@ -72,7 +73,8 @@
                   | "vector_compact" | "vector_range_search" | "dedup_vector"
                   | "batch_vector_search" | "vector_merge" | "vector_stats"
                   | "create_view" | "drop_view" | "query_view"
-                  | "drop_table" | "metrics"
+                  | "drop_table" | "metrics" | "admin"
+                  | "spatial_search" | "spatial_knn" | "spatial_build_index" | "spatial_persist"
 
 <table> ::= <identifier>
 ```
