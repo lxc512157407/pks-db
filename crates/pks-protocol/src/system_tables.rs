@@ -58,6 +58,9 @@ pub const SYSTEM_TABLES: &[&str] = &[
     "__foreign_tables",
     "__mapping_templates",
     "__pks_identity_links",
+    // plan24 P0b：外部身份映射（auth/jwt_oauth.rs ensure 路径建表；承载
+    // iss+sub↔principal_id 绑定，超管 DML 面，协议面不可直访）。
+    "__pks_identity_map",
     // datafusion 迁移域两系统表（migration_tasks.rs / migration_scheduler.rs
     // 的内部 ensure 路径建表）：任务与调度元数据，B9 精确表名放行。
     "__migration_tasks",

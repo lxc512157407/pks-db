@@ -159,7 +159,9 @@ mcp-sdk = ["dep:rmcp", "dep:tower-service", "pks-mcp/mcp-sdk"]
 # Plan 24 P0b：JWT/OAuth 外部身份认证（__pks_identity_map，docs/features/token-identity-map.md）。
 # 关掉 = 现状（SM9/APIKey only）零影响。全部 RustCrypto 系纯 Rust（信创可 fork）。
 # sha2 已是非可选依赖，无需 dep: 门控。
-auth-oauth = ["dep:jsonwebtoken", "dep:rsa"]
+# 实现本体在 pks-auth（jwt_oauth.rs：验签+映射表+Principal 构造）；
+# pks-mcp 仅路由分支（http_security Bearer 链插 JWT 尝试）。20260825-todo 🟠-2 P0b 落地。
+auth-oauth = ["dep:jsonwebtoken", "dep:rsa", "pks-auth/auth-oauth", "pks-mcp/auth-oauth", "pks-engine/auth-oauth"]
 # SM2 PEM/PKCS#8 纯 Rust 序列化（Plan 15 S15.2，pks-crypto sm2/pkcs8.rs 已实现）
 sm2-pki = ["pks-crypto/sm2-pki"]
 # Plan 21 SM4 优化：查表 S-box feature（高性能，存在缓存时序侧信道风险）
@@ -651,6 +653,12 @@ required-features = ["manual-bench", "datafusion-integration"]
 [[example]]
 name = "q1_breakdown"
 path = "examples/q1_breakdown.rs"
+required-features = ["manual-bench", "datafusion-integration"]
+
+# 流自身吞吐探针：LazyChunkStream 单/多消费者排空速度（扫描并行度定位）
+[[example]]
+name = "probes_stream_throughput"
+path = "examples/probes_stream_throughput.rs"
 required-features = ["manual-bench", "datafusion-integration"]
 
 [[example]]

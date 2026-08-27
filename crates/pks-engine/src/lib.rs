@@ -1233,6 +1233,14 @@ pub(crate) fn build_hook_registry(
             // SQL 直写/内部写入绕闸场景缺戳即拦（fail-closed）。
             .with(Arc::new(IntentDefenseHook::new(Arc::clone(final_storage))));
         reg = inject_value_hot_hooks(reg, &attached, final_storage);
+        // plan24 P0b：JWT/OAuth 认证钩子——auth-oauth feature 门控（编译期
+        // 关闭 = 不存在）。运行时默认也沉默（未配 JWKS 时
+        // authenticate_credential 返回 None = oauth 面不介入既有认证链）。
+        #[cfg(feature = "auth-oauth")]
+        {
+            use crate::hooks::adapters::JwtAuthHook;
+            reg = reg.with(Arc::new(JwtAuthHook::new()));
+        }
         // D9: CDC 钩子——cdc_enabled 时注册，复用 capture_old_new 投递真实 after 载荷。
         // 统一走 PksHook 管道，替代原 WAL 转换旁路（after 恒空的问题）。
         if let Some(cdc) = cdc_manager {

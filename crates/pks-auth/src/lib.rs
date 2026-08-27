@@ -30,6 +30,8 @@
 
 pub mod column_security;
 pub mod identity_group;
+#[cfg(feature = "auth-oauth")]
+pub mod jwt_oauth;
 pub mod owner_stamp;
 pub mod principal;
 pub mod principal_context;
@@ -72,9 +74,17 @@ pub use session::{DEFAULT_SESSION_TTL_SECS, Session, SessionStore, SessionView};
 pub use user_registry::{
     SYS_CREDENTIALS, SYS_ROLES, SYS_USERS, UserEntry, UserRegistry,
     bump_epoch as bump_user_registry_epoch, credential_hash, ensure_user_tables,
-    global as global_user_registry,
+    global as global_user_registry, write_user_row,
 };
 #[cfg(feature = "crypto-gm")]
 pub use sm9_auth::{ReplayWindow, Sm9Authenticator, canonical_request, sm3_hash};
 #[cfg(feature = "crypto-gm")]
 pub use sm9_node::{NodeIdentity, SignedNodeMessage};
+/// Plan 24 P0b：JWT/OAuth 外部身份（Bearer 验签 + `__pks_identity_map`）。
+#[cfg(feature = "auth-oauth")]
+pub use jwt_oauth::{
+    IdentityMapEntry, IdentityMapRegistry, JwksKey, JwtAuthError, SYS_IDENTITY_MAP,
+    authenticate_bearer, ensure_identity_map_table, global_map_registry,
+    identity_map_entity_def, jwks_key_count, revoke_identity, set_expected_audience,
+    set_jwks_keys, upsert_identity_mapping,
+};

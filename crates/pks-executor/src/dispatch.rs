@@ -257,6 +257,8 @@ impl DsqpExecutor {
                 agent_id: principal.as_ref().map(|p| p.id.clone()).unwrap_or_default(),
                 ip: None,
                 principal_id: principal.as_ref().map(|p| p.id.clone()),
+                // executor 内部触发点无原始 HTTP 凭证（认证已在边界完成）——置空。
+                credential: String::new(),
             };
             let access_result = match result {
                 Ok(_) => crate::hooks::AccessResult::Success,

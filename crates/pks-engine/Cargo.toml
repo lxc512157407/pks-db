@@ -49,6 +49,8 @@ default = []
 # 与根包同名 feature 1:1 转发
 distributed = ["dep:pks-distributed", "pks-distributed/distributed", "pks-config/distributed", "pks-executor/distributed"]
 crypto-gm = ["pks-auth/crypto-gm", "pks-crypto/crypto-gm", "pks-bitcask/crypto-gm", "pks-executor/crypto-gm", "pks-distributed/crypto-gm"]
+# Plan 24 P0b 转发：JwtAuthHook（hooks/adapters.rs）验签输入依赖 pks-auth/auth-oauth
+auth-oauth = ["pks-auth/auth-oauth"]
 vector-search = ["pks-executor/vector-search", "pks-executor/fulltext"]
 graph = ["pks-executor/graph"]
 spatial = ["pks-executor/spatial"]

@@ -134,12 +134,22 @@ pub fn resolve_principal<B>(
             return (Some(p), "session");
         }
     }
-    // 2/3. Bearer：per-user Key 先验证（受限 Principal），不中再按全局 Key
-    // ≡ super_admin（check_auth 已保证能走到这里的 Bearer 在生产形态下
-    // 必是全局 Key；dev 模式维持宽松语义）
+    // 2/3/4. Bearer 链：per-user Key → JWT/OAuth（plan24 P0b，插件式，
+    //     见 authenticate_oauth 文档）→ 全局 Key ≡ super_admin。
+    //     JWT 分支失败即整体拒绝（fail-closed），不回落全局 Key。
     if let Some(bearer) = bearer_value(req) {
         if let Some(p) = crate::auth::user_registry::global().verify_api_key(&bearer) {
             return (Some(p), "api_key");
+        }
+        #[cfg(feature = "auth-oauth")]
+        if let Some(oauth) = authenticate_oauth(req) {
+            return match oauth {
+                Ok(p) => (Some(p), "oauth"),
+                Err(e) => {
+                    tracing::warn!(error = %e, "oauth bearer rejected (fail-closed)");
+                    (None, "jwt_rejected")
+                }
+            };
         }
         return (
             Some(crate::auth::Principal::super_admin("api-key-holder")),
@@ -209,6 +219,31 @@ pub fn auth_pass_with_user_keys<B>(req: &Request<B>, api_key: &Option<String>) -
     bearer_value(req)
         .map(|b| crate::auth::user_registry::global().verify_api_key(&b).is_some())
         .unwrap_or(false)
+}
+
+/// plan24 P0b：JWT/OAuth 认证面（`auth-oauth` feature 门控；关 = 编译不存在）。
+///
+/// 从请求提取 Bearer 凭证，交由 JwtAuthHook 插件（pks-engine hooks/adapters.rs，
+/// HookRegistry 已装实例）验签 + `__pks_identity_map` 映射。**插件优先**：
+/// 本函数不含任何 JWT 语义——只把凭证递给插件；钩子未装/未配 JWKS/凭证
+/// 非 JWT 形态 → None = oauth 面不存在，调用方走既有 SM9/APIKey 链。
+///
+/// 返回：
+/// - `Some(Ok(principal))` —— JWT 验证通过，调用方 scope 进 task-local。
+/// - `Some(Err(_))` —— JWT 形态凭证但验证失败（fail-closed：调用方必须回
+///   401，不得回落全局 Key 兜底——否则无效 token 提权）。
+#[cfg(feature = "auth-oauth")]
+pub fn authenticate_oauth<B>(req: &Request<B>) -> Option<Result<crate::auth::Principal, String>> {
+    let credential = req
+        .headers()
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())?
+        .to_string();
+    match pks_engine::hooks::adapters::JwtAuthHook::new().authenticate_credential(&credential) {
+        Some(Ok(p)) => Some(Ok(p)),
+        Some(Err(e)) => Some(Err(e.to_string())),
+        None => None,
+    }
 }
 
 /// B 类（安全类）配置热调的管理员门决策（plan26 1.4）。

@@ -19,6 +19,9 @@ default = []
 # 与根包 crypto-gm feature 1:1 转发（sm9_auth/sm9_node 模块门控；
 # 同时拉起 pks-crypto/crypto-gm 使 sm3/sm9 模块可用）
 crypto-gm = ["pks-crypto/crypto-gm"]
+# Plan 24 P0b：JWT/OAuth 外部身份（jwt_oauth.rs 门控——jsonwebtoken 验签 +
+# __pks_identity_map 映射表 + fail-closed Principal 构造）。关掉 = 零编译。
+auth-oauth = ["dep:jsonwebtoken", "dep:rsa"]
 
 [dependencies]
 pks-common = { path = "../pks-common" }
@@ -41,6 +44,13 @@ sha2 = "0.10"
 tracing = "0.1"
 # principal_ctx 的 task-local（"macros" 供 task_local! 宏、"rt" 供测试宏默认执行器）
 tokio = { version = "1", features = ["rt", "macros"] }
+# Plan 24 P0b（auth-oauth 门控）：JWT 解码/验签——RustCrypto 系纯 Rust，
+# 无 aws_lc_rs C 依赖；rsa 供 JWKS/PEM 公钥解析。版本与根包逐字一致。
+# use_pem 必须：PEM 公钥注入（from_rsa_pem）在 use_pem feature 门下。
+jsonwebtoken = { version = "=9.3.0", default-features = false, features = ["use_pem"], optional = true }
+rsa = { version = "=0.9", optional = true }
+# jwt_oauth.rs 错误枚举 derive（与全库 PksError 惯例一致）
+thiserror = "2"
 
 [dev-dependencies]
 rstest = "0.26.1"
