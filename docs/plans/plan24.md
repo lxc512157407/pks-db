@@ -5,9 +5,10 @@
 > **铁律**：AGENTS.md — 插件优先、feature 化、禁 git reset、先验证再断言、禁全量 lib test
 > **进度（2026-08-27）**：P0/P0a/P1 轨 A+轨 B 全部落地；**P0b = commit
 > `c9923435`**（JWT/OAuth Token 面，JwtAuthHook 插件式）；**P1 轨 B =
-> `200b43a7`**（向量行级 owner pre-filter）；**P2 立项 =
-> [`plan38-policy-observability-delegation.md`](plan38-policy-observability-delegation.md)**
-> （policy EXPLAIN / identity EAV 委派 / 条件脱敏，独立验收）。
+> **P2 = plan38 已收官**（
+> [`plan38-policy-observability-delegation.md`](plan38-policy-observability-delegation.md)：
+> S1 EXPLAIN `ee51bcd2` / S2 EAV 委派 `669993fa` / S3 条件脱敏 `536b956b`）。
+> **plan24 至此全部完成**（P0/P0a/P0b/P1-A/P1-B/P2）。
 
 ---
 
