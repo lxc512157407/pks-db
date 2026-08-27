@@ -3,8 +3,8 @@
 //! 将 `Vec<HashMap<String, Value>>` 编码为 Arrow IPC stream 的 base64。
 //! 返回 None 表示数据为空（语义 = 空结果集，不触发编码）。
 
-use serde_json::Value;
-use std::collections::HashMap;
+
+
 
 #[cfg(feature = "payload_formats")]
 pub fn encode_data_arrow(data: &[HashMap<String, Value>]) -> Option<String> {

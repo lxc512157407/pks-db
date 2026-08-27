@@ -8,12 +8,12 @@
 //! - **TTL**：默认 5 分钟（spec RECOMMENDED），过期 → CONFIRM_INVALID。
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{ Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::error::PksResult;
+
 
 /// token 默认 TTL（秒）。spec §10.3.16：5 分钟（RECOMMENDED）。
 pub const DEFAULT_TOKEN_TTL_SECS: u64 = 5 * 60;

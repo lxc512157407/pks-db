@@ -26,7 +26,7 @@ use datafusion::common::Result;
 use datafusion::logical_expr::Expr;
 use datafusion::logical_expr::{TableProviderFilterPushDown, TableType};
 use datafusion::physical_plan::ExecutionPlan;
-use std::any::Any;
+
 use std::sync::{Arc, RwLock};
 
 /// 外部数据源类型。

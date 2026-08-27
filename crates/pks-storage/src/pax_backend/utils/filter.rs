@@ -6,7 +6,7 @@
 
 use crate::columnar_store::{ColumnBlock, ColumnValue};
 use pks_gpu::gpu::{FilterOp, FilterValue};
-use pks_common::error::{PksError, PksResult};
+use pks_common::error::{ PksResult};
 use pks_common::value::Row;
 use serde_json::Value;
 use std::collections::HashMap;

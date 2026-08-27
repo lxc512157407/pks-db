@@ -35,9 +35,9 @@ use crate::datafusion::migration_tasks::{
 };
 use crate::engine::PksDb;
 use crate::entity::{EntityDef, FieldDef, FieldType};
-use crate::error::{PksError, PksResult};
+use crate::error::PksResult;
 use crate::net_guard::validate_safe_url;
-use crate::storage::pks_backend::{CompactValue, StorageBackend};
+use crate::storage::pks_backend::CompactValue;
 use chrono::{DateTime, Datelike, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

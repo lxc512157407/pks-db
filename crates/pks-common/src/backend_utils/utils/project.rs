@@ -1,7 +1,7 @@
 #![allow(clippy::items_after_test_module)]
 /// 字段投影和值转换
 use crate::value::{CompactValue, Row};
-use serde_json::Value;
+
 use smallvec::SmallVec;
 use std::collections::HashMap;
 use std::sync::Arc;

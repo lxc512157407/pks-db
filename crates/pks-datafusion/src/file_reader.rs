@@ -13,7 +13,7 @@ use crate::datafusion::{PksSessionContext, quote_ident};
 use crate::error::{PksError, PksResult};
 use calamine::Data;
 use datafusion::arrow::array::{
-    BooleanArray, Date32Array, Float64Array, Int64Array, StringArray, TimestampSecondArray,
+    BooleanArray, Float64Array, Int64Array, StringArray, TimestampSecondArray,
 };
 use datafusion::arrow::datatypes::{DataType, Field, Schema, SchemaRef, TimeUnit};
 use datafusion::arrow::record_batch::RecordBatch;

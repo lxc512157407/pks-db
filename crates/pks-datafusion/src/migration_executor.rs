@@ -29,7 +29,7 @@
 use crate::datafusion::migration_tasks::VersionStatus;
 use crate::datafusion::{
     CopyEngine, CopyStats, MigrationVersion, PksSessionContext, TaskStatus, WriteMode,
-    create_version, fail_task, get_task, quote_ident, update_task_progress, update_task_status,
+    create_version, fail_task, quote_ident, update_task_progress, update_task_status,
 };
 use crate::engine::PksDb;
 use crate::error::PksResult;

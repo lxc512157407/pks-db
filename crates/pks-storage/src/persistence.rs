@@ -1,7 +1,7 @@
 /// 持久化恢复测试
 ///
 /// 覆盖写入→关闭→重新打开→验证数据完整性的场景
-use pks_bitcask::bitcask::engine::PksEngine;
+
 
 #[test]
 fn test_persistence_basic() {
