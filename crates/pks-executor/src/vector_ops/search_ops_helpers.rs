@@ -36,7 +36,42 @@ pub(super) fn match_binary_meta(meta_bytes: &[u8], filters: &HashMap<String, Val
 }
 
 /// 值匹配：二进制值（字符串形式）vs JSON Value
+///
+/// plan24 P1-B：支持操作子对象形态——`{"$in": [v1, v2, ...]}`（归属组过滤
+/// 注入的数组语义，owner_read_decision::Inject 产出该形态）。普通标量匹配
+/// 行为不变。
+///
+/// 注意编码约定：`meta_codec::encode_meta_from_json` 用 `Value::to_string()`
+/// 序列化值——字符串值的存储形态**带 JSON 引号**（`"tag"` 存为 `"\"tag\""`）。
+/// 比较前须先把 actual 做 JSON 反序列化剥引号（失败则按原文比对，兼容既有
+/// 裸串写入方）。
 pub(super) fn value_match_str(actual: &str, expected: &Value) -> bool {
+    match expected {
+        // $in 数组：actual 须与数组任一元素（按标量规则）相等。
+        Value::Object(map) => {
+            if let Some(Value::Array(candidates)) = map.get("$in") {
+                candidates.iter().any(|c| value_match_scalar(actual, c))
+            } else {
+                false
+            }
+        }
+        scalar => value_match_scalar(actual, scalar),
+    }
+}
+
+/// actual 按 JSON 字符串解码（去引号）；非合法 JSON 或非字符串 → 原文。
+fn unquote(actual: &str) -> &str {
+    let trimmed = actual.trim();
+    if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+        &trimmed[1..trimmed.len() - 1]
+    } else {
+        actual
+    }
+}
+
+/// 标量等值比较（$in 以外的既有语义，原样保留 + 去引号容错）。
+fn value_match_scalar(actual: &str, expected: &Value) -> bool {
+    let actual = unquote(actual);
     match expected {
         Value::String(s) => actual == s,
         Value::Number(n) => {

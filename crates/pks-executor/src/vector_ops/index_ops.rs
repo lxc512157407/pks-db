@@ -60,10 +60,34 @@ impl DsqpExecutor {
         }
 
         let dim = vector.len();
-        let meta = data
-            .get("$vector_meta")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
+        // plan24 P1-B：向量索引行级归属——把行侧归属章（_pks_owner，写入路径
+        // 已由 stamp_insert_row 盖好）注入向量元数据。行数据进 storage 前后
+        // 归属值一致，这里从 data 透传；查询侧 owner 决策注入 filters 后由
+        // match_binary_meta 在 ANN 候选筛选时过滤（pre-filter 语义）。
+        // 表无归属列 / off 档 / 超管写 → data 无 _pks_owner → 注入空（不裁剪）。
+        let meta = {
+            let base = data
+                .get("$vector_meta")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            match data.get(crate::auth::OWNER_FIELD).and_then(|v| v.as_str()) {
+                Some(owner) => {
+                    let mut obj = serde_json::Map::new();
+                    if let Some(b) = &base
+                        && let Ok(serde_json::Value::Object(m)) =
+                            serde_json::from_str::<serde_json::Value>(b)
+                    {
+                        obj = m;
+                    }
+                    obj.insert(
+                        crate::auth::OWNER_FIELD.to_string(),
+                        serde_json::Value::String(owner.to_string()),
+                    );
+                    Some(serde_json::Value::Object(obj).to_string())
+                }
+                None => base,
+            }
+        };
         let store_key = Self::vector_store_key(table, Some(field_name));
 
         let mut stores = self

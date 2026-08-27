@@ -55,6 +55,20 @@ impl DsqpExecutor {
         }
 
         let k = req.top_k.unwrap_or(10);
+
+        // plan24 P1-B：向量行级 owner pre-filter——与 Select 读路径共用
+        // apply_owner_read_filter 的 strip-then-inject 语义。Inject(组) 转
+        // {"$in":[...]} 进 filters，由 match_binary_meta 在 ANN 候选筛选时
+        // 按向量元数据过滤（写入侧 index_single_vector_field 已把归属章注入
+        // 元数据）；DenyAll → fail-closed 拒绝；Skip → 原语义不变。
+        let mut effective_filters = req.filters.clone();
+        crate::auth::apply_owner_read_filter(
+            &mut effective_filters,
+            &req.table,
+            self.get_entity(&req.table)
+                .is_some_and(|e| crate::auth::has_owner_field(&e.fields)),
+        )?;
+
         let _index_read_guard = self.index_rebuild_lock.read();
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
 
@@ -93,7 +107,7 @@ impl DsqpExecutor {
         let query_norm = query.iter().map(|x| x * x).sum::<f32>().sqrt();
         let features = QueryFeatures {
             query_norm,
-            filter_count: req.filters.len(),
+            filter_count: effective_filters.len(),
             top_k: k,
             dataset_size: store.len(),
             dimensions: query.len(),
@@ -146,7 +160,7 @@ impl DsqpExecutor {
             user_algo,
             query.len(),
             k,
-            req.filters.len(),
+            effective_filters.len(),
             store.len(),
             self.workload_tuner(),
         );
@@ -159,7 +173,7 @@ impl DsqpExecutor {
             &algorithm,
             query,
             k,
-            &req.filters,
+            &effective_filters,
             expansion,
             metric,
         );
@@ -190,8 +204,8 @@ impl DsqpExecutor {
                 dim: query.len(),
                 k,
                 total_vectors: store.len(),
-                has_filter: !req.filters.is_empty(),
-                filter_count: req.filters.len(),
+                has_filter: !effective_filters.is_empty(),
+                filter_count: effective_filters.len(),
                 latency_us,
             },
         );
