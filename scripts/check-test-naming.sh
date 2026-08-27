@@ -64,10 +64,13 @@ check_file() {
         return
     fi
 
-    # 规则4: 文件名长度 20-50 字符
+    # 规则4: 文件名长度 12-50 字符
+    # 下限 2026-08-27 从 20 降到 12：docs/TEST_STANDARDS.md §2 的规范形态是
+    # {module}_tests.rs——sm3_tests/cli_tests 等 13-19 字符历史名完全合规，
+    # 20 下限是脚本自设的过严约束（56 个存量假阳性）。上限 50 不变。
     local len=${#basename}
-    if [ $len -lt 20 ] || [ $len -gt 50 ]; then
-        echo "⚠️  长度异常: $basename ($len 字符，应为 20-50)"
+    if [ $len -lt 12 ] || [ $len -gt 50 ]; then
+        echo "⚠️  长度异常: $basename ($len 字符，应为 12-50)"
         ERRORS=$((ERRORS + 1))
         return
     fi
