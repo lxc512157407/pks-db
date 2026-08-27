@@ -1346,6 +1346,108 @@ fn run_queries(ctx: &PksSessionContext, rt: &tokio::runtime::Runtime) -> Vec<Que
 // 报告生成
 // ════════════════════════════════════════════════════════════════
 
+/// plan36 §9：N 轮结果合并——逐查询取 elapsed_ms 中位数（行数取众数即任一
+/// 轮的成功行数；错误以「任一轮出错即记错」保守口径）。
+fn median_merge_rounds(rounds: Vec<Vec<QueryResult>>) -> Vec<QueryResult> {
+    use std::collections::HashMap;
+    let by_label: HashMap<&'static str, Vec<&QueryResult>> = {
+        let mut m: HashMap<&'static str, Vec<&QueryResult>> = HashMap::new();
+        for r in &rounds {
+            for q in r {
+                m.entry(q.label).or_default().push(q);
+            }
+        }
+        m
+    };
+    // 保序：以第 1 轮的查询顺序为准
+    let mut merged = Vec::with_capacity(rounds[0].len());
+    for q in &rounds[0] {
+        let samples = &by_label[q.label];
+        let mut times: Vec<f64> = samples.iter().map(|s| s.elapsed_ms).collect();
+        times.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let mid = times.len() / 2;
+        let median = if times.len() % 2 == 1 {
+            times[mid]
+        } else {
+            (times[mid - 1] + times[mid]) / 2.0
+        };
+        let first_ok = samples.iter().find(|s| s.error.is_none());
+        merged.push(QueryResult {
+            label: q.label,
+            sql: q.sql,
+            rows_returned: first_ok.map(|s| s.rows_returned).unwrap_or(0),
+            elapsed_ms: median,
+            error: samples.iter().all(|s| s.error.is_some()).then(|| {
+                samples[0].error.clone().unwrap_or_default()
+            }),
+        });
+    }
+    merged
+}
+
+/// plan36 §9：22 查询几何平均（对失败查询跳过——几何平均对零/负无定义，
+/// 部分失败时在报告标注成功数）。
+fn geomean_of(results: &[QueryResult]) -> f64 {
+    let times: Vec<f64> = results
+        .iter()
+        .filter(|r| r.error.is_none() && r.elapsed_ms > 0.0)
+        .map(|r| r.elapsed_ms)
+        .collect();
+    if times.is_empty() {
+        return 0.0;
+    }
+    let log_sum: f64 = times.iter().map(|t| t.ln()).sum();
+    (log_sum / times.len() as f64).exp()
+}
+
+/// plan36 §9：进程峰值 RSS（Windows 进程内存口径，返回 MB；不可得 = 0）。
+fn peak_rss_mb() -> f64 {
+    // PROCESS_MEMORY_COUNTERS/PeakWorkingSetSize via GetProcessMemoryInfo
+    #[repr(C)]
+    struct Counters {
+        cb: u32,
+        page_fault_count: u32,
+        peak_working_set_size: usize,
+        working_set_size: usize,
+        quota_peak_paged_pool_usage: usize,
+        quota_paged_pool_usage: usize,
+        quota_peak_non_paged_pool_usage: usize,
+        quota_non_paged_pool_usage: usize,
+        pagefile_usage: usize,
+        peak_pagefile_usage: usize,
+    }
+    unsafe extern "system" {
+        fn GetProcessMemoryInfo(
+            process: *mut core::ffi::c_void,
+            counters: *mut Counters,
+            cb: u32,
+        ) -> i32;
+    }
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut core::ffi::c_void;
+    }
+    let mut c = Counters {
+        cb: std::mem::size_of::<Counters>() as u32,
+        page_fault_count: 0,
+        peak_working_set_size: 0,
+        working_set_size: 0,
+        quota_peak_paged_pool_usage: 0,
+        quota_paged_pool_usage: 0,
+        quota_peak_non_paged_pool_usage: 0,
+        quota_non_paged_pool_usage: 0,
+        pagefile_usage: 0,
+        peak_pagefile_usage: 0,
+    };
+    let ok = unsafe {
+        GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb)
+    };
+    if ok != 0 {
+        c.peak_working_set_size as f64 / (1024.0 * 1024.0)
+    } else {
+        0.0
+    }
+}
+
 fn write_report(
     load_times: &[(&str, usize, f64)],
     query_results: &[QueryResult],
@@ -1424,6 +1526,23 @@ fn write_report(
         err_count,
         query_results.len()
     )?;
+    // plan36 §9 方法论件：几何平均 + 峰值 RSS + 口径标注（轮数/预热）。
+    let rounds = std::env::var("TPCH_ROUNDS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|n| *n >= 1)
+        .unwrap_or(1);
+    let warmed = std::env::var("TPCH_WARMUP").is_ok();
+    writeln!(
+        f,
+        "**几何平均：** {:.1}ms（{} 查询{}）｜**口径：** rounds={}{}",
+        geomean_of(query_results),
+        ok_count,
+        if err_count > 0 { "（失败项不计入）" } else { "" },
+        rounds,
+        if warmed { " + warmup" } else { "" },
+    )?;
+    writeln!(f, "**峰值 RSS：** {:.0}MB（进程 PeakWorkingSetSize）", peak_rss_mb())?;
 
     println!("\n📄 报告已写入 {}", path.display());
     Ok(())
@@ -1644,7 +1763,31 @@ fn main() {
     } else {
         PksSessionContext::new(&db)
     };
-    let query_results = run_queries(&ctx, &rt);
+    // ── plan36 §9 方法论件：预热首跑不计 + N 轮中位数 ──
+    // TPCH_WARMUP=1：22 查询先完整跑一遍（页缓存/计划缓存/JIT 热身），
+    // 结果丢弃；TPCH_ROUNDS=N（默认 1）：正式测量跑 N 轮，逐查询取中位数。
+    // 两开关独立——只开 ROUNDS 时首跑计入（旧行为）。
+    let rounds = std::env::var("TPCH_ROUNDS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|n| *n >= 1)
+        .unwrap_or(1);
+    if std::env::var("TPCH_WARMUP").is_ok() && rounds >= 1 {
+        println!("▶ [warmup] 预热轮（结果不计）...");
+        let _ = run_queries(&ctx, &rt);
+    }
+    let mut all_rounds: Vec<Vec<QueryResult>> = Vec::with_capacity(rounds);
+    for r in 1..=rounds {
+        if rounds > 1 {
+            println!("▶ [round {r}/{rounds}]");
+        }
+        all_rounds.push(run_queries(&ctx, &rt));
+    }
+    let query_results = if all_rounds.len() == 1 {
+        all_rounds.pop().expect("rounds>=1")
+    } else {
+        median_merge_rounds(all_rounds)
+    };
     println!();
 
     // ── 写报告 ──
@@ -2420,8 +2563,9 @@ fn pks_table_memtable(
         if chunk.num_rows() == 0 {
             continue;
         }
+        let schema = pks_db::datafusion::arrow_conv::fields_to_schema(&entity.fields);
         let batch = pks_db::datafusion::arrow_conv::columnar_chunk_into_record_batch(
-            chunk, &entity.fields,
+            chunk, &entity.fields, schema,
         )
         .expect("diff 地板列块转 Arrow");
         partitions.push(vec![batch]);
@@ -2487,8 +2631,9 @@ fn run_tpch_diff() {
             if chunk.num_rows() == 0 {
                 continue;
             }
+            let schema = pks_db::datafusion::arrow_conv::fields_to_schema(&entity.fields);
             let batch = pks_db::datafusion::arrow_conv::columnar_chunk_into_record_batch(
-                chunk, &entity.fields,
+                chunk, &entity.fields, schema,
             )
             .expect("转换");
             n += batch.num_rows();
@@ -2580,8 +2725,9 @@ fn run_tpch_diff() {
             if chunk.num_rows() == 0 {
                 continue;
             }
+            let schema = pks_db::datafusion::arrow_conv::fields_to_schema(&entity.fields);
             let batch =
-                pks_db::datafusion::arrow_conv::columnar_chunk_into_record_batch(chunk, &entity.fields)
+                pks_db::datafusion::arrow_conv::columnar_chunk_into_record_batch(chunk, &entity.fields, schema)
                     .expect("转换");
             n += batch.num_rows();
         }
