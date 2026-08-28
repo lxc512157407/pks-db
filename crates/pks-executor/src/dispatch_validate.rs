@@ -46,6 +46,8 @@ impl DsqpExecutor {
                 errors.push(serde_json::json!({
                     "field": key,
                     "issue": format!("field '{}' not in schema of table '{}'", key, req.table),
+                    "message": format!("field '{}' not in schema of table '{}'", key, req.table),
+                    "suggestion": format!("check schema or use a relation path like 'other_table.{}'", key),
                     "code": "FIELD_NOT_FOUND"
                 }));
             }
@@ -89,6 +91,8 @@ impl DsqpExecutor {
                 errors.push(serde_json::json!({
                     "field": key,
                     "issue": format!("unknown filter operator '{}', supported: {}", op, valid_ops.join(", ")),
+                    "message": format!("unknown filter operator '{}'", op),
+                    "suggestion": format!("supported operators: {}", valid_ops.join(", ")),
                     "code": "INVALID_FILTER_OPERATOR"
                 }));
             }
@@ -111,6 +115,9 @@ impl DsqpExecutor {
                     errors.push(serde_json::json!({
                         "field": field,
                         "issue": format!("select field '{}' not in table '{}'", field, req.table),
+                        "message": format!("select field '{}' not in table '{}'", field, req.table),
+                        "suggestion": format!(
+                            "remove it from select, or qualify a relation field as 'other_table.{}'", field),
                         "code": "FIELD_NOT_FOUND"
                     }));
                 }

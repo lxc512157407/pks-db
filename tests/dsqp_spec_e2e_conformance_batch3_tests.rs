@@ -331,7 +331,8 @@ fn c3_dry_run_invalid_field_reports_errors() {
 
     let v = call(&server, json!({"operation":"query","table":"docs",
                "select":["id","nonexistent_col_xyz"],"dry_run":true}));
-    // spec §dry_run：{valid:false, errors:[...]} 结构化返回而非异常
+    // spec §dry_run：{valid:false, errors:[{field,message,suggestion}]}
+    // 结构化返回而非异常（D15 定稿后 errors 明细含 message/suggestion）
     let valid_flag = v.get("valid").and_then(|b| b.as_bool());
     if let Some(valid) = valid_flag {
         assert!(
@@ -342,6 +343,10 @@ fn c3_dry_run_invalid_field_reports_errors() {
         assert!(
             s.contains("errors") || s.contains("issue"),
             "valid=false 时应有 errors 明细: {v}"
+        );
+        assert!(
+            s.contains("message") && s.contains("suggestion"),
+            "D15：errors 明细应含 message/suggestion（spec 形态）: {v}"
         );
     } else {
         // 实现未在 dry_run 上做 select 校验（宽松通过）——记录偏差不 fail

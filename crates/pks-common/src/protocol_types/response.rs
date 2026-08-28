@@ -97,6 +97,12 @@ pub struct DsqpResponse {
     /// 缺省（None）不序列化，非 watch 响应 wire 零变化。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub latest_id: Option<u64>,
+    // ── DSQP v1.6 变更响应（D3：rows_affected 一等字段）──
+    /// 写操作影响的行数（insert/update/delete/upsert 成功响应携带；
+    /// saga/pipeline 以 step_results 落账，不设本字段）。缺省不序列化，
+    /// 读路径 wire 零变化。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rows_affected: Option<u64>,
 }
 
 impl Default for DsqpResponse {
@@ -129,6 +135,7 @@ impl Default for DsqpResponse {
             response_format: None,
             data_arrow: None,
             latest_id: None,
+            rows_affected: None,
         }
     }
 }
@@ -172,6 +179,7 @@ impl DsqpResponse {
             response_format: None,
             data_arrow: None,
             latest_id: None,
+            rows_affected: None,
         }
     }
 
@@ -208,6 +216,7 @@ impl DsqpResponse {
             response_format: None,
             data_arrow: None,
             latest_id: None,
+            rows_affected: None,
         }
     }
 
@@ -250,6 +259,7 @@ impl DsqpResponse {
             response_format: None,
             data_arrow: None,
             latest_id: None,
+            rows_affected: None,
         }
     }
 
@@ -393,6 +403,7 @@ impl DsqpResponse {
             response_format: None,
             data_arrow: None,
             latest_id: None,
+            rows_affected: None,
         }
     }
 
@@ -428,6 +439,7 @@ impl DsqpResponse {
             response_format: None,
             data_arrow: None,
             latest_id: None,
+            rows_affected: None,
         }
     }
 
@@ -472,6 +484,7 @@ impl DsqpResponse {
             response_format: None,
             data_arrow: None,
             latest_id: None,
+            rows_affected: None,
         }
     }
 }

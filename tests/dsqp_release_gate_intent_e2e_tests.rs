@@ -746,7 +746,7 @@ fn ri_response_format_arrow_roundtrip() {
     assert_eq!(v["data"].as_array().map(|a| a.len()), Some(0), "data 应为空: {v}");
 }
 
-/// §10.3.11：trace_id 传递回显 + 服务端自动生成（D2 收口后）。
+/// §10.3.11 现状→定稿：trace_id 传递回显 + 服务端自动生成（D2 收口后）。
 #[test]
 fn ri_trace_id_echo_and_autogen() {
     let db = setup_db();
@@ -785,4 +785,39 @@ fn ri_idempotency_key_replay_single_exec() {
     // 行数仍为 1（未重复执行）
     let q = call(&server, json!({"operation":"query","table":"t1","filters":{"id":7}}));
     assert_eq!(q["total"], json!(1), "幂等不重复执行: {q}");
+}
+
+/// §四 变更响应（D3 定稿）：写操作成功响应统一 rows_affected 一等字段；
+/// 读路径不设（wire 零变化）。
+#[test]
+fn ri_write_rows_affected_first_class_field() {
+    let db = setup_db();
+    let server = McpServer::new(db);
+    let _ = call(&server, json!({"operation":"admin","action":"create_table",
+        "table_name":"ra_t","fields":[
+            {"name":"id","field_type":"i64","primary_key":true},
+            {"name":"v","field_type":"string"}]}));
+
+    // insert 批量 3 行 → rows_affected=3
+    let v = call(&server, json!({"operation":"insert","table":"ra_t","data":[
+        {"id":1,"v":"a"},{"id":2,"v":"b"},{"id":3,"v":"c"}]}));
+    assert_eq!(v["status"], "success", "{v}");
+    assert_eq!(v["rows_affected"], json!(3), "insert 批量: {v}");
+
+    // update 命中 2 行 → rows_affected=2
+    let v = call(&server, json!({"operation":"update","table":"ra_t",
+        "filters":{"v":{"$in":["a","b"]}},"data":{"v":"z"}}));
+    assert_eq!(v["status"], "success", "{v}");
+    assert_eq!(v["rows_affected"], json!(2), "update: {v}");
+
+    // delete 带 filters 命中 3 行 → rows_affected=3
+    let v = call(&server, json!({"operation":"delete","table":"ra_t",
+        "filters":{"id":{">":0}}}));
+    assert_eq!(v["status"], "success", "{v}");
+    assert_eq!(v["rows_affected"], json!(3), "delete: {v}");
+
+    // 读路径不设（wire 零变化）
+    let v = call(&server, json!({"operation":"query","table":"ra_t"}));
+    assert_eq!(v["status"], "success", "{v}");
+    assert!(v.get("rows_affected").is_none(), "读路径不应设 rows_affected: {v}");
 }

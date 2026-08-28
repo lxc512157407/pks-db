@@ -501,7 +501,7 @@ impl DsqpExecutor {
         Some(Value::Object(obj))
     }
 
-    /// 丰富响应元数据：trace_id, has_more, integrity_hash
+    /// 丰富响应元数据：trace_id, has_more, integrity_hash, rows_affected
     fn enrich_response_metadata(&self, req: &DsqpRequest, response: &mut DsqpResponse) {
         let hash = self.last_integrity_hash();
         if hash != [0u8; 32] {
@@ -512,6 +512,26 @@ impl DsqpExecutor {
                 hex_str.push(HEX_CHARS[(byte & 0x0f) as usize] as char);
             }
             response.integrity_hash = Some(hex_str);
+        }
+
+        // §四 变更响应（D3）：写操作成功响应统一 rows_affected 一等字段——
+        // insert/update/delete/upsert/saga/pipeline 以 total/data.len 落账；
+        // 读路径不设（wire 零变化）。替代已删除的 inserted/updated/deleted 旧写法。
+        if response.error.is_none()
+            && matches!(
+                req.operation,
+                crate::protocol::DsqpOperation::Insert
+                    | crate::protocol::DsqpOperation::Update
+                    | crate::protocol::DsqpOperation::Delete
+                    | crate::protocol::DsqpOperation::Upsert
+                    | crate::protocol::DsqpOperation::BulkInsert
+                    | crate::protocol::DsqpOperation::BulkUpsert
+            )
+        {
+            let rows = response
+                .total
+                .unwrap_or(response.data.len() as u64);
+            response.rows_affected = Some(rows);
         }
 
         if let Some(ref tid) = req.trace_id {
