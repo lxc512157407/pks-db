@@ -20,10 +20,26 @@ struct Segment {
     b: f64,
 }
 
-/// Aeris Filter 主结构
-#[derive(Debug, Clone)]
-pub struct AerisFilter {
+/// 分段线性模型 + 新鲜度标志（惰性重训的载体，见 `AerisModel::dirty`）
+#[derive(Debug, Clone, Default)]
+struct AerisModel {
     segments: Vec<Segment>,
+    /// 数据已变但模型未重训——add_block O(1) 只置脏，query_range 首查重训
+    dirty: bool,
+}
+
+/// Aeris Filter 主结构
+///
+/// 训练时机（2026-08-28 重设计，plan36 §11.4）：`add_block` 曾每块全量
+/// `train()`（O(n)）——在线写入路径（register_block 每 1024 行一块）累计
+/// O(n²)，SF=100 lineitem 物化 7 小时的同源病灶。现改为**惰性重训**：
+/// 写侧 O(1) 置脏，读侧（query_range/query_point）首次查询付一次 O(n)。
+/// 语义逐位不变（查询永远看到含全部已注册块的模型）。`AerisModel` 包
+/// `parking_lot::Mutex` 保 Sync（AerisFilter 嵌在 `Arc<Mutex<PaxTable>>`，
+/// RefCell 不可用）；锁只护模型读写，重训在锁内做（无并发放大：重训
+/// 幂等，竞争者醒来看到干净模型直接用）。
+#[derive(Debug)]
+pub struct AerisFilter {    model: parking_lot::Mutex<AerisModel>,
     block_mins: Vec<i64>,
     block_maxs: Vec<i64>,
     num_blocks: usize,
@@ -37,13 +53,27 @@ impl Default for AerisFilter {
     }
 }
 
+/// 手动 Clone：Mutex 不 Clone，锁内模型克隆进新锁（块元数据 Vec 各自克隆）
+impl Clone for AerisFilter {
+    fn clone(&self) -> Self {
+        let model = self.model.lock().clone();
+        AerisFilter {
+            model: parking_lot::Mutex::new(model),
+            block_mins: self.block_mins.clone(),
+            block_maxs: self.block_maxs.clone(),
+            num_blocks: self.num_blocks,
+            max_error: self.max_error,
+        }
+    }
+}
+
 impl AerisFilter {
     /// 创建空的 AerisFilter 实例
     ///
     /// 初始状态无任何块和分段模型，需要通过 `build()` 或 `add_block()` 填充数据。
     pub fn new() -> Self {
         AerisFilter {
-            segments: Vec::new(),
+            model: parking_lot::Mutex::new(AerisModel::default()),
             block_mins: Vec::new(),
             block_maxs: Vec::new(),
             num_blocks: 0,
@@ -66,14 +96,17 @@ impl AerisFilter {
             block_maxs.truncate(min_len);
         }
         let num = block_mins.len();
-        let mut f = AerisFilter {
-            segments: Vec::new(),
+        let f = AerisFilter {
+            model: parking_lot::Mutex::new(AerisModel::default()),
             block_mins,
             block_maxs,
             num_blocks: num,
             max_error: 2,
         };
-        f.train();
+        // 一次性构建：急切训练（数据全量在手，无后续追加路径的批量入口）
+        let mut m = f.model.lock();
+        f.train_locked(&mut m);
+        drop(m);
         f
     }
 
@@ -82,7 +115,9 @@ impl AerisFilter {
     /// B46: 模型使用块的中点 (min+max)/2 而非仅 block_mins，
     /// 因为查询 key 可能落在 [mins[i], maxs[i]] 范围内，
     /// 仅用 mins 训练会导致对靠 maxs 端的 key 预测偏差超过 max_error。
-    fn train(&mut self) {
+    ///
+    /// 调用方须持有 `self.model` 锁（惰性重训在锁内执行）。
+    fn train_locked(&self, m: &mut AerisModel) {
         // B120: 校验内部数据一致性，防止 num_blocks 与实际数组长度不匹配导致越界
         let mins_len = self.block_mins.len();
         let maxs_len = self.block_maxs.len();
@@ -95,10 +130,10 @@ impl AerisFilter {
             );
             return;
         }
-        self.segments.clear();
+        m.segments.clear();
         if self.num_blocks < 2 {
             if self.num_blocks == 1 {
-                self.segments.push(Segment {
+                m.segments.push(Segment {
                     key_start: self.block_mins[0],
                     key_end: self.block_maxs[0],
                     block_start: 0,
@@ -115,73 +150,89 @@ impl AerisFilter {
             .map(|i| (self.block_mins[i] as f64 + self.block_maxs[i] as f64) / 2.0)
             .collect();
 
-        self.greedy_segment(&mid_keys);
-    }
-
-    /// 贪心分段：每段内误差不超过 max_error
-    fn greedy_segment(&mut self, mid_keys: &[f64]) {
+        // 贪心分段（每段内误差 ≤ max_error）——从 greedy_segment/segment_exceeds_error/
+        // finish_segment 抽平为单层循环（原三 helper 的代码逐位等价，抽平为服务
+        // `&self + &mut AerisModel` 拆分）。
         let mut seg_start = 0;
         for i in 1..self.num_blocks {
-            let need_split = self.segment_exceeds_error(mid_keys, seg_start, i);
+            // segment_exceeds_error(mid_keys, seg_start, i)
+            let need_split = {
+                let ks = mid_keys[seg_start];
+                let ke = mid_keys[i];
+                if (ke - ks).abs() < 1e-9 {
+                    false
+                } else {
+                    let k = (i as f64 - seg_start as f64) / (ke - ks);
+                    let b = seg_start as f64 - k * ks;
+                    let mut max_err = 0.0f64;
+                    for (offset_j, &mk) in mid_keys[seg_start..=i].iter().enumerate() {
+                        let j = seg_start + offset_j;
+                        let err = (k * mk + b - j as f64).abs();
+                        if err > max_err {
+                            max_err = err;
+                        }
+                    }
+                    max_err > self.max_error as f64
+                }
+            };
             if need_split && i > seg_start + 1 {
-                self.finish_segment(mid_keys, seg_start, i - 1);
+                // finish_segment(seg_start, i-1)
+                let ks = mid_keys[seg_start];
+                let ke = mid_keys[i - 1];
+                let (k, b) = if (ke - ks).abs() < 1e-9 {
+                    (0.0, seg_start as f64)
+                } else {
+                    let k = ((i - 1) as f64 - seg_start as f64) / (ke - ks);
+                    let b = seg_start as f64 - k * ks;
+                    (k, b)
+                };
+                // BugHunt-02: key_start/key_end 取段内所有块的实际 min/max
+                let key_start = self.block_mins[seg_start..i].iter().copied().min().unwrap_or(i64::MAX);
+                let key_end = self.block_maxs[seg_start..i].iter().copied().max().unwrap_or(i64::MIN);
+                m.segments.push(Segment {
+                    key_start,
+                    key_end,
+                    block_start: seg_start,
+                    block_end: i - 1,
+                    k,
+                    b,
+                });
                 seg_start = i - 1;
             }
         }
-        self.finish_segment(mid_keys, seg_start, self.num_blocks - 1);
+        // finish_segment(seg_start, num_blocks-1)（段尾块索引用 i-1 与循环内同式）
+        {
+            let start = seg_start;
+            let end = self.num_blocks - 1;
+            let ks = mid_keys[start];
+            let ke = mid_keys[end];
+            let (k, b) = if (ke - ks).abs() < 1e-9 {
+                (0.0, start as f64)
+            } else {
+                let k = (end as f64 - start as f64) / (ke - ks);
+                let b = start as f64 - k * ks;
+                (k, b)
+            };
+            let key_start = self.block_mins[start..=end].iter().copied().min().unwrap_or(i64::MAX);
+            let key_end = self.block_maxs[start..=end].iter().copied().max().unwrap_or(i64::MIN);
+            m.segments.push(Segment {
+                key_start,
+                key_end,
+                block_start: start,
+                block_end: end,
+                k,
+                b,
+            });
+        }
+        m.dirty = false;
     }
 
-    /// 检查 [seg_start, i] 段的线性拟合误差是否超过 max_error
-    fn segment_exceeds_error(&self, mid_keys: &[f64], seg_start: usize, i: usize) -> bool {
-        let ks = mid_keys[seg_start];
-        let ke = mid_keys[i];
-        if (ke - ks).abs() < 1e-9 {
-            return false;
+    /// 惰性重训门：模型脏（add_block 后未训）则就地重建。调用方须持锁——
+    /// 并发竞争者串行进锁，后到者看到干净模型直接跳过（重训幂等）。
+    fn ensure_trained(&self, m: &mut AerisModel) {
+        if m.dirty {
+            self.train_locked(m);
         }
-        let k = (i as f64 - seg_start as f64) / (ke - ks);
-        let b = seg_start as f64 - k * ks;
-        let mut max_err = 0.0f64;
-        for (offset_j, &mk) in mid_keys[seg_start..=i].iter().enumerate() {
-            let j = seg_start + offset_j;
-            let predicted = k * mk + b;
-            let err = (predicted - j as f64).abs();
-            if err > max_err {
-                max_err = err;
-            }
-        }
-        max_err > self.max_error as f64
-    }
-
-    fn finish_segment(&mut self, mid_keys: &[f64], start: usize, end: usize) {
-        let ks = mid_keys[start];
-        let ke = mid_keys[end];
-        let (k, b) = if (ke - ks).abs() < 1e-9 {
-            (0.0, start as f64)
-        } else {
-            let k = (end as f64 - start as f64) / (ke - ks);
-            let b = start as f64 - k * ks;
-            (k, b)
-        };
-        // BugHunt-02: key_start/key_end 应取段内所有块的实际 min/max，
-        // 而非假设块按升序排列（block_mins[start] 和 block_maxs[end]）。
-        let key_start = self.block_mins[start..=end]
-            .iter()
-            .copied()
-            .min()
-            .unwrap_or(i64::MAX);
-        let key_end = self.block_maxs[start..=end]
-            .iter()
-            .copied()
-            .max()
-            .unwrap_or(i64::MIN);
-        self.segments.push(Segment {
-            key_start,
-            key_end,
-            block_start: start,
-            block_end: end,
-            k,
-            b,
-        });
     }
 
     /// 范围查询：返回可能包含 [low, high] 的块索引
@@ -192,14 +243,17 @@ impl AerisFilter {
         if low > high {
             return Vec::new();
         }
-        if self.segments.is_empty() {
+
+        let mut m = self.model.lock();
+        self.ensure_trained(&mut m);
+        if m.segments.is_empty() {
             return (0..self.num_blocks).collect();
         }
 
         let mut result = Vec::new();
         let mut seen = vec![false; self.num_blocks];
 
-        for seg in &self.segments {
+        for seg in &m.segments {
             // 快速排除段
             if seg.key_end < low || seg.key_start > high {
                 continue;
@@ -247,8 +301,10 @@ impl AerisFilter {
         self.block_mins.push(min_key);
         self.block_maxs.push(max_key);
         self.num_blocks += 1;
-        // 重建模型（分段线性拟合是 O(n)，非常快）
-        self.train();
+        // 惰性重训（2026-08-28 重设计）：只置脏，模型在下次 query_range 时重建。
+        // 旧版此处每块全量 train()，在线写入（每 1024 行一块）累计 O(n²)——
+        // SF=100 lineitem 物化 7 小时的同源病灶（plan36 §11.1/§11.4）。
+        self.model.lock().dirty = true;
     }
 
     /// 返回当前管理的块数量
