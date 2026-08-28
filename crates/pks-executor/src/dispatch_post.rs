@@ -538,25 +538,11 @@ impl DsqpExecutor {
             response.trace_id = Some(tid.clone());
         } else {
             // §10.3.11：请求未携带 trace_id 时服务端自动生成 UUID 回显
-            //（D2 收口：此前仅回显不生成——AI 侧无法串联无追踪请求）
-            response.trace_id = Some(format!(
-                "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
-                // 无 uuid 依赖：用纳秒时钟 + 实例 id + 请求哈希组 UUID 形态
-                {
-                    let n = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default();
-                    (n.as_secs() as u32) ^ (n.subsec_nanos())
-                },
-                (self.instance_id & 0xffff) as u16,
-                ((std::process::id() as u16) ^ 0x5a5a),
+            //（D2 收口：此前仅回显不生成——AI 侧无法串联无追踪请求；
+            // 生成实现收敛到 trace_id 模块，与缓存命中侧同源）
+            response.trace_id = Some(crate::trace_id::generate_trace_id(
+                self.instance_id,
                 (req.filters.len() as u16) ^ (req.data.to_string().len() as u16),
-                {
-                    let n = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default();
-                    n.as_nanos() as u64 & 0xffff_ffff_ffff
-                },
             ));
         }
 

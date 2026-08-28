@@ -412,6 +412,46 @@ fn rg_ambiguous_field_auto_qualify() {
     assert_eq!(v["data"][0], v2["data"][0], "推断与显式点号行为应一致");
 }
 
+/// spec §3.3 歧义处理原文形态：字段名多个关联表同名 → 全部返回，
+/// 自动点号区分（users.name + teachers.name 并列；零报错策略）。
+#[test]
+fn rg_ambiguous_field_multi_table_all_returned() {
+    let server = setup();
+    // 主表 students 关联 users 与 teachers（两表都有 name）
+    let _ = call(&server, json!({"operation":"admin","action":"create_table",
+        "table_name":"users2","fields":[
+            {"name":"id","field_type":"i64","primary_key":true},
+            {"name":"name","field_type":"string"}]}));
+    let _ = call(&server, json!({"operation":"admin","action":"create_table",
+        "table_name":"teachers","fields":[
+            {"name":"id","field_type":"i64","primary_key":true},
+            {"name":"name","field_type":"string"}]}));
+    let _ = call(&server, json!({"operation":"admin","action":"create_table",
+        "table_name":"students",
+        "fields":[
+            {"name":"sid","field_type":"i64","primary_key":true},
+            {"name":"user_id","field_type":"i64"},
+            {"name":"teacher_id","field_type":"i64"}],
+        "relations":[
+            {"target_table":"users2","key":"user_id","target_key":"id"},
+            {"target_table":"teachers","key":"teacher_id","target_key":"id"}]}));
+    let _ = call(&server, json!({"operation":"insert","table":"users2",
+        "data":{"id":1,"name":"张三"}}));
+    let _ = call(&server, json!({"operation":"insert","table":"teachers",
+        "data":{"id":1,"name":"张老师"}}));
+    let _ = call(&server, json!({"operation":"insert","table":"students",
+        "data":{"sid":1,"user_id":1,"teacher_id":1}}));
+
+    // 裸字段 name：students 无、users2 与 teachers 都有 → 全部展开返回
+    let v = call(&server, json!({
+        "operation":"query","table":"students","select":["name"]}));
+    assert_eq!(v["status"], "success", "多表同名全返回: {v}");
+    let row = serde_json::to_string(&v["data"][0]).unwrap_or_default();
+    assert!(row.contains("users2.name"), "应有 users2.name: {row}");
+    assert!(row.contains("teachers.name"), "应有 teachers.name: {row}");
+    assert!(row.contains("张三") && row.contains("张老师"), "两表数据并列: {row}");
+}
+
 // ══════════════════════════════════════════════════════════════════
 //  §2.5 事务：saga 补偿核验 / 显式 begin-commit-rollback / pipeline 部分失败
 // ══════════════════════════════════════════════════════════════════

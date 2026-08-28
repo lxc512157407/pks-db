@@ -300,23 +300,27 @@ impl super::McpServer {
             .get_entity(&table)
             .map(|e| e.fields.iter().map(|f| f.name.clone()).collect())
             .unwrap_or_default();
-        let mut relation_fields: HashMap<String, String> = HashMap::new();
+        // 字段 → 全部命中表（多表同名全返回形态：select 展开为多条限定名，
+        // spec §3.3"直接全部返回并用点号区分"；filters 取首表——过滤条件
+        // 多值无语义）。保持插入序（邻接边序）保证输出稳定。
+        let mut relation_field_tables: HashMap<String, Vec<String>> = HashMap::new();
         {
             let adj = self.db.relation_graph.adjacency.read();
             if let Some(edges) = adj.get(&table) {
                 for edge in edges {
                     if let Some(entity) = self.db.get_entity(&edge.target_table) {
                         for fld in &entity.fields {
-                            relation_fields
+                            relation_field_tables
                                 .entry(fld.name.clone())
-                                .or_insert_with(|| edge.target_table.clone());
+                                .or_default()
+                                .push(edge.target_table.clone());
                         }
                     }
                 }
             }
         }
         // 过滤条件：翻译数学运算符 → $ 运算符 + D7 歧义推断
-        //（裸字段不在主表、一跳关联表有同名 → 点号限定）
+        //（裸字段不在主表、一跳关联表有同名 → 点号限定；多命中取首表）
         let filters: HashMap<String, Value> = args
             .get("filters")
             .and_then(|v| serde_json::from_value::<HashMap<String, Value>>(v.clone()).ok())
@@ -327,9 +331,10 @@ impl super::McpServer {
                         if !k.contains('.')
                             && !k.starts_with('$')
                             && !main_field_names.contains(&k)
-                            && let Some(rel_table) = relation_fields.get(&k)
+                            && let Some(first) =
+                                relation_field_tables.get(&k).and_then(|t| t.first())
                         {
-                            (format!("{rel_table}.{k}"), v)
+                            (format!("{first}.{k}"), v)
                         } else {
                             (k, v)
                         }
@@ -361,27 +366,31 @@ impl super::McpServer {
             .collect();
         let has_object_fields = !main_object_fields.is_empty();
         // D7（续）：select 裸字段的歧义推断——材料（main_field_names/
-        // relation_fields）已在上方 filters 块构建，此处仅改写数组：
-        // 裸字段 + 主表无此列 + 关联表有 → 点号限定名（触发跨表投影）
+        // relation_field_tables）已在上方构建，此处改写数组：
+        // 裸字段 + 主表无此列 + 关联表有 → 展开为**每个命中表**的限定名
+        //（spec §3.3 多表同名"全部返回并用点号区分"）
         let select_arr: Option<Vec<Value>> = args.get("select").and_then(|v| v.as_array()).map(
             |arr| {
-                arr.iter()
-                    .take(MAX_SELECT_FIELDS)
-                    .map(|item| match item.as_str() {
-                        // 无点号的裸字段 + 主表无此列 + 关联表有 → 限定名
+                let mut out: Vec<Value> = Vec::with_capacity(arr.len());
+                for item in arr.iter().take(MAX_SELECT_FIELDS) {
+                    match item.as_str() {
                         Some(s) if !s.contains('.') => {
                             if !main_field_names.contains(s)
                                 && !main_object_fields.contains(s)
-                                && let Some(rel_table) = relation_fields.get(s)
+                                && let Some(tables) = relation_field_tables.get(s)
+                                && !tables.is_empty()
                             {
-                                json!(format!("{rel_table}.{s}"))
+                                for t in tables {
+                                    out.push(json!(format!("{t}.{s}")));
+                                }
                             } else {
-                                item.clone()
+                                out.push(item.clone());
                             }
                         }
-                        _ => item.clone(),
-                    })
-                    .collect()
+                        _ => out.push(item.clone()),
+                    }
+                }
+                out
             },
         );
         let fields: HashMap<String, Vec<String>> = select_arr

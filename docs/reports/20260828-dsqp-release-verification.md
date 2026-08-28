@@ -109,9 +109,21 @@
 > - **F52 D15 定稿**：dry_run errors 明细补 spec 形态 `{field, message, suggestion}`
 >（保留 issue/code 兼容旧消费方，超集双向兼容）。
 >
-> **F53 D7 落地（同日）**：spec §3.3 自动推断收口——18 套件 **379 过 / 0 败 / 0 ignore**。
-> **v1.6 spec 全条款验证矩阵清零**：52+1 项修复后无遗留 ignore 项；
-> `cargo check --lib` 绿；命名门禁 0 问题。
+> **F53 D7 落地（同日）**：spec §3.3 自动推断收口——v1.6 全条款验证矩阵清零。
+>
+> **质量抬升批次（F54-F56）**：
+> - **F54 多表同名全返回**：spec §3.3 原文形态收口——select 裸字段多关联表同名时
+>   展开为**全部**命中表的限定名并列返回（users.name + teachers.name），验收按
+>   spec 示例场景构造；filters 仍取首表（过滤多值无语义）。
+> - **F55 trace_id 正规化**：生成实现收敛到 `executor::trace_id` 单一模块
+>  （UUID v4 形态标注，纳秒时钟+实例序号+请求指纹三重唯一性），替换
+>   enrich/缓存命中两处自拼格式串（同源防漂移）。
+> - **F56 部署面真网络冒烟**：`http_network_smoke_tests`（serve_http 真实 TCP 监听
+>   + reqwest 真客户端）——覆盖 in-process 测试不可见的 socket/HTTP 解析/连接面，
+>   含 **EPMC-001 API Key 认证路径**（loopback 也强制 key，冒烟按生产语义带 key）、
+>   DSQP 建表/插入/查询全链路往返、SSE Content-Type 协商。验证报告 §七划界项补验。
+>
+> 终态：**19 套件 381 过 / 0 败 / 0 ignore**；`cargo check --lib` 绿；命名门禁 0 问题。
 
 ## 五、spec 澄清项（建议回写 dsqp.md，非实现缺陷）
 

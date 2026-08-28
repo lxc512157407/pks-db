@@ -368,19 +368,13 @@ impl DsqpExecutor {
             );
             if let Some(cached) = self.cache_manager.get_result(&fp) {
                 // trace_id 不随缓存回放：请求未携带时按本次请求重新生成
-                //（§10.3.11 服务端自动生成语义——缓存命中的响应仍属"本次请求"）
+                //（§10.3.11 服务端自动生成语义——缓存命中的响应仍属"本次请求"；
+                // 与 enrich 侧同源的 trace_id 模块实现）
                 let mut resp = (*cached).clone();
                 if req.trace_id.is_none() {
-                    let n = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default();
-                    resp.trace_id = Some(format!(
-                        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
-                        (n.as_secs() as u32) ^ n.subsec_nanos(),
-                        (self.instance_id & 0xffff) as u16,
-                        (std::process::id() as u16) ^ 0x5a5a,
+                    resp.trace_id = Some(crate::trace_id::generate_trace_id(
+                        self.instance_id,
                         (req.filters.len() as u16) ^ (req.data.to_string().len() as u16),
-                        n.as_nanos() as u64 & 0xffff_ffff_ffff
                     ));
                 }
                 // 自适应缓存追踪：精确值缓存命中
