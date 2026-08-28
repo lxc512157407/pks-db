@@ -99,7 +99,7 @@ pub(super) fn build_search_results(
 ) -> Vec<HashMap<String, Value>> {
     results
         .into_iter()
-        .filter(|r| threshold.is_none_or(|t| r.score <= t))
+        .filter(|r| threshold.is_none_or(|t| r.score >= t))
         .map(|r| {
             let mut row = HashMap::new();
             row.insert("_id".into(), json!(r.id));
@@ -120,7 +120,7 @@ pub(super) fn build_search_results_raw(
 ) -> Vec<HashMap<String, Value>> {
     results
         .into_iter()
-        .filter(|(_, score)| threshold.is_none_or(|t| *score <= t))
+        .filter(|(_, score)| threshold.is_none_or(|t| *score >= t))
         .map(|(id, score)| {
             let mut row = HashMap::new();
             row.insert("_id".into(), json!(id));

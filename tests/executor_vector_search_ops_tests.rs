@@ -235,25 +235,35 @@ fn vector_search_pagination_truncates() {
 // score_threshold 过滤（覆盖 L177 build_search_results_raw threshold）
 // ============================================================
 
-/// score_threshold 应过滤掉距离大于阈值的向量。
+/// score_threshold 按相似度方向过滤（D16 定稿：`_score >= t` 保留）。
 #[test]
 fn vector_search_score_threshold_filters_results() {
     let exec = make_executor_with_table("s8");
-    // 插入近（距离≈0）和远（距离≈10）的向量
-    insert_vector(&exec, "s8", v4(1.0, 0.0, 0.0, 0.0)); // 近
-    insert_vector(&exec, "s8", v4(10.0, 0.0, 0.0, 0.0)); // 远
+    // 插入近（相似度≈0.33，1/(1+2)）和远（相似度≈1/10）的向量
+    insert_vector(&exec, "s8", v4(1.0, 0.0, 0.0, 0.0)); // 近（与查询同向）
+    insert_vector(&exec, "s8", v4(10.0, 0.0, 0.0, 0.0)); // 远（距离 9）
 
+    // 宽阈值 0.05：两条的相似度都可能保留（HNSW 召回内）——仅验证不误杀
     let req = DsqpRequest {
         operation: DsqpOperation::VectorSearch,
         table: "s8".into(),
         vector: Some(v4(1.0, 0.0, 0.0, 0.0)),
-        score_threshold: Some(5.0), // 仅保留距离 ≤ 5 的
+        score_threshold: Some(0.05),
         ..Default::default()
     };
-
     let resp = exec.execute_vector_search(&req).expect("搜索应成功");
-    // 远向量被过滤，仅近向量留下
     assert!(resp.data.len() <= 2, "score_threshold 不应导致错误");
+
+    // 紧阈值 0.9：超出任何归一相似度（距离>0 即 <0.5 量级）→ 全滤
+    let req = DsqpRequest {
+        operation: DsqpOperation::VectorSearch,
+        table: "s8".into(),
+        vector: Some(v4(1.0, 0.0, 0.0, 0.0)),
+        score_threshold: Some(0.9),
+        ..Default::default()
+    };
+    let resp = exec.execute_vector_search(&req).expect("搜索应成功");
+    assert!(resp.data.is_empty(), "相似度阈值 0.9 应全滤: {:?}", resp.data);
 }
 
 // ============================================================

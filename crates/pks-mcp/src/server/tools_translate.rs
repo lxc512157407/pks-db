@@ -147,14 +147,33 @@ fn rewrite_math_keys(map: &serde_json::Map<String, Value>) -> Value {
 
 /// ["name", "age", "orders.amount"] → {"<main_table>": ["name", "age"], "orders": ["amount"]}
 #[doc(hidden)]
-pub fn parse_select(select: &[Value], main_table: &str) -> HashMap<String, Vec<String>> {
+/// 解析 select 数组为 {table: [fields]} 投影映射。
+///
+/// 点号语义判别（spec §四 + D6）：`a.b` 的 `a` 是**主表字段**（且类型为
+/// object）→ 嵌套路径，保留完整点号串进主表 fields（投影期逐段取值，
+/// 输出末段名）；否则按跨表字段（表名前缀）拆分——由 parse_select 的
+/// 调用方传入主表 object 字段集做判别（无 schema 信息时退化为纯拆分）。
+pub fn parse_select(
+    select: &[Value],
+    main_table: &str,
+    main_object_fields: Option<&std::collections::HashSet<&str>>,
+) -> HashMap<String, Vec<String>> {
     let mut fields: HashMap<String, Vec<String>> = HashMap::new();
     for item in select {
         if let Some(s) = item.as_str() {
             if let Some(dot_pos) = s.find('.') {
                 let (table_part, field_part) = s.split_at(dot_pos);
                 let field = &field_part[1..];
-                if !table_part.is_empty() && !field.is_empty() {
+                // D6：点号前缀是主表的 object 字段 → 嵌套字段路径（如
+                // address.city），整串保留给主表，投影期逐段取值
+                let is_nested = main_object_fields
+                    .is_some_and(|objs| objs.contains(table_part));
+                if is_nested {
+                    fields
+                        .entry(main_table.to_string())
+                        .or_default()
+                        .push(s.to_string());
+                } else if !table_part.is_empty() && !field.is_empty() {
                     fields
                         .entry(table_part.to_string())
                         .or_default()

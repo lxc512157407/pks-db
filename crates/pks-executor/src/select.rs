@@ -208,18 +208,38 @@ impl DsqpExecutor {
             return Ok((gsi_rows, true));
         }
         let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
-        match (filters.is_empty(), field_list) {
+        // D6：点号项（嵌套路径，如 address.city）不下推存储层——下推按顶层
+        // 列名合成会产出 null 列；只下推根字段，嵌套求值在 row_to_map。
+        let pushdown_fields: Option<Vec<String>> = field_list.map(|fl| {
+            let mut roots: Vec<String> = fl
+                .iter()
+                .filter(|f| !f.contains('.'))
+                .cloned()
+                .collect();
+            for f in fl.iter().filter(|f| f.contains('.')) {
+                if let Some(root) = f.split('.').next() {
+                    if !roots.iter().any(|r| r == root) {
+                        roots.push(root.to_string());
+                    }
+                }
+            }
+            roots
+        });
+        match (filters.is_empty(), pushdown_fields.as_ref().filter(|f| !f.is_empty())) {
             (true, Some(fields)) => {
                 // P1 optimization: projection pushdown
                 let rows = self.storage.scan_projected(&req.table, fields)?;
-                Ok((rows, false))
+                // 含嵌套路径时仍需 executor 投影（row_to_map 求值点号项）
+                let need_proj = field_list.is_some_and(|fl| fl.iter().any(|f| f.contains('.')));
+                Ok((rows, need_proj))
             }
             (false, Some(fields)) => {
                 // 投影+过滤组合：WHERE 过滤后只组装投影列（避免读全部列）
                 let rows = self
                     .storage
                     .scan_filtered_projected(&req.table, filters, fields)?;
-                Ok((rows, false))
+                let need_proj = field_list.is_some_and(|fl| fl.iter().any(|f| f.contains('.')));
+                Ok((rows, need_proj))
             }
             (false, None) if plan.fast_path => {
                 // A39: fast path - skip FilterOptimizer/FFX overhead

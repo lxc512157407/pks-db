@@ -346,17 +346,29 @@ fn rg_aggregate_having_spec_format() {
     assert_eq!(v["total"], json!(1), "having cnt>12 只留上海(13): {v}");
 }
 
-/// spec §四：select 嵌套字段 address.city（同记录内嵌套对象投影）。
+/// spec §四（D6 修复后）：select 嵌套字段 address.city——主表 address 声明
+/// 为 Json 字段时，点号路径按同记录嵌套对象投影，输出末段名。
 #[test]
-#[ignore = "D6: 嵌套字段投影未实现——点号被无条件按表名拆分"]
 fn rg_select_nested_field_projection() {
     let server = setup();
-    let _ = call(&server, json!({
-        "operation":"insert","table":"users",
-        "data":{"id":1,"name":"张三","address":{"city":"北京","street":"长安街"}}}));
+    let v = call(&server, json!({"operation":"admin","action":"create_table",
+        "table_name":"profiles",
+        "fields":[
+            {"name":"id","field_type":"i64","primary_key":true},
+            {"name":"name","field_type":"string"},
+            {"name":"address","field_type":"json"}]}));
+    assert_eq!(v["status"], "success", "建表（json 字段）: {v}");
+
     let v = call(&server, json!({
-        "operation":"query","table":"users","select":["name","address.city"]}));
-    assert_eq!(v["data"][0]["city"], json!("北京"), "{v}");
+        "operation":"insert","table":"profiles",
+        "data":{"id":1,"name":"张三","address":{"city":"北京","street":"长安街"}}}));
+    assert_eq!(v["status"], "success", "插入嵌套对象: {v}");
+
+    let v = call(&server, json!({
+        "operation":"query","table":"profiles","select":["name","address.city"]}));
+    assert_eq!(v["status"], "success", "嵌套投影: {v}");
+    assert_eq!(v["data"][0]["city"], json!("北京"), "末段名输出: {v}");
+    assert!(v["data"][0].get("street").is_none(), "未投影兄弟段: {v}");
 }
 
 /// spec §3.3：字段名多表同名时全部返回并自动加点号（零报错策略）。
@@ -1086,12 +1098,54 @@ fn rg_limits_transact_20_steps_exact_accepted() {
     assert_eq!(v["error_code"], "BATCH_LIMIT_EXCEEDED", "{v}");
 }
 
-/// spec §3.4（D16 升级为语义专项）：`_score` 实测为 exp(-d) 归一形态
-///（同向≈0.8、45°≈0.66，越大越相似=相似度语义），但过滤用 `score <= t`
-///（距离式方向）——语义矛盾：阈值越高保留的越不相似。需向量库专项设计
-///（度量方向与过滤方向配套定稿）后才能写稳定断言，暂保持 ignore。
+/// spec §3.4（D16 定稿）：`_score` 为相似度（越大越相关），
+/// `score >= t` 保留——阈值越高越严格，召回单调减少。
 #[test]
-#[ignore = "D16 升级: _score 为相似度形态而过滤为距离方向，语义矛盾待专项设计"]
 fn rg_vector_score_threshold_similarity_semantics() {
-    unimplemented!("score 度量方向与过滤方向配套定稿后再实现断言")
+    let db = PksDbBuilder::memory()
+        .with_admin_enabled(true)
+        .build()
+        .expect("build 应成功");
+    let server = McpServer::new(db);
+    let _ = call(&server, json!({"operation":"admin","action":"create_table",
+        "table_name":"docs",
+        "fields":[
+            {"name":"id","field_type":"i64","primary_key":true},
+            {"name":"content","field_type":"string","indexed":true}]}));
+
+    // v1 与查询向量同向（_score≈0.8）；v2 夹角 45°（≈0.66）；v3 正交（更低）
+    let q: Vec<f32> = vec![1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    for (id, v) in [
+        (1, q.clone()),
+        (2, vec![0.707, 0.707, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+        (3, vec![0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+    ] {
+        let r = call(&server, json!({"operation":"insert","table":"docs",
+            "data":{"id":id,"content":format!("doc{id}"),"$vector":v}}));
+        assert_eq!(r["status"], "success", "insert doc{id}: {r}");
+    }
+
+    // 无阈值基线：全部可见（HNSW 召回内）+ 排序契约（top-1 = 最相似）
+    let base = call(&server, json!({"operation":"query","table":"docs",
+        "vector":q,"top_k":10}));
+    assert_eq!(base["status"], "success", "{base}");
+    let n_base = base["total"].as_u64().unwrap_or(0);
+    if n_base >= 1 {
+        assert_eq!(base["data"][0]["_id"], json!(1),
+            "top-1 应为同向文档 id=1（排序守卫）: {}", base["data"][0]);
+    }
+
+    // 宽阈值 0.5：同向与 45° 保留（0.8/0.66 ≥ 0.5），正交被滤
+    let wide = call(&server, json!({"operation":"query","table":"docs",
+        "vector":q,"top_k":10,"score_threshold":0.5}));
+    assert_eq!(wide["status"], "success", "{wide}");
+    let n_wide = wide["total"].as_u64().unwrap_or(0);
+    assert_eq!(n_wide, 2, "相似度≥0.5 应保留 2 行: {wide}");
+
+    // 紧阈值 0.7：仅同向（0.8 ≥ 0.7）——阈值收紧召回单调减少
+    let tight = call(&server, json!({"operation":"query","table":"docs",
+        "vector":q,"top_k":10,"score_threshold":0.7}));
+    let n_tight = tight["total"].as_u64().unwrap_or(0);
+    assert_eq!(n_tight, 1, "相似度≥0.7 应仅同向行: {tight}");
+    assert!(n_tight < n_wide && n_wide <= n_base, "召回单调减少: {n_tight}<{n_wide}≤{n_base}");
 }

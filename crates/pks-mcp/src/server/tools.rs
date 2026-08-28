@@ -302,6 +302,24 @@ impl super::McpServer {
         // select 点号语法 → fields HashMap
         // 硬化：select 字段数上限，防止恶意超长数组构造巨大 HashMap
         const MAX_SELECT_FIELDS: usize = 256;
+        // D6：主表 JSON（object）字段集（嵌套路径判别依据——点号前缀命中
+        // 则视为同记录嵌套字段而非跨表字段）。schema 未加载时 None = 纯拆分退化。
+        let main_object_fields: std::collections::HashSet<String> = self
+            .db
+            .get_entity(&table)
+            .map(|e| {
+                e.fields
+                    .iter()
+                    .filter(|f| f.field_type == crate::entity::FieldType::Json)
+                    .map(|f| f.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let main_object_refs: std::collections::HashSet<&str> = main_object_fields
+            .iter()
+            .map(|s| s.as_str())
+            .collect();
+        let has_object_fields = !main_object_fields.is_empty();
         let fields: HashMap<String, Vec<String>> = args
             .get("select")
             .and_then(|v| v.as_array())
@@ -312,6 +330,11 @@ impl super::McpServer {
                         .cloned()
                         .collect::<Vec<_>>(),
                     &table,
+                    if main_object_refs.is_empty() {
+                        None
+                    } else {
+                        Some(&main_object_refs)
+                    },
                 )
             })
             .unwrap_or_default();

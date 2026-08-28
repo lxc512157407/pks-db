@@ -187,6 +187,14 @@ impl DsqpExecutor {
             results.iter().map(|r| (r.id, r.score)).collect()
         };
 
+        // 对外契约守卫：top-k 输出按相似度降序（spec §2.2 语义）。
+        // TransQL rerank 的探索噪声（在线学习冷启动期可能乱序）只允许
+        // 影响内部反馈，不允许破坏调用方对 top-1/顺序的依赖。
+        let mut ranked_results = ranked_results;
+        ranked_results.sort_by(|a, b| {
+            b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal)
+        });
+
         let mut data = build_search_results_raw(ranked_results, req.score_threshold, &store);
 
         // RL 反馈：根据结果质量更新参数（recall 近似 = 有效结果数 / k）

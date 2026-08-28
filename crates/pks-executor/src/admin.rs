@@ -201,6 +201,9 @@ fn execute_create_table(
             "string" | "str" => crate::entity::FieldType::String,
             "bool" | "boolean" => crate::entity::FieldType::Bool,
             "bytes" | "binary" => crate::entity::FieldType::Bytes,
+            // spec §四/§8.3：object 类型 = 嵌套字段（select/filters 点号路径
+            // 的 schema 判别依据，D6 连带补齐——此前建表无法声明 Json 字段）
+            "json" | "object" => crate::entity::FieldType::Json,
             _ => {
                 return Err(crate::error::PksError::ValidationError(format!(
                     "unknown field_type: {}",

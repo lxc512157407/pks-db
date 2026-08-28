@@ -105,6 +105,35 @@ pub(super) fn row_to_map(
                 .apply(k, &json_val)
                 .map(|secured| (k.to_string(), secured))
         })
+        // D6：嵌套字段投影——field_list 中的点号项（如 address.city，MCP
+        // 层按主表 Json 字段判别后保留整串）在顶层行值上逐段取值，以
+        // 末段名输出（spec §四：schema 的 object 类型 = 嵌套字段语义）。
+        .chain(nested_projections(row, field_list, security))
+        .collect()
+}
+
+/// 解析 field_list 中的点号路径项，在行值上逐段求值。
+fn nested_projections(
+    row: &Row,
+    field_list: Option<&Vec<String>>,
+    security: &FieldSecurity,
+) -> Vec<(String, Value)> {
+    let Some(fl) = field_list else {
+        return Vec::new();
+    };
+    fl.iter()
+        .filter(|f| f.contains('.'))
+        .filter_map(|path| {
+            let first = path.split('.').next()?;
+            let root_cv = row.iter().find(|(k, _)| *k == first)?.1;
+            let mut val = root_cv.to_json_value();
+            let mut last = first.to_string();
+            for seg in path.split('.').skip(1) {
+                last = seg.to_string();
+                val = val.get(seg)?.clone();
+            }
+            security.apply(&last, &val).map(|secured| (last, secured))
+        })
         .collect()
 }
 

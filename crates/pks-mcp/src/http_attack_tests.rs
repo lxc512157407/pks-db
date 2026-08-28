@@ -348,7 +348,7 @@ fn resource_deeply_nested_not_filters() {
 fn resource_large_select_array_no_panic() {
     // 10000 个字段的 select 数组
     let fields: Vec<Value> = (0..10000).map(|i| json!(format!("field_{}", i))).collect();
-    let result = parse_select(&fields, "main_table");
+    let result = parse_select(&fields, "main_table", None);
     assert_eq!(result.len(), 1, "all non-dot fields go to main_table");
     assert_eq!(result.get("main_table").unwrap().len(), 10000);
 }
@@ -359,7 +359,7 @@ fn resource_select_with_many_dot_fields() {
     let fields: Vec<Value> = (0..5000)
         .map(|i| json!(format!("t{}.field_{}", i % 100, i)))
         .collect();
-    let result = parse_select(&fields, "main");
+    let result = parse_select(&fields, "main", None);
     // 100 个不同的表名
     assert!(
         result.len() <= 100,
@@ -671,13 +671,13 @@ fn encoding_null_byte_in_filter_key() {
 
 #[test]
 fn parse_select_empty_array() {
-    let result = parse_select(&[], "main");
+    let result = parse_select(&[], "main", None);
     assert!(result.is_empty(), "empty select should return empty map");
 }
 
 #[test]
 fn parse_select_single_field() {
-    let result = parse_select(&[json!("id")], "users");
+    let result = parse_select(&[json!("id")], "users", None);
     assert_eq!(result.get("users"), Some(&vec!["id".to_string()]));
 }
 

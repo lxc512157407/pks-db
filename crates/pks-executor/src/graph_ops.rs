@@ -19,16 +19,27 @@ impl DsqpExecutor {
     /// 添加边（关系）
     pub fn execute_graph_add_edge(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         // 1. 解析参数（data.from/to 或 MCP 面回填的 req.src/req.dst 同名 typed 字段）
+        // 数字端点统一字符串化（i64/u64/f64——图节点标签域是字符串；
+        // 此前 f64 形态 as_str/as_i64 双 None → 误报 "from must not be empty"）
+        let json_num_to_string = |v: &Value| -> Option<String> {
+            v.as_i64()
+                .map(|n| n.to_string())
+                .or_else(|| v.as_u64().map(|n| n.to_string()))
+                .or_else(|| {
+                    v.as_f64().map(|f| {
+                        if f.fract() == 0.0 {
+                            format!("{}", f as i64)
+                        } else {
+                            format!("{f}")
+                        }
+                    })
+                })
+        };
         let from = req
             .data
             .get("from")
             .and_then(|v| v.as_str().map(|s| s.to_string()))
-            .or_else(|| {
-                req.data
-                    .get("from")
-                    .and_then(|v| v.as_i64())
-                    .map(|n| n.to_string())
-            })
+            .or_else(|| req.data.get("from").and_then(json_num_to_string))
             .or_else(|| req.src.clone())
             .ok_or_else(|| PksError::ValidationError("from must not be empty".into()))?;
 
@@ -36,12 +47,7 @@ impl DsqpExecutor {
             .data
             .get("to")
             .and_then(|v| v.as_str().map(|s| s.to_string()))
-            .or_else(|| {
-                req.data
-                    .get("to")
-                    .and_then(|v| v.as_i64())
-                    .map(|n| n.to_string())
-            })
+            .or_else(|| req.data.get("to").and_then(json_num_to_string))
             .or_else(|| req.dst.clone())
             .ok_or_else(|| PksError::ValidationError("to must not be empty".into()))?;
 
