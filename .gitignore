@@ -146,3 +146,6 @@ node_modules/
 
 # fuzz 本地增量缓存（2026-08-28 误入库清理）
 fuzz/target_fuzz_check/
+
+# cargo-fuzz 崩溃工件（2026-08-28 误入库清理）
+fuzz/artifacts/
