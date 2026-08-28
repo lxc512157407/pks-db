@@ -27,6 +27,12 @@
 use crate::columnar_store::ColumnValue;
 use std::io;
 
+/// 单列解码值数上限（与 pax_io_read 的 MAX_ROWS 同口径：单块 ≤ 1M 行）。
+/// 2026-08-28 fuzz 实证（pax_compress_fuzz）：解码器对头部声明的 count
+/// 直接 `Vec::with_capacity(count)`（bitpack/dictionary/fsst/rle 五处），
+/// u32 头部最大 43 亿 × 24B/值 → OOM。结构性守卫：声明超上限即判损坏。
+const MAX_COLUMN_VALUES: usize = 1 << 20;
+
 // ─── 编码类型标签 ──────────────────────────────────────────────
 
 /// 列编码类型
@@ -159,7 +165,11 @@ fn choose_i64_encoding(values: &[Option<i64>]) -> ColumnEncoding {
     }
 
     // 3. Bit-Packing：值域范围
-    if let Some(ColumnEncoding::BitPack) = bitpack_encoding(&non_null) {
+    // 2026-08-28 fuzz 实证（pax_compress_fuzz）：与 Delta 同形 Null 交错地雷——
+    // encode_bitpack 的 `_ => 0` 把 Null 映射为 0，解码后 Null 静默变 I64(0)。
+    // 有 Null 的列不用 BitPack（落到 RLE/Raw，二者保留 null 标记）。
+    let has_null = non_null.len() < values.len();
+    if !has_null && let Some(ColumnEncoding::BitPack) = bitpack_encoding(&non_null) {
         return ColumnEncoding::BitPack;
     }
 
@@ -311,7 +321,13 @@ fn decode_rle(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
         if pos + 4 > data.len() {
             return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "RLE count"));
         }
-        let count = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap());
+        let count = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
+        if count > MAX_COLUMN_VALUES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("RLE run count {count} exceeds MAX_COLUMN_VALUES (possible corruption)"),
+            ));
+        }
         pos += 4;
         let (value, consumed) = decode_single_value(data, pos)?;
         pos += consumed;
@@ -426,6 +442,12 @@ fn decode_bitpack(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
     }
     let count = u32::from_le_bytes(data[0..4].try_into().unwrap()) as usize;
     let min_val = i64::from_le_bytes(data[4..12].try_into().unwrap());
+    if count > MAX_COLUMN_VALUES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("BitPack count {count} exceeds MAX_COLUMN_VALUES (possible corruption)"),
+        ));
+    }
 
     let mut values = Vec::with_capacity(count);
     let payload = &data[12..];
@@ -530,8 +552,14 @@ fn decode_dictionary(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
     let mut pos = 0;
     let dict_size = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
     pos += 4;
+    if dict_size > MAX_COLUMN_VALUES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Dictionary dict_size {dict_size} exceeds MAX_COLUMN_VALUES (possible corruption)"),
+        ));
+    }
 
-    let mut dict: Vec<String> = Vec::with_capacity(dict_size);
+    let mut dict: Vec<String> = Vec::with_capacity(dict_size.min(1024));
     for _ in 0..dict_size {
         if pos + 4 > data.len() {
             break;
@@ -551,7 +579,13 @@ fn decode_dictionary(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
     }
     let mask_len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
     pos += 4;
-    let mut null_words: Vec<u64> = Vec::with_capacity(mask_len);
+    if mask_len > MAX_COLUMN_VALUES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Dictionary mask_len {mask_len} exceeds MAX_COLUMN_VALUES (possible corruption)"),
+        ));
+    }
+    let mut null_words: Vec<u64> = Vec::with_capacity(mask_len.min(1024));
     for _ in 0..mask_len {
         if pos + 8 > data.len() {
             break;
@@ -565,8 +599,14 @@ fn decode_dictionary(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
     }
     let index_count = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
     pos += 4;
+    if index_count > MAX_COLUMN_VALUES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Dictionary index_count {index_count} exceeds MAX_COLUMN_VALUES (possible corruption)"),
+        ));
+    }
 
-    let mut values = Vec::with_capacity(index_count);
+    let mut values = Vec::with_capacity(index_count.min(1024));
     for i in 0..index_count {
         if pos + 4 > data.len() {
             break;
@@ -635,7 +675,13 @@ fn decode_fsst(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
     let mut pos = 0;
     let mask_len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
     pos += 4;
-    let mut null_words: Vec<u64> = Vec::with_capacity(mask_len);
+    if mask_len > MAX_COLUMN_VALUES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Dictionary mask_len {mask_len} exceeds MAX_COLUMN_VALUES (possible corruption)"),
+        ));
+    }
+    let mut null_words: Vec<u64> = Vec::with_capacity(mask_len.min(1024));
     for _ in 0..mask_len {
         if pos + 8 > data.len() {
             return Ok(Vec::new());
@@ -657,7 +703,7 @@ fn decode_fsst(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
     let concat = omnizip_fsst::decompress(&data[pos..pos + blob_len]).map_err(|e| {
         io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("FSST 解码失败: {e}"),
+            format!("FSST decode failed: {e}"),
         )
     })?;
 

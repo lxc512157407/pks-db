@@ -289,7 +289,7 @@ impl Sm9Authenticator {
 /// 轻量 hex 解码（仅偶数长度 + 合法字符）。
 fn hex_decode(hex: &str) -> PksResult<Vec<u8>> {
     if !hex.len().is_multiple_of(2) {
-        return Err(PksError::ValidationError("hex 长度必须为偶数".into()));
+        return Err(PksError::ValidationError("hex length must be even".into()));
     }
     let mut out = Vec::with_capacity(hex.len() / 2);
     let bytes = hex.as_bytes();
@@ -337,9 +337,9 @@ pub fn parse_sm9_scheme(auth_header: &str) -> PksResult<String> {
     let rest = h[4..].trim_start(); // 跳过 "sm9 "
     let id = rest
         .strip_prefix("id=")
-        .ok_or_else(|| PksError::ValidationError("SM9 头缺 id= 字段".into()))?;
+        .ok_or_else(|| PksError::ValidationError("SM9 header missing id= field".into()))?;
     if id.is_empty() {
-        return Err(PksError::ValidationError("SM9 身份 id 为空".into()));
+        return Err(PksError::ValidationError("SM9 identity id is empty".into()));
     }
     Ok(id.trim().to_string())
 }
@@ -374,24 +374,24 @@ pub fn build_sm9_credential(
     use base64::Engine;
     let ts_str = timestamp
         .as_ref()
-        .ok_or_else(|| PksError::ValidationError("缺少 X-PKS-Timestamp 头".into()))?;
+        .ok_or_else(|| PksError::ValidationError("missing X-PKS-Timestamp header".into()))?;
     let timestamp: u64 = ts_str
         .as_ref()
         .trim()
         .parse()
-        .map_err(|_| PksError::ValidationError("X-PKS-Timestamp 不是合法整数".into()))?;
+        .map_err(|_| PksError::ValidationError("X-PKS-Timestamp is not a valid integer".into()))?;
     let nonce = nonce
         .as_ref()
-        .ok_or_else(|| PksError::ValidationError("缺少 X-PKS-Nonce 头".into()))?
+        .ok_or_else(|| PksError::ValidationError("missing X-PKS-Nonce header".into()))?
         .as_ref()
         .trim()
         .to_string();
     if nonce.is_empty() {
-        return Err(PksError::ValidationError("X-PKS-Nonce 为空".into()));
+        return Err(PksError::ValidationError("X-PKS-Nonce is empty".into()));
     }
     let sig_bytes = base64::engine::general_purpose::STANDARD
         .decode(signature_b64.as_ref().trim())
-        .map_err(|e| PksError::ValidationError(format!("X-PKS-Signature base64 解码失败: {e}")))?;
+        .map_err(|e| PksError::ValidationError(format!("X-PKS-Signature base64 decode failed: {e}")))?;
     let signature = Sm9Signature::from_bytes(&sig_bytes)?;
     let roles = roles_str
         .as_ref()

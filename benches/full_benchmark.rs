@@ -3,6 +3,8 @@
 /// 修复: 所有操作前调用 create_table() 注册实体，验证每次操作结果
 use std::time::Instant;
 
+use pks_db::auth::Principal;
+use pks_db::auth::principal_context::scope_with_auth_sync;
 use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::DsqpRequest;
@@ -12,10 +14,22 @@ fn req_from_json(s: &str) -> DsqpRequest {
     serde_json::from_str(s).unwrap()
 }
 
+/// F1 后 RBAC fail-closed（匿名仅 Select）：harness 的 DDL/DML 以超管身份执行，
+/// 授权闸门对所有被测 phase 公平（dual_engine_probe_tests 同模式）
+fn exec_as_admin(db: &PksDb, req: &DsqpRequest) -> pks_db::protocol::DsqpResponse {
+    scope_with_auth_sync(Some(Principal::super_admin("bench")), None, || db.execute(req).unwrap())
+}
+
+fn create_table_as_admin(db: &PksDb, def: EntityDef) {
+    scope_with_auth_sync(Some(Principal::super_admin("bench")), None, || {
+        db.create_table(def).unwrap();
+    });
+}
+
 // ─── Table schema helpers ──────────────────────────────────────────────
 
 fn create_table_crud(db: &PksDb, table: &str) {
-    db.create_table(EntityDef {
+    create_table_as_admin(db, EntityDef {
         table_name: table.into(),
         fields: vec![
             FieldDef {
@@ -41,12 +55,11 @@ fn create_table_crud(db: &PksDb, table: &str) {
             },
         ],
         ..Default::default()
-    })
-    .unwrap();
+    });
 }
 
 fn create_table_minimal(db: &PksDb, table: &str) {
-    db.create_table(EntityDef {
+    create_table_as_admin(db, EntityDef {
         table_name: table.into(),
         fields: vec![FieldDef {
             name: "id".into(),
@@ -55,12 +68,11 @@ fn create_table_minimal(db: &PksDb, table: &str) {
             ..Default::default()
         }],
         ..Default::default()
-    })
-    .unwrap();
+    });
 }
 
 fn create_table_text(db: &PksDb, table: &str) {
-    db.create_table(EntityDef {
+    create_table_as_admin(db, EntityDef {
         table_name: table.into(),
         fields: vec![
             FieldDef {
@@ -76,12 +88,11 @@ fn create_table_text(db: &PksDb, table: &str) {
             },
         ],
         ..Default::default()
-    })
-    .unwrap();
+    });
 }
 
 fn create_table_memory(db: &PksDb, table: &str) {
-    db.create_table(EntityDef {
+    create_table_as_admin(db, EntityDef {
         table_name: table.into(),
         fields: vec![
             FieldDef {
@@ -102,12 +113,11 @@ fn create_table_memory(db: &PksDb, table: &str) {
             },
         ],
         ..Default::default()
-    })
-    .unwrap();
+    });
 }
 
 fn create_table_upsert(db: &PksDb, table: &str) {
-    db.create_table(EntityDef {
+    create_table_as_admin(db, EntityDef {
         table_name: table.into(),
         fields: vec![
             FieldDef {
@@ -128,8 +138,7 @@ fn create_table_upsert(db: &PksDb, table: &str) {
             },
         ],
         ..Default::default()
-    })
-    .unwrap();
+    });
 }
 
 // ─── Formatting ────────────────────────────────────────────────────────
@@ -175,7 +184,7 @@ fn main() {
                 r#"{{"operation":"insert","table":"b_crud","data":{{"id":{},"name":"u{}","age":25}}}}"#,
                 i, i
             ));
-            let res = db.execute(&req).unwrap();
+            let res = exec_as_admin(&db, &req);
             if res.error.is_none() {
                 ok += 1;
             }
@@ -211,7 +220,7 @@ fn main() {
                 data: json!(rows),
                 ..Default::default()
             };
-            let res = db.execute(&req).unwrap();
+            let res = exec_as_admin(&db, &req);
             if res.error.is_none() {
                 ok += 1;
             }
@@ -243,7 +252,7 @@ fn main() {
                 20 + i % 50,
                 i as f64 * 1.5
             ));
-            let res = db.execute(&req).unwrap();
+            let res = exec_as_admin(&db, &req);
             assert!(
                 res.error.is_none(),
                 "setup insert {} failed: {:?}",
@@ -255,7 +264,7 @@ fn main() {
         // Warmup
         for _ in 0..50 {
             let req = req_from_json(r#"{"operation":"select","table":"b_sel"}"#);
-            let res = db.execute(&req).unwrap();
+            let res = exec_as_admin(&db, &req);
             assert!(
                 res.data.len() == 1000,
                 "warmup: expected 1000 rows, got {}",
@@ -267,7 +276,7 @@ fn main() {
         let start = Instant::now();
         for _ in 0..iters {
             let req = req_from_json(r#"{"operation":"select","table":"b_sel"}"#);
-            let res = db.execute(&req).unwrap();
+            let res = exec_as_admin(&db, &req);
             assert!(
                 res.data.len() == 1000,
                 "select returned {} rows",
@@ -300,7 +309,7 @@ fn main() {
                 20 + i % 50,
                 i as f64 * 1.5
             ));
-            let _ = db.execute(&req);
+            let _ = exec_as_admin(&db, &req);
         }
 
         let iters = 100u64;
@@ -350,7 +359,7 @@ fn main() {
                 r#"{{"operation":"insert","table":"b_upd","data":{{"id":{},"name":"n{}","age":25}}}}"#,
                 i, i
             ));
-            let res = db.execute(&req).unwrap();
+            let res = exec_as_admin(&db, &req);
             assert!(res.error.is_none(), "setup insert failed: {:?}", res.error);
         }
 
@@ -363,7 +372,7 @@ fn main() {
                 r#"{{"operation":"update","table":"b_upd","filters":{{"id":{}}},"data":{{"age":99}}}}"#,
                 id
             ));
-            let res = db.execute(&req).unwrap();
+            let res = exec_as_admin(&db, &req);
             if res.error.is_none() {
                 ok += 1;
             }
@@ -391,7 +400,7 @@ fn main() {
                 r#"{{"operation":"insert","table":"b_del","data":{{"id":{},"name":"d{}","age":25}}}}"#,
                 i, i
             ));
-            let _ = db.execute(&req);
+            let _ = exec_as_admin(&db, &req);
         }
 
         let iters = 500u64;
@@ -402,7 +411,7 @@ fn main() {
                 r#"{{"operation":"delete","table":"b_del","filters":{{"id":{}}}}}"#,
                 i
             ));
-            let res = db.execute(&req).unwrap();
+            let res = exec_as_admin(&db, &req);
             if res.error.is_none() {
                 ok += 1;
             }
@@ -433,7 +442,7 @@ fn main() {
                 i % 100,
                 i
             ));
-            let res = db.execute(&req).unwrap();
+            let res = exec_as_admin(&db, &req);
             if res.error.is_none() {
                 ok += 1;
             }
@@ -463,7 +472,7 @@ fn main() {
                 20 + i % 50,
                 i as f64 * 1.5
             ));
-            let _ = db.execute(&req);
+            let _ = exec_as_admin(&db, &req);
         }
 
         let iters = 100u64;
@@ -473,7 +482,7 @@ fn main() {
             let req = req_from_json(
                 r#"{"operation":"aggregate","table":"b_agg","aggregate":{"aggregates":[{"function":"count","field":"id","alias":"total"}]}}"#,
             );
-            let res = db.execute(&req).unwrap();
+            let res = exec_as_admin(&db, &req);
             if res.error.is_none() && !res.data.is_empty() {
                 ok += 1;
             }
@@ -501,7 +510,7 @@ fn main() {
                 r#"{{"operation":"insert","table":"b_text","data":{{"id":{},"content":"这是第{}篇文章关于Rust数据库开发和AI Agent技术"}}}}"#,
                 i, i
             ));
-            let res = db.execute(&req).unwrap();
+            let res = exec_as_admin(&db, &req);
             if res.error.is_none() {
                 inserted += 1;
             }
@@ -515,7 +524,7 @@ fn main() {
             let req = req_from_json(
                 r#"{"operation":"textsearch","table":"b_text","query_text":"Rust 数据库","top_k":10}"#,
             );
-            let res = db.execute(&req).unwrap();
+            let res = exec_as_admin(&db, &req);
             if res.error.is_none() {
                 ok += 1;
             }
@@ -545,7 +554,7 @@ fn main() {
                 r#"{{"operation":"remember","table":"b_mem","data":{{"content":"记忆内容{}","importance":0.8}}}}"#,
                 i
             ));
-            let res = db.execute(&req).unwrap();
+            let res = exec_as_admin(&db, &req);
             if res.error.is_none() {
                 ok += 1;
             }
@@ -572,7 +581,7 @@ fn main() {
                 r#"{{"operation":"remember","table":"b_recall","data":{{"content":"用户喜欢Rust和Python编程语言{}"}}}}"#,
                 i
             ));
-            let _ = db.execute(&req);
+            let _ = exec_as_admin(&db, &req);
         }
 
         let iters = 50u64;
@@ -582,7 +591,7 @@ fn main() {
             let req = req_from_json(
                 r#"{"operation":"recall","table":"b_recall","query_text":"用户喜欢什么编程语言","top_k":5}"#,
             );
-            let res = db.execute(&req).unwrap();
+            let res = exec_as_admin(&db, &req);
             if res.error.is_none() {
                 ok += 1;
             }
@@ -609,8 +618,22 @@ fn main() {
         let start = Instant::now();
         for _ in 0..iters {
             let req = req_from_json(r#"{"operation":"observe","table":"b_obs"}"#);
-            let res = db.execute(&req).unwrap();
+            let res = exec_as_admin(&db, &req);
+            // spec §10.3.4：push 订阅并发上限 50（防订阅风暴）。observe/watch_stop
+            // 配对释放名额——不配对则第 51 次订阅被 CapacityExceeded 拒（夜巡首跑实证）
             if res.error.is_none() {
+                if let Some(sub_id) = res
+                    .data
+                    .first()
+                    .and_then(|row| row.get("subscription_id"))
+                    .and_then(|v| v.as_u64())
+                {
+                    let stop = req_from_json(&format!(
+                        r#"{{"operation":"subscribe","table":"b_obs","data":{{"watch_action":"stop","subscription_id":{}}}}}"#,
+                        sub_id
+                    ));
+                    let _ = exec_as_admin(&db, &stop);
+                }
                 ok += 1;
             }
         }
@@ -649,7 +672,7 @@ fn main() {
                 ]
             });
             let req: DsqpRequest = serde_json::from_value(payload).unwrap();
-            let res = db.execute(&req).unwrap();
+            let res = exec_as_admin(&db, &req);
             if res.error.is_none() {
                 ok += 1;
             }
@@ -690,7 +713,7 @@ fn main() {
                 "error_policy": "fail_fast"
             });
             let req: DsqpRequest = serde_json::from_value(payload).unwrap();
-            let res = db.execute(&req).unwrap();
+            let res = exec_as_admin(&db, &req);
             if res.error.is_none() {
                 ok += 1;
             }

@@ -158,13 +158,13 @@ fn parse_dwithin_args(args: &FunctionArguments) -> Result<(String, f64, f64, f64
     let mut nums = [0.0f64; 3];
     for (i, slot) in nums.iter_mut().enumerate() {
         let arg_expr = function_arg_expr(&arg_list[i + 1])
-            .ok_or_else(|| format!("ST_DWithin 参数 {} 必须是表达式", i + 2))?;
+            .ok_or_else(|| format!("ST_DWithin arg {} must be an expression", i + 2))?;
         let val = extract_expr_value(arg_expr)
-            .map_err(|e| format!("ST_DWithin 参数 {} 解析失败: {}", i + 2, e))?
-            .ok_or_else(|| format!("ST_DWithin 参数 {} 必须是常量", i + 2))?;
+            .map_err(|e| format!("ST_DWithin arg {} parse failed: {}", i + 2, e))?
+            .ok_or_else(|| format!("ST_DWithin arg {} must be a constant", i + 2))?;
         *slot = val
             .as_f64()
-            .ok_or_else(|| format!("ST_DWithin 参数 {} 必须是数字", i + 2))?;
+            .ok_or_else(|| format!("ST_DWithin arg {} must be numeric", i + 2))?;
     }
     Ok((col, nums[0], nums[1], nums[2]))
 }

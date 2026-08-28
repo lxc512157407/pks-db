@@ -9,7 +9,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use pks_db::storage::binary_codec::decode_value_from_bytes;
+use pks_common::binary_codec::decode_value_from_bytes;
 
 fuzz_target!(|data: &[u8]| {
     // 单个值解码——必须不 panic

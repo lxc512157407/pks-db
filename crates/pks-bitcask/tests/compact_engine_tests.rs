@@ -1,3 +1,5 @@
+//! 从 pks-storage src/ 迁移归位（PksEngine 实际在 pks-bitcask::bitcask::engine，
+//! 原 pks-storage lib 挂载下无法编译——2026-08-28 定位修正）。
 /// 压缩测试
 ///
 /// 覆盖 compact 后数据完整性、tombstone 清理、空间回收
@@ -8,7 +10,7 @@
 fn test_compact_preserves_live_data() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("compact1.pksdb");
-    let engine = PksEngine::open(&path).unwrap();
+    let engine = pks_bitcask::bitcask::engine::PksEngine::open(&path).unwrap();
 
     engine.create_namespace("data").unwrap();
     engine.insert("data", b"keep1", b"v1").unwrap();
@@ -30,7 +32,7 @@ fn test_compact_preserves_live_data() {
 fn test_compact_after_updates() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("compact2.pksdb");
-    let engine = PksEngine::open(&path).unwrap();
+    let engine = pks_bitcask::bitcask::engine::PksEngine::open(&path).unwrap();
 
     engine.create_namespace("counter").unwrap();
 
@@ -60,7 +62,7 @@ fn test_compact_after_updates() {
 fn test_compact_multiple_namespaces() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("compact3.pksdb");
-    let engine = PksEngine::open(&path).unwrap();
+    let engine = pks_bitcask::bitcask::engine::PksEngine::open(&path).unwrap();
 
     engine.create_namespace("ns1").unwrap();
     engine.create_namespace("ns2").unwrap();
@@ -81,7 +83,7 @@ fn test_compact_multiple_namespaces() {
 fn test_compact_then_insert() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("compact4.pksdb");
-    let engine = PksEngine::open(&path).unwrap();
+    let engine = pks_bitcask::bitcask::engine::PksEngine::open(&path).unwrap();
 
     engine.create_namespace("test").unwrap();
     engine.insert("test", b"k1", b"v1").unwrap();

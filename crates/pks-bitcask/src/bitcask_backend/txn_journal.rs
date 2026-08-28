@@ -238,8 +238,14 @@ impl TxnJournal {
         Ok(())
     }
 
+    /// 返回当前 WAL 文件大小（测试用/外部观察点）。
+    pub fn wal_size(&self) -> u64 {
+        self.wal_size
+    }
+
     /// 返回所有「需 undo」的事务（内存中仅含 Active 事务）。
     pub fn pending_undo(&self) -> Vec<&TxnRecord> {
+
         self.records.values().collect()
     }
 
@@ -247,6 +253,17 @@ impl TxnJournal {
 
     /// 追加一帧 + fsync。
     fn append_frame(&mut self, op: WalOp, txn_id: &str, payload: &[u8]) -> std::io::Result<()> {
+        // ── 故障注入点（crash 注入测试，2026-08-28 混沌收尾）──
+        // begin_txn/append_undo/mark_committed/mark_rolled_back 全部经此唯一写路径；
+        // 注入失败验证：调用方得 Err + WAL 不留撕裂帧（replay 安全截断语义）。
+        #[cfg(feature = "failpoints")]
+        fail::fail_point!("txn_wal_append", |_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "injected: txn wal append crash",
+            ))
+        });
+
         let Some(ref mut file) = self.writer else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotConnected,
@@ -504,6 +521,16 @@ impl TxnJournal {
         if !self.enabled {
             return Ok(());
         }
+        // ── 故障注入点（2026-08-28 混沌收尾）──
+        // compact 入口注入：验证失败时旧 WAL 完整 + tmp 文件不半残留 + 重试成功。
+        #[cfg(feature = "failpoints")]
+        fail::fail_point!("txn_wal_compact", |_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "injected: txn wal compact crash",
+            ))
+        });
+
         let tmp = self.path.with_extension("wal.tmp");
 
         {
@@ -708,6 +735,10 @@ fn read_exact_or_eof(file: &mut std::fs::File, buf: &mut [u8; 1]) -> Result<(), 
         }
     })
 }
+
+#[cfg(all(test, feature = "failpoints"))]
+#[path = "txn_journal_failpoints_tests.rs"]
+mod failpoints_tests;
 
 #[cfg(test)]
 mod tests {

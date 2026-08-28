@@ -110,7 +110,7 @@ where
         let ts = header_str(headers, HEADER_SM9_TIMESTAMP).map(|s| s.to_string());
         let nonce = header_str(headers, HEADER_SM9_NONCE).map(|s| s.to_string());
         let sig = header_str(headers, HEADER_SM9_SIGNATURE)
-            .ok_or_else(|| PksError::ValidationError("缺少 X-PKS-Signature 头".into()))?
+            .ok_or_else(|| PksError::ValidationError("missing X-PKS-Signature header".into()))?
             .to_string();
         let roles = header_str(headers, HEADER_SM9_ROLES).map(|s| s.to_string());
         let existing_session = header_str(headers, HEADER_SESSION_ID).map(|s| s.to_string());
@@ -123,7 +123,7 @@ where
     let body_bytes = body
         .collect()
         .await
-        .map_err(|_| PksError::Internal("读取请求体失败".into()))?
+        .map_err(|_| PksError::Internal("failed to read request body".into()))?
         .to_bytes();
 
     // 3. canonical_request + verify_request
@@ -221,6 +221,13 @@ where
         agent_id: agent_id.clone(),
         ip: Some(client_addr.into()),
         principal_id: None,
+        // plan24 P0b：JWT 钩子验签输入——SM9 中间件路径同样透传原始凭证
+        credential: req
+            .headers()
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string(),
     };
     if let Some(reg) = server.db.hook_registry() {
         reg.run_on_access(&access_ctx, crate::hooks::AccessResult::Attempt);

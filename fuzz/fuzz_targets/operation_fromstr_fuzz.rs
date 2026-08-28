@@ -9,7 +9,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use pks_db::protocol::DsqpOperation;
+use pks_protocol::DsqpOperation;
 use std::str::FromStr;
 
 fuzz_target!(|data: &[u8]| {

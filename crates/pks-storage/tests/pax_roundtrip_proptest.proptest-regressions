@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc bfb8c5fa83cf21ca729c87cc0a30a94c5a3074b08c0e83b0cd0d892dfc7adda2 # shrinks to (wrap, _field_names) = (PaxBlockWrap(rows=1, cols=2), ["c0", "c1"])
+cc d80d71702c500cf202207f2a9df4a91d49611488e1df7e38189e7ddb5b28376d # shrinks to (wrap, _field_names) = (PaxBlockWrap(rows=1, cols=2), ["c0", "c1"])

@@ -14,6 +14,6 @@ fuzz_target!(|data: &[u8]| {
     // 先尝试把 fuzz 字节解析为 JSON，再喂给 parse_filter
     if let Ok(v) = serde_json::from_slice::<serde_json::Value>(data) {
         // parse_filter 不会返回 Err（降级为 Eq(Null)），但必须不 panic
-        let _ = pks_db::protocol::parse_filter("fuzz_key", &v);
+        let _ = pks_common::protocol_types::filter::parse_filter("fuzz_key", &v);
     }
 });

@@ -10,8 +10,8 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use pks_db::entity::FieldType;
-use pks_db::storage::bitcask_backend::serialize::fast_scan::fast_scan_values_v3;
+use pks_common::entity::FieldType;
+use pks_bitcask::bitcask_backend::serialize::fast_scan::fast_scan_values_v3;
 use std::sync::Arc;
 
 fuzz_target!(|data: &[u8]| {

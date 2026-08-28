@@ -584,7 +584,7 @@ impl RoleRegistry {
                     grantable: true,
                 });
             } else {
-                return Err(PksError::Internal(format!("角色不存在: {}", role_name)));
+                return Err(PksError::Internal(format!("role not found: {}", role_name)));
             }
         }
         Ok(())
@@ -606,7 +606,7 @@ impl RoleRegistry {
                     tracing::debug!(role = %role_name, "RevokePermission 幂等跳过");
                 }
             } else {
-                return Err(PksError::Internal(format!("角色不存在: {}", role_name)));
+                return Err(PksError::Internal(format!("role not found: {}", role_name)));
             }
         }
         Ok(())

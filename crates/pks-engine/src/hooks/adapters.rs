@@ -234,7 +234,7 @@ impl PksHook for RlsHook {
         match self.policy.eval_row(principal, owner.as_ref()) {
             RlsDecision::Allow => GateAction::Continue,
             RlsDecision::Deny(reason) => GateAction::ShortCircuit(Err(PksError::PermissionDenied(
-                format!("RLS 拒绝：{} (table={}, key={}): {}", principal.id, ctx.table, ctx.key, reason),
+                format!("RLS denied: {} (table={}, key={}): {}", principal.id, ctx.table, ctx.key, reason),
             ))),
         }
     }

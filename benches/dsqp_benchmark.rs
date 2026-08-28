@@ -1,5 +1,7 @@
 /// PKS-DB 性能基准测试
 use criterion::{Criterion, black_box, criterion_group, criterion_main};
+use pks_db::auth::Principal;
+use pks_db::auth::principal_context::scope_with_auth_sync;
 use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType, NamespaceMode};
 use pks_db::protocol::{DsqpOperation, DsqpRequest, OrderBy, SortDirection};
@@ -41,21 +43,26 @@ fn setup_db() -> PksDb {
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
     };
-    db.create_table(users).unwrap();
+    // F1 后 RBAC fail-closed（匿名仅 Select）：DDL/DML 以超管身份执行（dual_engine_probe_tests 同模式）
+    scope_with_auth_sync(Some(Principal::super_admin("bench")), None, || {
+        db.create_table(users).unwrap();
+    });
     db
 }
 
 fn bench_insert(c: &mut Criterion) {
     let db = setup_db();
-    c.bench_function("dsqp_insert", |b| {
-        b.iter(|| {
-            let req = DsqpRequest {
-                operation: DsqpOperation::Insert,
-                table: "users".into(),
-                data: json!({"name": "benchmark_user", "age": 25}),
-                ..Default::default()
-            };
-            black_box(db.execute(black_box(&req)).unwrap());
+    scope_with_auth_sync(Some(Principal::super_admin("bench")), None, || {
+        c.bench_function("dsqp_insert", |b| {
+            b.iter(|| {
+                let req = DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "users".into(),
+                    data: json!({"name": "benchmark_user", "age": 25}),
+                    ..Default::default()
+                };
+                black_box(db.execute(black_box(&req)).unwrap());
+            });
         });
     });
 }
@@ -63,15 +70,17 @@ fn bench_insert(c: &mut Criterion) {
 fn bench_select_with_filter(c: &mut Criterion) {
     let db = setup_db();
     // 预插入数据
-    for i in 0..100 {
-        let req = DsqpRequest {
-            operation: DsqpOperation::Insert,
-            table: "users".into(),
-            data: json!({"name": format!("user_{}", i), "age": i % 50 + 20, "status": i % 3}),
-            ..Default::default()
-        };
-        db.execute(&req).unwrap();
-    }
+    scope_with_auth_sync(Some(Principal::super_admin("bench")), None, || {
+        for i in 0..100 {
+            let req = DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "users".into(),
+                data: json!({"name": format!("user_{}", i), "age": i % 50 + 20, "status": i % 3}),
+                ..Default::default()
+            };
+            db.execute(&req).unwrap();
+        }
+    });
 
     c.bench_function("dsqp_select_with_filter", |b| {
         b.iter(|| {
@@ -89,15 +98,17 @@ fn bench_select_with_filter(c: &mut Criterion) {
 
 fn bench_select_cached(c: &mut Criterion) {
     let db = setup_db();
-    for i in 0..100 {
-        let req = DsqpRequest {
-            operation: DsqpOperation::Insert,
-            table: "users".into(),
-            data: json!({"name": format!("user_{}", i), "age": i % 50 + 20}),
-            ..Default::default()
-        };
-        db.execute(&req).unwrap();
-    }
+    scope_with_auth_sync(Some(Principal::super_admin("bench")), None, || {
+        for i in 0..100 {
+            let req = DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "users".into(),
+                data: json!({"name": format!("user_{}", i), "age": i % 50 + 20}),
+                ..Default::default()
+            };
+            db.execute(&req).unwrap();
+        }
+    });
 
     // 预热缓存
     let warmup = DsqpRequest {
@@ -125,15 +136,17 @@ fn bench_select_cached(c: &mut Criterion) {
 
 fn bench_select_with_sort(c: &mut Criterion) {
     let db = setup_db();
-    for i in 0..100 {
-        let req = DsqpRequest {
-            operation: DsqpOperation::Insert,
-            table: "users".into(),
-            data: json!({"name": format!("user_{}", i), "age": i % 50 + 20}),
-            ..Default::default()
-        };
-        db.execute(&req).unwrap();
-    }
+    scope_with_auth_sync(Some(Principal::super_admin("bench")), None, || {
+        for i in 0..100 {
+            let req = DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "users".into(),
+                data: json!({"name": format!("user_{}", i), "age": i % 50 + 20}),
+                ..Default::default()
+            };
+            db.execute(&req).unwrap();
+        }
+    });
 
     c.bench_function("dsqp_select_with_sort", |b| {
         b.iter(|| {

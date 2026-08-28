@@ -22,6 +22,6 @@ pub fn serialize_entity(def: &EntityDef) -> PksResult<Vec<u8>> {
 pub fn deserialize_entity(bytes: &[u8]) -> PksResult<EntityDef> {
     pks_codec::deserialize(bytes).map_err(|e: PksError| {
         // 增强：在 Internal 包装中暴露根因，便于排查 schema 损坏
-        PksError::Internal(format!("schema 反序列化失败: {}", e))
+        PksError::Internal(format!("schema deserialization failed: {}", e))
     })
 }

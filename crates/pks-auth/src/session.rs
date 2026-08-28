@@ -619,7 +619,7 @@ mod tests {
         set_last_auth(&store, &s.id, now.saturating_sub(35 * 60));
         match store.check_freshness(&s.id, OpSensitivity::Schema) {
             FreshnessResult::Stale { window, .. } => assert_eq!(window, 1),
-            other => panic!("35min 前验签 + 1s schema 窗口应 Stale，实际 {:?}", other),
+            other => panic!("35min-old signature + 1s schema window should be Stale, got {:?}", other),
         }
         // Write 窗口 60s，35min 也应 Stale
         assert!(matches!(

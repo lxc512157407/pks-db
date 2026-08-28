@@ -705,7 +705,7 @@ impl AuditLogManager {
             .storage
             .as_ref()
             .and_then(|w| w.upgrade())
-            .ok_or_else(|| crate::error::PksError::Internal("审计 storage 未 attach".into()))?;
+            .ok_or_else(|| crate::error::PksError::Internal("audit storage not attached".into()))?;
         Self::purge_expired(&storage, cfg, &self.head_hash)
     }
 

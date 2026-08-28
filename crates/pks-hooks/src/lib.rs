@@ -163,6 +163,10 @@ pub struct AccessCtx {
     pub ip: Option<String>,
     /// 认证后才有（attempt/auth_failed/rate_limited 时为 None）。
     pub principal_id: Option<String>,
+    /// 未验签的 Authorization 头原值（plan24 P0b：JwtAuthHook 的验签输入；
+    /// 认证类钩子需要完整凭证而非提取后的主体标识。空串 = 无凭证。
+    /// 接入方不填则 JWT 钩子收不到 token——与旧版行为兼容）。
+    pub credential: String,
 }
 
 // ── 统一 trait ────────────────────────────────────────────────────────

@@ -149,6 +149,11 @@ jobs:
         shell: bash
         run: bash scripts/check-root-cleanliness.sh
 
+      # i18n S4（plan25 B2-2）：目录完整性 + msgid 唯一性 + 生产消息无中文字面量
+      - name: Check i18n gate (S4)
+        shell: bash
+        run: bash scripts/check-i18n-gate.sh
+
       # 铁律 22：代码重复检测（jscpd，阈值 10%）
       # 仅 Linux 跑一次，避免矩阵多平台重复下载 jscpd
       - name: Check code duplication (铁律 22)

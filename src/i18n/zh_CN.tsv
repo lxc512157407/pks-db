@@ -986,3 +986,74 @@ transact(pipeline) steps count {} exceeds limit {} (OOM guard)	transact(pipeline
 DataFusion error during transaction {kind} (context already dropped): {e}	事务 {kind} 时 DataFusion 报错（context 已注销）: {e}
 unsupported export format: {} (supported: csv/json/xlsx/parquet)	不支持的导出格式: {}（支持 csv/json/xlsx/parquet）
 only Paused tasks can be resumed, current state: {:?}	仅 Paused 任务可恢复，当前状态为 {:?}
+role not found: {}	角色不存在: {}
+hex length must be even	hex 长度必须为偶数
+SM9 header missing id= field	SM9 头缺 id= 字段
+SM9 identity id is empty	SM9 身份 id 为空
+missing X-PKS-Timestamp header	缺少 X-PKS-Timestamp 头
+X-PKS-Timestamp is not a valid integer	X-PKS-Timestamp 不是合法整数
+missing X-PKS-Nonce header	缺少 X-PKS-Nonce 头
+X-PKS-Nonce is empty	X-PKS-Nonce 为空
+X-PKS-Signature base64 decode failed: {e}	X-PKS-Signature base64 解码失败: {e}
+schema deserialization failed: {}	schema 反序列化失败: {}
+env var {} value {:?} parse failed: {}	环境变量 {} 值 {:?} 解析失败: {}
+layered config write failed: {}	分层配置写入失败: {}
+config write failed: {}	配置写入失败: {}
+hnsw.m must be > 0	hnsw.m 必须大于 0
+bm25.k1 must be > 0	bm25.k1 必须大于 0
+Fp::inv(): zero element is not invertible - caller must ensure non-zero input	Fp::inv(): 零元素不可逆——调用方应确保输入非零
+SM2 public key point is not on the curve	SM2 公钥点不在椭圆曲线上
+ID length overflow	ID 长度溢出
+PEM parse failed: {}	PEM 解析失败: {}
+PKCS#8: cannot parse SEQUENCE header	PKCS#8: 无法解析 SEQUENCE 头部
+PKCS#8: version field parse failed	PKCS#8: version 字段解析失败
+PKCS#8: AlgorithmIdentifier parse failed	PKCS#8: AlgorithmIdentifier 解析失败
+35min-old signature + 1s schema window should be Stale, got {:?}	35min 前验签 + 1s schema 窗口应 Stale，实际 {:?}
+PKCS#8: privateKey OCTET STRING parse failed	PKCS#8: privateKey OCTET STRING 解析失败
+PKCS#8: ECPrivateKey SEQUENCE parse failed	PKCS#8: ECPrivateKey SEQUENCE 解析失败
+ECPrivateKey: version parse failed	ECPrivateKey: version 解析失败
+ECPrivateKey: privateKey OCTET STRING parse failed	ECPrivateKey: privateKey OCTET STRING 解析失败
+PostgreSQL connected (target table: {})	PostgreSQL 连接成功（目标表: {}）
+PostgreSQL connection failed: {}	PostgreSQL 连接失败: {}
+MySQL connected (target table: {})	MySQL 连接成功（目标表: {}）
+MySQL connection failed: {}	MySQL 连接失败: {}
+remote_get: data[0] is not an object	remote_get: data[0] 不是对象
+cross-shard scan thread panicked	跨分片 scan 线程 panic
+EntityDef serialization failed: {e}	EntityDef 序列化失败: {e}
+cross-shard count thread panicked	跨分片 count 线程 panic
+RemoteShardBackend: TwoPhaseCoordinator not configured	RemoteShardBackend: 未配置 TwoPhaseCoordinator
+non-Leader node cannot propose membership change	非 Leader 节点不能提议成员变更
+split/rebalance requires shard_router	split/rebalance 需要 shard_router
+ShardConfigChange serialization failed: {e}	ShardConfigChange 序列化失败: {e}
+GrantPermission deserialization failed: {e}	GrantPermission 反序列化失败: {e}
+RevokePermission deserialization failed: {e}	RevokePermission 反序列化失败: {e}
+snapshot data truncated: u32	快照数据截断: u32
+snapshot data truncated: i64	快照数据截断: i64
+commit simulation failed	commit 模拟失败
+RLS denied: {} (table={}, key={}): {}	RLS 拒绝：{} (table={}, key={}): {}
+split_shards requires distributed mode	split_shards 需分布式模式
+rebalance_shards requires distributed mode	rebalance_shards 需分布式模式
+merge_shards requires distributed mode	merge_shards 需分布式模式
+backup missing path	backup 缺少 path
+restore missing path	restore 缺少 path
+audit storage not attached	审计 storage 未 attach
+missing X-PKS-Signature header	缺少 X-PKS-Signature 头
+failed to read request body	读取请求体失败
+URL is empty	URL 为空
+SPKI: cannot parse SEQUENCE header	SPKI: 无法解析 SEQUENCE 头部
+SPKI: AlgorithmIdentifier parse failed	SPKI: AlgorithmIdentifier 解析失败
+SPKI: BIT STRING length parse failed	SPKI: BIT STRING 长度解析失败
+missing host after scheme	协议后缺少 host
+host is empty	host 为空
+DNS resolution failed: {}	DNS 解析失败: {}
+database host is empty	数据库 host 为空
+ST_DWithin arg {} must be an expression	ST_DWithin 参数 {} 必须是表达式
+ST_DWithin arg {} parse failed: {}	ST_DWithin 参数 {} 解析失败: {}
+ST_DWithin arg {} must be a constant	ST_DWithin 参数 {} 必须是常量
+ST_DWithin arg {} must be numeric	ST_DWithin 参数 {} 必须是数字
+failed to create directory {}	创建目录失败 {}
+failed to serialize entity {}: {}	序列化 entity {} 失败: {}
+failed to deserialize schema {}	反序列化 schema {} 失败
+failed to load PAX file {}	加载 PAX 文件 {} 失败
+column {} decode failed: {}	列 {} 解码失败: {}
+FSST decode failed: {e}	FSST 解码失败: {e}

@@ -7,15 +7,28 @@ edition = "2021"
 [package.metadata]
 cargo-fuzz = true
 
+# 2026-08-28 值守修复：原依赖根 crate pks-db（crate-type 含 cdylib），
+# cargo-fuzz 的 RUSTFLAGS(/include:main+sanitizer) 会传给整个依赖图，
+# cdylib pks_db.dll 无 main 符号 → LNK2001。改为直接依赖子 crate，
+# 全部 fuzz target 的被测对象本就定义在子 crate，根 crate 只是 re-export 层。
 [dependencies]
 libfuzzer-sys = "0.4"
 serde_json = "1"
-
-# 启用所有 feature 以覆盖 SQL 解析 + SM9 密码学 fuzz target
-[dependencies.pks-db]
-path = ".."
-default-features = false
-features = ["sql-compat", "crypto-gm"]
+tempfile = "3"
+pks-common = { path = "../crates/pks-common" }
+pks-protocol = { path = "../crates/pks-protocol" }
+pks-storage = { path = "../crates/pks-storage" }
+pks-bitcask = { path = "../crates/pks-bitcask" }
+pks-crypto = { path = "../crates/pks-crypto", features = ["crypto-gm"] }
+pks-sql-compat = { path = "../crates/pks-sql-compat", features = ["sql-compat"] }
+pks-auth = { path = "../crates/pks-auth", features = ["crypto-gm"] }
+pks-distributed = { path = "../crates/pks-distributed", features = ["distributed"] }
+pks-vector = { path = "../crates/pks-vector" }
+pks-config = { path = "../crates/pks-config" }
+pks-fulltext = { path = "../crates/pks-fulltext" }
+pks-spatial = { path = "../crates/pks-spatial" }
+pks-graph = { path = "../crates/pks-graph" }
+pks-approx = { path = "../crates/pks-approx" }
 
 [[bin]]
 name = "dsqp_json_fuzz"
@@ -74,5 +87,95 @@ doc = false
 [[bin]]
 name = "sm9_key_fuzz"
 path = "fuzz_targets/sm9_key_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "auth_parse_fuzz"
+path = "fuzz_targets/auth_parse_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "distributed_parse_fuzz"
+path = "fuzz_targets/distributed_parse_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "vector_vec0_fuzz"
+path = "fuzz_targets/vector_vec0_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "config_toml_fuzz"
+path = "fuzz_targets/config_toml_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "bitcask_row_fuzz"
+path = "fuzz_targets/bitcask_row_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fulltext_tokenize_fuzz"
+path = "fuzz_targets/fulltext_tokenize_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "spatial_pksr_fuzz"
+path = "fuzz_targets/spatial_pksr_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "graph_embedding_fuzz"
+path = "fuzz_targets/graph_embedding_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "approx_cache_fuzz"
+path = "fuzz_targets/approx_cache_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "pax_compress_fuzz"
+path = "fuzz_targets/pax_compress_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "wal_codec_fuzz"
+path = "fuzz_targets/wal_codec_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "secure_record_fuzz"
+path = "fuzz_targets/secure_record_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "entity_schema_fuzz"
+path = "fuzz_targets/entity_schema_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "vector_quant_fuzz"
+path = "fuzz_targets/vector_quant_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "persist_codec_fuzz"
+path = "fuzz_targets/persist_codec_fuzz.rs"
 test = false
 doc = false

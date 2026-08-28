@@ -209,7 +209,7 @@ pub fn read_pax_block_parallel(
             .par_iter()
             .map(|&(col_idx, task)| {
                 let col = execute_column_task(data, task)
-                    .map_err(|e| io::Error::new(e.kind(), format!("列 {col_idx} 解码失败: {e}")))?;
+                    .map_err(|e| io::Error::new(e.kind(), format!("column {col_idx} decode failed: {e}")))?;
                 Ok((col_idx, col))
             })
             .collect();

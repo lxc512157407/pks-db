@@ -562,7 +562,7 @@ impl PaxBackend {
     pub fn save_incremental(&self, path: &Path) -> PksResult<()> {
         // A4: create_dir_all 失败必须传播，否则后续写入静默失败
         std::fs::create_dir_all(path).map_err(|e| pks_common::error::PksError::IoContext {
-            context: format!("创建目录失败 {}", path.display()),
+            context: format!("failed to create directory {}", path.display()),
             source: e,
         })?;
 
@@ -834,7 +834,7 @@ impl PaxBackend {
     pub fn save(&self, path: &Path) -> PksResult<()> {
         // A4: create_dir_all 失败必须传播
         std::fs::create_dir_all(path).map_err(|e| pks_common::error::PksError::IoContext {
-            context: format!("创建目录失败 {}", path.display()),
+            context: format!("failed to create directory {}", path.display()),
             source: e,
         })?;
 
@@ -849,7 +849,7 @@ impl PaxBackend {
             let entity = entry.value().clone();
             let schema_path = schemas_dir.join(format!("{}.json", name));
             let json = serde_json::to_string_pretty(&entity)
-                .map_err(|e| PksError::Internal(format!("序列化 entity {} 失败: {}", name, e)))?;
+                .map_err(|e| PksError::Internal(format!("failed to serialize entity {}: {}", name, e)))?;
             std::fs::write(&schema_path, json)?;
         }
         drop(eg);
@@ -970,7 +970,7 @@ impl PaxBackend {
         let dir = dir.as_ref();
         // 创建带 WAL 的引擎；若目录不存在则先创建
         std::fs::create_dir_all(dir).map_err(|e| PksError::IoContext {
-            context: format!("创建目录失败 {}", dir.display()),
+            context: format!("failed to create directory {}", dir.display()),
             source: e,
         })?;
         let mut backend = Self::new_with_wal(dir).map_err(|e| PksError::IoContext {
@@ -997,7 +997,7 @@ impl PaxBackend {
                     let json = std::fs::read_to_string(&path)?;
                     let entity: pks_common::entity::EntityDef =
                         serde_json::from_str(&json).map_err(|e| PksError::IoContext {
-                            context: format!("反序列化 schema {} 失败", path.display()),
+                            context: format!("failed to deserialize schema {}", path.display()),
                             // serde_json::Error 底层也是 IO/语法错误，转 io::Error 保链
                             source: std::io::Error::other(e),
                         })?;
@@ -1060,7 +1060,7 @@ impl PaxBackend {
             }
             let mut table = utils::load_table_from_file(&pax_path, &entity).map_err(|e| {
                 PksError::IoContext {
-                    context: format!("加载 PAX 文件 {} 失败", pax_path.display()),
+                    context: format!("failed to load PAX file {}", pax_path.display()),
                     source: e,
                 }
             })?;

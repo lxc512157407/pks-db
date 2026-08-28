@@ -234,6 +234,17 @@ impl Journal {
             });
         }
 
+        // ── 故障注入点（crash 注入测试）──
+        // 与 append() 的 journal_append 同名：batch 路径是 GroupCommit 攒批的
+        // 生产主路径，缺注入点 = 混沌测试盖不到真实写路径（2026-08-28 补）。
+        #[cfg(feature = "failpoints")]
+        fail::fail_point!("journal_append", |_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "injected: append_batch crash",
+            ))
+        });
+
         let mut writer = self.writer.lock();
 
         // WriteThrough 模式：直接写
@@ -445,6 +456,17 @@ impl Journal {
     /// AsyncFlush 模式下：先排空后台队列（所有 pending Write 落盘），
     /// 替换文件后通知后台线程切换到新的文件句柄。
     pub fn swap_file(&self, replacement_path: &Path) -> std::io::Result<()> {
+        // ── 故障注入点（crash 注入测试）──
+        // compact 原子替换入口：注入失败验证"替换前旧文件完整、替换后新文件
+        // 完整、绝无中间态"的原子性语义（2026-08-28 补，混沌收尾）。
+        #[cfg(feature = "failpoints")]
+        fail::fail_point!("journal_swap_pre", |_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "injected: swap_pre crash",
+            ))
+        });
+
         let mut writer = self.writer.lock();
 
         // 1. flush 前台缓冲
@@ -506,6 +528,17 @@ impl Journal {
             let bg_clone = writer.file.try_clone()?;
             Self::wait_io_task(&aio.tx, |ack| AsyncTask::UpdateFile(bg_clone, ack))?;
         }
+
+        // ── 故障注入点（crash 注入测试）──
+        // rename 已完成、句柄已切换后注入：模拟"替换实际成功但调用方拿到 Err"
+        // （进程在返回前崩溃）。验证重试语义（swap 幂等/可重试）。
+        #[cfg(feature = "failpoints")]
+        fail::fail_point!("journal_swap_post", |_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "injected: swap_post crash",
+            ))
+        });
 
         // 6. 清理临时 swap 文件
         let _ = fs::remove_file(self.path.with_extension("tmp_swap"));

@@ -16,6 +16,6 @@ use libfuzzer_sys::fuzz_target;
 fuzz_target!(|data: &[u8]| {
     if let Ok(s) = std::str::from_utf8(data) {
         // parse_sql 返回 Result<Vec<Statement>, String>，不应 panic
-        let _ = pks_db::sql_compat::parser::parse_sql(s);
+        let _ = pks_sql_compat::parser::parse_sql(s);
     }
 });

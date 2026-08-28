@@ -154,6 +154,7 @@ fn write_vector_rows(w: &mut impl Write, vectors: &[(u64, Vec<f32>)]) -> io::Res
 /// 加载向量数据列表
 pub fn load_vectors(path: &Path) -> io::Result<VectorLoadResult> {
     let file = std::fs::File::open(path)?;
+    let file_len = file.metadata()?.len();
     let mut r = BufReader::new(file);
 
     let mut magic = [0u8; 4];
@@ -168,15 +169,25 @@ pub fn load_vectors(path: &Path) -> io::Result<VectorLoadResult> {
     let mut buf4 = [0u8; 4];
     r.read_exact(&mut buf4)?;
     let version = u32::from_le_bytes(buf4);
+    // 已消费：magic(4) + version(4)；available = 行数据区剩余字节，供截断守卫
+    let consumed = 8u64;
 
-    let (dim, metric, count) = match version {
-        VEC_FORMAT_VERSION_BASIC => read_basic_header(&mut r, &mut buf4)?,
+    let (dim, metric, count, available) = match version {
+        VEC_FORMAT_VERSION_BASIC => {
+            let (dim, metric, count) = read_basic_header(&mut r, &mut buf4)?;
+            (dim, metric, count, file_len.saturating_sub(consumed + 12))
+        }
         VEC_FORMAT_VERSION_CONFIG => {
             let config = read_hnsw_config(&mut r, &mut buf4)?;
             r.read_exact(&mut buf4)?;
             let count = u32::from_le_bytes(buf4) as usize;
-            return read_vector_rows(&mut r, config.dim, count)
-                .map(|vectors| (vectors, config.dim, config.metric));
+            // config 区 = dim/metric/m/m0/ef_construction/ef_search(6*4) + level_mult(8) + pq_m/search_patience(2*4) = 40
+            (
+                config.dim,
+                config.metric,
+                count,
+                file_len.saturating_sub(consumed + 40 + 4),
+            )
         }
         _ => {
             return Err(io::Error::new(
@@ -186,12 +197,13 @@ pub fn load_vectors(path: &Path) -> io::Result<VectorLoadResult> {
         }
     };
 
-    read_vector_rows(&mut r, dim, count).map(|vectors| (vectors, dim, metric))
+    read_vector_rows(&mut r, dim, count, available).map(|vectors| (vectors, dim, metric))
 }
 
 /// 加载向量数据列表和完整 HNSW 配置，兼容 v1 文件。
 pub fn load_vectors_with_config(path: &Path) -> io::Result<HnswLoadResult> {
     let file = std::fs::File::open(path)?;
+    let file_len = file.metadata()?.len();
     let mut r = BufReader::new(file);
 
     let mut magic = [0u8; 4];
@@ -206,11 +218,14 @@ pub fn load_vectors_with_config(path: &Path) -> io::Result<HnswLoadResult> {
     let mut buf4 = [0u8; 4];
     r.read_exact(&mut buf4)?;
     let version = u32::from_le_bytes(buf4);
+    // 已消费：magic(4) + version(4)
+    let consumed = 8u64;
 
     match version {
         VEC_FORMAT_VERSION_BASIC => {
             let (dim, metric, count) = read_basic_header(&mut r, &mut buf4)?;
-            let vectors = read_vector_rows(&mut r, dim, count)?;
+            let available = file_len.saturating_sub(consumed + 12);
+            let vectors = read_vector_rows(&mut r, dim, count, available)?;
             let config = HnswConfig {
                 dim,
                 metric,
@@ -222,7 +237,9 @@ pub fn load_vectors_with_config(path: &Path) -> io::Result<HnswLoadResult> {
             let config = read_hnsw_config(&mut r, &mut buf4)?;
             r.read_exact(&mut buf4)?;
             let count = u32::from_le_bytes(buf4) as usize;
-            let vectors = read_vector_rows(&mut r, config.dim, count)?;
+            // config 区 40B（见 read_hnsw_config）+ count(4)
+            let available = file_len.saturating_sub(consumed + 40 + 4);
+            let vectors = read_vector_rows(&mut r, config.dim, count, available)?;
             Ok((vectors, config))
         }
         _ => Err(io::Error::new(
@@ -293,6 +310,8 @@ fn read_vector_rows(
     r: &mut impl Read,
     dim: usize,
     count: usize,
+    // 自当前位置起的剩余可读字节数（防 OOM/DoS 二段守卫用）
+    available: u64,
 ) -> io::Result<Vec<(u64, Vec<f32>)>> {
     // 防 OOM/DoS：dim/count 均来自不可信文件头（read_basic_header/read_hnsw_config），
     // 未校验会让 Vec::with_capacity(count)（元素 32B，count 注入 4 亿即 ~12GB）和
@@ -304,6 +323,19 @@ fn read_vector_rows(
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("invalid vector header: dim={dim}, count={count}"),
+        ));
+    }
+    // fuzz 实证（vector_vec0_fuzz, 2026-08-28）：MAX_VECTORS 上限仍允许
+    // 52 字节文件声明 1.7 亿行 → with_capacity 直接分配 5.4GB。行数必须
+    // 与文件实际长度自洽：每行至少消费 8B(id) + dim*4B，声明超出即判截断。
+    let min_row_bytes = 8u64 + dim as u64 * 4;
+    if count as u64 * min_row_bytes > available {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "truncated vector file: count={count} x min_row={min_row_bytes}B needs {} bytes, only {available} remain",
+                count as u64 * min_row_bytes
+            ),
         ));
     }
     let mut vectors = Vec::with_capacity(count);

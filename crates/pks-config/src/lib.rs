@@ -264,7 +264,7 @@ impl PksConfig {
         let content = toml::to_string_pretty(self)?;
         // 审计 10 🟠-3：原 std::fs::write 无 fsync，断电配置丢。改用 atomic_write（write tmp→fsync→rename→fsync 父目录）
         pks_common::io_util::pks_atomic_write(path.as_ref(), content.as_bytes())
-            .map_err(|e| PksError::ConfigError(format!("配置写入失败: {}", e)))?;
+            .map_err(|e| PksError::ConfigError(format!("config write failed: {}", e)))?;
         Ok(())
     }
 
@@ -296,7 +296,7 @@ impl PksConfig {
             )));
         }
         if self.hnsw.m == 0 {
-            return Err(PksError::ConfigError("hnsw.m 必须大于 0".to_string()));
+            return Err(PksError::ConfigError("hnsw.m must be > 0".to_string()));
         }
         if self.hnsw.m > 512 {
             return Err(PksError::ConfigError(format!(
@@ -305,7 +305,7 @@ impl PksConfig {
             )));
         }
         if self.bm25.k1 <= 0.0 {
-            return Err(PksError::ConfigError("bm25.k1 必须大于 0".to_string()));
+            return Err(PksError::ConfigError("bm25.k1 must be > 0".to_string()));
         }
         if !(0.0..=1.0).contains(&self.bm25.b) {
             return Err(PksError::ConfigError(

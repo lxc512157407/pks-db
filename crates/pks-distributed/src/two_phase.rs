@@ -704,7 +704,7 @@ mod tests {
             if let Some(ref fail) = *self.fail_commit.lock()
                 && fail == txn_id
             {
-                return Err(PksError::Internal("commit 模拟失败".into()));
+                return Err(PksError::Internal("commit simulation failed".into()));
             }
             self.committed.lock().insert(txn_id.to_string(), true);
             Ok(())

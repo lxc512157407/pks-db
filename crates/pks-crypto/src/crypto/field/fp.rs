@@ -135,7 +135,7 @@ impl Fp {
         // 产生无意义结果仍"成功"。改为 panic 让调用方立即发现（与
         // `neg()` 使用 `is_zero()` 的模式一致）。
         if self.is_zero() {
-            panic!("Fp::inv(): 零元素不可逆——调用方应确保输入非零");
+            panic!("Fp::inv(): zero element is not invertible - caller must ensure non-zero input");
         }
         if let Some(inv_v) = crate::crypto::safegcd::safegcd_modinv(&self.v, &self.p) {
             Self {

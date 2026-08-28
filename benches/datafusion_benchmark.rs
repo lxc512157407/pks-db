@@ -10,6 +10,8 @@
 //! 运行：`cargo bench --features manual-bench,sql-full --bench datafusion_benchmark`
 
 use criterion::{Criterion, black_box, criterion_group, criterion_main};
+use pks_db::auth::Principal;
+use pks_db::auth::principal_context::scope_with_auth_sync;
 use pks_db::datafusion::{PksSessionContext, PksSqlRouter};
 use pks_db::engine::{PksDb, PksDbBuilder};
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
@@ -85,24 +87,27 @@ fn orders_entity() -> EntityDef {
 /// 建库 + 建表 + 灌入 ROWS 行数据。
 fn setup() -> Arc<PksDb> {
     let db = Arc::new(PksDb::open_memory().expect("open_memory"));
-    db.create_table(users_entity()).expect("create users");
-    db.create_table(orders_entity()).expect("create orders");
-    for i in 1..=ROWS {
-        db.execute(&DsqpRequest {
-            operation: DsqpOperation::Insert,
-            table: "users".into(),
-            data: json!({"id": i, "name": format!("user{i}"), "age": i, "email": format!("u{i}@x")}),
-            ..Default::default()
-        })
-        .expect("insert user");
-        db.execute(&DsqpRequest {
-            operation: DsqpOperation::Insert,
-            table: "orders".into(),
-            data: json!({"id": 1000 + i, "user_id": i, "product": format!("p{i}"), "amount": (i as f64) * 1.5}),
-            ..Default::default()
-        })
-        .expect("insert order");
-    }
+    // F1 后 RBAC fail-closed（匿名仅 Select）：DDL/DML 以超管身份执行（dual_engine_probe_tests 同模式）
+    scope_with_auth_sync(Some(Principal::super_admin("bench")), None, || {
+        db.create_table(users_entity()).expect("create users");
+        db.create_table(orders_entity()).expect("create orders");
+        for i in 1..=ROWS {
+            db.execute(&DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "users".into(),
+                data: json!({"id": i, "name": format!("user{i}"), "age": i, "email": format!("u{i}@x")}),
+                ..Default::default()
+            })
+            .expect("insert user");
+            db.execute(&DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "orders".into(),
+                data: json!({"id": 1000 + i, "user_id": i, "product": format!("p{i}"), "amount": (i as f64) * 1.5}),
+                ..Default::default()
+            })
+            .expect("insert order");
+        }
+    });
     db
 }
 
@@ -160,16 +165,18 @@ const LARGE_ROWS: i64 = 5000;
 fn bench_projection_pushdown(c: &mut Criterion) {
     let rt = Runtime::new().expect("tokio rt");
     let db = Arc::new(PksDb::open_memory().expect("open_memory"));
-    db.create_table(users_entity()).expect("create users");
-    for i in 1..=LARGE_ROWS {
-        db.execute(&DsqpRequest {
-            operation: DsqpOperation::Insert,
-            table: "users".into(),
-            data: json!({"id": i, "name": format!("user{i}"), "age": i, "email": format!("u{i}@x.com")}),
-            ..Default::default()
-        })
-        .expect("insert");
-    }
+    scope_with_auth_sync(Some(Principal::super_admin("bench")), None, || {
+        db.create_table(users_entity()).expect("create users");
+        for i in 1..=LARGE_ROWS {
+            db.execute(&DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "users".into(),
+                data: json!({"id": i, "name": format!("user{i}"), "age": i, "email": format!("u{i}@x.com")}),
+                ..Default::default()
+            })
+            .expect("insert");
+        }
+    });
     let ctx = PksSessionContext::new(&db);
     let one_col = "SELECT email FROM users";
     let all_cols = "SELECT * FROM users";
@@ -194,35 +201,37 @@ fn bench_pax_filter_pushdown(c: &mut Criterion) {
         .with_engine("pax")
         .build()
         .expect("pax build");
-    db.create_table(EntityDef {
-        table_name: "users".into(),
-        fields: vec![
-            FieldDef {
-                name: "id".into(),
-                field_type: FieldType::I64,
-                primary_key: true,
-                nullable: false,
-                ..Default::default()
-            },
-            FieldDef {
-                name: "status".into(),
-                field_type: FieldType::String,
-                indexed: true,
-                ..Default::default()
-            },
-        ],
-        ..Default::default()
-    })
-    .expect("create");
-    for i in 0..LARGE_ROWS {
-        db.execute(&DsqpRequest {
-            operation: DsqpOperation::Insert,
-            table: "users".into(),
-            data: json!({"id": i, "status": format!("s{}", i % 10)}),
+    scope_with_auth_sync(Some(Principal::super_admin("bench")), None, || {
+        db.create_table(EntityDef {
+            table_name: "users".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    nullable: false,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "status".into(),
+                    field_type: FieldType::String,
+                    indexed: true,
+                    ..Default::default()
+                },
+            ],
             ..Default::default()
         })
-        .expect("insert");
-    }
+        .expect("create");
+        for i in 0..LARGE_ROWS {
+            db.execute(&DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "users".into(),
+                data: json!({"id": i, "status": format!("s{}", i % 10)}),
+                ..Default::default()
+            })
+            .expect("insert");
+        }
+    });
     db.flush().expect("flush"); // 封存入块，让块级过滤可见
     let ctx = PksSessionContext::new(&db);
     let selective = "SELECT count(*) FROM users WHERE status = 's5'";
@@ -248,35 +257,37 @@ fn bench_pax_range_pushdown(c: &mut Criterion) {
         .with_engine("pax")
         .build()
         .expect("pax build");
-    db.create_table(EntityDef {
-        table_name: "metrics".into(),
-        fields: vec![
-            FieldDef {
-                name: "id".into(),
-                field_type: FieldType::I64,
-                primary_key: true,
-                nullable: false,
-                ..Default::default()
-            },
-            FieldDef {
-                name: "val".into(),
-                field_type: FieldType::I64,
-                zone_map: true,
-                ..Default::default()
-            },
-        ],
-        ..Default::default()
-    })
-    .expect("create");
-    for i in 0..LARGE_ROWS {
-        db.execute(&DsqpRequest {
-            operation: DsqpOperation::Insert,
-            table: "metrics".into(),
-            data: json!({"id": i, "val": i}), // 顺序值：每块覆盖连续区间
+    scope_with_auth_sync(Some(Principal::super_admin("bench")), None, || {
+        db.create_table(EntityDef {
+            table_name: "metrics".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    nullable: false,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "val".into(),
+                    field_type: FieldType::I64,
+                    zone_map: true,
+                    ..Default::default()
+                },
+            ],
             ..Default::default()
         })
-        .expect("insert");
-    }
+        .expect("create");
+        for i in 0..LARGE_ROWS {
+            db.execute(&DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "metrics".into(),
+                data: json!({"id": i, "val": i}), // 顺序值：每块覆盖连续区间
+                ..Default::default()
+            })
+            .expect("insert");
+        }
+    });
     db.flush().expect("flush");
     let ctx = PksSessionContext::new(&db);
     let selective = "SELECT count(*) FROM metrics WHERE val >= 4950";
@@ -306,16 +317,18 @@ fn bench_dsqp_vs_datafusion(c: &mut Criterion) {
     let mut group = c.benchmark_group("dsqp_vs_datafusion_full_scan");
     for &rows in &[500i64, 5_000, 50_000] {
         let db = Arc::new(PksDb::open_memory().expect("open_memory"));
-        db.create_table(users_entity()).expect("create users");
-        for i in 1..=rows {
-            db.execute(&DsqpRequest {
-                operation: DsqpOperation::Insert,
-                table: "users".into(),
-                data: json!({"id": i, "name": format!("user{i}"), "age": i, "email": format!("u{i}@x.com")}),
-                ..Default::default()
-            })
-            .expect("insert");
-        }
+        scope_with_auth_sync(Some(Principal::super_admin("bench")), None, || {
+            db.create_table(users_entity()).expect("create users");
+            for i in 1..=rows {
+                db.execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "users".into(),
+                    data: json!({"id": i, "name": format!("user{i}"), "age": i, "email": format!("u{i}@x.com")}),
+                    ..Default::default()
+                })
+                .expect("insert");
+            }
+        });
         let router = PksSqlRouter::new(Arc::clone(&db));
         let ctx = PksSessionContext::new(&db);
         // 无过滤全表扫 + 单列投影：DSQP 转 scan_projected，DF 走 TableProvider scan

@@ -24,7 +24,7 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
     // 0. 基础验证：拒绝空 URL 和纯空白
     let trimmed_url = url.trim();
     if trimmed_url.is_empty() {
-        return Err(PksError::ValidationError("URL 为空".into()));
+        return Err(PksError::ValidationError("URL is empty".into()));
     }
 
     // 0.5. 检查原始URL是否有前导或尾部空白（防止 trim 后绕过）
@@ -55,7 +55,7 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
 
     // 空协议后直接拒绝
     if after_scheme.is_empty() || after_scheme == "/" {
-        return Err(PksError::ValidationError("协议后缺少 host".into()));
+        return Err(PksError::ValidationError("missing host after scheme".into()));
     }
 
     let host = extract_host(after_scheme);
@@ -72,7 +72,7 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
 
     // 2.7. 空 host（`http://:`、`http:///path`）拒绝。
     if host.is_empty() {
-        return Err(PksError::ValidationError("host 为空".into()));
+        return Err(PksError::ValidationError("host is empty".into()));
     }
 
     // 2.5. 去除尾部点号（防止 127.0.0.1. 绕过）
@@ -175,7 +175,7 @@ pub fn resolve_and_validate(url: &str) -> PksResult<Vec<std::net::SocketAddr>> {
     }
 
     if !resolved {
-        return Err(PksError::ValidationError(format!("DNS 解析失败: {}", host)));
+        return Err(PksError::ValidationError(format!("DNS resolution failed: {}", host)));
     }
 
     Ok(safe_addrs)
@@ -259,7 +259,7 @@ pub fn extract_db_host(conn_str: &str) -> Option<String> {
 pub fn validate_db_host(host: &str) -> PksResult<()> {
     let host = host.trim().trim_end_matches('.');
     if host.is_empty() {
-        return Err(PksError::ValidationError("数据库 host 为空".into()));
+        return Err(PksError::ValidationError("database host is empty".into()));
     }
 
     // 1. 文本层检查：拦截内网域名、私有段 IP、云元数据、link-local

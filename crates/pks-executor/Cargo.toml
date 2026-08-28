@@ -81,3 +81,6 @@ remote-embed = ["dep:reqwest"]
 # plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
 [lints]
 workspace = true
+
+[dev-dependencies]
+proptest = "1.0"

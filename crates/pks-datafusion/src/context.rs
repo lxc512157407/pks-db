@@ -971,10 +971,10 @@ async fn test_postgres_connection(conn_str: &str, table: &str) -> (bool, String)
     })
     .await;
     match result {
-        Ok(Ok(_pool)) => (true, format!("PostgreSQL 连接成功（目标表: {}）", table)),
+        Ok(Ok(_pool)) => (true, format!("PostgreSQL connected (target table: {})", table)),
         Ok(Err(e)) => (
             false,
-            format!("PostgreSQL 连接失败: {}", mask_error(&e.to_string())),
+            format!("PostgreSQL connection failed: {}", mask_error(&e.to_string())),
         ),
         Err(_) => (
             false,
@@ -993,10 +993,10 @@ async fn test_mysql_connection(conn_str: &str, table: &str) -> (bool, String) {
     })
     .await;
     match result {
-        Ok(Ok(_pool)) => (true, format!("MySQL 连接成功（目标表: {}）", table)),
+        Ok(Ok(_pool)) => (true, format!("MySQL connected (target table: {})", table)),
         Ok(Err(e)) => (
             false,
-            format!("MySQL 连接失败: {}", mask_error(&e.to_string())),
+            format!("MySQL connection failed: {}", mask_error(&e.to_string())),
         ),
         Err(_) => (
             false,

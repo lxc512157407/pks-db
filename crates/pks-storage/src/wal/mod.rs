@@ -24,6 +24,9 @@ pub mod group_commit_io;
 pub mod reader;
 pub mod types;
 
+#[cfg(all(test, feature = "failpoints"))]
+mod group_commit_failpoints_tests;
+
 // 重新导出公共 API
 pub use group_commit::GroupCommitWal;
 pub use group_commit_batch::BatchPolicy;

@@ -875,7 +875,7 @@ impl DistributedRuntime {
         Arc<dyn super::remote_backend::NodeRpcClient>,
     )> {
         let router = self.shard_router.clone().ok_or_else(|| {
-            crate::error::PksError::Internal("split/rebalance 需要 shard_router".into())
+            crate::error::PksError::Internal("split/rebalance requires shard_router".into())
         })?;
         let rpc: Arc<dyn super::remote_backend::NodeRpcClient> =
             self.rpc_client.clone().ok_or_else(|| {
@@ -911,7 +911,7 @@ impl DistributedRuntime {
         let new_config = router.config();
         let new_map = router.shard_map_snapshot();
         let payload = serde_json::to_vec(&(new_config, &new_map))
-            .map_err(|e| PksError::Internal(format!("ShardConfigChange 序列化失败: {e}")))?;
+            .map_err(|e| PksError::Internal(format!("ShardConfigChange serialization failed: {e}")))?;
         let entry = crate::storage::wal::WalEntry::new(
             WalLsn(0),
             TxnId(0),

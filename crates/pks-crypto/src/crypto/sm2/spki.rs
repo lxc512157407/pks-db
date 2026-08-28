@@ -36,7 +36,7 @@ pub fn export_spki_pem(kp: &Sm2KeyPair) -> PksResult<String> {
 /// 返回的 `Sm2KeyPair` 不含私钥。
 pub fn import_spki_pem(pem_str: &str) -> PksResult<Sm2KeyPair> {
     let pem_data = pem::parse(pem_str)
-        .map_err(|e| PksError::ValidationError(format!("PEM 解析失败: {}", e)))?;
+        .map_err(|e| PksError::ValidationError(format!("PEM parse failed: {}", e)))?;
     if pem_data.tag() != SPKI_PEM_LABEL {
         return Err(PksError::ValidationError(format!(
             "期望 PEM 标签 '{}'，实际 '{}'",
@@ -79,14 +79,14 @@ fn encode_spki_der(kp: &Sm2KeyPair) -> PksResult<Vec<u8>> {
 fn decode_spki_der(der: &[u8]) -> PksResult<Sm2KeyPair> {
     // SubjectPublicKeyInfo SEQUENCE
     let spki_inner = der_sequence_content(der)
-        .ok_or_else(|| PksError::ValidationError("SPKI: 无法解析 SEQUENCE 头部".into()))?;
+        .ok_or_else(|| PksError::ValidationError("SPKI: cannot parse SEQUENCE header".into()))?;
 
     // 🟠-1 + 🔴-3 修复（09-crypto 审计）：解析 AlgorithmIdentifier 并验证：
     //   1. OID == SM2_OID_DER（🟠-1：防止 RSA/P256/Ed25519 公钥混淆）
     //   2. parameters 字段为 NULL 或缺省（🔴-3：防止跨曲线参数注入）
     // 两项校验均在共享 helper `parse_algorithm_identifier` 中完成。
     let (algo_end, oid_tlv) = parse_algorithm_identifier(spki_inner, 0)
-        .ok_or_else(|| PksError::ValidationError("SPKI: AlgorithmIdentifier 解析失败".into()))?;
+        .ok_or_else(|| PksError::ValidationError("SPKI: AlgorithmIdentifier parse failed".into()))?;
     if oid_tlv != SM2_OID_DER {
         return Err(PksError::ValidationError(format!(
             "SPKI: 算法 OID 不匹配（期望 SM2 1.2.156.10197.1.301，实际 {:02X?}）",
@@ -101,7 +101,7 @@ fn decode_spki_der(der: &[u8]) -> PksResult<Sm2KeyPair> {
         ));
     }
     let (bitstring_len, len_bytes) = decode_der_length(&spki_inner[algo_end + 1..])
-        .ok_or_else(|| PksError::ValidationError("SPKI: BIT STRING 长度解析失败".into()))?;
+        .ok_or_else(|| PksError::ValidationError("SPKI: BIT STRING length parse failed".into()))?;
     // BIT STRING: unused_bits(1) + data
     if bitstring_len < 1 {
         return Err(PksError::ValidationError(

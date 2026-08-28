@@ -9,7 +9,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use pks_db::storage::bitcask::format::decode_record;
+use pks_bitcask::bitcask::format::decode_record;
 
 fuzz_target!(|data: &[u8]| {
     // 把任意字节流当 bitcask 记录解码——必须不 panic

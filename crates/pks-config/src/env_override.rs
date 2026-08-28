@@ -72,7 +72,7 @@ where
         Some(val) => {
             let parsed = val
                 .parse::<T>()
-                .map_err(|e| PksError::ConfigError(format!("环境变量 {} 值 {:?} 解析失败: {}", key, val, e)))?;
+                .map_err(|e| PksError::ConfigError(format!("env var {} value {:?} parse failed: {}", key, val, e)))?;
             Ok(Some(parsed))
         }
         None => Ok(None),

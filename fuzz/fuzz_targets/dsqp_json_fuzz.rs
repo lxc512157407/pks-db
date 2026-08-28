@@ -12,7 +12,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use pks_db::protocol::{DsqpOperation, DsqpRequest, DsqpResponse};
+use pks_protocol::{DsqpOperation, DsqpRequest, DsqpResponse};
 
 fuzz_target!(|data: &[u8]| {
     // 尝试把任意字节流当 JSON 反序列化——必须不 panic

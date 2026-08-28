@@ -408,7 +408,7 @@ impl PksDb {
         let rt = self
             .distributed
             .as_ref()
-            .ok_or_else(|| crate::error::PksError::Internal("split_shards 需分布式模式".into()))?;
+            .ok_or_else(|| crate::error::PksError::Internal("split_shards requires distributed mode".into()))?;
         rt.split_shards(tables)?;
         Ok(())
     }
@@ -421,7 +421,7 @@ impl PksDb {
         tables: &[String],
     ) -> crate::error::PksResult<()> {
         let rt = self.distributed.as_ref().ok_or_else(|| {
-            crate::error::PksError::Internal("rebalance_shards 需分布式模式".into())
+            crate::error::PksError::Internal("rebalance_shards requires distributed mode".into())
         })?;
         rt.rebalance_shards(target_count, tables)?;
         Ok(())
@@ -433,7 +433,7 @@ impl PksDb {
         let rt = self
             .distributed
             .as_ref()
-            .ok_or_else(|| crate::error::PksError::Internal("merge_shards 需分布式模式".into()))?;
+            .ok_or_else(|| crate::error::PksError::Internal("merge_shards requires distributed mode".into()))?;
         rt.merge_shards(tables)?;
         Ok(())
     }

@@ -24,12 +24,16 @@ pub mod adaptive_cache;
 pub mod aeris_filter;
 pub mod column_chunk_secure;
 pub mod columnar_store;
-pub mod compact;
+/// 兼容 shim：compact 引擎级测试已迁移至 tests/compact_engine_tests.rs
+/// （原文件引用根 crate PksEngine，无法在 pks-storage lib 内编译——2026-08-28 归位）。
+/// 保留空模块仅为不断链 pks-executor / 根 crate 的 re-export。
+pub mod compact {}
 pub mod observe;
 pub mod observer;
 pub mod pax_double_buffer;
 pub mod pax_parallel;
-pub mod persistence;
+/// 兼容 shim：persistence 引擎级测试已迁移至 tests/persistence_engine_tests.rs（同上）。
+pub mod persistence {}
 pub mod sandbox;
 pub mod table;
 pub mod text_dedup;

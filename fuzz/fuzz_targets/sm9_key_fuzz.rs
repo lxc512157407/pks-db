@@ -15,5 +15,5 @@ use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
     // from_private_key 应拒绝所有畸形输入（空、过短、全零、≥曲线阶），不 panic
-    let _ = pks_db::crypto::Sm9MasterKey::from_private_key(data);
+    let _ = pks_crypto::crypto::Sm9MasterKey::from_private_key(data);
 });

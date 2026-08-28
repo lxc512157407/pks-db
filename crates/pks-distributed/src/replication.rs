@@ -261,7 +261,7 @@ impl ReplicationCoordinator {
         change: super::membership::MembershipChange,
     ) -> PksResult<()> {
         if !self.is_leader() {
-            return Err(PksError::Internal("非 Leader 节点不能提议成员变更".into()));
+            return Err(PksError::Internal("non-Leader node cannot propose membership change".into()));
         }
 
         {

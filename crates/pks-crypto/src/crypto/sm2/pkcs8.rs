@@ -33,7 +33,7 @@ pub fn export_pkcs8_pem(kp: &Sm2KeyPair) -> PksResult<String> {
 /// 从 PKCS#8 PEM 字符串导入 SM2 密钥对
 pub fn import_pkcs8_pem(pem_str: &str) -> PksResult<Sm2KeyPair> {
     let pem_data = pem::parse(pem_str)
-        .map_err(|e| PksError::ValidationError(format!("PEM 解析失败: {}", e)))?;
+        .map_err(|e| PksError::ValidationError(format!("PEM parse failed: {}", e)))?;
     if pem_data.tag() != PEM_LABEL {
         return Err(PksError::ValidationError(format!(
             "期望 PEM 标签 '{}'，实际 '{}'",
@@ -109,11 +109,11 @@ fn wrap_private_key_info(ec_der: &[u8]) -> PksResult<Vec<u8>> {
 fn decode_private_key_info(der: &[u8]) -> PksResult<Vec<u8>> {
     // PrivateKeyInfo SEQUENCE
     let pki_inner = der_sequence_content(der)
-        .ok_or_else(|| PksError::ValidationError("PKCS#8: 无法解析 SEQUENCE 头部".into()))?;
+        .ok_or_else(|| PksError::ValidationError("PKCS#8: cannot parse SEQUENCE header".into()))?;
 
     // 跳过 version (INTEGER, 3 bytes)
     let pos = skip_der_field(pki_inner, 0)
-        .ok_or_else(|| PksError::ValidationError("PKCS#8: version 字段解析失败".into()))?;
+        .ok_or_else(|| PksError::ValidationError("PKCS#8: version field parse failed".into()))?;
 
     // 🟠-1 + 🔴-3 修复（09-crypto 审计）：解析 AlgorithmIdentifier 并验证：
     //   1. OID == SM2_OID_DER（🟠-1：防止 RSA/P256/Ed25519 密钥混淆）
@@ -122,7 +122,7 @@ fn decode_private_key_info(der: &[u8]) -> PksResult<Vec<u8>> {
     // 两项校验均在共享 helper `parse_algorithm_identifier` 中完成。
     // 原代码用 `skip_der_field` 直接跳过 AlgorithmIdentifier，OID 和 parameters 均未验证。
     let (algo_end, oid_tlv) = parse_algorithm_identifier(pki_inner, pos)
-        .ok_or_else(|| PksError::ValidationError("PKCS#8: AlgorithmIdentifier 解析失败".into()))?;
+        .ok_or_else(|| PksError::ValidationError("PKCS#8: AlgorithmIdentifier parse failed".into()))?;
     if oid_tlv != SM2_OID_DER {
         return Err(PksError::ValidationError(format!(
             "PKCS#8: 算法 OID 不匹配（期望 SM2 1.2.156.10197.1.301，实际 {:02X?}）",
@@ -132,21 +132,21 @@ fn decode_private_key_info(der: &[u8]) -> PksResult<Vec<u8>> {
 
     // privateKey OCTET STRING → ECPrivateKey DER 字节
     let octet_content = der_field_content(pki_inner, algo_end, 0x04).ok_or_else(|| {
-        PksError::ValidationError("PKCS#8: privateKey OCTET STRING 解析失败".into())
+        PksError::ValidationError("PKCS#8: privateKey OCTET STRING parse failed".into())
     })?;
 
     // 解析 ECPrivateKey: SEQUENCE { INTEGER(1), OCTET STRING(32), ... }
     let ec_inner = der_sequence_content(octet_content).ok_or_else(|| {
-        PksError::ValidationError("PKCS#8: ECPrivateKey SEQUENCE 解析失败".into())
+        PksError::ValidationError("PKCS#8: ECPrivateKey SEQUENCE parse failed".into())
     })?;
 
     // 跳过 version INTEGER
     let pos = skip_der_field(ec_inner, 0)
-        .ok_or_else(|| PksError::ValidationError("ECPrivateKey: version 解析失败".into()))?;
+        .ok_or_else(|| PksError::ValidationError("ECPrivateKey: version parse failed".into()))?;
 
     // 提取 privateKey OCTET STRING
     let priv_raw = der_field_content(ec_inner, pos, 0x04).ok_or_else(|| {
-        PksError::ValidationError("ECPrivateKey: privateKey OCTET STRING 解析失败".into())
+        PksError::ValidationError("ECPrivateKey: privateKey OCTET STRING parse failed".into())
     })?;
 
     if priv_raw.len() != 32 {

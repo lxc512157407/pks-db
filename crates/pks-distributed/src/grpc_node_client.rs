@@ -185,7 +185,7 @@ impl NodeRpcClient for GrpcNodeClient {
             Some(arr) if !arr.is_empty() => {
                 let row_obj = arr[0]
                     .as_object()
-                    .ok_or_else(|| PksError::Internal("remote_get: data[0] 不是对象".into()))?;
+                    .ok_or_else(|| PksError::Internal("remote_get: data[0] is not an object".into()))?;
 
                 // 提取字段名和值（跳过 "key" 字段，它已在 Row.key 中）
                 let mut field_names: Vec<String> = Vec::new();

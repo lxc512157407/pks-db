@@ -625,7 +625,7 @@ impl PksDbStateMachine {
         };
         let (role_name, permission): (String, crate::auth::rbac::Permission) =
             serde_json::from_slice(&entry.data).map_err(|e| {
-                crate::error::PksError::Internal(format!("GrantPermission 反序列化失败: {e}"))
+                crate::error::PksError::Internal(format!("GrantPermission deserialization failed: {e}"))
             })?;
         registry.grant_permission(&role_name, permission.privilege, permission.resource)?;
         Ok(())
@@ -642,7 +642,7 @@ impl PksDbStateMachine {
             crate::auth::rbac::Privilege,
             crate::auth::rbac::Resource,
         ) = serde_json::from_slice(&entry.data).map_err(|e| {
-            crate::error::PksError::Internal(format!("RevokePermission 反序列化失败: {e}"))
+            crate::error::PksError::Internal(format!("RevokePermission deserialization failed: {e}"))
         })?;
         registry.revoke_permission(&role_name, privilege, &resource)?;
         Ok(())
@@ -734,7 +734,7 @@ impl RaftStateMachine for PksDbStateMachine {
 
         fn read_u32(data: &[u8], pos: &mut usize) -> PksResult<u32> {
             if *pos + 4 > data.len() {
-                return Err(crate::error::PksError::Internal("快照数据截断: u32".into()));
+                return Err(crate::error::PksError::Internal("snapshot data truncated: u32".into()));
             }
             let v =
                 u32::from_le_bytes([data[*pos], data[*pos + 1], data[*pos + 2], data[*pos + 3]]);
@@ -744,7 +744,7 @@ impl RaftStateMachine for PksDbStateMachine {
 
         fn read_i64(data: &[u8], pos: &mut usize) -> PksResult<i64> {
             if *pos + 8 > data.len() {
-                return Err(crate::error::PksError::Internal("快照数据截断: i64".into()));
+                return Err(crate::error::PksError::Internal("snapshot data truncated: i64".into()));
             }
             let v = i64::from_le_bytes([
                 data[*pos],

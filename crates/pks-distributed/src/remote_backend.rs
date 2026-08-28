@@ -614,7 +614,7 @@ impl RemoteShardBackend {
                 }
                 Err(e) => {
                     tracing::error!(panic = ?e, "跨分片 scan 线程 panic");
-                    return Err(PksError::Internal("跨分片 scan 线程 panic".into()));
+                    return Err(PksError::Internal("cross-shard scan thread panicked".into()));
                 }
             }
         }
@@ -828,7 +828,7 @@ impl StorageBackend for RemoteShardBackend {
         // Leader 和 Follower 上对等执行（Leader 在 replicate_batch→apply，Follower
         // 在 handle_append_entries→apply），天然一致。
         let entity_json = serde_json::to_vec(entity)
-            .map_err(|e| PksError::Internal(format!("EntityDef 序列化失败: {e}")))?;
+            .map_err(|e| PksError::Internal(format!("EntityDef serialization failed: {e}")))?;
         let entry = crate::storage::wal::WalEntry::new(
             WalLsn(0),
             TxnId(
@@ -1342,7 +1342,7 @@ impl StorageBackend for RemoteShardBackend {
                 for h in handles {
                     total += h
                         .join()
-                        .map_err(|_| PksError::Internal("跨分片 count 线程 panic".into()))??;
+                        .map_err(|_| PksError::Internal("cross-shard count thread panicked".into()))??;
                 }
                 Ok(total)
             }
@@ -1372,7 +1372,7 @@ impl StorageBackend for RemoteShardBackend {
     /// - `commit_two_phase` / `rollback_two_phase`：向所有参与者发送最终决定
     fn prepare_two_phase(&self, txn_id: &str, ops: &[(String, i64)]) -> PksResult<()> {
         let coord = self.two_phase.as_ref().ok_or_else(|| {
-            PksError::Internal("RemoteShardBackend: 未配置 TwoPhaseCoordinator".into())
+            PksError::Internal("RemoteShardBackend: TwoPhaseCoordinator not configured".into())
         })?;
 
         if !coord.needs_two_phase(ops)? {
@@ -1398,14 +1398,14 @@ impl StorageBackend for RemoteShardBackend {
 
     fn commit_two_phase(&self, txn_id: &str) -> PksResult<()> {
         let coord = self.two_phase.as_ref().ok_or_else(|| {
-            PksError::Internal("RemoteShardBackend: 未配置 TwoPhaseCoordinator".into())
+            PksError::Internal("RemoteShardBackend: TwoPhaseCoordinator not configured".into())
         })?;
         coord.commit(txn_id)
     }
 
     fn rollback_two_phase(&self, txn_id: &str) -> PksResult<()> {
         let coord = self.two_phase.as_ref().ok_or_else(|| {
-            PksError::Internal("RemoteShardBackend: 未配置 TwoPhaseCoordinator".into())
+            PksError::Internal("RemoteShardBackend: TwoPhaseCoordinator not configured".into())
         })?;
         coord.rollback(txn_id)
     }

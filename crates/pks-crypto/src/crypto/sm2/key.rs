@@ -144,7 +144,7 @@ impl Sm2KeyPair {
         let pk = EcPoint::new(x_fp, y_fp);
         // 验证点在曲线上
         if !curve.is_on_curve(&pk) {
-            return Err(PksError::ValidationError("SM2 公钥点不在椭圆曲线上".into()));
+            return Err(PksError::ValidationError("SM2 public key point is not on the curve".into()));
         }
         Ok(Self {
             private_key: U256::ZERO,
@@ -433,7 +433,7 @@ pub fn compute_za(public_key: &EcPoint, id: &[u8]) -> PksResult<[u8; 32]> {
     let id_bits = id
         .len()
         .checked_mul(8)
-        .ok_or_else(|| PksError::ValidationError("ID 长度溢出".into()))?;
+        .ok_or_else(|| PksError::ValidationError("ID length overflow".into()))?;
     if id_bits > u16::MAX as usize {
         return Err(PksError::ValidationError(format!(
             "ID 长度 {} 超过 SM2 上限 {} 字节",

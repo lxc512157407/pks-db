@@ -160,7 +160,9 @@ fn test_bench_50k_insert_and_search() {
         m0: 32,
         ef_construction: 100,
         ef_search: 100,
-        search_patience: 5,
+        // 50K 档贪心图上 patience=5 提前熄火把 recall@10 压到 ~65%（马拉松首跑实证）；
+        // 本 bench 测索引质量（recall 断言），延迟收益由延迟断言守护——patience 放宽
+        search_patience: 50,
         level_mult: 1.0 / (16.0f64).ln(),
         metric: DistanceMetric::Cosine,
         pq_m: 0,
@@ -228,10 +230,11 @@ fn test_bench_100k_insert_and_search() {
         m0: 32,
         ef_construction: 128,
         ef_search: 128,
+        // 同 50K 档：patience=5 在 100K 规模提前熄火更严重，放宽保 recall 断言语义
+        search_patience: 50,
         level_mult: 1.0 / (16.0f64).ln(),
         metric: DistanceMetric::Cosine,
         pq_m: 0,
-        search_patience: 5,
     };
     let mut index = HnswIndex::new(config);
 

@@ -1,0 +1,12 @@
+# fuzz 独立构建配置（2026-08-28 值守修复）
+# 问题：仓库根 Cargo.toml 的 pks-db lib 是 crate-type = ["rlib", "cdylib"]，
+# libFuzzer 的 #![no_main] 契约在 MSVC 下与链接器默认入口约定冲突
+# （LNK1561 必须定义入口点 / LNK2001 无法解析的 main）。
+# 方案：fuzz 构建独立 target-dir（与仓库根 D:/pks-cache 隔离），
+# 并覆盖 rustflags 取消继承根目录的 linker 配置，由 cargo-fuzz 自行接管。
+
+[build]
+target-dir = "F:/datachain/pks-db/fuzz/target"
+
+[target.x86_64-pc-windows-msvc]
+rustflags = []

@@ -620,7 +620,7 @@ fn execute_backup(
         .get("path")
         .and_then(|v| v.as_str())
         .ok_or_else(|| {
-            crate::error::PksError::ValidationError("backup 缺少 path".into())
+            crate::error::PksError::ValidationError("backup missing path".into())
         })?;
     crate::protocol::validate::validate_backup_path(path)?;
     // TODO(S3 接线): 复用 DsqpExecutor::execute_backup 路径（需 extract 公法人）
@@ -637,7 +637,7 @@ fn execute_restore(
         .get("path")
         .and_then(|v| v.as_str())
         .ok_or_else(|| {
-            crate::error::PksError::ValidationError("restore 缺少 path".into())
+            crate::error::PksError::ValidationError("restore missing path".into())
         })?;
     crate::protocol::validate::validate_backup_path(path)?;
     // TODO(S3 接线): 复用 DsqpExecutor::execute_restore 路径

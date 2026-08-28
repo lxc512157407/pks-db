@@ -224,8 +224,14 @@ fn update_aggregate(
             // 始终登记），Update 时 record_values.insert 返回 Some(old) 必能精确调整 sum。
             // count 漂移、单行双计、avg 失真三条后果均被消除。
             let v = data.get(field).and_then(|val| val.as_f64()).unwrap_or(0.0);
-            *count += 1;
-            *sum += v;
+            if record_values.contains_key(&record_id) {
+                // 2026-08-28 proptest 实证：Insert 对已存在记录仍无条件 +1 → 双计。
+                // 与 Update 语义一致：已存在记录不重复计数，仅调整 sum。
+                *sum = *sum - record_values.get(&record_id).unwrap() + v;
+            } else {
+                *count += 1;
+                *sum += v;
+            }
             record_values.insert(record_id, v);
         }
         ChangeEventType::Delete => {

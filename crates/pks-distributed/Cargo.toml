@@ -59,6 +59,7 @@ crypto-gm = ["pks-crypto/crypto-gm", "pks-auth/crypto-gm", "dep:base64"]
 
 [dev-dependencies]
 tempfile = "3"
+proptest = "1.0"
 
 # plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
 [lints]

@@ -12,4 +12,4 @@ mod api;
 mod cache;
 
 pub use api::{ApproxQueryCache, TableChangeNotifier, query_fingerprint};
-pub use cache::decode_rows_binary;
+pub use cache::{decode_rows_binary, encode_rows_binary};

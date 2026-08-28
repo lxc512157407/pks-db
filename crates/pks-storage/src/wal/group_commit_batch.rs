@@ -263,11 +263,7 @@ impl GroupCommitWal {
         done_senders.clear();
         let (has_checkpoint, size_delta) = Self::write_records_batch(writer, batch, done_senders);
 
-        // 单次 fsync（Group Commit 核心）
-        // 17-🔴-2: 用 sync_all 而非 sync_data（fdatasync）。WAL 是 append-only 持续增长的，
-        // 新增数据块涉及文件大小与分配元数据，fdatasync 不保证刷这些；掉电后 WAL 尾部
-        // 可能不可达（经典 fdatasync+append 陷阱）。sync_all 同时刷数据与元数据。
-        let fsync_result = writer.flush().and_then(|_| writer.get_ref().sync_all());
+        let fsync_result = Self::fsync_writer(writer);
 
         *file_size += size_delta;
 
@@ -280,5 +276,30 @@ impl GroupCommitWal {
 
         // 通知所有等待者（checkpoint 调用方在 rotate 完成后才收到信号）
         Self::notify_waiters(done_senders, fsync_result);
+    }
+
+    /// fsync 提交点（Group Commit 核心）。
+    ///
+    /// 故障注入点 `wal_group_fsync`（failpoints feature）：在真实 fsync 成功后
+    /// 触发 Err——模拟"数据已在 page cache、调用方却拿到 Err"的 fsync 崩溃场景
+    /// （等待者必须收到 Err 而非成功 ack）。宏的闭包形式要求返回值 = 所在函数
+    /// 返回类型（io::Result），故独立成 helper 而非内联在返回 () 的 flush_batch 里。
+    #[cfg(feature = "failpoints")]
+    fn fsync_writer(writer: &mut BufWriter<File>) -> std::io::Result<()> {
+        let r = writer.flush().and_then(|_| writer.get_ref().sync_all());
+        if r.is_ok() {
+            fail::fail_point!("wal_group_fsync", |_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    "injected: wal_group_fsync crash",
+                ))
+            });
+        }
+        r
+    }
+
+    #[cfg(not(feature = "failpoints"))]
+    fn fsync_writer(writer: &mut BufWriter<File>) -> std::io::Result<()> {
+        writer.flush().and_then(|_| writer.get_ref().sync_all())
     }
 }
