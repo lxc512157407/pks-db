@@ -140,3 +140,6 @@ benches/nightly_loop_launch.vbs
 benches/tpch_data/
 benches/tpch_data_v4d/
 benches/nightly_plan36_launch.vbs
+
+# 根目录一次性调试脚本与误入库的 node_modules（2026-08-28 清理，见 20260825-todo 桶 A）
+node_modules/
