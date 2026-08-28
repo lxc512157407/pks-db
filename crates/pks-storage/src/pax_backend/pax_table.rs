@@ -237,8 +237,22 @@ impl PaxTable {
                         super::utils::json_to_column_value(new_value)
                     };
                     if offset < col.row_count {
+                        // D28：新字符串值先取出——col.set 按 move 收走 cv
+                        let new_str = match &cv {
+                            ColumnValue::Str(s) => Some(s.clone()),
+                            _ => None,
+                        };
                         col.set(offset, cv);
                         col.compute_zone_map();
+                        // D28 修复：块级 bloom 必须吸收原地更新的新字符串值。
+                        // bloom 只加不删（旧值残留为无害假阳性，块内逐行求值
+                        // 兜底），漏加则等值查询被陈旧 bloom 整块排除——
+                        // "先查再改再按新值查"恒空（zone_map 已在上方重算）。
+                        if let Some(s) = new_str
+                            && let Some(bloom) = block.bloom.as_mut()
+                        {
+                            bloom.insert(field_name, &s, block.row_count as u32);
+                        }
                         self.dirty.mark_dirty(col_idx);
                     }
                 }

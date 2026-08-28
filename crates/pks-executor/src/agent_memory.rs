@@ -10,7 +10,7 @@ use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpOperation, DsqpRequest, DsqpResponse};
 use crate::storage::agent_memory;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 
 impl DsqpExecutor {
@@ -88,6 +88,40 @@ impl DsqpExecutor {
             ));
         }
 
+        // DSQP spec §2.6：memory 是 AI 自有记忆存储，wire 上不带 table。落专用
+        // 内部表 __agent_memory（缺则懒建，id/content/memory_type/importance/scope），
+        // 显式 table 仍尊重（既有内嵌用法兼容）。
+        let table = if req.table.is_empty() {
+            const MEMORY_TABLE: &str = "__agent_memory";
+            if self.entity_graph.get(MEMORY_TABLE).is_none()
+                && !self
+                    .storage
+                    .list_tables()?
+                    .contains(&MEMORY_TABLE.to_string())
+            {
+                let entity = crate::entity::EntityDef {
+                    table_name: MEMORY_TABLE.into(),
+                    fields: vec![
+                        crate::entity::FieldDef { name: "id".into(), field_type: crate::entity::FieldType::I64, primary_key: true, ..Default::default() },
+                        crate::entity::FieldDef { name: "content".into(), field_type: crate::entity::FieldType::String, ..Default::default() },
+                        crate::entity::FieldDef { name: "memory_type".into(), field_type: crate::entity::FieldType::String, ..Default::default() },
+                        crate::entity::FieldDef { name: "importance".into(), field_type: crate::entity::FieldType::F64, ..Default::default() },
+                        // §10.3.14 scope 作用域列——写入侧 :157 早已插入 scope 值，
+                        // 但建表 schema 漏列导致 bitcask V3 列绑定静默丢弃，
+                        // recall 的 scope 过滤在缺键行上恒空
+                        crate::entity::FieldDef { name: "scope".into(), field_type: crate::entity::FieldType::String, ..Default::default() },
+                    ],
+                    ..Default::default()
+                };
+                self.storage.create_table(&entity)?;
+                self.entity_graph
+                    .insert(entity.table_name.clone(), entity);
+            }
+            MEMORY_TABLE.to_string()
+        } else {
+            req.table.clone()
+        };
+
         let memory_type = if req.ttl.is_some() {
             agent_memory::MemoryType::ShortTerm
         } else {
@@ -107,7 +141,7 @@ impl DsqpExecutor {
             agent_memory::create_memory(&content, memory_type.clone(), importance, req.data_map());
 
         // 🟡-2: per-table auto_id（替代全局 AUTO_ID）
-        let key = self.next_auto_id(&req.table) as i64;
+        let key = self.next_auto_id(&table) as i64;
         let mut values = HashMap::new();
         // 🟠-18.8 修复：id 字段必须等于存储 key，否则 execute_forget 按 id 调
         // storage.delete(table, id) 永远命中不到（原写 mem.id——全局计数器，与 per-table key 不同）。
@@ -128,10 +162,10 @@ impl DsqpExecutor {
             values.insert("scope".into(), json!(scope));
         }
 
-        self.storage.insert(&req.table, key, values.clone())?;
+        self.storage.insert(&table, key, values.clone())?;
 
         if let Some(ttl_secs) = req.ttl {
-            self.ttl_manager.register(&req.table, key, ttl_secs);
+            self.ttl_manager.register(&table, key, ttl_secs);
         }
 
         if memory_type == agent_memory::MemoryType::LongTerm {
@@ -139,12 +173,12 @@ impl DsqpExecutor {
                 .index_rebuild_lock
                 .write()
                 .map_err(|e| PksError::Internal(format!("failed to acquire index-rebuild write lock: {}", e)))?;
-            self.index_text_if_present(&req.table, key, &values);
+            self.index_text_if_present(&table, key, &values);
         }
 
         Ok(DsqpResponse::ok(
             "remember",
-            &req.table,
+            &table,
             vec![values],
             Some(1),
         ))
@@ -155,9 +189,16 @@ impl DsqpExecutor {
         let query = req.query_text.as_deref().unwrap_or("");
         let top_k = req.top_k.unwrap_or(10);
 
+        // §2.6：memory 是非 table 操作——MCP 面不带 table，归一到内部
+        // 记忆表。此前空表名导致 TextSearch 找不到索引，recall 恒空。
+        let recall_table = if req.table.is_empty() {
+            "__agent_memory".to_string()
+        } else {
+            req.table.clone()
+        };
         let search_req = DsqpRequest {
             operation: DsqpOperation::TextSearch,
-            table: req.table.clone(),
+            table: recall_table.clone(),
             query_text: Some(query.to_string()),
             top_k: Some(top_k),
             ..Default::default()
@@ -166,6 +207,19 @@ impl DsqpExecutor {
         match self.execute_text_search(&search_req) {
             Ok(mut resp) => {
                 resp.operation = "recall".into();
+                // 回源补字段：TextSearch 结果行仅含 _id/_score——按 _id 回源
+                // 存储行补齐 content/scope/importance（§10.3.14 scope 过滤与
+                // AI 可读性都依赖这些字段；此前 scope 过滤在缺键行上恒空）
+                for row in resp.data.iter_mut() {
+                    if let Some(id) = row.get("_id").and_then(|v| v.as_i64())
+                        && let Ok(Some(stored)) = self.storage.get(&recall_table, id)
+                    {
+                        for (name, val) in stored.iter() {
+                            row.entry(name.to_string())
+                                .or_insert_with(|| val.to_json_value());
+                        }
+                    }
+                }
                 // §10.3.14: scope 过滤
                 if let Some(ref scope) = req.scope {
                     resp.data.retain(|row| {
@@ -216,25 +270,86 @@ impl DsqpExecutor {
 
     /// AI Agent 记忆删除
     pub fn execute_forget(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        // 表解析与 remember 同口径：spec 形态不带 table → 专用内部记忆表。
+        let table = if req.table.is_empty() {
+            "__agent_memory".to_string()
+        } else {
+            req.table.clone()
+        };
+
+        // spec §2.6 forget 双形态：data.id（内部键）或 filters.content
+        // （$contains 文本匹配——按内容遗忘）。filters 命中多行时全删。
         let id = req.data_map().get("id").and_then(|v| v.as_i64());
+        if id.is_none() && !req.filters.is_empty() {
+            let content_pat = req
+                .filters
+                .get("content")
+                .cloned()
+                .map(|v| match v {
+                    Value::String(s) => s,
+                    Value::Object(map) => map
+                        .values()
+                        .filter_map(|x| x.as_str())
+                        .collect::<Vec<_>>()
+                        .join(""),
+                    _ => String::new(),
+                })
+                .unwrap_or_default();
+            let all = self.storage.scan(&table)?;
+            let mut forgotten: Vec<HashMap<String, Value>> = Vec::new();
+            for row in all.iter() {
+                // content 字段位置按 field_names 定位（Row 列式存储）
+                let matched = row
+                    .field_names
+                    .iter()
+                    .position(|n| n == "content")
+                    .and_then(|idx| row.values.get(idx))
+                    .and_then(|cv| cv.as_str())
+                    .is_some_and(|s| !content_pat.is_empty() && s.contains(&content_pat));
+                if matched {
+                    self.storage.delete(&table, row.key)?;
+                    // 索引同步清理：recall 走 BM25 文本索引——只删存储行不删
+                    // 索引，遗忘后 recall 仍命中（与 id 分支同口径）
+                    {
+                        let _index_write_guard = self
+                            .index_rebuild_lock
+                            .write()
+                            .map_err(|e| PksError::Internal(format!("failed to acquire index-rebuild write lock: {}", e)))?;
+                        self.remove_vector_index(&table, row.key);
+                        self.remove_text_index(&table, row.key);
+                    }
+                    let mut fr = HashMap::new();
+                    fr.insert("id".to_string(), json!(row.key));
+                    fr.insert("forgotten".to_string(), json!(true));
+                    forgotten.push(fr);
+                }
+            }
+            let forgotten_len = forgotten.len();
+            return Ok(DsqpResponse::ok(
+                "forget",
+                &table,
+                forgotten,
+                Some(forgotten_len as u64),
+            ));
+        }
 
         match id {
             Some(id) => {
-                self.storage.delete(&req.table, id)?;
+                self.storage.delete(&table, id)?;
                 // 清理索引
                 let _index_write_guard = self
                     .index_rebuild_lock
                     .write()
                     .map_err(|e| PksError::Internal(format!("failed to acquire index-rebuild write lock: {}", e)))?;
-                self.remove_vector_index(&req.table, id);
-                self.remove_text_index(&req.table, id);
+                self.remove_vector_index(&table, id);
+                self.remove_text_index(&table, id);
                 let mut data = HashMap::new();
                 data.insert("id".into(), json!(id));
                 data.insert("forgotten".into(), json!(true));
-                Ok(DsqpResponse::ok("forget", &req.table, vec![data], Some(1)))
+                Ok(DsqpResponse::ok("forget", &table, vec![data], Some(1)))
             }
             None => Err(PksError::ValidationError(
-                "the forget operation requires the id field".into(),
+                "the forget operation requires the id field or content filters".into(),
             )),
         }
     }

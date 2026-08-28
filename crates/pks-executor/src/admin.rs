@@ -9,7 +9,7 @@
 
 use super::DsqpExecutor;
 use crate::error::PksResult;
-use crate::protocol::{DsqpRequest, DsqpResponse};
+use crate::protocol::{DsqpOperation, DsqpRequest, DsqpResponse};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -120,11 +120,15 @@ pub fn dispatch_admin_action(
     storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
     action: &str,
     args: &Value,
+    entity_registrar: Option<&dyn Fn(&crate::entity::EntityDef)>,
 ) -> PksResult<DsqpResponse> {
     match action {
-        actions::CREATE_TABLE => execute_create_table(storage, args),
+        actions::CREATE_TABLE => {
+            execute_create_table(storage, args, entity_registrar)
+        }
         actions::LIST_TABLES => execute_list_tables(storage),
-        actions::GET_STATS => execute_get_stats(storage),
+        // "stats" 是 spec §2.10 的 action 名；get_stats 为历史名，双形态兼容
+        "stats" | actions::GET_STATS => execute_get_stats(storage),
         actions::GET_INTENT_POLICY => execute_get_intent_policy(storage, args),
         actions::SET_INTENT_POLICY => execute_set_intent_policy(storage, args),
         actions::ADD_INTENT_LABEL => execute_add_intent_label(storage, args),
@@ -159,6 +163,7 @@ pub fn dispatch_admin_action(
 fn execute_create_table(
     storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
     args: &Value,
+    entity_registrar: Option<&dyn Fn(&crate::entity::EntityDef)>,
 ) -> PksResult<DsqpResponse> {
     let table_name = args
         .get("table_name")
@@ -297,7 +302,13 @@ fn execute_create_table(
         ..Default::default()
     };
 
+    // 双注册（DSQP 面建表）：storage 落表 + executor 实例 schema/JOIN 图注册。
+    // 此前只落 storage——entity_graph/relation_graph 不可见，导致 admin 建的
+    // 表在 verify_entity_table 与点号跨表推断整体断链。
     storage.create_table(&entity)?;
+    if let Some(reg) = entity_registrar {
+        reg(&entity);
+    }
 
     // v1.6 S3：create_table 可带 `security_policy` → 写意图策略系统表。
     if let Some(policy_val) = args.get("security_policy") {
@@ -480,14 +491,25 @@ fn execute_add_intent_label(
                 "add_intent_label 缺少 table".into(),
             )
         })?;
-    let label = args
-        .get("label")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| {
-            crate::error::PksError::ValidationError(
+    // spec §2.10：label 双形态——字符串或 {label_id, description} 对象
+    let label = match args.get("label") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Object(o)) => o
+            .get("label_id")
+            .and_then(|v| v.as_str())
+            .map(String::from)
+            .ok_or_else(|| {
+                crate::error::PksError::ValidationError(
+                    "add_intent_label 的 label 对象需含 label_id".into(),
+                )
+            })?,
+        _ => {
+            return Err(crate::error::PksError::ValidationError(
                 "add_intent_label 缺少 label".into(),
-            )
-        })?;
+            ))
+        }
+    };
+    let label = &label;
     if !crate::protocol::is_valid_why_label(label) {
         return Err(crate::error::PksError::ValidationError(format!(
             "非法标签 '{}'（需 ^[a-z][a-z0-9_]*$）",
@@ -514,11 +536,20 @@ fn execute_add_intent_label(
         .label_expires
         .insert(label.to_string(), expires);
     if policy.intent_labels.len() > policy.label_cap {
-        return Err(crate::error::PksError::ValidationError(format!(
-            "intent_labels 数量 {} 超过 label_cap {}（标签晋升防蠕变）",
-            policy.intent_labels.len(),
-            policy.label_cap
-        )));
+        // spec §10.3.16：超限 fail-closed 返回 INTENT_MISMATCH（结构化响应，
+        // 此前 Err 文本经 from_error 映射为 INVALID_REQUEST，语义失真）
+        return Ok(DsqpResponse {
+            status: "error".into(),
+            operation: crate::admin::actions::ADD_INTENT_LABEL.into(),
+            error: Some(format!(
+                "intent_labels 数量 {} 超过 label_cap {}（标签晋升防蠕变）",
+                policy.intent_labels.len(),
+                policy.label_cap
+            )),
+            error_code: Some(crate::protocol::DsqpErrorCode::IntentMismatch),
+            retryable: Some(false),
+            ..Default::default()
+        });
     }
     store.set(table, &policy, "admin:add_intent_label")?;
     Ok(DsqpResponse {
@@ -545,20 +576,25 @@ fn execute_revoke_intent_label(
                 "revoke_intent_label 缺少 table".into(),
             )
         })?;
-    let label = args
-        .get("label")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| {
-            crate::error::PksError::ValidationError(
-                "revoke_intent_label 缺少 label".into(),
-            )
-        })?;
+    // spec §2.10：label_id 形态（{"label_id":"bulk_migration"}）；label 为兼容
+    let label = match args.get("label_id").and_then(|v| v.as_str()) {
+        Some(l) => l.to_string(),
+        None => args
+            .get("label")
+            .and_then(|v| v.as_str())
+            .map(String::from)
+            .ok_or_else(|| {
+                crate::error::PksError::ValidationError(
+                    "revoke_intent_label 缺少 label_id".into(),
+                )
+            })?,
+    };
 
     let store =
         crate::intent_gate::IntentPolicyStore::new(std::sync::Arc::clone(storage));
     let mut policy = store.get(table)?.unwrap_or_default();
-    policy.intent_labels.retain(|l| l != label);
-    policy.label_expires.remove(label);
+    policy.intent_labels.retain(|l| l != &label);
+    policy.label_expires.remove(&label);
     store.set(table, &policy, "admin:revoke_intent_label")?;
     Ok(DsqpResponse {
         status: "success".into(),
@@ -647,12 +683,87 @@ impl DsqpExecutor {
 
         // v1.6 收尾：工单管理动作在 executor 侧处理（需要 intent_gate 的
         // 工单仓——静态分发层无 executor 引用）。与其余动作共享超管闸门。
-        match action {
+        // create_table 传 registrar：DSQP 面建表同步注册 entity_graph +
+        // relation_graph（含 spec §3.3 反向边）+ schema 持久化，与
+        // PksDb::create_table 直调路径同语义；缺这步 admin 建的表对
+        // verify_entity_table / 点号跨表推断不可见。
+        let entity_graph = &self.entity_graph;
+        let relation_graph = &self.relation_graph;
+        // D29 修复：持久实例上 admin 建表必须落盘 entity graph——此前恒传
+        // None（executor 拿不到持久目录），重开后 verify_entity_table 报
+        // TableNotFound（storage catalog 在、schema 图丢失）。auto_id 同步
+        // 持久化，防重开后自增键漂移撞 PK。内存实例 None = 跳过落盘。
+        let persist_dir_opt = self.persist_dir.clone();
+        let registrar = move |entity: &crate::entity::EntityDef| {
+            crate::entity::register_entity(
+                entity_graph,
+                relation_graph,
+                entity.clone(),
+            );
+            if let Some(ref dir) = persist_dir_opt {
+                if let Err(e) = crate::executor::entity_persist::save_entity_graph(
+                    &persist_dir_opt,
+                    entity_graph,
+                ) {
+                    tracing::error!(error = %e, table = %entity.table_name,
+                        "admin create_table: entity graph 落盘失败（重开后 schema 丢失）");
+                }
+                if let Err(e) = crate::executor::save_auto_id_to_file(self, dir) {
+                    tracing::warn!(error = %e, "admin create_table: auto_id 落盘失败");
+                }
+            }
+        };
+        let resp = match action {
             actions::SET_APPROVAL_TICKET => self.admin_set_approval_ticket(&req.data),
             actions::REVOKE_APPROVAL_TICKET => self.admin_revoke_approval_ticket(&req.data),
             actions::LIST_APPROVAL_TICKETS => self.admin_list_approval_tickets(),
-            _ => dispatch_admin_action(&self.storage, action, &req.data),
+            // F46 接线（spec §2.10）：admin backup/restore 委托独立
+            // Backup/Restore 操作的完整实现（向量快照 + KV 刷盘 + 原子写）。
+            // 此前为 TODO stub（"待 dispatch 接线"），spec 明文功能不可用。
+            // 意图闸门已在 execute_admin 之前作为无条件危险集拦截（L2/L3），
+            // 走到这里即已通过挑战-响应或放行判定。
+            actions::BACKUP | actions::RESTORE => {
+                let path = req
+                    .data
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| {
+                        crate::error::PksError::ValidationError(format!(
+                            "{action} 缺少 path"
+                        ))
+                    })?;
+                crate::protocol::validate::validate_backup_path(path)?;
+                let inner = DsqpRequest {
+                    operation: if action == actions::BACKUP {
+                        DsqpOperation::Backup
+                    } else {
+                        DsqpOperation::Restore
+                    },
+                    backup_path: Some(path.to_string()),
+                    ..Default::default()
+                };
+                if action == actions::BACKUP {
+                    self.execute_backup(&inner)
+                } else {
+                    self.execute_restore(&inner)
+                }
+            }
+            _ => dispatch_admin_action(&self.storage, action, &req.data, Some(&registrar)),
+        };
+        // 策略写动作后失效 executor 侧缓存：IntentPolicyStore 按实例独立缓存，
+        // admin 分发的临时 store 实例写的缓存对 self.intent_policy_store 不可见，
+        // 其 miss 期缓存的 None 会压制新策略最多 5 秒 TTL（observe/enforce 判定
+        // 在 set 后紧随的写操作上全走默认档）。
+        if matches!(
+            action,
+            "set_intent_policy" | "add_intent_label" | "revoke_intent_label"
+        )
+            && resp.is_ok()
+            && let Some(t) = req.data.get("table").and_then(|v| v.as_str())
+        {
+            self.intent_policy_store.invalidate_cache(t);
         }
+        resp
     }
 
     /// admin `set_approval_ticket`：写 verify 档工单（upsert 语义）。

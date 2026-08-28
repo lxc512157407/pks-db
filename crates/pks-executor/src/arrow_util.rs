@@ -7,7 +7,9 @@
 
 
 #[cfg(feature = "payload_formats")]
-pub fn encode_data_arrow(data: &[HashMap<String, Value>]) -> Option<String> {
+pub fn encode_data_arrow(
+    data: &[std::collections::HashMap<String, serde_json::Value>],
+) -> Option<String> {
     use arrow_array::{ArrayRef, RecordBatch};
     use arrow_array::builder::{
         ArrayBuilder, BooleanBuilder, Float64Builder, Int64Builder, StringBuilder,
@@ -15,6 +17,7 @@ pub fn encode_data_arrow(data: &[HashMap<String, Value>]) -> Option<String> {
     use arrow_ipc::writer::StreamWriter;
     use arrow_schema::{DataType, Field, Schema};
     use base64::Engine;
+    use serde_json::Value;
 
     if data.is_empty() {
         return None;

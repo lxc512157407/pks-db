@@ -148,8 +148,14 @@ fn test_update_unset() {
 
 #[test]
 fn test_update_inc() {
+    // 4d25c563 语义修复：$inc 尊重参数值（MongoDB 语义）——
+    // 带数值 → Add(n)；无参/null → Inc（向后兼容旧语义）
     assert!(matches!(
         parse_update_operation(&json!({"$inc": 1})),
+        Some(UpdateOperation::Add(n)) if n == 1.0
+    ));
+    assert!(matches!(
+        parse_update_operation(&json!({"$inc": null})),
         Some(UpdateOperation::Inc)
     ));
 }

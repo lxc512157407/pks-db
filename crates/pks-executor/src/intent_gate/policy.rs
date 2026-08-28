@@ -225,6 +225,16 @@ impl IntentPolicyStore {
         Ok(loaded)
     }
 
+    /// 使某表策略缓存失效（admin set/revoke 后跨实例一致性用）。
+    ///
+    /// 背景：IntentPolicyStore 是按 backend Arc 可多实例存在的轻对象
+    /// （executor 闸门一个、admin dispatch 又临时 new 一个）——各实例
+    /// cache 独立，写侧双写缓存只惠及自身。缺此失效时，executor 实例在
+    /// miss 期缓存的 None 会压制刚写入的策略最多 5 秒 TTL。
+    pub fn invalidate_cache(&self, table: &str) {
+        self.cache.remove(table);
+    }
+
     /// 写表策略（admin 动作路径；写盘 + 双写缓存）。
     ///
     /// 写前确保系统表存在：`replace_binary` 走 bitcask ensure_namespace 只建
@@ -269,6 +279,7 @@ impl IntentPolicyStore {
             Err(e) if is_table_missing(&e) => return Ok(None),
             Err(e) => return Err(e),
         };
+
         for row in rows {
             let hit = row
                 .values

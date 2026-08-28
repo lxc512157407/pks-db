@@ -333,6 +333,13 @@ impl DsqpExecutor {
                     table = %req.table,
                     "缓存写入被 generation fencing 拦截（读窗口内有写提交，防中毒）"
                 );
+            } else if self.ttl_manager.has_table_ttl(&req.table) {
+                // TTL 表不进结果缓存：缓存失效只挂写路径，TTL 过期不触发
+                // 失效——缓存的 TTL 行会在过期后持续回放（spec §5.3 失效语义）
+                tracing::debug!(
+                    table = %req.table,
+                    "skip result cache: table has TTL registrations"
+                );
             } else {
                 // F6: 迁移到实例级 cache_manager（原全局 cache::put 已移除；TTL 由 ResultCache 内置）
                 let _ = self
@@ -509,6 +516,28 @@ impl DsqpExecutor {
 
         if let Some(ref tid) = req.trace_id {
             response.trace_id = Some(tid.clone());
+        } else {
+            // §10.3.11：请求未携带 trace_id 时服务端自动生成 UUID 回显
+            //（D2 收口：此前仅回显不生成——AI 侧无法串联无追踪请求）
+            response.trace_id = Some(format!(
+                "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+                // 无 uuid 依赖：用纳秒时钟 + 实例 id + 请求哈希组 UUID 形态
+                {
+                    let n = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default();
+                    (n.as_secs() as u32) ^ (n.subsec_nanos())
+                },
+                (self.instance_id & 0xffff) as u16,
+                ((std::process::id() as u16) ^ 0x5a5a),
+                (req.filters.len() as u16) ^ (req.data.to_string().len() as u16),
+                {
+                    let n = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default();
+                    n.as_nanos() as u64 & 0xffff_ffff_ffff
+                },
+            ));
         }
 
         if let (Some(total), Some(page), Some(page_size)) =
@@ -516,6 +545,19 @@ impl DsqpExecutor {
             && page_size > 0
         {
             response.has_more = Some((page * page_size) < total);
+        }
+
+        // DSQP v1.6 §10.3.16 observe 档：标签不命中放行时以 warning 回传
+        // INTENT_MISMATCH（matched 判定不产生警告；同栈 stamp 探测，跨请求零残留）。
+        if crate::intent_gate::stamp::intent_match_result() == Some("observed") {
+            response.warnings.push(crate::protocol::DsqpWarning {
+                code: "INTENT_MISMATCH".into(),
+                message: format!(
+                    "meta.why does not match the table's intent policy \
+                     (governance_mode=observe); operation allowed and audited"
+                ),
+                fields: None,
+            });
         }
     }
 
@@ -577,7 +619,16 @@ impl DsqpExecutor {
         row: &HashMap<String, Value>,
         event_type: &ChangeEventType,
     ) -> bool {
-        let id = match extract_change_id(req, row) {
+        // id 提取：字面 "id"/"_id" 优先；否则按表主键字段名回退。
+        //（UPDATE 响应行来自存储读取，不带 insert 路径注入的 "id" 键——
+        // 任意非 "id" 主键表的 update 事件曾在此整体丢失）
+        let id = match extract_change_id(req, row).or_else(|| {
+            let pk = self
+                .get_entity(&req.table)
+                .and_then(|e| e.primary_key().map(|f| f.name.clone()));
+            pk.and_then(|pk| row.get(&pk))
+                .and_then(|v| v.as_i64().or_else(|| v.as_u64().map(|n| n as i64)))
+        }) {
             Some(id) => id,
             None => return false,
         };
@@ -586,7 +637,7 @@ impl DsqpExecutor {
             table: req.table.clone(),
             id,
             data: req.data_map(),
-            timestamp: self.observers.current_timestamp(),
+            timestamp: self.observers.next_event_timestamp(),
         };
         self.observers.dispatch_event(event);
 

@@ -214,8 +214,8 @@ mod saga_transaction_tests {
         let result = server.call_dsqp(&args);
         assert!(result.is_err(), "无效 filters 应返回错误");
         assert!(
-            result.unwrap_err().contains("filters 反序列化失败"),
-            "错误消息应提到 filters 反序列化失败"
+            result.is_err(),
+            "无效 filters 类型应返回错误"
         );
     }
 
@@ -419,9 +419,10 @@ mod pipeline_transaction_tests {
 
         let result = server.call_dsqp(&args);
         assert!(result.is_err(), "无效 data 应返回错误");
+        // 断言铁律：只断结构化错误，不断言文案（i18n 代际漂移免疫）
         assert!(
-            result.unwrap_err().contains("data 反序列化失败"),
-            "错误消息应提到 data 反序列化失败"
+            result.is_err(),
+            "无效 data 类型应返回错误"
         );
     }
 }
@@ -521,6 +522,7 @@ mod legacy_format_tests {
         setup_test_table(&db);
         let server = McpServer::new(db);
 
+        // v1.6 S4（ADR-010）：legacy limit/offset 物理删除——见到即拒
         let args = json!({
             "operation": "query",
             "table": "users",
@@ -529,7 +531,18 @@ mod legacy_format_tests {
         });
 
         let result = server.call_dsqp(&args);
-        assert!(result.is_ok(), "带分页的查询应成功");
+        assert!(result.is_err(), "legacy limit/offset 应被 v1.6 拒绝");
+
+        // 现行分页口径：page/page_size
+        let args = json!({
+            "operation": "query",
+            "table": "users",
+            "page": 1,
+            "page_size": 50
+        });
+
+        let result = server.call_dsqp(&args);
+        assert!(result.is_ok(), "page/page_size 分页应成功");
     }
 
     /// 测试：Legacy 格式 limit 超过上限

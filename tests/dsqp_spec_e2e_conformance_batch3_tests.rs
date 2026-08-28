@@ -239,24 +239,44 @@ fn c3_backup_restore_roundtrip() {
     let server = setup();
 
     // backup（spec §2.10：path 参数；§10.3.4 备份属危险集需意图声明）
-    let v = call(&server, json!({"operation":"admin","action":"backup",
+    // F46 后 admin backup/restore 接入闸门：首发 pending_confirmation 挑战
+    // （独立 Backup 操作同语义）——结构化三态：success / pending / 带码拒绝
+    let mut v = call(&server, json!({"operation":"admin","action":"backup",
                "path":"test_c3_backup.pksb",
                "meta":{"why":"maintenance_backup"}}));
     let s = serde_json::to_string(&v).unwrap();
-    // 结构化接受：success 或带 error_code 的拒绝（如路径校验/不支持内存模式），
-    // 不接受解析级崩溃
     assert!(
         v["status"] == json!("success")
+            || v["status"] == json!("pending_confirmation")
             || (v["status"] == json!("error") && v.get("error_code").is_some()),
-        "backup 要么成功要么结构化拒绝: {}",
+        "backup 结构化三态: {}",
         &s[..s.len().min(400)]
     );
 
+    // 挑战路径：confirm_token 确认重发 → 执行
+    if v["status"] == json!("pending_confirmation") {
+        let token = v["confirm_token"].as_str().expect("pending 应带 token");
+        v = call(&server, json!({"operation":"admin","action":"backup",
+                   "path":"test_c3_backup.pksb",
+                   "meta":{"why":"maintenance_backup","confirm_token":token}}));
+        assert!(
+            v["status"] == json!("success")
+                || (v["status"] == json!("error") && v.get("error_code").is_some()),
+            "确认后 backup: {v}"
+        );
+    }
+
     if v["status"] == json!("success") {
-        // restore 往返（同为毁灭性危险集操作）
-        let r = call(&server, json!({"operation":"admin","action":"restore",
+        // restore 往返（同为毁灭性危险集操作；同样可能走挑战）
+        let mut r = call(&server, json!({"operation":"admin","action":"restore",
                    "path":"test_c3_backup.pksb",
                    "meta":{"why":"maintenance_restore"}}));
+        if r["status"] == json!("pending_confirmation") {
+            let token = r["confirm_token"].as_str().expect("pending 应带 token");
+            r = call(&server, json!({"operation":"admin","action":"restore",
+                       "path":"test_c3_backup.pksb",
+                       "meta":{"why":"maintenance_restore","confirm_token":token}}));
+        }
         assert!(
             r["status"] == json!("success") || r.get("error_code").is_some(),
             "restore 要么成功要么结构化拒绝: {r}"

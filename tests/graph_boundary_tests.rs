@@ -15,9 +15,18 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use pks_db::auth::principal_context::scope_with_auth_sync;
+use pks_db::auth::Principal;
+
 // ============================================================
 // Helper function
 // ============================================================
+
+/// 身份接线：🔴-18.99 anonymous fail-closed 后 GraphAddEdge 等 DML 需已验证
+/// 主体——本文件直调 db.execute 曾整体预存红，按超管接线恢复语义。
+fn exec_graph(db: &PksDb, req: DsqpRequest) -> Result<pks_db::protocol::DsqpResponse, pks_db::error::PksError> {
+    scope_with_auth_sync(Some(Principal::super_admin("graph-bt")), None, || db.execute(&req))
+}
 
 fn create_graph_add_edge_request(from: &str, to: &str, weight: f64) -> DsqpRequest {
     DsqpRequest {
@@ -41,7 +50,7 @@ fn test_graph_weight_negative_zero() {
     // BUG-24-001? -0.0 < 0.0 is true, but is this the intended behavior?
     let db = PksDb::open_memory().unwrap();
     let req = create_graph_add_edge_request("node1", "node2", -0.0);
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
 
     // IEEE 754: -0.0 < 0.0 is TRUE, so it should be rejected
     assert!(result.is_err(), "负零weight应该被拒绝");
@@ -56,7 +65,7 @@ fn test_graph_weight_negative_zero() {
 fn test_graph_weight_positive_zero() {
     let db = PksDb::open_memory().unwrap();
     let req = create_graph_add_edge_request("node1", "node2", 0.0);
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
 
     // 0.0 weight should be accepted
     assert!(result.is_ok(), "零weight应该被接受");
@@ -66,7 +75,7 @@ fn test_graph_weight_positive_zero() {
 fn test_graph_weight_positive_small() {
     let db = PksDb::open_memory().unwrap();
     let req = create_graph_add_edge_request("node1", "node2", 0.001);
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
 
     assert!(result.is_ok(), "小正数weight应该被接受");
 }
@@ -78,7 +87,7 @@ fn test_graph_weight_max_safe() {
     // Maximum safe value: u64::MAX / 1000.0
     let max_weight = (u64::MAX as f64) / 1000.0;
     let req = create_graph_add_edge_request("node1", "node2", max_weight);
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
 
     assert!(result.is_ok(), "最大安全weight应该被接受");
 }
@@ -90,7 +99,7 @@ fn test_graph_weight_exceeds_max_by_one() {
     // Just over u64::MAX / 1000
     let over_weight = ((u64::MAX as f64) / 1000.0) + 0.001;
     let req = create_graph_add_edge_request("node1", "node2", over_weight);
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
 
     assert!(result.is_err(), "超过最大weight应该被拒绝");
     let err = result.unwrap_err();
@@ -105,7 +114,7 @@ fn test_graph_weight_nan() {
     let db = PksDb::open_memory().unwrap();
 
     let req = create_graph_add_edge_request("node1", "node2", f64::NAN);
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
 
     // NaN comparisons are always false, so weight < 0.0 is false, it would pass the negative check
     // Then weight_scaled > u64::MAX would be... NaN comparisons are always false too
@@ -133,7 +142,7 @@ fn test_graph_weight_positive_infinity() {
     let db = PksDb::open_memory().unwrap();
 
     let req = create_graph_add_edge_request("node1", "node2", f64::INFINITY);
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
 
     // INFINITY < 0.0 is false, so it passes negative check
     // But INFINITY * 1000.0 > u64::MAX is TRUE, so it should be rejected
@@ -150,7 +159,7 @@ fn test_graph_weight_negative_infinity() {
     let db = PksDb::open_memory().unwrap();
 
     let req = create_graph_add_edge_request("node1", "node2", f64::NEG_INFINITY);
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
 
     // NEG_INFINITY < 0.0 is TRUE, so it should be rejected at the negative check
     assert!(result.is_err(), "负INFINITYweight应该被拒绝");
@@ -168,7 +177,7 @@ fn test_graph_weight_negative_infinity_times_1000() {
     // NEG_INFINITY * 1000.0 is still NEG_INFINITY, which might not be caught by overflow check
     // But it would be caught by the negative check
     let req = create_graph_add_edge_request("node1", "node2", f64::NEG_INFINITY);
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
 
     assert!(result.is_err(), "负INFINITYweight应该被拒绝");
 }
@@ -180,7 +189,7 @@ fn test_graph_weight_very_small_positive() {
     // Smallest positive denormal: ~5e-324
     let tiny_weight = 5e-320_f64;
     let req = create_graph_add_edge_request("node1", "node2", tiny_weight);
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
 
     // tiny weight should be accepted (rounded to 0 when scaled by 1000)
     // or could be rejected depending on implementation
@@ -211,7 +220,7 @@ fn test_graph_weight_default() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
     assert!(result.is_ok(), "默认weight(1.0)应该工作");
 
     let resp = result.unwrap();
@@ -228,7 +237,7 @@ fn test_graph_empty_from() {
     let db = PksDb::open_memory().unwrap();
 
     let req = create_graph_add_edge_request("", "node2", 1.0);
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
 
     // BUG-24-003? Empty string should probably be rejected
     // Currently the code allows empty strings
@@ -248,7 +257,7 @@ fn test_graph_empty_to() {
     let db = PksDb::open_memory().unwrap();
 
     let req = create_graph_add_edge_request("node1", "", 1.0);
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
 
     match result {
         Ok(_) => {
@@ -266,7 +275,7 @@ fn test_graph_both_empty() {
     let db = PksDb::open_memory().unwrap();
 
     let req = create_graph_add_edge_request("", "", 1.0);
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
 
     match result {
         Ok(_) => {
@@ -285,7 +294,7 @@ fn test_graph_very_long_from() {
 
     let long_node = "a".repeat(1_000_000);
     let req = create_graph_add_edge_request(&long_node, "node2", 1.0);
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
 
     // Very long node names should be accepted (GraphStreamIndex can handle them)
     assert!(result.is_ok(), "超长节点名应该被接受");
@@ -297,7 +306,7 @@ fn test_graph_very_long_to() {
 
     let long_node = "b".repeat(1_000_000);
     let req = create_graph_add_edge_request("node1", &long_node, 1.0);
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
 
     assert!(result.is_ok(), "超长节点名应该被接受");
 }
@@ -308,7 +317,7 @@ fn test_graph_from_with_null_byte() {
 
     let from_with_null = "node\x00";
     let req = create_graph_add_edge_request(from_with_null, "node2", 1.0);
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
 
     // Null byte in node name - should it be rejected?
     match result {
@@ -328,7 +337,7 @@ fn test_graph_from_with_newlines() {
 
     let from_with_newline = "node\nline";
     let req = create_graph_add_edge_request(from_with_newline, "node2", 1.0);
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
 
     // Newline in node name - should it be rejected?
     match result {
@@ -360,7 +369,7 @@ fn test_graph_from_with_special_chars() {
 
     for from_name in special_cases {
         let req = create_graph_add_edge_request(from_name, "node2", 1.0);
-        let result = db.execute(&req);
+        let result = exec_graph(&db, req);
 
         // Special characters in node names - should they be rejected?
         match result {
@@ -395,7 +404,7 @@ fn test_graph_from_as_integer_zero() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
     assert!(result.is_ok(), "from=0 (integer)应该被接受");
     let resp = result.unwrap();
     let from_val = resp.data[0].get("from").and_then(|v| v.as_str());
@@ -418,7 +427,7 @@ fn test_graph_from_as_large_integer() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
     assert!(result.is_ok(), "u64::MAX作为节点ID应该被接受");
 }
 
@@ -438,7 +447,7 @@ fn test_graph_from_as_negative_integer() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
     // Negative integers are converted to strings, which is fine
     assert!(result.is_ok(), "负整数节点ID应该被接受（转换为字符串）");
     let resp = result.unwrap();
@@ -462,7 +471,7 @@ fn test_graph_from_as_float_zero() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
     // Float 0.0 is accepted (as_str() returns "0")
     assert!(result.is_ok(), "0.0 (float)应该被接受");
 }
@@ -483,7 +492,7 @@ fn test_graph_from_as_large_float() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
     // Large float is accepted (converted to string representation)
     assert!(result.is_ok(), "大浮点数应该被接受");
 }
@@ -504,7 +513,7 @@ fn test_graph_from_as_nan() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
     // BUG-24-004? NaN as node name might be accepted
     match result {
         Ok(_) => {
@@ -533,7 +542,7 @@ fn test_graph_from_as_infinity() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
     // BUG-24-005? INFINITY as node name might be accepted
     match result {
         Ok(_) => {
@@ -555,7 +564,7 @@ fn test_graph_same_from_and_to() {
     let db = PksDb::open_memory().unwrap();
 
     let req = create_graph_add_edge_request("node1", "node1", 1.0);
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
 
     // Self-loop (from == to) - should this be rejected?
     match result {
@@ -617,7 +626,7 @@ fn test_graph_missing_from() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
     assert!(result.is_err(), "缺失from字段应该被拒绝");
     let err = result.unwrap_err();
     assert!(
@@ -641,7 +650,7 @@ fn test_graph_missing_to() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
     assert!(result.is_err(), "缺失to字段应该被拒绝");
     let err = result.unwrap_err();
     assert!(
@@ -664,7 +673,7 @@ fn test_graph_missing_from_and_to() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
     assert!(result.is_err(), "缺失from和to字段应该被拒绝");
 }
 
@@ -678,7 +687,7 @@ fn test_graph_empty_table() {
 
     let req = create_graph_add_edge_request("node1", "node2", 1.0);
 
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
     // 表名校验被跳过（仅作 HashMap key），from/to/weight 均合法，应被接受
     // BATCH12-🔴-7 修复：恒真断言改为具体断言
     assert!(result.is_ok(), "空表名的行为应该确定");
@@ -700,7 +709,7 @@ fn test_graph_table_with_null_byte() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
     // BUG-24-006? Table name with null byte - should be rejected
     match result {
         Ok(_) => {
@@ -729,7 +738,7 @@ fn test_graph_very_long_table() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
     // 超长表名：表名校验被跳过（仅作 HashMap key），应被接受
     assert!(result.is_ok(), "超长表名的行为应该确定");
 }
@@ -752,7 +761,7 @@ fn test_graph_query_edge_missing_from() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
     assert!(result.is_err(), "缺失from字段应该被拒绝");
 }
 
@@ -770,7 +779,7 @@ fn test_graph_query_edge_missing_to() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
     assert!(result.is_err(), "缺失to字段应该被拒绝");
 }
 
@@ -788,7 +797,7 @@ fn test_graph_query_edge_both_empty() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
     assert!(result.is_err(), "缺失from和to字段应该被拒绝");
 }
 
@@ -807,7 +816,7 @@ fn test_graph_query_edge_nonexistent_edge() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_graph(&db, req);
     // Querying non-existent edge should return empty result, not error
     assert!(result.is_ok(), "查询不存在的边应该成功（返回空结果）");
     let resp = result.unwrap();

@@ -249,13 +249,46 @@ pub async fn handle_dsqp_delete<B>(
     ))
 }
 
-/// GET /dsqp/events/:subscription_id — SSE 推送端点（设计延期占位）
+/// GET /dsqp/events/:subscription_id — SSE 推送端点（DSQP §2.8 push 模式）
 ///
-/// SSE 推送逻辑暂未实现（P2）。当前系统无通知架构（McpServer 仅持有 Arc<PksDb>，
-/// 无 pub/sub 或事件总线）。TODO 为设计提醒，非阻塞 bug。
+/// 客户端 GET /dsqp/events/{subscription_id} 拉取该订阅的推送队列
+/// （watch action:"push"/mode:"push" 注册时创建队列，写入侧 dispatch_event
+/// 自动入队）。每次请求 drain 排队事件为 `event: message` 帧；无事件时
+/// 返回 heartbeat 帧保持连接语义。此前是心跳占位 stub（完整实现曾散落
+/// http.rs 为死代码，D9 收口接线）。
 pub async fn handle_sse_events<B>(
-    _req: Request<B>,
-    _server: &McpServer,
+    req: Request<B>,
+    server: &McpServer,
 ) -> Result<Response<Full<Bytes>>, hyper::Error> {
-    Ok(sse_heartbeat_response())
+    let path = req.uri().path();
+    let subscription_id = match path.strip_prefix("/dsqp/events/").map(str::parse::<u64>) {
+        Some(Ok(id)) => id,
+        _ => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({"error": "Invalid subscription ID", "path": path}),
+            ));
+        }
+    };
+
+    let events = server
+        .db
+        .executor
+        .observers
+        .drain_push_events(subscription_id);
+    let body = if events.is_empty() {
+        "event: heartbeat\ndata: {}\n\n".to_string()
+    } else {
+        events
+            .iter()
+            .map(|e| format!("event: message\ndata: {}\n\n", e.to_value()))
+            .collect::<String>()
+    };
+
+    Ok(Response::builder()
+        .status(StatusCode::OK)
+        .header("Content-Type", "text/event-stream")
+        .header("Cache-Control", "no-cache")
+        .body(Full::new(Bytes::from(body)))
+        .unwrap())
 }

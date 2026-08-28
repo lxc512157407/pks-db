@@ -41,12 +41,17 @@ impl DsqpExecutor {
                 Some(1),
             ))
         } else {
-            // B70: 使用 DsqpResponse::err_simple 消除手写字面量
-            Ok(DsqpResponse::err_simple(
+            // spec §3.3 零报错策略：图索引按需创建（add_edge 首写时建），查询
+            // 未建图的表/节点 = 空关系，返回 degree 0 而非 ENGINE_ERROR。
+            Ok(DsqpResponse::ok(
                 "graph_query_degree",
                 &req.table,
-                DsqpErrorCode::EngineError,
-                "graph stream index not found",
+                vec![HashMap::from([
+                    ("node".to_string(), json!(req.node.clone().unwrap_or_default())),
+                    ("degree".to_string(), json!(0)),
+                    ("exists".to_string(), json!(false)),
+                ])],
+                Some(1),
             ))
         }
     }

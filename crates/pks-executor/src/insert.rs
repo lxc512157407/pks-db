@@ -41,7 +41,8 @@ impl DsqpExecutor {
 
         // 批量插入行数上限：防止海量微小行（16MB 内可含数百万行 HashMap）耗尽内存。
         // 16 MB 数据大小校验（validate_request）只控字节，不控行数，两者互补。
-        const MAX_BULK_INSERT_ROWS: usize = 100_000;
+        // spec §10.3.4：insert 单次行数上限 10000（此前 100_000 与规范不一致）
+        const MAX_BULK_INSERT_ROWS: usize = 10_000;
         if rows.len() > MAX_BULK_INSERT_ROWS {
             return Err(crate::error::PksError::CapacityExceeded(format!(
                 "bulk insert {} rows exceeds limit {} (split into smaller batches)",
@@ -187,7 +188,7 @@ impl DsqpExecutor {
         if let Some(txn_id) = req.transaction_id()
             && self.workspace_has_pending_insert(txn_id, &req.table, key)
         {
-            return Err(PksError::ValidationError(format!(
+            return Err(PksError::DuplicateKey(format!(
                 "Duplicate primary key '{}': key {} already exists in this transaction",
                 pk_name, key
             )));
@@ -228,7 +229,7 @@ impl DsqpExecutor {
                     ));
                 }
             }
-            return Err(PksError::ValidationError(format!(
+            return Err(PksError::DuplicateKey(format!(
                 "Duplicate primary key '{}': key {} already exists",
                 pk_name, key
             )));
@@ -368,7 +369,19 @@ impl DsqpExecutor {
         // 都需表写锁保护。在入口取锁，覆盖两分支；insert 分支调 execute_insert_locked
         // 复用已持锁（不能调 execute_insert——自动提交下重入 acquire_write_lock 会自死锁）。
         let _upsert_write_guard = self.acquire_write_lock(&req.table, req.transaction_id())?;
-        let filters = self.extract_table_filters(&req.filters, &req.table)?;
+        let mut filters = self.extract_table_filters(&req.filters, &req.table)?;
+
+        // DSQP spec §2.1 upsert wire 形态：存在性键在 data（主键），不带 filters。
+        // 此前 filters 空 → 直接走插入分支 → 主键冲突报错，spec 形态整体断链。
+        // 现从 EntityDef 主键 + data 回填点查条件；data 也无主键值时保持原行为
+        // （视为新插入）。
+        if filters.is_empty()
+            && let Some(entity) = self.get_entity(&req.table)
+            && let Some(pk) = entity.primary_key()
+            && let Some(pk_val) = req.data_map().get(&pk.name)
+        {
+            filters.insert(pk.name.clone(), pk_val.clone());
+        }
 
         // 主键点查短路：避免 scan_filtered 全表扫描
         let existing = if filters.is_empty() {

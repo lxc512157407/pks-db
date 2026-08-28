@@ -227,10 +227,32 @@ impl super::McpServer {
         }
 
         // v1.6 S3：通过 DSQP Admin 协议通道走共享动作层（两入口一实现，D5）
+        // F2 同口径补遗：meta 意图容器必须透传——此前 call_admin 只带
+        // action+data，admin backup/restore 的意图声明（meta.why）在闸门
+        // 眼里不存在，挑战-响应链对 admin 通道整体失效。
+        let meta: Option<crate::protocol::request::RequestMeta> = match args.get("meta") {
+            Some(m) => match serde_json::from_value(m.clone()) {
+                Ok(meta) => Some(meta),
+                Err(e) => {
+                    return Err(format!(
+                        "invalid_request: invalid meta ({e}); expected \
+                         {{why, approval, confirm_token, note}}"
+                    ));
+                }
+            },
+            None => None,
+        };
+        // data 剥离 meta：meta 是协议容器（闸门从 req.meta 读），混进 data 会
+        // 进入挑战指纹——确认重发携带 confirm_token 后指纹必变（CONFIRM_INVALID）
+        let mut data = args.clone();
+        if let Some(obj) = data.as_object_mut() {
+            obj.remove("meta");
+        }
         let req = DsqpRequest {
             operation: DsqpOperation::Admin,
             action: Some(action.to_string()),
-            data: args.clone(),
+            data,
+            meta,
             ..Default::default()
         };
 

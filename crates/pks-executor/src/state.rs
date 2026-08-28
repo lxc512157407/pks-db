@@ -182,6 +182,11 @@ pub struct DsqpExecutor {
     /// 避免多实例/多测试共享同一个 saga_journal.jsonl 导致日志损坏。
     #[doc(hidden)]
     pub saga_journal_dir: Option<std::path::PathBuf>,
+    /// 实例持久化目录（引擎层 persist_dir 注入）。
+    /// admin 通道建表等"executor 侧发起的 schema 变更"据此落盘
+    /// entity graph——此前 executor 拿不到持久目录，admin 建的表在
+    /// 持久实例重开后 schema 丢失（catalog 在、verify 报 TableNotFound）。
+    pub(crate) persist_dir: Option<std::path::PathBuf>,
     /// A50: 实例级沙箱注册表（替代全局 SANDBOX static）
     #[doc(hidden)]
     pub sandbox: std::sync::Mutex<crate::storage::sandbox::SandboxRegistry>,
@@ -449,6 +454,7 @@ impl DsqpExecutor {
             },
             zset_view: RwLock::new(ZSetView::new()),
             saga_journal_dir: None,
+            persist_dir: None,
             sandbox: std::sync::Mutex::new(crate::storage::sandbox::SandboxRegistry::new()),
             crypto_guard: std::sync::Mutex::new({
                 #[cfg(feature = "crypto-gm")]
@@ -666,6 +672,12 @@ impl DsqpExecutor {
     /// 注入 Saga 日志目录（Option 版本，None 时保持默认）
     pub fn with_saga_journal_dir_opt(mut self, dir: Option<std::path::PathBuf>) -> Self {
         self.saga_journal_dir = dir;
+        self
+    }
+
+    /// 注入实例持久化目录（引擎层 persist_dir；admin 建表落盘 entity graph 用）
+    pub fn with_persist_dir(mut self, dir: Option<std::path::PathBuf>) -> Self {
+        self.persist_dir = dir;
         self
     }
 

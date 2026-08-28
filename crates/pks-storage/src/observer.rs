@@ -176,14 +176,38 @@ impl ObserverSystem {
         EVENT_SEQ.load(Ordering::Relaxed)
     }
 
+    /// 为变更事件分配单调递增的时间戳（fetch_add 保证唯一）。
+    ///
+    /// 此前 dispatch 侧用 `current_timestamp()`（只读水位）——多个连续事件
+    /// 共享同一 timestamp，`since` 游标按 `> since` 过滤时同水位事件被吞
+    ///（latest_id 推进后紧随其后的事件不可见）。事件构造必须走本方法。
+    pub fn next_event_timestamp(&self) -> u64 {
+        EVENT_SEQ.fetch_add(1, Ordering::Relaxed)
+    }
+
     // ─── Push 通知队列 ───
 
-    /// 注册 push 订阅：创建通知队列 + 注册回调（事件自动写入队列）
+    /// spec §10.3.4：单 Agent 并发 watch 订阅数上限 50（防订阅风暴耗尽内存）
+    pub const MAX_PUSH_SUBSCRIPTIONS: usize = 50;
+
+    /// 注册 push 订阅：创建通知队列 + 注册回调（事件自动写入队列）。
+    /// 活跃订阅（队列未清理）超 MAX_PUSH_SUBSCRIPTIONS 拒绝——stop 的
+    /// cleanup_push_subscription 释放名额。
     pub fn register_push_subscription(
         self: &Arc<Self>,
         table: &str,
         filters: Option<HashMap<String, serde_json::Value>>,
     ) -> PksResult<u64> {
+        {
+            let queues = pks_common::lock_util::read_or_recover(&self.push_queues);
+            if queues.len() >= Self::MAX_PUSH_SUBSCRIPTIONS {
+                return Err(pks_common::error::PksError::CapacityExceeded(format!(
+                    "push subscription count {} exceeds limit {} (stop unused subscriptions)",
+                    queues.len(),
+                    Self::MAX_PUSH_SUBSCRIPTIONS
+                )));
+            }
+        }
         let id = EVENT_SEQ.fetch_add(1, Ordering::Relaxed);
         pks_common::lock_util::write_or_recover(&self.push_queues).insert(id, Vec::new());
 

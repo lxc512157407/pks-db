@@ -92,6 +92,11 @@ pub struct DsqpResponse {
     /// 此时 `data` 为空数组——载荷改由本字段承载，见 plan37 S4 缺省设计）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data_arrow: Option<String>,
+    // ── DSQP v1.6 watch（§2.8 poll 增量游标）──
+    /// poll 响应的最新事件游标：客户端下次 poll 作为 `since` 传入。
+    /// 缺省（None）不序列化，非 watch 响应 wire 零变化。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest_id: Option<u64>,
 }
 
 impl Default for DsqpResponse {
@@ -123,6 +128,7 @@ impl Default for DsqpResponse {
             expires_at: None,
             response_format: None,
             data_arrow: None,
+            latest_id: None,
         }
     }
 }
@@ -165,6 +171,7 @@ impl DsqpResponse {
             expires_at: None,
             response_format: None,
             data_arrow: None,
+            latest_id: None,
         }
     }
 
@@ -200,6 +207,7 @@ impl DsqpResponse {
             expires_at: None,
             response_format: None,
             data_arrow: None,
+            latest_id: None,
         }
     }
 
@@ -241,6 +249,7 @@ impl DsqpResponse {
             expires_at: None,
             response_format: None,
             data_arrow: None,
+            latest_id: None,
         }
     }
 
@@ -253,6 +262,10 @@ impl DsqpResponse {
             crate::error::PksError::TableNotFound(_) => DsqpErrorCode::TableNotFound,
             crate::error::PksError::PermissionDenied(_) => DsqpErrorCode::ActionNotAllowed,
             crate::error::PksError::InvalidOperation(_) => DsqpErrorCode::OperationNotSupported,
+            crate::error::PksError::DuplicateKey(_) => DsqpErrorCode::DuplicateKey,
+            // §10.3.4：批量/资源上限超限 → BATCH_LIMIT_EXCEEDED（4xx 不可重试；
+            // 此前落入通配 ENGINE_ERROR，AI 无法程序化区分"改请求可解"）
+            crate::error::PksError::CapacityExceeded(_) => DsqpErrorCode::BatchLimitExceeded,
             crate::error::PksError::ValidationError(_) => DsqpErrorCode::InvalidRequest,
             _ => DsqpErrorCode::EngineError,
         };
@@ -379,6 +392,7 @@ impl DsqpResponse {
             expires_at: None,
             response_format: None,
             data_arrow: None,
+            latest_id: None,
         }
     }
 
@@ -413,6 +427,7 @@ impl DsqpResponse {
             expires_at: None,
             response_format: None,
             data_arrow: None,
+            latest_id: None,
         }
     }
 
@@ -456,6 +471,7 @@ impl DsqpResponse {
             expires_at: Some(expires_at),
             response_format: None,
             data_arrow: None,
+            latest_id: None,
         }
     }
 }

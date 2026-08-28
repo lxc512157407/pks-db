@@ -148,19 +148,20 @@ fn select_propagates_trace_id_to_response() {
     );
 }
 
-/// When the request carries no trace_id, the response keeps trace_id = None.
+/// §10.3.11（D2 收口）：请求未携带 trace_id 时，服务端自动生成 UUID 回显
+///（旧断言 None 是 D2 修复前行为，随 spec 对齐更新）。
 #[test]
-fn select_without_trace_id_keeps_response_trace_id_none() {
+fn select_without_trace_id_autogens_server_side() {
     let db = make_db_with_users();
 
     let resp = exec_as_admin(&db, &select_req("users"))
         .expect("select should succeed");
 
-    assert!(
-        resp.trace_id.is_none(),
-        "response.trace_id should remain None when request has no trace_id, got {:?}",
-        resp.trace_id
-    );
+    let tid = resp
+        .trace_id
+        .as_deref()
+        .expect("server should autogen trace_id when request has none");
+    assert!(!tid.is_empty() && tid.contains('-'), "UUID 形态: {tid}");
 }
 
 /// trace_id is also propagated for write operations (Insert path).

@@ -613,6 +613,9 @@ impl PksDbBuilder {
         let multi_user = self.unified_hooks;
         crate::auth::owner_stamp::lint_rls_storage(final_storage.as_ref(), multi_user);
 
+        // D29：持久实例 build 即恢复——标志位须在 self.path move 进
+        // from_components 之前捕获
+        let is_persistent_build = self.path.is_some();
         #[cfg(feature = "distributed")]
         let mut db = PksDb::from_components(
             final_storage,
@@ -644,6 +647,15 @@ impl PksDbBuilder {
 
         Self::reload_identity_links(&db);
         Self::init_user_registry(&db, &role_registry);
+
+        // D29：持久实例 build 即恢复（entity_graph / storage 表注册 / AUTO_ID）。
+        // 此前仅 open_path/open_path_lazy 包装 recover——builder 直连工厂的
+        // 调用方重开后 schema 全丢（plan36 注释自认的坑，对 DSQP 面是数据丢失）。
+        // 幂等：open_path 随后的显式 recover 重放无害（load insert 幂等 +
+        // storage 已注册容忍 + auto_id 文件加载幂等）。
+        if is_persistent_build {
+            db.recover_from_disk()?;
+        }
         Ok(db)
     }
 

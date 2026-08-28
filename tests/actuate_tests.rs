@@ -54,9 +54,15 @@ fn actuate_req(action_type: &str, target: &str) -> DsqpRequest {
 
 /// 执行 actuate 请求并返回响应 JSON。
 /// Err 被转为 {"status":"error","error":...} JSON 以统一断言。
+/// 身份接线：🔴-18.99 anonymous fail-closed 后，DML/Actuate 需已验证主体——
+/// 本文件直调 db.execute 无身份曾被整体误判为预存红，按超管接线恢复语义。
 fn do_actuate(db: &PksDb, req: DsqpRequest) -> serde_json::Value {
     ensure_table(db);
-    match db.execute(&req) {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    let result = scope_with_auth_sync(Some(pks_db::auth::Principal::super_admin("actuate-t")), None, || {
+        db.execute(&req)
+    });
+    match result {
         Ok(resp) => serde_json::to_value(&resp).expect("序列化响应失败"),
         Err(e) => serde_json::json!({"status": "error", "error": e.to_string()}),
     }
@@ -154,7 +160,7 @@ fn actuate_notify_invalid_channel_returns_error() {
     let resp = do_actuate(&db, actuate_req("notify", "fax"));
 
     assert_eq!(resp["status"], "error");
-    assert!(resp["error"].as_str().unwrap().contains("不支持的通知渠道"));
+    assert!(resp["error"].as_str().unwrap().contains("unsupported notification channel"));
 }
 
 // ========================================================================
@@ -180,7 +186,7 @@ fn actuate_script_invalid_chars_returns_error() {
 
     assert_eq!(resp["status"], "error");
     // validate_actuate_target 先拦截分号
-    assert!(resp["error"].as_str().unwrap().contains("非法字符"));
+    assert!(resp["error"].as_str().unwrap().contains("illegal characters"));
 }
 
 /// script 危险脚本名（rm）返回错误。
@@ -190,7 +196,7 @@ fn actuate_script_dangerous_name_returns_error() {
     let resp = do_actuate(&db, actuate_req("script", "rm"));
 
     assert_eq!(resp["status"], "error");
-    assert!(resp["error"].as_str().unwrap().contains("禁止执行危险脚本"));
+    assert!(resp["error"].as_str().unwrap().contains("dangerous"));
 }
 
 /// script 含连字符和下划线的合法名称。
@@ -213,7 +219,7 @@ fn actuate_empty_target_returns_error() {
     let resp = do_actuate(&db, actuate_req("trigger", ""));
 
     assert_eq!(resp["status"], "error");
-    assert!(resp["error"].as_str().unwrap().contains("不能为空"));
+    assert!(resp["error"].as_str().unwrap().contains("empty"));
 }
 
 /// target 包含分号（shell 注入）返回错误。
@@ -223,7 +229,7 @@ fn actuate_target_semicolon_rejected() {
     let resp = do_actuate(&db, actuate_req("trigger", "a;b"));
 
     assert_eq!(resp["status"], "error");
-    assert!(resp["error"].as_str().unwrap().contains("非法字符"));
+    assert!(resp["error"].as_str().unwrap().contains("illegal characters"));
 }
 
 /// target 包含路径遍历（..）返回错误。
@@ -233,7 +239,7 @@ fn actuate_target_path_traversal_rejected() {
     let resp = do_actuate(&db, actuate_req("trigger", "../etc/passwd"));
 
     assert_eq!(resp["status"], "error");
-    assert!(resp["error"].as_str().unwrap().contains("路径遍历"));
+    assert!(resp["error"].as_str().unwrap().contains("path traversal"));
 }
 
 /// target 包含美元符号返回错误。
@@ -243,7 +249,7 @@ fn actuate_target_dollar_sign_rejected() {
     let resp = do_actuate(&db, actuate_req("trigger", "$HOME"));
 
     assert_eq!(resp["status"], "error");
-    assert!(resp["error"].as_str().unwrap().contains("非法字符"));
+    assert!(resp["error"].as_str().unwrap().contains("illegal characters"));
 }
 
 /// target 包含换行符返回错误。
@@ -253,7 +259,7 @@ fn actuate_target_newline_rejected() {
     let resp = do_actuate(&db, actuate_req("trigger", "a\nb"));
 
     assert_eq!(resp["status"], "error");
-    assert!(resp["error"].as_str().unwrap().contains("非法字符"));
+    assert!(resp["error"].as_str().unwrap().contains("illegal characters"));
 }
 
 // ========================================================================
@@ -281,9 +287,11 @@ fn actuate_missing_target_returns_error() {
 // 缺少 confirm
 // ========================================================================
 
-/// actuate 不带 confirm 返回 ConfirmRequired 错误。
+/// v1.6 DC-1（ADR-034）：顶层 confirm 通道已物理删除——actuate 不再要求
+/// 二次确认（确认唯一通道 = 意图闸门 pending_confirmation + meta.confirm_token，
+/// actuate 不入闸门）。无 confirm 的 actuate 应正常执行。
 #[test]
-fn actuate_without_confirm_returns_error() {
+fn actuate_without_confirm_executes_v16() {
     let db = PksDb::open_memory().expect("打开内存 DB 失败");
     let json = serde_json::json!({
         "operation": "actuate",
@@ -293,8 +301,7 @@ fn actuate_without_confirm_returns_error() {
     let req: DsqpRequest = serde_json::from_value(json).expect("解析失败");
     let resp = do_actuate(&db, req);
 
-    assert_eq!(resp["status"], "error");
-    assert!(resp["error"].as_str().unwrap().contains("二次确认"));
+    assert_eq!(resp["status"], "success", "DC-1 后无 confirm 应执行: {resp}");
 }
 
 // ========================================================================

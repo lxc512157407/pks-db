@@ -48,17 +48,11 @@ impl TtlManager {
 
     /// 注册TTL
     pub fn register(&self, table: &str, key: i64, ttl_secs: u64) {
-        // 🔴-18.117 修复：原 ensure_cleanup_worker 启动的后台线程无法访问 self，
-        // expiry_map 从不被清理。改为在 register 中 opportunistically 调用 cleanup_expired，
-        // 每 100 次注册扫一次全表，平衡清理效果与写路径开销。
-        use std::sync::atomic::AtomicUsize;
-        static CLEANUP_COUNTER: AtomicUsize = AtomicUsize::new(0);
-        if CLEANUP_COUNTER
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            .is_multiple_of(100)
-        {
-            self.cleanup_expired();
-        }
+        // 注：🔴-18.117 曾在此/读路径做过期条目的惰性清理（cleanup_expired），
+        // 但清理只删注册条目不删数据行——条目被清后 has_ttl=false，过期行
+        // 反而复活为永久可见（正确性破坏）。读路径因此全部纯化；
+        // 注册表内存由 TTL 行的真实删除路径（update/delete/remove）收敛，
+        // 独立的过期数据清扫（连行删除）留待后续 reaper。
         if ttl_secs == 0 {
             return;
         }
@@ -74,20 +68,12 @@ impl TtlManager {
         }
     }
 
-    /// 检查 key 是否有有效的 TTL（已注册且未过期）
+    /// 检查 key 是否有有效的 TTL（已注册且未过期）——纯读，无副作用
     pub fn is_alive(&self, table: &str, key: i64) -> bool {
         let cache_key = format!("{}:{}", table, key);
         match self.read_map() {
             Some(map) => match map.get(&cache_key) {
-                Some(expiry) => {
-                    let alive = Instant::now() < *expiry;
-                    if !alive {
-                        // 🔴-18.117 修复：发现已过期条目时惰性清理
-                        drop(map);
-                        self.cleanup_expired();
-                    }
-                    alive
-                }
+                Some(expiry) => Instant::now() < *expiry,
                 None => false,
             },
             _ => false,
@@ -101,22 +87,22 @@ impl TtlManager {
             .is_some_and(|map| map.contains_key(&cache_key))
     }
 
-    /// 检查数据是否已过期（注册了 TTL 且已过期）
+    /// 表上是否存在任何 TTL 注册（结果缓存 put 侧据此跳过——缓存失效
+    /// 只挂在写路径，TTL 过期不触发失效，缓存 TTL 行会在过期后回放）
+    pub fn has_table_ttl(&self, table: &str) -> bool {
+        let prefix = format!("{}:", table);
+        self.read_map()
+            .is_some_and(|map| map.keys().any(|k| k.starts_with(&prefix)))
+    }
+
+    /// 检查数据是否已过期（注册了 TTL 且已过期）——纯读，无副作用
     pub fn is_expired(&self, table: &str, key: i64) -> bool {
         let cache_key = format!("{}:{}", table, key);
         match self.read_map() {
-            Some(map) => {
-                let expired = match map.get(&cache_key) {
-                    Some(expiry) => Instant::now() >= *expiry,
-                    None => false, // 没有注册 TTL → 不算过期
-                };
-                // 🔴-18.117 修复：发现过期条目时惰性清理
-                if expired {
-                    drop(map);
-                    self.cleanup_expired();
-                }
-                expired
-            }
+            Some(map) => match map.get(&cache_key) {
+                Some(expiry) => Instant::now() >= *expiry,
+                None => false, // 没有注册 TTL → 不算过期
+            },
             _ => false,
         }
     }

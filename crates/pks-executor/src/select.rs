@@ -89,6 +89,16 @@ impl DsqpExecutor {
             rows
         };
 
+        // §2.1 TTL：过期行对查询不可见（与 update/delete 的 scan 过滤同口径——
+        // 此前 select 漏了这层过滤，过期数据永久可读）
+        let rows: Vec<_> = rows
+            .into_iter()
+            .filter(|row| {
+                !self.ttl_manager.has_ttl(&req.table, row.key)
+                    || !self.ttl_manager.is_expired(&req.table, row.key)
+            })
+            .collect();
+
         // 安全防护：扫描行数预算检查。
         // max_limit 只限制最终返回行数（分页后），但聚合查询（count/sum）
         // 只返回 1 行却可能扫描全表。此处检查存储层返回的行数（分页前），
@@ -285,6 +295,15 @@ impl DsqpExecutor {
             error_code: None,
             ..Default::default()
         };
+        // DSQP v1.6 分页回显（spec §四：响应含 page/page_size/has_more；ADR-010）。
+        // 此前 ok_with_pagination 零调用方 → has_more 三条件永假、分页契约字段缺省，
+        // AI 无法判断是否还有下一页。仅显式分页的 select 路径回填，写路径不受影响
+        // （insert 响应无 page 字段的既有断言不动）。
+        if let Some(p) = &req.pagination {
+            resp.page_size = Some(p.limit);
+            let page = p.offset / p.limit.max(1) + 1;
+            resp.page = Some(page);
+        }
         // 列级安全：按当前 Principal 角色移除不可见列（等保/GDPR）。
         // 空策略（默认）= filter_response 零开销 retain（所有列对所有角色可见）。
         if let Some(principal) = crate::auth::principal_context::current() {
@@ -349,6 +368,22 @@ impl DsqpExecutor {
         }
 
         if let Some(row) = self.try_pk_lookup(&req.table, &filters)? {
+            // §2.1 TTL：PK 点查同样过滤过期行（与主扫描路径同口径——
+            // 此前短路路径绕过 TTL，过期数据经 PK 点查永久可读）
+            if self.ttl_manager.has_ttl(&req.table, row.key)
+                && self.ttl_manager.is_expired(&req.table, row.key)
+            {
+                return Ok(Some(DsqpResponse {
+                    status: "success".into(),
+                    data: vec![],
+                    total: Some(0),
+                    operation: "select".into(),
+                    table: req.table.clone(),
+                    error: None,
+                    error_code: None,
+                    ..Default::default()
+                }));
+            }
             // 安全修复：PK 命中后，用 filter_rows 二次校验所有过滤条件
             // （含 $ne/$gt/$regex/$in 等运算符对象）。
             // 若只传了 PK 等值条件（无其他 filter），filter_rows 会原样通过。

@@ -202,6 +202,10 @@ impl CompactValue {
             CompactValue::Decimal128(v, scale) => {
                 Some(*v as f64 / 10_f64.powi(*scale as i32))
             }
+            // DSQP §7.1 类型自动转换：字符串数字 → 数值（AI 高频把数字写成
+            // 字符串；字符串化列的数值比较同样受益）。非数字字符串返回 None。
+            CompactValue::SmallStr(s) => s.as_str().parse::<f64>().ok(),
+            CompactValue::String(s) => s.parse::<f64>().ok(),
             _ => None,
         }
     }
@@ -287,6 +291,14 @@ impl CompactValue {
             (CompactValue::F64(a), Value::Number(n)) => n.as_f64() == Some(*a),
             (CompactValue::SmallStr(a), Value::String(b)) => a.as_str() == b.as_str(),
             (CompactValue::String(a), Value::String(b)) => a == b,
+            // DSQP §7.1 类型自动转换：字符串数字列 vs 数值查询探针按数值比较
+            // （AI 高频写 "31" 查 31；与 Decimal128 分支的数值等价语义对齐）。
+            (CompactValue::SmallStr(a), Value::Number(n)) => {
+                a.as_str().parse::<f64>().ok().is_some_and(|f| f == n.as_f64().unwrap_or(f64::NAN))
+            }
+            (CompactValue::String(a), Value::Number(n)) => {
+                a.parse::<f64>().ok().is_some_and(|f| f == n.as_f64().unwrap_or(f64::NAN))
+            }
             (CompactValue::Json(a), b) => a == b,
             // 数值等价：查询探针可能是 number（250）也可能是 canonical 字符串
             // （"250.00"），两种都按数值比较（与 SQL 语义一致：250 = 250.00）

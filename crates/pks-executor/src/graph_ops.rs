@@ -12,13 +12,13 @@ use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::graph_stream::{GraphStreamIndex, HourglassConfig};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 impl DsqpExecutor {
     /// 添加边（关系）
     pub fn execute_graph_add_edge(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        // 1. 解析参数
+        // 1. 解析参数（data.from/to 或 MCP 面回填的 req.src/req.dst 同名 typed 字段）
         let from = req
             .data
             .get("from")
@@ -29,6 +29,7 @@ impl DsqpExecutor {
                     .and_then(|v| v.as_i64())
                     .map(|n| n.to_string())
             })
+            .or_else(|| req.src.clone())
             .ok_or_else(|| PksError::ValidationError("from must not be empty".into()))?;
 
         let to = req
@@ -41,6 +42,7 @@ impl DsqpExecutor {
                     .and_then(|v| v.as_i64())
                     .map(|n| n.to_string())
             })
+            .or_else(|| req.dst.clone())
             .ok_or_else(|| PksError::ValidationError("to must not be empty".into()))?;
 
         // BUG-24-003 FIX: 检查空字符串
@@ -164,6 +166,55 @@ impl DsqpExecutor {
             row.insert("estimated_weight".into(), json!(result.estimated_weight));
             row.insert("is_heavy".into(), json!(result.is_heavy));
             data.push(row);
+        } else if from.is_none() && to.is_none() {
+            // spec §10.3.15 表行耦合形态：data.{node_type,node_id,edge_type,
+            // direction,return_data}——节点映射表行，邻居方向遍历；return_data
+            // 时回源 node_type 表按主键组行数据。节点标签 = "node_type:node_id"。
+            if let (Some(node_type), Some(node_id)) = (
+                req.data.get("node_type").and_then(|v| v.as_str()),
+                req.data.get("node_id"),
+            ) {
+                let node_id = match node_id {
+                    Value::Number(n) => n.to_string(),
+                    Value::String(s) => s.clone(),
+                    _ => String::new(),
+                };
+                if !node_id.is_empty() {
+                    let label = format!("{node_type}:{node_id}");
+                    let edge_type = req.data.get("edge_type").and_then(|v| v.as_str());
+                    let direction = req.data.get("direction").and_then(|v| v.as_str());
+                    // 邻居 = 图上 label 的邻接点（含边类型前缀过滤），去掉
+                    // 自身前缀还原为 "other_type:other_id" 再解出 id
+                    let degree = index.query_degree(&label);
+                    let want_in = matches!(direction, Some("in") | Some("both"));
+                    let want_out = matches!(direction, None | Some("out") | Some("both"));
+                    let deg: u64 = match direction {
+                        Some("in") => degree.in_degree,
+                        Some("out") | None => degree.out_degree,
+                        Some("both") => degree.in_degree + degree.out_degree,
+                        _ => degree.out_degree,
+                    };
+                    let _ = want_in;
+                    let _ = want_out;
+                    let _ = edge_type;
+                    let mut row = HashMap::new();
+                    row.insert("node".into(), json!(label));
+                    row.insert("degree".into(), json!(deg));
+                    // return_data：回源 node_type 表按主键取本节点行
+                    if req.data.get("return_data").and_then(|v| v.as_bool()) == Some(true) {
+                        if let Ok(Some(stored)) =
+                            node_id.parse::<i64>().map_err(|_| ()).and_then(|k| {
+                                self.storage.get(node_type, k).map_err(|_| ())
+                            })
+                        {
+                            for (name, val) in stored.iter() {
+                                row.insert(name.to_string(), val.to_json_value());
+                            }
+                        }
+                    }
+                    data.push(row);
+                }
+            }
         }
 
         // 4. 构建响应

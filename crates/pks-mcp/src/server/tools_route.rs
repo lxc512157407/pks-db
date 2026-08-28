@@ -37,11 +37,16 @@ pub fn route_insert(args: &Value) -> Result<DsqpOperation, String> {
     if args.get("src").is_some() && args.get("dst").is_some() {
         return Ok(DsqpOperation::GraphAddEdge);
     }
-    if args
+    // spec §2.1：mode:"upsert" 字段形态；|| 兼容旧顶层布尔 "upsert": true
+    let mode_upsert = args
+        .get("mode")
+        .and_then(|v| v.as_str())
+        .is_some_and(|m| m.eq_ignore_ascii_case("upsert"));
+    let legacy_upsert_flag = args
         .get("upsert")
         .and_then(|v| v.as_bool())
-        .unwrap_or(false)
-    {
+        .unwrap_or(false);
+    if mode_upsert || legacy_upsert_flag {
         return Ok(DsqpOperation::Upsert);
     }
     if args
@@ -180,6 +185,19 @@ pub fn route_graph(args: &Value) -> Result<DsqpOperation, String> {
 
     if args.get("node").is_some() {
         return Ok(DsqpOperation::GraphQueryDegree);
+    }
+    // spec §10.3.15 表行耦合形态：data.{node_type,node_id} 无 src/dst——
+    // 归 GraphQueryEdge 的邻居遍历分支
+    if args.get("data").and_then(|d| d.get("node_type")).is_some()
+        && args.get("data").and_then(|d| d.get("node_id")).is_some()
+    {
+        return Ok(DsqpOperation::GraphQueryEdge);
+    }
+    // spec §2.7 add_edge：action 显式声明加边——必须先于 src&&dst 判定，
+    // 否则被 GraphQueryEdge 抢路由（边从未写入图索引，query_degree/
+    // top_nodes 全部空结果；batch1 只断言 status 放过了这个静默断链）
+    if action == "add_edge" {
+        return Ok(DsqpOperation::GraphAddEdge);
     }
     if args.get("src").is_some() && args.get("dst").is_some() {
         return Ok(DsqpOperation::GraphQueryEdge);

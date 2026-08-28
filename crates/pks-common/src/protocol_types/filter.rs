@@ -196,10 +196,17 @@ fn parse_obj_array_of_conditions(
 /// 见 build_simple_op 顶部的详细设计说明。
 /// 提取自原主函数中四段完全雷同的 match op.as_f64() 块（铁律 22 去重）。
 fn parse_numeric_op(op: &Value, ctor: fn(f64) -> FilterOp, op_name: &str) -> FilterOp {
-    match op.as_f64() {
+    // DSQP §7.1 类型自动转换：字符串数字（"26"）→ 数值。AI 高频把比较值
+    // 写成字符串；解析期转换后下游 eval 链零改动。
+    let numeric = match op {
+        Value::Number(_) => op.as_f64(),
+        Value::String(s) => s.parse::<f64>().ok(),
+        _ => op.as_f64(),
+    };
+    match numeric {
         Some(v) => ctor(v),
         None => {
-            // A-82-2: 类型不匹配降级为 Eq(Null) 而非 Eq(整个过滤器对象)
+            // A-82-2: 类型不匹配降级为 Eq(Null)（永不匹配）
             tracing::error!("{} 值不是有效数字，降级为 Eq(Null)（永不匹配）", op_name);
             FilterOp::Eq(Value::Null)
         }

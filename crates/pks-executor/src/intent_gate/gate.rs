@@ -262,6 +262,53 @@ impl IntentGate {
                     "token_consumed",
                     json!({"fingerprint": fingerprint_prefix(&fingerprint)}),
                 );
+                // TOCTOU 复核（§10.3.16）：确认重放现场重算的影响行数 vs 首发
+                // 快照——超出容差（默认 10% 且至少 1 行）→ 拦截 + 要求重新
+                // 确认（token 已消费作废）；容差内放行 + 警告审计。
+                // 此前消费后直接 Pass，确认窗口内行数膨胀不设防。
+                if let Some(snap) = snapshot.as_ref()
+                    && let Some(snap_rows) =
+                        snap.get("estimated_rows").and_then(Value::as_u64)
+                {
+                    let tol = crate::intent_gate::impact::TocTouTolerance::default();
+                    match crate::intent_gate::impact::recheck(
+                        snap_rows,
+                        g.estimated_rows,
+                        &tol,
+                    ) {
+                        crate::intent_gate::impact::RecheckVerdict::Exceeded => {
+                            self.audit(
+                                g,
+                                "token_invalidated",
+                                json!({
+                                    "reason": "toctou_exceeded",
+                                    "snapshot_rows": snap_rows,
+                                    "actual_rows": g.estimated_rows,
+                                }),
+                            );
+                            return GateOutcome::Reject {
+                                code: crate::protocol::DsqpErrorCode::ConfirmInvalid,
+                                message: format!(
+                                    "impact grew from {} to {} rows since confirmation \
+                                     (beyond tolerance) — token invalidated, \
+                                     re-request confirmation",
+                                     snap_rows, g.estimated_rows
+                                ),
+                            };
+                        }
+                        crate::intent_gate::impact::RecheckVerdict::WithinTolerance => {
+                            self.audit(
+                                g,
+                                "toctou_within_tolerance",
+                                json!({
+                                    "snapshot_rows": snap_rows,
+                                    "actual_rows": g.estimated_rows,
+                                }),
+                            );
+                        }
+                        crate::intent_gate::impact::RecheckVerdict::Within => {}
+                    }
+                }
                 GateOutcome::Pass {
                     intent_match_result: "matched",
                 }

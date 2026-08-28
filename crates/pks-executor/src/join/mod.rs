@@ -108,9 +108,22 @@ impl DsqpExecutor {
             } else {
                 None
             };
-            // W6: 提取目标表过滤条件，传递给 FFX 位图预过滤
+            // W6: 提取目标表过滤条件，传递给 FFX 位图预过滤。
+            // 与 fetch_hop_target_rows 同规则：只保留**目标表 schema 中真实
+            // 存在的列**——主表过滤（users.id=1）对 orders 行逐行 eval 恒
+            // false，FFX 位图会把目标行全灭（JOIN+filters 必空集）。
             let target_filters_raw = if is_last_hop {
-                self.extract_table_filters(&req.filters, target_table)?
+                let raw = self.extract_table_filters(&req.filters, target_table)?;
+                match self.get_entity(target_table) {
+                    Some(entity) => {
+                        let cols: std::collections::HashSet<&str> =
+                            entity.fields.iter().map(|f| f.name.as_str()).collect();
+                        raw.into_iter()
+                            .filter(|(k, _)| cols.contains(k.as_str()))
+                            .collect()
+                    }
+                    None => raw,
+                }
             } else {
                 HashMap::new()
             };
@@ -143,7 +156,21 @@ impl DsqpExecutor {
         join_values: &[Value],
     ) -> PksResult<Vec<HashMap<String, Value>>> {
         let mut target_filters = if is_last_hop {
-            self.extract_table_filters(&req.filters, target_table)?
+            // FFX 目标表谓词下推：只保留**目标表 schema 中真实存在的列**。
+            // 此前把主表过滤（如 users.id=1 / users.name=…）原样带入目标表
+            // scan——orders 行没有这些列值，逐行 eval 恒 false，目标行全灭
+            // → JOIN 恒 0 行（join + 任意 filters 必空集的预存 bug）。
+            let raw = self.extract_table_filters(&req.filters, target_table)?;
+            match self.get_entity(target_table) {
+                Some(entity) => {
+                    let cols: std::collections::HashSet<&str> =
+                        entity.fields.iter().map(|f| f.name.as_str()).collect();
+                    raw.into_iter()
+                        .filter(|(k, _)| cols.contains(k.as_str()))
+                        .collect()
+                }
+                None => raw,
+            }
         } else {
             HashMap::new()
         };

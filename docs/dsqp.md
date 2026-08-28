@@ -1090,10 +1090,10 @@ AI 发送：{"filters": {"status": "completed"}}
 
 | 参数 | 类型 | 说明 |
 |------|------|------|
-| `query` | string | 搜索文本（同时用于全文检索和混合搜索） |
+| `query_text` | string | 搜索文本（同时用于全文检索和混合搜索）。**v1.6 澄清（D1）**：本字段唯一合法名为 `query_text`（早期示例中的 `query` 为笔误，实现与 MCP inputSchema 一律按 `query_text` 收参） |
 | `vector` | array | 查询向量（用于向量相似度搜索） |
 | `top_k` | integer | 搜索返回数量 |
-| `score_threshold` | number | 相似度阈值（低于此值的结果不返回） |
+| `score_threshold` | number | 得分过滤阈值。**v1.6 待澄清（D16 升级）**：`_score` 的度量方向（相似度=越大越相关 vs 距离=越小越相关）与过滤比较方向（≥/≤）必须配套定义；参考实现当前 `_score` 为 exp(-d) 归一形态（同向≈0.8）而过滤用 `≤`，两者矛盾——语义专项设计定稿前，调用方不应依赖该阈值的跨版本行为 |
 
 ### 3.5 事务相关参数
 
@@ -2127,6 +2127,7 @@ Schema 中标记 `sensitive: true` 的字段，响应中自动脱敏：
 - `page`/`page_size` 是**唯一分页接口**（ADR-010）：`page` 从 1 开始，`page_size` 默认 20
 - 响应返回 `total`（符合条件总行数，不受 page_size 影响）与 `has_more`（是否还有更多数据）
 - 游标（cursor）、偏移（offset）是服务端**内部实现优化**（键集分页/seek 法），不对调用方暴露
+- **v1.6 澄清（D13）**：`RESULT_TRUNCATED` 与 `has_more` 分工——常规分页场景由 `total`/`has_more` 表达"还有下一页"；`RESULT_TRUNCATED`（warnings 通道）仅用于**服务端硬上限**触发的一次性截断（如绝对行数上限），两者互斥不叠加。
 
 #### 10.3.9 传输层加密
 

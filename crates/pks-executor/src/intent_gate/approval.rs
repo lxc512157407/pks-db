@@ -135,8 +135,10 @@ impl ApprovalVerifier for StaticTicketVerifier {
                 "meta.approval must contain {ticket_id, token} (string fields)".into(),
             );
         };
-        // 工单存在性 + token 相等（take 语义：匹配即移除——一次性消费）
-        let Some((_, t)) = self.tickets.remove(ticket_id) else {
+        // 工单存在性 + token 相等——**先查后验，全部通过才消费**：
+        // 拒绝路径（跨主体/token 不符/意图不符）不得移除工单——此前 remove
+        // 在校验前执行，他人一次失败尝试就把属主的工单烧掉了（ADR-039 语义破坏）
+        let Some(t) = self.tickets.get(ticket_id).map(|e| e.value().clone()) else {
             return ApprovalOutcome::Rejected(format!(
                 "approval ticket '{ticket_id}' not found or already consumed"
             ));
@@ -146,7 +148,7 @@ impl ApprovalVerifier for StaticTicketVerifier {
                 "approval ticket '{ticket_id}' token mismatch"
             ));
         }
-        // ADR-039：他人已批工单跨主体消费必拒
+        // ADR-039：他人已批工单跨主体消费必拒（不消费工单——属主仍可使用）
         if let Some(allowed_sub) = &t.subject
             && allowed_sub != check.consumer_subject
         {
@@ -171,6 +173,12 @@ impl ApprovalVerifier for StaticTicketVerifier {
             return ApprovalOutcome::Rejected(format!(
                 "approval ticket '{ticket_id}' caps at {} rows, operation estimates {}",
                 t.max_rows, check.estimated_rows
+            ));
+        }
+        // 全部校验通过 → 原子一次性消费（并发恰一成功）
+        if self.tickets.remove(ticket_id).is_none() {
+            return ApprovalOutcome::Rejected(format!(
+                "approval ticket '{ticket_id}' already consumed (concurrent)"
             ));
         }
         ApprovalOutcome::Approved

@@ -78,7 +78,7 @@ fn test_pk_toctou_concurrent_same_pk_only_one_wins() {
                     );
                     success.fetch_add(1, Ordering::SeqCst);
                 }
-                Err(PksError::ValidationError(msg)) => {
+                Err(PksError::DuplicateKey(msg)) => {
                     assert!(
                         msg.contains("Duplicate primary key"),
                         "期望 Duplicate primary key 错误，得到: {}",
@@ -168,8 +168,8 @@ fn test_pk_toctou_sequential_duplicate_rejected() {
     db.execute(&insert_req(7)).expect("first insert ok");
     let err = db.execute(&insert_req(7)).unwrap_err();
     match err {
-        PksError::ValidationError(msg) => assert!(msg.contains("Duplicate primary key")),
-        e => panic!("期望 ValidationError，得到 {:?}", e),
+        PksError::DuplicateKey(msg) => assert!(msg.contains("Duplicate primary key")),
+        e => panic!("期望 DuplicateKey，得到 {:?}", e),
     }
     });
 }

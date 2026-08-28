@@ -25,6 +25,11 @@ pub enum PksError {
     #[error("DSQP validation failed: {0}")]
     ValidationError(String),
 
+    /// 主键冲突（DSQP §四错误码表 DUPLICATE_KEY；此前混入 ValidationError
+    /// 导致协议面 error_code 恒为 INVALID_REQUEST）
+    #[error("duplicate primary key: {0}")]
+    DuplicateKey(String),
+
     #[error("invalid filter format: {0}")]
     InvalidFilter(String),
 
@@ -164,6 +169,7 @@ impl PksError {
         match self {
             Self::InvalidOperation(_) => "PKS-GENERAL-0001",
             Self::ValidationError(_) => "PKS-VALIDATION-0001",
+            Self::DuplicateKey(_) => "PKS-VALIDATION-0003",
             Self::InvalidFilter(_) => "PKS-VALIDATION-0002",
             Self::ConfigError(_) => "PKS-CONFIG-0001",
             Self::ConfigParse(_) => "PKS-CONFIG-0002",

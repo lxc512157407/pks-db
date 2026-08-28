@@ -60,6 +60,23 @@ impl RelationGraph {
             })
             .collect();
         adj.insert(def.table_name.clone(), edges);
+        // DSQP spec §3.3 自动推断：关联是双向可用的——orders 声明
+        // user_id→users.id 后，从 users 侧投影 orders.* 同样必须可 JOIN
+        //（反向边：source_key/target_key 互换）。缺反向边时 users→orders 的
+        // BFS 邻接表为空，点号跨表投影整体断链。
+        for r in def.relations.values() {
+            let back = adj.entry(r.target_table.clone()).or_default();
+            if !back
+                .iter()
+                .any(|e| e.target_table == def.table_name && e.source_key == r.target_key)
+            {
+                back.push(RelationEdge {
+                    target_table: def.table_name.clone(),
+                    source_key: r.target_key.clone(),
+                    target_key: r.key.clone(),
+                });
+            }
+        }
     }
 
     /// 移除表节点及其关联边

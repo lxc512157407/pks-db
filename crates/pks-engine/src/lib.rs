@@ -311,7 +311,8 @@ impl PksDb {
             .with_camal_cache(camal_cache)
             .with_table_locks(Arc::clone(&table_locks))
             .with_table_generations(Arc::clone(&table_generations))
-            .with_saga_journal_dir_opt(persist_dir.clone());
+            .with_saga_journal_dir_opt(persist_dir.clone())
+            .with_persist_dir(persist_dir.clone());
         // F1 修复（🔴-17.6/18.116 收尾）：builder 构造的 HookRegistry 注入 executor
         // dispatch 写路径——AuthzHook/FreshnessHook/OwnershipGateHook 在 WAL 前
         // 闸门触发 + on_access 访问记录。非分布式形态此前 registry 建而不接

@@ -88,8 +88,7 @@ impl DsqpExecutor {
             .ok_or_else(|| PksError::ValidationError("watch stop requires subscription_id".into()))?;
 
         let cancelled = self.observers.unregister_observer(id);
-        self.observers.cleanup_push_subscription(id);
-        let mut data = HashMap::new();
+        self.observers.cleanup_push_subscription(id);        let mut data = HashMap::new();
         data.insert("subscription_id".into(), json!(id));
         data.insert("cancelled".into(), json!(cancelled));
         Ok(DsqpResponse {
@@ -113,6 +112,20 @@ impl DsqpExecutor {
             .map(|p| p.limit as usize)
             .unwrap_or(100);
 
+        // DSQP v1.6 §2.8：poll wire 只带 subscription_id 不带 table（spec 形态）。
+        // 拉取需按表定位事件缓冲——req.table 为空时按 subscription_id 反查订阅表名。
+        let mut effective_table = req.table.clone();
+        if effective_table.is_empty()
+            && let Some(sub_id) = req
+                .data_map()
+                .get("subscription_id")
+                .and_then(|v| v.as_u64())
+                .or_else(|| req.filters.get("subscription_id").and_then(|v| v.as_u64()))
+            && let Some(t) = self.observers.subscription_table(sub_id)
+        {
+            effective_table = t;
+        }
+
         let events: Vec<ChangeEvent> = {
             #[cfg(feature = "distributed")]
             {
@@ -131,30 +144,33 @@ impl DsqpExecutor {
                             .collect(),
                         Err(err) => {
                             warn!(target: "pks::cdc", error = %err, "cdc pull failed, fallback to local observer");
-                            self.observers.pull_events(&req.table, since, limit)
+                            self.observers.pull_events(&effective_table, since, limit)
                         }
                     }
                 } else {
-                    self.observers.pull_events(&req.table, since, limit)
+                    self.observers.pull_events(&effective_table, since, limit)
                 }
             }
             #[cfg(not(feature = "distributed"))]
             {
-                self.observers.pull_events(&req.table, since, limit)
+                self.observers.pull_events(&effective_table, since, limit)
             }
         };
 
         let data: Vec<HashMap<String, serde_json::Value>> =
             events.iter().map(Self::change_event_to_row).collect();
         let total = data.len() as u64;
+        // §2.8：回传最新事件游标（客户端下次 poll 作为 since；无事件时沿用本次 since）
+        let latest_id = events.iter().map(|e| e.timestamp).max().unwrap_or(since);
         Ok(DsqpResponse {
             status: "success".into(),
             data,
             total: Some(total),
             operation: "subscribe".into(),
-            table: req.table.clone(),
+            table: effective_table,
             error: None,
             error_code: None,
+            latest_id: Some(latest_id),
             ..Default::default()
         })
     }

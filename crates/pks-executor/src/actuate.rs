@@ -66,6 +66,32 @@ impl DsqpExecutor {
     }
 
     /// 执行 Actuate 操作
+    /// spec §10.3.2 第一层白名单：部署经 `PKS_ACTUATE_WHITELIST` 收紧
+    /// （逗号分隔 action 列表，如 "turn_on,send,http_request"；未设置 =
+    /// 默认全开放保持兼容）。白名单外 action 拒 ACTION_NOT_ALLOWED。
+    fn actuate_whitelist_allows(action: &str) -> bool {
+        match std::env::var("PKS_ACTUATE_WHITELIST") {
+            Ok(list) if !list.trim().is_empty() => list
+                .split(',')
+                .map(|s| s.trim())
+                .any(|allowed| allowed == action),
+            _ => true,
+        }
+    }
+
+    /// spec §10.3.16：actuate 毁灭性判定由部署白名单条目的 destructive
+    /// 标记位决定--`PKS_ACTUATE_DESTRUCTIVE`（逗号分隔 action 集，如
+    /// "shutdown,format"）。名单内 action 视同无条件危险集入意图闸门。
+    pub fn actuate_is_destructive(action: &str) -> bool {
+        match std::env::var("PKS_ACTUATE_DESTRUCTIVE") {
+            Ok(list) if !list.trim().is_empty() => list
+                .split(',')
+                .map(|s| s.trim())
+                .any(|marked| marked == action),
+            _ => false,
+        }
+    }
+
     pub fn execute_actuate(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let action_type = req
             .data
@@ -82,7 +108,33 @@ impl DsqpExecutor {
         // B72: 入口统一鉴权 — 所有 actuate 类型都必须通过 target 安全校验
         Self::validate_actuate_target(target)?;
 
+        // §10.3.2 第一层：action 白名单（部署配置 PKS_ACTUATE_WHITELIST；
+        // 未配置默认全开放）。白名单按 spec 的 action 轴（MCP 面 action 字段
+        // 映射 action_type：send→notify、http_request→webhook 等），target
+        // 轴的字符注入校验已在上方完成。
+        let wire_action = req
+            .data
+            .get("action")
+            .and_then(|v| v.as_str())
+            .unwrap_or(action_type);
+        if !Self::actuate_whitelist_allows(wire_action) {
+            return Err(PksError::PermissionDenied(format!(
+                "action '{}' is not in the actuate whitelist (PKS_ACTUATE_WHITELIST)",
+                wire_action
+            )));
+        }
+
         let payload = req.data.get("payload").cloned().unwrap_or(Value::Null);
+
+        // spec §10.3.2：actuate params 的 JSON 不超过 10KB（防超大参数 DoS）
+        const MAX_ACTUATE_PARAMS_BYTES: usize = 10 * 1024;
+        if serde_json::to_vec(&payload).map(|v| v.len()).unwrap_or(0) > MAX_ACTUATE_PARAMS_BYTES
+        {
+            return Err(PksError::ValidationError(format!(
+                "actuate params exceed 10KB limit ({} bytes); reduce payload size",
+                serde_json::to_vec(&payload).map(|v| v.len()).unwrap_or(0)
+            )));
+        }
 
         let action = ActionType::from_str(action_type);
         let result = match action {
@@ -109,11 +161,69 @@ impl DsqpExecutor {
         })
     }
 
+    /// actuate 内部日志表懒建（仿 __agent_memory 模式）：三类落表动作
+    /// （notification_log / trigger_log / script_log）在新库首用即建——
+    /// 此前直接 storage.insert，冷库首条 actuate 报 TABLE_NOT_FOUND。
+    /// `string_cols` 为字符串列名（id PK i64 自动加，fired 布尔列可空传）。
+    fn ensure_actuate_log_table(
+        &self,
+        table: &str,
+        string_cols: &[&str],
+        bool_cols: &[&str],
+        i64_cols: &[&str],
+    ) -> PksResult<()> {
+        if self.entity_graph.get(table).is_none()
+            && !self.storage.list_tables()?.contains(&table.to_string())
+        {
+            let mut fields = vec![crate::entity::FieldDef {
+                name: "id".into(),
+                field_type: crate::entity::FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }];
+            for c in string_cols {
+                fields.push(crate::entity::FieldDef {
+                    name: (*c).into(),
+                    field_type: crate::entity::FieldType::String,
+                    ..Default::default()
+                });
+            }
+            for c in bool_cols {
+                fields.push(crate::entity::FieldDef {
+                    name: (*c).into(),
+                    field_type: crate::entity::FieldType::Bool,
+                    ..Default::default()
+                });
+            }
+            for c in i64_cols {
+                fields.push(crate::entity::FieldDef {
+                    name: (*c).into(),
+                    field_type: crate::entity::FieldType::I64,
+                    ..Default::default()
+                });
+            }
+            let entity = crate::entity::EntityDef {
+                table_name: table.into(),
+                fields,
+                ..Default::default()
+            };
+            self.storage.create_table(&entity)?;
+            self.entity_graph.insert(entity.table_name.clone(), entity);
+        }
+        Ok(())
+    }
+
     /// 执行内部触发器 — 查找已注册触发器并标记触发（写入 trigger_log 表）
     fn execute_trigger(&self, name: &str, payload: &Value) -> PksResult<Value> {
         if name.is_empty() {
             return Err(PksError::ValidationError("trigger name must not be empty".into()));
         }
+        self.ensure_actuate_log_table(
+            "trigger_log",
+            &["trigger_name", "payload"],
+            &["fired", "registered"],
+            &["fired_at"],
+        )?;
 
         let mut filter = HashMap::new();
         filter.insert("name".into(), json!(name));
@@ -154,12 +264,65 @@ impl DsqpExecutor {
 
     /// 执行通知发送 — 写入 notification_log 表
     fn execute_notify(&self, channel: &str, payload: &Value) -> PksResult<Value> {
-        let valid = ["email", "sms", "push", "slack"];
+        // "notification" 是 spec §2.9 的 target 轴值（MCP 层 target 直传到此），
+        // 与具体渠道（email/sms/push/slack）并列放行，落 log 后由外部消费者投递
+        let valid = ["email", "sms", "push", "slack", "notification"];
         if !valid.contains(&channel) {
             return Err(PksError::ValidationError(format!(
                 "unsupported notification channel: {}",
                 channel
             )));
+        }
+
+        // 内部表 notification_log 懒建（仿 __agent_memory 模式）——
+        // 此前直接 storage.insert，新库首条通知报 TABLE_NOT_FOUND
+        const NOTIFY_TABLE: &str = "notification_log";
+        if self.entity_graph.get(NOTIFY_TABLE).is_none()
+            && !self
+                .storage
+                .list_tables()?
+                .contains(&NOTIFY_TABLE.to_string())
+        {
+            let entity = crate::entity::EntityDef {
+                table_name: NOTIFY_TABLE.into(),
+                fields: vec![
+                    crate::entity::FieldDef {
+                        name: "id".into(),
+                        field_type: crate::entity::FieldType::I64,
+                        primary_key: true,
+                        ..Default::default()
+                    },
+                    crate::entity::FieldDef {
+                        name: "channel".into(),
+                        field_type: crate::entity::FieldType::String,
+                        ..Default::default()
+                    },
+                    crate::entity::FieldDef {
+                        name: "recipient".into(),
+                        field_type: crate::entity::FieldType::String,
+                        ..Default::default()
+                    },
+                    crate::entity::FieldDef {
+                        name: "message".into(),
+                        field_type: crate::entity::FieldType::String,
+                        ..Default::default()
+                    },
+                    crate::entity::FieldDef {
+                        name: "status".into(),
+                        field_type: crate::entity::FieldType::String,
+                        ..Default::default()
+                    },
+                    crate::entity::FieldDef {
+                        name: "created_at".into(),
+                        field_type: crate::entity::FieldType::I64,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            };
+            self.storage.create_table(&entity)?;
+            self.entity_graph
+                .insert(entity.table_name.clone(), entity);
         }
 
         let message = payload.get("message").cloned().unwrap_or(Value::Null);
@@ -248,6 +411,12 @@ impl DsqpExecutor {
         let now = now_secs();
         // 🟡-2: per-table auto_id（替代全局 AUTO_ID）
         let key = self.next_auto_id("script_log") as i64;
+        self.ensure_actuate_log_table(
+            "script_log",
+            &["script_name", "params", "status"],
+            &[],
+            &["executed_at"],
+        )?;
 
         let mut values = HashMap::new();
         values.insert("id".into(), json!(key));

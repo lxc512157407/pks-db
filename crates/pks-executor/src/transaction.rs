@@ -80,6 +80,25 @@ impl DsqpExecutor {
         // L8 修复：TTL 检查 — 僵尸事务拒绝 commit，避免长时间持有快照
         self.check_txn_ttl(txn_id)?;
 
+        // 未知事务拒绝：begin 才会在 txn_start_times 注册；此前未知 id 静默
+        // 无操作成功——协议面语义错误（调用方无从得知事务根本不存在）
+        if !self
+            .txn_start_times()
+            .read()
+            .map_err(|e| {
+                PksError::TransactionError(format!(
+                    "failed to acquire transaction timetable lock (commit): {}",
+                    e
+                ))
+            })?
+            .contains_key(&*txn_id)
+        {
+            return Err(PksError::TransactionError(format!(
+                "unknown transaction: {} (not begun or already finalized)",
+                txn_id
+            )));
+        }
+
         // 【统一钩子体系】③ COMMIT 刷盘前重过闸门（P0 修复 扫描 #3，TOCTOU）：
         // 事务内每条语句在 dispatch 入口过了闸门，但那是**缓冲时刻**的授权；
         // COMMIT 刷盘可能晚数秒，期间角色可能被 revoke / RLS 策略可能变更。

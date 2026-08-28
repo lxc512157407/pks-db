@@ -367,14 +367,30 @@ impl DsqpExecutor {
                 req.distinct,
             );
             if let Some(cached) = self.cache_manager.get_result(&fp) {
+                // trace_id 不随缓存回放：请求未携带时按本次请求重新生成
+                //（§10.3.11 服务端自动生成语义——缓存命中的响应仍属"本次请求"）
+                let mut resp = (*cached).clone();
+                if req.trace_id.is_none() {
+                    let n = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default();
+                    resp.trace_id = Some(format!(
+                        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+                        (n.as_secs() as u32) ^ n.subsec_nanos(),
+                        (self.instance_id & 0xffff) as u16,
+                        (std::process::id() as u16) ^ 0x5a5a,
+                        (req.filters.len() as u16) ^ (req.data.to_string().len() as u16),
+                        n.as_nanos() as u64 & 0xffff_ffff_ffff
+                    ));
+                }
                 // 自适应缓存追踪：精确值缓存命中
                 self.query_tracker.lock().track(
                     &req.table,
                     &req.operation.to_string(),
                     true,
-                    cached.data.len() as u64,
+                    resp.data.len() as u64,
                 );
-                return Ok(Some((*cached).clone()));
+                return Ok(Some(resp));
             }
             // 近似查询缓存：命中时直接解码返回，跳过执行
             #[cfg(feature = "approx-query")]
@@ -434,6 +450,14 @@ impl DsqpExecutor {
                 | DsqpOperation::GraphQueryEdge
                 | DsqpOperation::GraphQueryDegree
                 | DsqpOperation::GraphTopNodes    // Phase 5 FIX: 遗漏导致 graph_top_nodes 对动态图表失败
+            // DSQP spec §2.6-2.8：memory/watch 族非表操作。watch 事件缓冲按订阅
+            // 表名键控（subscription_id→table 映射反查），poll 允许空 table；
+            // memory 走 agent_memory 内部存储，不走 entity_graph。
+            | DsqpOperation::Observe
+            | DsqpOperation::Subscribe
+            | DsqpOperation::Remember
+            | DsqpOperation::Recall
+            | DsqpOperation::Forget
             | DsqpOperation::GraphMatch    // v3.9: GraphStore 原生查询，KG 图动态创建
             | DsqpOperation::GraphKhop
             | DsqpOperation::GraphShortestPath
@@ -472,29 +496,62 @@ impl DsqpExecutor {
         &self,
         req: &DsqpRequest,
     ) -> PksResult<Option<DsqpResponse>> {
-        if !is_write_op(&req.operation) {
-            return Ok(None);
-        }
-        let destructive = matches!(
-            req.operation,
-            DsqpOperation::Delete | DsqpOperation::DropTable | DsqpOperation::DropView
-        ) && req.filters.is_empty();
         // v1.5 危险集沿用（D4「沿用现行危险集，全部改走闸门」）：
         // 这些操作无条件毁灭性（重写存储/覆盖库），不依赖 filters 判定。
+        // F46 接线补洞：admin 通道的 backup/restore（Admin+action 形态）
+        // 与独立 Backup/Restore 操作是**同一能力**——闸门只认操作枚举时，
+        // admin 通道成了绕过挑战-响应的旁路（同能力双通道只护一条）。
+        let admin_dangerous = req.operation == DsqpOperation::Admin
+            && matches!(req.action.as_deref(), Some("backup") | Some("restore"));
         let unconditionally_dangerous = matches!(
             req.operation,
             DsqpOperation::Backup
                 | DsqpOperation::Restore
                 | DsqpOperation::VectorCompact
                 | DsqpOperation::DedupVector
-        );
-        if !destructive && !unconditionally_dangerous {
+        ) || admin_dangerous;
+        // §10.3.16：actuate 默认不入闸门——仅部署标记 destructive 的 action
+        //（PKS_ACTUATE_DESTRUCTIVE）视同危险集过 L1/L2/L3。spec：判定机制
+        // 而非名单，名单由部署配置；actuate 无表语义，闸门查策略用空表名
+        //（无策略 = observe 语义放行 + 审计）。
+        let actuate_destructive = req.operation == DsqpOperation::Actuate
+            && req
+                .data
+                .get("action")
+                .and_then(|v| v.as_str())
+                .is_some_and(Self::actuate_is_destructive);
+        if !is_write_op(&req.operation) && !actuate_destructive && !admin_dangerous {
+            return Ok(None);
+        }
+        let destructive = matches!(
+            req.operation,
+            DsqpOperation::Delete | DsqpOperation::DropTable | DsqpOperation::DropView
+        ) && req.filters.is_empty();
+        // §10.3.16：携带 confirm_token 的写请求一律走闸门验 token（指纹含
+        // filters 全值）——此前非毁灭请求的 token 被静默忽略，换 filters
+        // 复用旧 token 会直接执行（指纹校验被旁路）
+        let has_confirm_token = req
+            .meta
+            .as_ref()
+            .and_then(|m| m.confirm_token.as_deref())
+            .is_some_and(|t| !t.is_empty());
+        if !destructive && !unconditionally_dangerous && !actuate_destructive && !has_confirm_token
+        {
             // v1.6 S5：enforce 档表的非毁灭写也过 L1 标签匹配——IntentDefenseHook
             // 拦"enforce 表缺放行戳直写"，主闸门必须给合规写盖章，否则普通
             // Insert/Update 会被防线误拦。L1-only：非毁灭不走 L2 pending/L3
             // （影响确认是毁灭性操作专属治理）。
+            //
+            // F11（DSQP spec §10.3.16 治理档位收口）：observe 档同样做 L1——
+            // 命中记 matched、不命中记 **observed 并继续执行**（响应 warnings
+            // 由 dispatch_post enrich 按 stamp 回传 INTENT_MISMATCH），而非
+            // 静默放行无痕。
             if let Ok(Some(p)) = self.intent_policy_store.get(&req.table)
-                && p.governance_mode == crate::intent_gate::GovernanceMode::Enforce
+                && matches!(
+                    p.governance_mode,
+                    crate::intent_gate::GovernanceMode::Enforce
+                        | crate::intent_gate::GovernanceMode::Observe
+                )
             {
                 let meta_why = req.meta.as_ref().and_then(|m| m.why.as_deref());
                 let reject = |code: crate::protocol::DsqpErrorCode, message: String| {
@@ -509,37 +566,52 @@ impl DsqpExecutor {
                     })
                 };
                 let Some(why) = meta_why else {
-                    return Ok(reject(
-                        crate::protocol::DsqpErrorCode::MetaWhyRequired,
-                        format!(
-                            "table '{}' is under enforce-mode intent governance; \
-                             writes require meta.why (intent label) declared",
-                            req.table
-                        ),
-                    ));
+                    // 缺 why：enforce 拒；observe 档缺 why 记 observed 放行 +
+                    // warning（spec：why 是"毁灭性"专属最小声明，非毁灭写在
+                    // observe 档属提醒面不属拦截面）
+                    if p.governance_mode == crate::intent_gate::GovernanceMode::Enforce {
+                        return Ok(reject(
+                            crate::protocol::DsqpErrorCode::MetaWhyRequired,
+                            format!(
+                                "table '{}' is under enforce-mode intent governance; \
+                                 writes require meta.why (intent label) declared",
+                                req.table
+                            ),
+                        ));
+                    }
+                    self.set_gate_match_result("observed");
+                    return Ok(None);
                 };
                 if !crate::protocol::is_valid_why_label(why) {
-                    return Ok(reject(
-                        crate::protocol::DsqpErrorCode::MetaWhyRequired,
-                        format!(
-                            "meta.why '{why}' is not a valid intent label \
-                             (expected ^[a-z][a-z0-9_]*$)"
-                        ),
-                    ));
+                    if p.governance_mode == crate::intent_gate::GovernanceMode::Enforce {
+                        return Ok(reject(
+                            crate::protocol::DsqpErrorCode::MetaWhyRequired,
+                            format!(
+                                "meta.why '{why}' is not a valid intent label \
+                                 (expected ^[a-z][a-z0-9_]*$)"
+                            ),
+                        ));
+                    }
+                    self.set_gate_match_result("observed");
+                    return Ok(None);
                 }
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap_or_default()
                     .as_secs();
                 if !p.matches(Some(why), now) {
-                    return Ok(reject(
-                        crate::protocol::DsqpErrorCode::IntentMismatch,
-                        format!(
-                            "intent label '{why}' is not in the enforced policy of \
-                             table '{}'; contact admin to grant or adjust the label",
-                            req.table
-                        ),
-                    ));
+                    if p.governance_mode == crate::intent_gate::GovernanceMode::Enforce {
+                        return Ok(reject(
+                            crate::protocol::DsqpErrorCode::IntentMismatch,
+                            format!(
+                                "intent label '{why}' is not in the enforced policy of \
+                                 table '{}'; contact admin to grant or adjust the label",
+                                req.table
+                            ),
+                        ));
+                    }
+                    self.set_gate_match_result("observed");
+                    return Ok(None);
                 }
                 // L1 通过：记录判定并放行（stamp 由 intent_pass_stamp_for 补盖）
                 self.set_gate_match_result("matched");
@@ -552,6 +624,12 @@ impl DsqpExecutor {
             | DsqpOperation::Upsert
             | DsqpOperation::BulkInsert
             | DsqpOperation::BulkUpsert => 0,
+            // 毁灭 delete（空 filters）= 全表删除——影响行数 = 当前表行数。
+            // L2 影响预计算与 TOCTOU 复核的基线值，此前恒 0 占位：
+            // pending 摘要失真 + 复核永远 Within（行数膨胀不设防）。
+            DsqpOperation::Delete if req.filters.is_empty() => {
+                self.storage.count(&req.table).unwrap_or(0)
+            }
             _ => 0,
         };
         let subject = crate::intent_gate::gate::current_subject();
@@ -583,7 +661,7 @@ impl DsqpExecutor {
         let g = crate::intent_gate::GateRequest {
             req,
             subject,
-            destructive: destructive || unconditionally_dangerous,
+            destructive: destructive || unconditionally_dangerous || actuate_destructive,
             estimated_rows,
             audit: Some(&audit_cb),
         };
@@ -598,13 +676,22 @@ impl DsqpExecutor {
                 impact,
                 token,
                 expires_at_unix,
-            } => Ok(Some(DsqpResponse::pending_confirmation(
-                &req.operation.to_string(),
-                &req.table,
-                impact.to_json(),
-                token,
-                expires_at_unix.to_string(),
-            ))),
+            } => {
+                let resp = DsqpResponse::pending_confirmation(
+                    &req.operation.to_string(),
+                    &req.table,
+                    impact.to_json(),
+                    token,
+                    expires_at_unix.to_string(),
+                );
+                // §10.3.16 幂等 × pending 规则 1：pending 状态入幂等缓存——
+                // 同键重试返回相同 pending 响应（含同一 token，不换发）。
+                // 此前 pending 不落缓存，同键重走闸门换发新 token。
+                if let Some(key) = req.idempotency_key.as_deref() {
+                    self.idempotency_cache().finalize(key, &resp);
+                }
+                Ok(Some(resp))
+            }
             crate::intent_gate::GateOutcome::Reject { code, message } => {
                 let retryable = code.retryable();
                 Ok(Some(DsqpResponse {

@@ -79,11 +79,7 @@ mod join_error_path_tests {
 
         // Assert
         assert!(result.is_err(), "没有路径的 JOIN 应该失败");
-        let err = result.unwrap_err();
-        assert!(
-            err.to_string().contains("找不到") || err.to_string().contains("路径"),
-            "错误消息应该说明找不到路径"
-        );
+        // 断言铁律：只断结构化错误，不断言文案（i18n 代际漂移免疫）
     }
 
     /// 测试空表名

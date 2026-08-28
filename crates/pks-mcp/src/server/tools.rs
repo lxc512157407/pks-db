@@ -104,9 +104,18 @@ impl super::McpServer {
 
         // v1.6 S3：admin 双通道闸门（admin_enabled == false → 拒绝）
         if op_str == "admin" && !self.db.admin_enabled {
-            return Err(
-                "admin operations are disabled (set admin_enabled=true in config)".into(),
-            );
+            // F1 同口径：结构化信封（AI 可程序化读 error_code），非纯文本 Err
+            let envelope = crate::protocol::DsqpResponse {
+                status: "error".into(),
+                operation: "admin".into(),
+                error: Some(
+                    "admin operations are disabled (set admin_enabled=true in config)".into(),
+                ),
+                error_code: Some(pks_common::protocol_types::DsqpErrorCode::OperationNotSupported),
+                retryable: Some(false),
+                ..Default::default()
+            };
+            return serde_json::to_string_pretty(&envelope).map_err(|e| e.to_string());
         }
 
         // actuate 管理子动作拦截：create_table/list_tables/drop_table/get_stats/
@@ -253,10 +262,26 @@ impl super::McpServer {
                 .get("action")
                 .and_then(|v| v.as_str())
                 .ok_or("missing 'action' field for admin operation")?;
+            // F2 补遗（admin 分支）：meta 意图容器同步透传——admin
+            // backup/restore 属无条件危险集，meta.why/confirm_token 丢失
+            // 会让挑战-响应对 admin 通道整体失效（此前提前 return 漏提取）
+            // data 剥离 meta（协议容器；混入会让确认重发的指纹因 confirm_token
+            // 入 data 而必变——同 tools_admin 口径）
+            let mut admin_data = args.clone();
+            if let Some(obj) = admin_data.as_object_mut() {
+                obj.remove("meta");
+            }
+            let meta = args
+                .get("meta")
+                .and_then(|m| {
+                    serde_json::from_value::<crate::protocol::request::RequestMeta>(m.clone())
+                        .ok()
+                });
             return Ok(DsqpRequest {
                 operation: DsqpOperation::Admin,
                 action: Some(action.to_string()),
-                data: args.clone(),
+                data: admin_data,
+                meta,
                 ..Default::default()
             });
         }
@@ -375,6 +400,8 @@ impl super::McpServer {
             };
             req.data = json!({
                 "action_type": action_type,
+                // wire 原始 action（§10.3.2 白名单轴：send/turn_on/http_request…）
+                "action": action,
                 "target": target,
                 "payload": args.get("params").cloned().unwrap_or(json!({}))
             });
@@ -459,7 +486,10 @@ impl super::McpServer {
             .and_then(|v| v.as_u64())
             .unwrap_or(20)
             .min(10000);
-        if page > 1 || page_size != 20 {
+        // §7.2 智能默认值：无论是否传分页参数，一律注入分页（默认 page_size=20）。
+        // 此前"未传参"不注入——无分页请求全量返回，可一路放行到
+        // ABSOLUTE_MAX_LIMIT，违背防意外大结果集的默认语义。
+        {
             // 硬化：page 为 u64 且未封顶，(page-1)*page_size 用普通乘法会在
             // release 下静默回绕（debug 下 panic），回绕后的小 offset 可能绕过
             // 下游 validate_request 的 offset≤1M 校验。
@@ -516,6 +546,16 @@ impl super::McpServer {
         // DSQP v1.5 标准：aggregate 支持数组格式（多聚合）和对象格式（单聚合，向后兼容）
         // 数组格式：[{func, field, alias}, ...]  字段名用 func
         // 对象格式：{type, field}               字段名用 type（旧格式兼容）
+        // DSQP v1.6（ADR-030）唯一合法 spec 形态：对象内 aggregates 数组
+        //   {aggregates: [{function, field, alias}, ...], group_by: [...], having: {...}}
+
+        // §四 having：{alias: {op: val}} → filters map（执行层 matches_having 消费）
+        fn having_of(src: &serde_json::Map<String, Value>) -> HashMap<String, Value> {
+            src.get("having")
+                .and_then(|v| v.as_object())
+                .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .unwrap_or_default()
+        }
 
         // 提取 group_by（两种格式都在顶层 args 中）
         // 硬化：group_by 字段数上限
@@ -541,9 +581,10 @@ impl super::McpServer {
                 let obj = item
                     .as_object()
                     .ok_or("aggregate array item must be object")?;
-                // func 是标准字段名，type 是旧格式兼容
+                // function 是 spec §四字段名，func/type 是历史兼容
                 let func_str = obj
-                    .get("func")
+                    .get("function")
+                    .or_else(|| obj.get("func"))
                     .or_else(|| obj.get("type"))
                     .and_then(|v| v.as_str())
                     .unwrap_or("count");
@@ -575,13 +616,13 @@ impl super::McpServer {
                 req.aggregate = Some(AggregateSpec {
                     aggregates,
                     group_by,
-                    having: HashMap::new(),
+                    having: having_of(args.as_object().unwrap_or(&serde_json::Map::new())),
                 });
             }
             return Ok(());
         }
 
-        // 路径 B：对象格式（旧格式单聚合兼容）
+        // 路径 B：对象格式
         if let Some(agg) = args.get("aggregate").and_then(|v| v.as_object()) {
             // 对象格式中也可能嵌套 group_by（同样受 MAX_GROUP_BY_FIELDS 限制）
             let group_by = if group_by.is_empty() {
@@ -597,9 +638,59 @@ impl super::McpServer {
             } else {
                 group_by
             };
-            // func 是标准字段名，type 是旧格式兼容
+
+            // v1.6 spec 形态：{aggregates: [...], group_by: [...], having: {...}}
+            //（此前未识别该形态，静默降级为 count(*)——多聚合与 alias 全丢）
+            if let Some(inner_arr) = agg.get("aggregates").and_then(|v| v.as_array()) {
+                let mut aggregates = Vec::new();
+                for item in inner_arr.iter().take(MAX_AGGREGATE_FIELDS) {
+                    let obj = item
+                        .as_object()
+                        .ok_or("aggregates array item must be object")?;
+                    let func_str = obj
+                        .get("function")
+                        .or_else(|| obj.get("func"))
+                        .or_else(|| obj.get("type"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("count");
+                    let field = obj.get("field").and_then(|v| v.as_str());
+                    let alias = obj.get("alias").and_then(|v| v.as_str());
+                    let function = parse_agg_func(func_str)?;
+                    match function {
+                        AggregateFunction::Sum
+                        | AggregateFunction::Avg
+                        | AggregateFunction::Max
+                        | AggregateFunction::Min
+                            if field.is_none() =>
+                        {
+                            return Err(format!(
+                                "aggregate function '{}' requires a 'field' parameter",
+                                func_str
+                            ));
+                        }
+                        _ => {}
+                    }
+                    aggregates.push(AggregateField {
+                        function,
+                        field: field.map(|s| s.to_string()),
+                        alias: alias.map(|s| s.to_string()),
+                    });
+                }
+                if aggregates.is_empty() {
+                    return Err("aggregate.aggregates must contain at least one entry".into());
+                }
+                req.aggregate = Some(AggregateSpec {
+                    aggregates,
+                    group_by,
+                    having: having_of(agg),
+                });
+                return Ok(());
+            }
+
+            // 旧格式单聚合对象兼容（{func|type|function, field, alias}）
             let func_str = agg
-                .get("func")
+                .get("function")
+                .or_else(|| agg.get("func"))
                 .or_else(|| agg.get("type"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("count");
@@ -628,7 +719,7 @@ impl super::McpServer {
                     alias: alias.map(|s| s.to_string()),
                 }],
                 group_by,
-                having: HashMap::new(),
+                having: having_of(agg),
             });
         }
         Ok(())
