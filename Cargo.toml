@@ -24,12 +24,13 @@ all-features = true
 # Plan34 S1-1：workspace 骨架落地。根 package 为首个隐式成员；
 # crates/* 成员自 S1-3 起逐批加入（members 列表为空 = 仅根包，行为与单包完全一致）。
 # 官方维护插件 + gen_data 已挂靠（2026-08-28 用户拍板：能统一尽统一；
-# gen_data 零依赖纯 std，无编译税）。fuzz 维持 exclude——cargo-fuzz 要求
-# 独立 target 目录 + RUSTFLAGS 只传 fuzz 依赖图（cf. fuzz/Cargo.toml 头注释
-# 的 cdylib LNK2001 教训），workspace 统一 lock 与 sanitizer 语义冲突。
+# gen_data 零依赖纯 std，无编译税）。fuzz 维持 exclude——2026-08-29 挂靠
+# 实测评据：workspace check/nightly check/fuzz list 三绿，但 cargo fuzz build
+# 的 target 目录约定（fuzz/target/）在挂靠后会重定向到 workspace 根 target，
+# 且本机 nightly 缺 rustc 组件无法端到端验证（pre-existing），未验证变更不入库。
 [workspace]
 members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask", "crates/pks-storage", "crates/pks-ai", "crates/pks-distributed", "crates/pks-executor", "crates/pks-config", "crates/pks-engine", "crates/pks-sql-compat", "crates/pks-datafusion", "crates/pks-pgwire", "crates/pks-mcp", "plugins/obs-prometheus", "plugins/sec-xinchuang",
-    "scripts/gen_data", "fuzz"]
+    "scripts/gen_data"]
 exclude = [
     "fuzz",
 ]
