@@ -242,3 +242,15 @@ diff 模式 8 表改走 `gen_X_stream` 流式生成器（RNG 调用序列逐位�
 - FORBP（plan38 S1）帧在 pax_lazy_tests/fuzz 中零覆盖（grep 无命中）——
   帧型正确性目前只靠 SF=100 数据集实证（11.2 节字节级验证）+ e2e。
   建议补差分测试（v5 帧 vs v4 帧同数据对拍）进 plan38 验收清单。
+
+## 12. 计划-实现偏差声明（20260825-todo #20 补录，2026-08-28 落账）
+
+> 三处 plan 原文与实现实况的偏差，此前未声明（20260825-todo 审计指出的
+> 落账缺口）。均为**有意的工程取舍**，非缺陷；声明后本 plan 无未声明的
+> 计划-实现偏差。
+
+| # | plan 承诺 | 实现实况 | 取舍理由 |
+|:--|:---|:---|:---|
+| 1 | 八表物化**并行**（表间 par_iter） | **串行**逐表 for 循环（tpch_dataset.rs:280） | 单表内已是流式+rayon 块级并行（物化瓶颈在块内不在表间）；表间并行会把瞬时内存峰值乘以表数，违反 S1 有界内存主目标。串行换确定性内存界，吞吐由块级并行兜底 |
+| 2 | 列级 zone map 剪枝进 lazy 路径 | idx 只带 key 区间，列级留 idx v2（pax_lazy.rs:12） | v1 剪枝（key 区间）已覆盖主键谓词的主场景；谓词过滤权威在 FilterExec（plan30 同语义），列级剪枝属增量优化非正确性缺口 |
+| 3 | target_partitions/batch_size 可配 | 硬默认：target_partitions=CPU 核数（tpch_dataset.rs:342），batch_size 走 PaxStreamTableWriter 内部块界 | SF=100 冒烟夜实证有界内存达标（RSS 3.6GB/预算 24GB）——调优旋钮在当前负载无需求；暴露配置面反而扩大夜间基准变量 |
