@@ -34,6 +34,11 @@ use datafusion::physical_plan::{
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
+/// plan36 §10.5 分区合并上限：流式扫描分区数封顶值。
+/// 选 32 = 机器核数 × 冗余度（work-stealing 吃满核），历史 29297 微分区
+/// 的调度/微聚合税见 new_streaming 注释。
+const MAX_PARTITIONS: usize = 32;
+
 /// chunk 来源：eager 已全量在手 / plan36 S2 流式逐块拉取。
 enum ScanSource {
     /// eager：chunks 按 provider `scan_columns` 调用序原样持有（多块表 = 块序，
@@ -55,6 +60,7 @@ enum ScanSource {
 pub struct PksScanExec {
     source: ScanSource,
     fields: Vec<FieldDef>,
+    visible_fields: Vec<FieldDef>,
     schema: SchemaRef,
     properties: Arc<PlanProperties>,
 }
@@ -62,6 +68,7 @@ pub struct PksScanExec {
 impl PksScanExec {
     /// 构造：`chunks` 为空时仍保持 1 个空分区（0 行 batch 维持 schema）。
     pub fn new(chunks: Vec<ColumnarChunk>, fields: Vec<FieldDef>, schema: SchemaRef) -> Self {
+        let visible_fields: Vec<FieldDef> = fields.iter().filter(|f| !f.hidden).cloned().collect();
         let partitions = chunks.len().max(1);
         let properties = Arc::new(PlanProperties::new(
             EquivalenceProperties::new(Arc::clone(&schema)),
@@ -77,20 +84,27 @@ impl PksScanExec {
                     .collect(),
             ),
             fields,
+            visible_fields,
             schema,
             properties,
         }
     }
 
     /// plan37 无锁流式构造：chunk 由 `LazyChunkStream::next_chunk` 并行产出
-    /// （游标原子推进，解码锁外并行），`partitions` 由流自身报告
-    /// （并行度上限，与块总数解耦）。
+    /// （游标原子推进，解码锁外并行）。
+    ///
+    /// plan36 §10.5 分区合并：分区数不再 = 块数——一 chunk 一分区曾让 30M 行
+    /// 裂成 29297 个 ~1024 行微 task（DataFusion 每分区起微任务 + 微聚合，
+    /// 调度税压倒扫描本体，Q1 对 DataFusion 地板 63x）。现分区封顶
+    /// `MAX_PARTITIONS`，每分区循环取块直到流尽（原子游标保不重不漏），
+    /// 每块仍是一个独立 RecordBatch，行数/块序语义不变。
     pub fn new_streaming(
         stream: Arc<crate::storage::pks_backend::pax_lazy_stream::LazyChunkStream>,
         fields: Vec<FieldDef>,
         schema: SchemaRef,
     ) -> Self {
-        let partitions = stream.partitions().max(1);
+        let visible_fields: Vec<FieldDef> = fields.iter().filter(|f| !f.hidden).cloned().collect();
+        let partitions = stream.partitions().max(1).min(MAX_PARTITIONS);
         let properties = Arc::new(PlanProperties::new(
             EquivalenceProperties::new(Arc::clone(&schema)),
             Partitioning::UnknownPartitioning(partitions),
@@ -100,6 +114,7 @@ impl PksScanExec {
         Self {
             source: ScanSource::Streaming(stream),
             fields,
+            visible_fields,
             schema,
             properties,
         }
@@ -192,20 +207,59 @@ impl ExecutionPlan for PksScanExec {
             ScanSource::Streaming(stream) => {
                 // plan37 无锁取块：游标 fetch_add 原子推进，解码（next_chunk 内
                 // 解压+转换）在各分区线程并行执行——不持有任何锁。
-                match stream.next_chunk() {
-                    None => {
-                        // 流耗尽：空流（分区存在但零数据——与其他分区共享
-                        // 同一游标，数据不会丢，只会被别的分区消费）
-                        Ok(Box::pin(RecordBatchStreamAdapter::new(
-                            Arc::clone(&self.schema),
-                            futures::stream::empty(),
-                        )))
-                    }
-                    Some(Err(e)) => Err(DataFusionError::Execution(format!(
-                        "PksScanExec: lazy scan failed: {e}"
-                    ))),
-                    Some(Ok(chunk)) => self.execute_chunk(chunk),
-                }
+                //
+                // plan36 §10.5 分区合并：每分区循环取块直到流尽（分区数远小于
+                // 块数时，一个分区 task 消费多个块；游标原子性保证跨分区不重
+                // 不漏）。转换即产即弃（futures::stream::unfold），流式不物化。
+                let visible_fields = self.visible_fields.clone();
+                let stream = Arc::clone(stream);
+                use futures::StreamExt as _;
+                let schema = Arc::clone(&self.schema);
+                // unfold 状态 = Option<ColumnarChunk>：Some = 缓存待转换，None = 需从流取
+                let unfold = futures::stream::unfold(
+                    None,
+                    move |mut stash_opt| {
+                        let visible_fields = visible_fields.clone();
+                        let stream = Arc::clone(&stream);
+                        let schema = Arc::clone(&schema);
+                        async move {
+                            let chunk = match stash_opt.take() {
+                                Some(c) => c,
+                                None => match stream.next_chunk() {
+                                    Some(Ok(c)) => c,
+                                    Some(Err(e)) => {
+                                        return Some((
+                                            Err(DataFusionError::Execution(format!(
+                                                "PksScanExec: lazy scan failed: {e}"
+                                            ))),
+                                            None,
+                                        ))
+                                    }
+                                    None => return None,
+                                },
+                            };
+                            let rows = chunk.num_rows();
+                            let result = if rows == 0 {
+                                Ok(RecordBatch::new_empty(Arc::clone(&schema)))
+                            } else if visible_fields.is_empty() {
+                                RecordBatch::try_new_with_options(
+                                    Arc::clone(&schema),
+                                    Vec::new(),
+                                    &RecordBatchOptions::new().with_row_count(Some(rows)),
+                                )
+                                .map_err(|e| DataFusionError::ArrowError(Box::new(e), None))
+                            } else {
+                                columnar_chunk_into_record_batch(chunk, &visible_fields, Arc::clone(&schema))
+                                    .map_err(|e| DataFusionError::ArrowError(Box::new(e), None))
+                            };
+                            Some((result, stash_opt))
+                        }
+                    },
+                );
+                Ok(Box::pin(RecordBatchStreamAdapter::new(
+                    Arc::clone(&self.schema),
+                    unfold,
+                )))
             }
         }
     }
@@ -263,7 +317,7 @@ impl PksScanExec {
     /// 空行 chunk 与旧路径一致地出空 batch（分区在但零行——DataFusion
     /// 对零行 batch 与跳过分区等价处理）。
     fn execute_chunk(&self, chunk: ColumnarChunk) -> Result<SendableRecordBatchStream> {
-        let fields = self.fields.clone();
+        let visible_fields = self.visible_fields.clone();
         let schema = Arc::clone(&self.schema);
         let fut = async move {
             let rows = chunk.num_rows();
@@ -273,7 +327,7 @@ impl PksScanExec {
             // 空投影（count(*) 等无列聚合）：0 列 batch 但行数必须保留——
             // RecordBatch::try_new 对 0 列会推断 0 行，count(*) 将数出 0；
             // row_count 显式钉住块行数（行数由 chunk.keys 携带，列数据忽略）。
-            if fields.is_empty() {
+            if visible_fields.is_empty() {
                 return RecordBatch::try_new_with_options(
                     schema,
                     Vec::new(),
@@ -281,7 +335,7 @@ impl PksScanExec {
                 )
                 .map_err(|e| DataFusionError::ArrowError(Box::new(e), None));
             }
-            columnar_chunk_into_record_batch(chunk, &fields)
+            columnar_chunk_into_record_batch(chunk, &visible_fields, Arc::clone(&schema))
                 .map_err(|e| DataFusionError::ArrowError(Box::new(e), None))
         };
         Ok(Box::pin(RecordBatchStreamAdapter::new(

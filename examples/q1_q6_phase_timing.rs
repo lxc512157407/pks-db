@@ -54,7 +54,12 @@ struct PhaseTimes {
     blocks: usize,
 }
 
-fn phase_run(src: &LazyPaxSource, entity: &EntityDef, fields: &[String]) -> PhaseTimes {
+fn phase_run(
+    src: &LazyPaxSource,
+    entity: &EntityDef,
+    fields: &[String],
+    projected: Option<&[usize]>,
+) -> PhaseTimes {
     let mut t_decomp = 0.0f64;
     let mut t_chunk = 0.0f64;
     let mut t_arrow = 0.0f64;
@@ -62,9 +67,13 @@ fn phase_run(src: &LazyPaxSource, entity: &EntityDef, fields: &[String]) -> Phas
     let n = src.num_blocks();
 
     for i in 0..n {
-        // 相 1：解压（read_block 内含 mmap 读 + zstd 解压 + CRC 校验）
+        // 相 1：解压（read_block_projected 内含 mmap 读 + 解压 + CRC 校验；
+        // projected = Some 时只解投影列——④a 投影懒解压口径）
         let t0 = Instant::now();
-        let block = src.read_block(i, None).expect("read_block").expect("block");
+        let block = src
+            .read_block_projected(i, None, projected)
+            .expect("read_block")
+            .expect("block");
         t_decomp += t0.elapsed().as_secs_f64() * 1000.0;
 
         // 相 2：PaxBlock → ColumnarChunk（typed gather + 转换器 + delta 排除）
@@ -81,8 +90,9 @@ fn phase_run(src: &LazyPaxSource, entity: &EntityDef, fields: &[String]) -> Phas
             .iter()
             .map(|n| entity.fields.iter().find(|f| &f.name == n).unwrap().clone())
             .collect();
+        let schema = pks_db::datafusion::arrow_conv::fields_to_schema(&field_defs);
         let batch = pks_db::datafusion::arrow_conv::columnar_chunk_into_record_batch(
-            chunk, &field_defs,
+            chunk, &field_defs, schema,
         )
         .expect("arrow conv");
         std::hint::black_box(&batch);
@@ -118,8 +128,11 @@ fn main() {
     // SAFETY: main 首行，单线程启动期无并发
     unsafe { std::env::set_var("PKS_BLOCK_CACHE_MB", "0") };
 
-    let data_dir = std::path::Path::new("benches/tpch_data/50");
-    let pax_path = data_dir.join("lineitem.pax");
+    // 路径可参数化：默认 v2 老格式数据集；可传 v4 转码产物对比
+    let pax_path = std::env::args()
+        .nth(1)
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("benches/tpch_data/50/lineitem.pax"));
     if !pax_path.exists() {
         eprintln!("数据集不存在：{}（先跑 nightly_plan36 SF=50 物化）", pax_path.display());
         std::process::exit(1);
@@ -157,15 +170,28 @@ fn main() {
     let all_fields: Vec<String> =
         entity.fields.iter().map(|f| f.name.clone()).collect();
 
-    // 每组跑 2 遍取第 2 遍（第 1 遍暖 OS 页缓存）
+    // 投影列索引：实体字段序（与 LazyChunkStream::projected_cols 同口径）
+    let proj_idx = |fields: &[String]| -> Vec<usize> {
+        fields
+            .iter()
+            .filter_map(|f| entity.fields.iter().position(|ef| &ef.name == f))
+            .collect()
+    };
+
+    // 每组跑 2 遍取第 2 遍（第 1 遍暖 OS 页缓存）。
+    // 每组两个口径：全列解压（旧路径）vs 投影懒解压（④a，只解投影列）。
     for (name, fields) in [
         ("Q1 投影 (6 列)", &q1_fields),
         ("Q6 投影 (4 列)", &q6_fields),
         ("全列 (17 列)", &all_fields),
     ] {
-        let _warm = phase_run(&src, &entity, fields);
-        let p = phase_run(&src, &entity, fields);
-        report(name, &p);
+        let _warm = phase_run(&src, &entity, fields, None);
+        let p = phase_run(&src, &entity, fields, None);
+        report(&format!("{name} [全列解压]"), &p);
+        let idx = proj_idx(fields);
+        let _warm = phase_run(&src, &entity, fields, Some(&idx));
+        let p = phase_run(&src, &entity, fields, Some(&idx));
+        report(&format!("{name} [投影解压]"), &p);
     }
 
     println!("{:-<100}", "");

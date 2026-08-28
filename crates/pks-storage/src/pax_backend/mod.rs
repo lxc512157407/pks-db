@@ -1179,8 +1179,8 @@ fn apply_incremental_delta(
     let num_columns = entity.fields.len();
     let replay_result = incremental.read_delta(pax_path, |block_idx, payload| {
         // payload 是已 decode 的单块字节流（read_delta_blocks 内部已调 decode_delta_payload）。
-        // 与 write_pax_block 对称，用 read_pax_block_from_slice 反序列化。
-        match utils::read_pax_block_from_slice(payload, num_columns) {
+        // 与 write_pax_block 对称，用 read_pax_block_parallel 反序列化。
+        match utils::read_pax_block_parallel(payload, num_columns, None) {
             Ok((block, consumed)) => {
                 if block_idx < table.blocks.len() {
                     table.blocks[block_idx] = block;

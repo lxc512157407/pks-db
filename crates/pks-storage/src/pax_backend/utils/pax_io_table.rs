@@ -1,7 +1,7 @@
 //! PAX 持久化：表级加载
 
 use super::pax_io::{PAX_MAGIC, PAX_VERSION, PaxFileHeader};
-use super::pax_io_read::{read_pax_block_from_slice, read_pax_block_v3_from_slice};
+use super::pax_io_read::{read_pax_block_parallel, read_pax_block_v3_parallel};
 use pks_common::entity::EntityDef;
 use memmap2::Mmap;
 use std::fs::File;
@@ -167,9 +167,9 @@ fn load_blocks(
     let has_block_crc = header.version >= 3;
     for _ in 0..header.num_blocks {
         let (block, new_pos) = if has_block_crc {
-            read_pax_block_v3_from_slice(&data[*pos..], num_columns)?
+            read_pax_block_v3_parallel(&data[*pos..], num_columns, None)?
         } else {
-            read_pax_block_from_slice(&data[*pos..], num_columns)?
+            read_pax_block_parallel(&data[*pos..], num_columns, None)?
         };
         *pos += new_pos;
         let block_idx = table.blocks.len();

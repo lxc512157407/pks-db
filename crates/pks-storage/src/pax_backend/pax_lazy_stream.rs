@@ -5,16 +5,29 @@
 //! SF=0.5 lineitem 29,297 块 × ~0.75ms/块 ≈ 22s/查询（Q1/Q6/Q10 全栽；
 //! eager 同块转换仅 ~0.045ms/块，16-20 倍差实锤锁内解码）。
 //!
-//! 本模块以 `AtomicUsize` 游标 + 无锁 `next_chunk()` 替代：各分区独立
-//! `fetch_add` 取块号、并行解码同一只读 mmap，解码墙钟 ÷ 分区数。
+//! 本模块以 `AtomicUsize` 游标 + 批量 rayon 并行解码替代：各分区每次
+//! `fetch_add` 领取一个 batch（默认 8 块），batch 内块级并行解压+转换，
+//! 解码墙钟 ÷ (分区数 × batch_size)。
+//!
+//! 余量缓冲（batch 解码产出 > 消费节奏的部分）存在**流自身**的
+//! `Mutex<VecDeque>` 里——锁只护 push/pop（指针移动级临界区），解码在锁外
+//! rayon 并行（与被证伪的"锁内解码"模型①不是一回事）。此前把余量放在
+//! 线程 TLS 的方案有两个正确性漏洞（2026-08-28 归因，SF=3/SF=100 复现）：
+//! ①消费方中途放弃后 TLS 残留旧流 chunks，同线程新流实例会 pop 到**别的表**
+//! 的数据——列名全 miss → 全 null 列 → "non-nullable contains null" 批量炸；
+//! ②即便加流身份 tag 门，tokio 同线程**两个活流**交错调度时（task 让出线程、
+//! 另一 task 接管）tag 门会丢弃暂停流的余量，而游标已越过 → 静默丢块。
+//! 归属在流自身则两种情形都不存在，死流随 Drop 自动回收。
 //!
 //! 语义与旧路径完全一致：同一 `LazyPaxSource::read_block`（key_range 剪枝）
 //! + `lazy_block_chunk`（delta 覆盖排除 + gather 转换器），差分测试
 //! （tests/pax_lazy_tests.rs）锁定两路径产物逐列一致。
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+
+use rayon::prelude::*;
 
 use pks_common::entity::EntityDef;
 use pks_common::error::{PksError, PksResult};
@@ -22,7 +35,24 @@ use pks_common::storage_backend::ColumnarChunk;
 use crate::pax_backend::pax_table_scan::lazy_block_chunk;
 use crate::pax_backend::utils::pax_lazy::LazyPaxSource;
 
-/// 一张 lazy 表的并行块扫描流：块游标原子推进，解码在锁外并行。
+/// 批量解码窗口（fetch_add 一次独占领取的块数；批内 rayon 块级并行）。
+const PARALLEL_BATCH: usize = 8;
+
+/// 一张 lazy 表的并行块扫描流：块游标原子推进，批内 rayon 并行解码。
+///
+/// plan37.2 并发模型（两代实测的合题）：
+/// - 旧旧版（fetch_add(8) + 共享 Mutex 缓冲）：单消费者快（批内 rayon），
+///   但多消费者在 Mutex 上排队等整批解码，32 线程 3903ms 劣于单线程
+///   3059ms——被探针证伪。
+/// - 前版（fetch_add(1) 无锁领块）：多消费者不再劣化，但每块串行解码，
+///   单消费者丢掉批级并行（3059→5609ms）。
+/// - 现版：`fetch_add(PARALLEL_BATCH)` **独占**领取一个块区间（互不相交，
+///   天然无锁），批内 rayon 块级并行，余量 chunk 存流自身 stash（见模块头
+///   注释——TLS 方案已废弃，跨实例混流/交错丢块两缺陷）。
+///
+/// `keys_only`（COUNT(*) 等零投影专用）：projected_cols 出 `Some([])`，
+/// read_pax_block_parallel 对全部列只读帧头 O(1) skip，块成本 ≈ 解析
+/// 块头 + keys + deleted（行数钉在 keys 上，列数据消费方忽略）。
 pub struct LazyChunkStream {
     src: Arc<LazyPaxSource>,
     block_cursor: AtomicUsize,
@@ -36,6 +66,12 @@ pub struct LazyChunkStream {
     /// 尾块行数合计（构造时快照——`next_tail` 会 take 走 chunk，统计口径需先留底）
     tail_rows: u64,
     table: String,
+    /// plan37 ④a：投影列索引（构造时算一次）——`Some` = 只解这些列
+    /// （read_block_projected 跳非投影压缩列）；`None` = 全列。表外列
+    /// （fields 含非实体列）不出现在这里，由 lazy_block_chunk 产 Null 列。
+    projected_cols: Option<Vec<usize>>,
+    /// 批量解码余量（本流私有；锁只护队头/队尾操作，解码在锁外——见模块头）
+    stash: Mutex<VecDeque<PksResult<ColumnarChunk>>>,
 }
 
 impl LazyChunkStream {
@@ -48,8 +84,26 @@ impl LazyChunkStream {
         delta_keys: HashSet<i64>,
         tail: Vec<ColumnarChunk>,
         table: String,
+        keys_only: bool,
     ) -> Self {
         let tail_rows = tail.iter().map(|c| c.num_rows() as u64).sum();
+        // 投影列索引：fields 空 = 全列；否则映射到实体字段位置（表外列滤除，
+        // lazy_block_chunk 会为它们产 Null 列）。与 lazy_block_chunk 的 col_indices
+        // 口径一致：实体字段序 = 盘上列序（系统列 _pks_uid/_pks_owner 追加在尾，
+        // 投影不可能引用）。
+        //
+        // keys_only 覆盖（零投影语义）：Some([]) 让 read_pax_block_parallel
+        // 对全部列只读帧头 O(1) skip——COUNT(*) 不再为拿行数解压整表。
+        let projected_cols = if fields.is_empty() {
+            if keys_only { Some(Vec::new()) } else { None }
+        } else {
+            Some(
+                fields
+                    .iter()
+                    .filter_map(|f| entity.fields.iter().position(|ef| ef.name == *f))
+                    .collect(),
+            )
+        };
         Self {
             src,
             block_cursor: AtomicUsize::new(0),
@@ -61,6 +115,8 @@ impl LazyChunkStream {
             tail_cursor: AtomicUsize::new(0),
             tail_rows,
             table,
+            projected_cols,
+            stash: Mutex::new(VecDeque::with_capacity(PARALLEL_BATCH)),
         }
     }
 
@@ -97,35 +153,73 @@ impl LazyChunkStream {
         rows + self.tail_rows
     }
 
-    /// 无锁取下一个 chunk：stable 块按需解码（剪枝跳过），耗尽后收 delta 尾块。
-    ///
-    /// 并发安全：游标 `fetch_add` 原子推进互不相交；mmap 只读共享；
-    /// 解码产物各归各线程，无共享可变状态。
+    /// 无锁取下一个 chunk：先吃本线程 TLS 余量；空则 `fetch_add(PARALLEL_BATCH)`
+    /// **独占**领取一个块区间，批内 rayon 块级并行解码（plan37.2 模型，见类型
+    /// 文档——段互不相交零锁，余量留在本线程零共享）。
     pub fn next_chunk(&self) -> Option<PksResult<ColumnarChunk>> {
-        loop {
-            let i = self.block_cursor.fetch_add(1, Ordering::Relaxed);
-            if i >= self.src.num_blocks() {
-                return self.next_tail();
-            }
-            match self.src.read_block(i, self.key_range) {
-                Ok(None) => continue, // 剪枝跳过，看下一块
+        // 余量直取（流私有 stash；锁只护 pop，无解码）
+        if let Some(item) = self.stash.lock().ok().and_then(|mut q| q.pop_front()) {
+            return Some(item);
+        }
+
+        // 独占领取一个块区间
+        let start = self.block_cursor.fetch_add(PARALLEL_BATCH, Ordering::Relaxed);
+        if start >= self.src.num_blocks() {
+            return self.next_tail();
+        }
+        let end = (start + PARALLEL_BATCH).min(self.src.num_blocks());
+        self.fill_batch_stash(start, end);
+        self.stash.lock().ok().and_then(|mut q| q.pop_front())
+    }
+
+    /// 批区间 → 批内 rayon 块级并行解码，产出按序写入流自身 stash。
+    fn fill_batch_stash(&self, start: usize, end: usize) {
+        let entity = &self.entity;
+        let fields = &self.fields;
+        let delta_keys = &self.delta_keys;
+        let table = &self.table;
+        let key_range = self.key_range;
+        let projected = self.projected_cols.as_deref();
+
+        let results: Vec<PksResult<ColumnarChunk>> = (start..end)
+            .into_par_iter()
+            .map(|i| match self.src.read_block_projected(i, key_range, projected) {
+                Ok(None) => Ok(None), // 剪枝跳过
                 Ok(Some(block)) => {
-                    // 全部键被 delta 覆盖的块整块跳过（免解压优化；行级排除在
-                    // lazy_block_chunk 内做——与旧 filter 闭包同语义）
-                    if block.keys.iter().all(|k| self.delta_keys.contains(k)) {
-                        continue;
+                    if block.keys.iter().all(|k| delta_keys.contains(k)) {
+                        Ok(None) // delta 全覆盖，整块跳过
+                    } else if projected == Some(&[] as &[usize]) {
+                        // keys_only：0 列 chunk，行数由 keys 携带（delta 行级排除照常）
+                        Ok(Some(ColumnarChunk {
+                            keys: block
+                                .keys
+                                .iter()
+                                .filter(|k| !delta_keys.contains(k))
+                                .copied()
+                                .collect(),
+                            columns: Vec::new(),
+                            field_names: Vec::new(),
+                        }))
+                    } else {
+                        let chunk = lazy_block_chunk(&block, entity, fields, delta_keys);
+                        Ok(Some(chunk))
                     }
-                    let chunk =
-                        lazy_block_chunk(&block, &self.entity, &self.fields, &self.delta_keys);
-                    return Some(Ok(chunk));
                 }
-                Err(e) => {
-                    return Some(Err(PksError::IoContext {
-                        context: format!("lazy 块读取失败（表 {}）", self.table),
-                        source: e,
-                    }))
-                }
-            }
+                Err(e) => Err(PksError::IoContext {
+                    context: format!("lazy 块读取失败（表 {table}）"),
+                    source: e,
+                }),
+            })
+            .filter_map(|r| match r {
+                Ok(Some(chunk)) => Some(Ok(chunk)),
+                Ok(None) => None, // 剪枝/全覆盖跳过
+                Err(e) => Some(Err(e)),
+            })
+            .collect();
+
+        // 写回流私有 stash（锁只护 extend，队列随流 Drop 回收——无跨实例残留）
+        if let Ok(mut q) = self.stash.lock() {
+            q.extend(results);
         }
     }
 

@@ -61,9 +61,13 @@ fn main() {
         std::fs::create_dir_all(parent).expect("create dst dir");
     }
     let mut w = BufWriter::new(std::fs::File::create(&dst).expect("create dst"));
-    // header 直拷（magic/version/块数/列数/字段名表）——首块偏移即 header 终点
+    // header 直拷（magic/version/块数/列数/字段名表）——首块偏移即 header 终点。
+    // plan37 ④b：写侧现在产出 v4 列帧 + v3 CRC 块帧，header version 必须升 4
+    // （v4 帧若留在低版本文件里，老读侧会把 enc_tag=6/7 当非压缩流解析出垃圾）。
     let header_len = entries[0].0 as usize;
-    w.write_all(&raw[..header_len]).expect("copy header");
+    let mut header = raw[..header_len].to_vec();
+    header[4..8].copy_from_slice(&4u32.to_le_bytes());
+    w.write_all(&header).expect("copy header");
 
     let mut idxw = BufWriter::new(std::fs::File::create(dst.with_extension("pax.idx")).expect("create idx"));
     idxw.write_all(PXI_MAGIC).unwrap();
@@ -83,10 +87,10 @@ fn main() {
     let mut next_offset = header_len as u64; // 块边界 flush 后自查（与 pax_stream 同口径）
     for (i, (_src_off, row_count, key_min, key_max)) in entries.iter().enumerate() {
         let (block, consumed) = if is_v3 {
-            read_pax_block_v3_from_slice(&raw[cursor..], num_columns)
+            read_pax_block_v3_from_slice(&raw[cursor..], num_columns, None)
                 .unwrap_or_else(|e| panic!("块 {i} 解码失败: {e}"))
         } else {
-            read_pax_block_from_slice(&raw[cursor..], num_columns)
+            read_pax_block_from_slice(&raw[cursor..], num_columns, None)
                 .unwrap_or_else(|e| panic!("块 {i} 解码失败: {e}"))
         };
         let block_offset = next_offset;

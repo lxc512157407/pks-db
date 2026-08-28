@@ -149,6 +149,7 @@ fn pax_stream_idx_offsets_point_at_block_boundaries() {
         pks_storage::pax_backend::utils::read_pax_block_v3_from_slice(
             &bytes[idx[1].0 as usize..],
             4,
+            None,
         )
         .unwrap();
     assert_eq!(block.row_count, 1024);

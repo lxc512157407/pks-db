@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use memmap2::Mmap;
 
-use super::pax_io_read::{read_pax_block_from_slice, read_pax_block_v3_from_slice};
+use super::pax_io_read::{read_pax_block_parallel, read_pax_block_v3_parallel};
 use super::pax_stream::read_pax_idx;
 use crate::pax_backend::pax_blocks::PaxBlock;
 use pks_common::entity::EntityDef;
@@ -128,6 +128,22 @@ impl LazyPaxSource {
         i: usize,
         key_range: Option<(i64, i64)>,
     ) -> std::io::Result<Option<PaxBlock>> {
+        self.read_block_projected(i, key_range, None)
+    }
+
+    /// 投影懒解压版 [`Self::read_block`]：`projected: Some(&[col_idx])` 只解
+    /// 投影列，非投影列跳帧（空占位列保持列序，`lazy_block_chunk` 按索引
+    /// 取列不受影响）。
+    ///
+    /// 缓存策略（plan37 ④a）：**查不写**——命中时返回的是全列块（投影消费方
+    /// 自行收窄）；投影块不进缓存（缓存键只有块号，写投影块会污染后续全列
+    /// 读的语义）。
+    pub fn read_block_projected(
+        &self,
+        i: usize,
+        key_range: Option<(i64, i64)>,
+        projected: Option<&[usize]>,
+    ) -> std::io::Result<Option<PaxBlock>> {
         let Some(&(offset, _, kmin, kmax)) = self.blocks.get(i) else {
             return Ok(None); // 越界 = 无此块（迭代器自然终止语义）
         };
@@ -163,9 +179,9 @@ impl LazyPaxSource {
         }
         let slice = &self.mmap[start..end];
         let (block, _consumed) = if self.block_crc {
-            read_pax_block_v3_from_slice(slice, self.num_columns)?
+            read_pax_block_v3_parallel(slice, self.num_columns, projected)?
         } else {
-            read_pax_block_from_slice(slice, self.num_columns)?
+            read_pax_block_parallel(slice, self.num_columns, projected)?
         };
         // estimated_size 归零的旧块（未走 register 估算路径）按行×列近似计费
         let mut block = block;
@@ -173,7 +189,9 @@ impl LazyPaxSource {
             block.estimated_size = block.row_count * block.columns.len() * 16;
         }
         if let Some(cache) = &self.block_cache {
-            return Ok(Some((*cache.put(i, block)).clone()));
+            if projected.is_none() {
+                return Ok(Some((*cache.put(i, block)).clone()));
+            }
         }
         Ok(Some(block))
     }

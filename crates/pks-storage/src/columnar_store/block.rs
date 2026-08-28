@@ -54,6 +54,20 @@ impl ColumnBlock {
         }
     }
 
+    /// 零分配空列占位——pax 投影懒解压的"非投影列"槽位（读侧跳列路径）。
+    /// 与 `new()` 的区别：不预留 BLOCK_SIZE 容量（29K 块 × 13 非投影列的
+    /// 分配 churn 是即弃的纯浪费）。
+    pub fn empty() -> Self {
+        ColumnBlock {
+            data: TypedColumn::I64(std::sync::Arc::new(Vec::new())),
+            pending: Vec::new(),
+            null_bitmap: Vec::new(),
+            zone_map: None,
+            encoding: Encoding::Plain,
+            row_count: 0,
+        }
+    }
+
     /// 从值列表直接构造（跳过双阶段，一步归一化）
     pub fn from_values(values: Vec<ColumnValue>) -> Self {
         Self::from_slice(&values)

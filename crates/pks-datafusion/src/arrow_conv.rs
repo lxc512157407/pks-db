@@ -117,6 +117,25 @@ pub fn columnar_chunk_to_record_batch(
     RecordBatch::try_new(fields_to_schema(fields), columns)
 }
 
+/// 预计算 chunk 列名→索引映射（避免每 chunk 重建 HashMap）。
+pub struct ColumnMapping {
+    index: HashMap<String, usize>,
+}
+
+impl ColumnMapping {
+    pub fn build(field_names: &[String]) -> Self {
+        let mut index = HashMap::with_capacity(field_names.len());
+        for (i, name) in field_names.iter().enumerate() {
+            index.insert(name.clone(), i);
+        }
+        Self { index }
+    }
+
+    pub fn get(&self, name: &str) -> Option<usize> {
+        self.index.get(name).copied()
+    }
+}
+
 /// 消费型零拷贝转换：`ColumnarChunk`（所有权移交）→ `RecordBatch`（plan27 W1）。
 ///
 /// 与 [`columnar_chunk_to_record_batch`] 逐值等价（单测对拍保证），区别在列数据走
@@ -135,11 +154,12 @@ pub fn columnar_chunk_to_record_batch(
 /// EntityDef 层已排除的非法输入，本函数按"第二次出现视为缺列"处理。
 pub fn columnar_chunk_into_record_batch(
     chunk: crate::storage::pks_backend::ColumnarChunk,
-    fields: &[FieldDef],
+    visible_fields: &[FieldDef],
+    schema: SchemaRef,
 ) -> ArrowResult<RecordBatch> {
     let n = chunk.num_rows();
     if n == 0 {
-        return Ok(RecordBatch::new_empty(fields_to_schema(fields)));
+        return Ok(RecordBatch::new_empty(schema));
     }
     // 名 → chunk 列下标；列包成 Option 供逐列 take（消费后置 None）
     let mut col_index: HashMap<&str, usize> = HashMap::with_capacity(chunk.field_names.len());
@@ -149,15 +169,32 @@ pub fn columnar_chunk_into_record_batch(
     let mut columns: Vec<Option<crate::storage::pks_backend::ChunkColumn>> =
         chunk.columns.into_iter().map(Some).collect();
 
-    let out_cols: Vec<ArrayRef> = fields
-        .iter()
-        .filter(|f| !f.hidden)
-        .map(|f| {
-            let taken = col_index
-                .get(f.name.as_str())
-                .copied()
-                .and_then(|ci| columns[ci].take());
-            match (&f.field_type, taken) {
+    // Fast path：chunk.field_names 顺序与 visible_fields 一致时跳过 HashMap 查找
+    let field_count = visible_fields.len();
+    let chunk_name_count = chunk.field_names.len();
+    let direct_match = field_count == chunk_name_count
+        && visible_fields
+            .iter()
+            .zip(&chunk.field_names)
+            .all(|(f, n)| f.name == *n);
+
+    let out_cols: Vec<ArrayRef> = {
+        let mut next_idx = 0usize;
+        visible_fields
+            .iter()
+            .map(|f| {
+                let taken = if direct_match {
+                    // 顺序一致：直接按序 take（省 HashMap 查找）
+                    let idx = next_idx;
+                    next_idx += 1;
+                    columns[idx].take()
+                } else {
+                    col_index
+                        .get(f.name.as_str())
+                        .copied()
+                        .and_then(|ci| columns[ci].take())
+                };
+                match (&f.field_type, taken) {
                 (FieldType::I64 | FieldType::Serial, Some(ChunkColumn::I64 { values, nulls })) => {
                     primitive_i64_from_parts(DataType::Int64, values, nulls)
                 }
@@ -215,12 +252,12 @@ pub fn columnar_chunk_into_record_batch(
                 ) => {
                     let s_i8: i8 = *scale as i8;
                     if col_scale as i8 == s_i8 {
-                        // scale 一致：零拷贝（Buffer::from_vec 移交 Vec 堆分配）
+                        // scale 一致：零拷贝（Buffer::from_vec 移交 Vec 堆分配，无需 clone）
                         primitive_data_builder(
                             DataType::Decimal128(*precision, s_i8),
                             values.len(),
-                            Buffer::from_vec(values.clone()),
-                            nulls.clone(),
+                            Buffer::from_vec(values),
+                            nulls,
                         )
                     } else {
                         // scale 不一致：逐值 rescale
@@ -340,9 +377,10 @@ pub fn columnar_chunk_into_record_batch(
                 }
             }
         })
-        .collect::<ArrowResult<Vec<_>>>()?;
+        .collect::<ArrowResult<Vec<_>>>()?
+    };
 
-    RecordBatch::try_new(fields_to_schema(fields), out_cols)
+    RecordBatch::try_new(schema, out_cols)
 }
 
 /// 基础类型列（Int64/Float64/Date32/Timestamp…）零拷贝组装（plan27 W2）。

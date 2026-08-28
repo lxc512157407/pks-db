@@ -162,3 +162,52 @@ PksScanExec 无投影层可套，物理 schema 全列 vs 逻辑投影 0 列，Da
   常驻占用），44GB 窗口在任何条件下都不存在。SF=1 全口径在本机**永久不可跑**，
   选项 2 升格为正式口径：SF=0.5（release-fast）为最高可跑基准，结果已录 §6 第 4 项。
   后续性能复测一律以 SF=0.5 为口径（除非换机器）。
+
+## 9. plan37.2 追加实测记录（2026-08-27，SF=50 v4d lineitem 30M 行/29297 块）
+
+> 承接 §6 后的 Q1 性能攻坚。数据集：`benches/tpch_data_v4d/50`（v4 帧格式）。
+> 观测工具：`examples/q1_breakdown.rs`（端到端变量隔离）+
+> `examples/probes_stream_throughput.rs`（流自身吞吐，新增）。
+
+### 9.1 已落地（全部过 pax_lazy_tests 13 差分门 + cargo check 绿）
+
+| 改动 | 效果 | 位置 |
+|:---|:---|:---|
+| **keys_only 快路径**：空投影不再"全列解压再丢弃"，projected_cols=Some([]) 全列 O(1) 跳帧 | 真·COUNT(*)（无 WHERE）**1100→250ms (4.4x)**；带 WHERE 的 COUNT 走正常路径不受影响 | `pax_lazy_stream.rs`（new 加 keys_only 参 + fill_batch TLS 分支）、`backend_impl.rs`（lazy_chunk_stream_keys_only）、`pks_provider.rs` |
+| 流并发模型合题（三代实测）：fetch_add(8) **独占段领取** + 批内 rayon 块级并行 + 余量存调用方线程 TLS | 单消费者恢复批级并行且多消费者不再互斥排队（见 9.2 三代对照） | `pax_lazy_stream.rs`（LOCAL_STASH thread_local 替代共享 Mutex buffer） |
+| Arrow 转换层小清理（schema 直传/visible_fields 预计算/Decimal128 clone 修复） | 端到端噪声级——证明转换层不是瓶颈 | `arrow_conv.rs`、`pks_scan_exec.rs` |
+
+### 9.2 三代并发模型实测对照（probes_stream_throughput，同机同口径）
+
+| 模型 | 单消费者排空 | 32 并发排空 | 结论 |
+|:---|:---|:---|:---|
+| ① fetch_add(8)+共享 Mutex 缓冲（plan37 原版） | 3059ms | **3903ms（劣化 28%）** | 多消费者在 Mutex 排队等整批解码 |
+| ② fetch_add(1) 无锁领块自解 | 5609ms（退化 83%） | 5322ms | 丢批内 rayon，单消费者吃亏 |
+| ③ fetch_add(8) 独占段+TLS 余量（现行） | **3967ms** | 4611ms | 两代合题；残余差距见 9.4 |
+
+### 9.3 关键证伪记录（防复踩）
+
+1. **v4 帧列级（块内）rayon 并行被实测否决**：把 ENC_TAG_V4_FIXED/VAR 帧入队
+   ColumnParseTask 走两阶段法 → Q1 投影解压相 3985ms→5653ms（机器静默复测仍劣化）。
+   根因：v4d 单帧 zstd region 仅数十 KB，每块一次 par_iter().collect() 的调度开销
+   超过并行收益。**块级批内并行才是正确粒度**（8 块 × ~35K 行 × 6 列 ≈ 任务足够粗）。
+   回滚后已在 `pax_io_column.rs` v4 分支留注释锚点。
+2. **分相拆账（q1_q6_phase_timing，缓存关）**：Q1 6 列投影懒解压 = 解压 3985ms(80%)
+   + 列转换 769ms(15%) + Arrow 239ms(5%)——**瓶颈 80% 在 zstd 解压**，转换/Arrow 层
+   已不是靶点。带 WHERE 的 COUNT(962ms) ≈ "串行解 1 列"成本模型自洽。
+3. **端到端 Q1 ~5000ms ≈ 单线程串行扫描总账 4993ms**：DataFusion 32 分区的
+   work-stealing 在扫描段未兑现净加速——解压已在块内 rayon 吃满核后，DF 层并行度
+   对纯扫描段冗余（对聚合段仍有价值）。这是结构性结论，非 bug。
+4. 同事 WIP 污染口径：JWT/OAuth adapters 编译中（pks-engine E0425 7 处，
+   c9923435 后续 WIP）时跑分全部作废重测（第一轮 6396ms 即污染值）。
+
+### 9.4 下一步候选（按杠杆排序）
+
+1. **压缩换档 A/B**（最大剩余杠杆）：解压占 80%，v4d 数据集 Zstd→LZ4 或 zstd 低等级
+   重物化对照（examples/pax_transcode.rs 现成）；SF=50 lineitem v2(1.03GB) vs
+   v4d(1.13GB) 体积差 ~10%，换档空间存在。
+2. **32 并发残余劣化 16% 归因**：DF tokio worker 与 rayon 全局池抢核；候选举措 =
+   rayon pool 与 DF runtime 隔离（独立 ThreadPool）或 PksScanExec poll 改
+   spawn_blocking 手递手。收益上限即 4611→3967ms 的差额。
+3. COUNT(*) 无 WHERE 已 250ms，接近 .pax.idx 元数据 O(块数) 下限（estimated_rows
+   同款口径可再降到 ~0ms，但需绕过 DataFusion 执行链路，属 P3 微优化）。

@@ -1,5 +1,6 @@
 //! PAX 持久化：PaxBlock 读取与反序列化
 
+use crate::columnar_store::ColumnBlock;
 use crate::pax_backend::pax_blocks::PaxBlock;
 use std::io::{self};
 
@@ -10,9 +11,11 @@ use std::io::{self};
 /// 从字节切片解析 PaxBlock（生产路径：pax_io_table.rs::load_blocks 调用）
 /// v3 块帧：`[crc32:u32][payload]`——解析 payload 后校验 CRC，损坏响亮报错。
 /// v1/v2 文件（无 CRC）走 [`read_pax_block_from_slice`]（调用方按文件版本选路）。
+/// `projected` 见 [`read_pax_block_from_slice`]。
 pub fn read_pax_block_v3_from_slice(
     data: &[u8],
     num_columns: usize,
+    projected: Option<&[usize]>,
 ) -> io::Result<(PaxBlock, usize)> {
     if data.len() < 4 {
         return Err(io::Error::new(
@@ -21,7 +24,7 @@ pub fn read_pax_block_v3_from_slice(
         ));
     }
     let expect = u32::from_le_bytes(data[0..4].try_into().unwrap());
-    let (block, consumed) = read_pax_block_from_slice(&data[4..], num_columns)?;
+    let (block, consumed) = read_pax_block_from_slice(&data[4..], num_columns, projected)?;
     let actual = crc32fast::hash(&data[4..4 + consumed]);
     if actual != expect {
         return Err(io::Error::new(
@@ -34,7 +37,13 @@ pub fn read_pax_block_v3_from_slice(
     Ok((block, consumed + 4))
 }
 
-pub fn read_pax_block_from_slice(data: &[u8], num_columns: usize) -> io::Result<(PaxBlock, usize)> {
+/// `projected: Some(&[col_idx])` = 投影懒解压：只解投影列，非投影列跳帧
+/// （空占位 ColumnBlock 保持列序）；None = 全列（旧行为）。
+pub fn read_pax_block_from_slice(
+    data: &[u8],
+    num_columns: usize,
+    projected: Option<&[usize]>,
+) -> io::Result<(PaxBlock, usize)> {
     let mut pos = 0;
 
     if data.len() < 4 {
@@ -70,7 +79,14 @@ pub fn read_pax_block_from_slice(data: &[u8], num_columns: usize) -> io::Result<
     let deleted = read_deleted_from_slice(data, &mut pos, row_count)?;
 
     let mut columns = Vec::with_capacity(num_columns);
-    for _ in 0..num_columns {
+    for col_idx in 0..num_columns {
+        if projected.is_some_and(|p| !p.contains(&col_idx)) {
+            // 非投影列：跳帧不解压（空占位保持列序）
+            let skipped = super::pax_io_column::skip_column_block_from_slice(&data[pos..])?;
+            pos += skipped;
+            columns.push(ColumnBlock::empty());
+            continue;
+        }
         let (col, consumed) = super::pax_io_column::read_column_block_from_slice(&data[pos..])?;
         pos += consumed;
         columns.push(col);
@@ -91,7 +107,7 @@ pub fn read_pax_block_from_slice(data: &[u8], num_columns: usize) -> io::Result<
 }
 
 /// 从字节切片读 keys
-fn read_keys_from_slice(data: &[u8], pos: &mut usize, row_count: usize) -> io::Result<Vec<i64>> {
+pub fn read_keys_from_slice(data: &[u8], pos: &mut usize, row_count: usize) -> io::Result<Vec<i64>> {
     let keys_size = row_count * 8;
     if data.len() < *pos + keys_size {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "keys truncated"));
@@ -115,7 +131,7 @@ fn read_keys_from_slice(data: &[u8], pos: &mut usize, row_count: usize) -> io::R
 }
 
 /// 从字节切片读 deleted 标记
-fn read_deleted_from_slice(
+pub fn read_deleted_from_slice(
     data: &[u8],
     pos: &mut usize,
     row_count: usize,
@@ -129,4 +145,45 @@ fn read_deleted_from_slice(
     let deleted: Vec<bool> = (0..row_count).map(|i| data[*pos + i] != 0).collect();
     *pos += row_count;
     Ok(deleted)
+}
+
+// ========================================================================
+// plan37 P0：列级并行读块封装（调用 pax_io_column 两阶段实现）
+// ========================================================================
+
+/// 列级并行读块（v1/v2 文件，无 CRC）。与 `read_pax_block_from_slice` 同入口，
+/// 内部走两阶段 rayon 列并行解压。`projected` 同 [`read_pax_block_from_slice`]。
+pub fn read_pax_block_parallel(
+    data: &[u8],
+    num_columns: usize,
+    projected: Option<&[usize]>,
+) -> io::Result<(PaxBlock, usize)> {
+    super::pax_io_column::read_pax_block_parallel(data, num_columns, projected)
+}
+
+/// 列级并行读块（v3 文件，带 CRC 前缀）。与 `read_pax_block_v3_from_slice` 同入口，
+/// 内部走两阶段 rayon 列并行解压。`projected` 同 [`read_pax_block_from_slice`]。
+pub fn read_pax_block_v3_parallel(
+    data: &[u8],
+    num_columns: usize,
+    projected: Option<&[usize]>,
+) -> io::Result<(PaxBlock, usize)> {
+    if data.len() < 4 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "v3 block too small (missing CRC prefix)",
+        ));
+    }
+    let expect = u32::from_le_bytes(data[0..4].try_into().unwrap());
+    let (block, consumed) = read_pax_block_parallel(&data[4..], num_columns, projected)?;
+    let actual = crc32fast::hash(&data[4..4 + consumed]);
+    if actual != expect {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "block CRC mismatch: stored {expect:#010x} computed {actual:#010x} (possible corruption)"
+            ),
+        ));
+    }
+    Ok((block, consumed + 4))
 }

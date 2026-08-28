@@ -18,6 +18,8 @@ use pks_storage::pax_backend::utils::pax_stream::PaxStreamTableWriter;
 use pks_storage::pax_backend::utils::CompressionAlgo;
 use std::collections::HashMap;
 use std::io::Write;
+use std::path::Path;
+use std::time::Instant;
 
 type JsonValue = serde_json::Value;
 
@@ -521,4 +523,186 @@ fn block_cache_disabled_path_unchanged() {
     assert_eq!(rows, 10_000, "禁用缓存不影响产物");
     // SAFETY: 同上
     unsafe { std::env::remove_var("PKS_BLOCK_CACHE_MB") };
+}
+
+/// plan37 P0：lineitem.pax (SF=50) 批量 decode 吞吐探针（只测 storage 层，
+/// 不依赖 DataFusion 全工作区链接）。验证 `LazyChunkStream::next_chunk`
+/// 的 batch prefetch 路径。
+#[test]
+fn batch_decode_throughput_lineitem() {
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    let repo_root = Path::new(&manifest).ancestors().nth(2).unwrap();
+    let dir = repo_root.join("benches/tpch_data/50");
+    println!("manifest={} repo_root={} dir={} exists={}", manifest, repo_root.display(), dir.display(), dir.exists());
+    if !dir.exists() {
+        eprintln!("skip: benches/tpch_data/50 not found（先跑 nightly_plan36 SF=50 物化）");
+        return;
+    }
+    let _ = std::env::var("PKS_BLOCK_CACHE_MB").unwrap_or_default();
+    let lazy = PaxBackend::open_path_lazy(&dir).unwrap();
+    let (stream, _) = lazy
+        .lazy_chunk_stream("lineitem", &[], &std::collections::HashMap::new())
+        .unwrap()
+        .expect("lazy 流");
+
+    let t0 = Instant::now();
+    let mut rows = 0usize;
+    let mut chunks = 0usize;
+    while let Some(res) = stream.next_chunk() {
+        let chunk = res.expect("decode");
+        rows += chunk.num_rows();
+        chunks += 1;
+    }
+    let t1 = Instant::now();
+    let ms = t1.duration_since(t0).as_secs_f64() * 1000.0;
+    println!(
+        "lineitem batch: chunks={} rows={} total={:.0}ms per_chunk={:.3}ms",
+        chunks,
+        rows,
+        ms,
+        ms / chunks as f64
+    );
+}
+
+// ══════════════════════════════════════════════════════════════════════
+// plan38 S1 补课（plan36 §11.4 遗留）：V5 FOR+bitpack 帧差分测试
+//
+// SF=100 冒烟夜归因发现 v5 帧零测试覆盖（正确性只靠数据集实证）。本组测试
+// 双重锁定：①盘上帧型确为 enc_tag=8（直接读字节验证——值域窄的 i64 列必然
+// 触发 try_forbp_raw）；②lazy 读回值与写入数据逐值相等（含跨零补码回绕、
+// 全同值 bit_width=0 短路、非 null 混合场景）。
+// ══════════════════════════════════════════════════════════════════════
+
+/// FORBP 专用 schema：窄域 i64（0..24 模拟 n_nationkey）+ 跨零 i64（-50..49）
+/// + 全同值列（bit_width=0）+ 一串常规列
+fn forbp_entity() -> EntityDef {
+    let f = |name: &str, ft: FieldType| FieldDef {
+        name: name.to_string(),
+        field_type: ft,
+        primary_key: false,
+        ..Default::default()
+    };
+    EntityDef {
+        table_name: "forbp_t".into(),
+        fields: vec![
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            f("narrow", FieldType::I64),   // 0..24 → 5 位 < 48 位阈值，必 v5
+            f("crosszero", FieldType::I64), // -50..49 → 跨零补码回绕
+            f("constant", FieldType::I64),  // 恒 42 → span=0 → bit_width=0
+            f("wide", FieldType::I64),      // i%3==0 时 i64::MIN/2 量级跳变 → 超 0.75 阈，落 v4-fixed
+        ],
+        ..Default::default()
+    }
+}
+
+fn forbp_row(i: i64) -> JsonValue {
+    serde_json::json!({
+        "id": i,
+        "narrow": i % 25,
+        "crosszero": (i % 100) - 50,
+        "constant": 42,
+        "wide": if i % 3 == 0 { i64::MIN / 2 + i } else { i },
+    })
+}
+
+/// 读 .pax 字节定位块 0 第 N 列的 enc_tag（帧级字节审计，不依赖读路径——
+/// 这是"确实验到了 v5 帧"的独立证据，与读回对拍互为正交）
+fn on_disk_enc_tag(pax_path: &Path, col_idx: usize) -> u32 {
+    let bytes = std::fs::read(pax_path).unwrap();
+    // header: magic4 + version4 + blocks4 + cols4 + blocksize4 + reserved12
+    let mut pos = 32usize;
+    // 字段名表：[len u32][bytes] × cols
+    let n_cols = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    for _ in 0..n_cols {
+        let l = u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
+        pos += 4 + l;
+    }
+    // 块 0：crc4 + row_count4 + keys(8×n) + deleted(n) + 列帧……
+    // 块行数从 header 块数推不出（尾块可短），直接读 row_count
+    pos += 4; // crc32
+    let row_count = u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
+    pos += 4 + 8 * row_count + row_count;
+    for ci in 0..n_cols {
+        let enc = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap());
+        if ci == col_idx {
+            return enc;
+        }
+        // 跳过该列帧：复用生产 skip 逻辑（同款解析，零复刻）
+        let skipped =
+            pks_storage::pax_backend::utils::skip_column_block_from_slice(&bytes[pos..])
+                .unwrap();
+        pos += skipped;
+    }
+    unreachable!("col_idx 越界")
+}
+
+#[test]
+fn forbp_narrow_i64_writes_v5_and_reads_back_exact() {
+    let dir = tempfile::tempdir().unwrap();
+    let entity = forbp_entity();
+    let schemas = dir.path().join("schemas");
+    std::fs::create_dir_all(&schemas).unwrap();
+    std::fs::write(
+        schemas.join("forbp_t.json"),
+        serde_json::to_string(&entity).unwrap(),
+    )
+    .unwrap();
+
+    let rows = 3000i64; // 2 满块 + 尾块 952
+    let path = dir.path().join("forbp_t.pax");
+    let mut w = PaxStreamTableWriter::create(&path, &entity, rows as u64, CompressionAlgo::Zstd, true)
+        .unwrap();
+    for i in 0..rows {
+        w.push_row(i, forbp_row(i)).unwrap();
+    }
+    w.finish().unwrap();
+
+    // ①盘上帧型审计：narrow/crosszero/constant 三列必须是 v5（enc_tag=8），
+    // wide 全幅列必须落 v4-fixed（6）——证明测试数据确实命中两条编码路径
+    assert_eq!(on_disk_enc_tag(&path, 1), 8, "narrow 列应为 V5_FORBP");
+    assert_eq!(on_disk_enc_tag(&path, 2), 8, "crosszero 列应为 V5_FORBP");
+    assert_eq!(on_disk_enc_tag(&path, 3), 8, "constant 列应为 V5_FORBP（bw=0 短路）");
+    assert_eq!(on_disk_enc_tag(&path, 4), 6, "wide 全幅列应落 V4_FIXED");
+
+    // ②lazy 读回逐值对拍（值级，跨零补码/常量短路/null 语义全覆盖）
+    let lazy = PaxBackend::open_path_lazy(dir.path()).unwrap();
+    assert!(lazy.has_lazy_scan("forbp_t"));
+    let fields: Vec<String> = ["narrow", "crosszero", "constant", "wide", "id"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let (iter, _) = lazy
+        .scan_columns_iter("forbp_t", &fields, &HashMap::new())
+        .unwrap();
+    let chunks: Vec<ColumnarChunk> = iter.collect::<Result<_, _>>().unwrap();
+
+    let mut i = 0i64;
+    for chunk in &chunks {
+        // 投影序 = fields 传入序（lazy_block_chunk 契约），按序取列断言
+        let narrow = chunk_col_str(&chunk.columns[0]);
+        let crosszero = chunk_col_str(&chunk.columns[1]);
+        let constant = chunk_col_str(&chunk.columns[2]);
+        let wide = chunk_col_str(&chunk.columns[3]);
+        for r in 0..chunk.num_rows() {
+            assert_eq!(narrow[r], format!("I:{}", i % 25), "narrow[{i}]");
+            assert_eq!(crosszero[r], format!("I:{}", (i % 100) - 50), "crosszero[{i}]");
+            assert_eq!(constant[r], "I:42", "constant[{i}]");
+            assert_eq!(wide[r], format!("I:{}", if i % 3 == 0 { i64::MIN / 2 + i } else { i }), "wide[{i}]");
+            i += 1;
+        }
+    }
+    assert_eq!(i, rows, "总行数");
+
+    // ③eager-vs-lazy 差分（复用 run_diff 基建的等价断言口径）
+    let eager = PaxBackend::open_path(dir.path()).unwrap();
+    let eager_chunks = eager.scan_columns("forbp_t", &fields).unwrap();
+    assert_eq!(eager_chunks.len(), chunks.len(), "chunk 数对齐");
+    for (ci, (a, b)) in eager_chunks.iter().zip(chunks.iter()).enumerate() {
+        assert_chunk_equal(a, b, &format!("forbp chunk #{ci}"));
+    }
 }

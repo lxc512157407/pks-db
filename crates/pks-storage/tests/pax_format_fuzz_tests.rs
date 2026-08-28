@@ -97,6 +97,8 @@ fn mutate(bytes: &mut Vec<u8>, op: MutationOp, rng: &mut Lcg) {
         return;
     }
     let idx = (rng.next() as usize) % n;
+    // 临时排障（plan38 S1）：定位畸变落点后移除
+    eprintln!("[mutate-debug] op={op:?} idx={idx} len={n}");
     match op {
         MutationOp::BitFlip => {
             bytes[idx] ^= 1u8 << ((rng.next() % 8) as u32);
@@ -159,6 +161,15 @@ fn assert_contract_lazy(reader: &PaxBackend, expected: &[i64], ctx: &str) {
 
 fn assert_keys_match(chunks: &[pks_common::storage_backend::ColumnarChunk], expected: &[i64], ctx: &str) {
     let mut keys: Vec<i64> = chunks.iter().flat_map(|c| c.keys.iter().copied()).collect();
+    // 临时排障（plan38 S1）：块级 keys 范围打印，定位后移除
+    for (i, c) in chunks.iter().enumerate() {
+        eprintln!(
+            "[chunk-debug] {ctx} chunk#{i} rows={} keys[{}..{}]",
+            c.num_rows(),
+            c.keys.first().copied().unwrap_or(-1),
+            c.keys.last().copied().unwrap_or(-1)
+        );
+    }
     keys.sort_unstable();
     assert_eq!(
         keys, expected,

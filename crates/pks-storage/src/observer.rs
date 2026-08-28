@@ -41,6 +41,10 @@ pub struct ObserverSystem {
     observers: RwLock<Vec<ObserverEntry>>,
     push_queues: RwLock<HashMap<u64, Vec<ChangeEvent>>>,
     push_observer_map: RwLock<HashMap<u64, u64>>,
+    /// DSQP v1.6 §2.8：subscription_id → table 映射。poll/stop 的 wire 上只带
+    /// subscription_id 不带 table（spec 形态），拉取需按表定位事件缓冲，注册时
+    /// 记录、反查还原。
+    subscription_tables: RwLock<HashMap<u64, String>>,
 }
 
 impl Default for ObserverSystem {
@@ -56,7 +60,16 @@ impl ObserverSystem {
             observers: RwLock::new(Vec::new()),
             push_queues: RwLock::new(HashMap::new()),
             push_observer_map: RwLock::new(HashMap::new()),
+            subscription_tables: RwLock::new(HashMap::new()),
         }
+    }
+
+    /// DSQP v1.6 §2.8：按 subscription_id 反查订阅表名（poll 拉取定位事件缓冲用）。
+    /// 未知订阅返回 None。
+    pub fn subscription_table(&self, subscription_id: u64) -> Option<String> {
+        pks_common::lock_util::read_or_recover(&self.subscription_tables)
+            .get(&subscription_id)
+            .cloned()
     }
 
     /// 公开事件缓冲区访问器（CDC / 订阅拉取使用）
@@ -191,6 +204,8 @@ impl ObserverSystem {
             self.register_observer(table, cb)
         };
         pks_common::lock_util::write_or_recover(&self.push_observer_map).insert(id, observer_id);
+        pks_common::lock_util::write_or_recover(&self.subscription_tables)
+            .insert(id, table.to_string());
         Ok(id)
     }
 
@@ -223,6 +238,8 @@ impl ObserverSystem {
             self.unregister_observer(observer_id);
         }
         pks_common::lock_util::write_or_recover(&self.push_queues).remove(&subscription_id);
+        pks_common::lock_util::write_or_recover(&self.subscription_tables)
+            .remove(&subscription_id);
     }
 
     /// 裁剪事件缓冲区

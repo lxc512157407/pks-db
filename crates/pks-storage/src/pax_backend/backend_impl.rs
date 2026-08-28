@@ -554,7 +554,7 @@ impl StorageBackend for PaxBackend {
         Box<dyn Iterator<Item = PksResult<pks_common::storage_backend::ColumnarChunk>> + Send>,
         usize,
     )> {
-        match self.build_lazy_stream(table, fields, hints)? {
+        match self.build_lazy_stream(table, fields, hints, false)? {
             Some((stream, partitions)) => Ok((
                 Box::new(crate::pax_backend::pax_lazy_stream::LazyChunkIter(stream)),
                 partitions,
@@ -850,15 +850,30 @@ impl PaxBackend {
     ) -> PksResult<
         Option<(std::sync::Arc<crate::pax_backend::pax_lazy_stream::LazyChunkStream>, usize)>,
     > {
-        self.build_lazy_stream(table, fields, hints)
+        self.build_lazy_stream(table, fields, hints, false)
+    }
+
+    /// 零投影（COUNT(*) 等）专用：fields 为空时全列跳帧不解压，keys 钉行数。
+    pub fn lazy_chunk_stream_keys_only(
+        &self,
+        table: &str,
+        hints: &std::collections::HashMap<String, pks_common::storage_backend::RangeHint>,
+    ) -> PksResult<
+        Option<(std::sync::Arc<crate::pax_backend::pax_lazy_stream::LazyChunkStream>, usize)>,
+    > {
+        self.build_lazy_stream(table, &[], hints, true)
     }
 
     /// 构建 lazy 扫描流（`scan_columns_iter` / `lazy_chunk_stream` 的共用实现）。
+    ///
+    /// `keys_only` 仅在 fields 空时有意义：Some([]) 投影 → 全列 O(1) 跳帧
+    /// （正常投影路径传 false，语义与旧版完全一致）。
     fn build_lazy_stream(
         &self,
         table: &str,
         fields: &[String],
         hints: &std::collections::HashMap<String, pks_common::storage_backend::RangeHint>,
+        keys_only: bool,
     ) -> PksResult<
         Option<(std::sync::Arc<crate::pax_backend::pax_lazy_stream::LazyChunkStream>, usize)>,
     > {
@@ -940,6 +955,7 @@ impl PaxBackend {
             delta_keys,
             delta_tail,
             table_owned,
+            keys_only,
         );
         let partitions = stream.partitions();
         Ok(Some((std::sync::Arc::new(stream), partitions)))

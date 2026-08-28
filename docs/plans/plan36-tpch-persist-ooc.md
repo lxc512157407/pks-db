@@ -124,3 +124,121 @@ diff 模式 8 表改走 `gen_X_stream` 流式生成器（RNG 调用序列逐位�
 - **交接库 drop 链目录句柄迟滞**：根因组件未定位（audit writer / 冷分层嫌疑人未逐一排除），
   本计划用直写绕过；若后续有人在 Windows 上做目录 rename 语义（备份/快照类功能）会再撞，
   建议立项排查 drop 链 Arc 存活期。
+
+## 10. plan37 ①~④ 追记：解压三连（2026-08-26~27 凌晨实测）
+
+### 10.1 改动清单（按落地顺序）
+
+| 编号 | 内容 | 关键文件 |
+|:---|:---|:---|
+| ③ | 列级 rayon 并行解压 + `LazyChunkStream` 8 块 batch prefetch | `pax_io_column.rs`（两阶段）、`pax_lazy_stream.rs` |
+| ④a | 投影懒解压：`read_block_projected` 跳非投影压缩列（帧头 `compressed_size` 精确跳）；缓存**查不写**防污染；`ColumnBlock::empty()` 零分配占位 | `pax_lazy.rs`、`pax_io_read.rs`、`columnar_store/block.rs` |
+| ④b | **v4 定宽帧**（`PAX_VERSION=4`）：值流去 tag——定宽列 `[enc_tag=6][frame_len][phys][width][validity 位图][data 裸数组]`、变长列 `[enc_tag=7][…][offsets][bytes]`，每区独立 zstd；11 个核心 TypedColumn 变体走 v4，罕见变体（几何/网络/Uuid 等）回退老 tag 流；v1-v3 老文件读侧照旧兼容，v4 文件老读侧响亮拒绝 | `pax_io.rs`（写侧 `try_build_v4_frame`）、`pax_io_column.rs`（读侧） |
+| 后续① | offsets 区 delta 编码（单调差分，高 3 字节恒 0 → zstd 压缩率大升）；读侧前缀和还原 | 同上两文件 |
+
+### 10.2 验证证据链
+
+- `cargo check --lib` 绿；`pax_lazy_tests` **13/13**（差分对拍含 Zstd/LZ4/None 三口径、投影、表外列 null、块边界、缓存开关、WAL delta 合并——v4 帧写读自覆盖）；`pax_stream` 4/4；fuzz 2/2（v4 分支 frame_len 下限/region 长度/offsets 不变量防恶意输入）；加密 `crypto-gm` 口径 17/18（剩 1 个 pre-existing：开 feature 后 provider 全局注册致"无 provider"场景失效）。
+- **值级终局门**（新工具 `examples/pax_v2_v4_diff.rs`）：v2 vs v4d 逐块逐列逐值比对 **29297 块 × 19 列 × 55.6M 值全等**（含 keys/deleted/null 位图），42.4s。
+- 排障两笔：转码工具 header 直拷须升 version=4（否则 v4 帧落 v2 文件，老读侧当非压缩流解析出垃圾）；夜间第一轮 e2e 17 ✗ 是误用了 08-25 的 stale 二进制（不识别差分 offsets），重编后 22/22。
+
+### 10.3 性能数字（口径：SF=50 lineitem，30M 行，release）
+
+**单线程分相（`q1_q6_phase_timing`，串行逐块）**——解压相：
+
+| 口径 | 老 v2 全列 | v2+投影(④a) | v4d 投影(④a+④b+delta) | 总收益 |
+|:---|:---|:---|:---|:---|
+| Q1（6 列） | 15.4s | 6.3s | **4.3s** | **-72%** |
+| Q6（4 列） | 15.0s | 4.4s | **3.3s** | **-78%** |
+| 全列（17 列） | 15.3s | — | 13.0s | -15% |
+
+文件体量：v2 1035.6MB → v4 1635.5MB（无 delta，1.58x）→ **v4d 1133.7MB（1.09x）**。
+
+**e2e 22 查询（同二进制、同 TPCH_SF=50、同 lazy 开库，唯一变量盘格式）**——行数 22/22 全等：
+
+- 总墙钟 **101.5s → 90.2s（-11.1%）**；大头在 lineitem 重扫型 JOIN：Q8 -25.8%、Q10 -25.2%、Q19 -21.5%、Q9 -20.4%、Q17 -19.2%、Q20 -19.3%、Q15 -18.3%、Q14 -17.9%、Q3 -14.3%。
+- Q1 仅 -1.2%：e2e 里 32 分区并行后解压已非瓶颈（5.5s 内聚合为大头），与分相口径一致——v4 收益集中在解压曾是瓶颈的查询。
+- 回退项：Q22 +62.8%（绝对值 +0.34s，小查询噪声级）、Q5 +11.1%、Q6/Q7/Q11 ±3% 内。
+
+### 10.4 未竟
+
+- v2 存量数据集仍在生产路径（新写默认 v4，老文件兼容读）——生产库升级无迁移，但 tpch 基准数据集需重物化才吃到 v4。
+- offsets delta 后残差膨胀 1.09x 主要来自高基数长文本列（l_comment 的 bytes 区），字典编码（低基数列）管不到它，ROI 有限暂后置。
+- Q22/Q5 回退是否为噪声：N 轮中位数口径（plan36 §9 方法论件）尚未执行。
+
+### 10.5 裸地板对照：差距切分（2026-08-27 凌晨，同二进制 SF=50）
+
+`TPCH_FLOOR=1` 同数据同 SQL 直喂 DataFusion MemTable（绕过 PKS 存储/适配层）——22 查询行数对拍 21/22（Q15 地板 1 vs PKS 0，pre-existing 分歧，v2 口径同为 0，非本轮引入）。
+
+- **地板总量 7996.6ms vs PKS-v4d 90241.5ms = 11.3 倍适配层税**。
+- 税分布：单表扫描/聚合型最重（Q1 63.4x、Q11 53.9x、Q15 36.9x、Q6 33.4x、Q19 32.5x、Q22 30.9x、Q12 27.7x、Q14 27.1x、Q20 24.1x），JOIN 复杂型接近地板（Q16 3.2x、Q9 4.1x、Q2 4.2x、Q7 4.4x、Q18 5.5x）。
+- **结论：当前总差距 = 适配层税（~11x）× DataFusion 引擎税（vs DuckDB ~3-8x）。DataFusion 地板远未触顶，下一轮优化目标 = 扫描消费链（单表查询的 30-60x 段）**：29297 个一 chunk 分区模型、ChunkColumn→Arrow 转换链、执行计划侧开销——Q1 地板 86ms vs 实跑 5.4s 的 5 秒构成是下一轮分相诊断入口。
+
+## 11. 2026-08-28 白天归因：SF=100 冒烟夜两问题的根因与修复
+
+冒烟夜（08-27 22:30 起）结果：物化 2.84GB 成功但 lineitem 60M 行耗时 6h59m
+（2384 行/s），查询 4 ✓ / 18 ✗。归因结论（双根因，互相独立）：
+
+### 11.1 物化 7 小时 = aeris.add_block 的 O(n³)（已修）
+
+- **根因链**：`PaxStreamTableWriter::push_row` 攒满块后走 PaxTable 的
+  `flush_buffer → register_block`，其中 `aeris.add_block` 每插一块就 `train()`
+  **全量重建**分段线性模型（贪心分段 O(n)）——58594 块累计 O(n³) ≈ 3.4×10¹³
+  次浮点运算 ≈ 7.2h，与实测 6h59m 吻合；orders 14649 块 ≈ 9min → 27.6K 行/s
+  同样吻合（两表 11.6 倍速率差自洽）。08-26 白天 sf=30"3 小时轮"是同一病灶
+  叠加并发干扰，不是孤立事件。
+- **顺带确认的无用功**：流式 writer 的 chunk 表是即弃表，`key_index`
+  （60M 键全量累积，GB 级内存）、`tiered.register_hot`、`block_dirty` 全部
+  白做——物化期内存界也从"单块"漂移到了"单块+全量 key_index"。
+- **修复**（`pax_stream.rs`）：push_row/finish 直接调
+  `PaxTable::build_block_from_values`（同一构块函数，值保真度不变）后落盘，
+  绕过 register_block 全家。修复后物化回到线性：SF=100 lineitem 预期从
+  7h → ~10min 量级（orders 553s/14649 块的每块成本外推）。
+- **SF=300 重估**：175.8 万... 更正：176K 块（180M 行）物化 O(n³) 外推
+  ≈ 64h 不可行 → 修复后线性外推 ≈ 30-40min，SF=300 恢复可行。
+
+### 11.2 18 ✗ = lazy 流 TLS 余量跨实例混流（已修，WIP 回归）
+
+- **症状**：全部 "Column 'X' is declared as non-nullable but contains null
+  values"，X 恒为各表 `nullable=false` 主键 i64 列；单表查询（Q1/Q6/Q15/Q22）
+  全过，JOIN 查询全挂；同查询不同 SF 报不同列（非确定）。
+- **数据侧洗清**（排除法实证）：Python 直解 `.pax` 字节（scripts/verify_forbp.py，
+  v4/v5/zstd 老格式全帧型）抽验 SF=100 五表多块 + SF=3 五表多块——键列
+  validity 位图全零、值流与 zone_map 逐值吻合，**盘上数据两种格式都干净**；
+  决定性实验：昨夜二进制 + 08-26 的 SF=3 老格式数据集 → 同样 12 ✗ 同错 →
+  与 v5 FORBP 帧无关（plan38 S1 帧格式本身无辜），锁定 08-27 20:26 的 WIP。
+- **根因**：`pax_lazy_stream.rs` 批量解码余量存 `thread_local! LOCAL_STASH`，
+  消费方中途放弃（JOIN 早停/LIMIT）后残留 ≤7 chunks；同线程下一**别的表**的
+  流实例 next_chunk 弹到旧表 chunk → `columnar_chunk_into_record_batch` 按列名
+  全 miss → 全 null 列。代码注释声称有"流身份 tag 门"但实现缺失（描述了
+  修复却没写代码）。
+- **修复**：TLS 方案整体废弃，stash 挪回流自身 `Mutex<VecDeque>`（锁只护
+  push/pop 指针级临界区，解码仍在锁外 rayon——与被证伪的"锁内解码"模型①
+  不同）。顺带规避 tag 门方案的第二缺陷：tokio 同线程两个**活流**交错调度
+  时 tag 门会丢暂停流的余量（游标已越过 → 静默丢块）。归属流自身则混流/
+  丢块都不存在，死流随 Drop 回收。
+- **SF=3 vs SF=100 失败面差异**（10/12 vs 4/18）：SF 小时 tokio worker 上
+  流切换次数少，TLS 撞车概率低——非确定竞态的规模效应，与溢写无关。
+
+### 11.3 复验结果（2026-08-28 上午，修复后全绿）
+
+1. `cargo check -p pks-storage --lib` 零错误、改动文件零告警 ✓
+2. `pax_lazy_tests` **13/13**（含 `lazy_parallel_stream_no_dup_no_miss`
+   无重无漏门、`batch_decode_throughput_lineitem`）✓
+3. `pax_stream_tests` 4/4、`pax_format_fuzz_tests` 2/2 ✓
+4. **SF=3 e2e：22 ✓ / 0 ✗**（同数据集昨夜二进制 12 ✗ → 修复二进制全过）——
+   混流修复实证生效。
+5. 待夜间窗口：SF=100 重物化（吃 aeris 修复，预期 lineitem 7h→~10min）
+   + e2e 复跑。
+
+### 11.4 遗留事项
+
+- 修复落地文件：`pax_stream.rs`（直建块）、`pax_lazy_stream.rs`（stash
+  挪回流自身）；验证工具 `scripts/verify_forbp.py`（.pax 帧级 null 审计，
+  v4/v5/zstd 全帧型）。
+- aeris.add_block 的 O(n) train 重训在**在线写入路径**（register_block）
+  仍存在——大表持续写入时同样超线性。本修复只隔离了流式物化路径；在线
+  路径的增量训练（或延迟训练/周期重建）单独立项。
+- FORBP（plan38 S1）帧在 pax_lazy_tests/fuzz 中零覆盖（grep 无命中）——
+  帧型正确性目前只靠 SF=100 数据集实证（11.2 节字节级验证）+ e2e。
+  建议补差分测试（v5 帧 vs v4 帧同数据对拍）进 plan38 验收清单。

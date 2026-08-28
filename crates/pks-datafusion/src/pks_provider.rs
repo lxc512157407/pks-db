@@ -190,13 +190,14 @@ impl TableProvider for PksTableProvider {
         // 块数（并行度上限）。eager 表维持 plan29 Vec 语义（行为零变化）。
         // plan37：无锁并行流（LazyChunkStream 直取，解码不串行化）。
         if self.storage.has_lazy_scan(&self.table) {
-            let names: Vec<String> = if projection.is_some_and(|idx| idx.is_empty()) {
+            let empty_proj = projection.is_some_and(|idx| idx.is_empty());
+            let names: Vec<String> = if empty_proj {
                 // 空投影（count(*) 等）：出 0 列 chunk 靠 keys 钉行数
                 Vec::new()
             } else {
                 target_fields.iter().map(|f| f.name.clone()).collect()
             };
-            let out_fields = if projection.is_some_and(|idx| idx.is_empty()) {
+            let out_fields = if empty_proj {
                 Vec::new()
             } else {
                 target_fields.to_vec()
@@ -207,12 +208,18 @@ impl TableProvider for PksTableProvider {
                 .as_any()
                 .downcast_ref::<crate::storage::pks_backend::PaxBackend>()
                 .map(|pax| {
-                    pax.lazy_chunk_stream(&self.table, &names, &hints)
-                        .map_err(|e| {
-                            DataFusionError::External(format!(
-                                "PKS lazy_chunk_stream failed: {e}"
-                            ).into())
-                        })
+                    // 空投影走 keys-only 流：全列跳帧不解压（COUNT(*) 只付
+                    // 块头+keys 的钱，不再为拿行数解压整表）
+                    let res = if empty_proj {
+                        pax.lazy_chunk_stream_keys_only(&self.table, &hints)
+                    } else {
+                        pax.lazy_chunk_stream(&self.table, &names, &hints)
+                    };
+                    res.map_err(|e| {
+                        DataFusionError::External(format!(
+                            "PKS lazy_chunk_stream failed: {e}"
+                        ).into())
+                    })
                 })
                 .transpose()?
                 .flatten();

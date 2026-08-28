@@ -132,18 +132,17 @@ impl PaxStreamTableWriter {
             .collect();
         self.chunk.buffer.push((key, vec));
         if self.chunk.buffer.len() >= BLOCK_SIZE {
-            self.chunk.flush_buffer();
-            self.drain_ready_blocks()?;
-        }
-        Ok(())
-    }
-
-    /// 把 chunk 表中已旋转的块写出（buffer 残余行留给 finish）。
-    fn drain_ready_blocks(&mut self) -> io::Result<()> {
-        if self.chunk.blocks.is_empty() {
-            return Ok(());
-        }
-        for block in std::mem::take(&mut self.chunk.blocks) {
+            // 直接走 PaxTable 的同一构块函数（值保真度不变），但**不过
+            // register_block**：流式 writer 的 chunk 表是即弃表，key_index
+            // （60M 键全量累积）/ aeris（add_block 每块全量重训分段模型，
+            // 58594 块累计 O(n³)——SF=100 lineitem 7 小时的元凶）/ tiered
+            // 注册对落盘即弃的块全是无用功（2026-08-28 归因修复）。
+            let block = PaxTable::build_block_from_values(
+                &self.chunk.buffer,
+                &self.chunk.field_names,
+                &self.chunk.field_types,
+            );
+            self.chunk.buffer.clear();
             self.write_block(block)?;
         }
         Ok(())
@@ -173,8 +172,16 @@ impl PaxStreamTableWriter {
     /// 收尾：刷残余 buffer 块 → 尾部 0x00（显式无聚类键）→ fsync。
     /// 校验实际块数 == 预计算块数（total_rows 传错 = 数据集损坏，立即暴露）。
     pub fn finish(mut self) -> io::Result<u32> {
-        self.chunk.flush_buffer();
-        self.drain_ready_blocks()?;
+        // 残余 < BLOCK_SIZE 行：同一构块函数直出（与 push_row 攒满路径同源）
+        if !self.chunk.buffer.is_empty() {
+            let block = PaxTable::build_block_from_values(
+                &self.chunk.buffer,
+                &self.chunk.field_names,
+                &self.chunk.field_types,
+            );
+            self.chunk.buffer.clear();
+            self.write_block(block)?;
+        }
         if self.blocks_written != self.expected_blocks {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,

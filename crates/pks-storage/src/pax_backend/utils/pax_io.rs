@@ -21,7 +21,10 @@ pub(crate) const PAX_MAGIC: &[u8; 4] = b"PAX1";
 /// v3：块帧加 CRC32 前缀 `[crc32:u32][payload]`（校验体系补课 ①——
 /// 存储层此前零校验和，位翻转静默读出错值；v1/v2 无校验和，读侧按版本
 /// 选路，v3 起块级显式校验，损坏即响亮报错）。
-pub(crate) const PAX_VERSION: u32 = 3;
+/// v4（plan37 ④b）：列帧升级定宽编码（enc_tag 6/7，值流去 tag）。v1-v3
+/// 老文件读侧照旧兼容；v4 文件含 v4 帧，老读侧会按版本拒绝（响亮失败，
+/// 不会把 6/7 帧当非压缩流解析出垃圾）。
+pub(crate) const PAX_VERSION: u32 = 4;
 
 /// PAX 文件头 (32 bytes)
 #[derive(Copy, Clone)]
@@ -53,6 +56,318 @@ const ZSTD_COMPRESS_THRESHOLD: usize = 1024;
 const ZSTD_LEVEL: i32 = 3;
 /// ZSTD 压缩最小收益比（更严格，因为 ZSTD 较慢）
 const ZSTD_MIN_RATIO: f64 = 0.75;
+
+// ========================================================================
+// plan37 ④b：v4 定宽帧——值流去 tag（类型信 schema、结构信帧头）
+//
+// 帧布局（读侧 pax_io_column.rs 对称实现）：
+//   定宽: [data_count:u32][enc_tag=6][frame_len:u32][phys:u8][width:u8]
+//          [validity region][data region][zone_map 老格式]
+//   变长: [data_count:u32][enc_tag=7][frame_len:u32][phys:u8]
+//          [validity region][offsets region][bytes region][zone_map 老格式]
+//   region: [is_comp:u8][raw_len:u32][comp_len:u32][payload]
+// frame_len 从 phys 起计（供 ④a 跳列 O(1) 跳过）；phys = 物理类型变体号
+// （每列一次，不是每值 tag）；null 用 validity 位图（bit=1 null），数据槽
+// 位照占（定宽不破坏）。
+// ========================================================================
+
+/// v4 物理类型变体号（写读共享；与 TypedColumn 变体一一对应）
+pub(crate) const PHYS_I64: u8 = 0;
+pub(crate) const PHYS_F64: u8 = 1;
+pub(crate) const PHYS_I32: u8 = 2;
+pub(crate) const PHYS_U64: u8 = 3;
+pub(crate) const PHYS_U32: u8 = 4;
+pub(crate) const PHYS_DATE: u8 = 5;
+pub(crate) const PHYS_TIME: u8 = 6;
+pub(crate) const PHYS_TIMESTAMP: u8 = 7;
+pub(crate) const PHYS_BOOL: u8 = 8;
+pub(crate) const PHYS_DEC128: u8 = 9;
+pub(crate) const PHYS_STR: u8 = 10;
+pub(crate) const PHYS_BYTES: u8 = 11;
+
+/// v4 帧 enc_tag（复用列帧 enc_tag 空间；6/7 未被老格式占用）
+pub(crate) const ENC_TAG_V4_FIXED: u32 = 6;
+pub(crate) const ENC_TAG_V4_VAR: u32 = 7;
+/// plan38 S1：FOR+bitpack 定宽帧（enc_tag=8）。帧体与 v4-fixed 同构
+/// （phys/width + validity region + data region + zone_map），但 data
+/// region 为 `[base:width 字节][bit_width:u8][bitpacked 码流]`——值 v_i
+/// 存 (v_i - base) 的 bit_width 位整数（FOR，Frame of Reference）。
+/// 解码 = 加 base 的 SIMD 移位展开，无熵解码。位宽判定在写侧单遍
+/// min/max（plan38 §5：不用 distinct_count，PAX 写路径恒 0）。
+pub(crate) const ENC_TAG_V5_FORBP: u32 = 8;
+
+/// 写一个 region：`[is_comp:u8][raw_len:u32][comp_len:u32][payload]`。
+/// zstd L3 压缩收益为正才压，否则原样直存（is_comp=0，comp_len==raw_len）。
+fn write_region(out: &mut Vec<u8>, raw: &[u8]) -> io::Result<()> {
+    if raw.len() >= ZSTD_COMPRESS_THRESHOLD {
+        let compressed =
+            zstd::stream::encode_all(raw, ZSTD_LEVEL).map_err(io::Error::other)?;
+        if compressed.len() < raw.len() {
+            out.push(1u8);
+            out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
+            out.extend_from_slice(&compressed);
+            return Ok(());
+        }
+    }
+    out.push(0u8);
+    out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+    out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+    out.extend_from_slice(raw);
+    Ok(())
+}
+
+/// 定宽变体 → (phys, width, 裸 LE 字节数组)；None = 不在 v4 覆盖集。
+fn typed_fixed_raw(data: &crate::columnar_store::types::TypedColumn) -> Option<(u8, u8, Vec<u8>)> {
+    use crate::columnar_store::types::TypedColumn;
+    let raw: Vec<u8> = match data {
+        TypedColumn::I64(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+        TypedColumn::F64(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+        TypedColumn::I32(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+        TypedColumn::U64(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+        TypedColumn::U32(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+        TypedColumn::Date(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+        TypedColumn::Time(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+        TypedColumn::Timestamp(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+        TypedColumn::Bool(v) => v.iter().map(|b| *b as u8).collect(),
+        TypedColumn::Decimal128(v, _) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+        _ => return None,
+    };
+    let (phys, width): (u8, u8) = match data {
+        TypedColumn::I64(_) => (PHYS_I64, 8),
+        TypedColumn::F64(_) => (PHYS_F64, 8),
+        TypedColumn::I32(_) => (PHYS_I32, 4),
+        TypedColumn::U64(_) => (PHYS_U64, 8),
+        TypedColumn::U32(_) => (PHYS_U32, 4),
+        TypedColumn::Date(_) => (PHYS_DATE, 4),
+        TypedColumn::Time(_) => (PHYS_TIME, 8),
+        TypedColumn::Timestamp(_) => (PHYS_TIMESTAMP, 8),
+        TypedColumn::Bool(_) => (PHYS_BOOL, 1),
+        TypedColumn::Decimal128(_, _) => (PHYS_DEC128, 16),
+        _ => unreachable!(),
+    };
+    Some((phys, width, raw))
+}
+
+/// plan38 S1：定宽列 FOR+bitpack 编码。
+///
+/// 返回 `(phys, width, base, bit_width, packed)`；None = 不适用（非定宽 /
+/// 值域不够窄 / 全 null）。适用判定：非 null 值的 (max-min) 恰好需要的位数
+/// < 原宽×8×0.75——TPC-H Decimal(15,2) 实际值域（如 l_discount 0~10 的
+/// unscaled 0~1000）位宽 4~20bit，16B→≤3B，是 Q1 解压成本 84% 的大头。
+///
+/// - null 行的差值写 0（validity 位图已标记，解码侧 null 位置值无意义——
+///   与 v4-fixed 裸路径"null 行原宽占位"同语义）；
+/// - bit_width == 0 是合法态（全同值列），packed 为空；
+/// - 位宽 >56 不适用（u64 车道装不下），回落 v4-fixed。
+fn try_forbp_raw(
+    data: &crate::columnar_store::types::TypedColumn,
+) -> Option<(u8, u8, u128, u8, Vec<u8>)> {
+    use crate::columnar_store::types::TypedColumn;
+
+    // 统一抽成 (i128 有符号值, u128 位模式) 双流：位模式用于编码算术，
+    // 有符号值用于值域判定——跨零有符号列（如 i32 的 -50..49）的位模式
+    // 重解释会让 min/max 出现在 u128 域的两端（负数补码巨大），无符号
+    // span 判定必失真；有符号域判定 + u128 wrapping 编码在 mod 2^width
+    // 补码算术下严格等价（写 d = bits(v) - bits(base) mod 2^128，读侧
+    // base + d 还原位模式，负数补码自然恢复）。
+    // F64 除外——位模式无 FOR 语义，不参与。
+    let (phys, width, signed, vals): (u8, u8, Vec<i128>, Vec<u128>) = match data {
+        TypedColumn::I64(v) => (
+            PHYS_I64,
+            8,
+            v.iter().map(|&x| x as i128).collect(),
+            v.iter().map(|&x| x as i128 as u128).collect(),
+        ),
+        TypedColumn::I32(v) => (
+            PHYS_I32,
+            4,
+            v.iter().map(|&x| x as i32 as i128).collect(),
+            v.iter().map(|&x| x as i32 as i128 as u128).collect(),
+        ),
+        TypedColumn::U64(v) => (
+            PHYS_U64,
+            8,
+            v.iter().map(|&x| x as i128).collect(),
+            v.iter().map(|&x| x as u128).collect(),
+        ),
+        TypedColumn::U32(v) => (
+            PHYS_U32,
+            4,
+            v.iter().map(|&x| x as i128).collect(),
+            v.iter().map(|&x| x as u128).collect(),
+        ),
+        TypedColumn::Date(v) => (
+            PHYS_DATE,
+            4,
+            v.iter().map(|&x| x as i32 as i128).collect(),
+            v.iter().map(|&x| x as i32 as i128 as u128).collect(),
+        ),
+        TypedColumn::Time(v) => (
+            PHYS_TIME,
+            8,
+            v.iter().map(|&x| x as i128).collect(),
+            v.iter().map(|&x| x as i128 as u128).collect(),
+        ),
+        TypedColumn::Timestamp(v) => (
+            PHYS_TIMESTAMP,
+            8,
+            v.iter().map(|&x| x as i128).collect(),
+            v.iter().map(|&x| x as i128 as u128).collect(),
+        ),
+        TypedColumn::Decimal128(v, _) => (
+            PHYS_DEC128,
+            16,
+            v.iter().map(|&x| x as i128).collect(),
+            v.iter().map(|&x| x as u128).collect(),
+        ),
+        // Bool/F64/变长：不参与（Bool 已 1B 无利可图；F64 位模式无 FOR 语义）
+        _ => return None,
+    };
+
+    if vals.is_empty() {
+        return None;
+    }
+    // 有符号域 min/max（跨零列判定不失真）
+    let mut lo = i128::MAX;
+    let mut hi = i128::MIN;
+    for &v in &signed {
+        if v < lo {
+            lo = v;
+        }
+        if v > hi {
+            hi = v;
+        }
+    }
+    if lo == i128::MAX {
+        return None; // 空——外层判 n==0 已挡，防御
+    }
+    // 有符号 span = hi - lo（i128 减法 hi≥lo 不下溢）→ 需要的位数
+    let span = (hi - lo) as u128; // hi-lo ≥ 0，无损转 u128
+    let bit_width = (128 - span.leading_zeros()) as u8; // span=0 → 0 位
+    // base = lo 在**原宽域**（width 字节）内的位模式；差值也在原宽域内
+    // 回绕计算（mod 2^(width*8)）——负数补码经此域收缩后是普通小无符号数
+    // （如 i32 的 -50 → 2^32-50），d = (bits(v) - bits(base)) mod 2^32 与
+    // 有符号差 mod 2^32 严格等价，读侧 (base + d) mod 2^32 还原位模式，
+    // 再按符号变体截断回 i32/i64 时补码自然恢复。
+    let width_mask: u128 = if width as usize * 8 >= 128 {
+        u128::MAX
+    } else {
+        (1u128 << (width as u32 * 8)) - 1
+    };
+    let base = (lo as u128) & width_mask;
+    // 适用门槛：位宽收益 <25% 免谈（含 base+bit_width 头部成本摊薄后要求更实的收益）
+    if bit_width as f64 >= width as f64 * 8.0 * 0.75 {
+        return None;
+    }
+
+    let total_bits = bit_width as usize * vals.len();
+    let mut packed = vec![0u8; (total_bits + 7) / 8];
+    if bit_width > 0 {
+        // 紧凑位打包：第 i 值占 bit [i*bw, (i+1)*bw)。u128 差值最高 56bit，
+        // 逐值移位写入（写路径 O(n)，物化窗口可接受；读侧才是热路径，SIMD 展开）。
+        // 末值的 shift+bw 可能越过缓冲尾（u64 车道 8 字节窗口溢出）——只写
+        // 缓冲内字节（溢出位不属于任何值，本就该丢弃）。
+        for (i, &v) in vals.iter().enumerate() {
+            let d = (v & width_mask).wrapping_sub(base) & width_mask;
+            // d 超过 bit_width 位 = 判定与编码不一致（数学上不可能：span 已限定）
+            debug_assert!(bit_width == 0 || d >> bit_width == 0);
+            let bit_off = i * bit_width as usize;
+            let byte_off = bit_off / 8;
+            let shift = bit_off % 8;
+            // 安全：d < 2^bit_width ≤ 2^56，|d << shift| ≤ 2^63 < u64 装得下
+            let chunk = (d as u64) << shift;
+            let chunk_bytes = chunk.to_le_bytes();
+            for (j, b) in chunk_bytes.iter().enumerate() {
+                if byte_off + j < packed.len() {
+                    packed[byte_off + j] |= *b;
+                }
+            }
+        }
+    }
+    Some((phys, width, base, bit_width, packed))
+}
+
+/// 变长变体 → (phys, offsets 裸字节, bytes)；None = 不在 v4 覆盖集。
+///
+/// offsets 区为**相邻差分（delta）编码**（plan37 后续①）：单调递增的绝对
+/// 偏移高字节变化频繁、zstd 压不动；差分值即串长（小值），高 3 字节恒 0，
+/// 压缩率大幅提升（SF=50 lineitem 实测文件膨胀 1.58x 的主因就是 offsets 区）。
+fn typed_var_raw(data: &crate::columnar_store::types::TypedColumn) -> Option<(u8, Vec<u8>, Vec<u8>)> {    use crate::columnar_store::types::TypedColumn;
+    let (phys, vlb) = match data {
+        TypedColumn::Str(v) => (PHYS_STR, v.as_ref()),
+        TypedColumn::Bytes(v) => (PHYS_BYTES, v),
+        _ => return None,
+    };
+    let offs = vlb.offsets();
+    // 差分不变量：offs 单调不减（VarLenBuffer 构造保证），减法不下溢；
+    // 首值原样写（恒 0），后续写相邻差。
+    let mut offsets_raw = Vec::with_capacity(offs.len() * 4);
+    offsets_raw.extend_from_slice(&offs[0].to_le_bytes());
+    for i in 1..offs.len() {
+        offsets_raw.extend_from_slice(&(offs[i] - offs[i - 1]).to_le_bytes());
+    }
+    Some((phys, offsets_raw, vlb.raw_bytes().to_vec()))
+}
+
+/// 尝试把列块编码成 v4 帧（定宽/变长）。None = 不在覆盖集（罕见变体回退
+/// 老 tag 流路径）。
+fn try_build_v4_frame(col: &ColumnBlock) -> Option<Vec<u8>> {
+    let n = col.data.len();
+    // validity 位图：bit=1 表示 null（与老格式 null_bitmap true=null 同义）
+    let mut bitmap = vec![0u8; (n + 7) / 8];
+    for i in 0..n {
+        if col.null_bitmap.get(i).copied().unwrap_or(false) {
+            bitmap[i / 8] |= 1 << (i % 8);
+        }
+    }
+
+    let mut regions: Vec<Vec<u8>> = Vec::with_capacity(3);
+    regions.push(bitmap);
+    // plan38 S1：定宽列先试 FOR+bitpack（值域窄 = 位宽 < 原宽×0.75），
+    // 不适用再回落 v4-fixed 裸 LE。收益大头 = Decimal128(16B 存 2 位小数)
+    // 与低基整数字族。判定单遍 min/max（null 行跳过，base 取 min）。
+    let (enc_tag, phys, width): (u32, u8, u8) =
+        if let Some((phys, width, base, bit_width, packed)) = try_forbp_raw(&col.data) {
+            // data region = [base:width][bit_width:u8][packed]
+            let mut region = Vec::with_capacity(width as usize + 1 + packed.len());
+            region.extend_from_slice(&base.to_le_bytes()[..width as usize]);
+            region.push(bit_width);
+            region.extend_from_slice(&packed);
+            regions.push(region);
+            (ENC_TAG_V5_FORBP, phys, width)
+        } else if let Some((phys, width, raw)) = typed_fixed_raw(&col.data) {
+            regions.push(raw);
+            (ENC_TAG_V4_FIXED, phys, width)
+        } else if let Some((phys, offsets_raw, bytes_raw)) = typed_var_raw(&col.data) {
+            regions.push(offsets_raw);
+            regions.push(bytes_raw);
+            (ENC_TAG_V4_VAR, phys, 0)
+        } else {
+            return None;
+        };
+
+    // 帧体：phys/width + 各 region + zone_map（老格式）
+    let mut body = Vec::new();
+    body.push(phys);
+    body.push(width);
+    for r in &regions {
+        if write_region(&mut body, r).is_err() {
+            return None;
+        }
+    }
+    if write_zone_map_to_vec(&mut body, &col.zone_map).is_err() {
+        return None;
+    }
+
+    // 完整帧：[data_count][enc_tag][frame_len][body]
+    let mut frame = Vec::with_capacity(12 + body.len());
+    frame.extend_from_slice(&(n as u32).to_le_bytes());
+    frame.extend_from_slice(&enc_tag.to_le_bytes());
+    frame.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    frame.extend_from_slice(&body);
+    Some(frame)
+}
 
 /// P5: 列压缩算法
 ///
@@ -278,6 +593,13 @@ fn write_column_block_with<W: PaxBlockWriter>(
     col: &ColumnBlock,
     algo: CompressionAlgo,
 ) -> io::Result<()> {
+    // plan37 ④b：v4 帧优先（核心变体去 tag 定宽编码，值流不逐值写类型）；
+    // 罕见变体回退老 tag 流路径。加密封装在帧外（seal 语义不变）。
+    if let Some(frame) = try_build_v4_frame(col) {
+        let sealed = seal_column_chunk_if_enabled(&frame)?;
+        return w.write_all(&sealed);
+    }
+
     // data_count 并入 payload —— seal 时整列一起封（PKSC 头在列首部），
     // 与 reader 的 open_column_chunk_if_secure（列首找 PKSC）对称。
     // 若 data_count 留在 seal 外（旧布局），读取端会把密文当明文 data_count
