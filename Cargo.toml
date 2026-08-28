@@ -649,6 +649,12 @@ name = "lazy_scan_probe"
 path = "examples/lazy_scan_probe.rs"
 required-features = ["manual-bench", "datafusion-integration"]
 
+# SF=300 Q21 Offset overflow 归因探针（plan36 §11.4 遗留）
+[[example]]
+name = "q21_explain"
+path = "examples/q21_explain.rs"
+required-features = ["manual-bench", "datafusion-integration"]
+
 # plan36 §10.5 后续：Q1 分相诊断（5.4s vs 地板 86ms 构成拆账）
 [[example]]
 name = "q1_breakdown"
