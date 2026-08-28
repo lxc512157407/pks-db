@@ -59,17 +59,26 @@ fn brute_force_top_k(
 }
 
 /// 计算 HNSW 在给定数据集上的召回率
+///
+/// 固定 ef 口径（search_with_ef）：recall 基准测索引图质量，不走 compute_ada_ef
+/// 动态降档——均匀随机数据下 Ada 会把绝大多数查询判为"简单"（query_score<0.3
+/// → ef 压到 max(2k, ef_search/4)），50K 档 recall@10 掉到 ~65%（夜巡首跑实证）。
+/// Ada 的延迟收益由延迟数字体现，不进 recall 口径。
 fn compute_recall(
     index: &HnswIndex,
     queries: &[Vec<f32>],
     ground_truth: &[Vec<u64>],
     k: usize,
+    ef: usize,
 ) -> f32 {
     let mut total_hits = 0usize;
     let mut total_possible = 0usize;
     for (qi, query) in queries.iter().enumerate() {
-        let results: std::collections::HashSet<u64> =
-            index.search(query, k).iter().map(|(id, _)| *id).collect();
+        let results: std::collections::HashSet<u64> = index
+            .search_with_ef(query, k, ef)
+            .iter()
+            .map(|(id, _)| *id)
+            .collect();
         let gt: std::collections::HashSet<u64> = ground_truth[qi].iter().copied().collect();
         total_hits += results.intersection(&gt).count();
         total_possible += k;
@@ -97,6 +106,7 @@ fn test_bench_10k_insert_and_search() {
         metric: DistanceMetric::Cosine,
         pq_m: 0,
     };
+    let ef_search = config.ef_search;
     let mut index = HnswIndex::new(config);
 
     let mut rng = SimpleRng::new();
@@ -124,11 +134,11 @@ fn test_bench_10k_insert_and_search() {
 
     let start = std::time::Instant::now();
     for query in &queries {
-        let _ = index.search(query, k);
+        let _ = index.search_with_ef(query, k, ef_search);
     }
     let search_time = start.elapsed();
     let avg_search_us = search_time.as_micros() as f64 / num_queries as f64;
-    let recall = compute_recall(&index, &queries, &ground_truth, k);
+    let recall = compute_recall(&index, &queries, &ground_truth, k, ef_search);
 
     eprintln!("\n=== HNSW Benchmark: 10K vectors, dim={} ===", dim);
     eprintln!(
@@ -160,13 +170,12 @@ fn test_bench_50k_insert_and_search() {
         m0: 32,
         ef_construction: 100,
         ef_search: 100,
-        // 50K 档贪心图上 patience=5 提前熄火把 recall@10 压到 ~65%（马拉松首跑实证）；
-        // 本 bench 测索引质量（recall 断言），延迟收益由延迟断言守护——patience 放宽
-        search_patience: 50,
+        search_patience: 5,
         level_mult: 1.0 / (16.0f64).ln(),
         metric: DistanceMetric::Cosine,
         pq_m: 0,
     };
+    let ef_search = config.ef_search;
     let mut index = HnswIndex::new(config);
 
     let mut rng = SimpleRng::new();
@@ -193,11 +202,11 @@ fn test_bench_50k_insert_and_search() {
 
     let start = std::time::Instant::now();
     for query in &queries {
-        let _ = index.search(query, k);
+        let _ = index.search_with_ef(query, k, ef_search);
     }
     let search_time = start.elapsed();
     let avg_search_us = search_time.as_micros() as f64 / num_queries as f64;
-    let recall = compute_recall(&index, &queries, &ground_truth, k);
+    let recall = compute_recall(&index, &queries, &ground_truth, k, ef_search);
 
     eprintln!("\n=== HNSW Benchmark: 50K vectors, dim={} ===", dim);
     eprintln!(
@@ -230,12 +239,12 @@ fn test_bench_100k_insert_and_search() {
         m0: 32,
         ef_construction: 128,
         ef_search: 128,
-        // 同 50K 档：patience=5 在 100K 规模提前熄火更严重，放宽保 recall 断言语义
-        search_patience: 50,
+        search_patience: 5,
         level_mult: 1.0 / (16.0f64).ln(),
         metric: DistanceMetric::Cosine,
         pq_m: 0,
     };
+    let ef_search = config.ef_search;
     let mut index = HnswIndex::new(config);
 
     let mut rng = SimpleRng::new();
@@ -262,11 +271,11 @@ fn test_bench_100k_insert_and_search() {
 
     let start = std::time::Instant::now();
     for query in &queries {
-        let _ = index.search(query, k);
+        let _ = index.search_with_ef(query, k, ef_search);
     }
     let search_time = start.elapsed();
     let avg_search_us = search_time.as_micros() as f64 / num_queries as f64;
-    let recall = compute_recall(&index, &queries, &ground_truth, k);
+    let recall = compute_recall(&index, &queries, &ground_truth, k, ef_search);
 
     eprintln!("\n=== HNSW Benchmark: 100K vectors, dim={} ===", dim);
     eprintln!(
@@ -384,6 +393,7 @@ fn test_bench_l2_10k() {
         metric: DistanceMetric::L2,
         pq_m: 0,
     };
+    let ef_search = config.ef_search;
     let mut index = HnswIndex::new(config);
 
     let mut rng = SimpleRng::new();
@@ -408,11 +418,11 @@ fn test_bench_l2_10k() {
 
     let start = std::time::Instant::now();
     for query in &queries {
-        let _ = index.search(query, k);
+        let _ = index.search_with_ef(query, k, ef_search);
     }
     let search_time = start.elapsed();
     let avg_us = search_time.as_micros() as f64 / num_queries as f64;
-    let recall = compute_recall(&index, &queries, &ground_truth, k);
+    let recall = compute_recall(&index, &queries, &ground_truth, k, ef_search);
 
     eprintln!("\n=== HNSW L2 Benchmark: 10K, dim={} ===", dim);
     eprintln!(

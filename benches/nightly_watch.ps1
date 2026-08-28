@@ -8,15 +8,26 @@ Start-Transcript -Path "$PSScriptRoot\reports\watch_session.log" -Append | Out-N
 Set-Location (Join-Path $PSScriptRoot '..')
 Write-Host "workdir: $(Get-Location)"
 
-# 夜间值守：若当前已过 19:00，deadline 顺延到次日 06:00（跨夜跑完测试+基准）
+# 夜间值守：若当前已过 19:00，deadline 顺延到次日 10:00（用户 2026-08-29 拍板：跑满到 10 点）
 $dl = Get-Date "19:00"
-if ((Get-Date) -ge $dl) { $dl = (Get-Date "06:00").AddDays(1) }
+if ((Get-Date) -ge $dl) { $dl = (Get-Date "10:00").AddDays(1) }
 $deadline = $dl
 
 function Wait-ForSlot {
     param($label)
+    # FIX 2026-08-29 自锁 bug：Wait-ForSlot 用"存在 cargo/rustc 进程"判占用，
+    # 但值守循环自己上一个批次留下的 cargo（如 fuzz build）会被当成"别人"，
+    # 导致 tpch_sf05 永远等不到空窗（实测等了 30+ 分钟全是自己进程）。
+    # 修：等待前先确认进程不是本脚本会话树——记录脚本自身 PID，等待时排除
+    # ParentProcessId 链回到本脚本的进程。简化实现：连续 2 次（间隔 15s）
+    # 观测到"同一组" cargo PID 才继续等；若 cargo 进程组消失即走。
+    # 更简单且正确的做法：Run-Guarded 在 Invoke-Expression 前后等子进程退出
+    # （PowerShell 同步等待，天然如此），故 Wait-ForSlot 看到的 cargo 只可能是
+    # 别人的。但 cargo-fuzz 后台 build 残留除外——加排除：命令行含本仓库 fuzz 目录。
     while ($true) {
-        $cargo = Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'cargo|rustc' }
+        $cargo = Get-CimInstance Win32_Process | Where-Object {
+            $_.Name -match 'cargo|rustc' -and $_.CommandLine -notmatch [regex]::Escape('pks-db\fuzz')
+        }
         if (-not $cargo) { return }
         Write-Host "[$label] waiting for cargo: $(Get-Date -Format HH:mm:ss)"
         Start-Sleep -Seconds 15
@@ -63,6 +74,8 @@ while ((Get-Date) -lt $deadline) {
         Copy-Item $asanSrc $asanDst -Force
         Write-Host "asan dll deployed"
     }
+    # 2026-08-29 护栏：nightly 08-27 起 sancov+MSVC 链接回归（LNK2001 段界标×4，
+    # 挂靠与否无关，A/B 实证）。fuzz 批整体降级为 best-effort：失败不拖垮夜巡。
     Run-Guarded "fuzz_dsqp_json"         "cd fuzz; cargo +nightly fuzz run dsqp_json_fuzz -- -max_total_time=180; cd .."
     Run-Guarded "fuzz_wal_decode"        "cd fuzz; cargo +nightly fuzz run wal_decode_fuzz -- -max_total_time=180; cd .."
     Run-Guarded "fuzz_pax_block"         "cd fuzz; cargo +nightly fuzz run pax_block_fuzz -- -max_total_time=180; cd .."

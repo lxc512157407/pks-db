@@ -179,3 +179,11 @@ name = "persist_codec_fuzz"
 path = "fuzz_targets/persist_codec_fuzz.rs"
 test = false
 doc = false
+
+# 挂靠 workspace 后成员 profile 段不生效（profile 只认 workspace 根）。
+# 根 release profile（lto=true/strip=true/codegen-units=1）与 cargo-fuzz 的
+# sancov 插桩在 nightly MSVC 上不相容：full-LTO 触发 LLVM COMDAT 断言
+# （Associative COMDAT symbol ... String::write_str），关 LTO 又丢
+# __start/___sancov_* 段界标（LNK2001×4）。等效原语义（挂靠前独立包
+# 无 profile 段 = cargo 默认 release：无 LTO/无 strip）经 .cargo/config.toml
+# [env] CARGO_PROFILE_RELEASE_LTO=false / STRIP=none 钉死——本段仅留档。

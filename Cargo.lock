@@ -3792,6 +3792,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "libfuzzer-sys"
+version = "0.4.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a9fd2f41a1cba099f79a0b6b6c35656cf7c03351a7bae8ff0f28f25270f929d2"
+dependencies = [
+ "arbitrary",
+ "cc",
+]
+
+[[package]]
 name = "libloading"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5104,6 +5114,29 @@ dependencies = [
  "wiremock",
  "zeroize",
  "zstd",
+]
+
+[[package]]
+name = "pks-db-fuzz"
+version = "0.0.0"
+dependencies = [
+ "libfuzzer-sys",
+ "pks-approx",
+ "pks-auth",
+ "pks-bitcask",
+ "pks-common",
+ "pks-config",
+ "pks-crypto",
+ "pks-distributed",
+ "pks-fulltext",
+ "pks-graph",
+ "pks-protocol",
+ "pks-spatial",
+ "pks-sql-compat",
+ "pks-storage",
+ "pks-vector",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
