@@ -43,6 +43,9 @@ fn diff_entity() -> EntityDef {
             f("price", FieldType::F64),
             f("flag", FieldType::Bool),
             f("note", FieldType::String),
+            // Date 列（PHYS_DATE 定宽 4B）：锁 eager/lazy 对拍穿透 Date 全链
+            // （v5 FORBP 编码 → gather widen I64 → arrow Date32Array）
+            f("ship", FieldType::Date),
         ],
         ..Default::default()
     }
@@ -61,6 +64,7 @@ fn row_json(i: i64) -> JsonValue {
         "price": (i as f64) * 1.25,
         "flag": i % 2 == 0,
         "note": note,
+        "ship": 8035 + i, // 1992-01-01 起的日序数
     })
 }
 

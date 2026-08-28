@@ -28,7 +28,9 @@ use pks_db::storage::pax_backend::utils::pax_stream::PaxStreamTableWriter;
 use pks_db::storage::pax_backend::utils::CompressionAlgo;
 
 /// 生成器指纹版本——**改生成逻辑/RNG/字段必须 bump**，旧数据集自动失效重物化。
-const DATASET_GEN_VERSION: u32 = 1;
+// v2（2026-08-28）：日期列 String→Date32（i64 日序数，plan36 §11.4 Q21 修复），
+// 旧数据集全部指纹失效自动重物化。
+const DATASET_GEN_VERSION: u32 = 2;
 
 /// marker.json 的指纹结构
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -175,7 +177,7 @@ pub(crate) fn gen_orders_stream(emit: Emit) {
             "o_custkey": rng.range(n_cust as u64) as i64,
             "o_orderstatus": status,
             "o_totalprice": rng.decimal_str(),
-            "o_orderdate": format!("{year}-{month:02}-{day:02}"),
+            "o_orderdate": date_to_days(year as i64, month as i64, day as i64), // Date32 日序数（plan36 §11.4）
             "o_orderpriority": format!("PRIORITY-{}", rng.range(5)),
             "o_clerk": format!("Clerk#{:09}", rng.range(1000)),
             "o_shippriority": rng.range(3) as i64,

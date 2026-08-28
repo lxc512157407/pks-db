@@ -380,7 +380,7 @@ fn orders_entity() -> EntityDef {
             },
             FieldDef {
                 name: "o_orderdate".into(),
-                field_type: FieldType::String, // 简化：日期存为字符串 "YYYY-MM-DD"
+                field_type: FieldType::Date, // plan36 §11.4：Date32（i32 日序数）——Utf8 串在 CollectLeft join 驻留击穿 Arrow i32 域（Q21@SF=300）
                 ..Default::default()
             },
             FieldDef {
@@ -489,17 +489,17 @@ fn lineitem_entity() -> EntityDef {
             },
             FieldDef {
                 name: "l_shipdate".into(),
-                field_type: FieldType::String,
+                field_type: FieldType::Date, // Date32：同 o_orderdate 注
                 ..Default::default()
             },
             FieldDef {
                 name: "l_commitdate".into(),
-                field_type: FieldType::String,
+                field_type: FieldType::Date,
                 ..Default::default()
             },
             FieldDef {
                 name: "l_receiptdate".into(),
-                field_type: FieldType::String,
+                field_type: FieldType::Date,
                 ..Default::default()
             },
             FieldDef {
@@ -692,7 +692,7 @@ fn generate_orders_rows() -> Vec<Value> {
                 "o_custkey": rng.range(n_cust as u64) as i64,
                 "o_orderstatus": status,
                 "o_totalprice": rng.decimal_str(),
-                "o_orderdate": format!("{year}-{month:02}-{day:02}"),
+                "o_orderdate": date_to_days(year as i64, month as i64, day as i64),
                 "o_orderpriority": format!("PRIORITY-{}", rng.range(5)),
                 "o_clerk": format!("Clerk#{:09}", rng.range(1000)),
                 "o_shippriority": rng.range(3) as i64,
@@ -700,6 +700,18 @@ fn generate_orders_rows() -> Vec<Value> {
             })
         })
         .collect()
+}
+
+/// ISO (y, m, d) → 自 1970-01-01 的天数（Howard Hinnant days_from_civil）。
+/// plan36 §11.4：日期列 Date32 化的生成侧换算——生成域 1992..1998 全月日
+/// 合法（day+off ≤ 28，见 LineitemGen 注），无需月 rollover 处理。
+fn date_to_days(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
 }
 
 /// lineitem 逐行生成器（状态机迭代）。
@@ -781,9 +793,9 @@ impl LineitemGen {
             "l_tax": tax,
             "l_returnflag": if self.rng.range(2) == 0 { "N" } else { "R" },
             "l_linestatus": if self.rng.range(2) == 0 { "O" } else { "F" },
-            "l_shipdate": format!("{year}-{month:02}-{:02}", day + ship_off),
-            "l_commitdate": format!("{year}-{month:02}-{:02}", day + commit_off),
-            "l_receiptdate": format!("{year}-{month:02}-{:02}", day + receipt_off),
+            "l_shipdate": date_to_days(year as i64, month as i64, day as i64 + ship_off as i64),
+            "l_commitdate": date_to_days(year as i64, month as i64, day as i64 + commit_off as i64),
+            "l_receiptdate": date_to_days(year as i64, month as i64, day as i64 + receipt_off as i64),
             // Q12 需要 MAIL/SHIP；Q19 需要 TRUCK/RAIL/SHIP → 覆盖全部三种
             "l_shipmode": match self.rng.range(3) {
                 0 => "MAIL",
@@ -1881,6 +1893,15 @@ fn json_col_to_arrow(
             let v: Vec<Option<i64>> = rows.iter().map(|r| get(r, fname).and_then(|x| x.as_i64())).collect();
             Arc::new(Int64Array::from(v)) as ArrayRef
         }
+        FieldType::Date => {
+            // Date32：生成器已写 i64 日序数（plan36 §11.4）
+            use datafusion::arrow::array::Date32Array;
+            let v: Vec<Option<i32>> = rows
+                .iter()
+                .map(|r| get(r, fname).and_then(|x| x.as_i64()).map(|d| d as i32))
+                .collect();
+            Arc::new(Date32Array::from(v)) as ArrayRef
+        }
         FieldType::F64 => {
             let v: Vec<Option<f64>> = rows.iter().map(|r| get(r, fname).and_then(|x| x.as_f64())).collect();
             Arc::new(Float64Array::from(v)) as ArrayRef
@@ -2123,6 +2144,7 @@ fn duckdb_type_of(ft: &FieldType) -> &'static str {
     match ft {
         FieldType::I64 | FieldType::Serial => "BIGINT",
         FieldType::F64 | FieldType::Decimal { .. } => "DOUBLE",
+        FieldType::Date => "DATE",
         _ => "VARCHAR",
     }
 }
@@ -2382,6 +2404,7 @@ fn arrow_type_of(ft: &FieldType) -> datafusion::arrow::datatypes::DataType {
         FieldType::Decimal { precision, scale } => {
             DataType::Decimal128(*precision as u8, *scale as i8)
         }
+        FieldType::Date => DataType::Date32, // plan36 §11.4：日期列 Date32 化
         // floor 模式的 8 张 TPC-H 表不含以下类型；保底 Utf8 与 build_column 字符串兜底一致
         _ => DataType::Utf8,
     }

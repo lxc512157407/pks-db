@@ -270,7 +270,56 @@ diff 模式 8 表改走 `gen_X_stream` 流式生成器（RNG 调用序列逐位�
 | 2 | 列级 zone map 剪枝进 lazy 路径 | idx 只带 key 区间，列级留 idx v2（pax_lazy.rs:12） | v1 剪枝（key 区间）已覆盖主键谓词的主场景；谓词过滤权威在 FilterExec（plan30 同语义），列级剪枝属增量优化非正确性缺口 |
 | 3 | target_partitions/batch_size 可配 | 硬默认：target_partitions=CPU 核数（tpch_dataset.rs:342），batch_size 走 PaxStreamTableWriter 内部块界 | SF=100 冒烟夜实证有界内存达标（RSS 3.6GB/预算 24GB）——调优旋钮在当前负载无需求；暴露配置面反而扩大夜间基准变量 |
 
-### 11.6 SF=300 中位数基线（2026-08-28，3 轮，用户授权白天窗口）
+### 11.6 SF=300 首轮基线——已作废（测于 eq 过滤器丢失的错误数据上）
+
+该轮 227.3s 基线在 `$eq` 过滤器静默丢失（§11.7）的超集数据上测得，Q21 溢出失败，
+数字不可用。保留编号仅为防误引；有效基线见 §11.7。
+
+### 11.6a 日期列 Date32 化（GEN_VERSION v2，Q21 修复前置）
+
+原 §11.4 把 Q21 溢出归因于日期 Utf8 串——**该归因被 Date32 实验证伪**（Date32
+化后 Q21 仍溢出）。日期列改 Date32 的真实收益：lineitem 物化 87min→43min、
+数据集 8.62→7.99GB、Q1 类全列扫描提速 ~35%。改动：entity 4 日期列
+`FieldType::String→Date`、生成器写 i64 日序数（`date_to_days`，Hinnant 算法，
+1992-1998 全域对拍 datetime 验证）、`DATASET_GEN_VERSION 1→2`（旧数据集全部
+指纹失效重物化）、DuckDB/floor 路径 Date32 适配。
+
+### 11.7 真根因：lazy 表 `$eq` 过滤器声明 Exact 但从未执行（静默错误结果）
+
+变体隔离（examples/q21_explain.rs）：A 纯 JOIN=300000 组（应 ~12157）——
+CANADA 过滤未生效。直接证据：`SELECT COUNT(*) FROM nation WHERE n_name='CANADA'`
+返回 **25（应 1）**。根因：`supports_filters_pushdown` 对 `$eq` 声明 Exact，
+DataFusion 据此删除 FilterExec；而 scan() 的 lazy 流式路径只消费 RangeHint、
+从不应用 eq_filters → 过滤器静默丢失（声明与执行的集合不一致，正是本函数
+注释自己警告的"丢过滤器"形态）。行数 25x 膨胀使 semi/anti join build 侧
+（54M 行 × s_name）击穿 Arrow i32 offset 域——Q21 溢出只是该 bug 的显性症状。
+
+**修复**：lazy 表 `$eq` 改声明 Inexact（DF 保留 FilterExec 兜底）；eager 表
+scan_filtered 真执行，维持 Exact。验证：CANADA count=1 ✓；SF=3 e2e Q11=3811、
+Q21=89 与 floor 逐项相等 ✓；SF=300 e2e 22✓/0✗ ✓。
+波及面：lazy 表所有含 `$eq` 的历史查询结果均为超集（Q3 c_mktsegment 等）——
+静默错误结果，重于溢出本身。
+
+### 11.8 SF=300 有效基线（2026-08-28，3 轮，正确数据）
+
+三轮全部 **22 ✓ / 0 ✗**（含 Q21），Date32 数据集 7.99GB 指纹命中零生成税。
+中位数（ms）：
+
+| Q | 中位 | Q | 中位 | Q | 中位 | Q | 中位 |
+|:--|-----:|:--|-----:|:--|-----:|:--|-----:|
+| Q1 | 14593 | Q7 | 10799 | Q13 | 1968 | Q19 | 17546 |
+| Q2 | 2234 | Q8 | 4426 | Q14 | 914 | Q20 | 4745 |
+| Q3 | 4656 | Q9 | 9085 | Q15 | 1132 | Q21 | 14197 |
+| Q4 | 2045 | Q10 | 9649 | Q16 | 1347 | Q22 | 514 |
+| Q5 | 5066 | Q11 | 1602 | Q17 | 7465 | | |
+| Q6 | 3202 | Q12 | 9222 | Q18 | 21327 | | |
+
+- **22 项中位之和 147.7s**（正确数据，比作废基线快 35%——过滤生效削减了
+  数据量）。波动 ≤±15% 无离群。
+- Q11@SF=300 = 0 行为数据分布产物：阈值 = 总值×1e-4 → 相当于组均值×96
+  （SF=3 时 ×0.96 → 3811 行；SF=3 floor 对拍 3811=3811 证引擎正确）。
+- 已知残留：floor 侧 Date 转换修复后未在 SF=300 重跑 floor 对拍（floor
+  MemTable@SF=300 内存超界；SF=3 对拍已锁语义）。
 
 数据集 8.62GB 指纹命中零生成税，连跑 3 轮全部 **21 ✓ / 1 ✗**（Q21 确定性
 Offset overflow，三轮溢出值 2147517756/2147533566/2147625990 各不同——

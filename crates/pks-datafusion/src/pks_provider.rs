@@ -279,6 +279,14 @@ impl TableProvider for PksTableProvider {
         for (c, _, _) in parsed.iter().flatten() {
             *counts.entry(c.as_str()).or_default() += 1;
         }
+        // $eq 声明 Exact 仅限 **eager** 表（scan_filtered 真正执行过滤）。
+        // lazy 表的流式路径只消费 RangeHint、不应用 eq（2026-08-28 Q21@SF=300
+        // 实证：nation `n_name='CANADA'` 声明 Exact 后 DF 删除 FilterExec 而
+        // scan 未执行 → CANADA count=25（应 1）——静默错误结果，且 semi/anti
+        // join build 侧 25x 膨胀击穿 Arrow i32 offset 域）。lazy 一律 Inexact：
+        // DataFusion 保留 FilterExec 兜底，正确性回归；代价仅是 lazy eq 无下推
+        // 收益（本就未曾有过）。
+        let lazy = self.storage.has_lazy_scan(&self.table);
         Ok(parsed
             .iter()
             .map(|p| {
@@ -288,7 +296,7 @@ impl TableProvider for PksTableProvider {
                 // 仅 $eq 点查声明 Exact——与 scan() 的 build_eq_filters 严格一致
                 // （Exact = provider 保证过滤生效；两处集合不一致 = 丢过滤器）。
                 // 同列多 op 的 $eq 同样不能 Exact（DSQP 一列一算子）。
-                if op == "$eq" && counts.get(col.as_str()) == Some(&1) {
+                if !lazy && op == "$eq" && counts.get(col.as_str()) == Some(&1) {
                     return TableProviderFilterPushDown::Exact;
                 }
                 // plan30：其余可解析的 `列 op 字面量`（范围/$ne/同列多 op）声明
