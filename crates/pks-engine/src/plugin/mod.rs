@@ -21,6 +21,7 @@ pub mod storage;
 
 // 模块级 re-export：全库 `crate::plugin::registry::X` 等模块路径引用零改动
 pub use pks_plugin_core::embedding;
+pub use pks_plugin_core::observability;
 pub use pks_plugin_core::protocol;
 pub use pks_plugin_core::registry;
 pub use pks_plugin_core::security;
