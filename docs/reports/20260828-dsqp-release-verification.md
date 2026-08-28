@@ -130,10 +130,14 @@
 >   顺带覆盖 admin 热调 API）。
 > - **F58 分布式套件纳入门禁**：tcp_network（6）、raft_model_check（2）、
 >   grpc_e2e（4）全绿——纳入回归集合。
-> - **TLS 偏差登记（§10.3.9）**：代码库无 TLS 实现（无 rustls 依赖、无 https
->   监听），spec"HTTP 模式强制 HTTPS"未落地。属部署架构决策（反代终止 vs
->   引入 rustls + 证书链管理）——**不擅自引依赖**，上线前需拍板：要么部署面
->   用反向代理终止 TLS（spec 补注"由部署层承担"），要么立项 rustls 特性。
+> - **TLS（§10.3.9，F59 已落地）**：用户拍板双路径方案后实施——`tls` feature
+>   （默认关闭，rustls）+ `[tls]` 配置段（enabled/cert_path/key_path）+
+>   serve_http TLS acceptor（明文/TLS 流统一装箱，HTTP 逻辑零改动）+
+>   spec §10.3.9 回写（"不得明文穿越不可信网络"，进程内终止与反代终止两种
+>   合法路径）。验收 `http_network_tls_tests`：内嵌静态证书起 HTTPS →
+>   reqwest 真客户端全链路往返（握手→API Key→建表/插入/查询）+ 明文对照
+>   （明文打 TLS 端口必失败）。默认 feature 面零变化（tls 关闭时编译不含
+>   rustls，单二进制体积不变）。
 >
 > 终态：**22 套件 392 过 / 0 败 / 0 ignore**（grpc_e2e 4 测在 feature 门控外不计入默认门禁数）；`cargo check --lib` 绿；命名门禁 0 问题。
 

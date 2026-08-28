@@ -120,6 +120,9 @@ pub async fn serve_http(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // plan26 3.4：[rate_limit] 段基线（fill_defaults 后总能取到）
     let rate_cfg = db.config().as_ref().rate_limit.clone();
+    // F59：[tls] 段在 db move 进 server 前读取
+    #[cfg(feature = "tls")]
+    let tls_cfg = db.config().as_ref().tls.clone();
     let server = Arc::new(McpServer::new(db));
     let sessions = Arc::new(SessionManager::new());
     // plan26 3.4：limiter 构建改走 [rate_limit] 段（默认与旧 with_defaults 一致），
@@ -198,7 +201,6 @@ pub async fn serve_http(
     // 终止是另一条路）。证书构建期加载（路径为空=配置错误，fail-fast）。
     #[cfg(feature = "tls")]
     let tls_acceptor: Option<tokio_rustls::TlsAcceptor> = {
-        let tls_cfg = db.config().as_ref().tls.clone();
         if tls_cfg.enabled {
             use std::sync::Arc as StdArc;
             let certs = crate::http_tls::load_certs(&tls_cfg.cert_path)?;
@@ -311,19 +313,29 @@ pub async fn serve_http(
                         }
                     };
 
-                    // F59：TLS 握手（acceptor 存在时包一层；HTTP 逻辑零改动）
+                    // F59：TLS 握手（acceptor 存在时包一层；HTTP 逻辑零改动）。
+                    // 明文/TLS 流装箱统一：dyn 双主 trait 不合法，组合 trait 模式
+                    /// 明文/TLS 连接流的统一装箱目标（hyper serve 官方模式）
                     #[cfg(feature = "tls")]
-                    let io = if let Some(acceptor) = tls_acceptor.as_ref() {
-                        match acceptor.accept(io.into_inner()).await {
-                            Ok(tls_stream) => TokioIo::new(tls_stream),
-                            Err(e) => {
-                                eprintln!("TLS handshake failed from {remote}: {e}");
-                                return;
+                    trait ConnStream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
+                    #[cfg(feature = "tls")]
+                    impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> ConnStream
+                        for T
+                    {
+                    }
+                    #[cfg(feature = "tls")]
+                    let io: TokioIo<Box<dyn ConnStream>> =
+                        if let Some(acceptor) = tls_acceptor.as_ref() {
+                            match acceptor.accept(io.into_inner()).await {
+                                Ok(tls_stream) => TokioIo::new(Box::new(tls_stream) as Box<dyn ConnStream>),
+                                Err(e) => {
+                                    eprintln!("TLS handshake failed from {remote}: {e}");
+                                    return;
+                                }
                             }
-                        }
-                    } else {
-                        io
-                    };
+                        } else {
+                            TokioIo::new(Box::new(io.into_inner()) as Box<dyn ConnStream>)
+                        };
                     #[cfg(not(feature = "tls"))]
                     let io = io;
 
