@@ -278,7 +278,7 @@ impl PksConfig {
         }
         if self.bitcask.region_size_mb == 0 {
             return Err(PksError::ConfigError(
-                "bitcask.region_size_mb 必须大于 0".to_string(),
+                "bitcask.region_size_mb must be > 0".to_string(),
             ));
         }
         // 默认行级安全模式枚举校验（非法值 fail-loud，对齐 hnsw.metric 式校验）
@@ -291,7 +291,7 @@ impl PksConfig {
         // B121: 配置项上限约束，防止超大值导致资源耗尽
         if self.bitcask.region_size_mb > 4096 {
             return Err(PksError::ConfigError(format!(
-                "bitcask.region_size_mb={} 超出上限 4096",
+                "bitcask.region_size_mb={} exceeds limit 4096",
                 self.bitcask.region_size_mb
             )));
         }
@@ -300,7 +300,7 @@ impl PksConfig {
         }
         if self.hnsw.m > 512 {
             return Err(PksError::ConfigError(format!(
-                "hnsw.m={} 超出上限 512（内存消耗过大）",
+                "hnsw.m={} exceeds limit 512 (memory usage too high)",
                 self.hnsw.m
             )));
         }
@@ -314,12 +314,12 @@ impl PksConfig {
         }
         if self.semantic_cache.max_entries == 0 {
             return Err(PksError::ConfigError(
-                "semantic_cache.max_entries 必须大于 0".to_string(),
+                "semantic_cache.max_entries must be > 0".to_string(),
             ));
         }
         if self.semantic_cache.max_entries > 1_000_000 {
             return Err(PksError::ConfigError(format!(
-                "semantic_cache.max_entries={} 超出上限 1000000（内存消耗过大）",
+                "semantic_cache.max_entries={} exceeds limit 1000000 (memory usage too high)",
                 self.semantic_cache.max_entries
             )));
         }

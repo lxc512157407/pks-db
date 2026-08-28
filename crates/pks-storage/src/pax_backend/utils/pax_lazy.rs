@@ -79,7 +79,7 @@ impl LazyPaxSource {
         let blocks = read_pax_idx(&idx_path)?.ok_or_else(|| {
             std::io::Error::new(
                 std::io::ErrorKind::NotFound,
-                format!("lazy: 缺旁车索引 {}（须由 PaxStreamTableWriter 产出）", idx_path.display()),
+                format!("lazy: sidecar index missing {} (must be produced by PaxStreamTableWriter)", idx_path.display()),
             )
         })?;
         if blocks.len() != num_blocks {

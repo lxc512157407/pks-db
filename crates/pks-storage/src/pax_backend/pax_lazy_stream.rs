@@ -206,7 +206,7 @@ impl LazyChunkStream {
                     }
                 }
                 Err(e) => Err(PksError::IoContext {
-                    context: format!("lazy 块读取失败（表 {table}）"),
+                    context: format!("lazy block read failed (table {table})"),
                     source: e,
                 }),
             })

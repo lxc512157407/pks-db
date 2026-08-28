@@ -156,7 +156,12 @@ fn config_zero_region_size_fails_validation() {
 /// 加载不存在的配置文件应返回错误
 #[test]
 fn load_nonexistent_config_file_errors() {
-    let result = PksConfig::load("/nonexistent/path/config.toml");
+    // Windows 上 "/nonexistent/path" 解析到当前盘根，历史上被测试跑废后真实
+    // 存在（F:/nonexistent 实测 2026-08-28）→ 断言失效出生即红。同 cli_boundary
+    // _tests.rs:274 判例：改用 tempfile 保证唯一、确定不存在的路径。
+    let tmp = tempfile::tempdir().expect("tempdir failed");
+    let path = tmp.path().join("definitely_not_here.toml");
+    let result = PksConfig::load(&path);
     assert!(result.is_err(), "加载不存在的文件应返回错误");
 }
 

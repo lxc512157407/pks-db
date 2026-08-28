@@ -233,7 +233,7 @@ pub fn read_pax_idx(path: &Path) -> io::Result<Option<Vec<(u64, u32, i64, i64)>>
     if version != PXI_VERSION {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("pax.idx: 不支持的版本 {version}"),
+            format!("pax.idx: unsupported version {version}"),
         ));
     }
     let count = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;

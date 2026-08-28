@@ -15,7 +15,7 @@
 //! 10. 环境变量覆盖边界
 
 use crate::config::{Bm25Variant, PksConfig};
-use crate::storage::vector::DistanceMetric;
+use pks_common::types::DistanceMetric;
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;

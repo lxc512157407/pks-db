@@ -1057,3 +1057,12 @@ failed to deserialize schema {}	反序列化 schema {} 失败
 failed to load PAX file {}	加载 PAX 文件 {} 失败
 column {} decode failed: {}	列 {} 解码失败: {}
 FSST decode failed: {e}	FSST 解码失败: {e}
+lazy block read failed (table {table})	lazy 块读取失败（表 {table}）
+lazy: sidecar index missing {} (must be produced by PaxStreamTableWriter)	lazy: 缺旁车索引 {}（须由 PaxStreamTableWriter 产出）
+pax.idx: unsupported version {version}	pax.idx: 不支持的版本 {version}
+operation '{}' is not in the MCP allow-list (PKS_MCP_ALLOWED_OPS={})	操作 '{}' 不在 MCP 允许列表中（PKS_MCP_ALLOWED_OPS={}）
+semantic_cache.max_entries must be > 0	semantic_cache.max_entries 必须大于 0
+bitcask.region_size_mb must be > 0	bitcask.region_size_mb 必须大于 0
+bitcask.region_size_mb={} exceeds limit 4096	bitcask.region_size_mb={} 超出上限 4096
+hnsw.m={} exceeds limit 512 (memory usage too high)	hnsw.m={} 超出上限 512（内存消耗过大）
+semantic_cache.max_entries={} exceeds limit 1000000 (memory usage too high)	semantic_cache.max_entries={} 超出上限 1000000（内存消耗过大）

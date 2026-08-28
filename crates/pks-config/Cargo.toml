@@ -33,3 +33,10 @@ crypto-gm = []
 # plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
 [lints]
 workspace = true
+
+[dev-dependencies]
+# config_cli_boundary_tests.rs 的 #[rstest]/#[case] 参数化（2026-08-28 补：
+# 测试文件引用 rstest 但 manifest 从未声明，lib-test 编译 12 错 pre-existing）
+rstest = "0.26.1"
+# round26 测试经 lib.rs #[cfg(test)] 转门面引 vector::DistanceMetric
+pks-storage = { path = "../pks-storage" }

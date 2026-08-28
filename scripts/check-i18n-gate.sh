@@ -7,8 +7,7 @@
 #      *_tests.rs、tests/、fuzz/、src/bin/（demo/bench 展示类）、benches/、
 #      examples/、dashboard/、行内注释、panic!/expect 测试文案（cfg(test) 段
 #      无法 grep 级判别，宏位只保生产 Err/format! 消息位）、测试数据字符串
-#      （多语言语料构造，如 encoding.rs）、同事活跃 WIP 三文件
-#      （pax_lazy_stream/pax_lazy/pax_stream——落库后从排除清单移除并补迁）。
+#      （多语言语料构造，如 encoding.rs）。
 # 退出码非 0 = 门禁红。
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -50,7 +49,6 @@ violations=$(grep -rInP "$cjk" \
   | grep -P '(format!\(|Err\(\s*PksError::[A-Za-z]+\(\s*"|ValidationError\("|Internal\("|ConfigError\(")' \
   | grep -vP 'panic!' \
   | grep -vP ':[0-9]+:.*//' \
-  | grep -vP 'pax_lazy_stream\.rs|pax_lazy\.rs|pax_stream\.rs' \
   | grep -vP 'encoding\.rs.*ColumnValue::Str' \
   | head -50 || true)
 if [[ -n "$violations" ]]; then

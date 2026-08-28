@@ -208,22 +208,16 @@ fn save_load_roundtrip_preserves_custom_field_values() {
 
 /// save 到不存在目录返回错误，错误链保留 source。
 #[test]
-fn save_returns_error_for_nonexistent_directory() {
-    // Arrange — 目标目录不存在，父目录下无此子目录
+fn save_to_nonexistent_directory_auto_creates_parent() {
+    // 语义变更（io_util 🟠-6，pks_atomic_write 有意 create_dir_all）：save 到不
+    // 存在的父目录应自动创建并成功落盘——原"应报错"契约已被该设计取代。
     let tmp = tempdir().expect("创建临时目录失败");
     let path = tmp.path().join("no_such_subdir").join("pks.toml");
     let cfg = PksConfig::default();
 
-    // Act
     let result = cfg.save(&path);
-
-    // Assert — std::fs::write 失败 → PksError::Io，source 链不断裂
-    let err = result.expect_err("写入不存在目录应返回错误");
-    assert!(
-        std::error::Error::source(&err).is_some(),
-        "IO 错误应保留 source 链，实际: {:?}",
-        err
-    );
+    assert!(result.is_ok(), "save 应自动创建父目录并成功: {:?}", result.err());
+    assert!(path.exists(), "配置文件应已落盘");
 }
 
 // ========================================================================
@@ -310,7 +304,7 @@ fn validate_rejects_region_size_zero_with_message() {
     let result = cfg.validate();
 
     // Assert
-    assert_config_error_msg(result, "region_size_mb 必须大于 0");
+    assert_config_error_msg(result, "bitcask.region_size_mb must be > 0");
 }
 
 /// validate 接受 region_size_mb=1（最小合法值）。
@@ -338,7 +332,7 @@ fn validate_accepts_region_size_upper_bound_4096() {
     );
 }
 
-/// validate 拒绝 region_size_mb=4097（刚超上界），错误消息含"超出上限 4096"。
+/// validate 拒绝 region_size_mb=4097（刚超上界），错误消息含"exceeds limit 4096"。
 #[test]
 fn validate_rejects_region_size_4097_with_message() {
     // Arrange
@@ -349,7 +343,7 @@ fn validate_rejects_region_size_4097_with_message() {
     let result = cfg.validate();
 
     // Assert
-    assert_config_error_msg(result, "超出上限 4096");
+    assert_config_error_msg(result, "exceeds limit 4096");
 }
 
 /// validate 拒绝 region_size_mb=u64::MAX（极端上界），返回 ConfigError。
@@ -363,7 +357,7 @@ fn validate_rejects_region_size_u64_max_with_message() {
     let result = cfg.validate();
 
     // Assert
-    assert_config_error_msg(result, "超出上限 4096");
+    assert_config_error_msg(result, "exceeds limit 4096");
 }
 
 // ========================================================================
@@ -381,7 +375,7 @@ fn validate_rejects_hnsw_m_zero_with_message() {
     let result = cfg.validate();
 
     // Assert
-    assert_config_error_msg(result, "hnsw.m 必须大于 0");
+    assert_config_error_msg(result, "hnsw.m must be > 0");
 }
 
 /// validate 接受 hnsw.m=1（最小合法值）。
@@ -395,7 +389,7 @@ fn validate_accepts_hnsw_m_one() {
     assert!(cfg.validate().is_ok(), "hnsw.m=1 应通过");
 }
 
-/// validate 拒绝 hnsw.m=513（刚超上界 512），错误消息含"超出上限 512"。
+/// validate 拒绝 hnsw.m=513（刚超上界 512），错误消息含"exceeds limit 512"。
 #[test]
 fn validate_rejects_hnsw_m_over_upper_bound_with_message() {
     // Arrange
@@ -406,7 +400,7 @@ fn validate_rejects_hnsw_m_over_upper_bound_with_message() {
     let result = cfg.validate();
 
     // Assert
-    assert_config_error_msg(result, "超出上限 512");
+    assert_config_error_msg(result, "exceeds limit 512");
 }
 
 // ========================================================================
@@ -424,7 +418,7 @@ fn validate_rejects_bm25_k1_zero_with_message() {
     let result = cfg.validate();
 
     // Assert
-    assert_config_error_msg(result, "bm25.k1 必须大于 0");
+    assert_config_error_msg(result, "bm25.k1 must be > 0");
 }
 
 /// validate 拒绝 bm25.k1 负值。
@@ -438,7 +432,7 @@ fn validate_rejects_bm25_k1_negative_with_message() {
     let result = cfg.validate();
 
     // Assert
-    assert_config_error_msg(result, "bm25.k1 必须大于 0");
+    assert_config_error_msg(result, "bm25.k1 must be > 0");
 }
 
 /// validate 拒绝 bm25.b < 0，错误消息含范围提示。
@@ -500,7 +494,7 @@ fn validate_rejects_max_entries_zero_with_message() {
     let result = cfg.validate();
 
     // Assert
-    assert_config_error_msg(result, "max_entries 必须大于 0");
+    assert_config_error_msg(result, "semantic_cache.max_entries must be > 0");
 }
 
 /// validate 拒绝 max_entries 超过上界 1_000_000。
@@ -514,7 +508,7 @@ fn validate_rejects_max_entries_over_upper_bound_with_message() {
     let result = cfg.validate();
 
     // Assert
-    assert_config_error_msg(result, "超出上限 1000000");
+    assert_config_error_msg(result, "exceeds limit 1000000");
 }
 
 /// validate 接受 max_entries=1_000_000（合法上界含）。

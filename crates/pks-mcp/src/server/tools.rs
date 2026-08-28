@@ -48,7 +48,7 @@ impl super::McpServer {
                 .collect();
             if !allowed_set.is_empty() && !allowed_set.contains(op_str) {
                 return Err(format!(
-                    "操作 '{}' 不在 MCP 允许列表中（PKS_MCP_ALLOWED_OPS={}）",
+                    "operation '{}' is not in the MCP allow-list (PKS_MCP_ALLOWED_OPS={})",
                     op_str, allowed
                 ));
             }
