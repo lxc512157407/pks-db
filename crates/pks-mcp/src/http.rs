@@ -193,6 +193,27 @@ pub async fn serve_http(
     }
     let api_key = Arc::new(api_key);
 
+    // F59：进程内 TLS 终止（[tls] enabled=true 且编译进 tls feature 时生效）。
+    // 两种满足 spec §10.3.9 的方式之一；未启用时明文 + API Key（部署层反代
+    // 终止是另一条路）。证书构建期加载（路径为空=配置错误，fail-fast）。
+    #[cfg(feature = "tls")]
+    let tls_acceptor: Option<tokio_rustls::TlsAcceptor> = {
+        let tls_cfg = db.config().as_ref().tls.clone();
+        if tls_cfg.enabled {
+            use std::sync::Arc as StdArc;
+            let certs = crate::http_tls::load_certs(&tls_cfg.cert_path)?;
+            let key = crate::http_tls::load_key(&tls_cfg.key_path)?;
+            let config = tokio_rustls::rustls::ServerConfig::builder()
+                .with_no_client_auth()
+                .with_single_cert(certs, key)
+                .map_err(|e| format!("TLS 私钥与证书不匹配: {e}"))?;
+            eprintln!("  TLS: enabled (cert: {})", tls_cfg.cert_path);
+            Some(tokio_rustls::TlsAcceptor::from(StdArc::new(config)))
+        } else {
+            None
+        }
+    };
+
     let listener = TcpListener::bind(addr).await?;
 
     // Plan 24 Wave A：rmcp 3.x 引擎端点（/mcp）。2026-08-21 提前收割后旧自研
@@ -277,6 +298,8 @@ pub async fn serve_http(
                 let sm9_auth = sm9_auth.clone();
                 #[cfg(feature = "mcp-sdk")]
                 let rmcp_sessions = Arc::clone(&rmcp_sessions);
+                #[cfg(feature = "tls")]
+                let tls_acceptor = tls_acceptor.clone();
 
                 tokio::spawn(async move {
                     // B39: 获取 permit，超过 MAX_CONCURRENT_CONNECTIONS 则等待
@@ -287,6 +310,22 @@ pub async fn serve_http(
                             return;
                         }
                     };
+
+                    // F59：TLS 握手（acceptor 存在时包一层；HTTP 逻辑零改动）
+                    #[cfg(feature = "tls")]
+                    let io = if let Some(acceptor) = tls_acceptor.as_ref() {
+                        match acceptor.accept(io.into_inner()).await {
+                            Ok(tls_stream) => TokioIo::new(tls_stream),
+                            Err(e) => {
+                                eprintln!("TLS handshake failed from {remote}: {e}");
+                                return;
+                            }
+                        }
+                    } else {
+                        io
+                    };
+                    #[cfg(not(feature = "tls"))]
+                    let io = io;
 
                     let service = service_fn(move |req| {
                         let server = Arc::clone(&server);

@@ -1,7 +1,8 @@
 [package]
 name = "pks-plugin-sec-xinchuang"
-version = "0.1.0"
-edition = "2021"
+edition = "2024"
+version = "0.9.2"
+rust-version = "1.95"
 license = "MulanPSL-2.0"
 description = "信创合规增强插件：hedged nonce + safegcd + dudect + openHiTLS KAT"
 repository = "https://gitee.com/lxc.com/pks-db"
@@ -43,3 +44,6 @@ harness = false
 name = "sm2_ops_timing"
 path = "benches/sm2_ops_timing.rs"
 harness = false
+
+[lints]
+workspace = true

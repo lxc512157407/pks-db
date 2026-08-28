@@ -44,6 +44,9 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "macros", "net", "signal", "time", "fs", "io-util"] }
 tracing = "0.1"
 
+tokio-rustls = { version = "0.26", optional = true }
+rustls-pemfile = { version = "2", optional = true }
+
 [dev-dependencies]
 rstest = "0.26.1"
 proptest = "1.0"
@@ -68,6 +71,9 @@ vector-search = ["dep:pks-vector", "dep:pks-fulltext", "pks-vector/vector-search
 fulltext = ["dep:pks-fulltext"]
 # v1.6 S4/S6：Arrow 载荷协商转发（registry features 申报门控）
 payload_formats = ["pks-executor/payload_formats"]
+# F59：进程内 TLS 终止（rustls；默认不打包——spec §10.3.9 两种满足方式之一，
+# 另一路径为部署层反向代理终止，彼时保持本 feature 关闭）
+tls = ["dep:tokio-rustls", "dep:rustls-pemfile", "http-server"]
 
 # plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
 [lints]

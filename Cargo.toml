@@ -23,14 +23,12 @@ all-features = true
 
 # Plan34 S1-1：workspace 骨架落地。根 package 为首个隐式成员；
 # crates/* 成员自 S1-3 起逐批加入（members 列表为空 = 仅根包，行为与单包完全一致）。
-# 四个独立子包暂 exclude——保持其独立构建/独立 lock 语义不变，
-# 待 pks-db 成员 crate 成型后再评估挂靠（挂靠会引入 feature 统一，需单独验证批）。
+# 官方维护插件已挂靠（2026-08-28 用户拍板：官方插件统一进 workspace）；
+# fuzz/scripts/gen_data 维持 exclude（fuzz 独立 lock 有 cargo-fuzz 工具链约束）。
 [workspace]
-members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask", "crates/pks-storage", "crates/pks-ai", "crates/pks-distributed", "crates/pks-executor", "crates/pks-config", "crates/pks-engine", "crates/pks-sql-compat", "crates/pks-datafusion", "crates/pks-pgwire", "crates/pks-mcp"]
+members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask", "crates/pks-storage", "crates/pks-ai", "crates/pks-distributed", "crates/pks-executor", "crates/pks-config", "crates/pks-engine", "crates/pks-sql-compat", "crates/pks-datafusion", "crates/pks-pgwire", "crates/pks-mcp", "plugins/obs-prometheus", "plugins/sec-xinchuang"]
 exclude = [
     "fuzz",
-    "plugins/obs-prometheus",
-    "plugins/sec-xinchuang",
     "scripts/gen_data",
 ]
 

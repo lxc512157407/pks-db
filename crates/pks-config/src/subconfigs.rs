@@ -291,3 +291,30 @@ impl Default for RateLimitSection {
         }
     }
 }
+
+/// `[tls]` 配置段——进程内 TLS 终止（spec §10.3.9 部署面，F59）。
+///
+/// 默认关闭（单二进制零证书启动不变）。开启后 `serve_http` 以 rustls
+/// 终止 TLS（feature `tls` 门控）；关闭时维持明文 + API Key——两种
+/// 满足 spec 加密要求的方式：进程内 TLS（本段）或部署层反向代理终止
+/// （本段保持关闭即可）。证书为 PEM 文件路径，构建期加载、重启生效。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TlsSection {
+    /// 是否启用进程内 TLS 终止（默认 false）
+    pub enabled: bool,
+    /// 证书链 PEM 路径（enabled=true 时必填）
+    pub cert_path: String,
+    /// 私钥 PEM 路径（enabled=true 时必填）
+    pub key_path: String,
+}
+
+impl Default for TlsSection {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            cert_path: String::new(),
+            key_path: String::new(),
+        }
+    }
+}

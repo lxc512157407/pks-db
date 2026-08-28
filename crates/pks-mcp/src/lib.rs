@@ -74,6 +74,8 @@ pub mod admin;
 pub mod http;
 #[cfg(feature = "http-server")]
 mod http_dsqp;
+#[cfg(feature = "tls")]
+pub(crate) mod http_tls;
 #[cfg(feature = "http-server")]
 pub mod http_helpers;
 #[cfg(feature = "http-server")]

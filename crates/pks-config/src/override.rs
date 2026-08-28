@@ -95,6 +95,8 @@ impl ConfigOverride {
             storage: base.storage.clone(),
             // rate_limit 覆盖走独立 env（见 env_override），apply 层沿用 base
             rate_limit: base.rate_limit.clone(),
+            // tls 不支持环境覆盖（证书路径属部署声明面）
+            tls: base.tls.clone(),
         }
     }
 }
