@@ -1631,6 +1631,13 @@ fn main() {
             t0.elapsed().as_secs_f64(),
             if lazy_open { "lazy 块不驻留" } else { "eager 载入" }
         );
+        // TPCH_MATERIALIZE_ONLY=1：物化即退出（跳过查询期）。大 SF 数据集
+        // 采集口径（plan36 §11.4 SF=1000）：查询期在大 SF + 无池配置下有
+        // HashJoin OOM 风险，物化本身流式无界——采集与查询解耦。
+        if std::env::var("TPCH_MATERIALIZE_ONLY").is_ok() {
+            println!("★ TPCH_MATERIALIZE_ONLY=1：物化完成即退出（跳过查询期）");
+            return;
+        }
         (db, Vec::new())
     } else {
     // PAX 列存后端：P0 列直出路径（scan_columns typed gather）只存在于 PaxBackend；
