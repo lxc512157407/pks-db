@@ -140,3 +140,20 @@ bit_width=0 表示 RLE 全同值）：
 - plan27/32 零拷贝共享不受影响（内存 TypedColumn 表示与盘上编码正交）；
 - plan36 marker 复用机制直接受益（codec 版本位驱动重物化）；
 - plan29 §9.4 的"LZ4 A/B"被本计划取代（FOR/bitpack 在数值列上严格优于换 LZ4）。
+
+## 9. S1 落地状态（2026-08-28 更新）
+
+- **已入库**（22bd43f4 读路径簇）：v5 FORBP 写/读全链（`try_build_v4_frame`
+  优先 FORBP → `read_v5_forbp_column`），PHYS_I64/I32/U64/U32/Date/Time/
+  Timestamp/Decimal128 全变体覆盖。
+- **双测试门**：`pax_v5_forbp_tests` 9 项块级 roundtrip（null/bw=0/跨零/
+  跨字节边界/Decimal Q1 场景/宽域回落负例）+ `pax_lazy_tests` 流式 writer→
+  lazy 扫描 e2e 差分（盘上 enc_tag 字节审计 + 逐值对拍 + eager 对拍）。
+- **生产验证**：GEN_VERSION v2 后 SF=3/100/300/1000 四档数据集全量 v5 帧
+  （Date32 列走 PHYS_DATE 定宽 4B），SF=300 e2e 22✓、SF=1000 物化 6 亿行
+  2.46h。
+- **§11.7 险笔**：SF=100 首轮 18✗ 一度疑似 v5 帧缺陷——盘上字节级审计
+  （scripts/verify_forbp.py）+ 旧格式数据集决定性实验洗清；真凶是 lazy 流
+  TLS 混流（plan29 §9.5）+ $eq 过滤器静默丢失（plan36 §11.7）。
+- **待测**：S1 的量化验收（Q1 解压相 ≤1200ms）尚未跑 q1_q6_phase_timing
+  实测——归 plan39 S0 分相重测一并执行。
