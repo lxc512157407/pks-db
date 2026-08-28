@@ -527,10 +527,14 @@ fn bug_30_020_argument_injection_attempts() {
 /// 测试多次调用的一致性
 #[test]
 fn bug_30_021_concurrent_calls_consistency() {
+    // "/nonexistent/path" 在 Windows 解析到当前盘根，历史跑废后真实存在
+    // （F:/nonexistent，2026-08-28 实测仍被写）→ 结果随盘状态漂移。
+    // 一致性测试不需要固定路径，tempfile 唯一路径同样触发"不存在→报错"分支。
+    let tmp = tempfile::TempDir::new().expect("创建临时目录失败");
     let args = vec![
         "pks-cli".to_string(),
         "stats".to_string(),
-        "/nonexistent/path".to_string(),
+        tmp.path().join("missing_db.pks").to_str().unwrap().to_string(),
     ];
 
     // 多次调用应该产生一致的结果
