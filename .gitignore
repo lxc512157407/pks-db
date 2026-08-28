@@ -154,3 +154,6 @@ fuzz/artifacts/
 /test_*.wal*
 /test_shared_wal*.log
 /test_c3_backup.pksb
+
+# 运行时日志（浸泡/基准 stdout 落盘）
+logs/
