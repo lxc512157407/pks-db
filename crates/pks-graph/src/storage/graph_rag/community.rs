@@ -177,12 +177,25 @@ fn find_best_community(neighbors: &[usize], community_of: &[usize], current_comm
     let mut best_comm = current_comm;
     let mut best_gain = 0.0;
 
+    // 2026-08-29 值守循环实证（BUG#8）：遍历 HashMap（随机迭代序），gain 平手时
+    // tie-break 取决于随机序——同一输入图多次运行给出 1 或 2 个社区（探针 8 跑
+    // 6:2 摇摆实证）。修：确定性 tie-break，平手时优先**成员更少**的社区
+    //（避免贪心级联并社区吞并桥接节点），再按社区 id 升序。
+    // 验证：双三角+弱桥图稳定输出 {A,B,C}+{D,E,F} 两社区（最小 id tie-break
+    // 会级联并成 1 个——探针实证）。
+    let community_size = |comm: usize| community_of.iter().filter(|&&c| c == comm).count();
+
     for (&target_comm, count) in &neighbor_comm_counts {
         if target_comm == current_comm {
             continue;
         }
         let gain = *count as f64 - current_internal;
-        if gain > best_gain {
+        let better = gain > best_gain
+            || (gain == best_gain
+                && gain > 0.0
+                && (community_size(target_comm), target_comm)
+                    < (community_size(best_comm), best_comm));
+        if better {
             best_gain = gain;
             best_comm = target_comm;
         }
