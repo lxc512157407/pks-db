@@ -143,3 +143,6 @@ benches/nightly_plan36_launch.vbs
 
 # 根目录一次性调试脚本与误入库的 node_modules（2026-08-28 清理，见 20260825-todo 桶 A）
 node_modules/
+
+# fuzz 本地增量缓存（2026-08-28 误入库清理）
+fuzz/target_fuzz_check/
