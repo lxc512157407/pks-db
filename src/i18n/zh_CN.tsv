@@ -981,3 +981,8 @@ step '{}' data deserialization failed: {}	step '{}' data 反序列化失败: {}
 transaction {kind} completed (txn_id={txn_id})	事务 {kind} 完成（txn_id={txn_id}）
 unknown transaction control statement: {kind}	未知事务控制语句: {kind}
 (executed in transaction {txn_id})	（事务 {txn_id} 内执行）
+transact(saga) steps count {} exceeds limit {} (OOM guard)	transact(saga) steps 数量 {} 超过上限 {}（防止 OOM）
+transact(pipeline) steps count {} exceeds limit {} (OOM guard)	transact(pipeline) steps 数量 {} 超过上限 {}（防止 OOM）
+DataFusion error during transaction {kind} (context already dropped): {e}	事务 {kind} 时 DataFusion 报错（context 已注销）: {e}
+unsupported export format: {} (supported: csv/json/xlsx/parquet)	不支持的导出格式: {}（支持 csv/json/xlsx/parquet）
+only Paused tasks can be resumed, current state: {:?}	仅 Paused 任务可恢复，当前状态为 {:?}

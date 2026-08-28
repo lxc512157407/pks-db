@@ -29,7 +29,7 @@ impl super::McpServer {
 
                 if steps_arr.len() > Self::MAX_TRANSACT_STEPS {
                     return Err(format!(
-                        "transact(saga) steps 数量 {} 超过上限 {}（防止 OOM）",
+                        "transact(saga) steps count {} exceeds limit {} (OOM guard)",
                         steps_arr.len(),
                         Self::MAX_TRANSACT_STEPS
                     ));
@@ -120,7 +120,7 @@ impl super::McpServer {
 
                 if steps_arr.len() > Self::MAX_TRANSACT_STEPS {
                     return Err(format!(
-                        "transact(pipeline) steps 数量 {} 超过上限 {}（防止 OOM）",
+                        "transact(pipeline) steps count {} exceeds limit {} (OOM guard)",
                         steps_arr.len(),
                         Self::MAX_TRANSACT_STEPS
                     ));

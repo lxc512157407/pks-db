@@ -182,7 +182,7 @@ async fn handle_txn_control(
                             execution_time_us: Some(start.elapsed().as_micros() as u64),
                         },
                         Err(e) => SqlResponse::error(format!(
-                            "事务 {kind} 时 DataFusion 报错（context 已注销）: {e}"
+                            "DataFusion error during transaction {kind} (context already dropped): {e}"
                         )),
                     }
                 }

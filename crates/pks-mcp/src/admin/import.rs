@@ -1990,7 +1990,7 @@ async fn resume_migration_task(task_id: &str, server: &McpServer) -> BoxRes {
         return Ok(json_response(
             StatusCode::CONFLICT,
             &err(&format!(
-                "仅 Paused 任务可恢复，当前状态为 {:?}",
+                "only Paused tasks can be resumed, current state: {:?}",
                 task.status
             )),
         ));

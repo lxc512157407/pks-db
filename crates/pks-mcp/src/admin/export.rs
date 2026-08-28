@@ -255,7 +255,7 @@ fn export_batches(
             export_parquet(batches, compression).map(|b| ("application/octet-stream".into(), b))
         }
         _ => Err(format!(
-            "不支持的导出格式: {}（支持 csv/json/xlsx/parquet）",
+            "unsupported export format: {} (supported: csv/json/xlsx/parquet)",
             format
         )),
     }
