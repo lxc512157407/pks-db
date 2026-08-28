@@ -42,6 +42,12 @@ macro_rules! declare_dsqp_operations {
             /// - 全局管理操作：Metrics（监控指标）、Backup/Restore（备份恢复）
             /// - 事务操作：Begin/Commit/Rollback（事务控制语句）
             /// - DDL操作：DropTable（仅依赖表名，无需table字段参数）
+            /// - DSQP spec §2.6-2.9 非表操作：Remember/Recall/Forget（AI 记忆，作用域
+            ///   而非表）、Observe/Subscribe（watch 订阅以 action+since 工作）、
+            ///   GraphAddEdge/GraphQueryEdge/GraphQueryDegree/GraphTopNodes +
+            ///   KgAddTriple/KgQuery/KgPathQuery（图节点是字符串 ID 非行）、
+            ///   Actuate/Call（target/action 参数化动作）——这些操作在 spec wire 上
+            ///   本就不带 table 字段，强制要求 = 协议面断链。
             pub fn requires_table(&self) -> bool {
                 !matches!(
                     self,
@@ -53,6 +59,23 @@ macro_rules! declare_dsqp_operations {
                 | Self::Rollback
                 | Self::DropTable
                 | Self::Admin // 管理操作不依赖 table 字段（由 action 路由）
+                | Self::Remember // DSQP spec §2.6-2.9 非表操作（见上方注释）
+                | Self::Recall
+                | Self::Forget
+                | Self::Observe
+                | Self::Subscribe
+                | Self::GraphAddEdge
+                | Self::GraphQueryEdge
+                | Self::GraphQueryDegree
+                | Self::GraphTopNodes
+                | Self::KgAddTriple
+                | Self::KgQuery
+                | Self::KgPathQuery
+                | Self::KgTransitiveClosure
+                | Self::KgForwardReason
+                | Self::KgStats
+                | Self::Actuate
+                | Self::Call
                 )
             }
         }
@@ -210,6 +233,10 @@ impl std::str::FromStr for DsqpOperation {
         let op = match lower.as_str() {
             // 基础 CRUD
             "select" => Self::Select,
+            // DSQP spec §2.2：query 是面向 AI 的统一查询操作名（9 操作之一）。
+            // 内部执行面拆为 Select/VectorSearch/...，此处 query ≡ Select 别名——
+            // pipeline/memory 等内嵌步骤字符串走 FromStr 解析时不因 spec 名断链。
+            "query" => Self::Select,
             "insert" => Self::Insert,
             "upsert" => Self::Upsert,
             "update" => Self::Update,

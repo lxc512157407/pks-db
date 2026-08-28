@@ -226,11 +226,22 @@ impl VectorStore {
 
         // vCache 是质量过滤器，不允许把底层可召回结果全部误杀。
         // 若阈值过滤后为空但底层搜索非空，回退到底层结果以保证召回率。
+        //
+        // 🟠 口径修复（20260827，dsqp e2e batch3 实锚）：HNSW raw 结果携带的
+        // score 是**余弦距离**（0=完全一致，1=正交），而 vcache 阈值语义是
+        // **相似度**（≥0.85 保留）。原实现直接拿距离当相似度过滤——最相似
+        // （距离 0）的结果被误杀，正交结果（距离 1 ≥ 阈值 + context bonus）
+        // 反而存活；"过滤空回退 raw"分支在部分存活时掩盖了误杀（全部误杀才
+        // 兜底）。修复：阈值判定前转相似度（sim = 1 - dist），输出不动。
         let threshold = self.vcache_threshold.default_threshold();
+        // 相似度转换只用于**阈值判定**；对外输出保持距离口径（下游
+        // transql.rerank 的 rerank_score 按 1/(1+dist) 消费、executor 的
+        // score_threshold 过滤与 RL 反馈均锚定距离语义——改输出会连环错）。
         let filtered: Vec<SearchResult> = raw
             .iter()
             .filter(|r| {
-                let score = self.smart_cache.context_aware_score(r.score, ctx_age);
+                let similarity = (1.0 - r.score).clamp(0.0, 1.0);
+                let score = self.smart_cache.context_aware_score(similarity, ctx_age);
                 score >= threshold
             })
             .cloned()

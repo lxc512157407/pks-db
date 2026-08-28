@@ -116,6 +116,20 @@ impl super::McpServer {
         // MCP 入口认证（HTTP API key / stdio 本地）承担入口鉴权，
         // 不在此层重复实现确认逻辑。
         if op_str == "actuate" {
+            // target=internal + action=call 特判（spec §2.9「调用内部子操作」）：
+            // params 是嵌套 DSQP 操作，递归 call_dsqp 执行并回包——经 db.execute
+            // 全链路（意图闸门/鉴权/审计），ADR-039 整链语义在此通道成立。
+            if args.get("target").and_then(|v| v.as_str()) == Some("internal")
+                && args.get("action").and_then(|v| v.as_str()) == Some("call")
+            {
+                return match args.get("params") {
+                    Some(inner) if inner.get("operation").is_some() => self.call_dsqp(inner),
+                    _ => Err(
+                        "actuate internal call requires params.operation (nested DSQP request)"
+                            .to_string(),
+                    ),
+                };
+            }
             if let Some(action) = args.get("action").and_then(|v| v.as_str()) {
                 match action {
                     "list_tables" | "get_stats" => {
@@ -210,7 +224,18 @@ impl super::McpServer {
             eprintln!("└────────────────────────────────────────────────");
         }
 
-        let resp = self.db.execute(&req).map_err(|e| e.to_string())?;
+        // DSQP v1.6 错误信封统一（spec §标准错误码体系）：执行失败不再是纯文本
+        // Err——包装成结构化 DsqpResponse（error/error_code/retryable），AI 可程序化
+        // 处理。error_code 由 PksError 统一映射（DsqpResponse::from_error）。
+        let resp = match self.db.execute(&req) {
+            Ok(r) => r,
+            Err(e) => {
+                let table = req.table.as_str();
+                let envelope =
+                    crate::protocol::DsqpResponse::from_error(&req.operation.to_string(), table, &e);
+                return serde_json::to_string_pretty(&envelope).map_err(|e| e.to_string());
+            }
+        };
         serde_json::to_string_pretty(&resp).map_err(|e| e.to_string())
     }
 
@@ -297,11 +322,79 @@ impl super::McpServer {
         self.apply_aggregate(&mut req, args)?;
         self.apply_dsqp_v15_fields(&mut req, args);
 
-        // watch action 传递（executor 用于区分 stop）
+        // watch action/subscription_id 传递（executor 用于区分 stop/pull 与定位订阅）
         if op == "watch"
             && let Some(action) = args.get("action").and_then(|v| v.as_str())
         {
-            req.data = json!({ "watch_action": action });
+            // spec §2.8：poll/stop 携带顶层 subscription_id → 执行器从 data 读
+            let mut watch_data = serde_json::Map::new();
+            watch_data.insert("watch_action".into(), json!(action));
+            if let Some(sid) = args.get("subscription_id") {
+                watch_data.insert("subscription_id".into(), sid.clone());
+            }
+            req.data = Value::Object(watch_data);
+        }
+
+        // graph wire 参数回填（spec §2.7）：顶层 src/dst/weight/node 映射到
+        // DsqpRequest 同名字段（执行器从 req.src/req.dst/req.node 读）。此前
+        // call_dsqp 入口不提取，spec 形态的 query_degree 必报 requires node。
+        if op == "graph" {
+            req.src = args.get("src").and_then(|v| v.as_str()).map(String::from);
+            req.dst = args.get("dst").and_then(|v| v.as_str()).map(String::from);
+            req.node = args.get("node").and_then(|v| v.as_str()).map(String::from);
+            req.weight = args.get("weight").and_then(|v| v.as_u64());
+            // kg wire 参数回填（spec §2.7 知识图谱族）：subject/predicate/
+            // object/predicates/max_depth 顶层字段映射到 DsqpRequest 同名
+            // 字段。与上方 src/dst/node 同理——不提取则执行器读不到，
+            // spec 形态的 kg_add 必报 "subject must not be empty"。
+            req.subject = args.get("subject").and_then(|v| v.as_str()).map(String::from);
+            req.predicate = args
+                .get("predicate")
+                .and_then(|v| v.as_str())
+                .map(String::from);
+            req.object = args.get("object").and_then(|v| v.as_str()).map(String::from);
+            req.predicates = args
+                .get("predicates")
+                .and_then(|v| v.as_str())
+                .map(String::from);
+            req.max_depth = args.get("max_depth").and_then(|v| v.as_u64()).map(|d| d as usize);
+        }
+
+        // 其余 actuate target 落内部执行器形态。action_type 从 action 映射：
+        // send→notification 语义由 ActionType::from_str 的 notify|notification
+        // 分支承接；未知 action 保持 trigger 默认。
+        if op == "actuate"
+            && let Some(target) = args.get("target").and_then(|v| v.as_str())
+        {
+            let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+            let action_type = match (target, action) {
+                ("notification", _) => "notify",
+                (_, "send") => "notify",
+                (_, "http_request") => "webhook",
+                _ => "trigger",
+            };
+            req.data = json!({
+                "action_type": action_type,
+                "target": target,
+                "payload": args.get("params").cloned().unwrap_or(json!({}))
+            });
+        }
+
+        // memory remember 形态归一（spec §10.3.14 key/value 形态 → 执行器的
+        // data.content）：remember 携带顶层 key/value 且 data 无 content 时，
+        // 合成为 {"content": "<key>: <value>"}——键值都保留，recall(BM25) 可命中。
+        if op == "memory"
+            && args.get("action").and_then(|v| v.as_str()) == Some("remember")
+            && let (Some(k), Some(v)) = (
+                args.get("key").and_then(|v| v.as_str()),
+                args.get("value"),
+            )
+            && req.data.get("content").is_none()
+        {
+            req.data = json!({
+                "content": format!("{}: {}", k, v),
+                "importance": args.get("importance").cloned().unwrap_or(json!(0.5))
+            });
         }
 
         // transact 专属字段
@@ -562,6 +655,17 @@ impl super::McpServer {
         // 此处仅透传（非法值由 dispatch 拒并带 suggestion）。
         if let Some(v) = args.get("response_format").and_then(|v| v.as_str()) {
             req.response_format = Some(v.to_string());
+        }
+        // v1.6 S6 收口补漏：meta 意图容器透传（spec §10.3.16）——此前 call_dsqp
+        // 入口不提取 meta，意图闸门在 MCP/HTTP 协议面断链（毁灭性操作带 why 也
+        // 被判缺戳；直调 db.execute 的测试无法暴露此层）。serde 直映 RequestMeta，
+        // 字段超集/格式错按 None 处理由闸门 L1 兜底。
+        if let Some(m) = args.get("meta")
+            && let Ok(meta) = serde_json::from_value::<crate::protocol::request::RequestMeta>(
+                m.clone(),
+            )
+        {
+            req.meta = Some(meta);
         }
     }
 }

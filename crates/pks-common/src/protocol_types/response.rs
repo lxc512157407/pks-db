@@ -334,10 +334,24 @@ impl DsqpResponse {
                 suffix
             ))
         };
+        // spec §预校验模式（dry_run）响应契约：{valid, errors:[...], warnings:[]}——
+        // errors 须为结构化数组（每元素 {field, message, suggestion}）。
+        // A-83-3 只把 errors 文本化进 error 字段（"N error(s): [...]"），结构化
+        // 载体缺失。v1.6 对拍（dsqp e2e batch3）实锚后补：data 行承载 errors
+        // 数组（每错一行，DsqpResponse.data 的行形即 Value）。
+        let data_payload: Vec<HashMap<String, serde_json::Value>> = errors
+            .iter()
+            .cloned()
+            .map(|e| {
+                let mut row = HashMap::new();
+                row.insert("issue".to_string(), e);
+                row
+            })
+            .collect();
         Self {
             status: if valid { "success" } else { "error" }.into(),
-            data: vec![],
-            total: None,
+            data: data_payload,
+            total: Some(errors.len() as u64),
             operation: "dry_run".into(),
             table: table.into(),
             integrity_hash: None,

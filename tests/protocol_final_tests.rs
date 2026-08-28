@@ -262,6 +262,7 @@ fn operation_requires_table_all_operations() {
         "drop_table", "admin", "remember", "recall", "forget", "observe",
         "subscribe", "graph_add_edge", "graph_query_edge", "graph_query_degree",
         "graph_top_nodes", "kg_add_triple", "kg_query", "kg_path_query",
+        "kg_transitive_closure", "kg_forward_reason", "kg_stats",
         "actuate", "call",
     ];
     for name in DsqpOperation::all_operation_names() {
