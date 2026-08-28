@@ -94,6 +94,30 @@
 batch 大小（现=块界 1024 行）/ 聚合中间态 / tokio 分区亲和。仅当 S0 显示
 计划侧占比 >20% 才开。
 
+### S4（Arrow 直出臂）：消灭 rows→HashMap→重建 Arrow 的反向序列化
+
+**现状**（2026-08-28 链路审计，逐段核验）：
+- 内部链早已 Arrow：PAX 块 → ChunkColumn →（plan27 零拷贝）→ RecordBatch
+- 但 DSQP select 主路径走 executor 行路径（`select.rs fetch_rows` 直扫
+  storage），行化成 `HashMap<String, Value>` → JSON 响应
+- v1.6 S4 的 `response_format="arrow"`（`dispatch_post.rs:281`）是**负优化**：
+  `arrow_util.rs encode_data_arrow` 输入 `&[HashMap<String, Value>]`——从
+  JSON 行**重建** Arrow（列名 sort + 逐行类型推断 + StringBuilder 逐值写），
+  序列化方向反了；且 `payload_formats` 不在 default features，默认构建不存在
+
+**改法**（两臂择一，S1 落地后定）：
+- 臂 A：select 加 DataFusion 通道——`PksScanExec` 的 RecordBatch 直通
+  `StreamWriter` 序列 IPC（复用 S1 投影），全程不经行形态
+- 臂 B：行路径加 RecordBatch 快车道——`fetch_rows` 直接产出 batch 化结果
+  （绕过 HashMap 中间态）
+- wire 协议零变更（v1.6 S4 协商 `data_arrow` 载体已在，data 清空语义已定）
+
+**预期收益**：大结果集查询免双份全量税（行化 + 重建）——Q16 类 28.8 万行
+返回的查询，两相各占响应路径的大头；顺带消灭逐行类型推断的 O(rows×cols)。
+
+**前置依赖**：S1（列级按需解压）先落地——直出臂复用其投影参数与
+RecordBatch 通道，避免两刀动同一段代码两次。
+
 ## 5. 验收记录（S0 数据落此）
 
 （待 S0 执行后填：新五桶表 / 每刀 A/B 表 / G1 达成口径）
