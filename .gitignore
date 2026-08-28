@@ -149,3 +149,8 @@ fuzz/target_fuzz_check/
 
 # cargo-fuzz 崩溃工件（2026-08-28 误入库清理）
 fuzz/artifacts/
+
+# 测试运行残留（写根目录的 WAL/备份产物，铁律 28 域）
+/test_*.wal*
+/test_shared_wal*.log
+/test_c3_backup.pksb
