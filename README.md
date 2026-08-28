@@ -194,6 +194,31 @@ cargo test --features manual-bench --test bench_csv_100m_stress   # 重型基准
 
 首次全量编译前建议 `export CARGO_BUILD_JOBS=4`（4 核 8G 机器）。
 
+### 验证快速开始（clone 后三步确认环境健康）
+
+```bash
+# ① 编译门（~25s，增量缓存后更快）
+cargo check --lib
+
+# ② 快速冒烟（~17s，DSQP 真实入口 E2E：建表/插入/查询/JOIN/事务）
+cargo test --test dsqp_release_gate_e2e_tests -- --test-threads=2
+
+# ③ 全量回归（21 套件 ~10min；含真实网络 HTTP/限流/分布式/图边界）
+cargo test --test dsqp_release_gate_e2e_tests --test dsqp_release_gate_intent_e2e_tests \
+  --test dsqp_spec_e2e_conformance_tests --test dsqp_spec_e2e_conformance_batch2_tests \
+  --test dsqp_spec_e2e_conformance_batch3_tests --test graph_boundary_tests \
+  --test mcp_transaction_integration_tests --test join_operations_tests \
+  --test cov_r6_protocol_tests --test actuate_tests --test memory_and_watch_operations_tests \
+  --test admin_dual_channel_tests --test executor_dispatch_post_tests \
+  --test v16_finalization_tests --test dsqp_operation_boundary_tests --test dsqp_meta_fuzz \
+  --test executor_vector_search_ops_tests --test http_network_smoke_tests \
+  --test rate_limit_matrix_tests --test tcp_network_tests --test raft_model_check_tests \
+  -- --test-threads=2
+```
+
+预期全绿（0 failed / 0 ignored）。TLS 面按需：`cargo test --test http_network_tls_tests --features tls`。
+验收口径与 spec 覆盖矩阵见 `docs/reports/20260828-dsqp-release-verification.md`。
+
 ### workspace 多 crate 布局与编译预期（Plan34）
 
 本仓库是 Cargo workspace：26 个成员 crate（`crates/pks-*`）+ 根包 `pks-db`
