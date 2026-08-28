@@ -123,7 +123,19 @@
 >   含 **EPMC-001 API Key 认证路径**（loopback 也强制 key，冒烟按生产语义带 key）、
 >   DSQP 建表/插入/查询全链路往返、SSE Content-Type 协商。验证报告 §七划界项补验。
 >
-> 终态：**19 套件 381 过 / 0 败 / 0 ignore**；`cargo check --lib` 绿；命名门禁 0 问题。
+> **部署面补验批次（F57-F58）**：
+> - **F57 限流矩阵**：`rate_limit_matrix_tests`（3 测）——限流器窗口/配额/客户端
+>   隔离/滑窗恢复语义（热调缩窗不跑满生产窗口）、runtime 覆盖 0 回落基线、
+>   **真网络 429**（PUT /api/limits 热调极小配额 → 打爆 → 429 + 结构化错误体，
+>   顺带覆盖 admin 热调 API）。
+> - **F58 分布式套件纳入门禁**：tcp_network（6）、raft_model_check（2）、
+>   grpc_e2e（4）全绿——纳入回归集合。
+> - **TLS 偏差登记（§10.3.9）**：代码库无 TLS 实现（无 rustls 依赖、无 https
+>   监听），spec"HTTP 模式强制 HTTPS"未落地。属部署架构决策（反代终止 vs
+>   引入 rustls + 证书链管理）——**不擅自引依赖**，上线前需拍板：要么部署面
+>   用反向代理终止 TLS（spec 补注"由部署层承担"），要么立项 rustls 特性。
+>
+> 终态：**22 套件 392 过 / 0 败 / 0 ignore**（grpc_e2e 4 测在 feature 门控外不计入默认门禁数）；`cargo check --lib` 绿；命名门禁 0 问题。
 
 ## 五、spec 澄清项（建议回写 dsqp.md，非实现缺陷）
 
