@@ -371,17 +371,45 @@ fn rg_select_nested_field_projection() {
     assert!(v["data"][0].get("street").is_none(), "未投影兄弟段: {v}");
 }
 
-/// spec §3.3：字段名多表同名时全部返回并自动加点号（零报错策略）。
+/// spec §3.3（D7 修复后）：字段名不在主表、关联表有同名 → 自动推断为
+/// 跨表过滤（等价点号写法，触发 JOIN），零报错策略。
 #[test]
-#[ignore = "D7: 歧义字段自动推断未实现（无 schema/relation 检查）"]
 fn rg_ambiguous_field_auto_qualify() {
     let server = setup();
-    create_orders_table(&server); // orders 也有 status → 同名字段
+    // 重建带 relation 的 orders（推断依赖一跳邻接边；setup 的 orders 无 relation）
+    let _ = call(&server, json!({"operation":"admin","action":"create_table",
+        "table_name":"orders_r",
+        "fields":[
+            {"name":"order_id","field_type":"i64","primary_key":true},
+            {"name":"user_id","field_type":"i64"},
+            {"name":"amount","field_type":"f64"}],
+        "relations":[{"target_table":"users","key":"user_id","target_key":"id"}]}));
+    // users(id,name,...) 主表无 amount 列；orders_r 有 → 推断路径成立
+    let _ = call(&server, json!({"operation":"insert","table":"users",
+        "data":[{"id":1,"name":"张三","age":30,"city":"北京","status":"active"},
+                {"id":2,"name":"李四","age":25,"city":"上海","status":"active"}]}));
+    let _ = call(&server, json!({"operation":"insert","table":"orders_r",
+        "data":[{"order_id":1,"user_id":1,"amount":99.0},
+                {"order_id":2,"user_id":2,"amount":10.0}]}));
+
+    // select 裸字段 amount（主表无、orders 有）→ 自动限定 orders.amount + JOIN
     let v = call(&server, json!({
-        "operation":"query","table":"users","select":["name"],
-        "filters":{"name":{"$contains":"用户"}}}));
+        "operation":"query","table":"users",
+        "select":["name","amount"],
+        "filters":{"name":{"$contains":"张"}}}));
+    assert_eq!(v["status"], "success", "推断+JOIN: {v}");
+    assert_eq!(v["total"], json!(1), "张三一行: {v}");
     let s = serde_json::to_string(&v).unwrap();
-    assert!(s.contains("users.name") || s.contains("teachers.name"), "{s}");
+    assert!(s.contains("orders_r.amount"), "应限定名返回: {s}");
+    assert!(s.contains("99"), "orders.amount=99 应在: {s}");
+
+    // filters 裸字段 status 主表已有（不触发）；用点号显式写法对照语义一致
+    let v2 = call(&server, json!({
+        "operation":"query","table":"users",
+        "select":["name","orders_r.amount"],
+        "filters":{"name":{"$contains":"张"}}}));
+    assert_eq!(v2["total"], json!(1), "显式点号对照: {v2}");
+    assert_eq!(v["data"][0], v2["data"][0], "推断与显式点号行为应一致");
 }
 
 // ══════════════════════════════════════════════════════════════════

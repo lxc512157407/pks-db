@@ -292,11 +292,51 @@ impl super::McpServer {
             .unwrap_or("")
             .to_string();
 
-        // 过滤条件：翻译数学运算符 → $ 运算符
+        // D7 歧义推断材料（spec §3.3 自动推断）：主表全字段集 + 一跳关联表
+        // 字段映射（首个命中表胜出——多表同名全返回形态属 JOIN 响应层）。
+        // filters 与 select 两处共用。
+        let main_field_names: std::collections::HashSet<String> = self
+            .db
+            .get_entity(&table)
+            .map(|e| e.fields.iter().map(|f| f.name.clone()).collect())
+            .unwrap_or_default();
+        let mut relation_fields: HashMap<String, String> = HashMap::new();
+        {
+            let adj = self.db.relation_graph.adjacency.read();
+            if let Some(edges) = adj.get(&table) {
+                for edge in edges {
+                    if let Some(entity) = self.db.get_entity(&edge.target_table) {
+                        for fld in &entity.fields {
+                            relation_fields
+                                .entry(fld.name.clone())
+                                .or_insert_with(|| edge.target_table.clone());
+                        }
+                    }
+                }
+            }
+        }
+        // 过滤条件：翻译数学运算符 → $ 运算符 + D7 歧义推断
+        //（裸字段不在主表、一跳关联表有同名 → 点号限定）
         let filters: HashMap<String, Value> = args
             .get("filters")
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .map(|f: HashMap<String, Value>| translate_filters(&f))
+            .and_then(|v| serde_json::from_value::<HashMap<String, Value>>(v.clone()).ok())
+            .map(|f| {
+                let rewritten: HashMap<String, Value> = f
+                    .into_iter()
+                    .map(|(k, v)| {
+                        if !k.contains('.')
+                            && !k.starts_with('$')
+                            && !main_field_names.contains(&k)
+                            && let Some(rel_table) = relation_fields.get(&k)
+                        {
+                            (format!("{rel_table}.{k}"), v)
+                        } else {
+                            (k, v)
+                        }
+                    })
+                    .collect();
+                translate_filters(&rewritten)
+            })
             .unwrap_or_default();
 
         // select 点号语法 → fields HashMap
@@ -320,15 +360,34 @@ impl super::McpServer {
             .map(|s| s.as_str())
             .collect();
         let has_object_fields = !main_object_fields.is_empty();
-        let fields: HashMap<String, Vec<String>> = args
-            .get("select")
-            .and_then(|v| v.as_array())
+        // D7（续）：select 裸字段的歧义推断——材料（main_field_names/
+        // relation_fields）已在上方 filters 块构建，此处仅改写数组：
+        // 裸字段 + 主表无此列 + 关联表有 → 点号限定名（触发跨表投影）
+        let select_arr: Option<Vec<Value>> = args.get("select").and_then(|v| v.as_array()).map(
+            |arr| {
+                arr.iter()
+                    .take(MAX_SELECT_FIELDS)
+                    .map(|item| match item.as_str() {
+                        // 无点号的裸字段 + 主表无此列 + 关联表有 → 限定名
+                        Some(s) if !s.contains('.') => {
+                            if !main_field_names.contains(s)
+                                && !main_object_fields.contains(s)
+                                && let Some(rel_table) = relation_fields.get(s)
+                            {
+                                json!(format!("{rel_table}.{s}"))
+                            } else {
+                                item.clone()
+                            }
+                        }
+                        _ => item.clone(),
+                    })
+                    .collect()
+            },
+        );
+        let fields: HashMap<String, Vec<String>> = select_arr
             .map(|arr| {
                 parse_select(
-                    &arr.iter()
-                        .take(MAX_SELECT_FIELDS)
-                        .cloned()
-                        .collect::<Vec<_>>(),
+                    &arr,
                     &table,
                     if main_object_refs.is_empty() {
                         None
