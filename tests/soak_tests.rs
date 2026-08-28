@@ -81,12 +81,17 @@ fn soak_mixed_workload_roundtrip() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(4096);
-    // 节流：控制 24h 累计库存量在内存预算内（write-heavy 无删除口径）。
-    // 默认 100ms/轮 × 50 行 × ~80B/行 × 86400s/天 ≈ 3.4GB < 4GB 预算。
+    // 节流 + 批大小：控制 24h 累计库存量在内存预算内（write-heavy 无删除）。
+    // 实测每行常驻 ~4.2KB（PAX 块 padding+索引+值枚举，写放大 ~52x——见
+    // 浸泡报告）；24h 档推荐 batch=10 × interval=1200ms ≈ 72 万行 ≈ 3.9GB。
     let round_interval_ms: u64 = std::env::var("SOAK_ROUND_INTERVAL_MS")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(100);
+    let batch_rows: usize = std::env::var("SOAK_BATCH_ROWS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(50);
     let deadline = Instant::now() + Duration::from_secs(dur_secs);
 
     let db = PksDbBuilder::memory().with_admin_enabled(true).build().unwrap();
@@ -114,28 +119,29 @@ fn soak_mixed_workload_roundtrip() {
     let start = Instant::now();
 
     while Instant::now() < deadline {
-        // ① 批量 insert 主表（50 行）
-        let mut rows = Vec::with_capacity(50);
-        for _ in 0..50 {
+        // ① 批量 insert 主表（batch_rows 行）
+        let mut rows = Vec::with_capacity(batch_rows);
+        for _ in 0..batch_rows {
             next_id += 1;
             rows.push(json!({"id": next_id, "grp": next_id % 100,
                 "val": format!("v{next_id}-{}", "x".repeat(64))}));
         }
         let r = call(&server, json!({"operation":"insert","table":"soak_main","data":rows}));
         assert_eq!(r["status"], "success", "轮 {rounds} 插入: {r}");
-        live_main += 50;
+        live_main += batch_rows as i64;
         ops_total += 1;
 
-        // ② insert 边表（10 行）
-        let mut srows = Vec::with_capacity(10);
-        for _ in 0..10 {
+        // ② insert 边表（主批 1/5，比例 5:1）
+        let side_rows = (batch_rows / 5).max(1);
+        let mut srows = Vec::with_capacity(side_rows);
+        for _ in 0..side_rows {
             next_id += 1;
             srows.push(json!({"sid": next_id, "grp": next_id % 100,
                 "note": format!("n{next_id}")}));
         }
         let r = call(&server, json!({"operation":"insert","table":"soak_side","data":srows}));
         assert_eq!(r["status"], "success", "轮 {rounds} 边插入: {r}");
-        live_side += 10;
+        live_side += side_rows as i64;
         ops_total += 1;
 
         // ③ 过滤查询（grp 命中约 1% 行）
@@ -153,7 +159,7 @@ fn soak_mixed_workload_roundtrip() {
 
         // ⑤ 点查（最新插入行的精确命中——读写混合热路径）
         let r = call(&server, json!({"operation":"query","table":"soak_main",
-            "filters":{"id": next_id - 50}, "select":["id","val"]}));
+            "filters":{"id": next_id - batch_rows as i64}, "select":["id","val"]}));
         assert_eq!(r["status"], "success", "轮 {rounds} 点查: {r}");
         ops_total += 1;
 
