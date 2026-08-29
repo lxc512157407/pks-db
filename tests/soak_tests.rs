@@ -116,6 +116,11 @@ fn soak_mixed_workload_roundtrip() {
     let mut rounds: u64 = 0;
     let mut peak_mem = sample_mem_mb();
     let mut ops_total: u64 = 0;
+    // 分相延迟（排除 harness 节流 sleep 的引擎侧真实时延）：写=批插一次，
+    // 读=过滤+投影+点查三次。漂移监控用——绝对值受进程内测试影响仅供参考。
+    let mut write_us_sum: u64 = 0;
+    let mut read_us_sum: u64 = 0;
+    let mut read_n: u64 = 0;
     let start = Instant::now();
 
     while Instant::now() < deadline {
@@ -126,7 +131,9 @@ fn soak_mixed_workload_roundtrip() {
             rows.push(json!({"id": next_id, "grp": next_id % 100,
                 "val": format!("v{next_id}-{}", "x".repeat(64))}));
         }
+        let w0 = Instant::now();
         let r = call(&server, json!({"operation":"insert","table":"soak_main","data":rows}));
+        write_us_sum += w0.elapsed().as_micros() as u64;
         assert_eq!(r["status"], "success", "轮 {rounds} 插入: {r}");
         live_main += batch_rows as i64;
         ops_total += 1;
@@ -146,20 +153,29 @@ fn soak_mixed_workload_roundtrip() {
 
         // ③ 过滤查询（grp 命中约 1% 行）
         let g = (rounds as i64) % 100;
+        let t0 = Instant::now();
         let r = call(&server, json!({"operation":"query","table":"soak_main",
             "filters":{"grp": g}}));
+        read_us_sum += t0.elapsed().as_micros() as u64;
+        read_n += 1;
         assert_eq!(r["status"], "success", "轮 {rounds} 查询: {r}");
         ops_total += 1;
 
         // ④ 投影查询
+        let t0 = Instant::now();
         let r = call(&server, json!({"operation":"query","table":"soak_main",
             "select":["id","val"],"filters":{"grp": g}}));
+        read_us_sum += t0.elapsed().as_micros() as u64;
+        read_n += 1;
         assert_eq!(r["status"], "success", "轮 {rounds} 投影: {r}");
         ops_total += 1;
 
         // ⑤ 点查（最新插入行的精确命中——读写混合热路径）
+        let t0 = Instant::now();
         let r = call(&server, json!({"operation":"query","table":"soak_main",
             "filters":{"id": next_id - batch_rows as i64}, "select":["id","val"]}));
+        read_us_sum += t0.elapsed().as_micros() as u64;
+        read_n += 1;
         assert_eq!(r["status"], "success", "轮 {rounds} 点查: {r}");
         ops_total += 1;
 
@@ -189,8 +205,11 @@ fn soak_mixed_workload_roundtrip() {
                 panic!("轮 {rounds} 内存 {m}MB 超预算 {mem_budget_mb}MB");
             }
             println!(
-                "[soak] t={:.0}s rounds={rounds} live_main={live_main} mem={m}MB peak={peak_mem}MB",
-                start.elapsed().as_secs_f32()
+                "[soak] t={:.0}s rounds={rounds} live_main={live_main} mem={m}MB peak={peak_mem}MB \
+                 lat: w={:.1}ms r={:.1}ms",
+                start.elapsed().as_secs_f32(),
+                write_us_sum as f64 / rounds as f64 / 1000.0,
+                read_us_sum as f64 / read_n.max(1) as f64 / 1000.0
             );
         }
     }
@@ -204,7 +223,9 @@ fn soak_mixed_workload_roundtrip() {
     println!(
         "[soak] DONE duration={dur_secs}s rounds={rounds} ops={ops_total} \
          live_main={live_main} live_side={live_side} peak_mem={peak_mem}MB \
-         throughput={:.1} ops/s",
+         lat: w_avg={:.1}ms r_avg={:.1}ms harness_tput={:.1} ops/s",
+        write_us_sum as f64 / rounds as f64 / 1000.0,
+        read_us_sum as f64 / read_n.max(1) as f64 / 1000.0,
         ops_total as f64 / dur_secs as f64
     );
 }
