@@ -103,7 +103,11 @@ fn main() {
         idxw.write_all(&key_min.to_le_bytes()).unwrap();
         idxw.write_all(&key_max.to_le_bytes()).unwrap();
 
-        cursor += consumed + if is_v3 { 4 } else { 0 }; // v3 帧多 4B CRC 前缀
+        // v3 读者的 consumed 已含 4B CRC 前缀（read_pax_block_v3_from_slice
+        // 返回 consumed+4）；旧版此处再 +4 = 每块多跳 4B，块 1 起错位读出
+        // 垃圾 enc_tag（2026-08-29 SF10 lineitem 首块 'string payload
+        // truncated' 实证）。v1/v2 帧无 CRC，consumed 本来就是全量。
+        cursor += consumed;
         if (i + 1) % 5000 == 0 {
             eprintln!("  {}/{} 块", i + 1, entries.len());
         }
