@@ -859,6 +859,38 @@ pub fn lazy_block_chunk(
         .filter(|&o| !exclude_keys.contains(&block.keys[o]))
         .collect();
 
+    // plan38 S3 快路径：无 delta 排除（live = 全行恒等）时整列 Arc 共享直出
+    // （省 gather 逐值拷贝；TPC-H 全表扫恒命中）。lazy 块解压即消（deleted
+    // 恒 false、pending 恒空），天然满足 shared_chunk_column 的干净块前提；
+    // backing 不在共享集的列回退 gather，值映射语义零偏差。
+    if exclude_keys.is_empty() {
+        let mut columns: Vec<ChunkColumn> = Vec::with_capacity(col_indices.len());
+        let all_rows: Vec<usize> = (0..n).collect();
+        for &col_idx in &col_indices {
+            if col_idx == usize::MAX || col_idx >= block.columns.len() {
+                columns.push(ChunkColumn::Compact(vec![
+                    pks_common::value::CompactValue::Null;
+                    n
+                ]));
+                continue;
+            }
+            match shared_chunk_column(&block.columns[col_idx]) {
+                Some(col) => columns.push(col),
+                None => columns.push(gather_typed_column(
+                    &block.columns[col_idx],
+                    &all_rows,
+                    &field_types,
+                    col_idx,
+                )),
+            }
+        }
+        return pks_common::storage_backend::ColumnarChunk {
+            keys: block.keys.clone(),
+            columns,
+            field_names: proj_fields_lazy(fields, field_names),
+        };
+    }
+
     let mut columns: Vec<ChunkColumn> = Vec::with_capacity(col_indices.len());
     for &col_idx in &col_indices {
         if col_idx == usize::MAX || col_idx >= block.columns.len() {
@@ -876,15 +908,21 @@ pub fn lazy_block_chunk(
             col_idx,
         ));
     }
-    let proj_fields: Vec<String> = if fields.is_empty() {
-        field_names
-    } else {
-        fields.to_vec()
-    };
+    let proj_fields: Vec<String> = proj_fields_lazy(fields, field_names);
     pks_common::storage_backend::ColumnarChunk {
         keys: live.iter().map(|&o| block.keys[o]).collect(),
         columns,
         field_names: proj_fields,
+    }
+}
+
+/// lazy_block_chunk 的投影字段名（两条路径共用）：fields 空 = 全列。
+#[inline]
+fn proj_fields_lazy(fields: &[String], field_names: Vec<String>) -> Vec<String> {
+    if fields.is_empty() {
+        field_names
+    } else {
+        fields.to_vec()
     }
 }
 

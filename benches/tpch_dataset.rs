@@ -48,8 +48,24 @@ fn dataset_root() -> std::path::PathBuf {
         .unwrap_or_else(|_| std::path::PathBuf::from("benches/tpch_data"))
 }
 
+/// A/B 压缩档位（plan36 §11.10）：**lz4 为默认档**（2026-08-29 扶正：SF=300
+/// 终验 22✓ -30%、磁盘零代价）；TPCH_CODEC=zstd 可切回对照档。目录约定：
+/// 默认 lz4 落 {sf}/，zstd 档落 {sf}_zstd/，互不覆盖。
+fn codec_pair() -> (&'static str, CompressionAlgo) {
+    match std::env::var("TPCH_CODEC").as_deref() {
+        Ok("zstd") => ("zstd", CompressionAlgo::Zstd),
+        _ => ("lz4", CompressionAlgo::Lz4),
+    }
+}
+
 fn dataset_dir(sf: u64) -> std::path::PathBuf {
-    dataset_root().join(sf.to_string())
+    let (codec, _) = codec_pair();
+    let suffix = if codec == "lz4" {
+        String::new()
+    } else {
+        format!("_{codec}")
+    };
+    dataset_root().join(format!("{sf}{suffix}"))
 }
 
 /// 指纹是否命中（数据集可复用）。任何字段不匹配 → 重物化。
@@ -278,12 +294,13 @@ pub fn materialize_dataset(sf: u64) -> std::io::Result<std::path::PathBuf> {
     }
 
     let mut total_bytes = 0u64;
+    let (_, codec_algo) = codec_pair();
     for (name, rows, entity, row_gen) in specs {
         let pax_path = final_dir.join(format!("{name}.pax"));
         println!("  ▶ 物化 {name}（{rows} 行）...");
         let start = std::time::Instant::now();
         let mut writer =
-            PaxStreamTableWriter::create(&pax_path, &entity, rows, CompressionAlgo::Zstd, true)?;
+            PaxStreamTableWriter::create(&pax_path, &entity, rows, codec_algo, true)?;
         row_gen(&mut |key, row| {
             writer.push_row(key, row).expect("push_row 失败——磁盘满？");
         });
@@ -301,7 +318,7 @@ pub fn materialize_dataset(sf: u64) -> std::io::Result<std::path::PathBuf> {
     let marker = DatasetMarker {
         gen_version: DATASET_GEN_VERSION,
         tpch_sf: sf,
-        codec: "zstd".into(),
+        codec: codec_pair().0.into(),
         tables: marker_tables(),
     };
     std::fs::write(
@@ -322,7 +339,7 @@ pub fn ensure_dataset(sf: u64) -> std::io::Result<std::path::PathBuf> {
     let expected = DatasetMarker {
         gen_version: DATASET_GEN_VERSION,
         tpch_sf: sf,
-        codec: "zstd".into(),
+        codec: codec_pair().0.into(),
         tables: marker_tables(),
     };
     if dataset_marker_matches(&dir, &expected) {

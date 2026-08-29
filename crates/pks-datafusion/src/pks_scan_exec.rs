@@ -63,6 +63,8 @@ pub struct PksScanExec {
     visible_fields: Vec<FieldDef>,
     schema: SchemaRef,
     properties: Arc<PlanProperties>,
+    /// plan38 C 案：下推谓词（物化前行级裁剪；FilterExec 保底）。空 = 无裁剪。
+    predicates: Vec<crate::datafusion::arrow_conv::ScanPredicate>,
 }
 
 impl PksScanExec {
@@ -87,6 +89,7 @@ impl PksScanExec {
             visible_fields,
             schema,
             properties,
+            predicates: Vec::new(),
         }
     }
 
@@ -102,6 +105,7 @@ impl PksScanExec {
         stream: Arc<crate::storage::pks_backend::pax_lazy_stream::LazyChunkStream>,
         fields: Vec<FieldDef>,
         schema: SchemaRef,
+        predicates: Vec<crate::datafusion::arrow_conv::ScanPredicate>,
     ) -> Self {
         let visible_fields: Vec<FieldDef> = fields.iter().filter(|f| !f.hidden).cloned().collect();
         let partitions = stream.partitions().max(1).min(MAX_PARTITIONS);
@@ -117,6 +121,7 @@ impl PksScanExec {
             visible_fields,
             schema,
             properties,
+            predicates,
         }
     }
 
@@ -215,6 +220,9 @@ impl ExecutionPlan for PksScanExec {
                 let stream = Arc::clone(stream);
                 use futures::StreamExt as _;
                 let schema = Arc::clone(&self.schema);
+                // plan38 C 案：物化前行级裁剪（谓词空 = 零开销直通；裁剪
+                // 失败变体保守放行，FilterExec 保底）
+                let predicates = self.predicates.clone();
                 // unfold 状态 = Option<ColumnarChunk>：Some = 缓存待转换，None = 需从流取
                 let unfold = futures::stream::unfold(
                     None,
@@ -222,6 +230,7 @@ impl ExecutionPlan for PksScanExec {
                         let visible_fields = visible_fields.clone();
                         let stream = Arc::clone(&stream);
                         let schema = Arc::clone(&schema);
+                        let predicates = predicates.clone();
                         async move {
                             let chunk = match stash_opt.take() {
                                 Some(c) => c,
@@ -237,6 +246,24 @@ impl ExecutionPlan for PksScanExec {
                                     }
                                     None => return None,
                                 },
+                            };
+                            let chunk = if predicates.is_empty() {
+                                chunk
+                            } else {
+                                // 借用求存活下标；有任何不可裁情形（缺列/不可比/
+                                // 全存活/prune 变体不支持）直通原 chunk——
+                                // FilterExec 保底，多扫不算错
+                                match crate::datafusion::arrow_conv::chunk_live_rows(
+                                    &chunk, &predicates,
+                                ) {
+                                    Some(live) if live.len() < chunk.num_rows() => {
+                                        crate::datafusion::arrow_conv::prune_chunk_by_rows(
+                                            &chunk, &live,
+                                        )
+                                        .unwrap_or(chunk)
+                                    }
+                                    _ => chunk,
+                                }
                             };
                             let rows = chunk.num_rows();
                             let result = if rows == 0 {

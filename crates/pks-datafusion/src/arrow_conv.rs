@@ -7,7 +7,7 @@
 
 use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::storage::pks_backend::decimal::parse_decimal_to_i128;
-use crate::storage::pks_backend::{ChunkColumn, CompactValue, Row};
+use crate::storage::pks_backend::{ChunkColumn, ColumnarChunk, CompactValue, Row};
 use datafusion::arrow::array::{
     Array, ArrayDataBuilder, ArrayRef, BinaryArray, BooleanArray, Decimal128Array, Float64Array,
     Int64Array, StringArray, make_array,
@@ -152,6 +152,460 @@ impl ColumnMapping {
 /// chunk 缺列）逐列回落 [`build_column_from_chunk`] / [`build_column`] 借用路径。
 /// 调用方须在转换后不再使用 chunk（消费语义）；fields 中同名列重复属
 /// EntityDef 层已排除的非法输入，本函数按"第二次出现视为缺列"处理。
+/// plan38 S6：小 chunk 合并成大 chunk（PksScanExec 攒批用）。
+///
+/// 物理块 ~1024 行，DataFusion 算子（join probe/聚合）按批付固定开销——
+/// 5860 个小批 vs 地板 1M 大批的批开销差千倍。这里把多个 chunk 逐列拼接
+/// 到目标行数，再走一次 Arrow 转换。Shared 变体（Arc 共享列）转 owned
+/// 拼接——马上要进 Arrow，Arc 的共享优势只对单列直出有意义，跨 chunk
+/// 必然 concat。
+///
+/// 等价性：纯数据搬运，值/顺序/nulls 逐值不变；field_names 取首个 chunk
+/// 的（流内同表同投影，调用方保证）；keys 顺序拼接。
+/// plan38 S6 实验遗留（2026-08-29 攒批否决，未接线）：小 chunk 合并成
+/// 大 chunk 的列拼接实现。实验结论：Shared→owned 克隆 O(n) 税 > 批开销
+/// 节省（Q1 53→154ms，-3x），PksScanExec 已回退单 chunk 直出。保留本
+/// 实现 + 单测语义，供 C 案（谓词下推后存活行重组）零拷贝版参考。
+///
+/// 等价性：纯数据搬运，值/顺序/nulls 逐值不变；field_names 取首个 chunk
+/// 的（流内同表同投影，调用方保证）；keys 顺序拼接。
+/// 返回 Err(原组)：任一列形态不可拼（缺列/跨变体）——调用方回退逐 chunk。
+#[allow(dead_code)]
+pub fn merge_columnar_chunks(
+    chunks: Vec<ColumnarChunk>,
+) -> Result<ColumnarChunk, Vec<ColumnarChunk>> {
+    use crate::storage::pks_backend::ChunkColumn;
+    if chunks.len() == 1 {
+        return Ok(chunks.into_iter().next().expect("len==1 checked"));
+    }
+    let n_total: usize = chunks.iter().map(|c| c.num_rows()).sum();
+    let field_names = chunks[0].field_names.clone();
+
+    let merge_one = |col_idx: usize| -> Option<ChunkColumn> {
+        let mut acc: Option<ChunkColumn> = None;
+        for c in &chunks {
+            let src = c.columns.get(col_idx)?; // 缺列 = 放弃合并
+            let piece = match src {
+                ChunkColumn::I64 { values, nulls } => ChunkColumn::I64 {
+                    values: values.clone(),
+                    nulls: nulls.clone(),
+                },
+                ChunkColumn::U64 { values, nulls } => ChunkColumn::U64 {
+                    values: values.clone(),
+                    nulls: nulls.clone(),
+                },
+                ChunkColumn::F64 { values, nulls } => ChunkColumn::F64 {
+                    values: values.clone(),
+                    nulls: nulls.clone(),
+                },
+                ChunkColumn::Bool { values, nulls } => ChunkColumn::Bool {
+                    values: values.clone(),
+                    nulls: nulls.clone(),
+                },
+                ChunkColumn::VarStr { bytes, offsets, nulls } => ChunkColumn::VarStr {
+                    bytes: bytes.clone(),
+                    offsets: offsets.clone(),
+                    nulls: nulls.clone(),
+                },
+                ChunkColumn::Decimal128 { values, scale, nulls } => ChunkColumn::Decimal128 {
+                    values: values.clone(),
+                    scale: *scale,
+                    nulls: nulls.clone(),
+                },
+                ChunkColumn::Compact(v) => ChunkColumn::Compact(v.clone()),
+                ChunkColumn::SharedI64 { values, nulls } => ChunkColumn::I64 {
+                    values: values.as_ref().clone(),
+                    nulls: nulls.as_ref().clone(),
+                },
+                ChunkColumn::SharedF64 { values, nulls } => ChunkColumn::F64 {
+                    values: values.as_ref().clone(),
+                    nulls: nulls.as_ref().clone(),
+                },
+                ChunkColumn::SharedBool { values, nulls } => ChunkColumn::Bool {
+                    values: values.as_ref().clone(),
+                    nulls: nulls.as_ref().clone(),
+                },
+                ChunkColumn::SharedDecimal128 { values, scale, nulls } => {
+                    ChunkColumn::Decimal128 {
+                        values: values.as_ref().clone(),
+                        scale: *scale,
+                        nulls: nulls.as_ref().clone(),
+                    }
+                }
+                // SharedVarStr 的 VarLenBuffer 自带 offsets——转 owned 可拼
+                ChunkColumn::SharedVarStr { buf, nulls } => ChunkColumn::VarStr {
+                    bytes: buf.raw_bytes().to_vec(),
+                    offsets: buf.offsets().to_vec(),
+                    nulls: nulls.as_ref().clone(),
+                },
+            };
+            acc = Some(match acc {
+                None => piece,
+                Some(mut a) => {
+                    concat_chunk_column(&mut a, &piece)?;
+                    a
+                }
+            });
+        }
+        acc
+    };
+
+    let mut merged_cols: Vec<ChunkColumn> = Vec::with_capacity(field_names.len());
+    for col_idx in 0..field_names.len() {
+        match merge_one(col_idx) {
+            Some(col) => merged_cols.push(col),
+            // 任一列不可拼：整体放弃，原组返还（调用方逐 chunk 回退）
+            None => return Err(chunks),
+        }
+    }
+    let mut keys = Vec::with_capacity(n_total);
+    for c in &chunks {
+        keys.extend_from_slice(&c.keys);
+    }
+    Ok(ColumnarChunk {
+        keys,
+        columns: merged_cols,
+        field_names,
+    })
+}
+
+/// 两列拼接（原地 append b 到 a）。类型不匹配返回 None（调用方放弃合并）。
+fn concat_chunk_column(
+    a: &mut crate::storage::pks_backend::ChunkColumn,
+    b: &crate::storage::pks_backend::ChunkColumn,
+) -> Option<()> {
+    use crate::storage::pks_backend::ChunkColumn as CC;
+    match (a, b) {
+        (CC::I64 { values: va, nulls: na }, CC::I64 { values: vb, nulls: nb }) => {
+            va.extend_from_slice(vb);
+            na.extend_from_slice(nb);
+        }
+        (CC::U64 { values: va, nulls: na }, CC::U64 { values: vb, nulls: nb }) => {
+            va.extend_from_slice(vb);
+            na.extend_from_slice(nb);
+        }
+        (CC::F64 { values: va, nulls: na }, CC::F64 { values: vb, nulls: nb }) => {
+            va.extend_from_slice(vb);
+            na.extend_from_slice(nb);
+        }
+        (CC::Bool { values: va, nulls: na }, CC::Bool { values: vb, nulls: nb }) => {
+            va.extend_from_slice(vb);
+            na.extend_from_slice(nb);
+        }
+        (
+            CC::VarStr {
+                bytes: ba,
+                offsets: oa,
+                nulls: na,
+            },
+            CC::VarStr {
+                bytes: bb,
+                offsets: ob,
+                nulls: nb,
+            },
+        ) => {
+            let base = *oa.last()? as usize;
+            for &o in &ob[1..] {
+                oa.push((base + o as usize) as u32);
+            }
+            ba.extend_from_slice(bb);
+            na.extend_from_slice(nb);
+        }
+        (
+            CC::Decimal128 {
+                values: va, nulls: na, ..
+            },
+            CC::Decimal128 {
+                values: vb, nulls: nb, ..
+            },
+        ) => {
+            va.extend_from_slice(vb);
+            na.extend_from_slice(nb);
+        }
+        (CC::Compact(va), CC::Compact(vb)) => va.extend_from_slice(vb),
+        _ => return None, // 跨变体拼接：语义不保（如 I64 vs SharedI64 已在入口归一，此处兜底）
+    }
+    Some(())
+}
+
+/// plan38 C 案：ISO 日期串 "YYYY-MM-DD" → Date32 日序数（Hinnant
+/// days_from_civil）。非法格式返回 None（调用方不下推该谓词）。
+/// 与 tpch_bench days_to_iso 互为逆变换（数据集 Date32 化同源）。
+pub fn iso_to_days(s: &str) -> Option<i32> {
+    let bytes = s.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    let digit = |r: std::ops::Range<usize>| -> Option<i32> {
+        let mut v = 0i32;
+        for &b in &bytes[r] {
+            if !b.is_ascii_digit() {
+                return None;
+            }
+            v = v * 10 + (b - b'0') as i32;
+        }
+        Some(v)
+    };
+    let y = digit(0..4)?;
+    let m = digit(5..7)?;
+    let d = digit(8..10)?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    // days_from_civil（Hinnant）：月份移位（3 月为年首）后 era 压缩
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 } as i32;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146097 + doe - 719468)
+}
+
+// ========================================================================
+// plan38 C 案：谓词下推——chunk→Arrow 物化前行级裁剪
+// ========================================================================
+
+/// 下推谓词（列 op 标量常量；AND 语义）。DataFusion FilterExec 保留兜底
+/// （provider 声明 Inexact），此处过滤是精确的——重复过滤幂等，多扫不算错。
+#[derive(Debug, Clone)]
+pub struct ScanPredicate {
+    /// chunk.field_names 中的列名
+    pub column: String,
+    pub op: PredicateOp,
+    /// 值以 f64/i64/bool/str 统一承载（I64/F64 列互比走 f64 域，列类型与
+    /// 字面量类型不匹配时该谓词不参与（build 时已按 FieldType 预筛））
+    pub value: PredValue,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PredicateOp {
+    Eq,
+    NotEq,
+    Lt,
+    LtEq,
+    Gt,
+    GtEq,
+}
+
+#[derive(Debug, Clone)]
+pub enum PredValue {
+    F64(f64),
+    I64(i64),
+    Bool(bool),
+    Str(String),
+}
+
+/// 对一个 chunk 应用全部谓词，返回存活行下标（不满足任一谓词的行被裁掉）。
+///
+/// 谓词列缺列 / 类型不可比 → 整 chunk 放行（保守多扫不算错，FilterExec
+/// 兜底）。null 行不满足任何比较谓词（与 SQL 三值逻辑一致：NULL 比较
+/// 结果 UNKNOWN → FilterExec 剔除；此处提前剔除等价）。
+pub fn chunk_live_rows(
+    chunk: &crate::storage::pks_backend::ColumnarChunk,
+    preds: &[ScanPredicate],
+) -> Option<Vec<usize>> {
+    use crate::storage::pks_backend::ChunkColumn;
+    if preds.is_empty() {
+        return None; // 无谓词：调用方直通
+    }
+    let n = chunk.num_rows();
+    let mut live: Vec<bool> = vec![true; n];
+    for p in preds {
+        let col_idx = chunk.field_names.iter().position(|nm| *nm == p.column)?;
+        let col = chunk.columns.get(col_idx)?;
+        match col {
+            ChunkColumn::I64 { values, nulls } => {
+                let (rv, is_int) = match &p.value {
+                    PredValue::I64(v) => (*v as f64, true),
+                    PredValue::F64(v) => (*v, false),
+                    _ => return None, // 字符串/bool 对数值列：不可比，放行整 chunk
+                };
+                let _ = is_int;
+                for i in 0..n {
+                    if live[i]
+                        && !nulls.get(i).copied().unwrap_or(true)
+                        && !cmp_f64(values[i] as f64, rv, p.op)
+                    {
+                        live[i] = false;
+                    }
+                }
+            }
+            ChunkColumn::SharedI64 { values, nulls } => {
+                let rv = match &p.value {
+                    PredValue::I64(v) => *v as f64,
+                    PredValue::F64(v) => *v,
+                    _ => return None,
+                };
+                for i in 0..n {
+                    if live[i]
+                        && !nulls.get(i).copied().unwrap_or(true)
+                        && !cmp_f64(values[i] as f64, rv, p.op)
+                    {
+                        live[i] = false;
+                    }
+                }
+            }
+            ChunkColumn::F64 { values, nulls } => {
+                let rv = match &p.value {
+                    PredValue::I64(v) => *v as f64,
+                    PredValue::F64(v) => *v,
+                    _ => return None,
+                };
+                for i in 0..n {
+                    if live[i]
+                        && !nulls.get(i).copied().unwrap_or(true)
+                        && !cmp_f64(values[i], rv, p.op)
+                    {
+                        live[i] = false;
+                    }
+                }
+            }
+            ChunkColumn::SharedF64 { values, nulls } => {
+                let rv = match &p.value {
+                    PredValue::I64(v) => *v as f64,
+                    PredValue::F64(v) => *v,
+                    _ => return None,
+                };
+                for i in 0..n {
+                    if live[i]
+                        && !nulls.get(i).copied().unwrap_or(true)
+                        && !cmp_f64(values[i], rv, p.op)
+                    {
+                        live[i] = false;
+                    }
+                }
+            }
+            ChunkColumn::VarStr { bytes, offsets, nulls } => {
+                // 字符串列只支持 Eq/NotEq（范围取段成本高，交 FilterExec）
+                if !matches!(p.op, PredicateOp::Eq | PredicateOp::NotEq) {
+                    return None;
+                }
+                let sv = match &p.value {
+                    PredValue::Str(s) => s.as_bytes(),
+                    _ => return None,
+                };
+                for i in 0..n {
+                    if !live[i] {
+                        continue;
+                    }
+                    if nulls.get(i).copied().unwrap_or(true) {
+                        live[i] = false;
+                        continue;
+                    }
+                    let seg = &bytes[offsets[i] as usize..offsets[i + 1] as usize];
+                    let hit = seg == sv;
+                    if (p.op == PredicateOp::Eq) != hit {
+                        live[i] = false;
+                    }
+                }
+            }
+            ChunkColumn::SharedVarStr { buf, nulls } => {
+                if !matches!(p.op, PredicateOp::Eq | PredicateOp::NotEq) {
+                    return None;
+                }
+                let sv = match &p.value {
+                    PredValue::Str(s) => s.as_bytes(),
+                    _ => return None,
+                };
+                let bytes = buf.raw_bytes();
+                let offs = buf.offsets();
+                for i in 0..n {
+                    if !live[i] {
+                        continue;
+                    }
+                    if nulls.get(i).copied().unwrap_or(true) {
+                        live[i] = false;
+                        continue;
+                    }
+                    let seg = &bytes[offs[i] as usize..offs[i + 1] as usize];
+                    let hit = seg == sv;
+                    if (p.op == PredicateOp::Eq) != hit {
+                        live[i] = false;
+                    }
+                }
+            }
+            // 其余变体（Bool/Decimal/Compact…）：不在本刀覆盖面，整 chunk
+            // 放行交 FilterExec（保守多扫不算错）
+            _ => return None,
+        }
+    }
+    Some((0..n).filter(|&i| live[i]).collect())
+}
+
+#[inline]
+fn cmp_f64(a: f64, b: f64, op: PredicateOp) -> bool {
+    match op {
+        PredicateOp::Eq => a == b,
+        PredicateOp::NotEq => a != b,
+        PredicateOp::Lt => a < b,
+        PredicateOp::LtEq => a <= b,
+        PredicateOp::Gt => a > b,
+        PredicateOp::GtEq => a >= b,
+    }
+}
+
+/// 按存活下标裁剪 chunk（行子集重组：values/nulls/keys 同步裁）。
+/// 借用输入返回新 chunk（调用侧保留原 chunk 兜底）。None = 裁剪不可行
+/// （变体不在覆盖面），调用方直通原 chunk（FilterExec 保底）。
+pub fn prune_chunk_by_rows(
+    chunk: &crate::storage::pks_backend::ColumnarChunk,
+    live: &[usize],
+) -> Option<crate::storage::pks_backend::ColumnarChunk> {
+    use crate::storage::pks_backend::ChunkColumn;
+    if live.is_empty() {
+        // 全裁：0 行 chunk（列结构保留，field_names 不变）
+        return Some(crate::storage::pks_backend::ColumnarChunk {
+            keys: Vec::new(),
+            columns: chunk
+                .columns
+                .iter()
+                .map(|c| match c {
+                    ChunkColumn::I64 { .. } => Some(ChunkColumn::I64 {
+                        values: Vec::new(),
+                        nulls: Vec::new(),
+                    }),
+                    ChunkColumn::F64 { .. } => Some(ChunkColumn::F64 {
+                        values: Vec::new(),
+                        nulls: Vec::new(),
+                    }),
+                    _ => None, // 变体面按需扩
+                })
+                .collect::<Option<Vec<_>>>()?,
+            field_names: chunk.field_names.clone(),
+        });
+    }
+    let keys: Vec<i64> = live.iter().map(|&i| chunk.keys[i]).collect();
+    let mut columns = Vec::with_capacity(chunk.columns.len());
+    for col in &chunk.columns {
+        columns.push(match col {
+            ChunkColumn::I64 { values, nulls } => ChunkColumn::I64 {
+                values: live.iter().map(|&i| values[i]).collect(),
+                nulls: live.iter().map(|&i| nulls[i]).collect(),
+            },
+            ChunkColumn::SharedI64 { values, nulls } => ChunkColumn::I64 {
+                values: live.iter().map(|&i| values[i]).collect(),
+                nulls: live.iter().map(|&i| nulls[i]).collect(),
+            },
+            ChunkColumn::F64 { values, nulls } => ChunkColumn::F64 {
+                values: live.iter().map(|&i| values[i]).collect(),
+                nulls: live.iter().map(|&i| nulls[i]).collect(),
+            },
+            ChunkColumn::SharedF64 { values, nulls } => ChunkColumn::F64 {
+                values: live.iter().map(|&i| values[i]).collect(),
+                nulls: live.iter().map(|&i| nulls[i]).collect(),
+            },
+            // 其余变体：裁剪不可行——调用方退回原 chunk（多扫不算错）
+            _ => return None,
+        });
+    }
+    Some(crate::storage::pks_backend::ColumnarChunk {
+        keys,
+        columns,
+        field_names: chunk.field_names.clone(),
+    })
+}
+
 pub fn columnar_chunk_into_record_batch(
     chunk: crate::storage::pks_backend::ColumnarChunk,
     visible_fields: &[FieldDef],

@@ -224,9 +224,21 @@ impl TableProvider for PksTableProvider {
                 .transpose()?
                 .flatten();
             if let Some((stream, _)) = stream {
+                // plan38 C 案（2026-08-29 实验后默认关闭）：谓词物化前裁剪在
+                // TPC-H 实测负优化（1516 vs 1413ms，-7%）——TPC-H 谓词高命中
+                // （Q1 l_shipdate<= 命中 98%），600 万次谓词求值成本 > 裁 2%
+                // 行的物化节省；Q4/Q20 的 0 行来自 join 后过滤非 scan 谓词。
+                // 谓词裁剪对低命中负载（点查类）才赚——PKS_PRED_PUSHDOWN=1
+                // 显式开启（值级 diff 22✓ 语义已验证）。
+                let predicates = if std::env::var("PKS_PRED_PUSHDOWN").ok().as_deref() == Some("1")
+                {
+                    build_scan_predicates(filters, &out_fields)
+                } else {
+                    Vec::new()
+                };
                 return Ok(Arc::new(
                     crate::datafusion::pks_scan_exec::PksScanExec::new_streaming(
-                        stream, out_fields, schema,
+                        stream, out_fields, schema, predicates,
                     ),
                 ));
             }
@@ -970,6 +982,77 @@ fn bound_key(b: &RangeBound) -> f64 {
 
 /// 尝试把单个 DataFusion `Expr` 比较谓词翻成 `(列名, "$op", 值)`。
 /// 支持 `列 op 字面量`（=,!=,<,<=,>,>=）；字面量在左 / 列 op 列 / 其它返回 None（DataFusion 兜底）。
+/// plan38 C 案：`列 op 标量` 谓词 → ScanPredicate（PksScanExec 物化前裁剪）。
+/// 复用 try_push_filter_with_scalar 的解析（列在左、六算子）；按 FieldType
+/// 预筛可比性（I64/F64/Date 数值域；String 仅 Eq/NotEq）。解析不出的谓词
+/// 静默跳过（FilterExec 兜底）。Date 字面量（Utf8 'YYYY-MM-DD'）由 scan 侧
+/// build_range_hints 同款 Date32 语义处理——此处仅数值/字符串直比，Date 列
+/// 经 FieldType::Date 走 i64 域（字面量 ISO 串转日序数，转换失败跳过该谓词）。
+fn build_scan_predicates(
+    filters: &[Expr],
+    out_fields: &[crate::entity::FieldDef],
+) -> Vec<crate::datafusion::arrow_conv::ScanPredicate> {
+    use crate::datafusion::arrow_conv::{PredValue, PredicateOp, ScanPredicate};
+    let mut out = Vec::new();
+    for f in filters {
+        let Some((col, op, _json, scalar)) = try_push_filter_with_scalar(f) else {
+            continue;
+        };
+        // 谓词列必须在输出列集（DataFusion 语义：FilterExec 引用投影列；
+        // hidden 列 / 被裁列不参与）
+        let Some(fd) = out_fields.iter().find(|fd| fd.name == col) else {
+            continue;
+        };
+        let op = match op.as_str() {
+            "$eq" => PredicateOp::Eq,
+            "$ne" => PredicateOp::NotEq,
+            "$lt" => PredicateOp::Lt,
+            "$lte" => PredicateOp::LtEq,
+            "$gt" => PredicateOp::Gt,
+            "$gte" => PredicateOp::GtEq,
+            _ => continue,
+        };
+        let value = match (&fd.field_type, scalar) {
+            // 数值域列：Int/Float 字面量皆入 f64 域比较
+            (
+                crate::entity::FieldType::I64
+                | crate::entity::FieldType::Serial
+                | crate::entity::FieldType::F64,
+                datafusion::scalar::ScalarValue::Int64(Some(v)),
+            ) => PredValue::F64(*v as f64),
+            (
+                crate::entity::FieldType::I64
+                | crate::entity::FieldType::Serial
+                | crate::entity::FieldType::F64,
+                datafusion::scalar::ScalarValue::Float64(Some(v)),
+            ) => PredValue::F64(*v),
+            // Date 列（Date32 日序数）：ISO 串字面量 → days 转换（与
+            // build_range_hints 同源语义；转换失败不下推该谓词）
+            (
+                crate::entity::FieldType::Date,
+                datafusion::scalar::ScalarValue::Utf8(Some(s)),
+            ) => match crate::datafusion::arrow_conv::iso_to_days(s) {
+                Some(d) => PredValue::F64(d as f64),
+                None => continue,
+            },
+            // 字符串列：仅等值/不等
+            (
+                crate::entity::FieldType::String | crate::entity::FieldType::Enum { .. },
+                datafusion::scalar::ScalarValue::Utf8(Some(s)),
+            ) if matches!(op, PredicateOp::Eq | PredicateOp::NotEq) => {
+                PredValue::Str(s.clone())
+            }
+            _ => continue, // 类型不匹配：不下推（FilterExec 兜底）
+        };
+        out.push(ScanPredicate {
+            column: col,
+            op,
+            value,
+        });
+    }
+    out
+}
+
 fn try_push_filter(expr: &Expr) -> Option<(String, String, serde_json::Value)> {
     let (col, op, value, _lit) = try_push_filter_with_scalar(expr)?;
     Some((col, op, value))
