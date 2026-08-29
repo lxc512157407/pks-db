@@ -22,6 +22,14 @@ RED_LIST=()
 TOTAL_PASS=0
 
 for c in $CRATES; do
+  c=$(echo "$c" | tr -d '\r')  # Windows python print 出 CRLF——剥回车防 cargo 报非法包名
+  # 无 [lib] 段的纯 bin 包（如 scripts/gen_data）跳过：探测一次，报
+  # "no library targets" 即跳（比解析 manifest 简单可靠）
+  probe=$(cargo test -p "$c" --lib --no-run 2>&1 || true)
+  if echo "$probe" | grep -q 'no library targets'; then
+    echo "── $c ──（跳过：纯 bin 包无 --lib target）"
+    continue
+  fi
   echo "── $c ──────────────────────────────────"
   if out=$(cargo test -p "$c" --lib -- --test-threads=2 2>&1); then
     pass=$(echo "$out" | grep -oE '[0-9]+ passed' | head -1)
