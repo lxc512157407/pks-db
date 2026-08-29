@@ -26,6 +26,8 @@ tempfile = "3"
 tracing = "0.1"
 parking_lot = "0.12"
 zstd = "0.13"
+# 编译期循环展开（FORBP 解包内核单态化用，同 parquet bit_pack.rs 手法）
+seq-macro = "0.3"
 crc32fast = "1"
 crossbeam-channel = "0.5"
 dashmap = "7.0.0-rc2"

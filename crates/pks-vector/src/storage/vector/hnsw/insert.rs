@@ -139,6 +139,7 @@ impl HnswIndex {
         }
 
         // Revisiting PG Construction (VLDB 2025): 每批插入后自动触发后置优化
+        // （layer 0 剪枝容量已修为 m0，见 optimize_revisiting_pg）
         self.insert_count_since_optimize += 1;
         const OPTIMIZE_INTERVAL: usize = 1000;
         if self.insert_count_since_optimize >= OPTIMIZE_INTERVAL {

@@ -21,6 +21,27 @@ fn eof(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::UnexpectedEof, msg)
 }
 
+/// plan38 S4：zstd 解压上下文 thread_local 复用（见 read_region 文档）。
+fn with_zstd_decompressor<T>(
+    f: impl FnOnce(&mut zstd::bulk::Decompressor<'static>) -> io::Result<T>,
+) -> io::Result<T> {
+    thread_local! {
+        static DECOMP: std::cell::RefCell<Option<zstd::bulk::Decompressor<'static>>> =
+            std::cell::RefCell::new(None);
+    }
+    DECOMP.with(|cell| {
+        let mut g = cell.borrow_mut();
+        if g.is_none() {
+            *g = Some(
+                zstd::bulk::Decompressor::new()
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
+            );
+        }
+        // get_or_insert 后必为 Some；unwrap 不会 panic（刚保证）
+        f(g.as_mut().expect("decompressor just ensured"))
+    })
+}
+
 fn require_len(data: &[u8], pos: usize, len: usize, msg: &str) -> io::Result<()> {
     if pos.checked_add(len).is_some_and(|end| end <= data.len()) {
         Ok(())
@@ -428,8 +449,13 @@ fn read_zstd_column(
 // plan37 ④b：v4 定宽/变长帧读取（写侧 pax_io::try_build_v4_frame 对称）
 // ========================================================================
 
-/// 读一个 v4 region：`[is_comp:u8][raw_len:u32][comp_len:u32][payload]`。
+/// 读一个 v4/v5 region：`[is_comp:u8][raw_len:u32][comp_len:u32][payload]`。
 /// is_comp=1 → zstd 解压；is_comp=0 → 原样拷贝。长度不可信源，全程校验。
+///
+/// plan38 S4：zstd 走 thread_local 复用 DCtx（bulk::Decompressor）。旧
+/// decode_all 每调用新建解码器上下文——region 是列×块粒度的小负载
+/// （~1.4KB），TPC-H 扫描一次查询 ~7 万次调用，上下文分配税远超实际
+/// 解压工作（zstd 官方文档明确要求复用 context）。
 fn read_region(data: &[u8], pos: &mut usize, what: &str) -> io::Result<Vec<u8>> {
     const MAX_REGION: usize = 1 << 28; // 256MB，与老路径解压界同款
     require_len(data, *pos, 9, what)?;
@@ -447,8 +473,10 @@ fn read_region(data: &[u8], pos: &mut usize, what: &str) -> io::Result<Vec<u8>> 
     *pos += 9;
     if is_comp == 1 {
         require_len(data, *pos, comp_len, what)?;
-        let raw = zstd::stream::decode_all(&data[*pos..*pos + comp_len])
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let raw = with_zstd_decompressor(|dec| {
+            dec.decompress(&data[*pos..*pos + comp_len], raw_len)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+        })?;
         *pos += comp_len;
         if raw.len() != raw_len {
             return Err(io::Error::new(
@@ -745,27 +773,197 @@ fn read_v5_forbp_column(
     } else {
         (1u128 << (width as u32 * 8)) - 1
     };
-    let mut vals: Vec<u128> = Vec::with_capacity(data_count);
-    if bit_width == 0 {
-        vals.resize(data_count, base);
-    } else {
-        let bw = bit_width as usize;
-        let mask: u64 = (1u64 << bw) - 1;
-        for i in 0..data_count {
-            let bit_off = i * bw;
-            let byte_off = bit_off / 8;
-            let shift = bit_off % 8;
-            // 读 8 字节小端窗口（尾端最多越界 7 字节，补零——写侧保证
-            // 有效位不超过 packed.len()*8，越界字节本就不属于本值）
-            let mut window = [0u8; 8];
-            let avail = (packed.len() - byte_off).min(8);
-            window[..avail].copy_from_slice(&packed[byte_off..byte_off + avail]);
-            let d = (u64::from_le_bytes(window) >> shift) & mask;
-            vals.push(base.wrapping_add(d as u128) & width_mask);
-        }
-    }
 
-    let typed = forbp_vals_to_typed(phys, width, &vals, data_count)?;
+    // plan38 S3 融合解码：主流量纲（I64/I32/U64/U32/Date/Time/Timestamp/
+    // Decimal128）单趟直出 TypedColumn——省去 u128 中转 Vec 与二趟逐值
+    // 转换（TPC-H 扫描热路径）。回绕算术保证结果天然落在 width 域内
+    // （与 generic 路径 fits() 校验语义等价）。
+    //
+    // plan38 S4 解包内核向量化（学 parquet bit_pack.rs 手法，Apache-2.0）：
+    // 32 值一批，每批由 seq_macro 编译期展开为 32 个独立移位取数（无循环、
+    // 无分支、无跨值依赖——LLVM 可自动 SSE/AVX 向量化）；bit_width 经跳转
+    // 表分发到单态化实例。滚动累加器（acc >>= bw 串行依赖链，不可向量化）
+    // 降级为 >32bit 宽列的回退。位流格式不变（连续小端位序、尾端补零），
+    // 磁盘格式零迁移。
+    let typed = {
+        /// 编译期展开的 32 值批解包：第 i 值从第 i*BW/8 字节起移位取出。
+        /// 车道读取尾端不足补零（写侧保证有效位不超 packed.len()*8）。
+        #[inline]
+        fn unpack32_batch<const BW: usize>(packed: &[u8], out: &mut [u32; 32]) {
+            if BW == 0 {
+                *out = [0u32; 32];
+                return;
+            }
+            debug_assert!((1..=32).contains(&BW));
+            #[inline]
+            fn lane(packed: &[u8], byte_off: usize) -> u32 {
+                let avail = (packed.len() - byte_off).min(4);
+                let mut w = [0u8; 4];
+                w[..avail].copy_from_slice(&packed[byte_off..byte_off + avail]);
+                u32::from_le_bytes(w)
+            }
+            seq_macro::seq!(i in 0..32 {
+                let start_bit = i * BW;
+                let start_byte = start_bit / 8;
+                let shift = start_bit % 8;
+                let v = lane(packed, start_byte);
+                if shift + BW > 32 {
+                    let hi = lane(packed, start_byte + 4);
+                    let merged = ((v as u64) | ((hi as u64) << 32)) >> shift;
+                    out[i] = (merged as u32) & ((1u64 << BW) - 1) as u32;
+                } else {
+                    out[i] = (v >> shift) & ((1u64 << BW) - 1) as u32;
+                }
+            });
+        }
+
+        /// 批量解包驱动：bw ∈ 1..=32 时 32 值批分发（跳转表 → 单态化内核），
+        /// 尾批 scalar 兜底；sink 收到 (差值 u32 截断前的低 32 位, 行号)。
+        #[inline]
+        fn unpack_stream(packed: &[u8], bw: u32, n: usize, mut sink: impl FnMut(u64, usize)) {
+            debug_assert!((1..=32).contains(&bw));
+            let bwu = bw as usize;
+            let full = n / 32;
+            let mut batch = [0u32; 32];
+            for b in 0..full {
+                let byte_off = b * 32 * bwu / 8;
+                // if 链（学 parquet：会被优化成跳转表）
+                seq_macro::seq!(w in 1..=32 {
+                    if w == bwu {
+                        unpack32_batch::<w>(&packed[byte_off..], &mut batch);
+                    }
+                });
+                for (j, &d) in batch.iter().enumerate() {
+                    sink(d as u64, b * 32 + j);
+                }
+            }
+            let tail = full * 32;
+            if tail < n {
+                let mask: u64 = (1u64 << bwu) - 1;
+                for i in tail..n {
+                    let bit_off = i * bwu;
+                    let byte_off = bit_off / 8;
+                    let shift = bit_off % 8;
+                    let avail = (packed.len() - byte_off).min(8);
+                    let mut w = [0u8; 8];
+                    w[..avail].copy_from_slice(&packed[byte_off..byte_off + avail]);
+                    sink(u64::from_le_bytes(w) >> shift & mask, i);
+                }
+            }
+        }
+
+        let n = data_count;
+        let bw = bit_width as u32;
+        // 快路径：批量解包 + 回绕加 base 单趟直出目标 Vec
+        macro_rules! fused {
+            ($wrap:ty, $wrapbase:expr, $mk:expr) => {{
+                let base_typed = $wrapbase;
+                let mut v = Vec::with_capacity(n);
+                if bw == 0 {
+                    v.resize(n, $mk(base_typed, 0));
+                    v
+                } else if bw <= 32 {
+                    let mut push = |d: u64, _i: usize| v.push($mk(base_typed, d));
+                    unpack_stream(packed, bw, n, &mut push);
+                    v
+                } else {
+                    // 宽列（33..56）：滚动累加器回退（串行依赖链；罕见列型
+                    // 不值得单态化 24 个宽内核）
+                    let mut acc: u64 = 0;
+                    let mut bits: u32 = 0;
+                    let mut pos = 0usize;
+                    for _ in 0..n {
+                        while bits < bw {
+                            let b = if pos < packed.len() {
+                                let b = packed[pos];
+                                pos += 1;
+                                b
+                            } else {
+                                0
+                            };
+                            acc |= (b as u64) << bits;
+                            bits += 8;
+                        }
+                        let d = acc & ((1u64 << bw) - 1);
+                        acc >>= bw;
+                        bits -= bw;
+                        v.push($mk(base_typed, d));
+                    }
+                    v
+                }
+            }};
+        }
+        match (phys, width) {
+            (PHYS_I64, 8) => Ok(TypedColumn::I64(std::sync::Arc::new(fused!(
+                u64,
+                base as u64,
+                |b: u64, d: u64| b.wrapping_add(d) as i64
+            )))),
+            (PHYS_I32, 4) => Ok(TypedColumn::I32(std::sync::Arc::new(fused!(
+                u32,
+                base as u32,
+                |b: u32, d: u64| b.wrapping_add(d as u32) as i32
+            )))),
+            (PHYS_U64, 8) => Ok(TypedColumn::U64(std::sync::Arc::new(fused!(
+                u64,
+                base as u64,
+                |b: u64, d: u64| b.wrapping_add(d)
+            )))),
+            (PHYS_U32, 4) => Ok(TypedColumn::U32(fused!(
+                u32,
+                base as u32,
+                |b: u32, d: u64| b.wrapping_add(d as u32)
+            ))),
+            (PHYS_DATE, 4) => Ok(TypedColumn::Date(std::sync::Arc::new(fused!(
+                u32,
+                base as u32,
+                |b: u32, d: u64| b.wrapping_add(d as u32) as i32
+            )))),
+            (PHYS_TIME, 8) => Ok(TypedColumn::Time(std::sync::Arc::new(fused!(
+                u64,
+                base as u64,
+                |b: u64, d: u64| b.wrapping_add(d) as i64
+            )))),
+            (PHYS_TIMESTAMP, 8) => Ok(TypedColumn::Timestamp(std::sync::Arc::new(
+                fused!(u64, base as u64, |b: u64, d: u64| b.wrapping_add(d) as i64),
+            ))),
+            (PHYS_DEC128, 16) => {
+                // fused! 的 u64 车道版：差值升 u128 回绕加 base（bit_width ≤ 56
+                // 帧头校验，u64 车道完整覆盖）
+                Ok(TypedColumn::Decimal128(
+                    std::sync::Arc::new(fused!(
+                        u128,
+                        base,
+                        |b: u128, d: u64| b.wrapping_add(u128::from(d)) as i128
+                    )),
+                    0,
+                ))
+            }
+            _ => {
+                // 罕见/未来 phys：保留 generic u128 路径（逐值窗口解包 + 二趟转换）
+                let mut vals: Vec<u128> = Vec::with_capacity(data_count);
+                if bit_width == 0 {
+                    vals.resize(data_count, base);
+                } else {
+                    let bw = bit_width as usize;
+                    let mask: u64 = (1u64 << bw) - 1;
+                    for i in 0..data_count {
+                        let bit_off = i * bw;
+                        let byte_off = bit_off / 8;
+                        let shift = bit_off % 8;
+                        // 读 8 字节小端窗口（尾端最多越界 7 字节，补零——写侧保证
+                        // 有效位不超过 packed.len()*8，越界字节本就不属于本值）
+                        let mut window = [0u8; 8];
+                        let avail = (packed.len() - byte_off).min(8);
+                        window[..avail].copy_from_slice(&packed[byte_off..byte_off + avail]);
+                        let d = (u64::from_le_bytes(window) >> shift) & mask;
+                        vals.push(base.wrapping_add(d as u128) & width_mask);
+                    }
+                }
+                forbp_vals_to_typed(phys, width, &vals, data_count)
+            }
+        }
+    }?;
     let null_bitmap = bitmap_to_nulls(&validity, data_count);
     Ok(ColumnBlock {
         data: typed,

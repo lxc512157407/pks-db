@@ -94,14 +94,18 @@ impl HnswIndex {
             };
             let node_vec = &node.vector;
             for (layer_idx, layer) in node.neighbors.iter().enumerate() {
-                if layer.len() <= m {
+                // 与插入路径同口径：layer 0 用 m0（宽），上层用 m——
+                // 否则后置优化把 layer 0 的 32 邻居砍到 16，图导航能力减半
+                // （50K 均匀数据 recall@10 57%→80% 实证，2026-08-29）
+                let layer_m = if layer_idx == 0 { self.config.m0.max(m) } else { m };
+                if layer.len() <= layer_m {
                     continue;
                 }
                 // 阶段 1: 计算所有邻居的距离（缺失邻居被跳过）
                 let neighbors_with_dist = self.collect_neighbors_with_dist(node_vec, layer);
                 // 阶段 2: RNG 遮挡检测 + 双向连接统计
                 let (retained_ids, bidirectional) =
-                    self.rng_prune_layer(&neighbors_with_dist, m, nid, layer_idx);
+                    self.rng_prune_layer(&neighbors_with_dist, layer_m, nid, layer_idx);
                 total_pruned += layer.len().saturating_sub(retained_ids.len());
                 total_bidirectional += bidirectional;
                 all_pruning.push((nid, layer_idx, retained_ids));
@@ -130,9 +134,11 @@ impl HnswIndex {
     /// 将收集好的剪枝决策写回各节点的邻居列表（仅当该层仍超 M 时替换）
     fn apply_neighbor_pruning(&mut self, pruning: Vec<(usize, usize, Vec<NodeId>)>, m: usize) {
         for (nid, layer_idx, new_neighbors) in pruning {
+            // 与 optimize_revisiting_pg 主循环同口径：layer 0 用 m0 宽容量
+            let layer_m = if layer_idx == 0 { self.config.m0.max(m) } else { m };
             if let Some(Some(node)) = self.nodes.get_mut(nid)
                 && let Some(layer) = node.neighbors.get_mut(layer_idx)
-                && layer.len() > m
+                && layer.len() > layer_m
             {
                 *layer = new_neighbors;
             }
