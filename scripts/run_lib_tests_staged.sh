@@ -29,8 +29,10 @@ for c in $CRATES; do
     echo "  ✅ $pass"
   else
     RED_LIST+=("$c")
-    echo "$out" | grep -E '^failures:|^test .* FAILED|test result:' | head -12
-    echo "  ❌ $c RED"
+    # 完整错误现场落盘（编译错/环境错也会被看见，不只测试失败）
+    echo "$out" > "logs/libtests_fail_${c}.log"
+    echo "$out" | grep -E '^failures:|^test .* FAILED|test result:|^error' | head -12
+    echo "  ❌ $c RED（详情 logs/libtests_fail_${c}.log）"
   fi
 done
 
