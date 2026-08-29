@@ -74,14 +74,25 @@
 拿新五桶：解压 / 列转换 / Arrow 构造 / 计划构建 / 聚合执行。
 **旧五桶（解压 80%/转换 15%/Arrow 5%）测于三代帧格式之前，全部作废重测。**
 
-### S1（第一刀，结构性）：列级按需解压
+### S1（第一刀，结构性）：列级按需解压 —— ⚠️ 2026-08-29 复核：**已由 plan37 ④a 落地，本 plan 描述过时**
 
-- `LazyChunkStream` 增加 `columns: Option<Vec<usize>>` 投影参数；
-  `next_chunk` 只解压涉及的列（v5 FORBP 帧列间独立，具备单列解压的物理基础）
-- `PksScanExec::new_streaming` 把 DataFusion 投影下传（schema 推导已在前，
-  只需穿透到流层）
-- 预期：Q1 解压量 16 列→4 列（~4× 解压相）；全列扫描型查询不吃亏（全列=不裁）
-- 风险：v4 老帧格式列间不独立→按帧版本分派（v5 裁剪 / v4 整块回退）
+链路逐段核实（file:line 级）：
+- provider：DataFusion `projection` → `projected` FieldDef 子集 → `names`
+  （`pks_provider.rs:86-106`）→ `lazy_chunk_stream(&table, &names, &hints)`
+  （`pks_provider.rs:216`）
+- 流层：`LazyChunkStream::new` names→`projected_cols` 列索引
+  （`pax_lazy_stream.rs:97-106`）→ `read_block_projected(i, range, projected)`
+  （`pax_lazy.rs:141`）
+- 帧层：非投影列 `skip_column_block_from_slice` **O(1) 跳帧**——v4/v5 帧读
+  frame_len 直跳 region 不解压（`pax_io_column.rs:133-138, 327-337`）；
+  空投影 keys-only 流亦有（COUNT(*) 零列快路径）
+
+**S0 实测（§5）的 6451ms 已是 7 列裁剪后的数字**（Q1 物理计划
+`projection=Some([5..11])`），原预期"16 列→4 列 ~4× 解压相"的账目不成立
+——列裁剪红利已被 plan37 吃掉，列链仍占 91% 的根因在**单列解码吞吐本身**。
+刀序改判：S1 改名封存（已存在），主战场转 S2（zstd 换档）/FORBP 解码
+SIMD 化（与 plan36 §11.10 第二刀建议合流，同事 TPCH_CODEC lz4 A/B WIP
+同向）。
 
 ### S2（第二刀，便宜先试）：zstd 换档 A/B
 
