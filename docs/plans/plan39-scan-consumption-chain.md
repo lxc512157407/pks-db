@@ -529,3 +529,13 @@ DF55 升级时把 #22300（TableProvider granular statistics hooks）列为 S9
    S7 SemiJoinBuildSideRule 经 plan_rows() 消费中——#22300 全冗余。
 
 Q8/Q20 税维持原判：扫描解码域（S2/S4 族）。S9 正式关账，不再重开。
+
+### §12.3 泄漏立案销案：tmp/ 快照=bitcask open_memory 正常产物，进程泄漏不可复现（2026-08-31）
+
+- `pksdb-mem-*` 根因：`bitcask/journal/core.rs:138 open_memory()` 的临时
+  journal（`delete_on_drop=true`）——**进程不退出则 Drop 不跑、文件残留**。
+  归位 archive 的快照属 PID 26708（22:11 = DF55 首三轮 bench 窗口），
+  bench 已正常退出，属孤儿文件非泄漏，已清理。
+- select 测试进程不退出（08-30 PID 27720）：复现跑 10/10 通过、进程正常
+  退出——**不可复现**。最可能为当时同事并发构建的抢占挂起（22:00-22:30
+  正是 bench 编译高峰）。两项合并销案；若再发，先查并发构建再立新案。
