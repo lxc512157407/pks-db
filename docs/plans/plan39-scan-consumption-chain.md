@@ -366,3 +366,27 @@ DataFusion 54 **无 Dictionary group key 优化**——引擎边界 cast 回 Utf
 封存条件：DataFusion 未来版本落地 dictionary-aware 聚合/过滤（
 arrow-rs `compute::take` 优化或 group key 直认 dict 编码）时零成本复活。
 教训同 S8：**抄引擎的红利前先探引擎侧是否真消费**。
+
+#### S11 DataFusion 层级刀三连裁决（2026-08-30，Q1 逐算子拆账）
+
+用户问"能否从 DataFusion 上动刀"。三层级评估，两层级探针/现有证据裁决：
+
+- **层级 1 外挂规则（IS NOT NULL 冗余过滤消除）：死刑**。现有 q789
+  探针输出盘点：该过滤器全套件**仅 Q8 出现一次**（53.27ms 跨 32 分区
+  求和，墙钟 ~1.7ms，占 Q8 36ms 的 ~4.7%）——Q7/Q9/Q20 零出现。写
+  一条物理规则只救一题 4.7%，不过门。
+- **层级 2 自定义算子（聚合下推，DuckDB aggregated pushdown）：死刑**。
+  Q1 加入探针后逐算子拆账（端到端 30.6ms）：Partial Agg 墙钟 ~5.6ms
+  （180.21ms/32 分区）占 **18%**——即使下推全免（30.6→25ms），对地板
+  14.9ms 仍 2.05x 不变档。收益上限 << 2x 门。
+- **层级 3 fork 内核：不做**（维护债换不回 Q7/Q9 的引擎税，S8/S10 已
+  证边界在引擎内部实现）。
+
+**Q1 真凶终局定位：扫描解码 ~23ms 占 75%**（PksScanExec metrics 空
+白，端到端减法推出）。附带两发现：① Q1 谓词 selectivity=100%
+（6.00M/6.00M）——bench 生成器 shipdate 分布窄，`<= '1998-09-02'`
+形同虚设，**顺带证死 zone map min-max 剪枝对 TPC-H 均匀数据无效**
+（真实时序负载另议）；② **PksScanExec 未挂 metrics**——扫描解码在
+EXPLAIN ANALYZE 里不可见，本轮拆账靠减法。**下刀方向唯一收敛：
+plan36 S1b 向量化 FORBP 解码（打 75% 大头）+ 扫描 metrics 补挂**
+（可观测性，先做，后续每轮诊断受益）。

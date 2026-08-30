@@ -27,6 +27,17 @@ fn main() {
     let rt = tokio::runtime::Runtime::new().expect("tokio rt");
     let ctx = pks_db::datafusion::PksSessionContext::new(&db);
 
+    // Q1：PKS 32.9ms vs 地板 14.9ms（2.2×）——聚合下推（层级2自定义算子）裁决依据。
+    // 字面量对齐 bench（l_shipdate <= '1998-09-02'）。
+    let q1 = "SELECT l_returnflag, l_linestatus,
+       SUM(l_quantity) AS sum_qty,
+       SUM(l_extendedprice) AS sum_base_price,
+       COUNT(*) AS count_order
+FROM lineitem
+WHERE l_shipdate <= DATE '1998-09-02'
+GROUP BY l_returnflag, l_linestatus
+ORDER BY l_returnflag, l_linestatus";
+
     let q7 = "SELECT supp_nation, cust_nation, l_year, SUM(volume) AS revenue
 FROM (
   SELECT n1.n_name AS supp_nation, n2.n_name AS cust_nation,
@@ -105,7 +116,8 @@ WHERE n_name = 'CANADA'
 ORDER BY s_name";
 
     rt.block_on(async {
-        for (name, sql) in [("Q7", q7), ("Q8", q8), ("Q9", q9), ("Q20", q20)] {
+        // Q1 最先跑：聚合下推（层级2）裁决依据——PksScan vs Filter vs PartialAgg 占比
+        for (name, sql) in [("Q1", q1), ("Q7", q7), ("Q8", q8), ("Q9", q9), ("Q20", q20)] {
             println!("════════ {name} 物理计划 ════════");
             let df = ctx.sql_dataframe(sql).await.expect("sql");
             let plan = df.clone().create_physical_plan().await.expect("physical plan");
