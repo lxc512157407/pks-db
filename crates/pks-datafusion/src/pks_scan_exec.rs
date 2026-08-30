@@ -179,6 +179,26 @@ impl PksScanExec {
         if filters.is_empty() || batch.num_rows() == 0 {
             return batch;
         }
+        // S13 探针：首批 dump 执行期 current() 真实类型 + generation——
+        // 判定 build 完成 update 后 scan 侧拿到的是 InList（membership 红利）
+        // 还是仍 min/max 区间/true 占位。纯诊断。
+        static S13_PROBED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        if std::env::var("PKS_S8_DEBUG").is_ok()
+            && !S13_PROBED.swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            for (i, f) in filters.iter().enumerate() {
+                if let Some(df) = f.downcast_ref::<
+                    datafusion::physical_plan::expressions::DynamicFilterPhysicalExpr,
+                >() {
+                    let cur = df
+                        .current()
+                        .map(|e| format!("{:?}", e))
+                        .unwrap_or_else(|e| format!("<err {e}>"));
+                    eprintln!("[S13] runtime dyn_filter[{i}] current={cur}");
+                }
+            }
+        }
         let mut combined: Option<datafusion::arrow::array::BooleanArray> = None;
         for f in filters {
             let Ok(col) = f.evaluate(&batch) else {
@@ -430,6 +450,22 @@ impl ExecutionPlan for PksScanExec {
                 })
                 .collect();
         if std::env::var("PKS_S8_DEBUG").is_ok() {
+            // S13 探针：dump 每个 dyn filter 的 inner 表达式类型——判定 DF55
+            // membership（InList/Map）下推是否抵达 scan 侧，还是仍只有
+            // min/max 区间（BinaryExpr）。纯诊断，不影响行为。
+            for (i, f) in dyn_filters.iter().enumerate() {
+                let inner_desc = f
+                    .downcast_ref::<
+                        datafusion::physical_plan::expressions::DynamicFilterPhysicalExpr,
+                    >()
+                    .map(|df| {
+                        df.current()
+                            .map(|e| format!("{:?}", e))
+                            .unwrap_or_else(|e| format!("<err {e}>"))
+                    })
+                    .unwrap_or_else(|| "<not-dyn>".into());
+                eprintln!("[S8] dyn_filter[{i}] inner={inner_desc}");
+            }
             eprintln!(
                 "[S8] PksScanExec.handle phase={:?} parents={} dyn_found={}",
                 _phase,
