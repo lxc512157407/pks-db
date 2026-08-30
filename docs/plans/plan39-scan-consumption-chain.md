@@ -416,3 +416,34 @@ compute 总和 ≠ 墙钟，fetch_time 双重计时——metrics 直读是唯一
 负载里解码占比更高的场景）。**下一步刀向：未分账的 ~60% 先补
 可观测性（Repartition/SplitDigits 等算子 fetch_time 语义核对），
 再定刀。**
+
+#### S10 复查终审 + Q1 黑洞溯源（2026-08-30，S12 指标链式发现）
+
+S12 指标落地后链式深挖：Partial Agg 158.68ms 细账暴露
+`time_calculating_group_ids=129.11ms`（81%）——双字符串列
+（l_returnflag 3 值/l_linestatus 2 值）多列哈希：`create_hashes` 每行
+字节级哈希（vectorized_intern 主路径）。复查 S10 死刑前提，四层证据：
+
+| 层 | 证据 | 可进 |
+|:--|:--|:--|
+| 存储层（我们） | PAX 字典帧 + DictionaryArray 直出可做 | ✅ |
+| 引擎边界（S10 探针） | dict 拿到即 cast 回 Utf8（-37% 实测） | ❌ |
+| 聚合内部（本层源码） | create_hashes 无 dict 分支；group_values 类型分发（mod.rs:135-199）与 multi_group_by supported_type（:1236-1265）均无 Dictionary；无 perfect hash fallback | ❌ |
+| 优化器改写 | unwrap_cast 仅做"cast(dict)→base"恒等变换，无低基数列 dict 化规则 | ❌ |
+
+**终审：S10 死刑升级为结构性死刑**——DataFusion 54 整个执行栈
+（scan→filter→aggregate）对字典零消费，不是缺一个优化分支的问题。
+唯一存活路径 = fork 加 dictionary-aware group key（层级 3 维护债，
+不做）。封存条件：DataFusion 落地 dict 聚合时零成本复活。
+
+**Q1 终局账单（S12 修正后）**：
+
+```
+端到端 31.7ms = Scan 5.8 + Filter 1.3 + Agg 4.9（内含 group_ids 4.0）
+               + Repartition/Sort/Proj <0.5 + 【未分账 ~19ms（60%）】
+```
+
+未分账 ~19ms = 流式执行固有等待（分区 fetch_time 双重计时 + 算子
+poll 间隙 + agg emit），**不是优化点，是口径问题**——Repartition
+fetch_time=2.00s vs 端到端 31.7ms 即证（32 个输出分区各自等上游的
+等待总和，不是墙钟）。**plan39 可修刀全部裁决完毕，无新增过门刀。**
