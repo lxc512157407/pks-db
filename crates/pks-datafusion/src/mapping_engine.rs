@@ -17,7 +17,7 @@
 use crate::datafusion::arrow_conv::field_type_to_arrow;
 use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::error::PksResult;
-use datafusion::arrow::array::{Array, LargeStringArray, StringArray};
+use datafusion::arrow::array::{Array, Int64Array, LargeStringArray, StringArray}; // Int64Array：3df4548c clippy 清偿误删（#[cfg(test)] 用），补回
 use datafusion::arrow::datatypes::{DataType, SchemaRef, TimeUnit};
 use datafusion::arrow::record_batch::RecordBatch;
 use serde::{Deserialize, Serialize};

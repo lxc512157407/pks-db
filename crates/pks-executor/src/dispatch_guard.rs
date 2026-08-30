@@ -193,7 +193,7 @@ mod tests {
     #[test]
     fn authorize_denies_anonymous_with_rbac() {
         use crate::auth::rbac::{BUILTIN_PUBLIC, Permission, Privilege, Resource, Role};
-        let storage = Arc::new(crate::storage::BitcaskBackend::open_memory().unwrap());
+        let storage = Arc::new(pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap());
         // 构造收紧 registry：PUBLIC 角色显式 DENY 所有 DML（grantable=false = deny 规则）
         let strict_registry = Arc::new(RoleRegistry::default());
         strict_registry.register(Role {
@@ -225,7 +225,7 @@ mod tests {
     /// 已验证身份只经 task-local principal_context 注入（边界认证后 scope_with_auth）。
     #[test]
     fn authorize_allows_super_admin_with_rbac() {
-        let storage = Arc::new(crate::storage::BitcaskBackend::open_memory().unwrap());
+        let storage = Arc::new(pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap());
         let executor = DsqpExecutor::new(storage).with_authorizer(Arc::new(RbacAuthorizer::new(
             Arc::new(RoleRegistry::default()),
         )));

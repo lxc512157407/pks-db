@@ -4,7 +4,7 @@
 //! 与 build_request_legacy（旧版格式请求构建）。
 //! 由于这两个方法是 pub(super)，通过公共入口 call_dsqp 间接测试。
 
-use crate::PksDb;
+use crate::engine::PksDb;
 use crate::mcp::McpServer;
 use serde_json::json;
 

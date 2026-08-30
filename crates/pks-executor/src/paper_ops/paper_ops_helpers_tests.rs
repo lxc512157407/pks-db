@@ -6,7 +6,7 @@
 //!   既有 tests/paper_operations_helpers_tests.rs 走 public API 无法直达这些 helper（16.60% 根因）。
 
 use super::*;
-use crate::storage::materialized_view::{AggFn, ViewQueryResult};
+use crate::materialized_view::{AggFn, ViewQueryResult};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -69,7 +69,7 @@ fn parse_view_type_projection_with_fields() {
     let result = parse_view_type(&data);
 
     match result {
-        Some(crate::storage::materialized_view::ViewType::Projection { fields }) => {
+        Some(crate::materialized_view::ViewType::Projection { fields }) => {
             assert_eq!(fields, vec!["a".to_string(), "b".to_string()]);
         }
         _ => panic!("期望 Projection，实际: {:?}", result),
@@ -88,7 +88,7 @@ fn parse_view_type_filter_with_condition() {
 
     assert!(matches!(
         result,
-        Some(crate::storage::materialized_view::ViewType::Filter { .. })
+        Some(crate::materialized_view::ViewType::Filter { .. })
     ));
 }
 
@@ -100,7 +100,7 @@ fn parse_view_type_aggregate_defaults() {
     let result = parse_view_type(&data);
 
     match result {
-        Some(crate::storage::materialized_view::ViewType::Aggregate { field, function }) => {
+        Some(crate::materialized_view::ViewType::Aggregate { field, function }) => {
             assert_eq!(field, "id", "默认 field 应为 id");
             assert!(matches!(function, AggFn::Count), "默认 function 应为 Count");
         }
@@ -120,7 +120,7 @@ fn parse_view_type_aggregate_sum() {
     let result = parse_view_type(&data);
 
     match result {
-        Some(crate::storage::materialized_view::ViewType::Aggregate { field, function }) => {
+        Some(crate::materialized_view::ViewType::Aggregate { field, function }) => {
             assert_eq!(field, "amount");
             assert!(matches!(function, AggFn::Sum));
         }

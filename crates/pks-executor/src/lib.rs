@@ -481,13 +481,22 @@ pub(crate) const TXN_TTL_SECS: u64 = 30;
 #[cfg(test)]
 mod executor_boundary_tests;
 
-#[cfg(test)]
+// ⚠️ S5 拆分遗留：测试体用 crate::engine::PksDb（executor 不依赖 engine，
+// 单测 crate 时不可达）。这批是 PksDb 级并发语义测试，正确归属 pks-engine
+// crate（搬迁留 engine 域收尾，台账 docs/reports/libtests_20260830.md）。
+#[cfg(all(test, feature = "_engine-tests-migrated"))]
 mod concurrency_pk_toctou_tests;
 
-#[cfg(test)]
+// ⚠️ S5 拆分遗留：测试体用 crate::engine::PksDb（executor 不依赖 engine，
+// 单测 crate 时不可达）。这批是 PksDb 级并发语义测试，正确归属 pks-engine
+// crate（搬迁留 engine 域收尾，台账 docs/reports/libtests_20260830.md）。
+#[cfg(all(test, feature = "_engine-tests-migrated"))]
 mod concurrency_cache_poisoning_tests;
 
-#[cfg(test)]
+// ⚠️ S5 拆分遗留：测试体用 crate::engine::PksDb（executor 不依赖 engine，
+// 单测 crate 时不可达）。这批是 PksDb 级并发语义测试，正确归属 pks-engine
+// crate（搬迁留 engine 域收尾，台账 docs/reports/libtests_20260830.md）。
+#[cfg(all(test, feature = "_engine-tests-migrated"))]
 mod concurrency_dirty_read_tests;
 
 #[cfg(test)]
@@ -502,10 +511,11 @@ mod executor_field_security_tests;
 #[cfg(test)]
 mod executor_integration_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "graph"))]
 mod executor_kg_reasoning_tests;
 
-#[cfg(test)]
+// learning 域（vector-search 门）测试随 feature 门
+#[cfg(all(test, feature = "vector-search"))]
 mod executor_learning_tests;
 
 #[cfg(test)]

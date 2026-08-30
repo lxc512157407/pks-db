@@ -178,7 +178,7 @@ pub use ttl_bridge::{has_ttl, is_expired, register_ttl};
 #[cfg(test)]
 mod adaptive_cache_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "approx-query"))]
 mod approx_query_cache_tests;
 
 #[cfg(test)]

@@ -8,5 +8,5 @@ mod hybrid;
 #[cfg(feature = "vector-search")]
 pub use hybrid::HybridSearcher;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "vector-search"))]
 mod tests;

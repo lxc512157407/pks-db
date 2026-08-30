@@ -3,7 +3,7 @@
 //! 测试 McpServer::call_dsqp 的 DSQP v1.5 智能路由入口。
 //! 覆盖：v2 操作路由、legacy 兼容、鉴权、调试日志、字段翻译。
 
-use crate::PksDb;
+use crate::engine::PksDb;
 use crate::mcp::McpServer;
 use serde_json::json;
 

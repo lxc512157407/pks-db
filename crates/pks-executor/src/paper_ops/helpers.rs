@@ -232,6 +232,8 @@ pub(super) fn build_view_query_response(
     }
 }
 
-#[cfg(test)]
+// 测试体全为 mat-view 域函数（parse_view_*/build_view_*）——随 feature 门
+//（单测 crate 时 default=[] 不含 mat-view，被测函数 cfg 不可达）
+#[cfg(all(test, feature = "mat-view"))]
 #[path = "paper_ops_helpers_tests.rs"]
 mod tests;

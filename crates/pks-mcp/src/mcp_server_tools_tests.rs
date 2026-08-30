@@ -5,7 +5,7 @@
 //! 注意：query 在不存在的表上会返回 executor 错误（"表不存在"），
 //! 但 build_request_v2 阶段已成功。测试通过检查错误消息区分构建错误与执行错误。
 
-use crate::PksDb;
+use crate::engine::PksDb;
 use crate::mcp::McpServer;
 use serde_json::json;
 use serial_test::serial;

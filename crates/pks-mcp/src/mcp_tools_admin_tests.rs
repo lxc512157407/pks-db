@@ -3,7 +3,7 @@
 //! 测试 McpServer 的管理工具方法：
 //! call_create_table, call_list_tables, call_get_stats, call_admin
 
-use crate::PksDb;
+use crate::engine::PksDb;
 use crate::mcp::McpServer;
 use serde_json::json;
 

@@ -1,7 +1,9 @@
 // test module 位于文件开头（从 dispatch.rs 拆分时的历史结构），非 test items 在其后
 #![allow(clippy::items_after_test_module)]
 
-#[cfg(test)]
+// learned-index feature 依赖的测试体随 feature 门控（单测 crate 时 default=[]
+// 不含 learned-index，shim 不可达——与 lib.rs:143 的 cfg 门同构）
+#[cfg(all(test, feature = "learned-index"))]
 mod tests {
     use super::record_lai_query;
     use crate::entity::EntityDef;
