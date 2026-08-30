@@ -13,6 +13,8 @@ description = "PKS-DB unified hook system (PksHook trait + HookRegistry)"
 
 [dependencies]
 pks-common = { path = "../pks-common" }
+# plan40 P0：on_result 钩子的行载荷类型（与 executor DsqpResponse.data 同构）
+serde_json = "1"
 
 [dev-dependencies]
 # 内嵌 tests（TraceHook/DenyHook）仅用 std；无额外 dev 依赖

@@ -58,6 +58,21 @@ impl DsqpExecutor {
         // 2. JOIN 检测（跨表关联）
         let join_tables = self.detect_join_tables(req);
         if !join_tables.is_empty() {
+            // plan40 P0 on_query：JOIN 查询在执行前过读路径钩子（审计/限流/防火墙）。
+            // registry 空时 O(1) 放行，零回退。
+            if let Some(registry) = self.hook_registry.as_ref() {
+                let qctx = crate::hooks::QueryCtx {
+                    statement: req.table.clone(),
+                    tables: std::iter::once(req.table.clone())
+                        .chain(join_tables.iter().cloned())
+                        .collect(),
+                    principal_id: crate::auth::principal_context::current()
+                        .map(|p| p.id.clone()),
+                };
+                if let Some(denied) = registry.run_on_query(&qctx) {
+                    return Err(denied.unwrap_err());
+                }
+            }
             let mut resp = self.execute_select_joined(req, &join_tables)?;
             // 🟠-17.12: JOIN 路径也必须过列级安全过滤（与 post_process_select 一致）
             if let Some(principal) = crate::auth::principal_context::current() {
@@ -71,6 +86,21 @@ impl DsqpExecutor {
         }
         // 4. A39 查询计划（索引选择 / region 裁剪 / JOIN 路径）
         let plan = self.build_query_plan(req);
+        // plan40 P0 on_query + before_scan（单表路径；JOIN 路径已在上方接线）。
+        // registry 空时 O(1) 放行；before_scan 在计划确定后触发。
+        if let Some(registry) = self.hook_registry.as_ref() {
+            let qctx = crate::hooks::QueryCtx {
+                statement: req.table.clone(),
+                tables: vec![req.table.clone()],
+                principal_id: crate::auth::principal_context::current().map(|p| p.id.clone()),
+            };
+            if let Some(denied) = registry.run_on_query(&qctx) {
+                return Err(denied.unwrap_err());
+            }
+            if let Some(denied) = registry.run_before_scan(&qctx) {
+                return Err(denied.unwrap_err());
+            }
+        }
         // 5. 解析过滤条件（OPT-7 预编译缓存）
         let filters = self.resolve_filters(req)?;
         if !filters.is_empty() {
@@ -328,6 +358,18 @@ impl DsqpExecutor {
         // 空策略（默认）= filter_response 零开销 retain（所有列对所有角色可见）。
         if let Some(principal) = crate::auth::principal_context::current() {
             self.column_security.filter_response(&mut resp, &principal);
+        }
+        // plan40 P0 on_result：结果集组装完、返回前（脱敏/水印/结果集审计）。
+        // registry 空时 O(1) 跳过——逐字节不变（零回退验收锚点）。
+        if let Some(registry) = self.hook_registry.as_ref() {
+            if !registry.is_empty() {
+                let qctx = crate::hooks::QueryCtx {
+                    statement: req.table.clone(),
+                    tables: vec![req.table.clone()],
+                    principal_id: crate::auth::principal_context::current().map(|p| p.id.clone()),
+                };
+                registry.run_on_result(&qctx, &mut resp.data);
+            }
         }
         resp
     }

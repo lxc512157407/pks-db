@@ -18,7 +18,9 @@ pub mod adapters;
 /// logger 是 hooks adapter 的支撑设施（依赖 audit_log，进不了 pks-auth）。
 pub mod write_logger;
 
-pub use pks_hooks::{AccessCtx, AccessResult, GateAction, HookCtx, HookRegistry, PksHook};
+pub use pks_hooks::{
+    AccessCtx, AccessResult, GateAction, HookCtx, HookRegistry, PksHook, QueryAction, QueryCtx,
+};
 // AckLevel 经 pks_common::types 与根包 distributed re-export 双路可达；
 // hooks 命名空间的 AckLevel（原 fallback）已随 Plan34 破环#10 删除，
 // pks_hooks::AckLevel 即 pks_common::types::AckLevel 的 re-export。

@@ -122,6 +122,32 @@ pub enum GateAction {
     ShortCircuit(PksResult<()>),
 }
 
+/// 读路径决策（plan40 P0：`on_query`/`before_scan` 返回）。
+///
+/// 与 `GateAction` 同构但语义域不同：读路径短路不涉及 WAL，拒绝在
+/// 查询执行前发生（访问记录已由 `on_access` 覆盖，无需重复记）。
+#[derive(Debug)]
+pub enum QueryAction {
+    /// 继续，正常执行。
+    Allow,
+    /// 短路：拒绝本次查询（SQL 防火墙/限流配额/查询审计拦截用这个）。
+    Deny(PksResult<()>),
+}
+
+/// plan40 P0 读路径钩子上下文：查询语句 + 目标表 + 主体。
+///
+/// `on_query` 时点（解析后、优化前）只有语句与表名，无行数/计划细节；
+/// `before_scan` 复用同一 ctx（表已确认，扫描未发生）。
+#[derive(Debug, Clone)]
+pub struct QueryCtx {
+    /// 原始查询文本（SQL 原文或 DSQP operation 序列化）。
+    pub statement: String,
+    /// 查询涉及的目标表（单表查询一个元素；JOIN 多个）。
+    pub tables: Vec<String>,
+    /// 查询主体（未认证路径为 None——嵌入式无 auth 场景）。
+    pub principal_id: Option<String>,
+}
+
 /// ② 访问记录的访问结果（凡到即记，含认证失败/拒绝/限流）。
 #[derive(Debug, Clone, Copy)]
 pub enum AccessResult {
@@ -238,6 +264,33 @@ pub trait PksHook: Send + Sync {
     /// 节点后：apply 后触发。观测计时终点、缓存失效、ACL/分片变更。
     /// 按 `ctx.op_type` 区分子事件（CreateRole/ShardConfigChange/DDL/...）。
     fn after_node(&self, _ctx: &HookCtx, _result: &PksResult<()>) {}
+
+    // ── 读路径（plan40 P0 新增；batch 粒度，零成本短路）─────────────
+    /// 查询解析后、优化前：审计/限流/SQL 防火墙挂这。返回 `Deny` 短路。
+    ///
+    /// **零成本纪律**：未挂载插件时 registry 空查 O(1) 跳过（不进此回调）。
+    fn on_query(&self, _ctx: &QueryCtx) -> QueryAction {
+        QueryAction::Allow
+    }
+
+    /// 物理计划确定后、扫描前：RLS 读侧/列裁剪策略挂这。返回 `Deny` 短路。
+    ///
+    /// 插件在此可注入裁剪策略（通过 `principal`/`tables` 匹配预编译策略）。
+    fn before_scan(&self, _ctx: &QueryCtx) -> QueryAction {
+        QueryAction::Allow
+    }
+
+    /// 结果集组装完、返回前：脱敏/水印/结果集审计挂这。**可改写**（同步阻塞）。
+    ///
+    /// ⚠️ **同步阻塞语义**：装了插件意味着每个返回 batch 都要过插件，
+    /// 插件慢路径 = 用户可见延迟。未安装 = registry 空查 O(1) 零回退。
+    /// 插件实现禁持锁跨 batch（batch 粒度局部状态，`rows` 是单次批次切片）。
+    fn on_result(
+        &self,
+        _ctx: &QueryCtx,
+        _rows: &mut [std::collections::HashMap<String, serde_json::Value>],
+    ) {
+    }
 
     // ── Raft 路由查询（非事件钩子，保留默认）──────────────────────
     /// 本节点是否 Leader（Raft 路由用，非事件钩子）。
@@ -416,6 +469,51 @@ impl HookRegistry {
             .unwrap()
             .iter()
             .find_map(|h| h.leader_addr())
+    }
+
+    // ── 读路径（plan40 P0）──
+
+    /// 执行 `on_query`（解析后/优化前）。遇 `Deny` 停止并返回其结果。
+    /// **零成本短路**：hooks 空时 O(1) 空查直接放行（不进循环）。
+    pub fn run_on_query(&self, ctx: &QueryCtx) -> Option<PksResult<()>> {
+        if self.is_empty() {
+            return None;
+        }
+        for hook in self.hooks.read().unwrap().iter() {
+            if let QueryAction::Deny(r) = hook.on_query(ctx) {
+                return Some(r);
+            }
+        }
+        None
+    }
+
+    /// 执行 `before_scan`（计划确定后/扫描前）。遇 `Deny` 停止并返回其结果。
+    /// **零成本短路**：同 `run_on_query`。
+    pub fn run_before_scan(&self, ctx: &QueryCtx) -> Option<PksResult<()>> {
+        if self.is_empty() {
+            return None;
+        }
+        for hook in self.hooks.read().unwrap().iter() {
+            if let QueryAction::Deny(r) = hook.before_scan(ctx) {
+                return Some(r);
+            }
+        }
+        None
+    }
+
+    /// 执行 `on_result`（结果组装完/返回前，可改写）。
+    /// **零成本短路**：hooks 空时 O(1) 跳过（batch 零接触，逐字节不变）。
+    pub fn run_on_result(
+        &self,
+        ctx: &QueryCtx,
+        rows: &mut [std::collections::HashMap<String, serde_json::Value>],
+    ) {
+        if self.is_empty() {
+            return;
+        }
+        for hook in self.hooks.read().unwrap().iter() {
+            hook.on_result(ctx, rows);
+        }
     }
 }
 
