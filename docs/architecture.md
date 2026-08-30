@@ -72,6 +72,14 @@ PKS-DB 的架构核心不是“五层堆叠”，而是**一条二进制处理�
 钩子管道已建好（[`crates/pks-hooks/`](../crates/pks-hooks/)：`PksHook` trait 10 挂载点 + `HookRegistry`；具体插件在 [`crates/pks-engine/src/hooks/adapters.rs`](../crates/pks-engine/src/hooks/adapters.rs)——Plan34 拆分后 root `src/hooks/` 仅余转发 shim）。
 **任何横切能力，先做成插件，再挂到挂载点——而不是写进主路径。**
 
+> **覆盖面边界**：现有 10 挂载点全部钉在**写数据流**（access→gate→WAL→batch→node）。
+> 读路径 / 事务·DDL / 生命周期 / 分布式事件的衍生挂载点路线图见
+> [`docs/plans/plan40-hook-mountpoint-roadmap.md`](plans/plan40-hook-mountpoint-roadmap.md)
+> （P0=读路径 on_query/before_scan/on_result）。在对应挂载点落地前，相关横切逻辑
+> （如 RLS 读侧/脱敏）暂留主路径，挂上后必须迁出。
+> **挂载点生命周期纪律**：加一必审一（plan40 §4）——每加新挂载点必须同时审查
+> 现有挂载点是否该合并/删除（`before_batch` vs `on_batch` 已知重叠待裁决）。
+
 **开发三步法**：
 
 1. **实现成 `PksHook`**：新功能只 override 它关心的挂载点方法（其余继承默认 noop）。功能逻辑全部在插件里，主路径零改动。
