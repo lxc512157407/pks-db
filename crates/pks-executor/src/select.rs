@@ -53,6 +53,18 @@ impl DsqpExecutor {
             if let Some(principal) = crate::auth::principal_context::current() {
                 self.column_security.filter_response(&mut resp, &principal);
             }
+            // plan40 P0 on_result（出口覆盖补全）：复合查询路径过读路径结果钩子。
+            // registry 空时 O(1) 跳过。
+            if let Some(registry) = self.hook_registry.as_ref() {
+                if !registry.is_empty() {
+                    let qctx = crate::hooks::QueryCtx {
+                        statement: req.table.clone(),
+                        tables: vec![req.table.clone()],
+                        principal_id: crate::auth::principal_context::current().map(|p| p.id.clone()),
+                    };
+                    registry.run_on_result(&qctx, &mut resp.data);
+                }
+            }
             return Ok(resp);
         }
         // 2. JOIN 检测（跨表关联）
@@ -77,6 +89,19 @@ impl DsqpExecutor {
             // 🟠-17.12: JOIN 路径也必须过列级安全过滤（与 post_process_select 一致）
             if let Some(principal) = crate::auth::principal_context::current() {
                 self.column_security.filter_response(&mut resp, &principal);
+            }
+            // plan40 P0 on_result（出口覆盖补全）：JOIN 路径过读路径结果钩子。
+            if let Some(registry) = self.hook_registry.as_ref() {
+                if !registry.is_empty() {
+                    let qctx = crate::hooks::QueryCtx {
+                        statement: req.table.clone(),
+                        tables: std::iter::once(req.table.clone())
+                            .chain(join_tables.iter().cloned())
+                            .collect(),
+                        principal_id: crate::auth::principal_context::current().map(|p| p.id.clone()),
+                    };
+                    registry.run_on_result(&qctx, &mut resp.data);
+                }
             }
             return Ok(resp);
         }
@@ -483,6 +508,17 @@ impl DsqpExecutor {
             // 列级安全：PK 短路路径同样按角色移除不可见列
             if let Some(principal) = crate::auth::principal_context::current() {
                 self.column_security.filter_response(&mut resp, &principal);
+            }
+            // plan40 P0 on_result（出口覆盖补全）：PK 短路路径过读路径结果钩子。
+            if let Some(registry) = self.hook_registry.as_ref() {
+                if !registry.is_empty() {
+                    let qctx = crate::hooks::QueryCtx {
+                        statement: req.table.clone(),
+                        tables: vec![req.table.clone()],
+                        principal_id: crate::auth::principal_context::current().map(|p| p.id.clone()),
+                    };
+                    registry.run_on_result(&qctx, &mut resp.data);
+                }
             }
             return Ok(Some(resp));
         }

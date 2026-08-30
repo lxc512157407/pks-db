@@ -21,6 +21,8 @@ use crate::storage::wal::WalEntry;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::auth::ColumnSecurity;
+
 // ── 辅助函数（原 leader_dml_hooks.rs，随旧 impl 一并内联至此）──────────
 
 /// 取当前 Unix 秒（FreshnessHook 专用，避免直接依赖 sm9_auth::now_secs）。
@@ -2452,5 +2454,44 @@ impl PksHook for MaskingHook {
             tables = ?ctx.tables,
             "masking: result rewritten"
         );
+    }
+}
+
+/// 列级安全钩子（`on_result`）：按主体角色移除不可见列（等保/GDPR）。
+///
+/// plan40 P0 迁移项：原 executor 主路径 `column_security.filter_response`
+/// 的插件化——**纯搬运**（复用 `ColumnSecurity::filter_row`，语义/顺序
+/// 与原调用点完全一致：结果组装完、返回前）。空策略（permissive）=
+/// 零移除，与原"零开销 retain"等价。无状态（策略在 `ColumnSecurity`
+/// 内只读），禁持锁约束天然满足。
+pub struct ColumnSecurityHook {
+    security: ColumnSecurity,
+}
+
+impl ColumnSecurityHook {
+    pub fn new(security: ColumnSecurity) -> Self {
+        Self { security }
+    }
+}
+
+impl PksHook for ColumnSecurityHook {
+    fn name(&self) -> &'static str {
+        "column_security"
+    }
+
+    fn on_result(
+        &self,
+        ctx: &super::QueryCtx,
+        rows: &mut [HashMap<String, serde_json::Value>],
+    ) {
+        // 未认证路径（嵌入式无 auth）不过滤——与原调用点
+        // `if let Some(principal) = current()` 语义一致。
+        let Some(principal) = crate::auth::principal_context::current() else {
+            return;
+        };
+        let table = ctx.tables.first().map(String::as_str).unwrap_or("");
+        for row in rows.iter_mut() {
+            self.security.filter_row(row, table, &principal);
+        }
     }
 }
