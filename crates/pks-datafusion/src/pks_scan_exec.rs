@@ -31,6 +31,7 @@ use datafusion::physical_plan::filter_pushdown::{
     ChildPushdownResult, FilterPushdownPhase, FilterPushdownPropagation,
     PushedDown,
 };
+use datafusion::physical_plan::metrics::{BaselineMetrics, ExecutionPlanMetricsSet, MetricsSet};
 use datafusion::physical_plan::stream::RecordBatchStreamAdapter;
 use datafusion::physical_plan::{
     DisplayAs, DisplayFormatType, ExecutionPlan, PlanProperties,
@@ -84,6 +85,10 @@ pub struct PksScanExec {
     /// 这是 DataFusion `DynamicFilterPhysicalExpr` 的消费端接线：PksScanExec
     /// 持有 Arc 引用使 `is_used()=true`，join 侧才会真正计算并下推 bounds。
     dyn_filters: Vec<Arc<dyn datafusion::physical_expr::PhysicalExpr>>,
+    /// plan39 S12：扫描解码可观测性。S11 Q1 拆账暴露本算子 metrics 空白
+    /// （75% 端到端靠减法推出）——`elapsed_compute`（解码+转换 CPU）+ 
+    /// `output_rows`（物化行数）按分区累计，EXPLAIN ANALYZE 直读。
+    metrics: ExecutionPlanMetricsSet,
 }
 
 impl PksScanExec {
@@ -110,6 +115,7 @@ impl PksScanExec {
             properties,
             predicates: Vec::new(),
             dyn_filters: Vec::new(),
+            metrics: ExecutionPlanMetricsSet::new(),
         }
     }
 
@@ -143,6 +149,7 @@ impl PksScanExec {
             properties,
             predicates,
             dyn_filters: Vec::new(),
+            metrics: ExecutionPlanMetricsSet::new(),
         }
     }
 
@@ -274,7 +281,8 @@ impl ExecutionPlan for PksScanExec {
                             "PksScanExec: partition {partition} already consumed (same plan instance cannot execute twice; re-scan required)"
                         ))
                     })?;
-                self.execute_chunk(chunk)
+                let baseline = BaselineMetrics::new(&self.metrics, partition);
+                self.execute_chunk(chunk, baseline)
             }
             ScanSource::Streaming(stream) => {
                 // plan37 无锁取块：游标 fetch_add 原子推进，解码（next_chunk 内
@@ -292,6 +300,8 @@ impl ExecutionPlan for PksScanExec {
                 let predicates = self.predicates.clone();
                 // plan39 S8：join 动态过滤（build 侧 min/max），batch 产出后应用
                 let dyn_filters = self.dyn_filters.clone();
+                // plan39 S12：解码可观测性（每块转换计时累计）
+                let baseline = BaselineMetrics::new(&self.metrics, partition);
                 // unfold 状态 = Option<ColumnarChunk>：Some = 缓存待转换，None = 需从流取
                 let unfold = futures::stream::unfold(
                     None,
@@ -301,6 +311,7 @@ impl ExecutionPlan for PksScanExec {
                         let schema = Arc::clone(&schema);
                         let predicates = predicates.clone();
                         let dyn_filters = dyn_filters.clone();
+                        let baseline = baseline.clone();
                         async move {
                             let chunk = match stash_opt.take() {
                                 Some(c) => c,
@@ -317,6 +328,7 @@ impl ExecutionPlan for PksScanExec {
                                     None => return None,
                                 },
                             };
+                            let _timer = baseline.elapsed_compute().timer();
                             let chunk = if predicates.is_empty() {
                                 chunk
                             } else {
@@ -350,7 +362,11 @@ impl ExecutionPlan for PksScanExec {
                                     .map_err(|e| DataFusionError::ArrowError(Box::new(e), None))
                             }
                             // plan39 S8：动态过滤（join build 侧区间）在 batch 产出后应用
-                            .map(|b| Self::apply_dyn_filters(&dyn_filters, b));
+                            .map(|b| {
+                                let out = Self::apply_dyn_filters(&dyn_filters, b);
+                                baseline.record_output(out.num_rows());
+                                out
+                            });
                             Some((result, stash_opt))
                         }
                     },
@@ -484,6 +500,13 @@ impl ExecutionPlan for PksScanExec {
         };
         Ok(Arc::new(stats))
     }
+
+    /// plan39 S12：扫描解码可观测性——`elapsed_compute`（解码+转换 CPU）
+    /// + `output_rows`（物化行数）。S11 Q1 拆账暴露本算子 metrics 空白
+    /// （75% 端到端靠减法推出）；补挂后 EXPLAIN ANALYZE 直读。
+    fn metrics(&self) -> Option<MetricsSet> {
+        Some(self.metrics.clone_inner())
+    }
 }
 
 impl PksScanExec {
@@ -493,11 +516,12 @@ impl PksScanExec {
     /// `columnar_chunk_into_record_batch`（`Buffer::from_vec` 消费 `Vec`）。
     /// 空行 chunk 与旧路径一致地出空 batch（分区在但零行——DataFusion
     /// 对零行 batch 与跳过分区等价处理）。
-    fn execute_chunk(&self, chunk: ColumnarChunk) -> Result<SendableRecordBatchStream> {
+    fn execute_chunk(&self, chunk: ColumnarChunk, baseline: BaselineMetrics) -> Result<SendableRecordBatchStream> {
         let visible_fields = self.visible_fields.clone();
         let schema = Arc::clone(&self.schema);
         let dyn_filters = self.dyn_filters.clone();
         let fut = async move {
+            let _timer = baseline.elapsed_compute().timer();
             let rows = chunk.num_rows();
             if rows == 0 {
                 return Ok(RecordBatch::new_empty(schema));
@@ -516,7 +540,9 @@ impl PksScanExec {
             let batch =
                 columnar_chunk_into_record_batch(chunk, &visible_fields, Arc::clone(&schema))
                     .map_err(|e| DataFusionError::ArrowError(Box::new(e), None))?;
-            Ok(Self::apply_dyn_filters(&dyn_filters, batch))
+            let out = Self::apply_dyn_filters(&dyn_filters, batch);
+            baseline.record_output(out.num_rows());
+            Ok(out)
         };
         Ok(Box::pin(RecordBatchStreamAdapter::new(
             Arc::clone(&self.schema),
