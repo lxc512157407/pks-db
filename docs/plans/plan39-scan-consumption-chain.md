@@ -350,3 +350,19 @@ DataFusion 版本进化（55 的 ArrayMap 分区模式改进值得跟踪）。
   层直出 DictionaryArray（DataFusion 原生支持 dict 探测/join key），
   FilterExec 等值比较在 codes 上跑。前置：块级 NDV 采样估基数（阈值
   如 NDV/行数 <5% 走字典）。**动刀前先跑单列 microbench 验收≥2x**。
+
+**S10 裁决：死刑封存（2026-08-30，探针负结果）**。探针
+`examples/dict_probe.rs`（同数据两版 MemTable 对拍，SF=10 量级 6M 行，
+TPC-H 真实基数 l_returnflag 3 值/l_linestatus 2 值）：
+
+| 算子 | Utf8 | Dictionary(Int8,Utf8) |
+|:--|--:|--:|
+| Q1 形态 group-by | 10.2ms | **14.0ms（-37%）** |
+| 等值过滤 count | 2.7ms | **3.5ms（-30%）** |
+
+DataFusion 54 **无 Dictionary group key 优化**——引擎边界 cast 回 Utf8，
+红利蒸发反付 cast 税。S10 的想象空间（扫描层零解码 + 引擎侧免 unwrap）
+前一半我们能做，后一半在引擎里做不到——抄 DuckDB 抄到引擎边界即止。
+封存条件：DataFusion 未来版本落地 dictionary-aware 聚合/过滤（
+arrow-rs `compute::take` 优化或 group key 直认 dict 编码）时零成本复活。
+教训同 S8：**抄引擎的红利前先探引擎侧是否真消费**。

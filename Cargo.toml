@@ -677,6 +677,12 @@ name = "q789_explain"
 path = "examples/q789_explain.rs"
 required-features = ["manual-bench", "datafusion-integration"]
 
+# plan39 S10 收益探针：字典编码引擎消费侧对拍（Dictionary group key 是否免 unwrap）
+[[example]]
+name = "dict_probe"
+path = "examples/dict_probe.rs"
+required-features = ["datafusion-integration"]
+
 # 流自身吞吐探针：LazyChunkStream 单/多消费者排空速度（扫描并行度定位）
 [[example]]
 name = "probes_stream_throughput"
