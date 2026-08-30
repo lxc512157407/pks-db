@@ -27,6 +27,10 @@ use datafusion::common::{DataFusionError, Result, Statistics};
 use datafusion::execution::{SendableRecordBatchStream, TaskContext};
 use datafusion::physical_expr::{EquivalenceProperties, Partitioning};
 use datafusion::physical_plan::execution_plan::{Boundedness, EmissionType};
+use datafusion::physical_plan::filter_pushdown::{
+    ChildPushdownResult, FilterPushdownPhase, FilterPushdownPropagation,
+    PushedDown,
+};
 use datafusion::physical_plan::stream::RecordBatchStreamAdapter;
 use datafusion::physical_plan::{
     DisplayAs, DisplayFormatType, ExecutionPlan, PlanProperties,
@@ -40,6 +44,7 @@ use std::sync::{Arc, Mutex};
 const MAX_PARTITIONS: usize = 32;
 
 /// chunk 来源：eager 已全量在手 / plan36 S2 流式逐块拉取。
+#[derive(Clone)]
 enum ScanSource {
     /// eager：chunks 按 provider `scan_columns` 调用序原样持有（多块表 = 块序，
     /// 与旧 MemTable 路径分区序一致——对拍等价性的锚点之一）。
@@ -48,7 +53,7 @@ enum ScanSource {
     /// 而消费型转换需要 chunk 所有权——execute 时 `take()` 一次性移交。
     /// DataFusion 对同一 plan 的多次执行会重新调 `scan()`（新 plan 新 chunks），
     /// 但防御性兜底：同一 plan 实例重复 execute 同一分区 = 响亮报错，不静默空数据。
-    Chunks(Vec<Mutex<Option<ColumnarChunk>>>),
+    Chunks(Arc<Vec<Mutex<Option<ColumnarChunk>>>>),
     /// plan37：lazy 无锁并行流。旧版把迭代器包 `Mutex`，`next()` 内的解压+解码
     /// 被串行化（N 分区 work-stealing 退化为单线程解码，实测 29K 块 × 0.75ms
     /// ≈ 22s/查询）。`LazyChunkStream::next_chunk` 以 AtomicUsize 游标推进，
@@ -57,6 +62,12 @@ enum ScanSource {
 }
 
 /// PKS 列直出数据源 plan（叶子节点，无 children）。
+///
+/// Clone 仅用于 filter pushdown 协议的节点替换（handle_child_pushdown_result
+/// 克隆自身挂 dyn_filters）：ScanSource 两变体都是 Arc/Mutex 包裹的共享态，
+/// 克隆后共享同一数据流——但注意 eager 源的 `Mutex<Option<Chunk>>` take 语义
+/// 意味着克隆节点与原节点二选一执行（原节点被替换后不再执行，无副作用）。
+#[derive(Clone)]
 pub struct PksScanExec {
     source: ScanSource,
     fields: Vec<FieldDef>,
@@ -65,6 +76,14 @@ pub struct PksScanExec {
     properties: Arc<PlanProperties>,
     /// plan38 C 案：下推谓词（物化前行级裁剪；FilterExec 保底）。空 = 无裁剪。
     predicates: Vec<crate::datafusion::arrow_conv::ScanPredicate>,
+    /// plan39 S8：物理层下推的动态过滤表达式（HashJoin build 侧 min/max 区间）。
+    ///
+    /// 语义：初值 `lit(true)`（放行），HashJoin build 完成后 `update` 为真区间。
+    /// 每 batch `evaluate` —— build 未完成时不过滤（正确性等价于没有此优化，
+    /// probe 通常在 build 后才开始消费流），完成后按区间裁行。
+    /// 这是 DataFusion `DynamicFilterPhysicalExpr` 的消费端接线：PksScanExec
+    /// 持有 Arc 引用使 `is_used()=true`，join 侧才会真正计算并下推 bounds。
+    dyn_filters: Vec<Arc<dyn datafusion::physical_expr::PhysicalExpr>>,
 }
 
 impl PksScanExec {
@@ -79,17 +98,18 @@ impl PksScanExec {
             Boundedness::Bounded,
         ));
         Self {
-            source: ScanSource::Chunks(
+            source: ScanSource::Chunks(Arc::new(
                 chunks
                     .into_iter()
                     .map(|c| Mutex::new(Some(c)))
                     .collect(),
-            ),
+            )),
             fields,
             visible_fields,
             schema,
             properties,
             predicates: Vec::new(),
+            dyn_filters: Vec::new(),
         }
     }
 
@@ -122,6 +142,7 @@ impl PksScanExec {
             schema,
             properties,
             predicates,
+            dyn_filters: Vec::new(),
         }
     }
 
@@ -134,6 +155,52 @@ impl PksScanExec {
                 Partitioning::Hash(_, n) => n.max(1),
                 Partitioning::RoundRobinBatch(n) => n.max(1),
             },
+        }
+    }
+
+    /// plan39 S8：动态过滤应用到 batch。空 filters 直通（零开销）；
+    /// build 未完成时表达式求值为全 true（直通等价）；完成后按区间裁行。
+    /// 求值失败保守放行（FilterExec 权威兜底，多扫不算错）。
+    fn apply_dyn_filters(
+        filters: &[Arc<dyn datafusion::physical_expr::PhysicalExpr>],
+        batch: RecordBatch,
+    ) -> RecordBatch {
+        use datafusion::physical_expr::PhysicalExpr as _;
+        if filters.is_empty() || batch.num_rows() == 0 {
+            return batch;
+        }
+        let mut combined: Option<datafusion::arrow::array::BooleanArray> = None;
+        for f in filters {
+            let Ok(col) = f.evaluate(&batch) else {
+                return batch; // 保守放行
+            };
+            let Ok(pred) = col.into_array(batch.num_rows()) else {
+                return batch;
+            };
+            let Some(bools) = pred
+                .as_any()
+                .downcast_ref::<datafusion::arrow::array::BooleanArray>()
+            else {
+                return batch;
+            };
+            combined = Some(match combined {
+                None => bools.clone(),
+                Some(prev) => {
+                    // 多 filter 合取（AND）
+                    prev.iter()
+                        .zip(bools.iter())
+                        .map(|(a, b)| match (a, b) {
+                            (Some(a), Some(b)) => Some(a && b),
+                            _ => None,
+                        })
+                        .collect()
+                }
+            });
+        }
+        match combined {
+            Some(m) => datafusion::arrow::compute::filter_record_batch(&batch, &m)
+                .unwrap_or(batch),
+            None => batch,
         }
     }
 }
@@ -223,6 +290,8 @@ impl ExecutionPlan for PksScanExec {
                 // plan38 C 案：物化前行级裁剪（谓词空 = 零开销直通；裁剪
                 // 失败变体保守放行，FilterExec 保底）
                 let predicates = self.predicates.clone();
+                // plan39 S8：join 动态过滤（build 侧 min/max），batch 产出后应用
+                let dyn_filters = self.dyn_filters.clone();
                 // unfold 状态 = Option<ColumnarChunk>：Some = 缓存待转换，None = 需从流取
                 let unfold = futures::stream::unfold(
                     None,
@@ -231,6 +300,7 @@ impl ExecutionPlan for PksScanExec {
                         let stream = Arc::clone(&stream);
                         let schema = Arc::clone(&schema);
                         let predicates = predicates.clone();
+                        let dyn_filters = dyn_filters.clone();
                         async move {
                             let chunk = match stash_opt.take() {
                                 Some(c) => c,
@@ -278,7 +348,9 @@ impl ExecutionPlan for PksScanExec {
                             } else {
                                 columnar_chunk_into_record_batch(chunk, &visible_fields, Arc::clone(&schema))
                                     .map_err(|e| DataFusionError::ArrowError(Box::new(e), None))
-                            };
+                            }
+                            // plan39 S8：动态过滤（join build 侧区间）在 batch 产出后应用
+                            .map(|b| Self::apply_dyn_filters(&dyn_filters, b));
                             Some((result, stash_opt))
                         }
                     },
@@ -291,8 +363,86 @@ impl ExecutionPlan for PksScanExec {
         }
     }
 
+    /// plan39 S8：物理 filter 下推协议（叶子版）。
+    ///
+    /// `gather`（Pre 相）：不做任何声明（叶子无 children 可推），全部标记
+    /// unsupported——但这一步让 parent filters 沿协议到达 `handle_child_pushdown_result`。
+    /// `handle`（回程）：把 **DynamicFilterPhysicalExpr** 挂进自身（克隆节点
+    /// + 持有 Arc）。持有即 `is_used()=true`——HashJoin 侧 `enable_dynamic_filter_pushdown`
+    /// 的判定条件，也是 perfect hash join（ArrayMap）bounds 计算的开关。
+    /// 其余普通谓词仍按 unsupported 上报（FilterExec 兜底，语义与现状一致）。
+    fn gather_filters_for_pushdown(
+        &self,
+        _phase: FilterPushdownPhase,
+        parent_filters: Vec<Arc<dyn datafusion::physical_expr::PhysicalExpr>>,
+        _config: &datafusion::config::ConfigOptions,
+    ) -> Result<datafusion::physical_plan::filter_pushdown::FilterDescription> {
+        use datafusion::physical_plan::filter_pushdown::FilterDescription;
+        if std::env::var("PKS_S8_DEBUG").is_ok() {
+            eprintln!("[S8] PksScanExec.gather phase={:?} parents={}", _phase, parent_filters.len());
+        }
+        Ok(FilterDescription::all_unsupported(
+            &parent_filters,
+            &self.children(),
+        ))
+    }
+
+    fn handle_child_pushdown_result(
+        &self,
+        _phase: FilterPushdownPhase,
+        child_pushdown_result: ChildPushdownResult,
+        _config: &datafusion::config::ConfigOptions,
+    ) -> Result<FilterPushdownPropagation<Arc<dyn ExecutionPlan>>> {
+        // 叶子节点：self_filters 结构上恒空，parent_filters 里找动态过滤表达式
+        let dyn_filters: Vec<Arc<dyn datafusion::physical_expr::PhysicalExpr>> =
+            child_pushdown_result
+                .parent_filters
+                .iter()
+                .filter_map(|f| {
+                    // 只认直接类型的 DynamicFilter（join 的 handle 阶段
+                    // downcast 成功后重挂 plan，到 scan 的引用即直接类型；
+                    // with_children 转换过的变体共享 inner Arc，物理树上
+                    // 不出现在 scan 侧）。
+                    f.filter
+                        .downcast_ref::<
+                            datafusion::physical_plan::expressions::DynamicFilterPhysicalExpr,
+                        >()
+                        .map(|_| Arc::clone(&f.filter))
+                })
+                .collect();
+        if std::env::var("PKS_S8_DEBUG").is_ok() {
+            eprintln!(
+                "[S8] PksScanExec.handle phase={:?} parents={} dyn_found={}",
+                _phase,
+                child_pushdown_result.parent_filters.len(),
+                dyn_filters.len()
+            );
+        }
+        // plan39 S8（2026-08-30 实测后默认关闭）：min/max 区间型 dyn filter 对
+        // TPC-H 连续键值域（l_orderkey 全表覆盖）裁 0 行，纯付每批 evaluate 税
+        // ——Q18 174→205ms 负优化。协议接线保留：等 DataFusion membership
+        // （bloom）filter 下推时，PKS_DYN_FILTER=1 开启即生效（低选择性区间
+        // 查询负载可先行打开验证）。
+        if dyn_filters.is_empty()
+            || std::env::var("PKS_DYN_FILTER").ok().as_deref() != Some("1")
+        {
+            return Ok(FilterPushdownPropagation::all_unsupported(
+                child_pushdown_result,
+            ));
+        }
+        // 克隆自身挂 filters（协议惯例：不可变节点 → 替换节点）
+        let mut new_node = self.clone();
+        new_node.dyn_filters = dyn_filters;
+        let n_parent = child_pushdown_result.parent_filters.len();
+        Ok(FilterPushdownPropagation {
+            // 每个 parent filter 仍报 No：动态过滤是"参考性"消费（build 未完成时
+            // lit(true) 放行），不能替代 FilterExec 的权威过滤
+            filters: (0..n_parent).map(|_| PushedDown::No).collect(),
+            updated_node: Some(Arc::new(new_node) as Arc<dyn ExecutionPlan>),
+        })
+    }
+
     fn partition_statistics(&self, partition: Option<usize>) -> Result<Arc<Statistics>> {
-        // 行数在 take 前可精确报告（chunk 自带 num_rows）；take 后（执行中）
         // 统计已不再被 CBO 使用，缺省 Unknown 即可。
         //
         // Streaming 源（plan37 P1）：免解压从 .pax.idx 元数据估算（key_range
@@ -346,6 +496,7 @@ impl PksScanExec {
     fn execute_chunk(&self, chunk: ColumnarChunk) -> Result<SendableRecordBatchStream> {
         let visible_fields = self.visible_fields.clone();
         let schema = Arc::clone(&self.schema);
+        let dyn_filters = self.dyn_filters.clone();
         let fut = async move {
             let rows = chunk.num_rows();
             if rows == 0 {
@@ -362,8 +513,10 @@ impl PksScanExec {
                 )
                 .map_err(|e| DataFusionError::ArrowError(Box::new(e), None));
             }
-            columnar_chunk_into_record_batch(chunk, &visible_fields, Arc::clone(&schema))
-                .map_err(|e| DataFusionError::ArrowError(Box::new(e), None))
+            let batch =
+                columnar_chunk_into_record_batch(chunk, &visible_fields, Arc::clone(&schema))
+                    .map_err(|e| DataFusionError::ArrowError(Box::new(e), None))?;
+            Ok(Self::apply_dyn_filters(&dyn_filters, batch))
         };
         Ok(Box::pin(RecordBatchStreamAdapter::new(
             Arc::clone(&self.schema),

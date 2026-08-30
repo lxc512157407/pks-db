@@ -233,3 +233,34 @@ CollectLeft 模式（内建规则已选好小侧整体收集），盲目换边�
 原约定保留：
 - SF=1000 物化/查询（同事会话）与源码复核无文件交集
 - 每刀动 `pax_lazy_stream.rs` 前过双查
+
+### S8 join 动态过滤下推接线（2026-08-30 执行，**负结果落账**——接线保留默认关）
+
+**动机**（抄 DuckDB join filter 作业）：ANALYZE 全部 22 题账单里
+`array_map_created_count=0`——DataFusion 54 自带 perfect hash join
+（ArrayMap，DuckDB 同款思路）但从未触发。根因链（全部源码核验）：
+ArrayMap 需 build 侧 min/max bounds（exec.rs:1952）→ bounds 只在
+`enable_dynamic_filter_pushdown`（is_used()=true，即计划中有消费者持有
+filter 引用）时保留（exec.rs:2062）→ 消费者= scan 节点的
+`handle_child_pushdown_result` → **PksScanExec 裸实现 ExecutionPlan 未接
+filter pushdown 协议**（12 个实现者无它）→ 链条断在最底端。
+
+**实施**：PksScanExec 补 `gather_filters_for_pushdown`（Pre：全
+unsupported 放行到 handle）+ `handle_child_pushdown_result`（Post：downcast
+识别 `DynamicFilterPhysicalExpr`，克隆节点挂 `dyn_filters`）；execute 两分支
+（eager/lazy）batch 产出后 `apply_dyn_filters`（evaluate → 布尔 mask AND →
+`filter_record_batch`；求值失败保守放行）。ScanSource::Chunks 包 Arc 使
+Clone 可用（协议要求节点替换）。
+
+**验证结果**（SF=10 Q18 探针，PKS_S8_DEBUG 实证）：
+- ✅ 链路修通：`handle phase=Post dyn_found=1/2`——dyn filter 成功挂进 scan
+- ❌ 无收益：`array_map_created_count` 仍 0（**probe 侧过 RepartitionExec 后
+  每分区键稀疏，density<0.15 检查失败**——exec.rs 文档明示的 Partitioned
+  模式已知限制）；min/max 区间对 TPC-H 连续键（l_orderkey 全表覆盖）裁 0 行
+- ❌ 负优化：每批 evaluate 白付税，Q18 **174→205ms（-18%）**
+
+**裁决：默认关闭**（`PKS_DYN_FILTER=1` 显式开启）。协议接线保留——等
+DataFusion membership（bloom）filter 下推落地时，开关打开即生效；低选择性
+区间负载（点查类）可先行验证。负结果价值：①ArrayMap 在分区模式下对
+哈希打散后的稀疏键不可用，此路对 TPC-H 死心；②scan 侧协议接线完成，
+后续任何 pushdown 类优化（谓词/排序/bloom）零成本接入。
