@@ -317,3 +317,16 @@ plan39 既有 S2/S4，不另立刀。
 = 存储层 null_count 统计（Exact(0) 时优化器直接消过滤器）。按 ≥2x 门
 核算：Q8 解码占 ~25ms 是地板，杀过滤器只省 5-10ms，**不过门**。若未来
 做 chunk 级列 null 计数（FORBP 帧头顺带），此刀零成本复活。
+
+**Q20 追加裁决（同日）**：探针（字面量对齐后 35.9ms，与 bench 38.6ms
+同量级）显示 ① 相关子查询已被 DataFusion 解关联成 Partitioned HashJoin +
+等值 filter，S7 规则不触发是**设计内行为**（CollectLeft 模式无错置）；
+② 最大单算子 = `p_name LIKE Part_0%` FilterExec 128.32ms（part 20 万行
+单批 like）；③ lineitem 6M 行按 (partkey,suppkey) 聚合 117.3K 组
+（76.67ms partial + 53.38ms 日期过滤）——差距 1.7× = 扫描解码 + 聚合
+执行税，与 Q1/Q8 同族，**不改归因，靶区仍归 S2/S4**。
+
+**S9 终局**：本轮三连否 + Q20 验证后，join 型查询的可修税全部排除；
+plan39 剩余可修税收敛于扫描链——**Q1（2.2×）/ Q6 / Q8 / Q20 同宗同源，
+S2（zstd 换档）+ S4（Arrow 直出）是唯一刀序**。join 形状税（Q7/Q9）等
+DataFusion 版本进化（55 的 ArrayMap 分区模式改进值得跟踪）。

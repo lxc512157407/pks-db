@@ -79,8 +79,33 @@ FROM (
 GROUP BY nation, o_year
 ORDER BY nation, o_year DESC";
 
+    // Q20：PKS 38.6ms vs 地板 22.7ms（1.7×）——半连接链 + 相关子查询，
+    // S7 规则只救 Partitioned 模式 LeftSemi，Q20 走 CollectLeft 不触发。
+    // 字面量对齐 bench（Part_0% / CANADA）。
+    let q20 = "SELECT s_name, s_address
+FROM supplier
+JOIN nation ON s_nationkey = n_nationkey
+WHERE n_name = 'CANADA'
+  AND s_suppkey IN (
+      SELECT ps_suppkey
+      FROM partsupp
+      WHERE ps_partkey IN (
+          SELECT p_partkey FROM part
+          WHERE p_name LIKE 'Part_0%'
+      )
+      AND ps_availqty > (
+          SELECT 0.5 * SUM(l_quantity)
+          FROM lineitem
+          WHERE l_partkey = ps_partkey
+            AND l_suppkey = ps_suppkey
+            AND l_shipdate >= DATE '1994-01-01'
+            AND l_shipdate < DATE '1995-01-01'
+      )
+  )
+ORDER BY s_name";
+
     rt.block_on(async {
-        for (name, sql) in [("Q7", q7), ("Q8", q8), ("Q9", q9)] {
+        for (name, sql) in [("Q7", q7), ("Q8", q8), ("Q9", q9), ("Q20", q20)] {
             println!("════════ {name} 物理计划 ════════");
             let df = ctx.sql_dataframe(sql).await.expect("sql");
             let plan = df.clone().create_physical_plan().await.expect("physical plan");
