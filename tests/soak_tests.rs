@@ -1,9 +1,13 @@
 //! 24h 浸泡测试（上线门 §浸泡项）
 //!
-//! 写读稳态长跑：insert 批 → 过滤/投影/点查 周期循环，每 50 轮 count
-//! 对账 + 内存采样。churn（写删交替）面因 PAX tombstone 无回收缺陷
-//! （docs/issues/pax-block-tombstone-no-reclaim.md）暂缓——修复后另跑。
-//! 结束输出摘要：总轮数/吞吐/峰值内存/断言结果——供浸泡报告直接引用。
+//! 两个独立用例：
+//! - `soak_mixed_workload_roundtrip`：写读稳态（无删除）——已完成 22.3h
+//!   正式浸泡（docs/reports/soak_24h_20260830.md）。
+//! - `soak_churn_workload_bounded`：写删交替 churn 面（PAX tombstone
+//!   回收 + bitcask 热区水位双修后恢复，见 docs/issues/
+//!   pax-block-tombstone-no-reclaim.md）。SOAK_CHURN=1 门控，默认跳过。
+//!   已知口径：__audit_log WORM 每 op 一条线性累积（设计内，内存形态
+//!   无轮转）——库存有界下内存斜率 ≈ 审计斜率，报告需分相归因。
 //!
 //! 时长由 `SOAK_DURATION_SECS` 控制：默认 300s（验证模式，CI 友好）；
 //! 正式浸泡设 86400（24h）。`SOAK_MEM_BUDGET_MB`（默认 4096）超限即 fail
@@ -179,10 +183,8 @@ fn soak_mixed_workload_roundtrip() {
         assert_eq!(r["status"], "success", "轮 {rounds} 点查: {r}");
         ops_total += 1;
 
-        // ⚠️ churn 删除面暂不跑：PAX 块 tombstone 无回收（docs/issues/
-        // pax-block-tombstone-no-reclaim.md，🔴 已归因待修）——写删交替下
-        // 内存无界增长，修复后恢复 delete 相并另跑 churn 浸泡。
-        // 本 harness 维持"写读稳态"口径：insert 无删除，库存有界增长由
+        // churn 删除面已恢复为独立用例 soak_churn_workload_bounded（下方）。
+        // 本用例维持"写读稳态"口径：insert 无删除，库存有界增长由
         // 内存预算门兜底（write-heavy 服务画像）。
 
         // ⑥ 每 50 轮对账 + 内存采样
@@ -227,5 +229,180 @@ fn soak_mixed_workload_roundtrip() {
         write_us_sum as f64 / rounds as f64 / 1000.0,
         read_us_sum as f64 / read_n.max(1) as f64 / 1000.0,
         ops_total as f64 / dur_secs as f64
+    );
+}
+
+/// churn 面：写删交替，库存动态平衡 + tombstone 回收门。
+///
+/// 平衡设计：每轮插 batch_rows 行（grp = rounds % 100），删 100 轮前批次
+/// （grp = (rounds + 100) % 100）——同一 grp 的行同批插入同批死亡，
+/// tombstone 块级整死触发 reclaim_if_sparse 重写/清壳；库存平衡在
+/// batch_rows × 100 行（恰一个块级单元内整死，回收门最严形态）。
+/// 对账：live_main = 累计插入 - 累计删除，count 聚合每 50 轮核验。
+/// 内存：库存有界下的残余斜率 = __audit_log WORM 累积（设计内）+ 未知项
+/// （=泄漏）。报告分相归因：t 中点截断斜率作审计定价基线。
+#[test]
+fn soak_churn_workload_bounded() {
+    if std::env::var("SOAK_CHURN").ok().as_deref() != Some("1") {
+        eprintln!("[soak-churn] 跳过：SOAK_CHURN=1 才跑（churn 面独立浸泡）");
+        return;
+    }
+    let dur_secs: u64 = std::env::var("SOAK_DURATION_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(300);
+    let mem_budget_mb: u64 = std::env::var("SOAK_MEM_BUDGET_MB")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(4096);
+    let round_interval_ms: u64 = std::env::var("SOAK_ROUND_INTERVAL_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(100);
+    let batch_rows: usize = std::env::var("SOAK_BATCH_ROWS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(50);
+    // 行存活轮数：grp 取模空间。100 使每行存活 100 轮后整批死亡，
+    // 且 100 > PAX 块 tombstone 回收的最小空洞门（BLOCK_SIZE/2）。
+    let churn_window: u64 = std::env::var("SOAK_CHURN_WINDOW")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(100);
+    let deadline = Instant::now() + Duration::from_secs(dur_secs);
+
+    let db = PksDbBuilder::memory().with_admin_enabled(true).build().unwrap();
+    let server = McpServer::new(db);
+    let _ = call(&server, json!({"operation":"admin","action":"create_table",
+        "table_name":"soak_churn",
+        "fields":[
+            {"name":"id","field_type":"i64","primary_key":true},
+            {"name":"grp","field_type":"i64"},
+            {"name":"val","field_type":"string"}]}));
+
+    let mut next_id: i64 = 0;
+    let mut live_main: i64 = 0;
+    let mut deleted_total: i64 = 0;
+    let mut rounds: u64 = 0;
+    let mut peak_mem = sample_mem_mb();
+    let mut write_us_sum: u64 = 0;
+    let mut del_us_sum: u64 = 0;
+    let mut upd_us_sum: u64 = 0;
+    let mut read_us_sum: u64 = 0;
+    let mut read_n: u64 = 0;
+    let start = Instant::now();
+
+    while Instant::now() < deadline {
+        // ① 批量 insert（grp 按轮轮转——同 grp 行同批生死）
+        let g_insert = (rounds % churn_window) as i64;
+        let mut rows = Vec::with_capacity(batch_rows);
+        for _ in 0..batch_rows {
+            next_id += 1;
+            rows.push(json!({"id": next_id, "grp": g_insert,
+                "val": format!("v{next_id}-{}", "x".repeat(64))}));
+        }
+        let w0 = Instant::now();
+        let r = call(&server, json!({"operation":"insert","table":"soak_churn","data":rows}));
+        write_us_sum += w0.elapsed().as_micros() as u64;
+        assert_eq!(r["status"], "success", "轮 {rounds} 插入: {r}");
+        live_main += batch_rows as i64;
+
+        // ② 删 churn_window 轮前批次（rounds < window 时 grp 尚不存在，
+        //    删 0 行——库存爬坡期）
+        let g_delete = ((rounds + churn_window / 2) % churn_window) as i64;
+        let d0 = Instant::now();
+        let r = call(&server, json!({"operation":"delete","table":"soak_churn",
+            "filters":{"grp": g_delete}}));
+        del_us_sum += d0.elapsed().as_micros() as u64;
+        assert_eq!(r["status"], "success", "轮 {rounds} 删除: {r}");
+        let affected = r["rows_affected"].as_i64().unwrap_or_else(|| {
+            r["total"].as_i64().unwrap_or(-1)
+        });
+        // 爬坡期后每轮应恰删 batch_rows 行；首轮爬坡期（<window 轮）可能为 0。
+        if rounds >= churn_window {
+            assert_eq!(
+                affected, batch_rows as i64,
+                "轮 {rounds} 删除行数 {affected} ≠ {batch_rows}（平衡破坏/回收误删存活行）: {r}"
+            );
+        }
+        let deleted = affected.max(0);
+        live_main -= deleted;
+        deleted_total += deleted;
+
+        // ③ 读混合：过滤（命中存活 grp）+ 点查（本批新行）
+        let t0 = Instant::now();
+        let r = call(&server, json!({"operation":"query","table":"soak_churn",
+            "filters":{"grp": g_insert}}));
+        read_us_sum += t0.elapsed().as_micros() as u64;
+        read_n += 1;
+        assert_eq!(r["status"], "success", "轮 {rounds} 过滤: {r}");
+        let t0 = Instant::now();
+        let r = call(&server, json!({"operation":"query","table":"soak_churn",
+            "filters":{"id": next_id}, "select":["id","val"]}));
+        read_us_sum += t0.elapsed().as_micros() as u64;
+        read_n += 1;
+        assert_eq!(r["status"], "success", "轮 {rounds} 点查: {r}");
+
+        // ③ 原地更新相：改本批新行的 val（PAX update_row 原地覆盖——非
+        // tombstone+append，考验 zone_map/bloom 同步与值完整性而非回收）。
+        // "改→按新值点查"每轮核验（D28 坑位：bloom 吸收新值）。
+        let upd_id = next_id;
+        let new_val = format!("u{next_id}-{}", "y".repeat(64));
+        let u0 = Instant::now();
+        let r = call(&server, json!({"operation":"update","table":"soak_churn",
+            "filters":{"id": upd_id}, "data":{"val": new_val}}));
+        upd_us_sum += u0.elapsed().as_micros() as u64;
+        assert_eq!(r["status"], "success", "轮 {rounds} 更新: {r}");
+        let t0 = Instant::now();
+        let r = call(&server, json!({"operation":"query","table":"soak_churn",
+            "filters":{"id": upd_id, "val": new_val}, "select":["id"]}));
+        read_us_sum += t0.elapsed().as_micros() as u64;
+        read_n += 1;
+        assert_eq!(r["status"], "success", "轮 {rounds} 更新后点查: {r}");
+        let rows = result_rows(&r).map(|v| v.len()).unwrap_or(0);
+        assert_eq!(rows, 1, "轮 {rounds} 新值应恰命中 1 行（bloom/zone_map 未吸收新值?）: {r}");
+
+        rounds += 1;
+        if round_interval_ms > 0 {
+            std::thread::sleep(Duration::from_millis(round_interval_ms));
+        }
+        if rounds % 50 == 0 {
+            let q = call(&server, json!({"operation":"query","table":"soak_churn",
+                "aggregate":{"aggregates":[{"function":"count","field":"*"}]}}));
+            let actual = q["data"][0]["count_*"].as_i64().unwrap_or(-1);
+            let qs = format!("{q}");
+            assert_eq!(actual, live_main, "轮 {rounds} churn 对账失败（泄漏/误删/误留）: {}", &qs[..qs.len().min(300)]);
+            let m = sample_mem_mb();
+            if m > peak_mem {
+                peak_mem = m;
+            }
+            if m > mem_budget_mb {
+                panic!("轮 {rounds} 内存 {m}MB 超预算 {mem_budget_mb}MB");
+            }
+            println!(
+                "[soak-churn] t={:.0}s rounds={rounds} live={live_main} del_total={deleted_total} \
+                 mem={m}MB peak={peak_mem}MB lat: w={:.1}ms d={:.1}ms u={:.1}ms r={:.1}ms",
+                start.elapsed().as_secs_f32(),
+                write_us_sum as f64 / rounds as f64 / 1000.0,
+                del_us_sum as f64 / rounds as f64 / 1000.0,
+                upd_us_sum as f64 / rounds as f64 / 1000.0,
+                read_us_sum as f64 / read_n.max(1) as f64 / 1000.0
+            );
+        }
+    }
+
+    let q = call(&server, json!({"operation":"query","table":"soak_churn",
+        "aggregate":{"aggregates":[{"function":"count","field":"*"}]}}));
+    let actual = q["data"][0]["count_*"].as_i64().unwrap_or(-1);
+    let qs = format!("{q}");
+    assert_eq!(actual, live_main, "终局 churn 对账失败: {}", &qs[..qs.len().min(300)]);
+    println!(
+        "[soak-churn] DONE duration={dur_secs}s rounds={rounds} live={live_main} \
+         inserted_total={next_id} deleted_total={deleted_total} peak_mem={peak_mem}MB \
+         lat: w_avg={:.1}ms d_avg={:.1}ms u_avg={:.1}ms r_avg={:.1}ms",
+        write_us_sum as f64 / rounds as f64 / 1000.0,
+        del_us_sum as f64 / rounds as f64 / 1000.0,
+        upd_us_sum as f64 / rounds as f64 / 1000.0,
+        read_us_sum as f64 / read_n.max(1) as f64 / 1000.0
     );
 }

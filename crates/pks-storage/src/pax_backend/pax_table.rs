@@ -197,11 +197,41 @@ impl PaxTable {
 
     /// 更新一行
     pub fn update_row(&mut self, key: i64, updates: &HashMap<String, Value>) -> bool {
-        // 修复：必须先刷 buffer_compact（binary/DSQP 路径），再刷 buffer（JSON 路径）。
-        // insert_compact_row 写入 buffer_compact，若不先 flush，key_index 缺失该 key，
-        // update_row 查 key_index 找不到行 → 静默返回 false → 更新丢失。
-        self.flush_buffer_compact();
-        self.flush_buffer();
+        // 🔴-13 修复：update/delete 每 op 无条件 flush buffer → 每次 update 把
+        // 少量 buffer 行转成独立 pax 块（blocks 每 op +1，churn 浸泡 10 分钟
+        // blocks 从 200 涨到 800，元数据膨胀 ~1MB/op——本机内存形态根因）。
+        // 新策略：先查 buffer（不 flush 也能命中），只在 buffer 未命中且
+        // blocks 可能含该 key 时才 flush（保守：key_index 查不到才 flush）。
+        // buffer 命中时跳过 flush——buffer 内原地改零块增长。
+        if let Some(pos) = self.buffer_compact.iter().position(|(k, _)| *k == key) {
+            // buffer_compact 命中：原地改（values 列序与 field_names 对齐）
+            let row = &mut self.buffer_compact[pos];
+            for (fname, new_val) in updates {
+                if let Some(idx) = self.field_names_arc.iter().position(|n| n == fname)
+                    && idx < row.1.len()
+                {
+                    row.1[idx] = CompactValue::from_json_value(new_val.clone());
+                }
+            }
+            return true;
+        }
+        if let Some(pos) = self.buffer.iter().position(|(k, _)| *k == key) {
+            let row = &mut self.buffer[pos];
+            for (fname, new_val) in updates {
+                if let Some(idx) = self.field_names_arc.iter().position(|n| n == fname)
+                    && idx < row.1.len()
+                {
+                    row.1[idx] = new_val.clone();
+                }
+            }
+            return true;
+        }
+        // buffer 未命中：key 只可能已落块（key_index 只含块内 key，权威）。
+        // 不 flush——flush 会把 buffer 里的新行转成小块（🔴-13 根因）；
+        // key_index 查不到即 key 不存在，直接返回未命中。
+        if self.key_index.get(key).is_none() {
+            return false;
+        }
 
         // key 所在块被降级 Warm 时先 force 回提（否则空壳块上
         // deleted[offset] 越界 panic / 更新静默丢失）。
@@ -265,9 +295,21 @@ impl PaxTable {
 
     /// 删除一行
     pub fn delete_row(&mut self, key: i64) -> bool {
-        // 同 update_row：先刷 buffer_compact 再 flush_buffer，确保 key_index 完整。
-        self.flush_buffer_compact();
-        self.flush_buffer();
+        // 🔴-13 修复（同 update_row）：buffer 命中直接删条目，跳过 flush——
+        // 否则每 op delete 把少量 buffer 行转成独立 pax 块（blocks 无界增长）。
+        if let Some(pos) = self.buffer_compact.iter().position(|(k, _)| *k == key) {
+            self.buffer_compact.remove(pos);
+            return true;
+        }
+        if let Some(pos) = self.buffer.iter().position(|(k, _)| *k == key) {
+            self.buffer.remove(pos);
+            return true;
+        }
+        // buffer 未命中：key 只可能已落块（key_index 只含块内 key，权威）。
+        // 不 flush（同 update_row 的 🔴-13 修复）；查不到即不存在。
+        if self.key_index.get(key).is_none() {
+            return false;
+        }
 
         // 同 update_row：key 所在块被降级时先 force 回提。
         if let Some((block_idx, _)) = self.key_index.get(key)
@@ -328,7 +370,13 @@ impl PaxTable {
             return;
         }
 
-        // 部分存活：读出存活行（CompactValue），重建新块走正常注册路径
+        // 部分存活：读出存活行（CompactValue），重建后**原地写回本块**。
+        //
+        // 🔴 原实现走 register_block 追加新块 + 旧块清壳——blocks Vec 只增
+        // 不减，写删交替下空壳块无限堆积（每轮 churn +1 块，PaxBlock 结构体
+        // 本体 + tiered LRU 条目 + aeris 区间，churn 浸泡实测 10 分钟超线性
+        // 755MB→7.7GB 的主因）。原地重写后 blocks Vec 长度不变，key_index
+        // 的 block_idx 不变仅 offset 变，扫描/读取零额外代价。
         let field_names = Arc::clone(&self.field_names_arc);
         let mut rows: Vec<(i64, Vec<CompactValue>)> = Vec::with_capacity(live);
         let block = self.blocks.get(block_idx).unwrap();
@@ -351,16 +399,23 @@ impl PaxTable {
             &self.field_names,
             &self.field_types,
         );
-        self.register_block(new_block);
-
-        // 旧块清壳（存活行的 key_index 已由 register_block 重指到新块，
-        // 旧块残留条目在 get 时因 deleted/row_count=0 全部 miss，安全）
-        let block = self.blocks.get_mut(block_idx).unwrap();
-        let _ = std::mem::take(&mut block.keys);
-        let _ = std::mem::take(&mut block.deleted);
-        let _ = std::mem::take(&mut block.columns);
-        let _ = std::mem::take(&mut block.bloom);
-        block.row_count = 0;
+        // key_index 原地重指：新块的 key → (block_idx, 新 offset)。旧条目
+        // 属于已死行（被删的行不在 rows 里），残留条目 get 时因 deleted/
+        // row_count 不匹配全部 miss，与清壳语义一致。
+        for (offset, &k) in new_block.keys.iter().enumerate() {
+            self.key_index.insert(k, (block_idx, offset));
+        }
+        // M2 尺寸缓存对齐 register_block（estimated_size 供 tiered 预算用）
+        let est_size: usize = new_block
+            .columns
+            .iter()
+            .map(|c| c.data.len() * 12 + c.null_bitmap.len() + 64)
+            .sum::<usize>()
+            + new_block.keys.len() * 8
+            + new_block.deleted.len();
+        let mut new_block = new_block;
+        new_block.estimated_size = est_size;
+        self.blocks[block_idx] = new_block;
         self.block_dirty.mark_block_dirty(block_idx);
     }
 }

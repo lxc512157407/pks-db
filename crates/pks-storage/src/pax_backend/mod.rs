@@ -286,6 +286,33 @@ impl PaxBackend {
         Arc::clone(&self.hot_region)
     }
 
+    /// 诊断用：各表 blocks 总数与空壳块数（内存归因探针直读口径）。
+    /// 返回 (表名, blocks 总数, row_count==0 的空壳块数) 列表。
+    #[doc(hidden)]
+    pub fn diag_block_counts(&self) -> Vec<(String, usize, usize)> {
+        self.tables
+            .iter()
+            .map(|e| {
+                let t = e.value().lock();
+                let empty = t.blocks.iter().filter(|b| b.row_count == 0).count();
+                (e.key().clone(), t.blocks.len(), empty)
+            })
+            .collect()
+    }
+
+    /// 诊断用：各表 bitcask 热区行数（水位判定输入，内存归因探针用）。
+    #[doc(hidden)]
+    pub fn diag_bitcask_counts(&self) -> String {
+        let names: Vec<String> = self.tables.iter().map(|e| e.key().clone()).collect();
+        let mut parts = Vec::new();
+        for n in &names {
+            let c = pks_common::storage_backend::StorageBackend::count(&self.bitcask, n)
+                .unwrap_or(0);
+            parts.push(format!("{n}:{c}"));
+        }
+        parts.join(",")
+    }
+
     /// Phase 3: 注入冷分层持久化后端（SharedWalBlockPersistence）。
     ///
     /// 所有后续通过 `create_table` 或 WAL replay 创建的 `PaxTable` 都会

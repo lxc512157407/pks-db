@@ -48,16 +48,23 @@ impl Ord for OrderedFloat {
 /// B111: 并发安全约束 — 本结构体**非线程安全**（内部使用 BTreeMap/HashMap 无锁保护）。
 /// 所有修改操作要求 `&mut self`。跨线程共享时必须由外部锁保护，
 /// 当前由 `DsqpExecutor` 中的 `parking_lot::Mutex<GlobalSecondaryIndex>` 统一加锁。
+///
+/// 与 equality.rs 同款反向索引（ptr → [(field, sort_key), ...]），
+/// remove_ptr 从 O(全索引) 降到 O(该 ptr 覆盖字段数)——高基数 churn
+/// 下旧实现累积 O(n²) 内存与延迟（中档浸泡实测超线性增长）。
 #[derive(Debug, Clone)]
 pub struct RangeIndex {
     /// field_name → BTreeMap<sort_key, record_ptrs>
     index: HashMap<String, BTreeMap<OrderedFloat, Vec<RecordPtr>>>,
+    /// record_ptr → [(field_name, sort_key), ...]——O(1) 反查定位
+    reverse: HashMap<RecordPtr, Vec<(String, OrderedFloat)>>,
 }
 
 impl RangeIndex {
     pub fn new() -> Self {
         Self {
             index: HashMap::new(),
+            reverse: HashMap::new(),
         }
     }
 
@@ -69,6 +76,10 @@ impl RangeIndex {
             .entry(OrderedFloat(sort_key))
             .or_default()
             .push(record_ptr);
+        self.reverse
+            .entry(record_ptr)
+            .or_default()
+            .push((field.to_string(), OrderedFloat(sort_key)));
     }
 
     /// 范围查询: field ∈ [low, high]
@@ -137,15 +148,24 @@ impl RangeIndex {
         result
     }
 
-    /// 删除指定记录指针
+    /// 删除指定记录指针（O(该 ptr 覆盖字段数)，反向索引定位）
     pub fn remove_ptr(&mut self, record_ptr: RecordPtr) {
-        for btree in self.index.values_mut() {
-            for ptrs in btree.values_mut() {
-                ptrs.retain(|ptr| *ptr != record_ptr);
+        let Some(entries) = self.reverse.remove(&record_ptr) else {
+            return;
+        };
+        for (field, sort_key) in entries {
+            if let Some(btree) = self.index.get_mut(&field) {
+                if let Some(ptrs) = btree.get_mut(&sort_key) {
+                    ptrs.retain(|p| *p != record_ptr);
+                    if ptrs.is_empty() {
+                        btree.remove(&sort_key);
+                    }
+                }
+                if btree.is_empty() {
+                    self.index.remove(&field);
+                }
             }
-            btree.retain(|_, ptrs| !ptrs.is_empty());
         }
-        self.index.retain(|_, btree| !btree.is_empty());
     }
 
     /// 删除指定 region 的所有记录
@@ -159,6 +179,9 @@ impl RangeIndex {
         // 与 remove_ptr 一致：键被全部清空的字段也需从 index 移除，
         // 否则 has_field/fields 会报告已无数据的过期字段（铁律 9：一致性修复）。
         self.index.retain(|_, btree| !btree.is_empty());
+        // 反向索引同步清理（region 高位提取与正排同规则）
+        self.reverse
+            .retain(|ptr, _| (*ptr >> 48) as u16 != region_id);
     }
 
     // has_field / fields / total_entries 由宏统一生成（铁律 22：消除 equality/range 重复）
