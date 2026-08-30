@@ -37,7 +37,13 @@ fn test_list_tables() {
     let tables = db.list_tables();
     assert!(tables.contains(&"alpha".to_string()));
     assert!(tables.contains(&"beta".to_string()));
-    assert_eq!(tables.len(), 2, "should have exactly 2 tables");
+    // open_memory 幂等预注册内置系统表（__audit_log 等）——用户表精确 2 张，
+    // 系统表只断存在 __audit_log（内置清单属实现细节，不锁全量）
+    let user_tables: Vec<_> = tables.iter()
+        .filter(|t| !t.starts_with("__") && !t.starts_with("_pks_"))
+        .collect();
+    assert_eq!(user_tables.len(), 2, "user tables should be exactly 2, got {tables:?}");
+    assert!(tables.iter().any(|t| t == "__audit_log"), "builtin audit table missing");
     drop(guard);
 }
 
@@ -163,7 +169,7 @@ fn test_flush() {
         data: json!({"id": 42}),
         ..Default::default()
     };
-    db.execute(&req).expect("insert failed");
+    super::exec_as_admin(&db, &req);
 
     db.flush().expect("flush should succeed");
     drop(guard);
