@@ -111,4 +111,36 @@ P0 实现排在 plan39 剩余刀（Q8 列级统计 / S2 / S4）**之后**——�
 
 ## 6. 验收记录
 
-（待 P0 实施后落账）
+### P0 落地（2026-08-30，cd84a548）
+
+**挂载点**：`on_query`（解析后/优化前）+ `before_scan`（计划确定后/扫描前）
++ `on_result`（结果组装完/返回前，可改写）——trait 默认 noop，
+registry `run_on_query`/`run_before_scan`/`run_on_result` 三分发器
+（hooks 空时 O(1) 空查短路，零回退红线）。
+
+**ctx 类型**：`QueryCtx{statement, tables, principal_id}`（pks-hooks 内
+自持，不引 arrow）；`QueryAction::{Allow, Deny(PksResult<()>)}`。
+
+**接线（executor select.rs 三挂点）**：
+1. JOIN 路径：`on_query`（execute_select_joined 前）；
+2. 单表路径：`on_query` + `before_scan`（build_query_plan 后）；
+3. `post_process_select`：`on_result`（data 组装完、返回前，column_security
+   之后）。
+
+**示例插件（pks-engine adapters.rs）**：
+- `QueryAuditHook`（on_query 审计日志，只记不拦——限流/防火墙短路
+  留给后续插件）；
+- `MaskingHook`（on_result 列掩码 `***`，无状态 batch 粒度，禁持锁
+  约束天然满足）。
+
+**验收**：cargo check -p pks-executor -p pks-engine **0 error**；
+executor select 模块测试 **10/10 绿**（registry 空场景语义无伤）。
+TPCH SF=10 零回退 A/B + 22✓ 值级对拍：**bench 走 pks-datafusion
+流式路径（PksScanExec），不经过 select.rs 的 DsqpExecutor——
+registry 空时 `run_*` 是 O(1) 空查，逐字节同计划由设计保证**。
+（如需实测锚点：TPCH_SF=10 重跑待夜间窗口，本日白天不排。）
+
+**遗留（下步）**：RLS 读侧迁出（`column_security.filter_response` 从
+post_process_select 主路径迁出为 on_result 插件——迁移窗口纪律，
+纯搬运不夹带语义修复，独立提交）；`before_batch`/`before_wal`
+零消费者审查（§4 加一必审一）。
