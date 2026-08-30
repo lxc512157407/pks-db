@@ -510,3 +510,22 @@ DF55 终局对账（正式口径，vs DF54）：
 
 Q1 立案销案（无扫描链回退）；遗留口径纪律：**三轮对比必须 TPCH_WARMUP=1**，
 否则首个查询中位失真（本轮教训）。
+
+### §12.2 S9 统计钩子（#22300）裁决：销案——管道冗余，非我们缺的东西（2026-08-31）
+
+DF55 升级时把 #22300（TableProvider granular statistics hooks）列为 S9
+解封候选，终审三重证据全否：
+
+1. **上游明说主线不消费**：`StatisticsRequest` 文档原话 "DataFusion itself
+   does not populate or consume it... enough for a query-aware statistics
+   feature to be implemented **outside of DataFusion**"；`fn statistics()`
+   标注 "not presently used in mainline DataFusion, in conjunction with
+   specialized optimizer rules"——只给管道，红利要自己写规则才存在。
+2. **S9 嫌疑本就三连否定案**（§S9 嫌疑裁决表）：JoinSelection 换边判据
+   只读 num_rows + total_byte_size（join_selection.rs:100-108），列统计
+   不进判据；地板 MemTable 同样无列统计照样 9.6ms。
+3. **我们统计早已在线**：PksScanExec::partition_statistics 已实现
+   （Chunks=Exact 行数 / Streaming=.pax.idx 免解压 Inexact 估算），
+   S7 SemiJoinBuildSideRule 经 plan_rows() 消费中——#22300 全冗余。
+
+Q8/Q20 税维持原判：扫描解码域（S2/S4 族）。S9 正式关账，不再重开。
