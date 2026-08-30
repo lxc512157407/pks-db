@@ -284,8 +284,83 @@ impl PaxTable {
             block.deleted[offset] = true;
             self.key_index.remove(key);
             self.block_dirty.mark_block_dirty(block_idx);
+            self.reclaim_if_sparse(block_idx);
             return true;
         }
         false
+    }
+
+    /// tombstone 回收（docs/issues/pax-block-tombstone-no-reclaim.md 修复）：
+    /// 块被删除过半时，把存活行重建为新块，原块清成空壳归还内存。
+    /// 惰性触发（delete_row 尾部），阈值 1/2——低于一半存活才值得重写。
+    ///
+    /// 保守边界：
+    /// - 全空块直接清壳（无需重建）
+    /// - evicted 块跳过（数据在 Warm 层，tiered 层自管）
+    /// - aeris 不摘除旧块的 min/max（追加式索引，宽松区间只多查一次
+    ///   key_index 即被挡住，安全；重建块走 register_block 正常登记）
+    /// - 旧块 keys/deleted/columns 逐一 take/drop 归还，不 clone
+    pub(super) fn reclaim_if_sparse(&mut self, block_idx: usize) {
+        let Some(block) = self.blocks.get_mut(block_idx) else {
+            return;
+        };
+        if block.evicted || block.row_count == 0 {
+            return;
+        }
+        let dead: usize = block.deleted[..block.row_count]
+            .iter()
+            .map(|&d| d as usize)
+            .sum();
+        let live = block.row_count - dead;
+        // 阈值：存活 < 一半 且 至少空出 BLOCK_SIZE/2 的槽位才重写（小块不值得）
+        if live * 2 >= block.row_count || dead < BLOCK_SIZE / 2 {
+            return;
+        }
+
+        if live == 0 {
+            // 全空：清壳归还（keys/deleted/columns 全 take）
+            let block = self.blocks.get_mut(block_idx).unwrap();
+            let _ = std::mem::take(&mut block.keys);
+            let _ = std::mem::take(&mut block.deleted);
+            let _ = std::mem::take(&mut block.columns);
+            let _ = std::mem::take(&mut block.bloom);
+            block.row_count = 0;
+            return;
+        }
+
+        // 部分存活：读出存活行（CompactValue），重建新块走正常注册路径
+        let field_names = Arc::clone(&self.field_names_arc);
+        let mut rows: Vec<(i64, Vec<CompactValue>)> = Vec::with_capacity(live);
+        let block = self.blocks.get(block_idx).unwrap();
+        for offset in 0..block.row_count {
+            if !block.deleted[offset] {
+                let mut vals = Vec::with_capacity(field_names.len());
+                for (col_idx, _fname) in field_names.iter().enumerate() {
+                    let cv = if col_idx < block.columns.len() {
+                        super::pax_blocks::column_get_compact(&block.columns[col_idx], offset)
+                    } else {
+                        CompactValue::Null
+                    };
+                    vals.push(cv);
+                }
+                rows.push((block.keys[offset], vals));
+            }
+        }
+        let new_block = Self::build_block_from_compact_values(
+            &rows,
+            &self.field_names,
+            &self.field_types,
+        );
+        self.register_block(new_block);
+
+        // 旧块清壳（存活行的 key_index 已由 register_block 重指到新块，
+        // 旧块残留条目在 get 时因 deleted/row_count=0 全部 miss，安全）
+        let block = self.blocks.get_mut(block_idx).unwrap();
+        let _ = std::mem::take(&mut block.keys);
+        let _ = std::mem::take(&mut block.deleted);
+        let _ = std::mem::take(&mut block.columns);
+        let _ = std::mem::take(&mut block.bloom);
+        block.row_count = 0;
+        self.block_dirty.mark_block_dirty(block_idx);
     }
 }

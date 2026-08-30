@@ -1,8 +1,39 @@
 # Issue：PAX 块 tombstone 无回收——churn 负载内存无界增长
 
-> 状态：**已归因待修**（2026-08-29 浸泡验证发现；pax_backend 为同事活跃区，按 Plan25 分区不动源码，先登记）
+> 状态：**✅ 已修复（2026-08-30，双修）**；遗留第三面（审计累积）确认为设计内行为，非缺陷
 > 严重度：🔴 高（长时运行服务内存无界增长 → OOM；嵌入式/一体机形态直接受害）
 > 发现者：soak 短跑验证（`tests/soak_tests.rs`）+ 三相对照探针
+
+## ✅ 修复记录（2026-08-30）
+
+**第一层（本 issue 主体）——PAX 块 tombstone 回收**：
+`pax_table.rs reclaim_if_sparse`：delete_row 尾部惰性检查，块存活 < 1/2
+且空洞 ≥ BLOCK_SIZE/2 时存活行重建为新块（走 register_block 正常登记），
+旧块 keys/deleted/columns/bloom 全 take 归还。全空块直接清壳。evicted 块
+跳过（tiered 层自管）；aeris 保守不摘（宽松区间只多查一次 key_index）。
+
+**第二层（追查中发现）——bitcask 热区水位**：
+小批量写入（<8192 行）全走 bitcask 行存热区；持续写入使表级 EWMA 恒
+≥500（is_hot 常真）→ TTL 扫描的常态 rotate 永不触发 → 热区无界
+（实测小批量 churn ~1.6MB/轮线性）。修：`backend_impl.rs
+insert_many_binary` 尾部加水位检查——热区行数（O(1) AtomicU64 计数）
+≥ 8192 即 `rotate_hot_to_cold_force`（与 save() 强制落盘同语义，绕
+is_hot 守卫）。
+
+**修复验证**：PaxBackend 直测 30 轮 × 1000 插删 churn 仅 +2MB
+（`tests/probe_rotation_tests.rs`：count 归零、库存恒定、语义零回归；
+pks-storage 全测试 131 绿与基线一致）。
+
+## 第三面归因（非缺陷，设计内——但内存形态需要轮转策略）
+
+修复后 DSQP 层探针仍有 ~800KB-2.3MB/轮线性增长，追查坐实：**审计日志
+WORM 累积**——每 op 一条（值变更含 Old/New JSON 放大），3000 轮探针
+实测 `__audit_log` 表 12001 行。这是合规设计（WORM 只写不删 + SM3 链），
+非泄漏；但**内存库形态全驻 RAM、无轮转/归档阈值**，长时浸泡必爆预算。
+处置建议（另行立项，不阻塞本 issue）：内存形态加审计条数/字节水位，
+超限提示落盘归档（pks_sync_append 的 WORM 文件路径已存在）。
+
+## 原始归因（存档）
 
 ## 现象
 

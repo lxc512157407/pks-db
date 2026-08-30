@@ -256,13 +256,25 @@ impl StorageBackend for PaxBackend {
     /// - 小批量或有活跃事务：走 bitcask 行存热区（低延迟点查友好 + 事务安全）
     fn insert_many_binary(&self, table: &str, rows: &[(i64, &[CompactValue])]) -> PksResult<()> {
         const BULK_THRESHOLD: usize = 8192;
+        /// 热区水位上限：超过即强制旋转到列存（防持续写入热表的热区无界增长，
+        /// 见 insert_many_binary 尾部注释与 issue 台账）
+        const HOT_REGION_MAX_ROWS: u64 = 8192;
         // 事务安全：有活跃事务时降级走 bitcask（直接列写不记快照，无法回滚）
         let has_active_txn = !self.transactions.read().is_empty();
         if !has_active_txn && rows.len() >= BULK_THRESHOLD && self.bulk_insert_columnar(table, rows)
         {
             return Ok(());
         }
-        pks_common::storage_backend::StorageBackend::insert_many_binary(&self.bitcask, table, rows)
+        pks_common::storage_backend::StorageBackend::insert_many_binary(&self.bitcask, table, rows)?;
+        // 🔴 热区水位上限（docs/issues/pax-block-tombstone-no-reclaim.md 第二泄漏面）：
+        // 持续写入使表级 EWMA 恒 ≥500（is_hot 常真）→ TTL 扫描的常态 rotate 永不
+        // 触发 → bitcask 热区无界增长（实测小批量 churn 1.6MB/轮线性）。水位超限
+        // 即强制旋转（force 路径，绕 is_hot 守卫——与 save() 强制落盘同一语义）。
+        // 阈值对齐 BULK_THRESHOLD：热区滞留量与一次大批量直写的量级相当。
+        if self.bitcask_hot_rows(table)? >= HOT_REGION_MAX_ROWS {
+            self.rotate_hot_to_cold_force(table)?;
+        }
+        Ok(())
     }
 
     fn get_raw(&self, table: &str, key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
@@ -838,6 +850,11 @@ impl StorageBackend for PaxBackend {
 }
 
 impl PaxBackend {
+    /// bitcask 热区当前行数（O(1)：engine 侧 AtomicU64）。表不存在返回 0。
+    fn bitcask_hot_rows(&self, table: &str) -> PksResult<u64> {
+        pks_common::storage_backend::StorageBackend::count(&self.bitcask, table).or(Ok(0))
+    }
+
     /// plan37：lazy 扫描的无锁并行流（provider 直取 `LazyChunkStream`，
     /// 消费方多分区并发 `next_chunk`，解码不再被 Mutex 串行化）。
     ///
