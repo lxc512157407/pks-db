@@ -447,3 +447,46 @@ S12 指标落地后链式深挖：Partial Agg 158.68ms 细账暴露
 poll 间隙 + agg emit），**不是优化点，是口径问题**——Repartition
 fetch_time=2.00s vs 端到端 31.7ms 即证（32 个输出分区各自等上游的
 等待总和，不是墙钟）。**plan39 可修刀全部裁决完毕，无新增过门刀。**
+
+## §12 DataFusion 55 升级（2026-08-30 深夜）
+
+### 升级面
+
+- **datafusion 54.1.0 → 55.0.0**（workspace + pks-mcp/pks-common/pks-sql-compat/pks-pgwire/pks-datafusion 五处声明）
+- **arrow 直依赖 58 → 59.2.0**（与 DF55 同源；56/58 残留全在 optional 链——table-providers/duckdb，不进主链编译）
+- **table-providers 0.13.1 硬钉 DF^54**：external-tables 独立 feature 摘出（context.rs 7 处 cfg 翻转 + 3 兜底臂），等上游 0.14 回接
+- 编译适配两处：`Partitioning::Range(_)` 防御臂（#22207）+ `apply_expressions` 协议方法（#24068 世代，暴露 dyn_filters 根）
+
+### 两轮修复（DF55 语义收紧）
+
+1. **swap_inputs 新断言** `dynamic_filter.is_none()`：S7 SemiJoinBuildSideRule 在
+   动态过滤已构造的 semi join 上 swap 被拒（Q17/Q18/Q20 三题 ERROR）→ 规则
+   跳过 `dynamic_filter_expr().is_some()` 的 join
+2. **规则重排**：`with_physical_optimizer_rule` 尾部追加违反 DF55 官方语义
+   （重排必须跑在 FilterPushdown post-opt 之前）→ 两段式插序
+   （临时 state 取 `physical_optimizers()` → 插在首个 FilterPushdown 前 →
+   `with_physical_optimizer_rules` 重建）。v1 尾部版 Q18 270ms（S7 收益全丢）
+   → v2 插序版 165ms（**反超 DF54 的 171ms**）
+
+### SF=10 三轮中位（v2，22✓/0✗×3）
+
+**geomean 45.5ms**（DF54 基线 42.6ms，-6.8%）：
+
+| 题 | DF55 | DF54 | Δ | 归因 |
+|:--|--:|--:|:--|:--|
+| Q9 | 131.1 | 222.0 | **-41%** | DF55 hash join build 侧 NULL 剔除（#22893）+ EnsureRequirements 合并（#21976） |
+| Q18 | 165.5 | 171.2 | **-3%** | 插序修复后 S7 收益保留 + 反超 |
+| Q8 | 32.5 | 33.1 | -2% | 统计税微降 |
+| Q7 | 198.6 | 182.5 | +9% | 引擎税小幅回退（OR 双分支 join） |
+| Q20 | 44.4 | 38.6 | +15% | 统计税回退 |
+| Q1 | 64.8 | 32.9 | **+97%** | **唯一大回退**：扫描链行为变化（S2/S4 优化在 DF55 下被部分绕过？待 S11 拆账探针复测） |
+
+### 结论与遗留
+
+- 升级保留：Q9/Q18/Q8 净收益，动态过滤三连演进（S8 后续红利），IN-list
+  bitmap（Q12/Q16 域），spill 可插拔（大 SF 域）
+- **Q1 +97% 立案**（plan39 §11 拆账探针复测：examples/q1 或 S11 减法账重跑，
+  定位 DF55 扫描链哪一环吃掉了 S2/S4 的 2.2x 收益——嫌疑：EnsureRequirements
+  对 PksScanExec 分区属性的重新要求触发 repartition）
+- S9 统计钩子（#22300 TableProvider granular statistics）**解封**，Q8/Q20
+  的 JoinSelection 乱序税有了官方入口——单独立项
