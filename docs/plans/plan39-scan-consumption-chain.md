@@ -390,3 +390,29 @@ arrow-rs `compute::take` 优化或 group key 直认 dict 编码）时零成本�
 EXPLAIN ANALYZE 里不可见，本轮拆账靠减法。**下刀方向唯一收敛：
 plan36 S1b 向量化 FORBP 解码（打 75% 大头）+ 扫描 metrics 补挂**
 （可观测性，先做，后续每轮诊断受益）。
+
+#### S12 扫描 metrics 补挂 + S11 减法账修正（2026-08-30，827ea3e1）
+
+S12 落地（`pks_scan_exec.rs`：BaselineMetrics 两路 execute + 
+execute_chunk 全覆盖，`metrics()` 覆写暴露）。**首跑即翻案 S11 的
+减法账**——直读 vs 减法对拍（Q1 端到端 31.7ms）：
+
+| 项 | S11 减法推 | S12 直读 | 差异根源 |
+|:--|--:|--:|:--|
+| PksScanExec 解码 | ~23ms（75%） | **184.67ms/32 分区 ≈ 5.8ms 墙钟（18%）** | 减法把 fetch_time/调度等待全算进扫描 |
+| Partial Agg | 5.6ms（18%） | 158.68ms/32 ≈ 4.9ms（15%） | 基本吻合 |
+
+**修正后的 Q1 真实账**：Agg 4.9 + Scan 5.8 + Filter 1.3 ≈ 12ms 分账，
+**~60%（~20ms）仍未分账**——嫌疑：RepartitionExec fetch_time（上游
+2.88s 计时口径污染）、join/聚合的 stream poll 等待、分区调度缝隙。
+**教训（升格为铁律候选）：减法拆账在并行流式执行里不可信——分区
+compute 总和 ≠ 墙钟，fetch_time 双重计时——metrics 直读是唯一可信
+口径，可观测性必须先于优化。**
+
+**S1b 刀门重估**：向量化 FORBP 解码的收益上限从"75% 大头"修正为
+5.8ms 墙钟里的一部分（解码≠全部 compute，含 Arrow 转换）——对 31.7ms
+端到端，即使解码快 3x 也只省 ~4ms（13%），**单独不过 2x 门**。S1b
+从"主刀"降级为"跟随刀"（与 Arrow 转换层优化合并评估，或等真实
+负载里解码占比更高的场景）。**下一步刀向：未分账的 ~60% 先补
+可观测性（Repartition/SplitDigits 等算子 fetch_time 语义核对），
+再定刀。**
