@@ -4,7 +4,6 @@
 use std::time::Instant;
 
 fn print_batches(batches: &[datafusion::arrow::record_batch::RecordBatch]) {
-    use datafusion::arrow::array::Array;
     use datafusion::arrow::util::display::array_value_to_string;
     for b in batches {
         for i in 0..b.num_rows() {

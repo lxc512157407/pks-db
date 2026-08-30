@@ -292,3 +292,28 @@ join 形状 + 无动态过滤），不在我们控制面——EXPLAIN 探针（�
 **探针资产**：`examples/q789_explain.rs`（Q7/Q8/Q9 三题物理计划 + EXPLAIN
 ANALYZE 逐算子 + 端到端计时；字面量对齐 `benches/tpch_bench.rs` Q8_SQL
 `p_type='Type_0'`，勿用 TPC-H 规范原文——0 行短路计划无意义）。
+
+#### S9 嫌疑裁决（2026-08-30 深夜三连否——探针先行纪律执行记录）
+
+上段"Q8 列级统计嫌疑"**已被证据否决**，保留原文供审计。三连否过程：
+
+| # | 假说 | 证伪证据 | 成本 |
+|:--|:--|:--|:--|
+| 1 | 列级统计缺失 → JoinSelection 乱序 | 源码核验：join_selection.rs:100-108 换边判据**只读 num_rows + total_byte_size**，不读列统计；且地板 MemTable 同样无列统计（memory/table.rs 无 statistics 覆写）——地板赢了 9.6ms 却没有我们缺的东西 | 0（读码） |
+| 2 | 分区拓扑（我们 32 分区 vs 地板 1 分区，Coalesce 链税） | `DATAFUSION_EXECUTION_TARGET_PARTITIONS=1` 全链 A/B：Q8 反而 38.0ms（默认 33.1），全线变慢（Q1 141.7 vs 32.9，Q7 238.4 vs 182.5）——**32 分区是并行支柱不是税** | 1 次 bench 跑（环境变量，零代码） |
+| 3 | join 顺序错置 | q789_explain 真计划（字面量对齐后）：Q8 形状 CollectLeft 级联与地板同构，join 侧选择合理；真凶在别处（见下） | 1 次探针 |
+
+**Q8 修正归因 = 扫描链税（Q1 同族）**：真计划显示 lineitem 6M 行 probe
+侧全量扫描解码不可避免（CollectLeft 语义），orders 侧
+`o_orderdate` 谓词 selectivity=0% 短路——查询是空结果，36ms 几乎全是
+6M 行解码 + 100% 通过过滤器全批拷贝。与地板的差 = MemTable 零解码 vs
+我们 FORBP+lz4 解码，**与 Q1（32.9 vs 14.9 = 2.2×）同族同因**，靶区归
+plan39 既有 S2/S4，不另立刀。
+
+**副产物（未过门的新嫌疑，存档）**：真计划暴露
+`FilterExec: l_suppkey IS NOT NULL OR NULL` selectivity=**100%**（6.00M/6.00M）
+——DSQP 建表默认全 nullable → DataFusion 对 join 键全量下推 IS NOT NULL，
+每查询白付 6M 行评估 + 280MB batch 拷贝（所有 join 查询都付）。理论修法
+= 存储层 null_count 统计（Exact(0) 时优化器直接消过滤器）。按 ≥2x 门
+核算：Q8 解码占 ~25ms 是地板，杀过滤器只省 5-10ms，**不过门**。若未来
+做 chunk 级列 null 计数（FORBP 帧头顺带），此刀零成本复活。
