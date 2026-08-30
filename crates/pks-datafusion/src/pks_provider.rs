@@ -83,7 +83,7 @@ impl TableProvider for PksTableProvider {
     async fn scan(
         &self,
         state: &dyn Session,
-        projection: Option<&Vec<usize>>,
+        projection: Option<&[usize]>,
         filters: &[Expr],
         limit: Option<usize>,
     ) -> Result<Arc<dyn ExecutionPlan>> {
@@ -139,7 +139,7 @@ impl TableProvider for PksTableProvider {
         let (target_fields, schema, mem_projection): (
             &[FieldDef],
             SchemaRef,
-            Option<&Vec<usize>>,
+            Option<&[usize]>,
         ) = match &projected {
             Some(fields) => (fields.as_slice(), fields_to_schema(fields), None),
             None => (self.visible_fields.as_slice(), self.schema(), projection),

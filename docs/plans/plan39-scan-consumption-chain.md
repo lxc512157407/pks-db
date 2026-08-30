@@ -556,3 +556,33 @@ Q8/Q20 税维持原判：扫描解码域（S2/S4 族）。S9 正式关账，不�
 （InList/Map），我们 scan 侧协议已接（S8 遗产），适配消费侧即可激活；
 但这属于新刀（S13 候选），按探针先行纪律先跑 membership 表达式 dump
 验收益上限再动。
+
+### §12.5 S13 membership 动态过滤终局判定（2026-08-31，六点 trace + v2 探针）
+
+**方法**：feat/df-upstream-push 分支 [patch] 接本地 datafusion main
+（trace-dynfilter 分支，6 处 trace）+ pks 侧 v2 探针（v1 有时序缺陷：
+static 一次性 dump 恰逢 build 侧 update 前的首批 batch，误报恒占位）。
+
+**链路六环节 verdict**（全部 ✅）：Post 注入门 60 次开 → has_consumer
+全 true（Inner 48/Semi 7/Anti 2）→ execute enable 1856 次 → update 真实
+触发（CollectLeft combined=true ×41 + Partitioned ×15）→ **membership
+真表达式抵达 scan**（`bounds AND InList` 实锤 dump）。唯一拒点：15 次
+Partitioned 双侧 UnknownPartitioning 的 routing 检查（我们的 scan 不参与
+hash repartition 的 join 形态）。
+
+**A/B**（SF=10, warmup+3 轮中位, PKS_DYN_FILTER=1）vs DF55 正式版关闭态：
+- **Q17 87.8→41.7ms（-53%）**：build 侧小（lineitem 聚合后）→ InList 直达
+  probe 侧全量裁剪——membership 红利首次在 PKS 链路兑现
+- Q21 -6%；Q9 +12%/Q7 +5%/Q18 +11% 负（大 build 侧 Map/区间路径裁剪低
+  但每批 evaluate 税照付）
+- geomean 42.5→41.9（-1.5%，净小赢）
+
+**裁决**：①S8 历史结论修正——DF54/55 正式版上"区间裁 0 行"归因错误，
+真相是 v1 探针时序缺陷+旧版 update 链未验证；main 分支链路全通。
+②S13 立为正式刀：**自适应开启**（build 侧 distinct ≤ InList 门槛才开，
+即吃 Q17 形态、避 Q7/Q9/Q18 形态）——实现位：PksScanExec handle 阶段按
+build 侧规模判定挂否，或等上游 config 细化。③Q17 -53% 素材并入 issue
+2/3（membership 对自定义 scan 消费者的真实收益首个实证）。
+
+**注意**：本轮数字基于 main（未来 DF56）分支，与 DF55 正式版有 API 代差
+（scan 签名 &[usize]），merge 前不回 master。

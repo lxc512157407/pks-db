@@ -179,23 +179,33 @@ impl PksScanExec {
         if filters.is_empty() || batch.num_rows() == 0 {
             return batch;
         }
-        // S13 探针：首批 dump 执行期 current() 真实类型 + generation——
-        // 判定 build 完成 update 后 scan 侧拿到的是 InList（membership 红利）
-        // 还是仍 min/max 区间/true 占位。纯诊断。
-        static S13_PROBED: std::sync::atomic::AtomicBool =
+        // S13 探针 v2：每次 evaluate 都检查 current()——dump 第一个非
+        // Literal(true) 的真实表达式（membership/bounds 抵达实证）。v1 的
+        // static 一次性 dump 恰逢 update 前首批，探针本身有时序缺陷。
+        static S13_REAL_SEEN: std::sync::atomic::AtomicBool =
             std::sync::atomic::AtomicBool::new(false);
         if std::env::var("PKS_S8_DEBUG").is_ok()
-            && !S13_PROBED.swap(true, std::sync::atomic::Ordering::Relaxed)
+            && !S13_REAL_SEEN.swap(true, std::sync::atomic::Ordering::Relaxed)
         {
-            for (i, f) in filters.iter().enumerate() {
-                if let Some(df) = f.downcast_ref::<
-                    datafusion::physical_plan::expressions::DynamicFilterPhysicalExpr,
-                >() {
-                    let cur = df
-                        .current()
+            for f in filters.iter() {
+                if let Some(df) = f
+                    .downcast_ref::<
+                        datafusion::physical_plan::expressions::DynamicFilterPhysicalExpr,
+                    >()
+                {
+                    let cur = df.current();
+                    let desc = cur
+                        .as_ref()
                         .map(|e| format!("{:?}", e))
                         .unwrap_or_else(|e| format!("<err {e}>"));
-                    eprintln!("[S13] runtime dyn_filter[{i}] current={cur}");
+                    let is_placeholder =
+                        desc.contains("Boolean(true)");
+                    if !is_placeholder {
+                        eprintln!("[S13v2] REAL filter arrived: {desc}");
+                    } else {
+                        // 占位：不置位 S13_REAL_SEEN，继续等下一次
+                        S13_REAL_SEEN.store(false, std::sync::atomic::Ordering::Relaxed);
+                    }
                 }
             }
         }
