@@ -1,7 +1,7 @@
 #![allow(clippy::items_after_test_module)]
 /// 字段投影和值转换
 use crate::value::{CompactValue, Row};
-
+use serde_json::Value; // 3df4548c clippy 清偿误删（#[cfg(test)] 模块使用）——补回
 use smallvec::SmallVec;
 use std::collections::HashMap;
 use std::sync::Arc;
