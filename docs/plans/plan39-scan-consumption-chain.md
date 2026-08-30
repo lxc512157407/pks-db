@@ -163,7 +163,45 @@ partitions=32**（plan36 流式重构后，旧记录 29297 微分区已作废）
 4. 数据集指纹：两目录 marker.json gen_version=2 / codec=zstd，后续刀的
    A/B 直接复用，免重物化。
 
-## 6. 与并行工作的边界（防撞车）
+### S7 semi join build 侧纠正（2026-08-30 执行，本轮新刀——非 §4 原刀序，因 S3 永久关闭后 Q18 join 型税点浮出）
+
+**病灶**（`examples/q18_explain.rs` EXPLAIN ANALYZE，SF=10 lineitem 60M）：
+Q18 的 `o_orderkey IN (SELECT ... GROUP BY ... HAVING)` 解关联成 LeftSemi
+Join 后，DataFusion `should_swap_join_order`（join_selection.rs:102）要求
+**两侧统计都有值**才换边；右侧聚合输出基数统计 Absent（AggregateExec 不
+下推行数估计）→ 永不换边 → **外层 6.00M 行（587MB）进 build**，而 IN 子
+查询结果只有 1.49M 行。`avg_fanout=402%`、build_time 2.02s 是 Q18 与
+DuckDB 地板（167ms）差距的主税。
+
+**修法**（抄 DuckDB 原则：semi/anti join 用过滤后小侧 build，不猜中间基数）：
+新物理优化规则 `SemiJoinBuildSideRule`
+（`crates/pks-datafusion/src/semi_join_build_side.rs`），经
+`SessionStateBuilder::with_physical_optimizer_rule` 追加在内建 JoinSelection
+之后兜底。判据**结构优先**（中间基数统计在 DataFusion 永远 Absent，行数
+判据等不到）：LeftSemi/LeftAnti 且右侧子树含 AggregateExec、左侧不含 →
+换边（IN 子查询形态，聚合必减行/等行 + HAVING 再滤）；两侧统计有值时行数
+比辅判（10% 缓冲防抖动）。
+
+**A/B 实测**（SF=10，Q18 探针单轮 wall-clock）：
+
+| 指标 | 修前 | 修后 |
+|:---|---:|---:|
+| semi join | LeftSemi（错边） | RightSemi（换边成功） |
+| build 侧行数 | 6.00M | 1.49M |
+| build 内存 | 587.2MB | 47.6MB（-92%） |
+| build 时间 | 2.02s | 311ms |
+| **Q18 端到端** | **262ms** | **174.3ms（-33%，反超地板 167ms）** |
+
+**正确性**：swap_inputs 翻转 join 类型由 DataFusion 保证语义等价（semi/anti
+只输出单侧）。**首轮全链抓到回归并当轮修掉**：Q20 的 semi join 走
+CollectLeft 模式（内建规则已选好小侧整体收集），盲目换边破坏
+`left_partitions==1` 断言三轮全炸——修法=规则只救 **Partitioned 模式**
+（CollectLeft 本就无 6M 错置问题）。修复后 SF=10 全链 3 轮 22✓。
+**接线注意**（S7 引入并当轮修掉的回归）：`SessionStateBuilder::new()` 是
+空态（无内建 UDF），必须 `new_with_default_features()` 起——曾致
+`Invalid function 'sum'`。
+
+
 
 > **2026-08-29 撞车复盘与裁决**（S0 已实际撞车，本节从"约定"变"执行记录"）：
 

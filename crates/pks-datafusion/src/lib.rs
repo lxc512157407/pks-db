@@ -65,6 +65,7 @@ pub mod migration_scheduler;
 pub mod migration_tasks;
 pub mod pks_provider;
 pub mod pks_scan_exec;
+pub mod semi_join_build_side;
 #[cfg(feature = "sql-compat")]
 pub mod router;
 #[cfg(feature = "sql-compat")]

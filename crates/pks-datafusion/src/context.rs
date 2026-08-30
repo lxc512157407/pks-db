@@ -19,6 +19,7 @@ use crate::engine::PksDb;
 use crate::entity::EntityDef;
 use crate::storage::pks_backend::StorageBackend;
 use datafusion::catalog::TableProvider;
+use datafusion::execution::session_state::{SessionState, SessionStateBuilder};
 use datafusion::prelude::SessionContext;
 use std::sync::{Arc, RwLock};
 
@@ -47,7 +48,9 @@ impl PksSessionContext {
     ///
     /// **Phase 1-4**：自动从 `__foreign_tables` 系统表恢复外部表本地化进度。
     pub fn new(db: &PksDb) -> Self {
-        let ctx = SessionContext::new();
+        let ctx = SessionContext::new_with_state(
+            Self::state_with_pks_rules(SessionStateBuilder::new_with_default_features()),
+        );
         Self::with_session(ctx, db)
     }
 
@@ -63,8 +66,27 @@ impl PksSessionContext {
     /// ——那是存储层开销，报告口径须分开记录（plan36 文档已注明）。
     pub fn new_with_runtime(db: &PksDb, rt: Arc<datafusion::execution::runtime_env::RuntimeEnv>) -> Self {
         let config = datafusion::prelude::SessionConfig::new();
-        let ctx = SessionContext::new_with_config_rt(config, rt);
+        let ctx = SessionContext::new_with_state(
+            Self::state_with_pks_rules(
+                SessionStateBuilder::new_with_default_features()
+                    .with_config(config)
+                    .with_runtime_env(rt),
+            ),
+        );
         Self::with_session(ctx, db)
+    }
+
+    /// plan38 S7：PKS 物理优化规则集。规则追加在内建规则**之后**（JoinSelection
+    /// 已放弃的 plan 我们做兜底）。当前规则：
+    /// - [`crate::datafusion::semi_join_build_side::SemiJoinBuildSideRule`]：
+    ///   semi/anti join 小侧 build（DuckDB 原则；修 Q18 型 `IN (子查询)` 的
+    ///   build 侧 6M/587MB 错置）。
+    fn state_with_pks_rules(builder: SessionStateBuilder) -> SessionState {
+        builder
+            .with_physical_optimizer_rule(std::sync::Arc::new(
+                crate::datafusion::semi_join_build_side::SemiJoinBuildSideRule,
+            ))
+            .build()
     }
 
     /// 共用构造 body（`new`/`new_with_runtime` 共享：自定义函数注册 + 外部表恢复）。

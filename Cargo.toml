@@ -665,6 +665,12 @@ name = "q1_breakdown"
 path = "examples/q1_breakdown.rs"
 required-features = ["manual-bench", "datafusion-integration"]
 
+# plan38 后续：Q18 计划对比（join 型查询税点定位）
+[[example]]
+name = "q18_explain"
+path = "examples/q18_explain.rs"
+required-features = ["manual-bench", "datafusion-integration"]
+
 # 流自身吞吐探针：LazyChunkStream 单/多消费者排空速度（扫描并行度定位）
 [[example]]
 name = "probes_stream_throughput"

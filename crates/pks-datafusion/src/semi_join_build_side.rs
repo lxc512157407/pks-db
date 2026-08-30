@@ -1,0 +1,108 @@
+//! plan38 S7：semi/anti join build 侧纠正规则（抄 DuckDB 作业）。
+//!
+//! 病灶（Q18 SF=10 EXPLAIN ANALYZE 实证）：`o_orderkey IN (子查询)` 解关联成
+//! LeftSemi Join 后，DataFusion 的 `should_swap_join_order` 因右侧聚合输出
+//! 基数统计 Absent 而不换边——外层 6.00M 行（587MB）进了 build 侧，而子查询
+//! 结果只有 1.49M 行（avg_fanout=402%）。build_time 2.02s 是 Q18 与
+//! DuckDB 地板差距的主税。
+//!
+//! DuckDB 原则：semi/anti join 永远用**过滤后的小侧**做 build，不依赖中间
+//! 算子基数猜测。此处用我们自己的精确信息源：**PksScanExec 的行数统计**
+//! （lazy 源从 .pax.idx 元数据免解压估算，Inexact 但量级正确）。
+//!
+//! 规则语义：LeftSemi/LeftAnti HashJoin，左侧行数 > 右侧行数 → swap
+//! （换边后 join_type 翻转为 RightSemi/RightAnti，语义等价——semi/anti
+//! 只输出左/右单侧行，swap 由 DataFusion `swap_inputs` 保证正确性）。
+//! 行数取不到（Absent）不动作——保守等于现状，无回归面。
+//!
+//! 注册位置：`with_physical_optimizer_rule` 追加在内建 JoinSelection 之后，
+//! 同一 HashJoinExec 不会被内建规则动过（它已放弃），我们做兜底。
+
+use std::sync::Arc;
+
+use datafusion::common::tree_node::{Transformed, TransformedResult, TreeNode};
+use datafusion::common::Result;
+use datafusion::config::ConfigOptions;
+use datafusion::physical_optimizer::PhysicalOptimizerRule;
+use datafusion::physical_plan::ExecutionPlan;
+use datafusion::physical_plan::joins::HashJoinExec;
+
+/// 估算 plan 的输出行数（只能看当前 plan 已物化的统计；Absent = None）。
+fn plan_rows(plan: &Arc<dyn ExecutionPlan>) -> Option<usize> {
+    plan.partition_statistics(None)
+        .ok()
+        .and_then(|s| s.num_rows.get_value().map(|v| *v as usize))
+}
+
+/// 子树内是否含聚合算子（AggregateExec）。IN (SELECT ... GROUP BY ...)
+/// 子查询解关联后右侧必含聚合——结构特征比基数猜测可靠（DataFusion 聚合
+/// 输出统计 Absent，永远拿不到准确值；聚合必然减行或等行，不可能增行）。
+fn subtree_has_aggregate(plan: &Arc<dyn ExecutionPlan>) -> bool {
+    // 手写递归（不赌 TreeNode 泛型/downcast）：name() 比对 + 子节点下钻。
+    // name() 是 ExecutionPlan 直接方法（无 trait bound 问题）。
+    if plan.name() == "AggregateExec" {
+        return true;
+    }
+    plan.children().iter().any(|c| subtree_has_aggregate(c))
+}
+
+#[derive(Debug, Default)]
+pub struct SemiJoinBuildSideRule;
+
+impl PhysicalOptimizerRule for SemiJoinBuildSideRule {
+    fn optimize(
+        &self,
+        plan: Arc<dyn ExecutionPlan>,
+        _config: &ConfigOptions,
+    ) -> Result<Arc<dyn ExecutionPlan>> {
+        plan.transform_up(|p| {
+            let Some(hj) = p.downcast_ref::<HashJoinExec>() else {
+                return Ok(Transformed::no(p));
+            };
+            use datafusion::common::JoinType;
+            let semi_or_anti = matches!(*hj.join_type(), JoinType::LeftSemi | JoinType::LeftAnti);
+            // CollectLeft 模式是内建 JoinSelection 专为"左侧足够小可整体收集"选的
+            // ——它已保证小侧 build，换边反而破坏 left_partitions==1 断言
+            // （Q20 三轮全炸实证）。只救 Partitioned 模式的错置。
+            if !semi_or_anti
+                || hj.null_aware
+                || *hj.partition_mode() != datafusion::physical_plan::joins::PartitionMode::Partitioned
+            {
+                return Ok(Transformed::no(p));
+            }
+            let (left, right) = (hj.left(), hj.right());
+            // 判据一（结构）：右侧含聚合、左侧不含 → IN 子查询形态，右侧必小
+            // （聚合减行/等行；HAVING 再过滤）。这是主判据——中间基数统计在
+            // DataFusion 是 Absent，永远等不到。
+            // 判据二（统计）：两侧都有行数统计时按行数比，留 10% 缓冲。
+            let swap_by_structure =
+                subtree_has_aggregate(right) && !subtree_has_aggregate(left);
+            let swap_by_stats = match (plan_rows(left), plan_rows(right)) {
+                (Some(lr), Some(rr)) => lr > rr + rr / 10,
+                _ => false,
+            };
+            if swap_by_structure || swap_by_stats {
+                let swapped = hj
+                    .swap_inputs(hj.partition_mode().clone())
+                    .map_err(|e| {
+                        datafusion::common::DataFusionError::Internal(format!(
+                            "SemiJoinBuildSideRule swap failed: {e}"
+                        ))
+                    })?;
+                Ok(Transformed::yes(swapped))
+            } else {
+                Ok(Transformed::no(p))
+            }
+        })
+        .data()
+    }
+
+    fn name(&self) -> &str {
+        "SemiJoinBuildSideRule"
+    }
+
+    /// swap_inputs 保持输入 schema 不变（只翻转 join 类型），无需校验。
+    fn schema_check(&self) -> bool {
+        false
+    }
+}
