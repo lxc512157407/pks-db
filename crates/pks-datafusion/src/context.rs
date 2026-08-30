@@ -76,16 +76,31 @@ impl PksSessionContext {
         Self::with_session(ctx, db)
     }
 
-    /// plan38 S7：PKS 物理优化规则集。规则追加在内建规则**之后**（JoinSelection
-    /// 已放弃的 plan 我们做兜底）。当前规则：
+    /// plan38 S7：PKS 物理优化规则集。规则插在内建 JoinSelection **之后**、
+    /// 首个 FilterPushdown **之前**（DF55 语义：join 重排必须在
+    /// `FilterPushdown::new_post_optimization()` 构造 dynamic_filter 前完成，
+    /// 否则 swap_inputs 断言拒绝——2026-08-30 DF55 升级实证 Q17/Q18/Q20）。
+    /// 当前规则：
     /// - [`crate::datafusion::semi_join_build_side::SemiJoinBuildSideRule`]：
     ///   semi/anti join 小侧 build（DuckDB 原则；修 Q18 型 `IN (子查询)` 的
     ///   build 侧 6M/587MB 错置）。
     fn state_with_pks_rules(builder: SessionStateBuilder) -> SessionState {
+        // 先构建临时 state 取默认规则表（default_rules 非 pub），插序后重建。
+        let default_rules = builder.clone().build().physical_optimizers().to_vec();
+        let mut rules = default_rules;
+        let insert_at = rules
+            .iter()
+            .position(|r| {
+                // 首个 FilterPushdown（post-opt 那个在其后再次出现，同 name）
+                r.name() == "FilterPushdown"
+            })
+            .unwrap_or(rules.len());
+        rules.insert(
+            insert_at,
+            std::sync::Arc::new(crate::datafusion::semi_join_build_side::SemiJoinBuildSideRule),
+        );
         builder
-            .with_physical_optimizer_rule(std::sync::Arc::new(
-                crate::datafusion::semi_join_build_side::SemiJoinBuildSideRule,
-            ))
+            .with_physical_optimizer_rules(rules)
             .build()
     }
 
@@ -396,7 +411,7 @@ impl PksSessionContext {
         // 注意：cfg 门禁必须是 `datafusion-integration`（pks-db 自身的 feature），
         // 而非 `datafusion-table-providers`——后者是依赖名，不是 pks-db feature，
         // 原写法 `#[cfg(feature = "datafusion-table-providers")]` 永远为 false（死代码）。
-        #[cfg(feature = "datafusion-integration")]
+        #[cfg(feature = "external-tables")]
         {
             use datafusion::common::TableReference;
 
@@ -764,21 +779,43 @@ impl PksSessionContext {
                 Ok(_) => (true, "SQLite file exists".to_string()),
                 Err(e) => (false, format!("SQLite file unreachable: {e}")),
             },
-            #[cfg(feature = "datafusion-integration")]
+            #[cfg(feature = "external-tables")]
             ExternalSourceKind::Postgres {
                 conn_str, table, ..
             } => test_postgres_connection(conn_str, table).await,
-            #[cfg(feature = "datafusion-integration")]
+            #[cfg(feature = "external-tables")]
             ExternalSourceKind::MySql {
                 conn_str, table, ..
             } => test_mysql_connection(conn_str, table).await,
-            #[cfg(feature = "datafusion-integration")]
+            #[cfg(feature = "external-tables")]
             ExternalSourceKind::Generic { conn_str, table } => (
                 false,
                 format!(
                     "Generic source type does not support connection testing yet; use PostgreSQL/MySQL protocol instead (conn_str={}, table={})",
                     conn_str, table
                 ),
+            ),
+            // DF55 升级摘除 table-providers 后的兜底：外部 DB 连通性测试不可用
+            #[cfg(not(feature = "external-tables"))]
+            ExternalSourceKind::Postgres { conn_str, .. } => (
+                false,
+                format!(
+                    "PostgreSQL connection testing requires the external-tables feature (conn_str={})",
+                    conn_str
+                ),
+            ),
+            #[cfg(not(feature = "external-tables"))]
+            ExternalSourceKind::MySql { conn_str, .. } => (
+                false,
+                format!(
+                    "MySQL connection testing requires the external-tables feature (conn_str={})",
+                    conn_str
+                ),
+            ),
+            #[cfg(not(feature = "external-tables"))]
+            ExternalSourceKind::Generic { .. } => (
+                false,
+                "Generic source type does not support connection testing".to_string(),
             ),
             #[cfg(not(feature = "datafusion-integration"))]
             _ => (
@@ -848,7 +885,7 @@ impl PksSessionContext {
 /// 返回的 map 键名与 datafusion-table-providers 约定一致：
 /// `host` / `user` / `pass` / `db` / `port`（PG 用 `port`，MySQL 用 `tcp_port`）。
 /// 同时写入 `tcp_port` 以兼容 MySQL 连接池。
-#[cfg(feature = "datafusion-integration")]
+#[cfg(feature = "external-tables")]
 fn parse_conn_str_params(
     conn_str: &str,
 ) -> std::collections::HashMap<String, secrecy::SecretString> {
@@ -984,7 +1021,7 @@ fn mask_error(msg: &str) -> String {
 ///
 /// 连接池对象在函数返回时 `Drop`——池内的 TCP 连接会被关闭，
 /// 不会泄露资源。
-#[cfg(feature = "datafusion-integration")]
+#[cfg(feature = "external-tables")]
 async fn test_postgres_connection(conn_str: &str, table: &str) -> (bool, String) {
     let params = parse_conn_str_params(conn_str);
     let timeout_dur = std::time::Duration::from_secs(5);
@@ -1006,7 +1043,7 @@ async fn test_postgres_connection(conn_str: &str, table: &str) -> (bool, String)
 }
 
 /// 测试 MySQL 连接池能否建立（5s 超时）。
-#[cfg(feature = "datafusion-integration")]
+#[cfg(feature = "external-tables")]
 async fn test_mysql_connection(conn_str: &str, table: &str) -> (bool, String) {
     let params = parse_conn_str_params(conn_str);
     let timeout_dur = std::time::Duration::from_secs(5);

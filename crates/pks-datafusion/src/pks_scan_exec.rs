@@ -161,6 +161,9 @@ impl PksScanExec {
                 Partitioning::UnknownPartitioning(n) => n.max(1),
                 Partitioning::Hash(_, n) => n.max(1),
                 Partitioning::RoundRobinBatch(n) => n.max(1),
+                // DF55 新增（#22207 range join 分区）：PksScanExec 不产生 Range
+                // 分区——properties 构造点只写 Unknown/Hash，此处防御性取 1。
+                Partitioning::Range(_) => 1,
             },
         }
     }
@@ -506,6 +509,24 @@ impl ExecutionPlan for PksScanExec {
     /// （75% 端到端靠减法推出）；补挂后 EXPLAIN ANALYZE 直读。
     fn metrics(&self) -> Option<MetricsSet> {
         Some(self.metrics.clone_inner())
+    }
+
+    /// DF55 ExecutionPlan 协议（#24068 世代）：暴露本节点持有的 PhysicalExpr
+    /// 根供外部遍历（优化器 CSE/模式匹配用）。PksScanExec 持有的是 S8 动态
+    /// 过滤表达式（dyn_filters）；predicates 是内部 ScanPredicate 非引擎类型。
+    fn apply_expressions(
+        &self,
+        f: &mut dyn for<'a> FnMut(
+            &'a Arc<dyn datafusion::physical_expr::PhysicalExpr>,
+        ) -> datafusion::common::Result<
+            datafusion::common::tree_node::TreeNodeRecursion,
+        >,
+    ) -> datafusion::common::Result<datafusion::common::tree_node::TreeNodeRecursion> {
+        use datafusion::common::tree_node::TreeNodeRecursion;
+        for expr in &self.dyn_filters {
+            f(expr)?;
+        }
+        Ok(TreeNodeRecursion::Continue)
     }
 }
 

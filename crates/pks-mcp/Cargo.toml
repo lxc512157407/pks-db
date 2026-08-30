@@ -34,11 +34,11 @@ hex = "0.4"
 chrono = "0.4"
 simd-json = "0.14"
 rust_xlsxwriter = "0.79"
-parquet = { version = "58", optional = true, default-features = false, features = ["arrow"] }
+parquet = { version = "59", optional = true, default-features = false, features = ["arrow"] }
 dashmap = "7.0.0-rc2"
 futures = { version = "0.3", optional = true }
 sqlparser = { version = "0.62", optional = true }
-datafusion = { version = "54", optional = true }
+datafusion = { version = "55", optional = true }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "macros", "net", "signal", "time", "fs", "io-util"] }

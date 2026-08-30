@@ -46,7 +46,7 @@ smallvec = "1"
 # "macros" 供 task_local! 宏、"rt" 供测试宏默认执行器）
 tokio = { version = "1", features = ["rt", "macros"] }
 # 版本规格与根包逐字一致（避免 workspace 内出现两份 datafusion）
-datafusion = { version = "54", optional = true }
+datafusion = { version = "55", optional = true }
 # error 变体承载（规格与根包逐字一致；仅 datafusion-integration 面编译）
 reqwest = { version = "0.12", features = ["json", "blocking"], optional = true }
 calamine = { version = "0.26", optional = true }

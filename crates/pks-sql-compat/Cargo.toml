@@ -18,7 +18,7 @@ serde_json = "1"
 csv = "1"
 
 # datafusion-integration 面（87 处 cfg 门：函数实现 ScalarValue/DataType）
-datafusion = { version = "54", optional = true }
+datafusion = { version = "55", optional = true }
 
 [features]
 default = []

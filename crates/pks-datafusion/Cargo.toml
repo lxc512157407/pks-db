@@ -16,11 +16,14 @@ pks-auth = { path = "../pks-auth" }
 # copy_engine 迁移数据 SM4 加密（crypto-gm 门控；plan34 拆分时转发漏配——20260825 审计 🔴-1b）
 pks-crypto = { path = "../pks-crypto", optional = true }
 
-datafusion = { version = "54", optional = true }
+datafusion = { version = "55", optional = true }
 sqlparser = { version = "0.62", optional = true }
 async-trait = { version = "0.1", optional = true }
 futures = { version = "0.3", optional = true }
 secrecy = { version = "0.10", optional = true }
+# DF55 升级（2026-08-30）：datafusion-table-providers 0.13.1 硬钉 datafusion ^54，
+# 与 55 冲突。外挂数据源（PG/MySQL/SQLite）从主链摘除，独立 feature external-tables
+# 等 0.14 发布后再回接——不影响 datafusion-integration 主链（TPC-H/SQL 引擎零依赖它）。
 datafusion-table-providers = { version = "0.13", optional = true, default-features = false, features = ["postgres", "mysql", "sqlite"] }
 reqwest = { version = "0.12", features = ["json", "blocking"], optional = true }
 dashmap = "7.0.0-rc2"
@@ -48,11 +51,15 @@ datafusion-integration = [
     "dep:futures",
     "dep:secrecy",
     "dep:simdutf8",
-    "dep:datafusion-table-providers",
     "dep:reqwest",
     "pks-common/datafusion-integration",
     "pks-engine/datafusion-integration",
 ]
+# DF55 升级摘出的外挂数据源（PG/MySQL/SQLite TableProvider）。
+# 恢复条件：datafusion-table-providers 0.14+ 支持 DF55 后回接进
+# datafusion-integration，context.rs 的 #[cfg(feature = "external-tables")]
+# 门控同步改回。
+external-tables = ["dep:datafusion-table-providers", "datafusion-integration"]
 sql-compat = ["dep:sqlparser", "dep:pks-sql-compat", "pks-sql-compat/sql-compat", "datafusion-integration"]
 # 与根包 crypto-gm 同名转发：copy_engine 的 §十迁移加密（encrypt_rows/PERF_ENCRYPT_KEY）
 crypto-gm = ["dep:pks-crypto", "pks-crypto/crypto-gm"]

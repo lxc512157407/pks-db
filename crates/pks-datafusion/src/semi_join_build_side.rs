@@ -70,6 +70,13 @@ impl PhysicalOptimizerRule for SemiJoinBuildSideRule {
             {
                 return Ok(Transformed::no(p));
             }
+            // DF55 swap_inputs 新增断言 `dynamic_filter.is_none()`（官方语义：
+            // join 重排规则必须跑在 FilterPushdown::new_post_optimization() 之前，
+            // 否则动态过滤表达式随 swap 错位）。S8 动态过滤激活的 semi join
+            // 一律不换边——Q17/Q18/Q20 实证（2026-08-30 DF55 升级）。
+            if hj.dynamic_filter_expr().is_some() {
+                return Ok(Transformed::no(p));
+            }
             let (left, right) = (hj.left(), hj.right());
             // 判据一（结构）：右侧含聚合、左侧不含 → IN 子查询形态，右侧必小
             // （聚合减行/等行；HAVING 再过滤）。这是主判据——中间基数统计在

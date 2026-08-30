@@ -16,7 +16,7 @@ sqlparser = { version = "0.62", optional = true }
 
 pgwire = { version = "0.40", default-features = false, features = ["server-api-ring"], optional = true }
 postgres-types = { version = "0.2", optional = true }
-datafusion = { version = "54", optional = true }
+datafusion = { version = "55", optional = true }
 async-trait = { version = "0.1", optional = true }
 futures = { version = "0.3", optional = true }
 tokio = { version = "1", features = ["net", "io-util", "rt", "macros"] }
