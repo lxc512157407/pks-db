@@ -330,3 +330,23 @@ plan39 既有 S2/S4，不另立刀。
 plan39 剩余可修税收敛于扫描链——**Q1（2.2×）/ Q6 / Q8 / Q20 同宗同源，
 S2（zstd 换档）+ S4（Arrow 直出）是唯一刀序**。join 形状税（Q7/Q9）等
 DataFusion 版本进化（55 的 ArrayMap 分区模式改进值得跟踪）。
+
+#### S9 后刀序修正（同日：S2/S4 关闭或改类，S10 字典编码浮出）
+
+- **S2 关闭**：lz4 换档已由同事 08-29 扶正为默认档（SF=300 终验 22✓
+  -30%、磁盘零代价，`tpch_dataset.rs` codec_pair lz4 默认 + TPCH_CODEC
+  =zstd 对照档）——本 plan S2 描述过时，刀序自动关闭。
+- **S4 改类**：Arrow 直出修的是 **DSQP 行路径响应税**（fetch_rows→
+  HashMap 行→encode_data_arrow 反向重建），TPC-H 走 SQL→DataFusion
+  **不经此路**——S4 收益不在 TPC-H 账单，是 AI/客户端 wire 税。当前无
+  行路径基准证明 ≥2x，**不过门，挂起**（等 DSQP 大结果集基准再启）。
+- **S10 新刀（下刀候选）：低基数字符串列字典编码 + 压缩执行**。现状
+  核实（`pax_io_column.rs:299-308`）：字符串列 = lz4/zstd **原文整列压**
+  （enc_tag 4/5），非字典编码——DuckDB 压缩执行红利（DICTIONARY 向量
+  不解压直接 probe/filter）完全未吃。TPC-H 重灾户：Q2/Q19/Q20 的
+  n_name（25 值）/p_type/p_name/p_container（40 值）全低基数，每查询
+  白付全量解压 + StringBuilder 逐值构建。设计草案：块级列帧新增
+  enc_tag=字典帧（字典 ≤255 条走 u8 索引、≤65535 走 u16），Arrow 转换
+  层直出 DictionaryArray（DataFusion 原生支持 dict 探测/join key），
+  FilterExec 等值比较在 codes 上跑。前置：块级 NDV 采样估基数（阈值
+  如 NDV/行数 <5% 走字典）。**动刀前先跑单列 microbench 验收≥2x**。
