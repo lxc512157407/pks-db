@@ -612,3 +612,18 @@ evaluate 税吃平增益）。维持 PKS_DYN_FILTER 默认关。**S13 从"性能
 改判为"管道验证资产"**——为低选择性区间查询负载（OLTP 点查/过滤型
 analytical）保留了已验证可开的通道；上游 issue 2/3 素材同步改写
 （-53% 主张撤回，改为接入契约+税负观察——仍是有效贡献）。
+
+### §12.6 上游反哺工程收口（2026-08-31，feat/df-upstream-push 分支）
+
+三张 issue 草稿全部落盘（f99919a3）：
+
+| # | 文件 | 核心主张 | 数据强度 |
+|:--|:--|:--|:--|
+| 1 | upstream-issue-1-dict-aggregation-tax.md | 字典 group key 聚合 -27%~-37% 税（DF54/55 双版本稳定复现，dict_probe 多轮） | ★★★ 最硬 |
+| 2 | upstream-issue-2-membership-dynfilter.md（改写版） | 自定义 scan 接入四步契约 + apply_expressions 静默陷阱 + 连续键税负观察 | ★★ 契约类 |
+| 3 | upstream-issue-3-isnotnull-elimination.md | 无统计 provider 的 IS NOT NULL 100% selectivity 税 + null_count 消除建议 | ★★ 观察+建议 |
+
+工程结构：pks-db 侧 feat/df-upstream-push（[patch] 只在此分支）+
+datafusion 侧本地 clone（trace-dynfilter 分支，6 处 trace 可清）。
+master 全程干净。**提交上游需用户拍板**（对外动作）；建议顺序 1→3→2
+（数据硬度排序，1 号最可能被合）。
