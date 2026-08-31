@@ -239,6 +239,35 @@ pub enum ChunkColumn {
 
 impl ChunkColumn {
     /// 行数
+    /// 本列 NULL 行数（nulls[i]==true 计 1）。供统计上报（null_count=Exact(0)
+    /// 时 DF 侧可消 IS NOT NULL 类恒真谓词）。
+    pub fn null_count(&self) -> usize {
+        match self {
+            // owned 变体：nulls 为 Vec<bool>
+            ChunkColumn::I64 { nulls, .. }
+            | ChunkColumn::U64 { nulls, .. }
+            | ChunkColumn::F64 { nulls, .. }
+            | ChunkColumn::Bool { nulls, .. }
+            | ChunkColumn::VarStr { nulls, .. }
+            | ChunkColumn::Decimal128 { nulls, .. } => {
+                nulls.iter().filter(|b| **b).count()
+            }
+            // plan32 G0 共享变体：nulls 为 Arc<Vec<bool>>
+            ChunkColumn::SharedI64 { nulls, .. }
+            | ChunkColumn::SharedF64 { nulls, .. }
+            | ChunkColumn::SharedBool { nulls, .. }
+            | ChunkColumn::SharedDecimal128 { nulls, .. }
+            | ChunkColumn::SharedVarStr { nulls, .. } => {
+                nulls.iter().filter(|b| **b).count()
+            }
+            // 逐值载体：Null unit 计 1
+            ChunkColumn::Compact(vals) => {
+                vals.iter().filter(|v| matches!(v, CompactValue::Null)).count()
+            }
+            _ => 0,
+        }
+    }
+
     pub fn len(&self) -> usize {
         match self {
             ChunkColumn::I64 { values, .. } => values.len(),

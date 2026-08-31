@@ -547,6 +547,34 @@ impl ExecutionPlan for PksScanExec {
         } else {
             datafusion::common::stats::Precision::Inexact(rows)
         };
+        // 列级 null_count（Chunks 源逐块求和，Exact）：null_count=Exact(0) 使
+        // 上游 FilterExec 构造时可消掉恒真的 join 键 IS NOT NULL 谓词
+        // （每 6M 行扫描省全量求值 + batch 拷贝，见 datafusion PR 原型）。
+        // Streaming 源未解码无逐列 null 计数，保持 Absent（不谎报）。
+        if let ScanSource::Chunks(chunks) = &self.source {
+            let n_cols = self.schema.fields().len();
+            let mut nulls: Vec<usize> = vec![0; n_cols];
+            for m in chunks.iter() {
+                let Ok(guard) = m.lock() else { continue };
+                let Some(c) = guard.as_ref() else { continue };
+                for (out_i, f) in self.schema.fields().iter().enumerate() {
+                    if let Some(col_i) = c
+                        .field_names
+                        .iter()
+                        .position(|n| n == f.name())
+                    {
+                        nulls[out_i] += c.columns.get(col_i).map(|col| col.null_count()).unwrap_or(0);
+                    }
+                }
+            }
+            stats.column_statistics = nulls
+                .into_iter()
+                .map(|n| datafusion::common::stats::ColumnStatistics {
+                    null_count: datafusion::common::stats::Precision::Exact(n),
+                    ..Default::default()
+                })
+                .collect();
+        }
         Ok(Arc::new(stats))
     }
 
