@@ -627,3 +627,14 @@ analytical）保留了已验证可开的通道；上游 issue 2/3 素材同步�
 datafusion 侧本地 clone（trace-dynfilter 分支，6 处 trace 可清）。
 master 全程干净。**提交上游需用户拍板**（对外动作）；建议顺序 1→3→2
 （数据硬度排序，1 号最可能被合）。
+
+### §12.7 上游提交落账（2026-08-31 深夜，网络窗口抓住）
+
+- **PR #24821**（apache/datafusion）：null-eliminate-filter——FilterExecBuilder::build
+  消恒真 IS NOT NULL 合取项（null_count=Exact(0) 统计驱动），3 单测 + 171 回归绿。
+  fork lxc512157407/datafusion，分支已推。
+- **Issue #24822**（apache/datafusion）：字典 group key 聚合税（-27%/-37%/-33%，
+  DF54/55 双版本），1 号牌。
+- 配套：pks 侧 ChunkColumn::null_count()（b00a51f3）喂统计——PR 合并后我们
+  直接吃红利（Q8 类 join 查询每 6M 行扫描省全量求值+拷贝）。
+- 2 号（membership 契约）按拍板暂缓，素材在 upstream-issue-2 草稿。
