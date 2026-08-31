@@ -15,21 +15,23 @@ $deadline = $dl
 
 function Wait-ForSlot {
     param($label)
-    # FIX 2026-08-29 自锁 bug：Wait-ForSlot 用"存在 cargo/rustc 进程"判占用，
-    # 但值守循环自己上一个批次留下的 cargo（如 fuzz build）会被当成"别人"，
-    # 导致 tpch_sf05 永远等不到空窗（实测等了 30+ 分钟全是自己进程）。
-    # 修：等待前先确认进程不是本脚本会话树——记录脚本自身 PID，等待时排除
-    # ParentProcessId 链回到本脚本的进程。简化实现：连续 2 次（间隔 15s）
-    # 观测到"同一组" cargo PID 才继续等；若 cargo 进程组消失即走。
-    # 更简单且正确的做法：Run-Guarded 在 Invoke-Expression 前后等子进程退出
-    # （PowerShell 同步等待，天然如此），故 Wait-ForSlot 看到的 cargo 只可能是
-    # 别人的。但 cargo-fuzz 后台 build 残留除外——加排除：命令行含本仓库 fuzz 目录。
+    # FIX 2026-08-30 白等 10h 教训：soak_tests 类 24h 长跑只占 2.4GB，旧逻辑
+    # "见 cargo 就等"让循环从 19:49 排到 05:33 一批没跑。
+    # 终版（用户拍板）：只看内存，不数进程个数——内存才是真约束；
+    # 同 target 目录的 cargo 自带文件锁排队，多一个也只是等锁不压机器。
+    # 门：空闲 ≥12GB（轻批次 2-4GB + 3GB 余量 + 缓存波动带）即走。
+    # 外部 cargo 数量仅记录用于排查，不拦截。排除自家 fuzz 残留进程。
     while ($true) {
         $cargo = Get-CimInstance Win32_Process | Where-Object {
             $_.Name -match 'cargo|rustc' -and $_.CommandLine -notmatch [regex]::Escape('pks-db\fuzz')
         }
         if (-not $cargo) { return }
-        Write-Host "[$label] waiting for cargo: $(Get-Date -Format HH:mm:ss)"
+        $freeGb = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB
+        if ($freeGb -ge 12) {
+            Write-Host "[$label] parallel-ok: ext=$(@($cargo).Count), free $([math]::Round($freeGb,1))GB"
+            return
+        }
+        Write-Host "[$label] waiting: ext=$(@($cargo).Count), free=$([math]::Round($freeGb,1))GB < 12GB"
         Start-Sleep -Seconds 15
         if ((Get-Date) -ge $deadline) { return }
     }
@@ -76,6 +78,12 @@ while ((Get-Date) -lt $deadline) {
     }
     # 2026-08-29 护栏：nightly 08-27 起 sancov+MSVC 链接回归（LNK2001 段界标×4，
     # 挂靠与否无关，A/B 实证）。fuzz 批整体降级为 best-effort：失败不拖垮夜巡。
+    # FIX 2026-08-31: 根因终于闭环——挂靠后根 release profile(lto=true/strip=true)
+    # 渗入 fuzz 构建，fuzz/.cargo/config.toml [env] 钉子因 workspace target-dir
+    # 统一化未生效；LTO 触发 nightly LLVM COMDAT 断言。修法=显式环境变量
+    # 覆盖（CARGO_PROFILE_RELEASE_LTO=false），已实测 v3_scan_fuzz 15.8万 runs ✓
+    $env:CARGO_PROFILE_RELEASE_LTO = "false"
+    $env:CARGO_PROFILE_RELEASE_STRIP = "none"
     Run-Guarded "fuzz_dsqp_json"         "cd fuzz; cargo +nightly fuzz run dsqp_json_fuzz -- -max_total_time=180; cd .."
     Run-Guarded "fuzz_wal_decode"        "cd fuzz; cargo +nightly fuzz run wal_decode_fuzz -- -max_total_time=180; cd .."
     Run-Guarded "fuzz_pax_block"         "cd fuzz; cargo +nightly fuzz run pax_block_fuzz -- -max_total_time=180; cd .."

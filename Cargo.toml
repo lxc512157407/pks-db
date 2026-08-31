@@ -1351,3 +1351,9 @@ cognitive_complexity = "deny"
 # 根包自身消费 workspace lints（root package 不自动继承 workspace.lints）
 [lints]
 workspace = true
+
+[patch.crates-io]
+datafusion = { path = "F:/datachain/datafusion/datafusion/core" }
+datafusion-common = { path = "F:/datachain/datafusion/datafusion/common" }
+datafusion-physical-plan = { path = "F:/datachain/datafusion/datafusion/physical-plan" }
+datafusion-physical-optimizer = { path = "F:/datachain/datafusion/datafusion/physical-optimizer" }

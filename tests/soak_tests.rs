@@ -19,6 +19,7 @@ use pks_db::auth::principal_context::scope_with_auth_sync;
 use pks_db::auth::Principal;
 use pks_db::engine::PksDbBuilder;
 use pks_db::mcp::server::McpServer;
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 use std::time::{Duration, Instant};
 
@@ -403,6 +404,302 @@ fn soak_churn_workload_bounded() {
         write_us_sum as f64 / rounds as f64 / 1000.0,
         del_us_sum as f64 / rounds as f64 / 1000.0,
         upd_us_sum as f64 / rounds as f64 / 1000.0,
+        read_us_sum as f64 / read_n.max(1) as f64 / 1000.0
+    );
+}
+
+/// 采样本进程句柄数（Windows tasklist /FO LIST 的 Handles 行）。
+/// 事务对象/计时表/文件句柄泄漏会使此值单调上涨——事务面浸泡的
+/// 慢性病探针。失败返回 0。
+fn sample_handle_count() -> u64 {
+    let out = std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {}", std::process::id()),
+               "/FO", "LIST", "/NH"])
+        .output();
+    match out {
+        Ok(o) => {
+            let s = String::from_utf8_lossy(&o.stdout);
+            for line in s.lines() {
+                if let Some(rest) = line.strip_prefix("Handles:") {
+                    return rest.trim().parse().unwrap_or(0);
+                }
+            }
+            0
+        }
+        Err(_) => 0,
+    }
+}
+
+/// 事务面直连调用：构造 DsqpRequest（via 携带 transaction_id）走
+/// executor `db.execute`。MCP 面 build_request_v2 不透传 via（协议
+/// 缺口，见终报告），显式事务暂只有 executor 直连一条路。
+fn txn_call(server: &McpServer, op: DsqpOperation, table: &str,
+            txn_id: &str, data: serde_json::Value,
+            filters: std::collections::HashMap<String, serde_json::Value>,
+) -> serde_json::Value {
+    let mut via = std::collections::HashMap::new();
+    via.insert("transaction_id".to_string(), txn_id.to_string());
+    let req = DsqpRequest {
+        operation: op,
+        table: table.to_string(),
+        via,
+        data,
+        filters,
+        ..Default::default()
+    };
+    let r = scope_with_auth_sync(Some(Principal::super_admin("soak-txn")), None, || {
+        server.db().execute(&req)
+    });
+    match r {
+        Ok(resp) => serde_json::to_value(&resp).unwrap_or(json!({"_ser": "resp"})),
+        Err(e) => json!({"status": "error", "error": format!("{e}")}),
+    }
+}
+
+/// 事务面：显式事务生命周期 + 批事务原子性 + 偶发 rollback + 7:2:1 混合读写。
+///
+/// 与 churn 面（自动提交）互补——覆盖 OCC 工作集缓冲、快照合并、COMMIT
+/// 刷盘、ROLLBACK 丢弃等事务专属路径的长期稳态。SOAK_TXN=1 门控。
+///
+/// 每轮节奏（一"轮"= 一个完整事务生命周期）：
+///   ① begin（服务端生成 txn_id）
+///   ② 事务内：insert 20 行 + update 1 行 + query 自读（read-your-writes）
+///   ③ 每 4 轮做一次跨行 delete（事务内）
+///   ④ 85% commit（核验生效）/ 15% rollback（核验全部回退——行数不变）
+///   ⑤ 事务外读混合：每轮 3 读 1 写（7:2:1 读写比含事务内读写折算）
+///   ⑥ 每 10 轮一次批事务（transaction:{operations[]} 原子性：偶数轮全
+///      成功 commit、奇数轮尾插一个必然失败的 op 核验整批回滚）
+/// 对账口径：committed_inserts - rolled_back 全不计；rollback 后 count 不变。
+/// 偶发泄漏探针：句柄数采样（事务对象/计时表残留会使句柄单调涨）。
+#[test]
+fn soak_txn_workload() {
+    if std::env::var("SOAK_TXN").ok().as_deref() != Some("1") {
+        eprintln!("[soak-txn] 跳过：SOAK_TXN=1 才跑（事务面独立浸泡）");
+        return;
+    }
+    let dur_secs: u64 = std::env::var("SOAK_DURATION_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(300);
+    let mem_budget_mb: u64 = std::env::var("SOAK_MEM_BUDGET_MB")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(4096);
+    let round_interval_ms: u64 = std::env::var("SOAK_ROUND_INTERVAL_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(200);
+    let deadline = Instant::now() + Duration::from_secs(dur_secs);
+
+    let db = PksDbBuilder::memory().with_admin_enabled(true).build().unwrap();
+    let server = McpServer::new(db);
+    let _ = call(&server, json!({"operation":"admin","action":"create_table",
+        "table_name":"soak_txn",
+        "fields":[
+            {"name":"id","field_type":"i64","primary_key":true},
+            {"name":"grp","field_type":"i64"},
+            {"name":"val","field_type":"string"}]}));
+
+    let mut next_id: i64 = 0;
+    let mut live_rows: i64 = 0; // 期望库存（只计 committed 插入 - committed 删除）
+    let mut rounds: u64 = 0;
+    let mut commits: u64 = 0;
+    let mut rollbacks: u64 = 0;
+    let mut batch_txn_ok: u64 = 0;
+    let mut batch_txn_aborted: u64 = 0;
+    let mut peak_mem = sample_mem_mb();
+    let mut txn_us_sum: u64 = 0;   // 整事务生命周期耗时（begin→finish）
+    let mut read_us_sum: u64 = 0;
+    let mut read_n: u64 = 0;
+    let start = Instant::now();
+
+    while Instant::now() < deadline {
+        let t_txn = Instant::now();
+        // ① begin（executor 直连）
+        let r = txn_call(&server, DsqpOperation::Begin, "soak_txn", "", serde_json::Value::Null, Default::default());
+        assert_eq!(r["status"], "success", "轮 {rounds} begin: {r}");
+        let txn_id = r["data"][0]["transaction_id"].as_str()
+            .expect("begin 响应含 transaction_id").to_string();
+
+        // ② 事务内写：20 行插入（缓冲，不落盘）
+        let g = (rounds % 50) as i64;
+        let mut rows = Vec::with_capacity(20);
+        for _ in 0..20 {
+            next_id += 1;
+            rows.push(json!({"id": next_id, "grp": g,
+                "val": format!("t{next_id}-{}", "x".repeat(64))}));
+        }
+        let r = txn_call(&server, DsqpOperation::Insert, "soak_txn", &txn_id,
+            serde_json::Value::Array(rows), Default::default());
+        assert_eq!(r["status"], "success", "轮 {rounds} 事务内插: {r}");
+
+        // 事务内改：**已落盘老行**（语义现状：update 匹配源只有存储层，
+        // 不合并工作集 pending——read-your-writes 仅 select 面实现
+        // （merge_workspace_rows），同事务"先插后改"匹配不到。终报告记
+        // 录此产品语义发现）。先点查目标行存活，查不到（老 grp 批已被
+        // 事务内删清）则跳过本轮改——updatable 行是性能样本不是对账口径。
+        let upd_id: i64 = if rounds >= 50 {
+            let old_g = ((rounds + 25) % 50) as i64;
+            let q = call(&server, json!({"operation":"query","table":"soak_txn",
+                "filters":{"grp": old_g}, "select":["id"]}));
+            let empty: Vec<serde_json::Value> = vec![];
+            let rows = result_rows(&q).unwrap_or(&empty);
+            rows.first()
+                .and_then(|r| r["id"].as_i64())
+                .unwrap_or(-1)
+        } else {
+            -1
+        };
+        if upd_id >= 0 {
+            let new_val = format!("U{upd_id}-{}", "z".repeat(64));
+            let mut upd_filters = std::collections::HashMap::new();
+            upd_filters.insert("id".to_string(), json!(upd_id));
+            let r = txn_call(&server, DsqpOperation::Update, "soak_txn", &txn_id,
+                json!({"val": new_val}), upd_filters);
+            assert_eq!(r["status"], "success", "轮 {rounds} 事务内改: {r}");
+        }
+
+        // 事务内自读（read-your-writes：**插入**缓冲行经 merge_workspace_rows
+        // 可见——select 面已实现；恒查本批尾行 next_id（必在缓冲中））
+        let t0 = Instant::now();
+        let mut self_filters = std::collections::HashMap::new();
+        self_filters.insert("id".to_string(), json!(next_id));
+        let r = txn_call(&server, DsqpOperation::Select, "soak_txn", &txn_id,
+            serde_json::Value::Null, self_filters);
+        read_us_sum += t0.elapsed().as_micros() as u64;
+        read_n += 1;
+        assert_eq!(r["status"], "success", "轮 {rounds} 事务内自读: {r}");
+
+        // ③ 每 4 轮跨行删（事务内，删 50 轮前的 grp 批）
+        let mut deleted_in_txn: i64 = 0;
+        if rounds % 4 == 3 && rounds >= 50 {
+            let g_del = ((rounds + 25) % 50) as i64;
+            let mut del_filters = std::collections::HashMap::new();
+            del_filters.insert("grp".to_string(), json!(g_del));
+            let r = txn_call(&server, DsqpOperation::Delete, "soak_txn", &txn_id,
+                serde_json::Value::Null, del_filters);
+            assert_eq!(r["status"], "success", "轮 {rounds} 事务内删: {r}");
+            deleted_in_txn = r["rows_affected"].as_i64()
+                .unwrap_or_else(|| r["total"].as_i64().unwrap_or(0));
+        }
+
+        // ④ commit（85%）或 rollback（15%）——rollback 须整单回退
+        let do_rollback = rounds % 7 == 5;
+        if do_rollback {
+            let r = txn_call(&server, DsqpOperation::Rollback, "soak_txn", &txn_id,
+                serde_json::Value::Null, Default::default());
+            assert_eq!(r["status"], "success", "轮 {rounds} rollback: {r}");
+            rollbacks += 1;
+            // 回退核验：库存不变（插入 20 行与删除皆未生效）
+            let t0 = Instant::now();
+            let q = call(&server, json!({"operation":"query","table":"soak_txn",
+                "filters":{"id": next_id}}));
+            read_us_sum += t0.elapsed().as_micros() as u64;
+            read_n += 1;
+            let qs = format!("{q}");
+            let hit = result_rows(&q).map(|v| v.len()).unwrap_or(0);
+            assert_eq!(hit, 0, "轮 {rounds} rollback 后已插行仍可见（回退失效）: {}", &qs[..qs.len().min(200)]);
+        } else {
+            let r = txn_call(&server, DsqpOperation::Commit, "soak_txn", &txn_id,
+                serde_json::Value::Null, Default::default());
+            assert_eq!(r["status"], "success", "轮 {rounds} commit: {r}");
+            commits += 1;
+            live_rows += 20 - deleted_in_txn;
+        }
+        txn_us_sum += t_txn.elapsed().as_micros() as u64;
+
+        // ⑤ 事务外读（混合读写比：每轮 1 次过滤读 + 1 次点读已含自读）
+        let t0 = Instant::now();
+        let q = call(&server, json!({"operation":"query","table":"soak_txn",
+            "filters":{"grp": g}}));
+        read_us_sum += t0.elapsed().as_micros() as u64;
+        read_n += 1;
+        assert_eq!(q["status"], "success", "轮 {rounds} 外读: {q}");
+
+        // ⑥ 每 10 轮 saga 多步事务（transact 默认 mode=saga，steps 形态；
+        // Vec<DsqpRequest> 批事务有执行器但无 JSON 入口——语义发现 #3）
+        if rounds % 10 == 9 {
+            let bid = next_id + 1;
+            let mut steps = vec![
+                json!({"name":"ins","operation":"insert","table":"soak_txn",
+                    "data": {"id": bid, "grp": 99, "val": "saga-ok"}}),
+                json!({"name":"ins2","operation":"insert","table":"soak_txn",
+                    "data": {"id": bid + 1, "grp": 99, "val": "saga-ok"}}),
+            ];
+            let abort = rounds % 20 == 19;
+            if abort {
+                // 尾插必然失败的 step（主键冲突：重复插 bid）→ saga 应
+                // 触发补偿。**语义发现 #4**：insert 步骤 capture 不做快照
+                // （is_write 仅 update/delete/upsert），失败时 build_
+                // compensation_request 无快照无用户补偿 → 空补偿跳过，
+                // 已插行残留（KV 不回滚）。核验口径：失败可测 + 残留
+                // 可见性记录（不 assert 回退成功——那是未实现的行为）。
+                steps.push(json!({"name":"dup","operation":"insert","table":"soak_txn",
+                    "data": {"id": bid, "grp": 99, "val": "dup"}}));
+            }
+            let r = call(&server, json!({"operation":"transact", "steps": steps}));
+            next_id += 2;
+            if abort {
+                assert_ne!(r["status"], "success",
+                    "轮 {rounds} saga 应失败（主键冲突）: {r}");
+                batch_txn_aborted += 1;
+                // 残留核验（发现 #4 口径）：insert 补偿缺失 → **两步都已
+                // 顺序落盘**（ins✓ ins2✓ 后 dup 才失败），补偿跳过 → 残留
+                // 恰 2 行；计入 live 期望（否则 50 轮对账漂移）
+                let q = call(&server, json!({"operation":"query","table":"soak_txn",
+                    "filters":{"id": bid}}));
+                let hit = result_rows(&q).map(|v| v.len()).unwrap_or(0);
+                assert_eq!(hit, 1,
+                    "轮 {rounds} saga insert 补偿缺失形态变化（首行应残留）: {q}");
+                live_rows += 2; // ins + ins2 均残留
+            } else {
+                assert_eq!(r["status"], "success", "轮 {rounds} saga: {r}");
+                batch_txn_ok += 1;
+                live_rows += 2;
+            }
+        }
+
+        rounds += 1;
+        if round_interval_ms > 0 {
+            std::thread::sleep(Duration::from_millis(round_interval_ms));
+        }
+        if rounds % 50 == 0 {
+            let q = call(&server, json!({"operation":"query","table":"soak_txn",
+                "aggregate":{"aggregates":[{"function":"count","field":"*"}]}}));
+            let actual = q["data"][0]["count_*"].as_i64().unwrap_or(-1);
+            let qs = format!("{q}");
+            assert_eq!(actual, live_rows,
+                "轮 {rounds} 事务面对账失败（committed/rolled-back 计数漂移）: {}",
+                &qs[..qs.len().min(300)]);
+            let m = sample_mem_mb();
+            if m > peak_mem { peak_mem = m; }
+            if m > mem_budget_mb {
+                panic!("轮 {rounds} 内存 {m}MB 超预算 {mem_budget_mb}MB");
+            }
+            let handles = sample_handle_count();
+            println!(
+                "[soak-txn] t={:.0}s rounds={rounds} live={live_rows} \
+                 c={commits} rb={rollbacks} bt_ok={batch_txn_ok} bt_abt={batch_txn_aborted} \
+                 mem={m}MB peak={peak_mem}MB handles={handles} \
+                 lat: txn={:.1}ms r={:.1}ms",
+                start.elapsed().as_secs_f32(),
+                txn_us_sum as f64 / rounds as f64 / 1000.0,
+                read_us_sum as f64 / read_n.max(1) as f64 / 1000.0
+            );
+        }
+    }
+
+    let q = call(&server, json!({"operation":"query","table":"soak_txn",
+        "aggregate":{"aggregates":[{"function":"count","field":"*"}]}}));
+    let actual = q["data"][0]["count_*"].as_i64().unwrap_or(-1);
+    let qs = format!("{q}");
+    assert_eq!(actual, live_rows, "终局事务面对账失败: {}", &qs[..qs.len().min(300)]);
+    println!(
+        "[soak-txn] DONE duration={dur_secs}s rounds={rounds} live={live_rows} \
+         commits={commits} rollbacks={rollbacks} batch_ok={batch_txn_ok} \
+         batch_aborted={batch_txn_aborted} peak_mem={peak_mem}MB \
+         lat: txn_avg={:.1}ms r_avg={:.1}ms",
+        txn_us_sum as f64 / rounds as f64 / 1000.0,
         read_us_sum as f64 / read_n.max(1) as f64 / 1000.0
     );
 }

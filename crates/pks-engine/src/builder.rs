@@ -502,13 +502,26 @@ impl PksDbBuilder {
         {
             let tmp_entity_graph = dashmap::DashMap::new();
             let tmp_relation_graph = Arc::new(crate::entity::RelationGraph::new());
+            // P0-②（soak 双基线报告 §五）：enabled 开关接线——false 时不启动
+            // writer（attach 换 no-writer 变体：表仍建保 schema 可见性，但
+            // writer_tx=None，record_* 走既有"纯日志"降级路径，审计不占内存）。
             let retention_cfg = crate::protocol::audit_log::AuditLogManager::retention_from_config(&self.audit_config);
-            if let Err(e) = audit_manager.attach_storage_with_retention(
-                Arc::clone(&local_storage),
-                &tmp_entity_graph,
-                &tmp_relation_graph,
-                retention_cfg,
-            ) {
+            let attach_result = if self.audit_config.enabled {
+                audit_manager.attach_storage_with_retention(
+                    Arc::clone(&local_storage),
+                    &tmp_entity_graph,
+                    &tmp_relation_graph,
+                    retention_cfg,
+                )
+            } else {
+                tracing::info!("audit.enabled=false：审计表仅建 schema，不启动 writer（纯日志模式）");
+                audit_manager.attach_storage_schema_only(
+                    Arc::clone(&local_storage),
+                    &tmp_entity_graph,
+                    &tmp_relation_graph,
+                )
+            };
+            if let Err(e) = attach_result {
                 tracing::warn!(error = %e, "审计表初始化失败，审计降级为纯日志（不落表）");
             }
         }
