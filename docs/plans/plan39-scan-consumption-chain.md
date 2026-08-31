@@ -638,3 +638,19 @@ master 全程干净。**提交上游需用户拍板**（对外动作）；建议
 - 配套：pks 侧 ChunkColumn::null_count()（b00a51f3）喂统计——PR 合并后我们
   直接吃红利（Q8 类 join 查询每 6M 行扫描省全量求值+拷贝）。
 - 2 号（membership 契约）按拍板暂缓，素材在 upstream-issue-2 草稿。
+
+### §12.8 统计上报实效验证 + opt-in 收口（2026-08-31 深夜）
+
+**隐藏税实锤**：急切列统计上报被 DF FilterExec 构造期经 StatisticsContext
+拉取 → Q2/Q19 +15~25ms 规划税（三轮复跑 + 控制组 exe 对照；Q8 的
+`IS NOT NULL OR NULL` 形态不走裸合取分支不触发——交叉验证因果链）。
+**修复**：PKS_NULL_STATS=1 opt-in（b466b6b5），默认关。
+
+**验证终态**（门控版 exe 8c22038b，两轮独立复跑）：Q19 45.3/47.3 ✓ 回归
+基线 45.5；Q8 35.2/35.5 ✓ 噪声内；Q2 64/65 vs 控制组同刻 64.6/64.3——
+Q2 本身晚时段高波动（控制组 92→50→64 摆动），非改动引入。
+
+**结论**：统计上报代码保留但默认关，待 FORBP 帧头 null 计数元数据
+（零成本）后默认开。上游 PR #24821 同模式（build 期拉统计）对慢统计
+provider 有同样风险——maintainer 若问需说明/建议 StatisticsContext
+结果缓存。
