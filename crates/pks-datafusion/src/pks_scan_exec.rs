@@ -547,10 +547,16 @@ impl ExecutionPlan for PksScanExec {
         } else {
             datafusion::common::stats::Precision::Inexact(rows)
         };
-        // 列级 null_count（Chunks 源逐块求和，Exact）：null_count=Exact(0) 使
-        // 上游 FilterExec 构造时可消掉恒真的 join 键 IS NOT NULL 谓词
-        // （每 6M 行扫描省全量求值 + batch 拷贝，见 datafusion PR 原型）。
+        // 列级 null_count（Chunks 源逐块求和，Exact）——**默认关**：逐块逐列
+        // 布尔扫描是 O(全值数)，而 DF 侧 FilterExec 构造会经 StatisticsContext
+        // 拉本统计（Q2/Q19 实测每查询 +15~25ms 规划税，2026-08-31）。仅当
+        // 廉价元数据源（FORBP 帧头 null 计数）落地后才默认开。opt-in：
+        // PKS_NULL_STATS=1。
+        // null_count=Exact(0) 使上游可消恒真 join 键 IS NOT NULL 谓词。
         // Streaming 源未解码无逐列 null 计数，保持 Absent（不谎报）。
+        let null_stats_on =
+            std::env::var("PKS_NULL_STATS").ok().as_deref() == Some("1");
+        if null_stats_on {
         if let ScanSource::Chunks(chunks) = &self.source {
             let n_cols = self.schema.fields().len();
             let mut nulls: Vec<usize> = vec![0; n_cols];
@@ -574,6 +580,7 @@ impl ExecutionPlan for PksScanExec {
                     ..Default::default()
                 })
                 .collect();
+        }
         }
         Ok(Arc::new(stats))
     }
