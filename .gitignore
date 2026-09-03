@@ -116,6 +116,7 @@ questions/
 # Iterative audit snapshots (scripts/audit_pack.sh runtime output, root-level)
 .audit_pack_snapshot.tsv
 deepseek_audit/
+audit_archive/
 
 # 本地 Ollama 模型定义（含本机绝对路径，不入库；公共版见 scripts/archive/）
 qwen7b-instruct-q5.Modelfile
@@ -157,3 +158,7 @@ fuzz/artifacts/
 
 # 运行时日志（浸泡/基准 stdout 落盘）
 logs/
+
+# 运行时错误重定向垃圾
+/0
+/nul
