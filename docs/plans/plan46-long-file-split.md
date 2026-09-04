@@ -195,6 +195,19 @@ pks-hooks lib.rs doc 缩进 nit（pre-existing 非我域）。
 - 插曲：import.rs 显示 ` M` 脏位，切割后发现 HEAD 与工作树同为 2291 行=无内容差异
   （虚惊）；真差异场景下切片即同事改动的保全机制（runtime.rs 案同款）。
 
+## 3.10 two_phase.rs → two_phase/ 目录（1188 行 → 3 文件，✅ 全绿）
+
+mod.rs(纯声明+pub use) / types.rs(TxnOp/Vote/LogEntry/CommitLog 决策日志) /
+coordinator.rs(RemoteBackendHandle trait + TwoPhaseCoordinator)。
+- 私有枚举教训：原文件 `enum LogEntry` 本就是私有类型，pub use 不带它（不能为
+  拆分而改变可见性契约）。
+- CommitLog 四日志方法 pub(super)（协调器跨子调用）+ commit_log/shard_router
+  白盒 pub(super)。
+- 测试显式导入大补课：Write trait / ShardId / ShardRouter / OpenOptions /
+  BufWriter / HashMap / Arc / NodeId / PksError / PksResult / CompactValue / Row
+  ——原单文件 tests 靠顶层 use + glob 吃到的一切都要显式化。
+- 验证：check --lib 0 错 + 测试 **11/11 绿**。
+
 ## 6. 后续排队（下一夜窗口）
 
 1. remote_backend.rs (1715) → remote_backend/ 目录（复用 plan46 方法论四件套）
