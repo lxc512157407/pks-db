@@ -208,15 +208,18 @@ impl Sm9Authenticator {
     ) -> PksResult<Principal> {
         // 1. 时间戳窗口
         self.replay.check_timestamp(timestamp)?;
-        // 2. nonce 防重放
-        self.replay.check_and_remember(nonce, timestamp)?;
-        // 3. SM9 验签（仅需 master_public + id + msg + sig）
+        // 2. SM9 验签（仅需 master_public + id + msg + sig）
+        //    有意先于 nonce 登记：伪造签名的副本不会烧掉合法消息的 nonce——
+        //    若先登记后验签，攻击者可用窃听到的 (nonce, timestamp) + 垃圾签名
+        //    抢先占位，令随后同 nonce 的合法消息被误拒（烧 nonce DoS）。
         let ok = Sm9Signature::verify(&self.master_public, id.as_bytes(), canonical_req, sig);
         if !ok {
             return Err(PksError::PermissionDenied(format!(
                 "SM9 签名验证失败 (id={id})"
             )));
         }
+        // 3. nonce 防重放（验签通过后登记）
+        self.replay.check_and_remember(nonce, timestamp)?;
         // 4. 从 id 解析 tenant（约定格式 `<local>@<org>@<tenant>`，可选）
         let tenant_id = parse_tenant_from_id(id);
         // 🔴-18.98 修复（plan31 2.1）：roles 从 UserRegistry 目录表 lookup

@@ -20,9 +20,10 @@
 //! ## 安全边界
 //!
 //! - 本模块只负责"签名/验签"，不负责"密钥存储"（私钥应存 HSM/KMS/环境变量，不应明文落盘）
-//! - 防重放依赖 `ReplicationTransport` 传入的 nonce/timestamp（见 `SignedNodeMessage`）
+//! - 防重放：时间戳窗口恒开；nonce 去重由接收方 `verify_with_replay` +
+//!   `ReplayWindow` 承担（`NodeAuthenticator` 每实例一窗），见 `SignedNodeMessage`
 
-use crate::sm9_auth::{canonical_request, now_secs};
+use crate::sm9_auth::{ReplayWindow, canonical_request, now_secs};
 use pks_crypto::crypto::rng::random_bytes;
 use pks_crypto::crypto::sm9::{EcPoint2, Sm9Signature, Sm9UserKey};
 use pks_common::error::{PksError, PksResult};
@@ -94,9 +95,10 @@ impl SignedNodeMessage {
         })
     }
 
-    /// 验签（接收方调用）
+    /// 验签（接收方调用；无 nonce 去重——测试/低频场景）
     ///
     /// `master_public` 是集群共享公参；`replay_window_secs` 是防重放窗口（秒）。
+    /// 生产路径用 [`Self::verify_with_replay`]（时间戳 + 验签 + 共享 nonce 去重）。
     pub fn verify(&self, master_public: &EcPoint2, replay_window_secs: u64) -> PksResult<()> {
         // 1. 检查时间戳（拒绝过期 + 未来时间戳消息）
         // 🟠-sm9-node-ts 修复：用 abs_diff 替代 saturating_sub——后者对"未来时间戳"
@@ -109,11 +111,44 @@ impl SignedNodeMessage {
                 self.timestamp, now, replay_window_secs
             )));
         }
+        // 2. 验签（nonce 去重见 verify_with_replay）
+        self.verify_signature(master_public)
+    }
 
-        // 2. 重放 nonce 检查（TODO：接入共享 nonce 缓存，P3 细化）
-        //    现阶段只检查时间戳，nonce 去重留给后续分布式 nonce 存储
+    /// 验签 + 共享 nonce 去重（接收方调用，生产路径）
+    ///
+    /// 与 [`Self::verify`] 的区别：多一次 `replay.check_and_remember`——在**同一个**
+    /// `ReplayWindow` 上重复 nonce 的消息（即便签名本身合法）被拒绝。认证器各持
+    /// 一窗（见 `NodeAuthenticator`），即"每接收方一窗"口径；跨节点集中 nonce
+    /// 存储仍是后续可选项，本层先关掉"完全无去重"这一最大缺口。
+    ///
+    /// 检查顺序有意为 时间戳 → 验签 → nonce 登记：nonce 在验签**之后**登记，
+    /// 伪造签名的副本不会烧掉合法消息的 nonce——若先登记后验签，攻击者可用
+    /// 窃听到的 (nonce, timestamp) + 垃圾签名抢先占位，令随后同 nonce 的合法
+    /// 消息被误拒（烧 nonce DoS）。
+    pub fn verify_with_replay(
+        &self,
+        master_public: &EcPoint2,
+        replay_window_secs: u64,
+        replay: &ReplayWindow,
+    ) -> PksResult<()> {
+        // 1. 时间戳窗口（与 verify 同判：abs_diff 双向挡过去/未来）
+        let now = now_secs();
+        if now.abs_diff(self.timestamp) > replay_window_secs {
+            return Err(PksError::PermissionDenied(format!(
+                "节点消息时间戳超出窗口：timestamp={}，now={}，窗口={}s",
+                self.timestamp, now, replay_window_secs
+            )));
+        }
+        // 2. 验签（失败即拒，nonce 不登记——伪造签名不烧 nonce）
+        self.verify_signature(master_public)?;
+        // 3. nonce 去重（验签通过后登记；复用用户认证面的有界窗口：
+        // 过期条目顺手清扫 + 容量兜底淘汰，锁中毒恢复不拒服务）
+        replay.check_and_remember(&self.nonce, self.timestamp)
+    }
 
-        // 3. 还原 Sm9Signature 并验签（用 from.ibe_id 作为 SM9 标识）
+    /// 验签核心：还原 Sm9Signature，用 from.ibe_id 作为 SM9 标识对规范化消息验签
+    fn verify_signature(&self, master_public: &EcPoint2) -> PksResult<()> {
         let sig = Sm9Signature::from_bytes(&self.signature)?;
         let message = canonical_request(
             NODE_METHOD,
@@ -191,5 +226,79 @@ mod tests {
         // 窗口 10 秒，但 timestamp 是 1（很久以前）→ 应过期
         let result = msg.verify(&master.master_public, 10);
         assert!(result.is_err(), "过期消息应被拒绝");
+    }
+
+    /// nonce 去重：同一消息（签名合法）在同一 ReplayWindow 上二次投递必须被拒
+    #[test]
+    fn verify_with_replay_rejects_duplicate_nonce() {
+        let master = Sm9MasterKey::generate().unwrap();
+        let user_key = master.generate_user_key(b"node-1@cluster").unwrap();
+        let identity = NodeIdentity::new("node-1", "node-1@cluster");
+        let msg = SignedNodeMessage::sign(
+            identity,
+            b"append_entries payload".to_vec(),
+            &user_key,
+            now_secs(),
+        )
+        .unwrap();
+
+        let replay = ReplayWindow::new(3_600);
+        let first = msg.verify_with_replay(&master.master_public, 3_600, &replay);
+        assert!(first.is_ok(), "首次投递应通过: {:?}", first.err());
+
+        let second = msg.verify_with_replay(&master.master_public, 3_600, &replay);
+        assert!(second.is_err(), "同 nonce 二次投递必须被拒（重放）");
+    }
+
+    /// 烧 nonce 防护：伪造签名的副本不得烧掉同 nonce 合法消息——nonce 只在
+    /// 验签通过后登记。
+    #[test]
+    fn verify_with_replay_forged_signature_does_not_burn_nonce() {
+        let master = Sm9MasterKey::generate().unwrap();
+        let user_key = master.generate_user_key(b"node-1@cluster").unwrap();
+        let identity = NodeIdentity::new("node-1", "node-1@cluster");
+        let msg = SignedNodeMessage::sign(
+            identity,
+            b"append_entries payload".to_vec(),
+            &user_key,
+            now_secs(),
+        )
+        .unwrap();
+
+        // 攻击者构造同 (nonce, timestamp) 的伪造签名副本
+        let mut forged = msg.clone();
+        let raw = random_bytes(97).unwrap();
+        forged.signature = raw;
+
+        let replay = ReplayWindow::new(3_600);
+        let forged_result =
+            forged.verify_with_replay(&master.master_public, 3_600, &replay);
+        assert!(forged_result.is_err(), "伪造签名应被拒");
+
+        // 随后到达的合法消息必须仍可通过（nonce 未被伪造副本烧掉）
+        let legit = msg.verify_with_replay(&master.master_public, 3_600, &replay);
+        assert!(legit.is_ok(), "伪造副本不得烧掉合法消息的 nonce: {:?}", legit.err());
+    }
+
+    /// 旧 verify（无 nonce 去重）对同一消息重复调用仍通过——显式锁定其语义，
+    /// 防止未来有人"顺手"在 verify 里加去重破坏低频调用方。
+    #[test]
+    fn verify_without_replay_still_allows_repeats() {
+        let master = Sm9MasterKey::generate().unwrap();
+        let user_key = master.generate_user_key(b"node-1@cluster").unwrap();
+        let identity = NodeIdentity::new("node-1", "node-1@cluster");
+        let msg = SignedNodeMessage::sign(
+            identity,
+            b"append_entries payload".to_vec(),
+            &user_key,
+            now_secs(),
+        )
+        .unwrap();
+
+        assert!(msg.verify(&master.master_public, 3_600).is_ok());
+        assert!(
+            msg.verify(&master.master_public, 3_600).is_ok(),
+            "无去重路径（测试/低频）重复验签应保持通过"
+        );
     }
 }

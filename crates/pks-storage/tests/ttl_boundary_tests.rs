@@ -75,12 +75,10 @@ fn bughunt09_register_then_alive() {
 
 /// 注册短 TTL（1 秒），等待过期后应表现为「已过期」。
 ///
-/// 注意：TTL 注册表是进程级全局 `static`（S-3 TODO：instance-ize），
-/// 测试套件并行运行时共享同一张表。后台 cleanup worker 每 60 秒清理一次过期项，
-/// 也有其他短 TTL 测试（如 cleanup_expired_retains_alive）会直接调用 cleanup_expired()。
-/// 因此 1 秒 TTL 过期后，本测试查询时条目可能仍存在（is_expired=true），
-/// 也可能已被并行 cleanup 移除（has_ttl=false）。两者都表示「已过期/清理」语义。
-/// 此处用唯一 key 避免与其他测试碰撞，断言放宽到「已过期 OR 已清理」。
+/// 注意：S-3 已 instance-ize——`TtlManager` 是实例结构（无全局 static），
+/// 生产路径走 PksDb 注入的共享实例；executor 的 ttl_bridge 全局 static 仅
+/// 遗留测试 shim，生产零调用。本测试持有独立实例，无跨测试串扰；
+/// 断言仍按「已过期 OR 已清理」放宽（cleanup_expired 语义兼容的历史口径）。
 #[test]
 fn bughunt09_short_ttl_expires() {
     let manager = TtlManager::new();

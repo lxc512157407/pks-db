@@ -19,7 +19,6 @@ use parking_lot::RwLock;
 
 use crate::auth::sm9_node::{NodeIdentity, SignedNodeMessage};
 use crate::crypto::sm9::{EcPoint2, Sm9UserKey};
-use crate::distributed::types::NodeId;
 use crate::error::PksResult;
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -111,12 +110,25 @@ impl NodeAuthConfig {
 /// 节点认证器（发送/接收时调用）
 pub struct NodeAuthenticator {
     config: Arc<NodeAuthConfig>,
+    /// 接收侧共享 nonce 去重窗（本认证器实例一窗；有界 + 过期清扫，
+    /// 实现/坑位见 pks-auth sm9_auth::ReplayWindow——🟠-2 已修内存膨胀）。
+    replay: crate::auth::sm9_auth::ReplayWindow,
 }
 
 impl NodeAuthenticator {
     /// 基于配置创建认证器
     pub fn new(config: Arc<NodeAuthConfig>) -> Self {
-        Self { config }
+        Self {
+            config,
+            replay: crate::auth::sm9_auth::ReplayWindow::new(config.replay_window_secs),
+        }
+    }
+
+    /// 自定义 nonce 去重窗口容量语义（测试收紧/放宽用）
+    #[allow(dead_code)]
+    pub fn with_replay_window(mut self, window_secs: u64) -> Self {
+        self.replay = crate::auth::sm9_auth::ReplayWindow::new(window_secs);
+        self
     }
 
     /// 发送方：对消息体签名（返回 `SignedNodeMessage`，调用方负责序列化到 transport）
@@ -134,8 +146,13 @@ impl NodeAuthenticator {
     /// 接收方：验签 + 校验发送方身份是否在允许列表中
     ///
     /// 返回 `Ok(remote_node_id)` 表示验签通过且对端身份可信。
+    /// 含共享 nonce 去重：同一消息（合法签名）在本认证器上二次投递被拒。
     pub fn verify_message(&self, msg: &SignedNodeMessage) -> PksResult<NodeId> {
-        msg.verify(&self.config.master_public, self.config.replay_window_secs)?;
+        msg.verify_with_replay(
+            &self.config.master_public,
+            self.config.replay_window_secs,
+            &self.replay,
+        )?;
 
         let peers = self.config.peer_identities.read();
         for (node_id, identity) in peers.iter() {
@@ -153,5 +170,74 @@ impl NodeAuthenticator {
     /// 🟠-3 辅助：是否允许未签名对端直连（滚动升级兼容）。
     pub fn allow_legacy_unsigned(&self) -> bool {
         self.config.allow_legacy_unsigned
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crypto::sm9::Sm9MasterKey;
+
+    fn setup() -> (Sm9MasterKey, Arc<NodeAuthConfig>, NodeIdentity) {
+        let master = Sm9MasterKey::generate().expect("KGC 主密钥生成");
+        let identity = NodeIdentity::new("node-1", "node-1@cluster");
+        let config = NodeAuthConfig::new(identity.clone(), master.master_public)
+            .with_peer(NodeId::new(1), identity.clone());
+        (master, config, identity)
+    }
+
+    /// 验签成功且对端在允许列表 → 返回对应 NodeId
+    #[test]
+    fn verify_message_accepts_signed_known_peer() {
+        let (master, config, _identity) = setup();
+        let key = master
+            .generate_user_key(b"node-1@cluster")
+            .expect("用户私钥派生");
+        let config = config.with_local_user_key(key);
+
+        let auth = NodeAuthenticator::new(config);
+        let now = crate::auth::sm9_auth::now_secs();
+        let msg = auth.sign_message(b"payload".to_vec(), now).unwrap();
+        let node = auth.verify_message(&msg).expect("验签应通过");
+        assert_eq!(node, NodeId::new(1));
+    }
+
+    /// 重放：同一消息二次投递必须被拒（nonce 去重在认证器共享窗上生效）
+    #[test]
+    fn verify_message_rejects_replay() {
+        let (master, config, _identity) = setup();
+        let key = master
+            .generate_user_key(b"node-1@cluster")
+            .expect("用户私钥派生");
+        let config = config.with_local_user_key(key);
+
+        let auth = NodeAuthenticator::new(config);
+        let now = crate::auth::sm9_auth::now_secs();
+        let msg = auth.sign_message(b"payload".to_vec(), now).unwrap();
+
+        auth.verify_message(&msg).expect("首次应通过");
+        let err = auth.verify_message(&msg);
+        assert!(err.is_err(), "同 nonce 二次投递必须被拒（重放攻击面）");
+    }
+
+    /// 未知身份（验签通过但不在 peer_identities）→ 拒绝
+    #[test]
+    fn verify_message_rejects_unknown_identity() {
+        let (master, config, _identity) = setup();
+        let key2 = master.generate_user_key(b"rogue@cluster").unwrap();
+        // 签名者身份未注册进 peer 表
+        let rogue = NodeIdentity::new("node-9", "rogue@cluster");
+        let now = crate::auth::sm9_auth::now_secs();
+        let msg = crate::auth::sm9_node::SignedNodeMessage::sign(
+            rogue,
+            b"payload".to_vec(),
+            &key2,
+            now,
+        )
+        .unwrap();
+
+        let auth = NodeAuthenticator::new(config);
+        let err = auth.verify_message(&msg);
+        assert!(err.is_err(), "未知节点身份必须被拒");
     }
 }

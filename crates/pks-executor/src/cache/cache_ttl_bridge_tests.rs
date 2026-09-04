@@ -4,14 +4,15 @@
 //! 覆盖目标：100%（三个 public 转发函数全分支）。
 //!
 //! 设计要点：
-//! - ttl_bridge 仅委托 storage::ttl（全局静态 EXPIRY_MAP），
+//! - ttl_bridge 委托 storage::ttl 的一个静态 `TtlManager` 实例（Lazy，
+//!   仅测试 shim；生产路径已改走 PksDb 注入的实例，S-3 instance-ize），
 //!   测试通过转发 API 验证转发行为正确，不直接调用 storage::ttl。
 //! - 全局状态隔离：每个测试用原子计数器生成唯一 table 前缀，避免并行污染。
 //! - 过期分支用真实短 TTL + sleep 验证转发（铁律 9：不造假覆盖）。
 //!
-//! storage::ttl::register 内部分支：
+//! storage::ttl::TtlManager::register 内部分支：
 //!   - ttl_secs == 0 → 直接 return（不注册）
-//!   - 否则写入 EXPIRY_MAP
+//!   - 否则写入实例内部 expiry_map
 //! has_ttl：键存在即 true
 //! is_expired：
 //!   - 无注册 → false
