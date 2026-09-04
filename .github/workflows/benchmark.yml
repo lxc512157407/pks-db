@@ -164,3 +164,37 @@ jobs:
 
       - name: Run dual engine probes (release-fast, blocking)
         run: cargo test --lib --profile release-fast -- --ignored bench_dual --test-threads=1
+
+  # LLM SQL 生成 POC（plan41 P6）：StepFun step-3.7-flash 生成 SQL 变体 → 执行+脆性验证。
+  # schedule-only（夜间跑），Key 走 secrets.STEPFUN_API_KEY；语料/报告上传 artifact。
+  # 默认复用语料（LLM_REUSE_CORPUS=1）——CI 无语料时自动回退到生成模式。
+  llm-sql-gen:
+    name: LLM SQL Gen POC
+    timeout-minutes: 120
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run llm_sql_gen_poc (generate + execute + fragility)
+        env:
+          LLM_PROVIDER: stepfun
+          STEPFUN_API_KEY: ${{ secrets.STEPFUN_API_KEY }}
+          STEPFUN_MODEL: step-3.7-flash
+          LLM_TOTAL_TARGET: '1000'
+        run: cargo bench --features manual-bench,llm-poc,sql-full --bench llm_sql_gen_poc
+
+      - name: Upload LLM SQL artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: llm-sql-gen-${{ github.sha }}
+          path: target/llm-sql-gen/
+          retention-days: 30
+          if-no-files-found: ignore

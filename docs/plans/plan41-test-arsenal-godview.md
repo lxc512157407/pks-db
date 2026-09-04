@@ -19,13 +19,13 @@
 | 1 | 单元/集成测试 | 🟢 95% | 95% | 运营维持 | 已达目标线；靠新增测试自然增长 |
 | 2 | 回归测试 | 🟢 90% | 95% | 渐进 | 统一回归门（42 目录分散，差一个总入口门禁） |
 | 3 | Fuzz（无状态 codec/parse） | 🟢 85% | 90% | 渐进 | corpus 持续养（v4 重刷收尾后进夜巡常态） |
-| 4 | **Fuzz（有状态/损坏注入）** | 🟡 50% | **80%** | 可冲刺 | txn/OCC 守恒律已内联；✅ bitcask_opseq_fuzz 形态化落地（2026-09-03，insert/get/remove/compact/flush 字节驱动交错+镜像状态机守恒律，冒烟 cov 1715 零违例，见 §9.7）；剩余=storage/pax 层 opseq 化 |
+| 4 | **Fuzz（有状态/损坏注入）** | 🟡 65% | **80%** | 渐进 | txn/OCC 守恒律已内联；✅ bitcask_opseq_fuzz 形态化落地（2026-09-03，insert/get/remove/compact/flush 字节驱动交错+镜像状态机守恒律，冒烟 cov 1715 零违例，见 §9.7）；✅ pax_opseq_fuzz storage/pax 层 opseq 化落地（2026-09-06，双写路径×BLOCK_SIZE 旋转×reclaim churn+镜像状态机 P1-P6 守恒律，冒烟 708runs/cov1670 零违例，见 §9.8）；剩余=tiered evict/WAL 交互深水区与多表并发形态 |
 | 5 | Proptest 属性测试 | 🟢 85% | 90% | 渐进 | OCC/saga 属性补入（V3 扩展排队项） |
 | 6 | 混沌测试（环境级故障） | 🟢 75% | 85% | 渐进 | 磁盘满 Linux-only 场景进 WSL 跑（环境已备）；多机平台=差距#6 远期 |
 | 7 | 故障注入（代码级 failpoint） | 🟢 80% | 85% | 渐进 | 已在役；按新模块扩 failpoint 点 |
 | 8 | 浸泡/压力测试 | 🟢 70% | 80% | 渐进 | 峰谷流量模型（当前只有平压）；7 天 soak 连续性 |
-| 9 | 性能基准 | 🟡 60% | **90%** | 可冲刺 | perf 门已开（±20%）；⚠️ 2026-09-03 核查：基线 samples=1，且 `check-tpch-perf-regression.py` 只读不回写——**7 天基线不会自动攒**，收窄前置=先补 baseline 自动回写机制（见 §10.2） |
-| 10 | **蜕变测试（查询级）** | 🟢 75% | **85%** | 可冲刺 | TLP/值语义/join 等价+sqlsmith-lite 已落地；✅ P6 LLM 生成变体已接入执行闭环（2026-09-03，95/99 执行通过+0 脆性，见 §9.4）；下一步=全量 1000 条夜跑+执行覆盖率增量量化 |
+| 9 | 性能基准 | 🟡 65% | **90%** | 攒数据等待 | ✅ V5 棘轮回写机制落地（2026-09-06，§10.2）；✅ 2026-09-04 实战核查与双回写冲突闭环：plan42 P3 无守卫版 04:08 曾覆写基线回 v1（无实害——V5 对 v1 自动播种；P3d 所有权守卫已入源码且 12:01 版 exe 内嵌验证）；V5 GBK 控制台崩溃修复；⚠️ nightly_watch 09-01 kill 后未重启，tpch_perf_gate/pax_opseq 新接线待下次夜巡首跑（见 §10.2） |
+| 10 | **蜕变测试（查询级）** | 🟢 80% | **85%** | 渐进 | ✅ 执行覆盖率增量量化闭环（2026-09-04 第 13 轮：A/B llvm-cov 差分——9613 条 LLM 语料 vs 100 条模板基线，+0.18pct/+196 行，热区 date_functions/decimal 与 #19 mutants 双口径交叉命中，工具链四坑闭环，报告 llm_cov_ab_20260904.md，见 §10.4）；此前：TLP/值语义/join 等价+sqlsmith-lite+P6 万条 96.1%（§9.4） |
 | 11 | **差异/对拍测试** | 🟡 60% | **70%** | 可冲刺 | 内部双引擎+重执行预言有；**SQLancer 对打支撑升级**（2026-09-02~03 十二轮 census（census3-12）：parse 16→0、PK NULL 8→0、EOF 160→0、range 比较操作符+CHECK OPTION 3 残留→0，census fixture 回归 43/43 全绿，语句成功率 95%，最新 census11 全程零崩溃 9113 行，战报 §8.2）；剩余靶点两类=simplify_expressions（22）/type_coercion（20）**执行层深水区**（2026-09-03 定性：parse 已过、DF 优化器/执行报错，非补测试可解，须执行层调试，见 §10.3）；DSQP 路径 PK NULL 少量；DuckDB 外部对拍 feature 待挂 |
 | 12 | **事务正确性（隔离级别）** | 🟢 80% | 85% | 渐进 | 隔离矩阵+定级有；porcupine 真检测器已落地（2026-09-02，tests/porcupine_checker.rs + linearizability_checker_tests.rs 10/10 全绿，见 §9） |
 | 13 | 优化器计划测试 | 🟢 60% | 60% | 渐进 | ✅ 计划 diff 基线库已落地（2026-09-02，tests/optimizer_plan_baseline_tests.rs 8 查询基线 + tests/plan_baselines/ 快照 + PLAN_REBASELINE 重基线机制，漂移检测反向验证有效，见 §9）；Artemis 平台化=远期 |
@@ -34,7 +34,7 @@
 | 16 | 备份/恢复/PITR 演练 | 🟢 90% | 95% | 渐进 | 夜巡真恢复在役；下一步=PITR 时间点恢复演练（当前只到 backup 恢复） |
 | 17 | 安全测试 | 🟡 75% | 80% | 渐进 | 注入面已锁；RBAC 授权决策不变量 10 条+RLS 租户越权矩阵 14 条入册挂夜巡（2026-09-03，见 §9.6/§9.7）；剩余=semgrep 基线清理转阻断 |
 | 18 | 测试数据管理 | 🟡 40% | 70% | 渐进 | 字典已补 2 个；下一步=corpus 去重合并工具 + 覆盖率导向的语料筛选 |
-| 19 | 变异测试（mutation） | 🔴 10% | 30%（试点） | 观望 | ✅ 首批按 mutants 报告补测试（2026-09-03：spatial 9 条 ST_DWithin/ST_Within 错误分支 + date 8 条 ymd 往返/闰年/世纪边界，51 测试全绿；**顺手挖出真 bug**：extract_expr_value 不认一元负号，PostGIS 负坐标被误拒"非常量"——已修，负数 int/float 双路径取负）；⚠️ 待复测：首批补的 16 条能杀多少 mutants（需等 cargo 进程释放后夜间跑），见 §10.1 |
+| 19 | 变异测试（mutation） | 🟡 40% | 30%（试点）已超 | 渐进 | ✅ 复测三连跳 0.0%→21.3%→45.4%（2026-09-03，§10.1）；✅ 二次复测 45.4%→**78.9%**（2026-09-04：按 324 missed 热区分布六文件补 72 条测试，663 mutants / 523 caught / 53 missed / 70min，超 30% 试点目标；**顺手挖出第三例迁移失联**：extract_expr_value 一元负号分支在 plan34 S5-批B（11151ee1）迁移时丢失→PostGIS 负坐标 bug 复活→已重落地+回归断言，见 §10.1）；剩余 53 多为等价变异与 DDL 深链路，转运营 |
 | 20 | UB/内存安全（Miri） | 🟡 30% | 50%（天花板） | 结构受限 | Windows MSVC 不可用；WSL 本地化尝试受阻：本地 [patch.crates-io] datafusion（未提交的 Windows 路径 patch）在 WSL 无法解析（路径桥接 symlink 后仍因 workspace.package.edition 断链）；保留 CI 口径为唯一验证通道，等 patch 提交后重试（见 §9.3） |
 
 **目标口径说明**（2026-09-01 增列）：
@@ -118,9 +118,9 @@
 | S2 | V3b 可串行化检测器 | 内联 porcupine 式历史校验 | 1 人日 | ✅ 完成（2026-09-01，serializable_snapshot_isolation_tests.rs 含 porcupine 式骨架 + 6 条测试已留位） |
 | S3 | 定时恢复演练 | nightly 真恢复+行数/指纹对账（吸收项：恢复后 db_stress 对账） | 0.5 人日 | ✅ 完成（2026-09-01。旧 bash 版=假接线（依赖不存在的 backup_latest 目录，每晚固定报错）；换 Rust 版 tests/restore_drill_tests.rs 3 条（3 表指纹对账/空表 schema 存活/篡改文件拒收）挂夜巡。**首跑即挖出 restore 链真 bug**：read_entity_section 只注册 entity_graph 不调 storage.create_table→pax 表册缺表→restore 后 Select 报 table not found（修复 backup_helpers.rs；连带治愈 3 个被误诊 ignore 的既有测试 restore_preserves_kv_data/restore_preserves_all_inserted_values/text_index_backup_restore，摘除 #[ignore] 后 backup 全家 7/7 绿） |
 | S4 | 混沌注入扩展 | 进程崩溃恢复/磁盘满/OOM 注入点 | 0.5 人日 | ✅ 完成（2026-09-01 实证：chaos_injection_extended.rs 2 过 + 1 ignore（磁盘满 Linux-only），挂夜巡 chaos_extended） |
-| S5 | 变异测试试点 | cargo-mutants 先跑 parser+filter 纯函数 crate，摸耗时再扩 | 0.5 人日试点 | ✅ 完成（2026-09-01，pks-sql-compat 656 mutants / 654 missed / 2 unviable / 0.0% score = 测试覆盖缺口实锤，16 分钟/轮；脚本 heredoc 吞报告问题已修 printf 版并自测通过） |
+| S5 | 变异测试试点 | cargo-mutants 先跑 parser+filter 纯函数 crate，摸耗时再扩 | 0.5 人日试点 | ✅ 完成（2026-09-01，pks-sql-compat 656 mutants / 654 missed / 2 unviable / 0.0% score = 测试覆盖缺口实锤，16 分钟/轮；脚本 heredoc 吞报告问题已修 printf 版并自测通过）→ 2026-09-03 复测三连跳 **0.0%→21.3%→45.4%**（656/298 caught/9min）：根因链三层=①16 条新测试被 `datafusion-integration` cfg 门控，默认特性下 cargo test 实跑 0 条（全 missed 假象）；②spatial 模块整个被 `sqlparser` feature 门控（17/35 tests 差额，features 补齐后 spatial 0%→96%）；③census 三孤儿集成测试 E0432 连坐 baseline（`preprocess_*` 全仓不存在，外部会话已改名 `.orphan` 隔离）。脚本四固化：`--features sql-compat` + `--gitignore true`（6 路全仓拷贝曾两爆 D:/F: 盘 os error 112）+ `TMP→F:\mutants-tmp` + exit 2 放行。残留热区：translator.rs 106 / lib.rs 37 / functions.rs 14 全存活 |
 | S6 | 查漏补缺四件套 | sqlsmith-lite 随机生成 + txn/OCC 守恒律 + 优化器计划等价 + 注入面回归（谱系 #4/#11/#13/#17 与差距#7 收口） | 0.5 人日 | ✅ 完成（2026-09-01 下午，四套件 16 条全绿挂夜巡：sql_random_generation_tests 3 条（重执行确定性/随机谓词 TLP/聚合交叉）+ txn_sequence_stateful_tests 3 条（真线程转账 SUM 守恒/自增有界/读己之写）+ optimizer_plan_equivalence_tests 5 条（1=1 消除/1=0 短路/交换律骨架/子查询折叠/同 SQL 同计划）+ sql_injection_surface_tests 5 条（14 payload×SQL/DSQP 双面）。**两个 harness 坑**：df.logical_plan()=未优化计划须 into_optimized_plan（首跑 4/5 红全是误判）；DF55 合取不排序归一，断言用骨架+多重集双口径。**一次语义澄清**：DSQP $ne 是文档化 Mongo 风协议非注入面） |
-| P6 | LLM SQL 生成 POC | V1+ harness 落地后：LLM（glm-5.3-flash/夜间 DeepSeek/本地 ollama）生成 1000 条 SQL 变体喂执行+蜕变预言，度量**执行**覆盖率增量；脆性准入=10 次重复一致；夜间批量跑 | 1.5 人日 | ✅ 完成（2026-09-03，三件套齐：①生成——StepFun step-3.7-flash 1021 条去重语料（target/llm-sql-gen/generated_queries.sql）；②执行闭环——benches/llm_sql_gen_poc.rs 内嵌 TPC-H 8 表+种子数据+PksSessionContext 执行+execution_report.json 落盘，端到端验证 99 条→95 成功/4 失败（全为 LLM 幻觉字段 p_weight 与不支持函数 YEAR()，引擎零误报）/脆性样本 0；③接线——nightly_watch.ps1 修 features 门（+llm-poc,sql-full）+ benchmark.yml 新增 llm-sql-gen job（schedule-only，secrets.STEPFUN_API_KEY）。Key 用套餐端点 api.stepfun.com/step_plan/v1） |
+| P6 | LLM SQL 生成 POC | V1+ harness 落地后：LLM（glm-5.3-flash/夜间 DeepSeek/本地 ollama）生成 1000 条 SQL 变体喂执行+蜕变预言，度量**执行**覆盖率增量；脆性准入=10 次重复一致；夜间批量跑 | 1.5 人日 | ✅ 完成（2026-09-03，三件套齐：①生成——StepFun step-3.7-flash 1021 条去重语料（target/llm-sql-gen/generated_queries.sql）；②执行闭环——benches/llm_sql_gen_poc.rs 内嵌 TPC-H 8 表+种子数据+PksSessionContext 执行+execution_report.json 落盘，端到端验证 99 条→95 成功/4 失败（全为 LLM 幻觉字段 p_weight 与不支持函数 YEAR()，引擎零误报）/脆性样本 0；③接线——nightly_watch.ps1 修 features 门（+llm-poc,sql-full）+ benchmark.yml 新增 llm-sql-gen job（schedule-only，secrets.STEPFUN_API_KEY）。Key 用套餐端点 api.stepfun.com/step_plan/v1）→ 2026-09-05 万条冲刺：9,613 去重/96.1% 成功/5 脆性（全 DISTINCT 聚合，详见 §9.4）→ 同日根因闭环：5 条全为 inherent LIMIT 非确定（非引擎 bug），harness 甄别升级后万条重跑真脆性 0 |
 | — | Jepsen/TLA+ 工具本体 | ⚫ Jepsen/TLA+ 维持排除（成本在测试工程与多机环境，非 JVM 装机）；**SQLancer 已解除排除并在役**（WSL/JDK17 就绪，pgwire DML fallback 已通，2026-09-02 完成 4 轮 census 对打，见 §8.2） | 0 | 定案 2026-09-01 修订 |
 
 ## 四、验收标准
@@ -238,6 +238,10 @@
 | **第 7 轮后（2026-09-03：census12 残留三靶点清零）** | — | **74.5%**（Σ=1490/20，#11 55→60：①preprocess_range_cmp_ops 字符串感知替换 PG range 比较操作符 `&<`/`&>`/`>&`/`<&`→`<=`/`>=`（census10_eof_24/29）②preprocess_strip_ddl_misc 扩 `WITH CASCADED|LOCAL CHECK OPTION` 视图尾缀剥离（census10_eof_1）；census fixture 回归 43/43（35+8）全绿+"parse 残留"类靶点清零，剩 simplify_expressions(22)/type_coercion(20) 执行层深水区；新增 7 条 preprocess 单测；战报 §8.2） |
 | **第 8 轮后（2026-09-03：RBAC 授权决策不变量入册）** | — | **75.5%**（Σ=1510/20，#17 60→70：crates/pks-auth/tests/rbac_authz_invariants.rs 10 条不变量测试（disabled 拒绝/super_admin 放行/deny 优先/无角色 fail-closed/决策确定性/RLS 配置/ColumnSecurity 超管不过滤+角色门）全绿挂夜巡，见 §9.6） |
 | **第 9 轮后（2026-09-03：#4 形态化 + RLS 越权矩阵 + mutants 首批）** | — | **77.25%**（Σ=1545/20：#4 30→50 bitcask_opseq_fuzz 操作序列模糊化（镜像状态机 6 守恒律，冒烟零违例）；#17 70→75 RLS 租户越权矩阵 14 条（非字符串 6 类全拒+fail-closed+幂等）；#19 0→10 首批按 mutants 报告补 16 条（spatial 8+date 8）+**挖出真 bug**：extract_expr_value 不认一元负号致 PostGIS 负坐标误拒（已修），见 §9.7） |
+| **第 10 轮后（2026-09-03：#19 mutants 复测闭环）** | — | **78.0%**（Σ=1560/20，#19 10→25：复测三连跳 0.0%→21.3%→45.4%（656/298 caught/9min），三层根因链（features 门控→模块门控→census 孤儿连坐）+ 脚本四固化（--features sql-compat/--gitignore/TMP→F:/exit2 放行）；spatial 0%→96%、parser 68%、translator_filters 62%，残留热区 translator.rs 106/lib.rs 37，见 §10.1） |
+| **第 11 轮后（2026-09-06：#4 pax_opseq + bitcask 失联修复）** | — | **78.75%**（Σ=1575/20，#4 50→65：pax_opseq_fuzz 表级 opseq（双写路径 JSON/Compact × BLOCK_SIZE=1024 旋转 × reclaim_if_sparse churn 直击回收热区 + 镜像状态机 P1-P6，冒烟 708runs/cov1670 零违例）；连带修复 bitcask_opseq 的 plan42 表驱动重构失联（Cargo.toml [[bin]] 与 tasks.json 双丢→补注册+重挂，30s 冒烟验证），见 §9.8） |
+| **第 12 轮后（2026-09-04：#19 二次复测 45.4%→78.9%）** | — | **79.5%**（Σ=1590/20，#19 25→40：按 324 missed 文件×函数分布六文件补 72 条测试（date 守卫与矩阵/decimal 四则与守卫/array 双路径与恰边界/filters 六算子与深度边界程序构造 AST/translator 类型映射与 SQL 全链路/lib DDL 全链路），missed 324→53（-84%）、caught 298→523、score 78.9% 超 30% 试点目标；附带修复一元负号 plan34 迁移失联（第三例）+ cargo clean Fresh 误判教训，见 §10.1） |
+| **第 13 轮后（2026-09-04：#10 覆盖率量化 + #9 双回写冲突裁决）** | — | **80.0%**（Σ=1600/20，#10 75→80：A/B llvm-cov 差分 +0.18pct/+196 行，date/decimal 热区与 mutants 交叉命中，cargo-llvm-cov --bench 装配丢对象等工具链四坑闭环（§10.4）；#9 60→65：plan42 P3 无守卫版覆写核查+守卫 exe 验证+GBK 崩溃修复+watch 停摆定性（§10.2）） |
 | 观望池全转正（P6/S5→30） | — | **73.3%** |
 | 远期天花板全拉满 | — | **~76%** |
 
@@ -330,16 +334,21 @@ SQLancer 对打 PKS：pgwire DML fallback 已通（2026-09-02 census 实测：se
 > ⚠️ WSL Miri 受阻根因：`Cargo.toml` 末尾的 `[patch.crates-io] datafusion = { path = "F:/datachain/..." }` 是**本地未提交的修改**（git diff 可见，HEAD 不含），CI 的 Ubuntu runner 能跑是因为 CI 的 `Cargo.toml` 是干净的（无 patch）。尝试在 WSL 侧 symlink 桥接路径（`F:/` 目录指向 `/mnt/f/...`），但因 workspace.root package edition 继承问题仍报错。**等同事 patch 提交后再重新 WSL 本地化尝试**。
 
 ### §9.4 P6 LLM SQL 生成 POC
-- **状态**：✅ 2026-09-03 完成 + 全量跑完成（2026-09-04）
+- **状态**：✅ 2026-09-03 完成 + 全量跑完成（2026-09-04）+ 1 万条冲刺完成（2026-09-05）+ 脆性根因闭环（2026-09-05：真脆性 0，5 条全为 inherent-LIMIT 非确定，非引擎 bug）
 - **三件套证据**：
   - 生成：StepFun step-3.7-flash（套餐端点 api.stepfun.com/step_plan/v1，OpenAI 兼容协议），1071 条去重 SQL（JOIN 683/GROUP BY 576/HAVING 38），落盘 target/llm-sql-gen/generated_queries.sql
   - 执行+脆性：harness 内嵌 TPC-H 8 表 schema（从 tpch_bench.rs 复用）+种子数据（nation 5/region 5/supplier 10/customer 10/part 10/partsupp 20/orders 20/lineitem 50），每条 SQL 执行后 10 次重复比对（LLM_FRAGILITY_RUNS 可调），execution_report.json 落盘
     - **全量跑结果（2026-09-04）**：1071 生成 → 1032 成功 / 39 失败 / **4 脆性**
     - 39 条失败全为 LLM 幻觉（不存在的 p_weight 字段、不支持的 YEAR()/YEAR() 函数、字段名笔误），引擎自身零误报
-    - 4 条脆性样本：重复执行 10 次返回不一致结果——均为聚合函数 GROUP BY 变体（COUNT/DISTINCT/AVG），疑似 TPC-H 种子数据量小（lineitem 50 条）导致基数变化
-  - 夜间接线：nightly_watch.ps1（L170-172，features 修正为 manual-bench,llm-poc,sql-full）+ benchmark.yml llm-sql-gen job（schedule-only + secrets.STEPFUN_API_KEY + artifact 上传）
-- **架构注记**：reasoning 模型（step 系列）max_tokens 需给足 16384 否则 content 为空（token 全耗于 reasoning_content）；required-features 补 sql-full 因执行 harness 依赖 PksSessionContext（datafusion-integration）
-- **验收结论**：生成 1000 条 ✅ / 执行闭环 ✅ / 脆性准入 ✅（检出 4 条） / 夜间接线 ✅
+    - 4 条脆性样本：重复执行 10 次返回不一致结果——均为聚合函数 GROUP BY 变体（COUNT/DISTINCT/AVG），当时疑似种子数据量小导致基数变化；✅ 2026-09-05 根因同下（inherent LIMIT 非确定，非引擎 bug）
+    - **1 万条冲刺结果（2026-09-05）**：10,000+ 原始生成（200 批 × 50 条，端到端约 3.7h）→ 去重 **9,613** → 执行成功 **9,241（96.1%）** / 失败 372（3.9%）/ **脆性 5 条**
+    - 372 条失败全为 LLM 幻觉（幻觉字段/不支持函数），引擎自身零误报
+    - 5 条脆性样本**全部含 DISTINCT 聚合**（COUNT(DISTINCT ...)/SUM(DISTINCT ...)）——初判候选根因：DISTINCT 去重结构遍历顺序不稳定（后证伪）
+    - **✅ 根因闭环（2026-09-05）**：真共性不是 DISTINCT 而是 **LIMIT 作用于非全序**。最小化复现实锤：12 条迷你语料（5 条脆性原文 + 5 条剥 LIMIT 变体 + 2 对照）跑出的脆性名单恰为 5 条 LIMIT 原文，剥掉 LIMIT 的变体全部稳定。机理：GROUP BY 走 DataFusion 哈希聚合，输出组序跨执行非确定；harness 比对前已排序归一化行序，差异只能来自**选出的行集合**——无 ORDER BY、或 ORDER BY 存在并列值（如 9 个 suppkey 计数全为 1 取 LIMIT 6）时截断集合本就不唯一。**SQL 标准语义允许的 inherent 非确定，非引擎 bug，引擎零缺陷**
+    - **harness 甄别升级**：脆性检出后先剥离 LIMIT 重验全集稳定性——稳定 ⇒ inherent-LIMIT 非确定（单列计数，报告新增 inherent_limit_count/samples 字段）；仍不稳定 ⇒ 真引擎脆性。万条全量重跑（LLM_REUSE_CORPUS=1）：9,241 成功 / 372 失败 / **真脆性 0** / inherent-LIMIT 5
+  - 夜间接线：nightly_watch.ps1（L170-172，features 修正为 manual-bench,llm-poc,sql-full）+ benchmark.yml llm-sql-gen job（schedule-only + secrets.STEPFUN_API_KEY + artifact 上传）；⚠️ 2026-09-05 发现 Cargo.toml 的 llm-poc feature + [[bench]] 声明与两处接线曾被意外覆盖丢失，已全部重建并验证（cargo check 9.43s 通过 + PS1 Parser 语法通过）
+- **架构注记**：reasoning 模型（step 系列）max_tokens 需给足 16384 否则 content 为空（token 全耗于 reasoning_content）；required-features 补 sql-full 因执行 harness 依赖 PksSessionContext（datafusion-integration）；**复用开关 LLM_REUSE_CORPUS（默认 1）**：已有 generated_queries.sql 则跳过 LLM 生成只重跑执行+脆性验证（省钱省时便于回归），LLM_REUSE_CORPUS=0 强制重新生成
+- **验收结论**：生成 1000 条 ✅ / 执行闭环 ✅ / 脆性准入 ✅（检出 4 条） / 夜间接线 ✅ / **万条冲刺 ✅（9,613 条去重 / 96.1% 成功 / 5 脆性全 DISTINCT 聚合）** / **脆性根因 ✅（2026-09-05 闭环：inherent LIMIT 非确定非引擎 bug，harness 甄别升级后万条重跑真脆性 0）**
 
 ### §9.5 #11 Census12 靶点修复
 | 资产 | 说明 | 验证 |
@@ -373,11 +382,23 @@ SQLancer 对打 PKS：pgwire DML fallback 已通（2026-09-02 census 实测：se
 | `crates/pks-auth/tests/rls_tenant_isolation_tests.rs` | #17 RLS 租户越权矩阵 14 条：越权拒绝（tenant 不匹配/空串）× 非字符串 6 类全拒（数字/布尔/对象/数组/Null）× 合法放行（匹配/注入/超管跳过/无租户跳过）× fail-closed（无 principal）× 未启用表跳过 × 重复越权幂等 | 14/14 全绿 |
 | `crates/pks-sql-compat/src/spatial_functions.rs` +8 | #19 mutants 热点（parse_dwithin_args 54 变异存活）：ST_DWithin 参数数 3/5 双侧错、非数字 radius、NULL、负坐标 happy path、ST_Within/ST_Intersects 错误分支 | 8/8 全绿 |
 | `crates/pks-sql-compat/src/date_functions.rs` +8 | #19 mutants 热点（target_days_to_ymd 12 变异存活）：epoch 锚点/负天数/1600 下限/下限越界 Err/闰日/世纪年（1900/2000/2100）/年月末/2024 全年 366 天逐日往返扫描 | 8/8 全绿 |
-| `translator_filters.rs::extract_expr_value` 修复 | **补测试挖出真兼容 bug**：`-116.4` 被 sqlparser 解析为 `UnaryOp{Minus}` 而非裸 `Value`，落入 `_ => Ok(None)` 被误判"非常量"→ PostGIS 西经/南纬负坐标全被拒。修法=新增一元负号分支（int/float 双路径取负，仅限数字字面量，列引用等其他形态仍交 DataFusion） | 负坐标 ST_DWithin 转 bbox 正确 |
-| 夜巡接入 | `fuzz_bitcask_opseq`（300s 深跑档，注释含 LTO=false 必带教训）+ `rls_tenant_isolation` | 已接线 |
+| `translator_filters.rs::extract_expr_value` 修复 | **补测试挖出真兼容 bug**：`-116.4` 被 sqlparser 解析为 `UnaryOp{Minus}` 而非裸 `Value`，落入 `_ => Ok(None)` 被误判"非常量"→ PostGIS 西经/南纬负坐标全被拒。修法=新增一元负号分支（int/float 双路径取负，仅限数字字面量，列引用等其他形态仍交 DataFusion） | 负坐标 ST_DWithin 转 bbox 正确；⚠️ 2026-09-04 复查更正：该修复在 plan34 S5-批B 迁移（11151ee1）时**分支丢失**（git -S UnaryOp 全历史仅迁移 commit 匹配），二次复测回归测试实锤后已按原修法重落地+三条回归断言，详见 §10.1 |
+| 夜巡接入 | `fuzz_bitcask_opseq`（300s 深跑档，注释含 LTO=false 必带教训）+ `rls_tenant_isolation` | ~~已接线~~ ⚠️ 2026-09-06 复查更正：plan42 P0 表驱动重构时 bitcask_opseq 从 fuzz/Cargo.toml [[bin]] 与 benches/tasks.json 双双丢失（全仓零注册实锤，target 无法构建运行）——与 TPCH_PERF_GATE 失联同源；已同日修复（补注册+重挂 fuzz 组，30s 冒烟 21runs exit0 验证），见 §9.8 |
 
 **完成度净增量（第 9 轮）**：#4 30→50 (+20)、#17 70→75 (+5)、#19 0→10 (+10)
 - Σ +35 点 → 75.5% → **77.25%**（Σ=1545/20，2026-09-03）
+
+### §9.8 第 11 轮（#4 pax_opseq_fuzz + bitcask_opseq 失联修复，2026-09-06）
+
+| 资产 | 说明 | 验证 |
+|------|------|------|
+| `fuzz/fuzz_targets/pax_opseq_fuzz.rs` | #4 storage/pax 层 opseq 化：PaxTable 表级操作序列（insert_row JSON 路径 / insert_compact_row 二进制路径 / get / update_row / delete_row），字节驱动 4 阶段——①双路径灌数据（各 ≥1024 行强制 buffer→block 旋转，BLOCK_SIZE=1024；1/8 概率 no-rotate 纯缓冲区对照）②churn（单块集中删 521 键，第 513 删时 dead≥512 且 live*2<row_count 恰过 reclaim_if_sparse 阈值，直击 tombstone 回收原地重建热区）③随机操作序列（3 字节/op：op/key/payload，键域混合新键+两落块键域，覆盖回收重建后的块）④全局守恒终检 | 冒烟 61s：708 runs / cov 1670 / corpus 278 / 零违例零崩溃 exit 0 |
+| 镜像状态机 6 守恒律 | P1 写后读回 / P2 点查一致（存在性+行值+key 回带三维）/ P3 删除即不可见 / P4 更新语义（返回值+更新后读回）/ P5 全局守恒（存活 key 逐行匹配+已删 key 全 None）/ P6 旋转与回收对上层透明 | 逐 op 断言 + 终检全绿 |
+| 建模纪律（防假阳性） | 主键唯一（存活 key 重复 insert 降级 Get——同 key 双副本跨 buffer/block 是主键路径外边缘形态，需专门 target 定性）；F64 恒带小数（b*0.25+0.125 尾数 2^-3 恒非整，防 from_json_value 把整值 F64 规范化为 I64 的表示变形）；比较口径 to_json_value 归一（SmallStr/String 同为 Value::String） | 见 target 头注释设计依据 |
+| `fuzz/Cargo.toml` + `benches/tasks.json` | ①pax_opseq_fuzz 新增 [[bin]] 注册+接线夜巡 fuzz 组（300s 档）；②修复 bitcask_opseq_fuzz plan42 重构失联（补 [[bin]] 注册+重挂 fuzz 组 300s 档——此前全仓零注册，target 根本无法运行） | cargo fuzz build exit 0；bitcask 30s 冒烟 21runs exit 0；tasks.json utf-8 解析通过 52 任务 label 唯一 |
+
+**完成度净增量（第 11 轮）**：#4 50→65 (+15)
+- Σ +15 点 → 78.0% → **78.75%**（Σ=1575/20，2026-09-06）
 
 ---
 
@@ -397,17 +418,49 @@ SQLancer 对打 PKS：pgwire DML fallback 已通（2026-09-02 census 实测：se
 
 **动作**：等 cargo 进程结束后跑 `cargo-mutants` 复测。
 
+**✅ 复测闭环（2026-09-03）**：656 mutants / **298 caught / 324 missed / 34 unviable / score 45.4% / 9min**（报告 mutants_pilot_20260903_182742.md）。
+- **三层根因链**（复测三连跳 0.0%→21.3%→45.4% 的全部秘密）：
+  1. **features 门控层**：16 条 date/spatial 新测试被 `datafusion-integration` cfg 门控，cargo-mutants 默认特性 baseline 实跑 **0 条测试** → 656 全 missed 的假象（本地 `cargo test --lib` 复现 running 0 tests 实锤）
+  2. **模块门控层**：spatial 模块整个被 `sqlparser` feature 门控（`--features datafusion-integration` 仅 17 tests，`sql-compat` 35 tests，差额 18 条即 spatial）→ 补齐后 spatial 杀伤 0%→**96%**（107/112）
+  3. **编译连坐层**：tests/ 下 census8/10/12 三个孤儿集成测试 import 的 19 个 `preprocess_*` 函数全仓不存在（跨 worktree WIP），E0432 连坐 baseline（exit 4）；外部会话已改名 `.orphan` 隔离
+- **杀伤分布**：spatial 96% / parser 68% / translator_filters 62% / date 56%；残留热区 translator.rs（106 全存活，translate_insert/extract_projection 等）、lib.rs（handle_ddl_statement 23）、functions.rs（14 unviable）
+- **工程资产**：run-mutants-pilot.sh 四固化（features/gitignore/TMP→F:/exit2 放行），mutants.out 三份特性隔离备份（default-feature-bak/dfi-bak/dfi17t-bak）
+- **#19 完成度建议**：10→25（复测闭环 + 三层根因链 + 脚本四固化；下一台阶=补 translator.rs/lib.rs 热区测试）
+
+**✅ 二次复测闭环（2026-09-04，第 12 轮）：45.4% → 78.9%**（报告 mutants_pilot_20260904_092429.md，663 mutants / 523 caught / 53 missed / 87 unviable / 70min）。
+- **打法**：按上轮 324 missed 的文件×函数分布精确补测——六文件新增 72 条（105 lib 测试全绿）：
+  - date 14 条：is_leap_year/month_last_day 矩阵（含 400/100 世纪规则）、days_since_epoch 锚点+**守卫 6 分支**（year/month/day 上下界全零）、date_add 全单位别名/大小写/进借位/钳位/守卫与畸形输入、date_format 时间段三形态、now/current_date 守卫与形状、date UDF name/return_type 六件套
+  - decimal 6 条：四则精确值（二进制可表示操作数）、**四函数统一守卫矩阵**（0/1/3 参数、NULL 首次参、类型错）、UDF name/return_type
+  - array 8 条：length/get/contains 的 JSON 与 split 双路径、**恰边界 idx==len**（杀两处 <→<=）、enum 反例、UUID v4 位段+variant 值域（0x8000..=0xBFFF 整段断言）、UDF 桥
+  - filters 8 条：六算子映射（$eq 裸值/其余对象）、同字段多算子合并、不支持表达式矩阵、**深度 100/101 程序构造 AST 边界**（Nested 与 AND 链双侧，绕开 sqlparser ~50 层解析递归限制）
+  - translator 20 条：类型映射 int/float 族、Decimal 四变体（含负 scale 钳 0）、MySQL ENUM/UNSIGNED/BLOB、未映射 Err、SELECT/INSERT 单多行/schema 对位/UPDATE/DELETE 全链路、DDL 五 marker、分页钳位与 OFFSET 兜底、**65536 行上限恰边界**
+  - lib 13 条：SqlResponse 形状、私有 extract_* 三函数、DDL 全链路（CREATE 约束三态/DROP IF EXISTS/诚实化三分支/解析与多语句守卫）
+- **剩余 53 missed 分布**：lib 13 / parser 10 / date 9 / translator 7 / array 6 / spatial 4 / filters 3 / decimal 1——多为**等价变异**（FieldDef delete-field 类 `..Default::default()` 补齐、PksDialect is_identifier_start→true 类方言宽容化）与 UDF wrapper 桥层；下一台阶边际收益低，转运营（新代码随写随测）
+- **⚠️ 第三例迁移失联（顺手挖出并修复）**：上轮 §9.7 记录的 extract_expr_value 一元负号修复（PostGIS 负坐标误拒 bug）在 plan34 S5-批B 迁移（11151ee1）时**分支丢失**——`git log -S UnaryOp` 全历史仅迁移 commit 匹配、HEAD 无该分支，二次复测回归测试 `SELECT -5` 取值 None 实锤。已按原修法重落地（仅数字字面量 int/float 双路径取负）+ 三条回归断言（-5/-5.5/负号包标识符 None）
+- **工程教训入库**：①cargo-mutants 被硬杀后**共享 target 残留最后一个 mutant 的编译产物**（mtime 新于 scratch 源码拷贝）→ 下轮 baseline "0s Fresh" 直跑变异二进制假失败（run3 实锤：恰为被杀时在测的 delete-CreateIndex-臂变异）——处置=`cargo clean -p pks-sql-compat`；②kill cargo-mutants 后必 clean 再复跑；③72 条新测试使单 mutant 验证 ~7s → 全程 9min→70min，复测排期按测试数线性预估
+
 ### 10.2 #9 perf 基线收窄
 
-| 项目 | 现状 |
+| 项目 | 现状（2026-09-06 回写机制落地前） |
 |------|------|
 | 基线文件 | `benches/reports/tpch_sf05_baseline.json` |
 | 累计数据 | **samples=1**（只跑过 1 次） |
 | 7 天基线 | **未满足**——需要连续 7 天数据 |
 | 根因 | `check-tpch-perf-regression.py` **只有读取逻辑，无自动回写** |
-| 门禁状态 | `TPCH_PERF_GATE=1` 已挂夜巡（nightly_watch.ps1:195），但只做对比判定，不更新基线 |
+| 门禁状态 | ~~`TPCH_PERF_GATE=1` 已挂夜巡（nightly_watch.ps1:195）~~——2026-09-06 复查更正：plan42 P0 表驱动重构后 `TPCH_PERF_GATE` 全仓零引用，进程内自门禁已失联（本节旧记录失实） |
 
-**结论**：当前无法收窄——没有自动攒数据机制，需手动触发更新。
+**✅ 回写机制落地（2026-09-06，plan41 V5）**：
+- 脚本 V4→V5（`scripts/check-tpch-perf-regression.py`）：`--update-baseline` + 基线格式 v2（每查询 `history[]` 滚动样本 FIFO≤14，median/floor/cap 按历史重算；v1 首写自动播种，向后兼容）+ 带宽棘轮（samples≥7 自动 ±20%→±15%）
+- 四守卫拒写：①红不回写 ②全绿但全 suite 几何平均变慢>5% 拒写（防温水煮青蛙）③输入 mtime>12h 拒写（防 sf300_loop 覆写陈旧报告重复计数，`--max-age-hours 0` 显式放行）④.tmp+os.replace 原子写
+- 夜巡接线：`benches/tasks.json` tpch 组新增 `tpch_perf_gate` 任务（bench 后自动跑；拒写/报红只记日志不阻断夜巡）
+- 合成测试 15/15 全绿（.tmp-gate-test：绿回写/红不写/守卫2 边界 ±4%±6%/新鲜度/收窄 cap 校验/原子写/真实基线字节不变/SF=3 拒判回归）
+
+**结论**：机制闭环——夜巡每晚自动攒样本；约 7 个绿夜后带宽自动收窄至 ±15%，#9 从"当前不可"转为"攒数据等待"。
+
+**⚠️ 2026-09-04 实战核查（双回写冲突闭环）**：
+- **基线被覆写事件**：04:08 `tpch_sf05_baseline.json` 被 plan42 P3（testhub_report.rs update_baseline 兼容副本路径）写回 v1 格式（sample_counts 全 1，source="testhub baselines"）——彼时 P3d 所有权守卫尚未落地（源码 11:04 写入；04:04 同行刚完成 plan42 P0 表驱动重构）。无实害：V5 load_baseline 对 v1 自动播种 history；守卫已验证生效（12:01 编译 exe 内嵌"P3d 所有权裁定"字符串，文件存在即不覆写）
+- **V5 GBK 崩溃修复**：夜巡 powershell 控制台码页 936 下打印 ❌/✅ emoji 触发 UnicodeEncodeError 崩溃→门禁形同虚设；已加 stdout/stderr reconfigure(utf-8, errors=replace)，修复后对陈旧 SF=3 报告正确拒判（exit 2）且基线未被触碰
+- **watch 停摆定性**：nightly_watch.log 停在 08-28；09-01 kill_watch 后未重启（脚本为"当日 18:00 自终"的日启模型，无计划任务调度）——tpch_perf_gate/pax_opseq 等新接线（09-04 凌晨挂入 tasks.json）尚未有首跑，攒样本自下次夜巡启动起算
 
 ### 10.3 #11 剩余靶点（simplify_expressions / type_coercion）
 
@@ -420,15 +473,39 @@ SQLancer 对打 PKS：pgwire DML fallback 已通（2026-09-02 census 实测：se
 
 **结论**：深水区执行层 bug，不是加测试能解决的，需要执行层调试能力。
 
-### 10.4 三项评估总结
+### 10.4 #10 LLM 语料执行覆盖率增量量化（A/B 差分，2026-09-04 第 13 轮）
+
+**方法**：同一 bench 二进制（llm_sql_gen_poc，TPC-H 8 表内存库）双跑——A=simulated 100 条模板基线（82 ok/18 fail），B=9613 条 LLM 去重语料 reuse（9241 ok/372 fail/脆性 0，LLM_FRAGILITY_RUNS=0 砍掉 11 倍重复执行）；llvm-cov export 差分；独立 target `F:/pks-cov-target`（不碰共享 target——mutants run3 教训）。
+
+**结果**：全局行覆盖 7.30% → 7.48%（**+0.18 pct**），**+196 行**新增覆盖（denominator 110526 为单 bench binary 全 workspace 口径，绝对值天然低）。
+
+**热区（引擎侧，+196 行分布）**：
+- pks-sql-compat +27：date_functions.rs 64→91（date_add 族——LLM 语料大量 DATE_ADD/别名/单位变体）
+- pks-datafusion +46：pks_provider +22 / pks_scan_exec +11 / arrow_conv +8 / semi_join +5
+- pks-common +27：decimal +12 / value +11 / timestamp +4；pks-bitcask +23；pks-storage +7
+
+**双口径交叉验证**：date_functions.rs 与 decimal.rs 正是 #19 mutants 二次复测最大存活热区（date_add_impl 35 mutants/decimal 族 19）——LLM 执行覆盖与变异测试两条独立口径命中同一盲区，佐证热区真实。
+
+**工具链四坑（全闭环，复跑可避开）**：①cargo-llvm-cov 0.8.7 `--bench` 报告装配丢对象（JSON 只含 23 个 src/bin 且全 0，8MB 报告差分全 0 的假象）②B 启动清 A profraw（串行双跑必须每跑完移出 profraw）③`cargo llvm-cov run` 不支持 `--bench`（用 no-subcommand 形式）④llvm-tools-preview 缺装时交互确认卡死后台任务（先 rustup component add）。绕过=手动链 `llvm-profdata merge` + `llvm-cov export -instr-profile <bench-exe>`。
+
+**资产**：scripts/compare-llvm-cov-ab.py（差分脚本）、benches/reports/llm_cov_ab_20260904.md（报告）、cov_A/B_manual.json（原始 export）。
+
+
+
+### 10.5 三项评估总结（2026-09-04 更新）
 
 | # | 可冲刺？ | 原因 |
 |---|---------|------|
-| #19 | ⚠️ 等待资源 | 复测可做，但需等 cargo 进程释放 |
-| #9 | ❌ 当前不可 | 7 天基线未满足 + 无自动回写机制 |
+| #19 | ✅ 已闭环 | 二次复测 45.4%→78.9%（2026-09-04，§10.1），超试点目标转运营 |
+| #9 | 🔄 攒样本中 | 回写机制已落地（2026-09-06，§10.2），夜巡自动攒样本，7 绿夜后带宽自动收窄 ±15% |
 | #11 | ❌ 当前不可 | 执行层深水区，需调试非补测 |
 
 **下一步**：
-1. 等 llm_sql_gen_poc 跑完后跑 mutants 复测（#19）
-2. #9 需要先实现 baseline 自动回写机制，再谈 7 天数据
-3. #11 需要执行层调试能力，暂不入测试冲刺范畴
+1. ~~等 llm_sql_gen_poc 跑完后跑 mutants 复测（#19）~~ ✅ 2026-09-03 闭环：复测三连跳 0.0%→45.4%（656/298 caught），三层根因链（features 门控/模块门控/census 孤儿连坐）+ 脚本四固化，详见 §10.1
+2. ~~排查 DISTINCT 聚合脆性根因~~ ✅ 2026-09-05 闭环：真共性=inherent LIMIT 非确定（哈希聚合输出序 × LIMIT 截断非全序），非引擎 bug；harness 甄别已升级（剥离 LIMIT 重验），万条重跑真脆性 0
+3. ~~#9 需要先实现 baseline 自动回写机制，再谈 7 天数据~~ ✅ 2026-09-06 闭环：V5 棘轮回写（--update-baseline + 四守卫 + history FIFO≤14 + samples≥7 收窄 ±15%）挂夜巡 tpch_perf_gate，详见 §10.2
+4. #11 需要执行层调试能力，暂不入测试冲刺范畴
+5. ~~#4 storage/pax 层 opseq 化~~ ✅ 2026-09-06 闭环：pax_opseq_fuzz 表级操作序列（双写路径×BLOCK_SIZE 旋转×reclaim churn，镜像状态机 P1-P6，冒烟 708runs/cov1670 零违例）挂夜巡 300s 档；连带修复 bitcask_opseq 的 plan42 表驱动重构失联（[[bin]]/tasks.json 双丢→补注册重挂，30s 冒烟验证），详见 §9.8
+6. ~~#19 二次复测按热区补测试~~ ✅ 2026-09-04 闭环：45.4%→78.9%（六文件 72 条，missed 324→53），超 30% 试点目标转运营；连带修复一元负号 plan34 迁移失联（第三例，11151ee1），详见 §10.1
+7. ~~#10 执行覆盖率增量量化~~ ✅ 2026-09-04 闭环：A/B llvm-cov 差分 +0.18pct/+196 行（9613 条语料 vs 100 条基线），date/decimal 热区与 #19 mutants 双口径交叉命中，cargo-llvm-cov 工具链四坑闭环，详见 §10.4
+8. #9 待 nightly_watch 重启后开始攒样本（watch 09-01 kill 后停摆，新接线 tpch_perf_gate/pax_opseq 无首跑；双回写冲突已裁决：P3d 守卫入源码+V5 GBK 修复，详见 §10.2）
