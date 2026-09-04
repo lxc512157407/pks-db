@@ -63,7 +63,7 @@
 - **基线自动回写**：7 天窗口 Rust 侧中位数 → upsert baselines 表；与 check 脚本 V5 棘轮双基线分工（json 归 V5 独占回写，防 history 清空）；SF=0.5 口径守卫堵 SF=3 毒数据
 - **冷备周演练**：`benches/testhub_backup.sh` 停→冷拷→分离式重启→鉴权验证（引擎 .pksb 协议三缺口改判冷备，登记待发版修）
 - **DSQP 缺口回流清单 G1-G3**：median/percentile 聚合缺失、无 UNIQUE 约束、create_table 拒收 timestamp 列型 + 字符串比较算子缺失
-- > ⚠️ 注：testhub 交付物（`src/bin/testhub_report.rs` + `benches/testhub_*` + `benches/tasks.json` + dashboard Testhub×5/BackupRestore 页面）在本文落稿时为工作区未提交状态（untracked），待 git 入库
+- > ✅ 注：testhub 交付物已入库——CLI/脚本/tasks.json 随 65a74777、dashboard 五页随 098599c9（2026-09-07 整理会话确认）；同日移除 testhub_start.ps1 硬编码 API key（改读 api_key.txt，对齐 backup.sh 模式）并经 filter-branch 清除全历史残留（未推送窗口内重写，零密钥入库；本行 hash 为重写后新值）
 
 ### 插件体系与安全（plan40）
 - **读路径三挂载点**：on_query / before_scan / on_result，出口覆盖补全，select 10/10 绿
