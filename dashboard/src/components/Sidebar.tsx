@@ -31,6 +31,9 @@ import {
   Gauge,
   Users,
   Timer,
+  FlaskConical,
+  TrendingUp as TrendIcon,
+  AlertTriangle,
 } from 'lucide-react'
 import { cn } from '../lib/utils'
 
@@ -74,6 +77,15 @@ const navGroups = [
       { to: '/backup', icon: HardDrive, label: '备份恢复' },
       { to: '/transact', icon: GitBranch, label: '事务管理' },
       { to: '/watch', icon: Eye, label: '实时订阅' },
+    ],
+  },
+  {
+    title: '测试中心',
+    items: [
+      { to: '/testhub', icon: FlaskConical, label: '夜巡总览' },
+      { to: '/testhub/trends', icon: TrendIcon, label: '性能趋势' },
+      { to: '/testhub/baselines', icon: Gauge, label: '基线管理' },
+      { to: '/testhub/failures', icon: AlertTriangle, label: '失败台账' },
     ],
   },
   {

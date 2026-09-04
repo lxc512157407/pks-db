@@ -38,6 +38,11 @@ import StorageTier from './pages/StorageTier'
 import Users from './pages/Users'
 import SlowQueries from './pages/SlowQueries'
 import EntityRelations from './pages/EntityRelations'
+import TesthubOverview from './pages/TesthubOverview'
+import TesthubTrends from './pages/TesthubTrends'
+import TesthubRunDetail from './pages/TesthubRunDetail'
+import TesthubBaselines from './pages/TesthubBaselines'
+import TesthubFailures from './pages/TesthubFailures'
 
 export default function App() {
   return (
@@ -83,6 +88,11 @@ export default function App() {
               <Route path="/users" element={<Users />} />
               <Route path="/slow-queries" element={<SlowQueries />} />
               <Route path="/entity-relations" element={<EntityRelations />} />
+              <Route path="/testhub" element={<TesthubOverview />} />
+              <Route path="/testhub/trends" element={<TesthubTrends />} />
+              <Route path="/testhub/run/:id" element={<TesthubRunDetail />} />
+              <Route path="/testhub/baselines" element={<TesthubBaselines />} />
+              <Route path="/testhub/failures" element={<TesthubFailures />} />
             </Routes>
           </main>
         </div>

@@ -139,3 +139,29 @@ export const db = {
   // 通用：执行任意原生 DSQP 调用（供查询编辑器使用；body 顶层含 operation）
   rawCall: (_name: string, args: Record<string, any>) => dsqpPost(args),
 }
+
+/**
+ * DSQP v1.6 分页取全量（plan42 P4 testhub 页专用，2026-09-05）：
+ * 服务端已移除 legacy limit/offset（-32000 invalid_request），
+ * 必须 page(1-based)/page_size；db.select 旧签名保留给存量页，不动。
+ * 循环翻页直到取满 total 或短页；上限 maxRows 防失控。
+ */
+export async function dsqpSelectAll<T = any>(
+  table: string,
+  filters?: Record<string, any>,
+  maxRows = 5000,
+): Promise<T[]> {
+  const out: T[] = []
+  const pageSize = 500
+  for (let page = 1; page <= 50; page++) {
+    const env = await dsqpPost<{ data: T[]; total?: number }>(
+      { operation: 'query', table, page, page_size: pageSize, filters },
+      { keepEnvelope: true },
+    )
+    const rows = env?.data ?? []
+    out.push(...rows)
+    const total = typeof env?.total === 'number' ? env.total : out.length
+    if (rows.length < pageSize || out.length >= Math.min(total, maxRows)) break
+  }
+  return out.slice(0, maxRows)
+}
