@@ -19,6 +19,7 @@ use parking_lot::RwLock;
 
 use crate::auth::sm9_node::{NodeIdentity, SignedNodeMessage};
 use crate::crypto::sm9::{EcPoint2, Sm9UserKey};
+use crate::distributed::types::NodeId;
 use crate::error::PksResult;
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -119,7 +120,7 @@ impl NodeAuthenticator {
     /// 基于配置创建认证器
     pub fn new(config: Arc<NodeAuthConfig>) -> Self {
         Self {
-            config,
+            config: config.clone(),
             replay: crate::auth::sm9_auth::ReplayWindow::new(config.replay_window_secs),
         }
     }
@@ -228,13 +229,9 @@ mod tests {
         // 签名者身份未注册进 peer 表
         let rogue = NodeIdentity::new("node-9", "rogue@cluster");
         let now = crate::auth::sm9_auth::now_secs();
-        let msg = crate::auth::sm9_node::SignedNodeMessage::sign(
-            rogue,
-            b"payload".to_vec(),
-            &key2,
-            now,
-        )
-        .unwrap();
+        let msg =
+            crate::auth::sm9_node::SignedNodeMessage::sign(rogue, b"payload".to_vec(), &key2, now)
+                .unwrap();
 
         let auth = NodeAuthenticator::new(config);
         let err = auth.verify_message(&msg);
