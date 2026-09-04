@@ -52,11 +52,12 @@
 
 日志：[soak_churn_fixverify_600s.log](../../logs/soak_churn_fixverify_600s.log)。
 
-## 4. v7 重拉（2026-09-04 05:00 起 24h）
+## 4. v7 重拉（2026-09-04 04:55 起 24h，止于 8.45h）
 
 - 修复版 exe（soak_tests-508d4236325c2915，与 600s 验证同 hash），预算 12288MB，5000 条审计上限 / 300s GC，节奏 1200ms/轮。
 - **判据**：审计 FIFO 首 GC（~t=300s）后内存应走平于 ~350MB 段并 24h 持平；d 恒定 ~1.3ms；对账零失手。任一不满足即回到归因。
-- 日志：[soak5000_20260904_v7.log](../../logs/soak5000_20260904_v7.log)。
+- **结局（13:31:50 止于 t=30428s / 8.45h，人为终止）**：25250 轮 live=2500 精确平衡、del_total=126 万；mem=300MB 稳态平台、peak=443MB（对照修复前 ~2GB/h 漂涨）；d 恒 1.5ms、w 1.2ms / r 0.2ms；日志全程零 FAIL/panic/mismatch——**三条判据在窗口内全部满足**。终止原因：辅助 AI 会话未核实 `SOAK_DURATION_SECS=86400` 覆盖、将 1200ms/轮的 healthy sleep-loop 误判为挂死并 taskkill（EXIT=1 非测试自亡）。24h 全口径未走满，结论以 8.45h 平台化 + 600s 对照 + 双基线闭合；如需 24h 正式口径，按夜间窗口纪律重拉 v8。
+- 日志：[soak5000_20260904_v7.log](../../logs/soak5000_20260904_v7.log)；meta：[soak5000_20260903_v3.meta.log](../../logs/soak5000_20260903_v3.meta.log)。
 
 ## 5. 遗留
 

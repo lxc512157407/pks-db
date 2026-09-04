@@ -45,6 +45,7 @@
 - **修复**（plan36/29 域）：lazy 表 $eq 过滤器静默丢失（声明 Exact 从未执行）+ 日期列 Date32 化；冒烟夜双根因（aeris O(n³) 物化 7h + lazy 流 TLS 混流 18✗）
 - **TPC-H SF=1000 物化**：lineitem 6 亿行 / 20.76GB / 2.46h，吞吐线性实证
 - **24h 写读稳态浸泡**：全绿；实测每行常驻 ~4.2KB（写放大 52x），批大小参数化 + 分相延迟采样
+- **churn 修复版浸泡 v7**：8.45h/25250 轮平台化实证（mem 300MB 稳态 / peak 443MB，对照修复前 ~2GB/h 漂涨），d 恒 1.5ms、对账零失手，三条判据满足；24h 口径止于人为误终止（详见 soak-churn-leak-fixes 报告 §4）
 - **上游反哺 DataFusion**：PR #24821（IS NOT NULL 消除）与 Issue #24822（字典税）已发；membership 契约、IS NOT NULL 两份 issue 草稿落盘
 
 ### 测试武器库（plan41：20 项方法全谱系盘点，加权目标 76%）
