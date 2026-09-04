@@ -1,6 +1,6 @@
 # 与 PostgreSQL 对比
 
-**PKS-DB** 与 **PostgreSQL** 的定位完全不同：PKS-DB 是**AI Agent 原生嵌入式数据库**（单机、进程内），PostgreSQL 是**企业级客户端-服务器数据库**（分布式、多用户、高并发）。**PKS-DB 不是 PostgreSQL 的替代品，而是互补关系**——PKS-DB 适用于 PostgreSQL 无法覆盖的 AI Agent 本地场景。
+**PKS-DB** 与 **PostgreSQL** 的定位完全不同：PKS-DB 是**AI Agent 原生嵌入式数据库**（进程内为主，可选 Raft 分布式模式），PostgreSQL 是**企业级客户端-服务器数据库**（分布式、多用户、高并发）。**PKS-DB 不是 PostgreSQL 的替代品，而是互补关系**——PKS-DB 适用于 PostgreSQL 无法覆盖的 AI Agent 本地场景。
 
 本文从架构、规模、查询语言、向量检索、全文检索、AI 功能、部署复杂度等维度做客观对比。
 
@@ -14,7 +14,7 @@
 | **架构模式** | 嵌入式（进程内库） | 客户端-服务器（独立服务） |
 | **设计目标** | AI Agent 本地数据管理 + 向量检索 | 企业级数据存储 + 复杂分析 |
 | **规模** | 单机中小规模（万级到百万级） | 企业级大规模（TB 级、高并发） |
-| **查询接口** | DSQP（JSON，9 个操作） | SQL（完整 SQL 标准） |
+| **查询接口** | DSQP（JSON，9 个操作）；可选 SQL 兼容层 + pg-wire 线协议 | SQL（完整 SQL 标准） |
 | **实现语言** | Rust | C |
 | **部署方式** | 零部署（`open()` 即用） | 需 DBA 安装、配置、调优 |
 | **运维需求** | 零运维 | 高（备份/复制/监控/VACUUM） |
@@ -33,8 +33,8 @@
 | **架构** | 嵌入式（进程内库） | 客户端-服务器（独立进程） | 架构模式根本不同 |
 | **部署复杂度** | 零部署（一行代码初始化） | 高（安装+配置+初始化+调优） | PKS-DB 开箱即用 |
 | **运维成本** | 零运维 | 高（DBA、备份、复制、VACUUM） | PG 需专业运维 |
-| **查询语言** | DSQP（JSON，9 个操作） | SQL（完整 SQL 标准 + 扩展） | SQL 表达力远超 DSQP |
-| **SQL 标准** | ❌ 不支持 SQL | ✅ SQL-92/99/2003+ | PG 是 SQL 标杆 |
+| **查询语言** | DSQP（JSON，9 个操作）+ 可选 SQL 兼容层 | SQL（完整 SQL 标准 + 扩展） | SQL 表达力仍远超 DSQP |
+| **SQL 标准** | ⚠️ SQL 兼容层（`sql-full`：SQL→DSQP 转译 + DataFusion 执行兜底；SQLancer 对打语句成功率 95%） | ✅ SQL-92/99/2003+ | PG 仍是 SQL 标杆 |
 | **复杂 JOIN** | 有限（Entity Graph 自动推断） | ✅ 强大（嵌套循环/Hash/Merge） | PG 关系查询碾压 |
 | **存储引擎** | Bitcask（追加写 + 哈希索引） | Heap + 多种索引类型 | PG 存储更丰富 |
 | **索引类型** | Hash / BTree / Bloom / Zone Map | B-Tree / Hash / GIN / GiST / BRIN / SP-GiST | PG 索引生态碾压 |
@@ -42,11 +42,11 @@
 | **全文检索** | ✅ 内置 BM25 + 中文分词 | ✅ tsvector/tsquery（内置） | PG 全文检索更成熟 |
 | **混合检索** | ✅ 内置 BM25 + HNSW + RRF | ❌ 无原生支持 | PKS-DB 独有 |
 | **AI Agent 记忆** | ✅ 内置 remember/recall/forget | ❌ 无 | 需应用层实现 |
-| **事务** | begin/commit/rollback + Saga | ACID（完整 MVCC） | PG 事务更强 |
+| **事务** | begin/commit/rollback + OCC 快照隔离工作区 + Saga | ACID（完整 MVCC） | PG 事务更强 |
 | **并发控制** | 单写多读 | MVCC（多版本并发，读写不阻塞） | PG 并发能力碾压 |
 | **加密** | SM4-GCM（国密内置） | pgcrypto 扩展 / TDE（第三方） | PKS-DB 信创合规 |
-| **分布式** | CRDT（有限） | 流复制 / 逻辑复制 / Citus / Patroni | PG 分布式生态成熟 |
-| **高可用** | 单节点 | 流复制 + 故障切换 + Patroni | PG 高可用方案丰富 |
+| **分布式** | Raft 主从复制 + Multi-Raft 自动分片（`distributed` feature，v0.9.0+） | 流复制 / 逻辑复制 / Citus / Patroni | PG 分布式生态成熟 |
+| **高可用** | Raft 选举 + 故障切换（线性一致性测试验证） | 流复制 + 故障切换 + Patroni | PG 高可用方案丰富 |
 | **扩展性** | 内置功能为主 | 扩展生态（pgvector/timescaledb/postgis） | PG 扩展生态强大 |
 | **数据类型** | JSON / 向量 / 基本类型 | 极丰富（JSONB/数组/范围/地理/自定义类型） | PG 类型系统碾压 |
 | **存储过程** | ❌ 无 | ✅ PL/pgSQL / PL/Python / PL/R | PG 存储过程成熟 |
@@ -369,15 +369,15 @@ COMMIT;
 |:---|:---|:---|:---|
 | **点查延迟（进程内）** | <5µs | N/A | PKS-DB 无网络开销 |
 | **点查延迟（含网络）** | <5µs（进程内） | ~0.5-5ms（本地连接） | PG 有 TCP 往返 |
-| **批量写入** | >1M ops/s | ~10K-100K ops/s | PKS-DB 追加写优势 |
+| **批量写入** | 15.6M rows/s（batch=1000，端到端含 DSQP 解析+校验+存储，dsqp_e2e_bench v0.9.1 实测） | ~10K-100K ops/s | PKS-DB 追加写优势 |
 | **HNSW 向量搜索（10K, dim=64）** | 243µs, recall@10=93.2% | ~500µs-2ms（pgvector） | 小数据量 PKS-DB 更快 |
 | **HNSW 向量搜索（100K, dim=64）** | 803µs, recall@10=77.7% | ~1-5ms（pgvector） | 小数据量 PKS-DB 更快 |
 | **HNSW 向量搜索（1M+）** | DiskANN 模式 | pgvector HNSW | 大数据量 PG 更成熟 |
 | **BM25 全文检索（10K docs）** | 303µs/query | ~1-10ms | PKS-DB 小数据更快 |
 | **混合检索（10K）** | 442µs | N/A（需手动融合） | PG 无原生混合检索 |
-| **复杂 JOIN** | 有限 | 强（Hash/Merge/Nested Loop） | PG JOIN 性能碾压 |
-| **聚合分析** | 基础聚合 | 强（并行聚合/窗口函数） | PG 分析能力碾压 |
-| **并发写入** | 单写多读 | MVCC（高并发读写） | PG 并发能力碾压 |
+| **复杂 JOIN** | DataFusion 路径多表 JOIN + semi/anti 优化（Q18 反超 DuckDB 基线） | 强（Hash/Merge/Nested Loop） | PG JOIN 生态更全面 |
+| **聚合分析** | TPC-H 22 查询全绿（DataFusion 引擎，SF=0.01~1000 实测物化 6 亿行） | 强（并行聚合/窗口函数） | PG 并行/分区/物化视图生态更全 |
+| **并发写入** | 单写多读 + OCC 事务工作区（快照隔离） | MVCC（高并发读写） | PG 并发能力更强 |
 | **内存占用** | <30MB | ~100MB-数 GB | PKS-DB 极轻量 |
 
 > **客观评价**：
@@ -510,10 +510,10 @@ COMMIT;
 | 全文检索（中文） | 内置 BM25 + 中文分词 | tsvector + zhparser | **PKS-DB**（开箱即用） |
 | 混合检索 | 内置 RRF | 需手动融合 | **PKS-DB** |
 | AI Agent 记忆 | 内置 remember/recall | 需自建方案 | **PKS-DB** |
-| ACID 事务 | Saga 补偿 | 完整 ACID + MVCC | **PostgreSQL** |
+| ACID 事务 | OCC 快照隔离 + Saga 补偿 | 完整 ACID + MVCC | **PostgreSQL** |
 | 复杂分析 | 基础聚合 | 窗口函数/并行聚合/物化视图 | **PostgreSQL** |
 | 高并发 | 单写多读 | MVCC 高并发 | **PostgreSQL** |
-| 高可用 | 单节点 | 流复制 + 故障切换 | **PostgreSQL** |
+| 高可用 | Raft 选举 + 故障切换 | 流复制 + 故障切换（更成熟） | **PostgreSQL** |
 | 零部署 | 嵌入式 | 需安装配置 | **PKS-DB** |
 | 国密加密 | SM4-GCM 内置 | 需第三方方案 | **PKS-DB** |
 
@@ -533,8 +533,8 @@ COMMIT;
 | **复杂查询** | — | JOIN / 子查询 / 窗口函数 |
 | **并发能力** | — | MVCC 多版本并发 |
 | **事务一致性** | — | 完整 ACID |
-| **高可用** | — | 流复制 + 故障切换 |
-| **分布式** | — | Citus / 逻辑复制 |
+| **高可用** | Raft 选举 + 故障切换（可选 feature） | 流复制 + 故障切换 + Patroni |
+| **分布式** | Raft Multi-Raft 自动分片（v0.9.0+，可选） | Citus / 逻辑复制 |
 | **扩展生态** | — | pgvector/timescaledb/postgis |
 | **数据类型** | — | JSONB/数组/地理/自定义 |
 | **企业级运维** | — | 30 年积累，工具链完善 |

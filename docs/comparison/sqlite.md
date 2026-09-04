@@ -13,7 +13,7 @@
 | **目标用户** | AI Agent、RAG 应用、语义搜索、智能体记忆 | 移动应用、桌面软件、嵌入式设备、原型开发 |
 | **查询接口** | DSQP（JSON 结构化协议） | SQL（字符串） |
 | **实现语言** | Rust（内存安全、零 GC） | C（性能强但需手动内存管理） |
-| **成熟度** | 较新（持续演进） | 30 年+（极度成熟） |
+| **成熟度** | v0.9.2（较新，持续演进） | 30 年+（极度成熟） |
 | **生态规模** | 成长中 | 庞大（几乎所有语言/平台支持） |
 
 > **公平评价**：SQLite 是嵌入式数据库领域的"瑞士军刀"，生态、稳定性、跨平台支持远超 PKS-DB。PKS-DB 不追求取代 SQLite，而是在 **AI Agent、向量检索、混合搜索、国密合规** 这些 SQLite 不擅长的场景中提供更好的选择。
@@ -33,14 +33,14 @@
 | **全文检索** | ✅ 内置 BM25 + 中文分词 | ⚠️ 需 FTS5 扩展 | PKS-DB 原生中文支持；SQLite FTS5 需配置分词器 |
 | **混合检索** | ✅ 内置 BM25 + HNSW + RRF | ❌ 无 | SQLite 无法原生融合文本与向量 |
 | **AI Agent 记忆** | ✅ 内置 remember/recall/forget | ❌ 无 | 需应用层自行实现 |
-| **事务** | begin/commit/rollback + Saga 补偿 | ACID（WAL 模式） | SQLite 事务更成熟；PKS-DB 多了 Saga |
+| **事务** | begin/commit/rollback + OCC 快照隔离工作区 + Saga 补偿 | ACID（WAL 模式） | SQLite 事务更成熟；PKS-DB 多了 Saga |
 | **加密** | SM4-GCM（国密 GM/T 0009） | SQLCipher AES-256（第三方扩展） | PKS-DB 信创合规；SQLCipher 需额外购买/集成 |
 | **缓存** | moka TinyLFU（内置） | 无内置缓存 | SQLite 依赖 OS 页缓存 |
 | **FFI 绑定** | C ABI → Python/Go/Node.js | 原生 C ABI（全平台） | SQLite 绑定更丰富 |
 | **内存占用** | <30MB | ~1-5MB（更小） | SQLite 内存占用更优 |
-| **跨平台** | Linux / Windows / macOS | 全平台（含 iOS/Android/嵌入式 RTOS） | SQLite 平台覆盖碾压 |
+| **跨平台** | Linux x86_64/ARM64（信创交叉编译验证）/ Windows / macOS | 全平台（含 iOS/Android/嵌入式 RTOS） | SQLite 平台覆盖碾压 |
 | **文件格式稳定性** | 演进中 | 跨版本兼容（极强） | SQLite 文件格式 2040 年前承诺兼容 |
-| **SQL 兼容** | ❌ 不支持 SQL | ✅ SQL-92 子集 | 已有 SQL 系统应选 SQLite |
+| **SQL 兼容** | ⚠️ SQL 兼容层（`sql-full`：SQL→DSQP 转译 + DataFusion 执行兜底） | ✅ SQL-92 子集 | 完整 SQL 生态应选 SQLite |
 | **协议层验证** | ✅ DSQP 协议层校验 | ⚠️ 运行时 SQL 解析 | DSQP 在协议层拦截非法操作 |
 
 ### 2.2 AI Agent 友好性对比
@@ -297,7 +297,7 @@ PRAGMA cipher_page_kdf_iter = 64000;
 | 性能指标 | PKS-DB | SQLite（参考值） | 说明 |
 |:---|:---|:---|:---|
 | **点查延迟** | <5µs | ~5-15µs | Bitcask 哈希索引 O(1) |
-| **批量写入吞吐** | >1M ops/s | ~50K-100K ops/s | Bitcask 追加写优势 |
+| **批量写入吞吐** | 15.6M rows/s（batch=1000 端到端，dsqp_e2e_bench v0.9.1 实测） | ~50K-100K ops/s | Bitcask 追加写优势 |
 | **HNSW 向量搜索（10K, dim=64）** | 243µs, recall@10=93.2% | N/A（需 sqlite-vec） | PKS-DB 内置 |
 | **HNSW 向量搜索（100K, dim=64）** | 803µs, recall@10=77.7% | N/A | PKS-DB 内置 |
 | **BM25 全文检索（10K docs）** | 303µs/query | ~200-500µs（FTS5） | 性能接近 |

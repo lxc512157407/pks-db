@@ -9,7 +9,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/language-Rust-orange" alt="Rust">
   <img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License">
-  <img src="https://img.shields.io/badge/protocol-DSQP%20v1.5-green" alt="DSQP">
+  <img src="https://img.shields.io/badge/protocol-DSQP%20v1.6-green" alt="DSQP">
   <img src="https://img.shields.io/badge/storage-PaxBackend%20(PAX%20%E5%88%97%E5%AD%98)-purple" alt="PaxBackend">
   <img src="https://img.shields.io/badge/crypto-SM2%2FSM3%2FSM4%2FSM9%20%E5%9B%BD%E5%AF%86-red" alt="国密">
   <img src="https://img.shields.io/badge/consensus-Multi--Raft-cyan" alt="Multi-Raft">
@@ -129,7 +129,7 @@ cargo build --release --features crypto-gm
 | 特性 | 说明 |
 |---|---|
 | **五种部署形态** | 嵌入式 / C/S / 分布式 / AI 原生 / 云原生，一套内核 |
-| **DSQP v1.5 协议** | 声明式 JSON 查询协议，60+ 种操作，零 SQL 注入风险 |
+| **DSQP 协议** | 声明式 JSON 查询协议：9 个操作驱动 60+ 底层引擎，零 SQL 注入风险 |
 | **PaxBackend 列存** | PAX 格式列存 + bitcask L0 热区行缓冲 |
 | **Multi-Raft 分布式** | per-shard 独立选举 + 自动分片分裂 + gRPC 全链路 |
 | **国密全栈** | SM2/SM3/SM4/SM9（crypto-gm feature 按需打包） |
@@ -362,7 +362,7 @@ pks-db/
 │   ├── hooks/                    # PksHook 统一钩子管道（10 挂载点）
 │   │   ├── mod.rs               # HookRegistry + PksHook trait
 │   │   └── adapters.rs          # 8 个插件实现
-│   ├── protocol/                 # DSQP v1.5 协议
+│   ├── protocol/                 # DSQP v1.6 协议
 │   ├── executor/                 # DSQP 直译执行器
 │   │   ├── spatial_ops/         # 空间索引操作（R-Tree）
 │   │   ├── aggregate/           # 聚合 + 近似查询
@@ -402,7 +402,7 @@ pks-db/
 
 | 文档 | 说明 |
 |------|------|
-| [DSQP 协议规范](docs/dsqp.md) | DSQP v1.5 完整协议规范 |
+| [DSQP 协议规范](docs/dsqp.md) | DSQP v1.6 完整协议规范 |
 | [路线图](docs/roadmap.md) | 版本规划 |
 | [国密合规](docs/crypto-gm-compliance.md) | SM2/SM3/SM4/SM9 信创合规 |
 | [审计 SOP](docs/AUDIT-SOP.md) | 代码审核标准 |

@@ -1,5 +1,86 @@
 # PKS-DB 更新日志
 
+## Unreleased（2026-08-22 ~ 2026-09-06 · v0.9.2 之后 350 commits）
+
+> 尚未发版（Cargo 版本仍为 0.9.2）。六条主线：plan34 workspace crate 拆分、
+> plan37 DSQP v1.6 意图闸门 + F1-F46 协议一致性收口、plan39 DataFusion 55 升级与优化器刀法、
+> plan40 插件挂载点、plan41 测试武器库全谱系盘点、plan42 testhub 测试平台；另有分布式/流式/权限收官专项。
+> 提交明细：`git log v0.9.2..HEAD`
+
+### 架构：workspace crate 拆分（plan34，S1-S6 收官 2026-08-25）
+- **26 个成员 crate 落位**：四契约 crate 先行（pks-common 等）→ pks-config / pks-engine / pks-executor / pks-distributed / pks-sql-compat / pks-datafusion / pks-mcp 分批外迁；root 只剩 facade（保号：bins/benches/examples/跨域集成 tests 全留根，`pub use pks_x as x` 重导出下游零感知）
+- **审计修复批**（8-26）：feature 转发 ×4 断链补齐 + CI failpoints/mcp-sdk 修复 + embedding 接线 + CDC 安全网补回
+- **工程债清偿**（🟠-5）：lints 全员上收 + 陈旧路径门 + 38 双后缀收敛；lib/bins/benches/examples/tests 全绿
+
+### 协议：DSQP v1.6 意图闸门全量落地（plan37，S0-S6 全绿 2026-08-27）
+- **S1 闸门核心**：meta 意图容器（why/approval/confirm_token/note）+ 毁灭性操作三层闸门（标签匹配→影响预计算→审批）
+- **S2** DC-1 物理删除 + 全量切闸；**S3** admin 双通道（admin_enabled + super_admin 双闸门，15 测）
+- **S4 审计扩展**：分页 legacy 拒收（page/page_size 唯一口径）+ response_format 校验（json/arrow 载荷协商，payload_formats feature 门控）+ rows_affected 口径统一 + actuate notification 枚举
+- **S5 IntentDefenseHook 防线**（6 测）+ 随修两处真实缺口：`__pks_intent_policy` 漏 SYSTEM_TABLES 白名单、Json 列 bitcask V3 往返退化读取兼容
+- **S6** registry 申报收割 + dsqp.md response_format 落章；全量回归绿（17+17+6+5+35+6 测）
+
+### 协议：spec↔实现一致性对拍收口（F1-F46，2026-08-27~28）
+- **两批 e2e 对拍套件 37/37 全绿**（9+1 操作主链路/过滤运算符全集/类型自动转换/敏感掩码/group_by+having/saga/意图闸门挑战-响应等），修复 F1-F14 协议面断链
+- **release-gate 批次**：数据面 34 过 + 治理面 29 过，修复 F15-F38 共 24 处源码断链（高严重性：F26 块级 bloom 不吸收原地更新值、F30 TOCTOU 复核缺失、F29 工单拒绝即烧单、F31 token 非毁灭旁路、F28 graph add_edge 抢路由）
+- **追加收口**：F39-F45（SSE 真接线/订阅上限 50+释放/actuate 白名单 `PKS_ACTUATE_WHITELIST`/destructive 标记入闸门）+ F46（admin backup/restore 接线 + 连带修闸门旁路/meta 透传两个安全洞）；mcp_transaction/join/cov_r6 预存红修活（33/33、27/27、34/34）
+- **终态门禁**：16 套件连跑 243 过/0 败/3 ignore；`cargo check --lib` 绿；命名门禁 847 文件 0 问题
+
+### DSQP 协议硬化（F51-F59，spec 收口）
+- **F51** rows_affected 升一等字段；**F52** dry_run errors 对齐 spec 形态
+- **F53** D7 歧义字段自动推断（spec §3.3 收口，v1.6 矩阵清零）
+- **F54-F56** 多表同名全返回 / trace_id 正规化 / 真网络冒烟
+- **F57** 限流矩阵 + **F58** 分布式套件纳入部署面补验（TLS 偏差登记）
+- **F59** 进程内 TLS 终止（spec §10.3.9 收口，新增 `tls` feature + rustls）
+
+### 性能：DataFusion 54.1 → 55.0 与优化器刀法（plan39）
+- **DF 55 全库升级**：TPC-H 22 查询全绿，正式口径 geomean 42.49ms 打平 DF54
+- **S7 semi/anti join 小侧 build 纠正**：Q18 262→174ms，反超 DuckDB 地板
+- **S5 zstd DCtx 复用**：SF=10 4904→1413ms（3.5x），反超 DataFusion 地板
+- **churn 内存双修**：PAX tombstone 回收 + bitcask 热区水位（无界→有界）；另修 update/delete 未命中分支无条件 flush 的超线性根因
+- **负结果纪律**：S8 filter pushdown 协议接线负结果落账（默认关）；S13 membership 动态过滤 Q17 -53% 判单点波动不可复现，保留为管道验证资产（默认关）
+- **列级统计上报**：ChunkColumn::null_count（全 11 变体）+ PksScanExec Exact 上报，配套上游 IS NOT NULL 消除；急切逐块计数有 +15~25ms/查询规划税，改 opt-in（`PKS_NULL_STATS=1`）
+
+### 大尺度验证
+- **TPC-H SF=100 白天窗口 22/22 全绿** + **SF=300 三轮中位数基线落账**（21✓ 227.3s，Q21 已知✗）；夜间正确性门 TPCH_DIFF 值级对拍 + TPCH_MATERIALIZE_ONLY 开关（plan36）
+- **修复**（plan36/29 域）：lazy 表 $eq 过滤器静默丢失（声明 Exact 从未执行）+ 日期列 Date32 化；冒烟夜双根因（aeris O(n³) 物化 7h + lazy 流 TLS 混流 18✗）
+- **TPC-H SF=1000 物化**：lineitem 6 亿行 / 20.76GB / 2.46h，吞吐线性实证
+- **24h 写读稳态浸泡**：全绿；实测每行常驻 ~4.2KB（写放大 52x），批大小参数化 + 分相延迟采样
+- **上游反哺 DataFusion**：PR #24821（IS NOT NULL 消除）与 Issue #24822（字典税）已发；membership 契约、IS NOT NULL 两份 issue 草稿落盘
+
+### 测试武器库（plan41：20 项方法全谱系盘点，加权目标 76%）
+- **变异测试四连跳**：0.0% → 21.3% → 45.4% → **78.9%**（663 mutants / 523 caught / 70min；顺手挖出第三例迁移失联：extract_expr_value 一元负号分支丢失 → PostGIS 负坐标 bug 复活 → 已修复 + 回归断言）
+- **SQLancer 对打十二轮**（census3-12）：parse 16→0、PK NULL 8→0、EOF 160→0、CHECK OPTION 3→0；census fixture 回归 43/43 全绿，语句成功率 95%，census11 全程零崩溃 9113 行
+- **porcupine 线性一致性真实现**：Wing-Gong 区间回溯 + 记忆化 + 失败子树剪枝，检测器自测 10/10 全绿挂夜巡
+- **优化器计划 diff 基线库**：8 查询基线 + 快照 + PLAN_REBASELINE 重基线机制
+- **有状态 fuzz 形态化**：bitcask_opseq_fuzz（字节驱动交错 + 镜像状态机，cov 1715 零违例）、pax_opseq_fuzz（双写路径 × BLOCK_SIZE 旋转 + P1-P6 守恒律，708runs / cov 1670 零违例）；fuzz target 全仓 27 个
+- **蜕变测试万条冲刺**：9,613 条 / 96.1% 执行成功 / 真脆性 0；LLM 生成变体接入执行闭环（95/99）
+- 全仓 `#[test]` 22,651（src 内嵌 6,544 + tests/ 集成 16,107）
+
+### testhub：DSQP 原生协议测试平台（plan42，P0-P5 全 ✅ 2026-09-03~06）
+- **v3 方案拍板**：数据面 100% DSQP 原生协议（actuate 建表 / insert 写入 / select 查询 / upsert 基线），服务端一行不改；testhub 顺带成为 DSQP 协议 7×24 常驻 soak（census 管 SQL 面，testhub 管原生协议面）
+- **report CLI**（`src/bin/testhub_report.rs`，960 行，P2 初版 545 行后经 F1-③ 重试与 P3d 守卫扩展）：tpch/census/mutants/fuzz 四适配器 + delete-before-insert 幂等 + DUPLICATE_KEY 重试 + 网络失败 WARN 不阻断夜巡；nightly_watch.ps1 任务清单外置 tasks.json 接线
+- **Dashboard 测试中心 5 页**：总览 / 趋势（基线±20% 阴影带+超标红点）/ run 详情 / 基线管理（只读防绕过）/ 失败台账；dsqpSelectAll v1.6 分页助手
+- **基线自动回写**：7 天窗口 Rust 侧中位数 → upsert baselines 表；与 check 脚本 V5 棘轮双基线分工（json 归 V5 独占回写，防 history 清空）；SF=0.5 口径守卫堵 SF=3 毒数据
+- **冷备周演练**：`benches/testhub_backup.sh` 停→冷拷→分离式重启→鉴权验证（引擎 .pksb 协议三缺口改判冷备，登记待发版修）
+- **DSQP 缺口回流清单 G1-G3**：median/percentile 聚合缺失、无 UNIQUE 约束、create_table 拒收 timestamp 列型 + 字符串比较算子缺失
+- > ⚠️ 注：testhub 交付物（`src/bin/testhub_report.rs` + `benches/testhub_*` + `benches/tasks.json` + dashboard Testhub×5/BackupRestore 页面）在本文落稿时为工作区未提交状态（untracked），待 git 入库
+
+### 插件体系与安全（plan40）
+- **读路径三挂载点**：on_query / before_scan / on_result，出口覆盖补全，select 10/10 绿
+- **ColumnSecurityHook 资产**；官方插件挂靠 workspace：obs-prometheus + sec-xinchuang
+- **安全审计准备包**：攻击面清单 × 防线矩阵 × 待修项对齐
+
+### 收官与专项
+- **plan24 权限系统整体收官**（plan38 S1-S3，2026-08-27）：policy EXPLAIN 可观测 / identity EAV 委派 / 条件脱敏三件套
+- **plan29 流式执行已实施**：对拍 6/6 + TPCH_DIFF 22/22 绿；第四代流并发模型补记
+- **plan33 rotation-clustering 门 #4 部分达标收口**（用户拍板 2026-08-26）：SF=0.5 地板归因 v2 盘格式解压税（非冷缓存非 recluster）
+
+### 工程化与清理
+- **i18n 生产消息英文化全仓扫尾**（60+ 串 / 9 crate），门禁零豁免
+- pax_transcode v3 游标双重 + 4 块错位修复；RBAC 旧测试 11 红清零
+- 全量 lib tests 分模块跑批脚本（Windows CRLF 坑修复）；nightly sancov 回归护栏
+- 根目录构建缓存 / 一次性脚本清理，gitignore 补运行时垃圾
+
 ## v0.9.2 (2026-08-21) — 正确性大修 + 五债清零 + 版本工程起步
 
 ### 正确性修复（上线前测试与 J 系列审计挖出）

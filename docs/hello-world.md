@@ -48,7 +48,7 @@ cargo build --release
 
     输出：
     ```
-    PKS-DB v0.8.1 — MCP Server (stdio, protocol 2025-11-25)
+    PKS-DB v0.9.2 — MCP Server (stdio, protocol 2025-11-25)
     ```
 
     服务进入等待状态，等待 MCP Client 发送 JSON-RPC 指令。

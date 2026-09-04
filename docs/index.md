@@ -55,6 +55,16 @@
 - **[学习索引](features/learned-index.md)** - 自学习索引
 - **[CRDT 支持](features/crdt.md)** - 冲突复制数据类型
 
+### v0.9 新能力
+- **[Raft 安全修复](raft-safety-fixes-plan.md)** - 分布式 Raft 七项安全修复（Multi-Raft/自动分片）
+- **[隔离级别声明](isolation-level-declaration.md)** - 事务隔离正式定级
+- **[隔离异常矩阵](isolation-anomaly-matrix.md)** - 隔离语义测试矩阵
+- **[多形态内核](multi-form-kernel.md)** - 嵌入式/C/S/分布式/AI 原生/云原生一套内核
+- **[插件市场](plugin-market.md)** - PksHook 插件生态规划
+- **[市场定位](market-positioning.md)** - 竞争定位与差异化
+- **[开源就绪](opensource-readiness.md)** - 开源发布门禁清单
+- **[testhub 测试平台](plans/plan42-testhub-dsqp-native.md)** - DSQP 原生协议测试平台：夜巡数据底座 + Dashboard 测试中心 5 页（Unreleased，交付物待 git 入库）
+
 ---
 
 ## 🔨 操作指南
@@ -224,8 +234,8 @@
 
 ---
 
-**最后更新**：2026-07-12  
-**适用版本**：v0.8.3+
+**最后更新**：2026-09-04  
+**适用版本**：v0.9.2+
 
 ## 核心定位
 
@@ -318,7 +328,7 @@ PKS-DB 同时支持两种 MCP 传输层：
 | `get_stats` | 数据库统计信息 |
 | `admin` | 备份 / 恢复 |
 
-## DSQP v1.5：9 个操作
+## DSQP v1.6：9 个操作
 
 AI Agent 只需要理解 9 个操作，就能驱动 60+ 个底层引擎：
 
@@ -339,7 +349,7 @@ AI Agent 只需要理解 9 个操作，就能驱动 60+ 个底层引擎：
 | 指标 | 数值 |
 |:---|:---|
 | MCP 协议版本 | 2025-11-25 |
-| DSQP 协议版本 | v1.5 |
+| DSQP 协议版本 | v1.6 |
 | 底层引擎数 | 60+ |
 | 存储模块 | 15+ |
 | 测试用例 | 865+ |

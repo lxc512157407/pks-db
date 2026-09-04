@@ -281,7 +281,7 @@ PKS-DB 通过 Vulkan（ash 绑定）实现 GPU 加速，主要加速向量距离
 ```toml
 # Cargo.toml（默认已启用）
 [dependencies]
-pks-db = { version = "0.8", features = ["gpu"] }
+pks-db = { version = "0.9", features = ["gpu"] }
 ```
 
 ```bash

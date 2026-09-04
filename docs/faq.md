@@ -242,7 +242,7 @@
 ??? question "DSQP 协议是什么？支持哪些操作？"
     DSQP（Declarative System Query Protocol）是 PKS-DB 的查询接口，用**结构化 JSON** 替代 SQL。
 
-    DSQP v1.5 定义了 **9 个高层操作**，自动路由到 60+ 个底层引擎：
+    DSQP v1.6 定义了 **9 个高层操作**，自动路由到 60+ 个底层引擎：
 
     | 操作 | 用途 | 覆盖的底层能力 |
     |:---|:---|:---|
