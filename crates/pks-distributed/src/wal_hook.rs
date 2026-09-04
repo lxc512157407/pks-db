@@ -383,7 +383,7 @@ mod tests {
     use crate::storage::pks_backend::StorageBackend;
     use crate::storage::wal::{TxnId, WalLsn, WalOpType};
 
-    // Mock storage（与 replication.rs 中相同）
+    // Mock storage（与 replication/ 模块中相同）
     struct MockStorage;
     impl StorageBackend for MockStorage {
         fn as_any(&self) -> &dyn std::any::Any {

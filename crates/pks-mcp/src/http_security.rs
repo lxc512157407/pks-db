@@ -223,7 +223,7 @@ pub fn auth_pass_with_user_keys<B>(req: &Request<B>, api_key: &Option<String>) -
 
 /// plan24 P0b：JWT/OAuth 认证面（`auth-oauth` feature 门控；关 = 编译不存在）。
 ///
-/// 从请求提取 Bearer 凭证，交由 JwtAuthHook 插件（pks-engine hooks/adapters.rs，
+/// 从请求提取 Bearer 凭证，交由 JwtAuthHook 插件（pks-engine hooks/adapters/，
 /// HookRegistry 已装实例）验签 + `__pks_identity_map` 映射。**插件优先**：
 /// 本函数不含任何 JWT 语义——只把凭证递给插件；钩子未装/未配 JWKS/凭证
 /// 非 JWT 形态 → None = oauth 面不存在，调用方走既有 SM9/APIKey 链。

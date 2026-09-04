@@ -1223,7 +1223,7 @@ pub(crate) fn build_hook_registry(
     #[cfg(feature = "distributed")]
     cdc_manager: Option<&Arc<crate::distributed::cdc::DistributedCdcManager>>,
 ) -> Option<Arc<crate::hooks::HookRegistry>> {
-    // distributed 关闭时适配器模块不编译（adapters.rs 依赖
+    // distributed 关闭时适配器模块不编译（adapters/ 模块依赖
     // distributed::wal_hook::WalReplicationHook 等 distributed 内部件），钩子注册跳过。
     // （AckLevel 已下沉 pks_common::types，不再是此处 cfg 的原因——Plan34 破环#10。）
     #[cfg(not(feature = "distributed"))]

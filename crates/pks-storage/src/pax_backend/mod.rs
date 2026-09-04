@@ -839,7 +839,7 @@ impl PaxBackend {
     /// 单表空壳块统计：(evicted 空壳数, 总块数)。
     ///
     /// 读路径 force 回提后 evicted 应恒为 0；非零即数据不完整告警信号
-    /// （诊断/回归测试用，见 tests/tiered_scan_regression.rs）。
+    /// （诊断/回归测试用，见 tests/tiered_scan_regression_tests.rs）。
     pub fn evicted_block_stats(&self, table: &str) -> (usize, usize) {
         self.tables
             .get(table)

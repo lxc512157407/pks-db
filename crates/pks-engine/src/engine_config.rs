@@ -680,7 +680,7 @@ fn apply_rls_mode(mode: crate::auth::RlsMode) -> PksResult<()> {
 
 /// 将失败字段回退为旧值，保证新快照只含实际生效的值（部分失败不分裂）
 ///
-/// 测试可达性：集成测试（tests/plan26_config_apply.rs）直接测回退语义。
+/// 测试可达性：集成测试（tests/plan26_config_apply_tests.rs）直接测回退语义。
 /// 真实 setter 无必失败向量，部分失败路径只能靠函数级测试覆盖。
 pub fn revert_failed_fields(
     new: &mut PksConfig,
