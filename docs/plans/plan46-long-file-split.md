@@ -208,6 +208,13 @@ coordinator.rs(RemoteBackendHandle trait + TwoPhaseCoordinator)。
   ——原单文件 tests 靠顶层 use + glob 吃到的一切都要显式化。
 - 验证：check --lib 0 错 + 测试 **11/11 绿**。
 
+## 3.11 shard_split.rs → shard_split/ 目录（1111 行 → 4 文件，✅ 全绿）
+
+mod.rs(类型 MigrationStep/Plan/Report) / manager.rs(ShardManager 规划) /
+executor.rs(MigrationExecutor 执行) / tests.rs(13 用例零改迁——原 super::super::
+路径目录化后依然成立，且自带完整显式导入，零补课)。规划/执行职责分离落成目录。
+验证：check --lib 0 错 + 测试 **13/13 绿**。
+
 ## 6. 后续排队（下一夜窗口）
 
 1. remote_backend.rs (1715) → remote_backend/ 目录（复用 plan46 方法论四件套）
