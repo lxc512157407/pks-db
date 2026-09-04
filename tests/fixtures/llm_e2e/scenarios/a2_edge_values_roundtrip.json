@@ -1,0 +1,23 @@
+{
+  "id": "a2_edge_values_roundtrip",
+  "stratum": "A2",
+  "description": "边界值写入读出保真：null/空串/unicode/负数/i64 极值（A2 方言边界骨架样板，程序化扩展点）",
+  "fields": [
+    { "name": "id", "type": "I64", "primary_key": true, "nullable": false },
+    { "name": "amount", "type": "I64", "nullable": true },
+    { "name": "memo", "type": "String", "nullable": true }
+  ],
+  "steps": [
+    { "op": "insert", "data": [
+      { "id": 1, "amount": null, "memo": "" },
+      { "id": 2, "amount": -9007199254740993, "memo": "订单✅🚀中文" },
+      { "id": 3, "amount": 9223372036854775807, "memo": null },
+      { "id": 4, "amount": 0, "memo": "line1\nline2\ttab" }
+    ] },
+    { "op": "select", "filters": { "id": 1 }, "verify": { "kind": "field_equals", "column": "memo", "value": "" } },
+    { "op": "select", "filters": { "id": 2 }, "verify": { "kind": "field_equals", "column": "memo", "value": "订单✅🚀中文" } },
+    { "op": "select", "filters": { "id": 4 }, "verify": { "kind": "field_equals", "column": "memo", "value": "line1\nline2\ttab" } },
+    { "op": "select", "filters": { "id": 3 }, "verify": { "kind": "field_equals", "column": "memo", "value": null } },
+    { "op": "select", "filters": {}, "verify": { "kind": "row_count", "equals": 4 } }
+  ]
+}

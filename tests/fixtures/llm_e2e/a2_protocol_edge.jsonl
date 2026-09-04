@@ -1,0 +1,16 @@
+// A2 协议面边界语料（plan47 B4 §2.1）——共享边界表 id/amount(I64,nullable)/memo(String,nullable)
+// 每行一条 op；expect: ok|error|any（any=语义未定，先跑后校准，禁止长期留 any）
+// 逐行对象字段：{"id","op","filters"?,"data"?,"expect"?,"verify"?}
+{"id":"edge_empty_memo","op":"insert","data":{"id":1,"amount":1,"memo":""},"expect":"ok"}
+{"id":"edge_unicode_memo","op":"insert","data":{"id":2,"amount":2,"memo":"中文✅🚀"},"expect":"ok"}
+{"id":"edge_null_all_nullable","op":"insert","data":{"id":3,"amount":null,"memo":null},"expect":"ok"}
+{"id":"edge_i64_max","op":"insert","data":{"id":4,"amount":9223372036854775807},"expect":"ok"}
+{"id":"edge_i64_negative_beyond_f64","op":"insert","data":{"id":5,"amount":-9007199254740993},"expect":"ok"}
+{"id":"edge_zero","op":"insert","data":{"id":6,"amount":0},"expect":"ok"}
+{"id":"edge_dup_pk","op":"insert","data":{"id":1,"amount":9},"expect":"error"}
+{"id":"edge_select_missing_row","op":"select","filters":{"id":999999},"verify":{"kind":"row_count","equals":0}}
+{"id":"edge_select_unicode_roundtrip","op":"select","filters":{"id":2},"verify":{"kind":"field_equals","column":"memo","value":"中文✅🚀"}}
+{"id":"edge_select_empty_memo_roundtrip","op":"select","filters":{"id":1},"verify":{"kind":"field_equals","column":"memo","value":""}}
+{"id":"edge_update_no_match","op":"update","filters":{"id":424242},"data":{"amount":7},"expect":"any"}
+{"id":"edge_delete_no_match","op":"delete","filters":{"id":424242},"expect":"any"}
+{"id":"edge_select_all_count","op":"select","filters":{},"verify":{"kind":"row_count","equals":6}}
