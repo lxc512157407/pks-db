@@ -121,3 +121,46 @@ jobs:
         run: cargo install cargo-udeps --locked
       - name: Detect unused dependencies
         run: cargo +nightly udeps --all-targets
+
+  # ── 五债防复发门禁（AUDIT-SOP §9，2026-09-05 固化入 CI）──
+  # 纯 grep 机械门，秒级完成，零环境依赖，阻断级。
+  # 口径说明：门1/门2 为全仓（src/ + crates/）——2026-09-05 修正原门禁命令
+  # 指向已删文件/只扫 src/ 的空转（见 plan47 §1）；门3/门4 保持 SOP 原定义
+  # 的 src/ 口径——crates/ 的 tests/ 下存在合法 unimplemented! 测试脚手架
+  # （如 pks-distributed tests/reconciliation_tests.rs 的 mock 方法），不属产品骨架。
+  five-debt-gates:
+    name: Five-Debt Regression Gates (AUDIT-SOP §9, blocking)
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Gate 1 注释撒谎（不需要保留）
+        run: |
+          if grep -rn "不需要保留" src/ crates/ --include='*.rs'; then
+            echo "::error::五债门1 违例：注释撒谎标记（AUDIT-SOP §9，先修再合）"
+            exit 1
+          fi
+      - name: Gate 2 错误链拍平（外部库错误插值 format!）
+        run: |
+          if grep -rn 'StorageError(format!' src/ crates/ --include='*.rs' | grep -E '\{e\}|\{err\}|\{io_err\}'; then
+            echo "::error::五债门2 违例：外部库错误须 #[from] 类型化变体（AUDIT-SOP §9）"
+            exit 1
+          fi
+      - name: Gate 3 测试命名（src 下禁 bughunt*）
+        run: |
+          if find src -name 'bughunt*' | grep -q .; then
+            echo "::error::五债门3 违例：bughunt 命名测试（新测试进 tests/，AUDIT-SOP §9）"
+            exit 1
+          fi
+      - name: Gate 4 skeleton（unimplemented!/todo!）
+        run: |
+          if grep -rn 'unimplemented!\|todo!\|panic!("not implemented"' src/ --include='*.rs'; then
+            echo "::error::五债门4 违例：产品代码 skeleton 标记（删除比注释好，AUDIT-SOP §9）"
+            exit 1
+          fi
+      - name: Gate 5 性能基线存在
+        run: |
+          test -f benches/reports/duckdb_compare.md || {
+            echo "::error::五债门5：benches/reports/duckdb_compare.md 缺失（性能基线，AUDIT-SOP §9）"
+            exit 1
+          }
