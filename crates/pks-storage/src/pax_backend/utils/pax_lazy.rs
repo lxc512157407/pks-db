@@ -18,7 +18,7 @@ use std::sync::Arc;
 use memmap2::Mmap;
 
 use super::pax_io_read::{read_pax_block_parallel, read_pax_block_v3_parallel};
-use super::pax_stream::read_pax_idx;
+use super::pax_stream::{read_pax_idx, read_pax_idx_stats, IdxColumnStats};
 use crate::pax_backend::pax_blocks::PaxBlock;
 use pks_common::entity::EntityDef;
 
@@ -30,12 +30,16 @@ pub struct LazyPaxSource {
     /// 逐块 (offset, row_count, key_min, key_max)——来自 .pax.idx
     blocks: Vec<(u64, u32, i64, i64)>,
     /// 数据块区起始偏移（header + 字段名表之后）
+    #[allow(dead_code)] // 块偏移表已绝对化；保留作格式文档锚点
     data_start: usize,
     /// v3 起块帧带 CRC32 前缀（v1/v2 无——读侧按版本选路）
     block_crc: bool,
     num_columns: usize,
     entity: EntityDef,
     total_rows: u64,
+    /// plan44 W1：idx v2 统计节聚合（每列 null/distinct，open 时单遍聚合缓存）。
+    /// v1 idx 或统计节损坏 → None（统计 Absent 降级，不影响扫描）。
+    idx_stats: Option<Vec<IdxColumnStats>>,
     /// plan37 P0：解压块 LRU（跨查询共享；None = 禁用——预算 0 或未开）。
     block_cache: Option<crate::pax_backend::pax_block_cache::BlockCache>,
 }
@@ -94,6 +98,9 @@ impl LazyPaxSource {
         }
         let total_rows = blocks.iter().map(|b| b.1 as u64).sum();
 
+        // plan44 W1：idx v2 统计节（v1 返回 None 降级，不影响打开）
+        let idx_stats = read_pax_idx_stats(&idx_path, num_blocks, num_columns)?;
+
         Ok(Self {
             mmap,
             blocks,
@@ -102,6 +109,7 @@ impl LazyPaxSource {
             num_columns,
             entity: entity.clone(),
             total_rows,
+            idx_stats,
             block_cache: crate::pax_backend::pax_block_cache::BlockCache::from_env(),
         })
     }
@@ -119,6 +127,12 @@ impl LazyPaxSource {
     /// 块数
     pub fn num_blocks(&self) -> usize {
         self.blocks.len()
+    }
+
+    /// idx v2 聚合统计（每列 null/distinct，按实体字段位索引）。
+    /// v1 idx / 统计节损坏 → None。
+    pub fn idx_column_stats(&self) -> Option<&[IdxColumnStats]> {
+        self.idx_stats.as_deref()
     }
 
     /// 按需读第 i 块（mmap 切片 → read_pax_block_from_slice 解码 → 即弃）。

@@ -15,6 +15,7 @@ const REGEX_MAX_PATTERN_LEN: usize = 512;
 /// 使用 Mutex 包装而非 RwLock，因为 cache 的 workload 是：
 ///   - 命中路径：只读（快）
 ///   - 未命中路径：插入（相对少）
+///
 /// 且 `Mutex` 在无竞争时比 `RwLock` 更轻量。
 ///
 /// 缓存大小限制在 REGEX_CACHE_MAX 以阻止内存放大攻击：

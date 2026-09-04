@@ -295,6 +295,7 @@ impl IdentityGroupRegistry {
 /// 判断错误是否表示"表/命名空间不存在"。
 /// - bitcask scan：`StorageError("namespace not found: X")` 或 `TableNotFound`；
 /// - pax scan/insert：`StorageError("表 X 不存在")`（backend_helpers.rs do_scan）。
+///
 /// 本地复制（datafusion::mapping_engine::is_table_missing 同语义 + pax 形态）——
 /// auth 模块不得依赖 feature 门控的 datafusion 模块。
 fn is_table_missing(e: &pks_common::error::PksError) -> bool {
@@ -518,12 +519,12 @@ pub fn set_identity_attr(
             "agent_id/attr_key 不得为空".into(),
         ));
     }
-    if attr_key == "validity_start" || attr_key == "validity_end" {
-        if attr_value.parse::<i64>().is_err() {
-            return Err(pks_common::error::PksError::ValidationError(format!(
-                "{attr_key} 值必须为 Unix 秒数字符串（实际 {attr_value:?}）"
-            )));
-        }
+    if (attr_key == "validity_start" || attr_key == "validity_end")
+        && attr_value.parse::<i64>().is_err()
+    {
+        return Err(pks_common::error::PksError::ValidationError(format!(
+            "{attr_key} 值必须为 Unix 秒数字符串（实际 {attr_value:?}）"
+        )));
     }
     ensure_identity_attrs_table(storage, entity_graph)?;
     let key = stable_pair_key(agent_id, attr_key);

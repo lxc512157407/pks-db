@@ -225,6 +225,8 @@ use crate::storage::pks_backend::StorageBackend;
 /// 当前为骨架实现，仅演示内存池分配/释放流程。
 pub struct RemoteMemoryBackend {
     inner: Arc<dyn StorageBackend>,
+    /// CXL 池直连预留（当前经 inner 后端间接访问；骨架实现）
+    #[allow(dead_code)]
     pool: Arc<CxlMemoryPool>,
     /// 表名 → CXL 块映射（骨架：仅元数据，实际数据在 pool 中）
     table_blocks: RwLock<HashMap<String, Vec<CxlRegionId>>>,

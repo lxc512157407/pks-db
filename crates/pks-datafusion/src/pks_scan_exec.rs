@@ -19,7 +19,6 @@
 
 use crate::datafusion::arrow_conv::columnar_chunk_into_record_batch;
 use crate::entity::FieldDef;
-use crate::error::PksResult;
 use crate::storage::pks_backend::ColumnarChunk;
 use datafusion::arrow::datatypes::SchemaRef;
 use datafusion::arrow::record_batch::{RecordBatch, RecordBatchOptions};
@@ -71,6 +70,8 @@ enum ScanSource {
 #[derive(Clone)]
 pub struct PksScanExec {
     source: ScanSource,
+    /// 全字段集（含 hidden）；保留用于后续 schema 演进，当前仅 visible_fields 被消费。
+    #[allow(dead_code)]
     fields: Vec<FieldDef>,
     visible_fields: Vec<FieldDef>,
     schema: SchemaRef,
@@ -175,7 +176,6 @@ impl PksScanExec {
         filters: &[Arc<dyn datafusion::physical_expr::PhysicalExpr>],
         batch: RecordBatch,
     ) -> RecordBatch {
-        use datafusion::physical_expr::PhysicalExpr as _;
         if filters.is_empty() || batch.num_rows() == 0 {
             return batch;
         }
@@ -326,7 +326,6 @@ impl ExecutionPlan for PksScanExec {
                 // 不漏）。转换即产即弃（futures::stream::unfold），流式不物化。
                 let visible_fields = self.visible_fields.clone();
                 let stream = Arc::clone(stream);
-                use futures::StreamExt as _;
                 let schema = Arc::clone(&self.schema);
                 // plan38 C 案：物化前行级裁剪（谓词空 = 零开销直通；裁剪
                 // 失败变体保守放行，FilterExec 保底）
@@ -547,40 +546,88 @@ impl ExecutionPlan for PksScanExec {
         } else {
             datafusion::common::stats::Precision::Inexact(rows)
         };
-        // 列级 null_count（Chunks 源逐块求和，Exact）——**默认关**：逐块逐列
-        // 布尔扫描是 O(全值数)，而 DF 侧 FilterExec 构造会经 StatisticsContext
-        // 拉本统计（Q2/Q19 实测每查询 +15~25ms 规划税，2026-08-31）。仅当
-        // 廉价元数据源（FORBP 帧头 null 计数）落地后才默认开。opt-in：
-        // PKS_NULL_STATS=1。
-        // null_count=Exact(0) 使上游可消恒真 join 键 IS NOT NULL 谓词。
-        // Streaming 源未解码无逐列 null 计数，保持 Absent（不谎报）。
+        // 列级 null_count（Chunks 源逐块求和，Exact）——**默认开**（2026-09-04 W1
+        // 翻转）：税源=逐块 O(n) 迭代（旧 `ChunkColumn::null_count()`）已被 plan43
+        // E1a-1 惰性 memoize 消除（每 chunk 每列 O(1) 惰性计数）；Streaming 源
+        // 由 idx v2 统计节提供免解压 null/distinct（物化期真值，open 时聚合）。
+        // 规划税（Q2/Q19 +15~25ms，2026-08-31 实测）已消除——统计默认开。
+        // 逃生门：`PKS_NULL_STATS=0` 强制关（Chunks 源恢复 O(n) 旧税）。
+        //
+        // 消费方：null_count=Exact(0) 使 DF 消恒真 join 键 IS NOT NULL；DF55
+        // FilterExec 构造经 StatisticsContext 每查询拉取本统计（税源即此）。
+        // Streaming 源未解码无逐列 null 计数——由 idx v2 统计节聚合后上报。
         let null_stats_on =
-            std::env::var("PKS_NULL_STATS").ok().as_deref() == Some("1");
+            std::env::var("PKS_NULL_STATS").ok().as_deref() != Some("0");
         if null_stats_on {
-        if let ScanSource::Chunks(chunks) = &self.source {
-            let n_cols = self.schema.fields().len();
-            let mut nulls: Vec<usize> = vec![0; n_cols];
-            for m in chunks.iter() {
-                let Ok(guard) = m.lock() else { continue };
-                let Some(c) = guard.as_ref() else { continue };
-                for (out_i, f) in self.schema.fields().iter().enumerate() {
-                    if let Some(col_i) = c
-                        .field_names
-                        .iter()
-                        .position(|n| n == f.name())
-                    {
-                        nulls[out_i] += c.columns.get(col_i).map(|col| col.null_count()).unwrap_or(0);
+            match &self.source {
+                ScanSource::Chunks(chunks) => {
+                    let n_cols = self.schema.fields().len();
+                    let mut nulls: Vec<usize> = vec![0; n_cols];
+                    for m in chunks.iter() {
+                        let Ok(guard) = m.lock() else { continue };
+                        let Some(c) = guard.as_ref() else { continue };
+                        for (out_i, f) in self.schema.fields().iter().enumerate() {
+                            if let Some(col_i) = c
+                                .field_names
+                                .iter()
+                                .position(|n| n == f.name())
+                            {
+                                nulls[out_i] += c.columns.get(col_i).map(|col| col.null_count()).unwrap_or(0);
+                            }
+                        }
+                    }
+                    stats.column_statistics = nulls
+                        .into_iter()
+                        .map(|n| datafusion::common::stats::ColumnStatistics {
+                            null_count: datafusion::common::stats::Precision::Exact(n),
+                            ..Default::default()
+                        })
+                        .collect();
+                }
+                ScanSource::Streaming(s) => {
+                    // plan44 W1：idx v2 统计节——免解压 null/distinct 聚合
+                    // delta 非空 → Inexact（idx 快照与实际有偏差）；delta 空 → Exact
+                    if let Some((nulls, distincts)) = s.column_null_distinct_counts() {
+                        let exact = s.delta_free();
+                        stats.column_statistics = self
+                            .schema
+                            .fields()
+                            .iter()
+                            .enumerate()
+                            .map(|(_, f)| {
+                                // 按实体字段名映射到 idx 统计位（column_null_distinct_counts
+                                // 按实体字段位索引，与 schema 列名一一对应）
+                                let idx_i = self
+                                    .fields
+                                    .iter()
+                                    .position(|ef| ef.name == *f.name());
+                                let null = idx_i.and_then(|i| nulls.get(i).copied());
+                                let distinct = idx_i.and_then(|i| distincts.get(i).copied());
+                                datafusion::common::stats::ColumnStatistics {
+                                    // null_count：idx 快照 + delta 尾块合并，delta 非空时 Inexact
+                                    null_count: match (null, exact) {
+                                        (Some(n), true) => {
+                                            datafusion::common::stats::Precision::Exact(n as usize)
+                                        }
+                                        (Some(n), false) => {
+                                            datafusion::common::stats::Precision::Inexact(n as usize)
+                                        }
+                                        (None, _) => datafusion::common::stats::Precision::Absent,
+                                    },
+                                    // distinct_count：跨块求和恒 Inexact（每块独立去重，跨块重复值双计）
+                                    distinct_count: match distinct {
+                                        Some(d) => {
+                                            datafusion::common::stats::Precision::Inexact(d as usize)
+                                        }
+                                        None => datafusion::common::stats::Precision::Absent,
+                                    },
+                                    ..Default::default()
+                                }
+                            })
+                            .collect();
                     }
                 }
             }
-            stats.column_statistics = nulls
-                .into_iter()
-                .map(|n| datafusion::common::stats::ColumnStatistics {
-                    null_count: datafusion::common::stats::Precision::Exact(n),
-                    ..Default::default()
-                })
-                .collect();
-        }
         }
         Ok(Arc::new(stats))
     }

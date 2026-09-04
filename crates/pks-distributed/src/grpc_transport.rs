@@ -99,12 +99,14 @@ pub trait RpcHandler: Send + Sync {
 ///
 /// P3：可选 SM9 节点签名认证（通过 `with_auth()` 注入）。
 pub struct GrpcTransport {
+    #[allow(dead_code)] // 签名/路由预留（P3 节点签名接线待用）
     local_id: NodeId,
     /// peer 地址 map
     peer_addrs: HashMap<NodeId, String>,
     /// HTTP 客户端（HTTP/2）
     client: reqwest::blocking::Client,
     /// RPC 超时
+    #[allow(dead_code)] // client 构建时已固化超时；字段保留作配置镜像
     timeout: Duration,
     /// P3：节点 SM9 认证器（None = 禁用节点签名，兼容现有单测）
     node_auth: NodeAuthOpt,

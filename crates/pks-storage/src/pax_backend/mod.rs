@@ -106,14 +106,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 ///
 /// get/scan 命中 bitcask 时 touch，旋转前检查 is_hot。
 /// 热的保留在行存（点查快），冷的旋转到列存（省空间）。
+/// Phase 6 学习率机制未接线（现状由 hot_region.rs 承担热度追踪）；保留数据结构
+/// 供后续表级旋转策略演进。
+#[allow(dead_code)]
 #[derive(Clone, Default)]
 pub(crate) struct TableHeat {
     /// 热区命中次数（get/scan 查到 bitcask 数据时 +1）
+    #[allow(dead_code)]
     access_count: u64,
     /// 最近一次命中时间（epoch ms）
+    #[allow(dead_code)]
     last_access_ms: u64,
 }
 
+#[allow(dead_code)]
 impl TableHeat {
     /// 距上次访问的秒数
     fn age_seconds(&self, now_ms: u64) -> u64 {
@@ -134,7 +140,8 @@ impl TableHeat {
     }
 }
 
-/// 获取当前 epoch 毫秒
+/// 获取当前 epoch 毫秒（TableHeat 配套；hot_region.rs 有独立同名实现）
+#[allow(dead_code)]
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

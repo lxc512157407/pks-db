@@ -254,7 +254,6 @@ impl IntentPolicyStore {
         if self.storage.scan(SYS_INTENT_POLICY).is_err() {
             self.storage.create_table(&entity)?;
         }
-        let now = unix_now();
         let policy_json = serde_json::to_value(policy)
             .map_err(|e| crate::error::PksError::ValidationError(format!(
                 "intent policy serialize failed: {e}"

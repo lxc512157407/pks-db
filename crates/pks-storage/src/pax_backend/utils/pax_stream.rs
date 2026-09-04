@@ -13,9 +13,13 @@
 //! 布局与 flush_table_to_file_with 逐字节对齐（header + 字段名表 + 块序列 +
 //! 尾部 0x00），产物可被 `load_table_from_file` / `open_path` 直接读取。
 //!
-//! 旁车索引 `<table>.pax.idx`（v1）：逐块 `[offset u64][row_count u32]
-//! [key_min i64][key_max i64]`，28B/块——供 plan36 S2 惰性扫描随机定位与
-//! key 区间剪枝（列级 zone map 剪枝留给 idx v2 扩展，v1 先不解压跳块）。
+//! 旁车索引 `<table>.pax.idx`：
+//! - v1：逐块 `[offset u64][row_count u32][key_min i64][key_max i64]`，28B/块
+//! - v2（plan44 W1）：基表（同 v1）+ 尾部追加统计节 `PXS1` magic，每块每列
+//!   `[null u64][distinct u64]`——供 LazyPaxSource 免解压聚合 null_count，
+//!   规划期消除 Q2/Q19 的 15~25ms 统计税。min/max 按列存储但当前不聚合
+//!   （plan43 E2 落地时再用）。大 SF 自动落精简档（仅 null/distinct，
+//!   块数超阈值切换）。
 
 use std::fs::File;
 use std::io::{self, BufWriter, Seek, Write};
@@ -30,9 +34,12 @@ use pks_common::entity::EntityDef;
 use super::pax_io::{PAX_MAGIC, PAX_VERSION, CompressionAlgo, write_pax_block_with};
 
 const PXI_MAGIC: &[u8; 4] = b"PXI1";
-const PXI_VERSION: u32 = 1;
+const PXI_VERSION: u32 = 2; // v2: 追加统计节（null_count + distinct_count per block per column）
 /// PaxFileHeader 的打包尺寸（magic 4 + 4×u32 + reserved 12）
 const PAX_HEADER_SIZE: usize = 32;
+
+/// idx v2 统计节 magic
+const PXS_MAGIC: u32 = 0x50585331; // "PXS1"
 
 /// 流式 .pax 表 writer。
 ///
@@ -52,6 +59,13 @@ pub struct PaxStreamTableWriter {
     next_offset: u64,
     /// .pax 本体路径（finish 时目录项 sync 用）
     path: std::path::PathBuf,
+    /// idx v2 统计节临时文件（逐块流式写，内存界=单块，finish 时 append 回 idx）
+    /// mode=1 全量（null/distinct/cv min/max）/ mode=2 精简（仅 null/distinct）
+    stats_tmp: Option<BufWriter<File>>,
+    stats_mode: u8,
+    num_columns: usize,
+    /// 统计节文件路径（finish 时清理）
+    stats_tmp_path: std::path::PathBuf,
 }
 
 impl PaxStreamTableWriter {
@@ -67,6 +81,11 @@ impl PaxStreamTableWriter {
     ) -> io::Result<Self> {
         let expected_blocks = total_rows.div_ceil(BLOCK_SIZE as u64) as u32;
         let num_columns = entity.fields.len() as u32;
+
+        // idx v2 统计节：块数阈值决定落全量档还是精简档
+        // plan44 W1：大 SF 只留 null/distinct，idx 体量可控（SF=300 45MB vs 162MB）
+        const STATS_FULL_THRESHOLD: u32 = 100_000; // 100K 块以下落全量，以上落精简
+        let stats_mode = if expected_blocks <= STATS_FULL_THRESHOLD { 1u8 } else { 2u8 };
 
         let mut w = BufWriter::new(File::create(path)?);
         // header（逐字段写，与 write_header 一致，避免 packed struct 引用 UB）
@@ -100,6 +119,16 @@ impl PaxStreamTableWriter {
             None
         };
 
+        // idx v2 统计节临时文件（idx 写入开启时才有意义）
+        let stats_tmp = if write_idx {
+            let stats_path = path.with_extension("pax.idx.stats.tmp");
+            let f = File::create(&stats_path)?;
+            Some(BufWriter::new(f))
+        } else {
+            None
+        };
+        let stats_tmp_path = path.with_extension("pax.idx.stats.tmp");
+
         let names_bytes: usize = entity.fields.iter().map(|f| 4 + f.name.len()).sum();
         Ok(Self {
             w,
@@ -111,6 +140,10 @@ impl PaxStreamTableWriter {
             expected_blocks,
             next_offset: (PAX_HEADER_SIZE + names_bytes) as u64,
             path: path.to_path_buf(),
+            stats_tmp,
+            stats_mode,
+            num_columns: num_columns as usize,
+            stats_tmp_path,
         })
     }
 
@@ -154,6 +187,37 @@ impl PaxStreamTableWriter {
         let key_min = block.keys.iter().copied().min().unwrap_or(0);
         let key_max = block.keys.iter().copied().max().unwrap_or(0);
 
+        // idx v2 统计节：本块每列 [has u8][null u64][distinct u64]（+ 全量档 cv min/max）
+        // 先写临时文件再 append 回 idx（统计节必须在全部基表条目之后）。
+        // zone_map 是 compute_zone_map 的物化期真值；全 null 列无 zone_map
+        //（min/max 无意义）——has=0 诚实降级，读侧该列统计 Absent。
+        if let Some(stats) = self.stats_tmp.as_mut() {
+            for col in &block.columns {
+                match &col.zone_map {
+                    Some(zm) => {
+                        stats.write_all(&[1u8])?;
+                        stats.write_all(&(zm.null_count as u64).to_le_bytes())?;
+                        stats.write_all(&(zm.distinct_count as u64).to_le_bytes())?;
+                        if self.stats_mode == 1 {
+                            let mut cv_buf = Vec::new();
+                            super::pax_io::write_cv_to_vec(&mut cv_buf, &zm.min);
+                            super::pax_io::write_cv_to_vec(&mut cv_buf, &zm.max);
+                            stats.write_all(&(cv_buf.len() as u32).to_le_bytes())?;
+                            stats.write_all(&cv_buf)?;
+                        }
+                    }
+                    None => {
+                        stats.write_all(&[0u8])?;
+                        if self.stats_mode == 2 {
+                            // 精简档条目定长 17B：has=0 时仍需填充 null/distinct 占位
+                            stats.write_all(&0u64.to_le_bytes())?;
+                            stats.write_all(&0u64.to_le_bytes())?;
+                        }
+                    }
+                }
+            }
+        }
+
         write_pax_block_with(&mut self.w, &block, self.algo)?;
         self.w.flush()?; // 块边界 flush：stream_position 反映真实文件偏移（idx 记账依赖）
         let end = self.w.stream_position()?;
@@ -169,7 +233,7 @@ impl PaxStreamTableWriter {
         Ok(())
     }
 
-    /// 收尾：刷残余 buffer 块 → 尾部 0x00（显式无聚类键）→ fsync。
+    /// 收尾：刷残余 buffer 块 → 尾部 0x00（显式无聚类键）→ 追加统计节 → fsync。
     /// 校验实际块数 == 预计算块数（total_rows 传错 = 数据集损坏，立即暴露）。
     pub fn finish(mut self) -> io::Result<u32> {
         // 残余 < BLOCK_SIZE 行：同一构块函数直出（与 push_row 攒满路径同源）
@@ -194,10 +258,29 @@ impl PaxStreamTableWriter {
         self.w.write_all(&[0x00])?; // 聚类键 TLV：显式无键（与 write_cluster_trailer(None) 一致）
         self.w.flush()?;
         self.w.get_ref().sync_data()?;
+
+        // idx v2：追加统计节 magic + mode + num_columns，然后 append 临时统计文件
         if let Some(mut idx) = self.idx.take() {
+            // 统计节头
+            idx.write_all(&PXS_MAGIC.to_le_bytes())?;
+            idx.write_all(&self.stats_mode.to_le_bytes())?;
+            idx.write_all(&[0u8; 3])?; // pad
+            idx.write_all(&(self.num_columns as u32).to_le_bytes())?;
+            // append 临时统计文件内容
+            if let Some(mut stats) = self.stats_tmp.take() {
+                stats.flush()?;
+                stats.get_ref().sync_data()?;
+                drop(stats); // 释放文件句柄
+                // 读取临时文件并 append 到 idx
+                let stats_bytes = std::fs::read(&self.stats_tmp_path)?;
+                idx.write_all(&stats_bytes)?;
+                // 删除临时文件（ignore error——文件系统会自动清理）
+                let _ = std::fs::remove_file(&self.stats_tmp_path);
+            }
             idx.flush()?;
             idx.get_ref().sync_data()?;
         }
+
         // 最终目录项钉住（create 时 sync 过，这里覆盖全生命周期写入完成态；
         // Windows 上目录句柄 sync 为 no-op，Linux 上保证写入持久）。
         super::pax_io::sync_parent_dir(&self.path);
@@ -215,7 +298,8 @@ impl PaxStreamTableWriter {
     }
 }
 
-/// 读取 .pax.idx v1：返回逐块 `(offset, row_count, key_min, key_max)`。
+/// 读取 .pax.idx：返回逐块 `(offset, row_count, key_min, key_max)`。
+/// v2 文件另含统计节，调用方用 [`read_pax_idx_stats`] 获取聚合统计。
 /// 文件不存在返回 None（惰性扫描方自行顺序解析）。
 pub fn read_pax_idx(path: &Path) -> io::Result<Option<Vec<(u64, u32, i64, i64)>>> {
     let bytes = match std::fs::read(path) {
@@ -230,7 +314,7 @@ pub fn read_pax_idx(path: &Path) -> io::Result<Option<Vec<(u64, u32, i64, i64)>>
         ));
     }
     let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
-    if version != PXI_VERSION {
+    if version != 1 && version != PXI_VERSION {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("pax.idx: unsupported version {version}"),
@@ -252,6 +336,104 @@ pub fn read_pax_idx(path: &Path) -> io::Result<Option<Vec<(u64, u32, i64, i64)>>
             i64::from_le_bytes(bytes[p + 12..p + 20].try_into().unwrap()),
             i64::from_le_bytes(bytes[p + 20..p + 28].try_into().unwrap()),
         ));
+    }
+    Ok(Some(out))
+}
+
+/// idx v2 聚合统计（每列一份，按实体字段位索引）
+#[derive(Debug, Clone, Default)]
+pub struct IdxColumnStats {
+    /// 全表 null 数（含全 null 列贡献）
+    pub null_count: u64,
+    /// 跨块 distinct_count 求和（每块独立去重，跨块上界——Inexact）
+    pub distinct_sum: u64,
+    /// 本列有统计的块数（全 null 列 has=0，贡献为 0；供调试/校验）
+    pub blocks_with_stats: u64,
+}
+
+/// 解析 idx v2 统计节，单遍聚合为每列汇总（不留逐块明细）。
+/// v1 文件或统计节损坏 → None（降级，调用方按"无统计"处理，不报错）。
+///
+/// 统计节布局（在 12B 头 + count×28B 基表之后）：
+/// `[PXS1 magic u32][mode u8][pad 3B][num_columns u32]`
+/// mode=1（全量）: count × num_columns × `[has u8][null u64][distinct u64]`
+///                 + has=1 时 `[tail_len u32][cv min][cv max]`
+/// mode=2（精简）: count × num_columns × `[has u8][null u64][distinct u64]`
+pub fn read_pax_idx_stats(
+    path: &Path,
+    num_blocks: usize,
+    num_columns: usize,
+) -> io::Result<Option<Vec<IdxColumnStats>>> {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if bytes.len() < 12 || &bytes[0..4] != PXI_MAGIC {
+        return Ok(None); // 交给 read_pax_idx 报错；本函数只读统计节
+    }
+    let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+    if version < 2 {
+        return Ok(None); // v1 无统计节
+    }
+    let count = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    if count != num_blocks {
+        return Ok(None); // 与文件头不一致，交 read_pax_idx 交叉校验
+    }
+    let base_end = 12 + count * 28;
+    if bytes.len() < base_end + 12 {
+        return Ok(None); // 统计节头都放不下
+    }
+    // 统计节头
+    if u32::from_le_bytes(bytes[base_end..base_end + 4].try_into().unwrap()) != PXS_MAGIC {
+        return Ok(None); // 非 PXS1 magic——旧 v2 或损坏，降级
+    }
+    let mode = bytes[base_end + 4];
+    let file_num_columns =
+        u32::from_le_bytes(bytes[base_end + 8..base_end + 12].try_into().unwrap()) as usize;
+    if file_num_columns != num_columns {
+        return Ok(None); // 列数与 schema 不符，降级
+    }
+    if mode != 1 && mode != 2 {
+        return Ok(None);
+    }
+
+    let mut out = vec![IdxColumnStats::default(); num_columns];
+    let mut pos = base_end + 12;
+    for _b in 0..count {
+        for col in 0..num_columns {
+            if pos >= bytes.len() {
+                return Ok(None); // 截断
+            }
+            let has = bytes[pos];
+            pos += 1;
+            if has == 0 {
+                if mode == 2 {
+                    pos += 16; // 精简档 has=0 也有 16B 占位
+                }
+                continue;
+            }
+            if pos + 16 > bytes.len() {
+                return Ok(None);
+            }
+            let null = u64::from_le_bytes(bytes[pos..pos + 8].try_into().unwrap());
+            let distinct = u64::from_le_bytes(bytes[pos + 8..pos + 16].try_into().unwrap());
+            pos += 16;
+            out[col].null_count += null;
+            out[col].distinct_sum += distinct;
+            out[col].blocks_with_stats += 1;
+            if mode == 1 {
+                if pos + 4 > bytes.len() {
+                    return Ok(None);
+                }
+                let tail_len =
+                    u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
+                pos += 4 + tail_len; // 跳过 cv min/max（E2 落地时再解析）
+                if pos > bytes.len() {
+                    return Ok(None);
+                }
+            }
+        }
     }
     Ok(Some(out))
 }

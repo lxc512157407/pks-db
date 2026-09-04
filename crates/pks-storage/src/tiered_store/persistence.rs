@@ -10,6 +10,7 @@
 //! - `LocalFileBlockPersistence`：`{data_dir}/cold/{table}/{block_idx}.blk`
 //! - `ObjectStoreBlockPersistence`：`{prefix}/{table}/{block_idx}.blk`（S3 object key）
 //! - `SharedWalBlockPersistence`：编码进 WAL key（`__cold_block__:{table}:{idx}`）
+//! - 存算分离 RPC 转发（真身在根包 `distributed::tiered_rpc`，见 backends/mod.rs 注释）
 //!
 //! 这样不同表的块互不干扰，对象存储可按表前缀分区列出/清理。
 

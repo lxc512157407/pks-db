@@ -116,13 +116,15 @@ impl GcWorker {
     /// 不依赖具体的 RegionManager 类型，通过回调函数实现检查与压缩。
     /// - `check_fn`: 返回 true 表示需要 GC
     /// - `compact_fn`: 执行压缩
+    ///
     /// 审计 AUDIT-2026-08-10-BATCH4-1.5：start_with_callbacks 模式设计
-    /// 状态：⚠️ 已确认（设计约束，非阻塞）
-    /// 原因：回调模式不依赖 RegionManager，check_fn/compact_fn 由外部注入。
-    ///       gc_counter 按表名聚合，回调模式下表名固定为 "callback"，无法区分具体表。
-    ///       这是为单 RegionManager 架构（如 PksEngine）提供的简化模式。
-    /// 修复方向：当前产品仅用于 Embedded 单表场景，不构成问题；
-    ///       若需多表精确统计，应切换到 RegionManager 模式。
+    ///
+    /// - 状态：⚠️ 已确认（设计约束，非阻塞）
+    /// - 原因：回调模式不依赖 RegionManager，check_fn/compact_fn 由外部注入。
+    ///   gc_counter 按表名聚合，回调模式下表名固定为 "callback"，无法区分具体表。
+    ///   这是为单 RegionManager 架构（如 PksEngine）提供的简化模式。
+    /// - 修复方向：当前产品仅用于 Embedded 单表场景，不构成问题；
+    ///   若需多表精确统计，应切换到 RegionManager 模式。
     pub fn start_with_callbacks(
         check_fn: Arc<dyn Fn() -> bool + Send + Sync>,
         compact_fn: Arc<dyn Fn() + Send + Sync>,

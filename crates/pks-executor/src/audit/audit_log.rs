@@ -213,6 +213,15 @@ impl AuditLogManager {
         // max_entries 单独 >0 也生效（嵌入式条数上限场景，见
         // docs/reports/soak-dual-baseline-20260901.md §五 P0-③）。
         if config.retention_days == 0 && config.max_entries == 0 {
+            // plan45 S1：双 0 = 审计热表无限累积（v6 soak 死因的默认面；访问
+            // 记录与审计同池同界，量级更大——每请求一条含读/失败）。保留
+            // "全量保留"合规语义不打断行为，但显式 WARN——夜巡 transcript
+            // 是事实源，长驻场景缺 GC 必在死前被看见。
+            tracing::warn!(
+                "审计 GC 未配置（retention_days=0, max_entries=0）：审计热表（含访问记录，\
+                 同池）将无限累积。定价参考 ~0.11MB/条（10000 条≈1.1GB）。长驻场景建议\
+                 pks.toml 配置任一阈值 >0；合规要求全量保留则忽略本警告"
+            );
             return None;
         }
         Some(RetentionConfig {
@@ -1509,6 +1518,18 @@ mod tests {
         assert_eq!(cfg.retention_days, 0, "默认 retention_days 应为 0");
         assert!(AuditLogManager::retention_from_config(&cfg).is_none());
         assert!(mgr.gc_handle.is_none(), "retention_days=0 不应有 GC 线程");
+    }
+
+    /// plan45 S1 对照面：任一阈值 >0 → Some（WARN 只在双 0 分支，行为面
+    /// 双向断言——max_entries 单独生效是 soak 双基线报告 §五 P0-③ 语义）。
+    #[test]
+    fn test_retention_any_threshold_enables_gc() {
+        let mut cfg = crate::config::AuditConfig::default();
+        cfg.max_entries = 5000;
+        assert!(AuditLogManager::retention_from_config(&cfg).is_some());
+        let mut cfg2 = crate::config::AuditConfig::default();
+        cfg2.retention_days = 7;
+        assert!(AuditLogManager::retention_from_config(&cfg2).is_some());
     }
 
     #[test]

@@ -144,7 +144,7 @@ pub async fn read_excel(
 
     // 数据行（跳过表头）
     let data_rows = &rows[1..];
-    let num_rows = data_rows.len();
+    let _num_rows = data_rows.len(); // 预留（行数上报接线中）
     let num_cols = headers.len();
 
     // 推断每列类型 + 构建 Arrow 数组

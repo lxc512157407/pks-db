@@ -645,7 +645,9 @@ fn shared_chunk_column(
     if !col_block.pending.is_empty() {
         return None;
     }
-    let nulls = Arc::new(col_block.null_bitmap.clone());
+    let nulls = std::sync::Arc::new(pks_common::storage_backend::NullMask::new(
+        col_block.null_bitmap.clone(),
+    ));
     Some(match &col_block.data {
         TC::I64(v) | TC::Time(v) | TC::Timestamp(v) => ChunkColumn::SharedI64 {
             values: Arc::clone(v),
@@ -758,7 +760,7 @@ fn gather_typed_column(
         return ChunkColumn::Decimal128 {
             values,
             scale,
-            nulls,
+            nulls: nulls.into(),
         };
     }
 
@@ -789,7 +791,10 @@ fn gather_typed_column(
                 nulls.push(null_bitmap.get(o).copied().unwrap_or(true));
                 values.push(v.get(o).copied().unwrap_or(false));
             }
-            ChunkColumn::Bool { values, nulls }
+            ChunkColumn::Bool {
+                values,
+                nulls: nulls.into(),
+            }
         }
         // ── Str → VarStr（原文）──
         TC::Str(v) => gather_varstr(v.len(), null_bitmap, live, |o| {
@@ -955,7 +960,10 @@ fn gather_i4_nibble(
         };
         values.push(v);
     }
-    ChunkColumn::I64 { values, nulls }
+    ChunkColumn::I64 {
+        values,
+        nulls: nulls.into(),
+    }
 }
 
 /// 变长字符串列批量 gather（Str 原文 / Bytes hex 文本 → 单缓冲 VarStr）。
@@ -982,7 +990,7 @@ fn gather_varstr(
     ChunkColumn::VarStr {
         bytes,
         offsets,
-        nulls,
+        nulls: nulls.into(),
     }
 }
 
@@ -999,7 +1007,10 @@ fn gather_signed<T: Copy>(
         nulls.push(null_bitmap.get(o).copied().unwrap_or(true));
         values.push(v.get(o).map(|&x| cast(x)).unwrap_or(0));
     }
-    pks_common::storage_backend::ChunkColumn::I64 { values, nulls }
+    pks_common::storage_backend::ChunkColumn::I64 {
+        values,
+        nulls: nulls.into(),
+    }
 }
 
 /// 无符号整数列批量 gather（U8~U64 → U64）
@@ -1015,7 +1026,10 @@ fn gather_unsigned<T: Copy>(
         nulls.push(null_bitmap.get(o).copied().unwrap_or(true));
         values.push(v.get(o).map(|&x| cast(x)).unwrap_or(0));
     }
-    pks_common::storage_backend::ChunkColumn::U64 { values, nulls }
+    pks_common::storage_backend::ChunkColumn::U64 {
+        values,
+        nulls: nulls.into(),
+    }
 }
 
 /// 浮点列批量 gather（F32/F64 → F64）
@@ -1031,5 +1045,8 @@ fn gather_f64<T: Copy>(
         nulls.push(null_bitmap.get(o).copied().unwrap_or(true));
         values.push(v.get(o).map(|&x| cast(x)).unwrap_or(0.0));
     }
-    pks_common::storage_backend::ChunkColumn::F64 { values, nulls }
+    pks_common::storage_backend::ChunkColumn::F64 {
+        values,
+        nulls: nulls.into(),
+    }
 }

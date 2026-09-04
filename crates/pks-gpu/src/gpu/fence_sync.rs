@@ -175,6 +175,7 @@ impl FenceSync {
 // 非 GPU feature 下提供空实现占位
 #[cfg(not(feature = "gpu"))]
 pub struct FenceSync {
+    #[allow(dead_code)] // 占位核心（non-gpu 路径无状态机语义）
     core: FenceSyncCore,
 }
 

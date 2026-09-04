@@ -81,7 +81,7 @@ impl WalOp {
 ///   - insert 撤销：`insert:{table}\x00{key}`，`old_bytes` 为空
 ///   - update/delete 撤销：`{table}\x00{key}`，`old_bytes` 为写入前旧值
 #[derive(Debug, Clone)]
-pub(crate) struct UndoEntry {
+pub struct UndoEntry {
     pub snapshot_key: String,
     pub old_bytes: Vec<u8>,
 }
@@ -623,6 +623,7 @@ impl TxnJournal {
 
         #[derive(serde::Deserialize)]
         struct LegacyTxnRecord {
+            #[allow(dead_code)] // 迁移判读只消费 status/undo；txn_id 仅日志排查用
             txn_id: String,
             #[allow(dead_code)]
             status: LegacyStatus, // 旧字段：只有非 Committed 才迁移

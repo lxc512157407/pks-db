@@ -516,6 +516,9 @@ sqllogictest = "0.29.1"
 arrow-ipc = { version = "59" }
 arrow-array = { version = "59" }
 arrow-schema = { version = "59" }
+# S7 SLT 语料搬运器（tests/slt_corpus_runner.rs）：DataFusion RecordBatch 值渲染
+# （ArrayFormatter 保证 Decimal/Date/Timestamp 形态；版本须与 datafusion 55 的 arrow 59 对齐）
+arrow-cast = { version = "59" }
 base64 = "0.22"
 
 [build-dependencies]

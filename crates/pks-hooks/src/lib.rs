@@ -30,6 +30,7 @@
 //! 本模块是统一 trait。原 4 个散落的 before/after trait
 //! （`LeaderDmlBeforeHook`/`LeaderDmlAfterHook`/`ApplyBeforeHook`/`ApplyAfterHook`
 //! + `HookManager`）已删除，逻辑内联进 `adapters.rs` 的 PksHook 实现。
+//!
 //! 仅保留两个仍是"被包装对象"而非待迁出旧 trait：
 //! - `WriteLogger`（`auth/leader_dml_hooks.rs`）：审计 logger 插件 trait，被本模块
 //!   的审计适配器持有；

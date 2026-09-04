@@ -5963,6 +5963,7 @@ dependencies = [
  "arc-swap",
  "argon2",
  "arrow-array 59.2.0",
+ "arrow-cast 59.2.0",
  "arrow-ipc 59.2.0",
  "arrow-schema 59.2.0",
  "async-trait",

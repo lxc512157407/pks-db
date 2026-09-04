@@ -5,10 +5,12 @@
 //! - `txn_journal.rs` 有 8 个单元测试（begin/undo/commit/rollback/replay/compact/migration）
 //! - `crash_recovery.rs` 无独立测试（依赖集成测试）
 //! - `backend_helpers.rs` 的 commit/rollback 无单测（依赖 DSQP 集成）
+//!
 //! 补齐建议（TODO 标记，待后续专项处理）：
 //!   1. recover_pending_txns 注入假 engine，验证 undo 顺序
 //!   2. commit_impl 注入假 journal，验证 WAL 顺序（mark_committed 在 flush 前）
 //!   3. update_many_with_txn_impl 并发 10 线程同 key，验证 no-lost-update
+//!
 //! 当前项目采用"集成测试为主、单测为辅"策略，DSQP executor 层已覆盖大部分场景。
 //! 若后续引入 property-based testing（proptest），应优先覆盖 crash_recovery 路径。
 //!
@@ -64,6 +66,7 @@ impl BitcaskBackend {
     /// - 幂等：engine.remove/insert 本身幂等；record_cache.remove/insert 在相同 key+value 下
     ///   幂等（Arc<Row> 同一指针）。唯一非严格幂等的是 `failed_count` 累加，但该计数仅用于
     ///   最终日志，不影响恢复语义。
+    ///
     /// 结论：当前实现已满足崩溃恢复正确性。
     pub fn recover_pending_txns(&self) -> PksResult<()> {
         let pending = match self.collect_pending_undo() {

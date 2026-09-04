@@ -137,6 +137,8 @@ mod config_holder;
 mod table_handles;
 pub mod learner;
 pub use learner::{NoopUnifiedLearner, TableStatsSnapshot, UnifiedLearner};
+/// plan45 S4a：全局内存仲裁记账骨架（零降级，只可观测；S4b/c 分期接降级）。
+pub mod memory_arbiter;
 #[cfg(feature = "vector-search")]
 mod vector_persist;
 

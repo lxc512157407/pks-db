@@ -153,6 +153,8 @@ pub mod storage {
     }
     #[cfg(feature = "mat-view")]
     pub mod materialized_view_helpers {
+        // 路径兼容锚点（当前库内无消费者，迁移期保留）
+        #[allow(unused_imports)]
         pub use pks_matview::materialized_view_helpers::*;
     }
     #[cfg(feature = "spatial")]

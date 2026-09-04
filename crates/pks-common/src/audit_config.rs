@@ -25,12 +25,12 @@ pub struct AuditConfig {
     pub fsync_interval_secs: u64,
     /// 审计日志保留天数（默认 0 = 禁用按天保留）。
     ///
-    /// >0 时启动后台 GC 线程：超期记录先归档到 WORM 文件（保留完整 SM3 哈希链），
+    /// `>0` 时启动后台 GC 线程：超期记录先归档到 WORM 文件（保留完整 SM3 哈希链），
     /// 再从热表删除。热表 verify_audit_chain 从 head_hash 开始校验（链不断裂）。
     pub retention_days: u64,
     /// 热表条数上限（默认 0 = 不限）。
     ///
-    /// >0 时与 retention_days 共用同一 GC 线程：热表条数超限即按 key 升序
+    /// `>0` 时与 retention_days 共用同一 GC 线程：热表条数超限即按 key 升序
     /// FIFO 驱逐（同样先归档 WORM 再删）。嵌入式长驻场景按实测 0.11MB/条
     /// 量级定价：10000 条 ≈ 1.1GB，1000 条 ≈ 110MB。
     /// 两者都为 0 时无 GC 线程（与历史行为一致——注意无限累积风险，

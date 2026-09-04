@@ -18,6 +18,10 @@ use smallvec::SmallVec;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// `prepare_update_row` 的产出：(key_bytes, sealed_data, key)——
+/// 分别供 engine.insert_many 与 record_cache 消费。
+type PreparedUpdateRow = (Vec<u8>, Vec<u8>, i64);
+
 impl BitcaskBackend {
     /// 更新记录
     pub(crate) fn update_impl(
@@ -128,7 +132,7 @@ impl BitcaskBackend {
         let schema_available = self.is_schema_registered(table);
 
         // 阶段1：批量读取旧行 + 应用更新 + 序列化
-        let mut pairs: Vec<(Vec<u8>, Vec<u8>, i64)> = Vec::with_capacity(keys.len());
+        let mut pairs: Vec<PreparedUpdateRow> = Vec::with_capacity(keys.len());
         let mut updated_rows: Vec<(i64, Row)> = Vec::with_capacity(keys.len());
 
         for &key in keys {
@@ -171,7 +175,7 @@ impl BitcaskBackend {
     }
 
     /// 阶段1 单行处理：读取旧行 → 保存事务快照 → 反序列化 → 应用更新 → 序列化 → seal。
-    /// 返回 `((key_vec, sealed_data, key), row)`，分别用于 insert_many 与 record_cache。
+    /// 返回 `(PreparedUpdateRow, row)`，分别用于 insert_many 与 record_cache。
     fn prepare_update_row(
         &self,
         table: &str,
@@ -180,7 +184,7 @@ impl BitcaskBackend {
         txn_id: Option<&str>,
         field_names: &Arc<Vec<String>>,
         schema_available: bool,
-    ) -> PksResult<((Vec<u8>, Vec<u8>, i64), Row)> {
+    ) -> PksResult<(PreparedUpdateRow, Row)> {
         let key_bytes = key.to_le_bytes();
 
         // 一次读取，复用于快照 + 反序列化（原来调用了两次 engine.get）

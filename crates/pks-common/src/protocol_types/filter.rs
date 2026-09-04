@@ -470,6 +470,7 @@ fn try_nor_op(
 /// - 若降级为 `Error`，需要新增 FilterOp::Error 变体并修改所有 match 点（影响面大）
 /// - 若降级为 `NeverMatch`（永不匹配），用户得不到任何反馈，难以诊断查询问题
 /// - `Eq(Null)` 在"可能误匹配少量 null 行"和"调用方零改动"之间取平衡
+///
 /// 上层应在解析阶段校验类型，避免将错误过滤器传入生产路径。
 #[allow(clippy::cognitive_complexity)]
 fn build_simple_op(op_key: &str, op: &Value) -> FilterOp {

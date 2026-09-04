@@ -260,7 +260,7 @@ impl UserRegistry {
             .filter(|c| c.user_id == user_id)
             .cloned()
             .collect();
-        v.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+        v.sort_by_key(|c| c.created_at);
         v
     }
 

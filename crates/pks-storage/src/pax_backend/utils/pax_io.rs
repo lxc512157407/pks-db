@@ -88,6 +88,10 @@ pub(crate) const PHYS_BYTES: u8 = 11;
 /// v4 帧 enc_tag（复用列帧 enc_tag 空间；6/7 未被老格式占用）
 pub(crate) const ENC_TAG_V4_FIXED: u32 = 6;
 pub(crate) const ENC_TAG_V4_VAR: u32 = 7;
+/// plan43 E3：v4 字典帧（低 NDV 串列）。regions = [bitmap][codebook][codes]；
+/// 码本自描述 [distinct:u32] + 每条 [len:u32][bytes]，codes = n×u8。
+/// 启用条件：Str backing 且 distinct ≤ 256（u8 码 0..=255）且体积优于 V4_VAR 方案。
+pub(crate) const ENC_TAG_V4_DICT: u32 = 9;
 /// plan38 S1：FOR+bitpack 定宽帧（enc_tag=8）。帧体与 v4-fixed 同构
 /// （phys/width + validity region + data region + zone_map），但 data
 /// region 为 `[base:width 字节][bit_width:u8][bitpacked 码流]`——值 v_i
@@ -310,6 +314,68 @@ fn typed_var_raw(data: &crate::columnar_store::types::TypedColumn) -> Option<(u8
     Some((phys, offsets_raw, vlb.raw_bytes().to_vec()))
 }
 
+/// plan43 E3：低 NDV 串列字典化 → (phys, 码本 region, 码流 region)；None =
+/// 不适用（非 Str / distinct>255 / 体积不占优——三者任一即回落 V4_VAR）。
+///
+/// 码本 region 布局：[distinct:u32][每条 [len:u32][bytes]]（首现序编号）；
+/// 码流 = n×u8（null 行按 validity 屏蔽，码位填 0 占位）。null 行串值不进
+/// 码本（写侧跳过），读侧不查表直接置 null——与 v4 族 validity 语义一致。
+fn try_dict_raw(
+    data: &crate::columnar_store::types::TypedColumn,
+    null_bitmap: &[bool],
+) -> Option<(u8, Vec<u8>, Vec<u8>)> {
+    use crate::columnar_store::types::TypedColumn;
+    use std::collections::HashMap;
+    let vlb = match data {
+        TypedColumn::Str(v) => v.as_ref(),
+        _ => return None,
+    };
+    let n = vlb.len();
+    let offs = vlb.offsets();
+    let bytes = vlb.raw_bytes();
+
+    // 单遍建码本：首现序编号（u8 上限 255 = 256 个 distinct）
+    let mut dict: HashMap<Vec<u8>, u8> = HashMap::new();
+    let mut codebook: Vec<Vec<u8>> = Vec::new();
+    let mut codes = vec![0u8; n];
+    for i in 0..n {
+        if null_bitmap.get(i).copied().unwrap_or(false) {
+            continue; // null 行：码位保持 0 占位，读侧按 validity 置 null
+        }
+        let (s, e) = (offs[i] as usize, offs[i + 1] as usize);
+        let val = &bytes[s..e];
+        let next_code = codebook.len() as u16;
+        let code = match dict.get(val) {
+            Some(c) => *c,
+            None => {
+                if next_code > u8::MAX as u16 {
+                    return None; // distinct 超 255：整列回落 V4_VAR（不做半字典）
+                }
+                dict.insert(val.to_vec(), next_code as u8);
+                codebook.push(val.to_vec());
+                next_code as u8
+            }
+        };
+        codes[i] = code;
+    }
+
+    // 体积判定：字典方案（码本 + n 字节码流）须严格小于 V4_VAR 方案
+    // （(n+1)×4 offsets + 全量 bytes）——否则字典化只费 CPU 不省体积。
+    let dict_size = 4 + codebook.iter().map(|v| 4 + v.len()).sum::<usize>() + n;
+    let var_size = (n + 1) * 4 + bytes.len();
+    if dict_size >= var_size {
+        return None;
+    }
+
+    let mut codebook_region = Vec::with_capacity(dict_size);
+    codebook_region.extend_from_slice(&(codebook.len() as u32).to_le_bytes());
+    for v in &codebook {
+        codebook_region.extend_from_slice(&(v.len() as u32).to_le_bytes());
+        codebook_region.extend_from_slice(v);
+    }
+    Some((PHYS_STR, codebook_region, codes))
+}
+
 /// 尝试把列块编码成 v4 帧（定宽/变长）。None = 不在覆盖集（罕见变体回退
 /// 老 tag 流路径）。
 fn try_build_v4_frame(col: &ColumnBlock) -> Option<Vec<u8>> {
@@ -339,6 +405,11 @@ fn try_build_v4_frame(col: &ColumnBlock) -> Option<Vec<u8>> {
         } else if let Some((phys, width, raw)) = typed_fixed_raw(&col.data) {
             regions.push(raw);
             (ENC_TAG_V4_FIXED, phys, width)
+        } else if let Some((phys, codebook, codes)) = try_dict_raw(&col.data, &col.null_bitmap) {
+            // plan43 E3：低 NDV 串列先试字典帧（体积占优才启用），不适用回落 V4_VAR
+            regions.push(codebook);
+            regions.push(codes);
+            (ENC_TAG_V4_DICT, phys, 0)
         } else if let Some((phys, offsets_raw, bytes_raw)) = typed_var_raw(&col.data) {
             regions.push(offsets_raw);
             regions.push(bytes_raw);
@@ -732,8 +803,8 @@ fn try_write_compressed<W: PaxBlockWriter>(
     w.write_all(&sealed)
 }
 
-/// 写 ColumnValue 到 Vec<u8>
-fn write_cv_to_vec(buf: &mut Vec<u8>, cv: &ColumnValue) {
+/// 写 ColumnValue 到 Vec<u8>（pub(crate)：idx v2 统计节复用同一 cv 编码）
+pub(crate) fn write_cv_to_vec(buf: &mut Vec<u8>, cv: &ColumnValue) {
     match cv {
         ColumnValue::Null => buf.push(CV_NULL),
         ColumnValue::I64(v) => {

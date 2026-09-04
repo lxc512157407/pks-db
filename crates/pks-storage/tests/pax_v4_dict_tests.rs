@@ -1,0 +1,185 @@
+//! plan43 E3：低 NDV 串列字典帧（ENC_TAG_V4_DICT=9）roundtrip 测试。
+//!
+//! 覆盖：低 NDV 值级保真、高 NDV 回落 V4_VAR（体积判定负例）、null 语义、
+//! distinct 边界（256=字典化 / 257=回落）、空列与单行、skip 路径（投影跳列）。
+
+use pks_common::storage_backend::VarLenBuffer;
+use pks_storage::columnar_store::types::TypedColumn;
+use pks_storage::columnar_store::{ColumnBlock, Encoding};
+use pks_storage::pax_backend::PaxBlock;
+use pks_storage::pax_backend::utils::{
+    read_pax_block_v3_parallel, skip_column_block_from_slice, write_pax_block_with,
+    CompressionAlgo,
+};
+use std::sync::Arc;
+
+/// 由值列表构造 Str 列（null 位以 None 表达）。
+fn str_col(vals: Vec<Option<&str>>) -> ColumnBlock {
+    let n = vals.len();
+    let mut vlb = VarLenBuffer::with_capacity(n);
+    let mut nulls = Vec::with_capacity(n);
+    for v in &vals {
+        match v {
+            Some(s) => {
+                vlb.push(s.as_bytes());
+                nulls.push(false);
+            }
+            None => {
+                vlb.push(b""); // 占位空串，null 位表达语义
+                nulls.push(true);
+            }
+        }
+    }
+    ColumnBlock {
+        data: TypedColumn::Str(Arc::new(vlb)),
+        pending: Vec::new(),
+        null_bitmap: nulls,
+        zone_map: None,
+        encoding: Encoding::Plain,
+        row_count: n,
+    }
+}
+
+fn make_block(col: ColumnBlock) -> (Vec<u8>, usize) {
+    let n = col.row_count;
+    let block = PaxBlock {
+        keys: (1..=n as i64).collect(),
+        columns: vec![col],
+        deleted: vec![false; n],
+        row_count: n,
+        bloom: None,
+        evicted: false,
+        estimated_size: 0,
+    };
+    let mut buf = Vec::new();
+    write_pax_block_with(&mut buf, &block, CompressionAlgo::None).expect("write block");
+    (buf, n)
+}
+
+/// 整块写→读 roundtrip，返回读回的唯一列。
+fn roundtrip(col: ColumnBlock) -> ColumnBlock {
+    let (buf, _) = make_block(col);
+    let (rb, _) = read_pax_block_v3_parallel(&buf, 1, None).expect("read block");
+    assert_eq!(rb.columns.len(), 1);
+    rb.columns.into_iter().next().unwrap()
+}
+
+/// 断言写侧选择的 enc_tag（定位到列帧首部读第 5..9 字节）。
+fn encoded_tag(col: ColumnBlock) -> u32 {
+    let (buf, n) = make_block(col);
+    let off = 4 + 4 + n * 8 + n; // crc + row_count + keys + deleted
+    u32::from_le_bytes(buf[off + 4..off + 8].try_into().unwrap())
+}
+
+fn assert_str_roundtrip(back: &ColumnBlock, expect: Vec<Option<&str>>) {
+    let TypedColumn::Str(vlb) = &back.data else {
+        panic!("读回应为 Str 变体");
+    };
+    assert_eq!(back.row_count, expect.len());
+    for (i, e) in expect.iter().enumerate() {
+        let is_null = back.null_bitmap.get(i).copied().unwrap_or(false);
+        match e {
+            None => assert!(is_null, "第 {i} 行应为 null"),
+            Some(s) => {
+                assert!(!is_null, "第 {i} 行不应为 null");
+                let (a, b) = (vlb.offsets()[i] as usize, vlb.offsets()[i + 1] as usize);
+                assert_eq!(
+                    &vlb.raw_bytes()[a..b],
+                    s.as_bytes(),
+                    "第 {i} 行值不保真"
+                );
+            }
+        }
+    }
+}
+
+/// 低 NDV（8 distinct × 512 行）→ 字典帧 + 值级保真。
+#[test]
+fn dict_roundtrip_low_ndv() {
+    let brands = ["Brand#12", "Brand#23", "Brand#34", "Brand#45",
+                  "Brand#56", "Brand#67", "Brand#78", "Brand#89"];
+    let vals: Vec<Option<&str>> =
+        (0..512).map(|i| Some(brands[i % brands.len()])).collect();
+    let col = str_col(vals.clone());
+    assert_eq!(encoded_tag(col), 9, "低 NDV 串列应走字典帧");
+    let back = roundtrip(str_col(vals.clone()));
+    assert_str_roundtrip(&back, vals);
+}
+
+/// 高 NDV（全唯一长串）→ 体积判定回落 V4_VAR，且 roundtrip 保真
+/// （顺带覆盖老 V4_VAR 帧在字典分支加入后的读路径不回归）。
+#[test]
+fn high_ndv_falls_back_to_v4_var() {
+    let vals: Vec<Option<&str>> = (0..200)
+        .map(|i| Some(Box::leak(format!("unique-string-value-{i}-padding").into_boxed_str()) as &str))
+        .collect();
+    let col = str_col(vals.clone());
+    assert_eq!(encoded_tag(col), 7, "全唯一串应回落 V4_VAR");
+    let back = roundtrip(str_col(vals.clone()));
+    assert_str_roundtrip(&back, vals);
+}
+
+/// null 混入：null 位保真、非 null 值保真（null 行不进码本）。
+#[test]
+fn dict_with_nulls() {
+    let vals: Vec<Option<&str>> = (0..300)
+        .map(|i| if i % 7 == 3 { None } else { Some(["ALPHA", "BETA", "GAMMA"][i % 3]) })
+        .collect();
+    let col = str_col(vals.clone());
+    assert_eq!(encoded_tag(col), 9);
+    let back = roundtrip(str_col(vals.clone()));
+    assert_str_roundtrip(&back, vals);
+}
+
+/// distinct 边界：256 个 distinct（u8 码 0..=255 恰好装下）字典化；
+/// 257 个回落。串要足够短保证 256 时体积占优。
+#[test]
+fn dict_distinct_boundary() {
+    let mk_vals = |d: usize| -> Vec<Option<String>> {
+        (0..600).map(|i| Some(format!("v{:03}", i % d))).collect()
+    };
+    let v256 = mk_vals(256);
+    let r256: Vec<Option<&str>> = v256.iter().map(|o| o.as_deref()).collect();
+    assert_eq!(encoded_tag(str_col(r256.clone())), 9, "256 distinct 应仍字典化");
+    let back = roundtrip(str_col(r256.clone()));
+    assert_str_roundtrip(&back, r256);
+
+    let v257 = mk_vals(257);
+    let r257: Vec<Option<&str>> = v257.iter().map(|o| o.as_deref()).collect();
+    assert_eq!(encoded_tag(str_col(r257.clone())), 7, "257 distinct 应回落 V4_VAR");
+    let back = roundtrip(str_col(r257.clone()));
+    assert_str_roundtrip(&back, r257);
+}
+
+/// 单值极端形态：单行时 V4_VAR（offsets 8B）比码本（4+4+串长）更小——
+/// 体积判定正确回落；多行单 distinct 才字典化占优。
+#[test]
+fn dict_empty_and_single() {
+    // 单行：1 distinct，offsets 8B < 码本 18B → 回落（负例即正例：判定活着）
+    let vals = vec![Some("singleton")];
+    let col = str_col(vals.clone());
+    assert_eq!(encoded_tag(col), 7, "单行应回落 V4_VAR（体积判定生效）");
+    let back = roundtrip(str_col(vals.clone()));
+    assert_str_roundtrip(&back, vals);
+
+    // 50 行同值：dict = 4+4+9+50=67 < var = 51*4+9*50=654 → 字典化
+    let vals: Vec<Option<&str>> = vec![Some("constant"); 50];
+    let col = str_col(vals.clone());
+    assert_eq!(encoded_tag(col), 9, "多行单 distinct 应字典化");
+    let back = roundtrip(str_col(vals.clone()));
+    assert_str_roundtrip(&back, vals);
+}
+
+/// 投影跳列路径：字典帧 skip 后 pos 前进量 == 直读 consumed（同一帧两口径一致）。
+#[test]
+fn dict_skip_matches_read_consumed() {
+    let brands = ["A", "BB", "CCC"];
+    let vals: Vec<Option<&str>> =
+        (0..400).map(|i| Some(brands[i % brands.len()])).collect();
+    let (buf, n) = make_block(str_col(vals));
+    let off = 4 + 4 + n * 8 + n;
+    let skipped = skip_column_block_from_slice(&buf[off..]).expect("skip");
+    let expect = u32::from_le_bytes(buf[off + 8..off + 12].try_into().unwrap()) as usize
+        + 12; // data_count + enc_tag + frame_len 头 + body
+    assert_eq!(skipped, expect, "skip 前进量应等于帧头 12B + frame_len");
+}

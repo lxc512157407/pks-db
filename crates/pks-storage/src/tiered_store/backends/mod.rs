@@ -17,16 +17,11 @@ pub mod local_file;
 #[cfg(feature = "object-store")]
 pub mod object_store;
 
-/// 存算分离 RPC 后端（plan34 #11 破环挪至 `distributed::tiered_rpc`——依赖
-/// NodeRpcClient 在 distributed 域；此 re-export 保持 `backends::rpc::*` 路径零改动）
-/// 存算分离 RPC 后端：plan34 #11 破环——真身在根包 `distributed::tiered_rpc`
-/// （依赖 NodeRpcClient，storage 不能反向依赖）。`backends::rpc::*` 与
-/// `backends::{serve_fetch_block, serve_store_block}` 的 re-export 由根包
-/// src/storage/mod.rs 转发层补齐。
+// 存算分离 RPC 后端（plan34 #11 破环）：真身在根包 `distributed::tiered_rpc`
+// （依赖 NodeRpcClient，distributed 域专属，storage 不能反向依赖）。
+// `backends::rpc::*` 与 `backends::{serve_fetch_block, serve_store_block}` 的
+// re-export 由根包 src/storage/mod.rs 转发层补齐。
 pub use local_file::LocalFileBlockPersistence;
 
 #[cfg(feature = "object-store")]
 pub use object_store::ObjectStoreBlockPersistence;
-
-#[cfg(feature = "distributed")]
-pub use rpc::RemoteBlockPersistence;

@@ -136,6 +136,7 @@ impl GCounter {
     ///   - 返回 `Result<u64>` 会破坏现有 API 兼容性，且所有调用方需处理溢出分支；
     ///   - `wrapping_add` 在极端场景（如 2^63 + 2^63）返回 0，对计数器语义更荒谬；
     ///   - `saturating_add` 至少保证"计数不小于任何单副本"，为可接受的下界。
+    ///
     /// 当前选择：接受饱和损失，调用方若需精确大数应改用 `BigUint` 或分片计数器。
     pub fn value(&self) -> u64 {
         // 边界保护：多副本求和可能溢出，饱和到 u64::MAX 而非 panic。
@@ -264,6 +265,7 @@ impl OrSet {
     /// 2. 合并 remote 墓碑（更新时间戳）
     /// 3. 用 tombstoned_tags HashSet 一次性清理本地元素中的墓碑 tag
     /// 4. 合并 remote 元素时过滤掉 tombstoned_tags
+    ///
     /// 保证 CRDT 收敛性：已删除元素不会被滞后副本复活。
     pub fn merge(&mut self, other: &OrSet) {
         // 审查优化：构建墓碑位置索引（tag → Vec 下标），避免每次 find 线性扫描 O(m)

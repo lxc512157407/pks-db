@@ -29,6 +29,7 @@ fn load_secure_provider() -> Option<SharedCryptoProvider> {
 /// - 单例 backend 生命周期内，所有字段共享同一 Arc<PksEngine>，内存布局紧凑（~200 bytes）
 /// - 拆分为 TransactionManager/CacheManager 会增加 Arc<Mutex<>> 嵌套 + 方法转发开销
 /// - 当前 23 个方法分布在 backend_helpers/update/scan 子模块，已满足"控制文件长度"
+///
 /// 未来若任一子模块超过 1000 行，再考虑拆分 trait 对象。
 #[allow(dead_code)]
 pub struct BitcaskBackend {
@@ -133,6 +134,16 @@ impl BitcaskBackend {
             }
         });
         let gc_worker = GcWorker::start_with_callbacks(check_fn, compact_fn);
+        // plan45 S2a：profile 关后台 GC 时 start_with_callbacks 静默返回 None
+        // ——部署者无从得知 region 只增不减（本内存档即 H15/BT2 修复所防的
+        // OOM 面回归）。WARN 把"没开"变成可观测事实（与审计 GC 双 0 WARN 同构）。
+        if gc_worker.is_none() {
+            tracing::warn!(
+                "bitcask 后台 GC 未启用（profile gc_background_thread=false，内存模式）：\
+                 region 只增不减，长驻场景建议显式开启 gc_background_thread 或换用 \
+                 Server 档 profile"
+            );
+        }
 
         Ok(Self {
             engine,
@@ -212,6 +223,15 @@ impl BitcaskBackend {
             }
         });
         let gc_worker = GcWorker::start_with_callbacks(check_fn, compact_fn);
+        // plan45 S2a：同内存模式——磁盘档 profile 关 GC 时静默，WAL region
+        // 文件将持续累积（磁盘无限增）。WARN 提示长驻部署显式开启。
+        if gc_worker.is_none() {
+            tracing::warn!(
+                "bitcask 后台 GC 未启用（profile gc_background_thread=false，磁盘模式）：\
+                 WAL region 文件只增不减，长驻场景建议显式开启 gc_background_thread \
+                 或换用 Server 档 profile"
+            );
+        }
 
         let backend = Self {
             engine,
@@ -355,6 +375,7 @@ impl BitcaskBackend {
     ///
     /// 传入 None 关闭加密（后续写入明文），传入 Some(provider) 启用加密。
     /// 已有数据不受影响：open_value_bytes 靠 is_secure_record magic 探测幂等解密。
+    #[allow(dead_code)] // Dashboard 配置驱动入口（测试覆盖；生产接线中）
     pub(crate) fn set_secure_provider(&self, provider: Option<SharedCryptoProvider>) {
         *self.secure_provider.write() = provider;
     }

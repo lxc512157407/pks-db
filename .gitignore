@@ -175,3 +175,20 @@ mutants.out.*-bak/
 # cargo-fuzz 隔离产物（隔离崩溃工件与本地编译缓存，均不入库）
 fuzz/artifacts_quarantine/
 fuzz/pks-cachereplay-na/
+
+# 配置备份文件（不入库；正式配置为 pks.toml）
+*.bak
+pks.toml.bak
+
+# cargo-mutants 报告轮换目录（正式目录 mutants.out/ 已忽略，收口所有轮换件）
+mutants.out.*/
+
+# S7 SLT 外部语料（gregrahn/sqllogictest tarball ~115MB 解压 1.1GB，不入库；
+# 拉取通道见 tests/slt_corpus_runner.rs 文件头注释）
+/corpus/
+
+# E3 A/B 数据集（SF=0.5 字典帧重物化，1.28GB，不入库；用 benches/tpch_gen_e3.sh 重建）
+/benches/tpch_data_e3/
+
+# 编辑器配置（集中管理）
+.editorconfig

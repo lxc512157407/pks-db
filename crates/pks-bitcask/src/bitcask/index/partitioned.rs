@@ -71,6 +71,7 @@ impl PartitionedIndex {
 
     /// 分区数
     #[inline]
+    #[allow(dead_code)] // 观测/调试入口（测试与运维探针用）
     pub fn num_shards(&self) -> usize {
         self.indexes.len()
     }
@@ -200,6 +201,8 @@ impl PartitionedIndex {
         }
     }
 
+    /// key → 内部子分片索引（转发给首分区；观测/调试入口）
+    #[allow(dead_code)]
     pub fn key_shard_index(&self, key: &[u8]) -> usize {
         self.indexes[0].key_shard_index(key)
     }

@@ -7,7 +7,7 @@
 //! 本 provider 收 RecordBatch → 转 PKS 行 → storage.insert_many）。
 
 use crate::datafusion::arrow_conv::{
-    entity_to_arrow_schema, fields_to_schema, record_batches_to_pk_rows, rows_to_record_batch,
+    fields_to_schema, record_batches_to_pk_rows, rows_to_record_batch,
 };
 use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::storage::pks_backend::{NumericOrStr, RangeBound};
@@ -23,7 +23,6 @@ use datafusion::logical_expr::dml::InsertOp;
 use datafusion::logical_expr::{Expr, Operator, TableProviderFilterPushDown, TableType};
 use datafusion::physical_plan::ExecutionPlan;
 use datafusion::scalar::ScalarValue;
-use std::any::Any;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -83,7 +82,7 @@ impl TableProvider for PksTableProvider {
     async fn scan(
         &self,
         state: &dyn Session,
-        projection: Option<&[usize]>,
+        projection: Option<&Vec<usize>>,
         filters: &[Expr],
         limit: Option<usize>,
     ) -> Result<Arc<dyn ExecutionPlan>> {
@@ -139,7 +138,7 @@ impl TableProvider for PksTableProvider {
         let (target_fields, schema, mem_projection): (
             &[FieldDef],
             SchemaRef,
-            Option<&[usize]>,
+            Option<&Vec<usize>>,
         ) = match &projected {
             Some(fields) => (fields.as_slice(), fields_to_schema(fields), None),
             None => (self.visible_fields.as_slice(), self.schema(), projection),
@@ -725,6 +724,7 @@ fn compact_value_to_json(
 }
 
 /// `CompactValue` → `i64`（主键提取用）。仅整数类型；其它返回 None。
+#[allow(dead_code)] // 预留主键提取助手（写路径接线中）
 fn compact_value_to_i64(v: &crate::storage::pks_backend::CompactValue) -> Option<i64> {
     use crate::storage::pks_backend::CompactValue;
     match v {
@@ -737,7 +737,6 @@ fn compact_value_to_i64(v: &crate::storage::pks_backend::CompactValue) -> Option
 /// `Expr` → JSON 值（仅字面量，UPDATE SET col = <字面量> 用）。
 fn expr_to_json_value(expr: &datafusion::logical_expr::Expr) -> Option<serde_json::Value> {
     use datafusion::logical_expr::Expr;
-    use datafusion::scalar::ScalarValue;
     match expr {
         Expr::Literal(scalar, _) => Some(scalar_value_to_json(scalar)),
         _ => None,

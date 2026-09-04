@@ -11,6 +11,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use crate::transaction::Transaction;
 use crate::value::{CompactValue, Row, SmallStr};
@@ -172,6 +173,59 @@ pub fn values_to_compact(
         .collect()
 }
 
+/// nulls 位图载体：`bits` + 惰性 memoize 计数（plan43 E1a-1）。
+///
+/// 统计上报（`ChunkColumn::null_count`）被 DF 侧 FilterExec 构造经
+/// StatisticsContext **每查询多次拉取**（pks_scan_exec.rs 统计门注释，
+/// Q2/Q19 实测 +15~25ms 规划税），原 `Vec<bool>` 逐值 O(n) 扫描是税源。
+/// 本类型把计数收敛进 `OnceLock`：首次调用算一次，之后 O(1)；
+/// 统计门未开（从不调用）时零成本。`bits` 语义与 `Vec<bool>` 完全一致，
+/// 经 `Deref<Target = [bool]>` 对消费面透明（索引/iter/len 零改动）。
+#[derive(Debug, Clone, Default)]
+pub struct NullMask {
+    bits: Vec<bool>,
+    null_count: OnceLock<usize>,
+}
+
+impl NullMask {
+    pub fn new(bits: Vec<bool>) -> Self {
+        Self {
+            bits,
+            null_count: OnceLock::new(),
+        }
+    }
+
+    /// NULL 行数（`bits[i] == true` 计 1）；首次调用计数一次后 O(1)。
+    pub fn null_count(&self) -> usize {
+        *self.null_count
+            .get_or_init(|| self.bits.iter().filter(|b| **b).count())
+    }
+
+    /// 位图原文（需要 `&[bool]` 的消费方显式取用）。
+    pub fn bits(&self) -> &[bool] {
+        &self.bits
+    }
+
+    /// 原地追加位图（chunk 拼接路径）。缓存计数随之失效——`take` 清空后
+    /// 下次 `null_count()` 惰性重算，绝不返回拼接前的旧计数（谎报防线）。
+    pub fn extend_from_slice(&mut self, other: &[bool]) {
+        self.bits.extend_from_slice(other);
+        self.null_count.take();
+    }
+}
+
+impl std::ops::Deref for NullMask {
+    type Target = [bool];
+    fn deref(&self) -> &[bool] {
+        &self.bits
+    }
+}
+
+impl From<Vec<bool>> for NullMask {
+    fn from(bits: Vec<bool>) -> Self {
+        Self::new(bits)
+    }
+}
 
 /// 列块的单列载体——同构 typed 向量，消除逐值 `CompactValue` 枚举分派。
 ///
@@ -184,24 +238,36 @@ pub fn values_to_compact(
 pub enum ChunkColumn {
     /// 有符号整数/时间族（I4~I64/Date/Time/Timestamp/Decimal128，
     /// 与 pax typed_get_compact 的 I64 归一化映射一致）
-    I64 { values: Vec<i64>, nulls: Vec<bool> },
+    I64 {
+        values: Vec<i64>,
+        nulls: NullMask,
+    },
     /// 无符号整数族（U8~U64）
-    U64 { values: Vec<u64>, nulls: Vec<bool> },
-    F64 { values: Vec<f64>, nulls: Vec<bool> },
-    Bool { values: Vec<bool>, nulls: Vec<bool> },
+    U64 {
+        values: Vec<u64>,
+        nulls: NullMask,
+    },
+    F64 {
+        values: Vec<f64>,
+        nulls: NullMask,
+    },
+    Bool {
+        values: Vec<bool>,
+        nulls: NullMask,
+    },
     /// 变长字符串（Str backing 原文 / Bytes backing 为 hex 文本）：
     /// 第 i 值 = bytes[offsets[i]..offsets[i+1]]（UTF-8），offsets.len() == n+1
     VarStr {
         bytes: Vec<u8>,
         offsets: Vec<u32>,
-        nulls: Vec<bool>,
+        nulls: NullMask,
     },
     /// Decimal 原生数值列（unscaled i128 + scale）：
     /// 第 i 值 = values[i] / 10^scale；nulls[i]==true 为 NULL
     Decimal128 {
         values: Vec<i128>,
         scale: u8,
-        nulls: Vec<bool>,
+        nulls: NullMask,
     },
     /// 逐值回退（Json/Uuid/IPv/Point/Rect backing、行存尾块、待 finalize 块）
     Compact(Vec<CompactValue>),
@@ -212,59 +278,57 @@ pub enum ChunkColumn {
     /// 路径而非删除——脏块/热区尾块照旧走 owned 变体。
     SharedI64 {
         values: std::sync::Arc<Vec<i64>>,
-        nulls: std::sync::Arc<Vec<bool>>,
+        nulls: std::sync::Arc<NullMask>,
     },
     /// 同 `SharedI64`（F64 列）
     SharedF64 {
         values: std::sync::Arc<Vec<f64>>,
-        nulls: std::sync::Arc<Vec<bool>>,
+        nulls: std::sync::Arc<NullMask>,
     },
     /// 同 `SharedI64`（Bool 列）
     SharedBool {
         values: std::sync::Arc<Vec<bool>>,
-        nulls: std::sync::Arc<Vec<bool>>,
+        nulls: std::sync::Arc<NullMask>,
     },
     /// 同 `SharedI64`（Str 列：共享 Arrow 布局的 VarLenBuffer）
     SharedVarStr {
         buf: std::sync::Arc<VarLenBuffer>,
-        nulls: std::sync::Arc<Vec<bool>>,
+        nulls: std::sync::Arc<NullMask>,
     },
     /// 同 `SharedI64`（Decimal 列：unscaled i128 + scale）
     SharedDecimal128 {
         values: std::sync::Arc<Vec<i128>>,
         scale: u8,
-        nulls: std::sync::Arc<Vec<bool>>,
+        nulls: std::sync::Arc<NullMask>,
     },
 }
 
 impl ChunkColumn {
     /// 行数
     /// 本列 NULL 行数（nulls[i]==true 计 1）。供统计上报（null_count=Exact(0)
-    /// 时 DF 侧可消 IS NOT NULL 类恒真谓词）。
+    /// 时 DF 侧可消 IS NOT NULL 类恒真谓词）。plan43 E1a-1：owned/shared 变体
+    /// 经 NullMask 惰性 memoize——首次调用计数一次后 O(1)（统计门被 DF 侧
+    /// 每查询多次拉取，原逐值 O(n) 是 Q2/Q19 +15~25ms 规划税的税源）；
+    /// Compact 为罕见逐值回退路径，保持 O(n) 不引入缓存载体。
     pub fn null_count(&self) -> usize {
         match self {
-            // owned 变体：nulls 为 Vec<bool>
+            // owned 变体：NullMask 内联持有
             ChunkColumn::I64 { nulls, .. }
             | ChunkColumn::U64 { nulls, .. }
             | ChunkColumn::F64 { nulls, .. }
             | ChunkColumn::Bool { nulls, .. }
             | ChunkColumn::VarStr { nulls, .. }
-            | ChunkColumn::Decimal128 { nulls, .. } => {
-                nulls.iter().filter(|b| **b).count()
-            }
-            // plan32 G0 共享变体：nulls 为 Arc<Vec<bool>>
+            | ChunkColumn::Decimal128 { nulls, .. } => nulls.null_count(),
+            // plan32 G0 共享变体：Arc<NullMask> 多列/多引用共享同一计数
             ChunkColumn::SharedI64 { nulls, .. }
             | ChunkColumn::SharedF64 { nulls, .. }
             | ChunkColumn::SharedBool { nulls, .. }
             | ChunkColumn::SharedDecimal128 { nulls, .. }
-            | ChunkColumn::SharedVarStr { nulls, .. } => {
-                nulls.iter().filter(|b| **b).count()
-            }
-            // 逐值载体：Null unit 计 1
+            | ChunkColumn::SharedVarStr { nulls, .. } => nulls.null_count(),
+            // 逐值载体：Null unit 计 1（罕见 backing 回退路径，无缓存）
             ChunkColumn::Compact(vals) => {
                 vals.iter().filter(|v| matches!(v, CompactValue::Null)).count()
             }
-            _ => 0,
         }
     }
 
@@ -556,6 +620,11 @@ pub struct RangeHint {
     /// 上界（None = 无上界）
     pub high: Option<RangeBound>,
 }
+
+/// 流式列扫描的 chunk 迭代器（`scan_columns_iter` 返回值）。
+///
+/// Send 约束供物理计划跨分区并发消费（锁不跨 chunk 产出）。
+pub type ColumnarChunkIter = Box<dyn Iterator<Item = crate::error::PksResult<ColumnarChunk>> + Send>;
 
 pub trait StorageBackend: Send + Sync {
     fn as_any(&self) -> &dyn std::any::Any;
@@ -935,10 +1004,7 @@ pub trait StorageBackend: Send + Sync {
         table: &str,
         fields: &[String],
         hints: &std::collections::HashMap<String, RangeHint>,
-    ) -> crate::error::PksResult<(
-        Box<dyn Iterator<Item = crate::error::PksResult<ColumnarChunk>> + Send>,
-        usize,
-    )> {
+    ) -> crate::error::PksResult<(ColumnarChunkIter, usize)> {
         let chunks = self.scan_columns_pruned(table, fields, hints)?;
         let partitions = chunks.len();
         Ok((Box::new(chunks.into_iter().map(Ok)), partitions))
@@ -1153,5 +1219,116 @@ pub trait StorageBackend: Send + Sync {
         // 默认：忽略 region 裁剪，退化为全表过滤扫描
         let _ = candidate_region_ids;
         self.scan_filtered(table, filters)
+    }
+}
+
+#[cfg(test)]
+mod null_mask_tests {
+    use super::{ChunkColumn, NullMask};
+    use crate::value::CompactValue;
+    use std::sync::Arc;
+
+    /// 计数与逐值扫描对拍（plan43 E1a-1 验收：懒计数 == 原始 O(n) 语义）。
+    fn naive_count(bits: &[bool]) -> usize {
+        bits.iter().filter(|b| **b).count()
+    }
+
+    #[test]
+    fn null_mask_boundary_patterns() {
+        let cases: Vec<Vec<bool>> = vec![
+            vec![],
+            vec![false],
+            vec![true],
+            vec![false, true, false],
+            vec![true, false, true, false, true],
+            vec![false; 1025],
+        ];
+        for bits in cases {
+            let m = NullMask::new(bits.clone());
+            assert_eq!(m.null_count(), naive_count(&bits), "bits={bits:?}");
+            assert_eq!(m.null_count(), naive_count(&bits));
+            assert_eq!(m.len(), bits.len());
+        }
+    }
+
+    #[test]
+    fn null_mask_clone_preserves_count() {
+        let m = NullMask::new(vec![false, true, false, true]);
+        assert_eq!(m.null_count(), 2);
+        let c = m.clone();
+        assert_eq!(c.null_count(), 2);
+        let m2 = NullMask::new(vec![true, false, false]);
+        let c2 = m2.clone();
+        assert_eq!(c2.null_count(), 1);
+    }
+
+    #[test]
+    fn null_mask_extend_invalidates_cache() {
+        let mut m = NullMask::new(vec![false, true, false]);
+        assert_eq!(m.null_count(), 1);
+        m.extend_from_slice(&[true, true]);
+        assert_eq!(m.null_count(), 3, "extend 后缓存必须失效重算");
+        let mut m2 = NullMask::new(vec![false]);
+        m2.extend_from_slice(&[true, false]);
+        assert_eq!(m2.null_count(), 1);
+    }
+
+    #[test]
+    fn chunk_column_owned_and_shared_agree() {
+        let bits = vec![false, true, true, false, true];
+        let owned = ChunkColumn::I64 {
+            values: vec![1, 0, 0, 4, 0],
+            nulls: NullMask::new(bits.clone()),
+        };
+        let shared = ChunkColumn::SharedI64 {
+            values: Arc::new(vec![1, 0, 0, 4, 0]),
+            nulls: Arc::new(NullMask::new(bits.clone())),
+        };
+        let expect = naive_count(&bits);
+        assert_eq!(owned.null_count(), expect);
+        assert_eq!(shared.null_count(), expect);
+        let nm = Arc::new(NullMask::new(bits));
+        let a = ChunkColumn::SharedF64 {
+            values: Arc::new(vec![0.0; 5]),
+            nulls: Arc::clone(&nm),
+        };
+        let b = ChunkColumn::SharedBool {
+            values: Arc::new(vec![false; 5]),
+            nulls: Arc::clone(&nm),
+        };
+        assert_eq!(a.null_count(), b.null_count());
+        assert_eq!(b.null_count(), expect);
+    }
+
+    #[test]
+    fn chunk_column_compact_counts_null_units() {
+        let col = ChunkColumn::Compact(vec![
+            CompactValue::I64(1),
+            CompactValue::Null,
+            CompactValue::F64(2.0),
+            CompactValue::Null,
+        ]);
+        assert_eq!(col.null_count(), 2);
+        let dense = ChunkColumn::Compact(vec![CompactValue::I64(1); 3]);
+        assert_eq!(dense.null_count(), 0);
+    }
+
+    #[test]
+    fn null_mask_concurrent_init() {
+        let bits: Vec<bool> = (0..4096).map(|i| i % 3 == 0).collect();
+        let expect = naive_count(&bits);
+        let m = Arc::new(NullMask::new(bits));
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let m = Arc::clone(&m);
+            handles.push(std::thread::spawn(move || {
+                for _ in 0..100 {
+                    assert_eq!(m.null_count(), expect);
+                }
+            }));
+        }
+        for h in handles {
+            h.join().expect("no panic under concurrent init");
+        }
     }
 }

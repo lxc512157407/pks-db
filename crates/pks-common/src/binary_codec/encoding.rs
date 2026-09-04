@@ -30,6 +30,7 @@ pub fn encode_i64_ordered(v: i64) -> u64 {
 /// - Bool（0x01）：`a.len() < 2 || b.len() < 2` → None（BugHunt-R2 FIX BUG-4）
 /// - Numeric（0x02..=0x04）：`a.len() < 9 || b.len() < 9` → None
 /// - String（0x05）：`a.get(1..5)?` 安全取长度前缀 + `5 + len_a > a.len()` 边界检查（BugHunt-R2 FIX BUG-5）
+///
 /// 调用方 `eval_filter_binary` 对 None 返回 false，不 panic。
 pub fn compare_encoded(a: &[u8], b: &[u8]) -> Option<Ordering> {
     if a.is_empty() || b.is_empty() {

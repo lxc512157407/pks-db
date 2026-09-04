@@ -77,6 +77,8 @@ impl ApproxQueryCache {
     /// 写入缓存（二进制序列化 + 智能适配）。
     ///
     /// 🔴 键维度与 get 对齐（order_by/pagination/distinct），否则写读键不一致。
+    /// 参数即缓存键的完整维度分解，收拢成 struct 会割裂与 get/query_fingerprint 的对称性。
+    #[allow(clippy::too_many_arguments)]
     pub fn put<N: TableChangeNotifier + ?Sized>(
         &self,
         observers: &N,

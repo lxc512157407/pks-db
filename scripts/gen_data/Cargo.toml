@@ -8,9 +8,11 @@ rust-version = "1.95"
 name = "gen_data"
 path = "src/main.rs"
 
-[profile.release]
-opt-level = 3
-lto = true
-codegen-units = 1
-panic = "abort"
-strip = true
+# 注意：非 root 包的 profiles 会被 workspace 级配置覆盖，此处仅作本地开发调试备忘
+# 正式构建请使用 workspace 级 profile（如 cargo build --release）
+# [profile.release]
+# opt-level = 3
+# lto = true
+# codegen-units = 1
+# panic = "abort"
+# strip = true

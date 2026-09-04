@@ -23,6 +23,7 @@ impl BitcaskBackend {
     /// - save_to_snapshot 先写内存 snapshot，再 append_undo 到 journal（同函数内顺序执行）
     /// - 若 append_undo 失败，函数返回 Err，本次写操作 abort，不会出现"内存有、WAL 无"
     /// - 若 crash 发生在两者之间，engine 数据未写入（insert 在 save 之后），重启无影响
+    ///
     /// 结论：当前设计正确，无需额外同步机制。
     pub(crate) fn save_to_snapshot(
         &self,

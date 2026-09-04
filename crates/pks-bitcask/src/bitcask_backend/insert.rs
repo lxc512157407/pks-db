@@ -158,6 +158,7 @@ impl BitcaskBackend {
         // record_cache 仅对小批量有意义；大批量写入时跳过缓存更新，
         // 避免全局写锁成为多线程瓶颈。读取时会从 engine lazy-load。
         if rows.len() <= 1024 {
+            self.record_cache_evict_if_over(); // plan43 M3：写入前护栏
             let mut cache = self.record_cache.write();
             let table_cache = cache.entry(table.to_string()).or_default();
             for (key, row) in rows {
@@ -344,6 +345,7 @@ impl BitcaskBackend {
             ?;
 
         // record_cache 直接覆盖（PUT 语义允许主键相同）
+        self.record_cache_evict_if_over(); // plan43 M3：写入前护栏
         self.record_cache
             .write()
             .entry(table.to_string())
@@ -353,6 +355,7 @@ impl BitcaskBackend {
     }
 
     /// 直接批量写入 Row（全量替换，PUT 语义）
+    #[allow(dead_code)] // 无事务便捷包装：调用方当前统一走 with_txn 版本
     pub(crate) fn replace_many_rows_impl(&self, table: &str, rows: &[(i64, Row)]) -> PksResult<()> {
         self.replace_many_rows_with_txn_impl(table, rows, None)
     }
@@ -401,6 +404,7 @@ impl BitcaskBackend {
         if txn_id.is_some() || !self.transactions.read().is_ok_and(|t| t.is_empty()) {
             // 有活跃事务时逐行保存快照（上面已在循环中处理）
         }
+        self.record_cache_evict_if_over(); // plan43 M3：写入前护栏
         for (key, row) in rows {
             self.record_cache
                 .write()

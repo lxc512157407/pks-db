@@ -65,25 +65,25 @@ fn sample_chunk(base_key: i64) -> ColumnarChunk {
         columns: vec![
             ChunkColumn::I64 {
                 values: vec![10, 0, -7],
-                nulls: vec![false, true, false],
+                nulls: vec![false, true, false].into(),
             },
             ChunkColumn::F64 {
                 values: vec![1.5, -2.25, 0.0],
-                nulls: vec![false, false, true],
+                nulls: vec![false, false, true].into(),
             },
             ChunkColumn::Bool {
                 values: vec![true, false, true],
-                nulls: vec![false, false, false],
+                nulls: vec![false, false, false].into(),
             },
             ChunkColumn::VarStr {
                 bytes: b"hello\0world".to_vec(),
                 offsets: vec![0, 5, 5, 10],
-                nulls: vec![false, true, false],
+                nulls: vec![false, true, false].into(),
             },
             ChunkColumn::Decimal128 {
                 values: vec![12345, 0, -99],
                 scale: 2,
-                nulls: vec![false, true, false],
+                nulls: vec![false, true, false].into(),
             },
         ],
     }
@@ -95,7 +95,7 @@ fn sample_i64_chunk(base: i64) -> ColumnarChunk {
         field_names: vec!["i".into()],
         columns: vec![ChunkColumn::I64 {
             values: vec![base, -base],
-            nulls: vec![false, false],
+            nulls: vec![false, false].into(),
         }],
     }
 }
@@ -106,7 +106,7 @@ fn empty_i64_chunk() -> ColumnarChunk {
         field_names: vec!["i".into()],
         columns: vec![ChunkColumn::I64 {
             values: Vec::new(),
-            nulls: Vec::new(),
+            nulls: Vec::new().into(),
         }],
     }
 }
@@ -186,11 +186,11 @@ fn scan_exec_parities_single_chunk() {
         keys: vec![42],
         field_names: vec!["i".into(), "s".into()],
         columns: vec![
-            ChunkColumn::I64 { values: vec![7], nulls: vec![false] },
+            ChunkColumn::I64 { values: vec![7], nulls: vec![false].into() },
             ChunkColumn::VarStr {
                 bytes: b"x".to_vec(),
                 offsets: vec![0, 1],
-                nulls: vec![false],
+                nulls: vec![false].into(),
             },
         ],
     };
@@ -250,13 +250,13 @@ fn scan_exec_projection_subset_fields() {
         keys: vec![1, 2],
         field_names: vec!["i".into(), "s".into(), "f".into()],
         columns: vec![
-            ChunkColumn::I64 { values: vec![1, 2], nulls: vec![false, true] },
+            ChunkColumn::I64 { values: vec![1, 2], nulls: vec![false, true].into() },
             ChunkColumn::VarStr {
                 bytes: b"ab".to_vec(),
                 offsets: vec![0, 1, 2],
-                nulls: vec![false, false],
+                nulls: vec![false, false].into(),
             },
-            ChunkColumn::F64 { values: vec![0.5, 1.5], nulls: vec![false, false] },
+            ChunkColumn::F64 { values: vec![0.5, 1.5], nulls: vec![false, false].into() },
         ],
     };
     let eager = eager_batches(vec![mk()], &subset, Arc::clone(&schema));

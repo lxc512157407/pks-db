@@ -319,6 +319,7 @@ impl Fp12Mont {
     /// 原实现用 `while n > 0 { if n & 1 { result.mul(...) } n >>= 1 }`：
     ///   1. 循环次数 = floor(log2(n))+1，泄漏指数位长度
     ///   2. `if n & 1` 分支让 mul 是否执行由指数位决定，泄漏汉明重量
+    ///
     /// 修复为固定 128 轮 + ct-select，与 `pow` 同构（仅位宽 128 而非 256）。
     pub fn pow_u128(&self, exp: u128) -> Self {
         let mut result = Self::one(self.p);

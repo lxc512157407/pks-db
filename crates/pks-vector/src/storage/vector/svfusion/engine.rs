@@ -106,6 +106,7 @@ impl SVFusionEngine {
     }
 
     /// Stage 1: 查询预处理
+    #[allow(dead_code)] // 健康检查语义已内联进查询路径（NaN/Inf 防护）；保留作独立预处理入口
     pub(super) fn preprocess(&self, query: &[f32]) -> Vec<f32> {
         let norm: f32 = query.iter().map(|x| x * x).sum::<f32>().sqrt();
         // 🟠-6 审计（已修复）：NaN/Inf query 使 norm 为 NaN，`norm < 1e-10` 为 false

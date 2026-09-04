@@ -189,3 +189,108 @@ fn pax_stream_lz4_and_none_roundtrip() {
         assert_eq!(t.total_rows, 1024, "{algo:?}");
     }
 }
+
+// ── plan44 W1：idx v2 统计节 ─────────────────────────────────────────────
+
+use pks_storage::pax_backend::utils::pax_stream::read_pax_idx_stats;
+
+/// v2 回环：写 3000 行（3 块）→ idx 头 version=2 → 统计节聚合与真值对拍。
+///
+/// 真值口径：note 列 i%3==0 为 null（3000 行中 1000 个）；name 列无 null；
+/// distinct 精确值跨块求和是上界（每块独立去重）——只断言 ≥ 全局精确值。
+#[test]
+fn pax_stream_idx_v2_stats_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let entity = stream_entity();
+    let path = dir.path().join("stream_t.pax");
+
+    let total = 3000u64;
+    let mut w =
+        PaxStreamTableWriter::create(&path, &entity, total, CompressionAlgo::Zstd, true).unwrap();
+    for i in 0..total as i64 {
+        w.push_row(i, row_json(i)).unwrap();
+    }
+    w.finish().unwrap();
+
+    let idx_path = path.with_extension("pax.idx");
+    let idx_bytes = std::fs::read(&idx_path).unwrap();
+    // v2 头
+    assert_eq!(&idx_bytes[0..4], b"PXI1");
+    assert_eq!(u32::from_le_bytes(idx_bytes[4..8].try_into().unwrap()), 2);
+    // 基表仍是 12B 头 + 3×28B（fuzz 兼容锚点：首条目 offset 仍在 [12..20]）
+    let count = u32::from_le_bytes(idx_bytes[8..12].try_into().unwrap()) as usize;
+    assert_eq!(count, 3);
+
+    let blocks = read_pax_idx(&idx_path).unwrap().expect("idx 应存在");
+    assert_eq!(blocks.len(), 3);
+
+    let stats = read_pax_idx_stats(&idx_path, 3, 4)
+        .unwrap()
+        .expect("v2 统计节应存在");
+    assert_eq!(stats.len(), 4);
+    // id（主键）：0 null
+    assert_eq!(stats[0].null_count, 0, "id 列无 null");
+    // name：0 null
+    assert_eq!(stats[1].null_count, 0, "name 列无 null");
+    // note：i%3==0 → 1000 null
+    assert_eq!(stats[3].null_count, 1000, "note 列 null 计数");
+    // name 真值：i*7%1000 在 0..3000 上取 1000 个不同值，跨块求和 ≥ 1000
+    assert!(
+        stats[1].distinct_sum >= 1000,
+        "name distinct 上界 {} 应 ≥ 全局精确 1000",
+        stats[1].distinct_sum
+    );
+    // 临时文件必须已清理
+    assert!(!path.with_extension("pax.idx.stats.tmp").exists());
+}
+
+/// v1 兼容：手工构造 v1 idx（12B 头 + 28B 条目，无统计节）→ 统计读取返回
+/// None（降级），基表照常可读。
+#[test]
+fn pax_stream_idx_v1_stats_absent() {
+    let dir = tempfile::tempdir().unwrap();
+    let idx_path = dir.path().join("stream_t.pax.idx");
+    // v1：1 块
+    let mut b: Vec<u8> = Vec::new();
+    b.extend_from_slice(b"PXI1");
+    b.extend_from_slice(&1u32.to_le_bytes()); // version=1
+    b.extend_from_slice(&1u32.to_le_bytes()); // count=1
+    b.extend_from_slice(&0u64.to_le_bytes()); // offset
+    b.extend_from_slice(&1024u32.to_le_bytes()); // row_count
+    b.extend_from_slice(&0i64.to_le_bytes()); // key_min
+    b.extend_from_slice(&1023i64.to_le_bytes()); // key_max
+    std::fs::write(&idx_path, &b).unwrap();
+
+    let blocks = read_pax_idx(&idx_path).unwrap().expect("v1 可读");
+    assert_eq!(blocks.len(), 1);
+    let stats = read_pax_idx_stats(&idx_path, 1, 4).unwrap();
+    assert_eq!(stats, None, "v1 无统计节 → None 降级");
+}
+
+/// 统计节损坏（截断）→ None 降级，不报错——扫描照常，统计 Absent。
+#[test]
+fn pax_stream_idx_v2_stats_truncated_degrades() {
+    let dir = tempfile::tempdir().unwrap();
+    let entity = stream_entity();
+    let path = dir.path().join("stream_t.pax");
+
+    let mut w =
+        PaxStreamTableWriter::create(&path, &entity, 3000, CompressionAlgo::Zstd, true).unwrap();
+    for i in 0..3000i64 {
+        w.push_row(i, row_json(i)).unwrap();
+    }
+    w.finish().unwrap();
+
+    let idx_path = path.with_extension("pax.idx");
+    let full = std::fs::read(&idx_path).unwrap();
+    // 基表完整（12 + 3*28 = 96B），统计节拦腰截断
+    let truncated = &full[..96 + 6];
+    std::fs::write(&idx_path, truncated).unwrap();
+
+    // 基表仍可读（read_pax_idx 不看统计节）
+    let blocks = read_pax_idx(&idx_path).unwrap().expect("基表不受统计节影响");
+    assert_eq!(blocks.len(), 3);
+    // 统计 → None 降级
+    let stats = read_pax_idx_stats(&idx_path, 3, 4).unwrap();
+    assert_eq!(stats, None, "统计节截断 → None");
+}

@@ -149,6 +149,7 @@ impl super::PaxTable {
 
     /// 当只有单个 Int64 过滤条件时，使用 SIMD 指令加速过滤
     /// 返回 None 表示不适用 SIMD 路径（列索引越界）
+    #[allow(dead_code)] // eq 特化已被 simd_scan_block_op 泛化覆盖；保留单条件快路径
     fn simd_scan_block(
         block: &super::pax_blocks::PaxBlock,
         col_idx: usize,

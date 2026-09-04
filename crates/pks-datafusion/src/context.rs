@@ -397,6 +397,8 @@ impl PksSessionContext {
             | ExternalSourceKind::Generic { table, .. } => (table.clone(), name.into()),
             _ => (name.into(), name.into()),
         };
+        // external-tables feature 门内会改写 meta（注册后标记 localized）；门外构造后只读
+        #[allow(unused_mut)]
         let mut meta = ForeignTableMeta {
             source_id: name.into(),
             source_table,
@@ -997,6 +999,7 @@ struct LocalizationState {
 ///
 /// 部分数据库驱动在连接失败的错误消息中会回显连接串（含密码），
 /// 此函数把 `user:password@` 段替换为 `user:***@`。
+#[cfg(feature = "external-tables")] // 仅 external-tables 连接测试路径消费
 fn mask_error(msg: &str) -> String {
     if !msg.contains("://") {
         return msg.to_string();

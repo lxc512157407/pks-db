@@ -13,6 +13,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 /// - `fc00::/7` 唯一本地地址（`o[0] >> 9 == 0x7e`，含 fd00::/8 ULA）
 /// - IPv4-mapped 不安全地址（`to_ipv4_mapped` + `is_ipv4_unsafe_addr`）
 /// - 6to4 / Teredo / NAT64 解包（`unpack_6to4_teredo_nat64`，同文件 97-170 行）
+///
 /// 当前实现无 IPv6 黑名单遗漏，可防御标准 IPv6 SSRF 向量。
 pub fn is_ip_unsafe(ip: IpAddr) -> bool {
     match ip {

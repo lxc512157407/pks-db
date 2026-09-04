@@ -36,8 +36,8 @@ impl Default for IdempotencyCacheConfig {
 /// 缓存条目的状态（pending sentinel 用于并发去重）。
 #[derive(Debug, Clone)]
 enum EntryState {
-    /// 已完成：缓存了最终响应。
-    Completed(DsqpResponse),
+    /// 已完成：缓存了最终响应（Box 收敛枚举尺寸，DsqpResponse 远大于 Pending 空变体）。
+    Completed(Box<DsqpResponse>),
     /// 进行中：并发请求预占位（sentinel），防止相同 key 的并发双执行。
     Pending,
 }
@@ -60,8 +60,8 @@ pub struct IdempotencyCache {
 /// `check_or_reserve` 的查询结果。
 #[derive(Debug)]
 pub enum IdempotencyHit {
-    /// 命中已完成缓存 → 直接返回缓存响应。
-    Hit(DsqpResponse),
+    /// 命中已完成缓存 → 直接返回缓存响应（Box 收敛枚举尺寸）。
+    Hit(Box<DsqpResponse>),
     /// 命中 pending sentinel → 另一个相同 key 的请求正在处理中。
     Pending,
     /// 未命中 → 调用方已获准执行，sentinel 已插入。
@@ -130,7 +130,7 @@ impl IdempotencyCache {
         self.cache.insert(
             key.to_string(),
             CachedResponse {
-                state: EntryState::Completed(response.clone()),
+                state: EntryState::Completed(Box::new(response.clone())),
                 cached_at: Instant::now(),
             },
         );
@@ -160,7 +160,7 @@ impl IdempotencyCache {
                 cache_age_secs = cached.cached_at.elapsed().as_secs(),
                 "幂等缓存命中"
             );
-            return resp;
+            return *resp;
         }
 
         // 缓存未命中，计算结果

@@ -1,9 +1,10 @@
 //! PAX 持久化：列级读取与反序列化
 
 use super::pax_io::{
-    CV_BOOL, CV_DECIMAL128, CV_FLOAT64, CV_INT64, CV_NULL, CV_STRING, ENC_TAG_V4_FIXED,
-    ENC_TAG_V4_VAR, ENC_TAG_V5_FORBP, PHYS_BOOL, PHYS_BYTES, PHYS_DATE, PHYS_DEC128, PHYS_F64,
-    PHYS_I32, PHYS_I64, PHYS_STR, PHYS_TIME, PHYS_TIMESTAMP, PHYS_U32, PHYS_U64,
+    CV_BOOL, CV_DECIMAL128, CV_FLOAT64, CV_INT64, CV_NULL, CV_STRING, ENC_TAG_V4_DICT,
+    ENC_TAG_V4_FIXED, ENC_TAG_V4_VAR, ENC_TAG_V5_FORBP, PHYS_BOOL, PHYS_BYTES, PHYS_DATE,
+    PHYS_DEC128, PHYS_F64, PHYS_I32, PHYS_I64, PHYS_STR, PHYS_TIME, PHYS_TIMESTAMP, PHYS_U32,
+    PHYS_U64,
 };
 use super::pax_io_read::{read_deleted_from_slice, read_keys_from_slice};
 use crate::column_chunk_secure::open_column_chunk_if_secure;
@@ -85,6 +86,8 @@ use rayon::prelude::*;
 
 #[derive(Debug, Clone, Copy)]
 enum ColumnParseTask {
+    /// 未压缩列（两阶段解析器当前恒产出 Zstd/Lz4 任务；变体保留作格式完备性）
+    #[allow(dead_code)]
     Uncompressed { start: usize, len: usize, data_count: usize },
     Zstd { start: usize, len: usize, data_count: usize, raw_size: usize },
     Lz4 { start: usize, len: usize, data_count: usize, raw_size: usize },
@@ -172,9 +175,13 @@ pub fn read_pax_block_parallel(
         // 否决了"入队 rayon 列级任务"方案：v4d 单帧 region 仅数十 KB，
         // 每块一次 join 的调度开销超过并行收益（5653ms 劣于串行 3985ms）。
         // 并行在调用方批级做（LazyChunkStream 批内多块 rayon），块内保持串行。
-        // v5 FORBP 帧（plan38 S1）同款整帧解析（enc_tag=8 也走
-        // read_column_block_from_slice 的统一分发）。
-        if enc_tag == ENC_TAG_V4_FIXED || enc_tag == ENC_TAG_V4_VAR || enc_tag == ENC_TAG_V5_FORBP {
+        // v5 FORBP 帧（plan38 S1）/ 字典帧（plan43 E3）同款整帧解析
+        // （enc_tag=8/9 也走 read_column_block_from_slice 的统一分发）。
+        if enc_tag == ENC_TAG_V4_FIXED
+            || enc_tag == ENC_TAG_V4_VAR
+            || enc_tag == ENC_TAG_V4_DICT
+            || enc_tag == ENC_TAG_V5_FORBP
+        {
             let (col, consumed) = read_column_block_from_slice(&data[col_start..])?;
             pos = col_start + consumed;
             columns.push(Some(col));
@@ -288,6 +295,11 @@ pub fn read_column_block_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, usi
         let col = read_v4_var_column(data, &mut pos, data_count)?;
         return Ok((col, pos));
     }
+    // plan43 E3：低 NDV 串列字典帧（码本 + u8 码流，体积判定写侧已过）
+    if enc_tag == ENC_TAG_V4_DICT {
+        let col = read_v4_dict_column(data, &mut pos, data_count)?;
+        return Ok((col, pos));
+    }
     // plan38 S1：FOR+bitpack 定宽帧（data region = [base][bit_width][packed]，
     // 解码 = 移位展开 + 加 base，无熵解码）
     if enc_tag == ENC_TAG_V5_FORBP {
@@ -345,7 +357,7 @@ pub fn skip_column_block_from_slice(data: &[u8]) -> io::Result<usize> {
             require_len(data, pos, compressed_size, "PAX compressed payload truncated")?;
             pos += compressed_size;
         }
-        ENC_TAG_V4_FIXED | ENC_TAG_V4_VAR | ENC_TAG_V5_FORBP => {
+        ENC_TAG_V4_FIXED | ENC_TAG_V4_VAR | ENC_TAG_V4_DICT | ENC_TAG_V5_FORBP => {
             // v4/v5 帧自带 frame_len，O(1) 跳过（不解 region、不读 zone_map）
             let frame_len =
                 read_u32_from(data, &mut pos, "PAX v4 frame_len truncated")? as usize;
@@ -691,6 +703,133 @@ fn read_v4_var_column(
         }
     };
     let null_bitmap = bitmap_to_nulls(&validity, data_count);
+    Ok(ColumnBlock {
+        data: typed,
+        pending: Vec::new(),
+        null_bitmap,
+        zone_map,
+        encoding: Encoding::Plain,
+        row_count: data_count,
+    })
+}
+
+/// 读 plan43 E3 字典帧。帧体：`[phys][width=0][validity region][码本 region]
+/// [码流 region][zone_map]`——码本 = `[distinct:u32]` + 每条 `[len:u32][bytes]`，
+/// 码流 = n×u8（null 行码位占位，读侧按 validity 屏蔽不查表）。
+///
+/// 重建：按码查表拼接回连续 bytes + offsets → `VarLenBuffer`（与 V4_VAR 的
+/// 内存形态逐字节一致——上游 gather/零拷贝共享路径零改动）。不可信源全界
+/// 校验：distinct ≤ 256、单串长度上限、码值 < distinct、码流长度 == n。
+fn read_v4_dict_column(
+    data: &[u8],
+    pos: &mut usize,
+    data_count: usize,
+) -> io::Result<ColumnBlock> {
+    let frame_len = read_u32_from(data, pos, "PAX v4 dict frame_len truncated")? as usize;
+    const MAX_FRAME: usize = 1 << 28;
+    if frame_len > MAX_FRAME || frame_len < 1 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("PAX v4 dict frame_len invalid: {frame_len}"),
+        ));
+    }
+    require_len(data, *pos, frame_len, "PAX v4 dict frame truncated")?;
+    let phys = data[*pos];
+    *pos += 2; // phys + width 占位（字典帧 width 恒 0）
+    let validity = read_region(data, pos, "PAX v4 dict validity")?;
+    let codebook_raw = read_region(data, pos, "PAX v4 dict codebook")?;
+    let codes = read_region(data, pos, "PAX v4 dict codes")?;
+    let zone_map = parse_zone_map_from_slice(data, pos)?;
+
+    // 解码本（首 4 字节 distinct 计数 + 逐条长度前缀串）
+    if codebook_raw.len() < 4 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "v4 dict codebook too short",
+        ));
+    }
+    let distinct =
+        u32::from_le_bytes([codebook_raw[0], codebook_raw[1], codebook_raw[2], codebook_raw[3]])
+            as usize;
+    if distinct == 0 || distinct > 256 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("v4 dict distinct out of range: {distinct}"),
+        ));
+    }
+    const MAX_DICT_STR: usize = 1 << 24; // 16MB 单串上限（码本条目）
+    let mut cp = 4usize;
+    let mut codebook: Vec<&[u8]> = Vec::with_capacity(distinct);
+    for _ in 0..distinct {
+        if cp + 4 > codebook_raw.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "v4 dict codebook entry header truncated",
+            ));
+        }
+        let len = u32::from_le_bytes([
+            codebook_raw[cp],
+            codebook_raw[cp + 1],
+            codebook_raw[cp + 2],
+            codebook_raw[cp + 3],
+        ]) as usize;
+        cp += 4;
+        if len > MAX_DICT_STR || cp + len > codebook_raw.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "v4 dict codebook entry truncated",
+            ));
+        }
+        codebook.push(&codebook_raw[cp..cp + len]);
+        cp += len;
+    }
+    if codes.len() != data_count {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "v4 dict codes size mismatch: expected {data_count}, got {}",
+                codes.len()
+            ),
+        ));
+    }
+
+    // 展开回 VarLenBuffer（null 行空串占位——值无意义，validity 已标 null）
+    let null_bitmap = bitmap_to_nulls(&validity, data_count);
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut offsets = Vec::with_capacity(data_count + 1);
+    offsets.push(0u32);
+    for i in 0..data_count {
+        if null_bitmap.get(i).copied().unwrap_or(false) {
+            offsets.push(bytes.len() as u32);
+            continue;
+        }
+        let val = codebook.get(codes[i] as usize).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("v4 dict code out of range: {}", codes[i]),
+            )
+        })?;
+        bytes.extend_from_slice(val);
+        offsets.push(bytes.len() as u32);
+    }
+    let vlb = pks_common::storage_backend::VarLenBuffer::from_raw(bytes, offsets).ok_or_else(
+        || {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "v4 dict offsets 不变量校验失败（possible corruption）",
+            )
+        },
+    )?;
+
+    let typed = match phys {
+        PHYS_STR => TypedColumn::Str(std::sync::Arc::new(vlb)),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("v4 dict unknown phys {phys}"),
+            ))
+        }
+    };
     Ok(ColumnBlock {
         data: typed,
         pending: Vec::new(),

@@ -9,11 +9,10 @@
 //! - 自动清理过期客户端记录（防止内存泄漏）
 //! - 使用单一 moka Cache 管理完整 ClientRecord（有界 + TTL + 自动淘汰）
 //!
-//! 🟠-1 修复（07-protocol 审计）：原实现用 `DashMap<String, ClientRecord>` 存实际数据
-//! + `moka Cache<String, ()>` 做 LRU 淘汰，但两者不联动——moka 淘汰不清理 DashMap，
-//! 导致 DashMap 无限增长（内存泄漏）。现合并为单一 `Cache<String, ClientRecord>`，
+//! 🟠-1 修复（07-protocol 审计）：原实现用 `DashMap<String, ClientRecord>` 存实际
+//! 数据加 `moka Cache<String, ()>` 做 LRU 淘汰，但两者不联动——moka 淘汰不清理
+//! DashMap，导致 DashMap 无限增长（内存泄漏）。现合并为单一 `Cache<String, ClientRecord>`，
 //! 让 moka 直接管理完整记录，彻底消除双数据结构不一致。
-
 use moka::sync::Cache;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};

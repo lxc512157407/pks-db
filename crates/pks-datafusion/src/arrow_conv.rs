@@ -7,7 +7,7 @@
 
 use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::storage::pks_backend::decimal::parse_decimal_to_i128;
-use crate::storage::pks_backend::{ChunkColumn, ColumnarChunk, CompactValue, Row};
+use crate::storage::pks_backend::{ChunkColumn, ColumnarChunk, CompactValue, NullMask, Row};
 use datafusion::arrow::array::{
     Array, ArrayDataBuilder, ArrayRef, BinaryArray, BooleanArray, Decimal128Array, Float64Array,
     Int64Array, StringArray, make_array,
@@ -563,11 +563,11 @@ pub fn prune_chunk_by_rows(
                 .map(|c| match c {
                     ChunkColumn::I64 { .. } => Some(ChunkColumn::I64 {
                         values: Vec::new(),
-                        nulls: Vec::new(),
+                        nulls: NullMask::default(),
                     }),
                     ChunkColumn::F64 { .. } => Some(ChunkColumn::F64 {
                         values: Vec::new(),
-                        nulls: Vec::new(),
+                        nulls: NullMask::default(),
                     }),
                     _ => None, // 变体面按需扩
                 })
@@ -581,19 +581,19 @@ pub fn prune_chunk_by_rows(
         columns.push(match col {
             ChunkColumn::I64 { values, nulls } => ChunkColumn::I64 {
                 values: live.iter().map(|&i| values[i]).collect(),
-                nulls: live.iter().map(|&i| nulls[i]).collect(),
+                nulls: NullMask::new(live.iter().map(|&i| nulls[i]).collect()),
             },
             ChunkColumn::SharedI64 { values, nulls } => ChunkColumn::I64 {
                 values: live.iter().map(|&i| values[i]).collect(),
-                nulls: live.iter().map(|&i| nulls[i]).collect(),
+                nulls: NullMask::new(live.iter().map(|&i| nulls[i]).collect()),
             },
             ChunkColumn::F64 { values, nulls } => ChunkColumn::F64 {
                 values: live.iter().map(|&i| values[i]).collect(),
-                nulls: live.iter().map(|&i| nulls[i]).collect(),
+                nulls: NullMask::new(live.iter().map(|&i| nulls[i]).collect()),
             },
             ChunkColumn::SharedF64 { values, nulls } => ChunkColumn::F64 {
                 values: live.iter().map(|&i| values[i]).collect(),
-                nulls: live.iter().map(|&i| nulls[i]).collect(),
+                nulls: NullMask::new(live.iter().map(|&i| nulls[i]).collect()),
             },
             // 其余变体：裁剪不可行——调用方退回原 chunk（多扫不算错）
             _ => return None,
@@ -847,7 +847,7 @@ fn primitive_data_builder(
     dt: DataType,
     len: usize,
     values_buf: Buffer,
-    nulls: Vec<bool>,
+    nulls: NullMask,
 ) -> ArrowResult<ArrayRef> {
     let mut b = ArrayDataBuilder::new(dt).len(len).add_buffer(values_buf);
     if nulls.iter().any(|&x| x) {
@@ -858,15 +858,15 @@ fn primitive_data_builder(
     Ok(make_array(b.build()?))
 }
 
-fn primitive_i64_from_parts(dt: DataType, values: Vec<i64>, nulls: Vec<bool>) -> ArrowResult<ArrayRef> {
+fn primitive_i64_from_parts(dt: DataType, values: Vec<i64>, nulls: NullMask) -> ArrowResult<ArrayRef> {
     primitive_data_builder(dt, values.len(), Buffer::from_vec(values), nulls)
 }
 
-fn primitive_i32_from_parts(dt: DataType, values: Vec<i32>, nulls: Vec<bool>) -> ArrowResult<ArrayRef> {
+fn primitive_i32_from_parts(dt: DataType, values: Vec<i32>, nulls: NullMask) -> ArrowResult<ArrayRef> {
     primitive_data_builder(dt, values.len(), Buffer::from_vec(values), nulls)
 }
 
-fn primitive_f64_from_parts(dt: DataType, values: Vec<f64>, nulls: Vec<bool>) -> ArrowResult<ArrayRef> {
+fn primitive_f64_from_parts(dt: DataType, values: Vec<f64>, nulls: NullMask) -> ArrowResult<ArrayRef> {
     primitive_data_builder(dt, values.len(), Buffer::from_vec(values), nulls)
 }
 
@@ -890,7 +890,7 @@ impl SharedNative for i128 {}
 fn primitive_shared<T: SharedNative>(
     dt: DataType,
     values: Arc<Vec<T>>,
-    nulls: &Arc<Vec<bool>>,
+    nulls: &Arc<NullMask>,
 ) -> ArrowResult<ArrayRef> {
     let byte_len = values.len() * std::mem::size_of::<T>();
     // 取元素数据指针：`Arc::as_ptr` 给的是 Vec 结构体（头三字）的地址，
@@ -917,7 +917,7 @@ fn primitive_shared<T: SharedNative>(
 /// 整块 UTF-8 预检失败返回 None（调用方回落借用版逐值路径，坏值→null 旧语义）。
 fn utf8_shared_from_parts(
     buf: Arc<crate::storage::columnar_store::types::VarLenBuffer>,
-    nulls: Vec<bool>,
+    nulls: NullMask,
 ) -> Option<ArrayRef> {
     if simdutf8::basic::from_utf8(buf.raw_bytes()).is_err() {
         return None;
@@ -955,7 +955,7 @@ fn utf8_shared_from_parts(
 /// SharedVarStr → 借用版 VarStr（整块 UTF-8 预检失败的回落路径用）。
 fn shared_varstr_to_borrowed(
     buf: &Arc<crate::storage::columnar_store::types::VarLenBuffer>,
-    nulls: &Arc<Vec<bool>>,
+    nulls: &Arc<NullMask>,
 ) -> ChunkColumn {
     ChunkColumn::VarStr {
         bytes: buf.raw_bytes().to_vec(),
@@ -965,7 +965,7 @@ fn shared_varstr_to_borrowed(
 }
 
 /// 布尔列一次位打包（plan27 W4）。
-fn boolean_from_parts(values: Vec<bool>, nulls: Vec<bool>) -> ArrowResult<ArrayRef> {
+fn boolean_from_parts(values: Vec<bool>, nulls: NullMask) -> ArrowResult<ArrayRef> {
     let bits = BooleanBuffer::from(values);
     let mut b = ArrayDataBuilder::new(DataType::Boolean)
         .len(bits.len())
@@ -983,7 +983,7 @@ fn boolean_from_parts(values: Vec<bool>, nulls: Vec<bool>) -> ArrowResult<ArrayR
 /// `bytes` 缓冲整体移交；offsets 单遍 u32→i32（N+1 个元素，纳秒级）；
 /// 调用方须先预检 bytes 整体 UTF-8 有效。`build()` 的 `validate_data()`
 /// 自带 offsets 单调性与 UTF-8 复检（safe 路径，无 unsafe）。
-fn utf8_from_parts(bytes: Vec<u8>, offsets: Vec<u32>, nulls: Vec<bool>) -> ArrowResult<ArrayRef> {
+fn utf8_from_parts(bytes: Vec<u8>, offsets: Vec<u32>, nulls: NullMask) -> ArrowResult<ArrayRef> {
     debug_assert!(
         bytes.len() <= i32::MAX as usize,
         "chunk-level VarStr bytes exceed i32 offset domain (guaranteed by chunking)"
@@ -1008,7 +1008,7 @@ fn utf8_from_parts(bytes: Vec<u8>, offsets: Vec<u32>, nulls: Vec<bool>) -> Arrow
 fn decimal_from_parts(
     bytes: Vec<u8>,
     offsets: Vec<u32>,
-    nulls: Vec<bool>,
+    nulls: NullMask,
     precision: u8,
     scale: i8,
 ) -> ArrowResult<ArrayRef> {

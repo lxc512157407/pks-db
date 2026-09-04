@@ -136,7 +136,7 @@ fn decimal_scan_columns_native_i128() {
             assert_eq!(values.len(), 5);
             // 行序按 d_id 1..5（写入顺序）；"250" 与 "250.00" 归一到同一 unscaled 值
             assert_eq!(*values, vec![25000, 25000, 0, -10050, 9999999]);
-            assert_eq!(*nulls, vec![false, false, true, false, false]);
+            assert_eq!(nulls.to_vec(), vec![false, false, true, false, false]);
             // canonical 字符串出口（get_compact）
             assert_eq!(chunk.columns[amt_idx].get_compact(3).to_string(), "-100.50");
             assert!(matches!(
@@ -329,7 +329,7 @@ fn decimal_persistence_roundtrip() {
         ChunkColumn::Decimal128 { values, scale, nulls } => {
             assert_eq!(*scale, 2);
             assert_eq!(*values, vec![25000, 25000, 0, -10050, 9999999]);
-            assert_eq!(*nulls, vec![false, false, true, false, false]);
+            assert_eq!(nulls.to_vec(), vec![false, false, true, false, false]);
         }
         other => panic!("重载后 d_amount 应为 Decimal128，实际变体 {}", chunk_variant_name(other)),
     }
@@ -355,7 +355,7 @@ fn decimal_dirty_value_becomes_null() {
     let amt_idx = chunk.field_names.iter().position(|n| n == "d_amount").unwrap();
     match &chunk.columns[amt_idx] {
         ChunkColumn::Decimal128 { values, nulls, .. } => {
-            assert_eq!(*nulls, vec![false, true, false], "脏值应置 null 位");
+            assert_eq!(nulls.to_vec(), vec![false, true, false], "脏值应置 null 位");
             assert_eq!(values[0], 10000);
             assert_eq!(values[2], 20000);
             assert!(matches!(

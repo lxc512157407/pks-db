@@ -15,7 +15,9 @@
 //!   在 `create_buffer`/`destroy_buffer` 中编排。这样池本身可脱离 GPU 单测。
 //! - 自带 `parking_lot::Mutex`，`GpuContext` 只持有一个该类型字段。
 
+#[cfg(feature = "gpu")]
 use parking_lot::Mutex;
+#[cfg(feature = "gpu")]
 use std::collections::HashMap;
 
 /// 每个请求大小的最大缓存条目数（防内存膨胀）
@@ -89,9 +91,11 @@ impl VulkanBufferPool {
 
 // 非 gpu feature 占位（保持类型存在，方法空实现）
 #[cfg(not(feature = "gpu"))]
+#[allow(dead_code)] // 占位类型：仅维持 GpuContext 字段类型面，无运行时消费
 pub(crate) struct VulkanBufferPool;
 
 #[cfg(not(feature = "gpu"))]
+#[allow(dead_code)]
 impl VulkanBufferPool {
     pub(crate) fn new() -> Self {
         VulkanBufferPool

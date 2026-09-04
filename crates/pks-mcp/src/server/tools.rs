@@ -364,7 +364,6 @@ impl super::McpServer {
             .iter()
             .map(|s| s.as_str())
             .collect();
-        let has_object_fields = !main_object_fields.is_empty();
         // D7（续）：select 裸字段的歧义推断——材料（main_field_names/
         // relation_field_tables）已在上方构建，此处改写数组：
         // 裸字段 + 主表无此列 + 关联表有 → 展开为**每个命中表**的限定名

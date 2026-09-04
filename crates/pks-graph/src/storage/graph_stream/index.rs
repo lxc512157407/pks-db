@@ -27,6 +27,7 @@ use crate::storage::graph_store::GraphStore;
 /// - `add_edge(src, dst, w)` → store.add_edge + sketch.add_edge（双写）
 /// - `query_degree(node)` → store.degree（精确）+ sketch.total_weight（权重）
 /// - `query_edge(src, dst)` → sketch（权重查询是 sketch 的专长）
+///
 /// 注意：GraphStreamIndex 是纯内存结构，无持久化。重启后需从数据重新构建。
 /// 当前恢复路径（backup_v3_sections.rs）用 `with_default` 建空索引。
 /// 这是有意设计——图流索引是加速层（heavy hitter 检测/热点追踪），

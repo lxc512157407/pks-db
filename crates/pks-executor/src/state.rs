@@ -992,6 +992,7 @@ impl DsqpExecutor {
     }
 
     /// 检查某 key 是否已被本事务删除（pending Delete）。
+    #[allow(dead_code)] // 与 workspace_is_insert 对称的读侧助手（读路径暂不消费 pending 删除）
     pub(crate) fn workspace_is_deleted(&self, txn_id: &str, table: &str, key: i64) -> bool {
         let ws = self.txn_workspace.lock();
         ws.get(txn_id)

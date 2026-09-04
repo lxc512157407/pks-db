@@ -74,6 +74,8 @@ payload_formats = ["dep:arrow-ipc", "dep:arrow-array", "dep:arrow-schema"]
 gpu = []
 ai-native = ["dep:pks-ai"]
 distributed = ["dep:pks-distributed", "pks-distributed/distributed"]
+# S5 拆分遗留测试门（PksDb 级测试待迁 pks-engine；台账 docs/reports/libtests_20260830.md）
+_engine-tests-migrated = []
 crypto-gm = ["pks-auth/crypto-gm", "pks-crypto/crypto-gm", "pks-bitcask/crypto-gm"]
 # 与根包 remote-embed 同名转发（actuate webhook HTTPS reqwest 分支）
 remote-embed = ["dep:reqwest"]

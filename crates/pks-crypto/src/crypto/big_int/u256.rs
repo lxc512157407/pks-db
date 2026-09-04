@@ -247,7 +247,7 @@ impl U256 {
     /// 修复方案：改为**固定 256 轮**右到左（R→L）square-and-multiply：
     ///   - 每轮无条件执行 `base = base² mod p`（square）
     ///   - 每轮无条件执行 `result · base` 计算，但用 `select_words` 常量时间选择：
-    ///       exp 位 = 1 → 用乘积替换 result；exp 位 = 0 → 保持 result 不变
+    ///     exp 位 = 1 → 用乘积替换 result；exp 位 = 0 → 保持 result 不变
     ///   - 总迭代数恒为 256（不随 exp 值变化），消除了 MSB 扫描的时序差异
     ///
     /// 底层 `sqr_mod`/`mul_mod`/`add_mod`/`sub_mod` 均已常量时间（CT select，

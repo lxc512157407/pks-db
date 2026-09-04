@@ -28,6 +28,7 @@ use datafusion::physical_plan::ExecutionPlan;
 use datafusion::physical_plan::joins::HashJoinExec;
 
 /// 估算 plan 的输出行数（只能看当前 plan 已物化的统计；Absent = None）。
+#[allow(deprecated)] // DF55 迁移期：StatisticsContext::compute 替换待排期
 fn plan_rows(plan: &Arc<dyn ExecutionPlan>) -> Option<usize> {
     plan.partition_statistics(None)
         .ok()
@@ -50,6 +51,7 @@ fn subtree_has_aggregate(plan: &Arc<dyn ExecutionPlan>) -> bool {
 pub struct SemiJoinBuildSideRule;
 
 impl PhysicalOptimizerRule for SemiJoinBuildSideRule {
+    #[allow(deprecated)] // DF55 迁移期：dynamic_expressions_produced 替换待排期
     fn optimize(
         &self,
         plan: Arc<dyn ExecutionPlan>,

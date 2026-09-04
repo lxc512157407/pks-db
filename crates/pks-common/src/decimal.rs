@@ -62,7 +62,7 @@ pub fn parse_decimal_to_i128(s: &str, scale: u8) -> Option<i128> {
 /// `format_decimal_i128(123400, 2)` → `"1234.00"`
 /// `format_decimal_i128(-1230, 1)` → `"-123.0"`
 pub fn format_decimal_i128(raw: i128, scale: u8) -> String {
-    let scale = scale.max(0) as u32;
+    let scale = scale as u32;
     if scale == 0 {
         return raw.to_string();
     }

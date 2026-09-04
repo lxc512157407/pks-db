@@ -39,6 +39,7 @@ const MIN_RATIO: f64 = 0.85;
 /// 防御已实现：
 /// - `compress`：`starts_with_magic` 检测（46 行）→ 强制压缩 + 前置 0xFF 魔字节
 /// - `decompress`：`MAX_DECOMPRESSED_SIZE = 64MB` 上限（85 行） + 畸形 size 头检查（86-87 行）
+///
 /// 任意输入 x 满足 `decompress(compress(x)) == Some(x)` 不变量，无往返损坏风险。
 pub fn compress(value: &[u8]) -> Vec<u8> {
     let threshold =

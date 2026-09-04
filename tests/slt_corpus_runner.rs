@@ -1,0 +1,1246 @@
+//! S7 SLT 黄金语料搬运器（plan41 §5.5 #2，2026-09-06 定案"全表 ROI 最高的一刀"）。
+//!
+//! 与 tests/sqllogictest_runner.rs（pinned 小样例，fail-fast）互补：本 runner 面向
+//! gregrahn/sqllogictest 外部大规模语料（~600 文件 / ~700 万条），**逐记录容错执行**，
+//! 不兼容语句不中断全表，而是落进分类台账（JSON + Markdown）。
+//!
+//! 台账分类（kind）：
+//! - `file_parse_error`   整文件 SLT 格式解析失败（crate 解析器不认识的语法）
+//! - `file_too_large`     超过 SLT_MAX_FILE_MB 的文件（防止单文件吃满内存，random/ 大文件走夜巡单独跑）
+//! - `skip_include`       include 指令（v1 不展开，计数跳过）
+//! - `stmt_error`         `statement ok` 实际报错（毒化本文件，后续记录计 skipped_poisoned）
+//! - `stmt_error_text_mismatch`  `statement error` 报错但文案与 pinned 正则不符（语义已对，不毒化）
+//! - `expected_error_not_raised` 期望报错但引擎成功了（方言更宽松）
+//! - `stmt_count_mismatch`       `statement count N` 行数不符
+//! - `query_exec_error`   `query` 执行报错（引擎不支持该语法/语义）
+//! - `query_got_statement` query 记录的 SQL 被引擎按语句处理（无结果集）
+//! - `result_mismatch`    执行成功但与 pinned 期望结果不符（**正确性信号，最高优先排查**）
+//!
+//! 已知口径（v1 记录在案，非 harness bug）：
+//! - DSQP 直译路径返回 HashMap（列序丢失）：本 runner 用字符串级投影名提取恢复列序，
+//!   仅覆盖"全裸标识符投影"；其余回退按键名排序（与 HTTP JSON 出口一致）。
+//! - 浮点渲染按 SQLite %!.15g 语义仿真（语料 pinned 口径）。
+//! - 毒化策略：任一 `statement ok` 报错即跳过本文件剩余记录（防级联噪声），
+//!   毒化点记入 `poisoned_at`，修复后重跑即恢复。
+//!
+//! 环境变量：
+//! - `SLT_CORPUS_DIR`  语料根（默认 `<repo>/corpus/sqllogictest-src/test`；不存在则跳过本测试）
+//! - `SLT_FILES`       逗号分隔的文件/目录（目录递归收 *.test）/`@all`（全量）；默认冒烟集
+//! - `SLT_MAX_FILE_MB` 单文件大小上限（默认 64）
+//! - `SLT_MAX_ENTRIES_PER_FILE` 台账每文件明细上限（默认 50，超出只计数）
+//! - `SLT_STRICT`      =1 时 mismatch/exec_error 视为测试失败（默认只出账）
+//! - `SLT_LEDGER_DIR`  台账输出目录（默认 `target/slt-ledger`）
+//!
+//! 跑法（sql-full feature 门控，与骨架 runner 同款）：
+//! `cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1 --nocapture`
+//!
+//! 语料拉取（github HTTPS 被墙，走 gh api 子域通道）：
+//! `gh api repos/gregrahn/sqllogictest/tarball > corpus/sqllogictest.tar.gz && tar -xzf ...`
+
+#![cfg(feature = "sql-full")]
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
+use arrow_array::{Array, RecordBatch};
+use arrow_cast::display::{ArrayFormatter, FormatOptions};
+use arrow_schema::DataType;
+use async_trait::async_trait;
+use pks_db::auth::{Principal, scope_principal};
+use pks_db::datafusion::{PksSqlRouter, RouteResult};
+use pks_db::PksDb;
+use sqllogictest::{
+    AsyncDB, Condition, DBOutput, DefaultColumnType, ExpectedError, QueryExpect, Record,
+    RecordOutput, StatementExpect, parse,
+};
+
+// ============================================================================
+// 引擎适配器
+// ============================================================================
+
+/// 测试错误：携带失败 SQL 上下文。
+#[derive(Debug)]
+struct SltError(String);
+
+impl std::fmt::Display for SltError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::error::Error for SltError {}
+
+struct PksSltDb {
+    router: PksSqlRouter,
+}
+
+impl PksSltDb {
+    fn new() -> Self {
+        let db = Arc::new(PksDb::open_memory().expect("open in-memory db"));
+        Self {
+            router: PksSqlRouter::new(db),
+        }
+    }
+}
+
+/// 是否按"查询"处理（返回结果集）——首词启发式，经典 SLT 语料足够。
+fn is_query_sql(sql: &str) -> bool {
+    matches!(
+        sql.trim_start()
+            .split_whitespace()
+            .next()
+            .map(|w| w.to_ascii_uppercase())
+            .as_deref(),
+        Some("SELECT") | Some("WITH") | Some("VALUES") | Some("EXPLAIN") | Some("TABLE")
+    )
+}
+
+#[async_trait]
+impl AsyncDB for PksSltDb {
+    type Error = SltError;
+    type ColumnType = DefaultColumnType;
+
+    /// 身份：RBAC fail-closed 后 DDL/DML 全部以 super_admin 执行（与骨架 runner 同模式）
+    /// ——SLT 验证 SQL 语义正确性，权限矩阵另有专属攻击测试。
+    async fn run(&mut self, sql: &str) -> Result<DBOutput<DefaultColumnType>, SltError> {
+        let result = scope_principal(
+            Some(Principal::super_admin("slt-corpus")),
+            async { self.router.execute(sql).await },
+        )
+        .await
+        .map_err(|e| SltError(format!("{e} | SQL: {sql}")))?;
+
+        if !is_query_sql(sql) {
+            return Ok(DBOutput::StatementComplete(0));
+        }
+        let (rows, n_cols) = match result {
+            RouteResult::Dsqp(resp) => {
+                if resp.status == "error" {
+                    return Err(SltError(format!(
+                        "DSQP status=error [{sql}]: {}",
+                        resp.error.unwrap_or_else(|| "<no message>".into())
+                    )));
+                }
+                render_dsqp_rows(&resp.data, sql)
+            }
+            RouteResult::DataFusion(batches) | RouteResult::DataFusionCacheHit(batches) => {
+                render_batches(&batches)
+            }
+        };
+        Ok(DBOutput::Rows {
+            types: vec![DefaultColumnType::Text; n_cols],
+            rows,
+        })
+    }
+
+    async fn shutdown(&mut self) {}
+
+    fn engine_name(&self) -> &str {
+        "pks-db"
+    }
+}
+
+// ============================================================================
+// 结果渲染（SLT 文本协议口径）
+// ============================================================================
+
+/// serde_json 单元格 → SLT 文本协议：
+/// - null → `NULL`（SQLite 口径）
+/// - bool → `1`/`0`（SQLite 无布尔，pinned 语料按整数渲染）
+/// - 整数 → 十进制；浮点 → SQLite %!.15g 仿真
+fn json_cell(v: &serde_json::Value) -> String {
+    use serde_json::Value;
+    match v {
+        Value::Null => "NULL".to_string(),
+        Value::Bool(b) => if *b { "1" } else { "0" }.to_string(),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                i.to_string()
+            } else if let Some(u) = n.as_u64() {
+                u.to_string()
+            } else if let Some(f) = n.as_f64() {
+                sqlite_real_fmt(f)
+            } else {
+                n.to_string()
+            }
+        }
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// SQLite `printf("%!.15g")` 仿真：15 位有效数字、去尾零、强制小数点/指数形态。
+/// 语料期望值是 2011 年前后 SQLite 用该口径 pin 的，渲染口径必须对齐才有可比性。
+fn sqlite_real_fmt(x: f64) -> String {
+    if x.is_nan() {
+        return "NULL".to_string(); // SQLite 把 NaN 输出为 NULL
+    }
+    if x.is_infinite() {
+        return if x > 0.0 { "Inf" } else { "-Inf" }.to_string();
+    }
+    // 15 位有效数字的科学计数法底盘："[-]d.dddddddddddddde±XX"
+    let sci = format!("{:.14e}", x);
+    let (mantissa, exp_str) = sci.split_once('e').expect("科学计数法必有 e");
+    let exp: i32 = exp_str.parse().expect("指数必为整数");
+    let (sign, mantissa) = match mantissa.strip_prefix('-') {
+        Some(rest) => ("-", rest.to_string()),
+        None => ("", mantissa.to_string()),
+    };
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    // %g 规则：指数 < -4 或 >= 精度(15) 用科学计数法
+    if exp < -4 || exp >= 15 {
+        let trimmed = digits.trim_end_matches('0');
+        let d = if trimmed.is_empty() { "1" } else { trimmed }; // 0.0 特例
+        // SQLite 形态：1.0e+30 / 1.5e-05（指数至少两位、带符号）
+        format!(
+            "{sign}{d}.0e{}{:02}",
+            if exp < 0 { "-" } else { "+" },
+            exp.abs()
+        )
+    } else {
+        // 定点：小数点位置 = exp + 1（相对数字串起点）
+        let point = (exp + 1) as isize;
+        let len = digits.len() as isize;
+        let mut s = if point <= 0 {
+            format!("0.{}{}", "0".repeat((-point) as usize), digits)
+        } else if point >= len {
+            format!("{}{}", digits, "0".repeat((point - len) as usize))
+        } else {
+            format!("{}.{}", &digits[..point as usize], &digits[point as usize..])
+        };
+        // 去尾零（只动小数部分）
+        if s.contains('.') {
+            while s.ends_with('0') {
+                s.pop();
+            }
+            if s.ends_with('.') {
+                s.push('0'); // '!' 语义：强制保留一位小数（3 → 3.0）
+            }
+        } else {
+            s.push_str(".0");
+        }
+        format!("{sign}{s}")
+    }
+}
+
+/// DataFusion 批次 → SLT 行。列序 = 投影序（位置语义，不受 JSON 键序影响）；
+/// 多批次按序拼接（行基址偏移，防列错位）。
+fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut n_cols = 0usize;
+    let opts = FormatOptions::default().with_display_error(true);
+    for batch in batches {
+        let cols = batch.columns();
+        n_cols = n_cols.max(cols.len());
+        let base = rows.len();
+        rows.resize_with(base + batch.num_rows(), Vec::new);
+        for col in cols.iter() {
+            // 布尔/浮点走 SLT 口径定制渲染，其余类型交给 arrow ArrayFormatter
+            // （Decimal/Date/Timestamp 等由 formatter 保证正确形态）。
+            match col.data_type() {
+                DataType::Boolean => {
+                    use arrow_array::cast::as_boolean_array;
+                    let arr = as_boolean_array(col.as_ref());
+                    for i in 0..arr.len() {
+                        let cell = if arr.is_null(i) {
+                            "NULL".to_string()
+                        } else if arr.value(i) {
+                            "1".to_string()
+                        } else {
+                            "0".to_string()
+                        };
+                        rows[base + i].push(cell);
+                    }
+                }
+                DataType::Float16 => {
+                    use arrow_array::{cast::as_primitive_array, types::Float16Type};
+                    let arr = as_primitive_array::<Float16Type>(col.as_ref());
+                    for i in 0..arr.len() {
+                        let cell = if arr.is_null(i) {
+                            "NULL".to_string()
+                        } else {
+                            sqlite_real_fmt(arr.value(i).to_f64())
+                        };
+                        rows[base + i].push(cell);
+                    }
+                }
+                DataType::Float32 | DataType::Float64 => {
+                    use arrow_array::{
+                        cast::as_primitive_array,
+                        types::{Float32Type, Float64Type},
+                    };
+                    if col.data_type() == &DataType::Float32 {
+                        let arr = as_primitive_array::<Float32Type>(col.as_ref());
+                        for i in 0..arr.len() {
+                            let cell = if arr.is_null(i) {
+                                "NULL".to_string()
+                            } else {
+                                sqlite_real_fmt(arr.value(i) as f64)
+                            };
+                            rows[base + i].push(cell);
+                        }
+                    } else {
+                        let arr = as_primitive_array::<Float64Type>(col.as_ref());
+                        for i in 0..arr.len() {
+                            let cell = if arr.is_null(i) {
+                                "NULL".to_string()
+                            } else {
+                                sqlite_real_fmt(arr.value(i))
+                            };
+                            rows[base + i].push(cell);
+                        }
+                    }
+                }
+                _ => {
+                    let fmt = ArrayFormatter::try_new(col.as_ref(), &opts)
+                        .expect("ArrayFormatter 构造失败");
+                    for i in 0..col.len() {
+                        let cell = if col.is_null(i) {
+                            "NULL".to_string()
+                        } else {
+                            fmt.value(i).to_string()
+                        };
+                        rows[base + i].push(cell);
+                    }
+                }
+            }
+        }
+    }
+    (rows, n_cols)
+}
+
+/// DSQP 行（HashMap，键序不定）→ SLT 行。
+/// 尝试用 SELECT 投影名恢复列序；投影含表达式/`*` 时回退按键名排序
+/// （与 HTTP JSON 出口的 serde_json Map 序一致，确定性可比）。
+fn render_dsqp_rows(
+    data: &[HashMap<String, serde_json::Value>],
+    sql: &str,
+) -> (Vec<Vec<String>>, usize) {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    if data.is_empty() {
+        return (rows, 0);
+    }
+    let first_keys: Vec<&String> = data[0].keys().collect();
+    let order: Option<Vec<String>> = simple_projection(sql).and_then(|names| {
+        let resolved: Option<Vec<String>> = names
+            .iter()
+            .map(|p| {
+                // 精确命中 → 限定名尾段命中 → 大小写不敏感命中
+                first_keys
+                    .iter()
+                    .find(|k| k.as_str() == p.as_str())
+                    .or_else(|| {
+                        first_keys
+                            .iter()
+                            .find(|k| k.rsplit('.').next() == Some(p.as_str()))
+                    })
+                    .or_else(|| {
+                        first_keys
+                            .iter()
+                            .find(|k| k.eq_ignore_ascii_case(p.as_str()))
+                    })
+                    .map(|k| (*k).clone())
+            })
+            .collect();
+        // 全部命中才重排；投影数与键数不一致（表达式列/重复列）也回退
+        match &resolved {
+            Some(v) if v.len() == first_keys.len() => resolved,
+            _ => None,
+        }
+    });
+    let mut sorted_keys: Vec<String> = first_keys.iter().map(|k| (*k).clone()).collect();
+    sorted_keys.sort();
+    let final_order: Vec<String> = order.unwrap_or(sorted_keys);
+    let n_cols = final_order.len();
+    for map in data {
+        rows.push(
+            final_order
+                .iter()
+                .map(|k| json_cell(map.get(k).unwrap_or(&serde_json::Value::Null)))
+                .collect(),
+        );
+    }
+    (rows, n_cols)
+}
+
+/// 字符串级提取 SELECT 投影里的裸标识符（`a` / `t.a` / `a AS x`）。
+/// 任一投影项不是该形态（表达式、`*`、函数等）→ None。
+/// 只服务 DSQP 列序恢复，识别失败优雅回退，不追求方言完备。
+fn simple_projection(sql: &str) -> Option<Vec<String>> {
+    let s = sql.trim().trim_end_matches(';');
+    let upper = s.to_ascii_uppercase();
+    let rest = if upper.starts_with("SELECT DISTINCT") {
+        &s["SELECT DISTINCT".len()..]
+    } else if upper.starts_with("SELECT ALL") {
+        &s["SELECT ALL".len()..]
+    } else if upper.starts_with("SELECT") {
+        &s["SELECT".len()..]
+    } else {
+        return None;
+    };
+    // 顶层（括号深度 0）第一个完整词 FROM 之前 = 投影列表
+    let mut depth = 0i32;
+    let bytes = rest.as_bytes();
+    let mut list_end = rest.len();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            _ if depth == 0 => {
+                let word_start = i == 0
+                    || (bytes[i - 1] != b'_' && !bytes[i - 1].is_ascii_alphanumeric());
+                if word_start && rest[i..].to_ascii_uppercase().starts_with("FROM") {
+                    let word_end = rest[i..]
+                        .find(char::is_whitespace)
+                        .map(|w| i + w)
+                        .unwrap_or(rest.len());
+                    let after = rest.as_bytes().get(word_end).copied();
+                    // "FROM" 必须是完整词（后面是空白/结尾），防误切 FROMLIKE 之类
+                    if after.map_or(true, |c| c.is_ascii_whitespace()) {
+                        list_end = i;
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let list = &rest[..list_end];
+    if list.trim().is_empty() {
+        return None;
+    }
+    // 顶层逗号切分
+    let mut items: Vec<String> = Vec::new();
+    let mut depth = 0i32;
+    let mut cur = String::new();
+    for c in list.chars() {
+        match c {
+            '(' => {
+                depth += 1;
+                cur.push(c);
+            }
+            ')' => {
+                depth -= 1;
+                cur.push(c);
+            }
+            ',' if depth == 0 => {
+                items.push(cur.trim().to_string());
+                cur.clear();
+            }
+            _ => cur.push(c),
+        }
+    }
+    items.push(cur.trim().to_string());
+    if items.is_empty() {
+        return None;
+    }
+    let ident_ok = |s: &str| -> bool {
+        let mut parts = 0;
+        for seg in s.split('.') {
+            let mut chars = seg.chars();
+            match chars.next() {
+                Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
+                _ => return false,
+            }
+            if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return false;
+            }
+            parts += 1;
+        }
+        parts <= 2
+    };
+    let mut names = Vec::with_capacity(items.len());
+    for item in &items {
+        // `expr AS alias`：顶层 AS 之后的别名
+        let name = if let Some(pos) = find_top_level_as(item) {
+            item[pos + 3..].trim().to_string()
+        } else {
+            item.clone()
+        };
+        if !ident_ok(&name) {
+            return None; // 表达式/`*` → 回退
+        }
+        names.push(name.rsplit('.').next().unwrap_or(&name).to_string());
+    }
+    Some(names)
+}
+
+/// 找顶层 ` AS `（大小写不敏感）的位置；找不到返回 None。
+fn find_top_level_as(s: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let upper = s.to_ascii_uppercase();
+    let mut depth = 0i32;
+    let mut i = 0usize;
+    while i + 4 <= bytes.len() {
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            _ if depth == 0
+                && (i == 0 || bytes[i - 1].is_ascii_whitespace())
+                && upper[i..].starts_with(" AS ")
+                && bytes.get(i + 3).map_or(false, |c| c.is_ascii_whitespace()) =>
+            {
+                return Some(i);
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+// ============================================================================
+// 台账
+// ============================================================================
+
+#[derive(serde::Serialize)]
+struct LedgerEntry {
+    file: String,
+    line: u32,
+    kind: &'static str,
+    sql: String,
+    detail: String,
+}
+
+#[derive(serde::Serialize, Default)]
+struct FileStats {
+    file: String,
+    bytes: u64,
+    stmts: u64,
+    stmts_ok: u64,
+    stmts_err: u64,
+    queries: u64,
+    queries_pass: u64,
+    queries_mismatch: u64,
+    queries_exec_err: u64,
+    queries_skipped: u64,
+    queries_poisoned: u64,
+    /// 毒化发生处（statement 行号）；None = 未毒化
+    poisoned_at: Option<u32>,
+    parse_error: bool,
+}
+
+#[derive(Default)]
+struct Ledger {
+    entries: Vec<LedgerEntry>,
+    files: Vec<FileStats>,
+    /// kind → 计数（含只计数不记明细的事件）
+    kind_counts: BTreeMap<&'static str, u64>,
+    /// 错误指纹（kind + 报错首行归一化）→ 次数，主拦路虎一目了然
+    fingerprints: BTreeMap<String, u64>,
+}
+
+impl Ledger {
+    fn bump(&mut self, kind: &'static str) {
+        *self.kind_counts.entry(kind).or_insert(0) += 1;
+    }
+
+    fn add(&mut self, file: &str, line: u32, kind: &'static str, sql: &str, detail: String) {
+        self.bump(kind);
+        self.entries.push(LedgerEntry {
+            file: file.to_string(),
+            line,
+            kind,
+            sql: one_line(sql, 160),
+            detail: one_line(&detail, 200),
+        });
+    }
+
+    fn fingerprint(&mut self, kind: &'static str, err: &str) {
+        let first = err.lines().next().unwrap_or("").trim();
+        let fp = format!("{kind}|{}", one_line(first, 100));
+        *self.fingerprints.entry(fp).or_insert(0) += 1;
+    }
+}
+
+fn one_line(s: &str, max: usize) -> String {
+    let flat: String = s
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .collect();
+    let flat = flat.trim().to_string();
+    if flat.chars().count() <= max {
+        flat
+    } else {
+        let cut: String = flat.chars().take(max).collect();
+        format!("{cut}…")
+    }
+}
+
+/// crate default_normalizer 同款：trim + 折叠空白（比对口径对齐）。
+fn norm_line(s: &str) -> String {
+    s.trim()
+        .split_ascii_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// 实际行 vs pinned 期望行。None = 全对；Some = 首个差异描述。
+fn rows_match(rows: &[Vec<String>], expected: &[String]) -> Option<String> {
+    if rows.len() != expected.len() {
+        return Some(format!(
+            "行数不符: expected {} got {}",
+            expected.len(),
+            rows.len()
+        ));
+    }
+    for (i, (row, exp)) in rows.iter().zip(expected.iter()).enumerate() {
+        let a = norm_line(&row.join(" "));
+        let e = norm_line(exp);
+        if a != e {
+            return Some(format!("row {i}: expected [{e}] got [{a}]"));
+        }
+    }
+    None
+}
+
+/// 经典语料的条件行允许尾注释（`onlyif sqlite # empty RHS`，全语料 ~320 万行），
+/// rust 解析器比经典格式严格——解析前剥掉，格式适配不动语料本体。
+fn preprocess_script(script: &str) -> String {
+    let mut out = String::with_capacity(script.len());
+    for line in script.lines() {
+        let t = line.trim_start();
+        if (t.starts_with("onlyif") || t.starts_with("skipif")) && !t.ends_with(|c: char| c.is_whitespace()) {
+            if let Some(pos) = line.find('#') {
+                let head = &line[..pos];
+                // 保险：'#' 前必须是 "onlyif/skipif <engine>" 完整两词形态
+                if head.split_whitespace().count() == 2 {
+                    out.push_str(head.trim_end());
+                    out.push('\n');
+                    continue;
+                }
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+/// 经典语料的 `onlyif X halt` 惯用法：条件挂在 halt 前置的 Record::Condition 里
+/// （parser 只把累积条件挂进 statement/query 本体，halt 不消费）——
+/// crate 的 run_multi_async 对 halt 无条件 break，会把"onlyif mssql halt"
+/// （仅 mssql 停）误杀成全员停。此处按经典语义对 halt 求值条件。
+fn conditions_skip_for_us(conds: &[Condition]) -> bool {
+    conds.iter().any(|c| match c {
+        Condition::OnlyIf { label } => label != "pks-db",
+        Condition::SkipIf { label } => label == "pks-db",
+    })
+}
+
+/// planner-only 语句（索引/统计/维护类）：只影响执行计划不影响查询结果，
+/// 引擎不支持时按"跳过不毒化"处理——pinned 期望结果与索引存在与否无关，
+/// 毒化会白白损失整个文件的 oracle（首跑实证：CREATE INDEX 毒化 3 万条查询）。
+fn is_planner_only_stmt(sql: &str) -> bool {
+    let toks: Vec<&str> = sql
+        .trim()
+        .trim_end_matches(';')
+        .split_whitespace()
+        .map(|w| w.trim_end_matches(';'))
+        .collect();
+    match toks.first().map(|w| w.to_ascii_uppercase()).as_deref() {
+        Some("CREATE") => matches!(
+            toks.get(1).map(|w| w.to_ascii_uppercase()).as_deref(),
+            Some("INDEX") | Some("UNIQUE")
+        ),
+        Some("DROP") => {
+            matches!(toks.get(1).map(|w| w.to_ascii_uppercase()).as_deref(), Some("INDEX"))
+        }
+        Some("ANALYZE") | Some("REINDEX") | Some("VACUUM") | Some("PRAGMA") => true,
+        _ => false,
+    }
+}
+
+// ============================================================================
+// 单文件执行
+// ============================================================================
+
+struct FileCaps {
+    max_entries: usize,
+}
+
+/// 逐记录容错执行一个 .test 文件。
+async fn run_file(path: &Path, rel: &str, ledger: &mut Ledger, caps: &FileCaps) {
+    let bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let mut stats = FileStats {
+        file: rel.to_string(),
+        bytes,
+        ..Default::default()
+    };
+    let script = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) => {
+            ledger.add(rel, 0, "file_parse_error", "", format!("读取失败: {e}"));
+            stats.parse_error = true;
+            ledger.files.push(stats);
+            return;
+        }
+    };
+    let records = match parse::<DefaultColumnType>(&preprocess_script(&script)) {
+        Ok(r) => r,
+        Err(e) => {
+            ledger.add(rel, 0, "file_parse_error", "", format!("SLT 解析失败: {e}"));
+            stats.parse_error = true;
+            ledger.files.push(stats);
+            return;
+        }
+    };
+    let mut runner = sqllogictest::Runner::new(|| async {
+        Ok::<_, SltError>(PksSltDb::new())
+    });
+    let mut poisoned: Option<u32> = None;
+    let mut entries_this_file = 0usize;
+    // halt 门控用 pending 条件队列（经典语义，见 conditions_skip_for_us 注释）
+    let mut pending_conds: Vec<Condition> = Vec::new();
+
+    for rec in records {
+        match rec {
+            Record::Condition(c) => {
+                pending_conds.push(c);
+            }
+            Record::Halt { .. } => {
+                let skip = conditions_skip_for_us(&pending_conds);
+                pending_conds.clear();
+                if !skip {
+                    break;
+                }
+            }
+            Record::Include { loc, .. } => {
+                ledger.add(rel, loc.line(), "skip_include", "", "v1 不展开 include".into());
+                entries_this_file += 1;
+            }
+            Record::Statement {
+                ref sql,
+                ref expected,
+                ref loc,
+                ..
+            } => {
+                pending_conds.clear(); // parser 已把条件挂进记录本体
+                stats.stmts += 1;
+                if poisoned.is_some() {
+                    ledger.bump("skipped_poisoned");
+                    continue;
+                }
+                // 索引/统计/维护类 DDL：不支持时跳过不毒化（pinned 结果与索引无关）
+                if is_planner_only_stmt(sql) {
+                    stats.stmts -= 1;
+                    if entries_this_file < caps.max_entries {
+                        ledger.add(
+                            rel,
+                            loc.line(),
+                            "skip_planner_ddl",
+                            sql,
+                            "planner-only 语句（索引/统计/维护），跳过不毒化".into(),
+                        );
+                        entries_this_file += 1;
+                    } else {
+                        ledger.bump("skip_planner_ddl");
+                    }
+                    continue;
+                }
+                let out = runner.apply_record(rec.clone()).await;
+                match out {
+                    // 被 skipif/onlyif 条件跳过：不计入语句总数
+                    RecordOutput::Nothing => stats.stmts -= 1,
+                    RecordOutput::Statement { count, error } => match (expected, error) {
+                        (StatementExpect::Ok, None) => stats.stmts_ok += 1,
+                        (StatementExpect::Ok, Some(e)) => {
+                            stats.stmts_err += 1;
+                            let msg = e.to_string();
+                            ledger.fingerprint("stmt_error", &msg);
+                            if entries_this_file < caps.max_entries {
+                                ledger.add(rel, loc.line(), "stmt_error", sql, msg);
+                                entries_this_file += 1;
+                            } else {
+                                ledger.bump("stmt_error");
+                            }
+                            poisoned = Some(loc.line());
+                        }
+                        (StatementExpect::Error(exp), Some(e)) => {
+                            stats.stmts_ok += 1; // 语义已对（确实报错了）
+                            if !exp.is_match(&e.to_string(), None) {
+                                if entries_this_file < caps.max_entries {
+                                    ledger.add(
+                                        rel,
+                                        loc.line(),
+                                        "stmt_error_text_mismatch",
+                                        sql,
+                                        format!(
+                                            "expected error [{}] got [{e}]",
+                                            err_desc(exp)
+                                        ),
+                                    );
+                                    entries_this_file += 1;
+                                } else {
+                                    ledger.bump("stmt_error_text_mismatch");
+                                }
+                            }
+                        }
+                        (StatementExpect::Error(_), None) => {
+                            if entries_this_file < caps.max_entries {
+                                ledger.add(
+                                    rel,
+                                    loc.line(),
+                                    "expected_error_not_raised",
+                                    sql,
+                                    "引擎执行成功（方言更宽松）".into(),
+                                );
+                                entries_this_file += 1;
+                            } else {
+                                ledger.bump("expected_error_not_raised");
+                            }
+                        }
+                        (StatementExpect::Count(n), None) => {
+                            if count == *n {
+                                stats.stmts_ok += 1;
+                            } else if entries_this_file < caps.max_entries {
+                                ledger.add(
+                                    rel,
+                                    loc.line(),
+                                    "stmt_count_mismatch",
+                                    sql,
+                                    format!("expected count {n} got {count}"),
+                                );
+                                entries_this_file += 1;
+                            } else {
+                                ledger.bump("stmt_count_mismatch");
+                            }
+                        }
+                        (StatementExpect::Count(n), Some(e)) => {
+                            stats.stmts_err += 1;
+                            let msg = e.to_string();
+                            ledger.fingerprint("stmt_error", &msg);
+                            if entries_this_file < caps.max_entries {
+                                ledger.add(
+                                    rel,
+                                    loc.line(),
+                                    "stmt_error",
+                                    sql,
+                                    format!("(count {n}) {msg}"),
+                                );
+                                entries_this_file += 1;
+                            } else {
+                                ledger.bump("stmt_error");
+                            }
+                            poisoned = Some(loc.line());
+                        }
+                    },
+                    // statement 记录返回了结果集：按成功计（罕见）
+                    RecordOutput::Query { .. } => stats.stmts_ok += 1,
+                    _ => {}
+                }
+            }
+            Record::Query {
+                ref sql,
+                ref expected,
+                ref loc,
+                ..
+            } => {
+                pending_conds.clear(); // parser 已把条件挂进记录本体
+                stats.queries += 1;
+                if poisoned.is_some() {
+                    ledger.bump("skipped_poisoned");
+                    stats.queries_poisoned += 1;
+                    continue;
+                }
+                let out = runner.apply_record(rec.clone()).await;
+                match out {
+                    // 条件跳过：不计入查询总数
+                    RecordOutput::Nothing => {
+                        stats.queries -= 1;
+                        stats.queries_skipped += 1;
+                    }
+                    RecordOutput::Query { rows, error, .. } => {
+                        if let Some(e) = error {
+                            stats.queries_exec_err += 1;
+                            let msg = e.to_string();
+                            ledger.fingerprint("query_exec_error", &msg);
+                            if entries_this_file < caps.max_entries {
+                                ledger.add(rel, loc.line(), "query_exec_error", sql, msg);
+                                entries_this_file += 1;
+                            } else {
+                                ledger.bump("query_exec_error");
+                            }
+                        } else {
+                            match expected {
+                                QueryExpect::Results { results, .. } => {
+                                    if let Some(diff) = rows_match(&rows, results) {
+                                        stats.queries_mismatch += 1;
+                                        if entries_this_file < caps.max_entries {
+                                            let got_preview = one_line(
+                                                &rows
+                                                    .iter()
+                                                    .map(|r| r.join("\t"))
+                                                    .collect::<Vec<_>>()
+                                                    .join(" | "),
+                                                150,
+                                            );
+                                            ledger.add(
+                                                rel,
+                                                loc.line(),
+                                                "result_mismatch",
+                                                sql,
+                                                format!("{diff}; got {} rows: {got_preview}", rows.len()),
+                                            );
+                                            entries_this_file += 1;
+                                        } else {
+                                            ledger.bump("result_mismatch");
+                                        }
+                                    } else {
+                                        stats.queries_pass += 1;
+                                    }
+                                }
+                                QueryExpect::Error(exp) => {
+                                    if entries_this_file < caps.max_entries {
+                                        ledger.add(
+                                            rel,
+                                            loc.line(),
+                                            "expected_error_not_raised",
+                                            sql,
+                                            format!(
+                                                "query 期望报错 [{}] 但执行成功",
+                                                err_desc(exp)
+                                            ),
+                                        );
+                                        entries_this_file += 1;
+                                    } else {
+                                        ledger.bump("expected_error_not_raised");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    RecordOutput::Statement { .. } => {
+                        if entries_this_file < caps.max_entries {
+                            ledger.add(
+                                rel,
+                                loc.line(),
+                                "query_got_statement",
+                                sql,
+                                "query 记录被引擎按语句处理（无结果集）".into(),
+                            );
+                            entries_this_file += 1;
+                        } else {
+                            ledger.bump("query_got_statement");
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            // Control / HashThreshold / Newline / Comment / Sleep 等：交给 apply_record
+            // 维护 runner 状态（rowsort/valuesort/hash 阈值等），不进台账。
+            other => {
+                pending_conds.clear();
+                let _ = runner.apply_record(other).await;
+            }
+        }
+    }
+    stats.poisoned_at = poisoned;
+    ledger.files.push(stats);
+}
+
+fn err_desc(exp: &ExpectedError) -> String {
+    match exp {
+        ExpectedError::Empty => "<any>".to_string(),
+        ExpectedError::Inline(re) => re.as_str().to_string(),
+        ExpectedError::Multiline(m) => one_line(m, 80),
+        other => format!("{other:?}"),
+    }
+}
+
+// ============================================================================
+// 入口
+// ============================================================================
+
+fn env_or(name: &str, default: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| default.to_string())
+}
+
+/// 默认冒烟集：核心 select1 + evidence IN 语义 + 聚合函数 + index 小文件。
+const DEFAULT_SMOKE: &str = "select1.test,\
+evidence/in1.test,\
+evidence/in2.test,\
+evidence/slt_lang_aggfunc.test,\
+index/between/1/slt_good_0.test,\
+index/in/10/slt_good_0.test,\
+index/commute/10/slt_good_0.test";
+
+/// 递归收集目录下全部 .test 文件。
+fn collect_tests(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            collect_tests(&p, out);
+        } else if p.extension().is_some_and(|ext| ext == "test") {
+            out.push(p);
+        }
+    }
+}
+
+/// 展开逗号分隔的文件/目录/@all 为 .test 文件列表（相对语料根）。
+fn expand_file_list(spec: &str, corpus_root: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for item in spec.split(',') {
+        let item = item.trim();
+        if item.is_empty() {
+            continue;
+        }
+        if item == "@all" {
+            collect_tests(corpus_root, &mut out);
+            continue;
+        }
+        let p = corpus_root.join(item);
+        if p.is_dir() {
+            collect_tests(&p, &mut out);
+        } else if p.is_file() {
+            out.push(p);
+        } else {
+            eprintln!("[slt-corpus] 警告: 条目不存在，跳过 [{item}]");
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[derive(serde::Serialize)]
+struct LedgerJson<'a> {
+    generated_unix: u64,
+    corpus_root: String,
+    files_spec: String,
+    elapsed_secs: f64,
+    pass_rate: f64,
+    global: &'a FileStats,
+    kind_counts: &'a BTreeMap<&'static str, u64>,
+    fingerprints: &'a BTreeMap<String, u64>,
+    files: &'a [FileStats],
+    entries: &'a [LedgerEntry],
+}
+
+impl LedgerJson<'_> {
+    fn to_markdown(&self) -> String {
+        let mut md = String::new();
+        md.push_str("# SLT 语料搬运台账\n\n");
+        md.push_str(&format!(
+            "- 生成时间（unix）: {}\n- 语料根: {}\n- 文件集: `{}`\n- 用时: {:.1}s\n\n",
+            self.generated_unix, self.corpus_root, self.files_spec, self.elapsed_secs
+        ));
+        let g = self.global;
+        md.push_str("## 总览\n\n");
+        md.push_str(&format!(
+            "| 口径 | 数值 |\n|---|---|\n| queries 总数 | {} |\n| pass | {} |\n| **result_mismatch** | {} |\n| query_exec_error | {} |\n| 条件跳过 | {} |\n| 毒化跳过 | {} |\n| statements 总数 | {} |\n| stmt ok / err | {} / {} |\n| **查询通过率（pass/总）** | {:.1}% |\n\n",
+            g.queries,
+            g.queries_pass,
+            g.queries_mismatch,
+            g.queries_exec_err,
+            g.queries_skipped,
+            g.queries_poisoned,
+            g.stmts,
+            g.stmts_ok,
+            g.stmts_err,
+            self.pass_rate
+        ));
+        if !self.fingerprints.is_empty() {
+            md.push_str("## 错误指纹 Top 30\n\n| 次数 | 指纹 |\n|---|---|\n");
+            let mut fps: Vec<(&String, &u64)> =
+                self.fingerprints.iter().map(|(k, v)| (k, v)).collect();
+            fps.sort_by(|a, b| b.1.cmp(a.1));
+            for (fp, n) in fps.iter().take(30) {
+                md.push_str(&format!("| {n} | `{}` |\n", fp.replace('|', "·")));
+            }
+            md.push('\n');
+        }
+        md.push_str(
+            "## 每文件结果\n\n| 文件 | q总 | pass | mismatch | exec_err | 条件跳 | 毒化跳 | stmt err | 毒化于 |\n|---|---|---|---|---|---|---|---|---|\n",
+        );
+        for f in self.files {
+            md.push_str(&format!(
+                "| `{}` | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+                f.file,
+                f.queries,
+                f.queries_pass,
+                f.queries_mismatch,
+                f.queries_exec_err,
+                f.queries_skipped,
+                f.queries_poisoned,
+                f.stmts_err,
+                f.poisoned_at
+                    .map(|l| l.to_string())
+                    .unwrap_or_else(|| "-".into())
+            ));
+        }
+        md.push_str("\n## 明细（result_mismatch 优先，全部类别见 JSON）\n\n");
+        let mut ordered: Vec<&LedgerEntry> = self.entries.iter().collect();
+        ordered.sort_by_key(|e| (e.kind != "result_mismatch", e.file.clone(), e.line));
+        for e in ordered.iter().take(200) {
+            md.push_str(&format!(
+                "- **{}** `{}:{}` SQL `{}` → {}\n",
+                e.kind, e.file, e.line, e.sql, e.detail
+            ));
+        }
+        if self.entries.len() > 200 {
+            md.push_str(&format!(
+                "\n（明细截断 200/{}，完整见 JSON）\n",
+                self.entries.len()
+            ));
+        }
+        md
+    }
+}
+
+#[tokio::test]
+async fn slt_corpus_sweep() {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let corpus_root = manifest.join(env_or("SLT_CORPUS_DIR", "corpus/sqllogictest-src/test"));
+    if !corpus_root.is_dir() {
+        eprintln!(
+            "[slt-corpus] 语料目录不存在（{}），跳过——拉取语料见文件头注释 gh api 通道",
+            corpus_root.display()
+        );
+        return;
+    }
+    let spec = env_or("SLT_FILES", DEFAULT_SMOKE);
+    let files = expand_file_list(&spec, &corpus_root);
+    let max_file_mb: u64 = env_or("SLT_MAX_FILE_MB", "64").parse().unwrap_or(64);
+    let caps = FileCaps {
+        max_entries: env_or("SLT_MAX_ENTRIES_PER_FILE", "50")
+            .parse()
+            .unwrap_or(50),
+    };
+    // 大文件按体积过滤（random/ 大文件交给夜巡单文件跑），台账只记一笔
+    let mut ledger = Ledger::default();
+    let mut runnable: Vec<PathBuf> = Vec::new();
+    for f in &files {
+        let mb = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0) / (1024 * 1024);
+        if mb > max_file_mb {
+            let rel = f
+                .strip_prefix(&corpus_root)
+                .unwrap_or(f)
+                .to_string_lossy()
+                .to_string();
+            ledger.add(
+                &rel,
+                0,
+                "file_too_large",
+                "",
+                format!("{mb} MB > {max_file_mb} MB（夜巡单文件跑）"),
+            );
+        } else {
+            runnable.push(f.clone());
+        }
+    }
+    assert!(
+        !runnable.is_empty(),
+        "[slt-corpus] SLT_FILES 解析后无可执行文件（spec={spec}）"
+    );
+
+    let t0 = Instant::now();
+    for f in &runnable {
+        let rel = f
+            .strip_prefix(&corpus_root)
+            .unwrap_or(f)
+            .to_string_lossy()
+            .replace('\\', "/");
+        run_file(f, &rel, &mut ledger, &caps).await;
+    }
+    let elapsed = t0.elapsed();
+
+    // ---- 汇总 ----
+    let g = ledger
+        .files
+        .iter()
+        .fold(FileStats::default(), |mut acc, s| {
+            acc.bytes += s.bytes;
+            acc.stmts += s.stmts;
+            acc.stmts_ok += s.stmts_ok;
+            acc.stmts_err += s.stmts_err;
+            acc.queries += s.queries;
+            acc.queries_pass += s.queries_pass;
+            acc.queries_mismatch += s.queries_mismatch;
+            acc.queries_exec_err += s.queries_exec_err;
+            acc.queries_skipped += s.queries_skipped;
+            acc.queries_poisoned += s.queries_poisoned;
+            acc
+        });
+    let pass_rate = if g.queries > 0 {
+        g.queries_pass as f64 / g.queries as f64 * 100.0
+    } else {
+        0.0
+    };
+    println!("[slt-corpus] ====== SLT 语料搬运汇总 =======");
+    println!(
+        "[slt-corpus] 文件 {} 个（可执行）/ 用时 {:.1}s",
+        runnable.len(),
+        elapsed.as_secs_f64()
+    );
+    println!(
+        "[slt-corpus] queries: 总 {} | pass {} | mismatch {} | exec_err {} | 条件跳过 {} | 毒化跳过 {}",
+        g.queries, g.queries_pass, g.queries_mismatch, g.queries_exec_err, g.queries_skipped, g.queries_poisoned
+    );
+    println!(
+        "[slt-corpus] statements: 总 {} | ok {} | err {}",
+        g.stmts, g.stmts_ok, g.stmts_err
+    );
+    println!("[slt-corpus] 查询通过率（pass/总）: {pass_rate:.1}%");
+    println!("[slt-corpus] ---- 错误指纹 Top 20 ----");
+    let mut fps: Vec<(&String, &u64)> = ledger.fingerprints.iter().map(|(k, v)| (k, v)).collect();
+    fps.sort_by(|a, b| b.1.cmp(a.1));
+    for (fp, n) in fps.iter().take(20) {
+        println!("[slt-corpus] {n:>6}  {fp}");
+    }
+
+    // ---- 台账落盘 ----
+    let ledger_dir = manifest.join(env_or("SLT_LEDGER_DIR", "target/slt-ledger"));
+    std::fs::create_dir_all(&ledger_dir).expect("创建台账目录");
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let js = LedgerJson {
+        generated_unix: ts,
+        corpus_root: corpus_root.to_string_lossy().to_string(),
+        files_spec: spec.clone(),
+        elapsed_secs: elapsed.as_secs_f64(),
+        pass_rate,
+        global: &g,
+        kind_counts: &ledger.kind_counts,
+        fingerprints: &ledger.fingerprints,
+        files: &ledger.files,
+        entries: &ledger.entries,
+    };
+    let json_str = serde_json::to_string_pretty(&js).expect("序列化台账");
+    let md_str = js.to_markdown();
+    let json_path = ledger_dir.join(format!("slt-ledger-{ts}.json"));
+    let md_path = ledger_dir.join(format!("slt-ledger-{ts}.md"));
+    std::fs::write(&json_path, &json_str).expect("写台账 JSON");
+    std::fs::write(&md_path, &md_str).expect("写台账 MD");
+    // latest 快照（夜巡/人工直接看固定名）
+    std::fs::write(ledger_dir.join("slt-ledger-latest.json"), &json_str)
+        .expect("写 latest JSON");
+    std::fs::write(ledger_dir.join("slt-ledger-latest.md"), &md_str).expect("写 latest MD");
+    println!(
+        "[slt-corpus] 台账: {} 与 {}",
+        json_path.display(),
+        md_path.display()
+    );
+
+    // ---- 断言门 ----
+    assert!(
+        g.queries + g.stmts > 0,
+        "[slt-corpus] 一个记录都没执行到，harness 异常"
+    );
+    if env_or("SLT_STRICT", "0") == "1" {
+        assert_eq!(
+            (g.queries_mismatch, g.queries_exec_err),
+            (0, 0),
+            "[slt-corpus] SLT_STRICT=1：存在 mismatch/exec_error，见台账"
+        );
+    }
+}

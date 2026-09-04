@@ -75,7 +75,7 @@ impl ColumnValue {
             ColumnValue::I8(v) => Some(*v as i64),
             ColumnValue::I16(v) => Some(*v as i64),
             ColumnValue::I32(v) => Some(*v as i64),
-            ColumnValue::I64(v) => Some(*v as i64),
+            ColumnValue::I64(v) => Some(*v),
             ColumnValue::U8(v) => Some(*v as i64),
             ColumnValue::U16(v) => Some(*v as i64),
             ColumnValue::U32(v) => Some(*v as i64),

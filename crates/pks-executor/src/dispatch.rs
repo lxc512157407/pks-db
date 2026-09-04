@@ -326,7 +326,7 @@ impl DsqpExecutor {
             match self.idempotency_cache().check_or_reserve(key) {
                 crate::protocol::IdempotencyHit::Hit(mut cached_resp) => {
                     cached_resp.trace_id = req.trace_id.clone();
-                    return Ok(Some(cached_resp));
+                    return Ok(Some(*cached_resp));
                 }
                 crate::protocol::IdempotencyHit::Pending => {
                     return Err(crate::error::PksError::ValidationError(format!(

@@ -30,6 +30,7 @@
 //!     数据来自 kg_add/kg_forward_reason 等知识图谱操作，强调逻辑推导。
 //!   - GraphStreamIndex（graph_stream）：流式加速层，实时摄入边并维护权重摘要，
 //!     数据来自 graph_add_edge 等流式操作，强调低延迟度数/权重查询。
+//!
 //! 两者共享 GraphStore 类型但独立实例，互不干扰。若未来需融合（如流式边进入推理图），
 //! 应在 KgManager 层统一注入同一 GraphStore 实例，而非在存储层合并模块。
 

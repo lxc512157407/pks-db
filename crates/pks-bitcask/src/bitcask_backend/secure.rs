@@ -51,6 +51,7 @@ impl BitcaskBackend {
     }
 
     /// 压缩是否启用
+    #[allow(dead_code)] // 与 backend_impl::get_compression_enabled 同源；保留本模块自检入口
     fn compression_enabled(&self) -> bool {
         self.compression_enabled
             .load(std::sync::atomic::Ordering::Acquire)

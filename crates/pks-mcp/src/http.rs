@@ -49,7 +49,9 @@ use crate::auth::session::SessionStore;
 #[cfg(feature = "distributed")]
 use crate::distributed::leader_redirect::is_write_operation;
 
-/// 最大请求体大小（32MB）
+/// 最大请求体大小（32MB）——实装拷贝在 `http_dsqp` / `http_sql`（模块拆分后各自私有常量）；
+/// 本常量为拆分遗留锚点，保留模块级文档语义。
+#[allow(dead_code)]
 const MAX_BODY_SIZE: usize = 32 * 1024 * 1024;
 
 /// 最大批量请求数量
@@ -1545,6 +1547,7 @@ where
 }
 
 /// GET /dsqp — SSE 连接（服务端推送 notifications）
+#[allow(dead_code)] // 路由已切换 http_dsqp::handle_dsqp_get_sse（收割改写遗留，保留参考实现）
 async fn handle_dsqp_get_sse(
     req: Request<hyper::body::Incoming>,
     sessions: &SessionManager,
@@ -1570,6 +1573,7 @@ async fn handle_dsqp_get_sse(
 }
 
 /// DELETE /dsqp — 关闭 session
+#[allow(dead_code)] // 路由已切换 http_dsqp::handle_dsqp_delete（收割改写遗留，保留参考实现）
 async fn handle_dsqp_delete(
     req: Request<hyper::body::Incoming>,
     sessions: &SessionManager,
@@ -1591,6 +1595,7 @@ async fn handle_dsqp_delete(
 ///
 /// 优先从 `params.session_id` 取，其次 `params.via.session_id`。
 /// 批量请求取第一个元素的 session_id。
+#[allow(dead_code)] // 会话提取已随 /dsqp 拆分在 http_dsqp 内联处理
 fn extract_session_id(body_str: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(body_str).ok()?;
     let obj = match v {
@@ -1680,6 +1685,7 @@ pub(super) fn extract_or_create_session<B>(req: &Request<B>, sessions: &SessionM
 ///
 /// 单节点模式 / Leader 节点 / 读请求 → 返回 None。
 #[cfg(feature = "distributed")]
+#[allow(dead_code)] // 调用方随 /dsqp 收割迁至 http_dsqp；保留 Leader 重定向接线入口待重新接线
 pub(super) fn check_leader_redirect(
     server: &McpServer,
     body_str: &str,
@@ -1800,6 +1806,7 @@ pub(super) fn handle_2pc_rpc(_server: &McpServer, _body_str: &str) -> Option<ser
 /// - DSQP 批量：`[{ "operation": "insert" }, ...]`（取首条）
 /// - MCP tools/call：`{ "method": "tools/call", "params": { "arguments": { "operation": "insert" } } }`
 #[cfg(feature = "distributed")]
+#[allow(dead_code)] // check_leader_redirect 的判写助手（随其保留）
 fn extract_dsqp_operation(body_str: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(body_str).ok()?;
 

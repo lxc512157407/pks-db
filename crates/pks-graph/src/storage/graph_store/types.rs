@@ -100,7 +100,8 @@ pub struct GraphStore {
     pub(crate) edge_src: Vec<VertexId>,
     /// 边的目标顶点
     pub(crate) edge_dst: Vec<VertexId>,
-    /// 边属性（稀疏存储）
+    /// 边属性（稀疏存储；读路径接线中，先落 schema）
+    #[allow(dead_code)]
     pub(crate) edge_props: HashMap<EdgeId, HashMap<String, ColumnValue>>,
 
     // ── 映射与索引 ──

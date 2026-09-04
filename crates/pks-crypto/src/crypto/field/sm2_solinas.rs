@@ -331,6 +331,8 @@ pub(crate) fn sm2_modsqr_fused_impl(a: &U256) -> U256 {
         //    的是**中间点坐标**（field element），是 scalar 的函数。
         //  - ct_swap 保证中间点不可观测所以时间泄漏无关？⚠️ ct_swap 防寄存器/cache 层面
         //    的值泄漏，但 while carry 的循环次数差仍可通过计时测出（power/timing 侧信道）。
+        // 固定迭代传播 carry（常量时间要求，见上方审计备注）；pos 仅作 wide 索引属刻意
+        #[allow(clippy::needless_range_loop)]
         for pos in i + 4..8 {
             let sum = (wide[pos] as u128) + carry;
             wide[pos] = sum as u64;

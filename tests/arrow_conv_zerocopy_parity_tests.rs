@@ -8,7 +8,7 @@
 #![cfg(feature = "sql-full")]
 
 use pks_db::datafusion::arrow_conv::{
-    columnar_chunk_into_record_batch, columnar_chunk_to_record_batch,
+    columnar_chunk_into_record_batch, columnar_chunk_to_record_batch, fields_to_schema,
 };
 use pks_db::entity::{FieldDef, FieldType};
 use pks_db::storage::pks_backend::{ChunkColumn, ColumnarChunk};
@@ -75,21 +75,21 @@ fn into_chunk_parities_i64_f64_bool_varstr() {
         columns: vec![
             ChunkColumn::I64 {
                 values: vec![10, 0, 30, -7],
-                nulls: vec![false, true, false, false],
+                nulls: vec![false, true, false, false].into(),
             },
             ChunkColumn::F64 {
                 values: vec![1.5, 2.25, -0.125, 0.0],
-                nulls: vec![false, false, true, false],
+                nulls: vec![false, false, true, false].into(),
             },
             ChunkColumn::Bool {
                 values: vec![true, false, true, false],
-                nulls: vec![false, false, false, true],
+                nulls: vec![false, false, false, true].into(),
             },
             ChunkColumn::VarStr {
                 bytes: b"aabbccc".to_vec(),
                 // 4 值："aa","", "bb","ccc"（空串 offsets 相邻 2,2）
                 offsets: vec![0, 2, 2, 4, 7],
-                nulls: vec![false, false, true, false],
+                nulls: vec![false, false, true, false].into(),
             },
         ],
     };
@@ -113,15 +113,15 @@ fn into_chunk_parity_decimal_and_timestamp_date() {
             ChunkColumn::VarStr {
                 bytes: b"250.00-12.599.99".to_vec(),
                 offsets: vec![0, 6, 11, 16],
-                nulls: vec![false, false, true],
+                nulls: vec![false, false, true].into(),
             },
             ChunkColumn::I64 {
                 values: vec![1700000000, 0, 42],
-                nulls: vec![false, true, false],
+                nulls: vec![false, true, false].into(),
             },
             ChunkColumn::I64 {
                 values: vec![19000, 20000, 21000],
-                nulls: vec![false, false, false],
+                nulls: vec![false, false, false].into(),
             },
         ],
     };
@@ -142,7 +142,7 @@ fn into_chunk_parity_invalid_utf8_falls_back() {
         columns: vec![ChunkColumn::VarStr {
             bytes: vec![0x61, 0xff, 0xfe, 0x62], // "a" + 坏字节 + "b"
             offsets: vec![0, 1, 4],
-            nulls: vec![false, false],
+            nulls: vec![false, false].into(),
         }],
     };
     let borrowed = columnar_chunk_to_record_batch(&chunk, &fields).unwrap();
@@ -173,7 +173,7 @@ fn into_chunk_parity_missing_column_and_compact_fallback() {
         columns: vec![
             ChunkColumn::I64 {
                 values: vec![5, 6],
-                nulls: vec![false, false],
+                nulls: vec![false, false].into(),
             },
             ChunkColumn::Compact(vec![
                 pks_db::storage::pks_backend::CompactValue::F64(0.5),
@@ -183,7 +183,7 @@ fn into_chunk_parity_missing_column_and_compact_fallback() {
                 bytes: b"77".to_vec(),
                 // 2 个值："77",""（offsets.len()==n+1 契约）
                 offsets: vec![0, 2, 2],
-                nulls: vec![false, false],
+                nulls: vec![false, false].into(),
             },
         ],
     };
@@ -201,7 +201,7 @@ fn into_chunk_empty_chunk_zero_rows() {
         field_names: vec!["i".into()],
         columns: vec![ChunkColumn::I64 {
             values: vec![],
-            nulls: vec![],
+            nulls: vec![].into(),
         }],
     };
     let batch = columnar_chunk_into_record_batch(chunk, &fields, fields_to_schema(&fields)).unwrap();
@@ -219,12 +219,12 @@ fn into_chunk_all_null_columns() {
         columns: vec![
             ChunkColumn::I64 {
                 values: vec![0, 0, 0],
-                nulls: vec![true, true, true],
+                nulls: vec![true, true, true].into(),
             },
             ChunkColumn::VarStr {
                 bytes: vec![],
                 offsets: vec![0, 0, 0, 0],
-                nulls: vec![true, true, true],
+                nulls: vec![true, true, true].into(),
             },
         ],
     };
@@ -249,12 +249,12 @@ fn into_chunk_single_row_and_schema_field_order() {
         columns: vec![
             ChunkColumn::I64 {
                 values: vec![9],
-                nulls: vec![false],
+                nulls: vec![false].into(),
             },
             ChunkColumn::VarStr {
                 bytes: b"solo".to_vec(),
                 offsets: vec![0, 4],
-                nulls: vec![false],
+                nulls: vec![false].into(),
             },
         ],
     };
@@ -288,13 +288,13 @@ fn into_chunk_parity_decimal128_native_and_rescale() {
                 // 25000@2 → "250.00"；-1@2 → "-0.01"；第三行 null
                 values: vec![25000, -1, 7],
                 scale: 2,
-                nulls: vec![false, false, true],
+                nulls: vec![false, false, true].into(),
             },
             ChunkColumn::Decimal128 {
                 // 25000@3 → rescale 2500@2 → "25.00"；12345@3 → 1234@2 → "12.34"（截断）
                 values: vec![25000, 12345, 0],
                 scale: 3,
-                nulls: vec![false, false, false],
+                nulls: vec![false, false, false].into(),
             },
         ],
     };

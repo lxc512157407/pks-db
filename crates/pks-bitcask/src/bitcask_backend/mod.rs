@@ -7,6 +7,7 @@ mod crash_recovery;
 mod delete;
 mod get;
 mod insert;
+mod m3_cache_bounds;
 pub mod open;
 mod region_prune;
 mod scan;

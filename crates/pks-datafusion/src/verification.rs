@@ -797,6 +797,7 @@ fn rows_to_normalized_set(rows: &[serde_json::Value]) -> std::collections::HashM
 /// - 数字近似相等（如 100.0 == 100）→ Consistent
 /// - 小数位差异（如 100.5 vs 100）→ Warning（精度差异）
 /// - 其余 → Mismatch
+#[allow(dead_code)] // 抽样比对助手：当前由测试与人工核验路径消费
 fn compare_values(
     source: &serde_json::Value,
     target: &serde_json::Value,
@@ -852,6 +853,7 @@ fn compare_values(
 }
 
 /// 取 JSON 值的简短表示（用于差异说明，避免超长）。
+#[allow(dead_code)] // compare_values 的输出格式化助手（同上）
 fn value_brief(v: &serde_json::Value) -> String {
     let s = v.to_string();
     if s.len() > 50 {

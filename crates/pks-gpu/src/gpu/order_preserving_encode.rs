@@ -43,6 +43,7 @@ pub fn encode_i64_ordered(v: i64) -> u64 {
 
 /// u64 拆分为 (lo32, hi32)，用于上传 GPU buffer（两个 uint）
 #[inline]
+#[allow(dead_code)] // GPU filter 上传路径预留（shader 接线中）
 pub fn split_u64(v: u64) -> (u32, u32) {
     (v as u32, (v >> 32) as u32)
 }
@@ -51,6 +52,7 @@ pub fn split_u64(v: u64) -> (u32, u32) {
 ///
 /// Eq=0, Ne=1, Gt=2, Ge=3, Lt=4, Le=5
 /// Range/In 不支持（返回 None，由 CPU 回退处理）
+#[allow(dead_code)] // GPU filter 下推编码预留（shader 接线中）
 pub fn filter_op_to_code(op: &super::types::FilterOp) -> Option<u32> {
     use super::types::FilterOp;
     match op {

@@ -89,6 +89,7 @@ pub fn generate_uid() -> String {
 }
 
 /// 解析 uid 中的节点段。
+#[cfg(test)] // 仅单测消费（生成侧不回读）
 fn parse_node_from_uid(uid: &str) -> u64 {
     uid.split('-')
         .nth(2)

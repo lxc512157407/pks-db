@@ -112,17 +112,17 @@ fn chunk_col_str(c: &ChunkColumn) -> Vec<String> {
             .collect(),
         ChunkColumn::I64 { values, nulls } => values
             .iter()
-            .zip(nulls)
+            .zip(nulls.iter())
             .map(|(v, n)| if *n { "NULL".into() } else { format!("I:{v}") })
             .collect(),
         ChunkColumn::F64 { values, nulls } => values
             .iter()
-            .zip(nulls)
+            .zip(nulls.iter())
             .map(|(v, n)| if *n { "NULL".into() } else { format!("F:{v}") })
             .collect(),
         ChunkColumn::Bool { values, nulls } => values
             .iter()
-            .zip(nulls)
+            .zip(nulls.iter())
             .map(|(v, n)| if *n { "NULL".into() } else { format!("B:{v}") })
             .collect(),
         ChunkColumn::VarStr {

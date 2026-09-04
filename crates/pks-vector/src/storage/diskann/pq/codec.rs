@@ -36,12 +36,14 @@ impl PqCodec {
     /// H56 修复：根据 metric_code 选择距离函数。
     /// - L2 (metric_code=0/1)：选择 L2 距离最小的质心
     /// - Inner Product (metric_code=2)：选择点积最大的质心（与 asymmetric_distance_ip 对齐）
+    ///
     /// 审计 AUDIT-2026-08-10-BATCH4-3.2：encode 向量长度检查
-    /// 状态：❌ 审计误报
-    /// 原因：第 40 行 `vector.len() < self.config.dim` 已覆盖两种越界：
-    ///       小于 dim 返回空 Vec；大于 dim 时 `&vector[offset..offset + sub_dim]` 正常切片
-    ///       （不读取超出 dim 的部分）。精确相等检查非必需。
-    /// 修复方向：无需修复。
+    ///
+    /// - 状态：❌ 审计误报
+    /// - 原因：第 40 行 `vector.len() < self.config.dim` 已覆盖两种越界——
+    ///   小于 dim 返回空 Vec；大于 dim 时 `&vector[offset..offset + sub_dim]`
+    ///   正常切片（不读取超出 dim 的部分）。精确相等检查非必需。
+    /// - 修复方向：无需修复。
     pub fn encode(&self, vector: &[f32]) -> Vec<u8> {
         if !self.trained || self.config.num_subspaces == 0 || vector.len() < self.config.dim {
             return Vec::new();

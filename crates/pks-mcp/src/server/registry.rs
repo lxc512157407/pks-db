@@ -267,6 +267,7 @@ pub const DSQP_EXTENSION_ID: &str = "io.pksdb/dsqp";
 pub fn dsqp_extension_settings() -> Value {
     let all_ops = crate::protocol::DsqpOperation::all_operation_names();
     // payload_formats 为编译期可选能力（arrow 编码 feature 门控），按需申报
+    #[cfg_attr(not(feature = "payload_formats"), allow(unused_mut))]
     let mut features: Vec<&str> = vec![
         "dry_run", "explain", "warnings", "type_safety",
         "watch_poll", "watch_notification_push", "watch_stop",

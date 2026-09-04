@@ -21,6 +21,7 @@ const MAX_DECODE_DEPTH: u32 = 128;
 /// 解码路径已实现双重防御：
 /// 1. 递归深度守卫：`decode_value_depth` 入口检查 `depth >= MAX_DECODE_DEPTH`（128），防止超深嵌套栈溢出
 /// 2. 长度守卫：每个 tag 分支在访问切片前检查 `bytes.len()`（Bool < 2, Numeric < 9, String 调用 decode_string_value 内部检查）
+///
 /// 与 encoding.rs 的 `compare_encoded` 形成对称防御，编解码两端均无越界 panic。
 pub fn decode_value_from_bytes(bytes: &[u8]) -> Option<(CompactValue, usize)> {
     decode_value_depth(bytes, 0)

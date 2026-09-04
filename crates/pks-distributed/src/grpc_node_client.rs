@@ -21,6 +21,8 @@ use super::remote_backend::NodeRpcClient;
 pub struct GrpcNodeClient {
     peer_addrs: HashMap<NodeId, String>,
     client: reqwest::blocking::Client,
+    /// RPC 超时（client 构建时已固化；字段保留作配置镜像）
+    #[allow(dead_code)]
     timeout: Duration,
     api_key: Option<String>,
 }

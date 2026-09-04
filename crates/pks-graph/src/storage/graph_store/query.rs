@@ -189,14 +189,14 @@ impl GraphStore {
             let mut new_rank = vec![base; n];
             let mut dangling_sum = 0.0_f64;
 
-            for v in 0..n {
+            for (v, &r) in rank.iter().enumerate() {
                 let neighbors = self.out_neighbors_all(v as VertexId);
                 let out_deg = neighbors.len();
                 if out_deg == 0 {
                     // 悬挂节点：均分给所有节点
-                    dangling_sum += rank[v];
+                    dangling_sum += r;
                 } else {
-                    let share = damping * rank[v] / out_deg as f64;
+                    let share = damping * r / out_deg as f64;
                     for target in neighbors {
                         let d = target.dst as usize;
                         if d < n {

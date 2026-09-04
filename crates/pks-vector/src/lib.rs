@@ -1,7 +1,7 @@
 //! pks-vector — PKS-DB 向量检索域（Plan34 S3-a1 自根包迁入）。
 //!
 //! 内容：vector 全树（HNSW/DiskANN/IVF/SQ/自适应路由/transql/svfusion）
-//! + diskann + quotient_filter + hnsw_persist（同批并入，生产消费者仅
+//! 加 diskann + quotient_filter + hnsw_persist（同批并入，生产消费者仅
 //! 本域与 executor::vector_ops）。根包 `src/storage/vector/mod.rs` 等
 //! 留薄 re-export 门面，全库 `crate::storage::vector::` 引用零改动。
 //!

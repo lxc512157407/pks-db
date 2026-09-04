@@ -114,7 +114,8 @@ pub struct LocalSharedWal {
     wal: Arc<crate::storage::wal::GroupCommitWal>,
     /// Raft 复制 Hook（单节点模式为 NoopReplicationHook）
     hook: Arc<dyn super::wal_hook::WalReplicationHook>,
-    /// 默认 AckLevel
+    /// 默认 AckLevel（单节点模式常量；复制模式由配置驱动）
+    #[allow(dead_code)]
     default_ack: AckLevel,
     /// WAL 文件路径（用于 read_from 恢复）
     wal_path: PathBuf,

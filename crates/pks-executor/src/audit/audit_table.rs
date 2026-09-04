@@ -164,6 +164,8 @@ pub fn audit_log_entity_def() -> EntityDef {
 ///
 /// 与 `src/datafusion/mapping_engine.rs::is_table_missing` 等价，但本模块位于
 /// protocol 层（不依赖 datafusion feature），故独立实现以避免 feature gate。
+/// 唯一调用方已改用 intent_gate/policy.rs 同款实现；保留备查。
+#[allow(dead_code)]
 fn is_table_missing(e: &crate::error::PksError) -> bool {
     match e {
         crate::error::PksError::TableNotFound(_) => true,

@@ -102,6 +102,7 @@ impl PiecewiseLinearIndex {
     /// 经源码核验：原实现直接接受 keys/positions，存在两个风险：
     ///   1. 长度不等时 silently 用 min(len) 丢弃尾部数据（rebuild_segments:109）
     ///   2. NaN/Inf 键会毒化 PAVA 单调化及所有段数学运算
+    ///
     /// 修复：添加长度相等断言 + 有限值检查，训练前拒绝非法输入。
     ///
     /// BATCH15-🟡-2.3: 公开 `rebuild()` API 已实现（见下方方法定义）。

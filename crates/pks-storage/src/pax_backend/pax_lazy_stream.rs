@@ -153,6 +153,50 @@ impl LazyChunkStream {
         rows + self.tail_rows
     }
 
+    /// delta 层是否为空（无 WAL replay/开库后写入覆盖 stable 键）。
+    ///
+    /// plan44 W1：idx 统计是物化期快照，delta 非空时实际 null/distinct 与
+    /// 快照有偏差 → 统计上报须降 Inexact；delta 空时快照即真值可报 Exact。
+    pub fn delta_free(&self) -> bool {
+        self.delta_keys.is_empty() && self.tail_rows == 0
+    }
+
+    /// idx v2 列统计（plan44 W1）：返回每实体字段位的 `(null_count, distinct_sum)`
+    /// 聚合，含 delta 尾块行级合并（尾块量级 = delta 行数，小，逐列线性无妨）。
+    ///
+    /// - 按实体字段位索引（与盘上列序一致），表外列不在内；
+    /// - idx 无统计节（v1）→ None（调用方统计 Absent，不谎报）；
+    /// - delta 非空时 null_count 是保守上界（被覆盖 stable 行的 null 已计入
+    ///   idx 快照），调用方配合 [`Self::delta_free`] 决定 Exact/Inexact。
+    ///
+    /// **正确性前提**：本流的 key_range 剪枝意味着"全表统计"只在
+    /// key_range=None（无主键 hint）时成立——有 hint 的流返回的是全表口径
+    /// （供 partition_statistics 全表统计用），与实际产出（交叠块子集）不同。
+    /// 消费方（CBO 统计）按全表口径消费是既有语义（num_rows 同口径）。
+    pub fn column_null_distinct_counts(&self) -> Option<(Vec<u64>, Vec<u64>)> {
+        let stats = self.src.idx_column_stats()?;
+        let n = self.entity.fields.len();
+        let mut nulls = Vec::with_capacity(n);
+        let mut distincts = Vec::with_capacity(n);
+        for (i, s) in stats.iter().enumerate().take(n) {
+            nulls.push(s.null_count);
+            distincts.push(s.distinct_sum);
+        }
+        // delta 尾块合并：尾块列按 field_names 对齐实体字段位累加
+        for m in &self.tail {
+            let Ok(guard) = m.lock() else { continue };
+            let Some(c) = guard.as_ref() else { continue };
+            for (fi, f) in self.entity.fields.iter().enumerate() {
+                if let Some(ci) = c.field_names.iter().position(|n| n == &f.name) {
+                    nulls[fi] += c.columns.get(ci).map(|col| col.null_count()).unwrap_or(0) as u64;
+                    // delta 行的 distinct 贡献无法廉价精确合并（需与全表去重），
+                    // 保持 idx 快照值——跨块求和本就是上界（Inexact 口径）
+                }
+            }
+        }
+        Some((nulls, distincts))
+    }
+
     /// 无锁取下一个 chunk：先吃本线程 TLS 余量；空则 `fetch_add(PARALLEL_BATCH)`
     /// **独占**领取一个块区间，批内 rayon 块级并行解码（plan37.2 模型，见类型
     /// 文档——段互不相交零锁，余量留在本线程零共享）。

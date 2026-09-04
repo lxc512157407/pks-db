@@ -156,7 +156,6 @@ impl IntentGate {
             None => (GovernanceMode::Observe, false), // D8：无策略 = observe
         };
 
-        let intent_match_result: &'static str = if matched { "matched" } else { "observed" };
         if !matched && mode == GovernanceMode::Enforce {
             self.audit(g, "blocked", json!({"why": why}));
             return GateOutcome::Reject {

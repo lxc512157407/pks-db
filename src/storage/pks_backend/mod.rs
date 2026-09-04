@@ -39,7 +39,7 @@ pub use pks_common::storage_backend::{NumericOrStr, RangeBound, RangeHint, Seale
 /// （Plan34 S3-b：ChunkColumn/ColumnarChunk 已下沉
 /// pks_common::storage_backend，原位 re-export 保持
 /// `crate::storage::pks_backend::X` 零改动。）
-pub use pks_common::storage_backend::{ChunkColumn, ColumnarChunk};
+pub use pks_common::storage_backend::{ChunkColumn, ColumnarChunk, NullMask};
 
 // ========================================================================
 // 类型兼容：region::RegionMeta → SealedRegionMeta（下一代架构 Breaking Change）

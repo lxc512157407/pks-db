@@ -613,7 +613,7 @@ fn execute_revoke_intent_label(
 // ── backup / restore（复用 executor 现有路径） ──────────────────────
 
 fn execute_backup(
-    storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
+    _storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
     args: &Value,
 ) -> PksResult<DsqpResponse> {
     let path = args
@@ -630,7 +630,7 @@ fn execute_backup(
 }
 
 fn execute_restore(
-    storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
+    _storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
     args: &Value,
 ) -> PksResult<DsqpResponse> {
     let path = args

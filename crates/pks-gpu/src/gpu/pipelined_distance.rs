@@ -173,6 +173,8 @@ impl GpuContext {
         }
 
         // 排空流水线
+        // chunk_idx 同时索引 chunk_bufs/results 两集合并派生双缓冲 slot，enumerate 改写无收益
+        #[allow(clippy::needless_range_loop)]
         for chunk_idx in 0..num_chunks {
             let slot = chunk_idx % 2;
             self.wait_distance_slot(slot, &guard.fences)?;

@@ -213,6 +213,7 @@ impl VLogManager {
     ///   1. 先删旧活跃 segment（第 219 行，直接已知路径）
     ///   2. 再扫目录删所有 .vlog（第 227-248 行，B120）
     ///   3. 清 sealed_mmaps + hot_cache（第 250-251 行）
+    ///
     /// 封存 segment 文件已被覆盖，不再残留。
     pub fn clear_all(&self) -> std::io::Result<()> {
         let mut segment = self.active_segment.lock();

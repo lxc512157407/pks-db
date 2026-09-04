@@ -43,6 +43,7 @@ pub enum PendingWrite {
     },
     /// 更新已有行（部分字段覆盖或整体替换）
     Update {
+        #[allow(dead_code)] // key 由 pending HashMap 的键承载；变体内保留作自描述
         key: i64,
         values: HashMap<String, Value>,
         /// 🟡-17.24: put_mode=true 时 flush 用 replace 语义（整体替换），
@@ -50,7 +51,10 @@ pub enum PendingWrite {
         put_mode: bool,
     },
     /// 删除行
-    Delete { key: i64 },
+    Delete {
+        #[allow(dead_code)] // key 由 pending HashMap 的键承载；变体内保留作自描述
+        key: i64,
+    },
 }
 
 // ── per-table 工作集 ────────────────────────────────────────────────
@@ -78,6 +82,7 @@ pub struct TableWorkspace {
 
 impl TableWorkspace {
     /// 判断某 key 是否已被本事务删除（pending 中有 Delete）。
+    #[allow(dead_code)] // state.rs workspace_is_deleted 与内联测试消费
     pub fn is_deleted(&self, key: i64) -> bool {
         matches!(self.pending.get(&key), Some(PendingWrite::Delete { .. }))
     }
@@ -93,6 +98,8 @@ pub struct TxnWorkspace {
 }
 
 impl TxnWorkspace {
+    /// 显式构造（Default 等价；内联测试与显式事务入口用）
+    #[allow(dead_code)]
     pub fn new() -> Self {
         Self::default()
     }
@@ -108,6 +115,7 @@ impl TxnWorkspace {
     }
 
     /// 该事务是否有任何待写入。
+    #[allow(dead_code)] // COMMIT 路径直取 into_pending；此谓词供内联测试与防御性检查
     pub fn has_pending(&self) -> bool {
         self.tables.values().any(|t| !t.pending.is_empty())
     }
