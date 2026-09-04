@@ -81,7 +81,10 @@ mutants.out.old/
 *.wal.old
 *.pksb
 备份*
-backup*
+# 裸 backup* 规则曾误伤 crates/tests 下 9 个已跟踪 backup*.rs/.md 源码：cargo-mutants
+# 等独立 gitignore 实现不查 index，拷贝 scratch 时跳过它们 → baseline E0583 backup.rs（2026-09-03）
+# 运行时备份产物已由 *.pksb / *.wal 等扩展名规则兜底；根目录散件在此锚定收口。
+/backup*
 r21_*.txt
 test21_*.txt
 /test/
@@ -162,3 +165,13 @@ logs/
 # 运行时错误重定向垃圾
 /0
 /nul
+
+# 本地调试产物目录（2026-09-05 收口：.linktmp 含 pksdb-mem 内存快照与 loop_probe 二进制/pdb，341MB 不入库）
+/.linktmp/
+
+# cargo-mutants 报告轮换备份（正式产物目录 mutants.out/ 已忽略；-bak 为历史轮换件）
+mutants.out.*-bak/
+
+# cargo-fuzz 隔离产物（隔离崩溃工件与本地编译缓存，均不入库）
+fuzz/artifacts_quarantine/
+fuzz/pks-cachereplay-na/

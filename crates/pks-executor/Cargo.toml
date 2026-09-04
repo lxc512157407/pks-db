@@ -52,9 +52,9 @@ crossbeam-channel = "0.5"
 # actuate webhook HTTPS 分支（remote-embed 门控；plan34 拆分漏转发——20260825 审计 🔴-1c）
 reqwest = { version = "0.12", features = ["json", "blocking"], optional = true }
 # v1.6 S4：response_format="arrow" 编码 + base64（DSQP 载荷协商）
-arrow-ipc = { version = "58", optional = true, default-features = false }
-arrow-array = { version = "58", optional = true, default-features = false }
-arrow-schema = { version = "58", optional = true, default-features = false }
+arrow-ipc = { version = "59", optional = true, default-features = false }
+arrow-array = { version = "59", optional = true, default-features = false }
+arrow-schema = { version = "59", optional = true, default-features = false }
 base64 = "0.22"
 
 [features]
