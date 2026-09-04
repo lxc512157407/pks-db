@@ -1,0 +1,28 @@
+{
+  "_doc": "SMOKE 任务清单（plan41 #9 夜巡短窗冒烟，2026-09-04）。仅含本周新接线四任务，命令与生产 benches/tasks.json 逐字节一致；report/report_after 字段全部移除（冒烟不上报 testhub，防污染台账）。冒烟专用，夜巡生产仍读 tasks.json。",
+  "groups": [
+    {
+      "name": "fuzz",
+      "_comment": "冒烟子集：仅本周新接线两 opseq 靶。setup 与生产一致（ASan DLL + LTO/STRIP 钉子）。",
+      "setup": "fuzz_env",
+      "tasks": [
+        { "label": "fuzz_bitcask_opseq",     "command": "cd fuzz; cargo +nightly fuzz run bitcask_opseq_fuzz -- -max_total_time=300; cd .." },
+        { "label": "fuzz_pax_opseq",         "command": "cd fuzz; cargo +nightly fuzz run pax_opseq_fuzz -- -max_total_time=300; cd .." }
+      ]
+    },
+    {
+      "name": "tpch",
+      "_comment": "冒烟子集：tpch_sf05（含 2026-09-04 反引号 FIX 后的命令形态）+ tpch_perf_gate（V5 GBK 修复后首次真实链路）。gate 与生产一致；deadline 由 smoke_watch.ps1 设 now+70min，跑完 fuzz 后剩余 >45min 不误跳。perf_gate 保留 --update-baseline（#9 攒数起点验证：全绿回写 v1→v2 播种，报红验证拒写路径，两条都有价值）。",
+      "gate": {
+        "skip_if_process": "tpch_bench*",
+        "process_skip_message": "tpch skipped: colleague tpch_bench running (SF=1000?), do not collide",
+        "min_minutes_left": 45,
+        "time_skip_message": "tpch skipped, less than 45 min left"
+      },
+      "tasks": [
+        { "label": "tpch_sf05", "command": "$env:TPCH_SF='50'; cargo bench --features manual-bench,sql-full --bench tpch_bench -- --nocapture; Remove-Item Env:TPCH_SF" },
+        { "label": "tpch_perf_gate", "command": "python scripts/check-tpch-perf-regression.py benches/reports/tpch_report.md --update-baseline" }
+      ]
+    }
+  ]
+}

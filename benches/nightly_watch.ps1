@@ -1,4 +1,4 @@
-# pks-db watch script. Loop until 18:00.
+﻿# pks-db watch script. Loop until 18:00.
 # tests + fuzz(25) + failpoints + proptests + light benches + tpch + heavy benches(mem gate) + llm poc
 #
 # plan42 P0 (2026-09-04): 任务清单外置 benches/tasks.json，本脚本表驱动。
