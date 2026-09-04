@@ -26,19 +26,19 @@
 | 8 | 浸泡/压力测试 | 🟢 70% | 80% | 渐进 | 峰谷流量模型（当前只有平压）；7 天 soak 连续性 |
 | 9 | 性能基准 | 🟡 65% | **90%** | 攒数据等待 | ✅ V5 棘轮回写机制落地（2026-09-06，§10.2）；✅ 2026-09-04 实战核查与双回写冲突闭环：plan42 P3 无守卫版 04:08 曾覆写基线回 v1（无实害——V5 对 v1 自动播种；P3d 所有权守卫已入源码且 12:01 版 exe 内嵌验证）；V5 GBK 控制台崩溃修复；⚠️ nightly_watch 09-01 kill 后未重启，tpch_perf_gate/pax_opseq 新接线待下次夜巡首跑（见 §10.2） |
 | 10 | **蜕变测试（查询级）** | 🟢 80% | **85%** | 渐进 | ✅ 执行覆盖率增量量化闭环（2026-09-04 第 13 轮：A/B llvm-cov 差分——9613 条 LLM 语料 vs 100 条模板基线，+0.18pct/+196 行，热区 date_functions/decimal 与 #19 mutants 双口径交叉命中，工具链四坑闭环，报告 llm_cov_ab_20260904.md，见 §10.4）；此前：TLP/值语义/join 等价+sqlsmith-lite+P6 万条 96.1%（§9.4） |
-| 11 | **差异/对拍测试** | 🟡 60% | **70%** | 可冲刺 | 内部双引擎+重执行预言有；**SQLancer 对打支撑升级**（2026-09-02~03 十二轮 census（census3-12）：parse 16→0、PK NULL 8→0、EOF 160→0、range 比较操作符+CHECK OPTION 3 残留→0，census fixture 回归 43/43 全绿，语句成功率 95%，最新 census11 全程零崩溃 9113 行，战报 §8.2）；剩余靶点两类=simplify_expressions（22）/type_coercion（20）**执行层深水区**（2026-09-03 定性：parse 已过、DF 优化器/执行报错，非补测试可解，须执行层调试，见 §10.3）；DSQP 路径 PK NULL 少量；DuckDB 外部对拍 feature 待挂 |
+| 11 | **差异/对拍测试** | 🟡 60% | **70%** | 可冲刺 | 内部双引擎+重执行预言有；**SQLancer 对打支撑升级**（2026-09-02~03 十二轮 census（census3-12）：parse 16→0、PK NULL 8→0、EOF 160→0、range 比较操作符+CHECK OPTION 3 残留→0，census fixture 回归 43/43 全绿，语句成功率 95%，最新 census11 全程零崩溃 9113 行，战报 §8.2）；剩余靶点两类=simplify_expressions（22）/type_coercion（20）**执行层深水区**（2026-09-03 定性：parse 已过、DF 优化器/执行报错，非补测试可解，须执行层调试，见 §10.3）；DSQP 路径 PK NULL 少量；DuckDB 外部对拍 feature 待挂（解除路径见 §5.5 #6） |
 | 12 | **事务正确性（隔离级别）** | 🟢 80% | 85% | 渐进 | 隔离矩阵+定级有；porcupine 真检测器已落地（2026-09-02，tests/porcupine_checker.rs + linearizability_checker_tests.rs 10/10 全绿，见 §9） |
 | 13 | 优化器计划测试 | 🟢 60% | 60% | 渐进 | ✅ 计划 diff 基线库已落地（2026-09-02，tests/optimizer_plan_baseline_tests.rs 8 查询基线 + tests/plan_baselines/ 快照 + PLAN_REBASELINE 重基线机制，漂移检测反向验证有效，见 §9）；Artemis 平台化=远期 |
 | 14 | 模型检验 | 🟢 70% | 75% | 渐进 | Raft BFS 有；分片分裂/选举边界扩状态空间（与远期 TLA+ 决策联动） |
-| 15 | 线性一致性 | 🟢 60% | **60%（天花板）** | 结构受限 | ✅ porcupine 真实现已落地（2026-09-02，Wing-Gong 区间回溯+记忆化+失败子树剪枝，检测器自测双向（可线性化/不可线性化各 3 例）+真并发历史 3 例，10/10 全绿挂夜巡，见 §9）；Jepsen 仍排除 |
+| 15 | 线性一致性 | 🟢 60% | **60%（天花板）** | 结构受限 | ✅ porcupine 真实现已落地（2026-09-02，Wing-Gong 区间回溯+记忆化+失败子树剪枝，检测器自测双向（可线性化/不可线性化各 3 例）+真并发历史 3 例，10/10 全绿挂夜巡，见 §9）；Jepsen 已转"环境就绪、按需填补"（2026-09-06，见排期表定案行） |
 | 16 | 备份/恢复/PITR 演练 | 🟢 90% | 95% | 渐进 | 夜巡真恢复在役；下一步=PITR 时间点恢复演练（当前只到 backup 恢复） |
 | 17 | 安全测试 | 🟡 75% | 80% | 渐进 | 注入面已锁；RBAC 授权决策不变量 10 条+RLS 租户越权矩阵 14 条入册挂夜巡（2026-09-03，见 §9.6/§9.7）；剩余=semgrep 基线清理转阻断 |
-| 18 | 测试数据管理 | 🟡 40% | 70% | 渐进 | 字典已补 2 个；下一步=corpus 去重合并工具 + 覆盖率导向的语料筛选 |
+| 18 | 测试数据管理 | 🟡 40% | 70% | 可冲刺（2026-09-06 转入） | 字典已补 2 个；下一步=**SLT 黄金语料搬运（§5.5 #2，SQLite ~700 万条免费 oracle，第一刀）** + corpus 去重合并工具 + 覆盖率导向的语料筛选 |
 | 19 | 变异测试（mutation） | 🟡 40% | 30%（试点）已超 | 渐进 | ✅ 复测三连跳 0.0%→21.3%→45.4%（2026-09-03，§10.1）；✅ 二次复测 45.4%→**78.9%**（2026-09-04：按 324 missed 热区分布六文件补 72 条测试，663 mutants / 523 caught / 53 missed / 70min，超 30% 试点目标；**顺手挖出第三例迁移失联**：extract_expr_value 一元负号分支在 plan34 S5-批B（11151ee1）迁移时丢失→PostGIS 负坐标 bug 复活→已重落地+回归断言，见 §10.1）；剩余 53 多为等价变异与 DDL 深链路，转运营 |
-| 20 | UB/内存安全（Miri） | 🟡 30% | 50%（天花板） | 结构受限 | Windows MSVC 不可用；WSL 本地化尝试受阻：本地 [patch.crates-io] datafusion（未提交的 Windows 路径 patch）在 WSL 无法解析（路径桥接 symlink 后仍因 workspace.package.edition 断链）；保留 CI 口径为唯一验证通道，等 patch 提交后重试（见 §9.3） |
+| 20 | UB/内存安全（Miri） | 🟡 30% | 50%（天花板） | 结构受限 | **WSL 通道可行（2026-09-06 定性：非结构性排除）**——Windows MSVC 不可用，但 WSL 子系统可跑（wrapper 已建 scripts/wsl/miri-wrapper.sh，CI 口径 quality.yml 现役）；当前唯一卡点=同事未提交的 [patch.crates-io] datafusion 本地路径 patch 在 WSL 断链（路径桥接 symlink 后仍因 workspace.package.edition 断链），**patch 提交即可重试上探**；50% 天花板理由仅剩 tokio/io 不支持（见 §9.3） |
 
 **目标口径说明**（2026-09-01 增列）：
-- **可冲刺**（#4/9/10/11）：真空白、投入即产出，是"下一步做什么"的优先序——**首推 #11（SQLancer 对打，环境全备只差 pgwire DML）与 #10 接 P6**；
+- **可冲刺**（#4/9/10/11，2026-09-06 增 #18）：真空白、投入即产出，是"下一步做什么"的优先序——**首推 #11（SQLancer 对打，环境全备只差 pgwire DML）与 #10 接 P6**；#18 新入列：SLT 黄金语料搬运=白得百万级 oracle（§5.5，全表 ROI 最高的一刀）；
 - **渐进**：已在役靠运营养水位，不专项冲刺；
 - **结构受限**（#15/20）：单机/工具链决定的硬上限，拉满是浪费；
 - 加权目标（20 项均值）≈ **76%**——即 §7.2 的"建设期天花板"，此后 plan41 转运营台账（corpus/soak/阈值持续调，不再有"补空白"式冲刺）。
@@ -121,7 +121,8 @@
 | S5 | 变异测试试点 | cargo-mutants 先跑 parser+filter 纯函数 crate，摸耗时再扩 | 0.5 人日试点 | ✅ 完成（2026-09-01，pks-sql-compat 656 mutants / 654 missed / 2 unviable / 0.0% score = 测试覆盖缺口实锤，16 分钟/轮；脚本 heredoc 吞报告问题已修 printf 版并自测通过）→ 2026-09-03 复测三连跳 **0.0%→21.3%→45.4%**（656/298 caught/9min）：根因链三层=①16 条新测试被 `datafusion-integration` cfg 门控，默认特性下 cargo test 实跑 0 条（全 missed 假象）；②spatial 模块整个被 `sqlparser` feature 门控（17/35 tests 差额，features 补齐后 spatial 0%→96%）；③census 三孤儿集成测试 E0432 连坐 baseline（`preprocess_*` 全仓不存在，外部会话已改名 `.orphan` 隔离）。脚本四固化：`--features sql-compat` + `--gitignore true`（6 路全仓拷贝曾两爆 D:/F: 盘 os error 112）+ `TMP→F:\mutants-tmp` + exit 2 放行。残留热区：translator.rs 106 / lib.rs 37 / functions.rs 14 全存活 |
 | S6 | 查漏补缺四件套 | sqlsmith-lite 随机生成 + txn/OCC 守恒律 + 优化器计划等价 + 注入面回归（谱系 #4/#11/#13/#17 与差距#7 收口） | 0.5 人日 | ✅ 完成（2026-09-01 下午，四套件 16 条全绿挂夜巡：sql_random_generation_tests 3 条（重执行确定性/随机谓词 TLP/聚合交叉）+ txn_sequence_stateful_tests 3 条（真线程转账 SUM 守恒/自增有界/读己之写）+ optimizer_plan_equivalence_tests 5 条（1=1 消除/1=0 短路/交换律骨架/子查询折叠/同 SQL 同计划）+ sql_injection_surface_tests 5 条（14 payload×SQL/DSQP 双面）。**两个 harness 坑**：df.logical_plan()=未优化计划须 into_optimized_plan（首跑 4/5 红全是误判）；DF55 合取不排序归一，断言用骨架+多重集双口径。**一次语义澄清**：DSQP $ne 是文档化 Mongo 风协议非注入面） |
 | P6 | LLM SQL 生成 POC | V1+ harness 落地后：LLM（glm-5.3-flash/夜间 DeepSeek/本地 ollama）生成 1000 条 SQL 变体喂执行+蜕变预言，度量**执行**覆盖率增量；脆性准入=10 次重复一致；夜间批量跑 | 1.5 人日 | ✅ 完成（2026-09-03，三件套齐：①生成——StepFun step-3.7-flash 1021 条去重语料（target/llm-sql-gen/generated_queries.sql）；②执行闭环——benches/llm_sql_gen_poc.rs 内嵌 TPC-H 8 表+种子数据+PksSessionContext 执行+execution_report.json 落盘，端到端验证 99 条→95 成功/4 失败（全为 LLM 幻觉字段 p_weight 与不支持函数 YEAR()，引擎零误报）/脆性样本 0；③接线——nightly_watch.ps1 修 features 门（+llm-poc,sql-full）+ benchmark.yml 新增 llm-sql-gen job（schedule-only，secrets.STEPFUN_API_KEY）。Key 用套餐端点 api.stepfun.com/step_plan/v1）→ 2026-09-05 万条冲刺：9,613 去重/96.1% 成功/5 脆性（全 DISTINCT 聚合，详见 §9.4）→ 同日根因闭环：5 条全为 inherent LIMIT 非确定（非引擎 bug），harness 甄别升级后万条重跑真脆性 0 |
-| — | Jepsen/TLA+ 工具本体 | ⚫ Jepsen/TLA+ 维持排除（成本在测试工程与多机环境，非 JVM 装机）；**SQLancer 已解除排除并在役**（WSL/JDK17 就绪，pgwire DML fallback 已通，2026-09-02 完成 4 轮 census 对打，见 §8.2） | 0 | 定案 2026-09-01 修订 |
+| S7 | SLT 黄金语料搬运（§5.5 #2/#3） | 搬运器 harness：SLT 格式解析+执行+期望结果比对+不兼容语句自动跳过台账；先跑 SQLite 纯 SELECT 子集（~700 万条免费 oracle），复用同 harness 接 PG 语料（≥100 万条）；#18 主供水源 | 1-2 人日 | 🟡 排队（2026-09-06 定案：全表 ROI 最高的一刀） |
+| — | Jepsen/TLA+ 工具本体 | 🟡 **Jepsen 解除排除，转"环境就绪、按需填补"**（2026-09-06 再修订：JVM 障碍已不存在——WSL/JDK17 就绪、SQLancer 在役即证；剩余成本=Clojure nemesis/checker 适配 DSQP 的测试工程+多机环境，WSL2 单机混沌可先行；#15 porcupine 检测器即 Jepsen checker 的单机内联版，方法论已部分吃进）；**TLA+ 维持排除**（规约工程按月计，等分布式形态对外交付再上，见 §8.1）；**SQLancer 已解除排除并在役**（WSL/JDK17 就绪，pgwire DML fallback 已通，2026-09-02 完成 4 轮 census 对打，见 §8.2） | 0 | 定案 2026-09-01 修订 → 2026-09-06 再修订（Jepsen 转按需） |
 
 ## 四、验收标准
 
@@ -160,6 +161,25 @@
 | 5 | 覆盖率阈值门禁 | 先攒 2 周 llvm-cov 数据定分母口径（排除测试文件的 regex 已有），再定阈值——单日开门槛=误报源 |
 | 6 | 测试编排平台化（点→面） | nightly_watch 已含 fuzz/bench/混沌三类；终局=TiPocket 式：多机并行+自动开单+趋势看板；近期路线=把 V1-V5 产物全部挂进 nightly_watch 单入口 |
 | 7 | 常驻随机 SQL 生成（sqlsmith 类） | V1 TLP 落地后自然延伸：同一 proptest 基建加"合法 SQL 生成器"策略 | ✅ 完成（2026-09-01：tests/sql_random_generation_tests.rs——随机投影×谓词×组合生成 SELECT，双预言=重执行确定性+随机谓词 TLP 守恒+聚合交叉校验；生成空间刻意收窄稳定方言避免 case 浪费在解析报错；挂夜巡） |
+
+### 5.5 站在巨人肩膀上：直接可用开源资产盘点（2026-09-06 登记）
+
+> 原则：**别人造好的轮子直接拿来跑，不必自己重写**。对应差距分析 A 类①（黄金语料库=最大缺口）与②（外部对拍）——这两项的解法不是"自研"，而是"搬运"。
+
+| # | 资产 | 来源/许可 | 体量 | 对接难度 | 能拿到什么 | 落位 |
+|---|------|-----------|------|----------|-----------|------|
+| 1 | **SQLancer v2.0.0** | github.com/sqlancer/sqlancer（Apache 2.0） | 全球公认最强 DB 模糊器，PG 接口直接用 | ✅ **已完成**（2026-09-02 起十二轮 census 对打，见 §8.2） | TLP/QUERY_PARTITIONING oracle 直吃 PG 生态测试面 | #11 已在役 |
+| 2 | **SQLLogicTest 全套 SQLite 语料** | github.com/gregrahn/sqllogictest（Apache 2.0） | ~600 个 test 文件 / **~700 万条查询**，含 SQLite 官方回归（index/select/random 全套，DuckDB 每版本全量跑即用它当免费 oracle） | 🟡 中：需 SELECT 断言语法全兼容 + DDL/语法差异映射，**可先挑"纯 SELECT"子集** | **免费 oracle**——700 万条带 pinned 期望结果的黄金语料，直接补 A 类①最大缺口；#18 测试数据管理（40%）的主供水源 | **S 级优先，1-2 人日可跑通子集，可冲刺** |
+| 3 | **SQLLogicTest PG 语料** | PostgreSQL 源码 `src/test/regress/sql` + `expected/`（PG License） | 数千个 SQL 文件 / **≥100 万条**期望结果 | 🟡 中：与 #2 同一 harness（SLT 格式统一） | PG 回归测试期望结果直接当 oracle | 紧随 #2，复用同一搬运器 |
+| 4 | **sqlsmith** | github.com/anse1/sqlsmith（MIT） | C++17 随机 SQL 生成器，DuckDB/ClickHouse 常驻 fuzzer 标配 | 🟢 低：WSL 可跑，自带 postgres/mysql/sqlite adapter | 工业级随机 SQL 生成（比内联 sqlsmith-lite 生成空间大一个量级） | **直接可用，挂 WSL 夜巡档** |
+| 5 | **jsquery** | github.com/postgrespro/jsquery（PG License） | JSON 查询语言 + PG GIN 索引扩展 | 🟢 低 | JSON 路径查询的完备测试语义参照（本仓 DSQP 文档范式可对照） | 备用参考实现 |
+| 6 | **DuckDB SLT 测试套件本体** | github.com/duckdb/duckdb（MIT） | DuckDB 自维护 SLT 全集 + sqllogictest-rs 执行器 | 🟡 中：需 DuckDB Rust client 或 CLI 桥接 | 已经 DuckDB 验证过的 SLT 子集（兼容性语义比 SQLite 原版更现代） | **依赖 DuckDB 桥接（feature 挂起等网络窗口），挂在 #11 外部对拍之后** |
+
+**冲刺建议（2026-09-06 定案）**：
+- **第一刀切 #2 SLT 纯 SELECT 子集**——1-2 人日 harness（SLT 格式解析器 + 执行 + 期望结果比对 + 不兼容语句自动跳过台账），跑通即白得百万级黄金 oracle，#18 直接从 40% 跳档；这是全表 ROI 最高的一刀；
+- #3 复用同一 harness，几乎零边际成本；
+- #4 sqlsmith 挂 WSL 与 SQLancer 并列跑（生成空间互补：SQLancer 偏 oracle 驱动、sqlsmith 偏深度随机）；
+- #6 等网络窗口解除 DuckDB feature 挂起后再议。
 
 ---
 
@@ -219,8 +239,8 @@
 | 第二波 | S6 查漏补缺四件套 | **完成** | — | 0.5 人日 | ✅ 2026-09-01：谱系#4 20→30/#10 10→70（含 V1+ 与 sqlsmith-lite）/#11 5→25/#13 30→50/#17 50→60 |
 | 观望池 | P6 LLM POC | 10% | **30%**（POC） | 1.5 人日 | ✅ 完成（2026-09-03：生成 1021 条+执行闭环 95/99+脆性 0+夜间接线三件套，见 §9.4；转正另议） |
 | 观望池 | S5 mutants 试点 | 30% | **30%**（试点） | 0.5 人日 | parser+filter 单模块 mutation score+耗时台账 |
-| 远期 | Miri | 30% | 50%（天花板） | — | Windows MSVC 不可用+tokio/io 不支持=结构性上限 |
-| 远期 | 线性一致性 | 30% | 60%（天花板） | — | Jepsen 排除（测试工程成本，非 JVM——JVM/WSL 已通 §8）；单机内联检测器上限 |
+| 远期 | Miri | 30% | 50%（天花板） | — | WSL 通道可行非排除（2026-09-06 修订），等同事 patch 提交即可重试；天花板=tokio/io 不支持 |
+| 远期 | 线性一致性 | 30% | 60%（天花板） | — | Jepsen 已转"按需填补"（2026-09-06 修订，环境就绪剩测试工程，见定案行）；单机内联检测器上限 |
 | 远期 | 优化器计划测试 | **50%**（S6 落地） | 60% | — | 查询计划 diff，V1+ 基建复用；剩余=Artemis 类计划 diff 平台化 |
 | 不动 | 其余 9 项（渐进型） | 40~95% | 维持+运营 | — | 已在役，靠 corpus/soak/阈值持续运营，不专项冲刺 |
 
@@ -262,6 +282,7 @@
 > 结论修正：原"⚫ 排除（JVM/离线）"的定案对 **TLA+/Jepsen 维持不变**（真成本在
 > 规约工程/测试工程与多机环境，不在 JVM 装机），但 **SQLancer 解除排除**——
 > 它是三件套里唯一"装了就能用"的（前提=pgwire 补 DML）。
+> **2026-09-06 再修订：Jepsen 亦解除排除**——JVM 障碍已不存在（WSL/JDK17 就绪、SQLancer 在役即证），转"环境就绪、按需填补"；剩余成本=Clojure nemesis/checker 适配 DSQP 的测试工程与多机环境（WSL2 单机混沌可先行）；#15 porcupine 检测器即 Jepsen checker 的单机内联版，方法论已部分吃进。TLA+ 维持排除（规约工程按月计）。
 
 ### 8.1 环境实录（全部落 F 盘 WSL vhdx，无 C 盘污染）
 
@@ -305,7 +326,7 @@ SQLancer 对打 PKS：pgwire DML fallback 已通（2026-09-02 census 实测：se
 
 定位：SQLancer 本体 = 对拍/差异谱系（#11）的外援引擎，与内联 sqlsmith-lite
 （sql_random_generation_tests）互补不互替——前者工业级生成空间，后者零依赖
-可控口径。Jepsen 式环境级混沌仍归差距#6 远期（WSL2 单机可用但非多机平台）。
+可控口径。Jepsen 式环境级混沌归差距#6 远期（WSL2 单机可用但非多机平台）；Jepsen 本体 2026-09-06 已解除排除转按需填补（见 §8 修订记录）。
 
 ---
 
