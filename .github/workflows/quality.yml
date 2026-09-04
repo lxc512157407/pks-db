@@ -164,3 +164,23 @@ jobs:
             echo "::error::五债门5：benches/reports/duckdb_compare.md 缺失（性能基线，AUDIT-SOP §9）"
             exit 1
           }
+
+  # ── LLM POC 接线守卫（plan47 B4，2026-09-05）──
+  # 09-05 曾发生 llm-poc feature + [[bench]] 声明 + 接线被意外覆盖丢失（plan41 §9.4）。
+  # 本 job 断言四处接线在树，防复发。纯 grep 秒级。
+  # 注意：nightly 接线经 plan42 表驱动化后住在 benches/tasks.json（groups[].name=llm_sql_gen_poc），
+  # 不再是 nightly_watch.ps1 内联（plan41 §9.4 的旧行号描述已过时）。
+  llm-poc-wiring-guard:
+    name: LLM POC Wiring Guard (anti-overwrite, blocking)
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 断言 llm-poc 接线四处齐全
+        run: |
+          fail=0
+          grep -q 'llm-poc' Cargo.toml || { echo "::error::Cargo.toml 缺 llm-poc feature"; fail=1; }
+          grep -q 'name = "llm_sql_gen_poc"' Cargo.toml || { echo "::error::Cargo.toml 缺 llm_sql_gen_poc [[bench]] 目标"; fail=1; }
+          grep -q 'llm-sql-gen' .github/workflows/benchmark.yml || { echo "::error::benchmark.yml 缺 llm-sql-gen job"; fail=1; }
+          grep -q 'llm_sql_gen_poc' benches/tasks.json || { echo "::error::benches/tasks.json 缺 llm_sql_gen_poc 夜巡任务（plan42 表驱动清单）"; fail=1; }
+          exit $fail
