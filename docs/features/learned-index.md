@@ -3,8 +3,8 @@
 基于查询模式学习的自适应索引推荐引擎 + 分段线性学习索引加速。
 
 **源码**:
-- `src/storage/learned_index.rs` — 查询模式学习 + 索引推荐
-- `src/storage/learned_index_pla.rs` — PLA/LIPP/HIRE/SRM 学习索引模型
+- `crates/pks-learned-index/src/storage/learned_index.rs` — 查询模式学习 + 索引推荐
+- `crates/pks-learned-index/src/storage/learned_index_pla/`（目录）— PLA/LIPP/HIRE/SRM 学习索引模型
 
 ## 工作流程
 

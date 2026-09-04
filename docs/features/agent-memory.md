@@ -2,7 +2,7 @@
 
 AI Agent 短期/长期记忆管理。
 
-**源码**: `src/storage/agent_memory.rs`
+**源码**: `crates/pks-ai/src/agent_memory.rs`（根 `src/storage/agent_memory.rs` 仅薄 re-export）
 
 ## 设计
 

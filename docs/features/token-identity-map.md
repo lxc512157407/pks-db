@@ -112,7 +112,7 @@ auth-oauth = ["dep:jsonwebtoken", "dep:rsa", "dep:sha2"]
 
 **信创评估**：全部 RustCrypto 系，MIT/Apache 双许可，无 C 依赖，可 fork。
 
-### 3.3 路由层接线（`src/mcp/http.rs` 或独立 `src/auth/jwt_middleware.rs`）
+### 3.3 路由层接线（已落位：Bearer 提取在 `crates/pks-mcp/src/http_security.rs`，验签在 `JwtAuthHook` = `crates/pks-engine/src/hooks/adapters/jwt.rs`；下述独立 `src/auth/jwt_middleware.rs` 备选方案未采用，该文件从未创建）
 
 ```rust
 #[cfg(feature = "auth-oauth")]

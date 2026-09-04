@@ -3,8 +3,8 @@
 基于查询模式追踪的智能缓存淘汰策略 + 语义近似缓存。
 
 **源码**:
-- `src/storage/adaptive_cache.rs` — LFU/LRU/Adaptive 淘汰策略
-- `src/storage/approx_query_cache.rs` — TTL 缓存 + 语义近似匹配
+- `crates/pks-storage/src/adaptive_cache.rs` — LFU/LRU/Adaptive 淘汰策略
+- `crates/pks-approx/src/approx_query_cache/`（目录）— TTL 缓存 + 语义近似匹配
 
 ## 策略
 

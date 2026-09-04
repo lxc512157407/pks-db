@@ -1,0 +1,65 @@
+# Plan47 — 夜窗质量与可读性战役（GLM 免费窗 9/3–9/20）
+
+> 日期：2026-09-05 立项（夜窗 04:20 首批）｜状态：B1 ✅ B2 ✅ B5 ✅（B2/B5 纯文档+CI yaml，编译门豁免）
+> 来源：用户指令（2026-09-05）——"9/3–9/20 每夜 23:00–9:00 glm-5.3-flash 免费，利用免费窗，
+> 按业务流程从端到端/注释等各层面提高代码质量与人工可读性，避免人工屎山。"
+> 定位：五债（AUDIT-SOP §9）的常态化夜窗巡检 + 活性文档可读性提升。**不是重构战役，
+> 不碰同事 WIP，不改写历史快照文档。**
+
+## 0. 现状锚点（2026-09-05 普查）
+
+- **LLM 驱动 E2E 基建在本仓库不存在**：全仓无 `E2E_MODEL`（含 git 历史搜索）；用户指令中
+  该词所指基建属其它仓库或待建。本仓库最接近资产 = `benches/llm_sql_gen_poc.rs`
+  （`LLM_PROVIDER`/`GLM_API_KEY`/`GLM_MODEL` 接线先例，plan41-test-arsenal-godview.md:123）。
+  现有端到端资产：tests/ 下 8 个 `*e2e*_tests.rs` 集成测试 + `tests/slt/` SLT 驱动正确性
+  E2E + `test_fixtures/test_e2e.py`（SDK 级）+ `docs/test-scenarios/` 12 场景 md。
+  → 本战役主线先落"门禁巡检 + 活性文档对账 + 测试可读性"；LLM-E2E 基建立项列 B4 待拍板。
+- **机械脚本三件套已存在**：`scripts/check-unimplemented.sh`（今日 0 违规）、
+  `scripts/check-comment-density.sh`、`scripts/check-test-naming.sh`。
+- **同事活跃线**（避让对象，动文件前 `git status --short` 动态复核）：plan46-long-file-split
+  （`hooks/adapters.rs` 2497 行 → `adapters/` 目录 14 文件）+ SLT 正确性回归 + soak v8。
+
+## 1. 五债门禁基线（2026-09-05 全仓核验，§9 修正后口径）
+
+| 门 | 基线 | 备注 |
+|:--|:--|:--|
+| 1 注释撒谎 | 0（`src/ + crates/` 全仓口径） | 门禁命令已修正——原指向已删文件 `src/error.rs`/`src/mcp/server/mod.rs`，**门禁空转**（0 是文件没了，不是内容干净） |
+| 2 错误链拍平 | 0 违例 / 19 处合法 `StorageError(format!)` | 原命令只扫 `src/` 属范围失真，已改全仓口径 |
+| 3 bughunt 命名 | 0 | — |
+| 4 skeleton | 0 | `check-unimplemented.sh` 同日 0 违规 |
+| 5 性能基线 | `benches/reports/duckdb_compare.md` 存在 | — |
+
+已失效豁免句一并清理：`write_journal_entry` 已改型 `PksResult<()>`（`crates/pks-storage/src/saga/executor.rs:102`）。
+
+**根因教训**：门禁命令写**具体文件路径**会随重构腐烂（本次两门同时空转即是实证）；
+新门禁一律指向**模式 + 目录**，范围写全仓口径。
+
+## 2. 批次台账（append-only，夜窗每批一行）
+
+| # | 批次 | 范围 | 状态 | 验证口径 |
+|:--|:--|:--|:--|:--|
+| B1 | `hooks/adapters.rs` → `adapters/` 旧路径引用修复 | 15 个活性文档 28 处（AGENTS/README 双语/CONTRIBUTING 双语/architecture×11/plugin-market 清册表/ownership-rls 双文档/hook-system-design/AUDIT-SOP 门1门2/patents 01·03·04·06）| ✅ 2026-09-05 | 纯文档批次，编译门豁免（0 编译单元触及，台账留痕）；顺带修正 **CdcHook 挂载点 on_batch→after_wal**（源码覆写 + architecture.md 双证，plugin-market 原表撒谎）；插件清册 17 个 `impl PksHook` 逐符号核验落点 |
+| B1 有意不碰 | 同事 blast radius + 历史快照 | `crates/pks-engine/Cargo.toml:52`（hooks 线）、`crates/pks-mcp/src/http_security.rs:225`（脏文件）；`docs/audit-reports/`、`docs/plans/plan31/37/46`、`docs/reports/20260825-todo.md`、`src/docs/todo-new.md`（历史记录不改写）| 挂起待 plan46 落地后回补 | — |
+| B2 | docs/features 锚点漂移修复 | 9 份 features 文档 11 处 `src/` 老简写改为 crate 规范路径（crdt/saga/ttl/sandbox/adaptive-cache/learned-index/agent-memory/ownership-rls/token-identity-map）；逐个 find+符号核验真身；token-identity-map §3.3 标题按事实改写（`src/auth/jwt_middleware.rs` 系当年备选方案从未创建，实际落位 http_security.rs 提取 Bearer → adapters/jwt.rs JwtAuthHook） | ✅ 2026-09-05 | 纯文档批次；验证=features 全量锚点复扫仅剩 pipeline.md 的 `src/storage/pipeline.rs`（根 crate 实体代码，有意保留）。**根因**：`src/...` 简写是 crate 拆分前遗留，docs 全域都有，deep-dive/ 等其余目录留给后续批次 |
+| B2 有意不碰 | 根 src 实体锚点 | `docs/features/pipeline.md:5` 指向根 `src/storage/pipeline.rs` 为真实实体代码（非 shim），不改 | — | head 验证非转发 |
+| B2' | deep-dive 锚点活性扫描与修复 | 普查 16 文档 45 个 .rs 锚点：16 OK / 29 STALE，其中 **30 处命中集中在历史快照**（DSQP_ALIGNMENT_REPORT 17/PLAN 7/papers 6，按政策不改写）；活性文档欠账仅 3 份 7 处已全修：search-engine×6（BM25 真身已分家——索引/评分/RRF 在 `crates/pks-fulltext/src/bm25/`、HybridSearcher 在 `crates/pks-vector/src/storage/bm25/`，文档写明双家）、storage-engine×1（bloom→pks-bitcask）、ai-capabilities×2（sandbox→pks-storage、crdt→pks-bitcask）；显示文本与链接 href 同步修 | ✅ 2026-09-05 | python 全量复扫=活性 deep-dive 失效锚点 0。**方法沉淀：锚点普查用 python（os.path.isfile）勿用 MSYS `[ -f ]` 管道——同事高负载编译下出现过整批瞬时误判 STALE 的 cygheap 边缘症状** |
+| B3 | ~~E2E 测试模块头补注释~~ **前提不成立，改scope** | 2026-09-05 实测：tests/ 8 个 `*e2e*_tests.rs` 全部干净且**都已有 `//!` 中文模块头**（plan41 测试武器库遗产）——原设想无活可干。改scope为「`docs/test-scenarios/` 12 场景 md ↔ 实现对账」，排入夜窗 automation 队列 | 改scope 2026-09-05 | **教训：批次动手前先抽样验证前提，别按假设排活** |
+| B4 | LLM-E2E 基建立项 | 仿 `llm_sql_gen_poc` 接 `E2E_MODEL`，免费窗跑场景 | **待用户拍板** | — |
+| B5 | 五债门禁固化进 CI | `.github/workflows/quality.yml` 新增 `five-debt-gates` job（阻断级，纯 grep 秒级）：门1/门2 全仓口径（修正后）、门3/门4 保持 SOP 原 src/ 口径（crates/ tests/ 下有合法 unimplemented! 测试脚手架——reconciliation_tests.rs mock 方法，**全仓扩门前须先加测试脚手架豁免**）、门5 基线文件存在 | ✅ 2026-09-05 | YAML 解析验证 + 门1~5 本地全量模拟通过 |
+
+## 3. 夜窗执行纪律（每晚 23:00 自动化沿用，硬约束）
+
+1. 动文件前双查：`git status --short`（脏=避让）+ `tasklist | grep -iE 'cargo|rustc'`（编译中=不动源码）。
+2. Cargo 双门照用户 AGENTS.md ①~⑦（并行上限、内存核算、fork 报错即停）；pks-db target 锁
+   被 soak 占用时，编译门改独立 `CARGO_TARGET_DIR` 或推迟——纯文档批次可豁免但须台账留痕。
+3. 注释/文档引用规范：**文件 + 符号名，不写行号**（行号必漂移）；插件清册现查现引：
+   `grep -rn "impl PksHook for" crates/pks-engine/src/hooks/adapters/`。
+4. 每批收尾：更新 §2 台账 + `cargo check --lib`（如触及编译单元）+ 写交接记忆。
+5. 08:30 起不开新批，09:00 前收口，不留半改的编译单元。
+6. 冲突即停：发现同事正在改同一文件，台账记"冲突"后跳过，不叠加改动。
+
+## 4. 关联
+
+- [plan46-long-file-split](plan46-long-file-split.md)（同事）：B1 正是其 hooks 拆分的下游文档对账。
+- [AUDIT-SOP §9](../AUDIT-SOP.md)（五债门禁）：本战役主巡检面；门1/门2 命令已于 2026-09-05 修正为全仓口径。
+- [plan41-test-arsenal-godview](plan41-test-arsenal-godview.md):123（LLM SQL 生成 POC）：B4 的接线先例。

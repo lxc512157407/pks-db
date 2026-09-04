@@ -271,11 +271,11 @@ pub fn enable_pq(&mut self, pq_m: usize) {
 
 BM25 是经典的概率检索模型。PKS-DB 实现了完整的倒排索引和 BM25 评分引擎。
 
-> 源码目录：[`src/storage/bm25/`](../../src/storage/bm25/)
+> 源码目录：[`crates/pks-fulltext/src/bm25/`](../../crates/pks-fulltext/src/bm25/)（倒排索引/评分/RRF；混合检索 `HybridSearcher` 在 [`crates/pks-vector/src/storage/bm25/`](../../crates/pks-vector/src/storage/bm25/)）
 
 ### 倒排索引
 
-核心数据结构定义在 [`index/types.rs`](../../src/storage/bm25/index/types.rs)：
+核心数据结构定义在 [`bm25/index/types.rs`](../../crates/pks-fulltext/src/bm25/index/types.rs)：
 
 ```rust
 pub(crate) struct Posting {
@@ -311,7 +311,7 @@ pub struct Bm25Params {
 
 ### 评分公式
 
-搜索实现在 [`index/search.rs`](../../src/storage/bm25/index/search.rs)。核心逻辑：对每个查询 token，查找倒排列表，计算 IDF 和文档级 BM25 分数后累加：
+搜索实现在 [`bm25/index/search.rs`](../../crates/pks-fulltext/src/bm25/index/search.rs)。核心逻辑：对每个查询 token，查找倒排列表，计算 IDF 和文档级 BM25 分数后累加：
 
 ```rust
 let idf = (((n - df + 0.5) / (df + 0.5) + 1.0).ln()) as f32;
@@ -327,7 +327,7 @@ $$\text{score}(q, d) = \sum_{i} \text{IDF}(q_i) \times \frac{f(q_i, d) \times (k
 
 ### 自适应中文分词
 
-分词器实现在 [`src/storage/tokenizer/adaptive.rs`](../../src/storage/tokenizer/adaptive.rs)，融合 AC 自动机 + 共现统计：
+分词器实现在 [`crates/pks-fulltext/src/tokenizer/adaptive.rs`](../../crates/pks-fulltext/src/tokenizer/adaptive.rs)，融合 AC 自动机 + 共现统计：
 
 ```rust
 pub struct AdaptiveTokenizer {
@@ -345,7 +345,7 @@ pub struct AdaptiveTokenizer {
 
 RRF（Reciprocal Rank Fusion）是混合检索的 SOTA 融合方法。
 
-> 源码：[`src/storage/bm25/rrf.rs`](../../src/storage/bm25/rrf.rs) 和 [`src/storage/bm25/hybrid.rs`](../../src/storage/bm25/hybrid.rs)
+> 源码：[`crates/pks-fulltext/src/bm25/rrf.rs`](../../crates/pks-fulltext/src/bm25/rrf.rs) 和 [`crates/pks-vector/src/storage/bm25/hybrid.rs`](../../crates/pks-vector/src/storage/bm25/hybrid.rs)
 
 ### 融合算法
 
@@ -379,7 +379,7 @@ pub fn reciprocal_rank_fusion(
 !!! info "为什么用 RRF 而非加权分数融合"
     RRF 只依赖排名（rank），不依赖原始分数。BM25 分数和余弦相似度的量纲完全不同，直接加权融合需要复杂的分数归一化。RRF 通过倒数排名巧妙规避了这个问题，且 k=60 是经验最优值（Cormack et al., SIGIR 2009）。
 
-`HybridSearcher`（[`hybrid.rs`](../../src/storage/bm25/hybrid.rs)）统一了三个检索路径：
+`HybridSearcher`（[`hybrid.rs`](../../crates/pks-vector/src/storage/bm25/hybrid.rs)）统一了三个检索路径：
 
 ```rust
 pub fn search_hybrid(&mut self, query_text: &str, query_vector: &[f32], k: usize)

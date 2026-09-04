@@ -373,15 +373,15 @@ PR 作者自检(合入前打勾;答不上来就标"需审核者重点看",不要
 
 | # | 债项 | 门禁命令(在仓库根执行) | 通过标准 |
 |:---:|:---|:---|:---|
-| 1 | 注释撒谎 | `grep -rn "不需要保留\|not implemented" src/error.rs src/mcp/server/mod.rs` | 0 条 |
-| 2 | 错误链拍平 | `grep -rn 'StorageError(format!' src/ --include='*.rs' \| grep -E '\\{e\\}\|\\{err\\}\|\\{io_err\\}'` | 0 条(外部库错误必须走 `#[from]` 类型化变体;纯业务逻辑"表/任务/模板不存在"允许 `StorageError(format!)`) |
+| 1 | 注释撒谎 | `grep -rn "不需要保留" src/ crates/ --include='*.rs'` | 0 条(2026-09-05 修正:原命令指向的 `src/error.rs`/`src/mcp/server/mod.rs` 已随模块化消失,错误体系今在 `crates/pks-common/src/error.rs` 的 `PksError`——门禁曾空转;"not implemented" 移出本门,合法错误消息含此串,骨架标记归门 4) |
+| 2 | 错误链拍平 | `grep -rn 'StorageError(format!' src/ crates/ --include='*.rs' \| grep -E '\\{e\\}\|\\{err\\}\|\\{io_err\\}'` | 0 条(外部库错误必须走 `#[from]` 类型化变体;纯业务逻辑"表/任务/模板不存在"允许 `StorageError(format!`)。2026-09-05 全仓核验:`StorageError(format!` 共 19 处均为合法业务断言,违例 0——原命令只扫 `src/` 属范围失真,已修正为全仓) |
 | 3 | 测试命名 | `find src -name 'bughunt*'` | 0 个(新测试进 `tests/` 或用描述性模块名,如 `scan_columns_p0_regression.rs`) |
 | 4 | 死代码/skeleton | `grep -rn 'unimplemented!\|todo!\|panic!("not implemented"' src/ --include='*.rs'` | 0 条 |
 | 5 | 性能基线 | `ls benches/reports/duckdb_compare.md` | 文件存在;每月 cron(benchmark.yml)自动重跑,回归 >10% 须在 PR 里解释 |
 
 补充纪律(来自清偿过程中的真实教训):
 
-- **错误链允许清单**:`StorageError(format!)` 仅限业务断言(不存在/非法状态);IO/DataFusion/Arrow/reqwest/calamine/serde_json 错误一律 `Io(e)`/`DataFusion(e)`/`Arrow(e)`/`Reqwest(e)`/`Calamine(e)`/`Json(e)`。已知的 deferred:`SagaExecutor::write_journal_entry` 返回 `Result<(), String>`,单独 redesign 前不受本门禁约束。
+- **错误链允许清单**:`StorageError(format!)` 仅限业务断言(不存在/非法状态);IO/DataFusion/Arrow/reqwest/calamine/serde_json 错误一律 `Io(e)`/`DataFusion(e)`/`Arrow(e)`/`Reqwest(e)`/`Calamine(e)`/`Json(e)`。原 deferred(`SagaExecutor::write_journal_entry` 返回 `Result<(), String>`)已失效——签名已改型 `PksResult<()>`(`crates/pks-storage/src/saga/executor.rs`),豁免作废(2026-09-05 核验)。
 - **删除比注释好**:发现骨架/死代码,删(连 trait 默认实现一起删),不要注释"预留"占位 —— "预留"就是下次注释撒谎的种子(类别9)。
 - **一次性诊断脚本不入树**:debug 用的临时脚本直接放 `tests/audit_archive/`,不进 `Cargo.toml` `[[test]]`;归档后必须同步删对应 entry(2026-08-21 曾有 15 个坏 entry 指向归档文件)。
 

@@ -2,7 +2,7 @@
 
 多租户 AI Agent 操作级安全控制。
 
-**源码**: `src/storage/sandbox.rs`
+**源码**: `crates/pks-storage/src/sandbox.rs`
 
 ## 控制维度
 

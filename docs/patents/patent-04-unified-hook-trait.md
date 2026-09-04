@@ -119,15 +119,15 @@ pub struct HookCtx {
 
 | 插件 | 挂载点 | 作用 | 源码位置 |
 |------|--------|------|---------|
-| `AccessLogHook` | `on_access` | 访问记录（凡到即记） | `src/hooks/adapters.rs` |
-| `AuthzHook` | `before_gate` | 权限检查（可短路） | `src/hooks/adapters.rs` |
-| `FreshnessHook` | `before_gate` | 会话新鲜度检查 | `src/hooks/adapters.rs` |
-| `HotRegionHook` | `after_wal` | 热区注册（写入瞬间） | `src/hooks/adapters.rs` |
-| `AuditValueHook` | `after_wal` | 审计取值（Old/New） | `src/hooks/adapters.rs` |
-| `CdcHook` | `after_wal` | CDC 变更事件捕获 | `src/hooks/adapters.rs` |
-| `AuditLeaderHook` | `after_gate` | Leader 侧审计落盘 | `src/hooks/adapters.rs` |
-| `AuditNodeHook` | `after_node` | Follower 侧审计落盘 | `src/hooks/adapters.rs` |
-| `RaftFlowHook` | `on_batch` | Raft 多节点复制 | `src/hooks/adapters.rs` |
+| `AccessLogHook` | `on_access` | 访问记录（凡到即记） | `src/hooks/adapters/access_log.rs` |
+| `AuthzHook` | `before_gate` | 权限检查（可短路） | `src/hooks/adapters/authz.rs` |
+| `FreshnessHook` | `before_gate` | 会话新鲜度检查 | `src/hooks/adapters/freshness.rs` |
+| `HotRegionHook` | `after_wal` | 热区注册（写入瞬间） | `src/hooks/adapters/hot_region.rs` |
+| `AuditValueHook` | `after_wal` | 审计取值（Old/New） | `src/hooks/adapters/audit.rs` |
+| `CdcHook` | `after_wal` | CDC 变更事件捕获 | `src/hooks/adapters/cdc.rs` |
+| `AuditLeaderHook` | `after_gate` | Leader 侧审计落盘 | `src/hooks/adapters/audit.rs` |
+| `AuditNodeHook` | `after_node` | Follower 侧审计落盘 | `src/hooks/adapters/audit.rs` |
+| `RaftFlowHook` | `on_batch` | Raft 多节点复制 | `src/hooks/adapters/raft_flow.rs` |
 
 ---
 
@@ -140,13 +140,13 @@ pub struct HookCtx {
 | `PksHook` trait 定义 | `src/hooks/mod.rs` | 192-251 | ✅ 已落地 |
 | `HookCtx` / `GateAction` / `AccessCtx` | `src/hooks/mod.rs` | 76-184 | ✅ 已落地 |
 | `HookRegistry` 执行器 | `src/hooks/mod.rs` | 259-395 | ✅ 已落地 |
-| `AccessLogHook` | `src/hooks/adapters.rs` | — | ✅ 已落地 |
-| `AuthzHook` / `FreshnessHook` | `src/hooks/adapters.rs` | — | ✅ 已落地 |
-| `HotRegionHook` | `src/hooks/adapters.rs` | — | ✅ 已落地 |
-| `AuditValueHook` | `src/hooks/adapters.rs` | — | ✅ 已落地 |
-| `CdcHook` | `src/hooks/adapters.rs` | — | ✅ 已落地 |
-| `AuditLeaderHook` / `AuditNodeHook` | `src/hooks/adapters.rs` | — | ✅ 已落地 |
-| `RaftFlowHook` | `src/hooks/adapters.rs` | — | ✅ 已落地 |
+| `AccessLogHook` | `src/hooks/adapters/access_log.rs` | — | ✅ 已落地 |
+| `AuthzHook` / `FreshnessHook` | `src/hooks/adapters/{authz,freshness}.rs` | — | ✅ 已落地 |
+| `HotRegionHook` | `src/hooks/adapters/hot_region.rs` | — | ✅ 已落地 |
+| `AuditValueHook` | `src/hooks/adapters/audit.rs` | — | ✅ 已落地 |
+| `CdcHook` | `src/hooks/adapters/cdc.rs` | — | ✅ 已落地 |
+| `AuditLeaderHook` / `AuditNodeHook` | `src/hooks/adapters/audit.rs` | — | ✅ 已落地 |
+| `RaftFlowHook` | `src/hooks/adapters/raft_flow.rs` | — | ✅ 已落地 |
 | 挂载点接入主路径 | `src/distributed/remote_backend.rs`、`src/distributed/shared_wal.rs`、`src/distributed/state_machine.rs` | — | ✅ 9/10 已接入 |
 | HookRegistry 注入 | `src/engine/builder.rs` | — | ✅ 已落地 |
 | 旧 trait 删除 | — | — | ✅ 已落地（4 旧 trait + HookManager 已删） |

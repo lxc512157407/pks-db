@@ -188,7 +188,7 @@ Feature 与运行时钩子挂载是一体两面：
 | `BlockPersistence` 冷层后端抽象 | `src/storage/tiered_store/backends/` | — | ✅ 已落地 |
 | Feature 裁剪配置 | `Cargo.toml` | — | ✅ 已落地 |
 | `PksHook` trait + HookRegistry | `src/hooks/mod.rs` | 192-395 | ✅ 已落地 |
-| 9 个 PksHook 插件实现 | `src/hooks/adapters.rs` | — | ✅ 已落地 |
+| 9 个 PksHook 插件实现（首批，现 17 个） | `src/hooks/adapters/`（按插件分文件） | — | ✅ 已落地 |
 | 五种形态演示 | `src/bin/demo_multi_form.rs` | — | ✅ 5/5 通过 |
 
 ### 4.2 可运行演示

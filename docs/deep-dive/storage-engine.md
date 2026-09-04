@@ -394,7 +394,7 @@ PAX 引擎支持列裁剪扫描（[`pax_table_scan.rs`](../../src/storage/pax_ba
 
 ## Bloom Filter
 
-Bloom Filter 实现在 [`src/storage/bloom.rs`](../../src/storage/bloom.rs)，是三层过滤的第一层。
+Bloom Filter 实现在 [`crates/pks-bitcask/src/bloom.rs`](../../crates/pks-bitcask/src/bloom.rs)，是三层过滤的第一层。
 
 ```rust
 pub struct BloomFilter {

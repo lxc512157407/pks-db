@@ -158,7 +158,7 @@ The core design principle of PKS-DB: **any cross-cutting capability (authorizati
                          after_gate ◄──── after_wal ◄──── after_batch ◄──── after_node
 ```
 
-Existing plugin examples (`src/hooks/adapters.rs`):
+Existing plugin examples (`crates/pks-engine/src/hooks/adapters/`, one file per plugin):
 - `AccessLogHook` (on_access) — access logging
 - `AuthzHook` / `FreshnessHook` (before_gate) — authorization / freshness
 - `HotRegionHook` / `AuditValueHook` (after_wal) — hot region / audit

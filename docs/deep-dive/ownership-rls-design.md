@@ -60,7 +60,7 @@ INSERT 数据 / UPDATE 数据 / 任何 filters
 
 ### 3.2 闸门（OwnershipGateHook，WAL 前）
 
-`src/hooks/adapters.rs:435`，挂 before_gate，钩子链第 2 位（权限→**归属**→新鲜度→审计→访问记录）。
+`crates/pks-engine/src/hooks/adapters/rls.rs`（`OwnershipGateHook`），挂 before_gate，钩子链第 2 位（权限→**归属**→新鲜度→审计→访问记录）。
 
 按 op 区分 owner 来源（红队修正 D1）：
 

@@ -92,15 +92,17 @@ PKS-DB 插件开发流程：
 
 | 插件 | 挂载点 | 功能 | 文件 |
 |:---|:---|:---|:---|
-| `AuthzHook` | before_gate | RBAC 授权检查 | `src/hooks/adapters.rs:89` |
-| `FreshnessHook` | before_gate | SM9 会话新鲜度窗口 | `src/hooks/adapters.rs:153` |
-| `AuditLeaderHook` | after_gate | Leader 侧审计日志 | `src/hooks/adapters.rs:213` |
-| `AuditNodeHook` | after_node | 节点 apply 审计 | `src/hooks/adapters.rs:263` |
-| `AuditValueHook` | after_wal | 值级审计（Old/New） | `src/hooks/adapters.rs:384` |
-| `AccessLogHook` | on_access | 凡到即记访问日志 | `src/hooks/adapters.rs:495` |
-| `HotRegionHook` | after_wal | 热区自动注册 | `src/hooks/adapters.rs:340` |
-| `RaftFlowHook` | on_batch | Raft 复制流程 | `src/hooks/adapters.rs:305` |
-| `CdcHook` | on_batch | 变更数据捕获 | `src/hooks/adapters.rs:545` |
+| `AuthzHook` | before_gate | RBAC 授权检查 | `crates/pks-engine/src/hooks/adapters/authz.rs` |
+| `FreshnessHook` | before_gate | SM9 会话新鲜度窗口 | `crates/pks-engine/src/hooks/adapters/freshness.rs` |
+| `AuditLeaderHook` | after_gate | Leader 侧审计日志 | `crates/pks-engine/src/hooks/adapters/audit.rs` |
+| `AuditNodeHook` | after_node | 节点 apply 审计 | `crates/pks-engine/src/hooks/adapters/audit.rs` |
+| `AuditValueHook` | after_wal | 值级审计（Old/New） | `crates/pks-engine/src/hooks/adapters/audit.rs` |
+| `AccessLogHook` | on_access | 凡到即记访问日志 | `crates/pks-engine/src/hooks/adapters/access_log.rs` |
+| `HotRegionHook` | after_wal | 热区自动注册 | `crates/pks-engine/src/hooks/adapters/hot_region.rs` |
+| `RaftFlowHook` | on_batch | Raft 复制流程 | `crates/pks-engine/src/hooks/adapters/raft_flow.rs` |
+| `CdcHook` | after_wal | 变更数据捕获 | `crates/pks-engine/src/hooks/adapters/cdc.rs` |
+
+> 上表为首批 9 插件。此后增补的适配器（JwtAuthHook/RlsHook/OwnershipGateHook/IntentDefenseHook/AlertWebhookHook/QueryAuditHook/MaskingHook/ColumnSecurityHook 等）不逐行维护本表，全量清册以 grep 为准（文档不写行号，防漂移）：`grep -rn "impl PksHook for" crates/pks-engine/src/hooks/adapters/`
 
 ---
 

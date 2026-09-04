@@ -145,7 +145,7 @@ RSP（JSON）
 | L1 Storage Engine 唯一持久化 | `docs/architecture.md` | 56-57 | ✅ 已设计 |
 | PksHook trait + 10 挂载点 | `src/hooks/mod.rs` | 192-251 | ✅ 已落地 |
 | HookRegistry 执行器 | `src/hooks/mod.rs` | 259-395 | ✅ 已落地 |
-| 9 个插件实现 | `src/hooks/adapters.rs` | — | ✅ 已落地 |
+| 9 个插件实现（首批，现 17 个） | `src/hooks/adapters/`（按插件分文件） | — | ✅ 已落地 |
 | DsqpRequest / DsqpResponse | `src/protocol/request.rs` | — | ✅ 已落地 |
 | PaxBackend 双层存储 | `src/storage/pax_backend/mod.rs` | 170-176 | ✅ 已落地 |
 | CompactValue 二进制编解码 | `src/storage/binary_codec/` | — | ✅ 已落地 |

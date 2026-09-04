@@ -2,7 +2,7 @@
 
 每个用户默认只能看到和修改**自己的行**——不需要写任何策略。
 
-**源码**: `src/auth/owner_stamp.rs`（核心语义）· `src/auth/identity_group.rs`（身份组）· `src/hooks/adapters.rs`（OwnershipGateHook）· `src/executor/utils.rs`（读侧注入）
+**源码**: `crates/pks-auth/src/owner_stamp.rs`（核心语义）· `crates/pks-auth/src/identity_group.rs`（身份组）· `crates/pks-engine/src/hooks/adapters/rls.rs`（OwnershipGateHook）· `crates/pks-executor/src/utils.rs`（读侧注入）
 
 **测试**: `tests/ownership_rls_attacks.rs`（B1-B10 攻击矩阵 + 身份组，17 个集成测试）
 

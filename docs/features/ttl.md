@@ -2,7 +2,7 @@
 
 数据自动过期清理机制。
 
-**源码**: `src/storage/ttl.rs` + `src/cache.rs`
+**源码**: `crates/pks-storage/src/ttl.rs` + `crates/pks-datafusion/src/cache.rs`
 
 ## 使用方式
 

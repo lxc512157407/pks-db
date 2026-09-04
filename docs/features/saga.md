@@ -2,7 +2,7 @@
 
 跨表事务编排器，支持逐步补偿和逆序回滚。
 
-**源码**: `src/storage/saga.rs`
+**源码**: `crates/pks-storage/src/saga/`（目录：`executor.rs` 编排 + `types.rs` 日志类型）
 
 ## 工作流程
 

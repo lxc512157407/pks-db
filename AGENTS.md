@@ -32,8 +32,8 @@ PKS-DB 是纯 Rust 多形态数据库（嵌入式 / 传统 C/S / 分布式 / AI 
 - ❌ 让主路径 import 具体插件类型（`XxxHook`）——主路径只认 `HookRegistry`
 - ❌ 插件绕过挂载点直接改主路径状态
 
-### 已有插件先例（都在 `crates/pks-engine/src/hooks/adapters.rs`）
-`AccessLogHook`(on_access) / `AuthzHook`·`FreshnessHook`(before_gate) / `HotRegionHook`·`AuditValueHook`(after_wal) / `AuditLeaderHook`·`AuditNodeHook`(after_gate/after_node) / `RaftFlowHook`(on_batch)。
+### 已有插件先例（`crates/pks-engine/src/hooks/adapters/`，按插件分文件）
+`AccessLogHook`(on_access) / `AuthzHook`·`FreshnessHook`(before_gate) / `HotRegionHook`·`AuditValueHook`(after_wal) / `AuditLeaderHook`·`AuditNodeHook`(after_gate/after_node) / `RaftFlowHook`(on_batch) 等 17 个 `impl PksHook` 适配器。全量清册以 grep 为准（文档不写行号，防漂移）：`grep -rn "impl PksHook for" crates/pks-engine/src/hooks/adapters/`
 
 ### PR 自检
 新功能必须回答："能做成 PksHook 插件挂载吗？如果写进了主路径——为什么不能做成插件？" 答不上来就回退重做。

@@ -94,7 +94,7 @@ pub fn calculate_importance(access_count: u32, base: f32) -> f32 {
 
 ## CRDT 多副本
 
-**源码位置**: [`src/storage/crdt.rs`](../../src/storage/crdt.rs)
+**源码位置**: [`crates/pks-bitcask/src/crdt.rs`](../../crates/pks-bitcask/src/crdt.rs)（合并语义见同目录 `crdt_merge.rs`）
 
 基于 ICLP'26 论文 "A Datalog Framework for CRDTs"（arXiv:2605.31569），为多 AI Agent 的共享状态提供无冲突复制能力。
 
@@ -254,7 +254,7 @@ pub struct PipelineStep {
 
 ## Sandbox 安全沙箱
 
-**源码位置**: [`src/storage/sandbox.rs`](../../src/storage/sandbox.rs)
+**源码位置**: [`crates/pks-storage/src/sandbox.rs`](../../crates/pks-storage/src/sandbox.rs)
 
 为多租户 AI Agent 提供操作级安全控制的四层防护。
 

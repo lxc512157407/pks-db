@@ -2,7 +2,7 @@
 
 无冲突复制数据类型，支持多 Agent 共享数据。
 
-**源码**: `src/storage/crdt.rs`
+**源码**: `crates/pks-bitcask/src/crdt.rs`（合并语义见同目录 `crdt_merge.rs`）
 
 ## 数据结构
 

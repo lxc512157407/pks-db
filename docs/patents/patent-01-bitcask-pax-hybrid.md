@@ -151,7 +151,7 @@ per-backend 单例，维护 `HashMap<String, HotEntryMeta>`（key=`table\0key`�
 | `HotRegionManager`（管理器） | `src/storage/pax_backend/hot_region.rs` | 303-460 | ✅ 已落地 |
 | `try_remove_if_no_readers`（TOCTOU 修复） | `src/storage/pax_backend/hot_region.rs` | 404-413 | ✅ 已落地 |
 | `start_ttl_scanner`（后台淘汰线程） | `src/storage/pax_backend/mod.rs` | 600-647 | ✅ 已落地 |
-| `after_wal` 钩子挂载点接入 | `src/hooks/adapters.rs` | — | ✅ 已落地 |
+| `after_wal` 钩子挂载点接入 | `src/hooks/adapters/hot_region.rs` | — | ✅ 已落地 |
 | `rotate_hot_to_cold`（旋转方法） | `src/storage/pax_backend/mod.rs` | — | ✅ 已落地 |
 | bitcask L0 热区写入 | `src/storage/bitcask/engine/` | — | ✅ 已落地 |
 | PaxBlock 列块零拷贝 | `src/storage/pax_backend/pax_blocks.rs` | — | ✅ 已落地 |

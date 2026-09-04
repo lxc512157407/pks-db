@@ -157,7 +157,7 @@ PKS-DB 的核心设计理念：**任何横切能力（权限/审计/加密/脱�
                          after_gate ◄──── after_wal ◄──── after_batch ◄──── after_node
 ```
 
-已有插件先例（`crates/pks-engine/src/hooks/adapters.rs`）：
+已有插件先例（`crates/pks-engine/src/hooks/adapters/`，按插件分文件）：
 - `AccessLogHook` (on_access) — 访问记录
 - `AuthzHook` / `FreshnessHook` (before_gate) — 权限/新鲜度
 - `HotRegionHook` / `AuditValueHook` (after_wal) — 热区/审计

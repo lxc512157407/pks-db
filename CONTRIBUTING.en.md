@@ -323,7 +323,7 @@ The hook pipeline ([`src/hooks/`](src/hooks/): `PksHook` trait with 10 mount poi
 2. Register it into `HookRegistry` in the builder/config (installed = mounted; not installed = nonexistent)
 3. Multiple plugins may compose on the same mount point (executed in registration order)
 
-**Existing examples**: `AccessLogHook` (on_access) / `AuthzHook`·`FreshnessHook` (before_gate) / `HotRegionHook`·`AuditValueHook` (after_wal) / `RaftFlowHook` (on_batch) — see `src/hooks/adapters.rs`.
+**Existing examples**: `AccessLogHook` (on_access) / `AuthzHook`·`FreshnessHook` (before_gate) / `HotRegionHook`·`AuditValueHook` (after_wal) / `RaftFlowHook` (on_batch) — see `crates/pks-engine/src/hooks/adapters/` (one file per plugin).
 
 **Forbidden anti-patterns**: scattering cross-cutting logic across main-path branches; making the main path depend on concrete plugin types; plugins bypassing mount points to mutate main-path state directly.
 
