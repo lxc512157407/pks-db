@@ -29,7 +29,8 @@
 //!
 //! 本模块是统一 trait。原 4 个散落的 before/after trait
 //! （`LeaderDmlBeforeHook`/`LeaderDmlAfterHook`/`ApplyBeforeHook`/`ApplyAfterHook`
-//! + `HookManager`）已删除，逻辑内联进 `adapters.rs` 的 PksHook 实现。
+//! + `HookManager`）已删除，逻辑内联进 `pks-engine/src/hooks/adapters/` 的
+//! PksHook 实现。
 //!
 //! 仅保留两个仍是"被包装对象"而非待迁出旧 trait：
 //! - `WriteLogger`（`auth/leader_dml_hooks.rs`）：审计 logger 插件 trait，被本模块
@@ -38,8 +39,8 @@
 //!   `RaftFlowHook` 包装。`on_batch` 挂载点有意走它（不接管关键路径）。
 
 // Plan34 S1：本文件已 crate 化为 pks-hooks（仅依赖 pks-common + std）。
-// 具体插件实现（adapters.rs，依赖 distributed/engine/auth 内部件）留根包
-// `src/hooks/`（未来随 pks-engine 收编）。
+// 具体插件实现（依赖 distributed/engine/auth 内部件）已收编至
+// `pks-engine/src/hooks/adapters/`（根 `src/hooks/` 仅余转发 shim）。
 //
 // AckLevel 已下沉 pks-common（Plan34 破环#10）：hooks 与 distributed 共引一份定义，
 // cfg(not(distributed)) 的 fallback 枚举已删（原"关掉 distributed 时签名不变"的

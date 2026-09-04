@@ -67,7 +67,7 @@ impl IntegrityRecord {
     }
 }
 
-/// SM9 密钥派生函数（基于 SM3，与 sm9.rs 中的 kdf 逻辑一致）
+/// SM9 密钥派生函数（基于 SM3，与 sm9/wrap.rs 中的 kdf 逻辑一致）
 pub fn sm9_kdf(z: &[u8], klen: usize) -> Vec<u8> {
     use pks_crypto::crypto::sm3::Sm3Hash;
     let mut output = Vec::with_capacity(klen);

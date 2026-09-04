@@ -37,7 +37,7 @@ pub struct CacheManager {
 }
 
 /// Plan34 S4-批B 破环配套：CacheManager 实现 pks-distributed 的
-/// CacheInvalidator（runtime.rs 缓存中毒修复注入面）。distributed 侧持
+/// CacheInvalidator（runtime 模块缓存中毒修复注入面）。distributed 侧持
 /// `Arc<dyn CacheInvalidator>` 弱依赖，不再反向依赖 executor 域。
 #[cfg(feature = "distributed")]
 impl pks_distributed::runtime::CacheInvalidator for CacheManager {

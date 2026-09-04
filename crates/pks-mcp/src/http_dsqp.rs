@@ -92,7 +92,7 @@ where
 
     // 2PC 内部操作拦截（F4 修复：GrpcNodeClient 经 /dsqp 发送 `_2pc_prepare/commit/rollback`，
     // 此前接收端从未接线 → vote 永不返回 → 跨节点 2PC 恒 abort。镜像 check_leader_redirect
-    // 在 http_mcp.rs 的接法，在常规 DSQP 解析前拦截，避免递归 RPC 与操作级鉴权误拦截）。
+    // 在 http.rs 的接法，在常规 DSQP 解析前拦截，避免递归 RPC 与操作级鉴权误拦截）。
     if let Some(v) = crate::mcp::http::handle_2pc_rpc(server, body_str) {
         return Ok(json_response(StatusCode::OK, &v));
     }

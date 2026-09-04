@@ -18,8 +18,8 @@
 //! 与现有模块的关系：
 //!   - aeris_filter.rs: AerisFilter 范围预测
 //!   - bloom.rs: FieldBloomFilters 等值过滤
-//!   - columnar_store.rs: ZoneMap 列级统计
-//!   - pax_backend.rs: PaxBlock 块级扫描
+//!   - columnar_store/zone_map.rs: ZoneMap 列级统计
+//!   - pax_backend/pax_blocks.rs: PaxBlock 块级扫描
 //!
 //! DSQP 集成:
 //!   {"operation": "select", "table": "users", "filters": {"users": {"age": {"$gt": 25}, "name": "Alice"}}}

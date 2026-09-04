@@ -37,7 +37,7 @@
 //   hooks → pks_hooks
 //   crypto → pks_crypto（crypto-gm 面）
 // 仅 crate::cache 例外（真身在 executor 域，不可反向依赖）——
-// runtime.rs 3 处改经 CacheInvalidator trait 弱依赖注入（见该文件批注）。
+// runtime 模块 3 处改经 CacheInvalidator trait 弱依赖注入（见该处批注）。
 // ============================================================================
 
 /// 存储域别名：pks-distributed 域内引用面的压缩映射（root src/storage/mod.rs 同构）。

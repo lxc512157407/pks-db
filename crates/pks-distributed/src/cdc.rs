@@ -658,7 +658,7 @@ mod tests {
         manager.register_peer_observers(&[NodeId::new(1), NodeId::new(2)]);
         assert_eq!(manager.remote_observer_count(), 1);
 
-        // 模拟 on_batch_flushed 中的 cdc_cb 逻辑（与 runtime.rs build() 内联一致）
+        // 模拟 on_batch_flushed 中的 cdc_cb 逻辑（与 runtime/builder.rs build() 内联一致）
         // cdc_cb 返回推送数，用于验证 fan_out 正确工作。
         let mgr = Arc::new(manager);
         let cdc_cb: Arc<dyn Fn(&[crate::storage::wal::WalEntry]) -> usize + Send + Sync> = {

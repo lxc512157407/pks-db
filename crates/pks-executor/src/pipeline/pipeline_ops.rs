@@ -26,11 +26,11 @@ impl DsqpExecutor {
         }
 
         // §10.3.4: 批量操作步数上限（仅适用于串行模式）
-        // 并行模式的限制由 parallel.rs 中的 MAX_PIPELINE_STEPS (100) 控制
+        // 并行模式的限制由 pipeline_parallel.rs 中的 MAX_PIPELINE_STEPS (100) 控制
         const MAX_BATCH_STEPS: usize = 20;
 
         // BUG-18-002 修复：并行步骤应该跳过 mod.rs 的步数检查
-        // 因为 parallel.rs 有自己的 MAX_PIPELINE_STEPS = 100 限制
+        // 因为 pipeline_parallel.rs 有自己的 MAX_PIPELINE_STEPS = 100 限制
         let total_steps = req.pipeline_steps.len()
             + req
                 .pipeline_steps_parallel
