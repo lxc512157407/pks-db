@@ -179,6 +179,22 @@ node_auth.rs 缺 NodeId 导入 ×4 + config 先 move 后借用 E0382。最小机
 suggestion 原样）单独提交 328f6d65 解封，复验责任归还原作者。clippy 余 1 条 =
 pks-hooks lib.rs doc 缩进 nit（pre-existing 非我域）。
 
+## 3.9 admin/import.rs → import/ 目录（2291 行 → 6 文件，✅ 全绿，plan46 收官之作）
+
+全仓现存最大文件。纯函数+async handler 风格（无 trait/impl），四域拆分：mod.rs(BoxRes
+私有别名 + pub use 门控对齐) / upload.rs(上传/预览/执行 + parse_body) / foreign.rs(联邦
+查询 8 handler + query_params) / template.rs(模板 5 handler + 解析器) / task.rs(迁移任务
+6 handler + resume) / helpers.rs(batch 转 JSON + 审计辅助)。
+- **feature 门逐 fn 对齐**：handle_template_save 与 foreign 三 handler 的
+  sql-compat/datafusion-integration cfg 随 fn 迁移，mod.rs 的 pub use 同步门控。
+- BoxRes 私有别名留 mod.rs——私有项对子模块后代可见，零可见性变更。
+- 可见性加宽 pub(super) ×6。
+- 验证：root check（default）绿 + 门控 check（sql-compat+datafusion-integration）
+  **0 错 0 我方警** + clippy 0；admin 测试 32 错全为 tools_translate/sm9 等**同事域
+  既有债**（零条在 admin/import/，plan25 B2-3 既有账）。
+- 插曲：import.rs 显示 ` M` 脏位，切割后发现 HEAD 与工作树同为 2291 行=无内容差异
+  （虚惊）；真差异场景下切片即同事改动的保全机制（runtime.rs 案同款）。
+
 ## 6. 后续排队（下一夜窗口）
 
 1. remote_backend.rs (1715) → remote_backend/ 目录（复用 plan46 方法论四件套）
