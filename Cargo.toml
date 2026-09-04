@@ -118,6 +118,21 @@ required-features = ["crypto-gm"]
 name = "pks-cli"
 path = "src/cli/main.rs"
 
+# plan42 P2：夜巡产物上报 CLI（testhub 数据层钩子）。
+# 数据面 100% DSQP 原生协议（POST /dsqp insert/select/upsert）；网络失败只 WARN 不阻断夜巡。
+# 构建：cargo build --release --features testhub --bin testhub-report
+[[bin]]
+name = "testhub-report"
+path = "src/bin/testhub_report.rs"
+required-features = ["testhub"]
+
+# PG Wire 协议服务器（独立 bin：SQLancer/psql/JDBC 对打入口，plan41 P3）。
+# 默认特性不含 pg-wire，须显式开启：cargo run --bin pks-pgwire-server --features pg-wire
+[[bin]]
+name = "pks-pgwire-server"
+path = "src/bin/pgwire-server.rs"
+required-features = ["pg-wire"]
+
 [features]
 default = ["gpu", "distributed", "crypto-gm", "vector-search", "fulltext", "graph", "ai-native", "learned-index", "spatial", "approx-query", "mat-view"]
 http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util", "pks-mcp/http-server"]
@@ -126,6 +141,9 @@ manual-bench = ["pks-crypto/manual-bench"]
 # TPC-H bench 的 DuckDB 外部对照模式（TPCH_DUCKDB=1）——bundled C++ 编译较重，
 # 独立 feature 按需启用：cargo bench --features "manual-bench sql-full duckdb-bench"
 duckdb-bench = ["dep:duckdb"]
+# LLM SQL 生成 POC（plan41 P6）：reqwest blocking 调 OpenAI 兼容 API（StepFun/GLM）。
+# 复用开关：LLM_REUSE_CORPUS（默认 1=已有语料则跳过生成，只重跑执行+脆性）。
+llm-poc = ["dep:reqwest"]
 # KAT/test-vector 测试门控（09-crypto 🟠-2：sign_deterministic 仅在此 feature 下可用）
 test-vectors = ["pks-crypto/test-vectors"]
 # 国密算法层（SM2/SM3/SM4/SM9 + big_int/field/ec/kdf/safegcd 等基础设施）。
@@ -196,6 +214,9 @@ payload_formats = ["pks-executor/payload_formats"]
 # F59：进程内 TLS 终止（rustls；默认关闭——spec §10.3.9 两种满足方式之一，
 # 反代终止场景保持关闭）
 tls = ["pks-mcp/tls"]
+# plan42 P2：testhub-report CLI 专用（HTTP 客户端上报 DSQP /dsqp）。
+# reqwest 依赖已被 default 的 distributed 拉入常编，此 feature 仅作 bin 门控，零新增编译。
+testhub = ["dep:reqwest"]
 
 # ── 存储层增值能力 feature 化（编译时按需打包）──────────────────────────
 # 核心引擎（bitcask + pax_backend + pks_backend + codec + wal）永远编译。
@@ -597,6 +618,22 @@ required-features = ["manual-bench"]
 # TPC-H OLAP 基准（SF=0.01 子集，6/22 查询，验证 Decimal128 + DataFusion JOIN/聚合）
 [[bench]]
 name = "tpch_bench"
+harness = false
+required-features = ["manual-bench", "sql-full"]
+
+# LLM SQL 生成 POC（plan41 P6）：LLM 生成 SQL 变体 → 执行 + 脆性验证 → execution_report.json
+# 跑法：LLM_PROVIDER=stepfun STEPFUN_API_KEY=xxx cargo bench --features manual-bench,llm-poc,sql-full --bench llm_sql_gen_poc
+# 复用语料（默认开）：LLM_REUSE_CORPUS=1；强制重新生成：LLM_REUSE_CORPUS=0
+[[bench]]
+name = "llm_sql_gen_poc"
+harness = false
+required-features = ["manual-bench", "llm-poc", "sql-full"]
+
+# TPC-H 内部双引擎对拍（plan41 V2）：薄 wrapper 复用 tpch_bench 的 TPCH_DIFF=1
+# 实现（PKS vs DataFusion 裸地板逐单元格比对，数值容差 1e-9）。
+# 夜巡接线见 benches/tasks.json；2026-09-05 注册失联收口（源在 bench 曾无 [[bench]]）。
+[[bench]]
+name = "diff_engine"
 harness = false
 required-features = ["manual-bench", "sql-full"]
 
@@ -1351,3 +1388,4 @@ cognitive_complexity = "deny"
 # 根包自身消费 workspace lints（root package 不自动继承 workspace.lints）
 [lints]
 workspace = true
+
