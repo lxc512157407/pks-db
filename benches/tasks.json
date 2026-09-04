@@ -93,7 +93,7 @@
     },
     {
       "name": "tpch",
-      "_comment": "TPC-H SF=0.5 only when enough time remains。真 SF=0.5 口径 = TPCH_SF=50（默认 0.01 只是 6 千行冒烟档）。FIX 2026-09-04（冒烟预检坐实）：去掉旧版反引号转义——那是内联 PS 双引号字符串防定义期展开用的，搬进 JSON 纯文本语境后成毒药（ConvertFrom-Json + Invoke-Expression 链下，反引号字面量让 `$env:TPCH_SF='50' 被解析成命令调用直接 CommandNotFoundException）。A/B 探针证据：benches/probe_backtick_ab.ps1。防撞门（2026-08-28）：同事在跑 tpch_bench（如 SF=1000）时绝不并行。perf gate 回写接线（plan41 #9，2026-09-06）：bench 后跑门禁，全绿+过四守卫才回写基线（守卫语义见 scripts/check-tpch-perf-regression.py 头注释；拒写/报红都只记日志不阻断夜巡）。",
+      "_comment": "TPC-H SF=0.5 only when enough time remains。真 SF=0.5 口径 = TPCH_SF=50（默认 0.01 只是 6 千行冒烟档）。FIX 2026-09-04（冒烟预检坐实）：去掉旧版反引号转义——那是内联 PS 双引号字符串防定义期展开用的，搬进 JSON 纯文本语境后成毒药（ConvertFrom-Json + Invoke-Expression 链下，反引号字面量让 `$env:TPCH_SF='50' 被解析成命令调用直接 CommandNotFoundException）。A/B 探针证据：benches/probe_backtick_ab.ps1。防撞门（2026-08-28）：同事在跑 tpch_bench（如 SF=1000）时绝不并行。perf gate 回写接线（plan41 #9，2026-09-06）：bench 后跑门禁，全绿+过四守卫才回写基线（守卫语义见 scripts/check-tpch-perf-regression.py 头注释；拒写/报红都只记日志不阻断夜巡）。隔离 target（2026-09-05 冒烟实证）：testhub 常驻守护进程锁共享 target（D:/pks-cache，.cargo/config.toml 所定）里的 pks-db.exe bin，cargo bench 链 bin 时 os error 5 → exit 101；tpch 组两条 bench 改用 CARGO_TARGET_DIR=F:/pks-cov-target（冒烟已预热）；fuzz 是 --test 不链 bin 不受影响。",
       "gate": {
         "skip_if_process": "tpch_bench*",
         "process_skip_message": "tpch skipped: colleague tpch_bench running (SF=1000?), do not collide",
@@ -101,9 +101,9 @@
         "time_skip_message": "tpch skipped, less than 45 min left"
       },
       "tasks": [
-        { "label": "tpch_sf05", "command": "$env:TPCH_SF='50'; cargo bench --features manual-bench,sql-full --bench tpch_bench -- --nocapture; Remove-Item Env:TPCH_SF", "report": { "kind": "tpch", "artifact": "benches/reports/tpch_report.md" } },
+        { "label": "tpch_sf05", "command": "$env:TPCH_SF='50'; $env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench,sql-full --bench tpch_bench -- --nocapture; Remove-Item Env:TPCH_SF; Remove-Item Env:CARGO_TARGET_DIR", "report": { "kind": "tpch", "artifact": "benches/reports/tpch_report.md" } },
         { "label": "tpch_perf_gate", "command": "python scripts/check-tpch-perf-regression.py benches/reports/tpch_report.md --update-baseline" },
-        { "label": "tpch_diff", "command": "cargo bench --features manual-bench,sql-full --bench diff_engine -- --nocapture" }
+        { "label": "tpch_diff", "command": "$env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench,sql-full --bench diff_engine -- --nocapture; Remove-Item Env:CARGO_TARGET_DIR" }
       ]
     },
     {
