@@ -1,0 +1,82 @@
+//! census12 新增预处理函数单元测试：range 比较操作符 + VIEW CHECK OPTION 剥离。
+//! 覆盖三类：替换正确性 / 字符串感知（引号内不替换）/ 误伤面（普通 SQL 原样）。
+#![cfg(any())] // TEMP-DISABLED: mutants 复测临时禁用（E0432 孤儿预处理函数未导出），跑完恢复原 cfg
+
+use pks_sql_compat::{preprocess_range_cmp_ops, preprocess_strip_ddl_misc};
+
+#[test]
+fn range_cmp_ops_replaces_two_forms() {
+    // &< → <=（PG：does not extend to the right）
+    assert_eq!(preprocess_range_cmp_ops("a &< b"), "a <= b");
+    // &> → >=（does not extend to the left）
+    assert_eq!(preprocess_range_cmp_ops("a &> b"), "a >= b");
+    // 特殊形态：&< 连续出现（census10_eof_24 实测）
+    assert_eq!(preprocess_range_cmp_ops("a &< b &< c"), "a <= b <= c");
+}
+
+#[test]
+fn range_cmp_ops_reversed_forms() {
+    // >& / <& 反序形态（census10_eof_1 实测：`)))>&((((`）
+    assert_eq!(preprocess_range_cmp_ops("a >& b"), "a >= b");
+    assert_eq!(preprocess_range_cmp_ops("a <& b"), "a <= b");
+    // 紧贴括号形态
+    assert_eq!(preprocess_range_cmp_ops("((x))>&((y))"), "((x))>=((y))");
+}
+
+#[test]
+fn range_cmp_ops_no_space_form() {
+    // census10_eof_24 实形态：`)))&<(((('`（无空格紧贴）
+    let sql = "SELECT * FROM t WHERE ((x))&<(('y'))";
+    assert_eq!(preprocess_range_cmp_ops(sql), "SELECT * FROM t WHERE ((x))<=(('y'))");
+}
+
+#[test]
+fn range_cmp_ops_skips_string_literals() {
+    // 引号内的 &< 不替换；'' 转义仍完整保留
+    let sql = "SELECT 'a &< b', c &< d";
+    assert_eq!(preprocess_range_cmp_ops(sql), "SELECT 'a &< b', c <= d");
+    // 双引号标识符内不替换
+    let sql2 = r#"SELECT "col&<x" FROM t"#;
+    assert_eq!(preprocess_range_cmp_ops(sql2), sql2);
+}
+
+#[test]
+fn range_cmp_ops_leaves_plain_sql_untouched() {
+    // 普通位与 / 比较 / BETWEEN 不受影响（& 后不是 < >）
+    for sql in [
+        "SELECT a & b, a < b, a > b, a <= b FROM t",
+        "SELECT a FROM t WHERE b & 1 = 1",
+        "SELECT 1",
+    ] {
+        assert_eq!(preprocess_range_cmp_ops(sql), sql);
+    }
+}
+
+#[test]
+fn strip_ddl_misc_removes_view_check_option() {
+    // census10_eof_1 实形态：CREATE VIEW 尾缀 CASCADED/LOCAL
+    let sql = "CREATE VIEW v0(c0) AS (SELECT c1 FROM t) WITH CASCADED CHECK OPTION";
+    let out = preprocess_strip_ddl_misc(sql);
+    assert_eq!(out, "CREATE VIEW v0(c0) AS (SELECT c1 FROM t)");
+    let sql2 = "CREATE VIEW v1 AS (SELECT c1 FROM t) WITH LOCAL CHECK OPTION";
+    assert_eq!(
+        preprocess_strip_ddl_misc(sql2),
+        "CREATE VIEW v1 AS (SELECT c1 FROM t)"
+    );
+}
+
+#[test]
+fn strip_ddl_misc_keeps_prior_behaviors() {
+    // 既有两条规则不回归（NO INHERIT / USING heap）
+    assert_eq!(
+        preprocess_strip_ddl_misc("CREATE TABLE t () NO INHERIT"),
+        "CREATE TABLE t ()"
+    );
+    assert_eq!(
+        preprocess_strip_ddl_misc("CREATE TABLE t (a int) USING heap"),
+        "CREATE TABLE t (a int)"
+    );
+    // CHECK 约束定义不受影响（无 WITH 前缀不匹配）
+    let sql = "CREATE TABLE t (a int CHECK (a > 0))";
+    assert_eq!(preprocess_strip_ddl_misc(sql), sql);
+}

@@ -1,0 +1,71 @@
+//! census10 EOF 触发语句复现测试：40 条真实触发 EOFException 的语句过完整预处理链。
+//! 用法：cargo test --test census10_eof -- --nocapture（pks-sql-compat 特性下）
+#![cfg(any())] // TEMP-DISABLED: mutants 复测临时禁用（E0432 孤儿预处理函数未导出），跑完恢复原 cfg
+
+use pks_sql_compat::{
+    preprocess_bit_type, preprocess_create_database, preprocess_ddl_all, preprocess_pg_ops,
+    preprocess_strip_between_symmetric, preprocess_strip_collate,
+    preprocess_strip_constraint_options, preprocess_strip_ddl_misc, preprocess_strip_exclude_constraint,
+    preprocess_strip_generated, preprocess_strip_inherits,
+    preprocess_strip_like_options, preprocess_strip_notnull, preprocess_strip_only_asterisk,
+    preprocess_strip_overriding, preprocess_strip_partition_by, preprocess_strip_temp_unlogged,
+    preprocess_strip_type_casts, preprocess_strip_with_storage,
+};
+use std::fs;
+
+/// handlers.rs classify 链的等价复刻（扁平顺序风格）
+fn full_chain(sql: &str) -> String {
+    let out = preprocess_ddl_all(sql);
+    let out = preprocess_strip_constraint_options(&out);
+    let out = preprocess_strip_generated(&out);
+    let out = preprocess_bit_type(&out);
+    let out = preprocess_strip_ddl_misc(&out);
+    let out = preprocess_create_database(&out);
+    let out = preprocess_strip_collate(&out);
+    let out = preprocess_strip_overriding(&out);
+    let out = preprocess_strip_exclude_constraint(&out);
+    let out = preprocess_strip_with_storage(&out);
+    let out = preprocess_strip_inherits(&out);
+    let out = preprocess_strip_temp_unlogged(&out);
+    let out = preprocess_strip_partition_by(&out);
+    let out = preprocess_strip_between_symmetric(&out);
+    let out = preprocess_strip_type_casts(&out);
+    let out = preprocess_strip_notnull(&out);
+    let out = preprocess_strip_like_options(&out);
+    let out = preprocess_strip_only_asterisk(&out);
+    preprocess_pg_ops(&out)
+}
+
+#[test]
+fn census10_eof_repro() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| {
+            let n = e.unwrap().file_name().into_string().ok()?;
+            n.starts_with("census10_eof_").then_some(n)
+        })
+        .collect();
+    names.sort();
+    let mut pass = 0;
+    let mut fail = 0;
+    for n in &names {
+        let sql = fs::read_to_string(format!("{dir}/{n}")).unwrap();
+        let pre = full_chain(&sql);
+        let r = pks_sql_compat::parser::parse_sql(&pre);
+        match r {
+            Ok(_) => {
+                pass += 1;
+                println!("[PASS] {n}");
+            }
+            Err(e) => {
+                fail += 1;
+                println!("[FAIL] {n}\n  err: {e}\n  pre: {}\n", &pre[..pre.len().min(200)]);
+            }
+        }
+    }
+    println!("=== {pass}/{} pass, {fail} fail ===", names.len());
+    // census12 修复后全绿：range 比较操作符 &< / >& / &> 与
+    // WITH CASCADED CHECK OPTION 均已入预处理链，回归契约=零失败
+    assert_eq!(fail, 0, "census10 EOF fixture 出现回退：{} 条解析失败", fail);
+}

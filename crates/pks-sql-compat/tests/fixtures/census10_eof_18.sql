@@ -1,0 +1,1 @@
+INSERT INTO t3(_pks_uid, c0) VALUES(((split_part((lower(']') COLLATE "C.utf8"), ((('(-194349796,2025462233]'::int4range)+('(870891181,2071291503)'::int4range)))::INT))||(CAST('129.129.230.22' AS INET))), 'vB1|cz'), (CAST(version() AS VARCHAR), '-194349796') ON CONFLICT  DO NOTHING;

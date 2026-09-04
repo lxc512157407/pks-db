@@ -564,3 +564,362 @@ fn extract_values_from_query(query: Query) -> Result<Vec<Vec<serde_json::Value>>
 
 const MAX_INSERT_ROWS: usize = 65536;
 const MAX_LIMIT: u64 = 1_000_000;
+
+// ══ plan41 #19 第 12 轮 mutants 热区补测（translator.rs 105 missed）══
+// 口径：全走 SQL 字符串 → sqlparser 解析 → translate 断言（真实 AST，非手工构造）；
+// FieldType 无 PartialEq，统一用 Debug 字符串断言（可杀 precision/scale 数值变异）。
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlparser::dialect::GenericDialect;
+    use sqlparser::parser::Parser;
+
+    fn first_stmt(sql: &str) -> Statement {
+        Parser::parse_sql(&GenericDialect {}, sql)
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap()
+    }
+
+    fn translate_ok(sql: &str) -> DsqpRequest {
+        translate_statement_to_dsqp(first_stmt(sql)).unwrap()
+    }
+
+    fn translate_err(sql: &str) -> String {
+        translate_statement_to_dsqp(first_stmt(sql)).unwrap_err()
+    }
+
+    fn dbg_ft(ft: &crate::entity::field::FieldType) -> String {
+        format!("{ft:?}")
+    }
+
+    /// CAST(1 AS <ty>) → 取真实 DataType 走映射（避免手工构造带参变体）
+    fn cast_ft(ty_sql: &str) -> Result<crate::entity::field::FieldType, String> {
+        let Statement::Query(q) = first_stmt(&format!("SELECT CAST(1 AS {ty_sql})")) else {
+            panic!("expected query");
+        };
+        let SetExpr::Select(sel) = &*q.body else {
+            panic!("expected select");
+        };
+        let expr = match &sel.projection[0] {
+            sqlparser::ast::SelectItem::UnnamedExpr(e) => e,
+            _ => panic!("expected unnamed expr"),
+        };
+        let Expr::Cast { data_type, .. } = expr else {
+            panic!("expected cast expr");
+        };
+        sql_data_type_to_field_type(data_type)
+    }
+
+    /// MySQL 方言 CREATE TABLE 首列类型（ENUM/UNSIGNED/BLOB 等 MySQL 系类型）
+    fn mysql_ddl_ft(sql: &str) -> crate::entity::field::FieldType {
+        match Parser::parse_sql(&sqlparser::dialect::MySqlDialect {}, sql)
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap()
+        {
+            Statement::CreateTable(ct) => {
+                sql_data_type_to_field_type(&ct.columns[0].data_type).unwrap()
+            }
+            _ => panic!("expected create table"),
+        }
+    }
+
+    #[test]
+    fn test_type_map_int_family() {
+        for sql in ["INT", "INTEGER", "BIGINT", "SMALLINT"] {
+            assert_eq!(dbg_ft(&cast_ft(sql).unwrap()), "I64", "ty={sql}");
+        }
+        // 无参单变体直接构造；带参变体 Int2/Int4/Int8 传 None
+        use sqlparser::ast::DataType as Dt;
+        for dt in [
+            Dt::Int2(None),
+            Dt::Int4(None),
+            Dt::Int8(None),
+            Dt::Int16,
+            Dt::Int32,
+            Dt::Int64,
+        ] {
+            assert_eq!(dbg_ft(&sql_data_type_to_field_type(&dt).unwrap()), "I64");
+        }
+    }
+
+    #[test]
+    fn test_type_map_float_family() {
+        for sql in ["DOUBLE", "REAL", "FLOAT", "DOUBLE PRECISION"] {
+            assert_eq!(dbg_ft(&cast_ft(sql).unwrap()), "F64", "ty={sql}");
+        }
+        use sqlparser::ast::DataType as Dt;
+        for dt in [Dt::Float4, Dt::Float8, Dt::Float64, Dt::DoublePrecision] {
+            assert_eq!(dbg_ft(&sql_data_type_to_field_type(&dt).unwrap()), "F64");
+        }
+    }
+
+    #[test]
+    fn test_type_map_scalar_kinds() {
+        use sqlparser::ast::DataType as Dt;
+        // BOOLEAN 走 CAST；Bool 单变体直接构造
+        assert_eq!(dbg_ft(&cast_ft("BOOLEAN").unwrap()), "Bool");
+        assert_eq!(dbg_ft(&sql_data_type_to_field_type(&Dt::Bool).unwrap()), "Bool");
+        assert_eq!(dbg_ft(&cast_ft("DATE").unwrap()), "Date");
+        assert_eq!(dbg_ft(&cast_ft("TIMESTAMP").unwrap()), "Timestamp");
+        assert_eq!(dbg_ft(&cast_ft("VARCHAR(50)").unwrap()), "String");
+        assert_eq!(dbg_ft(&cast_ft("CHAR(2)").unwrap()), "String");
+        assert_eq!(dbg_ft(&cast_ft("TEXT").unwrap()), "String");
+        // 单变体：Text 族 / 二进制 Bytea / JSON→String / JSONB / Uuid
+        assert_eq!(dbg_ft(&sql_data_type_to_field_type(&Dt::Text).unwrap()), "String");
+        assert_eq!(
+            dbg_ft(&sql_data_type_to_field_type(&Dt::TinyText).unwrap()),
+            "String"
+        );
+        assert_eq!(
+            dbg_ft(&sql_data_type_to_field_type(&Dt::Bytea).unwrap()),
+            "Bytes"
+        );
+        assert_eq!(
+            dbg_ft(&sql_data_type_to_field_type(&Dt::JSON).unwrap()),
+            "String"
+        );
+        assert_eq!(
+            dbg_ft(&sql_data_type_to_field_type(&Dt::JSONB).unwrap()),
+            "String"
+        );
+        assert_eq!(dbg_ft(&sql_data_type_to_field_type(&Dt::Uuid).unwrap()), "Uuid");
+    }
+
+    #[test]
+    fn test_type_map_decimal_variants() {
+        use sqlparser::ast::DataType as Dt;
+        // 无精度 → 默认 38/0；Precision(p) → p/0；PrecisionAndScale → 保留；负 scale 钳 0
+        let cases: [(Dt, &str); 5] = [
+            (Dt::Decimal(ExactNumberInfo::None), "Decimal { precision: 38, scale: 0 }"),
+            (Dt::Numeric(ExactNumberInfo::Precision(12)), "Decimal { precision: 12, scale: 0 }"),
+            (
+                Dt::Decimal(ExactNumberInfo::PrecisionAndScale(10, 2)),
+                "Decimal { precision: 10, scale: 2 }",
+            ),
+            (
+                Dt::Dec(ExactNumberInfo::PrecisionAndScale(10, -1)),
+                "Decimal { precision: 10, scale: 0 }",
+            ),
+            (Dt::BigDecimal(ExactNumberInfo::None), "Decimal { precision: 38, scale: 0 }"),
+        ];
+        for (dt, want) in cases {
+            assert_eq!(dbg_ft(&sql_data_type_to_field_type(&dt).unwrap()), want);
+        }
+    }
+
+    #[test]
+    fn test_type_map_enum_and_unsigned_mysql() {
+        // ENUM('a','b') → Enum{values:[a,b]}
+        let ft = mysql_ddl_ft("CREATE TABLE t (c ENUM('a','b'))");
+        assert_eq!(dbg_ft(&ft), "Enum { values: [\"a\", \"b\"] }");
+        // 无符号整族 → 仍 I64
+        let ft = mysql_ddl_ft("CREATE TABLE t (c BIGINT UNSIGNED)");
+        assert_eq!(dbg_ft(&ft), "I64");
+        // MySQL BLOB / VARBINARY → Bytes
+        assert_eq!(dbg_ft(&mysql_ddl_ft("CREATE TABLE t (c BLOB)")), "Bytes");
+        assert_eq!(dbg_ft(&mysql_ddl_ft("CREATE TABLE t (c VARBINARY(10))")), "Bytes");
+    }
+
+    #[test]
+    fn test_type_map_unmapped_err() {
+        // INTERVAL 与 TINYINT 均未映射 → Err（注意：兜底注释说 String，实际是 Err——按实际行为断言）
+        assert!(cast_ft("INTERVAL").is_err());
+        assert!(cast_ft("TINYINT").is_err());
+        let err = cast_ft("TINYINT").unwrap_err();
+        assert!(err.contains("暂未映射"), "actual: {err}");
+    }
+
+    #[test]
+    fn test_select_full_pipeline() {
+        let req = translate_ok(
+            "SELECT name, age FROM users WHERE age > 18 ORDER BY age DESC, id LIMIT 5 OFFSET 3",
+        );
+        assert!(matches!(req.operation, DsqpOperation::Select));
+        assert_eq!(req.table, "users");
+        assert_eq!(req.filters.get("age"), Some(&serde_json::json!({"$gt": 18})));
+        assert_eq!(
+            req.fields.get("users"),
+            Some(&vec!["name".to_string(), "age".to_string()])
+        );
+        let p = req.pagination.expect("pagination");
+        assert_eq!((p.limit, p.offset), (5, 3));
+        assert_eq!(req.order_by.len(), 2);
+        assert_eq!(req.order_by[0].field, "age");
+        assert!(matches!(req.order_by[0].direction, SortDirection::Desc));
+        assert_eq!(req.order_by[1].field, "id");
+        assert!(matches!(req.order_by[1].direction, SortDirection::Asc));
+    }
+
+    #[test]
+    fn test_select_star_and_mixed_projection() {
+        // 纯 *：fields 留空（走全表扫）
+        let req = translate_ok("SELECT * FROM t");
+        assert!(req.fields.is_empty());
+        assert!(req.pagination.is_none());
+        assert!(req.order_by.is_empty());
+        // * 混具体列：只下推具体列
+        let req = translate_ok("SELECT *, age FROM t");
+        assert_eq!(req.fields.get("t"), Some(&vec!["age".to_string()]));
+    }
+
+    #[test]
+    fn test_select_alias_and_qualified() {
+        // 别名 + 限定名列（CompoundIdentifier join "."）
+        let req = translate_ok("SELECT t.age AS a, t.name FROM t");
+        assert_eq!(
+            req.fields.get("t"),
+            Some(&vec!["a".to_string(), "t.name".to_string()])
+        );
+    }
+
+    #[test]
+    fn test_insert_single_row() {
+        let req = translate_ok("INSERT INTO users (name, age) VALUES ('bob', 30)");
+        assert!(matches!(req.operation, DsqpOperation::Insert));
+        assert_eq!(req.table, "users");
+        assert_eq!(
+            req.data,
+            serde_json::json!({"name": "bob", "age": 30})
+        );
+    }
+
+    #[test]
+    fn test_insert_multi_row_bulk() {
+        let req = translate_ok("INSERT INTO t (a, b) VALUES (1, 'x'), (2, 'y')");
+        assert!(matches!(req.operation, DsqpOperation::BulkInsert));
+        assert_eq!(
+            req.data,
+            serde_json::json!([{"a": 1, "b": "x"}, {"a": 2, "b": "y"}])
+        );
+    }
+
+    #[test]
+    fn test_insert_qualified_table_takes_leaf() {
+        // insert_table_name 取末段（db.users → users）
+        let req = translate_ok("INSERT INTO db.users (a) VALUES (1)");
+        assert_eq!(req.table, "users");
+    }
+
+    #[test]
+    fn test_insert_no_columns_schema_alignment() {
+        // 无列清单 + schema 回调：用户列对位（_pks_ 前缀系统列被过滤）
+        let seen = std::cell::RefCell::new(Vec::new());
+        let schema = |t: &str| -> Option<Vec<String>> {
+            seen.borrow_mut().push(t.to_string());
+            Some(vec!["_pks_id".to_string(), "a".to_string(), "b".to_string()])
+        };
+        let stmt = first_stmt("INSERT INTO t VALUES (1, 'x')");
+        let req = translate_statement_to_dsqp_with_schema(stmt, &schema).unwrap();
+        assert_eq!(seen.borrow().as_slice(), ["t"]);
+        assert_eq!(req.data, serde_json::json!({"a": 1, "b": "x"}));
+    }
+
+    #[test]
+    fn test_insert_no_columns_mismatch_or_absent_schema() {
+        // schema 列数与 VALUES 不匹配 → Err（不静默吞数据）
+        let stmt = first_stmt("INSERT INTO t VALUES (1, 'x')");
+        let err = translate_statement_to_dsqp_with_schema(stmt, &|_| {
+            Some(vec!["a".to_string()])
+        })
+        .unwrap_err();
+        assert!(err.contains("无列清单"), "actual: {err}");
+        // 无 schema → Err
+        let stmt = first_stmt("INSERT INTO t VALUES (1, 'x')");
+        assert!(translate_statement_to_dsqp_with_schema(stmt, &|_| None).is_err());
+    }
+
+    #[test]
+    fn test_insert_select_source_unsupported() {
+        let err = translate_err("INSERT INTO t (a) SELECT 1");
+        assert_eq!(err, "INSERT-SELECT not yet supported");
+    }
+
+    #[test]
+    fn test_insert_row_limit_boundary() {
+        let values = |n: usize| {
+            format!(
+                "INSERT INTO t (a) VALUES {}",
+                (0..n).map(|_| "(1)").collect::<Vec<_>>().join(",")
+            )
+        };
+        // 恰好 65536 行放行（杀 >= 变异）；65537 行拒绝
+        assert!(translate_statement_to_dsqp(first_stmt(&values(65536))).is_ok());
+        let err = translate_statement_to_dsqp(first_stmt(&values(65537))).unwrap_err();
+        assert!(err.contains("exceeds limit"), "actual: {err}");
+    }
+
+    #[test]
+    fn test_update_basic_and_qualified_table() {
+        let req = translate_ok("UPDATE users SET name = 'x', age = 5 WHERE id = 1");
+        assert!(matches!(req.operation, DsqpOperation::Update));
+        assert_eq!(req.table, "users");
+        assert_eq!(req.data, serde_json::json!({"name": "x", "age": 5}));
+        assert_eq!(req.filters.get("id"), Some(&serde_json::json!(1)));
+        // UPDATE 的表名保留全限定（与 INSERT 取末段不同——按实际行为断言）
+        let req = translate_ok("UPDATE db.users SET a = 1 WHERE b = 2");
+        assert_eq!(req.table, "db.users");
+    }
+
+    #[test]
+    fn test_update_delete_without_where_rejected() {
+        // 无 WHERE 的 UPDATE/DELETE 一律拒绝（防全表误伤）
+        assert!(translate_err("UPDATE t SET a = 1").contains("WHERE"));
+        assert!(translate_err("DELETE FROM t").contains("WHERE"));
+    }
+
+    #[test]
+    fn test_delete_basic() {
+        let req = translate_ok("DELETE FROM users WHERE id = 1");
+        assert!(matches!(req.operation, DsqpOperation::Delete));
+        assert_eq!(req.table, "users");
+        assert_eq!(req.filters.get("id"), Some(&serde_json::json!(1)));
+    }
+
+    #[test]
+    fn test_ddl_marker_strings() {
+        // 五类 DDL 返回标记串，交由 lib.rs handle_ddl_statement 分派
+        let cases = [
+            ("CREATE TABLE t (a INT)", "DDL_STATEMENT:CREATE_TABLE"),
+            ("CREATE INDEX i ON t (a)", "DDL_STATEMENT:CREATE_INDEX"),
+            ("ALTER TABLE t ADD COLUMN c INT", "DDL_STATEMENT:ALTER_TABLE"),
+            ("DROP TABLE t", "DDL_STATEMENT:DROP"),
+            ("TRUNCATE TABLE t", "DDL_STATEMENT:TRUNCATE"),
+        ];
+        for (sql, marker) in cases {
+            assert_eq!(translate_err(sql), marker, "sql={sql}");
+        }
+        // 非 DDL 的不支持语句走通用错误
+        assert!(translate_err("BEGIN").contains("unsupported SQL type"));
+    }
+
+    #[test]
+    fn test_pagination_offset_only_and_limit_clamp() {
+        // 仅 OFFSET：limit 兜底 MAX_LIMIT
+        let req = translate_ok("SELECT * FROM t OFFSET 3");
+        let p = req.pagination.expect("pagination");
+        assert_eq!((p.limit, p.offset), (1_000_000, 3));
+        // LIMIT 超上限钳位
+        let req = translate_ok("SELECT * FROM t LIMIT 2000000");
+        assert_eq!(req.pagination.unwrap().limit, 1_000_000);
+        // 正常 LIMIT 单独
+        let req = translate_ok("SELECT * FROM t LIMIT 7");
+        assert_eq!(req.pagination.unwrap().limit, 7);
+    }
+
+    #[test]
+    fn test_order_by_unextractable_filtered() {
+        // 聚合函数列名提取为空 → 该项被过滤
+        let req = translate_ok("SELECT * FROM t ORDER BY COUNT(*)");
+        assert!(req.order_by.is_empty());
+        // 未知列 + 已知列混合
+        let req = translate_ok("SELECT * FROM t ORDER BY COUNT(*), id DESC");
+        assert_eq!(req.order_by.len(), 1);
+        assert_eq!(req.order_by[0].field, "id");
+        assert!(matches!(req.order_by[0].direction, SortDirection::Desc));
+    }
+}

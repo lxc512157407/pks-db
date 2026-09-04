@@ -1,0 +1,1 @@
+CREATE UNLOGGED TABLE IF NOT EXISTS t2(c0 FLOAT  PRIMARY KEY UNIQUE, c1 inet , UNIQUE(c0)) PARTITION BY LIST(((0.16210139)::MONEY)float8ops) WITH (autovacuum_enabled=1, autovacuum_freeze_table_age=1558424823);

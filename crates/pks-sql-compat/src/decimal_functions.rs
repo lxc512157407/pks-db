@@ -257,4 +257,105 @@ mod tests {
         let result = decimal_div_impl(&args);
         assert!(result.is_err());
     }
+
+    // ══ plan41 #19 第 12 轮 mutants 热区补测（decimal_functions 19 missed）══
+    // 断言口径：精确值断言（二进制可精确表示的操作数），杀 unwrap_or(0.0)/NULL/参数数/类型分支变异。
+
+    #[cfg(feature = "datafusion-integration")]
+    fn utf8(s: &str) -> ScalarValue {
+        ScalarValue::Utf8(Some(s.to_string()))
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_decimal_sub_basic() {
+        assert_eq!(
+            decimal_sub_impl(&[utf8("1.5"), utf8("0.25")]).unwrap(),
+            utf8("1.25")
+        );
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_decimal_mul_basic() {
+        assert_eq!(
+            decimal_mul_impl(&[utf8("1.5"), utf8("2.5")]).unwrap(),
+            utf8("3.75")
+        );
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_decimal_div_basic() {
+        assert_eq!(
+            decimal_div_impl(&[utf8("10"), utf8("4")]).unwrap(),
+            utf8("2.5")
+        );
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_decimal_negative_operands() {
+        assert_eq!(
+            decimal_add_impl(&[utf8("-10.5"), utf8("5.25")]).unwrap(),
+            utf8("-5.25")
+        );
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_decimal_invalid_number_treated_as_zero() {
+        // parse 失败 unwrap_or(0.0)：非数字按 0 参与（杀 unwrap_or 参数变异）
+        assert_eq!(
+            decimal_add_impl(&[utf8("abc"), utf8("5.0")]).unwrap(),
+            utf8("5")
+        );
+    }
+
+    /// 四函数统一守卫：参数数 != 2 / NULL 首参 / NULL 次参 / 类型错。
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_decimal_guards_all_four_ops() {
+        let ok_pair = [utf8("1"), utf8("2")];
+        for f in [
+            decimal_add_impl as fn(&[ScalarValue]) -> Result<ScalarValue, DataFusionError>,
+            decimal_sub_impl,
+            decimal_mul_impl,
+            decimal_div_impl,
+        ] {
+            assert!(f(&[]).is_err(), "0 args should err");
+            assert!(f(&ok_pair[..1]).is_err(), "1 arg should err");
+            assert!(
+                f(&[utf8("1"), utf8("2"), utf8("3")]).is_err(),
+                "3 args should err"
+            );
+            assert!(
+                f(&[ScalarValue::Utf8(None), utf8("1")]).is_err(),
+                "NULL first should err"
+            );
+            assert!(
+                f(&[utf8("1"), ScalarValue::Utf8(None)]).is_err(),
+                "NULL second should err"
+            );
+            assert!(
+                f(&[ScalarValue::Int64(Some(1)), utf8("1")]).is_err(),
+                "non-Utf8 first should err"
+            );
+        }
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_decimal_udf_names_and_return_type() {
+        use datafusion::arrow::datatypes::DataType;
+        for (udf, name) in [
+            (decimal_add_udf(), "decimal_add"),
+            (decimal_sub_udf(), "decimal_sub"),
+            (decimal_mul_udf(), "decimal_mul"),
+            (decimal_div_udf(), "decimal_div"),
+        ] {
+            assert_eq!(udf.name(), name);
+            assert_eq!(udf.return_type(&[]).unwrap(), DataType::Utf8);
+        }
+    }
 }

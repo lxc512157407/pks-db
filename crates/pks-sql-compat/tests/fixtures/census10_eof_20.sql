@@ -1,0 +1,1 @@
+INSERT INTO t4(_pks_uid, c0) VALUES(((((replace('a}8!}', 'i[') COLLATE "C.utf8"))||(- (- (-434536463)))) COLLATE "C.utf8"), 0.29995063), ((lower(('L{H' COLLATE "en_US.utf8")) COLLATE "C.utf8"), 0.092212014);

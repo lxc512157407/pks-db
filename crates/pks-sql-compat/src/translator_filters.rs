@@ -144,6 +144,7 @@ pub fn extract_binary_op_filter(
 
 /// 提取表达式值
 pub fn extract_expr_value(expr: &Expr) -> Result<Option<serde_json::Value>, String> {
+    use sqlparser::ast::UnaryOperator;
     match expr {
         Expr::Value(val) => {
             let json_val = match &val.value {
@@ -161,6 +162,28 @@ pub fn extract_expr_value(expr: &Expr) -> Result<Option<serde_json::Value>, Stri
             };
             Ok(Some(json_val))
         }
+        // 一元负号数字字面量（plan41 §9.7 修复回归，2026-09-06 重落地）：
+        // `-116.4` 被 sqlparser 解析为 UnaryOp{Minus} 而非裸 Value，落入 `_ => Ok(None)`
+        // 被误判"非常量" → PostGIS 西经/南纬负坐标 bbox 转译被拒。
+        // 首修 2026-09-03，plan34 S5-批B 迁移（11151ee1）时分支丢失，本处按原修法恢复：
+        // 仅数字字面量 int/float 双路径取负；列引用等其他形态仍交 DataFusion。
+        Expr::UnaryOp {
+            op: UnaryOperator::Minus,
+            expr: inner,
+        } => match inner.as_ref() {
+            Expr::Value(val) => match &val.value {
+                sqlparser::ast::Value::Number(n, _) if n.contains('.') => {
+                    let v = n.parse::<f64>().unwrap_or(0.0);
+                    Ok(Some(json!(-v)))
+                }
+                sqlparser::ast::Value::Number(n, _) => {
+                    let v = n.parse::<i64>().unwrap_or(0);
+                    Ok(Some(json!(-v)))
+                }
+                _ => Ok(None),
+            },
+            _ => Ok(None),
+        },
         _ => Ok(None),
     }
 }
@@ -234,5 +257,201 @@ mod tests {
         .expect("should have a projection expr");
         let result = extract_expr_value(&expr).unwrap();
         assert!(result.is_some());
+    }
+
+    // ══ plan41 #19 第 12 轮 mutants 热区补测（expr_depth 9 + 六算子映射）══
+
+    fn parse_query(sql: &str) -> sqlparser::ast::Query {
+        let dialect = GenericDialect {};
+        match Parser::parse_sql(&dialect, sql)
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap()
+        {
+            sqlparser::ast::Statement::Query(q) => *q,
+            _ => panic!("expected query"),
+        }
+    }
+
+    fn where_filters(sql_where: &str) -> Result<HashMap<String, serde_json::Value>, String> {
+        let sql = format!("SELECT * FROM t WHERE {sql_where}");
+        extract_filters_from_query(&parse_query(&sql))
+    }
+
+    #[test]
+    fn test_filter_operator_mapping_all_six() {
+        // $eq 裸值（DSQP 不识别 $eq，等值必须裸值）
+        assert_eq!(where_filters("age = 18").unwrap().get("age"), Some(&json!(18)));
+        // 其余五算子对象形式
+        assert_eq!(
+            where_filters("age != 18").unwrap().get("age"),
+            Some(&json!({"$ne": 18}))
+        );
+        assert_eq!(
+            where_filters("age < 5").unwrap().get("age"),
+            Some(&json!({"$lt": 5}))
+        );
+        assert_eq!(
+            where_filters("age > 5").unwrap().get("age"),
+            Some(&json!({"$gt": 5}))
+        );
+        assert_eq!(
+            where_filters("age <= 5").unwrap().get("age"),
+            Some(&json!({"$lte": 5}))
+        );
+        assert_eq!(
+            where_filters("age >= 5").unwrap().get("age"),
+            Some(&json!({"$gte": 5}))
+        );
+        // 字符串 / 浮点值
+        assert_eq!(where_filters("name = 'bob'").unwrap().get("name"), Some(&json!("bob")));
+        assert_eq!(
+            where_filters("score = 1.5").unwrap().get("score"),
+            Some(&json!(1.5))
+        );
+    }
+
+    #[test]
+    fn test_filter_same_field_multi_op_merges() {
+        let f = where_filters("age > 5 AND age < 20").unwrap();
+        assert_eq!(f.get("age"), Some(&json!({"$gt": 5, "$lt": 20})));
+    }
+
+    #[test]
+    fn test_filter_unsupported_exprs_err() {
+        // IN / IS NULL / LIKE / NOT / 非比较算子 → Err 交 DataFusion
+        assert!(where_filters("id IN (1,2)").is_err());
+        assert!(where_filters("name IS NULL").is_err());
+        assert!(where_filters("name LIKE 'a%'").is_err());
+        assert!(where_filters("NOT (age > 5)").is_err());
+        // 算术左侧：column 提取为空串但比较本身支持 → 静默插入 "" 列（实际行为）
+        let f = where_filters("age + 1 > 5").unwrap();
+        assert_eq!(f.get(""), Some(&json!({"$gt": 5})));
+        assert!(where_filters("name IS NOT NULL").is_err());
+    }
+
+    #[test]
+    fn test_filter_expr_depth_boundaries() {
+        // ── 解析路径：小规模括号（10 层）实证 Nested 臂提取语义（sqlparser
+        //    解析器递归限制 ~50 层，深度边界走下面的程序构造路径）──
+        let ok10 = format!("{}a = 1{}", "(".repeat(10), ")".repeat(10));
+        let f = where_filters(&ok10).unwrap();
+        assert_eq!(f.get("a"), Some(&json!(1)), "10 层括号应正常提取 a=1");
+
+        // ── 程序构造路径：绕开 sqlparser 解析递归限制（~100 条 AND 链解析即
+        //    RecursionLimitExceeded），手工构造 Expr 精确打深度边界 ──
+        //    杀伤面：Nested/BinaryOp 臂的 +→- 与 max→min、检查的 > →>=
+        let leaf = || Expr::Identifier(sqlparser::ast::Ident::new("a".to_string()));
+        let nest = |n: usize| {
+            let mut e = leaf();
+            for _ in 0..n {
+                e = Expr::Nested(Box::new(e));
+            }
+            e
+        };
+        // Nested 深度恰 100：过深度闸 → 落"不支持表达式"分支（按消息区分两道防线）
+        let err = extract_filters_from_expr(&nest(99)).unwrap_err();
+        assert!(err.contains("不支持"), "depth 100 应过闸: {err}");
+        // Nested 深度 101：嵌套过深
+        let err = extract_filters_from_expr(&nest(100)).unwrap_err();
+        assert!(err.contains("嵌套过深"), "depth 101 应拒绝: {err}");
+
+        // 左深 AND 链（BinaryOp max 臂）：底座 BinaryOp{leaf,leaf} 深 2，每包一层 +1
+        // → chain(n) 深度恰为 n。100/101 双侧：100 恰过闸（杀 > → >= 变异），
+        // 101 拒绝（max→min 变异下深度塌缩为 2 → 断言失败 → 变异被杀）
+        let chain = |n: usize| {
+            let mut e = Expr::BinaryOp {
+                left: Box::new(leaf()),
+                op: BinaryOperator::And,
+                right: Box::new(leaf()),
+            };
+            for _ in 0..n.saturating_sub(2) {
+                e = Expr::BinaryOp {
+                    left: Box::new(e),
+                    op: BinaryOperator::And,
+                    right: Box::new(leaf()),
+                };
+            }
+            e
+        };
+        // depth 100：恰过闸 → 叶子 Identifier 不支持（> 改 >= 时此处变"嵌套过深"→变异被杀）
+        let err = extract_filters_from_expr(&chain(100)).unwrap_err();
+        assert!(err.contains("不支持"), "depth 100 恰过闸: {err}");
+        // depth 101：嵌套过深
+        let err = extract_filters_from_expr(&chain(101)).unwrap_err();
+        assert!(err.contains("嵌套过深"), "depth 101 应拒绝: {err}");
+    }
+
+    #[test]
+    fn test_filter_nested_parens_distributed_and() {
+        // 嵌套括号内分布式 AND（Nested 臂）
+        let f = where_filters("((a = 1) AND (b = 2))").unwrap();
+        assert_eq!(f.get("a"), Some(&json!(1)));
+        assert_eq!(f.get("b"), Some(&json!(2)));
+    }
+
+    #[test]
+    fn test_extract_filters_no_where_and_union() {
+        let q = parse_query("SELECT * FROM t");
+        assert!(extract_filters_from_query(&q).unwrap().is_empty());
+        let q = parse_query("SELECT * FROM t UNION SELECT * FROM u");
+        assert!(extract_filters_from_query(&q).unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_extract_expr_value_kinds() {
+        let proj_expr = |sql: &str| -> Expr {
+            let q = parse_query(sql);
+            let sqlparser::ast::SetExpr::Select(s) = &*q.body else {
+                panic!("expected select");
+            };
+            match &s.projection[0] {
+                sqlparser::ast::SelectItem::UnnamedExpr(e) => e.clone(),
+                _ => panic!("expected unnamed expr"),
+            }
+        };
+        // NULL → None
+        assert_eq!(extract_expr_value(&proj_expr("SELECT NULL")).unwrap(), None);
+        // 标识符 → None（非值表达式）
+        assert_eq!(extract_expr_value(&proj_expr("SELECT a FROM t")).unwrap(), None);
+        // 布尔字面量 → None（未覆盖的 Value 变体）
+        assert_eq!(extract_expr_value(&proj_expr("SELECT true")).unwrap(), None);
+        // 负数字面量（一元负号修复回归，plan41 §9.7：PostGIS 负坐标误拒 bug）
+        assert_eq!(
+            extract_expr_value(&proj_expr("SELECT -5")).unwrap(),
+            Some(json!(-5))
+        );
+        assert_eq!(
+            extract_expr_value(&proj_expr("SELECT -5.5")).unwrap(),
+            Some(json!(-5.5))
+        );
+        // 负号包非字面量（标识符）→ None（仅数字字面量取负，其余交 DataFusion）
+        assert_eq!(extract_expr_value(&proj_expr("SELECT -x")).unwrap(), None);
+    }
+
+    #[test]
+    fn test_extract_column_name_shapes() {
+        let q = parse_query("SELECT t.age FROM t");
+        let sqlparser::ast::SetExpr::Select(s) = &*q.body else {
+            panic!("expected select");
+        };
+        match &s.projection[0] {
+            sqlparser::ast::SelectItem::UnnamedExpr(e) => {
+                assert_eq!(extract_column_name(e), "t.age"); // CompoundIdentifier join "."
+            }
+            _ => panic!("expected unnamed"),
+        }
+        // 函数调用 → 空串（_ 兜底）
+        let q = parse_query("SELECT COUNT(*) FROM t");
+        let sqlparser::ast::SetExpr::Select(s) = &*q.body else {
+            panic!("expected select");
+        };
+        match &s.projection[0] {
+            sqlparser::ast::SelectItem::UnnamedExpr(e) => {
+                assert_eq!(extract_column_name(e), "");
+            }
+            _ => panic!("expected unnamed"),
+        }
     }
 }

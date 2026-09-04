@@ -529,6 +529,244 @@ mod tests {
             ScalarValue::Utf8(Some("2024-07-11 00:00:00".to_string()))
         );
     }
+
+    // ══ plan41 #19 第 12 轮 mutants 热区补测（date_functions 95 missed）══
+    // 断言口径：全部走精确值断言（日期算术确定性输出），杀 ±/min/max/进借位/钳位变异。
+
+    #[cfg(feature = "datafusion-integration")]
+    fn utf8(s: &str) -> ScalarValue {
+        ScalarValue::Utf8(Some(s.to_string()))
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    fn date_add_of(date: &str, interval: &str) -> Result<ScalarValue, DataFusionError> {
+        date_add_impl(&[utf8(date), utf8(interval)])
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    fn date_sub_of(date: &str, interval: &str) -> Result<ScalarValue, DataFusionError> {
+        date_sub_impl(&[utf8(date), utf8(interval)])
+    }
+
+    #[test]
+    fn test_is_leap_year_matrix() {
+        assert!(is_leap_year(2000)); // 400 年世纪闰
+        assert!(is_leap_year(2024));
+        assert!(is_leap_year(1600));
+        assert!(!is_leap_year(1900)); // 100 年世纪平
+        assert!(!is_leap_year(2100));
+        assert!(!is_leap_year(2023));
+    }
+
+    #[test]
+    fn test_month_last_day_matrix() {
+        assert_eq!(month_last_day(2023, 1), 31);
+        assert_eq!(month_last_day(2023, 4), 30);
+        assert_eq!(month_last_day(2023, 2), 28);
+        assert_eq!(month_last_day(2024, 2), 29); // 闰
+        assert_eq!(month_last_day(2000, 2), 29); // 400 规则
+        assert_eq!(month_last_day(1900, 2), 28); // 100 规则
+        assert_eq!(month_last_day(2023, 12), 31);
+    }
+
+    #[test]
+    fn test_days_since_epoch_anchors() {
+        assert_eq!(days_since_epoch(1970, 1, 1), 0);
+        assert_eq!(days_since_epoch(1969, 12, 31), -1);
+        assert_eq!(days_since_epoch(2024, 1, 1), 19723); // 54*365+13 闰
+        // 守卫分支：非法输入一律 0（杀 5 个 ||→&& 与 > →>= 变异）
+        assert_eq!(days_since_epoch(1599, 1, 1), 0); // year < 1600
+        assert_eq!(days_since_epoch(10000, 1, 1), 0); // year > 9999
+        assert_eq!(days_since_epoch(2024, 0, 1), 0); // month < 1
+        assert_eq!(days_since_epoch(2024, 13, 1), 0); // month > 12
+        assert_eq!(days_since_epoch(2024, 1, 0), 0); // day < 1
+        assert_eq!(days_since_epoch(2024, 1, 32), 0); // day > 31
+        // 闰日逐日推进
+        let feb28 = days_since_epoch(2024, 2, 28);
+        assert_eq!(days_since_epoch(2024, 2, 29), feb28 + 1);
+        assert_eq!(days_since_epoch(2024, 3, 1), feb28 + 2);
+        // 1600 下限往返闭环
+        assert_eq!(
+            target_days_to_ymd(days_since_epoch(1600, 1, 1)).unwrap(),
+            (1600, 1, 1)
+        );
+        assert_eq!(
+            target_days_to_ymd(days_since_epoch(1970, 1, 1)).unwrap(),
+            (1970, 1, 1)
+        );
+        assert!(target_days_to_ymd(-135141).is_err()); // 下界外一天
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_date_add_units_aliases_case() {
+        assert_eq!(date_add_of("2024-07-11", "7 DAY").unwrap(), utf8("2024-07-18"));
+        assert_eq!(date_add_of("2024-07-11", "7 DAYS").unwrap(), utf8("2024-07-18"));
+        assert_eq!(date_add_of("2024-07-11", "7 day").unwrap(), utf8("2024-07-18")); // to_uppercase
+        assert_eq!(date_add_of("2024-07-11", "2 WEEK").unwrap(), utf8("2024-07-25")); // *7
+        assert_eq!(date_add_of("2024-07-11", "2 WEEKS").unwrap(), utf8("2024-07-25"));
+        assert_eq!(date_add_of("2024-07-11", "1 MONTH").unwrap(), utf8("2024-08-11"));
+        assert_eq!(date_add_of("2024-07-11", "1 MONTHS").unwrap(), utf8("2024-08-11"));
+        assert_eq!(date_add_of("2024-07-11", "1 YEAR").unwrap(), utf8("2025-07-11"));
+        assert_eq!(date_add_of("2024-07-11", "1 YEARS").unwrap(), utf8("2025-07-11"));
+        // {:02} 零填充
+        assert_eq!(date_add_of("2024-01-01", "1 DAY").unwrap(), utf8("2024-01-02"));
+        assert_eq!(date_add_of("2024-08-31", "1 DAY").unwrap(), utf8("2024-09-01"));
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_date_add_day_negative_epoch_edges() {
+        assert_eq!(date_add_of("2024-03-01", "-1 DAY").unwrap(), utf8("2024-02-29"));
+        assert_eq!(date_add_of("1970-01-01", "-1 DAY").unwrap(), utf8("1969-12-31"));
+        assert_eq!(date_add_of("2024-01-01", "0 DAY").unwrap(), utf8("2024-01-01"));
+        assert_eq!(date_add_of("2024-01-01", "365 DAY").unwrap(), utf8("2024-12-31"));
+        // 1600 下界外 → unwrap_or fallback 原日期
+        assert_eq!(date_add_of("1600-01-01", "-1 DAY").unwrap(), utf8("1600-01-01"));
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_date_add_month_carry_borrow_clamp() {
+        // 进位 m > 12：adj=(m-1)/12
+        assert_eq!(date_add_of("2024-11-30", "2 MONTH").unwrap(), utf8("2025-01-30"));
+        assert_eq!(date_add_of("2024-12-31", "1 MONTH").unwrap(), utf8("2025-01-31"));
+        // 大进位：25 MONTH → m=26 → adj=2 → 2026-02 钳位 28
+        assert_eq!(date_add_of("2024-01-31", "25 MONTH").unwrap(), utf8("2026-02-28"));
+        // 借位 m <= 0：adj=(12-m)/12
+        assert_eq!(date_add_of("2024-01-31", "-1 MONTH").unwrap(), utf8("2023-12-31"));
+        assert_eq!(date_add_of("2024-02-29", "-14 MONTH").unwrap(), utf8("2022-12-29"));
+        // 钳位到月末
+        assert_eq!(date_add_of("2023-01-31", "1 MONTH").unwrap(), utf8("2023-02-28"));
+        assert_eq!(date_add_of("2024-01-31", "1 MONTH").unwrap(), utf8("2024-02-29"));
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_date_add_year_leap_edges() {
+        assert_eq!(date_add_of("2024-02-29", "-4 YEAR").unwrap(), utf8("2020-02-29")); // 闰→闰
+        assert_eq!(date_add_of("2024-02-29", "-1 YEAR").unwrap(), utf8("2023-02-28")); // 钳位
+        assert_eq!(date_add_of("2024-07-11", "-24 YEAR").unwrap(), utf8("2000-07-11"));
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_date_add_guards_and_malformed() {
+        // 参数数
+        assert!(date_add_impl(&[utf8("2024-01-01")]).is_err());
+        assert!(date_add_impl(&[utf8("2024-01-01"), utf8("1 DAY"), utf8("x")]).is_err());
+        // NULL
+        assert!(date_add_impl(&[ScalarValue::Utf8(None), utf8("1 DAY")]).is_err());
+        assert!(date_add_impl(&[utf8("2024-01-01"), ScalarValue::Utf8(None)]).is_err());
+        // day/month 域校验
+        assert!(date_add_of("2024-00-10", "1 DAY").is_err());
+        assert!(date_add_of("2024-13-10", "1 DAY").is_err());
+        assert!(date_add_of("2024-01-00", "1 DAY").is_err());
+        assert!(date_add_of("2024-01-32", "1 DAY").is_err());
+        // 非数字段
+        assert!(date_add_of("abcd-01-01", "1 DAY").is_err());
+        assert!(date_add_of("2024-xx-01", "1 DAY").is_err());
+        assert!(date_add_of("2024-01-xx", "1 DAY").is_err());
+        // 非 3 段日期 → 原样
+        assert_eq!(date_add_of("2024/01/01", "1 DAY").unwrap(), utf8("2024/01/01"));
+        // interval 非 2 段 → 原日期
+        assert_eq!(date_add_of("2024-01-01", "7").unwrap(), utf8("2024-01-01"));
+        assert_eq!(date_add_of("2024-01-01", "7 DAY EXTRA").unwrap(), utf8("2024-01-01"));
+        // 未知单位 → 原日期
+        assert_eq!(date_add_of("2024-01-01", "7 FORTNIGHT").unwrap(), utf8("2024-01-01"));
+        // value 非数字 → unwrap_or(0) → 原日期
+        assert_eq!(date_add_of("2024-01-01", "abc DAY").unwrap(), utf8("2024-01-01"));
+        // 首参非 Utf8 → 1970-01-01 兜底
+        assert_eq!(
+            date_add_impl(&[ScalarValue::Int64(Some(0)), utf8("1 DAY")]).unwrap(),
+            utf8("1970-01-01")
+        );
+        // 次参非 Utf8 → 原日期
+        assert_eq!(
+            date_add_impl(&[utf8("2024-01-01"), ScalarValue::Int64(Some(1))]).unwrap(),
+            utf8("2024-01-01")
+        );
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_date_sub_units_and_fallbacks() {
+        assert_eq!(date_sub_of("2024-07-25", "2 WEEK").unwrap(), utf8("2024-07-11"));
+        assert_eq!(date_sub_of("2024-03-31", "1 MONTH").unwrap(), utf8("2024-02-29")); // 闰月
+        assert_eq!(date_sub_of("2024-02-29", "1 YEAR").unwrap(), utf8("2023-02-28"));
+        // 守卫
+        assert!(date_sub_impl(&[utf8("2024-01-01")]).is_err());
+        assert!(date_sub_impl(&[utf8("2024-01-01"), ScalarValue::Utf8(None)]).is_err());
+        // 次参非 Utf8 → fallback date_add → 原日期
+        assert_eq!(
+            date_sub_impl(&[utf8("2024-01-01"), ScalarValue::Int64(Some(1))]).unwrap(),
+            utf8("2024-01-01")
+        );
+        // interval 单段 → fallback 原日期
+        assert_eq!(date_sub_of("2024-01-01", "7").unwrap(), utf8("2024-01-01"));
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_date_format_partial_time_and_guards() {
+        let f = |d: &str, fmt: &str| date_format_impl(&[utf8(d), utf8(fmt)]).unwrap();
+        assert_eq!(f("2024-07-11 14:30", "%H:%i:%s"), utf8("14:30:00")); // [h,m]
+        assert_eq!(f("2024-07-11 14", "%H:%i:%s"), utf8("14:00:00")); // [h]
+        assert_eq!(f("2024-07-11 14:30:45:99", "%H:%i:%s"), utf8("00:00:00")); // 4 段
+        assert_eq!(f("2024-07-11", "%Y"), utf8("2024"));
+        assert_eq!(f("2024-07-11", "%m"), utf8("07"));
+        assert_eq!(f("2024-07-11", "%d"), utf8("11"));
+        assert_eq!(f("20240711", "%Y"), utf8("20240711")); // 非 3 段原样
+        // 守卫
+        assert!(date_format_impl(&[utf8("2024-01-01")]).is_err());
+        assert!(date_format_impl(&[utf8("2024-01-01"), utf8("%Y"), utf8("x")]).is_err());
+        assert!(date_format_impl(&[ScalarValue::Utf8(None), utf8("%Y")]).is_err());
+        assert!(date_format_impl(&[utf8("2024-01-01"), ScalarValue::Utf8(None)]).is_err());
+        assert!(date_format_impl(&[ScalarValue::Int64(Some(0)), utf8("%Y")]).is_err());
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_now_and_current_date_guards() {
+        assert!(now_impl(&[utf8("x")]).is_err());
+        assert!(current_date_impl(&[utf8("x")]).is_err());
+        // now → TimestampSecond 秒级（±60s 容差）
+        let ScalarValue::TimestampSecond(Some(ts), _) = now_impl(&[]).unwrap() else {
+            panic!("expected TimestampSecond");
+        };
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        assert!((ts - now_secs).abs() < 60, "ts={ts} now={now_secs}");
+        // current_date → YYYY-MM-DD
+        let ScalarValue::Utf8(Some(d)) = current_date_impl(&[]).unwrap() else {
+            panic!("expected Utf8");
+        };
+        assert!(
+            d.len() == 10 && d.as_bytes()[4] == b'-' && d.as_bytes()[7] == b'-' && d.starts_with("20"),
+            "bad date: {d}"
+        );
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_date_udf_names_and_return_types() {
+        use datafusion::arrow::datatypes::{DataType, TimeUnit};
+        assert_eq!(now_udf().name(), "now");
+        assert_eq!(
+            now_udf().return_type(&[]).unwrap(),
+            DataType::Timestamp(TimeUnit::Second, None)
+        );
+        assert_eq!(current_date_udf().name(), "current_date");
+        assert_eq!(current_date_udf().return_type(&[]).unwrap(), DataType::Utf8);
+        assert_eq!(date_add_udf().name(), "date_add");
+        assert_eq!(date_sub_udf().name(), "date_sub");
+        assert_eq!(date_format_udf().name(), "date_format");
+        assert_eq!(date_add_udf().return_type(&[]).unwrap(), DataType::Utf8);
+        assert_eq!(date_sub_udf().return_type(&[]).unwrap(), DataType::Utf8);
+        assert_eq!(date_format_udf().return_type(&[]).unwrap(), DataType::Utf8);
+    }
 }
 
 // DataFusion UDF 创建函数 - 用于注册到 SessionContext

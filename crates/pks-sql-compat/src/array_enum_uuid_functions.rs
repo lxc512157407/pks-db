@@ -301,6 +301,196 @@ mod tests {
             _ => panic!("Expected Utf8 UUID"),
         }
     }
+
+    // ══ plan41 #19 第 12 轮 mutants 热区补测（array_enum_uuid 35 missed）══
+
+    #[cfg(feature = "datafusion-integration")]
+    fn utf8(s: &str) -> ScalarValue {
+        ScalarValue::Utf8(Some(s.to_string()))
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_array_length_json_split_and_guards() {
+        // JSON 数组路径
+        assert_eq!(
+            array_length_impl(&[utf8("[1,2,3]")]).unwrap(),
+            ScalarValue::Int64(Some(3))
+        );
+        // 非 JSON → split(',') 路径
+        assert_eq!(
+            array_length_impl(&[utf8("a,b,c")]).unwrap(),
+            ScalarValue::Int64(Some(3))
+        );
+        assert_eq!(
+            array_length_impl(&[utf8("single")]).unwrap(),
+            ScalarValue::Int64(Some(1))
+        );
+        // 空 JSON 对象（非数组）→ 落回 split(',')：1 段
+        assert_eq!(
+            array_length_impl(&[utf8("{\"a\":1}")]).unwrap(),
+            ScalarValue::Int64(Some(1))
+        );
+        // 非 Utf8 参数 → 兜底 0
+        assert_eq!(
+            array_length_impl(&[ScalarValue::Int64(Some(5))]).unwrap(),
+            ScalarValue::Int64(Some(0))
+        );
+        // 守卫：参数数 / NULL
+        assert!(array_length_impl(&[]).is_err());
+        assert!(array_length_impl(&[utf8("a"), utf8("b")]).is_err());
+        assert!(array_length_impl(&[ScalarValue::Utf8(None)]).is_err());
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_array_get_json_path() {
+        // JSON 数组路径：元素经 serde_json::to_string 序列化（字符串元素带引号）
+        assert_eq!(
+            array_get_impl(&[utf8("[1,2,3]"), ScalarValue::Int64(Some(1))]).unwrap(),
+            utf8("2")
+        );
+        assert_eq!(
+            array_get_impl(&[utf8("[\"x\",\"y\"]"), ScalarValue::Int64(Some(0))]).unwrap(),
+            utf8("\"x\"")
+        );
+        // JSON 数组但 idx 越界 → 落回 split(',') 路径（"[1,2,3]" 无逗号 → 1 段）→ 仍越界 → ""
+        assert_eq!(
+            array_get_impl(&[utf8("[1,2,3]"), ScalarValue::Int64(Some(9))]).unwrap(),
+            utf8("")
+        );
+        // 恰边界 idx == len（杀两处 < → <= 变异：变 <= 后越界 panic/错值）
+        assert_eq!(
+            array_get_impl(&[utf8("a,b,c"), ScalarValue::Int64(Some(3))]).unwrap(),
+            utf8("")
+        );
+        assert_eq!(
+            array_get_impl(&[utf8("[1,2,3]"), ScalarValue::Int64(Some(3))]).unwrap(),
+            utf8("")
+        );
+        // idx == len - 1 末元素正常
+        assert_eq!(
+            array_get_impl(&[utf8("a,b,c"), ScalarValue::Int64(Some(2))]).unwrap(),
+            utf8("c")
+        );
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_array_get_split_path_and_guards() {
+        assert_eq!(
+            array_get_impl(&[utf8("a,b,c"), ScalarValue::Int64(Some(1))]).unwrap(),
+            utf8("b")
+        );
+        // 越界 → 空串
+        assert_eq!(
+            array_get_impl(&[utf8("a,b"), ScalarValue::Int64(Some(5))]).unwrap(),
+            utf8("")
+        );
+        // 守卫：参数数 / 类型错 (Utf8,Utf8) / NULL 首参 / NULL 次参
+        assert!(array_get_impl(&[utf8("a")]).is_err());
+        assert!(array_get_impl(&[utf8("a"), utf8("1")]).is_err());
+        assert!(
+            array_get_impl(&[ScalarValue::Utf8(None), ScalarValue::Int64(Some(0))]).is_err()
+        );
+        assert!(array_get_impl(&[utf8("a"), ScalarValue::Int64(None)]).is_err());
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_array_contains_json_path() {
+        assert_eq!(
+            array_contains_impl(&[utf8("[\"a\",\"b\"]"), utf8("a")]).unwrap(),
+            ScalarValue::Boolean(Some(true))
+        );
+        assert_eq!(
+            array_contains_impl(&[utf8("[\"a\",\"b\"]"), utf8("z")]).unwrap(),
+            ScalarValue::Boolean(Some(false))
+        );
+        // 非字符串 JSON 元素不参与匹配（[1,2] 不含字符串 "1"）
+        assert_eq!(
+            array_contains_impl(&[utf8("[1,2]"), utf8("1")]).unwrap(),
+            ScalarValue::Boolean(Some(false))
+        );
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_array_contains_split_and_guards() {
+        // 非 JSON → 子串包含语义
+        assert_eq!(
+            array_contains_impl(&[utf8("a,b,c"), utf8("b")]).unwrap(),
+            ScalarValue::Boolean(Some(true))
+        );
+        assert_eq!(
+            array_contains_impl(&[utf8("a,b,c"), utf8("z")]).unwrap(),
+            ScalarValue::Boolean(Some(false))
+        );
+        // 守卫：参数数 / NULL / 类型
+        assert!(array_contains_impl(&[utf8("a")]).is_err());
+        assert!(array_contains_impl(&[ScalarValue::Utf8(None), utf8("a")]).is_err());
+        assert!(array_contains_impl(&[utf8("a"), ScalarValue::Utf8(None)]).is_err());
+        assert!(array_contains_impl(&[ScalarValue::Int64(Some(1)), utf8("a")]).is_err());
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_is_valid_enum_false_and_guards() {
+        // 不在枚举集合 → false
+        assert_eq!(
+            is_valid_enum_impl(&[utf8("nope"), utf8("a,b,c")]).unwrap(),
+            ScalarValue::Boolean(Some(false))
+        );
+        // 空串兜底：split_csv_values("") → [""] → 不匹配
+        assert_eq!(
+            is_valid_enum_impl(&[utf8("active"), utf8("")]).unwrap(),
+            ScalarValue::Boolean(Some(false))
+        );
+        // 守卫
+        assert!(is_valid_enum_impl(&[utf8("a")]).is_err());
+        assert!(is_valid_enum_impl(&[ScalarValue::Utf8(None), utf8("a")]).is_err());
+        assert!(is_valid_enum_impl(&[utf8("a"), ScalarValue::Utf8(None)]).is_err());
+        assert!(is_valid_enum_impl(&[utf8("a"), ScalarValue::Int64(Some(1))]).is_err());
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_generate_uuid_v4_bits_and_guard() {
+        let ScalarValue::Utf8(Some(uuid)) = generate_uuid_impl(&[]).unwrap() else {
+            panic!("expected utf8 uuid");
+        };
+        // version 4 位：第三段首字符 = 8+1+4+1 = index 14（含两个连字符）
+        assert_eq!(uuid.chars().nth(14), Some('4'));
+        // variant 位：第四段（index 19 起）首字节 ∈ 0x80..=0xBF（RFC 4122）。
+        // 用整段 hex 断言值域——比 "89ab" 字符集断言更强，可杀 & → | 变异
+        // （& 变 | 后低 6 位全 1 → 首字节 ≥ 0xBF 大概率 0xCF+ → 断言失败）
+        let v = uuid.chars().nth(19).unwrap();
+        assert!("89ab".contains(v), "variant char: {v}");
+        let seg4: String = uuid.chars().skip(19).take(4).collect();
+        let v16 = u16::from_str_radix(&seg4, 16).expect("hex segment");
+        assert!((0x8000..=0xBFFF).contains(&v16), "variant value: {v16:#06x}");
+        // 标准 8-4-4-4-12 分段
+        let lens: Vec<usize> = uuid.split('-').map(|p| p.len()).collect();
+        assert_eq!(lens, vec![8, 4, 4, 4, 12]);
+        // 参数非空 → Err
+        assert!(generate_uuid_impl(&[utf8("x")]).is_err());
+    }
+
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn test_array_udf_names_and_return_type() {
+        use datafusion::arrow::datatypes::DataType;
+        for (udf, name) in [
+            (is_valid_enum_udf(), "is_valid_enum"),
+            (array_length_udf(), "array_length"),
+            (array_get_udf(), "array_get"),
+            (array_contains_udf(), "array_contains"),
+            (generate_uuid_udf(), "generate_uuid"),
+        ] {
+            assert_eq!(udf.name(), name);
+            assert_eq!(udf.return_type(&[]).unwrap(), DataType::Utf8);
+        }
+    }
 }
 
 #[cfg(feature = "datafusion-integration")]

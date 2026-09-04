@@ -474,3 +474,257 @@ pub mod translator;
 #[cfg(feature = "sql-compat")]
 pub mod translator_filters;
 // pub mod ddl; // ❌ 删除：DDL 应该路由到 DataFusion，不在 PKS-DB 层实现
+
+// ══ plan41 #19 第 12 轮 mutants 热区补测（lib.rs 37 missed：handle_ddl 22 + SqlResponse 2 + extract_* 5）══
+#[cfg(all(test, feature = "sql-compat"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_sql_response_success_shape() {
+        let r = SqlResponse::success(vec![serde_json::json!({"a": 1})]);
+        assert!(r.success);
+        assert_eq!(r.rows, vec![serde_json::json!({"a": 1})]);
+        assert!(r.message.is_none());
+        assert!(r.execution_time_us.is_none());
+    }
+
+    #[test]
+    fn test_sql_response_error_shape() {
+        let r = SqlResponse::error("boom".to_string());
+        assert!(!r.success);
+        assert!(r.rows.is_empty());
+        assert_eq!(r.message.as_deref(), Some("boom"));
+        assert!(r.execution_time_us.is_none());
+    }
+
+    /// 私有 extract_object_name：限定名 join "."（杀 String::new/xyzzy 变异）
+    #[test]
+    fn test_lib_extract_object_name() {
+        let stmt = parser::parse_sql("SELECT * FROM db.public.users").unwrap().remove(0);
+        let Statement::Query(q) = stmt else { panic!("expected query") };
+        let sqlparser::ast::SetExpr::Select(sel) = &*q.body else {
+            panic!("expected select");
+        };
+        let sqlparser::ast::TableFactor::Table { name, .. } = &sel.from[0].relation else {
+            panic!("expected table factor");
+        };
+        assert_eq!(extract_object_name(name), "db.public.users");
+    }
+
+    #[test]
+    fn test_lib_extract_column_name_shapes() {
+        let q = |sql: &str| -> Expr {
+            let stmts = parser::parse_sql(sql).unwrap();
+            let Statement::Query(q) = stmts.into_iter().next().unwrap() else {
+                panic!("expected query");
+            };
+            let sqlparser::ast::SetExpr::Select(sel) = &*q.body else {
+                panic!("expected select");
+            };
+            match &sel.projection[0] {
+                sqlparser::ast::SelectItem::UnnamedExpr(e) => e.clone(),
+                _ => panic!("expected unnamed"),
+            }
+        };
+        // 限定列 → join "."
+        assert_eq!(
+            extract_column_name(&q("SELECT t.age FROM t")),
+            "t.age"
+        );
+        // 非标识符（函数）→ 空串
+        assert_eq!(extract_column_name(&q("SELECT COUNT(*) FROM t")), "");
+    }
+
+    /// 私有 extract_column_name_from_order_by（杀 String::new/xyzzy 变异）
+    #[test]
+    fn test_lib_extract_column_name_from_order_by() {
+        let stmts = parser::parse_sql("SELECT * FROM t ORDER BY age DESC").unwrap();
+        let Statement::Query(q) = stmts.into_iter().next().unwrap() else {
+            panic!("expected query");
+        };
+        let ob = q.order_by.as_ref().expect("order by");
+        let sqlparser::ast::OrderByKind::Expressions(exprs) = &ob.kind else {
+            panic!("expected expressions");
+        };
+        assert_eq!(extract_column_name_from_order_by(&exprs[0]), "age");
+    }
+
+    /// DDL 全链路（handle_ddl_statement 22 存活大户）：内存库 + 超管 scope + block_on。
+    /// RBAC fail-closed 后匿名仅 Select，DDL/写必须 super_admin。
+    #[cfg(feature = "datafusion-integration")]
+    mod ddl {
+        use super::super::*;
+        use crate::engine::PksDbBuilder;
+        use pks_auth::principal_context::scope_with_auth_sync;
+        use pks_auth::Principal;
+
+        fn plugin() -> SqlCompatPlugin {
+            let db = PksDbBuilder::memory().build().expect("build memory db");
+            SqlCompatPlugin::new(std::sync::Arc::new(db))
+        }
+
+        fn run(plugin: &SqlCompatPlugin, sql: &str) -> SqlResponse {
+            let rt = tokio::runtime::Runtime::new().expect("tokio rt");
+            scope_with_auth_sync(Some(Principal::super_admin("mutants-test")), None, || {
+                rt.block_on(plugin.execute(sql))
+            })
+        }
+
+        #[test]
+        fn test_create_table_with_constraints_and_drop_cycle() {
+            let p = plugin();
+            // CREATE TABLE：NOT NULL / PRIMARY KEY / DEFAULT 三类约束解析
+            let r = run(
+                &p,
+                "CREATE TABLE mt (id INT NOT NULL PRIMARY KEY, name VARCHAR(20) DEFAULT 'x', age INT)",
+            );
+            assert!(r.success, "create failed: {:?}", r.message);
+            assert!(
+                r.message.as_deref().unwrap().contains("executed successfully"),
+                "actual: {:?}",
+                r.message
+            );
+            assert!(
+                !r.message.as_deref().unwrap().contains("no primary key"),
+                "pk_set 变异泄漏: {:?}",
+                r.message
+            );
+            // entity_graph 注册 + 约束落位
+            let stmts = parser::parse_sql("SELECT * FROM mt").unwrap();
+            let _ = stmts; // （表已在 graph，下面走 plugin schema 路径验证）
+            let db = std::sync::Arc::new(
+                PksDbBuilder::memory().build().unwrap(),
+            );
+            let _ = db; // 上面 plugin 内 db 不可直达，改由 DROP 往返验证表存在
+
+            // DROP 已存在的表 → success（真删）
+            let r = run(&p, "DROP TABLE mt");
+            assert!(r.success, "drop failed: {:?}", r.message);
+            // DROP 不存在的表（无 IF EXISTS）→ failed
+            let r = run(&p, "DROP TABLE mt");
+            assert!(!r.success);
+            assert!(r.message.as_deref().unwrap().contains("DROP TABLE failed"));
+            // DROP IF EXISTS 不存在 → 静默 success
+            let r = run(&p, "DROP TABLE IF EXISTS mt");
+            assert!(r.success, "if-exists failed: {:?}", r.message);
+        }
+
+        #[test]
+        fn test_create_table_no_pk_message_and_recreate_refused() {
+            let p = plugin();
+            let r = run(&p, "CREATE TABLE nopk (a INT)");
+            assert!(r.success);
+            assert!(
+                r.message.as_deref().unwrap().contains("no primary key defined"),
+                "actual: {:?}",
+                r.message
+            );
+            // 重建同名表：内核 create_table 拒绝覆盖（lib.rs 注释"幂等"与内核
+            // 实际行为脱节——按实际行为断言，杀 create_table Err 分支）
+            let r = run(&p, "CREATE TABLE nopk (a INT)");
+            assert!(!r.success, "recreate should be refused");
+            assert!(
+                r.message.as_deref().unwrap().contains("already exists"),
+                "actual: {:?}",
+                r.message
+            );
+        }
+
+        #[test]
+        fn test_create_table_empty_columns_rejected() {
+            let p = plugin();
+            // PG 方言拒绝空列 → MySQL fallback 解析成功 → columns 空 → is_empty 分支
+            let r = run(&p, "CREATE TABLE empty_t ()");
+            assert!(!r.success);
+            assert!(
+                r.message.as_deref().unwrap().contains("at least one column"),
+                "actual: {:?}",
+                r.message
+            );
+        }
+
+        #[test]
+        fn test_create_table_unmapped_type_rejected() {
+            let p = plugin();
+            let r = run(&p, "CREATE TABLE badty (c TINYINT)");
+            assert!(!r.success);
+            assert!(
+                r.message.as_deref().unwrap().contains("type parsing failed"),
+                "actual: {:?}",
+                r.message
+            );
+        }
+
+        #[test]
+        fn test_honest_failures_index_truncate_alter() {
+            let p = plugin();
+            // CREATE INDEX：诚实化 success:false
+            let r = run(&p, "CREATE INDEX idx ON mt (a)");
+            assert!(!r.success);
+            assert!(r.message.as_deref().unwrap().contains("CREATE INDEX not yet supported"));
+            // TRUNCATE：诚实化 success:false
+            let r = run(&p, "TRUNCATE TABLE mt");
+            assert!(!r.success);
+            assert!(r.message.as_deref().unwrap().contains("TRUNCATE TABLE not yet supported"));
+            // ALTER TABLE：诚实化 success:false
+            let r = run(&p, "ALTER TABLE mt ADD COLUMN c INT");
+            assert!(!r.success);
+            assert!(r.message.as_deref().unwrap().contains("ALTER TABLE not yet supported"));
+        }
+
+        #[test]
+        fn test_drop_non_table_object_falls_to_generic_ddl() {
+            let p = plugin();
+            // DROP INDEX：translate 返回 DDL marker 但 Drop 分支只匹配 Table → 落 _ 兜底
+            let r = run(&p, "DROP INDEX some_idx");
+            assert!(!r.success);
+            assert!(
+                r.message
+                    .as_deref()
+                    .unwrap()
+                    .contains("not yet supported for execution"),
+                "actual: {:?}",
+                r.message
+            );
+        }
+
+        #[test]
+        fn test_execute_guards_parse_multi_and_translation_fail() {
+            let p = plugin();
+            // 解析失败
+            let r = run(&p, "SELEC * FROM");
+            assert!(!r.success);
+            assert!(r.message.as_deref().unwrap().contains("SQL parsing failed"));
+            // 多语句
+            let r = run(&p, "SELECT 1; SELECT 2");
+            assert!(!r.success);
+            assert!(r.message.as_deref().unwrap().contains("single-statement"));
+            // 翻译失败（UPDATE 无 WHERE，非 DDL marker）
+            let r = run(&p, "UPDATE t SET a = 1");
+            assert!(!r.success);
+            assert!(r.message.as_deref().unwrap().contains("SQL translation failed"));
+        }
+
+        #[test]
+        fn test_describe_show_tables_not_routed_to_ddl() {
+            let p = plugin();
+            // DESCRIBE / SHOW TABLES 不产生 DDL_STATEMENT marker → execute 的
+            // translation 失败分支（Step 3 非 marker → SqlResponse::error）
+            let r = run(&p, "DESCRIBE dt");
+            assert!(!r.success);
+            assert!(
+                r.message.as_deref().unwrap().contains("SQL translation failed"),
+                "actual: {:?}",
+                r.message
+            );
+            let r = run(&p, "show tables");
+            assert!(!r.success);
+            assert!(
+                r.message.as_deref().unwrap().contains("SQL translation failed"),
+                "actual: {:?}",
+                r.message
+            );
+        }
+    }
+}

@@ -30,3 +30,9 @@ datafusion-integration = ["dep:datafusion"]
 # plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
 [lints]
 workspace = true
+
+# plan41 #19 第 12 轮：lib.rs DDL 链路测试需要（super_admin scope + async block_on）
+# 仅需 rt（Runtime::new + block_on），不走 workspace 继承（根未定义 workspace.dependencies）
+[dev-dependencies]
+pks-auth = { path = "../pks-auth" }
+tokio = { version = "1", features = ["rt"] }
