@@ -180,6 +180,32 @@ path = "fuzz_targets/persist_codec_fuzz.rs"
 test = false
 doc = false
 
+[[bin]]
+name = "bitcask_opseq_fuzz"
+path = "fuzz_targets/bitcask_opseq_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "pax_opseq_fuzz"
+path = "fuzz_targets/pax_opseq_fuzz.rs"
+test = false
+doc = false
+
+# 2026-09-05 注册失联收口：journal_replay/rbac_authz 源文件早已落地但 [[bin]] 未注册
+# （全仓零记录，target 无法构建——与 bitcask_opseq 同款失联模式，见 plan41 §9.8）。
+[[bin]]
+name = "journal_replay_fuzz"
+path = "fuzz_targets/journal_replay_fuzz.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "rbac_authz_fuzz"
+path = "fuzz_targets/rbac_authz_fuzz.rs"
+test = false
+doc = false
+
 # 挂靠 workspace 后成员 profile 段不生效（profile 只认 workspace 根）。
 # 根 release profile（lto=true/strip=true/codegen-units=1）与 cargo-fuzz 的
 # sancov 插桩在 nightly MSVC 上不相容：full-LTO 触发 LLVM COMDAT 断言

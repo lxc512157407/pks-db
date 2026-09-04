@@ -3,3 +3,11 @@
 # 注意：环境变量 CARGO_TARGET_DIR 优先级高于本配置，调用方若设了需自行覆盖。
 target-dir = "target"
 
+
+[env]
+# 根 release profile 的 lto=true 与 cargo-fuzz sancov 插桩在 nightly MSVC 不相容
+# （LLVM COMDAT 断言 / 关 LTO 后 LNK2001 段界标丢失两难）。挂靠前独立 fuzz 包
+# 用 cargo 默认 release（无 LTO/无 strip），此处 [env] 钉死等效语义。
+# 详见 fuzz/Cargo.toml profile 段留档注释（commit c251e2d7）。
+CARGO_PROFILE_RELEASE_LTO = "false"
+CARGO_PROFILE_RELEASE_STRIP = "none"
