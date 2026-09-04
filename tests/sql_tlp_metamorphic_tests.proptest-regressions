@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 129b84095f00de7e5eead6107d54bb2927d909f815d2e905f4e3450e1f6fcda9 # shrinks to j1_rows = [], j2_rows = []
+cc a161a3888502cf90d938a95cbc8931100f7c985b79f83d8dbb4ee0b227f33250 # shrinks to rows = [Object {"id": Number(0), "x": Null, "y": String("")}, Object {"id": Number(1), "x": Number(0.0), "y": String("")}]
+cc e7962efe11f1e3908a9808ffa83b93e051de57dc01b2eeeba8ebf344801bb237 # shrinks to a = -936.2496198035186, b = -438.0168077668685, c = 0.0
