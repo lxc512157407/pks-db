@@ -1,0 +1,142 @@
+use super::DistributedRuntime;
+use crate::error::PksResult;
+use std::sync::Arc;
+
+impl DistributedRuntime {
+    // ─── 动态分片分裂/重平衡（2026-08-06 接线） ─────────────────────────
+
+    /// 触发分片分裂（shard_count 翻倍）。
+    ///
+    /// ⚠️ 单节点视角的手动触发，假设本节点有全集群 rpc 访问。
+    /// 真正生产级需要集群级协调（所有节点同步切路由），本轮标注此边界。
+    /// 需注入 shard_router + rpc_client（builder.with_rpc）。
+    pub fn split_shards(
+        &self,
+        tables: &[String],
+    ) -> PksResult<crate::distributed::shard_split::MigrationReport> {
+        let (router, rpc) = self.shard_migration_deps()?;
+        let plan = crate::distributed::shard_split::ShardManager::plan_split(
+            &router,
+            &self.config,
+            &[],
+            tables,
+        )?;
+        let report = self.run_migration(plan, rpc, &router, &[])?;
+        Ok(report)
+    }
+
+    /// 触发重平衡到指定 shard 数。
+    ///
+    /// 若有 ClusterScaler，从各节点 request_count 填充 node_loads 传入 plan_rebalance，
+    /// 使 Leader 分配按负载加权（D6-4）。
+    pub fn rebalance_shards(
+        &self,
+        target_count: u32,
+        tables: &[String],
+    ) -> PksResult<crate::distributed::shard_split::MigrationReport> {
+        let (router, rpc) = self.shard_migration_deps()?;
+
+        // D6-4：从 ClusterScaler 读各节点负载，传入 rebalance 计划做加权 Leader 分配。
+        let node_loads: std::collections::HashMap<crate::distributed::types::NodeId, u64> =
+            if let Some(scaler) = &self.cluster_scaler {
+                scaler
+                    .serving_nodes()
+                    .iter()
+                    .map(|n| (n.node_id, n.request_count()))
+                    .collect()
+            } else {
+                std::collections::HashMap::new()
+            };
+
+        let plan = crate::distributed::shard_split::ShardManager::plan_rebalance(
+            &router,
+            &self.config,
+            &[],
+            tables,
+            target_count,
+            &node_loads,
+        )?;
+        let report = self.run_migration(plan, rpc, &router, &[])?;
+        Ok(report)
+    }
+
+    /// 触发分片合并（shard_count 减半）。
+    ///
+    /// 与 split 对称：plan_merge(old_count/2) → execute → rebuild coordinator。
+    /// 合并后旧 shard 的 coordinator 被 rebuild 自然清理（重建整个 map）。
+    /// 需 shard_count >= 2。
+    pub fn merge_shards(
+        &self,
+        tables: &[String],
+    ) -> PksResult<crate::distributed::shard_split::MigrationReport> {
+        let (router, rpc) = self.shard_migration_deps()?;
+        let plan = crate::distributed::shard_split::ShardManager::plan_merge(
+            &router,
+            &self.config,
+            &[],
+            tables,
+        )?;
+        let report = self.run_migration(plan, rpc, &router, &[])?;
+        Ok(report)
+    }
+
+    /// D6：安装 rebalance 触发器（auto_scale 后台线程检测到不均衡时调用）。
+    /// 封装 rebalance_shards，通过 Weak<DistributedRuntime> 避免循环引用。
+    /// 在 build() 后、start_background_tasks 前由 builder 调用。
+    ///
+    /// **delta 语义（修复 ScaleIn 反向扩容 bug）**：
+    /// - `delta > 0`：ScaleOut，新目标 = current + delta
+    /// - `delta < 0`：ScaleIn，新目标 = (current - |delta|).max(1)
+    /// - `delta == 0`：仅重平衡，shard 数不变
+    pub fn install_rebalance_trigger(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        let trigger: Arc<dyn Fn(i32) + Send + Sync> = Arc::new(move |delta: i32| {
+            if let Some(rt) = weak.upgrade() {
+                let current = rt
+                    .shard_router
+                    .as_ref()
+                    .map(|r| r.config().shard_count)
+                    .unwrap_or(1) as i32;
+                let new_target = if delta > 0 {
+                    current + delta
+                } else if delta < 0 {
+                    (current + delta).max(1) // delta 为负，current+delta = current - |delta|
+                } else {
+                    current.max(1)
+                };
+                match rt.rebalance_shards(new_target as u32, &[]) {
+                    Ok(report) => {
+                        tracing::info!(
+                            rows_migrated = report.rows_migrated,
+                            rows_failed = report.rows_failed,
+                            new_target,
+                            "D6 rebalance 执行成功"
+                        );
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "D6 rebalance 执行失败");
+                    }
+                }
+            }
+        });
+        *self.rebalance_trigger.lock() = Some(trigger);
+    }
+
+    /// D3：安装自动分片分裂回调（供 auto_split 后台线程调用）。
+    ///
+    /// 与 `install_rebalance_trigger` 同构：用 `Weak<Self>` 打破 Arc 循环，
+    /// 后台线程检测到热点时 upgrade 为 `Arc<DistributedRuntime>` 并调
+    /// `trigger_split_if_hot()`。builder 默认不安装（`split_trigger` 为 None），
+    /// 用户需显式调用本方法启用自动分裂——与 `auto_split=true` 配合使用。
+    pub fn install_split_trigger(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        let trigger: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            if let Some(rt) = weak.upgrade()
+                && let Err(e) = rt.trigger_split_if_hot()
+            {
+                tracing::warn!(error = %e, "D3 自动分裂执行失败");
+            }
+        });
+        *self.split_trigger.lock() = Some(trigger);
+    }
+}

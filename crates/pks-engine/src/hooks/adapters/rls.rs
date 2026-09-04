@@ -1,0 +1,534 @@
+use crate::error::PksError;
+use crate::hooks::{GateAction, HookCtx, PksHook};
+use crate::storage::wal::WalEntry;
+use std::sync::Arc;
+
+// ── 行级安全钩子（before_gate，可短路；批量重写为行级聚合）──────────
+
+/// 行级安全（RLS）钩子：在表级权限通过后，按行做 ABAC 校验。
+///
+/// # 零成本契约
+///
+/// - **未注册** → 完全不参与，行为与原架构一致（`AuthzHook` 表级即终态）。
+/// - **注册但 principal 拥有表级 AllowAll 策略** → `RlsPolicy::AllowAll` 命中后整批 O(1) 放行。
+/// - **DenyAll** → 整批 O(1) 拒绝。
+/// - **行级策略**（`RowPredicate`）→ 一次性编译，N 行 O(1) 复用。
+///
+/// # 关键不变量
+///
+/// - **必须挂在 `AuthzHook` 之后**：表级已通过才到行级（避免向无表权主体泄露行存在性）。
+/// - 单条 DML 走 `before_gate`；批量 DML 走 `before_gate_many`（避免 N 次 hook 调用）。
+/// - 批量短路：整批任一行被拒 → 整批拒绝（事务原子性）；`first_fail_key` 写入错误信息便于定位。
+pub struct RlsHook {
+    resolver: Arc<dyn RowOwnerResolver>,
+    policy: Arc<RlsPolicy>,
+}
+
+impl RlsHook {
+    pub fn new(resolver: Arc<dyn RowOwnerResolver>, policy: Arc<RlsPolicy>) -> Self {
+        Self { resolver, policy }
+    }
+}
+
+impl PksHook for RlsHook {
+    fn name(&self) -> &'static str {
+        "rls"
+    }
+    fn before_gate(&self, ctx: &HookCtx) -> GateAction {
+        // 0. 未认证：AuthzHook 已 fail-closed，理论上不会到这里；防御性短路
+        let principal = match &ctx.principal {
+            Some(p) => p,
+            None => {
+                return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
+                    "rls 钩子：未认证请求被拒绝".into(),
+                )));
+            }
+        };
+        // 1. 策略短路（O(1)）
+        if let RlsPolicy::AllowAll = self.policy.as_ref() {
+            return GateAction::Continue;
+        }
+        if let RlsPolicy::DenyAll = self.policy.as_ref() {
+            return GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
+                "RLS 拒绝：{} 对 {} 全表拒绝",
+                principal.id, ctx.table
+            ))));
+        }
+        // 2. 行级策略：单行求值
+        let owner = self.resolver.lookup(&ctx.table, ctx.key);
+        match self.policy.eval_row(principal, owner.as_ref()) {
+            RlsDecision::Allow => GateAction::Continue,
+            RlsDecision::Deny(reason) => {
+                GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
+                    "RLS denied: {} (table={}, key={}): {}",
+                    principal.id, ctx.table, ctx.key, reason
+                ))))
+            }
+        }
+    }
+
+    /// 批量行级：按行 owner 解析 + 策略求值，**O(批) 完成**。
+    ///
+    /// 关键路径：
+    /// 1. 空批 → 放行
+    /// 2. 异构批量防御（不同 table/op）→ 拒绝
+    /// 3. **策略短路**（AllowAll/DenyAll）→ O(1) 放行/拒绝，**不依赖 principal**
+    ///    （短路语义与"未认证"无关；超管/系统路径也应受策略支配）
+    /// 4. 行级策略 → 一次性 `resolver.lookup_many(table, keys)` 走 batch IO，
+    ///    然后 N 次 O(1) 谓词比较
+    fn before_gate_many(&self, entries: &[WalEntry]) -> GateAction {
+        if entries.is_empty() {
+            return GateAction::Continue;
+        }
+        let first = &entries[0];
+        // 异构批量防御：与 AuthzHook::before_gate_many 同样的拆批语义
+        for e in entries.iter().skip(1) {
+            if e.table != first.table || e.op_type != first.op_type {
+                return GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
+                    "RLS 批量拒绝：异构批量 ({:?}/{}) 与 ({:?}/{})",
+                    first.op_type, first.table, e.op_type, e.table
+                ))));
+            }
+        }
+        // ★ 关键顺序：策略短路**在**取 principal 之前
+        // - AllowAll：无 principal 也放行（超管/系统批量 import 场景）
+        // - DenyAll：无论谁一律拒绝
+        // - RowPredicate：才需要 principal（fail-closed 校验）
+        match self.policy.as_ref() {
+            RlsPolicy::AllowAll => return GateAction::Continue,
+            RlsPolicy::DenyAll => {
+                return GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
+                    "RLS 拒绝：批量全表拒绝（{} 行, table={}）",
+                    entries.len(),
+                    first.table
+                ))));
+            }
+            RlsPolicy::RowPredicate(_) => {} // fallthrough：需 principal
+        }
+        // principal 走 task-local（与 AuthzHook 同源）
+        let Some(principal) = crate::auth::principal_context::current() else {
+            return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
+                "rls 钩子：批量未认证请求被拒绝".into(),
+            )));
+        };
+        // 2. 批量 owner 解析（一次 IO 调用，而非 N 次）
+        let keys: Vec<i64> = entries.iter().map(|e| e.key).collect();
+        let owners = self.resolver.lookup_many(&first.table, &keys);
+        // 3. 逐行策略求值（预编译，O(1)/行）
+        let policy = self.policy.as_ref();
+        let owner_slice: Vec<Option<serde_json::Value>> = match owners {
+            Some(v) => v,
+            None => return GateAction::Continue, // resolver 不可用 → 跳过行级（fail-open 仅限 owner 缺失）
+        };
+        for (i, entry) in entries.iter().enumerate() {
+            let owner_ref = owner_slice.get(i).and_then(|o| o.as_ref());
+            match policy.eval_row(&principal, owner_ref) {
+                RlsDecision::Allow => continue,
+                RlsDecision::Deny(reason) => {
+                    return GateAction::ShortCircuit(Err(PksError::PermissionDenied(format!(
+                        "RLS 批量拒绝：{} (table={}, key={}, 第 {}/{} 行): {}",
+                        principal.id,
+                        first.table,
+                        entry.key,
+                        i + 1,
+                        entries.len(),
+                        reason
+                    ))));
+                }
+            }
+        }
+        GateAction::Continue
+    }
+}
+
+// ── 默认行级安全（归属章闸门）─────────────────────────────────────────
+
+/// 真存储 owner 解析器：`storage.get(table, key)` 点查 + 从行数据按
+/// `row.field_names` 定位归属列（O(1) 索引，无全行扫描）。
+///
+/// `lookup_row` 三态语义见 [`RowOwnerLookup`]。存储瞬态错误（get Err）按
+/// `Missing` 收敛——后续真实写入会再次失败，闸门不放大存储故障为集群不可写。
+pub struct StorageRowOwnerResolver {
+    storage: std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
+}
+
+impl StorageRowOwnerResolver {
+    pub fn new(storage: std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>) -> Self {
+        Self { storage }
+    }
+
+    pub(crate) fn owner_of_row(row: &crate::storage::pks_backend::Row) -> RowOwnerLookup {
+        let Some(idx) = row
+            .field_names
+            .iter()
+            .position(|n| n == crate::auth::OWNER_FIELD)
+        else {
+            // 行 schema 无归属列（旧行短 schema）：按孤儿行处理（fail-closed）。
+            return RowOwnerLookup::NullOwner;
+        };
+        match row.values.get(idx) {
+            None => RowOwnerLookup::NullOwner, // 短行（V3 尾追加列，旧数据补 Null）
+            Some(crate::storage::pks_backend::CompactValue::Null) => RowOwnerLookup::NullOwner,
+            Some(crate::storage::pks_backend::CompactValue::SmallStr(s)) => {
+                RowOwnerLookup::Owner(serde_json::Value::String(s.as_str().to_string()))
+            }
+            Some(crate::storage::pks_backend::CompactValue::String(s)) => {
+                RowOwnerLookup::Owner(serde_json::Value::String(s.clone()))
+            }
+            // 归属列类型异常（非字符串）：按"值存在"处理，字节精确比较自然拒绝。
+            Some(other) => RowOwnerLookup::Owner(serde_json::Value::String(other.to_string())),
+        }
+    }
+}
+
+impl RowOwnerResolver for StorageRowOwnerResolver {
+    fn lookup(&self, table: &str, key: i64) -> Option<serde_json::Value> {
+        match self.lookup_row(table, key) {
+            Some(RowOwnerLookup::Owner(v)) => Some(v),
+            _ => None,
+        }
+    }
+
+    fn lookup_many(&self, table: &str, keys: &[i64]) -> Option<Vec<Option<serde_json::Value>>> {
+        // 批量契约：O(批) 点查（key_index O(1)/次），无逐行 IO 放大；
+        // 后续可升级为真正的 multi-get。
+        Some(keys.iter().map(|&k| self.lookup(table, k)).collect())
+    }
+
+    fn lookup_row(&self, table: &str, key: i64) -> Option<RowOwnerLookup> {
+        self.storage
+            .get(table, key)
+            .ok()
+            .flatten()
+            .map(|row| Self::owner_of_row(&row))
+    }
+}
+
+/// 归属闸门钩子（默认行级安全写侧强制点）。
+///
+/// 与 [`RlsHook`]（自定义谓词策略）互补并存：本钩子完全由
+/// [`crate::auth::owner_stamp::owner_read_decision`] 的三档语义驱动，
+/// 无 per-table 配置——schema 有归属列即保护。
+///
+/// # 按 op 区分 owner 来源（D1 修正）
+///
+/// - **Insert**（含 replace 复用 Insert op）：新 key（无现有行）放行——归属章
+///   已在上游盖好（executor insert.rs / remote_backend 入口，均在闸门前）；
+///   已有 key = 覆盖写 → 现有行 owner 必须匹配（B8：防 key 碰撞覆写提权）。
+/// - **Update/Delete**：现有行 owner 必须匹配；行不存在放行（存储层自然 no-op，
+///   无可保护对象）。
+///
+/// # 拒绝文案
+///
+/// 统一 [`crate::auth::DENY_OR_MISSING`]（D6：不泄露行存在性）。
+pub struct OwnershipGateHook {
+    resolver: std::sync::Arc<dyn RowOwnerResolver>,
+    /// 表 → 是否含归属列（schema 探针；builder 注入 `storage.table_has_field`）。
+    schema_probe: std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>,
+}
+
+impl OwnershipGateHook {
+    pub fn new(
+        resolver: std::sync::Arc<dyn RowOwnerResolver>,
+        schema_probe: std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>,
+    ) -> Self {
+        Self {
+            resolver,
+            schema_probe,
+        }
+    }
+
+    /// 单条判定核心（`expected` = 决策注入的身份组 owner 值集合）。
+    ///
+    /// 组语义（P1a）：`owner ∈ group`（单元素组 = v1 等值语义）。跨组拒绝
+    /// 文案不变（DENY_OR_MISSING 防预言机）。
+    fn judge(&self, table: &str, key: i64, expected: &[String]) -> GateAction {
+        match self.resolver.lookup_row(table, key) {
+            // 查询不可区分（兼容实现）或行不存在：Insert 新行（章已盖）/
+            // Update-Delete no-op → 放行。
+            None | Some(RowOwnerLookup::Missing) => GateAction::Continue,
+            // 行存在但归属 NULL（存量孤儿行）：fail-closed（仅超管可触碰，
+            // 超管已在决策层 Skip 不会到这里）。
+            Some(RowOwnerLookup::NullOwner) => GateAction::ShortCircuit(Err(
+                PksError::PermissionDenied(crate::auth::DENY_OR_MISSING.into()),
+            )),
+            // 行存在且有归属：字节精确组判定（成员比较无大小写折叠/归一化——
+            // B10 在此侧天然成立；组内互通 = 读写全互通定案）。
+            Some(RowOwnerLookup::Owner(owner)) => {
+                let in_group = owner
+                    .as_str()
+                    .is_some_and(|actual| expected.iter().any(|e| e == actual));
+                if in_group {
+                    GateAction::Continue
+                } else {
+                    GateAction::ShortCircuit(Err(PksError::PermissionDenied(
+                        crate::auth::DENY_OR_MISSING.into(),
+                    )))
+                }
+            }
+        }
+    }
+}
+
+impl PksHook for OwnershipGateHook {
+    fn name(&self) -> &'static str {
+        "ownership"
+    }
+
+    fn before_gate(&self, ctx: &HookCtx) -> GateAction {
+        let has_col = (self.schema_probe)(&ctx.table);
+        match crate::auth::owner_read_decision(&ctx.table, has_col, ctx.principal.as_deref()) {
+            crate::auth::OwnerReadDecision::Skip => GateAction::Continue,
+            crate::auth::OwnerReadDecision::DenyAll => GateAction::ShortCircuit(Err(
+                PksError::PermissionDenied(crate::auth::DENY_OR_MISSING.into()),
+            )),
+            crate::auth::OwnerReadDecision::Inject(group) => {
+                self.judge(&ctx.table, ctx.key, &group)
+            }
+        }
+    }
+
+    fn before_gate_many(&self, entries: &[WalEntry]) -> GateAction {
+        if entries.is_empty() {
+            return GateAction::Continue;
+        }
+        let first = &entries[0];
+        // 异构批量防御（与 AuthzHook/RlsHook 同语义）。
+        for e in entries.iter().skip(1) {
+            if e.table != first.table || e.op_type != first.op_type {
+                return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
+                    crate::auth::DENY_OR_MISSING.into(),
+                )));
+            }
+        }
+        let has_col = (self.schema_probe)(&first.table);
+        // principal 从 task-local（WalEntry 无 principal 字段；批量闸门构造点
+        // 与请求同 task）。决策短路顺序：Skip/DenyAll 不依赖 principal。
+        let principal = crate::auth::principal_context::current();
+        match crate::auth::owner_read_decision(&first.table, has_col, principal.as_ref()) {
+            crate::auth::OwnerReadDecision::Skip => GateAction::Continue,
+            crate::auth::OwnerReadDecision::DenyAll => GateAction::ShortCircuit(Err(
+                PksError::PermissionDenied(crate::auth::DENY_OR_MISSING.into()),
+            )),
+            crate::auth::OwnerReadDecision::Inject(group) => {
+                // 批量逐条三态判定（resolver lookup_row O(1)/行；无逐行 IO 放大）。
+                // 组语义：owner ∈ group（单元素组 = v1 等值语义）。
+                for (i, entry) in entries.iter().enumerate() {
+                    match self.resolver.lookup_row(&first.table, entry.key) {
+                        None | Some(RowOwnerLookup::Missing) => continue,
+                        Some(RowOwnerLookup::NullOwner) => {
+                            return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
+                                format!(
+                                    "{}（table={}, key={}, 第 {}/{} 行：存量行无归属）",
+                                    crate::auth::DENY_OR_MISSING,
+                                    first.table,
+                                    entry.key,
+                                    i + 1,
+                                    entries.len()
+                                ),
+                            )));
+                        }
+                        Some(RowOwnerLookup::Owner(actual)) => {
+                            let in_group = actual
+                                .as_str()
+                                .is_some_and(|a| group.iter().any(|e| e == a));
+                            if !in_group {
+                                return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
+                                    format!(
+                                        "{}（table={}, key={}, 第 {}/{} 行）",
+                                        crate::auth::DENY_OR_MISSING,
+                                        first.table,
+                                        entry.key,
+                                        i + 1,
+                                        entries.len()
+                                    ),
+                                )));
+                            }
+                        }
+                    }
+                }
+                GateAction::Continue
+            }
+        }
+    }
+}
+
+// ── RLS 策略与 owner 解析器 trait ─────────────────────────────────────
+
+/// RLS 策略（三态机，与 AuthzDecision 对齐）
+pub enum RlsPolicy {
+    /// 整表放行（命中后 O(1) 放行整批，零成本）
+    AllowAll,
+    /// 整表拒绝（命中后 O(1) 拒绝整批，零成本）
+    DenyAll,
+    /// 行级谓词：每次求值前**预编译一次**，N 行 O(1) 复用
+    RowPredicate(Arc<dyn RowPredicate>),
+}
+
+impl std::fmt::Debug for RlsPolicy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RlsPolicy::AllowAll => f.write_str("AllowAll"),
+            RlsPolicy::DenyAll => f.write_str("DenyAll"),
+            RlsPolicy::RowPredicate(_) => f.write_str("RowPredicate(<dyn>)"),
+        }
+    }
+}
+
+impl Clone for RlsPolicy {
+    fn clone(&self) -> Self {
+        match self {
+            RlsPolicy::AllowAll => RlsPolicy::AllowAll,
+            RlsPolicy::DenyAll => RlsPolicy::DenyAll,
+            RlsPolicy::RowPredicate(p) => RlsPolicy::RowPredicate(Arc::clone(p)),
+        }
+    }
+}
+
+impl RlsPolicy {
+    #[inline]
+    pub fn eval_row(
+        &self,
+        principal: &crate::auth::Principal,
+        owner: Option<&serde_json::Value>,
+    ) -> RlsDecision {
+        match self {
+            RlsPolicy::AllowAll => RlsDecision::Allow,
+            RlsPolicy::DenyAll => RlsDecision::Deny("deny_all".into()),
+            RlsPolicy::RowPredicate(p) => p.eval(principal, owner),
+        }
+    }
+}
+
+/// 行级策略求值结果
+#[derive(Debug, Clone)]
+pub enum RlsDecision {
+    Allow,
+    Deny(String),
+}
+
+/// 行级谓词 trait —— 策略实现者 override。
+///
+/// **预编译契约**：`new()` 内部完成所有重计算（解析表达式、构建索引），
+/// `eval()` 必须为 O(1) 纯函数（无 IO、无锁、无分配热路径）。
+pub trait RowPredicate: Send + Sync {
+    fn eval(
+        &self,
+        principal: &crate::auth::Principal,
+        owner: Option<&serde_json::Value>,
+    ) -> RlsDecision;
+}
+
+/// 行 owner 解析器：把 (table, key) 映射为该行的 owner 值。
+///
+/// **批量契约**：`lookup_many` 一次解析整批 keys（**必须做 batch IO**，
+/// 不允许内部循环 `lookup` —— 否则 N 次单点查 8192 行直接打爆性能）。
+pub trait RowOwnerResolver: Send + Sync {
+    fn lookup(&self, table: &str, key: i64) -> Option<serde_json::Value>;
+    fn lookup_many(&self, table: &str, keys: &[i64]) -> Option<Vec<Option<serde_json::Value>>>;
+
+    /// 带区分度的单行查询：区分"行不存在"与"归属列 NULL"（存量孤儿行）。
+    ///
+    /// [`lookup`] 的内层 `None` 把两者混同（RlsHook 的 Update/Delete 语义下
+    /// 均应拒绝，混同无害）；归属闸门的 Insert 语义需要区分——不存在 = 新行
+    /// 放行，NULL 孤儿行 = 仅超管可触碰（防认领孤儿行覆写他人数据）。
+    /// 默认实现委托 `lookup`（无法区分时按 Missing 收敛，兼容既有实现者）。
+    fn lookup_row(&self, table: &str, key: i64) -> Option<RowOwnerLookup> {
+        match self.lookup(table, key) {
+            None => Some(RowOwnerLookup::Missing),
+            Some(v) => Some(RowOwnerLookup::Owner(v)),
+        }
+    }
+}
+
+/// 行归属查询结果（三态，见 [`RowOwnerResolver::lookup_row`]）。
+#[derive(Debug, Clone, PartialEq)]
+pub enum RowOwnerLookup {
+    /// 行不存在（Insert 新 key / Update-Delete no-op）。
+    Missing,
+    /// 行存在但归属列 NULL（迁移前存量孤儿行——fail-closed）。
+    NullOwner,
+    /// 行存在且有归属值（字节精确比较）。
+    Owner(serde_json::Value),
+}
+
+/// 嵌入式 / 单测用 noop resolver（owner = None → 策略跳过）
+pub struct NoopRowOwnerResolver;
+
+impl RowOwnerResolver for NoopRowOwnerResolver {
+    fn lookup(&self, _table: &str, _key: i64) -> Option<serde_json::Value> {
+        None
+    }
+    fn lookup_many(&self, _table: &str, keys: &[i64]) -> Option<Vec<Option<serde_json::Value>>> {
+        Some(vec![None; keys.len()])
+    }
+}
+
+/// 内置 owner 等值谓词：principal.id == row_owner（典型 tenant 隔离）。
+/// 策略在 `new()` 时编译为 `Arc<str>` 比较，O(1) 字符串相等。
+pub struct OwnerEqualsPredicate;
+
+impl RowPredicate for OwnerEqualsPredicate {
+    fn eval(
+        &self,
+        principal: &crate::auth::Principal,
+        owner: Option<&serde_json::Value>,
+    ) -> RlsDecision {
+        match owner {
+            Some(v) if v.as_str() == Some(&principal.id) => RlsDecision::Allow,
+            Some(v) => RlsDecision::Deny(format!("row owner={} != principal={}", v, principal.id)),
+            None => RlsDecision::Deny("row owner missing".into()),
+        }
+    }
+}
+
+// ── 策略缓存：principal × table → 编译后 RlsPolicy（O(1) 整批判定）──
+
+/// 策略编译缓存：(principal_id, table) → 编译后的 `RlsPolicy`。
+///
+/// **零成本关键**：
+/// - 第一次访问某 (principal, table) 时编译策略（一次）。
+/// - 后续整批访问：O(1) 查 cache → 拿到 `RlsPolicy::AllowAll`/`DenyAll` → 整批放行/拒绝。
+/// - `RwLock` 保护：读路径用 `read()`，编译路径用 `write()`；批量化场景下读多写少，开销可忽略。
+pub struct CompiledPolicyCache {
+    inner: std::sync::RwLock<std::collections::HashMap<(String, String), Arc<RlsPolicy>>>,
+    /// 策略编译函数：(principal_id, table) → RlsPolicy
+    /// 回调 trait object 的包装类型即线程安全契约。
+    #[allow(clippy::type_complexity)]
+    compiler: Arc<dyn Fn(&str, &str) -> RlsPolicy + Send + Sync>,
+}
+
+impl CompiledPolicyCache {
+    /// 回调 trait object 的包装类型即线程安全契约。
+    #[allow(clippy::type_complexity)]
+    pub fn new(compiler: Arc<dyn Fn(&str, &str) -> RlsPolicy + Send + Sync>) -> Self {
+        Self {
+            inner: std::sync::RwLock::new(std::collections::HashMap::new()),
+            compiler,
+        }
+    }
+
+    /// 查 (principal, table) 编译后策略；首次查时编译。
+    ///
+    /// **性能**：稳态 O(1) read lock + HashMap get。
+    pub fn get(&self, principal_id: &str, table: &str) -> Arc<RlsPolicy> {
+        let key = (principal_id.to_string(), table.to_string());
+        if let Some(p) = self.inner.read().unwrap().get(&key) {
+            return Arc::clone(p);
+        }
+        // 未命中：编译并写入
+        let mut w = self.inner.write().unwrap();
+        // double-check
+        if let Some(p) = w.get(&key) {
+            return Arc::clone(p);
+        }
+        let policy = Arc::new((self.compiler)(principal_id, table));
+        w.insert(key, Arc::clone(&policy));
+        policy
+    }
+
+    /// 失效（角色变更 / 策略 reload 时调用）
+    pub fn invalidate(&self) {
+        self.inner.write().unwrap().clear();
+    }
+}

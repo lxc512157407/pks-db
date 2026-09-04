@@ -1,0 +1,171 @@
+# Plan46 — 超长文件拆分与代码质量整备（2026-09-05 夜窗口）
+
+> 背景：GLM 免费窗口（9/3-9/20 每晚 23:00-09:00）做深度代码审核。本轮两条线：
+> ①超长文件机械拆分（零语义搬运）；②代码质量债处理（clippy 域内告警）。
+> 纪律：cargo 双门（全机 ≤2、内存核算）、同事 WIP 避让（git 脏文件不动）、拆分零语义。
+
+## 1. 全仓超长文件盘点（2026-09-05 04:00 口径，crates+src 全量 wc -l）
+
+| 文件 | 行数 | 处置 |
+|:---|---:|:---|
+| pks-distributed/src/runtime.rs | 2637 | ✅ 本轮拆分（§3） |
+| pks-engine/src/hooks/adapters.rs | 2497 | ✅ 本轮拆分（§2） |
+| pks-mcp/src/admin/import.rs | 2291 | ⛔ 跳过——pks-mcp 属同事域（plan25 所有权表 src/mcp/* 延续） |
+| pks-distributed/src/replication.rs | 2244 | ⏳ 排队（pks-distributed 出现同事 WIP，check 绿后重查脏状态再动） |
+| pks-storage/src/pax_backend/pax_table_write.rs | 2163 | ⛔ pax_backend 全家为同事 WIP 域 |
+| pks-datafusion/src/mapping_engine.rs | 1890 | ⏳ 排队（pks-datafusion router_utils 脏，同 crate 谨慎） |
+| pks-datafusion/src/arrow_conv.rs | 1872 | ⏳ 排队 |
+| pks-mcp/src/http.rs | 1839 | ⛔ 同事域 |
+| pks-distributed/src/remote_backend.rs | 1715 | ⏳ 排队 |
+
+## 2. adapters.rs → adapters/ 目录（2497 行 → 14 文件）
+
+拆分原则：**零语义搬运**（sed 按行区间抽取，禁止手抄）+ 对外路径零漂移（`pub use`
+re-export）+ 原单文件命名空间镜像（tests `use super::*` 与子模块 `super::AccessCtx`
+路径依赖）。文件头通过符号普查（grep -c 逐符号计数 + 歧义逐条 -n 核验）精确定制，
+未做"全量导入复制"，规避 unused import 告警。
+
+| 文件 | 行数 | 内容 |
+|:---|---:|:---|
+| mod.rs | 62 | 模块文档 + mod 声明 + pub use 全量 re-export + 命名空间镜像 |
+| util.rs | 101 | freshness_now_secs / map_wal_op_to_dsqp / wal_op_to_audit_str / capture_old_new / row→json helpers |
+| authz.rs | 113 | AuthzHook |
+| rls.rs | 512 | RlsHook + StorageRowOwnerResolver + OwnershipGateHook + RLS 策略/trait/缓存全套 |
+| freshness.rs | 158 | FreshnessHook + IntentDefenseHook + is_write_wal_op |
+| audit.rs | 192 | AuditLeaderHook + AuditNodeHook + AuditValueHook + on_behalf_of_extend |
+| raft_flow.rs | 37 | RaftFlowHook |
+| hot_region.rs | 38 | HotRegionHook |
+| access_log.rs | 40 | AccessLogHook |
+| alert_webhook.rs | 245 | AlertWebhookConfig/Event/Hook + deliver_webhook |
+| cdc.rs | 78 | CdcHook |
+| jwt.rs | 110 | JwtAuthHook（auth-oauth 门控，cfg 随 item 保留） |
+| query_hooks.rs | 105 | QueryAuditHook + MaskingHook + ColumnSecurityHook（plan40 读路径三插件） |
+| tests.rs | 782 | 原 tests 模块逐字节搬运 |
+
+**可见性加宽（5 处，白盒测试所需，原单文件同模块私有可见→目录化后须 pub(crate)）**：
+- `rls.rs: StorageRowOwnerResolver::owner_of_row` → pub(crate)
+- `audit.rs: on_behalf_of_extend` → pub(crate)（+ mod.rs pub(crate) use）
+- `alert_webhook.rs: failures 字段 / now_ms / record_failure` → pub(crate)
+
+验证：rustfmt --edition 2024 全过（=语法解析全过）+ 27 个 re-export 名字 grep 对账零 MISS。
+
+## 3. runtime.rs → runtime/ 目录（2637 行 → 8 文件）
+
+拆分原则同上 + **struct 留 mod.rs、impl 块按域入子模块**（子模块作为后代可访问
+struct 私有字段，Rust 目录化拆分标准姿势；方法调用路径与 impl 所在文件无关，
+零 API 漂移）。
+
+| 文件 | 行数 | 内容 |
+|:---|---:|:---|
+| mod.rs | 301 | 模块文档 + CacheInvalidator trait + struct DistributedRuntime + Drop + impl（builder()/accessors 段）+ mod 声明 + re-export |
+| background.rs | 263 | start_background_tasks + start_raft_server |
+| shard_ops.rs | 134 | split/rebalance/merge_shards + install_split/rebalance_trigger |
+| backup.rs | 199 | BackupShardEntry/BackupManifest + validate_manifest_shards + cluster_backup/restore |
+| migration.rs | 170 | shard_migration_deps + run_migration + load_shard_map_snapshot + rebuild_shard_coordinators |
+| builder.rs | 354 | DistributedRuntimeBuilder struct + impl（含 build()） |
+| setup.rs | 220 | 6 个自由 fn（install_shard_config_hook / install_invalidate_hook / open_persistence / build_multi_shard_coordinators / build_cdc_callback / maybe_attach_cdc） |
+| tests.rs | 1065 | 原 tests 模块逐字节搬运 |
+
+**可见性加宽（8 处，跨子模块调用所需）**：
+- `migration.rs: shard_migration_deps / run_migration` → pub(super)（shard_ops 三处迁移调用）
+- `setup.rs: 全部 6 fn` → pub(super)（builder::build() 调用）
+
+### ⚠️ 并发编辑事故与保全记录（重要）
+
+04:12-04:18 我通读并按行号切分 runtime.rs 期间，**同事对 runtime.rs 注入了 3 行未提交改动**
+（struct 字段 `rebalance_trigger`/`split_trigger` 的 `#[allow(clippy::type_complexity)]` ×2
++ 1 行文档注释——其 clippy 清理波次的一部分）。我的 struct 段 sed 按"Read 工具显示的
+旧行号"切割，恰好把同事新加的 3 行包进去、同时截掉了 Drop 尾部 3 行，rustfmt 抓出
+括号不平衡。处置：`git show HEAD` 恢复原版 → 与 struct.body 逐字节 diff 定位差异 →
+确认同事改动**已完整包含**在我的 struct.body 内、仅缺 Drop 尾部 3 行（HEAD 118-120）
+→ 手工补回。**同事的未提交改动零丢失**（现 mod.rs:119/123）。
+
+教训入册：①共享工作区切分大文件，切割前必须重新 `git status` 对口目标文件本身
+（我只查了 pks-engine 目录，漏了 pks-distributed 的实时变化）；②Read 工具行号
+不作切割依据，一律以 sed/awk/grep -n 对真实文件的直读为准。
+
+### 目录化拆分三课（round-1 check 实证）
+
+1. **`super::` 指向漂移**：单文件 `runtime.rs` 里 `super::shard_router::ShardId`
+   指 `distributed::shard_router`；目录化后子模块的 `super` = `runtime`，
+   全部断链（E0433 ×30）。修复：子文件中 `super::<distributed 子模块>` 机械改写为
+   `crate::distributed::<子模块>`；mod.rs 不改（其 super 仍 = distributed）。
+2. **bash heredoc/双引号里 sed 的 `$1` 会被 bash 吃掉**：改写必须用 `\1` + 单引号
+   脚本。第一版 `$1` 被展开为空串，产出 `crate::distributed::::ShardId` 这类破损，
+   E0747/E0599/E0432 全是它的级联。
+3. **`cargo check --lib` 不编译 `#[cfg(test)]`**：为 tests 镜像保留在 mod.rs 的
+   顶层命名空间导入（Duration/AckLevel/ReplicationTransport/TxnId/WalEntry/WalLsn/
+   WalOpType）全部变 unused 警告（CI clippy -D warnings 会炸）。修复：tests 独用名
+   移到 tests.rs 显式导入，mod.rs 只留非测试代码真实使用的名字。
+
+## 4. 验证门（✅ 2026-09-05 06:30 全绿收官）
+
+- ✅ `CARGO_BUILD_JOBS=4 cargo check --lib --offline`（root，default 含
+  distributed/crypto-gm 全 feature）：**0 error 0 warning**。
+- ✅ `cargo test -p pks-engine --lib --features distributed hooks::adapters
+  -- --test-threads=2`：**24 passed / 0 failed**。
+- ✅ `cargo test -p pks-distributed --lib runtime:: -- --test-threads=2`：
+  **25 passed / 0 failed**（复跑确认）。
+- ✅ `cargo clippy -p pks-distributed --lib`：**0 告警**；
+  `cargo clippy -p pks-engine --lib --features distributed`：我的两个目录 0 告警。
+
+### 验证期挖出并修复的三件真问题
+
+1. **crypto-gm feature 门回归**：`background.rs:250 let mut server` 的 mut 在裸
+   feature 下冗余（clippy 报 unused_mut）、在 crypto-gm 下必需（253 行
+   `server = server.with_node_auth(...)` 门控再赋值）。裸删 mut 后 root check
+   （全 feature）即 E0384。终形态 `#[cfg_attr(not(feature = "crypto-gm"),
+   allow(unused_mut))] let mut server`。教训：feature 门控代码的 clippy 告警
+   必须先查告警在哪个 feature 集下成立再动手。
+2. **adapters 死测试复活**：`storage_resolver_owner_of_row_tri_state` 在原单文件
+   时代即无法编译（引用已漂移的 `pks_backend::SmallStr` 路径 + pks-engine 无
+   smallvec 依赖），被 `#[cfg(feature = "distributed")]` 门 + 编译失败双重掩盖。
+   修复：SmallStr 走 `pks_backend::types::` 子路径；`smallvec::smallvec![] /
+   SmallVec::from_vec(vec![])` → `vec![].into()`（等价构造，不点名 smallvec）。
+   复活后一次通过 = owner_of_row 三态语义实证有效。
+3. **同事 `cargo fix` 扫过共享工作区**：我拆分中间态的 unused imports 被其自动
+   标注 `#[allow(unused_imports)]`（含重复标注触发 clippy::duplicated_attributes）。
+   终态清理：真使用的导入删 allow、tests 独用名改 cfg(test) 门控。
+
+## 5. 代码质量线（✅ 处理 + 登记）
+
+- ✅ 我的两个新目录（hooks/adapters/、runtime/）clippy 告警 = **0**。
+- 登记不代改（plan25 B0-2 纪律，≈45 条，均为同事活跃 WIP 域 / feature 门假象）：
+  - pks-executor state.rs（16 条 unused_unit + 14 个 `xxx: ()` 死字段 +
+    index_rebuild_lock 死方法）——同事大型 WIP 重构现场，禁触；
+  - pks-executor paper_ops / dispatch_post / dispatch / dispatch_guard /
+    backup_helpers / backup_ops / backup_v3_sections——unused import / 死代码，
+    部分文件在同事脏名单；
+  - pks-distributed grpc_transport.rs（dead_code node_auth/HEADER_NODE_SIGNATURE +
+    clone_on_copy ×3）——crypto-gm 关闭时的 feature 门假象，开 feature 即非死代码；
+  - pks-engine builder.rs:662/1095 unused_mut——同事脏文件（WIP 中）。
+
+## 3.5 replication.rs → replication/ 目录（2244 行 → 6 文件，2026-09-05 晨续作）
+
+**状态：✅ 全绿收官（2026-09-05 07:20）**——root check --lib 0 错；`cargo test
+-p pks-distributed --lib replication:: -- --test-threads=2` **8 passed / 0 failed**；
+clippy 我的文件 0 告警（余 1 条在 pks-hooks lib.rs doc 缩进，pre-existing 非我域）。
+
+| 文件 | 行数 | 内容 |
+|:---|---:|:---|
+| mod.rs | 423 | 模块文档 + imports + struct ReplicationCoordinator + impl（构造/持久化/成员变更/访问器）+ ReplicationStats + mod 声明 |
+| snapshot.rs | 265 | 快照安装/创建 + WAL/日志恢复双路 |
+| replicate.rs | 476 | replicate_batch + 复制引擎 6 私有 fn + commit 推进 |
+| follower.rs | 231 | handle_append_entries + 日志截断/应用 + stats() |
+| election.rs | 303 | 选举状态机六方法 + send_heartbeat |
+| tests.rs | 589 | 原 tests 模块（显式补 HashMap/TxnId/WalEntry/WalLsn 导入） |
+
+可见性加宽 3 处（A 簇成员变更 → C 簇复制引擎跨子模块调用）：replicate_to_followers /
+update_match_index / advance_commit_index_multi → pub(super)。
+
+组装期事故三连（set -e 拦截 + git 可恢复，原文件零丢失）：①body 路径笔误致 cat
+全空后才 rm；②`$1` 之错再犯一次（应为 `\1`，产出 `distributed::$1` 字面量）；
+③mod.rs 被 4 次中断-续跑增量拼接污染（孤儿 `}` ×2 + stats 重复）。终局：放弃
+增量修补，**从部件一次性重拼 mod.rs**——多轮中断下增量 append 不可审计。
+
+## 6. 后续排队（下一夜窗口）
+
+1. remote_backend.rs (1715) → remote_backend/ 目录（复用 plan46 方法论四件套）
+2. remote_backend.rs (1715)
+3. mapping_engine.rs / arrow_conv.rs（pks-datafusion， router_utils WIP 落地后）
+4. import.rs（pks-mcp，待同事域释放）
