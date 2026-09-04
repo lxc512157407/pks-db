@@ -493,7 +493,7 @@ impl DistributedCdcManager {
     /// 3. 空流（兜底）
     ///
     /// consumers 用 moka LRU 缓存（max 1000 + 1h TTL），防止不同 consumer_id
-    /// 无界增长 OOM（agent_memory_helpers.rs TODO 自证问题）。
+    /// 无界增长 OOM。
     pub fn create_stream(
         &self,
         consumer_id: impl Into<String>,

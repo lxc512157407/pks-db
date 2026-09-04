@@ -164,8 +164,9 @@ pub struct Sm9Authenticator {
 impl Sm9Authenticator {
     /// 从 KGC 主公钥构造（部署时分发，唯一带外信任锚）
     ///
-    /// TODO(P0 集成)：补 `from_master_public_bytes(&[u8])` 从配置加载——
-    /// 需要 Fp2 → EcPoint2 反序列化（国标点压缩/未压缩格式）。
+    /// 配置加载已落地：[`Self::from_master_public_hex`]（未压缩点 129 字节的
+    /// hex，含点在曲线上校验）——服务端启动从环境变量 `PKS_SM9_MASTER_PUBLIC`
+    /// 读入并经本路径构造信任锚（pks-mcp http.rs 启动段接线）。
     pub fn new(master_public: EcPoint2) -> Self {
         Self {
             master_public,

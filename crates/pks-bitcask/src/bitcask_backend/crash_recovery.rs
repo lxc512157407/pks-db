@@ -1,18 +1,18 @@
 //! Phase 4 崩溃恢复：重启时对未提交事务回放 undo。
 //!
 //! BATCH14-⚪-4.3: 审计报告认为关键路径缺少并发/恢复单元测试。
-//! 经源码核验：测试覆盖情况
+//! 测试覆盖情况（2026-09-05 更新）：
 //! - `txn_journal.rs` 有 8 个单元测试（begin/undo/commit/rollback/replay/compact/migration）
-//! - `crash_recovery.rs` 无独立测试（依赖集成测试）
-//! - `backend_helpers.rs` 的 commit/rollback 无单测（依赖 DSQP 集成）
+//! - `tests/crash_recovery_undo_tests.rs` 5 个端到端恢复测试：未提交
+//!   insert/update/delete 的 undo 回放 + Committed 不误伤 + 二次重开幂等
+//!   （真实 engine，崩溃 = flush 后 drop，公开 API 全程驱动）
+//! - `backend_helpers.rs` 的 commit/rollback 依赖 DSQP 集成测试
 //!
-//! 补齐建议（TODO 标记，待后续专项处理）：
-//!   1. recover_pending_txns 注入假 engine，验证 undo 顺序
-//!   2. commit_impl 注入假 journal，验证 WAL 顺序（mark_committed 在 flush 前）
-//!   3. update_many_with_txn_impl 并发 10 线程同 key，验证 no-lost-update
-//!
-//! 当前项目采用"集成测试为主、单测为辅"策略，DSQP executor 层已覆盖大部分场景。
-//! 若后续引入 property-based testing（proptest），应优先覆盖 crash_recovery 路径。
+//! 剩余建议（登记，非阻塞）：
+//!   1. commit_impl 的 WAL 顺序（mark_committed 先于 flush）需在两步之间
+//!      打 failpoint 才能真挡回归（BATCH14-🔴-1 原始病灶）
+//!   2. update_many_with_txn_impl 并发 10 线程同 key 的 no-lost-update
+//!   3. 若引入 proptest，优先覆盖 crash_recovery 路径
 //!
 //! ## 何时运行
 //!

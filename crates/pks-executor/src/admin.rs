@@ -133,8 +133,16 @@ pub fn dispatch_admin_action(
         actions::SET_INTENT_POLICY => execute_set_intent_policy(storage, args),
         actions::ADD_INTENT_LABEL => execute_add_intent_label(storage, args),
         actions::REVOKE_INTENT_LABEL => execute_revoke_intent_label(storage, args),
-        actions::BACKUP => execute_backup(storage, args),
-        actions::RESTORE => execute_restore(storage, args),
+        // F46 已接线：execute_admin 无条件拦截 BACKUP/RESTORE，委托
+        // DsqpExecutor::execute_backup/execute_restore（backup_ops 完整实现，
+        // 含意图闸门前置拦截）。本共享分发层不应再收到这两个动作；
+        // 显式报错而非吞进 unknown 分支（ALL 提示里含 backup/restore，
+        // 掉进 "unknown admin action: 'backup'" 会自相矛盾）。
+        actions::BACKUP | actions::RESTORE => Err(crate::error::PksError::ValidationError(
+            "admin backup/restore requires the executor-bound dispatch path; \
+             use DsqpExecutor::execute_admin"
+                .into(),
+        )),
         actions::SET_APPROVAL_TICKET => Err(crate::error::PksError::ValidationError(
             "set_approval_ticket requires the intent_gate ticket verifier; \
              use the executor-bound dispatch path"
@@ -608,42 +616,6 @@ fn execute_revoke_intent_label(
         })).unwrap()],
         ..Default::default()
     })
-}
-
-// ── backup / restore（复用 executor 现有路径） ──────────────────────
-
-fn execute_backup(
-    _storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
-    args: &Value,
-) -> PksResult<DsqpResponse> {
-    let path = args
-        .get("path")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| {
-            crate::error::PksError::ValidationError("backup missing path".into())
-        })?;
-    crate::protocol::validate::validate_backup_path(path)?;
-    // TODO(S3 接线): 复用 DsqpExecutor::execute_backup 路径（需 extract 公法人）
-    Err(crate::error::PksError::Internal(
-        "admin backup 路径待 dispatch 接线（execute_backup_direct）".into(),
-    ))
-}
-
-fn execute_restore(
-    _storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
-    args: &Value,
-) -> PksResult<DsqpResponse> {
-    let path = args
-        .get("path")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| {
-            crate::error::PksError::ValidationError("restore missing path".into())
-        })?;
-    crate::protocol::validate::validate_backup_path(path)?;
-    // TODO(S3 接线): 复用 DsqpExecutor::execute_restore 路径
-    Err(crate::error::PksError::Internal(
-        "admin restore 路径待 dispatch 接线（execute_restore_direct）".into(),
-    ))
 }
 
 // ── DsqpExecutor 入口 ────────────────────────────────────────────────
