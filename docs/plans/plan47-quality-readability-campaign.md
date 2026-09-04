@@ -44,10 +44,29 @@
 | B2 有意不碰 | 根 src 实体锚点 | `docs/features/pipeline.md:5` 指向根 `src/storage/pipeline.rs` 为真实实体代码（非 shim），不改 | — | head 验证非转发 |
 | B2' | deep-dive 锚点活性扫描与修复 | 普查 16 文档 45 个 .rs 锚点：16 OK / 29 STALE，其中 **30 处命中集中在历史快照**（DSQP_ALIGNMENT_REPORT 17/PLAN 7/papers 6，按政策不改写）；活性文档欠账仅 3 份 7 处已全修：search-engine×6（BM25 真身已分家——索引/评分/RRF 在 `crates/pks-fulltext/src/bm25/`、HybridSearcher 在 `crates/pks-vector/src/storage/bm25/`，文档写明双家）、storage-engine×1（bloom→pks-bitcask）、ai-capabilities×2（sandbox→pks-storage、crdt→pks-bitcask）；显示文本与链接 href 同步修 | ✅ 2026-09-05 | python 全量复扫=活性 deep-dive 失效锚点 0。**方法沉淀：锚点普查用 python（os.path.isfile）勿用 MSYS `[ -f ]` 管道——同事高负载编译下出现过整批瞬时误判 STALE 的 cygheap 边缘症状** |
 | B3 | ~~E2E 测试模块头补注释~~ **前提不成立，改scope** | 2026-09-05 实测：tests/ 8 个 `*e2e*_tests.rs` 全部干净且**都已有 `//!` 中文模块头**（plan41 测试武器库遗产）——原设想无活可干。改scope为「`docs/test-scenarios/` 12 场景 md ↔ 实现对账」，排入夜窗 automation 队列 | 改scope 2026-09-05 | **教训：批次动手前先抽样验证前提，别按假设排活** |
-| B4 | LLM-E2E 基建立项 | 仿 `llm_sql_gen_poc` 接 `E2E_MODEL`，免费窗跑场景 | **待用户拍板** | — |
+| B4 | **LLM-E2E 合并战役**（2026-09-05 用户拍板：不做二选一，类型合并） | P6 现状=纯 SELECT 单发轰炸（最窄形态）。合并设计见 §2.1：五层语料（A1 单发轰炸/A2 方言边界/A3 DML 事务序列/A4 业务场景模拟/A5 对抗输入）× 五种判卷（V1 执行脆性/V2 TLP 蜕变/V3 DuckDB 差分/V4 场景不变量/V5 SLT pinned），**每层强制配 oracle，无 oracle 不入队**。骨架=今晚 23:00 automation 首位 | 设计已入库，待实施 | — |
 | B5 | 五债门禁固化进 CI | `.github/workflows/quality.yml` 新增 `five-debt-gates` job（阻断级，纯 grep 秒级）：门1/门2 全仓口径（修正后）、门3/门4 保持 SOP 原 src/ 口径（crates/ tests/ 下有合法 unimplemented! 测试脚手架——reconciliation_tests.rs mock 方法，**全仓扩门前须先加测试脚手架豁免**）、门5 基线文件存在 | ✅ 2026-09-05 | YAML 解析验证 + 门1~5 本地全量模拟通过 |
 
-## 3. 夜窗执行纪律（每晚 23:00 自动化沿用，硬约束）
+### 2.1 B4 合并设计：多层语料 × 判卷矩阵（2026-09-05 用户拍板"类型越多越复杂越能找出自己的 bug"）
+
+原则：**生成与执行解耦**——LLM 只在免费窗产语料**文件**，runner 消费文件执行判卷（LLM_REUSE_CORPUS 同哲学），白天可重放回归。**每层强制配 oracle，无 oracle 不入队**（防"跑了但判不了"的日志农场）。
+
+| 层 | 语料形态 | 生成方式 | 靶点 | 判卷 oracle |
+|:--|:--|:--|:--|:--|
+| A1 单发 SELECT 轰炸 | SQL 语句文件 | **P6 现成**（9,613 条 corpus 复用，不重做） | 执行引擎语义 bug | V1 执行+脆性甄别（P6 现成）+ V2 TLP 蜕变 + V3 DuckDB 差分 |
+| A2 方言边界轰炸 | SQL/参数文件 | **纯程序生成，零 LLM 成本**：NULL/空串/unicode/超大 Decimal/负溢出/混合类型比较/深嵌套/CTE/窗口函数/保留字 | 解析+边界语义 | V6 预期错误码匹配（错误码=稳定契约，i18n 政策）+ V3 差分 |
+| A3 DML/事务序列 | 操作序列 JSONL | LLM 夜窗生成 + 模板混合 | 事务原子性/WAL 恢复/GSI 一致性 | V4 守恒律（行数/合计）+ crash 重放不变量（journal_replay #27 血统） |
+| A4 业务场景模拟 | 场景 JSONL（setup/steps/invariants/expected） | **LLM 夜窗按 schema 写场景**——含 AI 原生特性：agent-memory 生命周期/sandbox 权限流/TTL 过期/saga 补偿/CRDT 合并 | **特性间交互 bug（人类最不常测的面）** | V4 场景内不变量断言 + 终态快照对拍 |
+| A5 对抗输入 | 畸形输入文件 | 程序生成+LLM 混合 | 注入面/崩溃（sql_parse_fuzz、DSQP $ne 血统） | 不崩 + 错误码正确 |
+
+**实现约束（避同事冲突，硬性）**：
+1. 不动 P6 harness 主体（`benches/llm_sql_gen_poc.rs`，同事所有权，plan41:257）——A1 直接复用其 corpus 产物文件。
+2. runner = 新增 `tests/` 自动发现文件（**免 Cargo.toml [[test]] 登记**，绕开 Cargo.toml 被覆盖丢失事故面）+ `tests/fixtures/llm_e2e/` 语料目录。
+3. `#[ignore]` + 环境变量门控：默认不跑，显式 `cargo test --test X -- --ignored` 触发；无 LLM 依赖，白天可重放。
+4. 每层战果记 plan47 台账（哪层挖到哪类 bug）——用数据验证"类型越多挖越多"假设。
+5. 附带：CI grep 门断言 llm-poc feature+[[bench]]+夜间接线存在（防覆盖丢失复发）。
+
+
 
 1. 动文件前双查：`git status --short`（脏=避让）+ `tasklist | grep -iE 'cargo|rustc'`（编译中=不动源码）。
 2. Cargo 双门照用户 AGENTS.md ①~⑦（并行上限、内存核算、fork 报错即停）；pks-db target 锁
