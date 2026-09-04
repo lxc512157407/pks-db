@@ -162,6 +162,9 @@ pub struct AuditLogManager {
 pub struct RetentionConfig {
     /// 保留天数（超期记录归档到 WORM 后从热表删除）。
     pub retention_days: u64,
+    /// 热表条数上限（超限按 key 升序 FIFO 驱逐，同样先归档 WORM）。
+    /// 0 = 不限。
+    pub max_entries: u64,
     /// WORM 归档目录。
     pub archive_dir: String,
     /// GC 轮询间隔（秒）。
@@ -206,11 +209,15 @@ impl AuditLogManager {
 
     /// 从 AuditConfig 提取 retention 配置（retention_days > 0 时返回 Some）。
     pub fn retention_from_config(config: &crate::config::AuditConfig) -> Option<RetentionConfig> {
-        if config.retention_days == 0 {
+        // 两阈值全 0 = 不启用 GC（历史行为）。任一 >0 即启用线程——
+        // max_entries 单独 >0 也生效（嵌入式条数上限场景，见
+        // docs/reports/soak-dual-baseline-20260901.md §五 P0-③）。
+        if config.retention_days == 0 && config.max_entries == 0 {
             return None;
         }
         Some(RetentionConfig {
             retention_days: config.retention_days,
+            max_entries: config.max_entries,
             archive_dir: config.archive_dir.clone(),
             gc_interval_secs: config.gc_interval_secs,
         })
@@ -232,6 +239,24 @@ impl AuditLogManager {
         self.attach_storage_with_retention(storage, entity_graph, relation_graph, None)
     }
 
+    /// 仅建表绑定 storage，**不启动 writer/GC**（audit.enabled=false 档）。
+    ///
+    /// P0-②（soak 双基线报告 §五）：表仍建（schema 对 DSQP/DataFusion 可见，
+    /// 查询不报"表不存在"），但 writer_tx=None——record_* 走既有纯日志降级
+    /// 路径，审计条目不进内存表。storage 弱引用仍绑定（purge 等管理面可用）。
+    pub fn attach_storage_schema_only(
+        &mut self,
+        storage: Arc<dyn StorageBackend>,
+        entity_graph: &dashmap::DashMap<String, crate::entity::EntityDef>,
+        relation_graph: &Arc<crate::entity::RelationGraph>,
+    ) -> PksResult<()> {
+        audit_table::ensure_audit_log_table(&storage, entity_graph, relation_graph)?;
+        // 关闭可能存在的旧 writer（幂等重入场景——schema_only 语义是关闭写入）
+        self.shutdown_writer();
+        self.storage = Some(Arc::downgrade(&storage));
+        Ok(())
+    }
+
     /// 绑定 storage + 可选 retention GC 线程。
     ///
     /// `retention` 为 Some 时：恢复 head_hash + 启动 retention GC 后台线程。
@@ -241,8 +266,7 @@ impl AuditLogManager {
         entity_graph: &dashmap::DashMap<String, crate::entity::EntityDef>,
         relation_graph: &Arc<crate::entity::RelationGraph>,
         retention: Option<RetentionConfig>,
-    ) -> PksResult<()> {
-        // 1. 建表（幂等）——绕开 PksDb::create_table 避免审计循环
+    ) -> PksResult<()> {        // 1. 建表（幂等）——绕开 PksDb::create_table 避免审计循环
         audit_table::ensure_audit_log_table(&storage, entity_graph, relation_graph)?;
 
         // 2. 恢复自增 key + SM3 链 last_hash：扫描表内已有记录
@@ -710,12 +734,17 @@ impl AuditLogManager {
     }
 
     /// 核心清除逻辑（可被 GC 线程和手动入口复用）。
+    ///
+    /// 两类清除条件（可同时生效，取并集）：
+    /// - 按天：timestamp < cutoff（ISO 8601 字典序 = 时间序）
+    /// - 按量：热表条数 > max_entries（FIFO——按 key 升序驱逐最老的，
+    ///   仅驱到上限为止，不误删后进记录）
     fn purge_expired(
         storage: &Arc<dyn StorageBackend>,
         cfg: &RetentionConfig,
         head_hash: &Arc<std::sync::Mutex<[u8; 32]>>,
     ) -> PksResult<usize> {
-        // 1. 扫描全表，收集超期记录
+        // 1. 扫描全表，收集待清除记录（超期 ∪ FIFO 超量）
         let cutoff_ts = make_cutoff_timestamp(cfg.retention_days);
         let rows = storage.scan(SYS_AUDIT_LOG)?;
         let mut sorted = rows;
@@ -723,15 +752,45 @@ impl AuditLogManager {
 
         // 识别超期记录：timestamp < cutoff_ts（ISO 8601 字典序 = 时间序）
         let expired: Vec<Row> = sorted
-            .into_iter()
+            .iter()
             .filter(|r| {
                 row_field_str(r, fields::TIMESTAMP)
                     .map(|ts| ts < cutoff_ts.as_str())
                     .unwrap_or(false)
             })
+            .cloned()
             .collect();
 
-        if expired.is_empty() {
+        // FIFO 超量：超出 max_entries 的最老记录（key 升序前 overflow 条）
+        let overflow: Vec<Row> = if cfg.max_entries > 0 && sorted.len() as u64 > cfg.max_entries
+        {
+            let overflow_n = (sorted.len() as u64 - cfg.max_entries) as usize;
+            sorted[..overflow_n.min(sorted.len())].to_vec()
+        } else {
+            Vec::new()
+        };
+
+        // 并集去重（两集合都按 key 升序，线性合并）
+        let mut to_purge = Vec::with_capacity(expired.len() + overflow.len());
+        let (mut i, mut j) = (0usize, 0usize);
+        while i < expired.len() || j < overflow.len() {
+            let take_expired = j >= overflow.len()
+                || (i < expired.len() && expired[i].key <= overflow[j].key);
+            let row = if take_expired {
+                let r = expired[i].clone();
+                i += 1;
+                r
+            } else {
+                let r = overflow[j].clone();
+                j += 1;
+                r
+            };
+            if to_purge.last().map(|l: &Row| l.key != row.key).unwrap_or(true) {
+                to_purge.push(row);
+            }
+        }
+
+        if to_purge.is_empty() {
             return Ok(0);
         }
 
@@ -741,7 +800,7 @@ impl AuditLogManager {
             let _ = std::fs::create_dir_all(parent);
         }
         let mut worm_data = Vec::new();
-        for row in &expired {
+        for row in &to_purge {
             if let Some(entry) = row_to_entry(row.clone())
                 && let Ok(line) = serde_json::to_string(&entry)
             {
@@ -753,27 +812,27 @@ impl AuditLogManager {
             .map_err(|e| crate::error::PksError::Internal(format!("WORM archive write failed: {e}")))?;
         tracing::info!(
             archive = %archive_path.display(),
-            count = expired.len(),
-            "审计 retention：超期记录已归档到 WORM"
+            count = to_purge.len(),
+            "审计 retention：待清除记录已归档到 WORM（超期 ∪ FIFO 超量）"
         );
 
         // 3. 计算 new_head_hash（最后一条被删记录的 prev_hash）
         //    删除头部 R1..Rk 后，尾部从 R(k+1) 开始，其 prev_hash 恰好 = Hk。
         //    verify 应从 Hk 开始，故 head_hash 更新为 Hk。
-        let new_head = expired
+        let new_head = to_purge
             .last()
             .and_then(|row| row_to_entry(row.clone()))
             .and_then(|entry| entry.prev_hash)
             .and_then(|hex| hex_to_bytes32(&hex).ok())
             .unwrap_or([0u8; 32]);
 
-        // 4. 从热表删除超期记录（特权路径：storage 层直接 delete_binary）
-        for row in &expired {
+        // 4. 从热表删除（特权路径：storage 层直接 delete_binary）
+        for row in &to_purge {
             if let Err(e) = storage.delete_binary(SYS_AUDIT_LOG, row.key) {
                 tracing::warn!(
                     key = row.key,
                     error = %e,
-                    "审计 retention：删除超期记录失败（fail-open，跳过）"
+                    "审计 retention：删除待清除记录失败（fail-open，跳过）"
                 );
             }
         }
@@ -783,10 +842,10 @@ impl AuditLogManager {
         *head_hash.lock().unwrap() = new_head;
 
         tracing::info!(
-            purged = expired.len(),
+            purged = to_purge.len(),
             "审计 retention：热表清除完成，head_hash 已更新"
         );
-        Ok(expired.len())
+        Ok(to_purge.len())
     }
 
     /// 关闭 retention GC 线程（唤醒 + join）。
@@ -1280,6 +1339,7 @@ mod tests {
 
         let cfg = RetentionConfig {
             retention_days: 1,
+            max_entries: 0, // 字段新增于 soak P0-③；0=不限，等价旧语义
             archive_dir: std::env::temp_dir()
                 .join("pks_audit_test_purge")
                 .to_string_lossy()
@@ -1321,6 +1381,7 @@ mod tests {
 
         let cfg = RetentionConfig {
             retention_days: 1,
+            max_entries: 0,
             archive_dir: std::env::temp_dir()
                 .join("pks_audit_test_verify")
                 .to_string_lossy()
@@ -1354,6 +1415,7 @@ mod tests {
 
         let cfg = RetentionConfig {
             retention_days: 1,
+            max_entries: 0,
             archive_dir: std::env::temp_dir()
                 .join("pks_audit_test_worm_chain")
                 .to_string_lossy()
@@ -1411,6 +1473,7 @@ mod tests {
 
         let cfg = RetentionConfig {
             retention_days: 1,
+            max_entries: 0,
             archive_dir: archive_dir.clone(),
             gc_interval_secs: 3600,
         };
@@ -1459,6 +1522,7 @@ mod tests {
 
         let cfg = RetentionConfig {
             retention_days: 1,
+            max_entries: 0,
             archive_dir: std::env::temp_dir()
                 .join("pks_audit_test_noop")
                 .to_string_lossy()

@@ -239,6 +239,18 @@ impl PksDbBuilder {
         self
     }
 
+    /// 注入审计配置（[audit] 段等价物——builder 路径此前只能经 pks.toml
+    /// 文件配置进 audit_config，无 setter）。
+    ///
+    /// 2026-09-04 补（soak v6 12.3GB 穿预算归因）：retention_days/max_entries
+    /// 任一 >0 才启动审计 GC 线程（retention_from_config），默认全 0 = 不限
+    /// 累积——嵌入式/测试内存模式长期运行必须显式设上限，否则 __audit_log
+    /// 无界增长（probe K 实测 2-4 行/op）。
+    pub fn with_audit_config(mut self, config: crate::config::AuditConfig) -> Self {
+        self.audit_config = config;
+        self
+    }
+
     /// 注入自定义传输层（不指定时：单节点用 Passthrough，多节点用 GrpcTransport）
     #[cfg(feature = "distributed")]
     pub fn with_transport(
@@ -502,13 +514,26 @@ impl PksDbBuilder {
         {
             let tmp_entity_graph = dashmap::DashMap::new();
             let tmp_relation_graph = Arc::new(crate::entity::RelationGraph::new());
+            // P0-②（soak 双基线报告 §五）：enabled 开关接线——false 时不启动
+            // writer（attach 换 no-writer 变体：表仍建保 schema 可见性，但
+            // writer_tx=None，record_* 走既有"纯日志"降级路径，审计不占内存）。
             let retention_cfg = crate::protocol::audit_log::AuditLogManager::retention_from_config(&self.audit_config);
-            if let Err(e) = audit_manager.attach_storage_with_retention(
-                Arc::clone(&local_storage),
-                &tmp_entity_graph,
-                &tmp_relation_graph,
-                retention_cfg,
-            ) {
+            let attach_result = if self.audit_config.enabled {
+                audit_manager.attach_storage_with_retention(
+                    Arc::clone(&local_storage),
+                    &tmp_entity_graph,
+                    &tmp_relation_graph,
+                    retention_cfg,
+                )
+            } else {
+                tracing::info!("audit.enabled=false：审计表仅建 schema，不启动 writer（纯日志模式）");
+                audit_manager.attach_storage_schema_only(
+                    Arc::clone(&local_storage),
+                    &tmp_entity_graph,
+                    &tmp_relation_graph,
+                )
+            };
+            if let Err(e) = attach_result {
                 tracing::warn!(error = %e, "审计表初始化失败，审计降级为纯日志（不落表）");
             }
         }

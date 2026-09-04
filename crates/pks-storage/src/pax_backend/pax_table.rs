@@ -354,8 +354,17 @@ impl PaxTable {
             .map(|&d| d as usize)
             .sum();
         let live = block.row_count - dead;
-        // 阈值：存活 < 一半 且 至少空出 BLOCK_SIZE/2 的槽位才重写（小块不值得）
-        if live * 2 >= block.row_count || dead < BLOCK_SIZE / 2 {
+        // 阈值：存活 < 一半 且 至少空出 min(BLOCK_SIZE, row_count)/2 的槽位才重写。
+        // 🔴 修复（2026-09-04 soak v6 12.3GB 穿预算）：原门 dead < BLOCK_SIZE/2
+        // 隐含"块恒为满 BLOCK_SIZE"假设——但旋转产生的块多为不满块（TTL/水位
+        // 触发时热区有多少转多少，row_count 常 < 512），全死小块 dead 恒 < 512
+        // → 永不回收，块数随轮数线性增殖（probe K 实测 probe_t 273 块 0 空壳，
+        // 库存恒 2500）。全死块无条件回收（整块清壳纯赚）；部分存活的小块按
+        // 自身 row_count 折半定门槛，满块行为不变（仍为 BLOCK_SIZE/2）。
+        if live > 0
+            && (live * 2 >= block.row_count
+                || dead < (BLOCK_SIZE / 2).min(block.row_count / 2))
+        {
             return;
         }
 

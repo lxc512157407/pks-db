@@ -103,15 +103,24 @@ impl PksDb {
         // attach 失败 fail-open：降级为纯日志模式（审计不落表但不阻断启动）。
         let mut audit_manager =
             crate::protocol::audit_log::AuditLogManager::from_config(&config.audit)?;
-        // 提取 retention 配置（retention_days > 0 时启用 GC 线程 + head_hash 恢复）
+        // 提取 retention 配置（retention_days/max_entries 任一 >0 时启用 GC 线程）
         let retention_cfg =
             crate::protocol::audit_log::AuditLogManager::retention_from_config(&config.audit);
-        if let Err(e) = audit_manager.attach_storage_with_retention(
-            Arc::clone(&storage),
-            &entity_graph,
-            &relation_graph,
-            retention_cfg,
-        ) {
+        // P0-②（soak 双基线报告 §五）：enabled 开关接线——false 时不启动
+        // writer（表仍建保 schema，record_* 走纯日志降级，审计不占内存）。
+        let attach_result = if config.audit.enabled {
+            audit_manager.attach_storage_with_retention(
+                Arc::clone(&storage),
+                &entity_graph,
+                &relation_graph,
+                retention_cfg,
+            )
+        } else {
+            tracing::info!("audit.enabled=false：审计表仅建 schema，不启动 writer（纯日志模式）");
+            audit_manager
+                .attach_storage_schema_only(Arc::clone(&storage), &entity_graph, &relation_graph)
+        };
+        if let Err(e) = attach_result {
             tracing::warn!(error = %e, "审计表初始化失败，审计降级为纯日志（不落表）");
         }
         let audit_manager = Arc::new(audit_manager);
