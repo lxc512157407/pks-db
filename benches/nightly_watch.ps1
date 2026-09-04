@@ -1,5 +1,12 @@
-﻿# pks-db watch script. Loop until 18:00.
-# tests + fuzz(10) + light benches + tpch + heavy benches(mem gate)
+# pks-db watch script. Loop until 18:00.
+# tests + fuzz(25) + failpoints + proptests + light benches + tpch + heavy benches(mem gate) + llm poc
+#
+# plan42 P0 (2026-09-04): 任务清单外置 benches/tasks.json，本脚本表驱动。
+# 调度骨架（deadline/Wait-ForSlot/Run-Guarded）、门语义（进程防撞/剩余时间/内存门）、
+# 全部 FIX 历史语义不变。增删任务只改 tasks.json，不改本脚本。
+# ⚠️ 行为保真：fuzz 组入口设置的 CARGO_PROFILE_RELEASE_LTO/STRIP 是进程级环境变量，
+# 设置后持续整个循环（后续 tpch/heavy/llm bench 构建同样在 LTO=false 下进行）——
+# 这正是既有 perf 基线的采集口径，Setup 只设不重置，维持原状。
 
 $ErrorActionPreference='SilentlyContinue'
 Start-Transcript -Path "$PSScriptRoot\reports\watch_session.log" -Append | Out-Null
@@ -15,21 +22,23 @@ $deadline = $dl
 
 function Wait-ForSlot {
     param($label)
-    # FIX 2026-08-29 自锁 bug：Wait-ForSlot 用"存在 cargo/rustc 进程"判占用，
-    # 但值守循环自己上一个批次留下的 cargo（如 fuzz build）会被当成"别人"，
-    # 导致 tpch_sf05 永远等不到空窗（实测等了 30+ 分钟全是自己进程）。
-    # 修：等待前先确认进程不是本脚本会话树——记录脚本自身 PID，等待时排除
-    # ParentProcessId 链回到本脚本的进程。简化实现：连续 2 次（间隔 15s）
-    # 观测到"同一组" cargo PID 才继续等；若 cargo 进程组消失即走。
-    # 更简单且正确的做法：Run-Guarded 在 Invoke-Expression 前后等子进程退出
-    # （PowerShell 同步等待，天然如此），故 Wait-ForSlot 看到的 cargo 只可能是
-    # 别人的。但 cargo-fuzz 后台 build 残留除外——加排除：命令行含本仓库 fuzz 目录。
+    # FIX 2026-08-30 白等 10h 教训：soak_tests 类 24h 长跑只占 2.4GB，旧逻辑
+    # "见 cargo 就等"让循环从 19:49 排到 05:33 一批没跑。
+    # 终版（用户拍板）：只看内存，不数进程个数——内存才是真约束；
+    # 同 target 目录的 cargo 自带文件锁排队，多一个也只是等锁不压机器。
+    # 门：空闲 ≥12GB（轻批次 2-4GB + 3GB 余量 + 缓存波动带）即走。
+    # 外部 cargo 数量仅记录用于排查，不拦截。排除自家 fuzz 残留进程。
     while ($true) {
         $cargo = Get-CimInstance Win32_Process | Where-Object {
             $_.Name -match 'cargo|rustc' -and $_.CommandLine -notmatch [regex]::Escape('pks-db\fuzz')
         }
         if (-not $cargo) { return }
-        Write-Host "[$label] waiting for cargo: $(Get-Date -Format HH:mm:ss)"
+        $freeGb = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB
+        if ($freeGb -ge 12) {
+            Write-Host "[$label] parallel-ok: ext=$(@($cargo).Count), free $([math]::Round($freeGb,1))GB"
+            return
+        }
+        Write-Host "[$label] waiting: ext=$(@($cargo).Count), free=$([math]::Round($freeGb,1))GB < 12GB"
         Start-Sleep -Seconds 15
         if ((Get-Date) -ge $deadline) { return }
     }
@@ -37,16 +46,18 @@ function Wait-ForSlot {
 
 function Run-Guarded {
     param($Label, $Command)
-    if ((Get-Date) -ge $deadline) { return }
+    # P3: 返回值语义——'SKIPPED'=门/时限未跑；整数=命令退出码。夜巡循环据此做失败落表，
+    # SKIPPED 不上报（防陈旧产物冒名当日 run）。
+    if ((Get-Date) -ge $deadline) { return 'SKIPPED' }
     Write-Host "=== $Label start: $(Get-Date -Format HH:mm:ss)"
     Wait-ForSlot $Label
-    if ((Get-Date) -ge $deadline) { return }
+    if ((Get-Date) -ge $deadline) { return 'SKIPPED' }
     $freeGb = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB
     $rounded = [math]::Round($freeGb, 1)
     Write-Host "[$Label] free mem: $rounded GB"
     if ($freeGb -lt 8) {
         Write-Host "[$Label] mem below 8GB, skip"
-        return
+        return 'SKIPPED'
     }
     $env:CARGO_BUILD_JOBS = 4
     Invoke-Expression $Command
@@ -54,105 +65,136 @@ function Run-Guarded {
     Write-Host "[$Label] exit code: $LASTEXITCODE"
     Write-Host "=== $Label done: $(Get-Date -Format HH:mm:ss)"
     Start-Sleep -Seconds 60
+    # P3: 退出码上抛（null 兜底 0——纯 PS 命令不设 $LASTEXITCODE）
+    if ($null -eq $LASTEXITCODE) { return 0 } else { return $LASTEXITCODE }
+}
+
+# ── plan42 P0: 读取外置任务清单（benches/tasks.json，UTF-8） ──────────────
+$tasksFile = Join-Path $PSScriptRoot 'tasks.json'
+if (-not (Test-Path $tasksFile)) {
+    Write-Host "FATAL: tasks.json not found: $tasksFile (plan42 P0 任务清单，不可缺)"
+    Stop-Transcript | Out-Null
+    exit 1
+}
+$manifest = Get-Content $tasksFile -Raw -Encoding UTF8 | ConvertFrom-Json
+
+# ── plan42 P2 (2026-09-05): testhub 上报钩子（表驱动 task.report / group.report_after）──
+# plan42 P3 (2026-09-05): failures 台账——任务非零退出/产物缺失/适配失败统一落表（--task-failed）。
+# CLI = cargo build --features testhub --bin testhub-report；key 落盘 testhub-data/api_key.txt
+# （教训：key 只注入进程环境会跨会话丢失）。上报失败不阻断夜巡（CLI 铁律 exit 0），transcript 兜底。
+$runId = "$(Get-Date -Format 'yyyy-MM-ddTHH:mm')-nightly"
+$gitRev = git rev-parse --short HEAD 2>$null
+if (-not $gitRev) { $gitRev = 'unknown' }
+$targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
+$reportBin = Join-Path $targetDir 'debug/testhub-report.exe'
+$testhubKeyFile = 'F:/datachain/testhub-data/api_key.txt'
+function Invoke-Report {
+    # P3: $code=Run-Guarded 返回值——'SKIPPED' 不上报（防陈旧产物冒名）；
+    # 非零=任务失败，落表 failures 台账（kind=exec）；0=正常产物上报；
+    # $null（组级 report_after 不传）= 正常产物上报，产物缺失也落表（kind=other）。
+    param($spec, $tag, $code)
+    if ($code -eq 'SKIPPED') {
+        Write-Host "[$tag] report skip: task not run"
+        return
+    }
+    if (-not (Test-Path $reportBin)) {
+        Write-Host "[$tag] report skip: bin not found ($reportBin)"
+        return
+    }
+    if (Test-Path $testhubKeyFile) {
+        $env:PKS_SERVER_API_KEY = (Get-Content $testhubKeyFile -Raw).Trim()
+    }
+    if (($null -ne $code) -and ($code -ne 0)) {
+        & $reportBin --run-id $runId --git-rev $gitRev --task "$($spec.kind)" --task-failed "exit code $code"
+        Write-Host "[$tag] report-failed exit: $LASTEXITCODE"
+        return
+    }
+    if (-not (Test-Path $spec.artifact)) {
+        & $reportBin --run-id $runId --git-rev $gitRev --task "$($spec.kind)" --task-failed "artifact missing: $($spec.artifact)" --failure-kind other
+        Write-Host "[$tag] report-failed(missing) exit: $LASTEXITCODE"
+        return
+    }
+    # P3 §九：tpch 上报成功后同步回写 DSQP 基线（7d 窗口中位数；样本下限 5 = CLI 缺省）
+    $cliArgs = @('--run-id', $runId, '--git-rev', $gitRev, '--artifact', "$($spec.kind)=$($spec.artifact)")
+    if (($spec.kind -eq 'tpch') -and ($null -ne $code) -and ($code -eq 0)) { $cliArgs += '--update-baseline' }
+    & $reportBin @cliArgs
+    Write-Host "[$tag] report exit code: $LASTEXITCODE"
+}
+
+# 组门求值：进程防撞 → 剩余时间 → 空闲内存（顺序固定，语义见 tasks.json _gate_semantics）
+function Test-GroupBlocked {
+    param($group)
+    $gate = $group.gate
+    if ($null -eq $gate) { return $false }
+    # 1. 进程防撞（通配符匹配 ProcessName）
+    if ($gate.skip_if_process) {
+        $running = Get-Process | Where-Object { $_.ProcessName -like $gate.skip_if_process }
+        if ($running) {
+            Write-Host "[$($group.name)] $($gate.process_skip_message)"
+            return $true
+        }
+    }
+    # 2. 剩余时间门（求值时实时计算，非循环入口快照）
+    if ($gate.min_minutes_left) {
+        $minutesLeft = ($deadline - (Get-Date)).TotalMinutes
+        if ($minutesLeft -le $gate.min_minutes_left) {
+            Write-Host "[$($group.name)] $($gate.time_skip_message)"
+            return $true
+        }
+    }
+    # 3. 空闲内存门（{free_gb} 占位符替换为实时值）
+    if ($gate.min_free_gb) {
+        $memNow = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB
+        if ($memNow -le $gate.min_free_gb) {
+            $showMem = [math]::Round($memNow, 1)
+            $msg = [string]$gate.mem_skip_message -replace '\{free_gb\}', $showMem
+            Write-Host "[$($group.name)] $msg"
+            return $true
+        }
+    }
+    return $false
+}
+
+# 组前置 setup（当前仅 fuzz_env：ASan DLL 部署 + LTO/STRIP 钉子；只设不重置——见文件头行为保真注释）
+function Invoke-GroupSetup {
+    param($group)
+    if (-not $group.setup) { return }
+    switch ($group.setup) {
+        'fuzz_env' {
+            # FIX 2026-08-28: cargo fuzz 需在 fuzz/ 目录用 nightly 跑；-c 指定 nightly 免依赖默认工具链
+            # FIX 2026-08-28b: ASan 动态库缺失会 STATUS_DLL_NOT_FOUND——每次 fuzz 批次前自动从 VS 复制
+            $asanSrc = 'C:/Program Files/Microsoft Visual Studio/18/Insiders/VC/Tools/MSVC/14.51.36231/bin/Hostx64/x64/clang_rt.asan_dynamic-x86_64.dll'
+            $asanDst = 'D:/pks-cache/pks-db/target/x86_64-pc-windows-msvc/release/clang_rt.asan_dynamic-x86_64.dll'
+            if ((Test-Path $asanSrc) -and -not (Test-Path $asanDst)) {
+                Copy-Item $asanSrc $asanDst -Force
+                Write-Host "asan dll deployed"
+            }
+            # 2026-08-29 护栏：nightly 08-27 起 sancov+MSVC 链接回归（LNK2001 段界标×4，
+            # 挂靠与否无关，A/B 实证）。fuzz 批整体降级为 best-effort：失败不拖垮夜巡。
+            # FIX 2026-08-31: 根因终于闭环——挂靠后根 release profile(lto=true/strip=true)
+            # 渗入 fuzz 构建，fuzz/.cargo/config.toml [env] 钉子因 workspace target-dir
+            # 统一化未生效；LTO 触发 nightly LLVM COMDAT 断言。修法=显式环境变量
+            # 覆盖（CARGO_PROFILE_RELEASE_LTO=false），已实测 v3_scan_fuzz 15.8万 runs ✓
+            $env:CARGO_PROFILE_RELEASE_LTO = "false"
+            $env:CARGO_PROFILE_RELEASE_STRIP = "none"
+        }
+        default { Write-Host "[$($group.name)] unknown setup: $($group.setup) (ignored)" }
+    }
 }
 
 while ((Get-Date) -lt $deadline) {
     Write-Host ""
     Write-Host "===== loop start: $(Get-Date -Format HH:mm:ss)"
 
-    # Round 2: module tests
-    Run-Guarded "pks-engine"   "cargo test --lib -p pks-engine -- --test-threads=2"
-    Run-Guarded "pks-executor" "cargo test --lib -p pks-executor -- --test-threads=2"
-    Run-Guarded "pks-graph"    "cargo test --lib -p pks-graph -- --test-threads=2"
-
-    # Fuzz targets (each self-stops after max_total_time)
-    # FIX 2026-08-28: cargo fuzz 需在 fuzz/ 目录用 nightly 跑；-c 指定 nightly 免依赖默认工具链
-    # FIX 2026-08-28b: ASan 动态库缺失会 STATUS_DLL_NOT_FOUND——每次 fuzz 批次前自动从 VS 复制
-    $asanSrc = 'C:/Program Files/Microsoft Visual Studio/18/Insiders/VC/Tools/MSVC/14.51.36231/bin/Hostx64/x64/clang_rt.asan_dynamic-x86_64.dll'
-    $asanDst = 'D:/pks-cache/pks-db/target/x86_64-pc-windows-msvc/release/clang_rt.asan_dynamic-x86_64.dll'
-    if ((Test-Path $asanSrc) -and -not (Test-Path $asanDst)) {
-        Copy-Item $asanSrc $asanDst -Force
-        Write-Host "asan dll deployed"
-    }
-    # 2026-08-29 护栏：nightly 08-27 起 sancov+MSVC 链接回归（LNK2001 段界标×4，
-    # 挂靠与否无关，A/B 实证）。fuzz 批整体降级为 best-effort：失败不拖垮夜巡。
-    Run-Guarded "fuzz_dsqp_json"         "cd fuzz; cargo +nightly fuzz run dsqp_json_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_wal_decode"        "cd fuzz; cargo +nightly fuzz run wal_decode_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_pax_block"         "cd fuzz; cargo +nightly fuzz run pax_block_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_filter_parse"      "cd fuzz; cargo +nightly fuzz run filter_parse_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_compact_value"     "cd fuzz; cargo +nightly fuzz run compact_value_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_bitcask_record"    "cd fuzz; cargo +nightly fuzz run bitcask_record_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_operation_fromstr" "cd fuzz; cargo +nightly fuzz run operation_fromstr_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_v3_scan"           "cd fuzz; cargo +nightly fuzz run v3_scan_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_sql_parse"         "cd fuzz; cargo +nightly fuzz run sql_parse_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_sm9_key"           "cd fuzz; cargo +nightly fuzz run sm9_key_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_auth_parse"        "cd fuzz; cargo +nightly fuzz run auth_parse_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_distributed_parse" "cd fuzz; cargo +nightly fuzz run distributed_parse_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_vector_vec0"       "cd fuzz; cargo +nightly fuzz run vector_vec0_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_config_toml"       "cd fuzz; cargo +nightly fuzz run config_toml_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_bitcask_row"       "cd fuzz; cargo +nightly fuzz run bitcask_row_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_fulltext"          "cd fuzz; cargo +nightly fuzz run fulltext_tokenize_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_spatial_pksr"      "cd fuzz; cargo +nightly fuzz run spatial_pksr_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_graph_embedding"   "cd fuzz; cargo +nightly fuzz run graph_embedding_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_approx_cache"      "cd fuzz; cargo +nightly fuzz run approx_cache_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_pax_compress"      "cd fuzz; cargo +nightly fuzz run pax_compress_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_wal_codec"         "cd fuzz; cargo +nightly fuzz run wal_codec_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_secure_record"     "cd fuzz; cargo +nightly fuzz run secure_record_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_entity_schema"     "cd fuzz; cargo +nightly fuzz run entity_schema_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_vector_quant"      "cd fuzz; cargo +nightly fuzz run vector_quant_fuzz -- -max_total_time=180; cd .."
-    Run-Guarded "fuzz_persist_codec"     "cd fuzz; cargo +nightly fuzz run persist_codec_fuzz -- -max_total_time=180; cd .."
-
-    # 混沌：failpoint 故障注入测试（journal 7 + txn_journal 3，2026-08-28）
-    Run-Guarded "failpoints_bitcask_journal" "cargo test -p pks-bitcask --features failpoints --test journal_failpoints_tests -- --test-threads=1"
-    Run-Guarded "failpoints_txn_journal"      "cargo test -p pks-bitcask --features failpoints --lib failpoints_tests -- --test-threads=2"
-    Run-Guarded "failpoints_wal_group"        "cargo test -p pks-storage --features failpoints --lib group_commit_failpoints -- --test-threads=1"
-
-    # 属性测试：executor 谓词/聚合 + auth RBAC + pax 往返（2026-08-28；集成测试路径绕开 lib-test pre-existing 错误）
-    Run-Guarded "proptest_compound_filter" "cargo test -p pks-executor --test compound_filter_proptest"
-    Run-Guarded "proptest_aggregate"       "cargo test -p pks-executor --test aggregate_proptest"
-    Run-Guarded "proptest_rbac"            "cargo test -p pks-auth --test rbac_proptest"
-    Run-Guarded "proptest_pax_roundtrip"   "cargo test -p pks-storage --test pax_roundtrip_proptest"
-    Run-Guarded "proptest_matview"         "cargo test -p pks-matview --test matview_consistency_proptest"
-    Run-Guarded "proptest_journal_replay"  "cargo test -p pks-bitcask --test journal_replay_proptest"
-    Run-Guarded "proptest_hlc"             "cargo test -p pks-distributed --features distributed --test hlc_proptest"
-    Run-Guarded "proptest_rtree"           "cargo test -p pks-spatial --test rtree_proptest"
-    Run-Guarded "proptest_approx_codec"    "cargo test -p pks-approx --test cache_codec_proptest"
-    Run-Guarded "proptest_hlc2"            "cargo test -p pks-distributed --features distributed --test hlc_proptest"
-
-    # Light benches
-    # 发射前修复 2026-08-28：全 bench 补 manual-bench（required-features 门，缺了必拒）；
-    # dispatch_performance_bench / bench_03_ai（autobenches=false 未注册）目标不存在，
-    # 分别替换为 dsqp_benchmark / datafusion_benchmark
-    Run-Guarded "bench_vector_hnsw"   "cargo bench --features manual-bench --bench vector_hnsw_bench"
-    Run-Guarded "bench_pax"           "cargo bench --features manual-bench --bench pax_benchmark"
-    Run-Guarded "bench_columnar_perf" "cargo bench --features manual-bench --bench columnar_perf_benchmark"
-    Run-Guarded "bench_dsqp"          "cargo bench --features manual-bench --bench dsqp_benchmark"
-    Run-Guarded "bench_datafusion"    "cargo bench --features manual-bench,sql-full --bench datafusion_benchmark"
-
-    # TPC-H SF=0.5 only when enough time remains before deadline
-    $minutesLeft = ($deadline - (Get-Date)).TotalMinutes
-    # 防撞门（2026-08-28 用户提醒）：同事在跑 tpch_bench（如 SF=1000）时绝不并行
-    # 发射自己的 TPC-H——同 target 目录文件锁会排队死等，且内存直接压爆。
-    $tpchRunning = Get-Process | Where-Object { $_.ProcessName -like 'tpch_bench*' }
-    if ($tpchRunning) {
-        Write-Host "tpch skipped: colleague tpch_bench running (SF=1000?), do not collide"
-    } elseif ($minutesLeft -gt 45) {
-        # 发射前修复 2026-08-28：真 SF=0.5 口径 = TPCH_SF=50（默认 0.01 只是 6 千行冒烟档）；
-        # tpch_bench required-features = manual-bench + sql-full。`$ 转义防止定义期展开
-        Run-Guarded "tpch_sf05" "`$env:TPCH_SF='50'; cargo bench --features manual-bench,sql-full --bench tpch_bench -- --nocapture; Remove-Item Env:TPCH_SF"
-    } else {
-        Write-Host "tpch skipped, less than 45 min left"
-    }
-
-    # Heavy benches, memory gate 30GB
-    $memNow = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB
-    if ($memNow -gt 30) {
-        # 发射前修复 2026-08-28：comprehensive_benchmark / million_row_benchmark 目标
-        # 全仓库不存在（历史改名遗留），删除该两腿；full_benchmark 补 manual-bench
-        Run-Guarded "bench_full"          "cargo bench --features manual-bench --bench full_benchmark"
-    } else {
-        $showMem = [math]::Round($memNow, 1)
-        Write-Host "mem $showMem GB under 30GB, skip heavy benches"
+    foreach ($group in $manifest.groups) {
+        if ((Get-Date) -ge $deadline) { break }
+        if (Test-GroupBlocked $group) { continue }
+        Invoke-GroupSetup $group
+        foreach ($task in $group.tasks) {
+            $code = Run-Guarded $task.label $task.command
+            if ($task.report) { Invoke-Report $task.report $task.label $code }
+        }
+        if ($group.report_after) { Invoke-Report $group.report_after $group.name }
     }
 
     if ((Get-Date) -lt $deadline) {

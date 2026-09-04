@@ -95,7 +95,10 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> pks_common::error:
     }
     if req.operation == DsqpOperation::Aggregate && req.aggregate.is_none() {
         return Err(pks_common::error::PksError::ValidationError(
-            "Aggregate requires aggregate spec".into(),
+            // F3（testhub e2e 20260904）：legacy "aggregate" 直发形态经
+            // build_request_legacy 不提取 aggregate spec，会走到本分支报错——
+            // 错误文案保留原子串（既有断言依赖），追加正确形态指引。
+            "Aggregate requires aggregate spec (via /dsqp use {\"operation\":\"query\",\"aggregate\":{...}}; a top-level operation:\"aggregate\" request is routed through the legacy builder which drops the aggregate spec)".into(),
         ));
     }
     // B19: data payload 大小校验，防止超大请求导致内存耗尽

@@ -1,0 +1,8 @@
+# testhub instance starter (plan42: pinned binary + dedicated data dir + port 3947).
+# NOTE: keep this file ASCII-only. powershell.exe misreads UTF-8-without-BOM Chinese
+# comments as GBK, which silently broke the $env: line below (2026-09-06 incident:
+# instance died with "PKS_SERVER_API_KEY is required").
+# Key must match F:/datachain/testhub-data/api_key.txt.
+# Preferred lifecycle tool is now benches/testhub_backup.sh (stop/copy/start/verify).
+$env:PKS_SERVER_API_KEY = 'REDACTED-read-api_key-txt'
+& 'D:\pks-cache\pks-db\target\release\pks-db.exe' --server 192.168.4.102:3947 --data-dir F:/datachain/testhub-data

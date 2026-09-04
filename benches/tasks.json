@@ -1,0 +1,131 @@
+{
+  "_doc": "pks-db 夜巡任务清单（plan42 P0 外置，2026-09-04）。nightly_watch.ps1 读取本文件表驱动执行；本文件是任务集合的唯一事实源，增删任务只改这里。",
+  "_gate_semantics": {
+    "skip_if_process": "组启动前若存在 ProcessName 匹配（通配符）的进程则跳过整组，打印 process_skip_message",
+    "min_minutes_left": "距 deadline 剩余分钟 <= 该值则跳过整组，打印 time_skip_message（求值时实时计算）",
+    "min_free_gb": "空闲内存 GB <= 该值则跳过整组，打印 mem_skip_message（支持 {free_gb} 占位符）",
+    "求值顺序": "进程防撞 → 剩余时间 → 空闲内存"
+  },
+  "_setup_semantics": {
+    "fuzz_env": "fuzz 批前置：ASan DLL 自动部署 + CARGO_PROFILE_RELEASE_LTO=false / STRIP=none（2026-08-31 根因修复）"
+  },
+  "_report_semantics": "plan42 P2 上报钩子（2026-09-05）：task 执行完若有 report 字段（kind+artifact）调 testhub-report CLI 上报 testhub 实例；组全部任务完成后若有 report_after 上报组级产物（fuzz transcript 整体解析）。kind 认 tpch|census|mutants|fuzz。CLI 铁律：失败只 WARN 不阻断夜巡（exit 0），transcript 兜底。P3（同日）：任务非零退出/产物缺失/适配失败也落表（test_runs.status=failed + failures 行，--task-failed）；任务被门跳过（SKIPPED）不上报，防陈旧产物冒名当日 run。",
+  "groups": [
+    {
+      "name": "module_tests",
+      "_comment": "Round 2: module tests",
+      "tasks": [
+        { "label": "pks-engine",   "command": "cargo test --lib -p pks-engine -- --test-threads=2" },
+        { "label": "pks-executor", "command": "cargo test --lib -p pks-executor -- --test-threads=2" },
+        { "label": "pks-graph",    "command": "cargo test --lib -p pks-graph -- --test-threads=2" }
+      ]
+    },
+    {
+      "name": "fuzz",
+      "_comment": "Fuzz targets (each self-stops after max_total_time)。cargo fuzz 需在 fuzz/ 目录用 nightly 跑；-c 指定 nightly 免依赖默认工具链。fuzz 批整体 best-effort：失败不拖垮夜巡（2026-08-29 护栏）。",
+      "setup": "fuzz_env",
+      "report_after": { "kind": "fuzz", "artifact": "benches/reports/watch_session.log" },
+      "tasks": [
+        { "label": "fuzz_dsqp_json",         "command": "cd fuzz; cargo +nightly fuzz run dsqp_json_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_wal_decode",        "command": "cd fuzz; cargo +nightly fuzz run wal_decode_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_pax_block",         "command": "cd fuzz; cargo +nightly fuzz run pax_block_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_filter_parse",      "command": "cd fuzz; cargo +nightly fuzz run filter_parse_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_compact_value",     "command": "cd fuzz; cargo +nightly fuzz run compact_value_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_bitcask_record",    "command": "cd fuzz; cargo +nightly fuzz run bitcask_record_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_operation_fromstr", "command": "cd fuzz; cargo +nightly fuzz run operation_fromstr_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_v3_scan",           "command": "cd fuzz; cargo +nightly fuzz run v3_scan_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_sql_parse",         "command": "cd fuzz; cargo +nightly fuzz run sql_parse_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_sm9_key",           "command": "cd fuzz; cargo +nightly fuzz run sm9_key_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_auth_parse",        "command": "cd fuzz; cargo +nightly fuzz run auth_parse_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_distributed_parse", "command": "cd fuzz; cargo +nightly fuzz run distributed_parse_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_vector_vec0",       "command": "cd fuzz; cargo +nightly fuzz run vector_vec0_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_config_toml",       "command": "cd fuzz; cargo +nightly fuzz run config_toml_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_bitcask_row",       "command": "cd fuzz; cargo +nightly fuzz run bitcask_row_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_fulltext",          "command": "cd fuzz; cargo +nightly fuzz run fulltext_tokenize_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_spatial_pksr",      "command": "cd fuzz; cargo +nightly fuzz run spatial_pksr_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_graph_embedding",   "command": "cd fuzz; cargo +nightly fuzz run graph_embedding_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_approx_cache",      "command": "cd fuzz; cargo +nightly fuzz run approx_cache_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_pax_compress",      "command": "cd fuzz; cargo +nightly fuzz run pax_compress_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_wal_codec",         "command": "cd fuzz; cargo +nightly fuzz run wal_codec_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_secure_record",     "command": "cd fuzz; cargo +nightly fuzz run secure_record_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_entity_schema",     "command": "cd fuzz; cargo +nightly fuzz run entity_schema_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_vector_quant",      "command": "cd fuzz; cargo +nightly fuzz run vector_quant_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_persist_codec",     "command": "cd fuzz; cargo +nightly fuzz run persist_codec_fuzz -- -max_total_time=180; cd .." },
+        { "label": "fuzz_bitcask_opseq",     "command": "cd fuzz; cargo +nightly fuzz run bitcask_opseq_fuzz -- -max_total_time=300; cd .." },
+        { "label": "fuzz_pax_opseq",         "command": "cd fuzz; cargo +nightly fuzz run pax_opseq_fuzz -- -max_total_time=300; cd .." }
+      ]
+    },
+    {
+      "name": "failpoints",
+      "_comment": "混沌：failpoint 故障注入测试（journal 7 + txn_journal 3，2026-08-28）",
+      "tasks": [
+        { "label": "failpoints_bitcask_journal", "command": "cargo test -p pks-bitcask --features failpoints --test journal_failpoints_tests -- --test-threads=1" },
+        { "label": "failpoints_txn_journal",     "command": "cargo test -p pks-bitcask --features failpoints --lib failpoints_tests -- --test-threads=2" },
+        { "label": "failpoints_wal_group",       "command": "cargo test -p pks-storage --features failpoints --lib group_commit_failpoints -- --test-threads=1" }
+      ]
+    },
+    {
+      "name": "proptest",
+      "_comment": "属性测试：executor 谓词/聚合 + auth RBAC + pax 往返（2026-08-28；集成测试路径绕开 lib-test pre-existing 错误）",
+      "tasks": [
+        { "label": "proptest_compound_filter", "command": "cargo test -p pks-executor --test compound_filter_proptest" },
+        { "label": "proptest_aggregate",       "command": "cargo test -p pks-executor --test aggregate_proptest" },
+        { "label": "proptest_rbac",            "command": "cargo test -p pks-auth --test rbac_proptest" },
+        { "label": "proptest_pax_roundtrip",   "command": "cargo test -p pks-storage --test pax_roundtrip_proptest" },
+        { "label": "proptest_matview",         "command": "cargo test -p pks-matview --test matview_consistency_proptest" },
+        { "label": "proptest_journal_replay",  "command": "cargo test -p pks-bitcask --test journal_replay_proptest" },
+        { "label": "proptest_hlc",             "command": "cargo test -p pks-distributed --features distributed --test hlc_proptest" },
+        { "label": "proptest_rtree",           "command": "cargo test -p pks-spatial --test rtree_proptest" },
+        { "label": "proptest_approx_codec",    "command": "cargo test -p pks-approx --test cache_codec_proptest" },
+        { "label": "proptest_hlc2",            "command": "cargo test -p pks-distributed --features distributed --test hlc_proptest" }
+      ]
+    },
+    {
+      "name": "light_benches",
+      "_comment": "Light benches。发射前修复 2026-08-28：全 bench 补 manual-bench（required-features 门，缺了必拒）；dispatch_performance_bench / bench_03_ai 目标不存在，替换为 dsqp_benchmark / datafusion_benchmark",
+      "tasks": [
+        { "label": "bench_vector_hnsw",   "command": "cargo bench --features manual-bench --bench vector_hnsw_bench" },
+        { "label": "bench_pax",           "command": "cargo bench --features manual-bench --bench pax_benchmark" },
+        { "label": "bench_columnar_perf", "command": "cargo bench --features manual-bench --bench columnar_perf_benchmark" },
+        { "label": "bench_dsqp",          "command": "cargo bench --features manual-bench --bench dsqp_benchmark" },
+        { "label": "bench_datafusion",    "command": "cargo bench --features manual-bench,sql-full --bench datafusion_benchmark" }
+      ]
+    },
+    {
+      "name": "tpch",
+      "_comment": "TPC-H SF=0.5 only when enough time remains。真 SF=0.5 口径 = TPCH_SF=50（默认 0.01 只是 6 千行冒烟档）；`$ 转义防止定义期展开。防撞门（2026-08-28）：同事在跑 tpch_bench（如 SF=1000）时绝不并行。perf gate 回写接线（plan41 #9，2026-09-06）：bench 后跑门禁，全绿+过四守卫才回写基线（守卫语义见 scripts/check-tpch-perf-regression.py 头注释；拒写/报红都只记日志不阻断夜巡）。",
+      "gate": {
+        "skip_if_process": "tpch_bench*",
+        "process_skip_message": "tpch skipped: colleague tpch_bench running (SF=1000?), do not collide",
+        "min_minutes_left": 45,
+        "time_skip_message": "tpch skipped, less than 45 min left"
+      },
+      "tasks": [
+        { "label": "tpch_sf05", "command": "`$env:TPCH_SF='50'; cargo bench --features manual-bench,sql-full --bench tpch_bench -- --nocapture; Remove-Item Env:TPCH_SF", "report": { "kind": "tpch", "artifact": "benches/reports/tpch_report.md" } },
+        { "label": "tpch_perf_gate", "command": "python scripts/check-tpch-perf-regression.py benches/reports/tpch_report.md --update-baseline" }
+      ]
+    },
+    {
+      "name": "heavy_benches",
+      "_comment": "Heavy benches, memory gate 30GB。发射前修复 2026-08-28：comprehensive_benchmark / million_row_benchmark 目标不存在（历史改名遗留），只保留 full_benchmark",
+      "gate": {
+        "min_free_gb": 30,
+        "mem_skip_message": "mem {free_gb} GB under 30GB, skip heavy benches"
+      },
+      "tasks": [
+        { "label": "bench_full", "command": "cargo bench --features manual-bench --bench full_benchmark" }
+      ]
+    },
+    {
+      "name": "llm_sql_gen_poc",
+      "_comment": "LLM SQL 生成 POC（plan41 P6，2026-09-04 接线）：required-features = manual-bench,llm-poc,sql-full。Key 走环境变量 STEPFUN_API_KEY（缺省时 harness 自动回退模拟 POC，不炸夜巡）；默认复用语料（LLM_REUSE_CORPUS=1）。",
+      "gate": {
+        "min_minutes_left": 30,
+        "time_skip_message": "llm_sql_gen_poc skipped, less than 30 min left"
+      },
+      "tasks": [
+        { "label": "llm_sql_gen_poc", "command": "cargo bench --features manual-bench,llm-poc,sql-full --bench llm_sql_gen_poc -- --nocapture", "report": { "kind": "census", "artifact": "target/llm-sql-gen/execution_report.json" } }
+      ]
+    }
+  ]
+}

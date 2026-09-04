@@ -153,10 +153,14 @@ impl DsqpExecutor {
         // 🟡-2: 改为 per-table 计数器（替代全局 AUTO_ID）。
         // 全局唯一由 _pks_uid 承担，id 只需单表内唯一。
         // 安全修复：只计算一次 key 并复用（原实现计算两次，浪费 ID + 检查/插入 key 不一致）。
-        let key = pk_field_name
+        // F1 注（testhub e2e 20260904）：主键为 String（如 test_runs.run_id）时
+        // as_i64()=None，键实际取自 next_auto_id——此时撞 DUPLICATE_KEY 属计数器
+        // 回退（见下方自愈），不是用户重复主键，不能直接抛给客户端。
+        let user_pk_key = pk_field_name
             .as_ref()
             .and_then(|pk| row_data.get(pk))
-            .and_then(|v| v.as_i64())
+            .and_then(|v| v.as_i64());
+        let mut key = user_pk_key
             .unwrap_or_else(|| self.next_auto_id(&req.table) as i64);
 
         // 检查主键是否已存在（仅对用户提供的主键值有意义）
@@ -164,7 +168,31 @@ impl DsqpExecutor {
             .as_ref()
             .is_some_and(|pk| row_data.contains_key(pk))
         {
-            self.ensure_pk_unique(req, pk_field_name.as_ref().unwrap(), key)?;
+            let pk_name = pk_field_name.as_ref().unwrap();
+            if let Err(e) = self.ensure_pk_unique(req, pk_name, key) {
+                // F1 自愈（testhub e2e 20260904 三轮复现）：auto_id 高水位仅在
+                // DDL 后落盘，insert 推高从不落盘；硬杀/崩溃重启后从 stale
+                // auto_id.dat 恢复的计数器可能低于 WAL 重放回来的既有行 key，
+                // next_auto_id 撞 DUPLICATE_KEY（fetch_add 单调递增故连续撞几次
+                // 后自愈，但首个碰撞请求整体失败——单次上报行丢失）。
+                // 自愈仅限"键来自 auto_id"的碰撞：扫表取实际 max(key) 推高计数器
+                // （fetch_max 单调，重复自愈安全）+ 立即持久化 auto_id.dat（防
+                // 下次重启重演），换新键重查。用户显式主键碰撞语义不变。
+                if user_pk_key.is_none() && matches!(e, PksError::DuplicateKey(_)) {
+                    // 自愈方法内完成「扫表推高 → 新键分配 → 立即落盘」——分配后落盘
+                    // 保证 dat ≥ 已用键 +1（下次重启不再撞；并发残余至多多一轮
+                    // 对请求方不可见的自愈）
+                    match self.heal_auto_id_on_collision(&req.table) {
+                        Some(new_key) => {
+                            key = new_key;
+                            self.ensure_pk_unique(req, pk_name, key)?;
+                        }
+                        None => return Err(e),
+                    }
+                } else {
+                    return Err(e);
+                }
+            }
         }
 
         let mut values = HashMap::new();
@@ -235,6 +263,37 @@ impl DsqpExecutor {
             )));
         }
         Ok(())
+    }
+
+    /// F1 自愈（testhub e2e 20260904）：auto_id 计数器与存储实际键位脱节时
+    /// （硬杀/崩溃重启后从 stale auto_id.dat 恢复，counter < WAL 重放回来的既有行 key），
+    /// 扫表取实际 max(key) 推高计数器（fetch_max 单调：并发自愈/与正常推进互不回退）
+    /// 并立即持久化 auto_id.dat（防下次重启重演）。返回 true = 已修复可重试。
+    ///
+    /// 撞键是罕见事件（仅崩溃恢复后首几次 insert），一次性 scan 代价可接受——
+    /// 与 recover_from_disk 无 auto_id 文件时的启动扫描同型（engine lib.rs 同模式）。
+    /// 落盘失败仅 warn：内存计数器已修复，落盘只影响下次重启起点，不阻断本次写入。
+    fn heal_auto_id_on_collision(&self, table: &str) -> Option<i64> {
+        let rows = match self.storage.scan(table) {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(table = %table, error = %e, "auto_id 碰撞自愈：扫表取 max(key) 失败");
+                return None;
+            }
+        };
+        let max_key = rows.iter().map(|r| r.key).max().unwrap_or(0) as u64;
+        self.recover_auto_id_for_table(table, max_key);
+        // 先分配新键再落盘：dat 记录分配后的高水位（≥ 已用键+1），下次重启不再撞。
+        // 若落盘前有并发 insert，其键必小于本键（fetch_add 全序），dat 仍覆盖——
+        // 至多下轮重启多一次对请求方不可见的自愈。
+        let key = self.next_auto_id(table) as i64;
+        tracing::info!(table = %table, max_key, new_key = key, "auto_id 碰撞自愈：计数器推高+新键已分配");
+        if let Some(ref dir) = self.persist_dir {
+            if let Err(e) = crate::executor::save_auto_id_to_file(self, dir) {
+                tracing::warn!(table = %table, error = %e, "auto_id 自愈后落盘失败（内存计数器已修复，不影响本次写入）");
+            }
+        }
+        Some(key)
     }
 
     /// 写入存储：显式事务缓冲到工作集（COMMIT 时刷盘），自动提交直接写存储。
