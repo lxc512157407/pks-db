@@ -163,6 +163,22 @@ update_match_index / advance_commit_index_multi → pub(super)。
 ③mod.rs 被 4 次中断-续跑增量拼接污染（孤儿 `}` ×2 + stats 重复）。终局：放弃
 增量修补，**从部件一次性重拼 mod.rs**——多轮中断下增量 append 不可审计。
 
+## 3.7 remote_backend.rs → remote_backend/ 目录（1715 行 → 5 文件，✅ 全绿）
+
+mod.rs(struct+pub use) / rpc.rs(NodeRpcClient 契约 + Passthrough/InMemory/LocalBackendHandle)
+/ routing.rs(路由+读安全+leader_dml) / storage_impl.rs(**StorageBackend trait impl 619 行
+整块**——trait impl 不可跨文件拆，与固有 impl 规则不同) / tests.rs(3/3 绿)。
+可见性加宽 pub(super) ×10（storage_impl → routing）。check 0 错，clippy 我的文件 0。
+新坑两枚：①body 自带 impl 开闭时再加包装行 = impl 嵌套解析炸；②`mod core` 与内建
+core crate 撞名 → 改名 routing.rs。
+
+## 3.8 附带解封：node_auth（同事 fb7f9245 落地即红）
+
+拆分验证期发现 master 在 crypto-gm（root default）下红：同事 07:10 提交的 fb7f9245
+node_auth.rs 缺 NodeId 导入 ×4 + config 先 move 后借用 E0382。最小机械修复（编译器
+suggestion 原样）单独提交 328f6d65 解封，复验责任归还原作者。clippy 余 1 条 =
+pks-hooks lib.rs doc 缩进 nit（pre-existing 非我域）。
+
 ## 6. 后续排队（下一夜窗口）
 
 1. remote_backend.rs (1715) → remote_backend/ 目录（复用 plan46 方法论四件套）
