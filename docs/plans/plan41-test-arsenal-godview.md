@@ -39,7 +39,7 @@
 | 21 | **确定性仿真（loom/shuttle）** | 🔴 0%（装饰性依赖） | **60%** | 可冲刺（§11 差距1） | **loom 0.5 在根 Cargo.toml:487 已声明、全仓零引用（2026-09-05 grep 实测）**；WAL GroupCommit/攒批窗口/OCC txn_journal 是标准靶场；plan47 挖出的 rollback phantom（§11 差距7）即典型调度敏感 bug；对标 FoundationDB Flow/TigerBeetle VOPR 的杠杆技术 |
 | 22 | **生态兼容/驱动矩阵** | 🔴 5% | **50%** | 渐进（§11 差距4） | pgwire crate 内联测试 0 条、根 tests/ 仅 smoke+dml 共 8 条（2026-09-05 实测）；JDBC/ODBC/Go 客户端零痕迹；Python SDK E2E + MCP smoke 是唯二资产；对标 CockroachDB 跑官方 psycopg/pgjdbc 套件 |
 | 23 | **OLTP 负载基准（TPC-C/YCSB 类）** | 🔴 0% | **40%** | 可冲刺（§11 差距6） | TPC-H 链路扎实但事务混合负载零资产（grep 实测仅 GOVERNANCE.md 提及）；五形态数据库的分布式/云原生形态验收刚需；plan45 台账 #1/#2 审计默认无界即 soak 维度已知缺口 |
-| 24 | **多机分布式测试** | 🔴 10% | **40%** | 渐进（§11 差距2） | 现有混沌/porcupine/恢复演练全部单机；WSL2 双节点 Raft 分区/脑裂/WAL 分叉为零；Jepsen 已转"按需"（§8）但分布式形态对外交付时此项升为准入门槛 |
+| 24 | **多机分布式测试** | 🟡 25%（`5b0dc279`） | **40%** | 渐进（§11 差距2） | 现有混沌/porcupine/恢复演练全部单机；✅ **W3 起步交付（2026-09-06 凌晨）**：`two_node_network_tests.rs` 双节点真实网络链路——同进程双 gRPC server（TCP loopback 18102/18104）+ GrpcTransport（HTTP/2+prost 序列化）出站，三场景全绿（选举往返/AppendEntries 复制落盘/majority 故障检测"1/2 拒 commit"）；WSL2 双进程隔离/网络分区注入（FaultyTransport 叠加）/WAL 分叉恢复=剩余台阶；Jepsen 已转"按需"（§8）但分布式形态对外交付时此项升为准入门槛 |
 
 **目标口径说明**（2026-09-01 增列）：
 - **可冲刺**（#4/9/10/11，2026-09-06 增 #18）：真空白、投入即产出，是"下一步做什么"的优先序——**首推 #11（SQLancer 对打，环境全备只差 pgwire DML）与 #10 接 P6**；#18 新入列：SLT 黄金语料搬运=白得百万级 oracle（§5.5，全表 ROI 最高的一刀）；
