@@ -281,3 +281,13 @@ tests.rs(9/9 绿)。外部 shared_wal::PalfLogEntry 导入方经 mod.rs pub use 
 新坑记牢：`$1` vs `\1` 同款错第 5 次——**批量改写 sed 必须先在临时文件验证再落盘**。
 另注：同事已开始在拆分产物上继续迭代（replication/snapshot.rs、shard_split/mod.rs、
 two_phase/types.rs 均出现其新脏改）——拆分结构被当作新常态接受了，plan46 使命达成。
+
+## 3.14 raft_log.rs → raft_log/ 目录（1052 行 → 4 文件，✅ 全绿）
+
+mod.rs(FsyncRequest 私有结构 + RaftLogConfig 热更新预设 + RaftLogStore struct) /
+store.rs(RaftLogStore impl 全量：open 族/fsync_loop/append/sync/term-meta/编解码/恢复/truncate + Drop) /
+state_store.rs(RaftStateStore term/voted_for 持久化) / tests.rs(9/9 绿)。
+encode_wal_entry/decode_wal_entry pub(super)（测试直调）。新坑：①BufWriter 在 std::io
+不在 std::fs；②struct 字段里的 io::/thread:: 路径依赖 mod.rs 的 use——清 imports
+时字段类型也要核；③census 子串计数把全路径引用也算进去造成假阳性（PksError 案），
+以编译器为最终事实。
