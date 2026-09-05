@@ -1,0 +1,19 @@
+{
+  "id": "a4_crm_patch_isolation",
+  "stratum": "A4",
+  "description": "PATCH 字段隔离：只改 amount 不得波及 memo（部分更新语义，出题：ZCode 交互批次）",
+  "fields": [
+    { "name": "id", "type": "I64", "primary_key": true, "nullable": false },
+    { "name": "amount", "type": "I64", "nullable": true },
+    { "name": "memo", "type": "String", "nullable": true }
+  ],
+  "steps": [
+    { "op": "insert", "data": { "id": 1, "amount": 10, "memo": "keep-me" } },
+    { "op": "update", "filters": { "id": 1 }, "data": { "amount": 20 } },
+    { "op": "select", "filters": { "id": 1 }, "verify": { "kind": "field_equals", "column": "amount", "value": 20 } },
+    { "op": "select", "filters": { "id": 1 }, "verify": { "kind": "field_equals", "column": "memo", "value": "keep-me" } },
+    { "op": "update", "filters": { "id": 1 }, "data": { "memo": "changed" } },
+    { "op": "select", "filters": { "id": 1 }, "verify": { "kind": "field_equals", "column": "memo", "value": "changed" } },
+    { "op": "select", "filters": { "id": 1 }, "verify": { "kind": "field_equals", "column": "amount", "value": 20 } }
+  ]
+}

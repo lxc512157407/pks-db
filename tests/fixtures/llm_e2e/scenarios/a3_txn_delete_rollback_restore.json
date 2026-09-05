@@ -1,0 +1,23 @@
+{
+  "id": "a4_txn_delete_rollback_restore",
+  "stratum": "A3",
+  "description": "事务内删除回滚=行恢复（删除方向的事务缓冲验证，出题：ZCode 交互批次）",
+  "fields": [
+    { "name": "id", "type": "I64", "primary_key": true, "nullable": false },
+    { "name": "amount", "type": "I64", "nullable": true },
+    { "name": "memo", "type": "String", "nullable": true }
+  ],
+  "steps": [
+    { "op": "insert", "data": [ { "id": 1, "amount": 11 }, { "id": 2, "amount": 22 } ] },
+    { "op": "begin" },
+    { "op": "delete", "filters": { "id": 1 } },
+    { "op": "rollback" },
+    { "op": "select", "filters": {}, "verify": { "kind": "row_count", "equals": 2 } },
+    { "op": "select", "filters": { "id": 1 }, "verify": { "kind": "field_equals", "column": "amount", "value": 11 } },
+    { "op": "begin" },
+    { "op": "delete", "filters": { "id": 1 } },
+    { "op": "commit" },
+    { "op": "select", "filters": {}, "verify": { "kind": "row_count", "equals": 1 } },
+    { "op": "select", "filters": {}, "verify": { "kind": "sum", "column": "amount", "equals": 22 } }
+  ]
+}

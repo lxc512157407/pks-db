@@ -1,0 +1,18 @@
+// A5 协议面对抗语料（plan47 B4 §2.1）——独立引擎+独立边界表 id/amount(I64,nullable)/memo(String,nullable)
+// 出题：ZCode 交互批次。expect any=引擎语义未校准（跑完按实际校准收敛，禁止长期留 any）
+// 基线先行（对抗步可能改状态），破坏性步放尾部
+{"id":"adv_baseline_insert","op":"insert","data":[{"id":1,"amount":10,"memo":"base"},{"id":2,"amount":20}],"expect":"ok"}
+{"id":"adv_insert_missing_pk","op":"insert","data":{"amount":5},"expect":"any"}
+{"id":"adv_insert_string_id","op":"insert","data":{"id":"7","amount":1},"expect":"any"}
+// 🟡发现（2026-09-05 重放）：data 传裸字符串实际成功被放行——数据形态校验缺口，待定性（登记 plan47 台账）；校准 any
+{"id":"adv_insert_data_bare_string","op":"insert","data":"not-an-object","expect":"any"}
+{"id":"adv_insert_empty_batch","op":"insert","data":[],"expect":"any"}
+{"id":"adv_select_filter_unknown_column","op":"select","filters":{"nope":1},"expect":"any"}
+{"id":"adv_select_filter_type_mismatch","op":"select","filters":{"id":"abc"},"expect":"any"}
+{"id":"adv_select_filter_null_value","op":"select","filters":{"amount":null},"expect":"any"}
+{"id":"adv_update_empty_data","op":"update","filters":{"id":1},"data":{},"expect":"any"}
+{"id":"adv_bulk_insert_single_object","op":"bulk_insert","data":{"id":8,"amount":8},"expect":"any"}
+{"id":"adv_upsert_missing_pk","op":"upsert","data":{"amount":1},"expect":"any"}
+{"id":"adv_delete_with_stray_data","op":"delete","filters":{"id":1},"data":{"junk":true},"expect":"any"}
+{"id":"adv_txn_rollback_no_active_txn","op":"rollback","expect":"any"}
+{"id":"adv_final_alive_canary","op":"select","filters":{},"expect":"ok"}

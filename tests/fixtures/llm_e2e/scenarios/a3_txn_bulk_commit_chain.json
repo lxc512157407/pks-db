@@ -1,0 +1,27 @@
+{
+  "id": "a4_txn_bulk_commit_chain",
+  "stratum": "A3",
+  "description": "事务链：事务内 bulk_insert 提交持久化→事务内删除提交生效（提交方向缓冲验证，出题：ZCode 交互批次）",
+  "fields": [
+    { "name": "id", "type": "I64", "primary_key": true, "nullable": false },
+    { "name": "amount", "type": "I64", "nullable": true },
+    { "name": "memo", "type": "String", "nullable": true }
+  ],
+  "steps": [
+    { "op": "insert", "data": { "id": 1, "amount": 100 } },
+    { "op": "begin" },
+    { "op": "bulk_insert", "data": [
+      { "id": 2, "amount": 200 },
+      { "id": 3, "amount": 300 },
+      { "id": 4, "amount": 400 }
+    ] },
+    { "op": "commit" },
+    { "op": "select", "filters": {}, "verify": { "kind": "row_count", "equals": 4 } },
+    { "op": "begin" },
+    { "op": "delete", "filters": { "id": 2 } },
+    { "op": "commit" },
+    { "op": "select", "filters": {}, "verify": { "kind": "row_count", "equals": 3 } },
+    { "op": "select", "filters": {}, "verify": { "kind": "sum", "column": "amount", "equals": 800 } },
+    { "op": "select", "filters": { "id": 2 }, "verify": { "kind": "row_count", "equals": 0 } }
+  ]
+}

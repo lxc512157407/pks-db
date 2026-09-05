@@ -27,7 +27,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const FIXTURE_DIR: &str = "tests/fixtures/llm_e2e";
-const KNOWN_OPS: &[&str] = &["insert", "select", "update", "delete", "upsert", "begin", "commit", "rollback"];
+const KNOWN_OPS: &[&str] = &[
+    "insert", "bulk_insert", "select", "update", "delete", "upsert", "begin", "commit", "rollback",
+];
 /// 事务控制操作：不需要表名参数（DsqpOperation 文档口径）。
 const TXN_OPS: &[&str] = &["begin", "commit", "rollback"];
 const KNOWN_EXPECT: &[&str] = &["ok", "error", "any"];
@@ -181,25 +183,41 @@ fn load_scenarios() -> Result<Vec<(PathBuf, Scenario)>, String> {
     Ok(out)
 }
 
-fn load_edge_corpus() -> Result<Vec<(String, Step)>, String> {
-    let path = fixture_dir().join("a2_protocol_edge.jsonl");
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{path:?}: {e}"))?;
-    let mut out = Vec::new();
-    for (i, line) in text.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with("//") {
-            continue;
-        }
-        let v: Value =
-            serde_json::from_str(line).map_err(|e| format!("{path:?}:{line_no}行: {e}", line_no = i + 1))?;
-        let id = v
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| format!("{path:?}:{line_no}行: 缺 id", line_no = i + 1))?;
-        out.push((id.to_string(), Step::parse(&v, id)?));
+/// 装载 fixture 目录下全部 `*.jsonl` 语料文件（每文件一个分区，独立引擎重放）。
+/// 现约定所有 jsonl 共用边界表形态 id/amount/memo——新表形态进 scenarios/*.json。
+fn load_jsonl_corpus() -> Result<Vec<(PathBuf, Vec<(String, Step)>)>, String> {
+    let dir = fixture_dir();
+    let mut files: Vec<_> = std::fs::read_dir(&dir)
+        .map_err(|e| format!("读 {dir:?} 失败: {e}"))?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().map(|x| x == "jsonl").unwrap_or(false))
+        .collect();
+    files.sort();
+    if files.is_empty() {
+        return Err(format!("{dir:?} 无 *.jsonl 语料"));
     }
-    if out.is_empty() {
-        return Err(format!("{path:?} 无语料"));
+    let mut out = Vec::new();
+    for path in files {
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("{path:?}: {e}"))?;
+        let mut entries = Vec::new();
+        for (i, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with("//") {
+                continue;
+            }
+            let v: Value = serde_json::from_str(line)
+                .map_err(|e| format!("{path:?}:{line_no}行: {e}", line_no = i + 1))?;
+            let id = v
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("{path:?}:{line_no}行: 缺 id", line_no = i + 1))?;
+            entries.push((id.to_string(), Step::parse(&v, id)?));
+        }
+        if entries.is_empty() {
+            return Err(format!("{path:?} 无语料"));
+        }
+        out.push((path, entries));
     }
     Ok(out)
 }
@@ -234,6 +252,7 @@ fn build_request(table: &str, step: &Step, txn: Option<&str>) -> DsqpRequest {
         "update" => DsqpOperation::Update,
         "delete" => DsqpOperation::Delete,
         "upsert" => DsqpOperation::Upsert,
+        "bulk_insert" => DsqpOperation::BulkInsert,
         "begin" => DsqpOperation::Begin,
         "commit" => DsqpOperation::Commit,
         "rollback" => DsqpOperation::Rollback,
@@ -400,11 +419,13 @@ fn unique_table(base: &str) -> String {
 #[test]
 fn fixture_schema_lint() {
     let scenarios = load_scenarios().expect("场景语料加载");
-    let edges = load_edge_corpus().expect("边界语料加载");
+    let jsonl = load_jsonl_corpus().expect("边界语料加载");
+    let n: usize = jsonl.iter().map(|(_, e)| e.len()).sum();
     println!(
-        "lint 通过：{} 场景 + {} 条边界语料",
+        "lint 通过：{} 场景 + {} 文件 {} 条边界语料",
         scenarios.len(),
-        edges.len()
+        jsonl.len(),
+        n
     );
 }
 
@@ -429,35 +450,40 @@ fn a4_scenarios_replay() {
     );
 }
 
-/// A2 协议面边界语料重放（--ignored）。共享一张边界表，逐条判卷。
+/// A2/A5 协议面语料重放（--ignored）。每个 *.jsonl 文件独立引擎+独立边界表。
 #[test]
 #[ignore = "plan47 B4：显式重放语料（--ignored --test-threads=1）"]
-fn a2_protocol_edge_replay() {
-    let corpus = load_edge_corpus().expect("边界语料加载");
+fn jsonl_corpus_replay() {
+    let files = load_jsonl_corpus().expect("边界语料加载");
     let fields = vec![
         ("id".to_string(), "I64".to_string(), true, false),
         ("amount".to_string(), "I64".to_string(), false, true),
         ("memo".to_string(), "String".to_string(), false, true),
     ];
-    let table = unique_table("llm_e2e_edge");
-    let db = PksDb::open_memory().expect("open_memory");
-    db.create_table(build_entity(&table, &fields)).expect("create_table");
     let rt = tokio::runtime::Runtime::new().expect("tokio");
     let mut failures = Vec::new();
-    rt.block_on(scope_principal(Some(Principal::super_admin("llm-e2e")), async {
+    let mut total = 0usize;
+    for (path, corpus) in &files {
+        total += corpus.len();
+        let table = unique_table("llm_e2e_edge");
+        let db = PksDb::open_memory().expect("open_memory");
+        db.create_table(build_entity(&table, &fields)).expect("create_table");
         let mut txn: Option<String> = None;
-        for (id, step) in &corpus {
-            if let Err(e) = run_step(&db, &table, step, id, &mut txn) {
-                failures.push(e);
+        rt.block_on(scope_principal(Some(Principal::super_admin("llm-e2e")), async {
+            for (id, step) in corpus {
+                if let Err(e) = run_step(&db, &table, step, id, &mut txn) {
+                    failures.push(format!("[{:?}] {e}", path.file_name().unwrap()));
+                }
             }
-        }
-    }));
+        }));
+    }
     assert!(
         failures.is_empty(),
         "{} 条边界语料判卷失败：\n{}",
         failures.len(),
         failures.join("\n====\n")
     );
+    println!("jsonl 语料重放通过：{} 文件 {} 用例", files.len(), total);
 }
 
 // 防止 unused 警告（Map 在 filters 构造处经由 serde 反序列化路径使用）。

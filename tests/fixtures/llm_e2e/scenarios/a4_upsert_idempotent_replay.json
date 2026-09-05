@@ -1,0 +1,21 @@
+{
+  "id": "a4_upsert_idempotent_replay",
+  "stratum": "A4",
+  "description": "幂等重放：同一 upsert 反复执行收敛到唯一行最终值（消息重复投递语义，出题：ZCode 交互批次）",
+  "fields": [
+    { "name": "id", "type": "I64", "primary_key": true, "nullable": false },
+    { "name": "amount", "type": "I64", "nullable": true },
+    { "name": "memo", "type": "String", "nullable": true }
+  ],
+  "steps": [
+    { "op": "upsert", "data": { "id": 7, "amount": 5, "memo": "evt-v1" } },
+    { "op": "upsert", "data": { "id": 7, "amount": 5, "memo": "evt-v1" } },
+    { "op": "upsert", "data": { "id": 7, "amount": 5, "memo": "evt-v1" } },
+    { "op": "select", "filters": {}, "verify": { "kind": "row_count", "equals": 1 } },
+    { "op": "select", "filters": {}, "verify": { "kind": "sum", "column": "amount", "equals": 5 } },
+    { "op": "upsert", "data": { "id": 7, "amount": 9 } },
+    { "op": "select", "filters": { "id": 7 }, "verify": { "kind": "field_equals", "column": "amount", "value": 9 } },
+    { "op": "select", "filters": { "id": 7 }, "verify": { "kind": "field_equals", "column": "memo", "value": "evt-v1" } },
+    { "op": "select", "filters": {}, "verify": { "kind": "sum", "column": "amount", "equals": 9 } }
+  ]
+}
