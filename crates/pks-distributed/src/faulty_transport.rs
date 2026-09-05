@@ -149,6 +149,8 @@ pub struct FaultyTransport {
     rng: Mutex<SeededRng>,
     /// 统计：各故障类型计数（供测试断言和诊断）
     stats: Mutex<FaultStats>,
+    /// 定向分区集合：被切断的 peer（100% 拒绝，与概率 drop 互补）
+    partitioned: Mutex<std::collections::HashSet<NodeId>>,
 }
 
 /// 故障注入统计
@@ -169,7 +171,19 @@ impl FaultyTransport {
             config: RwLock::new(config),
             rng: Mutex::new(SeededRng::new(seed)),
             stats: Mutex::new(FaultStats::default()),
+            partitioned: Mutex::new(std::collections::HashSet::new()),
         }
+    }
+
+    /// 定向分区：切断本节点到指定 peer 的全部出站消息（100% 确定性拒绝，
+    /// 与概率 drop 互补——用于模拟网络分区/脑裂场景，plan41 差距#24）。
+    pub fn cut_peer(&self, target: NodeId) {
+        self.partitioned.lock().insert(target);
+    }
+
+    /// 恢复分区：重新打通到指定 peer 的消息（分区愈合）。
+    pub fn restore_peer(&self, target: NodeId) {
+        self.partitioned.lock().remove(&target);
     }
 
     /// 获取当前故障注入统计快照
@@ -203,6 +217,12 @@ impl FaultyTransport {
         let mut stats = self.stats.lock();
         let config = self.config.read();
         stats.total_calls += 1;
+
+        // 0. 定向分区判定（最高优先级——被切 peer 100% 拒绝，不消耗 RNG）
+        if self.partitioned.lock().contains(&target) {
+            stats.dropped += 1;
+            return Err(TransportError::Unreachable(target));
+        }
 
         // 1. drop 判定（最高优先级——丢的消息不 delay/duplicate）
         if config.drop_rate > 0.0 && rng.next_f64() < config.drop_rate {
