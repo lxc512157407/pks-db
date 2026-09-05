@@ -53,6 +53,7 @@
 | B4-夜窗首判 | 23:07 树恢复（同事全部落地，脏文件 126→28），全量重放：手写 9 场景+jsonl 41 用例全绿；31 llmgen 中 10 失败→三根因修复后**40 场景+41 用例全绿**（`ff511622`）。三根因：①引擎真实防御语义未建模=**update/delete 空 filters 全表保护拒（确定性）+非空 filters delete 无论 meta 都执行（探针双证）**②校验器反向盲区（非重复插入误标 error、select 误带 error 未修正）③LLM 场景自身逻辑矛盾（删除后期待行还在）。修复：runner 加 Step.meta→RequestMeta；模拟器按实证收口四条语义；手写场景 delete 补 meta.why；llmgen 重校准回写 | ✅ 全绿 | 重放+lint 双绿（`ff511622`） |
 | 🔴-修复确认 | **rollback 点查幻影已被同事重构修复**：a3_transaction_atomicity 重放转绿；`tests/txn_rollback_pk_phantom_repro.rs` 已摘 ignore 转正式回归（`b60265d9`，同事执行），本夜复跑通过（0.31s） | ✅ 修复确认 | repro 永久回归在树，复跑绿 |
 | B4-通宵量产 | 用户睡前指示免费窗持续生成：挂无人值守链 `llm_e2e_gen --count 300 --k 5`（glm-5.3-flash 正门免费档，429 退避+即时落盘）→ 完成后自动接全量重放，日志 /tmp/overnight_{gen,replay}.log。产出与判卷结果由次日会话入库 | 🔄 运行中 | — |
+| B4-生成层二次进化 | 09-06 复盘：通宵链实锤 **glm-5.3-flash 平台 API 全夜 429（免费窗不覆盖 open.bigmodel.cn v4）**，零产出；换 glm-4-flash（常免档）后拒绝率 96%（弱模型记不住 error 步规则）。两修：①prompt 上 few-shot 完整范例；②**重复主键 error 步由模拟器确定性合成**（id 取自场景既有行，机械必然正确——规则本意由 oracle 保证，不寄望弱模型）。5 新场景过引擎重放全绿 | ✅ `703ec9cb` | selftest+全量重放绿；白天量产链（glm-4-flash count 50→自动重放）已挂 |
 | B5 | 五债门禁固化进 CI | `.github/workflows/quality.yml` 新增 `five-debt-gates` job（阻断级，纯 grep 秒级）：门1/门2 全仓口径（修正后）、门3/门4 保持 SOP 原 src/ 口径（crates/ tests/ 下有合法 unimplemented! 测试脚手架——reconciliation_tests.rs mock 方法，**全仓扩门前须先加测试脚手架豁免**）、门5 基线文件存在 | ✅ 2026-09-05 | YAML 解析验证 + 门1~5 本地全量模拟通过 |
 
 ### 2.1 B4 合并设计：多层语料 × 判卷矩阵（2026-09-05 用户拍板"类型越多越复杂越能找出自己的 bug"）
