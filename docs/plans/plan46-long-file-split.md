@@ -228,43 +228,29 @@ executor.rs(MigrationExecutor 执行) / tests.rs(13 用例零改迁——原 sup
 验证：门控 check 0 错（仅剩 sm9 base64 ×2 属在飞件）；非门控 admin 测试剩余
 失败全为同事域。
 
-## 7. 剩余超长文件全景台账（2026-09-05 08:40 口径，七拆后）
+## 7. 剩余超长文件全景台账——生产代码口径（2026-09-05 08:50，测试文件已剔除）
 
-**总量**：≥800 行 60 个 / ≥1000 行 33 个（含拆分产物中的 tests.rs——单文件单职责，非债）。
-**状态标注**：✅已拆 7 个见 §2-§3.11；CLEAN=可动；DIRTY=同事在飞禁触。
+**口径**：剔除文件名含 test / tests/ 目录的 21 个文件后，生产代码 **≥800 行共  个（CLEAN 0 + DIRTY ），其中 ≥1000 行  个**。
+已拆 ✅ 7 个见 §2-§3.11；DIRTY=同事在飞禁触，解封即按七拆方法论排队。
 
-### 7.1 CLEAN 生产代码队列（下夜主战场）
+### 7.1 CLEAN ≥1000 队列（6 个，下夜主战场）
 
-| 文件 | 行数 | 域 | 备注 |
-|:---|---:|:---|:---|
-| pks-executor/state.rs | 1383 | executor | DsqpExecutor 核心；四周全是同事 executor 脏文件，碰撞风险高，建议同事波次落定后首个动手 |
-| pks-common/storage_backend.rs | 1334 | pks-common | trait 定义文件（StorageBackend ~40 方法），trait 不可拆需专项设计 |
-| pks-common/columnar_types.rs | 1121 | pks-common | 类型定义域 |
-| pks-distributed/raft_log.rs | 1052 | distributed | ✓ 温热域首选 |
-| pks-executor/dispatch.rs | 1040 | executor | 四周脏，缓 |
-| pks-distributed/shared_wal.rs | 811 | distributed | 备选 |
-| pks-executor/admin.rs | 814 | executor | 备选 |
-| pks-storage/pax_compress/encoding.rs | 1156 | storage | plan25 同事专区，解封后可动 |
+| 文件 | 行数 | 备注 |
+|:---|---:|:---|
+| pks-executor/state.rs | 1383 | DsqpExecutor 核心；四周同事脏文件，碰撞风险缓 |
+| pks-common/storage_backend.rs | 1334 | trait 定义文件，trait 不可拆需专项设计 |
+| pks-storage/pax_compress/encoding.rs | 1156 | plan25 同事专区 |
+| pks-common/columnar_types.rs | 1121 | 类型域 |
+| pks-distributed/raft_log.rs | 1052 | ✓ 温热域首选 |
+| pks-executor/dispatch.rs | 1040 | 四周脏，缓 |
 
-### 7.2 测试文件（单一职责，低优先）
+### 7.2 CLEAN 800-1000 备选（9 个）
 
-bitcask/secure_record_bitcask_boundary_tests 1207、vector/hnsw_diskann_boundary_tests 1117、
-common/entity/entity_graph_bug_verification_tests 1103、config/round26_config_boundary_tests 1087、
-storage/tests/columnar_store_types_tests 1069、mcp/http_attack_tests 1034（本轮已修其 parse_select 债）、
-distributed/runtime/tests.rs 1068 与 hooks/adapters/tests.rs 839（拆分产物本体）、
-vector/hnsw_litune_quake_tests 831、engine/ffx_engine_boundary_tests 818、
-mcp/mcp_tools_route_tests 867、crypto/crypto_bigint_boundary_tests 859、
-distributed/integration_tests 860。
+user_registry 994(auth) / txn_journal 981(bitcask) / pax_backend/backend_impl 980(同域脏波,缓) / cypher_parser 934(graph) / admin/migration.rs 900(mcp 本夜温热) / admin.rs 814(executor) / cdc.rs 813(distributed 同事刚落地转净) / shared_wal 811(distributed) / protocol_types/operation.rs 802(pks-common)
 
-### 7.3 DIRTY 观察名单（同事在飞，禁触解封即排队）
+### 7.3 DIRTY 观察名单（ 个，解封即排队）
 
-pax_backend/pax_table_write **2177**（最大存量）、mcp/http **1846**（今晨新脏）、
-datafusion/mapping_engine **1887**、datafusion/arrow_conv **1875**、executor/audit/audit_log 1574、
-datafusion/migration_tasks 1580、datafusion/copy_engine 1450、engine/lib 1391、
-pax_io_column 1337、columnar_store/block 1315、pax_backend/mod 1306、engine/builder 1301、
-state_machine 1237、pks_provider 1231、datafusion/context 1069、pax_table_scan 1059、
-executor/select 1059、datafusion/router 1041、sql-compat/date_functions 1023、
-mcp/server/tools 857、pax_io 843。
+pax_table_write 2177（最大存量）/ mapping_engine 1887 / arrow_conv 1875 / mcp/http 1846（今晨新脏）/ migration_tasks 1580 / audit_log 1574 / copy_engine 1450 / engine lib 1391 / pax_io_column 1337 / columnar_store block 1315 / pax_backend mod 1306 / engine builder 1301 / state_machine 1237 / pks_provider 1231 / datafusion context 1069 / pax_table_scan 1059 / executor select 1059 / datafusion router 1041 / sql-compat date_functions 1023 / sql-compat translator 980 / mcp server tools 857 / pax_io 843
 
 ## 6. 后续排队（下一夜窗口）
 
