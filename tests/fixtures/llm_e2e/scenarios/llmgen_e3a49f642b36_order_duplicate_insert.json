@@ -1,0 +1,71 @@
+{
+  "id": "llmgen_e3a49f642b36_order_duplicate_insert",
+  "stratum": "A4",
+  "description": "Attempt to insert a duplicate order and expect an error",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 100,
+          "memo": "Order 1"
+        }
+      ]
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 150,
+          "memo": "Order 1 Duplicate"
+        }
+      ],
+      "expect": "error"
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 1
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "memo",
+        "value": "Order 1"
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 1
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 0
+      }
+    }
+  ]
+}

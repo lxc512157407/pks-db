@@ -1,0 +1,63 @@
+{
+  "id": "llmgen_e687a0a457f9_create_order_5",
+  "stratum": "A4",
+  "description": "Create an order, delete it, then try to update it.",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": {
+        "id": 6,
+        "amount": 600,
+        "memo": "Order 6"
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 6
+      }
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 6
+      },
+      "expect": "any"
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 0
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 0
+      }
+    }
+  ]
+}

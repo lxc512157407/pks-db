@@ -1,0 +1,112 @@
+{
+  "id": "llmgen_05a58a41929e_order_creation",
+  "stratum": "A4",
+  "description": "Create an order",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 100,
+          "memo": "Order 1 creation"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    },
+    {
+      "op": "update",
+      "filters": {},
+      "data": {
+        "memo": "Order 1 updated"
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "memo",
+        "value": "Order 1 updated"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {}
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 0
+      }
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 2,
+          "amount": 200,
+          "memo": "Order 2 creation"
+        }
+      ],
+      "expect": "error"
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 3,
+          "amount": 300,
+          "memo": "Order 3 creation"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 2
+      }
+    }
+  ]
+}

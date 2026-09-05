@@ -1,0 +1,59 @@
+{
+  "id": "llmgen_7548d4ca0e8d_order_double_insert",
+  "stratum": "A4",
+  "description": "Attempt to insert a duplicate order and expect an error.",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 100,
+          "memo": "Order 1"
+        }
+      ],
+      "expect": "ok"
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 200,
+          "memo": "Order 1"
+        }
+      ],
+      "expect": "error"
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 1
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "amount",
+        "value": 100
+      },
+      "expect": "ok"
+    }
+  ]
+}

@@ -1,0 +1,79 @@
+{
+  "id": "llmgen_88dba173319f_create_order_2",
+  "stratum": "A4",
+  "description": "Create two orders with same id and verify error on insert.",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": {
+        "id": 1,
+        "amount": 300,
+        "memo": "Order #1A"
+      }
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 1,
+        "amount": 200,
+        "memo": "Order #1B"
+      },
+      "expect": "error"
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 2,
+        "amount": 100,
+        "memo": "Order #2"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 2
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 2
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 1
+      },
+      "expect": "ok"
+    }
+  ]
+}

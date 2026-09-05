@@ -1,0 +1,84 @@
+{
+  "id": "llmgen_09712c37841d_case3",
+  "stratum": "A4",
+  "description": "Duplicate insertion and update test",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": {
+        "id": 1,
+        "amount": 100,
+        "memo": "first order"
+      }
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 1,
+        "amount": 200,
+        "memo": "second order"
+      },
+      "expect": "error"
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 1
+      },
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 1
+      },
+      "data": {
+        "amount": 150,
+        "memo": "order updated"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 1
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "memo",
+        "value": "order updated"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 1
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "amount",
+        "value": 150
+      }
+    }
+  ]
+}

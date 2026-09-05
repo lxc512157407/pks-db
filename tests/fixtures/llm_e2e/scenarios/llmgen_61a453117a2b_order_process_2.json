@@ -1,0 +1,93 @@
+{
+  "id": "llmgen_61a453117a2b_order_process_2",
+  "stratum": "A4",
+  "description": "Insert duplicate order and handle error",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 2,
+          "amount": 800,
+          "memo": "Order 2"
+        }
+      ]
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 2,
+          "amount": 900,
+          "memo": "Order 2 Duplicate"
+        }
+      ],
+      "expect": "error"
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 2
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "memo",
+        "value": "Order 2"
+      }
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 2
+      },
+      "data": {
+        "amount": 1000
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 2
+      },
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 1000
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 2
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 2
+      },
+      "verify": {
+        "kind": "row_count",
+        "equals": 0
+      }
+    }
+  ]
+}

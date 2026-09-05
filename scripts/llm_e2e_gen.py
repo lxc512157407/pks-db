@@ -31,7 +31,7 @@ FIELDS = [
     {"name": "amount", "type": "I64", "nullable": True},
     {"name": "memo", "type": "String", "nullable": True},
 ]
-OPS = ("insert", "select", "update", "delete")
+OPS = ("insert", "bulk_insert", "select", "update", "delete", "upsert", "begin", "commit", "rollback")
 KNOWN_TYPES = ("I64", "F64", "String", "Bool")
 
 PROMPT_TMPL = """你是数据库测试用例生成器。针对固定表结构生成 {k} 个互相独立的操作序列测试场景。
@@ -51,7 +51,8 @@ verify 判据（与行序无关）：{{"kind":"row_count","equals":N}} / {{"kind
 3. 禁止：时间相关、并发、行序假设、update/delete 匹配 0 行的断言（这类步骤不要写 filters 必空的 delete）。
 4. sum 列所在行 amount 不得为 null。
 5. 场景要像一个小业务流（建单→改单→撤单→对账），步骤 5~10 步。
-6. 输出裸 JSON 数组（不要 markdown 围栏、不要解释文字），元素：
+6. "expect" 只能取 "ok"、"error"、"any" 三者之一，省略即 "ok"；所有 data 里的行都必须含整数 id。
+7. 输出裸 JSON 数组（不要 markdown 围栏、不要解释文字），元素：
 {{"id":"<英文蛇形唯一id>","description":"<一句话>","steps":[...]}}
 
 表内初始无需数据，一切靠 steps 自己 insert。
@@ -70,37 +71,95 @@ def _rows_from_data(data):
 
 
 def simulate_and_fix(scenario, fixes):
-    """推演 steps，重算 verify 期望、修正 expect 语义。返回修正后 steps；不可修复抛异常。"""
-    rows = []
+    """推演 steps，重算 verify 期望、修正 expect 语义。
+
+    事务模型（dict 覆盖式，与引擎实测行为对齐）：
+    - committed: pk→row 已提交状态
+    - buffer: pk→row|None 事务内写（None=删除标记）；begin 开、commit 合并、rollback 丢弃
+    - 可见集 = committed 未被 buffer 覆盖者 + buffer 中非 None 项（读己之写）
+    - upsert 天然支持复活（buffer 覆盖 tombstone）
+    """
+    committed = {}
+    buffer = {}
+    txn = False
+
+    def visible_map():
+        out = {}
+        for pk, row in committed.items():
+            if pk not in buffer:
+                out[pk] = row
+        for pk, row in buffer.items():
+            if row is not None:
+                out[pk] = row
+        return out
+
     for i, step in enumerate(scenario.get("steps", [])):
         op = step.get("op")
         ctx = f"{scenario.get('id')}#step{i}"
-        if op == "insert":
+        if op == "begin":
+            if txn:
+                raise ValueError(f"{ctx}: 嵌套 begin 不支持")
+            txn, buffer = True, {}
+            continue
+        if op in ("commit", "rollback"):
+            if op == "commit":
+                committed.update(buffer)
+                committed = {k: v for k, v in committed.items() if v is not None}
+            buffer, txn = {}, False
+            continue
+        if op in ("insert", "bulk_insert", "upsert"):
+            vis = visible_map()
             for r in _rows_from_data(step.get("data")):
-                dup = any(row.get("id") == r.get("id") for row in rows)
-                if dup and step.get("expect") != "error":
-                    step["expect"] = "error"
-                    fixes.append(f"{ctx}: 重复主键应为 error，已修正")
-                if not dup:
-                    rows.append(dict(r))
-        elif op in ("update", "delete"):
+                pk = r.get("id")
+                dup = pk in vis
+                if op == "upsert":
+                    merged = {**vis[pk], **r} if dup else dict(r)
+                    if dup and step.get("expect") == "error":
+                        fixes.append(f"{ctx}: upsert 已存在行不应标 error，已修正为 ok")
+                    step["expect"] = "ok"
+                    if txn:
+                        buffer[pk] = merged
+                    else:
+                        committed[pk] = merged
+                    continue
+                if dup:
+                    if step.get("expect") != "error":
+                        step["expect"] = "error"
+                        fixes.append(f"{ctx}: 重复主键应为 error，已修正")
+                    continue
+                if txn:
+                    buffer[pk] = dict(r)
+                else:
+                    committed[pk] = dict(r)
+            continue
+        if op in ("update", "delete"):
             filters = step.get("filters") or {}
-            matched = [r for r in rows if _match(r, filters)]
+            vis = visible_map()
+            matched = {pk: r for pk, r in vis.items() if _match(r, filters)}
             if not matched:
-                # 0 行匹配的引擎语义（幂等成功 or 报错）未经校准——一律 any，禁止断言
                 if step.get("expect") != "any" or "verify" in step:
                     fixes.append(f"{ctx}: {op} 0 行匹配 → expect=any（去 verify）")
                 step["expect"] = "any"
                 step.pop("verify", None)
             elif op == "update":
-                for r in matched:
-                    r.update(step.get("data") or {})
-            else:  # delete：真正移除匹配行
-                drop = {id(r) for r in matched}
-                rows = [r for r in rows if id(r) not in drop]
-        elif op == "select":
+                merge = step.get("data") or {}
+                for pk, row in matched.items():
+                    merged = {**row, **merge}
+                    if txn:
+                        buffer[pk] = merged
+                    else:
+                        committed[pk] = merged
+            else:
+                for pk in matched:
+                    if txn:
+                        buffer[pk] = None
+                    else:
+                        committed.pop(pk, None)
+            continue
+        if op == "select":
             filters = step.get("filters") or {}
-            matched = [r for r in rows if _match(r, filters)]
+            vis = visible_map()
+            matched = [r for r in vis.values() if _match(r, filters)]
             verify = step.get("verify")
             if not verify:
                 raise ValueError(f"{ctx}: select 必须带 verify")
@@ -129,7 +188,6 @@ def simulate_and_fix(scenario, fixes):
                 raise ValueError(f"{ctx}: 未知 verify kind {kind}")
         else:
             raise ValueError(f"{ctx}: 未知 op {op}")
-    return scenario
 
 
 def validate_shape(scenario, require_error=False):
@@ -181,11 +239,26 @@ PROVIDERS = {
 }
 
 
-def llm_generate(provider, k, temperature=0.9):
-    cfg = PROVIDERS[provider]
+def _load_env_local(path=".env.local"):
+    """读本地未入库密钥文件（KEY=VALUE 行）；环境变量优先于文件。"""
+    p = Path(path)
+    if not p.exists():
+        return
+    for line in p.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, _, v = line.partition("=")
+            os.environ.setdefault(k.strip(), v.strip())
+
+
+def llm_generate(provider, k, temperature=0.9, model=None):
+    cfg = dict(PROVIDERS[provider])
+    _load_env_local()
     key = os.environ.get(cfg["key_env"], "")
     if not key:
-        sys.exit(f"缺 {cfg['key_env']} 环境变量（夜窗免费窗内运行）")
+        sys.exit(f"缺 {cfg['key_env']} 环境变量（或 .env.local 本地文件）")
+    if model:
+        cfg["model"] = model
     body = {
         "model": cfg["model"],
         "max_tokens": cfg["max_tokens"],
@@ -200,8 +273,31 @@ def llm_generate(provider, k, temperature=0.9):
         data=json.dumps(body).encode("utf-8"),
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
     )
-    with urllib.request.urlopen(req, timeout=180) as resp:
-        payload = json.loads(resp.read().decode("utf-8"))
+    import time
+    last_err = None
+    for attempt in range(4):  # 429/5xx 指数退避：5s/20s/60s
+        try:
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as e:
+            last_err = e
+            if e.code in (429, 500, 502, 503, 504) and attempt < 3:
+                wait = int(e.headers.get("Retry-After") or (5 * (4**attempt)))
+                print(f"  HTTP {e.code}，退避 {wait}s（第 {attempt + 1}/3 次重试）")
+                time.sleep(wait)
+                continue
+            raise
+        except urllib.error.URLError as e:
+            last_err = e
+            if attempt < 3:
+                wait = 5 * (4**attempt)
+                print(f"  网络错误，退避 {wait}s（第 {attempt + 1}/3 次重试）")
+                time.sleep(wait)
+                continue
+            raise
+    else:
+        raise RuntimeError(f"重试耗尽: {last_err}")
     text = payload["choices"][0]["message"]["content"]
     text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
     start, end = text.find("["), text.rfind("]")
@@ -282,6 +378,7 @@ def main():
     ap.add_argument("--count", type=int, default=6, help="目标场景数")
     ap.add_argument("--k", type=int, default=3, help="每次 LLM 调用生成场景数")
     ap.add_argument("--provider", choices=sorted(PROVIDERS), default="glm")
+    ap.add_argument("--model", default=None, help="覆盖 provider 默认模型（如 glm-4-flash 常免档）")
     ap.add_argument("--out", default=str(FIXTURE_SCENARIOS))
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args()
@@ -292,20 +389,26 @@ def main():
     seen = set()
     good_all, fix_all, rej = [], [], 0
     rounds = 0
-    while len(good_all) < args.count and rounds < args.count * 3:
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    while len(good_all) < args.count and rounds < args.count * 6:
         rounds += 1
         print(f"▶ 第 {rounds} 轮调用 {args.provider}（目标 {args.count}，已有 {len(good_all)}）…")
-        raw = llm_generate(args.provider, args.k)
-        good, fixes, rejected = process_batch(raw if isinstance(raw, list) else [], seen)
+        # 轮次级容错：malformed JSON/网络异常记一轮失败，继续下一轮（产出即时落盘不丢）
+        try:
+            raw = llm_generate(args.provider, args.k, model=args.model)
+            good, fixes, rejected = process_batch(raw if isinstance(raw, list) else [], seen)
+        except Exception as e:
+            print(f"  ✗ 本轮失败：{e}")
+            rej += 1
+            continue
         good_all += good
         fix_all += fixes
         rej += rejected
-    out_dir = Path(args.out)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    for sc in good_all[: args.count]:
-        path = out_dir / f"{sc['id']}.json"
-        path.write_text(json.dumps(sc, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"  ✓ 写入 {path}")
+        for sc in good:
+            path = out_dir / f"{sc['id']}.json"
+            path.write_text(json.dumps(sc, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(f"  ✓ 写入 {path.name}")
     print(f"完成：产出 {min(len(good_all), args.count)} / 拒绝 {rej} / 自动修正 {len(fix_all)} 处")
     for f in fix_all[:20]:
         print(f"  fix: {f}")

@@ -1,0 +1,66 @@
+{
+  "id": "llmgen_6924ffb10c12_order_creation_double_insert",
+  "stratum": "A4",
+  "description": "Double insert with duplicate ID",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 4,
+          "amount": 200,
+          "memo": "New order 4"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 4
+      },
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 4,
+          "amount": 300,
+          "memo": "Another new order 4"
+        }
+      ],
+      "expect": "error"
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 4
+      },
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    }
+  ]
+}

@@ -1,0 +1,87 @@
+{
+  "id": "llmgen_8b95b892dd8c_create_order_1",
+  "stratum": "A4",
+  "description": "Create an order and verify the row count.",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 500,
+          "memo": "Order 1"
+        }
+      ],
+      "expect": "ok"
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      },
+      "expect": "ok"
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 200,
+          "memo": "Order 1 - Update"
+        }
+      ],
+      "expect": "error"
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      },
+      "expect": "ok"
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 1
+      },
+      "data": {
+        "amount": 700
+      },
+      "expect": "ok"
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 1
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "amount",
+        "value": 700
+      },
+      "expect": "ok"
+    }
+  ]
+}

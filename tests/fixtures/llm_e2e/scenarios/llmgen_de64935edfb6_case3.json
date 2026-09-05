@@ -1,0 +1,66 @@
+{
+  "id": "llmgen_de64935edfb6_case3",
+  "stratum": "A4",
+  "description": "Insert duplicate id and verify error",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": {
+        "id": 3,
+        "amount": 200,
+        "memo": "first entry"
+      }
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 3,
+        "amount": 300,
+        "memo": "duplicate entry"
+      },
+      "expect": "error"
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 3
+      },
+      "expect": "ok"
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 0
+      },
+      "expect": "ok"
+    }
+  ]
+}

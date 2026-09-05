@@ -1,0 +1,50 @@
+{
+  "id": "llmgen_a0561cdf4d52_duplicate_insert",
+  "stratum": "A4",
+  "description": "Attempt to insert a duplicate primary key and expect an error.",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": {
+        "id": 1,
+        "amount": 100,
+        "memo": "Duplicate 1"
+      }
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 1,
+        "amount": 150,
+        "memo": "Duplicate 2"
+      },
+      "expect": "error"
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    }
+  ]
+}

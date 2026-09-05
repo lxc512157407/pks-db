@@ -1,0 +1,58 @@
+{
+  "id": "llmgen_a34ad0ca6a5c_create_order_002",
+  "stratum": "A4",
+  "description": "Insert two orders with the same id expecting an error",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 2,
+          "amount": 400,
+          "memo": "Order for item 2"
+        }
+      ],
+      "expect": "ok"
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 2,
+          "amount": 500,
+          "memo": "Order for item 2"
+        }
+      ],
+      "expect": "error"
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 2
+      },
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      },
+      "expect": "ok"
+    }
+  ]
+}

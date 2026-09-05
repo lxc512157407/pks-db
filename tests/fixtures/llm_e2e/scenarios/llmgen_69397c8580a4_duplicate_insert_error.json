@@ -1,0 +1,78 @@
+{
+  "id": "llmgen_69397c8580a4_duplicate_insert_error",
+  "stratum": "A4",
+  "description": "Attempt to insert a duplicate id and expect an error.",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": {
+        "id": 1,
+        "amount": 400,
+        "memo": "Order 1"
+      }
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 1,
+        "amount": 450,
+        "memo": "Order 1"
+      },
+      "expect": "error"
+    },
+    {
+      "op": "select",
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    },
+    {
+      "op": "select",
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 400
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 1
+      }
+    },
+    {
+      "op": "select",
+      "verify": {
+        "kind": "row_count",
+        "equals": 0
+      }
+    },
+    {
+      "op": "select",
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 0
+      }
+    }
+  ]
+}

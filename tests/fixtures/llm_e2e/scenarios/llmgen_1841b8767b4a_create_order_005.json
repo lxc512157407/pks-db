@@ -1,0 +1,56 @@
+{
+  "id": "llmgen_1841b8767b4a_create_order_005",
+  "stratum": "A4",
+  "description": "Insert and modify multiple orders with the same id (should result in error)",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": {
+        "id": 8,
+        "memo": "New Order 005"
+      }
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 8,
+        "memo": "Update Order 005"
+      },
+      "expect": "error"
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 8
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 8
+      },
+      "verify": {
+        "kind": "row_count",
+        "equals": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+{
+  "id": "llmgen_317ee1f25314_order_process_4",
+  "stratum": "A4",
+  "description": "Attempt to insert a duplicate id and verify the error.",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 5,
+          "amount": 400,
+          "memo": "Order for product D"
+        }
+      ]
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 5,
+          "amount": 500,
+          "memo": "Duplicate order for product D"
+        }
+      ],
+      "expect": "error"
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 5
+      },
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      },
+      "expect": "error"
+    }
+  ]
+}

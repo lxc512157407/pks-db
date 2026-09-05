@@ -1,0 +1,56 @@
+{
+  "id": "llmgen_f85e42acb7bf_insert_duplicate_id",
+  "stratum": "A4",
+  "description": "尝试插入具有重复id的行并检查错误",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 100,
+          "memo": "Order for item A"
+        }
+      ],
+      "expect": "error"
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 200,
+          "memo": "Another order with the same id"
+        }
+      ],
+      "expect": "error"
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      },
+      "expect": "ok"
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+{
+  "id": "llmgen_866bd0cf202b_create_order_4",
+  "stratum": "A4",
+  "description": "Create two orders with the same id",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 4,
+          "amount": 100,
+          "memo": "Order #4"
+        }
+      ]
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 4,
+          "amount": 200,
+          "memo": "Order #4 Duplicate"
+        }
+      ],
+      "expect": "error"
+    },
+    {
+      "op": "select",
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 4
+      },
+      "data": {
+        "amount": 150,
+        "memo": "Updated Order #4"
+      }
+    },
+    {
+      "op": "select",
+      "verify": {
+        "kind": "field_equals",
+        "column": "memo",
+        "value": "Updated Order #4"
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 4
+      }
+    },
+    {
+      "op": "select",
+      "verify": {
+        "kind": "row_count",
+        "equals": 0
+      }
+    }
+  ]
+}

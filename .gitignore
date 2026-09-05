@@ -192,3 +192,4 @@ mutants.out.*/
 
 # 编辑器配置（集中管理）
 .editorconfig
+.env.local

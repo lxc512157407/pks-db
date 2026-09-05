@@ -1,0 +1,63 @@
+{
+  "id": "llmgen_8d9f604097d5_order_flow_3",
+  "stratum": "A4",
+  "description": "Insert an order with null amount and try to update it, then delete the order.",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": null,
+          "memo": "Order with null amount"
+        }
+      ],
+      "expect": "ok"
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 1
+      },
+      "data": {
+        "amount": 300,
+        "memo": "Update failed"
+      },
+      "expect": "error"
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 1
+      },
+      "expect": "ok"
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 0
+      },
+      "expect": "ok"
+    }
+  ]
+}

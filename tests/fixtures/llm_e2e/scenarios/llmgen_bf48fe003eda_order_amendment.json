@@ -1,0 +1,82 @@
+{
+  "id": "llmgen_bf48fe003eda_order_amendment",
+  "stratum": "A4",
+  "description": "Amend an order",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 8,
+          "amount": 900,
+          "memo": "Order 8 creation"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    },
+    {
+      "op": "update",
+      "filters": {},
+      "data": {
+        "memo": "Order 8 amendment"
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "memo",
+        "value": "Order 8 amendment"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 9,
+          "amount": 1000,
+          "memo": "Order 9 creation"
+        }
+      ],
+      "expect": "error"
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 2
+      }
+    }
+  ]
+}
