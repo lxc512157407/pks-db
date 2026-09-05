@@ -27,7 +27,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const FIXTURE_DIR: &str = "tests/fixtures/llm_e2e";
-const KNOWN_OPS: &[&str] = &["insert", "select", "update", "delete"];
+const KNOWN_OPS: &[&str] = &["insert", "select", "update", "delete", "upsert", "begin", "commit", "rollback"];
+/// 事务控制操作：不需要表名参数（DsqpOperation 文档口径）。
+const TXN_OPS: &[&str] = &["begin", "commit", "rollback"];
 const KNOWN_EXPECT: &[&str] = &["ok", "error", "any"];
 const KNOWN_VERIFY: &[&str] = &["row_count", "sum", "field_equals"];
 const KNOWN_TYPES: &[&str] = &["I64", "F64", "String", "Bool"];
@@ -226,24 +228,42 @@ fn build_entity(table: &str, fields: &[(String, String, bool, bool)]) -> EntityD
     }
 }
 
-fn build_request(table: &str, step: &Step) -> DsqpRequest {
+fn build_request(table: &str, step: &Step, txn: Option<&str>) -> DsqpRequest {
+    let operation = match step.op.as_str() {
+        "select" => DsqpOperation::Select,
+        "update" => DsqpOperation::Update,
+        "delete" => DsqpOperation::Delete,
+        "upsert" => DsqpOperation::Upsert,
+        "begin" => DsqpOperation::Begin,
+        "commit" => DsqpOperation::Commit,
+        "rollback" => DsqpOperation::Rollback,
+        _ => DsqpOperation::Insert,
+    };
+    // 事务内步骤（含 commit/rollback 本身）按协议经 via 携带服务端签发的事务 ID
+    let mut via = HashMap::new();
+    if let Some(id) = txn {
+        via.insert("transaction_id".to_string(), id.to_string());
+    }
     DsqpRequest {
-        operation: match step.op.as_str() {
-            "select" => DsqpOperation::Select,
-            "update" => DsqpOperation::Update,
-            "delete" => DsqpOperation::Delete,
-            _ => DsqpOperation::Insert,
-        },
-        table: table.to_string(),
+        operation,
+        // 事务控制语句不带表名
+        table: if TXN_OPS.contains(&step.op.as_str()) { String::new() } else { table.to_string() },
         filters: step.filters.clone(),
         data: step.data.clone(),
+        via,
         ..Default::default()
     }
 }
 
-/// 执行单步并判卷。Err = 判卷失败（含期望与实际的差异）。
-fn run_step(db: &PksDb, table: &str, step: &Step, ctx: &str) -> Result<(), String> {
-    let resp = match db.execute(&build_request(table, step)) {
+/// 执行单步并判卷。`txn` = 当前活跃事务（begin 签发，commit/rollback 消费）。
+fn run_step(
+    db: &PksDb,
+    table: &str,
+    step: &Step,
+    ctx: &str,
+    txn: &mut Option<String>,
+) -> Result<(), String> {
+    let resp = match db.execute(&build_request(table, step, txn.as_deref())) {
         Ok(resp) => resp,
         // 引擎 Err = 请求被拒（如重复主键）：expect=error/any 时这正是期望结果
         Err(e) => match step.expect.as_str() {
@@ -251,6 +271,22 @@ fn run_step(db: &PksDb, table: &str, step: &Step, ctx: &str) -> Result<(), Strin
             _ => return Err(format!("{ctx}: 引擎错误 {e}")),
         },
     };
+    match step.op.as_str() {
+        // M7：事务 ID 由服务端签发，begin 从响应 data 取回
+        "begin" => {
+            *txn = resp
+                .data
+                .first()
+                .and_then(|row| row.get("transaction_id"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            if txn.is_none() {
+                return Err(format!("{ctx}: begin 成功但响应未携带 transaction_id"));
+            }
+        }
+        "commit" | "rollback" => *txn = None,
+        _ => {}
+    }
     match step.expect.as_str() {
         "ok" if resp.status != "success" => {
             return Err(format!("{ctx}: 期望成功，实际 status={} error={:?}", resp.status, resp.error));
@@ -337,8 +373,9 @@ fn run_scenario(sc: &Scenario, table: &str) -> Result<(), String> {
         .map_err(|e| format!("{}: tokio {e}", sc.id))?;
     let mut failures = Vec::new();
     rt.block_on(scope_principal(Some(Principal::super_admin("llm-e2e")), async {
+        let mut txn: Option<String> = None;
         for (i, step) in sc.steps.iter().enumerate() {
-            if let Err(e) = run_step(&db, table, step, &format!("{}#{}", sc.id, i)) {
+            if let Err(e) = run_step(&db, table, step, &format!("{}#{}", sc.id, i), &mut txn) {
                 failures.push(e);
             }
         }
@@ -408,8 +445,9 @@ fn a2_protocol_edge_replay() {
     let rt = tokio::runtime::Runtime::new().expect("tokio");
     let mut failures = Vec::new();
     rt.block_on(scope_principal(Some(Principal::super_admin("llm-e2e")), async {
+        let mut txn: Option<String> = None;
         for (id, step) in &corpus {
-            if let Err(e) = run_step(&db, &table, step, id) {
+            if let Err(e) = run_step(&db, &table, step, id, &mut txn) {
                 failures.push(e);
             }
         }

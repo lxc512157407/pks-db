@@ -1,0 +1,28 @@
+{
+  "id": "a3_transaction_atomicity",
+  "stratum": "A3",
+  "description": "事务原子性守恒：rollback 必须撤销未提交写、commit 必须持久化；upsert 双语义（存在即改/缺失即插）",
+  "fields": [
+    { "name": "id", "type": "I64", "primary_key": true, "nullable": false },
+    { "name": "amount", "type": "I64", "nullable": true },
+    { "name": "memo", "type": "String", "nullable": true }
+  ],
+  "steps": [
+    { "op": "insert", "data": [ { "id": 1, "amount": 100 }, { "id": 2, "amount": 50 } ] },
+    { "op": "begin" },
+    { "op": "insert", "data": { "id": 3, "amount": 999 } },
+    { "op": "select", "filters": { "id": 3 }, "verify": { "kind": "row_count", "equals": 1 } },
+    { "op": "rollback" },
+    { "op": "select", "filters": { "id": 3 }, "verify": { "kind": "row_count", "equals": 0 } },
+    { "op": "select", "filters": {}, "verify": { "kind": "row_count", "equals": 2 } },
+    { "op": "begin" },
+    { "op": "insert", "data": { "id": 3, "amount": 25 } },
+    { "op": "commit" },
+    { "op": "select", "filters": { "id": 3 }, "verify": { "kind": "field_equals", "column": "amount", "value": 25 } },
+    { "op": "upsert", "data": { "id": 3, "amount": 30 } },
+    { "op": "upsert", "data": { "id": 4, "amount": 10 } },
+    { "op": "select", "filters": {}, "verify": { "kind": "row_count", "equals": 4 } },
+    { "op": "select", "filters": {}, "verify": { "kind": "sum", "column": "amount", "equals": 190 } },
+    { "op": "rollback", "expect": "any" }
+  ]
+}
