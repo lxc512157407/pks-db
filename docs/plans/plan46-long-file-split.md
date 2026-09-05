@@ -302,3 +302,15 @@ column_type.rs(ColumnType/Encoding/Aggregation 元数据 + compare_values/values
 - `pub use crate::storage_backend::VarLenBuffer` 是原文件公共 API 的一部分，
   拆分时随迁 mod.rs（**原顶层 pub use 行也是 API 清点对象**，第九坑补充）。
 - 验证：pks-common check 0 错 + root check 绿 + columnar_types:: 测试门 0 失败。
+
+## 3.16 user_registry.rs → user_registry/ 目录（994 行 → 5 文件，✅ 全绿）
+
+mod.rs(数据模型 + SYS 表名常量 + UserRegistry struct + epoch 门控) / registry.rs(单例
+global + 读侧 API) / crypto.rs(argon2id + API Key 生成 + credential_hash) /
+persist.rs(校验/建表/行值/scan/写入删除原语) / tests.rs(5/5 绿)。
+pks-auth 无 crate::auth 模块——顶层文件的 super = crate 根，子模块路径一律
+crate::principal / crate::rbac / crate::RoleRegistry（首次误写 crate::auth::* 已纠）。
+跨子可见性：scan_registry_data/crypto 三 fn/RESERVED_USER_IDS pub(super)；
+bump_epoch/GLOBAL_EPOCH 经 super:: 导入。
+注：root check 当前红 5 错全部位于同事在飞的 builder.rs/engine_config.rs
+（11→12 参与类型不匹配，其重构中间态），与本次拆分无关。
