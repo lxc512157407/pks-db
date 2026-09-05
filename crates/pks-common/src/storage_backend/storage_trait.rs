@@ -1,0 +1,614 @@
+use super::columns::{ColumnarChunk, RangeHint, SealedRegionMeta};
+use super::varlen::{VarLenBuffer, values_to_compact};
+use crate::transaction::Transaction;
+use crate::value::{CompactValue, Row};
+use std::collections::HashMap;
+/// 流式列扫描的 chunk 迭代器（`scan_columns_iter` 返回值）。
+///
+/// Send 约束供物理计划跨分区并发消费（锁不跨 chunk 产出）。
+pub type ColumnarChunkIter =
+    Box<dyn Iterator<Item = crate::error::PksResult<ColumnarChunk>> + Send>;
+
+pub trait StorageBackend: Send + Sync {
+    fn as_any(&self) -> &dyn std::any::Any;
+
+    fn open(&self, path: &std::path::Path) -> crate::error::PksResult<()>;
+    fn create_table(&self, entity: &crate::entity::EntityDef) -> crate::error::PksResult<()>;
+    fn drop_table(&self, table: &str) -> crate::error::PksResult<()>;
+
+    /// 全二进制写入（核心接口）
+    fn insert_binary(
+        &self,
+        table: &str,
+        key: i64,
+        values: &[CompactValue],
+    ) -> crate::error::PksResult<()>;
+
+    /// 批量全二进制写入（核心接口）
+    fn insert_many_binary(
+        &self,
+        table: &str,
+        rows: &[(i64, &[CompactValue])],
+    ) -> crate::error::PksResult<()> {
+        for (key, values) in rows {
+            self.insert_binary(table, *key, values)?;
+        }
+        Ok(())
+    }
+
+    /// 全二进制全量替换（PUT 语义）：覆盖已有行，允许主键相同
+    ///
+    /// 默认实现转发到 `insert_binary`（对语义不区分覆盖/插入的后端/mock 等价）。
+    /// 真实存储后端（bitcask/pax）按需 override 以实现 PUT 与 INSERT 的差异。
+    fn replace_binary(
+        &self,
+        table: &str,
+        key: i64,
+        values: &[CompactValue],
+    ) -> crate::error::PksResult<()> {
+        self.insert_binary(table, key, values)
+    }
+
+    /// 批量全量替换（核心接口）
+    fn replace_many_binary(
+        &self,
+        table: &str,
+        rows: &[(i64, &[CompactValue])],
+    ) -> crate::error::PksResult<()> {
+        for (key, values) in rows {
+            self.replace_binary(table, *key, values)?;
+        }
+        Ok(())
+    }
+
+    /// JSON 兼容写入
+    fn insert(
+        &self,
+        table: &str,
+        key: i64,
+        values: std::collections::HashMap<String, serde_json::Value>,
+    ) -> crate::error::PksResult<()> {
+        self.insert_with_txn(table, key, values, None)
+    }
+
+    /// JSON 兼容全量替换（PUT 语义）
+    fn replace(
+        &self,
+        table: &str,
+        key: i64,
+        values: std::collections::HashMap<String, serde_json::Value>,
+    ) -> crate::error::PksResult<()> {
+        self.replace_with_txn(table, key, values, None)
+    }
+
+    /// 带事务归属的 JSON 写入
+    fn insert_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        values: std::collections::HashMap<String, serde_json::Value>,
+        _txn_id: Option<&str>,
+    ) -> crate::error::PksResult<()> {
+        // P4.R1：trait 默认实现无实例级 entity_graph，直接以 values 键序为字段序。
+        // 具体后端（BitcaskBackend/PaxBackend）会覆盖此方法并使用自身 entity_graph。
+        let field_names: Vec<String> = values.keys().cloned().collect();
+        let compact_values = values_to_compact(&values, &field_names);
+        self.insert_binary(table, key, &compact_values)
+    }
+
+    /// 带事务归属的 JSON 全量替换（PUT 语义）
+    fn replace_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        values: std::collections::HashMap<String, serde_json::Value>,
+        _txn_id: Option<&str>,
+    ) -> crate::error::PksResult<()> {
+        let field_names: Vec<String> = values.keys().cloned().collect();
+        let compact_values = values_to_compact(&values, &field_names);
+        self.replace_binary(table, key, &compact_values)
+    }
+
+    /// 批量 JSON 写入
+    fn insert_many(
+        &self,
+        table: &str,
+        rows: &[(i64, std::collections::HashMap<String, serde_json::Value>)],
+    ) -> crate::error::PksResult<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        // P4.R1：trait 默认实现无实例级 entity_graph，直接以首行 keys 为字段序。
+        // 具体后端会覆盖此方法并使用自身 entity_graph 保证字段顺序一致性。
+        let field_names: Vec<String> = rows[0].1.keys().cloned().collect();
+
+        let binary_rows: Vec<(i64, Vec<CompactValue>)> = rows
+            .iter()
+            .map(|(key, values)| {
+                let compact_values = values_to_compact(values, &field_names);
+                (*key, compact_values)
+            })
+            .collect();
+
+        let ptr_rows: Vec<(i64, &[CompactValue])> = binary_rows
+            .iter()
+            .map(|(k, v)| (*k, v.as_slice()))
+            .collect();
+
+        self.insert_many_binary(table, &ptr_rows)
+    }
+
+    /// 批量 JSON 全量替换（PUT 语义）
+    fn replace_many(
+        &self,
+        table: &str,
+        rows: &[(i64, std::collections::HashMap<String, serde_json::Value>)],
+    ) -> crate::error::PksResult<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let field_names: Vec<String> = rows[0].1.keys().cloned().collect();
+        let binary_rows: Vec<(i64, Vec<CompactValue>)> = rows
+            .iter()
+            .map(|(key, values)| {
+                let compact_values = values_to_compact(values, &field_names);
+                (*key, compact_values)
+            })
+            .collect();
+        let ptr_rows: Vec<(i64, &[CompactValue])> = binary_rows
+            .iter()
+            .map(|(k, v)| (*k, v.as_slice()))
+            .collect();
+        self.replace_many_binary(table, &ptr_rows)
+    }
+
+    /// 批量带事务归属的 JSON 写入（K9：executor 批量 insert 入口）
+    ///
+    /// 默认实现退化为逐条 `insert_with_txn`；支持批量 journal 的后端（BitcaskBackend）
+    /// 覆盖之以走真正的批量写入路径（单次 journal append + 批量索引/缓存更新）。
+    fn insert_many_with_txn(
+        &self,
+        table: &str,
+        rows: &[(i64, std::collections::HashMap<String, serde_json::Value>)],
+        txn_id: Option<&str>,
+    ) -> crate::error::PksResult<()> {
+        for (key, values) in rows {
+            self.insert_with_txn(table, *key, values.clone(), txn_id)?;
+        }
+        Ok(())
+    }
+
+    /// 批量带事务归属的 JSON 全量替换（PUT 语义）
+    fn replace_many_with_txn(
+        &self,
+        table: &str,
+        rows: &[(i64, std::collections::HashMap<String, serde_json::Value>)],
+        txn_id: Option<&str>,
+    ) -> crate::error::PksResult<()> {
+        for (key, values) in rows {
+            self.replace_with_txn(table, *key, values.clone(), txn_id)?;
+        }
+        Ok(())
+    }
+
+    /// 全二进制读取（核心接口）
+    fn get_raw(
+        &self,
+        table: &str,
+        key: i64,
+    ) -> crate::error::PksResult<Option<std::sync::Arc<Vec<u8>>>>;
+
+    /// JSON 兼容读取
+    fn get(&self, table: &str, key: i64) -> crate::error::PksResult<Option<std::sync::Arc<Row>>>;
+
+    /// 全二进制更新（核心接口）
+    fn update_binary(
+        &self,
+        table: &str,
+        key: i64,
+        updates: &[CompactValue],
+    ) -> crate::error::PksResult<()>;
+
+    /// JSON 兼容更新
+    fn update(
+        &self,
+        table: &str,
+        key: i64,
+        values: std::collections::HashMap<String, serde_json::Value>,
+    ) -> crate::error::PksResult<()>;
+
+    /// 带事务归属的 JSON 更新
+    fn update_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        values: std::collections::HashMap<String, serde_json::Value>,
+        _txn_id: Option<&str>,
+    ) -> crate::error::PksResult<()> {
+        self.update(table, key, values)
+    }
+
+    /// 批量更新（同表多行，每行相同字段集合）
+    ///
+    /// 默认实现退化为逐条 `update_with_txn`；支持批量写入的后端覆盖之以走
+    /// 批量读取→批量修改→一次 journal append 的快路径。
+    fn update_many_with_txn(
+        &self,
+        table: &str,
+        keys: &[i64],
+        values: &std::collections::HashMap<String, serde_json::Value>,
+        txn_id: Option<&str>,
+    ) -> crate::error::PksResult<()> {
+        for &key in keys {
+            self.update_with_txn(table, key, values.clone(), txn_id)?;
+        }
+        Ok(())
+    }
+
+    /// 原子更新
+    fn update_atomic(
+        &self,
+        table: &str,
+        key: i64,
+        atomic_data: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> crate::error::PksResult<()>;
+
+    /// 带事务归属的原子更新
+    fn update_atomic_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        atomic_data: &std::collections::HashMap<String, serde_json::Value>,
+        _txn_id: Option<&str>,
+    ) -> crate::error::PksResult<()> {
+        self.update_atomic(table, key, atomic_data)
+    }
+
+    /// 全二进制删除（核心接口）
+    fn delete_binary(&self, table: &str, key: i64) -> crate::error::PksResult<()>;
+
+    /// JSON 兼容删除
+    fn delete(&self, table: &str, key: i64) -> crate::error::PksResult<()> {
+        self.delete_with_txn(table, key, None)
+    }
+
+    /// 带事务归属的删除
+    fn delete_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        _txn_id: Option<&str>,
+    ) -> crate::error::PksResult<()> {
+        self.delete_binary(table, key)
+    }
+
+    /// 原始字节扫描（核心接口）
+    fn scan_raw(&self, table: &str) -> crate::error::PksResult<Vec<(i64, Vec<u8>)>>;
+
+    /// JSON 兼容扫描
+    fn scan(&self, table: &str) -> crate::error::PksResult<Vec<Row>>;
+
+    /// 投影扫描
+    fn scan_projected(&self, table: &str, fields: &[String]) -> crate::error::PksResult<Vec<Row>>;
+
+    /// 带过滤下推的扫描
+    fn scan_filtered(
+        &self,
+        table: &str,
+        filters: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> crate::error::PksResult<Vec<Row>>;
+
+    /// 过滤+投影组合扫描：WHERE 过滤后只组装投影列（避免读全部列）。
+    ///
+    /// 默认实现退化为 `scan_filtered`（全列），不裁列——保持正确性。
+    /// PaxBackend 覆盖此方法实现真正的列级裁剪。
+    fn scan_filtered_projected(
+        &self,
+        table: &str,
+        filters: &std::collections::HashMap<String, serde_json::Value>,
+        fields: &[String],
+    ) -> crate::error::PksResult<Vec<Row>> {
+        // 默认：先过滤全列再裁列（正确但非最优）
+        let _ = fields;
+        self.scan_filtered(table, filters)
+    }
+
+    /// 有序范围扫描
+    fn scan_range(&self, table: &str, start: i64, end: i64) -> crate::error::PksResult<Vec<Row>>;
+
+    /// 列式投影扫描（P0：SQL 读路径列直出）。
+    ///
+    /// 语义：返回 `fields` 投影列（fields 为空 = 全部列），多块时按块序返回。
+    /// 默认实现回退行路径（`scan_projected`）再按列重排——任何后端不覆写也正确，
+    /// 只是慢；PaxBackend 覆写以跳过行物化。
+    fn scan_columns(
+        &self,
+        table: &str,
+        fields: &[String],
+    ) -> crate::error::PksResult<Vec<ColumnarChunk>> {
+        let fields: Vec<String> = if fields.is_empty() {
+            // 全列：借 scan_projected 空投影回退 scan 的语义拿全列行
+            self.scan(table)?
+                .into_iter()
+                .map(|r| r.field_names)
+                .next()
+                .map(|names| (*names).clone())
+                .unwrap_or_default()
+        } else {
+            fields.to_vec()
+        };
+        if fields.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = self.scan_projected(table, &fields)?;
+        Ok(vec![ColumnarChunk::from_rows(rows, &fields)])
+    }
+
+    /// 列式投影扫描 + 块级 zone-map 剪枝（plan30）。
+    ///
+    /// **hints 是剪枝提示不是过滤承诺**：允许保守多扫（该剪不剪只是慢），
+    /// 漏扫才是错——实现方拿不准一律放行整块。值过滤权威始终在
+    /// DataFusion FilterExec，本接口只减少搬运的数据量。
+    /// 默认实现忽略 hints 直接回退 `scan_columns`——非 pax 后端零改动、永远正确。
+    fn scan_columns_pruned(
+        &self,
+        table: &str,
+        fields: &[String],
+        hints: &std::collections::HashMap<String, RangeHint>,
+    ) -> crate::error::PksResult<Vec<ColumnarChunk>> {
+        let _ = hints;
+        self.scan_columns(table, fields)
+    }
+
+    /// 仅键扫描（plan32 W2.5）：空投影（count(*) 等无列聚合）不需要任何数据列。
+    ///
+    /// 语义：返回 chunk 仅 keys 有值（columns/field_names 恒空），删除/热区
+    /// 过滤与 `scan_columns_pruned` 一致；hints 仅用于跳块（同一保守性契约：
+    /// 允许多扫，漏扫才是错）。默认实现回退 `scan` 行路径取键——任何后端
+    /// 不覆写也正确，只是慢；PaxBackend 覆写以完全跳过列 gather。
+    fn scan_keys_pruned(
+        &self,
+        table: &str,
+        hints: &std::collections::HashMap<String, RangeHint>,
+    ) -> crate::error::PksResult<Vec<ColumnarChunk>> {
+        let _ = hints;
+        let rows = self.scan(table)?;
+        Ok(vec![ColumnarChunk {
+            keys: rows.iter().map(|r| r.key).collect(),
+            columns: Vec::new(),
+            field_names: Vec::new(),
+        }])
+    }
+
+    /// 流式列扫描（plan36 S2）：逐 chunk 拉取，内存界 = 在飞 chunk 而非全表。
+    ///
+    /// 语义与 `scan_columns_pruned` 一致（fields 投影、空=全列、hints 仅剪枝
+    /// 提示），返回分区数供物理计划对齐。默认实现打包 Vec 版——任何后端不
+    /// 覆写也正确，只是失去流式性质；PaxBackend lazy 模式覆写为按需解压
+    /// 单块迭代。迭代器 Send（跨分区并发消费），锁不跨 chunk 产出。
+    fn scan_columns_iter(
+        &self,
+        table: &str,
+        fields: &[String],
+        hints: &std::collections::HashMap<String, RangeHint>,
+    ) -> crate::error::PksResult<(ColumnarChunkIter, usize)> {
+        let chunks = self.scan_columns_pruned(table, fields, hints)?;
+        let partitions = chunks.len();
+        Ok((Box::new(chunks.into_iter().map(Ok)), partitions))
+    }
+
+    /// 该表是否在流式扫描路径上（plan36 S2 lazy 模式）。
+    ///
+    /// provider 据此选择流式 plan（scan_columns_iter）而非 Vec 版一次性
+    /// gather——eager 表返回 false 走原路径，行为零变化。
+    fn has_lazy_scan(&self, _table: &str) -> bool {
+        false
+    }
+
+    /// 排序索引二分范围查找（扫描 + 数值过滤实现）
+    fn find_range_sorted(&self, _field: &str, _low: f64, _high: f64) -> Vec<u64> {
+        Vec::new()
+    }
+
+    fn count(&self, table: &str) -> crate::error::PksResult<u64>;
+
+    /// 列出当前存储后端中的表名
+    fn list_tables(&self) -> crate::error::PksResult<Vec<String>> {
+        Ok(Vec::new())
+    }
+
+    fn flush(&self) -> crate::error::PksResult<()>;
+
+    /// 应用 CAMAL 调优参数到存储引擎（运行时调整刷盘策略）
+    fn apply_camal_config(
+        &self,
+        _memtable_size: usize,
+        _batch_count: usize,
+        _flush_interval_ms: u64,
+    ) -> crate::error::PksResult<()> {
+        Ok(()) // 默认空实现
+    }
+
+    /// 设置 Region 封存阈值（bytes），供 CAMAL 调优使用
+    fn set_region_size(&self, _bytes: u64) -> crate::error::PksResult<()> {
+        Ok(()) // 默认空实现
+    }
+
+    /// 设置 GC 触发阈值（sealed region 数量），供 CAMAL 调优使用
+    fn set_gc_threshold(&self, _threshold: usize) -> crate::error::PksResult<()> {
+        Ok(()) // 默认空实现
+    }
+
+    /// 设置 Region 封存阈值（MB），供配置系统外部化使用
+    fn set_region_size_mb(&self, _mb: u64) -> crate::error::PksResult<()> {
+        Ok(()) // 默认空实现
+    }
+
+    /// 🟠-24：热切换存储加密开关（供 Dashboard 配置驱动）。
+    ///
+    /// - `enable=true` + `provider_name`：启用 SecureRecord 加密
+    /// - `enable=false`：关闭加密，后续写入明文（旧密文仍可读取）
+    /// - 默认空实现（不支持加密的后端忽略）
+    fn set_encryption(&self, _enable: bool, _provider_name: &str) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+
+    /// 🟠-24：读取当前加密是否启用（供 export_config 导出实际生效值）
+    fn get_encryption_enabled(&self) -> bool {
+        false
+    }
+
+    /// 🟠-24：读取当前加密 provider 名称（供 export_config 导出）
+    fn get_crypto_provider(&self) -> String {
+        "gmcrypto".to_string()
+    }
+
+    /// 热切换 LZ4 值压缩开关（供 Dashboard 配置驱动）。
+    fn set_compression(&self, _enable: bool) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+
+    /// 读取压缩是否启用
+    fn get_compression_enabled(&self) -> bool {
+        false
+    }
+
+    /// 设置 Journal 刷盘间隔（毫秒），供配置系统外部化使用
+    fn set_flush_interval_ms(&self, _ms: u64) -> crate::error::PksResult<()> {
+        Ok(()) // 默认空实现
+    }
+
+    /// 设置 bitcask 写批缓冲上限（KB），供配置系统外部化使用
+    /// （2026-09-05 [bitcask].batch_buffer_kb 接线）。默认空实现（非 bitcask
+    /// 后端无批缓冲概念）；CAMAL 调参器激活后仍拥有运行时覆盖权。
+    fn set_batch_buffer_kb(&self, _kb: u64) -> crate::error::PksResult<()> {
+        Ok(()) // 默认空实现
+    }
+
+    /// 读取当前 Region 封存阈值（MB），供 export_config 导出实际生效配置
+    fn get_region_size_mb(&self) -> u64 {
+        0 // 默认实现返回 0，表示后端未跟踪此参数
+    }
+
+    /// 读取当前 Journal 刷盘间隔（毫秒）
+    fn get_flush_interval_ms(&self) -> u64 {
+        0
+    }
+
+    /// 读取当前 GC 触发阈值（sealed region 数量）
+    fn get_gc_threshold(&self) -> usize {
+        0
+    }
+
+    /// PITR 时间旅行扫描：回放 WAL 到 `as_of_lsn`（含），返回 `table` 在该 LSN 时刻的状态。
+    ///
+    /// 语义（AS OF）：只回放 `entry.lsn <= as_of_lsn` 的记录，按 Insert/Update/Delete
+    /// 重建目标表在那一刻的完整行集合。供 `SELECT ... AS OF LSN <n>` 使用。
+    ///
+    /// 默认不支持（返回 Err）；具体后端按需 override。WAL 未启用时也返回 Err。
+    fn pitr_scan_as_of(&self, _table: &str, _as_of_lsn: u64) -> crate::error::PksResult<Vec<Row>> {
+        Err(crate::error::PksError::Internal(
+            "PITR AS OF not supported by this backend".into(),
+        ))
+    }
+
+    /// 事务操作
+    fn begin(&self, txn_id: &str) -> crate::error::PksResult<Transaction>;
+    fn commit(&self, txn_id: &str) -> crate::error::PksResult<()>;
+    fn rollback(&self, txn_id: &str) -> crate::error::PksResult<()>;
+
+    /// P4.R1：注入实例级 entity_graph，让 storage 层与 PksDb 共享同一份注册表。
+    ///
+    /// 默认空实现（不关心 entity 的后端无需覆盖）。
+    /// BitcaskBackend/PaxBackend 覆盖此方法，将传入的 Arc 存储到自身字段，
+    /// 使 create_table 写入的 schema 在存储层可见（修复 entity_graph 不同步问题）。
+    fn inject_entity_graph(
+        &self,
+        _entity_graph: std::sync::Arc<dashmap::DashMap<String, crate::entity::EntityDef>>,
+    ) {
+        // 默认空实现
+    }
+
+    /// 表 schema 是否含指定字段（归属章/RLS 判定用；注入 entity_graph 的后端覆写）。
+    ///
+    /// 默认 `false`（无 schema 概念的后端 = 无归属列，跳过盖章/过滤）。
+    fn table_has_field(&self, _table: &str, _field: &str) -> bool {
+        false
+    }
+
+    /// D3：注入实例级 CAMAL 调优缓存（默认空；BitcaskBackend 转发给 PksEngine，
+    /// 消除多实例下调优参数跨实例串扰）。
+    fn set_camal_cache(&self, _cache: std::sync::Arc<crate::storage_config::CamalParamsCache>) {
+        // 默认空实现
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Phase 2: 跨分片 2PC 事务扩展
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// 检测操作是否需要跨分片 2PC
+    ///
+    /// - 默认实现：返回 `Ok(false)`（单分片后端无需 2PC）
+    /// - `RemoteShardBackend` 覆盖：查询 `TwoPhaseCoordinator::needs_two_phase()`
+    fn needs_two_phase(&self, _ops: &[(String, i64)]) -> crate::error::PksResult<bool> {
+        Ok(false)
+    }
+
+    /// 2PC Prepare 阶段：在所有参与者上打开事务
+    ///
+    /// - 默认实现：空操作（单分片后端无需 2PC）
+    /// - `RemoteShardBackend` 覆盖：通过 `TwoPhaseCoordinator` 并行 prepare 所有分片
+    ///
+    /// 调用方应在 `begin(txn_id)` 之后、执行 DML 之前调用。
+    fn prepare_two_phase(
+        &self,
+        _txn_id: &str,
+        _ops: &[(String, i64)],
+    ) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+
+    /// 2PC Commit 阶段：向所有参与者发送提交决定
+    ///
+    /// - 默认实现：空操作（单分片后端用普通 `commit()` 即可）
+    /// - `RemoteShardBackend` 覆盖：通过 `TwoPhaseCoordinator` 并行 commit 所有分片
+    fn commit_two_phase(&self, _txn_id: &str) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+
+    /// 2PC Rollback 阶段：向所有参与者发送中止决定
+    ///
+    /// - 默认实现：空操作（单分片后端用普通 `rollback()` 即可）
+    /// - `RemoteShardBackend` 覆盖：通过 `TwoPhaseCoordinator` 并行 rollback 所有分片
+    fn rollback_two_phase(&self, _txn_id: &str) -> crate::error::PksResult<()> {
+        Ok(())
+    }
+
+    /// 🟠-23：返回指定表的已封印 Region 元数据（供 filter_optimizer 做区域级裁剪）。
+    ///
+    /// - 默认实现：返回空 Vec（不支持 Region 裁剪的后端，如 PaxBackend/MemoryBackend）
+    /// - `BitcaskBackend` 覆盖：从 `PksEngine` 的 RegionManager 提取已封印 Region 的
+    ///   FieldZoneMap，转换为 `SealedRegionMeta` 返回。
+    /// - executor 调用 `build_filter_context` + `FilterOptimizer::filter` 后，
+    ///   得到候选 Region ID 列表，用于加速范围/等值扫描。
+    fn sealed_region_metas(&self, _table: &str) -> crate::error::PksResult<Vec<SealedRegionMeta>> {
+        Ok(Vec::new())
+    }
+
+    /// 🟠-23：在指定候选 Region 集合上执行过滤扫描（scan_filtered 的区域裁剪版）。
+    ///
+    /// - 默认实现：退化为全表 `scan_filtered`（不裁剪，保持正确性）
+    /// - `BitcaskBackend` 覆盖：使用 `engine.for_each_value_in_regions` 只扫描候选 Region，
+    ///   跳过被 ZoneMap 裁剪掉的 Region，减少 I/O。
+    /// - `candidate_region_ids` 为空时返回空结果（调用方负责传入合理候选集）。
+    fn scan_filtered_in_regions(
+        &self,
+        table: &str,
+        filters: &std::collections::HashMap<String, serde_json::Value>,
+        candidate_region_ids: &[u32],
+    ) -> crate::error::PksResult<Vec<Row>> {
+        // 默认：忽略 region 裁剪，退化为全表过滤扫描
+        let _ = candidate_region_ids;
+        self.scan_filtered(table, filters)
+    }
+}
