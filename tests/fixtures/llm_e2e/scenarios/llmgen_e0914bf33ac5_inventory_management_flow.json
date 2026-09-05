@@ -1,0 +1,80 @@
+{
+  "id": "llmgen_e0914bf33ac5_inventory_management_flow",
+  "stratum": "A4",
+  "description": "库存入库→出库→查询库存",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 100,
+          "memo": "Inventory 1"
+        }
+      ]
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 2,
+          "amount": 200,
+          "memo": "Inventory 2"
+        }
+      ]
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 1
+      },
+      "data": {
+        "amount": 150
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 2
+      },
+      "meta": {
+        "why": "inventory_out"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 150
+      }
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 1,
+        "amount": 1
+      },
+      "expect": "error"
+    }
+  ]
+}

@@ -1,0 +1,90 @@
+{
+  "id": "llmgen_c0f912c442d0_payment_processing_flow",
+  "stratum": "A4",
+  "description": "付款请求→处理付款→退款→对账",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 2,
+          "amount": 500,
+          "memo": "payment1"
+        }
+      ]
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 2
+      },
+      "data": {
+        "amount": 450
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 2
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "amount",
+        "value": 450
+      }
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 2,
+        "amount": -50,
+        "memo": "refund1"
+      },
+      "expect": "error"
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 2
+      },
+      "meta": {
+        "why": "cancel_payment"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 0
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+{
+  "id": "llmgen_808734286214_order_modification",
+  "stratum": "A4",
+  "description": "修改订单金额",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 2,
+          "amount": 300,
+          "memo": "order2"
+        }
+      ]
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 2
+      },
+      "data": {
+        "amount": 700
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 2
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "amount",
+        "value": 700
+      }
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 2,
+        "amount": 1
+      },
+      "expect": "error"
+    }
+  ]
+}

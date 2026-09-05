@@ -1,0 +1,61 @@
+{
+  "id": "llmgen_e51cb1266948_inventory_management_flow",
+  "stratum": "A4",
+  "description": "库存增加→库存减少→库存查询",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 3,
+          "amount": 400,
+          "memo": "inventory1"
+        }
+      ]
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 3
+      },
+      "data": {
+        "amount": 350
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 350
+      }
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 3,
+        "amount": 1
+      },
+      "expect": "error"
+    }
+  ]
+}

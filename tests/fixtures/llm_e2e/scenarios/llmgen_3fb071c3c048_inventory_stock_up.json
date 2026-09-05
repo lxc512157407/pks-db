@@ -1,0 +1,92 @@
+{
+  "id": "llmgen_3fb071c3c048_inventory_stock_up",
+  "stratum": "A4",
+  "description": "库存增加→更新库存信息→库存减少→核对库存",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 200,
+          "memo": "stock_initial"
+        }
+      ]
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 1
+      },
+      "data": {
+        "amount": 250
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 1
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "amount",
+        "value": 250
+      }
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 1
+      },
+      "data": {
+        "amount": 200
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 1
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "amount",
+        "value": 200
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 200
+      }
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 1,
+        "amount": 1
+      },
+      "expect": "error"
+    }
+  ]
+}

@@ -1,0 +1,99 @@
+{
+  "id": "llmgen_870e31be469a_order_cancellation_flow",
+  "stratum": "A4",
+  "description": "创建订单→取消订单→再次创建订单→修改订单",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 3,
+          "amount": 400,
+          "memo": "Order to Cancel"
+        }
+      ]
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 3
+      },
+      "meta": {
+        "why": "cancel_order"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 0
+      }
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 3,
+          "amount": 500,
+          "memo": "New Order"
+        }
+      ]
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 3
+      },
+      "data": {
+        "amount": 550
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 3
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "amount",
+        "value": 550
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 550
+      }
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 3,
+        "amount": 1
+      },
+      "expect": "error"
+    }
+  ]
+}

@@ -1,0 +1,100 @@
+{
+  "id": "llmgen_ba9617b0eecb_order_update_flow",
+  "stratum": "A4",
+  "description": "订单创建→修改订单备注→订单修改金额→订单完成",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 2,
+          "amount": 300,
+          "memo": "order2"
+        }
+      ]
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 2
+      },
+      "data": {
+        "memo": "updated_order2"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 2
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "memo",
+        "value": "updated_order2"
+      }
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 2
+      },
+      "data": {
+        "amount": 400
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 2
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "amount",
+        "value": 400
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 400
+      }
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 2,
+        "amount": 1
+      },
+      "expect": "error"
+    }
+  ]
+}

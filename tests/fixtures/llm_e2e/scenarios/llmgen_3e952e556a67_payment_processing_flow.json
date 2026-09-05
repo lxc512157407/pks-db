@@ -1,0 +1,64 @@
+{
+  "id": "llmgen_3e952e556a67_payment_processing_flow",
+  "stratum": "A4",
+  "description": "订单创建→支付订单→查询订单",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 3,
+          "amount": 400,
+          "memo": "pending_payment"
+        }
+      ]
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 3
+      },
+      "data": {
+        "amount": 400,
+        "memo": "completed_payment"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 3
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "memo",
+        "value": "completed_payment"
+      }
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 3,
+        "amount": 1
+      },
+      "expect": "error"
+    }
+  ]
+}

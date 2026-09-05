@@ -1,0 +1,61 @@
+{
+  "id": "llmgen_c357dd104719_order_creation_flow",
+  "stratum": "A4",
+  "description": "订单创建→修改订单→对账",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 500,
+          "memo": "order1"
+        }
+      ]
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 1
+      },
+      "data": {
+        "amount": 600
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 600
+      }
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 1,
+        "amount": 1
+      },
+      "expect": "error"
+    }
+  ]
+}

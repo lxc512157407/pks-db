@@ -1,0 +1,94 @@
+{
+  "id": "llmgen_cafdfef414e2_exchange_flow",
+  "stratum": "A4",
+  "description": "商品换货→确认收货→评价",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 3,
+          "amount": 150,
+          "memo": "Exchange for item C"
+        }
+      ]
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 3
+      },
+      "data": {
+        "amount": 200
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 3
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "amount",
+        "value": 200
+      }
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 3,
+          "amount": 0,
+          "memo": "Received item C"
+        }
+      ],
+      "expect": "error"
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 200
+      }
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 3,
+          "amount": 0,
+          "memo": "Rating for item C"
+        }
+      ],
+      "expect": "error"
+    }
+  ]
+}

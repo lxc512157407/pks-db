@@ -1,0 +1,88 @@
+{
+  "id": "llmgen_1781bacd763b_inventory_update_flow",
+  "stratum": "A4",
+  "description": "库存更新→修改库存数量→库存盘点→核对库存总数",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 3,
+          "amount": 10,
+          "memo": "Initial Inventory"
+        }
+      ]
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 3
+      },
+      "data": {
+        "amount": 5
+      }
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 4,
+          "amount": 5,
+          "memo": "Inventory Adjustment"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 10
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 3
+      },
+      "meta": {
+        "why": "inventory_reconciliation"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 4,
+        "amount": 1
+      },
+      "expect": "error"
+    }
+  ]
+}

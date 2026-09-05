@@ -1,0 +1,99 @@
+{
+  "id": "llmgen_98743b75bbd4_service_request_flow",
+  "stratum": "A4",
+  "description": "服务请求→服务处理→服务反馈→服务对账",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 4,
+          "amount": 300,
+          "memo": "service1"
+        }
+      ]
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 4
+      },
+      "data": {
+        "amount": 250
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 4
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "amount",
+        "value": 250
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 4
+      },
+      "meta": {
+        "why": "close_service"
+      }
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 5,
+          "amount": 150,
+          "memo": "service2"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 150
+      }
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 5,
+        "amount": 1
+      },
+      "expect": "error"
+    }
+  ]
+}

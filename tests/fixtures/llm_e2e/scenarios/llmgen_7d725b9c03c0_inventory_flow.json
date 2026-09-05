@@ -1,0 +1,94 @@
+{
+  "id": "llmgen_7d725b9c03c0_inventory_flow",
+  "stratum": "A4",
+  "description": "库存录入→修改库存→删除库存→核对库存数量",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 5,
+          "amount": 500,
+          "memo": "stock_1"
+        },
+        {
+          "id": 6,
+          "amount": 600,
+          "memo": "stock_2"
+        }
+      ]
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 5,
+        "amount": 1
+      },
+      "expect": "error"
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 5
+      },
+      "data": {
+        "amount": 550
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 5
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "amount",
+        "value": 550
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 6
+      },
+      "meta": {
+        "why": "remove_stock"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 550
+      }
+    }
+  ]
+}

@@ -1,0 +1,94 @@
+{
+  "id": "llmgen_91c4c94fa0b4_accounting_flow",
+  "stratum": "A4",
+  "description": "账目录入→修改账目→删除账目→核对账目总额",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 3,
+          "amount": 300,
+          "memo": "expense_1"
+        },
+        {
+          "id": 4,
+          "amount": 400,
+          "memo": "expense_2"
+        }
+      ]
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 3,
+        "amount": 1
+      },
+      "expect": "error"
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 3
+      },
+      "data": {
+        "amount": 350
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 3
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "amount",
+        "value": 350
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 4
+      },
+      "meta": {
+        "why": "cancel_expense"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 350
+      }
+    }
+  ]
+}
