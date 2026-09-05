@@ -1,5 +1,5 @@
 mod null_mask_tests {
-    use super::{ChunkColumn, NullMask};
+    use super::super::{ChunkColumn, NullMask};
     use crate::value::CompactValue;
     use std::sync::Arc;
 

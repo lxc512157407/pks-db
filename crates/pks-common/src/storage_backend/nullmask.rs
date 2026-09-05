@@ -1,4 +1,5 @@
 use std::sync::OnceLock;
+#[derive(Debug, Clone, Default)]
 pub struct NullMask {
     bits: Vec<bool>,
     null_count: OnceLock<usize>,
