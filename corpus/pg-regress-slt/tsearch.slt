@@ -1,0 +1,2738 @@
+# Converted from PostgreSQL regress: tsearch.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+\getenv abs_srcdir PG_ABS_SRCDIR
+SELECT oid, prsname
+FROM pg_ts_parser
+WHERE prsnamespace = 0 OR prsstart = 0 OR prstoken = 0 OR prsend = 0 OR
+      prslextype = 0;
+
+statement ok
+SELECT oid, dictname
+FROM pg_ts_dict
+WHERE dictnamespace = 0 OR dictowner = 0 OR dicttemplate = 0;
+
+statement ok
+SELECT oid, tmplname
+FROM pg_ts_template
+WHERE tmplnamespace = 0 OR tmpllexize = 0;  -- tmplinit is optional
+SELECT oid, cfgname
+FROM pg_ts_config
+WHERE cfgnamespace = 0 OR cfgowner = 0 OR cfgparser = 0;
+
+statement ok
+SELECT mapcfg, maptokentype, mapseqno
+FROM pg_ts_config_map
+WHERE mapcfg = 0 OR mapdict = 0;
+
+statement ok
+SELECT * FROM
+  ( SELECT oid AS cfgid, (ts_token_type(cfgparser)).tokid AS tokid
+    FROM pg_ts_config ) AS tt
+RIGHT JOIN pg_ts_config_map AS m
+    ON (tt.cfgid=m.mapcfg AND tt.tokid=m.maptokentype)
+WHERE
+    tt.cfgid IS NULL OR tt.tokid IS NULL;
+
+statement ok
+CREATE TABLE test_tsvector(
+	t text,
+	a tsvector
+);
+
+statement ok
+\set filename :abs_srcdir '/data/tsearch.data'
+COPY test_tsvector FROM :'filename';
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wr|qh';
+----
+158
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wr&qh';
+----
+17
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'eq&yt';
+----
+6
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'eq|yt';
+----
+98
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '(eq&yt)|(wr&qh)';
+----
+23
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '(eq|yt)&(wr|qh)';
+----
+39
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'w:*|q:*';
+----
+494
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ any ('{wr,qh}');
+----
+158
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'no_such_lexeme';
+----
+0
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!no_such_lexeme';
+----
+508
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'pl <-> yh';
+----
+1
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'yh <-> pl';
+----
+0
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'qe <2> qt';
+----
+1
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!pl <-> yh';
+----
+3
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!pl <-> !yh';
+----
+432
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!yh <-> pl';
+----
+1
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!qe <2> qt';
+----
+6
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!(pl <-> yh)';
+----
+507
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!(yh <-> pl)';
+----
+508
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!(qe <2> qt)';
+----
+507
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wd:A';
+----
+56
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wd:D';
+----
+58
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!wd:A';
+----
+452
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!wd:D';
+----
+450
+
+statement ok
+create index wowidx on test_tsvector using gist (a);
+
+statement ok
+SET enable_seqscan=OFF;
+
+statement ok
+SET enable_indexscan=ON;
+
+statement ok
+SET enable_bitmapscan=OFF;
+
+statement ok
+explain (costs off) SELECT count(*) FROM test_tsvector WHERE a @@ 'wr|qh';
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wr|qh';
+----
+158
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wr&qh';
+----
+17
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'eq&yt';
+----
+6
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'eq|yt';
+----
+98
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '(eq&yt)|(wr&qh)';
+----
+23
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '(eq|yt)&(wr|qh)';
+----
+39
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'w:*|q:*';
+----
+494
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ any ('{wr,qh}');
+----
+158
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'no_such_lexeme';
+----
+0
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!no_such_lexeme';
+----
+508
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'pl <-> yh';
+----
+1
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'yh <-> pl';
+----
+0
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'qe <2> qt';
+----
+1
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!pl <-> yh';
+----
+3
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!pl <-> !yh';
+----
+432
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!yh <-> pl';
+----
+1
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!qe <2> qt';
+----
+6
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!(pl <-> yh)';
+----
+507
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!(yh <-> pl)';
+----
+508
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!(qe <2> qt)';
+----
+507
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wd:A';
+----
+56
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wd:D';
+----
+58
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!wd:A';
+----
+452
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!wd:D';
+----
+450
+
+statement ok
+SET enable_indexscan=OFF;
+
+statement ok
+SET enable_bitmapscan=ON;
+
+statement ok
+explain (costs off) SELECT count(*) FROM test_tsvector WHERE a @@ 'wr|qh';
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wr|qh';
+----
+158
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wr&qh';
+----
+17
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'eq&yt';
+----
+6
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'eq|yt';
+----
+98
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '(eq&yt)|(wr&qh)';
+----
+23
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '(eq|yt)&(wr|qh)';
+----
+39
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'w:*|q:*';
+----
+494
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ any ('{wr,qh}');
+----
+158
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'no_such_lexeme';
+----
+0
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!no_such_lexeme';
+----
+508
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'pl <-> yh';
+----
+1
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'yh <-> pl';
+----
+0
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'qe <2> qt';
+----
+1
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!pl <-> yh';
+----
+3
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!pl <-> !yh';
+----
+432
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!yh <-> pl';
+----
+1
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!qe <2> qt';
+----
+6
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!(pl <-> yh)';
+----
+507
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!(yh <-> pl)';
+----
+508
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!(qe <2> qt)';
+----
+507
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wd:A';
+----
+56
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wd:D';
+----
+58
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!wd:A';
+----
+452
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!wd:D';
+----
+450
+
+statement error
+CREATE INDEX wowidx1 ON test_tsvector USING gist (a tsvector_ops(foo=1));
+
+statement error
+CREATE INDEX wowidx1 ON test_tsvector USING gist (a tsvector_ops(siglen=0));
+
+statement ok
+CREATE INDEX wowidx1 ON test_tsvector USING gist (a tsvector_ops(siglen=2048));
+
+statement ok
+CREATE INDEX wowidx1 ON test_tsvector USING gist (a tsvector_ops(siglen=100,foo='bar'));
+
+statement error
+CREATE INDEX wowidx1 ON test_tsvector USING gist (a tsvector_ops(siglen=100, siglen = 200));
+
+statement ok
+CREATE INDEX wowidx2 ON test_tsvector USING gist (a tsvector_ops(siglen=1));
+
+statement ok
+\d test_tsvector
+DROP INDEX wowidx;
+
+statement ok
+EXPLAIN (costs off) SELECT count(*) FROM test_tsvector WHERE a @@ 'wr|qh';
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wr|qh';
+----
+158
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wr&qh';
+----
+17
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'eq&yt';
+----
+6
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'eq|yt';
+----
+98
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '(eq&yt)|(wr&qh)';
+----
+23
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '(eq|yt)&(wr|qh)';
+----
+39
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'w:*|q:*';
+----
+494
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ any ('{wr,qh}');
+----
+158
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'no_such_lexeme';
+----
+0
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!no_such_lexeme';
+----
+508
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'pl <-> yh';
+----
+1
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'yh <-> pl';
+----
+0
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'qe <2> qt';
+----
+1
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!pl <-> yh';
+----
+3
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!pl <-> !yh';
+----
+432
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!yh <-> pl';
+----
+1
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!qe <2> qt';
+----
+6
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!(pl <-> yh)';
+----
+507
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!(yh <-> pl)';
+----
+508
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!(qe <2> qt)';
+----
+507
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wd:A';
+----
+56
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wd:D';
+----
+58
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!wd:A';
+----
+452
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!wd:D';
+----
+450
+
+statement ok
+DROP INDEX wowidx2;
+
+statement ok
+CREATE INDEX wowidx ON test_tsvector USING gist (a tsvector_ops(siglen=484));
+
+statement ok
+\d test_tsvector
+EXPLAIN (costs off) SELECT count(*) FROM test_tsvector WHERE a @@ 'wr|qh';
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wr|qh';
+----
+158
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wr&qh';
+----
+17
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'eq&yt';
+----
+6
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'eq|yt';
+----
+98
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '(eq&yt)|(wr&qh)';
+----
+23
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '(eq|yt)&(wr|qh)';
+----
+39
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'w:*|q:*';
+----
+494
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ any ('{wr,qh}');
+----
+158
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'no_such_lexeme';
+----
+0
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!no_such_lexeme';
+----
+508
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'pl <-> yh';
+----
+1
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'yh <-> pl';
+----
+0
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'qe <2> qt';
+----
+1
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!pl <-> yh';
+----
+3
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!pl <-> !yh';
+----
+432
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!yh <-> pl';
+----
+1
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!qe <2> qt';
+----
+6
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!(pl <-> yh)';
+----
+507
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!(yh <-> pl)';
+----
+508
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!(qe <2> qt)';
+----
+507
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wd:A';
+----
+56
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wd:D';
+----
+58
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!wd:A';
+----
+452
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!wd:D';
+----
+450
+
+statement ok
+RESET enable_seqscan;
+
+statement ok
+RESET enable_indexscan;
+
+statement ok
+RESET enable_bitmapscan;
+
+statement ok
+DROP INDEX wowidx;
+
+statement ok
+CREATE INDEX wowidx ON test_tsvector USING gin (a);
+
+statement ok
+SET enable_seqscan=OFF;
+
+statement ok
+explain (costs off) SELECT count(*) FROM test_tsvector WHERE a @@ 'wr|qh';
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wr|qh';
+----
+158
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wr&qh';
+----
+17
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'eq&yt';
+----
+6
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'eq|yt';
+----
+98
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '(eq&yt)|(wr&qh)';
+----
+23
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '(eq|yt)&(wr|qh)';
+----
+39
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'w:*|q:*';
+----
+494
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ any ('{wr,qh}');
+----
+158
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'no_such_lexeme';
+----
+0
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!no_such_lexeme';
+----
+508
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'pl <-> yh';
+----
+1
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'yh <-> pl';
+----
+0
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'qe <2> qt';
+----
+1
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!pl <-> yh';
+----
+3
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!pl <-> !yh';
+----
+432
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!yh <-> pl';
+----
+1
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!qe <2> qt';
+----
+6
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!(pl <-> yh)';
+----
+507
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!(yh <-> pl)';
+----
+508
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!(qe <2> qt)';
+----
+507
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wd:A';
+----
+56
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wd:D';
+----
+58
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!wd:A';
+----
+452
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!wd:D';
+----
+450
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT count(*) FROM test_tsvector WHERE a @@ '!qh';
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ '!qh';
+----
+410
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wr' AND a @@ '!qh';
+
+query T rowsort
+SELECT count(*) FROM test_tsvector WHERE a @@ 'wr' AND a @@ '!qh';
+----
+60
+
+statement ok
+RESET enable_seqscan;
+
+statement ok
+INSERT INTO test_tsvector VALUES ('???', 'DFG:1A,2B,6C,10 FGH');
+
+statement ok
+SELECT * FROM ts_stat('SELECT a FROM test_tsvector') ORDER BY ndoc DESC, nentry DESC, word LIMIT 10;
+
+query TTT rowsort
+SELECT * FROM ts_stat('SELECT a FROM test_tsvector', 'AB') ORDER BY ndoc DESC, nentry DESC, word;
+----
+DFG	1	2
+
+query T rowsort
+SELECT ts_lexize('english_stem', 'skies');
+----
+{sky}
+
+query T rowsort
+SELECT ts_lexize('english_stem', 'identity');
+----
+{ident}
+
+query TTT rowsort
+SELECT * FROM ts_token_type('default');
+----
+1	asciiword	Word, all ASCII
+2	word	Word, all letters
+3	numword	Word, letters and digits
+4	email	Email address
+5	url	URL
+6	host	Host
+7	sfloat	Scientific notation
+8	version	Version number
+9	hword_numpart	Hyphenated word part, letters and digits
+10	hword_part	Hyphenated word part, all letters
+11	hword_asciipart	Hyphenated word part, all ASCII
+12	blank	Space symbols
+13	tag	XML tag
+14	protocol	Protocol head
+15	numhword	Hyphenated word, letters and digits
+16	asciihword	Hyphenated word, all ASCII
+17	hword	Hyphenated word, all letters
+18	url_path	URL path
+19	file	File or path name
+20	float	Decimal notation
+21	int	Signed integer
+22	uint	Unsigned integer
+23	entity	XML entity
+
+query TT rowsort
+SELECT * FROM ts_parse('default', '345 qwe@efd.r '' http://www.com/ http://aew.werc.ewr/?ad=qwe&dw 1aew.werc.ewr/?ad=qwe&dw 2aew.werc.ewr http://3aew.werc.ewr/?ad=qwe&dw http://4aew.werc.ewr http://5aew.werc.ewr:8100/?  ad=qwe&dw 6aew.werc.ewr:8100/?ad=qwe&dw 7aew.werc.ewr:8100/?ad=qwe&dw=%20%32 +4.0e-10 qwe qwe qwqwe 234.435 455 5.005 teodor@stack.net teodor@123-stack.net 123_teodor@stack.net 123-teodor@stack.net qwe-wer asdf <fr>qwer jf sdjk<we hjwer <werrwe> ewr1> ewri2 <a href="qwe<qwe>">
+/usr/local/fff /awdf/dwqe/4325 rewt/ewr wefjn /wqe-324/ewr gist.h gist.h.c gist.c. readline 4.2 4.2. 4.2, readline-4.2 readline-4.2. 234
+<i <b> wow  < jqw <> qwerty');
+----
+22	345
+12	
+1	qwe
+12	@
+19	efd.r
+12	'
+14	http://
+6	www.com
+12	/
+14	http://
+5	aew.werc.ewr/?ad=qwe&dw
+6	aew.werc.ewr
+18	/?ad=qwe&dw
+12	
+5	1aew.werc.ewr/?ad=qwe&dw
+6	1aew.werc.ewr
+18	/?ad=qwe&dw
+12	
+6	2aew.werc.ewr
+12	
+14	http://
+5	3aew.werc.ewr/?ad=qwe&dw
+6	3aew.werc.ewr
+18	/?ad=qwe&dw
+12	
+14	http://
+6	4aew.werc.ewr
+12	
+14	http://
+5	5aew.werc.ewr:8100/?
+6	5aew.werc.ewr:8100
+18	/?
+12	
+1	ad
+12	=
+1	qwe
+12	&
+1	dw
+12	
+5	6aew.werc.ewr:8100/?ad=qwe&dw
+6	6aew.werc.ewr:8100
+18	/?ad=qwe&dw
+12	
+5	7aew.werc.ewr:8100/?ad=qwe&dw=%20%32
+6	7aew.werc.ewr:8100
+18	/?ad=qwe&dw=%20%32
+12	
+7	+4.0e-10
+12	
+1	qwe
+12	
+1	qwe
+12	
+1	qwqwe
+12	
+20	234.435
+12	
+22	455
+12	
+20	5.005
+12	
+4	teodor@stack.net
+12	
+4	teodor@123-stack.net
+12	
+4	123_teodor@stack.net
+12	
+4	123-teodor@stack.net
+12	
+16	qwe-wer
+11	qwe
+12	-
+11	wer
+12	
+1	asdf
+12	
+13	<fr>
+1	qwer
+12	
+1	jf
+12	
+1	sdjk
+12	<
+1	we
+12	
+1	hjwer
+12	
+13	<werrwe>
+12	
+3	ewr1
+12	>
+3	ewri2
+12	
+13	<a href="qwe<qwe>">
+12	+
+	
+19	/usr/local/fff
+12	
+19	/awdf/dwqe/4325
+12	
+19	rewt/ewr
+12	
+1	wefjn
+12	
+19	/wqe-324/ewr
+12	
+19	gist.h
+12	
+19	gist.h.c
+12	
+19	gist.c
+12	.
+1	readline
+12	
+20	4.2
+12	
+20	4.2
+12	.
+20	4.2
+12	,
+1	readline
+20	-4.2
+12	
+1	readline
+20	-4.2
+12	.
+22	234
+12	+
+	
+12	<
+1	i
+12	
+13	<b>
+12	
+1	wow
+12	
+12	<
+1	jqw
+12	
+12	<>
+1	qwerty
+
+query T rowsort
+SELECT to_tsvector('english', '345 qwe@efd.r '' http://www.com/ http://aew.werc.ewr/?ad=qwe&dw 1aew.werc.ewr/?ad=qwe&dw 2aew.werc.ewr http://3aew.werc.ewr/?ad=qwe&dw http://4aew.werc.ewr http://5aew.werc.ewr:8100/?  ad=qwe&dw 6aew.werc.ewr:8100/?ad=qwe&dw 7aew.werc.ewr:8100/?ad=qwe&dw=%20%32 +4.0e-10 qwe qwe qwqwe 234.435 455 5.005 teodor@stack.net teodor@123-stack.net 123_teodor@stack.net 123-teodor@stack.net qwe-wer asdf <fr>qwer jf sdjk<we hjwer <werrwe> ewr1> ewri2 <a href="qwe<qwe>">
+/usr/local/fff /awdf/dwqe/4325 rewt/ewr wefjn /wqe-324/ewr gist.h gist.h.c gist.c. readline 4.2 4.2. 4.2, readline-4.2 readline-4.2. 234
+<i <b> wow  < jqw <> qwerty');
+----
+'+4.0e-10':28 '-4.2':63,65 '/?':18 '/?ad=qwe&dw':7,10,14,24 '/?ad=qwe&dw=%20%32':27 '/awdf/dwqe/4325':51 '/usr/local/fff':50 '/wqe-324/ewr':54 '123-teodor@stack.net':38 '123_teodor@stack.net':37 '1aew.werc.ewr':9 '1aew.werc.ewr/?ad=qwe&dw':8 '234':66 '234.435':32 '2aew.werc.ewr':11 '345':1 '3aew.werc.ewr':13 '3aew.werc.ewr/?ad=qwe&dw':12 '4.2':59,60,61 '455':33 '4aew.werc.ewr':15 '5.005':34 '5aew.werc.ewr:8100':17 '5aew.werc.ewr:8100/?':16 '6aew.werc.ewr:8100':23 '6aew.werc.ewr:8100/?ad=qwe&dw':22 '7aew.werc.ewr:8100':26 '7aew.werc.ewr:8100/?ad=qwe&dw=%20%32':25 'ad':19 'aew.werc.ewr':6 'aew.werc.ewr/?ad=qwe&dw':5 'asdf':42 'dw':21 'efd.r':3 'ewr1':48 'ewri2':49 'gist.c':57 'gist.h':55 'gist.h.c':56 'hjwer':47 'jf':44 'jqw':69 'qwe':2,20,29,30,40 'qwe-wer':39 'qwer':43 'qwerti':70 'qwqwe':31 'readlin':58,62,64 'rewt/ewr':52 'sdjk':45 'teodor@123-stack.net':36 'teodor@stack.net':35 'wefjn':53 'wer':41 'wow':68 'www.com':4
+
+query T rowsort
+SELECT length(to_tsvector('english', '345 qwe@efd.r '' http://www.com/ http://aew.werc.ewr/?ad=qwe&dw 1aew.werc.ewr/?ad=qwe&dw 2aew.werc.ewr http://3aew.werc.ewr/?ad=qwe&dw http://4aew.werc.ewr http://5aew.werc.ewr:8100/?  ad=qwe&dw 6aew.werc.ewr:8100/?ad=qwe&dw 7aew.werc.ewr:8100/?ad=qwe&dw=%20%32 +4.0e-10 qwe qwe qwqwe 234.435 455 5.005 teodor@stack.net teodor@123-stack.net 123_teodor@stack.net 123-teodor@stack.net qwe-wer asdf <fr>qwer jf sdjk<we hjwer <werrwe> ewr1> ewri2 <a href="qwe<qwe>">
+/usr/local/fff /awdf/dwqe/4325 rewt/ewr wefjn /wqe-324/ewr gist.h gist.h.c gist.c. readline 4.2 4.2. 4.2, readline-4.2 readline-4.2. 234
+<i <b> wow  < jqw <> qwerty'));
+----
+56
+
+query TTTTTT rowsort
+SELECT * from ts_debug('english', '<myns:foo-bar_baz.blurfl>abc&nm1;def&#xa9;ghi&#245;jkl</myns:foo-bar_baz.blurfl>');
+----
+tag	XML tag	<myns:foo-bar_baz.blurfl>	{}		
+asciiword	Word, all ASCII	abc	{english_stem}	english_stem	{abc}
+entity	XML entity	&nm1;	{}		
+asciiword	Word, all ASCII	def	{english_stem}	english_stem	{def}
+entity	XML entity	&#xa9;	{}		
+asciiword	Word, all ASCII	ghi	{english_stem}	english_stem	{ghi}
+entity	XML entity	&#245;	{}		
+asciiword	Word, all ASCII	jkl	{english_stem}	english_stem	{jkl}
+tag	XML tag	</myns:foo-bar_baz.blurfl>	{}		
+
+query TTTTTT rowsort
+SELECT * from ts_debug('english', 'http://www.harewoodsolutions.co.uk/press.aspx</span>');
+----
+protocol	Protocol head	http://	{}		
+url	URL	www.harewoodsolutions.co.uk/press.aspx	{simple}	simple	{www.harewoodsolutions.co.uk/press.aspx}
+host	Host	www.harewoodsolutions.co.uk	{simple}	simple	{www.harewoodsolutions.co.uk}
+url_path	URL path	/press.aspx	{simple}	simple	{/press.aspx}
+tag	XML tag	</span>	{}		
+
+query TTTTTT rowsort
+SELECT * from ts_debug('english', 'http://aew.wer0c.ewr/id?ad=qwe&dw<span>');
+----
+protocol	Protocol head	http://	{}		
+url	URL	aew.wer0c.ewr/id?ad=qwe&dw	{simple}	simple	{aew.wer0c.ewr/id?ad=qwe&dw}
+host	Host	aew.wer0c.ewr	{simple}	simple	{aew.wer0c.ewr}
+url_path	URL path	/id?ad=qwe&dw	{simple}	simple	{/id?ad=qwe&dw}
+tag	XML tag	<span>	{}		
+
+query TTTTTT rowsort
+SELECT * from ts_debug('english', 'http://5aew.werc.ewr:8100/?');
+----
+protocol	Protocol head	http://	{}		
+url	URL	5aew.werc.ewr:8100/?	{simple}	simple	{5aew.werc.ewr:8100/?}
+host	Host	5aew.werc.ewr:8100	{simple}	simple	{5aew.werc.ewr:8100}
+url_path	URL path	/?	{simple}	simple	{/?}
+
+query TTTTTT rowsort
+SELECT * from ts_debug('english', '5aew.werc.ewr:8100/?xx');
+----
+url	URL	5aew.werc.ewr:8100/?xx	{simple}	simple	{5aew.werc.ewr:8100/?xx}
+host	Host	5aew.werc.ewr:8100	{simple}	simple	{5aew.werc.ewr:8100}
+url_path	URL path	/?xx	{simple}	simple	{/?xx}
+
+query TTTTTTTT rowsort
+SELECT token, alias,
+  dictionaries, dictionaries is null as dnull, array_dims(dictionaries) as ddims,
+  lexemes, lexemes is null as lnull, array_dims(lexemes) as ldims
+from ts_debug('english', 'a title');
+----
+a	asciiword	{english_stem}	f	[1:1]	{}	f	
+	blank	{}	f			t	
+title	asciiword	{english_stem}	f	[1:1]	{titl}	f	[1:1]
+
+query T rowsort
+SELECT to_tsquery('english', 'qwe & sKies ');
+----
+'qwe' & 'sky'
+
+query T rowsort
+SELECT to_tsquery('simple', 'qwe & sKies ');
+----
+'qwe' & 'skies'
+
+query T rowsort
+SELECT to_tsquery('english', '''the wether'':dc & ''           sKies '':BC ');
+----
+'wether':CD & 'sky':BC
+
+query T rowsort
+SELECT to_tsquery('english', 'asd&(and|fghj)');
+----
+'asd' & 'fghj'
+
+query TT rowsort
+SELECT to_tsquery('english', '(asd&and)|fghj');
+----
+'asd'	'fghj'
+
+query TT rowsort
+SELECT to_tsquery('english', '(asd&!and)|fghj');
+----
+'asd'	'fghj'
+
+query T rowsort
+SELECT to_tsquery('english', '(the|and&(i&1))&fghj');
+----
+'1' & 'fghj'
+
+query T rowsort
+SELECT plainto_tsquery('english', 'the and z 1))& fghj');
+----
+'z' & '1' & 'fghj'
+
+query T rowsort
+SELECT plainto_tsquery('english', 'foo bar') && plainto_tsquery('english', 'asd');
+----
+'foo' & 'bar' & 'asd'
+
+query TT rowsort
+SELECT plainto_tsquery('english', 'foo bar') || plainto_tsquery('english', 'asd fg');
+----
+'foo' & 'bar'	'asd' & 'fg'
+
+query TT rowsort
+SELECT plainto_tsquery('english', 'foo bar') || !!plainto_tsquery('english', 'asd fg');
+----
+'foo' & 'bar'	!( 'asd' & 'fg' )
+
+query TT rowsort
+SELECT plainto_tsquery('english', 'foo bar') && 'asd | fg';
+----
+'foo' & 'bar' & ( 'asd'	'fg' )
+
+query T rowsort
+SELECT to_tsquery('english', '!(a & !b) & c');
+----
+!!'b' & 'c'
+
+query T rowsort
+SELECT to_tsquery('english', '!(a & !b)');
+----
+!!'b'
+
+query T rowsort
+SELECT to_tsquery('english', '(1 <-> 2) <-> a');
+----
+'1' <-> '2'
+
+query T rowsort
+SELECT to_tsquery('english', '(1 <-> a) <-> 2');
+----
+'1' <2> '2'
+
+query T rowsort
+SELECT to_tsquery('english', '(a <-> 1) <-> 2');
+----
+'1' <-> '2'
+
+query T rowsort
+SELECT to_tsquery('english', 'a <-> (1 <-> 2)');
+----
+'1' <-> '2'
+
+query T rowsort
+SELECT to_tsquery('english', '1 <-> (a <-> 2)');
+----
+'1' <2> '2'
+
+query T rowsort
+SELECT to_tsquery('english', '1 <-> (2 <-> a)');
+----
+'1' <-> '2'
+
+query T rowsort
+SELECT to_tsquery('english', '(1 <-> 2) <3> a');
+----
+'1' <-> '2'
+
+query T rowsort
+SELECT to_tsquery('english', '(1 <-> a) <3> 2');
+----
+'1' <4> '2'
+
+query T rowsort
+SELECT to_tsquery('english', '(a <-> 1) <3> 2');
+----
+'1' <3> '2'
+
+query T rowsort
+SELECT to_tsquery('english', 'a <3> (1 <-> 2)');
+----
+'1' <-> '2'
+
+query T rowsort
+SELECT to_tsquery('english', '1 <3> (a <-> 2)');
+----
+'1' <4> '2'
+
+query T rowsort
+SELECT to_tsquery('english', '1 <3> (2 <-> a)');
+----
+'1' <3> '2'
+
+query T rowsort
+SELECT to_tsquery('english', '(1 <3> 2) <-> a');
+----
+'1' <3> '2'
+
+query T rowsort
+SELECT to_tsquery('english', '(1 <3> a) <-> 2');
+----
+'1' <4> '2'
+
+query T rowsort
+SELECT to_tsquery('english', '(a <3> 1) <-> 2');
+----
+'1' <-> '2'
+
+query T rowsort
+SELECT to_tsquery('english', 'a <-> (1 <3> 2)');
+----
+'1' <3> '2'
+
+query T rowsort
+SELECT to_tsquery('english', '1 <-> (a <3> 2)');
+----
+'1' <4> '2'
+
+query T rowsort
+SELECT to_tsquery('english', '1 <-> (2 <3> a)');
+----
+'1' <-> '2'
+
+query T rowsort
+SELECT to_tsquery('english', '((a <-> 1) <-> 2) <-> s');
+----
+'1' <-> '2'
+
+query T rowsort
+SELECT to_tsquery('english', '(2 <-> (a <-> 1)) <-> s');
+----
+'2' <2> '1'
+
+query T rowsort
+SELECT to_tsquery('english', '((1 <-> a) <-> 2) <-> s');
+----
+'1' <2> '2'
+
+query T rowsort
+SELECT to_tsquery('english', '(2 <-> (1 <-> a)) <-> s');
+----
+'2' <-> '1'
+
+query T rowsort
+SELECT to_tsquery('english', 's <-> ((a <-> 1) <-> 2)');
+----
+'1' <-> '2'
+
+query T rowsort
+SELECT to_tsquery('english', 's <-> (2 <-> (a <-> 1))');
+----
+'2' <2> '1'
+
+query T rowsort
+SELECT to_tsquery('english', 's <-> ((1 <-> a) <-> 2)');
+----
+'1' <2> '2'
+
+query T rowsort
+SELECT to_tsquery('english', 's <-> (2 <-> (1 <-> a))');
+----
+'2' <-> '1'
+
+query T rowsort
+SELECT to_tsquery('english', '((a <-> 1) <-> s) <-> 2');
+----
+'1' <2> '2'
+
+query T rowsort
+SELECT to_tsquery('english', '(s <-> (a <-> 1)) <-> 2');
+----
+'1' <-> '2'
+
+query T rowsort
+SELECT to_tsquery('english', '((1 <-> a) <-> s) <-> 2');
+----
+'1' <3> '2'
+
+query T rowsort
+SELECT to_tsquery('english', '(s <-> (1 <-> a)) <-> 2');
+----
+'1' <2> '2'
+
+query T rowsort
+SELECT to_tsquery('english', '2 <-> ((a <-> 1) <-> s)');
+----
+'2' <2> '1'
+
+query T rowsort
+SELECT to_tsquery('english', '2 <-> (s <-> (a <-> 1))');
+----
+'2' <3> '1'
+
+query T rowsort
+SELECT to_tsquery('english', '2 <-> ((1 <-> a) <-> s)');
+----
+'2' <-> '1'
+
+query T rowsort
+SELECT to_tsquery('english', '2 <-> (s <-> (1 <-> a))');
+----
+'2' <2> '1'
+
+query T rowsort
+SELECT to_tsquery('english', 'foo <-> (a <-> (the <-> bar))');
+----
+'foo' <3> 'bar'
+
+query T rowsort
+SELECT to_tsquery('english', '((foo <-> a) <-> the) <-> bar');
+----
+'foo' <3> 'bar'
+
+query T rowsort
+SELECT to_tsquery('english', 'foo <-> a <-> the <-> bar');
+----
+'foo' <3> 'bar'
+
+query T rowsort
+SELECT phraseto_tsquery('english', 'PostgreSQL can be extended by the user in many ways');
+----
+'postgresql' <3> 'extend' <3> 'user' <2> 'mani' <-> 'way'
+
+query T rowsort
+SELECT ts_rank_cd(to_tsvector('english', '
+Day after day, day after day,
+  We stuck, nor breath nor motion,
+As idle as a painted Ship
+  Upon a painted Ocean.
+Water, water, every where
+  And all the boards did shrink;
+----
+Water, water, every where,
+Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+'), to_tsquery('english', 'paint&water'));
+ts_rank_cd
+------------
+0.05
+
+statement ok
+Water, water, every where,
+  Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+'), to_tsquery('english', 'paint&water'));
+
+query T rowsort
+SELECT ts_rank_cd(to_tsvector('english', '
+Day after day, day after day,
+  We stuck, nor breath nor motion,
+As idle as a painted Ship
+  Upon a painted Ocean.
+Water, water, every where
+  And all the boards did shrink;
+----
+Water, water, every where,
+Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+'), to_tsquery('english', 'paint&water'));
+ts_rank_cd
+------------
+0.05
+
+statement ok
+Water, water, every where,
+  Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+'), to_tsquery('english', 'breath&motion&water'));
+
+query T rowsort
+SELECT ts_rank_cd(to_tsvector('english', '
+Day after day, day after day,
+  We stuck, nor breath nor motion,
+As idle as a painted Ship
+  Upon a painted Ocean.
+Water, water, every where
+  And all the boards did shrink;
+----
+Water, water, every where,
+Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+'), to_tsquery('english', 'paint&water'));
+ts_rank_cd
+------------
+0.05
+
+statement ok
+Water, water, every where,
+  Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+'), to_tsquery('english', 'ocean'));
+
+query T rowsort
+SELECT ts_rank_cd(to_tsvector('english', '
+Day after day, day after day,
+  We stuck, nor breath nor motion,
+As idle as a painted Ship
+  Upon a painted Ocean.
+Water, water, every where
+  And all the boards did shrink;
+----
+Water, water, every where,
+Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+'), to_tsquery('english', 'paint&water'));
+ts_rank_cd
+------------
+0.05
+
+statement ok
+Water, water, every where,
+  Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+'), to_tsquery('english', 'painted <-> Ship'));
+
+query T rowsort
+SELECT ts_rank_cd(strip(to_tsvector('both stripped')),
+                  to_tsquery('both & stripped'));
+----
+0
+
+query T rowsort
+SELECT ts_rank_cd(to_tsvector('unstripped') || strip(to_tsvector('stripped')),
+                  to_tsquery('unstripped & stripped'));
+----
+0
+
+query T rowsort
+SELECT ts_headline('english', '
+Day after day, day after day,
+  We stuck, nor breath nor motion,
+As idle as a painted Ship
+  Upon a painted Ocean.
+Water, water, every where
+  And all the boards did shrink;
+----
+Water, water, every where,
+Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'paint&water'));
+ts_headline
+-----------------------------------------
+<b>painted</b> Ocean.                  +
+<b>Water</b>, <b>water</b>, every where+
+And all the boards did shrink;       +
+<b>Water</b>, <b>water</b>, every
+
+statement ok
+Water, water, every where,
+  Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'paint&water'));
+
+query T rowsort
+SELECT ts_headline('english', '
+Day after day, day after day,
+  We stuck, nor breath nor motion,
+As idle as a painted Ship
+  Upon a painted Ocean.
+Water, water, every where
+  And all the boards did shrink;
+----
+Water, water, every where,
+Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'paint&water'));
+ts_headline
+-----------------------------------------
+<b>painted</b> Ocean.                  +
+<b>Water</b>, <b>water</b>, every where+
+And all the boards did shrink;       +
+<b>Water</b>, <b>water</b>, every
+
+statement ok
+Water, water, every where,
+  Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'breath&motion&water'));
+
+query T rowsort
+SELECT ts_headline('english', '
+Day after day, day after day,
+  We stuck, nor breath nor motion,
+As idle as a painted Ship
+  Upon a painted Ocean.
+Water, water, every where
+  And all the boards did shrink;
+----
+Water, water, every where,
+Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'paint&water'));
+ts_headline
+-----------------------------------------
+<b>painted</b> Ocean.                  +
+<b>Water</b>, <b>water</b>, every where+
+And all the boards did shrink;       +
+<b>Water</b>, <b>water</b>, every
+
+statement ok
+Water, water, every where,
+  Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'ocean'));
+
+query T rowsort
+SELECT ts_headline('english', '
+Day after day, day after day,
+  We stuck, nor breath nor motion,
+As idle as a painted Ship
+  Upon a painted Ocean.
+Water, water, every where
+  And all the boards did shrink;
+----
+Water, water, every where,
+Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'paint&water'));
+ts_headline
+-----------------------------------------
+<b>painted</b> Ocean.                  +
+<b>Water</b>, <b>water</b>, every where+
+And all the boards did shrink;       +
+<b>Water</b>, <b>water</b>, every
+
+statement ok
+Water, water, every where,
+  Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'day & drink'));
+
+query T rowsort
+SELECT ts_headline('english', '
+Day after day, day after day,
+  We stuck, nor breath nor motion,
+As idle as a painted Ship
+  Upon a painted Ocean.
+Water, water, every where
+  And all the boards did shrink;
+----
+Water, water, every where,
+Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'paint&water'));
+ts_headline
+-----------------------------------------
+<b>painted</b> Ocean.                  +
+<b>Water</b>, <b>water</b>, every where+
+And all the boards did shrink;       +
+<b>Water</b>, <b>water</b>, every
+
+statement ok
+Water, water, every where,
+  Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'day | drink'));
+
+query T rowsort
+SELECT ts_headline('english', '
+Day after day, day after day,
+  We stuck, nor breath nor motion,
+As idle as a painted Ship
+  Upon a painted Ocean.
+Water, water, every where
+  And all the boards did shrink;
+----
+Water, water, every where,
+Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'paint&water'));
+ts_headline
+-----------------------------------------
+<b>painted</b> Ocean.                  +
+<b>Water</b>, <b>water</b>, every where+
+And all the boards did shrink;       +
+<b>Water</b>, <b>water</b>, every
+
+statement ok
+Water, water, every where,
+  Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'day | !drink'));
+
+query T rowsort
+SELECT ts_headline('english', '
+Day after day, day after day,
+  We stuck, nor breath nor motion,
+As idle as a painted Ship
+  Upon a painted Ocean.
+Water, water, every where
+  And all the boards did shrink;
+----
+Water, water, every where,
+Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'paint&water'));
+ts_headline
+-----------------------------------------
+<b>painted</b> Ocean.                  +
+<b>Water</b>, <b>water</b>, every where+
+And all the boards did shrink;       +
+<b>Water</b>, <b>water</b>, every
+
+statement ok
+Water, water, every where,
+  Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'painted <-> Ship & drink'));
+
+query T rowsort
+SELECT ts_headline('english', '
+Day after day, day after day,
+  We stuck, nor breath nor motion,
+As idle as a painted Ship
+  Upon a painted Ocean.
+Water, water, every where
+  And all the boards did shrink;
+----
+Water, water, every where,
+Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'paint&water'));
+ts_headline
+-----------------------------------------
+<b>painted</b> Ocean.                  +
+<b>Water</b>, <b>water</b>, every where+
+And all the boards did shrink;       +
+<b>Water</b>, <b>water</b>, every
+
+statement ok
+Water, water, every where,
+  Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'painted <-> Ship | drink'));
+
+query T rowsort
+SELECT ts_headline('english', '
+Day after day, day after day,
+  We stuck, nor breath nor motion,
+As idle as a painted Ship
+  Upon a painted Ocean.
+Water, water, every where
+  And all the boards did shrink;
+----
+Water, water, every where,
+Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'paint&water'));
+ts_headline
+-----------------------------------------
+<b>painted</b> Ocean.                  +
+<b>Water</b>, <b>water</b>, every where+
+And all the boards did shrink;       +
+<b>Water</b>, <b>water</b>, every
+
+statement ok
+Water, water, every where,
+  Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'painted <-> Ship | !drink'));
+
+query T rowsort
+SELECT ts_headline('english', '
+Day after day, day after day,
+  We stuck, nor breath nor motion,
+As idle as a painted Ship
+  Upon a painted Ocean.
+Water, water, every where
+  And all the boards did shrink;
+----
+Water, water, every where,
+Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'paint&water'));
+ts_headline
+-----------------------------------------
+<b>painted</b> Ocean.                  +
+<b>Water</b>, <b>water</b>, every where+
+And all the boards did shrink;       +
+<b>Water</b>, <b>water</b>, every
+
+statement ok
+Water, water, every where,
+  Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', phraseto_tsquery('english', 'painted Ocean'));
+
+query T rowsort
+SELECT ts_headline('english', '
+Day after day, day after day,
+  We stuck, nor breath nor motion,
+As idle as a painted Ship
+  Upon a painted Ocean.
+Water, water, every where
+  And all the boards did shrink;
+----
+Water, water, every where,
+Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'paint&water'));
+ts_headline
+-----------------------------------------
+<b>painted</b> Ocean.                  +
+<b>Water</b>, <b>water</b>, every where+
+And all the boards did shrink;       +
+<b>Water</b>, <b>water</b>, every
+
+statement ok
+Water, water, every where,
+  Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', phraseto_tsquery('english', 'idle as a painted Ship'));
+
+query T rowsort
+SELECT ts_headline('english',
+'Lorem ipsum urna.  Nullam nullam ullamcorper urna.',
+to_tsquery('english','Lorem') && phraseto_tsquery('english','ullamcorper urna'),
+'MaxWords=100, MinWords=1');
+----
+<b>Lorem</b> ipsum <b>urna</b>.  Nullam nullam <b>ullamcorper</b> <b>urna</b>
+
+query T rowsort
+SELECT ts_headline('english',
+'Lorem ipsum urna.  Nullam nullam ullamcorper urna.',
+phraseto_tsquery('english','ullamcorper urna'),
+'MaxWords=100, MinWords=5');
+----
+<b>urna</b>.  Nullam nullam <b>ullamcorper</b> <b>urna</b>.
+
+query T rowsort
+SELECT ts_headline('english', '
+<html>
+<!-- some comment -->
+<body>
+Sea view wow <u>foo bar</u> <i>qq</i>
+<a href="http://www.google.com/foo.bar.html" target="_blank">YES &nbsp;</a>
+ff-bg
+<script>
+       document.write(15);
+----
+</script>
+</body>
+</html>',
+to_tsquery('english', 'sea&foo'), 'HighlightAll=true');
+ts_headline
+-----------------------------------------------------------------------------
++
+<html>                                                                     +
+<!-- some comment -->                                                      +
+<body>                                                                     +
+<b>Sea</b> view wow <u><b>foo</b> bar</u> <i>qq</i>                        +
+<a href="http://www.google.com/foo.bar.html" target="_blank">YES &nbsp;</a>+
+ff-bg                                                                      +
+<script>                                                                   +
+document.write(15);                                                 +
+</script>                                                                  +
+</body>                                                                    +
+</html>
+
+statement ok
+</script>
+</body>
+</html>',
+to_tsquery('english', 'sea&foo'), 'HighlightAll=true');
+
+query T rowsort
+SELECT ts_headline('simple', '1 2 3 1 3'::text, '1 <-> 3', 'MaxWords=2, MinWords=1');
+----
+<b>1</b> <b>3</b>
+
+query T rowsort
+SELECT ts_headline('simple', '1 2 3 1 3'::text, '1 & 3', 'MaxWords=4, MinWords=1');
+----
+<b>1</b> 2 <b>3</b>
+
+query T rowsort
+SELECT ts_headline('simple', '1 2 3 1 3'::text, '1 <-> 3', 'MaxWords=4, MinWords=1');
+----
+<b>1</b> <b>3</b>
+
+query T rowsort
+SELECT ts_headline('english', '
+Day after day, day after day,
+  We stuck, nor breath nor motion,
+As idle as a painted Ship
+  Upon a painted Ocean.
+Water, water, every where
+  And all the boards did shrink;
+----
+Water, water, every where,
+Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'paint&water'));
+ts_headline
+-----------------------------------------
+<b>painted</b> Ocean.                  +
+<b>Water</b>, <b>water</b>, every where+
+And all the boards did shrink;       +
+<b>Water</b>, <b>water</b>, every
+
+statement ok
+Water, water, every where,
+  Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'ocean'), 'MaxFragments=1');
+
+query T rowsort
+SELECT ts_headline('english', '
+Day after day, day after day,
+  We stuck, nor breath nor motion,
+As idle as a painted Ship
+  Upon a painted Ocean.
+Water, water, every where
+  And all the boards did shrink;
+----
+Water, water, every where,
+Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'paint&water'));
+ts_headline
+-----------------------------------------
+<b>painted</b> Ocean.                  +
+<b>Water</b>, <b>water</b>, every where+
+And all the boards did shrink;       +
+<b>Water</b>, <b>water</b>, every
+
+statement ok
+Water, water, every where,
+  Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'Coleridge & stuck'), 'MaxFragments=2');
+
+query T rowsort
+SELECT ts_headline('english', '
+Day after day, day after day,
+  We stuck, nor breath nor motion,
+As idle as a painted Ship
+  Upon a painted Ocean.
+Water, water, every where
+  And all the boards did shrink;
+----
+Water, water, every where,
+Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'paint&water'));
+ts_headline
+-----------------------------------------
+<b>painted</b> Ocean.                  +
+<b>Water</b>, <b>water</b>, every where+
+And all the boards did shrink;       +
+<b>Water</b>, <b>water</b>, every
+
+statement ok
+Water, water, every where,
+  Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'ocean & seahorse'), 'MaxFragments=1');
+
+query T rowsort
+SELECT ts_headline('english', '
+Day after day, day after day,
+  We stuck, nor breath nor motion,
+As idle as a painted Ship
+  Upon a painted Ocean.
+Water, water, every where
+  And all the boards did shrink;
+----
+Water, water, every where,
+Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'paint&water'));
+ts_headline
+-----------------------------------------
+<b>painted</b> Ocean.                  +
+<b>Water</b>, <b>water</b>, every where+
+And all the boards did shrink;       +
+<b>Water</b>, <b>water</b>, every
+
+statement ok
+Water, water, every where,
+  Nor any drop to drink.
+S. T. Coleridge (1772-1834)
+', to_tsquery('english', 'Coleridge & stuck'), 'MaxFragments=2,FragmentDelimiter=***');
+
+query T rowsort
+SELECT ts_headline('english',
+'Lorem ipsum urna.  Nullam nullam ullamcorper urna.',
+to_tsquery('english','Lorem') && phraseto_tsquery('english','ullamcorper urna'),
+'MaxFragments=100, MaxWords=100, MinWords=1');
+----
+<b>Lorem</b> ipsum <b>urna</b>.  Nullam nullam <b>ullamcorper</b> <b>urna</b>
+
+query T rowsort
+SELECT ts_headline('english',
+'', to_tsquery('english', ''));
+----
+NOTICE:  text-search query doesn't contain lexemes: ""
+ts_headline
+-------------
+
+query T rowsort
+SELECT ts_headline('english',
+'foo bar', to_tsquery('english', ''));
+----
+NOTICE:  text-search query doesn't contain lexemes: ""
+ts_headline
+-------------
+foo bar
+
+statement error
+SELECT ts_headline('english', 'foo barbar', to_tsquery('english', 'foo'),
+  'StartSel=' || repeat('x', 32768));
+
+statement error
+SELECT ts_headline('english', 'foo barbar', to_tsquery('english', 'foo'),
+  'StopSel=' || repeat('x', 32768));
+
+statement error
+SELECT ts_headline('english', 'foo barbar', to_tsquery('english', 'foo'),
+  'FragmentDelimiter=' || repeat('x', 32768));
+
+statement ok
+CREATE TABLE test_tsquery (txtkeyword TEXT, txtsample TEXT);
+
+statement ok
+\set ECHO none
+\copy test_tsquery from stdin
+'New York'	new <-> york | big <-> apple | nyc
+Moscow	moskva | moscow
+'Sanct Peter'	Peterburg | peter | 'Sanct Peterburg'
+foo & bar & qq	foo & (bar | qq) & city
+1 & (2 <-> 3)	2 <-> 4
+5 <-> 6	5 <-> 7
+\.
+\set ECHO all
+ALTER TABLE test_tsquery ADD COLUMN keyword tsquery;
+
+statement ok
+UPDATE test_tsquery SET keyword = to_tsquery('english', txtkeyword);
+
+statement ok
+ALTER TABLE test_tsquery ADD COLUMN sample tsquery;
+
+statement ok
+UPDATE test_tsquery SET sample = to_tsquery('english', txtsample::text);
+
+statement ok
+SELECT COUNT(*) FROM test_tsquery WHERE keyword <  'new <-> york';
+
+query T rowsort
+SELECT COUNT(*) FROM test_tsquery WHERE keyword <= 'new <-> york';
+----
+3
+
+query T rowsort
+SELECT COUNT(*) FROM test_tsquery WHERE keyword = 'new <-> york';
+----
+1
+
+query T rowsort
+SELECT COUNT(*) FROM test_tsquery WHERE keyword >= 'new <-> york';
+----
+4
+
+query T rowsort
+SELECT COUNT(*) FROM test_tsquery WHERE keyword >  'new <-> york';
+----
+3
+
+statement ok
+CREATE UNIQUE INDEX bt_tsq ON test_tsquery (keyword);
+
+statement ok
+SET enable_seqscan=OFF;
+
+statement ok
+SELECT COUNT(*) FROM test_tsquery WHERE keyword <  'new <-> york';
+
+query T rowsort
+SELECT COUNT(*) FROM test_tsquery WHERE keyword <= 'new <-> york';
+----
+3
+
+query T rowsort
+SELECT COUNT(*) FROM test_tsquery WHERE keyword = 'new <-> york';
+----
+1
+
+query T rowsort
+SELECT COUNT(*) FROM test_tsquery WHERE keyword >= 'new <-> york';
+----
+4
+
+query T rowsort
+SELECT COUNT(*) FROM test_tsquery WHERE keyword >  'new <-> york';
+----
+3
+
+statement ok
+RESET enable_seqscan;
+
+statement ok
+SELECT ts_rewrite('foo & bar & qq & new & york',  'new & york'::tsquery, 'big & apple | nyc | new & york & city');
+
+query T rowsort
+SELECT ts_rewrite(ts_rewrite('new & !york ', 'york', '!jersey'),
+                  'jersey', 'mexico');
+----
+'new' & !!'mexico'
+
+query TT rowsort
+SELECT ts_rewrite('moscow', 'SELECT keyword, sample FROM test_tsquery'::text );
+----
+'moskva'	'moscow'
+
+query TT rowsort
+SELECT ts_rewrite('moscow & hotel', 'SELECT keyword, sample FROM test_tsquery'::text );
+----
+'hotel' & ( 'moskva'	'moscow' )
+
+query TTTT rowsort
+SELECT ts_rewrite('bar & qq & foo & (new <-> york)', 'SELECT keyword, sample FROM test_tsquery'::text );
+----
+'citi' & 'foo' & ( 'bar'	'qq' ) & ( 'nyc'	'big' <-> 'appl'	'new' <-> 'york' )
+
+query TT rowsort
+SELECT ts_rewrite( 'moscow', 'SELECT keyword, sample FROM test_tsquery');
+----
+'moskva'	'moscow'
+
+query TT rowsort
+SELECT ts_rewrite( 'moscow & hotel', 'SELECT keyword, sample FROM test_tsquery');
+----
+'hotel' & ( 'moskva'	'moscow' )
+
+query TTTT rowsort
+SELECT ts_rewrite( 'bar & qq & foo & (new <-> york)', 'SELECT keyword, sample FROM test_tsquery');
+----
+'citi' & 'foo' & ( 'bar'	'qq' ) & ( 'nyc'	'big' <-> 'appl'	'new' <-> 'york' )
+
+query T rowsort
+SELECT ts_rewrite('1 & (2 <-> 3)', 'SELECT keyword, sample FROM test_tsquery'::text );
+----
+'2' <-> '4'
+
+query T rowsort
+SELECT ts_rewrite('1 & (2 <2> 3)', 'SELECT keyword, sample FROM test_tsquery'::text );
+----
+'1' & '2' <2> '3'
+
+query T rowsort
+SELECT ts_rewrite('5 <-> (1 & (2 <-> 3))', 'SELECT keyword, sample FROM test_tsquery'::text );
+----
+'5' <-> ( '2' <-> '4' )
+
+query TT rowsort
+SELECT ts_rewrite('5 <-> (6 | 8)', 'SELECT keyword, sample FROM test_tsquery'::text );
+----
+'5' <-> ( '6'	'8' )
+
+query T rowsort
+SELECT ts_rewrite(to_tsquery('5 & (6 | 5)'), to_tsquery('5'), to_tsquery(''));
+----
+NOTICE:  text-search query doesn't contain lexemes: ""
+ts_rewrite
+------------
+'6'
+
+query T rowsort
+SELECT ts_rewrite(to_tsquery('!5'), to_tsquery('5'), to_tsquery(''));
+----
+NOTICE:  text-search query doesn't contain lexemes: ""
+ts_rewrite
+------------
+
+query T rowsort
+SELECT keyword FROM test_tsquery WHERE keyword @> 'new';
+----
+'new' <-> 'york'
+
+query T rowsort
+SELECT keyword FROM test_tsquery WHERE keyword @> 'moscow';
+----
+'moscow'
+
+statement ok
+SELECT keyword FROM test_tsquery WHERE keyword <@ 'new';
+
+query T rowsort
+SELECT keyword FROM test_tsquery WHERE keyword <@ 'moscow';
+----
+'moscow'
+
+query TT rowsort
+SELECT ts_rewrite( query, 'SELECT keyword, sample FROM test_tsquery' ) FROM to_tsquery('english', 'moscow') AS query;
+----
+'moskva'	'moscow'
+
+query TT rowsort
+SELECT ts_rewrite( query, 'SELECT keyword, sample FROM test_tsquery' ) FROM to_tsquery('english', 'moscow & hotel') AS query;
+----
+'hotel' & ( 'moskva'	'moscow' )
+
+query TTTT rowsort
+SELECT ts_rewrite( query, 'SELECT keyword, sample FROM test_tsquery' ) FROM to_tsquery('english', 'bar & qq & foo & (new <-> york)') AS query;
+----
+'citi' & 'foo' & ( 'bar'	'qq' ) & ( 'nyc'	'big' <-> 'appl'	'new' <-> 'york' )
+
+query TT rowsort
+SELECT ts_rewrite( query, 'SELECT keyword, sample FROM test_tsquery' ) FROM to_tsquery('english', 'moscow') AS query;
+----
+'moskva'	'moscow'
+
+query TT rowsort
+SELECT ts_rewrite( query, 'SELECT keyword, sample FROM test_tsquery' ) FROM to_tsquery('english', 'moscow & hotel') AS query;
+----
+'hotel' & ( 'moskva'	'moscow' )
+
+query TTTT rowsort
+SELECT ts_rewrite( query, 'SELECT keyword, sample FROM test_tsquery' ) FROM to_tsquery('english', 'bar & qq & foo & (new <-> york)') AS query;
+----
+'citi' & 'foo' & ( 'bar'	'qq' ) & ( 'nyc'	'big' <-> 'appl'	'new' <-> 'york' )
+
+statement ok
+CREATE INDEX qq ON test_tsquery USING gist (keyword tsquery_ops);
+
+statement ok
+SET enable_seqscan=OFF;
+
+query T rowsort
+SELECT keyword FROM test_tsquery WHERE keyword @> 'new';
+----
+'new' <-> 'york'
+
+query T rowsort
+SELECT keyword FROM test_tsquery WHERE keyword @> 'moscow';
+----
+'moscow'
+
+statement ok
+SELECT keyword FROM test_tsquery WHERE keyword <@ 'new';
+
+query T rowsort
+SELECT keyword FROM test_tsquery WHERE keyword <@ 'moscow';
+----
+'moscow'
+
+query TT rowsort
+SELECT ts_rewrite( query, 'SELECT keyword, sample FROM test_tsquery' ) FROM to_tsquery('english', 'moscow') AS query;
+----
+'moskva'	'moscow'
+
+query TT rowsort
+SELECT ts_rewrite( query, 'SELECT keyword, sample FROM test_tsquery' ) FROM to_tsquery('english', 'moscow & hotel') AS query;
+----
+'hotel' & ( 'moskva'	'moscow' )
+
+query TTTT rowsort
+SELECT ts_rewrite( query, 'SELECT keyword, sample FROM test_tsquery' ) FROM to_tsquery('english', 'bar & qq & foo & (new <-> york)') AS query;
+----
+'citi' & 'foo' & ( 'bar'	'qq' ) & ( 'nyc'	'big' <-> 'appl'	'new' <-> 'york' )
+
+query TT rowsort
+SELECT ts_rewrite( query, 'SELECT keyword, sample FROM test_tsquery' ) FROM to_tsquery('english', 'moscow') AS query;
+----
+'moskva'	'moscow'
+
+query TT rowsort
+SELECT ts_rewrite( query, 'SELECT keyword, sample FROM test_tsquery' ) FROM to_tsquery('english', 'moscow & hotel') AS query;
+----
+'hotel' & ( 'moskva'	'moscow' )
+
+query TTTT rowsort
+SELECT ts_rewrite( query, 'SELECT keyword, sample FROM test_tsquery' ) FROM to_tsquery('english', 'bar & qq & foo & (new <-> york)') AS query;
+----
+'citi' & 'foo' & ( 'bar'	'qq' ) & ( 'nyc'	'big' <-> 'appl'	'new' <-> 'york' )
+
+query TTT rowsort
+SELECT ts_rewrite(tsquery_phrase('foo', 'foo'), 'foo', 'bar | baz');
+----
+( 'bar'	'baz' ) <-> ( 'bar'	'baz' )
+
+query T rowsort
+SELECT to_tsvector('foo bar') @@
+  ts_rewrite(tsquery_phrase('foo', 'foo'), 'foo', 'bar | baz');
+----
+f
+
+query T rowsort
+SELECT to_tsvector('bar baz') @@
+  ts_rewrite(tsquery_phrase('foo', 'foo'), 'foo', 'bar | baz');
+----
+t
+
+statement ok
+RESET enable_seqscan;
+
+statement ok
+SET default_text_search_config=simple;
+
+statement ok
+SELECT to_tsvector('SKIES My booKs');
+
+query T rowsort
+SELECT plainto_tsquery('SKIES My booKs');
+----
+'skies' & 'my' & 'books'
+
+query TT rowsort
+SELECT to_tsquery('SKIES & My | booKs');
+----
+'skies' & 'my'	'books'
+
+statement ok
+SET default_text_search_config=english;
+
+statement ok
+SELECT to_tsvector('SKIES My booKs');
+
+query T rowsort
+SELECT plainto_tsquery('SKIES My booKs');
+----
+'skies' & 'my' & 'books'
+
+query TT rowsort
+SELECT to_tsquery('SKIES & My | booKs');
+----
+'skies' & 'my'	'books'
+
+statement ok
+CREATE TRIGGER tsvectorupdate
+BEFORE UPDATE OR INSERT ON test_tsvector
+FOR EACH ROW EXECUTE PROCEDURE tsvector_update_trigger(a, 'pg_catalog.english', t);
+
+statement ok
+SELECT count(*) FROM test_tsvector WHERE a @@ to_tsquery('345&qwerty');
+
+statement ok
+INSERT INTO test_tsvector (t) VALUES ('345 qwerty');
+
+statement ok
+SELECT count(*) FROM test_tsvector WHERE a @@ to_tsquery('345&qwerty');
+
+statement ok
+UPDATE test_tsvector SET t = null WHERE t = '345 qwerty';
+
+statement ok
+SELECT count(*) FROM test_tsvector WHERE a @@ to_tsquery('345&qwerty');
+
+statement ok
+INSERT INTO test_tsvector (t) VALUES ('345 qwerty');
+
+statement ok
+SELECT count(*) FROM test_tsvector WHERE a @@ to_tsquery('345&qwerty');
+
+statement ok
+explain (costs off)
+select * from test_tsquery, to_tsquery('new') q where txtsample @@ q;
+
+statement ok
+explain (costs off)
+select * from test_tsquery, to_tsquery('english', 'new') q where txtsample @@ q;
+
+statement ok
+create temp table pendtest (ts tsvector);
+
+statement ok
+create index pendtest_idx on pendtest using gin(ts);
+
+statement ok
+insert into pendtest values (to_tsvector('Lore ipsam'));
+
+statement ok
+insert into pendtest values (to_tsvector('Lore ipsum'));
+
+statement ok
+select * from pendtest where 'ipsu:*'::tsquery @@ ts;
+
+query T rowsort
+select * from pendtest where 'ipsa:*'::tsquery @@ ts;
+----
+'ipsam':2 'lore':1
+
+query T rowsort
+select * from pendtest where 'ips:*'::tsquery @@ ts;
+----
+'ipsam':2 'lore':1
+'ipsum':2 'lore':1
+
+statement ok
+select * from pendtest where 'ipt:*'::tsquery @@ ts;
+
+statement ok
+select * from pendtest where 'ipi:*'::tsquery @@ ts;
+
+statement ok
+create temp table phrase_index_test(fts tsvector);
+
+statement ok
+insert into phrase_index_test values ('A fat cat has just eaten a rat.');
+
+statement ok
+insert into phrase_index_test values (to_tsvector('english', 'A fat cat has just eaten a rat.'));
+
+statement ok
+create index phrase_index_test_idx on phrase_index_test using gin(fts);
+
+statement ok
+set enable_seqscan = off;
+
+statement ok
+select * from phrase_index_test where fts @@ phraseto_tsquery('english', 'fat cat');
+
+statement ok
+set enable_seqscan = on;
+
+statement ok
+select websearch_to_tsquery('simple', 'I have a fat:*ABCD cat');
+
+query T rowsort
+select websearch_to_tsquery('simple', 'orange:**AABBCCDD');
+----
+'orange' & 'aabbccdd'
+
+query T rowsort
+select websearch_to_tsquery('simple', 'fat:A!cat:B|rat:C<');
+----
+'fat' & 'a' & 'cat' & 'b' & 'rat' & 'c'
+
+query T rowsort
+select websearch_to_tsquery('simple', 'fat:A : cat:B');
+----
+'fat' & 'a' & 'cat' & 'b'
+
+query T rowsort
+select websearch_to_tsquery('simple', 'fat*rat');
+----
+'fat' <-> 'rat'
+
+query T rowsort
+select websearch_to_tsquery('simple', 'fat-rat');
+----
+'fat-rat' <-> 'fat' <-> 'rat'
+
+query T rowsort
+select websearch_to_tsquery('simple', 'fat_rat');
+----
+'fat' <-> 'rat'
+
+query T rowsort
+select websearch_to_tsquery('simple', 'abc : def');
+----
+'abc' & 'def'
+
+query T rowsort
+select websearch_to_tsquery('simple', 'abc:def');
+----
+'abc' & 'def'
+
+query T rowsort
+select websearch_to_tsquery('simple', 'a:::b');
+----
+'a' & 'b'
+
+query T rowsort
+select websearch_to_tsquery('simple', 'abc:d');
+----
+'abc' & 'd'
+
+query T rowsort
+select websearch_to_tsquery('simple', ':');
+----
+NOTICE:  text-search query contains only stop words or doesn't contain lexemes, ignored
+websearch_to_tsquery
+----------------------
+
+query T rowsort
+select websearch_to_tsquery('simple', 'abc & def');
+----
+'abc' & 'def'
+
+query T rowsort
+select websearch_to_tsquery('simple', 'abc | def');
+----
+'abc' & 'def'
+
+query T rowsort
+select websearch_to_tsquery('simple', 'abc <-> def');
+----
+'abc' & 'def'
+
+query TT rowsort
+select websearch_to_tsquery('simple', 'abc (pg or class)');
+----
+'abc' & 'pg'	'class'
+
+query TT rowsort
+select websearch_to_tsquery('simple', '(foo bar) or (ding dong)');
+----
+'foo' & 'bar'	'ding' & 'dong'
+
+query T rowsort
+select websearch_to_tsquery('english', 'My brand new smartphone');
+----
+'brand' & 'new' & 'smartphon'
+
+query T rowsort
+select websearch_to_tsquery('english', 'My brand "new smartphone"');
+----
+'brand' & 'new' <-> 'smartphon'
+
+query T rowsort
+select websearch_to_tsquery('english', 'My brand "new -smartphone"');
+----
+'brand' & 'new' <-> 'smartphon'
+
+query TT rowsort
+select websearch_to_tsquery('simple', 'cat or rat');
+----
+'cat'	'rat'
+
+query TT rowsort
+select websearch_to_tsquery('simple', 'cat OR rat');
+----
+'cat'	'rat'
+
+query T rowsort
+select websearch_to_tsquery('simple', 'cat "OR" rat');
+----
+'cat' & 'or' & 'rat'
+
+query T rowsort
+select websearch_to_tsquery('simple', 'cat OR');
+----
+'cat' & 'or'
+
+query T rowsort
+select websearch_to_tsquery('simple', 'OR rat');
+----
+'or' & 'rat'
+
+query T rowsort
+select websearch_to_tsquery('simple', '"fat cat OR rat"');
+----
+'fat' <-> 'cat' <-> 'or' <-> 'rat'
+
+query TT rowsort
+select websearch_to_tsquery('simple', 'fat (cat OR rat');
+----
+'fat' & 'cat'	'rat'
+
+query TT rowsort
+select websearch_to_tsquery('simple', 'or OR or');
+----
+'or'	'or'
+
+query TT rowsort
+select websearch_to_tsquery('simple', '"fat cat"or"fat rat"');
+----
+'fat' <-> 'cat'	'fat' <-> 'rat'
+
+query TT rowsort
+select websearch_to_tsquery('simple', 'fat or(rat');
+----
+'fat'	'rat'
+
+query TT rowsort
+select websearch_to_tsquery('simple', 'fat or)rat');
+----
+'fat'	'rat'
+
+query TT rowsort
+select websearch_to_tsquery('simple', 'fat or&rat');
+----
+'fat'	'rat'
+
+query TT rowsort
+select websearch_to_tsquery('simple', 'fat or|rat');
+----
+'fat'	'rat'
+
+query TT rowsort
+select websearch_to_tsquery('simple', 'fat or!rat');
+----
+'fat'	'rat'
+
+query TT rowsort
+select websearch_to_tsquery('simple', 'fat or<rat');
+----
+'fat'	'rat'
+
+query TT rowsort
+select websearch_to_tsquery('simple', 'fat or>rat');
+----
+'fat'	'rat'
+
+query T rowsort
+select websearch_to_tsquery('simple', 'fat or ');
+----
+'fat' & 'or'
+
+query T rowsort
+select websearch_to_tsquery('simple', 'abc orange');
+----
+'abc' & 'orange'
+
+query T rowsort
+select websearch_to_tsquery('simple', 'abc OR1234');
+----
+'abc' & 'or1234'
+
+query T rowsort
+select websearch_to_tsquery('simple', 'abc or-abc');
+----
+'abc' & 'or-abc' <-> 'or' <-> 'abc'
+
+query T rowsort
+select websearch_to_tsquery('simple', 'abc OR_abc');
+----
+'abc' & 'or' <-> 'abc'
+
+query T rowsort
+select websearch_to_tsquery('english', '"pg_class pg');
+----
+'pg' <-> 'class' <-> 'pg'
+
+query T rowsort
+select websearch_to_tsquery('english', 'pg_class pg"');
+----
+'pg' <-> 'class' & 'pg'
+
+query T rowsort
+select websearch_to_tsquery('english', '"pg_class pg"');
+----
+'pg' <-> 'class' <-> 'pg'
+
+query T rowsort
+select websearch_to_tsquery('english', '"pg_class : pg"');
+----
+'pg' <-> 'class' <-> 'pg'
+
+query T rowsort
+select websearch_to_tsquery('english', 'abc "pg_class pg"');
+----
+'abc' & 'pg' <-> 'class' <-> 'pg'
+
+query T rowsort
+select websearch_to_tsquery('english', '"pg_class pg" def');
+----
+'pg' <-> 'class' <-> 'pg' & 'def'
+
+query T rowsort
+select websearch_to_tsquery('english', 'abc "pg pg_class pg" def');
+----
+'abc' & 'pg' <-> 'pg' <-> 'class' <-> 'pg' & 'def'
+
+query T rowsort
+select websearch_to_tsquery('english', ' or "pg pg_class pg" or ');
+----
+'pg' <-> 'pg' <-> 'class' <-> 'pg'
+
+query T rowsort
+select websearch_to_tsquery('english', '""pg pg_class pg""');
+----
+'pg' & 'pg' <-> 'class' & 'pg'
+
+query T rowsort
+select websearch_to_tsquery('english', 'abc """"" def');
+----
+'abc' & 'def'
+
+query T rowsort
+select websearch_to_tsquery('english', 'cat -"fat rat"');
+----
+'cat' & !( 'fat' <-> 'rat' )
+
+query T rowsort
+select websearch_to_tsquery('english', 'cat -"fat rat" cheese');
+----
+'cat' & !( 'fat' <-> 'rat' ) & 'chees'
+
+query T rowsort
+select websearch_to_tsquery('english', 'abc "def -"');
+----
+'abc' & 'def'
+
+query T rowsort
+select websearch_to_tsquery('english', 'abc "def :"');
+----
+'abc' & 'def'
+
+query T rowsort
+select websearch_to_tsquery('english', '"A fat cat" has just eaten a -rat.');
+----
+'fat' <-> 'cat' & 'eaten' & !'rat'
+
+query TT rowsort
+select websearch_to_tsquery('english', '"A fat cat" has just eaten OR !rat.');
+----
+'fat' <-> 'cat' & 'eaten'	'rat'
+
+query TT rowsort
+select websearch_to_tsquery('english', '"A fat cat" has just (+eaten OR -rat)');
+----
+'fat' <-> 'cat' & 'eaten'	!'rat'
+
+query T rowsort
+select websearch_to_tsquery('english', 'this is ----fine');
+----
+!!!!'fine'
+
+query TT rowsort
+select websearch_to_tsquery('english', '(()) )))) this ||| is && -fine, "dear friend" OR good');
+----
+!'fine' & 'dear' <-> 'friend'	'good'
+
+query T rowsort
+select websearch_to_tsquery('english', 'an old <-> cat " is fine &&& too');
+----
+'old' & 'cat' & 'fine'
+
+query T rowsort
+select websearch_to_tsquery('english', '"A the" OR just on');
+----
+NOTICE:  text-search query contains only stop words or doesn't contain lexemes, ignored
+websearch_to_tsquery
+----------------------
+
+query T rowsort
+select websearch_to_tsquery('english', '"a fat cat" ate a rat');
+----
+'fat' <-> 'cat' & 'ate' & 'rat'
+
+query T rowsort
+select to_tsvector('english', 'A fat cat ate a rat') @@
+	websearch_to_tsquery('english', '"a fat cat" ate a rat');
+----
+t
+
+query T rowsort
+select to_tsvector('english', 'A fat grey cat ate a rat') @@
+	websearch_to_tsquery('english', '"a fat cat" ate a rat');
+----
+f
+
+query T rowsort
+select websearch_to_tsquery('''');
+----
+NOTICE:  text-search query contains only stop words or doesn't contain lexemes, ignored
+websearch_to_tsquery
+----------------------
+
+query T rowsort
+select websearch_to_tsquery('''abc''''def''');
+----
+'abc' <-> 'def'
+
+query T rowsort
+select websearch_to_tsquery('\abc');
+----
+'abc'
+
+query T rowsort
+select websearch_to_tsquery('\');
+----
+NOTICE:  text-search query contains only stop words or doesn't contain lexemes, ignored
+websearch_to_tsquery
+----------------------

@@ -1,0 +1,2470 @@
+# Converted from PostgreSQL regress: partition_prune.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+set plan_cache_mode = force_generic_plan;
+
+statement ok
+create table lp (a char) partition by list (a);
+
+statement ok
+create table lp_default partition of lp default;
+
+statement ok
+create table lp_ef partition of lp for values in ('e', 'f');
+
+statement ok
+create table lp_ad partition of lp for values in ('a', 'd');
+
+statement ok
+create table lp_bc partition of lp for values in ('b', 'c');
+
+statement ok
+create table lp_g partition of lp for values in ('g');
+
+statement ok
+create table lp_null partition of lp for values in (null);
+
+statement ok
+explain (costs off) select * from lp;
+
+statement ok
+explain (costs off) select * from lp where a > 'a' and a < 'd';
+
+statement ok
+explain (costs off) select * from lp where a > 'a' and a <= 'd';
+
+statement ok
+explain (costs off) select * from lp where a = 'a';
+
+statement ok
+explain (costs off) select * from lp where 'a' = a;	/* commuted */
+explain (costs off) select * from lp where a is not null;
+
+statement ok
+explain (costs off) select * from lp where a is null;
+
+statement ok
+explain (costs off) select * from lp where a = 'a' or a = 'c';
+
+statement ok
+explain (costs off) select * from lp where a is not null and (a = 'a' or a = 'c');
+
+statement ok
+explain (costs off) select * from lp where a <> 'g';
+
+statement ok
+explain (costs off) select * from lp where a <> 'a' and a <> 'd';
+
+statement ok
+explain (costs off) select * from lp where a not in ('a', 'd');
+
+statement ok
+create table coll_pruning (a text collate "C") partition by list (a);
+
+statement ok
+create table coll_pruning_a partition of coll_pruning for values in ('a');
+
+statement ok
+create table coll_pruning_b partition of coll_pruning for values in ('b');
+
+statement ok
+create table coll_pruning_def partition of coll_pruning default;
+
+statement ok
+explain (costs off) select * from coll_pruning where a collate "C" = 'a' collate "C";
+
+statement ok
+explain (costs off) select * from coll_pruning where a collate "POSIX" = 'a' collate "POSIX";
+
+statement ok
+create table rlp (a int, b varchar) partition by range (a);
+
+statement ok
+create table rlp_default partition of rlp default partition by list (a);
+
+statement ok
+create table rlp_default_default partition of rlp_default default;
+
+statement ok
+create table rlp_default_10 partition of rlp_default for values in (10);
+
+statement ok
+create table rlp_default_30 partition of rlp_default for values in (30);
+
+statement ok
+create table rlp_default_null partition of rlp_default for values in (null);
+
+statement ok
+create table rlp1 partition of rlp for values from (minvalue) to (1);
+
+statement ok
+create table rlp2 partition of rlp for values from (1) to (10);
+
+statement ok
+create table rlp3 (b varchar, a int) partition by list (b varchar_ops);
+
+statement ok
+create table rlp3_default partition of rlp3 default;
+
+statement ok
+create table rlp3abcd partition of rlp3 for values in ('ab', 'cd');
+
+statement ok
+create table rlp3efgh partition of rlp3 for values in ('ef', 'gh');
+
+statement ok
+create table rlp3nullxy partition of rlp3 for values in (null, 'xy');
+
+statement ok
+alter table rlp attach partition rlp3 for values from (15) to (20);
+
+statement ok
+create table rlp4 partition of rlp for values from (20) to (30) partition by range (a);
+
+statement ok
+create table rlp4_default partition of rlp4 default;
+
+statement ok
+create table rlp4_1 partition of rlp4 for values from (20) to (25);
+
+statement ok
+create table rlp4_2 partition of rlp4 for values from (25) to (29);
+
+statement ok
+create table rlp5 partition of rlp for values from (31) to (maxvalue) partition by range (a);
+
+statement ok
+create table rlp5_default partition of rlp5 default;
+
+statement ok
+create table rlp5_1 partition of rlp5 for values from (31) to (40);
+
+statement ok
+explain (costs off) select * from rlp where a < 1;
+
+statement ok
+explain (costs off) select * from rlp where 1 > a;	/* commuted */
+explain (costs off) select * from rlp where a <= 1;
+
+statement ok
+explain (costs off) select * from rlp where a = 1;
+
+statement ok
+explain (costs off) select * from rlp where a = 1::bigint;		/* same as above */
+explain (costs off) select * from rlp where a = 1::numeric;		/* no pruning */
+explain (costs off) select * from rlp where a <= 10;
+
+statement ok
+explain (costs off) select * from rlp where a > 10;
+
+statement ok
+explain (costs off) select * from rlp where a < 15;
+
+statement ok
+explain (costs off) select * from rlp where a <= 15;
+
+statement ok
+explain (costs off) select * from rlp where a > 15 and b = 'ab';
+
+statement ok
+explain (costs off) select * from rlp where a = 16;
+
+statement ok
+explain (costs off) select * from rlp where a = 16 and b in ('not', 'in', 'here');
+
+statement ok
+explain (costs off) select * from rlp where a = 16 and b < 'ab';
+
+statement ok
+explain (costs off) select * from rlp where a = 16 and b <= 'ab';
+
+statement ok
+explain (costs off) select * from rlp where a = 16 and b is null;
+
+statement ok
+explain (costs off) select * from rlp where a = 16 and b is not null;
+
+statement ok
+explain (costs off) select * from rlp where a is null;
+
+statement ok
+explain (costs off) select * from rlp where a is not null;
+
+statement ok
+explain (costs off) select * from rlp where a > 30;
+
+statement ok
+explain (costs off) select * from rlp where a = 30;	/* only default is scanned */
+explain (costs off) select * from rlp where a <= 31;
+
+statement ok
+explain (costs off) select * from rlp where a = 1 or a = 7;
+
+statement ok
+explain (costs off) select * from rlp where a = 1 or b = 'ab';
+
+statement ok
+explain (costs off) select * from rlp where a > 20 and a < 27;
+
+statement ok
+explain (costs off) select * from rlp where a = 29;
+
+statement ok
+explain (costs off) select * from rlp where a >= 29;
+
+statement ok
+explain (costs off) select * from rlp where a < 1 or (a > 20 and a < 25);
+
+statement ok
+explain (costs off) select * from rlp where a = 20 or a = 40;
+
+statement ok
+explain (costs off) select * from rlp3 where a = 20;   /* empty */
+explain (costs off) select * from rlp where a > 1 and a = 10;	/* only default */
+explain (costs off) select * from rlp where a > 1 and a >=15;	/* rlp3 onwards, including default */
+explain (costs off) select * from rlp where a = 1 and a = 3;	/* empty */
+explain (costs off) select * from rlp where (a = 1 and a = 3) or (a > 1 and a = 15);
+
+statement ok
+create table rangepart (a int) partition by range (a);
+
+statement ok
+create table rangepart1 partition of rangepart for values from (0) to (10);
+
+statement ok
+create table rangepart2 partition of rangepart for values from (10) to (20);
+
+statement ok
+create table rangepart_def partition of rangepart default;
+
+statement ok
+explain (costs off) select * from rangepart where a in(5,15);
+
+statement ok
+explain (costs off) select * from rangepart where a in(20,21);
+
+statement ok
+explain (costs off) select * from rangepart where a in(-1,20);
+
+statement ok
+explain (costs off) select * from rangepart where a is not null and a in(-1,5,15,20);
+
+statement ok
+drop table rangepart;
+
+statement ok
+create table mc3p (a int, b int, c int) partition by range (a, abs(b), c);
+
+statement ok
+create table mc3p_default partition of mc3p default;
+
+statement ok
+create table mc3p0 partition of mc3p for values from (minvalue, minvalue, minvalue) to (1, 1, 1);
+
+statement ok
+create table mc3p1 partition of mc3p for values from (1, 1, 1) to (10, 5, 10);
+
+statement ok
+create table mc3p2 partition of mc3p for values from (10, 5, 10) to (10, 10, 10);
+
+statement ok
+create table mc3p3 partition of mc3p for values from (10, 10, 10) to (10, 10, 20);
+
+statement ok
+create table mc3p4 partition of mc3p for values from (10, 10, 20) to (10, maxvalue, maxvalue);
+
+statement ok
+create table mc3p5 partition of mc3p for values from (11, 1, 1) to (20, 10, 10);
+
+statement ok
+create table mc3p6 partition of mc3p for values from (20, 10, 10) to (20, 20, 20);
+
+statement ok
+create table mc3p7 partition of mc3p for values from (20, 20, 20) to (maxvalue, maxvalue, maxvalue);
+
+statement ok
+explain (costs off) select * from mc3p where a = 1;
+
+statement ok
+explain (costs off) select * from mc3p where a = 1 and abs(b) < 1;
+
+statement ok
+explain (costs off) select * from mc3p where a = 1 and abs(b) = 1;
+
+statement ok
+explain (costs off) select * from mc3p where a = 1 and abs(b) = 1 and c < 8;
+
+statement ok
+explain (costs off) select * from mc3p where a = 10 and abs(b) between 5 and 35;
+
+statement ok
+explain (costs off) select * from mc3p where a > 10;
+
+statement ok
+explain (costs off) select * from mc3p where a >= 10;
+
+statement ok
+explain (costs off) select * from mc3p where a < 10;
+
+statement ok
+explain (costs off) select * from mc3p where a <= 10 and abs(b) < 10;
+
+statement ok
+explain (costs off) select * from mc3p where a = 11 and abs(b) = 0;
+
+statement ok
+explain (costs off) select * from mc3p where a = 20 and abs(b) = 10 and c = 100;
+
+statement ok
+explain (costs off) select * from mc3p where a > 20;
+
+statement ok
+explain (costs off) select * from mc3p where a >= 20;
+
+statement ok
+explain (costs off) select * from mc3p where (a = 1 and abs(b) = 1 and c = 1) or (a = 10 and abs(b) = 5 and c = 10) or (a > 11 and a < 20);
+
+statement ok
+explain (costs off) select * from mc3p where (a = 1 and abs(b) = 1 and c = 1) or (a = 10 and abs(b) = 5 and c = 10) or (a > 11 and a < 20) or a < 1;
+
+statement ok
+explain (costs off) select * from mc3p where (a = 1 and abs(b) = 1 and c = 1) or (a = 10 and abs(b) = 5 and c = 10) or (a > 11 and a < 20) or a < 1 or a = 1;
+
+statement ok
+explain (costs off) select * from mc3p where a = 1 or abs(b) = 1 or c = 1;
+
+statement ok
+explain (costs off) select * from mc3p where (a = 1 and abs(b) = 1) or (a = 10 and abs(b) = 10);
+
+statement ok
+explain (costs off) select * from mc3p where (a = 1 and abs(b) = 1) or (a = 10 and abs(b) = 9);
+
+statement ok
+create table mc2p (a int, b int) partition by range (a, b);
+
+statement ok
+create table mc2p_default partition of mc2p default;
+
+statement ok
+create table mc2p0 partition of mc2p for values from (minvalue, minvalue) to (1, minvalue);
+
+statement ok
+create table mc2p1 partition of mc2p for values from (1, minvalue) to (1, 1);
+
+statement ok
+create table mc2p2 partition of mc2p for values from (1, 1) to (2, minvalue);
+
+statement ok
+create table mc2p3 partition of mc2p for values from (2, minvalue) to (2, 1);
+
+statement ok
+create table mc2p4 partition of mc2p for values from (2, 1) to (2, maxvalue);
+
+statement ok
+create table mc2p5 partition of mc2p for values from (2, maxvalue) to (maxvalue, maxvalue);
+
+statement ok
+explain (costs off) select * from mc2p where a < 2;
+
+statement ok
+explain (costs off) select * from mc2p where a = 2 and b < 1;
+
+statement ok
+explain (costs off) select * from mc2p where a > 1;
+
+statement ok
+explain (costs off) select * from mc2p where a = 1 and b > 1;
+
+statement ok
+explain (costs off) select * from mc2p where a = 1 and b is null;
+
+statement ok
+explain (costs off) select * from mc2p where a is null and b is null;
+
+statement ok
+explain (costs off) select * from mc2p where a is null and b = 1;
+
+statement ok
+explain (costs off) select * from mc2p where a is null;
+
+statement ok
+explain (costs off) select * from mc2p where b is null;
+
+statement ok
+create table mc2ap (a int, b int) partition by range (a, b);
+
+statement ok
+create table mc2ap1 partition of mc2ap for values from (1, 4) to (1, 7);
+
+statement ok
+create table mc2ap2 partition of mc2ap for values from (1, 7) to (3, 8);
+
+statement ok
+create table mc2ap3 partition of mc2ap for values from (4, 8) to (6, 9);
+
+statement ok
+create table mc2ap_def partition of mc2ap default;
+
+statement ok
+explain (costs off) select count(*) from mc2ap where a <= 1;
+
+statement ok
+drop table mc2ap;
+
+statement ok
+create table mc2bp (c1 int, c2 int) partition by range (c1, c2);
+
+statement ok
+create table mc2bp1 partition of mc2bp for values from (7, 2) to (7, 7);
+
+statement ok
+create table mc2bp_def partition of mc2bp default;
+
+statement ok
+explain (costs off) select count(*) from mc2bp where c1 > 7;
+
+statement ok
+drop table mc2bp;
+
+statement ok
+create table boolpart (a bool) partition by list (a);
+
+statement ok
+create table boolpart_default partition of boolpart default;
+
+statement ok
+create table boolpart_t partition of boolpart for values in ('true');
+
+statement ok
+create table boolpart_f partition of boolpart for values in ('false');
+
+statement ok
+insert into boolpart values (true), (false), (null);
+
+statement ok
+explain (costs off) select * from boolpart where a in (true, false);
+
+statement ok
+explain (costs off) select * from boolpart where a = false;
+
+statement ok
+explain (costs off) select * from boolpart where not a = false;
+
+statement ok
+explain (costs off) select * from boolpart where a is true or a is not true;
+
+statement ok
+explain (costs off) select * from boolpart where a is not true;
+
+statement ok
+explain (costs off) select * from boolpart where a is not true and a is not false;
+
+statement ok
+explain (costs off) select * from boolpart where a is unknown;
+
+statement ok
+explain (costs off) select * from boolpart where a is not unknown;
+
+query T rowsort
+select * from boolpart where a in (true, false);
+----
+f
+t
+
+query T rowsort
+select * from boolpart where a = false;
+----
+f
+
+query T rowsort
+select * from boolpart where not a = false;
+----
+t
+
+query T rowsort
+select * from boolpart where a is true or a is not true;
+----
+f
+t
+
+query T rowsort
+select * from boolpart where a is not true;
+----
+f
+
+statement ok
+select * from boolpart where a is not true and a is not false;
+
+statement ok
+select * from boolpart where a is unknown;
+
+query T rowsort
+select * from boolpart where a is not unknown;
+----
+f
+t
+
+statement ok
+delete from boolpart where a is null;
+
+statement ok
+create table boolpart_null partition of boolpart for values in (null);
+
+statement ok
+insert into boolpart values(null);
+
+statement ok
+explain (costs off) select * from boolpart where a is not true;
+
+statement ok
+explain (costs off) select * from boolpart where a is not true and a is not false;
+
+statement ok
+explain (costs off) select * from boolpart where a is not false;
+
+query T rowsort
+select * from boolpart where a is not true;
+----
+f
+
+statement ok
+select * from boolpart where a is not true and a is not false;
+
+query T rowsort
+select * from boolpart where a is not false;
+----
+t
+
+statement ok
+create table iboolpart (a bool) partition by list ((not a));
+
+statement ok
+create table iboolpart_default partition of iboolpart default;
+
+statement ok
+create table iboolpart_f partition of iboolpart for values in ('true');
+
+statement ok
+create table iboolpart_t partition of iboolpart for values in ('false');
+
+statement ok
+insert into iboolpart values (true), (false), (null);
+
+statement ok
+explain (costs off) select * from iboolpart where a in (true, false);
+
+statement ok
+explain (costs off) select * from iboolpart where a = false;
+
+statement ok
+explain (costs off) select * from iboolpart where not a = false;
+
+statement ok
+explain (costs off) select * from iboolpart where a is true or a is not true;
+
+statement ok
+explain (costs off) select * from iboolpart where a is not true;
+
+statement ok
+explain (costs off) select * from iboolpart where a is not true and a is not false;
+
+statement ok
+explain (costs off) select * from iboolpart where a is unknown;
+
+statement ok
+explain (costs off) select * from iboolpart where a is not unknown;
+
+query T rowsort
+select * from iboolpart where a in (true, false);
+----
+t
+f
+
+query T rowsort
+select * from iboolpart where a = false;
+----
+f
+
+query T rowsort
+select * from iboolpart where not a = false;
+----
+t
+
+query T rowsort
+select * from iboolpart where a is true or a is not true;
+----
+t
+f
+
+query T rowsort
+select * from iboolpart where a is not true;
+----
+f
+
+statement ok
+select * from iboolpart where a is not true and a is not false;
+
+statement ok
+select * from iboolpart where a is unknown;
+
+query T rowsort
+select * from iboolpart where a is not unknown;
+----
+t
+f
+
+statement ok
+delete from iboolpart where a is null;
+
+statement ok
+create table iboolpart_null partition of iboolpart for values in (null);
+
+statement ok
+insert into iboolpart values(null);
+
+query T rowsort
+select * from iboolpart where a is not true;
+----
+f
+
+statement ok
+select * from iboolpart where a is not true and a is not false;
+
+query T rowsort
+select * from iboolpart where a is not false;
+----
+t
+
+statement ok
+create table boolrangep (a bool, b bool, c int) partition by range (a,b,c);
+
+statement ok
+create table boolrangep_tf partition of boolrangep for values from ('true', 'false', 0) to ('true', 'false', 100);
+
+statement ok
+create table boolrangep_ft partition of boolrangep for values from ('false', 'true', 0) to ('false', 'true', 100);
+
+statement ok
+create table boolrangep_ff1 partition of boolrangep for values from ('false', 'false', 0) to ('false', 'false', 50);
+
+statement ok
+create table boolrangep_ff2 partition of boolrangep for values from ('false', 'false', 50) to ('false', 'false', 100);
+
+statement ok
+create table boolrangep_null partition of boolrangep default;
+
+statement ok
+explain (costs off)  select * from boolrangep where not a and not b and c = 25;
+
+statement ok
+explain (costs off)  select * from boolrangep where a is not true and not b and c = 25;
+
+statement ok
+explain (costs off)  select * from boolrangep where a is not false and not b and c = 25;
+
+statement ok
+create table coercepart (a varchar) partition by list (a);
+
+statement ok
+create table coercepart_ab partition of coercepart for values in ('ab');
+
+statement ok
+create table coercepart_bc partition of coercepart for values in ('bc');
+
+statement ok
+create table coercepart_cd partition of coercepart for values in ('cd');
+
+statement ok
+explain (costs off) select * from coercepart where a in ('ab', to_char(125, '999'));
+
+statement ok
+explain (costs off) select * from coercepart where a ~ any ('{ab}');
+
+statement ok
+explain (costs off) select * from coercepart where a !~ all ('{ab}');
+
+statement ok
+explain (costs off) select * from coercepart where a ~ any ('{ab,bc}');
+
+statement ok
+explain (costs off) select * from coercepart where a !~ all ('{ab,bc}');
+
+statement ok
+explain (costs off) select * from coercepart where a = any ('{ab,bc}');
+
+statement ok
+explain (costs off) select * from coercepart where a = any ('{ab,null}');
+
+statement ok
+explain (costs off) select * from coercepart where a = any (null::text[]);
+
+statement ok
+explain (costs off) select * from coercepart where a = all ('{ab}');
+
+statement ok
+explain (costs off) select * from coercepart where a = all ('{ab,bc}');
+
+statement ok
+explain (costs off) select * from coercepart where a = all ('{ab,null}');
+
+statement ok
+explain (costs off) select * from coercepart where a = all (null::text[]);
+
+statement ok
+drop table coercepart;
+
+statement ok
+CREATE TABLE part (a INT, b INT) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE part_p1 PARTITION OF part FOR VALUES IN (-2,-1,0,1,2);
+
+statement ok
+CREATE TABLE part_p2 PARTITION OF part DEFAULT PARTITION BY RANGE(a);
+
+statement ok
+CREATE TABLE part_p2_p1 PARTITION OF part_p2 DEFAULT;
+
+statement ok
+CREATE TABLE part_rev (b INT, c INT, a INT);
+
+statement ok
+ALTER TABLE part ATTACH PARTITION part_rev FOR VALUES IN (3);  -- fail
+ALTER TABLE part_rev DROP COLUMN c;
+
+statement ok
+ALTER TABLE part ATTACH PARTITION part_rev FOR VALUES IN (3);  -- now it's ok
+INSERT INTO part VALUES (-1,-1), (1,1), (2,NULL), (NULL,-2),(NULL,NULL);
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT tableoid::regclass as part, a, b FROM part WHERE a IS NULL ORDER BY 1, 2, 3;
+
+statement ok
+EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM part p(x) ORDER BY x;
+
+statement ok
+explain (costs off) select * from mc2p t1, lateral (select count(*) from mc3p t2 where t2.a = t1.b and abs(t2.b) = 1 and t2.c = 1) s where t1.a = 1;
+
+statement ok
+explain (costs off) select * from mc2p t1, lateral (select count(*) from mc3p t2 where t2.c = t1.b and abs(t2.b) = 1 and t2.a = 1) s where t1.a = 1;
+
+statement ok
+explain (costs off) select * from mc2p t1, lateral (select count(*) from mc3p t2 where t2.a = 1 and abs(t2.b) = 1 and t2.c = 1) s where t1.a = 1;
+
+statement ok
+create table rp (a int) partition by range (a);
+
+statement ok
+create table rp0 partition of rp for values from (minvalue) to (1);
+
+statement ok
+create table rp1 partition of rp for values from (1) to (2);
+
+statement ok
+create table rp2 partition of rp for values from (2) to (maxvalue);
+
+statement ok
+explain (costs off) select * from rp where a <> 1;
+
+statement ok
+explain (costs off) select * from rp where a <> 1 and a <> 2;
+
+statement ok
+explain (costs off) select * from lp where a <> 'a';
+
+statement ok
+explain (costs off) select * from lp where a <> 'a' and a is null;
+
+statement ok
+explain (costs off) select * from lp where (a <> 'a' and a <> 'd') or a is null;
+
+statement ok
+explain (costs off) select * from rlp where a = 15 and b <> 'ab' and b <> 'cd' and b <> 'xy' and b is not null;
+
+statement ok
+create table coll_pruning_multi (a text) partition by range (substr(a, 1) collate "POSIX", substr(a, 1) collate "C");
+
+statement ok
+create table coll_pruning_multi1 partition of coll_pruning_multi for values from ('a', 'a') to ('a', 'e');
+
+statement ok
+create table coll_pruning_multi2 partition of coll_pruning_multi for values from ('a', 'e') to ('a', 'z');
+
+statement ok
+create table coll_pruning_multi3 partition of coll_pruning_multi for values from ('b', 'a') to ('b', 'e');
+
+statement ok
+explain (costs off) select * from coll_pruning_multi where substr(a, 1) = 'e' collate "C";
+
+statement ok
+explain (costs off) select * from coll_pruning_multi where substr(a, 1) = 'a' collate "POSIX";
+
+statement ok
+explain (costs off) select * from coll_pruning_multi where substr(a, 1) = 'e' collate "C" and substr(a, 1) = 'a' collate "POSIX";
+
+statement ok
+create table like_op_noprune (a text) partition by list (a);
+
+statement ok
+create table like_op_noprune1 partition of like_op_noprune for values in ('ABC');
+
+statement ok
+create table like_op_noprune2 partition of like_op_noprune for values in ('BCD');
+
+statement ok
+explain (costs off) select * from like_op_noprune where a like '%BC';
+
+statement ok
+create table lparted_by_int2 (a smallint) partition by list (a);
+
+statement ok
+create table lparted_by_int2_1 partition of lparted_by_int2 for values in (1);
+
+statement ok
+create table lparted_by_int2_16384 partition of lparted_by_int2 for values in (16384);
+
+statement ok
+explain (costs off) select * from lparted_by_int2 where a = 100_000_000_000_000;
+
+statement ok
+create table rparted_by_int2 (a smallint) partition by range (a);
+
+statement ok
+create table rparted_by_int2_1 partition of rparted_by_int2 for values from (1) to (10);
+
+statement ok
+create table rparted_by_int2_16384 partition of rparted_by_int2 for values from (10) to (16384);
+
+statement ok
+explain (costs off) select * from rparted_by_int2 where a > 100_000_000_000_000;
+
+statement ok
+create table rparted_by_int2_maxvalue partition of rparted_by_int2 for values from (16384) to (maxvalue);
+
+statement ok
+explain (costs off) select * from rparted_by_int2 where a > 100_000_000_000_000;
+
+statement ok
+drop table lp, coll_pruning, rlp, mc3p, mc2p, boolpart, iboolpart, boolrangep, rp, coll_pruning_multi, like_op_noprune, lparted_by_int2, rparted_by_int2;
+
+statement ok
+create table asptab (id int primary key) partition by range (id);
+
+statement ok
+create table asptab0 partition of asptab for values from (0) to (1);
+
+statement ok
+create table asptab1 partition of asptab for values from (1) to (2);
+
+statement ok
+explain (costs off)
+select * from
+  (select exists (select 1 from int4_tbl tinner where f1 = touter.f1) as b
+   from int4_tbl touter) ss,
+  asptab
+where asptab.id > ss.b::int;
+
+statement ok
+drop table asptab;
+
+statement ok
+create table hp (a int, b text, c int)
+  partition by hash (a part_test_int4_ops, b part_test_text_ops);
+
+statement ok
+create table hp0 partition of hp for values with (modulus 4, remainder 0);
+
+statement ok
+create table hp3 partition of hp for values with (modulus 4, remainder 3);
+
+statement ok
+create table hp1 partition of hp for values with (modulus 4, remainder 1);
+
+statement ok
+create table hp2 partition of hp for values with (modulus 4, remainder 2);
+
+statement ok
+insert into hp values (null, null, 0);
+
+statement ok
+insert into hp values (1, null, 1);
+
+statement ok
+insert into hp values (1, 'xxx', 2);
+
+statement ok
+insert into hp values (null, 'xxx', 3);
+
+statement ok
+insert into hp values (2, 'xxx', 4);
+
+statement ok
+insert into hp values (1, 'abcde', 5);
+
+statement ok
+select tableoid::regclass, * from hp order by c;
+
+statement ok
+explain (costs off) select * from hp where a = 1;
+
+statement ok
+explain (costs off) select * from hp where b = 'xxx';
+
+statement ok
+explain (costs off) select * from hp where a is null;
+
+statement ok
+explain (costs off) select * from hp where b is null;
+
+statement ok
+explain (costs off) select * from hp where a < 1 and b = 'xxx';
+
+statement ok
+explain (costs off) select * from hp where a <> 1 and b = 'yyy';
+
+statement ok
+explain (costs off) select * from hp where a <> 1 and b <> 'xxx';
+
+statement ok
+explain (costs off) select * from hp where a is null and b is null;
+
+statement ok
+explain (costs off) select * from hp where a = 1 and b is null;
+
+statement ok
+explain (costs off) select * from hp where a = 1 and b = 'xxx';
+
+statement ok
+explain (costs off) select * from hp where a is null and b = 'xxx';
+
+statement ok
+explain (costs off) select * from hp where a = 2 and b = 'xxx';
+
+statement ok
+explain (costs off) select * from hp where a = 1 and b = 'abcde';
+
+statement ok
+explain (costs off) select * from hp where (a = 1 and b = 'abcde') or (a = 2 and b = 'xxx') or (a is null and b is null);
+
+statement ok
+drop table hp1;
+
+statement ok
+drop table hp3;
+
+statement ok
+explain (costs off) select * from hp where a = 1 and b = 'abcde';
+
+statement ok
+explain (costs off) select * from hp where a = 1 and b = 'abcde' and
+  (c = 2 or c = 3);
+
+statement ok
+drop table hp2;
+
+statement ok
+explain (costs off) select * from hp where a = 1 and b = 'abcde' and
+  (c = 2 or c = 3);
+
+statement ok
+create table ab (a int not null, b int not null) partition by list (a);
+
+statement ok
+create table ab_a2 partition of ab for values in(2) partition by list (b);
+
+statement ok
+create table ab_a2_b1 partition of ab_a2 for values in (1);
+
+statement ok
+create table ab_a2_b2 partition of ab_a2 for values in (2);
+
+statement ok
+create table ab_a2_b3 partition of ab_a2 for values in (3);
+
+statement ok
+create table ab_a1 partition of ab for values in(1) partition by list (b);
+
+statement ok
+create table ab_a1_b1 partition of ab_a1 for values in (1);
+
+statement ok
+create table ab_a1_b2 partition of ab_a1 for values in (2);
+
+statement ok
+create table ab_a1_b3 partition of ab_a1 for values in (3);
+
+statement ok
+create table ab_a3 partition of ab for values in(3) partition by list (b);
+
+statement ok
+create table ab_a3_b1 partition of ab_a3 for values in (1);
+
+statement ok
+create table ab_a3_b2 partition of ab_a3 for values in (2);
+
+statement ok
+create table ab_a3_b3 partition of ab_a3 for values in (3);
+
+statement ok
+set enable_indexonlyscan = off;
+
+statement ok
+prepare ab_q1 (int, int, int) as
+select * from ab where a between $1 and $2 and b <= $3;
+
+statement ok
+explain (analyze, costs off, summary off, timing off) execute ab_q1 (2, 2, 3);
+
+statement ok
+explain (analyze, costs off, summary off, timing off) execute ab_q1 (1, 2, 3);
+
+statement ok
+deallocate ab_q1;
+
+statement ok
+prepare ab_q1 (int, int) as
+select a from ab where a between $1 and $2 and b < 3;
+
+statement ok
+explain (analyze, costs off, summary off, timing off) execute ab_q1 (2, 2);
+
+statement ok
+explain (analyze, costs off, summary off, timing off) execute ab_q1 (2, 4);
+
+statement ok
+prepare ab_q2 (int, int) as
+select a from ab where a between $1 and $2 and b < (select 3);
+
+statement ok
+explain (analyze, costs off, summary off, timing off) execute ab_q2 (2, 2);
+
+statement ok
+prepare ab_q3 (int, int) as
+select a from ab where b between $1 and $2 and a < (select 3);
+
+statement ok
+explain (analyze, costs off, summary off, timing off) execute ab_q3 (2, 2);
+
+statement ok
+create table hp1 partition of hp for values with (modulus 4, remainder 1);
+
+statement ok
+create table hp2 partition of hp for values with (modulus 4, remainder 2);
+
+statement ok
+create table hp3 partition of hp for values with (modulus 4, remainder 3);
+
+statement ok
+prepare hp_q1 (text) as
+select * from hp where a is null and b = $1;
+
+statement ok
+explain (costs off) execute hp_q1('xxx');
+
+statement ok
+deallocate hp_q1;
+
+statement ok
+drop table hp;
+
+statement ok
+create table list_part (a int) partition by list (a);
+
+statement ok
+create table list_part1 partition of list_part for values in (1);
+
+statement ok
+create table list_part2 partition of list_part for values in (2);
+
+statement ok
+create table list_part3 partition of list_part for values in (3);
+
+statement ok
+create table list_part4 partition of list_part for values in (4);
+
+statement ok
+insert into list_part select generate_series(1,4);
+
+statement ok
+declare cur SCROLL CURSOR for select 1 from list_part where a > (select 1) and a < (select 4);
+
+statement ok
+move 3 from cur;
+
+statement ok
+fetch backward all from cur;
+
+statement ok
+explain (analyze, costs off, summary off, timing off) select * from list_part where a = list_part_fn(1);
+
+statement ok
+explain (analyze, costs off, summary off, timing off) select * from list_part where a = list_part_fn(a);
+
+statement ok
+explain (analyze, costs off, summary off, timing off) select * from list_part where a = list_part_fn(1) + a;
+
+statement ok
+drop table list_part;
+
+statement ok
+language plpgsql as
+$$
+declare
+    ln text;
+
+statement ok
+begin
+    for ln in
+        execute format('explain (analyze, costs off, summary off, timing off) %s',
+            $1)
+    loop
+        ln := regexp_replace(ln, 'Workers Launched: \d+', 'Workers Launched: N');
+
+statement ok
+ln := regexp_replace(ln, 'actual rows=\d+ loops=\d+', 'actual rows=N loops=N');
+
+statement ok
+ln := regexp_replace(ln, 'Rows Removed by Filter: \d+', 'Rows Removed by Filter: N');
+
+statement ok
+return next ln;
+
+statement ok
+end loop;
+
+statement ok
+$$;
+
+statement ok
+prepare ab_q4 (int, int) as
+select avg(a) from ab where a between $1 and $2 and b < 4;
+
+statement ok
+set parallel_setup_cost = 0;
+
+statement ok
+set parallel_tuple_cost = 0;
+
+statement ok
+set min_parallel_table_scan_size = 0;
+
+statement ok
+set max_parallel_workers_per_gather = 2;
+
+statement ok
+select explain_parallel_append('execute ab_q4 (2, 2)');
+
+statement ok
+prepare ab_q5 (int, int, int) as
+select avg(a) from ab where a in($1,$2,$3) and b < 4;
+
+statement ok
+select explain_parallel_append('execute ab_q5 (1, 1, 1)');
+
+query T rowsort
+select explain_parallel_append('execute ab_q5 (2, 3, 3)');
+----
+Finalize Aggregate (actual rows=N loops=N)
+->  Gather (actual rows=N loops=N)
+Workers Planned: 2
+Workers Launched: N
+->  Partial Aggregate (actual rows=N loops=N)
+->  Parallel Append (actual rows=N loops=N)
+Subplans Removed: 3
+->  Parallel Seq Scan on ab_a2_b1 ab_1 (actual rows=N loops=N)
+Filter: ((b < 4) AND (a = ANY (ARRAY[$1, $2, $3])))
+->  Parallel Seq Scan on ab_a2_b2 ab_2 (actual rows=N loops=N)
+Filter: ((b < 4) AND (a = ANY (ARRAY[$1, $2, $3])))
+->  Parallel Seq Scan on ab_a2_b3 ab_3 (actual rows=N loops=N)
+Filter: ((b < 4) AND (a = ANY (ARRAY[$1, $2, $3])))
+->  Parallel Seq Scan on ab_a3_b1 ab_4 (actual rows=N loops=N)
+Filter: ((b < 4) AND (a = ANY (ARRAY[$1, $2, $3])))
+->  Parallel Seq Scan on ab_a3_b2 ab_5 (actual rows=N loops=N)
+Filter: ((b < 4) AND (a = ANY (ARRAY[$1, $2, $3])))
+->  Parallel Seq Scan on ab_a3_b3 ab_6 (actual rows=N loops=N)
+Filter: ((b < 4) AND (a = ANY (ARRAY[$1, $2, $3])))
+
+query T rowsort
+select explain_parallel_append('execute ab_q5 (33, 44, 55)');
+----
+Finalize Aggregate (actual rows=N loops=N)
+->  Gather (actual rows=N loops=N)
+Workers Planned: 2
+Workers Launched: N
+->  Partial Aggregate (actual rows=N loops=N)
+->  Parallel Append (actual rows=N loops=N)
+Subplans Removed: 9
+
+query T rowsort
+select explain_parallel_append('select count(*) from ab where (a = (select 1) or a = (select 3)) and b = 2');
+----
+Aggregate (actual rows=N loops=N)
+InitPlan 1 (returns $0)
+->  Result (actual rows=N loops=N)
+InitPlan 2 (returns $1)
+->  Result (actual rows=N loops=N)
+->  Gather (actual rows=N loops=N)
+Workers Planned: 2
+Params Evaluated: $0, $1
+Workers Launched: N
+->  Parallel Append (actual rows=N loops=N)
+->  Parallel Seq Scan on ab_a1_b2 ab_1 (actual rows=N loops=N)
+Filter: ((b = 2) AND ((a = $0) OR (a = $1)))
+->  Parallel Seq Scan on ab_a2_b2 ab_2 (never executed)
+Filter: ((b = 2) AND ((a = $0) OR (a = $1)))
+->  Parallel Seq Scan on ab_a3_b2 ab_3 (actual rows=N loops=N)
+Filter: ((b = 2) AND ((a = $0) OR (a = $1)))
+
+statement ok
+create table lprt_a (a int not null);
+
+statement ok
+insert into lprt_a select 0 from generate_series(1,100);
+
+statement ok
+insert into lprt_a values(1),(1);
+
+statement ok
+create index ab_a2_b1_a_idx on ab_a2_b1 (a);
+
+statement ok
+create index ab_a2_b2_a_idx on ab_a2_b2 (a);
+
+statement ok
+create index ab_a2_b3_a_idx on ab_a2_b3 (a);
+
+statement ok
+create index ab_a1_b1_a_idx on ab_a1_b1 (a);
+
+statement ok
+create index ab_a1_b2_a_idx on ab_a1_b2 (a);
+
+statement ok
+create index ab_a1_b3_a_idx on ab_a1_b3 (a);
+
+statement ok
+create index ab_a3_b1_a_idx on ab_a3_b1 (a);
+
+statement ok
+create index ab_a3_b2_a_idx on ab_a3_b2 (a);
+
+statement ok
+create index ab_a3_b3_a_idx on ab_a3_b3 (a);
+
+statement ok
+set enable_hashjoin = 0;
+
+statement ok
+set enable_mergejoin = 0;
+
+statement ok
+set enable_memoize = 0;
+
+statement ok
+select explain_parallel_append('select avg(ab.a) from ab inner join lprt_a a on ab.a = a.a where a.a in(0, 0, 1)');
+
+query T rowsort
+select explain_parallel_append('select avg(ab.a) from ab inner join lprt_a a on ab.a = a.a + 0 where a.a in(0, 0, 1)');
+----
+Finalize Aggregate (actual rows=N loops=N)
+->  Gather (actual rows=N loops=N)
+Workers Planned: 1
+Workers Launched: N
+->  Partial Aggregate (actual rows=N loops=N)
+->  Nested Loop (actual rows=N loops=N)
+->  Parallel Seq Scan on lprt_a a (actual rows=N loops=N)
+Filter: (a = ANY ('{0,0,1}'::integer[]))
+->  Append (actual rows=N loops=N)
+->  Index Scan using ab_a1_b1_a_idx on ab_a1_b1 ab_1 (actual rows=N loops=N)
+Index Cond: (a = (a.a + 0))
+->  Index Scan using ab_a1_b2_a_idx on ab_a1_b2 ab_2 (actual rows=N loops=N)
+Index Cond: (a = (a.a + 0))
+->  Index Scan using ab_a1_b3_a_idx on ab_a1_b3 ab_3 (actual rows=N loops=N)
+Index Cond: (a = (a.a + 0))
+->  Index Scan using ab_a2_b1_a_idx on ab_a2_b1 ab_4 (never executed)
+Index Cond: (a = (a.a + 0))
+->  Index Scan using ab_a2_b2_a_idx on ab_a2_b2 ab_5 (never executed)
+Index Cond: (a = (a.a + 0))
+->  Index Scan using ab_a2_b3_a_idx on ab_a2_b3 ab_6 (never executed)
+Index Cond: (a = (a.a + 0))
+->  Index Scan using ab_a3_b1_a_idx on ab_a3_b1 ab_7 (never executed)
+Index Cond: (a = (a.a + 0))
+->  Index Scan using ab_a3_b2_a_idx on ab_a3_b2 ab_8 (never executed)
+Index Cond: (a = (a.a + 0))
+->  Index Scan using ab_a3_b3_a_idx on ab_a3_b3 ab_9 (never executed)
+Index Cond: (a = (a.a + 0))
+
+statement ok
+insert into lprt_a values(3),(3);
+
+statement ok
+select explain_parallel_append('select avg(ab.a) from ab inner join lprt_a a on ab.a = a.a where a.a in(1, 0, 3)');
+
+query T rowsort
+select explain_parallel_append('select avg(ab.a) from ab inner join lprt_a a on ab.a = a.a where a.a in(1, 0, 0)');
+----
+Finalize Aggregate (actual rows=N loops=N)
+->  Gather (actual rows=N loops=N)
+Workers Planned: 1
+Workers Launched: N
+->  Partial Aggregate (actual rows=N loops=N)
+->  Nested Loop (actual rows=N loops=N)
+->  Parallel Seq Scan on lprt_a a (actual rows=N loops=N)
+Filter: (a = ANY ('{1,0,0}'::integer[]))
+Rows Removed by Filter: N
+->  Append (actual rows=N loops=N)
+->  Index Scan using ab_a1_b1_a_idx on ab_a1_b1 ab_1 (actual rows=N loops=N)
+Index Cond: (a = a.a)
+->  Index Scan using ab_a1_b2_a_idx on ab_a1_b2 ab_2 (actual rows=N loops=N)
+Index Cond: (a = a.a)
+->  Index Scan using ab_a1_b3_a_idx on ab_a1_b3 ab_3 (actual rows=N loops=N)
+Index Cond: (a = a.a)
+->  Index Scan using ab_a2_b1_a_idx on ab_a2_b1 ab_4 (never executed)
+Index Cond: (a = a.a)
+->  Index Scan using ab_a2_b2_a_idx on ab_a2_b2 ab_5 (never executed)
+Index Cond: (a = a.a)
+->  Index Scan using ab_a2_b3_a_idx on ab_a2_b3 ab_6 (never executed)
+Index Cond: (a = a.a)
+->  Index Scan using ab_a3_b1_a_idx on ab_a3_b1 ab_7 (never executed)
+Index Cond: (a = a.a)
+->  Index Scan using ab_a3_b2_a_idx on ab_a3_b2 ab_8 (never executed)
+Index Cond: (a = a.a)
+->  Index Scan using ab_a3_b3_a_idx on ab_a3_b3 ab_9 (never executed)
+Index Cond: (a = a.a)
+
+statement ok
+delete from lprt_a where a = 1;
+
+query T rowsort
+select explain_parallel_append('select avg(ab.a) from ab inner join lprt_a a on ab.a = a.a where a.a in(1, 0, 0)');
+----
+Finalize Aggregate (actual rows=N loops=N)
+->  Gather (actual rows=N loops=N)
+Workers Planned: 1
+Workers Launched: N
+->  Partial Aggregate (actual rows=N loops=N)
+->  Nested Loop (actual rows=N loops=N)
+->  Parallel Seq Scan on lprt_a a (actual rows=N loops=N)
+Filter: (a = ANY ('{1,0,0}'::integer[]))
+Rows Removed by Filter: N
+->  Append (actual rows=N loops=N)
+->  Index Scan using ab_a1_b1_a_idx on ab_a1_b1 ab_1 (actual rows=N loops=N)
+Index Cond: (a = a.a)
+->  Index Scan using ab_a1_b2_a_idx on ab_a1_b2 ab_2 (actual rows=N loops=N)
+Index Cond: (a = a.a)
+->  Index Scan using ab_a1_b3_a_idx on ab_a1_b3 ab_3 (actual rows=N loops=N)
+Index Cond: (a = a.a)
+->  Index Scan using ab_a2_b1_a_idx on ab_a2_b1 ab_4 (never executed)
+Index Cond: (a = a.a)
+->  Index Scan using ab_a2_b2_a_idx on ab_a2_b2 ab_5 (never executed)
+Index Cond: (a = a.a)
+->  Index Scan using ab_a2_b3_a_idx on ab_a2_b3 ab_6 (never executed)
+Index Cond: (a = a.a)
+->  Index Scan using ab_a3_b1_a_idx on ab_a3_b1 ab_7 (never executed)
+Index Cond: (a = a.a)
+->  Index Scan using ab_a3_b2_a_idx on ab_a3_b2 ab_8 (never executed)
+Index Cond: (a = a.a)
+->  Index Scan using ab_a3_b3_a_idx on ab_a3_b3 ab_9 (never executed)
+Index Cond: (a = a.a)
+
+statement ok
+reset enable_hashjoin;
+
+statement ok
+reset enable_mergejoin;
+
+statement ok
+reset enable_memoize;
+
+statement ok
+reset parallel_setup_cost;
+
+statement ok
+reset parallel_tuple_cost;
+
+statement ok
+reset min_parallel_table_scan_size;
+
+statement ok
+reset max_parallel_workers_per_gather;
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+select * from ab where a = (select max(a) from lprt_a) and b = (select max(a)-1 from lprt_a);
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+select * from (select * from ab where a = 1 union all select * from ab) ab where b = (select 1);
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+select * from (select * from ab where a = 1 union all (values(10,5)) union all select * from ab) ab where b = (select 1);
+
+statement ok
+create table xy_1 (x int, y int);
+
+statement ok
+insert into xy_1 values(100,-10);
+
+statement ok
+set enable_bitmapscan = 0;
+
+statement ok
+set enable_indexscan = 0;
+
+statement ok
+prepare ab_q6 as
+select * from (
+	select tableoid::regclass,a,b from ab
+union all
+	select tableoid::regclass,x,y from xy_1
+union all
+	select tableoid::regclass,a,b from ab
+) ab where a = $1 and b = (select -10);
+
+statement ok
+explain (analyze, costs off, summary off, timing off) execute ab_q6(1);
+
+statement ok
+execute ab_q6(100);
+
+statement ok
+reset enable_bitmapscan;
+
+statement ok
+reset enable_indexscan;
+
+statement ok
+deallocate ab_q1;
+
+statement ok
+deallocate ab_q2;
+
+statement ok
+deallocate ab_q3;
+
+statement ok
+deallocate ab_q4;
+
+statement ok
+deallocate ab_q5;
+
+statement ok
+deallocate ab_q6;
+
+statement ok
+insert into ab values (1,2);
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+update ab_a1 set b = 3 from ab where ab.a = 1 and ab.a = ab_a1.a;
+
+statement ok
+table ab;
+
+statement ok
+truncate ab;
+
+statement ok
+insert into ab values (1, 1), (1, 2), (1, 3), (2, 1);
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+update ab_a1 set b = 3 from ab_a2 where ab_a2.b = (select 1);
+
+query TTT rowsort
+select tableoid::regclass, * from ab;
+----
+ab_a1_b3	1	3
+ab_a1_b3	1	3
+ab_a1_b3	1	3
+ab_a2_b1	2	1
+
+statement ok
+drop table ab, lprt_a;
+
+statement ok
+create table tbl1(col1 int);
+
+statement ok
+insert into tbl1 values (501), (505);
+
+statement ok
+create table tprt (col1 int) partition by range (col1);
+
+statement ok
+create table tprt_1 partition of tprt for values from (1) to (501);
+
+statement ok
+create table tprt_2 partition of tprt for values from (501) to (1001);
+
+statement ok
+create table tprt_3 partition of tprt for values from (1001) to (2001);
+
+statement ok
+create table tprt_4 partition of tprt for values from (2001) to (3001);
+
+statement ok
+create table tprt_5 partition of tprt for values from (3001) to (4001);
+
+statement ok
+create table tprt_6 partition of tprt for values from (4001) to (5001);
+
+statement ok
+create index tprt1_idx on tprt_1 (col1);
+
+statement ok
+create index tprt2_idx on tprt_2 (col1);
+
+statement ok
+create index tprt3_idx on tprt_3 (col1);
+
+statement ok
+create index tprt4_idx on tprt_4 (col1);
+
+statement ok
+create index tprt5_idx on tprt_5 (col1);
+
+statement ok
+create index tprt6_idx on tprt_6 (col1);
+
+statement ok
+insert into tprt values (10), (20), (501), (502), (505), (1001), (4500);
+
+statement ok
+set enable_hashjoin = off;
+
+statement ok
+set enable_mergejoin = off;
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+select * from tbl1 join tprt on tbl1.col1 > tprt.col1;
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+select * from tbl1 join tprt on tbl1.col1 = tprt.col1;
+
+query TT rowsort
+select tbl1.col1, tprt.col1 from tbl1
+inner join tprt on tbl1.col1 > tprt.col1
+order by tbl1.col1, tprt.col1;
+----
+501	10
+501	20
+505	10
+505	20
+505	501
+505	502
+
+query TT rowsort
+select tbl1.col1, tprt.col1 from tbl1
+inner join tprt on tbl1.col1 = tprt.col1
+order by tbl1.col1, tprt.col1;
+----
+501	501
+505	505
+
+statement ok
+insert into tbl1 values (1001), (1010), (1011);
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+select * from tbl1 inner join tprt on tbl1.col1 > tprt.col1;
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+select * from tbl1 inner join tprt on tbl1.col1 = tprt.col1;
+
+query TT rowsort
+select tbl1.col1, tprt.col1 from tbl1
+inner join tprt on tbl1.col1 > tprt.col1
+order by tbl1.col1, tprt.col1;
+----
+501	10
+501	20
+505	10
+505	20
+505	501
+505	502
+
+query TT rowsort
+select tbl1.col1, tprt.col1 from tbl1
+inner join tprt on tbl1.col1 = tprt.col1
+order by tbl1.col1, tprt.col1;
+----
+501	501
+505	505
+
+statement ok
+delete from tbl1;
+
+statement ok
+insert into tbl1 values (4400);
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+select * from tbl1 join tprt on tbl1.col1 < tprt.col1;
+
+query TT rowsort
+select tbl1.col1, tprt.col1 from tbl1
+inner join tprt on tbl1.col1 < tprt.col1
+order by tbl1.col1, tprt.col1;
+----
+4400	4500
+
+statement ok
+delete from tbl1;
+
+statement ok
+insert into tbl1 values (10000);
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+select * from tbl1 join tprt on tbl1.col1 = tprt.col1;
+
+query TT rowsort
+select tbl1.col1, tprt.col1 from tbl1
+inner join tprt on tbl1.col1 = tprt.col1
+order by tbl1.col1, tprt.col1;
+----
+501	501
+505	505
+
+statement ok
+drop table tbl1, tprt;
+
+statement ok
+create table part_abc (a int not null, b int not null, c int not null) partition by list (a);
+
+statement ok
+create table part_bac (b int not null, a int not null, c int not null) partition by list (b);
+
+statement ok
+create table part_cab (c int not null, a int not null, b int not null) partition by list (c);
+
+statement ok
+create table part_abc_p1 (a int not null, b int not null, c int not null);
+
+statement ok
+alter table part_abc attach partition part_bac for values in(1);
+
+statement ok
+alter table part_bac attach partition part_cab for values in(2);
+
+statement ok
+alter table part_cab attach partition part_abc_p1 for values in(3);
+
+statement ok
+prepare part_abc_q1 (int, int, int) as
+select * from part_abc where a = $1 and b = $2 and c = $3;
+
+statement ok
+explain (analyze, costs off, summary off, timing off) execute part_abc_q1 (1, 2, 3);
+
+statement ok
+deallocate part_abc_q1;
+
+statement ok
+drop table part_abc;
+
+statement ok
+create table listp (a int, b int) partition by list (a);
+
+statement ok
+create table listp_1 partition of listp for values in(1) partition by list (b);
+
+statement ok
+create table listp_1_1 partition of listp_1 for values in(1);
+
+statement ok
+create table listp_2 partition of listp for values in(2) partition by list (b);
+
+statement ok
+create table listp_2_1 partition of listp_2 for values in(2);
+
+statement ok
+select * from listp where b = 1;
+
+statement ok
+prepare q1 (int,int) as select * from listp where b in ($1,$2);
+
+statement ok
+explain (analyze, costs off, summary off, timing off)  execute q1 (1,1);
+
+statement ok
+explain (analyze, costs off, summary off, timing off)  execute q1 (2,2);
+
+statement ok
+explain (analyze, costs off, summary off, timing off)  execute q1 (0,0);
+
+statement ok
+deallocate q1;
+
+statement ok
+prepare q1 (int,int,int,int) as select * from listp where b in($1,$2) and $3 <> b and $4 <> b;
+
+statement ok
+explain (analyze, costs off, summary off, timing off)  execute q1 (1,2,2,0);
+
+statement ok
+explain (analyze, costs off, summary off, timing off)  execute q1 (1,2,2,1);
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+select * from listp where a = (select null::int);
+
+statement ok
+drop table listp;
+
+statement ok
+create table stable_qual_pruning (a timestamp) partition by range (a);
+
+statement ok
+create table stable_qual_pruning1 partition of stable_qual_pruning
+  for values from ('2000-01-01') to ('2000-02-01');
+
+statement ok
+create table stable_qual_pruning2 partition of stable_qual_pruning
+  for values from ('2000-02-01') to ('2000-03-01');
+
+statement ok
+create table stable_qual_pruning3 partition of stable_qual_pruning
+  for values from ('3000-02-01') to ('3000-03-01');
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+select * from stable_qual_pruning where a < localtimestamp;
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+select * from stable_qual_pruning where a < '2000-02-01'::timestamptz;
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+select * from stable_qual_pruning
+  where a = any(array['2010-02-01', '2020-01-01']::timestamp[]);
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+select * from stable_qual_pruning
+  where a = any(array['2000-02-01', '2010-01-01']::timestamp[]);
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+select * from stable_qual_pruning
+  where a = any(array['2000-02-01', localtimestamp]::timestamp[]);
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+select * from stable_qual_pruning
+  where a = any(array['2010-02-01', '2020-01-01']::timestamptz[]);
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+select * from stable_qual_pruning
+  where a = any(array['2000-02-01', '2010-01-01']::timestamptz[]);
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+select * from stable_qual_pruning
+  where a = any(null::timestamptz[]);
+
+statement ok
+drop table stable_qual_pruning;
+
+statement ok
+create table mc3p (a int, b int, c int) partition by range (a, abs(b), c);
+
+statement ok
+create table mc3p0 partition of mc3p
+  for values from (0, 0, 0) to (0, maxvalue, maxvalue);
+
+statement ok
+create table mc3p1 partition of mc3p
+  for values from (1, 1, 1) to (2, minvalue, minvalue);
+
+statement ok
+create table mc3p2 partition of mc3p
+  for values from (2, minvalue, minvalue) to (3, maxvalue, maxvalue);
+
+statement ok
+insert into mc3p values (0, 1, 1), (1, 1, 1), (2, 1, 1);
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+select * from mc3p where a < 3 and abs(b) = 1;
+
+statement ok
+prepare ps1 as
+  select * from mc3p where a = $1 and abs(b) < (select 3);
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+execute ps1(1);
+
+statement ok
+deallocate ps1;
+
+statement ok
+prepare ps2 as
+  select * from mc3p where a <= $1 and abs(b) < (select 3);
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+execute ps2(1);
+
+statement ok
+deallocate ps2;
+
+statement ok
+drop table mc3p;
+
+statement ok
+create table boolvalues (value bool not null);
+
+statement ok
+insert into boolvalues values('t'),('f');
+
+statement ok
+create table boolp (a bool) partition by list (a);
+
+statement ok
+create table boolp_t partition of boolp for values in('t');
+
+statement ok
+create table boolp_f partition of boolp for values in('f');
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+select * from boolp where a = (select value from boolvalues where value);
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+select * from boolp where a = (select value from boolvalues where not value);
+
+statement ok
+drop table boolp;
+
+statement ok
+set enable_seqscan = off;
+
+statement ok
+set enable_sort = off;
+
+statement ok
+create table ma_test (a int, b int) partition by range (a);
+
+statement ok
+create table ma_test_p1 partition of ma_test for values from (0) to (10);
+
+statement ok
+create table ma_test_p2 partition of ma_test for values from (10) to (20);
+
+statement ok
+create table ma_test_p3 partition of ma_test for values from (20) to (30);
+
+statement ok
+insert into ma_test select x,x from generate_series(0,29) t(x);
+
+statement ok
+create index on ma_test (b);
+
+statement ok
+prepare mt_q1 (int) as select a from ma_test where a >= $1 and a % 10 = 5 order by b;
+
+statement ok
+explain (analyze, costs off, summary off, timing off) execute mt_q1(15);
+
+statement ok
+execute mt_q1(15);
+
+statement ok
+explain (analyze, costs off, summary off, timing off) execute mt_q1(25);
+
+statement ok
+execute mt_q1(25);
+
+statement ok
+explain (analyze, costs off, summary off, timing off) execute mt_q1(35);
+
+statement ok
+execute mt_q1(35);
+
+statement ok
+deallocate mt_q1;
+
+statement ok
+prepare mt_q2 (int) as select * from ma_test where a >= $1 order by b limit 1;
+
+statement ok
+explain (analyze, verbose, costs off, summary off, timing off) execute mt_q2 (35);
+
+statement ok
+deallocate mt_q2;
+
+statement ok
+explain (analyze, costs off, summary off, timing off) select * from ma_test where a >= (select min(b) from ma_test_p2) order by b;
+
+statement ok
+reset enable_seqscan;
+
+statement ok
+reset enable_sort;
+
+statement ok
+drop table ma_test;
+
+statement ok
+reset enable_indexonlyscan;
+
+statement ok
+create table pp_arrpart (a int[]) partition by list (a);
+
+statement ok
+create table pp_arrpart1 partition of pp_arrpart for values in ('{1}');
+
+statement ok
+create table pp_arrpart2 partition of pp_arrpart for values in ('{2, 3}', '{4, 5}');
+
+statement ok
+explain (costs off) select * from pp_arrpart where a = '{1}';
+
+statement ok
+explain (costs off) select * from pp_arrpart where a = '{1, 2}';
+
+statement ok
+explain (costs off) select * from pp_arrpart where a in ('{4, 5}', '{1}');
+
+statement ok
+explain (costs off) update pp_arrpart set a = a where a = '{1}';
+
+statement ok
+explain (costs off) delete from pp_arrpart where a = '{1}';
+
+statement ok
+drop table pp_arrpart;
+
+statement ok
+create table pph_arrpart (a int[]) partition by hash (a);
+
+statement ok
+create table pph_arrpart1 partition of pph_arrpart for values with (modulus 2, remainder 0);
+
+statement ok
+create table pph_arrpart2 partition of pph_arrpart for values with (modulus 2, remainder 1);
+
+statement ok
+insert into pph_arrpart values ('{1}'), ('{1, 2}'), ('{4, 5}');
+
+statement ok
+select tableoid::regclass, * from pph_arrpart order by 1;
+
+statement ok
+explain (costs off) select * from pph_arrpart where a = '{1}';
+
+statement ok
+explain (costs off) select * from pph_arrpart where a = '{1, 2}';
+
+statement ok
+explain (costs off) select * from pph_arrpart where a in ('{4, 5}', '{1}');
+
+statement ok
+drop table pph_arrpart;
+
+statement ok
+create table pp_enumpart (a pp_colors) partition by list (a);
+
+statement ok
+create table pp_enumpart_green partition of pp_enumpart for values in ('green');
+
+statement ok
+create table pp_enumpart_blue partition of pp_enumpart for values in ('blue');
+
+statement ok
+explain (costs off) select * from pp_enumpart where a = 'blue';
+
+statement ok
+explain (costs off) select * from pp_enumpart where a = 'black';
+
+statement ok
+drop table pp_enumpart;
+
+statement ok
+create table pp_recpart (a pp_rectype) partition by list (a);
+
+statement ok
+create table pp_recpart_11 partition of pp_recpart for values in ('(1,1)');
+
+statement ok
+create table pp_recpart_23 partition of pp_recpart for values in ('(2,3)');
+
+statement ok
+explain (costs off) select * from pp_recpart where a = '(1,1)'::pp_rectype;
+
+statement ok
+explain (costs off) select * from pp_recpart where a = '(1,2)'::pp_rectype;
+
+statement ok
+drop table pp_recpart;
+
+statement ok
+create table pp_intrangepart (a int4range) partition by list (a);
+
+statement ok
+create table pp_intrangepart12 partition of pp_intrangepart for values in ('[1,2]');
+
+statement ok
+create table pp_intrangepart2inf partition of pp_intrangepart for values in ('[2,)');
+
+statement ok
+explain (costs off) select * from pp_intrangepart where a = '[1,2]'::int4range;
+
+statement ok
+explain (costs off) select * from pp_intrangepart where a = '(1,2)'::int4range;
+
+statement ok
+drop table pp_intrangepart;
+
+statement ok
+create table pp_lp (a int, value int) partition by list (a);
+
+statement ok
+create table pp_lp1 partition of pp_lp for values in(1);
+
+statement ok
+create table pp_lp2 partition of pp_lp for values in(2);
+
+statement ok
+explain (costs off) select * from pp_lp where a = 1;
+
+statement ok
+explain (costs off) update pp_lp set value = 10 where a = 1;
+
+statement ok
+explain (costs off) delete from pp_lp where a = 1;
+
+statement ok
+set enable_partition_pruning = off;
+
+statement ok
+set constraint_exclusion = 'partition'; -- this should not affect the result.
+explain (costs off) select * from pp_lp where a = 1;
+
+statement ok
+explain (costs off) update pp_lp set value = 10 where a = 1;
+
+statement ok
+explain (costs off) delete from pp_lp where a = 1;
+
+statement ok
+set constraint_exclusion = 'off'; -- this should not affect the result.
+explain (costs off) select * from pp_lp where a = 1;
+
+statement ok
+explain (costs off) update pp_lp set value = 10 where a = 1;
+
+statement ok
+explain (costs off) delete from pp_lp where a = 1;
+
+statement ok
+drop table pp_lp;
+
+statement ok
+create table inh_lp (a int, value int);
+
+statement ok
+create table inh_lp1 (a int, value int, check(a = 1)) inherits (inh_lp);
+
+statement ok
+create table inh_lp2 (a int, value int, check(a = 2)) inherits (inh_lp);
+
+statement ok
+set constraint_exclusion = 'partition';
+
+statement ok
+explain (costs off) select * from inh_lp where a = 1;
+
+statement ok
+explain (costs off) update inh_lp set value = 10 where a = 1;
+
+statement ok
+explain (costs off) delete from inh_lp where a = 1;
+
+statement ok
+explain (costs off) update inh_lp1 set value = 10 where a = 2;
+
+statement ok
+drop table inh_lp cascade;
+
+statement ok
+reset enable_partition_pruning;
+
+statement ok
+reset constraint_exclusion;
+
+statement ok
+create temp table pp_temp_parent (a int) partition by list (a);
+
+statement ok
+create temp table pp_temp_part_1 partition of pp_temp_parent for values in (1);
+
+statement ok
+create temp table pp_temp_part_def partition of pp_temp_parent default;
+
+statement ok
+explain (costs off) select * from pp_temp_parent where true;
+
+statement ok
+explain (costs off) select * from pp_temp_parent where a = 2;
+
+statement ok
+drop table pp_temp_parent;
+
+statement ok
+create temp table p (a int, b int, c int) partition by list (a);
+
+statement ok
+create temp table p1 partition of p for values in (1);
+
+statement ok
+create temp table p2 partition of p for values in (2);
+
+statement ok
+create temp table q (a int, b int, c int) partition by list (a);
+
+statement ok
+create temp table q1 partition of q for values in (1) partition by list (b);
+
+statement ok
+create temp table q11 partition of q1 for values in (1) partition by list (c);
+
+statement ok
+create temp table q111 partition of q11 for values in (1);
+
+statement ok
+create temp table q2 partition of q for values in (2) partition by list (b);
+
+statement ok
+create temp table q21 partition of q2 for values in (1);
+
+statement ok
+create temp table q22 partition of q2 for values in (2);
+
+statement ok
+insert into q22 values (2, 2, 3);
+
+statement ok
+explain (costs off)
+select *
+from (
+      select * from p
+      union all
+      select * from q1
+      union all
+      select 1, 1, 1
+     ) s(a, b, c)
+where s.a = 1 and s.b = 1 and s.c = (select 1);
+
+query TTT rowsort
+select *
+from (
+      select * from p
+      union all
+      select * from q1
+      union all
+      select 1, 1, 1
+     ) s(a, b, c)
+where s.a = 1 and s.b = 1 and s.c = (select 1);
+----
+1	1	1
+
+statement ok
+prepare q (int, int) as
+select *
+from (
+      select * from p
+      union all
+      select * from q1
+      union all
+      select 1, 1, 1
+     ) s(a, b, c)
+where s.a = $1 and s.b = $2 and s.c = (select 1);
+
+statement ok
+explain (costs off) execute q (1, 1);
+
+statement ok
+execute q (1, 1);
+
+statement ok
+drop table p, q;
+
+statement ok
+create table listp (a int, b int) partition by list (a);
+
+statement ok
+create table listp1 partition of listp for values in(1);
+
+statement ok
+create table listp2 partition of listp for values in(2) partition by list(b);
+
+statement ok
+create table listp2_10 partition of listp2 for values in (10);
+
+statement ok
+explain (analyze, costs off, summary off, timing off)
+select * from listp where a = (select 2) and b <> 10;
+
+statement ok
+set enable_partition_pruning to off;
+
+statement ok
+set constraint_exclusion to 'partition';
+
+statement ok
+explain (costs off) select * from listp1 where a = 2;
+
+statement ok
+explain (costs off) update listp1 set a = 1 where a = 2;
+
+statement ok
+set constraint_exclusion to 'on';
+
+statement ok
+explain (costs off) select * from listp1 where a = 2;
+
+statement ok
+explain (costs off) update listp1 set a = 1 where a = 2;
+
+statement ok
+reset constraint_exclusion;
+
+statement ok
+reset enable_partition_pruning;
+
+statement ok
+drop table listp;
+
+statement ok
+set parallel_setup_cost to 0;
+
+statement ok
+set parallel_tuple_cost to 0;
+
+statement ok
+create table listp (a int) partition by list(a);
+
+statement ok
+create table listp_12 partition of listp for values in(1,2) partition by list(a);
+
+statement ok
+create table listp_12_1 partition of listp_12 for values in(1);
+
+statement ok
+create table listp_12_2 partition of listp_12 for values in(2);
+
+statement ok
+alter table listp_12_1 set (parallel_workers = 0);
+
+statement ok
+select explain_parallel_append('select * from listp where a = (select 1);');
+
+query T rowsort
+select explain_parallel_append(
+'select * from listp where a = (select 1)
+  union all
+select * from listp where a = (select 2);');
+----
+Append (actual rows=N loops=N)
+->  Gather (actual rows=N loops=N)
+Workers Planned: 2
+Params Evaluated: $0
+Workers Launched: N
+InitPlan 1 (returns $0)
+->  Result (actual rows=N loops=N)
+->  Parallel Append (actual rows=N loops=N)
+->  Seq Scan on listp_12_1 listp_1 (actual rows=N loops=N)
+Filter: (a = $0)
+->  Parallel Seq Scan on listp_12_2 listp_2 (never executed)
+Filter: (a = $0)
+->  Gather (actual rows=N loops=N)
+Workers Planned: 2
+Params Evaluated: $1
+Workers Launched: N
+InitPlan 2 (returns $1)
+->  Result (actual rows=N loops=N)
+->  Parallel Append (actual rows=N loops=N)
+->  Seq Scan on listp_12_1 listp_4 (never executed)
+Filter: (a = $1)
+->  Parallel Seq Scan on listp_12_2 listp_5 (actual rows=N loops=N)
+Filter: (a = $1)
+
+statement ok
+drop table listp;
+
+statement ok
+reset parallel_tuple_cost;
+
+statement ok
+reset parallel_setup_cost;
+
+statement ok
+set enable_sort to 0;
+
+statement ok
+create table rangep (a int, b int) partition by range (a);
+
+statement ok
+create table rangep_0_to_100 partition of rangep for values from (0) to (100) partition by list (b);
+
+statement ok
+create table rangep_0_to_100_1 partition of rangep_0_to_100 for values in(1);
+
+statement ok
+create table rangep_0_to_100_2 partition of rangep_0_to_100 for values in(2);
+
+statement ok
+create table rangep_0_to_100_3 partition of rangep_0_to_100 for values in(3);
+
+statement ok
+create table rangep_100_to_200 partition of rangep for values from (100) to (200);
+
+statement ok
+create index on rangep (a);
+
+statement ok
+explain (analyze on, costs off, timing off, summary off)
+select * from rangep where b IN((select 1),(select 2)) order by a;
+
+statement ok
+reset enable_sort;
+
+statement ok
+drop table rangep;
+
+statement ok
+create table rp_prefix_test1 (a int, b varchar) partition by range(a, b);
+
+statement ok
+create table rp_prefix_test1_p1 partition of rp_prefix_test1 for values from (1, 'a') to (1, 'b');
+
+statement ok
+create table rp_prefix_test1_p2 partition of rp_prefix_test1 for values from (2, 'a') to (2, 'b');
+
+statement ok
+explain (costs off) select * from rp_prefix_test1 where a <= 1 and b = 'a';
+
+statement ok
+create table rp_prefix_test2 (a int, b int, c int) partition by range(a, b, c);
+
+statement ok
+create table rp_prefix_test2_p1 partition of rp_prefix_test2 for values from (1, 1, 0) to (1, 1, 10);
+
+statement ok
+create table rp_prefix_test2_p2 partition of rp_prefix_test2 for values from (2, 2, 0) to (2, 2, 10);
+
+statement ok
+explain (costs off) select * from rp_prefix_test2 where a <= 1 and b = 1 and c >= 0;
+
+statement ok
+create table rp_prefix_test3 (a int, b int, c int, d int) partition by range(a, b, c, d);
+
+statement ok
+create table rp_prefix_test3_p1 partition of rp_prefix_test3 for values from (1, 1, 1, 0) to (1, 1, 1, 10);
+
+statement ok
+create table rp_prefix_test3_p2 partition of rp_prefix_test3 for values from (2, 2, 2, 0) to (2, 2, 2, 10);
+
+statement ok
+explain (costs off) select * from rp_prefix_test3 where a >= 1 and b >= 1 and b >= 2 and c >= 2 and d >= 0;
+
+statement ok
+explain (costs off) select * from rp_prefix_test3 where a >= 1 and b >= 1 and b = 2 and c = 2 and d >= 0;
+
+statement ok
+drop table rp_prefix_test1;
+
+statement ok
+drop table rp_prefix_test2;
+
+statement ok
+drop table rp_prefix_test3;
+
+statement ok
+create table hp_prefix_test (a int, b int, c int, d int)
+  partition by hash (a part_test_int4_ops, b part_test_int4_ops, c part_test_int4_ops, d part_test_int4_ops);
+
+statement ok
+select 'create table hp_prefix_test_p' || x::text || ' partition of hp_prefix_test for values with (modulus 8, remainder ' || x::text || ');'
+from generate_Series(0,7) x;
+
+statement ok
+\gexec
+insert into hp_prefix_test
+select
+  case a when 0 then null else 1 end,
+  case b when 0 then null else 2 end,
+  case c when 0 then null else 3 end,
+  case d when 0 then null else 4 end
+from
+  generate_series(0,1) a,
+  generate_series(0,1) b,
+  generate_Series(0,1) c,
+  generate_Series(0,1) d;
+
+statement ok
+\t on
+select
+  'explain (costs off) select tableoid::regclass,* from hp_prefix_test where ' ||
+  string_agg(c.colname || case when g.s & (1 << c.colpos) = 0 then ' is null' else ' = ' || (colpos+1)::text end, ' and ' order by c.colpos)
+from (values('a',0),('b',1),('c',2),('d',3)) c(colname, colpos), generate_Series(0,15) g(s)
+group by g.s
+order by g.s;
+
+statement ok
+\gexec
+select
+  'select tableoid::regclass,* from hp_prefix_test where ' ||
+  string_agg(c.colname || case when g.s & (1 << c.colpos) = 0 then ' is null' else ' = ' || (colpos+1)::text end, ' and ' order by c.colpos)
+from (values('a',0),('b',1),('c',2),('d',3)) c(colname, colpos), generate_Series(0,15) g(s)
+group by g.s
+order by g.s;
+
+statement ok
+\gexec
+\t off
+drop table hp_prefix_test;
+
+statement ok
+leftarg = int4,
+   rightarg = int4,
+   procedure = int4eq,
+   commutator = ===,
+   hashes
+);
+
+statement ok
+for type int4
+using hash as
+operator 1 ===,
+function 2 part_hashint4_noop(int4, int8);
+
+statement ok
+create table hp_contradict_test (a int, b int) partition by hash (a part_test_int4_ops2, b part_test_int4_ops2);
+
+statement ok
+create table hp_contradict_test_p1 partition of hp_contradict_test for values with (modulus 2, remainder 0);
+
+statement ok
+create table hp_contradict_test_p2 partition of hp_contradict_test for values with (modulus 2, remainder 1);
+
+statement ok
+explain (costs off) select * from hp_contradict_test where a is null and a === 1 and b === 1;
+
+statement ok
+explain (costs off) select * from hp_contradict_test where a === 1 and b === 1 and a is null;
+
+statement ok
+drop table hp_contradict_test;

@@ -1,0 +1,314 @@
+# Converted from PostgreSQL regress: partition_info.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+SELECT * FROM pg_partition_tree(NULL);
+
+statement ok
+SELECT * FROM pg_partition_tree(0);
+
+statement ok
+SELECT * FROM pg_partition_ancestors(NULL);
+
+statement ok
+SELECT * FROM pg_partition_ancestors(0);
+
+statement ok
+SELECT pg_partition_root(NULL);
+
+statement ok
+SELECT pg_partition_root(0);
+
+statement ok
+CREATE TABLE ptif_test (a int, b int) PARTITION BY range (a);
+
+statement ok
+CREATE TABLE ptif_test0 PARTITION OF ptif_test
+  FOR VALUES FROM (minvalue) TO (0) PARTITION BY list (b);
+
+statement ok
+CREATE TABLE ptif_test01 PARTITION OF ptif_test0 FOR VALUES IN (1);
+
+statement ok
+CREATE TABLE ptif_test1 PARTITION OF ptif_test
+  FOR VALUES FROM (0) TO (100) PARTITION BY list (b);
+
+statement ok
+CREATE TABLE ptif_test11 PARTITION OF ptif_test1 FOR VALUES IN (1);
+
+statement ok
+CREATE TABLE ptif_test2 PARTITION OF ptif_test
+  FOR VALUES FROM (100) TO (200);
+
+statement ok
+CREATE TABLE ptif_test3 PARTITION OF ptif_test
+  FOR VALUES FROM (200) TO (maxvalue) PARTITION BY list (b);
+
+statement ok
+SELECT pg_partition_root('ptif_test');
+
+query T rowsort
+SELECT pg_partition_root('ptif_test0');
+----
+ptif_test
+
+query T rowsort
+SELECT pg_partition_root('ptif_test01');
+----
+ptif_test
+
+query T rowsort
+SELECT pg_partition_root('ptif_test3');
+----
+ptif_test
+
+statement ok
+CREATE INDEX ptif_test_index ON ONLY ptif_test (a);
+
+statement ok
+CREATE INDEX ptif_test0_index ON ONLY ptif_test0 (a);
+
+statement ok
+ALTER INDEX ptif_test_index ATTACH PARTITION ptif_test0_index;
+
+statement ok
+CREATE INDEX ptif_test01_index ON ptif_test01 (a);
+
+statement ok
+ALTER INDEX ptif_test0_index ATTACH PARTITION ptif_test01_index;
+
+statement ok
+CREATE INDEX ptif_test1_index ON ONLY ptif_test1 (a);
+
+statement ok
+ALTER INDEX ptif_test_index ATTACH PARTITION ptif_test1_index;
+
+statement ok
+CREATE INDEX ptif_test11_index ON ptif_test11 (a);
+
+statement ok
+ALTER INDEX ptif_test1_index ATTACH PARTITION ptif_test11_index;
+
+statement ok
+CREATE INDEX ptif_test2_index ON ptif_test2 (a);
+
+statement ok
+ALTER INDEX ptif_test_index ATTACH PARTITION ptif_test2_index;
+
+statement ok
+CREATE INDEX ptif_test3_index ON ptif_test3 (a);
+
+statement ok
+ALTER INDEX ptif_test_index ATTACH PARTITION ptif_test3_index;
+
+statement ok
+SELECT pg_partition_root('ptif_test_index');
+
+query T rowsort
+SELECT pg_partition_root('ptif_test0_index');
+----
+ptif_test_index
+
+query T rowsort
+SELECT pg_partition_root('ptif_test01_index');
+----
+ptif_test_index
+
+query T rowsort
+SELECT pg_partition_root('ptif_test3_index');
+----
+ptif_test_index
+
+query TTTT rowsort
+SELECT relid, parentrelid, level, isleaf
+  FROM pg_partition_tree('ptif_test');
+----
+ptif_test		0	f
+ptif_test0	ptif_test	1	f
+ptif_test1	ptif_test	1	f
+ptif_test2	ptif_test	1	t
+ptif_test3	ptif_test	1	f
+ptif_test01	ptif_test0	2	t
+ptif_test11	ptif_test1	2	t
+
+query TTTT rowsort
+SELECT relid, parentrelid, level, isleaf
+  FROM pg_partition_tree('ptif_test0') p
+  JOIN pg_class c ON (p.relid = c.oid);
+----
+ptif_test0	ptif_test	0	f
+ptif_test01	ptif_test0	1	t
+
+query TTTT rowsort
+SELECT relid, parentrelid, level, isleaf
+  FROM pg_partition_tree('ptif_test01') p
+  JOIN pg_class c ON (p.relid = c.oid);
+----
+ptif_test01	ptif_test0	0	t
+
+query TTTT rowsort
+SELECT relid, parentrelid, level, isleaf
+  FROM pg_partition_tree('ptif_test3') p
+  JOIN pg_class c ON (p.relid = c.oid);
+----
+ptif_test3	ptif_test	0	f
+
+query T rowsort
+SELECT * FROM pg_partition_ancestors('ptif_test01');
+----
+ptif_test01
+ptif_test0
+ptif_test
+
+query T rowsort
+SELECT * FROM pg_partition_ancestors('ptif_test');
+----
+ptif_test
+
+query TTTT rowsort
+SELECT relid, parentrelid, level, isleaf
+  FROM pg_partition_tree(pg_partition_root('ptif_test01')) p
+  JOIN pg_class c ON (p.relid = c.oid);
+----
+ptif_test		0	f
+ptif_test0	ptif_test	1	f
+ptif_test1	ptif_test	1	f
+ptif_test2	ptif_test	1	t
+ptif_test3	ptif_test	1	f
+ptif_test01	ptif_test0	2	t
+ptif_test11	ptif_test1	2	t
+
+query TTTT rowsort
+SELECT relid, parentrelid, level, isleaf
+  FROM pg_partition_tree('ptif_test_index');
+----
+ptif_test_index		0	f
+ptif_test0_index	ptif_test_index	1	f
+ptif_test1_index	ptif_test_index	1	f
+ptif_test2_index	ptif_test_index	1	t
+ptif_test3_index	ptif_test_index	1	f
+ptif_test01_index	ptif_test0_index	2	t
+ptif_test11_index	ptif_test1_index	2	t
+
+query TTTT rowsort
+SELECT relid, parentrelid, level, isleaf
+  FROM pg_partition_tree('ptif_test0_index') p
+  JOIN pg_class c ON (p.relid = c.oid);
+----
+ptif_test0_index	ptif_test_index	0	f
+ptif_test01_index	ptif_test0_index	1	t
+
+query TTTT rowsort
+SELECT relid, parentrelid, level, isleaf
+  FROM pg_partition_tree('ptif_test01_index') p
+  JOIN pg_class c ON (p.relid = c.oid);
+----
+ptif_test01_index	ptif_test0_index	0	t
+
+query TTTT rowsort
+SELECT relid, parentrelid, level, isleaf
+  FROM pg_partition_tree('ptif_test3_index') p
+  JOIN pg_class c ON (p.relid = c.oid);
+----
+ptif_test3_index	ptif_test_index	0	f
+
+query TTTT rowsort
+SELECT relid, parentrelid, level, isleaf
+  FROM pg_partition_tree(pg_partition_root('ptif_test01_index')) p
+  JOIN pg_class c ON (p.relid = c.oid);
+----
+ptif_test_index		0	f
+ptif_test0_index	ptif_test_index	1	f
+ptif_test1_index	ptif_test_index	1	f
+ptif_test2_index	ptif_test_index	1	t
+ptif_test3_index	ptif_test_index	1	f
+ptif_test01_index	ptif_test0_index	2	t
+ptif_test11_index	ptif_test1_index	2	t
+
+query T rowsort
+SELECT * FROM pg_partition_ancestors('ptif_test01_index');
+----
+ptif_test01_index
+ptif_test0_index
+ptif_test_index
+
+query T rowsort
+SELECT * FROM pg_partition_ancestors('ptif_test_index');
+----
+ptif_test_index
+
+statement ok
+DROP TABLE ptif_test;
+
+statement ok
+CREATE TABLE ptif_normal_table(a int);
+
+statement ok
+SELECT relid, parentrelid, level, isleaf
+  FROM pg_partition_tree('ptif_normal_table');
+
+statement ok
+SELECT * FROM pg_partition_ancestors('ptif_normal_table');
+
+statement ok
+SELECT pg_partition_root('ptif_normal_table');
+
+statement ok
+DROP TABLE ptif_normal_table;
+
+statement ok
+CREATE VIEW ptif_test_view AS SELECT 1;
+
+statement ok
+CREATE MATERIALIZED VIEW ptif_test_matview AS SELECT 1;
+
+statement ok
+CREATE TABLE ptif_li_parent ();
+
+statement ok
+CREATE TABLE ptif_li_child () INHERITS (ptif_li_parent);
+
+statement ok
+SELECT * FROM pg_partition_tree('ptif_test_view');
+
+statement ok
+SELECT * FROM pg_partition_tree('ptif_test_matview');
+
+statement ok
+SELECT * FROM pg_partition_tree('ptif_li_parent');
+
+statement ok
+SELECT * FROM pg_partition_tree('ptif_li_child');
+
+statement ok
+SELECT * FROM pg_partition_ancestors('ptif_test_view');
+
+statement ok
+SELECT * FROM pg_partition_ancestors('ptif_test_matview');
+
+statement ok
+SELECT * FROM pg_partition_ancestors('ptif_li_parent');
+
+statement ok
+SELECT * FROM pg_partition_ancestors('ptif_li_child');
+
+statement ok
+SELECT pg_partition_root('ptif_test_view');
+
+statement ok
+SELECT pg_partition_root('ptif_test_matview');
+
+statement ok
+SELECT pg_partition_root('ptif_li_parent');
+
+statement ok
+SELECT pg_partition_root('ptif_li_child');
+
+statement ok
+DROP VIEW ptif_test_view;
+
+statement ok
+DROP MATERIALIZED VIEW ptif_test_matview;
+
+statement ok
+DROP TABLE ptif_li_parent, ptif_li_child;

@@ -1,0 +1,992 @@
+# Converted from PostgreSQL regress: jsonpath.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement error
+select ''::jsonpath;
+
+query T rowsort
+select '$'::jsonpath;
+----
+$
+
+query T rowsort
+select 'strict $'::jsonpath;
+----
+strict $
+
+query T rowsort
+select 'lax $'::jsonpath;
+----
+$
+
+query T rowsort
+select '$.a'::jsonpath;
+----
+$."a"
+
+query T rowsort
+select '$.a.v'::jsonpath;
+----
+$."a"."v"
+
+query T rowsort
+select '$.a.*'::jsonpath;
+----
+$."a".*
+
+query T rowsort
+select '$.*[*]'::jsonpath;
+----
+$.*[*]
+
+query T rowsort
+select '$.a[*]'::jsonpath;
+----
+$."a"[*]
+
+query T rowsort
+select '$.a[*][*]'::jsonpath;
+----
+$."a"[*][*]
+
+query T rowsort
+select '$[*]'::jsonpath;
+----
+$[*]
+
+query T rowsort
+select '$[0]'::jsonpath;
+----
+$[0]
+
+query T rowsort
+select '$[*][0]'::jsonpath;
+----
+$[*][0]
+
+query T rowsort
+select '$[*].a'::jsonpath;
+----
+$[*]."a"
+
+query T rowsort
+select '$[*][0].a.b'::jsonpath;
+----
+$[*][0]."a"."b"
+
+query T rowsort
+select '$.a.**.b'::jsonpath;
+----
+$."a".**."b"
+
+query T rowsort
+select '$.a.**{2}.b'::jsonpath;
+----
+$."a".**{2}."b"
+
+query T rowsort
+select '$.a.**{2 to 2}.b'::jsonpath;
+----
+$."a".**{2}."b"
+
+query T rowsort
+select '$.a.**{2 to 5}.b'::jsonpath;
+----
+$."a".**{2 to 5}."b"
+
+query T rowsort
+select '$.a.**{0 to 5}.b'::jsonpath;
+----
+$."a".**{0 to 5}."b"
+
+query T rowsort
+select '$.a.**{5 to last}.b'::jsonpath;
+----
+$."a".**{5 to last}."b"
+
+query T rowsort
+select '$.a.**{last}.b'::jsonpath;
+----
+$."a".**{last}."b"
+
+query T rowsort
+select '$.a.**{last to 5}.b'::jsonpath;
+----
+$."a".**{last to 5}."b"
+
+query T rowsort
+select '$+1'::jsonpath;
+----
+($ + 1)
+
+query T rowsort
+select '$-1'::jsonpath;
+----
+($ - 1)
+
+query T rowsort
+select '$--+1'::jsonpath;
+----
+($ - -1)
+
+query T rowsort
+select '$.a/+-1'::jsonpath;
+----
+($."a" / -1)
+
+query T rowsort
+select '1 * 2 + 4 % -3 != false'::jsonpath;
+----
+(1 * 2 + 4 % -3 != false)
+
+query T rowsort
+select '"\b\f\r\n\t\v\"\''\\"'::jsonpath;
+----
+"\b\f\r\n\t\u000b\"'\\"
+
+query T rowsort
+select '"\x50\u0067\u{53}\u{051}\u{00004C}"'::jsonpath;
+----
+"PgSQL"
+
+query T rowsort
+select '$.foo\x50\u0067\u{53}\u{051}\u{00004C}\t\"bar'::jsonpath;
+----
+$."fooPgSQL\t\"bar"
+
+statement ok
+select '"\z"'::jsonpath;  -- unrecognized escape is just the literal char
+select '$.g ? ($.a == 1)'::jsonpath;
+
+query T rowsort
+select '$.g ? (@ == 1)'::jsonpath;
+----
+$."g"?(@ == 1)
+
+query T rowsort
+select '$.g ? (@.a == 1)'::jsonpath;
+----
+$."g"?(@."a" == 1)
+
+query TTT rowsort
+select '$.g ? (@.a == 1 || @.a == 4)'::jsonpath;
+----
+$."g"?(@."a" == 1		@."a" == 4)
+
+query T rowsort
+select '$.g ? (@.a == 1 && @.a == 4)'::jsonpath;
+----
+$."g"?(@."a" == 1 && @."a" == 4)
+
+query TTT rowsort
+select '$.g ? (@.a == 1 || @.a == 4 && @.b == 7)'::jsonpath;
+----
+$."g"?(@."a" == 1		@."a" == 4 && @."b" == 7)
+
+query TTT rowsort
+select '$.g ? (@.a == 1 || !(@.a == 4) && @.b == 7)'::jsonpath;
+----
+$."g"?(@."a" == 1		!(@."a" == 4) && @."b" == 7)
+
+query TTTTT rowsort
+select '$.g ? (@.a == 1 || !(@.x >= 123 || @.a == 4) && @.b == 7)'::jsonpath;
+----
+$."g"?(@."a" == 1		!(@."x" >= 123		@."a" == 4) && @."b" == 7)
+
+query T rowsort
+select '$.g ? (@.x >= @[*]?(@.a > "abc"))'::jsonpath;
+----
+$."g"?(@."x" >= @[*]?(@."a" > "abc"))
+
+query TTT rowsort
+select '$.g ? ((@.x >= 123 || @.a == 4) is unknown)'::jsonpath;
+----
+$."g"?((@."x" >= 123		@."a" == 4) is unknown)
+
+query T rowsort
+select '$.g ? (exists (@.x))'::jsonpath;
+----
+$."g"?(exists (@."x"))
+
+query T rowsort
+select '$.g ? (exists (@.x ? (@ == 14)))'::jsonpath;
+----
+$."g"?(exists (@."x"?(@ == 14)))
+
+query TTT rowsort
+select '$.g ? ((@.x >= 123 || @.a == 4) && exists (@.x ? (@ == 14)))'::jsonpath;
+----
+$."g"?((@."x" >= 123		@."a" == 4) && exists (@."x"?(@ == 14)))
+
+query T rowsort
+select '$.g ? (+@.x >= +-(+@.a + 2))'::jsonpath;
+----
+$."g"?(+@."x" >= +(-(+@."a" + 2)))
+
+query T rowsort
+select '$a'::jsonpath;
+----
+$"a"
+
+query T rowsort
+select '$a.b'::jsonpath;
+----
+$"a"."b"
+
+query T rowsort
+select '$a[*]'::jsonpath;
+----
+$"a"[*]
+
+query T rowsort
+select '$.g ? (@.zip == $zip)'::jsonpath;
+----
+$."g"?(@."zip" == $"zip")
+
+query T rowsort
+select '$.a[1,2, 3 to 16]'::jsonpath;
+----
+$."a"[1,2,3 to 16]
+
+query T rowsort
+select '$.a[$a + 1, ($b[*]) to -($[0] * 2)]'::jsonpath;
+----
+$."a"[$"a" + 1,$"b"[*] to -($[0] * 2)]
+
+query T rowsort
+select '$.a[$.a.size() - 3]'::jsonpath;
+----
+$."a"[$."a".size() - 3]
+
+statement error
+select 'last'::jsonpath;
+
+query T rowsort
+select '"last"'::jsonpath;
+----
+"last"
+
+query T rowsort
+select '$.last'::jsonpath;
+----
+$."last"
+
+statement error
+select '$ ? (last > 0)'::jsonpath;
+
+query T rowsort
+select '$[last]'::jsonpath;
+----
+$[last]
+
+query T rowsort
+select '$[$[0] ? (last > 0)]'::jsonpath;
+----
+$[$[0]?(last > 0)]
+
+query T rowsort
+select 'null.type()'::jsonpath;
+----
+null.type()
+
+statement error
+select '1.type()'::jsonpath;
+
+query T rowsort
+select '(1).type()'::jsonpath;
+----
+(1).type()
+
+query T rowsort
+select '1.2.type()'::jsonpath;
+----
+(1.2).type()
+
+query T rowsort
+select '"aaa".type()'::jsonpath;
+----
+"aaa".type()
+
+query T rowsort
+select 'true.type()'::jsonpath;
+----
+true.type()
+
+query T rowsort
+select '$.double().floor().ceiling().abs()'::jsonpath;
+----
+$.double().floor().ceiling().abs()
+
+query T rowsort
+select '$.keyvalue().key'::jsonpath;
+----
+$.keyvalue()."key"
+
+query T rowsort
+select '$.datetime()'::jsonpath;
+----
+$.datetime()
+
+query T rowsort
+select '$.datetime("datetime template")'::jsonpath;
+----
+$.datetime("datetime template")
+
+query T rowsort
+select '$ ? (@ starts with "abc")'::jsonpath;
+----
+$?(@ starts with "abc")
+
+query T rowsort
+select '$ ? (@ starts with $var)'::jsonpath;
+----
+$?(@ starts with $"var")
+
+statement error
+select '$ ? (@ like_regex "(invalid pattern")'::jsonpath;
+
+query T rowsort
+select '$ ? (@ like_regex "pattern")'::jsonpath;
+----
+$?(@ like_regex "pattern")
+
+query T rowsort
+select '$ ? (@ like_regex "pattern" flag "")'::jsonpath;
+----
+$?(@ like_regex "pattern")
+
+query T rowsort
+select '$ ? (@ like_regex "pattern" flag "i")'::jsonpath;
+----
+$?(@ like_regex "pattern" flag "i")
+
+query T rowsort
+select '$ ? (@ like_regex "pattern" flag "is")'::jsonpath;
+----
+$?(@ like_regex "pattern" flag "is")
+
+query T rowsort
+select '$ ? (@ like_regex "pattern" flag "isim")'::jsonpath;
+----
+$?(@ like_regex "pattern" flag "ism")
+
+statement error
+select '$ ? (@ like_regex "pattern" flag "xsms")'::jsonpath;
+
+query T rowsort
+select '$ ? (@ like_regex "pattern" flag "q")'::jsonpath;
+----
+$?(@ like_regex "pattern" flag "q")
+
+query T rowsort
+select '$ ? (@ like_regex "pattern" flag "iq")'::jsonpath;
+----
+$?(@ like_regex "pattern" flag "iq")
+
+query T rowsort
+select '$ ? (@ like_regex "pattern" flag "smixq")'::jsonpath;
+----
+$?(@ like_regex "pattern" flag "ismxq")
+
+statement error
+select '$ ? (@ like_regex "pattern" flag "a")'::jsonpath;
+
+statement ok
+select '$ < 1'::jsonpath;
+
+query TTT rowsort
+select '($ < 1) || $.a.b <= $x'::jsonpath;
+----
+($ < 1		$."a"."b" <= $"x")
+
+statement error
+select '@ + 1'::jsonpath;
+
+query T rowsort
+select '($).a.b'::jsonpath;
+----
+$."a"."b"
+
+query T rowsort
+select '($.a.b).c.d'::jsonpath;
+----
+$."a"."b"."c"."d"
+
+query T rowsort
+select '($.a.b + -$.x.y).c.d'::jsonpath;
+----
+($."a"."b" + -$."x"."y")."c"."d"
+
+query T rowsort
+select '(-+$.a.b).c.d'::jsonpath;
+----
+(-(+$."a"."b"))."c"."d"
+
+query T rowsort
+select '1 + ($.a.b + 2).c.d'::jsonpath;
+----
+(1 + ($."a"."b" + 2)."c"."d")
+
+query T rowsort
+select '1 + ($.a.b > 2).c.d'::jsonpath;
+----
+(1 + ($."a"."b" > 2)."c"."d")
+
+query T rowsort
+select '($)'::jsonpath;
+----
+$
+
+query T rowsort
+select '(($))'::jsonpath;
+----
+$
+
+query TTT rowsort
+select '((($ + 1)).a + ((2)).b ? ((((@ > 1)) || (exists(@.c)))))'::jsonpath;
+----
+(($ + 1)."a" + (2)."b"?(@ > 1		exists (@."c")))
+
+query T rowsort
+select '$ ? (@.a < 1)'::jsonpath;
+----
+$?(@."a" < 1)
+
+query T rowsort
+select '$ ? (@.a < -1)'::jsonpath;
+----
+$?(@."a" < -1)
+
+query T rowsort
+select '$ ? (@.a < +1)'::jsonpath;
+----
+$?(@."a" < 1)
+
+query T rowsort
+select '$ ? (@.a < .1)'::jsonpath;
+----
+$?(@."a" < 0.1)
+
+query T rowsort
+select '$ ? (@.a < -.1)'::jsonpath;
+----
+$?(@."a" < -0.1)
+
+query T rowsort
+select '$ ? (@.a < +.1)'::jsonpath;
+----
+$?(@."a" < 0.1)
+
+query T rowsort
+select '$ ? (@.a < 0.1)'::jsonpath;
+----
+$?(@."a" < 0.1)
+
+query T rowsort
+select '$ ? (@.a < -0.1)'::jsonpath;
+----
+$?(@."a" < -0.1)
+
+query T rowsort
+select '$ ? (@.a < +0.1)'::jsonpath;
+----
+$?(@."a" < 0.1)
+
+query T rowsort
+select '$ ? (@.a < 10.1)'::jsonpath;
+----
+$?(@."a" < 10.1)
+
+query T rowsort
+select '$ ? (@.a < -10.1)'::jsonpath;
+----
+$?(@."a" < -10.1)
+
+query T rowsort
+select '$ ? (@.a < +10.1)'::jsonpath;
+----
+$?(@."a" < 10.1)
+
+query T rowsort
+select '$ ? (@.a < 1e1)'::jsonpath;
+----
+$?(@."a" < 10)
+
+query T rowsort
+select '$ ? (@.a < -1e1)'::jsonpath;
+----
+$?(@."a" < -10)
+
+query T rowsort
+select '$ ? (@.a < +1e1)'::jsonpath;
+----
+$?(@."a" < 10)
+
+query T rowsort
+select '$ ? (@.a < .1e1)'::jsonpath;
+----
+$?(@."a" < 1)
+
+query T rowsort
+select '$ ? (@.a < -.1e1)'::jsonpath;
+----
+$?(@."a" < -1)
+
+query T rowsort
+select '$ ? (@.a < +.1e1)'::jsonpath;
+----
+$?(@."a" < 1)
+
+query T rowsort
+select '$ ? (@.a < 0.1e1)'::jsonpath;
+----
+$?(@."a" < 1)
+
+query T rowsort
+select '$ ? (@.a < -0.1e1)'::jsonpath;
+----
+$?(@."a" < -1)
+
+query T rowsort
+select '$ ? (@.a < +0.1e1)'::jsonpath;
+----
+$?(@."a" < 1)
+
+query T rowsort
+select '$ ? (@.a < 10.1e1)'::jsonpath;
+----
+$?(@."a" < 101)
+
+query T rowsort
+select '$ ? (@.a < -10.1e1)'::jsonpath;
+----
+$?(@."a" < -101)
+
+query T rowsort
+select '$ ? (@.a < +10.1e1)'::jsonpath;
+----
+$?(@."a" < 101)
+
+query T rowsort
+select '$ ? (@.a < 1e-1)'::jsonpath;
+----
+$?(@."a" < 0.1)
+
+query T rowsort
+select '$ ? (@.a < -1e-1)'::jsonpath;
+----
+$?(@."a" < -0.1)
+
+query T rowsort
+select '$ ? (@.a < +1e-1)'::jsonpath;
+----
+$?(@."a" < 0.1)
+
+query T rowsort
+select '$ ? (@.a < .1e-1)'::jsonpath;
+----
+$?(@."a" < 0.01)
+
+query T rowsort
+select '$ ? (@.a < -.1e-1)'::jsonpath;
+----
+$?(@."a" < -0.01)
+
+query T rowsort
+select '$ ? (@.a < +.1e-1)'::jsonpath;
+----
+$?(@."a" < 0.01)
+
+query T rowsort
+select '$ ? (@.a < 0.1e-1)'::jsonpath;
+----
+$?(@."a" < 0.01)
+
+query T rowsort
+select '$ ? (@.a < -0.1e-1)'::jsonpath;
+----
+$?(@."a" < -0.01)
+
+query T rowsort
+select '$ ? (@.a < +0.1e-1)'::jsonpath;
+----
+$?(@."a" < 0.01)
+
+query T rowsort
+select '$ ? (@.a < 10.1e-1)'::jsonpath;
+----
+$?(@."a" < 1.01)
+
+query T rowsort
+select '$ ? (@.a < -10.1e-1)'::jsonpath;
+----
+$?(@."a" < -1.01)
+
+query T rowsort
+select '$ ? (@.a < +10.1e-1)'::jsonpath;
+----
+$?(@."a" < 1.01)
+
+query T rowsort
+select '$ ? (@.a < 1e+1)'::jsonpath;
+----
+$?(@."a" < 10)
+
+query T rowsort
+select '$ ? (@.a < -1e+1)'::jsonpath;
+----
+$?(@."a" < -10)
+
+query T rowsort
+select '$ ? (@.a < +1e+1)'::jsonpath;
+----
+$?(@."a" < 10)
+
+query T rowsort
+select '$ ? (@.a < .1e+1)'::jsonpath;
+----
+$?(@."a" < 1)
+
+query T rowsort
+select '$ ? (@.a < -.1e+1)'::jsonpath;
+----
+$?(@."a" < -1)
+
+query T rowsort
+select '$ ? (@.a < +.1e+1)'::jsonpath;
+----
+$?(@."a" < 1)
+
+query T rowsort
+select '$ ? (@.a < 0.1e+1)'::jsonpath;
+----
+$?(@."a" < 1)
+
+query T rowsort
+select '$ ? (@.a < -0.1e+1)'::jsonpath;
+----
+$?(@."a" < -1)
+
+query T rowsort
+select '$ ? (@.a < +0.1e+1)'::jsonpath;
+----
+$?(@."a" < 1)
+
+query T rowsort
+select '$ ? (@.a < 10.1e+1)'::jsonpath;
+----
+$?(@."a" < 101)
+
+query T rowsort
+select '$ ? (@.a < -10.1e+1)'::jsonpath;
+----
+$?(@."a" < -101)
+
+query T rowsort
+select '$ ? (@.a < +10.1e+1)'::jsonpath;
+----
+$?(@."a" < 101)
+
+query T rowsort
+select '0'::jsonpath;
+----
+0
+
+statement error
+select '00'::jsonpath;
+
+statement error
+select '0755'::jsonpath;
+
+query T rowsort
+select '0.0'::jsonpath;
+----
+0.0
+
+query T rowsort
+select '0.000'::jsonpath;
+----
+0.000
+
+query T rowsort
+select '0.000e1'::jsonpath;
+----
+0.00
+
+query T rowsort
+select '0.000e2'::jsonpath;
+----
+0.0
+
+query T rowsort
+select '0.000e3'::jsonpath;
+----
+0
+
+query T rowsort
+select '0.0010'::jsonpath;
+----
+0.0010
+
+query T rowsort
+select '0.0010e-1'::jsonpath;
+----
+0.00010
+
+query T rowsort
+select '0.0010e+1'::jsonpath;
+----
+0.010
+
+query T rowsort
+select '0.0010e+2'::jsonpath;
+----
+0.10
+
+query T rowsort
+select '.001'::jsonpath;
+----
+0.001
+
+query T rowsort
+select '.001e1'::jsonpath;
+----
+0.01
+
+query T rowsort
+select '1.'::jsonpath;
+----
+1
+
+query T rowsort
+select '1.e1'::jsonpath;
+----
+10
+
+statement error
+select '1a'::jsonpath;
+
+statement error
+select '1e'::jsonpath;
+
+statement error
+select '1.e'::jsonpath;
+
+statement error
+select '1.2a'::jsonpath;
+
+statement error
+select '1.2e'::jsonpath;
+
+query T rowsort
+select '1.2.e'::jsonpath;
+----
+(1.2)."e"
+
+query T rowsort
+select '(1.2).e'::jsonpath;
+----
+(1.2)."e"
+
+query T rowsort
+select '1e3'::jsonpath;
+----
+1000
+
+query T rowsort
+select '1.e3'::jsonpath;
+----
+1000
+
+query T rowsort
+select '1.e3.e'::jsonpath;
+----
+(1000)."e"
+
+query T rowsort
+select '1.e3.e4'::jsonpath;
+----
+(1000)."e4"
+
+query T rowsort
+select '1.2e3'::jsonpath;
+----
+1200
+
+statement error
+select '1.2e3a'::jsonpath;
+
+query T rowsort
+select '1.2.e3'::jsonpath;
+----
+(1.2)."e3"
+
+query T rowsort
+select '(1.2).e3'::jsonpath;
+----
+(1.2)."e3"
+
+query T rowsort
+select '1..e'::jsonpath;
+----
+(1)."e"
+
+query T rowsort
+select '1..e3'::jsonpath;
+----
+(1)."e3"
+
+query T rowsort
+select '(1.).e'::jsonpath;
+----
+(1)."e"
+
+query T rowsort
+select '(1.).e3'::jsonpath;
+----
+(1)."e3"
+
+query T rowsort
+select '1?(2>3)'::jsonpath;
+----
+(1)?(2 > 3)
+
+query T rowsort
+select '0b100101'::jsonpath;
+----
+37
+
+query T rowsort
+select '0o273'::jsonpath;
+----
+187
+
+query T rowsort
+select '0x42F'::jsonpath;
+----
+1071
+
+statement error
+select '0b'::jsonpath;
+
+statement error
+select '1b'::jsonpath;
+
+statement error
+select '0b0x'::jsonpath;
+
+statement error
+select '0o'::jsonpath;
+
+statement error
+select '1o'::jsonpath;
+
+statement error
+select '0o0x'::jsonpath;
+
+statement error
+select '0x'::jsonpath;
+
+statement error
+select '1x'::jsonpath;
+
+statement error
+select '0x0y'::jsonpath;
+
+query T rowsort
+select '1_000_000'::jsonpath;
+----
+1000000
+
+query T rowsort
+select '1_2_3'::jsonpath;
+----
+123
+
+query T rowsort
+select '0x1EEE_FFFF'::jsonpath;
+----
+518979583
+
+query T rowsort
+select '0o2_73'::jsonpath;
+----
+187
+
+query T rowsort
+select '0b10_0101'::jsonpath;
+----
+37
+
+query T rowsort
+select '1_000.000_005'::jsonpath;
+----
+1000.000005
+
+query T rowsort
+select '1_000.'::jsonpath;
+----
+1000
+
+query T rowsort
+select '.000_005'::jsonpath;
+----
+0.000005
+
+query T rowsort
+select '1_000.5e0_1'::jsonpath;
+----
+10005
+
+statement error
+select '_100'::jsonpath;
+
+statement error
+select '100_'::jsonpath;
+
+statement error
+select '100__000'::jsonpath;
+
+statement error
+select '_1_000.5'::jsonpath;
+
+statement error
+select '1_000_.5'::jsonpath;
+
+statement error
+select '1_000._5'::jsonpath;
+
+statement error
+select '1_000.5_'::jsonpath;
+
+statement error
+select '1_000.5e_1'::jsonpath;
+
+statement error
+select '0b_10_0101'::jsonpath;
+
+statement error
+select '0o_273'::jsonpath;
+
+statement error
+select '0x_42F'::jsonpath;
+
+query TTTTTT rowsort
+SELECT str as jsonpath,
+       pg_input_is_valid(str,'jsonpath') as ok,
+       errinfo.sql_error_code,
+       errinfo.message,
+       errinfo.detail,
+       errinfo.hint
+FROM unnest(ARRAY['$ ? (@ like_regex "pattern" flag "smixq")'::text,
+                  '$ ? (@ like_regex "pattern" flag "a")',
+                  '@ + 1',
+                  '00',
+                  '1a']) str,
+     LATERAL pg_input_error_info(str, 'jsonpath') as errinfo;
+----
+$ ? (@ like_regex "pattern" flag "smixq")	t				
+$ ? (@ like_regex "pattern" flag "a")	f	42601	invalid input syntax for type jsonpath	Unrecognized flag character "a" in LIKE_REGEX predicate.	
+@ + 1	f	42601	@ is not allowed in root expressions		
+00	f	42601	trailing junk after numeric literal at or near "00" of jsonpath input		
+1a	f	42601	trailing junk after numeric literal at or near "1a" of jsonpath input		

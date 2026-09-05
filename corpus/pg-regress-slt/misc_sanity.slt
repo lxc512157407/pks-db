@@ -1,0 +1,55 @@
+# Converted from PostgreSQL regress: misc_sanity.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+SELECT *
+FROM pg_depend as d1
+WHERE refclassid = 0 OR refobjid = 0 OR
+      classid = 0 OR objid = 0 OR
+      deptype NOT IN ('a', 'e', 'i', 'n', 'x', 'P', 'S');
+
+statement ok
+SELECT *
+FROM pg_shdepend as d1
+WHERE refclassid = 0 OR refobjid = 0 OR
+      classid = 0 OR objid = 0 OR
+      deptype NOT IN ('a', 'o', 'r', 't');
+
+query TTT rowsort
+SELECT relname, attname, atttypid::regtype
+FROM pg_class c JOIN pg_attribute a ON c.oid = attrelid
+WHERE c.oid < 16384 AND
+      reltoastrelid = 0 AND
+      relkind = 'r' AND
+      attstorage != 'p'
+ORDER BY 1, 2;
+----
+pg_attribute	attacl	aclitem[]
+pg_attribute	attfdwoptions	text[]
+pg_attribute	attmissingval	anyarray
+pg_attribute	attoptions	text[]
+pg_class	relacl	aclitem[]
+pg_class	reloptions	text[]
+pg_class	relpartbound	pg_node_tree
+pg_index	indexprs	pg_node_tree
+pg_index	indpred	pg_node_tree
+pg_largeobject	data	bytea
+pg_largeobject_metadata	lomacl	aclitem[]
+
+query T rowsort
+SELECT relname
+FROM pg_class
+WHERE relnamespace = 'pg_catalog'::regnamespace AND relkind = 'r'
+      AND pg_class.oid NOT IN (SELECT indrelid FROM pg_index WHERE indisprimary)
+ORDER BY 1;
+----
+pg_depend
+pg_shdepend
+
+statement ok
+SELECT relname
+FROM pg_class c JOIN pg_index i ON c.oid = i.indexrelid
+WHERE relnamespace = 'pg_catalog'::regnamespace AND relkind = 'i'
+      AND i.indisunique
+      AND c.oid NOT IN (SELECT conindid FROM pg_constraint)
+ORDER BY 1;

@@ -1,0 +1,70 @@
+# Converted from PostgreSQL regress: jsonpath_encoding.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+SELECT getdatabaseencoding() NOT IN ('UTF8', 'SQL_ASCII')
+       AS skip_test \gset
+\if :skip_test
+\quit
+\endif
+SELECT getdatabaseencoding();           -- just to label the results files
+SELECT '"\u"'::jsonpath;		-- ERROR, incomplete escape
+SELECT '"\u00"'::jsonpath;		-- ERROR, incomplete escape
+SELECT '"\u000g"'::jsonpath;	-- ERROR, g is not a hex digit
+SELECT '"\u0000"'::jsonpath;	-- OK, legal escape
+SELECT '"\uaBcD"'::jsonpath;	-- OK, uppercase and lower case both OK
+select '"\ud83d\ude04\ud83d\udc36"'::jsonpath as correct_in_utf8;
+
+statement ok
+select '"\ud83d\ud83d"'::jsonpath; -- 2 high surrogates in a row
+select '"\ude04\ud83d"'::jsonpath; -- surrogates in wrong order
+select '"\ud83dX"'::jsonpath; -- orphan high surrogate
+select '"\ude04X"'::jsonpath; -- orphan low surrogate
+select '"the Copyright \u00a9 sign"'::jsonpath as correct_in_utf8;
+
+query T rowsort
+select '"dollar \u0024 character"'::jsonpath as correct_everywhere;
+----
+"dollar $ character"
+
+query T rowsort
+select '"dollar \\u0024 character"'::jsonpath as not_an_escape;
+----
+"dollar \\u0024 character"
+
+statement error
+select '"null \u0000 escape"'::jsonpath as not_unescaped;
+
+statement ok
+select '"null \\u0000 escape"'::jsonpath as not_an_escape;
+
+statement ok
+SELECT '$."\u"'::jsonpath;		-- ERROR, incomplete escape
+SELECT '$."\u00"'::jsonpath;	-- ERROR, incomplete escape
+SELECT '$."\u000g"'::jsonpath;	-- ERROR, g is not a hex digit
+SELECT '$."\u0000"'::jsonpath;	-- OK, legal escape
+SELECT '$."\uaBcD"'::jsonpath;	-- OK, uppercase and lower case both OK
+select '$."\ud83d\ude04\ud83d\udc36"'::jsonpath as correct_in_utf8;
+
+statement ok
+select '$."\ud83d\ud83d"'::jsonpath; -- 2 high surrogates in a row
+select '$."\ude04\ud83d"'::jsonpath; -- surrogates in wrong order
+select '$."\ud83dX"'::jsonpath; -- orphan high surrogate
+select '$."\ude04X"'::jsonpath; -- orphan low surrogate
+select '$."the Copyright \u00a9 sign"'::jsonpath as correct_in_utf8;
+
+query T rowsort
+select '$."dollar \u0024 character"'::jsonpath as correct_everywhere;
+----
+$."dollar $ character"
+
+query T rowsort
+select '$."dollar \\u0024 character"'::jsonpath as not_an_escape;
+----
+$."dollar \\u0024 character"
+
+statement error
+select '$."null \u0000 escape"'::jsonpath as not_unescaped;
+
+statement ok
+select '$."null \\u0000 escape"'::jsonpath as not_an_escape;

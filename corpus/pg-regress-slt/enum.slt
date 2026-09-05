@@ -1,0 +1,574 @@
+# Converted from PostgreSQL regress: enum.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+SELECT COUNT(*) FROM pg_enum WHERE enumtypid = 'rainbow'::regtype;
+
+query T rowsort
+SELECT 'red'::rainbow;
+----
+red
+
+statement error
+SELECT 'mauve'::rainbow;
+
+query T rowsort
+SELECT pg_input_is_valid('red', 'rainbow');
+----
+t
+
+query T rowsort
+SELECT pg_input_is_valid('mauve', 'rainbow');
+----
+f
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('mauve', 'rainbow');
+----
+invalid input value for enum rainbow: "mauve"			22P02
+
+statement ok
+\x
+SELECT * FROM pg_input_error_info(repeat('too_long', 32), 'rainbow');
+
+statement ok
+\x
+SELECT enumlabel, enumsortorder
+FROM pg_enum
+WHERE enumtypid = 'planets'::regtype
+ORDER BY 2;
+
+statement ok
+ALTER TYPE planets ADD VALUE 'uranus';
+
+statement ok
+SELECT enumlabel, enumsortorder
+FROM pg_enum
+WHERE enumtypid = 'planets'::regtype
+ORDER BY 2;
+
+statement ok
+ALTER TYPE planets ADD VALUE 'mercury' BEFORE 'venus';
+
+statement ok
+ALTER TYPE planets ADD VALUE 'saturn' BEFORE 'uranus';
+
+statement ok
+ALTER TYPE planets ADD VALUE 'jupiter' AFTER 'mars';
+
+statement ok
+ALTER TYPE planets ADD VALUE 'neptune' AFTER 'uranus';
+
+statement ok
+SELECT enumlabel, enumsortorder
+FROM pg_enum
+WHERE enumtypid = 'planets'::regtype
+ORDER BY 2;
+
+query TT rowsort
+SELECT enumlabel, enumsortorder
+FROM pg_enum
+WHERE enumtypid = 'planets'::regtype
+ORDER BY enumlabel::planets;
+----
+mercury	0
+venus	1
+earth	2
+mars	3
+jupiter	3.25
+saturn	3.5
+uranus	4
+neptune	5
+
+statement error
+ALTER TYPE planets ADD VALUE
+  'plutoplutoplutoplutoplutoplutoplutoplutoplutoplutoplutoplutoplutopluto';
+
+statement ok
+ALTER TYPE planets ADD VALUE 'pluto' AFTER 'zeus';
+
+statement error
+ALTER TYPE planets ADD VALUE 'mercury';
+
+statement ok
+ALTER TYPE planets ADD VALUE IF NOT EXISTS 'mercury';
+
+statement ok
+SELECT enum_last(NULL::planets);
+
+statement ok
+ALTER TYPE planets ADD VALUE IF NOT EXISTS 'pluto';
+
+statement ok
+SELECT enum_last(NULL::planets);
+
+statement ok
+alter type insenum add value 'i1' before 'L2';
+
+statement ok
+alter type insenum add value 'i2' before 'L2';
+
+statement ok
+alter type insenum add value 'i3' before 'L2';
+
+statement ok
+alter type insenum add value 'i4' before 'L2';
+
+statement ok
+alter type insenum add value 'i5' before 'L2';
+
+statement ok
+alter type insenum add value 'i6' before 'L2';
+
+statement ok
+alter type insenum add value 'i7' before 'L2';
+
+statement ok
+alter type insenum add value 'i8' before 'L2';
+
+statement ok
+alter type insenum add value 'i9' before 'L2';
+
+statement ok
+alter type insenum add value 'i10' before 'L2';
+
+statement ok
+alter type insenum add value 'i11' before 'L2';
+
+statement ok
+alter type insenum add value 'i12' before 'L2';
+
+statement ok
+alter type insenum add value 'i13' before 'L2';
+
+statement ok
+alter type insenum add value 'i14' before 'L2';
+
+statement ok
+alter type insenum add value 'i15' before 'L2';
+
+statement ok
+alter type insenum add value 'i16' before 'L2';
+
+statement ok
+alter type insenum add value 'i17' before 'L2';
+
+statement ok
+alter type insenum add value 'i18' before 'L2';
+
+statement ok
+alter type insenum add value 'i19' before 'L2';
+
+statement ok
+alter type insenum add value 'i20' before 'L2';
+
+statement ok
+alter type insenum add value 'i21' before 'L2';
+
+statement ok
+alter type insenum add value 'i22' before 'L2';
+
+statement ok
+alter type insenum add value 'i23' before 'L2';
+
+statement ok
+alter type insenum add value 'i24' before 'L2';
+
+statement ok
+alter type insenum add value 'i25' before 'L2';
+
+statement ok
+alter type insenum add value 'i26' before 'L2';
+
+statement ok
+alter type insenum add value 'i27' before 'L2';
+
+statement ok
+alter type insenum add value 'i28' before 'L2';
+
+statement ok
+alter type insenum add value 'i29' before 'L2';
+
+statement ok
+alter type insenum add value 'i30' before 'L2';
+
+statement ok
+SELECT enumlabel,
+       case when enumsortorder > 20 then null else enumsortorder end as so
+FROM pg_enum
+WHERE enumtypid = 'insenum'::regtype
+ORDER BY enumsortorder;
+
+statement ok
+CREATE TABLE enumtest (col rainbow);
+
+statement ok
+INSERT INTO enumtest values ('red'), ('orange'), ('yellow'), ('green');
+
+statement ok
+COPY enumtest FROM stdin;
+
+statement ok
+blue
+purple
+\.
+SELECT * FROM enumtest;
+
+query T rowsort
+SELECT * FROM enumtest WHERE col = 'orange';
+----
+orange
+
+query T rowsort
+SELECT * FROM enumtest WHERE col <> 'orange' ORDER BY col;
+----
+red
+yellow
+green
+blue
+purple
+
+query T rowsort
+SELECT * FROM enumtest WHERE col > 'yellow' ORDER BY col;
+----
+green
+blue
+purple
+
+query T rowsort
+SELECT * FROM enumtest WHERE col >= 'yellow' ORDER BY col;
+----
+yellow
+green
+blue
+purple
+
+query T rowsort
+SELECT * FROM enumtest WHERE col < 'green' ORDER BY col;
+----
+red
+orange
+yellow
+
+query T rowsort
+SELECT * FROM enumtest WHERE col <= 'green' ORDER BY col;
+----
+red
+orange
+yellow
+green
+
+query T rowsort
+SELECT 'red'::rainbow::text || 'hithere';
+----
+redhithere
+
+query T rowsort
+SELECT 'red'::text::rainbow = 'red'::rainbow;
+----
+t
+
+query T rowsort
+SELECT min(col) FROM enumtest;
+----
+red
+
+query T rowsort
+SELECT max(col) FROM enumtest;
+----
+purple
+
+query T rowsort
+SELECT max(col) FROM enumtest WHERE col < 'green';
+----
+yellow
+
+statement ok
+SET enable_seqscan = off;
+
+statement ok
+SET enable_bitmapscan = off;
+
+statement ok
+CREATE UNIQUE INDEX enumtest_btree ON enumtest USING btree (col);
+
+query T rowsort
+SELECT * FROM enumtest WHERE col = 'orange';
+----
+orange
+
+query T rowsort
+SELECT * FROM enumtest WHERE col <> 'orange' ORDER BY col;
+----
+red
+yellow
+green
+blue
+purple
+
+query T rowsort
+SELECT * FROM enumtest WHERE col > 'yellow' ORDER BY col;
+----
+green
+blue
+purple
+
+query T rowsort
+SELECT * FROM enumtest WHERE col >= 'yellow' ORDER BY col;
+----
+yellow
+green
+blue
+purple
+
+query T rowsort
+SELECT * FROM enumtest WHERE col < 'green' ORDER BY col;
+----
+red
+orange
+yellow
+
+query T rowsort
+SELECT * FROM enumtest WHERE col <= 'green' ORDER BY col;
+----
+red
+orange
+yellow
+green
+
+query T rowsort
+SELECT min(col) FROM enumtest;
+----
+red
+
+query T rowsort
+SELECT max(col) FROM enumtest;
+----
+purple
+
+query T rowsort
+SELECT max(col) FROM enumtest WHERE col < 'green';
+----
+yellow
+
+statement ok
+DROP INDEX enumtest_btree;
+
+statement ok
+CREATE INDEX enumtest_hash ON enumtest USING hash (col);
+
+query T rowsort
+SELECT * FROM enumtest WHERE col = 'orange';
+----
+orange
+
+statement ok
+DROP INDEX enumtest_hash;
+
+statement ok
+RESET enable_seqscan;
+
+statement ok
+RESET enable_bitmapscan;
+
+statement ok
+SELECT 'red'::rgb;
+
+statement error
+SELECT 'purple'::rgb;
+
+statement error
+SELECT 'purple'::rainbow::rgb;
+
+statement ok
+SELECT '{red,green,blue}'::rainbow[];
+
+query T rowsort
+SELECT ('{red,green,blue}'::rainbow[])[2];
+----
+green
+
+query T rowsort
+SELECT 'red' = ANY ('{red,green,blue}'::rainbow[]);
+----
+t
+
+query T rowsort
+SELECT 'yellow' = ANY ('{red,green,blue}'::rainbow[]);
+----
+f
+
+query T rowsort
+SELECT 'red' = ALL ('{red,green,blue}'::rainbow[]);
+----
+f
+
+query T rowsort
+SELECT 'red' = ALL ('{red,red}'::rainbow[]);
+----
+t
+
+query T rowsort
+SELECT enum_first(NULL::rainbow);
+----
+red
+
+query T rowsort
+SELECT enum_last('green'::rainbow);
+----
+purple
+
+query T rowsort
+SELECT enum_range(NULL::rainbow);
+----
+{red,orange,yellow,green,blue,purple}
+
+query T rowsort
+SELECT enum_range('orange'::rainbow, 'green'::rainbow);
+----
+{orange,yellow,green}
+
+query T rowsort
+SELECT enum_range(NULL, 'green'::rainbow);
+----
+{red,orange,yellow,green}
+
+query T rowsort
+SELECT enum_range('orange'::rainbow, NULL);
+----
+{orange,yellow,green,blue,purple}
+
+query T rowsort
+SELECT enum_range(NULL::rainbow, NULL);
+----
+{red,orange,yellow,green,blue,purple}
+
+statement ok
+BEGIN
+RETURN $1::text || 'omg';
+
+statement ok
+END
+$$ LANGUAGE plpgsql;
+
+statement ok
+SELECT echo_me('red'::rainbow);
+
+statement ok
+BEGIN
+RETURN $1::text || 'wtf';
+
+statement ok
+END
+$$ LANGUAGE plpgsql;
+
+statement ok
+SELECT echo_me('red'::rainbow);
+
+statement ok
+SELECT echo_me('red');
+
+statement ok
+CREATE TABLE enumtest_parent (id rainbow PRIMARY KEY);
+
+statement ok
+CREATE TABLE enumtest_child (parent rainbow REFERENCES enumtest_parent);
+
+statement ok
+INSERT INTO enumtest_parent VALUES ('red');
+
+statement ok
+INSERT INTO enumtest_child VALUES ('red');
+
+statement ok
+INSERT INTO enumtest_child VALUES ('blue');  -- fail
+DELETE FROM enumtest_parent;  -- fail
+CREATE TABLE enumtest_bogus_child(parent bogus REFERENCES enumtest_parent);
+
+statement error
+ALTER TYPE rainbow RENAME VALUE 'red' TO 'crimson';
+
+statement ok
+SELECT enumlabel, enumsortorder
+FROM pg_enum
+WHERE enumtypid = 'rainbow'::regtype
+ORDER BY 2;
+
+statement error
+ALTER TYPE rainbow RENAME VALUE 'red' TO 'crimson';
+
+statement error
+ALTER TYPE rainbow RENAME VALUE 'blue' TO 'green';
+
+statement ok
+ALTER TYPE bogus ADD VALUE 'new';
+
+statement ok
+SAVEPOINT x;
+
+statement ok
+SELECT 'new'::bogus;  -- unsafe
+ROLLBACK TO x;
+
+statement ok
+SELECT enum_first(null::bogus);  -- safe
+SELECT enum_last(null::bogus);  -- unsafe
+ROLLBACK TO x;
+
+statement ok
+SELECT enum_range(null::bogus);  -- unsafe
+ROLLBACK TO x;
+
+statement ok
+SELECT 'new'::bogus;  -- now safe
+SELECT enumlabel, enumsortorder
+FROM pg_enum
+WHERE enumtypid = 'bogus'::regtype
+ORDER BY 2;
+
+statement ok
+ALTER TYPE bogus RENAME TO bogon;
+
+statement ok
+ALTER TYPE bogon ADD VALUE 'bad';
+
+statement ok
+SELECT 'bad'::bogon;
+
+statement ok
+ALTER TYPE bogus RENAME VALUE 'good' to 'bad';
+
+statement ok
+SELECT 'bad'::bogus;
+
+statement ok
+ALTER TYPE bogus RENAME TO bogon;
+
+statement ok
+select enum_range(null::bogon);
+
+statement ok
+ALTER TYPE bogus RENAME TO bogon;
+
+statement ok
+ALTER TYPE bogon ADD VALUE 'bad';
+
+statement ok
+ALTER TYPE bogon ADD VALUE 'ugly';
+
+statement ok
+select enum_range(null::bogon);  -- fails
+DROP TABLE enumtest_child;
+
+statement ok
+DROP TABLE enumtest_parent;
+
+statement ok
+DROP TABLE enumtest;
+
+statement ok
+SELECT COUNT(*) FROM pg_type WHERE typname = 'rainbow';
+
+statement ok
+SELECT * FROM pg_enum WHERE NOT EXISTS
+  (SELECT 1 FROM pg_type WHERE pg_type.oid = enumtypid);

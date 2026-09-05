@@ -1,0 +1,483 @@
+# Converted from PostgreSQL regress: money.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TABLE money_data (m money);
+
+statement ok
+INSERT INTO money_data VALUES ('123');
+
+statement ok
+SELECT * FROM money_data;
+
+query T rowsort
+SELECT m + '123' FROM money_data;
+----
+$246.00
+
+query T rowsort
+SELECT m + '123.45' FROM money_data;
+----
+$246.45
+
+query T rowsort
+SELECT m - '123.45' FROM money_data;
+----
+-$0.45
+
+query T rowsort
+SELECT m / '2'::money FROM money_data;
+----
+61.5
+
+query T rowsort
+SELECT m * 2 FROM money_data;
+----
+$246.00
+
+query T rowsort
+SELECT 2 * m FROM money_data;
+----
+$246.00
+
+query T rowsort
+SELECT m / 2 FROM money_data;
+----
+$61.50
+
+query T rowsort
+SELECT m * 2::int2 FROM money_data;
+----
+$246.00
+
+query T rowsort
+SELECT 2::int2 * m FROM money_data;
+----
+$246.00
+
+query T rowsort
+SELECT m / 2::int2 FROM money_data;
+----
+$61.50
+
+query T rowsort
+SELECT m * 2::int8 FROM money_data;
+----
+$246.00
+
+query T rowsort
+SELECT 2::int8 * m FROM money_data;
+----
+$246.00
+
+query T rowsort
+SELECT m / 2::int8 FROM money_data;
+----
+$61.50
+
+query T rowsort
+SELECT m * 2::float8 FROM money_data;
+----
+$246.00
+
+query T rowsort
+SELECT 2::float8 * m FROM money_data;
+----
+$246.00
+
+query T rowsort
+SELECT m / 2::float8 FROM money_data;
+----
+$61.50
+
+query T rowsort
+SELECT m * 2::float4 FROM money_data;
+----
+$246.00
+
+query T rowsort
+SELECT 2::float4 * m FROM money_data;
+----
+$246.00
+
+query T rowsort
+SELECT m / 2::float4 FROM money_data;
+----
+$61.50
+
+query T rowsort
+SELECT m = '$123.00' FROM money_data;
+----
+t
+
+query T rowsort
+SELECT m != '$124.00' FROM money_data;
+----
+t
+
+query T rowsort
+SELECT m <= '$123.00' FROM money_data;
+----
+t
+
+query T rowsort
+SELECT m >= '$123.00' FROM money_data;
+----
+t
+
+query T rowsort
+SELECT m < '$124.00' FROM money_data;
+----
+t
+
+query T rowsort
+SELECT m > '$122.00' FROM money_data;
+----
+t
+
+query T rowsort
+SELECT m = '$123.01' FROM money_data;
+----
+f
+
+query T rowsort
+SELECT m != '$123.00' FROM money_data;
+----
+f
+
+query T rowsort
+SELECT m <= '$122.99' FROM money_data;
+----
+f
+
+query T rowsort
+SELECT m >= '$123.01' FROM money_data;
+----
+f
+
+query T rowsort
+SELECT m > '$124.00' FROM money_data;
+----
+f
+
+query T rowsort
+SELECT m < '$122.00' FROM money_data;
+----
+f
+
+query T rowsort
+SELECT cashlarger(m, '$124.00') FROM money_data;
+----
+$124.00
+
+query T rowsort
+SELECT cashsmaller(m, '$124.00') FROM money_data;
+----
+$123.00
+
+query T rowsort
+SELECT cash_words(m) FROM money_data;
+----
+One hundred twenty three dollars and zero cents
+
+query T rowsort
+SELECT cash_words(m + '1.23') FROM money_data;
+----
+One hundred twenty four dollars and twenty three cents
+
+statement ok
+DELETE FROM money_data;
+
+statement ok
+INSERT INTO money_data VALUES ('$123.45');
+
+statement ok
+SELECT * FROM money_data;
+
+statement ok
+DELETE FROM money_data;
+
+statement ok
+INSERT INTO money_data VALUES ('$123.451');
+
+statement ok
+SELECT * FROM money_data;
+
+statement ok
+DELETE FROM money_data;
+
+statement ok
+INSERT INTO money_data VALUES ('$123.454');
+
+statement ok
+SELECT * FROM money_data;
+
+statement ok
+DELETE FROM money_data;
+
+statement ok
+INSERT INTO money_data VALUES ('$123.455');
+
+statement ok
+SELECT * FROM money_data;
+
+statement ok
+DELETE FROM money_data;
+
+statement ok
+INSERT INTO money_data VALUES ('$123.456');
+
+statement ok
+SELECT * FROM money_data;
+
+statement ok
+DELETE FROM money_data;
+
+statement ok
+INSERT INTO money_data VALUES ('$123.459');
+
+statement ok
+SELECT * FROM money_data;
+
+query T rowsort
+SELECT '1234567890'::money;
+----
+$1,234,567,890.00
+
+query T rowsort
+SELECT '12345678901234567'::money;
+----
+$12,345,678,901,234,567.00
+
+statement error
+SELECT '123456789012345678'::money;
+
+statement error
+SELECT '9223372036854775807'::money;
+
+query T rowsort
+SELECT '-12345'::money;
+----
+-$12,345.00
+
+query T rowsort
+SELECT '-1234567890'::money;
+----
+-$1,234,567,890.00
+
+query T rowsort
+SELECT '-12345678901234567'::money;
+----
+-$12,345,678,901,234,567.00
+
+statement error
+SELECT '-123456789012345678'::money;
+
+statement error
+SELECT '-9223372036854775808'::money;
+
+query T rowsort
+SELECT '(1)'::money;
+----
+-$1.00
+
+query T rowsort
+SELECT '($123,456.78)'::money;
+----
+-$123,456.78
+
+query T rowsort
+SELECT pg_input_is_valid('\x0001', 'money');
+----
+f
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('\x0001', 'money');
+----
+invalid input syntax for type money: "\x0001"			22P02
+
+query T rowsort
+SELECT pg_input_is_valid('192233720368547758.07', 'money');
+----
+f
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('192233720368547758.07', 'money');
+----
+value "192233720368547758.07" is out of range for type money			22003
+
+query T rowsort
+SELECT '-92233720368547758.08'::money;
+----
+-$92,233,720,368,547,758.08
+
+query T rowsort
+SELECT '92233720368547758.07'::money;
+----
+$92,233,720,368,547,758.07
+
+statement error
+SELECT '-92233720368547758.09'::money;
+
+statement error
+SELECT '92233720368547758.08'::money;
+
+statement error
+SELECT '-92233720368547758.085'::money;
+
+statement error
+SELECT '92233720368547758.075'::money;
+
+query T rowsort
+SELECT '878.08'::money / 11::float8;
+----
+$79.83
+
+query T rowsort
+SELECT '878.08'::money / 11::float4;
+----
+$79.83
+
+query T rowsort
+SELECT '878.08'::money / 11::bigint;
+----
+$79.82
+
+query T rowsort
+SELECT '878.08'::money / 11::int;
+----
+$79.82
+
+query T rowsort
+SELECT '878.08'::money / 11::smallint;
+----
+$79.82
+
+query T rowsort
+SELECT '90000000000000099.00'::money / 10::bigint;
+----
+$9,000,000,000,000,009.90
+
+query T rowsort
+SELECT '90000000000000099.00'::money / 10::int;
+----
+$9,000,000,000,000,009.90
+
+query T rowsort
+SELECT '90000000000000099.00'::money / 10::smallint;
+----
+$9,000,000,000,000,009.90
+
+query T rowsort
+SELECT 1234567890::money;
+----
+$1,234,567,890.00
+
+query T rowsort
+SELECT 12345678901234567::money;
+----
+$12,345,678,901,234,567.00
+
+query T rowsort
+SELECT (-12345)::money;
+----
+-$12,345.00
+
+query T rowsort
+SELECT (-1234567890)::money;
+----
+-$1,234,567,890.00
+
+query T rowsort
+SELECT (-12345678901234567)::money;
+----
+-$12,345,678,901,234,567.00
+
+query T rowsort
+SELECT 1234567890::int4::money;
+----
+$1,234,567,890.00
+
+query T rowsort
+SELECT 12345678901234567::int8::money;
+----
+$12,345,678,901,234,567.00
+
+query T rowsort
+SELECT 12345678901234567::numeric::money;
+----
+$12,345,678,901,234,567.00
+
+query T rowsort
+SELECT (-1234567890)::int4::money;
+----
+-$1,234,567,890.00
+
+query T rowsort
+SELECT (-12345678901234567)::int8::money;
+----
+-$12,345,678,901,234,567.00
+
+query T rowsort
+SELECT (-12345678901234567)::numeric::money;
+----
+-$12,345,678,901,234,567.00
+
+query T rowsort
+SELECT '12345678901234567'::money::numeric;
+----
+12345678901234567.00
+
+query T rowsort
+SELECT '-12345678901234567'::money::numeric;
+----
+-12345678901234567.00
+
+query T rowsort
+SELECT '92233720368547758.07'::money::numeric;
+----
+92233720368547758.07
+
+query T rowsort
+SELECT '-92233720368547758.08'::money::numeric;
+----
+-92233720368547758.08
+
+statement error
+SELECT '92233720368547758.07'::money + '0.01'::money;
+
+statement error
+SELECT '-92233720368547758.08'::money - '0.01'::money;
+
+statement error
+SELECT '92233720368547758.07'::money * 2::float8;
+
+statement error
+SELECT '-1'::money / 1.175494e-38::float4;
+
+statement error
+SELECT '92233720368547758.07'::money * 2::int4;
+
+statement error
+SELECT '-92233720368547758.08'::money * -1::int8;
+
+statement error
+SELECT '-92233720368547758.08'::money / -1::int8;
+
+statement error
+SELECT '-92233720368547758.08'::money / -1::int4;
+
+statement error
+SELECT '-92233720368547758.08'::money / -1::int2;
+
+statement error
+SELECT '1'::money / 0::int2;
+
+statement error
+SELECT '42'::money * 'inf'::float8;
+
+statement error
+SELECT '42'::money * '-inf'::float8;
+
+statement error
+SELECT '42'::money * 'nan'::float4;

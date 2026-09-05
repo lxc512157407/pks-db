@@ -1,0 +1,309 @@
+# Converted from PostgreSQL regress: compression.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+\set HIDE_TOAST_COMPRESSION false
+SET default_toast_compression = 'pglz';
+
+statement ok
+CREATE TABLE cmdata(f1 text COMPRESSION pglz);
+
+statement ok
+CREATE INDEX idx ON cmdata(f1);
+
+statement ok
+INSERT INTO cmdata VALUES(repeat('1234567890', 1000));
+
+statement ok
+\d+ cmdata
+CREATE TABLE cmdata1(f1 TEXT COMPRESSION lz4);
+
+statement ok
+INSERT INTO cmdata1 VALUES(repeat('1234567890', 1004));
+
+statement ok
+\d+ cmdata1
+SELECT pg_column_compression(f1) FROM cmdata;
+
+query T rowsort
+SELECT pg_column_compression(f1) FROM cmdata1;
+----
+lz4
+
+query T rowsort
+SELECT SUBSTR(f1, 200, 5) FROM cmdata;
+----
+01234
+
+query T rowsort
+SELECT SUBSTR(f1, 2000, 50) FROM cmdata1;
+----
+01234567890123456789012345678901234567890123456789
+
+query T rowsort
+SELECT * INTO cmmove1 FROM cmdata;
+----
+\d+ cmmove1
+Table "public.cmmove1"
+Column	Type	Collation	Nullable	Default	Storage	Compression	Stats target	Description
+--------+------+-----------+----------+---------+----------+-------------+--------------+-------------
+f1	text				extended			
+
+statement ok
+\d+ cmmove1
+SELECT pg_column_compression(f1) FROM cmmove1;
+
+statement ok
+CREATE TABLE cmmove3(f1 text COMPRESSION pglz);
+
+statement ok
+INSERT INTO cmmove3 SELECT * FROM cmdata;
+
+statement ok
+INSERT INTO cmmove3 SELECT * FROM cmdata1;
+
+statement ok
+SELECT pg_column_compression(f1) FROM cmmove3;
+
+statement ok
+CREATE TABLE cmdata2 (LIKE cmdata1 INCLUDING COMPRESSION);
+
+statement ok
+\d+ cmdata2
+DROP TABLE cmdata2;
+
+statement ok
+CREATE TABLE cmdata2 (f1 int COMPRESSION pglz);
+
+statement ok
+CREATE TABLE cmmove2(f1 text COMPRESSION pglz);
+
+statement ok
+INSERT INTO cmmove2 VALUES (repeat('1234567890', 1004));
+
+statement ok
+SELECT pg_column_compression(f1) FROM cmmove2;
+
+statement ok
+UPDATE cmmove2 SET f1 = cmdata1.f1 FROM cmdata1;
+
+statement ok
+SELECT pg_column_compression(f1) FROM cmmove2;
+
+statement ok
+CREATE OR REPLACE FUNCTION large_val() RETURNS TEXT LANGUAGE SQL AS
+'select array_agg(fipshash(g::text))::text from generate_series(1, 256) g';
+
+statement ok
+CREATE TABLE cmdata2 (f1 text COMPRESSION pglz);
+
+statement ok
+INSERT INTO cmdata2 SELECT large_val() || repeat('a', 4000);
+
+statement ok
+SELECT pg_column_compression(f1) FROM cmdata2;
+
+statement ok
+INSERT INTO cmdata1 SELECT large_val() || repeat('a', 4000);
+
+query T rowsort
+SELECT pg_column_compression(f1) FROM cmdata1;
+----
+lz4
+
+query T rowsort
+SELECT SUBSTR(f1, 200, 5) FROM cmdata1;
+----
+01234
+79026
+
+query T rowsort
+SELECT SUBSTR(f1, 200, 5) FROM cmdata2;
+----
+79026
+
+statement ok
+DROP TABLE cmdata2;
+
+statement ok
+CREATE TABLE cmdata2 (f1 int);
+
+statement ok
+\d+ cmdata2
+ALTER TABLE cmdata2 ALTER COLUMN f1 TYPE varchar;
+
+statement ok
+\d+ cmdata2
+ALTER TABLE cmdata2 ALTER COLUMN f1 TYPE int USING f1::integer;
+
+statement ok
+\d+ cmdata2
+ALTER TABLE cmdata2 ALTER COLUMN f1 TYPE varchar;
+
+statement ok
+ALTER TABLE cmdata2 ALTER COLUMN f1 SET COMPRESSION pglz;
+
+statement ok
+\d+ cmdata2
+ALTER TABLE cmdata2 ALTER COLUMN f1 SET STORAGE plain;
+
+statement ok
+\d+ cmdata2
+INSERT INTO cmdata2 VALUES (repeat('123456789', 800));
+
+statement ok
+SELECT pg_column_compression(f1) FROM cmdata2;
+
+statement ok
+CREATE MATERIALIZED VIEW compressmv(x) AS SELECT * FROM cmdata1;
+
+statement ok
+\d+ compressmv
+SELECT pg_column_compression(f1) FROM cmdata1;
+
+query T rowsort
+SELECT pg_column_compression(x) FROM compressmv;
+----
+lz4
+lz4
+
+statement ok
+CREATE TABLE cmpart(f1 text COMPRESSION lz4) PARTITION BY HASH(f1);
+
+statement ok
+CREATE TABLE cmpart1 PARTITION OF cmpart FOR VALUES WITH (MODULUS 2, REMAINDER 0);
+
+statement ok
+CREATE TABLE cmpart2(f1 text COMPRESSION pglz);
+
+statement ok
+ALTER TABLE cmpart ATTACH PARTITION cmpart2 FOR VALUES WITH (MODULUS 2, REMAINDER 1);
+
+statement ok
+INSERT INTO cmpart VALUES (repeat('123456789', 1004));
+
+statement ok
+INSERT INTO cmpart VALUES (repeat('123456789', 4004));
+
+statement ok
+SELECT pg_column_compression(f1) FROM cmpart1;
+
+query T rowsort
+SELECT pg_column_compression(f1) FROM cmpart2;
+----
+pglz
+
+statement ok
+CREATE TABLE cminh() INHERITS(cmdata, cmdata1);
+
+statement ok
+CREATE TABLE cminh(f1 TEXT COMPRESSION lz4) INHERITS(cmdata);
+
+statement ok
+SET default_toast_compression = '';
+
+statement ok
+SET default_toast_compression = 'I do not exist compression';
+
+statement ok
+SET default_toast_compression = 'lz4';
+
+statement ok
+SET default_toast_compression = 'pglz';
+
+statement ok
+ALTER TABLE cmdata ALTER COLUMN f1 SET COMPRESSION lz4;
+
+statement ok
+INSERT INTO cmdata VALUES (repeat('123456789', 4004));
+
+statement ok
+\d+ cmdata
+SELECT pg_column_compression(f1) FROM cmdata;
+
+statement ok
+ALTER TABLE cmdata2 ALTER COLUMN f1 SET COMPRESSION default;
+
+statement ok
+\d+ cmdata2
+ALTER MATERIALIZED VIEW compressmv ALTER COLUMN x SET COMPRESSION lz4;
+
+statement ok
+\d+ compressmv
+ALTER TABLE cmpart1 ALTER COLUMN f1 SET COMPRESSION pglz;
+
+statement ok
+ALTER TABLE cmpart2 ALTER COLUMN f1 SET COMPRESSION lz4;
+
+statement ok
+INSERT INTO cmpart VALUES (repeat('123456789', 1004));
+
+statement ok
+INSERT INTO cmpart VALUES (repeat('123456789', 4004));
+
+statement ok
+SELECT pg_column_compression(f1) FROM cmpart1;
+
+query T rowsort
+SELECT pg_column_compression(f1) FROM cmpart2;
+----
+pglz
+
+query T rowsort
+SELECT pg_column_compression(f1) FROM cmdata;
+----
+pglz
+
+query T rowsort
+SELECT pg_column_compression(f1) FROM cmdata;
+----
+pglz
+
+statement ok
+DROP TABLE cmdata2;
+
+statement ok
+CREATE TABLE cmdata2 (f1 TEXT COMPRESSION pglz, f2 TEXT COMPRESSION lz4);
+
+statement ok
+CREATE UNIQUE INDEX idx1 ON cmdata2 ((f1 || f2));
+
+statement ok
+INSERT INTO cmdata2 VALUES((SELECT array_agg(fipshash(g::TEXT))::TEXT FROM
+generate_series(1, 50) g), VERSION());
+
+statement ok
+SELECT length(f1) FROM cmdata;
+
+query T rowsort
+SELECT length(f1) FROM cmdata1;
+----
+10040
+12449
+
+query T rowsort
+SELECT length(f1) FROM cmmove1;
+----
+10000
+
+query T rowsort
+SELECT length(f1) FROM cmmove2;
+----
+10040
+
+query T rowsort
+SELECT length(f1) FROM cmmove3;
+----
+10000
+10040
+
+statement ok
+CREATE TABLE badcompresstbl (a text COMPRESSION I_Do_Not_Exist_Compression); -- fails
+CREATE TABLE badcompresstbl (a text);
+
+statement ok
+ALTER TABLE badcompresstbl ALTER a SET COMPRESSION I_Do_Not_Exist_Compression; -- fails
+DROP TABLE badcompresstbl;
+
+statement ok
+\set HIDE_TOAST_COMPRESSION true

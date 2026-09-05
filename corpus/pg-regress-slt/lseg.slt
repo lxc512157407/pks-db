@@ -1,0 +1,57 @@
+# Converted from PostgreSQL regress: lseg.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TABLE LSEG_TBL (s lseg);
+
+statement ok
+INSERT INTO LSEG_TBL VALUES ('[(1,2),(3,4)]');
+
+statement ok
+INSERT INTO LSEG_TBL VALUES ('(0,0),(6,6)');
+
+statement ok
+INSERT INTO LSEG_TBL VALUES ('10,-10 ,-3,-4');
+
+statement ok
+INSERT INTO LSEG_TBL VALUES ('[-1e6,2e2,3e5, -4e1]');
+
+statement ok
+INSERT INTO LSEG_TBL VALUES (lseg(point(11, 22), point(33,44)));
+
+statement ok
+INSERT INTO LSEG_TBL VALUES ('[(-10,2),(-10,3)]');	-- vertical
+INSERT INTO LSEG_TBL VALUES ('[(0,-20),(30,-20)]');	-- horizontal
+INSERT INTO LSEG_TBL VALUES ('[(NaN,1),(NaN,90)]');	-- NaN
+INSERT INTO LSEG_TBL VALUES ('(3asdf,2 ,3,4r2)');
+
+statement error
+INSERT INTO LSEG_TBL VALUES ('[1,2,3, 4');
+
+statement error
+INSERT INTO LSEG_TBL VALUES ('[(,2),(3,4)]');
+
+statement error
+INSERT INTO LSEG_TBL VALUES ('[(1,2),(3,4)');
+
+query T rowsort
+select * from LSEG_TBL;
+----
+[(1,2),(3,4)]
+[(0,0),(6,6)]
+[(10,-10),(-3,-4)]
+[(-1000000,200),(300000,-40)]
+[(11,22),(33,44)]
+[(-10,2),(-10,3)]
+[(0,-20),(30,-20)]
+[(NaN,1),(NaN,90)]
+
+query T rowsort
+SELECT pg_input_is_valid('[(1,2),(3)]', 'lseg');
+----
+f
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('[(1,2),(3)]', 'lseg');
+----
+invalid input syntax for type lseg: "[(1,2),(3)]"			22P02

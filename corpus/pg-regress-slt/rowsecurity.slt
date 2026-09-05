@@ -1,0 +1,3828 @@
+# Converted from PostgreSQL regress: rowsecurity.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+DROP USER IF EXISTS regress_rls_alice;
+
+statement ok
+DROP USER IF EXISTS regress_rls_bob;
+
+statement ok
+DROP USER IF EXISTS regress_rls_carol;
+
+statement ok
+DROP USER IF EXISTS regress_rls_dave;
+
+statement ok
+DROP USER IF EXISTS regress_rls_exempt_user;
+
+statement ok
+DROP ROLE IF EXISTS regress_rls_group1;
+
+statement ok
+DROP ROLE IF EXISTS regress_rls_group2;
+
+statement ok
+DROP SCHEMA IF EXISTS regress_rls_schema CASCADE;
+
+statement ok
+RESET client_min_messages;
+
+statement ok
+CREATE USER regress_rls_alice NOLOGIN;
+
+statement ok
+CREATE USER regress_rls_bob NOLOGIN;
+
+statement ok
+CREATE USER regress_rls_carol NOLOGIN;
+
+statement ok
+CREATE USER regress_rls_dave NOLOGIN;
+
+statement ok
+CREATE USER regress_rls_exempt_user BYPASSRLS NOLOGIN;
+
+statement ok
+CREATE ROLE regress_rls_group1 NOLOGIN;
+
+statement ok
+CREATE ROLE regress_rls_group2 NOLOGIN;
+
+statement ok
+CREATE SCHEMA regress_rls_schema;
+
+statement ok
+CREATE OR REPLACE FUNCTION f_leak(text) RETURNS bool
+    COST 0.0000001 LANGUAGE plpgsql
+    AS 'BEGIN RAISE NOTICE ''f_leak => %'', $1; RETURN true; END';
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+CREATE TABLE uaccount (
+    pguser      name primary key,
+    seclv       int
+);
+
+statement ok
+INSERT INTO uaccount VALUES
+    ('regress_rls_alice', 99),
+    ('regress_rls_bob', 1),
+    ('regress_rls_carol', 2),
+    ('regress_rls_dave', 3);
+
+statement ok
+CREATE TABLE category (
+    cid        int primary key,
+    cname      text
+);
+
+statement ok
+INSERT INTO category VALUES
+    (11, 'novel'),
+    (22, 'science fiction'),
+    (33, 'technology'),
+    (44, 'manga');
+
+statement ok
+CREATE TABLE document (
+    did         int primary key,
+    cid         int references category(cid),
+    dlevel      int not null,
+    dauthor     name,
+    dtitle      text
+);
+
+statement ok
+INSERT INTO document VALUES
+    ( 1, 11, 1, 'regress_rls_bob', 'my first novel'),
+    ( 2, 11, 2, 'regress_rls_bob', 'my second novel'),
+    ( 3, 22, 2, 'regress_rls_bob', 'my science fiction'),
+    ( 4, 44, 1, 'regress_rls_bob', 'my first manga'),
+    ( 5, 44, 2, 'regress_rls_bob', 'my second manga'),
+    ( 6, 22, 1, 'regress_rls_carol', 'great science fiction'),
+    ( 7, 33, 2, 'regress_rls_carol', 'great technology book'),
+    ( 8, 44, 1, 'regress_rls_carol', 'great manga'),
+    ( 9, 22, 1, 'regress_rls_dave', 'awesome science fiction'),
+    (10, 33, 2, 'regress_rls_dave', 'awesome technology book');
+
+statement ok
+ALTER TABLE document ENABLE ROW LEVEL SECURITY;
+
+statement ok
+CREATE POLICY p1 ON document AS PERMISSIVE
+    USING (dlevel <= (SELECT seclv FROM uaccount WHERE pguser = current_user));
+
+statement ok
+CREATE POLICY p1 ON document AS UGLY
+    USING (dlevel <= (SELECT seclv FROM uaccount WHERE pguser = current_user));
+
+statement ok
+CREATE POLICY p2r ON document AS RESTRICTIVE TO regress_rls_dave
+    USING (cid <> 44 AND cid < 50);
+
+statement ok
+CREATE POLICY p1r ON document AS RESTRICTIVE TO regress_rls_dave
+    USING (cid <> 44);
+
+statement ok
+\dp
+\d document
+SELECT * FROM pg_policies WHERE schemaname = 'regress_rls_schema' AND tablename = 'document' ORDER BY policyname;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SET row_security TO ON;
+
+statement ok
+SELECT * FROM document WHERE f_leak(dtitle) ORDER BY did;
+
+query T rowsort
+SELECT * FROM document NATURAL JOIN category WHERE f_leak(dtitle) ORDER BY did;
+----
+NOTICE:  f_leak => my first novel
+NOTICE:  f_leak => my first manga
+NOTICE:  f_leak => great science fiction
+NOTICE:  f_leak => great manga
+NOTICE:  f_leak => awesome science fiction
+cid	did	dlevel	dauthor	dtitle	cname
+-----+-----+--------+-------------------+-------------------------+-----------------
+11	1	1	regress_rls_bob	my first novel	novel
+44	4	1	regress_rls_bob	my first manga	manga
+22	6	1	regress_rls_carol	great science fiction	science fiction
+44	8	1	regress_rls_carol	great manga	manga
+22	9	1	regress_rls_dave	awesome science fiction	science fiction
+
+query T rowsort
+SELECT * FROM document TABLESAMPLE BERNOULLI(50) REPEATABLE(0)
+  WHERE f_leak(dtitle) ORDER BY did;
+----
+NOTICE:  f_leak => my first manga
+NOTICE:  f_leak => great science fiction
+NOTICE:  f_leak => great manga
+NOTICE:  f_leak => awesome science fiction
+did	cid	dlevel	dauthor	dtitle
+-----+-----+--------+-------------------+-------------------------
+4	44	1	regress_rls_bob	my first manga
+6	22	1	regress_rls_carol	great science fiction
+8	44	1	regress_rls_carol	great manga
+9	22	1	regress_rls_dave	awesome science fiction
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT c.cid FROM category c LEFT JOIN document d ON c.cid = d.did;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+statement ok
+SELECT * FROM document WHERE f_leak(dtitle) ORDER BY did;
+
+query T rowsort
+SELECT * FROM document NATURAL JOIN category WHERE f_leak(dtitle) ORDER BY did;
+----
+NOTICE:  f_leak => my first novel
+NOTICE:  f_leak => my first manga
+NOTICE:  f_leak => great science fiction
+NOTICE:  f_leak => great manga
+NOTICE:  f_leak => awesome science fiction
+cid	did	dlevel	dauthor	dtitle	cname
+-----+-----+--------+-------------------+-------------------------+-----------------
+11	1	1	regress_rls_bob	my first novel	novel
+44	4	1	regress_rls_bob	my first manga	manga
+22	6	1	regress_rls_carol	great science fiction	science fiction
+44	8	1	regress_rls_carol	great manga	manga
+22	9	1	regress_rls_dave	awesome science fiction	science fiction
+
+query T rowsort
+SELECT * FROM document TABLESAMPLE BERNOULLI(50) REPEATABLE(0)
+  WHERE f_leak(dtitle) ORDER BY did;
+----
+NOTICE:  f_leak => my first manga
+NOTICE:  f_leak => great science fiction
+NOTICE:  f_leak => great manga
+NOTICE:  f_leak => awesome science fiction
+did	cid	dlevel	dauthor	dtitle
+-----+-----+--------+-------------------+-------------------------
+4	44	1	regress_rls_bob	my first manga
+6	22	1	regress_rls_carol	great science fiction
+8	44	1	regress_rls_carol	great manga
+9	22	1	regress_rls_dave	awesome science fiction
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM document WHERE f_leak(dtitle);
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM document NATURAL JOIN category WHERE f_leak(dtitle);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_dave;
+
+statement ok
+SELECT * FROM document WHERE f_leak(dtitle) ORDER BY did;
+
+query T rowsort
+SELECT * FROM document NATURAL JOIN category WHERE f_leak(dtitle) ORDER BY did;
+----
+NOTICE:  f_leak => my first novel
+NOTICE:  f_leak => my first manga
+NOTICE:  f_leak => great science fiction
+NOTICE:  f_leak => great manga
+NOTICE:  f_leak => awesome science fiction
+cid	did	dlevel	dauthor	dtitle	cname
+-----+-----+--------+-------------------+-------------------------+-----------------
+11	1	1	regress_rls_bob	my first novel	novel
+44	4	1	regress_rls_bob	my first manga	manga
+22	6	1	regress_rls_carol	great science fiction	science fiction
+44	8	1	regress_rls_carol	great manga	manga
+22	9	1	regress_rls_dave	awesome science fiction	science fiction
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM document WHERE f_leak(dtitle);
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM document NATURAL JOIN category WHERE f_leak(dtitle);
+
+statement ok
+INSERT INTO document VALUES (100, 44, 1, 'regress_rls_dave', 'testing sorting of policies'); -- fail
+INSERT INTO document VALUES (100, 55, 1, 'regress_rls_dave', 'testing sorting of policies'); -- fail
+ALTER POLICY p1 ON document USING (true);    --fail
+DROP POLICY p1 ON document;                  --fail
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+ALTER POLICY p1 ON document USING (dauthor = current_user);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM document WHERE f_leak(dtitle) ORDER BY did;
+
+query T rowsort
+SELECT * FROM document NATURAL JOIN category WHERE f_leak(dtitle) ORDER by did;
+----
+NOTICE:  f_leak => my first novel
+NOTICE:  f_leak => my second novel
+NOTICE:  f_leak => my science fiction
+NOTICE:  f_leak => my first manga
+NOTICE:  f_leak => my second manga
+cid	did	dlevel	dauthor	dtitle	cname
+-----+-----+--------+-----------------+--------------------+-----------------
+11	1	1	regress_rls_bob	my first novel	novel
+11	2	2	regress_rls_bob	my second novel	novel
+22	3	2	regress_rls_bob	my science fiction	science fiction
+44	4	1	regress_rls_bob	my first manga	manga
+44	5	2	regress_rls_bob	my second manga	manga
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+statement ok
+SELECT * FROM document WHERE f_leak(dtitle) ORDER BY did;
+
+query T rowsort
+SELECT * FROM document NATURAL JOIN category WHERE f_leak(dtitle) ORDER by did;
+----
+NOTICE:  f_leak => my first novel
+NOTICE:  f_leak => my second novel
+NOTICE:  f_leak => my science fiction
+NOTICE:  f_leak => my first manga
+NOTICE:  f_leak => my second manga
+cid	did	dlevel	dauthor	dtitle	cname
+-----+-----+--------+-----------------+--------------------+-----------------
+11	1	1	regress_rls_bob	my first novel	novel
+11	2	2	regress_rls_bob	my second novel	novel
+22	3	2	regress_rls_bob	my science fiction	science fiction
+44	4	1	regress_rls_bob	my first manga	manga
+44	5	2	regress_rls_bob	my second manga	manga
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM document WHERE f_leak(dtitle);
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM document NATURAL JOIN category WHERE f_leak(dtitle);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+CREATE POLICY p2 ON category
+    USING (CASE WHEN current_user = 'regress_rls_bob' THEN cid IN (11, 33)
+           WHEN current_user = 'regress_rls_carol' THEN cid IN (22, 44)
+           ELSE false END);
+
+statement ok
+ALTER TABLE category ENABLE ROW LEVEL SECURITY;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM document d FULL OUTER JOIN category c on d.cid = c.cid ORDER BY d.did, c.cid;
+
+statement ok
+DELETE FROM category WHERE cid = 33;    -- fails with FK violation
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+statement ok
+SELECT * FROM document d FULL OUTER JOIN category c on d.cid = c.cid ORDER BY d.did, c.cid;
+
+statement ok
+INSERT INTO document VALUES (11, 33, 1, current_user, 'hoge');
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+INSERT INTO document VALUES (8, 44, 1, 'regress_rls_bob', 'my third manga'); -- Must fail with unique violation, revealing presence of did we can't see
+SELECT * FROM document WHERE did = 8; -- and confirm we can't see it
+INSERT INTO document VALUES (8, 44, 1, 'regress_rls_carol', 'my third manga'); -- Should fail with RLS check violation, not duplicate key violation
+UPDATE document SET did = 8, dauthor = 'regress_rls_carol' WHERE did = 5; -- Should fail with RLS check violation, not duplicate key violation
+RESET SESSION AUTHORIZATION;
+
+statement ok
+SET row_security TO ON;
+
+statement ok
+SELECT * FROM document;
+
+query TT rowsort
+SELECT * FROM category;
+----
+11	novel
+22	science fiction
+33	technology
+44	manga
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+SET row_security TO OFF;
+
+statement ok
+SELECT * FROM document;
+
+query TT rowsort
+SELECT * FROM category;
+----
+11	novel
+22	science fiction
+33	technology
+44	manga
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_exempt_user;
+
+statement ok
+SET row_security TO OFF;
+
+statement ok
+SELECT * FROM document;
+
+query TT rowsort
+SELECT * FROM category;
+----
+11	novel
+22	science fiction
+33	technology
+44	manga
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SET row_security TO ON;
+
+statement ok
+SELECT * FROM document;
+
+query TT rowsort
+SELECT * FROM category;
+----
+11	novel
+22	science fiction
+33	technology
+44	manga
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SET row_security TO OFF;
+
+statement ok
+SELECT * FROM document;
+
+query TT rowsort
+SELECT * FROM category;
+----
+11	novel
+22	science fiction
+33	technology
+44	manga
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SET row_security TO ON;
+
+statement ok
+CREATE TABLE t1 (id int not null primary key, a int, junk1 text, b text);
+
+statement ok
+ALTER TABLE t1 DROP COLUMN junk1;    -- just a disturbing factor
+COPY t1 FROM stdin WITH ;
+
+statement ok
+101	1	aba
+102	2	bbb
+103	3	ccc
+104	4	dad
+\.
+CREATE TABLE t2 (c float) INHERITS (t1);
+
+statement ok
+COPY t2 FROM stdin;
+
+statement ok
+201	1	abc	1.1
+202	2	bcd	2.2
+203	3	cde	3.3
+204	4	def	4.4
+\.
+CREATE TABLE t3 (id int not null primary key, c text, b text, a int);
+
+statement ok
+ALTER TABLE t3 INHERIT t1;
+
+statement ok
+COPY t3(id, a,b,c) FROM stdin;
+
+statement ok
+301	1	xxx	X
+302	2	yyy	Y
+303	3	zzz	Z
+\.
+CREATE POLICY p1 ON t1 FOR ALL TO PUBLIC USING (a % 2 = 0); -- be even number
+CREATE POLICY p2 ON t2 FOR ALL TO PUBLIC USING (a % 2 = 1); -- be odd number
+ALTER TABLE t1 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+ALTER TABLE t2 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM t1;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM t1;
+
+query T rowsort
+SELECT * FROM t1 WHERE f_leak(b);
+----
+NOTICE:  f_leak => bbb
+NOTICE:  f_leak => dad
+NOTICE:  f_leak => bcd
+NOTICE:  f_leak => def
+NOTICE:  f_leak => yyy
+id	a	b
+-----+---+-----
+102	2	bbb
+104	4	dad
+202	2	bcd
+204	4	def
+302	2	yyy
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM t1 WHERE f_leak(b);
+
+query TTTT rowsort
+SELECT tableoid::regclass, * FROM t1;
+----
+t1	102	2	bbb
+t1	104	4	dad
+t2	202	2	bcd
+t2	204	4	def
+t3	302	2	yyy
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT *, t1 FROM t1;
+
+query TTTT rowsort
+SELECT *, t1 FROM t1;
+----
+102	2	bbb	(102,2,bbb)
+104	4	dad	(104,4,dad)
+202	2	bcd	(202,2,bcd)
+204	4	def	(204,4,def)
+302	2	yyy	(302,2,yyy)
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT *, t1 FROM t1;
+
+query TTT rowsort
+SELECT * FROM t1 FOR SHARE;
+----
+102	2	bbb
+104	4	dad
+202	2	bcd
+204	4	def
+302	2	yyy
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM t1 FOR SHARE;
+
+query T rowsort
+SELECT * FROM t1 WHERE f_leak(b) FOR SHARE;
+----
+NOTICE:  f_leak => bbb
+NOTICE:  f_leak => dad
+NOTICE:  f_leak => bcd
+NOTICE:  f_leak => def
+NOTICE:  f_leak => yyy
+id	a	b
+-----+---+-----
+102	2	bbb
+104	4	dad
+202	2	bcd
+204	4	def
+302	2	yyy
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM t1 WHERE f_leak(b) FOR SHARE;
+
+query TTT rowsort
+SELECT a, b, tableoid::regclass FROM t2 UNION ALL SELECT a, b, tableoid::regclass FROM t3;
+----
+1	abc	t2
+3	cde	t2
+1	xxx	t3
+2	yyy	t3
+3	zzz	t3
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT a, b, tableoid::regclass FROM t2 UNION ALL SELECT a, b, tableoid::regclass FROM t3;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+SET row_security TO OFF;
+
+query T rowsort
+SELECT * FROM t1 WHERE f_leak(b);
+----
+NOTICE:  f_leak => bbb
+NOTICE:  f_leak => dad
+NOTICE:  f_leak => bcd
+NOTICE:  f_leak => def
+NOTICE:  f_leak => yyy
+id	a	b
+-----+---+-----
+102	2	bbb
+104	4	dad
+202	2	bcd
+204	4	def
+302	2	yyy
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM t1 WHERE f_leak(b);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_exempt_user;
+
+statement ok
+SET row_security TO OFF;
+
+query T rowsort
+SELECT * FROM t1 WHERE f_leak(b);
+----
+NOTICE:  f_leak => bbb
+NOTICE:  f_leak => dad
+NOTICE:  f_leak => bcd
+NOTICE:  f_leak => def
+NOTICE:  f_leak => yyy
+id	a	b
+-----+---+-----
+102	2	bbb
+104	4	dad
+202	2	bcd
+204	4	def
+302	2	yyy
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM t1 WHERE f_leak(b);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+CREATE TABLE part_document (
+    did         int,
+    cid         int,
+    dlevel      int not null,
+    dauthor     name,
+    dtitle      text
+) PARTITION BY RANGE (cid);
+
+statement ok
+CREATE TABLE part_document_fiction PARTITION OF part_document FOR VALUES FROM (11) to (12);
+
+statement ok
+CREATE TABLE part_document_satire PARTITION OF part_document FOR VALUES FROM (55) to (56);
+
+statement ok
+CREATE TABLE part_document_nonfiction PARTITION OF part_document FOR VALUES FROM (99) to (100);
+
+statement ok
+INSERT INTO part_document VALUES
+    ( 1, 11, 1, 'regress_rls_bob', 'my first novel'),
+    ( 2, 11, 2, 'regress_rls_bob', 'my second novel'),
+    ( 3, 99, 2, 'regress_rls_bob', 'my science textbook'),
+    ( 4, 55, 1, 'regress_rls_bob', 'my first satire'),
+    ( 5, 99, 2, 'regress_rls_bob', 'my history book'),
+    ( 6, 11, 1, 'regress_rls_carol', 'great science fiction'),
+    ( 7, 99, 2, 'regress_rls_carol', 'great technology book'),
+    ( 8, 55, 2, 'regress_rls_carol', 'great satire'),
+    ( 9, 11, 1, 'regress_rls_dave', 'awesome science fiction'),
+    (10, 99, 2, 'regress_rls_dave', 'awesome technology book');
+
+statement ok
+ALTER TABLE part_document ENABLE ROW LEVEL SECURITY;
+
+statement ok
+CREATE POLICY pp1 ON part_document AS PERMISSIVE
+    USING (dlevel <= (SELECT seclv FROM uaccount WHERE pguser = current_user));
+
+statement ok
+CREATE POLICY pp1r ON part_document AS RESTRICTIVE TO regress_rls_dave
+    USING (cid < 55);
+
+statement ok
+\d+ part_document
+SELECT * FROM pg_policies WHERE schemaname = 'regress_rls_schema' AND tablename like '%part_document%' ORDER BY policyname;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SET row_security TO ON;
+
+query T rowsort
+SELECT * FROM part_document WHERE f_leak(dtitle) ORDER BY did;
+----
+NOTICE:  f_leak => my first novel
+NOTICE:  f_leak => my second novel
+NOTICE:  f_leak => great science fiction
+NOTICE:  f_leak => awesome science fiction
+did	cid	dlevel	dauthor	dtitle
+-----+-----+--------+-------------------+-------------------------
+1	11	1	regress_rls_bob	my first novel
+2	11	2	regress_rls_bob	my second novel
+6	11	1	regress_rls_carol	great science fiction
+9	11	1	regress_rls_dave	awesome science fiction
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM part_document WHERE f_leak(dtitle);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+query T rowsort
+SELECT * FROM part_document WHERE f_leak(dtitle) ORDER BY did;
+----
+NOTICE:  f_leak => my first novel
+NOTICE:  f_leak => my second novel
+NOTICE:  f_leak => great science fiction
+NOTICE:  f_leak => awesome science fiction
+did	cid	dlevel	dauthor	dtitle
+-----+-----+--------+-------------------+-------------------------
+1	11	1	regress_rls_bob	my first novel
+2	11	2	regress_rls_bob	my second novel
+6	11	1	regress_rls_carol	great science fiction
+9	11	1	regress_rls_dave	awesome science fiction
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM part_document WHERE f_leak(dtitle);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_dave;
+
+query T rowsort
+SELECT * FROM part_document WHERE f_leak(dtitle) ORDER BY did;
+----
+NOTICE:  f_leak => my first novel
+NOTICE:  f_leak => my second novel
+NOTICE:  f_leak => great science fiction
+NOTICE:  f_leak => awesome science fiction
+did	cid	dlevel	dauthor	dtitle
+-----+-----+--------+-------------------+-------------------------
+1	11	1	regress_rls_bob	my first novel
+2	11	2	regress_rls_bob	my second novel
+6	11	1	regress_rls_carol	great science fiction
+9	11	1	regress_rls_dave	awesome science fiction
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM part_document WHERE f_leak(dtitle);
+
+statement ok
+INSERT INTO part_document VALUES (100, 11, 5, 'regress_rls_dave', 'testing pp1'); -- fail
+INSERT INTO part_document VALUES (100, 99, 1, 'regress_rls_dave', 'testing pp1r'); -- fail
+INSERT INTO part_document VALUES (100, 55, 1, 'regress_rls_dave', 'testing RLS with partitions'); -- fail
+INSERT INTO part_document_satire VALUES (100, 55, 1, 'regress_rls_dave', 'testing RLS with partitions'); -- success
+SELECT * FROM part_document WHERE f_leak(dtitle) ORDER BY did;
+
+query T rowsort
+SELECT * FROM part_document_satire WHERE f_leak(dtitle) ORDER BY did;
+----
+NOTICE:  f_leak => my first satire
+NOTICE:  f_leak => great satire
+NOTICE:  f_leak => testing RLS with partitions
+did	cid	dlevel	dauthor	dtitle
+-----+-----+--------+-------------------+-----------------------------
+4	55	1	regress_rls_bob	my first satire
+8	55	2	regress_rls_carol	great satire
+100	55	1	regress_rls_dave	testing RLS with partitions
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+ALTER TABLE part_document_satire ENABLE ROW LEVEL SECURITY;
+
+statement ok
+CREATE POLICY pp3 ON part_document_satire AS RESTRICTIVE
+    USING (cid < 55);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_dave;
+
+statement ok
+INSERT INTO part_document_satire VALUES (101, 55, 1, 'regress_rls_dave', 'testing RLS with partitions'); -- fail
+SELECT * FROM part_document_satire WHERE f_leak(dtitle) ORDER BY did;
+
+query T rowsort
+SELECT * FROM part_document WHERE f_leak(dtitle) ORDER BY did;
+----
+NOTICE:  f_leak => my first novel
+NOTICE:  f_leak => my second novel
+NOTICE:  f_leak => great science fiction
+NOTICE:  f_leak => awesome science fiction
+did	cid	dlevel	dauthor	dtitle
+-----+-----+--------+-------------------+-------------------------
+1	11	1	regress_rls_bob	my first novel
+2	11	2	regress_rls_bob	my second novel
+6	11	1	regress_rls_carol	great science fiction
+9	11	1	regress_rls_dave	awesome science fiction
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM part_document WHERE f_leak(dtitle);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+query T rowsort
+SELECT * FROM part_document WHERE f_leak(dtitle) ORDER BY did;
+----
+NOTICE:  f_leak => my first novel
+NOTICE:  f_leak => my second novel
+NOTICE:  f_leak => great science fiction
+NOTICE:  f_leak => awesome science fiction
+did	cid	dlevel	dauthor	dtitle
+-----+-----+--------+-------------------+-------------------------
+1	11	1	regress_rls_bob	my first novel
+2	11	2	regress_rls_bob	my second novel
+6	11	1	regress_rls_carol	great science fiction
+9	11	1	regress_rls_dave	awesome science fiction
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM part_document WHERE f_leak(dtitle);
+
+statement ok
+ALTER POLICY pp1 ON part_document USING (true);    --fail
+DROP POLICY pp1 ON part_document;                  --fail
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+ALTER POLICY pp1 ON part_document USING (dauthor = current_user);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+query T rowsort
+SELECT * FROM part_document WHERE f_leak(dtitle) ORDER BY did;
+----
+NOTICE:  f_leak => my first novel
+NOTICE:  f_leak => my second novel
+NOTICE:  f_leak => great science fiction
+NOTICE:  f_leak => awesome science fiction
+did	cid	dlevel	dauthor	dtitle
+-----+-----+--------+-------------------+-------------------------
+1	11	1	regress_rls_bob	my first novel
+2	11	2	regress_rls_bob	my second novel
+6	11	1	regress_rls_carol	great science fiction
+9	11	1	regress_rls_dave	awesome science fiction
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+query T rowsort
+SELECT * FROM part_document WHERE f_leak(dtitle) ORDER BY did;
+----
+NOTICE:  f_leak => my first novel
+NOTICE:  f_leak => my second novel
+NOTICE:  f_leak => great science fiction
+NOTICE:  f_leak => awesome science fiction
+did	cid	dlevel	dauthor	dtitle
+-----+-----+--------+-------------------+-------------------------
+1	11	1	regress_rls_bob	my first novel
+2	11	2	regress_rls_bob	my second novel
+6	11	1	regress_rls_carol	great science fiction
+9	11	1	regress_rls_dave	awesome science fiction
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM part_document WHERE f_leak(dtitle);
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+SET row_security TO ON;
+
+statement ok
+SELECT * FROM part_document ORDER BY did;
+
+statement error
+SELECT * FROM part_document_satire ORDER by did;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_exempt_user;
+
+statement ok
+SET row_security TO OFF;
+
+statement ok
+SELECT * FROM part_document ORDER BY did;
+
+statement error
+SELECT * FROM part_document_satire ORDER by did;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SET row_security TO ON;
+
+statement ok
+SELECT * FROM part_document ORDER by did;
+
+statement error
+SELECT * FROM part_document_satire ORDER by did;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_dave;
+
+statement ok
+SET row_security TO OFF;
+
+statement ok
+SELECT * FROM part_document ORDER by did;
+
+statement error
+SELECT * FROM part_document_satire ORDER by did;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SET row_security TO ON;
+
+statement ok
+CREATE POLICY pp3 ON part_document AS RESTRICTIVE
+    USING ((SELECT dlevel <= seclv FROM uaccount WHERE pguser = current_user));
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+statement ok
+INSERT INTO part_document VALUES (100, 11, 5, 'regress_rls_carol', 'testing pp3'); -- fail
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SET row_security TO ON;
+
+statement ok
+CREATE TABLE dependee (x integer, y integer);
+
+statement ok
+CREATE TABLE dependent (x integer, y integer);
+
+statement ok
+CREATE POLICY d1 ON dependent FOR ALL
+    TO PUBLIC
+    USING (x = (SELECT d.x FROM dependee d WHERE d.y = y));
+
+statement ok
+DROP TABLE dependee; -- Should fail without CASCADE due to dependency on row security qual?
+DROP TABLE dependee CASCADE;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM dependent; -- After drop, should be unqualified
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+CREATE TABLE rec1 (x integer, y integer);
+
+statement ok
+CREATE POLICY r1 ON rec1 USING (x = (SELECT r.x FROM rec1 r WHERE y = r.y));
+
+statement ok
+ALTER TABLE rec1 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM rec1; -- fail, direct recursion
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+CREATE TABLE rec2 (a integer, b integer);
+
+statement ok
+ALTER POLICY r1 ON rec1 USING (x = (SELECT a FROM rec2 WHERE b = y));
+
+statement ok
+CREATE POLICY r2 ON rec2 USING (a = (SELECT x FROM rec1 WHERE y = b));
+
+statement ok
+ALTER TABLE rec2 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM rec1;    -- fail, mutual recursion
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+CREATE VIEW rec1v AS SELECT * FROM rec1;
+
+statement ok
+CREATE VIEW rec2v AS SELECT * FROM rec2;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+ALTER POLICY r1 ON rec1 USING (x = (SELECT a FROM rec2v WHERE b = y));
+
+statement ok
+ALTER POLICY r2 ON rec2 USING (a = (SELECT x FROM rec1v WHERE y = b));
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM rec1;    -- fail, mutual recursion via views
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+DROP VIEW rec1v, rec2v CASCADE;
+
+statement ok
+CREATE VIEW rec1v WITH (security_barrier) AS SELECT * FROM rec1;
+
+statement ok
+CREATE VIEW rec2v WITH (security_barrier) AS SELECT * FROM rec2;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+CREATE POLICY r1 ON rec1 USING (x = (SELECT a FROM rec2v WHERE b = y));
+
+statement ok
+CREATE POLICY r2 ON rec2 USING (a = (SELECT x FROM rec1v WHERE y = b));
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM rec1;    -- fail, mutual recursion via s.b. views
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+CREATE TABLE s1 (a int, b text);
+
+statement ok
+INSERT INTO s1 (SELECT x, public.fipshash(x::text) FROM generate_series(-10,10) x);
+
+statement ok
+CREATE TABLE s2 (x int, y text);
+
+statement ok
+INSERT INTO s2 (SELECT x, public.fipshash(x::text) FROM generate_series(-6,6) x);
+
+statement ok
+CREATE POLICY p1 ON s1 USING (a in (select x from s2 where y like '%2f%'));
+
+statement ok
+CREATE POLICY p2 ON s2 USING (x in (select a from s1 where b like '%22%'));
+
+statement ok
+CREATE POLICY p3 ON s1 FOR INSERT WITH CHECK (a = (SELECT a FROM s1));
+
+statement ok
+ALTER TABLE s1 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+ALTER TABLE s2 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+CREATE VIEW v2 AS SELECT * FROM s2 WHERE y like '%af%';
+
+statement ok
+SELECT * FROM s1 WHERE f_leak(b); -- fail (infinite recursion)
+INSERT INTO s1 VALUES (1, 'foo'); -- fail (infinite recursion)
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+DROP POLICY p3 on s1;
+
+statement ok
+ALTER POLICY p2 ON s2 USING (x % 2 = 0);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM s1 WHERE f_leak(b);	-- OK
+EXPLAIN (COSTS OFF) SELECT * FROM only s1 WHERE f_leak(b);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+ALTER POLICY p1 ON s1 USING (a in (select x from v2)); -- using VIEW in RLS policy
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM s1 WHERE f_leak(b);	-- OK
+EXPLAIN (COSTS OFF) SELECT * FROM s1 WHERE f_leak(b);
+
+query TTT rowsort
+SELECT (SELECT x FROM s1 LIMIT 1) xx, * FROM s2 WHERE y like '%28%';
+----
+-4	-4	e5e0093f285a4fb94c3fcc2ad7fd04ed
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT (SELECT x FROM s1 LIMIT 1) xx, * FROM s2 WHERE y like '%28%';
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+ALTER POLICY p2 ON s2 USING (x in (select a from s1 where b like '%d2%'));
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM s1 WHERE f_leak(b);	-- fail (infinite recursion via view)
+PREPARE p1(int) AS SELECT * FROM t1 WHERE a <= $1;
+
+statement ok
+EXECUTE p1(2);
+
+statement ok
+EXPLAIN (COSTS OFF) EXECUTE p1(2);
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+SET row_security TO OFF;
+
+query T rowsort
+SELECT * FROM t1 WHERE f_leak(b);
+----
+NOTICE:  f_leak => bbb
+NOTICE:  f_leak => dad
+NOTICE:  f_leak => bcd
+NOTICE:  f_leak => def
+NOTICE:  f_leak => yyy
+id	a	b
+-----+---+-----
+102	2	bbb
+104	4	dad
+202	2	bcd
+204	4	def
+302	2	yyy
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM t1 WHERE f_leak(b);
+
+statement ok
+EXECUTE p1(2);
+
+statement ok
+EXPLAIN (COSTS OFF) EXECUTE p1(2);
+
+statement ok
+PREPARE p2(int) AS SELECT * FROM t1 WHERE a = $1;
+
+statement ok
+EXECUTE p2(2);
+
+statement ok
+EXPLAIN (COSTS OFF) EXECUTE p2(2);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SET row_security TO ON;
+
+statement ok
+EXECUTE p2(2);
+
+statement ok
+EXPLAIN (COSTS OFF) EXECUTE p2(2);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+EXPLAIN (COSTS OFF) UPDATE t1 SET b = b || b WHERE f_leak(b);
+
+statement ok
+UPDATE t1 SET b = b || b WHERE f_leak(b);
+
+statement ok
+EXPLAIN (COSTS OFF) UPDATE only t1 SET b = b || '_updt' WHERE f_leak(b);
+
+statement ok
+UPDATE only t1 SET b = b || '_updt' WHERE f_leak(b);
+
+statement ok
+UPDATE only t1 SET b = b WHERE f_leak(b) RETURNING tableoid::regclass, *, t1;
+
+statement ok
+UPDATE t1 SET b = b WHERE f_leak(b) RETURNING *;
+
+statement ok
+UPDATE t1 SET b = b WHERE f_leak(b) RETURNING tableoid::regclass, *, t1;
+
+statement ok
+EXPLAIN (COSTS OFF) UPDATE t2 SET b=t2.b FROM t3
+WHERE t2.a = 3 and t3.a = 2 AND f_leak(t2.b) AND f_leak(t3.b);
+
+statement ok
+UPDATE t2 SET b=t2.b FROM t3
+WHERE t2.a = 3 and t3.a = 2 AND f_leak(t2.b) AND f_leak(t3.b);
+
+statement ok
+EXPLAIN (COSTS OFF) UPDATE t1 SET b=t1.b FROM t2
+WHERE t1.a = 3 and t2.a = 3 AND f_leak(t1.b) AND f_leak(t2.b);
+
+statement ok
+UPDATE t1 SET b=t1.b FROM t2
+WHERE t1.a = 3 and t2.a = 3 AND f_leak(t1.b) AND f_leak(t2.b);
+
+statement ok
+EXPLAIN (COSTS OFF) UPDATE t2 SET b=t2.b FROM t1
+WHERE t1.a = 3 and t2.a = 3 AND f_leak(t1.b) AND f_leak(t2.b);
+
+statement ok
+UPDATE t2 SET b=t2.b FROM t1
+WHERE t1.a = 3 and t2.a = 3 AND f_leak(t1.b) AND f_leak(t2.b);
+
+statement ok
+EXPLAIN (COSTS OFF) UPDATE t2 t2_1 SET b = t2_2.b FROM t2 t2_2
+WHERE t2_1.a = 3 AND t2_2.a = t2_1.a AND t2_2.b = t2_1.b
+AND f_leak(t2_1.b) AND f_leak(t2_2.b) RETURNING *, t2_1, t2_2;
+
+statement ok
+UPDATE t2 t2_1 SET b = t2_2.b FROM t2 t2_2
+WHERE t2_1.a = 3 AND t2_2.a = t2_1.a AND t2_2.b = t2_1.b
+AND f_leak(t2_1.b) AND f_leak(t2_2.b) RETURNING *, t2_1, t2_2;
+
+statement ok
+EXPLAIN (COSTS OFF) UPDATE t1 t1_1 SET b = t1_2.b FROM t1 t1_2
+WHERE t1_1.a = 4 AND t1_2.a = t1_1.a AND t1_2.b = t1_1.b
+AND f_leak(t1_1.b) AND f_leak(t1_2.b) RETURNING *, t1_1, t1_2;
+
+statement ok
+UPDATE t1 t1_1 SET b = t1_2.b FROM t1 t1_2
+WHERE t1_1.a = 4 AND t1_2.a = t1_1.a AND t1_2.b = t1_1.b
+AND f_leak(t1_1.b) AND f_leak(t1_2.b) RETURNING *, t1_1, t1_2;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+SET row_security TO OFF;
+
+statement ok
+SELECT * FROM t1 ORDER BY a,b;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SET row_security TO ON;
+
+statement ok
+EXPLAIN (COSTS OFF) DELETE FROM only t1 WHERE f_leak(b);
+
+statement ok
+EXPLAIN (COSTS OFF) DELETE FROM t1 WHERE f_leak(b);
+
+statement ok
+DELETE FROM only t1 WHERE f_leak(b) RETURNING tableoid::regclass, *, t1;
+
+statement ok
+DELETE FROM t1 WHERE f_leak(b) RETURNING tableoid::regclass, *, t1;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+CREATE TABLE b1 (a int, b text);
+
+statement ok
+INSERT INTO b1 (SELECT x, public.fipshash(x::text) FROM generate_series(-10,10) x);
+
+statement ok
+CREATE POLICY p1 ON b1 USING (a % 2 = 0);
+
+statement ok
+ALTER TABLE b1 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+CREATE VIEW bv1 WITH (security_barrier) AS SELECT * FROM b1 WHERE a > 0 WITH CHECK OPTION;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM bv1 WHERE f_leak(b);
+
+query T rowsort
+SELECT * FROM bv1 WHERE f_leak(b);
+----
+NOTICE:  f_leak => d4735e3a265e16eee03f59718b9b5d03
+NOTICE:  f_leak => 4b227777d4dd1fc61c6f884f48641d02
+NOTICE:  f_leak => e7f6c011776e8db7cd330b54174fd76f
+NOTICE:  f_leak => 2c624232cdd221771294dfbb310aca00
+NOTICE:  f_leak => 4a44dc15364204a80fe80e9039455cc1
+a	b
+----+----------------------------------
+2	d4735e3a265e16eee03f59718b9b5d03
+4	4b227777d4dd1fc61c6f884f48641d02
+6	e7f6c011776e8db7cd330b54174fd76f
+8	2c624232cdd221771294dfbb310aca00
+10	4a44dc15364204a80fe80e9039455cc1
+
+statement ok
+INSERT INTO bv1 VALUES (-1, 'xxx'); -- should fail view WCO
+INSERT INTO bv1 VALUES (11, 'xxx'); -- should fail RLS check
+INSERT INTO bv1 VALUES (12, 'xxx'); -- ok
+EXPLAIN (COSTS OFF) UPDATE bv1 SET b = 'yyy' WHERE a = 4 AND f_leak(b);
+
+statement ok
+UPDATE bv1 SET b = 'yyy' WHERE a = 4 AND f_leak(b);
+
+statement ok
+EXPLAIN (COSTS OFF) DELETE FROM bv1 WHERE a = 6 AND f_leak(b);
+
+statement ok
+DELETE FROM bv1 WHERE a = 6 AND f_leak(b);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SELECT * FROM b1;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+DROP POLICY p1 ON document;
+
+statement ok
+DROP POLICY p1r ON document;
+
+statement ok
+CREATE POLICY p1 ON document FOR SELECT USING (true);
+
+statement ok
+CREATE POLICY p2 ON document FOR INSERT WITH CHECK (dauthor = current_user);
+
+statement ok
+CREATE POLICY p3 ON document FOR UPDATE
+  USING (cid = (SELECT cid from category WHERE cname = 'novel'))
+  WITH CHECK (dauthor = current_user);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM document WHERE did = 2;
+
+statement error
+INSERT INTO document VALUES (2, (SELECT cid from category WHERE cname = 'novel'), 1, 'regress_rls_carol', 'my first novel')
+    ON CONFLICT (did) DO UPDATE SET dtitle = EXCLUDED.dtitle, dauthor = EXCLUDED.dauthor;
+
+statement error
+INSERT INTO document VALUES (33, 22, 1, 'regress_rls_bob', 'okay science fiction'); -- preparation for next statement
+INSERT INTO document VALUES (33, (SELECT cid from category WHERE cname = 'novel'), 1, 'regress_rls_bob', 'Some novel, replaces sci-fi') -- takes UPDATE path
+    ON CONFLICT (did) DO UPDATE SET dtitle = EXCLUDED.dtitle;
+
+statement ok
+INSERT INTO document VALUES (2, (SELECT cid from category WHERE cname = 'novel'), 1, 'regress_rls_bob', 'my first novel')
+    ON CONFLICT (did) DO UPDATE SET dtitle = EXCLUDED.dtitle RETURNING *;
+
+statement error
+INSERT INTO document VALUES (78, (SELECT cid from category WHERE cname = 'novel'), 1, 'regress_rls_bob', 'some technology novel')
+    ON CONFLICT (did) DO UPDATE SET dtitle = EXCLUDED.dtitle, cid = 33 RETURNING *;
+
+statement error
+INSERT INTO document VALUES (78, (SELECT cid from category WHERE cname = 'novel'), 1, 'regress_rls_bob', 'some technology novel')
+    ON CONFLICT (did) DO UPDATE SET dtitle = EXCLUDED.dtitle, cid = 33 RETURNING *;
+
+statement error
+INSERT INTO document VALUES (78, (SELECT cid from category WHERE cname = 'novel'), 1, 'regress_rls_bob', 'some technology novel')
+    ON CONFLICT (did) DO UPDATE SET dtitle = EXCLUDED.dtitle, cid = 33 RETURNING *;
+
+statement error
+INSERT INTO document VALUES (79, (SELECT cid from category WHERE cname = 'technology'), 1, 'regress_rls_bob', 'technology book, can only insert')
+    ON CONFLICT (did) DO UPDATE SET dtitle = EXCLUDED.dtitle RETURNING *;
+
+statement error
+INSERT INTO document VALUES (79, (SELECT cid from category WHERE cname = 'technology'), 1, 'regress_rls_bob', 'technology book, can only insert')
+    ON CONFLICT (did) DO UPDATE SET dtitle = EXCLUDED.dtitle RETURNING *;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+DROP POLICY p1 ON document;
+
+statement ok
+DROP POLICY p2 ON document;
+
+statement ok
+DROP POLICY p3 ON document;
+
+statement ok
+CREATE POLICY p3_with_default ON document FOR UPDATE
+  USING (cid = (SELECT cid from category WHERE cname = 'novel'));
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement error
+INSERT INTO document VALUES (79, (SELECT cid from category WHERE cname = 'technology'), 1, 'regress_rls_bob', 'technology book, can only insert')
+    ON CONFLICT (did) DO UPDATE SET dtitle = EXCLUDED.dtitle RETURNING *;
+
+statement error
+INSERT INTO document VALUES (2, (SELECT cid from category WHERE cname = 'technology'), 1, 'regress_rls_bob', 'my first novel')
+    ON CONFLICT (did) DO UPDATE SET cid = EXCLUDED.cid, dtitle = EXCLUDED.dtitle RETURNING *;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+DROP POLICY p3_with_default ON document;
+
+statement ok
+CREATE POLICY p3_with_all ON document FOR ALL
+  USING (cid = (SELECT cid from category WHERE cname = 'novel'))
+  WITH CHECK (dauthor = current_user);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+INSERT INTO document VALUES (80, (SELECT cid from category WHERE cname = 'novel'), 1, 'regress_rls_carol', 'my first novel')
+    ON CONFLICT (did) DO UPDATE SET dtitle = EXCLUDED.dtitle, cid = 33;
+
+statement error
+INSERT INTO document VALUES (4, (SELECT cid from category WHERE cname = 'novel'), 1, 'regress_rls_bob', 'my first novel')
+    ON CONFLICT (did) DO UPDATE SET dtitle = EXCLUDED.dtitle;
+
+statement error
+INSERT INTO document VALUES (1, (SELECT cid from category WHERE cname = 'novel'), 1, 'regress_rls_bob', 'my first novel')
+    ON CONFLICT (did) DO UPDATE SET dauthor = 'regress_rls_carol';
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+DROP POLICY p3_with_all ON document;
+
+statement ok
+ALTER TABLE document ADD COLUMN dnotes text DEFAULT '';
+
+statement ok
+CREATE POLICY p1 ON document FOR SELECT USING (true);
+
+statement ok
+CREATE POLICY p2 ON document FOR INSERT WITH CHECK (dauthor = current_user);
+
+statement ok
+CREATE POLICY p3 ON document FOR UPDATE
+  USING (cid = (SELECT cid from category WHERE cname = 'novel'))
+  WITH CHECK (dlevel > 0);
+
+statement ok
+CREATE POLICY p4 ON document FOR DELETE
+  USING (cid = (SELECT cid from category WHERE cname = 'manga'));
+
+statement ok
+SELECT * FROM document;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+MERGE INTO document d
+USING (SELECT 1 as sdid) s
+ON did = s.sdid
+WHEN MATCHED THEN
+	UPDATE SET dnotes = dnotes || ' notes added by merge1 ', dlevel = 0;
+
+statement ok
+MERGE INTO document d
+USING (SELECT 1 as sdid) s
+ON did = s.sdid
+WHEN MATCHED THEN
+	UPDATE SET dnotes = dnotes || ' notes added by merge2 ';
+
+statement ok
+MERGE INTO document d
+USING (SELECT 1 as sdid) s
+ON did = s.sdid
+WHEN MATCHED THEN
+	UPDATE SET dnotes = dnotes || ' notes added by merge3 ', dlevel = 1;
+
+statement ok
+MERGE INTO document d
+USING (SELECT 3 as sdid) s
+ON did = s.sdid
+WHEN MATCHED THEN
+	UPDATE SET dnotes = dnotes || ' notes added by merge ';
+
+statement error
+MERGE INTO document d
+USING (SELECT 3 as sdid) s
+ON did = s.sdid
+WHEN MATCHED THEN
+	DELETE;
+
+statement error
+MERGE INTO document d
+USING (SELECT 4 as sdid) s
+ON did = s.sdid
+WHEN MATCHED AND dnotes = '' THEN
+	UPDATE SET dnotes = dnotes || ' notes added by merge '
+WHEN MATCHED THEN
+	DELETE;
+
+statement error
+MERGE INTO document d
+USING (SELECT 4 as sdid) s
+ON did = s.sdid
+WHEN MATCHED AND dnotes <> '' THEN
+	UPDATE SET dnotes = dnotes || ' notes added by merge '
+WHEN MATCHED THEN
+	DELETE;
+
+statement ok
+MERGE INTO document d
+USING (SELECT 4 as sdid) s
+ON did = s.sdid
+WHEN MATCHED AND dnotes <> '' THEN
+	UPDATE SET dnotes = dnotes || ' notes added by merge '
+WHEN MATCHED THEN
+	DO NOTHING;
+
+statement ok
+SELECT * FROM document WHERE did = 4;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+statement error
+MERGE INTO document d
+USING (SELECT 4 as sdid) s
+ON did = s.sdid
+WHEN MATCHED AND dnotes <> '' THEN
+	UPDATE SET dnotes = dnotes || ' notes added by merge '
+WHEN MATCHED THEN
+	DELETE;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+MERGE INTO document d
+USING (SELECT 12 as sdid) s
+ON did = s.sdid
+WHEN MATCHED THEN
+	DELETE
+WHEN NOT MATCHED THEN
+	INSERT VALUES (12, 11, 1, 'regress_rls_dave', 'another novel');
+
+statement ok
+MERGE INTO document d
+USING (SELECT 12 as sdid) s
+ON did = s.sdid
+WHEN MATCHED THEN
+	DELETE
+WHEN NOT MATCHED THEN
+	INSERT VALUES (12, 11, 1, 'regress_rls_bob', 'another novel');
+
+statement ok
+MERGE INTO document d
+USING (SELECT 1 as sdid) s
+ON did = s.sdid
+WHEN MATCHED THEN
+	UPDATE SET dnotes = dnotes || ' notes added by merge4 '
+WHEN NOT MATCHED THEN
+	INSERT VALUES (12, 11, 1, 'regress_rls_bob', 'another novel');
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+DROP POLICY p1 ON document;
+
+statement ok
+CREATE POLICY p1 ON document FOR SELECT
+  USING (cid = (SELECT cid from category WHERE cname = 'novel'));
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+MERGE INTO document d
+USING (SELECT 7 as sdid) s
+ON did = s.sdid
+WHEN MATCHED THEN
+	UPDATE SET dnotes = dnotes || ' notes added by merge5 '
+WHEN NOT MATCHED THEN
+	INSERT VALUES (12, 11, 1, 'regress_rls_bob', 'another novel');
+
+statement error
+MERGE INTO document d
+USING (SELECT 1 as sdid) s
+ON did = s.sdid
+WHEN MATCHED THEN
+	UPDATE SET dnotes = dnotes || ' notes added by merge6 ',
+			   cid = (SELECT cid from category WHERE cname = 'technology');
+
+statement ok
+MERGE INTO document d
+USING (SELECT 1 as sdid) s
+ON did = s.sdid
+WHEN MATCHED THEN
+	UPDATE SET dnotes = dnotes || ' notes added by merge7 ',
+			   cid = (SELECT cid from category WHERE cname = 'novel');
+
+statement ok
+MERGE INTO document d
+USING (SELECT 13 as sdid) s
+ON did = s.sdid
+WHEN MATCHED THEN
+	UPDATE SET dnotes = dnotes || ' notes added by merge8 '
+WHEN NOT MATCHED THEN
+	INSERT VALUES (13, 44, 1, 'regress_rls_bob', 'new manga');
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+DROP POLICY p1 ON document;
+
+statement ok
+SELECT * FROM document;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+CREATE TABLE z1 (a int, b text);
+
+statement ok
+CREATE TABLE z2 (a int, b text);
+
+statement ok
+regress_rls_bob, regress_rls_carol;
+
+statement ok
+INSERT INTO z1 VALUES
+    (1, 'aba'),
+    (2, 'bbb'),
+    (3, 'ccc'),
+    (4, 'dad');
+
+statement ok
+CREATE POLICY p1 ON z1 TO regress_rls_group1 USING (a % 2 = 0);
+
+statement ok
+CREATE POLICY p2 ON z1 TO regress_rls_group2 USING (a % 2 = 1);
+
+statement ok
+ALTER TABLE z1 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM z1 WHERE f_leak(b);
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM z1 WHERE f_leak(b);
+
+statement ok
+PREPARE plancache_test AS SELECT * FROM z1 WHERE f_leak(b);
+
+statement ok
+EXPLAIN (COSTS OFF) EXECUTE plancache_test;
+
+statement ok
+PREPARE plancache_test2 AS WITH q AS MATERIALIZED (SELECT * FROM z1 WHERE f_leak(b)) SELECT * FROM q,z2;
+
+statement ok
+EXPLAIN (COSTS OFF) EXECUTE plancache_test2;
+
+statement ok
+PREPARE plancache_test3 AS WITH q AS MATERIALIZED (SELECT * FROM z2) SELECT * FROM q,z1 WHERE f_leak(z1.b);
+
+statement ok
+EXPLAIN (COSTS OFF) EXECUTE plancache_test3;
+
+statement ok
+SET ROLE regress_rls_group1;
+
+statement ok
+SELECT * FROM z1 WHERE f_leak(b);
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM z1 WHERE f_leak(b);
+
+statement ok
+EXPLAIN (COSTS OFF) EXECUTE plancache_test;
+
+statement ok
+EXPLAIN (COSTS OFF) EXECUTE plancache_test2;
+
+statement ok
+EXPLAIN (COSTS OFF) EXECUTE plancache_test3;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+statement ok
+SELECT * FROM z1 WHERE f_leak(b);
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM z1 WHERE f_leak(b);
+
+statement ok
+EXPLAIN (COSTS OFF) EXECUTE plancache_test;
+
+statement ok
+EXPLAIN (COSTS OFF) EXECUTE plancache_test2;
+
+statement ok
+EXPLAIN (COSTS OFF) EXECUTE plancache_test3;
+
+statement ok
+SET ROLE regress_rls_group2;
+
+statement ok
+SELECT * FROM z1 WHERE f_leak(b);
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM z1 WHERE f_leak(b);
+
+statement ok
+EXPLAIN (COSTS OFF) EXECUTE plancache_test;
+
+statement ok
+EXPLAIN (COSTS OFF) EXECUTE plancache_test2;
+
+statement ok
+EXPLAIN (COSTS OFF) EXECUTE plancache_test3;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+CREATE VIEW rls_view AS SELECT * FROM z1 WHERE f_leak(b);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM rls_view;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM rls_view;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SELECT * FROM rls_view;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM rls_view;
+
+statement ok
+DROP VIEW rls_view;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+CREATE VIEW rls_view AS SELECT * FROM z1 WHERE f_leak(b);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SELECT * FROM rls_view;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM rls_view;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM rls_view;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM rls_view;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+statement ok
+SELECT * FROM rls_view; --fail - permission denied.
+EXPLAIN (COSTS OFF) SELECT * FROM rls_view; --fail - permission denied.
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+statement ok
+SELECT * FROM rls_view;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM rls_view;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+CREATE TABLE z1_blacklist (a int);
+
+statement ok
+INSERT INTO z1_blacklist VALUES (3), (4);
+
+statement ok
+CREATE POLICY p3 ON z1 AS RESTRICTIVE USING (a NOT IN (SELECT a FROM z1_blacklist));
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM rls_view; --fail - permission denied.
+EXPLAIN (COSTS OFF) SELECT * FROM rls_view; --fail - permission denied.
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+statement ok
+SELECT * FROM rls_view; --fail - permission denied.
+EXPLAIN (COSTS OFF) SELECT * FROM rls_view; --fail - permission denied.
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM rls_view;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM rls_view;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+statement ok
+SELECT * FROM rls_view;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM rls_view;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+DROP POLICY p3 ON z1;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+DROP VIEW rls_view;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+CREATE VIEW rls_view WITH (security_invoker) AS
+    SELECT * FROM z1 WHERE f_leak(b);
+
+statement ok
+SELECT * FROM rls_view;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM rls_view;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM rls_view;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM rls_view;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+statement ok
+SELECT * FROM rls_view;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM rls_view;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+DROP VIEW rls_view;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+CREATE VIEW rls_view WITH (security_invoker) AS
+    SELECT * FROM z1 WHERE f_leak(b);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SELECT * FROM rls_view;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM rls_view;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM rls_view;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM rls_view;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+statement ok
+SELECT * FROM rls_view;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM rls_view;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+CREATE POLICY p3 ON z1 AS RESTRICTIVE USING (a NOT IN (SELECT a FROM z1_blacklist));
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM rls_view; --fail - permission denied.
+EXPLAIN (COSTS OFF) SELECT * FROM rls_view; --fail - permission denied.
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+statement ok
+SELECT * FROM rls_view; --fail - permission denied.
+EXPLAIN (COSTS OFF) SELECT * FROM rls_view; --fail - permission denied.
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM rls_view;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM rls_view;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+statement ok
+SELECT * FROM rls_view; --fail - permission denied.
+EXPLAIN (COSTS OFF) SELECT * FROM rls_view; --fail - permission denied.
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+statement ok
+SELECT * FROM rls_view;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM rls_view;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+DROP VIEW rls_view;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+CREATE TABLE x1 (a int, b text, c text);
+
+statement ok
+INSERT INTO x1 VALUES
+    (1, 'abc', 'regress_rls_bob'),
+    (2, 'bcd', 'regress_rls_bob'),
+    (3, 'cde', 'regress_rls_carol'),
+    (4, 'def', 'regress_rls_carol'),
+    (5, 'efg', 'regress_rls_bob'),
+    (6, 'fgh', 'regress_rls_bob'),
+    (7, 'fgh', 'regress_rls_carol'),
+    (8, 'fgh', 'regress_rls_carol');
+
+statement ok
+CREATE POLICY p0 ON x1 FOR ALL USING (c = current_user);
+
+statement ok
+CREATE POLICY p1 ON x1 FOR SELECT USING (a % 2 = 0);
+
+statement ok
+CREATE POLICY p2 ON x1 FOR INSERT WITH CHECK (a % 2 = 1);
+
+statement ok
+CREATE POLICY p3 ON x1 FOR UPDATE USING (a % 2 = 0);
+
+statement ok
+CREATE POLICY p4 ON x1 FOR DELETE USING (a < 8);
+
+statement ok
+ALTER TABLE x1 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM x1 WHERE f_leak(b) ORDER BY a ASC;
+
+statement ok
+UPDATE x1 SET b = b || '_updt' WHERE f_leak(b) RETURNING *;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+statement ok
+SELECT * FROM x1 WHERE f_leak(b) ORDER BY a ASC;
+
+statement ok
+UPDATE x1 SET b = b || '_updt' WHERE f_leak(b) RETURNING *;
+
+statement ok
+DELETE FROM x1 WHERE f_leak(b) RETURNING *;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+CREATE TABLE y1 (a int, b text);
+
+statement ok
+CREATE TABLE y2 (a int, b text);
+
+statement ok
+CREATE POLICY p1 ON y1 FOR ALL USING (a % 2 = 0);
+
+statement ok
+CREATE POLICY p2 ON y1 FOR SELECT USING (a > 2);
+
+statement ok
+CREATE POLICY p1 ON y1 FOR SELECT USING (a % 2 = 1);  --fail
+CREATE POLICY p1 ON y2 FOR ALL USING (a % 2 = 0);  --OK
+ALTER TABLE y1 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+ALTER TABLE y2 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+CREATE VIEW rls_sbv WITH (security_barrier) AS
+    SELECT * FROM y1 WHERE f_leak(b);
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM rls_sbv WHERE (a = 1);
+
+statement ok
+DROP VIEW rls_sbv;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+CREATE VIEW rls_sbv WITH (security_barrier) AS
+    SELECT * FROM y1 WHERE f_leak(b);
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM rls_sbv WHERE (a = 1);
+
+statement ok
+DROP VIEW rls_sbv;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+INSERT INTO y2 (SELECT x, public.fipshash(x::text) FROM generate_series(0,20) x);
+
+statement ok
+CREATE POLICY p2 ON y2 USING (a % 3 = 0);
+
+statement ok
+CREATE POLICY p3 ON y2 USING (a % 4 = 0);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM y2 WHERE f_leak(b);
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM y2 WHERE f_leak(b);
+
+query T rowsort
+SELECT * FROM y2 WHERE f_leak('abc');
+----
+NOTICE:  f_leak => abc
+NOTICE:  f_leak => abc
+NOTICE:  f_leak => abc
+NOTICE:  f_leak => abc
+NOTICE:  f_leak => abc
+NOTICE:  f_leak => abc
+NOTICE:  f_leak => abc
+NOTICE:  f_leak => abc
+NOTICE:  f_leak => abc
+NOTICE:  f_leak => abc
+NOTICE:  f_leak => abc
+NOTICE:  f_leak => abc
+NOTICE:  f_leak => abc
+NOTICE:  f_leak => abc
+NOTICE:  f_leak => abc
+NOTICE:  f_leak => abc
+NOTICE:  f_leak => abc
+NOTICE:  f_leak => abc
+NOTICE:  f_leak => abc
+NOTICE:  f_leak => abc
+NOTICE:  f_leak => abc
+a	b
+----+----------------------------------
+0	5feceb66ffc86f38d952786c6d696c79
+2	d4735e3a265e16eee03f59718b9b5d03
+3	4e07408562bedb8b60ce05c1decfe3ad
+4	4b227777d4dd1fc61c6f884f48641d02
+6	e7f6c011776e8db7cd330b54174fd76f
+8	2c624232cdd221771294dfbb310aca00
+9	19581e27de7ced00ff1ce50b2047e7a5
+10	4a44dc15364204a80fe80e9039455cc1
+12	6b51d431df5d7f141cbececcf79edf3d
+14	8527a891e224136950ff32ca212b45bc
+15	e629fa6598d732768f7c726b4b621285
+16	b17ef6d19c7a5b1ee83b907c595526dc
+18	4ec9599fc203d176a301536c2e091a19
+20	f5ca38f748a1d6eaf726b8a42fb575c3
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM y2 WHERE f_leak('abc');
+
+statement ok
+CREATE TABLE test_qual_pushdown (
+    abc text
+);
+
+statement ok
+INSERT INTO test_qual_pushdown VALUES ('abc'),('def');
+
+statement ok
+SELECT * FROM y2 JOIN test_qual_pushdown ON (b = abc) WHERE f_leak(abc);
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM y2 JOIN test_qual_pushdown ON (b = abc) WHERE f_leak(abc);
+
+query T rowsort
+SELECT * FROM y2 JOIN test_qual_pushdown ON (b = abc) WHERE f_leak(b);
+----
+NOTICE:  f_leak => 5feceb66ffc86f38d952786c6d696c79
+NOTICE:  f_leak => d4735e3a265e16eee03f59718b9b5d03
+NOTICE:  f_leak => 4e07408562bedb8b60ce05c1decfe3ad
+NOTICE:  f_leak => 4b227777d4dd1fc61c6f884f48641d02
+NOTICE:  f_leak => e7f6c011776e8db7cd330b54174fd76f
+NOTICE:  f_leak => 2c624232cdd221771294dfbb310aca00
+NOTICE:  f_leak => 19581e27de7ced00ff1ce50b2047e7a5
+NOTICE:  f_leak => 4a44dc15364204a80fe80e9039455cc1
+NOTICE:  f_leak => 6b51d431df5d7f141cbececcf79edf3d
+NOTICE:  f_leak => 8527a891e224136950ff32ca212b45bc
+NOTICE:  f_leak => e629fa6598d732768f7c726b4b621285
+NOTICE:  f_leak => b17ef6d19c7a5b1ee83b907c595526dc
+NOTICE:  f_leak => 4ec9599fc203d176a301536c2e091a19
+NOTICE:  f_leak => f5ca38f748a1d6eaf726b8a42fb575c3
+a	b	abc
+---+---+-----
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM y2 JOIN test_qual_pushdown ON (b = abc) WHERE f_leak(b);
+
+statement ok
+DROP TABLE test_qual_pushdown;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+DROP TABLE t1 CASCADE;
+
+statement ok
+CREATE TABLE t1 (a integer);
+
+statement ok
+CREATE POLICY p1 ON t1 TO regress_rls_bob USING ((a % 2) = 0);
+
+statement ok
+CREATE POLICY p2 ON t1 TO regress_rls_carol USING ((a % 4) = 0);
+
+statement ok
+ALTER TABLE t1 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+SET ROLE regress_rls_bob;
+
+statement ok
+PREPARE role_inval AS SELECT * FROM t1;
+
+statement ok
+EXPLAIN (COSTS OFF) EXECUTE role_inval;
+
+statement ok
+SET ROLE regress_rls_carol;
+
+statement ok
+EXPLAIN (COSTS OFF) EXECUTE role_inval;
+
+statement ok
+SET ROLE regress_rls_bob;
+
+statement ok
+EXPLAIN (COSTS OFF) EXECUTE role_inval;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+DROP TABLE t1 CASCADE;
+
+statement ok
+CREATE TABLE t1 (a integer, b text);
+
+statement ok
+CREATE POLICY p1 ON t1 USING (a % 2 = 0);
+
+statement ok
+ALTER TABLE t1 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+INSERT INTO t1 (SELECT x, public.fipshash(x::text) FROM generate_series(0,20) x);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+WITH cte1 AS MATERIALIZED (SELECT * FROM t1 WHERE f_leak(b)) SELECT * FROM cte1;
+
+statement ok
+EXPLAIN (COSTS OFF)
+WITH cte1 AS MATERIALIZED (SELECT * FROM t1 WHERE f_leak(b)) SELECT * FROM cte1;
+
+statement ok
+WITH cte1 AS (UPDATE t1 SET a = a + 1 RETURNING *) SELECT * FROM cte1; --fail
+WITH cte1 AS (UPDATE t1 SET a = a RETURNING *) SELECT * FROM cte1; --ok
+WITH cte1 AS (INSERT INTO t1 VALUES (21, 'Fail') RETURNING *) SELECT * FROM cte1; --fail
+WITH cte1 AS (INSERT INTO t1 VALUES (20, 'Success') RETURNING *) SELECT * FROM cte1; --ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+ALTER POLICY p1 ON t1 RENAME TO p1; --fail
+SELECT polname, relname
+    FROM pg_policy pol
+    JOIN pg_class pc ON (pc.oid = pol.polrelid)
+    WHERE relname = 't1';
+
+statement ok
+ALTER POLICY p1 ON t1 RENAME TO p2; --ok
+SELECT polname, relname
+    FROM pg_policy pol
+    JOIN pg_class pc ON (pc.oid = pol.polrelid)
+    WHERE relname = 't1';
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+CREATE TABLE t2 (a integer, b text);
+
+statement ok
+INSERT INTO t2 (SELECT * FROM t1);
+
+statement ok
+EXPLAIN (COSTS OFF) INSERT INTO t2 (SELECT * FROM t1);
+
+query TT rowsort
+SELECT * FROM t2;
+----
+0	5feceb66ffc86f38d952786c6d696c79
+2	d4735e3a265e16eee03f59718b9b5d03
+4	4b227777d4dd1fc61c6f884f48641d02
+6	e7f6c011776e8db7cd330b54174fd76f
+8	2c624232cdd221771294dfbb310aca00
+10	4a44dc15364204a80fe80e9039455cc1
+12	6b51d431df5d7f141cbececcf79edf3d
+14	8527a891e224136950ff32ca212b45bc
+16	b17ef6d19c7a5b1ee83b907c595526dc
+18	4ec9599fc203d176a301536c2e091a19
+20	f5ca38f748a1d6eaf726b8a42fb575c3
+20	Success
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM t2;
+
+statement ok
+CREATE TABLE t3 AS SELECT * FROM t1;
+
+statement ok
+SELECT * FROM t3;
+
+query T rowsort
+SELECT * INTO t4 FROM t1;
+----
+SELECT * FROM t4;
+a	b
+----+----------------------------------
+0	5feceb66ffc86f38d952786c6d696c79
+2	d4735e3a265e16eee03f59718b9b5d03
+4	4b227777d4dd1fc61c6f884f48641d02
+6	e7f6c011776e8db7cd330b54174fd76f
+8	2c624232cdd221771294dfbb310aca00
+10	4a44dc15364204a80fe80e9039455cc1
+12	6b51d431df5d7f141cbececcf79edf3d
+14	8527a891e224136950ff32ca212b45bc
+16	b17ef6d19c7a5b1ee83b907c595526dc
+18	4ec9599fc203d176a301536c2e091a19
+20	f5ca38f748a1d6eaf726b8a42fb575c3
+20	Success
+
+statement ok
+SELECT * FROM t4;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+CREATE TABLE blog (id integer, author text, post text);
+
+statement ok
+CREATE TABLE comment (blog_id integer, message text);
+
+statement ok
+CREATE POLICY blog_1 ON blog USING (id % 2 = 0);
+
+statement ok
+ALTER TABLE blog ENABLE ROW LEVEL SECURITY;
+
+statement ok
+INSERT INTO blog VALUES
+    (1, 'alice', 'blog #1'),
+    (2, 'bob', 'blog #1'),
+    (3, 'alice', 'blog #2'),
+    (4, 'alice', 'blog #3'),
+    (5, 'john', 'blog #1');
+
+statement ok
+INSERT INTO comment VALUES
+    (1, 'cool blog'),
+    (1, 'fun blog'),
+    (3, 'crazy blog'),
+    (5, 'what?'),
+    (4, 'insane!'),
+    (2, 'who did it?');
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT id, author, message FROM blog JOIN comment ON id = blog_id;
+
+query TTT rowsort
+SELECT id, author, message FROM comment JOIN blog ON id = blog_id;
+----
+4	alice	insane!
+2	bob	who did it?
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+CREATE POLICY comment_1 ON comment USING (blog_id < 4);
+
+statement ok
+ALTER TABLE comment ENABLE ROW LEVEL SECURITY;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT id, author, message FROM blog JOIN comment ON id = blog_id;
+
+query TTT rowsort
+SELECT id, author, message FROM comment JOIN blog ON id = blog_id;
+----
+4	alice	insane!
+2	bob	who did it?
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+DROP TABLE blog, comment;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+DROP POLICY p2 ON t1;
+
+statement ok
+ALTER TABLE t1 OWNER TO regress_rls_alice;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+SELECT * FROM t1;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM t1;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SELECT * FROM t1;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM t1;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SET row_security TO ON;
+
+statement ok
+SELECT * FROM t1;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM t1;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM t1;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM t1;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+DROP TABLE copy_t CASCADE;
+
+statement ok
+CREATE TABLE copy_t (a integer, b text);
+
+statement ok
+CREATE POLICY p1 ON copy_t USING (a % 2 = 0);
+
+statement ok
+ALTER TABLE copy_t ENABLE ROW LEVEL SECURITY;
+
+statement ok
+INSERT INTO copy_t (SELECT x, public.fipshash(x::text) FROM generate_series(0,10) x);
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+SET row_security TO OFF;
+
+statement ok
+COPY (SELECT * FROM copy_t ORDER BY a ASC) TO STDOUT WITH DELIMITER ',';
+
+statement ok
+SET row_security TO ON;
+
+statement ok
+COPY (SELECT * FROM copy_t ORDER BY a ASC) TO STDOUT WITH DELIMITER ',';
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SET row_security TO OFF;
+
+statement ok
+COPY (SELECT * FROM copy_t ORDER BY a ASC) TO STDOUT WITH DELIMITER ','; --fail - would be affected by RLS
+SET row_security TO ON;
+
+statement ok
+COPY (SELECT * FROM copy_t ORDER BY a ASC) TO STDOUT WITH DELIMITER ','; --ok
+SET SESSION AUTHORIZATION regress_rls_exempt_user;
+
+statement ok
+SET row_security TO OFF;
+
+statement ok
+COPY (SELECT * FROM copy_t ORDER BY a ASC) TO STDOUT WITH DELIMITER ','; --ok
+SET row_security TO ON;
+
+statement ok
+COPY (SELECT * FROM copy_t ORDER BY a ASC) TO STDOUT WITH DELIMITER ','; --ok
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+statement ok
+SET row_security TO OFF;
+
+statement ok
+COPY (SELECT * FROM copy_t ORDER BY a ASC) TO STDOUT WITH DELIMITER ','; --fail - would be affected by RLS
+SET row_security TO ON;
+
+statement ok
+COPY (SELECT * FROM copy_t ORDER BY a ASC) TO STDOUT WITH DELIMITER ','; --fail - permission denied
+RESET SESSION AUTHORIZATION;
+
+statement ok
+SET row_security TO ON;
+
+statement ok
+CREATE TABLE copy_rel_to (a integer, b text);
+
+statement ok
+CREATE POLICY p1 ON copy_rel_to USING (a % 2 = 0);
+
+statement ok
+ALTER TABLE copy_rel_to ENABLE ROW LEVEL SECURITY;
+
+statement ok
+INSERT INTO copy_rel_to VALUES (1, public.fipshash('1'));
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+SET row_security TO OFF;
+
+statement ok
+COPY copy_rel_to TO STDOUT WITH DELIMITER ',';
+
+statement ok
+SET row_security TO ON;
+
+statement ok
+COPY copy_rel_to TO STDOUT WITH DELIMITER ',';
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SET row_security TO OFF;
+
+statement ok
+COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --fail - would be affected by RLS
+SET row_security TO ON;
+
+statement ok
+COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --ok
+SET SESSION AUTHORIZATION regress_rls_exempt_user;
+
+statement ok
+SET row_security TO OFF;
+
+statement ok
+COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --ok
+SET row_security TO ON;
+
+statement ok
+COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --ok
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+statement ok
+SET row_security TO OFF;
+
+statement ok
+COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --fail - permission denied
+SET row_security TO ON;
+
+statement ok
+COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --fail - permission denied
+RESET SESSION AUTHORIZATION;
+
+statement ok
+SET row_security TO ON;
+
+statement ok
+CREATE TABLE copy_rel_to_child () INHERITS (copy_rel_to);
+
+statement ok
+INSERT INTO copy_rel_to_child VALUES (1, 'one'), (2, 'two');
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+SET row_security TO OFF;
+
+statement ok
+COPY copy_rel_to TO STDOUT WITH DELIMITER ',';
+
+statement ok
+SET row_security TO ON;
+
+statement ok
+COPY copy_rel_to TO STDOUT WITH DELIMITER ',';
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SET row_security TO OFF;
+
+statement ok
+COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --fail - would be affected by RLS
+SET row_security TO ON;
+
+statement ok
+COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --ok
+SET SESSION AUTHORIZATION regress_rls_exempt_user;
+
+statement ok
+SET row_security TO OFF;
+
+statement ok
+COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --ok
+SET row_security TO ON;
+
+statement ok
+COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --ok
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+statement ok
+SET row_security TO OFF;
+
+statement ok
+COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --fail - permission denied
+SET row_security TO ON;
+
+statement ok
+COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --fail - permission denied
+RESET SESSION AUTHORIZATION;
+
+statement ok
+SET row_security TO OFF;
+
+statement ok
+COPY copy_t FROM STDIN; --ok
+1	abc
+2	bcd
+3	cde
+4	def
+\.
+SET row_security TO ON;
+
+statement ok
+COPY copy_t FROM STDIN; --ok
+1	abc
+2	bcd
+3	cde
+4	def
+\.
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SET row_security TO OFF;
+
+statement ok
+COPY copy_t FROM STDIN; --fail - would be affected by RLS.
+\.
+SET row_security TO ON;
+
+statement ok
+COPY copy_t FROM STDIN; --fail - COPY FROM not supported by RLS.
+\.
+SET SESSION AUTHORIZATION regress_rls_exempt_user;
+
+statement ok
+SET row_security TO ON;
+
+statement ok
+COPY copy_t FROM STDIN; --ok
+1	abc
+2	bcd
+3	cde
+4	def
+\.
+SET SESSION AUTHORIZATION regress_rls_carol;
+
+statement ok
+SET row_security TO OFF;
+
+statement ok
+COPY copy_t FROM STDIN; --fail - permission denied.
+\.
+SET row_security TO ON;
+
+statement ok
+COPY copy_t FROM STDIN; --fail - permission denied.
+\.
+RESET SESSION AUTHORIZATION;
+
+statement ok
+DROP TABLE copy_t;
+
+statement ok
+DROP TABLE copy_rel_to CASCADE;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+CREATE TABLE current_check (currentid int, payload text, rlsuser text);
+
+statement ok
+INSERT INTO current_check VALUES
+    (1, 'abc', 'regress_rls_bob'),
+    (2, 'bcd', 'regress_rls_bob'),
+    (3, 'cde', 'regress_rls_bob'),
+    (4, 'def', 'regress_rls_bob');
+
+statement ok
+CREATE POLICY p1 ON current_check FOR SELECT USING (currentid % 2 = 0);
+
+statement ok
+CREATE POLICY p2 ON current_check FOR DELETE USING (currentid = 4 AND rlsuser = current_user);
+
+statement ok
+CREATE POLICY p3 ON current_check FOR UPDATE USING (currentid = 4) WITH CHECK (rlsuser = current_user);
+
+statement ok
+ALTER TABLE current_check ENABLE ROW LEVEL SECURITY;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+query TTT rowsort
+SELECT * FROM current_check;
+----
+2	bcd	regress_rls_bob
+4	def_new	regress_rls_bob
+
+statement ok
+UPDATE current_check SET payload = payload || '_new' WHERE currentid = 2 RETURNING *;
+
+statement ok
+DECLARE current_check_cursor SCROLL CURSOR FOR SELECT * FROM current_check;
+
+statement ok
+FETCH ABSOLUTE 1 FROM current_check_cursor;
+
+statement ok
+UPDATE current_check SET payload = payload || '_new' WHERE CURRENT OF current_check_cursor RETURNING *;
+
+statement ok
+FETCH RELATIVE 1 FROM current_check_cursor;
+
+statement ok
+UPDATE current_check SET payload = payload || '_new' WHERE CURRENT OF current_check_cursor RETURNING *;
+
+query TTT rowsort
+SELECT * FROM current_check;
+----
+2	bcd	regress_rls_bob
+4	def_new	regress_rls_bob
+
+statement ok
+EXPLAIN (COSTS OFF) UPDATE current_check SET payload = payload WHERE CURRENT OF current_check_cursor;
+
+statement ok
+FETCH ABSOLUTE 1 FROM current_check_cursor;
+
+statement ok
+DELETE FROM current_check WHERE CURRENT OF current_check_cursor RETURNING *;
+
+statement ok
+FETCH RELATIVE 1 FROM current_check_cursor;
+
+statement ok
+DELETE FROM current_check WHERE CURRENT OF current_check_cursor RETURNING *;
+
+query TTT rowsort
+SELECT * FROM current_check;
+----
+2	bcd	regress_rls_bob
+4	def_new	regress_rls_bob
+
+statement ok
+SET row_security TO ON;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SELECT row_security_active('current_check');
+
+query TT rowsort
+SELECT attname, most_common_vals FROM pg_stats
+  WHERE tablename = 'current_check'
+  ORDER BY 1;
+----
+currentid	
+payload	
+rlsuser	{regress_rls_bob}
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT row_security_active('current_check');
+
+query TT rowsort
+SELECT attname, most_common_vals FROM pg_stats
+  WHERE tablename = 'current_check'
+  ORDER BY 1;
+----
+currentid	
+payload	
+rlsuser	{regress_rls_bob}
+
+statement ok
+CREATE TABLE coll_t (c) AS VALUES ('bar'::text);
+
+statement ok
+CREATE POLICY coll_p ON coll_t USING (c < ('foo'::text COLLATE "C"));
+
+statement ok
+ALTER TABLE coll_t ENABLE ROW LEVEL SECURITY;
+
+statement ok
+SELECT (string_to_array(polqual, ':'))[7] AS inputcollid FROM pg_policy WHERE polrelid = 'coll_t'::regclass;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SELECT * FROM coll_t;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+CREATE ROLE regress_rls_eve;
+
+statement ok
+CREATE ROLE regress_rls_frank;
+
+statement ok
+CREATE TABLE tbl1 (c) AS VALUES ('bar'::text);
+
+statement ok
+CREATE POLICY P ON tbl1 TO regress_rls_eve, regress_rls_frank USING (true);
+
+statement ok
+SELECT refclassid::regclass, deptype
+  FROM pg_depend
+  WHERE classid = 'pg_policy'::regclass
+  AND refobjid = 'tbl1'::regclass;
+
+query TT rowsort
+SELECT refclassid::regclass, deptype
+  FROM pg_shdepend
+  WHERE classid = 'pg_policy'::regclass
+  AND refobjid IN ('regress_rls_eve'::regrole, 'regress_rls_frank'::regrole);
+----
+pg_authid	r
+pg_authid	r
+
+statement ok
+SAVEPOINT q;
+
+statement ok
+DROP ROLE regress_rls_eve; --fails due to dependency on POLICY p
+ROLLBACK TO q;
+
+statement ok
+ALTER POLICY p ON tbl1 TO regress_rls_frank USING (true);
+
+statement ok
+SAVEPOINT q;
+
+statement ok
+DROP ROLE regress_rls_eve; --fails due to dependency on GRANT SELECT
+ROLLBACK TO q;
+
+statement ok
+SAVEPOINT q;
+
+statement ok
+DROP ROLE regress_rls_eve; --succeeds
+ROLLBACK TO q;
+
+statement ok
+SAVEPOINT q;
+
+statement ok
+DROP ROLE regress_rls_frank; --fails due to dependency on POLICY p
+ROLLBACK TO q;
+
+statement ok
+DROP POLICY p ON tbl1;
+
+statement ok
+SAVEPOINT q;
+
+statement ok
+DROP ROLE regress_rls_frank; -- succeeds
+ROLLBACK TO q;
+
+statement ok
+CREATE TABLE t (c) AS VALUES ('bar'::text);
+
+statement ok
+CREATE POLICY p ON t USING (max(c)); -- fails: aggregate functions are not allowed in policy expressions
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+CREATE TABLE r1 (a int);
+
+statement ok
+CREATE TABLE r2 (a int);
+
+statement ok
+INSERT INTO r1 VALUES (10), (20);
+
+statement ok
+INSERT INTO r2 VALUES (10), (20);
+
+statement ok
+CREATE POLICY p1 ON r1 USING (true);
+
+statement ok
+ALTER TABLE r1 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+CREATE POLICY p1 ON r2 FOR SELECT USING (true);
+
+statement ok
+CREATE POLICY p2 ON r2 FOR INSERT WITH CHECK (false);
+
+statement ok
+CREATE POLICY p3 ON r2 FOR UPDATE USING (false);
+
+statement ok
+CREATE POLICY p4 ON r2 FOR DELETE USING (false);
+
+statement ok
+ALTER TABLE r2 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_bob;
+
+statement ok
+SELECT * FROM r1;
+
+query T rowsort
+SELECT * FROM r2;
+----
+10
+20
+
+statement ok
+INSERT INTO r2 VALUES (2); -- Not allowed
+UPDATE r2 SET a = 2 RETURNING *; -- Updates nothing
+DELETE FROM r2 RETURNING *; -- Deletes nothing
+INSERT INTO r1 SELECT a + 1 FROM r2 RETURNING *; -- OK
+UPDATE r1 SET a = r2.a + 2 FROM r2 WHERE r1.a = r2.a RETURNING *; -- OK
+DELETE FROM r1 USING r2 WHERE r1.a = r2.a + 2 RETURNING *; -- OK
+SELECT * FROM r1;
+
+query T rowsort
+SELECT * FROM r2;
+----
+10
+20
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+DROP TABLE r1;
+
+statement ok
+DROP TABLE r2;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SET row_security = on;
+
+statement ok
+CREATE TABLE r1 (a int);
+
+statement ok
+INSERT INTO r1 VALUES (10), (20);
+
+statement ok
+CREATE POLICY p1 ON r1 USING (false);
+
+statement ok
+ALTER TABLE r1 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+ALTER TABLE r1 FORCE ROW LEVEL SECURITY;
+
+statement ok
+TABLE r1;
+
+statement error
+INSERT INTO r1 VALUES (1);
+
+statement ok
+UPDATE r1 SET a = 1;
+
+statement ok
+TABLE r1;
+
+statement ok
+DELETE FROM r1;
+
+statement ok
+TABLE r1;
+
+statement ok
+SET row_security = off;
+
+statement ok
+TABLE r1;
+
+statement ok
+UPDATE r1 SET a = 1;
+
+statement ok
+DELETE FROM r1;
+
+statement ok
+DROP TABLE r1;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SET row_security = on;
+
+statement ok
+CREATE TABLE r1 (a int PRIMARY KEY);
+
+statement ok
+CREATE TABLE r2 (a int REFERENCES r1);
+
+statement ok
+INSERT INTO r1 VALUES (10), (20);
+
+statement ok
+INSERT INTO r2 VALUES (10), (20);
+
+statement ok
+CREATE POLICY p1 ON r2 USING (false);
+
+statement ok
+ALTER TABLE r2 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+ALTER TABLE r2 FORCE ROW LEVEL SECURITY;
+
+statement ok
+DELETE FROM r1;
+
+statement ok
+DROP POLICY p1 ON r2;
+
+statement ok
+ALTER TABLE r2 NO FORCE ROW LEVEL SECURITY;
+
+statement ok
+ALTER TABLE r2 DISABLE ROW LEVEL SECURITY;
+
+statement ok
+DELETE FROM r2;
+
+statement ok
+CREATE POLICY p1 ON r1 USING (false);
+
+statement ok
+ALTER TABLE r1 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+ALTER TABLE r1 FORCE ROW LEVEL SECURITY;
+
+statement ok
+TABLE r1;
+
+statement ok
+INSERT INTO r2 VALUES (10);
+
+statement ok
+DROP TABLE r2;
+
+statement ok
+DROP TABLE r1;
+
+statement ok
+CREATE TABLE r1 (a int PRIMARY KEY);
+
+statement ok
+CREATE TABLE r2 (a int REFERENCES r1 ON DELETE CASCADE);
+
+statement ok
+INSERT INTO r1 VALUES (10), (20);
+
+statement ok
+INSERT INTO r2 VALUES (10), (20);
+
+statement ok
+CREATE POLICY p1 ON r2 USING (false);
+
+statement ok
+ALTER TABLE r2 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+ALTER TABLE r2 FORCE ROW LEVEL SECURITY;
+
+statement ok
+DELETE FROM r1;
+
+statement ok
+ALTER TABLE r2 NO FORCE ROW LEVEL SECURITY;
+
+statement ok
+TABLE r2;
+
+statement ok
+DROP TABLE r2;
+
+statement ok
+DROP TABLE r1;
+
+statement ok
+CREATE TABLE r1 (a int PRIMARY KEY);
+
+statement ok
+CREATE TABLE r2 (a int REFERENCES r1 ON UPDATE CASCADE);
+
+statement ok
+INSERT INTO r1 VALUES (10), (20);
+
+statement ok
+INSERT INTO r2 VALUES (10), (20);
+
+statement ok
+CREATE POLICY p1 ON r2 USING (false);
+
+statement ok
+ALTER TABLE r2 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+ALTER TABLE r2 FORCE ROW LEVEL SECURITY;
+
+statement ok
+UPDATE r1 SET a = a+5;
+
+statement ok
+ALTER TABLE r2 NO FORCE ROW LEVEL SECURITY;
+
+statement ok
+TABLE r2;
+
+statement ok
+DROP TABLE r2;
+
+statement ok
+DROP TABLE r1;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SET row_security = on;
+
+statement ok
+CREATE TABLE r1 (a int);
+
+statement ok
+CREATE POLICY p1 ON r1 FOR SELECT USING (false);
+
+statement ok
+CREATE POLICY p2 ON r1 FOR INSERT WITH CHECK (true);
+
+statement ok
+ALTER TABLE r1 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+ALTER TABLE r1 FORCE ROW LEVEL SECURITY;
+
+statement ok
+INSERT INTO r1 VALUES (10), (20);
+
+statement ok
+TABLE r1;
+
+statement ok
+SET row_security = off;
+
+statement ok
+TABLE r1;
+
+statement ok
+SET row_security = on;
+
+statement ok
+INSERT INTO r1 VALUES (10), (20) RETURNING *;
+
+statement ok
+DROP TABLE r1;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SET row_security = on;
+
+statement ok
+CREATE TABLE r1 (a int PRIMARY KEY);
+
+statement ok
+CREATE POLICY p1 ON r1 FOR SELECT USING (a < 20);
+
+statement ok
+CREATE POLICY p2 ON r1 FOR UPDATE USING (a < 20) WITH CHECK (true);
+
+statement ok
+CREATE POLICY p3 ON r1 FOR INSERT WITH CHECK (true);
+
+statement ok
+INSERT INTO r1 VALUES (10);
+
+statement ok
+ALTER TABLE r1 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+ALTER TABLE r1 FORCE ROW LEVEL SECURITY;
+
+statement ok
+UPDATE r1 SET a = 30;
+
+statement ok
+ALTER TABLE r1 NO FORCE ROW LEVEL SECURITY;
+
+statement ok
+TABLE r1;
+
+statement ok
+UPDATE r1 SET a = 10;
+
+statement ok
+TABLE r1;
+
+statement ok
+ALTER TABLE r1 FORCE ROW LEVEL SECURITY;
+
+statement ok
+UPDATE r1 SET a = 30 RETURNING *;
+
+statement error
+INSERT INTO r1 VALUES (10)
+    ON CONFLICT (a) DO UPDATE SET a = 30 RETURNING *;
+
+statement error
+INSERT INTO r1 VALUES (10)
+    ON CONFLICT (a) DO UPDATE SET a = 30;
+
+statement error
+INSERT INTO r1 VALUES (10)
+    ON CONFLICT ON CONSTRAINT r1_pkey DO UPDATE SET a = 30;
+
+statement ok
+DROP TABLE r1;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+CREATE TABLE dep1 (c1 int);
+
+statement ok
+CREATE TABLE dep2 (c1 int);
+
+statement ok
+CREATE POLICY dep_p1 ON dep1 TO regress_rls_bob USING (c1 > (select max(dep2.c1) from dep2));
+
+statement ok
+ALTER POLICY dep_p1 ON dep1 TO regress_rls_bob,regress_rls_carol;
+
+statement ok
+SELECT count(*) = 1 FROM pg_depend
+				   WHERE objid = (SELECT oid FROM pg_policy WHERE polname = 'dep_p1')
+					 AND refobjid = (SELECT oid FROM pg_class WHERE relname = 'dep2');
+
+statement ok
+ALTER POLICY dep_p1 ON dep1 USING (true);
+
+statement ok
+SELECT count(*) = 1 FROM pg_shdepend
+				   WHERE objid = (SELECT oid FROM pg_policy WHERE polname = 'dep_p1')
+					 AND refobjid = (SELECT oid FROM pg_authid WHERE rolname = 'regress_rls_bob');
+
+query T rowsort
+SELECT count(*) = 1 FROM pg_shdepend
+				   WHERE objid = (SELECT oid FROM pg_policy WHERE polname = 'dep_p1')
+					 AND refobjid = (SELECT oid FROM pg_authid WHERE rolname = 'regress_rls_carol');
+----
+t
+
+query T rowsort
+SELECT count(*) = 0 FROM pg_depend
+				   WHERE objid = (SELECT oid FROM pg_policy WHERE polname = 'dep_p1')
+					 AND refobjid = (SELECT oid FROM pg_class WHERE relname = 'dep2');
+----
+t
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+CREATE ROLE regress_rls_dob_role1;
+
+statement ok
+CREATE ROLE regress_rls_dob_role2;
+
+statement ok
+CREATE TABLE dob_t1 (c1 int);
+
+statement ok
+CREATE TABLE dob_t2 (c1 int) PARTITION BY RANGE (c1);
+
+statement ok
+CREATE POLICY p1 ON dob_t1 TO regress_rls_dob_role1 USING (true);
+
+statement ok
+DROP OWNED BY regress_rls_dob_role1;
+
+statement ok
+DROP POLICY p1 ON dob_t1; -- should fail, already gone
+CREATE POLICY p1 ON dob_t1 TO regress_rls_dob_role1,regress_rls_dob_role2 USING (true);
+
+statement ok
+DROP OWNED BY regress_rls_dob_role1;
+
+statement ok
+DROP POLICY p1 ON dob_t1; -- should succeed
+CREATE POLICY p1 ON dob_t1 TO regress_rls_dob_role1,regress_rls_dob_role1 USING (true);
+
+statement ok
+DROP OWNED BY regress_rls_dob_role1;
+
+statement ok
+DROP POLICY p1 ON dob_t1; -- should fail, already gone
+CREATE POLICY p1 ON dob_t1 TO regress_rls_dob_role1,regress_rls_dob_role1,regress_rls_dob_role2 USING (true);
+
+statement ok
+DROP OWNED BY regress_rls_dob_role1;
+
+statement ok
+DROP POLICY p1 ON dob_t1; -- should succeed
+CREATE POLICY p1 ON dob_t2 TO regress_rls_dob_role1,regress_rls_dob_role2 USING (true);
+
+statement ok
+DROP OWNED BY regress_rls_dob_role1;
+
+statement ok
+DROP POLICY p1 ON dob_t2; -- should succeed
+DROP USER regress_rls_dob_role1;
+
+statement ok
+DROP USER regress_rls_dob_role2;
+
+statement ok
+CREATE TABLE ref_tbl (a int);
+
+statement ok
+INSERT INTO ref_tbl VALUES (1);
+
+statement ok
+CREATE TABLE rls_tbl (a int);
+
+statement ok
+INSERT INTO rls_tbl VALUES (10);
+
+statement ok
+ALTER TABLE rls_tbl ENABLE ROW LEVEL SECURITY;
+
+statement ok
+CREATE POLICY p1 ON rls_tbl USING (EXISTS (SELECT 1 FROM ref_tbl));
+
+statement ok
+CREATE VIEW rls_view AS SELECT * FROM rls_tbl;
+
+statement ok
+ALTER VIEW rls_view OWNER TO regress_rls_bob;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SELECT * FROM ref_tbl; -- Permission denied
+SELECT * FROM rls_tbl; -- Permission denied
+SELECT * FROM rls_view; -- OK
+RESET SESSION AUTHORIZATION;
+
+statement ok
+DROP VIEW rls_view;
+
+statement ok
+DROP TABLE rls_tbl;
+
+statement ok
+DROP TABLE ref_tbl;
+
+statement ok
+CREATE TABLE rls_tbl (a int);
+
+statement ok
+INSERT INTO rls_tbl SELECT x/10 FROM generate_series(1, 100) x;
+
+statement ok
+ALTER TABLE rls_tbl ENABLE ROW LEVEL SECURITY;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+AS 'BEGIN RAISE NOTICE ''op_leak => %, %'', $1, $2; RETURN $1 < $2; END'
+    LANGUAGE plpgsql;
+
+statement ok
+restrict = scalarltsel);
+
+statement ok
+SELECT * FROM rls_tbl WHERE a <<< 1000;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+CREATE TABLE rls_child_tbl () INHERITS (rls_tbl);
+
+statement ok
+INSERT INTO rls_child_tbl SELECT x/10 FROM generate_series(1, 100) x;
+
+statement ok
+CREATE TABLE rls_ptbl (a int) PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE rls_part PARTITION OF rls_ptbl FOR VALUES FROM (-100) TO (100);
+
+statement ok
+INSERT INTO rls_ptbl SELECT x/10 FROM generate_series(1, 100) x;
+
+statement ok
+ALTER TABLE rls_ptbl ENABLE ROW LEVEL SECURITY;
+
+statement ok
+ALTER TABLE rls_part ENABLE ROW LEVEL SECURITY;
+
+statement ok
+CREATE POLICY p1 ON rls_tbl USING (a < 0);
+
+statement ok
+CREATE POLICY p2 ON rls_ptbl USING (a < 0);
+
+statement ok
+CREATE POLICY p3 ON rls_part USING (a < 0);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SELECT * FROM rls_tbl WHERE a <<< 1000;
+
+statement error
+SELECT * FROM rls_child_tbl WHERE a <<< 1000;
+
+statement ok
+SELECT * FROM rls_ptbl WHERE a <<< 1000;
+
+statement ok
+SELECT * FROM rls_part WHERE a <<< 1000;
+
+statement error
+SELECT * FROM (SELECT * FROM rls_tbl UNION ALL
+               SELECT * FROM rls_tbl) t WHERE a <<< 1000;
+
+statement error
+SELECT * FROM (SELECT * FROM rls_child_tbl UNION ALL
+               SELECT * FROM rls_child_tbl) t WHERE a <<< 1000;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+CREATE VIEW rls_tbl_view AS SELECT * FROM rls_tbl;
+
+statement ok
+ALTER TABLE rls_child_tbl ENABLE ROW LEVEL SECURITY;
+
+statement ok
+CREATE POLICY p4 ON rls_child_tbl USING (a < 0);
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+SELECT * FROM rls_tbl WHERE a <<< 1000;
+
+statement error
+SELECT * FROM rls_tbl_view WHERE a <<< 1000;
+
+statement error
+SELECT * FROM rls_child_tbl WHERE a <<< 1000;
+
+statement error
+SELECT * FROM (SELECT * FROM rls_tbl UNION ALL
+               SELECT * FROM rls_tbl) t WHERE a <<< 1000;
+
+statement error
+SELECT * FROM (SELECT * FROM rls_child_tbl UNION ALL
+               SELECT * FROM rls_child_tbl) t WHERE a <<< 1000;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+DROP TABLE rls_part;
+
+statement ok
+DROP TABLE rls_ptbl;
+
+statement ok
+DROP TABLE rls_child_tbl;
+
+statement ok
+DROP VIEW rls_tbl_view;
+
+statement ok
+DROP TABLE rls_tbl;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_alice;
+
+statement ok
+CREATE TABLE rls_tbl (a int, b int, c int);
+
+statement ok
+CREATE POLICY p1 ON rls_tbl USING (rls_tbl >= ROW(1,1,1));
+
+statement ok
+ALTER TABLE rls_tbl ENABLE ROW LEVEL SECURITY;
+
+statement ok
+ALTER TABLE rls_tbl FORCE ROW LEVEL SECURITY;
+
+statement ok
+INSERT INTO rls_tbl SELECT 10, 20, 30;
+
+statement ok
+EXPLAIN (VERBOSE, COSTS OFF)
+INSERT INTO rls_tbl
+  SELECT * FROM (SELECT b, c FROM rls_tbl ORDER BY a) ss;
+
+statement ok
+INSERT INTO rls_tbl
+  SELECT * FROM (SELECT b, c FROM rls_tbl ORDER BY a) ss;
+
+statement ok
+SELECT * FROM rls_tbl;
+
+statement ok
+DROP TABLE rls_tbl;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+create table rls_t (c text);
+
+statement ok
+insert into rls_t values ('invisible to bob');
+
+statement ok
+alter table rls_t enable row level security;
+
+statement ok
+create policy p1 on rls_t for select to regress_rls_alice using (true);
+
+statement ok
+create policy p2 on rls_t for select to regress_rls_bob using (false);
+
+statement ok
+stable language sql
+  as $$ select * from rls_t $$;
+
+statement ok
+prepare q as select current_user, * from rls_f();
+
+statement ok
+set role regress_rls_alice;
+
+statement ok
+execute q;
+
+statement ok
+set role regress_rls_bob;
+
+statement ok
+execute q;
+
+statement ok
+reset role;
+
+statement ok
+create or replace function rls_f() returns setof rls_t
+  stable language sql
+  as $$ with cte as (select * from rls_t) select * from cte $$;
+
+statement ok
+prepare r as select current_user, * from rls_f();
+
+statement ok
+set role regress_rls_alice;
+
+statement ok
+execute r;
+
+statement ok
+set role regress_rls_bob;
+
+statement ok
+execute r;
+
+statement ok
+reset role;
+
+statement ok
+create or replace function rls_f() returns setof rls_t
+  stable language sql
+  as $$ select * from (select * from rls_t) _ $$;
+
+statement ok
+prepare s as select current_user, * from rls_f();
+
+statement ok
+set role regress_rls_alice;
+
+statement ok
+execute s;
+
+statement ok
+set role regress_rls_bob;
+
+statement ok
+execute s;
+
+statement ok
+reset role;
+
+statement ok
+create or replace function rls_f() returns setof rls_t
+  stable language sql
+  as $$ select exists(select * from rls_t)::text $$;
+
+statement ok
+prepare t as select current_user, * from rls_f();
+
+statement ok
+set role regress_rls_alice;
+
+statement ok
+execute t;
+
+statement ok
+set role regress_rls_bob;
+
+statement ok
+execute t;
+
+statement ok
+reset role;
+
+statement ok
+create or replace function rls_f() returns setof rls_t
+  stable language sql
+  as $$ select * from (select array_agg(c) as cs from rls_t) _ group by cs $$;
+
+statement ok
+prepare u as select current_user, * from rls_f();
+
+statement ok
+set role regress_rls_alice;
+
+statement ok
+execute u;
+
+statement ok
+set role regress_rls_bob;
+
+statement ok
+execute u;
+
+statement ok
+reset role;
+
+statement ok
+create view rls_v with (security_invoker) as select * from rls_t;
+
+statement ok
+create or replace function rls_f() returns setof rls_t
+  stable language sql
+  as $$ select * from rls_v $$;
+
+statement ok
+prepare v as select current_user, * from rls_f();
+
+statement ok
+set role regress_rls_alice;
+
+statement ok
+execute v;
+
+statement ok
+set role regress_rls_bob;
+
+statement ok
+execute v;
+
+statement ok
+RESET ROLE;
+
+statement ok
+DROP VIEW rls_v;
+
+statement ok
+DROP TABLE rls_t;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+DROP SCHEMA regress_rls_schema CASCADE;
+
+statement ok
+DROP USER regress_rls_alice;
+
+statement ok
+DROP USER regress_rls_bob;
+
+statement ok
+DROP USER regress_rls_carol;
+
+statement ok
+DROP USER regress_rls_dave;
+
+statement ok
+DROP USER regress_rls_exempt_user;
+
+statement ok
+DROP ROLE regress_rls_group1;
+
+statement ok
+DROP ROLE regress_rls_group2;
+
+statement ok
+CREATE SCHEMA regress_rls_schema;
+
+statement ok
+CREATE TABLE rls_tbl (c1 int);
+
+statement ok
+ALTER TABLE rls_tbl ENABLE ROW LEVEL SECURITY;
+
+statement ok
+CREATE POLICY p1 ON rls_tbl USING (c1 > 5);
+
+statement ok
+CREATE POLICY p2 ON rls_tbl FOR SELECT USING (c1 <= 3);
+
+statement ok
+CREATE POLICY p3 ON rls_tbl FOR UPDATE USING (c1 <= 3) WITH CHECK (c1 > 5);
+
+statement ok
+CREATE POLICY p4 ON rls_tbl FOR DELETE USING (c1 <= 3);
+
+statement ok
+CREATE TABLE rls_tbl_force (c1 int);
+
+statement ok
+ALTER TABLE rls_tbl_force ENABLE ROW LEVEL SECURITY;
+
+statement ok
+ALTER TABLE rls_tbl_force FORCE ROW LEVEL SECURITY;
+
+statement ok
+CREATE POLICY p1 ON rls_tbl_force USING (c1 = 5) WITH CHECK (c1 < 5);
+
+statement ok
+CREATE POLICY p2 ON rls_tbl_force FOR SELECT USING (c1 = 8);
+
+statement ok
+CREATE POLICY p3 ON rls_tbl_force FOR UPDATE USING (c1 = 8) WITH CHECK (c1 >= 5);
+
+statement ok
+CREATE POLICY p4 ON rls_tbl_force FOR DELETE USING (c1 = 8);

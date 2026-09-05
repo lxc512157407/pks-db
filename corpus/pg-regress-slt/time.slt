@@ -1,0 +1,174 @@
+# Converted from PostgreSQL regress: time.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TABLE TIME_TBL (f1 time(2));
+
+statement ok
+INSERT INTO TIME_TBL VALUES ('00:00');
+
+statement ok
+INSERT INTO TIME_TBL VALUES ('01:00');
+
+statement ok
+INSERT INTO TIME_TBL VALUES ('02:03 PST');
+
+statement ok
+INSERT INTO TIME_TBL VALUES ('11:59 EDT');
+
+statement ok
+INSERT INTO TIME_TBL VALUES ('12:00');
+
+statement ok
+INSERT INTO TIME_TBL VALUES ('12:01');
+
+statement ok
+INSERT INTO TIME_TBL VALUES ('23:59');
+
+statement ok
+INSERT INTO TIME_TBL VALUES ('11:59:59.99 PM');
+
+statement ok
+INSERT INTO TIME_TBL VALUES ('2003-03-07 15:36:39 America/New_York');
+
+statement ok
+INSERT INTO TIME_TBL VALUES ('2003-07-07 15:36:39 America/New_York');
+
+statement ok
+INSERT INTO TIME_TBL VALUES ('15:36:39 America/New_York');
+
+query T rowsort
+SELECT f1 AS "Time" FROM TIME_TBL;
+----
+00:00:00
+01:00:00
+02:03:00
+11:59:00
+12:00:00
+12:01:00
+23:59:00
+23:59:59.99
+15:36:39
+15:36:39
+
+query T rowsort
+SELECT f1 AS "Three" FROM TIME_TBL WHERE f1 < '05:06:07';
+----
+00:00:00
+01:00:00
+02:03:00
+
+query T rowsort
+SELECT f1 AS "Five" FROM TIME_TBL WHERE f1 > '05:06:07';
+----
+11:59:00
+12:00:00
+12:01:00
+23:59:00
+23:59:59.99
+15:36:39
+15:36:39
+
+statement ok
+SELECT f1 AS "None" FROM TIME_TBL WHERE f1 < '00:00';
+
+query T rowsort
+SELECT f1 AS "Eight" FROM TIME_TBL WHERE f1 >= '00:00';
+----
+00:00:00
+01:00:00
+02:03:00
+11:59:00
+12:00:00
+12:01:00
+23:59:00
+23:59:59.99
+15:36:39
+15:36:39
+
+query T rowsort
+SELECT '23:59:59.999999'::time;
+----
+23:59:59.999999
+
+statement ok
+SELECT '23:59:59.9999999'::time;  -- rounds up
+SELECT '23:59:60'::time;  -- rounds up
+SELECT '24:00:00'::time;  -- allowed
+SELECT '24:00:00.01'::time;  -- not allowed
+SELECT '23:59:60.01'::time;  -- not allowed
+SELECT '24:01:00'::time;  -- not allowed
+SELECT '25:00:00'::time;  -- not allowed
+SELECT pg_input_is_valid('12:00:00', 'time');
+
+query T rowsort
+SELECT pg_input_is_valid('25:00:00', 'time');
+----
+f
+
+query T rowsort
+SELECT pg_input_is_valid('15:36:39 America/New_York', 'time');
+----
+f
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('25:00:00', 'time');
+----
+date/time field value out of range: "25:00:00"			22008
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('15:36:39 America/New_York', 'time');
+----
+invalid input syntax for type time: "15:36:39 America/New_York"			22007
+
+statement error
+SELECT f1 + time '00:01' AS "Illegal" FROM TIME_TBL;
+
+statement ok
+SELECT EXTRACT(MICROSECOND FROM TIME '2020-05-26 13:30:25.575401');
+
+query T rowsort
+SELECT EXTRACT(MILLISECOND FROM TIME '2020-05-26 13:30:25.575401');
+----
+25575.401
+
+query T rowsort
+SELECT EXTRACT(SECOND      FROM TIME '2020-05-26 13:30:25.575401');
+----
+25.575401
+
+query T rowsort
+SELECT EXTRACT(MINUTE      FROM TIME '2020-05-26 13:30:25.575401');
+----
+30
+
+query T rowsort
+SELECT EXTRACT(HOUR        FROM TIME '2020-05-26 13:30:25.575401');
+----
+13
+
+statement ok
+SELECT EXTRACT(DAY         FROM TIME '2020-05-26 13:30:25.575401');  -- error
+SELECT EXTRACT(FORTNIGHT   FROM TIME '2020-05-26 13:30:25.575401');  -- error
+SELECT EXTRACT(TIMEZONE    FROM TIME '2020-05-26 13:30:25.575401');  -- error
+SELECT EXTRACT(EPOCH       FROM TIME '2020-05-26 13:30:25.575401');
+
+query T rowsort
+SELECT date_part('microsecond', TIME '2020-05-26 13:30:25.575401');
+----
+25575401
+
+query T rowsort
+SELECT date_part('millisecond', TIME '2020-05-26 13:30:25.575401');
+----
+25575.401
+
+query T rowsort
+SELECT date_part('second',      TIME '2020-05-26 13:30:25.575401');
+----
+25.575401
+
+query T rowsort
+SELECT date_part('epoch',       TIME '2020-05-26 13:30:25.575401');
+----
+48625.575401

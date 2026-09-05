@@ -1,0 +1,682 @@
+# Converted from PostgreSQL regress: guc.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+SHOW datestyle;
+
+statement ok
+SET vacuum_cost_delay TO 40;
+
+statement ok
+SHOW vacuum_cost_delay;
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+SET LOCAL vacuum_cost_delay TO 50;
+
+statement ok
+SHOW vacuum_cost_delay;
+
+statement ok
+SET LOCAL datestyle = 'SQL';
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+SET LOCAL vacuum_cost_delay TO 50;
+
+statement ok
+SHOW vacuum_cost_delay;
+
+statement ok
+SET LOCAL datestyle = 'SQL';
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+SHOW vacuum_cost_delay;
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+SET vacuum_cost_delay TO 60;
+
+statement ok
+SHOW vacuum_cost_delay;
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+SHOW vacuum_cost_delay;
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+SET vacuum_cost_delay TO 70;
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+SAVEPOINT first_sp;
+
+statement ok
+SET vacuum_cost_delay TO 80.1;
+
+statement ok
+SHOW vacuum_cost_delay;
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+ROLLBACK TO first_sp;
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+SAVEPOINT second_sp;
+
+statement ok
+SET vacuum_cost_delay TO '900us';
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+SAVEPOINT third_sp;
+
+statement ok
+SET vacuum_cost_delay TO 100;
+
+statement ok
+SHOW vacuum_cost_delay;
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+ROLLBACK TO third_sp;
+
+statement ok
+SHOW vacuum_cost_delay;
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+ROLLBACK TO second_sp;
+
+statement ok
+SHOW vacuum_cost_delay;
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+SHOW vacuum_cost_delay;
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+SHOW vacuum_cost_delay;
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+SAVEPOINT sp;
+
+statement ok
+SET LOCAL vacuum_cost_delay TO 30;
+
+statement ok
+SHOW vacuum_cost_delay;
+
+statement ok
+SET LOCAL datestyle = 'Postgres, MDY';
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+ROLLBACK TO sp;
+
+statement ok
+SHOW vacuum_cost_delay;
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+SHOW vacuum_cost_delay;
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+SHOW vacuum_cost_delay;
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+SAVEPOINT sp;
+
+statement ok
+SET LOCAL vacuum_cost_delay TO 30;
+
+statement ok
+SHOW vacuum_cost_delay;
+
+statement ok
+SET LOCAL datestyle = 'Postgres, MDY';
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+RELEASE SAVEPOINT sp;
+
+statement ok
+SHOW vacuum_cost_delay;
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+SHOW vacuum_cost_delay;
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+SET vacuum_cost_delay TO 40;
+
+statement ok
+SET LOCAL vacuum_cost_delay TO 50;
+
+statement ok
+SHOW vacuum_cost_delay;
+
+statement ok
+SET LOCAL datestyle = 'Postgres, MDY';
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+SHOW vacuum_cost_delay;
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement ok
+RESET datestyle;
+
+statement ok
+SHOW datestyle;
+
+query T rowsort
+SELECT '2006-08-13 12:34:56'::timestamptz;
+----
+2006-08-13 12:34:56-07
+
+statement error
+SET seq_page_cost TO 'NaN';
+
+statement error
+SET vacuum_cost_delay TO '10s';
+
+statement error
+SET no_such_variable TO 42;
+
+statement ok
+SHOW custom.my_guc;  -- error, not known yet
+SET custom.my_guc = 42;
+
+statement ok
+SHOW custom.my_guc;
+
+statement ok
+RESET custom.my_guc;  -- this makes it go to empty, not become unknown again
+SHOW custom.my_guc;
+
+statement ok
+SET custom.my.qualified.guc = 'foo';
+
+statement ok
+SHOW custom.my.qualified.guc;
+
+statement ok
+SET custom."bad-guc" = 42;  -- disallowed because -c cannot set this name
+SHOW custom."bad-guc";
+
+statement ok
+SET special."weird name" = 'foo';  -- could be allowed, but we choose not to
+SHOW special."weird name";
+
+statement ok
+SET plpgsql.extra_foo_warnings = true;  -- allowed if plpgsql is not loaded yet
+SET plpgsql.extra_foo_warnings = true;  -- now, it's an error
+SHOW plpgsql.extra_foo_warnings;
+
+statement ok
+CREATE TEMP TABLE reset_test ( data text ) ON COMMIT DELETE ROWS;
+
+statement ok
+SELECT relname FROM pg_class WHERE relname = 'reset_test';
+
+statement ok
+SELECT relname FROM pg_class WHERE relname = 'reset_test';
+
+statement ok
+DECLARE foo CURSOR WITH HOLD FOR SELECT 1;
+
+statement ok
+PREPARE foo AS SELECT 1;
+
+statement ok
+SET vacuum_cost_delay = 13;
+
+statement ok
+CREATE TEMP TABLE tmp_foo (data text) ON COMMIT DELETE ROWS;
+
+statement ok
+CREATE ROLE regress_guc_user;
+
+statement ok
+SET SESSION AUTHORIZATION regress_guc_user;
+
+statement ok
+SELECT pg_listening_channels();
+
+query T rowsort
+SELECT name FROM pg_prepared_statements;
+----
+foo
+
+query T rowsort
+SELECT name FROM pg_cursors;
+----
+foo
+
+statement ok
+SHOW vacuum_cost_delay;
+
+query T rowsort
+SELECT relname from pg_class where relname = 'tmp_foo';
+----
+tmp_foo
+
+query T rowsort
+SELECT current_user = 'regress_guc_user';
+----
+t
+
+statement ok
+SELECT pg_listening_channels();
+
+query T rowsort
+SELECT name FROM pg_prepared_statements;
+----
+foo
+
+query T rowsort
+SELECT name FROM pg_cursors;
+----
+foo
+
+statement ok
+SHOW vacuum_cost_delay;
+
+query T rowsort
+SELECT relname from pg_class where relname = 'tmp_foo';
+----
+tmp_foo
+
+query T rowsort
+SELECT current_user = 'regress_guc_user';
+----
+t
+
+statement ok
+DROP ROLE regress_guc_user;
+
+statement ok
+select current_schemas(false);
+
+statement ok
+create schema not_there_initially;
+
+statement ok
+select current_schemas(false);
+
+statement ok
+drop schema not_there_initially;
+
+statement ok
+select current_schemas(false);
+
+statement ok
+reset search_path;
+
+statement ok
+set work_mem = '3MB';
+
+statement ok
+$$ select current_setting($1) $$ language sql
+set work_mem = '1MB';
+
+statement ok
+select report_guc('work_mem'), current_setting('work_mem');
+
+statement ok
+alter function report_guc(text) set work_mem = '2MB';
+
+statement ok
+select report_guc('work_mem'), current_setting('work_mem');
+
+statement ok
+alter function report_guc(text) reset all;
+
+statement ok
+select report_guc('work_mem'), current_setting('work_mem');
+
+statement ok
+create or replace function myfunc(int) returns text as $$
+begin
+  set local work_mem = '2MB';
+
+statement ok
+return current_setting('work_mem');
+
+statement ok
+end $$
+language plpgsql
+set work_mem = '1MB';
+
+statement ok
+select myfunc(0), current_setting('work_mem');
+
+statement ok
+alter function myfunc(int) reset all;
+
+statement ok
+select myfunc(0), current_setting('work_mem');
+
+statement ok
+set work_mem = '3MB';
+
+statement ok
+create or replace function myfunc(int) returns text as $$
+begin
+  set work_mem = '2MB';
+
+statement ok
+return current_setting('work_mem');
+
+statement ok
+end $$
+language plpgsql
+set work_mem = '1MB';
+
+statement ok
+select myfunc(0), current_setting('work_mem');
+
+statement ok
+set work_mem = '3MB';
+
+statement ok
+create or replace function myfunc(int) returns text as $$
+begin
+  set work_mem = '2MB';
+
+statement ok
+perform 1/$1;
+
+statement ok
+return current_setting('work_mem');
+
+statement ok
+end $$
+language plpgsql
+set work_mem = '1MB';
+
+statement ok
+select myfunc(0);
+
+statement ok
+select current_setting('work_mem');
+
+query TT rowsort
+select myfunc(1), current_setting('work_mem');
+----
+2MB	2MB
+
+statement ok
+select current_setting('nosuch.setting');  -- FAIL
+select current_setting('nosuch.setting', false);  -- FAIL
+select current_setting('nosuch.setting', true) is null;
+
+statement ok
+set nosuch.setting = 'nada';
+
+statement ok
+select current_setting('nosuch.setting');
+
+query T rowsort
+select current_setting('nosuch.setting', false);
+----
+nada
+
+query T rowsort
+select current_setting('nosuch.setting', true);
+----
+nada
+
+statement ok
+language sql
+set default_text_search_config = no_such_config;
+
+statement ok
+set check_function_bodies = off;
+
+statement ok
+language sql
+set default_text_search_config = no_such_config;
+
+statement ok
+select func_with_bad_set();
+
+statement ok
+reset check_function_bodies;
+
+statement ok
+set default_with_oids to f;
+
+statement ok
+set default_with_oids to t;
+
+statement ok
+SELECT pg_settings_get_flags(NULL);
+
+statement ok
+SELECT pg_settings_get_flags('does_not_exist');
+
+statement ok
+CREATE TABLE tab_settings_flags AS SELECT name, category,
+    'EXPLAIN'          = ANY(flags) AS explain,
+    'NO_RESET'         = ANY(flags) AS no_reset,
+    'NO_RESET_ALL'     = ANY(flags) AS no_reset_all,
+    'NOT_IN_SAMPLE'    = ANY(flags) AS not_in_sample,
+    'RUNTIME_COMPUTED' = ANY(flags) AS runtime_computed
+  FROM pg_show_all_settings() AS psas,
+    pg_settings_get_flags(psas.name) AS flags;
+
+statement ok
+SELECT name FROM tab_settings_flags
+  WHERE category = 'Developer Options' AND NOT not_in_sample
+  ORDER BY 1;
+
+query T rowsort
+SELECT name FROM tab_settings_flags
+  WHERE category ~ '^Query Tuning' AND NOT explain
+  ORDER BY 1;
+----
+default_statistics_target
+
+statement ok
+SELECT name FROM tab_settings_flags
+  WHERE NOT category = 'Preset Options' AND runtime_computed
+  ORDER BY 1;
+
+statement ok
+SELECT name FROM tab_settings_flags
+  WHERE category = 'Preset Options' AND NOT not_in_sample
+  ORDER BY 1;
+
+statement ok
+SELECT name FROM tab_settings_flags
+  WHERE no_reset AND NOT no_reset_all
+  ORDER BY 1;
+
+statement ok
+DROP TABLE tab_settings_flags;

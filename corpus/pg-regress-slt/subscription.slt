@@ -1,0 +1,297 @@
+# Converted from PostgreSQL regress: subscription.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE ROLE regress_subscription_user LOGIN SUPERUSER;
+
+statement ok
+CREATE ROLE regress_subscription_user2;
+
+statement ok
+CREATE ROLE regress_subscription_user3 IN ROLE pg_create_subscription;
+
+statement ok
+CREATE ROLE regress_subscription_user_dummy LOGIN NOSUPERUSER;
+
+statement ok
+SET SESSION AUTHORIZATION 'regress_subscription_user';
+
+statement ok
+SELECT obj_description(s.oid, 'pg_subscription') FROM pg_subscription s;
+
+query TT rowsort
+SELECT subname, stats_reset IS NULL stats_reset_is_null FROM pg_stat_subscription_stats WHERE subname = 'regress_testsub';
+----
+regress_testsub	t
+
+statement ok
+SELECT pg_stat_reset_subscription_stats(oid) FROM pg_subscription WHERE subname = 'regress_testsub';
+
+query TT rowsort
+SELECT subname, stats_reset IS NULL stats_reset_is_null FROM pg_stat_subscription_stats WHERE subname = 'regress_testsub';
+----
+regress_testsub	t
+
+statement ok
+SELECT stats_reset as prev_stats_reset FROM pg_stat_subscription_stats WHERE subname = 'regress_testsub' \gset
+SELECT pg_stat_reset_subscription_stats(oid) FROM pg_subscription WHERE subname = 'regress_testsub';
+
+query T rowsort
+SELECT :'prev_stats_reset' < stats_reset FROM pg_stat_subscription_stats WHERE subname = 'regress_testsub';
+----
+t
+
+statement ok
+SET SESSION AUTHORIZATION 'regress_subscription_user2';
+
+statement ok
+SET SESSION AUTHORIZATION 'regress_subscription_user';
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub3 ENABLE;
+
+statement error
+ALTER SUBSCRIPTION regress_testsub3 REFRESH PUBLICATION;
+
+statement ok
+\dRs+ regress_testsub4
+ALTER SUBSCRIPTION regress_testsub4 SET (origin = any);
+
+statement ok
+\dRs+ regress_testsub4
+ALTER SUBSCRIPTION regress_testsub CONNECTION 'foobar';
+
+statement ok
+\dRs+
+ALTER SUBSCRIPTION regress_testsub SET PUBLICATION testpub2, testpub3 WITH (refresh = false);
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub CONNECTION 'dbname=regress_doesnotexist2';
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub SET (slot_name = 'newname');
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub SET (password_required = false);
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub SET (run_as_owner = true);
+
+statement ok
+\dRs+
+ALTER SUBSCRIPTION regress_testsub SET (password_required = true);
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub SET (run_as_owner = false);
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub SET (slot_name = '');
+
+statement error
+ALTER SUBSCRIPTION regress_doesnotexist CONNECTION 'dbname=regress_doesnotexist2';
+
+statement error
+ALTER SUBSCRIPTION regress_testsub SET (create_slot = false);
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub SKIP (lsn = '0/12345');
+
+statement ok
+\dRs+
+ALTER SUBSCRIPTION regress_testsub SKIP (lsn = NONE);
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub SKIP (lsn = '0/0');
+
+statement ok
+\dRs+
+ALTER SUBSCRIPTION regress_testsub ENABLE;
+
+statement ok
+\dRs
+ALTER SUBSCRIPTION regress_testsub DISABLE;
+
+statement ok
+\dRs
+SET ROLE regress_subscription_user_dummy;
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub RENAME TO regress_testsub_dummy;
+
+statement ok
+RESET ROLE;
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub RENAME TO regress_testsub_foo;
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub_foo SET (synchronous_commit = local);
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub_foo SET (synchronous_commit = foobar);
+
+statement ok
+\dRs+
+ALTER SUBSCRIPTION regress_testsub_foo RENAME TO regress_testsub;
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub OWNER TO regress_subscription_user2;
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub SET (slot_name = NONE);
+
+statement ok
+\dRs+
+ALTER SUBSCRIPTION regress_testsub SET (binary = false);
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub SET (slot_name = NONE);
+
+statement ok
+\dRs+
+\dRs+
+ALTER SUBSCRIPTION regress_testsub SET (streaming = parallel);
+
+statement ok
+\dRs+
+ALTER SUBSCRIPTION regress_testsub SET (streaming = false);
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub SET (slot_name = NONE);
+
+statement ok
+\dRs+
+ALTER SUBSCRIPTION regress_testsub ADD PUBLICATION testpub WITH (refresh = false);
+
+statement error
+ALTER SUBSCRIPTION regress_testsub ADD PUBLICATION testpub1, testpub1 WITH (refresh = false);
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub ADD PUBLICATION testpub1, testpub2 WITH (refresh = false);
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub ADD PUBLICATION testpub1, testpub2 WITH (refresh = false);
+
+statement ok
+\dRs+
+ALTER SUBSCRIPTION regress_testsub DROP PUBLICATION testpub1, testpub1 WITH (refresh = false);
+
+statement error
+ALTER SUBSCRIPTION regress_testsub DROP PUBLICATION testpub, testpub1, testpub2 WITH (refresh = false);
+
+statement error
+ALTER SUBSCRIPTION regress_testsub DROP PUBLICATION testpub3 WITH (refresh = false);
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub DROP PUBLICATION testpub1, testpub2 WITH (refresh = false);
+
+statement ok
+\dRs+
+       WITH (connect = false, create_slot = false, copy_data = false);
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub ENABLE;
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub SET PUBLICATION mypub WITH (refresh = true);
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub REFRESH PUBLICATION;
+
+statement ok
+$$ ALTER SUBSCRIPTION regress_testsub SET PUBLICATION mypub WITH (refresh = true) $$ LANGUAGE SQL;
+
+statement ok
+SELECT func();
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub DISABLE;
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub SET (slot_name = NONE);
+
+statement ok
+\dRs+
+ALTER SUBSCRIPTION regress_testsub SET (two_phase = false);
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub SET (streaming = true);
+
+statement ok
+\dRs+
+ALTER SUBSCRIPTION regress_testsub SET (slot_name = NONE);
+
+statement ok
+\dRs+
+ALTER SUBSCRIPTION regress_testsub SET (slot_name = NONE);
+
+statement ok
+\dRs+
+ALTER SUBSCRIPTION regress_testsub SET (disable_on_error = true);
+
+statement ok
+\dRs+
+ALTER SUBSCRIPTION regress_testsub SET (slot_name = NONE);
+
+statement ok
+SET SESSION AUTHORIZATION regress_subscription_user3;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+SET SESSION AUTHORIZATION regress_subscription_user3;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+SET SESSION AUTHORIZATION regress_subscription_user3;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+SET SESSION AUTHORIZATION regress_subscription_user3;
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub OWNER TO regress_subscription_user;
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub RENAME TO regress_testsub2;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+SET SESSION AUTHORIZATION regress_subscription_user3;
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub2 RENAME TO regress_testsub;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+SET SESSION AUTHORIZATION regress_subscription_user3;
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub RENAME TO regress_testsub2;
+
+statement ok
+ALTER SUBSCRIPTION regress_testsub SET (slot_name = NONE);
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+DROP ROLE regress_subscription_user;
+
+statement ok
+DROP ROLE regress_subscription_user2;
+
+statement ok
+DROP ROLE regress_subscription_user3;
+
+statement ok
+DROP ROLE regress_subscription_user_dummy;

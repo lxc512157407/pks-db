@@ -1,0 +1,589 @@
+# Converted from PostgreSQL regress: truncate.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TABLE truncate_a (col1 integer primary key);
+
+statement ok
+INSERT INTO truncate_a VALUES (1);
+
+statement ok
+INSERT INTO truncate_a VALUES (2);
+
+statement ok
+SELECT * FROM truncate_a;
+
+statement ok
+TRUNCATE truncate_a;
+
+statement ok
+SELECT * FROM truncate_a;
+
+statement ok
+TRUNCATE truncate_a;
+
+statement ok
+SELECT * FROM truncate_a;
+
+statement ok
+CREATE TABLE trunc_b (a int REFERENCES truncate_a);
+
+statement ok
+CREATE TABLE trunc_c (a serial PRIMARY KEY);
+
+statement ok
+CREATE TABLE trunc_d (a int REFERENCES trunc_c);
+
+statement ok
+CREATE TABLE trunc_e (a int REFERENCES truncate_a, b int REFERENCES trunc_c);
+
+statement ok
+TRUNCATE TABLE truncate_a;		-- fail
+TRUNCATE TABLE truncate_a,trunc_b;		-- fail
+TRUNCATE TABLE truncate_a,trunc_b,trunc_e;	-- ok
+TRUNCATE TABLE truncate_a,trunc_e;		-- fail
+TRUNCATE TABLE trunc_c;		-- fail
+TRUNCATE TABLE trunc_c,trunc_d;		-- fail
+TRUNCATE TABLE trunc_c,trunc_d,trunc_e;	-- ok
+TRUNCATE TABLE trunc_c,trunc_d,trunc_e,truncate_a;	-- fail
+TRUNCATE TABLE trunc_c,trunc_d,trunc_e,truncate_a,trunc_b;	-- ok
+TRUNCATE TABLE truncate_a RESTRICT; -- fail
+TRUNCATE TABLE truncate_a CASCADE;  -- ok
+ALTER TABLE truncate_a ADD FOREIGN KEY (col1) REFERENCES trunc_c;
+
+statement ok
+INSERT INTO trunc_c VALUES (1);
+
+statement ok
+INSERT INTO truncate_a VALUES (1);
+
+statement ok
+INSERT INTO trunc_b VALUES (1);
+
+statement ok
+INSERT INTO trunc_d VALUES (1);
+
+statement ok
+INSERT INTO trunc_e VALUES (1,1);
+
+statement ok
+TRUNCATE TABLE trunc_c;
+
+statement ok
+TRUNCATE TABLE trunc_c,truncate_a;
+
+statement ok
+TRUNCATE TABLE trunc_c,truncate_a,trunc_d;
+
+statement ok
+TRUNCATE TABLE trunc_c,truncate_a,trunc_d,trunc_e;
+
+statement ok
+TRUNCATE TABLE trunc_c,truncate_a,trunc_d,trunc_e,trunc_b;
+
+statement ok
+SELECT * FROM truncate_a
+   UNION ALL
+ SELECT * FROM trunc_c
+   UNION ALL
+ SELECT * FROM trunc_b
+   UNION ALL
+ SELECT * FROM trunc_d;
+
+statement ok
+SELECT * FROM trunc_e;
+
+statement ok
+INSERT INTO trunc_c VALUES (1);
+
+statement ok
+INSERT INTO truncate_a VALUES (1);
+
+statement ok
+INSERT INTO trunc_b VALUES (1);
+
+statement ok
+INSERT INTO trunc_d VALUES (1);
+
+statement ok
+INSERT INTO trunc_e VALUES (1,1);
+
+statement ok
+TRUNCATE TABLE trunc_c CASCADE;  -- ok
+SELECT * FROM truncate_a
+   UNION ALL
+ SELECT * FROM trunc_c
+   UNION ALL
+ SELECT * FROM trunc_b
+   UNION ALL
+ SELECT * FROM trunc_d;
+
+statement ok
+SELECT * FROM trunc_e;
+
+statement ok
+DROP TABLE truncate_a,trunc_c,trunc_b,trunc_d,trunc_e CASCADE;
+
+statement ok
+CREATE TABLE trunc_f (col1 integer primary key);
+
+statement ok
+INSERT INTO trunc_f VALUES (1);
+
+statement ok
+INSERT INTO trunc_f VALUES (2);
+
+statement ok
+CREATE TABLE trunc_fa (col2a text) INHERITS (trunc_f);
+
+statement ok
+INSERT INTO trunc_fa VALUES (3, 'three');
+
+statement ok
+CREATE TABLE trunc_fb (col2b int) INHERITS (trunc_f);
+
+statement ok
+INSERT INTO trunc_fb VALUES (4, 444);
+
+statement ok
+CREATE TABLE trunc_faa (col3 text) INHERITS (trunc_fa);
+
+statement ok
+INSERT INTO trunc_faa VALUES (5, 'five', 'FIVE');
+
+statement ok
+SELECT * FROM trunc_f;
+
+statement ok
+TRUNCATE trunc_f;
+
+statement ok
+SELECT * FROM trunc_f;
+
+statement ok
+SELECT * FROM trunc_f;
+
+statement ok
+TRUNCATE ONLY trunc_f;
+
+statement ok
+SELECT * FROM trunc_f;
+
+statement ok
+SELECT * FROM trunc_f;
+
+query TT rowsort
+SELECT * FROM trunc_fa;
+----
+3	three
+5	five
+
+query TTT rowsort
+SELECT * FROM trunc_faa;
+----
+5	five	FIVE
+
+statement ok
+TRUNCATE ONLY trunc_fb, ONLY trunc_fa;
+
+statement ok
+SELECT * FROM trunc_f;
+
+query TT rowsort
+SELECT * FROM trunc_fa;
+----
+3	three
+5	five
+
+query TTT rowsort
+SELECT * FROM trunc_faa;
+----
+5	five	FIVE
+
+statement ok
+SELECT * FROM trunc_f;
+
+query TT rowsort
+SELECT * FROM trunc_fa;
+----
+3	three
+5	five
+
+query TTT rowsort
+SELECT * FROM trunc_faa;
+----
+5	five	FIVE
+
+statement ok
+TRUNCATE ONLY trunc_fb, trunc_fa;
+
+statement ok
+SELECT * FROM trunc_f;
+
+query TT rowsort
+SELECT * FROM trunc_fa;
+----
+3	three
+5	five
+
+query TTT rowsort
+SELECT * FROM trunc_faa;
+----
+5	five	FIVE
+
+statement ok
+DROP TABLE trunc_f CASCADE;
+
+statement ok
+CREATE TABLE trunc_trigger_test (f1 int, f2 text, f3 text);
+
+statement ok
+CREATE TABLE trunc_trigger_log (tgop text, tglevel text, tgwhen text,
+        tgargv text, tgtable name, rowcount bigint);
+
+statement ok
+declare c bigint;
+
+statement ok
+begin
+    execute 'select count(*) from ' || quote_ident(tg_table_name) into c;
+
+statement ok
+insert into trunc_trigger_log values
+      (TG_OP, TG_LEVEL, TG_WHEN, TG_ARGV[0], tg_table_name, c);
+
+statement ok
+return null;
+
+statement ok
+$$ LANGUAGE plpgsql;
+
+statement ok
+INSERT INTO trunc_trigger_test VALUES(1, 'foo', 'bar'), (2, 'baz', 'quux');
+
+statement ok
+CREATE TRIGGER t
+BEFORE TRUNCATE ON trunc_trigger_test
+FOR EACH STATEMENT
+EXECUTE PROCEDURE trunctrigger('before trigger truncate');
+
+statement ok
+SELECT count(*) as "Row count in test table" FROM trunc_trigger_test;
+
+statement ok
+SELECT * FROM trunc_trigger_log;
+
+statement ok
+TRUNCATE trunc_trigger_test;
+
+statement ok
+SELECT count(*) as "Row count in test table" FROM trunc_trigger_test;
+
+statement ok
+SELECT * FROM trunc_trigger_log;
+
+statement ok
+DROP TRIGGER t ON trunc_trigger_test;
+
+statement ok
+truncate trunc_trigger_log;
+
+statement ok
+INSERT INTO trunc_trigger_test VALUES(1, 'foo', 'bar'), (2, 'baz', 'quux');
+
+statement ok
+CREATE TRIGGER tt
+AFTER TRUNCATE ON trunc_trigger_test
+FOR EACH STATEMENT
+EXECUTE PROCEDURE trunctrigger('after trigger truncate');
+
+statement ok
+SELECT count(*) as "Row count in test table" FROM trunc_trigger_test;
+
+statement ok
+SELECT * FROM trunc_trigger_log;
+
+statement ok
+TRUNCATE trunc_trigger_test;
+
+statement ok
+SELECT count(*) as "Row count in test table" FROM trunc_trigger_test;
+
+statement ok
+SELECT * FROM trunc_trigger_log;
+
+statement ok
+DROP TABLE trunc_trigger_test;
+
+statement ok
+DROP TABLE trunc_trigger_log;
+
+statement ok
+CREATE SEQUENCE truncate_a_id1 START WITH 33;
+
+statement ok
+CREATE TABLE truncate_a (id serial,
+                         id1 integer default nextval('truncate_a_id1'));
+
+statement ok
+ALTER SEQUENCE truncate_a_id1 OWNED BY truncate_a.id1;
+
+statement ok
+INSERT INTO truncate_a DEFAULT VALUES;
+
+statement ok
+INSERT INTO truncate_a DEFAULT VALUES;
+
+statement ok
+SELECT * FROM truncate_a;
+
+statement ok
+TRUNCATE truncate_a;
+
+statement ok
+INSERT INTO truncate_a DEFAULT VALUES;
+
+statement ok
+INSERT INTO truncate_a DEFAULT VALUES;
+
+statement ok
+SELECT * FROM truncate_a;
+
+statement ok
+TRUNCATE truncate_a RESTART IDENTITY;
+
+statement ok
+INSERT INTO truncate_a DEFAULT VALUES;
+
+statement ok
+INSERT INTO truncate_a DEFAULT VALUES;
+
+statement ok
+SELECT * FROM truncate_a;
+
+statement ok
+CREATE TABLE truncate_b (id int GENERATED ALWAYS AS IDENTITY (START WITH 44));
+
+statement ok
+INSERT INTO truncate_b DEFAULT VALUES;
+
+statement ok
+INSERT INTO truncate_b DEFAULT VALUES;
+
+statement ok
+SELECT * FROM truncate_b;
+
+statement ok
+TRUNCATE truncate_b;
+
+statement ok
+INSERT INTO truncate_b DEFAULT VALUES;
+
+statement ok
+INSERT INTO truncate_b DEFAULT VALUES;
+
+statement ok
+SELECT * FROM truncate_b;
+
+statement ok
+TRUNCATE truncate_b RESTART IDENTITY;
+
+statement ok
+INSERT INTO truncate_b DEFAULT VALUES;
+
+statement ok
+INSERT INTO truncate_b DEFAULT VALUES;
+
+statement ok
+SELECT * FROM truncate_b;
+
+statement ok
+TRUNCATE truncate_a RESTART IDENTITY;
+
+statement ok
+INSERT INTO truncate_a DEFAULT VALUES;
+
+statement ok
+SELECT * FROM truncate_a;
+
+statement ok
+INSERT INTO truncate_a DEFAULT VALUES;
+
+statement ok
+INSERT INTO truncate_a DEFAULT VALUES;
+
+statement ok
+SELECT * FROM truncate_a;
+
+statement ok
+DROP TABLE truncate_a;
+
+statement ok
+SELECT nextval('truncate_a_id1'); -- fail, seq should have been dropped
+CREATE TABLE truncparted (a int, b char) PARTITION BY LIST (a);
+
+statement ok
+TRUNCATE ONLY truncparted;
+
+statement ok
+CREATE TABLE truncparted1 PARTITION OF truncparted FOR VALUES IN (1);
+
+statement ok
+INSERT INTO truncparted VALUES (1, 'a');
+
+statement ok
+TRUNCATE ONLY truncparted;
+
+statement ok
+TRUNCATE truncparted;
+
+statement ok
+DROP TABLE truncparted;
+
+statement ok
+BEGIN
+	INSERT INTO truncprim VALUES (1), (100), (150);
+
+statement ok
+INSERT INTO truncpart VALUES (1), (100), (150);
+
+statement ok
+END
+$$;
+
+statement ok
+RETURNS SETOF record LANGUAGE plpgsql AS $$
+  BEGIN
+    RETURN QUERY SELECT
+      pk.tableoid::regclass, pk.a, fk.tableoid::regclass, fk.a
+    FROM truncprim pk FULL JOIN truncpart fk USING (a)
+    ORDER BY 2, 4;
+
+statement ok
+END
+$$;
+
+statement ok
+CREATE TABLE truncprim (a int PRIMARY KEY);
+
+statement ok
+CREATE TABLE truncpart (a int REFERENCES truncprim)
+  PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE truncpart_1 PARTITION OF truncpart FOR VALUES FROM (0) TO (100);
+
+statement ok
+CREATE TABLE truncpart_2 PARTITION OF truncpart FOR VALUES FROM (100) TO (200)
+  PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE truncpart_2_1 PARTITION OF truncpart_2 FOR VALUES FROM (100) TO (150);
+
+statement ok
+CREATE TABLE truncpart_2_d PARTITION OF truncpart_2 DEFAULT;
+
+statement ok
+TRUNCATE TABLE truncprim;	-- should fail
+select tp_ins_data();
+
+statement ok
+TRUNCATE TABLE truncprim, truncpart;
+
+statement ok
+select * from tp_chk_data();
+
+statement ok
+select tp_ins_data();
+
+statement ok
+TRUNCATE TABLE truncprim CASCADE;
+
+statement ok
+SELECT * FROM tp_chk_data();
+
+statement ok
+SELECT tp_ins_data();
+
+statement ok
+TRUNCATE TABLE truncpart;
+
+statement ok
+SELECT * FROM tp_chk_data();
+
+statement ok
+DROP TABLE truncprim, truncpart;
+
+statement ok
+CREATE TABLE trunc_a (a INT PRIMARY KEY) PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE trunc_a1 PARTITION OF trunc_a FOR VALUES FROM (0) TO (10);
+
+statement ok
+CREATE TABLE trunc_a2 PARTITION OF trunc_a FOR VALUES FROM (10) TO (20)
+  PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE trunc_a21 PARTITION OF trunc_a2 FOR VALUES FROM (10) TO (12);
+
+statement ok
+CREATE TABLE trunc_a22 PARTITION OF trunc_a2 FOR VALUES FROM (12) TO (16);
+
+statement ok
+CREATE TABLE trunc_a2d PARTITION OF trunc_a2 DEFAULT;
+
+statement ok
+CREATE TABLE trunc_a3 PARTITION OF trunc_a FOR VALUES FROM (20) TO (30);
+
+statement ok
+INSERT INTO trunc_a VALUES (0), (5), (10), (15), (20), (25);
+
+statement ok
+CREATE TABLE ref_b (
+    b INT PRIMARY KEY,
+    a INT REFERENCES trunc_a(a) ON DELETE CASCADE
+);
+
+statement ok
+INSERT INTO ref_b VALUES (10, 0), (50, 5), (100, 10), (150, 15);
+
+statement ok
+TRUNCATE TABLE trunc_a1 CASCADE;
+
+statement ok
+SELECT a FROM ref_b;
+
+statement ok
+DROP TABLE ref_b;
+
+statement ok
+CREATE TABLE ref_c (
+    c INT PRIMARY KEY,
+    a INT REFERENCES trunc_a(a) ON DELETE CASCADE
+) PARTITION BY RANGE (c);
+
+statement ok
+CREATE TABLE ref_c1 PARTITION OF ref_c FOR VALUES FROM (100) TO (200);
+
+statement ok
+CREATE TABLE ref_c2 PARTITION OF ref_c FOR VALUES FROM (200) TO (300);
+
+statement ok
+INSERT INTO ref_c VALUES (100, 10), (150, 15), (200, 20), (250, 25);
+
+statement ok
+TRUNCATE TABLE trunc_a21 CASCADE;
+
+statement ok
+SELECT a as "from table ref_c" FROM ref_c;
+
+query T rowsort
+SELECT a as "from table trunc_a" FROM trunc_a ORDER BY a;
+----
+15
+20
+25
+
+statement ok
+DROP TABLE trunc_a, ref_c;

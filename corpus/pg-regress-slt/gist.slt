@@ -1,0 +1,422 @@
+# Converted from PostgreSQL regress: gist.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+create table gist_point_tbl(id int4, p point);
+
+statement ok
+create index gist_pointidx on gist_point_tbl using gist(p);
+
+statement ok
+create index gist_pointidx2 on gist_point_tbl using gist(p) with (buffering = on, fillfactor=50);
+
+statement ok
+create index gist_pointidx3 on gist_point_tbl using gist(p) with (buffering = off);
+
+statement ok
+create index gist_pointidx4 on gist_point_tbl using gist(p) with (buffering = auto);
+
+statement ok
+drop index gist_pointidx2, gist_pointidx3, gist_pointidx4;
+
+statement ok
+create index gist_pointidx5 on gist_point_tbl using gist(p) with (buffering = invalid_value);
+
+statement ok
+create index gist_pointidx5 on gist_point_tbl using gist(p) with (fillfactor=9);
+
+statement ok
+create index gist_pointidx5 on gist_point_tbl using gist(p) with (fillfactor=101);
+
+statement ok
+insert into gist_point_tbl (id, p)
+select g,        point(g*10, g*10) from generate_series(1, 10000) g;
+
+statement ok
+insert into gist_point_tbl (id, p)
+select g+100000, point(g*10+1, g*10+1) from generate_series(1, 10000) g;
+
+statement ok
+delete from gist_point_tbl where id % 2 = 1;
+
+statement ok
+delete from gist_point_tbl where id > 5000;
+
+statement ok
+alter index gist_pointidx SET (fillfactor = 40);
+
+statement ok
+create table gist_tbl (b box, p point, c circle);
+
+statement ok
+insert into gist_tbl
+select box(point(0.05*i, 0.05*i), point(0.05*i, 0.05*i)),
+       point(0.05*i, 0.05*i),
+       circle(point(0.05*i, 0.05*i), 1.0)
+from generate_series(0,10000) as i;
+
+statement ok
+set enable_seqscan=off;
+
+statement ok
+set enable_bitmapscan=off;
+
+statement ok
+set enable_indexonlyscan=on;
+
+statement ok
+create index gist_tbl_point_index on gist_tbl using gist (p);
+
+statement ok
+explain (costs off)
+select p from gist_tbl where p <@ box(point(0,0), point(0.5, 0.5));
+
+query T rowsort
+select p from gist_tbl where p <@ box(point(0,0), point(0.5, 0.5));
+----
+(0,0)
+(0.05,0.05)
+(0.1,0.1)
+(0.15,0.15)
+(0.2,0.2)
+(0.25,0.25)
+(0.3,0.3)
+(0.35,0.35)
+(0.4,0.4)
+(0.45,0.45)
+(0.5,0.5)
+
+statement ok
+explain (costs off)
+select p from gist_tbl where p <@ box(point(0,0), point(0.5, 0.5))
+order by p <-> point(0.201, 0.201);
+
+query T rowsort
+select p from gist_tbl where p <@ box(point(0,0), point(0.5, 0.5))
+order by p <-> point(0.201, 0.201);
+----
+(0.2,0.2)
+(0.25,0.25)
+(0.15,0.15)
+(0.3,0.3)
+(0.1,0.1)
+(0.35,0.35)
+(0.05,0.05)
+(0.4,0.4)
+(0,0)
+(0.45,0.45)
+(0.5,0.5)
+
+statement ok
+explain (costs off)
+select p from gist_tbl where p <@ box(point(0,0), point(0.5, 0.5))
+order by point(0.101, 0.101) <-> p;
+
+query T rowsort
+select p from gist_tbl where p <@ box(point(0,0), point(0.5, 0.5))
+order by point(0.101, 0.101) <-> p;
+----
+(0.1,0.1)
+(0.15,0.15)
+(0.05,0.05)
+(0.2,0.2)
+(0,0)
+(0.25,0.25)
+(0.3,0.3)
+(0.35,0.35)
+(0.4,0.4)
+(0.45,0.45)
+(0.5,0.5)
+
+statement ok
+explain (costs off)
+select p from
+  (values (box(point(0,0), point(0.5,0.5))),
+          (box(point(0.5,0.5), point(0.75,0.75))),
+          (box(point(0.8,0.8), point(1.0,1.0)))) as v(bb)
+cross join lateral
+  (select p from gist_tbl where p <@ bb order by p <-> bb[0] limit 2) ss;
+
+query T rowsort
+select p from
+  (values (box(point(0,0), point(0.5,0.5))),
+          (box(point(0.5,0.5), point(0.75,0.75))),
+          (box(point(0.8,0.8), point(1.0,1.0)))) as v(bb)
+cross join lateral
+  (select p from gist_tbl where p <@ bb order by p <-> bb[0] limit 2) ss;
+----
+(0.5,0.5)
+(0.45,0.45)
+(0.75,0.75)
+(0.7,0.7)
+(1,1)
+(0.95,0.95)
+
+statement ok
+drop index gist_tbl_point_index;
+
+statement ok
+create index gist_tbl_box_index on gist_tbl using gist (b);
+
+statement ok
+explain (costs off)
+select b from gist_tbl where b <@ box(point(5,5), point(6,6));
+
+query T rowsort
+select b from gist_tbl where b <@ box(point(5,5), point(6,6));
+----
+(5,5),(5,5)
+(5.05,5.05),(5.05,5.05)
+(5.1,5.1),(5.1,5.1)
+(5.15,5.15),(5.15,5.15)
+(5.2,5.2),(5.2,5.2)
+(5.25,5.25),(5.25,5.25)
+(5.3,5.3),(5.3,5.3)
+(5.35,5.35),(5.35,5.35)
+(5.4,5.4),(5.4,5.4)
+(5.45,5.45),(5.45,5.45)
+(5.5,5.5),(5.5,5.5)
+(5.55,5.55),(5.55,5.55)
+(5.6,5.6),(5.6,5.6)
+(5.65,5.65),(5.65,5.65)
+(5.7,5.7),(5.7,5.7)
+(5.75,5.75),(5.75,5.75)
+(5.8,5.8),(5.8,5.8)
+(5.85,5.85),(5.85,5.85)
+(5.9,5.9),(5.9,5.9)
+(5.95,5.95),(5.95,5.95)
+(6,6),(6,6)
+
+statement ok
+explain (costs off)
+select b from gist_tbl where b <@ box(point(5,5), point(6,6))
+order by b <-> point(5.2, 5.91);
+
+query T rowsort
+select b from gist_tbl where b <@ box(point(5,5), point(6,6))
+order by b <-> point(5.2, 5.91);
+----
+(5.55,5.55),(5.55,5.55)
+(5.6,5.6),(5.6,5.6)
+(5.5,5.5),(5.5,5.5)
+(5.65,5.65),(5.65,5.65)
+(5.45,5.45),(5.45,5.45)
+(5.7,5.7),(5.7,5.7)
+(5.4,5.4),(5.4,5.4)
+(5.75,5.75),(5.75,5.75)
+(5.35,5.35),(5.35,5.35)
+(5.8,5.8),(5.8,5.8)
+(5.3,5.3),(5.3,5.3)
+(5.85,5.85),(5.85,5.85)
+(5.25,5.25),(5.25,5.25)
+(5.9,5.9),(5.9,5.9)
+(5.2,5.2),(5.2,5.2)
+(5.95,5.95),(5.95,5.95)
+(5.15,5.15),(5.15,5.15)
+(6,6),(6,6)
+(5.1,5.1),(5.1,5.1)
+(5.05,5.05),(5.05,5.05)
+(5,5),(5,5)
+
+statement ok
+explain (costs off)
+select b from gist_tbl where b <@ box(point(5,5), point(6,6))
+order by point(5.2, 5.91) <-> b;
+
+query T rowsort
+select b from gist_tbl where b <@ box(point(5,5), point(6,6))
+order by point(5.2, 5.91) <-> b;
+----
+(5.55,5.55),(5.55,5.55)
+(5.6,5.6),(5.6,5.6)
+(5.5,5.5),(5.5,5.5)
+(5.65,5.65),(5.65,5.65)
+(5.45,5.45),(5.45,5.45)
+(5.7,5.7),(5.7,5.7)
+(5.4,5.4),(5.4,5.4)
+(5.75,5.75),(5.75,5.75)
+(5.35,5.35),(5.35,5.35)
+(5.8,5.8),(5.8,5.8)
+(5.3,5.3),(5.3,5.3)
+(5.85,5.85),(5.85,5.85)
+(5.25,5.25),(5.25,5.25)
+(5.9,5.9),(5.9,5.9)
+(5.2,5.2),(5.2,5.2)
+(5.95,5.95),(5.95,5.95)
+(5.15,5.15),(5.15,5.15)
+(6,6),(6,6)
+(5.1,5.1),(5.1,5.1)
+(5.05,5.05),(5.05,5.05)
+(5,5),(5,5)
+
+statement ok
+drop index gist_tbl_box_index;
+
+statement ok
+create index gist_tbl_multi_index on gist_tbl using gist (p, c);
+
+statement ok
+explain (costs off)
+select p, c from gist_tbl
+where p <@ box(point(5,5), point(6, 6));
+
+query TT rowsort
+select b, p from gist_tbl
+where b <@ box(point(4.5, 4.5), point(5.5, 5.5))
+and p <@ box(point(5,5), point(6, 6));
+----
+(5,5),(5,5)	(5,5)
+(5.05,5.05),(5.05,5.05)	(5.05,5.05)
+(5.1,5.1),(5.1,5.1)	(5.1,5.1)
+(5.15,5.15),(5.15,5.15)	(5.15,5.15)
+(5.2,5.2),(5.2,5.2)	(5.2,5.2)
+(5.25,5.25),(5.25,5.25)	(5.25,5.25)
+(5.3,5.3),(5.3,5.3)	(5.3,5.3)
+(5.35,5.35),(5.35,5.35)	(5.35,5.35)
+(5.4,5.4),(5.4,5.4)	(5.4,5.4)
+(5.45,5.45),(5.45,5.45)	(5.45,5.45)
+(5.5,5.5),(5.5,5.5)	(5.5,5.5)
+
+statement ok
+drop index gist_tbl_multi_index;
+
+statement ok
+create index gist_tbl_multi_index on gist_tbl using gist (circle(p,1), p);
+
+statement ok
+explain (verbose, costs off)
+select circle(p,1) from gist_tbl
+where p <@ box(point(5, 5), point(5.3, 5.3));
+
+query T rowsort
+select circle(p,1) from gist_tbl
+where p <@ box(point(5, 5), point(5.3, 5.3));
+----
+<(5,5),1>
+<(5.05,5.05),1>
+<(5.1,5.1),1>
+<(5.15,5.15),1>
+<(5.2,5.2),1>
+<(5.25,5.25),1>
+<(5.3,5.3),1>
+
+statement ok
+explain (verbose, costs off)
+select p from gist_tbl where circle(p,1) @> circle(point(0,0),0.95);
+
+query T rowsort
+select p from gist_tbl where circle(p,1) @> circle(point(0,0),0.95);
+----
+(0,0)
+
+statement ok
+explain (verbose, costs off)
+select count(*) from gist_tbl;
+
+query T rowsort
+select count(*) from gist_tbl;
+----
+10001
+
+statement ok
+explain (verbose, costs off)
+select p from gist_tbl order by circle(p,1) <-> point(0,0) limit 1;
+
+statement error
+select p from gist_tbl order by circle(p,1) <-> point(0,0) limit 1;
+
+statement ok
+create temp table gist_ios_tupdesc (a inet, r numrange);
+
+statement ok
+insert into gist_ios_tupdesc
+values (
+        '::1', -- shifts "r" datum value to differing offset
+        numrange(repeat('7', 200)::numeric, repeat('8', 200)::numeric));
+
+statement ok
+create index on gist_ios_tupdesc using gist (a inet_ops, r);
+
+statement ok
+explain (costs off)
+select lower(r) = repeat('7', 200)::numeric as lower_ok,
+       upper(r) = repeat('8', 200)::numeric as upper_ok
+  from gist_ios_tupdesc where r && numrange(null, null);
+
+query TT rowsort
+select lower(r) = repeat('7', 200)::numeric as lower_ok,
+       upper(r) = repeat('8', 200)::numeric as upper_ok
+  from gist_ios_tupdesc where r && numrange(null, null);
+----
+t	t
+
+statement ok
+drop table gist_ios_tupdesc;
+
+statement ok
+create table gist_prune_tbl (k int, p point);
+
+statement ok
+create index gist_prune_tbl_p_index on gist_prune_tbl using gist (p);
+
+statement ok
+insert into gist_prune_tbl select i, point(1, i) from generate_series(1, 600) i;
+
+statement ok
+set enable_bitmapscan = off;
+
+statement ok
+set enable_indexonlyscan = off;
+
+statement ok
+set enable_seqscan = off;
+
+statement ok
+select count(*) from gist_prune_tbl where p <@ box(point(0,0), point(2,1000));
+
+statement ok
+insert into gist_prune_tbl select i, point(1, i) from generate_series(1, 600) i;
+
+statement ok
+select count(*) from gist_prune_tbl where p <@ box(point(0,0), point(2,1000));
+
+statement ok
+reset enable_bitmapscan;
+
+statement ok
+reset enable_indexonlyscan;
+
+statement ok
+reset enable_seqscan;
+
+statement ok
+drop table gist_prune_tbl;
+
+statement ok
+create index gist_tbl_box_index_forcing_buffering on gist_tbl using gist (p)
+  with (buffering=on, fillfactor=50);
+
+statement ok
+reset enable_seqscan;
+
+statement ok
+reset enable_bitmapscan;
+
+statement ok
+reset enable_indexonlyscan;
+
+statement ok
+drop table gist_tbl;
+
+statement ok
+create unlogged table gist_tbl (b box);
+
+statement ok
+create index gist_tbl_box_index on gist_tbl using gist (b);
+
+statement ok
+insert into gist_tbl
+  select box(point(0.05*i, 0.05*i)) from generate_series(0,10) as i;
+
+statement ok
+drop table gist_tbl;

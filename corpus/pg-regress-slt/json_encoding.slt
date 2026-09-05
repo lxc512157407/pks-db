@@ -1,0 +1,122 @@
+# Converted from PostgreSQL regress: json_encoding.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+SELECT getdatabaseencoding() NOT IN ('UTF8', 'SQL_ASCII')
+       AS skip_test \gset
+\if :skip_test
+\quit
+\endif
+SELECT getdatabaseencoding();           -- just to label the results files
+SELECT '"\u"'::json;			-- ERROR, incomplete escape
+SELECT '"\u00"'::json;			-- ERROR, incomplete escape
+SELECT '"\u000g"'::json;		-- ERROR, g is not a hex digit
+SELECT '"\u0000"'::json;		-- OK, legal escape
+SELECT '"\uaBcD"'::json;		-- OK, uppercase and lower case both OK
+select json '{ "a":  "\ud83d\ude04\ud83d\udc36" }' -> 'a' as correct_in_utf8;
+
+statement ok
+select json '{ "a":  "\ud83d\ud83d" }' -> 'a'; -- 2 high surrogates in a row
+select json '{ "a":  "\ude04\ud83d" }' -> 'a'; -- surrogates in wrong order
+select json '{ "a":  "\ud83dX" }' -> 'a'; -- orphan high surrogate
+select json '{ "a":  "\ude04X" }' -> 'a'; -- orphan low surrogate
+select json '{ "a":  "the Copyright \u00a9 sign" }' as correct_in_utf8;
+
+query T rowsort
+select json '{ "a":  "dollar \u0024 character" }' as correct_everywhere;
+----
+{ "a":  "dollar \u0024 character" }
+
+query T rowsort
+select json '{ "a":  "dollar \\u0024 character" }' as not_an_escape;
+----
+{ "a":  "dollar \\u0024 character" }
+
+query T rowsort
+select json '{ "a":  "null \u0000 escape" }' as not_unescaped;
+----
+{ "a":  "null \u0000 escape" }
+
+query T rowsort
+select json '{ "a":  "null \\u0000 escape" }' as not_an_escape;
+----
+{ "a":  "null \\u0000 escape" }
+
+query T rowsort
+select json '{ "a":  "the Copyright \u00a9 sign" }' ->> 'a' as correct_in_utf8;
+----
+the Copyright © sign
+
+query T rowsort
+select json '{ "a":  "dollar \u0024 character" }' ->> 'a' as correct_everywhere;
+----
+dollar $ character
+
+query T rowsort
+select json '{ "a":  "dollar \\u0024 character" }' ->> 'a' as not_an_escape;
+----
+dollar \u0024 character
+
+statement error
+select json '{ "a":  "null \u0000 escape" }' ->> 'a' as fails;
+
+statement ok
+select json '{ "a":  "null \\u0000 escape" }' ->> 'a' as not_an_escape;
+
+statement ok
+SELECT '"\u"'::jsonb;			-- ERROR, incomplete escape
+SELECT '"\u00"'::jsonb;			-- ERROR, incomplete escape
+SELECT '"\u000g"'::jsonb;		-- ERROR, g is not a hex digit
+SELECT '"\u0045"'::jsonb;		-- OK, legal escape
+SELECT '"\u0000"'::jsonb;		-- ERROR, we don't support U+0000
+SELECT octet_length('"\uaBcD"'::jsonb::text); -- OK, uppercase and lower case both OK
+SELECT octet_length((jsonb '{ "a":  "\ud83d\ude04\ud83d\udc36" }' -> 'a')::text) AS correct_in_utf8;
+
+statement ok
+SELECT jsonb '{ "a":  "\ud83d\ud83d" }' -> 'a'; -- 2 high surrogates in a row
+SELECT jsonb '{ "a":  "\ude04\ud83d" }' -> 'a'; -- surrogates in wrong order
+SELECT jsonb '{ "a":  "\ud83dX" }' -> 'a'; -- orphan high surrogate
+SELECT jsonb '{ "a":  "\ude04X" }' -> 'a'; -- orphan low surrogate
+SELECT jsonb '{ "a":  "the Copyright \u00a9 sign" }' as correct_in_utf8;
+
+query T rowsort
+SELECT jsonb '{ "a":  "dollar \u0024 character" }' as correct_everywhere;
+----
+{"a": "dollar $ character"}
+
+query T rowsort
+SELECT jsonb '{ "a":  "dollar \\u0024 character" }' as not_an_escape;
+----
+{"a": "dollar \\u0024 character"}
+
+statement error
+SELECT jsonb '{ "a":  "null \u0000 escape" }' as fails;
+
+statement ok
+SELECT jsonb '{ "a":  "null \\u0000 escape" }' as not_an_escape;
+
+query T rowsort
+SELECT jsonb '{ "a":  "the Copyright \u00a9 sign" }' ->> 'a' as correct_in_utf8;
+----
+the Copyright © sign
+
+query T rowsort
+SELECT jsonb '{ "a":  "dollar \u0024 character" }' ->> 'a' as correct_everywhere;
+----
+dollar $ character
+
+query T rowsort
+SELECT jsonb '{ "a":  "dollar \\u0024 character" }' ->> 'a' as not_an_escape;
+----
+dollar \u0024 character
+
+statement error
+SELECT jsonb '{ "a":  "null \u0000 escape" }' ->> 'a' as fails;
+
+statement ok
+SELECT jsonb '{ "a":  "null \\u0000 escape" }' ->> 'a' as not_an_escape;
+
+query TTTT rowsort
+select * from pg_input_error_info('{ "a":  "\ud83d\ude04\ud83d\udc36" }', 'jsonb');
+----
+			

@@ -1,0 +1,364 @@
+# Converted from PostgreSQL regress: select_distinct.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+query T rowsort
+SELECT DISTINCT two FROM onek ORDER BY 1;
+----
+0
+1
+
+query T rowsort
+SELECT DISTINCT ten FROM onek ORDER BY 1;
+----
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+
+query T rowsort
+SELECT DISTINCT string4 FROM onek ORDER BY 1;
+----
+AAAAxx
+HHHHxx
+OOOOxx
+VVVVxx
+
+query TTT rowsort
+SELECT DISTINCT two, string4, ten
+   FROM onek
+   ORDER BY two using <, string4 using <, ten using <;
+----
+0	AAAAxx	0
+0	AAAAxx	2
+0	AAAAxx	4
+0	AAAAxx	6
+0	AAAAxx	8
+0	HHHHxx	0
+0	HHHHxx	2
+0	HHHHxx	4
+0	HHHHxx	6
+0	HHHHxx	8
+0	OOOOxx	0
+0	OOOOxx	2
+0	OOOOxx	4
+0	OOOOxx	6
+0	OOOOxx	8
+0	VVVVxx	0
+0	VVVVxx	2
+0	VVVVxx	4
+0	VVVVxx	6
+0	VVVVxx	8
+1	AAAAxx	1
+1	AAAAxx	3
+1	AAAAxx	5
+1	AAAAxx	7
+1	AAAAxx	9
+1	HHHHxx	1
+1	HHHHxx	3
+1	HHHHxx	5
+1	HHHHxx	7
+1	HHHHxx	9
+1	OOOOxx	1
+1	OOOOxx	3
+1	OOOOxx	5
+1	OOOOxx	7
+1	OOOOxx	9
+1	VVVVxx	1
+1	VVVVxx	3
+1	VVVVxx	5
+1	VVVVxx	7
+1	VVVVxx	9
+
+query T rowsort
+SELECT DISTINCT p.age FROM person* p ORDER BY age using >;
+----
+98
+88
+78
+68
+60
+58
+50
+48
+40
+38
+34
+30
+28
+25
+24
+23
+20
+19
+18
+8
+
+statement ok
+EXPLAIN (VERBOSE, COSTS OFF)
+SELECT count(*) FROM
+  (SELECT DISTINCT two, four, two FROM tenk1) ss;
+
+query T rowsort
+SELECT count(*) FROM
+  (SELECT DISTINCT two, four, two FROM tenk1) ss;
+----
+4
+
+statement ok
+SET work_mem='64kB';
+
+statement ok
+SET enable_hashagg=FALSE;
+
+statement ok
+SET jit_above_cost=0;
+
+statement ok
+EXPLAIN (costs off)
+SELECT DISTINCT g%1000 FROM generate_series(0,9999) g;
+
+statement ok
+CREATE TABLE distinct_group_1 AS
+SELECT DISTINCT g%1000 FROM generate_series(0,9999) g;
+
+statement ok
+SET jit_above_cost TO DEFAULT;
+
+statement ok
+CREATE TABLE distinct_group_2 AS
+SELECT DISTINCT (g%1000)::text FROM generate_series(0,9999) g;
+
+statement ok
+SET enable_seqscan = 0;
+
+statement ok
+EXPLAIN (costs off)
+SELECT DISTINCT hundred, two FROM tenk1;
+
+statement ok
+RESET enable_seqscan;
+
+statement ok
+SET enable_hashagg=TRUE;
+
+statement ok
+SET enable_sort=FALSE;
+
+statement ok
+SET jit_above_cost=0;
+
+statement ok
+EXPLAIN (costs off)
+SELECT DISTINCT g%1000 FROM generate_series(0,9999) g;
+
+statement ok
+CREATE TABLE distinct_hash_1 AS
+SELECT DISTINCT g%1000 FROM generate_series(0,9999) g;
+
+statement ok
+SET jit_above_cost TO DEFAULT;
+
+statement ok
+CREATE TABLE distinct_hash_2 AS
+SELECT DISTINCT (g%1000)::text FROM generate_series(0,9999) g;
+
+statement ok
+SET enable_sort=TRUE;
+
+statement ok
+SET work_mem TO DEFAULT;
+
+statement ok
+(SELECT * FROM distinct_hash_1 EXCEPT SELECT * FROM distinct_group_1)
+  UNION ALL
+(SELECT * FROM distinct_group_1 EXCEPT SELECT * FROM distinct_hash_1);
+
+statement ok
+(SELECT * FROM distinct_hash_1 EXCEPT SELECT * FROM distinct_group_1)
+  UNION ALL
+(SELECT * FROM distinct_group_1 EXCEPT SELECT * FROM distinct_hash_1);
+
+statement ok
+DROP TABLE distinct_hash_1;
+
+statement ok
+DROP TABLE distinct_hash_2;
+
+statement ok
+DROP TABLE distinct_group_1;
+
+statement ok
+DROP TABLE distinct_group_2;
+
+statement ok
+SET parallel_tuple_cost=0;
+
+statement ok
+SET parallel_setup_cost=0;
+
+statement ok
+SET min_parallel_table_scan_size=0;
+
+statement ok
+SET max_parallel_workers_per_gather=2;
+
+statement ok
+EXPLAIN (costs off)
+SELECT DISTINCT four FROM tenk1;
+
+query T rowsort
+SELECT DISTINCT four FROM tenk1;
+----
+0
+1
+2
+3
+
+statement ok
+CREATE OR REPLACE FUNCTION distinct_func(a INT) RETURNS INT AS $$
+  BEGIN
+    RETURN a;
+
+statement ok
+$$ LANGUAGE plpgsql PARALLEL UNSAFE;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT DISTINCT distinct_func(1) FROM tenk1;
+
+statement ok
+CREATE OR REPLACE FUNCTION distinct_func(a INT) RETURNS INT AS $$
+  BEGIN
+    RETURN a;
+
+statement ok
+$$ LANGUAGE plpgsql PARALLEL SAFE;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT DISTINCT distinct_func(1) FROM tenk1;
+
+statement ok
+RESET max_parallel_workers_per_gather;
+
+statement ok
+RESET min_parallel_table_scan_size;
+
+statement ok
+RESET parallel_setup_cost;
+
+statement ok
+RESET parallel_tuple_cost;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT DISTINCT four FROM tenk1 WHERE four = 0;
+
+query T rowsort
+SELECT DISTINCT four FROM tenk1 WHERE four = 0;
+----
+0
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT DISTINCT four FROM tenk1 WHERE four = 0 AND two <> 0;
+
+statement ok
+SELECT DISTINCT four FROM tenk1 WHERE four = 0 AND two <> 0;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT DISTINCT four,1,2,3 FROM tenk1 WHERE four = 0;
+
+query TTTT rowsort
+SELECT DISTINCT four,1,2,3 FROM tenk1 WHERE four = 0;
+----
+0	1	2	3
+
+statement ok
+CREATE TEMP TABLE disttable (f1 integer);
+
+statement ok
+INSERT INTO DISTTABLE VALUES(1);
+
+statement ok
+INSERT INTO DISTTABLE VALUES(2);
+
+statement ok
+INSERT INTO DISTTABLE VALUES(3);
+
+statement ok
+INSERT INTO DISTTABLE VALUES(NULL);
+
+statement ok
+SELECT f1, f1 IS DISTINCT FROM 2 as "not 2" FROM disttable;
+
+query TT rowsort
+SELECT f1, f1 IS DISTINCT FROM NULL as "not null" FROM disttable;
+----
+1	t
+2	t
+3	t
+	f
+
+query TT rowsort
+SELECT f1, f1 IS DISTINCT FROM f1 as "false" FROM disttable;
+----
+1	f
+2	f
+3	f
+	f
+
+query TT rowsort
+SELECT f1, f1 IS DISTINCT FROM f1+1 as "not null" FROM disttable;
+----
+1	t
+2	t
+3	t
+	f
+
+query T rowsort
+SELECT 1 IS DISTINCT FROM 2 as "yes";
+----
+t
+
+query T rowsort
+SELECT 2 IS DISTINCT FROM 2 as "no";
+----
+f
+
+query T rowsort
+SELECT 2 IS DISTINCT FROM null as "yes";
+----
+t
+
+query T rowsort
+SELECT null IS DISTINCT FROM null as "no";
+----
+f
+
+query T rowsort
+SELECT 1 IS NOT DISTINCT FROM 2 as "no";
+----
+f
+
+query T rowsort
+SELECT 2 IS NOT DISTINCT FROM 2 as "yes";
+----
+t
+
+query T rowsort
+SELECT 2 IS NOT DISTINCT FROM null as "no";
+----
+f
+
+query T rowsort
+SELECT null IS NOT DISTINCT FROM null as "yes";
+----
+t

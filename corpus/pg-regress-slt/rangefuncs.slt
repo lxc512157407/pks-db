@@ -1,0 +1,1950 @@
+# Converted from PostgreSQL regress: rangefuncs.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TABLE rngfunc2(rngfuncid int, f2 int);
+
+statement ok
+INSERT INTO rngfunc2 VALUES(1, 11);
+
+statement ok
+INSERT INTO rngfunc2 VALUES(2, 22);
+
+statement ok
+INSERT INTO rngfunc2 VALUES(1, 111);
+
+statement ok
+select * from rngfunct(1) with ordinality as z(a,b,ord);
+
+statement ok
+select * from rngfunct(1) with ordinality as z(a,b,ord) where b > 100;   -- ordinal 2, not 1
+select a,b,ord from rngfunct(1) with ordinality as z(a,b,ord);
+
+query TT rowsort
+select a,ord from unnest(array['a','b']) with ordinality as z(a,ord);
+----
+a	1
+b	2
+
+query TT rowsort
+select * from unnest(array['a','b']) with ordinality as z(a,ord);
+----
+a	1
+b	2
+
+query TT rowsort
+select a,ord from unnest(array[1.0::float8]) with ordinality as z(a,ord);
+----
+1	1
+
+query TT rowsort
+select * from unnest(array[1.0::float8]) with ordinality as z(a,ord);
+----
+1	1
+
+query T rowsort
+select row_to_json(s.*) from generate_series(11,14) with ordinality s;
+----
+{"s":11,"ordinality":1}
+{"s":12,"ordinality":2}
+{"s":13,"ordinality":3}
+{"s":14,"ordinality":4}
+
+statement ok
+create temporary view vw_ord as select * from (values (1)) v(n) join rngfunct(1) with ordinality as z(a,b,ord) on (n=ord);
+
+statement ok
+select * from vw_ord;
+
+query T rowsort
+select definition from pg_views where viewname='vw_ord';
+----
+SELECT v.n,                                                           +
+z.a,                                                               +
+z.b,                                                               +
+z.ord                                                              +
+FROM (( VALUES (1)) v(n)                                            +
+JOIN rngfunct(1) WITH ORDINALITY z(a, b, ord) ON ((v.n = z.ord)));
+
+statement ok
+drop view vw_ord;
+
+statement ok
+select * from rows from(rngfunct(1),rngfunct(2)) with ordinality as z(a,b,c,d,ord);
+
+statement ok
+create temporary view vw_ord as select * from (values (1)) v(n) join rows from(rngfunct(1),rngfunct(2)) with ordinality as z(a,b,c,d,ord) on (n=ord);
+
+statement ok
+select * from vw_ord;
+
+query T rowsort
+select definition from pg_views where viewname='vw_ord';
+----
+SELECT v.n,                                                           +
+z.a,                                                               +
+z.b,                                                               +
+z.ord                                                              +
+FROM (( VALUES (1)) v(n)                                            +
+JOIN rngfunct(1) WITH ORDINALITY z(a, b, ord) ON ((v.n = z.ord)));
+
+statement ok
+drop view vw_ord;
+
+statement ok
+select * from unnest(array[10,20],array['foo','bar'],array[1.0]);
+
+query TTTT rowsort
+select * from unnest(array[10,20],array['foo','bar'],array[1.0]) with ordinality as z(a,b,c,ord);
+----
+10	foo	1.0	1
+20	bar		2
+
+query TTTT rowsort
+select * from rows from(unnest(array[10,20],array['foo','bar'],array[1.0])) with ordinality as z(a,b,c,ord);
+----
+10	foo	1.0	1
+20	bar		2
+
+query TTTT rowsort
+select * from rows from(unnest(array[10,20],array['foo','bar']), generate_series(101,102)) with ordinality as z(a,b,c,ord);
+----
+10	foo	101	1
+20	bar	102	2
+
+statement ok
+create temporary view vw_ord as select * from unnest(array[10,20],array['foo','bar'],array[1.0]) as z(a,b,c);
+
+statement ok
+select * from vw_ord;
+
+query T rowsort
+select definition from pg_views where viewname='vw_ord';
+----
+SELECT v.n,                                                           +
+z.a,                                                               +
+z.b,                                                               +
+z.ord                                                              +
+FROM (( VALUES (1)) v(n)                                            +
+JOIN rngfunct(1) WITH ORDINALITY z(a, b, ord) ON ((v.n = z.ord)));
+
+statement ok
+drop view vw_ord;
+
+statement ok
+create temporary view vw_ord as select * from rows from(unnest(array[10,20],array['foo','bar'],array[1.0])) as z(a,b,c);
+
+statement ok
+select * from vw_ord;
+
+query T rowsort
+select definition from pg_views where viewname='vw_ord';
+----
+SELECT v.n,                                                           +
+z.a,                                                               +
+z.b,                                                               +
+z.ord                                                              +
+FROM (( VALUES (1)) v(n)                                            +
+JOIN rngfunct(1) WITH ORDINALITY z(a, b, ord) ON ((v.n = z.ord)));
+
+statement ok
+drop view vw_ord;
+
+statement ok
+create temporary view vw_ord as select * from rows from(unnest(array[10,20],array['foo','bar']), generate_series(1,2)) as z(a,b,c);
+
+statement ok
+select * from vw_ord;
+
+query T rowsort
+select definition from pg_views where viewname='vw_ord';
+----
+SELECT v.n,                                                           +
+z.a,                                                               +
+z.b,                                                               +
+z.ord                                                              +
+FROM (( VALUES (1)) v(n)                                            +
+JOIN rngfunct(1) WITH ORDINALITY z(a, b, ord) ON ((v.n = z.ord)));
+
+statement ok
+drop view vw_ord;
+
+statement ok
+declare rf_cur scroll cursor for select * from rows from(generate_series(1,5),generate_series(1,2)) with ordinality as g(i,j,o);
+
+statement ok
+fetch all from rf_cur;
+
+statement ok
+fetch backward all from rf_cur;
+
+statement ok
+fetch all from rf_cur;
+
+statement ok
+fetch next from rf_cur;
+
+statement ok
+fetch next from rf_cur;
+
+statement ok
+fetch prior from rf_cur;
+
+statement ok
+fetch absolute 1 from rf_cur;
+
+statement ok
+fetch next from rf_cur;
+
+statement ok
+fetch next from rf_cur;
+
+statement ok
+fetch next from rf_cur;
+
+statement ok
+fetch prior from rf_cur;
+
+statement ok
+fetch prior from rf_cur;
+
+statement ok
+fetch prior from rf_cur;
+
+statement ok
+select * from rngfunc2, rngfunct(rngfunc2.rngfuncid) z where rngfunc2.f2 = z.f2;
+
+query TTTTT rowsort
+select * from rngfunc2, rngfunct(rngfunc2.rngfuncid) with ordinality as z(rngfuncid,f2,ord) where rngfunc2.f2 = z.f2;
+----
+1	11	1	11	1
+2	22	2	22	1
+1	111	1	111	2
+
+query TT rowsort
+select * from rngfunc2 where f2 in (select f2 from rngfunct(rngfunc2.rngfuncid) z where z.rngfuncid = rngfunc2.rngfuncid) ORDER BY 1,2;
+----
+1	11
+1	111
+2	22
+
+query TT rowsort
+select * from rngfunc2 where f2 in (select f2 from rngfunct(1) z where z.rngfuncid = rngfunc2.rngfuncid) ORDER BY 1,2;
+----
+1	11
+1	111
+
+query TT rowsort
+select * from rngfunc2 where f2 in (select f2 from rngfunct(rngfunc2.rngfuncid) z where z.rngfuncid = 1) ORDER BY 1,2;
+----
+1	11
+1	111
+
+query TT rowsort
+select rngfunct.rngfuncid, rngfunct.f2 from rngfunct(sin(pi()/2)::int) ORDER BY 1,2;
+----
+1	11
+1	111
+
+statement ok
+CREATE TABLE rngfunc (rngfuncid int, rngfuncsubid int, rngfuncname text, primary key(rngfuncid,rngfuncsubid));
+
+statement ok
+INSERT INTO rngfunc VALUES(1,1,'Joe');
+
+statement ok
+INSERT INTO rngfunc VALUES(1,2,'Ed');
+
+statement ok
+INSERT INTO rngfunc VALUES(2,1,'Mary');
+
+statement ok
+SELECT * FROM getrngfunc1(1) AS t1;
+
+query TT rowsort
+SELECT * FROM getrngfunc1(1) WITH ORDINALITY AS t1(v,o);
+----
+1	1
+
+statement ok
+CREATE VIEW vw_getrngfunc AS SELECT * FROM getrngfunc1(1);
+
+statement ok
+SELECT * FROM vw_getrngfunc;
+
+statement ok
+DROP VIEW vw_getrngfunc;
+
+statement ok
+CREATE VIEW vw_getrngfunc AS SELECT * FROM getrngfunc1(1) WITH ORDINALITY as t1(v,o);
+
+statement ok
+SELECT * FROM vw_getrngfunc;
+
+statement ok
+DROP VIEW vw_getrngfunc;
+
+statement ok
+SELECT * FROM getrngfunc2(1) AS t1;
+
+query TT rowsort
+SELECT * FROM getrngfunc2(1) WITH ORDINALITY AS t1(v,o);
+----
+1	1
+1	2
+
+statement ok
+CREATE VIEW vw_getrngfunc AS SELECT * FROM getrngfunc2(1);
+
+statement ok
+SELECT * FROM vw_getrngfunc;
+
+statement ok
+DROP VIEW vw_getrngfunc;
+
+statement ok
+CREATE VIEW vw_getrngfunc AS SELECT * FROM getrngfunc2(1) WITH ORDINALITY AS t1(v,o);
+
+statement ok
+SELECT * FROM vw_getrngfunc;
+
+statement ok
+DROP VIEW vw_getrngfunc;
+
+statement ok
+SELECT * FROM getrngfunc3(1) AS t1;
+
+query TT rowsort
+SELECT * FROM getrngfunc3(1) WITH ORDINALITY AS t1(v,o);
+----
+Joe	1
+Ed	2
+
+statement ok
+CREATE VIEW vw_getrngfunc AS SELECT * FROM getrngfunc3(1);
+
+statement ok
+SELECT * FROM vw_getrngfunc;
+
+statement ok
+DROP VIEW vw_getrngfunc;
+
+statement ok
+CREATE VIEW vw_getrngfunc AS SELECT * FROM getrngfunc3(1) WITH ORDINALITY AS t1(v,o);
+
+statement ok
+SELECT * FROM vw_getrngfunc;
+
+statement ok
+DROP VIEW vw_getrngfunc;
+
+statement ok
+SELECT * FROM getrngfunc4(1) AS t1;
+
+query TTTT rowsort
+SELECT * FROM getrngfunc4(1) WITH ORDINALITY AS t1(a,b,c,o);
+----
+1	1	Joe	1
+
+statement ok
+CREATE VIEW vw_getrngfunc AS SELECT * FROM getrngfunc4(1);
+
+statement ok
+SELECT * FROM vw_getrngfunc;
+
+statement ok
+DROP VIEW vw_getrngfunc;
+
+statement ok
+CREATE VIEW vw_getrngfunc AS SELECT * FROM getrngfunc4(1) WITH ORDINALITY AS t1(a,b,c,o);
+
+statement ok
+SELECT * FROM vw_getrngfunc;
+
+statement ok
+DROP VIEW vw_getrngfunc;
+
+statement ok
+SELECT * FROM getrngfunc5(1) AS t1;
+
+query TTTT rowsort
+SELECT * FROM getrngfunc5(1) WITH ORDINALITY AS t1(a,b,c,o);
+----
+1	1	Joe	1
+1	2	Ed	2
+
+statement ok
+CREATE VIEW vw_getrngfunc AS SELECT * FROM getrngfunc5(1);
+
+statement ok
+SELECT * FROM vw_getrngfunc;
+
+statement ok
+DROP VIEW vw_getrngfunc;
+
+statement ok
+CREATE VIEW vw_getrngfunc AS SELECT * FROM getrngfunc5(1) WITH ORDINALITY AS t1(a,b,c,o);
+
+statement ok
+SELECT * FROM vw_getrngfunc;
+
+statement ok
+DROP VIEW vw_getrngfunc;
+
+statement ok
+SELECT * FROM getrngfunc6(1) AS t1(rngfuncid int, rngfuncsubid int, rngfuncname text);
+
+query TTTT rowsort
+SELECT * FROM ROWS FROM( getrngfunc6(1) AS (rngfuncid int, rngfuncsubid int, rngfuncname text) ) WITH ORDINALITY;
+----
+1	1	Joe	1
+
+statement ok
+CREATE VIEW vw_getrngfunc AS SELECT * FROM getrngfunc6(1) AS
+(rngfuncid int, rngfuncsubid int, rngfuncname text);
+
+statement ok
+SELECT * FROM vw_getrngfunc;
+
+statement ok
+DROP VIEW vw_getrngfunc;
+
+statement ok
+CREATE VIEW vw_getrngfunc AS
+  SELECT * FROM ROWS FROM( getrngfunc6(1) AS (rngfuncid int, rngfuncsubid int, rngfuncname text) )
+                WITH ORDINALITY;
+
+statement ok
+SELECT * FROM vw_getrngfunc;
+
+statement ok
+DROP VIEW vw_getrngfunc;
+
+statement ok
+SELECT * FROM getrngfunc7(1) AS t1(rngfuncid int, rngfuncsubid int, rngfuncname text);
+
+query TTTT rowsort
+SELECT * FROM ROWS FROM( getrngfunc7(1) AS (rngfuncid int, rngfuncsubid int, rngfuncname text) ) WITH ORDINALITY;
+----
+1	1	Joe	1
+1	2	Ed	2
+
+statement ok
+CREATE VIEW vw_getrngfunc AS SELECT * FROM getrngfunc7(1) AS
+(rngfuncid int, rngfuncsubid int, rngfuncname text);
+
+statement ok
+SELECT * FROM vw_getrngfunc;
+
+statement ok
+DROP VIEW vw_getrngfunc;
+
+statement ok
+CREATE VIEW vw_getrngfunc AS
+  SELECT * FROM ROWS FROM( getrngfunc7(1) AS (rngfuncid int, rngfuncsubid int, rngfuncname text) )
+                WITH ORDINALITY;
+
+statement ok
+SELECT * FROM vw_getrngfunc;
+
+statement ok
+DROP VIEW vw_getrngfunc;
+
+statement ok
+SELECT * FROM getrngfunc8(1) AS t1;
+
+query TT rowsort
+SELECT * FROM getrngfunc8(1) WITH ORDINALITY AS t1(v,o);
+----
+1	1
+
+statement ok
+CREATE VIEW vw_getrngfunc AS SELECT * FROM getrngfunc8(1);
+
+statement ok
+SELECT * FROM vw_getrngfunc;
+
+statement ok
+DROP VIEW vw_getrngfunc;
+
+statement ok
+CREATE VIEW vw_getrngfunc AS SELECT * FROM getrngfunc8(1) WITH ORDINALITY AS t1(v,o);
+
+statement ok
+SELECT * FROM vw_getrngfunc;
+
+statement ok
+DROP VIEW vw_getrngfunc;
+
+statement ok
+SELECT * FROM getrngfunc9(1) AS t1;
+
+query TTTT rowsort
+SELECT * FROM getrngfunc9(1) WITH ORDINALITY AS t1(a,b,c,o);
+----
+1	1	Joe	1
+
+statement ok
+CREATE VIEW vw_getrngfunc AS SELECT * FROM getrngfunc9(1);
+
+statement ok
+SELECT * FROM vw_getrngfunc;
+
+statement ok
+DROP VIEW vw_getrngfunc;
+
+statement ok
+CREATE VIEW vw_getrngfunc AS SELECT * FROM getrngfunc9(1) WITH ORDINALITY AS t1(a,b,c,o);
+
+statement ok
+SELECT * FROM vw_getrngfunc;
+
+statement ok
+DROP VIEW vw_getrngfunc;
+
+statement ok
+select * from rows from(getrngfunc1(1),getrngfunc2(1),getrngfunc3(1),getrngfunc4(1),getrngfunc5(1),
+                    getrngfunc6(1) AS (rngfuncid int, rngfuncsubid int, rngfuncname text),
+                    getrngfunc7(1) AS (rngfuncid int, rngfuncsubid int, rngfuncname text),
+                    getrngfunc8(1),getrngfunc9(1))
+              with ordinality as t1(a,b,c,d,e,f,g,h,i,j,k,l,m,o,p,q,r,s,t,u);
+
+query TTTTTTTTTTTTTTTTTTTT rowsort
+select * from rows from(getrngfunc9(1),getrngfunc8(1),
+                    getrngfunc7(1) AS (rngfuncid int, rngfuncsubid int, rngfuncname text),
+                    getrngfunc6(1) AS (rngfuncid int, rngfuncsubid int, rngfuncname text),
+                    getrngfunc5(1),getrngfunc4(1),getrngfunc3(1),getrngfunc2(1),getrngfunc1(1))
+              with ordinality as t1(a,b,c,d,e,f,g,h,i,j,k,l,m,o,p,q,r,s,t,u);
+----
+1	1	Joe	1	1	1	Joe	1	1	Joe	1	1	Joe	1	1	Joe	Joe	1	1	1
+				1	2	Ed				1	2	Ed				Ed	1		2
+
+statement ok
+create temporary view vw_rngfunc as
+  select * from rows from(getrngfunc9(1),
+                      getrngfunc7(1) AS (rngfuncid int, rngfuncsubid int, rngfuncname text),
+                      getrngfunc1(1))
+                with ordinality as t1(a,b,c,d,e,f,g,n);
+
+statement ok
+select * from vw_rngfunc;
+
+query T rowsort
+select pg_get_viewdef('vw_rngfunc');
+----
+SELECT a,                                                                                                                                                                  +
+b,                                                                                                                                                                      +
+c,                                                                                                                                                                      +
+d,                                                                                                                                                                      +
+e,                                                                                                                                                                      +
+f,                                                                                                                                                                      +
+g,                                                                                                                                                                      +
+n                                                                                                                                                                       +
+FROM ROWS FROM(getrngfunc9(1), getrngfunc7(1) AS (rngfuncid integer, rngfuncsubid integer, rngfuncname text), getrngfunc1(1)) WITH ORDINALITY t1(a, b, c, d, e, f, g, n);
+
+statement ok
+drop view vw_rngfunc;
+
+statement ok
+DROP TABLE rngfunc2;
+
+statement ok
+DROP TABLE rngfunc;
+
+statement ok
+CREATE TEMPORARY SEQUENCE rngfunc_rescan_seq1;
+
+statement ok
+CREATE TEMPORARY SEQUENCE rngfunc_rescan_seq2;
+
+query TT rowsort
+SELECT setval('rngfunc_rescan_seq1',1,false),setval('rngfunc_rescan_seq2',1,false);
+----
+1	1
+
+query TTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r) LEFT JOIN rngfunc_sql(11,13) ON (r+i)<100;
+----
+1	11	1
+1	12	2
+1	13	3
+2	11	1
+2	12	2
+2	13	3
+3	11	1
+3	12	2
+3	13	3
+
+query TT rowsort
+SELECT setval('rngfunc_rescan_seq1',1,false),setval('rngfunc_rescan_seq2',1,false);
+----
+1	1
+
+query TTTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r) LEFT JOIN rngfunc_sql(11,13) WITH ORDINALITY AS f(i,s,o) ON (r+i)<100;
+----
+1	11	1	1
+1	12	2	2
+1	13	3	3
+2	11	1	1
+2	12	2	2
+2	13	3	3
+3	11	1	1
+3	12	2	2
+3	13	3	3
+
+query TT rowsort
+SELECT setval('rngfunc_rescan_seq1',1,false),setval('rngfunc_rescan_seq2',1,false);
+----
+1	1
+
+query TTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r) LEFT JOIN rngfunc_mat(11,13) ON (r+i)<100;
+----
+1	11	1
+1	12	2
+1	13	3
+2	11	1
+2	12	2
+2	13	3
+3	11	1
+3	12	2
+3	13	3
+
+query TT rowsort
+SELECT setval('rngfunc_rescan_seq1',1,false),setval('rngfunc_rescan_seq2',1,false);
+----
+1	1
+
+query TTTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r) LEFT JOIN rngfunc_mat(11,13) WITH ORDINALITY AS f(i,s,o) ON (r+i)<100;
+----
+1	11	1	1
+1	12	2	2
+1	13	3	3
+2	11	1	1
+2	12	2	2
+2	13	3	3
+3	11	1	1
+3	12	2	2
+3	13	3	3
+
+query TT rowsort
+SELECT setval('rngfunc_rescan_seq1',1,false),setval('rngfunc_rescan_seq2',1,false);
+----
+1	1
+
+query TTTTTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r) LEFT JOIN ROWS FROM( rngfunc_sql(11,13), rngfunc_mat(11,13) ) WITH ORDINALITY AS f(i1,s1,i2,s2,o) ON (r+i1+i2)<100;
+----
+1	11	1	11	1	1
+1	12	2	12	2	2
+1	13	3	13	3	3
+2	11	1	11	1	1
+2	12	2	12	2	2
+2	13	3	13	3	3
+3	11	1	11	1	1
+3	12	2	12	2	2
+3	13	3	13	3	3
+
+query TT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r) LEFT JOIN generate_series(11,13) f(i) ON (r+i)<100;
+----
+1	11
+1	12
+1	13
+2	11
+2	12
+2	13
+3	11
+3	12
+3	13
+
+query TTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r) LEFT JOIN generate_series(11,13) WITH ORDINALITY AS f(i,o) ON (r+i)<100;
+----
+1	11	1
+1	12	2
+1	13	3
+2	11	1
+2	12	2
+2	13	3
+3	11	1
+3	12	2
+3	13	3
+
+query TT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r) LEFT JOIN unnest(array[10,20,30]) f(i) ON (r+i)<100;
+----
+1	10
+1	20
+1	30
+2	10
+2	20
+2	30
+3	10
+3	20
+3	30
+
+query TTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r) LEFT JOIN unnest(array[10,20,30]) WITH ORDINALITY AS f(i,o) ON (r+i)<100;
+----
+1	10	1
+1	20	2
+1	30	3
+2	10	1
+2	20	2
+2	30	3
+3	10	1
+3	20	2
+3	30	3
+
+query TT rowsort
+SELECT setval('rngfunc_rescan_seq1',1,false),setval('rngfunc_rescan_seq2',1,false);
+----
+1	1
+
+query TTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r), rngfunc_sql(10+r,13);
+----
+1	11	1
+1	12	2
+1	13	3
+2	12	4
+2	13	5
+3	13	6
+
+query TT rowsort
+SELECT setval('rngfunc_rescan_seq1',1,false),setval('rngfunc_rescan_seq2',1,false);
+----
+1	1
+
+query TTTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r), rngfunc_sql(10+r,13) WITH ORDINALITY AS f(i,s,o);
+----
+1	11	1	1
+1	12	2	2
+1	13	3	3
+2	12	4	1
+2	13	5	2
+3	13	6	1
+
+query TT rowsort
+SELECT setval('rngfunc_rescan_seq1',1,false),setval('rngfunc_rescan_seq2',1,false);
+----
+1	1
+
+query TTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r), rngfunc_sql(11,10+r);
+----
+1	11	1
+2	11	2
+2	12	3
+3	11	4
+3	12	5
+3	13	6
+
+query TT rowsort
+SELECT setval('rngfunc_rescan_seq1',1,false),setval('rngfunc_rescan_seq2',1,false);
+----
+1	1
+
+query TTTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r), rngfunc_sql(11,10+r) WITH ORDINALITY AS f(i,s,o);
+----
+1	11	1	1
+2	11	2	1
+2	12	3	2
+3	11	4	1
+3	12	5	2
+3	13	6	3
+
+query TT rowsort
+SELECT setval('rngfunc_rescan_seq1',1,false),setval('rngfunc_rescan_seq2',1,false);
+----
+1	1
+
+query TTTT rowsort
+SELECT * FROM (VALUES (11,12),(13,15),(16,20)) v(r1,r2), rngfunc_sql(r1,r2);
+----
+11	12	11	1
+11	12	12	2
+13	15	13	3
+13	15	14	4
+13	15	15	5
+16	20	16	6
+16	20	17	7
+16	20	18	8
+16	20	19	9
+16	20	20	10
+
+query TT rowsort
+SELECT setval('rngfunc_rescan_seq1',1,false),setval('rngfunc_rescan_seq2',1,false);
+----
+1	1
+
+query TTTTT rowsort
+SELECT * FROM (VALUES (11,12),(13,15),(16,20)) v(r1,r2), rngfunc_sql(r1,r2) WITH ORDINALITY AS f(i,s,o);
+----
+11	12	11	1	1
+11	12	12	2	2
+13	15	13	3	1
+13	15	14	4	2
+13	15	15	5	3
+16	20	16	6	1
+16	20	17	7	2
+16	20	18	8	3
+16	20	19	9	4
+16	20	20	10	5
+
+query TT rowsort
+SELECT setval('rngfunc_rescan_seq1',1,false),setval('rngfunc_rescan_seq2',1,false);
+----
+1	1
+
+query TTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r), rngfunc_mat(10+r,13);
+----
+1	11	1
+1	12	2
+1	13	3
+2	12	4
+2	13	5
+3	13	6
+
+query TT rowsort
+SELECT setval('rngfunc_rescan_seq1',1,false),setval('rngfunc_rescan_seq2',1,false);
+----
+1	1
+
+query TTTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r), rngfunc_mat(10+r,13) WITH ORDINALITY AS f(i,s,o);
+----
+1	11	1	1
+1	12	2	2
+1	13	3	3
+2	12	4	1
+2	13	5	2
+3	13	6	1
+
+query TT rowsort
+SELECT setval('rngfunc_rescan_seq1',1,false),setval('rngfunc_rescan_seq2',1,false);
+----
+1	1
+
+query TTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r), rngfunc_mat(11,10+r);
+----
+1	11	1
+2	11	2
+2	12	3
+3	11	4
+3	12	5
+3	13	6
+
+query TT rowsort
+SELECT setval('rngfunc_rescan_seq1',1,false),setval('rngfunc_rescan_seq2',1,false);
+----
+1	1
+
+query TTTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r), rngfunc_mat(11,10+r) WITH ORDINALITY AS f(i,s,o);
+----
+1	11	1	1
+2	11	2	1
+2	12	3	2
+3	11	4	1
+3	12	5	2
+3	13	6	3
+
+query TT rowsort
+SELECT setval('rngfunc_rescan_seq1',1,false),setval('rngfunc_rescan_seq2',1,false);
+----
+1	1
+
+query TTTT rowsort
+SELECT * FROM (VALUES (11,12),(13,15),(16,20)) v(r1,r2), rngfunc_mat(r1,r2);
+----
+11	12	11	1
+11	12	12	2
+13	15	13	3
+13	15	14	4
+13	15	15	5
+16	20	16	6
+16	20	17	7
+16	20	18	8
+16	20	19	9
+16	20	20	10
+
+query TT rowsort
+SELECT setval('rngfunc_rescan_seq1',1,false),setval('rngfunc_rescan_seq2',1,false);
+----
+1	1
+
+query TTTTT rowsort
+SELECT * FROM (VALUES (11,12),(13,15),(16,20)) v(r1,r2), rngfunc_mat(r1,r2) WITH ORDINALITY AS f(i,s,o);
+----
+11	12	11	1	1
+11	12	12	2	2
+13	15	13	3	1
+13	15	14	4	2
+13	15	15	5	3
+16	20	16	6	1
+16	20	17	7	2
+16	20	18	8	3
+16	20	19	9	4
+16	20	20	10	5
+
+query TT rowsort
+SELECT setval('rngfunc_rescan_seq1',1,false),setval('rngfunc_rescan_seq2',1,false);
+----
+1	1
+
+query TTTTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r), ROWS FROM( rngfunc_sql(11,11), rngfunc_mat(10+r,13) );
+----
+1	11	1	11	1
+1			12	2
+1			13	3
+2	11	1	12	4
+2			13	5
+3	11	1	13	6
+
+query TT rowsort
+SELECT setval('rngfunc_rescan_seq1',1,false),setval('rngfunc_rescan_seq2',1,false);
+----
+1	1
+
+query TTTTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r), ROWS FROM( rngfunc_sql(10+r,13), rngfunc_mat(11,11) );
+----
+1	11	1	11	1
+1	12	2		
+1	13	3		
+2	12	4	11	1
+2	13	5		
+3	13	6	11	1
+
+query TT rowsort
+SELECT setval('rngfunc_rescan_seq1',1,false),setval('rngfunc_rescan_seq2',1,false);
+----
+1	1
+
+query TTTTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r), ROWS FROM( rngfunc_sql(10+r,13), rngfunc_mat(10+r,13) );
+----
+1	11	1	11	1
+1	12	2	12	2
+1	13	3	13	3
+2	12	4	12	4
+2	13	5	13	5
+3	13	6	13	6
+
+query TT rowsort
+SELECT setval('rngfunc_rescan_seq1',1,false),setval('rngfunc_rescan_seq2',1,false);
+----
+1	1
+
+query TTTTTT rowsort
+SELECT * FROM generate_series(1,2) r1, generate_series(r1,3) r2, ROWS FROM( rngfunc_sql(10+r1,13), rngfunc_mat(10+r2,13) );
+----
+1	1	11	1	11	1
+1	1	12	2	12	2
+1	1	13	3	13	3
+1	2	11	4	12	4
+1	2	12	5	13	5
+1	2	13	6		
+1	3	11	7	13	6
+1	3	12	8		
+1	3	13	9		
+2	2	12	10	12	7
+2	2	13	11	13	8
+2	3	12	12	13	9
+2	3	13	13		
+
+query TT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r), generate_series(10+r,20-r) f(i);
+----
+1	11
+1	12
+1	13
+1	14
+1	15
+1	16
+1	17
+1	18
+1	19
+2	12
+2	13
+2	14
+2	15
+2	16
+2	17
+2	18
+3	13
+3	14
+3	15
+3	16
+3	17
+
+query TTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r), generate_series(10+r,20-r) WITH ORDINALITY AS f(i,o);
+----
+1	11	1
+1	12	2
+1	13	3
+1	14	4
+1	15	5
+1	16	6
+1	17	7
+1	18	8
+1	19	9
+2	12	1
+2	13	2
+2	14	3
+2	15	4
+2	16	5
+2	17	6
+2	18	7
+3	13	1
+3	14	2
+3	15	3
+3	16	4
+3	17	5
+
+query TT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r), unnest(array[r*10,r*20,r*30]) f(i);
+----
+1	10
+1	20
+1	30
+2	20
+2	40
+2	60
+3	30
+3	60
+3	90
+
+query TTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v(r), unnest(array[r*10,r*20,r*30]) WITH ORDINALITY AS f(i,o);
+----
+1	10	1
+1	20	2
+1	30	3
+2	20	1
+2	40	2
+2	60	3
+3	30	1
+3	60	2
+3	90	3
+
+query TTTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v1(r1),
+              LATERAL (SELECT r1, * FROM (VALUES (10),(20),(30)) v2(r2)
+                                         LEFT JOIN generate_series(21,23) f(i) ON ((r2+i)<100) OFFSET 0) s1;
+----
+1	1	10	21
+1	1	10	22
+1	1	10	23
+1	1	20	21
+1	1	20	22
+1	1	20	23
+1	1	30	21
+1	1	30	22
+1	1	30	23
+2	2	10	21
+2	2	10	22
+2	2	10	23
+2	2	20	21
+2	2	20	22
+2	2	20	23
+2	2	30	21
+2	2	30	22
+2	2	30	23
+3	3	10	21
+3	3	10	22
+3	3	10	23
+3	3	20	21
+3	3	20	22
+3	3	20	23
+3	3	30	21
+3	3	30	22
+3	3	30	23
+
+query TTTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v1(r1),
+              LATERAL (SELECT r1, * FROM (VALUES (10),(20),(30)) v2(r2)
+                                         LEFT JOIN generate_series(20+r1,23) f(i) ON ((r2+i)<100) OFFSET 0) s1;
+----
+1	1	10	21
+1	1	10	22
+1	1	10	23
+1	1	20	21
+1	1	20	22
+1	1	20	23
+1	1	30	21
+1	1	30	22
+1	1	30	23
+2	2	10	22
+2	2	10	23
+2	2	20	22
+2	2	20	23
+2	2	30	22
+2	2	30	23
+3	3	10	23
+3	3	20	23
+3	3	30	23
+
+query TTTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v1(r1),
+              LATERAL (SELECT r1, * FROM (VALUES (10),(20),(30)) v2(r2)
+                                         LEFT JOIN generate_series(r2,r2+3) f(i) ON ((r2+i)<100) OFFSET 0) s1;
+----
+1	1	10	10
+1	1	10	11
+1	1	10	12
+1	1	10	13
+1	1	20	20
+1	1	20	21
+1	1	20	22
+1	1	20	23
+1	1	30	30
+1	1	30	31
+1	1	30	32
+1	1	30	33
+2	2	10	10
+2	2	10	11
+2	2	10	12
+2	2	10	13
+2	2	20	20
+2	2	20	21
+2	2	20	22
+2	2	20	23
+2	2	30	30
+2	2	30	31
+2	2	30	32
+2	2	30	33
+3	3	10	10
+3	3	10	11
+3	3	10	12
+3	3	10	13
+3	3	20	20
+3	3	20	21
+3	3	20	22
+3	3	20	23
+3	3	30	30
+3	3	30	31
+3	3	30	32
+3	3	30	33
+
+query TTTT rowsort
+SELECT * FROM (VALUES (1),(2),(3)) v1(r1),
+              LATERAL (SELECT r1, * FROM (VALUES (10),(20),(30)) v2(r2)
+                                         LEFT JOIN generate_series(r1,2+r2/5) f(i) ON ((r2+i)<100) OFFSET 0) s1;
+----
+1	1	10	1
+1	1	10	2
+1	1	10	3
+1	1	10	4
+1	1	20	1
+1	1	20	2
+1	1	20	3
+1	1	20	4
+1	1	20	5
+1	1	20	6
+1	1	30	1
+1	1	30	2
+1	1	30	3
+1	1	30	4
+1	1	30	5
+1	1	30	6
+1	1	30	7
+1	1	30	8
+2	2	10	2
+2	2	10	3
+2	2	10	4
+2	2	20	2
+2	2	20	3
+2	2	20	4
+2	2	20	5
+2	2	20	6
+2	2	30	2
+2	2	30	3
+2	2	30	4
+2	2	30	5
+2	2	30	6
+2	2	30	7
+2	2	30	8
+3	3	10	3
+3	3	10	4
+3	3	20	3
+3	3	20	4
+3	3	20	5
+3	3	20	6
+3	3	30	3
+3	3	30	4
+3	3	30	5
+3	3	30	6
+3	3	30	7
+3	3	30	8
+
+query TTTTT rowsort
+SELECT *
+FROM (VALUES (1),(2)) v1(r1)
+    LEFT JOIN LATERAL (
+        SELECT *
+        FROM generate_series(1, v1.r1) AS gs1
+        LEFT JOIN LATERAL (
+            SELECT *
+            FROM generate_series(1, gs1) AS gs2
+            LEFT JOIN generate_series(1, gs2) AS gs3 ON TRUE
+        ) AS ss1 ON TRUE
+        FULL JOIN generate_series(1, v1.r1) AS gs4 ON FALSE
+    ) AS ss0 ON TRUE;
+----
+1				1
+1	1	1	1	
+2				1
+2				2
+2	1	1	1	
+2	2	1	1	
+2	2	2	1	
+2	2	2	2	
+
+statement ok
+DROP SEQUENCE rngfunc_rescan_seq1;
+
+statement ok
+DROP SEQUENCE rngfunc_rescan_seq2;
+
+statement ok
+AS 'select $1+1' LANGUAGE sql;
+
+statement ok
+SELECT rngfunc(42);
+
+query T rowsort
+SELECT * FROM rngfunc(42);
+----
+43
+
+query T rowsort
+SELECT * FROM rngfunc(42) AS p(x);
+----
+43
+
+statement ok
+CREATE OR REPLACE FUNCTION rngfunc(in f1 int, out f2 int) RETURNS int
+AS 'select $1+1' LANGUAGE sql;
+
+statement ok
+CREATE OR REPLACE FUNCTION rngfunc(in f1 int, out f2 int) RETURNS float
+AS 'select $1+1' LANGUAGE sql;
+
+statement error
+CREATE OR REPLACE FUNCTION rngfunc(in f1 int, out f2 int, out f3 text) RETURNS int
+AS 'select $1+1' LANGUAGE sql;
+
+statement error
+CREATE OR REPLACE FUNCTION rngfunc(in f1 int, out f2 int, out f3 text)
+RETURNS record
+AS 'select $1+1' LANGUAGE sql;
+
+statement ok
+CREATE OR REPLACE FUNCTION rngfuncr(in f1 int, out f2 int, out text)
+AS $$select $1-1, $1::text || 'z'$$ LANGUAGE sql;
+
+statement ok
+SELECT f1, rngfuncr(f1) FROM int4_tbl;
+
+query TT rowsort
+SELECT * FROM rngfuncr(42);
+----
+41	42z
+
+query TT rowsort
+SELECT * FROM rngfuncr(42) AS p(a,b);
+----
+41	42z
+
+statement ok
+CREATE OR REPLACE FUNCTION rngfuncb(in f1 int, inout f2 int, out text)
+AS $$select $2-1, $1::text || 'z'$$ LANGUAGE sql;
+
+statement ok
+SELECT f1, rngfuncb(f1, f1/2) FROM int4_tbl;
+
+query TT rowsort
+SELECT * FROM rngfuncb(42, 99);
+----
+98	42z
+
+query TT rowsort
+SELECT * FROM rngfuncb(42, 99) AS p(a,b);
+----
+98	42z
+
+statement ok
+AS 'select $1, array[$1,$1]' LANGUAGE sql;
+
+statement ok
+SELECT dup(22);
+
+statement ok
+SELECT dup('xyz');	-- fails
+SELECT dup('xyz'::text);
+
+query TT rowsort
+SELECT * FROM dup('xyz'::text);
+----
+xyz	{xyz,xyz}
+
+statement error
+CREATE OR REPLACE FUNCTION dup (inout f2 anyelement, out f3 anyarray)
+AS 'select $1, array[$1,$1]' LANGUAGE sql;
+
+statement error
+CREATE OR REPLACE FUNCTION dup (inout f2 anyelement, out f3 anyarray)
+AS 'select $1, array[$1,$1]' LANGUAGE sql;
+
+statement ok
+SELECT dup(22);
+
+statement ok
+AS 'select $1, array[$1,$1]' LANGUAGE sql;
+
+statement ok
+AS 'select $1, $2' LANGUAGE sql;
+
+statement ok
+SELECT dup(22, array[44]);
+
+query T rowsort
+SELECT dup(4.5, array[44]);
+----
+(4.5,{44})
+
+query T rowsort
+SELECT dup(22, array[44::bigint]);
+----
+(22,{44})
+
+query TTTT rowsort
+SELECT *, pg_typeof(f3), pg_typeof(f4) FROM dup(22, array[44::bigint]);
+----
+22	{44}	bigint	bigint[]
+
+statement ok
+AS 'select lower($1), array[lower($1), upper($1)], $1' LANGUAGE sql;
+
+statement ok
+SELECT dup(int4range(4,7));
+
+query T rowsort
+SELECT dup(numrange(4,7));
+----
+(4,"{4,7}","[4,7)")
+
+query T rowsort
+SELECT dup(textrange('aaa', 'bbb'));
+----
+(aaa,"{aaa,bbb}","[aaa,bbb)")
+
+statement ok
+AS 'select $1, array[$1,$1]' LANGUAGE sql;
+
+statement ok
+CREATE OR REPLACE FUNCTION rngfunc()
+RETURNS TABLE(a int)
+AS $$ SELECT a FROM generate_series(1,5) a(a) $$ LANGUAGE sql;
+
+statement ok
+SELECT * FROM rngfunc();
+
+statement ok
+CREATE OR REPLACE FUNCTION rngfunc(int)
+RETURNS TABLE(a int, b int)
+AS $$ SELECT a, b
+         FROM generate_series(1,$1) a(a),
+              generate_series(1,$1) b(b) $$ LANGUAGE sql;
+
+statement ok
+SELECT * FROM rngfunc(3);
+
+statement ok
+CREATE OR REPLACE FUNCTION rngfunc()
+RETURNS TABLE(a varchar(5))
+AS $$ SELECT 'hello'::varchar(5) $$ LANGUAGE sql STABLE;
+
+statement ok
+SELECT * FROM rngfunc() GROUP BY 1;
+
+statement ok
+create temp table tt(f1 serial, data text);
+
+statement ok
+$$ insert into tt(data) values($1) returning f1 $$
+language sql;
+
+statement ok
+select insert_tt('foo');
+
+query T rowsort
+select insert_tt('bar');
+----
+2
+
+query TT rowsort
+select * from tt;
+----
+1	foo
+2	bar
+
+statement ok
+create or replace function insert_tt(text) returns int as
+$$ insert into tt(data) values($1),($1||$1) returning f1 $$
+language sql;
+
+statement ok
+select insert_tt('fool');
+
+query TT rowsort
+select * from tt;
+----
+1	foo
+2	bar
+
+statement ok
+create or replace function insert_tt2(text,text) returns setof int as
+$$ insert into tt(data) values($1),($2) returning f1 $$
+language sql;
+
+statement ok
+select insert_tt2('foolish','barrish');
+
+query T rowsort
+select * from insert_tt2('baz','quux');
+----
+7
+8
+
+query TT rowsort
+select * from tt;
+----
+1	foo
+2	bar
+
+query T rowsort
+select insert_tt2('foolish','barrish') limit 1;
+----
+9
+
+query TT rowsort
+select * from tt;
+----
+1	foo
+2	bar
+
+statement ok
+begin
+  raise notice 'noticetrigger % %', new.f1, new.data;
+
+statement ok
+return null;
+
+statement ok
+end $$ language plpgsql;
+
+statement ok
+create trigger tnoticetrigger after insert on tt for each row
+execute procedure noticetrigger();
+
+statement ok
+select insert_tt2('foolme','barme') limit 1;
+
+query TT rowsort
+select * from tt;
+----
+1	foo
+2	bar
+
+statement ok
+create temp table tt_log(f1 int, data text);
+
+statement ok
+insert into tt_log values(new.*);
+
+statement ok
+select insert_tt2('foollog','barlog') limit 1;
+
+query TT rowsort
+select * from tt;
+----
+1	foo
+2	bar
+
+query TT rowsort
+select * from tt_log;
+----
+15	foollog
+16	barlog
+
+statement ok
+returns setof record
+  language sql
+  as $$ select 'foo ' || i, 'bar ' || i from generate_series(1,$1) i $$;
+
+statement ok
+set work_mem='64kB';
+
+statement ok
+select t.a, t, t.a from rngfunc1(10000) t limit 1;
+
+statement ok
+reset work_mem;
+
+statement ok
+select t.a, t, t.a from rngfunc1(10000) t limit 1;
+
+statement ok
+select i AS "index", $1[i] AS "value" from generate_subscripts($1, 1) i
+$$ language sql strict immutable;
+
+statement ok
+select array_to_set(array['one', 'two']);
+
+query TT rowsort
+select * from array_to_set(array['one', 'two']) as t(f1 int,f2 text);
+----
+1	one
+2	two
+
+statement ok
+select * from array_to_set(array['one', 'two']); -- fail
+select * from array_to_set(array['one', 'two']) as t(f1 numeric(4,2),f2 text);
+
+statement error
+select * from array_to_set(array['one', 'two']) as t(f1 point,f2 text);
+
+statement ok
+explain (verbose, costs off)
+  select * from array_to_set(array['one', 'two']) as t(f1 numeric(4,2),f2 text);
+
+statement ok
+create or replace function array_to_set(anyarray) returns setof record as $$
+  select i AS "index", $1[i] AS "value" from generate_subscripts($1, 1) i
+$$ language sql immutable;
+
+statement ok
+select array_to_set(array['one', 'two']);
+
+query TT rowsort
+select * from array_to_set(array['one', 'two']) as t(f1 int,f2 text);
+----
+1	one
+2	two
+
+query TT rowsort
+select * from array_to_set(array['one', 'two']) as t(f1 numeric(4,2),f2 text);
+----
+1.00	one
+2.00	two
+
+statement error
+select * from array_to_set(array['one', 'two']) as t(f1 point,f2 text);
+
+statement ok
+explain (verbose, costs off)
+  select * from array_to_set(array['one', 'two']) as t(f1 numeric(4,2),f2 text);
+
+statement ok
+create temp table rngfunc(f1 int8, f2 int8);
+
+statement ok
+insert into rngfunc values (1,2) returning *;
+
+statement ok
+$$ language sql;
+
+query T rowsort
+select testrngfunc();
+----
+(7.136178,7.14)
+
+query TT rowsort
+select * from testrngfunc() as t(f1 int8,f2 int8);
+----
+1	2
+
+statement ok
+select * from testrngfunc(); -- fail
+  insert into rngfunc values (1,2), (3,4) returning *;
+
+statement ok
+$$ language sql;
+
+query T rowsort
+select testrngfunc();
+----
+(7.136178,7.14)
+
+query TT rowsort
+select * from testrngfunc() as t(f1 int8,f2 int8);
+----
+1	2
+
+statement ok
+select * from testrngfunc(); -- fail
+  select 7.136178319899999964, 7.136178319899999964;
+
+statement ok
+$$ language sql immutable;
+
+statement ok
+explain (verbose, costs off)
+select testrngfunc();
+
+query T rowsort
+select testrngfunc();
+----
+(7.136178,7.14)
+
+statement ok
+explain (verbose, costs off)
+select * from testrngfunc();
+
+query TT rowsort
+select * from testrngfunc();
+----
+7.136178	7.14
+
+statement ok
+create or replace function testrngfunc() returns rngfunc_type as $$
+  select 7.136178319899999964, 7.136178319899999964;
+
+statement ok
+$$ language sql volatile;
+
+statement ok
+explain (verbose, costs off)
+select testrngfunc();
+
+query T rowsort
+select testrngfunc();
+----
+(7.136178,7.14)
+
+statement ok
+explain (verbose, costs off)
+select * from testrngfunc();
+
+query TT rowsort
+select * from testrngfunc();
+----
+7.136178	7.14
+
+statement ok
+select 7.136178319899999964, 7.136178319899999964;
+
+statement ok
+$$ language sql immutable;
+
+statement ok
+explain (verbose, costs off)
+select testrngfunc();
+
+query T rowsort
+select testrngfunc();
+----
+(7.136178,7.14)
+
+statement ok
+explain (verbose, costs off)
+select * from testrngfunc();
+
+query TT rowsort
+select * from testrngfunc();
+----
+7.136178	7.14
+
+statement ok
+create or replace function testrngfunc() returns setof rngfunc_type as $$
+  select 7.136178319899999964, 7.136178319899999964;
+
+statement ok
+$$ language sql volatile;
+
+statement ok
+explain (verbose, costs off)
+select testrngfunc();
+
+query T rowsort
+select testrngfunc();
+----
+(7.136178,7.14)
+
+statement ok
+explain (verbose, costs off)
+select * from testrngfunc();
+
+query TT rowsort
+select * from testrngfunc();
+----
+7.136178	7.14
+
+statement ok
+create or replace function testrngfunc() returns setof rngfunc_type as $$
+  select 1, 2 union select 3, 4 order by 1;
+
+statement ok
+$$ language sql immutable;
+
+statement ok
+explain (verbose, costs off)
+select testrngfunc();
+
+query T rowsort
+select testrngfunc();
+----
+(7.136178,7.14)
+
+statement ok
+explain (verbose, costs off)
+select * from testrngfunc();
+
+query TT rowsort
+select * from testrngfunc();
+----
+7.136178	7.14
+
+statement ok
+select * from testrngfunc() as t(f1 int8,f2 int8);  -- fail, composite result
+select * from pg_get_keywords() as t(f1 int8,f2 int8);  -- fail, OUT params
+select * from sin(3) as t(f1 int8,f2 int8);  -- fail, scalar result type
+create temp table users (userid text, seq int, email text, todrop bool, moredrop int, enabled bool);
+
+statement ok
+insert into users values ('id',1,'email',true,11,true);
+
+statement ok
+insert into users values ('id2',2,'email2',true,12,true);
+
+statement ok
+alter table users drop column todrop;
+
+statement ok
+create or replace function get_first_user() returns users as
+$$ SELECT * FROM users ORDER BY userid LIMIT 1; $$
+language sql stable;
+
+statement ok
+SELECT get_first_user();
+
+query TTTTT rowsort
+SELECT * FROM get_first_user();
+----
+id	1	email	11	t
+
+statement ok
+create or replace function get_users() returns setof users as
+$$ SELECT * FROM users ORDER BY userid; $$
+language sql stable;
+
+statement ok
+SELECT get_users();
+
+query TTTTT rowsort
+SELECT * FROM get_users();
+----
+id	1	email	11	t
+id2	2	email2	12	t
+
+statement ok
+SELECT * FROM get_users() WITH ORDINALITY;   -- make sure ordinality copes
+SELECT * FROM ROWS FROM(generate_series(10,11), get_users()) WITH ORDINALITY;
+
+query TTTTTTT rowsort
+SELECT * FROM ROWS FROM(get_users(), generate_series(10,11)) WITH ORDINALITY;
+----
+id	1	email	11	t	10	1
+id2	2	email2	12	t	11	2
+
+statement ok
+create temp view usersview as
+SELECT * FROM ROWS FROM(get_users(), generate_series(10,11)) WITH ORDINALITY;
+
+statement ok
+select * from usersview;
+
+statement ok
+alter table users add column junk text;
+
+statement ok
+select * from usersview;
+
+statement ok
+alter table users drop column moredrop;  -- fail, view has reference
+delete from pg_depend where
+  objid = (select oid from pg_rewrite
+           where ev_class = 'usersview'::regclass and rulename = '_RETURN')
+  and refobjsubid = 5
+returning pg_describe_object(classid, objid, objsubid) as obj,
+          pg_describe_object(refclassid, refobjid, refobjsubid) as ref,
+          deptype;
+
+statement ok
+alter table users drop column moredrop;
+
+statement ok
+select * from usersview;  -- expect clean failure
+alter table users alter column seq type numeric;  -- fail, view has reference
+delete from pg_depend where
+  objid = (select oid from pg_rewrite
+           where ev_class = 'usersview'::regclass and rulename = '_RETURN')
+  and refobjsubid = 2
+returning pg_describe_object(classid, objid, objsubid) as obj,
+          pg_describe_object(refclassid, refobjid, refobjsubid) as ref,
+          deptype;
+
+statement ok
+alter table users alter column seq type numeric;
+
+statement ok
+select * from usersview;  -- expect clean failure
+drop view usersview;
+
+statement ok
+drop table users;
+
+statement ok
+create or replace function rngfuncbar() returns setof text as
+$$ select 'foo'::varchar union all select 'bar'::varchar ; $$
+language sql stable;
+
+statement ok
+select rngfuncbar();
+
+query T rowsort
+select * from rngfuncbar();
+----
+foo
+bar
+
+statement ok
+explain (verbose, costs off) select * from rngfuncbar();
+
+statement ok
+create or replace function rngfuncbar(out integer, out numeric) as
+$$ select (1, 2.1) $$ language sql;
+
+query T rowsort
+select * from rngfuncbar();
+----
+foo
+bar
+
+statement ok
+create or replace function rngfuncbar(out integer, out numeric) as
+$$ select (1, 2) $$ language sql;
+
+statement ok
+select * from rngfuncbar();  -- fail
+create or replace function rngfuncbar(out integer, out numeric) as
+$$ select (1, 2.1, 3) $$ language sql;
+
+statement ok
+select * from rngfuncbar();  -- fail
+  select t.q2
+$$ language sql immutable;
+
+statement ok
+explain (verbose, costs off)
+select x from int8_tbl, extractq2(int8_tbl) f(x);
+
+query T rowsort
+select x from int8_tbl, extractq2(int8_tbl) f(x);
+----
+456
+4567890123456789
+123
+4567890123456789
+-4567890123456789
+
+statement ok
+select extractq2(t) offset 0
+$$ language sql immutable;
+
+statement ok
+explain (verbose, costs off)
+select x from int8_tbl, extractq2_2(int8_tbl) f(x);
+
+query T rowsort
+select x from int8_tbl, extractq2_2(int8_tbl) f(x);
+----
+456
+4567890123456789
+123
+4567890123456789
+-4567890123456789
+
+statement ok
+select extractq2(t)
+$$ language sql immutable;
+
+statement ok
+explain (verbose, costs off)
+select x from int8_tbl, extractq2_2_opt(int8_tbl) f(x);
+
+query T rowsort
+select x from int8_tbl, extractq2_2_opt(int8_tbl) f(x);
+----
+456
+4567890123456789
+123
+4567890123456789
+-4567890123456789
+
+statement ok
+select *, row_to_json(u) from unnest(array[(1,'foo')::rngfunc2, null::rngfunc2]) u;
+
+query TTT rowsort
+select *, row_to_json(u) from unnest(array[null::rngfunc2, null::rngfunc2]) u;
+----
+		{"a":null,"b":null}
+		{"a":null,"b":null}
+
+query TTT rowsort
+select *, row_to_json(u) from unnest(array[null::rngfunc2, (1,'foo')::rngfunc2, null::rngfunc2]) u;
+----
+		{"a":null,"b":null}
+1	foo	{"a":1,"b":"foo"}
+		{"a":null,"b":null}
+
+statement ok
+select *, row_to_json(u) from unnest(array[]::rngfunc2[]) u;
+
+statement ok
+explain (verbose, costs off)
+select * from
+  (select jsonb_path_query_array(module->'lectures', '$[*]') as lecture
+   from unnest(array['{"lectures": [{"id": "1"}]}'::jsonb])
+        as unnested_modules(module)) as ss,
+  jsonb_to_recordset(ss.lecture) as j (id text);
+
+query TT rowsort
+select * from
+  (select jsonb_path_query_array(module->'lectures', '$[*]') as lecture
+   from unnest(array['{"lectures": [{"id": "1"}]}'::jsonb])
+        as unnested_modules(module)) as ss,
+  jsonb_to_recordset(ss.lecture) as j (id text);
+----
+[{"id": "1"}]	1
+
+statement ok
+with a(b) as (values (row(1,2,3)))
+select * from a, coalesce(b) as c(d int, e int);  -- fail
+with a(b) as (values (row(1,2,3)))
+select * from a, coalesce(b) as c(d int, e int, f int, g int);  -- fail
+with a(b) as (values (row(1,2,3)))
+select * from a, coalesce(b) as c(d int, e int, f float);  -- fail
+select * from int8_tbl, coalesce(row(1)) as (a int, b int);  -- fail

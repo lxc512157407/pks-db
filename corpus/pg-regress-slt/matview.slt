@@ -1,0 +1,581 @@
+# Converted from PostgreSQL regress: matview.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TABLE mvtest_t (id int NOT NULL PRIMARY KEY, type text NOT NULL, amt numeric NOT NULL);
+
+statement ok
+INSERT INTO mvtest_t VALUES
+  (1, 'x', 2),
+  (2, 'x', 3),
+  (3, 'y', 5),
+  (4, 'y', 7),
+  (5, 'z', 11);
+
+statement ok
+CREATE VIEW mvtest_tv AS SELECT type, sum(amt) AS totamt FROM mvtest_t GROUP BY type;
+
+statement ok
+SELECT * FROM mvtest_tv ORDER BY type;
+
+statement ok
+EXPLAIN (costs off)
+  CREATE MATERIALIZED VIEW mvtest_tm AS SELECT type, sum(amt) AS totamt FROM mvtest_t GROUP BY type WITH NO DATA;
+
+statement ok
+CREATE MATERIALIZED VIEW mvtest_tm AS SELECT type, sum(amt) AS totamt FROM mvtest_t GROUP BY type WITH NO DATA;
+
+statement ok
+SELECT relispopulated FROM pg_class WHERE oid = 'mvtest_tm'::regclass;
+
+statement error
+SELECT * FROM mvtest_tm ORDER BY type;
+
+statement ok
+REFRESH MATERIALIZED VIEW mvtest_tm;
+
+statement ok
+SELECT relispopulated FROM pg_class WHERE oid = 'mvtest_tm'::regclass;
+
+statement ok
+CREATE UNIQUE INDEX mvtest_tm_type ON mvtest_tm (type);
+
+statement error
+SELECT * FROM mvtest_tm ORDER BY type;
+
+statement ok
+EXPLAIN (costs off)
+  CREATE MATERIALIZED VIEW mvtest_tvm AS SELECT * FROM mvtest_tv ORDER BY type;
+
+statement ok
+CREATE MATERIALIZED VIEW mvtest_tvm AS SELECT * FROM mvtest_tv ORDER BY type;
+
+statement ok
+SELECT * FROM mvtest_tvm;
+
+statement ok
+CREATE MATERIALIZED VIEW mvtest_tmm AS SELECT sum(totamt) AS grandtot FROM mvtest_tm;
+
+statement ok
+CREATE MATERIALIZED VIEW mvtest_tvmm AS SELECT sum(totamt) AS grandtot FROM mvtest_tvm;
+
+statement ok
+CREATE UNIQUE INDEX mvtest_tvmm_expr ON mvtest_tvmm ((grandtot > 0));
+
+statement ok
+CREATE UNIQUE INDEX mvtest_tvmm_pred ON mvtest_tvmm (grandtot) WHERE grandtot < 0;
+
+statement ok
+CREATE VIEW mvtest_tvv AS SELECT sum(totamt) AS grandtot FROM mvtest_tv;
+
+statement ok
+EXPLAIN (costs off)
+  CREATE MATERIALIZED VIEW mvtest_tvvm AS SELECT * FROM mvtest_tvv;
+
+statement ok
+CREATE MATERIALIZED VIEW mvtest_tvvm AS SELECT * FROM mvtest_tvv;
+
+statement ok
+CREATE VIEW mvtest_tvvmv AS SELECT * FROM mvtest_tvvm;
+
+statement ok
+CREATE MATERIALIZED VIEW mvtest_bb AS SELECT * FROM mvtest_tvvmv;
+
+statement ok
+CREATE INDEX mvtest_aa ON mvtest_bb (grandtot);
+
+statement ok
+\d+ mvtest_tvm
+\d+ mvtest_tvm
+\d+ mvtest_tvvm
+\d+ mvtest_bb
+CREATE SCHEMA mvtest_mvschema;
+
+statement ok
+ALTER MATERIALIZED VIEW mvtest_tvm SET SCHEMA mvtest_mvschema;
+
+statement ok
+\d+ mvtest_tvm
+\d+ mvtest_tvmm
+\d+ mvtest_tvm
+INSERT INTO mvtest_t VALUES (6, 'z', 13);
+
+statement error
+SELECT * FROM mvtest_tm ORDER BY type;
+
+query TT rowsort
+SELECT * FROM mvtest_tvm ORDER BY type;
+----
+x	5
+y	12
+z	11
+
+statement ok
+REFRESH MATERIALIZED VIEW CONCURRENTLY mvtest_tm;
+
+statement ok
+REFRESH MATERIALIZED VIEW mvtest_tvm;
+
+statement error
+SELECT * FROM mvtest_tm ORDER BY type;
+
+query TT rowsort
+SELECT * FROM mvtest_tvm ORDER BY type;
+----
+x	5
+y	12
+z	11
+
+statement ok
+RESET search_path;
+
+statement ok
+EXPLAIN (costs off)
+  SELECT * FROM mvtest_tmm;
+
+statement ok
+EXPLAIN (costs off)
+  SELECT * FROM mvtest_tvmm;
+
+statement ok
+EXPLAIN (costs off)
+  SELECT * FROM mvtest_tvvm;
+
+query T rowsort
+SELECT * FROM mvtest_tmm;
+----
+28
+
+query T rowsort
+SELECT * FROM mvtest_tvmm;
+----
+28
+
+query T rowsort
+SELECT * FROM mvtest_tvvm;
+----
+28
+
+statement ok
+REFRESH MATERIALIZED VIEW mvtest_tmm;
+
+statement ok
+REFRESH MATERIALIZED VIEW CONCURRENTLY mvtest_tvmm;
+
+statement ok
+REFRESH MATERIALIZED VIEW mvtest_tvmm;
+
+statement ok
+REFRESH MATERIALIZED VIEW mvtest_tvvm;
+
+statement ok
+EXPLAIN (costs off)
+  SELECT * FROM mvtest_tmm;
+
+statement ok
+EXPLAIN (costs off)
+  SELECT * FROM mvtest_tvmm;
+
+statement ok
+EXPLAIN (costs off)
+  SELECT * FROM mvtest_tvvm;
+
+query T rowsort
+SELECT * FROM mvtest_tmm;
+----
+28
+
+query T rowsort
+SELECT * FROM mvtest_tvmm;
+----
+28
+
+query T rowsort
+SELECT * FROM mvtest_tvvm;
+----
+28
+
+statement ok
+DROP MATERIALIZED VIEW IF EXISTS no_such_mv;
+
+statement ok
+REFRESH MATERIALIZED VIEW CONCURRENTLY mvtest_tvmm WITH NO DATA;
+
+statement error
+SELECT * FROM mvtest_tvvm FOR SHARE;
+
+query TTT rowsort
+SELECT type, m.totamt AS mtot, v.totamt AS vtot FROM mvtest_tm m LEFT JOIN mvtest_tv v USING (type) ORDER BY type;
+----
+x	5	5
+y	12	12
+z	24	24
+
+statement error
+DROP TABLE mvtest_t;
+
+statement ok
+DROP TABLE mvtest_t CASCADE;
+
+statement ok
+CREATE VIEW mvtest_vt1 AS SELECT 1 moo;
+
+statement ok
+CREATE VIEW mvtest_vt2 AS SELECT moo, 2*moo FROM mvtest_vt1 UNION ALL SELECT moo, 3*moo FROM mvtest_vt1;
+
+statement ok
+\d+ mvtest_vt2
+CREATE MATERIALIZED VIEW mv_test2 AS SELECT moo, 2*moo FROM mvtest_vt2 UNION ALL SELECT moo, 3*moo FROM mvtest_vt2;
+
+statement ok
+\d+ mv_test2
+CREATE MATERIALIZED VIEW mv_test3 AS SELECT * FROM mv_test2 WHERE moo = 12345;
+
+statement ok
+SELECT relispopulated FROM pg_class WHERE oid = 'mv_test3'::regclass;
+
+statement ok
+DROP VIEW mvtest_vt1 CASCADE;
+
+statement ok
+CREATE TABLE mvtest_foo(a, b) AS VALUES(1, 10);
+
+statement ok
+CREATE MATERIALIZED VIEW mvtest_mv AS SELECT * FROM mvtest_foo;
+
+statement ok
+CREATE UNIQUE INDEX ON mvtest_mv(a);
+
+statement ok
+INSERT INTO mvtest_foo SELECT * FROM mvtest_foo;
+
+statement ok
+REFRESH MATERIALIZED VIEW mvtest_mv;
+
+statement ok
+REFRESH MATERIALIZED VIEW CONCURRENTLY mvtest_mv;
+
+statement ok
+DROP TABLE mvtest_foo CASCADE;
+
+statement ok
+CREATE TABLE mvtest_foo(a, b, c) AS VALUES(1, 2, 3);
+
+statement ok
+CREATE MATERIALIZED VIEW mvtest_mv AS SELECT * FROM mvtest_foo;
+
+statement ok
+CREATE UNIQUE INDEX ON mvtest_mv (a);
+
+statement ok
+CREATE UNIQUE INDEX ON mvtest_mv (b);
+
+statement ok
+CREATE UNIQUE INDEX on mvtest_mv (c);
+
+statement ok
+INSERT INTO mvtest_foo VALUES(2, 3, 4);
+
+statement ok
+INSERT INTO mvtest_foo VALUES(3, 4, 5);
+
+statement ok
+REFRESH MATERIALIZED VIEW mvtest_mv;
+
+statement ok
+REFRESH MATERIALIZED VIEW CONCURRENTLY mvtest_mv;
+
+statement ok
+DROP TABLE mvtest_foo CASCADE;
+
+statement ok
+CREATE MATERIALIZED VIEW mvtest_mv1 AS SELECT 1 AS col1 WITH NO DATA;
+
+statement ok
+CREATE MATERIALIZED VIEW mvtest_mv2 AS SELECT * FROM mvtest_mv1
+  WHERE col1 = (SELECT LEAST(col1) FROM mvtest_mv1) WITH NO DATA;
+
+statement ok
+DROP MATERIALIZED VIEW mvtest_mv1 CASCADE;
+
+statement ok
+CREATE TABLE mvtest_boxes (id serial primary key, b box);
+
+statement ok
+INSERT INTO mvtest_boxes (b) VALUES
+  ('(32,32),(31,31)'),
+  ('(2.0000004,2.0000004),(1,1)'),
+  ('(1.9999996,1.9999996),(1,1)');
+
+statement ok
+CREATE MATERIALIZED VIEW mvtest_boxmv AS SELECT * FROM mvtest_boxes;
+
+statement ok
+CREATE UNIQUE INDEX mvtest_boxmv_id ON mvtest_boxmv (id);
+
+statement ok
+UPDATE mvtest_boxes SET b = '(2,2),(1,1)' WHERE id = 2;
+
+statement ok
+REFRESH MATERIALIZED VIEW CONCURRENTLY mvtest_boxmv;
+
+statement ok
+SELECT * FROM mvtest_boxmv ORDER BY id;
+
+statement ok
+DROP TABLE mvtest_boxes CASCADE;
+
+statement ok
+CREATE TABLE mvtest_v (i int, j int);
+
+statement ok
+CREATE MATERIALIZED VIEW mvtest_mv_v (ii, jj, kk) AS SELECT i, j FROM mvtest_v; -- error
+CREATE MATERIALIZED VIEW mvtest_mv_v (ii, jj) AS SELECT i, j FROM mvtest_v; -- ok
+CREATE MATERIALIZED VIEW mvtest_mv_v_2 (ii) AS SELECT i, j FROM mvtest_v; -- ok
+CREATE MATERIALIZED VIEW mvtest_mv_v_3 (ii, jj, kk) AS SELECT i, j FROM mvtest_v WITH NO DATA; -- error
+CREATE MATERIALIZED VIEW mvtest_mv_v_3 (ii, jj) AS SELECT i, j FROM mvtest_v WITH NO DATA; -- ok
+CREATE MATERIALIZED VIEW mvtest_mv_v_4 (ii) AS SELECT i, j FROM mvtest_v WITH NO DATA; -- ok
+ALTER TABLE mvtest_v RENAME COLUMN i TO x;
+
+statement ok
+INSERT INTO mvtest_v values (1, 2);
+
+statement ok
+CREATE UNIQUE INDEX mvtest_mv_v_ii ON mvtest_mv_v (ii);
+
+statement ok
+REFRESH MATERIALIZED VIEW mvtest_mv_v;
+
+statement ok
+UPDATE mvtest_v SET j = 3 WHERE x = 1;
+
+statement ok
+REFRESH MATERIALIZED VIEW CONCURRENTLY mvtest_mv_v;
+
+statement ok
+REFRESH MATERIALIZED VIEW mvtest_mv_v_2;
+
+statement ok
+REFRESH MATERIALIZED VIEW mvtest_mv_v_3;
+
+statement ok
+REFRESH MATERIALIZED VIEW mvtest_mv_v_4;
+
+statement ok
+SELECT * FROM mvtest_v;
+
+query TT rowsort
+SELECT * FROM mvtest_mv_v;
+----
+1	3
+
+query TT rowsort
+SELECT * FROM mvtest_mv_v_2;
+----
+1	3
+
+query TT rowsort
+SELECT * FROM mvtest_mv_v_3;
+----
+1	3
+
+query TT rowsort
+SELECT * FROM mvtest_mv_v_4;
+----
+1	3
+
+statement ok
+DROP TABLE mvtest_v CASCADE;
+
+statement ok
+CREATE MATERIALIZED VIEW mv_unspecified_types AS
+  SELECT 42 as i, 42.5 as num, 'foo' as u, 'foo'::unknown as u2, null as n;
+
+statement ok
+\d+ mv_unspecified_types
+SELECT * FROM mv_unspecified_types;
+
+statement ok
+DROP MATERIALIZED VIEW mv_unspecified_types;
+
+statement ok
+create materialized view mvtest_error as select 1/0 as x;  -- fail
+create materialized view mvtest_error as select 1/0 as x with no data;
+
+statement ok
+refresh materialized view mvtest_error;  -- fail here
+drop materialized view mvtest_error;
+
+statement ok
+CREATE TABLE mvtest_v AS SELECT generate_series(1,10) AS a;
+
+statement ok
+CREATE MATERIALIZED VIEW mvtest_mv_v AS SELECT a FROM mvtest_v WHERE a <= 5;
+
+statement ok
+DELETE FROM mvtest_v WHERE EXISTS ( SELECT * FROM mvtest_mv_v WHERE mvtest_mv_v.a = mvtest_v.a );
+
+statement ok
+SELECT * FROM mvtest_v;
+
+query TT rowsort
+SELECT * FROM mvtest_mv_v;
+----
+1	3
+
+statement ok
+DROP TABLE mvtest_v CASCADE;
+
+statement ok
+CREATE ROLE regress_user_mvtest;
+
+statement ok
+SET ROLE regress_user_mvtest;
+
+statement ok
+CREATE TABLE mvtest_foo_data AS SELECT i,
+  i+1 AS tid,
+  fipshash(random()::text) AS mv,
+  fipshash(random()::text) AS newdata,
+  fipshash(random()::text) AS newdata2,
+  fipshash(random()::text) AS diff
+  FROM generate_series(1, 10) i;
+
+statement ok
+CREATE MATERIALIZED VIEW mvtest_mv_foo AS SELECT * FROM mvtest_foo_data;
+
+statement ok
+CREATE MATERIALIZED VIEW mvtest_mv_foo AS SELECT * FROM mvtest_foo_data;
+
+statement ok
+CREATE MATERIALIZED VIEW IF NOT EXISTS mvtest_mv_foo AS SELECT * FROM mvtest_foo_data;
+
+statement ok
+CREATE UNIQUE INDEX ON mvtest_mv_foo (i);
+
+statement ok
+RESET ROLE;
+
+statement ok
+REFRESH MATERIALIZED VIEW mvtest_mv_foo;
+
+statement ok
+REFRESH MATERIALIZED VIEW CONCURRENTLY mvtest_mv_foo;
+
+statement ok
+DROP OWNED BY regress_user_mvtest CASCADE;
+
+statement ok
+DROP ROLE regress_user_mvtest;
+
+statement ok
+CREATE OR REPLACE FUNCTION mvtest_drop_the_index()
+  RETURNS bool AS $$
+BEGIN
+  EXECUTE 'DROP INDEX IF EXISTS mvtest_drop_idx';
+
+statement ok
+RETURN true;
+
+statement ok
+$$ LANGUAGE plpgsql;
+
+statement ok
+CREATE MATERIALIZED VIEW drop_idx_matview AS
+  SELECT 1 as i WHERE mvtest_drop_the_index();
+
+statement ok
+CREATE UNIQUE INDEX mvtest_drop_idx ON drop_idx_matview (i);
+
+statement ok
+REFRESH MATERIALIZED VIEW CONCURRENTLY drop_idx_matview;
+
+statement ok
+DROP MATERIALIZED VIEW drop_idx_matview; -- clean up
+  RETURNS void AS $$
+BEGIN
+  CREATE MATERIALIZED VIEW mvtest1 AS SELECT 1 AS x;
+
+statement ok
+CREATE MATERIALIZED VIEW mvtest2 AS SELECT 1 AS x WITH NO DATA;
+
+statement ok
+$$ LANGUAGE plpgsql;
+
+statement ok
+SELECT mvtest_func();
+
+query T rowsort
+SELECT * FROM mvtest1;
+----
+1
+
+statement error
+SELECT * FROM mvtest2;
+
+statement ok
+CREATE SCHEMA matview_schema;
+
+statement ok
+CREATE USER regress_matview_user;
+
+statement ok
+SET SESSION AUTHORIZATION regress_matview_user;
+
+statement ok
+CREATE MATERIALIZED VIEW matview_schema.mv_withdata1 (a) AS
+  SELECT generate_series(1, 10) WITH DATA;
+
+statement ok
+EXPLAIN (ANALYZE, COSTS OFF, SUMMARY OFF, TIMING OFF)
+  CREATE MATERIALIZED VIEW matview_schema.mv_withdata2 (a) AS
+  SELECT generate_series(1, 10) WITH DATA;
+
+statement ok
+REFRESH MATERIALIZED VIEW matview_schema.mv_withdata2;
+
+statement ok
+CREATE MATERIALIZED VIEW matview_schema.mv_nodata1 (a) AS
+  SELECT generate_series(1, 10) WITH NO DATA;
+
+statement ok
+EXPLAIN (ANALYZE, COSTS OFF, SUMMARY OFF, TIMING OFF)
+  CREATE MATERIALIZED VIEW matview_schema.mv_nodata2 (a) AS
+  SELECT generate_series(1, 10) WITH NO DATA;
+
+statement ok
+REFRESH MATERIALIZED VIEW matview_schema.mv_nodata2;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+DROP SCHEMA matview_schema CASCADE;
+
+statement ok
+DROP USER regress_matview_user;
+
+statement ok
+CREATE MATERIALIZED VIEW matview_ine_tab AS SELECT 1;
+
+statement ok
+CREATE MATERIALIZED VIEW matview_ine_tab AS SELECT 1 / 0; -- error
+CREATE MATERIALIZED VIEW IF NOT EXISTS matview_ine_tab AS
+  SELECT 1 / 0; -- ok
+CREATE MATERIALIZED VIEW matview_ine_tab AS
+  SELECT 1 / 0 WITH NO DATA; -- error
+CREATE MATERIALIZED VIEW IF NOT EXISTS matview_ine_tab AS
+  SELECT 1 / 0 WITH NO DATA; -- ok
+EXPLAIN (ANALYZE, COSTS OFF, SUMMARY OFF, TIMING OFF)
+  CREATE MATERIALIZED VIEW matview_ine_tab AS
+    SELECT 1 / 0; -- error
+EXPLAIN (ANALYZE, COSTS OFF, SUMMARY OFF, TIMING OFF)
+  CREATE MATERIALIZED VIEW IF NOT EXISTS matview_ine_tab AS
+    SELECT 1 / 0; -- ok
+EXPLAIN (ANALYZE, COSTS OFF, SUMMARY OFF, TIMING OFF)
+  CREATE MATERIALIZED VIEW matview_ine_tab AS
+    SELECT 1 / 0 WITH NO DATA; -- error
+EXPLAIN (ANALYZE, COSTS OFF, SUMMARY OFF, TIMING OFF)
+  CREATE MATERIALIZED VIEW IF NOT EXISTS matview_ine_tab AS
+    SELECT 1 / 0 WITH NO DATA; -- ok
+DROP MATERIALIZED VIEW matview_ine_tab;

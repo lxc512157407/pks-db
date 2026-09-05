@@ -1,0 +1,7 @@
+# Converted from PostgreSQL regress: init_privs.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+query T rowsort
+SELECT count(*) > 0 FROM pg_init_privs;
+----
+t

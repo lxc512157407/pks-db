@@ -1,0 +1,65 @@
+# Converted from PostgreSQL regress: compression_pglz.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+\getenv libdir PG_LIBDIR
+\getenv dlsuffix PG_DLSUFFIX
+\set regresslib :libdir '/regress' :dlsuffix
+  RETURNS bytea
+  AS :'regresslib' LANGUAGE C STRICT;
+
+statement ok
+RETURNS bytea
+  AS :'regresslib' LANGUAGE C STRICT;
+
+statement ok
+SELECT test_pglz_decompress(test_pglz_compress(
+    decode(repeat('abcd', 100), 'escape')), 400, false) =
+    decode(repeat('abcd', 100), 'escape') AS roundtrip_ok;
+
+query T rowsort
+SELECT test_pglz_decompress(test_pglz_compress(
+    decode(repeat('abcd', 100), 'escape')), 400, true) =
+    decode(repeat('abcd', 100), 'escape') AS roundtrip_ok;
+----
+t
+
+statement error
+SELECT test_pglz_decompress(test_pglz_compress(
+    decode(repeat('abcd', 100), 'escape')), 500, true);
+
+statement error
+SELECT test_pglz_decompress(test_pglz_compress(
+    decode(repeat('abcd', 100), 'escape')), 100, true);
+
+query T rowsort
+SELECT length(test_pglz_decompress('\x01'::bytea, 1024, false)) AS ctrl_only_len;
+----
+0
+
+statement error
+SELECT test_pglz_decompress('\x01'::bytea, 1024, true);
+
+statement error
+SELECT test_pglz_decompress('\x01ff'::bytea, 1024, false);
+
+statement error
+SELECT test_pglz_decompress('\x01ff'::bytea, 1024, true);
+
+statement error
+SELECT test_pglz_decompress('\x010f01'::bytea, 1024, false);
+
+statement error
+SELECT test_pglz_decompress('\x010f01'::bytea, 1024, true);
+
+statement error
+SELECT test_pglz_decompress('\x011001'::bytea, 1024, false);
+
+statement error
+SELECT test_pglz_decompress('\x011001'::bytea, 1024, true);
+
+statement error
+SELECT test_pglz_decompress('\x010300'::bytea, 1024, false);
+
+statement error
+SELECT test_pglz_decompress('\x010300'::bytea, 1024, true);

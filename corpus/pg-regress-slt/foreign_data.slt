@@ -1,0 +1,1516 @@
+# Converted from PostgreSQL regress: foreign_data.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+\getenv libdir PG_LIBDIR
+\getenv dlsuffix PG_DLSUFFIX
+\set regresslib :libdir '/regress' :dlsuffix
+    RETURNS fdw_handler
+    AS :'regresslib', 'test_fdw_handler'
+    LANGUAGE C;
+
+statement ok
+DROP ROLE IF EXISTS regress_foreign_data_user, regress_test_role, regress_test_role2, regress_test_role_super, regress_test_indirect, regress_unprivileged_role;
+
+statement ok
+RESET client_min_messages;
+
+statement ok
+CREATE ROLE regress_foreign_data_user LOGIN SUPERUSER;
+
+statement ok
+SET SESSION AUTHORIZATION 'regress_foreign_data_user';
+
+statement ok
+CREATE ROLE regress_test_role;
+
+statement ok
+CREATE ROLE regress_test_role2;
+
+statement ok
+CREATE ROLE regress_test_role_super SUPERUSER;
+
+statement ok
+CREATE ROLE regress_test_indirect;
+
+statement ok
+CREATE ROLE regress_unprivileged_role;
+
+statement ok
+CREATE FOREIGN DATA WRAPPER dummy;
+
+statement ok
+CREATE FOREIGN DATA WRAPPER postgresql VALIDATOR postgresql_fdw_validator;
+
+statement ok
+SELECT fdwname, fdwhandler::regproc, fdwvalidator::regproc, fdwoptions FROM pg_foreign_data_wrapper ORDER BY 1, 2, 3;
+
+statement ok
+SELECT srvname, srvoptions FROM pg_foreign_server;
+
+statement ok
+SELECT * FROM pg_user_mapping;
+
+statement ok
+CREATE FOREIGN DATA WRAPPER foo VALIDATOR bar;            -- ERROR
+CREATE FOREIGN DATA WRAPPER foo;
+
+statement ok
+\dew
+CREATE FOREIGN DATA WRAPPER foo; -- duplicate
+DROP FOREIGN DATA WRAPPER foo;
+
+statement ok
+CREATE FOREIGN DATA WRAPPER foo OPTIONS (testing '1');
+
+statement ok
+\dew+
+DROP FOREIGN DATA WRAPPER foo;
+
+statement ok
+CREATE FOREIGN DATA WRAPPER foo OPTIONS (testing '1', testing '2');   -- ERROR
+CREATE FOREIGN DATA WRAPPER foo OPTIONS (testing '1', another '2');
+
+statement ok
+\dew+
+DROP FOREIGN DATA WRAPPER foo;
+
+statement ok
+SET ROLE regress_test_role;
+
+statement ok
+CREATE FOREIGN DATA WRAPPER foo; -- ERROR
+RESET ROLE;
+
+statement ok
+CREATE FOREIGN DATA WRAPPER foo VALIDATOR postgresql_fdw_validator;
+
+statement ok
+\dew+
+CREATE FOREIGN DATA WRAPPER test_fdw HANDLER invalid_fdw_handler;  -- ERROR
+CREATE FOREIGN DATA WRAPPER test_fdw HANDLER test_fdw_handler HANDLER invalid_fdw_handler;  -- ERROR
+CREATE FOREIGN DATA WRAPPER test_fdw HANDLER test_fdw_handler;
+
+statement ok
+ALTER FOREIGN DATA WRAPPER test_fdw VALIDATOR postgresql_fdw_validator;
+
+statement ok
+DROP FOREIGN DATA WRAPPER test_fdw;
+
+statement ok
+ALTER FOREIGN DATA WRAPPER foo OPTIONS (nonexistent 'fdw');         -- ERROR
+ALTER FOREIGN DATA WRAPPER foo;                             -- ERROR
+ALTER FOREIGN DATA WRAPPER foo VALIDATOR bar;               -- ERROR
+ALTER FOREIGN DATA WRAPPER foo NO VALIDATOR;
+
+statement ok
+\dew+
+ALTER FOREIGN DATA WRAPPER foo OPTIONS (a '1', b '2');
+
+statement ok
+ALTER FOREIGN DATA WRAPPER foo OPTIONS (SET c '4');         -- ERROR
+ALTER FOREIGN DATA WRAPPER foo OPTIONS (DROP c);            -- ERROR
+ALTER FOREIGN DATA WRAPPER foo OPTIONS (ADD x '1', DROP x);
+
+statement ok
+\dew+
+ALTER FOREIGN DATA WRAPPER foo OPTIONS (DROP a, SET b '3', ADD c '4');
+
+statement ok
+\dew+
+ALTER FOREIGN DATA WRAPPER foo OPTIONS (a '2');
+
+statement ok
+ALTER FOREIGN DATA WRAPPER foo OPTIONS (b '4');             -- ERROR
+\dew+
+SET ROLE regress_test_role;
+
+statement ok
+ALTER FOREIGN DATA WRAPPER foo OPTIONS (ADD d '5');         -- ERROR
+SET ROLE regress_test_role_super;
+
+statement ok
+ALTER FOREIGN DATA WRAPPER foo OPTIONS (ADD d '5');
+
+statement ok
+\dew+
+ALTER FOREIGN DATA WRAPPER foo OWNER TO regress_test_role;  -- ERROR
+ALTER FOREIGN DATA WRAPPER foo OWNER TO regress_test_role_super;
+
+statement ok
+SET ROLE regress_test_role_super;
+
+statement ok
+ALTER FOREIGN DATA WRAPPER foo OPTIONS (ADD e '6');         -- ERROR
+RESET ROLE;
+
+statement ok
+\dew+
+ALTER FOREIGN DATA WRAPPER foo RENAME TO foo1;
+
+statement ok
+\dew+
+ALTER FOREIGN DATA WRAPPER foo1 RENAME TO foo;
+
+statement ok
+ALTER FOREIGN DATA WRAPPER foo HANDLER invalid_fdw_handler;  -- ERROR
+ALTER FOREIGN DATA WRAPPER foo HANDLER test_fdw_handler HANDLER anything;  -- ERROR
+ALTER FOREIGN DATA WRAPPER foo HANDLER test_fdw_handler;
+
+statement ok
+DROP FOREIGN DATA WRAPPER nonexistent;                      -- ERROR
+DROP FOREIGN DATA WRAPPER IF EXISTS nonexistent;
+
+statement ok
+\dew+
+DROP ROLE regress_test_role_super;                          -- ERROR
+SET ROLE regress_test_role_super;
+
+statement ok
+DROP FOREIGN DATA WRAPPER foo;
+
+statement ok
+RESET ROLE;
+
+statement ok
+DROP ROLE regress_test_role_super;
+
+statement ok
+\dew+
+CREATE FOREIGN DATA WRAPPER foo;
+
+statement ok
+CREATE SERVER s1 FOREIGN DATA WRAPPER foo;
+
+statement ok
+CREATE USER MAPPING FOR current_user SERVER s1;
+
+statement ok
+CREATE USER MAPPING FOR current_user SERVER s1;				-- ERROR
+CREATE USER MAPPING IF NOT EXISTS FOR current_user SERVER s1; -- NOTICE
+\dew+
+\des+
+\deu+
+DROP FOREIGN DATA WRAPPER foo;                              -- ERROR
+SET ROLE regress_test_role;
+
+statement ok
+DROP FOREIGN DATA WRAPPER foo CASCADE;                      -- ERROR
+RESET ROLE;
+
+statement ok
+DROP FOREIGN DATA WRAPPER foo CASCADE;
+
+statement ok
+\dew+
+\des+
+\deu+
+CREATE SERVER s1 FOREIGN DATA WRAPPER foo;                  -- ERROR
+CREATE FOREIGN DATA WRAPPER foo OPTIONS ("test wrapper" 'true');
+
+statement ok
+CREATE SERVER s1 FOREIGN DATA WRAPPER foo;
+
+statement ok
+CREATE SERVER s1 FOREIGN DATA WRAPPER foo;                  -- ERROR
+CREATE SERVER IF NOT EXISTS s1 FOREIGN DATA WRAPPER foo;	-- No ERROR, just NOTICE
+CREATE SERVER s2 FOREIGN DATA WRAPPER foo OPTIONS (host 'a', dbname 'b');
+
+statement ok
+CREATE SERVER s3 TYPE 'oracle' FOREIGN DATA WRAPPER foo;
+
+statement ok
+CREATE SERVER s4 TYPE 'oracle' FOREIGN DATA WRAPPER foo OPTIONS (host 'a', dbname 'b');
+
+statement ok
+CREATE SERVER s5 VERSION '15.0' FOREIGN DATA WRAPPER foo;
+
+statement ok
+CREATE SERVER s6 VERSION '16.0' FOREIGN DATA WRAPPER foo OPTIONS (host 'a', dbname 'b');
+
+statement ok
+CREATE SERVER s7 TYPE 'oracle' VERSION '17.0' FOREIGN DATA WRAPPER foo OPTIONS (host 'a', dbname 'b');
+
+statement ok
+CREATE SERVER s8 FOREIGN DATA WRAPPER postgresql OPTIONS (foo '1'); -- ERROR
+CREATE SERVER s8 FOREIGN DATA WRAPPER postgresql OPTIONS (host 'localhost', dbname 's8db');
+
+statement ok
+\des+
+SET ROLE regress_test_role;
+
+statement ok
+CREATE SERVER t1 FOREIGN DATA WRAPPER foo;                 -- ERROR: no usage on FDW
+RESET ROLE;
+
+statement ok
+SET ROLE regress_test_role;
+
+statement ok
+CREATE SERVER t1 FOREIGN DATA WRAPPER foo;
+
+statement ok
+RESET ROLE;
+
+statement ok
+\des+
+SET ROLE regress_test_role;
+
+statement ok
+CREATE SERVER t2 FOREIGN DATA WRAPPER foo;                 -- ERROR
+RESET ROLE;
+
+statement ok
+SET ROLE regress_test_role;
+
+statement ok
+CREATE SERVER t2 FOREIGN DATA WRAPPER foo;
+
+statement ok
+\des+
+RESET ROLE;
+
+statement ok
+ALTER SERVER s0;                                            -- ERROR
+ALTER SERVER s0 OPTIONS (a '1');                            -- ERROR
+ALTER SERVER s1 VERSION '1.0' OPTIONS (servername 's1');
+
+statement ok
+ALTER SERVER s2 VERSION '1.1';
+
+statement ok
+ALTER SERVER s3 OPTIONS ("tns name" 'orcl', port '1521');
+
+statement ok
+\des+
+SET ROLE regress_test_role;
+
+statement ok
+ALTER SERVER s1 VERSION '1.1';                              -- ERROR
+ALTER SERVER s1 OWNER TO regress_test_role;                 -- ERROR
+RESET ROLE;
+
+statement ok
+ALTER SERVER s1 OWNER TO regress_test_role;
+
+statement ok
+SET ROLE regress_test_role;
+
+statement ok
+ALTER SERVER s1 VERSION '1.1';
+
+statement ok
+ALTER SERVER s1 OWNER TO regress_test_role2;                -- ERROR
+RESET ROLE;
+
+statement ok
+ALTER SERVER s8 OPTIONS (foo '1');                          -- ERROR option validation
+ALTER SERVER s8 OPTIONS (connect_timeout '30', SET dbname 'db1', DROP host);
+
+statement ok
+SET ROLE regress_test_role;
+
+statement ok
+ALTER SERVER s1 OWNER TO regress_test_indirect;             -- ERROR
+RESET ROLE;
+
+statement ok
+SET ROLE regress_test_role;
+
+statement ok
+ALTER SERVER s1 OWNER TO regress_test_indirect;
+
+statement ok
+RESET ROLE;
+
+statement ok
+SET ROLE regress_test_role;
+
+statement ok
+ALTER SERVER s1 OWNER TO regress_test_indirect;
+
+statement ok
+RESET ROLE;
+
+statement ok
+DROP ROLE regress_test_indirect;                            -- ERROR
+\des+
+ALTER SERVER s8 RENAME to s8new;
+
+statement ok
+\des+
+ALTER SERVER s8new RENAME to s8;
+
+statement ok
+DROP SERVER nonexistent;                                    -- ERROR
+DROP SERVER IF EXISTS nonexistent;
+
+statement ok
+\des
+SET ROLE regress_test_role;
+
+statement ok
+DROP SERVER s2;                                             -- ERROR
+DROP SERVER s1;
+
+statement ok
+RESET ROLE;
+
+statement ok
+\des
+ALTER SERVER s2 OWNER TO regress_test_role;
+
+statement ok
+SET ROLE regress_test_role;
+
+statement ok
+DROP SERVER s2;
+
+statement ok
+RESET ROLE;
+
+statement ok
+\des
+CREATE USER MAPPING FOR current_user SERVER s3;
+
+statement ok
+\deu
+DROP SERVER s3;                                             -- ERROR
+DROP SERVER s3 CASCADE;
+
+statement ok
+\des
+\deu
+CREATE USER MAPPING FOR regress_test_missing_role SERVER s1;  -- ERROR
+CREATE USER MAPPING FOR current_user SERVER s1;             -- ERROR
+CREATE USER MAPPING FOR current_user SERVER s4;
+
+statement ok
+CREATE USER MAPPING FOR user SERVER s4;                     -- ERROR duplicate
+CREATE USER MAPPING FOR public SERVER s4 OPTIONS ("this mapping" 'is public');
+
+statement ok
+CREATE USER MAPPING FOR user SERVER s8 OPTIONS (username 'test', password 'secret');    -- ERROR
+CREATE USER MAPPING FOR user SERVER s8 OPTIONS (user 'test', password 'secret');
+
+statement ok
+ALTER SERVER s5 OWNER TO regress_test_role;
+
+statement ok
+ALTER SERVER s6 OWNER TO regress_test_indirect;
+
+statement ok
+SET ROLE regress_test_role;
+
+statement ok
+CREATE USER MAPPING FOR current_user SERVER s5;
+
+statement ok
+CREATE USER MAPPING FOR current_user SERVER s6 OPTIONS (username 'test');
+
+statement ok
+CREATE USER MAPPING FOR current_user SERVER s7;             -- ERROR
+CREATE USER MAPPING FOR public SERVER s8;                   -- ERROR
+RESET ROLE;
+
+statement ok
+ALTER SERVER t1 OWNER TO regress_test_indirect;
+
+statement ok
+SET ROLE regress_test_role;
+
+statement ok
+CREATE USER MAPPING FOR current_user SERVER t1 OPTIONS (username 'bob', password 'boo');
+
+statement ok
+CREATE USER MAPPING FOR public SERVER t1;
+
+statement ok
+RESET ROLE;
+
+statement ok
+\deu
+SET ROLE regress_test_role;
+
+statement ok
+RESET ROLE;
+
+statement ok
+\deu+
+DROP USER MAPPING FOR regress_test_missing_role SERVER s4;  -- ERROR
+DROP USER MAPPING FOR user SERVER ss4;
+
+statement ok
+DROP USER MAPPING FOR public SERVER s7;                     -- ERROR
+DROP USER MAPPING IF EXISTS FOR regress_test_missing_role SERVER s4;
+
+statement ok
+DROP USER MAPPING IF EXISTS FOR user SERVER ss4;
+
+statement ok
+DROP USER MAPPING IF EXISTS FOR public SERVER s7;
+
+statement ok
+CREATE USER MAPPING FOR public SERVER s8;
+
+statement ok
+SET ROLE regress_test_role;
+
+statement ok
+DROP USER MAPPING FOR public SERVER s8;                     -- ERROR
+RESET ROLE;
+
+statement ok
+DROP SERVER s7;
+
+statement ok
+\deu
+CREATE SCHEMA foreign_schema;
+
+statement ok
+CREATE SERVER s0 FOREIGN DATA WRAPPER dummy;
+
+statement ok
+CREATE FOREIGN TABLE ft1 ();                                    -- ERROR
+CREATE FOREIGN TABLE ft1 () SERVER no_server;                   -- ERROR
+CREATE FOREIGN TABLE ft1 (
+	c1 integer OPTIONS ("param 1" 'val1') PRIMARY KEY,
+	c2 text OPTIONS (param2 'val2', param3 'val3'),
+	c3 date
+) SERVER s0 OPTIONS (delimiter ',', quote '"', "be quoted" 'value'); -- ERROR
+CREATE TABLE ref_table (id integer PRIMARY KEY);
+
+statement ok
+CREATE FOREIGN TABLE ft1 (
+	c1 integer OPTIONS ("param 1" 'val1') REFERENCES ref_table (id),
+	c2 text OPTIONS (param2 'val2', param3 'val3'),
+	c3 date
+) SERVER s0 OPTIONS (delimiter ',', quote '"', "be quoted" 'value'); -- ERROR
+DROP TABLE ref_table;
+
+statement ok
+CREATE FOREIGN TABLE ft1 (
+	c1 integer OPTIONS ("param 1" 'val1') NOT NULL,
+	c2 text OPTIONS (param2 'val2', param3 'val3'),
+	c3 date,
+	UNIQUE (c3)
+) SERVER s0 OPTIONS (delimiter ',', quote '"', "be quoted" 'value'); -- ERROR
+CREATE FOREIGN TABLE ft1 (
+	c1 integer OPTIONS ("param 1" 'val1') NOT NULL,
+	c2 text OPTIONS (param2 'val2', param3 'val3') CHECK (c2 <> ''),
+	c3 date,
+	CHECK (c3 BETWEEN '1994-01-01'::date AND '1994-01-31'::date)
+) SERVER s0 OPTIONS (delimiter ',', quote '"', "be quoted" 'value');
+
+statement ok
+\d+ ft1
+\det+
+CREATE INDEX id_ft1_c2 ON ft1 (c2);                             -- ERROR
+SELECT * FROM ft1;                                              -- ERROR
+EXPLAIN SELECT * FROM ft1;                                      -- ERROR
+CREATE TABLE lt1 (a INT) PARTITION BY RANGE (a);
+
+statement ok
+CREATE FOREIGN TABLE ft_part1
+  PARTITION OF lt1 FOR VALUES FROM (0) TO (1000) SERVER s0;
+
+statement ok
+CREATE INDEX ON lt1 (a);                              -- skips partition
+CREATE UNIQUE INDEX ON lt1 (a);                                 -- ERROR
+ALTER TABLE lt1 ADD PRIMARY KEY (a);                            -- ERROR
+DROP TABLE lt1;
+
+statement ok
+CREATE TABLE lt1 (a INT) PARTITION BY RANGE (a);
+
+statement ok
+CREATE INDEX ON lt1 (a);
+
+statement ok
+CREATE FOREIGN TABLE ft_part1
+  PARTITION OF lt1 FOR VALUES FROM (0) TO (1000) SERVER s0;
+
+statement ok
+CREATE FOREIGN TABLE ft_part2 (a INT) SERVER s0;
+
+statement ok
+ALTER TABLE lt1 ATTACH PARTITION ft_part2 FOR VALUES FROM (1000) TO (2000);
+
+statement ok
+DROP FOREIGN TABLE ft_part1, ft_part2;
+
+statement ok
+CREATE UNIQUE INDEX ON lt1 (a);
+
+statement ok
+ALTER TABLE lt1 ADD PRIMARY KEY (a);
+
+statement ok
+CREATE FOREIGN TABLE ft_part1
+  PARTITION OF lt1 FOR VALUES FROM (0) TO (1000) SERVER s0;     -- ERROR
+CREATE FOREIGN TABLE ft_part2 (a INT NOT NULL) SERVER s0;
+
+statement ok
+ALTER TABLE lt1 ATTACH PARTITION ft_part2
+  FOR VALUES FROM (1000) TO (2000);                             -- ERROR
+DROP TABLE lt1;
+
+statement ok
+DROP FOREIGN TABLE ft_part2;
+
+statement ok
+CREATE TABLE lt1 (a INT) PARTITION BY RANGE (a);
+
+statement ok
+CREATE INDEX ON lt1 (a);
+
+statement ok
+CREATE TABLE lt1_part1
+  PARTITION OF lt1 FOR VALUES FROM (0) TO (1000)
+  PARTITION BY RANGE (a);
+
+statement ok
+CREATE FOREIGN TABLE ft_part_1_1
+  PARTITION OF lt1_part1 FOR VALUES FROM (0) TO (100) SERVER s0;
+
+statement ok
+CREATE FOREIGN TABLE ft_part_1_2 (a INT) SERVER s0;
+
+statement ok
+ALTER TABLE lt1_part1 ATTACH PARTITION ft_part_1_2 FOR VALUES FROM (100) TO (200);
+
+statement ok
+CREATE UNIQUE INDEX ON lt1 (a);
+
+statement ok
+ALTER TABLE lt1 ADD PRIMARY KEY (a);
+
+statement ok
+DROP FOREIGN TABLE ft_part_1_1, ft_part_1_2;
+
+statement ok
+CREATE UNIQUE INDEX ON lt1 (a);
+
+statement ok
+ALTER TABLE lt1 ADD PRIMARY KEY (a);
+
+statement ok
+CREATE FOREIGN TABLE ft_part_1_1
+  PARTITION OF lt1_part1 FOR VALUES FROM (0) TO (100) SERVER s0;
+
+statement ok
+CREATE FOREIGN TABLE ft_part_1_2 (a INT NOT NULL) SERVER s0;
+
+statement ok
+ALTER TABLE lt1_part1 ATTACH PARTITION ft_part_1_2 FOR VALUES FROM (100) TO (200);
+
+statement ok
+DROP TABLE lt1;
+
+statement ok
+DROP FOREIGN TABLE ft_part_1_2;
+
+statement ok
+ALTER FOREIGN TABLE ft1 ADD COLUMN c4 integer;
+
+statement ok
+ALTER FOREIGN TABLE ft1 ADD COLUMN c5 integer DEFAULT 0;
+
+statement ok
+ALTER FOREIGN TABLE ft1 ADD COLUMN c6 integer;
+
+statement ok
+ALTER FOREIGN TABLE ft1 ADD COLUMN IF NOT EXISTS c6 integer;
+
+statement ok
+ALTER FOREIGN TABLE ft1 ADD COLUMN c7 integer NOT NULL;
+
+statement ok
+ALTER FOREIGN TABLE ft1 ADD COLUMN c8 integer;
+
+statement ok
+ALTER FOREIGN TABLE ft1 ADD COLUMN c9 integer;
+
+statement ok
+ALTER FOREIGN TABLE ft1 ADD COLUMN c10 integer OPTIONS (p1 'v1');
+
+statement ok
+ALTER FOREIGN TABLE ft1 ADD c11 integer;
+
+statement ok
+ALTER FOREIGN TABLE ft1 ALTER COLUMN c4 SET DEFAULT 0;
+
+statement ok
+ALTER FOREIGN TABLE ft1 ALTER COLUMN c5 DROP DEFAULT;
+
+statement ok
+ALTER FOREIGN TABLE ft1 ALTER COLUMN c6 SET NOT NULL;
+
+statement ok
+ALTER FOREIGN TABLE ft1 ALTER COLUMN c7 DROP NOT NULL;
+
+statement ok
+ALTER FOREIGN TABLE ft1 ALTER COLUMN c8 TYPE char(10) USING '0'; -- ERROR
+ALTER FOREIGN TABLE ft1 ALTER COLUMN c8 TYPE char(10);
+
+statement ok
+ALTER FOREIGN TABLE ft1 ALTER COLUMN c8 SET DATA TYPE text;
+
+statement ok
+ALTER FOREIGN TABLE ft1 ALTER COLUMN xmin OPTIONS (ADD p1 'v1'); -- ERROR
+ALTER FOREIGN TABLE ft1 ALTER COLUMN c7 OPTIONS (ADD p1 'v1', ADD p2 'v2'),
+                        ALTER COLUMN c8 OPTIONS (ADD p1 'v1', ADD p2 'v2');
+
+statement ok
+ALTER FOREIGN TABLE ft1 ALTER COLUMN c8 OPTIONS (SET p2 'V2', DROP p1);
+
+statement ok
+ALTER FOREIGN TABLE ft1 ALTER COLUMN c1 SET STATISTICS 10000;
+
+statement ok
+ALTER FOREIGN TABLE ft1 ALTER COLUMN c1 SET (n_distinct = 100);
+
+statement ok
+ALTER FOREIGN TABLE ft1 ALTER COLUMN c8 SET STATISTICS -1;
+
+statement ok
+ALTER FOREIGN TABLE ft1 ALTER COLUMN c8 SET STORAGE PLAIN;
+
+statement ok
+\d+ ft1
+CREATE TABLE use_ft1_column_type (x ft1);
+
+statement ok
+ALTER FOREIGN TABLE ft1 ALTER COLUMN c8 SET DATA TYPE integer;	-- ERROR
+DROP TABLE use_ft1_column_type;
+
+statement ok
+ALTER FOREIGN TABLE ft1 ADD PRIMARY KEY (c7);                   -- ERROR
+ALTER FOREIGN TABLE ft1 ADD CONSTRAINT ft1_c9_check CHECK (c9 < 0) NOT VALID;
+
+statement ok
+ALTER FOREIGN TABLE ft1 ALTER CONSTRAINT ft1_c9_check DEFERRABLE; -- ERROR
+ALTER FOREIGN TABLE ft1 DROP CONSTRAINT ft1_c9_check;
+
+statement ok
+ALTER FOREIGN TABLE ft1 DROP CONSTRAINT no_const;               -- ERROR
+ALTER FOREIGN TABLE ft1 DROP CONSTRAINT IF EXISTS no_const;
+
+statement ok
+ALTER FOREIGN TABLE ft1 OWNER TO regress_test_role;
+
+statement ok
+ALTER FOREIGN TABLE ft1 OPTIONS (DROP delimiter, SET quote '~', ADD escape '@');
+
+statement ok
+ALTER FOREIGN TABLE ft1 DROP COLUMN no_column;                  -- ERROR
+ALTER FOREIGN TABLE ft1 DROP COLUMN IF EXISTS no_column;
+
+statement ok
+ALTER FOREIGN TABLE ft1 DROP COLUMN c9;
+
+statement ok
+ALTER FOREIGN TABLE ft1 DROP c11;
+
+statement ok
+ALTER FOREIGN TABLE ft1 ADD COLUMN c11 serial;
+
+statement ok
+ALTER FOREIGN TABLE ft1 SET SCHEMA foreign_schema;
+
+statement ok
+ALTER FOREIGN TABLE ft1 SET TABLESPACE ts;                      -- ERROR
+ALTER SEQUENCE foreign_schema.ft1_c11_seq SET SCHEMA public;    -- ERROR
+ALTER FOREIGN TABLE foreign_schema.ft1 RENAME c1 TO foreign_column_1;
+
+statement ok
+ALTER FOREIGN TABLE foreign_schema.ft1 RENAME TO foreign_table_1;
+
+statement ok
+\d foreign_schema.foreign_table_1
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 ADD COLUMN c4 integer;
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 ADD COLUMN c6 integer;
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 ADD COLUMN IF NOT EXISTS c6 integer;
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 ADD COLUMN c7 integer NOT NULL;
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 ADD COLUMN c8 integer;
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 ADD COLUMN c9 integer;
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 ADD COLUMN c10 integer OPTIONS (p1 'v1');
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 ADD c11 integer;
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 ALTER COLUMN c6 SET NOT NULL;
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 ALTER COLUMN c7 DROP NOT NULL;
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 ALTER COLUMN c8 TYPE char(10);
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 ALTER COLUMN c8 SET DATA TYPE text;
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 ALTER COLUMN c7 OPTIONS (ADD p1 'v1', ADD p2 'v2'),
+                        ALTER COLUMN c8 OPTIONS (ADD p1 'v1', ADD p2 'v2');
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 ALTER COLUMN c8 OPTIONS (SET p2 'V2', DROP p1);
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 DROP CONSTRAINT IF EXISTS no_const;
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 DROP CONSTRAINT ft1_c1_check;
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 OWNER TO regress_test_role;
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 OPTIONS (DROP delimiter, SET quote '~', ADD escape '@');
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 DROP COLUMN no_column;
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 DROP COLUMN IF EXISTS no_column;
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 DROP COLUMN c9;
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 DROP c11;
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 SET SCHEMA foreign_schema;
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 RENAME c1 TO foreign_column_1;
+
+statement ok
+ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 RENAME TO foreign_table_1;
+
+statement ok
+SELECT * FROM information_schema.foreign_data_wrappers ORDER BY 1, 2;
+
+query TTTT rowsort
+SELECT * FROM information_schema.foreign_data_wrapper_options ORDER BY 1, 2, 3;
+----
+regression	foo	test wrapper	true
+
+query TTTTTTT rowsort
+SELECT * FROM information_schema.foreign_servers ORDER BY 1, 2;
+----
+regression	s0	regression	dummy			regress_foreign_data_user
+regression	s4	regression	foo	oracle		regress_foreign_data_user
+regression	s5	regression	foo		15.0	regress_test_role
+regression	s6	regression	foo		16.0	regress_test_indirect
+regression	s8	regression	postgresql			regress_foreign_data_user
+regression	t1	regression	foo			regress_test_indirect
+regression	t2	regression	foo			regress_test_role
+
+query TTTT rowsort
+SELECT * FROM information_schema.foreign_server_options ORDER BY 1, 2, 3;
+----
+regression	s4	dbname	b
+regression	s4	host	a
+regression	s6	dbname	b
+regression	s6	host	a
+regression	s8	connect_timeout	30
+regression	s8	dbname	db1
+
+query TTT rowsort
+SELECT * FROM information_schema.user_mappings ORDER BY lower(authorization_identifier), 2, 3;
+----
+PUBLIC	regression	s4
+PUBLIC	regression	s8
+PUBLIC	regression	t1
+regress_foreign_data_user	regression	s4
+regress_foreign_data_user	regression	s8
+regress_test_role	regression	s5
+regress_test_role	regression	s6
+regress_test_role	regression	t1
+
+query TTTTT rowsort
+SELECT * FROM information_schema.user_mapping_options ORDER BY lower(authorization_identifier), 2, 3, 4;
+----
+PUBLIC	regression	s4	this mapping	is public
+PUBLIC	regression	t1	modified	1
+regress_foreign_data_user	regression	s8	password	public
+regress_test_role	regression	s5	modified	1
+regress_test_role	regression	s6	username	test
+regress_test_role	regression	t1	password	boo
+regress_test_role	regression	t1	username	bob
+
+query TTTTTTTT rowsort
+SELECT * FROM information_schema.usage_privileges WHERE object_type LIKE 'FOREIGN%' AND object_name IN ('s6', 'foo') ORDER BY 1, 2, 3, 4, 5;
+----
+regress_foreign_data_user	regress_foreign_data_user	regression		foo	FOREIGN DATA WRAPPER	USAGE	YES
+regress_foreign_data_user	regress_test_indirect	regression		foo	FOREIGN DATA WRAPPER	USAGE	NO
+regress_test_indirect	regress_test_indirect	regression		s6	FOREIGN SERVER	USAGE	YES
+regress_test_indirect	regress_test_role2	regression		s6	FOREIGN SERVER	USAGE	YES
+
+query TTTTTTTT rowsort
+SELECT * FROM information_schema.role_usage_grants WHERE object_type LIKE 'FOREIGN%' AND object_name IN ('s6', 'foo') ORDER BY 1, 2, 3, 4, 5;
+----
+regress_foreign_data_user	regress_foreign_data_user	regression		foo	FOREIGN DATA WRAPPER	USAGE	YES
+regress_foreign_data_user	regress_test_indirect	regression		foo	FOREIGN DATA WRAPPER	USAGE	NO
+regress_test_indirect	regress_test_indirect	regression		s6	FOREIGN SERVER	USAGE	YES
+regress_test_indirect	regress_test_role2	regression		s6	FOREIGN SERVER	USAGE	YES
+
+query TTTTT rowsort
+SELECT * FROM information_schema.foreign_tables ORDER BY 1, 2, 3;
+----
+regression	foreign_schema	foreign_table_1	regression	s0
+
+query TTTTT rowsort
+SELECT * FROM information_schema.foreign_table_options ORDER BY 1, 2, 3, 4;
+----
+regression	foreign_schema	foreign_table_1	be quoted	value
+regression	foreign_schema	foreign_table_1	escape	@
+regression	foreign_schema	foreign_table_1	quote	~
+
+statement ok
+SET ROLE regress_test_role;
+
+statement ok
+SELECT * FROM information_schema.user_mapping_options ORDER BY 1, 2, 3, 4;
+
+query TTTTTTTT rowsort
+SELECT * FROM information_schema.usage_privileges WHERE object_type LIKE 'FOREIGN%' AND object_name IN ('s6', 'foo') ORDER BY 1, 2, 3, 4, 5;
+----
+regress_foreign_data_user	regress_foreign_data_user	regression		foo	FOREIGN DATA WRAPPER	USAGE	YES
+regress_foreign_data_user	regress_test_indirect	regression		foo	FOREIGN DATA WRAPPER	USAGE	NO
+regress_test_indirect	regress_test_indirect	regression		s6	FOREIGN SERVER	USAGE	YES
+regress_test_indirect	regress_test_role2	regression		s6	FOREIGN SERVER	USAGE	YES
+
+query TTTTTTTT rowsort
+SELECT * FROM information_schema.role_usage_grants WHERE object_type LIKE 'FOREIGN%' AND object_name IN ('s6', 'foo') ORDER BY 1, 2, 3, 4, 5;
+----
+regress_foreign_data_user	regress_foreign_data_user	regression		foo	FOREIGN DATA WRAPPER	USAGE	YES
+regress_foreign_data_user	regress_test_indirect	regression		foo	FOREIGN DATA WRAPPER	USAGE	NO
+regress_test_indirect	regress_test_indirect	regression		s6	FOREIGN SERVER	USAGE	YES
+regress_test_indirect	regress_test_role2	regression		s6	FOREIGN SERVER	USAGE	YES
+
+statement ok
+DROP USER MAPPING FOR current_user SERVER t1;
+
+statement ok
+SET ROLE regress_test_role2;
+
+statement ok
+SELECT * FROM information_schema.user_mapping_options ORDER BY 1, 2, 3, 4;
+
+statement ok
+RESET ROLE;
+
+statement ok
+SELECT has_foreign_data_wrapper_privilege('regress_test_role',
+    (SELECT oid FROM pg_foreign_data_wrapper WHERE fdwname='foo'), 'USAGE');
+
+query T rowsort
+SELECT has_foreign_data_wrapper_privilege('regress_test_role', 'foo', 'USAGE');
+----
+t
+
+query T rowsort
+SELECT has_foreign_data_wrapper_privilege(
+    (SELECT oid FROM pg_roles WHERE rolname='regress_test_role'),
+    (SELECT oid FROM pg_foreign_data_wrapper WHERE fdwname='foo'), 'USAGE');
+----
+t
+
+query T rowsort
+SELECT has_foreign_data_wrapper_privilege(
+    (SELECT oid FROM pg_foreign_data_wrapper WHERE fdwname='foo'), 'USAGE');
+----
+t
+
+query T rowsort
+SELECT has_foreign_data_wrapper_privilege(
+    (SELECT oid FROM pg_roles WHERE rolname='regress_test_role'), 'foo', 'USAGE');
+----
+t
+
+query T rowsort
+SELECT has_foreign_data_wrapper_privilege('foo', 'USAGE');
+----
+t
+
+query T rowsort
+SELECT has_foreign_data_wrapper_privilege('regress_test_role', 'foo', 'USAGE');
+----
+t
+
+query T rowsort
+SELECT has_server_privilege('regress_test_role',
+    (SELECT oid FROM pg_foreign_server WHERE srvname='s8'), 'USAGE');
+----
+f
+
+query T rowsort
+SELECT has_server_privilege('regress_test_role', 's8', 'USAGE');
+----
+f
+
+query T rowsort
+SELECT has_server_privilege(
+    (SELECT oid FROM pg_roles WHERE rolname='regress_test_role'),
+    (SELECT oid FROM pg_foreign_server WHERE srvname='s8'), 'USAGE');
+----
+f
+
+query T rowsort
+SELECT has_server_privilege(
+    (SELECT oid FROM pg_foreign_server WHERE srvname='s8'), 'USAGE');
+----
+t
+
+query T rowsort
+SELECT has_server_privilege(
+    (SELECT oid FROM pg_roles WHERE rolname='regress_test_role'), 's8', 'USAGE');
+----
+f
+
+query T rowsort
+SELECT has_server_privilege('s8', 'USAGE');
+----
+t
+
+query T rowsort
+SELECT has_server_privilege('regress_test_role', 's8', 'USAGE');
+----
+f
+
+statement ok
+DROP USER MAPPING FOR public SERVER s4;
+
+statement ok
+ALTER SERVER s6 OPTIONS (DROP host, DROP dbname);
+
+statement ok
+ALTER FOREIGN DATA WRAPPER foo VALIDATOR postgresql_fdw_validator;
+
+statement ok
+SET ROLE regress_unprivileged_role;
+
+statement ok
+CREATE FOREIGN DATA WRAPPER foobar;                             -- ERROR
+ALTER FOREIGN DATA WRAPPER foo OPTIONS (gotcha 'true');         -- ERROR
+ALTER FOREIGN DATA WRAPPER foo OWNER TO regress_unprivileged_role; -- ERROR
+DROP FOREIGN DATA WRAPPER foo;                                  -- ERROR
+CREATE SERVER s9 FOREIGN DATA WRAPPER foo;                      -- ERROR
+ALTER SERVER s4 VERSION '0.5';                                  -- ERROR
+ALTER SERVER s4 OWNER TO regress_unprivileged_role;             -- ERROR
+DROP SERVER s4;                                                 -- ERROR
+CREATE USER MAPPING FOR public SERVER s4;                       -- ERROR
+DROP USER MAPPING FOR regress_test_role SERVER s6;              -- ERROR
+RESET ROLE;
+
+statement ok
+SET ROLE regress_unprivileged_role;
+
+statement ok
+CREATE FOREIGN DATA WRAPPER foobar;                             -- ERROR
+ALTER FOREIGN DATA WRAPPER foo OPTIONS (gotcha 'true');         -- ERROR
+DROP FOREIGN DATA WRAPPER foo;                                  -- ERROR
+CREATE SERVER s9 FOREIGN DATA WRAPPER postgresql;
+
+statement ok
+ALTER SERVER s6 VERSION '0.5';                                  -- ERROR
+DROP SERVER s6;                                                 -- ERROR
+CREATE USER MAPPING FOR public SERVER s6;                       -- ERROR
+CREATE USER MAPPING FOR public SERVER s9;
+
+statement ok
+DROP USER MAPPING FOR regress_test_role SERVER s6;              -- ERROR
+RESET ROLE;
+
+statement ok
+SET ROLE regress_unprivileged_role;
+
+statement ok
+CREATE SERVER s10 FOREIGN DATA WRAPPER foo;                     -- ERROR
+ALTER SERVER s9 VERSION '1.1';
+
+statement ok
+CREATE USER MAPPING FOR current_user SERVER s9;
+
+statement ok
+DROP SERVER s9 CASCADE;
+
+statement ok
+RESET ROLE;
+
+statement ok
+CREATE SERVER s9 FOREIGN DATA WRAPPER foo;
+
+statement ok
+SET ROLE regress_unprivileged_role;
+
+statement ok
+ALTER SERVER s9 VERSION '1.2';                                  -- ERROR
+CREATE USER MAPPING FOR current_user SERVER s9;
+
+statement ok
+DROP SERVER s9 CASCADE;                                         -- ERROR
+SET ROLE regress_test_role;
+
+statement ok
+CREATE SERVER s10 FOREIGN DATA WRAPPER foo;
+
+statement ok
+CREATE USER MAPPING FOR public SERVER s10 OPTIONS (user 'secret');
+
+statement ok
+CREATE USER MAPPING FOR regress_unprivileged_role SERVER s10 OPTIONS (user 'secret');
+
+statement ok
+\deu+
+RESET ROLE;
+
+statement ok
+\deu+
+SET ROLE regress_unprivileged_role;
+
+statement ok
+\deu+
+RESET ROLE;
+
+statement ok
+DROP SERVER s10 CASCADE;
+
+statement ok
+BEGIN
+    RETURN NULL;
+
+statement ok
+END
+$$ language plpgsql;
+
+statement ok
+CREATE TRIGGER trigtest_before_stmt BEFORE INSERT OR UPDATE OR DELETE
+ON foreign_schema.foreign_table_1
+FOR EACH STATEMENT
+EXECUTE PROCEDURE dummy_trigger();
+
+statement ok
+CREATE TRIGGER trigtest_after_stmt AFTER INSERT OR UPDATE OR DELETE
+ON foreign_schema.foreign_table_1
+FOR EACH STATEMENT
+EXECUTE PROCEDURE dummy_trigger();
+
+statement ok
+CREATE TRIGGER trigtest_after_stmt_tt AFTER INSERT OR UPDATE OR DELETE -- ERROR
+ON foreign_schema.foreign_table_1
+REFERENCING NEW TABLE AS new_table
+FOR EACH STATEMENT
+EXECUTE PROCEDURE dummy_trigger();
+
+statement ok
+CREATE TRIGGER trigtest_before_row BEFORE INSERT OR UPDATE OR DELETE
+ON foreign_schema.foreign_table_1
+FOR EACH ROW
+EXECUTE PROCEDURE dummy_trigger();
+
+statement ok
+CREATE TRIGGER trigtest_after_row AFTER INSERT OR UPDATE OR DELETE
+ON foreign_schema.foreign_table_1
+FOR EACH ROW
+EXECUTE PROCEDURE dummy_trigger();
+
+statement ok
+CREATE CONSTRAINT TRIGGER trigtest_constraint AFTER INSERT OR UPDATE OR DELETE
+ON foreign_schema.foreign_table_1
+FOR EACH ROW
+EXECUTE PROCEDURE dummy_trigger();
+
+statement ok
+ALTER FOREIGN TABLE foreign_schema.foreign_table_1
+	DISABLE TRIGGER trigtest_before_stmt;
+
+statement ok
+ALTER FOREIGN TABLE foreign_schema.foreign_table_1
+	ENABLE TRIGGER trigtest_before_stmt;
+
+statement ok
+DROP TRIGGER trigtest_before_stmt ON foreign_schema.foreign_table_1;
+
+statement ok
+DROP TRIGGER trigtest_before_row ON foreign_schema.foreign_table_1;
+
+statement ok
+DROP TRIGGER trigtest_after_stmt ON foreign_schema.foreign_table_1;
+
+statement ok
+DROP TRIGGER trigtest_after_row ON foreign_schema.foreign_table_1;
+
+statement ok
+CREATE TABLE fd_pt1 (
+	c1 integer NOT NULL,
+	c2 text,
+	c3 date
+);
+
+statement ok
+CREATE FOREIGN TABLE ft2 () INHERITS (fd_pt1)
+  SERVER s0 OPTIONS (delimiter ',', quote '"', "be quoted" 'value');
+
+statement ok
+\d+ fd_pt1
+\d+ ft2
+DROP FOREIGN TABLE ft2;
+
+statement ok
+\d+ fd_pt1
+CREATE FOREIGN TABLE ft2 (
+	c1 integer NOT NULL,
+	c2 text,
+	c3 date
+) SERVER s0 OPTIONS (delimiter ',', quote '"', "be quoted" 'value');
+
+statement ok
+\d+ ft2
+ALTER FOREIGN TABLE ft2 INHERIT fd_pt1;
+
+statement ok
+\d+ fd_pt1
+\d+ ft2
+CREATE TABLE ct3() INHERITS(ft2);
+
+statement ok
+CREATE FOREIGN TABLE ft3 (
+	c1 integer NOT NULL,
+	c2 text,
+	c3 date
+) INHERITS(ft2)
+  SERVER s0;
+
+statement ok
+\d+ ft2
+\d+ ct3
+\d+ ft3
+ALTER TABLE fd_pt1 ADD COLUMN c4 integer;
+
+statement ok
+ALTER TABLE fd_pt1 ADD COLUMN c5 integer DEFAULT 0;
+
+statement ok
+ALTER TABLE fd_pt1 ADD COLUMN c6 integer;
+
+statement ok
+ALTER TABLE fd_pt1 ADD COLUMN c7 integer NOT NULL;
+
+statement ok
+ALTER TABLE fd_pt1 ADD COLUMN c8 integer;
+
+statement ok
+\d+ fd_pt1
+\d+ ft2
+\d+ ct3
+\d+ ft3
+ALTER TABLE fd_pt1 ALTER COLUMN c4 SET DEFAULT 0;
+
+statement ok
+ALTER TABLE fd_pt1 ALTER COLUMN c5 DROP DEFAULT;
+
+statement ok
+ALTER TABLE fd_pt1 ALTER COLUMN c6 SET NOT NULL;
+
+statement ok
+ALTER TABLE fd_pt1 ALTER COLUMN c7 DROP NOT NULL;
+
+statement ok
+ALTER TABLE fd_pt1 ALTER COLUMN c8 TYPE char(10) USING '0';        -- ERROR
+ALTER TABLE fd_pt1 ALTER COLUMN c8 TYPE char(10);
+
+statement ok
+ALTER TABLE fd_pt1 ALTER COLUMN c8 SET DATA TYPE text;
+
+statement ok
+ALTER TABLE fd_pt1 ALTER COLUMN c1 SET STATISTICS 10000;
+
+statement ok
+ALTER TABLE fd_pt1 ALTER COLUMN c1 SET (n_distinct = 100);
+
+statement ok
+ALTER TABLE fd_pt1 ALTER COLUMN c8 SET STATISTICS -1;
+
+statement ok
+ALTER TABLE fd_pt1 ALTER COLUMN c8 SET STORAGE EXTERNAL;
+
+statement ok
+\d+ fd_pt1
+\d+ ft2
+ALTER TABLE fd_pt1 DROP COLUMN c4;
+
+statement ok
+ALTER TABLE fd_pt1 DROP COLUMN c5;
+
+statement ok
+ALTER TABLE fd_pt1 DROP COLUMN c6;
+
+statement ok
+ALTER TABLE fd_pt1 DROP COLUMN c7;
+
+statement ok
+ALTER TABLE fd_pt1 DROP COLUMN c8;
+
+statement ok
+\d+ fd_pt1
+\d+ ft2
+ALTER TABLE fd_pt1 ADD CONSTRAINT fd_pt1chk1 CHECK (c1 > 0) NO INHERIT;
+
+statement ok
+ALTER TABLE fd_pt1 ADD CONSTRAINT fd_pt1chk2 CHECK (c2 <> '');
+
+statement ok
+SELECT relname, conname, contype, conislocal, coninhcount, connoinherit
+  FROM pg_class AS pc JOIN pg_constraint AS pgc ON (conrelid = pc.oid)
+  WHERE pc.relname = 'fd_pt1'
+  ORDER BY 1,2;
+
+statement ok
+\d+ fd_pt1
+\d+ ft2
+DROP FOREIGN TABLE ft2; -- ERROR
+DROP FOREIGN TABLE ft2 CASCADE;
+
+statement ok
+CREATE FOREIGN TABLE ft2 (
+	c1 integer NOT NULL,
+	c2 text,
+	c3 date
+) SERVER s0 OPTIONS (delimiter ',', quote '"', "be quoted" 'value');
+
+statement ok
+ALTER FOREIGN TABLE ft2 INHERIT fd_pt1;                            -- ERROR
+ALTER FOREIGN TABLE ft2 ADD CONSTRAINT fd_pt1chk2 CHECK (c2 <> '');
+
+statement ok
+ALTER FOREIGN TABLE ft2 INHERIT fd_pt1;
+
+statement ok
+\d+ fd_pt1
+\d+ ft2
+ALTER TABLE fd_pt1 DROP CONSTRAINT fd_pt1chk1 CASCADE;
+
+statement ok
+ALTER TABLE fd_pt1 DROP CONSTRAINT fd_pt1chk2 CASCADE;
+
+statement ok
+INSERT INTO fd_pt1 VALUES (1, 'fd_pt1'::text, '1994-01-01'::date);
+
+statement ok
+ALTER TABLE fd_pt1 ADD CONSTRAINT fd_pt1chk3 CHECK (c2 <> '') NOT VALID;
+
+statement ok
+\d+ fd_pt1
+\d+ ft2
+ALTER TABLE fd_pt1 VALIDATE CONSTRAINT fd_pt1chk3;
+
+statement ok
+\d+ fd_pt1
+\d+ ft2
+ALTER TABLE fd_pt1 RENAME COLUMN c1 TO f1;
+
+statement ok
+ALTER TABLE fd_pt1 RENAME COLUMN c2 TO f2;
+
+statement ok
+ALTER TABLE fd_pt1 RENAME COLUMN c3 TO f3;
+
+statement ok
+ALTER TABLE fd_pt1 RENAME CONSTRAINT fd_pt1chk3 TO f2_check;
+
+statement ok
+\d+ fd_pt1
+\d+ ft2
+DROP TABLE fd_pt1 CASCADE;
+
+statement ok
+IMPORT FOREIGN SCHEMA s1 FROM SERVER s9 INTO public; -- ERROR
+IMPORT FOREIGN SCHEMA s1 LIMIT TO (t1) FROM SERVER s9 INTO public; --ERROR
+IMPORT FOREIGN SCHEMA s1 EXCEPT (t1) FROM SERVER s9 INTO public; -- ERROR
+IMPORT FOREIGN SCHEMA s1 EXCEPT (t1, t2) FROM SERVER s9 INTO public
+OPTIONS (option1 'value1', option2 'value2'); -- ERROR
+DROP FOREIGN TABLE no_table;                                    -- ERROR
+DROP FOREIGN TABLE IF EXISTS no_table;
+
+statement ok
+DROP FOREIGN TABLE foreign_schema.foreign_table_1;
+
+statement ok
+DROP OWNED BY regress_test_role2;
+
+statement ok
+DROP OWNED BY regress_test_role2 CASCADE;
+
+statement ok
+CREATE TABLE fd_pt2 (
+	c1 integer NOT NULL,
+	c2 text,
+	c3 date
+) PARTITION BY LIST (c1);
+
+statement ok
+CREATE FOREIGN TABLE fd_pt2_1 PARTITION OF fd_pt2 FOR VALUES IN (1)
+  SERVER s0 OPTIONS (delimiter ',', quote '"', "be quoted" 'value');
+
+statement ok
+\d+ fd_pt2
+\d+ fd_pt2_1
+DROP FOREIGN TABLE fd_pt2_1;
+
+statement ok
+CREATE FOREIGN TABLE fd_pt2_1 (
+	c1 integer NOT NULL,
+	c2 text,
+	c3 date,
+	c4 char
+) SERVER s0 OPTIONS (delimiter ',', quote '"', "be quoted" 'value');
+
+statement ok
+\d+ fd_pt2_1
+ALTER TABLE fd_pt2 ATTACH PARTITION fd_pt2_1 FOR VALUES IN (1);       -- ERROR
+DROP FOREIGN TABLE fd_pt2_1;
+
+statement ok
+\d+ fd_pt2
+CREATE FOREIGN TABLE fd_pt2_1 (
+	c1 integer NOT NULL,
+	c2 text,
+	c3 date
+) SERVER s0 OPTIONS (delimiter ',', quote '"', "be quoted" 'value');
+
+statement ok
+\d+ fd_pt2_1
+ALTER TABLE fd_pt2 ATTACH PARTITION fd_pt2_1 FOR VALUES IN (1);
+
+statement ok
+\d+ fd_pt2
+\d+ fd_pt2_1
+ALTER TABLE fd_pt2_1 ADD c4 char;
+
+statement ok
+ALTER TABLE fd_pt2_1 ALTER c3 SET NOT NULL;
+
+statement ok
+ALTER TABLE fd_pt2_1 ADD CONSTRAINT p21chk CHECK (c2 <> '');
+
+statement ok
+\d+ fd_pt2
+\d+ fd_pt2_1
+ALTER TABLE fd_pt2_1 ALTER c1 DROP NOT NULL;
+
+statement ok
+ALTER TABLE fd_pt2 DETACH PARTITION fd_pt2_1;
+
+statement ok
+ALTER TABLE fd_pt2 ALTER c2 SET NOT NULL;
+
+statement ok
+\d+ fd_pt2
+\d+ fd_pt2_1
+ALTER TABLE fd_pt2 ATTACH PARTITION fd_pt2_1 FOR VALUES IN (1);       -- ERROR
+ALTER FOREIGN TABLE fd_pt2_1 ALTER c2 SET NOT NULL;
+
+statement ok
+ALTER TABLE fd_pt2 ATTACH PARTITION fd_pt2_1 FOR VALUES IN (1);
+
+statement ok
+ALTER TABLE fd_pt2 DETACH PARTITION fd_pt2_1;
+
+statement ok
+ALTER TABLE fd_pt2 ADD CONSTRAINT fd_pt2chk1 CHECK (c1 > 0);
+
+statement ok
+\d+ fd_pt2
+\d+ fd_pt2_1
+ALTER TABLE fd_pt2 ATTACH PARTITION fd_pt2_1 FOR VALUES IN (1);       -- ERROR
+ALTER FOREIGN TABLE fd_pt2_1 ADD CONSTRAINT fd_pt2chk1 CHECK (c1 > 0);
+
+statement ok
+ALTER TABLE fd_pt2 ATTACH PARTITION fd_pt2_1 FOR VALUES IN (1);
+
+statement ok
+DROP FOREIGN TABLE fd_pt2_1;
+
+statement ok
+DROP TABLE fd_pt2;
+
+statement ok
+CREATE TEMP TABLE temp_parted (a int) PARTITION BY LIST (a);
+
+statement ok
+CREATE FOREIGN TABLE foreign_part PARTITION OF temp_parted DEFAULT
+  SERVER s0;  -- ERROR
+CREATE FOREIGN TABLE foreign_part (a int) SERVER s0;
+
+statement ok
+ALTER TABLE temp_parted ATTACH PARTITION foreign_part DEFAULT;  -- ERROR
+DROP FOREIGN TABLE foreign_part;
+
+statement ok
+DROP TABLE temp_parted;
+
+statement ok
+DROP SCHEMA foreign_schema CASCADE;
+
+statement ok
+DROP ROLE regress_test_role;                                -- ERROR
+DROP SERVER t1 CASCADE;
+
+statement ok
+DROP USER MAPPING FOR regress_test_role SERVER s6;
+
+statement ok
+DROP FOREIGN DATA WRAPPER foo CASCADE;
+
+statement ok
+DROP SERVER s8 CASCADE;
+
+statement ok
+DROP ROLE regress_test_indirect;
+
+statement ok
+DROP ROLE regress_test_role;
+
+statement ok
+DROP ROLE regress_unprivileged_role;                        -- ERROR
+DROP ROLE regress_unprivileged_role;
+
+statement ok
+DROP ROLE regress_test_role2;
+
+statement ok
+DROP FOREIGN DATA WRAPPER postgresql CASCADE;
+
+statement ok
+DROP FOREIGN DATA WRAPPER dummy CASCADE;
+
+statement ok
+\c
+DROP ROLE regress_foreign_data_user;
+
+statement ok
+SELECT fdwname, fdwhandler, fdwvalidator, fdwoptions FROM pg_foreign_data_wrapper;
+
+statement ok
+SELECT srvname, srvoptions FROM pg_foreign_server;
+
+statement ok
+SELECT * FROM pg_user_mapping;

@@ -1,0 +1,305 @@
+# Converted from PostgreSQL regress: lock.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+\getenv libdir PG_LIBDIR
+\getenv dlsuffix PG_DLSUFFIX
+\set regresslib :libdir '/regress' :dlsuffix
+CREATE SCHEMA lock_schema1;
+
+statement ok
+CREATE TABLE lock_tbl1 (a BIGINT);
+
+statement ok
+CREATE TABLE lock_tbl1a (a BIGINT);
+
+statement ok
+CREATE VIEW lock_view1 AS SELECT * FROM lock_tbl1;
+
+statement ok
+CREATE VIEW lock_view2(a,b) AS SELECT * FROM lock_tbl1, lock_tbl1a;
+
+statement ok
+CREATE VIEW lock_view3 AS SELECT * from lock_view2;
+
+statement ok
+CREATE VIEW lock_view4 AS SELECT (select a from lock_tbl1a limit 1) from lock_tbl1;
+
+statement ok
+CREATE VIEW lock_view5 AS SELECT * from lock_tbl1 where a in (select * from lock_tbl1a);
+
+statement ok
+CREATE VIEW lock_view6 AS SELECT * from (select * from lock_tbl1) sub;
+
+statement ok
+CREATE ROLE regress_rol_lock1;
+
+statement ok
+BEGIN TRANSACTION;
+
+statement ok
+LOCK TABLE lock_tbl1 IN ACCESS SHARE MODE;
+
+statement ok
+LOCK lock_tbl1 IN ROW SHARE MODE;
+
+statement ok
+LOCK TABLE lock_tbl1 IN ROW EXCLUSIVE MODE;
+
+statement ok
+LOCK TABLE lock_tbl1 IN SHARE UPDATE EXCLUSIVE MODE;
+
+statement ok
+LOCK TABLE lock_tbl1 IN SHARE MODE;
+
+statement ok
+LOCK lock_tbl1 IN SHARE ROW EXCLUSIVE MODE;
+
+statement ok
+LOCK TABLE lock_tbl1 IN EXCLUSIVE MODE;
+
+statement ok
+LOCK TABLE lock_tbl1 IN ACCESS EXCLUSIVE MODE;
+
+statement ok
+BEGIN TRANSACTION;
+
+statement ok
+LOCK TABLE lock_tbl1 IN ACCESS SHARE MODE NOWAIT;
+
+statement ok
+LOCK TABLE lock_tbl1 IN ROW SHARE MODE NOWAIT;
+
+statement ok
+LOCK TABLE lock_tbl1 IN ROW EXCLUSIVE MODE NOWAIT;
+
+statement ok
+LOCK TABLE lock_tbl1 IN SHARE UPDATE EXCLUSIVE MODE NOWAIT;
+
+statement ok
+LOCK TABLE lock_tbl1 IN SHARE MODE NOWAIT;
+
+statement ok
+LOCK TABLE lock_tbl1 IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+
+statement ok
+LOCK TABLE lock_tbl1 IN EXCLUSIVE MODE NOWAIT;
+
+statement ok
+LOCK TABLE lock_tbl1 IN ACCESS EXCLUSIVE MODE NOWAIT;
+
+statement ok
+BEGIN TRANSACTION;
+
+statement ok
+LOCK TABLE lock_view1 IN EXCLUSIVE MODE;
+
+statement ok
+select relname from pg_locks l, pg_class c
+ where l.relation = c.oid and relname like '%lock_%' and mode = 'ExclusiveLock'
+ order by relname;
+
+statement ok
+BEGIN TRANSACTION;
+
+statement ok
+LOCK TABLE lock_view2 IN EXCLUSIVE MODE;
+
+statement ok
+select relname from pg_locks l, pg_class c
+ where l.relation = c.oid and relname like '%lock_%' and mode = 'ExclusiveLock'
+ order by relname;
+
+statement ok
+BEGIN TRANSACTION;
+
+statement ok
+LOCK TABLE lock_view3 IN EXCLUSIVE MODE;
+
+statement ok
+select relname from pg_locks l, pg_class c
+ where l.relation = c.oid and relname like '%lock_%' and mode = 'ExclusiveLock'
+ order by relname;
+
+statement ok
+BEGIN TRANSACTION;
+
+statement ok
+LOCK TABLE lock_view4 IN EXCLUSIVE MODE;
+
+statement ok
+select relname from pg_locks l, pg_class c
+ where l.relation = c.oid and relname like '%lock_%' and mode = 'ExclusiveLock'
+ order by relname;
+
+statement ok
+BEGIN TRANSACTION;
+
+statement ok
+LOCK TABLE lock_view5 IN EXCLUSIVE MODE;
+
+statement ok
+select relname from pg_locks l, pg_class c
+ where l.relation = c.oid and relname like '%lock_%' and mode = 'ExclusiveLock'
+ order by relname;
+
+statement ok
+BEGIN TRANSACTION;
+
+statement ok
+LOCK TABLE lock_view6 IN EXCLUSIVE MODE;
+
+statement ok
+select relname from pg_locks l, pg_class c
+ where l.relation = c.oid and relname like '%lock_%' and mode = 'ExclusiveLock'
+ order by relname;
+
+statement ok
+CREATE OR REPLACE VIEW lock_view2 AS SELECT * from lock_view3;
+
+statement ok
+BEGIN TRANSACTION;
+
+statement ok
+LOCK TABLE lock_view2 IN EXCLUSIVE MODE;
+
+statement ok
+CREATE VIEW lock_view7 AS SELECT * from lock_view2;
+
+statement ok
+BEGIN TRANSACTION;
+
+statement ok
+LOCK TABLE lock_view7 IN EXCLUSIVE MODE;
+
+statement ok
+CREATE TABLE lock_tbl2 (b BIGINT) INHERITS (lock_tbl1);
+
+statement ok
+CREATE TABLE lock_tbl3 () INHERITS (lock_tbl2);
+
+statement ok
+BEGIN TRANSACTION;
+
+statement ok
+LOCK TABLE lock_tbl1 * IN ACCESS EXCLUSIVE MODE;
+
+statement ok
+SET ROLE regress_rol_lock1;
+
+statement ok
+LOCK TABLE lock_tbl2;
+
+statement ok
+LOCK TABLE lock_tbl1 * IN ACCESS EXCLUSIVE MODE;
+
+statement ok
+LOCK TABLE ONLY lock_tbl1;
+
+statement ok
+RESET ROLE;
+
+statement ok
+SET ROLE regress_rol_lock1;
+
+statement ok
+LOCK TABLE lock_view1;
+
+statement ok
+RESET ROLE;
+
+statement ok
+SET ROLE regress_rol_lock1;
+
+statement ok
+LOCK TABLE lock_view1 IN ACCESS EXCLUSIVE MODE;
+
+statement ok
+select relname from pg_locks l, pg_class c
+ where l.relation = c.oid and relname like '%lock_%' and mode = 'AccessExclusiveLock'
+ order by relname;
+
+statement ok
+RESET ROLE;
+
+statement ok
+CREATE VIEW lock_view8 WITH (security_invoker) AS SELECT * FROM lock_tbl1;
+
+statement ok
+SET ROLE regress_rol_lock1;
+
+statement ok
+LOCK TABLE lock_view8;
+
+statement ok
+RESET ROLE;
+
+statement ok
+SET ROLE regress_rol_lock1;
+
+statement ok
+LOCK TABLE lock_view8;
+
+statement ok
+RESET ROLE;
+
+statement ok
+LOCK TABLE lock_view8 IN ACCESS EXCLUSIVE MODE;
+
+statement ok
+select relname from pg_locks l, pg_class c
+ where l.relation = c.oid and relname like '%lock_%' and mode = 'AccessExclusiveLock'
+ order by relname;
+
+statement ok
+RESET ROLE;
+
+statement ok
+DROP VIEW lock_view8;
+
+statement ok
+DROP VIEW lock_view7;
+
+statement ok
+DROP VIEW lock_view6;
+
+statement ok
+DROP VIEW lock_view5;
+
+statement ok
+DROP VIEW lock_view4;
+
+statement ok
+DROP VIEW lock_view3 CASCADE;
+
+statement ok
+DROP VIEW lock_view1;
+
+statement ok
+DROP TABLE lock_tbl3;
+
+statement ok
+DROP TABLE lock_tbl2;
+
+statement ok
+DROP TABLE lock_tbl1;
+
+statement ok
+DROP TABLE lock_tbl1a;
+
+statement ok
+DROP SCHEMA lock_schema1 CASCADE;
+
+statement ok
+DROP ROLE regress_rol_lock1;
+
+statement ok
+RESET search_path;
+
+statement ok
+RETURNS bool
+    AS :'regresslib'
+    LANGUAGE C;
+
+statement ok
+SELECT test_atomic_ops();

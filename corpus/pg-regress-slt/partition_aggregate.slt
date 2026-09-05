@@ -1,0 +1,669 @@
+# Converted from PostgreSQL regress: partition_aggregate.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+SET enable_partitionwise_aggregate TO true;
+
+statement ok
+SET enable_partitionwise_join TO true;
+
+statement ok
+SET max_parallel_workers_per_gather TO 0;
+
+statement ok
+SET enable_incremental_sort TO off;
+
+statement ok
+CREATE TABLE pagg_tab (a int, b int, c text, d int) PARTITION BY LIST(c);
+
+statement ok
+CREATE TABLE pagg_tab_p1 PARTITION OF pagg_tab FOR VALUES IN ('0000', '0001', '0002', '0003', '0004');
+
+statement ok
+CREATE TABLE pagg_tab_p2 PARTITION OF pagg_tab FOR VALUES IN ('0005', '0006', '0007', '0008');
+
+statement ok
+CREATE TABLE pagg_tab_p3 PARTITION OF pagg_tab FOR VALUES IN ('0009', '0010', '0011');
+
+statement ok
+INSERT INTO pagg_tab SELECT i % 20, i % 30, to_char(i % 12, 'FM0000'), i % 30 FROM generate_series(0, 2999) i;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT c, sum(a), avg(b), count(*), min(a), max(b) FROM pagg_tab GROUP BY c HAVING avg(d) < 15 ORDER BY 1, 2, 3;
+
+query TTTTTT rowsort
+SELECT c, sum(a), avg(b), count(*), min(a), max(b) FROM pagg_tab GROUP BY c HAVING avg(d) < 15 ORDER BY 1, 2, 3;
+----
+0000	2000	12.0000000000000000	250	0	24
+0001	2250	13.0000000000000000	250	1	25
+0002	2500	14.0000000000000000	250	2	26
+0006	2500	12.0000000000000000	250	2	24
+0007	2750	13.0000000000000000	250	3	25
+0008	2000	14.0000000000000000	250	0	26
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT a, sum(b), avg(b), count(*), min(a), max(b) FROM pagg_tab GROUP BY a HAVING avg(d) < 15 ORDER BY 1, 2, 3;
+
+query TTTTTT rowsort
+SELECT a, sum(b), avg(b), count(*), min(a), max(b) FROM pagg_tab GROUP BY a HAVING avg(d) < 15 ORDER BY 1, 2, 3;
+----
+0	1500	10.0000000000000000	150	0	20
+1	1650	11.0000000000000000	150	1	21
+2	1800	12.0000000000000000	150	2	22
+3	1950	13.0000000000000000	150	3	23
+4	2100	14.0000000000000000	150	4	24
+10	1500	10.0000000000000000	150	10	20
+11	1650	11.0000000000000000	150	11	21
+12	1800	12.0000000000000000	150	12	22
+13	1950	13.0000000000000000	150	13	23
+14	2100	14.0000000000000000	150	14	24
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT a, c, count(*) FROM pagg_tab GROUP BY a, c;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT a, c, count(*) FROM pagg_tab GROUP BY c, a;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT c, a, count(*) FROM pagg_tab GROUP BY a, c;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT c, sum(a) FROM pagg_tab WHERE 1 = 2 GROUP BY c;
+
+statement ok
+SELECT c, sum(a) FROM pagg_tab WHERE 1 = 2 GROUP BY c;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT c, sum(a) FROM pagg_tab WHERE c = 'x' GROUP BY c;
+
+statement ok
+SELECT c, sum(a) FROM pagg_tab WHERE c = 'x' GROUP BY c;
+
+statement ok
+SET enable_hashagg TO false;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT c, sum(a), avg(b), count(*) FROM pagg_tab GROUP BY 1 HAVING avg(d) < 15 ORDER BY 1, 2, 3;
+
+query TTTT rowsort
+SELECT c, sum(a), avg(b), count(*) FROM pagg_tab GROUP BY 1 HAVING avg(d) < 15 ORDER BY 1, 2, 3;
+----
+0000	2000	12.0000000000000000	250
+0001	2250	13.0000000000000000	250
+0002	2500	14.0000000000000000	250
+0006	2500	12.0000000000000000	250
+0007	2750	13.0000000000000000	250
+0008	2000	14.0000000000000000	250
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT a, sum(b), avg(b), count(*) FROM pagg_tab GROUP BY 1 HAVING avg(d) < 15 ORDER BY 1, 2, 3;
+
+query TTTT rowsort
+SELECT a, sum(b), avg(b), count(*) FROM pagg_tab GROUP BY 1 HAVING avg(d) < 15 ORDER BY 1, 2, 3;
+----
+0	1500	10.0000000000000000	150
+1	1650	11.0000000000000000	150
+2	1800	12.0000000000000000	150
+3	1950	13.0000000000000000	150
+4	2100	14.0000000000000000	150
+10	1500	10.0000000000000000	150
+11	1650	11.0000000000000000	150
+12	1800	12.0000000000000000	150
+13	1950	13.0000000000000000	150
+14	2100	14.0000000000000000	150
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT c FROM pagg_tab GROUP BY c ORDER BY 1;
+
+query T rowsort
+SELECT c FROM pagg_tab GROUP BY c ORDER BY 1;
+----
+0000
+0001
+0002
+0003
+0004
+0005
+0006
+0007
+0008
+0009
+0010
+0011
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT a FROM pagg_tab WHERE a < 3 GROUP BY a ORDER BY 1;
+
+query T rowsort
+SELECT a FROM pagg_tab WHERE a < 3 GROUP BY a ORDER BY 1;
+----
+0
+1
+2
+
+statement ok
+RESET enable_hashagg;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT c, sum(a) FROM pagg_tab GROUP BY rollup(c) ORDER BY 1, 2;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT c, sum(b order by a) FROM pagg_tab GROUP BY c ORDER BY 1, 2;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT a, sum(b order by a) FROM pagg_tab GROUP BY a ORDER BY 1, 2;
+
+statement ok
+CREATE TABLE pagg_tab1(x int, y int) PARTITION BY RANGE(x);
+
+statement ok
+CREATE TABLE pagg_tab1_p1 PARTITION OF pagg_tab1 FOR VALUES FROM (0) TO (10);
+
+statement ok
+CREATE TABLE pagg_tab1_p2 PARTITION OF pagg_tab1 FOR VALUES FROM (10) TO (20);
+
+statement ok
+CREATE TABLE pagg_tab1_p3 PARTITION OF pagg_tab1 FOR VALUES FROM (20) TO (30);
+
+statement ok
+CREATE TABLE pagg_tab2(x int, y int) PARTITION BY RANGE(y);
+
+statement ok
+CREATE TABLE pagg_tab2_p1 PARTITION OF pagg_tab2 FOR VALUES FROM (0) TO (10);
+
+statement ok
+CREATE TABLE pagg_tab2_p2 PARTITION OF pagg_tab2 FOR VALUES FROM (10) TO (20);
+
+statement ok
+CREATE TABLE pagg_tab2_p3 PARTITION OF pagg_tab2 FOR VALUES FROM (20) TO (30);
+
+statement ok
+INSERT INTO pagg_tab1 SELECT i % 30, i % 20 FROM generate_series(0, 299, 2) i;
+
+statement ok
+INSERT INTO pagg_tab2 SELECT i % 20, i % 30 FROM generate_series(0, 299, 3) i;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT t1.x, sum(t1.y), count(*) FROM pagg_tab1 t1, pagg_tab2 t2 WHERE t1.x = t2.y GROUP BY t1.x ORDER BY 1, 2, 3;
+
+query TTT rowsort
+SELECT t1.x, sum(t1.y), count(*) FROM pagg_tab1 t1, pagg_tab2 t2 WHERE t1.x = t2.y GROUP BY t1.x ORDER BY 1, 2, 3;
+----
+0	500	100
+6	1100	100
+12	700	100
+18	1300	100
+24	900	100
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT t1.x, sum(t1.y), count(t1) FROM pagg_tab1 t1, pagg_tab2 t2 WHERE t1.x = t2.y GROUP BY t1.x ORDER BY 1, 2, 3;
+
+query TTT rowsort
+SELECT t1.x, sum(t1.y), count(t1) FROM pagg_tab1 t1, pagg_tab2 t2 WHERE t1.x = t2.y GROUP BY t1.x ORDER BY 1, 2, 3;
+----
+0	500	100
+6	1100	100
+12	700	100
+18	1300	100
+24	900	100
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT t2.y, sum(t1.y), count(*) FROM pagg_tab1 t1, pagg_tab2 t2 WHERE t1.x = t2.y GROUP BY t2.y ORDER BY 1, 2, 3;
+
+statement ok
+SET enable_hashagg TO false;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT t1.y, sum(t1.x), count(*) FROM pagg_tab1 t1, pagg_tab2 t2 WHERE t1.x = t2.y GROUP BY t1.y HAVING avg(t1.x) > 10 ORDER BY 1, 2, 3;
+
+query TTT rowsort
+SELECT t1.y, sum(t1.x), count(*) FROM pagg_tab1 t1, pagg_tab2 t2 WHERE t1.x = t2.y GROUP BY t1.y HAVING avg(t1.x) > 10 ORDER BY 1, 2, 3;
+----
+2	600	50
+4	1200	50
+8	900	50
+12	600	50
+14	1200	50
+18	900	50
+
+statement ok
+RESET enable_hashagg;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT b.y, sum(a.y) FROM pagg_tab1 a LEFT JOIN pagg_tab2 b ON a.x = b.y GROUP BY b.y ORDER BY 1 NULLS LAST;
+
+query TT rowsort
+SELECT b.y, sum(a.y) FROM pagg_tab1 a LEFT JOIN pagg_tab2 b ON a.x = b.y GROUP BY b.y ORDER BY 1 NULLS LAST;
+----
+0	500
+6	1100
+12	700
+18	1300
+24	900
+	900
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT b.y, sum(a.y) FROM pagg_tab1 a RIGHT JOIN pagg_tab2 b ON a.x = b.y GROUP BY b.y ORDER BY 1 NULLS LAST;
+
+query TT rowsort
+SELECT b.y, sum(a.y) FROM pagg_tab1 a RIGHT JOIN pagg_tab2 b ON a.x = b.y GROUP BY b.y ORDER BY 1 NULLS LAST;
+----
+0	500
+3	
+6	1100
+9	
+12	700
+15	
+18	1300
+21	
+24	900
+27	
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT a.x, sum(b.x) FROM pagg_tab1 a FULL OUTER JOIN pagg_tab2 b ON a.x = b.y GROUP BY a.x ORDER BY 1 NULLS LAST;
+
+query TT rowsort
+SELECT a.x, sum(b.x) FROM pagg_tab1 a FULL OUTER JOIN pagg_tab2 b ON a.x = b.y GROUP BY a.x ORDER BY 1 NULLS LAST;
+----
+0	500
+2	
+4	
+6	1100
+8	
+10	
+12	700
+14	
+16	
+18	1300
+20	
+22	
+24	900
+26	
+28	
+	500
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT a.x, b.y, count(*) FROM (SELECT * FROM pagg_tab1 WHERE x < 20) a LEFT JOIN (SELECT * FROM pagg_tab2 WHERE y > 10) b ON a.x = b.y WHERE a.x > 5 or b.y < 20  GROUP BY a.x, b.y ORDER BY 1, 2;
+
+query TTT rowsort
+SELECT a.x, b.y, count(*) FROM (SELECT * FROM pagg_tab1 WHERE x < 20) a LEFT JOIN (SELECT * FROM pagg_tab2 WHERE y > 10) b ON a.x = b.y WHERE a.x > 5 or b.y < 20  GROUP BY a.x, b.y ORDER BY 1, 2;
+----
+6		10
+8		10
+10		10
+12	12	100
+14		10
+16		10
+18	18	100
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT a.x, b.y, count(*) FROM (SELECT * FROM pagg_tab1 WHERE x < 20) a FULL JOIN (SELECT * FROM pagg_tab2 WHERE y > 10) b ON a.x = b.y WHERE a.x > 5 or b.y < 20  GROUP BY a.x, b.y ORDER BY 1, 2;
+
+query TTT rowsort
+SELECT a.x, b.y, count(*) FROM (SELECT * FROM pagg_tab1 WHERE x < 20) a FULL JOIN (SELECT * FROM pagg_tab2 WHERE y > 10) b ON a.x = b.y WHERE a.x > 5 or b.y < 20 GROUP BY a.x, b.y ORDER BY 1, 2;
+----
+6		10
+8		10
+10		10
+12	12	100
+14		10
+16		10
+18	18	100
+	15	10
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT a.x, a.y, count(*) FROM (SELECT * FROM pagg_tab1 WHERE x = 1 AND x = 2) a LEFT JOIN pagg_tab2 b ON a.x = b.y GROUP BY a.x, a.y ORDER BY 1, 2;
+
+statement ok
+SELECT a.x, a.y, count(*) FROM (SELECT * FROM pagg_tab1 WHERE x = 1 AND x = 2) a LEFT JOIN pagg_tab2 b ON a.x = b.y GROUP BY a.x, a.y ORDER BY 1, 2;
+
+statement ok
+CREATE TABLE pagg_tab_m (a int, b int, c int) PARTITION BY RANGE(a, ((a+b)/2));
+
+statement ok
+CREATE TABLE pagg_tab_m_p1 PARTITION OF pagg_tab_m FOR VALUES FROM (0, 0) TO (12, 12);
+
+statement ok
+CREATE TABLE pagg_tab_m_p2 PARTITION OF pagg_tab_m FOR VALUES FROM (12, 12) TO (22, 22);
+
+statement ok
+CREATE TABLE pagg_tab_m_p3 PARTITION OF pagg_tab_m FOR VALUES FROM (22, 22) TO (30, 30);
+
+statement ok
+INSERT INTO pagg_tab_m SELECT i % 30, i % 40, i % 50 FROM generate_series(0, 2999) i;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT a, sum(b), avg(c), count(*) FROM pagg_tab_m GROUP BY a HAVING avg(c) < 22 ORDER BY 1, 2, 3;
+
+query TTTT rowsort
+SELECT a, sum(b), avg(c), count(*) FROM pagg_tab_m GROUP BY a HAVING avg(c) < 22 ORDER BY 1, 2, 3;
+----
+0	1500	20.0000000000000000	100
+1	1600	21.0000000000000000	100
+10	1500	20.0000000000000000	100
+11	1600	21.0000000000000000	100
+20	1500	20.0000000000000000	100
+21	1600	21.0000000000000000	100
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT a, sum(b), avg(c), count(*) FROM pagg_tab_m GROUP BY a, (a+b)/2 HAVING sum(b) < 50 ORDER BY 1, 2, 3;
+
+query TTTT rowsort
+SELECT a, sum(b), avg(c), count(*) FROM pagg_tab_m GROUP BY a, (a+b)/2 HAVING sum(b) < 50 ORDER BY 1, 2, 3;
+----
+0	0	20.0000000000000000	25
+1	25	21.0000000000000000	25
+10	0	20.0000000000000000	25
+11	25	21.0000000000000000	25
+20	0	20.0000000000000000	25
+21	25	21.0000000000000000	25
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT a, c, sum(b), avg(c), count(*) FROM pagg_tab_m GROUP BY (a+b)/2, 2, 1 HAVING sum(b) = 50 AND avg(c) > 25 ORDER BY 1, 2, 3;
+
+query TTTTT rowsort
+SELECT a, c, sum(b), avg(c), count(*) FROM pagg_tab_m GROUP BY (a+b)/2, 2, 1 HAVING sum(b) = 50 AND avg(c) > 25 ORDER BY 1, 2, 3;
+----
+0	30	50	30.0000000000000000	5
+0	40	50	40.0000000000000000	5
+10	30	50	30.0000000000000000	5
+10	40	50	40.0000000000000000	5
+20	30	50	30.0000000000000000	5
+20	40	50	40.0000000000000000	5
+
+statement ok
+CREATE TABLE pagg_tab_ml (a int, b int, c text) PARTITION BY RANGE(a);
+
+statement ok
+CREATE TABLE pagg_tab_ml_p1 PARTITION OF pagg_tab_ml FOR VALUES FROM (0) TO (12);
+
+statement ok
+CREATE TABLE pagg_tab_ml_p2 PARTITION OF pagg_tab_ml FOR VALUES FROM (12) TO (20) PARTITION BY LIST (c);
+
+statement ok
+CREATE TABLE pagg_tab_ml_p2_s1 PARTITION OF pagg_tab_ml_p2 FOR VALUES IN ('0000', '0001', '0002');
+
+statement ok
+CREATE TABLE pagg_tab_ml_p2_s2 PARTITION OF pagg_tab_ml_p2 FOR VALUES IN ('0003');
+
+statement ok
+CREATE TABLE pagg_tab_ml_p3(b int, c text, a int) PARTITION BY RANGE (b);
+
+statement ok
+CREATE TABLE pagg_tab_ml_p3_s1(c text, a int, b int);
+
+statement ok
+CREATE TABLE pagg_tab_ml_p3_s2 PARTITION OF pagg_tab_ml_p3 FOR VALUES FROM (7) TO (10);
+
+statement ok
+ALTER TABLE pagg_tab_ml_p3 ATTACH PARTITION pagg_tab_ml_p3_s1 FOR VALUES FROM (0) TO (7);
+
+statement ok
+ALTER TABLE pagg_tab_ml ATTACH PARTITION pagg_tab_ml_p3 FOR VALUES FROM (20) TO (30);
+
+statement ok
+INSERT INTO pagg_tab_ml SELECT i % 30, i % 10, to_char(i % 4, 'FM0000') FROM generate_series(0, 29999) i;
+
+statement ok
+SET max_parallel_workers_per_gather TO 2;
+
+statement ok
+SET parallel_setup_cost = 0;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT a, sum(b), array_agg(distinct c), count(*) FROM pagg_tab_ml GROUP BY a HAVING avg(b) < 3 ORDER BY 1, 2, 3;
+
+query TTTT rowsort
+SELECT a, sum(b), array_agg(distinct c), count(*) FROM pagg_tab_ml GROUP BY a HAVING avg(b) < 3 ORDER BY 1, 2, 3;
+----
+0	0	{0000,0002}	1000
+1	1000	{0001,0003}	1000
+2	2000	{0000,0002}	1000
+10	0	{0000,0002}	1000
+11	1000	{0001,0003}	1000
+12	2000	{0000,0002}	1000
+20	0	{0000,0002}	1000
+21	1000	{0001,0003}	1000
+22	2000	{0000,0002}	1000
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT a, sum(b), array_agg(distinct c), count(*) FROM pagg_tab_ml GROUP BY a HAVING avg(b) < 3;
+
+statement ok
+RESET parallel_setup_cost;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT a, sum(b), count(*) FROM pagg_tab_ml GROUP BY a HAVING avg(b) < 3 ORDER BY 1, 2, 3;
+
+query TTT rowsort
+SELECT a, sum(b), count(*) FROM pagg_tab_ml GROUP BY a HAVING avg(b) < 3 ORDER BY 1, 2, 3;
+----
+0	0	1000
+1	1000	1000
+2	2000	1000
+10	0	1000
+11	1000	1000
+12	2000	1000
+20	0	1000
+21	1000	1000
+22	2000	1000
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT b, sum(a), count(*) FROM pagg_tab_ml GROUP BY b ORDER BY 1, 2, 3;
+
+query TTT rowsort
+SELECT b, sum(a), count(*) FROM pagg_tab_ml GROUP BY b HAVING avg(a) < 15 ORDER BY 1, 2, 3;
+----
+0	30000	3000
+1	33000	3000
+2	36000	3000
+3	39000	3000
+4	42000	3000
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT a, sum(b), count(*) FROM pagg_tab_ml GROUP BY a, b, c HAVING avg(b) > 7 ORDER BY 1, 2, 3;
+
+query TTT rowsort
+SELECT a, sum(b), count(*) FROM pagg_tab_ml GROUP BY a, b, c HAVING avg(b) > 7 ORDER BY 1, 2, 3;
+----
+8	4000	500
+8	4000	500
+9	4500	500
+9	4500	500
+18	4000	500
+18	4000	500
+19	4500	500
+19	4500	500
+28	4000	500
+28	4000	500
+29	4500	500
+29	4500	500
+
+statement ok
+SET min_parallel_table_scan_size TO '8kB';
+
+statement ok
+SET parallel_setup_cost TO 0;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT a, sum(b), count(*) FROM pagg_tab_ml GROUP BY a HAVING avg(b) < 3 ORDER BY 1, 2, 3;
+
+query TTT rowsort
+SELECT a, sum(b), count(*) FROM pagg_tab_ml GROUP BY a HAVING avg(b) < 3 ORDER BY 1, 2, 3;
+----
+0	0	1000
+1	1000	1000
+2	2000	1000
+10	0	1000
+11	1000	1000
+12	2000	1000
+20	0	1000
+21	1000	1000
+22	2000	1000
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT b, sum(a), count(*) FROM pagg_tab_ml GROUP BY b ORDER BY 1, 2, 3;
+
+query TTT rowsort
+SELECT b, sum(a), count(*) FROM pagg_tab_ml GROUP BY b HAVING avg(a) < 15 ORDER BY 1, 2, 3;
+----
+0	30000	3000
+1	33000	3000
+2	36000	3000
+3	39000	3000
+4	42000	3000
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT a, sum(b), count(*) FROM pagg_tab_ml GROUP BY a, b, c HAVING avg(b) > 7 ORDER BY 1, 2, 3;
+
+query TTT rowsort
+SELECT a, sum(b), count(*) FROM pagg_tab_ml GROUP BY a, b, c HAVING avg(b) > 7 ORDER BY 1, 2, 3;
+----
+8	4000	500
+8	4000	500
+9	4500	500
+9	4500	500
+18	4000	500
+18	4000	500
+19	4500	500
+19	4500	500
+28	4000	500
+28	4000	500
+29	4500	500
+29	4500	500
+
+statement ok
+SET parallel_setup_cost TO 10;
+
+statement ok
+CREATE TABLE pagg_tab_para(x int, y int) PARTITION BY RANGE(x);
+
+statement ok
+CREATE TABLE pagg_tab_para_p1 PARTITION OF pagg_tab_para FOR VALUES FROM (0) TO (12);
+
+statement ok
+CREATE TABLE pagg_tab_para_p2 PARTITION OF pagg_tab_para FOR VALUES FROM (12) TO (22);
+
+statement ok
+CREATE TABLE pagg_tab_para_p3 PARTITION OF pagg_tab_para FOR VALUES FROM (22) TO (30);
+
+statement ok
+INSERT INTO pagg_tab_para SELECT i % 30, i % 20 FROM generate_series(0, 29999) i;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT x, sum(y), avg(y), count(*) FROM pagg_tab_para GROUP BY x HAVING avg(y) < 7 ORDER BY 1, 2, 3;
+
+query TTTT rowsort
+SELECT x, sum(y), avg(y), count(*) FROM pagg_tab_para GROUP BY x HAVING avg(y) < 7 ORDER BY 1, 2, 3;
+----
+0	5000	5.0000000000000000	1000
+1	6000	6.0000000000000000	1000
+10	5000	5.0000000000000000	1000
+11	6000	6.0000000000000000	1000
+20	5000	5.0000000000000000	1000
+21	6000	6.0000000000000000	1000
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT y, sum(x), avg(x), count(*) FROM pagg_tab_para GROUP BY y HAVING avg(x) < 12 ORDER BY 1, 2, 3;
+
+query TTTT rowsort
+SELECT y, sum(x), avg(x), count(*) FROM pagg_tab_para GROUP BY y HAVING avg(x) < 12 ORDER BY 1, 2, 3;
+----
+0	15000	10.0000000000000000	1500
+1	16500	11.0000000000000000	1500
+10	15000	10.0000000000000000	1500
+11	16500	11.0000000000000000	1500
+
+statement ok
+ALTER TABLE pagg_tab_para_p1 SET (parallel_workers = 0);
+
+statement ok
+ALTER TABLE pagg_tab_para_p3 SET (parallel_workers = 0);
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT x, sum(y), avg(y), sum(x+y), count(*) FROM pagg_tab_para GROUP BY x HAVING avg(y) < 7 ORDER BY 1, 2, 3;
+
+query TTTTT rowsort
+SELECT x, sum(y), avg(y), sum(x+y), count(*) FROM pagg_tab_para GROUP BY x HAVING avg(y) < 7 ORDER BY 1, 2, 3;
+----
+0	5000	5.0000000000000000	5000	1000
+1	6000	6.0000000000000000	7000	1000
+10	5000	5.0000000000000000	15000	1000
+11	6000	6.0000000000000000	17000	1000
+20	5000	5.0000000000000000	25000	1000
+21	6000	6.0000000000000000	27000	1000
+
+statement ok
+ALTER TABLE pagg_tab_para_p2 SET (parallel_workers = 0);
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT x, sum(y), avg(y), sum(x+y), count(*) FROM pagg_tab_para GROUP BY x HAVING avg(y) < 7 ORDER BY 1, 2, 3;
+
+query TTTTT rowsort
+SELECT x, sum(y), avg(y), sum(x+y), count(*) FROM pagg_tab_para GROUP BY x HAVING avg(y) < 7 ORDER BY 1, 2, 3;
+----
+0	5000	5.0000000000000000	5000	1000
+1	6000	6.0000000000000000	7000	1000
+10	5000	5.0000000000000000	15000	1000
+11	6000	6.0000000000000000	17000	1000
+20	5000	5.0000000000000000	25000	1000
+21	6000	6.0000000000000000	27000	1000
+
+statement ok
+RESET min_parallel_table_scan_size;
+
+statement ok
+RESET parallel_setup_cost;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT x, sum(y), avg(y), count(*) FROM pagg_tab_para GROUP BY x HAVING avg(y) < 7 ORDER BY 1, 2, 3;
+
+query TTTT rowsort
+SELECT x, sum(y), avg(y), count(*) FROM pagg_tab_para GROUP BY x HAVING avg(y) < 7 ORDER BY 1, 2, 3;
+----
+0	5000	5.0000000000000000	1000
+1	6000	6.0000000000000000	1000
+10	5000	5.0000000000000000	1000
+11	6000	6.0000000000000000	1000
+20	5000	5.0000000000000000	1000
+21	6000	6.0000000000000000	1000

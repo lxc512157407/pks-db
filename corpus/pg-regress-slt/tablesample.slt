@@ -1,0 +1,233 @@
+# Converted from PostgreSQL regress: tablesample.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TABLE test_tablesample (id int, name text) WITH (fillfactor=10);
+
+statement ok
+INSERT INTO test_tablesample
+  SELECT i, repeat(i::text, 200) FROM generate_series(0, 9) s(i);
+
+statement ok
+SELECT t.id FROM test_tablesample AS t TABLESAMPLE SYSTEM (50) REPEATABLE (0);
+
+statement ok
+SELECT id FROM test_tablesample TABLESAMPLE SYSTEM (100.0/11) REPEATABLE (0);
+
+query T rowsort
+SELECT id FROM test_tablesample TABLESAMPLE SYSTEM (50) REPEATABLE (0);
+----
+3
+4
+5
+6
+7
+8
+
+query T rowsort
+SELECT id FROM test_tablesample TABLESAMPLE BERNOULLI (50) REPEATABLE (0);
+----
+4
+5
+6
+7
+8
+
+query T rowsort
+SELECT id FROM test_tablesample TABLESAMPLE BERNOULLI (5.5) REPEATABLE (0);
+----
+7
+
+query T rowsort
+SELECT count(*) FROM test_tablesample TABLESAMPLE SYSTEM (100);
+----
+10
+
+query T rowsort
+SELECT count(*) FROM test_tablesample TABLESAMPLE SYSTEM (100) REPEATABLE (1+2);
+----
+10
+
+query T rowsort
+SELECT count(*) FROM test_tablesample TABLESAMPLE SYSTEM (100) REPEATABLE (0.4);
+----
+10
+
+statement ok
+CREATE VIEW test_tablesample_v1 AS
+  SELECT id FROM test_tablesample TABLESAMPLE SYSTEM (10*2) REPEATABLE (2);
+
+statement ok
+CREATE VIEW test_tablesample_v2 AS
+  SELECT id FROM test_tablesample TABLESAMPLE SYSTEM (99);
+
+statement ok
+\d+ test_tablesample_v1
+\d+ test_tablesample_v2
+DECLARE tablesample_cur SCROLL CURSOR FOR
+  SELECT id FROM test_tablesample TABLESAMPLE SYSTEM (50) REPEATABLE (0);
+
+statement ok
+FETCH FIRST FROM tablesample_cur;
+
+statement ok
+FETCH NEXT FROM tablesample_cur;
+
+statement ok
+FETCH NEXT FROM tablesample_cur;
+
+query T rowsort
+SELECT id FROM test_tablesample TABLESAMPLE SYSTEM (50) REPEATABLE (0);
+----
+3
+4
+5
+6
+7
+8
+
+statement ok
+FETCH NEXT FROM tablesample_cur;
+
+statement ok
+FETCH NEXT FROM tablesample_cur;
+
+statement ok
+FETCH NEXT FROM tablesample_cur;
+
+statement ok
+FETCH FIRST FROM tablesample_cur;
+
+statement ok
+FETCH NEXT FROM tablesample_cur;
+
+statement ok
+FETCH NEXT FROM tablesample_cur;
+
+statement ok
+FETCH NEXT FROM tablesample_cur;
+
+statement ok
+FETCH NEXT FROM tablesample_cur;
+
+statement ok
+FETCH NEXT FROM tablesample_cur;
+
+statement ok
+CLOSE tablesample_cur;
+
+statement ok
+EXPLAIN (COSTS OFF)
+  SELECT id FROM test_tablesample TABLESAMPLE SYSTEM (50) REPEATABLE (2);
+
+statement ok
+EXPLAIN (COSTS OFF)
+  SELECT * FROM test_tablesample_v1;
+
+statement ok
+explain (costs off)
+  select count(*) from person tablesample bernoulli (100);
+
+query T rowsort
+select count(*) from person tablesample bernoulli (100);
+----
+58
+
+query T rowsort
+select count(*) from person;
+----
+58
+
+query T rowsort
+SELECT count(*) FROM test_tablesample TABLESAMPLE bernoulli (('1'::text < '0'::text)::int);
+----
+0
+
+query TT rowsort
+select * from
+  (values (0),(100)) v(pct),
+  lateral (select count(*) from tenk1 tablesample bernoulli (pct)) ss;
+----
+0	0
+100	10000
+
+query TT rowsort
+select * from
+  (values (0),(100)) v(pct),
+  lateral (select count(*) from tenk1 tablesample system (pct)) ss;
+----
+0	0
+100	10000
+
+statement ok
+explain (costs off)
+select pct, count(unique1) from
+  (values (0),(100)) v(pct),
+  lateral (select * from tenk1 tablesample bernoulli (pct)) ss
+  group by pct;
+
+query TT rowsort
+select pct, count(unique1) from
+  (values (0),(100)) v(pct),
+  lateral (select * from tenk1 tablesample bernoulli (pct)) ss
+  group by pct;
+----
+100	10000
+
+query TT rowsort
+select pct, count(unique1) from
+  (values (0),(100)) v(pct),
+  lateral (select * from tenk1 tablesample system (pct)) ss
+  group by pct;
+----
+100	10000
+
+statement error
+SELECT id FROM test_tablesample TABLESAMPLE FOOBAR (1);
+
+statement error
+SELECT id FROM test_tablesample TABLESAMPLE SYSTEM (NULL);
+
+statement error
+SELECT id FROM test_tablesample TABLESAMPLE SYSTEM (50) REPEATABLE (NULL);
+
+statement error
+SELECT id FROM test_tablesample TABLESAMPLE BERNOULLI (-1);
+
+statement error
+SELECT id FROM test_tablesample TABLESAMPLE BERNOULLI (200);
+
+statement error
+SELECT id FROM test_tablesample TABLESAMPLE SYSTEM (-1);
+
+statement error
+SELECT id FROM test_tablesample TABLESAMPLE SYSTEM (200);
+
+statement error
+SELECT id FROM test_tablesample_v1 TABLESAMPLE BERNOULLI (1);
+
+statement error
+INSERT INTO test_tablesample_v1 VALUES(1);
+
+statement ok
+WITH query_select AS (SELECT * FROM test_tablesample)
+SELECT * FROM query_select TABLESAMPLE BERNOULLI (5.5) REPEATABLE (1);
+
+statement error
+SELECT q.* FROM (SELECT * FROM test_tablesample) as q TABLESAMPLE BERNOULLI (5);
+
+statement ok
+create table parted_sample (a int) partition by list (a);
+
+statement ok
+create table parted_sample_1 partition of parted_sample for values in (1);
+
+statement ok
+create table parted_sample_2 partition of parted_sample for values in (2);
+
+statement ok
+explain (costs off)
+  select * from parted_sample tablesample bernoulli (100);
+
+statement ok
+drop table parted_sample, parted_sample_1, parted_sample_2;

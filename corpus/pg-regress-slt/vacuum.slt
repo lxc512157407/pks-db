@@ -1,0 +1,445 @@
+# Converted from PostgreSQL regress: vacuum.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TABLE vactst (i INT);
+
+statement ok
+INSERT INTO vactst VALUES (1);
+
+statement ok
+INSERT INTO vactst SELECT * FROM vactst;
+
+statement ok
+INSERT INTO vactst SELECT * FROM vactst;
+
+statement ok
+INSERT INTO vactst SELECT * FROM vactst;
+
+statement ok
+INSERT INTO vactst SELECT * FROM vactst;
+
+statement ok
+INSERT INTO vactst SELECT * FROM vactst;
+
+statement ok
+INSERT INTO vactst SELECT * FROM vactst;
+
+statement ok
+INSERT INTO vactst SELECT * FROM vactst;
+
+statement ok
+INSERT INTO vactst SELECT * FROM vactst;
+
+statement ok
+INSERT INTO vactst SELECT * FROM vactst;
+
+statement ok
+INSERT INTO vactst SELECT * FROM vactst;
+
+statement ok
+INSERT INTO vactst SELECT * FROM vactst;
+
+statement ok
+INSERT INTO vactst VALUES (0);
+
+statement ok
+SELECT count(*) FROM vactst;
+
+statement ok
+DELETE FROM vactst WHERE i != 0;
+
+statement ok
+SELECT * FROM vactst;
+
+statement ok
+UPDATE vactst SET i = i + 1;
+
+statement ok
+INSERT INTO vactst SELECT * FROM vactst;
+
+statement ok
+INSERT INTO vactst SELECT * FROM vactst;
+
+statement ok
+INSERT INTO vactst SELECT * FROM vactst;
+
+statement ok
+INSERT INTO vactst SELECT * FROM vactst;
+
+statement ok
+INSERT INTO vactst SELECT * FROM vactst;
+
+statement ok
+INSERT INTO vactst SELECT * FROM vactst;
+
+statement ok
+INSERT INTO vactst SELECT * FROM vactst;
+
+statement ok
+INSERT INTO vactst SELECT * FROM vactst;
+
+statement ok
+INSERT INTO vactst SELECT * FROM vactst;
+
+statement ok
+INSERT INTO vactst SELECT * FROM vactst;
+
+statement ok
+INSERT INTO vactst SELECT * FROM vactst;
+
+statement ok
+INSERT INTO vactst VALUES (0);
+
+statement ok
+SELECT count(*) FROM vactst;
+
+statement ok
+DELETE FROM vactst WHERE i != 0;
+
+statement ok
+DELETE FROM vactst;
+
+statement ok
+SELECT * FROM vactst;
+
+statement ok
+CREATE TABLE vaccluster (i INT PRIMARY KEY);
+
+statement ok
+ALTER TABLE vaccluster CLUSTER ON vaccluster_pkey;
+
+statement ok
+AS 'ANALYZE pg_am';
+
+statement ok
+AS 'SELECT $1 FROM do_analyze()';
+
+statement ok
+CREATE INDEX ON vaccluster(wrap_do_analyze(i));
+
+statement ok
+INSERT INTO vaccluster VALUES (1), (2);
+
+statement ok
+INSERT INTO vactst SELECT generate_series(1, 300);
+
+statement ok
+DELETE FROM vactst WHERE i % 7 = 0; -- delete a few rows outside
+INSERT INTO vactst SELECT generate_series(301, 400);
+
+statement ok
+DELETE FROM vactst WHERE i % 5 <> 0; -- delete a few rows inside
+CREATE TABLE past_inh_parent ();
+
+statement ok
+CREATE TABLE past_inh_child () INHERITS (past_inh_parent);
+
+statement ok
+INSERT INTO past_inh_child DEFAULT VALUES;
+
+statement ok
+INSERT INTO past_inh_child DEFAULT VALUES;
+
+statement ok
+SELECT reltuples, relhassubclass
+  FROM pg_class WHERE oid = 'past_inh_parent'::regclass;
+
+statement ok
+DROP TABLE past_inh_child;
+
+statement ok
+SELECT reltuples, relhassubclass
+  FROM pg_class WHERE oid = 'past_inh_parent'::regclass;
+
+statement ok
+CREATE TABLE past_parted (i int) PARTITION BY LIST(i);
+
+statement ok
+CREATE TABLE past_part PARTITION OF past_parted FOR VALUES IN (1);
+
+statement ok
+INSERT INTO past_parted VALUES (1),(1);
+
+statement ok
+DROP TABLE past_part;
+
+statement ok
+SELECT reltuples, relhassubclass
+  FROM pg_class WHERE oid = 'past_parted'::regclass;
+
+statement ok
+SELECT reltuples, relhassubclass
+  FROM pg_class WHERE oid = 'past_parted'::regclass;
+
+statement ok
+CREATE TABLE pvactst (i INT, a INT[], p POINT) with (autovacuum_enabled = off);
+
+statement ok
+INSERT INTO pvactst SELECT i, array[1,2,3], point(i, i+1) FROM generate_series(1,1000) i;
+
+statement ok
+CREATE INDEX btree_pvactst ON pvactst USING btree (i);
+
+statement ok
+CREATE INDEX hash_pvactst ON pvactst USING hash (i);
+
+statement ok
+CREATE INDEX brin_pvactst ON pvactst USING brin (i);
+
+statement ok
+CREATE INDEX gin_pvactst ON pvactst USING gin (a);
+
+statement ok
+CREATE INDEX gist_pvactst ON pvactst USING gist (p);
+
+statement ok
+CREATE INDEX spgist_pvactst ON pvactst USING spgist (p);
+
+statement ok
+SET min_parallel_index_scan_size to 0;
+
+statement ok
+UPDATE pvactst SET i = i WHERE i < 1000;
+
+statement ok
+UPDATE pvactst SET i = i WHERE i < 1000;
+
+statement ok
+CREATE TEMPORARY TABLE tmp (a int PRIMARY KEY);
+
+statement ok
+CREATE INDEX tmp_idx1 ON tmp (a);
+
+statement ok
+RESET min_parallel_index_scan_size;
+
+statement ok
+DROP TABLE pvactst;
+
+statement ok
+CREATE TABLE no_index_cleanup (i INT PRIMARY KEY, t TEXT);
+
+statement ok
+CREATE INDEX no_index_cleanup_idx ON no_index_cleanup(t);
+
+statement ok
+ALTER TABLE no_index_cleanup ALTER COLUMN t SET STORAGE EXTERNAL;
+
+statement ok
+INSERT INTO no_index_cleanup(i, t) VALUES (generate_series(1,30),
+    repeat('1234567890',269));
+
+statement ok
+ALTER TABLE no_index_cleanup SET (vacuum_index_cleanup = false);
+
+statement ok
+DELETE FROM no_index_cleanup WHERE i < 15;
+
+statement ok
+ALTER TABLE no_index_cleanup SET (vacuum_index_cleanup = true);
+
+statement ok
+ALTER TABLE no_index_cleanup SET (vacuum_index_cleanup = auto);
+
+statement ok
+INSERT INTO no_index_cleanup(i, t) VALUES (generate_series(31,60),
+    repeat('1234567890',269));
+
+statement ok
+DELETE FROM no_index_cleanup WHERE i < 45;
+
+statement ok
+ALTER TABLE no_index_cleanup SET (vacuum_index_cleanup = off,
+    toast.vacuum_index_cleanup = yes);
+
+statement ok
+ALTER TABLE no_index_cleanup SET (vacuum_index_cleanup = true,
+    toast.vacuum_index_cleanup = false);
+
+statement ok
+CREATE TEMP TABLE vac_truncate_test(i INT NOT NULL, j text)
+	WITH (vacuum_truncate=true, autovacuum_enabled=false);
+
+statement ok
+INSERT INTO vac_truncate_test VALUES (1, NULL), (NULL, NULL);
+
+statement ok
+SELECT pg_relation_size('vac_truncate_test') > 0;
+
+statement ok
+SELECT pg_relation_size('vac_truncate_test') = 0;
+
+statement ok
+DROP TABLE vac_truncate_test;
+
+statement ok
+CREATE TABLE vacparted (a int, b char) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE vacparted1 PARTITION OF vacparted FOR VALUES IN (1);
+
+statement ok
+INSERT INTO vacparted VALUES (1, 'a');
+
+statement ok
+UPDATE vacparted SET b = 'b';
+
+statement ok
+CREATE TABLE vacparted_i (a int primary key, b varchar(100))
+  PARTITION BY HASH (a);
+
+statement ok
+CREATE TABLE vacparted_i1 PARTITION OF vacparted_i
+  FOR VALUES WITH (MODULUS 2, REMAINDER 0);
+
+statement ok
+CREATE TABLE vacparted_i2 PARTITION OF vacparted_i
+  FOR VALUES WITH (MODULUS 2, REMAINDER 1);
+
+statement ok
+INSERT INTO vacparted_i SELECT i, 'test_'|| i from generate_series(1,10) i;
+
+statement ok
+SELECT relname, relhasindex FROM pg_class
+  WHERE relname LIKE 'vacparted_i%' AND relkind IN ('p','r')
+  ORDER BY relname;
+
+statement ok
+DROP TABLE vacparted_i;
+
+statement ok
+RESET client_min_messages;
+
+statement ok
+RESET default_transaction_isolation;
+
+statement ok
+BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;
+
+statement ok
+CREATE TABLE vac_option_tab (a INT, t TEXT);
+
+statement ok
+INSERT INTO vac_option_tab SELECT a, 't' || a FROM generate_series(1, 10) AS a;
+
+statement ok
+ALTER TABLE vac_option_tab ALTER COLUMN t SET STORAGE EXTERNAL;
+
+statement ok
+CREATE VIEW vac_option_tab_counts AS
+  SELECT CASE WHEN c.relname IS NULL
+    THEN 'main' ELSE 'toast' END as rel,
+  s.vacuum_count
+  FROM pg_stat_all_tables s
+  LEFT JOIN pg_class c ON s.relid = c.reltoastrelid
+  WHERE c.relname = 'vac_option_tab' OR s.relname = 'vac_option_tab'
+  ORDER BY rel;
+
+statement ok
+SELECT * FROM vac_option_tab_counts;
+
+statement ok
+SELECT * FROM vac_option_tab_counts;
+
+statement ok
+SELECT * FROM vac_option_tab_counts;
+
+statement ok
+SELECT * FROM vac_option_tab_counts;
+
+statement ok
+SELECT relfilenode AS main_filenode FROM pg_class
+  WHERE relname = 'vac_option_tab' \gset
+SELECT t.relfilenode AS toast_filenode FROM pg_class c, pg_class t
+  WHERE c.reltoastrelid = t.oid AND c.relname = 'vac_option_tab' \gset
+SELECT relfilenode = :main_filenode AS is_same_main_filenode
+  FROM pg_class WHERE relname = 'vac_option_tab';
+
+query T rowsort
+SELECT t.relfilenode = :toast_filenode AS is_same_toast_filenode
+  FROM pg_class c, pg_class t
+  WHERE c.reltoastrelid = t.oid AND c.relname = 'vac_option_tab';
+----
+f
+
+statement ok
+DROP VIEW vac_option_tab_counts;
+
+statement ok
+DROP TABLE vac_option_tab;
+
+statement ok
+DROP TABLE vaccluster;
+
+statement ok
+DROP TABLE vactst;
+
+statement ok
+DROP TABLE vacparted;
+
+statement ok
+DROP TABLE no_index_cleanup;
+
+statement ok
+CREATE TABLE vacowned (a int);
+
+statement ok
+CREATE TABLE vacowned_parted (a int) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE vacowned_part1 PARTITION OF vacowned_parted FOR VALUES IN (1);
+
+statement ok
+CREATE TABLE vacowned_part2 PARTITION OF vacowned_parted FOR VALUES IN (2);
+
+statement ok
+CREATE ROLE regress_vacuum;
+
+statement ok
+SET ROLE regress_vacuum;
+
+statement ok
+RESET ROLE;
+
+statement ok
+ALTER TABLE vacowned_parted OWNER TO regress_vacuum;
+
+statement ok
+ALTER TABLE vacowned_part1 OWNER TO regress_vacuum;
+
+statement ok
+SET ROLE regress_vacuum;
+
+statement ok
+RESET ROLE;
+
+statement ok
+ALTER TABLE vacowned_parted OWNER TO CURRENT_USER;
+
+statement ok
+SET ROLE regress_vacuum;
+
+statement ok
+RESET ROLE;
+
+statement ok
+ALTER TABLE vacowned_parted OWNER TO regress_vacuum;
+
+statement ok
+ALTER TABLE vacowned_part1 OWNER TO CURRENT_USER;
+
+statement ok
+SET ROLE regress_vacuum;
+
+statement ok
+RESET ROLE;
+
+statement ok
+DROP TABLE vacowned;
+
+statement ok
+DROP TABLE vacowned_parted;
+
+statement ok
+DROP ROLE regress_vacuum;

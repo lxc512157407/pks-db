@@ -1,0 +1,128 @@
+# Converted from PostgreSQL regress: copydml.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+create table copydml_test (id serial, t text);
+
+statement ok
+insert into copydml_test (t) values ('a');
+
+statement ok
+insert into copydml_test (t) values ('b');
+
+statement ok
+insert into copydml_test (t) values ('c');
+
+statement ok
+insert into copydml_test (t) values ('d');
+
+statement ok
+insert into copydml_test (t) values ('e');
+
+statement ok
+copy (insert into copydml_test (t) values ('f') returning id) to stdout;
+
+statement ok
+copy (update copydml_test set t = 'g' where t = 'f' returning id) to stdout;
+
+statement ok
+copy (delete from copydml_test where t = 'g' returning id) to stdout;
+
+statement ok
+\copy (insert into copydml_test (t) values ('f') returning id) to stdout;
+
+statement ok
+\copy (update copydml_test set t = 'g' where t = 'f' returning id) to stdout;
+
+statement ok
+\copy (delete from copydml_test where t = 'g' returning id) to stdout;
+
+statement ok
+copy (insert into copydml_test default values) to stdout;
+
+statement error
+copy (update copydml_test set t = 'g') to stdout;
+
+statement error
+copy (delete from copydml_test) to stdout;
+
+statement ok
+copy (insert into copydml_test default values) to stdout;
+
+statement ok
+copy (insert into copydml_test default values) to stdout;
+
+statement ok
+copy (insert into copydml_test default values) to stdout;
+
+statement ok
+copy (insert into copydml_test default values) to stdout;
+
+statement ok
+copy (update copydml_test set t = 'f') to stdout;
+
+statement ok
+copy (update copydml_test set t = 'f') to stdout;
+
+statement ok
+copy (update copydml_test set t = 'f') to stdout;
+
+statement ok
+copy (update copydml_test set t = 'f') to stdout;
+
+statement error
+copy (delete from copydml_test) to stdout;
+
+statement error
+copy (delete from copydml_test) to stdout;
+
+statement error
+copy (delete from copydml_test) to stdout;
+
+statement error
+copy (delete from copydml_test) to stdout;
+
+statement ok
+copy (insert into copydml_test default values) to stdout;
+
+statement ok
+begin
+if tg_op in ('INSERT', 'UPDATE') then
+    raise notice '% % %', tg_when, tg_op, new.id;
+
+statement ok
+return new;
+
+statement ok
+else
+    raise notice '% % %', tg_when, tg_op, old.id;
+
+statement ok
+return old;
+
+statement ok
+end if;
+
+statement ok
+end
+$$ language plpgsql;
+
+statement ok
+create trigger qqqbef before insert or update or delete on copydml_test
+    for each row execute procedure qqq_trig();
+
+statement ok
+create trigger qqqaf after insert or update or delete on copydml_test
+    for each row execute procedure qqq_trig();
+
+statement ok
+copy (insert into copydml_test (t) values ('f') returning id) to stdout;
+
+statement ok
+copy (update copydml_test set t = 'g' where t = 'f' returning id) to stdout;
+
+statement ok
+copy (delete from copydml_test where t = 'g' returning id) to stdout;
+
+statement ok
+drop table copydml_test;

@@ -1,0 +1,400 @@
+# Converted from PostgreSQL regress: regproc.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+/* If objects exist, return oids */
+CREATE ROLE regress_regrole_test;
+
+statement ok
+SELECT regoper('||/');
+
+query T rowsort
+SELECT regoperator('+(int4,int4)');
+----
++(integer,integer)
+
+query T rowsort
+SELECT regproc('now');
+----
+now
+
+query T rowsort
+SELECT regprocedure('abs(numeric)');
+----
+abs(numeric)
+
+query T rowsort
+SELECT regclass('pg_class');
+----
+pg_class
+
+query T rowsort
+SELECT regtype('int4');
+----
+integer
+
+query T rowsort
+SELECT regcollation('"POSIX"');
+----
+"POSIX"
+
+query TTT rowsort
+SELECT to_regoper('||/');
+----
+		/
+
+query T rowsort
+SELECT to_regoperator('+(int4,int4)');
+----
++(integer,integer)
+
+query T rowsort
+SELECT to_regproc('now');
+----
+now
+
+query T rowsort
+SELECT to_regprocedure('abs(numeric)');
+----
+abs(numeric)
+
+query T rowsort
+SELECT to_regclass('pg_class');
+----
+pg_class
+
+query T rowsort
+SELECT to_regtype('int4');
+----
+integer
+
+query T rowsort
+SELECT to_regcollation('"POSIX"');
+----
+"POSIX"
+
+query TTT rowsort
+SELECT regoper('pg_catalog.||/');
+----
+		/
+
+query T rowsort
+SELECT regoperator('pg_catalog.+(int4,int4)');
+----
++(integer,integer)
+
+query T rowsort
+SELECT regproc('pg_catalog.now');
+----
+now
+
+query T rowsort
+SELECT regprocedure('pg_catalog.abs(numeric)');
+----
+abs(numeric)
+
+query T rowsort
+SELECT regclass('pg_catalog.pg_class');
+----
+pg_class
+
+query T rowsort
+SELECT regtype('pg_catalog.int4');
+----
+integer
+
+query T rowsort
+SELECT regcollation('pg_catalog."POSIX"');
+----
+"POSIX"
+
+query TTT rowsort
+SELECT to_regoper('pg_catalog.||/');
+----
+		/
+
+query T rowsort
+SELECT to_regproc('pg_catalog.now');
+----
+now
+
+query T rowsort
+SELECT to_regprocedure('pg_catalog.abs(numeric)');
+----
+abs(numeric)
+
+query T rowsort
+SELECT to_regclass('pg_catalog.pg_class');
+----
+pg_class
+
+query T rowsort
+SELECT to_regtype('pg_catalog.int4');
+----
+integer
+
+query T rowsort
+SELECT to_regcollation('pg_catalog."POSIX"');
+----
+"POSIX"
+
+query T rowsort
+SELECT regrole('regress_regrole_test');
+----
+regress_regrole_test
+
+statement error
+SELECT regrole('"regress_regrole_test"');
+
+query T rowsort
+SELECT regnamespace('pg_catalog');
+----
+pg_catalog
+
+query T rowsort
+SELECT regnamespace('"pg_catalog"');
+----
+pg_catalog
+
+query T rowsort
+SELECT to_regrole('regress_regrole_test');
+----
+regress_regrole_test
+
+query T rowsort
+SELECT to_regrole('"regress_regrole_test"');
+----
+regress_regrole_test
+
+query T rowsort
+SELECT to_regnamespace('pg_catalog');
+----
+pg_catalog
+
+query T rowsort
+SELECT to_regnamespace('"pg_catalog"');
+----
+pg_catalog
+
+statement ok
+/* If objects don't exist, raise errors. */
+DROP ROLE regress_regrole_test;
+
+statement ok
+SELECT regoper('||//');
+
+statement error
+SELECT regoperator('++(int4,int4)');
+
+statement error
+SELECT regproc('know');
+
+statement error
+SELECT regprocedure('absinthe(numeric)');
+
+statement error
+SELECT regclass('pg_classes');
+
+statement error
+SELECT regtype('int3');
+
+statement error
+SELECT regoper('ng_catalog.||/');
+
+statement error
+SELECT regoperator('ng_catalog.+(int4,int4)');
+
+statement error
+SELECT regproc('ng_catalog.now');
+
+statement error
+SELECT regprocedure('ng_catalog.abs(numeric)');
+
+statement error
+SELECT regclass('ng_catalog.pg_class');
+
+statement error
+SELECT regtype('ng_catalog.int4');
+
+statement error
+\set VERBOSITY sqlstate \\ -- error message is encoding-dependent
+SELECT regcollation('ng_catalog."POSIX"');
+
+statement ok
+\set VERBOSITY default
+SELECT regrole('regress_regrole_test');
+
+statement error
+SELECT regrole('"regress_regrole_test"');
+
+statement error
+SELECT regrole('Nonexistent');
+
+statement error
+SELECT regrole('"Nonexistent"');
+
+statement error
+SELECT regrole('foo.bar');
+
+statement error
+SELECT regnamespace('Nonexistent');
+
+statement error
+SELECT regnamespace('"Nonexistent"');
+
+statement error
+SELECT regnamespace('foo.bar');
+
+statement ok
+/* If objects don't exist, return NULL with no error. */
+SELECT to_regoper('||//');
+
+statement ok
+SELECT to_regoperator('++(int4,int4)');
+
+statement ok
+SELECT to_regproc('know');
+
+statement ok
+SELECT to_regprocedure('absinthe(numeric)');
+
+statement ok
+SELECT to_regclass('pg_classes');
+
+statement ok
+SELECT to_regtype('int3');
+
+statement ok
+SELECT to_regcollation('notacollation');
+
+statement ok
+SELECT to_regoper('ng_catalog.||/');
+
+statement ok
+SELECT to_regoperator('ng_catalog.+(int4,int4)');
+
+statement ok
+SELECT to_regproc('ng_catalog.now');
+
+statement ok
+SELECT to_regprocedure('ng_catalog.abs(numeric)');
+
+statement ok
+SELECT to_regclass('ng_catalog.pg_class');
+
+statement ok
+SELECT to_regtype('ng_catalog.int4');
+
+statement ok
+SELECT to_regcollation('ng_catalog."POSIX"');
+
+query T rowsort
+SELECT to_regrole('regress_regrole_test');
+----
+regress_regrole_test
+
+query T rowsort
+SELECT to_regrole('"regress_regrole_test"');
+----
+regress_regrole_test
+
+statement ok
+SELECT to_regrole('foo.bar');
+
+statement ok
+SELECT to_regrole('Nonexistent');
+
+statement ok
+SELECT to_regrole('"Nonexistent"');
+
+statement ok
+SELECT to_regrole('foo.bar');
+
+statement ok
+SELECT to_regnamespace('Nonexistent');
+
+statement ok
+SELECT to_regnamespace('"Nonexistent"');
+
+statement ok
+SELECT to_regnamespace('foo.bar');
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('ng_catalog.pg_class', 'regclass');
+----
+relation "ng_catalog.pg_class" does not exist			42P01
+
+query T rowsort
+SELECT pg_input_is_valid('ng_catalog."POSIX"', 'regcollation');
+----
+f
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('no_such_config', 'regconfig');
+----
+text search configuration "no_such_config" does not exist			42704
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('no_such_dictionary', 'regdictionary');
+----
+text search dictionary "no_such_dictionary" does not exist			42704
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('Nonexistent', 'regnamespace');
+----
+schema "nonexistent" does not exist			3F000
+
+query TTTTTT rowsort
+SELECT * FROM pg_input_error_info('ng_catalog.||/', 'regoper');
+----
+operator does not exist: ng_catalog.		/			42883
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('-', 'regoper');
+----
+more than one operator named -			42725
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('ng_catalog.+(int4,int4)', 'regoperator');
+----
+operator does not exist: ng_catalog.+(int4,int4)			42883
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('-', 'regoperator');
+----
+expected a left parenthesis			22P02
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('ng_catalog.now', 'regproc');
+----
+function "ng_catalog.now" does not exist			42883
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('ng_catalog.abs(numeric)', 'regprocedure');
+----
+function "ng_catalog.abs(numeric)" does not exist			42883
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('ng_catalog.abs(numeric', 'regprocedure');
+----
+expected a right parenthesis			22P02
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('regress_regrole_test', 'regrole');
+----
+role "regress_regrole_test" does not exist			42704
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('no_such_type', 'regtype');
+----
+type "no_such_type" does not exist			42704
+
+statement error
+SELECT * FROM pg_input_error_info('incorrect type name syntax', 'regtype');
+
+statement ok
+SELECT * FROM pg_input_error_info('numeric(1,2,3)', 'regtype');  -- bogus typmod
+SELECT * FROM pg_input_error_info('way.too.many.names', 'regtype');
+
+statement error
+SELECT * FROM pg_input_error_info('no_such_catalog.schema.name', 'regtype');

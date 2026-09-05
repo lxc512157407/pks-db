@@ -1,0 +1,36 @@
+# Converted from PostgreSQL regress: bitmapops.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TABLE bmscantest (a int, b int, t text);
+
+statement ok
+INSERT INTO bmscantest
+  SELECT (r%53), (r%59), 'foooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo'
+  FROM generate_series(1,70000) r;
+
+statement ok
+CREATE INDEX i_bmtest_a ON bmscantest(a);
+
+statement ok
+CREATE INDEX i_bmtest_b ON bmscantest(b);
+
+statement ok
+set enable_indexscan=false;
+
+statement ok
+set enable_seqscan=false;
+
+statement ok
+set work_mem = 64;
+
+statement ok
+SELECT count(*) FROM bmscantest WHERE a = 1 AND b = 1;
+
+query T rowsort
+SELECT count(*) FROM bmscantest WHERE a = 1 OR b = 1;
+----
+2485
+
+statement ok
+DROP TABLE bmscantest;

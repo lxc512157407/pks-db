@@ -125,6 +125,9 @@ while IFS= read -r -d '' dpath; do
         deploy) ;;  # 部署目录
         # benchmark / 测试 fixture 目录（已入库的辅助数据目录）
         benchmarks|proptest-regressions|test_fixtures) ;;  # 测试/性能数据目录
+        # corpus — SLT 黄金语料根目录（外部 tarball 不入库，/corpus/ 由 .gitignore 挡；
+        # 内部转换语料 pg-regress-slt/ 经 .gitignore 例外入库，plan41 W1-2d）
+        corpus) ;;
         # 配置目录
         config|.cargo|.github|.trae|.claude|.zcode) ;;  # 配置目录
         *) illegal_files+=("$dname/") ;;

@@ -1,0 +1,839 @@
+# Converted from PostgreSQL regress: copy2.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TEMP TABLE x (
+	a serial,
+	b int,
+	c text not null default 'stuff',
+	d text,
+	e text
+) ;
+
+statement ok
+BEGIN
+		NEW.e := ''before trigger fired''::text;
+
+statement ok
+return NEW;
+
+statement ok
+' LANGUAGE plpgsql;
+
+statement ok
+BEGIN
+		UPDATE x set e=''after trigger fired'' where c=''stuff'';
+
+statement ok
+return NULL;
+
+statement ok
+' LANGUAGE plpgsql;
+
+statement ok
+CREATE TRIGGER trg_x_after AFTER INSERT ON x
+FOR EACH ROW EXECUTE PROCEDURE fn_x_after();
+
+statement ok
+CREATE TRIGGER trg_x_before BEFORE INSERT ON x
+FOR EACH ROW EXECUTE PROCEDURE fn_x_before();
+
+statement ok
+COPY x (a, b, c, d, e) from stdin;
+
+statement ok
+9999	\N	\\N	\NN	\N
+10000	21	31	41	51
+\.
+COPY x (b, d) from stdin;
+
+statement ok
+1	test_1
+\.
+COPY x (b, d) from stdin;
+
+statement ok
+2	test_2
+3	test_3
+4	test_4
+5	test_5
+\.
+COPY x (a, b, c, d, e) from stdin;
+
+statement ok
+10001	22	32	42	52
+10002	23	33	43	53
+10003	24	34	44	54
+10004	25	35	45	55
+10005	26	36	46	56
+\.
+COPY x (xyz) from stdin;
+
+statement ok
+\.
+COPY x from stdin (format CSV, FORMAT CSV);
+
+statement ok
+\.
+COPY x from stdin (freeze off, freeze on);
+
+statement ok
+\.
+COPY x from stdin (delimiter ',', delimiter ',');
+
+statement ok
+\.
+COPY x from stdin (null ' ', null ' ');
+
+statement ok
+\.
+COPY x from stdin (header off, header on);
+
+statement ok
+\.
+COPY x from stdin (quote ':', quote ':');
+
+statement ok
+\.
+COPY x from stdin (escape ':', escape ':');
+
+statement ok
+\.
+COPY x from stdin (force_quote (a), force_quote *);
+
+statement ok
+\.
+COPY x from stdin (force_not_null (a), force_not_null (b));
+
+statement ok
+\.
+COPY x from stdin (force_null (a), force_null (b));
+
+statement ok
+\.
+COPY x from stdin (convert_selectively (a), convert_selectively (b));
+
+statement ok
+\.
+COPY x from stdin (encoding 'sql_ascii', encoding 'sql_ascii');
+
+statement ok
+\.
+COPY x from stdin (format BINARY, delimiter ',');
+
+statement ok
+\.
+COPY x from stdin (format BINARY, null 'x');
+
+statement ok
+\.
+COPY x from stdin (format TEXT, force_quote(a));
+
+statement ok
+\.
+COPY x from stdin (format CSV, force_quote(a));
+
+statement ok
+\.
+COPY x from stdin (format TEXT, force_not_null(a));
+
+statement ok
+\.
+COPY x to stdout (format CSV, force_not_null(a));
+
+statement error
+COPY x from stdin (format TEXT, force_null(a));
+
+statement ok
+\.
+COPY x to stdout (format CSV, force_null(a));
+
+statement error
+COPY x (a, b, c, d, e, d, c) from stdin;
+
+statement ok
+\.
+COPY x from stdin;
+
+statement ok
+\.
+COPY x from stdin;
+
+statement ok
+2000	230	23	23
+\.
+COPY x from stdin;
+
+statement ok
+2001	231	\N	\N
+\.
+COPY x from stdin;
+
+statement ok
+2002	232	40	50	60	70	80
+\.
+COPY x (b, c, d, e) from stdin delimiter ',' null 'x';
+
+statement ok
+x,45,80,90
+x,\x,\\x,\\\x
+x,\,,\\\,,\\
+\.
+COPY x from stdin WITH DELIMITER AS ';' NULL AS '';
+
+statement ok
+3000;;c;;
+
+statement ok
+\.
+COPY x from stdin WITH DELIMITER AS ':' NULL AS E'\\X' ENCODING 'sql_ascii';
+
+statement ok
+4000:\X:C:\X:\X
+4001:1:empty::
+4002:2:null:\X:\X
+4003:3:Backslash:\\:\\
+4004:4:BackslashX:\\X:\\X
+4005:5:N:\N:\N
+4006:6:BackslashN:\\N:\\N
+4007:7:XX:\XX:\XX
+4008:8:Delimiter:\::\:
+\.
+COPY x TO stdout WHERE a = 1;
+
+statement ok
+COPY x from stdin WHERE a = 50004;
+
+statement ok
+50003	24	34	44	54
+50004	25	35	45	55
+50005	26	36	46	56
+\.
+COPY x from stdin WHERE a > 60003;
+
+statement ok
+60001	22	32	42	52
+60002	23	33	43	53
+60003	24	34	44	54
+60004	25	35	45	55
+60005	26	36	46	56
+\.
+COPY x from stdin WHERE f > 60003;
+
+statement ok
+\.
+COPY x from stdin WHERE a = max(x.b);
+
+statement ok
+\.
+COPY x from stdin WHERE a IN (SELECT 1 FROM x);
+
+statement ok
+\.
+COPY x from stdin WHERE a IN (generate_series(1,5));
+
+statement ok
+\.
+COPY x from stdin WHERE a = row_number() over(b);
+
+statement ok
+\.
+SELECT * FROM x;
+
+statement ok
+COPY x TO stdout;
+
+statement ok
+COPY x (c, e) TO stdout;
+
+statement ok
+COPY x (b, e) TO stdout WITH NULL 'I''m null';
+
+statement ok
+CREATE TEMP TABLE y (
+	col1 text,
+	col2 text
+);
+
+statement ok
+INSERT INTO y VALUES ('Jackson, Sam', E'\\h');
+
+statement ok
+INSERT INTO y VALUES ('It is "perfect".',E'\t');
+
+statement ok
+INSERT INTO y VALUES ('', NULL);
+
+statement ok
+COPY y TO stdout WITH CSV;
+
+statement ok
+COPY y TO stdout WITH CSV QUOTE '''' DELIMITER '|';
+
+statement ok
+COPY y TO stdout WITH CSV FORCE QUOTE col2 ESCAPE E'\\' ENCODING 'sql_ascii';
+
+statement ok
+COPY y TO stdout WITH CSV FORCE QUOTE *;
+
+statement ok
+COPY y TO stdout (FORMAT CSV);
+
+statement ok
+COPY y TO stdout (FORMAT CSV, QUOTE '''', DELIMITER '|');
+
+statement ok
+COPY y TO stdout (FORMAT CSV, FORCE_QUOTE (col2), ESCAPE E'\\');
+
+statement ok
+COPY y TO stdout (FORMAT CSV, FORCE_QUOTE *);
+
+statement ok
+\copy y TO stdout (FORMAT CSV)
+\copy y TO stdout (FORMAT CSV, QUOTE '''', DELIMITER '|')
+\copy y TO stdout (FORMAT CSV, FORCE_QUOTE (col2), ESCAPE E'\\')
+\copy y TO stdout (FORMAT CSV, FORCE_QUOTE *)
+CREATE TEMP TABLE testnl (a int, b text, c int);
+
+statement ok
+COPY testnl FROM stdin CSV;
+
+statement ok
+1,"a field with two LFs
+inside",2
+\.
+CREATE TEMP TABLE testeoc (a text);
+
+statement ok
+COPY testeoc FROM stdin CSV;
+
+statement ok
+a\.
+\.b
+c\.d
+"\."
+\.
+COPY testeoc TO stdout CSV;
+
+statement ok
+CREATE TEMP TABLE testnull(a int, b text);
+
+statement ok
+INSERT INTO testnull VALUES (1, E'\\0'), (NULL, NULL);
+
+statement ok
+COPY testnull TO stdout WITH NULL AS E'\\0';
+
+statement ok
+COPY testnull FROM stdin WITH NULL AS E'\\0';
+
+statement ok
+42	\\0
+\0	\0
+\.
+SELECT * FROM testnull;
+
+statement ok
+CREATE TABLE vistest (LIKE testeoc);
+
+statement ok
+COPY vistest FROM stdin CSV;
+
+statement ok
+a0
+b
+\.
+SELECT * FROM vistest;
+
+statement ok
+TRUNCATE vistest;
+
+statement ok
+COPY vistest FROM stdin CSV;
+
+statement ok
+a1
+b
+\.
+SELECT * FROM vistest;
+
+statement ok
+SAVEPOINT s1;
+
+statement ok
+TRUNCATE vistest;
+
+statement ok
+COPY vistest FROM stdin CSV;
+
+statement ok
+d1
+e
+\.
+SELECT * FROM vistest;
+
+statement ok
+SELECT * FROM vistest;
+
+statement ok
+TRUNCATE vistest;
+
+statement ok
+COPY vistest FROM stdin CSV FREEZE;
+
+statement ok
+a2
+b
+\.
+SELECT * FROM vistest;
+
+statement ok
+SAVEPOINT s1;
+
+statement ok
+TRUNCATE vistest;
+
+statement ok
+COPY vistest FROM stdin CSV FREEZE;
+
+statement ok
+d2
+e
+\.
+SELECT * FROM vistest;
+
+statement ok
+SELECT * FROM vistest;
+
+statement ok
+TRUNCATE vistest;
+
+statement ok
+COPY vistest FROM stdin CSV FREEZE;
+
+statement ok
+x
+y
+\.
+SELECT * FROM vistest;
+
+statement ok
+TRUNCATE vistest;
+
+statement ok
+COPY vistest FROM stdin CSV FREEZE;
+
+statement ok
+p
+g
+\.
+TRUNCATE vistest;
+
+statement ok
+SAVEPOINT s1;
+
+statement ok
+COPY vistest FROM stdin CSV FREEZE;
+
+statement ok
+m
+k
+\.
+INSERT INTO vistest VALUES ('z');
+
+statement ok
+SAVEPOINT s1;
+
+statement ok
+TRUNCATE vistest;
+
+statement ok
+ROLLBACK TO SAVEPOINT s1;
+
+statement ok
+COPY vistest FROM stdin CSV FREEZE;
+
+statement ok
+d3
+e
+\.
+$$
+BEGIN
+	TRUNCATE vistest;
+
+statement ok
+EXCEPTION
+  WHEN OTHERS THEN
+	INSERT INTO vistest VALUES ('subxact failure');
+
+statement ok
+$$ language plpgsql;
+
+statement ok
+INSERT INTO vistest VALUES ('z');
+
+statement ok
+SELECT truncate_in_subxact();
+
+statement ok
+COPY vistest FROM stdin CSV FREEZE;
+
+statement ok
+d4
+e
+\.
+SELECT * FROM vistest;
+
+statement ok
+SELECT * FROM vistest;
+
+statement ok
+CREATE TEMP TABLE forcetest (
+    a INT NOT NULL,
+    b TEXT NOT NULL,
+    c TEXT,
+    d TEXT,
+    e TEXT
+);
+
+statement ok
+\pset null NULL
+COPY forcetest (a, b, c) FROM STDIN WITH (FORMAT csv, FORCE_NOT_NULL(b), FORCE_NULL(c));
+
+statement ok
+1,,""
+\.
+SELECT b, c FROM forcetest WHERE a = 1;
+
+statement ok
+COPY forcetest (a, b, c, d) FROM STDIN WITH (FORMAT csv, FORCE_NOT_NULL(c,d), FORCE_NULL(c,d));
+
+statement ok
+2,'a',,""
+\.
+SELECT c, d FROM forcetest WHERE a = 2;
+
+statement ok
+COPY forcetest (a, b, c) FROM STDIN WITH (FORMAT csv, FORCE_NULL(b), FORCE_NOT_NULL(c));
+
+statement ok
+3,,""
+\.
+COPY forcetest (d, e) FROM STDIN WITH (FORMAT csv, FORCE_NOT_NULL(b));
+
+statement ok
+\.
+COPY forcetest (d, e) FROM STDIN WITH (FORMAT csv, FORCE_NULL(b));
+
+statement ok
+\.
+\pset null ''
+create table check_con_tbl (f1 int);
+
+statement ok
+begin
+  raise notice 'input = %', row_to_json($1);
+
+statement ok
+return $1.f1 > 0;
+
+statement ok
+end $$ language plpgsql immutable;
+
+statement ok
+alter table check_con_tbl add check (check_con_function(check_con_tbl.*));
+
+statement ok
+\d+ check_con_tbl
+copy check_con_tbl from stdin;
+
+statement ok
+1
+\N
+\.
+copy check_con_tbl from stdin;
+
+statement ok
+0
+\.
+select * from check_con_tbl;
+
+statement ok
+CREATE ROLE regress_rls_copy_user;
+
+statement ok
+CREATE ROLE regress_rls_copy_user_colperms;
+
+statement ok
+CREATE TABLE rls_t1 (a int, b int, c int);
+
+statement ok
+COPY rls_t1 (a, b, c) from stdin;
+
+statement ok
+1	4	1
+2	3	2
+3	2	3
+4	1	4
+\.
+CREATE POLICY p1 ON rls_t1 FOR SELECT USING (a % 2 = 0);
+
+statement ok
+ALTER TABLE rls_t1 ENABLE ROW LEVEL SECURITY;
+
+statement ok
+ALTER TABLE rls_t1 FORCE ROW LEVEL SECURITY;
+
+statement ok
+COPY rls_t1 TO stdout;
+
+statement error
+COPY rls_t1 (a, b, c) TO stdout;
+
+statement ok
+COPY rls_t1 (a) TO stdout;
+
+statement ok
+COPY rls_t1 (a, b) TO stdout;
+
+statement ok
+COPY rls_t1 (b, a) TO stdout;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_copy_user;
+
+statement ok
+COPY rls_t1 TO stdout;
+
+statement error
+COPY rls_t1 (a, b, c) TO stdout;
+
+statement ok
+COPY rls_t1 (a) TO stdout;
+
+statement ok
+COPY rls_t1 (a, b) TO stdout;
+
+statement ok
+COPY rls_t1 (b, a) TO stdout;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+SET SESSION AUTHORIZATION regress_rls_copy_user_colperms;
+
+statement ok
+COPY rls_t1 TO stdout;
+
+statement error
+COPY rls_t1 (a, b, c) TO stdout;
+
+statement error
+COPY rls_t1 (c) TO stdout;
+
+statement ok
+COPY rls_t1 (a) TO stdout;
+
+statement ok
+COPY rls_t1 (a, b) TO stdout;
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+CREATE TABLE instead_of_insert_tbl(id serial, name text);
+
+statement ok
+CREATE VIEW instead_of_insert_tbl_view AS SELECT ''::text AS str;
+
+statement ok
+COPY instead_of_insert_tbl_view FROM stdin; -- fail
+test1
+\.
+BEGIN
+  INSERT INTO instead_of_insert_tbl (name) VALUES (NEW.str);
+
+statement ok
+RETURN NULL;
+
+statement ok
+$$ LANGUAGE plpgsql;
+
+statement ok
+CREATE TRIGGER trig_instead_of_insert_tbl_view
+  INSTEAD OF INSERT ON instead_of_insert_tbl_view
+  FOR EACH ROW EXECUTE PROCEDURE fun_instead_of_insert_tbl();
+
+statement ok
+COPY instead_of_insert_tbl_view FROM stdin;
+
+statement ok
+test1
+\.
+SELECT * FROM instead_of_insert_tbl;
+
+statement ok
+CREATE VIEW instead_of_insert_tbl_view_2 as select ''::text as str;
+
+statement ok
+CREATE TRIGGER trig_instead_of_insert_tbl_view_2
+  INSTEAD OF INSERT ON instead_of_insert_tbl_view_2
+  FOR EACH ROW EXECUTE PROCEDURE fun_instead_of_insert_tbl();
+
+statement ok
+COPY instead_of_insert_tbl_view_2 FROM stdin;
+
+statement ok
+test1
+\.
+SELECT * FROM instead_of_insert_tbl;
+
+statement ok
+DROP TABLE forcetest;
+
+statement ok
+DROP TABLE vistest;
+
+statement ok
+DROP TABLE x, y;
+
+statement ok
+DROP TABLE rls_t1 CASCADE;
+
+statement ok
+DROP ROLE regress_rls_copy_user;
+
+statement ok
+DROP ROLE regress_rls_copy_user_colperms;
+
+statement ok
+DROP TABLE instead_of_insert_tbl;
+
+statement ok
+DROP VIEW instead_of_insert_tbl_view;
+
+statement ok
+DROP VIEW instead_of_insert_tbl_view_2;
+
+statement ok
+create temp table copy_default (
+	id integer primary key,
+	text_value text not null default 'test',
+	ts_value timestamp without time zone not null default '2022-07-05'
+);
+
+statement ok
+copy copy_default from stdin;
+
+statement ok
+1	value	'2022-07-04'
+2	\D	'2022-07-05'
+\.
+select id, text_value, ts_value from copy_default;
+
+statement ok
+truncate copy_default;
+
+statement ok
+copy copy_default from stdin with (format csv);
+
+statement ok
+1,value,2022-07-04
+2,\D,2022-07-05
+\.
+select id, text_value, ts_value from copy_default;
+
+statement ok
+truncate copy_default;
+
+statement ok
+copy copy_default from stdin with (format binary, default '\D');
+
+statement ok
+\.
+copy copy_default from stdin with (default E'\n');
+
+statement ok
+\.
+copy copy_default from stdin with (default E'\r');
+
+statement ok
+\.
+copy copy_default from stdin with (delimiter ';', default 'test;test');
+
+statement ok
+\.
+copy copy_default from stdin with (format csv, quote '"', default 'test"test');
+
+statement ok
+\.
+copy copy_default from stdin with (default '\N');
+
+statement ok
+\.
+copy copy_default from stdin with (default '\D');
+
+statement ok
+\D	value	'2022-07-04'
+2	\D	'2022-07-05'
+\.
+copy copy_default from stdin with (format csv, default '\D');
+
+statement ok
+\D,value,2022-07-04
+2,\D,2022-07-05
+\.
+copy copy_default from stdin with (default '\D');
+
+statement ok
+1	\D	'2022-07-04'
+2	\\D	'2022-07-04'
+3	"\D"	'2022-07-04'
+\.
+select id, text_value, ts_value from copy_default;
+
+statement ok
+truncate copy_default;
+
+statement ok
+copy copy_default from stdin with (format csv, default '\D');
+
+statement ok
+1,\D,2022-07-04
+2,\\D,2022-07-04
+3,"\D",2022-07-04
+\.
+select id, text_value, ts_value from copy_default;
+
+statement ok
+truncate copy_default;
+
+statement error
+copy copy_default from stdin with (default '\D');
+
+statement ok
+1	value	'2022-07-04'
+2	\D	'2022-07-03'
+3	\D	\D
+\.
+select id, text_value, ts_value from copy_default;
+
+statement ok
+truncate copy_default;
+
+statement ok
+copy copy_default from stdin with (format csv, default '\D');
+
+statement ok
+1,value,2022-07-04
+2,\D,2022-07-03
+3,\D,\D
+\.
+select id, text_value, ts_value from copy_default;
+
+statement ok
+truncate copy_default;
+
+statement ok
+copy (select 1 as test) TO stdout with (default '\D');

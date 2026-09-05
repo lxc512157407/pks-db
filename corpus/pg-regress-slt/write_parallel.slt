@@ -1,0 +1,81 @@
+# Converted from PostgreSQL regress: write_parallel.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+set parallel_setup_cost=0;
+
+statement ok
+set parallel_tuple_cost=0;
+
+statement ok
+set min_parallel_table_scan_size=0;
+
+statement ok
+set max_parallel_workers_per_gather=4;
+
+statement ok
+explain (costs off) create table parallel_write as
+    select length(stringu1) from tenk1 group by length(stringu1);
+
+statement ok
+create table parallel_write as
+    select length(stringu1) from tenk1 group by length(stringu1);
+
+statement ok
+drop table parallel_write;
+
+statement ok
+explain (costs off) select length(stringu1) into parallel_write
+    from tenk1 group by length(stringu1);
+
+query T rowsort
+select length(stringu1) into parallel_write
+    from tenk1 group by length(stringu1);
+----
+drop table parallel_write;
+explain (costs off) create materialized view parallel_mat_view as
+select length(stringu1) from tenk1 group by length(stringu1);
+QUERY PLAN
+---------------------------------------------------
+Finalize HashAggregate
+Group Key: (length((stringu1)::text))
+->  Gather
+Workers Planned: 4
+->  Partial HashAggregate
+Group Key: length((stringu1)::text)
+->  Parallel Seq Scan on tenk1
+
+statement ok
+drop table parallel_write;
+
+statement ok
+explain (costs off) create materialized view parallel_mat_view as
+    select length(stringu1) from tenk1 group by length(stringu1);
+
+statement ok
+create materialized view parallel_mat_view as
+    select length(stringu1) from tenk1 group by length(stringu1);
+
+statement ok
+create unique index on parallel_mat_view(length);
+
+statement ok
+refresh materialized view parallel_mat_view;
+
+statement ok
+refresh materialized view concurrently parallel_mat_view;
+
+statement ok
+drop materialized view parallel_mat_view;
+
+statement ok
+prepare prep_stmt as select length(stringu1) from tenk1 group by length(stringu1);
+
+statement ok
+explain (costs off) create table parallel_write as execute prep_stmt;
+
+statement ok
+create table parallel_write as execute prep_stmt;
+
+statement ok
+drop table parallel_write;

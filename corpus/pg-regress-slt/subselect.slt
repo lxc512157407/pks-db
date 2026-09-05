@@ -1,0 +1,1384 @@
+# Converted from PostgreSQL regress: subselect.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+query T rowsort
+SELECT 1 AS one WHERE 1 IN (SELECT 1);
+----
+1
+
+statement ok
+SELECT 1 AS zero WHERE 1 NOT IN (SELECT 1);
+
+statement ok
+SELECT 1 AS zero WHERE 1 IN (SELECT 2);
+
+query T rowsort
+SELECT * FROM (SELECT 1 AS x) ss;
+----
+1
+
+query T rowsort
+SELECT * FROM ((SELECT 1 AS x)) ss;
+----
+1
+
+query TT rowsort
+SELECT * FROM ((SELECT 1 AS x)), ((SELECT * FROM ((SELECT 2 AS y))));
+----
+1	2
+
+statement ok
+(SELECT 2) UNION SELECT 2;
+
+statement ok
+((SELECT 2)) UNION SELECT 2;
+
+query T rowsort
+SELECT ((SELECT 2) UNION SELECT 2);
+----
+2
+
+query T rowsort
+SELECT (((SELECT 2)) UNION SELECT 2);
+----
+2
+
+query T rowsort
+SELECT (SELECT ARRAY[1,2,3])[1];
+----
+1
+
+query T rowsort
+SELECT ((SELECT ARRAY[1,2,3]))[2];
+----
+2
+
+query T rowsort
+SELECT (((SELECT ARRAY[1,2,3])))[3];
+----
+3
+
+statement ok
+CREATE TABLE SUBSELECT_TBL (
+  f1 integer,
+  f2 integer,
+  f3 float
+);
+
+statement ok
+INSERT INTO SUBSELECT_TBL VALUES (1, 2, 3);
+
+statement ok
+INSERT INTO SUBSELECT_TBL VALUES (2, 3, 4);
+
+statement ok
+INSERT INTO SUBSELECT_TBL VALUES (3, 4, 5);
+
+statement ok
+INSERT INTO SUBSELECT_TBL VALUES (1, 1, 1);
+
+statement ok
+INSERT INTO SUBSELECT_TBL VALUES (2, 2, 2);
+
+statement ok
+INSERT INTO SUBSELECT_TBL VALUES (3, 3, 3);
+
+statement ok
+INSERT INTO SUBSELECT_TBL VALUES (6, 7, 8);
+
+statement ok
+INSERT INTO SUBSELECT_TBL VALUES (8, 9, NULL);
+
+statement ok
+SELECT * FROM SUBSELECT_TBL;
+
+query T rowsort
+SELECT f1 AS "Constant Select" FROM SUBSELECT_TBL
+  WHERE f1 IN (SELECT 1);
+----
+1
+1
+
+query T rowsort
+SELECT f1 AS "Uncorrelated Field" FROM SUBSELECT_TBL
+  WHERE f1 IN (SELECT f2 FROM SUBSELECT_TBL);
+----
+1
+2
+3
+1
+2
+3
+
+query T rowsort
+SELECT f1 AS "Uncorrelated Field" FROM SUBSELECT_TBL
+  WHERE f1 IN (SELECT f2 FROM SUBSELECT_TBL WHERE
+    f2 IN (SELECT f1 FROM SUBSELECT_TBL));
+----
+1
+2
+3
+1
+2
+3
+
+query TT rowsort
+SELECT f1, f2
+  FROM SUBSELECT_TBL
+  WHERE (f1, f2) NOT IN (SELECT f2, CAST(f3 AS int4) FROM SUBSELECT_TBL
+                         WHERE f3 IS NOT NULL);
+----
+1	2
+6	7
+8	9
+
+query TT rowsort
+SELECT f1 AS "Correlated Field", f2 AS "Second Field"
+  FROM SUBSELECT_TBL upper
+  WHERE f1 IN (SELECT f2 FROM SUBSELECT_TBL WHERE f1 = upper.f1);
+----
+1	2
+2	3
+3	4
+1	1
+2	2
+3	3
+
+query TT rowsort
+SELECT f1 AS "Correlated Field", f3 AS "Second Field"
+  FROM SUBSELECT_TBL upper
+  WHERE f1 IN
+    (SELECT f2 FROM SUBSELECT_TBL WHERE CAST(upper.f2 AS float) = f3);
+----
+2	4
+3	5
+1	1
+2	2
+3	3
+
+query TT rowsort
+SELECT f1 AS "Correlated Field", f3 AS "Second Field"
+  FROM SUBSELECT_TBL upper
+  WHERE f3 IN (SELECT upper.f1 + f2 FROM SUBSELECT_TBL
+               WHERE f2 = CAST(f3 AS integer));
+----
+1	3
+2	4
+3	5
+6	8
+
+query T rowsort
+SELECT f1 AS "Correlated Field"
+  FROM SUBSELECT_TBL
+  WHERE (f1, f2) IN (SELECT f2, CAST(f3 AS int4) FROM SUBSELECT_TBL
+                     WHERE f3 IS NOT NULL);
+----
+2
+3
+1
+2
+3
+
+query T rowsort
+SELECT count FROM (SELECT COUNT(DISTINCT name) FROM road);
+----
+2911
+
+query T rowsort
+SELECT COUNT(*) FROM (SELECT DISTINCT name FROM road);
+----
+2911
+
+query TT rowsort
+SELECT * FROM (SELECT * FROM int4_tbl), (VALUES (123456)) WHERE f1 = column1;
+----
+123456	123456
+
+statement ok
+CREATE VIEW view_unnamed_ss AS
+SELECT * FROM (SELECT * FROM (SELECT abs(f1) AS a1 FROM int4_tbl)),
+              (SELECT * FROM int8_tbl)
+  WHERE a1 < 10 AND q1 > a1 ORDER BY q1, q2;
+
+statement ok
+SELECT * FROM view_unnamed_ss;
+
+statement ok
+\sv view_unnamed_ss
+DROP VIEW view_unnamed_ss;
+
+statement ok
+CREATE VIEW view_unnamed_ss_locking AS
+SELECT * FROM (SELECT * FROM int4_tbl), int8_tbl AS unnamed_subquery
+  WHERE f1 = q1
+  FOR UPDATE OF unnamed_subquery;
+
+statement ok
+\sv view_unnamed_ss_locking
+DROP VIEW view_unnamed_ss_locking;
+
+statement ok
+SELECT ss.f1 AS "Correlated Field", ss.f3 AS "Second Field"
+  FROM SUBSELECT_TBL ss
+  WHERE f1 NOT IN (SELECT f1+1 FROM INT4_TBL
+                   WHERE f1 != ss.f1 AND f1 < 2147483647);
+
+query TT rowsort
+select q1, float8(count(*)) / (select count(*) from int8_tbl)
+from int8_tbl group by q1 order by q1;
+----
+123	0.4
+4567890123456789	0.6
+
+query TT rowsort
+SELECT *, pg_typeof(f1) FROM
+  (SELECT 'foo' AS f1 FROM generate_series(1,3)) ss ORDER BY 1;
+----
+foo	text
+foo	text
+foo	text
+
+statement ok
+explain (verbose, costs off) select '42' union all select '43';
+
+statement ok
+explain (verbose, costs off) select '42' union all select 43;
+
+statement ok
+explain (verbose, costs off)
+select 1 = all (select (select 1));
+
+query T rowsort
+select 1 = all (select (select 1));
+----
+t
+
+statement ok
+explain (costs off)
+select * from int4_tbl o where exists
+  (select 1 from int4_tbl i where i.f1=o.f1 limit null);
+
+statement ok
+explain (costs off)
+select * from int4_tbl o where not exists
+  (select 1 from int4_tbl i where i.f1=o.f1 limit 1);
+
+statement ok
+explain (costs off)
+select * from int4_tbl o where exists
+  (select 1 from int4_tbl i where i.f1=o.f1 limit 0);
+
+query T rowsort
+select count(*) from
+  (select 1 from tenk1 a
+   where unique1 IN (select hundred from tenk1 b)) ss;
+----
+100
+
+query T rowsort
+select count(distinct ss.ten) from
+  (select ten from tenk1 a
+   where unique1 IN (select hundred from tenk1 b)) ss;
+----
+10
+
+query T rowsort
+select count(*) from
+  (select 1 from tenk1 a
+   where unique1 IN (select distinct hundred from tenk1 b)) ss;
+----
+100
+
+query T rowsort
+select count(distinct ss.ten) from
+  (select ten from tenk1 a
+   where unique1 IN (select distinct hundred from tenk1 b)) ss;
+----
+10
+
+statement ok
+CREATE TEMP TABLE foo (id integer);
+
+statement ok
+CREATE TEMP TABLE bar (id1 integer, id2 integer);
+
+statement ok
+INSERT INTO foo VALUES (1);
+
+statement ok
+INSERT INTO bar VALUES (1, 1);
+
+statement ok
+INSERT INTO bar VALUES (2, 2);
+
+statement ok
+INSERT INTO bar VALUES (3, 1);
+
+statement ok
+SELECT * FROM foo WHERE id IN
+    (SELECT id2 FROM (SELECT DISTINCT id1, id2 FROM bar) AS s);
+
+query T rowsort
+SELECT * FROM foo WHERE id IN
+    (SELECT id2 FROM (SELECT id1,id2 FROM bar GROUP BY id1,id2) AS s);
+----
+1
+
+query T rowsort
+SELECT * FROM foo WHERE id IN
+    (SELECT id2 FROM (SELECT id1, id2 FROM bar UNION
+                      SELECT id1, id2 FROM bar) AS s);
+----
+1
+
+query T rowsort
+SELECT * FROM foo WHERE id IN
+    (SELECT id2 FROM (SELECT DISTINCT ON (id2) id1, id2 FROM bar) AS s);
+----
+1
+
+query T rowsort
+SELECT * FROM foo WHERE id IN
+    (SELECT id2 FROM (SELECT id2 FROM bar GROUP BY id2) AS s);
+----
+1
+
+query T rowsort
+SELECT * FROM foo WHERE id IN
+    (SELECT id2 FROM (SELECT id2 FROM bar UNION
+                      SELECT id2 FROM bar) AS s);
+----
+1
+
+statement ok
+CREATE TABLE orderstest (
+    approver_ref integer,
+    po_ref integer,
+    ordercanceled boolean
+);
+
+statement ok
+INSERT INTO orderstest VALUES (1, 1, false);
+
+statement ok
+INSERT INTO orderstest VALUES (66, 5, false);
+
+statement ok
+INSERT INTO orderstest VALUES (66, 6, false);
+
+statement ok
+INSERT INTO orderstest VALUES (66, 7, false);
+
+statement ok
+INSERT INTO orderstest VALUES (66, 1, true);
+
+statement ok
+INSERT INTO orderstest VALUES (66, 8, false);
+
+statement ok
+INSERT INTO orderstest VALUES (66, 1, false);
+
+statement ok
+INSERT INTO orderstest VALUES (77, 1, false);
+
+statement ok
+INSERT INTO orderstest VALUES (1, 1, false);
+
+statement ok
+INSERT INTO orderstest VALUES (66, 1, false);
+
+statement ok
+INSERT INTO orderstest VALUES (1, 1, false);
+
+statement ok
+CREATE VIEW orders_view AS
+SELECT *,
+(SELECT CASE
+   WHEN ord.approver_ref=1 THEN '---' ELSE 'Approved'
+ END) AS "Approved",
+(SELECT CASE
+ WHEN ord.ordercanceled
+ THEN 'Canceled'
+ ELSE
+  (SELECT CASE
+		WHEN ord.po_ref=1
+		THEN
+		 (SELECT CASE
+				WHEN ord.approver_ref=1
+				THEN '---'
+				ELSE 'Approved'
+			END)
+		ELSE 'PO'
+	END)
+END) AS "Status",
+(CASE
+ WHEN ord.ordercanceled
+ THEN 'Canceled'
+ ELSE
+  (CASE
+		WHEN ord.po_ref=1
+		THEN
+		 (CASE
+				WHEN ord.approver_ref=1
+				THEN '---'
+				ELSE 'Approved'
+			END)
+		ELSE 'PO'
+	END)
+END) AS "Status_OK"
+FROM orderstest ord;
+
+statement ok
+SELECT * FROM orders_view;
+
+statement ok
+DROP TABLE orderstest cascade;
+
+statement ok
+create temp table parts (
+    partnum     text,
+    cost        float8
+);
+
+statement ok
+create temp table shipped (
+    ttype       char(2),
+    ordnum      int4,
+    partnum     text,
+    value       float8
+);
+
+statement ok
+create temp view shipped_view as
+    select * from shipped where ttype = 'wt';
+
+statement ok
+insert into shipped values('wt', new.ordnum, new.partnum, new.value);
+
+statement ok
+insert into parts (partnum, cost) values (1, 1234.56);
+
+statement ok
+insert into shipped_view (ordnum, partnum, value)
+    values (0, 1, (select cost from parts where partnum = '1'));
+
+statement ok
+select * from shipped_view;
+
+statement ok
+update shipped set partnum = new.partnum, value = new.value
+        where ttype = new.ttype and ordnum = new.ordnum;
+
+statement ok
+update shipped_view set value = 11
+    from int4_tbl a join int4_tbl b
+      on (a.f1 = (select f1 from int4_tbl c where c.f1=b.f1))
+    where ordnum = a.f1;
+
+statement ok
+select * from shipped_view;
+
+query TT rowsort
+select f1, ss1 as relabel from
+    (select *, (select sum(f1) from int4_tbl b where f1 >= a.f1) as ss1
+     from int4_tbl a) ss;
+----
+0	2147607103
+123456	2147607103
+-123456	2147483647
+2147483647	2147483647
+-2147483647	0
+
+query T rowsort
+select * from (
+  select max(unique1) from tenk1 as a
+  where exists (select 1 from tenk1 as b where b.thousand = a.unique2)
+) ss;
+----
+9997
+
+query T rowsort
+select * from (
+  select min(unique1) from tenk1 as a
+  where not exists (select 1 from tenk1 as b where b.unique2 = 10000)
+) ss;
+----
+0
+
+statement ok
+create temp table numeric_table (num_col numeric);
+
+statement ok
+insert into numeric_table values (1), (1.000000000000000000001), (2), (3);
+
+statement ok
+create temp table float_table (float_col float8);
+
+statement ok
+insert into float_table values (1), (2), (3);
+
+statement ok
+select * from float_table
+  where float_col in (select num_col from numeric_table);
+
+query T rowsort
+select * from numeric_table
+  where num_col in (select float_col from float_table);
+----
+1
+1.000000000000000000001
+2
+3
+
+statement ok
+create temp table ta (id int primary key, val int);
+
+statement ok
+insert into ta values(1,1);
+
+statement ok
+insert into ta values(2,2);
+
+statement ok
+create temp table tb (id int primary key, aval int);
+
+statement ok
+insert into tb values(1,1);
+
+statement ok
+insert into tb values(2,1);
+
+statement ok
+insert into tb values(3,2);
+
+statement ok
+insert into tb values(4,2);
+
+statement ok
+create temp table tc (id int primary key, aid int);
+
+statement ok
+insert into tc values(1,1);
+
+statement ok
+insert into tc values(2,2);
+
+statement ok
+select
+  ( select min(tb.id) from tb
+    where tb.aval = (select ta.val from ta where ta.id = tc.aid) ) as min_tb_id
+from tc;
+
+statement ok
+create temp table t1 (f1 numeric(14,0), f2 varchar(30));
+
+statement ok
+select * from
+  (select distinct f1, f2, (select f2 from t1 x where x.f1 = up.f1) as fs
+   from t1 up) ss
+group by f1,f2,fs;
+
+statement ok
+create temp table table_a(id integer);
+
+statement ok
+insert into table_a values (42);
+
+statement ok
+create temp view view_a as select * from table_a;
+
+statement ok
+select view_a from view_a;
+
+query T rowsort
+select (select view_a) from view_a;
+----
+(42)
+
+query T rowsort
+select (select (select view_a)) from view_a;
+----
+(42)
+
+query T rowsort
+select (select (a.*)::text) from view_a a;
+----
+(42)
+
+query T rowsort
+select q from (select max(f1) from int4_tbl group by f1 order by f1) q;
+----
+(-2147483647)
+(-123456)
+(0)
+(123456)
+(2147483647)
+
+statement ok
+with q as (select max(f1) from int4_tbl group by f1 order by f1)
+  select q from q;
+
+statement ok
+delete from road
+where exists (
+  select 1
+  from
+    int4_tbl cross join
+    ( select f1, array(select q1 from int8_tbl) as arr
+      from text_tbl ) ss
+  where road.name = ss.f1 );
+
+statement ok
+select
+  (select sq1) as qq1
+from
+  (select exists(select 1 from int4_tbl where f1 = q2) as sq1, 42 as dummy
+   from int8_tbl) sq0
+  join
+  int4_tbl i4 on dummy = i4.f1;
+
+statement ok
+create temp table upsert(key int4 primary key, val text);
+
+statement ok
+insert into upsert values(1, 'val') on conflict (key) do update set val = 'not seen';
+
+statement ok
+insert into upsert values(1, 'val') on conflict (key) do update set val = 'seen with subselect ' || (select f1 from int4_tbl where f1 != 0 limit 1)::text;
+
+statement ok
+select * from upsert;
+
+statement ok
+with aa as (select 'int4_tbl' u from int4_tbl limit 1)
+insert into upsert values (1, 'x'), (999, 'y')
+on conflict (key) do update set val = (select u from aa)
+returning *;
+
+statement ok
+create temp table outer_7597 (f1 int4, f2 int4);
+
+statement ok
+insert into outer_7597 values (0, 0);
+
+statement ok
+insert into outer_7597 values (1, 0);
+
+statement ok
+insert into outer_7597 values (0, null);
+
+statement ok
+insert into outer_7597 values (1, null);
+
+statement ok
+create temp table inner_7597(c1 int8, c2 int8);
+
+statement ok
+insert into inner_7597 values(0, null);
+
+statement ok
+select * from outer_7597 where (f1, f2) not in (select * from inner_7597);
+
+statement ok
+create temp table outer_text (f1 text, f2 text);
+
+statement ok
+insert into outer_text values ('a', 'a');
+
+statement ok
+insert into outer_text values ('b', 'a');
+
+statement ok
+insert into outer_text values ('a', null);
+
+statement ok
+insert into outer_text values ('b', null);
+
+statement ok
+create temp table inner_text (c1 text, c2 text);
+
+statement ok
+insert into inner_text values ('a', null);
+
+statement ok
+insert into inner_text values ('123', '456');
+
+statement ok
+select * from outer_text where (f1, f2) not in (select * from inner_text);
+
+statement ok
+explain (verbose, costs off)
+select 'foo'::text in (select 'bar'::name union all select 'bar'::name);
+
+query T rowsort
+select 'foo'::text in (select 'bar'::name union all select 'bar'::name);
+----
+f
+
+statement ok
+explain (verbose, costs off)
+select row(row(row(1))) = any (select row(row(1)));
+
+query T rowsort
+select row(row(row(1))) = any (select row(row(1)));
+----
+t
+
+query T rowsort
+select '1'::text in (select '1'::name union all select '1'::name);
+----
+t
+
+statement error
+select * from int8_tbl where q1 in (select c1 from inner_text);
+
+statement ok
+language sql as 'select $1::text = $2';
+
+statement ok
+explain (costs off)
+select * from int8_tbl where q1 in (select c1 from inner_text);
+
+statement error
+select * from int8_tbl where q1 in (select c1 from inner_text);
+
+statement ok
+create or replace function bogus_int8_text_eq(int8, text) returns boolean
+language sql as 'select $1::text = $2 and $1::text = $2';
+
+statement ok
+explain (costs off)
+select * from int8_tbl where q1 in (select c1 from inner_text);
+
+statement error
+select * from int8_tbl where q1 in (select c1 from inner_text);
+
+statement ok
+create or replace function bogus_int8_text_eq(int8, text) returns boolean
+language sql as 'select $2 = $1::text';
+
+statement ok
+explain (costs off)
+select * from int8_tbl where q1 in (select c1 from inner_text);
+
+statement error
+select * from int8_tbl where q1 in (select c1 from inner_text);
+
+statement ok
+explain (costs off)
+select count(*) from tenk1 t
+where (exists(select 1 from tenk1 k where k.unique1 = t.unique2) or ten < 0);
+
+query T rowsort
+select count(*) from tenk1 t
+where (exists(select 1 from tenk1 k where k.unique1 = t.unique2) or ten < 0);
+----
+10000
+
+statement ok
+explain (costs off)
+select count(*) from tenk1 t
+where (exists(select 1 from tenk1 k where k.unique1 = t.unique2) or ten < 0)
+  and thousand = 1;
+
+query T rowsort
+select count(*) from tenk1 t
+where (exists(select 1 from tenk1 k where k.unique1 = t.unique2) or ten < 0)
+  and thousand = 1;
+----
+10
+
+statement ok
+create temp table exists_tbl (c1 int, c2 int, c3 int) partition by list (c1);
+
+statement ok
+create temp table exists_tbl_null partition of exists_tbl for values in (null);
+
+statement ok
+create temp table exists_tbl_def partition of exists_tbl default;
+
+statement ok
+insert into exists_tbl select x, x/2, x+1 from generate_series(0,10) x;
+
+statement ok
+explain (costs off)
+select * from exists_tbl t1
+  where (exists(select 1 from exists_tbl t2 where t1.c1 = t2.c2) or c3 < 0);
+
+query TTT rowsort
+select * from exists_tbl t1
+  where (exists(select 1 from exists_tbl t2 where t1.c1 = t2.c2) or c3 < 0);
+----
+0	0	1
+1	0	2
+2	1	3
+3	1	4
+4	2	5
+5	2	6
+
+statement ok
+select a.thousand from tenk1 a, tenk1 b
+where a.thousand = b.thousand
+  and exists ( select 1 from tenk1 c where b.hundred = c.hundred
+                   and not exists ( select 1 from tenk1 d
+                                    where a.thousand = d.thousand ) );
+
+statement ok
+explain (verbose, costs off)
+  select x, x from
+    (select (select now()) as x from (values(1),(2)) v(y)) ss;
+
+statement ok
+explain (verbose, costs off)
+  select x, x from
+    (select (select random()) as x from (values(1),(2)) v(y)) ss;
+
+statement ok
+explain (verbose, costs off)
+  select x, x from
+    (select (select now() where y=y) as x from (values(1),(2)) v(y)) ss;
+
+statement ok
+explain (verbose, costs off)
+  select x, x from
+    (select (select random() where y=y) as x from (values(1),(2)) v(y)) ss;
+
+statement ok
+explain (verbose, costs off)
+select sum(ss.tst::int) from
+  onek o cross join lateral (
+  select i.ten in (select f1 from int4_tbl where f1 <= o.hundred) as tst,
+         random() as r
+  from onek i where i.unique1 = o.unique1 ) ss
+where o.ten = 0;
+
+query T rowsort
+select sum(ss.tst::int) from
+  onek o cross join lateral (
+  select i.ten in (select f1 from int4_tbl where f1 <= o.hundred) as tst,
+         random() as r
+  from onek i where i.unique1 = o.unique1 ) ss
+where o.ten = 0;
+----
+100
+
+statement ok
+explain (costs off)
+select count(*) from
+  onek o cross join lateral (
+    select * from onek i1 where i1.unique1 = o.unique1
+    except
+    select * from onek i2 where i2.unique1 = o.unique2
+  ) ss
+where o.ten = 1;
+
+query T rowsort
+select count(*) from
+  onek o cross join lateral (
+    select * from onek i1 where i1.unique1 = o.unique1
+    except
+    select * from onek i2 where i2.unique1 = o.unique2
+  ) ss
+where o.ten = 1;
+----
+100
+
+statement ok
+explain (costs off)
+select sum(o.four), sum(ss.a) from
+  onek o cross join lateral (
+    with recursive x(a) as
+      (select o.four as a
+       union
+       select a + 1 from x
+       where a < 10)
+    select * from x
+  ) ss
+where o.ten = 1;
+
+query TT rowsort
+select sum(o.four), sum(ss.a) from
+  onek o cross join lateral (
+    with recursive x(a) as
+      (select o.four as a
+       union
+       select a + 1 from x
+       where a < 10)
+    select * from x
+  ) ss
+where o.ten = 1;
+----
+1700	5350
+
+statement ok
+create temp table notinouter (a int);
+
+statement ok
+create temp table notininner (b int not null);
+
+statement ok
+insert into notinouter values (null), (1);
+
+statement ok
+select * from notinouter where a not in (select b from notininner);
+
+statement ok
+create temp table nocolumns();
+
+statement ok
+select exists(select * from nocolumns);
+
+query T rowsort
+select val.x
+  from generate_series(1,10) as s(i),
+  lateral (
+    values ((select s.i + 1)), (s.i + 101)
+  ) as val(x)
+where s.i < 10 and (select val.x) < 110;
+----
+2
+102
+3
+103
+4
+104
+5
+105
+6
+106
+7
+107
+8
+108
+9
+109
+10
+
+statement ok
+explain (verbose, costs off)
+select * from
+(values
+  (3 not in (select * from (values (1), (2)) ss1)),
+  (false)
+) ss;
+
+query T rowsort
+select * from
+(values
+  (3 not in (select * from (values (1), (2)) ss1)),
+  (false)
+) ss;
+----
+t
+f
+
+statement ok
+explain (verbose, costs off)
+select * from int4_tbl where
+  (case when f1 in (select unique1 from tenk1 a) then f1 else null end) in
+  (select ten from tenk1 b);
+
+query T rowsort
+select * from int4_tbl where
+  (case when f1 in (select unique1 from tenk1 a) then f1 else null end) in
+  (select ten from tenk1 b);
+----
+0
+
+statement ok
+explain (verbose, costs off)
+select * from int4_tbl o where (f1, f1) in
+  (select f1, generate_series(1,50) / 10 g from int4_tbl i group by f1);
+
+query T rowsort
+select * from int4_tbl o where (f1, f1) in
+  (select f1, generate_series(1,50) / 10 g from int4_tbl i group by f1);
+----
+0
+
+query T rowsort
+select (select q from
+         (select 1,2,3 where f1 > 0
+          union all
+          select 4,5,6.0 where f1 <= 0
+         ) q )
+from int4_tbl;
+----
+(4,5,6.0)
+(1,2,3)
+(4,5,6.0)
+(1,2,3)
+(4,5,6.0)
+
+statement ok
+explain (verbose, costs off)
+select * from
+    int4_tbl i4,
+    lateral (
+        select i4.f1 > 1 as b, 1 as id
+        from (select random() order by 1) as t1
+      union all
+        select true as b, 2 as id
+    ) as t2
+where b and f1 >= 0;
+
+query TTT rowsort
+select * from
+    int4_tbl i4,
+    lateral (
+        select i4.f1 > 1 as b, 1 as id
+        from (select random() order by 1) as t1
+      union all
+        select true as b, 2 as id
+    ) as t2
+where b and f1 >= 0;
+----
+0	t	2
+123456	t	1
+123456	t	2
+2147483647	t	1
+2147483647	t	2
+
+statement ok
+create temp sequence ts1;
+
+statement ok
+select * from
+  (select distinct ten from tenk1) ss
+  where ten < 10 + nextval('ts1')
+  order by 1;
+
+query T rowsort
+select nextval('ts1');
+----
+11
+
+statement ok
+volatile language plpgsql as $$
+begin
+  raise notice 'x = %, y = %', x, y;
+
+statement ok
+return x > y;
+
+statement ok
+end$$;
+
+statement ok
+explain (verbose, costs off)
+select * from
+  (select 9 as x, unnest(array[1,2,3,11,12,13]) as u) ss
+  where tattle(x, 8);
+
+query T rowsort
+select * from
+  (select 9 as x, unnest(array[1,2,3,11,12,13]) as u) ss
+  where tattle(x, 8);
+----
+NOTICE:  x = 9, y = 8
+NOTICE:  x = 9, y = 8
+NOTICE:  x = 9, y = 8
+NOTICE:  x = 9, y = 8
+NOTICE:  x = 9, y = 8
+NOTICE:  x = 9, y = 8
+x	u
+---+----
+9	1
+9	2
+9	3
+9	11
+9	12
+9	13
+
+statement ok
+alter function tattle(x int, y int) stable;
+
+statement ok
+explain (verbose, costs off)
+select * from
+  (select 9 as x, unnest(array[1,2,3,11,12,13]) as u) ss
+  where tattle(x, 8);
+
+query T rowsort
+select * from
+  (select 9 as x, unnest(array[1,2,3,11,12,13]) as u) ss
+  where tattle(x, 8);
+----
+NOTICE:  x = 9, y = 8
+NOTICE:  x = 9, y = 8
+NOTICE:  x = 9, y = 8
+NOTICE:  x = 9, y = 8
+NOTICE:  x = 9, y = 8
+NOTICE:  x = 9, y = 8
+x	u
+---+----
+9	1
+9	2
+9	3
+9	11
+9	12
+9	13
+
+statement ok
+explain (verbose, costs off)
+select * from
+  (select 9 as x, unnest(array[1,2,3,11,12,13]) as u) ss
+  where tattle(x, u);
+
+query T rowsort
+select * from
+  (select 9 as x, unnest(array[1,2,3,11,12,13]) as u) ss
+  where tattle(x, u);
+----
+NOTICE:  x = 9, y = 1
+NOTICE:  x = 9, y = 2
+NOTICE:  x = 9, y = 3
+NOTICE:  x = 9, y = 11
+NOTICE:  x = 9, y = 12
+NOTICE:  x = 9, y = 13
+x	u
+---+---
+9	1
+9	2
+9	3
+
+statement ok
+create table sq_limit (pk int primary key, c1 int, c2 int);
+
+statement ok
+insert into sq_limit values
+    (1, 1, 1),
+    (2, 2, 2),
+    (3, 3, 3),
+    (4, 4, 4),
+    (5, 1, 1),
+    (6, 2, 2),
+    (7, 3, 3),
+    (8, 4, 4);
+
+statement ok
+$$
+declare ln text;
+
+statement ok
+begin
+    for ln in
+        explain (analyze, summary off, timing off, costs off)
+        select * from (select pk,c2 from sq_limit order by c1,pk) as x limit 3
+    loop
+        ln := regexp_replace(ln, 'Memory: \S*',  'Memory: xxx');
+
+statement ok
+return next ln;
+
+statement ok
+end loop;
+
+statement ok
+$$;
+
+statement ok
+select * from explain_sq_limit();
+
+query TT rowsort
+select * from (select pk,c2 from sq_limit order by c1,pk) as x limit 3;
+----
+1	1
+5	1
+2	2
+
+statement ok
+drop table sq_limit;
+
+statement ok
+declare c1 scroll cursor for
+ select * from generate_series(1,4) i
+  where i <> all (values (2),(3));
+
+statement ok
+move forward all in c1;
+
+statement ok
+fetch backward all in c1;
+
+statement ok
+create temp table json_tab (a int);
+
+statement ok
+insert into json_tab values (1);
+
+statement ok
+explain (verbose, costs off)
+select * from json_tab t1 left join (select json_array(1, a) from json_tab t2) s on false;
+
+query TT rowsort
+select * from json_tab t1 left join (select json_array(1, a) from json_tab t2) s on false;
+----
+1	
+
+statement ok
+explain (costs off)
+select tname, attname from (
+select relname::information_schema.sql_identifier as tname, * from
+  (select * from pg_class c) ss1) ss2
+  right join pg_attribute a on a.attrelid = ss2.oid
+where tname = 'tenk1' and attnum = 1;
+
+query TT rowsort
+select tname, attname from (
+select relname::information_schema.sql_identifier as tname, * from
+  (select * from pg_class c) ss1) ss2
+  right join pg_attribute a on a.attrelid = ss2.oid
+where tname = 'tenk1' and attnum = 1;
+----
+tenk1	unique1
+
+statement ok
+explain (verbose, costs off)
+select t1.ten, sum(x) from
+  tenk1 t1 left join lateral (
+    select t1.ten + t2.ten as x, t2.fivethous from tenk1 t2
+  ) ss on t1.unique1 = ss.fivethous
+group by t1.ten
+order by t1.ten;
+
+query TT rowsort
+select t1.ten, sum(x) from
+  tenk1 t1 left join lateral (
+    select t1.ten + t2.ten as x, t2.fivethous from tenk1 t2
+  ) ss on t1.unique1 = ss.fivethous
+group by t1.ten
+order by t1.ten;
+----
+0	0
+1	2000
+2	4000
+3	6000
+4	8000
+5	10000
+6	12000
+7	14000
+8	16000
+9	18000
+
+statement ok
+explain (verbose, costs off)
+select t1.q1, x from
+  int8_tbl t1 left join
+  (int8_tbl t2 left join
+   lateral (select t2.q1+t3.q1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
+  on t1.q2 = t2.q2
+order by 1, 2;
+
+query TT rowsort
+select t1.q1, x from
+  int8_tbl t1 left join
+  (int8_tbl t2 left join
+   lateral (select t2.q1+t3.q1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
+  on t1.q2 = t2.q2
+order by 1, 2;
+----
+123	246
+123	246
+123	4567890123456912
+123	4567890123456912
+123	9135780246913578
+4567890123456789	246
+4567890123456789	4567890123456912
+4567890123456789	4567890123456912
+4567890123456789	9135780246913578
+4567890123456789	9135780246913578
+4567890123456789	9135780246913578
+
+statement ok
+explain (verbose, costs off)
+with x as (select * from (select f1 from subselect_tbl) ss)
+select * from x where f1 = 1;
+
+statement ok
+explain (verbose, costs off)
+with x as materialized (select * from (select f1 from subselect_tbl) ss)
+select * from x where f1 = 1;
+
+statement ok
+explain (verbose, costs off)
+with x as (select * from (select f1, now() from subselect_tbl) ss)
+select * from x where f1 = 1;
+
+statement ok
+explain (verbose, costs off)
+with x as (select * from (select f1, random() from subselect_tbl) ss)
+select * from x where f1 = 1;
+
+statement ok
+explain (verbose, costs off)
+with x as (select * from (select f1 from subselect_tbl for update) ss)
+select * from x where f1 = 1;
+
+statement ok
+explain (verbose, costs off)
+with x as (select * from (select f1, now() as n from subselect_tbl) ss)
+select * from x, x x2 where x.n = x2.n;
+
+statement ok
+explain (verbose, costs off)
+with x as not materialized (select * from (select f1, now() as n from subselect_tbl) ss)
+select * from x, x x2 where x.n = x2.n;
+
+statement ok
+explain (verbose, costs off)
+with recursive x(a) as
+  ((values ('a'), ('b'))
+   union all
+   (with z as not materialized (select * from x)
+    select z.a || z1.a as a from z cross join z as z1
+    where length(z.a || z1.a) < 5))
+select * from x;
+
+statement ok
+with recursive x(a) as
+  ((values ('a'), ('b'))
+   union all
+   (with z as not materialized (select * from x)
+    select z.a || z1.a as a from z cross join z as z1
+    where length(z.a || z1.a) < 5))
+select * from x;
+
+statement ok
+explain (verbose, costs off)
+with recursive x(a) as
+  ((values ('a'), ('b'))
+   union all
+   (with z as not materialized (select * from x)
+    select z.a || z.a as a from z
+    where length(z.a || z.a) < 5))
+select * from x;
+
+statement ok
+with recursive x(a) as
+  ((values ('a'), ('b'))
+   union all
+   (with z as not materialized (select * from x)
+    select z.a || z.a as a from z
+    where length(z.a || z.a) < 5))
+select * from x;
+
+statement ok
+explain (verbose, costs off)
+with x as (select * from int4_tbl)
+select * from (with y as (select * from x) select * from y) ss;
+
+statement ok
+explain (verbose, costs off)
+with x as materialized (select * from int4_tbl)
+select * from (with y as (select * from x) select * from y) ss;
+
+statement ok
+explain (verbose, costs off)
+with x as (select 1 as y)
+select * from (with x as (select 2 as y) select * from x) ss;
+
+statement ok
+explain (verbose, costs off)
+with x as (select * from subselect_tbl)
+select * from x for update;

@@ -1,0 +1,44 @@
+# Converted from PostgreSQL regress: database.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE DATABASE regression_tbd
+	ENCODING utf8 LC_COLLATE "C" LC_CTYPE "C" TEMPLATE template0;
+
+statement ok
+ALTER DATABASE regression_tbd RENAME TO regression_utf8;
+
+statement ok
+ALTER DATABASE regression_utf8 SET TABLESPACE regress_tblspace;
+
+statement ok
+ALTER DATABASE regression_utf8 RESET TABLESPACE;
+
+statement ok
+ALTER DATABASE regression_utf8 CONNECTION_LIMIT 123;
+
+statement ok
+UPDATE pg_database
+SET datacl = array_fill(makeaclitem(10, 10, 'USAGE', false), ARRAY[5e5::int])
+WHERE datname = 'regression_utf8';
+
+statement ok
+ALTER DATABASE regression_utf8 RESET TABLESPACE;
+
+statement ok
+CREATE ROLE regress_datdba_before;
+
+statement ok
+CREATE ROLE regress_datdba_after;
+
+statement ok
+ALTER DATABASE regression_utf8 OWNER TO regress_datdba_before;
+
+statement ok
+DROP DATABASE regression_utf8;
+
+statement ok
+DROP ROLE regress_datdba_before;
+
+statement ok
+DROP ROLE regress_datdba_after;

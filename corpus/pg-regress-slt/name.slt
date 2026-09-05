@@ -1,0 +1,179 @@
+# Converted from PostgreSQL regress: name.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+query T rowsort
+SELECT name 'name string' = name 'name string' AS "True";
+----
+t
+
+query T rowsort
+SELECT name 'name string' = name 'name string ' AS "False";
+----
+f
+
+statement ok
+CREATE TABLE NAME_TBL(f1 name);
+
+statement ok
+INSERT INTO NAME_TBL(f1) VALUES ('1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890ABCDEFGHIJKLMNOPQR');
+
+statement ok
+INSERT INTO NAME_TBL(f1) VALUES ('1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopqr');
+
+statement ok
+INSERT INTO NAME_TBL(f1) VALUES ('asdfghjkl;');
+
+statement ok
+INSERT INTO NAME_TBL(f1) VALUES ('343f%2a');
+
+statement ok
+INSERT INTO NAME_TBL(f1) VALUES ('d34aaasdf');
+
+statement ok
+INSERT INTO NAME_TBL(f1) VALUES ('');
+
+statement ok
+INSERT INTO NAME_TBL(f1) VALUES ('1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ');
+
+statement ok
+SELECT * FROM NAME_TBL;
+
+query T rowsort
+SELECT c.f1 FROM NAME_TBL c WHERE c.f1 <> '1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890ABCDEFGHIJKLMNOPQR';
+----
+1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopq
+asdfghjkl;
+343f%2a
+d34aaasdf
+
+query T rowsort
+SELECT c.f1 FROM NAME_TBL c WHERE c.f1 = '1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890ABCDEFGHIJKLMNOPQR';
+----
+1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890ABCDEFGHIJKLMNOPQ
+1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890ABCDEFGHIJKLMNOPQ
+
+statement ok
+SELECT c.f1 FROM NAME_TBL c WHERE c.f1 < '1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890ABCDEFGHIJKLMNOPQR';
+
+query T rowsort
+SELECT c.f1 FROM NAME_TBL c WHERE c.f1 <= '1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890ABCDEFGHIJKLMNOPQR';
+----
+1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890ABCDEFGHIJKLMNOPQ
+
+query T rowsort
+SELECT c.f1 FROM NAME_TBL c WHERE c.f1 > '1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890ABCDEFGHIJKLMNOPQR';
+----
+1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopq
+asdfghjkl;
+343f%2a
+d34aaasdf
+
+query T rowsort
+SELECT c.f1 FROM NAME_TBL c WHERE c.f1 >= '1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890ABCDEFGHIJKLMNOPQR';
+----
+1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890ABCDEFGHIJKLMNOPQ
+1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopq
+asdfghjkl;
+343f%2a
+d34aaasdf
+1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890ABCDEFGHIJKLMNOPQ
+
+query T rowsort
+SELECT c.f1 FROM NAME_TBL c WHERE c.f1 ~ '.*';
+----
+1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890ABCDEFGHIJKLMNOPQ
+1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopq
+asdfghjkl;
+343f%2a
+d34aaasdf
+
+statement ok
+SELECT c.f1 FROM NAME_TBL c WHERE c.f1 !~ '.*';
+
+query T rowsort
+SELECT c.f1 FROM NAME_TBL c WHERE c.f1 ~ '[0-9]';
+----
+1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890ABCDEFGHIJKLMNOPQ
+1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdefghijklmnopq
+343f%2a
+d34aaasdf
+1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890ABCDEFGHIJKLMNOPQ
+
+query T rowsort
+SELECT c.f1 FROM NAME_TBL c WHERE c.f1 ~ '.*asdf.*';
+----
+asdfghjkl;
+d34aaasdf
+
+statement ok
+DROP TABLE NAME_TBL;
+
+statement ok
+DECLARE r text[];
+
+statement ok
+BEGIN
+  r := parse_ident('Schemax.Tabley');
+
+statement ok
+RAISE NOTICE '%', format('%I.%I', r[1], r[2]);
+
+statement ok
+r := parse_ident('"SchemaX"."TableY"');
+
+statement ok
+RAISE NOTICE '%', format('%I.%I', r[1], r[2]);
+
+statement ok
+$$;
+
+statement ok
+SELECT parse_ident('foo.boo');
+
+statement ok
+SELECT parse_ident('foo.boo[]'); -- should fail
+SELECT parse_ident('foo.boo[]', strict => false); -- ok
+SELECT parse_ident(' ');
+
+statement error
+SELECT parse_ident(' .aaa');
+
+statement ok
+SELECT parse_ident(' aaa . ');
+
+statement ok
+SELECT parse_ident('aaa.a%b');
+
+statement error
+SELECT parse_ident(E'X\rXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX');
+
+statement ok
+SELECT length(a[1]), length(a[2]) from parse_ident('"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx".yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy') as a ;
+
+query T rowsort
+SELECT parse_ident(' first . "  second  " ."   third   ". "  ' || repeat('x',66) || '"');
+----
+{first,"  second  ","   third   ","  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}
+
+query T rowsort
+SELECT parse_ident(' first . "  second  " ."   third   ". "  ' || repeat('x',66) || '"')::name[];
+----
+{first,"  second  ","   third   ","  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}
+
+statement error
+SELECT parse_ident(E'"c".X XXXX\002XXXXXX');
+
+statement error
+SELECT parse_ident('1020');
+
+statement error
+SELECT parse_ident('10.20');
+
+statement error
+SELECT parse_ident('.');
+
+statement ok
+SELECT parse_ident('.1020');
+
+statement ok
+SELECT parse_ident('xxx.1020');

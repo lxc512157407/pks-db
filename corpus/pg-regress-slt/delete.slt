@@ -1,0 +1,36 @@
+# Converted from PostgreSQL regress: delete.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TABLE delete_test (
+    id SERIAL PRIMARY KEY,
+    a INT,
+    b text
+);
+
+statement ok
+INSERT INTO delete_test (a) VALUES (10);
+
+statement ok
+INSERT INTO delete_test (a, b) VALUES (50, repeat('x', 10000));
+
+statement ok
+INSERT INTO delete_test (a) VALUES (100);
+
+statement ok
+DELETE FROM delete_test AS dt WHERE dt.a > 75;
+
+statement ok
+DELETE FROM delete_test dt WHERE delete_test.a > 25;
+
+statement ok
+SELECT id, a, char_length(b) FROM delete_test;
+
+statement ok
+DELETE FROM delete_test WHERE a > 25;
+
+statement ok
+SELECT id, a, char_length(b) FROM delete_test;
+
+statement ok
+DROP TABLE delete_test;

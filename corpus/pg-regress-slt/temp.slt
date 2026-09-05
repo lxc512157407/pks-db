@@ -1,0 +1,401 @@
+# Converted from PostgreSQL regress: temp.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TABLE temptest(col int);
+
+statement ok
+CREATE INDEX i_temptest ON temptest(col);
+
+statement ok
+CREATE TEMP TABLE temptest(tcol int);
+
+statement ok
+CREATE INDEX i_temptest ON temptest(tcol);
+
+statement ok
+SELECT * FROM temptest;
+
+statement ok
+DROP INDEX i_temptest;
+
+statement ok
+DROP TABLE temptest;
+
+statement ok
+SELECT * FROM temptest;
+
+statement ok
+DROP INDEX i_temptest;
+
+statement ok
+DROP TABLE temptest;
+
+statement ok
+CREATE TABLE temptest(col int);
+
+statement ok
+INSERT INTO temptest VALUES (1);
+
+statement ok
+CREATE TEMP TABLE temptest(tcol float);
+
+statement ok
+INSERT INTO temptest VALUES (2.1);
+
+statement ok
+SELECT * FROM temptest;
+
+statement ok
+DROP TABLE temptest;
+
+statement ok
+SELECT * FROM temptest;
+
+statement ok
+DROP TABLE temptest;
+
+statement ok
+CREATE TEMP TABLE temptest(col int);
+
+statement ok
+\c
+SELECT * FROM temptest;
+
+statement ok
+CREATE TEMP TABLE temptest(col int) ON COMMIT DELETE ROWS;
+
+statement ok
+CREATE INDEX ON temptest(bit_length(''));
+
+statement ok
+INSERT INTO temptest VALUES (1);
+
+statement ok
+INSERT INTO temptest VALUES (2);
+
+statement ok
+SELECT * FROM temptest;
+
+statement ok
+SELECT * FROM temptest;
+
+statement ok
+DROP TABLE temptest;
+
+statement ok
+CREATE TEMP TABLE temptest(col) ON COMMIT DELETE ROWS AS SELECT 1;
+
+statement ok
+SELECT * FROM temptest;
+
+statement ok
+SELECT * FROM temptest;
+
+statement ok
+DROP TABLE temptest;
+
+statement ok
+CREATE TEMP TABLE temptest(col int) ON COMMIT DROP;
+
+statement ok
+INSERT INTO temptest VALUES (1);
+
+statement ok
+INSERT INTO temptest VALUES (2);
+
+statement ok
+SELECT * FROM temptest;
+
+statement ok
+SELECT * FROM temptest;
+
+statement ok
+CREATE TEMP TABLE temptest(col) ON COMMIT DROP AS SELECT 1;
+
+statement ok
+SELECT * FROM temptest;
+
+statement ok
+SELECT * FROM temptest;
+
+statement ok
+begin
+  execute format($cmd$
+    CREATE TEMP TABLE temptest (col text CHECK (col < %L)) ON COMMIT DROP
+  $cmd$,
+    (SELECT string_agg(g.i::text || ':' || random()::text, '|')
+     FROM generate_series(1, 100) g(i)));
+
+statement ok
+end$$;
+
+statement ok
+SELECT * FROM temptest;
+
+statement ok
+SELECT * FROM temptest;
+
+statement error
+CREATE TABLE temptest(col int) ON COMMIT DELETE ROWS;
+
+statement error
+CREATE TABLE temptest(col) ON COMMIT DELETE ROWS AS SELECT 1;
+
+statement ok
+CREATE TEMP TABLE temptest1(col int PRIMARY KEY);
+
+statement ok
+CREATE TEMP TABLE temptest2(col int REFERENCES temptest1)
+  ON COMMIT DELETE ROWS;
+
+statement ok
+INSERT INTO temptest1 VALUES (1);
+
+statement ok
+INSERT INTO temptest2 VALUES (1);
+
+statement ok
+SELECT * FROM temptest1;
+
+statement ok
+SELECT * FROM temptest2;
+
+statement ok
+CREATE TEMP TABLE temptest3(col int PRIMARY KEY) ON COMMIT DELETE ROWS;
+
+statement ok
+CREATE TEMP TABLE temptest4(col int REFERENCES temptest3);
+
+statement ok
+create table public.whereami (f1 text);
+
+statement ok
+insert into public.whereami values ('public');
+
+statement ok
+create temp table whereami (f1 text);
+
+statement ok
+insert into whereami values ('temp');
+
+statement ok
+as $$select 'public'::text$$ language sql;
+
+statement ok
+as $$select 'temp'::text$$ language sql;
+
+statement ok
+select * from whereami;
+
+query T rowsort
+select whoami();
+----
+public
+
+statement ok
+select * from whereami;
+
+query T rowsort
+select whoami();
+----
+public
+
+statement ok
+select * from whereami;
+
+query T rowsort
+select whoami();
+----
+public
+
+query T rowsort
+select pg_temp.whoami();
+----
+temp
+
+statement ok
+drop table public.whereami;
+
+statement ok
+select nonempty('');
+
+statement ok
+select pg_temp.nonempty('');
+
+statement error
+select ''::nonempty;
+
+statement ok
+reset search_path;
+
+statement ok
+create temp table temp_parted_oncommit (a int)
+  partition by list (a) on commit delete rows;
+
+statement ok
+create temp table temp_parted_oncommit_1
+  partition of temp_parted_oncommit
+  for values in (1) on commit delete rows;
+
+statement ok
+insert into temp_parted_oncommit values (1);
+
+statement ok
+select * from temp_parted_oncommit;
+
+statement ok
+drop table temp_parted_oncommit;
+
+statement ok
+create temp table temp_parted_oncommit_test (a int)
+  partition by list (a) on commit drop;
+
+statement ok
+create temp table temp_parted_oncommit_test1
+  partition of temp_parted_oncommit_test
+  for values in (1) on commit delete rows;
+
+statement ok
+create temp table temp_parted_oncommit_test2
+  partition of temp_parted_oncommit_test
+  for values in (2) on commit drop;
+
+statement ok
+insert into temp_parted_oncommit_test values (1), (2);
+
+statement ok
+select relname from pg_class where relname ~ '^temp_parted_oncommit_test';
+
+statement ok
+create temp table temp_parted_oncommit_test (a int)
+  partition by list (a) on commit delete rows;
+
+statement ok
+create temp table temp_parted_oncommit_test1
+  partition of temp_parted_oncommit_test
+  for values in (1) on commit preserve rows;
+
+statement ok
+create temp table temp_parted_oncommit_test2
+  partition of temp_parted_oncommit_test
+  for values in (2) on commit drop;
+
+statement ok
+insert into temp_parted_oncommit_test values (1), (2);
+
+statement ok
+select * from temp_parted_oncommit_test;
+
+query T rowsort
+select relname from pg_class where relname ~ '^temp_parted_oncommit_test'
+  order by relname;
+----
+temp_parted_oncommit_test
+temp_parted_oncommit_test1
+
+statement ok
+drop table temp_parted_oncommit_test;
+
+statement ok
+create temp table temp_inh_oncommit_test (a int) on commit drop;
+
+statement ok
+create temp table temp_inh_oncommit_test1 ()
+  inherits(temp_inh_oncommit_test) on commit delete rows;
+
+statement ok
+insert into temp_inh_oncommit_test1 values (1);
+
+query T rowsort
+select relname from pg_class where relname ~ '^temp_inh_oncommit_test';
+----
+temp_inh_oncommit_test
+
+statement ok
+create temp table temp_inh_oncommit_test (a int) on commit delete rows;
+
+statement ok
+create temp table temp_inh_oncommit_test1 ()
+  inherits(temp_inh_oncommit_test) on commit drop;
+
+statement ok
+insert into temp_inh_oncommit_test1 values (1);
+
+statement ok
+insert into temp_inh_oncommit_test values (1);
+
+statement ok
+select * from temp_inh_oncommit_test;
+
+query T rowsort
+select relname from pg_class where relname ~ '^temp_inh_oncommit_test';
+----
+temp_inh_oncommit_test
+
+statement ok
+drop table temp_inh_oncommit_test;
+
+statement ok
+$$ select '2pc_func'::text $$ language sql;
+
+statement ok
+prepare transaction 'twophase_func';
+
+statement ok
+$$ select '2pc_func'::text $$ language sql;
+
+statement ok
+prepare transaction 'twophase_func';
+
+statement ok
+prepare transaction 'twophase_operator';
+
+statement ok
+prepare transaction 'twophase_type';
+
+statement ok
+create view pg_temp.twophase_view as select 1;
+
+statement ok
+prepare transaction 'twophase_view';
+
+statement ok
+create sequence pg_temp.twophase_seq;
+
+statement ok
+prepare transaction 'twophase_sequence';
+
+statement ok
+create temp table twophase_tab (a int);
+
+statement ok
+select a from twophase_tab;
+
+statement error
+prepare transaction 'twophase_tab';
+
+statement ok
+insert into twophase_tab values (1);
+
+statement error
+prepare transaction 'twophase_tab';
+
+statement ok
+lock twophase_tab in access exclusive mode;
+
+statement error
+prepare transaction 'twophase_tab';
+
+statement ok
+drop table twophase_tab;
+
+statement error
+prepare transaction 'twophase_tab';
+
+statement ok
+\c -
+SELECT current_schema() ~ 'pg_temp' AS is_temp_schema;
+
+statement error
+PREPARE TRANSACTION 'twophase_search';

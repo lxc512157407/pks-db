@@ -1,0 +1,51 @@
+# Converted from PostgreSQL regress: comments.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+SELECT 'trailing' AS first; -- trailing single line
+SELECT /* embedded single line */ 'embedded' AS second;
+
+statement ok
+SELECT /* both embedded and trailing single line */ 'both' AS third; -- trailing single line
+SELECT 'before multi-line' AS fourth;
+
+statement ok
+/* This is an example of SQL which should not execute:
+ * select 'multi-line';
+
+statement ok
+*/
+SELECT 'after multi-line' AS fifth;
+
+statement ok
+/*
+SELECT 'trailing' as x1; -- inside block comment
+*/
+/* This block comment surrounds a query which itself has a block comment...
+SELECT /* embedded single line */ 'embedded' AS x2;
+
+statement ok
+*/
+SELECT -- continued after the following block comments...
+/* Deeply nested comment.
+   This includes a single apostrophe to make sure we aren't decoding this part as a string.
+SELECT 'deep nest' AS n1;
+
+statement ok
+/* Second level of nesting...
+SELECT 'deeper nest' as n2;
+
+statement ok
+/* Third level of nesting...
+SELECT 'deepest nest' as n3;
+
+statement ok
+*/
+Hoo boy. Still two deep...
+*/
+Now just one deep...
+*/
+'deeply nested example' AS sixth;
+
+statement ok
+/* and this is the end of the file */

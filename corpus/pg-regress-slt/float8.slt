@@ -1,0 +1,1015 @@
+# Converted from PostgreSQL regress: float8.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TEMP TABLE FLOAT8_TBL(f1 float8);
+
+statement ok
+INSERT INTO FLOAT8_TBL(f1) VALUES ('    0.0   ');
+
+statement ok
+INSERT INTO FLOAT8_TBL(f1) VALUES ('1004.30  ');
+
+statement ok
+INSERT INTO FLOAT8_TBL(f1) VALUES ('   -34.84');
+
+statement ok
+INSERT INTO FLOAT8_TBL(f1) VALUES ('1.2345678901234e+200');
+
+statement ok
+INSERT INTO FLOAT8_TBL(f1) VALUES ('1.2345678901234e-200');
+
+statement ok
+SELECT '10e400'::float8;
+
+statement error
+SELECT '-10e400'::float8;
+
+statement error
+SELECT '10e-400'::float8;
+
+statement error
+SELECT '-10e-400'::float8;
+
+query T rowsort
+SELECT float8send('2.2250738585072014E-308'::float8);
+----
+\x0010000000000000
+
+statement error
+INSERT INTO FLOAT8_TBL(f1) VALUES ('');
+
+statement error
+INSERT INTO FLOAT8_TBL(f1) VALUES ('     ');
+
+statement error
+INSERT INTO FLOAT8_TBL(f1) VALUES ('xyz');
+
+statement error
+INSERT INTO FLOAT8_TBL(f1) VALUES ('5.0.0');
+
+statement error
+INSERT INTO FLOAT8_TBL(f1) VALUES ('5 . 0');
+
+statement error
+INSERT INTO FLOAT8_TBL(f1) VALUES ('5.   0');
+
+statement error
+INSERT INTO FLOAT8_TBL(f1) VALUES ('    - 3');
+
+statement error
+INSERT INTO FLOAT8_TBL(f1) VALUES ('123           5');
+
+query T rowsort
+SELECT pg_input_is_valid('34.5', 'float8');
+----
+t
+
+query T rowsort
+SELECT pg_input_is_valid('xyz', 'float8');
+----
+f
+
+query T rowsort
+SELECT pg_input_is_valid('1e4000', 'float8');
+----
+f
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('1e4000', 'float8');
+----
+"1e4000" is out of range for type double precision			22003
+
+query T rowsort
+SELECT 'NaN'::float8;
+----
+NaN
+
+query T rowsort
+SELECT 'nan'::float8;
+----
+NaN
+
+query T rowsort
+SELECT '   NAN  '::float8;
+----
+NaN
+
+query T rowsort
+SELECT 'infinity'::float8;
+----
+Infinity
+
+query T rowsort
+SELECT '          -INFINiTY   '::float8;
+----
+-Infinity
+
+statement error
+SELECT 'N A N'::float8;
+
+statement error
+SELECT 'NaN x'::float8;
+
+statement error
+SELECT ' INFINITY    x'::float8;
+
+query T rowsort
+SELECT 'Infinity'::float8 + 100.0;
+----
+Infinity
+
+query T rowsort
+SELECT 'Infinity'::float8 / 'Infinity'::float8;
+----
+NaN
+
+query T rowsort
+SELECT '42'::float8 / 'Infinity'::float8;
+----
+0
+
+query T rowsort
+SELECT 'nan'::float8 / 'nan'::float8;
+----
+NaN
+
+query T rowsort
+SELECT 'nan'::float8 / '0'::float8;
+----
+NaN
+
+query T rowsort
+SELECT 'nan'::numeric::float8;
+----
+NaN
+
+query T rowsort
+SELECT * FROM FLOAT8_TBL;
+----
+0
+1004.3
+-34.84
+1.2345678901234e+200
+1.2345678901234e-200
+
+query T rowsort
+SELECT f.* FROM FLOAT8_TBL f WHERE f.f1 <> '1004.3';
+----
+0
+-34.84
+1.2345678901234e+200
+1.2345678901234e-200
+
+query T rowsort
+SELECT f.* FROM FLOAT8_TBL f WHERE f.f1 = '1004.3';
+----
+1004.3
+
+query T rowsort
+SELECT f.* FROM FLOAT8_TBL f WHERE '1004.3' > f.f1;
+----
+0
+-34.84
+1.2345678901234e-200
+
+query T rowsort
+SELECT f.* FROM FLOAT8_TBL f WHERE  f.f1 < '1004.3';
+----
+0
+-34.84
+1.2345678901234e-200
+
+query T rowsort
+SELECT f.* FROM FLOAT8_TBL f WHERE '1004.3' >= f.f1;
+----
+0
+1004.3
+-34.84
+1.2345678901234e-200
+
+query T rowsort
+SELECT f.* FROM FLOAT8_TBL f WHERE  f.f1 <= '1004.3';
+----
+0
+1004.3
+-34.84
+1.2345678901234e-200
+
+query TT rowsort
+SELECT f.f1, f.f1 * '-10' AS x
+   FROM FLOAT8_TBL f
+   WHERE f.f1 > '0.0';
+----
+1004.3	-10043
+1.2345678901234e+200	-1.2345678901234e+201
+1.2345678901234e-200	-1.2345678901234e-199
+
+query TT rowsort
+SELECT f.f1, f.f1 + '-10' AS x
+   FROM FLOAT8_TBL f
+   WHERE f.f1 > '0.0';
+----
+1004.3	994.3
+1.2345678901234e+200	1.2345678901234e+200
+1.2345678901234e-200	-10
+
+query TT rowsort
+SELECT f.f1, f.f1 / '-10' AS x
+   FROM FLOAT8_TBL f
+   WHERE f.f1 > '0.0';
+----
+1004.3	-100.42999999999999
+1.2345678901234e+200	-1.2345678901234e+199
+1.2345678901234e-200	-1.2345678901234e-201
+
+query TT rowsort
+SELECT f.f1, f.f1 - '-10' AS x
+   FROM FLOAT8_TBL f
+   WHERE f.f1 > '0.0';
+----
+1004.3	1014.3
+1.2345678901234e+200	1.2345678901234e+200
+1.2345678901234e-200	10
+
+query T rowsort
+SELECT f.f1 ^ '2.0' AS square_f1
+   FROM FLOAT8_TBL f where f.f1 = '1004.3';
+----
+1008618.4899999999
+
+query TT rowsort
+SELECT f.f1, @f.f1 AS abs_f1
+   FROM FLOAT8_TBL f;
+----
+0	0
+1004.3	1004.3
+-34.84	34.84
+1.2345678901234e+200	1.2345678901234e+200
+1.2345678901234e-200	1.2345678901234e-200
+
+query TT rowsort
+SELECT f.f1, trunc(f.f1) AS trunc_f1
+   FROM FLOAT8_TBL f;
+----
+0	0
+1004.3	1004
+-34.84	-34
+1.2345678901234e+200	1.2345678901234e+200
+1.2345678901234e-200	0
+
+query TT rowsort
+SELECT f.f1, round(f.f1) AS round_f1
+   FROM FLOAT8_TBL f;
+----
+0	0
+1004.3	1004
+-34.84	-35
+1.2345678901234e+200	1.2345678901234e+200
+1.2345678901234e-200	0
+
+query T rowsort
+select ceil(f1) as ceil_f1 from float8_tbl f;
+----
+0
+1005
+-34
+1.2345678901234e+200
+1
+
+query T rowsort
+select ceiling(f1) as ceiling_f1 from float8_tbl f;
+----
+0
+1005
+-34
+1.2345678901234e+200
+1
+
+query T rowsort
+select floor(f1) as floor_f1 from float8_tbl f;
+----
+0
+1004
+-35
+1.2345678901234e+200
+0
+
+query T rowsort
+select sign(f1) as sign_f1 from float8_tbl f;
+----
+0
+1
+-1
+1
+1
+
+statement ok
+SET extra_float_digits = 0;
+
+statement ok
+SELECT sqrt(float8 '64') AS eight;
+
+query T rowsort
+SELECT |/ float8 '64' AS eight;
+----
+8
+
+query TT rowsort
+SELECT f.f1, |/f.f1 AS sqrt_f1
+   FROM FLOAT8_TBL f
+   WHERE f.f1 > '0.0';
+----
+1004.3	31.6906926399535
+1.2345678901234e+200	1.11111110611109e+100
+1.2345678901234e-200	1.11111110611109e-100
+
+query T rowsort
+SELECT power(float8 '144', float8 '0.5');
+----
+12
+
+query T rowsort
+SELECT power(float8 'NaN', float8 '0.5');
+----
+NaN
+
+query T rowsort
+SELECT power(float8 '144', float8 'NaN');
+----
+NaN
+
+query T rowsort
+SELECT power(float8 'NaN', float8 'NaN');
+----
+NaN
+
+query T rowsort
+SELECT power(float8 '-1', float8 'NaN');
+----
+NaN
+
+query T rowsort
+SELECT power(float8 '1', float8 'NaN');
+----
+1
+
+query T rowsort
+SELECT power(float8 'NaN', float8 '0');
+----
+1
+
+query T rowsort
+SELECT power(float8 'inf', float8 '0');
+----
+1
+
+query T rowsort
+SELECT power(float8 '-inf', float8 '0');
+----
+1
+
+query T rowsort
+SELECT power(float8 '0', float8 'inf');
+----
+0
+
+statement error
+SELECT power(float8 '0', float8 '-inf');
+
+query T rowsort
+SELECT power(float8 '1', float8 'inf');
+----
+1
+
+query T rowsort
+SELECT power(float8 '1', float8 '-inf');
+----
+1
+
+query T rowsort
+SELECT power(float8 '-1', float8 'inf');
+----
+1
+
+query T rowsort
+SELECT power(float8 '-1', float8 '-inf');
+----
+1
+
+query T rowsort
+SELECT power(float8 '0.1', float8 'inf');
+----
+0
+
+query T rowsort
+SELECT power(float8 '-0.1', float8 'inf');
+----
+0
+
+query T rowsort
+SELECT power(float8 '1.1', float8 'inf');
+----
+Infinity
+
+query T rowsort
+SELECT power(float8 '-1.1', float8 'inf');
+----
+Infinity
+
+query T rowsort
+SELECT power(float8 '0.1', float8 '-inf');
+----
+Infinity
+
+query T rowsort
+SELECT power(float8 '-0.1', float8 '-inf');
+----
+Infinity
+
+query T rowsort
+SELECT power(float8 '1.1', float8 '-inf');
+----
+0
+
+query T rowsort
+SELECT power(float8 '-1.1', float8 '-inf');
+----
+0
+
+query T rowsort
+SELECT power(float8 'inf', float8 '-2');
+----
+0
+
+query T rowsort
+SELECT power(float8 'inf', float8 '2');
+----
+Infinity
+
+query T rowsort
+SELECT power(float8 'inf', float8 'inf');
+----
+Infinity
+
+query T rowsort
+SELECT power(float8 'inf', float8 '-inf');
+----
+0
+
+query T rowsort
+SELECT power(float8 '-inf', float8 '-2') = '0';
+----
+t
+
+query T rowsort
+SELECT power(float8 '-inf', float8 '-3');
+----
+-0
+
+query T rowsort
+SELECT power(float8 '-inf', float8 '2');
+----
+Infinity
+
+query T rowsort
+SELECT power(float8 '-inf', float8 '3');
+----
+-Infinity
+
+statement error
+SELECT power(float8 '-inf', float8 '3.5');
+
+query T rowsort
+SELECT power(float8 '-inf', float8 'inf');
+----
+Infinity
+
+query T rowsort
+SELECT power(float8 '-inf', float8 '-inf');
+----
+0
+
+query TT rowsort
+SELECT f.f1, exp(ln(f.f1)) AS exp_ln_f1
+   FROM FLOAT8_TBL f
+   WHERE f.f1 > '0.0';
+----
+1004.3	1004.3
+1.2345678901234e+200	1.23456789012338e+200
+1.2345678901234e-200	1.23456789012339e-200
+
+query TTT rowsort
+SELECT exp('inf'::float8), exp('-inf'::float8), exp('nan'::float8);
+----
+Infinity	0	NaN
+
+query T rowsort
+SELECT ||/ float8 '27' AS three;
+----
+3
+
+query TT rowsort
+SELECT f.f1, ||/f.f1 AS cbrt_f1 FROM FLOAT8_TBL f;
+----
+0	0
+1004.3	10.014312837827
+-34.84	-3.26607421344208
+1.2345678901234e+200	4.97933859234765e+66
+1.2345678901234e-200	2.3112042409018e-67
+
+query T rowsort
+SELECT * FROM FLOAT8_TBL;
+----
+0
+1004.3
+-34.84
+1.2345678901234e+200
+1.2345678901234e-200
+
+statement ok
+UPDATE FLOAT8_TBL
+   SET f1 = FLOAT8_TBL.f1 * '-1'
+   WHERE FLOAT8_TBL.f1 > '0.0';
+
+statement ok
+SELECT f.f1 * '1e200' from FLOAT8_TBL f;
+
+statement error
+SELECT f.f1 ^ '1e200' from FLOAT8_TBL f;
+
+query T rowsort
+SELECT 0 ^ 0 + 0 ^ 1 + 0 ^ 0.0 + 0 ^ 0.5;
+----
+2
+
+statement error
+SELECT ln(f.f1) from FLOAT8_TBL f where f.f1 = '0.0' ;
+
+statement error
+SELECT ln(f.f1) from FLOAT8_TBL f where f.f1 < '0.0' ;
+
+statement error
+SELECT exp(f.f1) from FLOAT8_TBL f;
+
+statement error
+SELECT f.f1 / '0.0' from FLOAT8_TBL f;
+
+query T rowsort
+SELECT * FROM FLOAT8_TBL;
+----
+0
+1004.3
+-34.84
+1.2345678901234e+200
+1.2345678901234e-200
+
+query T rowsort
+SELECT sinh(float8 '1');
+----
+1.1752011936438
+
+query T rowsort
+SELECT cosh(float8 '1');
+----
+1.54308063481524
+
+query T rowsort
+SELECT tanh(float8 '1');
+----
+0.761594155955765
+
+query T rowsort
+SELECT asinh(float8 '1');
+----
+0.881373587019543
+
+query T rowsort
+SELECT acosh(float8 '2');
+----
+1.31695789692482
+
+query T rowsort
+SELECT atanh(float8 '0.5');
+----
+0.549306144334055
+
+query T rowsort
+SELECT sinh(float8 'infinity');
+----
+Infinity
+
+query T rowsort
+SELECT sinh(float8 '-infinity');
+----
+-Infinity
+
+query T rowsort
+SELECT sinh(float8 'nan');
+----
+NaN
+
+query T rowsort
+SELECT cosh(float8 'infinity');
+----
+Infinity
+
+query T rowsort
+SELECT cosh(float8 '-infinity');
+----
+Infinity
+
+query T rowsort
+SELECT cosh(float8 'nan');
+----
+NaN
+
+query T rowsort
+SELECT tanh(float8 'infinity');
+----
+1
+
+query T rowsort
+SELECT tanh(float8 '-infinity');
+----
+-1
+
+query T rowsort
+SELECT tanh(float8 'nan');
+----
+NaN
+
+query T rowsort
+SELECT asinh(float8 'infinity');
+----
+Infinity
+
+query T rowsort
+SELECT asinh(float8 '-infinity');
+----
+-Infinity
+
+query T rowsort
+SELECT asinh(float8 'nan');
+----
+NaN
+
+statement error
+SELECT acosh(float8 '-infinity');
+
+query T rowsort
+SELECT acosh(float8 'nan');
+----
+NaN
+
+statement error
+SELECT atanh(float8 'infinity');
+
+statement error
+SELECT atanh(float8 '-infinity');
+
+query T rowsort
+SELECT atanh(float8 'nan');
+----
+NaN
+
+statement ok
+SET extra_float_digits = -1;
+
+statement ok
+SELECT x,
+       erf(x),
+       erfc(x)
+FROM (VALUES (float8 '-infinity'),
+      (-28), (-6), (-3.4), (-2.1), (-1.1), (-0.45),
+      (-1.2e-9), (-2.3e-13), (-1.2e-17), (0),
+      (1.2e-17), (2.3e-13), (1.2e-9),
+      (0.45), (1.1), (2.1), (3.4), (6), (28),
+      (float8 'infinity'), (float8 'nan')) AS t(x);
+
+statement ok
+RESET extra_float_digits;
+
+statement ok
+INSERT INTO FLOAT8_TBL(f1) VALUES ('10e400');
+
+statement error
+INSERT INTO FLOAT8_TBL(f1) VALUES ('-10e400');
+
+statement error
+INSERT INTO FLOAT8_TBL(f1) VALUES ('10e-400');
+
+statement error
+INSERT INTO FLOAT8_TBL(f1) VALUES ('-10e-400');
+
+statement ok
+DROP TABLE FLOAT8_TBL;
+
+query T rowsort
+SELECT * FROM FLOAT8_TBL;
+----
+0
+1004.3
+-34.84
+1.2345678901234e+200
+1.2345678901234e-200
+
+query T rowsort
+SELECT '32767.4'::float8::int2;
+----
+32767
+
+statement error
+SELECT '32767.6'::float8::int2;
+
+query T rowsort
+SELECT '-32768.4'::float8::int2;
+----
+-32768
+
+statement error
+SELECT '-32768.6'::float8::int2;
+
+query T rowsort
+SELECT '2147483647.4'::float8::int4;
+----
+2147483647
+
+statement error
+SELECT '2147483647.6'::float8::int4;
+
+query T rowsort
+SELECT '-2147483648.4'::float8::int4;
+----
+-2147483648
+
+statement error
+SELECT '-2147483648.6'::float8::int4;
+
+query T rowsort
+SELECT '9223372036854773760'::float8::int8;
+----
+9223372036854773760
+
+statement error
+SELECT '9223372036854775807'::float8::int8;
+
+query T rowsort
+SELECT '-9223372036854775808.5'::float8::int8;
+----
+-9223372036854775808
+
+statement error
+SELECT '-9223372036854780000'::float8::int8;
+
+query TTT rowsort
+SELECT x,
+       sind(x),
+       sind(x) IN (-1,-0.5,0,0.5,1) AS sind_exact
+FROM (VALUES (0), (30), (90), (150), (180),
+      (210), (270), (330), (360)) AS t(x);
+----
+0	0	t
+30	0.5	t
+90	1	t
+150	0.5	t
+180	0	t
+210	-0.5	t
+270	-1	t
+330	-0.5	t
+360	0	t
+
+query TTT rowsort
+SELECT x,
+       cosd(x),
+       cosd(x) IN (-1,-0.5,0,0.5,1) AS cosd_exact
+FROM (VALUES (0), (60), (90), (120), (180),
+      (240), (270), (300), (360)) AS t(x);
+----
+0	1	t
+60	0.5	t
+90	0	t
+120	-0.5	t
+180	-1	t
+240	-0.5	t
+270	0	t
+300	0.5	t
+360	1	t
+
+query TTTTT rowsort
+SELECT x,
+       tand(x),
+       tand(x) IN ('-Infinity'::float8,-1,0,
+                   1,'Infinity'::float8) AS tand_exact,
+       cotd(x),
+       cotd(x) IN ('-Infinity'::float8,-1,0,
+                   1,'Infinity'::float8) AS cotd_exact
+FROM (VALUES (0), (45), (90), (135), (180),
+      (225), (270), (315), (360)) AS t(x);
+----
+0	0	t	Infinity	t
+45	1	t	1	t
+90	Infinity	t	0	t
+135	-1	t	-1	t
+180	0	t	-Infinity	t
+225	1	t	1	t
+270	-Infinity	t	0	t
+315	-1	t	-1	t
+360	0	t	Infinity	t
+
+query TTTTT rowsort
+SELECT x,
+       asind(x),
+       asind(x) IN (-90,-30,0,30,90) AS asind_exact,
+       acosd(x),
+       acosd(x) IN (0,60,90,120,180) AS acosd_exact
+FROM (VALUES (-1), (-0.5), (0), (0.5), (1)) AS t(x);
+----
+-1	-90	t	180	t
+-0.5	-30	t	120	t
+0	0	t	90	t
+0.5	30	t	60	t
+1	90	t	0	t
+
+query TTT rowsort
+SELECT x,
+       atand(x),
+       atand(x) IN (-90,-45,0,45,90) AS atand_exact
+FROM (VALUES ('-Infinity'::float8), (-1), (0), (1),
+      ('Infinity'::float8)) AS t(x);
+----
+-Infinity	-90	t
+-1	-45	t
+0	0	t
+1	45	t
+Infinity	90	t
+
+query TTTT rowsort
+SELECT x, y,
+       atan2d(y, x),
+       atan2d(y, x) IN (-90,0,90,180) AS atan2d_exact
+FROM (SELECT 10*cosd(a), 10*sind(a)
+      FROM generate_series(0, 360, 90) AS t(a)) AS t(x,y);
+----
+10	0	0	t
+0	10	90	t
+-10	0	180	t
+0	-10	-90	t
+10	0	0	t
+
+statement ok
+language internal as 'int8in';
+
+statement ok
+language internal as 'int8out';
+
+statement ok
+with testdata(bits) as (values
+  (x'0000000000000001'),
+  (x'0000000000000002'), (x'0000000000000003'),
+  (x'0000000000001000'), (x'0000000100000000'),
+  (x'0000010000000000'), (x'0000010100000000'),
+  (x'0000400000000000'), (x'0000400100000000'),
+  (x'0000800000000000'), (x'0000800000000001'),
+  (x'00000000000f4240'),
+  (x'00000000016e3600'),
+  (x'0000008cdcdea440'),
+  (x'000ffffffffffff0'), (x'000ffffffffffff1'),
+  (x'000ffffffffffffe'), (x'000fffffffffffff'))
+select float8send(flt) as ibits,
+       flt
+  from (select bits::bigint::xfloat8::float8 as flt
+          from testdata
+	offset 0) s;
+
+statement ok
+with testdata(bits) as (values
+  (x'0000000000000000'),
+  (x'0010000000000000'), (x'0010000000000001'),
+  (x'0010000000000002'), (x'0018000000000000'),
+  (x'3ddb7cdfd9d7bdba'), (x'3ddb7cdfd9d7bdbb'), (x'3ddb7cdfd9d7bdbc'),
+  (x'3e112e0be826d694'), (x'3e112e0be826d695'), (x'3e112e0be826d696'),
+  (x'3e45798ee2308c39'), (x'3e45798ee2308c3a'), (x'3e45798ee2308c3b'),
+  (x'3e7ad7f29abcaf47'), (x'3e7ad7f29abcaf48'), (x'3e7ad7f29abcaf49'),
+  (x'3eb0c6f7a0b5ed8c'), (x'3eb0c6f7a0b5ed8d'), (x'3eb0c6f7a0b5ed8e'),
+  (x'3ee4f8b588e368ef'), (x'3ee4f8b588e368f0'), (x'3ee4f8b588e368f1'),
+  (x'3f1a36e2eb1c432c'), (x'3f1a36e2eb1c432d'), (x'3f1a36e2eb1c432e'),
+  (x'3f50624dd2f1a9fb'), (x'3f50624dd2f1a9fc'), (x'3f50624dd2f1a9fd'),
+  (x'3f847ae147ae147a'), (x'3f847ae147ae147b'), (x'3f847ae147ae147c'),
+  (x'3fb9999999999999'), (x'3fb999999999999a'), (x'3fb999999999999b'),
+  (x'3feffffffffffff0'), (x'3feffffffffffff1'), (x'3feffffffffffff2'),
+  (x'3feffffffffffff3'), (x'3feffffffffffff4'), (x'3feffffffffffff5'),
+  (x'3feffffffffffff6'), (x'3feffffffffffff7'), (x'3feffffffffffff8'),
+  (x'3feffffffffffff9'), (x'3feffffffffffffa'), (x'3feffffffffffffb'),
+  (x'3feffffffffffffc'), (x'3feffffffffffffd'), (x'3feffffffffffffe'),
+  (x'3fefffffffffffff'),
+  (x'3ff0000000000000'),
+  (x'3ff0000000000001'), (x'3ff0000000000002'), (x'3ff0000000000003'),
+  (x'3ff0000000000004'), (x'3ff0000000000005'), (x'3ff0000000000006'),
+  (x'3ff0000000000007'), (x'3ff0000000000008'), (x'3ff0000000000009'),
+  (x'3ff921fb54442d18'),
+  (x'4005bf0a8b14576a'),
+  (x'400921fb54442d18'),
+  (x'4023ffffffffffff'), (x'4024000000000000'), (x'4024000000000001'),
+  (x'4058ffffffffffff'), (x'4059000000000000'), (x'4059000000000001'),
+  (x'408f3fffffffffff'), (x'408f400000000000'), (x'408f400000000001'),
+  (x'40c387ffffffffff'), (x'40c3880000000000'), (x'40c3880000000001'),
+  (x'40f869ffffffffff'), (x'40f86a0000000000'), (x'40f86a0000000001'),
+  (x'412e847fffffffff'), (x'412e848000000000'), (x'412e848000000001'),
+  (x'416312cfffffffff'), (x'416312d000000000'), (x'416312d000000001'),
+  (x'4197d783ffffffff'), (x'4197d78400000000'), (x'4197d78400000001'),
+  (x'41cdcd64ffffffff'), (x'41cdcd6500000000'), (x'41cdcd6500000001'),
+  (x'4202a05f1fffffff'), (x'4202a05f20000000'), (x'4202a05f20000001'),
+  (x'42374876e7ffffff'), (x'42374876e8000000'), (x'42374876e8000001'),
+  (x'426d1a94a1ffffff'), (x'426d1a94a2000000'), (x'426d1a94a2000001'),
+  (x'42a2309ce53fffff'), (x'42a2309ce5400000'), (x'42a2309ce5400001'),
+  (x'42d6bcc41e8fffff'), (x'42d6bcc41e900000'), (x'42d6bcc41e900001'),
+  (x'430c6bf52633ffff'), (x'430c6bf526340000'), (x'430c6bf526340001'),
+  (x'4341c37937e07fff'), (x'4341c37937e08000'), (x'4341c37937e08001'),
+  (x'4376345785d89fff'), (x'4376345785d8a000'), (x'4376345785d8a001'),
+  (x'43abc16d674ec7ff'), (x'43abc16d674ec800'), (x'43abc16d674ec801'),
+  (x'43e158e460913cff'), (x'43e158e460913d00'), (x'43e158e460913d01'),
+  (x'4415af1d78b58c3f'), (x'4415af1d78b58c40'), (x'4415af1d78b58c41'),
+  (x'444b1ae4d6e2ef4f'), (x'444b1ae4d6e2ef50'), (x'444b1ae4d6e2ef51'),
+  (x'4480f0cf064dd591'), (x'4480f0cf064dd592'), (x'4480f0cf064dd593'),
+  (x'44b52d02c7e14af5'), (x'44b52d02c7e14af6'), (x'44b52d02c7e14af7'),
+  (x'44ea784379d99db3'), (x'44ea784379d99db4'), (x'44ea784379d99db5'),
+  (x'45208b2a2c280290'), (x'45208b2a2c280291'), (x'45208b2a2c280292'),
+  (x'7feffffffffffffe'), (x'7fefffffffffffff'),
+  (x'4350000000000002'),
+  (x'4350000000002e06'),
+  (x'4352000000000003'),
+  (x'4352000000000004'),
+  (x'4358000000000003'),
+  (x'4358000000000004'),
+  (x'435f000000000020'),
+  (x'c350000000000002'),
+  (x'c350000000002e06'),
+  (x'c352000000000003'),
+  (x'c352000000000004'),
+  (x'c358000000000003'),
+  (x'c358000000000004'),
+  (x'c35f000000000020'),
+  (x'42dc12218377de66'),
+  (x'42a674e79c5fe51f'),
+  (x'4271f71fb04cb74c'),
+  (x'423cbe991a145879'),
+  (x'4206fee0e1a9e061'),
+  (x'41d26580b487e6b4'),
+  (x'419d6f34540ca453'),
+  (x'41678c29dcd6e9dc'),
+  (x'4132d687e3df217d'),
+  (x'40fe240c9fcb68c8'),
+  (x'40c81cd6e63c53d3'),
+  (x'40934a4584fd0fdc'),
+  (x'405edd3c07fb4c93'),
+  (x'4028b0fcd32f7076'),
+  (x'3ff3c0ca428c59f8'),
+  (x'3e60000000000000'),
+  (x'c352bd2668e077c4'),
+  (x'434018601510c000'),
+  (x'43d055dc36f24000'),
+  (x'43e052961c6f8000'),
+  (x'3ff3c0ca2a5b1d5d'),
+  (x'4830f0cf064dd592'),
+  (x'4840f0cf064dd592'),
+  (x'4850f0cf064dd592'),
+  (x'3ff3333333333333'),
+  (x'3ff3ae147ae147ae'),
+  (x'3ff3be76c8b43958'),
+  (x'3ff3c083126e978d'),
+  (x'3ff3c0c1fc8f3238'),
+  (x'3ff3c0c9539b8887'),
+  (x'3ff3c0ca2a5b1d5d'),
+  (x'3ff3c0ca4283de1b'),
+  (x'3ff3c0ca43db770a'),
+  (x'3ff3c0ca428abd53'),
+  (x'3ff3c0ca428c1d2b'),
+  (x'3ff3c0ca428c51f2'),
+  (x'3ff3c0ca428c58fc'),
+  (x'3ff3c0ca428c59dd'),
+  (x'3ff3c0ca428c59f8'),
+  (x'3ff3c0ca428c59fb'),
+  (x'40112e0be8047a7d'),
+  (x'40112e0be815a889'),
+  (x'40112e0be826d695'),
+  (x'40112e0be83804a1'),
+  (x'40112e0be84932ad'),
+  (x'0040000000000000'),
+  (x'007fffffffffffff'),
+  (x'0290000000000000'),
+  (x'029fffffffffffff'),
+  (x'4350000000000000'),
+  (x'435fffffffffffff'),
+  (x'1330000000000000'),
+  (x'133fffffffffffff'),
+  (x'3a6fa7161a4d6e0c')
+)
+select float8send(flt) as ibits,
+       flt,
+       flt::text::float8 as r_flt,
+       float8send(flt::text::float8) as obits,
+       float8send(flt::text::float8) = float8send(flt) as correct
+  from (select bits::bigint::xfloat8::float8 as flt
+          from testdata
+	offset 0) s;

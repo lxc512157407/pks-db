@@ -1,0 +1,4319 @@
+# Converted from PostgreSQL regress: triggers.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+\getenv libdir PG_LIBDIR
+\getenv dlsuffix PG_DLSUFFIX
+\set autoinclib :libdir '/autoinc' :dlsuffix
+\set refintlib :libdir '/refint' :dlsuffix
+\set regresslib :libdir '/regress' :dlsuffix
+	RETURNS trigger
+	AS :'autoinclib'
+	LANGUAGE C;
+
+statement ok
+RETURNS trigger
+	AS :'refintlib'
+	LANGUAGE C;
+
+statement ok
+RETURNS trigger
+	AS :'refintlib'
+	LANGUAGE C;
+
+statement ok
+RETURNS trigger
+        AS :'regresslib'
+        LANGUAGE C;
+
+statement ok
+RETURNS int4
+        AS :'regresslib'
+        LANGUAGE C STRICT;
+
+statement ok
+create table pkeys (pkey1 int4 not null, pkey2 text not null);
+
+statement ok
+create table fkeys (fkey1 int4, fkey2 text, fkey3 int);
+
+statement ok
+create table fkeys2 (fkey21 int4, fkey22 text, pkey23 int not null);
+
+statement ok
+create index fkeys_i on fkeys (fkey1, fkey2);
+
+statement ok
+create index fkeys2_i on fkeys2 (fkey21, fkey22);
+
+statement ok
+create index fkeys2p_i on fkeys2 (pkey23);
+
+statement ok
+insert into pkeys values (10, '1');
+
+statement ok
+insert into pkeys values (20, '2');
+
+statement ok
+insert into pkeys values (30, '3');
+
+statement ok
+insert into pkeys values (40, '4');
+
+statement ok
+insert into pkeys values (50, '5');
+
+statement ok
+insert into pkeys values (60, '6');
+
+statement ok
+create unique index pkeys_i on pkeys (pkey1, pkey2);
+
+statement ok
+create trigger check_fkeys_pkey_exist
+	after insert or update on fkeys
+	for each row
+	execute function
+	check_primary_key ('fkey1', 'fkey2', 'pkeys', 'pkey1', 'pkey2');
+
+statement ok
+create trigger check_fkeys_pkey2_exist
+	after insert or update on fkeys
+	for each row
+	execute function check_primary_key ('fkey3', 'fkeys2', 'pkey23');
+
+statement ok
+create trigger check_fkeys2_pkey_exist
+	after insert or update on fkeys2
+	for each row
+	execute procedure
+	check_primary_key ('fkey21', 'fkey22', 'pkeys', 'pkey1', 'pkey2');
+
+statement ok
+create trigger check_pkeys_fkey_cascade
+	after delete or update on pkeys
+	for each row
+	execute procedure
+	check_foreign_key (2, 'cascade', 'pkey1', 'pkey2',
+	'fkeys', 'fkey1', 'fkey2', 'fkeys2', 'fkey21', 'fkey22');
+
+statement ok
+create trigger check_fkeys2_fkey_restrict
+	after delete or update on fkeys2
+	for each row
+	execute procedure check_foreign_key (1, 'restrict', 'pkey23', 'fkeys', 'fkey3');
+
+statement ok
+insert into fkeys2 values (10, '1', 1);
+
+statement ok
+insert into fkeys2 values (30, '3', 2);
+
+statement ok
+insert into fkeys2 values (40, '4', 5);
+
+statement ok
+insert into fkeys2 values (50, '5', 3);
+
+statement ok
+insert into fkeys2 values (70, '5', 3);
+
+statement ok
+insert into fkeys values (10, '1', 2);
+
+statement ok
+insert into fkeys values (30, '3', 3);
+
+statement ok
+insert into fkeys values (40, '4', 2);
+
+statement ok
+insert into fkeys values (50, '5', 2);
+
+statement ok
+insert into fkeys values (70, '5', 1);
+
+statement ok
+insert into fkeys values (60, '6', 4);
+
+statement ok
+delete from pkeys where pkey1 = 30 and pkey2 = '3';
+
+statement ok
+delete from pkeys where pkey1 = 40 and pkey2 = '4';
+
+statement ok
+update pkeys set pkey1 = 7, pkey2 = '70' where pkey1 = 50 and pkey2 = '5';
+
+statement ok
+update pkeys set pkey1 = 7, pkey2 = '70' where pkey1 = 10 and pkey2 = '1';
+
+statement ok
+SELECT trigger_name, event_manipulation, event_object_schema, event_object_table,
+       action_order, action_condition, action_orientation, action_timing,
+       action_reference_old_table, action_reference_new_table
+  FROM information_schema.triggers
+  WHERE event_object_table in ('pkeys', 'fkeys', 'fkeys2')
+  ORDER BY trigger_name COLLATE "C", 2;
+
+statement ok
+DROP TABLE pkeys;
+
+statement ok
+DROP TABLE fkeys;
+
+statement ok
+DROP TABLE fkeys2;
+
+statement ok
+create table trigtest (f1 int, f2 text);
+
+statement ok
+create trigger trigger_return_old
+	before insert or delete or update on trigtest
+	for each row execute procedure trigger_return_old();
+
+statement ok
+insert into trigtest values(1, 'foo');
+
+query TTTT rowsort
+select * from trigtest;
+----
+1	t	xyzzy	42
+
+statement ok
+update trigtest set f2 = f2 || 'bar';
+
+query TTTT rowsort
+select * from trigtest;
+----
+1	t	xyzzy	42
+
+statement ok
+delete from trigtest;
+
+query TTTT rowsort
+select * from trigtest;
+----
+1	t	xyzzy	42
+
+statement ok
+$$ begin new.f1 := new.f1 * 10; return new; end $$ language plpgsql;
+
+statement ok
+create trigger trigger_alpha
+	before insert or update on trigtest
+	for each row execute procedure f1_times_10();
+
+statement ok
+insert into trigtest values(1, 'foo');
+
+query TTTT rowsort
+select * from trigtest;
+----
+1	t	xyzzy	42
+
+statement ok
+update trigtest set f2 = f2 || 'bar';
+
+query TTTT rowsort
+select * from trigtest;
+----
+1	t	xyzzy	42
+
+statement ok
+delete from trigtest;
+
+query TTTT rowsort
+select * from trigtest;
+----
+1	t	xyzzy	42
+
+statement ok
+create trigger trigger_zed
+	before insert or update on trigtest
+	for each row execute procedure f1_times_10();
+
+statement ok
+insert into trigtest values(1, 'foo');
+
+query TTTT rowsort
+select * from trigtest;
+----
+1	t	xyzzy	42
+
+statement ok
+update trigtest set f2 = f2 || 'bar';
+
+query TTTT rowsort
+select * from trigtest;
+----
+1	t	xyzzy	42
+
+statement ok
+delete from trigtest;
+
+query TTTT rowsort
+select * from trigtest;
+----
+1	t	xyzzy	42
+
+statement ok
+drop trigger trigger_alpha on trigtest;
+
+statement ok
+insert into trigtest values(1, 'foo');
+
+query TTTT rowsort
+select * from trigtest;
+----
+1	t	xyzzy	42
+
+statement ok
+update trigtest set f2 = f2 || 'bar';
+
+query TTTT rowsort
+select * from trigtest;
+----
+1	t	xyzzy	42
+
+statement ok
+delete from trigtest;
+
+query TTTT rowsort
+select * from trigtest;
+----
+1	t	xyzzy	42
+
+statement ok
+drop table trigtest;
+
+statement ok
+create table trigtest (
+  a integer,
+  b bool default true not null,
+  c text default 'xyzzy' not null);
+
+statement ok
+create trigger trigger_return_old
+	before insert or delete or update on trigtest
+	for each row execute procedure trigger_return_old();
+
+statement ok
+insert into trigtest values(1);
+
+query TTTT rowsort
+select * from trigtest;
+----
+1	t	xyzzy	42
+
+statement ok
+alter table trigtest add column d integer default 42 not null;
+
+query TTTT rowsort
+select * from trigtest;
+----
+1	t	xyzzy	42
+
+statement ok
+update trigtest set a = 2 where a = 1 returning *;
+
+query TTTT rowsort
+select * from trigtest;
+----
+1	t	xyzzy	42
+
+statement ok
+alter table trigtest drop column b;
+
+query TTTT rowsort
+select * from trigtest;
+----
+1	t	xyzzy	42
+
+statement ok
+update trigtest set a = 2 where a = 1 returning *;
+
+query TTTT rowsort
+select * from trigtest;
+----
+1	t	xyzzy	42
+
+statement ok
+drop table trigtest;
+
+statement ok
+create sequence ttdummy_seq increment 10 start 0 minvalue 0;
+
+statement ok
+create table tttest (
+	price_id	int4,
+	price_val	int4,
+	price_on	int4,
+	price_off	int4 default 999999
+);
+
+statement ok
+create trigger ttdummy
+	before delete or update on tttest
+	for each row
+	execute procedure
+	ttdummy (price_on, price_off);
+
+statement ok
+create trigger ttserial
+	before insert or update on tttest
+	for each row
+	execute procedure
+	autoinc (price_on, ttdummy_seq);
+
+statement ok
+insert into tttest values (1, 1, null);
+
+statement ok
+insert into tttest values (2, 2, null);
+
+statement ok
+insert into tttest values (3, 3, 0);
+
+statement ok
+select * from tttest;
+
+statement ok
+delete from tttest where price_id = 2;
+
+statement ok
+select * from tttest;
+
+query TTTT rowsort
+select * from tttest where price_off = 999999;
+----
+1	1	10	999999
+3	3	30	999999
+
+statement ok
+update tttest set price_val = 30 where price_id = 3;
+
+statement ok
+select * from tttest;
+
+statement ok
+update tttest set price_id = 5 where price_id = 3;
+
+statement ok
+select * from tttest;
+
+query T rowsort
+select set_ttdummy(0);
+----
+1
+
+statement ok
+delete from tttest where price_id = 5;
+
+statement ok
+update tttest set price_off = 999999 where price_val = 30;
+
+statement ok
+select * from tttest;
+
+statement ok
+update tttest set price_id = 5 where price_id = 3;
+
+statement ok
+select * from tttest;
+
+query T rowsort
+select set_ttdummy(1);
+----
+0
+
+statement error
+update tttest set price_on = -1 where price_id = 1;
+
+query T rowsort
+select set_ttdummy(0);
+----
+1
+
+statement error
+update tttest set price_on = -1 where price_id = 1;
+
+statement ok
+select * from tttest;
+
+query TTTT rowsort
+select * from tttest where price_on <= 35 and price_off > 35 and price_id = 5;
+----
+5	3	30	50
+
+statement ok
+drop table tttest;
+
+statement ok
+drop sequence ttdummy_seq;
+
+statement ok
+CREATE TABLE log_table (tstamp timestamp default timeofday()::timestamp);
+
+statement ok
+CREATE TABLE main_table (a int unique, b int);
+
+statement ok
+COPY main_table (a,b) FROM stdin;
+
+statement ok
+5	10
+20	20
+30	10
+50	35
+80	15
+\.
+BEGIN
+	RAISE NOTICE ''trigger_func(%) called: action = %, when = %, level = %'', TG_ARGV[0], TG_OP, TG_WHEN, TG_LEVEL;
+
+statement ok
+RETURN NULL;
+
+statement ok
+CREATE TRIGGER before_ins_stmt_trig BEFORE INSERT ON main_table
+FOR EACH STATEMENT EXECUTE PROCEDURE trigger_func('before_ins_stmt');
+
+statement ok
+CREATE TRIGGER after_ins_stmt_trig AFTER INSERT ON main_table
+FOR EACH STATEMENT EXECUTE PROCEDURE trigger_func('after_ins_stmt');
+
+statement ok
+CREATE TRIGGER after_upd_stmt_trig AFTER UPDATE ON main_table
+EXECUTE PROCEDURE trigger_func('after_upd_stmt');
+
+statement ok
+INSERT INTO main_table (a, b) VALUES (5, 10) ON CONFLICT (a)
+  DO UPDATE SET b = EXCLUDED.b;
+
+statement ok
+CREATE TRIGGER after_upd_row_trig AFTER UPDATE ON main_table
+FOR EACH ROW EXECUTE PROCEDURE trigger_func('after_upd_row');
+
+statement ok
+INSERT INTO main_table DEFAULT VALUES;
+
+statement ok
+UPDATE main_table SET a = a + 1 WHERE b < 30;
+
+statement ok
+UPDATE main_table SET a = a + 2 WHERE b > 100;
+
+statement ok
+ALTER TABLE main_table DROP CONSTRAINT main_table_a_key;
+
+statement ok
+COPY main_table (a, b) FROM stdin;
+
+statement ok
+30	40
+50	60
+\.
+SELECT * FROM main_table ORDER BY a, b;
+
+statement ok
+CREATE TRIGGER modified_a BEFORE UPDATE OF a ON main_table
+FOR EACH ROW WHEN (OLD.a <> NEW.a) EXECUTE PROCEDURE trigger_func('modified_a');
+
+statement ok
+CREATE TRIGGER modified_any BEFORE UPDATE OF a ON main_table
+FOR EACH ROW WHEN (OLD.* IS DISTINCT FROM NEW.*) EXECUTE PROCEDURE trigger_func('modified_any');
+
+statement ok
+CREATE TRIGGER insert_a AFTER INSERT ON main_table
+FOR EACH ROW WHEN (NEW.a = 123) EXECUTE PROCEDURE trigger_func('insert_a');
+
+statement ok
+CREATE TRIGGER delete_a AFTER DELETE ON main_table
+FOR EACH ROW WHEN (OLD.a = 123) EXECUTE PROCEDURE trigger_func('delete_a');
+
+statement ok
+CREATE TRIGGER insert_when BEFORE INSERT ON main_table
+FOR EACH STATEMENT WHEN (true) EXECUTE PROCEDURE trigger_func('insert_when');
+
+statement ok
+CREATE TRIGGER delete_when AFTER DELETE ON main_table
+FOR EACH STATEMENT WHEN (true) EXECUTE PROCEDURE trigger_func('delete_when');
+
+statement ok
+SELECT trigger_name, event_manipulation, event_object_schema, event_object_table,
+       action_order, action_condition, action_orientation, action_timing,
+       action_reference_old_table, action_reference_new_table
+  FROM information_schema.triggers
+  WHERE event_object_table IN ('main_table')
+  ORDER BY trigger_name COLLATE "C", 2;
+
+statement ok
+INSERT INTO main_table (a) VALUES (123), (456);
+
+statement ok
+COPY main_table FROM stdin;
+
+statement ok
+123	999
+456	999
+\.
+DELETE FROM main_table WHERE a IN (123, 456);
+
+statement ok
+UPDATE main_table SET a = 50, b = 60;
+
+statement ok
+SELECT * FROM main_table ORDER BY a, b;
+
+query T rowsort
+SELECT pg_get_triggerdef(oid, true) FROM pg_trigger WHERE tgrelid = 'main_table'::regclass AND tgname = 'modified_a';
+----
+CREATE TRIGGER modified_a BEFORE UPDATE OF a ON main_table FOR EACH ROW WHEN (old.a <> new.a) EXECUTE FUNCTION trigger_func('modified_a')
+
+query T rowsort
+SELECT pg_get_triggerdef(oid, false) FROM pg_trigger WHERE tgrelid = 'main_table'::regclass AND tgname = 'modified_a';
+----
+CREATE TRIGGER modified_a BEFORE UPDATE OF a ON public.main_table FOR EACH ROW WHEN ((old.a <> new.a)) EXECUTE FUNCTION trigger_func('modified_a')
+
+query T rowsort
+SELECT pg_get_triggerdef(oid, true) FROM pg_trigger WHERE tgrelid = 'main_table'::regclass AND tgname = 'modified_any';
+----
+CREATE TRIGGER modified_any BEFORE UPDATE OF a ON main_table FOR EACH ROW WHEN (old.* IS DISTINCT FROM new.*) EXECUTE FUNCTION trigger_func('modified_any')
+
+statement ok
+ALTER TRIGGER modified_a ON main_table RENAME TO modified_modified_a;
+
+statement ok
+SELECT count(*) FROM pg_trigger WHERE tgrelid = 'main_table'::regclass AND tgname = 'modified_a';
+
+query T rowsort
+SELECT count(*) FROM pg_trigger WHERE tgrelid = 'main_table'::regclass AND tgname = 'modified_modified_a';
+----
+1
+
+statement ok
+DROP TRIGGER modified_modified_a ON main_table;
+
+statement ok
+DROP TRIGGER modified_any ON main_table;
+
+statement ok
+DROP TRIGGER insert_a ON main_table;
+
+statement ok
+DROP TRIGGER delete_a ON main_table;
+
+statement ok
+DROP TRIGGER insert_when ON main_table;
+
+statement ok
+DROP TRIGGER delete_when ON main_table;
+
+statement ok
+create table table_with_oids(a int);
+
+statement ok
+insert into table_with_oids values (1);
+
+statement ok
+create trigger oid_unchanged_trig after update on table_with_oids
+	for each row
+	when (new.tableoid = old.tableoid AND new.tableoid <> 0)
+	execute procedure trigger_func('after_upd_oid_unchanged');
+
+statement ok
+update table_with_oids set a = a + 1;
+
+statement ok
+drop table table_with_oids;
+
+statement ok
+DROP TRIGGER after_upd_row_trig ON main_table;
+
+statement ok
+CREATE TRIGGER before_upd_a_row_trig BEFORE UPDATE OF a ON main_table
+FOR EACH ROW EXECUTE PROCEDURE trigger_func('before_upd_a_row');
+
+statement ok
+CREATE TRIGGER after_upd_b_row_trig AFTER UPDATE OF b ON main_table
+FOR EACH ROW EXECUTE PROCEDURE trigger_func('after_upd_b_row');
+
+statement ok
+CREATE TRIGGER after_upd_a_b_row_trig AFTER UPDATE OF a, b ON main_table
+FOR EACH ROW EXECUTE PROCEDURE trigger_func('after_upd_a_b_row');
+
+statement ok
+CREATE TRIGGER before_upd_a_stmt_trig BEFORE UPDATE OF a ON main_table
+FOR EACH STATEMENT EXECUTE PROCEDURE trigger_func('before_upd_a_stmt');
+
+statement ok
+CREATE TRIGGER after_upd_b_stmt_trig AFTER UPDATE OF b ON main_table
+FOR EACH STATEMENT EXECUTE PROCEDURE trigger_func('after_upd_b_stmt');
+
+statement ok
+SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE tgrelid = 'main_table'::regclass AND tgname = 'after_upd_a_b_row_trig';
+
+statement ok
+UPDATE main_table SET a = 50;
+
+statement ok
+UPDATE main_table SET b = 10;
+
+statement ok
+CREATE TABLE some_t (some_col boolean NOT NULL);
+
+statement ok
+BEGIN
+  RAISE NOTICE 'dummy_update_func(%) called: action = %, old = %, new = %',
+    TG_ARGV[0], TG_OP, OLD, NEW;
+
+statement ok
+RETURN NEW;
+
+statement ok
+$$ LANGUAGE plpgsql;
+
+statement ok
+CREATE TRIGGER some_trig_before BEFORE UPDATE ON some_t FOR EACH ROW
+  EXECUTE PROCEDURE dummy_update_func('before');
+
+statement ok
+CREATE TRIGGER some_trig_aftera AFTER UPDATE ON some_t FOR EACH ROW
+  WHEN (NOT OLD.some_col AND NEW.some_col)
+  EXECUTE PROCEDURE dummy_update_func('aftera');
+
+statement ok
+CREATE TRIGGER some_trig_afterb AFTER UPDATE ON some_t FOR EACH ROW
+  WHEN (NOT NEW.some_col)
+  EXECUTE PROCEDURE dummy_update_func('afterb');
+
+statement ok
+INSERT INTO some_t VALUES (TRUE);
+
+statement ok
+UPDATE some_t SET some_col = TRUE;
+
+statement ok
+UPDATE some_t SET some_col = FALSE;
+
+statement ok
+UPDATE some_t SET some_col = TRUE;
+
+statement ok
+DROP TABLE some_t;
+
+statement ok
+CREATE TRIGGER error_upd_and_col BEFORE UPDATE OR UPDATE OF a ON main_table
+FOR EACH ROW EXECUTE PROCEDURE trigger_func('error_upd_and_col');
+
+statement error
+CREATE TRIGGER error_upd_a_a BEFORE UPDATE OF a, a ON main_table
+FOR EACH ROW EXECUTE PROCEDURE trigger_func('error_upd_a_a');
+
+statement error
+CREATE TRIGGER error_ins_a BEFORE INSERT OF a ON main_table
+FOR EACH ROW EXECUTE PROCEDURE trigger_func('error_ins_a');
+
+statement error
+CREATE TRIGGER error_ins_when BEFORE INSERT OR UPDATE ON main_table
+FOR EACH ROW WHEN (OLD.a <> NEW.a)
+EXECUTE PROCEDURE trigger_func('error_ins_old');
+
+statement error
+CREATE TRIGGER error_del_when BEFORE DELETE OR UPDATE ON main_table
+FOR EACH ROW WHEN (OLD.a <> NEW.a)
+EXECUTE PROCEDURE trigger_func('error_del_new');
+
+statement error
+CREATE TRIGGER error_del_when BEFORE INSERT OR UPDATE ON main_table
+FOR EACH ROW WHEN (NEW.tableoid <> 0)
+EXECUTE PROCEDURE trigger_func('error_when_sys_column');
+
+statement error
+CREATE TRIGGER error_stmt_when BEFORE UPDATE OF a ON main_table
+FOR EACH STATEMENT WHEN (OLD.* IS DISTINCT FROM NEW.*)
+EXECUTE PROCEDURE trigger_func('error_stmt_when');
+
+statement error
+ALTER TABLE main_table DROP COLUMN b;
+
+statement ok
+DROP TRIGGER after_upd_a_b_row_trig ON main_table;
+
+statement ok
+DROP TRIGGER after_upd_b_row_trig ON main_table;
+
+statement ok
+DROP TRIGGER after_upd_b_stmt_trig ON main_table;
+
+statement error
+ALTER TABLE main_table DROP COLUMN b;
+
+statement ok
+create table trigtest (i serial primary key);
+
+statement ok
+create table trigtest2 (i int references trigtest(i) on delete cascade);
+
+statement ok
+begin
+	raise notice '% % % %', TG_TABLE_NAME, TG_OP, TG_WHEN, TG_LEVEL;
+
+statement ok
+return new;
+
+statement ok
+create trigger trigtest_b_row_tg before insert or update or delete on trigtest
+for each row execute procedure trigtest();
+
+statement ok
+create trigger trigtest_a_row_tg after insert or update or delete on trigtest
+for each row execute procedure trigtest();
+
+statement ok
+create trigger trigtest_b_stmt_tg before insert or update or delete on trigtest
+for each statement execute procedure trigtest();
+
+statement ok
+create trigger trigtest_a_stmt_tg after insert or update or delete on trigtest
+for each statement execute procedure trigtest();
+
+statement ok
+insert into trigtest default values;
+
+statement ok
+alter table trigtest disable trigger trigtest_b_row_tg;
+
+statement ok
+insert into trigtest default values;
+
+statement ok
+alter table trigtest disable trigger user;
+
+statement ok
+insert into trigtest default values;
+
+statement ok
+alter table trigtest enable trigger trigtest_a_stmt_tg;
+
+statement ok
+insert into trigtest default values;
+
+statement ok
+set session_replication_role = replica;
+
+statement ok
+insert into trigtest default values;  -- does not trigger
+alter table trigtest enable always trigger trigtest_a_stmt_tg;
+
+statement ok
+insert into trigtest default values;  -- now it does
+reset session_replication_role;
+
+statement ok
+insert into trigtest2 values(1);
+
+statement ok
+insert into trigtest2 values(2);
+
+statement ok
+delete from trigtest where i=2;
+
+statement ok
+select * from trigtest2;
+
+statement ok
+alter table trigtest disable trigger all;
+
+statement ok
+delete from trigtest where i=1;
+
+statement ok
+select * from trigtest2;
+
+statement ok
+insert into trigtest default values;
+
+query TTTT rowsort
+select *  from trigtest;
+----
+1	t	xyzzy	42
+
+statement ok
+drop table trigtest2;
+
+statement ok
+drop table trigtest;
+
+statement ok
+CREATE TABLE trigger_test (
+        i int,
+        v varchar
+);
+
+statement ok
+CREATE OR REPLACE FUNCTION trigger_data()  RETURNS trigger
+LANGUAGE plpgsql AS $$
+declare
+	argstr text;
+
+statement ok
+relid text;
+
+statement ok
+begin
+	relid := TG_relid::regclass;
+
+statement ok
+raise NOTICE 'TG_NAME: %', TG_name;
+
+statement ok
+raise NOTICE 'TG_WHEN: %', TG_when;
+
+statement ok
+raise NOTICE 'TG_LEVEL: %', TG_level;
+
+statement ok
+raise NOTICE 'TG_OP: %', TG_op;
+
+statement ok
+raise NOTICE 'TG_RELID::regclass: %', relid;
+
+statement ok
+raise NOTICE 'TG_RELNAME: %', TG_relname;
+
+statement ok
+raise NOTICE 'TG_TABLE_NAME: %', TG_table_name;
+
+statement ok
+raise NOTICE 'TG_TABLE_SCHEMA: %', TG_table_schema;
+
+statement ok
+raise NOTICE 'TG_NARGS: %', TG_nargs;
+
+statement ok
+argstr := '[';
+
+statement ok
+for i in 0 .. TG_nargs - 1 loop
+		if i > 0 then
+			argstr := argstr || ', ';
+
+statement ok
+end if;
+
+statement ok
+argstr := argstr || TG_argv[i];
+
+statement ok
+end loop;
+
+statement ok
+argstr := argstr || ']';
+
+statement ok
+raise NOTICE 'TG_ARGV: %', argstr;
+
+statement ok
+if TG_OP != 'INSERT' then
+		raise NOTICE 'OLD: %', OLD;
+
+statement ok
+end if;
+
+statement ok
+if TG_OP != 'DELETE' then
+		raise NOTICE 'NEW: %', NEW;
+
+statement ok
+end if;
+
+statement ok
+if TG_OP = 'DELETE' then
+		return OLD;
+
+statement ok
+else
+		return NEW;
+
+statement ok
+end if;
+
+statement ok
+$$;
+
+statement ok
+CREATE TRIGGER show_trigger_data_trig
+BEFORE INSERT OR UPDATE OR DELETE ON trigger_test
+FOR EACH ROW EXECUTE PROCEDURE trigger_data(23,'skidoo');
+
+statement ok
+insert into trigger_test values(1,'insert');
+
+statement ok
+update trigger_test set v = 'update' where i = 1;
+
+statement ok
+delete from trigger_test;
+
+statement ok
+DROP TRIGGER show_trigger_data_trig on trigger_test;
+
+statement ok
+DROP TABLE trigger_test;
+
+statement ok
+CREATE TABLE trigger_test (f1 int, f2 text, f3 text);
+
+statement ok
+begin
+	if row(old.*) = row(new.*) then
+		raise notice 'row % not changed', new.f1;
+
+statement ok
+else
+		raise notice 'row % changed', new.f1;
+
+statement ok
+end if;
+
+statement ok
+return new;
+
+statement ok
+end$$;
+
+statement ok
+CREATE TRIGGER t
+BEFORE UPDATE ON trigger_test
+FOR EACH ROW EXECUTE PROCEDURE mytrigger();
+
+statement ok
+INSERT INTO trigger_test VALUES(1, 'foo', 'bar');
+
+statement ok
+INSERT INTO trigger_test VALUES(2, 'baz', 'quux');
+
+statement ok
+UPDATE trigger_test SET f3 = 'bar';
+
+statement ok
+UPDATE trigger_test SET f3 = NULL;
+
+statement ok
+UPDATE trigger_test SET f3 = NULL;
+
+statement ok
+CREATE OR REPLACE FUNCTION mytrigger() RETURNS trigger LANGUAGE plpgsql as $$
+begin
+	if row(old.*) is distinct from row(new.*) then
+		raise notice 'row % changed', new.f1;
+
+statement ok
+else
+		raise notice 'row % not changed', new.f1;
+
+statement ok
+end if;
+
+statement ok
+return new;
+
+statement ok
+end$$;
+
+statement ok
+UPDATE trigger_test SET f3 = 'bar';
+
+statement ok
+UPDATE trigger_test SET f3 = NULL;
+
+statement ok
+UPDATE trigger_test SET f3 = NULL;
+
+statement ok
+DROP TABLE trigger_test;
+
+statement ok
+$$
+declare
+	rec record;
+
+statement ok
+begin
+	new.description = 'updated in trigger';
+
+statement ok
+return new;
+
+statement ok
+$$;
+
+statement ok
+CREATE TABLE serializable_update_tab (
+	id int,
+	filler  text,
+	description text
+);
+
+statement ok
+CREATE TRIGGER serializable_update_trig BEFORE UPDATE ON serializable_update_tab
+	FOR EACH ROW EXECUTE PROCEDURE serializable_update_trig();
+
+statement ok
+INSERT INTO serializable_update_tab SELECT a, repeat('xyzxz', 100), 'new'
+	FROM generate_series(1, 50) a;
+
+statement ok
+SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;
+
+statement ok
+UPDATE serializable_update_tab SET description = 'no no', id = 1 WHERE id = 1;
+
+statement ok
+SELECT description FROM serializable_update_tab WHERE id = 1;
+
+statement ok
+DROP TABLE serializable_update_tab;
+
+statement ok
+CREATE TABLE min_updates_test (
+	f1	text,
+	f2 int,
+	f3 int);
+
+statement ok
+INSERT INTO min_updates_test VALUES ('a',1,2),('b','2',null);
+
+statement ok
+CREATE TRIGGER z_min_update
+BEFORE UPDATE ON min_updates_test
+FOR EACH ROW EXECUTE PROCEDURE suppress_redundant_updates_trigger();
+
+statement ok
+\set QUIET false
+UPDATE min_updates_test SET f1 = f1;
+
+statement ok
+UPDATE min_updates_test SET f2 = f2 + 1;
+
+statement ok
+UPDATE min_updates_test SET f3 = 2 WHERE f3 is null;
+
+statement ok
+\set QUIET true
+SELECT * FROM min_updates_test;
+
+statement ok
+DROP TABLE min_updates_test;
+
+statement ok
+CREATE VIEW main_view AS SELECT a, b FROM main_table;
+
+statement ok
+CREATE OR REPLACE FUNCTION view_trigger() RETURNS trigger
+LANGUAGE plpgsql AS $$
+declare
+    argstr text := '';
+
+statement ok
+begin
+    for i in 0 .. TG_nargs - 1 loop
+        if i > 0 then
+            argstr := argstr || ', ';
+
+statement ok
+end if;
+
+statement ok
+argstr := argstr || TG_argv[i];
+
+statement ok
+end loop;
+
+statement ok
+raise notice '% % % % (%)', TG_TABLE_NAME, TG_WHEN, TG_OP, TG_LEVEL, argstr;
+
+statement ok
+if TG_LEVEL = 'ROW' then
+        if TG_OP = 'INSERT' then
+            raise NOTICE 'NEW: %', NEW;
+
+statement ok
+INSERT INTO main_table VALUES (NEW.a, NEW.b);
+
+statement ok
+RETURN NEW;
+
+statement ok
+end if;
+
+statement ok
+if TG_OP = 'UPDATE' then
+            raise NOTICE 'OLD: %, NEW: %', OLD, NEW;
+
+statement ok
+UPDATE main_table SET a = NEW.a, b = NEW.b WHERE a = OLD.a AND b = OLD.b;
+
+statement ok
+if NOT FOUND then RETURN NULL; end if;
+
+statement ok
+RETURN NEW;
+
+statement ok
+end if;
+
+statement ok
+if TG_OP = 'DELETE' then
+            raise NOTICE 'OLD: %', OLD;
+
+statement ok
+DELETE FROM main_table WHERE a = OLD.a AND b = OLD.b;
+
+statement ok
+if NOT FOUND then RETURN NULL; end if;
+
+statement ok
+RETURN OLD;
+
+statement ok
+end if;
+
+statement ok
+end if;
+
+statement ok
+RETURN NULL;
+
+statement ok
+$$;
+
+statement ok
+CREATE TRIGGER invalid_trig BEFORE INSERT ON main_view
+FOR EACH ROW EXECUTE PROCEDURE trigger_func('before_ins_row');
+
+statement ok
+CREATE TRIGGER invalid_trig BEFORE UPDATE ON main_view
+FOR EACH ROW EXECUTE PROCEDURE trigger_func('before_upd_row');
+
+statement ok
+CREATE TRIGGER invalid_trig BEFORE DELETE ON main_view
+FOR EACH ROW EXECUTE PROCEDURE trigger_func('before_del_row');
+
+statement ok
+CREATE TRIGGER invalid_trig AFTER INSERT ON main_view
+FOR EACH ROW EXECUTE PROCEDURE trigger_func('before_ins_row');
+
+statement ok
+CREATE TRIGGER invalid_trig AFTER UPDATE ON main_view
+FOR EACH ROW EXECUTE PROCEDURE trigger_func('before_upd_row');
+
+statement ok
+CREATE TRIGGER invalid_trig AFTER DELETE ON main_view
+FOR EACH ROW EXECUTE PROCEDURE trigger_func('before_del_row');
+
+statement ok
+CREATE TRIGGER invalid_trig BEFORE TRUNCATE ON main_view
+EXECUTE PROCEDURE trigger_func('before_tru_row');
+
+statement ok
+CREATE TRIGGER invalid_trig AFTER TRUNCATE ON main_view
+EXECUTE PROCEDURE trigger_func('before_tru_row');
+
+statement ok
+CREATE TRIGGER invalid_trig INSTEAD OF INSERT ON main_table
+FOR EACH ROW EXECUTE PROCEDURE view_trigger('instead_of_ins');
+
+statement ok
+CREATE TRIGGER invalid_trig INSTEAD OF UPDATE ON main_table
+FOR EACH ROW EXECUTE PROCEDURE view_trigger('instead_of_upd');
+
+statement ok
+CREATE TRIGGER invalid_trig INSTEAD OF DELETE ON main_table
+FOR EACH ROW EXECUTE PROCEDURE view_trigger('instead_of_del');
+
+statement ok
+CREATE TRIGGER invalid_trig INSTEAD OF UPDATE ON main_view
+FOR EACH ROW WHEN (OLD.a <> NEW.a) EXECUTE PROCEDURE view_trigger('instead_of_upd');
+
+statement error
+CREATE TRIGGER invalid_trig INSTEAD OF UPDATE OF a ON main_view
+FOR EACH ROW EXECUTE PROCEDURE view_trigger('instead_of_upd');
+
+statement error
+CREATE TRIGGER invalid_trig INSTEAD OF UPDATE ON main_view
+EXECUTE PROCEDURE view_trigger('instead_of_upd');
+
+statement ok
+CREATE TRIGGER instead_of_insert_trig INSTEAD OF INSERT ON main_view
+FOR EACH ROW EXECUTE PROCEDURE view_trigger('instead_of_ins');
+
+statement ok
+CREATE TRIGGER instead_of_update_trig INSTEAD OF UPDATE ON main_view
+FOR EACH ROW EXECUTE PROCEDURE view_trigger('instead_of_upd');
+
+statement ok
+CREATE TRIGGER instead_of_delete_trig INSTEAD OF DELETE ON main_view
+FOR EACH ROW EXECUTE PROCEDURE view_trigger('instead_of_del');
+
+statement ok
+CREATE TRIGGER before_ins_stmt_trig BEFORE INSERT ON main_view
+FOR EACH STATEMENT EXECUTE PROCEDURE view_trigger('before_view_ins_stmt');
+
+statement ok
+CREATE TRIGGER before_upd_stmt_trig BEFORE UPDATE ON main_view
+FOR EACH STATEMENT EXECUTE PROCEDURE view_trigger('before_view_upd_stmt');
+
+statement ok
+CREATE TRIGGER before_del_stmt_trig BEFORE DELETE ON main_view
+FOR EACH STATEMENT EXECUTE PROCEDURE view_trigger('before_view_del_stmt');
+
+statement ok
+CREATE TRIGGER after_ins_stmt_trig AFTER INSERT ON main_view
+FOR EACH STATEMENT EXECUTE PROCEDURE view_trigger('after_view_ins_stmt');
+
+statement ok
+CREATE TRIGGER after_upd_stmt_trig AFTER UPDATE ON main_view
+FOR EACH STATEMENT EXECUTE PROCEDURE view_trigger('after_view_upd_stmt');
+
+statement ok
+CREATE TRIGGER after_del_stmt_trig AFTER DELETE ON main_view
+FOR EACH STATEMENT EXECUTE PROCEDURE view_trigger('after_view_del_stmt');
+
+statement ok
+\set QUIET false
+INSERT INTO main_view VALUES (20, 30);
+
+statement ok
+INSERT INTO main_view VALUES (21, 31) RETURNING a, b;
+
+statement ok
+UPDATE main_view SET b = 31 WHERE a = 20;
+
+statement ok
+UPDATE main_view SET b = 32 WHERE a = 21 AND b = 31 RETURNING a, b;
+
+statement ok
+DROP TRIGGER before_upd_a_row_trig ON main_table;
+
+statement ok
+UPDATE main_view SET b = 31 WHERE a = 20;
+
+statement ok
+UPDATE main_view SET b = 32 WHERE a = 21 AND b = 31 RETURNING a, b;
+
+statement ok
+UPDATE main_view SET b = 0 WHERE false;
+
+statement ok
+DELETE FROM main_view WHERE a IN (20,21);
+
+statement ok
+DELETE FROM main_view WHERE a = 31 RETURNING a, b;
+
+statement ok
+\set QUIET true
+\d main_view
+DROP TRIGGER instead_of_insert_trig ON main_view;
+
+statement ok
+DROP TRIGGER instead_of_delete_trig ON main_view;
+
+statement ok
+\d+ main_view
+DROP VIEW main_view;
+
+statement ok
+CREATE TABLE country_table (
+    country_id        serial primary key,
+    country_name    text unique not null,
+    continent        text not null
+);
+
+statement ok
+INSERT INTO country_table (country_name, continent)
+    VALUES ('Japan', 'Asia'),
+           ('UK', 'Europe'),
+           ('USA', 'North America')
+    RETURNING *;
+
+statement ok
+CREATE TABLE city_table (
+    city_id        serial primary key,
+    city_name    text not null,
+    population    bigint,
+    country_id    int references country_table
+);
+
+statement ok
+CREATE VIEW city_view AS
+    SELECT city_id, city_name, population, country_name, continent
+    FROM city_table ci
+    LEFT JOIN country_table co ON co.country_id = ci.country_id;
+
+statement ok
+declare
+    ctry_id int;
+
+statement ok
+begin
+    if NEW.country_name IS NOT NULL then
+        SELECT country_id, continent INTO ctry_id, NEW.continent
+            FROM country_table WHERE country_name = NEW.country_name;
+
+statement ok
+if NOT FOUND then
+            raise exception 'No such country: "%"', NEW.country_name;
+
+statement ok
+end if;
+
+statement ok
+else
+        NEW.continent := NULL;
+
+statement ok
+end if;
+
+statement ok
+if NEW.city_id IS NOT NULL then
+        INSERT INTO city_table
+            VALUES(NEW.city_id, NEW.city_name, NEW.population, ctry_id);
+
+statement ok
+else
+        INSERT INTO city_table(city_name, population, country_id)
+            VALUES(NEW.city_name, NEW.population, ctry_id)
+            RETURNING city_id INTO NEW.city_id;
+
+statement ok
+end if;
+
+statement ok
+RETURN NEW;
+
+statement ok
+$$;
+
+statement ok
+CREATE TRIGGER city_insert_trig INSTEAD OF INSERT ON city_view
+FOR EACH ROW EXECUTE PROCEDURE city_insert();
+
+statement ok
+begin
+    DELETE FROM city_table WHERE city_id = OLD.city_id;
+
+statement ok
+if NOT FOUND then RETURN NULL; end if;
+
+statement ok
+RETURN OLD;
+
+statement ok
+$$;
+
+statement ok
+CREATE TRIGGER city_delete_trig INSTEAD OF DELETE ON city_view
+FOR EACH ROW EXECUTE PROCEDURE city_delete();
+
+statement ok
+declare
+    ctry_id int;
+
+statement ok
+begin
+    if NEW.country_name IS DISTINCT FROM OLD.country_name then
+        SELECT country_id, continent INTO ctry_id, NEW.continent
+            FROM country_table WHERE country_name = NEW.country_name;
+
+statement ok
+if NOT FOUND then
+            raise exception 'No such country: "%"', NEW.country_name;
+
+statement ok
+end if;
+
+statement ok
+UPDATE city_table SET city_name = NEW.city_name,
+                              population = NEW.population,
+                              country_id = ctry_id
+            WHERE city_id = OLD.city_id;
+
+statement ok
+else
+        UPDATE city_table SET city_name = NEW.city_name,
+                              population = NEW.population
+            WHERE city_id = OLD.city_id;
+
+statement ok
+NEW.continent := OLD.continent;
+
+statement ok
+end if;
+
+statement ok
+if NOT FOUND then RETURN NULL; end if;
+
+statement ok
+RETURN NEW;
+
+statement ok
+$$;
+
+statement ok
+CREATE TRIGGER city_update_trig INSTEAD OF UPDATE ON city_view
+FOR EACH ROW EXECUTE PROCEDURE city_update();
+
+statement ok
+\set QUIET false
+INSERT INTO city_view(city_name) VALUES('Tokyo') RETURNING *;
+
+statement ok
+INSERT INTO city_view(city_name, population) VALUES('London', 7556900) RETURNING *;
+
+statement ok
+INSERT INTO city_view(city_name, country_name) VALUES('Washington DC', 'USA') RETURNING *;
+
+statement ok
+INSERT INTO city_view(city_id, city_name) VALUES(123456, 'New York') RETURNING *;
+
+statement ok
+INSERT INTO city_view VALUES(234567, 'Birmingham', 1016800, 'UK', 'EU') RETURNING *;
+
+statement ok
+UPDATE city_view SET country_name = 'Japon' WHERE city_name = 'Tokyo'; -- error
+UPDATE city_view SET country_name = 'Japan' WHERE city_name = 'Takyo'; -- no match
+UPDATE city_view SET country_name = 'Japan' WHERE city_name = 'Tokyo' RETURNING *; -- OK
+UPDATE city_view SET population = 13010279 WHERE city_name = 'Tokyo' RETURNING *;
+
+statement ok
+UPDATE city_view SET country_name = 'UK' WHERE city_name = 'New York' RETURNING *;
+
+statement ok
+UPDATE city_view SET country_name = 'USA', population = 8391881 WHERE city_name = 'New York' RETURNING *;
+
+statement ok
+UPDATE city_view SET continent = 'EU' WHERE continent = 'Europe' RETURNING *;
+
+statement ok
+UPDATE city_view v1 SET country_name = v2.country_name FROM city_view v2
+    WHERE v2.city_name = 'Birmingham' AND v1.city_name = 'London' RETURNING *;
+
+statement ok
+DELETE FROM city_view WHERE city_name = 'Birmingham' RETURNING *;
+
+statement ok
+\set QUIET true
+CREATE VIEW european_city_view AS
+    SELECT * FROM city_view WHERE continent = 'Europe';
+
+statement ok
+SELECT count(*) FROM european_city_view;
+
+statement ok
+AS 'begin RETURN NULL; end';
+
+statement ok
+CREATE TRIGGER no_op_trig INSTEAD OF INSERT OR UPDATE OR DELETE
+ON european_city_view FOR EACH ROW EXECUTE PROCEDURE no_op_trig_fn();
+
+statement ok
+\set QUIET false
+INSERT INTO european_city_view VALUES (0, 'x', 10000, 'y', 'z');
+
+statement ok
+UPDATE european_city_view SET population = 10000;
+
+statement ok
+DELETE FROM european_city_view;
+
+statement ok
+\set QUIET true
+DO INSTEAD INSERT INTO city_view
+VALUES (NEW.city_id, NEW.city_name, NEW.population, NEW.country_name, NEW.continent)
+RETURNING *;
+
+statement ok
+DO INSTEAD UPDATE city_view SET
+    city_name = NEW.city_name,
+    population = NEW.population,
+    country_name = NEW.country_name
+WHERE city_id = OLD.city_id
+RETURNING NEW.*;
+
+statement ok
+DO INSTEAD DELETE FROM city_view WHERE city_id = OLD.city_id RETURNING *;
+
+statement ok
+\set QUIET false
+INSERT INTO european_city_view(city_name, country_name)
+    VALUES ('Cambridge', 'USA') RETURNING *;
+
+statement ok
+UPDATE european_city_view SET country_name = 'UK'
+    WHERE city_name = 'Cambridge';
+
+statement ok
+DELETE FROM european_city_view WHERE city_name = 'Cambridge';
+
+statement ok
+UPDATE city_view SET country_name = 'UK'
+    WHERE city_name = 'Cambridge' RETURNING *;
+
+statement ok
+UPDATE european_city_view SET population = 122800
+    WHERE city_name = 'Cambridge' RETURNING *;
+
+statement ok
+DELETE FROM european_city_view WHERE city_name = 'Cambridge' RETURNING *;
+
+statement ok
+UPDATE city_view v SET population = 599657
+    FROM city_table ci, country_table co
+    WHERE ci.city_name = 'Washington DC' and co.country_name = 'USA'
+    AND v.city_id = ci.city_id AND v.country_name = co.country_name
+    RETURNING co.country_id, v.country_name,
+              v.city_id, v.city_name, v.population;
+
+statement ok
+\set QUIET true
+SELECT * FROM city_view;
+
+statement ok
+DROP TABLE city_table CASCADE;
+
+statement ok
+DROP TABLE country_table;
+
+statement ok
+create table depth_a (id int not null primary key);
+
+statement ok
+create table depth_b (id int not null primary key);
+
+statement ok
+create table depth_c (id int not null primary key);
+
+statement ok
+language plpgsql as $$
+begin
+  raise notice '%: depth = %', tg_name, pg_trigger_depth();
+
+statement ok
+insert into depth_b values (new.id);
+
+statement ok
+raise notice '%: depth = %', tg_name, pg_trigger_depth();
+
+statement ok
+return new;
+
+statement ok
+$$;
+
+statement ok
+create trigger depth_a_tr before insert on depth_a
+  for each row execute procedure depth_a_tf();
+
+statement ok
+language plpgsql as $$
+begin
+  raise notice '%: depth = %', tg_name, pg_trigger_depth();
+
+statement ok
+begin
+    execute 'insert into depth_c values (' || new.id::text || ')';
+
+statement ok
+exception
+    when sqlstate 'U9999' then
+      raise notice 'SQLSTATE = U9999: depth = %', pg_trigger_depth();
+
+statement ok
+raise notice '%: depth = %', tg_name, pg_trigger_depth();
+
+statement ok
+if new.id = 1 then
+    execute 'insert into depth_c values (' || new.id::text || ')';
+
+statement ok
+end if;
+
+statement ok
+return new;
+
+statement ok
+$$;
+
+statement ok
+create trigger depth_b_tr before insert on depth_b
+  for each row execute procedure depth_b_tf();
+
+statement ok
+language plpgsql as $$
+begin
+  raise notice '%: depth = %', tg_name, pg_trigger_depth();
+
+statement ok
+if new.id = 1 then
+    raise exception sqlstate 'U9999';
+
+statement ok
+end if;
+
+statement ok
+raise notice '%: depth = %', tg_name, pg_trigger_depth();
+
+statement ok
+return new;
+
+statement ok
+$$;
+
+statement ok
+create trigger depth_c_tr before insert on depth_c
+  for each row execute procedure depth_c_tf();
+
+statement ok
+select pg_trigger_depth();
+
+statement ok
+insert into depth_a values (1);
+
+statement ok
+select pg_trigger_depth();
+
+statement ok
+insert into depth_a values (2);
+
+statement ok
+select pg_trigger_depth();
+
+statement ok
+drop table depth_a, depth_b, depth_c;
+
+statement ok
+create temp table parent (
+    aid int not null primary key,
+    val1 text,
+    val2 text,
+    val3 text,
+    val4 text,
+    bcnt int not null default 0);
+
+statement ok
+create temp table child (
+    bid int not null primary key,
+    aid int not null,
+    val1 text);
+
+statement ok
+returns trigger language plpgsql as
+$$
+begin
+  if old.val1 <> new.val1 then
+    new.val2 = new.val1;
+
+statement ok
+delete from child where child.aid = new.aid and child.val1 = new.val1;
+
+statement ok
+end if;
+
+statement ok
+return new;
+
+statement ok
+$$;
+
+statement ok
+create trigger parent_upd_trig before update on parent
+  for each row execute procedure parent_upd_func();
+
+statement ok
+returns trigger language plpgsql as
+$$
+begin
+  delete from child where aid = old.aid;
+
+statement ok
+return old;
+
+statement ok
+$$;
+
+statement ok
+create trigger parent_del_trig before delete on parent
+  for each row execute procedure parent_del_func();
+
+statement ok
+returns trigger language plpgsql as
+$$
+begin
+  update parent set bcnt = bcnt + 1 where aid = new.aid;
+
+statement ok
+return new;
+
+statement ok
+$$;
+
+statement ok
+create trigger child_ins_trig after insert on child
+  for each row execute procedure child_ins_func();
+
+statement ok
+returns trigger language plpgsql as
+$$
+begin
+  update parent set bcnt = bcnt - 1 where aid = old.aid;
+
+statement ok
+return old;
+
+statement ok
+$$;
+
+statement ok
+create trigger child_del_trig after delete on child
+  for each row execute procedure child_del_func();
+
+statement ok
+insert into parent values (1, 'a', 'a', 'a', 'a', 0);
+
+statement ok
+insert into child values (10, 1, 'b');
+
+statement ok
+select * from parent; select * from child;
+
+statement ok
+update parent set val1 = 'b' where aid = 1; -- should fail
+merge into parent p using (values (1)) as v(id) on p.aid = v.id
+  when matched then update set val1 = 'b'; -- should fail
+select * from parent; select * from child;
+
+statement ok
+delete from parent where aid = 1; -- should fail
+merge into parent p using (values (1)) as v(id) on p.aid = v.id
+  when matched then delete; -- should fail
+select * from parent; select * from child;
+
+statement ok
+create or replace function parent_del_func()
+  returns trigger language plpgsql as
+$$
+begin
+  delete from child where aid = old.aid;
+
+statement ok
+if found then
+    delete from parent where aid = old.aid;
+
+statement ok
+return null; -- cancel outer deletion
+  end if;
+
+statement ok
+return old;
+
+statement ok
+$$;
+
+statement ok
+delete from parent where aid = 1;
+
+statement ok
+select * from parent; select * from child;
+
+statement ok
+drop table parent, child;
+
+statement ok
+create temp table self_ref_trigger (
+    id int primary key,
+    parent int references self_ref_trigger,
+    data text,
+    nchildren int not null default 0
+);
+
+statement ok
+returns trigger language plpgsql as
+$$
+begin
+  if new.parent is not null then
+    update self_ref_trigger set nchildren = nchildren + 1
+      where id = new.parent;
+
+statement ok
+end if;
+
+statement ok
+return new;
+
+statement ok
+$$;
+
+statement ok
+create trigger self_ref_trigger_ins_trig before insert on self_ref_trigger
+  for each row execute procedure self_ref_trigger_ins_func();
+
+statement ok
+returns trigger language plpgsql as
+$$
+begin
+  if old.parent is not null then
+    update self_ref_trigger set nchildren = nchildren - 1
+      where id = old.parent;
+
+statement ok
+end if;
+
+statement ok
+return old;
+
+statement ok
+$$;
+
+statement ok
+create trigger self_ref_trigger_del_trig before delete on self_ref_trigger
+  for each row execute procedure self_ref_trigger_del_func();
+
+statement ok
+insert into self_ref_trigger values (1, null, 'root');
+
+statement ok
+insert into self_ref_trigger values (2, 1, 'root child A');
+
+statement ok
+insert into self_ref_trigger values (3, 1, 'root child B');
+
+statement ok
+insert into self_ref_trigger values (4, 2, 'grandchild 1');
+
+statement ok
+insert into self_ref_trigger values (5, 3, 'grandchild 2');
+
+statement ok
+update self_ref_trigger set data = 'root!' where id = 1;
+
+statement ok
+select * from self_ref_trigger;
+
+statement error
+delete from self_ref_trigger;
+
+statement ok
+select * from self_ref_trigger;
+
+statement ok
+drop table self_ref_trigger;
+
+statement ok
+create table stmt_trig_on_empty_upd (a int);
+
+statement ok
+create table stmt_trig_on_empty_upd1 () inherits (stmt_trig_on_empty_upd);
+
+statement ok
+begin
+	raise notice 'updating %', TG_TABLE_NAME;
+
+statement ok
+return null;
+
+statement ok
+$$ language plpgsql;
+
+statement ok
+create trigger before_stmt_trigger
+	before update on stmt_trig_on_empty_upd
+	execute procedure update_stmt_notice();
+
+statement ok
+create trigger before_stmt_trigger
+	before update on stmt_trig_on_empty_upd1
+	execute procedure update_stmt_notice();
+
+statement ok
+update stmt_trig_on_empty_upd set a = a where false returning a+1 as aa;
+
+statement ok
+update stmt_trig_on_empty_upd1 set a = a where false returning a+1 as aa;
+
+statement ok
+drop table stmt_trig_on_empty_upd cascade;
+
+statement ok
+create table trigger_ddl_table (
+   col1 integer,
+   col2 integer
+);
+
+statement ok
+begin
+  alter table trigger_ddl_table add primary key (col1);
+
+statement ok
+return new;
+
+statement ok
+end$$ language plpgsql;
+
+statement ok
+create trigger trigger_ddl_func before insert on trigger_ddl_table for each row
+  execute procedure trigger_ddl_func();
+
+statement ok
+insert into trigger_ddl_table values (1, 42);  -- fail
+create or replace function trigger_ddl_func() returns trigger as $$
+begin
+  create index on trigger_ddl_table (col2);
+
+statement ok
+return new;
+
+statement ok
+end$$ language plpgsql;
+
+statement ok
+insert into trigger_ddl_table values (1, 42);  -- fail
+drop table trigger_ddl_table;
+
+statement ok
+create table upsert (key int4 primary key, color text);
+
+statement ok
+returns trigger language plpgsql as
+$$
+begin
+  if (TG_OP = 'UPDATE') then
+    raise warning 'before update (old): %', old.*::text;
+
+statement ok
+raise warning 'before update (new): %', new.*::text;
+
+statement ok
+elsif (TG_OP = 'INSERT') then
+    raise warning 'before insert (new): %', new.*::text;
+
+statement ok
+if new.key % 2 = 0 then
+      new.key := new.key + 1;
+
+statement ok
+new.color := new.color || ' trig modified';
+
+statement ok
+raise warning 'before insert (new, modified): %', new.*::text;
+
+statement ok
+end if;
+
+statement ok
+end if;
+
+statement ok
+return new;
+
+statement ok
+$$;
+
+statement ok
+create trigger upsert_before_trig before insert or update on upsert
+  for each row execute procedure upsert_before_func();
+
+statement ok
+returns trigger language plpgsql as
+$$
+begin
+  if (TG_OP = 'UPDATE') then
+    raise warning 'after update (old): %', old.*::text;
+
+statement ok
+raise warning 'after update (new): %', new.*::text;
+
+statement ok
+elsif (TG_OP = 'INSERT') then
+    raise warning 'after insert (new): %', new.*::text;
+
+statement ok
+end if;
+
+statement ok
+return null;
+
+statement ok
+$$;
+
+statement ok
+create trigger upsert_after_trig after insert or update on upsert
+  for each row execute procedure upsert_after_func();
+
+statement ok
+insert into upsert values(1, 'black') on conflict (key) do update set color = 'updated ' || upsert.color;
+
+statement ok
+insert into upsert values(2, 'red') on conflict (key) do update set color = 'updated ' || upsert.color;
+
+statement ok
+insert into upsert values(3, 'orange') on conflict (key) do update set color = 'updated ' || upsert.color;
+
+statement ok
+insert into upsert values(4, 'green') on conflict (key) do update set color = 'updated ' || upsert.color;
+
+statement ok
+insert into upsert values(5, 'purple') on conflict (key) do update set color = 'updated ' || upsert.color;
+
+statement ok
+insert into upsert values(6, 'white') on conflict (key) do update set color = 'updated ' || upsert.color;
+
+statement ok
+insert into upsert values(7, 'pink') on conflict (key) do update set color = 'updated ' || upsert.color;
+
+statement ok
+insert into upsert values(8, 'yellow') on conflict (key) do update set color = 'updated ' || upsert.color;
+
+statement ok
+select * from upsert;
+
+statement ok
+drop table upsert;
+
+statement ok
+create table my_table (i int);
+
+statement ok
+create view my_view as select * from my_table;
+
+statement ok
+create trigger my_trigger after update on my_view referencing old table as old_table
+   for each statement execute procedure my_trigger_function();
+
+statement ok
+drop view my_view;
+
+statement ok
+drop table my_table;
+
+statement ok
+create table parted_trig (a int) partition by list (a);
+
+statement ok
+language plpgsql as $$ begin end; $$;
+
+statement ok
+create trigger failed instead of update on parted_trig
+  for each row execute procedure trigger_nothing();
+
+statement ok
+create trigger failed after update on parted_trig
+  referencing old table as old_table
+  for each row execute procedure trigger_nothing();
+
+statement ok
+drop table parted_trig;
+
+statement ok
+create table trigpart (a int, b int) partition by range (a);
+
+statement ok
+create table trigpart1 partition of trigpart for values from (0) to (1000);
+
+statement ok
+create trigger trg1 after insert on trigpart for each row execute procedure trigger_nothing();
+
+statement ok
+create table trigpart2 partition of trigpart for values from (1000) to (2000);
+
+statement ok
+create table trigpart3 (like trigpart);
+
+statement ok
+alter table trigpart attach partition trigpart3 for values from (2000) to (3000);
+
+statement ok
+create table trigpart4 partition of trigpart for values from (3000) to (4000) partition by range (a);
+
+statement ok
+create table trigpart41 partition of trigpart4 for values from (3000) to (3500);
+
+statement ok
+create table trigpart42 (like trigpart);
+
+statement ok
+alter table trigpart4 attach partition trigpart42 for values from (3500) to (4000);
+
+statement ok
+select tgrelid::regclass, tgname, tgfoid::regproc from pg_trigger
+  where tgrelid::regclass::text like 'trigpart%' order by tgrelid::regclass::text;
+
+statement ok
+drop trigger trg1 on trigpart1;	-- fail
+drop trigger trg1 on trigpart2;	-- fail
+drop trigger trg1 on trigpart3;	-- fail
+drop table trigpart2;			-- ok, trigger should be gone in that partition
+select tgrelid::regclass, tgname, tgfoid::regproc from pg_trigger
+  where tgrelid::regclass::text like 'trigpart%' order by tgrelid::regclass::text;
+
+statement ok
+drop trigger trg1 on trigpart;		-- ok, all gone
+select tgrelid::regclass, tgname, tgfoid::regproc from pg_trigger
+  where tgrelid::regclass::text like 'trigpart%' order by tgrelid::regclass::text;
+
+statement ok
+create trigger trg1 after insert on trigpart for each row execute procedure trigger_nothing();
+
+statement ok
+\d trigpart3
+alter table trigpart detach partition trigpart3;
+
+statement ok
+drop trigger trg1 on trigpart3; -- fail due to "does not exist"
+alter table trigpart detach partition trigpart4;
+
+statement ok
+drop trigger trg1 on trigpart41; -- fail due to "does not exist"
+drop table trigpart4;
+
+statement ok
+alter table trigpart attach partition trigpart3 for values from (2000) to (3000);
+
+statement ok
+alter table trigpart detach partition trigpart3;
+
+statement ok
+alter table trigpart attach partition trigpart3 for values from (2000) to (3000);
+
+statement ok
+drop table trigpart3;
+
+statement ok
+select tgrelid::regclass::text, tgname, tgfoid::regproc, tgenabled, tgisinternal from pg_trigger
+  where tgname ~ '^trg1' order by 1;
+
+statement ok
+create table trigpart3 (like trigpart);
+
+statement ok
+create trigger trg1 after insert on trigpart3 for each row execute procedure trigger_nothing();
+
+statement ok
+\d trigpart3
+alter table trigpart attach partition trigpart3 FOR VALUES FROM (2000) to (3000); -- fail
+drop table trigpart3;
+
+statement ok
+create trigger samename after delete on trigpart execute function trigger_nothing();
+
+statement ok
+create trigger samename after delete on trigpart1 execute function trigger_nothing();
+
+statement ok
+\d trigpart1
+drop table trigpart;
+
+statement ok
+create table parted_stmt_trig (a int) partition by list (a);
+
+statement ok
+create table parted_stmt_trig1 partition of parted_stmt_trig for values in (1);
+
+statement ok
+create table parted_stmt_trig2 partition of parted_stmt_trig for values in (2);
+
+statement ok
+create table parted2_stmt_trig (a int) partition by list (a);
+
+statement ok
+create table parted2_stmt_trig1 partition of parted2_stmt_trig for values in (1);
+
+statement ok
+create table parted2_stmt_trig2 partition of parted2_stmt_trig for values in (2);
+
+statement ok
+create or replace function trigger_notice() returns trigger as $$
+  begin
+    raise notice 'trigger % on % % % for %', TG_NAME, TG_TABLE_NAME, TG_WHEN, TG_OP, TG_LEVEL;
+
+statement ok
+if TG_LEVEL = 'ROW' then
+       return NEW;
+
+statement ok
+end if;
+
+statement ok
+return null;
+
+statement ok
+$$ language plpgsql;
+
+statement ok
+create trigger trig_ins_before before insert on parted_stmt_trig
+  for each statement execute procedure trigger_notice();
+
+statement ok
+create trigger trig_ins_after after insert on parted_stmt_trig
+  for each statement execute procedure trigger_notice();
+
+statement ok
+create trigger trig_upd_before before update on parted_stmt_trig
+  for each statement execute procedure trigger_notice();
+
+statement ok
+create trigger trig_upd_after after update on parted_stmt_trig
+  for each statement execute procedure trigger_notice();
+
+statement ok
+create trigger trig_del_before before delete on parted_stmt_trig
+  for each statement execute procedure trigger_notice();
+
+statement ok
+create trigger trig_del_after after delete on parted_stmt_trig
+  for each statement execute procedure trigger_notice();
+
+statement ok
+create trigger trig_ins_after_parent after insert on parted_stmt_trig
+  for each row execute procedure trigger_notice();
+
+statement ok
+create trigger trig_upd_after_parent after update on parted_stmt_trig
+  for each row execute procedure trigger_notice();
+
+statement ok
+create trigger trig_del_after_parent after delete on parted_stmt_trig
+  for each row execute procedure trigger_notice();
+
+statement ok
+create trigger trig_ins_before_child before insert on parted_stmt_trig1
+  for each row execute procedure trigger_notice();
+
+statement ok
+create trigger trig_ins_after_child after insert on parted_stmt_trig1
+  for each row execute procedure trigger_notice();
+
+statement ok
+create trigger trig_upd_before_child before update on parted_stmt_trig1
+  for each row execute procedure trigger_notice();
+
+statement ok
+create trigger trig_upd_after_child after update on parted_stmt_trig1
+  for each row execute procedure trigger_notice();
+
+statement ok
+create trigger trig_del_before_child before delete on parted_stmt_trig1
+  for each row execute procedure trigger_notice();
+
+statement ok
+create trigger trig_del_after_child after delete on parted_stmt_trig1
+  for each row execute procedure trigger_notice();
+
+statement ok
+create trigger trig_ins_before_3 before insert on parted2_stmt_trig
+  for each statement execute procedure trigger_notice();
+
+statement ok
+create trigger trig_ins_after_3 after insert on parted2_stmt_trig
+  for each statement execute procedure trigger_notice();
+
+statement ok
+create trigger trig_upd_before_3 before update on parted2_stmt_trig
+  for each statement execute procedure trigger_notice();
+
+statement ok
+create trigger trig_upd_after_3 after update on parted2_stmt_trig
+  for each statement execute procedure trigger_notice();
+
+statement ok
+create trigger trig_del_before_3 before delete on parted2_stmt_trig
+  for each statement execute procedure trigger_notice();
+
+statement ok
+create trigger trig_del_after_3 after delete on parted2_stmt_trig
+  for each statement execute procedure trigger_notice();
+
+statement ok
+with ins (a) as (
+  insert into parted2_stmt_trig values (1), (2) returning a
+) insert into parted_stmt_trig select a from ins returning tableoid::regclass, a;
+
+statement ok
+with upd as (
+  update parted2_stmt_trig set a = a
+) update parted_stmt_trig  set a = a;
+
+statement ok
+delete from parted_stmt_trig;
+
+statement ok
+copy parted_stmt_trig(a) from stdin;
+
+statement ok
+1
+2
+\.
+copy parted_stmt_trig1(a) from stdin;
+
+statement ok
+1
+\.
+alter table parted_stmt_trig disable trigger trig_ins_after_parent;
+
+statement ok
+insert into parted_stmt_trig values (1);
+
+statement ok
+alter table parted_stmt_trig enable trigger trig_ins_after_parent;
+
+statement ok
+insert into parted_stmt_trig values (1);
+
+statement ok
+drop table parted_stmt_trig, parted2_stmt_trig;
+
+statement ok
+create table parted_trig (a int) partition by range (a);
+
+statement ok
+create table parted_trig_1 partition of parted_trig for values from (0) to (1000)
+   partition by range (a);
+
+statement ok
+create table parted_trig_1_1 partition of parted_trig_1 for values from (0) to (100);
+
+statement ok
+create table parted_trig_2 partition of parted_trig for values from (1000) to (2000);
+
+statement ok
+create trigger zzz after insert on parted_trig for each row execute procedure trigger_notice();
+
+statement ok
+create trigger mmm after insert on parted_trig_1_1 for each row execute procedure trigger_notice();
+
+statement ok
+create trigger aaa after insert on parted_trig_1 for each row execute procedure trigger_notice();
+
+statement ok
+create trigger bbb after insert on parted_trig for each row execute procedure trigger_notice();
+
+statement ok
+create trigger qqq after insert on parted_trig_1_1 for each row execute procedure trigger_notice();
+
+statement ok
+insert into parted_trig values (50), (1500);
+
+statement ok
+drop table parted_trig;
+
+statement ok
+create table parted_trig (a int) partition by list (a);
+
+statement ok
+create table parted_trig1 partition of parted_trig for values in (1);
+
+statement ok
+create table parted_trig2 partition of parted_trig for values in (2);
+
+statement ok
+insert into parted_trig values (1);
+
+statement ok
+create or replace function trigger_notice() returns trigger as $$
+  begin
+    raise notice 'trigger % on % % % for %', TG_NAME, TG_TABLE_NAME, TG_WHEN, TG_OP, TG_LEVEL;
+
+statement ok
+if TG_LEVEL = 'ROW' then
+      if TG_OP = 'DELETE' then
+        return OLD;
+
+statement ok
+else
+        return NEW;
+
+statement ok
+end if;
+
+statement ok
+end if;
+
+statement ok
+return null;
+
+statement ok
+$$ language plpgsql;
+
+statement ok
+create trigger parted_trig_before_stmt before insert or update or delete on parted_trig
+   for each statement execute procedure trigger_notice();
+
+statement ok
+create trigger parted_trig_before_row before insert or update or delete on parted_trig
+   for each row execute procedure trigger_notice();
+
+statement ok
+create trigger parted_trig_after_row after insert or update or delete on parted_trig
+   for each row execute procedure trigger_notice();
+
+statement ok
+create trigger parted_trig_after_stmt after insert or update or delete on parted_trig
+   for each statement execute procedure trigger_notice();
+
+statement ok
+update parted_trig set a = 2 where a = 1;
+
+statement ok
+merge into parted_trig using (select 1) as ss on true
+  when matched and a = 2 then update set a = 1;
+
+statement ok
+drop table parted_trig;
+
+statement ok
+create table parted_trig (a int) partition by list (a);
+
+statement ok
+create table parted_trig1 partition of parted_trig for values in (1);
+
+statement ok
+create or replace function trigger_notice() returns trigger as $$
+  declare
+    arg1 text = TG_ARGV[0];
+
+statement ok
+arg2 integer = TG_ARGV[1];
+
+statement ok
+begin
+    raise notice 'trigger % on % % % for % args % %',
+		TG_NAME, TG_TABLE_NAME, TG_WHEN, TG_OP, TG_LEVEL, arg1, arg2;
+
+statement ok
+return null;
+
+statement ok
+$$ language plpgsql;
+
+statement ok
+create trigger aaa after insert on parted_trig
+   for each row execute procedure trigger_notice('quirky', 1);
+
+statement ok
+create table parted_trig2 partition of parted_trig for values in (2);
+
+statement ok
+create table parted_trig3 (like parted_trig);
+
+statement ok
+alter table parted_trig attach partition parted_trig3 for values in (3);
+
+statement ok
+insert into parted_trig values (1), (2), (3);
+
+statement ok
+drop table parted_trig;
+
+statement ok
+as $$ begin raise notice '% <- woof!', $1; return true; end; $$;
+
+statement ok
+create or replace function trigger_notice_ab() returns trigger as $$
+  begin
+    raise notice 'trigger % on % % % for %: (a,b)=(%,%)',
+		TG_NAME, TG_TABLE_NAME, TG_WHEN, TG_OP, TG_LEVEL,
+		NEW.a, NEW.b;
+
+statement ok
+if TG_LEVEL = 'ROW' then
+       return NEW;
+
+statement ok
+end if;
+
+statement ok
+return null;
+
+statement ok
+$$ language plpgsql;
+
+statement ok
+create table parted_irreg_ancestor (fd text, b text, fd2 int, fd3 int, a int)
+  partition by range (b);
+
+statement ok
+alter table parted_irreg_ancestor drop column fd,
+  drop column fd2, drop column fd3;
+
+statement ok
+create table parted_irreg (fd int, a int, fd2 int, b text)
+  partition by range (b);
+
+statement ok
+alter table parted_irreg drop column fd, drop column fd2;
+
+statement ok
+alter table parted_irreg_ancestor attach partition parted_irreg
+  for values from ('aaaa') to ('zzzz');
+
+statement ok
+create table parted1_irreg (b text, fd int, a int);
+
+statement ok
+alter table parted1_irreg drop column fd;
+
+statement ok
+alter table parted_irreg attach partition parted1_irreg
+  for values from ('aaaa') to ('bbbb');
+
+statement ok
+create trigger parted_trig after insert on parted_irreg
+  for each row execute procedure trigger_notice_ab();
+
+statement ok
+create trigger parted_trig_odd after insert on parted_irreg for each row
+  when (bark(new.b) AND new.a % 2 = 1) execute procedure trigger_notice_ab();
+
+statement ok
+insert into parted_irreg values (1, 'aardvark'), (2, 'aanimals');
+
+statement ok
+insert into parted1_irreg values ('aardwolf', 2);
+
+statement ok
+insert into parted_irreg_ancestor values ('aasvogel', 3);
+
+statement ok
+drop table parted_irreg_ancestor;
+
+statement ok
+create table parted (a int, b int, c text) partition by list (a);
+
+statement ok
+create table parted_1 partition of parted for values in (1)
+  partition by list (b);
+
+statement ok
+create table parted_1_1 partition of parted_1 for values in (1);
+
+statement ok
+begin
+  new.a = new.a + 1;
+
+statement ok
+return new;
+
+statement ok
+$$;
+
+statement ok
+insert into parted values (1, 1, 'uno uno v1');    -- works
+create trigger t before insert or update or delete on parted
+  for each row execute function parted_trigfunc();
+
+statement ok
+insert into parted values (1, 1, 'uno uno v2');    -- fail
+update parted set c = c || 'v3';                   -- fail
+create or replace function parted_trigfunc() returns trigger language plpgsql as $$
+begin
+  new.b = new.b + 1;
+
+statement ok
+return new;
+
+statement ok
+$$;
+
+statement ok
+insert into parted values (1, 1, 'uno uno v4');    -- fail
+update parted set c = c || 'v5';                   -- fail
+create or replace function parted_trigfunc() returns trigger language plpgsql as $$
+begin
+  new.c = new.c || ' did '|| TG_OP;
+
+statement ok
+return new;
+
+statement ok
+$$;
+
+statement ok
+insert into parted values (1, 1, 'uno uno');       -- works
+update parted set c = c || ' v6';                   -- works
+select tableoid::regclass, * from parted;
+
+statement ok
+truncate table parted;
+
+statement ok
+create table parted_2 partition of parted for values in (2);
+
+statement ok
+insert into parted values (1, 1, 'uno uno v5');
+
+statement ok
+update parted set a = 2;
+
+statement ok
+select tableoid::regclass, * from parted;
+
+statement ok
+create or replace function parted_trigfunc2() returns trigger language plpgsql as $$
+begin
+  new.a = new.a + 1;
+
+statement ok
+return new;
+
+statement ok
+$$;
+
+statement ok
+create trigger t2 before update on parted
+  for each row execute function parted_trigfunc2();
+
+statement ok
+truncate table parted;
+
+statement ok
+insert into parted values (1, 1, 'uno uno v6');
+
+statement ok
+create table parted_3 partition of parted for values in (3);
+
+statement ok
+update parted set a = a + 1;
+
+statement ok
+select tableoid::regclass, * from parted;
+
+statement ok
+update parted set a = 0;
+
+statement ok
+select tableoid::regclass, * from parted;
+
+statement ok
+drop table parted;
+
+statement ok
+create table parted (a int, b int, c text) partition by list ((a + b));
+
+statement ok
+create or replace function parted_trigfunc() returns trigger language plpgsql as $$
+begin
+  new.a = new.a + new.b;
+
+statement ok
+return new;
+
+statement ok
+$$;
+
+statement ok
+create table parted_1 partition of parted for values in (1, 2);
+
+statement ok
+create table parted_2 partition of parted for values in (3, 4);
+
+statement ok
+create trigger t before insert or update on parted
+  for each row execute function parted_trigfunc();
+
+statement ok
+insert into parted values (0, 1, 'zero win');
+
+statement ok
+insert into parted values (1, 1, 'one fail');
+
+statement ok
+insert into parted values (1, 2, 'two fail');
+
+statement ok
+select * from parted;
+
+statement ok
+drop table parted;
+
+statement ok
+create table parted_constr_ancestor (a int, b text)
+  partition by range (b);
+
+statement ok
+create table parted_constr (a int, b text)
+  partition by range (b);
+
+statement ok
+alter table parted_constr_ancestor attach partition parted_constr
+  for values from ('aaaa') to ('zzzz');
+
+statement ok
+create table parted1_constr (a int, b text);
+
+statement ok
+alter table parted_constr attach partition parted1_constr
+  for values from ('aaaa') to ('bbbb');
+
+statement ok
+create constraint trigger parted_trig after insert on parted_constr_ancestor
+  deferrable
+  for each row execute procedure trigger_notice_ab();
+
+statement ok
+create constraint trigger parted_trig_two after insert on parted_constr
+  deferrable initially deferred
+  for each row when (bark(new.b) AND new.a % 2 = 1)
+  execute procedure trigger_notice_ab();
+
+statement ok
+insert into parted_constr values (1, 'aardvark');
+
+statement ok
+insert into parted1_constr values (2, 'aardwolf');
+
+statement ok
+insert into parted_constr_ancestor values (3, 'aasvogel');
+
+statement ok
+set constraints parted_trig deferred;
+
+statement ok
+insert into parted_constr values (1, 'aardvark');
+
+statement ok
+insert into parted1_constr values (2, 'aardwolf'), (3, 'aasvogel');
+
+statement ok
+drop table parted_constr_ancestor;
+
+statement ok
+create table parted_trigger (a int, b text) partition by range (a);
+
+statement ok
+create table parted_trigger_1 partition of parted_trigger for values from (0) to (1000);
+
+statement ok
+create table parted_trigger_2 (drp int, a int, b text);
+
+statement ok
+alter table parted_trigger_2 drop column drp;
+
+statement ok
+alter table parted_trigger attach partition parted_trigger_2 for values from (1000) to (2000);
+
+statement ok
+create trigger parted_trigger after update on parted_trigger
+  for each row when (new.a % 2 = 1 and length(old.b) >= 2) execute procedure trigger_notice_ab();
+
+statement ok
+create table parted_trigger_3 (b text, a int) partition by range (length(b));
+
+statement ok
+create table parted_trigger_3_1 partition of parted_trigger_3 for values from (1) to (3);
+
+statement ok
+create table parted_trigger_3_2 partition of parted_trigger_3 for values from (3) to (5);
+
+statement ok
+alter table parted_trigger attach partition parted_trigger_3 for values from (2000) to (3000);
+
+statement ok
+insert into parted_trigger values
+    (0, 'a'), (1, 'bbb'), (2, 'bcd'), (3, 'c'),
+	(1000, 'c'), (1001, 'ddd'), (1002, 'efg'), (1003, 'f'),
+	(2000, 'e'), (2001, 'fff'), (2002, 'ghi'), (2003, 'h');
+
+statement ok
+update parted_trigger set a = a + 2; -- notice for odd 'a' values, long 'b' values
+drop table parted_trigger;
+
+statement ok
+create table parted_referenced (a int);
+
+statement ok
+create table unparted_trigger (a int, b text);	-- for comparison purposes
+create table parted_trigger (a int, b text) partition by range (a);
+
+statement ok
+create table parted_trigger_1 partition of parted_trigger for values from (0) to (1000);
+
+statement ok
+create table parted_trigger_2 (drp int, a int, b text);
+
+statement ok
+alter table parted_trigger_2 drop column drp;
+
+statement ok
+alter table parted_trigger attach partition parted_trigger_2 for values from (1000) to (2000);
+
+statement ok
+create constraint trigger parted_trigger after update on parted_trigger
+  from parted_referenced
+  for each row execute procedure trigger_notice_ab();
+
+statement ok
+create constraint trigger parted_trigger after update on unparted_trigger
+  from parted_referenced
+  for each row execute procedure trigger_notice_ab();
+
+statement ok
+create table parted_trigger_3 (b text, a int) partition by range (length(b));
+
+statement ok
+create table parted_trigger_3_1 partition of parted_trigger_3 for values from (1) to (3);
+
+statement ok
+create table parted_trigger_3_2 partition of parted_trigger_3 for values from (3) to (5);
+
+statement ok
+alter table parted_trigger attach partition parted_trigger_3 for values from (2000) to (3000);
+
+statement ok
+select tgname, conname, t.tgrelid::regclass, t.tgconstrrelid::regclass,
+  c.conrelid::regclass, c.confrelid::regclass
+  from pg_trigger t join pg_constraint c on (t.tgconstraint = c.oid)
+  where tgname = 'parted_trigger'
+  order by t.tgrelid::regclass::text;
+
+statement ok
+drop table parted_referenced, parted_trigger, unparted_trigger;
+
+statement ok
+create table parted_trigger (a int, b text) partition by range (a);
+
+statement ok
+create table parted_trigger_1 partition of parted_trigger for values from (0) to (1000);
+
+statement ok
+create table parted_trigger_2 (drp int, a int, b text);
+
+statement ok
+alter table parted_trigger_2 drop column drp;
+
+statement ok
+alter table parted_trigger attach partition parted_trigger_2 for values from (1000) to (2000);
+
+statement ok
+create trigger parted_trigger after update of b on parted_trigger
+  for each row execute procedure trigger_notice_ab();
+
+statement ok
+create table parted_trigger_3 (b text, a int) partition by range (length(b));
+
+statement ok
+create table parted_trigger_3_1 partition of parted_trigger_3 for values from (1) to (4);
+
+statement ok
+create table parted_trigger_3_2 partition of parted_trigger_3 for values from (4) to (8);
+
+statement ok
+alter table parted_trigger attach partition parted_trigger_3 for values from (2000) to (3000);
+
+statement ok
+insert into parted_trigger values (0, 'a'), (1000, 'c'), (2000, 'e'), (2001, 'eeee');
+
+statement ok
+update parted_trigger set a = a + 2;	-- no notices here
+update parted_trigger set b = b || 'b';	-- all triggers should fire
+drop table parted_trigger;
+
+statement ok
+create table trg_clone (a int) partition by range (a);
+
+statement ok
+create table trg_clone1 partition of trg_clone for values from (0) to (1000);
+
+statement ok
+alter table trg_clone add constraint uniq unique (a) deferrable;
+
+statement ok
+create table trg_clone2 partition of trg_clone for values from (1000) to (2000);
+
+statement ok
+create table trg_clone3 partition of trg_clone for values from (2000) to (3000)
+  partition by range (a);
+
+statement ok
+create table trg_clone_3_3 partition of trg_clone3 for values from (2000) to (2100);
+
+statement ok
+select tgrelid::regclass, count(*) from pg_trigger
+  where tgrelid::regclass in ('trg_clone', 'trg_clone1', 'trg_clone2',
+	'trg_clone3', 'trg_clone_3_3')
+  group by tgrelid::regclass order by tgrelid::regclass;
+
+statement ok
+drop table trg_clone;
+
+statement ok
+create table parent (a int);
+
+statement ok
+create table child1 () inherits (parent);
+
+statement ok
+as $$ begin return null; end $$;
+
+statement ok
+create trigger tg after insert on parent
+  for each row execute function trig_nothing();
+
+statement ok
+create trigger tg after insert on child1
+  for each row execute function trig_nothing();
+
+statement ok
+alter table parent disable trigger tg;
+
+statement ok
+select tgrelid::regclass, tgname, tgenabled from pg_trigger
+  where tgrelid in ('parent'::regclass, 'child1'::regclass)
+  order by tgrelid::regclass::text;
+
+statement ok
+alter table only parent enable always trigger tg;
+
+statement ok
+select tgrelid::regclass, tgname, tgenabled from pg_trigger
+  where tgrelid in ('parent'::regclass, 'child1'::regclass)
+  order by tgrelid::regclass::text;
+
+statement ok
+drop table parent, child1;
+
+statement ok
+create table parent (a int) partition by list (a);
+
+statement ok
+create table child1 partition of parent for values in (1);
+
+statement ok
+create trigger tg after insert on parent
+  for each row execute procedure trig_nothing();
+
+statement ok
+create trigger tg_stmt after insert on parent
+  for statement execute procedure trig_nothing();
+
+statement ok
+select tgrelid::regclass, tgname, tgenabled from pg_trigger
+  where tgrelid in ('parent'::regclass, 'child1'::regclass)
+  order by tgrelid::regclass::text, tgname;
+
+statement ok
+alter table only parent enable always trigger tg;	-- no recursion because ONLY
+alter table parent enable always trigger tg_stmt;	-- no recursion because statement trigger
+select tgrelid::regclass, tgname, tgenabled from pg_trigger
+  where tgrelid in ('parent'::regclass, 'child1'::regclass)
+  order by tgrelid::regclass::text, tgname;
+
+statement ok
+alter table parent enable always trigger tg;
+
+statement ok
+select tgrelid::regclass, tgname, tgenabled from pg_trigger
+  where tgrelid in ('parent'::regclass, 'child1'::regclass)
+  order by tgrelid::regclass::text, tgname;
+
+statement ok
+alter table parent disable trigger user;
+
+statement ok
+select tgrelid::regclass, tgname, tgenabled from pg_trigger
+  where tgrelid in ('parent'::regclass, 'child1'::regclass)
+  order by tgrelid::regclass::text, tgname;
+
+statement ok
+drop table parent, child1;
+
+statement ok
+create table parent (a int primary key, f int references parent)
+  partition by list (a);
+
+statement ok
+create table child1 partition of parent for values in (1);
+
+statement ok
+select tgrelid::regclass, rtrim(tgname, '0123456789') as tgname,
+  tgfoid::regproc, tgenabled
+  from pg_trigger where tgrelid in ('parent'::regclass, 'child1'::regclass)
+  order by tgrelid::regclass::text, tgfoid;
+
+statement ok
+alter table parent disable trigger all;
+
+statement ok
+select tgrelid::regclass, rtrim(tgname, '0123456789') as tgname,
+  tgfoid::regproc, tgenabled
+  from pg_trigger where tgrelid in ('parent'::regclass, 'child1'::regclass)
+  order by tgrelid::regclass::text, tgfoid;
+
+statement ok
+drop table parent, child1;
+
+statement ok
+CREATE TABLE trgfire (i int) PARTITION BY RANGE (i);
+
+statement ok
+CREATE TABLE trgfire1 PARTITION OF trgfire FOR VALUES FROM (1) TO (10);
+
+statement ok
+CREATE OR REPLACE FUNCTION tgf() RETURNS trigger LANGUAGE plpgsql
+  AS $$ begin raise exception 'except'; end $$;
+
+statement ok
+CREATE TRIGGER tg AFTER INSERT ON trgfire FOR EACH ROW EXECUTE FUNCTION tgf();
+
+statement ok
+INSERT INTO trgfire VALUES (1);
+
+statement ok
+ALTER TABLE trgfire DISABLE TRIGGER tg;
+
+statement ok
+INSERT INTO trgfire VALUES (1);
+
+statement ok
+CREATE TABLE trgfire2 PARTITION OF trgfire FOR VALUES FROM (10) TO (20);
+
+statement error
+INSERT INTO trgfire VALUES (11);
+
+statement ok
+CREATE TABLE trgfire3 (LIKE trgfire);
+
+statement ok
+ALTER TABLE trgfire ATTACH PARTITION trgfire3 FOR VALUES FROM (20) TO (30);
+
+statement error
+INSERT INTO trgfire VALUES (21);
+
+statement ok
+CREATE TABLE trgfire4 PARTITION OF trgfire FOR VALUES FROM (30) TO (40) PARTITION BY LIST (i);
+
+statement ok
+CREATE TABLE trgfire4_30 PARTITION OF trgfire4 FOR VALUES IN (30);
+
+statement error
+INSERT INTO trgfire VALUES (30);
+
+statement ok
+CREATE TABLE trgfire5 (LIKE trgfire) PARTITION BY LIST (i);
+
+statement ok
+CREATE TABLE trgfire5_40 PARTITION OF trgfire5 FOR VALUES IN (40);
+
+statement ok
+ALTER TABLE trgfire ATTACH PARTITION trgfire5 FOR VALUES FROM (40) TO (50);
+
+statement error
+INSERT INTO trgfire VALUES (40);
+
+statement ok
+SELECT tgrelid::regclass, tgenabled FROM pg_trigger
+  WHERE tgrelid::regclass IN (SELECT oid from pg_class where relname LIKE 'trgfire%')
+  ORDER BY tgrelid::regclass::text;
+
+statement ok
+ALTER TABLE trgfire ENABLE TRIGGER tg;
+
+statement ok
+INSERT INTO trgfire VALUES (1);
+
+statement error
+INSERT INTO trgfire VALUES (11);
+
+statement error
+INSERT INTO trgfire VALUES (21);
+
+statement error
+INSERT INTO trgfire VALUES (30);
+
+statement error
+INSERT INTO trgfire VALUES (40);
+
+statement ok
+DROP TABLE trgfire;
+
+statement ok
+create or replace function dump_insert() returns trigger language plpgsql as
+$$
+  begin
+    raise notice 'trigger = %, new table = %',
+                 TG_NAME,
+                 (select string_agg(new_table::text, ', ' order by a) from new_table);
+
+statement ok
+return null;
+
+statement ok
+$$;
+
+statement ok
+create or replace function dump_update() returns trigger language plpgsql as
+$$
+  begin
+    raise notice 'trigger = %, old table = %, new table = %',
+                 TG_NAME,
+                 (select string_agg(old_table::text, ', ' order by a) from old_table),
+                 (select string_agg(new_table::text, ', ' order by a) from new_table);
+
+statement ok
+return null;
+
+statement ok
+$$;
+
+statement ok
+create or replace function dump_delete() returns trigger language plpgsql as
+$$
+  begin
+    raise notice 'trigger = %, old table = %',
+                 TG_NAME,
+                 (select string_agg(old_table::text, ', ' order by a) from old_table);
+
+statement ok
+return null;
+
+statement ok
+$$;
+
+statement ok
+create table parent (a text, b int) partition by list (a);
+
+statement ok
+create table child1 partition of parent for values in ('AAA');
+
+statement ok
+create table child2 (x int, a text, b int);
+
+statement ok
+alter table child2 drop column x;
+
+statement ok
+alter table parent attach partition child2 for values in ('BBB');
+
+statement ok
+create table child3 (b int, a text);
+
+statement ok
+alter table parent attach partition child3 for values in ('CCC');
+
+statement ok
+create trigger parent_insert_trig
+  after insert on parent referencing new table as new_table
+  for each statement execute procedure dump_insert();
+
+statement ok
+create trigger parent_update_trig
+  after update on parent referencing old table as old_table new table as new_table
+  for each statement execute procedure dump_update();
+
+statement ok
+create trigger parent_delete_trig
+  after delete on parent referencing old table as old_table
+  for each statement execute procedure dump_delete();
+
+statement ok
+create trigger child1_insert_trig
+  after insert on child1 referencing new table as new_table
+  for each statement execute procedure dump_insert();
+
+statement ok
+create trigger child1_update_trig
+  after update on child1 referencing old table as old_table new table as new_table
+  for each statement execute procedure dump_update();
+
+statement ok
+create trigger child1_delete_trig
+  after delete on child1 referencing old table as old_table
+  for each statement execute procedure dump_delete();
+
+statement ok
+create trigger child2_insert_trig
+  after insert on child2 referencing new table as new_table
+  for each statement execute procedure dump_insert();
+
+statement ok
+create trigger child2_update_trig
+  after update on child2 referencing old table as old_table new table as new_table
+  for each statement execute procedure dump_update();
+
+statement ok
+create trigger child2_delete_trig
+  after delete on child2 referencing old table as old_table
+  for each statement execute procedure dump_delete();
+
+statement ok
+create trigger child3_insert_trig
+  after insert on child3 referencing new table as new_table
+  for each statement execute procedure dump_insert();
+
+statement ok
+create trigger child3_update_trig
+  after update on child3 referencing old table as old_table new table as new_table
+  for each statement execute procedure dump_update();
+
+statement ok
+create trigger child3_delete_trig
+  after delete on child3 referencing old table as old_table
+  for each statement execute procedure dump_delete();
+
+statement ok
+SELECT trigger_name, event_manipulation, event_object_schema, event_object_table,
+       action_order, action_condition, action_orientation, action_timing,
+       action_reference_old_table, action_reference_new_table
+  FROM information_schema.triggers
+  WHERE event_object_table IN ('parent', 'child1', 'child2', 'child3')
+  ORDER BY trigger_name COLLATE "C", 2;
+
+statement ok
+insert into child1 values ('AAA', 42);
+
+statement ok
+insert into child2 values ('BBB', 42);
+
+statement ok
+insert into child3 values (42, 'CCC');
+
+statement ok
+update parent set b = b + 1;
+
+statement ok
+delete from parent;
+
+statement ok
+insert into parent values ('AAA', 42);
+
+statement ok
+insert into parent values ('BBB', 42);
+
+statement ok
+insert into parent values ('CCC', 42);
+
+statement ok
+delete from child1;
+
+statement ok
+delete from child2;
+
+statement ok
+delete from child3;
+
+statement ok
+copy parent (a, b) from stdin;
+
+statement ok
+AAA	42
+BBB	42
+CCC	42
+\.
+alter table parent detach partition child1;
+
+statement ok
+alter table parent attach partition child1 for values in ('AAA');
+
+statement ok
+drop trigger child1_insert_trig on child1;
+
+statement ok
+drop trigger child1_update_trig on child1;
+
+statement ok
+drop trigger child1_delete_trig on child1;
+
+statement ok
+drop trigger child2_insert_trig on child2;
+
+statement ok
+drop trigger child2_update_trig on child2;
+
+statement ok
+drop trigger child2_delete_trig on child2;
+
+statement ok
+drop trigger child3_insert_trig on child3;
+
+statement ok
+drop trigger child3_update_trig on child3;
+
+statement ok
+drop trigger child3_delete_trig on child3;
+
+statement ok
+delete from parent;
+
+statement ok
+copy parent (a, b) from stdin;
+
+statement ok
+AAA	42
+BBB	42
+CCC	42
+\.
+create or replace function intercept_insert() returns trigger language plpgsql as
+$$
+  begin
+    new.b = new.b + 1000;
+
+statement ok
+return new;
+
+statement ok
+$$;
+
+statement ok
+create trigger intercept_insert_child3
+  before insert on child3
+  for each row execute procedure intercept_insert();
+
+statement ok
+insert into parent values ('AAA', 42), ('BBB', 42), ('CCC', 66);
+
+statement ok
+copy parent (a, b) from stdin;
+
+statement ok
+AAA	42
+BBB	42
+CCC	234
+\.
+drop table child1, child2, child3, parent;
+
+statement ok
+create table parent (a text, b int) partition by list (a);
+
+statement ok
+create table child partition of parent for values in ('AAA');
+
+statement ok
+create trigger child_row_trig
+  after insert on child referencing new table as new_table
+  for each row execute procedure dump_insert();
+
+statement ok
+alter table parent detach partition child;
+
+statement ok
+create trigger child_row_trig
+  after insert on child referencing new table as new_table
+  for each row execute procedure dump_insert();
+
+statement ok
+alter table parent attach partition child for values in ('AAA');
+
+statement ok
+drop trigger child_row_trig on child;
+
+statement ok
+alter table parent attach partition child for values in ('AAA');
+
+statement ok
+drop table child, parent;
+
+statement ok
+create or replace function dump_update_new() returns trigger language plpgsql as
+$$
+  begin
+    raise notice 'trigger = %, new table = %', TG_NAME,
+                 (select string_agg(new_table::text, ', ' order by a) from new_table);
+
+statement ok
+return null;
+
+statement ok
+$$;
+
+statement ok
+create or replace function dump_update_old() returns trigger language plpgsql as
+$$
+  begin
+    raise notice 'trigger = %, old table = %', TG_NAME,
+                 (select string_agg(old_table::text, ', ' order by a) from old_table);
+
+statement ok
+return null;
+
+statement ok
+$$;
+
+statement ok
+create table trans_tab_parent (a text) partition by list (a);
+
+statement ok
+create table trans_tab_child1 partition of trans_tab_parent for values in ('AAA1', 'AAA2');
+
+statement ok
+create table trans_tab_child2 partition of trans_tab_parent for values in ('BBB1', 'BBB2');
+
+statement ok
+create trigger trans_tab_parent_update_trig
+  after update on trans_tab_parent referencing old table as old_table
+  for each statement execute procedure dump_update_old();
+
+statement ok
+create trigger trans_tab_parent_insert_trig
+  after insert on trans_tab_parent referencing new table as new_table
+  for each statement execute procedure dump_insert();
+
+statement ok
+create trigger trans_tab_parent_delete_trig
+  after delete on trans_tab_parent referencing old table as old_table
+  for each statement execute procedure dump_delete();
+
+statement ok
+insert into trans_tab_parent values ('AAA1'), ('BBB1');
+
+statement ok
+update trans_tab_parent set a = 'BBB2' where a = 'AAA1';
+
+statement ok
+drop trigger trans_tab_parent_update_trig on trans_tab_parent;
+
+statement ok
+create trigger trans_tab_parent_update_trig
+  after update on trans_tab_parent referencing new table as new_table
+  for each statement execute procedure dump_update_new();
+
+statement ok
+update trans_tab_parent set a = 'AAA2' where a = 'BBB1';
+
+statement ok
+delete from trans_tab_parent;
+
+statement ok
+drop table trans_tab_parent, trans_tab_child1, trans_tab_child2;
+
+statement ok
+create table parent (a text, b int);
+
+statement ok
+create table child1 () inherits (parent);
+
+statement ok
+create table child2 (b int, a text);
+
+statement ok
+alter table child2 inherit parent;
+
+statement ok
+create table child3 (c text) inherits (parent);
+
+statement ok
+create trigger parent_insert_trig
+  after insert on parent referencing new table as new_table
+  for each statement execute procedure dump_insert();
+
+statement ok
+create trigger parent_update_trig
+  after update on parent referencing old table as old_table new table as new_table
+  for each statement execute procedure dump_update();
+
+statement ok
+create trigger parent_delete_trig
+  after delete on parent referencing old table as old_table
+  for each statement execute procedure dump_delete();
+
+statement ok
+create trigger child1_insert_trig
+  after insert on child1 referencing new table as new_table
+  for each statement execute procedure dump_insert();
+
+statement ok
+create trigger child1_update_trig
+  after update on child1 referencing old table as old_table new table as new_table
+  for each statement execute procedure dump_update();
+
+statement ok
+create trigger child1_delete_trig
+  after delete on child1 referencing old table as old_table
+  for each statement execute procedure dump_delete();
+
+statement ok
+create trigger child2_insert_trig
+  after insert on child2 referencing new table as new_table
+  for each statement execute procedure dump_insert();
+
+statement ok
+create trigger child2_update_trig
+  after update on child2 referencing old table as old_table new table as new_table
+  for each statement execute procedure dump_update();
+
+statement ok
+create trigger child2_delete_trig
+  after delete on child2 referencing old table as old_table
+  for each statement execute procedure dump_delete();
+
+statement ok
+create trigger child3_insert_trig
+  after insert on child3 referencing new table as new_table
+  for each statement execute procedure dump_insert();
+
+statement ok
+create trigger child3_update_trig
+  after update on child3 referencing old table as old_table new table as new_table
+  for each statement execute procedure dump_update();
+
+statement ok
+create trigger child3_delete_trig
+  after delete on child3 referencing old table as old_table
+  for each statement execute procedure dump_delete();
+
+statement ok
+insert into child1 values ('AAA', 42);
+
+statement ok
+insert into child2 values (42, 'BBB');
+
+statement ok
+insert into child3 values ('CCC', 42, 'foo');
+
+statement ok
+update parent set b = b + 1;
+
+statement ok
+delete from parent;
+
+statement ok
+insert into child1 values ('AAA', 42);
+
+statement ok
+insert into child2 values (42, 'BBB');
+
+statement ok
+insert into child3 values ('CCC', 42, 'foo');
+
+statement ok
+delete from child1;
+
+statement ok
+delete from child2;
+
+statement ok
+delete from child3;
+
+statement ok
+copy parent (a, b) from stdin;
+
+statement ok
+AAA	42
+BBB	42
+CCC	42
+\.
+create index on parent(b);
+
+statement ok
+copy parent (a, b) from stdin;
+
+statement ok
+DDD	42
+\.
+alter table child1 no inherit parent;
+
+statement ok
+alter table child1 inherit parent;
+
+statement ok
+drop trigger child1_insert_trig on child1;
+
+statement ok
+drop trigger child1_update_trig on child1;
+
+statement ok
+drop trigger child1_delete_trig on child1;
+
+statement ok
+drop trigger child2_insert_trig on child2;
+
+statement ok
+drop trigger child2_update_trig on child2;
+
+statement ok
+drop trigger child2_delete_trig on child2;
+
+statement ok
+drop trigger child3_insert_trig on child3;
+
+statement ok
+drop trigger child3_update_trig on child3;
+
+statement ok
+drop trigger child3_delete_trig on child3;
+
+statement ok
+delete from parent;
+
+statement ok
+drop table child1, child2, child3, parent;
+
+statement ok
+create table parent (a text, b int);
+
+statement ok
+create table child () inherits (parent);
+
+statement ok
+create trigger child_row_trig
+  after insert on child referencing new table as new_table
+  for each row execute procedure dump_insert();
+
+statement ok
+alter table child no inherit parent;
+
+statement ok
+create trigger child_row_trig
+  after insert on child referencing new table as new_table
+  for each row execute procedure dump_insert();
+
+statement ok
+alter table child inherit parent;
+
+statement ok
+drop trigger child_row_trig on child;
+
+statement ok
+alter table child inherit parent;
+
+statement ok
+drop table child, parent;
+
+statement ok
+create table table1 (a int);
+
+statement ok
+create table table2 (a text);
+
+statement ok
+create trigger table1_trig
+  after insert on table1 referencing new table as new_table
+  for each statement execute procedure dump_insert();
+
+statement ok
+create trigger table2_trig
+  after insert on table2 referencing new table as new_table
+  for each statement execute procedure dump_insert();
+
+statement ok
+with wcte as (insert into table1 values (42))
+  insert into table2 values ('hello world');
+
+statement ok
+with wcte as (insert into table1 values (43))
+  insert into table1 values (44);
+
+statement ok
+with wcte as (insert into table1 values (45))
+  merge into table1 using (values (46)) as v(a) on table1.a = v.a
+    when not matched then insert values (v.a);
+
+statement ok
+select * from table1;
+
+query T rowsort
+select * from table2;
+----
+hello world
+
+statement ok
+drop table table1;
+
+statement ok
+drop table table2;
+
+statement ok
+create table my_table (a int primary key, b text);
+
+statement ok
+create trigger my_table_insert_trig
+  after insert on my_table referencing new table as new_table
+  for each statement execute procedure dump_insert();
+
+statement ok
+create trigger my_table_update_trig
+  after update on my_table referencing old table as old_table new table as new_table
+  for each statement execute procedure dump_update();
+
+statement ok
+insert into my_table values (1, 'AAA'), (2, 'BBB')
+  on conflict (a) do
+  update set b = my_table.b || ':' || excluded.b;
+
+statement ok
+insert into my_table values (1, 'AAA'), (2, 'BBB'), (3, 'CCC'), (4, 'DDD')
+  on conflict (a) do
+  update set b = my_table.b || ':' || excluded.b;
+
+statement ok
+insert into my_table values (3, 'CCC'), (4, 'DDD')
+  on conflict (a) do
+  update set b = my_table.b || ':' || excluded.b;
+
+statement ok
+create table iocdu_tt_parted (a int primary key, b text) partition by list (a);
+
+statement ok
+create table iocdu_tt_parted1 partition of iocdu_tt_parted for values in (1);
+
+statement ok
+create table iocdu_tt_parted2 partition of iocdu_tt_parted for values in (2);
+
+statement ok
+create table iocdu_tt_parted3 partition of iocdu_tt_parted for values in (3);
+
+statement ok
+create table iocdu_tt_parted4 partition of iocdu_tt_parted for values in (4);
+
+statement ok
+create trigger iocdu_tt_parted_insert_trig
+  after insert on iocdu_tt_parted referencing new table as new_table
+  for each statement execute procedure dump_insert();
+
+statement ok
+create trigger iocdu_tt_parted_update_trig
+  after update on iocdu_tt_parted referencing old table as old_table new table as new_table
+  for each statement execute procedure dump_update();
+
+statement ok
+insert into iocdu_tt_parted values (1, 'AAA'), (2, 'BBB')
+  on conflict (a) do
+  update set b = iocdu_tt_parted.b || ':' || excluded.b;
+
+statement ok
+insert into iocdu_tt_parted values (1, 'AAA'), (2, 'BBB'), (3, 'CCC'), (4, 'DDD')
+  on conflict (a) do
+  update set b = iocdu_tt_parted.b || ':' || excluded.b;
+
+statement ok
+insert into iocdu_tt_parted values (3, 'CCC'), (4, 'DDD')
+  on conflict (a) do
+  update set b = iocdu_tt_parted.b || ':' || excluded.b;
+
+statement ok
+drop table iocdu_tt_parted;
+
+statement ok
+create trigger my_table_multievent_trig
+  after insert or update on my_table referencing new table as new_table
+  for each statement execute procedure dump_insert();
+
+statement error
+create trigger my_table_col_update_trig
+  after update of b on my_table referencing new table as new_table
+  for each statement execute procedure dump_insert();
+
+statement ok
+drop table my_table;
+
+statement ok
+create table refd_table (a int primary key, b text);
+
+statement ok
+create table trig_table (a int, b text,
+  foreign key (a) references refd_table on update cascade on delete cascade
+);
+
+statement ok
+create trigger trig_table_before_trig
+  before insert or update or delete on trig_table
+  for each statement execute procedure trigger_func('trig_table');
+
+statement ok
+create trigger trig_table_insert_trig
+  after insert on trig_table referencing new table as new_table
+  for each statement execute procedure dump_insert();
+
+statement ok
+create trigger trig_table_update_trig
+  after update on trig_table referencing old table as old_table new table as new_table
+  for each statement execute procedure dump_update();
+
+statement ok
+create trigger trig_table_delete_trig
+  after delete on trig_table referencing old table as old_table
+  for each statement execute procedure dump_delete();
+
+statement ok
+insert into refd_table values
+  (1, 'one'),
+  (2, 'two'),
+  (3, 'three');
+
+statement ok
+insert into trig_table values
+  (1, 'one a'),
+  (1, 'one b'),
+  (2, 'two a'),
+  (2, 'two b'),
+  (3, 'three a'),
+  (3, 'three b');
+
+statement ok
+update refd_table set a = 11 where b = 'one';
+
+statement ok
+select * from trig_table;
+
+statement ok
+delete from refd_table where length(b) = 3;
+
+statement ok
+select * from trig_table;
+
+statement ok
+drop table refd_table, trig_table;
+
+statement ok
+create table refd_table (id int primary key);
+
+statement ok
+create table trig_table (fk int references refd_table initially deferred);
+
+statement ok
+insert into trig_table values (1);
+
+statement ok
+drop table refd_table cascade;
+
+statement ok
+drop table trig_table;
+
+statement ok
+create table self_ref (a int primary key,
+                       b int references self_ref(a) on delete cascade);
+
+statement ok
+create trigger self_ref_before_trig
+  before delete on self_ref
+  for each statement execute procedure trigger_func('self_ref');
+
+statement ok
+create trigger self_ref_r_trig
+  after delete on self_ref referencing old table as old_table
+  for each row execute procedure dump_delete();
+
+statement ok
+create trigger self_ref_s_trig
+  after delete on self_ref referencing old table as old_table
+  for each statement execute procedure dump_delete();
+
+statement ok
+insert into self_ref values (1, null), (2, 1), (3, 2);
+
+statement ok
+delete from self_ref where a = 1;
+
+statement ok
+drop trigger self_ref_r_trig on self_ref;
+
+statement ok
+insert into self_ref values (1, null), (2, 1), (3, 2), (4, 3);
+
+statement ok
+delete from self_ref where a = 1;
+
+statement ok
+drop table self_ref;
+
+statement ok
+create table merge_target_table (a int primary key, b text);
+
+statement ok
+create trigger merge_target_table_insert_trig
+  after insert on merge_target_table referencing new table as new_table
+  for each statement execute procedure dump_insert();
+
+statement ok
+create trigger merge_target_table_update_trig
+  after update on merge_target_table referencing old table as old_table new table as new_table
+  for each statement execute procedure dump_update();
+
+statement ok
+create trigger merge_target_table_delete_trig
+  after delete on merge_target_table referencing old table as old_table
+  for each statement execute procedure dump_delete();
+
+statement ok
+create table merge_source_table (a int, b text);
+
+statement ok
+insert into merge_source_table
+  values (1, 'initial1'), (2, 'initial2'),
+		 (3, 'initial3'), (4, 'initial4');
+
+statement ok
+merge into merge_target_table t
+using merge_source_table s
+on t.a = s.a
+when not matched then
+  insert values (a, b);
+
+statement ok
+merge into merge_target_table t
+using merge_source_table s
+on t.a = s.a
+when matched and s.a <= 2 then
+	update set b = t.b || ' updated by merge'
+when matched and s.a > 2 then
+	delete
+when not matched then
+  insert values (a, b);
+
+statement ok
+merge into merge_target_table t
+using merge_source_table s
+on t.a = s.a
+when matched and s.a <= 2 then
+	update set b = t.b || ' updated again by merge'
+when matched and s.a > 2 then
+	delete
+when not matched then
+  insert values (a, b);
+
+statement ok
+drop table merge_source_table, merge_target_table;
+
+statement ok
+create table my_table (id integer);
+
+statement ok
+begin
+  raise notice 'hello from funcA';
+
+statement ok
+return null;
+
+statement ok
+begin
+  raise notice 'hello from funcB';
+
+statement ok
+return null;
+
+statement ok
+create trigger my_trig
+  after insert on my_table
+  for each row execute procedure funcA();
+
+statement ok
+create trigger my_trig
+  before insert on my_table
+  for each row execute procedure funcB();  -- should fail
+insert into my_table values (1);
+
+statement ok
+create or replace trigger my_trig
+  before insert on my_table
+  for each row execute procedure funcB();  -- OK
+insert into my_table values (2);  -- this insert should become a no-op
+table my_table;
+
+statement ok
+drop table my_table;
+
+statement ok
+create table parted_trig (a int) partition by range (a);
+
+statement ok
+create table parted_trig_1 partition of parted_trig
+       for values from (0) to (1000) partition by range (a);
+
+statement ok
+create table parted_trig_1_1 partition of parted_trig_1 for values from (0) to (100);
+
+statement ok
+create table parted_trig_2 partition of parted_trig for values from (1000) to (2000);
+
+statement ok
+create table default_parted_trig partition of parted_trig default;
+
+statement ok
+create or replace trigger my_trig
+  after insert on parted_trig
+  for each row execute procedure funcA();
+
+statement ok
+insert into parted_trig (a) values (50);
+
+statement ok
+create or replace trigger my_trig
+  after insert on parted_trig
+  for each row execute procedure funcB();
+
+statement ok
+insert into parted_trig (a) values (50);
+
+statement ok
+create or replace trigger my_trig
+  after insert on parted_trig
+  for each row execute procedure funcA();
+
+statement ok
+insert into parted_trig (a) values (50);
+
+statement ok
+create or replace trigger my_trig
+  after insert on parted_trig_1
+  for each row execute procedure funcB();  -- should fail
+insert into parted_trig (a) values (50);
+
+statement ok
+drop trigger my_trig on parted_trig;
+
+statement ok
+insert into parted_trig (a) values (50);
+
+statement ok
+create trigger my_trig
+  after insert on parted_trig_1
+  for each row execute procedure funcA();
+
+statement ok
+insert into parted_trig (a) values (50);
+
+statement ok
+create trigger my_trig
+  after insert on parted_trig
+  for each row execute procedure funcB();  -- should fail
+insert into parted_trig (a) values (50);
+
+statement ok
+create or replace trigger my_trig
+  after insert on parted_trig
+  for each row execute procedure funcB();
+
+statement ok
+insert into parted_trig (a) values (50);
+
+statement ok
+drop table parted_trig;
+
+statement ok
+create table trigger_parted (a int primary key) partition by list (a);
+
+statement ok
+$$ begin end; $$;
+
+statement ok
+create trigger aft_row after insert or update on trigger_parted
+  for each row execute function trigger_parted_trigfunc();
+
+statement ok
+create table trigger_parted_p1 partition of trigger_parted for values in (1)
+  partition by list (a);
+
+statement ok
+create table trigger_parted_p1_1 partition of trigger_parted_p1 for values in (1);
+
+statement ok
+create table trigger_parted_p2 partition of trigger_parted for values in (2)
+  partition by list (a);
+
+statement ok
+create table trigger_parted_p2_2 partition of trigger_parted_p2 for values in (2);
+
+statement ok
+alter table only trigger_parted_p2 disable trigger aft_row;
+
+statement ok
+alter table trigger_parted_p2_2 enable always trigger aft_row;
+
+statement ok
+create table convslot_test_parent (col1 text primary key);
+
+statement ok
+create table convslot_test_child (col1 text primary key,
+	foreign key (col1) references convslot_test_parent(col1) on delete cascade on update cascade
+);
+
+statement ok
+alter table convslot_test_child add column col2 text not null default 'tutu';
+
+statement ok
+insert into convslot_test_parent(col1) values ('1');
+
+statement ok
+insert into convslot_test_child(col1) values ('1');
+
+statement ok
+insert into convslot_test_parent(col1) values ('3');
+
+statement ok
+insert into convslot_test_child(col1) values ('3');
+
+statement ok
+returns trigger
+language plpgsql
+AS $$
+begin
+raise notice 'trigger = %, old_table = %',
+          TG_NAME,
+          (select string_agg(old_table::text, ', ' order by col1) from old_table);
+
+statement ok
+return null;
+
+statement ok
+returns trigger
+language plpgsql
+AS $$
+begin
+raise notice 'trigger = %, new table = %',
+          TG_NAME,
+          (select string_agg(new_table::text, ', ' order by col1) from new_table);
+
+statement ok
+return null;
+
+statement ok
+create trigger but_trigger after update on convslot_test_child
+referencing new table as new_table
+for each statement execute function convslot_trig2();
+
+statement ok
+update convslot_test_parent set col1 = col1 || '1';
+
+statement ok
+returns trigger
+language plpgsql
+AS $$
+begin
+raise notice 'trigger = %, old_table = %, new table = %',
+          TG_NAME,
+          (select string_agg(old_table::text, ', ' order by col1) from old_table),
+          (select string_agg(new_table::text, ', ' order by col1) from new_table);
+
+statement ok
+return null;
+
+statement ok
+create trigger but_trigger2 after update on convslot_test_child
+referencing old table as old_table new table as new_table
+for each statement execute function convslot_trig3();
+
+statement ok
+update convslot_test_parent set col1 = col1 || '1';
+
+statement ok
+create trigger bdt_trigger after delete on convslot_test_child
+referencing old table as old_table
+for each statement execute function convslot_trig1();
+
+statement ok
+delete from convslot_test_parent;
+
+statement ok
+drop table convslot_test_child, convslot_test_parent;
+
+statement ok
+create table convslot_test_parent (id int primary key, val int)
+partition by range (id);
+
+statement ok
+create table convslot_test_part (val int, id int not null);
+
+statement ok
+alter table convslot_test_parent
+  attach partition convslot_test_part for values from (1) to (1000);
+
+statement ok
+$$begin raise exception 'BOOM!'; end$$ language plpgsql;
+
+statement ok
+create trigger convslot_test_parent_update
+    after update on convslot_test_parent
+    referencing old table as old_rows new table as new_rows
+    for each statement execute procedure convslot_trig4();
+
+statement ok
+insert into convslot_test_parent (id, val) values (1, 2);
+
+statement ok
+savepoint svp;
+
+statement ok
+update convslot_test_parent set val = 3;  -- error expected
+rollback to savepoint svp;
+
+statement ok
+drop table convslot_test_parent;
+
+statement ok
+create table grandparent (id int, primary key (id)) partition by range (id);
+
+statement ok
+create table middle partition of grandparent for values from (1) to (10)
+partition by range (id);
+
+statement ok
+create table chi partition of middle for values from (1) to (5);
+
+statement ok
+create table cho partition of middle for values from (6) to (10);
+
+statement ok
+$$ begin return new; end; $$
+language plpgsql;
+
+statement ok
+create trigger a after insert on grandparent
+for each row execute procedure f();
+
+statement ok
+alter trigger a on grandparent rename to b;
+
+statement ok
+select tgrelid::regclass, tgname,
+(select tgname from pg_trigger tr where tr.oid = pg_trigger.tgparentid) parent_tgname
+from pg_trigger where tgrelid in (select relid from pg_partition_tree('grandparent'))
+order by tgname, tgrelid::regclass::text COLLATE "C";
+
+statement ok
+alter trigger a on only grandparent rename to b;	-- ONLY not supported
+alter trigger b on middle rename to c;	-- can't rename trigger on partition
+create trigger c after insert on middle
+for each row execute procedure f();
+
+statement ok
+alter trigger b on grandparent rename to c;
+
+statement ok
+create trigger p after insert on grandparent for each statement execute function f();
+
+statement ok
+create trigger p after insert on middle for each statement execute function f();
+
+statement ok
+alter trigger p on grandparent rename to q;
+
+statement ok
+select tgrelid::regclass, tgname,
+(select tgname from pg_trigger tr where tr.oid = pg_trigger.tgparentid) parent_tgname
+from pg_trigger where tgrelid in (select relid from pg_partition_tree('grandparent'))
+order by tgname, tgrelid::regclass::text COLLATE "C";
+
+statement ok
+drop table grandparent;
+
+statement ok
+create table parent (a int);
+
+statement ok
+create table child () inherits (parent);
+
+statement ok
+create trigger parenttrig after insert on parent
+for each row execute procedure f();
+
+statement ok
+create trigger parenttrig after insert on child
+for each row execute procedure f();
+
+statement ok
+alter trigger parenttrig on parent rename to anothertrig;
+
+statement ok
+\d+ child
+drop table parent, child;

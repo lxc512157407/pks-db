@@ -1,0 +1,1432 @@
+# Converted from PostgreSQL regress: xml.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TABLE xmltest (
+    id int,
+    data xml
+);
+
+statement ok
+INSERT INTO xmltest VALUES (1, '<value>one</value>');
+
+statement ok
+INSERT INTO xmltest VALUES (2, '<value>two</value>');
+
+statement ok
+INSERT INTO xmltest VALUES (3, '<value>three</wrong>  ');
+
+statement ok
+SELECT count(*) = 0 AS skip_test FROM xmltest \gset
+\if :skip_test
+\quit
+\endif
+SELECT * FROM xmltest;
+
+query T rowsort
+SELECT pg_input_is_valid('<value>one</value>', 'xml');
+----
+t
+
+query T rowsort
+SELECT pg_input_is_valid('<value>one</', 'xml');
+----
+f
+
+query T rowsort
+SELECT message FROM pg_input_error_info('<value>one</', 'xml');
+----
+invalid XML content
+
+query T rowsort
+SELECT pg_input_is_valid('<?xml version="1.0" standalone="y"?><foo/>', 'xml');
+----
+f
+
+query T rowsort
+SELECT message FROM pg_input_error_info('<?xml version="1.0" standalone="y"?><foo/>', 'xml');
+----
+invalid XML content: invalid XML declaration
+
+query T rowsort
+SELECT xmlcomment('test');
+----
+<!--test-->
+
+query T rowsort
+SELECT xmlcomment('-test');
+----
+<!---test-->
+
+statement error
+SELECT xmlcomment('test-');
+
+statement error
+SELECT xmlcomment('--test');
+
+query T rowsort
+SELECT xmlcomment('te st');
+----
+<!--te st-->
+
+query T rowsort
+SELECT xmlconcat(xmlcomment('hello'),
+                 xmlelement(NAME qux, 'foo'),
+                 xmlcomment('world'));
+----
+<!--hello--><qux>foo</qux><!--world-->
+
+query T rowsort
+SELECT xmlconcat('hello', 'you');
+----
+helloyou
+
+statement error
+SELECT xmlconcat(1, 2);
+
+statement error
+SELECT xmlconcat('bad', '<wrong></syntax>  ');
+
+statement ok
+SELECT xmlconcat('<foo/>', NULL, '<?xml version="1.1" standalone="no"?><bar/>');
+
+query T rowsort
+SELECT xmlconcat('<?xml version="1.1"?><foo/>', NULL, '<?xml version="1.1" standalone="no"?><bar/>');
+----
+<?xml version="1.1"?><foo/><bar/>
+
+statement ok
+SELECT xmlconcat(NULL);
+
+statement ok
+SELECT xmlconcat(NULL, NULL);
+
+query T rowsort
+SELECT xmlelement(name element,
+                  xmlattributes (1 as one, 'deuce' as two),
+                  'content');
+----
+<element one="1" two="deuce">content</element>
+
+statement error
+SELECT xmlelement(name element,
+                  xmlattributes ('unnamed and wrong'));
+
+query T rowsort
+SELECT xmlelement(name element, xmlelement(name nested, 'stuff'));
+----
+<element><nested>stuff</nested></element>
+
+query T rowsort
+SELECT xmlelement(name employee, xmlforest(name, age, salary as pay)) FROM emp;
+----
+<employee><name>sharon</name><age>25</age><pay>1000</pay></employee>
+<employee><name>sam</name><age>30</age><pay>2000</pay></employee>
+<employee><name>bill</name><age>20</age><pay>1000</pay></employee>
+<employee><name>jeff</name><age>23</age><pay>600</pay></employee>
+<employee><name>cim</name><age>30</age><pay>400</pay></employee>
+<employee><name>linda</name><age>19</age><pay>100</pay></employee>
+
+statement error
+SELECT xmlelement(name duplicate, xmlattributes(1 as a, 2 as b, 3 as a));
+
+query T rowsort
+SELECT xmlelement(name num, 37);
+----
+<num>37</num>
+
+query T rowsort
+SELECT xmlelement(name foo, text 'bar');
+----
+<foo>bar</foo>
+
+query T rowsort
+SELECT xmlelement(name foo, xml 'bar');
+----
+<foo>bar</foo>
+
+query T rowsort
+SELECT xmlelement(name foo, text 'b<a/>r');
+----
+<foo>b&lt;a/&gt;r</foo>
+
+query T rowsort
+SELECT xmlelement(name foo, xml 'b<a/>r');
+----
+<foo>b<a/>r</foo>
+
+query T rowsort
+SELECT xmlelement(name foo, array[1, 2, 3]);
+----
+<foo><element>1</element><element>2</element><element>3</element></foo>
+
+statement ok
+SET xmlbinary TO base64;
+
+statement ok
+SELECT xmlelement(name foo, bytea 'bar');
+
+statement ok
+SET xmlbinary TO hex;
+
+statement ok
+SELECT xmlelement(name foo, bytea 'bar');
+
+query T rowsort
+SELECT xmlelement(name foo, xmlattributes(true as bar));
+----
+<foo bar="true"/>
+
+query T rowsort
+SELECT xmlelement(name foo, xmlattributes('2009-04-09 00:24:37'::timestamp as bar));
+----
+<foo bar="2009-04-09T00:24:37"/>
+
+statement error
+SELECT xmlelement(name foo, xmlattributes('infinity'::timestamp as bar));
+
+statement ok
+SELECT xmlelement(name foo, xmlattributes('<>&"''' as funny, xml 'b<a/>r' as funnier));
+
+statement ok
+SELECT xmlparse(content '');
+
+statement ok
+SELECT xmlparse(content '  ');
+
+query T rowsort
+SELECT xmlparse(content 'abc');
+----
+abc
+
+query T rowsort
+SELECT xmlparse(content '<abc>x</abc>');
+----
+<abc>x</abc>
+
+statement error
+SELECT xmlparse(content '<invalidentity>&</invalidentity>');
+
+statement ok
+SELECT xmlparse(content '<undefinedentity>&idontexist;</undefinedentity>');
+
+statement ok
+SELECT xmlparse(content '<invalidns xmlns=''&lt;''/>');
+
+query T rowsort
+SELECT xmlparse(content '<relativens xmlns=''relative''/>');
+----
+<relativens xmlns='relative'/>
+
+statement error
+SELECT xmlparse(content '<twoerrors>&idontexist;</unbalanced>  ');
+
+statement ok
+SELECT xmlparse(content '<nosuchprefix:tag/>');
+
+statement error
+SELECT xmlparse(document '!');
+
+statement ok
+SELECT xmlparse(document 'abc');
+
+statement ok
+SELECT xmlparse(document '<abc>x</abc>');
+
+statement error
+SELECT xmlparse(document '<invalidentity>&</abc>  ');
+
+statement ok
+SELECT xmlparse(document '<undefinedentity>&idontexist;</abc>  ');
+
+statement ok
+SELECT xmlparse(document '<invalidns xmlns=''&lt;''/>');
+
+query T rowsort
+SELECT xmlparse(document '<relativens xmlns=''relative''/>');
+----
+<relativens xmlns='relative'/>
+
+statement error
+SELECT xmlparse(document '<twoerrors>&idontexist;</unbalanced>  ');
+
+statement ok
+SELECT xmlparse(document '<nosuchprefix:tag/>');
+
+query T rowsort
+SELECT xmlpi(name foo);
+----
+<?foo?>
+
+statement error
+SELECT xmlpi(name xml);
+
+statement ok
+SELECT xmlpi(name xmlstuff);
+
+query T rowsort
+SELECT xmlpi(name foo, 'bar');
+----
+<?foo bar?>
+
+statement error
+SELECT xmlpi(name foo, 'in?>valid');
+
+statement ok
+SELECT xmlpi(name foo, null);
+
+statement error
+SELECT xmlpi(name xml, null);
+
+statement ok
+SELECT xmlpi(name xmlstuff, null);
+
+query T rowsort
+SELECT xmlpi(name "xml-stylesheet", 'href="mystyle.css" type="text/css"');
+----
+<?xml-stylesheet href="mystyle.css" type="text/css"?>
+
+query T rowsort
+SELECT xmlpi(name foo, '   bar');
+----
+<?foo bar?>
+
+query T rowsort
+SELECT xmlroot(xml '<foo/>', version no value, standalone no value);
+----
+<foo/>
+
+query T rowsort
+SELECT xmlroot(xml '<foo/>', version '2.0');
+----
+<?xml version="2.0"?><foo/>
+
+query T rowsort
+SELECT xmlroot(xml '<foo/>', version no value, standalone yes);
+----
+<?xml version="1.0" standalone="yes"?><foo/>
+
+query T rowsort
+SELECT xmlroot(xml '<?xml version="1.1"?><foo/>', version no value, standalone yes);
+----
+<?xml version="1.0" standalone="yes"?><foo/>
+
+query T rowsort
+SELECT xmlroot(xmlroot(xml '<foo/>', version '1.0'), version '1.1', standalone no);
+----
+<?xml version="1.1" standalone="no"?><foo/>
+
+query T rowsort
+SELECT xmlroot('<?xml version="1.1" standalone="yes"?><foo/>', version no value, standalone no);
+----
+<?xml version="1.0" standalone="no"?><foo/>
+
+query T rowsort
+SELECT xmlroot('<?xml version="1.1" standalone="yes"?><foo/>', version no value, standalone no value);
+----
+<foo/>
+
+query T rowsort
+SELECT xmlroot('<?xml version="1.1" standalone="yes"?><foo/>', version no value);
+----
+<?xml version="1.0" standalone="yes"?><foo/>
+
+query T rowsort
+SELECT xmlroot (
+  xmlelement (
+    name gazonk,
+    xmlattributes (
+      'val' AS name,
+      1 + 1 AS num
+    ),
+    xmlelement (
+      NAME qux,
+      'foo'
+    )
+  ),
+  version '1.0',
+  standalone yes
+);
+----
+<?xml version="1.0" standalone="yes"?><gazonk name="val" num="2"><qux>foo</qux></gazonk>
+
+query T rowsort
+SELECT xmlserialize(content data as character varying(20)) FROM xmltest;
+----
+<value>one</value>
+<value>two</value>
+
+query T rowsort
+SELECT xmlserialize(content 'good' as char(10));
+----
+good
+
+statement error
+SELECT xmlserialize(document 'bad' as text);
+
+query T rowsort
+SELECT xmlserialize(DOCUMENT '<foo><bar><val x="y">42</val></bar></foo>' AS text INDENT);
+----
+<foo>                  +
+<bar>                +
+<val x="y">42</val>+
+</bar>               +
+</foo>
+
+query T rowsort
+SELECT xmlserialize(CONTENT  '<foo><bar><val x="y">42</val></bar></foo>' AS text INDENT);
+----
+<foo>                  +
+<bar>                +
+<val x="y">42</val>+
+</bar>               +
+</foo>
+
+query T rowsort
+SELECT xmlserialize(DOCUMENT '<foo><bar><val x="y">42</val></bar></foo>' AS text NO INDENT);
+----
+<foo><bar><val x="y">42</val></bar></foo>
+
+query T rowsort
+SELECT xmlserialize(CONTENT  '<foo><bar><val x="y">42</val></bar></foo>' AS text NO INDENT);
+----
+<foo><bar><val x="y">42</val></bar></foo>
+
+statement error
+SELECT xmlserialize(DOCUMENT '<foo>73</foo><bar><val x="y">42</val></bar>' AS text INDENT);
+
+query T rowsort
+SELECT xmlserialize(CONTENT  '<foo>73</foo><bar><val x="y">42</val></bar>' AS text INDENT);
+----
+<foo>73</foo>        +
+<bar>                +
+<val x="y">42</val>+
+</bar>
+
+statement error
+SELECT xmlserialize(DOCUMENT 'text node<foo>73</foo>text node<bar><val x="y">42</val></bar>' AS text INDENT);
+
+query T rowsort
+SELECT xmlserialize(CONTENT  'text node<foo>73</foo>text node<bar><val x="y">42</val></bar>' AS text INDENT);
+----
+text node             +
+<foo>73</foo>text node+
+<bar>                 +
+<val x="y">42</val> +
+</bar>
+
+query T rowsort
+SELECT xmlserialize(DOCUMENT '<foo><bar><val x="y">42</val><val x="y">text node<val>73</val></val></bar></foo>' AS text INDENT);
+----
+<foo>                                      +
+<bar>                                    +
+<val x="y">42</val>                    +
+<val x="y">text node<val>73</val></val>+
+</bar>                                   +
+</foo>
+
+query T rowsort
+SELECT xmlserialize(CONTENT  '<foo><bar><val x="y">42</val><val x="y">text node<val>73</val></val></bar></foo>' AS text INDENT);
+----
+<foo>                                      +
+<bar>                                    +
+<val x="y">42</val>                    +
+<val x="y">text node<val>73</val></val>+
+</bar>                                   +
+</foo>
+
+statement error
+SELECT xmlserialize(DOCUMENT '' AS text INDENT);
+
+statement ok
+SELECT xmlserialize(CONTENT  '' AS text INDENT);
+
+statement error
+SELECT xmlserialize(DOCUMENT '  ' AS text INDENT);
+
+statement ok
+SELECT xmlserialize(CONTENT  '  ' AS text INDENT);
+
+statement ok
+SELECT xmlserialize(DOCUMENT NULL AS text INDENT);
+
+statement ok
+SELECT xmlserialize(CONTENT  NULL AS text INDENT);
+
+query T rowsort
+SELECT xmlserialize(DOCUMENT '<?xml version="1.0" encoding="UTF-8"?><foo><bar><val>73</val></bar></foo>' AS text INDENT);
+----
+<?xml version="1.0" encoding="UTF-8"?>+
+<foo>                                 +
+<bar>                               +
+<val>73</val>                     +
+</bar>                              +
+</foo>
+
+query T rowsort
+SELECT xmlserialize(CONTENT  '<?xml version="1.0" encoding="UTF-8"?><foo><bar><val>73</val></bar></foo>' AS text INDENT);
+----
+<foo>            +
+<bar>          +
+<val>73</val>+
+</bar>         +
+</foo>
+
+query T rowsort
+SELECT xmlserialize(DOCUMENT '<!DOCTYPE a><a/>' AS text INDENT);
+----
+<!DOCTYPE a>+
+<a/>
+
+query T rowsort
+SELECT xmlserialize(CONTENT  '<!DOCTYPE a><a/>' AS text INDENT);
+----
+<!DOCTYPE a>+
+<a/>        +
+
+query T rowsort
+SELECT xmlserialize(DOCUMENT '<foo><bar></bar></foo>' AS text INDENT);
+----
+<foo>       +
+<bar/>    +
+</foo>
+
+query T rowsort
+SELECT xmlserialize(CONTENT  '<foo><bar></bar></foo>' AS text INDENT);
+----
+<foo>       +
+<bar/>    +
+</foo>
+
+query T rowsort
+SELECT xmlserialize(DOCUMENT '<foo><bar><val x="y">42</val></bar></foo>' AS text) = xmlserialize(DOCUMENT '<foo><bar><val x="y">42</val></bar></foo>' AS text NO INDENT);
+----
+t
+
+query T rowsort
+SELECT xmlserialize(CONTENT  '<foo><bar><val x="y">42</val></bar></foo>' AS text) = xmlserialize(CONTENT '<foo><bar><val x="y">42</val></bar></foo>' AS text NO INDENT);
+----
+t
+
+query T rowsort
+SELECT xmlserialize(DOCUMENT '<foo>   <bar></bar>    </foo>' AS text INDENT);
+----
+<foo>       +
+<bar/>    +
+</foo>
+
+query T rowsort
+SELECT xmlserialize(CONTENT  'text node<foo>    <bar></bar>   </foo>' AS text INDENT);
+----
+text node   +
+<foo>       +
+<bar/>    +
+</foo>
+
+query T rowsort
+SELECT xml '<foo>bar</foo>' IS DOCUMENT;
+----
+t
+
+query T rowsort
+SELECT xml '<foo>bar</foo><bar>foo</bar>' IS DOCUMENT;
+----
+f
+
+query T rowsort
+SELECT xml '<abc/>' IS NOT DOCUMENT;
+----
+f
+
+query T rowsort
+SELECT xml 'abc' IS NOT DOCUMENT;
+----
+t
+
+statement error
+SELECT '<>' IS NOT DOCUMENT;
+
+statement ok
+SELECT xmlagg(data) FROM xmltest;
+
+statement ok
+SELECT xmlagg(data) FROM xmltest WHERE id > 10;
+
+query T rowsort
+SELECT xmlelement(name employees, xmlagg(xmlelement(name name, name))) FROM emp;
+----
+<employees><name>sharon</name><name>sam</name><name>bill</name><name>jeff</name><name>cim</name><name>linda</name></employees>
+
+query T rowsort
+SELECT xmlpi(name ":::_xml_abc135.%-&_");
+----
+<?_x003A_::_x005F_xml_abc135._x0025_-_x0026__?>
+
+query T rowsort
+SELECT xmlpi(name "123");
+----
+<?_x0031_23?>
+
+statement ok
+PREPARE foo (xml) AS SELECT xmlconcat('<foo/>', $1);
+
+statement ok
+SET XML OPTION DOCUMENT;
+
+statement ok
+EXECUTE foo ('<bar/>');
+
+statement error
+EXECUTE foo ('bad');
+
+statement ok
+SELECT xml '<!DOCTYPE a><a/><b/>';
+
+statement ok
+SET XML OPTION CONTENT;
+
+statement ok
+EXECUTE foo ('<bar/>');
+
+statement ok
+EXECUTE foo ('good');
+
+query T rowsort
+SELECT xml '<!-- in SQL:2006+ a doc is content too--> <?y z?> <!DOCTYPE a><a/>';
+----
+<!-- in SQL:2006+ a doc is content too--> <?y z?> <!DOCTYPE a><a/>
+
+query T rowsort
+SELECT xml '<?xml version="1.0"?> <!-- hi--> <!DOCTYPE a><a/>';
+----
+<!-- hi--> <!DOCTYPE a><a/>
+
+query T rowsort
+SELECT xml '<!DOCTYPE a><a/>';
+----
+<!DOCTYPE a><a/>
+
+statement error
+SELECT xml '<!-- hi--> oops <!DOCTYPE a><a/>';
+
+statement ok
+SELECT xml '<!-- hi--> <oops/> <!DOCTYPE a><a/>';
+
+statement ok
+SELECT xml '<!DOCTYPE a><a/><b/>';
+
+statement ok
+CREATE VIEW xmlview1 AS SELECT xmlcomment('test');
+
+statement ok
+CREATE VIEW xmlview2 AS SELECT xmlconcat('hello', 'you');
+
+statement ok
+CREATE VIEW xmlview3 AS SELECT xmlelement(name element, xmlattributes (1 as ":one:", 'deuce' as two), 'content&');
+
+statement ok
+CREATE VIEW xmlview4 AS SELECT xmlelement(name employee, xmlforest(name, age, salary as pay)) FROM emp;
+
+statement ok
+CREATE VIEW xmlview5 AS SELECT xmlparse(content '<abc>x</abc>');
+
+statement ok
+CREATE VIEW xmlview6 AS SELECT xmlpi(name foo, 'bar');
+
+statement ok
+CREATE VIEW xmlview7 AS SELECT xmlroot(xml '<foo/>', version no value, standalone yes);
+
+statement ok
+CREATE VIEW xmlview8 AS SELECT xmlserialize(content 'good' as char(10));
+
+statement ok
+CREATE VIEW xmlview9 AS SELECT xmlserialize(content 'good' as text);
+
+statement ok
+CREATE VIEW xmlview10 AS SELECT xmlserialize(document '<foo><bar>42</bar></foo>' AS text indent);
+
+statement ok
+CREATE VIEW xmlview11 AS SELECT xmlserialize(document '<foo><bar>42</bar></foo>' AS character varying no indent);
+
+statement ok
+SELECT table_name, view_definition FROM information_schema.views
+  WHERE table_name LIKE 'xmlview%' ORDER BY 1;
+
+query T rowsort
+SELECT xpath('/value', data) FROM xmltest;
+----
+{<value>one</value>}
+{<value>two</value>}
+
+query T rowsort
+SELECT xpath(NULL, NULL) IS NULL FROM xmltest;
+----
+t
+t
+
+statement error
+SELECT xpath('', '<!-- error -->');
+
+query T rowsort
+SELECT xpath('//text()', '<local:data xmlns:local="http://127.0.0.1"><local:piece id="1">number one</local:piece><local:piece id="2" /></local:data>');
+----
+{"number one"}
+
+query T rowsort
+SELECT xpath('//loc:piece/@id', '<local:data xmlns:local="http://127.0.0.1"><local:piece id="1">number one</local:piece><local:piece id="2" /></local:data>', ARRAY[ARRAY['loc', 'http://127.0.0.1']]);
+----
+{1,2}
+
+query T rowsort
+SELECT xpath('//loc:piece', '<local:data xmlns:local="http://127.0.0.1"><local:piece id="1">number one</local:piece><local:piece id="2" /></local:data>', ARRAY[ARRAY['loc', 'http://127.0.0.1']]);
+----
+{"<local:piece xmlns:local=\"http://127.0.0.1\" id=\"1\">number one</local:piece>","<local:piece xmlns:local=\"http://127.0.0.1\" id=\"2\"/>"}
+
+query T rowsort
+SELECT xpath('//loc:piece', '<local:data xmlns:local="http://127.0.0.1" xmlns="http://127.0.0.2"><local:piece id="1"><internal>number one</internal><internal2/></local:piece><local:piece id="2" /></local:data>', ARRAY[ARRAY['loc', 'http://127.0.0.1']]);
+----
+{"<local:piece xmlns:local=\"http://127.0.0.1\" xmlns=\"http://127.0.0.2\" id=\"1\"><internal>number one</internal><internal2/></local:piece>","<local:piece xmlns:local=\"http://127.0.0.1\" id=\"2\"/>"}
+
+query T rowsort
+SELECT xpath('//b', '<a>one <b>two</b> three <b>etc</b></a>');
+----
+{<b>two</b>,<b>etc</b>}
+
+query T rowsort
+SELECT xpath('//text()', '<root>&lt;</root>');
+----
+{&lt;}
+
+query T rowsort
+SELECT xpath('//@value', '<root value="&lt;"/>');
+----
+{&lt;}
+
+query T rowsort
+SELECT xpath('''<<invalid>>''', '<root/>');
+----
+{&lt;&lt;invalid&gt;&gt;}
+
+query T rowsort
+SELECT xpath('count(//*)', '<root><sub/><sub/></root>');
+----
+{3}
+
+query T rowsort
+SELECT xpath('count(//*)=0', '<root><sub/><sub/></root>');
+----
+{false}
+
+query T rowsort
+SELECT xpath('count(//*)=3', '<root><sub/><sub/></root>');
+----
+{true}
+
+query T rowsort
+SELECT xpath('name(/*)', '<root><sub/><sub/></root>');
+----
+{root}
+
+query T rowsort
+SELECT xpath('/nosuchtag', '<root/>');
+----
+{}
+
+query T rowsort
+SELECT xpath('root', '<root/>');
+----
+{<root/>}
+
+query T rowsort
+SELECT xpath('//namespace::foo', '<root xmlns:foo="http://127.0.0.1"/>');
+----
+{http://127.0.0.1}
+
+statement ok
+DECLARE
+  xml_declaration text := '<?xml version="1.0" encoding="ISO-8859-1"?>';
+
+statement ok
+degree_symbol text;
+
+statement ok
+res xml[];
+
+statement ok
+BEGIN
+  IF current_setting('server_encoding') <> 'UTF8' THEN
+    RAISE LOG 'skip: encoding % unsupported for xpath',
+      current_setting('server_encoding');
+
+statement ok
+RETURN;
+
+statement ok
+END IF;
+
+statement ok
+degree_symbol := convert_from('\xc2b0', 'UTF8');
+
+statement ok
+res := xpath('text()', (xml_declaration ||
+    '<x>' || degree_symbol || '</x>')::xml);
+
+statement ok
+IF degree_symbol <> res[1]::text THEN
+    RAISE 'expected % (%), got % (%)',
+      degree_symbol, convert_to(degree_symbol, 'UTF8'),
+      res[1], convert_to(res[1]::text, 'UTF8');
+
+statement ok
+END IF;
+
+statement ok
+EXCEPTION
+  WHEN untranslatable_character
+  OR undefined_function
+  OR feature_not_supported THEN
+    RAISE LOG 'skip: %', SQLERRM;
+
+statement ok
+END
+$$;
+
+statement ok
+SELECT xmlexists('//town[text() = ''Toronto'']' PASSING BY REF '<towns><town>Bidford-on-Avon</town><town>Cwmbran</town><town>Bristol</town></towns>');
+
+query T rowsort
+SELECT xmlexists('//town[text() = ''Cwmbran'']' PASSING BY REF '<towns><town>Bidford-on-Avon</town><town>Cwmbran</town><town>Bristol</town></towns>');
+----
+t
+
+query T rowsort
+SELECT xmlexists('count(/nosuchtag)' PASSING BY REF '<root/>');
+----
+t
+
+query T rowsort
+SELECT xpath_exists('//town[text() = ''Toronto'']','<towns><town>Bidford-on-Avon</town><town>Cwmbran</town><town>Bristol</town></towns>'::xml);
+----
+f
+
+query T rowsort
+SELECT xpath_exists('//town[text() = ''Cwmbran'']','<towns><town>Bidford-on-Avon</town><town>Cwmbran</town><town>Bristol</town></towns>'::xml);
+----
+t
+
+query T rowsort
+SELECT xpath_exists('count(/nosuchtag)', '<root/>'::xml);
+----
+t
+
+statement ok
+INSERT INTO xmltest VALUES (4, '<menu><beers><name>Budvar</name><cost>free</cost><name>Carling</name><cost>lots</cost></beers></menu>'::xml);
+
+statement ok
+INSERT INTO xmltest VALUES (5, '<menu><beers><name>Molson</name><cost>free</cost><name>Carling</name><cost>lots</cost></beers></menu>'::xml);
+
+statement ok
+INSERT INTO xmltest VALUES (6, '<myns:menu xmlns:myns="http://myns.com"><myns:beers><myns:name>Budvar</myns:name><myns:cost>free</myns:cost><myns:name>Carling</myns:name><myns:cost>lots</myns:cost></myns:beers></myns:menu>'::xml);
+
+statement ok
+INSERT INTO xmltest VALUES (7, '<myns:menu xmlns:myns="http://myns.com"><myns:beers><myns:name>Molson</myns:name><myns:cost>free</myns:cost><myns:name>Carling</myns:name><myns:cost>lots</myns:cost></myns:beers></myns:menu>'::xml);
+
+statement ok
+SELECT COUNT(id) FROM xmltest WHERE xmlexists('/menu/beer' PASSING data);
+
+query T rowsort
+SELECT COUNT(id) FROM xmltest WHERE xmlexists('/menu/beer' PASSING BY REF data BY REF);
+----
+0
+
+query T rowsort
+SELECT COUNT(id) FROM xmltest WHERE xmlexists('/menu/beers' PASSING BY REF data);
+----
+2
+
+query T rowsort
+SELECT COUNT(id) FROM xmltest WHERE xmlexists('/menu/beers/name[text() = ''Molson'']' PASSING BY REF data);
+----
+1
+
+query T rowsort
+SELECT COUNT(id) FROM xmltest WHERE xpath_exists('/menu/beer',data);
+----
+0
+
+query T rowsort
+SELECT COUNT(id) FROM xmltest WHERE xpath_exists('/menu/beers',data);
+----
+2
+
+query T rowsort
+SELECT COUNT(id) FROM xmltest WHERE xpath_exists('/menu/beers/name[text() = ''Molson'']',data);
+----
+1
+
+query T rowsort
+SELECT COUNT(id) FROM xmltest WHERE xpath_exists('/myns:menu/myns:beer',data,ARRAY[ARRAY['myns','http://myns.com']]);
+----
+0
+
+query T rowsort
+SELECT COUNT(id) FROM xmltest WHERE xpath_exists('/myns:menu/myns:beers',data,ARRAY[ARRAY['myns','http://myns.com']]);
+----
+2
+
+query T rowsort
+SELECT COUNT(id) FROM xmltest WHERE xpath_exists('/myns:menu/myns:beers/myns:name[text() = ''Molson'']',data,ARRAY[ARRAY['myns','http://myns.com']]);
+----
+1
+
+statement ok
+CREATE TABLE query ( expr TEXT );
+
+statement ok
+INSERT INTO query VALUES ('/menu/beers/cost[text() = ''lots'']');
+
+statement ok
+SELECT COUNT(id) FROM xmltest, query WHERE xmlexists(expr PASSING BY REF data);
+
+query T rowsort
+SELECT xml_is_well_formed_document('<foo>bar</foo>');
+----
+t
+
+query T rowsort
+SELECT xml_is_well_formed_document('abc');
+----
+f
+
+query T rowsort
+SELECT xml_is_well_formed_content('<foo>bar</foo>');
+----
+t
+
+query T rowsort
+SELECT xml_is_well_formed_content('abc');
+----
+t
+
+statement ok
+SET xmloption TO DOCUMENT;
+
+statement ok
+SELECT xml_is_well_formed('abc');
+
+query T rowsort
+SELECT xml_is_well_formed('<>');
+----
+f
+
+query T rowsort
+SELECT xml_is_well_formed('<abc/>');
+----
+t
+
+query T rowsort
+SELECT xml_is_well_formed('<foo>bar</foo>');
+----
+t
+
+query T rowsort
+SELECT xml_is_well_formed('<foo>bar</foo');
+----
+f
+
+query T rowsort
+SELECT xml_is_well_formed('<foo><bar>baz</foo>');
+----
+f
+
+query T rowsort
+SELECT xml_is_well_formed('<local:data xmlns:local="http://127.0.0.1"><local:piece id="1">number one</local:piece><local:piece id="2" /></local:data>');
+----
+t
+
+query T rowsort
+SELECT xml_is_well_formed('<pg:foo xmlns:pg="http://postgresql.org/stuff">bar</my:foo>');
+----
+f
+
+query T rowsort
+SELECT xml_is_well_formed('<pg:foo xmlns:pg="http://postgresql.org/stuff">bar</pg:foo>');
+----
+t
+
+query T rowsort
+SELECT xml_is_well_formed('<invalidentity>&</abc>');
+----
+f
+
+query T rowsort
+SELECT xml_is_well_formed('<undefinedentity>&idontexist;</abc>');
+----
+f
+
+query T rowsort
+SELECT xml_is_well_formed('<invalidns xmlns=''&lt;''/>');
+----
+t
+
+query T rowsort
+SELECT xml_is_well_formed('<relativens xmlns=''relative''/>');
+----
+t
+
+query T rowsort
+SELECT xml_is_well_formed('<twoerrors>&idontexist;</unbalanced>');
+----
+f
+
+statement ok
+SET xmloption TO CONTENT;
+
+statement ok
+SELECT xml_is_well_formed('abc');
+
+statement error
+\set VERBOSITY terse
+SELECT xpath('/*', '<invalidns xmlns=''&lt;''/>');
+
+statement ok
+\set VERBOSITY default
+SELECT xpath('/*', '<nosuchprefix:tag/>');
+
+statement ok
+SELECT xpath('/*', '<relativens xmlns=''relative''/>');
+
+query T rowsort
+SELECT XMLPARSE(DOCUMENT '<!DOCTYPE foo [<!ENTITY c SYSTEM "/etc/passwd">]><foo>&c;</foo>');
+----
+<!DOCTYPE foo [<!ENTITY c SYSTEM "/etc/passwd">]><foo>&c;</foo>
+
+query T rowsort
+SELECT XMLPARSE(DOCUMENT '<!DOCTYPE foo [<!ENTITY c SYSTEM "/etc/no.such.file">]><foo>&c;</foo>');
+----
+<!DOCTYPE foo [<!ENTITY c SYSTEM "/etc/no.such.file">]><foo>&c;</foo>
+
+query T rowsort
+SELECT XMLPARSE(DOCUMENT '<!DOCTYPE chapter PUBLIC "-//OASIS//DTD DocBook XML V4.1.2//EN" "http://www.oasis-open.org/docbook/xml/4.1.2/docbookx.dtd"><chapter>&nbsp;</chapter>');
+----
+<!DOCTYPE chapter PUBLIC "-//OASIS//DTD DocBook XML V4.1.2//EN" "http://www.oasis-open.org/docbook/xml/4.1.2/docbookx.dtd"><chapter>&nbsp;</chapter>
+
+statement ok
+CREATE TABLE xmldata(data xml);
+
+statement ok
+INSERT INTO xmldata VALUES('<ROWS>
+<ROW id="1">
+  <COUNTRY_ID>AU</COUNTRY_ID>
+  <COUNTRY_NAME>Australia</COUNTRY_NAME>
+  <REGION_ID>3</REGION_ID>
+</ROW>
+<ROW id="2">
+  <COUNTRY_ID>CN</COUNTRY_ID>
+  <COUNTRY_NAME>China</COUNTRY_NAME>
+  <REGION_ID>3</REGION_ID>
+</ROW>
+<ROW id="3">
+  <COUNTRY_ID>HK</COUNTRY_ID>
+  <COUNTRY_NAME>HongKong</COUNTRY_NAME>
+  <REGION_ID>3</REGION_ID>
+</ROW>
+<ROW id="4">
+  <COUNTRY_ID>IN</COUNTRY_ID>
+  <COUNTRY_NAME>India</COUNTRY_NAME>
+  <REGION_ID>3</REGION_ID>
+</ROW>
+<ROW id="5">
+  <COUNTRY_ID>JP</COUNTRY_ID>
+  <COUNTRY_NAME>Japan</COUNTRY_NAME>
+  <REGION_ID>3</REGION_ID><PREMIER_NAME>Sinzo Abe</PREMIER_NAME>
+</ROW>
+<ROW id="6">
+  <COUNTRY_ID>SG</COUNTRY_ID>
+  <COUNTRY_NAME>Singapore</COUNTRY_NAME>
+  <REGION_ID>3</REGION_ID><SIZE unit="km">791</SIZE>
+</ROW>
+</ROWS>');
+
+statement ok
+SELECT  xmltable.*
+   FROM (SELECT data FROM xmldata) x,
+        LATERAL XMLTABLE('/ROWS/ROW'
+                         PASSING data
+                         COLUMNS id int PATH '@id',
+                                  _id FOR ORDINALITY,
+                                  country_name text PATH 'COUNTRY_NAME/text()' NOT NULL,
+                                  country_id text PATH 'COUNTRY_ID',
+                                  region_id int PATH 'REGION_ID',
+                                  size float PATH 'SIZE',
+                                  unit text PATH 'SIZE/@unit',
+                                  premier_name text PATH 'PREMIER_NAME' DEFAULT 'not specified');
+
+statement ok
+CREATE VIEW xmltableview1 AS SELECT  xmltable.*
+   FROM (SELECT data FROM xmldata) x,
+        LATERAL XMLTABLE('/ROWS/ROW'
+                         PASSING data
+                         COLUMNS id int PATH '@id',
+                                  _id FOR ORDINALITY,
+                                  country_name text PATH 'COUNTRY_NAME/text()' NOT NULL,
+                                  country_id text PATH 'COUNTRY_ID',
+                                  region_id int PATH 'REGION_ID',
+                                  size float PATH 'SIZE',
+                                  unit text PATH 'SIZE/@unit',
+                                  premier_name text PATH 'PREMIER_NAME' DEFAULT 'not specified');
+
+statement ok
+SELECT * FROM xmltableview1;
+
+statement ok
+\sv xmltableview1
+EXPLAIN (COSTS OFF) SELECT * FROM xmltableview1;
+
+statement ok
+EXPLAIN (COSTS OFF, VERBOSE) SELECT * FROM xmltableview1;
+
+statement error
+SELECT * FROM XMLTABLE (ROW () PASSING null COLUMNS v1 timestamp) AS f (v1, v2);
+
+statement error
+SELECT * FROM XMLTABLE (ROW () PASSING null COLUMNS v1 timestamp __pg__is_not_null 1) AS f (v1);
+
+query T rowsort
+SELECT * FROM XMLTABLE(XMLNAMESPACES('http://x.y' AS zz),
+                      '/zz:rows/zz:row'
+                      PASSING '<rows xmlns="http://x.y"><row><a>10</a></row></rows>'
+                      COLUMNS a int PATH 'zz:a');
+----
+10
+
+statement ok
+CREATE VIEW xmltableview2 AS SELECT * FROM XMLTABLE(XMLNAMESPACES('http://x.y' AS "Zz"),
+                      '/Zz:rows/Zz:row'
+                      PASSING '<rows xmlns="http://x.y"><row><a>10</a></row></rows>'
+                      COLUMNS a int PATH 'Zz:a');
+
+statement ok
+SELECT * FROM xmltableview2;
+
+statement ok
+\sv xmltableview2
+SELECT * FROM XMLTABLE(XMLNAMESPACES(DEFAULT 'http://x.y'),
+                      '/rows/row'
+                      PASSING '<rows xmlns="http://x.y"><row><a>10</a></row></rows>'
+                      COLUMNS a int PATH 'a');
+
+query T rowsort
+SELECT * FROM XMLTABLE('.'
+                       PASSING '<foo/>'
+                       COLUMNS a text PATH 'foo/namespace::node()');
+----
+http://www.w3.org/XML/1998/namespace
+
+statement ok
+PREPARE pp AS
+SELECT  xmltable.*
+   FROM (SELECT data FROM xmldata) x,
+        LATERAL XMLTABLE('/ROWS/ROW'
+                         PASSING data
+                         COLUMNS id int PATH '@id',
+                                  _id FOR ORDINALITY,
+                                  country_name text PATH 'COUNTRY_NAME' NOT NULL,
+                                  country_id text PATH 'COUNTRY_ID',
+                                  region_id int PATH 'REGION_ID',
+                                  size float PATH 'SIZE',
+                                  unit text PATH 'SIZE/@unit',
+                                  premier_name text PATH 'PREMIER_NAME' DEFAULT 'not specified');
+
+statement ok
+EXECUTE pp;
+
+query TT rowsort
+SELECT xmltable.* FROM xmldata, LATERAL xmltable('/ROWS/ROW[COUNTRY_NAME="Japan" or COUNTRY_NAME="India"]' PASSING data COLUMNS "COUNTRY_NAME" text, "REGION_ID" int);
+----
+India	3
+Japan	3
+
+query TTT rowsort
+SELECT xmltable.* FROM xmldata, LATERAL xmltable('/ROWS/ROW[COUNTRY_NAME="Japan" or COUNTRY_NAME="India"]' PASSING data COLUMNS id FOR ORDINALITY, "COUNTRY_NAME" text, "REGION_ID" int);
+----
+1	India	3
+2	Japan	3
+
+query TTT rowsort
+SELECT xmltable.* FROM xmldata, LATERAL xmltable('/ROWS/ROW[COUNTRY_NAME="Japan" or COUNTRY_NAME="India"]' PASSING data COLUMNS id int PATH '@id', "COUNTRY_NAME" text, "REGION_ID" int);
+----
+4	India	3
+5	Japan	3
+
+query T rowsort
+SELECT xmltable.* FROM xmldata, LATERAL xmltable('/ROWS/ROW[COUNTRY_NAME="Japan" or COUNTRY_NAME="India"]' PASSING data COLUMNS id int PATH '@id');
+----
+4
+5
+
+query T rowsort
+SELECT xmltable.* FROM xmldata, LATERAL xmltable('/ROWS/ROW[COUNTRY_NAME="Japan" or COUNTRY_NAME="India"]' PASSING data COLUMNS id FOR ORDINALITY);
+----
+1
+2
+
+query TTTT rowsort
+SELECT xmltable.* FROM xmldata, LATERAL xmltable('/ROWS/ROW[COUNTRY_NAME="Japan" or COUNTRY_NAME="India"]' PASSING data COLUMNS id int PATH '@id', "COUNTRY_NAME" text, "REGION_ID" int, rawdata xml PATH '.');
+----
+4	India	3	<ROW id="4">                                                    +
+			<COUNTRY_ID>IN</COUNTRY_ID>                                   +
+			<COUNTRY_NAME>India</COUNTRY_NAME>                            +
+			<REGION_ID>3</REGION_ID>                                      +
+			</ROW>
+5	Japan	3	<ROW id="5">                                                    +
+			<COUNTRY_ID>JP</COUNTRY_ID>                                   +
+			<COUNTRY_NAME>Japan</COUNTRY_NAME>                            +
+			<REGION_ID>3</REGION_ID><PREMIER_NAME>Sinzo Abe</PREMIER_NAME>+
+			</ROW>
+
+query TTTT rowsort
+SELECT xmltable.* FROM xmldata, LATERAL xmltable('/ROWS/ROW[COUNTRY_NAME="Japan" or COUNTRY_NAME="India"]' PASSING data COLUMNS id int PATH '@id', "COUNTRY_NAME" text, "REGION_ID" int, rawdata xml PATH './*');
+----
+4	India	3	<COUNTRY_ID>IN</COUNTRY_ID><COUNTRY_NAME>India</COUNTRY_NAME><REGION_ID>3</REGION_ID>
+5	Japan	3	<COUNTRY_ID>JP</COUNTRY_ID><COUNTRY_NAME>Japan</COUNTRY_NAME><REGION_ID>3</REGION_ID><PREMIER_NAME>Sinzo Abe</PREMIER_NAME>
+
+query T rowsort
+SELECT * FROM xmltable('/root' passing '<root><element>a1a<!-- aaaa -->a2a<?aaaaa?> <!--z-->  bbbb<x>xxx</x>cccc</element></root>' COLUMNS element text);
+----
+a1aa2a   bbbbxxxcccc
+
+statement ok
+SELECT * FROM xmltable('/root' passing '<root><element>a1a<!-- aaaa -->a2a<?aaaaa?> <!--z-->  bbbb<x>xxx</x>cccc</element></root>' COLUMNS element text PATH 'element/text()'); -- should fail
+select * from xmltable('d/r' passing '<d><r><c><![CDATA[<hello> &"<>!<a>foo</a>]]></c></r><r><c>2</c></r></d>' columns c text);
+
+query T rowsort
+SELECT * FROM xmltable('/x/a' PASSING '<x><a><ent>&apos;</ent></a><a><ent>&quot;</ent></a><a><ent>&amp;</ent></a><a><ent>&lt;</ent></a><a><ent>&gt;</ent></a></x>' COLUMNS ent text);
+----
+'
+"
+&
+<
+>
+
+query T rowsort
+SELECT * FROM xmltable('/x/a' PASSING '<x><a><ent>&apos;</ent></a><a><ent>&quot;</ent></a><a><ent>&amp;</ent></a><a><ent>&lt;</ent></a><a><ent>&gt;</ent></a></x>' COLUMNS ent xml);
+----
+<ent>'</ent>
+<ent>"</ent>
+<ent>&amp;</ent>
+<ent>&lt;</ent>
+<ent>&gt;</ent>
+
+statement ok
+EXPLAIN (VERBOSE, COSTS OFF)
+SELECT  xmltable.*
+   FROM (SELECT data FROM xmldata) x,
+        LATERAL XMLTABLE('/ROWS/ROW'
+                         PASSING data
+                         COLUMNS id int PATH '@id',
+                                  _id FOR ORDINALITY,
+                                  country_name text PATH 'COUNTRY_NAME' NOT NULL,
+                                  country_id text PATH 'COUNTRY_ID',
+                                  region_id int PATH 'REGION_ID',
+                                  size float PATH 'SIZE',
+                                  unit text PATH 'SIZE/@unit',
+                                  premier_name text PATH 'PREMIER_NAME' DEFAULT 'not specified');
+
+query TT rowsort
+SELECT xmltable.* FROM xmldata, LATERAL xmltable('/ROWS/ROW[COUNTRY_NAME="Japan" or COUNTRY_NAME="India"]' PASSING data COLUMNS "COUNTRY_NAME" text, "REGION_ID" int) WHERE "COUNTRY_NAME" = 'Japan';
+----
+Japan	3
+
+statement ok
+EXPLAIN (VERBOSE, COSTS OFF)
+SELECT xmltable.* FROM xmldata, LATERAL xmltable('/ROWS/ROW[COUNTRY_NAME="Japan" or COUNTRY_NAME="India"]' PASSING data COLUMNS "COUNTRY_NAME" text, "REGION_ID" int) WHERE "COUNTRY_NAME" = 'Japan';
+
+statement ok
+INSERT INTO xmldata VALUES('<ROWS>
+<ROW id="10">
+  <COUNTRY_ID>CZ</COUNTRY_ID>
+  <COUNTRY_NAME>Czech Republic</COUNTRY_NAME>
+  <REGION_ID>2</REGION_ID><PREMIER_NAME>Milos Zeman</PREMIER_NAME>
+</ROW>
+<ROW id="11">
+  <COUNTRY_ID>DE</COUNTRY_ID>
+  <COUNTRY_NAME>Germany</COUNTRY_NAME>
+  <REGION_ID>2</REGION_ID>
+</ROW>
+<ROW id="12">
+  <COUNTRY_ID>FR</COUNTRY_ID>
+  <COUNTRY_NAME>France</COUNTRY_NAME>
+  <REGION_ID>2</REGION_ID>
+</ROW>
+</ROWS>');
+
+statement ok
+INSERT INTO xmldata VALUES('<ROWS>
+<ROW id="20">
+  <COUNTRY_ID>EG</COUNTRY_ID>
+  <COUNTRY_NAME>Egypt</COUNTRY_NAME>
+  <REGION_ID>1</REGION_ID>
+</ROW>
+<ROW id="21">
+  <COUNTRY_ID>SD</COUNTRY_ID>
+  <COUNTRY_NAME>Sudan</COUNTRY_NAME>
+  <REGION_ID>1</REGION_ID>
+</ROW>
+</ROWS>');
+
+statement ok
+SELECT  xmltable.*
+   FROM (SELECT data FROM xmldata) x,
+        LATERAL XMLTABLE('/ROWS/ROW'
+                         PASSING data
+                         COLUMNS id int PATH '@id',
+                                  _id FOR ORDINALITY,
+                                  country_name text PATH 'COUNTRY_NAME' NOT NULL,
+                                  country_id text PATH 'COUNTRY_ID',
+                                  region_id int PATH 'REGION_ID',
+                                  size float PATH 'SIZE',
+                                  unit text PATH 'SIZE/@unit',
+                                  premier_name text PATH 'PREMIER_NAME' DEFAULT 'not specified');
+
+query TTTTTTTT rowsort
+SELECT  xmltable.*
+   FROM (SELECT data FROM xmldata) x,
+        LATERAL XMLTABLE('/ROWS/ROW'
+                         PASSING data
+                         COLUMNS id int PATH '@id',
+                                  _id FOR ORDINALITY,
+                                  country_name text PATH 'COUNTRY_NAME' NOT NULL,
+                                  country_id text PATH 'COUNTRY_ID',
+                                  region_id int PATH 'REGION_ID',
+                                  size float PATH 'SIZE',
+                                  unit text PATH 'SIZE/@unit',
+                                  premier_name text PATH 'PREMIER_NAME' DEFAULT 'not specified')
+  WHERE region_id = 2;
+----
+10	1	Czech Republic	CZ	2			Milos Zeman
+11	2	Germany	DE	2			not specified
+12	3	France	FR	2			not specified
+
+statement ok
+EXPLAIN (VERBOSE, COSTS OFF)
+SELECT  xmltable.*
+   FROM (SELECT data FROM xmldata) x,
+        LATERAL XMLTABLE('/ROWS/ROW'
+                         PASSING data
+                         COLUMNS id int PATH '@id',
+                                  _id FOR ORDINALITY,
+                                  country_name text PATH 'COUNTRY_NAME' NOT NULL,
+                                  country_id text PATH 'COUNTRY_ID',
+                                  region_id int PATH 'REGION_ID',
+                                  size float PATH 'SIZE',
+                                  unit text PATH 'SIZE/@unit',
+                                  premier_name text PATH 'PREMIER_NAME' DEFAULT 'not specified')
+  WHERE region_id = 2;
+
+statement error
+SELECT  xmltable.*
+   FROM (SELECT data FROM xmldata) x,
+        LATERAL XMLTABLE('/ROWS/ROW'
+                         PASSING data
+                         COLUMNS id int PATH '@id',
+                                  _id FOR ORDINALITY,
+                                  country_name text PATH 'COUNTRY_NAME' NOT NULL,
+                                  country_id text PATH 'COUNTRY_ID',
+                                  region_id int PATH 'REGION_ID',
+                                  size float PATH 'SIZE' NOT NULL,
+                                  unit text PATH 'SIZE/@unit',
+                                  premier_name text PATH 'PREMIER_NAME' DEFAULT 'not specified');
+
+statement ok
+WITH
+   x AS (SELECT proname, proowner, procost::numeric, pronargs,
+                array_to_string(proargnames,',') as proargnames,
+                case when proargtypes <> '' then array_to_string(proargtypes::oid[],',') end as proargtypes
+           FROM pg_proc WHERE proname = 'f_leak'),
+   y AS (SELECT xmlelement(name proc,
+                           xmlforest(proname, proowner,
+                                     procost, pronargs,
+                                     proargnames, proargtypes)) as proc
+           FROM x),
+   z AS (SELECT xmltable.*
+           FROM y,
+                LATERAL xmltable('/proc' PASSING proc
+                                 COLUMNS proname name,
+                                         proowner oid,
+                                         procost float,
+                                         pronargs int,
+                                         proargnames text,
+                                         proargtypes text))
+   SELECT * FROM z
+   EXCEPT SELECT * FROM x;
+
+statement ok
+WITH
+   x AS (SELECT proname, proowner, procost::numeric, pronargs,
+                array_to_string(proargnames,',') as proargnames,
+                case when proargtypes <> '' then array_to_string(proargtypes::oid[],',') end as proargtypes
+           FROM pg_proc),
+   y AS (SELECT xmlelement(name data,
+                           xmlagg(xmlelement(name proc,
+                                             xmlforest(proname, proowner, procost,
+                                                       pronargs, proargnames, proargtypes)))) as doc
+           FROM x),
+   z AS (SELECT xmltable.*
+           FROM y,
+                LATERAL xmltable('/data/proc' PASSING doc
+                                 COLUMNS proname name,
+                                         proowner oid,
+                                         procost float,
+                                         pronargs int,
+                                         proargnames text,
+                                         proargtypes text))
+   SELECT * FROM z
+   EXCEPT SELECT * FROM x;
+
+statement ok
+CREATE TABLE xmltest2(x xml, _path text);
+
+statement ok
+INSERT INTO xmltest2 VALUES('<d><r><ac>1</ac></r></d>', 'A');
+
+statement ok
+INSERT INTO xmltest2 VALUES('<d><r><bc>2</bc></r></d>', 'B');
+
+statement ok
+INSERT INTO xmltest2 VALUES('<d><r><cc>3</cc></r></d>', 'C');
+
+statement ok
+INSERT INTO xmltest2 VALUES('<d><r><dc>2</dc></r></d>', 'D');
+
+statement ok
+SELECT xmltable.* FROM xmltest2, LATERAL xmltable('/d/r' PASSING x COLUMNS a int PATH '' || lower(_path) || 'c');
+
+query T rowsort
+SELECT xmltable.* FROM xmltest2, LATERAL xmltable(('/d/r/' || lower(_path) || 'c') PASSING x COLUMNS a int PATH '.');
+----
+1
+2
+3
+2
+
+query T rowsort
+SELECT xmltable.* FROM xmltest2, LATERAL xmltable(('/d/r/' || lower(_path) || 'c') PASSING x COLUMNS a int PATH 'x' DEFAULT ascii(_path) - 54);
+----
+11
+12
+13
+14
+
+query TTTTT rowsort
+SELECT * FROM XMLTABLE('*' PASSING '<a>a</a>' COLUMNS a xml PATH '.', b text PATH '.', c text PATH '"hi"', d boolean PATH '. = "a"', e integer PATH 'string-length(.)');
+----
+<a>a</a>	a	hi	t	1
+
+statement ok
+\x
+SELECT * FROM XMLTABLE('*' PASSING '<e>pre<!--c1--><?pi arg?><![CDATA[&ent1]]><n2>&amp;deep</n2>post</e>' COLUMNS x xml PATH '/e/n2', y xml PATH '/');
+
+statement ok
+\x
+SELECT * FROM XMLTABLE('.' PASSING XMLELEMENT(NAME a) columns a varchar(20) PATH '"<foo/>"', b xml PATH '"<foo/>"');

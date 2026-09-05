@@ -1,0 +1,207 @@
+# Converted from PostgreSQL regress: combocid.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TEMP TABLE combocidtest (foobar int);
+
+statement ok
+INSERT INTO combocidtest SELECT 1 LIMIT 0;
+
+statement ok
+INSERT INTO combocidtest SELECT 1 LIMIT 0;
+
+statement ok
+INSERT INTO combocidtest SELECT 1 LIMIT 0;
+
+statement ok
+INSERT INTO combocidtest SELECT 1 LIMIT 0;
+
+statement ok
+INSERT INTO combocidtest SELECT 1 LIMIT 0;
+
+statement ok
+INSERT INTO combocidtest SELECT 1 LIMIT 0;
+
+statement ok
+INSERT INTO combocidtest SELECT 1 LIMIT 0;
+
+statement ok
+INSERT INTO combocidtest SELECT 1 LIMIT 0;
+
+statement ok
+INSERT INTO combocidtest SELECT 1 LIMIT 0;
+
+statement ok
+INSERT INTO combocidtest SELECT 1 LIMIT 0;
+
+statement ok
+INSERT INTO combocidtest VALUES (1);
+
+statement ok
+INSERT INTO combocidtest VALUES (2);
+
+query TTT rowsort
+SELECT ctid,cmin,* FROM combocidtest;
+----
+(0,1)	1	1
+(0,2)	1	2
+(0,6)	10	444
+
+statement ok
+SAVEPOINT s1;
+
+statement ok
+UPDATE combocidtest SET foobar = foobar + 10;
+
+query TTT rowsort
+SELECT ctid,cmin,* FROM combocidtest;
+----
+(0,1)	1	1
+(0,2)	1	2
+(0,6)	10	444
+
+statement ok
+ROLLBACK TO s1;
+
+query TTT rowsort
+SELECT ctid,cmin,* FROM combocidtest;
+----
+(0,1)	1	1
+(0,2)	1	2
+(0,6)	10	444
+
+query TTT rowsort
+SELECT ctid,cmin,* FROM combocidtest;
+----
+(0,1)	1	1
+(0,2)	1	2
+(0,6)	10	444
+
+statement ok
+INSERT INTO combocidtest VALUES (333);
+
+statement ok
+DECLARE c CURSOR FOR SELECT ctid,cmin,* FROM combocidtest;
+
+statement ok
+DELETE FROM combocidtest;
+
+statement ok
+FETCH ALL FROM c;
+
+query TTT rowsort
+SELECT ctid,cmin,* FROM combocidtest;
+----
+(0,1)	1	1
+(0,2)	1	2
+(0,6)	10	444
+
+statement ok
+INSERT INTO combocidtest SELECT 1 LIMIT 0;
+
+statement ok
+INSERT INTO combocidtest SELECT 1 LIMIT 0;
+
+statement ok
+INSERT INTO combocidtest SELECT 1 LIMIT 0;
+
+statement ok
+INSERT INTO combocidtest SELECT 1 LIMIT 0;
+
+statement ok
+INSERT INTO combocidtest SELECT 1 LIMIT 0;
+
+statement ok
+INSERT INTO combocidtest SELECT 1 LIMIT 0;
+
+statement ok
+INSERT INTO combocidtest SELECT 1 LIMIT 0;
+
+statement ok
+INSERT INTO combocidtest SELECT 1 LIMIT 0;
+
+statement ok
+INSERT INTO combocidtest SELECT 1 LIMIT 0;
+
+statement ok
+INSERT INTO combocidtest SELECT 1 LIMIT 0;
+
+statement ok
+INSERT INTO combocidtest VALUES (444);
+
+query TTT rowsort
+SELECT ctid,cmin,* FROM combocidtest;
+----
+(0,1)	1	1
+(0,2)	1	2
+(0,6)	10	444
+
+statement ok
+SAVEPOINT s1;
+
+statement ok
+SELECT ctid,cmin,* FROM combocidtest FOR UPDATE;
+
+query TTT rowsort
+SELECT ctid,cmin,* FROM combocidtest;
+----
+(0,1)	1	1
+(0,2)	1	2
+(0,6)	10	444
+
+statement ok
+UPDATE combocidtest SET foobar = foobar + 10;
+
+query TTT rowsort
+SELECT ctid,cmin,* FROM combocidtest;
+----
+(0,1)	1	1
+(0,2)	1	2
+(0,6)	10	444
+
+statement ok
+ROLLBACK TO s1;
+
+query TTT rowsort
+SELECT ctid,cmin,* FROM combocidtest;
+----
+(0,1)	1	1
+(0,2)	1	2
+(0,6)	10	444
+
+query TTT rowsort
+SELECT ctid,cmin,* FROM combocidtest;
+----
+(0,1)	1	1
+(0,2)	1	2
+(0,6)	10	444
+
+statement ok
+CREATE TABLE IF NOT EXISTS testcase(
+	id int PRIMARY KEY,
+	balance numeric
+);
+
+statement ok
+INSERT INTO testcase VALUES (1, 0);
+
+statement ok
+SELECT * FROM testcase WHERE testcase.id = 1 FOR UPDATE;
+
+statement ok
+UPDATE testcase SET balance = balance + 400 WHERE id=1;
+
+statement ok
+SAVEPOINT subxact;
+
+statement ok
+UPDATE testcase SET balance = balance - 100 WHERE id=1;
+
+statement ok
+ROLLBACK TO SAVEPOINT subxact;
+
+statement ok
+SELECT * FROM testcase WHERE id = 1 FOR UPDATE;
+
+statement ok
+DROP TABLE testcase;

@@ -1,0 +1,106 @@
+# Converted from PostgreSQL regress: oidjoins.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+declare
+  fk record;
+
+statement ok
+nkeys integer;
+
+statement ok
+cmd text;
+
+statement ok
+err record;
+
+statement ok
+begin
+  for fk in select * from pg_get_catalog_foreign_keys()
+  loop
+    raise notice 'checking % % => % %',
+      fk.fktable, fk.fkcols, fk.pktable, fk.pkcols;
+
+statement ok
+nkeys := array_length(fk.fkcols, 1);
+
+statement ok
+cmd := 'SELECT ctid';
+
+statement ok
+for i in 1 .. nkeys loop
+      cmd := cmd || ', ' || quote_ident(fk.fkcols[i]);
+
+statement ok
+end loop;
+
+statement ok
+if fk.is_array then
+      cmd := cmd || ' FROM (SELECT ctid';
+
+statement ok
+for i in 1 .. nkeys-1 loop
+        cmd := cmd || ', ' || quote_ident(fk.fkcols[i]);
+
+statement ok
+end loop;
+
+statement ok
+cmd := cmd || ', unnest(' || quote_ident(fk.fkcols[nkeys]);
+
+statement ok
+cmd := cmd || ') as ' || quote_ident(fk.fkcols[nkeys]);
+
+statement ok
+cmd := cmd || ' FROM ' || fk.fktable::text || ') fk WHERE ';
+
+statement ok
+else
+      cmd := cmd || ' FROM ' || fk.fktable::text || ' fk WHERE ';
+
+statement ok
+end if;
+
+statement ok
+if fk.is_opt then
+      for i in 1 .. nkeys loop
+        cmd := cmd || quote_ident(fk.fkcols[i]) || ' != 0 AND ';
+
+statement ok
+end loop;
+
+statement ok
+end if;
+
+statement ok
+cmd := cmd || 'NOT EXISTS(SELECT 1 FROM ' || fk.pktable::text || ' pk WHERE ';
+
+statement ok
+for i in 1 .. nkeys loop
+      if i > 1 then cmd := cmd || ' AND '; end if;
+
+statement ok
+cmd := cmd || 'pk.' || quote_ident(fk.pkcols[i]);
+
+statement ok
+cmd := cmd || ' = fk.' || quote_ident(fk.fkcols[i]);
+
+statement ok
+end loop;
+
+statement ok
+cmd := cmd || ')';
+
+statement ok
+for err in execute cmd loop
+      raise warning 'FK VIOLATION IN %(%): %', fk.fktable, fk.fkcols, err;
+
+statement ok
+end loop;
+
+statement ok
+end loop;
+
+statement ok
+end
+$doblock$;

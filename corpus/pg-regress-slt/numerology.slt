@@ -1,0 +1,392 @@
+# Converted from PostgreSQL regress: numerology.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+query T rowsort
+SELECT 0b100101;
+----
+37
+
+query T rowsort
+SELECT 0o273;
+----
+187
+
+query T rowsort
+SELECT 0x42F;
+----
+1071
+
+query T rowsort
+SELECT 0b1111111111111111111111111111111;
+----
+2147483647
+
+query T rowsort
+SELECT 0b10000000000000000000000000000000;
+----
+2147483648
+
+query T rowsort
+SELECT 0o17777777777;
+----
+2147483647
+
+query T rowsort
+SELECT 0o20000000000;
+----
+2147483648
+
+query T rowsort
+SELECT 0x7FFFFFFF;
+----
+2147483647
+
+query T rowsort
+SELECT 0x80000000;
+----
+2147483648
+
+query T rowsort
+SELECT -0b10000000000000000000000000000000;
+----
+-2147483648
+
+query T rowsort
+SELECT -0b10000000000000000000000000000001;
+----
+-2147483649
+
+query T rowsort
+SELECT -0o20000000000;
+----
+-2147483648
+
+query T rowsort
+SELECT -0o20000000001;
+----
+-2147483649
+
+query T rowsort
+SELECT -0x80000000;
+----
+-2147483648
+
+query T rowsort
+SELECT -0x80000001;
+----
+-2147483649
+
+query T rowsort
+SELECT 0b111111111111111111111111111111111111111111111111111111111111111;
+----
+9223372036854775807
+
+query T rowsort
+SELECT 0b1000000000000000000000000000000000000000000000000000000000000000;
+----
+9223372036854775808
+
+query T rowsort
+SELECT 0o777777777777777777777;
+----
+9223372036854775807
+
+query T rowsort
+SELECT 0o1000000000000000000000;
+----
+9223372036854775808
+
+query T rowsort
+SELECT 0x7FFFFFFFFFFFFFFF;
+----
+9223372036854775807
+
+query T rowsort
+SELECT 0x8000000000000000;
+----
+9223372036854775808
+
+query T rowsort
+SELECT -0b1000000000000000000000000000000000000000000000000000000000000000;
+----
+-9223372036854775808
+
+query T rowsort
+SELECT -0b1000000000000000000000000000000000000000000000000000000000000001;
+----
+-9223372036854775809
+
+query T rowsort
+SELECT -0o1000000000000000000000;
+----
+-9223372036854775808
+
+query T rowsort
+SELECT -0o1000000000000000000001;
+----
+-9223372036854775809
+
+query T rowsort
+SELECT -0x8000000000000000;
+----
+-9223372036854775808
+
+query T rowsort
+SELECT -0x8000000000000001;
+----
+-9223372036854775809
+
+statement error
+SELECT 123abc;
+
+statement error
+SELECT 0x0o;
+
+statement error
+SELECT 0.a;
+
+statement error
+SELECT 0.0a;
+
+statement error
+SELECT .0a;
+
+statement error
+SELECT 0.0e1a;
+
+statement error
+SELECT 0.0e;
+
+statement error
+SELECT 0.0e+a;
+
+statement error
+PREPARE p1 AS SELECT $1a;
+
+statement error
+SELECT 0b;
+
+statement error
+SELECT 1b;
+
+statement error
+SELECT 0b0x;
+
+statement error
+SELECT 0o;
+
+statement error
+SELECT 1o;
+
+statement error
+SELECT 0o0x;
+
+statement error
+SELECT 0x;
+
+statement error
+SELECT 1x;
+
+statement error
+SELECT 0x0y;
+
+query T rowsort
+SELECT 1_000_000;
+----
+1000000
+
+query T rowsort
+SELECT 1_2_3;
+----
+123
+
+query T rowsort
+SELECT 0x1EEE_FFFF;
+----
+518979583
+
+query T rowsort
+SELECT 0o2_73;
+----
+187
+
+query T rowsort
+SELECT 0b_10_0101;
+----
+37
+
+query T rowsort
+SELECT 1_000.000_005;
+----
+1000.000005
+
+query T rowsort
+SELECT 1_000.;
+----
+1000
+
+query T rowsort
+SELECT .000_005;
+----
+0.000005
+
+query T rowsort
+SELECT 1_000.5e0_1;
+----
+10005
+
+statement ok
+DECLARE
+  i int;
+
+statement ok
+BEGIN
+  FOR i IN 1_001..1_003 LOOP
+    RAISE NOTICE 'i = %', i;
+
+statement ok
+END LOOP;
+
+statement ok
+END $$;
+
+statement ok
+SELECT _100;
+
+statement error
+SELECT 100_;
+
+statement error
+SELECT 100__000;
+
+statement error
+SELECT _1_000.5;
+
+statement error
+SELECT 1_000_.5;
+
+statement error
+SELECT 1_000._5;
+
+statement error
+SELECT 1_000.5_;
+
+statement error
+SELECT 1_000.5e_1;
+
+statement error
+PREPARE p1 AS SELECT $0_1;
+
+statement ok
+CREATE TABLE TEMP_FLOAT (f1 FLOAT8);
+
+statement ok
+INSERT INTO TEMP_FLOAT (f1)
+  SELECT float8(f1) FROM INT4_TBL;
+
+statement ok
+INSERT INTO TEMP_FLOAT (f1)
+  SELECT float8(f1) FROM INT2_TBL;
+
+statement ok
+SELECT f1 FROM TEMP_FLOAT
+  ORDER BY f1;
+
+statement ok
+CREATE TABLE TEMP_INT4 (f1 INT4);
+
+statement ok
+INSERT INTO TEMP_INT4 (f1)
+  SELECT int4(f1) FROM FLOAT8_TBL
+  WHERE (f1 > -2147483647) AND (f1 < 2147483647);
+
+statement ok
+INSERT INTO TEMP_INT4 (f1)
+  SELECT int4(f1) FROM INT2_TBL;
+
+statement ok
+SELECT f1 FROM TEMP_INT4
+  ORDER BY f1;
+
+statement ok
+CREATE TABLE TEMP_INT2 (f1 INT2);
+
+statement ok
+INSERT INTO TEMP_INT2 (f1)
+  SELECT int2(f1) FROM FLOAT8_TBL
+  WHERE (f1 >= -32767) AND (f1 <= 32767);
+
+statement ok
+INSERT INTO TEMP_INT2 (f1)
+  SELECT int2(f1) FROM INT4_TBL
+  WHERE (f1 >= -32767) AND (f1 <= 32767);
+
+statement ok
+SELECT f1 FROM TEMP_INT2
+  ORDER BY f1;
+
+statement ok
+CREATE TABLE TEMP_GROUP (f1 INT4, f2 INT4, f3 FLOAT8);
+
+statement ok
+INSERT INTO TEMP_GROUP
+  SELECT 1, (- i.f1), (- f.f1)
+  FROM INT4_TBL i, FLOAT8_TBL f;
+
+statement ok
+INSERT INTO TEMP_GROUP
+  SELECT 2, i.f1, f.f1
+  FROM INT4_TBL i, FLOAT8_TBL f;
+
+statement ok
+SELECT DISTINCT f1 AS two FROM TEMP_GROUP ORDER BY 1;
+
+query TTT rowsort
+SELECT f1 AS two, max(f3) AS max_float, min(f3) as min_float
+  FROM TEMP_GROUP
+  GROUP BY f1
+  ORDER BY two, max_float, min_float;
+----
+1	1.2345678901234e+200	-0
+2	0	-1.2345678901234e+200
+
+query TTT rowsort
+SELECT f1 AS two, max(f3) AS max_float, min(f3) AS min_float
+  FROM TEMP_GROUP
+  GROUP BY two
+  ORDER BY two, max_float, min_float;
+----
+1	1.2345678901234e+200	-0
+2	0	-1.2345678901234e+200
+
+query TTT rowsort
+SELECT f1 AS two, (max(f3) + 1) AS max_plus_1, (min(f3) - 1) AS min_minus_1
+  FROM TEMP_GROUP
+  GROUP BY f1
+  ORDER BY two, min_minus_1;
+----
+1	1.2345678901234e+200	-1
+2	1	-1.2345678901234e+200
+
+query TTT rowsort
+SELECT f1 AS two,
+       max(f2) + min(f2) AS max_plus_min,
+       min(f3) - 1 AS min_minus_1
+  FROM TEMP_GROUP
+  GROUP BY f1
+  ORDER BY two, min_minus_1;
+----
+1	0	-1
+2	0	-1.2345678901234e+200
+
+statement ok
+DROP TABLE TEMP_INT2;
+
+statement ok
+DROP TABLE TEMP_INT4;
+
+statement ok
+DROP TABLE TEMP_FLOAT;
+
+statement ok
+DROP TABLE TEMP_GROUP;

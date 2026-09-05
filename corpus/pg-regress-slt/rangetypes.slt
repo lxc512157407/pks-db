@@ -1,0 +1,1552 @@
+# Converted from PostgreSQL regress: rangetypes.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement error
+select ''::textrange;
+
+statement ok
+select '-[a,z)'::textrange;
+
+statement ok
+select '[a,z) - '::textrange;
+
+statement ok
+select '(",a)'::textrange;
+
+statement ok
+select '(,,a)'::textrange;
+
+statement ok
+select '(),a)'::textrange;
+
+statement ok
+select '(a,))'::textrange;
+
+statement ok
+select '(],a)'::textrange;
+
+statement ok
+select '(a,])'::textrange;
+
+statement ok
+select '[z,a]'::textrange;
+
+query T rowsort
+select '  empty  '::textrange;
+----
+empty
+
+query T rowsort
+select ' ( empty, empty )  '::textrange;
+----
+(" empty"," empty ")
+
+query T rowsort
+select ' ( " a " " a ", " z " " z " )  '::textrange;
+----
+("  a   a ","  z   z  ")
+
+query T rowsort
+select '(a,)'::textrange;
+----
+(a,)
+
+query T rowsort
+select '[,z]'::textrange;
+----
+(,z]
+
+query T rowsort
+select '[a,]'::textrange;
+----
+[a,)
+
+query T rowsort
+select '(,)'::textrange;
+----
+(,)
+
+query T rowsort
+select '[ , ]'::textrange;
+----
+[" "," "]
+
+query T rowsort
+select '["",""]'::textrange;
+----
+["",""]
+
+query T rowsort
+select '[",",","]'::textrange;
+----
+[",",","]
+
+query T rowsort
+select '["\\","\\"]'::textrange;
+----
+["\\","\\"]
+
+query T rowsort
+select '(\\,a)'::textrange;
+----
+("\\",a)
+
+query T rowsort
+select '((,z)'::textrange;
+----
+("(",z)
+
+query T rowsort
+select '([,z)'::textrange;
+----
+("[",z)
+
+query T rowsort
+select '(!,()'::textrange;
+----
+(!,"(")
+
+query T rowsort
+select '(!,[)'::textrange;
+----
+(!,"[")
+
+query T rowsort
+select '[a,a]'::textrange;
+----
+[a,a]
+
+query T rowsort
+select '[a,a)'::textrange;
+----
+empty
+
+query T rowsort
+select '(a,a]'::textrange;
+----
+empty
+
+query T rowsort
+select '(a,a)'::textrange;
+----
+empty
+
+query T rowsort
+select pg_input_is_valid('(1,4)', 'int4range');
+----
+t
+
+query T rowsort
+select pg_input_is_valid('(1,4', 'int4range');
+----
+f
+
+query TTTT rowsort
+select * from pg_input_error_info('(1,4', 'int4range');
+----
+malformed range literal: "(1,4"	Unexpected end of input.		22P02
+
+query T rowsort
+select pg_input_is_valid('(4,1)', 'int4range');
+----
+f
+
+query TTTT rowsort
+select * from pg_input_error_info('(4,1)', 'int4range');
+----
+range lower bound must be less than or equal to range upper bound			22000
+
+query T rowsort
+select pg_input_is_valid('(4,zed)', 'int4range');
+----
+f
+
+query TTTT rowsort
+select * from pg_input_error_info('(4,zed)', 'int4range');
+----
+invalid input syntax for type integer: "zed"			22P02
+
+query T rowsort
+select pg_input_is_valid('[1,2147483647]', 'int4range');
+----
+f
+
+query TTTT rowsort
+select * from pg_input_error_info('[1,2147483647]', 'int4range');
+----
+integer out of range			22003
+
+query T rowsort
+select pg_input_is_valid('[2000-01-01,5874897-12-31]', 'daterange');
+----
+f
+
+query TTTT rowsort
+select * from pg_input_error_info('[2000-01-01,5874897-12-31]', 'daterange');
+----
+date out of range			22008
+
+statement ok
+CREATE TABLE numrange_test (nr NUMRANGE);
+
+statement ok
+create index numrange_test_btree on numrange_test(nr);
+
+statement ok
+INSERT INTO numrange_test VALUES('[,)');
+
+statement ok
+INSERT INTO numrange_test VALUES('[3,]');
+
+statement ok
+INSERT INTO numrange_test VALUES('[, 5)');
+
+statement ok
+INSERT INTO numrange_test VALUES(numrange(1.1, 2.2));
+
+statement ok
+INSERT INTO numrange_test VALUES('empty');
+
+statement ok
+INSERT INTO numrange_test VALUES(numrange(1.7, 1.7, '[]'));
+
+statement ok
+SELECT nr, isempty(nr), lower(nr), upper(nr) FROM numrange_test;
+
+query TTTTT rowsort
+SELECT nr, lower_inc(nr), lower_inf(nr), upper_inc(nr), upper_inf(nr) FROM numrange_test;
+----
+(,)	f	t	f	t
+[3,)	t	f	f	t
+(,5)	f	t	f	f
+[1.1,2.2)	t	f	f	f
+empty	f	f	f	f
+[1.7,1.7]	t	f	t	f
+
+query T rowsort
+SELECT * FROM numrange_test WHERE range_contains(nr, numrange(1.9,1.91));
+----
+(,)
+(,5)
+[1.1,2.2)
+
+query T rowsort
+SELECT * FROM numrange_test WHERE nr @> numrange(1.0,10000.1);
+----
+(,)
+
+query T rowsort
+SELECT * FROM numrange_test WHERE range_contained_by(numrange(-1e7,-10000.1), nr);
+----
+(,)
+(,5)
+
+query T rowsort
+SELECT * FROM numrange_test WHERE 1.9 <@ nr;
+----
+(,)
+(,5)
+[1.1,2.2)
+
+query T rowsort
+select * from numrange_test where nr = 'empty';
+----
+empty
+
+statement ok
+select * from numrange_test where nr = '(1.1, 2.2)';
+
+query T rowsort
+select * from numrange_test where nr = '[1.1, 2.2)';
+----
+[1.1,2.2)
+
+statement ok
+select * from numrange_test where nr < 'empty';
+
+query T rowsort
+select * from numrange_test where nr < numrange(-1000.0, -1000.0,'[]');
+----
+(,)
+(,5)
+empty
+
+query T rowsort
+select * from numrange_test where nr < numrange(0.0, 1.0,'[]');
+----
+(,)
+(,5)
+empty
+
+query T rowsort
+select * from numrange_test where nr < numrange(1000.0, 1001.0,'[]');
+----
+(,)
+[3,)
+(,5)
+[1.1,2.2)
+empty
+[1.7,1.7]
+
+query T rowsort
+select * from numrange_test where nr <= 'empty';
+----
+empty
+
+query T rowsort
+select * from numrange_test where nr >= 'empty';
+----
+(,)
+[3,)
+(,5)
+[1.1,2.2)
+empty
+[1.7,1.7]
+
+query T rowsort
+select * from numrange_test where nr > 'empty';
+----
+(,)
+[3,)
+(,5)
+[1.1,2.2)
+[1.7,1.7]
+
+query T rowsort
+select * from numrange_test where nr > numrange(-1001.0, -1000.0,'[]');
+----
+[3,)
+[1.1,2.2)
+[1.7,1.7]
+
+query T rowsort
+select * from numrange_test where nr > numrange(0.0, 1.0,'[]');
+----
+[3,)
+[1.1,2.2)
+[1.7,1.7]
+
+statement ok
+select * from numrange_test where nr > numrange(1000.0, 1000.0,'[]');
+
+statement error
+select numrange(2.0, 1.0);
+
+query T rowsort
+select numrange(2.0, 3.0) -|- numrange(3.0, 4.0);
+----
+t
+
+query T rowsort
+select range_adjacent(numrange(2.0, 3.0), numrange(3.1, 4.0));
+----
+f
+
+query T rowsort
+select range_adjacent(numrange(2.0, 3.0), numrange(3.1, null));
+----
+f
+
+query T rowsort
+select numrange(2.0, 3.0, '[]') -|- numrange(3.0, 4.0, '()');
+----
+t
+
+query T rowsort
+select numrange(1.0, 2.0) -|- numrange(2.0, 3.0,'[]');
+----
+t
+
+query T rowsort
+select range_adjacent(numrange(2.0, 3.0, '(]'), numrange(1.0, 2.0, '(]'));
+----
+t
+
+query T rowsort
+select numrange(1.1, 3.3) <@ numrange(0.1,10.1);
+----
+t
+
+query T rowsort
+select numrange(0.1, 10.1) <@ numrange(1.1,3.3);
+----
+f
+
+query T rowsort
+select numrange(1.1, 2.2) - numrange(2.0, 3.0);
+----
+[1.1,2.0)
+
+query T rowsort
+select numrange(1.1, 2.2) - numrange(2.2, 3.0);
+----
+[1.1,2.2)
+
+query T rowsort
+select numrange(1.1, 2.2,'[]') - numrange(2.0, 3.0);
+----
+[1.1,2.0)
+
+query T rowsort
+select range_minus(numrange(10.1,12.2,'[]'), numrange(110.0,120.2,'(]'));
+----
+[10.1,12.2]
+
+query T rowsort
+select range_minus(numrange(10.1,12.2,'[]'), numrange(0.0,120.2,'(]'));
+----
+empty
+
+query T rowsort
+select numrange(4.5, 5.5, '[]') && numrange(5.5, 6.5);
+----
+t
+
+query T rowsort
+select numrange(1.0, 2.0) << numrange(3.0, 4.0);
+----
+t
+
+query T rowsort
+select numrange(1.0, 3.0,'[]') << numrange(3.0, 4.0,'[]');
+----
+f
+
+query T rowsort
+select numrange(1.0, 3.0,'()') << numrange(3.0, 4.0,'()');
+----
+t
+
+query T rowsort
+select numrange(1.0, 2.0) >> numrange(3.0, 4.0);
+----
+f
+
+query T rowsort
+select numrange(3.0, 70.0) &< numrange(6.6, 100.0);
+----
+t
+
+query T rowsort
+select numrange(1.1, 2.2) < numrange(1.0, 200.2);
+----
+f
+
+query T rowsort
+select numrange(1.1, 2.2) < numrange(1.1, 1.2);
+----
+f
+
+query T rowsort
+select numrange(1.0, 2.0) + numrange(2.0, 3.0);
+----
+[1.0,3.0)
+
+query T rowsort
+select numrange(1.0, 2.0) + numrange(1.5, 3.0);
+----
+[1.0,3.0)
+
+statement ok
+select numrange(1.0, 2.0) + numrange(2.5, 3.0); -- should fail
+select range_merge(numrange(1.0, 2.0), numrange(2.0, 3.0));
+
+query T rowsort
+select range_merge(numrange(1.0, 2.0), numrange(1.5, 3.0));
+----
+[1.0,3.0)
+
+statement ok
+select range_merge(numrange(1.0, 2.0), numrange(2.5, 3.0)); -- shouldn't fail
+select numrange(1.0, 2.0) * numrange(2.0, 3.0);
+
+query T rowsort
+select numrange(1.0, 2.0) * numrange(1.5, 3.0);
+----
+[1.5,2.0)
+
+query T rowsort
+select numrange(1.0, 2.0) * numrange(2.5, 3.0);
+----
+empty
+
+query T rowsort
+select range_intersect_agg(nr) from numrange_test;
+----
+empty
+
+statement ok
+select range_intersect_agg(nr) from numrange_test where false;
+
+query T rowsort
+select range_intersect_agg(nr) from numrange_test where nr @> 4.0;
+----
+[3,5)
+
+statement ok
+create table numrange_test2(nr numrange);
+
+statement ok
+create index numrange_test2_hash_idx on numrange_test2 using hash (nr);
+
+statement ok
+INSERT INTO numrange_test2 VALUES('[, 5)');
+
+statement ok
+INSERT INTO numrange_test2 VALUES(numrange(1.1, 2.2));
+
+statement ok
+INSERT INTO numrange_test2 VALUES(numrange(1.1, 2.2));
+
+statement ok
+INSERT INTO numrange_test2 VALUES(numrange(1.1, 2.2,'()'));
+
+statement ok
+INSERT INTO numrange_test2 VALUES('empty');
+
+statement ok
+select * from numrange_test2 where nr = 'empty'::numrange;
+
+query T rowsort
+select * from numrange_test2 where nr = numrange(1.1, 2.2);
+----
+[1.1,2.2)
+[1.1,2.2)
+
+statement ok
+select * from numrange_test2 where nr = numrange(1.1, 2.3);
+
+statement ok
+set enable_nestloop=t;
+
+statement ok
+set enable_hashjoin=f;
+
+statement ok
+set enable_mergejoin=f;
+
+statement ok
+select * from numrange_test natural join numrange_test2 order by nr;
+
+statement ok
+set enable_nestloop=f;
+
+statement ok
+set enable_hashjoin=t;
+
+statement ok
+set enable_mergejoin=f;
+
+statement ok
+select * from numrange_test natural join numrange_test2 order by nr;
+
+statement ok
+set enable_nestloop=f;
+
+statement ok
+set enable_hashjoin=f;
+
+statement ok
+set enable_mergejoin=t;
+
+statement ok
+select * from numrange_test natural join numrange_test2 order by nr;
+
+statement ok
+set enable_nestloop to default;
+
+statement ok
+set enable_hashjoin to default;
+
+statement ok
+set enable_mergejoin to default;
+
+statement ok
+DROP TABLE numrange_test2;
+
+statement ok
+CREATE TABLE textrange_test (tr textrange);
+
+statement ok
+create index textrange_test_btree on textrange_test(tr);
+
+statement ok
+INSERT INTO textrange_test VALUES('[,)');
+
+statement ok
+INSERT INTO textrange_test VALUES('["a",]');
+
+statement ok
+INSERT INTO textrange_test VALUES('[,"q")');
+
+statement ok
+INSERT INTO textrange_test VALUES(textrange('b', 'g'));
+
+statement ok
+INSERT INTO textrange_test VALUES('empty');
+
+statement ok
+INSERT INTO textrange_test VALUES(textrange('d', 'd', '[]'));
+
+statement ok
+SELECT tr, isempty(tr), lower(tr), upper(tr) FROM textrange_test;
+
+query TTTTT rowsort
+SELECT tr, lower_inc(tr), lower_inf(tr), upper_inc(tr), upper_inf(tr) FROM textrange_test;
+----
+(,)	f	t	f	t
+[a,)	t	f	f	t
+(,q)	f	t	f	f
+[b,g)	t	f	f	f
+empty	f	f	f	f
+[d,d]	t	f	t	f
+
+query T rowsort
+SELECT * FROM textrange_test WHERE range_contains(tr, textrange('f', 'fx'));
+----
+(,)
+[a,)
+(,q)
+[b,g)
+
+query T rowsort
+SELECT * FROM textrange_test WHERE tr @> textrange('a', 'z');
+----
+(,)
+[a,)
+
+query T rowsort
+SELECT * FROM textrange_test WHERE range_contained_by(textrange('0','9'), tr);
+----
+(,)
+(,q)
+
+query T rowsort
+SELECT * FROM textrange_test WHERE 'e'::text <@ tr;
+----
+(,)
+[a,)
+(,q)
+[b,g)
+
+query T rowsort
+select * from textrange_test where tr = 'empty';
+----
+empty
+
+statement ok
+select * from textrange_test where tr = '("b","g")';
+
+query T rowsort
+select * from textrange_test where tr = '["b","g")';
+----
+[b,g)
+
+statement ok
+select * from textrange_test where tr < 'empty';
+
+query T rowsort
+select int4range(1, 10, '[]');
+----
+[1,11)
+
+query T rowsort
+select int4range(1, 10, '[)');
+----
+[1,10)
+
+query T rowsort
+select int4range(1, 10, '(]');
+----
+[2,11)
+
+query T rowsort
+select int4range(1, 10, '()');
+----
+[2,10)
+
+query T rowsort
+select int4range(1, 2, '()');
+----
+empty
+
+query T rowsort
+select daterange('2000-01-10'::date, '2000-01-20'::date, '[]');
+----
+[01-10-2000,01-21-2000)
+
+query T rowsort
+select daterange('2000-01-10'::date, '2000-01-20'::date, '[)');
+----
+[01-10-2000,01-20-2000)
+
+query T rowsort
+select daterange('2000-01-10'::date, '2000-01-20'::date, '(]');
+----
+[01-11-2000,01-21-2000)
+
+query T rowsort
+select daterange('2000-01-10'::date, '2000-01-20'::date, '()');
+----
+[01-11-2000,01-20-2000)
+
+query T rowsort
+select daterange('2000-01-10'::date, '2000-01-11'::date, '()');
+----
+empty
+
+query T rowsort
+select daterange('2000-01-10'::date, '2000-01-11'::date, '(]');
+----
+[01-11-2000,01-12-2000)
+
+query T rowsort
+select daterange('-infinity'::date, '2000-01-01'::date, '()');
+----
+(-infinity,01-01-2000)
+
+query T rowsort
+select daterange('-infinity'::date, '2000-01-01'::date, '[)');
+----
+[-infinity,01-01-2000)
+
+query T rowsort
+select daterange('2000-01-01'::date, 'infinity'::date, '[)');
+----
+[01-01-2000,infinity)
+
+query T rowsort
+select daterange('2000-01-01'::date, 'infinity'::date, '[]');
+----
+[01-01-2000,infinity]
+
+statement ok
+create table test_range_gist(ir int4range);
+
+statement ok
+create index test_range_gist_idx on test_range_gist using gist (ir);
+
+statement ok
+insert into test_range_gist select int4range(g, g+10) from generate_series(1,2000) g;
+
+statement ok
+insert into test_range_gist select 'empty'::int4range from generate_series(1,500) g;
+
+statement ok
+insert into test_range_gist select int4range(g, g+10000) from generate_series(1,1000) g;
+
+statement ok
+insert into test_range_gist select 'empty'::int4range from generate_series(1,500) g;
+
+statement ok
+insert into test_range_gist select int4range(NULL,g*10,'(]') from generate_series(1,100) g;
+
+statement ok
+insert into test_range_gist select int4range(g*10,NULL,'(]') from generate_series(1,100) g;
+
+statement ok
+insert into test_range_gist select int4range(g, g+10) from generate_series(1,2000) g;
+
+statement ok
+SET enable_seqscan    = t;
+
+statement ok
+SET enable_indexscan  = f;
+
+statement ok
+SET enable_bitmapscan = f;
+
+statement ok
+select count(*) from test_range_gist where ir @> 'empty'::int4range;
+
+query T rowsort
+select count(*) from test_range_gist where ir = int4range(10,20);
+----
+2
+
+query T rowsort
+select count(*) from test_range_gist where ir @> 10;
+----
+130
+
+query T rowsort
+select count(*) from test_range_gist where ir @> int4range(10,20);
+----
+111
+
+query T rowsort
+select count(*) from test_range_gist where ir && int4range(10,20);
+----
+158
+
+query T rowsort
+select count(*) from test_range_gist where ir <@ int4range(10,50);
+----
+1062
+
+query T rowsort
+select count(*) from test_range_gist where ir << int4range(100,500);
+----
+189
+
+query T rowsort
+select count(*) from test_range_gist where ir >> int4range(100,500);
+----
+3554
+
+query T rowsort
+select count(*) from test_range_gist where ir &< int4range(100,500);
+----
+1029
+
+query T rowsort
+select count(*) from test_range_gist where ir &> int4range(100,500);
+----
+4794
+
+query T rowsort
+select count(*) from test_range_gist where ir -|- int4range(100,500);
+----
+5
+
+query T rowsort
+select count(*) from test_range_gist where ir @> '{}'::int4multirange;
+----
+6200
+
+query T rowsort
+select count(*) from test_range_gist where ir @> int4multirange(int4range(10,20), int4range(30,40));
+----
+107
+
+query T rowsort
+select count(*) from test_range_gist where ir && '{(10,20),(30,40),(50,60)}'::int4multirange;
+----
+271
+
+query T rowsort
+select count(*) from test_range_gist where ir <@ '{(10,30),(40,60),(70,90)}'::int4multirange;
+----
+1060
+
+query T rowsort
+select count(*) from test_range_gist where ir << int4multirange(int4range(100,200), int4range(400,500));
+----
+189
+
+query T rowsort
+select count(*) from test_range_gist where ir >> int4multirange(int4range(100,200), int4range(400,500));
+----
+3554
+
+query T rowsort
+select count(*) from test_range_gist where ir &< int4multirange(int4range(100,200), int4range(400,500));
+----
+1029
+
+query T rowsort
+select count(*) from test_range_gist where ir &> int4multirange(int4range(100,200), int4range(400,500));
+----
+4794
+
+query T rowsort
+select count(*) from test_range_gist where ir -|- int4multirange(int4range(100,200), int4range(400,500));
+----
+5
+
+statement ok
+SET enable_seqscan    = f;
+
+statement ok
+SET enable_indexscan  = t;
+
+statement ok
+SET enable_bitmapscan = f;
+
+statement ok
+select count(*) from test_range_gist where ir @> 'empty'::int4range;
+
+query T rowsort
+select count(*) from test_range_gist where ir = int4range(10,20);
+----
+2
+
+query T rowsort
+select count(*) from test_range_gist where ir @> 10;
+----
+130
+
+query T rowsort
+select count(*) from test_range_gist where ir @> int4range(10,20);
+----
+111
+
+query T rowsort
+select count(*) from test_range_gist where ir && int4range(10,20);
+----
+158
+
+query T rowsort
+select count(*) from test_range_gist where ir <@ int4range(10,50);
+----
+1062
+
+query T rowsort
+select count(*) from test_range_gist where ir << int4range(100,500);
+----
+189
+
+query T rowsort
+select count(*) from test_range_gist where ir >> int4range(100,500);
+----
+3554
+
+query T rowsort
+select count(*) from test_range_gist where ir &< int4range(100,500);
+----
+1029
+
+query T rowsort
+select count(*) from test_range_gist where ir &> int4range(100,500);
+----
+4794
+
+query T rowsort
+select count(*) from test_range_gist where ir -|- int4range(100,500);
+----
+5
+
+query T rowsort
+select count(*) from test_range_gist where ir @> '{}'::int4multirange;
+----
+6200
+
+query T rowsort
+select count(*) from test_range_gist where ir @> int4multirange(int4range(10,20), int4range(30,40));
+----
+107
+
+query T rowsort
+select count(*) from test_range_gist where ir && '{(10,20),(30,40),(50,60)}'::int4multirange;
+----
+271
+
+query T rowsort
+select count(*) from test_range_gist where ir <@ '{(10,30),(40,60),(70,90)}'::int4multirange;
+----
+1060
+
+query T rowsort
+select count(*) from test_range_gist where ir << int4multirange(int4range(100,200), int4range(400,500));
+----
+189
+
+query T rowsort
+select count(*) from test_range_gist where ir >> int4multirange(int4range(100,200), int4range(400,500));
+----
+3554
+
+query T rowsort
+select count(*) from test_range_gist where ir &< int4multirange(int4range(100,200), int4range(400,500));
+----
+1029
+
+query T rowsort
+select count(*) from test_range_gist where ir &> int4multirange(int4range(100,200), int4range(400,500));
+----
+4794
+
+query T rowsort
+select count(*) from test_range_gist where ir -|- int4multirange(int4range(100,200), int4range(400,500));
+----
+5
+
+statement ok
+drop index test_range_gist_idx;
+
+statement ok
+create index test_range_gist_idx on test_range_gist using gist (ir);
+
+statement ok
+select count(*) from test_range_gist where ir @> 'empty'::int4range;
+
+query T rowsort
+select count(*) from test_range_gist where ir = int4range(10,20);
+----
+2
+
+query T rowsort
+select count(*) from test_range_gist where ir @> 10;
+----
+130
+
+query T rowsort
+select count(*) from test_range_gist where ir @> int4range(10,20);
+----
+111
+
+query T rowsort
+select count(*) from test_range_gist where ir && int4range(10,20);
+----
+158
+
+query T rowsort
+select count(*) from test_range_gist where ir <@ int4range(10,50);
+----
+1062
+
+query T rowsort
+select count(*) from test_range_gist where ir << int4range(100,500);
+----
+189
+
+query T rowsort
+select count(*) from test_range_gist where ir >> int4range(100,500);
+----
+3554
+
+query T rowsort
+select count(*) from test_range_gist where ir &< int4range(100,500);
+----
+1029
+
+query T rowsort
+select count(*) from test_range_gist where ir &> int4range(100,500);
+----
+4794
+
+query T rowsort
+select count(*) from test_range_gist where ir -|- int4range(100,500);
+----
+5
+
+query T rowsort
+select count(*) from test_range_gist where ir @> '{}'::int4multirange;
+----
+6200
+
+query T rowsort
+select count(*) from test_range_gist where ir @> int4multirange(int4range(10,20), int4range(30,40));
+----
+107
+
+query T rowsort
+select count(*) from test_range_gist where ir && '{(10,20),(30,40),(50,60)}'::int4multirange;
+----
+271
+
+query T rowsort
+select count(*) from test_range_gist where ir <@ '{(10,30),(40,60),(70,90)}'::int4multirange;
+----
+1060
+
+query T rowsort
+select count(*) from test_range_gist where ir << int4multirange(int4range(100,200), int4range(400,500));
+----
+189
+
+query T rowsort
+select count(*) from test_range_gist where ir >> int4multirange(int4range(100,200), int4range(400,500));
+----
+3554
+
+query T rowsort
+select count(*) from test_range_gist where ir &< int4multirange(int4range(100,200), int4range(400,500));
+----
+1029
+
+query T rowsort
+select count(*) from test_range_gist where ir &> int4multirange(int4range(100,200), int4range(400,500));
+----
+4794
+
+query T rowsort
+select count(*) from test_range_gist where ir -|- int4multirange(int4range(100,200), int4range(400,500));
+----
+5
+
+statement ok
+create table test_range_spgist(ir int4range);
+
+statement ok
+create index test_range_spgist_idx on test_range_spgist using spgist (ir);
+
+statement ok
+insert into test_range_spgist select int4range(g, g+10) from generate_series(1,2000) g;
+
+statement ok
+insert into test_range_spgist select 'empty'::int4range from generate_series(1,500) g;
+
+statement ok
+insert into test_range_spgist select int4range(g, g+10000) from generate_series(1,1000) g;
+
+statement ok
+insert into test_range_spgist select 'empty'::int4range from generate_series(1,500) g;
+
+statement ok
+insert into test_range_spgist select int4range(NULL,g*10,'(]') from generate_series(1,100) g;
+
+statement ok
+insert into test_range_spgist select int4range(g*10,NULL,'(]') from generate_series(1,100) g;
+
+statement ok
+insert into test_range_spgist select int4range(g, g+10) from generate_series(1,2000) g;
+
+statement ok
+SET enable_seqscan    = t;
+
+statement ok
+SET enable_indexscan  = f;
+
+statement ok
+SET enable_bitmapscan = f;
+
+statement ok
+select count(*) from test_range_spgist where ir @> 'empty'::int4range;
+
+query T rowsort
+select count(*) from test_range_spgist where ir = int4range(10,20);
+----
+2
+
+query T rowsort
+select count(*) from test_range_spgist where ir @> 10;
+----
+130
+
+query T rowsort
+select count(*) from test_range_spgist where ir @> int4range(10,20);
+----
+111
+
+query T rowsort
+select count(*) from test_range_spgist where ir && int4range(10,20);
+----
+158
+
+query T rowsort
+select count(*) from test_range_spgist where ir <@ int4range(10,50);
+----
+1062
+
+query T rowsort
+select count(*) from test_range_spgist where ir << int4range(100,500);
+----
+189
+
+query T rowsort
+select count(*) from test_range_spgist where ir >> int4range(100,500);
+----
+3554
+
+query T rowsort
+select count(*) from test_range_spgist where ir &< int4range(100,500);
+----
+1029
+
+query T rowsort
+select count(*) from test_range_spgist where ir &> int4range(100,500);
+----
+4794
+
+query T rowsort
+select count(*) from test_range_spgist where ir -|- int4range(100,500);
+----
+5
+
+statement ok
+SET enable_seqscan    = f;
+
+statement ok
+SET enable_indexscan  = t;
+
+statement ok
+SET enable_bitmapscan = f;
+
+statement ok
+select count(*) from test_range_spgist where ir @> 'empty'::int4range;
+
+query T rowsort
+select count(*) from test_range_spgist where ir = int4range(10,20);
+----
+2
+
+query T rowsort
+select count(*) from test_range_spgist where ir @> 10;
+----
+130
+
+query T rowsort
+select count(*) from test_range_spgist where ir @> int4range(10,20);
+----
+111
+
+query T rowsort
+select count(*) from test_range_spgist where ir && int4range(10,20);
+----
+158
+
+query T rowsort
+select count(*) from test_range_spgist where ir <@ int4range(10,50);
+----
+1062
+
+query T rowsort
+select count(*) from test_range_spgist where ir << int4range(100,500);
+----
+189
+
+query T rowsort
+select count(*) from test_range_spgist where ir >> int4range(100,500);
+----
+3554
+
+query T rowsort
+select count(*) from test_range_spgist where ir &< int4range(100,500);
+----
+1029
+
+query T rowsort
+select count(*) from test_range_spgist where ir &> int4range(100,500);
+----
+4794
+
+query T rowsort
+select count(*) from test_range_spgist where ir -|- int4range(100,500);
+----
+5
+
+statement ok
+drop index test_range_spgist_idx;
+
+statement ok
+create index test_range_spgist_idx on test_range_spgist using spgist (ir);
+
+statement ok
+select count(*) from test_range_spgist where ir @> 'empty'::int4range;
+
+query T rowsort
+select count(*) from test_range_spgist where ir = int4range(10,20);
+----
+2
+
+query T rowsort
+select count(*) from test_range_spgist where ir @> 10;
+----
+130
+
+query T rowsort
+select count(*) from test_range_spgist where ir @> int4range(10,20);
+----
+111
+
+query T rowsort
+select count(*) from test_range_spgist where ir && int4range(10,20);
+----
+158
+
+query T rowsort
+select count(*) from test_range_spgist where ir <@ int4range(10,50);
+----
+1062
+
+query T rowsort
+select count(*) from test_range_spgist where ir << int4range(100,500);
+----
+189
+
+query T rowsort
+select count(*) from test_range_spgist where ir >> int4range(100,500);
+----
+3554
+
+query T rowsort
+select count(*) from test_range_spgist where ir &< int4range(100,500);
+----
+1029
+
+query T rowsort
+select count(*) from test_range_spgist where ir &> int4range(100,500);
+----
+4794
+
+query T rowsort
+select count(*) from test_range_spgist where ir -|- int4range(100,500);
+----
+5
+
+statement ok
+explain (costs off)
+select ir from test_range_spgist where ir -|- int4range(10,20) order by ir;
+
+query T rowsort
+select ir from test_range_spgist where ir -|- int4range(10,20) order by ir;
+----
+[20,30)
+[20,30)
+[20,10020)
+
+statement ok
+RESET enable_seqscan;
+
+statement ok
+RESET enable_indexscan;
+
+statement ok
+RESET enable_bitmapscan;
+
+statement ok
+create table test_range_elem(i int4);
+
+statement ok
+create index test_range_elem_idx on test_range_elem (i);
+
+statement ok
+insert into test_range_elem select i from generate_series(1,100) i;
+
+statement ok
+SET enable_seqscan    = f;
+
+statement ok
+select count(*) from test_range_elem where i <@ int4range(10,50);
+
+statement ok
+create index on test_range_elem using spgist(int4range(i,i+10));
+
+statement ok
+explain (costs off)
+select count(*) from test_range_elem where int4range(i,i+10) <@ int4range(10,30);
+
+query T rowsort
+select count(*) from test_range_elem where int4range(i,i+10) <@ int4range(10,30);
+----
+11
+
+statement ok
+RESET enable_seqscan;
+
+statement ok
+drop table test_range_elem;
+
+statement ok
+create table test_range_excl(
+  room int4range,
+  speaker int4range,
+  during tsrange,
+  exclude using gist (room with =, during with &&),
+  exclude using gist (speaker with =, during with &&)
+);
+
+statement ok
+insert into test_range_excl
+  values(int4range(123, 123, '[]'), int4range(1, 1, '[]'), '[2010-01-02 10:00, 2010-01-02 11:00)');
+
+statement ok
+insert into test_range_excl
+  values(int4range(123, 123, '[]'), int4range(2, 2, '[]'), '[2010-01-02 11:00, 2010-01-02 12:00)');
+
+statement ok
+insert into test_range_excl
+  values(int4range(123, 123, '[]'), int4range(3, 3, '[]'), '[2010-01-02 10:10, 2010-01-02 11:00)');
+
+statement ok
+insert into test_range_excl
+  values(int4range(124, 124, '[]'), int4range(3, 3, '[]'), '[2010-01-02 10:10, 2010-01-02 11:10)');
+
+statement ok
+insert into test_range_excl
+  values(int4range(125, 125, '[]'), int4range(1, 1, '[]'), '[2010-01-02 10:10, 2010-01-02 11:00)');
+
+statement ok
+select int8range(10000000000::int8, 20000000000::int8,'(]');
+
+statement ok
+select '[2010-01-01 01:00:00 -05, 2010-01-01 02:00:00 -08)'::tstzrange;
+
+statement error
+select '[2010-01-01 01:00:00 -08, 2010-01-01 02:00:00 -05)'::tstzrange;
+
+statement ok
+CREATE ROLE regress_subtype;
+
+statement ok
+SET ROLE regress_subtype;
+
+statement ok
+RESET ROLE;
+
+statement ok
+SET ROLE regress_subtype;
+
+statement ok
+RESET ROLE;
+
+statement ok
+DROP ROLE regress_subtype;
+
+query T rowsort
+select '[123.001, 5.e9)'::float8range @> 888.882::float8;
+----
+t
+
+statement ok
+create table float8range_test(f8r float8range, i int);
+
+statement ok
+insert into float8range_test values(float8range(-100.00007, '1.111113e9'), 42);
+
+statement ok
+select * from float8range_test;
+
+statement ok
+drop table float8range_test;
+
+statement ok
+select '[4,50)'::mydomainrange @> 7::mydomain;
+
+statement ok
+select '[4,5)'::restrictedrange @> 7;
+
+statement ok
+select '[4,50)'::restrictedrange @> 7; -- should fail
+select textrange1('a','Z') @> 'b'::text;
+
+query T rowsort
+select textrange2('a','z') @> 'b'::text;
+----
+t
+
+statement ok
+returns anyelement as 'select $1[1] + lower($2);' language sql;
+
+statement ok
+select anyarray_anyrange_func(ARRAY[1,2], int4range(10,20));
+
+statement error
+select anyarray_anyrange_func(ARRAY[1,2], numrange(10,20));
+
+statement ok
+returns anyrange as 'select int4range(1,10)' language sql;
+
+statement ok
+returns anyrange as 'select int4range(1,10)' language sql;
+
+statement ok
+returns anyelement as 'select lower($1) + upper($1)' language sql;
+
+statement ok
+select range_add_bounds(int4range(1, 17));
+
+query T rowsort
+select range_add_bounds(numrange(1.0001, 123.123));
+----
+124.1231
+
+statement ok
+as $$ select upper($1) + $2[1] $$
+  language sql;
+
+statement ok
+select rangetypes_sql(int4range(1,10), ARRAY[2,20]);
+
+statement ok
+select rangetypes_sql(numrange(1,10), ARRAY[2,20]);  -- match failure
+  returns anycompatible as 'select $1[1] + lower($2);' language sql;
+
+statement ok
+select anycompatiblearray_anycompatiblerange_func(ARRAY[1,2], int4range(10,20));
+
+query T rowsort
+select anycompatiblearray_anycompatiblerange_func(ARRAY[1,2], numrange(10,20));
+----
+11
+
+statement error
+select anycompatiblearray_anycompatiblerange_func(ARRAY[1.1,2], int4range(10,20));
+
+statement ok
+returns anycompatiblerange as 'select int4range(1,10)' language sql;
+
+statement ok
+select ARRAY[numrange(1.1, 1.2), numrange(12.3, 155.5)];
+
+statement ok
+create table i8r_array (f1 int, f2 int8range[]);
+
+statement ok
+insert into i8r_array values (42, array[int8range(1,10), int8range(2,20)]);
+
+statement ok
+select * from i8r_array;
+
+statement ok
+drop table i8r_array;
+
+statement ok
+select arrayrange(ARRAY[1,2], ARRAY[2,1]);
+
+statement ok
+select arrayrange(ARRAY[2,1], ARRAY[1,2]);  -- fail
+select array[1,1] <@ arrayrange(array[1,2], array[2,1]);
+
+query T rowsort
+select array[1,3] <@ arrayrange(array[1,2], array[2,1]);
+----
+t
+
+statement ok
+select *, row_to_json(upper(t)) as u from
+  (values (two_ints_range(row(1,2), row(3,4))),
+          (two_ints_range(row(5,6), row(7,8)))) v(t);
+
+statement error
+alter type two_ints add attribute c two_ints_range;
+
+statement ok
+set enable_sort = off;  -- try to make it pick a hash setop implementation
+select '(2,5)'::cashrange except select '(5,6)'::cashrange;
+
+statement ok
+reset enable_sort;
+
+statement ok
+as $$ select $1, 'foo'::text $$ language sql;
+
+statement ok
+select * from outparam_succeed(int4range(1,2));
+
+statement ok
+as $$ select array[lower($1), upper($1)], array[upper($1), lower($1)] $$
+  language sql;
+
+statement ok
+select * from outparam2_succeed(int4range(1,11));
+
+statement ok
+as $$ select ARRAY[upper($1)], 'foo'::text $$ language sql;
+
+statement ok
+select * from outparam_succeed2(int4range(int4range(1,2)));
+
+statement ok
+as $$ select upper($1), $1 $$ language sql;
+
+statement ok
+select * from inoutparam_succeed(int4range(1,2));
+
+statement ok
+returns table(l anyelement, u anyelement)
+  as $$ select lower($1), upper($1) $$
+  language sql;
+
+statement ok
+select * from table_succeed(int4range(1,11));
+
+statement ok
+as $$ select '[1,10]', 'foo' $$ language sql;
+
+statement ok
+as $$ select $1, '[1,10]' $$ language sql;
+
+statement ok
+as $$ select $1, '[1,10]' $$ language sql;

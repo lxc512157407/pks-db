@@ -1,0 +1,186 @@
+# Converted from PostgreSQL regress: index_including_gist.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+/*
+ * 1.1. test CREATE INDEX with buffered build
+ */
+CREATE TABLE tbl_gist (c1 int, c2 int, c3 int, c4 box);
+
+statement ok
+INSERT INTO tbl_gist SELECT x, 2*x, 3*x, box(point(x,x+1),point(2*x,2*x+1)) FROM generate_series(1,8000) AS x;
+
+statement ok
+CREATE INDEX tbl_gist_idx ON tbl_gist using gist (c4) INCLUDE (c1,c2,c3);
+
+statement ok
+SELECT pg_get_indexdef(i.indexrelid)
+FROM pg_index i JOIN pg_class c ON i.indexrelid = c.oid
+WHERE i.indrelid = 'tbl_gist'::regclass ORDER BY c.relname;
+
+query TTTT rowsort
+SELECT * FROM tbl_gist where c4 <@ box(point(1,1),point(10,10));
+----
+1	2	3	(2,3),(1,2)
+2	4	6	(4,5),(2,3)
+3	6	9	(6,7),(3,4)
+4	8	12	(8,9),(4,5)
+
+statement ok
+SET enable_bitmapscan TO off;
+
+statement ok
+EXPLAIN  (costs off) SELECT * FROM tbl_gist where c4 <@ box(point(1,1),point(10,10));
+
+statement ok
+SET enable_bitmapscan TO default;
+
+statement ok
+DROP TABLE tbl_gist;
+
+statement ok
+/*
+ * 1.2. test CREATE INDEX with inserts
+ */
+CREATE TABLE tbl_gist (c1 int, c2 int, c3 int, c4 box);
+
+statement ok
+CREATE INDEX tbl_gist_idx ON tbl_gist using gist (c4) INCLUDE (c1,c2,c3);
+
+statement ok
+INSERT INTO tbl_gist SELECT x, 2*x, 3*x, box(point(x,x+1),point(2*x,2*x+1)) FROM generate_series(1,8000) AS x;
+
+statement ok
+SELECT pg_get_indexdef(i.indexrelid)
+FROM pg_index i JOIN pg_class c ON i.indexrelid = c.oid
+WHERE i.indrelid = 'tbl_gist'::regclass ORDER BY c.relname;
+
+query TTTT rowsort
+SELECT * FROM tbl_gist where c4 <@ box(point(1,1),point(10,10));
+----
+1	2	3	(2,3),(1,2)
+2	4	6	(4,5),(2,3)
+3	6	9	(6,7),(3,4)
+4	8	12	(8,9),(4,5)
+
+statement ok
+SET enable_bitmapscan TO off;
+
+statement ok
+EXPLAIN  (costs off) SELECT * FROM tbl_gist where c4 <@ box(point(1,1),point(10,10));
+
+statement ok
+SET enable_bitmapscan TO default;
+
+statement ok
+DROP TABLE tbl_gist;
+
+statement ok
+/*
+ * 2. CREATE INDEX CONCURRENTLY
+ */
+CREATE TABLE tbl_gist (c1 int, c2 int, c3 int, c4 box);
+
+statement ok
+INSERT INTO tbl_gist SELECT x, 2*x, 3*x, box(point(x,x+1),point(2*x,2*x+1)) FROM generate_series(1,10) AS x;
+
+statement ok
+CREATE INDEX CONCURRENTLY tbl_gist_idx ON tbl_gist using gist (c4) INCLUDE (c1,c2,c3);
+
+statement ok
+SELECT indexdef FROM pg_indexes WHERE tablename = 'tbl_gist' ORDER BY indexname;
+
+statement ok
+DROP TABLE tbl_gist;
+
+statement ok
+/*
+ * 3. REINDEX
+ */
+CREATE TABLE tbl_gist (c1 int, c2 int, c3 int, c4 box);
+
+statement ok
+INSERT INTO tbl_gist SELECT x, 2*x, 3*x, box(point(x,x+1),point(2*x,2*x+1)) FROM generate_series(1,10) AS x;
+
+statement ok
+CREATE INDEX tbl_gist_idx ON tbl_gist using gist (c4) INCLUDE (c1,c3);
+
+statement ok
+SELECT indexdef FROM pg_indexes WHERE tablename = 'tbl_gist' ORDER BY indexname;
+
+statement ok
+SELECT indexdef FROM pg_indexes WHERE tablename = 'tbl_gist' ORDER BY indexname;
+
+statement ok
+ALTER TABLE tbl_gist DROP COLUMN c1;
+
+statement ok
+SELECT indexdef FROM pg_indexes WHERE tablename = 'tbl_gist' ORDER BY indexname;
+
+statement ok
+DROP TABLE tbl_gist;
+
+statement ok
+/*
+ * 4. Update, delete values in indexed table.
+ */
+CREATE TABLE tbl_gist (c1 int, c2 int, c3 int, c4 box);
+
+statement ok
+INSERT INTO tbl_gist SELECT x, 2*x, 3*x, box(point(x,x+1),point(2*x,2*x+1)) FROM generate_series(1,10) AS x;
+
+statement ok
+CREATE INDEX tbl_gist_idx ON tbl_gist using gist (c4) INCLUDE (c1,c3);
+
+statement ok
+UPDATE tbl_gist SET c1 = 100 WHERE c1 = 2;
+
+statement ok
+UPDATE tbl_gist SET c1 = 1 WHERE c1 = 3;
+
+statement ok
+DELETE FROM tbl_gist WHERE c1 = 5 OR c3 = 12;
+
+statement ok
+DROP TABLE tbl_gist;
+
+statement ok
+/*
+ * 5. Alter column type.
+ */
+CREATE TABLE tbl_gist (c1 int, c2 int, c3 int, c4 box);
+
+statement ok
+INSERT INTO tbl_gist SELECT x, 2*x, 3*x, box(point(x,x+1),point(2*x,2*x+1)) FROM generate_series(1,10) AS x;
+
+statement ok
+CREATE INDEX tbl_gist_idx ON tbl_gist using gist (c4) INCLUDE (c1,c3);
+
+statement ok
+ALTER TABLE tbl_gist ALTER c1 TYPE bigint;
+
+statement ok
+ALTER TABLE tbl_gist ALTER c3 TYPE bigint;
+
+statement ok
+\d tbl_gist
+DROP TABLE tbl_gist;
+
+statement ok
+/*
+ * 6. EXCLUDE constraint.
+ */
+CREATE TABLE tbl_gist (c1 int, c2 int, c3 int, c4 box, EXCLUDE USING gist (c4 WITH &&) INCLUDE (c1, c2, c3));
+
+statement ok
+INSERT INTO tbl_gist SELECT x, 2*x, 3*x, box(point(x,x+1),point(2*x,2*x+1)) FROM generate_series(1,10) AS x;
+
+statement ok
+INSERT INTO tbl_gist SELECT x, 2*x, 3*x, box(point(3*x,2*x),point(3*x+1,2*x+1)) FROM generate_series(1,10) AS x;
+
+statement ok
+EXPLAIN  (costs off) SELECT * FROM tbl_gist where c4 <@ box(point(1,1),point(10,10));
+
+statement ok
+\d tbl_gist
+DROP TABLE tbl_gist;

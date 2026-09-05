@@ -1,0 +1,343 @@
+# Converted from PostgreSQL regress: btree_index.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+\getenv abs_srcdir PG_ABS_SRCDIR
+CREATE TABLE bt_i4_heap (
+	seqno 		int4,
+	random 		int4
+);
+
+statement ok
+CREATE TABLE bt_name_heap (
+	seqno 		name,
+	random 		int4
+);
+
+statement ok
+CREATE TABLE bt_txt_heap (
+	seqno 		text,
+	random 		int4
+);
+
+statement ok
+CREATE TABLE bt_f8_heap (
+	seqno 		float8,
+	random 		int4
+);
+
+statement ok
+\set filename :abs_srcdir '/data/desc.data'
+COPY bt_i4_heap FROM :'filename';
+
+statement ok
+\set filename :abs_srcdir '/data/hash.data'
+COPY bt_name_heap FROM :'filename';
+
+statement ok
+\set filename :abs_srcdir '/data/desc.data'
+COPY bt_txt_heap FROM :'filename';
+
+statement ok
+\set filename :abs_srcdir '/data/hash.data'
+COPY bt_f8_heap FROM :'filename';
+
+statement ok
+CREATE INDEX bt_i4_index ON bt_i4_heap USING btree (seqno int4_ops);
+
+statement ok
+CREATE INDEX bt_name_index ON bt_name_heap USING btree (seqno name_ops);
+
+statement ok
+CREATE INDEX bt_txt_index ON bt_txt_heap USING btree (seqno text_ops);
+
+statement ok
+CREATE INDEX bt_f8_index ON bt_f8_heap USING btree (seqno float8_ops);
+
+statement ok
+SELECT b.*
+   FROM bt_i4_heap b
+   WHERE b.seqno < 1;
+
+query TT rowsort
+SELECT b.*
+   FROM bt_i4_heap b
+   WHERE b.seqno >= 9999;
+----
+9999	1227676208
+
+query TT rowsort
+SELECT b.*
+   FROM bt_i4_heap b
+   WHERE b.seqno = 4500;
+----
+4500	2080851358
+
+query TT rowsort
+SELECT b.*
+   FROM bt_name_heap b
+   WHERE b.seqno < '1'::name;
+----
+0	1935401906
+
+query TT rowsort
+SELECT b.*
+   FROM bt_name_heap b
+   WHERE b.seqno >= '9999'::name;
+----
+9999	1227676208
+
+query TT rowsort
+SELECT b.*
+   FROM bt_name_heap b
+   WHERE b.seqno = '4500'::name;
+----
+4500	2080851358
+
+query TT rowsort
+SELECT b.*
+   FROM bt_txt_heap b
+   WHERE b.seqno < '1'::text;
+----
+0	1935401906
+
+query TT rowsort
+SELECT b.*
+   FROM bt_txt_heap b
+   WHERE b.seqno >= '9999'::text;
+----
+9999	1227676208
+
+query TT rowsort
+SELECT b.*
+   FROM bt_txt_heap b
+   WHERE b.seqno = '4500'::text;
+----
+4500	2080851358
+
+query TT rowsort
+SELECT b.*
+   FROM bt_f8_heap b
+   WHERE b.seqno < '1'::float8;
+----
+0	1935401906
+
+query TT rowsort
+SELECT b.*
+   FROM bt_f8_heap b
+   WHERE b.seqno >= '9999'::float8;
+----
+9999	1227676208
+
+query TT rowsort
+SELECT b.*
+   FROM bt_f8_heap b
+   WHERE b.seqno = '4500'::float8;
+----
+4500	2080851358
+
+statement ok
+set enable_seqscan to false;
+
+statement ok
+set enable_indexscan to true;
+
+statement ok
+set enable_bitmapscan to false;
+
+statement ok
+explain (costs off)
+select proname from pg_proc where proname like E'RI\\_FKey%del' order by 1;
+
+query T rowsort
+select proname from pg_proc where proname like E'RI\\_FKey%del' order by 1;
+----
+RI_FKey_cascade_del
+RI_FKey_noaction_del
+RI_FKey_restrict_del
+RI_FKey_setdefault_del
+RI_FKey_setnull_del
+
+statement ok
+explain (costs off)
+select proname from pg_proc where proname ilike '00%foo' order by 1;
+
+statement ok
+select proname from pg_proc where proname ilike '00%foo' order by 1;
+
+statement ok
+explain (costs off)
+select proname from pg_proc where proname ilike 'ri%foo' order by 1;
+
+statement ok
+set enable_indexscan to false;
+
+statement ok
+set enable_bitmapscan to true;
+
+statement ok
+explain (costs off)
+select proname from pg_proc where proname like E'RI\\_FKey%del' order by 1;
+
+query T rowsort
+select proname from pg_proc where proname like E'RI\\_FKey%del' order by 1;
+----
+RI_FKey_cascade_del
+RI_FKey_noaction_del
+RI_FKey_restrict_del
+RI_FKey_setdefault_del
+RI_FKey_setnull_del
+
+statement ok
+explain (costs off)
+select proname from pg_proc where proname ilike '00%foo' order by 1;
+
+statement ok
+select proname from pg_proc where proname ilike '00%foo' order by 1;
+
+statement ok
+explain (costs off)
+select proname from pg_proc where proname ilike 'ri%foo' order by 1;
+
+statement ok
+reset enable_seqscan;
+
+statement ok
+reset enable_indexscan;
+
+statement ok
+reset enable_bitmapscan;
+
+statement ok
+create temp table btree_bpchar (f1 text collate "C");
+
+statement ok
+create index on btree_bpchar(f1 bpchar_ops) WITH (deduplicate_items=on);
+
+statement ok
+insert into btree_bpchar values ('foo'), ('fool'), ('bar'), ('quux');
+
+statement ok
+explain (costs off)
+select * from btree_bpchar where f1 like 'foo';
+
+query T rowsort
+select * from btree_bpchar where f1 like 'foo';
+----
+foo
+
+statement ok
+explain (costs off)
+select * from btree_bpchar where f1 like 'foo%';
+
+query T rowsort
+select * from btree_bpchar where f1 like 'foo%';
+----
+foo
+fool
+
+statement ok
+explain (costs off)
+select * from btree_bpchar where f1::bpchar like 'foo';
+
+query T rowsort
+select * from btree_bpchar where f1::bpchar like 'foo';
+----
+foo
+
+statement ok
+explain (costs off)
+select * from btree_bpchar where f1::bpchar like 'foo%';
+
+query T rowsort
+select * from btree_bpchar where f1::bpchar like 'foo%';
+----
+foo
+fool
+
+statement ok
+insert into btree_bpchar select 'foo' from generate_series(1,1500);
+
+statement ok
+CREATE TABLE dedup_unique_test_table (a int) WITH (autovacuum_enabled=false);
+
+statement ok
+CREATE UNIQUE INDEX dedup_unique ON dedup_unique_test_table (a) WITH (deduplicate_items=on);
+
+statement ok
+CREATE UNIQUE INDEX plain_unique ON dedup_unique_test_table (a) WITH (deduplicate_items=off);
+
+statement ok
+BEGIN
+    FOR r IN 1..1350 LOOP
+        DELETE FROM dedup_unique_test_table;
+
+statement ok
+INSERT INTO dedup_unique_test_table SELECT 1;
+
+statement ok
+END LOOP;
+
+statement ok
+END$$;
+
+statement ok
+DROP INDEX plain_unique;
+
+statement ok
+DELETE FROM dedup_unique_test_table WHERE a = 1;
+
+statement ok
+INSERT INTO dedup_unique_test_table SELECT i FROM generate_series(0,450) i;
+
+statement ok
+create table btree_tall_tbl(id int4, t text);
+
+statement ok
+alter table btree_tall_tbl alter COLUMN t set storage plain;
+
+statement ok
+create index btree_tall_idx on btree_tall_tbl (t, id) with (fillfactor = 10);
+
+statement ok
+insert into btree_tall_tbl select g, repeat('x', 250)
+from generate_series(1, 130) g;
+
+statement ok
+CREATE TABLE delete_test_table (a bigint, b bigint, c bigint, d bigint);
+
+statement ok
+INSERT INTO delete_test_table SELECT i, 1, 2, 3 FROM generate_series(1,80000) i;
+
+statement ok
+ALTER TABLE delete_test_table ADD PRIMARY KEY (a,b,c,d);
+
+statement ok
+DELETE FROM delete_test_table WHERE a < 79990;
+
+statement ok
+INSERT INTO delete_test_table SELECT i, 1, 2, 3 FROM generate_series(1,1000) i;
+
+statement ok
+create index on btree_tall_tbl (id int4_ops(foo=1));
+
+statement ok
+CREATE INDEX btree_tall_idx2 ON btree_tall_tbl (id);
+
+statement ok
+ALTER INDEX btree_tall_idx2 ALTER COLUMN id SET (n_distinct=100);
+
+statement ok
+DROP INDEX btree_tall_idx2;
+
+statement ok
+CREATE TABLE btree_part (id int4) PARTITION BY RANGE (id);
+
+statement ok
+CREATE INDEX btree_part_idx ON btree_part(id);
+
+statement ok
+ALTER INDEX btree_part_idx ALTER COLUMN id SET (n_distinct=100);
+
+statement ok
+DROP TABLE btree_part;

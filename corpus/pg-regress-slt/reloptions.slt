@@ -1,0 +1,203 @@
+# Converted from PostgreSQL regress: reloptions.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TABLE reloptions_test(i INT) WITH (FiLLFaCToR=30,
+	autovacuum_enabled = false, autovacuum_analyze_scale_factor = 0.2);
+
+statement ok
+SELECT reloptions FROM pg_class WHERE oid = 'reloptions_test'::regclass;
+
+statement error
+CREATE TABLE reloptions_test2(i INT) WITH (fillfactor=2);
+
+statement ok
+CREATE TABLE reloptions_test2(i INT) WITH (fillfactor=110);
+
+statement ok
+CREATE TABLE reloptions_test2(i INT) WITH (autovacuum_analyze_scale_factor = -10.0);
+
+statement ok
+CREATE TABLE reloptions_test2(i INT) WITH (autovacuum_analyze_scale_factor = 110.0);
+
+statement ok
+CREATE TABLE reloptions_test2(i INT) WITH (not_existing_option=2);
+
+statement error
+CREATE TABLE reloptions_test2(i INT) WITH (not_existing_namespace.fillfactor=2);
+
+statement error
+CREATE TABLE reloptions_test2(i INT) WITH (fillfactor=-30.1);
+
+statement ok
+CREATE TABLE reloptions_test2(i INT) WITH (fillfactor='string');
+
+statement error
+CREATE TABLE reloptions_test2(i INT) WITH (fillfactor=true);
+
+statement error
+CREATE TABLE reloptions_test2(i INT) WITH (autovacuum_enabled=12);
+
+statement error
+CREATE TABLE reloptions_test2(i INT) WITH (autovacuum_enabled=30.5);
+
+statement error
+CREATE TABLE reloptions_test2(i INT) WITH (autovacuum_enabled='string');
+
+statement error
+CREATE TABLE reloptions_test2(i INT) WITH (autovacuum_analyze_scale_factor='string');
+
+statement error
+CREATE TABLE reloptions_test2(i INT) WITH (autovacuum_analyze_scale_factor=true);
+
+statement error
+CREATE TABLE reloptions_test2(i INT) WITH (fillfactor=30, fillfactor=40);
+
+statement error
+CREATE TABLE reloptions_test2(i INT) WITH (fillfactor);
+
+statement ok
+ALTER TABLE reloptions_test SET (fillfactor=31,
+	autovacuum_analyze_scale_factor = 0.3);
+
+statement ok
+SELECT reloptions FROM pg_class WHERE oid = 'reloptions_test'::regclass;
+
+statement ok
+ALTER TABLE reloptions_test SET (autovacuum_enabled, fillfactor=32);
+
+statement ok
+SELECT reloptions FROM pg_class WHERE oid = 'reloptions_test'::regclass;
+
+statement ok
+ALTER TABLE reloptions_test RESET (fillfactor);
+
+statement ok
+SELECT reloptions FROM pg_class WHERE oid = 'reloptions_test'::regclass;
+
+statement ok
+ALTER TABLE reloptions_test RESET (autovacuum_enabled,
+	autovacuum_analyze_scale_factor);
+
+statement ok
+SELECT reloptions FROM pg_class WHERE oid = 'reloptions_test'::regclass AND
+       reloptions IS NULL;
+
+statement error
+ALTER TABLE reloptions_test RESET (fillfactor=12);
+
+statement ok
+DROP TABLE reloptions_test;
+
+statement ok
+CREATE TEMP TABLE reloptions_test(i INT NOT NULL, j text)
+	WITH (vacuum_truncate=false,
+	toast.vacuum_truncate=false,
+	autovacuum_enabled=false);
+
+statement ok
+SELECT reloptions FROM pg_class WHERE oid = 'reloptions_test'::regclass;
+
+statement error
+INSERT INTO reloptions_test VALUES (1, NULL), (NULL, NULL);
+
+statement ok
+SELECT pg_relation_size('reloptions_test') > 0;
+
+query T rowsort
+SELECT reloptions FROM pg_class WHERE oid =
+	(SELECT reltoastrelid FROM pg_class
+	WHERE oid = 'reloptions_test'::regclass);
+----
+{vacuum_truncate=false}
+
+statement ok
+ALTER TABLE reloptions_test RESET (vacuum_truncate);
+
+statement ok
+SELECT reloptions FROM pg_class WHERE oid = 'reloptions_test'::regclass;
+
+statement error
+INSERT INTO reloptions_test VALUES (1, NULL), (NULL, NULL);
+
+statement ok
+SELECT pg_relation_size('reloptions_test') = 0;
+
+statement ok
+DROP TABLE reloptions_test;
+
+statement ok
+CREATE TABLE reloptions_test (s VARCHAR)
+	WITH (toast.autovacuum_vacuum_cost_delay = 23);
+
+statement ok
+SELECT reltoastrelid as toast_oid
+	FROM pg_class WHERE oid = 'reloptions_test'::regclass \gset
+SELECT reloptions FROM pg_class WHERE oid = :toast_oid;
+
+statement ok
+ALTER TABLE reloptions_test SET (toast.autovacuum_vacuum_cost_delay = 24);
+
+statement ok
+SELECT reloptions FROM pg_class WHERE oid = :toast_oid;
+
+statement ok
+ALTER TABLE reloptions_test RESET (toast.autovacuum_vacuum_cost_delay);
+
+statement ok
+SELECT reloptions FROM pg_class WHERE oid = :toast_oid;
+
+statement error
+CREATE TABLE reloptions_test2 (i int) WITH (toast.not_existing_option = 42);
+
+statement ok
+DROP TABLE reloptions_test;
+
+statement ok
+CREATE TABLE reloptions_test (s VARCHAR) WITH
+	(toast.autovacuum_vacuum_cost_delay = 23,
+	autovacuum_vacuum_cost_delay = 24, fillfactor = 40);
+
+statement ok
+SELECT reloptions FROM pg_class WHERE oid = 'reloptions_test'::regclass;
+
+query T rowsort
+SELECT reloptions FROM pg_class WHERE oid = (
+	SELECT reltoastrelid FROM pg_class WHERE oid = 'reloptions_test'::regclass);
+----
+{autovacuum_vacuum_cost_delay=23}
+
+statement ok
+CREATE INDEX reloptions_test_idx ON reloptions_test (s) WITH (fillfactor=30);
+
+statement ok
+SELECT reloptions FROM pg_class WHERE oid = 'reloptions_test_idx'::regclass;
+
+statement error
+CREATE INDEX reloptions_test_idx ON reloptions_test (s)
+	WITH (not_existing_option=2);
+
+statement error
+CREATE INDEX reloptions_test_idx ON reloptions_test (s)
+	WITH (not_existing_ns.fillfactor=2);
+
+statement error
+CREATE INDEX reloptions_test_idx2 ON reloptions_test (s) WITH (fillfactor=1);
+
+statement ok
+CREATE INDEX reloptions_test_idx2 ON reloptions_test (s) WITH (fillfactor=130);
+
+statement ok
+ALTER INDEX reloptions_test_idx SET (fillfactor=40);
+
+statement ok
+SELECT reloptions FROM pg_class WHERE oid = 'reloptions_test_idx'::regclass;
+
+statement ok
+CREATE INDEX reloptions_test_idx3 ON reloptions_test (s);
+
+statement ok
+ALTER INDEX reloptions_test_idx3 SET (fillfactor=40);
+
+statement ok
+SELECT reloptions FROM pg_class WHERE oid = 'reloptions_test_idx3'::regclass;

@@ -1,0 +1,1528 @@
+# Converted from PostgreSQL regress: create_view.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+\getenv abs_srcdir PG_ABS_SRCDIR
+\getenv libdir PG_LIBDIR
+\getenv dlsuffix PG_DLSUFFIX
+\set regresslib :libdir '/regress' :dlsuffix
+    RETURNS point
+    AS :'regresslib'
+    LANGUAGE C STRICT;
+
+statement ok
+CREATE TABLE real_city (
+	pop			int4,
+	cname		text,
+	outline 	path
+);
+
+statement ok
+\set filename :abs_srcdir '/data/real_city.data'
+COPY real_city FROM :'filename';
+
+statement ok
+SELECT *
+   INTO TABLE ramp
+   FROM ONLY road
+   WHERE name ~ '.*Ramp';
+
+statement ok
+CREATE VIEW street AS
+   SELECT r.name, r.thepath, c.cname AS cname
+   FROM ONLY road r, real_city c
+   WHERE c.outline ?# r.thepath;
+
+statement ok
+CREATE VIEW iexit AS
+   SELECT ih.name, ih.thepath,
+	interpt_pp(ih.thepath, r.thepath) AS exit
+   FROM ihighway ih, ramp r
+   WHERE ih.thepath ?# r.thepath;
+
+statement ok
+CREATE VIEW toyemp AS
+   SELECT name, age, location, 12*salary AS annualsal
+   FROM emp;
+
+statement ok
+CREATE TABLE view_base_table (key int PRIMARY KEY, data varchar(20));
+
+statement ok
+CREATE VIEW key_dependent_view AS
+   SELECT * FROM view_base_table GROUP BY key;
+
+statement ok
+ALTER TABLE view_base_table DROP CONSTRAINT view_base_table_pkey;  -- fails
+CREATE VIEW key_dependent_view_no_cols AS
+   SELECT FROM view_base_table GROUP BY key HAVING length(data) > 0;
+
+statement ok
+CREATE TABLE viewtest_tbl (a int, b int, c numeric(10,1), d text COLLATE "C");
+
+statement ok
+COPY viewtest_tbl FROM stdin;
+
+statement ok
+5	10	1.1	xy
+10	15	2.2	xyz
+15	20	3.3	xyzz
+20	25	4.4	xyzzy
+\.
+CREATE OR REPLACE VIEW viewtest AS
+	SELECT * FROM viewtest_tbl;
+
+statement ok
+CREATE OR REPLACE VIEW viewtest AS
+	SELECT * FROM viewtest_tbl WHERE a > 10;
+
+statement ok
+SELECT * FROM viewtest;
+
+statement ok
+CREATE OR REPLACE VIEW viewtest AS
+	SELECT a, b, c, d FROM viewtest_tbl WHERE a > 5 ORDER BY b DESC;
+
+statement ok
+SELECT * FROM viewtest;
+
+statement error
+CREATE OR REPLACE VIEW viewtest AS
+	SELECT a FROM viewtest_tbl WHERE a <> 20;
+
+statement error
+CREATE OR REPLACE VIEW viewtest AS
+	SELECT 1, * FROM viewtest_tbl;
+
+statement ok
+CREATE OR REPLACE VIEW viewtest AS
+	SELECT a, b::numeric, c, d FROM viewtest_tbl;
+
+statement error
+CREATE OR REPLACE VIEW viewtest AS
+	SELECT a, b, c::numeric(10,2), d FROM viewtest_tbl;
+
+statement error
+CREATE OR REPLACE VIEW viewtest AS
+	SELECT a, b, c, d COLLATE "POSIX" FROM viewtest_tbl;
+
+statement ok
+CREATE OR REPLACE VIEW viewtest AS
+	SELECT a, b, c, d, 0 AS e FROM viewtest_tbl;
+
+statement ok
+DROP VIEW viewtest;
+
+statement ok
+DROP TABLE viewtest_tbl;
+
+statement ok
+CREATE SCHEMA temp_view_test
+    CREATE TABLE base_table (a int, id int)
+    CREATE TABLE base_table2 (a int, id int);
+
+statement ok
+CREATE TEMPORARY TABLE temp_table (a int, id int);
+
+statement ok
+CREATE VIEW v1 AS SELECT * FROM base_table;
+
+statement ok
+CREATE VIEW v1_temp AS SELECT * FROM temp_table;
+
+statement ok
+CREATE TEMP VIEW v2_temp AS SELECT * FROM base_table;
+
+statement ok
+CREATE VIEW temp_view_test.v2 AS SELECT * FROM base_table;
+
+statement ok
+CREATE VIEW temp_view_test.v3_temp AS SELECT * FROM temp_table;
+
+statement error
+CREATE SCHEMA test_view_schema
+    CREATE TEMP VIEW testview AS SELECT 1;
+
+statement ok
+CREATE VIEW v3 AS
+    SELECT t1.a AS t1_a, t2.a AS t2_a
+    FROM base_table t1, base_table2 t2
+    WHERE t1.id = t2.id;
+
+statement ok
+CREATE VIEW v4_temp AS
+    SELECT t1.a AS t1_a, t2.a AS t2_a
+    FROM base_table t1, temp_table t2
+    WHERE t1.id = t2.id;
+
+statement ok
+CREATE VIEW v5_temp AS
+    SELECT t1.a AS t1_a, t2.a AS t2_a, t3.a AS t3_a
+    FROM base_table t1, base_table2 t2, temp_table t3
+    WHERE t1.id = t2.id and t2.id = t3.id;
+
+statement ok
+CREATE VIEW v4 AS SELECT * FROM base_table WHERE id IN (SELECT id FROM base_table2);
+
+statement ok
+CREATE VIEW v5 AS SELECT t1.id, t2.a FROM base_table t1, (SELECT * FROM base_table2) t2;
+
+statement ok
+CREATE VIEW v6 AS SELECT * FROM base_table WHERE EXISTS (SELECT 1 FROM base_table2);
+
+statement ok
+CREATE VIEW v7 AS SELECT * FROM base_table WHERE NOT EXISTS (SELECT 1 FROM base_table2);
+
+statement ok
+CREATE VIEW v8 AS SELECT * FROM base_table WHERE EXISTS (SELECT 1);
+
+statement ok
+CREATE VIEW v6_temp AS SELECT * FROM base_table WHERE id IN (SELECT id FROM temp_table);
+
+statement ok
+CREATE VIEW v7_temp AS SELECT t1.id, t2.a FROM base_table t1, (SELECT * FROM temp_table) t2;
+
+statement ok
+CREATE VIEW v8_temp AS SELECT * FROM base_table WHERE EXISTS (SELECT 1 FROM temp_table);
+
+statement ok
+CREATE VIEW v9_temp AS SELECT * FROM base_table WHERE NOT EXISTS (SELECT 1 FROM temp_table);
+
+statement ok
+CREATE VIEW v10_temp AS SELECT * FROM v7_temp;
+
+statement ok
+CREATE VIEW v11_temp AS SELECT t1.id, t2.a FROM base_table t1, v10_temp t2;
+
+statement ok
+CREATE VIEW v12_temp AS SELECT true FROM v11_temp;
+
+statement ok
+CREATE SEQUENCE seq1;
+
+statement ok
+CREATE TEMPORARY SEQUENCE seq1_temp;
+
+statement ok
+CREATE VIEW v9 AS SELECT seq1.is_called FROM seq1;
+
+statement ok
+CREATE VIEW v13_temp AS SELECT seq1_temp.is_called FROM seq1_temp;
+
+statement ok
+SELECT relname FROM pg_class
+    WHERE relname LIKE 'v_'
+    AND relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = 'temp_view_test')
+    ORDER BY relname;
+
+query T rowsort
+SELECT relname FROM pg_class
+    WHERE relname LIKE 'v%'
+    AND relnamespace IN (SELECT oid FROM pg_namespace WHERE nspname LIKE 'pg_temp%')
+    ORDER BY relname;
+----
+v10_temp
+v11_temp
+v12_temp
+v13_temp
+v1_temp
+v2_temp
+v4_temp
+v5_temp
+v6_temp
+v7_temp
+v8_temp
+v9_temp
+
+statement ok
+CREATE SCHEMA testviewschm2;
+
+statement ok
+CREATE TABLE t1 (num int, name text);
+
+statement ok
+CREATE TABLE t2 (num2 int, value text);
+
+statement ok
+CREATE TEMP TABLE tt (num2 int, value text);
+
+statement ok
+CREATE VIEW nontemp1 AS SELECT * FROM t1 CROSS JOIN t2;
+
+statement ok
+CREATE VIEW temporal1 AS SELECT * FROM t1 CROSS JOIN tt;
+
+statement ok
+CREATE VIEW nontemp2 AS SELECT * FROM t1 INNER JOIN t2 ON t1.num = t2.num2;
+
+statement ok
+CREATE VIEW temporal2 AS SELECT * FROM t1 INNER JOIN tt ON t1.num = tt.num2;
+
+statement ok
+CREATE VIEW nontemp3 AS SELECT * FROM t1 LEFT JOIN t2 ON t1.num = t2.num2;
+
+statement ok
+CREATE VIEW temporal3 AS SELECT * FROM t1 LEFT JOIN tt ON t1.num = tt.num2;
+
+statement ok
+CREATE VIEW nontemp4 AS SELECT * FROM t1 LEFT JOIN t2 ON t1.num = t2.num2 AND t2.value = 'xxx';
+
+statement ok
+CREATE VIEW temporal4 AS SELECT * FROM t1 LEFT JOIN tt ON t1.num = tt.num2 AND tt.value = 'xxx';
+
+statement ok
+SELECT relname FROM pg_class
+    WHERE relname LIKE 'nontemp%'
+    AND relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = 'testviewschm2')
+    ORDER BY relname;
+
+query T rowsort
+SELECT relname FROM pg_class
+    WHERE relname LIKE 'temporal%'
+    AND relnamespace IN (SELECT oid FROM pg_namespace WHERE nspname LIKE 'pg_temp%')
+    ORDER BY relname;
+----
+temporal1
+temporal2
+temporal3
+temporal4
+
+statement ok
+CREATE TABLE tbl1 ( a int, b int);
+
+statement ok
+CREATE TABLE tbl2 (c int, d int);
+
+statement ok
+CREATE TABLE tbl3 (e int, f int);
+
+statement ok
+CREATE TABLE tbl4 (g int, h int);
+
+statement ok
+CREATE TEMP TABLE tmptbl (i int, j int);
+
+statement ok
+CREATE   VIEW  pubview AS SELECT * FROM tbl1 WHERE tbl1.a
+BETWEEN (SELECT d FROM tbl2 WHERE c = 1) AND (SELECT e FROM tbl3 WHERE f = 2)
+AND EXISTS (SELECT g FROM tbl4 LEFT JOIN tbl3 ON tbl4.h = tbl3.f);
+
+statement ok
+SELECT count(*) FROM pg_class where relname = 'pubview'
+AND relnamespace IN (SELECT OID FROM pg_namespace WHERE nspname = 'testviewschm2');
+
+statement ok
+CREATE   VIEW  mytempview AS SELECT * FROM tbl1 WHERE tbl1.a
+BETWEEN (SELECT d FROM tbl2 WHERE c = 1) AND (SELECT e FROM tbl3 WHERE f = 2)
+AND EXISTS (SELECT g FROM tbl4 LEFT JOIN tbl3 ON tbl4.h = tbl3.f)
+AND NOT EXISTS (SELECT g FROM tbl4 LEFT JOIN tmptbl ON tbl4.h = tmptbl.j);
+
+statement ok
+SELECT count(*) FROM pg_class where relname LIKE 'mytempview'
+And relnamespace IN (SELECT OID FROM pg_namespace WHERE nspname LIKE 'pg_temp%');
+
+statement ok
+CREATE VIEW mysecview1
+       AS SELECT * FROM tbl1 WHERE a = 0;
+
+statement ok
+CREATE VIEW mysecview2 WITH (security_barrier=true)
+       AS SELECT * FROM tbl1 WHERE a > 0;
+
+statement ok
+CREATE VIEW mysecview3 WITH (security_barrier=false)
+       AS SELECT * FROM tbl1 WHERE a < 0;
+
+statement ok
+CREATE VIEW mysecview4 WITH (security_barrier)
+       AS SELECT * FROM tbl1 WHERE a <> 0;
+
+statement ok
+CREATE VIEW mysecview5 WITH (security_barrier=100)	-- Error
+       AS SELECT * FROM tbl1 WHERE a > 100;
+
+statement error
+CREATE VIEW mysecview6 WITH (invalid_option)		-- Error
+       AS SELECT * FROM tbl1 WHERE a < 100;
+
+statement ok
+CREATE VIEW mysecview7 WITH (security_invoker=true)
+       AS SELECT * FROM tbl1 WHERE a = 100;
+
+statement ok
+CREATE VIEW mysecview8 WITH (security_invoker=false, security_barrier=true)
+       AS SELECT * FROM tbl1 WHERE a > 100;
+
+statement ok
+CREATE VIEW mysecview9 WITH (security_invoker)
+       AS SELECT * FROM tbl1 WHERE a < 100;
+
+statement ok
+CREATE VIEW mysecview10 WITH (security_invoker=100)	-- Error
+       AS SELECT * FROM tbl1 WHERE a <> 100;
+
+query TTT rowsort
+SELECT relname, relkind, reloptions FROM pg_class
+       WHERE oid in ('mysecview1'::regclass, 'mysecview2'::regclass,
+                     'mysecview3'::regclass, 'mysecview4'::regclass,
+                     'mysecview7'::regclass, 'mysecview8'::regclass,
+                     'mysecview9'::regclass)
+       ORDER BY relname;
+----
+mysecview1	v	
+mysecview2	v	{security_barrier=true}
+mysecview3	v	{security_barrier=false}
+mysecview4	v	{security_barrier=true}
+mysecview7	v	{security_invoker=true}
+mysecview8	v	{security_invoker=false,security_barrier=true}
+mysecview9	v	{security_invoker=true}
+
+statement ok
+CREATE OR REPLACE VIEW mysecview1
+       AS SELECT * FROM tbl1 WHERE a = 256;
+
+statement ok
+CREATE OR REPLACE VIEW mysecview2
+       AS SELECT * FROM tbl1 WHERE a > 256;
+
+statement ok
+CREATE OR REPLACE VIEW mysecview3 WITH (security_barrier=true)
+       AS SELECT * FROM tbl1 WHERE a < 256;
+
+statement ok
+CREATE OR REPLACE VIEW mysecview4 WITH (security_barrier=false)
+       AS SELECT * FROM tbl1 WHERE a <> 256;
+
+statement ok
+CREATE OR REPLACE VIEW mysecview7
+       AS SELECT * FROM tbl1 WHERE a > 256;
+
+statement ok
+CREATE OR REPLACE VIEW mysecview8 WITH (security_invoker=true)
+       AS SELECT * FROM tbl1 WHERE a < 256;
+
+statement ok
+CREATE OR REPLACE VIEW mysecview9 WITH (security_invoker=false, security_barrier=true)
+       AS SELECT * FROM tbl1 WHERE a <> 256;
+
+query TTT rowsort
+SELECT relname, relkind, reloptions FROM pg_class
+       WHERE oid in ('mysecview1'::regclass, 'mysecview2'::regclass,
+                     'mysecview3'::regclass, 'mysecview4'::regclass,
+                     'mysecview7'::regclass, 'mysecview8'::regclass,
+                     'mysecview9'::regclass)
+       ORDER BY relname;
+----
+mysecview1	v	
+mysecview2	v	{security_barrier=true}
+mysecview3	v	{security_barrier=false}
+mysecview4	v	{security_barrier=true}
+mysecview7	v	{security_invoker=true}
+mysecview8	v	{security_invoker=false,security_barrier=true}
+mysecview9	v	{security_invoker=true}
+
+statement ok
+CREATE VIEW unspecified_types AS
+  SELECT 42 as i, 42.5 as num, 'foo' as u, 'foo'::unknown as u2, null as n;
+
+statement ok
+\d+ unspecified_types
+SELECT * FROM unspecified_types;
+
+statement ok
+CREATE VIEW tt1 AS
+  SELECT * FROM (
+    VALUES
+       ('abc'::varchar(3), '0123456789', 42, 'abcd'::varchar(4)),
+       ('0123456789', 'abc'::varchar(3), 42.12, 'abc'::varchar(4))
+  ) vv(a,b,c,d);
+
+statement ok
+\d+ tt1
+SELECT * FROM tt1;
+
+query T rowsort
+SELECT a::varchar(3) FROM tt1;
+----
+abc
+012
+
+statement ok
+DROP VIEW tt1;
+
+statement ok
+CREATE TABLE tt1 (f1 int, f2 int, f3 text);
+
+statement ok
+CREATE TABLE tx1 (x1 int, x2 int, x3 text);
+
+statement ok
+CREATE TABLE temp_view_test.tt1 (y1 int, f2 int, f3 text);
+
+statement ok
+CREATE VIEW aliased_view_1 AS
+  select * from tt1
+    where exists (select 1 from tx1 where tt1.f1 = tx1.x1);
+
+statement ok
+CREATE VIEW aliased_view_2 AS
+  select * from tt1 a1
+    where exists (select 1 from tx1 where a1.f1 = tx1.x1);
+
+statement ok
+CREATE VIEW aliased_view_3 AS
+  select * from tt1
+    where exists (select 1 from tx1 a2 where tt1.f1 = a2.x1);
+
+statement ok
+CREATE VIEW aliased_view_4 AS
+  select * from temp_view_test.tt1
+    where exists (select 1 from tt1 where temp_view_test.tt1.y1 = tt1.f1);
+
+statement ok
+\d+ aliased_view_1
+\d+ aliased_view_2
+\d+ aliased_view_3
+\d+ aliased_view_4
+ALTER TABLE tx1 RENAME TO a1;
+
+statement ok
+\d+ aliased_view_1
+\d+ aliased_view_2
+\d+ aliased_view_3
+\d+ aliased_view_4
+ALTER TABLE tt1 RENAME TO a2;
+
+statement ok
+\d+ aliased_view_1
+\d+ aliased_view_2
+\d+ aliased_view_3
+\d+ aliased_view_4
+ALTER TABLE a1 RENAME TO tt1;
+
+statement ok
+\d+ aliased_view_1
+\d+ aliased_view_2
+\d+ aliased_view_3
+\d+ aliased_view_4
+ALTER TABLE a2 RENAME TO tx1;
+
+statement ok
+ALTER TABLE tx1 SET SCHEMA temp_view_test;
+
+statement ok
+\d+ aliased_view_1
+\d+ aliased_view_2
+\d+ aliased_view_3
+\d+ aliased_view_4
+ALTER TABLE temp_view_test.tt1 RENAME TO tmp1;
+
+statement ok
+ALTER TABLE temp_view_test.tmp1 SET SCHEMA testviewschm2;
+
+statement ok
+ALTER TABLE tmp1 RENAME TO tx1;
+
+statement ok
+\d+ aliased_view_1
+\d+ aliased_view_2
+\d+ aliased_view_3
+\d+ aliased_view_4
+create view aliased_order_by as
+select x1 as x2, x2 as x1, x3 from tt1
+  order by x2;  -- this is interpreted per SQL92, so really ordering by x1
+\d+ aliased_order_by
+alter view aliased_order_by rename column x1 to x0;
+
+statement ok
+\d+ aliased_order_by
+alter view aliased_order_by rename column x3 to x1;
+
+statement ok
+\d+ aliased_order_by
+create view view_of_joins as
+select * from
+  (select * from (tbl1 cross join tbl2) same) ss,
+  (tbl3 cross join tbl4) same;
+
+statement ok
+\d+ view_of_joins
+create table tbl1a (a int, c int);
+
+statement ok
+create view view_of_joins_2a as select * from tbl1 join tbl1a using (a);
+
+statement ok
+create view view_of_joins_2b as select * from tbl1 join tbl1a using (a) as x;
+
+statement ok
+create view view_of_joins_2c as select * from (tbl1 join tbl1a using (a)) as y;
+
+statement ok
+create view view_of_joins_2d as select * from (tbl1 join tbl1a using (a) as x) as y;
+
+statement ok
+select pg_get_viewdef('view_of_joins_2a', true);
+
+query T rowsort
+select pg_get_viewdef('view_of_joins_2b', true);
+----
+SELECT tbl1.a,                +
+tbl1.b,                    +
+tbl1a.c                    +
+FROM tbl1                   +
+JOIN tbl1a USING (a) AS x;
+
+query T rowsort
+select pg_get_viewdef('view_of_joins_2c', true);
+----
+SELECT y.a,                 +
+y.b,                     +
+y.c                      +
+FROM (tbl1                +
+JOIN tbl1a USING (a)) y;
+
+query T rowsort
+select pg_get_viewdef('view_of_joins_2d', true);
+----
+SELECT y.a,                      +
+y.b,                          +
+y.c                           +
+FROM (tbl1                     +
+JOIN tbl1a USING (a) AS x) y;
+
+statement ok
+create table tt2 (a int, b int, c int);
+
+statement ok
+create table tt3 (ax int8, b int2, c numeric);
+
+statement ok
+create table tt4 (ay int, b int, q int);
+
+statement ok
+create view v1 as select * from tt2 natural join tt3;
+
+statement ok
+create view v1a as select * from (tt2 natural join tt3) j;
+
+statement ok
+create view v2 as select * from tt2 join tt3 using (b,c) join tt4 using (b);
+
+statement ok
+create view v2a as select * from (tt2 join tt3 using (b,c) join tt4 using (b)) j;
+
+statement ok
+create view v3 as select * from tt2 join tt3 using (b,c) full join tt4 using (b);
+
+statement ok
+select pg_get_viewdef('v1', true);
+
+query T rowsort
+select pg_get_viewdef('v1a', true);
+----
+SELECT j.b,                  +
+j.c,                      +
+j.a,                      +
+j.ax                      +
+FROM (tt2                  +
+JOIN tt3 USING (b, c)) j;
+
+query T rowsort
+select pg_get_viewdef('v2', true);
+----
+SELECT tt2.b,            +
+tt3.c,                +
+tt2.a,                +
+tt3.ax,               +
+tt4.ay,               +
+tt4.q                 +
+FROM tt2               +
+JOIN tt3 USING (b, c)+
+JOIN tt4 USING (b);
+
+query T rowsort
+select pg_get_viewdef('v2a', true);
+----
+SELECT j.b,               +
+j.c,                   +
+j.a,                   +
+j.ax,                  +
+j.ay,                  +
+j.q                    +
+FROM (tt2               +
+JOIN tt3 USING (b, c) +
+JOIN tt4 USING (b)) j;
+
+query T rowsort
+select pg_get_viewdef('v3', true);
+----
+SELECT b,                   +
+tt3.c,                   +
+tt2.a,                   +
+tt3.ax,                  +
+tt4.ay,                  +
+tt4.q                    +
+FROM tt2                  +
+JOIN tt3 USING (b, c)   +
+FULL JOIN tt4 USING (b);
+
+statement ok
+alter table tt2 add column d int;
+
+statement ok
+alter table tt2 add column e int;
+
+statement ok
+select pg_get_viewdef('v1', true);
+
+query T rowsort
+select pg_get_viewdef('v1a', true);
+----
+SELECT j.b,                  +
+j.c,                      +
+j.a,                      +
+j.ax                      +
+FROM (tt2                  +
+JOIN tt3 USING (b, c)) j;
+
+query T rowsort
+select pg_get_viewdef('v2', true);
+----
+SELECT tt2.b,            +
+tt3.c,                +
+tt2.a,                +
+tt3.ax,               +
+tt4.ay,               +
+tt4.q                 +
+FROM tt2               +
+JOIN tt3 USING (b, c)+
+JOIN tt4 USING (b);
+
+query T rowsort
+select pg_get_viewdef('v2a', true);
+----
+SELECT j.b,               +
+j.c,                   +
+j.a,                   +
+j.ax,                  +
+j.ay,                  +
+j.q                    +
+FROM (tt2               +
+JOIN tt3 USING (b, c) +
+JOIN tt4 USING (b)) j;
+
+query T rowsort
+select pg_get_viewdef('v3', true);
+----
+SELECT b,                   +
+tt3.c,                   +
+tt2.a,                   +
+tt3.ax,                  +
+tt4.ay,                  +
+tt4.q                    +
+FROM tt2                  +
+JOIN tt3 USING (b, c)   +
+FULL JOIN tt4 USING (b);
+
+statement ok
+alter table tt3 rename c to d;
+
+statement ok
+select pg_get_viewdef('v1', true);
+
+query T rowsort
+select pg_get_viewdef('v1a', true);
+----
+SELECT j.b,                  +
+j.c,                      +
+j.a,                      +
+j.ax                      +
+FROM (tt2                  +
+JOIN tt3 USING (b, c)) j;
+
+query T rowsort
+select pg_get_viewdef('v2', true);
+----
+SELECT tt2.b,            +
+tt3.c,                +
+tt2.a,                +
+tt3.ax,               +
+tt4.ay,               +
+tt4.q                 +
+FROM tt2               +
+JOIN tt3 USING (b, c)+
+JOIN tt4 USING (b);
+
+query T rowsort
+select pg_get_viewdef('v2a', true);
+----
+SELECT j.b,               +
+j.c,                   +
+j.a,                   +
+j.ax,                  +
+j.ay,                  +
+j.q                    +
+FROM (tt2               +
+JOIN tt3 USING (b, c) +
+JOIN tt4 USING (b)) j;
+
+query T rowsort
+select pg_get_viewdef('v3', true);
+----
+SELECT b,                   +
+tt3.c,                   +
+tt2.a,                   +
+tt3.ax,                  +
+tt4.ay,                  +
+tt4.q                    +
+FROM tt2                  +
+JOIN tt3 USING (b, c)   +
+FULL JOIN tt4 USING (b);
+
+statement ok
+alter table tt3 add column c int;
+
+statement ok
+alter table tt3 add column e int;
+
+statement ok
+select pg_get_viewdef('v1', true);
+
+query T rowsort
+select pg_get_viewdef('v1a', true);
+----
+SELECT j.b,                  +
+j.c,                      +
+j.a,                      +
+j.ax                      +
+FROM (tt2                  +
+JOIN tt3 USING (b, c)) j;
+
+query T rowsort
+select pg_get_viewdef('v2', true);
+----
+SELECT tt2.b,            +
+tt3.c,                +
+tt2.a,                +
+tt3.ax,               +
+tt4.ay,               +
+tt4.q                 +
+FROM tt2               +
+JOIN tt3 USING (b, c)+
+JOIN tt4 USING (b);
+
+query T rowsort
+select pg_get_viewdef('v2a', true);
+----
+SELECT j.b,               +
+j.c,                   +
+j.a,                   +
+j.ax,                  +
+j.ay,                  +
+j.q                    +
+FROM (tt2               +
+JOIN tt3 USING (b, c) +
+JOIN tt4 USING (b)) j;
+
+query T rowsort
+select pg_get_viewdef('v3', true);
+----
+SELECT b,                   +
+tt3.c,                   +
+tt2.a,                   +
+tt3.ax,                  +
+tt4.ay,                  +
+tt4.q                    +
+FROM tt2                  +
+JOIN tt3 USING (b, c)   +
+FULL JOIN tt4 USING (b);
+
+statement ok
+alter table tt2 drop column d;
+
+statement ok
+select pg_get_viewdef('v1', true);
+
+query T rowsort
+select pg_get_viewdef('v1a', true);
+----
+SELECT j.b,                  +
+j.c,                      +
+j.a,                      +
+j.ax                      +
+FROM (tt2                  +
+JOIN tt3 USING (b, c)) j;
+
+query T rowsort
+select pg_get_viewdef('v2', true);
+----
+SELECT tt2.b,            +
+tt3.c,                +
+tt2.a,                +
+tt3.ax,               +
+tt4.ay,               +
+tt4.q                 +
+FROM tt2               +
+JOIN tt3 USING (b, c)+
+JOIN tt4 USING (b);
+
+query T rowsort
+select pg_get_viewdef('v2a', true);
+----
+SELECT j.b,               +
+j.c,                   +
+j.a,                   +
+j.ax,                  +
+j.ay,                  +
+j.q                    +
+FROM (tt2               +
+JOIN tt3 USING (b, c) +
+JOIN tt4 USING (b)) j;
+
+query T rowsort
+select pg_get_viewdef('v3', true);
+----
+SELECT b,                   +
+tt3.c,                   +
+tt2.a,                   +
+tt3.ax,                  +
+tt4.ay,                  +
+tt4.q                    +
+FROM tt2                  +
+JOIN tt3 USING (b, c)   +
+FULL JOIN tt4 USING (b);
+
+statement ok
+create table tt5 (a int, b int);
+
+statement ok
+create table tt6 (c int, d int);
+
+statement ok
+create view vv1 as select * from (tt5 cross join tt6) j(aa,bb,cc,dd);
+
+statement ok
+select pg_get_viewdef('vv1', true);
+
+statement ok
+alter table tt5 add column c int;
+
+statement ok
+select pg_get_viewdef('vv1', true);
+
+statement ok
+alter table tt5 add column cc int;
+
+statement ok
+select pg_get_viewdef('vv1', true);
+
+statement ok
+alter table tt5 drop column c;
+
+statement ok
+select pg_get_viewdef('vv1', true);
+
+statement ok
+create view v4 as select * from v1;
+
+statement ok
+alter view v1 rename column a to x;
+
+statement ok
+select pg_get_viewdef('v1', true);
+
+query T rowsort
+select pg_get_viewdef('v4', true);
+----
+SELECT b,    +
+c,        +
+x AS a,   +
+ax        +
+FROM v1;
+
+statement ok
+create table tt7 (x int, xx int, y int);
+
+statement ok
+alter table tt7 drop column xx;
+
+statement ok
+create table tt8 (x int, z int);
+
+statement ok
+create view vv2 as
+select * from (values(1,2,3,4,5)) v(a,b,c,d,e)
+union all
+select * from tt7 full join tt8 using (x), tt8 tt8x;
+
+statement ok
+select pg_get_viewdef('vv2', true);
+
+statement ok
+create view vv3 as
+select * from (values(1,2,3,4,5,6)) v(a,b,c,x,e,f)
+union all
+select * from
+  tt7 full join tt8 using (x),
+  tt7 tt7x full join tt8 tt8x using (x);
+
+query T rowsort
+select pg_get_viewdef('vv3', true);
+----
+SELECT v.a,                                       +
+v.b,                                           +
+v.c,                                           +
+v.x,                                           +
+v.e,                                           +
+v.f                                            +
+FROM ( VALUES (1,2,3,4,5,6)) v(a, b, c, x, e, f)+
+UNION ALL                                          +
+SELECT x AS a,                                    +
+tt7.y AS b,                                    +
+tt8.z AS c,                                    +
+x_1 AS x,                                      +
+tt7x.y AS e,                                   +
+tt8x.z AS f                                    +
+FROM tt7                                        +
+FULL JOIN tt8 USING (x),                      +
+tt7 tt7x(x_1, y, z)                            +
+FULL JOIN tt8 tt8x(x_1, z, z2) USING (x_1);
+
+statement ok
+create view vv4 as
+select * from (values(1,2,3,4,5,6,7)) v(a,b,c,x,e,f,g)
+union all
+select * from
+  tt7 full join tt8 using (x),
+  tt7 tt7x full join tt8 tt8x using (x) full join tt8 tt8y using (x);
+
+query T rowsort
+select pg_get_viewdef('vv4', true);
+----
+SELECT v.a,                                            +
+v.b,                                                +
+v.c,                                                +
+v.x,                                                +
+v.e,                                                +
+v.f,                                                +
+v.g                                                 +
+FROM ( VALUES (1,2,3,4,5,6,7)) v(a, b, c, x, e, f, g)+
+UNION ALL                                               +
+SELECT x AS a,                                         +
+tt7.y AS b,                                         +
+tt8.z AS c,                                         +
+x_1 AS x,                                           +
+tt7x.y AS e,                                        +
+tt8x.z AS f,                                        +
+tt8y.z AS g                                         +
+FROM tt7                                             +
+FULL JOIN tt8 USING (x),                           +
+tt7 tt7x(x_1, y, z)                                 +
+FULL JOIN tt8 tt8x(x_1, z, z2) USING (x_1)         +
+FULL JOIN tt8 tt8y(x_1, z, z2) USING (x_1);
+
+statement ok
+alter table tt7 add column zz int;
+
+statement ok
+alter table tt7 add column z int;
+
+statement ok
+alter table tt7 drop column zz;
+
+statement ok
+alter table tt8 add column z2 int;
+
+statement ok
+select pg_get_viewdef('vv2', true);
+
+query T rowsort
+select pg_get_viewdef('vv3', true);
+----
+SELECT v.a,                                       +
+v.b,                                           +
+v.c,                                           +
+v.x,                                           +
+v.e,                                           +
+v.f                                            +
+FROM ( VALUES (1,2,3,4,5,6)) v(a, b, c, x, e, f)+
+UNION ALL                                          +
+SELECT x AS a,                                    +
+tt7.y AS b,                                    +
+tt8.z AS c,                                    +
+x_1 AS x,                                      +
+tt7x.y AS e,                                   +
+tt8x.z AS f                                    +
+FROM tt7                                        +
+FULL JOIN tt8 USING (x),                      +
+tt7 tt7x(x_1, y, z)                            +
+FULL JOIN tt8 tt8x(x_1, z, z2) USING (x_1);
+
+query T rowsort
+select pg_get_viewdef('vv4', true);
+----
+SELECT v.a,                                            +
+v.b,                                                +
+v.c,                                                +
+v.x,                                                +
+v.e,                                                +
+v.f,                                                +
+v.g                                                 +
+FROM ( VALUES (1,2,3,4,5,6,7)) v(a, b, c, x, e, f, g)+
+UNION ALL                                               +
+SELECT x AS a,                                         +
+tt7.y AS b,                                         +
+tt8.z AS c,                                         +
+x_1 AS x,                                           +
+tt7x.y AS e,                                        +
+tt8x.z AS f,                                        +
+tt8y.z AS g                                         +
+FROM tt7                                             +
+FULL JOIN tt8 USING (x),                           +
+tt7 tt7x(x_1, y, z)                                 +
+FULL JOIN tt8 tt8x(x_1, z, z2) USING (x_1)         +
+FULL JOIN tt8 tt8y(x_1, z, z2) USING (x_1);
+
+statement ok
+create table tt7a (x date, xx int, y int);
+
+statement ok
+alter table tt7a drop column xx;
+
+statement ok
+create table tt8a (x timestamptz, z int);
+
+statement ok
+create view vv2a as
+select * from (values(now(),2,3,now(),5)) v(a,b,c,d,e)
+union all
+select * from tt7a left join tt8a using (x), tt8a tt8ax;
+
+statement ok
+select pg_get_viewdef('vv2a', true);
+
+statement ok
+create table tt9 (x int, xx int, y int);
+
+statement ok
+create table tt10 (x int, z int);
+
+statement ok
+create view vv5 as select x,y,z from tt9 join tt10 using(x);
+
+statement ok
+select pg_get_viewdef('vv5', true);
+
+statement ok
+alter table tt9 drop column xx;
+
+statement ok
+select pg_get_viewdef('vv5', true);
+
+statement ok
+create table tt11 (x int, y int);
+
+statement ok
+create table tt12 (x int, z int);
+
+statement ok
+create table tt13 (z int, q int);
+
+statement ok
+create view vv6 as select x,y,z,q from
+  (tt11 join tt12 using(x)) join tt13 using(z);
+
+statement ok
+select pg_get_viewdef('vv6', true);
+
+statement ok
+alter table tt11 add column z int;
+
+statement ok
+select pg_get_viewdef('vv6', true);
+
+statement ok
+create table tt14t (f1 text, f2 text, f3 text, f4 text);
+
+statement ok
+insert into tt14t values('foo', 'bar', 'baz', '42');
+
+statement ok
+alter table tt14t drop column f2;
+
+statement ok
+$$
+declare
+    rec1 record;
+
+statement ok
+begin
+    for rec1 in select * from tt14t
+    loop
+        return next rec1;
+
+statement ok
+end loop;
+
+statement ok
+$$
+language plpgsql;
+
+statement ok
+create view tt14v as select t.* from tt14f() t;
+
+statement ok
+select pg_get_viewdef('tt14v', true);
+
+statement error
+select * from tt14v;
+
+statement ok
+alter table tt14t drop column f3;  -- fail, view has explicit reference to f3
+delete from pg_depend where
+  objid = (select oid from pg_rewrite
+           where ev_class = 'tt14v'::regclass and rulename = '_RETURN')
+  and refobjsubid = 3
+returning pg_describe_object(classid, objid, objsubid) as obj,
+          pg_describe_object(refclassid, refobjid, refobjsubid) as ref,
+          deptype;
+
+statement ok
+alter table tt14t drop column f3;
+
+statement ok
+select pg_get_viewdef('tt14v', true);
+
+statement ok
+explain (verbose, costs off) select * from tt14v;
+
+query TT rowsort
+select f1, f4 from tt14v;
+----
+foo	42
+
+statement error
+select * from tt14v;
+
+statement ok
+alter table tt14t alter column f4 type integer using f4::integer;  -- fail
+delete from pg_depend where
+  objid = (select oid from pg_rewrite
+           where ev_class = 'tt14v'::regclass and rulename = '_RETURN')
+  and refobjsubid = 4
+returning pg_describe_object(classid, objid, objsubid) as obj,
+          pg_describe_object(refclassid, refobjid, refobjsubid) as ref,
+          deptype;
+
+statement ok
+alter table tt14t alter column f4 type integer using f4::integer;
+
+statement ok
+select pg_get_viewdef('tt14v', true);
+
+query TT rowsort
+select f1, f3 from tt14v;
+----
+foo	baz
+
+statement error
+select * from tt14v;
+
+statement ok
+drop view tt14v;
+
+statement ok
+create view tt14v as select t.f1, t.f4 from tt14f() t;
+
+statement ok
+select pg_get_viewdef('tt14v', true);
+
+statement error
+select * from tt14v;
+
+statement ok
+alter table tt14t drop column f3;  -- ok
+select pg_get_viewdef('tt14v', true);
+
+statement ok
+explain (verbose, costs off) select * from tt14v;
+
+statement error
+select * from tt14v;
+
+statement ok
+create view tt15v as select row(i)::nestedcomposite from int8_tbl i;
+
+statement ok
+select * from tt15v;
+
+query T rowsort
+select pg_get_viewdef('tt15v', true);
+----
+SELECT ROW(i.*::int8_tbl)::nestedcomposite AS "row"+
+FROM int8_tbl i;
+
+query T rowsort
+select row(i.*::int8_tbl)::nestedcomposite from int8_tbl i;
+----
+("(123,456)")
+("(123,4567890123456789)")
+("(4567890123456789,123)")
+("(4567890123456789,4567890123456789)")
+("(4567890123456789,-4567890123456789)")
+
+statement ok
+create view tt16v as select * from int8_tbl i, lateral(values(i)) ss;
+
+statement ok
+select * from tt16v;
+
+query T rowsort
+select pg_get_viewdef('tt16v', true);
+----
+SELECT i.q1,                            +
+i.q2,                                +
+ss.column1                           +
+FROM int8_tbl i,                      +
+LATERAL ( VALUES (i.*::int8_tbl)) ss;
+
+query TTT rowsort
+select * from int8_tbl i, lateral(values(i.*::int8_tbl)) ss;
+----
+123	456	(123,456)
+123	4567890123456789	(123,4567890123456789)
+4567890123456789	123	(4567890123456789,123)
+4567890123456789	4567890123456789	(4567890123456789,4567890123456789)
+4567890123456789	-4567890123456789	(4567890123456789,-4567890123456789)
+
+statement ok
+create view tt17v as select * from int8_tbl i where i in (values(i));
+
+statement ok
+select * from tt17v;
+
+query T rowsort
+select pg_get_viewdef('tt17v', true);
+----
+SELECT q1,                                +
+q2                                     +
+FROM int8_tbl i                         +
+WHERE (i.* IN ( VALUES (i.*::int8_tbl)));
+
+query TT rowsort
+select * from int8_tbl i where i.* in (values(i.*::int8_tbl));
+----
+123	456
+123	4567890123456789
+4567890123456789	123
+4567890123456789	4567890123456789
+4567890123456789	-4567890123456789
+
+statement ok
+create table tt15v_log(o tt15v, n tt15v, incr bool);
+
+statement ok
+insert into tt15v_log values(old, new, row(old,old) < row(new,new));
+
+statement ok
+\d+ tt15v
+create view tt18v as
+  select * from int8_tbl xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxy
+  union all
+  select * from int8_tbl xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxz;
+
+statement ok
+select pg_get_viewdef('tt18v', true);
+
+statement ok
+explain (costs off) select * from tt18v;
+
+query T rowsort
+select 'foo'::text = any(array['abc','def','foo']::text[]);
+----
+t
+
+statement ok
+select 'foo'::text = any((select array['abc','def','foo']::text[]));  -- fail
+select 'foo'::text = any((select array['abc','def','foo']::text[])::text[]);
+
+statement ok
+create view tt19v as
+select 'foo'::text = any(array['abc','def','foo']::text[]) c1,
+       'foo'::text = any((select array['abc','def','foo']::text[])::text[]) c2;
+
+statement ok
+select pg_get_viewdef('tt19v', true);
+
+statement ok
+create view tt20v as
+select * from
+  coalesce(1,2) as c,
+  collation for ('x'::text) col,
+  current_date as d,
+  localtimestamp(3) as t,
+  cast(1+2 as int4) as i4,
+  cast(1+2 as int8) as i8;
+
+statement ok
+select pg_get_viewdef('tt20v', true);
+
+statement ok
+create view tt201v as
+select
+  ('2022-12-01'::date + '1 day'::interval) at time zone 'UTC' as atz,
+  extract(day from now()) as extr,
+  (now(), '1 day'::interval) overlaps
+    (current_timestamp(2), '1 day'::interval) as o,
+  'foo' is normalized isn,
+  'foo' is nfkc normalized isnn,
+  normalize('foo') as n,
+  normalize('foo', nfkd) as nfkd,
+  overlay('foo' placing 'bar' from 2) as ovl,
+  overlay('foo' placing 'bar' from 2 for 3) as ovl2,
+  position('foo' in 'foobar') as p,
+  substring('foo' from 2 for 3) as s,
+  substring('foo' similar 'f' escape '#') as ss,
+  substring('foo' from 'oo') as ssf,  -- historically-permitted abuse
+  trim(' ' from ' foo ') as bt,
+  trim(leading ' ' from ' foo ') as lt,
+  trim(trailing ' foo ') as rt,
+  trim(E'\\000'::bytea from E'\\000Tom\\000'::bytea) as btb,
+  trim(leading E'\\000'::bytea from E'\\000Tom\\000'::bytea) as ltb,
+  trim(trailing E'\\000'::bytea from E'\\000Tom\\000'::bytea) as rtb,
+  CURRENT_DATE as cd,
+  (select * from CURRENT_DATE) as cd2,
+  CURRENT_TIME as ct,
+  (select * from CURRENT_TIME) as ct2,
+  CURRENT_TIME (1) as ct3,
+  (select * from CURRENT_TIME (1)) as ct4,
+  CURRENT_TIMESTAMP as ct5,
+  (select * from CURRENT_TIMESTAMP) as ct6,
+  CURRENT_TIMESTAMP (1) as ct7,
+  (select * from CURRENT_TIMESTAMP (1)) as ct8,
+  LOCALTIME as lt1,
+  (select * from LOCALTIME) as lt2,
+  LOCALTIME (1) as lt3,
+  (select * from LOCALTIME (1)) as lt4,
+  LOCALTIMESTAMP as lt5,
+  (select * from LOCALTIMESTAMP) as lt6,
+  LOCALTIMESTAMP (1) as lt7,
+  (select * from LOCALTIMESTAMP (1)) as lt8,
+  CURRENT_CATALOG as ca,
+  (select * from CURRENT_CATALOG) as ca2,
+  CURRENT_ROLE as cr,
+  (select * from CURRENT_ROLE) as cr2,
+  CURRENT_SCHEMA as cs,
+  (select * from CURRENT_SCHEMA) as cs2,
+  CURRENT_USER as cu,
+  (select * from CURRENT_USER) as cu2,
+  USER as us,
+  (select * from USER) as us2,
+  SESSION_USER seu,
+  (select * from SESSION_USER) as seu2,
+  SYSTEM_USER as su,
+  (select * from SYSTEM_USER) as su2;
+
+statement ok
+select pg_get_viewdef('tt201v', true);
+
+statement ok
+create view tt21v as
+select * from tt5 natural inner join tt6;
+
+statement ok
+select pg_get_viewdef('tt21v', true);
+
+statement ok
+create view tt22v as
+select * from tt5 natural left join tt6;
+
+statement ok
+select pg_get_viewdef('tt22v', true);
+
+statement ok
+create view tt23v (col_a, col_b) as
+select q1 as other_name1, q2 as other_name2 from int8_tbl
+union
+select 42, 43;
+
+statement ok
+select pg_get_viewdef('tt23v', true);
+
+query T rowsort
+select pg_get_ruledef(oid, true) from pg_rewrite
+  where ev_class = 'tt23v'::regclass and ev_type = '1';
+----
+CREATE RULE "_RETURN" AS                                       +
+ON SELECT TO tt23v DO INSTEAD  SELECT int8_tbl.q1 AS col_a,+
+int8_tbl.q2 AS col_b                                       +
+FROM int8_tbl                                               +
+UNION                                                          +
+SELECT 42 AS col_a,                                           +
+43 AS col_b;
+
+statement ok
+create view tt24v as
+with cte as materialized (select r from (values(1,2),(3,4)) r)
+select (r).column2 as col_a, (rr).column2 as col_b from
+  cte join (select rr from (values(1,7),(3,8)) rr limit 2) ss
+  on (r).column1 = (rr).column1;
+
+statement ok
+select pg_get_viewdef('tt24v', true);
+
+statement ok
+create view tt25v as
+with cte as materialized (select pg_get_keywords() k)
+select (k).word from cte;
+
+statement ok
+select pg_get_viewdef('tt25v', true);
+
+statement ok
+explain (verbose, costs off)
+select * from tt24v;
+
+statement ok
+explain (verbose, costs off)
+select (r).column2 from (select r from (values(1,2),(3,4)) r limit 1) ss;
+
+statement ok
+create view tt26v as
+select x + y + z as c1,
+       (x * y) + z as c2,
+       x + (y * z) as c3,
+       (x + y) * z as c4,
+       x * (y + z) as c5,
+       x + (y + z) as c6,
+       x + (y # z) as c7,
+       (x > y) AND (y > z OR x > z) as c8,
+       (x > y) OR (y > z AND NOT (x > z)) as c9,
+       (x,y) <> ALL (values(1,2),(3,4)) as c10,
+       (x,y) <= ANY (values(1,2),(3,4)) as c11
+from (values(1,2,3)) v(x,y,z);
+
+statement ok
+select pg_get_viewdef('tt26v', true);
+
+statement ok
+create table tt27v_tbl (a int);
+
+statement ok
+create view tt27v as select a from tt27v_tbl;
+
+statement ok
+set restrict_nonsystem_relation_kind to 'view';
+
+statement ok
+select a from tt27v where a > 0; -- Error
+insert into tt27v values (1); -- Error
+select viewname from pg_views where viewname = 'tt27v'; -- Ok to access a system view.
+reset restrict_nonsystem_relation_kind;
+
+statement ok
+DROP SCHEMA temp_view_test CASCADE;
+
+statement ok
+DROP SCHEMA testviewschm2 CASCADE;

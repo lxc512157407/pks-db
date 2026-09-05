@@ -1,0 +1,494 @@
+# Converted from PostgreSQL regress: boolean.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+query T rowsort
+SELECT 1 AS one;
+----
+1
+
+query T rowsort
+SELECT true AS true;
+----
+t
+
+query T rowsort
+SELECT false AS false;
+----
+f
+
+query T rowsort
+SELECT bool 't' AS true;
+----
+t
+
+query T rowsort
+SELECT bool '   f           ' AS false;
+----
+f
+
+query T rowsort
+SELECT bool 'true' AS true;
+----
+t
+
+statement error
+SELECT bool 'test' AS error;
+
+query T rowsort
+SELECT bool 'false' AS false;
+----
+f
+
+statement error
+SELECT bool 'foo' AS error;
+
+query T rowsort
+SELECT bool 'y' AS true;
+----
+t
+
+query T rowsort
+SELECT bool 'yes' AS true;
+----
+t
+
+statement error
+SELECT bool 'yeah' AS error;
+
+query T rowsort
+SELECT bool 'n' AS false;
+----
+f
+
+query T rowsort
+SELECT bool 'no' AS false;
+----
+f
+
+statement error
+SELECT bool 'nay' AS error;
+
+query T rowsort
+SELECT bool 'on' AS true;
+----
+t
+
+query T rowsort
+SELECT bool 'off' AS false;
+----
+f
+
+query T rowsort
+SELECT bool 'of' AS false;
+----
+f
+
+statement error
+SELECT bool 'o' AS error;
+
+statement error
+SELECT bool 'on_' AS error;
+
+statement error
+SELECT bool 'off_' AS error;
+
+query T rowsort
+SELECT bool '1' AS true;
+----
+t
+
+statement error
+SELECT bool '11' AS error;
+
+query T rowsort
+SELECT bool '0' AS false;
+----
+f
+
+statement error
+SELECT bool '000' AS error;
+
+statement error
+SELECT bool '' AS error;
+
+query T rowsort
+SELECT pg_input_is_valid('true', 'bool');
+----
+t
+
+query T rowsort
+SELECT pg_input_is_valid('asdf', 'bool');
+----
+f
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('junk', 'bool');
+----
+invalid input syntax for type boolean: "junk"			22P02
+
+query T rowsort
+SELECT bool 't' or bool 'f' AS true;
+----
+t
+
+query T rowsort
+SELECT bool 't' and bool 'f' AS false;
+----
+f
+
+query T rowsort
+SELECT not bool 'f' AS true;
+----
+t
+
+query T rowsort
+SELECT bool 't' = bool 'f' AS false;
+----
+f
+
+query T rowsort
+SELECT bool 't' <> bool 'f' AS true;
+----
+t
+
+query T rowsort
+SELECT bool 't' > bool 'f' AS true;
+----
+t
+
+query T rowsort
+SELECT bool 't' >= bool 'f' AS true;
+----
+t
+
+query T rowsort
+SELECT bool 'f' < bool 't' AS true;
+----
+t
+
+query T rowsort
+SELECT bool 'f' <= bool 't' AS true;
+----
+t
+
+query TT rowsort
+SELECT 'TrUe'::text::boolean AS true, 'fAlse'::text::boolean AS false;
+----
+t	f
+
+query TT rowsort
+SELECT '    true   '::text::boolean AS true,
+       '     FALSE'::text::boolean AS false;
+----
+t	f
+
+query TT rowsort
+SELECT true::boolean::text AS true, false::boolean::text AS false;
+----
+true	false
+
+statement ok
+SELECT '  tru e '::text::boolean AS invalid;    -- error
+SELECT ''::text::boolean AS invalid;            -- error
+CREATE TABLE BOOLTBL1 (f1 bool);
+
+statement ok
+INSERT INTO BOOLTBL1 (f1) VALUES (bool 't');
+
+statement ok
+INSERT INTO BOOLTBL1 (f1) VALUES (bool 'True');
+
+statement ok
+INSERT INTO BOOLTBL1 (f1) VALUES (bool 'true');
+
+statement ok
+SELECT BOOLTBL1.* FROM BOOLTBL1;
+
+query T rowsort
+SELECT BOOLTBL1.*
+   FROM BOOLTBL1
+   WHERE f1 = bool 'true';
+----
+t
+t
+t
+
+query T rowsort
+SELECT BOOLTBL1.*
+   FROM BOOLTBL1
+   WHERE f1 <> bool 'false';
+----
+t
+t
+t
+
+statement ok
+SELECT BOOLTBL1.*
+   FROM BOOLTBL1
+   WHERE booleq(bool 'false', f1);
+
+statement ok
+INSERT INTO BOOLTBL1 (f1) VALUES (bool 'f');
+
+statement ok
+SELECT BOOLTBL1.*
+   FROM BOOLTBL1
+   WHERE f1 = bool 'false';
+
+statement ok
+CREATE TABLE BOOLTBL2 (f1 bool);
+
+statement ok
+INSERT INTO BOOLTBL2 (f1) VALUES (bool 'f');
+
+statement ok
+INSERT INTO BOOLTBL2 (f1) VALUES (bool 'false');
+
+statement ok
+INSERT INTO BOOLTBL2 (f1) VALUES (bool 'False');
+
+statement ok
+INSERT INTO BOOLTBL2 (f1) VALUES (bool 'FALSE');
+
+statement ok
+INSERT INTO BOOLTBL2 (f1)
+   VALUES (bool 'XXX');
+
+query T rowsort
+SELECT BOOLTBL2.* FROM BOOLTBL2;
+----
+f
+f
+f
+f
+
+query TT rowsort
+SELECT BOOLTBL1.*, BOOLTBL2.*
+   FROM BOOLTBL1, BOOLTBL2
+   WHERE BOOLTBL2.f1 <> BOOLTBL1.f1;
+----
+t	f
+t	f
+t	f
+t	f
+t	f
+t	f
+t	f
+t	f
+t	f
+t	f
+t	f
+t	f
+
+query TT rowsort
+SELECT BOOLTBL1.*, BOOLTBL2.*
+   FROM BOOLTBL1, BOOLTBL2
+   WHERE boolne(BOOLTBL2.f1,BOOLTBL1.f1);
+----
+t	f
+t	f
+t	f
+t	f
+t	f
+t	f
+t	f
+t	f
+t	f
+t	f
+t	f
+t	f
+
+query TT rowsort
+SELECT BOOLTBL1.*, BOOLTBL2.*
+   FROM BOOLTBL1, BOOLTBL2
+   WHERE BOOLTBL2.f1 = BOOLTBL1.f1 and BOOLTBL1.f1 = bool 'false';
+----
+f	f
+f	f
+f	f
+f	f
+
+query TT rowsort
+SELECT BOOLTBL1.*, BOOLTBL2.*
+   FROM BOOLTBL1, BOOLTBL2
+   WHERE BOOLTBL2.f1 = BOOLTBL1.f1 or BOOLTBL1.f1 = bool 'true'
+   ORDER BY BOOLTBL1.f1, BOOLTBL2.f1;
+----
+f	f
+f	f
+f	f
+f	f
+t	f
+t	f
+t	f
+t	f
+t	f
+t	f
+t	f
+t	f
+t	f
+t	f
+t	f
+t	f
+
+query T rowsort
+SELECT f1
+   FROM BOOLTBL1
+   WHERE f1 IS TRUE;
+----
+t
+t
+t
+
+query T rowsort
+SELECT f1
+   FROM BOOLTBL1
+   WHERE f1 IS NOT FALSE;
+----
+t
+t
+t
+
+query T rowsort
+SELECT f1
+   FROM BOOLTBL1
+   WHERE f1 IS FALSE;
+----
+f
+
+query T rowsort
+SELECT f1
+   FROM BOOLTBL1
+   WHERE f1 IS NOT TRUE;
+----
+f
+
+statement ok
+SELECT f1
+   FROM BOOLTBL2
+   WHERE f1 IS TRUE;
+
+statement ok
+SELECT f1
+   FROM BOOLTBL2
+   WHERE f1 IS NOT FALSE;
+
+query T rowsort
+SELECT f1
+   FROM BOOLTBL2
+   WHERE f1 IS FALSE;
+----
+f
+f
+f
+f
+
+query T rowsort
+SELECT f1
+   FROM BOOLTBL2
+   WHERE f1 IS NOT TRUE;
+----
+f
+f
+f
+f
+
+statement ok
+CREATE TABLE BOOLTBL3 (d text, b bool, o int);
+
+statement ok
+INSERT INTO BOOLTBL3 (d, b, o) VALUES ('true', true, 1);
+
+statement ok
+INSERT INTO BOOLTBL3 (d, b, o) VALUES ('false', false, 2);
+
+statement ok
+INSERT INTO BOOLTBL3 (d, b, o) VALUES ('null', null, 3);
+
+statement ok
+SELECT
+    d,
+    b IS TRUE AS istrue,
+    b IS NOT TRUE AS isnottrue,
+    b IS FALSE AS isfalse,
+    b IS NOT FALSE AS isnotfalse,
+    b IS UNKNOWN AS isunknown,
+    b IS NOT UNKNOWN AS isnotunknown
+FROM booltbl3 ORDER BY o;
+
+statement ok
+CREATE TABLE booltbl4(isfalse bool, istrue bool, isnul bool);
+
+statement ok
+INSERT INTO booltbl4 VALUES (false, true, null);
+
+statement ok
+\pset null '(null)'
+SELECT istrue AND isnul AND istrue FROM booltbl4;
+
+query T rowsort
+SELECT istrue AND istrue AND isnul FROM booltbl4;
+----
+(null)
+
+query T rowsort
+SELECT isnul AND istrue AND istrue FROM booltbl4;
+----
+(null)
+
+query T rowsort
+SELECT isfalse AND isnul AND istrue FROM booltbl4;
+----
+f
+
+query T rowsort
+SELECT istrue AND isfalse AND isnul FROM booltbl4;
+----
+f
+
+query T rowsort
+SELECT isnul AND istrue AND isfalse FROM booltbl4;
+----
+f
+
+query T rowsort
+SELECT isfalse OR isnul OR isfalse FROM booltbl4;
+----
+(null)
+
+query T rowsort
+SELECT isfalse OR isfalse OR isnul FROM booltbl4;
+----
+(null)
+
+query T rowsort
+SELECT isnul OR isfalse OR isfalse FROM booltbl4;
+----
+(null)
+
+query T rowsort
+SELECT isfalse OR isnul OR istrue FROM booltbl4;
+----
+t
+
+query T rowsort
+SELECT istrue OR isfalse OR isnul FROM booltbl4;
+----
+t
+
+query T rowsort
+SELECT isnul OR istrue OR isfalse FROM booltbl4;
+----
+t
+
+statement ok
+DROP TABLE  BOOLTBL1;
+
+statement ok
+DROP TABLE  BOOLTBL2;
+
+statement ok
+DROP TABLE  BOOLTBL3;
+
+statement ok
+DROP TABLE  BOOLTBL4;

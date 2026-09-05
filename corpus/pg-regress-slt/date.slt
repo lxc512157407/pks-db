@@ -1,0 +1,967 @@
+# Converted from PostgreSQL regress: date.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TABLE DATE_TBL (f1 date);
+
+statement ok
+INSERT INTO DATE_TBL VALUES ('1957-04-09');
+
+statement ok
+INSERT INTO DATE_TBL VALUES ('1957-06-13');
+
+statement ok
+INSERT INTO DATE_TBL VALUES ('1996-02-28');
+
+statement ok
+INSERT INTO DATE_TBL VALUES ('1996-02-29');
+
+statement ok
+INSERT INTO DATE_TBL VALUES ('1996-03-01');
+
+statement ok
+INSERT INTO DATE_TBL VALUES ('1996-03-02');
+
+statement ok
+INSERT INTO DATE_TBL VALUES ('1997-02-28');
+
+statement ok
+INSERT INTO DATE_TBL VALUES ('1997-02-29');
+
+statement ok
+INSERT INTO DATE_TBL VALUES ('1997-03-01');
+
+statement ok
+INSERT INTO DATE_TBL VALUES ('1997-03-02');
+
+statement ok
+INSERT INTO DATE_TBL VALUES ('2000-04-01');
+
+statement ok
+INSERT INTO DATE_TBL VALUES ('2000-04-02');
+
+statement ok
+INSERT INTO DATE_TBL VALUES ('2000-04-03');
+
+statement ok
+INSERT INTO DATE_TBL VALUES ('2038-04-08');
+
+statement ok
+INSERT INTO DATE_TBL VALUES ('2039-04-09');
+
+statement ok
+INSERT INTO DATE_TBL VALUES ('2040-04-10');
+
+statement ok
+INSERT INTO DATE_TBL VALUES ('2040-04-10 BC');
+
+statement ok
+SELECT f1 FROM DATE_TBL;
+
+query T rowsort
+SELECT f1 FROM DATE_TBL WHERE f1 < '2000-01-01';
+----
+04-09-1957
+06-13-1957
+02-28-1996
+02-29-1996
+03-01-1996
+03-02-1996
+02-28-1997
+03-01-1997
+03-02-1997
+04-10-2040 BC
+
+query T rowsort
+SELECT f1 FROM DATE_TBL
+  WHERE f1 BETWEEN '2000-01-01' AND '2001-01-01';
+----
+04-01-2000
+04-02-2000
+04-03-2000
+
+statement ok
+SELECT date 'January 8, 1999';
+
+query T rowsort
+SELECT date '1999-01-08';
+----
+1999-01-08
+
+query T rowsort
+SELECT date '1999-01-18';
+----
+1999-01-18
+
+statement error
+SELECT date '1/8/1999';
+
+statement error
+SELECT date '1/18/1999';
+
+statement error
+SELECT date '18/1/1999';
+
+query T rowsort
+SELECT date '01/02/03';
+----
+2003-02-01
+
+query T rowsort
+SELECT date '19990108';
+----
+1999-01-08
+
+query T rowsort
+SELECT date '990108';
+----
+1999-01-08
+
+query T rowsort
+SELECT date '1999.008';
+----
+1999-01-08
+
+query T rowsort
+SELECT date 'J2451187';
+----
+1999-01-08
+
+statement error
+SELECT date 'January 8, 99 BC';
+
+statement error
+SELECT date '99-Jan-08';
+
+query T rowsort
+SELECT date '1999-Jan-08';
+----
+1999-01-08
+
+statement error
+SELECT date '08-Jan-99';
+
+query T rowsort
+SELECT date '08-Jan-1999';
+----
+1999-01-08
+
+statement error
+SELECT date 'Jan-08-99';
+
+query T rowsort
+SELECT date 'Jan-08-1999';
+----
+1999-01-08
+
+statement error
+SELECT date '99-08-Jan';
+
+statement error
+SELECT date '1999-08-Jan';
+
+statement error
+SELECT date '99 Jan 08';
+
+query T rowsort
+SELECT date '1999 Jan 08';
+----
+1999-01-08
+
+statement error
+SELECT date '08 Jan 99';
+
+query T rowsort
+SELECT date '08 Jan 1999';
+----
+1999-01-08
+
+statement error
+SELECT date 'Jan 08 99';
+
+query T rowsort
+SELECT date 'Jan 08 1999';
+----
+1999-01-08
+
+statement error
+SELECT date '99 08 Jan';
+
+query T rowsort
+SELECT date '1999 08 Jan';
+----
+1999-01-08
+
+statement error
+SELECT date '99-01-08';
+
+query T rowsort
+SELECT date '1999-01-08';
+----
+1999-01-08
+
+statement error
+SELECT date '08-01-99';
+
+query T rowsort
+SELECT date '08-01-1999';
+----
+1999-01-08
+
+query T rowsort
+SELECT date '01-08-99';
+----
+1999-08-01
+
+query T rowsort
+SELECT date '01-08-1999';
+----
+1999-08-01
+
+statement error
+SELECT date '99-08-01';
+
+query T rowsort
+SELECT date '1999-08-01';
+----
+1999-08-01
+
+statement error
+SELECT date '99 01 08';
+
+query T rowsort
+SELECT date '1999 01 08';
+----
+1999-01-08
+
+statement error
+SELECT date '08 01 99';
+
+query T rowsort
+SELECT date '08 01 1999';
+----
+1999-01-08
+
+query T rowsort
+SELECT date '01 08 99';
+----
+1999-08-01
+
+query T rowsort
+SELECT date '01 08 1999';
+----
+1999-08-01
+
+statement error
+SELECT date '99 08 01';
+
+query T rowsort
+SELECT date '1999 08 01';
+----
+1999-08-01
+
+statement ok
+SELECT date 'January 8, 1999';
+
+query T rowsort
+SELECT date '1999-01-08';
+----
+1999-01-08
+
+query T rowsort
+SELECT date '1999-01-18';
+----
+1999-01-18
+
+statement error
+SELECT date '1/8/1999';
+
+statement error
+SELECT date '1/18/1999';
+
+statement error
+SELECT date '18/1/1999';
+
+query T rowsort
+SELECT date '01/02/03';
+----
+2003-02-01
+
+query T rowsort
+SELECT date '19990108';
+----
+1999-01-08
+
+query T rowsort
+SELECT date '990108';
+----
+1999-01-08
+
+query T rowsort
+SELECT date '1999.008';
+----
+1999-01-08
+
+query T rowsort
+SELECT date 'J2451187';
+----
+1999-01-08
+
+statement error
+SELECT date 'January 8, 99 BC';
+
+statement error
+SELECT date '99-Jan-08';
+
+query T rowsort
+SELECT date '1999-Jan-08';
+----
+1999-01-08
+
+statement error
+SELECT date '08-Jan-99';
+
+query T rowsort
+SELECT date '08-Jan-1999';
+----
+1999-01-08
+
+statement error
+SELECT date 'Jan-08-99';
+
+query T rowsort
+SELECT date 'Jan-08-1999';
+----
+1999-01-08
+
+statement error
+SELECT date '99-08-Jan';
+
+statement error
+SELECT date '1999-08-Jan';
+
+statement error
+SELECT date '99 Jan 08';
+
+query T rowsort
+SELECT date '1999 Jan 08';
+----
+1999-01-08
+
+statement error
+SELECT date '08 Jan 99';
+
+query T rowsort
+SELECT date '08 Jan 1999';
+----
+1999-01-08
+
+statement error
+SELECT date 'Jan 08 99';
+
+query T rowsort
+SELECT date 'Jan 08 1999';
+----
+1999-01-08
+
+statement error
+SELECT date '99 08 Jan';
+
+query T rowsort
+SELECT date '1999 08 Jan';
+----
+1999-01-08
+
+statement error
+SELECT date '99-01-08';
+
+query T rowsort
+SELECT date '1999-01-08';
+----
+1999-01-08
+
+statement error
+SELECT date '08-01-99';
+
+query T rowsort
+SELECT date '08-01-1999';
+----
+1999-01-08
+
+query T rowsort
+SELECT date '01-08-99';
+----
+1999-08-01
+
+query T rowsort
+SELECT date '01-08-1999';
+----
+1999-08-01
+
+statement error
+SELECT date '99-08-01';
+
+query T rowsort
+SELECT date '1999-08-01';
+----
+1999-08-01
+
+statement error
+SELECT date '99 01 08';
+
+query T rowsort
+SELECT date '1999 01 08';
+----
+1999-01-08
+
+statement error
+SELECT date '08 01 99';
+
+query T rowsort
+SELECT date '08 01 1999';
+----
+1999-01-08
+
+query T rowsort
+SELECT date '01 08 99';
+----
+1999-08-01
+
+query T rowsort
+SELECT date '01 08 1999';
+----
+1999-08-01
+
+statement error
+SELECT date '99 08 01';
+
+query T rowsort
+SELECT date '1999 08 01';
+----
+1999-08-01
+
+statement ok
+SELECT date 'January 8, 1999';
+
+query T rowsort
+SELECT date '1999-01-08';
+----
+1999-01-08
+
+query T rowsort
+SELECT date '1999-01-18';
+----
+1999-01-18
+
+statement error
+SELECT date '1/8/1999';
+
+statement error
+SELECT date '1/18/1999';
+
+statement error
+SELECT date '18/1/1999';
+
+query T rowsort
+SELECT date '01/02/03';
+----
+2003-02-01
+
+query T rowsort
+SELECT date '19990108';
+----
+1999-01-08
+
+query T rowsort
+SELECT date '990108';
+----
+1999-01-08
+
+query T rowsort
+SELECT date '1999.008';
+----
+1999-01-08
+
+query T rowsort
+SELECT date 'J2451187';
+----
+1999-01-08
+
+statement error
+SELECT date 'January 8, 99 BC';
+
+statement error
+SELECT date '99-Jan-08';
+
+query T rowsort
+SELECT date '1999-Jan-08';
+----
+1999-01-08
+
+statement error
+SELECT date '08-Jan-99';
+
+query T rowsort
+SELECT date '08-Jan-1999';
+----
+1999-01-08
+
+statement error
+SELECT date 'Jan-08-99';
+
+query T rowsort
+SELECT date 'Jan-08-1999';
+----
+1999-01-08
+
+statement error
+SELECT date '99-08-Jan';
+
+statement error
+SELECT date '1999-08-Jan';
+
+statement error
+SELECT date '99 Jan 08';
+
+query T rowsort
+SELECT date '1999 Jan 08';
+----
+1999-01-08
+
+statement error
+SELECT date '08 Jan 99';
+
+query T rowsort
+SELECT date '08 Jan 1999';
+----
+1999-01-08
+
+statement error
+SELECT date 'Jan 08 99';
+
+query T rowsort
+SELECT date 'Jan 08 1999';
+----
+1999-01-08
+
+statement error
+SELECT date '99 08 Jan';
+
+query T rowsort
+SELECT date '1999 08 Jan';
+----
+1999-01-08
+
+statement error
+SELECT date '99-01-08';
+
+query T rowsort
+SELECT date '1999-01-08';
+----
+1999-01-08
+
+statement error
+SELECT date '08-01-99';
+
+query T rowsort
+SELECT date '08-01-1999';
+----
+1999-01-08
+
+query T rowsort
+SELECT date '01-08-99';
+----
+1999-08-01
+
+query T rowsort
+SELECT date '01-08-1999';
+----
+1999-08-01
+
+statement error
+SELECT date '99-08-01';
+
+query T rowsort
+SELECT date '1999-08-01';
+----
+1999-08-01
+
+statement error
+SELECT date '99 01 08';
+
+query T rowsort
+SELECT date '1999 01 08';
+----
+1999-01-08
+
+statement error
+SELECT date '08 01 99';
+
+query T rowsort
+SELECT date '08 01 1999';
+----
+1999-01-08
+
+query T rowsort
+SELECT date '01 08 99';
+----
+1999-08-01
+
+query T rowsort
+SELECT date '01 08 1999';
+----
+1999-08-01
+
+statement error
+SELECT date '99 08 01';
+
+query T rowsort
+SELECT date '1999 08 01';
+----
+1999-08-01
+
+query T rowsort
+SELECT date '4714-11-24 BC';
+----
+4714-11-24 BC
+
+statement ok
+SELECT date '4714-11-23 BC';  -- out of range
+SELECT date '5874897-12-31';
+
+statement ok
+SELECT date '5874898-01-01';  -- out of range
+SELECT pg_input_is_valid('now', 'date');
+
+query T rowsort
+SELECT pg_input_is_valid('garbage', 'date');
+----
+f
+
+query T rowsort
+SELECT pg_input_is_valid('6874898-01-01', 'date');
+----
+f
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('garbage', 'date');
+----
+invalid input syntax for type date: "garbage"			22007
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('6874898-01-01', 'date');
+----
+date out of range: "6874898-01-01"			22008
+
+statement ok
+RESET datestyle;
+
+statement ok
+SELECT f1 - date '2000-01-01' AS "Days From 2K" FROM DATE_TBL;
+
+query T rowsort
+SELECT f1 - date 'epoch' AS "Days From Epoch" FROM DATE_TBL;
+----
+-4650
+-4585
+9554
+9555
+9556
+9557
+9920
+9921
+9922
+11048
+11049
+11050
+24934
+25300
+25667
+-1464158
+
+query T rowsort
+SELECT date 'yesterday' - date 'today' AS "One day";
+----
+-1
+
+query T rowsort
+SELECT date 'today' - date 'tomorrow' AS "One day";
+----
+-1
+
+query T rowsort
+SELECT date 'yesterday' - date 'tomorrow' AS "Two days";
+----
+-2
+
+query T rowsort
+SELECT date 'tomorrow' - date 'today' AS "One day";
+----
+1
+
+query T rowsort
+SELECT date 'today' - date 'yesterday' AS "One day";
+----
+1
+
+query T rowsort
+SELECT date 'tomorrow' - date 'yesterday' AS "Two days";
+----
+2
+
+query TTTTTTTTTTTTTTT rowsort
+SELECT f1 as "date",
+    date_part('year', f1) AS year,
+    date_part('month', f1) AS month,
+    date_part('day', f1) AS day,
+    date_part('quarter', f1) AS quarter,
+    date_part('decade', f1) AS decade,
+    date_part('century', f1) AS century,
+    date_part('millennium', f1) AS millennium,
+    date_part('isoyear', f1) AS isoyear,
+    date_part('week', f1) AS week,
+    date_part('dow', f1) AS dow,
+    date_part('isodow', f1) AS isodow,
+    date_part('doy', f1) AS doy,
+    date_part('julian', f1) AS julian,
+    date_part('epoch', f1) AS epoch
+    FROM date_tbl;
+----
+04-09-1957	1957	4	9	2	195	20	2	1957	15	2	2	99	2435938	-401760000
+06-13-1957	1957	6	13	2	195	20	2	1957	24	4	4	164	2436003	-396144000
+02-28-1996	1996	2	28	1	199	20	2	1996	9	3	3	59	2450142	825465600
+02-29-1996	1996	2	29	1	199	20	2	1996	9	4	4	60	2450143	825552000
+03-01-1996	1996	3	1	1	199	20	2	1996	9	5	5	61	2450144	825638400
+03-02-1996	1996	3	2	1	199	20	2	1996	9	6	6	62	2450145	825724800
+02-28-1997	1997	2	28	1	199	20	2	1997	9	5	5	59	2450508	857088000
+03-01-1997	1997	3	1	1	199	20	2	1997	9	6	6	60	2450509	857174400
+03-02-1997	1997	3	2	1	199	20	2	1997	9	0	7	61	2450510	857260800
+04-01-2000	2000	4	1	2	200	20	2	2000	13	6	6	92	2451636	954547200
+04-02-2000	2000	4	2	2	200	20	2	2000	13	0	7	93	2451637	954633600
+04-03-2000	2000	4	3	2	200	20	2	2000	14	1	1	94	2451638	954720000
+04-08-2038	2038	4	8	2	203	21	3	2038	14	4	4	98	2465522	2154297600
+04-09-2039	2039	4	9	2	203	21	3	2039	14	6	6	99	2465888	2185920000
+04-10-2040	2040	4	10	2	204	21	3	2040	15	2	2	101	2466255	2217628800
+04-10-2040 BC	-2040	4	10	2	-204	-21	-3	-2040	15	1	1	100	976430	-126503251200
+
+statement ok
+SELECT EXTRACT(EPOCH FROM DATE        '1970-01-01');     --  0
+SELECT EXTRACT(CENTURY FROM DATE '0101-12-31 BC'); -- -2
+SELECT EXTRACT(CENTURY FROM DATE '0100-12-31 BC'); -- -1
+SELECT EXTRACT(CENTURY FROM DATE '0001-12-31 BC'); -- -1
+SELECT EXTRACT(CENTURY FROM DATE '0001-01-01');    --  1
+SELECT EXTRACT(CENTURY FROM DATE '0001-01-01 AD'); --  1
+SELECT EXTRACT(CENTURY FROM DATE '1900-12-31');    -- 19
+SELECT EXTRACT(CENTURY FROM DATE '1901-01-01');    -- 20
+SELECT EXTRACT(CENTURY FROM DATE '2000-12-31');    -- 20
+SELECT EXTRACT(CENTURY FROM DATE '2001-01-01');    -- 21
+SELECT EXTRACT(CENTURY FROM CURRENT_DATE)>=21 AS True;     -- true
+SELECT EXTRACT(MILLENNIUM FROM DATE '0001-12-31 BC'); -- -1
+SELECT EXTRACT(MILLENNIUM FROM DATE '0001-01-01 AD'); --  1
+SELECT EXTRACT(MILLENNIUM FROM DATE '1000-12-31');    --  1
+SELECT EXTRACT(MILLENNIUM FROM DATE '1001-01-01');    --  2
+SELECT EXTRACT(MILLENNIUM FROM DATE '2000-12-31');    --  2
+SELECT EXTRACT(MILLENNIUM FROM DATE '2001-01-01');    --  3
+SELECT EXTRACT(MILLENNIUM FROM CURRENT_DATE);         --  3
+SELECT EXTRACT(DECADE FROM DATE '1994-12-25');    -- 199
+SELECT EXTRACT(DECADE FROM DATE '0010-01-01');    --   1
+SELECT EXTRACT(DECADE FROM DATE '0009-12-31');    --   0
+SELECT EXTRACT(DECADE FROM DATE '0001-01-01 BC'); --   0
+SELECT EXTRACT(DECADE FROM DATE '0002-12-31 BC'); --  -1
+SELECT EXTRACT(DECADE FROM DATE '0011-01-01 BC'); --  -1
+SELECT EXTRACT(DECADE FROM DATE '0012-12-31 BC'); --  -2
+SELECT EXTRACT(MICROSECONDS  FROM DATE '2020-08-11');
+
+statement error
+SELECT EXTRACT(MILLISECONDS  FROM DATE '2020-08-11');
+
+statement error
+SELECT EXTRACT(SECOND        FROM DATE '2020-08-11');
+
+statement error
+SELECT EXTRACT(MINUTE        FROM DATE '2020-08-11');
+
+statement error
+SELECT EXTRACT(HOUR          FROM DATE '2020-08-11');
+
+query T rowsort
+SELECT EXTRACT(DAY           FROM DATE '2020-08-11');
+----
+11
+
+query T rowsort
+SELECT EXTRACT(MONTH         FROM DATE '2020-08-11');
+----
+8
+
+query T rowsort
+SELECT EXTRACT(YEAR          FROM DATE '2020-08-11');
+----
+2020
+
+query T rowsort
+SELECT EXTRACT(YEAR          FROM DATE '2020-08-11 BC');
+----
+-2020
+
+query T rowsort
+SELECT EXTRACT(DECADE        FROM DATE '2020-08-11');
+----
+202
+
+query T rowsort
+SELECT EXTRACT(CENTURY       FROM DATE '2020-08-11');
+----
+21
+
+query T rowsort
+SELECT EXTRACT(MILLENNIUM    FROM DATE '2020-08-11');
+----
+3
+
+query T rowsort
+SELECT EXTRACT(ISOYEAR       FROM DATE '2020-08-11');
+----
+2020
+
+query T rowsort
+SELECT EXTRACT(ISOYEAR       FROM DATE '2020-08-11 BC');
+----
+-2020
+
+query T rowsort
+SELECT EXTRACT(QUARTER       FROM DATE '2020-08-11');
+----
+3
+
+query T rowsort
+SELECT EXTRACT(WEEK          FROM DATE '2020-08-11');
+----
+33
+
+query T rowsort
+SELECT EXTRACT(DOW           FROM DATE '2020-08-11');
+----
+2
+
+query T rowsort
+SELECT EXTRACT(DOW           FROM DATE '2020-08-16');
+----
+0
+
+query T rowsort
+SELECT EXTRACT(ISODOW        FROM DATE '2020-08-11');
+----
+2
+
+query T rowsort
+SELECT EXTRACT(ISODOW        FROM DATE '2020-08-16');
+----
+7
+
+query T rowsort
+SELECT EXTRACT(DOY           FROM DATE '2020-08-11');
+----
+224
+
+statement error
+SELECT EXTRACT(TIMEZONE      FROM DATE '2020-08-11');
+
+statement error
+SELECT EXTRACT(TIMEZONE_M    FROM DATE '2020-08-11');
+
+statement error
+SELECT EXTRACT(TIMEZONE_H    FROM DATE '2020-08-11');
+
+query T rowsort
+SELECT EXTRACT(EPOCH         FROM DATE '2020-08-11');
+----
+1597104000
+
+query T rowsort
+SELECT EXTRACT(JULIAN        FROM DATE '2020-08-11');
+----
+2459073
+
+statement ok
+SELECT DATE_TRUNC('MILLENNIUM', TIMESTAMP '1970-03-20 04:30:00.00000'); -- 1001
+SELECT DATE_TRUNC('MILLENNIUM', DATE '1970-03-20'); -- 1001-01-01
+SELECT DATE_TRUNC('CENTURY', TIMESTAMP '1970-03-20 04:30:00.00000'); -- 1901
+SELECT DATE_TRUNC('CENTURY', DATE '1970-03-20'); -- 1901
+SELECT DATE_TRUNC('CENTURY', DATE '2004-08-10'); -- 2001-01-01
+SELECT DATE_TRUNC('CENTURY', DATE '0002-02-04'); -- 0001-01-01
+SELECT DATE_TRUNC('CENTURY', DATE '0055-08-10 BC'); -- 0100-01-01 BC
+SELECT DATE_TRUNC('DECADE', DATE '1993-12-25'); -- 1990-01-01
+SELECT DATE_TRUNC('DECADE', DATE '0004-12-25'); -- 0001-01-01 BC
+SELECT DATE_TRUNC('DECADE', DATE '0002-12-31 BC'); -- 0011-01-01 BC
+select 'infinity'::date, '-infinity'::date;
+
+query T rowsort
+select 'infinity'::date > 'today'::date as t;
+----
+t
+
+query T rowsort
+select '-infinity'::date < 'today'::date as t;
+----
+t
+
+query TTT rowsort
+select isfinite('infinity'::date), isfinite('-infinity'::date), isfinite('today'::date);
+----
+f	f	t
+
+query T rowsort
+select 'infinity'::date = '+infinity'::date as t;
+----
+t
+
+statement ok
+SELECT EXTRACT(DAY FROM DATE 'infinity');      -- NULL
+SELECT EXTRACT(DAY FROM DATE '-infinity');     -- NULL
+SELECT EXTRACT(DAY           FROM DATE 'infinity');    -- NULL
+SELECT EXTRACT(MONTH         FROM DATE 'infinity');    -- NULL
+SELECT EXTRACT(QUARTER       FROM DATE 'infinity');    -- NULL
+SELECT EXTRACT(WEEK          FROM DATE 'infinity');    -- NULL
+SELECT EXTRACT(DOW           FROM DATE 'infinity');    -- NULL
+SELECT EXTRACT(ISODOW        FROM DATE 'infinity');    -- NULL
+SELECT EXTRACT(DOY           FROM DATE 'infinity');    -- NULL
+SELECT EXTRACT(EPOCH FROM DATE 'infinity');         --  Infinity
+SELECT EXTRACT(EPOCH FROM DATE '-infinity');        -- -Infinity
+SELECT EXTRACT(YEAR       FROM DATE 'infinity');    --  Infinity
+SELECT EXTRACT(DECADE     FROM DATE 'infinity');    --  Infinity
+SELECT EXTRACT(CENTURY    FROM DATE 'infinity');    --  Infinity
+SELECT EXTRACT(MILLENNIUM FROM DATE 'infinity');    --  Infinity
+SELECT EXTRACT(JULIAN     FROM DATE 'infinity');    --  Infinity
+SELECT EXTRACT(ISOYEAR    FROM DATE 'infinity');    --  Infinity
+SELECT EXTRACT(EPOCH      FROM DATE 'infinity');    --  Infinity
+SELECT EXTRACT(MICROSEC  FROM DATE 'infinity');     -- error
+select make_date(2013, 7, 15);
+
+query T rowsort
+select make_date(-44, 3, 15);
+----
+03-15-0044 BC
+
+query T rowsort
+select make_time(8, 20, 0.0);
+----
+08:20:00
+
+statement error
+select make_date(0, 7, 15);
+
+statement error
+select make_date(2013, 2, 30);
+
+statement error
+select make_date(2013, 13, 1);
+
+statement error
+select make_date(2013, 11, -1);
+
+statement error
+select make_time(10, 55, 100.1);
+
+statement error
+select make_time(24, 0, 2.1);

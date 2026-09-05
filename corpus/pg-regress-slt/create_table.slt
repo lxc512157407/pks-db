@@ -1,0 +1,1032 @@
+# Converted from PostgreSQL regress: create_table.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement error
+CREATE TABLE unknowntab (
+	u unknown    -- fail
+);
+
+statement ok
+u unknown    -- fail
+);
+
+statement error
+CREATE TABLE tas_case WITH ("Fillfactor" = 10) AS SELECT 1 a;
+
+statement ok
+CREATE UNLOGGED TABLE unlogged1 (a int primary key);			-- OK
+CREATE TEMPORARY TABLE unlogged2 (a int primary key);			-- OK
+SELECT relname, relkind, relpersistence FROM pg_class WHERE relname ~ '^unlogged\d' ORDER BY relname;
+
+statement ok
+SELECT relname, relkind, relpersistence FROM pg_class WHERE relname ~ '^unlogged\d' ORDER BY relname;
+
+statement ok
+DROP TABLE unlogged2;
+
+statement ok
+INSERT INTO unlogged1 VALUES (42);
+
+statement ok
+CREATE UNLOGGED TABLE public.unlogged2 (a int primary key);		-- also OK
+CREATE UNLOGGED TABLE pg_temp.unlogged3 (a int primary key);	-- not OK
+CREATE TABLE pg_temp.implicitly_temp (a int primary key);		-- OK
+CREATE TEMP TABLE explicitly_temp (a int primary key);			-- also OK
+CREATE TEMP TABLE pg_temp.doubly_temp (a int primary key);		-- also OK
+CREATE TEMP TABLE public.temp_to_perm (a int primary key);		-- not OK
+DROP TABLE unlogged1, public.unlogged2;
+
+statement ok
+CREATE TABLE as_select1 AS SELECT * FROM pg_class WHERE relkind = 'r';
+
+statement ok
+CREATE TABLE as_select1 AS SELECT * FROM pg_class WHERE relkind = 'r';
+
+statement ok
+CREATE TABLE IF NOT EXISTS as_select1 AS SELECT * FROM pg_class WHERE relkind = 'r';
+
+statement ok
+DROP TABLE as_select1;
+
+statement ok
+PREPARE select1 AS SELECT 1 as a;
+
+statement ok
+CREATE TABLE as_select1 AS EXECUTE select1;
+
+statement ok
+CREATE TABLE as_select1 AS EXECUTE select1;
+
+query T rowsort
+SELECT * FROM as_select1;
+----
+1
+
+statement ok
+CREATE TABLE IF NOT EXISTS as_select1 AS EXECUTE select1;
+
+statement ok
+DROP TABLE as_select1;
+
+statement ok
+DEALLOCATE select1;
+
+statement ok
+\set ECHO none
+SELECT 'CREATE TABLE extra_wide_table(firstc text, '|| array_to_string(array_agg('c'||i||' bool'),',')||', lastc text);'
+FROM generate_series(1, 1100) g(i)
+\gexec
+\set ECHO all
+INSERT INTO extra_wide_table(firstc, lastc) VALUES('first col', 'last col');
+
+statement ok
+SELECT firstc, lastc FROM extra_wide_table;
+
+statement error
+CREATE TABLE withoid() WITH OIDS;
+
+statement error
+CREATE TABLE withoid() WITH (oids);
+
+statement error
+CREATE TABLE withoid() WITH (oids = true);
+
+statement ok
+CREATE TEMP TABLE withoutoid() WITHOUT OIDS; DROP TABLE withoutoid;
+
+statement ok
+CREATE TEMP TABLE withoutoid() WITH (oids = false); DROP TABLE withoutoid;
+
+statement ok
+CREATE TEMP TABLE relation_filenode_check(c1 int);
+
+statement ok
+SELECT relpersistence,
+  pg_filenode_relation (reltablespace, pg_relation_filenode(oid))
+  FROM pg_class
+  WHERE relname = 'relation_filenode_check';
+
+statement ok
+DROP TABLE relation_filenode_check;
+
+statement ok
+CREATE TABLE default_expr_column (id int DEFAULT (id));
+
+statement error
+CREATE TABLE default_expr_column (id int DEFAULT (bar.id));
+
+statement error
+CREATE TABLE default_expr_agg_column (id int DEFAULT (avg(id)));
+
+statement error
+CREATE TABLE default_expr_non_column (a int DEFAULT (avg(non_existent)));
+
+statement error
+CREATE TABLE default_expr_agg (a int DEFAULT (avg(1)));
+
+statement error
+CREATE TABLE default_expr_agg (a int DEFAULT (select 1));
+
+statement error
+CREATE TABLE default_expr_agg (a int DEFAULT (generate_series(1,3)));
+
+statement ok
+CREATE TABLE remember_create_subid (c int);
+
+statement ok
+SAVEPOINT q; DROP TABLE remember_create_subid; ROLLBACK TO q;
+
+statement ok
+DROP TABLE remember_create_subid;
+
+statement ok
+CREATE TABLE remember_node_subid (c int);
+
+statement ok
+ALTER TABLE remember_node_subid ALTER c TYPE bigint;
+
+statement ok
+SAVEPOINT q; DROP TABLE remember_node_subid; ROLLBACK TO q;
+
+statement ok
+DROP TABLE remember_node_subid;
+
+statement ok
+CREATE TABLE partitioned (
+	a int
+) INHERITS (some_table) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE partitioned (
+	a1 int,
+	a2 int
+) PARTITION BY LIST (a1, a2);	-- fail
+CREATE TABLE partitioned (
+	a int,
+	EXCLUDE USING gist (a WITH &&)
+) PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE partitioned (
+	a int
+) PARTITION BY RANGE (retset(a));
+
+statement ok
+CREATE TABLE partitioned (
+	a int
+) PARTITION BY RANGE ((avg(a)));
+
+statement error
+CREATE TABLE partitioned (
+	a int,
+	b int
+) PARTITION BY RANGE ((avg(a) OVER (PARTITION BY b)));
+
+statement error
+CREATE TABLE partitioned (
+	a int
+) PARTITION BY LIST ((a LIKE (SELECT 1)));
+
+statement error
+CREATE TABLE partitioned (
+	a int
+) PARTITION BY RANGE ((42));
+
+statement ok
+CREATE TABLE partitioned (
+	a int
+) PARTITION BY RANGE (const_func());
+
+statement ok
+CREATE TABLE partitioned (
+    a int
+) PARTITION BY MAGIC (a);
+
+statement error
+CREATE TABLE partitioned (
+	a int
+) PARTITION BY RANGE (b);
+
+statement error
+CREATE TABLE partitioned (
+	a int
+) PARTITION BY RANGE (xmin);
+
+statement error
+CREATE TABLE partitioned (
+	a int,
+	b int
+) PARTITION BY RANGE (((a, b)));
+
+statement error
+CREATE TABLE partitioned (
+	a int,
+	b int
+) PARTITION BY RANGE (a, ('unknown'));
+
+statement ok
+CREATE TABLE partitioned (
+	a int
+) PARTITION BY RANGE (immut_func(a));
+
+statement ok
+CREATE TABLE partitioned (
+	a point
+) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE partitioned (
+	a point
+) PARTITION BY LIST (a point_ops);
+
+statement error
+CREATE TABLE partitioned (
+	a point
+) PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE partitioned (
+	a point
+) PARTITION BY RANGE (a point_ops);
+
+statement error
+CREATE TABLE partitioned (
+	a int,
+	CONSTRAINT check_a CHECK (a > 0) NO INHERIT
+) PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE partitioned (
+	a int,
+	b int,
+	c text,
+	d text
+) PARTITION BY RANGE (a oid_ops, plusone(b), c collate "default", d collate "C");
+
+statement ok
+SELECT relkind FROM pg_class WHERE relname = 'partitioned';
+
+statement ok
+CREATE TABLE partitioned2 (
+	a int,
+	b text
+) PARTITION BY RANGE ((a+1), substr(b, 1, 5));
+
+statement ok
+CREATE TABLE fail () INHERITS (partitioned2);
+
+statement ok
+\d partitioned
+\d+ partitioned2
+INSERT INTO partitioned2 VALUES (1, 'hello');
+
+statement ok
+CREATE TABLE part2_1 PARTITION OF partitioned2 FOR VALUES FROM (-1, 'aaaaa') TO (100, 'ccccc');
+
+statement ok
+\d+ part2_1
+DROP TABLE partitioned, partitioned2;
+
+statement ok
+create table partitioned (a int, b int)
+  partition by list ((row(a, b)::partitioned));
+
+statement ok
+create table partitioned1
+  partition of partitioned for values in ('(1,2)'::partitioned);
+
+statement ok
+create table partitioned2
+  partition of partitioned for values in ('(2,4)'::partitioned);
+
+statement ok
+explain (costs off)
+select * from partitioned where row(a,b)::partitioned = '(1,2)'::partitioned;
+
+statement ok
+drop table partitioned;
+
+statement ok
+create table partitioned (a int, b int)
+  partition by list ((partitioned));
+
+statement ok
+create table partitioned1
+  partition of partitioned for values in ('(1,2)');
+
+statement ok
+create table partitioned2
+  partition of partitioned for values in ('(2,4)');
+
+statement ok
+explain (costs off)
+select * from partitioned where partitioned = '(1,2)'::partitioned;
+
+statement ok
+\d+ partitioned1
+drop table partitioned;
+
+statement ok
+create table partitioned (
+	a intdom1,
+	b text
+) partition by range (a);
+
+statement ok
+alter table partitioned drop column a;  -- fail
+table partitioned;  -- gone
+create table partitioned (
+	a intdom1,
+	b text
+) partition by range (plusone(a));
+
+statement ok
+alter table partitioned drop column a;  -- fail
+table partitioned;  -- gone
+CREATE TABLE list_parted (
+	a int
+) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE part_p1 PARTITION OF list_parted FOR VALUES IN ('1');
+
+statement ok
+CREATE TABLE part_p2 PARTITION OF list_parted FOR VALUES IN (2);
+
+statement ok
+CREATE TABLE part_p3 PARTITION OF list_parted FOR VALUES IN ((2+1));
+
+statement ok
+CREATE TABLE part_null PARTITION OF list_parted FOR VALUES IN (null);
+
+statement ok
+\d+ list_parted
+CREATE TABLE part_bogus_expr_fail PARTITION OF list_parted FOR VALUES IN (somename);
+
+statement error
+CREATE TABLE part_bogus_expr_fail PARTITION OF list_parted FOR VALUES IN (somename.somename);
+
+statement error
+CREATE TABLE part_bogus_expr_fail PARTITION OF list_parted FOR VALUES IN (a);
+
+statement error
+CREATE TABLE part_bogus_expr_fail PARTITION OF list_parted FOR VALUES IN (sum(a));
+
+statement error
+CREATE TABLE part_bogus_expr_fail PARTITION OF list_parted FOR VALUES IN (sum(somename));
+
+statement error
+CREATE TABLE part_bogus_expr_fail PARTITION OF list_parted FOR VALUES IN (sum(1));
+
+statement error
+CREATE TABLE part_bogus_expr_fail PARTITION OF list_parted FOR VALUES IN ((select 1));
+
+statement error
+CREATE TABLE part_bogus_expr_fail PARTITION OF list_parted FOR VALUES IN (generate_series(4, 6));
+
+statement error
+CREATE TABLE part_bogus_expr_fail PARTITION OF list_parted FOR VALUES IN ((1+1) collate "POSIX");
+
+statement error
+CREATE TABLE fail_part PARTITION OF list_parted FOR VALUES IN ();
+
+statement error
+CREATE TABLE fail_part PARTITION OF list_parted FOR VALUES FROM (1) TO (2);
+
+statement error
+CREATE TABLE fail_part PARTITION OF list_parted FOR VALUES WITH (MODULUS 10, REMAINDER 1);
+
+statement ok
+CREATE TABLE part_default PARTITION OF list_parted DEFAULT;
+
+statement ok
+CREATE TABLE fail_default_part PARTITION OF list_parted DEFAULT;
+
+statement ok
+CREATE TABLE bools (
+	a bool
+) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE bools_true PARTITION OF bools FOR VALUES IN (1);
+
+statement ok
+DROP TABLE bools;
+
+statement ok
+CREATE TABLE moneyp (
+	a money
+) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE moneyp_10 PARTITION OF moneyp FOR VALUES IN (10);
+
+statement ok
+CREATE TABLE moneyp_11 PARTITION OF moneyp FOR VALUES IN ('11');
+
+statement ok
+CREATE TABLE moneyp_12 PARTITION OF moneyp FOR VALUES IN (to_char(12, '99')::int);
+
+statement ok
+DROP TABLE moneyp;
+
+statement ok
+CREATE TABLE bigintp (
+	a bigint
+) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE bigintp_10 PARTITION OF bigintp FOR VALUES IN (10);
+
+statement ok
+CREATE TABLE bigintp_10_2 PARTITION OF bigintp FOR VALUES IN ('10');
+
+statement ok
+DROP TABLE bigintp;
+
+statement ok
+CREATE TABLE range_parted (
+	a date
+) PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE part_bogus_expr_fail PARTITION OF range_parted
+  FOR VALUES FROM (somename) TO ('2019-01-01');
+
+statement error
+CREATE TABLE part_bogus_expr_fail PARTITION OF range_parted
+  FOR VALUES FROM (somename.somename) TO ('2019-01-01');
+
+statement error
+CREATE TABLE part_bogus_expr_fail PARTITION OF range_parted
+  FOR VALUES FROM (a) TO ('2019-01-01');
+
+statement error
+CREATE TABLE part_bogus_expr_fail PARTITION OF range_parted
+  FOR VALUES FROM (max(a)) TO ('2019-01-01');
+
+statement error
+CREATE TABLE part_bogus_expr_fail PARTITION OF range_parted
+  FOR VALUES FROM (max(somename)) TO ('2019-01-01');
+
+statement error
+CREATE TABLE part_bogus_expr_fail PARTITION OF range_parted
+  FOR VALUES FROM (max('2019-02-01'::date)) TO ('2019-01-01');
+
+statement error
+CREATE TABLE part_bogus_expr_fail PARTITION OF range_parted
+  FOR VALUES FROM ((select 1)) TO ('2019-01-01');
+
+statement error
+CREATE TABLE part_bogus_expr_fail PARTITION OF range_parted
+  FOR VALUES FROM (generate_series(1, 3)) TO ('2019-01-01');
+
+statement error
+CREATE TABLE fail_part PARTITION OF range_parted FOR VALUES IN ('a');
+
+statement error
+CREATE TABLE fail_part PARTITION OF range_parted FOR VALUES WITH (MODULUS 10, REMAINDER 1);
+
+statement error
+CREATE TABLE fail_part PARTITION OF range_parted FOR VALUES FROM ('a', 1) TO ('z');
+
+statement error
+CREATE TABLE fail_part PARTITION OF range_parted FOR VALUES FROM ('a') TO ('z', 1);
+
+statement error
+CREATE TABLE fail_part PARTITION OF range_parted FOR VALUES FROM (null) TO (maxvalue);
+
+statement error
+CREATE TABLE fail_part PARTITION OF range_parted FOR VALUES WITH (MODULUS 10, REMAINDER 1);
+
+statement ok
+CREATE TABLE hash_parted (
+	a int
+) PARTITION BY HASH (a);
+
+statement ok
+CREATE TABLE hpart_1 PARTITION OF hash_parted FOR VALUES WITH (MODULUS 10, REMAINDER 0);
+
+statement ok
+CREATE TABLE hpart_2 PARTITION OF hash_parted FOR VALUES WITH (MODULUS 50, REMAINDER 1);
+
+statement ok
+CREATE TABLE hpart_3 PARTITION OF hash_parted FOR VALUES WITH (MODULUS 200, REMAINDER 2);
+
+statement ok
+CREATE TABLE hpart_4 PARTITION OF hash_parted FOR VALUES WITH (MODULUS 10, REMAINDER 3);
+
+statement ok
+CREATE TABLE fail_part PARTITION OF hash_parted FOR VALUES WITH (MODULUS 25, REMAINDER 3);
+
+statement ok
+CREATE TABLE fail_part PARTITION OF hash_parted FOR VALUES WITH (MODULUS 150, REMAINDER 3);
+
+statement ok
+CREATE TABLE fail_part PARTITION OF hash_parted FOR VALUES WITH (MODULUS 100, REMAINDER 3);
+
+statement error
+CREATE TABLE fail_part PARTITION OF hash_parted FOR VALUES FROM ('a', 1) TO ('z');
+
+statement error
+CREATE TABLE fail_part PARTITION OF hash_parted FOR VALUES IN (1000);
+
+statement error
+CREATE TABLE fail_default_part PARTITION OF hash_parted DEFAULT;
+
+statement ok
+CREATE TABLE unparted (
+	a int
+);
+
+statement ok
+CREATE TABLE fail_part PARTITION OF unparted FOR VALUES IN ('a');
+
+statement error
+CREATE TABLE fail_part PARTITION OF unparted FOR VALUES WITH (MODULUS 2, REMAINDER 1);
+
+statement ok
+DROP TABLE unparted;
+
+statement ok
+CREATE TEMP TABLE temp_parted (
+	a int
+) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE fail_part PARTITION OF temp_parted FOR VALUES IN ('a');
+
+statement ok
+DROP TABLE temp_parted;
+
+statement ok
+CREATE TABLE list_parted2 (
+	a varchar
+) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE part_null_z PARTITION OF list_parted2 FOR VALUES IN (null, 'z');
+
+statement ok
+CREATE TABLE part_ab PARTITION OF list_parted2 FOR VALUES IN ('a', 'b');
+
+statement ok
+CREATE TABLE list_parted2_def PARTITION OF list_parted2 DEFAULT;
+
+statement ok
+CREATE TABLE fail_part PARTITION OF list_parted2 FOR VALUES IN (null);
+
+statement error
+CREATE TABLE fail_part PARTITION OF list_parted2 FOR VALUES IN ('b', 'c');
+
+statement ok
+INSERT INTO list_parted2 VALUES('X');
+
+statement ok
+CREATE TABLE fail_part PARTITION OF list_parted2 FOR VALUES IN ('W', 'X', 'Y');
+
+statement ok
+CREATE TABLE range_parted2 (
+	a int
+) PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE fail_part PARTITION OF range_parted2 FOR VALUES FROM (1) TO (0);
+
+statement ok
+CREATE TABLE fail_part PARTITION OF range_parted2 FOR VALUES FROM (1) TO (1);
+
+statement ok
+CREATE TABLE part0 PARTITION OF range_parted2 FOR VALUES FROM (minvalue) TO (1);
+
+statement ok
+CREATE TABLE fail_part PARTITION OF range_parted2 FOR VALUES FROM (minvalue) TO (2);
+
+statement ok
+CREATE TABLE part1 PARTITION OF range_parted2 FOR VALUES FROM (1) TO (10);
+
+statement ok
+CREATE TABLE fail_part PARTITION OF range_parted2 FOR VALUES FROM (-1) TO (1);
+
+statement error
+CREATE TABLE fail_part PARTITION OF range_parted2 FOR VALUES FROM (9) TO (maxvalue);
+
+statement ok
+CREATE TABLE part2 PARTITION OF range_parted2 FOR VALUES FROM (20) TO (30);
+
+statement ok
+CREATE TABLE part3 PARTITION OF range_parted2 FOR VALUES FROM (30) TO (40);
+
+statement ok
+CREATE TABLE fail_part PARTITION OF range_parted2 FOR VALUES FROM (10) TO (30);
+
+statement error
+CREATE TABLE fail_part PARTITION OF range_parted2 FOR VALUES FROM (10) TO (50);
+
+statement ok
+CREATE TABLE range2_default PARTITION OF range_parted2 DEFAULT;
+
+statement ok
+CREATE TABLE fail_default_part PARTITION OF range_parted2 DEFAULT;
+
+statement ok
+INSERT INTO range_parted2 VALUES (85);
+
+statement ok
+CREATE TABLE fail_part PARTITION OF range_parted2 FOR VALUES FROM (80) TO (90);
+
+statement ok
+CREATE TABLE part4 PARTITION OF range_parted2 FOR VALUES FROM (90) TO (100);
+
+statement ok
+CREATE TABLE range_parted3 (
+	a int,
+	b int
+) PARTITION BY RANGE (a, (b+1));
+
+statement ok
+CREATE TABLE part00 PARTITION OF range_parted3 FOR VALUES FROM (0, minvalue) TO (0, maxvalue);
+
+statement ok
+CREATE TABLE fail_part PARTITION OF range_parted3 FOR VALUES FROM (0, minvalue) TO (0, 1);
+
+statement ok
+CREATE TABLE part10 PARTITION OF range_parted3 FOR VALUES FROM (1, minvalue) TO (1, 1);
+
+statement ok
+CREATE TABLE part11 PARTITION OF range_parted3 FOR VALUES FROM (1, 1) TO (1, 10);
+
+statement ok
+CREATE TABLE part12 PARTITION OF range_parted3 FOR VALUES FROM (1, 10) TO (1, maxvalue);
+
+statement ok
+CREATE TABLE fail_part PARTITION OF range_parted3 FOR VALUES FROM (1, 10) TO (1, 20);
+
+statement ok
+CREATE TABLE range3_default PARTITION OF range_parted3 DEFAULT;
+
+statement ok
+CREATE TABLE fail_part PARTITION OF range_parted3 FOR VALUES FROM (1, minvalue) TO (1, maxvalue);
+
+statement ok
+CREATE TABLE hash_parted2 (
+	a varchar
+) PARTITION BY HASH (a);
+
+statement ok
+CREATE TABLE h2part_1 PARTITION OF hash_parted2 FOR VALUES WITH (MODULUS 4, REMAINDER 2);
+
+statement ok
+CREATE TABLE h2part_2 PARTITION OF hash_parted2 FOR VALUES WITH (MODULUS 8, REMAINDER 0);
+
+statement ok
+CREATE TABLE h2part_3 PARTITION OF hash_parted2 FOR VALUES WITH (MODULUS 8, REMAINDER 4);
+
+statement ok
+CREATE TABLE h2part_4 PARTITION OF hash_parted2 FOR VALUES WITH (MODULUS 8, REMAINDER 5);
+
+statement ok
+CREATE TABLE fail_part PARTITION OF hash_parted2 FOR VALUES WITH (MODULUS 2, REMAINDER 1);
+
+statement error
+CREATE TABLE fail_part PARTITION OF hash_parted2 FOR VALUES WITH (MODULUS 0, REMAINDER 1);
+
+statement error
+CREATE TABLE fail_part PARTITION OF hash_parted2 FOR VALUES WITH (MODULUS 8, REMAINDER 8);
+
+statement ok
+CREATE TABLE parted (
+	a text,
+	b int NOT NULL DEFAULT 0,
+	CONSTRAINT check_a CHECK (length(a) > 0)
+) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE part_a PARTITION OF parted FOR VALUES IN ('a');
+
+statement ok
+SELECT attname, attislocal, attinhcount FROM pg_attribute
+  WHERE attrelid = 'part_a'::regclass and attnum > 0
+  ORDER BY attnum;
+
+statement error
+CREATE TABLE part_b PARTITION OF parted (
+	b NOT NULL,
+	b DEFAULT 1,
+	b CHECK (b >= 0),
+	CONSTRAINT check_a CHECK (length(a) > 0)
+) FOR VALUES IN ('b');
+
+statement ok
+CREATE TABLE part_b PARTITION OF parted (
+	b NOT NULL DEFAULT 1,
+	CONSTRAINT check_a CHECK (length(a) > 0),
+	CONSTRAINT check_b CHECK (b >= 0)
+) FOR VALUES IN ('b');
+
+statement ok
+SELECT conislocal, coninhcount FROM pg_constraint WHERE conrelid = 'part_b'::regclass ORDER BY conislocal, coninhcount;
+
+statement ok
+ALTER TABLE parted ADD CONSTRAINT check_b CHECK (b >= 0);
+
+statement ok
+SELECT conislocal, coninhcount FROM pg_constraint WHERE conrelid = 'part_b'::regclass;
+
+statement error
+ALTER TABLE part_b DROP CONSTRAINT check_a;
+
+statement error
+ALTER TABLE part_b DROP CONSTRAINT check_b;
+
+statement ok
+ALTER TABLE parted DROP CONSTRAINT check_a, DROP CONSTRAINT check_b;
+
+statement ok
+SELECT conislocal, coninhcount FROM pg_constraint WHERE conrelid = 'part_b'::regclass;
+
+statement error
+CREATE TABLE fail_part_col_not_found PARTITION OF parted FOR VALUES IN ('c') PARTITION BY RANGE (c);
+
+statement ok
+CREATE TABLE part_c PARTITION OF parted (b WITH OPTIONS NOT NULL DEFAULT 0) FOR VALUES IN ('c') PARTITION BY RANGE ((b));
+
+statement ok
+CREATE TABLE part_c_1_10 PARTITION OF part_c FOR VALUES FROM (1) TO (10);
+
+statement ok
+create table parted_notnull_inh_test (a int default 1, b int not null default 0) partition by list (a);
+
+statement ok
+create table parted_notnull_inh_test1 partition of parted_notnull_inh_test (a not null, b default 1) for values in (1);
+
+statement ok
+insert into parted_notnull_inh_test (b) values (null);
+
+statement ok
+\d parted_notnull_inh_test1
+drop table parted_notnull_inh_test;
+
+statement ok
+create table parted_boolean_col (a bool, b text) partition by list(a);
+
+statement ok
+create table parted_boolean_less partition of parted_boolean_col
+  for values in ('foo' < 'bar');
+
+statement ok
+create table parted_boolean_greater partition of parted_boolean_col
+  for values in ('foo' > 'bar');
+
+statement ok
+drop table parted_boolean_col;
+
+statement ok
+create table parted_collate_must_match (a text collate "C", b text collate "C")
+  partition by range (a);
+
+statement ok
+create table parted_collate_must_match1 partition of parted_collate_must_match
+  (a collate "POSIX") for values from ('a') to ('m');
+
+statement ok
+create table parted_collate_must_match2 partition of parted_collate_must_match
+  (b collate "POSIX") for values from ('m') to ('z');
+
+statement ok
+drop table parted_collate_must_match;
+
+statement ok
+create table test_part_coll_posix (a text) partition by range (a collate "POSIX");
+
+statement ok
+create table test_part_coll partition of test_part_coll_posix for values from ('a' collate "C") to ('g');
+
+statement ok
+create table test_part_coll2 partition of test_part_coll_posix for values from ('g') to ('m');
+
+statement ok
+create table test_part_coll_cast partition of test_part_coll_posix for values from (name 'm' collate "C") to ('s');
+
+statement ok
+create table test_part_coll_cast2 partition of test_part_coll_posix for values from (name 's') to ('z');
+
+statement ok
+drop table test_part_coll_posix;
+
+statement ok
+\d+ part_b
+\d+ part_c
+\d+ part_c_1_10
+\d parted
+\d hash_parted
+CREATE TABLE range_parted4 (a int, b int, c int) PARTITION BY RANGE (abs(a), abs(b), c);
+
+statement ok
+CREATE TABLE unbounded_range_part PARTITION OF range_parted4 FOR VALUES FROM (MINVALUE, MINVALUE, MINVALUE) TO (MAXVALUE, MAXVALUE, MAXVALUE);
+
+statement ok
+\d+ unbounded_range_part
+DROP TABLE unbounded_range_part;
+
+statement ok
+CREATE TABLE range_parted4_1 PARTITION OF range_parted4 FOR VALUES FROM (MINVALUE, MINVALUE, MINVALUE) TO (1, MAXVALUE, MAXVALUE);
+
+statement ok
+\d+ range_parted4_1
+CREATE TABLE range_parted4_2 PARTITION OF range_parted4 FOR VALUES FROM (3, 4, 5) TO (6, 7, MAXVALUE);
+
+statement ok
+\d+ range_parted4_2
+CREATE TABLE range_parted4_3 PARTITION OF range_parted4 FOR VALUES FROM (6, 8, MINVALUE) TO (9, MAXVALUE, MAXVALUE);
+
+statement ok
+\d+ range_parted4_3
+DROP TABLE range_parted4;
+
+statement ok
+AS $$ SELECT CASE WHEN $1 = $2 THEN 0 WHEN $1 > $2 THEN 1 ELSE -1 END; $$;
+
+statement ok
+OPERATOR 1 < (int4,int4), OPERATOR 2 <= (int4,int4),
+  OPERATOR 3 = (int4,int4), OPERATOR 4 >= (int4,int4),
+  OPERATOR 5 > (int4,int4), FUNCTION 1 my_int4_sort(int4,int4);
+
+statement ok
+CREATE TABLE partkey_t (a int4) PARTITION BY RANGE (a test_int4_ops);
+
+statement ok
+CREATE TABLE partkey_t_1 PARTITION OF partkey_t FOR VALUES FROM (0) TO (1000);
+
+statement ok
+INSERT INTO partkey_t VALUES (100);
+
+statement ok
+INSERT INTO partkey_t VALUES (200);
+
+statement ok
+DROP TABLE parted, list_parted, range_parted, list_parted2, range_parted2, range_parted3;
+
+statement ok
+DROP TABLE partkey_t, hash_parted, hash_parted2;
+
+statement ok
+CREATE TABLE parted_col_comment (a int, b text) PARTITION BY LIST (a);
+
+statement ok
+SELECT obj_description('parted_col_comment'::regclass);
+
+statement ok
+\d+ parted_col_comment
+DROP TABLE parted_col_comment;
+
+statement ok
+CREATE TABLE parted_col_comment (a int, b text) PARTITION BY LIST (a) WITH (fillfactor=100);
+
+statement ok
+CREATE TABLE arrlp (a int[]) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE arrlp12 PARTITION OF arrlp FOR VALUES IN ('{1}', '{2}');
+
+statement ok
+\d+ arrlp12
+DROP TABLE arrlp;
+
+statement ok
+create table boolspart (a bool) partition by list (a);
+
+statement ok
+create table boolspart_t partition of boolspart for values in (true);
+
+statement ok
+create table boolspart_f partition of boolspart for values in (false);
+
+statement ok
+\d+ boolspart
+drop table boolspart;
+
+statement ok
+create table perm_parted (a int) partition by list (a);
+
+statement ok
+create temporary table temp_parted (a int) partition by list (a);
+
+statement ok
+create table perm_part partition of temp_parted default; -- error
+create temp table temp_part partition of perm_parted default; -- error
+create temp table temp_part partition of temp_parted default; -- ok
+drop table perm_parted cascade;
+
+statement ok
+drop table temp_parted cascade;
+
+statement ok
+create table tab_part_create (a int) partition by list (a);
+
+statement ok
+create or replace function func_part_create() returns trigger
+  language plpgsql as $$
+  begin
+    execute 'create table tab_part_create_1 partition of tab_part_create for values in (1)';
+
+statement ok
+return null;
+
+statement ok
+end $$;
+
+statement ok
+create trigger trig_part_create before insert on tab_part_create
+  for each statement execute procedure func_part_create();
+
+statement ok
+insert into tab_part_create values (1);
+
+statement ok
+drop table tab_part_create;
+
+statement ok
+create table volatile_partbound_test (partkey timestamp) partition by range (partkey);
+
+statement ok
+create table volatile_partbound_test1 partition of volatile_partbound_test for values from (minvalue) to (current_timestamp);
+
+statement ok
+create table volatile_partbound_test2 partition of volatile_partbound_test for values from (current_timestamp) to (maxvalue);
+
+statement ok
+insert into volatile_partbound_test values (current_timestamp);
+
+statement ok
+select tableoid::regclass from volatile_partbound_test;
+
+statement ok
+drop table volatile_partbound_test;
+
+statement ok
+create table defcheck (a int, b int) partition by list (b);
+
+statement ok
+create table defcheck_def (a int, c int, b int);
+
+statement ok
+alter table defcheck_def drop c;
+
+statement ok
+alter table defcheck attach partition defcheck_def default;
+
+statement ok
+alter table defcheck_def add check (b <= 0 and b is not null);
+
+statement ok
+create table defcheck_1 partition of defcheck for values in (1, null);
+
+statement ok
+insert into defcheck_def values (0, 0);
+
+statement ok
+create table defcheck_0 partition of defcheck for values in (0);
+
+statement ok
+drop table defcheck;
+
+statement ok
+create table part_column_drop (
+  useless_1 int,
+  id int,
+  useless_2 int,
+  d int,
+  b int,
+  useless_3 int
+) partition by range (id);
+
+statement ok
+alter table part_column_drop drop column useless_1;
+
+statement ok
+alter table part_column_drop drop column useless_2;
+
+statement ok
+alter table part_column_drop drop column useless_3;
+
+statement ok
+create index part_column_drop_b_pred on part_column_drop(b) where b = 1;
+
+statement ok
+create index part_column_drop_b_expr on part_column_drop((b = 1));
+
+statement ok
+create index part_column_drop_d_pred on part_column_drop(d) where d = 2;
+
+statement ok
+create index part_column_drop_d_expr on part_column_drop((d = 2));
+
+statement ok
+create table part_column_drop_1_10 partition of
+  part_column_drop for values from (1) to (10);
+
+statement ok
+\d part_column_drop
+\d part_column_drop_1_10
+drop table part_column_drop;

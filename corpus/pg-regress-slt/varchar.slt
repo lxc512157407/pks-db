@@ -1,0 +1,119 @@
+# Converted from PostgreSQL regress: varchar.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TEMP TABLE VARCHAR_TBL(f1 varchar(1));
+
+statement ok
+INSERT INTO VARCHAR_TBL (f1) VALUES ('a');
+
+statement ok
+INSERT INTO VARCHAR_TBL (f1) VALUES ('A');
+
+statement ok
+INSERT INTO VARCHAR_TBL (f1) VALUES ('1');
+
+statement ok
+INSERT INTO VARCHAR_TBL (f1) VALUES (2);
+
+statement ok
+INSERT INTO VARCHAR_TBL (f1) VALUES ('3');
+
+statement ok
+INSERT INTO VARCHAR_TBL (f1) VALUES ('');
+
+statement ok
+INSERT INTO VARCHAR_TBL (f1) VALUES ('cd');
+
+statement ok
+INSERT INTO VARCHAR_TBL (f1) VALUES ('c     ');
+
+query T rowsort
+SELECT * FROM VARCHAR_TBL;
+----
+a
+ab
+abcd
+abcd
+
+query T rowsort
+SELECT c.*
+   FROM VARCHAR_TBL c
+   WHERE c.f1 <> 'a';
+----
+A
+1
+2
+3
+
+query T rowsort
+SELECT c.*
+   FROM VARCHAR_TBL c
+   WHERE c.f1 = 'a';
+----
+a
+
+query T rowsort
+SELECT c.*
+   FROM VARCHAR_TBL c
+   WHERE c.f1 < 'a';
+----
+A
+1
+2
+3
+
+query T rowsort
+SELECT c.*
+   FROM VARCHAR_TBL c
+   WHERE c.f1 <= 'a';
+----
+a
+A
+1
+2
+3
+
+query T rowsort
+SELECT c.*
+   FROM VARCHAR_TBL c
+   WHERE c.f1 > 'a';
+----
+c
+
+query T rowsort
+SELECT c.*
+   FROM VARCHAR_TBL c
+   WHERE c.f1 >= 'a';
+----
+a
+c
+
+statement ok
+DROP TABLE VARCHAR_TBL;
+
+statement ok
+INSERT INTO VARCHAR_TBL (f1) VALUES ('abcde');
+
+query T rowsort
+SELECT * FROM VARCHAR_TBL;
+----
+a
+ab
+abcd
+abcd
+
+query T rowsort
+SELECT pg_input_is_valid('abcd  ', 'varchar(4)');
+----
+t
+
+query T rowsort
+SELECT pg_input_is_valid('abcde', 'varchar(4)');
+----
+f
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('abcde', 'varchar(4)');
+----
+value too long for type character varying(4)			22001

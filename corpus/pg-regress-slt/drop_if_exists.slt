@@ -1,0 +1,268 @@
+# Converted from PostgreSQL regress: drop_if_exists.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement error
+DROP TABLE test_exists;
+
+statement ok
+DROP TABLE IF EXISTS test_exists;
+
+statement ok
+CREATE TABLE test_exists (a int, b text);
+
+statement ok
+DROP VIEW test_view_exists;
+
+statement ok
+DROP VIEW IF EXISTS test_view_exists;
+
+statement ok
+CREATE VIEW test_view_exists AS select * from test_exists;
+
+statement ok
+DROP VIEW IF EXISTS test_view_exists;
+
+statement ok
+DROP VIEW test_view_exists;
+
+statement error
+DROP INDEX test_index_exists;
+
+statement ok
+DROP INDEX IF EXISTS test_index_exists;
+
+statement ok
+CREATE INDEX test_index_exists on test_exists(a);
+
+statement ok
+DROP INDEX IF EXISTS test_index_exists;
+
+statement error
+DROP INDEX test_index_exists;
+
+statement error
+DROP SEQUENCE test_sequence_exists;
+
+statement ok
+DROP SEQUENCE IF EXISTS test_sequence_exists;
+
+statement ok
+CREATE SEQUENCE test_sequence_exists;
+
+statement ok
+DROP SEQUENCE IF EXISTS test_sequence_exists;
+
+statement error
+DROP SEQUENCE test_sequence_exists;
+
+statement error
+DROP SCHEMA test_schema_exists;
+
+statement ok
+DROP SCHEMA IF EXISTS test_schema_exists;
+
+statement ok
+CREATE SCHEMA test_schema_exists;
+
+statement ok
+DROP SCHEMA IF EXISTS test_schema_exists;
+
+statement error
+DROP SCHEMA test_schema_exists;
+
+statement ok
+CREATE USER regress_test_u1;
+
+statement ok
+CREATE ROLE regress_test_r1;
+
+statement ok
+CREATE GROUP regress_test_g1;
+
+statement ok
+DROP USER regress_test_u2;
+
+statement ok
+DROP USER IF EXISTS regress_test_u1, regress_test_u2;
+
+statement ok
+DROP USER regress_test_u1;
+
+statement error
+DROP ROLE regress_test_r2;
+
+statement ok
+DROP ROLE IF EXISTS regress_test_r1, regress_test_r2;
+
+statement ok
+DROP ROLE regress_test_r1;
+
+statement error
+DROP GROUP regress_test_g2;
+
+statement ok
+DROP GROUP IF EXISTS regress_test_g1, regress_test_g2;
+
+statement ok
+DROP GROUP regress_test_g1;
+
+statement ok
+DROP CONVERSION test_conversion_exists;
+
+statement ok
+DROP CONVERSION IF EXISTS test_conversion_exists;
+
+statement ok
+CREATE CONVERSION test_conversion_exists
+    FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8;
+
+statement ok
+DROP CONVERSION test_conversion_exists;
+
+statement ok
+DROP TEXT SEARCH PARSER test_tsparser_exists;
+
+statement ok
+DROP TEXT SEARCH PARSER IF EXISTS test_tsparser_exists;
+
+statement ok
+DROP TEXT SEARCH DICTIONARY test_tsdict_exists;
+
+statement ok
+DROP TEXT SEARCH DICTIONARY IF EXISTS test_tsdict_exists;
+
+statement ok
+CREATE TEXT SEARCH DICTIONARY test_tsdict_exists (
+        Template=ispell,
+        DictFile=ispell_sample,
+        AffFile=ispell_sample
+);
+
+statement ok
+DROP TEXT SEARCH DICTIONARY test_tsdict_exists;
+
+statement ok
+DROP TEXT SEARCH TEMPLATE test_tstemplate_exists;
+
+statement ok
+DROP TEXT SEARCH TEMPLATE IF EXISTS test_tstemplate_exists;
+
+statement ok
+DROP TEXT SEARCH CONFIGURATION test_tsconfig_exists;
+
+statement ok
+DROP TEXT SEARCH CONFIGURATION IF EXISTS test_tsconfig_exists;
+
+statement ok
+CREATE TEXT SEARCH CONFIGURATION test_tsconfig_exists (COPY=english);
+
+statement ok
+DROP TEXT SEARCH CONFIGURATION test_tsconfig_exists;
+
+statement ok
+(leftarg = int8, rightarg = int8, procedure = int8xor);
+
+statement ok
+DROP TRIGGER test_trigger_exists ON test_exists;
+
+statement ok
+DROP TRIGGER IF EXISTS test_trigger_exists ON test_exists;
+
+statement ok
+DROP TRIGGER test_trigger_exists ON no_such_table;
+
+statement ok
+DROP TRIGGER IF EXISTS test_trigger_exists ON no_such_table;
+
+statement ok
+DROP TRIGGER test_trigger_exists ON no_such_schema.no_such_table;
+
+statement ok
+DROP TRIGGER IF EXISTS test_trigger_exists ON no_such_schema.no_such_table;
+
+statement ok
+CREATE TRIGGER test_trigger_exists
+    BEFORE UPDATE ON test_exists
+    FOR EACH ROW EXECUTE PROCEDURE suppress_redundant_updates_trigger();
+
+statement ok
+DROP TRIGGER test_trigger_exists ON test_exists;
+
+statement ok
+DO INSTEAD
+    INSERT INTO test_exists VALUES (NEW.a, NEW.b || NEW.a::text);
+
+statement ok
+DROP FOREIGN DATA WRAPPER test_fdw_exists;
+
+statement ok
+DROP FOREIGN DATA WRAPPER IF EXISTS test_fdw_exists;
+
+statement ok
+DROP SERVER test_server_exists;
+
+statement ok
+DROP SERVER IF EXISTS test_server_exists;
+
+statement error
+DROP ACCESS METHOD no_such_am;
+
+statement ok
+DROP ACCESS METHOD IF EXISTS no_such_am;
+
+statement ok
+DROP TABLE IF EXISTS test_exists;
+
+statement error
+DROP TABLE test_exists;
+
+statement ok
+DROP CONVERSION IF EXISTS no_such_schema.foo;
+
+statement ok
+DROP FOREIGN TABLE IF EXISTS no_such_schema.foo;
+
+statement ok
+DROP INDEX IF EXISTS no_such_schema.foo;
+
+statement ok
+DROP MATERIALIZED VIEW IF EXISTS no_such_schema.foo;
+
+statement ok
+DROP SEQUENCE IF EXISTS no_such_schema.foo;
+
+statement ok
+DROP TABLE IF EXISTS no_such_schema.foo;
+
+statement ok
+DROP TEXT SEARCH CONFIGURATION IF EXISTS no_such_schema.foo;
+
+statement ok
+DROP TEXT SEARCH DICTIONARY IF EXISTS no_such_schema.foo;
+
+statement ok
+DROP TEXT SEARCH PARSER IF EXISTS no_such_schema.foo;
+
+statement ok
+DROP TEXT SEARCH TEMPLATE IF EXISTS no_such_schema.foo;
+
+statement ok
+DROP TRIGGER IF EXISTS foo ON no_such_schema.bar;
+
+statement ok
+DROP VIEW IF EXISTS no_such_schema.foo;
+
+statement ok
+DROP ROUTINE IF EXISTS test_ambiguous_procname;
+
+statement ok
+drop database test_database_exists (force);
+
+statement error
+drop database test_database_exists with (force);
+
+statement ok
+drop database if exists test_database_exists (force);
+
+statement ok
+drop database if exists test_database_exists with (force);

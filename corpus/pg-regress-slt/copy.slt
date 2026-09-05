@@ -1,0 +1,388 @@
+# Converted from PostgreSQL regress: copy.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+\getenv abs_srcdir PG_ABS_SRCDIR
+\getenv abs_builddir PG_ABS_BUILDDIR
+create temp table copytest (
+	style	text,
+	test 	text,
+	filler	int);
+
+statement ok
+insert into copytest values('DOS',E'abc\r\ndef',1);
+
+statement ok
+insert into copytest values('Unix',E'abc\ndef',2);
+
+statement ok
+insert into copytest values('Mac',E'abc\rdef',3);
+
+statement ok
+insert into copytest values(E'esc\\ape',E'a\\r\\\r\\\n\\nb',4);
+
+statement ok
+\set filename :abs_builddir '/results/copytest.csv'
+copy copytest to :'filename' csv;
+
+statement ok
+create temp table copytest2 (like copytest);
+
+statement ok
+copy copytest2 from :'filename' csv;
+
+statement ok
+select * from copytest except select * from copytest2;
+
+statement ok
+truncate copytest2;
+
+statement ok
+copy copytest to :'filename' csv quote '''' escape E'\\';
+
+statement ok
+copy copytest2 from :'filename' csv quote '''' escape E'\\';
+
+statement ok
+select * from copytest except select * from copytest2;
+
+statement ok
+create temp table copytest3 (
+	c1 int,
+	"col with , comma" text,
+	"col with "" quote"  int);
+
+statement ok
+copy copytest3 from stdin csv header;
+
+statement ok
+this is just a line full of junk that would error out if parsed
+1,a,1
+2,b,2
+\.
+copy copytest3 to stdout csv header;
+
+statement ok
+create temp table copytest4 (
+	c1 int,
+	"colname with tab: 	" text);
+
+statement ok
+copy copytest4 from stdin (header);
+
+statement ok
+this is just a line full of junk that would error out if parsed
+1	a
+2	b
+\.
+copy copytest4 to stdout (header);
+
+statement ok
+create table parted_copytest (
+	a int,
+	b int,
+	c text
+) partition by list (b);
+
+statement ok
+create table parted_copytest_a1 (c text, b int, a int);
+
+statement ok
+create table parted_copytest_a2 (a int, c text, b int);
+
+statement ok
+alter table parted_copytest attach partition parted_copytest_a1 for values in(1);
+
+statement ok
+alter table parted_copytest attach partition parted_copytest_a2 for values in(2);
+
+statement ok
+insert into parted_copytest select x,1,'One' from generate_series(1,1000) x;
+
+statement ok
+insert into parted_copytest select x,2,'Two' from generate_series(1001,1010) x;
+
+statement ok
+insert into parted_copytest select x,1,'One' from generate_series(1011,1020) x;
+
+statement ok
+\set filename :abs_builddir '/results/parted_copytest.csv'
+copy (select * from parted_copytest order by a) to :'filename';
+
+statement ok
+truncate parted_copytest;
+
+statement ok
+copy parted_copytest from :'filename';
+
+statement ok
+truncate parted_copytest;
+
+statement ok
+copy parted_copytest from :'filename' (freeze);
+
+statement ok
+select tableoid::regclass,count(*),sum(a) from parted_copytest
+group by tableoid order by tableoid::regclass::name;
+
+statement ok
+truncate parted_copytest;
+
+statement ok
+begin
+  return new;
+
+statement ok
+$$;
+
+statement ok
+create trigger part_ins_trig
+	before insert on parted_copytest_a2
+	for each row
+	execute procedure part_ins_func();
+
+statement ok
+copy parted_copytest from :'filename';
+
+statement ok
+select tableoid::regclass,count(*),sum(a) from parted_copytest
+group by tableoid order by tableoid::regclass::name;
+
+statement ok
+truncate table parted_copytest;
+
+statement ok
+create index on parted_copytest (b);
+
+statement ok
+drop trigger part_ins_trig on parted_copytest_a2;
+
+statement ok
+copy parted_copytest from stdin;
+
+statement ok
+1	1	str1
+2	2	str2
+\.
+select * from parted_copytest where b = 1;
+
+query TTT rowsort
+select * from parted_copytest where b = 2;
+----
+2	2	str2
+
+statement ok
+drop table parted_copytest;
+
+statement ok
+create table tab_progress_reporting (
+	name text,
+	age int4,
+	location point,
+	salary int4,
+	manager name
+);
+
+statement ok
+$$
+declare report record;
+
+statement ok
+begin
+  with progress_data as (
+    select
+       relid::regclass::text as relname,
+       command,
+       type,
+       bytes_processed > 0 as has_bytes_processed,
+       bytes_total > 0 as has_bytes_total,
+       tuples_processed,
+       tuples_excluded
+      from pg_stat_progress_copy
+      where pid = pg_backend_pid())
+  select into report (to_jsonb(r)) as value
+    from progress_data r;
+
+statement ok
+raise info 'progress: %', report.value::text;
+
+statement ok
+return new;
+
+statement ok
+$$ language plpgsql;
+
+statement ok
+create trigger check_after_tab_progress_reporting
+	after insert on tab_progress_reporting
+	for each statement
+	execute function notice_after_tab_progress_reporting();
+
+statement ok
+copy tab_progress_reporting from stdin;
+
+statement ok
+sharon	25	(15,12)	1000	sam
+sam	30	(10,5)	2000	bill
+bill	20	(11,10)	1000	sharon
+\.
+truncate tab_progress_reporting;
+
+statement ok
+\set filename :abs_srcdir '/data/emp.data'
+copy tab_progress_reporting from :'filename'
+	where (salary < 2000);
+
+statement ok
+drop trigger check_after_tab_progress_reporting on tab_progress_reporting;
+
+statement ok
+drop table tab_progress_reporting;
+
+statement ok
+create table header_copytest (
+	a int,
+	b int,
+	c text
+);
+
+statement ok
+alter table header_copytest drop column c;
+
+statement ok
+alter table header_copytest add column c text;
+
+statement ok
+copy header_copytest to stdout with (header match);
+
+statement error
+copy header_copytest from stdin with (header wrong_choice);
+
+statement ok
+\.
+copy header_copytest from stdin with (header match);
+
+statement ok
+a	b	c
+1	2	foo
+\.
+copy header_copytest (c, a, b) from stdin with (header match);
+
+statement ok
+c	a	b
+bar	3	4
+\.
+copy header_copytest from stdin with (header match, format csv);
+
+statement ok
+a,b,c
+5,6,baz
+\.
+copy header_copytest (c, b, a) from stdin with (header match);
+
+statement ok
+a	b	c
+1	2	foo
+\.
+copy header_copytest from stdin with (header match);
+
+statement ok
+a	b	\N
+1	2	foo
+\.
+copy header_copytest from stdin with (header match);
+
+statement ok
+a	b
+1	2
+\.
+copy header_copytest from stdin with (header match);
+
+statement ok
+a	b	c	d
+1	2	foo	bar
+\.
+copy header_copytest from stdin with (header match);
+
+statement ok
+a	b	d
+1	2	foo
+\.
+SELECT * FROM header_copytest ORDER BY a;
+
+statement ok
+alter table header_copytest drop column b;
+
+statement ok
+copy header_copytest (c, a) from stdin with (header match);
+
+statement ok
+c	a
+foo	7
+\.
+copy header_copytest (a, c) from stdin with (header match);
+
+statement ok
+a	c
+8	foo
+\.
+copy header_copytest from stdin with (header match);
+
+statement ok
+a	........pg.dropped.2........	c
+1	2	foo
+\.
+copy header_copytest (a, c) from stdin with (header match);
+
+statement ok
+a	c	b
+1	foo	2
+\.
+SELECT * FROM header_copytest ORDER BY a;
+
+statement ok
+drop table header_copytest;
+
+statement ok
+create temp table oversized_column_default (
+    col1 varchar(5) DEFAULT 'more than 5 chars',
+    col2 varchar(5));
+
+statement ok
+copy oversized_column_default from stdin;
+
+statement ok
+\.
+copy oversized_column_default (col2) from stdin;
+
+statement ok
+\.
+copy oversized_column_default from stdin (default '');
+
+statement ok
+\.
+drop table oversized_column_default;
+
+statement ok
+CREATE TABLE parted_si (
+  id int not null,
+  data text not null,
+  rand float8 not null default random()
+)
+PARTITION BY LIST((id % 2));
+
+statement ok
+CREATE TABLE parted_si_p_even PARTITION OF parted_si FOR VALUES IN (0);
+
+statement ok
+CREATE TABLE parted_si_p_odd PARTITION OF parted_si FOR VALUES IN (1);
+
+statement ok
+\set filename :abs_srcdir '/data/desc.data'
+COPY parted_si(id, data) FROM :'filename';
+
+statement ok
+SELECT tableoid::regclass, id % 2 = 0 is_even, count(*) from parted_si GROUP BY 1, 2 ORDER BY 1;
+
+statement ok
+DROP TABLE parted_si;

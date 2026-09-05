@@ -1,0 +1,132 @@
+# Converted from PostgreSQL regress: portals_p2.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+DECLARE foo13 CURSOR FOR
+   SELECT * FROM onek WHERE unique1 = 50;
+
+statement ok
+DECLARE foo14 CURSOR FOR
+   SELECT * FROM onek WHERE unique1 = 51;
+
+statement ok
+DECLARE foo15 CURSOR FOR
+   SELECT * FROM onek WHERE unique1 = 52;
+
+statement ok
+DECLARE foo16 CURSOR FOR
+   SELECT * FROM onek WHERE unique1 = 53;
+
+statement ok
+DECLARE foo17 CURSOR FOR
+   SELECT * FROM onek WHERE unique1 = 54;
+
+statement ok
+DECLARE foo18 CURSOR FOR
+   SELECT * FROM onek WHERE unique1 = 55;
+
+statement ok
+DECLARE foo19 CURSOR FOR
+   SELECT * FROM onek WHERE unique1 = 56;
+
+statement ok
+DECLARE foo20 CURSOR FOR
+   SELECT * FROM onek WHERE unique1 = 57;
+
+statement ok
+DECLARE foo21 CURSOR FOR
+   SELECT * FROM onek WHERE unique1 = 58;
+
+statement ok
+DECLARE foo22 CURSOR FOR
+   SELECT * FROM onek WHERE unique1 = 59;
+
+statement ok
+DECLARE foo23 CURSOR FOR
+   SELECT * FROM onek WHERE unique1 = 60;
+
+statement ok
+DECLARE foo24 CURSOR FOR
+   SELECT * FROM onek2 WHERE unique1 = 50;
+
+statement ok
+DECLARE foo25 CURSOR FOR
+   SELECT * FROM onek2 WHERE unique1 = 60;
+
+statement ok
+FETCH all in foo13;
+
+statement ok
+FETCH all in foo14;
+
+statement ok
+FETCH all in foo15;
+
+statement ok
+FETCH all in foo16;
+
+statement ok
+FETCH all in foo17;
+
+statement ok
+FETCH all in foo18;
+
+statement ok
+FETCH all in foo19;
+
+statement ok
+FETCH all in foo20;
+
+statement ok
+FETCH all in foo21;
+
+statement ok
+FETCH all in foo22;
+
+statement ok
+FETCH all in foo23;
+
+statement ok
+FETCH all in foo24;
+
+statement ok
+FETCH all in foo25;
+
+statement ok
+CLOSE foo13;
+
+statement ok
+CLOSE foo14;
+
+statement ok
+CLOSE foo15;
+
+statement ok
+CLOSE foo16;
+
+statement ok
+CLOSE foo17;
+
+statement ok
+CLOSE foo18;
+
+statement ok
+CLOSE foo19;
+
+statement ok
+CLOSE foo20;
+
+statement ok
+CLOSE foo21;
+
+statement ok
+CLOSE foo22;
+
+statement ok
+CLOSE foo23;
+
+statement ok
+CLOSE foo24;
+
+statement ok
+CLOSE foo25;

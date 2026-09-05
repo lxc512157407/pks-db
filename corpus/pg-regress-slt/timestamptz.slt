@@ -1,0 +1,2103 @@
+# Converted from PostgreSQL regress: timestamptz.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TABLE TIMESTAMPTZ_TBL (d1 timestamp(2) with time zone);
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('today');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('yesterday');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('tomorrow');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('tomorrow EST');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('tomorrow zulu');
+
+statement ok
+SELECT count(*) AS One FROM TIMESTAMPTZ_TBL WHERE d1 = timestamp with time zone 'today';
+
+query T rowsort
+SELECT count(*) AS One FROM TIMESTAMPTZ_TBL WHERE d1 = timestamp with time zone 'tomorrow';
+----
+1
+
+query T rowsort
+SELECT count(*) AS One FROM TIMESTAMPTZ_TBL WHERE d1 = timestamp with time zone 'yesterday';
+----
+1
+
+query T rowsort
+SELECT count(*) AS One FROM TIMESTAMPTZ_TBL WHERE d1 = timestamp with time zone 'tomorrow EST';
+----
+1
+
+query T rowsort
+SELECT count(*) AS One FROM TIMESTAMPTZ_TBL WHERE d1 = timestamp with time zone 'tomorrow zulu';
+----
+1
+
+statement ok
+DELETE FROM TIMESTAMPTZ_TBL;
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('now');
+
+statement ok
+SELECT pg_sleep(0.1);
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('now');
+
+statement ok
+SELECT pg_sleep(0.1);
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('now');
+
+statement ok
+SELECT pg_sleep(0.1);
+
+query T rowsort
+SELECT count(*) AS two FROM TIMESTAMPTZ_TBL WHERE d1 = timestamp(2) with time zone 'now';
+----
+2
+
+query TT rowsort
+SELECT count(d1) AS three, count(DISTINCT d1) AS two FROM TIMESTAMPTZ_TBL;
+----
+3	2
+
+statement ok
+TRUNCATE TIMESTAMPTZ_TBL;
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('-infinity');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('infinity');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('epoch');
+
+statement ok
+SELECT timestamptz 'infinity' = timestamptz '+infinity' AS t;
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Mon Feb 10 17:32:01 1997 PST');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Mon Feb 10 17:32:01.000001 1997 PST');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Mon Feb 10 17:32:01.999999 1997 PST');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Mon Feb 10 17:32:01.4 1997 PST');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Mon Feb 10 17:32:01.5 1997 PST');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Mon Feb 10 17:32:01.6 1997 PST');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('1997-01-02');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('1997-01-02 03:04:05');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('1997-02-10 17:32:01-08');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('1997-02-10 17:32:01-0800');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('1997-02-10 17:32:01 -08:00');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('19970210 173201 -0800');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('1997-06-10 17:32:01 -07:00');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('2001-09-22T18:19:20');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('2000-03-15 08:14:01 GMT+8');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('2000-03-15 13:14:02 GMT-1');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('2000-03-15 12:14:03 GMT-2');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('2000-03-15 03:14:04 PST+8');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('2000-03-15 02:14:05 MST+7:00');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 10 17:32:01 1997 -0800');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 10 17:32:01 1997');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 10 5:32PM 1997');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('1997/02/10 17:32:01-0800');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('1997-02-10 17:32:01 PST');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb-10-1997 17:32:01 PST');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('02-10-1997 17:32:01 PST');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('19970210 173201 PST');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('97FEB10 5:32:01PM UTC');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('97/02/10 17:32:01 UTC');
+
+statement ok
+reset datestyle;
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('1997.041 17:32:01 UTC');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('19970210 173201 America/New_York');
+
+statement ok
+SELECT '19970210 173201' AT TIME ZONE 'America/New_York';
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('19970710 173201 America/New_York');
+
+statement ok
+SELECT '19970710 173201' AT TIME ZONE 'America/New_York';
+
+statement error
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('19970710 173201 America/Does_not_exist');
+
+statement error
+SELECT '19970710 173201' AT TIME ZONE 'America/Does_not_exist';
+
+statement ok
+SELECT '20500710 173201 Europe/Helsinki'::timestamptz; -- DST
+SELECT '20500110 173201 Europe/Helsinki'::timestamptz; -- non-DST
+SELECT '205000-07-10 17:32:01 Europe/Helsinki'::timestamptz; -- DST
+SELECT '205000-01-10 17:32:01 Europe/Helsinki'::timestamptz; -- non-DST
+SELECT pg_input_is_valid('now', 'timestamptz');
+
+query T rowsort
+SELECT pg_input_is_valid('garbage', 'timestamptz');
+----
+f
+
+query T rowsort
+SELECT pg_input_is_valid('2001-01-01 00:00 Nehwon/Lankhmar', 'timestamptz');
+----
+f
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('garbage', 'timestamptz');
+----
+invalid input syntax for type timestamp with time zone: "garbage"			22007
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('2001-01-01 00:00 Nehwon/Lankhmar', 'timestamptz');
+----
+time zone "nehwon/lankhmar" not recognized			22023
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('1997-06-10 18:32:01 PDT');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 10 17:32:01 1997');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 11 17:32:01 1997');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 12 17:32:01 1997');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 13 17:32:01 1997');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 14 17:32:01 1997');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 15 17:32:01 1997');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 16 17:32:01 1997');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 16 17:32:01 0097 BC');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 16 17:32:01 0097');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 16 17:32:01 0597');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 16 17:32:01 1097');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 16 17:32:01 1697');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 16 17:32:01 1797');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 16 17:32:01 1897');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 16 17:32:01 1997');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 16 17:32:01 2097');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 28 17:32:01 1996');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 29 17:32:01 1996');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Mar 01 17:32:01 1996');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Dec 30 17:32:01 1996');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Dec 31 17:32:01 1996');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Jan 01 17:32:01 1997');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 28 17:32:01 1997');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 29 17:32:01 1997');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Mar 01 17:32:01 1997');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Dec 30 17:32:01 1997');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Dec 31 17:32:01 1997');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Dec 31 17:32:01 1999');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Jan 01 17:32:01 2000');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Dec 31 17:32:01 2000');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Jan 01 17:32:01 2001');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 16 17:32:01 -0097');
+
+statement error
+INSERT INTO TIMESTAMPTZ_TBL VALUES ('Feb 16 17:32:01 5097 BC');
+
+query T rowsort
+SELECT 'Wed Jul 11 10:51:14 America/New_York 2001'::timestamptz;
+----
+Wed Jul 11 07:51:14 2001 PDT
+
+query T rowsort
+SELECT 'Wed Jul 11 10:51:14 GMT-4 2001'::timestamptz;
+----
+Tue Jul 10 23:51:14 2001 PDT
+
+query T rowsort
+SELECT 'Wed Jul 11 10:51:14 GMT+4 2001'::timestamptz;
+----
+Wed Jul 11 07:51:14 2001 PDT
+
+query T rowsort
+SELECT 'Wed Jul 11 10:51:14 PST-03:00 2001'::timestamptz;
+----
+Wed Jul 11 00:51:14 2001 PDT
+
+query T rowsort
+SELECT 'Wed Jul 11 10:51:14 PST+03:00 2001'::timestamptz;
+----
+Wed Jul 11 06:51:14 2001 PDT
+
+query T rowsort
+SELECT d1 FROM TIMESTAMPTZ_TBL;
+----
+-infinity
+infinity
+Wed Dec 31 16:00:00 1969 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:02 1997 PST
+Mon Feb 10 17:32:01.4 1997 PST
+Mon Feb 10 17:32:01.5 1997 PST
+Mon Feb 10 17:32:01.6 1997 PST
+Thu Jan 02 00:00:00 1997 PST
+Thu Jan 02 03:04:05 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Tue Jun 10 17:32:01 1997 PDT
+Sat Sep 22 18:19:20 2001 PDT
+Wed Mar 15 08:14:01 2000 PST
+Wed Mar 15 04:14:02 2000 PST
+Wed Mar 15 02:14:03 2000 PST
+Wed Mar 15 03:14:04 2000 PST
+Wed Mar 15 01:14:05 2000 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:00 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 09:32:01 1997 PST
+Mon Feb 10 09:32:01 1997 PST
+Mon Feb 10 09:32:01 1997 PST
+Mon Feb 10 14:32:01 1997 PST
+Thu Jul 10 14:32:01 1997 PDT
+Tue Jun 10 18:32:01 1997 PDT
+Mon Feb 10 17:32:01 1997 PST
+Tue Feb 11 17:32:01 1997 PST
+Wed Feb 12 17:32:01 1997 PST
+Thu Feb 13 17:32:01 1997 PST
+Fri Feb 14 17:32:01 1997 PST
+Sat Feb 15 17:32:01 1997 PST
+Sun Feb 16 17:32:01 1997 PST
+Tue Feb 16 17:32:01 0097 LMT BC
+Sat Feb 16 17:32:01 0097 LMT
+Thu Feb 16 17:32:01 0597 LMT
+Tue Feb 16 17:32:01 1097 LMT
+Sat Feb 16 17:32:01 1697 LMT
+Thu Feb 16 17:32:01 1797 LMT
+Tue Feb 16 17:32:01 1897 PST
+Sun Feb 16 17:32:01 1997 PST
+Sat Feb 16 17:32:01 2097 PST
+Wed Feb 28 17:32:01 1996 PST
+Thu Feb 29 17:32:01 1996 PST
+Fri Mar 01 17:32:01 1996 PST
+Mon Dec 30 17:32:01 1996 PST
+Tue Dec 31 17:32:01 1996 PST
+Wed Jan 01 17:32:01 1997 PST
+Fri Feb 28 17:32:01 1997 PST
+Sat Mar 01 17:32:01 1997 PST
+Tue Dec 30 17:32:01 1997 PST
+Wed Dec 31 17:32:01 1997 PST
+Fri Dec 31 17:32:01 1999 PST
+Sat Jan 01 17:32:01 2000 PST
+Sun Dec 31 17:32:01 2000 PST
+Mon Jan 01 17:32:01 2001 PST
+
+query T rowsort
+SELECT '4714-11-24 00:00:00+00 BC'::timestamptz;
+----
+Sun Nov 23 16:07:02 4714 LMT BC
+
+query T rowsort
+SELECT '4714-11-23 16:00:00-08 BC'::timestamptz;
+----
+Sun Nov 23 16:07:02 4714 LMT BC
+
+query T rowsort
+SELECT 'Sun Nov 23 16:00:00 4714 PST BC'::timestamptz;
+----
+Sun Nov 23 16:07:02 4714 LMT BC
+
+statement ok
+SELECT '4714-11-23 23:59:59+00 BC'::timestamptz;  -- out of range
+SELECT '294276-12-31 23:59:59+00'::timestamptz;
+
+query T rowsort
+SELECT '294276-12-31 15:59:59-08'::timestamptz;
+----
+Sun Dec 31 15:59:59 294276 PST
+
+statement ok
+SELECT '294277-01-01 00:00:00+00'::timestamptz;  -- out of range
+SELECT '294277-12-31 16:00:00-08'::timestamptz;  -- out of range
+SELECT d1 FROM TIMESTAMPTZ_TBL
+   WHERE d1 > timestamp with time zone '1997-01-02';
+
+query T rowsort
+SELECT d1 FROM TIMESTAMPTZ_TBL
+   WHERE d1 < timestamp with time zone '1997-01-02';
+----
+-infinity
+Wed Dec 31 16:00:00 1969 PST
+Tue Feb 16 17:32:01 0097 LMT BC
+Sat Feb 16 17:32:01 0097 LMT
+Thu Feb 16 17:32:01 0597 LMT
+Tue Feb 16 17:32:01 1097 LMT
+Sat Feb 16 17:32:01 1697 LMT
+Thu Feb 16 17:32:01 1797 LMT
+Tue Feb 16 17:32:01 1897 PST
+Wed Feb 28 17:32:01 1996 PST
+Thu Feb 29 17:32:01 1996 PST
+Fri Mar 01 17:32:01 1996 PST
+Mon Dec 30 17:32:01 1996 PST
+Tue Dec 31 17:32:01 1996 PST
+Wed Jan 01 17:32:01 1997 PST
+
+query T rowsort
+SELECT d1 FROM TIMESTAMPTZ_TBL
+   WHERE d1 = timestamp with time zone '1997-01-02';
+----
+Thu Jan 02 00:00:00 1997 PST
+
+query T rowsort
+SELECT d1 FROM TIMESTAMPTZ_TBL
+   WHERE d1 != timestamp with time zone '1997-01-02';
+----
+-infinity
+infinity
+Wed Dec 31 16:00:00 1969 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:02 1997 PST
+Mon Feb 10 17:32:01.4 1997 PST
+Mon Feb 10 17:32:01.5 1997 PST
+Mon Feb 10 17:32:01.6 1997 PST
+Thu Jan 02 03:04:05 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Tue Jun 10 17:32:01 1997 PDT
+Sat Sep 22 18:19:20 2001 PDT
+Wed Mar 15 08:14:01 2000 PST
+Wed Mar 15 04:14:02 2000 PST
+Wed Mar 15 02:14:03 2000 PST
+Wed Mar 15 03:14:04 2000 PST
+Wed Mar 15 01:14:05 2000 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:00 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 09:32:01 1997 PST
+Mon Feb 10 09:32:01 1997 PST
+Mon Feb 10 09:32:01 1997 PST
+Mon Feb 10 14:32:01 1997 PST
+Thu Jul 10 14:32:01 1997 PDT
+Tue Jun 10 18:32:01 1997 PDT
+Mon Feb 10 17:32:01 1997 PST
+Tue Feb 11 17:32:01 1997 PST
+Wed Feb 12 17:32:01 1997 PST
+Thu Feb 13 17:32:01 1997 PST
+Fri Feb 14 17:32:01 1997 PST
+Sat Feb 15 17:32:01 1997 PST
+Sun Feb 16 17:32:01 1997 PST
+Tue Feb 16 17:32:01 0097 LMT BC
+Sat Feb 16 17:32:01 0097 LMT
+Thu Feb 16 17:32:01 0597 LMT
+Tue Feb 16 17:32:01 1097 LMT
+Sat Feb 16 17:32:01 1697 LMT
+Thu Feb 16 17:32:01 1797 LMT
+Tue Feb 16 17:32:01 1897 PST
+Sun Feb 16 17:32:01 1997 PST
+Sat Feb 16 17:32:01 2097 PST
+Wed Feb 28 17:32:01 1996 PST
+Thu Feb 29 17:32:01 1996 PST
+Fri Mar 01 17:32:01 1996 PST
+Mon Dec 30 17:32:01 1996 PST
+Tue Dec 31 17:32:01 1996 PST
+Wed Jan 01 17:32:01 1997 PST
+Fri Feb 28 17:32:01 1997 PST
+Sat Mar 01 17:32:01 1997 PST
+Tue Dec 30 17:32:01 1997 PST
+Wed Dec 31 17:32:01 1997 PST
+Fri Dec 31 17:32:01 1999 PST
+Sat Jan 01 17:32:01 2000 PST
+Sun Dec 31 17:32:01 2000 PST
+Mon Jan 01 17:32:01 2001 PST
+
+query T rowsort
+SELECT d1 FROM TIMESTAMPTZ_TBL
+   WHERE d1 <= timestamp with time zone '1997-01-02';
+----
+-infinity
+Wed Dec 31 16:00:00 1969 PST
+Thu Jan 02 00:00:00 1997 PST
+Tue Feb 16 17:32:01 0097 LMT BC
+Sat Feb 16 17:32:01 0097 LMT
+Thu Feb 16 17:32:01 0597 LMT
+Tue Feb 16 17:32:01 1097 LMT
+Sat Feb 16 17:32:01 1697 LMT
+Thu Feb 16 17:32:01 1797 LMT
+Tue Feb 16 17:32:01 1897 PST
+Wed Feb 28 17:32:01 1996 PST
+Thu Feb 29 17:32:01 1996 PST
+Fri Mar 01 17:32:01 1996 PST
+Mon Dec 30 17:32:01 1996 PST
+Tue Dec 31 17:32:01 1996 PST
+Wed Jan 01 17:32:01 1997 PST
+
+query T rowsort
+SELECT d1 FROM TIMESTAMPTZ_TBL
+   WHERE d1 >= timestamp with time zone '1997-01-02';
+----
+infinity
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:02 1997 PST
+Mon Feb 10 17:32:01.4 1997 PST
+Mon Feb 10 17:32:01.5 1997 PST
+Mon Feb 10 17:32:01.6 1997 PST
+Thu Jan 02 00:00:00 1997 PST
+Thu Jan 02 03:04:05 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Tue Jun 10 17:32:01 1997 PDT
+Sat Sep 22 18:19:20 2001 PDT
+Wed Mar 15 08:14:01 2000 PST
+Wed Mar 15 04:14:02 2000 PST
+Wed Mar 15 02:14:03 2000 PST
+Wed Mar 15 03:14:04 2000 PST
+Wed Mar 15 01:14:05 2000 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:00 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 17:32:01 1997 PST
+Mon Feb 10 09:32:01 1997 PST
+Mon Feb 10 09:32:01 1997 PST
+Mon Feb 10 09:32:01 1997 PST
+Mon Feb 10 14:32:01 1997 PST
+Thu Jul 10 14:32:01 1997 PDT
+Tue Jun 10 18:32:01 1997 PDT
+Mon Feb 10 17:32:01 1997 PST
+Tue Feb 11 17:32:01 1997 PST
+Wed Feb 12 17:32:01 1997 PST
+Thu Feb 13 17:32:01 1997 PST
+Fri Feb 14 17:32:01 1997 PST
+Sat Feb 15 17:32:01 1997 PST
+Sun Feb 16 17:32:01 1997 PST
+Sun Feb 16 17:32:01 1997 PST
+Sat Feb 16 17:32:01 2097 PST
+Fri Feb 28 17:32:01 1997 PST
+Sat Mar 01 17:32:01 1997 PST
+Tue Dec 30 17:32:01 1997 PST
+Wed Dec 31 17:32:01 1997 PST
+Fri Dec 31 17:32:01 1999 PST
+Sat Jan 01 17:32:01 2000 PST
+Sun Dec 31 17:32:01 2000 PST
+Mon Jan 01 17:32:01 2001 PST
+
+query T rowsort
+SELECT d1 - timestamp with time zone '1997-01-02' AS diff
+   FROM TIMESTAMPTZ_TBL WHERE d1 BETWEEN '1902-01-01' AND '2038-01-01';
+----
+@ 9863 days 8 hours ago
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins 2 secs
+@ 39 days 17 hours 32 mins 1.4 secs
+@ 39 days 17 hours 32 mins 1.5 secs
+@ 39 days 17 hours 32 mins 1.6 secs
+@ 0
+@ 3 hours 4 mins 5 secs
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins 1 sec
+@ 159 days 16 hours 32 mins 1 sec
+@ 1724 days 17 hours 19 mins 20 secs
+@ 1168 days 8 hours 14 mins 1 sec
+@ 1168 days 4 hours 14 mins 2 secs
+@ 1168 days 2 hours 14 mins 3 secs
+@ 1168 days 3 hours 14 mins 4 secs
+@ 1168 days 1 hour 14 mins 5 secs
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 9 hours 32 mins 1 sec
+@ 39 days 9 hours 32 mins 1 sec
+@ 39 days 9 hours 32 mins 1 sec
+@ 39 days 14 hours 32 mins 1 sec
+@ 189 days 13 hours 32 mins 1 sec
+@ 159 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins 1 sec
+@ 40 days 17 hours 32 mins 1 sec
+@ 41 days 17 hours 32 mins 1 sec
+@ 42 days 17 hours 32 mins 1 sec
+@ 43 days 17 hours 32 mins 1 sec
+@ 44 days 17 hours 32 mins 1 sec
+@ 45 days 17 hours 32 mins 1 sec
+@ 45 days 17 hours 32 mins 1 sec
+@ 308 days 6 hours 27 mins 59 secs ago
+@ 307 days 6 hours 27 mins 59 secs ago
+@ 306 days 6 hours 27 mins 59 secs ago
+@ 2 days 6 hours 27 mins 59 secs ago
+@ 1 day 6 hours 27 mins 59 secs ago
+@ 6 hours 27 mins 59 secs ago
+@ 57 days 17 hours 32 mins 1 sec
+@ 58 days 17 hours 32 mins 1 sec
+@ 362 days 17 hours 32 mins 1 sec
+@ 363 days 17 hours 32 mins 1 sec
+@ 1093 days 17 hours 32 mins 1 sec
+@ 1094 days 17 hours 32 mins 1 sec
+@ 1459 days 17 hours 32 mins 1 sec
+@ 1460 days 17 hours 32 mins 1 sec
+
+query T rowsort
+SELECT date_trunc( 'week', timestamp with time zone '2004-02-29 15:44:17.71393' ) AS week_trunc;
+----
+Mon Feb 23 00:00:00 2004 PST
+
+statement ok
+SELECT date_trunc('day', timestamp with time zone '2001-02-16 20:38:40+00', 'Australia/Sydney') as sydney_trunc;  -- zone name
+SELECT date_trunc('day', timestamp with time zone '2001-02-16 20:38:40+00', 'GMT') as gmt_trunc;  -- fixed-offset abbreviation
+SELECT date_trunc('day', timestamp with time zone '2001-02-16 20:38:40+00', 'VET') as vet_trunc;  -- variable-offset abbreviation
+SELECT
+  str,
+  interval,
+  date_trunc(str, ts, 'Australia/Sydney') = date_bin(interval::interval, ts, timestamp with time zone '2001-01-01+11') AS equal
+FROM (
+  VALUES
+  ('day', '1 d'),
+  ('hour', '1 h'),
+  ('minute', '1 m'),
+  ('second', '1 s'),
+  ('millisecond', '1 ms'),
+  ('microsecond', '1 us')
+) intervals (str, interval),
+(VALUES (timestamptz '2020-02-29 15:44:17.71393+00')) ts (ts);
+
+query TTTT rowsort
+SELECT
+  interval,
+  ts,
+  origin,
+  date_bin(interval::interval, ts, origin)
+FROM (
+  VALUES
+  ('15 days'),
+  ('2 hours'),
+  ('1 hour 30 minutes'),
+  ('15 minutes'),
+  ('10 seconds'),
+  ('100 milliseconds'),
+  ('250 microseconds')
+) intervals (interval),
+(VALUES (timestamptz '2020-02-11 15:44:17.71393')) ts (ts),
+(VALUES (timestamptz '2001-01-01')) origin (origin);
+----
+15 days	Tue Feb 11 15:44:17.71393 2020 PST	Mon Jan 01 00:00:00 2001 PST	Thu Feb 06 00:00:00 2020 PST
+2 hours	Tue Feb 11 15:44:17.71393 2020 PST	Mon Jan 01 00:00:00 2001 PST	Tue Feb 11 14:00:00 2020 PST
+1 hour 30 minutes	Tue Feb 11 15:44:17.71393 2020 PST	Mon Jan 01 00:00:00 2001 PST	Tue Feb 11 15:00:00 2020 PST
+15 minutes	Tue Feb 11 15:44:17.71393 2020 PST	Mon Jan 01 00:00:00 2001 PST	Tue Feb 11 15:30:00 2020 PST
+10 seconds	Tue Feb 11 15:44:17.71393 2020 PST	Mon Jan 01 00:00:00 2001 PST	Tue Feb 11 15:44:10 2020 PST
+100 milliseconds	Tue Feb 11 15:44:17.71393 2020 PST	Mon Jan 01 00:00:00 2001 PST	Tue Feb 11 15:44:17.7 2020 PST
+250 microseconds	Tue Feb 11 15:44:17.71393 2020 PST	Mon Jan 01 00:00:00 2001 PST	Tue Feb 11 15:44:17.71375 2020 PST
+
+query T rowsort
+SELECT date_bin('5 min'::interval, timestamptz '2020-02-01 01:01:01+00', timestamptz '2020-02-01 00:02:30+00');
+----
+Fri Jan 31 16:57:30 2020 PST
+
+query T rowsort
+SELECT date_bin('30 minutes'::interval, timestamptz '2024-02-01 15:00:00', timestamptz '2024-02-01 17:00:00');
+----
+Thu Feb 01 15:00:00 2024 PST
+
+statement error
+SELECT date_bin('5 months'::interval, timestamp with time zone '2020-02-01 01:01:01+00', timestamp with time zone '2001-01-01+00');
+
+statement error
+SELECT date_bin('5 years'::interval,  timestamp with time zone '2020-02-01 01:01:01+00', timestamp with time zone '2001-01-01+00');
+
+statement error
+SELECT date_bin('0 days'::interval, timestamp with time zone '1970-01-01 01:00:00+00' , timestamp with time zone '1970-01-01 00:00:00+00');
+
+statement error
+SELECT date_bin('-2 days'::interval, timestamp with time zone '1970-01-01 01:00:00+00' , timestamp with time zone '1970-01-01 00:00:00+00');
+
+statement error
+select date_bin('15 minutes'::interval, timestamptz '294276-12-30', timestamptz '4000-12-20 BC');
+
+statement error
+select date_bin('200000000 days'::interval, '2024-02-01'::timestamptz, '2024-01-01'::timestamptz);
+
+statement error
+select date_bin('365000 days'::interval, '4400-01-01 BC'::timestamptz, '4000-01-01 BC'::timestamptz);
+
+query T rowsort
+SELECT d1 - timestamp with time zone '1997-01-02' AS diff
+  FROM TIMESTAMPTZ_TBL
+  WHERE d1 BETWEEN timestamp with time zone '1902-01-01' AND timestamp with time zone '2038-01-01';
+----
+@ 9863 days 8 hours ago
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins 2 secs
+@ 39 days 17 hours 32 mins 1.4 secs
+@ 39 days 17 hours 32 mins 1.5 secs
+@ 39 days 17 hours 32 mins 1.6 secs
+@ 0
+@ 3 hours 4 mins 5 secs
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins 1 sec
+@ 159 days 16 hours 32 mins 1 sec
+@ 1724 days 17 hours 19 mins 20 secs
+@ 1168 days 8 hours 14 mins 1 sec
+@ 1168 days 4 hours 14 mins 2 secs
+@ 1168 days 2 hours 14 mins 3 secs
+@ 1168 days 3 hours 14 mins 4 secs
+@ 1168 days 1 hour 14 mins 5 secs
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins 1 sec
+@ 39 days 9 hours 32 mins 1 sec
+@ 39 days 9 hours 32 mins 1 sec
+@ 39 days 9 hours 32 mins 1 sec
+@ 39 days 14 hours 32 mins 1 sec
+@ 189 days 13 hours 32 mins 1 sec
+@ 159 days 17 hours 32 mins 1 sec
+@ 39 days 17 hours 32 mins 1 sec
+@ 40 days 17 hours 32 mins 1 sec
+@ 41 days 17 hours 32 mins 1 sec
+@ 42 days 17 hours 32 mins 1 sec
+@ 43 days 17 hours 32 mins 1 sec
+@ 44 days 17 hours 32 mins 1 sec
+@ 45 days 17 hours 32 mins 1 sec
+@ 45 days 17 hours 32 mins 1 sec
+@ 308 days 6 hours 27 mins 59 secs ago
+@ 307 days 6 hours 27 mins 59 secs ago
+@ 306 days 6 hours 27 mins 59 secs ago
+@ 2 days 6 hours 27 mins 59 secs ago
+@ 1 day 6 hours 27 mins 59 secs ago
+@ 6 hours 27 mins 59 secs ago
+@ 57 days 17 hours 32 mins 1 sec
+@ 58 days 17 hours 32 mins 1 sec
+@ 362 days 17 hours 32 mins 1 sec
+@ 363 days 17 hours 32 mins 1 sec
+@ 1093 days 17 hours 32 mins 1 sec
+@ 1094 days 17 hours 32 mins 1 sec
+@ 1459 days 17 hours 32 mins 1 sec
+@ 1460 days 17 hours 32 mins 1 sec
+
+query TTTTTTT rowsort
+SELECT d1 as timestamptz,
+   date_part( 'year', d1) AS year, date_part( 'month', d1) AS month,
+   date_part( 'day', d1) AS day, date_part( 'hour', d1) AS hour,
+   date_part( 'minute', d1) AS minute, date_part( 'second', d1) AS second
+   FROM TIMESTAMPTZ_TBL;
+----
+-infinity	-Infinity					
+infinity	Infinity					
+Wed Dec 31 16:00:00 1969 PST	1969	12	31	16	0	0
+Mon Feb 10 17:32:01 1997 PST	1997	2	10	17	32	1
+Mon Feb 10 17:32:01 1997 PST	1997	2	10	17	32	1
+Mon Feb 10 17:32:02 1997 PST	1997	2	10	17	32	2
+Mon Feb 10 17:32:01.4 1997 PST	1997	2	10	17	32	1.4
+Mon Feb 10 17:32:01.5 1997 PST	1997	2	10	17	32	1.5
+Mon Feb 10 17:32:01.6 1997 PST	1997	2	10	17	32	1.6
+Thu Jan 02 00:00:00 1997 PST	1997	1	2	0	0	0
+Thu Jan 02 03:04:05 1997 PST	1997	1	2	3	4	5
+Mon Feb 10 17:32:01 1997 PST	1997	2	10	17	32	1
+Mon Feb 10 17:32:01 1997 PST	1997	2	10	17	32	1
+Mon Feb 10 17:32:01 1997 PST	1997	2	10	17	32	1
+Mon Feb 10 17:32:01 1997 PST	1997	2	10	17	32	1
+Tue Jun 10 17:32:01 1997 PDT	1997	6	10	17	32	1
+Sat Sep 22 18:19:20 2001 PDT	2001	9	22	18	19	20
+Wed Mar 15 08:14:01 2000 PST	2000	3	15	8	14	1
+Wed Mar 15 04:14:02 2000 PST	2000	3	15	4	14	2
+Wed Mar 15 02:14:03 2000 PST	2000	3	15	2	14	3
+Wed Mar 15 03:14:04 2000 PST	2000	3	15	3	14	4
+Wed Mar 15 01:14:05 2000 PST	2000	3	15	1	14	5
+Mon Feb 10 17:32:01 1997 PST	1997	2	10	17	32	1
+Mon Feb 10 17:32:01 1997 PST	1997	2	10	17	32	1
+Mon Feb 10 17:32:00 1997 PST	1997	2	10	17	32	0
+Mon Feb 10 17:32:01 1997 PST	1997	2	10	17	32	1
+Mon Feb 10 17:32:01 1997 PST	1997	2	10	17	32	1
+Mon Feb 10 17:32:01 1997 PST	1997	2	10	17	32	1
+Mon Feb 10 17:32:01 1997 PST	1997	2	10	17	32	1
+Mon Feb 10 17:32:01 1997 PST	1997	2	10	17	32	1
+Mon Feb 10 09:32:01 1997 PST	1997	2	10	9	32	1
+Mon Feb 10 09:32:01 1997 PST	1997	2	10	9	32	1
+Mon Feb 10 09:32:01 1997 PST	1997	2	10	9	32	1
+Mon Feb 10 14:32:01 1997 PST	1997	2	10	14	32	1
+Thu Jul 10 14:32:01 1997 PDT	1997	7	10	14	32	1
+Tue Jun 10 18:32:01 1997 PDT	1997	6	10	18	32	1
+Mon Feb 10 17:32:01 1997 PST	1997	2	10	17	32	1
+Tue Feb 11 17:32:01 1997 PST	1997	2	11	17	32	1
+Wed Feb 12 17:32:01 1997 PST	1997	2	12	17	32	1
+Thu Feb 13 17:32:01 1997 PST	1997	2	13	17	32	1
+Fri Feb 14 17:32:01 1997 PST	1997	2	14	17	32	1
+Sat Feb 15 17:32:01 1997 PST	1997	2	15	17	32	1
+Sun Feb 16 17:32:01 1997 PST	1997	2	16	17	32	1
+Tue Feb 16 17:32:01 0097 LMT BC	-97	2	16	17	32	1
+Sat Feb 16 17:32:01 0097 LMT	97	2	16	17	32	1
+Thu Feb 16 17:32:01 0597 LMT	597	2	16	17	32	1
+Tue Feb 16 17:32:01 1097 LMT	1097	2	16	17	32	1
+Sat Feb 16 17:32:01 1697 LMT	1697	2	16	17	32	1
+Thu Feb 16 17:32:01 1797 LMT	1797	2	16	17	32	1
+Tue Feb 16 17:32:01 1897 PST	1897	2	16	17	32	1
+Sun Feb 16 17:32:01 1997 PST	1997	2	16	17	32	1
+Sat Feb 16 17:32:01 2097 PST	2097	2	16	17	32	1
+Wed Feb 28 17:32:01 1996 PST	1996	2	28	17	32	1
+Thu Feb 29 17:32:01 1996 PST	1996	2	29	17	32	1
+Fri Mar 01 17:32:01 1996 PST	1996	3	1	17	32	1
+Mon Dec 30 17:32:01 1996 PST	1996	12	30	17	32	1
+Tue Dec 31 17:32:01 1996 PST	1996	12	31	17	32	1
+Wed Jan 01 17:32:01 1997 PST	1997	1	1	17	32	1
+Fri Feb 28 17:32:01 1997 PST	1997	2	28	17	32	1
+Sat Mar 01 17:32:01 1997 PST	1997	3	1	17	32	1
+Tue Dec 30 17:32:01 1997 PST	1997	12	30	17	32	1
+Wed Dec 31 17:32:01 1997 PST	1997	12	31	17	32	1
+Fri Dec 31 17:32:01 1999 PST	1999	12	31	17	32	1
+Sat Jan 01 17:32:01 2000 PST	2000	1	1	17	32	1
+Sun Dec 31 17:32:01 2000 PST	2000	12	31	17	32	1
+Mon Jan 01 17:32:01 2001 PST	2001	1	1	17	32	1
+
+query TTTT rowsort
+SELECT d1 as timestamptz,
+   date_part( 'quarter', d1) AS quarter, date_part( 'msec', d1) AS msec,
+   date_part( 'usec', d1) AS usec
+   FROM TIMESTAMPTZ_TBL;
+----
+-infinity			
+infinity			
+Wed Dec 31 16:00:00 1969 PST	4	0	0
+Mon Feb 10 17:32:01 1997 PST	1	1000	1000000
+Mon Feb 10 17:32:01 1997 PST	1	1000	1000000
+Mon Feb 10 17:32:02 1997 PST	1	2000	2000000
+Mon Feb 10 17:32:01.4 1997 PST	1	1400	1400000
+Mon Feb 10 17:32:01.5 1997 PST	1	1500	1500000
+Mon Feb 10 17:32:01.6 1997 PST	1	1600	1600000
+Thu Jan 02 00:00:00 1997 PST	1	0	0
+Thu Jan 02 03:04:05 1997 PST	1	5000	5000000
+Mon Feb 10 17:32:01 1997 PST	1	1000	1000000
+Mon Feb 10 17:32:01 1997 PST	1	1000	1000000
+Mon Feb 10 17:32:01 1997 PST	1	1000	1000000
+Mon Feb 10 17:32:01 1997 PST	1	1000	1000000
+Tue Jun 10 17:32:01 1997 PDT	2	1000	1000000
+Sat Sep 22 18:19:20 2001 PDT	3	20000	20000000
+Wed Mar 15 08:14:01 2000 PST	1	1000	1000000
+Wed Mar 15 04:14:02 2000 PST	1	2000	2000000
+Wed Mar 15 02:14:03 2000 PST	1	3000	3000000
+Wed Mar 15 03:14:04 2000 PST	1	4000	4000000
+Wed Mar 15 01:14:05 2000 PST	1	5000	5000000
+Mon Feb 10 17:32:01 1997 PST	1	1000	1000000
+Mon Feb 10 17:32:01 1997 PST	1	1000	1000000
+Mon Feb 10 17:32:00 1997 PST	1	0	0
+Mon Feb 10 17:32:01 1997 PST	1	1000	1000000
+Mon Feb 10 17:32:01 1997 PST	1	1000	1000000
+Mon Feb 10 17:32:01 1997 PST	1	1000	1000000
+Mon Feb 10 17:32:01 1997 PST	1	1000	1000000
+Mon Feb 10 17:32:01 1997 PST	1	1000	1000000
+Mon Feb 10 09:32:01 1997 PST	1	1000	1000000
+Mon Feb 10 09:32:01 1997 PST	1	1000	1000000
+Mon Feb 10 09:32:01 1997 PST	1	1000	1000000
+Mon Feb 10 14:32:01 1997 PST	1	1000	1000000
+Thu Jul 10 14:32:01 1997 PDT	3	1000	1000000
+Tue Jun 10 18:32:01 1997 PDT	2	1000	1000000
+Mon Feb 10 17:32:01 1997 PST	1	1000	1000000
+Tue Feb 11 17:32:01 1997 PST	1	1000	1000000
+Wed Feb 12 17:32:01 1997 PST	1	1000	1000000
+Thu Feb 13 17:32:01 1997 PST	1	1000	1000000
+Fri Feb 14 17:32:01 1997 PST	1	1000	1000000
+Sat Feb 15 17:32:01 1997 PST	1	1000	1000000
+Sun Feb 16 17:32:01 1997 PST	1	1000	1000000
+Tue Feb 16 17:32:01 0097 LMT BC	1	1000	1000000
+Sat Feb 16 17:32:01 0097 LMT	1	1000	1000000
+Thu Feb 16 17:32:01 0597 LMT	1	1000	1000000
+Tue Feb 16 17:32:01 1097 LMT	1	1000	1000000
+Sat Feb 16 17:32:01 1697 LMT	1	1000	1000000
+Thu Feb 16 17:32:01 1797 LMT	1	1000	1000000
+Tue Feb 16 17:32:01 1897 PST	1	1000	1000000
+Sun Feb 16 17:32:01 1997 PST	1	1000	1000000
+Sat Feb 16 17:32:01 2097 PST	1	1000	1000000
+Wed Feb 28 17:32:01 1996 PST	1	1000	1000000
+Thu Feb 29 17:32:01 1996 PST	1	1000	1000000
+Fri Mar 01 17:32:01 1996 PST	1	1000	1000000
+Mon Dec 30 17:32:01 1996 PST	4	1000	1000000
+Tue Dec 31 17:32:01 1996 PST	4	1000	1000000
+Wed Jan 01 17:32:01 1997 PST	1	1000	1000000
+Fri Feb 28 17:32:01 1997 PST	1	1000	1000000
+Sat Mar 01 17:32:01 1997 PST	1	1000	1000000
+Tue Dec 30 17:32:01 1997 PST	4	1000	1000000
+Wed Dec 31 17:32:01 1997 PST	4	1000	1000000
+Fri Dec 31 17:32:01 1999 PST	4	1000	1000000
+Sat Jan 01 17:32:01 2000 PST	1	1000	1000000
+Sun Dec 31 17:32:01 2000 PST	4	1000	1000000
+Mon Jan 01 17:32:01 2001 PST	1	1000	1000000
+
+query TTTTTT rowsort
+SELECT d1 as timestamptz,
+   date_part( 'isoyear', d1) AS isoyear, date_part( 'week', d1) AS week,
+   date_part( 'isodow', d1) AS isodow, date_part( 'dow', d1) AS dow,
+   date_part( 'doy', d1) AS doy
+   FROM TIMESTAMPTZ_TBL;
+----
+-infinity	-Infinity				
+infinity	Infinity				
+Wed Dec 31 16:00:00 1969 PST	1970	1	3	3	365
+Mon Feb 10 17:32:01 1997 PST	1997	7	1	1	41
+Mon Feb 10 17:32:01 1997 PST	1997	7	1	1	41
+Mon Feb 10 17:32:02 1997 PST	1997	7	1	1	41
+Mon Feb 10 17:32:01.4 1997 PST	1997	7	1	1	41
+Mon Feb 10 17:32:01.5 1997 PST	1997	7	1	1	41
+Mon Feb 10 17:32:01.6 1997 PST	1997	7	1	1	41
+Thu Jan 02 00:00:00 1997 PST	1997	1	4	4	2
+Thu Jan 02 03:04:05 1997 PST	1997	1	4	4	2
+Mon Feb 10 17:32:01 1997 PST	1997	7	1	1	41
+Mon Feb 10 17:32:01 1997 PST	1997	7	1	1	41
+Mon Feb 10 17:32:01 1997 PST	1997	7	1	1	41
+Mon Feb 10 17:32:01 1997 PST	1997	7	1	1	41
+Tue Jun 10 17:32:01 1997 PDT	1997	24	2	2	161
+Sat Sep 22 18:19:20 2001 PDT	2001	38	6	6	265
+Wed Mar 15 08:14:01 2000 PST	2000	11	3	3	75
+Wed Mar 15 04:14:02 2000 PST	2000	11	3	3	75
+Wed Mar 15 02:14:03 2000 PST	2000	11	3	3	75
+Wed Mar 15 03:14:04 2000 PST	2000	11	3	3	75
+Wed Mar 15 01:14:05 2000 PST	2000	11	3	3	75
+Mon Feb 10 17:32:01 1997 PST	1997	7	1	1	41
+Mon Feb 10 17:32:01 1997 PST	1997	7	1	1	41
+Mon Feb 10 17:32:00 1997 PST	1997	7	1	1	41
+Mon Feb 10 17:32:01 1997 PST	1997	7	1	1	41
+Mon Feb 10 17:32:01 1997 PST	1997	7	1	1	41
+Mon Feb 10 17:32:01 1997 PST	1997	7	1	1	41
+Mon Feb 10 17:32:01 1997 PST	1997	7	1	1	41
+Mon Feb 10 17:32:01 1997 PST	1997	7	1	1	41
+Mon Feb 10 09:32:01 1997 PST	1997	7	1	1	41
+Mon Feb 10 09:32:01 1997 PST	1997	7	1	1	41
+Mon Feb 10 09:32:01 1997 PST	1997	7	1	1	41
+Mon Feb 10 14:32:01 1997 PST	1997	7	1	1	41
+Thu Jul 10 14:32:01 1997 PDT	1997	28	4	4	191
+Tue Jun 10 18:32:01 1997 PDT	1997	24	2	2	161
+Mon Feb 10 17:32:01 1997 PST	1997	7	1	1	41
+Tue Feb 11 17:32:01 1997 PST	1997	7	2	2	42
+Wed Feb 12 17:32:01 1997 PST	1997	7	3	3	43
+Thu Feb 13 17:32:01 1997 PST	1997	7	4	4	44
+Fri Feb 14 17:32:01 1997 PST	1997	7	5	5	45
+Sat Feb 15 17:32:01 1997 PST	1997	7	6	6	46
+Sun Feb 16 17:32:01 1997 PST	1997	7	7	0	47
+Tue Feb 16 17:32:01 0097 LMT BC	-97	7	2	2	47
+Sat Feb 16 17:32:01 0097 LMT	97	7	6	6	47
+Thu Feb 16 17:32:01 0597 LMT	597	7	4	4	47
+Tue Feb 16 17:32:01 1097 LMT	1097	7	2	2	47
+Sat Feb 16 17:32:01 1697 LMT	1697	7	6	6	47
+Thu Feb 16 17:32:01 1797 LMT	1797	7	4	4	47
+Tue Feb 16 17:32:01 1897 PST	1897	7	2	2	47
+Sun Feb 16 17:32:01 1997 PST	1997	7	7	0	47
+Sat Feb 16 17:32:01 2097 PST	2097	7	6	6	47
+Wed Feb 28 17:32:01 1996 PST	1996	9	3	3	59
+Thu Feb 29 17:32:01 1996 PST	1996	9	4	4	60
+Fri Mar 01 17:32:01 1996 PST	1996	9	5	5	61
+Mon Dec 30 17:32:01 1996 PST	1997	1	1	1	365
+Tue Dec 31 17:32:01 1996 PST	1997	1	2	2	366
+Wed Jan 01 17:32:01 1997 PST	1997	1	3	3	1
+Fri Feb 28 17:32:01 1997 PST	1997	9	5	5	59
+Sat Mar 01 17:32:01 1997 PST	1997	9	6	6	60
+Tue Dec 30 17:32:01 1997 PST	1998	1	2	2	364
+Wed Dec 31 17:32:01 1997 PST	1998	1	3	3	365
+Fri Dec 31 17:32:01 1999 PST	1999	52	5	5	365
+Sat Jan 01 17:32:01 2000 PST	1999	52	6	6	1
+Sun Dec 31 17:32:01 2000 PST	2000	52	7	0	366
+Mon Jan 01 17:32:01 2001 PST	2001	1	1	1	1
+
+query TTTTTT rowsort
+SELECT d1 as timestamptz,
+   date_part( 'decade', d1) AS decade,
+   date_part( 'century', d1) AS century,
+   date_part( 'millennium', d1) AS millennium,
+   round(date_part( 'julian', d1)) AS julian,
+   date_part( 'epoch', d1) AS epoch
+   FROM TIMESTAMPTZ_TBL;
+----
+-infinity	-Infinity	-Infinity	-Infinity	-Infinity	-Infinity
+infinity	Infinity	Infinity	Infinity	Infinity	Infinity
+Wed Dec 31 16:00:00 1969 PST	196	20	2	2440588	0
+Mon Feb 10 17:32:01 1997 PST	199	20	2	2450491	855624721
+Mon Feb 10 17:32:01 1997 PST	199	20	2	2450491	855624721
+Mon Feb 10 17:32:02 1997 PST	199	20	2	2450491	855624722
+Mon Feb 10 17:32:01.4 1997 PST	199	20	2	2450491	855624721.4
+Mon Feb 10 17:32:01.5 1997 PST	199	20	2	2450491	855624721.5
+Mon Feb 10 17:32:01.6 1997 PST	199	20	2	2450491	855624721.6
+Thu Jan 02 00:00:00 1997 PST	199	20	2	2450451	852192000
+Thu Jan 02 03:04:05 1997 PST	199	20	2	2450451	852203045
+Mon Feb 10 17:32:01 1997 PST	199	20	2	2450491	855624721
+Mon Feb 10 17:32:01 1997 PST	199	20	2	2450491	855624721
+Mon Feb 10 17:32:01 1997 PST	199	20	2	2450491	855624721
+Mon Feb 10 17:32:01 1997 PST	199	20	2	2450491	855624721
+Tue Jun 10 17:32:01 1997 PDT	199	20	2	2450611	865989121
+Sat Sep 22 18:19:20 2001 PDT	200	21	3	2452176	1001207960
+Wed Mar 15 08:14:01 2000 PST	200	20	2	2451619	953136841
+Wed Mar 15 04:14:02 2000 PST	200	20	2	2451619	953122442
+Wed Mar 15 02:14:03 2000 PST	200	20	2	2451619	953115243
+Wed Mar 15 03:14:04 2000 PST	200	20	2	2451619	953118844
+Wed Mar 15 01:14:05 2000 PST	200	20	2	2451619	953111645
+Mon Feb 10 17:32:01 1997 PST	199	20	2	2450491	855624721
+Mon Feb 10 17:32:01 1997 PST	199	20	2	2450491	855624721
+Mon Feb 10 17:32:00 1997 PST	199	20	2	2450491	855624720
+Mon Feb 10 17:32:01 1997 PST	199	20	2	2450491	855624721
+Mon Feb 10 17:32:01 1997 PST	199	20	2	2450491	855624721
+Mon Feb 10 17:32:01 1997 PST	199	20	2	2450491	855624721
+Mon Feb 10 17:32:01 1997 PST	199	20	2	2450491	855624721
+Mon Feb 10 17:32:01 1997 PST	199	20	2	2450491	855624721
+Mon Feb 10 09:32:01 1997 PST	199	20	2	2450490	855595921
+Mon Feb 10 09:32:01 1997 PST	199	20	2	2450490	855595921
+Mon Feb 10 09:32:01 1997 PST	199	20	2	2450490	855595921
+Mon Feb 10 14:32:01 1997 PST	199	20	2	2450491	855613921
+Thu Jul 10 14:32:01 1997 PDT	199	20	2	2450641	868570321
+Tue Jun 10 18:32:01 1997 PDT	199	20	2	2450611	865992721
+Mon Feb 10 17:32:01 1997 PST	199	20	2	2450491	855624721
+Tue Feb 11 17:32:01 1997 PST	199	20	2	2450492	855711121
+Wed Feb 12 17:32:01 1997 PST	199	20	2	2450493	855797521
+Thu Feb 13 17:32:01 1997 PST	199	20	2	2450494	855883921
+Fri Feb 14 17:32:01 1997 PST	199	20	2	2450495	855970321
+Sat Feb 15 17:32:01 1997 PST	199	20	2	2450496	856056721
+Sun Feb 16 17:32:01 1997 PST	199	20	2	2450497	856143121
+Tue Feb 16 17:32:01 0097 LMT BC	-10	-1	-1	1686043	-65192682901
+Sat Feb 16 17:32:01 0097 LMT	9	1	1	1756537	-59102001301
+Thu Feb 16 17:32:01 0597 LMT	59	6	1	1939158	-43323546901
+Tue Feb 16 17:32:01 1097 LMT	109	11	2	2121779	-27545092501
+Sat Feb 16 17:32:01 1697 LMT	169	17	2	2340925	-8610878101
+Thu Feb 16 17:32:01 1797 LMT	179	18	2	2377449	-5455204501
+Tue Feb 16 17:32:01 1897 PST	189	19	2	2413973	-2299530479
+Sun Feb 16 17:32:01 1997 PST	199	20	2	2450497	856143121
+Sat Feb 16 17:32:01 2097 PST	209	21	3	2487022	4011903121
+Wed Feb 28 17:32:01 1996 PST	199	20	2	2450143	825557521
+Thu Feb 29 17:32:01 1996 PST	199	20	2	2450144	825643921
+Fri Mar 01 17:32:01 1996 PST	199	20	2	2450145	825730321
+Mon Dec 30 17:32:01 1996 PST	199	20	2	2450449	851995921
+Tue Dec 31 17:32:01 1996 PST	199	20	2	2450450	852082321
+Wed Jan 01 17:32:01 1997 PST	199	20	2	2450451	852168721
+Fri Feb 28 17:32:01 1997 PST	199	20	2	2450509	857179921
+Sat Mar 01 17:32:01 1997 PST	199	20	2	2450510	857266321
+Tue Dec 30 17:32:01 1997 PST	199	20	2	2450814	883531921
+Wed Dec 31 17:32:01 1997 PST	199	20	2	2450815	883618321
+Fri Dec 31 17:32:01 1999 PST	199	20	2	2451545	946690321
+Sat Jan 01 17:32:01 2000 PST	200	20	2	2451546	946776721
+Sun Dec 31 17:32:01 2000 PST	200	20	2	2451911	978312721
+Mon Jan 01 17:32:01 2001 PST	200	21	3	2451912	978399121
+
+query TTTT rowsort
+SELECT d1 as timestamptz,
+   date_part( 'timezone', d1) AS timezone,
+   date_part( 'timezone_hour', d1) AS timezone_hour,
+   date_part( 'timezone_minute', d1) AS timezone_minute
+   FROM TIMESTAMPTZ_TBL;
+----
+-infinity			
+infinity			
+Wed Dec 31 16:00:00 1969 PST	-28800	-8	0
+Mon Feb 10 17:32:01 1997 PST	-28800	-8	0
+Mon Feb 10 17:32:01 1997 PST	-28800	-8	0
+Mon Feb 10 17:32:02 1997 PST	-28800	-8	0
+Mon Feb 10 17:32:01.4 1997 PST	-28800	-8	0
+Mon Feb 10 17:32:01.5 1997 PST	-28800	-8	0
+Mon Feb 10 17:32:01.6 1997 PST	-28800	-8	0
+Thu Jan 02 00:00:00 1997 PST	-28800	-8	0
+Thu Jan 02 03:04:05 1997 PST	-28800	-8	0
+Mon Feb 10 17:32:01 1997 PST	-28800	-8	0
+Mon Feb 10 17:32:01 1997 PST	-28800	-8	0
+Mon Feb 10 17:32:01 1997 PST	-28800	-8	0
+Mon Feb 10 17:32:01 1997 PST	-28800	-8	0
+Tue Jun 10 17:32:01 1997 PDT	-25200	-7	0
+Sat Sep 22 18:19:20 2001 PDT	-25200	-7	0
+Wed Mar 15 08:14:01 2000 PST	-28800	-8	0
+Wed Mar 15 04:14:02 2000 PST	-28800	-8	0
+Wed Mar 15 02:14:03 2000 PST	-28800	-8	0
+Wed Mar 15 03:14:04 2000 PST	-28800	-8	0
+Wed Mar 15 01:14:05 2000 PST	-28800	-8	0
+Mon Feb 10 17:32:01 1997 PST	-28800	-8	0
+Mon Feb 10 17:32:01 1997 PST	-28800	-8	0
+Mon Feb 10 17:32:00 1997 PST	-28800	-8	0
+Mon Feb 10 17:32:01 1997 PST	-28800	-8	0
+Mon Feb 10 17:32:01 1997 PST	-28800	-8	0
+Mon Feb 10 17:32:01 1997 PST	-28800	-8	0
+Mon Feb 10 17:32:01 1997 PST	-28800	-8	0
+Mon Feb 10 17:32:01 1997 PST	-28800	-8	0
+Mon Feb 10 09:32:01 1997 PST	-28800	-8	0
+Mon Feb 10 09:32:01 1997 PST	-28800	-8	0
+Mon Feb 10 09:32:01 1997 PST	-28800	-8	0
+Mon Feb 10 14:32:01 1997 PST	-28800	-8	0
+Thu Jul 10 14:32:01 1997 PDT	-25200	-7	0
+Tue Jun 10 18:32:01 1997 PDT	-25200	-7	0
+Mon Feb 10 17:32:01 1997 PST	-28800	-8	0
+Tue Feb 11 17:32:01 1997 PST	-28800	-8	0
+Wed Feb 12 17:32:01 1997 PST	-28800	-8	0
+Thu Feb 13 17:32:01 1997 PST	-28800	-8	0
+Fri Feb 14 17:32:01 1997 PST	-28800	-8	0
+Sat Feb 15 17:32:01 1997 PST	-28800	-8	0
+Sun Feb 16 17:32:01 1997 PST	-28800	-8	0
+Tue Feb 16 17:32:01 0097 LMT BC	-28378	-7	-52
+Sat Feb 16 17:32:01 0097 LMT	-28378	-7	-52
+Thu Feb 16 17:32:01 0597 LMT	-28378	-7	-52
+Tue Feb 16 17:32:01 1097 LMT	-28378	-7	-52
+Sat Feb 16 17:32:01 1697 LMT	-28378	-7	-52
+Thu Feb 16 17:32:01 1797 LMT	-28378	-7	-52
+Tue Feb 16 17:32:01 1897 PST	-28800	-8	0
+Sun Feb 16 17:32:01 1997 PST	-28800	-8	0
+Sat Feb 16 17:32:01 2097 PST	-28800	-8	0
+Wed Feb 28 17:32:01 1996 PST	-28800	-8	0
+Thu Feb 29 17:32:01 1996 PST	-28800	-8	0
+Fri Mar 01 17:32:01 1996 PST	-28800	-8	0
+Mon Dec 30 17:32:01 1996 PST	-28800	-8	0
+Tue Dec 31 17:32:01 1996 PST	-28800	-8	0
+Wed Jan 01 17:32:01 1997 PST	-28800	-8	0
+Fri Feb 28 17:32:01 1997 PST	-28800	-8	0
+Sat Mar 01 17:32:01 1997 PST	-28800	-8	0
+Tue Dec 30 17:32:01 1997 PST	-28800	-8	0
+Wed Dec 31 17:32:01 1997 PST	-28800	-8	0
+Fri Dec 31 17:32:01 1999 PST	-28800	-8	0
+Sat Jan 01 17:32:01 2000 PST	-28800	-8	0
+Sun Dec 31 17:32:01 2000 PST	-28800	-8	0
+Mon Jan 01 17:32:01 2001 PST	-28800	-8	0
+
+query TTTTTT rowsort
+SELECT d1 as "timestamp",
+   extract(microseconds from d1) AS microseconds,
+   extract(milliseconds from d1) AS milliseconds,
+   extract(seconds from d1) AS seconds,
+   round(extract(julian from d1)) AS julian,
+   extract(epoch from d1) AS epoch
+   FROM TIMESTAMPTZ_TBL;
+----
+-infinity				-Infinity	-Infinity
+infinity				Infinity	Infinity
+Wed Dec 31 16:00:00 1969 PST	0	0.000	0.000000	2440588	0.000000
+Mon Feb 10 17:32:01 1997 PST	1000000	1000.000	1.000000	2450491	855624721.000000
+Mon Feb 10 17:32:01 1997 PST	1000000	1000.000	1.000000	2450491	855624721.000000
+Mon Feb 10 17:32:02 1997 PST	2000000	2000.000	2.000000	2450491	855624722.000000
+Mon Feb 10 17:32:01.4 1997 PST	1400000	1400.000	1.400000	2450491	855624721.400000
+Mon Feb 10 17:32:01.5 1997 PST	1500000	1500.000	1.500000	2450491	855624721.500000
+Mon Feb 10 17:32:01.6 1997 PST	1600000	1600.000	1.600000	2450491	855624721.600000
+Thu Jan 02 00:00:00 1997 PST	0	0.000	0.000000	2450451	852192000.000000
+Thu Jan 02 03:04:05 1997 PST	5000000	5000.000	5.000000	2450451	852203045.000000
+Mon Feb 10 17:32:01 1997 PST	1000000	1000.000	1.000000	2450491	855624721.000000
+Mon Feb 10 17:32:01 1997 PST	1000000	1000.000	1.000000	2450491	855624721.000000
+Mon Feb 10 17:32:01 1997 PST	1000000	1000.000	1.000000	2450491	855624721.000000
+Mon Feb 10 17:32:01 1997 PST	1000000	1000.000	1.000000	2450491	855624721.000000
+Tue Jun 10 17:32:01 1997 PDT	1000000	1000.000	1.000000	2450611	865989121.000000
+Sat Sep 22 18:19:20 2001 PDT	20000000	20000.000	20.000000	2452176	1001207960.000000
+Wed Mar 15 08:14:01 2000 PST	1000000	1000.000	1.000000	2451619	953136841.000000
+Wed Mar 15 04:14:02 2000 PST	2000000	2000.000	2.000000	2451619	953122442.000000
+Wed Mar 15 02:14:03 2000 PST	3000000	3000.000	3.000000	2451619	953115243.000000
+Wed Mar 15 03:14:04 2000 PST	4000000	4000.000	4.000000	2451619	953118844.000000
+Wed Mar 15 01:14:05 2000 PST	5000000	5000.000	5.000000	2451619	953111645.000000
+Mon Feb 10 17:32:01 1997 PST	1000000	1000.000	1.000000	2450491	855624721.000000
+Mon Feb 10 17:32:01 1997 PST	1000000	1000.000	1.000000	2450491	855624721.000000
+Mon Feb 10 17:32:00 1997 PST	0	0.000	0.000000	2450491	855624720.000000
+Mon Feb 10 17:32:01 1997 PST	1000000	1000.000	1.000000	2450491	855624721.000000
+Mon Feb 10 17:32:01 1997 PST	1000000	1000.000	1.000000	2450491	855624721.000000
+Mon Feb 10 17:32:01 1997 PST	1000000	1000.000	1.000000	2450491	855624721.000000
+Mon Feb 10 17:32:01 1997 PST	1000000	1000.000	1.000000	2450491	855624721.000000
+Mon Feb 10 17:32:01 1997 PST	1000000	1000.000	1.000000	2450491	855624721.000000
+Mon Feb 10 09:32:01 1997 PST	1000000	1000.000	1.000000	2450490	855595921.000000
+Mon Feb 10 09:32:01 1997 PST	1000000	1000.000	1.000000	2450490	855595921.000000
+Mon Feb 10 09:32:01 1997 PST	1000000	1000.000	1.000000	2450490	855595921.000000
+Mon Feb 10 14:32:01 1997 PST	1000000	1000.000	1.000000	2450491	855613921.000000
+Thu Jul 10 14:32:01 1997 PDT	1000000	1000.000	1.000000	2450641	868570321.000000
+Tue Jun 10 18:32:01 1997 PDT	1000000	1000.000	1.000000	2450611	865992721.000000
+Mon Feb 10 17:32:01 1997 PST	1000000	1000.000	1.000000	2450491	855624721.000000
+Tue Feb 11 17:32:01 1997 PST	1000000	1000.000	1.000000	2450492	855711121.000000
+Wed Feb 12 17:32:01 1997 PST	1000000	1000.000	1.000000	2450493	855797521.000000
+Thu Feb 13 17:32:01 1997 PST	1000000	1000.000	1.000000	2450494	855883921.000000
+Fri Feb 14 17:32:01 1997 PST	1000000	1000.000	1.000000	2450495	855970321.000000
+Sat Feb 15 17:32:01 1997 PST	1000000	1000.000	1.000000	2450496	856056721.000000
+Sun Feb 16 17:32:01 1997 PST	1000000	1000.000	1.000000	2450497	856143121.000000
+Tue Feb 16 17:32:01 0097 LMT BC	1000000	1000.000	1.000000	1686043	-65192682901.000000
+Sat Feb 16 17:32:01 0097 LMT	1000000	1000.000	1.000000	1756537	-59102001301.000000
+Thu Feb 16 17:32:01 0597 LMT	1000000	1000.000	1.000000	1939158	-43323546901.000000
+Tue Feb 16 17:32:01 1097 LMT	1000000	1000.000	1.000000	2121779	-27545092501.000000
+Sat Feb 16 17:32:01 1697 LMT	1000000	1000.000	1.000000	2340925	-8610878101.000000
+Thu Feb 16 17:32:01 1797 LMT	1000000	1000.000	1.000000	2377449	-5455204501.000000
+Tue Feb 16 17:32:01 1897 PST	1000000	1000.000	1.000000	2413973	-2299530479.000000
+Sun Feb 16 17:32:01 1997 PST	1000000	1000.000	1.000000	2450497	856143121.000000
+Sat Feb 16 17:32:01 2097 PST	1000000	1000.000	1.000000	2487022	4011903121.000000
+Wed Feb 28 17:32:01 1996 PST	1000000	1000.000	1.000000	2450143	825557521.000000
+Thu Feb 29 17:32:01 1996 PST	1000000	1000.000	1.000000	2450144	825643921.000000
+Fri Mar 01 17:32:01 1996 PST	1000000	1000.000	1.000000	2450145	825730321.000000
+Mon Dec 30 17:32:01 1996 PST	1000000	1000.000	1.000000	2450449	851995921.000000
+Tue Dec 31 17:32:01 1996 PST	1000000	1000.000	1.000000	2450450	852082321.000000
+Wed Jan 01 17:32:01 1997 PST	1000000	1000.000	1.000000	2450451	852168721.000000
+Fri Feb 28 17:32:01 1997 PST	1000000	1000.000	1.000000	2450509	857179921.000000
+Sat Mar 01 17:32:01 1997 PST	1000000	1000.000	1.000000	2450510	857266321.000000
+Tue Dec 30 17:32:01 1997 PST	1000000	1000.000	1.000000	2450814	883531921.000000
+Wed Dec 31 17:32:01 1997 PST	1000000	1000.000	1.000000	2450815	883618321.000000
+Fri Dec 31 17:32:01 1999 PST	1000000	1000.000	1.000000	2451545	946690321.000000
+Sat Jan 01 17:32:01 2000 PST	1000000	1000.000	1.000000	2451546	946776721.000000
+Sun Dec 31 17:32:01 2000 PST	1000000	1000.000	1.000000	2451911	978312721.000000
+Mon Jan 01 17:32:01 2001 PST	1000000	1000.000	1.000000	2451912	978399121.000000
+
+query T rowsort
+SELECT date_part('epoch', '294270-01-01 00:00:00+00'::timestamptz);
+----
+9224097091200
+
+query T rowsort
+SELECT extract(epoch from '294270-01-01 00:00:00+00'::timestamptz);
+----
+9224097091200.000000
+
+query T rowsort
+SELECT extract(epoch from '5000-01-01 00:00:00+00'::timestamptz);
+----
+95617584000.000000
+
+query T rowsort
+SELECT timestamptz '294276-12-31 23:59:59 UTC' - timestamptz '1999-12-23 19:59:04.224193 UTC' AS ok;
+----
+@ 106751991 days 4 hours 54.775807 secs
+
+statement error
+SELECT timestamptz '294276-12-31 23:59:59 UTC' - timestamptz '1999-12-23 19:59:04.224192 UTC' AS overflows;
+
+statement ok
+SELECT to_char(d1, 'DAY Day day DY Dy dy MONTH Month month RM MON Mon mon')
+   FROM TIMESTAMPTZ_TBL;
+
+statement ok
+SELECT to_char(d1, 'FMDAY FMDay FMday FMMONTH FMMonth FMmonth FMRM')
+   FROM TIMESTAMPTZ_TBL;
+
+statement ok
+SELECT to_char(d1, 'Y,YYY YYYY YYY YY Y CC Q MM WW DDD DD D J')
+   FROM TIMESTAMPTZ_TBL;
+
+statement ok
+SELECT to_char(d1, 'FMY,YYY FMYYYY FMYYY FMYY FMY FMCC FMQ FMMM FMWW FMDDD FMDD FMD FMJ')
+   FROM TIMESTAMPTZ_TBL;
+
+statement ok
+SELECT to_char(d1, 'HH HH12 HH24 MI SS SSSS')
+   FROM TIMESTAMPTZ_TBL;
+
+statement ok
+SELECT to_char(d1, E'"HH:MI:SS is" HH:MI:SS "\\"text between quote marks\\""')
+   FROM TIMESTAMPTZ_TBL;
+
+statement ok
+SELECT to_char(d1, 'HH24--text--MI--text--SS')
+   FROM TIMESTAMPTZ_TBL;
+
+statement ok
+SELECT to_char(d1, 'YYYYTH YYYYth Jth')
+   FROM TIMESTAMPTZ_TBL;
+
+statement ok
+SELECT to_char(d1, 'YYYY A.D. YYYY a.d. YYYY bc HH:MI:SS P.M. HH:MI:SS p.m. HH:MI:SS pm')
+   FROM TIMESTAMPTZ_TBL;
+
+statement ok
+SELECT to_char(d1, 'IYYY IYY IY I IW IDDD ID')
+   FROM TIMESTAMPTZ_TBL;
+
+statement ok
+SELECT to_char(d1, 'FMIYYY FMIYY FMIY FMI FMIW FMIDDD FMID')
+   FROM TIMESTAMPTZ_TBL;
+
+query T rowsort
+SELECT to_char(d, 'FF1 FF2 FF3 FF4 FF5 FF6  ff1 ff2 ff3 ff4 ff5 ff6  MS US')
+   FROM (VALUES
+       ('2018-11-02 12:34:56'::timestamptz),
+       ('2018-11-02 12:34:56.78'),
+       ('2018-11-02 12:34:56.78901'),
+       ('2018-11-02 12:34:56.78901234')
+   ) d(d);
+----
+0 00 000 0000 00000 000000  0 00 000 0000 00000 000000  000 000000
+7 78 780 7800 78000 780000  7 78 780 7800 78000 780000  780 780000
+7 78 789 7890 78901 789010  7 78 789 7890 78901 789010  789 789010
+7 78 789 7890 78901 789012  7 78 789 7890 78901 789012  789 789012
+
+statement ok
+SELECT to_char(now(), 'OF') as "OF", to_char(now(), 'TZH:TZM') as "TZH:TZM";
+
+statement ok
+SELECT to_char(now(), 'OF') as "OF", to_char(now(), 'TZH:TZM') as "TZH:TZM";
+
+statement ok
+SELECT to_char(now(), 'OF') as "OF", to_char(now(), 'TZH:TZM') as "TZH:TZM";
+
+statement ok
+SELECT to_char(now(), 'OF') as "OF", to_char(now(), 'TZH:TZM') as "TZH:TZM";
+
+statement ok
+SELECT to_char(now(), 'OF') as "OF", to_char(now(), 'TZH:TZM') as "TZH:TZM";
+
+statement ok
+SELECT to_char(now(), 'OF') as "OF", to_char(now(), 'TZH:TZM') as "TZH:TZM";
+
+statement ok
+SELECT to_char(now(), 'OF') as "OF", to_char(now(), 'TZH:TZM') as "TZH:TZM";
+
+statement ok
+SELECT to_char(now(), 'OF') as "OF", to_char(now(), 'TZH:TZM') as "TZH:TZM";
+
+statement ok
+SELECT to_char(now(), 'OF') as "OF", to_char(now(), 'TZH:TZM') as "TZH:TZM";
+
+statement ok
+RESET timezone;
+
+statement ok
+SELECT to_char(now(), 'of') as "Of", to_char(now(), 'tzh:tzm') as "tzh:tzm";
+
+statement ok
+SELECT to_char(now(), 'of') as "of", to_char(now(), 'tzh:tzm') as "tzh:tzm";
+
+statement ok
+SELECT to_char(now(), 'of') as "of", to_char(now(), 'tzh:tzm') as "tzh:tzm";
+
+statement ok
+SELECT to_char(now(), 'of') as "of", to_char(now(), 'tzh:tzm') as "tzh:tzm";
+
+statement ok
+SELECT to_char(now(), 'of') as "of", to_char(now(), 'tzh:tzm') as "tzh:tzm";
+
+statement ok
+SELECT to_char(now(), 'of') as "of", to_char(now(), 'tzh:tzm') as "tzh:tzm";
+
+statement ok
+SELECT to_char(now(), 'of') as "of", to_char(now(), 'tzh:tzm') as "tzh:tzm";
+
+statement ok
+SELECT to_char(now(), 'of') as "of", to_char(now(), 'tzh:tzm') as "tzh:tzm";
+
+statement ok
+SELECT to_char(now(), 'of') as "of", to_char(now(), 'tzh:tzm') as "tzh:tzm";
+
+statement ok
+RESET timezone;
+
+statement ok
+CREATE TABLE TIMESTAMPTZ_TST (a int , b timestamptz);
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TST VALUES(1, 'Sat Mar 12 23:58:48 1000 IST');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TST VALUES(2, 'Sat Mar 12 23:58:48 10000 IST');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TST VALUES(3, 'Sat Mar 12 23:58:48 100000 IST');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TST VALUES(3, '10000 Mar 12 23:58:48 IST');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TST VALUES(4, '100000312 23:58:48 IST');
+
+statement ok
+INSERT INTO TIMESTAMPTZ_TST VALUES(4, '1000000312 23:58:48 IST');
+
+statement ok
+SELECT * FROM TIMESTAMPTZ_TST ORDER BY a;
+
+statement ok
+DROP TABLE TIMESTAMPTZ_TST;
+
+statement ok
+SELECT make_timestamptz(1973, 07, 15, 08, 15, 55.33);
+
+query T rowsort
+SELECT make_timestamptz(1973, 07, 15, 08, 15, 55.33, '+2');
+----
+Sun Jul 15 02:15:55.33 1973 EDT
+
+query T rowsort
+SELECT make_timestamptz(1973, 07, 15, 08, 15, 55.33, '-2');
+----
+Sun Jul 15 06:15:55.33 1973 EDT
+
+statement ok
+WITH tzs (tz) AS (VALUES
+    ('+1'), ('+1:'), ('+1:0'), ('+100'), ('+1:00'), ('+01:00'),
+    ('+10'), ('+1000'), ('+10:'), ('+10:0'), ('+10:00'), ('+10:00:'),
+    ('+10:00:1'), ('+10:00:01'),
+    ('+10:00:10'))
+     SELECT make_timestamptz(2010, 2, 27, 3, 45, 00, tz), tz FROM tzs;
+
+statement error
+SELECT make_timestamptz(1973, 07, 15, 08, 15, 55.33, '2');
+
+statement ok
+SELECT make_timestamptz(2014, 12, 10, 10, 10, 10, '+16');
+
+statement error
+SELECT make_timestamptz(2014, 12, 10, 10, 10, 10, '-16');
+
+query T rowsort
+SELECT make_timestamptz(1973, 07, 15, 08, 15, 55.33, '+2') = '1973-07-15 08:15:55.33+02'::timestamptz;
+----
+t
+
+query T rowsort
+SELECT make_timestamptz(2014, 12, 10, 0, 0, 0, 'Europe/Prague') = timestamptz '2014-12-10 00:00:00 Europe/Prague';
+----
+t
+
+query T rowsort
+SELECT make_timestamptz(2014, 12, 10, 0, 0, 0, 'Europe/Prague') AT TIME ZONE 'UTC';
+----
+Tue Dec 09 23:00:00 2014
+
+query T rowsort
+SELECT make_timestamptz(1881, 12, 10, 0, 0, 0, 'Asia/Singapore') AT TIME ZONE 'UTC';
+----
+Fri Dec 09 17:04:35 1881
+
+query T rowsort
+SELECT make_timestamptz(1881, 12, 10, 0, 0, 0, 'Pacific/Honolulu') AT TIME ZONE 'UTC';
+----
+Sat Dec 10 10:31:26 1881
+
+query T rowsort
+SELECT make_timestamptz(1881, 12, 10, 0, 0, 0, 'Europe/Paris') AT TIME ZONE 'UTC';
+----
+Fri Dec 09 23:50:39 1881
+
+statement error
+SELECT make_timestamptz(1910, 12, 24, 0, 0, 0, 'Nehwon/Lankhmar');
+
+query T rowsort
+SELECT make_timestamptz(2008, 12, 10, 10, 10, 10, 'EST');
+----
+Wed Dec 10 10:10:10 2008 EST
+
+query T rowsort
+SELECT make_timestamptz(2008, 12, 10, 10, 10, 10, 'EDT');
+----
+Wed Dec 10 09:10:10 2008 EST
+
+query T rowsort
+SELECT make_timestamptz(2014, 12, 10, 10, 10, 10, 'FOO8BAR');
+----
+Wed Dec 10 13:10:10 2014 EST
+
+query T rowsort
+SELECT make_timestamptz(2014, 12, 10, 10, 10, 10, 'PST8PDT,M3.2.0,M11.1.0');
+----
+Wed Dec 10 13:10:10 2014 EST
+
+statement ok
+RESET TimeZone;
+
+statement ok
+select * from generate_series('2020-01-01 00:00'::timestamptz,
+                              '2020-01-02 03:00'::timestamptz,
+                              '1 hour'::interval);
+
+query T rowsort
+select generate_series('2022-01-01 00:00'::timestamptz,
+                       'infinity'::timestamptz,
+                       '1 month'::interval) limit 10;
+----
+Sat Jan 01 00:00:00 2022 PST
+Tue Feb 01 00:00:00 2022 PST
+Tue Mar 01 00:00:00 2022 PST
+Fri Apr 01 00:00:00 2022 PDT
+Sun May 01 00:00:00 2022 PDT
+Wed Jun 01 00:00:00 2022 PDT
+Fri Jul 01 00:00:00 2022 PDT
+Mon Aug 01 00:00:00 2022 PDT
+Thu Sep 01 00:00:00 2022 PDT
+Sat Oct 01 00:00:00 2022 PDT
+
+statement error
+select * from generate_series('2020-01-01 00:00'::timestamptz,
+                              '2020-01-02 03:00'::timestamptz,
+                              '0 hour'::interval);
+
+statement ok
+SELECT date_add('2022-10-30 00:00:00+01'::timestamptz,
+                '1 day'::interval);
+
+query T rowsort
+SELECT date_add('2021-10-31 00:00:00+02'::timestamptz,
+                '1 day'::interval,
+                'Europe/Warsaw');
+----
+Sun Oct 31 23:00:00 2021 UTC
+
+query T rowsort
+SELECT date_subtract('2022-10-30 00:00:00+01'::timestamptz,
+                     '1 day'::interval);
+----
+Fri Oct 28 23:00:00 2022 UTC
+
+query T rowsort
+SELECT date_subtract('2021-10-31 00:00:00+02'::timestamptz,
+                     '1 day'::interval,
+                     'Europe/Warsaw');
+----
+Fri Oct 29 22:00:00 2021 UTC
+
+query T rowsort
+SELECT * FROM generate_series('2021-12-31 23:00:00+00'::timestamptz,
+                              '2020-12-31 23:00:00+00'::timestamptz,
+                              '-1 month'::interval,
+                              'Europe/Warsaw');
+----
+Fri Dec 31 23:00:00 2021 UTC
+Tue Nov 30 23:00:00 2021 UTC
+Sun Oct 31 23:00:00 2021 UTC
+Thu Sep 30 22:00:00 2021 UTC
+Tue Aug 31 22:00:00 2021 UTC
+Sat Jul 31 22:00:00 2021 UTC
+Wed Jun 30 22:00:00 2021 UTC
+Mon May 31 22:00:00 2021 UTC
+Fri Apr 30 22:00:00 2021 UTC
+Wed Mar 31 22:00:00 2021 UTC
+Sun Feb 28 23:00:00 2021 UTC
+Sun Jan 31 23:00:00 2021 UTC
+Thu Dec 31 23:00:00 2020 UTC
+
+statement ok
+RESET TimeZone;
+
+statement ok
+SELECT '2011-03-27 00:00:00 Europe/Moscow'::timestamptz;
+
+query T rowsort
+SELECT '2011-03-27 01:00:00 Europe/Moscow'::timestamptz;
+----
+Sat Mar 26 22:00:00 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 01:59:59 Europe/Moscow'::timestamptz;
+----
+Sat Mar 26 22:59:59 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 02:00:00 Europe/Moscow'::timestamptz;
+----
+Sat Mar 26 23:00:00 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 02:00:01 Europe/Moscow'::timestamptz;
+----
+Sat Mar 26 23:00:01 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 02:59:59 Europe/Moscow'::timestamptz;
+----
+Sat Mar 26 23:59:59 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 03:00:00 Europe/Moscow'::timestamptz;
+----
+Sat Mar 26 23:00:00 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 03:00:01 Europe/Moscow'::timestamptz;
+----
+Sat Mar 26 23:00:01 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 04:00:00 Europe/Moscow'::timestamptz;
+----
+Sun Mar 27 00:00:00 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 00:00:00 MSK'::timestamptz;
+----
+Sat Mar 26 21:00:00 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 01:00:00 MSK'::timestamptz;
+----
+Sat Mar 26 22:00:00 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 01:59:59 MSK'::timestamptz;
+----
+Sat Mar 26 22:59:59 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 02:00:00 MSK'::timestamptz;
+----
+Sat Mar 26 22:00:00 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 02:00:01 MSK'::timestamptz;
+----
+Sat Mar 26 22:00:01 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 02:59:59 MSK'::timestamptz;
+----
+Sat Mar 26 22:59:59 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 03:00:00 MSK'::timestamptz;
+----
+Sat Mar 26 23:00:00 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 03:00:01 MSK'::timestamptz;
+----
+Sat Mar 26 23:00:01 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 04:00:00 MSK'::timestamptz;
+----
+Sun Mar 27 00:00:00 2011 UTC
+
+query T rowsort
+SELECT '2014-10-26 00:00:00 Europe/Moscow'::timestamptz;
+----
+Sat Oct 25 20:00:00 2014 UTC
+
+query T rowsort
+SELECT '2014-10-26 00:59:59 Europe/Moscow'::timestamptz;
+----
+Sat Oct 25 20:59:59 2014 UTC
+
+query T rowsort
+SELECT '2014-10-26 01:00:00 Europe/Moscow'::timestamptz;
+----
+Sat Oct 25 22:00:00 2014 UTC
+
+query T rowsort
+SELECT '2014-10-26 01:00:01 Europe/Moscow'::timestamptz;
+----
+Sat Oct 25 22:00:01 2014 UTC
+
+query T rowsort
+SELECT '2014-10-26 02:00:00 Europe/Moscow'::timestamptz;
+----
+Sat Oct 25 23:00:00 2014 UTC
+
+query T rowsort
+SELECT '2014-10-26 00:00:00 MSK'::timestamptz;
+----
+Sat Oct 25 20:00:00 2014 UTC
+
+query T rowsort
+SELECT '2014-10-26 00:59:59 MSK'::timestamptz;
+----
+Sat Oct 25 20:59:59 2014 UTC
+
+query T rowsort
+SELECT '2014-10-26 01:00:00 MSK'::timestamptz;
+----
+Sat Oct 25 22:00:00 2014 UTC
+
+query T rowsort
+SELECT '2014-10-26 01:00:01 MSK'::timestamptz;
+----
+Sat Oct 25 22:00:01 2014 UTC
+
+query T rowsort
+SELECT '2014-10-26 02:00:00 MSK'::timestamptz;
+----
+Sat Oct 25 23:00:00 2014 UTC
+
+query T rowsort
+SELECT '2011-03-27 00:00:00'::timestamp AT TIME ZONE 'Europe/Moscow';
+----
+Sat Mar 26 21:00:00 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 01:00:00'::timestamp AT TIME ZONE 'Europe/Moscow';
+----
+Sat Mar 26 22:00:00 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 01:59:59'::timestamp AT TIME ZONE 'Europe/Moscow';
+----
+Sat Mar 26 22:59:59 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 02:00:00'::timestamp AT TIME ZONE 'Europe/Moscow';
+----
+Sat Mar 26 23:00:00 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 02:00:01'::timestamp AT TIME ZONE 'Europe/Moscow';
+----
+Sat Mar 26 23:00:01 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 02:59:59'::timestamp AT TIME ZONE 'Europe/Moscow';
+----
+Sat Mar 26 23:59:59 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 03:00:00'::timestamp AT TIME ZONE 'Europe/Moscow';
+----
+Sat Mar 26 23:00:00 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 03:00:01'::timestamp AT TIME ZONE 'Europe/Moscow';
+----
+Sat Mar 26 23:00:01 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 04:00:00'::timestamp AT TIME ZONE 'Europe/Moscow';
+----
+Sun Mar 27 00:00:00 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 00:00:00'::timestamp AT TIME ZONE 'MSK';
+----
+Sat Mar 26 21:00:00 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 01:00:00'::timestamp AT TIME ZONE 'MSK';
+----
+Sat Mar 26 22:00:00 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 01:59:59'::timestamp AT TIME ZONE 'MSK';
+----
+Sat Mar 26 22:59:59 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 02:00:00'::timestamp AT TIME ZONE 'MSK';
+----
+Sat Mar 26 22:00:00 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 02:00:01'::timestamp AT TIME ZONE 'MSK';
+----
+Sat Mar 26 22:00:01 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 02:59:59'::timestamp AT TIME ZONE 'MSK';
+----
+Sat Mar 26 22:59:59 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 03:00:00'::timestamp AT TIME ZONE 'MSK';
+----
+Sat Mar 26 23:00:00 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 03:00:01'::timestamp AT TIME ZONE 'MSK';
+----
+Sat Mar 26 23:00:01 2011 UTC
+
+query T rowsort
+SELECT '2011-03-27 04:00:00'::timestamp AT TIME ZONE 'MSK';
+----
+Sun Mar 27 00:00:00 2011 UTC
+
+query T rowsort
+SELECT '2014-10-26 00:00:00'::timestamp AT TIME ZONE 'Europe/Moscow';
+----
+Sat Oct 25 20:00:00 2014 UTC
+
+query T rowsort
+SELECT '2014-10-26 00:59:59'::timestamp AT TIME ZONE 'Europe/Moscow';
+----
+Sat Oct 25 20:59:59 2014 UTC
+
+query T rowsort
+SELECT '2014-10-26 01:00:00'::timestamp AT TIME ZONE 'Europe/Moscow';
+----
+Sat Oct 25 22:00:00 2014 UTC
+
+query T rowsort
+SELECT '2014-10-26 01:00:01'::timestamp AT TIME ZONE 'Europe/Moscow';
+----
+Sat Oct 25 22:00:01 2014 UTC
+
+query T rowsort
+SELECT '2014-10-26 02:00:00'::timestamp AT TIME ZONE 'Europe/Moscow';
+----
+Sat Oct 25 23:00:00 2014 UTC
+
+query T rowsort
+SELECT '2014-10-26 00:00:00'::timestamp AT TIME ZONE 'MSK';
+----
+Sat Oct 25 20:00:00 2014 UTC
+
+query T rowsort
+SELECT '2014-10-26 00:59:59'::timestamp AT TIME ZONE 'MSK';
+----
+Sat Oct 25 20:59:59 2014 UTC
+
+query T rowsort
+SELECT '2014-10-26 01:00:00'::timestamp AT TIME ZONE 'MSK';
+----
+Sat Oct 25 22:00:00 2014 UTC
+
+query T rowsort
+SELECT '2014-10-26 01:00:01'::timestamp AT TIME ZONE 'MSK';
+----
+Sat Oct 25 22:00:01 2014 UTC
+
+query T rowsort
+SELECT '2014-10-26 02:00:00'::timestamp AT TIME ZONE 'MSK';
+----
+Sat Oct 25 23:00:00 2014 UTC
+
+query T rowsort
+SELECT make_timestamptz(2014, 10, 26, 0, 0, 0, 'MSK');
+----
+Sat Oct 25 20:00:00 2014 UTC
+
+query T rowsort
+SELECT make_timestamptz(2014, 10, 26, 1, 0, 0, 'MSK');
+----
+Sat Oct 25 22:00:00 2014 UTC
+
+statement ok
+SELECT to_timestamp(         0);          -- 1970-01-01 00:00:00+00
+SELECT to_timestamp( 946684800);          -- 2000-01-01 00:00:00+00
+SELECT to_timestamp(1262349296.7890123);  -- 2010-01-01 12:34:56.789012+00
+SELECT to_timestamp(-210866803200);       --   4714-11-24 00:00:00+00 BC
+SELECT to_timestamp(' Infinity'::float);
+
+query T rowsort
+SELECT to_timestamp('-Infinity'::float);
+----
+-infinity
+
+statement error
+SELECT to_timestamp('NaN'::float);
+
+statement ok
+SELECT '2011-03-26 21:00:00 UTC'::timestamptz;
+
+query T rowsort
+SELECT '2011-03-26 22:00:00 UTC'::timestamptz;
+----
+Sun Mar 27 01:00:00 2011 MSK
+
+query T rowsort
+SELECT '2011-03-26 22:59:59 UTC'::timestamptz;
+----
+Sun Mar 27 01:59:59 2011 MSK
+
+query T rowsort
+SELECT '2011-03-26 23:00:00 UTC'::timestamptz;
+----
+Sun Mar 27 03:00:00 2011 MSK
+
+query T rowsort
+SELECT '2011-03-26 23:00:01 UTC'::timestamptz;
+----
+Sun Mar 27 03:00:01 2011 MSK
+
+query T rowsort
+SELECT '2011-03-26 23:59:59 UTC'::timestamptz;
+----
+Sun Mar 27 03:59:59 2011 MSK
+
+query T rowsort
+SELECT '2011-03-27 00:00:00 UTC'::timestamptz;
+----
+Sun Mar 27 04:00:00 2011 MSK
+
+query T rowsort
+SELECT '2014-10-25 21:00:00 UTC'::timestamptz;
+----
+Sun Oct 26 01:00:00 2014 MSK
+
+query T rowsort
+SELECT '2014-10-25 21:59:59 UTC'::timestamptz;
+----
+Sun Oct 26 01:59:59 2014 MSK
+
+query T rowsort
+SELECT '2014-10-25 22:00:00 UTC'::timestamptz;
+----
+Sun Oct 26 01:00:00 2014 MSK
+
+query T rowsort
+SELECT '2014-10-25 22:00:01 UTC'::timestamptz;
+----
+Sun Oct 26 01:00:01 2014 MSK
+
+query T rowsort
+SELECT '2014-10-25 23:00:00 UTC'::timestamptz;
+----
+Sun Oct 26 02:00:00 2014 MSK
+
+statement ok
+RESET TimeZone;
+
+statement ok
+SELECT '2011-03-26 21:00:00 UTC'::timestamptz AT TIME ZONE 'Europe/Moscow';
+
+query T rowsort
+SELECT '2011-03-26 22:00:00 UTC'::timestamptz AT TIME ZONE 'Europe/Moscow';
+----
+Sun Mar 27 01:00:00 2011
+
+query T rowsort
+SELECT '2011-03-26 22:59:59 UTC'::timestamptz AT TIME ZONE 'Europe/Moscow';
+----
+Sun Mar 27 01:59:59 2011
+
+query T rowsort
+SELECT '2011-03-26 23:00:00 UTC'::timestamptz AT TIME ZONE 'Europe/Moscow';
+----
+Sun Mar 27 03:00:00 2011
+
+query T rowsort
+SELECT '2011-03-26 23:00:01 UTC'::timestamptz AT TIME ZONE 'Europe/Moscow';
+----
+Sun Mar 27 03:00:01 2011
+
+query T rowsort
+SELECT '2011-03-26 23:59:59 UTC'::timestamptz AT TIME ZONE 'Europe/Moscow';
+----
+Sun Mar 27 03:59:59 2011
+
+query T rowsort
+SELECT '2011-03-27 00:00:00 UTC'::timestamptz AT TIME ZONE 'Europe/Moscow';
+----
+Sun Mar 27 04:00:00 2011
+
+query T rowsort
+SELECT '2014-10-25 21:00:00 UTC'::timestamptz AT TIME ZONE 'Europe/Moscow';
+----
+Sun Oct 26 01:00:00 2014
+
+query T rowsort
+SELECT '2014-10-25 21:59:59 UTC'::timestamptz AT TIME ZONE 'Europe/Moscow';
+----
+Sun Oct 26 01:59:59 2014
+
+query T rowsort
+SELECT '2014-10-25 22:00:00 UTC'::timestamptz AT TIME ZONE 'Europe/Moscow';
+----
+Sun Oct 26 01:00:00 2014
+
+query T rowsort
+SELECT '2014-10-25 22:00:01 UTC'::timestamptz AT TIME ZONE 'Europe/Moscow';
+----
+Sun Oct 26 01:00:01 2014
+
+query T rowsort
+SELECT '2014-10-25 23:00:00 UTC'::timestamptz AT TIME ZONE 'Europe/Moscow';
+----
+Sun Oct 26 02:00:00 2014
+
+query T rowsort
+SELECT '2011-03-26 21:00:00 UTC'::timestamptz AT TIME ZONE 'MSK';
+----
+Sun Mar 27 00:00:00 2011
+
+query T rowsort
+SELECT '2011-03-26 22:00:00 UTC'::timestamptz AT TIME ZONE 'MSK';
+----
+Sun Mar 27 01:00:00 2011
+
+query T rowsort
+SELECT '2011-03-26 22:59:59 UTC'::timestamptz AT TIME ZONE 'MSK';
+----
+Sun Mar 27 01:59:59 2011
+
+query T rowsort
+SELECT '2011-03-26 23:00:00 UTC'::timestamptz AT TIME ZONE 'MSK';
+----
+Sun Mar 27 03:00:00 2011
+
+query T rowsort
+SELECT '2011-03-26 23:00:01 UTC'::timestamptz AT TIME ZONE 'MSK';
+----
+Sun Mar 27 03:00:01 2011
+
+query T rowsort
+SELECT '2011-03-26 23:59:59 UTC'::timestamptz AT TIME ZONE 'MSK';
+----
+Sun Mar 27 03:59:59 2011
+
+query T rowsort
+SELECT '2011-03-27 00:00:00 UTC'::timestamptz AT TIME ZONE 'MSK';
+----
+Sun Mar 27 04:00:00 2011
+
+query T rowsort
+SELECT '2014-10-25 21:00:00 UTC'::timestamptz AT TIME ZONE 'MSK';
+----
+Sun Oct 26 01:00:00 2014
+
+query T rowsort
+SELECT '2014-10-25 21:59:59 UTC'::timestamptz AT TIME ZONE 'MSK';
+----
+Sun Oct 26 01:59:59 2014
+
+query T rowsort
+SELECT '2014-10-25 22:00:00 UTC'::timestamptz AT TIME ZONE 'MSK';
+----
+Sun Oct 26 01:00:00 2014
+
+query T rowsort
+SELECT '2014-10-25 22:00:01 UTC'::timestamptz AT TIME ZONE 'MSK';
+----
+Sun Oct 26 01:00:01 2014
+
+query T rowsort
+SELECT '2014-10-25 23:00:00 UTC'::timestamptz AT TIME ZONE 'MSK';
+----
+Sun Oct 26 02:00:00 2014
+
+statement ok
+create temp table tmptz (f1 timestamptz primary key);
+
+statement ok
+insert into tmptz values ('2017-01-18 00:00+00');
+
+statement ok
+explain (costs off)
+select * from tmptz where f1 at time zone 'utc' = '2017-01-18 00:00';
+
+query T rowsort
+select * from tmptz where f1 at time zone 'utc' = '2017-01-18 00:00';
+----
+Tue Jan 17 16:00:00 2017 PST

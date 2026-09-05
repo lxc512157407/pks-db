@@ -1,0 +1,2737 @@
+# Converted from PostgreSQL regress: multirangetypes.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement error
+select ''::textmultirange;
+
+statement ok
+select '{,}'::textmultirange;
+
+statement ok
+select '{(,)}.'::textmultirange;
+
+statement ok
+select '{[a,c),}'::textmultirange;
+
+statement ok
+select '{,[a,c)}'::textmultirange;
+
+statement ok
+select '{-[a,z)}'::textmultirange;
+
+statement ok
+select '{[a,z) - }'::textmultirange;
+
+statement ok
+select '{(",a)}'::textmultirange;
+
+statement ok
+select '{(,,a)}'::textmultirange;
+
+statement ok
+select '{(),a)}'::textmultirange;
+
+statement ok
+select '{(a,))}'::textmultirange;
+
+statement ok
+select '{(],a)}'::textmultirange;
+
+statement ok
+select '{(a,])}'::textmultirange;
+
+statement ok
+select '{[z,a]}'::textmultirange;
+
+query T rowsort
+select '{}'::textmultirange;
+----
+{}
+
+query T rowsort
+select '  {}  '::textmultirange;
+----
+{}
+
+query T rowsort
+select ' { empty, empty }  '::textmultirange;
+----
+{}
+
+query T rowsort
+select ' {( " a " " a ", " z " " z " )  }'::textmultirange;
+----
+{("  a   a ","  z   z  ")}
+
+query T rowsort
+select textrange('\\\\', repeat('a', 200))::textmultirange;
+----
+{["\\\\\\\\",aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)}
+
+query T rowsort
+select '{(,z)}'::textmultirange;
+----
+{(,z)}
+
+query T rowsort
+select '{(a,)}'::textmultirange;
+----
+{(a,)}
+
+query T rowsort
+select '{[,z]}'::textmultirange;
+----
+{(,z]}
+
+query T rowsort
+select '{[a,]}'::textmultirange;
+----
+{[a,)}
+
+query T rowsort
+select '{(,)}'::textmultirange;
+----
+{(,)}
+
+query T rowsort
+select '{[ , ]}'::textmultirange;
+----
+{[" "," "]}
+
+query T rowsort
+select '{["",""]}'::textmultirange;
+----
+{["",""]}
+
+query T rowsort
+select '{[",",","]}'::textmultirange;
+----
+{[",",","]}
+
+query T rowsort
+select '{["\\","\\"]}'::textmultirange;
+----
+{["\\","\\"]}
+
+query T rowsort
+select '{["""","\""]}'::textmultirange;
+----
+{["""",""""]}
+
+query T rowsort
+select '{(\\,a)}'::textmultirange;
+----
+{("\\",a)}
+
+query T rowsort
+select '{((,z)}'::textmultirange;
+----
+{("(",z)}
+
+query T rowsort
+select '{([,z)}'::textmultirange;
+----
+{("[",z)}
+
+query T rowsort
+select '{(!,()}'::textmultirange;
+----
+{(!,"(")}
+
+query T rowsort
+select '{(!,[)}'::textmultirange;
+----
+{(!,"[")}
+
+query T rowsort
+select '{[a,a]}'::textmultirange;
+----
+{[a,a]}
+
+query T rowsort
+select '{[a,a],[a,b]}'::textmultirange;
+----
+{[a,b]}
+
+query T rowsort
+select '{[a,b), [b,e]}'::textmultirange;
+----
+{[a,e]}
+
+query T rowsort
+select '{[a,d), [b,f]}'::textmultirange;
+----
+{[a,f]}
+
+query T rowsort
+select '{[a,a],[b,b]}'::textmultirange;
+----
+{[a,a],[b,b]}
+
+query T rowsort
+select '{[a,a], [b,b]}'::textmultirange;
+----
+{[a,a],[b,b]}
+
+query T rowsort
+select '{[1,2], [3,4]}'::int4multirange;
+----
+{[1,5)}
+
+query T rowsort
+select '{[a,a], [b,b], [c,c]}'::textmultirange;
+----
+{[a,a],[b,b],[c,c]}
+
+query T rowsort
+select '{[a,d], [b,e]}'::textmultirange;
+----
+{[a,e]}
+
+query T rowsort
+select '{[a,d), [d,e)}'::textmultirange;
+----
+{[a,e)}
+
+query T rowsort
+select '{[a,a)}'::textmultirange;
+----
+{}
+
+query T rowsort
+select '{(a,a]}'::textmultirange;
+----
+{}
+
+query T rowsort
+select '{(a,a)}'::textmultirange;
+----
+{}
+
+query T rowsort
+select pg_input_is_valid('{[1,2], [4,5]}', 'int4multirange');
+----
+t
+
+query T rowsort
+select pg_input_is_valid('{[1,2], [4,5]', 'int4multirange');
+----
+f
+
+query TTTT rowsort
+select * from pg_input_error_info('{[1,2], [4,5]', 'int4multirange');
+----
+malformed multirange literal: "{[1,2], [4,5]"	Unexpected end of input.		22P02
+
+query T rowsort
+select pg_input_is_valid('{[1,2], [4,zed]}', 'int4multirange');
+----
+f
+
+query TTTT rowsort
+select * from pg_input_error_info('{[1,2], [4,zed]}', 'int4multirange');
+----
+invalid input syntax for type integer: "zed"			22P02
+
+query T rowsort
+select textmultirange();
+----
+{}
+
+query T rowsort
+select textmultirange(textrange('a', 'c'));
+----
+{[a,c)}
+
+query T rowsort
+select textmultirange(textrange('a', 'c'), textrange('f', 'g'));
+----
+{[a,c),[f,g)}
+
+query T rowsort
+select textmultirange(textrange('\\\\', repeat('a', 200)), textrange('c', 'd'));
+----
+{["\\\\\\\\",aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa),[c,d)}
+
+query T rowsort
+select 'empty'::int4range::int4multirange;
+----
+{}
+
+query T rowsort
+select int4range(1, 3)::int4multirange;
+----
+{[1,3)}
+
+query T rowsort
+select int4range(1, null)::int4multirange;
+----
+{[1,)}
+
+query T rowsort
+select int4range(null, null)::int4multirange;
+----
+{(,)}
+
+query T rowsort
+select 'empty'::textrange::textmultirange;
+----
+{}
+
+query T rowsort
+select textrange('a', 'c')::textmultirange;
+----
+{[a,c)}
+
+query T rowsort
+select textrange('a', null)::textmultirange;
+----
+{[a,)}
+
+query T rowsort
+select textrange(null, null)::textmultirange;
+----
+{(,)}
+
+query T rowsort
+select unnest(int4multirange(int4range('5', '6'), int4range('1', '2')));
+----
+[1,2)
+[5,6)
+
+query T rowsort
+select unnest(textmultirange(textrange('a', 'b'), textrange('d', 'e')));
+----
+[a,b)
+[d,e)
+
+query T rowsort
+select unnest(textmultirange(textrange('\\\\', repeat('a', 200)), textrange('c', 'd')));
+----
+["\\\\\\\\",aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+[c,d)
+
+statement ok
+CREATE TABLE nummultirange_test (nmr NUMMULTIRANGE);
+
+statement ok
+CREATE INDEX nummultirange_test_btree ON nummultirange_test(nmr);
+
+statement ok
+INSERT INTO nummultirange_test VALUES('{}');
+
+statement ok
+INSERT INTO nummultirange_test VALUES('{[,)}');
+
+statement ok
+INSERT INTO nummultirange_test VALUES('{[3,]}');
+
+statement ok
+INSERT INTO nummultirange_test VALUES('{[,), [3,]}');
+
+statement ok
+INSERT INTO nummultirange_test VALUES('{[, 5)}');
+
+statement ok
+INSERT INTO nummultirange_test VALUES(nummultirange());
+
+statement ok
+INSERT INTO nummultirange_test VALUES(nummultirange(variadic '{}'::numrange[]));
+
+statement ok
+INSERT INTO nummultirange_test VALUES(nummultirange(numrange(1.1, 2.2)));
+
+statement ok
+INSERT INTO nummultirange_test VALUES('{empty}');
+
+statement ok
+INSERT INTO nummultirange_test VALUES(nummultirange(numrange(1.7, 1.7, '[]'), numrange(1.7, 1.9)));
+
+statement ok
+INSERT INTO nummultirange_test VALUES(nummultirange(numrange(1.7, 1.7, '[]'), numrange(1.9, 2.1)));
+
+statement ok
+SELECT nmr, isempty(nmr), lower(nmr), upper(nmr) FROM nummultirange_test ORDER BY nmr;
+
+query TTTTT rowsort
+SELECT nmr, lower_inc(nmr), lower_inf(nmr), upper_inc(nmr), upper_inf(nmr) FROM nummultirange_test ORDER BY nmr;
+----
+{}	f	f	f	f
+{}	f	f	f	f
+{}	f	f	f	f
+{}	f	f	f	f
+{(,5)}	f	t	f	f
+{(,)}	f	t	f	t
+{(,)}	f	t	f	t
+{[1.1,2.2)}	t	f	f	f
+{[1.7,1.7],[1.9,2.1)}	t	f	f	f
+{[1.7,1.9)}	t	f	f	f
+{[3,)}	t	f	f	t
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr = '{}';
+----
+{}
+{}
+{}
+{}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr = '{(,5)}';
+----
+{(,5)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr = '{[3,)}';
+----
+{[3,)}
+
+statement ok
+SELECT * FROM nummultirange_test WHERE nmr = '{[1.7,1.7]}';
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr = '{[1.7,1.7],[1.9,2.1)}';
+----
+{[1.7,1.7],[1.9,2.1)}
+
+statement ok
+SELECT * FROM nummultirange_test WHERE nmr < '{}';
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr < '{[-1000.0, -1000.0]}';
+----
+{}
+{(,)}
+{(,)}
+{(,5)}
+{}
+{}
+{}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr < '{[0.0, 1.0]}';
+----
+{}
+{(,)}
+{(,)}
+{(,5)}
+{}
+{}
+{}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr < '{[1000.0, 1001.0]}';
+----
+{}
+{(,)}
+{[3,)}
+{(,)}
+{(,5)}
+{}
+{}
+{[1.1,2.2)}
+{}
+{[1.7,1.9)}
+{[1.7,1.7],[1.9,2.1)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr <= '{}';
+----
+{}
+{}
+{}
+{}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr <= '{[3,)}';
+----
+{}
+{(,)}
+{[3,)}
+{(,)}
+{(,5)}
+{}
+{}
+{[1.1,2.2)}
+{}
+{[1.7,1.9)}
+{[1.7,1.7],[1.9,2.1)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr >= '{}';
+----
+{}
+{(,)}
+{[3,)}
+{(,)}
+{(,5)}
+{}
+{}
+{[1.1,2.2)}
+{}
+{[1.7,1.9)}
+{[1.7,1.7],[1.9,2.1)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr >= '{[3,)}';
+----
+{[3,)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr > '{}';
+----
+{(,)}
+{[3,)}
+{(,)}
+{(,5)}
+{[1.1,2.2)}
+{[1.7,1.9)}
+{[1.7,1.7],[1.9,2.1)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr > '{[-1000.0, -1000.0]}';
+----
+{[3,)}
+{[1.1,2.2)}
+{[1.7,1.9)}
+{[1.7,1.7],[1.9,2.1)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr > '{[0.0, 1.0]}';
+----
+{[3,)}
+{[1.1,2.2)}
+{[1.7,1.9)}
+{[1.7,1.7],[1.9,2.1)}
+
+statement ok
+SELECT * FROM nummultirange_test WHERE nmr > '{[1000.0, 1001.0]}';
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr <> '{}';
+----
+{(,)}
+{[3,)}
+{(,)}
+{(,5)}
+{[1.1,2.2)}
+{[1.7,1.9)}
+{[1.7,1.7],[1.9,2.1)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr <> '{(,5)}';
+----
+{}
+{(,)}
+{[3,)}
+{(,)}
+{}
+{}
+{[1.1,2.2)}
+{}
+{[1.7,1.9)}
+{[1.7,1.7],[1.9,2.1)}
+
+statement error
+select nummultirange(numrange(2.0, 1.0));
+
+query T rowsort
+select nummultirange(numrange(5.0, 6.0), numrange(1.0, 2.0));
+----
+{[1.0,2.0),[5.0,6.0)}
+
+statement ok
+SELECT * FROM nummultirange_test WHERE range_overlaps_multirange(numrange(4.0, 4.2), nmr);
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE numrange(4.0, 4.2) && nmr;
+----
+{(,)}
+{[3,)}
+{(,)}
+{(,5)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE multirange_overlaps_range(nmr, numrange(4.0, 4.2));
+----
+{(,)}
+{[3,)}
+{(,)}
+{(,5)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr && numrange(4.0, 4.2);
+----
+{(,)}
+{[3,)}
+{(,)}
+{(,5)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE multirange_overlaps_multirange(nmr, nummultirange(numrange(4.0, 4.2), numrange(6.0, 7.0)));
+----
+{(,)}
+{[3,)}
+{(,)}
+{(,5)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr && nummultirange(numrange(4.0, 4.2), numrange(6.0, 7.0));
+----
+{(,)}
+{[3,)}
+{(,)}
+{(,5)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr && nummultirange(numrange(6.0, 7.0));
+----
+{(,)}
+{[3,)}
+{(,)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr && nummultirange(numrange(6.0, 7.0), numrange(8.0, 9.0));
+----
+{(,)}
+{[3,)}
+{(,)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE multirange_contains_elem(nmr, 4.0);
+----
+{(,)}
+{[3,)}
+{(,)}
+{(,5)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr @> 4.0;
+----
+{(,)}
+{[3,)}
+{(,)}
+{(,5)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE multirange_contains_range(nmr, numrange(4.0, 4.2));
+----
+{(,)}
+{[3,)}
+{(,)}
+{(,5)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr @> numrange(4.0, 4.2);
+----
+{(,)}
+{[3,)}
+{(,)}
+{(,5)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE multirange_contains_multirange(nmr, '{[4.0,4.2), [6.0, 8.0)}');
+----
+{(,)}
+{[3,)}
+{(,)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE nmr @> '{[4.0,4.2), [6.0, 8.0)}'::nummultirange;
+----
+{(,)}
+{[3,)}
+{(,)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE elem_contained_by_multirange(4.0, nmr);
+----
+{(,)}
+{[3,)}
+{(,)}
+{(,5)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE 4.0 <@ nmr;
+----
+{(,)}
+{[3,)}
+{(,)}
+{(,5)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE range_contained_by_multirange(numrange(4.0, 4.2), nmr);
+----
+{(,)}
+{[3,)}
+{(,)}
+{(,5)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE numrange(4.0, 4.2) <@ nmr;
+----
+{(,)}
+{[3,)}
+{(,)}
+{(,5)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE multirange_contained_by_multirange('{[4.0,4.2), [6.0, 8.0)}', nmr);
+----
+{(,)}
+{[3,)}
+{(,)}
+
+query T rowsort
+SELECT * FROM nummultirange_test WHERE '{[4.0,4.2), [6.0, 8.0)}'::nummultirange <@ nmr;
+----
+{(,)}
+{[3,)}
+{(,)}
+
+query T rowsort
+SELECT 'empty'::numrange && nummultirange();
+----
+f
+
+query T rowsort
+SELECT 'empty'::numrange && nummultirange(numrange(1,2));
+----
+f
+
+query T rowsort
+SELECT nummultirange() && 'empty'::numrange;
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) && 'empty'::numrange;
+----
+f
+
+query T rowsort
+SELECT nummultirange() && nummultirange();
+----
+f
+
+query T rowsort
+SELECT nummultirange() && nummultirange(numrange(1,2));
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) && nummultirange();
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(3,4)) && nummultirange(numrange(1,2), numrange(7,8));
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(1,2), numrange(7,8)) && nummultirange(numrange(3,4));
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(3,4)) && nummultirange(numrange(1,2), numrange(3.5,8));
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(1,2), numrange(3.5,8)) && numrange(3,4);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(1,2), numrange(3.5,8)) && nummultirange(numrange(3,4));
+----
+t
+
+query T rowsort
+select '{(10,20),(30,40),(50,60)}'::nummultirange && '(42,92)'::numrange;
+----
+t
+
+query T rowsort
+SELECT nummultirange() @> nummultirange();
+----
+t
+
+query T rowsort
+SELECT nummultirange() @> 'empty'::numrange;
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(null,null)) @> numrange(1,2);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(null,null)) @> numrange(null,2);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(null,null)) @> numrange(2,null);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(null,5)) @> numrange(null,3);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(null,5)) @> numrange(null,8);
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(5,null)) @> numrange(8,null);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(5,null)) @> numrange(3,null);
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(1,5)) @> numrange(8,9);
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(1,5)) @> numrange(3,9);
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(1,5)) @> numrange(1,4);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(1,5)) @> numrange(1,5);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(-4,-2), numrange(1,5)) @> numrange(1,5);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(1,5), numrange(8,9)) @> numrange(1,5);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(1,5), numrange(8,9)) @> numrange(6,7);
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(1,5), numrange(6,9)) @> numrange(6,7);
+----
+t
+
+query T rowsort
+SELECT '{[1,5)}'::nummultirange @> '{[1,5)}';
+----
+t
+
+query T rowsort
+SELECT '{[-4,-2), [1,5)}'::nummultirange @> '{[1,5)}';
+----
+t
+
+query T rowsort
+SELECT '{[1,5), [8,9)}'::nummultirange @> '{[1,5)}';
+----
+t
+
+query T rowsort
+SELECT '{[1,5), [8,9)}'::nummultirange @> '{[6,7)}';
+----
+f
+
+query T rowsort
+SELECT '{[1,5), [6,9)}'::nummultirange @> '{[6,7)}';
+----
+t
+
+query T rowsort
+select '{(10,20),(30,40),(50,60)}'::nummultirange @> '(52,56)'::numrange;
+----
+t
+
+query T rowsort
+SELECT numrange(null,null) @> nummultirange(numrange(1,2));
+----
+t
+
+query T rowsort
+SELECT numrange(null,null) @> nummultirange(numrange(null,2));
+----
+t
+
+query T rowsort
+SELECT numrange(null,null) @> nummultirange(numrange(2,null));
+----
+t
+
+query T rowsort
+SELECT numrange(null,5) @> nummultirange(numrange(null,3));
+----
+t
+
+query T rowsort
+SELECT numrange(null,5) @> nummultirange(numrange(null,8));
+----
+f
+
+query T rowsort
+SELECT numrange(5,null) @> nummultirange(numrange(8,null));
+----
+t
+
+query T rowsort
+SELECT numrange(5,null) @> nummultirange(numrange(3,null));
+----
+f
+
+query T rowsort
+SELECT numrange(1,5) @> nummultirange(numrange(8,9));
+----
+f
+
+query T rowsort
+SELECT numrange(1,5) @> nummultirange(numrange(3,9));
+----
+f
+
+query T rowsort
+SELECT numrange(1,5) @> nummultirange(numrange(1,4));
+----
+t
+
+query T rowsort
+SELECT numrange(1,5) @> nummultirange(numrange(1,5));
+----
+t
+
+query T rowsort
+SELECT numrange(1,9) @> nummultirange(numrange(-4,-2), numrange(1,5));
+----
+f
+
+query T rowsort
+SELECT numrange(1,9) @> nummultirange(numrange(1,5), numrange(8,9));
+----
+t
+
+query T rowsort
+SELECT numrange(1,9) @> nummultirange(numrange(1,5), numrange(6,9));
+----
+t
+
+query T rowsort
+SELECT numrange(1,9) @> nummultirange(numrange(1,5), numrange(6,10));
+----
+f
+
+query T rowsort
+SELECT '{[1,9)}' @> '{[1,5)}'::nummultirange;
+----
+t
+
+query T rowsort
+SELECT '{[1,9)}' @> '{[-4,-2), [1,5)}'::nummultirange;
+----
+f
+
+query T rowsort
+SELECT '{[1,9)}' @> '{[1,5), [8,9)}'::nummultirange;
+----
+t
+
+query T rowsort
+SELECT '{[1,9)}' @> '{[1,5), [6,9)}'::nummultirange;
+----
+t
+
+query T rowsort
+SELECT '{[1,9)}' @> '{[1,5), [6,10)}'::nummultirange;
+----
+f
+
+query T rowsort
+SELECT nummultirange() <@ nummultirange();
+----
+t
+
+query T rowsort
+SELECT 'empty'::numrange <@ nummultirange();
+----
+t
+
+query T rowsort
+SELECT numrange(1,2) <@ nummultirange(numrange(null,null));
+----
+t
+
+query T rowsort
+SELECT numrange(null,2) <@ nummultirange(numrange(null,null));
+----
+t
+
+query T rowsort
+SELECT numrange(2,null) <@ nummultirange(numrange(null,null));
+----
+t
+
+query T rowsort
+SELECT numrange(null,3) <@ nummultirange(numrange(null,5));
+----
+t
+
+query T rowsort
+SELECT numrange(null,8) <@ nummultirange(numrange(null,5));
+----
+f
+
+query T rowsort
+SELECT numrange(8,null) <@ nummultirange(numrange(5,null));
+----
+t
+
+query T rowsort
+SELECT numrange(3,null) <@ nummultirange(numrange(5,null));
+----
+f
+
+query T rowsort
+SELECT numrange(8,9) <@ nummultirange(numrange(1,5));
+----
+f
+
+query T rowsort
+SELECT numrange(3,9) <@ nummultirange(numrange(1,5));
+----
+f
+
+query T rowsort
+SELECT numrange(1,4) <@ nummultirange(numrange(1,5));
+----
+t
+
+query T rowsort
+SELECT numrange(1,5) <@ nummultirange(numrange(1,5));
+----
+t
+
+query T rowsort
+SELECT numrange(1,5) <@ nummultirange(numrange(-4,-2), numrange(1,5));
+----
+t
+
+query T rowsort
+SELECT numrange(1,5) <@ nummultirange(numrange(1,5), numrange(8,9));
+----
+t
+
+query T rowsort
+SELECT numrange(6,7) <@ nummultirange(numrange(1,5), numrange(8,9));
+----
+f
+
+query T rowsort
+SELECT numrange(6,7) <@ nummultirange(numrange(1,5), numrange(6,9));
+----
+t
+
+query T rowsort
+SELECT '{[1,5)}' <@ '{[1,5)}'::nummultirange;
+----
+t
+
+query T rowsort
+SELECT '{[1,5)}' <@ '{[-4,-2), [1,5)}'::nummultirange;
+----
+t
+
+query T rowsort
+SELECT '{[1,5)}' <@ '{[1,5), [8,9)}'::nummultirange;
+----
+t
+
+query T rowsort
+SELECT '{[6,7)}' <@ '{[1,5), [8,9)}'::nummultirange;
+----
+f
+
+query T rowsort
+SELECT '{[6,7)}' <@ '{[1,5), [6,9)}'::nummultirange;
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) <@ numrange(null,null);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(null,2)) <@ numrange(null,null);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(2,null)) <@ numrange(null,null);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(null,3)) <@ numrange(null,5);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(null,8)) <@ numrange(null,5);
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(8,null)) <@ numrange(5,null);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(3,null)) <@ numrange(5,null);
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(8,9)) <@ numrange(1,5);
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(3,9)) <@ numrange(1,5);
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(1,4)) <@ numrange(1,5);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(1,5)) <@ numrange(1,5);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(-4,-2), numrange(1,5)) <@ numrange(1,9);
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(1,5), numrange(8,9)) <@ numrange(1,9);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(1,5), numrange(6,9)) <@ numrange(1,9);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(1,5), numrange(6,10)) <@ numrange(1,9);
+----
+f
+
+query T rowsort
+SELECT '{[1,5)}'::nummultirange <@ '{[1,9)}';
+----
+t
+
+query T rowsort
+SELECT '{[-4,-2), [1,5)}'::nummultirange <@ '{[1,9)}';
+----
+f
+
+query T rowsort
+SELECT '{[1,5), [8,9)}'::nummultirange <@ '{[1,9)}';
+----
+t
+
+query T rowsort
+SELECT '{[1,5), [6,9)}'::nummultirange <@ '{[1,9)}';
+----
+t
+
+query T rowsort
+SELECT '{[1,5), [6,10)}'::nummultirange <@ '{[1,9)}';
+----
+f
+
+query T rowsort
+SELECT 'empty'::numrange &< nummultirange();
+----
+f
+
+query T rowsort
+SELECT 'empty'::numrange &< nummultirange(numrange(1,2));
+----
+f
+
+query T rowsort
+SELECT nummultirange() &< 'empty'::numrange;
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) &< 'empty'::numrange;
+----
+f
+
+query T rowsort
+SELECT nummultirange() &< nummultirange();
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) &< nummultirange();
+----
+f
+
+query T rowsort
+SELECT nummultirange() &< nummultirange(numrange(1,2));
+----
+f
+
+query T rowsort
+SELECT numrange(6,7) &< nummultirange(numrange(3,4));
+----
+f
+
+query T rowsort
+SELECT numrange(1,2) &< nummultirange(numrange(3,4));
+----
+t
+
+query T rowsort
+SELECT numrange(1,4) &< nummultirange(numrange(3,4));
+----
+t
+
+query T rowsort
+SELECT numrange(1,6) &< nummultirange(numrange(3,4));
+----
+f
+
+query T rowsort
+SELECT numrange(3.5,6) &< nummultirange(numrange(3,4));
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(6,7)) &< numrange(3,4);
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) &< numrange(3,4);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(1,4)) &< numrange(3,4);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(1,6)) &< numrange(3,4);
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(3.5,6)) &< numrange(3,4);
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(6,7)) &< nummultirange(numrange(3,4));
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) &< nummultirange(numrange(3,4));
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(1,4)) &< nummultirange(numrange(3,4));
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(1,6)) &< nummultirange(numrange(3,4));
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(3.5,6)) &< nummultirange(numrange(3,4));
+----
+f
+
+query T rowsort
+SELECT nummultirange() &> 'empty'::numrange;
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) &> 'empty'::numrange;
+----
+f
+
+query T rowsort
+SELECT 'empty'::numrange &> nummultirange();
+----
+f
+
+query T rowsort
+SELECT 'empty'::numrange &> nummultirange(numrange(1,2));
+----
+f
+
+query T rowsort
+SELECT nummultirange() &> nummultirange();
+----
+f
+
+query T rowsort
+SELECT nummultirange() &> nummultirange(numrange(1,2));
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) &> nummultirange();
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(3,4)) &> numrange(6,7);
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(3,4)) &> numrange(1,2);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(3,4)) &> numrange(1,4);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(3,4)) &> numrange(1,6);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(3,4)) &> numrange(3.5,6);
+----
+f
+
+query T rowsort
+SELECT numrange(3,4) &> nummultirange(numrange(6,7));
+----
+f
+
+query T rowsort
+SELECT numrange(3,4) &> nummultirange(numrange(1,2));
+----
+t
+
+query T rowsort
+SELECT numrange(3,4) &> nummultirange(numrange(1,4));
+----
+t
+
+query T rowsort
+SELECT numrange(3,4) &> nummultirange(numrange(1,6));
+----
+t
+
+query T rowsort
+SELECT numrange(3,4) &> nummultirange(numrange(3.5,6));
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(3,4)) &> nummultirange(numrange(6,7));
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(3,4)) &> nummultirange(numrange(1,2));
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(3,4)) &> nummultirange(numrange(1,4));
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(3,4)) &> nummultirange(numrange(1,6));
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(3,4)) &> nummultirange(numrange(3.5,6));
+----
+f
+
+query T rowsort
+SELECT 'empty'::numrange -|- nummultirange();
+----
+f
+
+query T rowsort
+SELECT 'empty'::numrange -|- nummultirange(numrange(1,2));
+----
+f
+
+query T rowsort
+SELECT nummultirange() -|- 'empty'::numrange;
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) -|- 'empty'::numrange;
+----
+f
+
+query T rowsort
+SELECT nummultirange() -|- nummultirange();
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) -|- nummultirange();
+----
+f
+
+query T rowsort
+SELECT nummultirange() -|- nummultirange(numrange(1,2));
+----
+f
+
+query T rowsort
+SELECT numrange(1,2) -|- nummultirange(numrange(2,4));
+----
+t
+
+query T rowsort
+SELECT numrange(1,2) -|- nummultirange(numrange(3,4));
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) -|- numrange(2,4);
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) -|- numrange(3,4);
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) -|- nummultirange(numrange(2,4));
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) -|- nummultirange(numrange(3,4));
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(1,2), numrange(5,6)) -|- nummultirange(numrange(3,4));
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(1,2), numrange(5,6)) -|- nummultirange(numrange(6,7));
+----
+t
+
+query T rowsort
+SELECT nummultirange(numrange(1,2), numrange(5,6)) -|- nummultirange(numrange(8,9));
+----
+f
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) -|- nummultirange(numrange(2,4), numrange(6,7));
+----
+t
+
+query T rowsort
+select 'empty'::numrange << nummultirange();
+----
+f
+
+query T rowsort
+select numrange(1,2) << nummultirange();
+----
+f
+
+query T rowsort
+select numrange(1,2) << nummultirange(numrange(3,4));
+----
+t
+
+query T rowsort
+select numrange(1,2) << nummultirange(numrange(0,4));
+----
+f
+
+query T rowsort
+select numrange(1,2) << nummultirange(numrange(0,4), numrange(7,8));
+----
+f
+
+query T rowsort
+select nummultirange() << 'empty'::numrange;
+----
+f
+
+query T rowsort
+select nummultirange() << numrange(1,2);
+----
+f
+
+query T rowsort
+select nummultirange(numrange(3,4)) << numrange(3,6);
+----
+f
+
+query T rowsort
+select nummultirange(numrange(0,2)) << numrange(3,6);
+----
+t
+
+query T rowsort
+select nummultirange(numrange(0,2), numrange(7,8)) << numrange(3,6);
+----
+f
+
+query T rowsort
+select nummultirange(numrange(-4,-2), numrange(0,2)) << numrange(3,6);
+----
+t
+
+query T rowsort
+select nummultirange() << nummultirange();
+----
+f
+
+query T rowsort
+select nummultirange() << nummultirange(numrange(1,2));
+----
+f
+
+query T rowsort
+select nummultirange(numrange(1,2)) << nummultirange();
+----
+f
+
+query T rowsort
+select nummultirange(numrange(1,2)) << nummultirange(numrange(1,2));
+----
+f
+
+query T rowsort
+select nummultirange(numrange(1,2)) << nummultirange(numrange(3,4));
+----
+t
+
+query T rowsort
+select nummultirange(numrange(1,2)) << nummultirange(numrange(3,4), numrange(7,8));
+----
+t
+
+query T rowsort
+select nummultirange(numrange(1,2), numrange(4,5)) << nummultirange(numrange(3,4), numrange(7,8));
+----
+f
+
+query T rowsort
+select nummultirange() >> 'empty'::numrange;
+----
+f
+
+query T rowsort
+select nummultirange() >> numrange(1,2);
+----
+f
+
+query T rowsort
+select nummultirange(numrange(3,4)) >> numrange(1,2);
+----
+t
+
+query T rowsort
+select nummultirange(numrange(0,4)) >> numrange(1,2);
+----
+f
+
+query T rowsort
+select nummultirange(numrange(0,4), numrange(7,8)) >> numrange(1,2);
+----
+f
+
+query T rowsort
+select 'empty'::numrange >> nummultirange();
+----
+f
+
+query T rowsort
+select numrange(1,2) >> nummultirange();
+----
+f
+
+query T rowsort
+select numrange(3,6) >> nummultirange(numrange(3,4));
+----
+f
+
+query T rowsort
+select numrange(3,6) >> nummultirange(numrange(0,2));
+----
+t
+
+query T rowsort
+select numrange(3,6) >> nummultirange(numrange(0,2), numrange(7,8));
+----
+f
+
+query T rowsort
+select numrange(3,6) >> nummultirange(numrange(-4,-2), numrange(0,2));
+----
+t
+
+query T rowsort
+select nummultirange() >> nummultirange();
+----
+f
+
+query T rowsort
+select nummultirange(numrange(1,2)) >> nummultirange();
+----
+f
+
+query T rowsort
+select nummultirange() >> nummultirange(numrange(1,2));
+----
+f
+
+query T rowsort
+select nummultirange(numrange(1,2)) >> nummultirange(numrange(1,2));
+----
+f
+
+query T rowsort
+select nummultirange(numrange(3,4)) >> nummultirange(numrange(1,2));
+----
+t
+
+query T rowsort
+select nummultirange(numrange(3,4), numrange(7,8)) >> nummultirange(numrange(1,2));
+----
+t
+
+query T rowsort
+select nummultirange(numrange(3,4), numrange(7,8)) >> nummultirange(numrange(1,2), numrange(4,5));
+----
+f
+
+query T rowsort
+SELECT nummultirange() + nummultirange();
+----
+{}
+
+query T rowsort
+SELECT nummultirange() + nummultirange(numrange(1,2));
+----
+{[1,2)}
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) + nummultirange();
+----
+{[1,2)}
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) + nummultirange(numrange(1,2));
+----
+{[1,2)}
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) + nummultirange(numrange(2,4));
+----
+{[1,4)}
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) + nummultirange(numrange(3,4));
+----
+{[1,2),[3,4)}
+
+query T rowsort
+SELECT nummultirange(numrange(1,2), numrange(4,5)) + nummultirange(numrange(2,4));
+----
+{[1,5)}
+
+query T rowsort
+SELECT nummultirange(numrange(1,2), numrange(4,5)) + nummultirange(numrange(3,4));
+----
+{[1,2),[3,5)}
+
+query T rowsort
+SELECT nummultirange(numrange(1,2), numrange(4,5)) + nummultirange(numrange(0,9));
+----
+{[0,9)}
+
+query T rowsort
+SELECT range_merge(nummultirange());
+----
+empty
+
+query T rowsort
+SELECT range_merge(nummultirange(numrange(1,2)));
+----
+[1,2)
+
+query T rowsort
+SELECT range_merge(nummultirange(numrange(1,2), numrange(7,8)));
+----
+[1,8)
+
+query T rowsort
+SELECT nummultirange() - nummultirange();
+----
+{}
+
+query T rowsort
+SELECT nummultirange() - nummultirange(numrange(1,2));
+----
+{}
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) - nummultirange();
+----
+{[1,2)}
+
+query T rowsort
+SELECT nummultirange(numrange(1,2), numrange(3,4)) - nummultirange();
+----
+{[1,2),[3,4)}
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) - nummultirange(numrange(1,2));
+----
+{}
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) - nummultirange(numrange(2,4));
+----
+{[1,2)}
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) - nummultirange(numrange(3,4));
+----
+{[1,2)}
+
+query T rowsort
+SELECT nummultirange(numrange(1,4)) - nummultirange(numrange(1,2));
+----
+{[2,4)}
+
+query T rowsort
+SELECT nummultirange(numrange(1,4)) - nummultirange(numrange(2,3));
+----
+{[1,2),[3,4)}
+
+query T rowsort
+SELECT nummultirange(numrange(1,4)) - nummultirange(numrange(0,8));
+----
+{}
+
+query T rowsort
+SELECT nummultirange(numrange(1,4)) - nummultirange(numrange(0,2));
+----
+{[2,4)}
+
+query T rowsort
+SELECT nummultirange(numrange(1,8)) - nummultirange(numrange(0,2), numrange(3,4));
+----
+{[2,3),[4,8)}
+
+query T rowsort
+SELECT nummultirange(numrange(1,8)) - nummultirange(numrange(2,3), numrange(5,null));
+----
+{[1,2),[3,5)}
+
+query T rowsort
+SELECT nummultirange(numrange(1,2), numrange(4,5)) - nummultirange(numrange(-2,0));
+----
+{[1,2),[4,5)}
+
+query T rowsort
+SELECT nummultirange(numrange(1,2), numrange(4,5)) - nummultirange(numrange(2,4));
+----
+{[1,2),[4,5)}
+
+query T rowsort
+SELECT nummultirange(numrange(1,2), numrange(4,5)) - nummultirange(numrange(3,5));
+----
+{[1,2)}
+
+query T rowsort
+SELECT nummultirange(numrange(1,2), numrange(4,5)) - nummultirange(numrange(0,9));
+----
+{}
+
+query T rowsort
+SELECT nummultirange(numrange(1,3), numrange(4,5)) - nummultirange(numrange(2,9));
+----
+{[1,2)}
+
+query T rowsort
+SELECT nummultirange(numrange(1,2), numrange(4,5)) - nummultirange(numrange(8,9));
+----
+{[1,2),[4,5)}
+
+query T rowsort
+SELECT nummultirange(numrange(1,2), numrange(4,5)) - nummultirange(numrange(-2,0), numrange(8,9));
+----
+{[1,2),[4,5)}
+
+query T rowsort
+SELECT nummultirange() * nummultirange();
+----
+{}
+
+query T rowsort
+SELECT nummultirange() * nummultirange(numrange(1,2));
+----
+{}
+
+query T rowsort
+SELECT nummultirange(numrange(1,2)) * nummultirange();
+----
+{}
+
+query T rowsort
+SELECT '{[1,3)}'::nummultirange * '{[1,5)}'::nummultirange;
+----
+{[1,3)}
+
+query T rowsort
+SELECT '{[1,3)}'::nummultirange * '{[0,5)}'::nummultirange;
+----
+{[1,3)}
+
+query T rowsort
+SELECT '{[1,3)}'::nummultirange * '{[0,2)}'::nummultirange;
+----
+{[1,2)}
+
+query T rowsort
+SELECT '{[1,3)}'::nummultirange * '{[2,5)}'::nummultirange;
+----
+{[2,3)}
+
+query T rowsort
+SELECT '{[1,4)}'::nummultirange * '{[2,3)}'::nummultirange;
+----
+{[2,3)}
+
+query T rowsort
+SELECT '{[1,4)}'::nummultirange * '{[0,2), [3,5)}'::nummultirange;
+----
+{[1,2),[3,4)}
+
+query T rowsort
+SELECT '{[1,4), [7,10)}'::nummultirange * '{[0,8), [9,12)}'::nummultirange;
+----
+{[1,4),[7,8),[9,10)}
+
+query T rowsort
+SELECT '{[1,4), [7,10)}'::nummultirange * '{[9,12)}'::nummultirange;
+----
+{[9,10)}
+
+query T rowsort
+SELECT '{[1,4), [7,10)}'::nummultirange * '{[-5,-4), [5,6), [9,12)}'::nummultirange;
+----
+{[9,10)}
+
+query T rowsort
+SELECT '{[1,4), [7,10)}'::nummultirange * '{[0,2), [3,8), [9,12)}'::nummultirange;
+----
+{[1,2),[3,4),[7,8),[9,10)}
+
+query T rowsort
+SELECT '{[1,4), [7,10)}'::nummultirange * '{[0,2), [3,8), [9,12)}'::nummultirange;
+----
+{[1,2),[3,4),[7,8),[9,10)}
+
+statement ok
+create table test_multirange_gist(mr int4multirange);
+
+statement ok
+insert into test_multirange_gist select int4multirange(int4range(g, g+10),int4range(g+20, g+30),int4range(g+40, g+50)) from generate_series(1,2000) g;
+
+statement ok
+insert into test_multirange_gist select '{}'::int4multirange from generate_series(1,500) g;
+
+statement ok
+insert into test_multirange_gist select int4multirange(int4range(g, g+10000)) from generate_series(1,1000) g;
+
+statement ok
+insert into test_multirange_gist select int4multirange(int4range(NULL, g*10, '(]'), int4range(g*10, g*20, '(]')) from generate_series(1,100) g;
+
+statement ok
+insert into test_multirange_gist select int4multirange(int4range(g*10, g*20, '(]'), int4range(g*20, NULL, '(]')) from generate_series(1,100) g;
+
+statement ok
+create index test_mulrirange_gist_idx on test_multirange_gist using gist (mr);
+
+statement ok
+SET enable_seqscan    = t;
+
+statement ok
+SET enable_indexscan  = f;
+
+statement ok
+SET enable_bitmapscan = f;
+
+statement ok
+select count(*) from test_multirange_gist where mr = '{}'::int4multirange;
+
+query T rowsort
+select count(*) from test_multirange_gist where mr @> 'empty'::int4range;
+----
+3700
+
+query T rowsort
+select count(*) from test_multirange_gist where mr && 'empty'::int4range;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr <@ 'empty'::int4range;
+----
+500
+
+query T rowsort
+select count(*) from test_multirange_gist where mr << 'empty'::int4range;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr >> 'empty'::int4range;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr &< 'empty'::int4range;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr &> 'empty'::int4range;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr -|- 'empty'::int4range;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr @> '{}'::int4multirange;
+----
+3700
+
+query T rowsort
+select count(*) from test_multirange_gist where mr @> '{}'::int4multirange;
+----
+3700
+
+query T rowsort
+select count(*) from test_multirange_gist where mr && '{}'::int4multirange;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr <@ '{}'::int4multirange;
+----
+500
+
+query T rowsort
+select count(*) from test_multirange_gist where mr << '{}'::int4multirange;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr >> '{}'::int4multirange;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr &< '{}'::int4multirange;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr &> '{}'::int4multirange;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr -|- '{}'::int4multirange;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr = int4multirange(int4range(10,20), int4range(30,40), int4range(50,60));
+----
+1
+
+query T rowsort
+select count(*) from test_multirange_gist where mr @> 10;
+----
+120
+
+query T rowsort
+select count(*) from test_multirange_gist where mr @> int4range(10,20);
+----
+111
+
+query T rowsort
+select count(*) from test_multirange_gist where mr && int4range(10,20);
+----
+139
+
+query T rowsort
+select count(*) from test_multirange_gist where mr <@ int4range(10,50);
+----
+500
+
+query T rowsort
+select count(*) from test_multirange_gist where mr << int4range(100,500);
+----
+54
+
+query T rowsort
+select count(*) from test_multirange_gist where mr >> int4range(100,500);
+----
+2053
+
+query T rowsort
+select count(*) from test_multirange_gist where mr &< int4range(100,500);
+----
+474
+
+query T rowsort
+select count(*) from test_multirange_gist where mr &> int4range(100,500);
+----
+2893
+
+query T rowsort
+select count(*) from test_multirange_gist where mr -|- int4range(100,500);
+----
+3
+
+query T rowsort
+select count(*) from test_multirange_gist where mr @> '{}'::int4multirange;
+----
+3700
+
+query T rowsort
+select count(*) from test_multirange_gist where mr @> int4multirange(int4range(10,20), int4range(30,40));
+----
+110
+
+query T rowsort
+select count(*) from test_multirange_gist where mr && '{(10,20),(30,40),(50,60)}'::int4multirange;
+----
+218
+
+query T rowsort
+select count(*) from test_multirange_gist where mr <@ '{(10,30),(40,60),(70,90)}'::int4multirange;
+----
+500
+
+query T rowsort
+select count(*) from test_multirange_gist where mr << int4multirange(int4range(100,200), int4range(400,500));
+----
+54
+
+query T rowsort
+select count(*) from test_multirange_gist where mr >> int4multirange(int4range(100,200), int4range(400,500));
+----
+2053
+
+query T rowsort
+select count(*) from test_multirange_gist where mr &< int4multirange(int4range(100,200), int4range(400,500));
+----
+474
+
+query T rowsort
+select count(*) from test_multirange_gist where mr &> int4multirange(int4range(100,200), int4range(400,500));
+----
+2893
+
+query T rowsort
+select count(*) from test_multirange_gist where mr -|- int4multirange(int4range(100,200), int4range(400,500));
+----
+3
+
+statement ok
+SET enable_seqscan    = f;
+
+statement ok
+SET enable_indexscan  = t;
+
+statement ok
+SET enable_bitmapscan = f;
+
+statement ok
+select count(*) from test_multirange_gist where mr = '{}'::int4multirange;
+
+query T rowsort
+select count(*) from test_multirange_gist where mr @> 'empty'::int4range;
+----
+3700
+
+query T rowsort
+select count(*) from test_multirange_gist where mr && 'empty'::int4range;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr <@ 'empty'::int4range;
+----
+500
+
+query T rowsort
+select count(*) from test_multirange_gist where mr << 'empty'::int4range;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr >> 'empty'::int4range;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr &< 'empty'::int4range;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr &> 'empty'::int4range;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr -|- 'empty'::int4range;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr @> '{}'::int4multirange;
+----
+3700
+
+query T rowsort
+select count(*) from test_multirange_gist where mr @> '{}'::int4multirange;
+----
+3700
+
+query T rowsort
+select count(*) from test_multirange_gist where mr && '{}'::int4multirange;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr <@ '{}'::int4multirange;
+----
+500
+
+query T rowsort
+select count(*) from test_multirange_gist where mr << '{}'::int4multirange;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr >> '{}'::int4multirange;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr &< '{}'::int4multirange;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr &> '{}'::int4multirange;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr -|- '{}'::int4multirange;
+----
+0
+
+query T rowsort
+select count(*) from test_multirange_gist where mr @> 'empty'::int4range;
+----
+3700
+
+query T rowsort
+select count(*) from test_multirange_gist where mr = int4multirange(int4range(10,20), int4range(30,40), int4range(50,60));
+----
+1
+
+query T rowsort
+select count(*) from test_multirange_gist where mr @> 10;
+----
+120
+
+query T rowsort
+select count(*) from test_multirange_gist where mr @> int4range(10,20);
+----
+111
+
+query T rowsort
+select count(*) from test_multirange_gist where mr && int4range(10,20);
+----
+139
+
+query T rowsort
+select count(*) from test_multirange_gist where mr <@ int4range(10,50);
+----
+500
+
+query T rowsort
+select count(*) from test_multirange_gist where mr << int4range(100,500);
+----
+54
+
+query T rowsort
+select count(*) from test_multirange_gist where mr >> int4range(100,500);
+----
+2053
+
+query T rowsort
+select count(*) from test_multirange_gist where mr &< int4range(100,500);
+----
+474
+
+query T rowsort
+select count(*) from test_multirange_gist where mr &> int4range(100,500);
+----
+2893
+
+query T rowsort
+select count(*) from test_multirange_gist where mr -|- int4range(100,500);
+----
+3
+
+query T rowsort
+select count(*) from test_multirange_gist where mr @> '{}'::int4multirange;
+----
+3700
+
+query T rowsort
+select count(*) from test_multirange_gist where mr @> int4multirange(int4range(10,20), int4range(30,40));
+----
+110
+
+query T rowsort
+select count(*) from test_multirange_gist where mr && '{(10,20),(30,40),(50,60)}'::int4multirange;
+----
+218
+
+query T rowsort
+select count(*) from test_multirange_gist where mr <@ '{(10,30),(40,60),(70,90)}'::int4multirange;
+----
+500
+
+query T rowsort
+select count(*) from test_multirange_gist where mr << int4multirange(int4range(100,200), int4range(400,500));
+----
+54
+
+query T rowsort
+select count(*) from test_multirange_gist where mr >> int4multirange(int4range(100,200), int4range(400,500));
+----
+2053
+
+query T rowsort
+select count(*) from test_multirange_gist where mr &< int4multirange(int4range(100,200), int4range(400,500));
+----
+474
+
+query T rowsort
+select count(*) from test_multirange_gist where mr &> int4multirange(int4range(100,200), int4range(400,500));
+----
+2893
+
+query T rowsort
+select count(*) from test_multirange_gist where mr -|- int4multirange(int4range(100,200), int4range(400,500));
+----
+3
+
+statement ok
+drop table test_multirange_gist;
+
+statement ok
+create table reservations ( room_id integer not null, booked_during daterange );
+
+statement ok
+insert into reservations values
+(1, daterange('2018-07-01', '2018-07-07')),
+(1, daterange('2018-07-07', '2018-07-14')),
+(1, daterange('2018-07-20', '2018-07-22')),
+(2, daterange('2018-07-01', '2018-07-03')),
+(3, NULL),
+(4, NULL),
+(4, NULL),
+(5, NULL),
+(5, daterange('2018-07-01', '2018-07-03')),
+(6, daterange('2018-07-01', '2018-07-07')),
+(6, daterange('2018-07-05', '2018-07-10')),
+(7, daterange('2018-07-01', '2018-07-07')),
+(7, daterange('2018-07-07', '2018-07-14')),
+(8, 'empty'::daterange)
+;
+
+statement ok
+SELECT   room_id, range_agg(booked_during)
+FROM     reservations
+GROUP BY room_id
+ORDER BY room_id;
+
+query T rowsort
+SELECT  range_agg(r)
+FROM    (VALUES
+          ('[a,c]'::textrange),
+          ('[b,b]'::textrange),
+          ('[c,f]'::textrange),
+          ('[g,h)'::textrange),
+          ('[h,j)'::textrange)
+        ) t(r);
+----
+{[a,f],[g,j)}
+
+query T rowsort
+select range_agg(nmr) from nummultirange_test;
+----
+{(,)}
+
+statement ok
+select range_agg(nmr) from nummultirange_test where false;
+
+statement ok
+select range_agg(null::nummultirange) from nummultirange_test;
+
+query T rowsort
+select range_agg(nmr) from (values ('{}'::nummultirange)) t(nmr);
+----
+{}
+
+query T rowsort
+select range_agg(nmr) from (values ('{}'::nummultirange), ('{}'::nummultirange)) t(nmr);
+----
+{}
+
+query T rowsort
+select range_agg(nmr) from (values ('{[1,2]}'::nummultirange)) t(nmr);
+----
+{[1,2]}
+
+query T rowsort
+select range_agg(nmr) from (values ('{[1,2], [5,6]}'::nummultirange)) t(nmr);
+----
+{[1,2],[5,6]}
+
+query T rowsort
+select range_agg(nmr) from (values ('{[1,2], [2,3]}'::nummultirange)) t(nmr);
+----
+{[1,3]}
+
+query T rowsort
+select range_agg(nmr) from (values ('{[1,2]}'::nummultirange), ('{[5,6]}'::nummultirange)) t(nmr);
+----
+{[1,2],[5,6]}
+
+query T rowsort
+select range_agg(nmr) from (values ('{[1,2]}'::nummultirange), ('{[2,3]}'::nummultirange)) t(nmr);
+----
+{[1,3]}
+
+query T rowsort
+select range_intersect_agg(nmr) from nummultirange_test;
+----
+{}
+
+statement ok
+select range_intersect_agg(nmr) from nummultirange_test where false;
+
+statement ok
+select range_intersect_agg(null::nummultirange) from nummultirange_test;
+
+query T rowsort
+select range_intersect_agg(nmr) from (values ('{[1,3]}'::nummultirange), ('{[6,12]}'::nummultirange)) t(nmr);
+----
+{}
+
+query T rowsort
+select range_intersect_agg(nmr) from (values ('{[1,6]}'::nummultirange), ('{[3,12]}'::nummultirange)) t(nmr);
+----
+{[3,6]}
+
+query T rowsort
+select range_intersect_agg(nmr) from (values ('{[1,6], [10,12]}'::nummultirange), ('{[4,14]}'::nummultirange)) t(nmr);
+----
+{[4,6],[10,12]}
+
+query T rowsort
+select range_intersect_agg(nmr) from (values ('{}'::nummultirange)) t(nmr);
+----
+{}
+
+query T rowsort
+select range_intersect_agg(nmr) from (values ('{[1,2]}'::nummultirange)) t(nmr);
+----
+{[1,2]}
+
+query T rowsort
+select range_intersect_agg(nmr) from (values ('{[1,6], [10,12]}'::nummultirange)) t(nmr);
+----
+{[1,6],[10,12]}
+
+query T rowsort
+select range_intersect_agg(nmr) from nummultirange_test where nmr @> 4.0;
+----
+{[3,5)}
+
+statement ok
+create table nummultirange_test2(nmr nummultirange);
+
+statement ok
+create index nummultirange_test2_hash_idx on nummultirange_test2 using hash (nmr);
+
+statement ok
+INSERT INTO nummultirange_test2 VALUES('{[, 5)}');
+
+statement ok
+INSERT INTO nummultirange_test2 VALUES(nummultirange(numrange(1.1, 2.2)));
+
+statement ok
+INSERT INTO nummultirange_test2 VALUES(nummultirange(numrange(1.1, 2.2)));
+
+statement ok
+INSERT INTO nummultirange_test2 VALUES(nummultirange(numrange(1.1, 2.2,'()')));
+
+statement ok
+INSERT INTO nummultirange_test2 VALUES('{}');
+
+statement ok
+select * from nummultirange_test2 where nmr = '{}';
+
+query T rowsort
+select * from nummultirange_test2 where nmr = nummultirange(numrange(1.1, 2.2));
+----
+{[1.1,2.2)}
+{[1.1,2.2)}
+
+statement ok
+select * from nummultirange_test2 where nmr = nummultirange(numrange(1.1, 2.3));
+
+statement ok
+set enable_nestloop=t;
+
+statement ok
+set enable_hashjoin=f;
+
+statement ok
+set enable_mergejoin=f;
+
+statement ok
+select * from nummultirange_test natural join nummultirange_test2 order by nmr;
+
+statement ok
+set enable_nestloop=f;
+
+statement ok
+set enable_hashjoin=t;
+
+statement ok
+set enable_mergejoin=f;
+
+statement ok
+select * from nummultirange_test natural join nummultirange_test2 order by nmr;
+
+statement ok
+set enable_nestloop=f;
+
+statement ok
+set enable_hashjoin=f;
+
+statement ok
+set enable_mergejoin=t;
+
+statement ok
+select * from nummultirange_test natural join nummultirange_test2 order by nmr;
+
+statement ok
+set enable_nestloop to default;
+
+statement ok
+set enable_hashjoin to default;
+
+statement ok
+set enable_mergejoin to default;
+
+statement ok
+DROP TABLE nummultirange_test2;
+
+statement ok
+select '{[123.001, 5.e9)}'::float8multirange @> 888.882::float8;
+
+statement ok
+create table float8multirange_test(f8mr float8multirange, i int);
+
+statement ok
+insert into float8multirange_test values(float8multirange(float8range(-100.00007, '1.111113e9')), 42);
+
+statement ok
+select * from float8multirange_test;
+
+statement ok
+drop table float8multirange_test;
+
+statement ok
+select '{[4,50)}'::mydomainmultirange @> 7::mydomain;
+
+statement ok
+select '{[4,5)}'::restrictedmultirange @> 7;
+
+statement ok
+select '{[4,50)}'::restrictedmultirange @> 7; -- should fail
+select intr_multirange(intr(1,10));
+
+statement ok
+select multirange_of_text(textrange2('a','Z'));  -- should fail
+select multirange_of_text(textrange1('a','Z')) @> 'b'::text;
+
+query T rowsort
+select unnest(multirange_of_text(textrange1('a','b'), textrange1('d','e')));
+----
+[a,b)
+[d,e)
+
+query T rowsort
+select _textrange1(textrange2('a','z')) @> 'b'::text;
+----
+t
+
+statement ok
+create role regress_mr;
+
+statement ok
+create schema mr_sch;
+
+statement ok
+set role regress_mr;
+
+statement ok
+reset role;
+
+statement ok
+set role regress_mr;
+
+statement ok
+reset role;
+
+statement ok
+drop schema mr_sch;
+
+statement ok
+drop role regress_mr;
+
+statement ok
+returns anyelement as 'select $1[1] + lower($2);' language sql;
+
+statement ok
+select anyarray_anymultirange_func(ARRAY[1,2], int4multirange(int4range(10,20)));
+
+statement error
+select anyarray_anymultirange_func(ARRAY[1,2], nummultirange(numrange(10,20)));
+
+statement ok
+returns anymultirange as 'select int4multirange(int4range(1,10))' language sql;
+
+statement ok
+returns anymultirange as 'select int4multirange(int4range(1,10))' language sql;
+
+statement ok
+returns anyelement as 'select lower($1) + upper($1)' language sql;
+
+statement ok
+select range_add_bounds(int4multirange(int4range(1, 17)));
+
+query T rowsort
+select range_add_bounds(nummultirange(numrange(1.0001, 123.123)));
+----
+124.1231
+
+statement ok
+as $$ select upper($1) + $2[1] $$
+  language sql;
+
+statement ok
+select multirangetypes_sql(int4multirange(int4range(1,10)), ARRAY[2,20]);
+
+statement ok
+select multirangetypes_sql(nummultirange(numrange(1,10)), ARRAY[2,20]);  -- match failure
+  returns anycompatible as 'select $1[1] + lower($2);' language sql;
+
+statement ok
+select anycompatiblearray_anycompatiblemultirange_func(ARRAY[1,2], multirange(int4range(10,20)));
+
+query T rowsort
+select anycompatiblearray_anycompatiblemultirange_func(ARRAY[1,2], multirange(numrange(10,20)));
+----
+11
+
+statement error
+select anycompatiblearray_anycompatiblemultirange_func(ARRAY[1.1,2], multirange(int4range(10,20)));
+
+statement ok
+returns anycompatible as 'select lower($1) + lower($2);' language sql;
+
+statement ok
+select anycompatiblerange_anycompatiblemultirange_func(int4range(1,2), multirange(int4range(10,20)));
+
+statement error
+select anycompatiblerange_anycompatiblemultirange_func(numrange(1,2), multirange(int4range(10,20)));
+
+statement ok
+returns anycompatiblerange as 'select int4range(1,10)' language sql;
+
+statement ok
+select ARRAY[nummultirange(numrange(1.1, 1.2)), nummultirange(numrange(12.3, 155.5))];
+
+statement ok
+create table i8mr_array (f1 int, f2 int8multirange[]);
+
+statement ok
+insert into i8mr_array values (42, array[int8multirange(int8range(1,10)), int8multirange(int8range(2,20))]);
+
+statement ok
+select * from i8mr_array;
+
+statement ok
+drop table i8mr_array;
+
+statement ok
+select arraymultirange(arrayrange(ARRAY[1,2], ARRAY[2,1]));
+
+statement ok
+select arraymultirange(arrayrange(ARRAY[2,1], ARRAY[1,2]));  -- fail
+select array[1,1] <@ arraymultirange(arrayrange(array[1,2], array[2,1]));
+
+query T rowsort
+select array[1,3] <@ arraymultirange(arrayrange(array[1,2], array[2,1]));
+----
+t
+
+statement ok
+select *, row_to_json(upper(t)) as u from
+  (values (two_ints_multirange(two_ints_range(row(1,2), row(3,4)))),
+          (two_ints_multirange(two_ints_range(row(5,6), row(7,8))))) v(t);
+
+statement error
+alter type two_ints add attribute c two_ints_multirange;
+
+statement ok
+set enable_sort = off;  -- try to make it pick a hash setop implementation
+select '{(2,5)}'::cashmultirange except select '{(5,6)}'::cashmultirange;
+
+statement ok
+reset enable_sort;
+
+statement ok
+as $$ select $1, 'foo'::text $$ language sql;
+
+statement ok
+select * from mr_outparam_succeed(int4multirange(int4range(1,2)));
+
+statement ok
+as $$ select ARRAY[upper($1)], 'foo'::text $$ language sql;
+
+statement ok
+select * from mr_outparam_succeed2(int4multirange(int4range(1,2)));
+
+statement ok
+as $$ select range_merge($1), 'foo'::text $$ language sql;
+
+statement ok
+select * from mr_outparam_succeed3(int4multirange(int4range(1,2)));
+
+statement ok
+as $$ select multirange($1), 'foo'::text $$ language sql;
+
+statement ok
+select * from mr_outparam_succeed4(int4range(1,2));
+
+statement ok
+as $$ select upper($1), $1 $$ language sql;
+
+statement ok
+select * from mr_inoutparam_succeed(int4multirange(int4range(1,2)));
+
+statement ok
+as $$ select $1, $2 $$ language sql;
+
+statement ok
+select * from mr_table_succeed(123, int4multirange(int4range(1,11)));
+
+statement ok
+as $$ begin return multirange($1); end; $$ language plpgsql;
+
+statement ok
+select mr_polymorphic(int4range(1, 4));
+
+statement ok
+as $$ select '[1,10]', 'foo' $$ language sql;
+
+statement ok
+as $$ select $1, '[1,10]' $$ language sql;
+
+statement ok
+as $$ select $1, '[1,10]' $$ language sql;

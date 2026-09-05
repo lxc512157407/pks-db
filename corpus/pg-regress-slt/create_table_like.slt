@@ -1,0 +1,442 @@
+# Converted from PostgreSQL regress: create_table_like.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+/* Test inheritance of structure (LIKE) */
+CREATE TABLE inhx (xx text DEFAULT 'text');
+
+statement ok
+/*
+ * Test double inheritance
+ *
+ * Ensure that defaults are NOT included unless
+ * INCLUDING DEFAULTS is specified
+ */
+CREATE TABLE ctla (aa TEXT);
+
+statement ok
+CREATE TABLE ctlb (bb TEXT) INHERITS (ctla);
+
+statement ok
+CREATE TABLE foo (LIKE nonexistent);
+
+statement ok
+CREATE TABLE inhe (ee text, LIKE inhx) inherits (ctlb);
+
+statement ok
+INSERT INTO inhe VALUES ('ee-col1', 'ee-col2', DEFAULT, 'ee-col4');
+
+statement ok
+SELECT * FROM inhe; /* Columns aa, bb, xx value NULL, ee */
+SELECT * FROM inhx; /* Empty set since LIKE inherits structure only */
+SELECT * FROM ctlb; /* Has ee entry */
+SELECT * FROM ctla; /* Has ee entry */
+CREATE TABLE inhf (LIKE inhx, LIKE inhx); /* Throw error */
+CREATE TABLE inhf (LIKE inhx INCLUDING DEFAULTS INCLUDING CONSTRAINTS);
+
+statement ok
+INSERT INTO inhf DEFAULT VALUES;
+
+statement ok
+SELECT * FROM inhf; /* Single entry with value 'text' */
+ALTER TABLE inhx add constraint foo CHECK (xx = 'text');
+
+statement ok
+ALTER TABLE inhx ADD PRIMARY KEY (xx);
+
+statement ok
+CREATE TABLE inhg (LIKE inhx); /* Doesn't copy constraint */
+INSERT INTO inhg VALUES ('foo');
+
+statement ok
+DROP TABLE inhg;
+
+statement ok
+CREATE TABLE inhg (x text, LIKE inhx INCLUDING CONSTRAINTS, y text); /* Copies constraints */
+INSERT INTO inhg VALUES ('x', 'text', 'y'); /* Succeeds */
+INSERT INTO inhg VALUES ('x', 'text', 'y'); /* Succeeds -- Unique constraints not copied */
+INSERT INTO inhg VALUES ('x', 'foo',  'y');  /* fails due to constraint */
+SELECT * FROM inhg; /* Two records with three columns in order x=x, xx=text, y=y */
+DROP TABLE inhg;
+
+statement ok
+CREATE TABLE test_like_id_1 (a bigint GENERATED ALWAYS AS IDENTITY, b text);
+
+statement ok
+\d test_like_id_1
+INSERT INTO test_like_id_1 (b) VALUES ('b1');
+
+statement ok
+SELECT * FROM test_like_id_1;
+
+statement ok
+CREATE TABLE test_like_id_2 (LIKE test_like_id_1);
+
+statement ok
+\d test_like_id_2
+INSERT INTO test_like_id_2 (b) VALUES ('b2');
+
+statement ok
+SELECT * FROM test_like_id_2;  -- identity was not copied
+CREATE TABLE test_like_id_3 (LIKE test_like_id_1 INCLUDING IDENTITY);
+
+statement ok
+\d test_like_id_3
+INSERT INTO test_like_id_3 (b) VALUES ('b3');
+
+statement ok
+SELECT * FROM test_like_id_3;  -- identity was copied and applied
+DROP TABLE test_like_id_1, test_like_id_2, test_like_id_3;
+
+statement ok
+CREATE TABLE test_like_gen_1 (a int, b int GENERATED ALWAYS AS (a * 2) STORED);
+
+statement ok
+\d test_like_gen_1
+INSERT INTO test_like_gen_1 (a) VALUES (1);
+
+statement ok
+SELECT * FROM test_like_gen_1;
+
+statement ok
+CREATE TABLE test_like_gen_2 (LIKE test_like_gen_1);
+
+statement ok
+\d test_like_gen_2
+INSERT INTO test_like_gen_2 (a) VALUES (1);
+
+statement ok
+SELECT * FROM test_like_gen_2;
+
+statement ok
+CREATE TABLE test_like_gen_3 (LIKE test_like_gen_1 INCLUDING GENERATED);
+
+statement ok
+\d test_like_gen_3
+INSERT INTO test_like_gen_3 (a) VALUES (1);
+
+statement ok
+SELECT * FROM test_like_gen_3;
+
+statement ok
+DROP TABLE test_like_gen_1, test_like_gen_2, test_like_gen_3;
+
+statement ok
+CREATE TABLE test_like_4 (b int DEFAULT 42,
+  c int GENERATED ALWAYS AS (a * 2) STORED,
+  a int CHECK (a > 0));
+
+statement ok
+\d test_like_4
+CREATE TABLE test_like_4a (LIKE test_like_4);
+
+statement ok
+CREATE TABLE test_like_4b (LIKE test_like_4 INCLUDING DEFAULTS);
+
+statement ok
+CREATE TABLE test_like_4c (LIKE test_like_4 INCLUDING GENERATED);
+
+statement ok
+CREATE TABLE test_like_4d (LIKE test_like_4 INCLUDING DEFAULTS INCLUDING GENERATED);
+
+statement ok
+\d test_like_4a
+INSERT INTO test_like_4a (a) VALUES(11);
+
+statement ok
+SELECT a, b, c FROM test_like_4a;
+
+statement ok
+\d test_like_4b
+INSERT INTO test_like_4b (a) VALUES(11);
+
+statement ok
+SELECT a, b, c FROM test_like_4b;
+
+statement ok
+\d test_like_4c
+INSERT INTO test_like_4c (a) VALUES(11);
+
+statement ok
+SELECT a, b, c FROM test_like_4c;
+
+statement ok
+\d test_like_4d
+INSERT INTO test_like_4d (a) VALUES(11);
+
+statement ok
+SELECT a, b, c FROM test_like_4d;
+
+statement ok
+CREATE TABLE test_like_5 (x point, y point, z point);
+
+statement ok
+CREATE TABLE test_like_5x (p int CHECK (p > 0),
+   q int GENERATED ALWAYS AS (p * 2) STORED);
+
+statement ok
+CREATE TABLE test_like_5c (LIKE test_like_4 INCLUDING ALL)
+  INHERITS (test_like_5, test_like_5x);
+
+statement ok
+\d test_like_5c
+CREATE TABLE test_like_6 (a int, c text, b text);
+
+statement ok
+CREATE STATISTICS ext_stat ON (a || b) FROM test_like_6;
+
+statement ok
+ALTER TABLE test_like_6 DROP COLUMN c;
+
+statement ok
+CREATE TABLE test_like_6c (LIKE test_like_6 INCLUDING ALL);
+
+statement ok
+\d+ test_like_6c
+DROP TABLE test_like_4, test_like_4a, test_like_4b, test_like_4c, test_like_4d;
+
+statement ok
+DROP TABLE test_like_5, test_like_5x, test_like_5c;
+
+statement ok
+DROP TABLE test_like_6, test_like_6c;
+
+statement ok
+CREATE TABLE inhg (x text, LIKE inhx INCLUDING INDEXES, y text); /* copies indexes */
+INSERT INTO inhg VALUES (5, 10);
+
+statement ok
+INSERT INTO inhg VALUES (20, 10); -- should fail
+DROP TABLE inhg;
+
+statement ok
+/* Multiple primary keys creation should fail */
+CREATE TABLE inhg (x text, LIKE inhx INCLUDING INDEXES, PRIMARY KEY(x)); /* fails */
+CREATE TABLE inhz (xx text DEFAULT 'text', yy int UNIQUE);
+
+statement ok
+CREATE UNIQUE INDEX inhz_xx_idx on inhz (xx) WHERE xx <> 'test';
+
+statement ok
+/* Ok to create multiple unique indexes */
+CREATE TABLE inhg (x text UNIQUE, LIKE inhz INCLUDING INDEXES);
+
+statement ok
+INSERT INTO inhg (xx, yy, x) VALUES ('test', 5, 10);
+
+statement ok
+INSERT INTO inhg (xx, yy, x) VALUES ('test', 10, 15);
+
+statement ok
+INSERT INTO inhg (xx, yy, x) VALUES ('foo', 10, 15); -- should fail
+DROP TABLE inhg;
+
+statement ok
+DROP TABLE inhz;
+
+statement ok
+/* Use primary key imported by LIKE for self-referential FK constraint */
+CREATE TABLE inhz (x text REFERENCES inhz, LIKE inhx INCLUDING INDEXES);
+
+statement ok
+\d inhz
+DROP TABLE inhz;
+
+statement ok
+CREATE TABLE ctlt1 (a text CHECK (length(a) > 2) PRIMARY KEY, b text);
+
+statement ok
+CREATE INDEX ctlt1_b_key ON ctlt1 (b);
+
+statement ok
+CREATE INDEX ctlt1_fnidx ON ctlt1 ((a || b));
+
+statement ok
+CREATE STATISTICS ctlt1_a_b_stat ON a,b FROM ctlt1;
+
+statement ok
+CREATE STATISTICS ctlt1_expr_stat ON (a || b) FROM ctlt1;
+
+statement ok
+ALTER TABLE ctlt1 ALTER COLUMN a SET STORAGE MAIN;
+
+statement ok
+CREATE TABLE ctlt2 (c text);
+
+statement ok
+ALTER TABLE ctlt2 ALTER COLUMN c SET STORAGE EXTERNAL;
+
+statement ok
+CREATE TABLE ctlt3 (a text CHECK (length(a) < 5), c text CHECK (length(c) < 7));
+
+statement ok
+ALTER TABLE ctlt3 ALTER COLUMN c SET STORAGE EXTERNAL;
+
+statement ok
+ALTER TABLE ctlt3 ALTER COLUMN a SET STORAGE MAIN;
+
+statement ok
+CREATE INDEX ctlt3_fnidx ON ctlt3 ((a || c));
+
+statement ok
+CREATE TABLE ctlt4 (a text, c text);
+
+statement ok
+ALTER TABLE ctlt4 ALTER COLUMN c SET STORAGE EXTERNAL;
+
+statement ok
+CREATE TABLE ctlt12_storage (LIKE ctlt1 INCLUDING STORAGE, LIKE ctlt2 INCLUDING STORAGE);
+
+statement ok
+\d+ ctlt12_storage
+CREATE TABLE ctlt12_comments (LIKE ctlt1 INCLUDING COMMENTS, LIKE ctlt2 INCLUDING COMMENTS);
+
+statement ok
+\d+ ctlt12_comments
+CREATE TABLE ctlt1_inh (LIKE ctlt1 INCLUDING CONSTRAINTS INCLUDING COMMENTS) INHERITS (ctlt1);
+
+statement ok
+\d+ ctlt1_inh
+SELECT description FROM pg_description, pg_constraint c WHERE classoid = 'pg_constraint'::regclass AND objoid = c.oid AND c.conrelid = 'ctlt1_inh'::regclass;
+
+statement ok
+CREATE TABLE ctlt13_inh () INHERITS (ctlt1, ctlt3);
+
+statement ok
+\d+ ctlt13_inh
+CREATE TABLE ctlt13_like (LIKE ctlt3 INCLUDING CONSTRAINTS INCLUDING INDEXES INCLUDING COMMENTS INCLUDING STORAGE) INHERITS (ctlt1);
+
+statement ok
+\d+ ctlt13_like
+SELECT description FROM pg_description, pg_constraint c WHERE classoid = 'pg_constraint'::regclass AND objoid = c.oid AND c.conrelid = 'ctlt13_like'::regclass;
+
+statement ok
+CREATE TABLE ctlt_all (LIKE ctlt1 INCLUDING ALL);
+
+statement ok
+\d+ ctlt_all
+SELECT c.relname, objsubid, description FROM pg_description, pg_index i, pg_class c WHERE classoid = 'pg_class'::regclass AND objoid = i.indexrelid AND c.oid = i.indexrelid AND i.indrelid = 'ctlt_all'::regclass ORDER BY c.relname, objsubid;
+
+query TTT rowsort
+SELECT s.stxname, objsubid, description FROM pg_description, pg_statistic_ext s WHERE classoid = 'pg_statistic_ext'::regclass AND objoid = s.oid AND s.stxrelid = 'ctlt_all'::regclass ORDER BY s.stxname, objsubid;
+----
+ctlt_all_a_b_stat	0	ab stats
+ctlt_all_expr_stat	0	ab expr stats
+
+statement ok
+CREATE TABLE inh_error1 () INHERITS (ctlt1, ctlt4);
+
+statement ok
+CREATE TABLE inh_error2 (LIKE ctlt4 INCLUDING STORAGE) INHERITS (ctlt1);
+
+statement ok
+CREATE TABLE pg_attrdef (LIKE ctlt1 INCLUDING ALL);
+
+statement ok
+\d+ public.pg_attrdef
+DROP TABLE public.pg_attrdef;
+
+statement ok
+CREATE SCHEMA ctl_schema;
+
+statement ok
+SET LOCAL search_path = ctl_schema, public;
+
+statement ok
+CREATE TABLE ctlt1 (LIKE ctlt1 INCLUDING ALL);
+
+statement ok
+\d+ ctlt1
+DROP TABLE ctlt1, ctlt2, ctlt3, ctlt4, ctlt12_storage, ctlt12_comments, ctlt1_inh, ctlt13_inh, ctlt13_like, ctlt_all, ctla, ctlb CASCADE;
+
+statement ok
+CREATE TABLE noinh_con_copy (a int CHECK (a > 0) NO INHERIT);
+
+statement ok
+CREATE TABLE noinh_con_copy1 (LIKE noinh_con_copy INCLUDING CONSTRAINTS);
+
+statement ok
+\d noinh_con_copy1
+CREATE TABLE noinh_con_copy1_parted (LIKE noinh_con_copy INCLUDING ALL)
+  PARTITION BY LIST (a);
+
+statement ok
+DROP TABLE noinh_con_copy, noinh_con_copy1;
+
+statement ok
+/* LIKE with other relation kinds */
+CREATE TABLE ctlt4 (a int, b text);
+
+statement ok
+CREATE SEQUENCE ctlseq1;
+
+statement ok
+CREATE TABLE ctlt10 (LIKE ctlseq1);  -- fail
+CREATE VIEW ctlv1 AS SELECT * FROM ctlt4;
+
+statement ok
+CREATE TABLE ctlt11 (LIKE ctlv1);
+
+statement ok
+CREATE TABLE ctlt11a (LIKE ctlv1 INCLUDING ALL);
+
+statement ok
+CREATE TABLE ctlt12 (LIKE ctlty1);
+
+statement ok
+DROP SEQUENCE ctlseq1;
+
+statement ok
+DROP VIEW ctlv1;
+
+statement ok
+DROP TABLE IF EXISTS ctlt4, ctlt10, ctlt11, ctlt11a, ctlt12;
+
+statement ok
+CREATE TABLE ctl_stats3_parent (a int, b int, c int);
+
+statement ok
+ALTER TABLE ctl_stats3_parent DROP COLUMN b;
+
+statement ok
+CREATE STATISTICS ctl_stats3_stat ON a, c FROM ctl_stats3_parent;
+
+statement ok
+CREATE TABLE ctl_stats3_child (LIKE ctl_stats3_parent INCLUDING STATISTICS);
+
+statement ok
+CREATE TABLE ctl_stats4_parent (a int, b int, c int, d int);
+
+statement ok
+ALTER TABLE ctl_stats4_parent DROP COLUMN b;
+
+statement ok
+CREATE STATISTICS ctl_stats4_stat ON a, c FROM ctl_stats4_parent;
+
+statement ok
+CREATE TABLE ctl_stats4_child (LIKE ctl_stats4_parent INCLUDING STATISTICS);
+
+statement ok
+SELECT s.stxrelid::regclass AS relation,
+       array_agg(a.attname ORDER BY u.ord) AS stats_columns
+FROM pg_statistic_ext s
+CROSS JOIN LATERAL
+  unnest(s.stxkeys::int2[]) WITH ORDINALITY AS u(attnum, ord)
+JOIN pg_attribute a
+  ON a.attrelid = s.stxrelid AND a.attnum = u.attnum
+WHERE s.stxrelid IN ('ctl_stats3_child'::regclass,
+                     'ctl_stats4_child'::regclass)
+GROUP BY s.stxrelid
+ORDER BY s.stxrelid::regclass::text;
+
+statement ok
+DROP TABLE ctl_stats3_parent;
+
+statement ok
+DROP TABLE ctl_stats3_child;
+
+statement ok
+DROP TABLE ctl_stats4_parent;
+
+statement ok
+DROP TABLE ctl_stats4_child;

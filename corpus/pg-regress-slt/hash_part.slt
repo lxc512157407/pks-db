@@ -1,0 +1,110 @@
+# Converted from PostgreSQL regress: hash_part.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TABLE mchash (a int, b text, c jsonb)
+  PARTITION BY HASH (a part_test_int4_ops, b part_test_text_ops);
+
+statement ok
+CREATE TABLE mchash1
+  PARTITION OF mchash FOR VALUES WITH (MODULUS 4, REMAINDER 0);
+
+statement ok
+SELECT satisfies_hash_partition(0, 4, 0, NULL);
+
+statement error
+SELECT satisfies_hash_partition('tenk1'::regclass, 4, 0, NULL);
+
+statement error
+SELECT satisfies_hash_partition('mchash1'::regclass, 4, 0, NULL);
+
+statement error
+SELECT satisfies_hash_partition('mchash'::regclass, 0, 0, NULL);
+
+statement error
+SELECT satisfies_hash_partition('mchash'::regclass, 1, -1, NULL);
+
+statement error
+SELECT satisfies_hash_partition('mchash'::regclass, 1, 1, NULL);
+
+query T rowsort
+SELECT satisfies_hash_partition('mchash'::regclass, NULL, 0, NULL);
+----
+f
+
+query T rowsort
+SELECT satisfies_hash_partition('mchash'::regclass, 4, NULL, NULL);
+----
+f
+
+query T rowsort
+SELECT satisfies_hash_partition('mchash'::regclass, 4, 0, VARIADIC NULL::int[]);
+----
+f
+
+statement error
+SELECT satisfies_hash_partition('mchash'::regclass, 4, 0, NULL::int, NULL::text, NULL::json);
+
+statement error
+SELECT satisfies_hash_partition('mchash'::regclass, 3, 1, NULL::int);
+
+statement error
+SELECT satisfies_hash_partition('mchash'::regclass, 2, 1, NULL::int, NULL::int);
+
+query T rowsort
+SELECT satisfies_hash_partition('mchash'::regclass, 4, 0, 0, ''::text);
+----
+f
+
+query T rowsort
+SELECT satisfies_hash_partition('mchash'::regclass, 4, 0, 2, ''::text);
+----
+t
+
+statement error
+SELECT satisfies_hash_partition('mchash'::regclass, 2, 1,
+								variadic array[1,2]::int[]);
+
+statement ok
+CREATE TABLE mcinthash (a int, b int, c jsonb)
+  PARTITION BY HASH (a part_test_int4_ops, b part_test_int4_ops);
+
+statement ok
+SELECT satisfies_hash_partition('mcinthash'::regclass, 4, 0,
+								variadic array[0, 0]);
+
+query T rowsort
+SELECT satisfies_hash_partition('mcinthash'::regclass, 4, 0,
+								variadic array[0, 1]);
+----
+t
+
+statement error
+SELECT satisfies_hash_partition('mcinthash'::regclass, 4, 0,
+								variadic array[]::int[]);
+
+statement error
+SELECT satisfies_hash_partition('mcinthash'::regclass, 4, 0,
+								variadic array[now(), now()]);
+
+statement ok
+create table text_hashp (a text) partition by hash (a);
+
+statement ok
+create table text_hashp0 partition of text_hashp for values with (modulus 2, remainder 0);
+
+statement ok
+create table text_hashp1 partition of text_hashp for values with (modulus 2, remainder 1);
+
+statement ok
+select satisfies_hash_partition('text_hashp'::regclass, 2, 0, 'xxx'::text) OR
+	   satisfies_hash_partition('text_hashp'::regclass, 2, 1, 'xxx'::text) AS satisfies;
+
+statement ok
+DROP TABLE mchash;
+
+statement ok
+DROP TABLE mcinthash;
+
+statement ok
+DROP TABLE text_hashp;

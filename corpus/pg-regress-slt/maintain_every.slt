@@ -1,0 +1,41 @@
+# Converted from PostgreSQL regress: maintain_every.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE ROLE regress_maintain;
+
+statement ok
+SET ROLE regress_maintain;
+
+statement ok
+CREATE TEMP TABLE past_inh_db_other (); -- need 2 tables for "use_own_xacts"
+CREATE TEMP TABLE past_inh_db_parent () ON COMMIT DELETE ROWS;
+
+statement ok
+CREATE TEMP TABLE past_inh_db_child () INHERITS (past_inh_db_parent);
+
+statement ok
+CREATE INDEX ON past_inh_db_parent ((1));
+
+statement ok
+SELECT reltuples, relhassubclass
+  FROM pg_class WHERE oid = 'past_inh_db_parent'::regclass;
+
+statement ok
+DROP TABLE past_inh_db_child;
+
+statement ok
+RESET client_min_messages;
+
+statement ok
+SELECT reltuples, relhassubclass
+  FROM pg_class WHERE oid = 'past_inh_db_parent'::regclass;
+
+statement ok
+DROP TABLE past_inh_db_parent, past_inh_db_other;
+
+statement ok
+RESET ROLE;
+
+statement ok
+DROP ROLE regress_maintain;

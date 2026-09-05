@@ -1,0 +1,243 @@
+# Converted from PostgreSQL regress: timetz.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TABLE TIMETZ_TBL (f1 time(2) with time zone);
+
+statement ok
+INSERT INTO TIMETZ_TBL VALUES ('00:01 PDT');
+
+statement ok
+INSERT INTO TIMETZ_TBL VALUES ('01:00 PDT');
+
+statement ok
+INSERT INTO TIMETZ_TBL VALUES ('02:03 PDT');
+
+statement ok
+INSERT INTO TIMETZ_TBL VALUES ('07:07 PST');
+
+statement ok
+INSERT INTO TIMETZ_TBL VALUES ('08:08 EDT');
+
+statement ok
+INSERT INTO TIMETZ_TBL VALUES ('11:59 PDT');
+
+statement ok
+INSERT INTO TIMETZ_TBL VALUES ('12:00 PDT');
+
+statement ok
+INSERT INTO TIMETZ_TBL VALUES ('12:01 PDT');
+
+statement ok
+INSERT INTO TIMETZ_TBL VALUES ('23:59 PDT');
+
+statement ok
+INSERT INTO TIMETZ_TBL VALUES ('11:59:59.99 PM PDT');
+
+statement ok
+INSERT INTO TIMETZ_TBL VALUES ('2003-03-07 15:36:39 America/New_York');
+
+statement ok
+INSERT INTO TIMETZ_TBL VALUES ('2003-07-07 15:36:39 America/New_York');
+
+statement ok
+INSERT INTO TIMETZ_TBL VALUES ('15:36:39 America/New_York');
+
+statement error
+INSERT INTO TIMETZ_TBL VALUES ('15:36:39 m2');
+
+statement error
+INSERT INTO TIMETZ_TBL VALUES ('15:36:39 MSK m2');
+
+query T rowsort
+SELECT f1 AS "Time TZ" FROM TIMETZ_TBL;
+----
+00:01:00-07
+01:00:00-07
+02:03:00-07
+07:07:00-08
+08:08:00-04
+11:59:00-07
+12:00:00-07
+12:01:00-07
+23:59:00-07
+23:59:59.99-07
+15:36:39-05
+15:36:39-04
+
+query T rowsort
+SELECT f1 AS "Three" FROM TIMETZ_TBL WHERE f1 < '05:06:07-07';
+----
+00:01:00-07
+01:00:00-07
+02:03:00-07
+
+query T rowsort
+SELECT f1 AS "Seven" FROM TIMETZ_TBL WHERE f1 > '05:06:07-07';
+----
+07:07:00-08
+08:08:00-04
+11:59:00-07
+12:00:00-07
+12:01:00-07
+23:59:00-07
+23:59:59.99-07
+15:36:39-05
+15:36:39-04
+
+statement ok
+SELECT f1 AS "None" FROM TIMETZ_TBL WHERE f1 < '00:00-07';
+
+query T rowsort
+SELECT f1 AS "Ten" FROM TIMETZ_TBL WHERE f1 >= '00:00-07';
+----
+00:01:00-07
+01:00:00-07
+02:03:00-07
+07:07:00-08
+08:08:00-04
+11:59:00-07
+12:00:00-07
+12:01:00-07
+23:59:00-07
+23:59:59.99-07
+15:36:39-05
+15:36:39-04
+
+query T rowsort
+SELECT '23:59:59.999999 PDT'::timetz;
+----
+23:59:59.999999-07
+
+statement ok
+SELECT '23:59:59.9999999 PDT'::timetz;  -- rounds up
+SELECT '23:59:60 PDT'::timetz;  -- rounds up
+SELECT '24:00:00 PDT'::timetz;  -- allowed
+SELECT '24:00:00.01 PDT'::timetz;  -- not allowed
+SELECT '23:59:60.01 PDT'::timetz;  -- not allowed
+SELECT '24:01:00 PDT'::timetz;  -- not allowed
+SELECT '25:00:00 PDT'::timetz;  -- not allowed
+SELECT pg_input_is_valid('12:00:00 PDT', 'timetz');
+
+query T rowsort
+SELECT pg_input_is_valid('25:00:00 PDT', 'timetz');
+----
+f
+
+query T rowsort
+SELECT pg_input_is_valid('15:36:39 America/New_York', 'timetz');
+----
+f
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('25:00:00 PDT', 'timetz');
+----
+date/time field value out of range: "25:00:00 PDT"			22008
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('15:36:39 America/New_York', 'timetz');
+----
+invalid input syntax for type time with time zone: "15:36:39 America/New_York"			22007
+
+statement error
+SELECT f1 + time with time zone '00:01' AS "Illegal" FROM TIMETZ_TBL;
+
+statement ok
+SELECT EXTRACT(MICROSECOND FROM TIME WITH TIME ZONE '2020-05-26 13:30:25.575401-04');
+
+query T rowsort
+SELECT EXTRACT(MILLISECOND FROM TIME WITH TIME ZONE '2020-05-26 13:30:25.575401-04');
+----
+25575.401
+
+query T rowsort
+SELECT EXTRACT(SECOND      FROM TIME WITH TIME ZONE '2020-05-26 13:30:25.575401-04');
+----
+25.575401
+
+query T rowsort
+SELECT EXTRACT(MINUTE      FROM TIME WITH TIME ZONE '2020-05-26 13:30:25.575401-04');
+----
+30
+
+query T rowsort
+SELECT EXTRACT(HOUR        FROM TIME WITH TIME ZONE '2020-05-26 13:30:25.575401-04');
+----
+13
+
+statement ok
+SELECT EXTRACT(DAY         FROM TIME WITH TIME ZONE '2020-05-26 13:30:25.575401-04');  -- error
+SELECT EXTRACT(FORTNIGHT   FROM TIME WITH TIME ZONE '2020-05-26 13:30:25.575401-04');  -- error
+SELECT EXTRACT(TIMEZONE    FROM TIME WITH TIME ZONE '2020-05-26 13:30:25.575401-04:30');
+
+query T rowsort
+SELECT EXTRACT(TIMEZONE_HOUR   FROM TIME WITH TIME ZONE '2020-05-26 13:30:25.575401-04:30');
+----
+-4
+
+query T rowsort
+SELECT EXTRACT(TIMEZONE_MINUTE FROM TIME WITH TIME ZONE '2020-05-26 13:30:25.575401-04:30');
+----
+-30
+
+query T rowsort
+SELECT EXTRACT(EPOCH       FROM TIME WITH TIME ZONE '2020-05-26 13:30:25.575401-04');
+----
+63025.575401
+
+query T rowsort
+SELECT date_part('microsecond', TIME WITH TIME ZONE '2020-05-26 13:30:25.575401-04');
+----
+25575401
+
+query T rowsort
+SELECT date_part('millisecond', TIME WITH TIME ZONE '2020-05-26 13:30:25.575401-04');
+----
+25575.401
+
+query T rowsort
+SELECT date_part('second',      TIME WITH TIME ZONE '2020-05-26 13:30:25.575401-04');
+----
+25.575401
+
+query T rowsort
+SELECT date_part('epoch',       TIME WITH TIME ZONE '2020-05-26 13:30:25.575401-04');
+----
+63025.575401
+
+statement ok
+SET LOCAL TimeZone TO 'UTC';
+
+statement ok
+CREATE VIEW timetz_local_view AS
+  SELECT f1 AS dat,
+       f1 AT TIME ZONE current_setting('TimeZone') AS dat_at_tz,
+       f1 AT TIME ZONE INTERVAL '00:00' AS dat_at_int
+  FROM TIMETZ_TBL
+  ORDER BY f1;
+
+statement ok
+SELECT pg_get_viewdef('timetz_local_view', true);
+
+statement ok
+TABLE timetz_local_view;
+
+query TTT rowsort
+SELECT f1 AS dat,
+       f1 AT TIME ZONE 'UTC+10' AS dat_at_tz,
+       f1 AT TIME ZONE INTERVAL '-10:00' AS dat_at_int
+  FROM TIMETZ_TBL
+  ORDER BY f1;
+----
+00:01:00-07	21:01:00-10	21:01:00-10
+01:00:00-07	22:00:00-10	22:00:00-10
+02:03:00-07	23:03:00-10	23:03:00-10
+08:08:00-04	02:08:00-10	02:08:00-10
+07:07:00-08	05:07:00-10	05:07:00-10
+11:59:00-07	08:59:00-10	08:59:00-10
+12:00:00-07	09:00:00-10	09:00:00-10
+12:01:00-07	09:01:00-10	09:01:00-10
+15:36:39-04	09:36:39-10	09:36:39-10
+15:36:39-05	10:36:39-10	10:36:39-10
+23:59:00-07	20:59:00-10	20:59:00-10
+23:59:59.99-07	20:59:59.99-10	20:59:59.99-10

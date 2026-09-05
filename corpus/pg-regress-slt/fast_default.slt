@@ -1,0 +1,977 @@
+# Converted from PostgreSQL regress: fast_default.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE SCHEMA fast_default;
+
+statement ok
+CREATE TABLE m(id OID);
+
+statement ok
+INSERT INTO m VALUES (NULL::OID);
+
+statement ok
+AS $$
+BEGIN
+  UPDATE m
+  SET id = (SELECT c.relfilenode
+            FROM pg_class AS c, pg_namespace AS s
+            WHERE c.relname = tabname
+                AND c.relnamespace = s.oid
+                AND s.nspname = 'fast_default');
+
+statement ok
+$$ LANGUAGE 'plpgsql';
+
+statement ok
+AS $$
+BEGIN
+  RETURN (SELECT CASE
+               WHEN m.id = c.relfilenode THEN 'Unchanged'
+               ELSE 'Rewritten'
+               END
+           FROM m, pg_class AS c, pg_namespace AS s
+           WHERE c.relname = 't'
+               AND c.relnamespace = s.oid
+               AND s.nspname = 'fast_default');
+
+statement ok
+$$ LANGUAGE 'plpgsql';
+
+statement ok
+LANGUAGE plpgsql as
+$func$
+declare
+   this_schema text;
+
+statement ok
+begin
+    select into this_schema relnamespace::regnamespace::text
+    from pg_class
+    where oid = pg_event_trigger_table_rewrite_oid();
+
+statement ok
+if this_schema = 'fast_default'
+    then
+        RAISE NOTICE 'rewriting table % for reason %',
+          pg_event_trigger_table_rewrite_oid()::regclass,
+          pg_event_trigger_table_rewrite_reason();
+
+statement ok
+end if;
+
+statement ok
+$func$;
+
+statement ok
+CREATE TABLE has_volatile AS
+SELECT * FROM generate_series(1,10) id;
+
+statement ok
+CREATE EVENT TRIGGER has_volatile_rewrite
+                  ON table_rewrite
+   EXECUTE PROCEDURE log_rewrite();
+
+statement ok
+ALTER TABLE has_volatile ADD col1 int;
+
+statement ok
+ALTER TABLE has_volatile ADD col2 int DEFAULT 1;
+
+statement ok
+ALTER TABLE has_volatile ADD col3 timestamptz DEFAULT current_timestamp;
+
+statement ok
+ALTER TABLE has_volatile ADD col4 int DEFAULT (random() * 10000)::int;
+
+statement ok
+CREATE TABLE T(pk INT NOT NULL PRIMARY KEY, c_int INT DEFAULT 1);
+
+statement ok
+SELECT set('t');
+
+statement ok
+INSERT INTO T VALUES (1), (2);
+
+statement ok
+ALTER TABLE T ADD COLUMN c_bpchar BPCHAR(5) DEFAULT 'hello',
+              ALTER COLUMN c_int SET DEFAULT 2;
+
+statement ok
+INSERT INTO T VALUES (3), (4);
+
+statement ok
+ALTER TABLE T ADD COLUMN c_text TEXT  DEFAULT 'world',
+              ALTER COLUMN c_bpchar SET DEFAULT 'dog';
+
+statement ok
+INSERT INTO T VALUES (5), (6);
+
+statement ok
+ALTER TABLE T ADD COLUMN c_date DATE DEFAULT '2016-06-02',
+              ALTER COLUMN c_text SET DEFAULT 'cat';
+
+statement ok
+INSERT INTO T VALUES (7), (8);
+
+statement ok
+ALTER TABLE T ADD COLUMN c_timestamp TIMESTAMP DEFAULT '2016-09-01 12:00:00',
+              ADD COLUMN c_timestamp_null TIMESTAMP,
+              ALTER COLUMN c_date SET DEFAULT '2010-01-01';
+
+statement ok
+INSERT INTO T VALUES (9), (10);
+
+statement ok
+ALTER TABLE T ADD COLUMN c_array TEXT[]
+                  DEFAULT '{"This", "is", "the", "real", "world"}',
+              ALTER COLUMN c_timestamp SET DEFAULT '1970-12-31 11:12:13',
+              ALTER COLUMN c_timestamp_null SET DEFAULT '2016-09-29 12:00:00';
+
+statement ok
+INSERT INTO T VALUES (11), (12);
+
+statement ok
+ALTER TABLE T ADD COLUMN c_small SMALLINT DEFAULT -5,
+              ADD COLUMN c_small_null SMALLINT,
+              ALTER COLUMN c_array
+                  SET DEFAULT '{"This", "is", "no", "fantasy"}';
+
+statement ok
+INSERT INTO T VALUES (13), (14);
+
+statement ok
+ALTER TABLE T ADD COLUMN c_big BIGINT DEFAULT 180000000000018,
+              ALTER COLUMN c_small SET DEFAULT 9,
+              ALTER COLUMN c_small_null SET DEFAULT 13;
+
+statement ok
+INSERT INTO T VALUES (15), (16);
+
+statement ok
+ALTER TABLE T ADD COLUMN c_num NUMERIC DEFAULT 1.00000000001,
+              ALTER COLUMN c_big SET DEFAULT -9999999999999999;
+
+statement ok
+INSERT INTO T VALUES (17), (18);
+
+statement ok
+ALTER TABLE T ADD COLUMN c_time TIME DEFAULT '12:00:00',
+              ALTER COLUMN c_num SET DEFAULT 2.000000000000002;
+
+statement ok
+INSERT INTO T VALUES (19), (20);
+
+statement ok
+ALTER TABLE T ADD COLUMN c_interval INTERVAL DEFAULT '1 day',
+              ALTER COLUMN c_time SET DEFAULT '23:59:59';
+
+statement ok
+INSERT INTO T VALUES (21), (22);
+
+statement ok
+ALTER TABLE T ADD COLUMN c_hugetext TEXT DEFAULT repeat('abcdefg',1000),
+              ALTER COLUMN c_interval SET DEFAULT '3 hours';
+
+statement ok
+INSERT INTO T VALUES (23), (24);
+
+statement ok
+ALTER TABLE T ALTER COLUMN c_interval DROP DEFAULT,
+              ALTER COLUMN c_hugetext SET DEFAULT repeat('poiuyt', 1000);
+
+statement ok
+INSERT INTO T VALUES (25), (26);
+
+statement ok
+ALTER TABLE T ALTER COLUMN c_bpchar    DROP DEFAULT,
+              ALTER COLUMN c_date      DROP DEFAULT,
+              ALTER COLUMN c_text      DROP DEFAULT,
+              ALTER COLUMN c_timestamp DROP DEFAULT,
+              ALTER COLUMN c_array     DROP DEFAULT,
+              ALTER COLUMN c_small     DROP DEFAULT,
+              ALTER COLUMN c_big       DROP DEFAULT,
+              ALTER COLUMN c_num       DROP DEFAULT,
+              ALTER COLUMN c_time      DROP DEFAULT,
+              ALTER COLUMN c_hugetext  DROP DEFAULT;
+
+statement ok
+INSERT INTO T VALUES (27), (28);
+
+statement ok
+SELECT pk, c_int, c_bpchar, c_text, c_date, c_timestamp,
+       c_timestamp_null, c_array, c_small, c_small_null,
+       c_big, c_num, c_time, c_interval,
+       c_hugetext = repeat('abcdefg',1000) as c_hugetext_origdef,
+       c_hugetext = repeat('poiuyt', 1000) as c_hugetext_newdef
+FROM T ORDER BY pk;
+
+query T rowsort
+SELECT comp();
+----
+Unchanged
+
+statement ok
+DROP TABLE T;
+
+statement ok
+CREATE OR REPLACE FUNCTION foo(a INT) RETURNS TEXT AS $$
+DECLARE res TEXT := '';
+
+statement ok
+i INT;
+
+statement ok
+BEGIN
+  i := 0;
+
+statement ok
+WHILE (i < a) LOOP
+    res := res || chr(ascii('a') + i);
+
+statement ok
+i := i + 1;
+
+statement ok
+END LOOP;
+
+statement ok
+RETURN res;
+
+statement ok
+CREATE TABLE T(pk INT NOT NULL PRIMARY KEY, c_int INT DEFAULT LENGTH(foo(6)));
+
+statement ok
+SELECT set('t');
+
+statement ok
+INSERT INTO T VALUES (1), (2);
+
+statement ok
+ALTER TABLE T ADD COLUMN c_bpchar BPCHAR(5) DEFAULT foo(4),
+              ALTER COLUMN c_int SET DEFAULT LENGTH(foo(8));
+
+statement ok
+INSERT INTO T VALUES (3), (4);
+
+statement ok
+ALTER TABLE T ADD COLUMN c_text TEXT  DEFAULT foo(6),
+              ALTER COLUMN c_bpchar SET DEFAULT foo(3);
+
+statement ok
+INSERT INTO T VALUES (5), (6);
+
+statement ok
+ALTER TABLE T ADD COLUMN c_date DATE
+                  DEFAULT '2016-06-02'::DATE  + LENGTH(foo(10)),
+              ALTER COLUMN c_text SET DEFAULT foo(12);
+
+statement ok
+INSERT INTO T VALUES (7), (8);
+
+statement ok
+ALTER TABLE T ADD COLUMN c_timestamp TIMESTAMP
+                  DEFAULT '2016-09-01'::DATE + LENGTH(foo(10)),
+              ALTER COLUMN c_date
+                  SET DEFAULT '2010-01-01'::DATE - LENGTH(foo(4));
+
+statement ok
+INSERT INTO T VALUES (9), (10);
+
+statement ok
+ALTER TABLE T ADD COLUMN c_array TEXT[]
+                  DEFAULT ('{"This", "is", "' || foo(4) ||
+                           '","the", "real", "world"}')::TEXT[],
+              ALTER COLUMN c_timestamp
+                  SET DEFAULT '1970-12-31'::DATE + LENGTH(foo(30));
+
+statement ok
+INSERT INTO T VALUES (11), (12);
+
+statement ok
+ALTER TABLE T ALTER COLUMN c_int DROP DEFAULT,
+              ALTER COLUMN c_array
+                  SET DEFAULT ('{"This", "is", "' || foo(1) ||
+                               '", "fantasy"}')::text[];
+
+statement ok
+INSERT INTO T VALUES (13), (14);
+
+statement ok
+ALTER TABLE T ALTER COLUMN c_bpchar    DROP DEFAULT,
+              ALTER COLUMN c_date      DROP DEFAULT,
+              ALTER COLUMN c_text      DROP DEFAULT,
+              ALTER COLUMN c_timestamp DROP DEFAULT,
+              ALTER COLUMN c_array     DROP DEFAULT;
+
+statement ok
+INSERT INTO T VALUES (15), (16);
+
+statement ok
+SELECT * FROM T;
+
+query T rowsort
+SELECT comp();
+----
+Unchanged
+
+statement ok
+DROP TABLE T;
+
+statement ok
+DEFAULT ('{"This", "is", "' || foo(4) || '","the", "real", "world"}')::TEXT[];
+
+statement ok
+CREATE TABLE t2 (a domain1);
+
+statement ok
+INSERT INTO t2 VALUES (1),(2);
+
+statement ok
+ALTER TABLE t2 ADD COLUMN b domain1 default 3;
+
+statement ok
+SELECT attnum, attname, atthasmissing, atthasdef, attmissingval
+FROM pg_attribute
+WHERE attnum > 0 AND attrelid = 't2'::regclass
+ORDER BY attnum;
+
+statement ok
+ALTER TABLE t2 ADD COLUMN c domain3 default left(random()::text,3);
+
+statement ok
+ALTER TABLE t2 ADD COLUMN d domain4;
+
+statement ok
+SELECT attnum, attname, atthasmissing, atthasdef, attmissingval
+FROM pg_attribute
+WHERE attnum > 0 AND attrelid = 't2'::regclass
+ORDER BY attnum;
+
+statement ok
+ALTER TABLE t2 ADD COLUMN e domain2;
+
+statement ok
+SELECT attnum, attname, atthasmissing, atthasdef, attmissingval
+FROM pg_attribute
+WHERE attnum > 0 AND attrelid = 't2'::regclass
+ORDER BY attnum;
+
+query TTTTT rowsort
+SELECT a, b, length(c) = 3 as c_ok, d, e >= 10 as e_ok FROM t2;
+----
+1	3	t	{This,is,abcd,the,real,world}	t
+2	3	t	{This,is,abcd,the,real,world}	t
+
+statement ok
+DROP TABLE t2;
+
+statement ok
+CREATE TABLE T(pk INT NOT NULL PRIMARY KEY);
+
+statement ok
+INSERT INTO T VALUES (1);
+
+statement ok
+SELECT set('t');
+
+statement ok
+ALTER TABLE T ADD COLUMN c1 TIMESTAMP DEFAULT now();
+
+query T rowsort
+SELECT comp();
+----
+Unchanged
+
+statement ok
+ALTER TABLE T ADD COLUMN c2 TIMESTAMP DEFAULT clock_timestamp();
+
+query T rowsort
+SELECT comp();
+----
+Unchanged
+
+statement ok
+RETURNS timestamptz
+  IMMUTABLE AS 'select $1' LANGUAGE sql;
+
+statement ok
+ALTER TABLE T ADD COLUMN c3 timestamptz DEFAULT foolme();
+
+statement ok
+SELECT attname, atthasmissing, attmissingval FROM pg_attribute
+  WHERE attrelid = 't'::regclass AND attnum > 0
+  ORDER BY attnum;
+
+statement ok
+DROP TABLE T;
+
+statement ok
+CREATE TABLE T (pk INT NOT NULL PRIMARY KEY);
+
+statement ok
+SELECT set('t');
+
+statement ok
+INSERT INTO T SELECT * FROM generate_series(1, 10) a;
+
+statement ok
+ALTER TABLE T ADD COLUMN c_bigint BIGINT NOT NULL DEFAULT -1;
+
+statement ok
+INSERT INTO T SELECT b, b - 10 FROM generate_series(11, 20) a(b);
+
+statement ok
+ALTER TABLE T ADD COLUMN c_text TEXT DEFAULT 'hello';
+
+statement ok
+INSERT INTO T SELECT b, b - 10, (b + 10)::text FROM generate_series(21, 30) a(b);
+
+statement ok
+SELECT c_bigint, c_text FROM T WHERE c_bigint = -1 LIMIT 1;
+
+statement ok
+EXPLAIN (VERBOSE TRUE, COSTS FALSE)
+SELECT c_bigint, c_text FROM T WHERE c_bigint = -1 LIMIT 1;
+
+query TT rowsort
+SELECT c_bigint, c_text FROM T WHERE c_text = 'hello' LIMIT 1;
+----
+-1	hello
+
+statement ok
+EXPLAIN (VERBOSE TRUE, COSTS FALSE) SELECT c_bigint, c_text FROM T WHERE c_text = 'hello' LIMIT 1;
+
+query TT rowsort
+SELECT COALESCE(c_bigint, pk), COALESCE(c_text, pk::text)
+FROM T
+ORDER BY pk LIMIT 10;
+----
+-1	hello
+-1	hello
+-1	hello
+-1	hello
+-1	hello
+-1	hello
+-1	hello
+-1	hello
+-1	hello
+-1	hello
+
+query TTT rowsort
+SELECT SUM(c_bigint), MAX(c_text COLLATE "C" ), MIN(c_text COLLATE "C") FROM T;
+----
+200	hello	31
+
+query TTT rowsort
+SELECT * FROM T ORDER BY c_bigint, c_text, pk LIMIT 10;
+----
+1	-1	hello
+2	-1	hello
+3	-1	hello
+4	-1	hello
+5	-1	hello
+6	-1	hello
+7	-1	hello
+8	-1	hello
+9	-1	hello
+10	-1	hello
+
+statement ok
+EXPLAIN (VERBOSE TRUE, COSTS FALSE)
+SELECT * FROM T ORDER BY c_bigint, c_text, pk LIMIT 10;
+
+query TTT rowsort
+SELECT * FROM T WHERE c_bigint > -1 ORDER BY c_bigint, c_text, pk LIMIT 10;
+----
+11	1	hello
+12	2	hello
+13	3	hello
+14	4	hello
+15	5	hello
+16	6	hello
+17	7	hello
+18	8	hello
+19	9	hello
+20	10	hello
+
+statement ok
+EXPLAIN (VERBOSE TRUE, COSTS FALSE)
+SELECT * FROM T WHERE c_bigint > -1 ORDER BY c_bigint, c_text, pk LIMIT 10;
+
+statement ok
+DELETE FROM T WHERE pk BETWEEN 10 AND 20 RETURNING *;
+
+statement ok
+EXPLAIN (VERBOSE TRUE, COSTS FALSE)
+DELETE FROM T WHERE pk BETWEEN 10 AND 20 RETURNING *;
+
+statement ok
+UPDATE T SET c_text = '"' || c_text || '"'  WHERE pk < 10;
+
+statement ok
+SELECT * FROM T WHERE c_text LIKE '"%"' ORDER BY PK;
+
+query T rowsort
+SELECT comp();
+----
+Unchanged
+
+statement ok
+DROP TABLE T;
+
+statement ok
+CREATE TABLE T(pk INT NOT NULL PRIMARY KEY);
+
+statement ok
+SELECT set('t');
+
+statement ok
+INSERT INTO T VALUES (1), (2);
+
+statement ok
+ALTER TABLE T ADD COLUMN c_int INT NOT NULL DEFAULT -1;
+
+statement ok
+INSERT INTO T VALUES (3), (4);
+
+statement ok
+ALTER TABLE T ADD COLUMN c_text TEXT DEFAULT 'Hello';
+
+statement ok
+INSERT INTO T VALUES (5), (6);
+
+statement ok
+ALTER TABLE T ALTER COLUMN c_text SET DEFAULT 'world',
+              ALTER COLUMN c_int  SET DEFAULT 1;
+
+statement ok
+INSERT INTO T VALUES (7), (8);
+
+statement ok
+SELECT * FROM T ORDER BY pk;
+
+statement ok
+CREATE INDEX i ON T(c_int, c_text);
+
+statement ok
+SELECT c_text FROM T WHERE c_int = -1;
+
+query T rowsort
+SELECT comp();
+----
+Unchanged
+
+statement ok
+CREATE TABLE t1 AS
+SELECT 1::int AS a , 2::int AS b
+FROM generate_series(1,20) q;
+
+statement ok
+ALTER TABLE t1 ADD COLUMN c text;
+
+statement ok
+SELECT a,
+       stddev(cast((SELECT sum(1) FROM generate_series(1,20) x) AS float4))
+          OVER (PARTITION BY a,b,c ORDER BY b)
+       AS z
+FROM t1;
+
+statement ok
+DROP TABLE T;
+
+statement ok
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+begin
+    raise notice 'old tuple: %', to_json(OLD)::text;
+
+statement ok
+if TG_OP = 'DELETE'
+    then
+       return OLD;
+
+statement ok
+else
+       return NEW;
+
+statement ok
+end if;
+
+statement ok
+$$;
+
+statement ok
+CREATE TABLE t (id serial PRIMARY KEY, a int, b int, c int);
+
+statement ok
+INSERT INTO t (a,b,c) VALUES (1,2,3);
+
+statement ok
+ALTER TABLE t ADD COLUMN x int NOT NULL DEFAULT 4;
+
+statement ok
+ALTER TABLE t ADD COLUMN y int NOT NULL DEFAULT 5;
+
+statement ok
+CREATE TRIGGER a BEFORE UPDATE ON t FOR EACH ROW EXECUTE PROCEDURE test_trigger();
+
+statement ok
+SELECT * FROM t;
+
+statement ok
+UPDATE t SET y = 2;
+
+statement ok
+SELECT * FROM t;
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (id serial PRIMARY KEY, a int, b int, c int);
+
+statement ok
+INSERT INTO t (a,b,c) VALUES (1,2,3);
+
+statement ok
+ALTER TABLE t ADD COLUMN x int NOT NULL DEFAULT 4;
+
+statement ok
+ALTER TABLE t ADD COLUMN y int;
+
+statement ok
+CREATE TRIGGER a BEFORE UPDATE ON t FOR EACH ROW EXECUTE PROCEDURE test_trigger();
+
+statement ok
+SELECT * FROM t;
+
+statement ok
+UPDATE t SET y = 2;
+
+statement ok
+SELECT * FROM t;
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (id serial PRIMARY KEY, a int, b int, c int);
+
+statement ok
+INSERT INTO t (a,b,c) VALUES (1,2,3);
+
+statement ok
+ALTER TABLE t ADD COLUMN x int;
+
+statement ok
+ALTER TABLE t ADD COLUMN y int NOT NULL DEFAULT 5;
+
+statement ok
+CREATE TRIGGER a BEFORE UPDATE ON t FOR EACH ROW EXECUTE PROCEDURE test_trigger();
+
+statement ok
+SELECT * FROM t;
+
+statement ok
+UPDATE t SET y = 2;
+
+statement ok
+SELECT * FROM t;
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (id serial PRIMARY KEY, a int, b int, c int);
+
+statement ok
+INSERT INTO t (a,b,c) VALUES (1,2,3);
+
+statement ok
+ALTER TABLE t ADD COLUMN x int;
+
+statement ok
+ALTER TABLE t ADD COLUMN y int;
+
+statement ok
+CREATE TRIGGER a BEFORE UPDATE ON t FOR EACH ROW EXECUTE PROCEDURE test_trigger();
+
+statement ok
+SELECT * FROM t;
+
+statement ok
+UPDATE t SET y = 2;
+
+statement ok
+SELECT * FROM t;
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (id serial PRIMARY KEY, a int, b int, c int);
+
+statement ok
+INSERT INTO t (a,b,c) VALUES (1,2,NULL);
+
+statement ok
+ALTER TABLE t ADD COLUMN x int NOT NULL DEFAULT 4;
+
+statement ok
+ALTER TABLE t ADD COLUMN y int NOT NULL DEFAULT 5;
+
+statement ok
+CREATE TRIGGER a BEFORE UPDATE ON t FOR EACH ROW EXECUTE PROCEDURE test_trigger();
+
+statement ok
+SELECT * FROM t;
+
+statement ok
+UPDATE t SET y = 2;
+
+statement ok
+SELECT * FROM t;
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (id serial PRIMARY KEY, a int, b int, c int);
+
+statement ok
+INSERT INTO t (a,b,c) VALUES (1,2,NULL);
+
+statement ok
+ALTER TABLE t ADD COLUMN x int NOT NULL DEFAULT 4;
+
+statement ok
+ALTER TABLE t ADD COLUMN y int;
+
+statement ok
+CREATE TRIGGER a BEFORE UPDATE ON t FOR EACH ROW EXECUTE PROCEDURE test_trigger();
+
+statement ok
+SELECT * FROM t;
+
+statement ok
+UPDATE t SET y = 2;
+
+statement ok
+SELECT * FROM t;
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (id serial PRIMARY KEY, a int, b int, c int);
+
+statement ok
+INSERT INTO t (a,b,c) VALUES (1,2,NULL);
+
+statement ok
+ALTER TABLE t ADD COLUMN x int;
+
+statement ok
+ALTER TABLE t ADD COLUMN y int NOT NULL DEFAULT 5;
+
+statement ok
+CREATE TRIGGER a BEFORE UPDATE ON t FOR EACH ROW EXECUTE PROCEDURE test_trigger();
+
+statement ok
+SELECT * FROM t;
+
+statement ok
+UPDATE t SET y = 2;
+
+statement ok
+SELECT * FROM t;
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE t (id serial PRIMARY KEY, a int, b int, c int);
+
+statement ok
+INSERT INTO t (a,b,c) VALUES (1,2,NULL);
+
+statement ok
+ALTER TABLE t ADD COLUMN x int;
+
+statement ok
+ALTER TABLE t ADD COLUMN y int;
+
+statement ok
+CREATE TRIGGER a BEFORE UPDATE ON t FOR EACH ROW EXECUTE PROCEDURE test_trigger();
+
+statement ok
+SELECT * FROM t;
+
+statement ok
+UPDATE t SET y = 2;
+
+statement ok
+SELECT * FROM t;
+
+statement ok
+DROP TABLE t;
+
+statement ok
+CREATE TABLE leader (a int PRIMARY KEY, b int);
+
+statement ok
+CREATE TABLE follower (a int REFERENCES leader ON DELETE CASCADE, b int);
+
+statement ok
+INSERT INTO leader VALUES (1, 1), (2, 2);
+
+statement ok
+ALTER TABLE leader ADD c int;
+
+statement ok
+ALTER TABLE leader DROP c;
+
+statement ok
+DELETE FROM leader;
+
+statement ok
+CREATE TABLE vtype( a integer);
+
+statement ok
+INSERT INTO vtype VALUES (1);
+
+statement ok
+ALTER TABLE vtype ADD COLUMN b DOUBLE PRECISION DEFAULT 0.2;
+
+statement ok
+ALTER TABLE vtype ADD COLUMN c BOOLEAN DEFAULT true;
+
+statement ok
+SELECT * FROM vtype;
+
+statement ok
+ALTER TABLE vtype
+      ALTER b TYPE text USING b::text,
+      ALTER c TYPE text USING c::text;
+
+statement ok
+SELECT * FROM vtype;
+
+statement ok
+CREATE TABLE vtype2 (a int);
+
+statement ok
+INSERT INTO vtype2 VALUES (1);
+
+statement ok
+ALTER TABLE vtype2 ADD COLUMN b varchar(10) DEFAULT 'xxx';
+
+statement ok
+ALTER TABLE vtype2 ALTER COLUMN b SET DEFAULT 'yyy';
+
+statement ok
+INSERT INTO vtype2 VALUES (2);
+
+statement ok
+ALTER TABLE vtype2 ALTER COLUMN b TYPE varchar(20) USING b::varchar(20);
+
+statement ok
+SELECT * FROM vtype2;
+
+statement ok
+CREATE TABLE t();
+
+statement ok
+INSERT INTO t DEFAULT VALUES;
+
+statement ok
+ALTER TABLE t ADD COLUMN a int DEFAULT 1;
+
+statement ok
+CREATE INDEX ON t(a);
+
+statement ok
+UPDATE t SET a = NULL;
+
+statement ok
+SET LOCAL enable_seqscan = true;
+
+statement ok
+SELECT * FROM t WHERE a IS NULL;
+
+statement ok
+SET LOCAL enable_seqscan = false;
+
+statement ok
+SELECT * FROM t WHERE a IS NULL;
+
+statement ok
+CREATE FOREIGN DATA WRAPPER dummy;
+
+statement ok
+CREATE SERVER s0 FOREIGN DATA WRAPPER dummy;
+
+statement ok
+CREATE FOREIGN TABLE ft1 (c1 integer NOT NULL) SERVER s0;
+
+statement ok
+ALTER FOREIGN TABLE ft1 ADD COLUMN c8 integer DEFAULT 0;
+
+statement ok
+ALTER FOREIGN TABLE ft1 ALTER COLUMN c8 TYPE char(10);
+
+statement ok
+SELECT count(*)
+  FROM pg_attribute
+  WHERE attrelid = 'ft1'::regclass AND
+    (attmissingval IS NOT NULL OR atthasmissing);
+
+statement ok
+DROP FOREIGN TABLE ft1;
+
+statement ok
+DROP SERVER s0;
+
+statement ok
+DROP FOREIGN DATA WRAPPER dummy;
+
+statement ok
+DROP TABLE vtype;
+
+statement ok
+DROP TABLE vtype2;
+
+statement ok
+DROP TABLE follower;
+
+statement ok
+DROP TABLE leader;
+
+statement ok
+DROP TABLE t1;
+
+statement ok
+DROP TABLE m;
+
+statement ok
+DROP TABLE has_volatile;
+
+statement ok
+DROP EVENT TRIGGER has_volatile_rewrite;
+
+statement ok
+DROP SCHEMA fast_default;
+
+statement ok
+create table has_fast_default(f1 int);
+
+statement ok
+insert into has_fast_default values(1);
+
+statement ok
+alter table has_fast_default add column f2 int default 42;
+
+statement ok
+table has_fast_default;

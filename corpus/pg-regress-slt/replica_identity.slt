@@ -1,0 +1,202 @@
+# Converted from PostgreSQL regress: replica_identity.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TABLE test_replica_identity (
+       id serial primary key,
+       keya text not null,
+       keyb text not null,
+       nonkey text,
+       CONSTRAINT test_replica_identity_unique_defer UNIQUE (keya, keyb) DEFERRABLE,
+       CONSTRAINT test_replica_identity_unique_nondefer UNIQUE (keya, keyb)
+) ;
+
+statement ok
+CREATE TABLE test_replica_identity_othertable (id serial primary key);
+
+statement ok
+CREATE INDEX test_replica_identity_keyab ON test_replica_identity (keya, keyb);
+
+statement ok
+CREATE UNIQUE INDEX test_replica_identity_keyab_key ON test_replica_identity (keya, keyb);
+
+statement ok
+CREATE UNIQUE INDEX test_replica_identity_nonkey ON test_replica_identity (keya, nonkey);
+
+statement ok
+CREATE INDEX test_replica_identity_hash ON test_replica_identity USING hash (nonkey);
+
+statement ok
+CREATE UNIQUE INDEX test_replica_identity_expr ON test_replica_identity (keya, keyb, (3));
+
+statement ok
+CREATE UNIQUE INDEX test_replica_identity_partial ON test_replica_identity (keya, keyb) WHERE keyb != '3';
+
+query T rowsort
+SELECT relreplident FROM pg_class WHERE oid = 'test_replica_identity'::regclass;
+----
+d
+
+query T rowsort
+SELECT relreplident FROM pg_class WHERE oid = 'pg_class'::regclass;
+----
+n
+
+query T rowsort
+SELECT relreplident FROM pg_class WHERE oid = 'pg_constraint'::regclass;
+----
+n
+
+statement error
+ALTER TABLE test_replica_identity REPLICA IDENTITY USING INDEX test_replica_identity_keyab;
+
+statement error
+ALTER TABLE test_replica_identity REPLICA IDENTITY USING INDEX test_replica_identity_nonkey;
+
+statement error
+ALTER TABLE test_replica_identity REPLICA IDENTITY USING INDEX test_replica_identity_hash;
+
+statement error
+ALTER TABLE test_replica_identity REPLICA IDENTITY USING INDEX test_replica_identity_expr;
+
+statement error
+ALTER TABLE test_replica_identity REPLICA IDENTITY USING INDEX test_replica_identity_partial;
+
+statement error
+ALTER TABLE test_replica_identity REPLICA IDENTITY USING INDEX test_replica_identity_othertable_pkey;
+
+statement error
+ALTER TABLE test_replica_identity REPLICA IDENTITY USING INDEX test_replica_identity_unique_defer;
+
+query T rowsort
+SELECT relreplident FROM pg_class WHERE oid = 'test_replica_identity'::regclass;
+----
+d
+
+statement ok
+ALTER TABLE test_replica_identity REPLICA IDENTITY USING INDEX test_replica_identity_pkey;
+
+query T rowsort
+SELECT relreplident FROM pg_class WHERE oid = 'test_replica_identity'::regclass;
+----
+d
+
+statement ok
+\d test_replica_identity
+ALTER TABLE test_replica_identity REPLICA IDENTITY USING INDEX test_replica_identity_unique_nondefer;
+
+statement ok
+ALTER TABLE test_replica_identity REPLICA IDENTITY USING INDEX test_replica_identity_keyab_key;
+
+statement ok
+ALTER TABLE test_replica_identity REPLICA IDENTITY USING INDEX test_replica_identity_keyab_key;
+
+query T rowsort
+SELECT relreplident FROM pg_class WHERE oid = 'test_replica_identity'::regclass;
+----
+d
+
+statement ok
+\d test_replica_identity
+SELECT count(*) FROM pg_index WHERE indrelid = 'test_replica_identity'::regclass AND indisreplident;
+
+statement ok
+ALTER TABLE test_replica_identity REPLICA IDENTITY DEFAULT;
+
+query T rowsort
+SELECT relreplident FROM pg_class WHERE oid = 'test_replica_identity'::regclass;
+----
+d
+
+query T rowsort
+SELECT count(*) FROM pg_index WHERE indrelid = 'test_replica_identity'::regclass AND indisreplident;
+----
+0
+
+statement ok
+ALTER TABLE test_replica_identity REPLICA IDENTITY FULL;
+
+query T rowsort
+SELECT relreplident FROM pg_class WHERE oid = 'test_replica_identity'::regclass;
+----
+d
+
+statement ok
+\d+ test_replica_identity
+ALTER TABLE test_replica_identity REPLICA IDENTITY NOTHING;
+
+query T rowsort
+SELECT relreplident FROM pg_class WHERE oid = 'test_replica_identity'::regclass;
+----
+d
+
+statement ok
+CREATE TABLE test_replica_identity2 (id int UNIQUE NOT NULL);
+
+statement ok
+ALTER TABLE test_replica_identity2 REPLICA IDENTITY USING INDEX test_replica_identity2_id_key;
+
+statement ok
+\d test_replica_identity2
+ALTER TABLE test_replica_identity2 ALTER COLUMN id TYPE bigint;
+
+statement ok
+\d test_replica_identity2
+CREATE TABLE test_replica_identity3 (id int NOT NULL);
+
+statement ok
+CREATE UNIQUE INDEX test_replica_identity3_id_key ON test_replica_identity3 (id);
+
+statement ok
+ALTER TABLE test_replica_identity3 REPLICA IDENTITY USING INDEX test_replica_identity3_id_key;
+
+statement ok
+\d test_replica_identity3
+ALTER TABLE test_replica_identity3 ALTER COLUMN id TYPE bigint;
+
+statement ok
+\d test_replica_identity3
+ALTER TABLE test_replica_identity3 ALTER COLUMN id DROP NOT NULL;
+
+statement ok
+CREATE TABLE test_replica_identity4(id integer NOT NULL) PARTITION BY LIST (id);
+
+statement ok
+CREATE TABLE test_replica_identity4_1(id integer NOT NULL);
+
+statement ok
+ALTER TABLE ONLY test_replica_identity4
+  ATTACH PARTITION test_replica_identity4_1 FOR VALUES IN (1);
+
+statement ok
+ALTER TABLE ONLY test_replica_identity4
+  ADD CONSTRAINT test_replica_identity4_pkey PRIMARY KEY (id);
+
+statement ok
+ALTER TABLE ONLY test_replica_identity4
+  REPLICA IDENTITY USING INDEX test_replica_identity4_pkey;
+
+statement ok
+ALTER TABLE ONLY test_replica_identity4_1
+  ADD CONSTRAINT test_replica_identity4_1_pkey PRIMARY KEY (id);
+
+statement ok
+\d+ test_replica_identity4
+ALTER INDEX test_replica_identity4_pkey
+  ATTACH PARTITION test_replica_identity4_1_pkey;
+
+statement ok
+\d+ test_replica_identity4
+DROP TABLE test_replica_identity;
+
+statement ok
+DROP TABLE test_replica_identity2;
+
+statement ok
+DROP TABLE test_replica_identity3;
+
+statement ok
+DROP TABLE test_replica_identity4;
+
+statement ok
+DROP TABLE test_replica_identity_othertable;

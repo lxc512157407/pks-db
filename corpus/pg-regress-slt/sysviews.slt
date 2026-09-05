@@ -1,0 +1,126 @@
+# Converted from PostgreSQL regress: sysviews.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+query T rowsort
+select count(*) >= 0 as ok from pg_available_extension_versions;
+----
+t
+
+query T rowsort
+select count(*) >= 0 as ok from pg_available_extensions;
+----
+t
+
+query TTTTT rowsort
+select name, ident, parent, level, total_bytes >= free_bytes
+  from pg_backend_memory_contexts where level = 0;
+----
+TopMemoryContext			0	t
+
+query T rowsort
+select count(*) > 20 as ok from pg_config;
+----
+t
+
+query T rowsort
+select count(*) = 0 as ok from pg_cursors;
+----
+t
+
+query T rowsort
+select count(*) >= 0 as ok from pg_file_settings;
+----
+t
+
+query TT rowsort
+select count(*) > 0 as ok, count(*) FILTER (WHERE error IS NOT NULL) = 0 AS no_err
+  from pg_hba_file_rules;
+----
+t	t
+
+query TT rowsort
+select count(*) >= 0 as ok, count(*) FILTER (WHERE error IS NOT NULL) = 0 AS no_err
+  from pg_ident_file_mappings;
+----
+t	t
+
+query T rowsort
+select count(*) > 0 as ok from pg_locks;
+----
+t
+
+query T rowsort
+select count(*) = 0 as ok from pg_prepared_statements;
+----
+t
+
+query T rowsort
+select count(*) >= 0 as ok from pg_prepared_xacts;
+----
+t
+
+query T rowsort
+select count(*) > 0 as ok from pg_stat_slru;
+----
+t
+
+query T rowsort
+select count(*) = 1 as ok from pg_stat_wal;
+----
+t
+
+query T rowsort
+select count(*) = 0 as ok from pg_stat_wal_receiver;
+----
+t
+
+query TT rowsort
+select name, setting from pg_settings where name like 'enable%';
+----
+enable_async_append	on
+enable_bitmapscan	on
+enable_gathermerge	on
+enable_hashagg	on
+enable_hashjoin	on
+enable_incremental_sort	on
+enable_indexonlyscan	on
+enable_indexscan	on
+enable_material	on
+enable_memoize	on
+enable_mergejoin	on
+enable_nestloop	on
+enable_parallel_append	on
+enable_parallel_hash	on
+enable_partition_pruning	on
+enable_partitionwise_aggregate	off
+enable_partitionwise_join	off
+enable_presorted_aggregate	on
+enable_seqscan	on
+enable_sort	on
+enable_tidscan	on
+
+query T rowsort
+select count(distinct utc_offset) >= 24 as ok from pg_timezone_names;
+----
+t
+
+query T rowsort
+select count(distinct utc_offset) >= 24 as ok from pg_timezone_abbrevs;
+----
+t
+
+statement ok
+set timezone_abbreviations = 'Australia';
+
+query T rowsort
+select count(distinct utc_offset) >= 24 as ok from pg_timezone_abbrevs;
+----
+t
+
+statement ok
+set timezone_abbreviations = 'India';
+
+query T rowsort
+select count(distinct utc_offset) >= 24 as ok from pg_timezone_abbrevs;
+----
+t

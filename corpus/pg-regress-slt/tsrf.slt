@@ -1,0 +1,524 @@
+# Converted from PostgreSQL regress: tsrf.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+query T rowsort
+SELECT generate_series(1, 3);
+----
+1
+2
+3
+
+query TT rowsort
+SELECT generate_series(1, 3), generate_series(3,5);
+----
+1	3
+2	4
+3	5
+
+query TT rowsort
+SELECT generate_series(1, 2), generate_series(1,4);
+----
+1	1
+2	2
+	3
+	4
+
+query T rowsort
+SELECT generate_series(1, generate_series(1, 3));
+----
+1
+1
+2
+1
+2
+3
+
+statement error
+SELECT * FROM generate_series(1, generate_series(1, 3));
+
+query T rowsort
+SELECT generate_series(generate_series(1,3), generate_series(2, 4));
+----
+1
+2
+2
+3
+3
+4
+
+statement ok
+explain (verbose, costs off)
+SELECT generate_series(1, generate_series(1, 3)), generate_series(2, 4);
+
+query TT rowsort
+SELECT generate_series(1, generate_series(1, 3)), generate_series(2, 4);
+----
+1	2
+1	3
+2	3
+1	4
+2	4
+3	4
+
+statement ok
+CREATE TABLE few(id int, dataa text, datab text);
+
+statement ok
+INSERT INTO few VALUES(1, 'a', 'foo'),(2, 'a', 'bar'),(3, 'b', 'bar');
+
+statement ok
+explain (verbose, costs off)
+SELECT unnest(ARRAY[1, 2]) FROM few WHERE false;
+
+statement ok
+SELECT unnest(ARRAY[1, 2]) FROM few WHERE false;
+
+statement ok
+explain (verbose, costs off)
+SELECT * FROM few f1,
+  (SELECT unnest(ARRAY[1,2]) FROM few f2 WHERE false OFFSET 0) ss;
+
+statement ok
+SELECT * FROM few f1,
+  (SELECT unnest(ARRAY[1,2]) FROM few f2 WHERE false OFFSET 0) ss;
+
+query TT rowsort
+SELECT few.id, generate_series(1,3) g FROM few ORDER BY id DESC;
+----
+3	1
+3	2
+3	3
+2	1
+2	2
+2	3
+1	1
+1	2
+1	3
+
+query TT rowsort
+SELECT few.id, generate_series(1,3) g FROM few ORDER BY id, g DESC;
+----
+1	3
+1	2
+1	1
+2	3
+2	2
+2	1
+3	3
+3	2
+3	1
+
+query TT rowsort
+SELECT few.id, generate_series(1,3) g FROM few ORDER BY id, generate_series(1,3) DESC;
+----
+1	3
+1	2
+1	1
+2	3
+2	2
+2	1
+3	3
+3	2
+3	1
+
+query T rowsort
+SELECT few.id FROM few ORDER BY id, generate_series(1,3) DESC;
+----
+1
+1
+1
+2
+2
+2
+3
+3
+3
+
+statement ok
+SET enable_hashagg TO 0; -- stable output order
+SELECT few.dataa, count(*), min(id), max(id), unnest('{1,1,3}'::int[]) FROM few WHERE few.id = 1 GROUP BY few.dataa;
+
+query TTTTT rowsort
+SELECT few.dataa, count(*), min(id), max(id), unnest('{1,1,3}'::int[]) FROM few WHERE few.id = 1 GROUP BY few.dataa, unnest('{1,1,3}'::int[]);
+----
+a	2	1	1	1
+a	1	1	1	3
+
+query TTTTT rowsort
+SELECT few.dataa, count(*), min(id), max(id), unnest('{1,1,3}'::int[]) FROM few WHERE few.id = 1 GROUP BY few.dataa, 5;
+----
+a	2	1	1	1
+a	1	1	1	3
+
+statement ok
+RESET enable_hashagg;
+
+statement ok
+SELECT dataa, generate_series(1,1), count(*) FROM few GROUP BY 1 HAVING count(*) > 1;
+
+query TTT rowsort
+SELECT dataa, generate_series(1,1), count(*) FROM few GROUP BY 1, 2 HAVING count(*) > 1;
+----
+a	1	2
+
+query TT rowsort
+SELECT few.dataa, count(*) FROM few WHERE dataa = 'a' GROUP BY few.dataa ORDER BY 2;
+----
+a	2
+
+query TT rowsort
+SELECT few.dataa, count(*) FROM few WHERE dataa = 'a' GROUP BY few.dataa, unnest('{1,1,3}'::int[]) ORDER BY 2;
+----
+a	2
+a	4
+
+statement error
+SELECT q1, case when q1 > 0 then generate_series(1,3) else 0 end FROM int8_tbl;
+
+statement ok
+SELECT q1, coalesce(generate_series(1,3), 0) FROM int8_tbl;
+
+statement ok
+SELECT min(generate_series(1, 3)) FROM few;
+
+statement ok
+SELECT sum((3 = ANY(SELECT generate_series(1,4)))::int);
+
+query T rowsort
+SELECT sum((3 = ANY(SELECT lag(x) over(order by x)
+                    FROM generate_series(1,4) x))::int);
+----
+1
+
+statement error
+SELECT min(generate_series(1, 3)) OVER() FROM few;
+
+statement ok
+SELECT id,lag(id) OVER(), count(*) OVER(), generate_series(1,3) FROM few;
+
+query TT rowsort
+SELECT SUM(count(*)) OVER(PARTITION BY generate_series(1,3) ORDER BY generate_series(1,3)), generate_series(1,3) g FROM few GROUP BY g;
+----
+3	1
+3	2
+3	3
+
+query TTTTT rowsort
+SELECT few.dataa, count(*), min(id), max(id), generate_series(1,3) FROM few GROUP BY few.dataa ORDER BY 5, 1;
+----
+a	2	1	2	1
+b	1	3	3	1
+a	2	1	2	2
+b	1	3	3	2
+a	2	1	2	3
+b	1	3	3	3
+
+statement ok
+set enable_hashagg = false;
+
+statement ok
+SELECT dataa, datab b, generate_series(1,2) g, count(*) FROM few GROUP BY CUBE(dataa, datab);
+
+query TTTT rowsort
+SELECT dataa, datab b, generate_series(1,2) g, count(*) FROM few GROUP BY CUBE(dataa, datab) ORDER BY dataa;
+----
+a	bar	1	1
+a	bar	2	1
+a	foo	1	1
+a	foo	2	1
+a		1	2
+a		2	2
+b	bar	1	1
+b	bar	2	1
+b		1	1
+b		2	1
+		1	3
+		2	3
+	bar	1	2
+	bar	2	2
+	foo	1	1
+	foo	2	1
+
+query TTTT rowsort
+SELECT dataa, datab b, generate_series(1,2) g, count(*) FROM few GROUP BY CUBE(dataa, datab) ORDER BY g;
+----
+a	bar	1	1
+a	foo	1	1
+a		1	2
+b	bar	1	1
+b		1	1
+		1	3
+	bar	1	2
+	foo	1	1
+	foo	2	1
+a	bar	2	1
+b		2	1
+a	foo	2	1
+	bar	2	2
+a		2	2
+		2	3
+b	bar	2	1
+
+query TTTT rowsort
+SELECT dataa, datab b, generate_series(1,2) g, count(*) FROM few GROUP BY CUBE(dataa, datab, g);
+----
+a	bar	1	1
+a	bar	2	1
+a	bar		2
+a	foo	1	1
+a	foo	2	1
+a	foo		2
+a			4
+b	bar	1	1
+b	bar	2	1
+b	bar		2
+b			2
+			6
+	bar	1	2
+	bar	2	2
+	bar		4
+	foo	1	1
+	foo	2	1
+	foo		2
+a		1	2
+b		1	1
+		1	3
+a		2	2
+b		2	1
+		2	3
+
+query TTTT rowsort
+SELECT dataa, datab b, generate_series(1,2) g, count(*) FROM few GROUP BY CUBE(dataa, datab, g) ORDER BY dataa;
+----
+a	foo		2
+a			4
+a		2	2
+a	bar	1	1
+a	bar	2	1
+a	bar		2
+a	foo	1	1
+a	foo	2	1
+a		1	2
+b	bar	1	1
+b			2
+b		1	1
+b	bar	2	1
+b	bar		2
+b		2	1
+		2	3
+			6
+	bar	1	2
+	bar	2	2
+	bar		4
+	foo	1	1
+	foo	2	1
+	foo		2
+		1	3
+
+query TTTT rowsort
+SELECT dataa, datab b, generate_series(1,2) g, count(*) FROM few GROUP BY CUBE(dataa, datab, g) ORDER BY g;
+----
+a	bar	1	1
+a	foo	1	1
+b	bar	1	1
+	bar	1	2
+	foo	1	1
+a		1	2
+b		1	1
+		1	3
+a		2	2
+b		2	1
+	bar	2	2
+		2	3
+	foo	2	1
+a	bar	2	1
+a	foo	2	1
+b	bar	2	1
+a			4
+b	bar		2
+b			2
+			6
+a	foo		2
+a	bar		2
+	bar		4
+	foo		2
+
+statement ok
+reset enable_hashagg;
+
+statement ok
+explain (verbose, costs off)
+select 'foo' as f, generate_series(1,2) as g from few order by 1;
+
+query TT rowsort
+select 'foo' as f, generate_series(1,2) as g from few order by 1;
+----
+foo	1
+foo	2
+foo	1
+foo	2
+foo	1
+foo	2
+
+statement ok
+CREATE TABLE fewmore AS SELECT generate_series(1,3) AS data;
+
+statement ok
+INSERT INTO fewmore VALUES(generate_series(4,5));
+
+statement ok
+SELECT * FROM fewmore;
+
+statement error
+UPDATE fewmore SET data = generate_series(4,9);
+
+statement error
+INSERT INTO fewmore VALUES(1) RETURNING generate_series(1,3);
+
+statement error
+VALUES(1, generate_series(1,2));
+
+query T rowsort
+SELECT int4mul(generate_series(1,2), 10);
+----
+10
+20
+
+query T rowsort
+SELECT generate_series(1,3) IS DISTINCT FROM 2;
+----
+t
+f
+t
+
+statement error
+SELECT * FROM int4mul(generate_series(1,2), 10);
+
+query TTT rowsort
+SELECT DISTINCT ON (a) a, b, generate_series(1,3) g
+FROM (VALUES (3, 2), (3,1), (1,1), (1,4), (5,3), (5,1)) AS t(a, b);
+----
+1	1	1
+3	2	1
+5	3	1
+
+query TTT rowsort
+SELECT DISTINCT ON (a) a, b, generate_series(1,3) g
+FROM (VALUES (3, 2), (3,1), (1,1), (1,4), (5,3), (5,1)) AS t(a, b)
+ORDER BY a, b DESC;
+----
+1	4	1
+1	4	2
+1	4	3
+3	2	1
+3	2	2
+3	2	3
+5	3	1
+5	3	2
+5	3	3
+
+query TTT rowsort
+SELECT DISTINCT ON (a) a, b, generate_series(1,3) g
+FROM (VALUES (3, 2), (3,1), (1,1), (1,4), (5,3), (5,1)) AS t(a, b)
+ORDER BY a, b DESC, g DESC;
+----
+1	4	3
+3	2	3
+5	3	3
+
+query TTT rowsort
+SELECT DISTINCT ON (a, b, g) a, b, generate_series(1,3) g
+FROM (VALUES (3, 2), (3,1), (1,1), (1,4), (5,3), (5,1)) AS t(a, b)
+ORDER BY a, b DESC, g DESC;
+----
+1	4	3
+1	4	2
+1	4	1
+1	1	3
+1	1	2
+1	1	1
+3	2	3
+3	2	2
+3	2	1
+3	1	3
+3	1	2
+3	1	1
+5	3	3
+5	3	2
+5	3	1
+5	1	3
+5	1	2
+5	1	1
+
+query TTT rowsort
+SELECT DISTINCT ON (g) a, b, generate_series(1,3) g
+FROM (VALUES (3, 2), (3,1), (1,1), (1,4), (5,3), (5,1)) AS t(a, b);
+----
+3	2	1
+5	1	2
+3	1	3
+
+query TT rowsort
+SELECT a, generate_series(1,2) FROM (VALUES(1),(2),(3)) r(a) LIMIT 2 OFFSET 2;
+----
+2	1
+2	2
+
+statement error
+SELECT 1 LIMIT generate_series(1,3);
+
+query T rowsort
+SELECT (SELECT generate_series(1,3) LIMIT 1 OFFSET few.id) FROM few;
+----
+2
+3
+
+query T rowsort
+SELECT (SELECT generate_series(1,3) LIMIT 1 OFFSET g.i) FROM generate_series(0,3) g(i);
+----
+1
+2
+3
+
+statement ok
+SELECT |@|ARRAY[1,2,3];
+
+statement ok
+explain (verbose, costs off)
+select generate_series(1,3) as x, generate_series(1,3) + 1 as xp1;
+
+query TT rowsort
+select generate_series(1,3) as x, generate_series(1,3) + 1 as xp1;
+----
+1	2
+2	3
+3	4
+
+statement ok
+explain (verbose, costs off)
+select generate_series(1,3)+1 order by generate_series(1,3);
+
+query T rowsort
+select generate_series(1,3)+1 order by generate_series(1,3);
+----
+2
+3
+4
+
+statement ok
+explain (verbose, costs off)
+select generate_series(1,3) as x, generate_series(3,6) + 1 as y;
+
+query TT rowsort
+select generate_series(1,3) as x, generate_series(3,6) + 1 as y;
+----
+1	4
+2	5
+3	6
+	7
+
+statement ok
+DROP TABLE few;
+
+statement ok
+DROP TABLE fewmore;

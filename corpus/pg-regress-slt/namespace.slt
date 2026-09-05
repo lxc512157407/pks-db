@@ -1,0 +1,81 @@
+# Converted from PostgreSQL regress: namespace.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+SELECT pg_catalog.set_config('search_path', ' ', false);
+
+statement ok
+CREATE SCHEMA test_ns_schema_1
+       CREATE UNIQUE INDEX abc_a_idx ON abc (a)
+       CREATE VIEW abc_view AS
+              SELECT a+1 AS a, b+1 AS b FROM abc
+       CREATE TABLE abc (
+              a serial,
+              b int UNIQUE
+       );
+
+statement ok
+CREATE SCHEMA test_ns_schema_2
+       CREATE VIEW abc_view AS SELECT c FROM abc;
+
+statement ok
+SHOW search_path;
+
+statement ok
+CREATE SCHEMA test_ns_schema_2
+       CREATE VIEW abc_view AS SELECT a FROM abc;
+
+statement ok
+SHOW search_path;
+
+statement ok
+SHOW search_path;
+
+statement ok
+DROP SCHEMA test_ns_schema_2 CASCADE;
+
+statement ok
+SELECT COUNT(*) FROM pg_class WHERE relnamespace =
+    (SELECT oid FROM pg_namespace WHERE nspname = 'test_ns_schema_1');
+
+statement ok
+INSERT INTO test_ns_schema_1.abc DEFAULT VALUES;
+
+statement ok
+INSERT INTO test_ns_schema_1.abc DEFAULT VALUES;
+
+statement ok
+INSERT INTO test_ns_schema_1.abc DEFAULT VALUES;
+
+statement ok
+SELECT * FROM test_ns_schema_1.abc;
+
+query TT rowsort
+SELECT * FROM test_ns_schema_1.abc_view;
+----
+2	
+3	
+4	
+
+statement ok
+ALTER SCHEMA test_ns_schema_1 RENAME TO test_ns_schema_renamed;
+
+statement ok
+SELECT COUNT(*) FROM pg_class WHERE relnamespace =
+    (SELECT oid FROM pg_namespace WHERE nspname = 'test_ns_schema_1');
+
+statement ok
+CREATE SCHEMA test_ns_schema_renamed; -- fail, already exists
+CREATE SCHEMA IF NOT EXISTS test_ns_schema_renamed; -- ok with notice
+CREATE SCHEMA IF NOT EXISTS test_ns_schema_renamed -- fail, disallowed
+       CREATE TABLE abc (
+              a serial,
+              b int UNIQUE
+       );
+
+statement ok
+DROP SCHEMA test_ns_schema_renamed CASCADE;
+
+statement ok
+SELECT COUNT(*) FROM pg_class WHERE relnamespace =
+    (SELECT oid FROM pg_namespace WHERE nspname = 'test_ns_schema_renamed');

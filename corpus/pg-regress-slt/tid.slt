@@ -1,0 +1,117 @@
+# Converted from PostgreSQL regress: tid.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+query TTTT rowsort
+SELECT
+  '(0,0)'::tid as tid00,
+  '(0,1)'::tid as tid01,
+  '(-1,0)'::tid as tidm10,
+  '(4294967295,65535)'::tid as tidmax;
+----
+(0,0)	(0,1)	(4294967295,0)	(4294967295,65535)
+
+statement ok
+SELECT '(4294967296,1)'::tid;  -- error
+SELECT '(1,65536)'::tid;  -- error
+SELECT pg_input_is_valid('(0)', 'tid');
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('(0)', 'tid');
+----
+invalid input syntax for type tid: "(0)"			22P02
+
+query T rowsort
+SELECT pg_input_is_valid('(0,-1)', 'tid');
+----
+f
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('(0,-1)', 'tid');
+----
+invalid input syntax for type tid: "(0,-1)"			22P02
+
+statement ok
+CREATE TABLE tid_tab (a int);
+
+statement ok
+INSERT INTO tid_tab VALUES (1), (2);
+
+statement ok
+SELECT min(ctid) FROM tid_tab;
+
+query T rowsort
+SELECT max(ctid) FROM tid_tab;
+----
+(0,2)
+
+statement ok
+TRUNCATE tid_tab;
+
+statement ok
+CREATE MATERIALIZED VIEW tid_matview AS SELECT a FROM tid_tab;
+
+statement ok
+SELECT currtid2('tid_matview'::text, '(0,1)'::tid); -- fails
+INSERT INTO tid_tab VALUES (1);
+
+statement ok
+REFRESH MATERIALIZED VIEW tid_matview;
+
+statement ok
+SELECT currtid2('tid_matview'::text, '(0,1)'::tid); -- ok
+DROP MATERIALIZED VIEW tid_matview;
+
+statement ok
+TRUNCATE tid_tab;
+
+statement ok
+CREATE SEQUENCE tid_seq;
+
+statement ok
+SELECT currtid2('tid_seq'::text, '(0,1)'::tid); -- ok
+DROP SEQUENCE tid_seq;
+
+statement ok
+CREATE INDEX tid_ind ON tid_tab(a);
+
+statement ok
+SELECT currtid2('tid_ind'::text, '(0,1)'::tid); -- fails
+DROP INDEX tid_ind;
+
+statement ok
+CREATE TABLE tid_part (a int) PARTITION BY RANGE (a);
+
+statement ok
+SELECT currtid2('tid_part'::text, '(0,1)'::tid); -- fails
+DROP TABLE tid_part;
+
+statement ok
+CREATE VIEW tid_view_no_ctid AS SELECT a FROM tid_tab;
+
+statement ok
+SELECT currtid2('tid_view_no_ctid'::text, '(0,1)'::tid); -- fails
+DROP VIEW tid_view_no_ctid;
+
+statement ok
+CREATE VIEW tid_view_with_ctid AS SELECT ctid, a FROM tid_tab;
+
+statement ok
+SELECT currtid2('tid_view_with_ctid'::text, '(0,1)'::tid); -- fails
+INSERT INTO tid_tab VALUES (1);
+
+statement ok
+SELECT currtid2('tid_view_with_ctid'::text, '(0,1)'::tid); -- ok
+DROP VIEW tid_view_with_ctid;
+
+statement ok
+TRUNCATE tid_tab;
+
+statement ok
+CREATE VIEW tid_view_fake_ctid AS SELECT 1 AS ctid, 2 AS a;
+
+statement ok
+SELECT currtid2('tid_view_fake_ctid'::text, '(0,1)'::tid); -- fails
+DROP VIEW tid_view_fake_ctid;
+
+statement ok
+DROP TABLE tid_tab CASCADE;

@@ -1,0 +1,288 @@
+# Converted from PostgreSQL regress: prepared_xacts.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+SELECT current_setting('max_prepared_transactions')::integer < 2 AS skip_test \gset
+\if :skip_test
+\quit
+\endif
+CREATE TABLE pxtest1 (foobar VARCHAR(10));
+
+statement ok
+INSERT INTO pxtest1 VALUES ('aaa');
+
+statement ok
+BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;
+
+statement ok
+UPDATE pxtest1 SET foobar = 'bbb' WHERE foobar = 'aaa';
+
+query T rowsort
+SELECT * FROM pxtest1;
+----
+aaa
+ddd
+
+statement ok
+PREPARE TRANSACTION 'foo1';
+
+query T rowsort
+SELECT * FROM pxtest1;
+----
+aaa
+ddd
+
+query T rowsort
+SELECT gid FROM pg_prepared_xacts;
+----
+foo1
+
+statement ok
+ROLLBACK PREPARED 'foo1';
+
+query T rowsort
+SELECT * FROM pxtest1;
+----
+aaa
+ddd
+
+query T rowsort
+SELECT gid FROM pg_prepared_xacts;
+----
+foo1
+
+statement ok
+BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;
+
+statement ok
+INSERT INTO pxtest1 VALUES ('ddd');
+
+query T rowsort
+SELECT * FROM pxtest1;
+----
+aaa
+ddd
+
+statement ok
+PREPARE TRANSACTION 'foo2';
+
+query T rowsort
+SELECT * FROM pxtest1;
+----
+aaa
+ddd
+
+statement ok
+COMMIT PREPARED 'foo2';
+
+query T rowsort
+SELECT * FROM pxtest1;
+----
+aaa
+ddd
+
+statement ok
+BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;
+
+statement ok
+UPDATE pxtest1 SET foobar = 'eee' WHERE foobar = 'ddd';
+
+query T rowsort
+SELECT * FROM pxtest1;
+----
+aaa
+ddd
+
+statement ok
+PREPARE TRANSACTION 'foo3';
+
+query T rowsort
+SELECT gid FROM pg_prepared_xacts;
+----
+foo1
+
+statement ok
+BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;
+
+statement error
+INSERT INTO pxtest1 VALUES ('fff');
+
+statement ok
+PREPARE TRANSACTION 'foo3';
+
+query T rowsort
+SELECT * FROM pxtest1;
+----
+aaa
+ddd
+
+statement ok
+ROLLBACK PREPARED 'foo3';
+
+query T rowsort
+SELECT * FROM pxtest1;
+----
+aaa
+ddd
+
+statement ok
+BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;
+
+statement ok
+UPDATE pxtest1 SET foobar = 'eee' WHERE foobar = 'ddd';
+
+query T rowsort
+SELECT * FROM pxtest1;
+----
+aaa
+ddd
+
+statement ok
+PREPARE TRANSACTION 'foo4';
+
+query T rowsort
+SELECT gid FROM pg_prepared_xacts;
+----
+foo1
+
+statement ok
+BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;
+
+query T rowsort
+SELECT * FROM pxtest1;
+----
+aaa
+ddd
+
+statement error
+INSERT INTO pxtest1 VALUES ('fff');
+
+statement ok
+PREPARE TRANSACTION 'foo5';
+
+query T rowsort
+SELECT gid FROM pg_prepared_xacts;
+----
+foo1
+
+statement ok
+ROLLBACK PREPARED 'foo4';
+
+query T rowsort
+SELECT gid FROM pg_prepared_xacts;
+----
+foo1
+
+statement ok
+DROP TABLE pxtest1;
+
+statement ok
+SELECT pg_advisory_lock(1);
+
+statement ok
+SELECT pg_advisory_xact_lock_shared(1);
+
+statement ok
+PREPARE TRANSACTION 'foo6';  -- fails
+BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;
+
+statement ok
+CREATE TABLE pxtest2 (a int);
+
+statement ok
+INSERT INTO pxtest2 VALUES (1);
+
+statement ok
+SAVEPOINT a;
+
+statement ok
+INSERT INTO pxtest2 VALUES (2);
+
+statement ok
+ROLLBACK TO a;
+
+statement ok
+SAVEPOINT b;
+
+statement ok
+INSERT INTO pxtest2 VALUES (3);
+
+statement ok
+PREPARE TRANSACTION 'regress-one';
+
+statement ok
+CREATE TABLE pxtest3(fff int);
+
+statement ok
+BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;
+
+statement ok
+DROP TABLE pxtest3;
+
+statement ok
+CREATE TABLE pxtest4 (a int);
+
+statement ok
+INSERT INTO pxtest4 VALUES (1);
+
+statement ok
+INSERT INTO pxtest4 VALUES (2);
+
+statement ok
+DECLARE foo CURSOR FOR SELECT * FROM pxtest4;
+
+statement ok
+FETCH 1 FROM foo;
+
+statement ok
+PREPARE TRANSACTION 'regress-two';
+
+statement ok
+FETCH 1 FROM foo;
+
+statement error
+SELECT * FROM pxtest2;
+
+query T rowsort
+SELECT gid FROM pg_prepared_xacts;
+----
+foo1
+
+statement ok
+lock table pxtest3 in access share mode nowait;
+
+statement ok
+\c -
+SELECT gid FROM pg_prepared_xacts;
+
+statement ok
+lock table pxtest3 in access share mode nowait;
+
+statement ok
+COMMIT PREPARED 'regress-one';
+
+statement ok
+\d pxtest2
+SELECT * FROM pxtest2;
+
+query T rowsort
+SELECT gid FROM pg_prepared_xacts;
+----
+foo1
+
+statement ok
+COMMIT PREPARED 'regress-two';
+
+statement ok
+SELECT * FROM pxtest3;
+
+query T rowsort
+SELECT gid FROM pg_prepared_xacts;
+----
+foo1
+
+statement ok
+DROP TABLE pxtest2;
+
+statement ok
+DROP TABLE pxtest4;

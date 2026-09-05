@@ -1,0 +1,458 @@
+# Converted from PostgreSQL regress: misc_functions.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+\getenv libdir PG_LIBDIR
+\getenv dlsuffix PG_DLSUFFIX
+\set regresslib :libdir '/regress' :dlsuffix
+SELECT num_nonnulls(NULL);
+
+query T rowsort
+SELECT num_nonnulls('1');
+----
+1
+
+query T rowsort
+SELECT num_nonnulls(NULL::text);
+----
+0
+
+query T rowsort
+SELECT num_nonnulls(NULL::text, NULL::int);
+----
+0
+
+query T rowsort
+SELECT num_nonnulls(1, 2, NULL::text, NULL::point, '', int8 '9', 1.0 / NULL);
+----
+4
+
+query T rowsort
+SELECT num_nonnulls(VARIADIC '{1,2,NULL,3}'::int[]);
+----
+3
+
+query T rowsort
+SELECT num_nonnulls(VARIADIC '{"1","2","3","4"}'::text[]);
+----
+4
+
+query T rowsort
+SELECT num_nonnulls(VARIADIC ARRAY(SELECT CASE WHEN i <> 40 THEN i END FROM generate_series(1, 100) i));
+----
+99
+
+query T rowsort
+SELECT num_nulls(NULL);
+----
+1
+
+query T rowsort
+SELECT num_nulls('1');
+----
+0
+
+query T rowsort
+SELECT num_nulls(NULL::text);
+----
+1
+
+query T rowsort
+SELECT num_nulls(NULL::text, NULL::int);
+----
+2
+
+query T rowsort
+SELECT num_nulls(1, 2, NULL::text, NULL::point, '', int8 '9', 1.0 / NULL);
+----
+3
+
+query T rowsort
+SELECT num_nulls(VARIADIC '{1,2,NULL,3}'::int[]);
+----
+1
+
+query T rowsort
+SELECT num_nulls(VARIADIC '{"1","2","3","4"}'::text[]);
+----
+0
+
+query T rowsort
+SELECT num_nulls(VARIADIC ARRAY(SELECT CASE WHEN i <> 40 THEN i END FROM generate_series(1, 100) i));
+----
+1
+
+statement ok
+SELECT num_nonnulls(VARIADIC NULL::text[]);
+
+query T rowsort
+SELECT num_nonnulls(VARIADIC '{}'::int[]);
+----
+0
+
+statement ok
+SELECT num_nulls(VARIADIC NULL::text[]);
+
+query T rowsort
+SELECT num_nulls(VARIADIC '{}'::int[]);
+----
+0
+
+statement error
+SELECT num_nonnulls();
+
+statement ok
+SELECT num_nulls();
+
+statement ok
+RETURNS text
+   AS :'regresslib'
+   LANGUAGE C STRICT IMMUTABLE;
+
+statement ok
+SELECT test_canonicalize_path('/');
+
+query T rowsort
+SELECT test_canonicalize_path('/./abc/def/');
+----
+/abc/def
+
+query T rowsort
+SELECT test_canonicalize_path('/./../abc/def');
+----
+/abc/def
+
+query T rowsort
+SELECT test_canonicalize_path('/./../../abc/def/');
+----
+/abc/def
+
+query T rowsort
+SELECT test_canonicalize_path('/abc/.././def/ghi');
+----
+/def/ghi
+
+query T rowsort
+SELECT test_canonicalize_path('/abc/./../def/ghi//');
+----
+/def/ghi
+
+query T rowsort
+SELECT test_canonicalize_path('/abc/def/../..');
+----
+/
+
+query T rowsort
+SELECT test_canonicalize_path('/abc/def/../../..');
+----
+/
+
+query T rowsort
+SELECT test_canonicalize_path('/abc/def/../../../../ghi/jkl');
+----
+/ghi/jkl
+
+query T rowsort
+SELECT test_canonicalize_path('.');
+----
+.
+
+query T rowsort
+SELECT test_canonicalize_path('./');
+----
+.
+
+query T rowsort
+SELECT test_canonicalize_path('./abc/..');
+----
+.
+
+query T rowsort
+SELECT test_canonicalize_path('abc/../');
+----
+.
+
+query T rowsort
+SELECT test_canonicalize_path('abc/../def');
+----
+def
+
+query T rowsort
+SELECT test_canonicalize_path('..');
+----
+..
+
+query T rowsort
+SELECT test_canonicalize_path('../abc/def');
+----
+../abc/def
+
+query T rowsort
+SELECT test_canonicalize_path('../abc/..');
+----
+..
+
+query T rowsort
+SELECT test_canonicalize_path('../abc/../def');
+----
+../def
+
+query T rowsort
+SELECT test_canonicalize_path('../abc/../../def/ghi');
+----
+../../def/ghi
+
+query T rowsort
+SELECT test_canonicalize_path('./abc/./def/.');
+----
+abc/def
+
+query T rowsort
+SELECT test_canonicalize_path('./abc/././def/.');
+----
+abc/def
+
+query T rowsort
+SELECT test_canonicalize_path('./abc/./def/.././ghi/../../../jkl/mno');
+----
+../jkl/mno
+
+query T rowsort
+SELECT pg_log_backend_memory_contexts(pg_backend_pid());
+----
+t
+
+query T rowsort
+SELECT pg_log_backend_memory_contexts(pid) FROM pg_stat_activity
+  WHERE backend_type = 'checkpointer';
+----
+t
+
+statement ok
+CREATE ROLE regress_log_memory;
+
+statement ok
+SELECT has_function_privilege('regress_log_memory',
+  'pg_log_backend_memory_contexts(integer)', 'EXECUTE'); -- no
+  TO regress_log_memory;
+
+statement ok
+SELECT has_function_privilege('regress_log_memory',
+  'pg_log_backend_memory_contexts(integer)', 'EXECUTE'); -- yes
+SET ROLE regress_log_memory;
+
+query T rowsort
+SELECT pg_log_backend_memory_contexts(pg_backend_pid());
+----
+t
+
+statement ok
+RESET ROLE;
+
+statement ok
+FROM regress_log_memory;
+
+statement ok
+DROP ROLE regress_log_memory;
+
+statement ok
+select setting as segsize
+from pg_settings where name = 'wal_segment_size'
+\gset
+select count(*) > 0 as ok from pg_ls_waldir();
+
+query T rowsort
+select count(*) > 0 as ok from (select pg_ls_waldir()) ss;
+----
+t
+
+statement ok
+select * from pg_ls_waldir() limit 0;
+
+query T rowsort
+select count(*) > 0 as ok from (select * from pg_ls_waldir() limit 1) ss;
+----
+t
+
+query T rowsort
+select (w).size = :segsize as ok
+from (select pg_ls_waldir() w) ss where length((w).name) = 24 limit 1;
+----
+t
+
+query T rowsort
+select count(*) >= 0 as ok from pg_ls_archive_statusdir();
+----
+t
+
+query T rowsort
+select length(pg_read_file('postmaster.pid')) > 20;
+----
+t
+
+query T rowsort
+select length(pg_read_file('postmaster.pid', 1, 20));
+----
+20
+
+statement ok
+select pg_read_file('does not exist'); -- error
+select pg_read_file('does not exist', true) IS NULL; -- ok
+select pg_read_file('does not exist', 0, -1); -- error
+select pg_read_file('does not exist', 0, -1, true); -- error
+select length(pg_read_binary_file('postmaster.pid')) > 20;
+
+query T rowsort
+select length(pg_read_binary_file('postmaster.pid', 1, 20));
+----
+20
+
+statement ok
+select pg_read_binary_file('does not exist'); -- error
+select pg_read_binary_file('does not exist', true) IS NULL; -- ok
+select pg_read_binary_file('does not exist', 0, -1); -- error
+select pg_read_binary_file('does not exist', 0, -1, true); -- error
+select size > 20, isdir from pg_stat_file('postmaster.pid');
+
+query T rowsort
+select * from (select pg_ls_dir('.') a) a where a = 'base' limit 1;
+----
+base
+
+statement ok
+select pg_ls_dir('does not exist', false, false); -- error
+select pg_ls_dir('does not exist', true, false); -- ok
+select count(*) = 1 as dot_found
+  from pg_ls_dir('.', false, true) as ls where ls = '.';
+
+query T rowsort
+select count(*) = 1 as dot_found
+  from pg_ls_dir('.', false, false) as ls where ls = '.';
+----
+f
+
+query T rowsort
+select * from (select (pg_timezone_names()).name) ptn where name='UTC' limit 1;
+----
+UTC
+
+query T rowsort
+select count(*) > 0 from
+  (select pg_tablespace_databases(oid) as pts from pg_tablespace
+   where spcname = 'pg_default') pts
+  join pg_database db on pts.pts = db.oid;
+----
+t
+
+statement ok
+CREATE ROLE regress_slot_dir_funcs;
+
+statement ok
+SELECT has_function_privilege('regress_slot_dir_funcs',
+  'pg_ls_logicalsnapdir()', 'EXECUTE');
+
+query T rowsort
+SELECT has_function_privilege('regress_slot_dir_funcs',
+  'pg_ls_logicalmapdir()', 'EXECUTE');
+----
+f
+
+query T rowsort
+SELECT has_function_privilege('regress_slot_dir_funcs',
+  'pg_ls_replslotdir(text)', 'EXECUTE');
+----
+f
+
+statement ok
+SELECT has_function_privilege('regress_slot_dir_funcs',
+  'pg_ls_logicalsnapdir()', 'EXECUTE');
+
+query T rowsort
+SELECT has_function_privilege('regress_slot_dir_funcs',
+  'pg_ls_logicalmapdir()', 'EXECUTE');
+----
+f
+
+query T rowsort
+SELECT has_function_privilege('regress_slot_dir_funcs',
+  'pg_ls_replslotdir(text)', 'EXECUTE');
+----
+f
+
+statement ok
+DROP ROLE regress_slot_dir_funcs;
+
+statement ok
+LANGUAGE internal STRICT IMMUTABLE PARALLEL SAFE
+  AS $$int4eq$$;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT * FROM tenk1 a JOIN tenk1 b ON a.unique1 = b.unique1
+WHERE my_int_eq(a.unique2, 42);
+
+statement ok
+RETURNS internal
+    AS :'regresslib', 'test_support_func'
+    LANGUAGE C STRICT;
+
+statement ok
+ALTER FUNCTION my_int_eq(int, int) SUPPORT test_support_func;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT * FROM tenk1 a JOIN tenk1 b ON a.unique1 = b.unique1
+WHERE my_int_eq(a.unique2, 42);
+
+statement ok
+LANGUAGE internal STRICT IMMUTABLE PARALLEL SAFE
+  AS $$generate_series_int4$$
+  SUPPORT test_support_func;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT * FROM tenk1 a JOIN my_gen_series(1,1000) g ON a.unique1 = g;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT * FROM tenk1 a JOIN my_gen_series(1,10) g ON a.unique1 = g;
+
+query T rowsort
+SELECT count(*) > 0 AS ok FROM pg_control_checkpoint();
+----
+t
+
+query T rowsort
+SELECT count(*) > 0 AS ok FROM pg_control_init();
+----
+t
+
+query T rowsort
+SELECT count(*) > 0 AS ok FROM pg_control_recovery();
+----
+t
+
+query T rowsort
+SELECT count(*) > 0 AS ok FROM pg_control_system();
+----
+t
+
+query TT rowsort
+SELECT * FROM pg_split_walfile_name(NULL);
+----
+	
+
+statement error
+SELECT * FROM pg_split_walfile_name('invalid');
+
+query TT rowsort
+SELECT segment_number > 0 AS ok_segment_number, timeline_id
+  FROM pg_split_walfile_name('000000010000000100000000');
+----
+t	1
+
+query TT rowsort
+SELECT segment_number > 0 AS ok_segment_number, timeline_id
+  FROM pg_split_walfile_name('ffffffFF00000001000000af');
+----
+t	4294967295

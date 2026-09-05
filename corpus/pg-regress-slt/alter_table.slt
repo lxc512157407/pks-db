@@ -1,0 +1,4992 @@
+# Converted from PostgreSQL regress: alter_table.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+DROP ROLE IF EXISTS regress_alter_table_user1;
+
+statement ok
+RESET client_min_messages;
+
+statement ok
+CREATE USER regress_alter_table_user1;
+
+statement ok
+CREATE TABLE attmp (initial int4);
+
+statement ok
+ALTER TABLE attmp ADD COLUMN xmin integer; -- fails
+ALTER TABLE attmp ADD COLUMN a int4 default 3;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN b name;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN c text;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN d float8;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN e float4;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN f int2;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN g polygon;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN i char;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN k int4;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN l tid;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN m xid;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN n oidvector;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN p boolean;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN q point;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN r lseg;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN s path;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN t box;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN v timestamp;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN w interval;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN x float8[];
+
+statement ok
+ALTER TABLE attmp ADD COLUMN y float4[];
+
+statement ok
+ALTER TABLE attmp ADD COLUMN z int2[];
+
+statement ok
+INSERT INTO attmp (a, b, c, d, e, f, g,    i,    k, l, m, n, p, q, r, s, t,
+	v, w, x, y, z)
+   VALUES (4, 'name', 'text', 4.1, 4.1, 2, '(4.1,4.1,3.1,3.1)',
+	'c',
+	314159, '(1,1)', '512',
+	'1 2 3 4 5 6 7 8', true, '(1.1,1.1)', '(4.1,4.1,3.1,3.1)',
+	'(0,2,4.1,4.1,3.1,3.1)', '(4.1,4.1,3.1,3.1)',
+	'epoch', '01:00:10', '{1.0,2.0,3.0,4.0}', '{1.0,2.0,3.0,4.0}', '{1,2,3,4}');
+
+statement ok
+SELECT * FROM attmp;
+
+statement ok
+DROP TABLE attmp;
+
+statement ok
+CREATE TABLE attmp (
+	initial 	int4
+);
+
+statement ok
+ALTER TABLE attmp ADD COLUMN a int4;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN b name;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN c text;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN d float8;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN e float4;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN f int2;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN g polygon;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN i char;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN k int4;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN l tid;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN m xid;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN n oidvector;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN p boolean;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN q point;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN r lseg;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN s path;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN t box;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN v timestamp;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN w interval;
+
+statement ok
+ALTER TABLE attmp ADD COLUMN x float8[];
+
+statement ok
+ALTER TABLE attmp ADD COLUMN y float4[];
+
+statement ok
+ALTER TABLE attmp ADD COLUMN z int2[];
+
+statement ok
+INSERT INTO attmp (a, b, c, d, e, f, g,    i,   k, l, m, n, p, q, r, s, t,
+	v, w, x, y, z)
+   VALUES (4, 'name', 'text', 4.1, 4.1, 2, '(4.1,4.1,3.1,3.1)',
+        'c',
+	314159, '(1,1)', '512',
+	'1 2 3 4 5 6 7 8', true, '(1.1,1.1)', '(4.1,4.1,3.1,3.1)',
+	'(0,2,4.1,4.1,3.1,3.1)', '(4.1,4.1,3.1,3.1)',
+	'epoch', '01:00:10', '{1.0,2.0,3.0,4.0}', '{1.0,2.0,3.0,4.0}', '{1,2,3,4}');
+
+statement ok
+SELECT * FROM attmp;
+
+statement ok
+CREATE INDEX attmp_idx ON attmp (a, (d + e), b);
+
+statement ok
+ALTER INDEX attmp_idx ALTER COLUMN 0 SET STATISTICS 1000;
+
+statement error
+ALTER INDEX attmp_idx ALTER COLUMN 1 SET STATISTICS 1000;
+
+statement ok
+ALTER INDEX attmp_idx ALTER COLUMN 2 SET STATISTICS 1000;
+
+statement ok
+\d+ attmp_idx
+ALTER INDEX attmp_idx ALTER COLUMN 3 SET STATISTICS 1000;
+
+statement ok
+ALTER INDEX attmp_idx ALTER COLUMN 4 SET STATISTICS 1000;
+
+statement ok
+ALTER INDEX attmp_idx ALTER COLUMN 2 SET STATISTICS -1;
+
+statement ok
+DROP TABLE attmp;
+
+statement ok
+CREATE TABLE attmp (regtable int);
+
+statement ok
+CREATE TEMP TABLE attmp (attmptable int);
+
+statement ok
+ALTER TABLE attmp RENAME TO attmp_new;
+
+statement ok
+SELECT * FROM attmp;
+
+statement ok
+SELECT * FROM attmp_new;
+
+statement ok
+ALTER TABLE attmp RENAME TO attmp_new2;
+
+statement ok
+SELECT * FROM attmp;		-- should fail
+SELECT * FROM attmp_new;
+
+statement ok
+SELECT * FROM attmp_new2;
+
+statement ok
+DROP TABLE attmp_new;
+
+statement ok
+DROP TABLE attmp_new2;
+
+statement ok
+CREATE TABLE part_attmp (a int primary key) partition by range (a);
+
+statement ok
+CREATE TABLE part_attmp1 PARTITION OF part_attmp FOR VALUES FROM (0) TO (100);
+
+statement ok
+ALTER INDEX part_attmp_pkey RENAME TO part_attmp_index;
+
+statement ok
+ALTER INDEX part_attmp1_pkey RENAME TO part_attmp1_index;
+
+statement ok
+ALTER TABLE part_attmp RENAME TO part_at2tmp;
+
+statement ok
+ALTER TABLE part_attmp1 RENAME TO part_at2tmp1;
+
+statement ok
+SET ROLE regress_alter_table_user1;
+
+statement ok
+ALTER INDEX part_attmp_index RENAME TO fail;
+
+statement error
+ALTER INDEX part_attmp1_index RENAME TO fail;
+
+statement error
+ALTER TABLE part_at2tmp RENAME TO fail;
+
+statement error
+ALTER TABLE part_at2tmp1 RENAME TO fail;
+
+statement ok
+RESET ROLE;
+
+statement ok
+DROP TABLE part_at2tmp;
+
+statement ok
+CREATE TABLE attmp_array (id int);
+
+statement ok
+CREATE TABLE attmp_array2 (id int);
+
+statement ok
+SELECT typname FROM pg_type WHERE oid = 'attmp_array[]'::regtype;
+
+query T rowsort
+SELECT typname FROM pg_type WHERE oid = 'attmp_array2[]'::regtype;
+----
+_attmp_array2
+
+statement ok
+ALTER TABLE attmp_array2 RENAME TO _attmp_array;
+
+statement ok
+SELECT typname FROM pg_type WHERE oid = 'attmp_array[]'::regtype;
+
+query T rowsort
+SELECT typname FROM pg_type WHERE oid = '_attmp_array[]'::regtype;
+----
+__attmp_array_1
+
+statement ok
+DROP TABLE _attmp_array;
+
+statement ok
+DROP TABLE attmp_array;
+
+statement ok
+CREATE TABLE attmp_array (id int);
+
+statement ok
+SELECT typname FROM pg_type WHERE oid = 'attmp_array[]'::regtype;
+
+statement ok
+ALTER TABLE attmp_array RENAME TO _attmp_array;
+
+query T rowsort
+SELECT typname FROM pg_type WHERE oid = '_attmp_array[]'::regtype;
+----
+__attmp_array_1
+
+statement ok
+DROP TABLE _attmp_array;
+
+statement ok
+ALTER INDEX IF EXISTS __onek_unique1 RENAME TO attmp_onek_unique1;
+
+statement ok
+ALTER INDEX IF EXISTS __attmp_onek_unique1 RENAME TO onek_unique1;
+
+statement ok
+ALTER INDEX onek_unique1 RENAME TO attmp_onek_unique1;
+
+statement ok
+ALTER INDEX attmp_onek_unique1 RENAME TO onek_unique1;
+
+statement ok
+SET ROLE regress_alter_table_user1;
+
+statement ok
+ALTER INDEX onek_unique1 RENAME TO fail;  -- permission denied
+RESET ROLE;
+
+statement ok
+CREATE TABLE alter_idx_rename_test (a INT);
+
+statement ok
+CREATE INDEX alter_idx_rename_test_idx ON alter_idx_rename_test (a);
+
+statement ok
+CREATE TABLE alter_idx_rename_test_parted (a INT) PARTITION BY LIST (a);
+
+statement ok
+CREATE INDEX alter_idx_rename_test_parted_idx ON alter_idx_rename_test_parted (a);
+
+statement ok
+ALTER INDEX alter_idx_rename_test RENAME TO alter_idx_rename_test_2;
+
+statement ok
+ALTER INDEX alter_idx_rename_test_parted RENAME TO alter_idx_rename_test_parted_2;
+
+statement ok
+SELECT relation::regclass, mode FROM pg_locks
+WHERE pid = pg_backend_pid() AND locktype = 'relation'
+  AND relation::regclass::text LIKE 'alter\_idx%'
+ORDER BY relation::regclass::text COLLATE "C";
+
+statement ok
+ALTER INDEX alter_idx_rename_test_idx RENAME TO alter_idx_rename_test_idx_2;
+
+statement ok
+ALTER INDEX alter_idx_rename_test_parted_idx RENAME TO alter_idx_rename_test_parted_idx_2;
+
+statement ok
+SELECT relation::regclass, mode FROM pg_locks
+WHERE pid = pg_backend_pid() AND locktype = 'relation'
+  AND relation::regclass::text LIKE 'alter\_idx%'
+ORDER BY relation::regclass::text COLLATE "C";
+
+statement ok
+ALTER TABLE alter_idx_rename_test_idx_2 RENAME TO alter_idx_rename_test_idx_3;
+
+statement ok
+ALTER TABLE alter_idx_rename_test_parted_idx_2 RENAME TO alter_idx_rename_test_parted_idx_3;
+
+statement ok
+SELECT relation::regclass, mode FROM pg_locks
+WHERE pid = pg_backend_pid() AND locktype = 'relation'
+  AND relation::regclass::text LIKE 'alter\_idx%'
+ORDER BY relation::regclass::text COLLATE "C";
+
+statement ok
+DROP TABLE alter_idx_rename_test_2;
+
+statement ok
+CREATE VIEW attmp_view (unique1) AS SELECT unique1 FROM tenk1;
+
+statement ok
+ALTER TABLE attmp_view RENAME TO attmp_view_new;
+
+statement ok
+SET ROLE regress_alter_table_user1;
+
+statement ok
+ALTER VIEW attmp_view_new RENAME TO fail;  -- permission denied
+RESET ROLE;
+
+statement ok
+set enable_seqscan to off;
+
+statement ok
+set enable_bitmapscan to off;
+
+statement ok
+SELECT unique1 FROM tenk1 WHERE unique1 < 5;
+
+statement ok
+reset enable_seqscan;
+
+statement ok
+reset enable_bitmapscan;
+
+statement ok
+DROP VIEW attmp_view_new;
+
+statement ok
+alter table stud_emp rename to pg_toast_stud_emp;
+
+statement ok
+alter table pg_toast_stud_emp rename to stud_emp;
+
+statement ok
+ALTER TABLE onek ADD CONSTRAINT onek_unique1_constraint UNIQUE (unique1);
+
+statement ok
+ALTER INDEX onek_unique1_constraint RENAME TO onek_unique1_constraint_foo;
+
+statement ok
+ALTER TABLE onek DROP CONSTRAINT onek_unique1_constraint_foo;
+
+statement ok
+ALTER TABLE onek ADD CONSTRAINT onek_check_constraint CHECK (unique1 >= 0);
+
+statement ok
+ALTER TABLE onek RENAME CONSTRAINT onek_check_constraint TO onek_check_constraint_foo;
+
+statement ok
+ALTER TABLE onek DROP CONSTRAINT onek_check_constraint_foo;
+
+statement ok
+ALTER TABLE onek ADD CONSTRAINT onek_unique1_constraint UNIQUE (unique1);
+
+statement ok
+DROP INDEX onek_unique1_constraint;  -- to see whether it's there
+ALTER TABLE onek RENAME CONSTRAINT onek_unique1_constraint TO onek_unique1_constraint_foo;
+
+statement ok
+DROP INDEX onek_unique1_constraint_foo;  -- to see whether it's there
+ALTER TABLE onek DROP CONSTRAINT onek_unique1_constraint_foo;
+
+statement ok
+CREATE TABLE constraint_rename_test (a int CONSTRAINT con1 CHECK (a > 0), b int, c int);
+
+statement ok
+\d constraint_rename_test
+CREATE TABLE constraint_rename_test2 (a int CONSTRAINT con1 CHECK (a > 0), d int) INHERITS (constraint_rename_test);
+
+statement ok
+\d constraint_rename_test2
+ALTER TABLE constraint_rename_test2 RENAME CONSTRAINT con1 TO con1foo; -- fail
+ALTER TABLE ONLY constraint_rename_test RENAME CONSTRAINT con1 TO con1foo; -- fail
+ALTER TABLE constraint_rename_test RENAME CONSTRAINT con1 TO con1foo; -- ok
+\d constraint_rename_test
+\d constraint_rename_test2
+ALTER TABLE constraint_rename_test ADD CONSTRAINT con2 CHECK (b > 0) NO INHERIT;
+
+statement ok
+ALTER TABLE ONLY constraint_rename_test RENAME CONSTRAINT con2 TO con2foo; -- ok
+ALTER TABLE constraint_rename_test RENAME CONSTRAINT con2foo TO con2bar; -- ok
+\d constraint_rename_test
+\d constraint_rename_test2
+ALTER TABLE constraint_rename_test ADD CONSTRAINT con3 PRIMARY KEY (a);
+
+statement ok
+ALTER TABLE constraint_rename_test RENAME CONSTRAINT con3 TO con3foo; -- ok
+\d constraint_rename_test
+\d constraint_rename_test2
+DROP TABLE constraint_rename_test2;
+
+statement ok
+DROP TABLE constraint_rename_test;
+
+statement ok
+ALTER TABLE IF EXISTS constraint_not_exist RENAME CONSTRAINT con3 TO con3foo; -- ok
+ALTER TABLE IF EXISTS constraint_rename_test ADD CONSTRAINT con4 UNIQUE (a);
+
+statement ok
+CREATE TABLE constraint_rename_cache (a int,
+  CONSTRAINT chk_a CHECK (a > 0),
+  PRIMARY KEY (a));
+
+statement ok
+ALTER TABLE constraint_rename_cache
+  RENAME CONSTRAINT chk_a TO chk_a_new;
+
+statement ok
+ALTER TABLE constraint_rename_cache
+  RENAME CONSTRAINT constraint_rename_cache_pkey TO constraint_rename_pkey_new;
+
+statement ok
+CREATE TABLE like_constraint_rename_cache
+  (LIKE constraint_rename_cache INCLUDING ALL);
+
+statement ok
+\d like_constraint_rename_cache
+DROP TABLE constraint_rename_cache;
+
+statement ok
+DROP TABLE like_constraint_rename_cache;
+
+statement ok
+CREATE TABLE attmp2 (a int primary key);
+
+statement ok
+CREATE TABLE attmp3 (a int, b int);
+
+statement ok
+CREATE TABLE attmp4 (a int, b int, unique(a,b));
+
+statement ok
+CREATE TABLE attmp5 (a int, b int);
+
+statement ok
+INSERT INTO attmp2 values (1);
+
+statement ok
+INSERT INTO attmp2 values (2);
+
+statement ok
+INSERT INTO attmp2 values (3);
+
+statement ok
+INSERT INTO attmp2 values (4);
+
+statement ok
+INSERT INTO attmp3 values (1,10);
+
+statement ok
+INSERT INTO attmp3 values (1,20);
+
+statement ok
+INSERT INTO attmp3 values (5,50);
+
+statement ok
+ALTER TABLE attmp3 add constraint attmpconstr foreign key(c) references attmp2 match full;
+
+statement error
+ALTER TABLE attmp3 add constraint attmpconstr foreign key(a) references attmp2(b) match full;
+
+statement error
+ALTER TABLE attmp3 add constraint attmpconstr foreign key (a) references attmp2 match full;
+
+statement ok
+DELETE FROM attmp3 where a=5;
+
+statement error
+ALTER TABLE attmp3 add constraint attmpconstr foreign key (a) references attmp2 match full;
+
+statement ok
+ALTER TABLE attmp3 drop constraint attmpconstr;
+
+statement ok
+INSERT INTO attmp3 values (5,50);
+
+statement ok
+ALTER TABLE attmp3 add constraint attmpconstr foreign key (a) references attmp2 match full NOT VALID;
+
+statement ok
+ALTER TABLE attmp3 validate constraint attmpconstr;
+
+statement ok
+DELETE FROM attmp3 where a=5;
+
+statement ok
+ALTER TABLE attmp3 validate constraint attmpconstr;
+
+statement ok
+ALTER TABLE attmp3 validate constraint attmpconstr;
+
+statement ok
+ALTER TABLE attmp3 ADD CONSTRAINT b_greater_than_ten CHECK (b > 10); -- fail
+ALTER TABLE attmp3 ADD CONSTRAINT b_greater_than_ten CHECK (b > 10) NOT VALID; -- succeeds
+ALTER TABLE attmp3 VALIDATE CONSTRAINT b_greater_than_ten; -- fails
+DELETE FROM attmp3 WHERE NOT b > 10;
+
+statement ok
+ALTER TABLE attmp3 VALIDATE CONSTRAINT b_greater_than_ten; -- succeeds
+ALTER TABLE attmp3 VALIDATE CONSTRAINT b_greater_than_ten; -- succeeds
+select * from attmp3;
+
+statement ok
+CREATE TABLE attmp6 () INHERITS (attmp3);
+
+statement ok
+CREATE TABLE attmp7 () INHERITS (attmp3);
+
+statement ok
+INSERT INTO attmp6 VALUES (6, 30), (7, 16);
+
+statement ok
+ALTER TABLE attmp3 ADD CONSTRAINT b_le_20 CHECK (b <= 20) NOT VALID;
+
+statement ok
+ALTER TABLE attmp3 VALIDATE CONSTRAINT b_le_20;	-- fails
+DELETE FROM attmp6 WHERE b > 20;
+
+statement ok
+ALTER TABLE attmp3 VALIDATE CONSTRAINT b_le_20;	-- succeeds
+INSERT INTO attmp7 VALUES (8, 18);
+
+statement ok
+ALTER TABLE attmp7 ADD CONSTRAINT identity CHECK (b = boo(b));
+
+statement ok
+ALTER TABLE attmp3 ADD CONSTRAINT IDENTITY check (b = boo(b)) NOT VALID;
+
+statement ok
+ALTER TABLE attmp3 VALIDATE CONSTRAINT identity;
+
+statement ok
+create table parent_noinh_convalid (a int);
+
+statement ok
+create table child_noinh_convalid () inherits (parent_noinh_convalid);
+
+statement ok
+insert into parent_noinh_convalid values (1);
+
+statement ok
+insert into child_noinh_convalid values (1);
+
+statement ok
+alter table parent_noinh_convalid add constraint check_a_is_2 check (a = 2) no inherit not valid;
+
+statement ok
+alter table parent_noinh_convalid validate constraint check_a_is_2;
+
+statement ok
+delete from only parent_noinh_convalid;
+
+statement ok
+alter table parent_noinh_convalid validate constraint check_a_is_2;
+
+statement ok
+select convalidated from pg_constraint where conrelid = 'parent_noinh_convalid'::regclass and conname = 'check_a_is_2';
+
+statement ok
+drop table parent_noinh_convalid, child_noinh_convalid;
+
+statement ok
+ALTER TABLE attmp5 add constraint attmpconstr foreign key(a) references attmp4(a) match full;
+
+statement ok
+DROP TABLE attmp7;
+
+statement ok
+DROP TABLE attmp6;
+
+statement ok
+DROP TABLE attmp5;
+
+statement ok
+DROP TABLE attmp4;
+
+statement ok
+DROP TABLE attmp3;
+
+statement ok
+DROP TABLE attmp2;
+
+statement ok
+set constraint_exclusion TO 'partition';
+
+statement ok
+create table nv_parent (d date, check (false) no inherit not valid);
+
+statement ok
+\d nv_parent
+create table nv_child_2010 () inherits (nv_parent);
+
+statement ok
+create table nv_child_2011 () inherits (nv_parent);
+
+statement ok
+alter table nv_child_2010 add check (d between '2010-01-01'::date and '2010-12-31'::date) not valid;
+
+statement ok
+alter table nv_child_2011 add check (d between '2011-01-01'::date and '2011-12-31'::date) not valid;
+
+statement ok
+explain (costs off) select * from nv_parent where d between '2011-08-01' and '2011-08-31';
+
+statement ok
+create table nv_child_2009 (check (d between '2009-01-01'::date and '2009-12-31'::date)) inherits (nv_parent);
+
+statement ok
+explain (costs off) select * from nv_parent where d between '2011-08-01'::date and '2011-08-31'::date;
+
+statement ok
+explain (costs off) select * from nv_parent where d between '2009-08-01'::date and '2009-08-31'::date;
+
+statement ok
+alter table nv_child_2011 VALIDATE CONSTRAINT nv_child_2011_d_check;
+
+statement ok
+explain (costs off) select * from nv_parent where d between '2009-08-01'::date and '2009-08-31'::date;
+
+statement ok
+alter table nv_parent add check (d between '2001-01-01'::date and '2099-12-31'::date) not valid;
+
+statement ok
+\d nv_child_2009
+CREATE TEMP TABLE PKTABLE (ptest1 int PRIMARY KEY);
+
+statement ok
+INSERT INTO PKTABLE VALUES(42);
+
+statement ok
+CREATE TEMP TABLE FKTABLE (ftest1 inet);
+
+statement ok
+ALTER TABLE FKTABLE ADD FOREIGN KEY(ftest1) references pktable;
+
+statement ok
+ALTER TABLE FKTABLE ADD FOREIGN KEY(ftest1) references pktable(ptest1);
+
+statement ok
+DROP TABLE FKTABLE;
+
+statement ok
+CREATE TEMP TABLE FKTABLE (ftest1 int8);
+
+statement ok
+ALTER TABLE FKTABLE ADD FOREIGN KEY(ftest1) references pktable;
+
+statement ok
+INSERT INTO FKTABLE VALUES(42);		-- should succeed
+INSERT INTO FKTABLE VALUES(43);		-- should fail
+DROP TABLE FKTABLE;
+
+statement ok
+CREATE TEMP TABLE FKTABLE (ftest1 numeric);
+
+statement ok
+ALTER TABLE FKTABLE ADD FOREIGN KEY(ftest1) references pktable;
+
+statement ok
+DROP TABLE FKTABLE;
+
+statement ok
+DROP TABLE PKTABLE;
+
+statement ok
+CREATE TEMP TABLE PKTABLE (ptest1 numeric PRIMARY KEY);
+
+statement ok
+INSERT INTO PKTABLE VALUES(42);
+
+statement ok
+CREATE TEMP TABLE FKTABLE (ftest1 int);
+
+statement ok
+ALTER TABLE FKTABLE ADD FOREIGN KEY(ftest1) references pktable;
+
+statement ok
+INSERT INTO FKTABLE VALUES(42);		-- should succeed
+INSERT INTO FKTABLE VALUES(43);		-- should fail
+DROP TABLE FKTABLE;
+
+statement ok
+DROP TABLE PKTABLE;
+
+statement ok
+CREATE TEMP TABLE PKTABLE (ptest1 int, ptest2 inet,
+                           PRIMARY KEY(ptest1, ptest2));
+
+statement ok
+CREATE TEMP TABLE FKTABLE (ftest1 cidr, ftest2 timestamp);
+
+statement ok
+ALTER TABLE FKTABLE ADD FOREIGN KEY(ftest1, ftest2) references pktable;
+
+statement ok
+DROP TABLE FKTABLE;
+
+statement ok
+CREATE TEMP TABLE FKTABLE (ftest1 cidr, ftest2 timestamp);
+
+statement ok
+ALTER TABLE FKTABLE ADD FOREIGN KEY(ftest1, ftest2)
+     references pktable(ptest1, ptest2);
+
+statement ok
+DROP TABLE FKTABLE;
+
+statement ok
+CREATE TEMP TABLE FKTABLE (ftest1 int, ftest2 inet);
+
+statement ok
+ALTER TABLE FKTABLE ADD FOREIGN KEY(ftest1, ftest2)
+     references pktable(ptest2, ptest1);
+
+statement ok
+ALTER TABLE FKTABLE ADD FOREIGN KEY(ftest2, ftest1)
+     references pktable(ptest1, ptest2);
+
+statement ok
+DROP TABLE FKTABLE;
+
+statement ok
+DROP TABLE PKTABLE;
+
+statement ok
+CREATE TEMP TABLE PKTABLE (ptest1 int primary key);
+
+statement ok
+CREATE TEMP TABLE FKTABLE (ftest1 int);
+
+statement ok
+ALTER TABLE FKTABLE ADD CONSTRAINT fknd FOREIGN KEY(ftest1) REFERENCES pktable
+  ON DELETE CASCADE ON UPDATE NO ACTION NOT DEFERRABLE;
+
+statement ok
+ALTER TABLE FKTABLE ADD CONSTRAINT fkdd FOREIGN KEY(ftest1) REFERENCES pktable
+  ON DELETE CASCADE ON UPDATE NO ACTION DEFERRABLE INITIALLY DEFERRED;
+
+statement ok
+ALTER TABLE FKTABLE ADD CONSTRAINT fkdi FOREIGN KEY(ftest1) REFERENCES pktable
+  ON DELETE CASCADE ON UPDATE NO ACTION DEFERRABLE INITIALLY IMMEDIATE;
+
+statement ok
+ALTER TABLE FKTABLE ADD CONSTRAINT fknd2 FOREIGN KEY(ftest1) REFERENCES pktable
+  ON DELETE CASCADE ON UPDATE NO ACTION DEFERRABLE INITIALLY DEFERRED;
+
+statement ok
+ALTER TABLE FKTABLE ALTER CONSTRAINT fknd2 NOT DEFERRABLE;
+
+statement ok
+ALTER TABLE FKTABLE ADD CONSTRAINT fkdd2 FOREIGN KEY(ftest1) REFERENCES pktable
+  ON DELETE CASCADE ON UPDATE NO ACTION NOT DEFERRABLE;
+
+statement ok
+ALTER TABLE FKTABLE ALTER CONSTRAINT fkdd2 DEFERRABLE INITIALLY DEFERRED;
+
+statement ok
+ALTER TABLE FKTABLE ADD CONSTRAINT fkdi2 FOREIGN KEY(ftest1) REFERENCES pktable
+  ON DELETE CASCADE ON UPDATE NO ACTION NOT DEFERRABLE;
+
+statement ok
+ALTER TABLE FKTABLE ALTER CONSTRAINT fkdi2 DEFERRABLE INITIALLY IMMEDIATE;
+
+statement ok
+SELECT conname, tgfoid::regproc, tgtype, tgdeferrable, tginitdeferred
+FROM pg_trigger JOIN pg_constraint con ON con.oid = tgconstraint
+WHERE tgrelid = 'pktable'::regclass
+ORDER BY 1,2,3;
+
+query TTTTT rowsort
+SELECT conname, tgfoid::regproc, tgtype, tgdeferrable, tginitdeferred
+FROM pg_trigger JOIN pg_constraint con ON con.oid = tgconstraint
+WHERE tgrelid = 'fktable'::regclass
+ORDER BY 1,2,3;
+----
+fkdd	"RI_FKey_check_ins"	5	t	t
+fkdd	"RI_FKey_check_upd"	17	t	t
+fkdd2	"RI_FKey_check_ins"	5	t	t
+fkdd2	"RI_FKey_check_upd"	17	t	t
+fkdi	"RI_FKey_check_ins"	5	t	f
+fkdi	"RI_FKey_check_upd"	17	t	f
+fkdi2	"RI_FKey_check_ins"	5	t	f
+fkdi2	"RI_FKey_check_upd"	17	t	f
+fknd	"RI_FKey_check_ins"	5	f	f
+fknd	"RI_FKey_check_upd"	17	f	f
+fknd2	"RI_FKey_check_ins"	5	f	f
+fknd2	"RI_FKey_check_upd"	17	f	f
+
+statement ok
+create table atacc1 ( test int );
+
+statement ok
+alter table atacc1 add constraint atacc_test1 check (test>3);
+
+statement ok
+insert into atacc1 (test) values (2);
+
+statement ok
+insert into atacc1 (test) values (4);
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 ( test int );
+
+statement ok
+insert into atacc1 (test) values (2);
+
+statement ok
+alter table atacc1 add constraint atacc_test1 check (test>3);
+
+statement ok
+insert into atacc1 (test) values (4);
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 ( test int );
+
+statement ok
+alter table atacc1 add constraint atacc_test1 check (test1>3);
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 ( test int, test2 int, test3 int);
+
+statement ok
+alter table atacc1 add constraint atacc_test1 check (test+test2<test3*4);
+
+statement ok
+insert into atacc1 (test,test2,test3) values (4,4,2);
+
+statement ok
+insert into atacc1 (test,test2,test3) values (4,4,5);
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 (test int check (test>3), test2 int);
+
+statement ok
+alter table atacc1 add check (test2>test);
+
+statement ok
+insert into atacc1 (test2, test) values (3, 4);
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 (test int);
+
+statement ok
+create table atacc2 (test2 int);
+
+statement ok
+create table atacc3 (test3 int) inherits (atacc1, atacc2);
+
+statement ok
+alter table atacc2 add constraint foo check (test2>0);
+
+statement ok
+insert into atacc2 (test2) values (-3);
+
+statement ok
+insert into atacc2 (test2) values (3);
+
+statement ok
+insert into atacc3 (test2) values (-3);
+
+statement ok
+insert into atacc3 (test2) values (3);
+
+statement ok
+drop table atacc3;
+
+statement ok
+drop table atacc2;
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 (test int);
+
+statement ok
+create table atacc2 (test2 int);
+
+statement ok
+create table atacc3 (test3 int) inherits (atacc1, atacc2);
+
+statement ok
+alter table atacc3 no inherit atacc2;
+
+statement ok
+alter table atacc3 no inherit atacc2;
+
+statement ok
+insert into atacc3 (test2) values (3);
+
+statement ok
+select test2 from atacc2;
+
+statement ok
+alter table atacc2 add constraint foo check (test2>0);
+
+statement ok
+alter table atacc3 inherit atacc2;
+
+statement ok
+alter table atacc3 rename test2 to testx;
+
+statement ok
+alter table atacc3 inherit atacc2;
+
+statement ok
+alter table atacc3 add test2 bool;
+
+statement ok
+alter table atacc3 inherit atacc2;
+
+statement ok
+alter table atacc3 drop test2;
+
+statement ok
+alter table atacc3 add test2 int;
+
+statement ok
+update atacc3 set test2 = 4 where test2 is null;
+
+statement ok
+alter table atacc3 add constraint foo check (test2>0);
+
+statement ok
+alter table atacc3 inherit atacc2;
+
+statement ok
+alter table atacc3 inherit atacc2;
+
+statement error
+alter table atacc2 inherit atacc3;
+
+statement ok
+alter table atacc2 inherit atacc2;
+
+statement ok
+select test2 from atacc2;
+
+statement ok
+drop table atacc2 cascade;
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 (test int);
+
+statement ok
+create table atacc2 (test2 int) inherits (atacc1);
+
+statement ok
+alter table atacc1 add constraint foo check (test>0) no inherit;
+
+statement ok
+insert into atacc2 (test) values (-3);
+
+statement ok
+insert into atacc1 (test) values (-3);
+
+statement ok
+insert into atacc1 (test) values (3);
+
+statement ok
+alter table atacc2 add constraint foo check (test>0) no inherit;
+
+statement ok
+drop table atacc2;
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 ( test int ) ;
+
+statement ok
+alter table atacc1 add constraint atacc_test1 unique (test);
+
+statement ok
+insert into atacc1 (test) values (2);
+
+statement ok
+insert into atacc1 (test) values (2);
+
+statement ok
+insert into atacc1 (test) values (4);
+
+statement ok
+alter table atacc1 alter column test type integer using 0;
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 ( test int );
+
+statement ok
+insert into atacc1 (test) values (2);
+
+statement ok
+insert into atacc1 (test) values (2);
+
+statement ok
+alter table atacc1 add constraint atacc_test1 unique (test);
+
+statement ok
+insert into atacc1 (test) values (3);
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 ( test int );
+
+statement ok
+alter table atacc1 add constraint atacc_test1 unique (test1);
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 ( test int, test2 int);
+
+statement ok
+alter table atacc1 add constraint atacc_test1 unique (test, test2);
+
+statement ok
+insert into atacc1 (test,test2) values (4,4);
+
+statement ok
+insert into atacc1 (test,test2) values (4,4);
+
+statement ok
+insert into atacc1 (test,test2) values (4,5);
+
+statement ok
+insert into atacc1 (test,test2) values (5,4);
+
+statement ok
+insert into atacc1 (test,test2) values (5,5);
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 (test int, test2 int, unique(test));
+
+statement ok
+alter table atacc1 add unique (test2);
+
+statement ok
+insert into atacc1 (test2, test) values (3, 3);
+
+statement ok
+insert into atacc1 (test2, test) values (2, 3);
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 ( id serial, test int) ;
+
+statement ok
+alter table atacc1 add constraint atacc_test1 primary key (test);
+
+statement ok
+insert into atacc1 (test) values (2);
+
+statement ok
+insert into atacc1 (test) values (2);
+
+statement ok
+insert into atacc1 (test) values (4);
+
+statement ok
+insert into atacc1 (test) values(NULL);
+
+statement ok
+alter table atacc1 add constraint atacc_oid1 primary key(id);
+
+statement ok
+alter table atacc1 drop constraint atacc_test1 restrict;
+
+statement ok
+alter table atacc1 add constraint atacc_oid1 primary key(id);
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 ( test int );
+
+statement ok
+insert into atacc1 (test) values (2);
+
+statement ok
+insert into atacc1 (test) values (2);
+
+statement ok
+alter table atacc1 add constraint atacc_test1 primary key (test);
+
+statement ok
+insert into atacc1 (test) values (3);
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 ( test int );
+
+statement ok
+insert into atacc1 (test) values (NULL);
+
+statement ok
+alter table atacc1 add constraint atacc_test1 primary key (test);
+
+statement ok
+insert into atacc1 (test) values (3);
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 ( test int );
+
+statement ok
+alter table atacc1 add constraint atacc_test1 primary key (test1);
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 ( test int );
+
+statement ok
+insert into atacc1 (test) values (0);
+
+statement ok
+alter table atacc1 add column test2 int primary key;
+
+statement ok
+alter table atacc1 add column test2 int default 0 primary key;
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 (a int);
+
+statement ok
+insert into atacc1 values(1);
+
+statement ok
+alter table atacc1
+  add column b float8 not null default random(),
+  add primary key(a);
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 (a int primary key);
+
+statement ok
+alter table atacc1 add constraint atacc1_fkey foreign key (a) references atacc1 (a) not valid;
+
+statement ok
+alter table atacc1 validate constraint atacc1_fkey, alter a type bigint;
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 (a bigint, b int);
+
+statement ok
+insert into atacc1 values(1,1);
+
+statement ok
+alter table atacc1 add constraint atacc1_chk check(b = 1) not valid;
+
+statement ok
+alter table atacc1 validate constraint atacc1_chk, alter a type int;
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 (a bigint, b int);
+
+statement ok
+insert into atacc1 values(1,2);
+
+statement ok
+alter table atacc1 add constraint atacc1_chk check(b = 1) not valid;
+
+statement ok
+alter table atacc1 validate constraint atacc1_chk, alter a type int;
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 ( test int, test2 int);
+
+statement ok
+alter table atacc1 add constraint atacc_test1 primary key (test, test2);
+
+statement ok
+alter table atacc1 add constraint atacc_test2 primary key (test);
+
+statement ok
+insert into atacc1 (test,test2) values (4,4);
+
+statement ok
+insert into atacc1 (test,test2) values (4,4);
+
+statement ok
+insert into atacc1 (test,test2) values (NULL,3);
+
+statement ok
+insert into atacc1 (test,test2) values (3, NULL);
+
+statement ok
+insert into atacc1 (test,test2) values (NULL,NULL);
+
+statement ok
+insert into atacc1 (test,test2) values (4,5);
+
+statement ok
+insert into atacc1 (test,test2) values (5,4);
+
+statement ok
+insert into atacc1 (test,test2) values (5,5);
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 (test int, test2 int, primary key(test));
+
+statement ok
+insert into atacc1 (test2, test) values (3, 3);
+
+statement ok
+insert into atacc1 (test2, test) values (2, 3);
+
+statement ok
+insert into atacc1 (test2, test) values (1, NULL);
+
+statement ok
+drop table atacc1;
+
+statement ok
+alter table pg_class alter column relname drop not null;
+
+statement error
+alter table pg_class alter relname set not null;
+
+statement error
+alter table non_existent alter column bar set not null;
+
+statement error
+alter table non_existent alter column bar drop not null;
+
+statement ok
+create table atacc1 (test int not null);
+
+statement ok
+alter table atacc1 add constraint "atacc1_pkey" primary key (test);
+
+statement ok
+alter table atacc1 alter column test drop not null;
+
+statement ok
+alter table atacc1 drop constraint "atacc1_pkey";
+
+statement ok
+alter table atacc1 alter column test drop not null;
+
+statement ok
+insert into atacc1 values (null);
+
+statement ok
+alter table atacc1 alter test set not null;
+
+statement ok
+delete from atacc1;
+
+statement ok
+alter table atacc1 alter test set not null;
+
+statement ok
+alter table atacc1 alter bar set not null;
+
+statement error
+alter table atacc1 alter bar drop not null;
+
+statement ok
+create view myview as select * from atacc1;
+
+statement ok
+alter table myview alter column test drop not null;
+
+statement ok
+alter table myview alter column test set not null;
+
+statement ok
+drop view myview;
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 (test_a int, test_b int);
+
+statement ok
+insert into atacc1 values (null, 1);
+
+statement ok
+alter table atacc1 add constraint atacc1_constr_or check(test_a is not null or test_b < 10);
+
+statement ok
+alter table atacc1 alter test_a set not null;
+
+statement ok
+alter table atacc1 drop constraint atacc1_constr_or;
+
+statement ok
+alter table atacc1 add constraint atacc1_constr_invalid check(test_a is not null) not valid;
+
+statement ok
+alter table atacc1 alter test_a set not null;
+
+statement ok
+alter table atacc1 drop constraint atacc1_constr_invalid;
+
+statement ok
+update atacc1 set test_a = 1;
+
+statement ok
+alter table atacc1 add constraint atacc1_constr_a_valid check(test_a is not null);
+
+statement ok
+alter table atacc1 alter test_a set not null;
+
+statement ok
+delete from atacc1;
+
+statement ok
+insert into atacc1 values (2, null);
+
+statement ok
+alter table atacc1 alter test_a drop not null;
+
+statement ok
+alter table atacc1 alter test_a set not null, alter test_b set not null;
+
+statement error
+alter table atacc1 alter test_b set not null, alter test_a set not null;
+
+statement ok
+update atacc1 set test_b = 1;
+
+statement error
+alter table atacc1 alter test_b set not null, alter test_a set not null;
+
+statement ok
+alter table atacc1 alter test_a drop not null, alter test_b drop not null;
+
+statement ok
+alter table atacc1 add constraint atacc1_constr_b_valid check(test_b is not null);
+
+statement error
+alter table atacc1 alter test_b set not null, alter test_a set not null;
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table parent (a int);
+
+statement ok
+create table child (b varchar(255)) inherits (parent);
+
+statement ok
+alter table parent alter a set not null;
+
+statement ok
+insert into parent values (NULL);
+
+statement ok
+insert into child (a, b) values (NULL, 'foo');
+
+statement ok
+alter table parent alter a drop not null;
+
+statement ok
+insert into parent values (NULL);
+
+statement ok
+insert into child (a, b) values (NULL, 'foo');
+
+statement ok
+alter table only parent alter a set not null;
+
+statement error
+alter table child alter a set not null;
+
+statement ok
+delete from parent;
+
+statement ok
+alter table only parent alter a set not null;
+
+statement ok
+insert into parent values (NULL);
+
+statement error
+alter table child alter a set not null;
+
+statement ok
+insert into child (a, b) values (NULL, 'foo');
+
+statement ok
+delete from child;
+
+statement error
+alter table child alter a set not null;
+
+statement ok
+insert into child (a, b) values (NULL, 'foo');
+
+statement ok
+drop table child;
+
+statement ok
+drop table parent;
+
+statement ok
+create table def_test (
+	c1	int4 default 5,
+	c2	text default 'initial_default'
+);
+
+statement ok
+insert into def_test default values;
+
+statement ok
+alter table def_test alter column c1 drop default;
+
+statement ok
+insert into def_test default values;
+
+statement ok
+alter table def_test alter column c2 drop default;
+
+statement ok
+insert into def_test default values;
+
+statement ok
+alter table def_test alter column c1 set default 10;
+
+statement ok
+alter table def_test alter column c2 set default 'new_default';
+
+statement ok
+insert into def_test default values;
+
+statement ok
+select * from def_test;
+
+statement error
+alter table def_test alter column c1 set default 'wrong_datatype';
+
+statement ok
+alter table def_test alter column c2 set default 20;
+
+statement ok
+alter table def_test alter column c3 set default 30;
+
+statement ok
+create view def_view_test as select * from def_test;
+
+statement ok
+on insert to def_view_test
+	do instead insert into def_test select new.*;
+
+statement ok
+insert into def_view_test default values;
+
+statement ok
+alter table def_view_test alter column c1 set default 45;
+
+statement ok
+insert into def_view_test default values;
+
+statement ok
+alter table def_view_test alter column c2 set default 'view_default';
+
+statement ok
+insert into def_view_test default values;
+
+statement ok
+select * from def_view_test;
+
+statement ok
+drop view def_view_test;
+
+statement ok
+drop table def_test;
+
+statement ok
+alter table pg_class drop column relname;
+
+statement error
+alter table nosuchtable drop column bar;
+
+statement ok
+create table atacc1 (a int4 not null, b int4, c int4 not null, d int4);
+
+statement ok
+insert into atacc1 values (1, 2, 3, 4);
+
+statement ok
+alter table atacc1 drop a;
+
+statement ok
+alter table atacc1 drop a;
+
+query TTT rowsort
+select * from atacc1;
+----
+2	3	4
+
+statement error
+select * from atacc1 order by a;
+
+statement error
+select * from atacc1 order by "........pg.dropped.1........";
+
+statement error
+select * from atacc1 group by a;
+
+statement error
+select * from atacc1 group by "........pg.dropped.1........";
+
+query TTT rowsort
+select atacc1.* from atacc1;
+----
+2	3	4
+
+statement error
+select a from atacc1;
+
+statement error
+select atacc1.a from atacc1;
+
+query TTT rowsort
+select b,c,d from atacc1;
+----
+2	3	4
+
+statement error
+select a,b,c,d from atacc1;
+
+statement error
+select * from atacc1 where a = 1;
+
+statement error
+select "........pg.dropped.1........" from atacc1;
+
+statement error
+select atacc1."........pg.dropped.1........" from atacc1;
+
+statement error
+select "........pg.dropped.1........",b,c,d from atacc1;
+
+statement error
+select * from atacc1 where "........pg.dropped.1........" = 1;
+
+statement error
+update atacc1 set a = 3;
+
+statement error
+update atacc1 set b = 2 where a = 3;
+
+statement error
+update atacc1 set "........pg.dropped.1........" = 3;
+
+statement error
+update atacc1 set b = 2 where "........pg.dropped.1........" = 3;
+
+statement error
+insert into atacc1 values (10, 11, 12, 13);
+
+statement error
+insert into atacc1 values (default, 11, 12, 13);
+
+statement ok
+insert into atacc1 values (11, 12, 13);
+
+statement ok
+insert into atacc1 (a) values (10);
+
+statement error
+insert into atacc1 (a) values (default);
+
+statement error
+insert into atacc1 (a,b,c,d) values (10,11,12,13);
+
+statement error
+insert into atacc1 (a,b,c,d) values (default,11,12,13);
+
+statement ok
+insert into atacc1 (b,c,d) values (11,12,13);
+
+statement ok
+insert into atacc1 ("........pg.dropped.1........") values (10);
+
+statement error
+insert into atacc1 ("........pg.dropped.1........") values (default);
+
+statement error
+insert into atacc1 ("........pg.dropped.1........",b,c,d) values (10,11,12,13);
+
+statement error
+insert into atacc1 ("........pg.dropped.1........",b,c,d) values (default,11,12,13);
+
+statement error
+delete from atacc1 where a = 3;
+
+statement error
+delete from atacc1 where "........pg.dropped.1........" = 3;
+
+statement ok
+delete from atacc1;
+
+statement ok
+alter table atacc1 drop bar;
+
+statement ok
+alter table atacc1 SET WITHOUT OIDS;
+
+statement ok
+alter table atacc1 SET WITH OIDS;
+
+statement error
+alter table atacc1 drop xmin;
+
+statement ok
+create view myview as select * from atacc1;
+
+statement ok
+select * from myview;
+
+statement error
+alter table myview drop d;
+
+statement ok
+drop view myview;
+
+statement error
+alter table atacc1 alter a set storage plain;
+
+statement error
+alter table atacc1 alter "........pg.dropped.1........" set storage plain;
+
+statement error
+alter table atacc1 alter a set statistics 0;
+
+statement error
+alter table atacc1 alter "........pg.dropped.1........" set statistics 0;
+
+statement error
+alter table atacc1 alter a set default 3;
+
+statement error
+alter table atacc1 alter "........pg.dropped.1........" set default 3;
+
+statement error
+alter table atacc1 alter a drop default;
+
+statement error
+alter table atacc1 alter "........pg.dropped.1........" drop default;
+
+statement error
+alter table atacc1 alter a set not null;
+
+statement error
+alter table atacc1 alter "........pg.dropped.1........" set not null;
+
+statement error
+alter table atacc1 alter a drop not null;
+
+statement error
+alter table atacc1 alter "........pg.dropped.1........" drop not null;
+
+statement error
+alter table atacc1 rename a to x;
+
+statement error
+alter table atacc1 rename "........pg.dropped.1........" to x;
+
+statement error
+alter table atacc1 add primary key(a);
+
+statement error
+alter table atacc1 add primary key("........pg.dropped.1........");
+
+statement error
+alter table atacc1 add unique(a);
+
+statement error
+alter table atacc1 add unique("........pg.dropped.1........");
+
+statement error
+alter table atacc1 add check (a > 3);
+
+statement error
+alter table atacc1 add check ("........pg.dropped.1........" > 3);
+
+statement ok
+create table atacc2 (id int4 unique);
+
+statement ok
+alter table atacc1 add foreign key (a) references atacc2(id);
+
+statement error
+alter table atacc1 add foreign key ("........pg.dropped.1........") references atacc2(id);
+
+statement error
+alter table atacc2 add foreign key (id) references atacc1(a);
+
+statement error
+alter table atacc2 add foreign key (id) references atacc1("........pg.dropped.1........");
+
+statement ok
+drop table atacc2;
+
+statement ok
+create index "testing_idx" on atacc1(a);
+
+statement error
+create index "testing_idx" on atacc1("........pg.dropped.1........");
+
+statement ok
+insert into atacc1 values (21, 22, 23);
+
+statement ok
+create table attest1 as select * from atacc1;
+
+statement ok
+select * from attest1;
+
+statement ok
+drop table attest1;
+
+statement ok
+select * into attest2 from atacc1;
+
+statement ok
+select * from attest2;
+
+statement ok
+drop table attest2;
+
+statement ok
+alter table atacc1 drop c;
+
+statement ok
+alter table atacc1 drop d;
+
+statement ok
+alter table atacc1 drop b;
+
+query TTT rowsort
+select * from atacc1;
+----
+2	3	4
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table atacc1 (id serial primary key, value int check (value < 10));
+
+statement ok
+insert into atacc1(value) values (100);
+
+statement ok
+alter table atacc1 drop column value;
+
+statement ok
+alter table atacc1 add column value int check (value < 10);
+
+statement ok
+insert into atacc1(value) values (100);
+
+statement ok
+insert into atacc1(id, value) values (null, 0);
+
+statement ok
+drop table atacc1;
+
+statement ok
+create table parent (a int, b int, c int);
+
+statement ok
+insert into parent values (1, 2, 3);
+
+statement ok
+alter table parent drop a;
+
+statement ok
+create table child (d varchar(255)) inherits (parent);
+
+statement ok
+insert into child values (12, 13, 'testing');
+
+statement ok
+select * from parent;
+
+query TTT rowsort
+select * from child;
+----
+12	13	testing
+
+statement ok
+alter table parent drop c;
+
+statement ok
+select * from parent;
+
+query TTT rowsort
+select * from child;
+----
+12	13	testing
+
+statement ok
+drop table child;
+
+statement ok
+drop table parent;
+
+statement ok
+create table parent (a float8, b numeric(10,4), c text collate "C");
+
+statement ok
+create table child (a float4) inherits (parent); -- fail
+create table child (b decimal(10,7)) inherits (parent); -- fail
+create table child (c text collate "POSIX") inherits (parent); -- fail
+create table child (a double precision, b decimal(10,4)) inherits (parent);
+
+statement ok
+drop table child;
+
+statement ok
+drop table parent;
+
+statement ok
+create table attest (a int4, b int4, c int4);
+
+statement ok
+insert into attest values (1,2,3);
+
+statement ok
+alter table attest drop a;
+
+statement ok
+copy attest to stdout;
+
+statement ok
+copy attest(a) to stdout;
+
+statement error
+copy attest("........pg.dropped.1........") to stdout;
+
+statement error
+copy attest from stdin;
+
+statement ok
+10	11	12
+\.
+select * from attest;
+
+statement error
+copy attest from stdin;
+
+statement ok
+21	22
+\.
+select * from attest;
+
+statement error
+copy attest(a) from stdin;
+
+statement ok
+\.
+copy attest("........pg.dropped.1........") from stdin;
+
+statement ok
+\.
+copy attest(b,c) from stdin;
+
+statement ok
+31	32
+\.
+select * from attest;
+
+statement ok
+drop table attest;
+
+statement ok
+create table dropColumn (a int, b int, e int);
+
+statement ok
+create table dropColumnChild (c int) inherits (dropColumn);
+
+statement ok
+create table dropColumnAnother (d int) inherits (dropColumnChild);
+
+statement ok
+alter table dropColumnchild drop column a;
+
+statement error
+alter table only dropColumnChild drop column b;
+
+statement ok
+alter table only dropColumn drop column e;
+
+statement ok
+alter table dropColumnChild drop column c;
+
+statement ok
+alter table dropColumn drop column a;
+
+statement ok
+create table renameColumn (a int);
+
+statement ok
+create table renameColumnChild (b int) inherits (renameColumn);
+
+statement ok
+create table renameColumnAnother (c int) inherits (renameColumnChild);
+
+statement ok
+alter table renameColumnChild rename column a to d;
+
+statement error
+alter table only renameColumnChild rename column a to d;
+
+statement error
+alter table only renameColumn rename column a to d;
+
+statement ok
+alter table renameColumn rename column a to d;
+
+statement ok
+alter table renameColumnChild rename column b to a;
+
+statement ok
+alter table if exists doesnt_exist_tab rename column a to d;
+
+statement ok
+alter table if exists doesnt_exist_tab rename column b to a;
+
+statement ok
+alter table renameColumn add column w int;
+
+statement ok
+alter table only renameColumn add column x int;
+
+statement ok
+create table p1 (f1 int, f2 int);
+
+statement ok
+create table c1 (f1 int not null) inherits(p1);
+
+statement ok
+alter table c1 drop column f1;
+
+statement ok
+alter table p1 drop column f1;
+
+statement ok
+select f1 from c1;
+
+statement ok
+alter table c1 drop column f1;
+
+statement ok
+select f1 from c1;
+
+statement ok
+drop table p1 cascade;
+
+statement ok
+create table p1 (f1 int, f2 int);
+
+statement ok
+create table c1 () inherits(p1);
+
+statement ok
+alter table c1 drop column f1;
+
+statement ok
+alter table p1 drop column f1;
+
+statement ok
+select f1 from c1;
+
+statement ok
+drop table p1 cascade;
+
+statement ok
+create table p1 (f1 int, f2 int);
+
+statement ok
+create table c1 () inherits(p1);
+
+statement ok
+alter table c1 drop column f1;
+
+statement ok
+alter table only p1 drop column f1;
+
+statement ok
+alter table c1 drop column f1;
+
+statement ok
+drop table p1 cascade;
+
+statement ok
+create table p1 (f1 int, f2 int);
+
+statement ok
+create table c1 (f1 int not null) inherits(p1);
+
+statement ok
+alter table c1 drop column f1;
+
+statement ok
+alter table only p1 drop column f1;
+
+statement ok
+alter table c1 drop column f1;
+
+statement ok
+drop table p1 cascade;
+
+statement ok
+create table p1(id int, name text);
+
+statement ok
+create table p2(id2 int, name text, height int);
+
+statement ok
+create table c1(age int) inherits(p1,p2);
+
+statement ok
+create table gc1() inherits (c1);
+
+statement ok
+select relname, attname, attinhcount, attislocal
+from pg_class join pg_attribute on (pg_class.oid = pg_attribute.attrelid)
+where relname in ('p1','p2','c1','gc1') and attnum > 0 and not attisdropped
+order by relname, attnum;
+
+statement ok
+alter table only p1 drop column name;
+
+statement ok
+alter table p2 drop column name;
+
+statement ok
+alter table gc1 drop column name;
+
+statement ok
+alter table c1 drop column name;
+
+statement ok
+alter table gc1 drop column name;
+
+statement ok
+alter table p2 drop column height;
+
+statement ok
+create table dropColumnExists ();
+
+statement ok
+alter table dropColumnExists drop column non_existing; --fail
+alter table dropColumnExists drop column if exists non_existing; --succeed
+select relname, attname, attinhcount, attislocal
+from pg_class join pg_attribute on (pg_class.oid = pg_attribute.attrelid)
+where relname in ('p1','p2','c1','gc1') and attnum > 0 and not attisdropped
+order by relname, attnum;
+
+statement ok
+drop table p1, p2 cascade;
+
+statement ok
+create table depth0();
+
+statement ok
+create table depth1(c text) inherits (depth0);
+
+statement ok
+create table depth2() inherits (depth1);
+
+statement ok
+alter table depth0 add c text;
+
+statement ok
+select attrelid::regclass, attname, attinhcount, attislocal
+from pg_attribute
+where attnum > 0 and attrelid::regclass in ('depth0', 'depth1', 'depth2')
+order by attrelid::regclass::text, attnum;
+
+statement ok
+create table p1 (f1 int);
+
+statement ok
+create table c1 (f2 text, f3 int) inherits (p1);
+
+statement ok
+alter table p1 add column a1 int check (a1 > 0);
+
+statement ok
+alter table p1 add column f2 text;
+
+statement ok
+insert into p1 values (1,2,'abc');
+
+statement ok
+insert into c1 values(11,'xyz',33,0); -- should fail
+insert into c1 values(11,'xyz',33,22);
+
+statement ok
+select * from p1;
+
+statement ok
+update p1 set a1 = a1 + 1, f2 = upper(f2);
+
+statement ok
+select * from p1;
+
+statement ok
+drop table p1 cascade;
+
+statement ok
+create temp table foo (f1 text, f2 mytype, f3 text);
+
+statement ok
+insert into foo values('bb','cc','dd');
+
+statement ok
+select * from foo;
+
+statement ok
+select * from foo;
+
+statement ok
+insert into foo values('qq','rr');
+
+statement ok
+select * from foo;
+
+statement ok
+update foo set f3 = 'zz';
+
+statement ok
+select * from foo;
+
+query TT rowsort
+select f3,max(f1) from foo group by f3;
+----
+zz	qq
+
+statement ok
+alter table foo alter f1 TYPE integer; -- fails
+alter table foo alter f1 TYPE varchar(10);
+
+statement ok
+create table anothertab (atcol1 serial8, atcol2 boolean,
+	constraint anothertab_chk check (atcol1 <= 3));
+
+statement ok
+insert into anothertab (atcol1, atcol2) values (default, true);
+
+statement ok
+insert into anothertab (atcol1, atcol2) values (default, false);
+
+statement ok
+select * from anothertab;
+
+statement ok
+alter table anothertab alter column atcol1 type boolean; -- fails
+alter table anothertab alter column atcol1 type boolean using atcol1::int; -- fails
+alter table anothertab alter column atcol1 type integer;
+
+statement ok
+select * from anothertab;
+
+statement ok
+insert into anothertab (atcol1, atcol2) values (45, null); -- fails
+insert into anothertab (atcol1, atcol2) values (default, null);
+
+statement ok
+select * from anothertab;
+
+statement ok
+alter table anothertab alter column atcol2 type text
+      using case when atcol2 is true then 'IT WAS TRUE'
+                 when atcol2 is false then 'IT WAS FALSE'
+                 else 'IT WAS NULL!' end;
+
+statement ok
+select * from anothertab;
+
+statement ok
+alter table anothertab alter column atcol1 type boolean
+        using case when atcol1 % 2 = 0 then true else false end; -- fails
+alter table anothertab alter column atcol1 drop default;
+
+statement ok
+alter table anothertab alter column atcol1 type boolean
+        using case when atcol1 % 2 = 0 then true else false end; -- fails
+alter table anothertab drop constraint anothertab_chk;
+
+statement ok
+alter table anothertab drop constraint anothertab_chk; -- fails
+alter table anothertab drop constraint IF EXISTS anothertab_chk; -- succeeds
+alter table anothertab alter column atcol1 type boolean
+        using case when atcol1 % 2 = 0 then true else false end;
+
+statement ok
+select * from anothertab;
+
+statement ok
+drop table anothertab;
+
+statement ok
+create table anothertab(f1 int primary key, f2 int unique,
+                        f3 int, f4 int, f5 int);
+
+statement ok
+alter table anothertab
+  add exclude using btree (f3 with =);
+
+statement ok
+alter table anothertab
+  add exclude using btree (f4 with =) where (f4 is not null);
+
+statement ok
+alter table anothertab
+  add exclude using btree (f4 with =) where (f5 > 0);
+
+statement ok
+alter table anothertab
+  add unique(f1,f4);
+
+statement ok
+create index on anothertab(f2,f3);
+
+statement ok
+create unique index on anothertab(f4);
+
+statement ok
+\d anothertab
+alter table anothertab alter column f1 type bigint;
+
+statement ok
+alter table anothertab
+  alter column f2 type bigint,
+  alter column f3 type bigint,
+  alter column f4 type bigint;
+
+statement ok
+alter table anothertab alter column f5 type bigint;
+
+statement ok
+\d anothertab
+drop table anothertab;
+
+statement ok
+create table another (f1 int, f2 text, f3 text);
+
+statement ok
+insert into another values(1, 'one', 'uno');
+
+statement ok
+insert into another values(2, 'two', 'due');
+
+statement ok
+insert into another values(3, 'three', 'tre');
+
+statement ok
+select * from another;
+
+statement ok
+alter table another
+  alter f1 type text using f2 || ' and ' || f3 || ' more',
+  alter f2 type bigint using f1 * 10,
+  drop column f3;
+
+statement ok
+select * from another;
+
+statement ok
+drop table another;
+
+statement ok
+create table skip_wal_skip_rewrite_index (c varchar(10) primary key);
+
+statement ok
+alter table skip_wal_skip_rewrite_index alter c type varchar(20);
+
+statement ok
+create table at_tab1 (a int, b text);
+
+statement ok
+create table at_tab2 (x int, y at_tab1);
+
+statement ok
+alter table at_tab1 alter column b type varchar; -- fails
+drop table at_tab2;
+
+statement ok
+create table at_tab2 (x int, y text, check((x,y)::at_tab1 = (1,'42')::at_tab1));
+
+statement ok
+alter table at_tab1 alter column b type varchar; -- allowed, but ...
+insert into at_tab2 values(1,'42'); -- ... this will fail
+drop table at_tab1, at_tab2;
+
+statement ok
+create table at_tab1 (a int, b text) partition by list(a);
+
+statement ok
+create table at_tab2 (x int, y at_tab1);
+
+statement ok
+alter table at_tab1 alter column b type varchar; -- fails
+drop table at_tab1, at_tab2;
+
+statement ok
+create table at_partitioned (a int, b text) partition by range (a);
+
+statement ok
+create table at_part_1 partition of at_partitioned for values from (0) to (1000);
+
+statement ok
+insert into at_partitioned values (512, '0.123');
+
+statement ok
+create table at_part_2 (b text, a int);
+
+statement ok
+insert into at_part_2 values ('1.234', 1024);
+
+statement ok
+create index on at_partitioned (b);
+
+statement ok
+create index on at_partitioned (a);
+
+statement ok
+\d at_part_1
+\d at_part_2
+alter table at_partitioned attach partition at_part_2 for values from (1000) to (2000);
+
+statement ok
+\d at_part_2
+alter table at_partitioned alter column b type numeric using b::numeric;
+
+statement ok
+\d at_part_1
+\d at_part_2
+drop table at_partitioned;
+
+statement ok
+create table at_partitioned(id int, name varchar(64), unique (id, name))
+  partition by hash(id);
+
+statement ok
+create table at_partitioned_0 partition of at_partitioned
+  for values with (modulus 2, remainder 0);
+
+statement ok
+create table at_partitioned_1 partition of at_partitioned
+  for values with (modulus 2, remainder 1);
+
+statement ok
+insert into at_partitioned values(1, 'foo');
+
+statement ok
+insert into at_partitioned values(3, 'bar');
+
+statement ok
+create temp table old_oids as
+  select relname, oid as oldoid, relfilenode as oldfilenode
+  from pg_class where relname like 'at_partitioned%';
+
+statement ok
+select relname,
+  c.oid = oldoid as orig_oid,
+  case relfilenode
+    when 0 then 'none'
+    when c.oid then 'own'
+    when oldfilenode then 'orig'
+    else 'OTHER'
+    end as storage,
+  obj_description(c.oid, 'pg_class') as desc
+  from pg_class c left join old_oids using (relname)
+  where relname like 'at_partitioned%'
+  order by relname;
+
+query TT rowsort
+select conname, obj_description(oid, 'pg_constraint') as desc
+  from pg_constraint where conname like 'at_partitioned%'
+  order by conname;
+----
+at_partitioned_0_id_name_key	child 0 constraint
+at_partitioned_1_id_name_key	child 1 constraint
+at_partitioned_id_name_key	parent constraint
+
+statement ok
+alter table at_partitioned alter column name type varchar(127);
+
+statement ok
+select relname,
+  c.oid = oldoid as orig_oid,
+  case relfilenode
+    when 0 then 'none'
+    when c.oid then 'own'
+    when oldfilenode then 'orig'
+    else 'OTHER'
+    end as storage,
+  obj_description(c.oid, 'pg_class') as desc
+  from pg_class c left join old_oids using (relname)
+  where relname like 'at_partitioned%'
+  order by relname;
+
+query TT rowsort
+select conname, obj_description(oid, 'pg_constraint') as desc
+  from pg_constraint where conname like 'at_partitioned%'
+  order by conname;
+----
+at_partitioned_0_id_name_key	child 0 constraint
+at_partitioned_1_id_name_key	child 1 constraint
+at_partitioned_id_name_key	parent constraint
+
+statement ok
+drop table at_partitioned;
+
+statement ok
+create temp table recur1 (f1 int);
+
+statement ok
+alter table recur1 add column f2 recur1; -- fails
+alter table recur1 add column f2 recur1[]; -- fails
+alter table recur1 add column f2 array_of_recur1; -- fails
+create temp table recur2 (f1 int, f2 recur1);
+
+statement ok
+alter table recur1 add column f2 recur2; -- fails
+alter table recur1 add column f2 int;
+
+statement ok
+alter table recur1 alter column f2 type recur2; -- fails
+create table test_storage (a text, c text storage plain);
+
+statement ok
+select reltoastrelid <> 0 as has_toast_table
+  from pg_class where oid = 'test_storage'::regclass;
+
+statement ok
+alter table test_storage alter a set storage plain;
+
+statement ok
+alter table test_storage add b int default random()::int;
+
+statement ok
+select reltoastrelid <> 0 as has_toast_table
+  from pg_class where oid = 'test_storage'::regclass;
+
+statement ok
+alter table test_storage alter a set storage default; -- re-add TOAST table
+select reltoastrelid <> 0 as has_toast_table
+  from pg_class where oid = 'test_storage'::regclass;
+
+statement error
+create table test_storage_failed (a text, b int storage extended);
+
+statement ok
+create index test_storage_idx on test_storage (b, a);
+
+statement ok
+alter table test_storage alter column a set storage external;
+
+statement ok
+\d+ test_storage
+\d+ test_storage_idx
+CREATE TABLE test_inh_check (a float check (a > 10.2), b float);
+
+statement ok
+CREATE TABLE test_inh_check_child() INHERITS(test_inh_check);
+
+statement ok
+\d test_inh_check
+\d test_inh_check_child
+select relname, conname, coninhcount, conislocal, connoinherit
+  from pg_constraint c, pg_class r
+  where relname like 'test_inh_check%' and c.conrelid = r.oid
+  order by 1, 2;
+
+statement ok
+ALTER TABLE test_inh_check ALTER COLUMN a TYPE numeric;
+
+statement ok
+\d test_inh_check
+\d test_inh_check_child
+select relname, conname, coninhcount, conislocal, connoinherit
+  from pg_constraint c, pg_class r
+  where relname like 'test_inh_check%' and c.conrelid = r.oid
+  order by 1, 2;
+
+statement ok
+ALTER TABLE test_inh_check ADD CONSTRAINT bnoinherit CHECK (b > 100) NO INHERIT;
+
+statement ok
+ALTER TABLE test_inh_check_child ADD CONSTRAINT blocal CHECK (b < 1000);
+
+statement ok
+ALTER TABLE test_inh_check_child ADD CONSTRAINT bmerged CHECK (b > 1);
+
+statement ok
+ALTER TABLE test_inh_check ADD CONSTRAINT bmerged CHECK (b > 1);
+
+statement ok
+\d test_inh_check
+\d test_inh_check_child
+select relname, conname, coninhcount, conislocal, connoinherit
+  from pg_constraint c, pg_class r
+  where relname like 'test_inh_check%' and c.conrelid = r.oid
+  order by 1, 2;
+
+statement ok
+ALTER TABLE test_inh_check ALTER COLUMN b TYPE numeric;
+
+statement ok
+\d test_inh_check
+\d test_inh_check_child
+select relname, conname, coninhcount, conislocal, connoinherit
+  from pg_constraint c, pg_class r
+  where relname like 'test_inh_check%' and c.conrelid = r.oid
+  order by 1, 2;
+
+statement ok
+CREATE TABLE test_type_diff (f1 int);
+
+statement ok
+CREATE TABLE test_type_diff_c (extra smallint) INHERITS (test_type_diff);
+
+statement ok
+ALTER TABLE test_type_diff ADD COLUMN f2 int;
+
+statement ok
+INSERT INTO test_type_diff_c VALUES (1, 2, 3);
+
+statement ok
+ALTER TABLE test_type_diff ALTER COLUMN f2 TYPE bigint USING f2::bigint;
+
+statement ok
+CREATE TABLE test_type_diff2 (int_two int2, int_four int4, int_eight int8);
+
+statement ok
+CREATE TABLE test_type_diff2_c1 (int_four int4, int_eight int8, int_two int2);
+
+statement ok
+CREATE TABLE test_type_diff2_c2 (int_eight int8, int_two int2, int_four int4);
+
+statement ok
+CREATE TABLE test_type_diff2_c3 (int_two int2, int_four int4, int_eight int8);
+
+statement ok
+ALTER TABLE test_type_diff2_c1 INHERIT test_type_diff2;
+
+statement ok
+ALTER TABLE test_type_diff2_c2 INHERIT test_type_diff2;
+
+statement ok
+ALTER TABLE test_type_diff2_c3 INHERIT test_type_diff2;
+
+statement ok
+INSERT INTO test_type_diff2_c1 VALUES (1, 2, 3);
+
+statement ok
+INSERT INTO test_type_diff2_c2 VALUES (4, 5, 6);
+
+statement ok
+INSERT INTO test_type_diff2_c3 VALUES (7, 8, 9);
+
+statement ok
+ALTER TABLE test_type_diff2 ALTER COLUMN int_four TYPE int8 USING int_four::int8;
+
+statement ok
+ALTER TABLE test_type_diff2 ALTER COLUMN int_four TYPE int4 USING (pg_column_size(test_type_diff2));
+
+statement ok
+CREATE TABLE check_fk_presence_1 (id int PRIMARY KEY, t text);
+
+statement ok
+CREATE TABLE check_fk_presence_2 (id int REFERENCES check_fk_presence_1, t text);
+
+statement ok
+ALTER TABLE check_fk_presence_2 DROP CONSTRAINT check_fk_presence_2_id_fkey;
+
+statement ok
+\d check_fk_presence_2
+DROP TABLE check_fk_presence_1, check_fk_presence_2;
+
+statement ok
+create table at_base_table(id int, stuff text);
+
+statement ok
+insert into at_base_table values (23, 'skidoo');
+
+statement ok
+create view at_view_1 as select * from at_base_table bt;
+
+statement ok
+create view at_view_2 as select *, to_json(v1) as j from at_view_1 v1;
+
+statement ok
+\d+ at_view_1
+\d+ at_view_2
+explain (verbose, costs off) select * from at_view_2;
+
+query TTT rowsort
+select * from at_view_2;
+----
+23	skidoo	{"id":23,"stuff":"skidoo"}
+
+statement ok
+create or replace view at_view_1 as select *, 2+2 as more from at_base_table bt;
+
+statement ok
+\d+ at_view_1
+\d+ at_view_2
+explain (verbose, costs off) select * from at_view_2;
+
+query TTT rowsort
+select * from at_view_2;
+----
+23	skidoo	{"id":23,"stuff":"skidoo"}
+
+statement ok
+drop view at_view_2;
+
+statement ok
+drop view at_view_1;
+
+statement ok
+drop table at_base_table;
+
+statement ok
+create temp table t1 as select * from int8_tbl;
+
+statement ok
+create temp view v1 as select 1::int8 as q1;
+
+statement ok
+create temp view v2 as select * from v1;
+
+statement ok
+create or replace temp view v1 with (security_barrier = true)
+  as select * from t1;
+
+statement ok
+create temp table log (q1 int8, q2 int8);
+
+statement ok
+do also insert into log values (new.*);
+
+statement ok
+update v2 set q1 = q1 + 1 where q1 = 123;
+
+statement ok
+select * from t1;
+
+query TT rowsort
+select * from log;
+----
+124	456
+124	4567890123456789
+
+statement ok
+RETURNS boolean
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_relfilenode oid;
+
+statement ok
+BEGIN
+    v_relfilenode := relfilenode FROM pg_class WHERE oid = p_tablename;
+
+statement ok
+EXECUTE p_ddl;
+
+statement ok
+RETURN v_relfilenode <> (SELECT relfilenode FROM pg_class WHERE oid = p_tablename);
+
+statement ok
+$$;
+
+statement ok
+CREATE TABLE rewrite_test(col text);
+
+statement ok
+INSERT INTO rewrite_test VALUES ('something');
+
+statement ok
+INSERT INTO rewrite_test VALUES (NULL);
+
+statement ok
+SELECT check_ddl_rewrite('rewrite_test', $$
+  ALTER TABLE rewrite_test
+      ADD COLUMN empty1 text,
+      ADD COLUMN notempty1_rewrite serial;
+
+statement ok
+$$);
+
+query T rowsort
+SELECT check_ddl_rewrite('rewrite_test', $$
+    ALTER TABLE rewrite_test
+        ADD COLUMN notempty2_rewrite serial,
+        ADD COLUMN empty2 text;
+----
+$$);
+check_ddl_rewrite
+-------------------
+t
+
+statement ok
+$$);
+
+query T rowsort
+SELECT check_ddl_rewrite('rewrite_test', $$
+    ALTER TABLE rewrite_test
+        ADD COLUMN empty3 text,
+        ADD COLUMN notempty3_norewrite int default 42;
+----
+$$);
+check_ddl_rewrite
+-------------------
+f
+
+statement ok
+$$);
+
+query T rowsort
+SELECT check_ddl_rewrite('rewrite_test', $$
+    ALTER TABLE rewrite_test
+        ADD COLUMN notempty4_norewrite int default 42,
+        ADD COLUMN empty4 text;
+----
+$$);
+check_ddl_rewrite
+-------------------
+f
+
+statement ok
+$$);
+
+query T rowsort
+SELECT check_ddl_rewrite('rewrite_test', $$
+    ALTER TABLE rewrite_test
+        ADD COLUMN empty5 text,
+        ADD COLUMN notempty5_norewrite int default 42,
+        ADD COLUMN notempty5_rewrite serial;
+----
+$$);
+check_ddl_rewrite
+-------------------
+t
+
+statement ok
+$$);
+
+query T rowsort
+SELECT check_ddl_rewrite('rewrite_test', $$
+    ALTER TABLE rewrite_test
+        ADD COLUMN notempty6_rewrite serial,
+        ADD COLUMN empty6 text,
+        ADD COLUMN notempty6_norewrite int default 42;
+----
+$$);
+check_ddl_rewrite
+-------------------
+t
+
+statement ok
+$$);
+
+statement ok
+DROP TABLE rewrite_test;
+
+statement ok
+'SIReadLock'
+,'AccessShareLock'
+,'RowShareLock'
+,'RowExclusiveLock'
+,'ShareUpdateExclusiveLock'
+,'ShareLock'
+,'ShareRowExclusiveLock'
+,'ExclusiveLock'
+,'AccessExclusiveLock'
+);
+
+statement ok
+drop view my_locks;
+
+statement ok
+create or replace view my_locks as
+select case when c.relname like 'pg_toast%' then 'pg_toast' else c.relname end, max(mode::lockmodes) as max_lockmode
+from pg_locks l join pg_class c on l.relation = c.oid
+where virtualtransaction = (
+        select virtualtransaction
+        from pg_locks
+        where transactionid = pg_current_xact_id()::xid)
+and locktype = 'relation'
+and relnamespace != (select oid from pg_namespace where nspname = 'pg_catalog')
+and c.relname != 'my_locks'
+group by c.relname;
+
+statement ok
+create table alterlock (f1 int primary key, f2 text);
+
+statement ok
+insert into alterlock values (1, 'foo');
+
+statement ok
+create table alterlock2 (f3 int primary key, f1 int);
+
+statement ok
+insert into alterlock2 values (1, 1);
+
+statement ok
+select * from my_locks order by 1;
+
+statement ok
+select * from my_locks order by 1;
+
+statement ok
+select * from my_locks order by 1;
+
+statement ok
+select * from my_locks order by 1;
+
+statement ok
+select * from my_locks order by 1;
+
+statement ok
+select * from my_locks order by 1;
+
+statement ok
+select * from my_locks order by 1;
+
+statement ok
+select * from my_locks order by 1;
+
+statement ok
+select * from my_locks order by 1;
+
+statement ok
+select * from my_locks order by 1;
+
+statement ok
+select * from my_locks order by 1;
+
+statement ok
+create trigger ttdummy
+	before delete or update on alterlock
+	for each row
+	execute procedure
+	ttdummy (1, 1);
+
+statement ok
+select * from my_locks order by 1;
+
+statement ok
+select * from my_locks order by 1;
+
+statement ok
+alter table alterlock2 add foreign key (f1) references alterlock (f1);
+
+statement ok
+select * from my_locks order by 1;
+
+statement ok
+alter table alterlock2
+add constraint alterlock2nv foreign key (f1) references alterlock (f1) NOT VALID;
+
+statement ok
+select * from my_locks order by 1;
+
+statement ok
+alter table alterlock2 validate constraint alterlock2nv;
+
+statement ok
+select * from my_locks order by 1;
+
+statement ok
+create or replace view my_locks as
+select case when c.relname like 'pg_toast%' then 'pg_toast' else c.relname end, max(mode::lockmodes) as max_lockmode
+from pg_locks l join pg_class c on l.relation = c.oid
+where virtualtransaction = (
+        select virtualtransaction
+        from pg_locks
+        where transactionid = pg_current_xact_id()::xid)
+and locktype = 'relation'
+and relnamespace != (select oid from pg_namespace where nspname = 'pg_catalog')
+and c.relname = 'my_locks'
+group by c.relname;
+
+statement ok
+alter table my_locks set (autovacuum_enabled = false);
+
+statement error
+alter view my_locks set (autovacuum_enabled = false);
+
+statement ok
+alter table my_locks reset (autovacuum_enabled);
+
+statement ok
+alter view my_locks reset (autovacuum_enabled);
+
+statement ok
+alter view my_locks set (security_barrier=off);
+
+statement ok
+select * from my_locks order by 1;
+
+statement ok
+alter view my_locks reset (security_barrier);
+
+statement ok
+alter table my_locks set (security_barrier=off);
+
+statement ok
+select * from my_locks order by 1;
+
+statement ok
+alter table my_locks reset (security_barrier);
+
+statement ok
+drop table alterlock2;
+
+statement ok
+drop table alterlock;
+
+statement ok
+drop view my_locks;
+
+statement ok
+'select coalesce($1, ''got passed a null'');'
+    language sql returns null on null input;
+
+statement ok
+select test_strict(NULL);
+
+statement ok
+alter function test_strict(text) called on null input;
+
+statement ok
+select test_strict(NULL);
+
+statement ok
+'select coalesce($1, ''got passed a null'');'
+    language sql called on null input;
+
+statement ok
+select non_strict(NULL);
+
+statement ok
+alter function non_strict(text) returns null on null input;
+
+statement ok
+select non_strict(NULL);
+
+statement ok
+create schema alter1;
+
+statement ok
+create schema alter2;
+
+statement ok
+create table alter1.t1(f1 serial primary key, f2 int check (f2 > 0));
+
+statement ok
+create view alter1.v1 as select * from alter1.t1;
+
+statement ok
+as 'select $1.f1 is not distinct from $2.f1 and $1.f2 is not distinct from $2.f2';
+
+statement ok
+operator 1 alter1.=(alter1.ctype, alter1.ctype);
+
+statement ok
+create conversion alter1.latin1_to_utf8 for 'latin1' to 'utf8' from iso8859_1_to_utf8;
+
+statement ok
+create text search parser alter1.prs(start = prsd_start, gettoken = prsd_nexttoken, end = prsd_end, lextypes = prsd_lextype);
+
+statement ok
+create text search configuration alter1.cfg(parser = alter1.prs);
+
+statement ok
+create text search template alter1.tmpl(init = dsimple_init, lexize = dsimple_lexize);
+
+statement ok
+create text search dictionary alter1.dict(template = alter1.tmpl);
+
+statement ok
+insert into alter1.t1(f2) values(11);
+
+statement ok
+insert into alter1.t1(f2) values(12);
+
+statement ok
+alter table alter1.t1 set schema alter1; -- no-op, same schema
+alter table alter1.t1 set schema alter2;
+
+statement ok
+alter table alter1.v1 set schema alter2;
+
+statement ok
+alter function alter1.plus1(int) set schema alter2;
+
+statement ok
+alter domain alter1.posint set schema alter2;
+
+statement ok
+alter operator class alter1.ctype_hash_ops using hash set schema alter2;
+
+statement ok
+alter operator family alter1.ctype_hash_ops using hash set schema alter2;
+
+statement ok
+alter operator alter1.=(alter1.ctype, alter1.ctype) set schema alter2;
+
+statement ok
+alter function alter1.same(alter1.ctype, alter1.ctype) set schema alter2;
+
+statement ok
+alter type alter1.ctype set schema alter1; -- no-op, same schema
+alter type alter1.ctype set schema alter2;
+
+statement ok
+alter conversion alter1.latin1_to_utf8 set schema alter2;
+
+statement ok
+alter text search parser alter1.prs set schema alter2;
+
+statement ok
+alter text search configuration alter1.cfg set schema alter2;
+
+statement ok
+alter text search template alter1.tmpl set schema alter2;
+
+statement ok
+alter text search dictionary alter1.dict set schema alter2;
+
+statement ok
+drop schema alter1;
+
+statement ok
+insert into alter2.t1(f2) values(13);
+
+statement ok
+insert into alter2.t1(f2) values(14);
+
+statement ok
+select * from alter2.t1;
+
+query TT rowsort
+select * from alter2.v1;
+----
+1	11
+2	12
+3	13
+4	14
+
+query T rowsort
+select alter2.plus1(41);
+----
+42
+
+statement ok
+drop schema alter2 cascade;
+
+statement ok
+\d test_type
+ALTER TYPE nosuchtype ADD ATTRIBUTE b text; -- fails
+ALTER TYPE test_type ADD ATTRIBUTE b text;
+
+statement ok
+\d test_type
+ALTER TYPE test_type ADD ATTRIBUTE b text; -- fails
+ALTER TYPE test_type ALTER ATTRIBUTE b SET DATA TYPE varchar;
+
+statement ok
+\d test_type
+ALTER TYPE test_type ALTER ATTRIBUTE b SET DATA TYPE integer;
+
+statement ok
+\d test_type
+ALTER TYPE test_type DROP ATTRIBUTE b;
+
+statement ok
+\d test_type
+ALTER TYPE test_type DROP ATTRIBUTE c; -- fails
+ALTER TYPE test_type DROP ATTRIBUTE IF EXISTS c;
+
+statement ok
+ALTER TYPE test_type DROP ATTRIBUTE a, ADD ATTRIBUTE d boolean;
+
+statement ok
+\d test_type
+ALTER TYPE test_type RENAME ATTRIBUTE a TO aa;
+
+statement ok
+ALTER TYPE test_type RENAME ATTRIBUTE d TO dd;
+
+statement ok
+\d test_type
+CREATE TABLE test_tbl1 (x int, y test_type1);
+
+statement ok
+ALTER TYPE test_type1 ALTER ATTRIBUTE b TYPE varchar; -- fails
+DROP TABLE test_tbl1;
+
+statement ok
+CREATE TABLE test_tbl1 (x int, y text);
+
+statement ok
+CREATE INDEX test_tbl1_idx ON test_tbl1((row(x,y)::test_type1));
+
+statement ok
+ALTER TYPE test_type1 ALTER ATTRIBUTE b TYPE varchar; -- fails
+DROP TABLE test_tbl1;
+
+statement ok
+CREATE TABLE test_tbl2 OF test_type2;
+
+statement ok
+CREATE TABLE test_tbl2_subclass () INHERITS (test_tbl2);
+
+statement ok
+\d test_type2
+\d test_tbl2
+ALTER TYPE test_type2 ADD ATTRIBUTE c text; -- fails
+ALTER TYPE test_type2 ADD ATTRIBUTE c text CASCADE;
+
+statement ok
+\d test_type2
+\d test_tbl2
+ALTER TYPE test_type2 ALTER ATTRIBUTE b TYPE varchar; -- fails
+ALTER TYPE test_type2 ALTER ATTRIBUTE b TYPE varchar CASCADE;
+
+statement ok
+\d test_type2
+\d test_tbl2
+ALTER TYPE test_type2 DROP ATTRIBUTE b; -- fails
+ALTER TYPE test_type2 DROP ATTRIBUTE b CASCADE;
+
+statement ok
+\d test_type2
+\d test_tbl2
+ALTER TYPE test_type2 RENAME ATTRIBUTE a TO aa; -- fails
+ALTER TYPE test_type2 RENAME ATTRIBUTE a TO aa CASCADE;
+
+statement ok
+\d test_type2
+\d test_tbl2
+\d test_tbl2_subclass
+DROP TABLE test_tbl2_subclass, test_tbl2;
+
+statement ok
+CREATE TABLE test_tblx (x int, y test_typex check ((y).a > 0));
+
+statement ok
+ALTER TYPE test_typex DROP ATTRIBUTE a; -- fails
+ALTER TYPE test_typex DROP ATTRIBUTE a CASCADE;
+
+statement ok
+\d test_tblx
+DROP TABLE test_tblx;
+
+statement ok
+CREATE TABLE test_tbl3 (c) AS SELECT '(1)'::test_type3;
+
+statement ok
+ALTER TYPE test_type3 DROP ATTRIBUTE a, ADD ATTRIBUTE b int;
+
+statement ok
+ALTER TYPE tt_t0 DROP ATTRIBUTE z;
+
+statement ok
+CREATE TABLE tt0 (x int NOT NULL, y numeric(8,2));	-- OK
+CREATE TABLE tt1 (x int, y bigint);					-- wrong base type
+CREATE TABLE tt2 (x int, y numeric(9,2));			-- wrong typmod
+CREATE TABLE tt3 (y numeric(8,2), x int);			-- wrong column order
+CREATE TABLE tt4 (x int);							-- too few columns
+CREATE TABLE tt5 (x int, y numeric(8,2), z int);	-- too few columns
+CREATE TABLE tt6 () INHERITS (tt0);					-- can't have a parent
+CREATE TABLE tt7 (x int, q text, y numeric(8,2));
+
+statement ok
+ALTER TABLE tt7 DROP q;								-- OK
+ALTER TABLE tt0 OF tt_t0;
+
+statement ok
+ALTER TABLE tt1 OF tt_t0;
+
+statement error
+ALTER TABLE tt2 OF tt_t0;
+
+statement error
+ALTER TABLE tt3 OF tt_t0;
+
+statement error
+ALTER TABLE tt4 OF tt_t0;
+
+statement error
+ALTER TABLE tt5 OF tt_t0;
+
+statement error
+ALTER TABLE tt6 OF tt_t0;
+
+statement ok
+ALTER TABLE tt7 OF tt_t0;
+
+statement ok
+ALTER TABLE tt7 OF tt_t1;			-- reassign an already-typed table
+ALTER TABLE tt7 NOT OF;
+
+statement ok
+\d tt7
+CREATE TABLE test_drop_constr_parent (c text CHECK (c IS NOT NULL));
+
+statement ok
+CREATE TABLE test_drop_constr_child () INHERITS (test_drop_constr_parent);
+
+statement ok
+ALTER TABLE ONLY test_drop_constr_parent DROP CONSTRAINT "test_drop_constr_parent_c_check";
+
+statement ok
+INSERT INTO test_drop_constr_child (c) VALUES (NULL);
+
+statement ok
+DROP TABLE test_drop_constr_parent CASCADE;
+
+statement ok
+ALTER TABLE IF EXISTS tt8 ADD COLUMN f int;
+
+statement ok
+ALTER TABLE IF EXISTS tt8 ADD CONSTRAINT xxx PRIMARY KEY(f);
+
+statement ok
+ALTER TABLE IF EXISTS tt8 ADD CHECK (f BETWEEN 0 AND 10);
+
+statement ok
+ALTER TABLE IF EXISTS tt8 ALTER COLUMN f SET DEFAULT 0;
+
+statement ok
+ALTER TABLE IF EXISTS tt8 RENAME COLUMN f TO f1;
+
+statement ok
+ALTER TABLE IF EXISTS tt8 SET SCHEMA alter2;
+
+statement ok
+CREATE TABLE tt8(a int);
+
+statement ok
+CREATE SCHEMA alter2;
+
+statement ok
+ALTER TABLE IF EXISTS tt8 ADD COLUMN f int;
+
+statement ok
+ALTER TABLE IF EXISTS tt8 ADD CONSTRAINT xxx PRIMARY KEY(f);
+
+statement ok
+ALTER TABLE IF EXISTS tt8 ADD CHECK (f BETWEEN 0 AND 10);
+
+statement ok
+ALTER TABLE IF EXISTS tt8 ALTER COLUMN f SET DEFAULT 0;
+
+statement ok
+ALTER TABLE IF EXISTS tt8 RENAME COLUMN f TO f1;
+
+statement ok
+ALTER TABLE IF EXISTS tt8 SET SCHEMA alter2;
+
+statement ok
+\d alter2.tt8
+DROP TABLE alter2.tt8;
+
+statement ok
+DROP SCHEMA alter2;
+
+statement ok
+CREATE TABLE tt9(c integer);
+
+statement ok
+ALTER TABLE tt9 ADD CHECK(c > 1);
+
+statement ok
+ALTER TABLE tt9 ADD CHECK(c > 2);  -- picks nonconflicting name
+ALTER TABLE tt9 ADD CONSTRAINT foo CHECK(c > 3);
+
+statement ok
+ALTER TABLE tt9 ADD CONSTRAINT foo CHECK(c > 4);  -- fail, dup name
+ALTER TABLE tt9 ADD UNIQUE(c);
+
+statement ok
+ALTER TABLE tt9 ADD UNIQUE(c);  -- picks nonconflicting name
+ALTER TABLE tt9 ADD CONSTRAINT tt9_c_key UNIQUE(c);  -- fail, dup name
+ALTER TABLE tt9 ADD CONSTRAINT foo UNIQUE(c);  -- fail, dup name
+ALTER TABLE tt9 ADD CONSTRAINT tt9_c_key CHECK(c > 5);  -- fail, dup name
+ALTER TABLE tt9 ADD CONSTRAINT tt9_c_key2 CHECK(c > 6);
+
+statement ok
+ALTER TABLE tt9 ADD UNIQUE(c);  -- picks nonconflicting name
+\d tt9
+DROP TABLE tt9;
+
+statement ok
+CREATE TABLE comment_test (
+  id int,
+  positive_col int CHECK (positive_col > 0),
+  indexed_col int,
+  CONSTRAINT comment_test_pk PRIMARY KEY (id));
+
+statement ok
+CREATE INDEX comment_test_index ON comment_test(indexed_col);
+
+statement ok
+SELECT col_description('comment_test'::regclass, 1) as comment;
+
+query TT rowsort
+SELECT indexrelid::regclass::text as index, obj_description(indexrelid, 'pg_class') as comment FROM pg_index where indrelid = 'comment_test'::regclass ORDER BY 1, 2;
+----
+comment_test_index	Simple index on comment_test
+comment_test_pk	Index backing the PRIMARY KEY of comment_test
+
+query TT rowsort
+SELECT conname as constraint, obj_description(oid, 'pg_constraint') as comment FROM pg_constraint where conrelid = 'comment_test'::regclass ORDER BY 1, 2;
+----
+comment_test_pk	PRIMARY KEY constraint of comment_test
+comment_test_positive_col_check	CHECK constraint on comment_test.positive_col
+
+statement ok
+ALTER TABLE comment_test ALTER COLUMN indexed_col SET DATA TYPE int;
+
+statement ok
+ALTER TABLE comment_test ALTER COLUMN indexed_col SET DATA TYPE text;
+
+statement ok
+ALTER TABLE comment_test ALTER COLUMN id SET DATA TYPE int;
+
+statement ok
+ALTER TABLE comment_test ALTER COLUMN id SET DATA TYPE text;
+
+statement ok
+ALTER TABLE comment_test ALTER COLUMN positive_col SET DATA TYPE int;
+
+statement ok
+ALTER TABLE comment_test ALTER COLUMN positive_col SET DATA TYPE bigint;
+
+statement ok
+SELECT col_description('comment_test'::regclass, 1) as comment;
+
+query TT rowsort
+SELECT indexrelid::regclass::text as index, obj_description(indexrelid, 'pg_class') as comment FROM pg_index where indrelid = 'comment_test'::regclass ORDER BY 1, 2;
+----
+comment_test_index	Simple index on comment_test
+comment_test_pk	Index backing the PRIMARY KEY of comment_test
+
+query TT rowsort
+SELECT conname as constraint, obj_description(oid, 'pg_constraint') as comment FROM pg_constraint where conrelid = 'comment_test'::regclass ORDER BY 1, 2;
+----
+comment_test_pk	PRIMARY KEY constraint of comment_test
+comment_test_positive_col_check	CHECK constraint on comment_test.positive_col
+
+statement ok
+CREATE TABLE comment_test_child (
+  id text CONSTRAINT comment_test_child_fk REFERENCES comment_test);
+
+statement ok
+CREATE INDEX comment_test_child_fk ON comment_test_child(id);
+
+statement ok
+ALTER TABLE comment_test ALTER COLUMN id SET DATA TYPE text;
+
+statement ok
+ALTER TABLE comment_test ALTER COLUMN id SET DATA TYPE int USING id::integer;
+
+statement ok
+SELECT col_description('comment_test_child'::regclass, 1) as comment;
+
+query TT rowsort
+SELECT indexrelid::regclass::text as index, obj_description(indexrelid, 'pg_class') as comment FROM pg_index where indrelid = 'comment_test_child'::regclass ORDER BY 1, 2;
+----
+comment_test_child_fk	Index backing the FOREIGN KEY of comment_test_child
+
+query TT rowsort
+SELECT conname as constraint, obj_description(oid, 'pg_constraint') as comment FROM pg_constraint where conrelid = 'comment_test_child'::regclass ORDER BY 1, 2;
+----
+comment_test_child_fk	FOREIGN KEY constraint of comment_test_child
+
+statement ok
+CREATE TEMP TABLE filenode_mapping AS
+SELECT
+    oid, mapped_oid, reltablespace, relfilenode, relname
+FROM pg_class,
+    pg_filenode_relation(reltablespace, pg_relation_filenode(oid)) AS mapped_oid
+WHERE relkind IN ('r', 'i', 'S', 't', 'm')
+  AND relpersistence != 't'
+  AND mapped_oid IS DISTINCT FROM oid;
+
+statement ok
+SELECT m.* FROM filenode_mapping m LEFT JOIN pg_class c ON c.oid = m.oid
+WHERE c.oid IS NOT NULL OR m.mapped_oid IS NOT NULL;
+
+statement ok
+SHOW allow_system_table_mods;
+
+statement error
+CREATE TABLE pg_catalog.new_system_table();
+
+statement ok
+CREATE TABLE new_system_table(id serial primary key, othercol text);
+
+statement ok
+ALTER TABLE new_system_table SET SCHEMA pg_catalog;
+
+statement ok
+ALTER TABLE new_system_table SET SCHEMA public;
+
+statement ok
+ALTER TABLE new_system_table SET SCHEMA pg_catalog;
+
+statement ok
+ALTER TABLE new_system_table SET SCHEMA pg_catalog;
+
+statement ok
+ALTER TABLE new_system_table RENAME TO old_system_table;
+
+statement ok
+CREATE INDEX old_system_table__othercol ON old_system_table (othercol);
+
+statement ok
+INSERT INTO old_system_table(othercol) VALUES ('somedata'), ('otherdata');
+
+statement ok
+UPDATE old_system_table SET id = -id;
+
+statement ok
+DELETE FROM old_system_table WHERE othercol = 'somedata';
+
+statement ok
+TRUNCATE old_system_table;
+
+statement ok
+ALTER TABLE old_system_table DROP CONSTRAINT new_system_table_pkey;
+
+statement ok
+ALTER TABLE old_system_table DROP COLUMN othercol;
+
+statement ok
+DROP TABLE old_system_table;
+
+statement ok
+CREATE UNLOGGED TABLE unlogged1(f1 SERIAL PRIMARY KEY, f2 TEXT); -- has sequence, toast
+SELECT relname, relkind, relpersistence FROM pg_class WHERE relname ~ '^unlogged1'
+UNION ALL
+SELECT r.relname || ' toast table', t.relkind, t.relpersistence FROM pg_class r JOIN pg_class t ON t.oid = r.reltoastrelid WHERE r.relname ~ '^unlogged1'
+UNION ALL
+SELECT r.relname || ' toast index', ri.relkind, ri.relpersistence FROM pg_class r join pg_class t ON t.oid = r.reltoastrelid JOIN pg_index i ON i.indrelid = t.oid JOIN pg_class ri ON ri.oid = i.indexrelid WHERE r.relname ~ '^unlogged1'
+ORDER BY relname;
+
+statement ok
+CREATE UNLOGGED TABLE unlogged2(f1 SERIAL PRIMARY KEY, f2 INTEGER REFERENCES unlogged1); -- foreign key
+CREATE UNLOGGED TABLE unlogged3(f1 SERIAL PRIMARY KEY, f2 INTEGER REFERENCES unlogged3); -- self-referencing foreign key
+ALTER TABLE unlogged3 SET LOGGED; -- skip self-referencing foreign key
+ALTER TABLE unlogged2 SET LOGGED; -- fails because a foreign key to an unlogged table exists
+ALTER TABLE unlogged1 SET LOGGED;
+
+statement ok
+SELECT relname, relkind, relpersistence FROM pg_class WHERE relname ~ '^unlogged1'
+UNION ALL
+SELECT r.relname || ' toast table', t.relkind, t.relpersistence FROM pg_class r JOIN pg_class t ON t.oid = r.reltoastrelid WHERE r.relname ~ '^unlogged1'
+UNION ALL
+SELECT r.relname || ' toast index', ri.relkind, ri.relpersistence FROM pg_class r join pg_class t ON t.oid = r.reltoastrelid JOIN pg_index i ON i.indrelid = t.oid JOIN pg_class ri ON ri.oid = i.indexrelid WHERE r.relname ~ '^unlogged1'
+ORDER BY relname;
+
+statement ok
+ALTER TABLE unlogged1 SET LOGGED; -- silently do nothing
+DROP TABLE unlogged3;
+
+statement ok
+DROP TABLE unlogged2;
+
+statement ok
+DROP TABLE unlogged1;
+
+statement ok
+CREATE TABLE logged1(f1 SERIAL PRIMARY KEY, f2 TEXT); -- has sequence, toast
+SELECT relname, relkind, relpersistence FROM pg_class WHERE relname ~ '^logged1'
+UNION ALL
+SELECT r.relname || ' toast table', t.relkind, t.relpersistence FROM pg_class r JOIN pg_class t ON t.oid = r.reltoastrelid WHERE r.relname ~ '^logged1'
+UNION ALL
+SELECT r.relname ||' toast index', ri.relkind, ri.relpersistence FROM pg_class r join pg_class t ON t.oid = r.reltoastrelid JOIN pg_index i ON i.indrelid = t.oid JOIN pg_class ri ON ri.oid = i.indexrelid WHERE r.relname ~ '^logged1'
+ORDER BY relname;
+
+statement ok
+CREATE TABLE logged2(f1 SERIAL PRIMARY KEY, f2 INTEGER REFERENCES logged1); -- foreign key
+CREATE TABLE logged3(f1 SERIAL PRIMARY KEY, f2 INTEGER REFERENCES logged3); -- self-referencing foreign key
+ALTER TABLE logged1 SET UNLOGGED; -- fails because a foreign key from a permanent table exists
+ALTER TABLE logged3 SET UNLOGGED; -- skip self-referencing foreign key
+ALTER TABLE logged2 SET UNLOGGED;
+
+statement ok
+ALTER TABLE logged1 SET UNLOGGED;
+
+statement ok
+SELECT relname, relkind, relpersistence FROM pg_class WHERE relname ~ '^logged1'
+UNION ALL
+SELECT r.relname || ' toast table', t.relkind, t.relpersistence FROM pg_class r JOIN pg_class t ON t.oid = r.reltoastrelid WHERE r.relname ~ '^logged1'
+UNION ALL
+SELECT r.relname || ' toast index', ri.relkind, ri.relpersistence FROM pg_class r join pg_class t ON t.oid = r.reltoastrelid JOIN pg_index i ON i.indrelid = t.oid JOIN pg_class ri ON ri.oid = i.indexrelid WHERE r.relname ~ '^logged1'
+ORDER BY relname;
+
+statement ok
+ALTER TABLE logged1 SET UNLOGGED; -- silently do nothing
+DROP TABLE logged3;
+
+statement ok
+DROP TABLE logged2;
+
+statement ok
+DROP TABLE logged1;
+
+statement ok
+CREATE TABLE test_add_column(c1 integer);
+
+statement ok
+\d test_add_column
+ALTER TABLE test_add_column
+	ADD COLUMN c2 integer;
+
+statement ok
+\d test_add_column
+ALTER TABLE test_add_column
+	ADD COLUMN c2 integer; -- fail because c2 already exists
+ALTER TABLE ONLY test_add_column
+	ADD COLUMN c2 integer; -- fail because c2 already exists
+\d test_add_column
+ALTER TABLE test_add_column
+	ADD COLUMN IF NOT EXISTS c2 integer; -- skipping because c2 already exists
+ALTER TABLE ONLY test_add_column
+	ADD COLUMN IF NOT EXISTS c2 integer; -- skipping because c2 already exists
+\d test_add_column
+ALTER TABLE test_add_column
+	ADD COLUMN c2 integer, -- fail because c2 already exists
+	ADD COLUMN c3 integer primary key;
+
+statement ok
+\d test_add_column
+ALTER TABLE test_add_column
+	ADD COLUMN IF NOT EXISTS c2 integer, -- skipping because c2 already exists
+	ADD COLUMN c3 integer primary key;
+
+statement ok
+\d test_add_column
+ALTER TABLE test_add_column
+	ADD COLUMN IF NOT EXISTS c2 integer, -- skipping because c2 already exists
+	ADD COLUMN IF NOT EXISTS c3 integer primary key; -- skipping because c3 already exists
+\d test_add_column
+ALTER TABLE test_add_column
+	ADD COLUMN IF NOT EXISTS c2 integer, -- skipping because c2 already exists
+	ADD COLUMN IF NOT EXISTS c3 integer, -- skipping because c3 already exists
+	ADD COLUMN c4 integer REFERENCES test_add_column;
+
+statement ok
+\d test_add_column
+ALTER TABLE test_add_column
+	ADD COLUMN IF NOT EXISTS c4 integer REFERENCES test_add_column;
+
+statement ok
+\d test_add_column
+ALTER TABLE test_add_column
+	ADD COLUMN IF NOT EXISTS c5 SERIAL CHECK (c5 > 8);
+
+statement ok
+\d test_add_column
+ALTER TABLE test_add_column
+	ADD COLUMN IF NOT EXISTS c5 SERIAL CHECK (c5 > 10);
+
+statement ok
+ALTER TABLE test_add_column
+	ADD c6 integer; -- omit COLUMN
+ALTER TABLE test_add_column
+	ADD IF NOT EXISTS c6 integer;
+
+statement ok
+ALTER TABLE test_add_column
+	DROP c6; -- omit COLUMN
+ALTER TABLE test_add_column
+	DROP IF EXISTS c6;
+
+statement ok
+\d test_add_column*
+DROP TABLE test_add_column;
+
+statement ok
+\d test_add_column*
+CREATE TABLE ataddindex(f1 INT);
+
+statement ok
+INSERT INTO ataddindex VALUES (42), (43);
+
+statement ok
+CREATE UNIQUE INDEX ataddindexi0 ON ataddindex(f1);
+
+statement ok
+ALTER TABLE ataddindex
+  ADD PRIMARY KEY USING INDEX ataddindexi0,
+  ALTER f1 TYPE BIGINT;
+
+statement ok
+\d ataddindex
+DROP TABLE ataddindex;
+
+statement ok
+CREATE TABLE ataddindex(f1 VARCHAR(10));
+
+statement ok
+INSERT INTO ataddindex(f1) VALUES ('foo'), ('a');
+
+statement ok
+ALTER TABLE ataddindex
+  ALTER f1 SET DATA TYPE TEXT,
+  ADD EXCLUDE ((f1 LIKE 'a') WITH =);
+
+statement ok
+\d ataddindex
+DROP TABLE ataddindex;
+
+statement ok
+CREATE TABLE ataddindex(id int, ref_id int);
+
+statement ok
+ALTER TABLE ataddindex
+  ADD PRIMARY KEY (id),
+  ADD FOREIGN KEY (ref_id) REFERENCES ataddindex;
+
+statement ok
+\d ataddindex
+DROP TABLE ataddindex;
+
+statement ok
+CREATE TABLE ataddindex(id int, ref_id int);
+
+statement ok
+ALTER TABLE ataddindex
+  ADD UNIQUE (id),
+  ADD FOREIGN KEY (ref_id) REFERENCES ataddindex (id);
+
+statement ok
+\d ataddindex
+DROP TABLE ataddindex;
+
+statement ok
+CREATE TABLE partitioned (
+	a int,
+	b int
+) PARTITION BY RANGE (a, (a+b+1));
+
+statement ok
+ALTER TABLE partitioned ADD EXCLUDE USING gist (a WITH &&);
+
+statement error
+ALTER TABLE partitioned DROP COLUMN a;
+
+statement error
+ALTER TABLE partitioned ALTER COLUMN a TYPE char(5);
+
+statement error
+ALTER TABLE partitioned DROP COLUMN b;
+
+statement error
+ALTER TABLE partitioned ALTER COLUMN b TYPE char(5);
+
+statement error
+ALTER TABLE partitioned SET (fillfactor=100);
+
+statement ok
+CREATE TABLE nonpartitioned (
+	a int,
+	b int
+);
+
+statement ok
+ALTER TABLE partitioned INHERIT nonpartitioned;
+
+statement error
+ALTER TABLE nonpartitioned INHERIT partitioned;
+
+statement error
+ALTER TABLE partitioned ADD CONSTRAINT chk_a CHECK (a > 0) NO INHERIT;
+
+statement ok
+DROP TABLE partitioned, nonpartitioned;
+
+statement ok
+CREATE TABLE unparted (
+	a int
+);
+
+statement ok
+CREATE TABLE fail_part (like unparted);
+
+statement ok
+ALTER TABLE unparted ATTACH PARTITION fail_part FOR VALUES IN ('a');
+
+statement ok
+DROP TABLE unparted, fail_part;
+
+statement ok
+CREATE TABLE list_parted (
+	a int NOT NULL,
+	b char(2) COLLATE "C",
+	CONSTRAINT check_a CHECK (a > 0)
+) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE fail_part (LIKE list_parted);
+
+statement ok
+ALTER TABLE list_parted ATTACH PARTITION fail_part FOR VALUES FROM (1) TO (10);
+
+statement ok
+DROP TABLE fail_part;
+
+statement ok
+ALTER TABLE list_parted ATTACH PARTITION nonexistent FOR VALUES IN (1);
+
+statement ok
+CREATE ROLE regress_test_me;
+
+statement ok
+CREATE ROLE regress_test_not_me;
+
+statement ok
+CREATE TABLE not_owned_by_me (LIKE list_parted);
+
+statement ok
+ALTER TABLE not_owned_by_me OWNER TO regress_test_not_me;
+
+statement ok
+SET SESSION AUTHORIZATION regress_test_me;
+
+statement ok
+CREATE TABLE owned_by_me (
+	a int
+) PARTITION BY LIST (a);
+
+statement ok
+ALTER TABLE owned_by_me ATTACH PARTITION not_owned_by_me FOR VALUES IN (1);
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+DROP TABLE owned_by_me, not_owned_by_me;
+
+statement ok
+DROP ROLE regress_test_not_me;
+
+statement ok
+DROP ROLE regress_test_me;
+
+statement ok
+CREATE TABLE parent (LIKE list_parted);
+
+statement ok
+CREATE TABLE child () INHERITS (parent);
+
+statement ok
+ALTER TABLE list_parted ATTACH PARTITION child FOR VALUES IN (1);
+
+statement error
+ALTER TABLE list_parted ATTACH PARTITION parent FOR VALUES IN (1);
+
+statement ok
+DROP TABLE child;
+
+statement ok
+ALTER TABLE parent ADD CONSTRAINT check_a CHECK (a > 0);
+
+statement error
+ALTER TABLE list_parted ATTACH PARTITION parent FOR VALUES IN (1);
+
+statement ok
+INSERT INTO parent VALUES (1);
+
+statement ok
+UPDATE parent SET a = 2 WHERE a = 1;
+
+statement ok
+DROP TABLE parent CASCADE;
+
+statement ok
+CREATE TEMP TABLE temp_parted (a int) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE perm_part (a int);
+
+statement ok
+ALTER TABLE temp_parted ATTACH PARTITION perm_part FOR VALUES IN (1);
+
+statement ok
+DROP TABLE temp_parted, perm_part;
+
+statement ok
+CREATE TABLE fail_part OF mytype;
+
+statement ok
+ALTER TABLE list_parted ATTACH PARTITION fail_part FOR VALUES IN (1);
+
+statement ok
+CREATE TABLE fail_part (like list_parted, c int);
+
+statement ok
+ALTER TABLE list_parted ATTACH PARTITION fail_part FOR VALUES IN (1);
+
+statement ok
+DROP TABLE fail_part;
+
+statement ok
+CREATE TABLE fail_part (a int NOT NULL);
+
+statement ok
+ALTER TABLE list_parted ATTACH PARTITION fail_part FOR VALUES IN (1);
+
+statement ok
+DROP TABLE fail_part;
+
+statement ok
+CREATE TABLE fail_part (
+	b char(3),
+	a int NOT NULL
+);
+
+statement ok
+ALTER TABLE list_parted ATTACH PARTITION fail_part FOR VALUES IN (1);
+
+statement ok
+ALTER TABLE fail_part ALTER b TYPE char (2) COLLATE "POSIX";
+
+statement ok
+ALTER TABLE list_parted ATTACH PARTITION fail_part FOR VALUES IN (1);
+
+statement ok
+DROP TABLE fail_part;
+
+statement ok
+CREATE TABLE fail_part (
+	b char(2) COLLATE "C",
+	a int NOT NULL
+);
+
+statement ok
+ALTER TABLE list_parted ATTACH PARTITION fail_part FOR VALUES IN (1);
+
+statement ok
+ALTER TABLE fail_part ADD CONSTRAINT check_a CHECK (a >= 0);
+
+statement ok
+ALTER TABLE list_parted ATTACH PARTITION fail_part FOR VALUES IN (1);
+
+statement ok
+DROP TABLE fail_part;
+
+statement ok
+CREATE TABLE part_1 (
+	a int NOT NULL,
+	b char(2) COLLATE "C",
+	CONSTRAINT check_a CHECK (a > 0)
+);
+
+statement ok
+ALTER TABLE list_parted ATTACH PARTITION part_1 FOR VALUES IN (1);
+
+statement ok
+SELECT attislocal, attinhcount FROM pg_attribute WHERE attrelid = 'part_1'::regclass AND attnum > 0;
+
+query TT rowsort
+SELECT conislocal, coninhcount FROM pg_constraint WHERE conrelid = 'part_1'::regclass AND conname = 'check_a';
+----
+f	1
+
+statement ok
+CREATE TABLE fail_part (LIKE part_1 INCLUDING CONSTRAINTS);
+
+statement ok
+ALTER TABLE list_parted ATTACH PARTITION fail_part FOR VALUES IN (1);
+
+statement ok
+DROP TABLE fail_part;
+
+statement ok
+CREATE TABLE def_part (LIKE list_parted INCLUDING CONSTRAINTS);
+
+statement ok
+ALTER TABLE list_parted ATTACH PARTITION def_part DEFAULT;
+
+statement ok
+CREATE TABLE fail_def_part (LIKE part_1 INCLUDING CONSTRAINTS);
+
+statement ok
+ALTER TABLE list_parted ATTACH PARTITION fail_def_part DEFAULT;
+
+statement ok
+CREATE TABLE list_parted2 (
+	a int,
+	b char
+) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE part_2 (LIKE list_parted2);
+
+statement ok
+INSERT INTO part_2 VALUES (3, 'a');
+
+statement ok
+ALTER TABLE list_parted2 ATTACH PARTITION part_2 FOR VALUES IN (2);
+
+statement ok
+DELETE FROM part_2;
+
+statement ok
+ALTER TABLE list_parted2 ATTACH PARTITION part_2 FOR VALUES IN (2);
+
+statement ok
+CREATE TABLE list_parted2_def PARTITION OF list_parted2 DEFAULT;
+
+statement ok
+INSERT INTO list_parted2_def VALUES (11, 'z');
+
+statement ok
+CREATE TABLE part_3 (LIKE list_parted2);
+
+statement ok
+ALTER TABLE list_parted2 ATTACH PARTITION part_3 FOR VALUES IN (11);
+
+statement ok
+DELETE FROM list_parted2_def WHERE a = 11;
+
+statement ok
+ALTER TABLE list_parted2 ATTACH PARTITION part_3 FOR VALUES IN (11);
+
+statement ok
+CREATE TABLE part_3_4 (
+	LIKE list_parted2,
+	CONSTRAINT check_a CHECK (a IN (3))
+);
+
+statement ok
+ALTER TABLE list_parted2 ATTACH PARTITION part_3_4 FOR VALUES IN (3, 4);
+
+statement ok
+ALTER TABLE list_parted2 DETACH PARTITION part_3_4;
+
+statement ok
+ALTER TABLE part_3_4 ALTER a SET NOT NULL;
+
+statement ok
+ALTER TABLE list_parted2 ATTACH PARTITION part_3_4 FOR VALUES IN (3, 4);
+
+statement ok
+ALTER TABLE list_parted2_def ADD CONSTRAINT check_a CHECK (a IN (5, 6));
+
+statement ok
+CREATE TABLE part_55_66 PARTITION OF list_parted2 FOR VALUES IN (55, 66);
+
+statement ok
+CREATE TABLE range_parted (
+	a int,
+	b int
+) PARTITION BY RANGE (a, b);
+
+statement ok
+CREATE TABLE part1 (
+	a int NOT NULL CHECK (a = 1),
+	b int NOT NULL CHECK (b >= 1 AND b <= 10)
+);
+
+statement ok
+INSERT INTO part1 VALUES (1, 10);
+
+statement ok
+ALTER TABLE range_parted ATTACH PARTITION part1 FOR VALUES FROM (1, 1) TO (1, 10);
+
+statement ok
+DELETE FROM part1;
+
+statement ok
+ALTER TABLE range_parted ATTACH PARTITION part1 FOR VALUES FROM (1, 1) TO (1, 10);
+
+statement ok
+CREATE TABLE part2 (
+	a int NOT NULL CHECK (a = 1),
+	b int NOT NULL CHECK (b >= 10 AND b < 18)
+);
+
+statement ok
+ALTER TABLE range_parted ATTACH PARTITION part2 FOR VALUES FROM (1, 10) TO (1, 20);
+
+statement ok
+CREATE TABLE partr_def1 PARTITION OF range_parted DEFAULT;
+
+statement ok
+CREATE TABLE partr_def2 (LIKE part1 INCLUDING CONSTRAINTS);
+
+statement ok
+ALTER TABLE range_parted ATTACH PARTITION partr_def2 DEFAULT;
+
+statement ok
+INSERT INTO partr_def1 VALUES (2, 10);
+
+statement ok
+CREATE TABLE part3 (LIKE range_parted);
+
+statement ok
+ALTER TABLE range_parted ATTACH partition part3 FOR VALUES FROM (2, 10) TO (2, 20);
+
+statement ok
+ALTER TABLE range_parted ATTACH partition part3 FOR VALUES FROM (3, 10) TO (3, 20);
+
+statement ok
+CREATE TABLE part_5 (
+	LIKE list_parted2
+) PARTITION BY LIST (b);
+
+statement ok
+CREATE TABLE part_5_a PARTITION OF part_5 FOR VALUES IN ('a');
+
+statement ok
+INSERT INTO part_5_a (a, b) VALUES (6, 'a');
+
+statement ok
+ALTER TABLE list_parted2 ATTACH PARTITION part_5 FOR VALUES IN (5);
+
+statement ok
+DELETE FROM part_5_a WHERE a NOT IN (3);
+
+statement ok
+ALTER TABLE part_5 ADD CONSTRAINT check_a CHECK (a IS NOT NULL AND a = 5);
+
+statement ok
+ALTER TABLE list_parted2 ATTACH PARTITION part_5 FOR VALUES IN (5);
+
+statement ok
+ALTER TABLE list_parted2 DETACH PARTITION part_5;
+
+statement ok
+ALTER TABLE part_5 DROP CONSTRAINT check_a;
+
+statement ok
+ALTER TABLE part_5 ADD CONSTRAINT check_a CHECK (a IN (5)), ALTER a SET NOT NULL;
+
+statement ok
+ALTER TABLE list_parted2 ATTACH PARTITION part_5 FOR VALUES IN (5);
+
+statement ok
+CREATE TABLE part_6 (
+	c int,
+	LIKE list_parted2,
+	CONSTRAINT check_a CHECK (a IS NOT NULL AND a = 6)
+);
+
+statement ok
+ALTER TABLE part_6 DROP c;
+
+statement ok
+ALTER TABLE list_parted2 ATTACH PARTITION part_6 FOR VALUES IN (6);
+
+statement ok
+CREATE TABLE part_7 (
+	LIKE list_parted2,
+	CONSTRAINT check_a CHECK (a IS NOT NULL AND a = 7)
+) PARTITION BY LIST (b);
+
+statement ok
+CREATE TABLE part_7_a_null (
+	c int,
+	d int,
+	e int,
+	LIKE list_parted2,  -- 'a' will have attnum = 4
+	CONSTRAINT check_b CHECK (b IS NULL OR b = 'a'),
+	CONSTRAINT check_a CHECK (a IS NOT NULL AND a = 7)
+);
+
+statement ok
+ALTER TABLE part_7_a_null DROP c, DROP d, DROP e;
+
+statement ok
+ALTER TABLE part_7 ATTACH PARTITION part_7_a_null FOR VALUES IN ('a', null);
+
+statement error
+ALTER TABLE list_parted2 ATTACH PARTITION part_7 FOR VALUES IN (7);
+
+statement ok
+ALTER TABLE list_parted2 DETACH PARTITION part_7;
+
+statement ok
+ALTER TABLE part_7 DROP CONSTRAINT check_a; -- thusly, scan won't be skipped
+INSERT INTO part_7 (a, b) VALUES (8, null), (9, 'a');
+
+statement ok
+SELECT tableoid::regclass, a, b FROM part_7 order by a;
+
+statement error
+ALTER TABLE list_parted2 ATTACH PARTITION part_7 FOR VALUES IN (7);
+
+statement ok
+ALTER TABLE part_5 DROP CONSTRAINT check_a;
+
+statement ok
+CREATE TABLE part5_def PARTITION OF part_5 DEFAULT PARTITION BY LIST(a);
+
+statement ok
+CREATE TABLE part5_def_p1 PARTITION OF part5_def FOR VALUES IN (5);
+
+statement ok
+INSERT INTO part5_def_p1 VALUES (5, 'y');
+
+statement ok
+CREATE TABLE part5_p1 (LIKE part_5);
+
+statement ok
+ALTER TABLE part_5 ATTACH PARTITION part5_p1 FOR VALUES IN ('y');
+
+statement ok
+DELETE FROM part5_def_p1 WHERE b = 'y';
+
+statement ok
+ALTER TABLE part_5 ATTACH PARTITION part5_p1 FOR VALUES IN ('y');
+
+statement ok
+ALTER TABLE list_parted2 ATTACH PARTITION part_2 FOR VALUES IN (2);
+
+statement error
+ALTER TABLE part_5 ATTACH PARTITION list_parted2 FOR VALUES IN ('b');
+
+statement ok
+ALTER TABLE list_parted2 ATTACH PARTITION list_parted2 FOR VALUES IN (0);
+
+statement ok
+CREATE TABLE quuux (a int, b text) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE quuux_default PARTITION OF quuux DEFAULT PARTITION BY LIST (b);
+
+statement ok
+CREATE TABLE quuux_default1 PARTITION OF quuux_default (
+	CONSTRAINT check_1 CHECK (a IS NOT NULL AND a = 1)
+) FOR VALUES IN ('b');
+
+statement ok
+CREATE TABLE quuux1 (a int, b text);
+
+statement ok
+ALTER TABLE quuux ATTACH PARTITION quuux1 FOR VALUES IN (1); -- validate!
+CREATE TABLE quuux2 (a int, b text);
+
+statement ok
+ALTER TABLE quuux ATTACH PARTITION quuux2 FOR VALUES IN (2); -- skip validation
+DROP TABLE quuux1, quuux2;
+
+statement ok
+CREATE TABLE quuux1 PARTITION OF quuux FOR VALUES IN (1);
+
+statement ok
+CREATE TABLE quuux2 PARTITION OF quuux FOR VALUES IN (2);
+
+statement ok
+DROP TABLE quuux;
+
+statement ok
+CREATE TABLE hash_parted (
+	a int,
+	b int
+) PARTITION BY HASH (a part_test_int4_ops);
+
+statement ok
+CREATE TABLE hpart_1 PARTITION OF hash_parted FOR VALUES WITH (MODULUS 4, REMAINDER 0);
+
+statement ok
+CREATE TABLE fail_part (LIKE hpart_1);
+
+statement ok
+ALTER TABLE hash_parted ATTACH PARTITION fail_part FOR VALUES WITH (MODULUS 8, REMAINDER 4);
+
+statement error
+ALTER TABLE hash_parted ATTACH PARTITION fail_part FOR VALUES WITH (MODULUS 8, REMAINDER 0);
+
+statement ok
+DROP TABLE fail_part;
+
+statement ok
+CREATE TABLE hpart_2 (LIKE hash_parted);
+
+statement ok
+INSERT INTO hpart_2 VALUES (3, 0);
+
+statement ok
+ALTER TABLE hash_parted ATTACH PARTITION hpart_2 FOR VALUES WITH (MODULUS 4, REMAINDER 1);
+
+statement ok
+DELETE FROM hpart_2;
+
+statement ok
+ALTER TABLE hash_parted ATTACH PARTITION hpart_2 FOR VALUES WITH (MODULUS 4, REMAINDER 1);
+
+statement ok
+CREATE TABLE hpart_5 (
+	LIKE hash_parted
+) PARTITION BY LIST (b);
+
+statement ok
+CREATE TABLE hpart_5_a PARTITION OF hpart_5 FOR VALUES IN ('1', '2', '3');
+
+statement ok
+INSERT INTO hpart_5_a (a, b) VALUES (7, 1);
+
+statement ok
+ALTER TABLE hash_parted ATTACH PARTITION hpart_5 FOR VALUES WITH (MODULUS 4, REMAINDER 2);
+
+statement ok
+DELETE FROM hpart_5_a;
+
+statement ok
+ALTER TABLE hash_parted ATTACH PARTITION hpart_5 FOR VALUES WITH (MODULUS 4, REMAINDER 2);
+
+statement ok
+CREATE TABLE fail_part(LIKE hash_parted);
+
+statement ok
+ALTER TABLE hash_parted ATTACH PARTITION fail_part FOR VALUES WITH (MODULUS 0, REMAINDER 1);
+
+statement error
+ALTER TABLE hash_parted ATTACH PARTITION fail_part FOR VALUES WITH (MODULUS 8, REMAINDER 8);
+
+statement error
+ALTER TABLE hash_parted ATTACH PARTITION fail_part FOR VALUES WITH (MODULUS 3, REMAINDER 2);
+
+statement ok
+DROP TABLE fail_part;
+
+statement ok
+CREATE TABLE regular_table (a int);
+
+statement ok
+ALTER TABLE regular_table DETACH PARTITION any_name;
+
+statement ok
+DROP TABLE regular_table;
+
+statement ok
+ALTER TABLE list_parted2 DETACH PARTITION part_4;
+
+statement error
+ALTER TABLE hash_parted DETACH PARTITION hpart_4;
+
+statement ok
+CREATE TABLE not_a_part (a int);
+
+statement ok
+ALTER TABLE list_parted2 DETACH PARTITION not_a_part;
+
+statement error
+ALTER TABLE list_parted2 DETACH PARTITION part_1;
+
+statement error
+ALTER TABLE hash_parted DETACH PARTITION not_a_part;
+
+statement ok
+DROP TABLE not_a_part;
+
+statement ok
+ALTER TABLE list_parted2 DETACH PARTITION part_3_4;
+
+statement ok
+SELECT attinhcount, attislocal FROM pg_attribute WHERE attrelid = 'part_3_4'::regclass AND attnum > 0;
+
+query TT rowsort
+SELECT coninhcount, conislocal FROM pg_constraint WHERE conrelid = 'part_3_4'::regclass AND conname = 'check_a';
+----
+0	t
+
+statement ok
+DROP TABLE part_3_4;
+
+statement ok
+CREATE TABLE range_parted2 (
+    a int
+) PARTITION BY RANGE(a);
+
+statement ok
+CREATE TABLE part_rp PARTITION OF range_parted2 FOR VALUES FROM (0) to (100);
+
+statement ok
+ALTER TABLE range_parted2 DETACH PARTITION part_rp;
+
+statement ok
+DROP TABLE range_parted2;
+
+statement ok
+SELECT * from part_rp;
+
+statement ok
+DROP TABLE part_rp;
+
+statement ok
+CREATE TABLE range_parted2 (
+	a int
+) PARTITION BY RANGE(a);
+
+statement ok
+CREATE TABLE part_rp PARTITION OF range_parted2 FOR VALUES FROM (0) to (100);
+
+statement ok
+ALTER TABLE range_parted2 DETACH PARTITION part_rp CONCURRENTLY;
+
+statement ok
+CREATE TABLE part_rpd PARTITION OF range_parted2 DEFAULT;
+
+statement ok
+ALTER TABLE range_parted2 DETACH PARTITION part_rp CONCURRENTLY;
+
+statement error
+ALTER TABLE range_parted2 DETACH PARTITION part_rpd CONCURRENTLY;
+
+statement ok
+DROP TABLE part_rpd;
+
+statement ok
+ALTER TABLE range_parted2 DETACH PARTITION part_rp CONCURRENTLY;
+
+statement ok
+\d+ range_parted2
+\d part_rp
+CREATE TABLE part_rp100 PARTITION OF range_parted2 (CHECK (a>=123 AND a<133 AND a IS NOT NULL)) FOR VALUES FROM (100) to (200);
+
+statement ok
+ALTER TABLE range_parted2 DETACH PARTITION part_rp100 CONCURRENTLY;
+
+statement ok
+\d part_rp100
+DROP TABLE range_parted2;
+
+statement ok
+CREATE TABLE hash_parted2 (a int) PARTITION BY HASH(a);
+
+statement ok
+CREATE TABLE part_hp PARTITION OF hash_parted2 FOR VALUES WITH (MODULUS 2, REMAINDER 0);
+
+statement ok
+ALTER TABLE hash_parted2 DETACH PARTITION part_hp CONCURRENTLY;
+
+statement ok
+DROP TABLE hash_parted2;
+
+statement ok
+INSERT INTO part_hp VALUES (1);
+
+statement ok
+DROP TABLE part_hp;
+
+statement ok
+ALTER TABLE ONLY list_parted2 ADD COLUMN c int;
+
+statement error
+ALTER TABLE ONLY list_parted2 DROP COLUMN b;
+
+statement ok
+ALTER TABLE part_2 ADD COLUMN c text;
+
+statement error
+ALTER TABLE part_2 DROP COLUMN b;
+
+statement error
+ALTER TABLE part_2 RENAME COLUMN b to c;
+
+statement error
+ALTER TABLE part_2 ALTER COLUMN b TYPE text;
+
+statement error
+ALTER TABLE ONLY list_parted2 ALTER b SET NOT NULL;
+
+statement ok
+ALTER TABLE ONLY list_parted2 ADD CONSTRAINT check_b CHECK (b <> 'zz');
+
+statement ok
+ALTER TABLE list_parted2 ALTER b SET NOT NULL;
+
+statement ok
+ALTER TABLE ONLY list_parted2 ALTER b DROP NOT NULL;
+
+statement ok
+ALTER TABLE list_parted2 ADD CONSTRAINT check_b CHECK (b <> 'zz');
+
+statement ok
+ALTER TABLE ONLY list_parted2 DROP CONSTRAINT check_b;
+
+statement ok
+CREATE TABLE parted_no_parts (a int) PARTITION BY LIST (a);
+
+statement ok
+ALTER TABLE ONLY parted_no_parts ALTER a SET NOT NULL;
+
+statement ok
+ALTER TABLE ONLY parted_no_parts ADD CONSTRAINT check_a CHECK (a > 0);
+
+statement ok
+ALTER TABLE ONLY parted_no_parts ALTER a DROP NOT NULL;
+
+statement ok
+ALTER TABLE ONLY parted_no_parts DROP CONSTRAINT check_a;
+
+statement ok
+DROP TABLE parted_no_parts;
+
+statement ok
+ALTER TABLE list_parted2 ALTER b SET NOT NULL, ADD CONSTRAINT check_a2 CHECK (a > 0);
+
+statement ok
+ALTER TABLE part_2 ALTER b DROP NOT NULL;
+
+statement error
+ALTER TABLE part_2 DROP CONSTRAINT check_a2;
+
+statement error
+ALTER TABLE list_parted2 add constraint check_b2 check (b <> 'zz') NO INHERIT;
+
+statement error
+CREATE TABLE inh_test () INHERITS (part_2);
+
+statement ok
+CREATE TABLE inh_test (LIKE part_2);
+
+statement ok
+ALTER TABLE inh_test INHERIT part_2;
+
+statement error
+ALTER TABLE part_2 INHERIT inh_test;
+
+statement error
+ALTER TABLE list_parted2 DROP COLUMN b;
+
+statement error
+ALTER TABLE list_parted2 ALTER COLUMN b TYPE text;
+
+statement ok
+ALTER TABLE list_parted DROP COLUMN b;
+
+statement ok
+SELECT * FROM list_parted;
+
+statement ok
+DROP TABLE list_parted, list_parted2, range_parted;
+
+statement ok
+DROP TABLE fail_def_part;
+
+statement ok
+DROP TABLE hash_parted;
+
+statement ok
+create table p (a int, b int) partition by range (a, b);
+
+statement ok
+create table p1 (b int, a int not null) partition by range (b);
+
+statement ok
+create table p11 (like p1);
+
+statement ok
+alter table p11 drop a;
+
+statement ok
+alter table p11 add a int;
+
+statement ok
+alter table p11 drop a;
+
+statement ok
+alter table p11 add a int not null;
+
+statement ok
+select attrelid::regclass, attname, attnum
+from pg_attribute
+where attname = 'a'
+ and (attrelid = 'p'::regclass
+   or attrelid = 'p1'::regclass
+   or attrelid = 'p11'::regclass)
+order by attrelid::regclass::text;
+
+statement ok
+alter table p1 attach partition p11 for values from (2) to (5);
+
+statement ok
+insert into p1 (a, b) values (2, 3);
+
+statement ok
+alter table p attach partition p1 for values from (1, 2) to (1, 10);
+
+statement ok
+drop table p;
+
+statement ok
+drop table p1;
+
+statement ok
+create table parted_validate_test (a int) partition by list (a);
+
+statement ok
+create table parted_validate_test_1 partition of parted_validate_test for values in (0, 1);
+
+statement ok
+alter table parted_validate_test add constraint parted_validate_test_chka check (a > 0) not valid;
+
+statement ok
+alter table parted_validate_test validate constraint parted_validate_test_chka;
+
+statement ok
+drop table parted_validate_test;
+
+statement ok
+CREATE TABLE attmp(i integer);
+
+statement ok
+INSERT INTO attmp VALUES (1);
+
+statement ok
+ALTER TABLE attmp ALTER COLUMN i SET (n_distinct = 1, n_distinct_inherited = 2);
+
+statement ok
+ALTER TABLE attmp ALTER COLUMN i RESET (n_distinct_inherited);
+
+statement ok
+DROP TABLE attmp;
+
+statement ok
+DROP USER regress_alter_table_user1;
+
+statement ok
+create table defpart_attach_test (a int) partition by list (a);
+
+statement ok
+create table defpart_attach_test1 partition of defpart_attach_test for values in (1);
+
+statement ok
+create table defpart_attach_test_d (b int, a int);
+
+statement ok
+alter table defpart_attach_test_d drop b;
+
+statement ok
+insert into defpart_attach_test_d values (1), (2);
+
+statement ok
+alter table defpart_attach_test attach partition defpart_attach_test_d default;
+
+statement ok
+delete from defpart_attach_test_d where a = 1;
+
+statement ok
+alter table defpart_attach_test_d add check (a > 1);
+
+statement ok
+alter table defpart_attach_test attach partition defpart_attach_test_d default;
+
+statement ok
+create table defpart_attach_test_2 (like defpart_attach_test_d);
+
+statement ok
+alter table defpart_attach_test attach partition defpart_attach_test_2 for values in (2);
+
+statement ok
+drop table defpart_attach_test;
+
+statement ok
+create table perm_part_parent (a int) partition by list (a);
+
+statement ok
+create temp table temp_part_parent (a int) partition by list (a);
+
+statement ok
+create table perm_part_child (a int);
+
+statement ok
+create temp table temp_part_child (a int);
+
+statement ok
+alter table temp_part_parent attach partition perm_part_child default; -- error
+alter table perm_part_parent attach partition temp_part_child default; -- error
+alter table temp_part_parent attach partition temp_part_child default; -- ok
+drop table perm_part_parent cascade;
+
+statement ok
+drop table temp_part_parent cascade;
+
+statement ok
+create table tab_part_attach (a int) partition by list (a);
+
+statement ok
+create or replace function func_part_attach() returns trigger
+  language plpgsql as $$
+  begin
+    execute 'create table tab_part_attach_1 (a int)';
+
+statement ok
+execute 'alter table tab_part_attach attach partition tab_part_attach_1 for values in (1)';
+
+statement ok
+return null;
+
+statement ok
+end $$;
+
+statement ok
+create trigger trig_part_attach before insert on tab_part_attach
+  for each statement execute procedure func_part_attach();
+
+statement ok
+insert into tab_part_attach values (1);
+
+statement ok
+drop table tab_part_attach;
+
+statement ok
+as $$ select case when $1 = $2 then 0 when $1 > $2 then 1 else -1 end; $$;
+
+statement ok
+operator 1 < (int4, int4), operator 2 <= (int4, int4),
+    operator 3 = (int4, int4), operator 4 >= (int4, int4),
+    operator 5 > (int4, int4), function 1 at_test_sql_partop(int4, int4);
+
+statement ok
+create table at_test_sql_partop (a int) partition by range (a at_test_sql_partop);
+
+statement ok
+create table at_test_sql_partop_1 (a int);
+
+statement ok
+alter table at_test_sql_partop attach partition at_test_sql_partop_1 for values from (0) to (10);
+
+statement ok
+drop table at_test_sql_partop;
+
+statement ok
+/* Test case for bug #16242 */
+create table bar1 (a integer, b integer not null default 1)
+  partition by range (a);
+
+statement ok
+create table bar2 (a integer);
+
+statement ok
+insert into bar2 values (1);
+
+statement ok
+alter table bar2 add column b integer not null default 1;
+
+statement ok
+alter table bar1 attach partition bar2 default;
+
+statement ok
+select * from bar1;
+
+statement ok
+returns trigger language plpgsql
+as $$
+  declare
+    r record;
+
+statement ok
+begin
+    for r in select * from old loop
+      raise info 'a=%, b=%', r.a, r.b;
+
+statement ok
+end loop;
+
+statement ok
+return NULL;
+
+statement ok
+$$;
+
+statement ok
+create trigger xtrig
+  after update on bar1
+  referencing old table as old
+  for each statement execute procedure xtrig();
+
+statement ok
+update bar1 set a = a + 1;
+
+statement ok
+/* End test case for bug #16242 */
+/* Test case for bug #17409 */
+create table attbl (p1 int constraint pk_attbl primary key);
+
+statement ok
+create table atref (c1 int references attbl(p1));
+
+statement ok
+alter table attbl alter column p1 set data type bigint;
+
+statement ok
+alter table atref alter column c1 set data type bigint;
+
+statement ok
+drop table attbl, atref;
+
+statement ok
+create table attbl (p1 int constraint pk_attbl primary key);
+
+statement ok
+alter table attbl replica identity using index pk_attbl;
+
+statement ok
+create table atref (c1 int references attbl(p1));
+
+statement ok
+alter table attbl alter column p1 set data type bigint;
+
+statement ok
+alter table atref alter column c1 set data type bigint;
+
+statement ok
+drop table attbl, atref;
+
+statement ok
+/* End test case for bug #17409 */
+/* Test case for bug #18970 */
+create table attbl(a int);
+
+statement ok
+create table atref(b attbl check ((b).a is not null));
+
+statement ok
+alter table attbl alter column a type numeric;  -- someday this should work
+alter table atref drop constraint atref_b_check;
+
+statement ok
+create statistics atref_stat on ((b).a is not null) from atref;
+
+statement ok
+alter table attbl alter column a type numeric;  -- someday this should work
+drop statistics atref_stat;
+
+statement ok
+create index atref_idx on atref (((b).a));
+
+statement ok
+alter table attbl alter column a type numeric;  -- someday this should work
+drop table attbl, atref;
+
+statement ok
+/* End test case for bug #18970 */
+create table alttype_cluster (a int);
+
+statement ok
+alter table alttype_cluster add primary key (a);
+
+statement ok
+create index alttype_cluster_ind on alttype_cluster (a);
+
+statement ok
+alter table alttype_cluster cluster on alttype_cluster_ind;
+
+statement ok
+select indexrelid::regclass, indisclustered from pg_index
+  where indrelid = 'alttype_cluster'::regclass
+  order by indexrelid::regclass::text;
+
+statement ok
+alter table alttype_cluster alter a type bigint;
+
+statement ok
+select indexrelid::regclass, indisclustered from pg_index
+  where indrelid = 'alttype_cluster'::regclass
+  order by indexrelid::regclass::text;
+
+statement ok
+alter table alttype_cluster cluster on alttype_cluster_pkey;
+
+statement ok
+select indexrelid::regclass, indisclustered from pg_index
+  where indrelid = 'alttype_cluster'::regclass
+  order by indexrelid::regclass::text;
+
+statement ok
+alter table alttype_cluster alter a type int;
+
+statement ok
+select indexrelid::regclass, indisclustered from pg_index
+  where indrelid = 'alttype_cluster'::regclass
+  order by indexrelid::regclass::text;
+
+statement ok
+drop table alttype_cluster;
+
+statement ok
+create table target_parted (a int, b int) partition by list (a);
+
+statement ok
+create table attach_parted (a int, b int) partition by list (b);
+
+statement ok
+create table attach_parted_part1 partition of attach_parted for values in (1);
+
+statement ok
+insert into attach_parted_part1 values (1, 1);
+
+statement ok
+alter table target_parted attach partition attach_parted for values in (1);
+
+statement ok
+insert into attach_parted_part1 values (2, 1);
+
+statement ok
+alter table target_parted detach partition attach_parted;
+
+statement ok
+insert into attach_parted_part1 values (2, 1);
+
+statement ok
+create schema alter1;
+
+statement ok
+create schema alter2;
+
+statement ok
+create table alter1.t1 (a int);
+
+statement ok
+reset client_min_messages;
+
+statement ok
+alter table alter1.t1 set schema alter2;
+
+statement ok
+\d+ alter2.t1
+drop schema alter1 cascade;
+
+statement ok
+drop schema alter2 cascade;

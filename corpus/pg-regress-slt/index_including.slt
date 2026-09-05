@@ -1,0 +1,479 @@
+# Converted from PostgreSQL regress: index_including.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+/*
+ * 1.test CREATE INDEX
+ *
+ * Deliberately avoid dropping objects in this section, to get some pg_dump
+ * coverage.
+ */
+CREATE TABLE tbl_include_reg (c1 int, c2 int, c3 int, c4 box);
+
+statement ok
+INSERT INTO tbl_include_reg SELECT x, 2*x, 3*x, box('4,4,4,4') FROM generate_series(1,10) AS x;
+
+statement ok
+CREATE INDEX tbl_include_reg_idx ON tbl_include_reg (c1, c2) INCLUDE (c3, c4);
+
+statement ok
+CREATE INDEX ON tbl_include_reg (c1, c2) INCLUDE (c1, c3);
+
+statement ok
+SELECT pg_get_indexdef(i.indexrelid)
+FROM pg_index i JOIN pg_class c ON i.indexrelid = c.oid
+WHERE i.indrelid = 'tbl_include_reg'::regclass ORDER BY c.relname;
+
+statement ok
+\d tbl_include_reg_idx
+CREATE TABLE tbl_include_unique1 (c1 int, c2 int, c3 int, c4 box);
+
+statement ok
+INSERT INTO tbl_include_unique1 SELECT x, 2*x, 3*x, box('4,4,4,4') FROM generate_series(1,10) AS x;
+
+statement ok
+CREATE UNIQUE INDEX tbl_include_unique1_idx_unique ON tbl_include_unique1 using btree (c1, c2) INCLUDE (c3, c4);
+
+statement ok
+ALTER TABLE tbl_include_unique1 add UNIQUE USING INDEX tbl_include_unique1_idx_unique;
+
+statement ok
+ALTER TABLE tbl_include_unique1 add UNIQUE (c1, c2) INCLUDE (c3, c4);
+
+statement ok
+SELECT pg_get_indexdef(i.indexrelid)
+FROM pg_index i JOIN pg_class c ON i.indexrelid = c.oid
+WHERE i.indrelid = 'tbl_include_unique1'::regclass ORDER BY c.relname;
+
+statement ok
+CREATE TABLE tbl_include_unique2 (c1 int, c2 int, c3 int, c4 box);
+
+statement ok
+INSERT INTO tbl_include_unique2 SELECT 1, 2, 3*x, box('4,4,4,4') FROM generate_series(1,10) AS x;
+
+statement ok
+CREATE UNIQUE INDEX tbl_include_unique2_idx_unique ON tbl_include_unique2 using btree (c1, c2) INCLUDE (c3, c4);
+
+statement ok
+ALTER TABLE tbl_include_unique2 add UNIQUE (c1, c2) INCLUDE (c3, c4);
+
+statement ok
+CREATE TABLE tbl_include_pk (c1 int, c2 int, c3 int, c4 box);
+
+statement ok
+INSERT INTO tbl_include_pk SELECT 1, 2*x, 3*x, box('4,4,4,4') FROM generate_series(1,10) AS x;
+
+statement ok
+ALTER TABLE tbl_include_pk add PRIMARY KEY (c1, c2) INCLUDE (c3, c4);
+
+statement ok
+SELECT pg_get_indexdef(i.indexrelid)
+FROM pg_index i JOIN pg_class c ON i.indexrelid = c.oid
+WHERE i.indrelid = 'tbl_include_pk'::regclass ORDER BY c.relname;
+
+statement ok
+CREATE TABLE tbl_include_box (c1 int, c2 int, c3 int, c4 box);
+
+statement ok
+INSERT INTO tbl_include_box SELECT 1, 2*x, 3*x, box('4,4,4,4') FROM generate_series(1,10) AS x;
+
+statement ok
+CREATE UNIQUE INDEX tbl_include_box_idx_unique ON tbl_include_box using btree (c1, c2) INCLUDE (c3, c4);
+
+statement ok
+ALTER TABLE tbl_include_box add PRIMARY KEY USING INDEX tbl_include_box_idx_unique;
+
+statement ok
+SELECT pg_get_indexdef(i.indexrelid)
+FROM pg_index i JOIN pg_class c ON i.indexrelid = c.oid
+WHERE i.indrelid = 'tbl_include_box'::regclass ORDER BY c.relname;
+
+statement ok
+CREATE TABLE tbl_include_box_pk (c1 int, c2 int, c3 int, c4 box);
+
+statement ok
+INSERT INTO tbl_include_box_pk SELECT 1, 2, 3*x, box('4,4,4,4') FROM generate_series(1,10) AS x;
+
+statement ok
+ALTER TABLE tbl_include_box_pk add PRIMARY KEY (c1, c2) INCLUDE (c3, c4);
+
+statement ok
+/*
+ * 2. Test CREATE TABLE with constraint
+ */
+CREATE TABLE tbl (c1 int,c2 int, c3 int, c4 box,
+				CONSTRAINT covering UNIQUE(c1,c2) INCLUDE(c3,c4));
+
+statement ok
+SELECT indexrelid::regclass, indnatts, indnkeyatts, indisunique, indisprimary, indkey, indclass FROM pg_index WHERE indrelid = 'tbl'::regclass::oid;
+
+query TTT rowsort
+SELECT pg_get_constraintdef(oid), conname, conkey FROM pg_constraint WHERE conrelid = 'tbl'::regclass::oid;
+----
+UNIQUE (c1, c2) INCLUDE (c3, c4)	covering	{1,2}
+
+statement error
+INSERT INTO tbl SELECT 1, 2, 3*x, box('4,4,4,4') FROM generate_series(1,10) AS x;
+
+statement ok
+DROP TABLE tbl;
+
+statement ok
+CREATE TABLE tbl (c1 int,c2 int, c3 int, c4 box,
+				CONSTRAINT covering PRIMARY KEY(c1,c2) INCLUDE(c3,c4));
+
+statement ok
+SELECT indexrelid::regclass, indnatts, indnkeyatts, indisunique, indisprimary, indkey, indclass FROM pg_index WHERE indrelid = 'tbl'::regclass::oid;
+
+query TTT rowsort
+SELECT pg_get_constraintdef(oid), conname, conkey FROM pg_constraint WHERE conrelid = 'tbl'::regclass::oid;
+----
+UNIQUE (c1, c2) INCLUDE (c3, c4)	covering	{1,2}
+
+statement error
+INSERT INTO tbl SELECT 1, 2, 3*x, box('4,4,4,4') FROM generate_series(1,10) AS x;
+
+statement ok
+INSERT INTO tbl SELECT 1, NULL, 3*x, box('4,4,4,4') FROM generate_series(1,10) AS x;
+
+statement ok
+INSERT INTO tbl SELECT x, 2*x, NULL, NULL FROM generate_series(1,300) AS x;
+
+statement ok
+explain (costs off)
+select * from tbl where (c1,c2,c3) < (2,5,1);
+
+query TTTT rowsort
+select * from tbl where (c1,c2,c3) < (2,5,1);
+----
+1	2		
+2	4		
+
+statement ok
+SET enable_seqscan = off;
+
+statement ok
+explain (costs off)
+select * from tbl where (c1,c2,c3) < (262,1,1) limit 1;
+
+query TTTT rowsort
+select * from tbl where (c1,c2,c3) < (262,1,1) limit 1;
+----
+1	2		
+
+statement ok
+DROP TABLE tbl;
+
+statement ok
+RESET enable_seqscan;
+
+statement ok
+CREATE TABLE tbl (c1 int,c2 int, c3 int, c4 box,
+				UNIQUE(c1,c2) INCLUDE(c3,c4));
+
+statement ok
+SELECT indexrelid::regclass, indnatts, indnkeyatts, indisunique, indisprimary, indkey, indclass FROM pg_index WHERE indrelid = 'tbl'::regclass::oid;
+
+query TTT rowsort
+SELECT pg_get_constraintdef(oid), conname, conkey FROM pg_constraint WHERE conrelid = 'tbl'::regclass::oid;
+----
+UNIQUE (c1, c2) INCLUDE (c3, c4)	covering	{1,2}
+
+statement error
+INSERT INTO tbl SELECT 1, 2, 3*x, box('4,4,4,4') FROM generate_series(1,10) AS x;
+
+statement ok
+DROP TABLE tbl;
+
+statement ok
+CREATE TABLE tbl (c1 int,c2 int, c3 int, c4 box,
+				PRIMARY KEY(c1,c2) INCLUDE(c3,c4));
+
+statement ok
+SELECT indexrelid::regclass, indnatts, indnkeyatts, indisunique, indisprimary, indkey, indclass FROM pg_index WHERE indrelid = 'tbl'::regclass::oid;
+
+query TTT rowsort
+SELECT pg_get_constraintdef(oid), conname, conkey FROM pg_constraint WHERE conrelid = 'tbl'::regclass::oid;
+----
+UNIQUE (c1, c2) INCLUDE (c3, c4)	covering	{1,2}
+
+statement error
+INSERT INTO tbl SELECT 1, 2, 3*x, box('4,4,4,4') FROM generate_series(1,10) AS x;
+
+statement ok
+INSERT INTO tbl SELECT 1, NULL, 3*x, box('4,4,4,4') FROM generate_series(1,10) AS x;
+
+statement ok
+INSERT INTO tbl SELECT x, 2*x, NULL, NULL FROM generate_series(1,10) AS x;
+
+statement ok
+DROP TABLE tbl;
+
+statement ok
+CREATE TABLE tbl (c1 int,c2 int, c3 int, c4 box,
+				EXCLUDE USING btree (c1 WITH =) INCLUDE(c3,c4));
+
+statement ok
+SELECT indexrelid::regclass, indnatts, indnkeyatts, indisunique, indisprimary, indkey, indclass FROM pg_index WHERE indrelid = 'tbl'::regclass::oid;
+
+query TTT rowsort
+SELECT pg_get_constraintdef(oid), conname, conkey FROM pg_constraint WHERE conrelid = 'tbl'::regclass::oid;
+----
+UNIQUE (c1, c2) INCLUDE (c3, c4)	covering	{1,2}
+
+statement error
+INSERT INTO tbl SELECT 1, 2, 3*x, box('4,4,4,4') FROM generate_series(1,10) AS x;
+
+statement ok
+INSERT INTO tbl SELECT x, 2*x, NULL, NULL FROM generate_series(1,10) AS x;
+
+statement ok
+DROP TABLE tbl;
+
+statement ok
+/*
+ * 3.0 Test ALTER TABLE DROP COLUMN.
+ * Any column deletion leads to index deletion.
+ */
+CREATE TABLE tbl (c1 int,c2 int, c3 int, c4 int);
+
+statement ok
+CREATE UNIQUE INDEX tbl_idx ON tbl using btree(c1, c2, c3, c4);
+
+statement ok
+SELECT indexdef FROM pg_indexes WHERE tablename = 'tbl' ORDER BY indexname;
+
+statement ok
+ALTER TABLE tbl DROP COLUMN c3;
+
+statement ok
+SELECT indexdef FROM pg_indexes WHERE tablename = 'tbl' ORDER BY indexname;
+
+statement ok
+DROP TABLE tbl;
+
+statement ok
+/*
+ * 3.1 Test ALTER TABLE DROP COLUMN.
+ * Included column deletion leads to the index deletion,
+ * AS well AS key columns deletion. It's explained in documentation.
+ */
+CREATE TABLE tbl (c1 int,c2 int, c3 int, c4 box);
+
+statement ok
+CREATE UNIQUE INDEX tbl_idx ON tbl using btree(c1, c2) INCLUDE(c3,c4);
+
+statement ok
+SELECT indexdef FROM pg_indexes WHERE tablename = 'tbl' ORDER BY indexname;
+
+statement ok
+ALTER TABLE tbl DROP COLUMN c3;
+
+statement ok
+SELECT indexdef FROM pg_indexes WHERE tablename = 'tbl' ORDER BY indexname;
+
+statement ok
+DROP TABLE tbl;
+
+statement ok
+/*
+ * 3.2 Test ALTER TABLE DROP COLUMN.
+ * Included column deletion leads to the index deletion.
+ * AS well AS key columns deletion. It's explained in documentation.
+ */
+CREATE TABLE tbl (c1 int,c2 int, c3 int, c4 box, UNIQUE(c1, c2) INCLUDE(c3,c4));
+
+statement ok
+SELECT indexdef FROM pg_indexes WHERE tablename = 'tbl' ORDER BY indexname;
+
+statement ok
+ALTER TABLE tbl DROP COLUMN c3;
+
+statement ok
+SELECT indexdef FROM pg_indexes WHERE tablename = 'tbl' ORDER BY indexname;
+
+statement ok
+ALTER TABLE tbl DROP COLUMN c1;
+
+statement ok
+SELECT indexdef FROM pg_indexes WHERE tablename = 'tbl' ORDER BY indexname;
+
+statement ok
+DROP TABLE tbl;
+
+statement ok
+/*
+ * 3.3 Test ALTER TABLE SET STATISTICS
+ */
+CREATE TABLE tbl (c1 int, c2 int);
+
+statement ok
+CREATE INDEX tbl_idx ON tbl (c1, (c1+0)) INCLUDE (c2);
+
+statement ok
+ALTER INDEX tbl_idx ALTER COLUMN 1 SET STATISTICS 1000;
+
+statement ok
+ALTER INDEX tbl_idx ALTER COLUMN 2 SET STATISTICS 1000;
+
+statement ok
+ALTER INDEX tbl_idx ALTER COLUMN 3 SET STATISTICS 1000;
+
+statement error
+ALTER INDEX tbl_idx ALTER COLUMN 4 SET STATISTICS 1000;
+
+statement ok
+DROP TABLE tbl;
+
+statement ok
+/*
+ * 4. CREATE INDEX CONCURRENTLY
+ */
+CREATE TABLE tbl (c1 int,c2 int, c3 int, c4 box, UNIQUE(c1, c2) INCLUDE(c3,c4));
+
+statement ok
+INSERT INTO tbl SELECT x, 2*x, 3*x, box('4,4,4,4') FROM generate_series(1,1000) AS x;
+
+statement ok
+CREATE UNIQUE INDEX CONCURRENTLY on tbl (c1, c2) INCLUDE (c3, c4);
+
+statement ok
+SELECT indexdef FROM pg_indexes WHERE tablename = 'tbl' ORDER BY indexname;
+
+statement ok
+DROP TABLE tbl;
+
+statement ok
+/*
+ * 5. REINDEX
+ */
+CREATE TABLE tbl (c1 int,c2 int, c3 int, c4 box, UNIQUE(c1, c2) INCLUDE(c3,c4));
+
+statement ok
+SELECT indexdef FROM pg_indexes WHERE tablename = 'tbl' ORDER BY indexname;
+
+statement ok
+ALTER TABLE tbl DROP COLUMN c3;
+
+statement ok
+SELECT indexdef FROM pg_indexes WHERE tablename = 'tbl' ORDER BY indexname;
+
+statement ok
+SELECT indexdef FROM pg_indexes WHERE tablename = 'tbl' ORDER BY indexname;
+
+statement ok
+ALTER TABLE tbl DROP COLUMN c1;
+
+statement ok
+SELECT indexdef FROM pg_indexes WHERE tablename = 'tbl' ORDER BY indexname;
+
+statement ok
+DROP TABLE tbl;
+
+statement ok
+/*
+ * 7. Check various AMs. All but btree, gist and spgist must fail.
+ */
+CREATE TABLE tbl (c1 int,c2 int, c3 box, c4 box);
+
+statement ok
+CREATE INDEX on tbl USING brin(c1, c2) INCLUDE (c3, c4);
+
+statement ok
+CREATE INDEX on tbl USING gist(c3) INCLUDE (c1, c4);
+
+statement ok
+CREATE INDEX on tbl USING spgist(c3) INCLUDE (c4);
+
+statement ok
+CREATE INDEX on tbl USING gin(c1, c2) INCLUDE (c3, c4);
+
+statement error
+CREATE INDEX on tbl USING hash(c1, c2) INCLUDE (c3, c4);
+
+statement ok
+CREATE INDEX on tbl USING rtree(c3) INCLUDE (c1, c4);
+
+statement ok
+CREATE INDEX on tbl USING btree(c1, c2) INCLUDE (c3, c4);
+
+statement ok
+DROP TABLE tbl;
+
+statement ok
+/*
+ * 8. Update, delete values in indexed table.
+ */
+CREATE TABLE tbl (c1 int, c2 int, c3 int, c4 box);
+
+statement ok
+INSERT INTO tbl SELECT x, 2*x, 3*x, box('4,4,4,4') FROM generate_series(1,10) AS x;
+
+statement ok
+CREATE UNIQUE INDEX tbl_idx_unique ON tbl using btree(c1, c2) INCLUDE (c3,c4);
+
+statement ok
+UPDATE tbl SET c1 = 100 WHERE c1 = 2;
+
+statement ok
+UPDATE tbl SET c1 = 1 WHERE c1 = 3;
+
+statement ok
+UPDATE tbl SET c2 = 2 WHERE c1 = 1;
+
+statement ok
+UPDATE tbl SET c3 = 1;
+
+statement ok
+DELETE FROM tbl WHERE c1 = 5 OR c3 = 12;
+
+statement ok
+DROP TABLE tbl;
+
+statement ok
+/*
+ * 9. Alter column type.
+ */
+CREATE TABLE tbl (c1 int,c2 int, c3 int, c4 box, UNIQUE(c1, c2) INCLUDE(c3,c4));
+
+statement ok
+INSERT INTO tbl SELECT x, 2*x, 3*x, box('4,4,4,4') FROM generate_series(1,10) AS x;
+
+statement ok
+ALTER TABLE tbl ALTER c1 TYPE bigint;
+
+statement ok
+ALTER TABLE tbl ALTER c3 TYPE bigint;
+
+statement ok
+\d tbl
+DROP TABLE tbl;
+
+statement ok
+/*
+ * 10. Test coverage for names stored as cstrings in indexes
+ */
+CREATE TABLE nametbl (c1 int, c2 name, c3 float);
+
+statement ok
+CREATE INDEX nametbl_c1_c2_idx ON nametbl (c2, c1) INCLUDE (c3);
+
+statement ok
+INSERT INTO nametbl VALUES(1, 'two', 3.0);
+
+statement ok
+SET enable_seqscan = 0;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT c2, c1, c3 FROM nametbl WHERE c2 = 'two' AND c1 = 1;
+
+query TTT rowsort
+SELECT c2, c1, c3 FROM nametbl WHERE c2 = 'two' AND c1 = 1;
+----
+two	1	3
+
+statement ok
+RESET enable_seqscan;
+
+statement ok
+DROP TABLE nametbl;

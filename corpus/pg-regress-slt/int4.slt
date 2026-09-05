@@ -1,0 +1,496 @@
+# Converted from PostgreSQL regress: int4.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement error
+INSERT INTO INT4_TBL(f1) VALUES ('34.5');
+
+statement error
+INSERT INTO INT4_TBL(f1) VALUES ('1000000000000');
+
+statement error
+INSERT INTO INT4_TBL(f1) VALUES ('asdf');
+
+statement error
+INSERT INTO INT4_TBL(f1) VALUES ('     ');
+
+statement error
+INSERT INTO INT4_TBL(f1) VALUES ('   asdf   ');
+
+statement error
+INSERT INTO INT4_TBL(f1) VALUES ('- 1234');
+
+statement error
+INSERT INTO INT4_TBL(f1) VALUES ('123       5');
+
+statement error
+INSERT INTO INT4_TBL(f1) VALUES ('');
+
+query T rowsort
+SELECT * FROM INT4_TBL;
+----
+0
+123456
+-123456
+2147483647
+-2147483647
+
+query T rowsort
+SELECT pg_input_is_valid('34', 'int4');
+----
+t
+
+query T rowsort
+SELECT pg_input_is_valid('asdf', 'int4');
+----
+f
+
+query T rowsort
+SELECT pg_input_is_valid('1000000000000', 'int4');
+----
+f
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('1000000000000', 'int4');
+----
+value "1000000000000" is out of range for type integer			22003
+
+query T rowsort
+SELECT i.* FROM INT4_TBL i WHERE i.f1 <> int2 '0';
+----
+123456
+-123456
+2147483647
+-2147483647
+
+query T rowsort
+SELECT i.* FROM INT4_TBL i WHERE i.f1 <> int4 '0';
+----
+123456
+-123456
+2147483647
+-2147483647
+
+query T rowsort
+SELECT i.* FROM INT4_TBL i WHERE i.f1 = int2 '0';
+----
+0
+
+query T rowsort
+SELECT i.* FROM INT4_TBL i WHERE i.f1 = int4 '0';
+----
+0
+
+query T rowsort
+SELECT i.* FROM INT4_TBL i WHERE i.f1 < int2 '0';
+----
+-123456
+-2147483647
+
+query T rowsort
+SELECT i.* FROM INT4_TBL i WHERE i.f1 < int4 '0';
+----
+-123456
+-2147483647
+
+query T rowsort
+SELECT i.* FROM INT4_TBL i WHERE i.f1 <= int2 '0';
+----
+0
+-123456
+-2147483647
+
+query T rowsort
+SELECT i.* FROM INT4_TBL i WHERE i.f1 <= int4 '0';
+----
+0
+-123456
+-2147483647
+
+query T rowsort
+SELECT i.* FROM INT4_TBL i WHERE i.f1 > int2 '0';
+----
+123456
+2147483647
+
+query T rowsort
+SELECT i.* FROM INT4_TBL i WHERE i.f1 > int4 '0';
+----
+123456
+2147483647
+
+query T rowsort
+SELECT i.* FROM INT4_TBL i WHERE i.f1 >= int2 '0';
+----
+0
+123456
+2147483647
+
+query T rowsort
+SELECT i.* FROM INT4_TBL i WHERE i.f1 >= int4 '0';
+----
+0
+123456
+2147483647
+
+query T rowsort
+SELECT i.* FROM INT4_TBL i WHERE (i.f1 % int2 '2') = int2 '1';
+----
+2147483647
+
+query T rowsort
+SELECT i.* FROM INT4_TBL i WHERE (i.f1 % int4 '2') = int2 '0';
+----
+0
+123456
+-123456
+
+statement error
+SELECT i.f1, i.f1 * int2 '2' AS x FROM INT4_TBL i;
+
+query TT rowsort
+SELECT i.f1, i.f1 * int2 '2' AS x FROM INT4_TBL i
+WHERE abs(f1) < 1073741824;
+----
+0	0
+123456	246912
+-123456	-246912
+
+statement error
+SELECT i.f1, i.f1 * int4 '2' AS x FROM INT4_TBL i;
+
+query TT rowsort
+SELECT i.f1, i.f1 * int4 '2' AS x FROM INT4_TBL i
+WHERE abs(f1) < 1073741824;
+----
+0	0
+123456	246912
+-123456	-246912
+
+statement error
+SELECT i.f1, i.f1 + int2 '2' AS x FROM INT4_TBL i;
+
+query TT rowsort
+SELECT i.f1, i.f1 + int2 '2' AS x FROM INT4_TBL i
+WHERE f1 < 2147483646;
+----
+0	2
+123456	123458
+-123456	-123454
+-2147483647	-2147483645
+
+statement error
+SELECT i.f1, i.f1 + int4 '2' AS x FROM INT4_TBL i;
+
+query TT rowsort
+SELECT i.f1, i.f1 + int4 '2' AS x FROM INT4_TBL i
+WHERE f1 < 2147483646;
+----
+0	2
+123456	123458
+-123456	-123454
+-2147483647	-2147483645
+
+statement error
+SELECT i.f1, i.f1 - int2 '2' AS x FROM INT4_TBL i;
+
+query TT rowsort
+SELECT i.f1, i.f1 - int2 '2' AS x FROM INT4_TBL i
+WHERE f1 > -2147483647;
+----
+0	-2
+123456	123454
+-123456	-123458
+2147483647	2147483645
+
+statement error
+SELECT i.f1, i.f1 - int4 '2' AS x FROM INT4_TBL i;
+
+query TT rowsort
+SELECT i.f1, i.f1 - int4 '2' AS x FROM INT4_TBL i
+WHERE f1 > -2147483647;
+----
+0	-2
+123456	123454
+-123456	-123458
+2147483647	2147483645
+
+query TT rowsort
+SELECT i.f1, i.f1 / int2 '2' AS x FROM INT4_TBL i;
+----
+0	0
+123456	61728
+-123456	-61728
+2147483647	1073741823
+-2147483647	-1073741823
+
+query TT rowsort
+SELECT i.f1, i.f1 / int4 '2' AS x FROM INT4_TBL i;
+----
+0	0
+123456	61728
+-123456	-61728
+2147483647	1073741823
+-2147483647	-1073741823
+
+query T rowsort
+SELECT -2+3 AS one;
+----
+1
+
+query T rowsort
+SELECT 4-2 AS two;
+----
+2
+
+query T rowsort
+SELECT 2- -1 AS three;
+----
+3
+
+query T rowsort
+SELECT 2 - -2 AS four;
+----
+4
+
+query T rowsort
+SELECT int2 '2' * int2 '2' = int2 '16' / int2 '4' AS true;
+----
+t
+
+query T rowsort
+SELECT int4 '2' * int2 '2' = int2 '16' / int4 '4' AS true;
+----
+t
+
+query T rowsort
+SELECT int2 '2' * int4 '2' = int4 '16' / int2 '4' AS true;
+----
+t
+
+query T rowsort
+SELECT int4 '1000' < int4 '999' AS false;
+----
+f
+
+query T rowsort
+SELECT 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 AS ten;
+----
+10
+
+query T rowsort
+SELECT 2 + 2 / 2 AS three;
+----
+3
+
+query T rowsort
+SELECT (2 + 2) / 2 AS two;
+----
+2
+
+query T rowsort
+SELECT (-1::int4<<31)::text;
+----
+-2147483648
+
+query T rowsort
+SELECT ((-1::int4<<31)+1)::text;
+----
+-2147483647
+
+statement error
+SELECT (-2147483648)::int4 * (-1)::int4;
+
+statement error
+SELECT (-2147483648)::int4 / (-1)::int4;
+
+query T rowsort
+SELECT (-2147483648)::int4 % (-1)::int4;
+----
+0
+
+statement error
+SELECT (-2147483648)::int4 * (-1)::int2;
+
+statement error
+SELECT (-2147483648)::int4 / (-1)::int2;
+
+query T rowsort
+SELECT (-2147483648)::int4 % (-1)::int2;
+----
+0
+
+statement ok
+SELECT to_char(2, '9V999999999'); -- 10^9
+SELECT to_char(3, '9V999999999'); -- 10^9
+SELECT to_char(214748364, '999999999V9');
+
+statement error
+SELECT to_char(2147483647, '9V9');
+
+statement ok
+SELECT to_char(-2, '9V999999999'); -- 10^9
+SELECT to_char((-2147483648)::int4, '9V9');
+
+statement ok
+SELECT to_char(1, '9V9999999999'); -- 10^10
+SELECT x, x::int4 AS int4_value
+FROM (VALUES (-2.5::float8),
+             (-1.5::float8),
+             (-0.5::float8),
+             (0.0::float8),
+             (0.5::float8),
+             (1.5::float8),
+             (2.5::float8)) t(x);
+
+query TT rowsort
+SELECT x, x::int4 AS int4_value
+FROM (VALUES (-2.5::numeric),
+             (-1.5::numeric),
+             (-0.5::numeric),
+             (0.0::numeric),
+             (0.5::numeric),
+             (1.5::numeric),
+             (2.5::numeric)) t(x);
+----
+-2.5	-3
+-1.5	-2
+-0.5	-1
+0.0	0
+0.5	1
+1.5	2
+2.5	3
+
+query TTTTTT rowsort
+SELECT a, b, gcd(a, b), gcd(a, -b), gcd(b, a), gcd(-b, a)
+FROM (VALUES (0::int4, 0::int4),
+             (0::int4, 6410818::int4),
+             (61866666::int4, 6410818::int4),
+             (-61866666::int4, 6410818::int4),
+             ((-2147483648)::int4, 1::int4),
+             ((-2147483648)::int4, 2147483647::int4),
+             ((-2147483648)::int4, 1073741824::int4)) AS v(a, b);
+----
+0	0	0	0	0	0
+0	6410818	6410818	6410818	6410818	6410818
+61866666	6410818	1466	1466	1466	1466
+-61866666	6410818	1466	1466	1466	1466
+-2147483648	1	1	1	1	1
+-2147483648	2147483647	1	1	1	1
+-2147483648	1073741824	1073741824	1073741824	1073741824	1073741824
+
+statement ok
+SELECT gcd((-2147483648)::int4, 0::int4); -- overflow
+SELECT gcd((-2147483648)::int4, (-2147483648)::int4); -- overflow
+SELECT a, b, lcm(a, b), lcm(a, -b), lcm(b, a), lcm(-b, a)
+FROM (VALUES (0::int4, 0::int4),
+             (0::int4, 42::int4),
+             (42::int4, 42::int4),
+             (330::int4, 462::int4),
+             (-330::int4, 462::int4),
+             ((-2147483648)::int4, 0::int4)) AS v(a, b);
+
+statement ok
+SELECT lcm((-2147483648)::int4, 1::int4); -- overflow
+SELECT lcm(2147483647::int4, 2147483646::int4); -- overflow
+SELECT int4 '0b100101';
+
+query T rowsort
+SELECT int4 '0o273';
+----
+187
+
+query T rowsort
+SELECT int4 '0x42F';
+----
+1071
+
+statement error
+SELECT int4 '0b';
+
+statement error
+SELECT int4 '0o';
+
+statement error
+SELECT int4 '0x';
+
+query T rowsort
+SELECT int4 '0b1111111111111111111111111111111';
+----
+2147483647
+
+statement error
+SELECT int4 '0b10000000000000000000000000000000';
+
+query T rowsort
+SELECT int4 '0o17777777777';
+----
+2147483647
+
+statement error
+SELECT int4 '0o20000000000';
+
+query T rowsort
+SELECT int4 '0x7FFFFFFF';
+----
+2147483647
+
+statement error
+SELECT int4 '0x80000000';
+
+query T rowsort
+SELECT int4 '-0b10000000000000000000000000000000';
+----
+-2147483648
+
+statement error
+SELECT int4 '-0b10000000000000000000000000000001';
+
+query T rowsort
+SELECT int4 '-0o20000000000';
+----
+-2147483648
+
+statement error
+SELECT int4 '-0o20000000001';
+
+query T rowsort
+SELECT int4 '-0x80000000';
+----
+-2147483648
+
+statement error
+SELECT int4 '-0x80000001';
+
+query T rowsort
+SELECT int4 '1_000_000';
+----
+1000000
+
+query T rowsort
+SELECT int4 '1_2_3';
+----
+123
+
+query T rowsort
+SELECT int4 '0x1EEE_FFFF';
+----
+518979583
+
+query T rowsort
+SELECT int4 '0o2_73';
+----
+187
+
+query T rowsort
+SELECT int4 '0b_10_0101';
+----
+37
+
+statement error
+SELECT int4 '_100';
+
+statement error
+SELECT int4 '100_';
+
+statement error
+SELECT int4 '100__000';

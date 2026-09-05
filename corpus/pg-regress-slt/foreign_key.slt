@@ -1,0 +1,3676 @@
+# Converted from PostgreSQL regress: foreign_key.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TABLE PKTABLE ( ptest1 int PRIMARY KEY, ptest2 text );
+
+statement ok
+CREATE TABLE FKTABLE ( ftest1 int REFERENCES PKTABLE MATCH FULL ON DELETE CASCADE ON UPDATE CASCADE, ftest2 int );
+
+statement ok
+INSERT INTO PKTABLE VALUES (1, 'Test1');
+
+statement ok
+INSERT INTO PKTABLE VALUES (2, 'Test2');
+
+statement ok
+INSERT INTO PKTABLE VALUES (3, 'Test3');
+
+statement ok
+INSERT INTO PKTABLE VALUES (4, 'Test4');
+
+statement ok
+INSERT INTO PKTABLE VALUES (5, 'Test5');
+
+statement ok
+INSERT INTO FKTABLE VALUES (1, 2);
+
+statement ok
+INSERT INTO FKTABLE VALUES (2, 3);
+
+statement ok
+INSERT INTO FKTABLE VALUES (3, 4);
+
+statement ok
+INSERT INTO FKTABLE VALUES (NULL, 1);
+
+statement ok
+INSERT INTO FKTABLE VALUES (100, 2);
+
+query TTT rowsort
+SELECT * FROM FKTABLE;
+----
+3	6	12
+		0
+		4
+		8
+1	3	5
+
+statement error
+DELETE FROM PKTABLE WHERE ptest1=1;
+
+query TTT rowsort
+SELECT * FROM FKTABLE;
+----
+3	6	12
+		0
+		4
+		8
+1	3	5
+
+statement ok
+UPDATE PKTABLE SET ptest1=1 WHERE ptest1=2;
+
+query TTT rowsort
+SELECT * FROM FKTABLE;
+----
+3	6	12
+		0
+		4
+		8
+1	3	5
+
+statement ok
+DROP TABLE FKTABLE;
+
+statement error
+DROP TABLE PKTABLE;
+
+statement ok
+CREATE TABLE PKTABLE ( ptest1 int, ptest2 int, ptest3 text, PRIMARY KEY(ptest1, ptest2) );
+
+statement ok
+CREATE TABLE FKTABLE ( ftest1 int, ftest2 int, ftest3 int, CONSTRAINT constrname FOREIGN KEY(ftest1, ftest2)
+                       REFERENCES PKTABLE MATCH FULL ON DELETE SET NULL ON UPDATE SET NULL);
+
+statement ok
+INSERT INTO PKTABLE VALUES (1, 2, 'Test1');
+
+statement ok
+INSERT INTO PKTABLE VALUES (1, 3, 'Test1-2');
+
+statement ok
+INSERT INTO PKTABLE VALUES (2, 4, 'Test2');
+
+statement ok
+INSERT INTO PKTABLE VALUES (3, 6, 'Test3');
+
+statement ok
+INSERT INTO PKTABLE VALUES (4, 8, 'Test4');
+
+statement ok
+INSERT INTO PKTABLE VALUES (5, 10, 'Test5');
+
+statement ok
+INSERT INTO FKTABLE VALUES (1, 2, 4);
+
+statement ok
+INSERT INTO FKTABLE VALUES (1, 3, 5);
+
+statement ok
+INSERT INTO FKTABLE VALUES (2, 4, 8);
+
+statement ok
+INSERT INTO FKTABLE VALUES (3, 6, 12);
+
+statement ok
+INSERT INTO FKTABLE VALUES (NULL, NULL, 0);
+
+statement ok
+INSERT INTO FKTABLE VALUES (100, 2, 4);
+
+statement ok
+INSERT INTO FKTABLE VALUES (2, 2, 4);
+
+statement ok
+INSERT INTO FKTABLE VALUES (NULL, 2, 4);
+
+statement ok
+INSERT INTO FKTABLE VALUES (1, NULL, 4);
+
+query TTT rowsort
+SELECT * FROM FKTABLE;
+----
+3	6	12
+		0
+		4
+		8
+1	3	5
+
+statement ok
+DELETE FROM PKTABLE WHERE ptest1=1 and ptest2=2;
+
+query TTT rowsort
+SELECT * FROM FKTABLE;
+----
+3	6	12
+		0
+		4
+		8
+1	3	5
+
+statement ok
+DELETE FROM PKTABLE WHERE ptest1=5 and ptest2=10;
+
+query TTT rowsort
+SELECT * FROM FKTABLE;
+----
+3	6	12
+		0
+		4
+		8
+1	3	5
+
+statement ok
+UPDATE PKTABLE SET ptest1=1 WHERE ptest1=2;
+
+query TTT rowsort
+SELECT * FROM FKTABLE;
+----
+3	6	12
+		0
+		4
+		8
+1	3	5
+
+statement error
+UPDATE FKTABLE SET ftest1 = NULL WHERE ftest1 = 1;
+
+statement ok
+UPDATE FKTABLE SET ftest1 = 1 WHERE ftest1 = 1;
+
+statement ok
+ALTER TABLE PKTABLE ALTER COLUMN ptest1 TYPE bigint;
+
+statement ok
+ALTER TABLE FKTABLE ALTER COLUMN ftest1 TYPE bigint;
+
+query TT rowsort
+SELECT * FROM PKTABLE;
+----
+1	Test1
+2	Test2
+3	Test3
+4	Test4
+5	Test5
+
+query TTT rowsort
+SELECT * FROM FKTABLE;
+----
+3	6	12
+		0
+		4
+		8
+1	3	5
+
+statement ok
+DROP TABLE PKTABLE CASCADE;
+
+statement ok
+DROP TABLE FKTABLE;
+
+statement ok
+CREATE TABLE PKTABLE ( ptest1 int, ptest2 int, ptest3 text, PRIMARY KEY(ptest1, ptest2) );
+
+statement ok
+CREATE TABLE FKTABLE ( ftest1 int DEFAULT -1, ftest2 int DEFAULT -2, ftest3 int, CONSTRAINT constrname2 FOREIGN KEY(ftest1, ftest2)
+                       REFERENCES PKTABLE MATCH FULL ON DELETE SET DEFAULT ON UPDATE SET DEFAULT);
+
+statement ok
+INSERT INTO PKTABLE VALUES (-1, -2, 'The Default!');
+
+statement ok
+INSERT INTO PKTABLE VALUES (1, 2, 'Test1');
+
+statement ok
+INSERT INTO PKTABLE VALUES (1, 3, 'Test1-2');
+
+statement ok
+INSERT INTO PKTABLE VALUES (2, 4, 'Test2');
+
+statement ok
+INSERT INTO PKTABLE VALUES (3, 6, 'Test3');
+
+statement ok
+INSERT INTO PKTABLE VALUES (4, 8, 'Test4');
+
+statement ok
+INSERT INTO PKTABLE VALUES (5, 10, 'Test5');
+
+statement ok
+INSERT INTO FKTABLE VALUES (1, 2, 4);
+
+statement ok
+INSERT INTO FKTABLE VALUES (1, 3, 5);
+
+statement ok
+INSERT INTO FKTABLE VALUES (2, 4, 8);
+
+statement ok
+INSERT INTO FKTABLE VALUES (3, 6, 12);
+
+statement ok
+INSERT INTO FKTABLE VALUES (NULL, NULL, 0);
+
+statement ok
+INSERT INTO FKTABLE VALUES (100, 2, 4);
+
+statement ok
+INSERT INTO FKTABLE VALUES (2, 2, 4);
+
+statement ok
+INSERT INTO FKTABLE VALUES (NULL, 2, 4);
+
+statement ok
+INSERT INTO FKTABLE VALUES (1, NULL, 4);
+
+query TTT rowsort
+SELECT * FROM FKTABLE;
+----
+3	6	12
+		0
+		4
+		8
+1	3	5
+
+statement ok
+DELETE FROM PKTABLE WHERE ptest1=1 and ptest2=2;
+
+query TTT rowsort
+SELECT * FROM FKTABLE;
+----
+3	6	12
+		0
+		4
+		8
+1	3	5
+
+statement ok
+DELETE FROM PKTABLE WHERE ptest1=5 and ptest2=10;
+
+query TTT rowsort
+SELECT * FROM FKTABLE;
+----
+3	6	12
+		0
+		4
+		8
+1	3	5
+
+statement ok
+UPDATE PKTABLE SET ptest1=1 WHERE ptest1=2;
+
+query TTT rowsort
+SELECT * FROM FKTABLE;
+----
+3	6	12
+		0
+		4
+		8
+1	3	5
+
+statement error
+DROP TABLE PKTABLE;
+
+statement ok
+DROP TABLE PKTABLE CASCADE;
+
+statement ok
+DROP TABLE FKTABLE;
+
+statement ok
+CREATE TABLE PKTABLE ( ptest1 int PRIMARY KEY, ptest2 text );
+
+statement ok
+CREATE TABLE FKTABLE ( ftest1 int REFERENCES PKTABLE MATCH FULL, ftest2 int );
+
+statement ok
+INSERT INTO PKTABLE VALUES (1, 'Test1');
+
+statement ok
+INSERT INTO PKTABLE VALUES (2, 'Test2');
+
+statement ok
+INSERT INTO PKTABLE VALUES (3, 'Test3');
+
+statement ok
+INSERT INTO PKTABLE VALUES (4, 'Test4');
+
+statement ok
+INSERT INTO PKTABLE VALUES (5, 'Test5');
+
+statement ok
+INSERT INTO FKTABLE VALUES (1, 2);
+
+statement ok
+INSERT INTO FKTABLE VALUES (2, 3);
+
+statement ok
+INSERT INTO FKTABLE VALUES (3, 4);
+
+statement ok
+INSERT INTO FKTABLE VALUES (NULL, 1);
+
+statement ok
+INSERT INTO FKTABLE VALUES (100, 2);
+
+query TTT rowsort
+SELECT * FROM FKTABLE;
+----
+3	6	12
+		0
+		4
+		8
+1	3	5
+
+query TT rowsort
+SELECT * FROM PKTABLE;
+----
+1	Test1
+2	Test2
+3	Test3
+4	Test4
+5	Test5
+
+statement error
+DELETE FROM PKTABLE WHERE ptest1=1;
+
+statement ok
+DELETE FROM PKTABLE WHERE ptest1=5;
+
+query TT rowsort
+SELECT * FROM PKTABLE;
+----
+1	Test1
+2	Test2
+3	Test3
+4	Test4
+5	Test5
+
+statement error
+UPDATE PKTABLE SET ptest1=0 WHERE ptest1=2;
+
+statement ok
+UPDATE PKTABLE SET ptest1=0 WHERE ptest1=4;
+
+query TT rowsort
+SELECT * FROM PKTABLE;
+----
+1	Test1
+2	Test2
+3	Test3
+4	Test4
+5	Test5
+
+statement ok
+DROP TABLE FKTABLE;
+
+statement error
+DROP TABLE PKTABLE;
+
+statement ok
+CREATE TABLE PKTABLE ( ptest1 int, ptest2 int, PRIMARY KEY(ptest1, ptest2) );
+
+statement ok
+CREATE TABLE FKTABLE ( ftest1 int, ftest2 int );
+
+statement ok
+INSERT INTO PKTABLE VALUES (1, 2);
+
+statement ok
+INSERT INTO FKTABLE VALUES (1, NULL);
+
+statement ok
+ALTER TABLE FKTABLE ADD FOREIGN KEY(ftest1, ftest2) REFERENCES PKTABLE MATCH FULL;
+
+statement ok
+DROP TABLE FKTABLE;
+
+statement error
+DROP TABLE PKTABLE;
+
+statement ok
+CREATE TABLE PKTABLE ( ptest1 int, ptest2 int, ptest3 int, ptest4 text, PRIMARY KEY(ptest1, ptest2, ptest3) );
+
+statement ok
+CREATE TABLE FKTABLE ( ftest1 int, ftest2 int, ftest3 int, ftest4 int,  CONSTRAINT constrname3
+			FOREIGN KEY(ftest1, ftest2, ftest3) REFERENCES PKTABLE);
+
+statement ok
+INSERT INTO PKTABLE VALUES (1, 2, 3, 'test1');
+
+statement ok
+INSERT INTO PKTABLE VALUES (1, 3, 3, 'test2');
+
+statement ok
+INSERT INTO PKTABLE VALUES (2, 3, 4, 'test3');
+
+statement ok
+INSERT INTO PKTABLE VALUES (2, 4, 5, 'test4');
+
+statement ok
+INSERT INTO FKTABLE VALUES (1, 2, 3, 1);
+
+statement ok
+INSERT INTO FKTABLE VALUES (NULL, 2, 3, 2);
+
+statement ok
+INSERT INTO FKTABLE VALUES (2, NULL, 3, 3);
+
+statement ok
+INSERT INTO FKTABLE VALUES (NULL, 2, 7, 4);
+
+statement ok
+INSERT INTO FKTABLE VALUES (NULL, 3, 4, 5);
+
+statement ok
+INSERT INTO FKTABLE VALUES (1, 2, 7, 6);
+
+query TTTT rowsort
+SELECT * from FKTABLE;
+----
+1	2	3	1
+	2	3	2
+2		3	3
+	2	7	4
+	3	4	5
+
+statement error
+UPDATE PKTABLE set ptest2=5 where ptest2=2;
+
+statement ok
+UPDATE PKTABLE set ptest1=1 WHERE ptest2=3;
+
+statement ok
+DELETE FROM PKTABLE where ptest1=1 and ptest2=2 and ptest3=3;
+
+statement ok
+DELETE FROM PKTABLE where ptest1=2;
+
+statement ok
+SELECT * from PKTABLE;
+
+query TTTT rowsort
+SELECT * from FKTABLE;
+----
+1	2	3	1
+	2	3	2
+2		3	3
+	2	7	4
+	3	4	5
+
+statement ok
+DROP TABLE FKTABLE;
+
+statement error
+DROP TABLE PKTABLE;
+
+statement ok
+CREATE TABLE PKTABLE ( ptest1 int, ptest2 int, ptest3 int, ptest4 text, UNIQUE(ptest1, ptest2, ptest3) );
+
+statement ok
+CREATE TABLE FKTABLE ( ftest1 int, ftest2 int, ftest3 int, ftest4 int,  CONSTRAINT constrname3
+			FOREIGN KEY(ftest1, ftest2, ftest3) REFERENCES PKTABLE (ptest1, ptest2, ptest3));
+
+statement ok
+INSERT INTO PKTABLE VALUES (1, 2, 3, 'test1');
+
+statement ok
+INSERT INTO PKTABLE VALUES (1, 3, NULL, 'test2');
+
+statement ok
+INSERT INTO PKTABLE VALUES (2, NULL, 4, 'test3');
+
+statement ok
+INSERT INTO FKTABLE VALUES (1, 2, 3, 1);
+
+statement ok
+DELETE FROM PKTABLE WHERE ptest1 = 2;
+
+query TT rowsort
+SELECT * FROM PKTABLE;
+----
+1	Test1
+2	Test2
+3	Test3
+4	Test4
+5	Test5
+
+query TTT rowsort
+SELECT * FROM FKTABLE;
+----
+3	6	12
+		0
+		4
+		8
+1	3	5
+
+statement ok
+DROP TABLE FKTABLE;
+
+statement error
+DROP TABLE PKTABLE;
+
+statement ok
+CREATE TABLE PKTABLE ( ptest1 int, ptest2 int, ptest3 int, ptest4 text, PRIMARY KEY(ptest1, ptest2, ptest3) );
+
+statement ok
+CREATE TABLE FKTABLE ( ftest1 int, ftest2 int, ftest3 int, ftest4 int,  CONSTRAINT constrname3
+			FOREIGN KEY(ftest1, ftest2, ftest3) REFERENCES PKTABLE
+			ON DELETE CASCADE ON UPDATE CASCADE);
+
+statement ok
+INSERT INTO PKTABLE VALUES (1, 2, 3, 'test1');
+
+statement ok
+INSERT INTO PKTABLE VALUES (1, 3, 3, 'test2');
+
+statement ok
+INSERT INTO PKTABLE VALUES (2, 3, 4, 'test3');
+
+statement ok
+INSERT INTO PKTABLE VALUES (2, 4, 5, 'test4');
+
+statement ok
+INSERT INTO FKTABLE VALUES (1, 2, 3, 1);
+
+statement ok
+INSERT INTO FKTABLE VALUES (NULL, 2, 3, 2);
+
+statement ok
+INSERT INTO FKTABLE VALUES (2, NULL, 3, 3);
+
+statement ok
+INSERT INTO FKTABLE VALUES (NULL, 2, 7, 4);
+
+statement ok
+INSERT INTO FKTABLE VALUES (NULL, 3, 4, 5);
+
+statement ok
+INSERT INTO FKTABLE VALUES (1, 2, 7, 6);
+
+query TTTT rowsort
+SELECT * from FKTABLE;
+----
+1	2	3	1
+	2	3	2
+2		3	3
+	2	7	4
+	3	4	5
+
+statement error
+UPDATE PKTABLE set ptest2=5 where ptest2=2;
+
+statement ok
+UPDATE PKTABLE set ptest1=1 WHERE ptest2=3;
+
+statement ok
+SELECT * from PKTABLE;
+
+query TTTT rowsort
+SELECT * from FKTABLE;
+----
+1	2	3	1
+	2	3	2
+2		3	3
+	2	7	4
+	3	4	5
+
+statement ok
+DELETE FROM PKTABLE where ptest1=1 and ptest2=5 and ptest3=3;
+
+statement ok
+SELECT * from PKTABLE;
+
+query TTTT rowsort
+SELECT * from FKTABLE;
+----
+1	2	3	1
+	2	3	2
+2		3	3
+	2	7	4
+	3	4	5
+
+statement ok
+DELETE FROM PKTABLE where ptest1=2;
+
+statement ok
+SELECT * from PKTABLE;
+
+query TTTT rowsort
+SELECT * from FKTABLE;
+----
+1	2	3	1
+	2	3	2
+2		3	3
+	2	7	4
+	3	4	5
+
+statement ok
+DROP TABLE FKTABLE;
+
+statement error
+DROP TABLE PKTABLE;
+
+statement ok
+CREATE TABLE PKTABLE ( ptest1 int, ptest2 int, ptest3 int, ptest4 text, PRIMARY KEY(ptest1, ptest2, ptest3) );
+
+statement ok
+CREATE TABLE FKTABLE ( ftest1 int DEFAULT 0, ftest2 int, ftest3 int, ftest4 int,  CONSTRAINT constrname3
+			FOREIGN KEY(ftest1, ftest2, ftest3) REFERENCES PKTABLE
+			ON DELETE SET DEFAULT ON UPDATE SET NULL);
+
+statement ok
+INSERT INTO PKTABLE VALUES (1, 2, 3, 'test1');
+
+statement ok
+INSERT INTO PKTABLE VALUES (1, 3, 3, 'test2');
+
+statement ok
+INSERT INTO PKTABLE VALUES (2, 3, 4, 'test3');
+
+statement ok
+INSERT INTO PKTABLE VALUES (2, 4, 5, 'test4');
+
+statement ok
+INSERT INTO FKTABLE VALUES (1, 2, 3, 1);
+
+statement ok
+INSERT INTO FKTABLE VALUES (2, 3, 4, 1);
+
+statement ok
+INSERT INTO FKTABLE VALUES (NULL, 2, 3, 2);
+
+statement ok
+INSERT INTO FKTABLE VALUES (2, NULL, 3, 3);
+
+statement ok
+INSERT INTO FKTABLE VALUES (NULL, 2, 7, 4);
+
+statement ok
+INSERT INTO FKTABLE VALUES (NULL, 3, 4, 5);
+
+statement ok
+INSERT INTO FKTABLE VALUES (1, 2, 7, 6);
+
+query TTTT rowsort
+SELECT * from FKTABLE;
+----
+1	2	3	1
+	2	3	2
+2		3	3
+	2	7	4
+	3	4	5
+
+statement error
+UPDATE PKTABLE set ptest2=5 where ptest2=2;
+
+statement ok
+UPDATE PKTABLE set ptest2=2 WHERE ptest2=3 and ptest1=1;
+
+statement ok
+SELECT * from PKTABLE;
+
+query TTTT rowsort
+SELECT * from FKTABLE;
+----
+1	2	3	1
+	2	3	2
+2		3	3
+	2	7	4
+	3	4	5
+
+statement ok
+DELETE FROM PKTABLE where ptest1=2 and ptest2=3 and ptest3=4;
+
+statement ok
+SELECT * from PKTABLE;
+
+query TTTT rowsort
+SELECT * from FKTABLE;
+----
+1	2	3	1
+	2	3	2
+2		3	3
+	2	7	4
+	3	4	5
+
+statement ok
+DELETE FROM PKTABLE where ptest2=5;
+
+statement ok
+SELECT * from PKTABLE;
+
+query TTTT rowsort
+SELECT * from FKTABLE;
+----
+1	2	3	1
+	2	3	2
+2		3	3
+	2	7	4
+	3	4	5
+
+statement ok
+DROP TABLE FKTABLE;
+
+statement error
+DROP TABLE PKTABLE;
+
+statement ok
+CREATE TABLE PKTABLE ( ptest1 int, ptest2 int, ptest3 int, ptest4 text, PRIMARY KEY(ptest1, ptest2, ptest3) );
+
+statement ok
+CREATE TABLE FKTABLE ( ftest1 int DEFAULT 0, ftest2 int DEFAULT -1, ftest3 int DEFAULT -2, ftest4 int, CONSTRAINT constrname3
+			FOREIGN KEY(ftest1, ftest2, ftest3) REFERENCES PKTABLE
+			ON DELETE SET NULL ON UPDATE SET DEFAULT);
+
+statement ok
+INSERT INTO PKTABLE VALUES (1, 2, 3, 'test1');
+
+statement ok
+INSERT INTO PKTABLE VALUES (1, 3, 3, 'test2');
+
+statement ok
+INSERT INTO PKTABLE VALUES (2, 3, 4, 'test3');
+
+statement ok
+INSERT INTO PKTABLE VALUES (2, 4, 5, 'test4');
+
+statement ok
+INSERT INTO PKTABLE VALUES (2, -1, 5, 'test5');
+
+statement ok
+INSERT INTO FKTABLE VALUES (1, 2, 3, 1);
+
+statement ok
+INSERT INTO FKTABLE VALUES (2, 3, 4, 1);
+
+statement ok
+INSERT INTO FKTABLE VALUES (2, 4, 5, 1);
+
+statement ok
+INSERT INTO FKTABLE VALUES (NULL, 2, 3, 2);
+
+statement ok
+INSERT INTO FKTABLE VALUES (2, NULL, 3, 3);
+
+statement ok
+INSERT INTO FKTABLE VALUES (NULL, 2, 7, 4);
+
+statement ok
+INSERT INTO FKTABLE VALUES (NULL, 3, 4, 5);
+
+statement ok
+INSERT INTO FKTABLE VALUES (1, 2, 7, 6);
+
+query TTTT rowsort
+SELECT * from FKTABLE;
+----
+1	2	3	1
+	2	3	2
+2		3	3
+	2	7	4
+	3	4	5
+
+statement error
+UPDATE PKTABLE set ptest2=5 where ptest2=2;
+
+statement ok
+UPDATE PKTABLE set ptest1=0, ptest2=-1, ptest3=-2 where ptest2=2;
+
+statement ok
+UPDATE PKTABLE set ptest2=10 where ptest2=4;
+
+statement ok
+UPDATE PKTABLE set ptest2=2 WHERE ptest2=3 and ptest1=1;
+
+statement ok
+SELECT * from PKTABLE;
+
+query TTTT rowsort
+SELECT * from FKTABLE;
+----
+1	2	3	1
+	2	3	2
+2		3	3
+	2	7	4
+	3	4	5
+
+statement ok
+DELETE FROM PKTABLE where ptest1=2 and ptest2=3 and ptest3=4;
+
+statement ok
+SELECT * from PKTABLE;
+
+query TTTT rowsort
+SELECT * from FKTABLE;
+----
+1	2	3	1
+	2	3	2
+2		3	3
+	2	7	4
+	3	4	5
+
+statement ok
+DELETE FROM PKTABLE where ptest2=-1 and ptest3=5;
+
+statement ok
+SELECT * from PKTABLE;
+
+query TTTT rowsort
+SELECT * from FKTABLE;
+----
+1	2	3	1
+	2	3	2
+2		3	3
+	2	7	4
+	3	4	5
+
+statement ok
+DROP TABLE FKTABLE;
+
+statement error
+DROP TABLE PKTABLE;
+
+statement ok
+CREATE TABLE PKTABLE (tid int, id int, PRIMARY KEY (tid, id));
+
+statement ok
+CREATE TABLE FKTABLE (tid int, id int, foo int, FOREIGN KEY (tid, id) REFERENCES PKTABLE ON DELETE SET NULL (bar));
+
+statement error
+CREATE TABLE FKTABLE (tid int, id int, foo int, FOREIGN KEY (tid, id) REFERENCES PKTABLE ON DELETE SET NULL (foo));
+
+statement error
+CREATE TABLE FKTABLE (tid int, id int, foo int, FOREIGN KEY (tid, foo) REFERENCES PKTABLE ON UPDATE SET NULL (foo));
+
+statement ok
+CREATE TABLE FKTABLE (
+  tid int, id int,
+  fk_id_del_set_null int,
+  fk_id_del_set_default int DEFAULT 0,
+  FOREIGN KEY (tid, fk_id_del_set_null) REFERENCES PKTABLE ON DELETE SET NULL (fk_id_del_set_null),
+  FOREIGN KEY (tid, fk_id_del_set_default) REFERENCES PKTABLE ON DELETE SET DEFAULT (fk_id_del_set_default, fk_id_del_set_default)
+);
+
+statement ok
+SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'fktable'::regclass::oid ORDER BY oid;
+
+statement ok
+INSERT INTO PKTABLE VALUES (1, 0), (1, 1), (1, 2);
+
+statement ok
+INSERT INTO FKTABLE VALUES
+  (1, 1, 1, NULL),
+  (1, 2, NULL, 2);
+
+statement ok
+DELETE FROM PKTABLE WHERE id = 1 OR id = 2;
+
+statement ok
+SELECT * FROM FKTABLE ORDER BY id;
+
+statement ok
+DROP TABLE FKTABLE;
+
+statement error
+DROP TABLE PKTABLE;
+
+statement ok
+CREATE TABLE PKTABLE (ptest1 int PRIMARY KEY, someoid oid);
+
+statement ok
+CREATE TABLE FKTABLE_FAIL1 ( ftest1 int, CONSTRAINT fkfail1 FOREIGN KEY (ftest2) REFERENCES PKTABLE);
+
+statement error
+CREATE TABLE FKTABLE_FAIL2 ( ftest1 int, CONSTRAINT fkfail1 FOREIGN KEY (ftest1) REFERENCES PKTABLE(ptest2));
+
+statement error
+CREATE TABLE FKTABLE_FAIL3 ( ftest1 int, CONSTRAINT fkfail1 FOREIGN KEY (tableoid) REFERENCES PKTABLE(someoid));
+
+statement error
+CREATE TABLE FKTABLE_FAIL4 ( ftest1 oid, CONSTRAINT fkfail1 FOREIGN KEY (ftest1) REFERENCES PKTABLE(tableoid));
+
+statement error
+DROP TABLE PKTABLE;
+
+statement ok
+CREATE TABLE PKTABLE (ptest1 int, ptest2 int, UNIQUE(ptest1, ptest2));
+
+statement ok
+CREATE TABLE FKTABLE_FAIL1 (ftest1 int REFERENCES pktable(ptest1));
+
+statement error
+DROP TABLE FKTABLE_FAIL1;
+
+statement error
+DROP TABLE PKTABLE;
+
+statement ok
+CREATE TABLE PKTABLE (ptest1 int PRIMARY KEY);
+
+statement ok
+INSERT INTO PKTABLE VALUES(42);
+
+statement ok
+CREATE TABLE FKTABLE (ftest1 inet REFERENCES pktable);
+
+statement ok
+CREATE TABLE FKTABLE (ftest1 inet REFERENCES pktable(ptest1));
+
+statement ok
+CREATE TABLE FKTABLE (ftest1 int8 REFERENCES pktable);
+
+statement ok
+INSERT INTO FKTABLE VALUES(42);		-- should succeed
+INSERT INTO FKTABLE VALUES(43);		-- should fail
+UPDATE FKTABLE SET ftest1 = ftest1;	-- should succeed
+UPDATE FKTABLE SET ftest1 = ftest1 + 1;	-- should fail
+DROP TABLE FKTABLE;
+
+statement ok
+CREATE TABLE FKTABLE (ftest1 numeric REFERENCES pktable);
+
+statement error
+DROP TABLE PKTABLE;
+
+statement ok
+CREATE TABLE PKTABLE (ptest1 numeric PRIMARY KEY);
+
+statement ok
+INSERT INTO PKTABLE VALUES(42);
+
+statement ok
+CREATE TABLE FKTABLE (ftest1 int REFERENCES pktable);
+
+statement ok
+INSERT INTO FKTABLE VALUES(42);		-- should succeed
+INSERT INTO FKTABLE VALUES(43);		-- should fail
+UPDATE FKTABLE SET ftest1 = ftest1;	-- should succeed
+UPDATE FKTABLE SET ftest1 = ftest1 + 1;	-- should fail
+DROP TABLE FKTABLE;
+
+statement error
+DROP TABLE PKTABLE;
+
+statement ok
+CREATE TABLE PKTABLE (ptest1 int, ptest2 inet, PRIMARY KEY(ptest1, ptest2));
+
+statement ok
+CREATE TABLE FKTABLE (ftest1 cidr, ftest2 timestamp, FOREIGN KEY(ftest1, ftest2) REFERENCES pktable);
+
+statement ok
+CREATE TABLE FKTABLE (ftest1 cidr, ftest2 timestamp, FOREIGN KEY(ftest1, ftest2) REFERENCES pktable(ptest1, ptest2));
+
+statement ok
+CREATE TABLE FKTABLE (ftest1 int, ftest2 inet, FOREIGN KEY(ftest2, ftest1) REFERENCES pktable);
+
+statement ok
+CREATE TABLE FKTABLE (ftest1 int, ftest2 inet, FOREIGN KEY(ftest2, ftest1) REFERENCES pktable(ptest1, ptest2));
+
+statement ok
+CREATE TABLE FKTABLE (ftest1 int, ftest2 inet, FOREIGN KEY(ftest1, ftest2) REFERENCES pktable(ptest2, ptest1));
+
+statement ok
+CREATE TABLE FKTABLE (ftest1 int, ftest2 inet, FOREIGN KEY(ftest2, ftest1) REFERENCES pktable(ptest2, ptest1));
+
+statement ok
+DROP TABLE FKTABLE;
+
+statement ok
+CREATE TABLE FKTABLE (ftest1 int, ftest2 inet, FOREIGN KEY(ftest1, ftest2) REFERENCES pktable(ptest1, ptest2));
+
+statement ok
+DROP TABLE FKTABLE;
+
+statement error
+DROP TABLE PKTABLE;
+
+statement ok
+CREATE TABLE PKTABLE (ptest1 int, ptest2 inet, ptest3 int, ptest4 inet, PRIMARY KEY(ptest1, ptest2), FOREIGN KEY(ptest3,
+ptest4) REFERENCES pktable(ptest1, ptest2));
+
+statement error
+DROP TABLE PKTABLE;
+
+statement ok
+CREATE TABLE PKTABLE (ptest1 int, ptest2 inet, ptest3 int, ptest4 inet, PRIMARY KEY(ptest1, ptest2), FOREIGN KEY(ptest3,
+ptest4) REFERENCES pktable);
+
+statement error
+DROP TABLE PKTABLE;
+
+statement ok
+CREATE TABLE PKTABLE (ptest1 int, ptest2 inet, ptest3 int, ptest4 inet, PRIMARY KEY(ptest1, ptest2), FOREIGN KEY(ptest3,
+ptest4) REFERENCES pktable(ptest2, ptest1));
+
+statement ok
+CREATE TABLE PKTABLE (ptest1 int, ptest2 inet, ptest3 int, ptest4 inet, PRIMARY KEY(ptest1, ptest2), FOREIGN KEY(ptest4,
+ptest3) REFERENCES pktable(ptest1, ptest2));
+
+statement ok
+CREATE TABLE PKTABLE (ptest1 int, ptest2 inet, ptest3 int, ptest4 inet, PRIMARY KEY(ptest1, ptest2), FOREIGN KEY(ptest4,
+ptest3) REFERENCES pktable);
+
+statement ok
+create table pktable_base (base1 int not null);
+
+statement ok
+create table pktable (ptest1 int, primary key(base1), unique(base1, ptest1)) inherits (pktable_base);
+
+statement ok
+create table fktable (ftest1 int references pktable(base1));
+
+statement ok
+insert into pktable(base1) values (1);
+
+statement ok
+insert into pktable(base1) values (2);
+
+statement ok
+insert into fktable(ftest1) values (3);
+
+statement ok
+insert into pktable(base1) values (3);
+
+statement ok
+insert into fktable(ftest1) values (3);
+
+statement ok
+delete from pktable where base1>2;
+
+statement ok
+update pktable set base1=base1*4;
+
+statement ok
+update pktable set base1=base1*4 where base1<3;
+
+statement ok
+delete from pktable where base1>3;
+
+statement ok
+drop table fktable;
+
+statement ok
+delete from pktable;
+
+statement ok
+create table fktable (ftest1 int, ftest2 int, foreign key(ftest1, ftest2) references pktable(base1, ptest1));
+
+statement ok
+insert into pktable(base1, ptest1) values (1, 1);
+
+statement ok
+insert into pktable(base1, ptest1) values (2, 2);
+
+statement ok
+insert into fktable(ftest1, ftest2) values (3, 1);
+
+statement ok
+insert into pktable(base1,ptest1) values (3, 1);
+
+statement ok
+insert into fktable(ftest1, ftest2) values (3, 1);
+
+statement ok
+delete from pktable where base1>2;
+
+statement ok
+update pktable set base1=base1*4;
+
+statement ok
+update pktable set base1=base1*4 where base1<3;
+
+statement ok
+delete from pktable where base1>3;
+
+statement ok
+drop table fktable;
+
+statement ok
+drop table pktable;
+
+statement ok
+drop table pktable_base;
+
+statement ok
+create table pktable_base(base1 int not null, base2 int);
+
+statement ok
+create table pktable(ptest1 int, ptest2 int, primary key(base1, ptest1), foreign key(base2, ptest2) references
+                                             pktable(base1, ptest1)) inherits (pktable_base);
+
+statement ok
+insert into pktable (base1, ptest1, base2, ptest2) values (1, 1, 1, 1);
+
+statement ok
+insert into pktable (base1, ptest1, base2, ptest2) values (2, 1, 1, 1);
+
+statement ok
+insert into pktable (base1, ptest1, base2, ptest2) values (2, 2, 2, 1);
+
+statement ok
+insert into pktable (base1, ptest1, base2, ptest2) values (1, 3, 2, 2);
+
+statement ok
+insert into pktable (base1, ptest1, base2, ptest2) values (2, 3, 3, 2);
+
+statement ok
+delete from pktable where base1=2;
+
+statement ok
+update pktable set base1=3 where base1=1;
+
+statement ok
+delete from pktable where base2=2;
+
+statement ok
+delete from pktable where base1=2;
+
+statement ok
+drop table pktable;
+
+statement ok
+drop table pktable_base;
+
+statement ok
+create table pktable_base(base1 int not null);
+
+statement ok
+create table pktable(ptest1 inet, primary key(base1, ptest1)) inherits (pktable_base);
+
+statement ok
+create table fktable(ftest1 cidr, ftest2 int[], foreign key (ftest1, ftest2) references pktable);
+
+statement ok
+create table fktable(ftest1 cidr, ftest2 int[], foreign key (ftest1, ftest2) references pktable(base1, ptest1));
+
+statement ok
+create table fktable(ftest1 int, ftest2 inet, foreign key(ftest2, ftest1) references pktable);
+
+statement ok
+create table fktable(ftest1 int, ftest2 inet, foreign key(ftest2, ftest1) references pktable(base1, ptest1));
+
+statement ok
+create table fktable(ftest1 int, ftest2 inet, foreign key(ftest1, ftest2) references pktable(ptest1, base1));
+
+statement ok
+drop table pktable;
+
+statement ok
+drop table pktable_base;
+
+statement ok
+create table pktable_base(base1 int not null, base2 int);
+
+statement ok
+create table pktable(ptest1 inet, ptest2 inet[], primary key(base1, ptest1), foreign key(base2, ptest2) references
+                                             pktable(base1, ptest1)) inherits (pktable_base);
+
+statement ok
+create table pktable(ptest1 inet, ptest2 inet, primary key(base1, ptest1), foreign key(base2, ptest2) references
+                                             pktable(ptest1, base1)) inherits (pktable_base);
+
+statement ok
+create table pktable(ptest1 inet, ptest2 inet, primary key(base1, ptest1), foreign key(ptest2, base2) references
+                                             pktable(base1, ptest1)) inherits (pktable_base);
+
+statement ok
+create table pktable(ptest1 inet, ptest2 inet, primary key(base1, ptest1), foreign key(ptest2, base2) references
+                                             pktable(base1, ptest1)) inherits (pktable_base);
+
+statement ok
+drop table pktable;
+
+statement ok
+drop table pktable_base;
+
+statement ok
+CREATE TABLE pktable (
+	id		INT4 PRIMARY KEY,
+	other	INT4
+);
+
+statement ok
+CREATE TABLE fktable (
+	id		INT4 PRIMARY KEY,
+	fk		INT4 REFERENCES pktable DEFERRABLE
+);
+
+statement ok
+INSERT INTO fktable VALUES (5, 10);
+
+statement ok
+SET CONSTRAINTS ALL DEFERRED;
+
+statement ok
+INSERT INTO fktable VALUES (10, 15);
+
+statement ok
+INSERT INTO pktable VALUES (15, 0); -- make the FK insert valid
+DROP TABLE fktable, pktable;
+
+statement ok
+CREATE TABLE pktable (
+	id		INT4 PRIMARY KEY,
+	other	INT4
+);
+
+statement ok
+CREATE TABLE fktable (
+	id		INT4 PRIMARY KEY,
+	fk		INT4 REFERENCES pktable DEFERRABLE INITIALLY DEFERRED
+);
+
+statement ok
+INSERT INTO fktable VALUES (100, 200);
+
+statement ok
+INSERT INTO pktable VALUES (200, 500); -- make the FK insert valid
+SET CONSTRAINTS ALL IMMEDIATE;
+
+statement ok
+INSERT INTO fktable VALUES (500, 1000);
+
+statement ok
+DROP TABLE fktable, pktable;
+
+statement ok
+CREATE TABLE pktable (
+	id		INT4 PRIMARY KEY,
+	other	INT4
+);
+
+statement ok
+CREATE TABLE fktable (
+	id		INT4 PRIMARY KEY,
+	fk		INT4 REFERENCES pktable DEFERRABLE
+);
+
+statement ok
+SET CONSTRAINTS ALL DEFERRED;
+
+statement ok
+INSERT INTO fktable VALUES (1000, 2000);
+
+statement ok
+SET CONSTRAINTS ALL IMMEDIATE;
+
+statement ok
+INSERT INTO pktable VALUES (2000, 3); -- too late
+DROP TABLE fktable, pktable;
+
+statement ok
+CREATE TABLE pktable (
+	id		INT4 PRIMARY KEY,
+	other	INT4
+);
+
+statement ok
+CREATE TABLE fktable (
+	id		INT4 PRIMARY KEY,
+	fk		INT4 REFERENCES pktable DEFERRABLE INITIALLY DEFERRED
+);
+
+statement ok
+INSERT INTO fktable VALUES (100, 200);
+
+statement ok
+DROP TABLE pktable, fktable;
+
+statement ok
+CREATE TEMP TABLE pktable (
+        id1     INT4 PRIMARY KEY,
+        id2     VARCHAR(4) UNIQUE,
+        id3     REAL UNIQUE,
+        UNIQUE(id1, id2, id3)
+);
+
+statement ok
+CREATE TEMP TABLE fktable (
+        x1      INT4 REFERENCES pktable(id1),
+        x2      VARCHAR(4) REFERENCES pktable(id2),
+        x3      REAL REFERENCES pktable(id3),
+        x4      TEXT,
+        x5      INT2
+);
+
+statement ok
+ALTER TABLE fktable ADD CONSTRAINT fk_2_3
+FOREIGN KEY (x2) REFERENCES pktable(id3);
+
+statement ok
+ALTER TABLE fktable ADD CONSTRAINT fk_2_1
+FOREIGN KEY (x2) REFERENCES pktable(id1);
+
+statement ok
+ALTER TABLE fktable ADD CONSTRAINT fk_3_1
+FOREIGN KEY (x3) REFERENCES pktable(id1);
+
+statement ok
+ALTER TABLE fktable ADD CONSTRAINT fk_1_2
+FOREIGN KEY (x1) REFERENCES pktable(id2);
+
+statement ok
+ALTER TABLE fktable ADD CONSTRAINT fk_1_3
+FOREIGN KEY (x1) REFERENCES pktable(id3);
+
+statement ok
+ALTER TABLE fktable ADD CONSTRAINT fk_4_2
+FOREIGN KEY (x4) REFERENCES pktable(id2);
+
+statement ok
+ALTER TABLE fktable ADD CONSTRAINT fk_5_1
+FOREIGN KEY (x5) REFERENCES pktable(id1);
+
+statement ok
+ALTER TABLE fktable ADD CONSTRAINT fk_123_123
+FOREIGN KEY (x1,x2,x3) REFERENCES pktable(id1,id2,id3);
+
+statement ok
+ALTER TABLE fktable ADD CONSTRAINT fk_213_213
+FOREIGN KEY (x2,x1,x3) REFERENCES pktable(id2,id1,id3);
+
+statement ok
+ALTER TABLE fktable ADD CONSTRAINT fk_253_213
+FOREIGN KEY (x2,x5,x3) REFERENCES pktable(id2,id1,id3);
+
+statement ok
+ALTER TABLE fktable ADD CONSTRAINT fk_123_231
+FOREIGN KEY (x1,x2,x3) REFERENCES pktable(id2,id3,id1);
+
+statement ok
+ALTER TABLE fktable ADD CONSTRAINT fk_241_132
+FOREIGN KEY (x2,x4,x1) REFERENCES pktable(id1,id3,id2);
+
+statement ok
+DROP TABLE pktable, fktable;
+
+statement ok
+CREATE TEMP TABLE pktable (
+    id int primary key,
+    other int
+);
+
+statement ok
+CREATE TEMP TABLE fktable (
+    id int primary key,
+    fk int references pktable deferrable initially deferred
+);
+
+statement ok
+INSERT INTO pktable VALUES (5, 10);
+
+statement ok
+INSERT INTO fktable VALUES (0, 20);
+
+statement ok
+UPDATE fktable SET id = id + 1;
+
+statement ok
+INSERT INTO fktable VALUES (0, 20);
+
+statement ok
+SAVEPOINT savept1;
+
+statement ok
+UPDATE fktable SET id = id + 1;
+
+statement ok
+SAVEPOINT savept1;
+
+statement ok
+INSERT INTO fktable VALUES (0, 20);
+
+statement ok
+RELEASE SAVEPOINT savept1;
+
+statement ok
+UPDATE fktable SET id = id + 1;
+
+statement ok
+INSERT INTO fktable VALUES (0, 20);
+
+statement ok
+SAVEPOINT savept1;
+
+statement ok
+UPDATE fktable SET id = id + 1;
+
+statement ok
+ROLLBACK TO savept1;
+
+statement ok
+INSERT INTO fktable VALUES (1, 5);
+
+statement ok
+ALTER TABLE fktable ALTER CONSTRAINT fktable_fk_fkey DEFERRABLE INITIALLY IMMEDIATE;
+
+statement ok
+UPDATE pktable SET id = 10 WHERE id = 5;
+
+statement ok
+INSERT INTO fktable VALUES (0, 20);
+
+statement ok
+ALTER TABLE fktable ALTER CONSTRAINT fktable_fk_fkey NOT DEFERRABLE;
+
+statement ok
+ALTER TABLE fktable ALTER CONSTRAINT fktable_fk_fkey NOT DEFERRABLE INITIALLY DEFERRED;
+
+statement error
+ALTER TABLE fktable ALTER CONSTRAINT fktable_fk_fkey NO INHERIT;
+
+statement error
+ALTER TABLE fktable ALTER CONSTRAINT fktable_fk_fkey NOT VALID;
+
+statement ok
+CREATE TEMP TABLE users (
+  id INT PRIMARY KEY,
+  name VARCHAR NOT NULL
+);
+
+statement ok
+INSERT INTO users VALUES (1, 'Jozko');
+
+statement ok
+INSERT INTO users VALUES (2, 'Ferko');
+
+statement ok
+INSERT INTO users VALUES (3, 'Samko');
+
+statement ok
+CREATE TEMP TABLE tasks (
+  id INT PRIMARY KEY,
+  owner INT REFERENCES users ON UPDATE CASCADE ON DELETE SET NULL,
+  worker INT REFERENCES users ON UPDATE CASCADE ON DELETE SET NULL,
+  checked_by INT REFERENCES users ON UPDATE CASCADE ON DELETE SET NULL
+);
+
+statement ok
+INSERT INTO tasks VALUES (1,1,NULL,NULL);
+
+statement ok
+INSERT INTO tasks VALUES (2,2,2,NULL);
+
+statement ok
+INSERT INTO tasks VALUES (3,3,3,3);
+
+statement ok
+SELECT * FROM tasks;
+
+statement ok
+UPDATE users SET id = 4 WHERE id = 3;
+
+statement ok
+SELECT * FROM tasks;
+
+statement ok
+DELETE FROM users WHERE id = 4;
+
+statement ok
+SELECT * FROM tasks;
+
+statement ok
+UPDATE tasks set id=id WHERE id=2;
+
+statement ok
+SELECT * FROM tasks;
+
+statement ok
+DELETE FROM users WHERE id = 2;
+
+statement ok
+SELECT * FROM tasks;
+
+statement ok
+create temp table selfref (
+    a int primary key,
+    b int,
+    foreign key (b) references selfref (a)
+        on update cascade on delete cascade
+);
+
+statement ok
+insert into selfref (a, b)
+values
+    (0, 0),
+    (1, 1);
+
+statement ok
+update selfref set a = 123 where a = 0;
+
+statement ok
+select a, b from selfref;
+
+statement ok
+update selfref set a = 456 where a = 123;
+
+statement ok
+select a, b from selfref;
+
+statement ok
+create temp table defp (f1 int primary key);
+
+statement ok
+create temp table defc (f1 int default 0
+                        references defp on delete set default);
+
+statement ok
+insert into defp values (0), (1), (2);
+
+statement ok
+insert into defc values (2);
+
+statement ok
+select * from defc;
+
+statement ok
+delete from defp where f1 = 2;
+
+statement ok
+select * from defc;
+
+statement ok
+delete from defp where f1 = 0; -- fail
+alter table defc alter column f1 set default 1;
+
+statement ok
+delete from defp where f1 = 0;
+
+statement ok
+select * from defc;
+
+statement ok
+delete from defp where f1 = 1; -- fail
+create temp table pp (f1 int primary key);
+
+statement ok
+create temp table cc (f1 int references pp on update no action on delete no action);
+
+statement ok
+insert into pp values(12);
+
+statement ok
+insert into pp values(11);
+
+statement ok
+update pp set f1=f1+1;
+
+statement ok
+insert into cc values(13);
+
+statement ok
+update pp set f1=f1+1;
+
+statement ok
+update pp set f1=f1+1; -- fail
+delete from pp where f1 = 13; -- fail
+drop table pp, cc;
+
+statement ok
+create temp table pp (f1 int primary key);
+
+statement ok
+create temp table cc (f1 int references pp on update restrict on delete restrict);
+
+statement ok
+insert into pp values(12);
+
+statement ok
+insert into pp values(11);
+
+statement ok
+update pp set f1=f1+1;
+
+statement ok
+insert into cc values(13);
+
+statement ok
+update pp set f1=f1+1; -- fail
+delete from pp where f1 = 13; -- fail
+drop table pp, cc;
+
+statement ok
+create temp table t1 (a integer primary key, b text);
+
+statement ok
+create temp table t2 (a integer primary key, b integer references t1);
+
+statement ok
+explain (costs off) delete from t1 where a = 1;
+
+statement ok
+delete from t1 where a = 1;
+
+statement ok
+create table pktable2 (a int, b int, c int, d int, e int, primary key (d, e));
+
+statement ok
+create table fktable2 (d int, e int, foreign key (d, e) references pktable2);
+
+statement ok
+insert into pktable2 values (1, 2, 3, 4, 5);
+
+statement ok
+insert into fktable2 values (4, 5);
+
+statement ok
+delete from pktable2;
+
+statement ok
+update pktable2 set d = 5;
+
+statement ok
+drop table pktable2, fktable2;
+
+statement ok
+create table pktable1 (a int primary key);
+
+statement ok
+create table pktable2 (a int, b int, primary key (a, b));
+
+statement ok
+create table fktable2 (
+  a int,
+  b int,
+  very_very_long_column_name_to_exceed_63_characters int,
+  foreign key (very_very_long_column_name_to_exceed_63_characters) references pktable1,
+  foreign key (a, very_very_long_column_name_to_exceed_63_characters) references pktable2,
+  foreign key (a, very_very_long_column_name_to_exceed_63_characters) references pktable2
+);
+
+statement ok
+select conname from pg_constraint where conrelid = 'fktable2'::regclass order by conname;
+
+statement ok
+drop table pktable1, pktable2, fktable2;
+
+statement ok
+create table pktable2(f1 int primary key);
+
+statement ok
+create table fktable2(f1 int references pktable2 deferrable initially deferred);
+
+statement ok
+insert into pktable2 values(1);
+
+statement ok
+insert into fktable2 values(1);
+
+statement ok
+savepoint x;
+
+statement ok
+delete from fktable2;
+
+statement ok
+rollback to x;
+
+statement ok
+insert into fktable2 values(2);
+
+statement ok
+savepoint x;
+
+statement ok
+delete from fktable2;
+
+statement ok
+rollback to x;
+
+statement ok
+insert into fktable2 values(2);
+
+statement ok
+alter table fktable2 drop constraint fktable2_f1_fkey;
+
+statement ok
+delete from pktable2 where f1 = 1;
+
+statement ok
+alter table fktable2 drop constraint fktable2_f1_fkey;
+
+statement ok
+drop table pktable2, fktable2;
+
+statement ok
+create table pktable2 (a float8, b float8, primary key (a, b));
+
+statement ok
+create table fktable2 (x float8, y float8, foreign key (x, y) references pktable2 (a, b) on update cascade);
+
+statement ok
+insert into pktable2 values ('-0', '-0');
+
+statement ok
+insert into fktable2 values ('-0', '-0');
+
+statement ok
+select * from pktable2;
+
+query TT rowsort
+select * from fktable2;
+----
+-0	-0
+
+statement ok
+update pktable2 set a = '0' where a = '-0';
+
+statement ok
+select * from pktable2;
+
+query TT rowsort
+select * from fktable2;
+----
+-0	-0
+
+statement ok
+drop table pktable2, fktable2;
+
+statement ok
+CREATE TABLE fk_notpartitioned_pk (fdrop1 int, a int, fdrop2 int, b int,
+  PRIMARY KEY (a, b));
+
+statement ok
+ALTER TABLE fk_notpartitioned_pk DROP COLUMN fdrop1, DROP COLUMN fdrop2;
+
+statement ok
+CREATE TABLE fk_partitioned_fk (b int, fdrop1 int, a int) PARTITION BY RANGE (a, b);
+
+statement ok
+ALTER TABLE fk_partitioned_fk DROP COLUMN fdrop1;
+
+statement ok
+CREATE TABLE fk_partitioned_fk_1 (fdrop1 int, fdrop2 int, a int, fdrop3 int, b int);
+
+statement ok
+ALTER TABLE fk_partitioned_fk_1 DROP COLUMN fdrop1, DROP COLUMN fdrop2, DROP COLUMN fdrop3;
+
+statement ok
+ALTER TABLE fk_partitioned_fk ATTACH PARTITION fk_partitioned_fk_1 FOR VALUES FROM (0,0) TO (1000,1000);
+
+statement ok
+ALTER TABLE fk_partitioned_fk ADD FOREIGN KEY (a, b) REFERENCES fk_notpartitioned_pk;
+
+statement ok
+CREATE TABLE fk_partitioned_fk_2 (b int, fdrop1 int, fdrop2 int, a int);
+
+statement ok
+ALTER TABLE fk_partitioned_fk_2 DROP COLUMN fdrop1, DROP COLUMN fdrop2;
+
+statement ok
+ALTER TABLE fk_partitioned_fk ATTACH PARTITION fk_partitioned_fk_2 FOR VALUES FROM (1000,1000) TO (2000,2000);
+
+statement ok
+CREATE TABLE fk_partitioned_fk_3 (fdrop1 int, fdrop2 int, fdrop3 int, fdrop4 int, b int, a int)
+  PARTITION BY HASH (a);
+
+statement ok
+ALTER TABLE fk_partitioned_fk_3 DROP COLUMN fdrop1, DROP COLUMN fdrop2,
+	DROP COLUMN fdrop3, DROP COLUMN fdrop4;
+
+statement ok
+CREATE TABLE fk_partitioned_fk_3_0 PARTITION OF fk_partitioned_fk_3 FOR VALUES WITH (MODULUS 5, REMAINDER 0);
+
+statement ok
+CREATE TABLE fk_partitioned_fk_3_1 PARTITION OF fk_partitioned_fk_3 FOR VALUES WITH (MODULUS 5, REMAINDER 1);
+
+statement ok
+ALTER TABLE fk_partitioned_fk ATTACH PARTITION fk_partitioned_fk_3
+  FOR VALUES FROM (2000,2000) TO (3000,3000);
+
+statement ok
+ALTER TABLE ONLY fk_partitioned_fk ADD FOREIGN KEY (a, b)
+  REFERENCES fk_notpartitioned_pk;
+
+statement error
+ALTER TABLE fk_partitioned_fk ADD FOREIGN KEY (a, b)
+  REFERENCES fk_notpartitioned_pk NOT VALID;
+
+statement ok
+INSERT INTO fk_partitioned_fk (a,b) VALUES (500, 501);
+
+statement ok
+INSERT INTO fk_partitioned_fk_1 (a,b) VALUES (500, 501);
+
+statement ok
+INSERT INTO fk_partitioned_fk (a,b) VALUES (1500, 1501);
+
+statement ok
+INSERT INTO fk_partitioned_fk_2 (a,b) VALUES (1500, 1501);
+
+statement ok
+INSERT INTO fk_partitioned_fk (a,b) VALUES (2500, 2502);
+
+statement ok
+INSERT INTO fk_partitioned_fk_3 (a,b) VALUES (2500, 2502);
+
+statement ok
+INSERT INTO fk_partitioned_fk (a,b) VALUES (2501, 2503);
+
+statement ok
+INSERT INTO fk_partitioned_fk_3 (a,b) VALUES (2501, 2503);
+
+statement ok
+INSERT INTO fk_notpartitioned_pk VALUES (500, 501), (1500, 1501),
+  (2500, 2502), (2501, 2503);
+
+statement ok
+INSERT INTO fk_partitioned_fk (a,b) VALUES (500, 501);
+
+statement ok
+INSERT INTO fk_partitioned_fk (a,b) VALUES (1500, 1501);
+
+statement ok
+INSERT INTO fk_partitioned_fk (a,b) VALUES (2500, 2502);
+
+statement ok
+INSERT INTO fk_partitioned_fk (a,b) VALUES (2501, 2503);
+
+statement ok
+UPDATE fk_partitioned_fk SET a = a + 1 WHERE a = 2501;
+
+statement ok
+INSERT INTO fk_notpartitioned_pk (a,b) VALUES (2502, 2503);
+
+statement ok
+UPDATE fk_partitioned_fk SET a = a + 1 WHERE a = 2501;
+
+statement ok
+UPDATE fk_notpartitioned_pk SET b = 502 WHERE a = 500;
+
+statement ok
+UPDATE fk_notpartitioned_pk SET b = 1502 WHERE a = 1500;
+
+statement ok
+UPDATE fk_notpartitioned_pk SET b = 2504 WHERE a = 2500;
+
+statement ok
+\d fk_notpartitioned_pk
+ALTER TABLE fk_partitioned_fk DROP CONSTRAINT fk_partitioned_fk_a_b_fkey;
+
+statement ok
+DROP TABLE fk_notpartitioned_pk, fk_partitioned_fk;
+
+statement ok
+CREATE TABLE fk_notpartitioned_pk (a INT, PRIMARY KEY(a), CHECK (a > 0));
+
+statement ok
+CREATE TABLE fk_partitioned_fk (a INT REFERENCES fk_notpartitioned_pk(a) PRIMARY KEY) PARTITION BY RANGE(a);
+
+statement ok
+CREATE TABLE fk_partitioned_fk_1 PARTITION OF fk_partitioned_fk FOR VALUES FROM (MINVALUE) TO (MAXVALUE);
+
+statement ok
+INSERT INTO fk_notpartitioned_pk VALUES (1);
+
+statement ok
+INSERT INTO fk_partitioned_fk VALUES (1);
+
+statement ok
+ALTER TABLE fk_notpartitioned_pk ALTER COLUMN a TYPE bigint;
+
+statement ok
+DELETE FROM fk_notpartitioned_pk WHERE a = 1;
+
+statement ok
+DROP TABLE fk_notpartitioned_pk, fk_partitioned_fk;
+
+statement ok
+CREATE TABLE fk_notpartitioned_pk (a int, b int, primary key (a, b));
+
+statement ok
+CREATE TABLE fk_partitioned_fk (a int default 2501, b int default 142857) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE fk_partitioned_fk_1 PARTITION OF fk_partitioned_fk FOR VALUES IN (NULL,500,501,502);
+
+statement ok
+ALTER TABLE fk_partitioned_fk ADD FOREIGN KEY (a, b)
+  REFERENCES fk_notpartitioned_pk MATCH SIMPLE
+  ON DELETE SET NULL ON UPDATE SET NULL;
+
+statement ok
+CREATE TABLE fk_partitioned_fk_2 PARTITION OF fk_partitioned_fk FOR VALUES IN (1500,1502);
+
+statement ok
+CREATE TABLE fk_partitioned_fk_3 (a int, b int);
+
+statement ok
+ALTER TABLE fk_partitioned_fk ATTACH PARTITION fk_partitioned_fk_3 FOR VALUES IN (2500,2501,2502,2503);
+
+statement ok
+INSERT INTO fk_partitioned_fk (a, b) VALUES (2502, 2503);
+
+statement ok
+INSERT INTO fk_partitioned_fk_3 (a, b) VALUES (2502, 2503);
+
+statement ok
+INSERT INTO fk_partitioned_fk_3 (a, b) VALUES (2502, NULL);
+
+statement ok
+INSERT INTO fk_notpartitioned_pk VALUES (2502, 2503);
+
+statement ok
+INSERT INTO fk_partitioned_fk_3 (a, b) VALUES (2502, 2503);
+
+statement ok
+INSERT INTO fk_partitioned_fk (a,b) VALUES (NULL, NULL);
+
+statement ok
+INSERT INTO fk_notpartitioned_pk VALUES (1, 2);
+
+statement ok
+CREATE TABLE fk_partitioned_fk_full (x int, y int) PARTITION BY RANGE (x);
+
+statement ok
+CREATE TABLE fk_partitioned_fk_full_1 PARTITION OF fk_partitioned_fk_full DEFAULT;
+
+statement ok
+INSERT INTO fk_partitioned_fk_full VALUES (1, NULL);
+
+statement ok
+ALTER TABLE fk_partitioned_fk_full ADD FOREIGN KEY (x, y) REFERENCES fk_notpartitioned_pk MATCH FULL;  -- fails
+TRUNCATE fk_partitioned_fk_full;
+
+statement ok
+ALTER TABLE fk_partitioned_fk_full ADD FOREIGN KEY (x, y) REFERENCES fk_notpartitioned_pk MATCH FULL;
+
+statement ok
+INSERT INTO fk_partitioned_fk_full VALUES (1, NULL);  -- fails
+DROP TABLE fk_partitioned_fk_full;
+
+statement ok
+SELECT tableoid::regclass, a, b FROM fk_partitioned_fk WHERE b IS NULL ORDER BY a;
+
+statement ok
+UPDATE fk_notpartitioned_pk SET a = a + 1 WHERE a = 2502;
+
+statement ok
+SELECT tableoid::regclass, a, b FROM fk_partitioned_fk WHERE b IS NULL ORDER BY a;
+
+statement ok
+INSERT INTO fk_partitioned_fk VALUES (2503, 2503);
+
+statement ok
+SELECT count(*) FROM fk_partitioned_fk WHERE a IS NULL;
+
+statement ok
+DELETE FROM fk_notpartitioned_pk;
+
+statement ok
+SELECT count(*) FROM fk_partitioned_fk WHERE a IS NULL;
+
+statement ok
+ALTER TABLE fk_partitioned_fk DROP CONSTRAINT fk_partitioned_fk_a_b_fkey;
+
+statement ok
+ALTER TABLE fk_partitioned_fk ADD FOREIGN KEY (a, b)
+  REFERENCES fk_notpartitioned_pk
+  ON DELETE SET DEFAULT ON UPDATE SET DEFAULT;
+
+statement ok
+INSERT INTO fk_notpartitioned_pk VALUES (2502, 2503);
+
+statement ok
+INSERT INTO fk_partitioned_fk_3 (a, b) VALUES (2502, 2503);
+
+statement ok
+UPDATE fk_notpartitioned_pk SET a = 1500 WHERE a = 2502;
+
+statement ok
+INSERT INTO fk_notpartitioned_pk VALUES (2501, 142857);
+
+statement ok
+UPDATE fk_notpartitioned_pk SET a = 1500 WHERE a = 2502;
+
+query TT rowsort
+SELECT * FROM fk_partitioned_fk WHERE b = 142857;
+----
+2502	142857
+
+statement ok
+ALTER TABLE fk_partitioned_fk DROP CONSTRAINT fk_partitioned_fk_a_b_fkey;
+
+statement ok
+ALTER TABLE fk_partitioned_fk ADD FOREIGN KEY (a, b)
+  REFERENCES fk_notpartitioned_pk
+  ON DELETE SET NULL (a);
+
+statement ok
+DELETE FROM fk_notpartitioned_pk WHERE b = 142857;
+
+statement ok
+SELECT * FROM fk_partitioned_fk WHERE a IS NOT NULL OR b IS NOT NULL ORDER BY a NULLS LAST;
+
+statement ok
+ALTER TABLE fk_partitioned_fk DROP CONSTRAINT fk_partitioned_fk_a_b_fkey;
+
+statement ok
+ALTER TABLE fk_partitioned_fk ADD FOREIGN KEY (a, b)
+  REFERENCES fk_notpartitioned_pk
+  ON DELETE SET DEFAULT (a);
+
+statement ok
+DELETE FROM fk_partitioned_fk;
+
+statement ok
+DELETE FROM fk_notpartitioned_pk;
+
+statement ok
+INSERT INTO fk_notpartitioned_pk VALUES (500, 100000), (2501, 100000);
+
+statement ok
+INSERT INTO fk_partitioned_fk VALUES (500, 100000);
+
+statement ok
+DELETE FROM fk_notpartitioned_pk WHERE a = 500;
+
+statement ok
+SELECT * FROM fk_partitioned_fk ORDER BY a;
+
+statement ok
+ALTER TABLE fk_partitioned_fk DROP CONSTRAINT fk_partitioned_fk_a_b_fkey;
+
+statement ok
+ALTER TABLE fk_partitioned_fk ADD FOREIGN KEY (a, b)
+  REFERENCES fk_notpartitioned_pk
+  ON DELETE CASCADE ON UPDATE CASCADE;
+
+statement ok
+UPDATE fk_notpartitioned_pk SET a = 2502 WHERE a = 2501;
+
+query TT rowsort
+SELECT * FROM fk_partitioned_fk WHERE b = 142857;
+----
+2502	142857
+
+query TT rowsort
+SELECT * FROM fk_partitioned_fk WHERE b = 142857;
+----
+2502	142857
+
+statement ok
+DELETE FROM fk_notpartitioned_pk WHERE b = 142857;
+
+statement ok
+SELECT * FROM fk_partitioned_fk WHERE a = 142857;
+
+statement ok
+DROP TABLE fk_partitioned_fk_2;
+
+statement ok
+CREATE TABLE fk_partitioned_fk_2 PARTITION OF fk_partitioned_fk FOR VALUES IN (1500,1502);
+
+statement ok
+ALTER TABLE fk_partitioned_fk DETACH PARTITION fk_partitioned_fk_2;
+
+statement ok
+DROP TABLE fk_partitioned_fk;
+
+statement ok
+\d fk_partitioned_fk_2;
+
+statement ok
+ALTER TABLE fk_partitioned_fk ATTACH PARTITION fk_partitioned_fk_2 FOR VALUES IN (1500,1502);
+
+statement ok
+DROP TABLE fk_partitioned_fk_2;
+
+statement ok
+CREATE TABLE fk_partitioned_fk_2 (b int, c text, a int,
+	FOREIGN KEY (a, b) REFERENCES fk_notpartitioned_pk ON UPDATE CASCADE ON DELETE CASCADE);
+
+statement ok
+ALTER TABLE fk_partitioned_fk_2 DROP COLUMN c;
+
+statement ok
+ALTER TABLE fk_partitioned_fk ATTACH PARTITION fk_partitioned_fk_2 FOR VALUES IN (1500,1502);
+
+statement ok
+\d fk_partitioned_fk_2
+DROP TABLE fk_partitioned_fk_2;
+
+statement ok
+CREATE TABLE fk_partitioned_fk_4 (a int, b int, FOREIGN KEY (a, b) REFERENCES fk_notpartitioned_pk(a, b) ON UPDATE CASCADE ON DELETE CASCADE) PARTITION BY RANGE (b, a);
+
+statement ok
+CREATE TABLE fk_partitioned_fk_4_1 PARTITION OF fk_partitioned_fk_4 FOR VALUES FROM (1,1) TO (100,100);
+
+statement ok
+CREATE TABLE fk_partitioned_fk_4_2 (a int, b int, FOREIGN KEY (a, b) REFERENCES fk_notpartitioned_pk(a, b) ON UPDATE SET NULL);
+
+statement ok
+ALTER TABLE fk_partitioned_fk_4 ATTACH PARTITION fk_partitioned_fk_4_2 FOR VALUES FROM (100,100) TO (1000,1000);
+
+statement ok
+ALTER TABLE fk_partitioned_fk ATTACH PARTITION fk_partitioned_fk_4 FOR VALUES IN (3500,3502);
+
+statement ok
+ALTER TABLE fk_partitioned_fk DETACH PARTITION fk_partitioned_fk_4;
+
+statement ok
+ALTER TABLE fk_partitioned_fk ATTACH PARTITION fk_partitioned_fk_4 FOR VALUES IN (3500,3502);
+
+statement ok
+\d fk_partitioned_fk_4
+\d fk_partitioned_fk_4_1
+\d fk_partitioned_fk_4_2
+CREATE TABLE fk_partitioned_fk_5 (a int, b int,
+	FOREIGN KEY (a, b) REFERENCES fk_notpartitioned_pk(a, b) ON UPDATE CASCADE ON DELETE CASCADE DEFERRABLE,
+	FOREIGN KEY (a, b) REFERENCES fk_notpartitioned_pk(a, b) MATCH FULL ON UPDATE CASCADE ON DELETE CASCADE)
+  PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE fk_partitioned_fk_5_1 (a int, b int, FOREIGN KEY (a, b) REFERENCES fk_notpartitioned_pk);
+
+statement ok
+ALTER TABLE fk_partitioned_fk ATTACH PARTITION fk_partitioned_fk_5 FOR VALUES IN (4500);
+
+statement ok
+ALTER TABLE fk_partitioned_fk_5 ATTACH PARTITION fk_partitioned_fk_5_1 FOR VALUES FROM (0) TO (10);
+
+statement ok
+ALTER TABLE fk_partitioned_fk DETACH PARTITION fk_partitioned_fk_5;
+
+statement ok
+ALTER TABLE fk_partitioned_fk ATTACH PARTITION fk_partitioned_fk_5 FOR VALUES IN (4500);
+
+statement ok
+\d fk_partitioned_fk_5
+ALTER TABLE fk_partitioned_fk_5 DETACH PARTITION fk_partitioned_fk_5_1;
+
+statement ok
+ALTER TABLE fk_partitioned_fk_5 ATTACH PARTITION fk_partitioned_fk_5_1 FOR VALUES FROM (0) TO (10);
+
+statement ok
+\d fk_partitioned_fk_5_1
+CREATE TABLE fk_partitioned_fk_2 (a int, b int) PARTITION BY RANGE (b);
+
+statement ok
+CREATE TABLE fk_partitioned_fk_2_1 PARTITION OF fk_partitioned_fk_2 FOR VALUES FROM (0) TO (1000);
+
+statement ok
+CREATE TABLE fk_partitioned_fk_2_2 PARTITION OF fk_partitioned_fk_2 FOR VALUES FROM (1000) TO (2000);
+
+statement ok
+INSERT INTO fk_partitioned_fk_2 VALUES (1600, 601), (1600, 1601);
+
+statement ok
+ALTER TABLE fk_partitioned_fk ATTACH PARTITION fk_partitioned_fk_2
+  FOR VALUES IN (1600);
+
+statement ok
+INSERT INTO fk_notpartitioned_pk VALUES (1600, 601), (1600, 1601);
+
+statement ok
+ALTER TABLE fk_partitioned_fk ATTACH PARTITION fk_partitioned_fk_2
+  FOR VALUES IN (1600);
+
+statement ok
+CREATE TABLE fk_partitioned_pk_6 (a int PRIMARY KEY);
+
+statement ok
+CREATE TABLE fk_partitioned_fk_6 (a int REFERENCES fk_partitioned_pk_6) PARTITION BY LIST (a);
+
+statement ok
+ALTER TABLE fk_partitioned_fk_6 ATTACH PARTITION fk_partitioned_pk_6 FOR VALUES IN (1);
+
+statement ok
+DROP TABLE fk_partitioned_pk_6, fk_partitioned_fk_6;
+
+statement ok
+CREATE TABLE fk_partitioned_pk_6 (a int PRIMARY KEY) PARTITION BY list (a);
+
+statement ok
+CREATE TABLE fk_partitioned_pk_61 PARTITION OF fk_partitioned_pk_6 FOR VALUES IN (1);
+
+statement ok
+CREATE TABLE fk_partitioned_fk_6 (a int REFERENCES fk_partitioned_pk_61) PARTITION BY LIST (a);
+
+statement ok
+ALTER TABLE fk_partitioned_fk_6 ATTACH PARTITION fk_partitioned_pk_6 FOR VALUES IN (1);
+
+statement ok
+DROP TABLE fk_partitioned_pk_6, fk_partitioned_fk_6;
+
+statement ok
+create role regress_other_partitioned_fk_owner;
+
+statement ok
+set role regress_other_partitioned_fk_owner;
+
+statement ok
+create table other_partitioned_fk(a int, b int) partition by list (a);
+
+statement ok
+create table other_partitioned_fk_1 partition of other_partitioned_fk
+  for values in (2048);
+
+statement ok
+insert into other_partitioned_fk
+  select 2048, x from generate_series(1,10) x;
+
+statement ok
+alter table other_partitioned_fk add foreign key (a, b)
+  references fk_notpartitioned_pk(a, b);
+
+statement ok
+reset role;
+
+statement ok
+insert into fk_notpartitioned_pk (a, b)
+  select 2048, x from generate_series(1,10) x;
+
+statement ok
+set role regress_other_partitioned_fk_owner;
+
+statement ok
+alter table other_partitioned_fk add foreign key (a, b)
+  references fk_notpartitioned_pk(a, b);
+
+statement ok
+drop table other_partitioned_fk;
+
+statement ok
+reset role;
+
+statement ok
+drop role regress_other_partitioned_fk_owner;
+
+statement ok
+CREATE TABLE parted_self_fk (
+    id bigint NOT NULL PRIMARY KEY,
+    id_abc bigint,
+    FOREIGN KEY (id_abc) REFERENCES parted_self_fk(id)
+)
+PARTITION BY RANGE (id);
+
+statement ok
+CREATE TABLE part1_self_fk (
+    id bigint NOT NULL PRIMARY KEY,
+    id_abc bigint
+);
+
+statement ok
+ALTER TABLE parted_self_fk ATTACH PARTITION part1_self_fk FOR VALUES FROM (0) TO (10);
+
+statement ok
+CREATE TABLE part2_self_fk PARTITION OF parted_self_fk FOR VALUES FROM (10) TO (20);
+
+statement ok
+CREATE TABLE part3_self_fk (	-- a partitioned partition
+	id bigint NOT NULL PRIMARY KEY,
+	id_abc bigint
+) PARTITION BY RANGE (id);
+
+statement ok
+CREATE TABLE part32_self_fk PARTITION OF part3_self_fk FOR VALUES FROM (20) TO (30);
+
+statement ok
+ALTER TABLE parted_self_fk ATTACH PARTITION part3_self_fk FOR VALUES FROM (20) TO (40);
+
+statement ok
+CREATE TABLE part33_self_fk (
+	id bigint NOT NULL PRIMARY KEY,
+	id_abc bigint
+);
+
+statement ok
+ALTER TABLE part3_self_fk ATTACH PARTITION part33_self_fk FOR VALUES FROM (30) TO (40);
+
+statement ok
+INSERT INTO parted_self_fk VALUES (1, NULL), (2, NULL), (3, NULL);
+
+statement ok
+INSERT INTO parted_self_fk VALUES (10, 1), (11, 2), (12, 3) RETURNING tableoid::regclass;
+
+statement ok
+INSERT INTO parted_self_fk VALUES (4, 5);	-- error: referenced doesn't exist
+DELETE FROM parted_self_fk WHERE id = 1 RETURNING *;	-- error: reference remains
+SELECT cr.relname, co.conname, co.convalidated,
+       p.conname AS conparent, p.convalidated, cf.relname AS foreignrel
+FROM pg_constraint co
+JOIN pg_class cr ON cr.oid = co.conrelid
+LEFT JOIN pg_class cf ON cf.oid = co.confrelid
+LEFT JOIN pg_constraint p ON p.oid = co.conparentid
+WHERE co.contype = 'f' AND
+      cr.oid IN (SELECT relid FROM pg_partition_tree('parted_self_fk'))
+ORDER BY cr.relname, co.conname, p.conname;
+
+statement ok
+ALTER TABLE parted_self_fk DETACH PARTITION part2_self_fk;
+
+statement ok
+INSERT INTO part2_self_fk VALUES (16, 9);	-- error: referenced doesn't exist
+DELETE FROM parted_self_fk WHERE id = 2 RETURNING *;	-- error: reference remains
+ALTER TABLE parted_self_fk ATTACH PARTITION part2_self_fk FOR VALUES FROM (10) TO (20);
+
+statement ok
+INSERT INTO parted_self_fk VALUES (16, 9);	-- error: referenced doesn't exist
+DELETE FROM parted_self_fk WHERE id = 3 RETURNING *;	-- error: reference remains
+ALTER TABLE parted_self_fk DETACH PARTITION part2_self_fk;
+
+statement ok
+ALTER TABLE parted_self_fk ATTACH PARTITION part2_self_fk FOR VALUES FROM (10) TO (20);
+
+statement ok
+ALTER TABLE parted_self_fk DETACH PARTITION part3_self_fk;
+
+statement ok
+ALTER TABLE parted_self_fk ATTACH PARTITION part3_self_fk FOR VALUES FROM (30) TO (40);
+
+statement ok
+ALTER TABLE part3_self_fk DETACH PARTITION part33_self_fk;
+
+statement ok
+ALTER TABLE part3_self_fk ATTACH PARTITION part33_self_fk FOR VALUES FROM (30) TO (40);
+
+statement ok
+SELECT cr.relname, co.conname, co.convalidated,
+       p.conname AS conparent, p.convalidated, cf.relname AS foreignrel
+FROM pg_constraint co
+JOIN pg_class cr ON cr.oid = co.conrelid
+LEFT JOIN pg_class cf ON cf.oid = co.confrelid
+LEFT JOIN pg_constraint p ON p.oid = co.conparentid
+WHERE co.contype = 'f' AND
+      cr.oid IN (SELECT relid FROM pg_partition_tree('parted_self_fk'))
+ORDER BY cr.relname, co.conname, p.conname;
+
+statement ok
+create schema fkpart0
+  create table pkey (a int primary key)
+  create table fk_part (a int) partition by list (a)
+  create table fk_part_1 partition of fk_part
+      (foreign key (a) references fkpart0.pkey) for values in (1)
+  create table fk_part_23 partition of fk_part
+      (foreign key (a) references fkpart0.pkey) for values in (2, 3)
+      partition by list (a)
+  create table fk_part_23_2 partition of fk_part_23 for values in (2);
+
+statement ok
+alter table fkpart0.fk_part add foreign key (a) references fkpart0.pkey;
+
+statement ok
+\d fkpart0.fk_part_1	\\ -- should have only one FK
+alter table fkpart0.fk_part_1 drop constraint fk_part_1_a_fkey;
+
+statement ok
+\d fkpart0.fk_part_23	\\ -- should have only one FK
+\d fkpart0.fk_part_23_2	\\ -- should have only one FK
+alter table fkpart0.fk_part_23 drop constraint fk_part_23_a_fkey;
+
+statement error
+alter table fkpart0.fk_part_23_2 drop constraint fk_part_23_a_fkey;
+
+statement ok
+create table fkpart0.fk_part_4 partition of fkpart0.fk_part for values in (4);
+
+statement ok
+\d fkpart0.fk_part_4
+alter table fkpart0.fk_part_4 drop constraint fk_part_a_fkey;
+
+statement ok
+create table fkpart0.fk_part_56 partition of fkpart0.fk_part
+    for values in (5,6) partition by list (a);
+
+statement ok
+create table fkpart0.fk_part_56_5 partition of fkpart0.fk_part_56
+    for values in (5);
+
+statement ok
+\d fkpart0.fk_part_56
+alter table fkpart0.fk_part_56 drop constraint fk_part_a_fkey;
+
+statement error
+alter table fkpart0.fk_part_56_5 drop constraint fk_part_a_fkey;
+
+statement ok
+create schema fkpart1
+  create table pkey (a int primary key)
+  create table fk_part (a int) partition by list (a)
+  create table fk_part_1 partition of fk_part for values in (1) partition by list (a)
+  create table fk_part_1_1 partition of fk_part_1 for values in (1);
+
+statement ok
+alter table fkpart1.fk_part add foreign key (a) references fkpart1.pkey;
+
+statement ok
+insert into fkpart1.fk_part values (1);		-- should fail
+insert into fkpart1.pkey values (1);
+
+statement ok
+insert into fkpart1.fk_part values (1);
+
+statement ok
+delete from fkpart1.pkey where a = 1;		-- should fail
+alter table fkpart1.fk_part detach partition fkpart1.fk_part_1;
+
+statement ok
+create table fkpart1.fk_part_1_2 partition of fkpart1.fk_part_1 for values in (2);
+
+statement ok
+insert into fkpart1.fk_part_1 values (2);	-- should fail
+delete from fkpart1.pkey where a = 1;
+
+statement ok
+create schema fkpart2
+  create table pkey (a int primary key)
+  create table fk_part (a int, constraint fkey foreign key (a) references fkpart2.pkey) partition by list (a)
+  create table fk_part_1 partition of fkpart2.fk_part for values in (1) partition by list (a)
+  create table fk_part_1_1 (a int, constraint my_fkey foreign key (a) references fkpart2.pkey);
+
+statement ok
+alter table fkpart2.fk_part_1 attach partition fkpart2.fk_part_1_1 for values in (1);
+
+statement ok
+alter table fkpart2.fk_part_1 drop constraint fkey;	-- should fail
+alter table fkpart2.fk_part_1_1 drop constraint my_fkey;	-- should fail
+alter table fkpart2.fk_part detach partition fkpart2.fk_part_1;
+
+statement ok
+alter table fkpart2.fk_part_1 drop constraint fkey;	-- ok
+alter table fkpart2.fk_part_1_1 drop constraint my_fkey;	-- doesn't exist
+create schema fkpart3
+  create table pkey (a int primary key)
+  create table fk_part (a int, constraint fkey foreign key (a) references fkpart3.pkey deferrable initially immediate) partition by list (a)
+  create table fk_part_1 partition of fkpart3.fk_part for values in (1) partition by list (a)
+  create table fk_part_1_1 partition of fkpart3.fk_part_1 for values in (1)
+  create table fk_part_2 partition of fkpart3.fk_part for values in (2);
+
+statement ok
+set constraints fkpart3.fkey deferred;
+
+statement ok
+insert into fkpart3.fk_part values (1);
+
+statement ok
+insert into fkpart3.pkey values (1);
+
+statement ok
+set constraints fkpart3.fkey deferred;
+
+statement ok
+delete from fkpart3.pkey;
+
+statement ok
+delete from fkpart3.fk_part;
+
+statement ok
+drop schema fkpart0, fkpart1, fkpart2, fkpart3 cascade;
+
+statement ok
+CREATE SCHEMA fkpart3;
+
+statement ok
+CREATE TABLE pk (a int PRIMARY KEY) PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE pk1 PARTITION OF pk FOR VALUES FROM (0) TO (1000);
+
+statement ok
+CREATE TABLE pk2 (b int, a int);
+
+statement ok
+ALTER TABLE pk2 DROP COLUMN b;
+
+statement ok
+ALTER TABLE pk2 ALTER a SET NOT NULL;
+
+statement ok
+ALTER TABLE pk ATTACH PARTITION pk2 FOR VALUES FROM (1000) TO (2000);
+
+statement ok
+CREATE TABLE fk (a int) PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE fk1 PARTITION OF fk FOR VALUES FROM (0) TO (750);
+
+statement ok
+ALTER TABLE fk ADD FOREIGN KEY (a) REFERENCES pk;
+
+statement ok
+CREATE TABLE fk2 (b int, a int) ;
+
+statement ok
+ALTER TABLE fk2 DROP COLUMN b;
+
+statement ok
+ALTER TABLE fk ATTACH PARTITION fk2 FOR VALUES FROM (750) TO (3500);
+
+statement ok
+CREATE TABLE pk3 PARTITION OF pk FOR VALUES FROM (2000) TO (3000);
+
+statement ok
+CREATE TABLE pk4 (LIKE pk);
+
+statement ok
+ALTER TABLE pk ATTACH PARTITION pk4 FOR VALUES FROM (3000) TO (4000);
+
+statement ok
+CREATE TABLE pk5 (c int, b int, a int NOT NULL) PARTITION BY RANGE (a);
+
+statement ok
+ALTER TABLE pk5 DROP COLUMN b, DROP COLUMN c;
+
+statement ok
+CREATE TABLE pk51 PARTITION OF pk5 FOR VALUES FROM (4000) TO (4500);
+
+statement ok
+CREATE TABLE pk52 PARTITION OF pk5 FOR VALUES FROM (4500) TO (5000);
+
+statement ok
+ALTER TABLE pk ATTACH PARTITION pk5 FOR VALUES FROM (4000) TO (5000);
+
+statement ok
+CREATE TABLE fk3 PARTITION OF fk FOR VALUES FROM (3500) TO (5000);
+
+statement ok
+INSERT into fk VALUES (1);
+
+statement ok
+INSERT into fk VALUES (1000);
+
+statement ok
+INSERT into fk VALUES (2000);
+
+statement ok
+INSERT into fk VALUES (3000);
+
+statement ok
+INSERT into fk VALUES (4000);
+
+statement ok
+INSERT into fk VALUES (4500);
+
+statement ok
+INSERT into pk VALUES (1), (1000), (2000), (3000), (4000), (4500);
+
+statement ok
+INSERT into fk VALUES (1), (1000), (2000), (3000), (4000), (4500);
+
+statement ok
+DELETE FROM pk WHERE a = 1;
+
+statement ok
+DELETE FROM pk WHERE a = 1000;
+
+statement ok
+DELETE FROM pk WHERE a = 2000;
+
+statement ok
+DELETE FROM pk WHERE a = 3000;
+
+statement ok
+DELETE FROM pk WHERE a = 4000;
+
+statement ok
+DELETE FROM pk WHERE a = 4500;
+
+statement ok
+UPDATE pk SET a = 2 WHERE a = 1;
+
+statement ok
+UPDATE pk SET a = 1002 WHERE a = 1000;
+
+statement ok
+UPDATE pk SET a = 2002 WHERE a = 2000;
+
+statement ok
+UPDATE pk SET a = 3002 WHERE a = 3000;
+
+statement ok
+UPDATE pk SET a = 4002 WHERE a = 4000;
+
+statement ok
+UPDATE pk SET a = 4502 WHERE a = 4500;
+
+statement ok
+DELETE FROM fk;
+
+statement ok
+UPDATE pk SET a = 2 WHERE a = 1;
+
+statement ok
+DELETE FROM pk WHERE a = 2;
+
+statement ok
+UPDATE pk SET a = 1002 WHERE a = 1000;
+
+statement ok
+DELETE FROM pk WHERE a = 1002;
+
+statement ok
+UPDATE pk SET a = 2002 WHERE a = 2000;
+
+statement ok
+DELETE FROM pk WHERE a = 2002;
+
+statement ok
+UPDATE pk SET a = 3002 WHERE a = 3000;
+
+statement ok
+DELETE FROM pk WHERE a = 3002;
+
+statement ok
+UPDATE pk SET a = 4002 WHERE a = 4000;
+
+statement ok
+DELETE FROM pk WHERE a = 4002;
+
+statement ok
+UPDATE pk SET a = 4502 WHERE a = 4500;
+
+statement ok
+DELETE FROM pk WHERE a = 4502;
+
+statement ok
+CREATE TABLE ffk (a int, b int REFERENCES pk) PARTITION BY list (a);
+
+statement ok
+CREATE TABLE ffk1 PARTITION OF ffk FOR VALUES IN (1);
+
+statement ok
+ALTER TABLE ffk1 ADD FOREIGN KEY (a) REFERENCES pk;
+
+statement ok
+ALTER TABLE ffk DETACH PARTITION ffk1;
+
+statement ok
+DROP TABLE ffk, ffk1;
+
+statement ok
+CREATE SCHEMA fkpart4;
+
+statement ok
+CREATE TABLE droppk (a int PRIMARY KEY) PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE droppk1 PARTITION OF droppk FOR VALUES FROM (0) TO (1000);
+
+statement ok
+CREATE TABLE droppk_d PARTITION OF droppk DEFAULT;
+
+statement ok
+CREATE TABLE droppk2 PARTITION OF droppk FOR VALUES FROM (1000) TO (2000)
+  PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE droppk21 PARTITION OF droppk2 FOR VALUES FROM (1000) TO (1400);
+
+statement ok
+CREATE TABLE droppk2_d PARTITION OF droppk2 DEFAULT;
+
+statement ok
+INSERT into droppk VALUES (1), (1000), (1500), (2000);
+
+statement ok
+CREATE TABLE dropfk (a int REFERENCES droppk);
+
+statement ok
+INSERT into dropfk VALUES (1), (1000), (1500), (2000);
+
+statement ok
+ALTER TABLE droppk DETACH PARTITION droppk_d;
+
+statement ok
+ALTER TABLE droppk2 DETACH PARTITION droppk2_d;
+
+statement ok
+ALTER TABLE droppk DETACH PARTITION droppk1;
+
+statement ok
+ALTER TABLE droppk DETACH PARTITION droppk2;
+
+statement ok
+ALTER TABLE droppk2 DETACH PARTITION droppk21;
+
+statement ok
+DROP TABLE droppk_d;
+
+statement ok
+DROP TABLE droppk2_d;
+
+statement ok
+DROP TABLE droppk1;
+
+statement ok
+DROP TABLE droppk2;
+
+statement ok
+DROP TABLE droppk21;
+
+statement ok
+DELETE FROM dropfk;
+
+statement ok
+DROP TABLE droppk_d;
+
+statement ok
+DROP TABLE droppk2_d;
+
+statement ok
+DROP TABLE droppk1;
+
+statement ok
+ALTER TABLE droppk2 DETACH PARTITION droppk21;
+
+statement ok
+DROP TABLE droppk2;
+
+statement ok
+CREATE SCHEMA fkpart5;
+
+statement ok
+CREATE TABLE pk (a int PRIMARY KEY) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE pk1 PARTITION OF pk FOR VALUES IN (1) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE pk11 PARTITION OF pk1 FOR VALUES IN (1);
+
+statement ok
+CREATE TABLE fk (a int) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE fk1 PARTITION OF fk FOR VALUES IN (1) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE fk11 PARTITION OF fk1 FOR VALUES IN (1);
+
+statement ok
+ALTER TABLE fk ADD FOREIGN KEY (a) REFERENCES pk;
+
+statement ok
+CREATE TABLE pk2 PARTITION OF pk FOR VALUES IN (2);
+
+statement ok
+CREATE TABLE pk3 (a int NOT NULL) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE pk31 PARTITION OF pk3 FOR VALUES IN (31);
+
+statement ok
+CREATE TABLE pk32 (b int, a int NOT NULL);
+
+statement ok
+ALTER TABLE pk32 DROP COLUMN b;
+
+statement ok
+ALTER TABLE pk3 ATTACH PARTITION pk32 FOR VALUES IN (32);
+
+statement ok
+ALTER TABLE pk ATTACH PARTITION pk3 FOR VALUES IN (31, 32);
+
+statement ok
+CREATE TABLE fk2 PARTITION OF fk FOR VALUES IN (2);
+
+statement ok
+CREATE TABLE fk3 (b int, a int);
+
+statement ok
+ALTER TABLE fk3 DROP COLUMN b;
+
+statement ok
+ALTER TABLE fk ATTACH PARTITION fk3 FOR VALUES IN (3);
+
+statement ok
+SELECT pg_describe_object('pg_constraint'::regclass, oid, 0), confrelid::regclass,
+       CASE WHEN conparentid <> 0 THEN pg_describe_object('pg_constraint'::regclass, conparentid, 0) ELSE 'TOP' END
+FROM pg_catalog.pg_constraint
+WHERE conrelid IN (SELECT relid FROM pg_partition_tree('fk'))
+ORDER BY conrelid::regclass::text, conname;
+
+statement ok
+CREATE TABLE fk4 (LIKE fk);
+
+statement ok
+INSERT INTO fk4 VALUES (50);
+
+statement ok
+ALTER TABLE fk ATTACH PARTITION fk4 FOR VALUES IN (50);
+
+statement ok
+CREATE SCHEMA fkpart9;
+
+statement ok
+CREATE TABLE pk (a int PRIMARY KEY) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE pk1 PARTITION OF pk FOR VALUES IN (1, 2) PARTITION BY LIST (a);
+
+statement ok
+CREATE TABLE pk11 PARTITION OF pk1 FOR VALUES IN (1);
+
+statement ok
+CREATE TABLE pk3 PARTITION OF pk FOR VALUES IN (3);
+
+statement ok
+CREATE TABLE fk (a int REFERENCES pk DEFERRABLE INITIALLY IMMEDIATE);
+
+statement ok
+INSERT INTO fk VALUES (1);		-- should fail
+SET CONSTRAINTS fk_a_fkey DEFERRED;
+
+statement ok
+INSERT INTO fk VALUES (1);
+
+statement ok
+SET CONSTRAINTS fk_a_fkey DEFERRED;
+
+statement ok
+INSERT INTO fk VALUES (1);
+
+statement ok
+INSERT INTO pk VALUES (1);
+
+statement ok
+SET CONSTRAINTS fk_a_fkey DEFERRED;
+
+statement ok
+DELETE FROM pk WHERE a = 1;
+
+statement ok
+DELETE FROM fk WHERE a = 1;
+
+statement ok
+CREATE TABLE pt(f1 int, f2 int, f3 int, PRIMARY KEY(f1,f2));
+
+statement ok
+CREATE TABLE ref(f1 int, f2 int, f3 int)
+  PARTITION BY list(f1);
+
+statement ok
+CREATE TABLE ref1 PARTITION OF ref FOR VALUES IN (1);
+
+statement ok
+CREATE TABLE ref2 PARTITION OF ref FOR VALUES in (2);
+
+statement ok
+ALTER TABLE ref ADD FOREIGN KEY(f1,f2) REFERENCES pt;
+
+statement ok
+ALTER TABLE ref ALTER CONSTRAINT ref_f1_f2_fkey
+  DEFERRABLE INITIALLY DEFERRED;
+
+statement ok
+INSERT INTO pt VALUES(1,2,3);
+
+statement ok
+INSERT INTO ref VALUES(1,2,3);
+
+statement ok
+DELETE FROM pt;
+
+statement ok
+DELETE FROM ref;
+
+statement ok
+ABORT;
+
+statement ok
+DROP TABLE pt, ref;
+
+statement ok
+CREATE TABLE pt(f1 int, f2 int, f3 int, PRIMARY KEY(f1,f2));
+
+statement ok
+CREATE TABLE ref(f1 int, f2 int, f3 int)
+  PARTITION BY list(f1);
+
+statement ok
+CREATE TABLE ref1_2 PARTITION OF ref FOR VALUES IN (1, 2) PARTITION BY list (f2);
+
+statement ok
+CREATE TABLE ref1 PARTITION OF ref1_2 FOR VALUES IN (1);
+
+statement ok
+CREATE TABLE ref2 PARTITION OF ref1_2 FOR VALUES IN (2) PARTITION BY list (f2);
+
+statement ok
+CREATE TABLE ref22 PARTITION OF ref2 FOR VALUES IN (2);
+
+statement ok
+ALTER TABLE ref ADD FOREIGN KEY(f1,f2) REFERENCES pt;
+
+statement ok
+INSERT INTO pt VALUES(1,2,3);
+
+statement ok
+INSERT INTO ref VALUES(1,2,3);
+
+statement ok
+ALTER TABLE ref22 ALTER CONSTRAINT ref_f1_f2_fkey
+  DEFERRABLE INITIALLY IMMEDIATE;	-- fails
+ALTER TABLE ref ALTER CONSTRAINT ref_f1_f2_fkey
+  DEFERRABLE INITIALLY DEFERRED;
+
+statement ok
+DELETE FROM pt;
+
+statement ok
+DELETE FROM ref;
+
+statement ok
+ABORT;
+
+statement ok
+DROP TABLE pt, ref;
+
+statement ok
+CREATE TABLE pt(f1 int, f2 int, f3 int, PRIMARY KEY(f1,f2))
+  PARTITION BY LIST(f1);
+
+statement ok
+CREATE TABLE pt1 PARTITION OF pt FOR VALUES IN (1);
+
+statement ok
+CREATE TABLE pt2 PARTITION OF pt FOR VALUES IN (2);
+
+statement ok
+CREATE TABLE ref(f1 int, f2 int, f3 int);
+
+statement ok
+ALTER TABLE ref ADD FOREIGN KEY(f1,f2) REFERENCES pt;
+
+statement ok
+ALTER TABLE ref ALTER CONSTRAINT ref_f1_f2_fkey
+  DEFERRABLE INITIALLY DEFERRED;
+
+statement ok
+INSERT INTO pt VALUES(1,2,3);
+
+statement ok
+INSERT INTO ref VALUES(1,2,3);
+
+statement ok
+DELETE FROM pt;
+
+statement ok
+DELETE FROM ref;
+
+statement ok
+ABORT;
+
+statement ok
+DROP TABLE pt, ref;
+
+statement ok
+CREATE TABLE pt(f1 int, f2 int, f3 int, PRIMARY KEY(f1,f2))
+  PARTITION BY LIST(f1);
+
+statement ok
+CREATE TABLE pt1_2 PARTITION OF pt FOR VALUES IN (1, 2) PARTITION BY LIST (f1);
+
+statement ok
+CREATE TABLE pt1 PARTITION OF pt1_2 FOR VALUES IN (1);
+
+statement ok
+CREATE TABLE pt2 PARTITION OF pt1_2 FOR VALUES IN (2);
+
+statement ok
+CREATE TABLE ref(f1 int, f2 int, f3 int);
+
+statement ok
+ALTER TABLE ref ADD FOREIGN KEY(f1,f2) REFERENCES pt;
+
+statement ok
+ALTER TABLE ref ALTER CONSTRAINT ref_f1_f2_fkey1
+  DEFERRABLE INITIALLY DEFERRED;	-- fails
+ALTER TABLE ref ALTER CONSTRAINT ref_f1_f2_fkey
+  DEFERRABLE INITIALLY DEFERRED;
+
+statement ok
+INSERT INTO pt VALUES(1,2,3);
+
+statement ok
+INSERT INTO ref VALUES(1,2,3);
+
+statement ok
+DELETE FROM pt;
+
+statement ok
+DELETE FROM ref;
+
+statement ok
+ABORT;
+
+statement ok
+DROP TABLE pt, ref;
+
+statement ok
+DROP SCHEMA fkpart9 CASCADE;
+
+statement ok
+CREATE SCHEMA fkpart6;
+
+statement ok
+CREATE TABLE pk (a int PRIMARY KEY) PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE pk1 PARTITION OF pk FOR VALUES FROM (1) TO (100) PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE pk11 PARTITION OF pk1 FOR VALUES FROM (1) TO (50);
+
+statement ok
+CREATE TABLE pk12 PARTITION OF pk1 FOR VALUES FROM (50) TO (100);
+
+statement ok
+CREATE TABLE fk (a int) PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE fk1 PARTITION OF fk FOR VALUES FROM (1) TO (100) PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE fk11 PARTITION OF fk1 FOR VALUES FROM (1) TO (10);
+
+statement ok
+CREATE TABLE fk12 PARTITION OF fk1 FOR VALUES FROM (10) TO (100);
+
+statement ok
+ALTER TABLE fk ADD FOREIGN KEY (a) REFERENCES pk ON UPDATE CASCADE ON DELETE CASCADE;
+
+statement ok
+CREATE TABLE fk_d PARTITION OF fk DEFAULT;
+
+statement ok
+INSERT INTO pk VALUES (1);
+
+statement ok
+INSERT INTO fk VALUES (1);
+
+statement ok
+UPDATE pk SET a = 20;
+
+query TTT rowsort
+SELECT tableoid::regclass, * FROM fk;
+----
+fk12	1	50
+fk12	2	50
+
+statement ok
+DELETE FROM pk WHERE a = 20;
+
+query TTT rowsort
+SELECT tableoid::regclass, * FROM fk;
+----
+fk12	1	50
+fk12	2	50
+
+statement ok
+DROP TABLE fk;
+
+statement ok
+TRUNCATE TABLE pk;
+
+statement ok
+INSERT INTO pk VALUES (20), (50);
+
+statement ok
+CREATE TABLE fk (a int) PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE fk1 PARTITION OF fk FOR VALUES FROM (1) TO (100) PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE fk11 PARTITION OF fk1 FOR VALUES FROM (1) TO (10);
+
+statement ok
+CREATE TABLE fk12 PARTITION OF fk1 FOR VALUES FROM (10) TO (100);
+
+statement ok
+ALTER TABLE fk ADD FOREIGN KEY (a) REFERENCES pk ON UPDATE SET NULL ON DELETE SET NULL;
+
+statement ok
+CREATE TABLE fk_d PARTITION OF fk DEFAULT;
+
+statement ok
+INSERT INTO fk VALUES (20), (50);
+
+statement ok
+UPDATE pk SET a = 21 WHERE a = 20;
+
+statement ok
+DELETE FROM pk WHERE a = 50;
+
+query TTT rowsort
+SELECT tableoid::regclass, * FROM fk;
+----
+fk12	1	50
+fk12	2	50
+
+statement ok
+DROP TABLE fk;
+
+statement ok
+TRUNCATE TABLE pk;
+
+statement ok
+INSERT INTO pk VALUES (20), (30), (50);
+
+statement ok
+CREATE TABLE fk (id int, a int DEFAULT 50) PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE fk1 PARTITION OF fk FOR VALUES FROM (1) TO (100) PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE fk11 PARTITION OF fk1 FOR VALUES FROM (1) TO (10);
+
+statement ok
+CREATE TABLE fk12 PARTITION OF fk1 FOR VALUES FROM (10) TO (100);
+
+statement ok
+ALTER TABLE fk ADD FOREIGN KEY (a) REFERENCES pk ON UPDATE SET DEFAULT ON DELETE SET DEFAULT;
+
+statement ok
+CREATE TABLE fk_d PARTITION OF fk DEFAULT;
+
+statement ok
+INSERT INTO fk VALUES (1, 20), (2, 30);
+
+statement ok
+DELETE FROM pk WHERE a = 20 RETURNING *;
+
+statement ok
+UPDATE pk SET a = 90 WHERE a = 30 RETURNING *;
+
+query TTT rowsort
+SELECT tableoid::regclass, * FROM fk;
+----
+fk12	1	50
+fk12	2	50
+
+statement ok
+DROP TABLE fk;
+
+statement ok
+TRUNCATE TABLE pk;
+
+statement ok
+INSERT INTO pk VALUES (20), (30);
+
+statement ok
+CREATE TABLE fk (a int DEFAULT 50) PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE fk1 PARTITION OF fk FOR VALUES FROM (1) TO (100) PARTITION BY RANGE (a);
+
+statement ok
+CREATE TABLE fk11 PARTITION OF fk1 FOR VALUES FROM (1) TO (10);
+
+statement ok
+CREATE TABLE fk12 PARTITION OF fk1 FOR VALUES FROM (10) TO (100);
+
+statement ok
+ALTER TABLE fk ADD FOREIGN KEY (a) REFERENCES pk ON UPDATE RESTRICT ON DELETE RESTRICT;
+
+statement ok
+CREATE TABLE fk_d PARTITION OF fk DEFAULT;
+
+statement ok
+INSERT INTO fk VALUES (20), (30);
+
+statement ok
+DELETE FROM pk WHERE a = 20;
+
+statement ok
+UPDATE pk SET a = 90 WHERE a = 30;
+
+query TTT rowsort
+SELECT tableoid::regclass, * FROM fk;
+----
+fk12	1	50
+fk12	2	50
+
+statement ok
+DROP TABLE fk;
+
+statement ok
+CREATE SCHEMA fkpart7
+  CREATE TABLE pkpart (a int) PARTITION BY LIST (a)
+  CREATE TABLE pkpart1 PARTITION OF pkpart FOR VALUES IN (1);
+
+statement ok
+ALTER TABLE fkpart7.pkpart1 ADD PRIMARY KEY (a);
+
+statement ok
+ALTER TABLE fkpart7.pkpart ADD PRIMARY KEY (a);
+
+statement ok
+CREATE TABLE fkpart7.fk (a int REFERENCES fkpart7.pkpart);
+
+statement ok
+DROP SCHEMA fkpart7 CASCADE;
+
+statement ok
+CREATE SCHEMA fkpart8
+  CREATE TABLE tbl1(f1 int PRIMARY KEY)
+  CREATE TABLE tbl2(f1 int REFERENCES tbl1 DEFERRABLE INITIALLY DEFERRED) PARTITION BY RANGE(f1)
+  CREATE TABLE tbl2_p1 PARTITION OF tbl2 FOR VALUES FROM (minvalue) TO (maxvalue);
+
+statement ok
+INSERT INTO fkpart8.tbl1 VALUES(1);
+
+statement ok
+INSERT INTO fkpart8.tbl2 VALUES(1);
+
+statement ok
+ALTER TABLE fkpart8.tbl2 DROP CONSTRAINT tbl2_f1_fkey;
+
+statement ok
+DROP SCHEMA fkpart8 CASCADE;
+
+statement ok
+CREATE SCHEMA fkpart9
+  CREATE TABLE pk (a INT PRIMARY KEY) PARTITION BY RANGE (a)
+  CREATE TABLE fk (
+    fk_a INT REFERENCES pk(a) ON DELETE CASCADE
+  )
+  CREATE TABLE pk1 PARTITION OF pk FOR VALUES FROM (30) TO (50) PARTITION BY RANGE (a)
+  CREATE TABLE pk11 PARTITION OF pk1 FOR VALUES FROM (30) TO (40);
+
+statement ok
+INSERT INTO fkpart9.pk VALUES (35);
+
+statement ok
+INSERT INTO fkpart9.fk VALUES (35);
+
+statement ok
+DELETE FROM fkpart9.pk WHERE a=35;
+
+statement ok
+SELECT * FROM fkpart9.pk;
+
+statement ok
+SELECT * FROM fkpart9.fk;
+
+statement ok
+DROP SCHEMA fkpart9 CASCADE;
+
+statement ok
+CREATE SCHEMA fkpart10
+  CREATE TABLE tbl1(f1 int PRIMARY KEY) PARTITION BY RANGE(f1)
+  CREATE TABLE tbl1_p1 PARTITION OF tbl1 FOR VALUES FROM (minvalue) TO (1)
+  CREATE TABLE tbl1_p2 PARTITION OF tbl1 FOR VALUES FROM (1) TO (maxvalue)
+  CREATE TABLE tbl2(f1 int REFERENCES tbl1 DEFERRABLE INITIALLY DEFERRED)
+  CREATE TABLE tbl3(f1 int PRIMARY KEY) PARTITION BY RANGE(f1)
+  CREATE TABLE tbl3_p1 PARTITION OF tbl3 FOR VALUES FROM (minvalue) TO (1)
+  CREATE TABLE tbl3_p2 PARTITION OF tbl3 FOR VALUES FROM (1) TO (maxvalue)
+  CREATE TABLE tbl4(f1 int REFERENCES tbl3 DEFERRABLE INITIALLY DEFERRED);
+
+statement ok
+INSERT INTO fkpart10.tbl1 VALUES (0), (1);
+
+statement ok
+INSERT INTO fkpart10.tbl2 VALUES (0), (1);
+
+statement ok
+INSERT INTO fkpart10.tbl3 VALUES (-2), (-1), (0);
+
+statement ok
+INSERT INTO fkpart10.tbl4 VALUES (-2), (-1);
+
+statement ok
+DELETE FROM fkpart10.tbl1 WHERE f1 = 0;
+
+statement ok
+UPDATE fkpart10.tbl1 SET f1 = 2 WHERE f1 = 1;
+
+statement ok
+INSERT INTO fkpart10.tbl1 VALUES (0), (1);
+
+statement ok
+UPDATE fkpart10.tbl1 SET f1 = 3 WHERE f1 = 0;
+
+statement ok
+UPDATE fkpart10.tbl3 SET f1 = f1 * -1;
+
+statement ok
+INSERT INTO fkpart10.tbl1 VALUES (4);
+
+statement ok
+UPDATE fkpart10.tbl3 SET f1 = f1 * -1;
+
+statement ok
+UPDATE fkpart10.tbl3 SET f1 = f1 + 3;
+
+statement ok
+UPDATE fkpart10.tbl1 SET f1 = 3 WHERE f1 = 0;
+
+statement ok
+INSERT INTO fkpart10.tbl1 VALUES (0);
+
+statement ok
+UPDATE fkpart10.tbl3 SET f1 = f1 * -1;
+
+statement ok
+UPDATE fkpart10.tbl1 SET f1 = 3 WHERE f1 = 0;
+
+statement ok
+INSERT INTO fkpart10.tbl1 VALUES (0);
+
+statement ok
+INSERT INTO fkpart10.tbl3 VALUES (-2), (-1);
+
+statement ok
+CREATE TABLE fkpart10.tbl5(f1 int REFERENCES fkpart10.tbl3);
+
+statement ok
+INSERT INTO fkpart10.tbl5 VALUES (-2), (-1);
+
+statement ok
+UPDATE fkpart10.tbl3 SET f1 = f1 * -3;
+
+statement ok
+DELETE FROM fkpart10.tbl5;
+
+statement ok
+INSERT INTO fkpart10.tbl5 VALUES (0);
+
+statement ok
+UPDATE fkpart10.tbl3 SET f1 = f1 * -3;
+
+statement ok
+DROP SCHEMA fkpart10 CASCADE;
+
+statement ok
+CREATE SCHEMA fkpart11
+  CREATE TABLE pk (a INT PRIMARY KEY, b text) PARTITION BY LIST (a)
+  CREATE TABLE fk (
+    a INT,
+    CONSTRAINT fkey FOREIGN KEY (a) REFERENCES pk(a) ON UPDATE CASCADE ON DELETE CASCADE
+  )
+  CREATE TABLE fk_parted (
+    a INT PRIMARY KEY,
+    CONSTRAINT fkey FOREIGN KEY (a) REFERENCES pk(a) ON UPDATE CASCADE ON DELETE CASCADE
+  ) PARTITION BY LIST (a)
+  CREATE TABLE fk_another (
+    a INT,
+    CONSTRAINT fkey FOREIGN KEY (a) REFERENCES fk_parted (a) ON UPDATE CASCADE ON DELETE CASCADE
+  )
+  CREATE TABLE pk1 PARTITION OF pk FOR VALUES IN (1, 2) PARTITION BY LIST (a)
+  CREATE TABLE pk2 PARTITION OF pk FOR VALUES IN (3)
+  CREATE TABLE pk3 PARTITION OF pk FOR VALUES IN (4)
+  CREATE TABLE fk1 PARTITION OF fk_parted FOR VALUES IN (1, 2)
+  CREATE TABLE fk2 PARTITION OF fk_parted FOR VALUES IN (3)
+  CREATE TABLE fk3 PARTITION OF fk_parted FOR VALUES IN (4);
+
+statement ok
+CREATE TABLE fkpart11.pk11 (b text, a int NOT NULL);
+
+statement ok
+ALTER TABLE fkpart11.pk1 ATTACH PARTITION fkpart11.pk11 FOR VALUES IN (1);
+
+statement ok
+CREATE TABLE fkpart11.pk12 (b text, c int, a int NOT NULL);
+
+statement ok
+ALTER TABLE fkpart11.pk12 DROP c;
+
+statement ok
+ALTER TABLE fkpart11.pk1 ATTACH PARTITION fkpart11.pk12 FOR VALUES IN (2);
+
+statement ok
+INSERT INTO fkpart11.pk VALUES (1, 'xxx'), (3, 'yyy');
+
+statement ok
+INSERT INTO fkpart11.fk VALUES (1), (3);
+
+statement ok
+INSERT INTO fkpart11.fk_parted VALUES (1), (3);
+
+statement ok
+INSERT INTO fkpart11.fk_another VALUES (1), (3);
+
+statement ok
+UPDATE fkpart11.pk SET a = a + 1 RETURNING tableoid::pg_catalog.regclass, *;
+
+query TT rowsort
+SELECT tableoid::pg_catalog.regclass, * FROM fkpart11.fk;
+----
+fkpart11.fk	2
+fkpart11.fk	4
+
+query TT rowsort
+SELECT tableoid::pg_catalog.regclass, * FROM fkpart11.fk_parted;
+----
+fkpart11.fk1	2
+fkpart11.fk3	4
+
+query TT rowsort
+SELECT tableoid::pg_catalog.regclass, * FROM fkpart11.fk_another;
+----
+fkpart11.fk_another	2
+fkpart11.fk_another	4
+
+statement ok
+ALTER TABLE fkpart11.fk DROP CONSTRAINT fkey;
+
+statement ok
+DELETE FROM fkpart11.fk WHERE a = 4;
+
+statement ok
+ALTER TABLE fkpart11.fk ADD CONSTRAINT fkey FOREIGN KEY (a) REFERENCES fkpart11.pk1 (a) ON UPDATE CASCADE ON DELETE CASCADE;
+
+statement ok
+UPDATE fkpart11.pk SET a = a - 1;
+
+statement ok
+UPDATE fkpart11.pk1 SET a = a - 1;
+
+statement ok
+SELECT tableoid::pg_catalog.regclass, * FROM fkpart11.pk;
+
+query TT rowsort
+SELECT tableoid::pg_catalog.regclass, * FROM fkpart11.fk;
+----
+fkpart11.fk	2
+fkpart11.fk	4
+
+query TT rowsort
+SELECT tableoid::pg_catalog.regclass, * FROM fkpart11.fk_parted;
+----
+fkpart11.fk1	2
+fkpart11.fk3	4
+
+query TT rowsort
+SELECT tableoid::pg_catalog.regclass, * FROM fkpart11.fk_another;
+----
+fkpart11.fk_another	2
+fkpart11.fk_another	4
+
+statement ok
+ALTER TABLE fkpart11.fk DROP CONSTRAINT fkey;
+
+statement ok
+ALTER TABLE fkpart11.fk ADD CONSTRAINT fkey FOREIGN KEY (a) REFERENCES fkpart11.pk11 (a) ON UPDATE CASCADE ON DELETE CASCADE;
+
+statement ok
+UPDATE fkpart11.pk SET a = a + 1 WHERE a = 1;
+
+query TT rowsort
+SELECT tableoid::pg_catalog.regclass, * FROM fkpart11.fk;
+----
+fkpart11.fk	2
+fkpart11.fk	4
+
+statement ok
+DROP TABLE fkpart11.fk;
+
+statement ok
+BEGIN
+    RAISE NOTICE 'TABLE: %, OP: %, OLD: %, NEW: %', TG_RELNAME, TG_OP, OLD, NEW;
+
+statement ok
+RETURN NULL;
+
+statement ok
+$$;
+
+statement ok
+CREATE TRIGGER trig_upd_pk AFTER UPDATE ON fkpart11.pk FOR EACH ROW EXECUTE FUNCTION fkpart11.print_row();
+
+statement ok
+CREATE TRIGGER trig_del_pk AFTER DELETE ON fkpart11.pk FOR EACH ROW EXECUTE FUNCTION fkpart11.print_row();
+
+statement ok
+CREATE TRIGGER trig_ins_pk AFTER INSERT ON fkpart11.pk FOR EACH ROW EXECUTE FUNCTION fkpart11.print_row();
+
+statement ok
+CREATE CONSTRAINT TRIGGER trig_upd_fk_parted AFTER UPDATE ON fkpart11.fk_parted INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fkpart11.print_row();
+
+statement ok
+CREATE CONSTRAINT TRIGGER trig_del_fk_parted AFTER DELETE ON fkpart11.fk_parted INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fkpart11.print_row();
+
+statement ok
+CREATE CONSTRAINT TRIGGER trig_ins_fk_parted AFTER INSERT ON fkpart11.fk_parted INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fkpart11.print_row();
+
+statement ok
+UPDATE fkpart11.pk SET a = 3 WHERE a = 4;
+
+statement ok
+UPDATE fkpart11.pk SET a = 1 WHERE a = 2;
+
+statement ok
+DROP SCHEMA fkpart11 CASCADE;
+
+statement ok
+CREATE SCHEMA fkpart12
+  CREATE TABLE fk_p ( id int, jd int, PRIMARY KEY(id, jd)) PARTITION BY list (id)
+  CREATE TABLE fk_p_1 PARTITION OF fk_p FOR VALUES IN (1) PARTITION BY list (jd)
+  CREATE TABLE fk_p_1_1 PARTITION OF fk_p_1 FOR VALUES IN (1)
+  CREATE TABLE fk_p_1_2 (x int, y int, jd int NOT NULL, id int NOT NULL)
+  CREATE TABLE fk_p_2 PARTITION OF fk_p FOR VALUES IN (2) PARTITION BY list (jd)
+  CREATE TABLE fk_p_2_1 PARTITION OF fk_p_2 FOR VALUES IN (1)
+  CREATE TABLE fk_p_2_2 PARTITION OF fk_p_2 FOR VALUES IN (2)
+  CREATE TABLE fk_r_1 ( p_jd int NOT NULL, x int, id int PRIMARY KEY, p_id int NOT NULL)
+  CREATE TABLE fk_r_2 ( id int PRIMARY KEY, p_id int NOT NULL, p_jd int NOT NULL) PARTITION BY list (id)
+  CREATE TABLE fk_r_2_1 PARTITION OF fk_r_2 FOR VALUES IN (2, 1)
+  CREATE TABLE fk_r   ( id int PRIMARY KEY, p_id int NOT NULL, p_jd int NOT NULL,
+       FOREIGN KEY (p_id, p_jd) REFERENCES fk_p (id, jd)
+  ) PARTITION BY list (id);
+
+statement ok
+ALTER TABLE fk_p_1_2 DROP COLUMN x, DROP COLUMN y;
+
+statement ok
+ALTER TABLE fk_p_1 ATTACH PARTITION fk_p_1_2 FOR VALUES IN (2);
+
+statement ok
+ALTER TABLE fk_r_1 DROP COLUMN x;
+
+statement ok
+INSERT INTO fk_p VALUES (1, 1);
+
+statement ok
+ALTER TABLE fk_r ATTACH PARTITION fk_r_1 FOR VALUES IN (1);
+
+statement ok
+ALTER TABLE fk_r ATTACH PARTITION fk_r_2 FOR VALUES IN (2);
+
+statement ok
+\d fk_r_2
+INSERT INTO fk_r VALUES (1, 1, 1);
+
+statement ok
+INSERT INTO fk_r VALUES (2, 2, 1);
+
+statement ok
+ALTER TABLE fk_r DETACH PARTITION fk_r_1;
+
+statement ok
+ALTER TABLE fk_r DETACH PARTITION fk_r_2;
+
+statement ok
+\d fk_r_2
+INSERT INTO fk_r_1 (id, p_id, p_jd) VALUES (2, 1, 2); -- should fail
+DELETE FROM fk_p; -- should fail
+ALTER TABLE fk_r ATTACH PARTITION fk_r_1 FOR VALUES IN (1);
+
+statement ok
+ALTER TABLE fk_r ATTACH PARTITION fk_r_2 FOR VALUES IN (2);
+
+statement ok
+\d fk_r_2
+DELETE FROM fk_p; -- should fail
+ALTER TABLE fk_r_1 DROP CONSTRAINT fk_r_p_id_p_jd_fkey;
+
+statement error
+ALTER TABLE fk_r DROP CONSTRAINT fk_r_p_id_p_jd_fkey1;
+
+statement error
+ALTER TABLE fk_r_2 DROP CONSTRAINT fk_r_p_id_p_jd_fkey;
+
+statement ok
+DROP SCHEMA fkpart12 CASCADE;
+
+statement ok
+RESET client_min_messages;
+
+statement ok
+RESET search_path;
+
+statement ok
+CREATE SCHEMA fkpart13;
+
+statement ok
+CREATE TABLE fkpart13_t1 (a int PRIMARY KEY);
+
+statement ok
+CREATE TABLE fkpart13_t2 (
+  part_id int PRIMARY KEY,
+  column_to_drop int,
+  FOREIGN KEY (part_id) REFERENCES fkpart13_t1 ON UPDATE CASCADE ON DELETE CASCADE
+) PARTITION BY LIST (part_id);
+
+statement ok
+CREATE TABLE fkpart13_t2_p1 PARTITION OF fkpart13_t2 FOR VALUES IN (1);
+
+statement ok
+ALTER TABLE fkpart13_t2 DROP COLUMN column_to_drop;
+
+statement ok
+CREATE TABLE fkpart13_t2_p2 PARTITION OF fkpart13_t2 FOR VALUES IN (2);
+
+statement ok
+CREATE TABLE fkpart13_t3 (
+  a int NOT NULL,
+  FOREIGN KEY (a)
+    REFERENCES fkpart13_t2
+    ON UPDATE CASCADE ON DELETE CASCADE
+);
+
+statement ok
+INSERT INTO fkpart13_t1 (a) VALUES (1);
+
+statement ok
+INSERT INTO fkpart13_t2 (part_id) VALUES (1);
+
+statement ok
+INSERT INTO fkpart13_t3 (a) VALUES (1);
+
+statement ok
+UPDATE fkpart13_t1 SET a = 2 WHERE a = 1;
+
+statement ok
+SELECT tableoid::regclass,* FROM fkpart13_t2;
+
+query TT rowsort
+SELECT tableoid::regclass,* FROM fkpart13_t3;
+----
+fkpart13_t3	2
+
+statement ok
+WITH cte AS (
+  UPDATE fkpart13_t2_p1 SET part_id = part_id
+) UPDATE fkpart13_t1 SET a = 2 WHERE a = 1;
+
+statement ok
+DROP SCHEMA fkpart13 CASCADE;
+
+statement ok
+RESET search_path;

@@ -1,0 +1,172 @@
+# Converted from PostgreSQL regress: oid.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE TABLE OID_TBL(f1 oid);
+
+statement ok
+INSERT INTO OID_TBL(f1) VALUES ('1234');
+
+statement ok
+INSERT INTO OID_TBL(f1) VALUES ('1235');
+
+statement ok
+INSERT INTO OID_TBL(f1) VALUES ('987');
+
+statement ok
+INSERT INTO OID_TBL(f1) VALUES ('-1040');
+
+statement ok
+INSERT INTO OID_TBL(f1) VALUES ('99999999');
+
+statement ok
+INSERT INTO OID_TBL(f1) VALUES ('5     ');
+
+statement ok
+INSERT INTO OID_TBL(f1) VALUES ('   10  ');
+
+statement ok
+INSERT INTO OID_TBL(f1) VALUES ('	  15 	  ');
+
+statement ok
+INSERT INTO OID_TBL(f1) VALUES ('');
+
+statement error
+INSERT INTO OID_TBL(f1) VALUES ('    ');
+
+statement error
+INSERT INTO OID_TBL(f1) VALUES ('asdfasd');
+
+statement error
+INSERT INTO OID_TBL(f1) VALUES ('99asdfasd');
+
+statement error
+INSERT INTO OID_TBL(f1) VALUES ('5    d');
+
+statement error
+INSERT INTO OID_TBL(f1) VALUES ('    5d');
+
+statement error
+INSERT INTO OID_TBL(f1) VALUES ('5    5');
+
+statement error
+INSERT INTO OID_TBL(f1) VALUES (' - 500');
+
+statement error
+INSERT INTO OID_TBL(f1) VALUES ('32958209582039852935');
+
+statement error
+INSERT INTO OID_TBL(f1) VALUES ('-23582358720398502385');
+
+query T rowsort
+SELECT * FROM OID_TBL;
+----
+1234
+1235
+987
+4294966256
+99999999
+5
+10
+15
+
+query T rowsort
+SELECT pg_input_is_valid('1234', 'oid');
+----
+t
+
+query T rowsort
+SELECT pg_input_is_valid('01XYZ', 'oid');
+----
+f
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('01XYZ', 'oid');
+----
+invalid input syntax for type oid: "01XYZ"			22P02
+
+query T rowsort
+SELECT pg_input_is_valid('9999999999', 'oid');
+----
+f
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('9999999999', 'oid');
+----
+value "9999999999" is out of range for type oid			22003
+
+query T rowsort
+SELECT pg_input_is_valid(' 1 2  4 ', 'oidvector');
+----
+t
+
+query T rowsort
+SELECT pg_input_is_valid('01 01XYZ', 'oidvector');
+----
+f
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('01 01XYZ', 'oidvector');
+----
+invalid input syntax for type oid: "XYZ"			22P02
+
+query T rowsort
+SELECT pg_input_is_valid('01 9999999999', 'oidvector');
+----
+f
+
+query TTTT rowsort
+SELECT * FROM pg_input_error_info('01 9999999999', 'oidvector');
+----
+value "9999999999" is out of range for type oid			22003
+
+query T rowsort
+SELECT o.* FROM OID_TBL o WHERE o.f1 = 1234;
+----
+1234
+
+query T rowsort
+SELECT o.* FROM OID_TBL o WHERE o.f1 <> '1234';
+----
+1235
+987
+4294966256
+99999999
+5
+10
+15
+
+query T rowsort
+SELECT o.* FROM OID_TBL o WHERE o.f1 <= '1234';
+----
+1234
+987
+5
+10
+15
+
+query T rowsort
+SELECT o.* FROM OID_TBL o WHERE o.f1 < '1234';
+----
+987
+5
+10
+15
+
+query T rowsort
+SELECT o.* FROM OID_TBL o WHERE o.f1 >= '1234';
+----
+1234
+1235
+4294966256
+99999999
+
+query T rowsort
+SELECT o.* FROM OID_TBL o WHERE o.f1 > '1234';
+----
+1235
+4294966256
+99999999
+
+statement ok
+DROP TABLE OID_TBL;

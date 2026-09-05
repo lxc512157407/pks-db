@@ -1,0 +1,55 @@
+# Converted from PostgreSQL regress: security_label.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+DROP ROLE IF EXISTS regress_seclabel_user1;
+
+statement ok
+DROP ROLE IF EXISTS regress_seclabel_user2;
+
+statement ok
+RESET client_min_messages;
+
+statement ok
+CREATE USER regress_seclabel_user1 WITH CREATEROLE;
+
+statement ok
+CREATE USER regress_seclabel_user2;
+
+statement ok
+CREATE TABLE seclabel_tbl1 (a int, b text);
+
+statement ok
+CREATE TABLE seclabel_tbl2 (x int, y text);
+
+statement ok
+CREATE VIEW seclabel_view1 AS SELECT * FROM seclabel_tbl2;
+
+statement ok
+ALTER TABLE seclabel_tbl1 OWNER TO regress_seclabel_user1;
+
+statement ok
+ALTER TABLE seclabel_tbl2 OWNER TO regress_seclabel_user2;
+
+statement ok
+SECURITY LABEL ON TABLE seclabel_tbl1 IS 'classified';			-- fail
+SECURITY LABEL FOR 'dummy' ON TABLE seclabel_tbl1 IS 'classified';		-- fail
+SECURITY LABEL ON TABLE seclabel_tbl1 IS '...invalid label...';		-- fail
+SECURITY LABEL ON TABLE seclabel_tbl3 IS 'unclassified';			-- fail
+SECURITY LABEL ON ROLE regress_seclabel_user1 IS 'classified';			-- fail
+SECURITY LABEL FOR 'dummy' ON ROLE regress_seclabel_user1 IS 'classified';		-- fail
+SECURITY LABEL ON ROLE regress_seclabel_user1 IS '...invalid label...';		-- fail
+SECURITY LABEL ON ROLE regress_seclabel_user3 IS 'unclassified';			-- fail
+DROP VIEW seclabel_view1;
+
+statement ok
+DROP TABLE seclabel_tbl1;
+
+statement ok
+DROP TABLE seclabel_tbl2;
+
+statement ok
+DROP USER regress_seclabel_user1;
+
+statement ok
+DROP USER regress_seclabel_user2;

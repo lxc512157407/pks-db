@@ -1,0 +1,1297 @@
+# Converted from PostgreSQL regress: stats.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+SHOW track_counts;  -- must be on
+SET enable_seqscan TO on;
+
+statement ok
+SET enable_indexscan TO on;
+
+statement ok
+SET enable_indexonlyscan TO off;
+
+statement ok
+SET track_functions TO 'all';
+
+statement ok
+SELECT oid AS dboid from pg_database where datname = current_database() \gset
+SET LOCAL stats_fetch_consistency = snapshot;
+
+statement ok
+CREATE TABLE prevstats AS
+SELECT t.seq_scan, t.seq_tup_read, t.idx_scan, t.idx_tup_fetch,
+       (b.heap_blks_read + b.heap_blks_hit) AS heap_blks,
+       (b.idx_blks_read + b.idx_blks_hit) AS idx_blks,
+       pg_stat_get_snapshot_timestamp() as snap_ts
+  FROM pg_catalog.pg_stat_user_tables AS t,
+       pg_catalog.pg_statio_user_tables AS b
+ WHERE t.relname='tenk2' AND b.relname='tenk2';
+
+statement ok
+CREATE TABLE trunc_stats_test(id serial);
+
+statement ok
+CREATE TABLE trunc_stats_test1(id serial, stuff text);
+
+statement ok
+CREATE TABLE trunc_stats_test2(id serial);
+
+statement ok
+CREATE TABLE trunc_stats_test3(id serial, stuff text);
+
+statement ok
+CREATE TABLE trunc_stats_test4(id serial);
+
+statement ok
+INSERT INTO trunc_stats_test DEFAULT VALUES;
+
+statement ok
+INSERT INTO trunc_stats_test DEFAULT VALUES;
+
+statement ok
+INSERT INTO trunc_stats_test DEFAULT VALUES;
+
+statement ok
+TRUNCATE trunc_stats_test;
+
+statement ok
+INSERT INTO trunc_stats_test1 DEFAULT VALUES;
+
+statement ok
+INSERT INTO trunc_stats_test1 DEFAULT VALUES;
+
+statement ok
+INSERT INTO trunc_stats_test1 DEFAULT VALUES;
+
+statement ok
+UPDATE trunc_stats_test1 SET id = id + 10 WHERE id IN (1, 2);
+
+statement ok
+DELETE FROM trunc_stats_test1 WHERE id = 3;
+
+statement ok
+UPDATE trunc_stats_test1 SET id = id + 100;
+
+statement ok
+TRUNCATE trunc_stats_test1;
+
+statement ok
+INSERT INTO trunc_stats_test1 DEFAULT VALUES;
+
+statement ok
+INSERT INTO trunc_stats_test2 DEFAULT VALUES;
+
+statement ok
+INSERT INTO trunc_stats_test2 DEFAULT VALUES;
+
+statement ok
+SAVEPOINT p1;
+
+statement ok
+INSERT INTO trunc_stats_test2 DEFAULT VALUES;
+
+statement ok
+TRUNCATE trunc_stats_test2;
+
+statement ok
+INSERT INTO trunc_stats_test2 DEFAULT VALUES;
+
+statement ok
+RELEASE SAVEPOINT p1;
+
+statement ok
+INSERT INTO trunc_stats_test3 DEFAULT VALUES;
+
+statement ok
+INSERT INTO trunc_stats_test3 DEFAULT VALUES;
+
+statement ok
+SAVEPOINT p1;
+
+statement ok
+INSERT INTO trunc_stats_test3 DEFAULT VALUES;
+
+statement ok
+INSERT INTO trunc_stats_test3 DEFAULT VALUES;
+
+statement ok
+TRUNCATE trunc_stats_test3;
+
+statement ok
+INSERT INTO trunc_stats_test3 DEFAULT VALUES;
+
+statement ok
+ROLLBACK TO SAVEPOINT p1;
+
+statement ok
+INSERT INTO trunc_stats_test4 DEFAULT VALUES;
+
+statement ok
+INSERT INTO trunc_stats_test4 DEFAULT VALUES;
+
+statement ok
+TRUNCATE trunc_stats_test4;
+
+statement ok
+INSERT INTO trunc_stats_test4 DEFAULT VALUES;
+
+statement ok
+SELECT count(*) FROM tenk2;
+
+statement ok
+SET enable_bitmapscan TO off;
+
+statement ok
+SELECT count(*) FROM tenk2 WHERE unique1 = 1;
+
+statement ok
+RESET enable_bitmapscan;
+
+statement ok
+SELECT pg_stat_force_next_flush();
+
+statement ok
+SET LOCAL stats_fetch_consistency = snapshot;
+
+statement ok
+SELECT relname, n_tup_ins, n_tup_upd, n_tup_del, n_live_tup, n_dead_tup
+  FROM pg_stat_user_tables
+ WHERE relname like 'trunc_stats_test%' order by relname;
+
+query TTTT rowsort
+SELECT st.seq_scan >= pr.seq_scan + 1,
+       st.seq_tup_read >= pr.seq_tup_read + cl.reltuples,
+       st.idx_scan >= pr.idx_scan + 1,
+       st.idx_tup_fetch >= pr.idx_tup_fetch + 1
+  FROM pg_stat_user_tables AS st, pg_class AS cl, prevstats AS pr
+ WHERE st.relname='tenk2' AND cl.relname='tenk2';
+----
+t	t	t	t
+
+query TT rowsort
+SELECT st.heap_blks_read + st.heap_blks_hit >= pr.heap_blks + cl.relpages,
+       st.idx_blks_read + st.idx_blks_hit >= pr.idx_blks + 1
+  FROM pg_statio_user_tables AS st, pg_class AS cl, prevstats AS pr
+ WHERE st.relname='tenk2' AND cl.relname='tenk2';
+----
+t	t
+
+query T rowsort
+SELECT pr.snap_ts < pg_stat_get_snapshot_timestamp() as snapshot_newer
+FROM prevstats AS pr;
+----
+t
+
+statement ok
+SELECT 'stats_test_func1()'::regprocedure::oid AS stats_test_func1_oid \gset
+SELECT 'stats_test_func2()'::regprocedure::oid AS stats_test_func2_oid \gset
+SET LOCAL stats_fetch_consistency = none;
+
+query T rowsort
+SELECT pg_stat_get_function_calls(:stats_test_func1_oid);
+----
+0
+
+statement ok
+SELECT pg_stat_get_xact_function_calls(:stats_test_func1_oid);
+
+statement ok
+SELECT stats_test_func1();
+
+statement ok
+SELECT pg_stat_get_xact_function_calls(:stats_test_func1_oid);
+
+statement ok
+SELECT stats_test_func1();
+
+statement ok
+SELECT pg_stat_get_xact_function_calls(:stats_test_func1_oid);
+
+query T rowsort
+SELECT pg_stat_get_function_calls(:stats_test_func1_oid);
+----
+0
+
+statement ok
+SELECT stats_test_func2();
+
+statement ok
+SAVEPOINT foo;
+
+statement ok
+SELECT stats_test_func2();
+
+statement ok
+ROLLBACK TO SAVEPOINT foo;
+
+statement ok
+SELECT pg_stat_get_xact_function_calls(:stats_test_func2_oid);
+
+statement ok
+SELECT stats_test_func2();
+
+statement ok
+SELECT stats_test_func2();
+
+statement ok
+SELECT pg_stat_force_next_flush();
+
+query TT rowsort
+SELECT funcname, calls FROM pg_stat_user_functions WHERE funcid = :stats_test_func1_oid;
+----
+stats_test_func1	2
+
+query TT rowsort
+SELECT funcname, calls FROM pg_stat_user_functions WHERE funcid = :stats_test_func2_oid;
+----
+stats_test_func2	4
+
+query TT rowsort
+SELECT funcname, calls FROM pg_stat_user_functions WHERE funcid = :stats_test_func1_oid;
+----
+stats_test_func1	2
+
+query TT rowsort
+SELECT funcname, calls FROM pg_stat_user_functions WHERE funcid = :stats_test_func1_oid;
+----
+stats_test_func1	2
+
+query T rowsort
+SELECT pg_stat_get_function_calls(:stats_test_func1_oid);
+----
+0
+
+query TT rowsort
+SELECT funcname, calls FROM pg_stat_user_functions WHERE funcid = :stats_test_func1_oid;
+----
+stats_test_func1	2
+
+query T rowsort
+SELECT pg_stat_get_function_calls(:stats_test_func1_oid);
+----
+0
+
+query TT rowsort
+SELECT funcname, calls FROM pg_stat_user_functions WHERE funcid = :stats_test_func1_oid;
+----
+stats_test_func1	2
+
+query T rowsort
+SELECT pg_stat_get_function_calls(:stats_test_func1_oid);
+----
+0
+
+statement ok
+SELECT stats_test_func2();
+
+statement ok
+SAVEPOINT a;
+
+statement ok
+SELECT stats_test_func2();
+
+statement ok
+SAVEPOINT b;
+
+query TT rowsort
+SELECT funcname, calls FROM pg_stat_user_functions WHERE funcid = :stats_test_func2_oid;
+----
+stats_test_func2	4
+
+statement ok
+SELECT pg_stat_get_function_calls(:stats_test_func2_oid);
+
+statement ok
+CREATE TABLE drop_stats_test();
+
+statement ok
+INSERT INTO drop_stats_test DEFAULT VALUES;
+
+statement ok
+SELECT 'drop_stats_test'::regclass::oid AS drop_stats_test_oid \gset
+CREATE TABLE drop_stats_test_xact();
+
+statement ok
+INSERT INTO drop_stats_test_xact DEFAULT VALUES;
+
+statement ok
+SELECT 'drop_stats_test_xact'::regclass::oid AS drop_stats_test_xact_oid \gset
+CREATE TABLE drop_stats_test_subxact();
+
+statement ok
+INSERT INTO drop_stats_test_subxact DEFAULT VALUES;
+
+statement ok
+SELECT 'drop_stats_test_subxact'::regclass::oid AS drop_stats_test_subxact_oid \gset
+SELECT pg_stat_force_next_flush();
+
+query T rowsort
+SELECT pg_stat_get_live_tuples(:drop_stats_test_oid);
+----
+1
+
+statement ok
+DROP TABLE drop_stats_test;
+
+query T rowsort
+SELECT pg_stat_get_live_tuples(:drop_stats_test_oid);
+----
+1
+
+query T rowsort
+SELECT pg_stat_get_xact_tuples_inserted(:drop_stats_test_oid);
+----
+0
+
+query T rowsort
+SELECT pg_stat_get_live_tuples(:drop_stats_test_xact_oid);
+----
+1
+
+query T rowsort
+SELECT pg_stat_get_tuples_inserted(:drop_stats_test_xact_oid);
+----
+1
+
+query T rowsort
+SELECT pg_stat_get_xact_tuples_inserted(:drop_stats_test_xact_oid);
+----
+0
+
+statement ok
+INSERT INTO drop_stats_test_xact DEFAULT VALUES;
+
+query T rowsort
+SELECT pg_stat_get_xact_tuples_inserted(:drop_stats_test_xact_oid);
+----
+0
+
+statement ok
+DROP TABLE drop_stats_test_xact;
+
+query T rowsort
+SELECT pg_stat_get_xact_tuples_inserted(:drop_stats_test_xact_oid);
+----
+0
+
+statement ok
+SELECT pg_stat_force_next_flush();
+
+query T rowsort
+SELECT pg_stat_get_live_tuples(:drop_stats_test_xact_oid);
+----
+1
+
+query T rowsort
+SELECT pg_stat_get_tuples_inserted(:drop_stats_test_xact_oid);
+----
+1
+
+query T rowsort
+SELECT pg_stat_get_live_tuples(:drop_stats_test_xact_oid);
+----
+1
+
+query T rowsort
+SELECT pg_stat_get_tuples_inserted(:drop_stats_test_xact_oid);
+----
+1
+
+statement ok
+INSERT INTO drop_stats_test_xact DEFAULT VALUES;
+
+query T rowsort
+SELECT pg_stat_get_xact_tuples_inserted(:drop_stats_test_xact_oid);
+----
+0
+
+statement ok
+DROP TABLE drop_stats_test_xact;
+
+query T rowsort
+SELECT pg_stat_get_xact_tuples_inserted(:drop_stats_test_xact_oid);
+----
+0
+
+statement ok
+SELECT pg_stat_force_next_flush();
+
+query T rowsort
+SELECT pg_stat_get_live_tuples(:drop_stats_test_xact_oid);
+----
+1
+
+query T rowsort
+SELECT pg_stat_get_tuples_inserted(:drop_stats_test_xact_oid);
+----
+1
+
+query T rowsort
+SELECT pg_stat_get_live_tuples(:drop_stats_test_subxact_oid);
+----
+1
+
+statement ok
+INSERT INTO drop_stats_test_subxact DEFAULT VALUES;
+
+statement ok
+SAVEPOINT sp1;
+
+statement ok
+INSERT INTO drop_stats_test_subxact DEFAULT VALUES;
+
+statement ok
+SELECT pg_stat_get_xact_tuples_inserted(:drop_stats_test_subxact_oid);
+
+statement ok
+SAVEPOINT sp2;
+
+statement ok
+DROP TABLE drop_stats_test_subxact;
+
+statement ok
+ROLLBACK TO SAVEPOINT sp2;
+
+statement ok
+SELECT pg_stat_get_xact_tuples_inserted(:drop_stats_test_subxact_oid);
+
+statement ok
+SELECT pg_stat_force_next_flush();
+
+query T rowsort
+SELECT pg_stat_get_live_tuples(:drop_stats_test_subxact_oid);
+----
+1
+
+query T rowsort
+SELECT pg_stat_get_live_tuples(:drop_stats_test_subxact_oid);
+----
+1
+
+statement ok
+SAVEPOINT sp1;
+
+statement ok
+DROP TABLE drop_stats_test_subxact;
+
+statement ok
+SAVEPOINT sp2;
+
+statement ok
+ROLLBACK TO SAVEPOINT sp1;
+
+query T rowsort
+SELECT pg_stat_get_live_tuples(:drop_stats_test_subxact_oid);
+----
+1
+
+query T rowsort
+SELECT pg_stat_get_live_tuples(:drop_stats_test_subxact_oid);
+----
+1
+
+statement ok
+SAVEPOINT sp1;
+
+statement ok
+DROP TABLE drop_stats_test_subxact;
+
+statement ok
+SAVEPOINT sp2;
+
+statement ok
+RELEASE SAVEPOINT sp1;
+
+query T rowsort
+SELECT pg_stat_get_live_tuples(:drop_stats_test_subxact_oid);
+----
+1
+
+statement ok
+DROP TABLE trunc_stats_test, trunc_stats_test1, trunc_stats_test2, trunc_stats_test3, trunc_stats_test4;
+
+statement ok
+DROP TABLE prevstats;
+
+statement ok
+CREATE TEMPORARY TABLE test_last_scan(idx_col int primary key, noidx_col int);
+
+statement ok
+INSERT INTO test_last_scan(idx_col, noidx_col) VALUES(1, 1);
+
+statement ok
+SELECT pg_stat_force_next_flush();
+
+query TT rowsort
+SELECT last_seq_scan, last_idx_scan FROM pg_stat_all_tables WHERE relid = 'test_last_scan'::regclass;
+----
+	
+
+statement ok
+SELECT pg_stat_reset_single_table_counters('test_last_scan'::regclass);
+
+query TT rowsort
+SELECT seq_scan, idx_scan FROM pg_stat_all_tables WHERE relid = 'test_last_scan'::regclass;
+----
+0	0
+
+statement ok
+SET LOCAL enable_seqscan TO on;
+
+statement ok
+SET LOCAL enable_indexscan TO on;
+
+statement ok
+SET LOCAL enable_bitmapscan TO off;
+
+statement ok
+EXPLAIN (COSTS off) SELECT count(*) FROM test_last_scan WHERE noidx_col = 1;
+
+query T rowsort
+SELECT count(*) FROM test_last_scan WHERE noidx_col = 1;
+----
+1
+
+statement ok
+SET LOCAL enable_seqscan TO off;
+
+statement ok
+EXPLAIN (COSTS off) SELECT count(*) FROM test_last_scan WHERE idx_col = 1;
+
+query T rowsort
+SELECT count(*) FROM test_last_scan WHERE idx_col = 1;
+----
+1
+
+statement ok
+SELECT pg_stat_force_next_flush();
+
+statement ok
+SELECT last_seq_scan AS test_last_seq, last_idx_scan AS test_last_idx
+FROM pg_stat_all_tables WHERE relid = 'test_last_scan'::regclass \gset
+SELECT pg_sleep(0.1); -- assume a minimum timestamp granularity of 100ms
+SET LOCAL enable_seqscan TO on;
+
+statement ok
+SET LOCAL enable_indexscan TO off;
+
+statement ok
+SET LOCAL enable_bitmapscan TO off;
+
+statement ok
+EXPLAIN (COSTS off) SELECT count(*) FROM test_last_scan WHERE noidx_col = 1;
+
+query T rowsort
+SELECT count(*) FROM test_last_scan WHERE noidx_col = 1;
+----
+1
+
+statement ok
+SELECT pg_stat_force_next_flush();
+
+statement ok
+SELECT seq_scan, :'test_last_seq' < last_seq_scan AS seq_ok, idx_scan, :'test_last_idx' = last_idx_scan AS idx_ok
+FROM pg_stat_all_tables WHERE relid = 'test_last_scan'::regclass;
+
+statement ok
+SELECT last_seq_scan AS test_last_seq, last_idx_scan AS test_last_idx
+FROM pg_stat_all_tables WHERE relid = 'test_last_scan'::regclass \gset
+SELECT pg_sleep(0.1);
+
+statement ok
+SET LOCAL enable_seqscan TO off;
+
+statement ok
+SET LOCAL enable_indexscan TO on;
+
+statement ok
+SET LOCAL enable_bitmapscan TO off;
+
+statement ok
+EXPLAIN (COSTS off) SELECT count(*) FROM test_last_scan WHERE idx_col = 1;
+
+query T rowsort
+SELECT count(*) FROM test_last_scan WHERE idx_col = 1;
+----
+1
+
+statement ok
+SELECT pg_stat_force_next_flush();
+
+statement ok
+SELECT seq_scan, :'test_last_seq' = last_seq_scan AS seq_ok, idx_scan, :'test_last_idx' < last_idx_scan AS idx_ok
+FROM pg_stat_all_tables WHERE relid = 'test_last_scan'::regclass;
+
+statement ok
+SELECT last_seq_scan AS test_last_seq, last_idx_scan AS test_last_idx
+FROM pg_stat_all_tables WHERE relid = 'test_last_scan'::regclass \gset
+SELECT pg_sleep(0.1);
+
+statement ok
+SET LOCAL enable_seqscan TO off;
+
+statement ok
+SET LOCAL enable_indexscan TO off;
+
+statement ok
+SET LOCAL enable_bitmapscan TO on;
+
+statement ok
+EXPLAIN (COSTS off) SELECT count(*) FROM test_last_scan WHERE idx_col = 1;
+
+query T rowsort
+SELECT count(*) FROM test_last_scan WHERE idx_col = 1;
+----
+1
+
+statement ok
+SELECT pg_stat_force_next_flush();
+
+statement ok
+SELECT seq_scan, :'test_last_seq' = last_seq_scan AS seq_ok, idx_scan, :'test_last_idx' < last_idx_scan AS idx_ok
+FROM pg_stat_all_tables WHERE relid = 'test_last_scan'::regclass;
+
+statement ok
+SELECT shobj_description(d.oid, 'pg_database') as description_before
+  FROM pg_database d WHERE datname = current_database() \gset
+SELECT current_database() as datname \gset
+SELECT pg_stat_force_next_flush();
+
+query T rowsort
+SELECT (n_tup_ins + n_tup_upd) > 0 AS has_data FROM pg_stat_all_tables
+  WHERE relid = 'pg_shdescription'::regclass;
+----
+f
+
+statement ok
+SELECT pg_stat_reset_single_table_counters('pg_shdescription'::regclass);
+
+query T rowsort
+SELECT (n_tup_ins + n_tup_upd) > 0 AS has_data FROM pg_stat_all_tables
+  WHERE relid = 'pg_shdescription'::regclass;
+----
+f
+
+statement ok
+SELECT stats_reset AS shared_db_reset_before
+  FROM pg_stat_database WHERE datid = 0 \gset
+SELECT pg_stat_reset_single_table_counters('pg_shdescription'::regclass);
+
+query T rowsort
+SELECT stats_reset > :'shared_db_reset_before'::timestamptz AS has_updated
+  FROM pg_stat_database WHERE datid = 0;
+----
+t
+
+statement ok
+\if :{?description_before}
+\else
+\endif
+SELECT sessions AS db_stat_sessions FROM pg_stat_database WHERE datname = (SELECT current_database()) \gset
+\c
+SELECT pg_stat_force_next_flush();
+
+query T rowsort
+SELECT sessions > :db_stat_sessions FROM pg_stat_database WHERE datname = (SELECT current_database());
+----
+t
+
+statement ok
+SELECT checkpoints_req AS rqst_ckpts_before FROM pg_stat_bgwriter \gset
+SELECT wal_bytes AS wal_bytes_before FROM pg_stat_wal \gset
+CREATE TEMP TABLE test_stats_temp AS SELECT 17;
+
+statement ok
+DROP TABLE test_stats_temp;
+
+statement ok
+SELECT checkpoints_req > :rqst_ckpts_before FROM pg_stat_bgwriter;
+
+query T rowsort
+SELECT wal_bytes > :wal_bytes_before FROM pg_stat_wal;
+----
+t
+
+query T rowsort
+SELECT (current_schemas(true))[1] = ('pg_temp_' || beid::text) AS match
+FROM pg_stat_get_backend_idset() beid
+WHERE pg_stat_get_backend_pid(beid) = pg_backend_pid();
+----
+t
+
+statement ok
+SELECT stats_reset AS slru_commit_ts_reset_ts FROM pg_stat_slru WHERE name = 'CommitTs' \gset
+SELECT stats_reset AS slru_notify_reset_ts FROM pg_stat_slru WHERE name = 'Notify' \gset
+SELECT pg_stat_reset_slru('CommitTs');
+
+query T rowsort
+SELECT stats_reset > :'slru_commit_ts_reset_ts'::timestamptz FROM pg_stat_slru WHERE name = 'CommitTs';
+----
+t
+
+statement ok
+SELECT stats_reset AS slru_commit_ts_reset_ts FROM pg_stat_slru WHERE name = 'CommitTs' \gset
+SELECT pg_stat_reset_slru(NULL);
+
+query T rowsort
+SELECT stats_reset > :'slru_commit_ts_reset_ts'::timestamptz FROM pg_stat_slru WHERE name = 'CommitTs';
+----
+t
+
+query T rowsort
+SELECT stats_reset > :'slru_notify_reset_ts'::timestamptz FROM pg_stat_slru WHERE name = 'Notify';
+----
+t
+
+statement ok
+SELECT stats_reset AS archiver_reset_ts FROM pg_stat_archiver \gset
+SELECT pg_stat_reset_shared('archiver');
+
+query T rowsort
+SELECT stats_reset > :'archiver_reset_ts'::timestamptz FROM pg_stat_archiver;
+----
+t
+
+statement ok
+SELECT stats_reset AS archiver_reset_ts FROM pg_stat_archiver \gset
+SELECT stats_reset AS bgwriter_reset_ts FROM pg_stat_bgwriter \gset
+SELECT pg_stat_reset_shared('bgwriter');
+
+query T rowsort
+SELECT stats_reset > :'bgwriter_reset_ts'::timestamptz FROM pg_stat_bgwriter;
+----
+t
+
+statement ok
+SELECT stats_reset AS bgwriter_reset_ts FROM pg_stat_bgwriter \gset
+SELECT stats_reset AS wal_reset_ts FROM pg_stat_wal \gset
+SELECT pg_stat_reset_shared('wal');
+
+query T rowsort
+SELECT stats_reset > :'wal_reset_ts'::timestamptz FROM pg_stat_wal;
+----
+t
+
+statement ok
+SELECT stats_reset AS wal_reset_ts FROM pg_stat_wal \gset
+SELECT pg_stat_reset_shared(NULL);
+
+query T rowsort
+SELECT stats_reset = :'archiver_reset_ts'::timestamptz FROM pg_stat_archiver;
+----
+t
+
+query T rowsort
+SELECT stats_reset = :'bgwriter_reset_ts'::timestamptz FROM pg_stat_bgwriter;
+----
+t
+
+query T rowsort
+SELECT stats_reset = :'wal_reset_ts'::timestamptz FROM pg_stat_wal;
+----
+t
+
+statement ok
+SELECT pg_stat_reset();
+
+statement ok
+SELECT stats_reset AS db_reset_ts FROM pg_stat_database WHERE datname = (SELECT current_database()) \gset
+SELECT pg_stat_reset();
+
+query T rowsort
+SELECT stats_reset > :'db_reset_ts'::timestamptz FROM pg_stat_database WHERE datname = (SELECT current_database());
+----
+t
+
+statement ok
+SET LOCAL stats_fetch_consistency = snapshot;
+
+statement ok
+SELECT pg_stat_get_snapshot_timestamp();
+
+statement ok
+SELECT pg_stat_get_function_calls(0);
+
+query T rowsort
+SELECT pg_stat_get_snapshot_timestamp() >= NOW();
+----
+t
+
+statement ok
+SELECT pg_stat_clear_snapshot();
+
+statement ok
+SELECT pg_stat_get_snapshot_timestamp();
+
+statement ok
+SET LOCAL stats_fetch_consistency = cache;
+
+statement ok
+SELECT pg_stat_get_function_calls(0);
+
+query T rowsort
+SELECT pg_stat_get_snapshot_timestamp() IS NOT NULL AS snapshot_ok;
+----
+f
+
+statement ok
+SET LOCAL stats_fetch_consistency = snapshot;
+
+query T rowsort
+SELECT pg_stat_get_snapshot_timestamp() IS NOT NULL AS snapshot_ok;
+----
+f
+
+statement ok
+SELECT pg_stat_get_function_calls(0);
+
+query T rowsort
+SELECT pg_stat_get_snapshot_timestamp() IS NOT NULL AS snapshot_ok;
+----
+f
+
+statement ok
+SET LOCAL stats_fetch_consistency = none;
+
+query T rowsort
+SELECT pg_stat_get_snapshot_timestamp() IS NOT NULL AS snapshot_ok;
+----
+f
+
+statement ok
+SELECT pg_stat_get_function_calls(0);
+
+query T rowsort
+SELECT pg_stat_get_snapshot_timestamp() IS NOT NULL AS snapshot_ok;
+----
+f
+
+statement ok
+SELECT pg_stat_have_stats('bgwriter', 0, 0);
+
+statement error
+SELECT pg_stat_have_stats('zaphod', 0, 0);
+
+query T rowsort
+SELECT pg_stat_have_stats('database', :dboid, 1);
+----
+f
+
+query T rowsort
+SELECT pg_stat_have_stats('database', :dboid, 0);
+----
+t
+
+statement ok
+CREATE table stats_test_tab1 as select generate_series(1,10) a;
+
+statement ok
+CREATE index stats_test_idx1 on stats_test_tab1(a);
+
+statement ok
+SELECT 'stats_test_idx1'::regclass::oid AS stats_test_idx1_oid \gset
+SET enable_seqscan TO off;
+
+statement ok
+select a from stats_test_tab1 where a = 3;
+
+query T rowsort
+SELECT pg_stat_have_stats('relation', :dboid, :stats_test_idx1_oid);
+----
+t
+
+query T rowsort
+SELECT pg_stat_have_stats('relation', :dboid, :stats_test_idx1_oid);
+----
+t
+
+statement ok
+DROP index stats_test_idx1;
+
+query T rowsort
+SELECT pg_stat_have_stats('relation', :dboid, :stats_test_idx1_oid);
+----
+t
+
+statement ok
+CREATE index stats_test_idx1 on stats_test_tab1(a);
+
+statement ok
+SELECT 'stats_test_idx1'::regclass::oid AS stats_test_idx1_oid \gset
+select a from stats_test_tab1 where a = 3;
+
+query T rowsort
+SELECT pg_stat_have_stats('relation', :dboid, :stats_test_idx1_oid);
+----
+t
+
+query T rowsort
+SELECT pg_stat_have_stats('relation', :dboid, :stats_test_idx1_oid);
+----
+t
+
+statement ok
+CREATE index stats_test_idx1 on stats_test_tab1(a);
+
+statement ok
+SELECT 'stats_test_idx1'::regclass::oid AS stats_test_idx1_oid \gset
+select a from stats_test_tab1 where a = 3;
+
+query T rowsort
+SELECT pg_stat_have_stats('relation', :dboid, :stats_test_idx1_oid);
+----
+t
+
+query T rowsort
+SELECT pg_stat_have_stats('relation', :dboid, :stats_test_idx1_oid);
+----
+t
+
+query T rowsort
+SELECT 'stats_test_idx1'::regclass::oid AS stats_test_idx1_oid \gset
+SELECT pg_stat_have_stats('relation', :dboid, :stats_test_idx1_oid);
+----
+t
+
+query T rowsort
+SELECT pg_stat_have_stats('relation', :dboid, :stats_test_idx1_oid);
+----
+t
+
+statement ok
+DROP index stats_test_idx1;
+
+query T rowsort
+SELECT pg_stat_have_stats('relation', :dboid, :stats_test_idx1_oid);
+----
+t
+
+statement ok
+SET enable_seqscan TO on;
+
+statement ok
+SELECT pg_stat_get_replication_slot(NULL);
+
+statement ok
+SELECT pg_stat_get_subscription_stats(NULL);
+
+query T rowsort
+SELECT sum(extends) AS io_sum_shared_before_extends
+  FROM pg_stat_io WHERE context = 'normal' AND object = 'relation' \gset
+SELECT sum(writes) AS writes, sum(fsyncs) AS fsyncs
+  FROM pg_stat_io
+  WHERE object = 'relation' \gset io_sum_shared_before_
+CREATE TABLE test_io_shared(a int);
+----
+INSERT INTO test_io_shared SELECT i FROM generate_series(1,100)i;
+SELECT pg_stat_force_next_flush();
+pg_stat_force_next_flush
+--------------------------
+
+statement ok
+INSERT INTO test_io_shared SELECT i FROM generate_series(1,100)i;
+
+statement ok
+SELECT pg_stat_force_next_flush();
+
+query T rowsort
+SELECT sum(extends) AS io_sum_shared_after_extends
+  FROM pg_stat_io WHERE context = 'normal' AND object = 'relation' \gset
+SELECT :io_sum_shared_after_extends > :io_sum_shared_before_extends;
+----
+t
+
+statement ok
+SELECT sum(writes) AS writes, sum(fsyncs) AS fsyncs
+  FROM pg_stat_io
+  WHERE object = 'relation' \gset io_sum_shared_after_
+SELECT :io_sum_shared_after_writes > :io_sum_shared_before_writes;
+
+query T rowsort
+SELECT current_setting('fsync') = 'off'
+  OR :io_sum_shared_after_fsyncs > :io_sum_shared_before_fsyncs;
+----
+t
+
+statement ok
+SELECT sum(reads) AS io_sum_shared_before_reads
+  FROM pg_stat_io WHERE context = 'normal' AND object = 'relation' \gset
+ALTER TABLE test_io_shared SET TABLESPACE regress_tblspace;
+
+statement ok
+SELECT COUNT(*) FROM test_io_shared;
+
+statement ok
+SELECT pg_stat_force_next_flush();
+
+query T rowsort
+SELECT sum(reads) AS io_sum_shared_after_reads
+  FROM pg_stat_io WHERE context = 'normal' AND object = 'relation'  \gset
+SELECT :io_sum_shared_after_reads > :io_sum_shared_before_reads;
+----
+t
+
+statement ok
+SELECT sum(hits) AS io_sum_shared_before_hits
+  FROM pg_stat_io WHERE context = 'normal' AND object = 'relation' \gset
+SET LOCAL enable_nestloop TO on; SET LOCAL enable_mergejoin TO off;
+
+statement ok
+SET LOCAL enable_hashjoin TO off; SET LOCAL enable_material TO off;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT COUNT(*) FROM test_io_shared t1 INNER JOIN test_io_shared t2 USING (a);
+
+query T rowsort
+SELECT COUNT(*) FROM test_io_shared t1 INNER JOIN test_io_shared t2 USING (a);
+----
+100
+
+statement ok
+SELECT pg_stat_force_next_flush();
+
+query T rowsort
+SELECT sum(hits) AS io_sum_shared_after_hits
+  FROM pg_stat_io WHERE context = 'normal' AND object = 'relation' \gset
+SELECT :io_sum_shared_after_hits > :io_sum_shared_before_hits;
+----
+t
+
+statement ok
+DROP TABLE test_io_shared;
+
+statement ok
+\c
+SET temp_buffers TO 100;
+
+statement ok
+CREATE TEMPORARY TABLE test_io_local(a int, b TEXT);
+
+statement ok
+SELECT sum(extends) AS extends, sum(evictions) AS evictions, sum(writes) AS writes
+  FROM pg_stat_io
+  WHERE context = 'normal' AND object = 'temp relation' \gset io_sum_local_before_
+INSERT INTO test_io_local SELECT generate_series(1, 5000) as id, repeat('a', 200);
+
+statement ok
+SELECT pg_relation_size('test_io_local') / current_setting('block_size')::int8 > 100;
+
+statement ok
+SELECT sum(reads) AS io_sum_local_before_reads
+  FROM pg_stat_io WHERE context = 'normal' AND object = 'temp relation' \gset
+SELECT COUNT(*) FROM test_io_local;
+
+statement ok
+SELECT pg_stat_force_next_flush();
+
+query TTTT rowsort
+SELECT sum(evictions) AS evictions,
+       sum(reads) AS reads,
+       sum(writes) AS writes,
+       sum(extends) AS extends
+  FROM pg_stat_io
+  WHERE context = 'normal' AND object = 'temp relation'  \gset io_sum_local_after_
+SELECT :io_sum_local_after_evictions > :io_sum_local_before_evictions,
+       :io_sum_local_after_reads > :io_sum_local_before_reads,
+       :io_sum_local_after_writes > :io_sum_local_before_writes,
+       :io_sum_local_after_extends > :io_sum_local_before_extends;
+----
+t	t	t	t
+
+statement ok
+ALTER TABLE test_io_local SET TABLESPACE regress_tblspace;
+
+statement ok
+SELECT pg_stat_force_next_flush();
+
+query T rowsort
+SELECT sum(writes) AS io_sum_local_new_tblspc_writes
+  FROM pg_stat_io WHERE context = 'normal' AND object = 'temp relation'  \gset
+SELECT :io_sum_local_new_tblspc_writes > :io_sum_local_after_writes;
+----
+t
+
+statement ok
+RESET temp_buffers;
+
+statement ok
+SET wal_skip_threshold = '1 kB';
+
+statement ok
+SELECT sum(reuses) AS reuses, sum(reads) AS reads, sum(evictions) AS evictions
+  FROM pg_stat_io WHERE context = 'vacuum' \gset io_sum_vac_strategy_before_
+CREATE TABLE test_io_vac_strategy(a int, b int) WITH (autovacuum_enabled = 'false');
+
+statement ok
+INSERT INTO test_io_vac_strategy SELECT i, i from generate_series(1, 4500)i;
+
+statement ok
+SELECT pg_stat_force_next_flush();
+
+query T rowsort
+SELECT sum(reuses) AS reuses, sum(reads) AS reads, sum(evictions) AS evictions
+  FROM pg_stat_io WHERE context = 'vacuum' \gset io_sum_vac_strategy_after_
+SELECT :io_sum_vac_strategy_after_reads > :io_sum_vac_strategy_before_reads;
+----
+t
+
+query T rowsort
+SELECT (:io_sum_vac_strategy_after_reuses + :io_sum_vac_strategy_after_evictions) >
+  (:io_sum_vac_strategy_before_reuses + :io_sum_vac_strategy_before_evictions);
+----
+t
+
+statement ok
+RESET wal_skip_threshold;
+
+statement ok
+SELECT sum(extends) AS io_sum_bulkwrite_strategy_extends_before
+  FROM pg_stat_io WHERE context = 'bulkwrite' \gset
+CREATE TABLE test_io_bulkwrite_strategy AS SELECT i FROM generate_series(1,100)i;
+
+statement ok
+SELECT pg_stat_force_next_flush();
+
+query T rowsort
+SELECT sum(extends) AS io_sum_bulkwrite_strategy_extends_after
+  FROM pg_stat_io WHERE context = 'bulkwrite' \gset
+SELECT :io_sum_bulkwrite_strategy_extends_after > :io_sum_bulkwrite_strategy_extends_before;
+----
+t
+
+query T rowsort
+SELECT pg_stat_have_stats('io', 0, 0);
+----
+t
+
+statement ok
+SELECT sum(evictions) + sum(reuses) + sum(extends) + sum(fsyncs) + sum(reads) + sum(writes) + sum(writebacks) + sum(hits) AS io_stats_pre_reset
+  FROM pg_stat_io \gset
+SELECT pg_stat_reset_shared('io');
+
+query T rowsort
+SELECT sum(evictions) + sum(reuses) + sum(extends) + sum(fsyncs) + sum(reads) + sum(writes) + sum(writebacks) + sum(hits) AS io_stats_post_reset
+  FROM pg_stat_io \gset
+SELECT :io_stats_post_reset < :io_stats_pre_reset;
+----
+t
+
+statement ok
+CREATE TABLE brin_hot (
+  id  integer PRIMARY KEY,
+  val integer NOT NULL
+) WITH (autovacuum_enabled = off, fillfactor = 70);
+
+statement ok
+INSERT INTO brin_hot SELECT *, 0 FROM generate_series(1, 235);
+
+statement ok
+CREATE INDEX val_brin ON brin_hot using brin(val);
+
+statement ok
+DECLARE
+  start_time timestamptz := clock_timestamp();
+
+statement ok
+updated bool;
+
+statement ok
+BEGIN
+  FOR i IN 1 .. 300 LOOP
+    SELECT (pg_stat_get_tuples_hot_updated('brin_hot'::regclass::oid) > 0) INTO updated;
+
+statement ok
+EXIT WHEN updated;
+
+statement ok
+PERFORM pg_sleep_for('100 milliseconds');
+
+statement ok
+PERFORM pg_stat_clear_snapshot();
+
+statement ok
+END LOOP;
+
+statement ok
+RAISE log 'wait_for_hot_stats delayed % seconds',
+    EXTRACT(epoch FROM clock_timestamp() - start_time);
+
+statement ok
+END
+$$ LANGUAGE plpgsql;
+
+statement ok
+UPDATE brin_hot SET val = -3 WHERE id = 42;
+
+statement ok
+\c -
+SELECT wait_for_hot_stats();
+
+query T rowsort
+SELECT pg_stat_get_tuples_hot_updated('brin_hot'::regclass::oid);
+----
+1
+
+statement ok
+DROP TABLE brin_hot;
+
+statement ok
+CREATE TABLE brin_hot_2 (a int, b int);
+
+statement ok
+INSERT INTO brin_hot_2 VALUES (1, 100);
+
+statement ok
+CREATE INDEX ON brin_hot_2 USING brin (b) WHERE a = 2;
+
+statement ok
+UPDATE brin_hot_2 SET a = 2;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM brin_hot_2 WHERE a = 2 AND b = 100;
+
+query T rowsort
+SELECT COUNT(*) FROM brin_hot_2 WHERE a = 2 AND b = 100;
+----
+1
+
+statement ok
+SET enable_seqscan = off;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM brin_hot_2 WHERE a = 2 AND b = 100;
+
+query T rowsort
+SELECT COUNT(*) FROM brin_hot_2 WHERE a = 2 AND b = 100;
+----
+1
+
+statement ok
+DROP TABLE brin_hot_2;
+
+statement ok
+CREATE TABLE brin_hot_3 (a int, filler text) WITH (fillfactor = 10);
+
+statement ok
+INSERT INTO brin_hot_3 SELECT 1, repeat(' ', 500) FROM generate_series(1, 20);
+
+statement ok
+CREATE INDEX ON brin_hot_3 USING brin (a) WITH (pages_per_range = 1);
+
+statement ok
+UPDATE brin_hot_3 SET a = 2;
+
+statement ok
+EXPLAIN (COSTS OFF) SELECT * FROM brin_hot_3 WHERE a = 2;
+
+query T rowsort
+SELECT COUNT(*) FROM brin_hot_3 WHERE a = 2;
+----
+20
+
+statement ok
+DROP TABLE brin_hot_3;
+
+statement ok
+SET enable_seqscan = on;

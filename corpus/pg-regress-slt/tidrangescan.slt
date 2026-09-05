@@ -1,0 +1,202 @@
+# Converted from PostgreSQL regress: tidrangescan.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+SET enable_seqscan TO off;
+
+statement ok
+CREATE TABLE tidrangescan(id integer, data text);
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT ctid FROM tidrangescan WHERE ctid < '(1, 0)';
+
+statement ok
+SELECT ctid FROM tidrangescan WHERE ctid < '(1, 0)';
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT ctid FROM tidrangescan WHERE ctid > '(9, 0)';
+
+statement ok
+SELECT ctid FROM tidrangescan WHERE ctid > '(9, 0)';
+
+statement ok
+INSERT INTO tidrangescan SELECT i,repeat('x', 100) FROM generate_series(1,200) AS s(i);
+
+statement ok
+DELETE FROM tidrangescan
+WHERE substring(ctid::text FROM ',(\d+)\)')::integer > 10 OR substring(ctid::text FROM '\((\d+),')::integer > 2;
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT ctid FROM tidrangescan WHERE ctid < '(1,0)';
+
+query T rowsort
+SELECT ctid FROM tidrangescan WHERE ctid < '(1,0)';
+----
+(0,1)
+(0,2)
+(0,3)
+(0,4)
+(0,5)
+(0,6)
+(0,7)
+(0,8)
+(0,9)
+(0,10)
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT ctid FROM tidrangescan WHERE ctid <= '(1,5)';
+
+query T rowsort
+SELECT ctid FROM tidrangescan WHERE ctid <= '(1,5)';
+----
+(0,1)
+(0,2)
+(0,3)
+(0,4)
+(0,5)
+(0,6)
+(0,7)
+(0,8)
+(0,9)
+(0,10)
+(1,1)
+(1,2)
+(1,3)
+(1,4)
+(1,5)
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT ctid FROM tidrangescan WHERE ctid < '(0,0)';
+
+statement ok
+SELECT ctid FROM tidrangescan WHERE ctid < '(0,0)';
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT ctid FROM tidrangescan WHERE ctid > '(2,8)';
+
+query T rowsort
+SELECT ctid FROM tidrangescan WHERE ctid > '(2,8)';
+----
+(2,9)
+(2,10)
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT ctid FROM tidrangescan WHERE '(2,8)' < ctid;
+
+query T rowsort
+SELECT ctid FROM tidrangescan WHERE '(2,8)' < ctid;
+----
+(2,9)
+(2,10)
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT ctid FROM tidrangescan WHERE ctid >= '(2,8)';
+
+query T rowsort
+SELECT ctid FROM tidrangescan WHERE ctid >= '(2,8)';
+----
+(2,8)
+(2,9)
+(2,10)
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT ctid FROM tidrangescan WHERE ctid >= '(100,0)';
+
+statement ok
+SELECT ctid FROM tidrangescan WHERE ctid >= '(100,0)';
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT ctid FROM tidrangescan WHERE ctid > '(1,4)' AND '(1,7)' >= ctid;
+
+query T rowsort
+SELECT ctid FROM tidrangescan WHERE ctid > '(1,4)' AND '(1,7)' >= ctid;
+----
+(1,5)
+(1,6)
+(1,7)
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT ctid FROM tidrangescan WHERE '(1,7)' >= ctid AND ctid > '(1,4)';
+
+query T rowsort
+SELECT ctid FROM tidrangescan WHERE '(1,7)' >= ctid AND ctid > '(1,4)';
+----
+(1,5)
+(1,6)
+(1,7)
+
+statement ok
+SELECT ctid FROM tidrangescan WHERE ctid > '(0,65535)' AND ctid < '(1,0)' LIMIT 1;
+
+statement ok
+SELECT ctid FROM tidrangescan WHERE ctid < '(0,0)' LIMIT 1;
+
+statement ok
+SELECT ctid FROM tidrangescan WHERE ctid > '(4294967295,65535)';
+
+statement ok
+SELECT ctid FROM tidrangescan WHERE ctid < '(0,0)';
+
+statement ok
+SELECT ctid FROM tidrangescan WHERE ctid >= (SELECT NULL::tid);
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT t.ctid,t2.c FROM tidrangescan t,
+LATERAL (SELECT count(*) c FROM tidrangescan t2 WHERE t2.ctid <= t.ctid) t2
+WHERE t.ctid < '(1,0)';
+
+query TT rowsort
+SELECT t.ctid,t2.c FROM tidrangescan t,
+LATERAL (SELECT count(*) c FROM tidrangescan t2 WHERE t2.ctid <= t.ctid) t2
+WHERE t.ctid < '(1,0)';
+----
+(0,1)	1
+(0,2)	2
+(0,3)	3
+(0,4)	4
+(0,5)	5
+(0,6)	6
+(0,7)	7
+(0,8)	8
+(0,9)	9
+(0,10)	10
+
+statement ok
+EXPLAIN (COSTS OFF)
+DECLARE c SCROLL CURSOR FOR SELECT ctid FROM tidrangescan WHERE ctid < '(1,0)';
+
+statement ok
+DECLARE c SCROLL CURSOR FOR SELECT ctid FROM tidrangescan WHERE ctid < '(1,0)';
+
+statement ok
+FETCH NEXT c;
+
+statement ok
+FETCH NEXT c;
+
+statement ok
+FETCH PRIOR c;
+
+statement ok
+FETCH FIRST c;
+
+statement ok
+FETCH LAST c;
+
+statement ok
+DROP TABLE tidrangescan;
+
+statement ok
+RESET enable_seqscan;

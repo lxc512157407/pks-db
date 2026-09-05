@@ -1,0 +1,147 @@
+# Converted from PostgreSQL regress: dependency.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+CREATE USER regress_dep_user;
+
+statement ok
+CREATE USER regress_dep_user2;
+
+statement ok
+CREATE USER regress_dep_user3;
+
+statement ok
+CREATE GROUP regress_dep_group;
+
+statement ok
+CREATE TABLE deptest (f1 serial primary key, f2 text);
+
+statement ok
+DROP USER regress_dep_user;
+
+statement ok
+DROP GROUP regress_dep_group;
+
+statement ok
+DROP GROUP regress_dep_group;
+
+statement ok
+DROP USER regress_dep_user;
+
+statement ok
+DROP USER regress_dep_user;
+
+statement ok
+DROP USER regress_dep_user2;
+
+statement ok
+\set VERBOSITY terse
+ALTER TABLE deptest OWNER TO regress_dep_user3;
+
+statement ok
+DROP USER regress_dep_user3;
+
+statement ok
+\set VERBOSITY default
+DROP TABLE deptest;
+
+statement ok
+DROP USER regress_dep_user3;
+
+statement ok
+CREATE USER regress_dep_user0;
+
+statement ok
+CREATE USER regress_dep_user1;
+
+statement ok
+CREATE USER regress_dep_user2;
+
+statement ok
+SET SESSION AUTHORIZATION regress_dep_user0;
+
+statement ok
+DROP OWNED BY regress_dep_user1;
+
+statement ok
+DROP OWNED BY regress_dep_user0, regress_dep_user2;
+
+statement ok
+DROP OWNED BY regress_dep_user0;
+
+statement ok
+CREATE TABLE deptest1 (f1 int unique);
+
+statement ok
+SET SESSION AUTHORIZATION regress_dep_user1;
+
+statement ok
+CREATE TABLE deptest (a serial primary key, b text);
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+\z deptest1
+DROP OWNED BY regress_dep_user1;
+
+statement ok
+\z deptest1
+\d deptest
+SET SESSION AUTHORIZATION regress_dep_user1;
+
+statement ok
+CREATE SCHEMA deptest;
+
+statement ok
+CREATE TABLE deptest (a serial primary key, b text);
+
+statement ok
+AS $$ BEGIN END; $$;
+
+statement ok
+CREATE TABLE deptest2 (f1 int);
+
+statement ok
+CREATE SEQUENCE ss1;
+
+statement ok
+ALTER TABLE deptest2 ALTER f1 SET DEFAULT nextval('ss1');
+
+statement ok
+ALTER SEQUENCE ss1 OWNED BY deptest2.f1;
+
+query T rowsort
+SELECT typowner = relowner
+FROM pg_type JOIN pg_class c ON typrelid = c.oid WHERE typname = 'deptest_t';
+----
+t
+
+statement ok
+RESET SESSION AUTHORIZATION;
+
+statement ok
+\dt deptest
+SELECT typowner = relowner
+FROM pg_type JOIN pg_class c ON typrelid = c.oid WHERE typname = 'deptest_t';
+
+statement error
+DROP USER regress_dep_user1;
+
+statement ok
+DROP OWNED BY regress_dep_user1;
+
+statement error
+DROP USER regress_dep_user1;
+
+statement ok
+DROP USER regress_dep_user2;
+
+statement ok
+DROP OWNED BY regress_dep_user2, regress_dep_user0;
+
+statement ok
+DROP USER regress_dep_user2;
+
+statement ok
+DROP USER regress_dep_user0;

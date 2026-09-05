@@ -1,0 +1,436 @@
+# Converted from PostgreSQL regress: tuplesort.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+SET max_parallel_maintenance_workers = 0;
+
+statement ok
+SET max_parallel_workers = 0;
+
+statement ok
+CREATE TEMP TABLE abbrev_abort_uuids (
+    id serial not null,
+    abort_increasing uuid,
+    abort_decreasing uuid,
+    noabort_increasing uuid,
+    noabort_decreasing uuid);
+
+statement ok
+INSERT INTO abbrev_abort_uuids (abort_increasing, abort_decreasing, noabort_increasing, noabort_decreasing)
+    SELECT
+        ('00000000-0000-0000-0000-'||to_char(g.i, '000000000000FM'))::uuid abort_increasing,
+        ('00000000-0000-0000-0000-'||to_char(20000 - g.i, '000000000000FM'))::uuid abort_decreasing,
+        (to_char(g.i % 10009, '00000000FM')||'-0000-0000-0000-'||to_char(g.i, '000000000000FM'))::uuid noabort_increasing,
+        (to_char(((20000 - g.i) % 10009), '00000000FM')||'-0000-0000-0000-'||to_char(20000 - g.i, '000000000000FM'))::uuid noabort_decreasing
+    FROM generate_series(0, 20000, 1) g(i);
+
+statement ok
+INSERT INTO abbrev_abort_uuids(id) VALUES(0);
+
+statement ok
+INSERT INTO abbrev_abort_uuids DEFAULT VALUES;
+
+statement ok
+INSERT INTO abbrev_abort_uuids DEFAULT VALUES;
+
+statement ok
+INSERT INTO abbrev_abort_uuids (abort_increasing, abort_decreasing, noabort_increasing, noabort_decreasing)
+    SELECT abort_increasing, abort_decreasing, noabort_increasing, noabort_decreasing
+    FROM abbrev_abort_uuids
+    WHERE (id < 10 OR id > 19990) AND id % 3 = 0 AND abort_increasing is not null;
+
+statement ok
+SELECT abort_increasing, abort_decreasing FROM abbrev_abort_uuids ORDER BY abort_increasing OFFSET 20000 - 4;
+
+query TT rowsort
+SELECT abort_increasing, abort_decreasing FROM abbrev_abort_uuids ORDER BY abort_decreasing NULLS FIRST OFFSET 20000 - 4;
+----
+00000000-0000-0000-0000-000000000011	00000000-0000-0000-0000-000000019989
+00000000-0000-0000-0000-000000000010	00000000-0000-0000-0000-000000019990
+00000000-0000-0000-0000-000000000009	00000000-0000-0000-0000-000000019991
+00000000-0000-0000-0000-000000000008	00000000-0000-0000-0000-000000019992
+00000000-0000-0000-0000-000000000008	00000000-0000-0000-0000-000000019992
+00000000-0000-0000-0000-000000000007	00000000-0000-0000-0000-000000019993
+00000000-0000-0000-0000-000000000006	00000000-0000-0000-0000-000000019994
+00000000-0000-0000-0000-000000000005	00000000-0000-0000-0000-000000019995
+00000000-0000-0000-0000-000000000005	00000000-0000-0000-0000-000000019995
+00000000-0000-0000-0000-000000000004	00000000-0000-0000-0000-000000019996
+00000000-0000-0000-0000-000000000003	00000000-0000-0000-0000-000000019997
+00000000-0000-0000-0000-000000000002	00000000-0000-0000-0000-000000019998
+00000000-0000-0000-0000-000000000002	00000000-0000-0000-0000-000000019998
+00000000-0000-0000-0000-000000000001	00000000-0000-0000-0000-000000019999
+00000000-0000-0000-0000-000000000000	00000000-0000-0000-0000-000000020000
+
+query TT rowsort
+SELECT noabort_increasing, noabort_decreasing FROM abbrev_abort_uuids ORDER BY noabort_increasing OFFSET 20000 - 4;
+----
+00009997-0000-0000-0000-000000009997	00010003-0000-0000-0000-000000010003
+00009998-0000-0000-0000-000000009998	00010002-0000-0000-0000-000000010002
+00009999-0000-0000-0000-000000009999	00010001-0000-0000-0000-000000010001
+00010000-0000-0000-0000-000000010000	00010000-0000-0000-0000-000000010000
+00010001-0000-0000-0000-000000010001	00009999-0000-0000-0000-000000009999
+00010002-0000-0000-0000-000000010002	00009998-0000-0000-0000-000000009998
+00010003-0000-0000-0000-000000010003	00009997-0000-0000-0000-000000009997
+00010004-0000-0000-0000-000000010004	00009996-0000-0000-0000-000000009996
+00010005-0000-0000-0000-000000010005	00009995-0000-0000-0000-000000009995
+00010006-0000-0000-0000-000000010006	00009994-0000-0000-0000-000000009994
+00010007-0000-0000-0000-000000010007	00009993-0000-0000-0000-000000009993
+00010008-0000-0000-0000-000000010008	00009992-0000-0000-0000-000000009992
+	
+	
+	
+
+query TT rowsort
+SELECT noabort_increasing, noabort_decreasing FROM abbrev_abort_uuids ORDER BY noabort_decreasing NULLS FIRST OFFSET 20000 - 4;
+----
+00010006-0000-0000-0000-000000010006	00009994-0000-0000-0000-000000009994
+00010005-0000-0000-0000-000000010005	00009995-0000-0000-0000-000000009995
+00010004-0000-0000-0000-000000010004	00009996-0000-0000-0000-000000009996
+00010003-0000-0000-0000-000000010003	00009997-0000-0000-0000-000000009997
+00010002-0000-0000-0000-000000010002	00009998-0000-0000-0000-000000009998
+00010001-0000-0000-0000-000000010001	00009999-0000-0000-0000-000000009999
+00010000-0000-0000-0000-000000010000	00010000-0000-0000-0000-000000010000
+00009999-0000-0000-0000-000000009999	00010001-0000-0000-0000-000000010001
+00009998-0000-0000-0000-000000009998	00010002-0000-0000-0000-000000010002
+00009997-0000-0000-0000-000000009997	00010003-0000-0000-0000-000000010003
+00009996-0000-0000-0000-000000009996	00010004-0000-0000-0000-000000010004
+00009995-0000-0000-0000-000000009995	00010005-0000-0000-0000-000000010005
+00009994-0000-0000-0000-000000009994	00010006-0000-0000-0000-000000010006
+00009993-0000-0000-0000-000000009993	00010007-0000-0000-0000-000000010007
+00009992-0000-0000-0000-000000009992	00010008-0000-0000-0000-000000010008
+
+query TT rowsort
+SELECT abort_increasing, noabort_increasing FROM abbrev_abort_uuids ORDER BY abort_increasing LIMIT 5;
+----
+00000000-0000-0000-0000-000000000000	00000000-0000-0000-0000-000000000000
+00000000-0000-0000-0000-000000000001	00000001-0000-0000-0000-000000000001
+00000000-0000-0000-0000-000000000002	00000002-0000-0000-0000-000000000002
+00000000-0000-0000-0000-000000000002	00000002-0000-0000-0000-000000000002
+00000000-0000-0000-0000-000000000003	00000003-0000-0000-0000-000000000003
+
+query TT rowsort
+SELECT abort_increasing, noabort_increasing FROM abbrev_abort_uuids ORDER BY noabort_increasing NULLS FIRST LIMIT 5;
+----
+	
+	
+	
+00000000-0000-0000-0000-000000000000	00000000-0000-0000-0000-000000000000
+00000000-0000-0000-0000-000000010009	00000000-0000-0000-0000-000000010009
+
+statement ok
+CREATE INDEX abbrev_abort_uuids__noabort_increasing_idx ON abbrev_abort_uuids (noabort_increasing);
+
+statement ok
+CREATE INDEX abbrev_abort_uuids__noabort_decreasing_idx ON abbrev_abort_uuids (noabort_decreasing);
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT id, noabort_increasing, noabort_decreasing FROM abbrev_abort_uuids ORDER BY noabort_increasing LIMIT 5;
+
+query TTT rowsort
+SELECT id, noabort_increasing, noabort_decreasing FROM abbrev_abort_uuids ORDER BY noabort_increasing LIMIT 5;
+----
+1	00000000-0000-0000-0000-000000000000	00009991-0000-0000-0000-000000020000
+10010	00000000-0000-0000-0000-000000010009	00009991-0000-0000-0000-000000009991
+2	00000001-0000-0000-0000-000000000001	00009990-0000-0000-0000-000000019999
+10011	00000001-0000-0000-0000-000000010010	00009990-0000-0000-0000-000000009990
+3	00000002-0000-0000-0000-000000000002	00009989-0000-0000-0000-000000019998
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT id, noabort_increasing, noabort_decreasing FROM abbrev_abort_uuids ORDER BY noabort_decreasing LIMIT 5;
+
+query TTT rowsort
+SELECT id, noabort_increasing, noabort_decreasing FROM abbrev_abort_uuids ORDER BY noabort_decreasing LIMIT 5;
+----
+20001	00009991-0000-0000-0000-000000020000	00000000-0000-0000-0000-000000000000
+20010	00009991-0000-0000-0000-000000020000	00000000-0000-0000-0000-000000000000
+9992	00009991-0000-0000-0000-000000009991	00000000-0000-0000-0000-000000010009
+20000	00009990-0000-0000-0000-000000019999	00000001-0000-0000-0000-000000000001
+9991	00009990-0000-0000-0000-000000009990	00000001-0000-0000-0000-000000010010
+
+statement ok
+CREATE INDEX abbrev_abort_uuids__abort_increasing_idx ON abbrev_abort_uuids (abort_increasing);
+
+statement ok
+CREATE INDEX abbrev_abort_uuids__abort_decreasing_idx ON abbrev_abort_uuids (abort_decreasing);
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT id, abort_increasing, abort_decreasing FROM abbrev_abort_uuids ORDER BY abort_increasing LIMIT 5;
+
+query TTT rowsort
+SELECT id, abort_increasing, abort_decreasing FROM abbrev_abort_uuids ORDER BY abort_increasing LIMIT 5;
+----
+1	00000000-0000-0000-0000-000000000000	00000000-0000-0000-0000-000000020000
+2	00000000-0000-0000-0000-000000000001	00000000-0000-0000-0000-000000019999
+3	00000000-0000-0000-0000-000000000002	00000000-0000-0000-0000-000000019998
+20004	00000000-0000-0000-0000-000000000002	00000000-0000-0000-0000-000000019998
+4	00000000-0000-0000-0000-000000000003	00000000-0000-0000-0000-000000019997
+
+statement ok
+EXPLAIN (COSTS OFF)
+SELECT id, abort_increasing, abort_decreasing FROM abbrev_abort_uuids ORDER BY abort_decreasing LIMIT 5;
+
+query TTT rowsort
+SELECT id, abort_increasing, abort_decreasing FROM abbrev_abort_uuids ORDER BY abort_decreasing LIMIT 5;
+----
+20001	00000000-0000-0000-0000-000000020000	00000000-0000-0000-0000-000000000000
+20010	00000000-0000-0000-0000-000000020000	00000000-0000-0000-0000-000000000000
+20000	00000000-0000-0000-0000-000000019999	00000000-0000-0000-0000-000000000001
+19999	00000000-0000-0000-0000-000000019998	00000000-0000-0000-0000-000000000002
+19998	00000000-0000-0000-0000-000000019997	00000000-0000-0000-0000-000000000003
+
+statement ok
+SET LOCAL enable_indexscan = false;
+
+statement ok
+SELECT id, abort_increasing, abort_decreasing, noabort_increasing, noabort_decreasing
+FROM abbrev_abort_uuids
+ORDER BY ctid LIMIT 5;
+
+query TTTTT rowsort
+SELECT id, abort_increasing, abort_decreasing, noabort_increasing, noabort_decreasing
+FROM abbrev_abort_uuids
+ORDER BY ctid DESC LIMIT 5;
+----
+0				
+20002				
+20003				
+20001	00000000-0000-0000-0000-000000020000	00000000-0000-0000-0000-000000000000	00009991-0000-0000-0000-000000020000	00000000-0000-0000-0000-000000000000
+20010	00000000-0000-0000-0000-000000020000	00000000-0000-0000-0000-000000000000	00009991-0000-0000-0000-000000020000	00000000-0000-0000-0000-000000000000
+
+statement ok
+SET LOCAL enable_indexscan = false;
+
+statement ok
+SELECT id, abort_increasing, abort_decreasing, noabort_increasing, noabort_decreasing
+FROM abbrev_abort_uuids
+ORDER BY ctid LIMIT 5;
+
+query TTTTT rowsort
+SELECT id, abort_increasing, abort_decreasing, noabort_increasing, noabort_decreasing
+FROM abbrev_abort_uuids
+ORDER BY ctid DESC LIMIT 5;
+----
+0				
+20002				
+20003				
+20001	00000000-0000-0000-0000-000000020000	00000000-0000-0000-0000-000000000000	00009991-0000-0000-0000-000000020000	00000000-0000-0000-0000-000000000000
+20010	00000000-0000-0000-0000-000000020000	00000000-0000-0000-0000-000000000000	00009991-0000-0000-0000-000000020000	00000000-0000-0000-0000-000000000000
+
+statement ok
+SET LOCAL enable_indexscan = false;
+
+statement ok
+SELECT id, abort_increasing, abort_decreasing, noabort_increasing, noabort_decreasing
+FROM abbrev_abort_uuids
+ORDER BY ctid LIMIT 5;
+
+query TTTTT rowsort
+SELECT id, abort_increasing, abort_decreasing, noabort_increasing, noabort_decreasing
+FROM abbrev_abort_uuids
+ORDER BY ctid DESC LIMIT 5;
+----
+0				
+20002				
+20003				
+20001	00000000-0000-0000-0000-000000020000	00000000-0000-0000-0000-000000000000	00009991-0000-0000-0000-000000020000	00000000-0000-0000-0000-000000000000
+20010	00000000-0000-0000-0000-000000020000	00000000-0000-0000-0000-000000000000	00009991-0000-0000-0000-000000020000	00000000-0000-0000-0000-000000000000
+
+statement ok
+SET LOCAL enable_indexscan = false;
+
+statement ok
+SELECT id, abort_increasing, abort_decreasing, noabort_increasing, noabort_decreasing
+FROM abbrev_abort_uuids
+ORDER BY ctid LIMIT 5;
+
+query TTTTT rowsort
+SELECT id, abort_increasing, abort_decreasing, noabort_increasing, noabort_decreasing
+FROM abbrev_abort_uuids
+ORDER BY ctid DESC LIMIT 5;
+----
+0				
+20002				
+20003				
+20001	00000000-0000-0000-0000-000000020000	00000000-0000-0000-0000-000000000000	00009991-0000-0000-0000-000000020000	00000000-0000-0000-0000-000000000000
+20010	00000000-0000-0000-0000-000000020000	00000000-0000-0000-0000-000000000000	00009991-0000-0000-0000-000000020000	00000000-0000-0000-0000-000000000000
+
+statement ok
+SET LOCAL enable_indexscan = false;
+
+statement ok
+EXPLAIN (COSTS OFF) DECLARE c SCROLL CURSOR FOR SELECT noabort_decreasing FROM abbrev_abort_uuids ORDER BY noabort_decreasing;
+
+statement ok
+DECLARE c SCROLL CURSOR FOR SELECT noabort_decreasing FROM abbrev_abort_uuids ORDER BY noabort_decreasing;
+
+statement ok
+FETCH NEXT FROM c;
+
+statement ok
+FETCH NEXT FROM c;
+
+statement ok
+FETCH BACKWARD FROM c;
+
+statement ok
+FETCH BACKWARD FROM c;
+
+statement ok
+FETCH BACKWARD FROM c;
+
+statement ok
+FETCH BACKWARD FROM c;
+
+statement ok
+FETCH NEXT FROM c;
+
+statement ok
+FETCH LAST FROM c;
+
+statement ok
+FETCH BACKWARD FROM c;
+
+statement ok
+FETCH NEXT FROM c;
+
+statement ok
+FETCH NEXT FROM c;
+
+statement ok
+FETCH NEXT FROM c;
+
+statement ok
+FETCH BACKWARD FROM c;
+
+statement ok
+FETCH NEXT FROM c;
+
+statement ok
+SET LOCAL enable_indexscan = false;
+
+statement ok
+SET LOCAL work_mem = '100kB';
+
+statement ok
+EXPLAIN (COSTS OFF) DECLARE c SCROLL CURSOR FOR SELECT noabort_decreasing FROM abbrev_abort_uuids ORDER BY noabort_decreasing;
+
+statement ok
+DECLARE c SCROLL CURSOR FOR SELECT noabort_decreasing FROM abbrev_abort_uuids ORDER BY noabort_decreasing;
+
+statement ok
+FETCH NEXT FROM c;
+
+statement ok
+FETCH NEXT FROM c;
+
+statement ok
+FETCH BACKWARD FROM c;
+
+statement ok
+FETCH BACKWARD FROM c;
+
+statement ok
+FETCH BACKWARD FROM c;
+
+statement ok
+FETCH BACKWARD FROM c;
+
+statement ok
+FETCH NEXT FROM c;
+
+statement ok
+FETCH LAST FROM c;
+
+statement ok
+FETCH BACKWARD FROM c;
+
+statement ok
+FETCH NEXT FROM c;
+
+statement ok
+FETCH NEXT FROM c;
+
+statement ok
+FETCH NEXT FROM c;
+
+statement ok
+FETCH BACKWARD FROM c;
+
+statement ok
+FETCH NEXT FROM c;
+
+statement ok
+SELECT
+    (array_agg(id ORDER BY id DESC NULLS FIRST))[0:5],
+    (array_agg(abort_increasing ORDER BY abort_increasing DESC NULLS LAST))[0:5],
+    (array_agg(id::text ORDER BY id::text DESC NULLS LAST))[0:5],
+    percentile_disc(0.99) WITHIN GROUP (ORDER BY id),
+    percentile_disc(0.01) WITHIN GROUP (ORDER BY id),
+    percentile_disc(0.8) WITHIN GROUP (ORDER BY abort_increasing),
+    percentile_disc(0.2) WITHIN GROUP (ORDER BY id::text),
+    rank('00000000-0000-0000-0000-000000000000', '2', '2') WITHIN GROUP (ORDER BY noabort_increasing, id, id::text)
+FROM (
+    SELECT * FROM abbrev_abort_uuids
+    UNION ALL
+    SELECT NULL, NULL, NULL, NULL, NULL) s;
+
+statement ok
+SET LOCAL work_mem = '100kB';
+
+statement ok
+SELECT
+    (array_agg(id ORDER BY id DESC NULLS FIRST))[0:5],
+    (array_agg(abort_increasing ORDER BY abort_increasing DESC NULLS LAST))[0:5],
+    (array_agg(id::text ORDER BY id::text DESC NULLS LAST))[0:5],
+    percentile_disc(0.99) WITHIN GROUP (ORDER BY id),
+    percentile_disc(0.01) WITHIN GROUP (ORDER BY id),
+    percentile_disc(0.8) WITHIN GROUP (ORDER BY abort_increasing),
+    percentile_disc(0.2) WITHIN GROUP (ORDER BY id::text),
+    rank('00000000-0000-0000-0000-000000000000', '2', '2') WITHIN GROUP (ORDER BY noabort_increasing, id, id::text)
+FROM (
+    SELECT * FROM abbrev_abort_uuids
+    UNION ALL
+    SELECT NULL, NULL, NULL, NULL, NULL) s;
+
+statement ok
+CREATE TEMP TABLE test_mark_restore(col1 int, col2 int, col12 int);
+
+statement ok
+INSERT INTO test_mark_restore(col1, col2, col12)
+   SELECT a.i, b.i, a.i * b.i FROM generate_series(1, 500) a(i), generate_series(1, 5) b(i);
+
+statement ok
+SET LOCAL enable_nestloop = off;
+
+statement ok
+SET LOCAL enable_hashjoin = off;
+
+statement ok
+SET LOCAL enable_material = off;
+
+statement ok
+SELECT $$
+    SELECT col12, count(distinct a.col1), count(distinct a.col2), count(distinct b.col1), count(distinct b.col2), count(*)
+    FROM test_mark_restore a
+        JOIN test_mark_restore b USING(col12)
+    GROUP BY 1
+    HAVING count(*) > 1
+    ORDER BY 2 DESC, 1 DESC, 3 DESC, 4 DESC, 5 DESC, 6 DESC
+    LIMIT 10
+$$ AS qry \gset
+EXPLAIN (COSTS OFF) :qry;
+
+statement ok
+:qry;
+
+statement ok
+SET LOCAL work_mem = '100kB';
+
+statement ok
+EXPLAIN (COSTS OFF) :qry;
+
+statement ok
+:qry;

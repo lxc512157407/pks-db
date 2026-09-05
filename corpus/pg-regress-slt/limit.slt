@@ -1,0 +1,454 @@
+# Converted from PostgreSQL regress: limit.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+query TTTT rowsort
+SELECT ''::text AS two, unique1, unique2, stringu1
+		FROM onek WHERE unique1 > 50
+		ORDER BY unique1 LIMIT 2;
+----
+	51	76	ZBAAAA
+	52	985	ACAAAA
+
+query TTTT rowsort
+SELECT ''::text AS five, unique1, unique2, stringu1
+		FROM onek WHERE unique1 > 60
+		ORDER BY unique1 LIMIT 5;
+----
+	61	560	JCAAAA
+	62	633	KCAAAA
+	63	296	LCAAAA
+	64	479	MCAAAA
+	65	64	NCAAAA
+
+query TTTT rowsort
+SELECT ''::text AS two, unique1, unique2, stringu1
+		FROM onek WHERE unique1 > 60 AND unique1 < 63
+		ORDER BY unique1 LIMIT 5;
+----
+	61	560	JCAAAA
+	62	633	KCAAAA
+
+query TTTT rowsort
+SELECT ''::text AS three, unique1, unique2, stringu1
+		FROM onek WHERE unique1 > 100
+		ORDER BY unique1 LIMIT 3 OFFSET 20;
+----
+	121	700	REAAAA
+	122	519	SEAAAA
+	123	777	TEAAAA
+
+statement ok
+SELECT ''::text AS zero, unique1, unique2, stringu1
+		FROM onek WHERE unique1 < 50
+		ORDER BY unique1 DESC LIMIT 8 OFFSET 99;
+
+query TTTT rowsort
+SELECT ''::text AS eleven, unique1, unique2, stringu1
+		FROM onek WHERE unique1 < 50
+		ORDER BY unique1 DESC LIMIT 20 OFFSET 39;
+----
+	10	520	KAAAAA
+	9	49	JAAAAA
+	8	653	IAAAAA
+	7	647	HAAAAA
+	6	978	GAAAAA
+	5	541	FAAAAA
+	4	833	EAAAAA
+	3	431	DAAAAA
+	2	326	CAAAAA
+	1	214	BAAAAA
+	0	998	AAAAAA
+
+query TTTT rowsort
+SELECT ''::text AS ten, unique1, unique2, stringu1
+		FROM onek
+		ORDER BY unique1 OFFSET 990;
+----
+	990	369	CMAAAA
+	991	426	DMAAAA
+	992	363	EMAAAA
+	993	661	FMAAAA
+	994	695	GMAAAA
+	995	144	HMAAAA
+	996	258	IMAAAA
+	997	21	JMAAAA
+	998	549	KMAAAA
+	999	152	LMAAAA
+
+query TTTT rowsort
+SELECT ''::text AS five, unique1, unique2, stringu1
+		FROM onek
+		ORDER BY unique1 OFFSET 990 LIMIT 5;
+----
+	990	369	CMAAAA
+	991	426	DMAAAA
+	992	363	EMAAAA
+	993	661	FMAAAA
+	994	695	GMAAAA
+
+query TTTT rowsort
+SELECT ''::text AS five, unique1, unique2, stringu1
+		FROM onek
+		ORDER BY unique1 LIMIT 5 OFFSET 900;
+----
+	900	913	QIAAAA
+	901	931	RIAAAA
+	902	702	SIAAAA
+	903	641	TIAAAA
+	904	793	UIAAAA
+
+query TT rowsort
+select * from int8_tbl limit (case when random() < 0.5 then null::bigint end);
+----
+123	456
+123	4567890123456789
+4567890123456789	123
+4567890123456789	4567890123456789
+4567890123456789	-4567890123456789
+
+query TT rowsort
+select * from int8_tbl offset (case when random() < 0.5 then null::bigint end);
+----
+123	456
+123	4567890123456789
+4567890123456789	123
+4567890123456789	4567890123456789
+4567890123456789	-4567890123456789
+
+statement ok
+declare c1 cursor for select * from int8_tbl limit 10;
+
+statement ok
+fetch all in c1;
+
+statement ok
+fetch 1 in c1;
+
+statement ok
+fetch backward 1 in c1;
+
+statement ok
+fetch backward all in c1;
+
+statement ok
+fetch backward 1 in c1;
+
+statement ok
+fetch all in c1;
+
+statement ok
+declare c2 cursor for select * from int8_tbl limit 3;
+
+statement ok
+fetch all in c2;
+
+statement ok
+fetch 1 in c2;
+
+statement ok
+fetch backward 1 in c2;
+
+statement ok
+fetch backward all in c2;
+
+statement ok
+fetch backward 1 in c2;
+
+statement ok
+fetch all in c2;
+
+statement ok
+declare c3 cursor for select * from int8_tbl offset 3;
+
+statement ok
+fetch all in c3;
+
+statement ok
+fetch 1 in c3;
+
+statement ok
+fetch backward 1 in c3;
+
+statement ok
+fetch backward all in c3;
+
+statement ok
+fetch backward 1 in c3;
+
+statement ok
+fetch all in c3;
+
+statement ok
+declare c4 cursor for select * from int8_tbl offset 10;
+
+statement ok
+fetch all in c4;
+
+statement ok
+fetch 1 in c4;
+
+statement ok
+fetch backward 1 in c4;
+
+statement ok
+fetch backward all in c4;
+
+statement ok
+fetch backward 1 in c4;
+
+statement ok
+fetch all in c4;
+
+statement ok
+declare c5 cursor for select * from int8_tbl order by q1 fetch first 2 rows with ties;
+
+statement ok
+fetch all in c5;
+
+statement ok
+fetch 1 in c5;
+
+statement ok
+fetch backward 1 in c5;
+
+statement ok
+fetch backward 1 in c5;
+
+statement ok
+fetch all in c5;
+
+statement ok
+fetch backward all in c5;
+
+statement ok
+fetch all in c5;
+
+statement ok
+fetch backward all in c5;
+
+statement ok
+SELECT
+  (SELECT n
+     FROM (VALUES (1)) AS x,
+          (SELECT n FROM generate_series(1,10) AS n
+             ORDER BY n LIMIT 1 OFFSET s-1) AS y) AS z
+  FROM generate_series(1,10) AS s;
+
+statement ok
+create temp sequence testseq;
+
+statement ok
+explain (verbose, costs off)
+select unique1, unique2, nextval('testseq')
+  from tenk1 order by unique2 limit 10;
+
+query TTT rowsort
+select unique1, unique2, nextval('testseq')
+  from tenk1 order by unique2 limit 10;
+----
+8800	0	1
+1891	1	2
+3420	2	3
+9850	3	4
+7164	4	5
+8009	5	6
+5057	6	7
+6701	7	8
+4321	8	9
+3043	9	10
+
+query T rowsort
+select currval('testseq');
+----
+10
+
+statement ok
+explain (verbose, costs off)
+select unique1, unique2, nextval('testseq')
+  from tenk1 order by tenthous limit 10;
+
+query TTT rowsort
+select unique1, unique2, nextval('testseq')
+  from tenk1 order by tenthous limit 10;
+----
+0	9998	11
+1	2838	12
+2	2716	13
+3	5679	14
+4	1621	15
+5	5557	16
+6	2855	17
+7	8518	18
+8	5435	19
+9	4463	20
+
+query T rowsort
+select currval('testseq');
+----
+10
+
+statement ok
+explain (verbose, costs off)
+select unique1, unique2, generate_series(1,10)
+  from tenk1 order by unique2 limit 7;
+
+query TTT rowsort
+select unique1, unique2, generate_series(1,10)
+  from tenk1 order by unique2 limit 7;
+----
+8800	0	1
+8800	0	2
+8800	0	3
+8800	0	4
+8800	0	5
+8800	0	6
+8800	0	7
+
+statement ok
+explain (verbose, costs off)
+select unique1, unique2, generate_series(1,10)
+  from tenk1 order by tenthous limit 7;
+
+query TTT rowsort
+select unique1, unique2, generate_series(1,10)
+  from tenk1 order by tenthous limit 7;
+----
+0	9998	1
+0	9998	2
+0	9998	3
+0	9998	4
+0	9998	5
+0	9998	6
+0	9998	7
+
+statement ok
+explain (verbose, costs off)
+select generate_series(0,2) as s1, generate_series((random()*.1)::int,2) as s2;
+
+query TT rowsort
+select generate_series(0,2) as s1, generate_series((random()*.1)::int,2) as s2;
+----
+0	0
+1	1
+2	2
+
+statement ok
+explain (verbose, costs off)
+select generate_series(0,2) as s1, generate_series((random()*.1)::int,2) as s2
+order by s2 desc;
+
+query TT rowsort
+select generate_series(0,2) as s1, generate_series((random()*.1)::int,2) as s2
+order by s2 desc;
+----
+2	2
+1	1
+0	0
+
+statement ok
+explain (verbose, costs off)
+select sum(tenthous) as s1, sum(tenthous) + random()*0 as s2
+  from tenk1 group by thousand order by thousand limit 3;
+
+query TT rowsort
+select sum(tenthous) as s1, sum(tenthous) + random()*0 as s2
+  from tenk1 group by thousand order by thousand limit 3;
+----
+45000	45000
+45010	45010
+45020	45020
+
+query T rowsort
+SELECT  thousand
+		FROM onek WHERE thousand < 5
+		ORDER BY thousand FETCH FIRST 2 ROW WITH TIES;
+----
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+
+query T rowsort
+SELECT  thousand
+		FROM onek WHERE thousand < 5
+		ORDER BY thousand FETCH FIRST ROWS WITH TIES;
+----
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+
+query T rowsort
+SELECT  thousand
+		FROM onek WHERE thousand < 5
+		ORDER BY thousand FETCH FIRST 1 ROW WITH TIES;
+----
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+
+query T rowsort
+SELECT  thousand
+		FROM onek WHERE thousand < 5
+		ORDER BY thousand FETCH FIRST 2 ROW ONLY;
+----
+0
+0
+
+statement error
+SELECT  thousand
+		FROM onek WHERE thousand < 5
+		ORDER BY thousand FETCH FIRST 1 ROW WITH TIES FOR UPDATE SKIP LOCKED;
+
+statement error
+SELECT ''::text AS two, unique1, unique2, stringu1
+		FROM onek WHERE unique1 > 50
+		FETCH FIRST 2 ROW WITH TIES;
+
+statement ok
+CREATE VIEW limit_thousand_v_1 AS SELECT thousand FROM onek WHERE thousand < 995
+		ORDER BY thousand FETCH FIRST 5 ROWS WITH TIES OFFSET 10;
+
+statement ok
+\d+ limit_thousand_v_1
+CREATE VIEW limit_thousand_v_2 AS SELECT thousand FROM onek WHERE thousand < 995
+		ORDER BY thousand OFFSET 10 FETCH FIRST 5 ROWS ONLY;
+
+statement ok
+\d+ limit_thousand_v_2
+CREATE VIEW limit_thousand_v_3 AS SELECT thousand FROM onek WHERE thousand < 995
+		ORDER BY thousand FETCH FIRST NULL ROWS WITH TIES;		-- fails
+CREATE VIEW limit_thousand_v_3 AS SELECT thousand FROM onek WHERE thousand < 995
+		ORDER BY thousand FETCH FIRST (NULL+1) ROWS WITH TIES;
+
+statement ok
+\d+ limit_thousand_v_3
+CREATE VIEW limit_thousand_v_4 AS SELECT thousand FROM onek WHERE thousand < 995
+		ORDER BY thousand FETCH FIRST (5::bigint) ROWS WITH TIES;
+
+statement ok
+\d+ limit_thousand_v_4
+CREATE VIEW limit_thousand_v_5 AS SELECT thousand FROM onek WHERE thousand < 995
+		ORDER BY thousand FETCH FIRST NULL ROWS ONLY;
+
+statement ok
+\d+ limit_thousand_v_5

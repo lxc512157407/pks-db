@@ -1,0 +1,53 @@
+# Converted from PostgreSQL regress: vacuum_parallel.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+statement ok
+SET max_parallel_maintenance_workers TO 4;
+
+statement ok
+SET min_parallel_index_scan_size TO '128kB';
+
+statement ok
+CREATE TABLE parallel_vacuum_table (a int) WITH (autovacuum_enabled = off);
+
+statement ok
+INSERT INTO parallel_vacuum_table SELECT i from generate_series(1, 10000) i;
+
+statement ok
+CREATE INDEX regular_sized_index ON parallel_vacuum_table(a);
+
+statement ok
+CREATE INDEX typically_sized_index ON parallel_vacuum_table(a);
+
+statement ok
+CREATE INDEX vacuum_in_leader_small_index ON parallel_vacuum_table((1));
+
+statement ok
+SELECT EXISTS (
+SELECT 1
+FROM pg_class
+WHERE oid = 'vacuum_in_leader_small_index'::regclass AND
+  pg_relation_size(oid) <
+  pg_size_bytes(current_setting('min_parallel_index_scan_size'))
+) as leader_will_handle_small_index;
+
+query T rowsort
+SELECT count(*) as trigger_parallel_vacuum_nindexes
+FROM pg_class
+WHERE oid in ('regular_sized_index'::regclass, 'typically_sized_index'::regclass) AND
+  pg_relation_size(oid) >=
+  pg_size_bytes(current_setting('min_parallel_index_scan_size'));
+----
+2
+
+statement ok
+DELETE FROM parallel_vacuum_table;
+
+statement ok
+INSERT INTO parallel_vacuum_table SELECT i FROM generate_series(1, 10000) i;
+
+statement ok
+RESET max_parallel_maintenance_workers;
+
+statement ok
+RESET min_parallel_index_scan_size;

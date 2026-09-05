@@ -1,0 +1,428 @@
+# Converted from PostgreSQL regress: expressions.sql
+# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
+
+query T rowsort
+SELECT date(now())::text = current_date::text;
+----
+t
+
+query T rowsort
+SELECT now()::timetz::text = current_time::text;
+----
+t
+
+query T rowsort
+SELECT now()::timetz(4)::text = current_time(4)::text;
+----
+t
+
+query T rowsort
+SELECT now()::time::text = localtime::text;
+----
+t
+
+query T rowsort
+SELECT now()::time(3)::text = localtime(3)::text;
+----
+t
+
+query T rowsort
+SELECT current_timestamp = NOW();
+----
+t
+
+query T rowsort
+SELECT length(current_timestamp::text) >= length(current_timestamp(0)::text);
+----
+t
+
+query T rowsort
+SELECT now()::timestamp::text = localtimestamp::text;
+----
+t
+
+query T rowsort
+SELECT current_time = current_time(7);
+----
+WARNING:  TIME(7) WITH TIME ZONE precision reduced to maximum allowed, 6
+?column?
+----------
+t
+
+query T rowsort
+SELECT current_timestamp = current_timestamp(7);
+----
+WARNING:  TIMESTAMP(7) WITH TIME ZONE precision reduced to maximum allowed, 6
+?column?
+----------
+t
+
+query T rowsort
+SELECT localtime = localtime(7);
+----
+WARNING:  TIME(7) precision reduced to maximum allowed, 6
+?column?
+----------
+t
+
+query T rowsort
+SELECT localtimestamp = localtimestamp(7);
+----
+WARNING:  TIMESTAMP(7) precision reduced to maximum allowed, 6
+?column?
+----------
+t
+
+query T rowsort
+SELECT current_catalog = current_database();
+----
+t
+
+query T rowsort
+SELECT current_schema;
+----
+public
+
+query T rowsort
+SELECT current_schema;
+----
+public
+
+query T rowsort
+SELECT current_schema;
+----
+public
+
+statement ok
+RESET search_path;
+
+statement ok
+create table numeric_tbl (f1 numeric(18,3), f2 numeric);
+
+statement ok
+create view numeric_view as
+  select
+    f1, f1::numeric(16,4) as f1164, f1::numeric as f1n,
+    f2, f2::numeric(16,4) as f2164, f2::numeric as f2n
+  from numeric_tbl;
+
+statement ok
+\d+ numeric_view
+explain (verbose, costs off) select * from numeric_view;
+
+statement ok
+create table bpchar_tbl (f1 character(16) unique, f2 bpchar);
+
+statement ok
+create view bpchar_view as
+  select
+    f1, f1::character(14) as f114, f1::bpchar as f1n,
+    f2, f2::character(14) as f214, f2::bpchar as f2n
+  from bpchar_tbl;
+
+statement ok
+\d+ bpchar_view
+explain (verbose, costs off) select * from bpchar_view
+  where f1::bpchar = 'foo';
+
+statement ok
+explain (verbose, costs off)
+select random() IN (1, 4, 8.0);
+
+statement ok
+explain (verbose, costs off)
+select random()::int IN (1, 4, 8.0);
+
+statement error
+select '(0,0)'::point in ('(0,0,0,0)'::box, point(0,0));
+
+statement ok
+begin
+	return $1;
+
+statement ok
+$$ language plpgsql stable;
+
+statement ok
+begin
+	return $1;
+
+statement ok
+$$ language plpgsql stable;
+
+statement ok
+select return_int_input(1) in (10, 9, 2, 8, 3, 7, 4, 6, 5, 1);
+
+statement ok
+select return_int_input(1) in (10, 9, 2, 8, 3, 7, 4, 6, 5, null);
+
+statement ok
+select return_int_input(1) in (null, null, null, null, null, null, null, null, null, null, null);
+
+query T rowsort
+select return_int_input(1) in (10, 9, 2, 8, 3, 7, 4, 6, 5, 1, null);
+----
+t
+
+statement ok
+select return_int_input(null::int) in (10, 9, 2, 8, 3, 7, 4, 6, 5, 1);
+
+statement ok
+select return_int_input(null::int) in (10, 9, 2, 8, 3, 7, 4, 6, 5, null);
+
+query T rowsort
+select return_text_input('a') in ('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j');
+----
+t
+
+query T rowsort
+select return_int_input(1) not in (10, 9, 2, 8, 3, 7, 4, 6, 5, 1);
+----
+f
+
+query T rowsort
+select return_int_input(1) not in (10, 9, 2, 8, 3, 7, 4, 6, 5, 0);
+----
+t
+
+statement ok
+select return_int_input(1) not in (10, 9, 2, 8, 3, 7, 4, 6, 5, 2, null);
+
+query T rowsort
+select return_int_input(1) not in (10, 9, 2, 8, 3, 7, 4, 6, 5, 1, null);
+----
+f
+
+statement ok
+select return_int_input(1) not in (null, null, null, null, null, null, null, null, null, null, null);
+
+statement ok
+select return_int_input(null::int) not in (10, 9, 2, 8, 3, 7, 4, 6, 5, 1);
+
+statement ok
+select return_int_input(null::int) not in (10, 9, 2, 8, 3, 7, 4, 6, 5, null);
+
+query T rowsort
+select return_text_input('a') not in ('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j');
+----
+f
+
+statement ok
+internal as 'int4in';
+
+statement ok
+internal as 'int4out';
+
+statement ok
+internal as 'hashint4';
+
+statement ok
+begin
+  if $1 is null and $2 is null then
+    return true;
+
+statement ok
+else
+    return $1::int = $2::int;
+
+statement ok
+end if;
+
+statement ok
+$$ language plpgsql immutable;
+
+statement ok
+begin
+  return not myinteq($1, $2);
+
+statement ok
+$$ language plpgsql immutable;
+
+statement ok
+leftarg    = myint,
+  rightarg   = myint,
+  commutator = =,
+  negator    = <>,
+  procedure  = myinteq,
+  restrict   = eqsel,
+  join       = eqjoinsel,
+  merges
+);
+
+statement ok
+leftarg    = myint,
+  rightarg   = myint,
+  commutator = <>,
+  negator    = =,
+  procedure  = myintne,
+  restrict   = eqsel,
+  join       = eqjoinsel,
+  merges
+);
+
+statement ok
+default for type myint using hash as
+  operator    1   =  (myint, myint),
+  function    1   myinthash(myint);
+
+statement ok
+create table inttest (a myint);
+
+statement ok
+insert into inttest values (null), (0::myint), (1::myint);
+
+statement ok
+select
+  a,
+  a in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as not_hashed,
+  a in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint,9::myint) as hashed
+from inttest;
+
+query TTT rowsort
+select
+  a,
+  a in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint) as not_hashed,
+  a in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as hashed
+ from inttest;
+----
+	t	t
+0		
+1	t	t
+
+query TTT rowsort
+select
+  a,
+  a not in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as not_hashed,
+  a not in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint,9::myint) as hashed
+from inttest;
+----
+		
+0	t	t
+1	f	f
+
+query TTT rowsort
+select
+  a,
+  a not in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint) as not_hashed,
+  a not in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as hashed
+from inttest;
+----
+	f	f
+0		
+1	f	f
+
+statement ok
+create or replace function myinteq(myint, myint) returns bool as $$
+begin
+  if $1 is null and $2 is null then
+    return false;
+
+statement ok
+else
+    return $1::int = $2::int;
+
+statement ok
+end if;
+
+statement ok
+$$ language plpgsql immutable;
+
+statement ok
+select
+  a,
+  a in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as not_hashed,
+  a in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint,9::myint) as hashed
+from inttest;
+
+query TTT rowsort
+select
+  a,
+  a in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint) as not_hashed,
+  a in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as hashed
+ from inttest;
+----
+	t	t
+0		
+1	t	t
+
+query TTT rowsort
+select
+  a,
+  a not in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as not_hashed,
+  a not in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint,9::myint) as hashed
+from inttest;
+----
+		
+0	t	t
+1	f	f
+
+query TTT rowsort
+select
+  a,
+  a not in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint) as not_hashed,
+  a not in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as hashed
+from inttest;
+----
+	f	f
+0		
+1	f	f
+
+statement ok
+create or replace function myinteq(myint, myint) returns bool as $$
+begin
+  if $1 is null and $2 is null then
+    return false;
+
+statement ok
+else
+    return coalesce($1::int,0) = coalesce($2::int, 0);
+
+statement ok
+end if;
+
+statement ok
+$$ language plpgsql immutable;
+
+statement ok
+select
+  a,
+  a in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as not_hashed,
+  a in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint,9::myint) as hashed,
+  a in (0::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint) as not_hashed_zero,
+  a in (0::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as hashed_zero
+from inttest;
+
+query TTT rowsort
+select
+  a,
+  a in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint) as not_hashed,
+  a in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as hashed
+ from inttest;
+----
+	t	t
+0		
+1	t	t
+
+query TTTTT rowsort
+select
+  a,
+  a not in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as not_hashed,
+  a not in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint,9::myint) as hashed,
+  a not in (0::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint) as not_hashed_zero,
+  a not in (0::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as hashed_zero
+from inttest;
+----
+	t	t	f	f
+0	t	t	f	f
+1	f	f	f	f
+
+query TTT rowsort
+select
+  a,
+  a not in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint) as not_hashed,
+  a not in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as hashed
+from inttest;
+----
+	f	f
+0		
+1	f	f
