@@ -217,6 +217,20 @@ executor.rs(MigrationExecutor 执行) / tests.rs(13 用例零改迁——原 sup
 
 ## 6. 后续排队（下一夜窗口）
 
+**开工情报（2026-09-05 08:33 快照）**：
+- mapping_engine.rs (1890) / arrow_conv.rs (1872) / copy_engine / migration_tasks
+  ——**同事 datafusion WIP 波次覆盖，全部脏位**，解封前禁触；
+- executor/state.rs (1383) ——git 干净但四周全是同事 executor 脏文件
+  （dispatch/audit/select），碰撞风险高，缓；
+- storage_backend.rs (1334, pks-common) / columnar_types.rs (1121) ——干净但属
+  pks-common 基础 crate（trait 定义文件，trait 不可拆需专项设计）；
+- pax_compress/encoding.rs (1156) ——plan25 同事专区；
+- **建议首选**：下夜开工先重跑本文件 §1 的 wc -l + git status 动态扫描（同款
+  top30+clean 过滤命令），同事 WIP 面每晚都在变。
+- 验证三件套模板：`cargo check --lib --offline` → `cargo test -p <crate> --lib
+  <module>:: -- --test-threads=2` → `cargo clippy -p <crate> --lib`（我的目录须 0）。
+- 看门脚本模式见 /tmp/wait_check*.sh 惯例（≤2 双门 + 内存 ≥7GB + 16s 轮询）。
+
 1. remote_backend.rs (1715) → remote_backend/ 目录（复用 plan46 方法论四件套）
 2. remote_backend.rs (1715)
 3. mapping_engine.rs / arrow_conv.rs（pks-datafusion， router_utils WIP 落地后）
