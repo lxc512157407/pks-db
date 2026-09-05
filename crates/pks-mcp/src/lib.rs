@@ -52,6 +52,7 @@ pub mod storage {
     pub use pks_common::pipeline_types as pipeline;
     #[cfg(feature = "vector-search")]
     pub use pks_fulltext::bm25;
+    #[cfg(feature = "gpu")]
     pub use pks_gpu::gpu;
     pub use pks_storage::adaptive_cache;
     pub use pks_storage::pax_backend;

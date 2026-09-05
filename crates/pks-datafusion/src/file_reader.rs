@@ -3,7 +3,7 @@
 //! 统一入口：把文件读成 `Vec<RecordBatch>`，供 `/api/import/*` 和映射引擎消费。
 //! 当前支持：
 //!   - CSV / Parquet / JSON（ndjson）→ DataFusion 内置 reader
-//!   - Excel（.xlsx）→ calamine 读取，转为 Arrow RecordBatch
+//!   - Excel（.xlsx）→ calamine 读取，转为 Arrow RecordBatch（需 excel-import feature）
 //!
 //! 设计原则：
 //!   - 不污染 PKS 全局 catalog：读完后自动注销临时表
@@ -11,6 +11,7 @@
 
 use crate::datafusion::{PksSessionContext, quote_ident};
 use crate::error::{PksError, PksResult};
+#[cfg(feature = "excel-import")]
 use calamine::Data;
 use datafusion::arrow::array::{
     BooleanArray, Float64Array, Int64Array, StringArray, TimestampSecondArray,
@@ -74,10 +75,15 @@ pub async fn read_file(
     format: &str,
 ) -> PksResult<Vec<RecordBatch>> {
     match format.to_lowercase().as_str() {
+        #[cfg(feature = "excel-import")]
         "xlsx" | "xls" | "ods" => {
             // Excel 格式不走 DataFusion 注册，直接 calamine 读取
             read_excel(ctx, path, None).await
         }
+        #[cfg(not(feature = "excel-import"))]
+        "xlsx" | "xls" | "ods" => Err(PksError::ValidationError(format!(
+            "Excel import not supported in this build (feature 'excel-import' disabled): {path}"
+        ))),
         _ => {
             // 1. 注册为 DataFusion 外部表
             ctx.register_external_file(name, path, format)
@@ -102,6 +108,7 @@ pub async fn read_file(
 /// - 第一行作为表头（列名）
 /// - 自动推断列类型（Int64/Float64/Utf8/Boolean/Date32）
 /// - 返回单条 RecordBatch（所有行）
+#[cfg(feature = "excel-import")]
 pub async fn read_excel(
     _ctx: &PksSessionContext,
     path: &str,
@@ -182,6 +189,7 @@ pub async fn read_excel(
 /// - 全部为 Bool → Boolean
 /// - 全部为 DateTime → Timestamp(Second, None)
 /// - 其余 → Utf8（混合类型兜底为字符串）
+#[cfg(feature = "excel-import")]
 fn infer_excel_column_type(values: &[Option<Data>]) -> DataType {
     let mut has_int = false;
     let mut has_float = false;
@@ -227,6 +235,7 @@ fn infer_excel_column_type(values: &[Option<Data>]) -> DataType {
 }
 
 /// 根据推断的 Arrow 类型构建数组。
+#[cfg(feature = "excel-import")]
 fn build_excel_array(
     values: &[Option<Data>],
     data_type: &DataType,
@@ -338,6 +347,7 @@ pub async fn preview_file(
     limit: usize,
 ) -> PksResult<PreviewResult> {
     match format.to_lowercase().as_str() {
+        #[cfg(feature = "excel-import")]
         "xlsx" | "xls" | "ods" => {
             // ⚠️ Excel 全量物化是 calamine 0.26 的库限制（#11）：
             // `open_workbook_auto` → `worksheet_range` 把整张 sheet 解码进内存的 `Range<Data>`，
@@ -388,6 +398,10 @@ pub async fn preview_file(
                 total_rows,
             })
         }
+        #[cfg(not(feature = "excel-import"))]
+        "xlsx" | "xls" | "ods" => Err(PksError::ValidationError(format!(
+            "Excel preview not supported in this build (feature 'excel-import' disabled): {path}"
+        ))),
         _ => {
             // CSV/Parquet/JSON：注册临时表 + LIMIT 下推 + COUNT(*)
             let name = "_preview_tmp";

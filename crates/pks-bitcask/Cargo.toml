@@ -14,6 +14,9 @@ description = "PKS-DB L0 bitcask row-store engine with StorageBackend implementa
 
 [features]
 default = []
+# GPU 加速面（批量 SM2 标量乘法真身在 pks-crypto；本 crate 仅保留转发依赖，
+# 根包 gpu feature 经 "pks-bitcask/gpu" 拉起，embedded 等裁剪形态不编）
+gpu = ["dep:pks-gpu", "pks-crypto/gpu"]
 # 与根包 learned-index 同名转发（根包 feature 经 "pks-bitcask/learned-index" 拉起）
 learned-index = ["dep:pks-learned-index"]
 # 与根包 crypto-gm 同名转发：secure_record selector 的国密 Provider 门控
@@ -41,8 +44,10 @@ crossbeam-channel = "0.5"
 zeroize = { version = "1", features = ["zeroize_derive"] }
 # pks-crypto：secure_record 的 SM4/AES provider 面（与根包版本一致）
 pks-crypto = { path = "../pks-crypto" }
-# crypto_guard 批量 SM2 签名的 GPU 加速面（storage::gpu 真身 crate）
-pks-gpu = { path = "../pks-gpu" }
+# crypto_guard 批量 SM2 签名的 GPU 加速面（storage::gpu 真身 crate）——
+# 实际批量乘法经 pks-crypto re-export（guard_helpers.rs 用 pks_crypto::crypto 路径），
+# 本 crate 源码零 pks_gpu 直接引用，2026-09-05 核验后改 optional 死依赖清理
+pks-gpu = { path = "../pks-gpu", optional = true }
 regex = "1"
 # bitcask format frame CRC 校验（规格与根包一致）
 crc32fast = "1"

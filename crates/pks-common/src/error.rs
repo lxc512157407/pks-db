@@ -99,8 +99,9 @@ pub enum PksError {
     Reqwest(#[from] reqwest::Error),
 
     /// 包装 calamine 错误，保留 source 链（铁律 19）
+    /// excel-import 独立门控：embedded 核心 SQL 不需要 Excel 导入
     #[error("file parse error: {0}")]
-    #[cfg(feature = "datafusion-integration")]
+    #[cfg(feature = "excel-import")]
     Calamine(#[from] calamine::Error),
 
     // 事务层
@@ -188,7 +189,7 @@ impl PksError {
             Self::ArrowError(_) => "PKS-QUERY-0002",
             #[cfg(feature = "datafusion-integration")]
             Self::Reqwest(_) => "PKS-NET-0001",
-            #[cfg(feature = "datafusion-integration")]
+            #[cfg(feature = "excel-import")]
             Self::Calamine(_) => "PKS-DOC-0001",
             Self::TransactionError(_) => "PKS-TXN-0001",
             Self::PluginError(_) => "PKS-PLUGIN-0001",
@@ -242,8 +243,12 @@ impl PksError {
         #[cfg(feature = "datafusion-integration")]
         if matches!(
             self,
-            Self::DataFusion(_) | Self::ArrowError(_) | Self::Reqwest(_) | Self::Calamine(_)
+            Self::DataFusion(_) | Self::ArrowError(_) | Self::Reqwest(_)
         ) {
+            return true;
+        }
+        #[cfg(feature = "excel-import")]
+        if matches!(self, Self::Calamine(_)) {
             return true;
         }
         false

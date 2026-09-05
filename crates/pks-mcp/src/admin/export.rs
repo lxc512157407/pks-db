@@ -245,12 +245,17 @@ fn export_batches(
     match format.to_lowercase().as_str() {
         "csv" => export_csv(batches).map(|b| ("text/csv".into(), b)),
         "json" | "ndjson" => export_json(batches).map(|b| ("application/json".into(), b)),
+        #[cfg(feature = "excel-export")]
         "xlsx" => export_xlsx(batches, table_name).map(|b| {
             (
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".into(),
                 b,
             )
         }),
+        #[cfg(not(feature = "excel-export"))]
+        "xlsx" => Err(
+            "Excel export not supported in this build (feature 'excel-export' disabled)".into(),
+        ),
         "parquet" => {
             export_parquet(batches, compression).map(|b| ("application/octet-stream".into(), b))
         }
@@ -290,6 +295,7 @@ fn export_json(batches: &[datafusion::arrow::record_batch::RecordBatch]) -> Resu
 }
 
 /// 导出为 Excel（.xlsx）。
+#[cfg(feature = "excel-export")]
 fn export_xlsx(
     batches: &[datafusion::arrow::record_batch::RecordBatch],
     table_name: &str,
@@ -439,6 +445,7 @@ fn arrow_value_to_string(array: &dyn datafusion::arrow::array::Array, i: usize) 
 }
 
 /// 工作表名不能含特殊字符，且 ≤ 31 字符。
+#[cfg(feature = "excel-export")]
 fn sanitize_sheet_name(name: &str) -> String {
     let sanitized: String = name
         .chars()

@@ -177,8 +177,8 @@ pub mod storage {
     pub mod secondary_index {
         pub use crate::secondary_index::*;
     }
-    // —— gpu（root 门面 → pks_gpu，无 feature 门：pks-gpu 为非 optional 常编依赖，
-    //    ash 重依赖由 pks-gpu 内部 gpu feature 门控自降级，与 root 时代同构）——
+    // —— gpu（root 门面 → pks_gpu；2026-09-05 pks-gpu 改 optional，gpu feature 关闭时不导出）
+    #[cfg(feature = "gpu")]
     pub mod gpu {
         pub use pks_gpu::gpu::*;
     }

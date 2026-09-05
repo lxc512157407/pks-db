@@ -31,7 +31,7 @@ smallvec = "1"
 once_cell = "1"
 crc32fast = "1"
 simdutf8 = { version = "0.1", optional = true, default-features = false }
-calamine = "0.26"
+calamine = { version = "0.26", optional = true }
 moka = { version = "0.12", features = ["sync"] }
 parking_lot = "0.12"
 base64 = "0.22"
@@ -44,7 +44,7 @@ tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "macros", 
 tracing = "0.1"
 
 [features]
-default = ["datafusion-integration"]
+default = ["datafusion-integration", "excel-import"]
 datafusion-integration = [
     "dep:datafusion",
     "dep:async-trait",
@@ -55,6 +55,8 @@ datafusion-integration = [
     "pks-common/datafusion-integration",
     "pks-engine/datafusion-integration",
 ]
+# Excel 导入/读取（.xlsx/.xls/.ods）—— dashboard 迁移/传统 DB 形态；embedded 核心 SQL 不需要
+excel-import = ["dep:calamine"]
 # DF55 升级摘出的外挂数据源（PG/MySQL/SQLite TableProvider）。
 # 恢复条件：datafusion-table-providers 0.14+ 支持 DF55 后回接进
 # datafusion-integration，context.rs 的 #[cfg(feature = "external-tables")]
@@ -62,7 +64,9 @@ datafusion-integration = [
 external-tables = ["dep:datafusion-table-providers", "datafusion-integration"]
 sql-compat = ["dep:sqlparser", "dep:pks-sql-compat", "pks-sql-compat/sql-compat", "datafusion-integration"]
 # 与根包 crypto-gm 同名转发：copy_engine 的 §十迁移加密（encrypt_rows/PERF_ENCRYPT_KEY）
-crypto-gm = ["dep:pks-crypto", "pks-crypto/crypto-gm"]
+# 含 datafusion-integration 兜底：根包 crypto-gm 的 "pks-datafusion/crypto-gm" 转发会
+# 隐式激活本 crate，若无此兜底，default-features=false 下源码 use datafusion:: 全线编译失败
+crypto-gm = ["dep:pks-crypto", "pks-crypto/crypto-gm", "datafusion-integration"]
 
 # plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
 [lints]

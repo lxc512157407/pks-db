@@ -14,9 +14,11 @@ description = "PKS-DB common contracts and primitives"
 [features]
 default = []
 # 与根包 datafusion-integration 同名转发（根包 feature 经 "pks-common/datafusion-integration" 拉起）
-# reqwest/calamine 为 error 变体（Reqwest/Calamine，随 datafusion-integration 门控）
-# 的承载依赖——S1-3 迁移时遗漏声明，default 面不触发，根包开 df 集成即 E0433。
-datafusion-integration = ["dep:datafusion", "dep:reqwest", "dep:calamine"]
+# reqwest 为 Reqwest error 变体的承载依赖——S1-3 迁移时遗漏声明，default 面不触发，根包开 df 集成即 E0433。
+# calamine 拆到 excel-import（2026-09-05）：embedded 核心 SQL 不需要 Excel 导入。
+datafusion-integration = ["dep:datafusion", "dep:reqwest"]
+# Excel 导入（Calamine error 变体承载）；root sql-full 转发
+excel-import = ["dep:calamine"]
 
 [dependencies]
 thiserror = "2"

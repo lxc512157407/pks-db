@@ -62,6 +62,9 @@ pub mod diskann;
 pub use pks_storage::field_index;
 pub use pks_storage::filter_optimizer;
 pub use pks_bitcask::gc_worker;
+/// GPU 加速门面（2026-09-05 pks-gpu 改 optional，随 gpu feature 门控；
+/// bench bin（bench_gpu_vector/bench_binary）均要求 gpu feature）
+#[cfg(feature = "gpu")]
 pub mod gpu;
 #[cfg(feature = "graph")]
 pub mod graph_rag;

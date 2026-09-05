@@ -1025,9 +1025,27 @@ where
             let seq = p.trim_start_matches("/api/sessions/");
             admin::sessions::handle_delete_session(seq, crate::mcp::http_security::admin_gate(&req))
         }
-        // GPU 加速
-        ("GET", "/api/gpu") => admin::gpu::handle_gpu_info(),
-        ("PUT", "/api/gpu/thresholds") => admin::gpu::handle_set_thresholds(req).await,
+        // GPU 加速（gpu feature 关闭时 404，与 crypto-gm 同款模式）
+        ("GET", "/api/gpu") => {
+            #[cfg(feature = "gpu")]
+            {
+                admin::gpu::handle_gpu_info()
+            }
+            #[cfg(not(feature = "gpu"))]
+            {
+                Ok(not_found_response())
+            }
+        }
+        ("PUT", "/api/gpu/thresholds") => {
+            #[cfg(feature = "gpu")]
+            {
+                admin::gpu::handle_set_thresholds(req).await
+            }
+            #[cfg(not(feature = "gpu"))]
+            {
+                Ok(not_found_response())
+            }
+        }
         // 国密
         ("GET", "/api/crypto") => {
             #[cfg(feature = "crypto-gm")]

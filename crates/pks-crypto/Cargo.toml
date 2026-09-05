@@ -15,11 +15,13 @@ description = "PKS-DB cryptography domain (SM2/SM3/SM4/SM9, GM features)"
 
 [features]
 default = []
-# 与根包 crypto-gm feature 1:1 转发（SM 系模块门控；rng 无门控常编）
-crypto-gm = []
+# 与根包 crypto-gm feature 1:1 转发（SM 系模块门控；rng 无门控常编）；
+# sm_api_gpu.rs 的 types::{Sm2MulResult, Sm9MulResult} 在 crypto-gm 门下引用 pks_gpu
+crypto-gm = ["dep:pks-gpu"]
 # GPU 阈值检测/批量计算 GPU 分支（sm3/hash.rs 等的 cfg(feature="gpu") 块；
-# 经根包 gpu feature 转发拉起 ash 面）
-gpu = ["pks-gpu/gpu"]
+# 经根包 gpu feature 转发拉起 ash 面）——pks_gpu 源码仅在 gpu/crypto-gm cfg 下被引用，
+# 2026-09-05 核验后改 optional（embedded 裁剪形态不编）
+gpu = ["dep:pks-gpu", "pks-gpu/gpu"]
 # ---- 以下 6 个 feature 门控点随域迁入，根包同名 feature 纯转发 ----
 # bench 专用代码面（montgomery cios_bench 等）
 manual-bench = []
@@ -36,7 +38,8 @@ sm2-pki = ["dep:der", "dep:pem"]
 
 [dependencies]
 pks-common = { path = "../pks-common" }
-pks-gpu = { path = "../pks-gpu" }
+# GPU 计算面（pks_gpu::gpu 引用点全部在 cfg(feature = "gpu") 或 crypto-gm 门控下）
+pks-gpu = { path = "../pks-gpu", optional = true }
 # 规格与根包逐字一致（zeroize 带 zeroize_derive）
 zeroize = { version = "1", features = ["zeroize_derive"] }
 subtle = "2"

@@ -135,12 +135,19 @@ required-features = ["pg-wire"]
 
 [features]
 # 五形态定义：正向组合，不依赖 default
-# embedded = 嵌入式 AI 原生（含 DataFusion SQL 引擎 + sql-full 测试）
-embedded = ["vector-search", "fulltext", "ai-native", "graph", "sql-full"]
-# 形态叠加示例：embedded + http-server = 单机服务端；embedded + distributed = 分布式集群
-default = ["gpu", "distributed", "crypto-gm", "vector-search", "fulltext", "graph", "ai-native", "learned-index", "spatial", "approx-query", "mat-view"]
+# embedded = 嵌入式 AI 原生（含 DataFusion SQL 引擎 + sql-core 测试）
+# sql-core = 核心 SQL（CSV/Parquet/JSON 读取），不含 Excel/Parquet 写出
+# sql-full = 完整 SQL（sql-core + Excel 导入/Parquet 写出 + 外挂数据源）
+# 2026-09-05：embedded 只带 sql-core，激进裁剪；C/S 形态用 sql-full
+embedded = ["vector-search", "fulltext", "ai-native", "graph", "sql-core"]
+sql-core = ["datafusion-integration"]
+# sql-full = sql-core + Excel 导入/导出（pks-datafusion + pks-mcp + pks-common 三处承载）。
+# Parquet 写出由 datafusion-integration 的 dep:parquet 覆盖，外挂数据源单独走 external-tables。
+sql-full = ["sql-core", "sql-compat", "pks-datafusion/excel-import", "pks-common/excel-import", "pks-mcp/excel-export"]
+# default = C/S 形态全功能（含 sql-full，dashboard 导出需要）
+default = ["gpu", "distributed", "crypto-gm", "vector-search", "fulltext", "graph", "ai-native", "learned-index", "spatial", "approx-query", "mat-view", "sql-full"]
 http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util", "pks-mcp/http-server"]
-gpu = ["pks-gpu/gpu", "pks-crypto/gpu", "pks-vector/gpu", "pks-executor/gpu", "pks-mcp/gpu"]
+gpu = ["dep:pks-gpu", "pks-gpu/gpu", "pks-crypto/gpu", "pks-vector/gpu", "pks-executor/gpu", "pks-mcp/gpu", "pks-bitcask/gpu", "pks-fulltext/gpu", "pks-storage/gpu"]
 manual-bench = ["pks-crypto/manual-bench"]
 # TPC-H bench 的 DuckDB 外部对照模式（TPCH_DUCKDB=1）——bundled C++ 编译较重，
 # 独立 feature 按需启用：cargo bench --features "manual-bench sql-full duckdb-bench"
@@ -174,7 +181,7 @@ datafusion-integration = ["dep:datafusion", "dep:async-trait", "dep:parquet", "d
 # 等上游 0.14 后回接进 datafusion-integration。
 external-tables = ["datafusion-integration", "dep:datafusion-table-providers", "pks-datafusion/external-tables", "dep:secrecy"]
 # SQL 全栈便捷开关：sql_compat 解析转译（简单→DSQP）+ datafusion 兜底（复杂→DataFusion）。
-sql-full = ["sql-compat", "datafusion-integration"]
+# sql-full 定义已上移至 sql-core 旁（line ~141），此处仅注释保留。
 # Plan 14 §S14.7：信创合规增强门禁。插件 crate 独立构建，主 crate 提供 feature 门禁入口。
 sec-xinchuang = []
 # Plan 24 P0：MCP 协议引擎 rmcp 3.x 替换（默认不开，spike 验证后打 default）。
@@ -263,10 +270,10 @@ pks-common = { path = "crates/pks-common" }
 pks-hooks = { path = "crates/pks-hooks" }
 pks-plugin-core = { path = "crates/pks-plugin-core" }
 pks-obs = { path = "crates/pks-obs" }
-# Plan34 S2-1：GPU 域。非 optional——历史语义是 storage::gpu 模块无条件编译
-#（crypto 侧 9 处阈值/检测引用不 cfg 门控，gpu feature 关闭时 is_gpu_available()
-# 返回 false）；ash 仅经 gpu = ["pks-gpu/gpu"] 在 feature 开启时进入。
-pks-gpu = { path = "crates/pks-gpu" }
+# Plan34 S2-1：GPU 域。2026-09-05 改 optional——embedded 裁剪形态不编 GPU 面
+#（阈值/检测引用全链 feature 化后 gpu feature 关闭时不再链接 pks-gpu；
+# ash 仍仅经 gpu = ["pks-gpu/gpu"] 在 feature 开启时进入）
+pks-gpu = { path = "crates/pks-gpu", optional = true }
 # Plan34 S2-2：国密域。非 optional——rng（session/选举消费）无 crypto-gm 门控常编
 pks-crypto = { path = "crates/pks-crypto" }
 # Plan34 S4-1：身份认证与授权域。非 optional（RBAC/Principal 是执行链常编面）
@@ -297,9 +304,15 @@ pks-distributed = { path = "crates/pks-distributed", optional = true }
 pks-config = { path = "crates/pks-config" }
 pks-engine = { path = "crates/pks-engine" }
 pks-sql-compat = { path = "crates/pks-sql-compat", optional = true }
-pks-datafusion = { path = "crates/pks-datafusion", optional = true }
+# default-features=false（2026-09-05）：阻断 pks-datafusion default（=datafusion-integration+excel-import）
+# 传入 embedded；能力由 root feature 显式转发（datafusion-integration / excel-import）。
+# crypto-gm 转发路径的编译兜底已补在 pks-datafusion 侧（其 crypto-gm feature 含 datafusion-integration）
+pks-datafusion = { path = "crates/pks-datafusion", optional = true, default-features = false }
 pks-pgwire = { path = "crates/pks-pgwire", optional = true }
-pks-mcp = { path = "crates/pks-mcp" }
+# default-features=false（2026-09-05）：pks-mcp default 含 http-server/distributed/
+# crypto-gm/vector-search/fulltext，曾被根包 default-features 传递拉进 embedded 裁剪
+# 形态（体积泄漏根因）；所需能力由根包同名 feature 显式转发
+pks-mcp = { path = "crates/pks-mcp", default-features = false }
 # Plan34 S4-批C：执行器域（cache/audit/secondary_index 随行）。非 optional——
 # engine/cli/mcp 装配面常编消费。
 pks-executor = { path = "crates/pks-executor" }
@@ -327,10 +340,9 @@ object_store = { version = "0.11", optional = true }
 bytes = { version = "1", optional = true }
 # Unicode NFC 规范化（字段安全绕过防护：NFC/NFD 组合字符攻击）
 unicode-normalization = "0.1"
-# Excel 读取（.xlsx/.xls/.ods）
-calamine = "0.26"
-# Excel 写出（.xlsx）
-rust_xlsxwriter = "0.79"
+# Excel 读写（calamine/rust_xlsxwriter）不在 root 直接依赖：root src/tests/benches 零引用，
+# 实际承载在 pks-datafusion（file_reader，excel-import feature）与 pks-mcp（dashboard 迁移链路），
+# 随 datafusion-integration/sql-full feature 拉起。
 # CSV 读写
 csv = "1"
 # 指纹/哈希

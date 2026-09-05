@@ -25,6 +25,8 @@ pub mod config_snapshot;
 pub mod crypto;
 #[cfg(feature = "datafusion-integration")]
 pub mod export;
+/// GPU 状态与阈值（2026-09-05 pks-gpu 改 optional，随 gpu feature 门控）
+#[cfg(feature = "gpu")]
 pub mod gpu;
 /// hook 挂载只读视图（plan26 3.8）：GET /api/hooks。
 pub mod hooks;

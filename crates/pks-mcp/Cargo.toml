@@ -19,10 +19,10 @@ pks-obs = { path = "../pks-obs" }
 pks-vector = { path = "../pks-vector", optional = true }
 pks-fulltext = { path = "../pks-fulltext", optional = true }
 pks-sql-compat = { path = "../pks-sql-compat", optional = true }
-pks-datafusion = { path = "../pks-datafusion", optional = true }
+pks-datafusion = { path = "../pks-datafusion", optional = true, default-features = false }
 pks-distributed = { path = "../pks-distributed", optional = true }
 pks-config = { path = "../pks-config" }
-pks-gpu = { path = "../pks-gpu" }
+pks-gpu = { path = "../pks-gpu", optional = true }
 
 hyper = { version = "1", features = ["server", "http1", "http2"], optional = true }
 hyper-util = { version = "0.1", features = ["tokio"], optional = true }
@@ -33,7 +33,7 @@ subtle = "2"
 hex = "0.4"
 chrono = "0.4"
 simd-json = "0.14"
-rust_xlsxwriter = "0.79"
+rust_xlsxwriter = { version = "0.79", optional = true }
 parquet = { version = "59", optional = true, default-features = false, features = ["arrow"] }
 dashmap = "7.0.0-rc2"
 futures = { version = "0.3", optional = true }
@@ -58,11 +58,16 @@ default = ["http-server", "distributed", "crypto-gm", "vector-search", "fulltext
 http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]
 mcp-sdk = ["dep:rmcp", "dep:tower-service"]
 # 与根包 gpu 同名转发：admin/gpu.rs feature_enabled 编译标志（plan34 拆分漏转发——20260825 审计 🔴-1d）
-gpu = []
+# 2026-09-05 pks-gpu 改 optional（引用点全在 gpu 门控下）
+gpu = ["dep:pks-gpu", "pks-gpu/gpu"]
 # Plan 24 P0b 转发：JWT Bearer 校验分支（http_security authenticate_oauth 调
 # pks-engine JwtAuthHook 插件）。实现本体在 pks-auth/auth-oauth。
 auth-oauth = ["pks-auth/auth-oauth", "pks-engine/auth-oauth"]
 sql-compat = ["dep:sqlparser", "dep:pks-sql-compat", "pks-sql-compat/sql-compat"]
+# Excel 导出（.xlsx）—— dashboard 数据迁移导出场景；embedded 核心 SQL 不需要。
+# 不挂 datafusion-integration：root datafusion-integration 是 sql-core（embedded 基础形态），
+# excel-export 只由 root sql-full 显式转发（C/S 形态 default 含 sql-full）。
+excel-export = ["dep:rust_xlsxwriter"]
 datafusion-integration = ["dep:datafusion", "dep:futures", "dep:parquet", "sql-compat", "pks-datafusion/datafusion-integration", "pks-datafusion/sql-compat", "pks-common/datafusion-integration"]
 crypto-gm = ["pks-crypto/crypto-gm", "pks-auth/crypto-gm", "pks-storage/crypto-gm", "pks-distributed/crypto-gm", "pks-executor/crypto-gm", "pks-engine/crypto-gm"]
 distributed = ["dep:pks-distributed", "pks-distributed/distributed", "pks-engine/distributed", "pks-executor/distributed"]

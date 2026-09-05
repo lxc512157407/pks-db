@@ -10,7 +10,7 @@ fail = { version = "0.5", optional = true }
 pks-common = { path = "../pks-common" }
 pks-bitcask = { path = "../pks-bitcask" }
 pks-plugin-core = { path = "../pks-plugin-core" }
-pks-gpu = { path = "../pks-gpu" }
+pks-gpu = { path = "../pks-gpu" }  # 暂非 optional：FilterOp/FilterValue 类型契约在此 crate，待下沉 pks-common 后可改 optional
 pks-protocol = { path = "../pks-protocol" }
 object_store = { package = "object_store", version = "0.11", optional = true }
 # object-store 面的 async 运行时（block_on 拉取冷层块）
@@ -59,6 +59,8 @@ approx-query = ["dep:pks-approx"]
 loom = []
 crypto-gm = ["dep:pks-crypto", "pks-crypto/crypto-gm", "pks-bitcask/crypto-gm"]
 object-store = ["dep:object_store", "dep:tokio", "dep:futures", "object_store/aws", "object_store/gcp", "object_store/azure"]
+# GPU 列存过滤加速（GpuExecutorRouter 路由，引用点全在 cfg(feature="gpu") 门下）
+gpu = ["pks-gpu/gpu"]
 
 # plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
 [lints]
