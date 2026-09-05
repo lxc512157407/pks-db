@@ -669,6 +669,14 @@ name = "tpcc_lite_bench"
 harness = false
 required-features = ["manual-bench", "datafusion-integration"]
 
+# YCSB-core 精简变体（plan41 差距 6/#23 第二形态）：A/B/C/F 四 workload，
+# F=事务 RMW 守恒律探针（与 occ_lost_update_repro 同族）。跑法：
+#   cargo bench --features manual-bench,datafusion-integration --bench ycsb_lite_bench -- --workload f --threads 4
+[[bench]]
+name = "ycsb_lite_bench"
+harness = false
+required-features = ["manual-bench", "datafusion-integration"]
+
 # ── examples 显式注册（2026-08-20 构建瘦身，autoexamples=false）────────────
 # 门控规则：密码学→crypto-gm；全文检索→fulltext；重型基准→manual-bench；
 # 轻量通用不门控（test_knowledge_store 被 scripts/run-test-window.ps1 按名引用，必须保持默认可构建）。

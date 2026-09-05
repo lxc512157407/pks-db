@@ -85,13 +85,13 @@
     },
     {
       "name": "light_benches",
-      "_comment": "Light benches。发射前修复 2026-08-28：全 bench 补 manual-bench（required-features 门，缺了必拒）；dispatch_performance_bench / bench_03_ai 目标不存在，替换为 dsqp_benchmark / datafusion_benchmark",
+      "_comment": "Light benches。发射前修复 2026-08-28：全 bench 补 manual-bench（required-features 门，缺了必拒）；dispatch_performance_bench / bench_03_ai 目标不存在，替换为 dsqp_benchmark / datafusion_benchmark。FIX 2026-09-06：testhub 常驻 pks-db.exe（09-04 12:39 起，PID 31752）锁共享 D: target 的 bin，fuzz 组 LTO 钉子持续整夜引发全量 bin 重链 → os error 5 → 101（实跑抓证 failed to remove pks-db.exe）；改用 tpch 同款 CARGO_TARGET_DIR=F:/pks-cov-target 隔离（首次跑一次性建缓存，F 盘充裕）",
       "tasks": [
-        { "label": "bench_vector_hnsw",   "command": "cargo bench --features manual-bench --bench vector_hnsw_bench" },
-        { "label": "bench_pax",           "command": "cargo bench --features manual-bench --bench pax_benchmark" },
-        { "label": "bench_columnar_perf", "command": "cargo bench --features manual-bench --bench columnar_perf_benchmark" },
-        { "label": "bench_dsqp",          "command": "cargo bench --features manual-bench --bench dsqp_benchmark" },
-        { "label": "bench_datafusion",    "command": "cargo bench --features manual-bench,sql-full --bench datafusion_benchmark" }
+        { "label": "bench_vector_hnsw",   "command": "$env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench --bench vector_hnsw_bench; Remove-Item Env:CARGO_TARGET_DIR" },
+        { "label": "bench_pax",           "command": "$env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench --bench pax_benchmark; Remove-Item Env:CARGO_TARGET_DIR" },
+        { "label": "bench_columnar_perf", "command": "$env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench --bench columnar_perf_benchmark; Remove-Item Env:CARGO_TARGET_DIR" },
+        { "label": "bench_dsqp",          "command": "$env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench --bench dsqp_benchmark; Remove-Item Env:CARGO_TARGET_DIR" },
+        { "label": "bench_datafusion",    "command": "$env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench,sql-full --bench datafusion_benchmark; Remove-Item Env:CARGO_TARGET_DIR" }
       ]
     },
     {
@@ -111,25 +111,26 @@
     },
     {
       "name": "heavy_benches",
-      "_comment": "Heavy benches, memory gate 30GB。发射前修复 2026-08-28：comprehensive_benchmark / million_row_benchmark 目标不存在（历史改名遗留），只保留 full_benchmark。2026-09-05 增 tpcc_lite（plan41 W2-6 OLTP 基准：守恒律违例=非零退出，failures 台账接得住）",
+      "_comment": "Heavy benches, memory gate 30GB。发射前修复 2026-08-28：comprehensive_benchmark / million_row_benchmark 目标不存在（历史改名遗留），只保留 full_benchmark。2026-09-05 增 tpcc_lite（plan41 W2-6 OLTP 基准：守恒律违例=非零退出，failures 台账接得住）。FIX 2026-09-06：同 light_benches，CARGO_TARGET_DIR 隔离 testhub 锁 pks-db.exe 的 os error 5",
       "gate": {
         "min_free_gb": 30,
         "mem_skip_message": "mem {free_gb} GB under 30GB, skip heavy benches"
       },
       "tasks": [
-        { "label": "bench_full", "command": "cargo bench --features manual-bench --bench full_benchmark" },
-        { "label": "tpcc_lite", "command": "cargo bench --features manual-bench --bench tpcc_lite_bench -- --threads 4 --txns 5000", "report": { "kind": "census" } }
+        { "label": "bench_full", "command": "$env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench --bench full_benchmark; Remove-Item Env:CARGO_TARGET_DIR" },
+        { "label": "tpcc_lite", "command": "$env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench --bench tpcc_lite_bench -- --threads 4 --txns 5000; Remove-Item Env:CARGO_TARGET_DIR", "report": { "kind": "census" } },
+        { "label": "ycsb_lite_f", "command": "$env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench,datafusion-integration --bench ycsb_lite_bench -- --workload f --ops 3000 --threads 4; Remove-Item Env:CARGO_TARGET_DIR", "report": { "kind": "census" } }
       ]
     },
     {
       "name": "llm_sql_gen_poc",
-      "_comment": "LLM SQL 生成 POC（plan41 P6，2026-09-04 接线）：required-features = manual-bench,llm-poc,sql-full。Key 走环境变量 STEPFUN_API_KEY（缺省时 harness 自动回退模拟 POC，不炸夜巡）；默认复用语料（LLM_REUSE_CORPUS=1）。",
+      "_comment": "LLM SQL 生成 POC（plan41 P6，2026-09-04 接线）：required-features = manual-bench,llm-poc,sql-full。Key 走环境变量 STEPFUN_API_KEY（缺省时 harness 自动回退模拟 POC，不炸夜巡）；默认复用语料（LLM_REUSE_CORPUS=1）。FIX 2026-09-06：同 light_benches，CARGO_TARGET_DIR 隔离 testhub 锁 pks-db.exe 的 os error 5（harness 产物路径 target/llm-sql-gen/ 是 cwd 相对路径，不随 target dir 变，report 钩子不受影响）",
       "gate": {
         "min_minutes_left": 30,
         "time_skip_message": "llm_sql_gen_poc skipped, less than 30 min left"
       },
       "tasks": [
-        { "label": "llm_sql_gen_poc", "command": "cargo bench --features manual-bench,llm-poc,sql-full --bench llm_sql_gen_poc -- --nocapture", "report": { "kind": "census", "artifact": "target/llm-sql-gen/execution_report.json" } }
+        { "label": "llm_sql_gen_poc", "command": "$env:CARGO_TARGET_DIR='F:/pks-cov-target'; cargo bench --features manual-bench,llm-poc,sql-full --bench llm_sql_gen_poc -- --nocapture; Remove-Item Env:CARGO_TARGET_DIR", "report": { "kind": "census", "artifact": "target/llm-sql-gen/execution_report.json" } }
       ]
     },
     {
