@@ -1,47 +1,9 @@
-//! Raft 日志持久化（完整 WalEntry 版）
-//!
-//! 遵循 [plans/分布式.md §3.3](file:///f:/datachain/pks-db/plans/分布式.md)：
-//! > Raft Log = WAL。统一日志流，避免 Raft Log + GroupCommitWal 双写。
-//!
-//! ## 设计理念
-//!
-//! **单节点是分布式的特例**。无论 1 节点还是 N 节点，都走 Raft 日志：
-//! - 单节点：Leader 写 raft_log.dat → fsync → 直接 commit（无网络复制）
-//! - 多节点：Leader 写 raft_log.dat → fsync → 复制到 Followers → majority ACK → commit
-//!
-//! 这样从 1 节点扩展到 N 节点时，WAL 机制完全不变。
-//!
-//! ## 存储格式
-//!
-//! ### raft_log.dat（完整 Raft 日志）
-//!
-//! ```text
-//! 每条记录：
-//!   [index: u64 LE] [term: u64 LE] [entry_len: u32 LE] [WalEntry 序列化数据]
-//! ```
-//!
-//! WalEntry 序列化格式：
-//! ```text
-//!   [lsn: u64] [txn_id: u64] [prev_lsn: u64] [op_type: u8]
-//!   [table_len: u32] [table: utf8] [key: i64]
-//!   [data_len: u32] [data: bytes] [checksum: u32]
-//! ```
-//!
-//! ### raft_state.dat（Raft 状态）
-//!
-//! ```text
-//!   [current_term: u64 LE] [voted_for: u64 LE] = 16 字节
-//! ```
-//!
-//! ## 后台 fsync 线程
-//!
-//! 参考 GroupCommitWal 的设计：
-//! - 业务线程：序列化 → 写 BufWriter → 发送到 channel（立即返回）
-//! - 后台线程：攒批 → fsync → 通知业务线程
-//!
-//! AckLevel::Majority 时同步等待 fsync 完成；
-//! AckLevel::LeaderOnly 时可不等待（后台异步 fsync）。
-
+use super::{
+    FSYNC_CHANNEL_CAPACITY, FsyncRequest, RAFT_LOG_SYNC_TIMEOUT, RaftLogConfig, RaftLogStore,
+};
+use crate::distributed::types::RaftLogEntry;
+use crate::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
+use crossbeam_channel::bounded;
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Read, Write};
@@ -50,123 +12,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
-
-use crossbeam_channel::{Sender, bounded};
-
-use super::types::{NodeId, RaftLogEntry};
-use crate::storage::wal::{TxnId, WalEntry, WalLsn, WalOpType};
-
-/// WAL 同步写入超时（30s）
-const RAFT_LOG_SYNC_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// 后台 fsync 攒批通道容量
-const FSYNC_CHANNEL_CAPACITY: usize = 10000;
-
-/// fsync 请求
-struct FsyncRequest {
-    /// 本次 fsync 覆盖的最后一条 entry 的 index
-    last_index: u64,
-    /// 完成通知（None = 异步 fsync，不需要通知）
-    done_tx: Option<std::sync::mpsc::Sender<io::Result<()>>>,
-}
-
-/// Raft 日志存储配置（可热更新，便于 dashboard 调优）
-#[derive(Debug, Clone)]
-pub struct RaftLogConfig {
-    /// 最大攒批数（达到此数量立即触发 fsync）
-    pub max_batch_size: usize,
-    /// 最大攒批等待时间（超过此时间强制 fsync）
-    pub max_batch_wait: Duration,
-    /// 攒批 fsync 字节阈值（对齐 eMMC 擦除块，默认 4KB）
-    pub flush_bytes_threshold: usize,
-    /// BufWriter 容量
-    pub buffer_capacity: usize,
-}
-
-impl Default for RaftLogConfig {
-    fn default() -> Self {
-        Self {
-            max_batch_size: 64,
-            max_batch_wait: Duration::from_millis(1),
-            // 4KB 对齐 eMMC 擦除块，避免 Read-Modify-Write 放大写放大
-            flush_bytes_threshold: 4096,
-            buffer_capacity: 64 * 1024,
-        }
-    }
-}
-
-impl RaftLogConfig {
-    /// 高吞吐配置（适合批量导入场景）
-    pub fn high_throughput() -> Self {
-        Self {
-            max_batch_size: 256,
-            max_batch_wait: Duration::from_millis(2),
-            flush_bytes_threshold: 16 * 1024,
-            buffer_capacity: 256 * 1024,
-        }
-    }
-
-    /// 低延迟配置（适合 OLTP 强一致场景）
-    pub fn low_latency() -> Self {
-        Self {
-            max_batch_size: 1,
-            max_batch_wait: Duration::from_micros(100),
-            flush_bytes_threshold: 0, // 不按字节触发
-            buffer_capacity: 4 * 1024,
-        }
-    }
-
-    /// eMMC 嵌入式优化（4KB 对齐 + 短超时）
-    pub fn embedded_emmc() -> Self {
-        Self {
-            max_batch_size: 128,
-            max_batch_wait: Duration::from_millis(100),
-            flush_bytes_threshold: 4096,
-            buffer_capacity: 16 * 1024,
-        }
-    }
-}
-
-/// Raft 日志持久化存储
-///
-/// 存储完整的 RaftLogEntry（含 WalEntry 全部字段），
-/// 支持后台 fsync 线程攒批刷盘。
-pub struct RaftLogStore {
-    /// 日志文件（BufWriter 缓冲写入）
-    file: BufWriter<File>,
-    /// 日志文件路径
-    path: PathBuf,
-    /// 日志目录（用于持久化 raft_snapshot_meta.dat）
-    dir: PathBuf,
-    /// 下一条要写入的 index
-    next_index: u64,
-    /// 最大攒批数（达到此数量立即驱动 fsync 线程）
-    max_batch_size: usize,
-    /// 最大攒批等待时间（超过此时间强制 fsync）
-    max_batch_wait: Duration,
-    /// 攒批 fsync 字节阈值（对齐 eMMC 擦除块，默认 4KB）
-    flush_bytes_threshold: usize,
-
-    // ─── 后台 fsync 线程 ───
-    /// fsync 请求通道
-    fsync_tx: Sender<FsyncRequest>,
-    /// 后台线程句柄
-    handle: Option<thread::JoinHandle<()>>,
-    /// 关闭标志
-    shutdown: Arc<AtomicBool>,
-    /// 已 fsync 到的最后一个 index（原子读取）
-    synced_index: Arc<AtomicU64>,
-    /// 🟠-3: index → term 映射（持久化 index 的 term 记录）。
-    /// Follower 的 handle_append_entries 用此映射做 prevLogTerm 一致性检查，
-    /// 防止日志分叉（不同 term 的冲突条目被错误接受）。
-    term_for_index: parking_lot::Mutex<HashMap<u64, u64>>,
-    /// P1-2: 快照包含的最后一条日志 index（此 index 及之前的日志已被截断）。
-    /// term_for_index(i) 在 i <= last_included_index 时返回 last_included_term。
-    /// 0 = 无快照。
-    last_included_index: AtomicU64,
-    /// P1-2: last_included_index 对应的 term。
-    last_included_term: AtomicU64,
-}
 
 impl RaftLogStore {
     /// 打开或创建日志文件，并启动后台 fsync 线程（使用默认配置）
@@ -178,13 +23,16 @@ impl RaftLogStore {
     ///
     /// shard_id=0 用 `raft_log.dat`（兼容单 group 模式）；
     /// shard_id>0 用 `raft_log_{shard_id}.dat`。
-    pub fn open_for_shard(dir: &Path, shard_id: super::shard_router::ShardId) -> io::Result<Self> {
+    pub fn open_for_shard(
+        dir: &Path,
+        shard_id: crate::distributed::shard_router::ShardId,
+    ) -> io::Result<Self> {
         Self::open_for_shard_with_config(dir, shard_id, RaftLogConfig::default())
     }
 
     pub fn open_for_shard_with_config(
         dir: &Path,
-        shard_id: super::shard_router::ShardId,
+        shard_id: crate::distributed::shard_router::ShardId,
         config: RaftLogConfig,
     ) -> io::Result<Self> {
         std::fs::create_dir_all(dir)?;
@@ -360,7 +208,10 @@ impl RaftLogStore {
         // 不得 panic 或静默吞（组提交调用方据此决定重试/报错）。
         #[cfg(feature = "failpoints")]
         fail::fail_point!("raft_log_append", |_| {
-            Err(io::Error::new(io::ErrorKind::Other, "injected raft_log_append failure"))
+            Err(io::Error::new(
+                io::ErrorKind::Other,
+                "injected raft_log_append failure",
+            ))
         });
 
         // 1. 序列化并写入 BufWriter
@@ -431,7 +282,10 @@ impl RaftLogStore {
     pub fn sync(&mut self) -> io::Result<()> {
         #[cfg(feature = "failpoints")]
         fail::fail_point!("raft_log_sync", |_| {
-            Err(io::Error::new(io::ErrorKind::Other, "injected raft_log_sync failure"))
+            Err(io::Error::new(
+                io::ErrorKind::Other,
+                "injected raft_log_sync failure",
+            ))
         });
         self.file.flush()?;
         let (done_tx, done_rx) = std::sync::mpsc::channel();
@@ -524,7 +378,7 @@ impl RaftLogStore {
     }
 
     /// 序列化 WalEntry
-    fn encode_wal_entry(buf: &mut Vec<u8>, entry: &WalEntry) {
+    pub(super) fn encode_wal_entry(buf: &mut Vec<u8>, entry: &WalEntry) {
         buf.extend_from_slice(&entry.lsn.0.to_le_bytes());
         buf.extend_from_slice(&entry.txn_id.0.to_le_bytes());
         buf.extend_from_slice(&entry.prev_lsn.0.to_le_bytes());
@@ -541,7 +395,7 @@ impl RaftLogStore {
     }
 
     /// 反序列化一条 WalEntry
-    fn decode_wal_entry(data: &[u8]) -> Option<(WalEntry, usize)> {
+    pub(super) fn decode_wal_entry(data: &[u8]) -> Option<(WalEntry, usize)> {
         if data.len() < 8 + 8 + 8 + 1 + 4 + 8 + 4 + 4 {
             return None;
         }
@@ -781,272 +635,5 @@ impl Drop for RaftLogStore {
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
-    }
-}
-
-// ────────────────────────────────────────────────────────────────────────────────
-// Raft 状态持久化（不变）
-// ────────────────────────────────────────────────────────────────────────────────
-
-/// Raft 状态持久化
-///
-/// 存储 `(current_term, voted_for)`。
-pub struct RaftStateStore {
-    path: PathBuf,
-}
-
-impl RaftStateStore {
-    /// 打开或创建状态文件
-    pub fn open(dir: &Path) -> io::Result<Self> {
-        std::fs::create_dir_all(dir)?;
-        let path = dir.join("raft_state.dat");
-        Ok(Self { path })
-    }
-
-    /// 打开指定 shard 的状态文件（Multi-Raft：每个 shard 独立任期/投票记录）。
-    ///
-    /// shard_id=0 用 `raft_state.dat`；shard_id>0 用 `raft_state_{shard_id}.dat`。
-    pub fn open_for_shard(dir: &Path, shard_id: super::shard_router::ShardId) -> io::Result<Self> {
-        std::fs::create_dir_all(dir)?;
-        let fname = if shard_id.0 == 0 {
-            "raft_state.dat".to_string()
-        } else {
-            format!("raft_state_{}.dat", shard_id.0)
-        };
-        Ok(Self {
-            path: dir.join(fname),
-        })
-    }
-
-    /// 持久化状态
-    ///
-    /// 格式：[current_term: u64 LE] [voted_for: u64 LE] = 16 字节
-    pub fn save(&self, current_term: u64, voted_for: Option<NodeId>) -> io::Result<()> {
-        let mut buf = [0u8; 16];
-        buf[0..8].copy_from_slice(&current_term.to_le_bytes());
-        let voted_id = voted_for.map(|v| v.0).unwrap_or(0);
-        buf[8..16].copy_from_slice(&voted_id.to_le_bytes());
-
-        let mut file = File::create(&self.path)?;
-        file.write_all(&buf)?;
-        file.sync_all()?;
-        Ok(())
-    }
-
-    /// 读取持久化状态
-    pub fn load(&self) -> io::Result<(u64, Option<NodeId>)> {
-        if !self.path.exists() {
-            return Ok((0, None));
-        }
-
-        let mut file = File::open(&self.path)?;
-        let mut buf = [0u8; 16];
-        match file.read_exact(&mut buf) {
-            Ok(()) => {
-                let term = u64::from_le_bytes([
-                    buf[0], buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7],
-                ]);
-                let voted_id = u64::from_le_bytes([
-                    buf[8], buf[9], buf[10], buf[11], buf[12], buf[13], buf[14], buf[15],
-                ]);
-                let voted_for = if voted_id == 0 {
-                    None
-                } else {
-                    Some(NodeId(voted_id))
-                };
-                Ok((term, voted_for))
-            }
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok((0, None)),
-            Err(e) => Err(e),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::storage::wal::{TxnId, WalLsn, WalOpType};
-    use tempfile::TempDir;
-
-    fn make_test_entry(index: u64, term: u64, table: &str, key: i64) -> RaftLogEntry {
-        let wal_entry = WalEntry::new(
-            WalLsn(index), // lsn
-            TxnId(0),      // txn_id
-            WalLsn(0),     // prev_lsn
-            WalOpType::Insert,
-            table.to_string(),
-            key,
-            vec![1, 2, 3, 4], // data
-        );
-        RaftLogEntry {
-            term,
-            index,
-            wal_entry,
-            membership: None,
-        }
-    }
-
-    #[test]
-    fn log_store_append_and_recover_index() {
-        let dir = TempDir::new().unwrap();
-        let mut store = RaftLogStore::open(dir.path()).unwrap();
-        assert_eq!(store.next_index(), 1);
-
-        let entries = vec![
-            make_test_entry(1, 1, "users", 100),
-            make_test_entry(2, 1, "users", 101),
-            make_test_entry(3, 2, "orders", 200),
-        ];
-        store.append_entries(&entries, true).unwrap(); // wait_fsync = true
-        drop(store);
-
-        // 重新打开，验证 next_index 恢复
-        let store2 = RaftLogStore::open(dir.path()).unwrap();
-        assert_eq!(store2.next_index(), 4);
-    }
-
-    #[test]
-    fn log_store_recover_complete_entries() {
-        let dir = TempDir::new().unwrap();
-        let mut store = RaftLogStore::open(dir.path()).unwrap();
-
-        let entries = vec![
-            make_test_entry(1, 1, "users", 100),
-            make_test_entry(2, 1, "orders", 200),
-        ];
-        store.append_entries(&entries, true).unwrap();
-        drop(store);
-
-        // 重新打开，验证完整数据恢复
-        let store2 = RaftLogStore::open(dir.path()).unwrap();
-        let recovered = store2.recover_all_entries().unwrap();
-
-        assert_eq!(recovered.len(), 2);
-        assert_eq!(recovered[0].index, 1);
-        assert_eq!(recovered[0].term, 1);
-        assert_eq!(recovered[0].wal_entry.table, "users");
-        assert_eq!(recovered[0].wal_entry.key, 100);
-        assert_eq!(recovered[0].wal_entry.data, vec![1, 2, 3, 4]);
-        assert!(recovered[0].wal_entry.verify_checksum());
-
-        assert_eq!(recovered[1].index, 2);
-        assert_eq!(recovered[1].wal_entry.table, "orders");
-        assert_eq!(recovered[1].wal_entry.key, 200);
-    }
-
-    #[test]
-    fn log_store_empty() {
-        let dir = TempDir::new().unwrap();
-        let store = RaftLogStore::open(dir.path()).unwrap();
-        assert_eq!(store.next_index(), 1);
-    }
-
-    #[test]
-    fn log_store_truncate() {
-        let dir = TempDir::new().unwrap();
-        let mut store = RaftLogStore::open(dir.path()).unwrap();
-
-        let entries = vec![
-            make_test_entry(1, 1, "a", 1),
-            make_test_entry(2, 1, "b", 2),
-            make_test_entry(3, 2, "c", 3),
-        ];
-        store.append_entries(&entries, true).unwrap();
-
-        // 截断 index 2 及之后
-        store.truncate(2).unwrap();
-        drop(store);
-
-        let store2 = RaftLogStore::open(dir.path()).unwrap();
-        assert_eq!(store2.next_index(), 2);
-
-        let recovered = store2.recover_all_entries().unwrap();
-        assert_eq!(recovered.len(), 1);
-        assert_eq!(recovered[0].index, 1);
-        assert_eq!(recovered[0].wal_entry.table, "a");
-    }
-
-    #[test]
-    fn log_store_async_fsync() {
-        let dir = TempDir::new().unwrap();
-        let mut store = RaftLogStore::open(dir.path()).unwrap();
-
-        // 异步 fsync（不等完成）
-        let entries = vec![make_test_entry(1, 1, "async_test", 42)];
-        store.append_entries(&entries, false).unwrap(); // wait_fsync = false
-
-        // 等待后台 fsync 完成
-        std::thread::sleep(Duration::from_millis(200));
-
-        drop(store);
-
-        // 重新打开验证数据已持久化
-        let store2 = RaftLogStore::open(dir.path()).unwrap();
-        let recovered = store2.recover_all_entries().unwrap();
-        assert_eq!(recovered.len(), 1);
-        assert_eq!(recovered[0].wal_entry.table, "async_test");
-        assert_eq!(recovered[0].wal_entry.key, 42);
-    }
-
-    #[test]
-    fn log_store_synced_index_tracking() {
-        let dir = TempDir::new().unwrap();
-        let mut store = RaftLogStore::open(dir.path()).unwrap();
-
-        assert_eq!(store.synced_index(), 0);
-
-        let entries = vec![make_test_entry(5, 1, "test", 1)];
-        store.append_entries(&entries, true).unwrap(); // 同步等待
-
-        assert_eq!(store.synced_index(), 5);
-    }
-
-    #[test]
-    fn wal_entry_roundtrip_serialization() {
-        let original = WalEntry::new(
-            WalLsn(42),
-            TxnId(100),
-            WalLsn(30),
-            WalOpType::Update,
-            "test_table".to_string(),
-            -123,
-            vec![0xAA, 0xBB, 0xCC],
-        );
-
-        let mut buf = Vec::new();
-        RaftLogStore::encode_wal_entry(&mut buf, &original);
-
-        let (decoded, consumed) = RaftLogStore::decode_wal_entry(&buf).unwrap();
-        assert_eq!(consumed, buf.len());
-
-        assert_eq!(decoded.lsn, WalLsn(42));
-        assert_eq!(decoded.txn_id, TxnId(100));
-        assert_eq!(decoded.prev_lsn, WalLsn(30));
-        assert_eq!(decoded.op_type, WalOpType::Update);
-        assert_eq!(decoded.table, "test_table");
-        assert_eq!(decoded.key, -123);
-        assert_eq!(decoded.data, vec![0xAA, 0xBB, 0xCC]);
-        assert_eq!(decoded.checksum, original.checksum);
-        assert!(decoded.verify_checksum());
-    }
-
-    #[test]
-    fn state_store_save_and_load() {
-        let dir = TempDir::new().unwrap();
-        let store = RaftStateStore::open(dir.path()).unwrap();
-
-        store.save(5, Some(NodeId(42))).unwrap();
-        let (term, voted) = store.load().unwrap();
-        assert_eq!(term, 5);
-        assert_eq!(voted, Some(NodeId(42)));
-    }
-
-    #[test]
-    fn state_store_empty() {
-        let dir = TempDir::new().unwrap();
-        let store = RaftStateStore::open(dir.path()).unwrap();
-        let (term, voted) = store.load().unwrap();
-        assert_eq!(term, 0);
-        assert_eq!(voted, None);
     }
 }
