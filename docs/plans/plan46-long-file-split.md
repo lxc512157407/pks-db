@@ -215,6 +215,19 @@ executor.rs(MigrationExecutor 执行) / tests.rs(13 用例零改迁——原 sup
 路径目录化后依然成立，且自带完整显式导入，零补课)。规划/执行职责分离落成目录。
 验证：check --lib 0 错 + 测试 **13/13 绿**。
 
+## 3.12 附带清偿：tools_translate 域 30 处测试编译债（✅ 99c719af）
+
+用户点名修复 admin 测试 32 错。**先查归属**：sm9_auth_middleware.rs 脏位 =
+同事在飞（其 base64 缺依赖 ×2 留给作者，Cargo.toml 亦脏不代碰）；其余 30 错
+（tools_translate/deep/coverage/http_attack 四文件 + round05 断链）干净且数周
+无人动 → 清偿：
+- parse_select 2 参调用 ×28 补第三参 `None`（D6 升级后的旧语义兼容位，doc 明示）；
+- pks-mcp protocol 门面补 `pks_common::protocol_types::filter` + `FilterOp`
+  re-export（同事把 filter 迁去 protocol_types 后未回填门面，round05 老路径全断）；
+- shard_split 两处 unused import（含一次 sed 路径前缀错用被 `|| true` 吞掉的复盘）。
+验证：门控 check 0 错（仅剩 sm9 base64 ×2 属在飞件）；非门控 admin 测试剩余
+失败全为同事域。
+
 ## 6. 后续排队（下一夜窗口）
 
 **开工情报（2026-09-05 08:33 快照）**：
