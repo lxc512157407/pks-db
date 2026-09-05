@@ -291,3 +291,14 @@ encode_wal_entry/decode_wal_entry pub(super)（测试直调）。新坑：①Buf
 不在 std::fs；②struct 字段里的 io::/thread:: 路径依赖 mod.rs 的 use——清 imports
 时字段类型也要核；③census 子串计数把全路径引用也算进去造成假阳性（PksError 案），
 以编译器为最终事实。
+
+## 3.15 columnar_types.rs → columnar_types/ 目录（1121 行 → 5 文件，✅ 全绿）
+
+mod.rs(纯声明+pub use) / i4_buffer.rs(I4 半字节打包) / typed_column.rs(TypedColumn +
+17 fill 族 + 私有 TargetType 枚举) / conversion.rs(TargetType impl + 类型检测) /
+column_type.rs(ColumnType/Encoding/Aggregation 元数据 + compare_values/values_equal)。
+- 原私有 `enum TargetType` 保持 pub(super)（typed_column 定义、conversion impl、
+  mod.rs 不 re-export）——不为拆分扩 API。
+- `pub use crate::storage_backend::VarLenBuffer` 是原文件公共 API 的一部分，
+  拆分时随迁 mod.rs（**原顶层 pub use 行也是 API 清点对象**，第九坑补充）。
+- 验证：pks-common check 0 错 + root check 绿 + columnar_types:: 测试门 0 失败。
