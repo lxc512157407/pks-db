@@ -1,0 +1,80 @@
+{
+  "id": "llmgen_fb7d87eb79d1_order_change_flow",
+  "stratum": "A4",
+  "description": "订单修改流程",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 100,
+          "memo": "order_1"
+        }
+      ]
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 1
+      },
+      "data": {
+        "amount": 150
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 1
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "amount",
+        "value": 150
+      }
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 1,
+        "amount": 1
+      },
+      "expect": "error"
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 1
+      },
+      "meta": {
+        "why": "cancel_order"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 0
+      }
+    }
+  ]
+}

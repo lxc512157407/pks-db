@@ -211,6 +211,27 @@ def simulate_and_fix(scenario, fixes):
                 raise ValueError(f"{ctx}: 未知 verify kind {kind}")
             continue
         raise ValueError(f"{ctx}: 未知 op {op}")
+    return committed
+
+
+def synthesize_dup_error(scenario, committed, fixes):
+    """A4 规则合成：场景缺重复主键 error 步时，从最终存量行确定性合成一个。
+
+    弱模型记不住的规则由 oracle 补——机械合成比拒绝浪费整场景更可靠，
+    且 id 取自场景既有行，重复必然成立。
+    """
+    has_err = any(s.get("op") == "insert" and s.get("expect") == "error"
+                  for s in scenario.get("steps", []))
+    if has_err or not committed:
+        return False
+    victim = next(iter(committed))
+    scenario["steps"].append({
+        "op": "insert",
+        "data": {"id": victim, "amount": 1},
+        "expect": "error",
+    })
+    fixes.append(f"合成重复主键步骤（id={victim}，A4 规则）")
+    return True
 
 
 def validate_shape(scenario, require_error=False):
@@ -274,6 +295,21 @@ def _load_env_local(path=".env.local"):
             os.environ.setdefault(k.strip(), v.strip())
 
 
+REFERENCE_EXAMPLE = json.dumps({
+    "id": "demo_order_flow",
+    "description": "订单创建→改单→撤单→对账",
+    "steps": [
+        {"op": "insert", "data": [{"id": 1, "amount": 100, "memo": "o1"}, {"id": 2, "amount": 50, "memo": "o2"}]},
+        {"op": "insert", "data": {"id": 1, "amount": 1}, "expect": "error"},
+        {"op": "update", "filters": {"id": 1}, "data": {"amount": 80}},
+        {"op": "select", "filters": {"id": 1}, "verify": {"kind": "field_equals", "column": "amount", "value": 80}},
+        {"op": "delete", "filters": {"id": 2}, "meta": {"why": "cancel_order"}},
+        {"op": "select", "filters": {}, "verify": {"kind": "row_count", "equals": 1}},
+        {"op": "select", "filters": {}, "verify": {"kind": "sum", "column": "amount", "equals": 80}},
+    ],
+}, ensure_ascii=False, indent=1)
+
+
 def llm_generate(provider, k, temperature=0.9, model=None):
     cfg = dict(PROVIDERS[provider])
     _load_env_local()
@@ -288,7 +324,8 @@ def llm_generate(provider, k, temperature=0.9, model=None):
         "temperature": temperature,
         "messages": [
             {"role": "system", "content": "你是严谨的数据库测试工程师，只输出 JSON。"},
-            {"role": "user", "content": PROMPT_TMPL.format(fields=json.dumps(FIELDS, ensure_ascii=False), k=k)},
+            {"role": "user", "content": PROMPT_TMPL.format(fields=json.dumps(FIELDS, ensure_ascii=False), k=k)
+             + "\n\n=== 参考范例（严格模仿此结构与字段用法，改出 k 个不同业务流）===\n" + REFERENCE_EXAMPLE},
         ],
     }
     req = urllib.request.Request(
@@ -336,7 +373,7 @@ def process_batch(raw_list, seen):
     good, fixes, rejected = [], [], 0
     for raw in raw_list:
         try:
-            validate_shape(raw, require_error=True)
+            validate_shape(raw, require_error=False)
             scenario = {
                 "id": raw["id"],
                 "stratum": "A4",
@@ -345,7 +382,9 @@ def process_batch(raw_list, seen):
                 "steps": raw["steps"],
             }
             batch_fixes = []
-            simulate_and_fix(scenario, batch_fixes)
+            committed = simulate_and_fix(scenario, batch_fixes)
+            synthesize_dup_error(scenario, committed, batch_fixes)
+            validate_shape(scenario, require_error=True)
             sig = hashlib.sha256(
                 json.dumps(scenario["steps"], sort_keys=True, ensure_ascii=False).encode()
             ).hexdigest()[:12]
