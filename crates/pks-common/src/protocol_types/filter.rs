@@ -39,6 +39,12 @@ pub enum FilterOp {
     Not(Vec<(String, FilterOp)>),
     Or(Vec<Vec<(String, FilterOp)>>),
     And(Vec<Vec<(String, FilterOp)>>),
+    /// 同一值上多个算子的逻辑 AND（如 `{"$gte": 36, "$lt": 48}`）。
+    /// SLT commute 实锤修复（2026-09-04）：此前多算子组合不在 Between 白名单时
+    /// 「取第一个 + warning」静默丢条件（`$gte:36` 保留、`$lt:48` 丢弃 →
+    /// 错误多返回行）。与 And 的区别：And 的分支是 `(字段, op)` 列表（跨字段），
+    /// AllOf 是**同一字段**的裸 op 列表，eval 时对同一个值逐个求值。
+    AllOf(Vec<FilterOp>),
     // ── v5.0: 空间谓词 ──────────────────────────────────────
     /// 空间包含：几何体的 MBR 完全落在给定 bbox 内
     /// 参数: (xmin, ymin, xmax, ymax)
@@ -342,7 +348,7 @@ fn match_object_operator(
 
 /// 收集并合并数值/范围运算符（$gt/$gte/$lt/$lte/$between）。
 /// - 单个 → 直接返回
-/// - $gte+$lte / $gt+$lt → Between 闭区间
+/// - $gte+$lte → Between 闭区间；$gt+$lt 双开区间不合并（落 AllOf 精确求值）
 /// - 其他多运算符组合 → 取第一个 + warning
 /// - 无 → None（继续后续算子匹配）
 fn try_numeric_ops(map: &serde_json::Map<String, Value>) -> Option<FilterOp> {
@@ -372,22 +378,34 @@ fn try_numeric_ops(map: &serde_json::Map<String, Value>) -> Option<FilterOp> {
     if let Some(between) = numeric_to_between(&numeric_ops) {
         return Some(between);
     }
-    // 其他多运算符组合：取第一个 + warning
-    tracing::warn!(
+    // 其他多运算符组合：合成 AllOf（同值 AND），不再丢条件。
+    // 🔴 SLT commute 实锤修复（2026-09-04）：原「取第一个 + warning」静默丢弃
+    // 其余算子（`$gte:36 + $lt:48` 只剩 `$gte` → 错误多返回行）。
+    // 注：Between 白名单（$gte+$lte / $gt+$lt）继续优先——它们能被 zone map
+    // 裁剪路径消费；AllOf 仅兜底其余组合（$gt+$gte / $gte+$lt 等）。
+    tracing::debug!(
         ops = numeric_ops.len(),
-        "filter 含多个运算符但无法转为 Between，仅用第一个"
+        "filter 含多个数值运算符，合成 AllOf（同值 AND）"
     );
-    Some(numeric_ops.remove(0))
+    Some(FilterOp::AllOf(numeric_ops))
 }
 
 /// 把 ≥2 个数值运算符尝试合并为 Between 闭区间：
-/// $gte+$lte → Between(lo, hi)；$gt+$lt → Between 近似（开区间→闭区间，整数列等价）。
-/// 无法合并返回 None。
+/// 仅**恰好** $gte+$lte 两算子 → Between(lo, hi)（闭区间语义精确匹配）。
+/// 🔴 SLT index/between/10 实锤（2026-09-05）：`$gt:99 + $gte:0 + $lte:90`
+/// 此前只要含 gte+lte 就合并成 Between(0,90)——**多余的 `$gt:99` 被静默丢弃**
+/// → 矛盾范围 `col0 > 99 AND col0 <= 90` 错误返回 9 行。合并必须验算子集合
+/// 恰好互补对，任何多余算子都走 AllOf 精确求值。
+/// $gt+$lt（双开区间）**不合并**——原"开区间→闭区间，整数列等价"近似在浮点列上
+/// 语义错误（`x > 0.42 AND x < 24.93` 的边界被错误包含），DSQP 解析期无法区分
+/// 整数/浮点列，不能赌列类型；双开区间返回 None 落入 AllOf 精确求值
+/// （仅损失 zone map 裁剪收益，非正确性）。
 fn numeric_to_between(numeric_ops: &[FilterOp]) -> Option<FilterOp> {
-    // $gte + $lte → Between(lo, hi) 闭区间
+    // 恰好 $gte + $lte 两算子（集合互补，无多余）→ Between(lo, hi) 闭区间
     let has_gte = numeric_ops.iter().any(|op| matches!(op, FilterOp::Gte(_)));
     let has_lte = numeric_ops.iter().any(|op| matches!(op, FilterOp::Lte(_)));
-    if has_gte && has_lte {
+    let exactly_pair = numeric_ops.len() == 2 && has_gte && has_lte;
+    if exactly_pair {
         let lo = numeric_ops
             .iter()
             .find_map(|op| match op {
@@ -399,26 +417,6 @@ fn numeric_to_between(numeric_ops: &[FilterOp]) -> Option<FilterOp> {
             .iter()
             .find_map(|op| match op {
                 FilterOp::Lte(n) => Some(*n),
-                _ => None,
-            })
-            .unwrap_or(f64::INFINITY);
-        return Some(FilterOp::Between(lo, hi));
-    }
-    // $gt + $lt → Between 近似（开区间→闭区间，整数列等价）
-    let has_gt = numeric_ops.iter().any(|op| matches!(op, FilterOp::Gt(_)));
-    let has_lt = numeric_ops.iter().any(|op| matches!(op, FilterOp::Lt(_)));
-    if has_gt && has_lt {
-        let lo = numeric_ops
-            .iter()
-            .find_map(|op| match op {
-                FilterOp::Gt(n) => Some(*n),
-                _ => None,
-            })
-            .unwrap_or(f64::NEG_INFINITY);
-        let hi = numeric_ops
-            .iter()
-            .find_map(|op| match op {
-                FilterOp::Lt(n) => Some(*n),
                 _ => None,
             })
             .unwrap_or(f64::INFINITY);
@@ -622,6 +620,85 @@ mod tests {
             FilterOp::Eq(ref v) => assert_eq!(v.as_str().unwrap(), "payload"),
             other => panic!("expected Eq(payload), got {:?}", other),
         }
+    }
+
+    // ── SLT commute 实锤回归（2026-09-04）：多算子不再「取第一个」丢条件 ──
+
+    #[test]
+    fn multi_op_gte_lt_parses_to_allof() {
+        // {"$gte":36,"$lt":48} 不在 Between 白名单 → AllOf（两条件都生效）
+        let filter = json!({"$gte": 36, "$lt": 48});
+        let op = parse_filter("col3", &filter);
+        match &op {
+            FilterOp::AllOf(ops) => assert_eq!(ops.len(), 2),
+            other => panic!("expected AllOf, got {:?}", other),
+        }
+        // eval 语义：38 命中、36 命中、35 不命中、48 不命中
+        use crate::backend_utils::eval_filter_op;
+        use crate::value::CompactValue;
+        let eval = |n: f64| eval_filter_op(&CompactValue::F64(n), &op);
+        assert!(eval(38.0) && eval(36.0));
+        assert!(!eval(35.0) && !eval(48.0));
+    }
+
+    #[test]
+    fn multi_op_gt_gte_parses_to_allof() {
+        let filter = json!({"$gt": 57, "$gte": 86});
+        let op = parse_filter("col3", &filter);
+        match &op {
+            FilterOp::AllOf(ops) => assert_eq!(ops.len(), 2),
+            other => panic!("expected AllOf, got {:?}", other),
+        }
+        use crate::backend_utils::eval_filter_op;
+        use crate::value::CompactValue;
+        let eval = |n: f64| eval_filter_op(&CompactValue::F64(n), &op);
+        assert!(eval(86.0));
+        assert!(!eval(68.0) && !eval(57.0)); // 68 只满足 $gt:57 不满足 $gte:86
+    }
+
+    #[test]
+    fn multi_op_gte_lte_still_between() {
+        // 白名单组合继续走 Between（zone map 裁剪路径可消费）
+        let filter = json!({"$gte": 36, "$lte": 48});
+        let op = parse_filter("col3", &filter);
+        assert!(matches!(op, FilterOp::Between(36.0, 48.0)));
+    }
+
+    #[test]
+    fn triple_op_gt_gte_lte_not_collapsed_to_between() {
+        // 🔴 回归（SLT index/between/10 实锤）：`$gt:99 + $gte:0 + $lte:90`
+        // 此前只要含 gte+lte 就合并 Between(0,90)——多余的 $gt:99 被静默丢弃，
+        // 矛盾范围 `col0 > 99 AND col0 <= 90` 错误返回 9 行。修复后恰好互补对
+        // 才合并，三算子走 AllOf 精确求值。
+        let filter = json!({"$gt": 99, "$gte": 0, "$lte": 90});
+        let op = parse_filter("col0", &filter);
+        match &op {
+            FilterOp::AllOf(ops) => assert_eq!(ops.len(), 3),
+            FilterOp::Between(..) => panic!("三算子不得折叠成 Between（丢 $gt）"),
+            other => panic!("expected AllOf, got {:?}", other),
+        }
+        use crate::backend_utils::eval_filter_op;
+        use crate::value::CompactValue;
+        let eval = |n: f64| eval_filter_op(&CompactValue::F64(n), &op);
+        // 99<x<=90 恒假；单独看每段都有值满足，但 AND 全空
+        assert!(!eval(50.0) && !eval(95.0) && !eval(100.0));
+    }
+
+    #[test]
+    fn multi_op_gt_lt_open_interval_not_approximated() {
+        // 🔴 回归：双开区间不再被近似成闭区间 Between（浮点列边界值会被错误包含）。
+        // `x > 0.42 AND x < 24.93`：0.42 与 24.93 本身都不满足谓词。
+        let filter = json!({"$gt": 0.42, "$lt": 24.93});
+        let op = parse_filter("col1", &filter);
+        match &op {
+            FilterOp::AllOf(ops) => assert_eq!(ops.len(), 2),
+            other => panic!("expected AllOf, got {:?}", other),
+        }
+        use crate::backend_utils::eval_filter_op;
+        use crate::value::CompactValue;
+        let eval = |n: f64| eval_filter_op(&CompactValue::F64(n), &op);
+        assert!(eval(1.0) && eval(24.92));
+        assert!(!eval(0.42) && !eval(24.93), "开区间边界值必须排除");
     }
 
     // ── v5.0: 空间谓词解析测试 ──

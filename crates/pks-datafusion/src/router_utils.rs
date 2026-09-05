@@ -171,6 +171,14 @@ pub fn is_complex_statement(stmt: &Statement) -> bool {
             if select.projection.iter().any(proj_has_function) {
                 return true;
             }
+            // 🔴 SLT select1 实锤（2026-09-05）：投影含**任何非裸列引用**的表达式
+            // （算术 `a+b*2` / CASE WHEN / 标量子查询）也必须交 DataFusion——
+            // 此前只拦函数调用，算术/CASE 走了 DSQP：translator 的 extract_column_name
+            // 对表达式返回空串 → fields 里出现空"列名" → 引擎查不到 → **静默返回全 NULL**
+            // （返回 success 而非报错，最恶劣的静默数据错误）。
+            if select.projection.iter().any(proj_has_nonsimple_expr) {
+                return true;
+            }
             // WHERE 含子查询（IN (SELECT...) / EXISTS / (SELECT...)）→ DataFusion
             if select.selection.as_ref().is_some_and(expr_has_subquery) {
                 return true;
@@ -179,6 +187,19 @@ pub fn is_complex_statement(stmt: &Statement) -> bool {
         }
         SetExpr::Query(_) | SetExpr::SetOperation { .. } => true, // 子查询 / UNION/INTERSECT/EXCEPT
         _ => false,
+    }
+}
+
+/// 投影项是否为非裸列引用的表达式（算术/CASE/子查询/函数外的复合形态）。
+/// DSQP 转译只认裸标识符与 `*`——其余形态 extract_column_name 返回空串，
+/// 会以空列名查询导致全 NULL（见 is_complex_statement 内注释）。
+fn proj_has_nonsimple_expr(item: &SelectItem) -> bool {
+    match item {
+        SelectItem::UnnamedExpr(Expr::Identifier(_)) => false,
+        SelectItem::ExprWithAlias { expr, .. } => !matches!(expr, Expr::Identifier(_)),
+        SelectItem::UnnamedExpr(_) => true,
+        SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(_, _) => false,
+        SelectItem::ExprWithAliases { .. } => true, // 多别名形态 translator 返回空串
     }
 }
 

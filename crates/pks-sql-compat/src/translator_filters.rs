@@ -95,12 +95,43 @@ fn translate_plain_expr(
             // 注意：DSQP filter 解析器（protocol::parse_filter / PaxBackend）**不识别 `$eq`**——
             // 等值必须用**裸值** `{field: val}`；范围算子（$gt/$gte/$lt/$lte/$ne）用对象形式。
             // value 在 extract_binary_op_filter 中保证为 Some（NULL/非常量 → Err → DataFusion）。
-            if op_str == "$eq" {
-                filters.insert(field, value);
-            } else {
-                let entry = filters.entry(field).or_insert_with(|| json!({}));
-                if let Some(obj) = entry.as_object_mut() {
-                    obj.insert(op_str, value);
+            //
+            // 同字段多条件合并规则（SLT between/1 实锤的正确性 bug 修复）：
+            // - 范围∩范围：对象内按键合并（`{col: {"$gte": 0, "$lte": 7}}`）——DSQP 原生支持；
+            // - 涉及 `$eq`（裸值）与任何其他条件的组合：**交 DataFusion**（裸值与对象无法
+            //   在 DSQP filter 语法里并存；此前 `$eq` insert 会静默覆盖已有范围条件、
+            //   或被后续范围条件覆盖，`col3 = 9 AND col3 <= 7` 只剩单边 → 错误返回行）。
+            let existing = filters.get(&field);
+            match (op_str == "$eq", existing) {
+                // 字段无条件：$eq 用裸值，其余开对象
+                (true, None) => {
+                    filters.insert(field, value);
+                }
+                (false, None) => {
+                    filters.insert(field, json!({ op_str.clone(): value }));
+                }
+                // 已有裸值（$eq）再叠加任何条件，或已有对象再叠加 $eq → 交 DataFusion
+                (true, Some(_)) => {
+                    return Err(format!(
+                        "字段 {field} 重复出现 $eq 或 $eq 叠加范围条件，DSQP filter 语法无法合并，交 DataFusion 处理"
+                    ));
+                }
+                (false, Some(serde_json::Value::Object(obj))) if obj.contains_key(&op_str) => {
+                    return Err(format!(
+                        "字段 {field} 重复出现算子 {op_str}，语义依赖求值顺序，交 DataFusion 处理"
+                    ));
+                }
+                (false, Some(serde_json::Value::Object(_))) => {
+                    let entry = filters.get_mut(&field).expect("刚查过");
+                    if let Some(obj) = entry.as_object_mut() {
+                        obj.insert(op_str, value);
+                    }
+                }
+                // 已有裸值（$eq）+ 范围条件 → 交 DataFusion（裸值与对象无法并存）
+                (false, Some(_)) => {
+                    return Err(format!(
+                        "字段 {field} 同时出现 $eq 裸值与范围条件，DSQP filter 语法无法合并，交 DataFusion 处理"
+                    ));
                 }
             }
         }
@@ -316,6 +347,15 @@ mod tests {
     fn test_filter_same_field_multi_op_merges() {
         let f = where_filters("age > 5 AND age < 20").unwrap();
         assert_eq!(f.get("age"), Some(&json!({"$gt": 5, "$lt": 20})));
+    }
+
+    // SLT between/1 实锤回归：矛盾区间 `col3 = 9 AND col3 <= 7` 此前被静默
+    // 覆盖成单边条件错误返回行——现在 $eq 与范围条件组合必须 Err 交 DataFusion。
+    #[test]
+    fn test_filter_eq_plus_range_errs_to_datafusion() {
+        assert!(where_filters("col3 = 9 AND col3 <= 7").is_err());
+        assert!(where_filters("col3 <= 7 AND col3 = 9").is_err());
+        assert!(where_filters("col3 = 9 AND col3 = 9").is_err());
     }
 
     #[test]

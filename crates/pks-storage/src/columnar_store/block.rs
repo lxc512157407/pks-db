@@ -660,6 +660,7 @@ impl ColumnBlock {
     ///   2. O(n) unfinalize 在 1024 行块上约 1-2µs，可接受
     ///   3. 真正的生产级方案（MVCC + Delta 层）需要整套版本链 + GC，改动面覆盖
     ///      scan/update/compact/事务隔离，远超一个 set() 的 scope
+    ///
     /// 当前实现适合"写少读多"的 AI Agent 主存储场景；若未来写入比例升高，
     /// 再升级为不可变块 + 新块分配方案。
     pub fn set(&mut self, row: usize, value: ColumnValue) {

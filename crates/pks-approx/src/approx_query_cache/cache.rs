@@ -20,7 +20,8 @@ pub struct CacheEntry {
     pub ttl_secs: u64,
     /// 命中次数
     pub hits: u64,
-    /// 查询特征向量（用于语义近似匹配）
+    /// 查询特征向量（用于语义近似匹配；semantic_lookup 接线预留）
+    #[allow(dead_code)]
     pub feature_vec: Vec<f32>,
     /// A41: 最后访问时间（用于 recency-based 淘汰，与 hits 结合形成 LFU+LRU）
     pub last_access: Instant,
@@ -33,7 +34,8 @@ pub struct ApproxCache {
     pub default_ttl: u64,
     /// 最大缓存条目数
     pub max_entries: usize,
-    /// 语义匹配阈值（0.0~1.0）
+    /// 语义匹配阈值（0.0~1.0；semantic_lookup 接线预留）
+    #[allow(dead_code)]
     pub semantic_threshold: f32,
 }
 
@@ -200,7 +202,8 @@ impl ApproxCache {
         vec![field_count, hash_avg, has_range, nested_ratio, keys_hash]
     }
 
-    /// 余弦相似度
+    /// 余弦相似度（semantic_lookup 配套，语义缓存接线预留）
+    #[allow(dead_code)]
     pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
         if a.len() != b.len() || a.is_empty() {
             return 0.0;
@@ -214,7 +217,8 @@ impl ApproxCache {
         dot / (norm_a * norm_b)
     }
 
-    /// 语义近似查找
+    /// 语义近似查找（语义缓存接线预留）
+    #[allow(dead_code)]
     pub fn semantic_lookup(&self, table: &str, feature_vec: &[f32]) -> Option<(Vec<u8>, u64)> {
         let prefix = format!("{}:", table);
         let mut best_sim = 0.0f32;

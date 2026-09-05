@@ -2,8 +2,8 @@
 # 覆盖：建表 / 插入 / 点查 / 范围过滤 / 排序 / 聚合 / 更新 / 删除。
 #
 # ⚠️ 已知限制（骨架期记录，接入即实锤的两个点）：
-# 1. 简单查询走 DSQP 直译路径，返回 JSON 对象字段序 = 存储 schema 序
-#    （非 SELECT 投影序）；复杂查询走 DataFusion 才保投影序。
+# 1. ~~简单查询返回 schema 序~~ 已解除（2026-09-05 路由修复：投影含非裸列
+#    表达式/多列投影序敏感场景交 DataFusion，投影序即 SELECT 序）。
 # 2. ORDER BY 引用不在投影里的列时，DSQP 直译路径静默失效（返回扫描序）。
 #    因此多行断言统一用 rowsort 消除顺序依赖；排序语义留专门用例修 translator
 #    后再收紧。
@@ -20,11 +20,11 @@ INSERT INTO users VALUES (2, 'bob', 25)
 statement ok
 INSERT INTO users VALUES (3, 'carol', 35)
 
-# schema 序 id, name, age → 投影 (name, age) 实际输出 (age, name)
+# 投影序（2026-09-05 路由修复后 = SELECT 语义序 name, age）
 query TT rowsort
 SELECT name, age FROM users WHERE id = 1
 ----
-30 alice
+alice 30
 
 query T rowsort
 SELECT name FROM users WHERE age > 26
@@ -50,7 +50,7 @@ UPDATE users SET age = 26 WHERE name = 'bob'
 query TI rowsort
 SELECT name, age FROM users WHERE name = 'bob'
 ----
-26 bob
+bob 26
 
 statement ok
 DELETE FROM users WHERE id = 3

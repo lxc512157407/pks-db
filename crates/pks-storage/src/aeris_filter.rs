@@ -117,6 +117,9 @@ impl AerisFilter {
     /// 仅用 mins 训练会导致对靠 maxs 端的 key 预测偏差超过 max_error。
     ///
     /// 调用方须持有 `self.model` 锁（惰性重训在锁内执行）。
+    /// 复杂度来自分段训练的边界处理（单段/双段/常规段各自的线性回归），
+    /// 分支为数据形状穷举，拆分会割裂训练语义。
+    #[allow(clippy::cognitive_complexity)]
     fn train_locked(&self, m: &mut AerisModel) {
         // B120: 校验内部数据一致性，防止 num_blocks 与实际数组长度不匹配导致越界
         let mins_len = self.block_mins.len();

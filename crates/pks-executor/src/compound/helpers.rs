@@ -165,6 +165,9 @@ impl DsqpExecutor {
                     .is_some_and(|re| val.as_str().is_some_and(|s| re.is_match(s)))
             }
             FilterOp::Between(lo, hi) => val.as_f64().is_some_and(|v| v >= *lo && v <= *hi),
+            // 同值多算子 AND（如 {"$gte":36,"$lt":48}）：对同一值逐个求值。
+            // SLT commute 实锤修复（2026-09-04）：此前多算子被静默丢弃只应用第一个。
+            FilterOp::AllOf(ops) => ops.iter().all(|op| Self::value_matches_filter_op(val, op)),
             FilterOp::Contains(substr) => {
                 // B15: 字符串子串匹配 + 数组元素包含
                 if let Some(s) = val.as_str() {

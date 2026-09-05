@@ -151,6 +151,8 @@ pub fn eval_filter_op(v: &CompactValue, op: &FilterOp) -> bool {
             _ => false,
         },
         FilterOp::Not(_) | FilterOp::Or(_) | FilterOp::And(_) => false,
+        // 同值多算子 AND（如 {"$gte":36,"$lt":48}）：对同一值逐个求值
+        FilterOp::AllOf(ops) => ops.iter().all(|op| eval_filter_op(v, op)),
         // v5.0: 空间谓词
         FilterOp::Within(xmin, ymin, xmax, ymax) => {
             eval_spatial_within(v, *xmin, *ymin, *xmax, *ymax)
@@ -314,6 +316,10 @@ pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row>
                         | FilterOp::Or(_)
                         | FilterOp::And(_)
                         | FilterOp::Nor(_) => false,
+                        // 同值多算子 AND：对 row_val 逐个求值（同 eval_filter_op 的 AllOf 臂）
+                        FilterOp::AllOf(ref ops) => {
+                            ops.iter().all(|op| eval_filter_op(row_val, op))
+                        }
                         FilterOp::Type(ref type_name) => {
                             eval_filter_op(row_val, &FilterOp::Type(type_name.clone()))
                         }

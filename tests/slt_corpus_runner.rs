@@ -580,22 +580,125 @@ fn norm_line(s: &str) -> String {
 }
 
 /// 实际行 vs pinned 期望行。None = 全对；Some = 首个差异描述。
+///
+/// hash 折叠记录处理：pinned 期望可能是单行 `N values hashing to <md5>` 形态
+/// （crate 在 hash-threshold 超限时折叠）。我们的 actual 由 apply_record 已按
+/// 同一阈值折叠成同款单行——因此**先试逐行比对，失败后若 expected 恰为单行
+/// hash 记录，则对 actual 明文行做 crate 同款 md5 重折叠再比**（防两侧折叠
+/// 时机差异：apply_record 折叠发生在 rowsort 之后，与 crate 一致，但保守起见
+/// 双路径验证）。crate 口径：每值一行 `\n` 结尾，`{:2x}` 小写十六进制。
 fn rows_match(rows: &[Vec<String>], expected: &[String]) -> Option<String> {
-    if rows.len() != expected.len() {
+    // 快路径：行数一致时逐行比对
+    if rows.len() == expected.len() {
+        let mut first_diff = None;
+        for (i, (row, exp)) in rows.iter().zip(expected.iter()).enumerate() {
+            let a = norm_line(&row.join(" "));
+            let e = norm_line(exp);
+            if a != e {
+                first_diff = Some(format!("row {i}: expected [{e}] got [{a}]"));
+                break;
+            }
+        }
+        if first_diff.is_none() {
+            return None;
+        }
+        // 有差异但 expected 是单行 hash 记录 → 走折叠比对再定夺
+        if expected.len() != 1 || !is_hash_record(&expected[0]) {
+            return first_diff;
+        }
+    } else if !(expected.len() == 1 && is_hash_record(&expected[0])) {
+        // 行数不等 → 试值粒度展平比对：SLT 明文 pinned 是**每行一值**，
+        // 我们的 actual 是 joined 多列行——两侧展平成值序列再比。
+        // （含 hash 记录的 actual 折叠情形在调用方 rows_match_actual_collapsed 先判。）
+        let our_vals: Vec<String> = rows
+            .iter()
+            .flat_map(|r| r.iter().map(|v| norm_line(v)))
+            .collect();
+        let exp_vals: Vec<String> = expected.iter().map(|l| norm_line(l)).collect();
+        if our_vals.len() == exp_vals.len() && our_vals == exp_vals {
+            return None;
+        }
         return Some(format!(
-            "行数不符: expected {} got {}",
-            expected.len(),
+            "行数不符: expected {} 值 got {} 值（{} 行）",
+            exp_vals.len(),
+            our_vals.len(),
             rows.len()
         ));
     }
-    for (i, (row, exp)) in rows.iter().zip(expected.iter()).enumerate() {
-        let a = norm_line(&row.join(" "));
-        let e = norm_line(exp);
-        if a != e {
-            return Some(format!("row {i}: expected [{e}] got [{a}]"));
+    // expected 为单行 hash 记录：对 actual 明文做 crate 同款折叠比对。
+    // 值数口径与 crate 一致：`rows.len() * rows[0].len()`（非逐行求和——
+    // JSON 对象行的列数须以首行为准，与 apply_record 的折叠公式对齐）。
+    let (n_values, pinned_hash) = parse_hash_record(&expected[0])?;
+    let num_values: usize = rows.len() * rows.first().map(|r| r.len()).unwrap_or(0);
+    if num_values != n_values {
+        return Some(format!(
+            "值数不符: hash 记录 expected {n_values} got {num_values}"
+        ));
+    }
+    use md5::Digest;
+    let mut hasher = md5::Md5::new();
+    for row in rows {
+        for v in row {
+            hasher.update(v.as_bytes());
+            hasher.update(b"\n");
         }
     }
-    None
+    let ours = format!("{:02x}", hasher.finalize());
+    if ours == pinned_hash {
+        None
+    } else {
+        Some(format!(
+            "hash 不符: expected {pinned_hash} got {ours}（{n_values} 值）"
+        ))
+    }
+}
+
+/// 对称情形：actual 被 apply_record 折叠成单行 hash，但 pinned 期望是明文多行
+/// （语料自己没超 SQLite 时代的阈值 / 手写小结果集）——把 pinned 明文按同款
+/// md5 折叠后与 actual 比对；双方同为 hash 即等价。行序敏感性由 apply_record
+/// 侧的 rowsort 已消除（pinned 明文侧在 slt 文件里也是按 rowsort 排序写的）。
+fn rows_match_actual_collapsed(rows: &[Vec<String>], expected: &[String]) -> Option<String> {
+    if rows.len() != 1 {
+        return Some(format!("actual 折叠异常: rows.len()={}", rows.len()));
+    }
+    let (n_values, actual_hash) = parse_hash_record(&rows[0][0])?;
+    if expected.is_empty() {
+        return Some(format!("hash 记录 actual {n_values} 值 vs expected 0 行"));
+    }
+    use md5::Digest;
+    let mut hasher = md5::Md5::new();
+    for line in expected {
+        hasher.update(line.trim_end().as_bytes());
+        hasher.update(b"\n");
+    }
+    let pinned_hash = format!("{:02x}", hasher.finalize());
+    if pinned_hash == actual_hash {
+        None
+    } else {
+        Some(format!(
+            "actual 折叠 hash {actual_hash} vs pinned 明文折叠 {pinned_hash}（{n_values} 值 / {} 行期望）",
+            expected.len()
+        ))
+    }
+}
+
+/// 是否为 crate 的 hash 折叠记录行（`N values hashing to <hex32>`）。
+fn is_hash_record(line: &str) -> bool {
+    parse_hash_record(line).is_some()
+}
+
+/// 解析 `N values hashing to <hex32>`；非该形态返回 None。
+fn parse_hash_record(line: &str) -> Option<(usize, String)> {
+    let e = norm_line(line);
+    let marker = " values hashing to ";
+    let pos = e.find(marker)?;
+    let n: usize = e[..pos].trim().parse().ok()?;
+    let hex = e[pos + marker.len()..].trim();
+    if hex.len() == 32 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        Some((n, hex.to_string()))
+    } else {
+        None
+    }
 }
 
 /// 经典语料的条件行允许尾注释（`onlyif sqlite # empty RHS`，全语料 ~320 万行），
@@ -868,7 +971,21 @@ async fn run_file(path: &Path, rel: &str, ledger: &mut Ledger, caps: &FileCaps) 
                         } else {
                             match expected {
                                 QueryExpect::Results { results, .. } => {
-                                    if let Some(diff) = rows_match(&rows, results) {
+                                    // actual 被 hash 折叠成单行记录而 pinned 是明文多行
+                                    // （两侧折叠时机不同）→ 对称折叠路径先行
+                                    let diff = if rows.len() == 1
+                                        && rows.first().is_some_and(|r| {
+                                            r.len() == 1 && is_hash_record(&r[0])
+                                        })
+                                        && !results.is_empty()
+                                        && !(results.len() == 1 && is_hash_record(&results[0]))
+                                    {
+                                        rows_match_actual_collapsed(&rows, results)
+                                            .or_else(|| rows_match(&rows, results))
+                                    } else {
+                                        rows_match(&rows, results)
+                                    };
+                                    if let Some(diff) = diff {
                                         stats.queries_mismatch += 1;
                                         if entries_this_file < caps.max_entries {
                                             let got_preview = one_line(

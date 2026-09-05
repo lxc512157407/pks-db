@@ -47,10 +47,18 @@ impl ApproxQueryCache {
         }
     }
 
-    /// 查询缓存（精确匹配 + 语义近似匹配）。
+    /// 查询缓存（**仅精确匹配**）。
     ///
     /// 🔴 P2 蜕变测试挖出的串结果 bug：指纹原不含 order_by/pagination/distinct，
     /// 导致 DESC 查询命中 ASC 缓存、翻页查询命中未分页缓存。三维度必须参与键。
+    ///
+    /// 🔴 SLT commute 语料实锤（2026-09-04）：语义近似匹配从精确查询路径移除。
+    /// 原"精确 miss → semantic_lookup(cosine≥0.85) 兜底"对**不同 filters** 的同表
+    /// 查询返回彼此的缓存结果（`col1 > 0.42` 全表结果被 `col1 > 24.93` 命中，
+    /// 特征向量仅 hash_avg 一维不同 → cosine 0.986 ≥ 0.85）。精确查询协议
+    /// （DsqpRequest）无任何"允许近似"标记，任何用户都没有签这份误差契约——
+    /// 近似兜底只能服务显式 opt-in 的近似查询入口（当前不存在，等真需求
+    /// 出现时在请求层加显式开关再启用 semantic_lookup）。
     pub fn get(
         &self,
         table: &str,
@@ -64,14 +72,7 @@ impl ApproxQueryCache {
         // 🟠-2 修复（审计报告 27）：锁中毒时不再静默跳过（否则读路径永久 miss），
         // 通过 into_inner() 恢复守卫——ApproxCache 无危险的半完成状态。
         let mut cache = self.cache.write().unwrap_or_else(|p| p.into_inner());
-        if let Some(result) = cache.get_and_touch(&key) {
-            return Some(result);
-        }
-        let features = ApproxCache::filters_to_features(filters);
-        if let Some(result) = cache.semantic_lookup(table, &features) {
-            return Some(result);
-        }
-        None
+        cache.get_and_touch(&key)
     }
 
     /// 写入缓存（二进制序列化 + 智能适配）。

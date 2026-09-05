@@ -13,6 +13,7 @@
 //! Null 处理（双重表示，合理冗余）：
 //! - `ColumnValue::Null`：单值传递、serde 序列化
 //! - `ColumnBlock.null_bitmap`：按行快速过滤 IS NULL / IS NOT NULL
+//!
 //! 两者并存，互不替代。删任一都会导致全链路返工或语义退化。
 
 pub use pks_common::column_value::ColumnValue;

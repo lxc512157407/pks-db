@@ -9,6 +9,7 @@
 //! - 用户查询 WHERE age > 18 若 age 列含字符串，SQL 标准本身 undefined，
 //!   返回 false（不匹配）是可接受降级
 //! - 真正的类型错误在 parse_filter 阶段已被 FilterOp::Eq(Null) 拦截
+//!
 //! 若需更严格语义（返回错误而非 false），应在上层解析器拒绝类型不匹配查询。
 
 use std::collections::HashMap;
