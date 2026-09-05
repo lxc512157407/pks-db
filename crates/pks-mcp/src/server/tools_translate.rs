@@ -166,8 +166,7 @@ pub fn parse_select(
                 let field = &field_part[1..];
                 // D6：点号前缀是主表的 object 字段 → 嵌套字段路径（如
                 // address.city），整串保留给主表，投影期逐段取值
-                let is_nested = main_object_fields
-                    .is_some_and(|objs| objs.contains(table_part));
+                let is_nested = main_object_fields.is_some_and(|objs| objs.contains(table_part));
                 if is_nested {
                     fields
                         .entry(main_table.to_string())
@@ -306,7 +305,7 @@ mod tests {
             json!("orders.amount"),
             json!("orders.date"),
         ];
-        let fields = parse_select(&select, "users");
+        let fields = parse_select(&select, "users", None);
         assert_eq!(fields["users"], vec!["name", "age"]);
         assert_eq!(fields["orders"], vec!["amount", "date"]);
     }

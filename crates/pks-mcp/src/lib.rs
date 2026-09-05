@@ -19,9 +19,11 @@ pub use pks_engine as engine;
 pub use pks_executor as executor;
 // protocol → pks_protocol 合成块 + audit_log 族回转 pks_executor（root shim 同构）
 pub mod protocol {
-    pub use pks_protocol::*;
+    pub use pks_common::protocol_types::FilterOp;
+    pub use pks_common::protocol_types::filter;
     pub use pks_executor::audit::audit_log;
     pub use pks_executor::audit::audit_log_helpers;
+    pub use pks_protocol::*;
 }
 pub use pks_auth as auth;
 pub use pks_config as config;
@@ -31,33 +33,33 @@ pub use pks_crypto::crypto;
 pub mod monitoring {
     pub use pks_obs::monitoring::*;
 }
-pub use pks_obs::net_guard;
-pub use pks_common::error;
 pub use pks_common::entity;
-#[cfg(feature = "sql-compat")]
-pub use pks_sql_compat as sql_compat;
+pub use pks_common::error;
 #[cfg(feature = "datafusion-integration")]
 pub use pks_datafusion as datafusion;
 #[cfg(feature = "distributed")]
 pub use pks_distributed as distributed;
+pub use pks_obs::net_guard;
+#[cfg(feature = "sql-compat")]
+pub use pks_sql_compat as sql_compat;
 // storage → root src/storage/mod.rs 同构合成门面（mcp 消费的 15 子域实测面）
 pub mod storage {
     pub mod pks_backend {
         pub use pks_common::storage_backend::*;
         pub use pks_common::value::{CompactValue, Row};
     }
+    pub use pks_common::binary_codec;
+    pub use pks_common::pipeline_types as pipeline;
+    #[cfg(feature = "vector-search")]
+    pub use pks_fulltext::bm25;
+    pub use pks_gpu::gpu;
     pub use pks_storage::adaptive_cache;
     pub use pks_storage::pax_backend;
     pub use pks_storage::saga;
     pub use pks_storage::tiered_store;
     pub use pks_storage::wal;
-    pub use pks_common::pipeline_types as pipeline;
-    pub use pks_common::binary_codec;
-    #[cfg(feature = "vector-search")]
-    pub use pks_fulltext::bm25;
     #[cfg(feature = "vector-search")]
     pub use pks_vector::vector;
-    pub use pks_gpu::gpu;
 }
 // hooks → pks_hooks（AccessCtx/AccessResult 消费面）
 pub use pks_hooks as hooks;
@@ -74,32 +76,32 @@ pub mod admin;
 pub mod http;
 #[cfg(feature = "http-server")]
 mod http_dsqp;
-#[cfg(feature = "tls")]
-pub(crate) mod http_tls;
 #[cfg(feature = "http-server")]
 pub mod http_helpers;
 #[cfg(feature = "http-server")]
 mod http_security;
+#[cfg(feature = "tls")]
+pub(crate) mod http_tls;
 /// admin_gate（B 类配置热调管理员门，plan26 1.4）re-export：集成测试与
 /// admin handler 经 `pks_db::mcp::admin_gate` 使用。
 #[cfg(feature = "http-server")]
 pub use http_security::{AdminGateDecision, admin_gate, admin_gate_from_header};
 #[cfg(feature = "http-server")]
 pub mod http_session;
+#[cfg(feature = "http-server")]
+#[cfg(feature = "sql-compat")]
+mod http_sql;
 /// Dashboard 静态资源服务（plan26 0.1：build.rs 嵌入清单 + SPA fallback）
 #[cfg(feature = "http-server")]
 pub mod http_static;
 #[cfg(feature = "http-server")]
-#[cfg(feature = "sql-compat")]
-mod http_sql;
+#[cfg(feature = "crypto-gm")]
+mod sm9_auth_middleware;
 /// `/api/sql` HTTP 入口胶水（Plan34 #9 环破：自 sql_compat/handler.rs 挪入——
 /// 它消费 PksSqlRouter/TxnSessionRegistry 是 sql_compat→datafusion 反向边的
 /// 唯一实体；归位 HTTP 服务域后 sql_compat 留纯翻译层，环断）。
 #[cfg(feature = "sql-compat")]
 pub mod sql_http_handler;
-#[cfg(feature = "http-server")]
-#[cfg(feature = "crypto-gm")]
-mod sm9_auth_middleware;
 
 pub use server::McpServer;
 

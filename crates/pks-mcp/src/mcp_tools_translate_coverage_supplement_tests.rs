@@ -623,7 +623,7 @@ fn test_parse_legacy_view_operations() {
 #[test]
 fn test_parse_select_dot_notation() {
     let fields = vec![json!("user.name"), json!("user.age")];
-    let result = parse_select(&fields, "main");
+    let result = parse_select(&fields, "main", None);
 
     // 点号语法应该解析为表分组
     assert!(result.contains_key("user"));
@@ -636,7 +636,7 @@ fn test_parse_select_dot_notation() {
 #[test]
 fn test_parse_select_empty_fields() {
     let fields: Vec<serde_json::Value> = vec![];
-    let result = parse_select(&fields, "main");
+    let result = parse_select(&fields, "main", None);
 
     assert_eq!(result.len(), 0);
 }
@@ -645,7 +645,7 @@ fn test_parse_select_empty_fields() {
 #[test]
 fn test_parse_select_simple_fields() {
     let fields = vec![json!("name"), json!("age")];
-    let result = parse_select(&fields, "main");
+    let result = parse_select(&fields, "main", None);
 
     // 简单字段应该归类到主表键下
     assert!(result.contains_key("main"));
@@ -663,7 +663,7 @@ fn test_parse_select_mixed_fields() {
         json!("order.amount"),
         json!("status"),
     ];
-    let result = parse_select(&fields, "main");
+    let result = parse_select(&fields, "main", None);
 
     // 点号字段应该按表分组
     assert!(result.contains_key("user"));
@@ -685,7 +685,7 @@ fn test_parse_select_multi_level_dot_notation() {
         json!("user.profile.age"),
         json!("order.items.product"),
     ];
-    let result = parse_select(&fields, "main");
+    let result = parse_select(&fields, "main", None);
 
     // 多层级点号只在第一个点号处分割，剩余部分作为字段名
     assert!(result.contains_key("user"));
@@ -702,7 +702,7 @@ fn test_parse_select_multi_level_dot_notation() {
 #[test]
 fn test_parse_select_empty_field() {
     let fields = vec![json!("")];
-    let result = parse_select(&fields, "main");
+    let result = parse_select(&fields, "main", None);
 
     // 空字段应该被忽略（因为 !s.is_empty() 条件）
     assert_eq!(result.len(), 0);
@@ -717,7 +717,7 @@ fn test_parse_select_duplicate_fields() {
         json!("user.name"),
         json!("user.name"),
     ];
-    let result = parse_select(&fields, "main");
+    let result = parse_select(&fields, "main", None);
 
     // 重复字段会被保留（不会去重）
     let main_fields = result.get("main").unwrap();
@@ -741,7 +741,7 @@ fn test_parse_select_special_characters() {
         json!("order.field-with-dash"),
         json!("data.field.with.dots"),
     ];
-    let result = parse_select(&fields, "main");
+    let result = parse_select(&fields, "main", None);
 
     // 验证字段名保持原样（在第一个点号后）
     assert!(result.contains_key("user"));
@@ -762,7 +762,7 @@ fn test_parse_select_special_characters() {
 #[test]
 fn test_parse_select_unicode_fields() {
     let fields = vec![json!("用户.姓名"), json!("order.商品"), json!("data.数据")];
-    let result = parse_select(&fields, "main");
+    let result = parse_select(&fields, "main", None);
 
     // Unicode 字段名应该正常解析
     assert!(result.contains_key("用户"));

@@ -1,6 +1,6 @@
 /// 分片数据迁移执行器
 use super::manager::ShardManager;
-use super::{MigrationPlan, MigrationReport, MigrationStep};
+use super::{MigrationPlan, MigrationReport};
 use crate::distributed::remote_backend::NodeRpcClient;
 use crate::distributed::shard_router::{AffinityGroup, ShardId, ShardRouter};
 use crate::distributed::types::NodeId;

@@ -217,7 +217,7 @@ fn translate_filters_batch() {
 #[test]
 fn parse_select_basic() {
     let select = vec![json!("name"), json!("age")];
-    let result = parse_select(&select, "users");
+    let result = parse_select(&select, "users", None);
 
     assert_eq!(result["users"], vec!["name", "age"]);
 }
@@ -225,7 +225,7 @@ fn parse_select_basic() {
 #[test]
 fn parse_select_dot_notation() {
     let select = vec![json!("name"), json!("orders.amount")];
-    let result = parse_select(&select, "users");
+    let result = parse_select(&select, "users", None);
 
     assert_eq!(result["users"], vec!["name"]);
     assert_eq!(result["orders"], vec!["amount"]);
@@ -234,7 +234,7 @@ fn parse_select_dot_notation() {
 #[test]
 fn parse_select_multiple_dot_fields() {
     let select = vec![json!("orders.amount"), json!("orders.date")];
-    let result = parse_select(&select, "users");
+    let result = parse_select(&select, "users", None);
 
     assert_eq!(result["orders"], vec!["amount", "date"]);
     assert!(!result.contains_key("users"));
@@ -244,7 +244,7 @@ fn parse_select_multiple_dot_fields() {
 fn parse_select_empty_table_part_bug() {
     // BUG: 当表名部分为空时（如 ".field"），字段被静默忽略
     let select = vec![json!(".amount")];
-    let result = parse_select(&select, "users");
+    let result = parse_select(&select, "users", None);
 
     // 实际行为：空表名被忽略
     assert!(result.is_empty(), "BUG: 空表名的字段被静默忽略");
@@ -254,7 +254,7 @@ fn parse_select_empty_table_part_bug() {
 fn parse_select_empty_field_part_bug() {
     // BUG: 当字段名部分为空时（如 "table."），字段被静默忽略
     let select = vec![json!("orders.")];
-    let result = parse_select(&select, "users");
+    let result = parse_select(&select, "users", None);
 
     // 实际行为：空字段名被忽略
     assert!(result.is_empty(), "BUG: 空字段名被静默忽略");
@@ -263,7 +263,7 @@ fn parse_select_empty_field_part_bug() {
 #[test]
 fn parse_select_non_string_items_ignored() {
     let select = vec![json!("name"), json!(42), json!(null), json!(true)];
-    let result = parse_select(&select, "users");
+    let result = parse_select(&select, "users", None);
 
     assert_eq!(result["users"], vec!["name"]);
 }
@@ -271,7 +271,7 @@ fn parse_select_non_string_items_ignored() {
 #[test]
 fn parse_select_empty_string_ignored() {
     let select = vec![json!("name"), json!(""), json!("age")];
-    let result = parse_select(&select, "users");
+    let result = parse_select(&select, "users", None);
 
     assert_eq!(result["users"], vec!["name", "age"]);
 }
@@ -279,7 +279,7 @@ fn parse_select_empty_string_ignored() {
 #[test]
 fn parse_select_empty_array() {
     let select: Vec<serde_json::Value> = vec![];
-    let result = parse_select(&select, "users");
+    let result = parse_select(&select, "users", None);
 
     assert!(result.is_empty());
 }
@@ -288,7 +288,7 @@ fn parse_select_empty_array() {
 fn parse_select_dot_at_start() {
     // ".field" - 表名为空
     let select = vec![json!(".field")];
-    let result = parse_select(&select, "users");
+    let result = parse_select(&select, "users", None);
 
     assert!(result.is_empty(), "表名为空时字段应被忽略");
 }
@@ -297,7 +297,7 @@ fn parse_select_dot_at_start() {
 fn parse_select_dot_at_end() {
     // "table." - 字段名为空
     let select = vec![json!("table.")];
-    let result = parse_select(&select, "users");
+    let result = parse_select(&select, "users", None);
 
     assert!(result.is_empty(), "字段名为空时应被忽略");
 }
@@ -306,7 +306,7 @@ fn parse_select_dot_at_end() {
 fn parse_select_multiple_dots() {
     // "a.b.c" - 只在第一个点处分割
     let select = vec![json!("a.b.c")];
-    let result = parse_select(&select, "users");
+    let result = parse_select(&select, "users", None);
 
     assert_eq!(result["a"], vec!["b.c"]);
 }

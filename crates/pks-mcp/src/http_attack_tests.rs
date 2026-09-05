@@ -686,6 +686,7 @@ fn parse_select_dot_syntax_multiple_tables() {
     let result = parse_select(
         &[json!("id"), json!("orders.amount"), json!("orders.date")],
         "users",
+        None,
     );
     assert_eq!(result.get("users"), Some(&vec!["id".to_string()]));
     assert_eq!(
@@ -697,7 +698,7 @@ fn parse_select_dot_syntax_multiple_tables() {
 #[test]
 fn parse_select_dot_at_start() {
     // ".hidden" — dot at position 0, table_part is empty → should be ignored
-    let result = parse_select(&[json!(".hidden")], "main");
+    let result = parse_select(&[json!(".hidden")], "main", None);
     assert!(
         result.is_empty(),
         "dot-at-start should be ignored (empty table_part)"
@@ -707,7 +708,7 @@ fn parse_select_dot_at_start() {
 #[test]
 fn parse_select_dot_at_end() {
     // "field." — dot at the end, field_part is empty → should be ignored
-    let result = parse_select(&[json!("field.")], "main");
+    let result = parse_select(&[json!("field.")], "main", None);
     assert!(
         result.is_empty(),
         "dot-at-end should be ignored (empty field_part)"
@@ -717,21 +718,21 @@ fn parse_select_dot_at_end() {
 #[test]
 fn parse_select_only_dot() {
     // "." — both parts empty
-    let result = parse_select(&[json!(".")], "main");
+    let result = parse_select(&[json!(".")], "main", None);
     assert!(result.is_empty(), "bare dot should be ignored");
 }
 
 #[test]
 fn parse_select_multiple_dots() {
     // "a.b.c" — split_at(first_dot) → table="a", field="b.c"
-    let result = parse_select(&[json!("a.b.c")], "main");
+    let result = parse_select(&[json!("a.b.c")], "main", None);
     assert_eq!(result.get("a"), Some(&vec!["b.c".to_string()]));
 }
 
 #[test]
 fn parse_select_duplicate_fields() {
     // 重复字段应累积
-    let result = parse_select(&[json!("id"), json!("id"), json!("name")], "users");
+    let result = parse_select(&[json!("id"), json!("id"), json!("name")], "users", None);
     assert_eq!(
         result.get("users"),
         Some(&vec![

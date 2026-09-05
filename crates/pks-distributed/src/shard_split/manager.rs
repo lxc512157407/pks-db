@@ -1,6 +1,6 @@
 use super::{MigrationPlan, MigrationStep};
 use crate::distributed::shard_router::{
-    AffinityGroup, ShardConfig, ShardId, ShardMap, ShardRouter, build_load_aware_shard_map,
+    AffinityGroup, ShardConfig, ShardId, ShardRouter, build_load_aware_shard_map,
 };
 use crate::distributed::types::{ClusterConfig, NodeId};
 use crate::error::{PksError, PksResult};
