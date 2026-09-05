@@ -272,3 +272,12 @@ pax_table_write 2177（最大存量）/ mapping_engine 1887 / arrow_conv 1875 / 
 2. remote_backend.rs (1715)
 3. mapping_engine.rs / arrow_conv.rs（pks-datafusion， router_utils WIP 落地后）
 4. import.rs（pks-mcp，待同事域释放）
+
+## 3.13 shared_wal.rs → shared_wal/ 目录（811 行 → 4 文件，✅ 全绿）
+
+mod.rs(SharedWal trait + local_shared_wal/single_node_shared_wal 工厂) /
+local.rs(LocalSharedWal Phase1/2 适配器) / palf.rs(PalfLogEntry + PalfWal PALF-like) /
+tests.rs(9/9 绿)。外部 shared_wal::PalfLogEntry 导入方经 mod.rs pub use 零漂移。
+新坑记牢：`$1` vs `\1` 同款错第 5 次——**批量改写 sed 必须先在临时文件验证再落盘**。
+另注：同事已开始在拆分产物上继续迭代（replication/snapshot.rs、shard_split/mod.rs、
+two_phase/types.rs 均出现其新脏改）——拆分结构被当作新常态接受了，plan46 使命达成。
