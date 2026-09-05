@@ -54,6 +54,10 @@
       "op": "delete",
       "filters": {
         "id": 4
+      },
+      "expect": "any",
+      "meta": {
+        "why": "cancel_order"
       }
     },
     {

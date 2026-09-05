@@ -20,7 +20,7 @@
 
 use pks_db::auth::{scope_principal, Principal};
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpOperation, DsqpRequest};
+use pks_db::protocol::{DsqpOperation, DsqpRequest, RequestMeta};
 use pks_db::PksDb;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -49,6 +49,7 @@ struct Step {
     data: Value,
     expect: String,
     verify: Option<Value>,
+    meta: Option<Value>,
 }
 
 impl Step {
@@ -90,6 +91,7 @@ impl Step {
             data: v.get("data").cloned().unwrap_or(Value::Null),
             expect,
             verify,
+            meta: v.get("meta").cloned(),
         })
     }
 }
@@ -270,6 +272,11 @@ fn build_request(table: &str, step: &Step, txn: Option<&str>) -> DsqpRequest {
         filters: step.filters.clone(),
         data: step.data.clone(),
         via,
+        // 意图闸门（plan37 S5）：毁灭性操作需 meta.why 蛇形意图标签
+        meta: step.meta.as_ref().map(|m| RequestMeta {
+            why: m.get("why").and_then(Value::as_str).map(str::to_string),
+            ..Default::default()
+        }),
         ..Default::default()
     }
 }
@@ -435,6 +442,12 @@ fn fixture_schema_lint() {
 fn a4_scenarios_replay() {
     let scenarios = load_scenarios().expect("场景语料加载");
     let mut failures = Vec::new();
+    // 诊断过滤：LLM_E2E_ONLY=<子串> 只跑 id 含该子串的场景（定位进程内状态累积）
+    let only = std::env::var("LLM_E2E_ONLY").ok();
+    let scenarios: Vec<_> = scenarios
+        .into_iter()
+        .filter(|(_, sc)| only.as_ref().map(|o| sc.id.contains(o.as_str())).unwrap_or(true))
+        .collect();
     for (path, sc) in &scenarios {
         let table = unique_table(&sc.id);
         println!("▶ [{}] {} ({:?})", sc.stratum, sc.id, path);

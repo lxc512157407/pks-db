@@ -58,6 +58,10 @@
       "op": "delete",
       "filters": {
         "id": 2
+      },
+      "expect": "any",
+      "meta": {
+        "why": "cancel_order"
       }
     },
     {
@@ -73,7 +77,10 @@
       "filters": {
         "id": 1
       },
-      "expect": "ok"
+      "expect": "any",
+      "meta": {
+        "why": "cancel_order"
+      }
     }
   ]
 }

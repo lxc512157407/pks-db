@@ -41,14 +41,17 @@
         "amount": 300,
         "memo": "Update failed"
       },
-      "expect": "error"
+      "expect": "ok"
     },
     {
       "op": "delete",
       "filters": {
         "id": 1
       },
-      "expect": "ok"
+      "expect": "ok",
+      "meta": {
+        "why": "cancel_order"
+      }
     },
     {
       "op": "select",

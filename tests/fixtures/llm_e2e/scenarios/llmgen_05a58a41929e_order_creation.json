@@ -45,11 +45,7 @@
       "data": {
         "memo": "Order 1 updated"
       },
-      "verify": {
-        "kind": "field_equals",
-        "column": "memo",
-        "value": "Order 1 updated"
-      }
+      "expect": "error"
     },
     {
       "op": "select",
@@ -61,14 +57,18 @@
     },
     {
       "op": "delete",
-      "filters": {}
+      "filters": {},
+      "expect": "error",
+      "meta": {
+        "why": "cancel_order"
+      }
     },
     {
       "op": "select",
       "filters": {},
       "verify": {
         "kind": "row_count",
-        "equals": 0
+        "equals": 1
       }
     },
     {
@@ -80,14 +80,14 @@
           "memo": "Order 2 creation"
         }
       ],
-      "expect": "error"
+      "expect": "ok"
     },
     {
       "op": "select",
       "filters": {},
       "verify": {
         "kind": "row_count",
-        "equals": 1
+        "equals": 2
       }
     },
     {
@@ -105,7 +105,7 @@
       "filters": {},
       "verify": {
         "kind": "row_count",
-        "equals": 2
+        "equals": 3
       }
     }
   ]

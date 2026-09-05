@@ -30,7 +30,7 @@
           "memo": "Order for item A"
         }
       ],
-      "expect": "error"
+      "expect": "ok"
     },
     {
       "op": "insert",

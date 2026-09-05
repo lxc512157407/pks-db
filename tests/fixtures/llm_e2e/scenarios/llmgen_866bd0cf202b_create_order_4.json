@@ -71,6 +71,9 @@
       "op": "delete",
       "filters": {
         "id": 4
+      },
+      "meta": {
+        "why": "cancel_order"
       }
     },
     {

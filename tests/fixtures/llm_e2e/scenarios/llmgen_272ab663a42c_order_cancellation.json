@@ -41,14 +41,18 @@
     },
     {
       "op": "delete",
-      "filters": {}
+      "filters": {},
+      "expect": "error",
+      "meta": {
+        "why": "cancel_order"
+      }
     },
     {
       "op": "select",
       "filters": {},
       "verify": {
         "kind": "row_count",
-        "equals": 0
+        "equals": 1
       }
     },
     {
@@ -60,14 +64,14 @@
           "memo": "Order 5 creation"
         }
       ],
-      "expect": "error"
+      "expect": "ok"
     },
     {
       "op": "select",
       "filters": {},
       "verify": {
         "kind": "row_count",
-        "equals": 1
+        "equals": 2
       }
     }
   ]

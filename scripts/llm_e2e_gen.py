@@ -51,8 +51,10 @@ verify 判据（与行序无关）：{{"kind":"row_count","equals":N}} / {{"kind
 3. 禁止：时间相关、并发、行序假设、update/delete 匹配 0 行的断言（这类步骤不要写 filters 必空的 delete）。
 4. sum 列所在行 amount 不得为 null。
 5. 场景要像一个小业务流（建单→改单→撤单→对账），步骤 5~10 步。
-6. "expect" 只能取 "ok"、"error"、"any" 三者之一，省略即 "ok"；所有 data 里的行都必须含整数 id。
-7. 输出裸 JSON 数组（不要 markdown 围栏、不要解释文字），元素：
+6. "expect" 只能取 "ok"、"error"、"any" 三者之一，省略即 "ok"；所有 data 里的行都必须含整数 id 字段；不得发明字段 vocabulary 之外的新操作。
+7. update 必须带非空 filters（空 filters 触发全表保护被拒）。
+8. delete 步骤必须带意图标签："meta":{{"why":"<蛇形标签>"}}（如 cancel_order/purge_sku），否则被意图门拒绝。
+9. 输出裸 JSON 数组（不要 markdown 围栏、不要解释文字），元素：
 {{"id":"<英文蛇形唯一id>","description":"<一句话>","steps":[...]}}
 
 表内初始无需数据，一切靠 steps 自己 insert。
@@ -127,6 +129,10 @@ def simulate_and_fix(scenario, fixes):
                         step["expect"] = "error"
                         fixes.append(f"{ctx}: 重复主键应为 error，已修正")
                     continue
+                # 反向修正：非重复插入不会报错（引擎实测放行）
+                if step.get("expect") == "error":
+                    fixes.append(f"{ctx}: 非重复插入误标 error → 修正为 ok")
+                    step["expect"] = "ok"
                 if txn:
                     buffer[pk] = dict(r)
                 else:
@@ -134,6 +140,14 @@ def simulate_and_fix(scenario, fixes):
             continue
         if op in ("update", "delete"):
             filters = step.get("filters") or {}
+            # 确定性防御（引擎实证）：空 filters 的 update/delete 触发全表保护，一律拒绝
+            if not filters:
+                kind_cn = "更新" if op == "update" else "删除"
+                if step.get("expect") != "error":
+                    fixes.append(f"{ctx}: 空 filters {kind_cn}触发全表保护 → expect=error")
+                step["expect"] = "error"
+                step.pop("verify", None)
+                continue
             vis = visible_map()
             matched = {pk: r for pk, r in vis.items() if _match(r, filters)}
             if not matched:
@@ -141,23 +155,32 @@ def simulate_and_fix(scenario, fixes):
                     fixes.append(f"{ctx}: {op} 0 行匹配 → expect=any（去 verify）")
                 step["expect"] = "any"
                 step.pop("verify", None)
-            elif op == "update":
-                merge = step.get("data") or {}
-                for pk, row in matched.items():
-                    merged = {**row, **merge}
-                    if txn:
-                        buffer[pk] = merged
-                    else:
-                        committed[pk] = merged
             else:
-                for pk in matched:
-                    if txn:
-                        buffer[pk] = None
-                    else:
-                        committed.pop(pk, None)
+                # 匹配到行的 update/delete 会实际生效——误标 error 一律修正为 ok
+                if step.get("expect") == "error":
+                    fixes.append(f"{ctx}: {op} 匹配 {len(matched)} 行会生效，误标 error → 修正为 ok")
+                    step["expect"] = "ok"
+                if op == "update":
+                    merge = step.get("data") or {}
+                    for pk, row in matched.items():
+                        merged = {**row, **merge}
+                        if txn:
+                            buffer[pk] = merged
+                        else:
+                            committed[pk] = merged
+                else:
+                    for pk in matched:
+                        if txn:
+                            buffer[pk] = None
+                        else:
+                            committed.pop(pk, None)
             continue
         if op == "select":
             filters = step.get("filters") or {}
+            # select 的行缺失语义由 verify 表达，误带 error 期望一律修正
+            if step.get("expect") == "error":
+                fixes.append(f"{ctx}: select 误带 error 期望 → 修正为 ok")
+                step["expect"] = "ok"
             vis = visible_map()
             matched = [r for r in vis.values() if _match(r, filters)]
             verify = step.get("verify")
@@ -186,8 +209,8 @@ def simulate_and_fix(scenario, fixes):
                     verify["value"] = truth
             else:
                 raise ValueError(f"{ctx}: 未知 verify kind {kind}")
-        else:
-            raise ValueError(f"{ctx}: 未知 op {op}")
+            continue
+        raise ValueError(f"{ctx}: 未知 op {op}")
 
 
 def validate_shape(scenario, require_error=False):

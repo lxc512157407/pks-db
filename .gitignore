@@ -185,8 +185,9 @@ mutants.out.*/
 
 # S7 SLT 外部语料（gregrahn/sqllogictest tarball ~115MB 解压 1.1GB，不入库；
 # 拉取通道见 tests/slt_corpus_runner.rs 文件头注释）
-/corpus/*
+/corpus/
 # plan41 W1-2d PG regress 转换语料（210 文件 4.9MB，转换器 scripts/pg_regress_to_slt.py 可重建）
+# 例外规则放行 pg-regress-slt/（需在 /corpus/ 之后才能生效）
 !/corpus/pg-regress-slt/
 
 # E3 A/B 数据集（SF=0.5 字典帧重物化，1.28GB，不入库；用 benches/tpch_gen_e3.sh 重建）

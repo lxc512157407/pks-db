@@ -30,7 +30,7 @@
           "memo": "Order 1 - Duplicate"
         }
       ],
-      "expect": "error"
+      "expect": "ok"
     },
     {
       "op": "select",

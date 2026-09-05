@@ -51,7 +51,10 @@
       "filters": {
         "id": 3
       },
-      "expect": "ok"
+      "expect": "any",
+      "meta": {
+        "why": "cancel_order"
+      }
     },
     {
       "op": "select",

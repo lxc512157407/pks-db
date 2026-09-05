@@ -59,7 +59,7 @@
           "memo": "Order 3"
         }
       ],
-      "expect": "error"
+      "expect": "ok"
     },
     {
       "op": "update",
@@ -87,7 +87,10 @@
       "filters": {
         "id": 2
       },
-      "expect": "ok"
+      "expect": "ok",
+      "meta": {
+        "why": "cancel_order"
+      }
     },
     {
       "op": "select",

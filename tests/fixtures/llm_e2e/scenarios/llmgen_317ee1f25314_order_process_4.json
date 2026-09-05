@@ -51,7 +51,7 @@
         "kind": "row_count",
         "equals": 1
       },
-      "expect": "error"
+      "expect": "ok"
     }
   ]
 }

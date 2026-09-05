@@ -45,11 +45,7 @@
       "data": {
         "memo": "Order 8 amendment"
       },
-      "verify": {
-        "kind": "field_equals",
-        "column": "memo",
-        "value": "Order 8 amendment"
-      }
+      "expect": "error"
     },
     {
       "op": "select",
@@ -68,7 +64,7 @@
           "memo": "Order 9 creation"
         }
       ],
-      "expect": "error"
+      "expect": "ok"
     },
     {
       "op": "select",

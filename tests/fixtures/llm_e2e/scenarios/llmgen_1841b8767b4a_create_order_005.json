@@ -40,6 +40,10 @@
       "op": "delete",
       "filters": {
         "id": 8
+      },
+      "expect": "any",
+      "meta": {
+        "why": "cancel_order"
       }
     },
     {

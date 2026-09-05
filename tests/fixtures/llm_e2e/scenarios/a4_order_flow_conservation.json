@@ -3,19 +3,112 @@
   "stratum": "A4",
   "description": "订单流：插入→更新→删除→守恒校验（A3/A4 骨架样板，LLM 夜窗按此 schema 批量产场景）",
   "fields": [
-    { "name": "id", "type": "I64", "primary_key": true, "nullable": false },
-    { "name": "amount", "type": "I64", "nullable": true },
-    { "name": "memo", "type": "String", "nullable": true }
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
   ],
   "steps": [
-    { "op": "insert", "data": [ { "id": 1, "amount": 100, "memo": "alpha" }, { "id": 2, "amount": 50 }, { "id": 3, "amount": 25 } ] },
-    { "op": "update", "filters": { "id": 1 }, "data": { "amount": 120 } },
-    { "op": "select", "filters": { "id": 1 }, "verify": { "kind": "field_equals", "column": "amount", "value": 120 } },
-    { "op": "delete", "filters": { "id": 2 } },
-    { "op": "select", "filters": {}, "verify": { "kind": "row_count", "equals": 2 } },
-    { "op": "select", "filters": {}, "verify": { "kind": "sum", "column": "amount", "equals": 145 } },
-    { "op": "select", "filters": { "id": 999 }, "verify": { "kind": "row_count", "equals": 0 } },
-    { "op": "insert", "data": { "id": 1, "amount": 1 }, "expect": "error" },
-    { "op": "delete", "filters": { "id": 424242 }, "expect": "any" }
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 100,
+          "memo": "alpha"
+        },
+        {
+          "id": 2,
+          "amount": 50
+        },
+        {
+          "id": 3,
+          "amount": 25
+        }
+      ]
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 1
+      },
+      "data": {
+        "amount": 120
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 1
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "amount",
+        "value": 120
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 2
+      },
+      "meta": {
+        "why": "cancel_order"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 2
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 145
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 999
+      },
+      "verify": {
+        "kind": "row_count",
+        "equals": 0
+      }
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 1,
+        "amount": 1
+      },
+      "expect": "error"
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 424242
+      },
+      "expect": "any"
+    }
   ]
 }

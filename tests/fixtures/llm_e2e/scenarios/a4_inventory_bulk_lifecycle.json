@@ -3,26 +3,132 @@
   "stratum": "A4",
   "description": "库存生命周期：bulk_insert 批量入库→出库→补货，行数与总量守恒（出题：ZCode 交互批次）",
   "fields": [
-    { "name": "id", "type": "I64", "primary_key": true, "nullable": false },
-    { "name": "amount", "type": "I64", "nullable": true },
-    { "name": "memo", "type": "String", "nullable": true }
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
   ],
   "steps": [
-    { "op": "bulk_insert", "data": [
-      { "id": 1, "amount": 10, "memo": "sku-a" },
-      { "id": 2, "amount": 20, "memo": "sku-b" },
-      { "id": 3, "amount": 30, "memo": "sku-c" },
-      { "id": 4, "amount": 40, "memo": "sku-d" },
-      { "id": 5, "amount": 50, "memo": "sku-e" }
-    ] },
-    { "op": "select", "filters": {}, "verify": { "kind": "row_count", "equals": 5 } },
-    { "op": "delete", "filters": { "id": 2 } },
-    { "op": "delete", "filters": { "id": 4 } },
-    { "op": "select", "filters": {}, "verify": { "kind": "row_count", "equals": 3 } },
-    { "op": "select", "filters": {}, "verify": { "kind": "sum", "column": "amount", "equals": 90 } },
-    { "op": "upsert", "data": { "id": 2, "amount": 25, "memo": "sku-b-restock" } },
-    { "op": "select", "filters": {}, "verify": { "kind": "row_count", "equals": 4 } },
-    { "op": "select", "filters": { "id": 2 }, "verify": { "kind": "field_equals", "column": "memo", "value": "sku-b-restock" } },
-    { "op": "select", "filters": {}, "verify": { "kind": "sum", "column": "amount", "equals": 115 } }
+    {
+      "op": "bulk_insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 10,
+          "memo": "sku-a"
+        },
+        {
+          "id": 2,
+          "amount": 20,
+          "memo": "sku-b"
+        },
+        {
+          "id": 3,
+          "amount": 30,
+          "memo": "sku-c"
+        },
+        {
+          "id": 4,
+          "amount": 40,
+          "memo": "sku-d"
+        },
+        {
+          "id": 5,
+          "amount": 50,
+          "memo": "sku-e"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 5
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 2
+      },
+      "meta": {
+        "why": "write_off_sku"
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 4
+      },
+      "meta": {
+        "why": "write_off_sku2"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 3
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 90
+      }
+    },
+    {
+      "op": "upsert",
+      "data": {
+        "id": 2,
+        "amount": 25,
+        "memo": "sku-b-restock"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 4
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 2
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "memo",
+        "value": "sku-b-restock"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 115
+      }
+    }
   ]
 }

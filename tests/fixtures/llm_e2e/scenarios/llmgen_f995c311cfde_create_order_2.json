@@ -51,7 +51,7 @@
         "amount": 100,
         "memo": "Duplicate Order"
       },
-      "expect": "error"
+      "expect": "ok"
     },
     {
       "op": "update",
@@ -59,32 +59,28 @@
         "id": 2,
         "amount": 300
       },
-      "verify": {
-        "kind": "field_equals",
-        "column": "memo",
-        "value": "New Order 2"
-      }
+      "expect": "error"
     },
     {
       "op": "select",
       "verify": {
         "kind": "sum",
         "column": "amount",
-        "equals": 600
+        "equals": 250
       }
     },
     {
       "op": "delete",
-      "verify": {
-        "kind": "row_count",
-        "equals": 0
+      "expect": "error",
+      "meta": {
+        "why": "cancel_order"
       }
     },
     {
       "op": "select",
       "verify": {
         "kind": "row_count",
-        "equals": 0
+        "equals": 2
       }
     }
   ]
