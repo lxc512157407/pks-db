@@ -114,6 +114,35 @@ impl DsqpExecutor {
         // 断电安全：逐条写时每条同步记 txn_journal undo 快照；部分写入断电后
         // recover_pending_txns 回滚；全部写完 + storage.commit 后记 Commit 帧。
         if let Some(workspace) = self.take_workspace(txn_id) {
+            // OCC 读集校验（first-committer-wins）：读集∩写集 的 key 若被
+            // 并发事务在"读快照之后、COMMIT 之前"修改过，本事务基于过期快照
+            // 计算写值 → 提交即覆盖对方成果（丢失更新）。此前引擎只校验
+            // 写写互斥（2PL 表级锁），未做读集校验 → tpcc 守恒律违例暴露。
+            //
+            // 冲突路径必须**完整 abort 清理**（与 execute_rollback 对称）：
+            // 释放表写锁 + 清 TTL 时间表 + 失效结果缓存。提前裸返回会泄漏
+            // 表写锁 → 后续所有需要该表锁的事务卡到 TABLE_LOCK_TIMEOUT，
+            // 高冲突负载下表现为全局挂死（tpcc 4 线程实测死锁）。
+            if let Err(occ_err) = self.validate_occ_read_set(txn_id, &workspace) {
+                self.storage.rollback(txn_id)?;
+                self.release_all_write_locks(txn_id);
+                for table in workspace.tables.keys() {
+                    self.cache_manager
+                        .invalidate_table(&self.cache_table_key(table));
+                    self.bump_generation(table);
+                }
+                self.txn_start_times()
+                    .write()
+                    .map_err(|e| {
+                        PksError::TransactionError(format!(
+                            "failed to acquire transaction timetable lock (occ-abort): {}",
+                            e
+                        ))
+                    })?
+                    .remove(txn_id);
+                tracing::warn!(txn_id = %txn_id, error = %occ_err, "OCC conflict: transaction auto-aborted (first-committer-wins)");
+                return Err(occ_err);
+            }
             self.flush_workspace_to_storage(txn_id, workspace)?;
         }
 
@@ -285,6 +314,41 @@ impl DsqpExecutor {
             }
             if !delete_keys.is_empty() {
                 self.gate_batch_writes(WalOpType::Delete, table, &delete_keys)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// OCC 读集校验（first-committer-wins）：
+    /// 读集∩写集 的 key 若在"读快照之后、本 COMMIT 之前"被并发事务修改
+    /// （存储当前值 ≠ 快照值），本事务基于过期快照计算的写值会覆盖对方成果
+    /// （丢失更新）。检测到即拒绝提交（客户端可重读重算重试）。
+    /// 只校验本事务**要写的表**——纯读表不参与写覆盖，无需校验。
+    fn validate_occ_read_set(
+        &self,
+        txn_id: &str,
+        workspace: &super::write_buffer::TxnWorkspace,
+    ) -> PksResult<()> {
+        for (table, tw) in &workspace.tables {
+            // 只校验有 pending 写入的表（写写冲突面）
+            if tw.pending.is_empty() {
+                continue;
+            }
+            for (key, snap_row) in &tw.snapshot {
+                let current = self.storage.get(table, *key)?;
+                // 快照 None=读时不存在；现存在=被并发插入 → 冲突
+                // 快照 Some=读时存在；现不存在/内容不同=被并发修改/删除 → 冲突
+                let conflicting = match (snap_row, current) {
+                    (None, None) => false,
+                    (None, Some(_)) => true,
+                    (Some(_), None) => true,
+                    (Some(snap), Some(cur)) => snap.values != cur.values,
+                };
+                if conflicting {
+                    return Err(PksError::TransactionError(format!(
+                        "OCC write conflict on table '{table}' key {key}: row changed by a concurrent transaction since read (lost-update prevention, first-committer-wins); txn {txn_id} aborted",
+                    )));
+                }
             }
         }
         Ok(())

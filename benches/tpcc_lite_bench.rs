@@ -70,6 +70,21 @@ fn exec(db: &PksDb, req: DsqpRequest) -> Vec<std::collections::HashMap<String, s
     })
 }
 
+/// 带状态返回的 exec：用于 COMMIT 时检测 OCC 冲突等错误
+fn exec_with_status(db: &PksDb, req: DsqpRequest) -> Result<Vec<std::collections::HashMap<String, serde_json::Value>>, String> {
+    scope_with_auth_sync(Some(Principal::super_admin("tpcc")), None, || {
+        db.execute(&req)
+            .map(|resp| {
+                if resp.status == "success" {
+                    Ok(resp.data)
+                } else {
+                    Err(resp.error.unwrap_or_else(|| "unknown error".into()))
+                }
+            })
+            .unwrap_or_else(|e| Err(e.to_string()))
+    })
+}
+
 /// 带事务上下文的请求封装（per-thread 事务隔离：每线程独立 txn_id）
 fn with_txn(mut req: DsqpRequest, txn: &str) -> DsqpRequest {
     req.via.insert("transaction_id".into(), txn.to_string());
@@ -95,8 +110,11 @@ fn txn_begin(db: &PksDb) -> String {
         .expect("Begin 响应应携带 transaction_id")
 }
 
-fn txn_commit(db: &PksDb, txn: &str) {
-    let _ = exec(
+/// 事务提交：返回 Ok(()) 成功 / Err(原因)（OCC 冲突等）。
+/// 调用方（NewOrder/Payment/Delivery）收到 Err 时应放弃本次事务效果——
+/// ledger 不入账（守恒律右侧不动），与存储未生效一致。
+fn txn_commit(db: &PksDb, txn: &str) -> Result<(), String> {
+    exec_with_status(
         db,
         with_txn(
             DsqpRequest {
@@ -105,7 +123,8 @@ fn txn_commit(db: &PksDb, txn: &str) {
             },
             txn,
         ),
-    );
+    )
+    .map(|_| ())
 }
 
 fn txn_rollback(db: &PksDb, txn: &str) {
@@ -141,9 +160,9 @@ fn sel_i64_txn(db: &PksDb, txn: &str, table: &str, key_field: &str, key: i64, va
         .unwrap_or(-1)
 }
 
-/// 带事务上下文的 Update
-fn upd_field_txn(db: &PksDb, txn: &str, table: &str, key_field: &str, key: i64, val_field: &str, new_val: i64) {
-    let _ = exec(
+/// 带事务上下文的 Update（语句失败返回 Err——表锁超时/OCC 预检等；调用方应放弃事务）
+fn upd_field_txn(db: &PksDb, txn: &str, table: &str, key_field: &str, key: i64, val_field: &str, new_val: i64) -> Result<(), String> {
+    exec_with_status(
         db,
         with_txn(
             DsqpRequest {
@@ -155,7 +174,8 @@ fn upd_field_txn(db: &PksDb, txn: &str, table: &str, key_field: &str, key: i64, 
             },
             txn,
         ),
-    );
+    )
+    .map(|_| ())
 }
 
 /// 带事务上下文的 Insert
@@ -282,16 +302,26 @@ fn txn_new_order(db: &PksDb, ledger: &Ledger, rng: &mut impl Rng) {
     let c = rng.gen_range(1..=CUSTOMERS_PER_D * DISTRICTS_PER_W);
 
     let txn = txn_begin(db);
-    // 扣库存（read-modify-write，事务内防丢失更新）
-    let cur = sel_i64_txn(db, &txn, "stock", "s_i_id", item, "s_quantity");
-    if cur >= 0 {
-        upd_field_txn(db, &txn, "stock", "s_i_id", item, "s_quantity", cur - qty);
+    // 扣库存（read-modify-write）+ 建订单；任一语句失败（含读失败 -1）→ rollback 不入账
+    let order_ok = (|| -> Result<(), String> {
+        let cur = sel_i64_txn(db, &txn, "stock", "s_i_id", item, "s_quantity");
+        if cur < 0 {
+            return Err(format!("stock s_i_id={item} read failed (-1 sentinel)"));
+        }
+        upd_field_txn(db, &txn, "stock", "s_i_id", item, "s_quantity", cur - qty)?;
+        insert_txn(db, &txn, "orders", json!([{ "o_id": c * 1000 + item, "c_id": c, "w_id": w, "delivered": 0 }]));
+        txn_commit(db, &txn)
+    })();
+    match order_ok {
+        Ok(()) => {
+            ledger.neworder_qty_total.fetch_add(qty as u64, Ordering::Relaxed);
+            ledger.record("NewOrder");
+        }
+        Err(_) => {
+            txn_rollback(db, &txn);
+            ledger.record("NewOrderAborted");
+        }
     }
-    // 建订单
-    insert_txn(db, &txn, "orders", json!([{ "o_id": c * 1000 + item, "c_id": c, "w_id": w, "delivered": 0 }]));
-    txn_commit(db, &txn);
-    ledger.neworder_qty_total.fetch_add(qty as u64, Ordering::Relaxed);
-    ledger.record("NewOrder");
 }
 
 fn txn_payment(db: &PksDb, ledger: &Ledger, rng: &mut impl Rng) {
@@ -300,18 +330,33 @@ fn txn_payment(db: &PksDb, ledger: &Ledger, rng: &mut impl Rng) {
     let v = rng.gen_range(1..=50i64);
 
     let txn = txn_begin(db);
-    // 客户扣款 + 仓库进账（金额转移：L1，事务内原子）
-    let bal = sel_i64_txn(db, &txn, "customer", "c_id", c, "c_balance");
-    if bal >= 0 {
-        upd_field_txn(db, &txn, "customer", "c_id", c, "c_balance", bal - v);
+    // 客户扣款 + 仓库进账（金额转移：L1，事务内原子）。
+    // 任一语句失败（表锁超时/读失败等）→ 整体放弃：rollback + 不入账。
+    // 读失败（-1 哨兵）不得静默降级为"跳过扣款"——那会变成单边转移
+    // （进账生效扣款丢失），正是 L1 违例"钱凭空变多"的根源。
+    let payment_ok = (|| -> Result<(), String> {
+        let bal = sel_i64_txn(db, &txn, "customer", "c_id", c, "c_balance");
+        if bal < 0 {
+            return Err(format!("customer c_id={c} read failed (-1 sentinel)"));
+        }
+        upd_field_txn(db, &txn, "customer", "c_id", c, "c_balance", bal - v)?;
+        let ytd = sel_i64_txn(db, &txn, "warehouse", "w_id", w, "w_ytd");
+        if ytd < 0 {
+            return Err(format!("warehouse w_id={w} read failed (-1 sentinel)"));
+        }
+        upd_field_txn(db, &txn, "warehouse", "w_id", w, "w_ytd", ytd + v)?;
+        txn_commit(db, &txn)
+    })();
+    match payment_ok {
+        Ok(()) => {
+            ledger.payment_total.fetch_add(v as u64, Ordering::Relaxed);
+            ledger.record("Payment");
+        }
+        Err(_) => {
+            txn_rollback(db, &txn);
+            ledger.record("PaymentAborted");
+        }
     }
-    let ytd = sel_i64_txn(db, &txn, "warehouse", "w_id", w, "w_ytd");
-    if ytd >= 0 {
-        upd_field_txn(db, &txn, "warehouse", "w_id", w, "w_ytd", ytd + v);
-    }
-    txn_commit(db, &txn);
-    ledger.payment_total.fetch_add(v as u64, Ordering::Relaxed);
-    ledger.record("Payment");
 }
 
 fn txn_order_status(db: &PksDb, ledger: &Ledger, rng: &mut impl Rng) {
@@ -332,7 +377,10 @@ fn txn_delivery(db: &PksDb, ledger: &Ledger, rng: &mut impl Rng) {
     let c = rng.gen_range(1..=CUSTOMERS_PER_D * DISTRICTS_PER_W);
     let txn = txn_begin(db);
     upd_field_txn(db, &txn, "orders", "o_id", c * 1000, "delivered", 1);
-    txn_commit(db, &txn);
+    if txn_commit(db, &txn).is_err() {
+        ledger.record("DeliveryAborted");
+        return;
+    }
     ledger.record("Delivery");
 }
 

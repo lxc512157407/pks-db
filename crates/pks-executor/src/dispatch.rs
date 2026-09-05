@@ -341,7 +341,12 @@ impl DsqpExecutor {
         }
 
         // 缓存检查（仅 Select）
-        if req.operation == DsqpOperation::Select {
+        if req.operation == DsqpOperation::Select && req.transaction_id().is_none() {
+            // ↑ 显式事务内禁用结果缓存：缓存命中会绕过 workspace（既不合并
+            // pending 破坏 read-your-writes，也不记 snapshot 使 OCC 读集校验
+            // 失去凭据）→ 基于过期缓存值的写覆盖已提交数据（丢失更新，
+            // occ_lost_update_repro 复现：validate 无凭据放行 + flush 覆盖）。
+            // 事务内 SELECT 一律回源走 workspace_pk_from_storage / merge 路径。
             // 工作项4：原模式缓存（CacheManager.plan_cache，pattern_fingerprint 键）
             // 是只写不读的死代码（命中后 TODO continue 原流程），已删除。
             // 计划缓存统一由 QueryPlanner.plan_cache 承担（planner_core.rs plan()
