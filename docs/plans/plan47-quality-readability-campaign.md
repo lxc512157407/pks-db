@@ -54,6 +54,7 @@
 | 🔴-修复确认 | **rollback 点查幻影已被同事重构修复**：a3_transaction_atomicity 重放转绿；`tests/txn_rollback_pk_phantom_repro.rs` 已摘 ignore 转正式回归（`b60265d9`，同事执行），本夜复跑通过（0.31s） | ✅ 修复确认 | repro 永久回归在树，复跑绿 |
 | B4-通宵量产 | 用户睡前指示免费窗持续生成：挂无人值守链 `llm_e2e_gen --count 300 --k 5`（glm-5.3-flash 正门免费档，429 退避+即时落盘）→ 完成后自动接全量重放，日志 /tmp/overnight_{gen,replay}.log。产出与判卷结果由次日会话入库 | 🔄 运行中 | — |
 | B4-生成层二次进化 | 09-06 复盘：通宵链实锤 **glm-5.3-flash 平台 API 全夜 429（免费窗不覆盖 open.bigmodel.cn v4）**，零产出；换 glm-4-flash（常免档）后拒绝率 96%（弱模型记不住 error 步规则）。两修：①prompt 上 few-shot 完整范例；②**重复主键 error 步由模拟器确定性合成**（id 取自场景既有行，机械必然正确——规则本意由 oracle 保证，不寄望弱模型）。5 新场景过引擎重放全绿 | ✅ `703ec9cb` | selftest+全量重放绿；白天量产链（glm-4-flash count 50→自动重放）已挂 |
+| B4-量产链首批 | 白天量产链（glm-4-flash count 50→自动重放）首战全绿：**50 新场景入库（`3ae67580`）**，场景总量 **86 llmgen + 9 手写 + 41 jsonl 用例，重放 42s 零失败**。业务面显著铺开：订单/支付/退款/库存/换货/预订/对账等多主题流。**可常态化**：白天 glm-4-flash 量产 + 夜窗 5.3-flash（若拿到正确端点）+ 每夜夜巡自动重放 | ✅ `3ae67580` | 生成→重放全链自动化验证 |
 | B5 | 五债门禁固化进 CI | `.github/workflows/quality.yml` 新增 `five-debt-gates` job（阻断级，纯 grep 秒级）：门1/门2 全仓口径（修正后）、门3/门4 保持 SOP 原 src/ 口径（crates/ tests/ 下有合法 unimplemented! 测试脚手架——reconciliation_tests.rs mock 方法，**全仓扩门前须先加测试脚手架豁免**）、门5 基线文件存在 | ✅ 2026-09-05 | YAML 解析验证 + 门1~5 本地全量模拟通过 |
 
 ### 2.1 B4 合并设计：多层语料 × 判卷矩阵（2026-09-05 用户拍板"类型越多越复杂越能找出自己的 bug"）
