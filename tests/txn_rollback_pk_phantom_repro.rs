@@ -7,12 +7,13 @@
 //!   - 但按主键点查 `filters: {"id": 3}` 仍返回已回滚行（amount=999，
 //!     `_pks_uid: Null`）✗ —— 主键索引/扫描路径可见性分裂。
 //!
-//! 正确语义：rollback 后任何路径都不得返回该行。本测试断言正确语义，
-//! 修复前 `#[ignore]` 门控（不进 CI 红灯）；修复后摘除 ignore 转正式回归。
+//! 正确语义：rollback 后任何路径都不得返回该行。本测试断言正确语义。
+//! 修复 `8e80925e`（execute_rollback 补 invalidate_table+bump_generation，
+//! 与 COMMIT 路径对称）验证通过，2026-09-05 摘除 ignore 转正式回归。
 //!
 //! 复跑方式：
 //! ```text
-//! cargo test --test txn_rollback_pk_phantom_repro -- --ignored
+//! cargo test --test txn_rollback_pk_phantom_repro
 //! ```
 #![cfg(feature = "sql-full")]
 
@@ -69,7 +70,6 @@ fn with_txn(mut req: DsqpRequest, txn: &str) -> DsqpRequest {
 }
 
 #[test]
-#[ignore = "plan47 发现：rollback 后主键点查幻影行（索引/扫描可见性分裂），修复前显式运行"]
 fn rollback_must_remove_row_from_pk_lookup() {
     let db = PksDb::open_memory().expect("open_memory");
     db.create_table(entity()).expect("create_table");
