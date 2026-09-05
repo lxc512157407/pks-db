@@ -3,9 +3,9 @@
 //!
 //! - `pks_hooks`（crates/pks-hooks）：`PksHook` trait + `HookRegistry` +
 //!   `HookCtx`/`AccessCtx`/`GateAction`/`AccessResult`——仅依赖 pks-common；
-//! - 本模块 `adapters.rs`：全部具体插件（AccessLogHook/AuthzHook/FreshnessHook/
+//! - 本模块 `adapters/`：全部具体插件（AccessLogHook/AuthzHook/FreshnessHook/
 //!   HotRegionHook/AuditValueHook/AuditLeaderHook/AuditNodeHook/RaftFlowHook 等），
-//!   依赖 distributed/engine/auth 内部件，未来随 pks-engine 收编。
+//!   依赖 distributed/engine/auth 内部件。
 //!
 //! 此处 re-export 保持全库 `crate::hooks::{PksHook, HookRegistry, ...}` 引用零改动。
 

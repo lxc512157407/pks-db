@@ -457,6 +457,12 @@ impl TableProvider for PksTableProvider {
             ));
         }
         let mut push_filters = build_push_filters(&filters, &self.entity.fields);
+        // 🔴 SLT index/delete 实锤（2026-09-05）：filters **非空**但全部不可下推
+        // （OR / NOT 复合谓词在 try_push_filter 返回 None 被跳过）时，push_filters
+        // 为空——原实现把它当"无 WHERE"走 truncate **全删**（`DELETE WHERE OR复合`
+        // 删光全表）。必须区分「调用方没给 filters」与「给了但全不可下推」：
+        // 后者退回全表扫 + 逐行求值原始 filter 表达式（数据面安全第一）。
+        let filters_unpushable = !filters.is_empty() && push_filters.is_empty();
         // 归属条件并入（含无 WHERE 场景：注入 owner 后 push_filters 非空，
         // 走 scan_filtered 而非 truncate 快捷路径——B1 修复核心）。
         if let Err(e) = crate::auth::apply_owner_read_filter(
@@ -472,10 +478,30 @@ impl TableProvider for PksTableProvider {
                 .map_err(|e| {
                     DataFusionError::External(format!("PKS scan_filtered failed: {e}").into())
                 })?
+        } else if filters_unpushable {
+            // WHERE 有条件但一条都下推不了（OR/NOT 复合等）→ 全表扫，行级求值
+            self.storage
+                .scan_filtered(&self.table, &HashMap::new())
+                .map_err(|e| {
+                    DataFusionError::External(format!("PKS scan_filtered(全表) failed: {e}").into())
+                })?
         } else {
             // 无 filter 且无归属注入（off 档 / 超管 / 内部表）= DELETE FROM t（全删）
             self.truncate_table()?;
-            return Ok(count_plan(state, 0).await?); // 行数未知，返回 0（语义上 truncate 不计行数）
+            return count_plan(state, 0).await; // 行数未知，返回 0（语义上 truncate 不计行数）
+        };
+        // 🔴 SLT index/delete/slt_good_4 实锤（2026-09-05 第二刀）：**部分下推成功**
+        // （如 AND 链里只有 `col3 >= 85` 可推）时，scan 产出的是已下推子集的超集——
+        // 未下推的剩余条件（IS NULL / OR / 常量谓词）此前被静默忽略 → 删除范围
+        // 超集（多删行）。只要调用方给了 filters，删除行集一律对**全部原始
+        // filters** 行级复核（多 filter 间 AND）；filters 为空才直接删 scan 结果。
+        // 不可求值形态 row_matches_expr 返回 false（宁不删不误删）。
+        let rows: Vec<_> = if !filters.is_empty() {
+            rows.into_iter()
+                .filter(|row| filters.iter().all(|f| row_matches_expr(row, f)))
+                .collect()
+        } else {
+            rows
         };
 
         // 🟡-17c.2 修复：原先失败行用 `is_ok()` 静默跳过，返回 deleted 低于实际，
@@ -612,7 +638,7 @@ impl TableProvider for PksTableProvider {
                 crate::auth::DENY_OR_MISSING
             )));
         }
-        let count = self.storage.count(&self.table).unwrap_or(0) as u64;
+        let count = self.storage.count(&self.table).unwrap_or(0);
         self.truncate_table()?;
         Ok(count_plan(state, count).await?)
     }
@@ -700,6 +726,108 @@ async fn count_plan(state: &dyn Session, count: u64) -> Result<Arc<dyn Execution
         .map_err(|e| DataFusionError::External(format!("MemTable construction failed: {e}").into()))?;
     // 复用 scan 的调用模式（与 pks_provider.rs:124 一致）：scan(state, projection, &[], limit)
     mem_table.scan(state, None, &[], None).await
+}
+
+/// 行级求值 DataFusion 下推 filter（OR/NOT 复合等不可下推形态）。
+///
+/// 🔴 SLT index/delete 实锤（2026-09-05）：`DELETE WHERE OR复合` 的 filters
+/// 在 build_push_filters 全部被跳过 → push_filters 空 → 原实现走 truncate
+/// 全删。此函数把原始 Expr 在行上精确求值，删除范围与 WHERE 语义一致。
+/// 仅支持删扫所需的最小表达式集（列-字面量比较 + And/Or/Not 组合）；
+/// 复杂形态（子查询/函数）求值失败时保守**放行该行**交由上层语义
+/// （宁少删不误删——删错行不可逆）。
+fn row_matches_expr(row: &crate::storage::pks_backend::Row, expr: &Expr) -> bool {
+    use datafusion::logical_expr::{BinaryExpr, Expr};
+    match expr {
+        Expr::BinaryExpr(BinaryExpr { left, op, right }) => {
+            // 列-字面量比较（含字面量在左的镜像）
+            if let Some((col, lit)) = col_lit_pair(left, right) {
+                let Some(v) = row_value_f64(row, col) else {
+                    // 列找不到/非数值：该行的此比较不可求值 → 不匹配（不删）
+                    return false;
+                };
+                return match op {
+                    Operator::Eq => v == lit,
+                    Operator::NotEq => v != lit,
+                    Operator::Lt => v < lit,
+                    Operator::LtEq => v <= lit,
+                    Operator::Gt => v > lit,
+                    Operator::GtEq => v >= lit,
+                    _ => false, // 其他算子不可求值 → 不匹配
+                };
+            }
+            match op {
+                Operator::And => row_matches_expr(row, left) && row_matches_expr(row, right),
+                Operator::Or => row_matches_expr(row, left) || row_matches_expr(row, right),
+                _ => false, // 未知结构不可求值 → 不匹配
+            }
+        }
+        Expr::Not(e) => !row_matches_expr(row, e),
+        Expr::IsNull(inner) => {
+            // IS NULL：列值为 NULL 才匹配
+            if let Expr::Column(c) = inner.as_ref() {
+                return row_value_is_null(row, &c.name);
+            }
+            false
+        }
+        Expr::IsNotNull(inner) => {
+            if let Expr::Column(c) = inner.as_ref() {
+                return !row_value_is_null(row, &c.name);
+            }
+            false
+        }
+        _ => false, // 未知形态不可求值 → 不匹配（宁不删，不误删——删错行不可逆）
+    }
+}
+
+/// 行取列值是否为 NULL。
+fn row_value_is_null(row: &crate::storage::pks_backend::Row, col: &str) -> bool {
+    let Some(idx) = row.field_names.iter().position(|f| f == col) else {
+        return false; // 列不存在视为非 NULL（谓词不匹配）
+    };
+    matches!(
+        row.values.get(idx),
+        Some(crate::storage::pks_backend::CompactValue::Null)
+    )
+}
+
+/// (列名, 字面量 f64) 提取；左右镜像归一。非列-字面量形态返回 None
+/// （算子由调用方从 BinaryExpr.op 取）。
+fn col_lit_pair<'a>(left: &'a Expr, right: &'a Expr) -> Option<(&'a str, f64)> {
+    use datafusion::logical_expr::Expr;
+    match (left, right) {
+        (Expr::Column(c), Expr::Literal(s, _)) => Some((c.name.as_str(), scalar_f64(s)?)),
+        (Expr::Literal(s, _), Expr::Column(c)) => Some((c.name.as_str(), scalar_f64(s)?)),
+        _ => None,
+    }
+}
+
+/// ScalarValue → f64（数值列谓词求值用）。
+fn scalar_f64(s: &datafusion::common::ScalarValue) -> Option<f64> {
+    use datafusion::common::ScalarValue;
+    match s {
+        ScalarValue::Int64(Some(v)) => Some(*v as f64),
+        ScalarValue::Int32(Some(v)) => Some(*v as f64),
+        ScalarValue::UInt64(Some(v)) => Some(*v as f64),
+        ScalarValue::Float64(Some(v)) => Some(*v),
+        ScalarValue::Float32(Some(v)) => Some(*v as f64),
+        ScalarValue::Utf8(Some(v)) => v.parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
+/// 行取列值 → f64（谓词求值用）。找不到列/非数值返回 None。
+fn row_value_f64(row: &crate::storage::pks_backend::Row, col: &str) -> Option<f64> {
+    let idx = row.field_names.iter().position(|f| f == col)?;
+    let cv = row.values.get(idx)?;
+    match cv {
+        crate::storage::pks_backend::CompactValue::I64(v) => Some(*v as f64),
+        crate::storage::pks_backend::CompactValue::U64(v) => Some(*v as f64),
+        crate::storage::pks_backend::CompactValue::F64(v) => Some(*v),
+        crate::storage::pks_backend::CompactValue::SmallStr(s) => s.as_str().parse().ok(),
+        crate::storage::pks_backend::CompactValue::String(s) => s.parse().ok(),
+        _ => None,
+    }
 }
 
 /// `CompactValue` → `serde_json::Value`（UPDATE 合并原行时用）。

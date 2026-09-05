@@ -32,7 +32,7 @@ use datafusion::physical_plan::joins::HashJoinExec;
 fn plan_rows(plan: &Arc<dyn ExecutionPlan>) -> Option<usize> {
     plan.partition_statistics(None)
         .ok()
-        .and_then(|s| s.num_rows.get_value().map(|v| *v as usize))
+        .and_then(|s| s.num_rows.get_value().copied())
 }
 
 /// 子树内是否含聚合算子（AggregateExec）。IN (SELECT ... GROUP BY ...)
@@ -92,7 +92,7 @@ impl PhysicalOptimizerRule for SemiJoinBuildSideRule {
             };
             if swap_by_structure || swap_by_stats {
                 let swapped = hj
-                    .swap_inputs(hj.partition_mode().clone())
+                    .swap_inputs(*hj.partition_mode())
                     .map_err(|e| {
                         datafusion::common::DataFusionError::Internal(format!(
                             "SemiJoinBuildSideRule swap failed: {e}"

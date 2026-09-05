@@ -153,11 +153,18 @@ impl PksSqlRouter {
     /// - DataFusion 结果：`RecordBatch` → JSON 行（`record_batches_to_rows`）。
     pub async fn execute_rows(&self, sql: &str) -> Result<Vec<serde_json::Value>, RouterError> {
         match self.execute(sql).await? {
-            RouteResult::Dsqp(resp) => Ok(resp
-                .data
-                .into_iter()
-                .map(|m| serde_json::Value::Object(m.into_iter().collect()))
-                .collect()),
+            RouteResult::Dsqp(resp) => {
+                // 🔴 列序恢复（basis.slt 实锤 2026-09-05）：DSQP 出口是 HashMap
+                //（键序随机），serde_json Map=IndexMap（插入序）——按 HashMap 迭代
+                // 序插入 = 列序漂移。按 SELECT 投影序重排 entry（识别失败保留原序，
+                // 确定性回退）。见 router_projection.rs 头注释。
+                let data = super::router_projection::reorder_rows_by_projection(sql, &resp.data)
+                    .unwrap_or(resp.data);
+                Ok(data
+                    .into_iter()
+                    .map(|m| serde_json::Value::Object(m.into_iter().collect()))
+                    .collect())
+            }
             RouteResult::DataFusion(batches) | RouteResult::DataFusionCacheHit(batches) => Ok(
                 crate::datafusion::arrow_conv::record_batches_to_rows(&batches),
             ),

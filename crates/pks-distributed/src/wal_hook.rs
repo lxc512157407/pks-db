@@ -67,9 +67,13 @@ pub struct RaftReplicationHook {
     default_ack: AckLevel,
     /// D3: shard 写入计数回调（每次复制成功后调用，供自动 split 判定热度）。
     /// 注入后 `on_batch_flushed` 在每个 shard 复制成功后调一次。
+    /// 回调 trait object 的包装类型即线程安全契约。
+    #[allow(clippy::type_complexity)]
     shard_write_cb: Option<Arc<dyn Fn(super::shard_router::ShardId) + Send + Sync>>,
     /// D9: CDC 事件回调（每次批次复制成功后调用，供 cdc_manager fan-out 变更事件）。
     /// 接收完整的 WalEntry 切片，回调内部转为 CdcEvent 并调 fan_out_changeset。
+    /// 回调 trait object 的包装类型即线程安全契约。
+    #[allow(clippy::type_complexity)]
     cdc_cb: Option<Arc<dyn Fn(&[WalEntry]) + Send + Sync>>,
 }
 
@@ -107,6 +111,8 @@ impl RaftReplicationHook {
     }
 
     /// D9: 注入 CDC 事件回调（每次批次复制成功后调用，供 cdc_manager fan-out）
+    /// 回调 trait object 的包装类型即线程安全契约。
+    #[allow(clippy::type_complexity)]
     pub fn with_cdc_callback(mut self, cb: Arc<dyn Fn(&[WalEntry]) + Send + Sync>) -> Self {
         self.cdc_cb = Some(cb);
         self

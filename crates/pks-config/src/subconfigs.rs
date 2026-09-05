@@ -300,6 +300,7 @@ impl Default for RateLimitSection {
 /// （本段保持关闭即可）。证书为 PEM 文件路径，构建期加载、重启生效。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
+#[derive(Default)]
 pub struct TlsSection {
     /// 是否启用进程内 TLS 终止（默认 false）
     pub enabled: bool,
@@ -309,12 +310,3 @@ pub struct TlsSection {
     pub key_path: String,
 }
 
-impl Default for TlsSection {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            cert_path: String::new(),
-            key_path: String::new(),
-        }
-    }
-}

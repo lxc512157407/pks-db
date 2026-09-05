@@ -161,11 +161,10 @@ impl LazyPaxSource {
         let Some(&(offset, _, kmin, kmax)) = self.blocks.get(i) else {
             return Ok(None); // 越界 = 无此块（迭代器自然终止语义）
         };
-        if let Some((lo, hi)) = key_range {
-            if kmax < lo || kmin > hi {
+        if let Some((lo, hi)) = key_range
+            && (kmax < lo || kmin > hi) {
                 return Ok(None); // 块 key 区间与查询区间交空——跳过
             }
-        }
         let start = offset as usize;
         let end = self
             .blocks
@@ -202,11 +201,10 @@ impl LazyPaxSource {
         if block.estimated_size == 0 {
             block.estimated_size = block.row_count * block.columns.len() * 16;
         }
-        if let Some(cache) = &self.block_cache {
-            if projected.is_none() {
+        if let Some(cache) = &self.block_cache
+            && projected.is_none() {
                 return Ok(Some((*cache.put(i, block)).clone()));
             }
-        }
         Ok(Some(block))
     }
 

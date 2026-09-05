@@ -195,7 +195,14 @@ impl PaxTable {
         self.get(key)
     }
 
-    /// 更新一行
+    /// 🔴-13 修复：update/delete 每 op 无条件 flush buffer → 每次 update 把
+    /// 少量 buffer 行转成独立 pax 块（blocks 每 op +1，churn 浸泡 10 分钟
+    /// blocks 从 200 涨到 800，元数据膨胀 ~1MB/op——本机内存形态根因）。
+    /// 新策略：先查 buffer（不 flush 也能命中），只在 buffer 未命中且
+    /// blocks 可能含该 key 时才 flush（保守：key_index 查不到才 flush）。
+    /// buffer 命中时跳过 flush——buffer 内原地改零块增长。
+    /// 复杂度来自 buffer/buffer_compact/blocks 三级查找路径的级联命中。
+    #[allow(clippy::cognitive_complexity)]
     pub fn update_row(&mut self, key: i64, updates: &HashMap<String, Value>) -> bool {
         // 🔴-13 修复：update/delete 每 op 无条件 flush buffer → 每次 update 把
         // 少量 buffer 行转成独立 pax 块（blocks 每 op +1，churn 浸泡 10 分钟

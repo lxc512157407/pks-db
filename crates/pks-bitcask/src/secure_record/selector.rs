@@ -16,6 +16,7 @@ use std::sync::Arc;
 pub type SharedCryptoProvider = Arc<dyn CryptoProvider>;
 
 /// 从环境变量创建生产 Provider。
+#[allow(dead_code)]
 pub fn provider_from_env() -> Option<SharedCryptoProvider> {
     #[cfg(not(feature = "crypto-gm"))]
     {
@@ -66,7 +67,7 @@ pub fn provider_from_config(enable: bool, provider_name: &str) -> Option<SharedC
 ///
 /// 铁律 16/17：迁移到 tests/ 后必须可访问，使用 `#[doc(hidden)] pub` 暴露给集成测试。
 #[doc(hidden)]
-pub fn provider_for_test(key: [u8; 16]) -> pks_common::error::PksResult<SharedCryptoProvider> {
+pub fn provider_for_test(_key: [u8; 16]) -> pks_common::error::PksResult<SharedCryptoProvider> {
     #[cfg(not(feature = "crypto-gm"))]
     {
         // crypto-gm 关闭时无 Provider 实现，返回明确错误。
@@ -76,10 +77,11 @@ pub fn provider_for_test(key: [u8; 16]) -> pks_common::error::PksResult<SharedCr
     }
     #[cfg(feature = "crypto-gm")]
     {
-        Ok(arc_provider(InternalProvider::new_for_test(key)?))
+        Ok(arc_provider(InternalProvider::new_for_test(_key)?))
     }
 }
 
+#[allow(dead_code)] // 仅 crypto-gm 构建路径使用
 fn provider_name() -> String {
     std::env::var("PKSDB_CRYPTO_PROVIDER").unwrap_or_else(|_| "gmcrypto".to_string())
 }

@@ -58,7 +58,9 @@ fn test_txn_wal_compact_failure_recovers() {
 
     // 构造一个已提交事务（Begin + Undo + Commit 三帧）
     journal.begin_txn("txn-a").unwrap();
-    journal.append_undo("txn-a", "k1".into(), b"old1".to_vec()).unwrap();
+    journal
+        .append_undo("txn-a", "k1".into(), b"old1".to_vec())
+        .unwrap();
     journal.mark_committed("txn-a").unwrap();
     let size_before = journal.wal_size();
 

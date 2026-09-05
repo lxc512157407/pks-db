@@ -91,7 +91,15 @@ pub fn submit(db: &PksDb, entries: Vec<WalEntry>) -> PksResult<ApplyPath> {
 // ── entry 构造器（admin handler 用）──────────────────────────────────
 
 fn new_entry(op: WalOpType, table: &str, key: i64, data: Vec<u8>) -> WalEntry {
-    WalEntry::new(WalLsn(0), TxnId(0), WalLsn(0), op, table.to_string(), key, data)
+    WalEntry::new(
+        WalLsn(0),
+        TxnId(0),
+        WalLsn(0),
+        op,
+        table.to_string(),
+        key,
+        data,
+    )
 }
 
 /// serde_json::Value → CompactValue（DML entry 值数组用；Json 变体兜底）。
@@ -144,7 +152,12 @@ pub fn delete_entry(table: &str, key: i64) -> WalEntry {
 pub fn create_role_entry(role: &crate::auth::rbac::Role) -> PksResult<WalEntry> {
     let data = serde_json::to_vec(role)
         .map_err(|e| PksError::Internal(format!("serialize role failed: {e}")))?;
-    Ok(new_entry(WalOpType::CreateRole, crate::auth::user_registry::SYS_ROLES, 0, data))
+    Ok(new_entry(
+        WalOpType::CreateRole,
+        crate::auth::user_registry::SYS_ROLES,
+        0,
+        data,
+    ))
 }
 
 pub fn drop_role_entry(role_name: &str) -> WalEntry {
@@ -188,10 +201,20 @@ pub fn revoke_permission_entry(
 // ── 字段序常量（与 user_registry::ensure_user_tables 严格一致）────────
 
 pub const USERS_FIELD_ORDER: &[&str] = &[
-    "user_id", "kind", "roles", "enabled", "tenant_id", "created_at",
+    "user_id",
+    "kind",
+    "roles",
+    "enabled",
+    "tenant_id",
+    "created_at",
 ];
 pub const CREDENTIALS_FIELD_ORDER: &[&str] = &[
-    "cred_id", "user_id", "kind", "key_hash", "expires_at", "created_at",
+    "cred_id",
+    "user_id",
+    "kind",
+    "key_hash",
+    "expires_at",
+    "created_at",
 ];
 pub const ROLES_FIELD_ORDER: &[&str] = &["role_name", "role_json", "is_builtin", "created_at"];
 

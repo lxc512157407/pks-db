@@ -677,3 +677,7 @@ use frame::{ReplayError, decode_undo_payload, encode_frame, encode_undo_payload,
 mod failpoints_tests;
 #[cfg(test)]
 mod tests;
+// plan41 W1 差距 1：loom 确定性仿真（OCC txn_journal 状态机模型；差距 7 交叉靶场）
+// 双分支：默认 std 冒烟；RUSTFLAGS="--cfg loom" 时 loom::model 枚举全交错
+#[cfg(test)]
+mod txn_journal_model;

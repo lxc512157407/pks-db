@@ -422,6 +422,9 @@ impl super::PaxTable {
             .collect()
     }
 
+    /// 扫描主路径：blocks/buffer/buffer_compact 三级数据源的列装配，
+    /// 复杂度来自 typed/Compact 双编码路径的分支，属扫描热路径。
+    #[allow(clippy::cognitive_complexity)]
     fn scan_columns_impl(
         &self,
         fields: &[String],
@@ -711,6 +714,10 @@ fn shared_chunk_column(
 /// - Json/Uuid/IPv4/IPv6/MacAddr/Point/Rect → Compact 逐值回退（与旧行为完全一致）
 /// - null_bitmap 命中 → nulls[i]=true（typed 路径）/ CompactValue::Null（回退路径）
 /// - pending 非空（未 finalize）→ 整列 Compact 逐值回退（column_get_compact 同样回退）
+///
+/// 列装配的分发头：phys 变体 × null 位图 × pending 状态的组合分发，
+/// 每个分支对应一种物理编码，拆分会打散分发表。
+#[allow(clippy::cognitive_complexity)]
 fn gather_typed_column(
     col_block: &crate::columnar_store::ColumnBlock,
     live: &[usize],

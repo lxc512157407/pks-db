@@ -108,13 +108,14 @@
     },
     {
       "name": "heavy_benches",
-      "_comment": "Heavy benches, memory gate 30GB。发射前修复 2026-08-28：comprehensive_benchmark / million_row_benchmark 目标不存在（历史改名遗留），只保留 full_benchmark",
+      "_comment": "Heavy benches, memory gate 30GB。发射前修复 2026-08-28：comprehensive_benchmark / million_row_benchmark 目标不存在（历史改名遗留），只保留 full_benchmark。2026-09-05 增 tpcc_lite（plan41 W2-6 OLTP 基准：守恒律违例=非零退出，failures 台账接得住）",
       "gate": {
         "min_free_gb": 30,
         "mem_skip_message": "mem {free_gb} GB under 30GB, skip heavy benches"
       },
       "tasks": [
-        { "label": "bench_full", "command": "cargo bench --features manual-bench --bench full_benchmark" }
+        { "label": "bench_full", "command": "cargo bench --features manual-bench --bench full_benchmark" },
+        { "label": "tpcc_lite", "command": "cargo bench --features manual-bench --bench tpcc_lite_bench -- --threads 4 --txns 5000", "report": { "kind": "census" } }
       ]
     },
     {
@@ -136,6 +137,24 @@
         { "label": "llm_e2e_merged", "command": "cargo test --test llm_e2e_merged_tests -- --test-threads=1 --ignored", "report": { "kind": "census" } },
         { "label": "llm_e2e_a1", "command": "cargo test --test llm_e2e_a1_sql_replay --features sql-full -- --ignored --nocapture", "report": { "kind": "census" } },
         { "label": "llm_e2e_v2_tlp", "command": "cargo test --test llm_e2e_v2_tlp_replay --features sql-full -- --ignored --nocapture", "report": { "kind": "census" } }
+      ]
+    },
+    {
+      "name": "slt_corpus",
+      "_comment": "SLT 黄金语料门禁（plan41 W1 差距 3，2026-09-05 接线）：mismatch=0 阻断（正确性回归）+ pass_rate>=98 阻断（能力回归）；exec_err 只出账不阻断（DF 能力差距，挂台账清偿）。语料缺省跳过（SLT_CORPUS_DIR 不存在时 runner 自身 skip）。环境变量与门禁语义见 tests/slt_corpus_runner.rs 文件头。2026-09-05 增 pg_regress 轮（W1-2d：PG16 regress 转 SLT 210 文件 36701 记录，转换器 scripts/pg_regress_to_slt.py，错配零阻断只出账）。",
+      "gate": { "min_minutes_left": 30, "time_skip_message": "slt_corpus skipped, less than 30 min left" },
+      "tasks": [
+        { "label": "slt_gate_pinned", "command": "cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1", "report": { "kind": "census", "artifact": "target/slt-ledger/slt-ledger-latest.json" } },
+        { "label": "pg_regress_sweep", "command": "SLT_CORPUS_DIR=corpus/pg-regress-slt SLT_FILES=\"int2.slt int4.slt int8.slt boolean.slt float4.slt float8.slt numeric.slt char.slt text.slt varchar.slt date.slt time.slt timestamp.slt interval.slt\" cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1", "report": { "kind": "census", "artifact": "target/slt-ledger/slt-ledger-latest.json" } }
+      ]
+    },
+    {
+      "name": "fuzz_sql",
+      "_comment": "SQL 生成器夜巡（plan41 W1 差距 5，2026-09-05 接线）：sqlsmith（深度随机 SQL，工业级生成空间）+ SQLancer（oracle 驱动对拍）互补。WSL 侧环境：/opt/sqlancer 就绪；sqlsmith wrapper 首次运行自构建（scripts/wsl/sqlsmith-wrapper.sh）。best-effort：失败不拖垮夜巡（|| true 兜底）。",
+      "gate": { "min_minutes_left": 20, "time_skip_message": "fuzz_sql skipped, less than 20 min left" },
+      "tasks": [
+        { "label": "sqlsmith", "command": "wsl bash scripts/wsl/sqlsmith-wrapper.sh --postgres \"host=127.0.0.1 port=5432 dbname=pksdb\" --max-queries 1000 2>&1 || true" },
+        { "label": "sqlancer", "command": "wsl bash scripts/wsl/sqlancer-wrapper.sh --num-threads 2 --timeout-seconds 1800 pks 2>&1 || true" }
       ]
     }
   ]

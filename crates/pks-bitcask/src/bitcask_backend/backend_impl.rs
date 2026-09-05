@@ -440,6 +440,11 @@ impl StorageBackend for BitcaskBackend {
         Ok(())
     }
 
+    fn set_batch_buffer_kb(&self, kb: u64) -> PksResult<()> {
+        self.engine.set_batch_buffer_kb(kb);
+        Ok(())
+    }
+
     fn get_region_size_mb(&self) -> u64 {
         self.engine.max_region_bytes() / (1024 * 1024)
     }

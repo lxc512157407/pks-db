@@ -24,6 +24,13 @@ pub mod group_commit_io;
 pub mod reader;
 pub mod types;
 
+// plan41 W1 差距 1：loom 确定性仿真（WAL GroupCommit 窗口交错模型）
+// 双分支模式：默认 cfg(test) 用 std 原语冒烟；--cfg loom 时 loom::model 枚举全交错
+#[cfg(test)]
+mod loom_model;
+#[cfg(test)]
+mod batch_window_model;
+
 #[cfg(all(test, feature = "failpoints"))]
 mod group_commit_failpoints_tests;
 

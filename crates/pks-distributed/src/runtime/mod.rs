@@ -84,6 +84,9 @@ pub struct DistributedRuntime {
     pub redirect_guard: Arc<LeaderRedirectGuard>,
     /// Snapshot 管理器
     pub snapshot: Arc<SnapshotManager>,
+    /// 对账钩子（2026-09-05 审计 R3 接线；None = 单节点/纯内存/显式禁用）。
+    /// 由 builder 预装配，引擎侧注册进 HookRegistry（after_batch 周期探测）。
+    reconciliation_hook: Option<Arc<crate::reconciliation::ReconciliationHook>>,
     /// WAL 复制 Hook（P1-1：供 RemoteShardBackend 接入 Raft 复制）
     ///
     /// 单节点模式返回 `NoopReplicationHook`（零开销透传）；
@@ -290,6 +293,13 @@ impl DistributedRuntime {
             .map(|n| n.id)
             .collect();
         cdc_manager.register_peer_observers(&peers);
+    }
+
+    /// 对账钩子访问器（2026-09-05 审计 R3 接线；None = 未装配）
+    pub fn reconciliation_hook(
+        &self,
+    ) -> Option<Arc<crate::reconciliation::ReconciliationHook>> {
+        self.reconciliation_hook.clone()
     }
 
     /// 获取集群配置引用

@@ -5,7 +5,7 @@
 //! - **分区 = chunk**：每分区一个 `ColumnarChunk`，分区数与旧 MemTable 路径
 //!   （每 partition 一个 batch 向）一致，DataFusion 分区级并行不回退。
 //! - **惰性转换**：chunk→RecordBatch 只在流被 poll 时发生（`futures::stream::once`
-//!   + `RecordBatchStreamAdapter`），首行延迟不再等于全表转换完成。
+//!   以及 `RecordBatchStreamAdapter`），首行延迟不再等于全表转换完成。
 //!   chunk 在 `execute` 时按值 take 出、所有权移交 `columnar_chunk_into_record_batch`
 //!   （内部 `Buffer::from_vec` 消费 `Vec`），转完即弃——峰值内存从
 //!   "全表 chunks + 全部 batches 双份驻留"降到"chunks + 在途单 batch"。
@@ -135,7 +135,7 @@ impl PksScanExec {
         predicates: Vec<crate::datafusion::arrow_conv::ScanPredicate>,
     ) -> Self {
         let visible_fields: Vec<FieldDef> = fields.iter().filter(|f| !f.hidden).cloned().collect();
-        let partitions = stream.partitions().max(1).min(MAX_PARTITIONS);
+        let partitions = stream.partitions().clamp(1, MAX_PARTITIONS);
         let properties = Arc::new(PlanProperties::new(
             EquivalenceProperties::new(Arc::clone(&schema)),
             Partitioning::UnknownPartitioning(partitions),
@@ -415,8 +415,8 @@ impl ExecutionPlan for PksScanExec {
     ///
     /// `gather`（Pre 相）：不做任何声明（叶子无 children 可推），全部标记
     /// unsupported——但这一步让 parent filters 沿协议到达 `handle_child_pushdown_result`。
-    /// `handle`（回程）：把 **DynamicFilterPhysicalExpr** 挂进自身（克隆节点
-    /// + 持有 Arc）。持有即 `is_used()=true`——HashJoin 侧 `enable_dynamic_filter_pushdown`
+    /// `handle`（回程）：把 **DynamicFilterPhysicalExpr** 挂进自身（克隆节点、
+    /// 持有 Arc）。持有即 `is_used()=true`——HashJoin 侧 `enable_dynamic_filter_pushdown`
     /// 的判定条件，也是 perfect hash join（ArrayMap）bounds 计算的开关。
     /// 其余普通谓词仍按 unsupported 上报（FilterExec 兜底，语义与现状一致）。
     fn gather_filters_for_pushdown(
@@ -593,8 +593,8 @@ impl ExecutionPlan for PksScanExec {
                             .schema
                             .fields()
                             .iter()
-                            .enumerate()
-                            .map(|(_, f)| {
+                            
+                            .map(|f| {
                                 // 按实体字段名映射到 idx 统计位（column_null_distinct_counts
                                 // 按实体字段位索引，与 schema 列名一一对应）
                                 let idx_i = self
@@ -633,7 +633,7 @@ impl ExecutionPlan for PksScanExec {
     }
 
     /// plan39 S12：扫描解码可观测性——`elapsed_compute`（解码+转换 CPU）
-    /// + `output_rows`（物化行数）。S11 Q1 拆账暴露本算子 metrics 空白
+    /// 与 `output_rows`（物化行数）。S11 Q1 拆账暴露本算子 metrics 空白
     /// （75% 端到端靠减法推出）；补挂后 EXPLAIN ANALYZE 直读。
     fn metrics(&self) -> Option<MetricsSet> {
         Some(self.metrics.clone_inner())

@@ -207,10 +207,31 @@ pub async fn serve_http(
             use std::sync::Arc as StdArc;
             let certs = crate::http_tls::load_certs(&tls_cfg.cert_path)?;
             let key = crate::http_tls::load_key(&tls_cfg.key_path)?;
-            let config = tokio_rustls::rustls::ServerConfig::builder()
-                .with_no_client_auth()
-                .with_single_cert(certs, key)
-                .map_err(|e| format!("TLS 私钥与证书不匹配: {e}"))?;
+            // [security].tls_min_version 接线（2026-09-05）：配置默认 "1.3"
+            // 现真实生效——TLS 1.2 客户端将被默认拒绝（此前 rustls 默认放行
+            // 1.2，配置口径比现实严）；"1.2" = [1.2,1.3]；空串 = rustls 默认。
+            let min_version = tls_cfg.tls_min_version.trim();
+            let protocol_versions: Vec<
+                &'static tokio_rustls::rustls::SupportedProtocolVersion,
+            > = match min_version {
+                "" | "1.2" => vec![
+                    &tokio_rustls::rustls::version::TLS12,
+                    &tokio_rustls::rustls::version::TLS13,
+                ],
+                "1.3" => vec![&tokio_rustls::rustls::version::TLS13],
+                other => {
+                    return Err(format!(
+                        "invalid security.tls_min_version {other:?}: 支持 1.2 / 1.3 / 空串(默认)"
+                    )
+                    .into());
+                }
+            };
+            let config = tokio_rustls::rustls::ServerConfig::builder_with_protocol_versions(
+                &protocol_versions,
+            )
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .map_err(|e| format!("TLS 私钥与证书不匹配: {e}"))?;
             eprintln!("  TLS: enabled (cert: {})", tls_cfg.cert_path);
             Some(tokio_rustls::TlsAcceptor::from(StdArc::new(config)))
         } else {
@@ -618,6 +639,8 @@ pub async fn serve_http(
 /// SM9 认证分流：带 `Authorization: SM9 ...` 头的 POST 请求走中间件（读 body →
 /// 验签 → issue/get 会话 → scope_principal 包裹下游 handler）；其余走原 check_auth。
 /// 非 SM9 路径（API Key）100% 保留，未配 PKS_SM9_MASTER_PUBLIC 时完全回退现状。
+/// 复杂度来自 HTTP 方法 × 路径的多分支路由，属入口热路径。
+#[allow(clippy::cognitive_complexity, clippy::too_many_arguments)] // 路由入口的完整依赖面
 pub async fn handle_request<B>(
     req: Request<B>,
     server: &McpServer,
@@ -778,7 +801,10 @@ where
 #[cfg(feature = "http-server")]
 fn is_spa_route(path: &str) -> bool {
     !path.starts_with("/api/")
-        && !matches!(path, "/metrics" | "/health" | "/healthz" | "/mcp" | "/dsqp" | "/sql")
+        && !matches!(
+            path,
+            "/metrics" | "/health" | "/healthz" | "/mcp" | "/dsqp" | "/sql"
+        )
 }
 
 /// 协议端点路由（/mcp、/dsqp、/sql）。
@@ -909,6 +935,8 @@ where
 /// 鉴权在入口统一完成（`/api/*` 全部需要 auth）；rate-limit 仅对写密集/计算密集端点施加。
 /// `method` 与 `path` 由调用方上层 match 的 guard（`path.starts_with("/api/")`）保证，
 /// 此处从已移动的 `req` 重新派生（避免借用在跨 await 点存活）。
+/// 复杂度来自 `/api/*` 端点的逐分支路由，属管理热路径。
+#[allow(clippy::cognitive_complexity)]
 async fn route_admin_api<B>(
     req: Request<B>,
     server: &McpServer,
@@ -924,7 +952,7 @@ where
     // 鉴权门**之前**拦截（借用判断路径，命中才 move req）；logout/me 只
     // 操作请求已持有的会话，同样免全局 Key。限流与访问记录在其内部接线。
     if req.uri().path().starts_with("/api/auth/") {
-        return Ok(route_auth_api(req, server, limiter, client_addr).await?);
+        return route_auth_api(req, server, limiter, client_addr).await;
     }
     // /api/* 端点统一鉴权（无免 auth 端点；Prometheus 的免 auth /metrics 已在上层分流）。
     // F3：此前认证失败零记录（最高权限面无审计迹），补齐 attempt→auth_failed/success 链。
@@ -964,7 +992,9 @@ where
         ("PUT", "/api/config") => admin::config::handle_put_config(req, server).await,
         ("POST", "/api/config/reload") => admin::config::handle_reload_config(req, server),
         // 生效配置 + 来源层（plan26 3.1）：default / toml|env / runtime
-        ("GET", "/api/config/effective") => admin::config_effective::handle_effective_config(server),
+        ("GET", "/api/config/effective") => {
+            admin::config_effective::handle_effective_config(server)
+        }
         // 配置快照导出/导入 + 三层漂移（plan26 阶段 5）
         ("GET", "/api/config/snapshot") => admin::config_snapshot::handle_get_snapshot(server),
         ("POST", "/api/config/snapshot") => {
@@ -978,9 +1008,7 @@ where
         ("PUT", "/api/limits") => admin::limits::handle_put_limits(req).await,
         // 监控配置（plan26 3.5）：slow_query_threshold_ms A 类热调
         ("GET", "/api/monitoring") => admin::monitoring::handle_get_monitoring(server),
-        ("PUT", "/api/monitoring") => {
-            admin::monitoring::handle_put_monitoring(req, server).await
-        }
+        ("PUT", "/api/monitoring") => admin::monitoring::handle_put_monitoring(req, server).await,
         // 慢查询日志（plan31 2.2）：环形快照 + 清空，阈值与上方热调联动
         ("GET", "/api/queries/slow") => admin::monitoring::handle_get_slow_queries(server),
         ("DELETE", "/api/queries/slow") => admin::monitoring::handle_clear_slow_queries(server),
@@ -995,10 +1023,7 @@ where
         ("DELETE", p) if p.starts_with("/api/sessions/") => {
             // 踢出句柄是 seq 十进制数字（ASCII），无需 URL 解码
             let seq = p.trim_start_matches("/api/sessions/");
-            admin::sessions::handle_delete_session(
-                seq,
-                crate::mcp::http_security::admin_gate(&req),
-            )
+            admin::sessions::handle_delete_session(seq, crate::mcp::http_security::admin_gate(&req))
         }
         // GPU 加速
         ("GET", "/api/gpu") => admin::gpu::handle_gpu_info(),
@@ -1020,9 +1045,7 @@ where
         ("GET", "/api/crypto/env") => admin::crypto::handle_env_status(),
         // CryptoGuard 签名开关（B 类热调：权限门/审计随 plan26 1.3/1.4 补齐）
         #[cfg(feature = "crypto-gm")]
-        ("PUT", "/api/crypto/sign") => {
-            admin::crypto::handle_sign_toggle(req, server).await
-        }
+        ("PUT", "/api/crypto/sign") => admin::crypto::handle_sign_toggle(req, server).await,
         ("GET", "/api/crypto/sm9") => {
             #[cfg(feature = "crypto-gm")]
             {
@@ -1152,7 +1175,14 @@ where
         ("POST", "/api/auth/login") => {
             // 登录是暴力破解首选靶点：先限流（429 也记访问线），再记 attempt。
             if !limiter.check(client_addr) {
-                record_access_log(audit, &method, &path, &agent_id, "rate_limited", client_addr);
+                record_access_log(
+                    audit,
+                    &method,
+                    &path,
+                    &agent_id,
+                    "rate_limited",
+                    client_addr,
+                );
                 return Ok(rate_limited_response());
             }
             record_access_log(audit, &method, &path, &agent_id, "attempt", client_addr);
@@ -1163,7 +1193,7 @@ where
                     return Ok(json_response(
                         StatusCode::BAD_REQUEST,
                         &json!({ "error": "login: body read error" }),
-                    ))
+                    ));
                 }
             };
             let (uid, pwd) = match serde_json::from_slice::<serde_json::Value>(&body) {
@@ -1176,14 +1206,14 @@ where
                         return Ok(json_response(
                             StatusCode::BAD_REQUEST,
                             &json!({ "error": "login: user_id and password required" }),
-                        ))
+                        ));
                     }
                 },
                 Err(_) => {
                     return Ok(json_response(
                         StatusCode::BAD_REQUEST,
                         &json!({ "error": "login: invalid JSON body" }),
-                    ))
+                    ));
                 }
             };
             let Some(store) = admin::sessions::try_global_sessions() else {
@@ -1237,10 +1267,8 @@ where
         }
         ("GET", "/api/auth/me") => {
             let (principal, source) = super::http_security::resolve_principal(&req);
-            crate::auth::principal_context::scope(principal, async {
-                admin::auth::me(source)
-            })
-            .await
+            crate::auth::principal_context::scope(principal, async { admin::auth::me(source) })
+                .await
         }
         _ => Ok(not_found_response()),
     }

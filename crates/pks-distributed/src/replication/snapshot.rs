@@ -154,7 +154,7 @@ impl ReplicationCoordinator {
         // C1: 崩溃恢复时过滤未提交事务，消除幻影数据。
         //
         // 根因：apply_wal_entry 的 Insert/Update/Delete 分支不读 txn_id，
-        // 无条件落盘（state_machine.rs:378-437）。崩溃前已 fsync 但未 Commit 的事务，
+        // 无条件落盘（state_machine.rs 的 `apply_wal_entry`）。崩溃前已 fsync 但未 Commit 的事务，
         // 重放后会变成永久数据 → 幻影行。
         //
         // 解法（恢复时分析过滤，热路径不动）：

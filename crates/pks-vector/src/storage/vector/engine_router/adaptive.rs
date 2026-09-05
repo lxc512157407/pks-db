@@ -56,9 +56,11 @@ impl Default for RouterConfig {
                 kmeans_iters: 25,
             },
             hnsw_config: HnswConfig {
-                m: 16,
-                m0: 32,
-                ef_construction: 100,
+                // 构建参数经 learning_params 运行时覆盖（[hnsw] 配置接线，
+                // 2026-09-05）：未设置时回落下方历史硬编码值；仅影响新建索引。
+                m: crate::storage::vector::learning_params::effective_hnsw_m(16),
+                m0: crate::storage::vector::learning_params::effective_hnsw_m0(32),
+                ef_construction: crate::storage::vector::learning_params::effective_hnsw_ef_construction(100),
                 ef_search: 100,
                 level_mult: 1.0 / (16.0f64).ln(),
                 metric: DistanceMetric::Cosine,

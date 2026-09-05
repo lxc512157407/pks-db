@@ -13,9 +13,9 @@
 //! - ✅ simple query（psql `psql -c`、BI 工具大量使用）
 //! - ✅ extended query（tokio-postgres/psycopg3/JDBC 默认路径：Parse/Bind/Execute）
 //! - ✅ cleartext 密码认证（密码 = `PKS_SERVER_API_KEY`，与 HTTP 入口同一凭证面；
-//!    生产 TLS 部署由部署层做，pgwire 的 SCRAM/TLS 能力留 v2）
+//!   生产 TLS 部署由部署层做，pgwire 的 SCRAM/TLS 能力留 v2）
 //! - ❌ 写语句一律拒绝（0A000）：v1 是纯只读协议面（仅 `Statement::Query` 放行），
-//!    参数化查询（Bind 参数）v1 不支持
+//!   参数化查询（Bind 参数）v1 不支持
 //! - ❌ COPY 子协议 / 游标挂起恢复 / 流复制：NoopHandler（pgwire 默认 FATAL）
 //!
 //! # 安全模型

@@ -137,7 +137,11 @@ where
             dispatch_native_dsqp(&cleaned_body, server)
         })
         .await;
-        Ok(session_json_response(StatusCode::OK, &response, &session_id))
+        Ok(session_json_response(
+            StatusCode::OK,
+            &response,
+            &session_id,
+        ))
     }
 }
 
@@ -151,7 +155,7 @@ fn dispatch_native_dsqp(body: &str, server: &McpServer) -> serde_json::Value {
         Err(e) => {
             return json!({
                 "error": { "code": -32700, "message": format!("Parse error: {}", e) }
-            })
+            });
         }
     };
     if v.get("method").is_some() {

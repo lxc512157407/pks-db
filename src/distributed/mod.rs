@@ -8,6 +8,8 @@ pub use pks_distributed::background;
 pub use pks_distributed::block_persistence;
 pub use pks_distributed::cdc;
 pub use pks_distributed::compute_cache;
+// CXL 内存池：pks-distributed 内 cfg(feature = "experimental-cxl") 门控，转发端同门对齐
+#[cfg(feature = "experimental-cxl")]
 pub use pks_distributed::cxl_memory;
 pub use pks_distributed::election;
 pub use pks_distributed::hlc;
@@ -48,15 +50,18 @@ pub use pks_distributed::w3c_trace;
 pub use pks_distributed::{
     AckLevel, AutoScaleAction, CdcChangeSet, CdcEvent, CdcPosition, CdcProcessor, CdcStream,
     ClusterConfig, ClusterScaler, ClusterSummary, ComputeNodeCache, ComputeNodeDesc,
-    ComputeNodeState, CxlBlock, CxlMemoryPool, CxlPoolConfig, CxlRegionId, DistributedCdcManager,
+    ComputeNodeState, DistributedCdcManager,
     ElectionManager, ElectionState, ElectionTimer, HlcClock, InMemoryRpc, LocalCdcStream,
     MembershipChange, MembershipChangeKind, NodeId, NodeRole, NodeRpcClient, NoopReplicationHook,
     PalfLogEntry, PalfWal, PassthroughRpc, RaftLogEntry, RaftReplicationHook, RaftStateMachine,
-    RemoteMemoryBackend, RemoteShardBackend, ReplicatedWal, ReplicationConfig,
+    RemoteShardBackend, ReplicatedWal, ReplicationConfig,
     ReplicationCoordinator, ReplicationTransport, ShardConfig, ShardId, ShardMap, ShardPlacement,
     ShardRouter, ShardStrategy, SharedWal, StatelessComputeNode, TxnIdGenerator, WalReplicationHook,
     AffinityGroup, build_default_shard_map, local_shared_wal, single_node_shared_wal,
 };
+// CXL 类型（CxlBlock 等）随 pks-distributed 的 experimental-cxl 门控走单独转发
+#[cfg(feature = "experimental-cxl")]
+pub use pks_distributed::{CxlBlock, CxlMemoryPool, CxlPoolConfig, CxlRegionId, RemoteMemoryBackend};
 
 // 跨 crate 集成测试（原 #[cfg(test)] mod integration_tests 引 engine 装配面，
 // 留 root 侧 tests/ 收编——S6 测试归位批次处理；此处不再挂载）。

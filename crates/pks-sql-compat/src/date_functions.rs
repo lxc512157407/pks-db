@@ -10,12 +10,10 @@ use datafusion::arrow::datatypes::{DataType, TimeUnit};
 use datafusion::common::{DataFusionError, Result};
 #[cfg(feature = "datafusion-integration")]
 use datafusion::logical_expr::{
-    ColumnarValue, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, Volatility,
+    ColumnarValue, ScalarUDF, Volatility,
 };
 #[cfg(feature = "datafusion-integration")]
 use datafusion::scalar::ScalarValue;
-#[cfg(feature = "datafusion-integration")]
-use std::any::Any;
 
 // Helper function to convert ColumnarValue to ScalarValue
 #[cfg(feature = "datafusion-integration")]
@@ -83,14 +81,14 @@ fn month_last_day(year: i32, month: u32) -> u32 {
 /// 先算到 1600-01-01 的总天数，再减去锚定偏移（1600-01-01 到 1970-01-01 = 135140 天）。
 /// 支持范围：1600-01-01 ~ 9999-12-31（超出返回 0）。
 fn days_since_epoch(year: i32, month: u32, day: u32) -> i32 {
-    if year < 1600 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31 {
+    if !(1600..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return 0;
     }
     let anchor_year = 1600;
     let anchor_days_1970 = 135140;
     let cycles = (year - anchor_year) / 400;
     let mut total = cycles * 146097;
-    let mut y = anchor_year + cycles * 400;
+    let y = anchor_year + cycles * 400;
     let remaining_years = year - y;
     for i in 0..remaining_years {
         total += if is_leap_year(y + i) { 366 } else { 365 };
@@ -146,7 +144,9 @@ pub fn date_add_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErro
         ));
     }
 
-    let result = match &args[0] {
+    
+
+    match &args[0] {
         ScalarValue::Utf8(date_str) => {
             let date_str = date_str
                 .as_ref()
@@ -222,14 +222,14 @@ pub fn date_add_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErro
                                 m += adj * 12;
                             }
                             let max_day = month_last_day(y, m as u32);
-                            let d = (day as u32).min(max_day);
+                            let d = day.min(max_day);
                             (y, m as u32, d)
                         }
                         "YEAR" | "YEARS" => {
                             // 年份加减后同样钳位到月末（如 2-29 + 1 YEAR → 2-28）
                             let y = year + value as i32;
                             let max_day = month_last_day(y, month);
-                            let d = day.min(max_day as u32);
+                            let d = day.min(max_day);
                             (y, month, d)
                         }
                         _ => (year, month, day),
@@ -244,9 +244,7 @@ pub fn date_add_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErro
             }
         }
         _ => Ok(ScalarValue::Utf8(Some("1970-01-01".to_string()))),
-    };
-
-    result
+    }
 }
 
 /// DATE_SUB 函数：DATE_SUB(date, INTERVAL expr unit)
@@ -258,7 +256,9 @@ pub fn date_sub_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErro
         ));
     }
 
-    let result = match &args[1] {
+    
+
+    match &args[1] {
         ScalarValue::Utf8(interval_str) => {
             let interval_str = interval_str
                 .as_ref()
@@ -280,9 +280,7 @@ pub fn date_sub_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErro
             date_add_impl(&modified_args)
         }
         _ => date_add_impl(args),
-    };
-
-    result
+    }
 }
 
 /// DATE_FORMAT 函数：DATE_FORMAT(date, format_string)

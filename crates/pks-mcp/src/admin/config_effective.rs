@@ -45,13 +45,12 @@ fn flatten_with_source(
                     Some(dv) if dv.is_object() && lv.is_object() => {
                         flatten_with_source(&path, dv, lv, toml_exists, out);
                     }
-                    Some(dv) => {
-                        if dv == lv {
-                            out.insert(path, json!({ "value": lv, "source": "default" }));
-                        } else {
-                            let source = if toml_exists { "toml|env" } else { "runtime" };
-                            out.insert(path, json!({ "value": lv, "source": source }));
-                        }
+                    Some(dv) if dv == lv => {
+                        out.insert(path, json!({ "value": lv, "source": "default" }));
+                    }
+                    Some(_dv) => {
+                        let source = if toml_exists { "toml|env" } else { "runtime" };
+                        out.insert(path, json!({ "value": lv, "source": source }));
                     }
                     // live 有而 default 没有（新配置字段）：视作 toml|env 或 runtime
                     None => {
@@ -63,7 +62,10 @@ fn flatten_with_source(
         }
         // 顶层不是对象（不会发生，PksConfig 序列化总是对象）：原样记录
         _ => {
-            out.insert(prefix.to_string(), json!({ "value": live, "source": "unknown" }));
+            out.insert(
+                prefix.to_string(),
+                json!({ "value": live, "source": "unknown" }),
+            );
         }
     }
 }
@@ -74,8 +76,8 @@ fn runtime_overrides() -> Vec<Value> {
     let mut out = Vec::new();
     #[cfg(feature = "vector-search")]
     {
-        let ef = crate::storage::vector::EF_SEARCH_RUNTIME
-            .load(std::sync::atomic::Ordering::Relaxed);
+        let ef =
+            crate::storage::vector::EF_SEARCH_RUNTIME.load(std::sync::atomic::Ordering::Relaxed);
         if ef > 0 {
             out.push(json!({
                 "field": "hnsw.ef_search",
@@ -83,8 +85,8 @@ fn runtime_overrides() -> Vec<Value> {
                 "note": "admin override armed (plan26 2b)",
             }));
         }
-        let entries = crate::storage::vector::MAX_ENTRIES_RUNTIME
-            .load(std::sync::atomic::Ordering::Relaxed);
+        let entries =
+            crate::storage::vector::MAX_ENTRIES_RUNTIME.load(std::sync::atomic::Ordering::Relaxed);
         if entries > 0 {
             out.push(json!({
                 "field": "semantic_cache.max_entries",

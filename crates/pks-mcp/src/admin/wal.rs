@@ -24,16 +24,11 @@ use crate::mcp::http_helpers::json_response;
 use crate::mcp::server::McpServer;
 
 #[cfg(feature = "distributed")]
-fn effective_policy(
-    server: &McpServer,
-) -> Option<crate::storage::wal::BatchPolicy> {
-    server
-        .db
-        .shared_wal()
-        .and_then(|sw| {
-            // LocalSharedWal 才有底层 GroupCommitWal；远程形态无本地攒批
-            sw.as_local().map(|l| l.inner().effective_policy())
-        })
+fn effective_policy(server: &McpServer) -> Option<crate::storage::wal::BatchPolicy> {
+    server.db.shared_wal().and_then(|sw| {
+        // LocalSharedWal 才有底层 GroupCommitWal；远程形态无本地攒批
+        sw.as_local().map(|l| l.inner().effective_policy())
+    })
 }
 
 #[cfg(feature = "distributed")]
@@ -46,9 +41,12 @@ fn tune_policy(
 ) -> bool {
     match server.db.shared_wal().and_then(|sw| sw.as_local()) {
         Some(local) => {
-            local
-                .inner()
-                .set_runtime_policy(max_batch, max_wait_ms, flush_bytes_threshold, max_size);
+            local.inner().set_runtime_policy(
+                max_batch,
+                max_wait_ms,
+                flush_bytes_threshold,
+                max_size,
+            );
             true
         }
         None => false,
@@ -99,7 +97,7 @@ where
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &err("Body read error"),
-            ))
+            ));
         }
     };
     let body: serde_json::Value = match serde_json::from_slice(&collected) {
@@ -108,7 +106,7 @@ where
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &err(&format!("Invalid JSON: {e}")),
-            ))
+            ));
         }
     };
 
@@ -133,7 +131,10 @@ where
         match key {
             "max_batch" => {
                 if n > usize::MAX as u64 {
-                    return Ok(json_response(StatusCode::BAD_REQUEST, &err("max_batch overflow")));
+                    return Ok(json_response(
+                        StatusCode::BAD_REQUEST,
+                        &err("max_batch overflow"),
+                    ));
                 }
                 max_batch = Some(n as usize);
             }
@@ -155,22 +156,25 @@ where
     #[cfg(feature = "distributed")]
     {
         if tune_policy(server, max_batch, max_wait_ms, flush_bytes, max_size) {
-            let p = effective_policy(server).map(|p| json!({
-                "max_batch": p.max_batch,
-                "max_wait_ms": p.max_wait.as_millis() as u64,
-                "flush_bytes_threshold": p.flush_bytes_threshold,
-                "max_size": p.max_size,
-            }));
+            let p = effective_policy(server).map(|p| {
+                json!({
+                    "max_batch": p.max_batch,
+                    "max_wait_ms": p.max_wait.as_millis() as u64,
+                    "flush_bytes_threshold": p.flush_bytes_threshold,
+                    "max_size": p.max_size,
+                })
+            });
             let data = json!({
                 "policy": p,
                 "message": "WAL batch policy updated (runtime override, next batch, reverts on restart)",
             });
-            return Ok(json_response(StatusCode::OK, &ok(data)));
+            Ok(json_response(StatusCode::OK, &ok(data)))
+        } else {
+            Ok(json_response(
+                StatusCode::CONFLICT,
+                &err("shared WAL not present; nothing to tune"),
+            ))
         }
-        return Ok(json_response(
-            StatusCode::CONFLICT,
-            &err("shared WAL not present; nothing to tune"),
-        ));
     }
     #[cfg(not(feature = "distributed"))]
     {

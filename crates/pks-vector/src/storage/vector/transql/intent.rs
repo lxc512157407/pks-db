@@ -85,7 +85,7 @@ impl Default for TransqlConfig {
                 InferenceModel::SimilarityJudge,
                 InferenceModel::EnsembleVoter,
             ],
-            learning_rate: 0.01,
+            learning_rate: crate::storage::vector::learning_params::effective_transql_learning_rate(0.01),
         }
     }
 }

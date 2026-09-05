@@ -95,7 +95,7 @@ impl Default for LiTuneConfig {
         );
 
         Self {
-            learning_rate: 0.1,
+            learning_rate: crate::storage::vector::learning_params::effective_litune_learning_rate(0.1),
             discount_factor: 0.95,
             initial_epsilon: 0.3,
             epsilon_decay: 0.995,

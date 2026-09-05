@@ -18,8 +18,8 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, ExtensionCapabilities, Implementation,
@@ -28,9 +28,7 @@ use rmcp::model::{
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
-use rmcp::transport::streamable_http_server::{
-    StreamableHttpServerConfig, StreamableHttpService,
-};
+use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 use serde_json::Value;
 
@@ -131,18 +129,12 @@ impl PksRmcpHandler {
     }
 
     /// DSQP v1.5 统一操作入口（9 操作路由，见 registry dsqp_execute schema）。
-    fn dsqp_execute(
-        &self,
-        Parameters(args): Parameters<Value>,
-    ) -> Result<String, String> {
+    fn dsqp_execute(&self, Parameters(args): Parameters<Value>) -> Result<String, String> {
         self.inner.call_dsqp(&args)
     }
 
     /// 创建表（注册实体 schema）。
-    fn create_table(
-        &self,
-        Parameters(args): Parameters<Value>,
-    ) -> Result<String, String> {
+    fn create_table(&self, Parameters(args): Parameters<Value>) -> Result<String, String> {
         self.inner.call_create_table(&args)
     }
 

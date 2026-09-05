@@ -2,6 +2,7 @@
 //!
 //! 原根包 `src/engine`（15 文件 6.9K）+ `src/hooks` 具体插件（adapters/write_logger）
 //! + `src/plugin` 实现域（storage/index/index_impl + 测试）整体迁入。
+//!
 //! PksDb/PksDbBuilder 装配 + 全部具体 hooks 插件 + PluginRegistryExt 装配面。
 //!
 //! 别名区保持域内文件 `crate::X` root 时代路径零改动。
@@ -201,7 +202,7 @@ pub struct PksDb {
     #[cfg(feature = "distributed")]
     pub(crate) shared_wal: Option<Arc<dyn crate::distributed::shared_wal::SharedWal>>,
     /// Phase 4: CXL 内存池（None = 未启用 CXL）
-    #[cfg(feature = "distributed")]
+    #[cfg(all(feature = "distributed", feature = "experimental-cxl"))]
     pub(crate) cxl_pool: Option<Arc<crate::distributed::cxl_memory::CxlMemoryPool>>,
     /// CDC 变更数据捕获管理器（None = 未启用 CDC）
     #[cfg(feature = "distributed")]
@@ -224,6 +225,8 @@ pub struct PksDb {
 }
 
 impl PksDb {
+    /// 12 参是完整装配面（distributed feature 再增 shared_wal/cxl_pool），合并 struct 会打乱既有调用点。
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_components(
         storage: Arc<dyn StorageBackend>,
         registry: Arc<PluginRegistry>,
@@ -232,7 +235,7 @@ impl PksDb {
         #[cfg(feature = "distributed")] shared_wal: Option<
             Arc<dyn crate::distributed::shared_wal::SharedWal>,
         >,
-        #[cfg(feature = "distributed")] cxl_pool: Option<
+        #[cfg(all(feature = "distributed", feature = "experimental-cxl"))] cxl_pool: Option<
             Arc<crate::distributed::cxl_memory::CxlMemoryPool>,
         >,
         #[cfg(feature = "distributed")] cdc_manager: Option<
@@ -351,7 +354,7 @@ impl PksDb {
             distributed: None,
             #[cfg(feature = "distributed")]
             shared_wal,
-            #[cfg(feature = "distributed")]
+            #[cfg(all(feature = "distributed", feature = "experimental-cxl"))]
             cxl_pool,
             #[cfg(feature = "distributed")]
             cdc_manager,
@@ -453,7 +456,7 @@ impl PksDb {
     }
 
     /// 获取 CXL 内存池（Phase 4 内存池化模式）
-    #[cfg(feature = "distributed")]
+    #[cfg(all(feature = "distributed", feature = "experimental-cxl"))]
     pub fn cxl_pool(&self) -> Option<&Arc<crate::distributed::cxl_memory::CxlMemoryPool>> {
         self.cxl_pool.as_ref()
     }

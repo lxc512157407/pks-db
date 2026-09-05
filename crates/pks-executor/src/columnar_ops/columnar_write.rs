@@ -170,6 +170,10 @@ impl DsqpExecutor {
     /// - NOT NULL 列缺失返回 `Err`（H3c：insert_batch 对缺失列写 Null，
     ///   nullable=false 的 schema 声明失效）。
     /// - 列类型不匹配 schema 返回 `Err`。
+    ///
+    /// Err 是携带完整 DsqpResponse 的行级错误（含错误码/表名上下文），
+    /// 装箱会让每行错误多一次分配——写路径错误是异常态，大尺寸可接受。
+    #[allow(clippy::result_large_err)]
     fn build_validated_row(
         row_val: &serde_json::Value,
         col_type_map: &HashMap<String, (ColumnType, bool)>,

@@ -149,7 +149,7 @@ impl MappingResult {
     /// 按严重程度排序的风险列表。
     pub fn sorted_risks(&self) -> Vec<&RiskLevel> {
         let mut v: Vec<&RiskLevel> = self.risks.iter().collect();
-        v.sort_by(|a, b| b.severity().cmp(&a.severity()));
+        v.sort_by_key(|r| std::cmp::Reverse(r.severity()));
         v
     }
 }
@@ -329,9 +329,9 @@ impl MappingEngine {
                 Some(f) => f,
                 None => continue,
             };
-            if let Some(max_len) = target_field.max_length {
-                if let Some(src_len) = source_max_lens.get(&m.source_field) {
-                    if *src_len > max_len {
+            if let Some(max_len) = target_field.max_length
+                && let Some(src_len) = source_max_lens.get(&m.source_field)
+                    && *src_len > max_len {
                         let risk = RiskLevel::LengthTruncation {
                             source_len: *src_len,
                             target_len: max_len,
@@ -339,8 +339,6 @@ impl MappingEngine {
                         m.risk = Some(risk.clone());
                         result.risks.push(risk);
                     }
-                }
-            }
         }
         result
     }
@@ -471,8 +469,8 @@ impl MappingEngine {
 
         // 长度截断叠加检测：源宽度可确定 + 目标声明了 max_length，且源更宽 → LengthTruncation。
         // 与上述类型风险并存（取更严重者）。
-        if let (Some(src_len), Some(tgt_len)) = (source.max_width, target.max_length) {
-            if src_len > tgt_len {
+        if let (Some(src_len), Some(tgt_len)) = (source.max_width, target.max_length)
+            && src_len > tgt_len {
                 let truncation = RiskLevel::LengthTruncation {
                     source_len: src_len,
                     target_len: tgt_len,
@@ -485,7 +483,6 @@ impl MappingEngine {
                 // 写入目标为截断转换规则
                 return (TransformRule::Truncate(tgt_len), risk);
             }
-        }
 
         (transform, base_risk)
     }
@@ -1108,7 +1105,7 @@ pub fn list_templates(db: &crate::engine::PksDb) -> PksResult<Vec<MappingTemplat
             templates.push(t);
         }
     }
-    templates.sort_by(|a, b| b.use_count.cmp(&a.use_count));
+    templates.sort_by_key(|t| std::cmp::Reverse(t.use_count));
     Ok(templates)
 }
 

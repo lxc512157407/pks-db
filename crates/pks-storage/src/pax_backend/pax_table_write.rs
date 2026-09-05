@@ -1357,6 +1357,8 @@ impl super::PaxTable {
 
     /// 快路径：全字段 present + 全定长 → unsafe 裸读（build_block_from_raw 辅助）
     /// 返回 true 表示已处理该行（调用方应 continue），false 表示降级 slow path。
+    /// 复杂度来自 8 参数的列解码分发（tag_off/plen/null_bitmaps/accs 强关联）。
+    #[allow(clippy::too_many_arguments)]
     fn try_fast_path_decode(
         payload: &[u8],
         pos: &mut usize,
@@ -1381,8 +1383,8 @@ impl super::PaxTable {
             return false; // 降级 slow path
         }
         let plen = payload.len();
-        for field_idx in 0..max_fields {
-            match col_kinds[field_idx] {
+        for (field_idx, &kind) in col_kinds.iter().enumerate().take(max_fields) {
+            match kind {
                 ColKind::I64 => Self::fast_decode_i64(
                     payload,
                     pos,
@@ -1422,6 +1424,8 @@ impl super::PaxTable {
     /// 快路径 I64 解码（try_fast_path_decode 辅助）
     /// V2(tag_off=1): [tag 0x02][8B XOR 编码] → XOR 0x8000000000000000 解码
     /// V3(tag_off=0): [8B raw LE] → 直读
+    /// 8 参数均为列解码的强关联状态（accs/null_bitmaps/pos），不打包。
+    #[allow(clippy::too_many_arguments)]
     fn fast_decode_i64(
         payload: &[u8],
         pos: &mut usize,
@@ -1463,6 +1467,7 @@ impl super::PaxTable {
     /// 快路径 F64 解码（try_fast_path_decode 辅助）
     /// V2(tag_off=1): [tag 0x04][8B sign-flip 编码] → XOR sign-flip 解码
     /// V3(tag_off=0): [8B raw IEEE 754] → 直读
+    #[allow(clippy::too_many_arguments)]
     fn fast_decode_f64(
         payload: &[u8],
         pos: &mut usize,
@@ -1505,6 +1510,7 @@ impl super::PaxTable {
     /// 快路径 Bool 解码（try_fast_path_decode 辅助）
     /// V2(tag_off=1): [tag 0x01][1B value] → skip tag + read 1B
     /// V3(tag_off=0): [1B raw] → 直读
+    #[allow(clippy::too_many_arguments)]
     fn fast_decode_bool(
         payload: &[u8],
         pos: &mut usize,
@@ -1530,6 +1536,8 @@ impl super::PaxTable {
     }
 
     /// 慢路径：逐字段解码（有 null 或变长列），build_block_from_raw 辅助
+    /// 复杂度来自 7 参数的字段级解码分发。
+    #[allow(clippy::too_many_arguments)]
     fn decode_slow_path_field(
         payload: &[u8],
         pos: &mut usize,
@@ -1620,6 +1628,8 @@ impl super::PaxTable {
     }
 
     /// CompactValue 回退解码 i64（decode_slow_i64 辅助）
+    /// 复杂度来自 8 参数的 CompactValue 解析分发。
+    #[allow(clippy::too_many_arguments)]
     fn decode_i64_from_compact(
         payload: &[u8],
         pos: &mut usize,
@@ -1654,6 +1664,8 @@ impl super::PaxTable {
     /// 慢路径 F64 解码（decode_slow_path_field 辅助）
     /// V3(!tagged): [8B raw IEEE 754] → 直读
     /// V2(tagged): [tag 0x04][8B sign-flip 编码] → XOR sign-flip 解码; 否则回退 CompactValue
+    /// 复杂度来自 7 参数的多路径解码分发。
+    #[allow(clippy::too_many_arguments)]
     fn decode_slow_f64(
         payload: &[u8],
         pos: &mut usize,
@@ -1716,6 +1728,8 @@ impl super::PaxTable {
     }
 
     /// CompactValue 回退解码 f64（decode_slow_f64 辅助）
+    /// 复杂度来自 8 参数的 CompactValue 解析分发。
+    #[allow(clippy::too_many_arguments)]
     fn decode_f64_from_compact(
         payload: &[u8],
         pos: &mut usize,

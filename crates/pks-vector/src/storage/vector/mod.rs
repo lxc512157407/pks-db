@@ -74,6 +74,7 @@ pub(crate) mod ivf_pq;
 #[cfg(feature = "vector-search")]
 #[doc(hidden)]
 pub mod litune;
+pub mod learning_params;
 #[cfg(feature = "vector-search")]
 pub mod meta_codec;
 #[cfg(feature = "vector-search")]

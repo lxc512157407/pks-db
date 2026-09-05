@@ -91,7 +91,7 @@ impl DsqpExecutor {
                     e
                 ))
             })?
-            .contains_key(&*txn_id)
+            .contains_key(txn_id)
         {
             return Err(PksError::TransactionError(format!(
                 "unknown transaction: {} (not begun or already finalized)",

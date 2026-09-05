@@ -36,6 +36,8 @@ use super::http_helpers::unauthorized_response;
 use super::http_security::{AuthMethod, classify_auth};
 
 /// SM9 认证结果 —— dispatcher 据此决定放行/拒绝/包裹 scope_principal。
+/// 变体尺寸差异可接受：每请求构造一次，非热路径批量对象。
+#[allow(clippy::large_enum_variant)]
 pub enum Sm9AuthOutcome {
     /// 非 SM9 请求（ApiKey / None）—— 透传原 Request，不做 SM9 处理
     Passthrough,
@@ -190,11 +192,12 @@ fn sm9_unavailable_response() -> Response<Full<Bytes>> {
 ///
 /// 流程：`authenticate` 读 body 验签 + issue/get 会话 → 重组 `Request<Full<Bytes>>`
 /// → 按 path 分发到对应下游 handler（在 `scope_with_auth` 内执行，同时注入 Principal
-/// + 会话新鲜度快照，供 leader_dml 前置的 freshness 钩子消费）→ 给响应附上
+/// 以及会话新鲜度快照，供 leader_dml 前置的 freshness 钩子消费）→ 给响应附上
 /// `X-PKS-Session` 头（客户端后续请求带上即复用会话，免去重复验签）。
 ///
 /// 仅处理 POST `/dsqp` `/sql` 两个带 body 的端点；其余 SM9 请求返回 404。
 /// 限流（limiter）照常作用，与 API Key 路径一致。
+#[allow(clippy::too_many_arguments)] // 分发入口的完整依赖面（server/sessions/limiter/session_store）
 pub async fn dispatch_sm9<B>(
     req: Request<B>,
     server: &super::server::McpServer,

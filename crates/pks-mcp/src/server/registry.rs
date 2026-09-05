@@ -269,13 +269,24 @@ pub fn dsqp_extension_settings() -> Value {
     // payload_formats 为编译期可选能力（arrow 编码 feature 门控），按需申报
     #[cfg_attr(not(feature = "payload_formats"), allow(unused_mut))]
     let mut features: Vec<&str> = vec![
-        "dry_run", "explain", "warnings", "type_safety",
-        "watch_poll", "watch_notification_push", "watch_stop",
-        "pipeline_serial", "pipeline_parallel",
-        "saga", "memory_scoped", "contains_filter",
+        "dry_run",
+        "explain",
+        "warnings",
+        "type_safety",
+        "watch_poll",
+        "watch_notification_push",
+        "watch_stop",
+        "pipeline_serial",
+        "pipeline_parallel",
+        "saga",
+        "memory_scoped",
+        "contains_filter",
         "structured_when_conditions",
-        "intent_gate", "pending_confirmation", "meta_intent",
-        "admin_protocol", "intent_defense",
+        "intent_gate",
+        "pending_confirmation",
+        "meta_intent",
+        "admin_protocol",
+        "intent_defense",
     ];
     #[cfg(feature = "payload_formats")]
     features.push("payload_formats");

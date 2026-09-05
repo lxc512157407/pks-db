@@ -112,11 +112,10 @@ pub fn array_length_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusion
                 .as_ref()
                 .ok_or_else(|| exec_error("ARRAY_LENGTH argument cannot be NULL".to_string()))?;
 
-            if let Ok(json_array) = serde_json::from_str::<serde_json::Value>(array_str) {
-                if let serde_json::Value::Array(arr) = json_array {
+            if let Ok(json_array) = serde_json::from_str::<serde_json::Value>(array_str)
+                && let serde_json::Value::Array(arr) = json_array {
                     return Ok(ScalarValue::Int64(Some(arr.len() as i64)));
                 }
-            }
 
             let parts: Vec<&str> = array_str.split(',').collect();
             Ok(ScalarValue::Int64(Some(parts.len() as i64)))
@@ -143,8 +142,8 @@ pub fn array_get_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErr
                 exec_error("ARRAY_GET second argument cannot be NULL".to_string())
             })?;
 
-            if let Ok(json_array) = serde_json::from_str::<serde_json::Value>(array_str) {
-                if let serde_json::Value::Array(arr) = json_array {
+            if let Ok(json_array) = serde_json::from_str::<serde_json::Value>(array_str)
+                && let serde_json::Value::Array(arr) = json_array {
                     let idx = index as usize;
                     if idx < arr.len() {
                         let element = &arr[idx];
@@ -153,7 +152,6 @@ pub fn array_get_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErr
                         )));
                     }
                 }
-            }
 
             let parts: Vec<&str> = array_str.split(',').collect();
             let idx = index as usize;
@@ -187,15 +185,14 @@ pub fn array_contains_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusi
                 exec_error("ARRAY_CONTAINS second argument cannot be NULL".to_string())
             })?;
 
-            if let Ok(json_array) = serde_json::from_str::<serde_json::Value>(array_str) {
-                if let serde_json::Value::Array(arr) = json_array {
+            if let Ok(json_array) = serde_json::from_str::<serde_json::Value>(array_str)
+                && let serde_json::Value::Array(arr) = json_array {
                     let contains = arr.iter().any(|element| match element {
                         serde_json::Value::String(s) => s == search_value,
                         _ => false,
                     });
                     return Ok(ScalarValue::Boolean(Some(contains)));
                 }
-            }
 
             Ok(ScalarValue::Boolean(Some(array_str.contains(search_value))))
         }
@@ -497,10 +494,13 @@ mod tests {
 mod udf_impl {
     use super::*;
     use datafusion::arrow::datatypes::DataType;
-    use std::any::Any;
+    
 
     type ArrayFn = fn(&[ScalarValue]) -> Result<ScalarValue, DataFusionError>;
 
+    /// UDF 注册表项按 name 去重；fn 指针参与派生比较仅为同一函数自等，
+    /// 地址唯一性无保证。
+    #[allow(unpredictable_function_pointer_comparisons)]
     #[derive(Debug, PartialEq, Eq, Hash)]
     pub struct ArrayUdf {
         name: &'static str,

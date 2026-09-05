@@ -5,7 +5,9 @@
 //! 不带病运行明文）。
 
 #[cfg(feature = "tls")]
-pub(crate) fn load_certs(path: &str) -> Result<Vec<tokio_rustls::rustls::pki_types::CertificateDer<'static>>, String> {
+pub(crate) fn load_certs(
+    path: &str,
+) -> Result<Vec<tokio_rustls::rustls::pki_types::CertificateDer<'static>>, String> {
     if path.is_empty() {
         return Err("[tls] cert_path 为空（enabled=true 时必填）".into());
     }
@@ -17,7 +19,9 @@ pub(crate) fn load_certs(path: &str) -> Result<Vec<tokio_rustls::rustls::pki_typ
 }
 
 #[cfg(feature = "tls")]
-pub(crate) fn load_key(path: &str) -> Result<tokio_rustls::rustls::pki_types::PrivateKeyDer<'static>, String> {
+pub(crate) fn load_key(
+    path: &str,
+) -> Result<tokio_rustls::rustls::pki_types::PrivateKeyDer<'static>, String> {
     if path.is_empty() {
         return Err("[tls] key_path 为空（enabled=true 时必填）".into());
     }

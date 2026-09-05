@@ -38,9 +38,7 @@ fn field_type_name(ft: &crate::entity::FieldType) -> String {
 }
 
 /// GET /api/schema/relations
-pub fn handle_schema_relations(
-    server: &McpServer,
-) -> Result<Response<Full<Bytes>>, hyper::Error> {
+pub fn handle_schema_relations(server: &McpServer) -> Result<Response<Full<Bytes>>, hyper::Error> {
     let db = server.db();
 
     // 节点：entity_graph 全量 EntityDef → 表名 + 字段摘要

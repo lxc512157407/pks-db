@@ -1,4 +1,4 @@
-//! engine/config_holder.rs 覆盖率驱动测试
+//! crates/pks-engine/src/config_holder.rs 覆盖率驱动测试
 //!
 //! 测试目标：ConfigHolder 无锁配置快照容器
 //! 铁律 16/17：集成测试放 tests/；AAA 三段式 + 精确断言

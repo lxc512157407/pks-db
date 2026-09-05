@@ -748,6 +748,9 @@ impl AuditLogManager {
     /// - 按天：timestamp < cutoff（ISO 8601 字典序 = 时间序）
     /// - 按量：热表条数 > max_entries（FIFO——按 key 升序驱逐最老的，
     ///   仅驱到上限为止，不误删后进记录）
+    ///
+    /// 复杂度来自扫描+排序+过期/驱逐判定的串行清理步骤，语义上是一段流程。
+    #[allow(clippy::cognitive_complexity)]
     fn purge_expired(
         storage: &Arc<dyn StorageBackend>,
         cfg: &RetentionConfig,

@@ -1,6 +1,6 @@
-//! engine/config.rs coverage-driven tests
+//! crates/pks-engine/src/engine_config.rs coverage-driven tests
 //!
-//! Targets: src/engine/config.rs (PksDb::open_with_config / export_config /
+//! Targets: crates/pks-engine/src/engine_config.rs (PksDb::open_with_config / export_config /
 //! update_config / config / apply_config).
 //! Goal: 100% of the 5 pub methods + apply_config private method branches.
 //!

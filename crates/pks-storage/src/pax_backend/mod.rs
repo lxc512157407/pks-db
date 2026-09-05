@@ -524,6 +524,7 @@ impl PaxBackend {
     /// 常见产物，停止即可——已重放完整帧仍有效）。
     ///   - `UnexpectedEof`：帧被截断 → 尾部撕裂，正常停止（info 日志）
     ///   - `InvalidData`：CRC 不匹配 / op 非法 → 中间或帧内损坏，停止但告警（warn 日志）
+    ///
     /// 闭包内部错误（apply_fn）仍硬传播——那是业务逻辑失败，不是帧损坏。
     /// 审计 AUDIT-2026-08-10-BATCH5-1.4：WAL 回放表不存在校验
     /// 状态：❌ 审计误报
@@ -1000,6 +1001,9 @@ impl PaxBackend {
     }
 
     /// `open_path` / `open_path_lazy` 的共用实现（`lazy` 切换数据块加载方式）。
+    /// 恢复路径：目录扫描 + schema 加载 + 表级重放的串行步骤，复杂度来自
+    /// 逐步错误传播（`?`）与跳过逻辑，拆分收益低。
+    #[allow(clippy::cognitive_complexity)]
     fn open_path_inner(dir: impl AsRef<Path>, lazy: bool) -> PksResult<Self> {
         let dir = dir.as_ref();
         // 创建带 WAL 的引擎；若目录不存在则先创建

@@ -20,7 +20,7 @@
 //! 归属在流自身则两种情形都不存在，死流随 Drop 自动回收。
 //!
 //! 语义与旧路径完全一致：同一 `LazyPaxSource::read_block`（key_range 剪枝）
-//! + `lazy_block_chunk`（delta 覆盖排除 + gather 转换器），差分测试
+//! 以及 `lazy_block_chunk`（delta 覆盖排除 + gather 转换器），差分测试
 //! （tests/pax_lazy_tests.rs）锁定两路径产物逐列一致。
 
 use std::collections::{HashSet, VecDeque};
@@ -178,7 +178,7 @@ impl LazyChunkStream {
         let n = self.entity.fields.len();
         let mut nulls = Vec::with_capacity(n);
         let mut distincts = Vec::with_capacity(n);
-        for (i, s) in stats.iter().enumerate().take(n) {
+        for (_i, s) in stats.iter().enumerate().take(n) {
             nulls.push(s.null_count);
             distincts.push(s.distinct_sum);
         }

@@ -417,6 +417,53 @@ jobs:
         run: cargo test --test sqllogictest_runner --features sql-full -- --test-threads=2
 
   # ──────────────────────────────────────────────────────────────────────
+  # SLT 黄金语料门禁（plan41 W1，差距 3：98.3% pinned 子集升 CI 阻断门）
+  # 语料已落库 corpus/sqllogictest-src（1.1GB，622 文件），runner 逐记录容错执行。
+  # 门禁语义：mismatch=0 阻断（正确性回归），pass_rate≥98% 阻断（能力回归），
+  # exec_err 只记录不阻断（DF 能力差距台账，plan41 差距 3）。
+  # ──────────────────────────────────────────────────────────────────────
+  slt-corpus-gate:
+    name: SLT corpus gate (pinned 98.3%)
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Ensure corpus exists
+        run: |
+          if [ ! -d "corpus/sqllogictest-src/test" ]; then
+            echo "Corpus not found, pulling via gh API..."
+            gh api repos/gregrahn/sqllogictest/tarball > corpus/sqllogictest.tar.gz
+            mkdir -p corpus/sqllogictest-src && tar -xzf corpus/sqllogictest.tar.gz -C corpus/sqllogictest-src --strip-components=1
+          fi
+      - name: Run SLT corpus gate (mismatch + pass_rate)
+        env:
+          SLT_GATE_MISMATCH: '1'
+          SLT_GATE_PASS_RATE: '98.0'
+        run: cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1
+
+  # ──────────────────────────────────────────────────────────────────────
+  # loom 确定性仿真（plan41 W1-1，差距 1：pks-loom-models 叶子 crate 枚举档）
+  # 为什么独立叶子 crate：主仓经 pks-common→tokio 连通，而 --cfg loom 是全局
+  # 开关，tokio 作为依赖编译时其 loom 适配层（all(test,loom) 门控）不生效且
+  # cfg(not(loom)) 排除 AtomicWaker（E0432 实测）——依赖树内枚举必炸。
+  # 本 crate 只依赖 loom，枚举模式可跑（std 转发冒烟已随常规测试档）。
+  # ──────────────────────────────────────────────────────────────────────
+  loom-models:
+    name: loom models (deterministic simulation)
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run loom models in enumeration mode
+        run: cargo test -p pks-loom-models
+        env:
+          RUSTFLAGS: "--cfg loom"
+
+  # ──────────────────────────────────────────────────────────────────────
   # ARM64 信创交叉编译验证
   # 信创场景（鲲鹏/飞腾）使用 aarch64 架构，必须保证国密 + 核心功能可编译。
   # 只做 cargo check（交叉跑测试需 QEMU，太慢；编译通过即验证类型正确性）。

@@ -66,6 +66,8 @@ impl Aggregatable for HashMap<String, Value> {
 // ── 聚合计算（泛型实现）────────────────────────────────────────
 
 /// 泛型聚合计算：对任意支持 Aggregatable 的行集合执行单个聚合函数。
+/// 复杂度来自 match 分支遍历所有 AggregateFunction 变体，属分发热路径。
+#[allow(clippy::cognitive_complexity)]
 fn compute_agg_value_generic<R: Aggregatable + ?Sized>(
     function: AggregateFunction,
     field: Option<&str>,
@@ -201,7 +203,7 @@ fn compute_agg_value_generic<R: Aggregatable + ?Sized>(
             if let Some(mx) = group_rows
                 .iter()
                 .filter_map(|r| r.decimal_field(f))
-                .reduce(|a, b| max_decimal(a, b))
+                .reduce(max_decimal)
             {
                 json!(crate::storage::pks_backend::decimal::format_decimal_i128(
                     mx.0, mx.1
@@ -223,7 +225,7 @@ fn compute_agg_value_generic<R: Aggregatable + ?Sized>(
             if let Some(mn) = group_rows
                 .iter()
                 .filter_map(|r| r.decimal_field(f))
-                .reduce(|a, b| min_decimal(a, b))
+                .reduce(min_decimal)
             {
                 json!(crate::storage::pks_backend::decimal::format_decimal_i128(
                     mn.0, mn.1

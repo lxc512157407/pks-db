@@ -237,6 +237,7 @@ fn delete_table_name(from: &sqlparser::ast::FromTable) -> Result<String, String>
 }
 
 /// 从 ObjectName 提取单个 Ident (用于列名)
+#[allow(dead_code)] // sql-compat 演进保留的解析辅助
 fn extract_ident_from_object_name(obj_name: sqlparser::ast::ObjectName) -> sqlparser::ast::Ident {
     if obj_name.0.len() == 1 {
         match obj_name.0.into_iter().next() {
@@ -267,6 +268,16 @@ fn translate_select(query: Query) -> Result<DsqpRequest, String> {
     // 提取分页 + ORDER BY
     let pagination = extract_pagination(&query);
     let order_by = extract_order_by(&query);
+    // 🔴 SLT orderby_nosort 实锤：ORDER BY 项解析不了（序号映射失败/表达式键）时
+    // extract_order_by 返回空 Vec——但原 SQL 带排序，空 order_by 会被当"无排序"
+    // 执行（静默错序）。此处必须拒绝 DSQP 交 DataFusion（排序语义保真）。
+    let has_order_by = query
+        .order_by
+        .as_ref()
+        .is_some_and(|ob| matches!(&ob.kind, sqlparser::ast::OrderByKind::Expressions(e) if !e.is_empty()));
+    if has_order_by && order_by.is_empty() {
+        return Err("ORDER BY 键无法转译（序号/表达式形态），交 DataFusion 处理".into());
+    }
 
     Ok(DsqpRequest {
         operation: DsqpOperation::Select,
@@ -506,20 +517,64 @@ fn extract_order_by(query: &Query) -> Vec<OrderBy> {
     let sqlparser::ast::OrderByKind::Expressions(exprs) = &ob.kind else {
         return Vec::new(); // ORDER BY ALL 不支持
     };
-    exprs
-        .iter()
-        .filter_map(|obe| {
-            let field = extract_column_name(&obe.expr);
-            if field.is_empty() || field == "*" {
-                return None;
+    // 🔴 SLT index/orderby_nosort 实锤（2026-09-05）：`ORDER BY 1 DESC`（投影序号
+    // 形态）此前 `extract_column_name` 对序号返回空串 → `filter_map` **静默丢弃
+    // 排序键** → DSQP 返回扫描序（错误顺序）。序号需映射回投影列名；映射不了
+    // 的（星号投影/越界/表达式）保正确性优先：返回 None 让外层整条 SQL 拒绝
+    // DSQP → 交 DataFusion（它能正确解析序号）。
+    let proj_names: Option<Vec<String>> = match &*query.body {
+        sqlparser::ast::SetExpr::Select(select) => {
+            let names: Vec<Option<String>> = select
+                .projection
+                .iter()
+                .map(|item| match item {
+                    sqlparser::ast::SelectItem::UnnamedExpr(e) => {
+                        let n = extract_column_name(e);
+                        if n.is_empty() { None } else { Some(n) }
+                    }
+                    sqlparser::ast::SelectItem::ExprWithAlias { alias, .. } => {
+                        Some(alias.value.clone())
+                    }
+                    // 星号/多别名 → 序号无法映射列名
+                    _ => None,
+                })
+                .collect();
+            if names.iter().all(Option::is_some) {
+                Some(names.into_iter().map(Option::unwrap).collect())
+            } else {
+                None
             }
-            let direction = match obe.options.asc {
-                Some(false) => SortDirection::Desc,
-                _ => SortDirection::Asc, // Some(true) 或 None（默认）→ Asc
+        }
+        _ => None,
+    };
+    let mut out: Vec<OrderBy> = Vec::new();
+    for obe in exprs {
+        // 序号形态：ORDER BY 1 → 投影第 1 列
+        let field = if let Some(n) = expr_to_u64(&obe.expr) {
+            let Some(names) = &proj_names else {
+                return Vec::new(); // 序号无法映射（星号/表达式投影）→ 放弃 DSQP
             };
-            Some(OrderBy { field, direction })
-        })
-        .collect()
+            let Some(name) = names.get((n as usize).saturating_sub(1)) else {
+                return Vec::new(); // 序号越界 → 放弃 DSQP
+            };
+            if (n as usize) < 1 || (n as usize) > names.len() {
+                return Vec::new();
+            }
+            name.clone()
+        } else {
+            let f = extract_column_name(&obe.expr);
+            if f.is_empty() || f == "*" {
+                return Vec::new(); // 解析不了的 ORDER BY 项 → 放弃 DSQP（原静默丢弃会错序）
+            }
+            f
+        };
+        let direction = match obe.options.asc {
+            Some(false) => SortDirection::Desc,
+            _ => SortDirection::Asc, // Some(true) 或 None（默认）→ Asc
+        };
+        out.push(OrderBy { field, direction });
+    }
+    out
 }
 
 /// Expr → u64（仅字面量数字；其它返回 None）
@@ -912,14 +967,14 @@ mod tests {
     }
 
     #[test]
-    fn test_order_by_unextractable_filtered() {
-        // 聚合函数列名提取为空 → 该项被过滤
-        let req = translate_ok("SELECT * FROM t ORDER BY COUNT(*)");
-        assert!(req.order_by.is_empty());
-        // 未知列 + 已知列混合
-        let req = translate_ok("SELECT * FROM t ORDER BY COUNT(*), id DESC");
-        assert_eq!(req.order_by.len(), 1);
-        assert_eq!(req.order_by[0].field, "id");
-        assert!(matches!(req.order_by[0].direction, SortDirection::Desc));
+    fn test_order_by_unextractable_rejects() {
+        // 🔴 2026-09-05 修订（SLT orderby_nosort 1810 条 mismatch 实锤）：
+        // 原"解析不了的 ORDER BY 项静默过滤"会静默错序（丢首键只按次键排，
+        // 输出顺序与 SQL 语义不符）。改为整条拒绝 DSQP 交 DataFusion。
+        let err = translate_err("SELECT * FROM t ORDER BY COUNT(*)");
+        assert!(err.contains("ORDER BY"), "实际: {err}");
+        // 未知键 + 已知键混合：任一键解析不了 → 整条拒绝（不能部分排序）
+        let err = translate_err("SELECT * FROM t ORDER BY COUNT(*), id DESC");
+        assert!(err.contains("ORDER BY"), "实际: {err}");
     }
 }

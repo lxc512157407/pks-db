@@ -63,6 +63,9 @@ rstest = "0.26.1"
 pretty_assertions = "1.4.1"
 serial_test = "3.5.0"
 tempfile = "3"
+# plan41 W1 差距 1：loom 确定性并发仿真（txn_journal_model.rs；
+# 枚举模式 RUSTFLAGS="--cfg loom" + 本 crate 无 tokio 依赖，可独立跑）
+loom = "0.5"
 
 # plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
 [lints]

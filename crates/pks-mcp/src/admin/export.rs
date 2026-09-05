@@ -281,7 +281,8 @@ fn export_json(batches: &[datafusion::arrow::record_batch::RecordBatch]) -> Resu
     let rows = crate::datafusion::arrow_conv::record_batches_to_rows(batches);
     let mut buf = Vec::new();
     for row in rows {
-        let line = serde_json::to_string(&row).map_err(|e| format!("JSON serialization failed: {e}"))?;
+        let line =
+            serde_json::to_string(&row).map_err(|e| format!("JSON serialization failed: {e}"))?;
         buf.extend_from_slice(line.as_bytes());
         buf.push(b'\n');
     }

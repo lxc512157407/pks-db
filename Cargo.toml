@@ -29,7 +29,7 @@ all-features = true
 # 的 target 目录约定（fuzz/target/）在挂靠后会重定向到 workspace 根 target，
 # 且本机 nightly 缺 rustc 组件无法端到端验证（pre-existing），未验证变更不入库。
 [workspace]
-members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask", "crates/pks-storage", "crates/pks-ai", "crates/pks-distributed", "crates/pks-executor", "crates/pks-config", "crates/pks-engine", "crates/pks-sql-compat", "crates/pks-datafusion", "crates/pks-pgwire", "crates/pks-mcp", "plugins/obs-prometheus", "plugins/sec-xinchuang",
+members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask", "crates/pks-storage", "crates/pks-ai", "crates/pks-distributed", "crates/pks-executor", "crates/pks-config", "crates/pks-engine", "crates/pks-sql-compat", "crates/pks-datafusion", "crates/pks-pgwire", "crates/pks-mcp", "crates/pks-loom-models", "plugins/obs-prometheus", "plugins/sec-xinchuang",
     "scripts/gen_data", "fuzz"]
 exclude = [
     "fuzz",
@@ -134,6 +134,10 @@ path = "src/bin/pgwire-server.rs"
 required-features = ["pg-wire"]
 
 [features]
+# 五形态定义：正向组合，不依赖 default
+# embedded = 嵌入式 AI 原生（含 DataFusion SQL 引擎 + sql-full 测试）
+embedded = ["vector-search", "fulltext", "ai-native", "graph", "sql-full"]
+# 形态叠加示例：embedded + http-server = 单机服务端；embedded + distributed = 分布式集群
 default = ["gpu", "distributed", "crypto-gm", "vector-search", "fulltext", "graph", "ai-native", "learned-index", "spatial", "approx-query", "mat-view"]
 http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util", "pks-mcp/http-server"]
 gpu = ["pks-gpu/gpu", "pks-crypto/gpu", "pks-vector/gpu", "pks-executor/gpu", "pks-mcp/gpu"]
@@ -199,8 +203,9 @@ sm4-avx2-ct = ["pks-crypto/sm4-avx2-ct"]
 # Plan 21 SM4 优化：AES-NI 硬件加速（需要 x86_64 + AES-NI 支持）
 # 利用 Intel 仿射等价专利，通过 AESENCLAST 指令加速 SM4 S-box，约 170x 提升
 sm4-aesni = []
-# Phase 4 实验性：CXL 内存池化（需 CXL 硬件驱动，当前仅内存模拟骨架）
-experimental-cxl = ["distributed"]
+# Phase 4 实验性：CXL 内存池化（需 CXL 硬件驱动，当前仅内存模拟骨架）。
+# 2026-09-05 门控兑现：骨架代码（pks-distributed::cxl_memory）不再无条件编译。
+experimental-cxl = ["distributed", "pks-engine/experimental-cxl", "pks-distributed/experimental-cxl"]
 # PostgreSQL wire 协议前端（只读 v1）：psql/psycopg2/BI 工具直连生态接入。
 # server-api-ring：纯 Rust TLS 栈（ring），不用默认的 aws-lc-rs（C 构建，信创红线）。
 # 依赖 datafusion-integration（PksSessionContext 执行 SQL + arrow 类型映射）。
@@ -641,6 +646,16 @@ required-features = ["manual-bench", "llm-poc", "sql-full"]
 name = "diff_engine"
 harness = false
 required-features = ["manual-bench", "sql-full"]
+
+# TPC-C 精简变体（plan41 W2-6，差距 6）：5 事务标准混比（45/43/4/4/4）+ 双守恒律
+# 终态对账（金额转移守恒 + 库存扣减守恒）。并发混合负载下守恒律零违例 = 验收口径；
+# 违例非零退出（夜巡 failures 台账接得住）。跑法：
+#   cargo bench --features manual-bench,datafusion-integration --bench tpcc_lite_bench -- --threads 4 --txns 5000
+# datafusion-integration：守恒律对账走 SQL 聚合（写 DSQP/读 SQL 跨路径互验）
+[[bench]]
+name = "tpcc_lite_bench"
+harness = false
+required-features = ["manual-bench", "datafusion-integration"]
 
 # ── examples 显式注册（2026-08-20 构建瘦身，autoexamples=false）────────────
 # 门控规则：密码学→crypto-gm；全文检索→fulltext；重型基准→manual-bench；

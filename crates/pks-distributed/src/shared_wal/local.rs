@@ -1,6 +1,6 @@
 use super::SharedWal;
 use crate::distributed::types::AckLevel;
-use crate::error::{PksError, PksResult};
+use crate::error::PksResult;
 use crate::storage::wal::WalEntry;
 use std::path::PathBuf;
 use std::sync::Arc;

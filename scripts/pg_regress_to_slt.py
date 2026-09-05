@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""PG regress → SLT 格式转换器 v2（plan41 W1-2d：PG regress 语料搬运）。
+
+PG regress 格式：sql/（纯 SQL 脚本）+ expected/（psql 回显：语句回显后跟
+结果行或 ERROR: 行）。SLT 格式：statement/query 记录 + 期望块。
+
+v2 转换策略（对照 expected/*.out 做保真转换）：
+- expected 中语句回显后首行 `ERROR:` → `statement error`（int2.sql 的
+  '34.5'/'asdf' 等坏值用例，v1 全转 ok 是错的）
+- SELECT 语句 → `query` 记录 + psql 对齐格式结果解析（| 分列、去表头、
+  去 "(N rows)" 页脚、空行终止）——解析不干净的块保守降级 `statement ok`
+- 其余语句（DDL/DML）→ `statement ok`
+- PG 专有语法（函数/操作符/事务块/SET 会话等）按 SKIP_LINE 跳过
+
+保真边界（如实记录，不装完美）：
+- 语句与 expected 的配对用"规范化文本首现匹配"——同一文件重复语句只配首次
+- 多行值/续行结果块解析不稳 → 降级 statement ok（SELECT 结果丢弃不硬凑）
+- v1 的 mismatch 面仍由 SQLite 语料承担；PG 语料主价值 = 方言语句流 + error 面
+
+用法：python scripts/pg_regress_to_slt.py [src_dir] [dst_dir]
+默认：corpus/pg-regress → corpus/pg-regress-slt
+"""
+
+import re
+import sys
+from pathlib import Path
+
+# 需要整段跳过的文件（PG 专有面，转了也是全 error 噪音）
+SKIP_FILES = {
+    "advisory_lock.sql", "async.sql", "copyselect.sql", "prepare.sql",
+    "portals.sql", "cursor.sql", "plpgsql.sql", "constraints.sql",
+    "domain.sql", "typed_table.sql", "with_clause.sql", "xmlmap.sql",
+    "collate.icu.utf8.sql", "collate.linux.utf8.sql",
+}
+
+SKIP_LINE = re.compile(
+    r"^\s*(?:"
+    r"SET\s+(?:session_authorization|search_path|client_min_messages|"
+    r"standard_conforming_strings|lock_timeout|statement_timeout|"
+    r"client_encoding|datestyle|intervalstyle|timezone|"
+    r"default_transaction_isolation|seed)\b"
+    r"|CREATE\s+(?:FUNCTION|PROCEDURE|AGGREGATE|OPERATOR|TYPE|DOMAIN|"
+    r"LANGUAGE|EXTENSION|PUBLICATION|SUBSCRIPTION|RULE|CAST|COLLATION)\b"
+    r"|DROP\s+(?:FUNCTION|PROCEDURE|AGGREGATE|OPERATOR|TYPE|DOMAIN|"
+    r"LANGUAGE|EXTENSION|PUBLICATION|SUBSCRIPTION|RULE|CAST|COLLATION)\b"
+    r"|DO\s+\$"
+    r"|COMMENT\s+ON\b"
+    r"|GRANT\b|REVOKE\b"
+    r"|ALTER\s+(?:SYSTEM|ROLE|USER|DEFAULT)\b"
+    r"|VACUUM\b|ANALYZE\b|REINDEX\b|CLUSTER\b"
+    r"|DISCARD\b|LISTEN\b|NOTIFY\b|UNLISTEN\b|LOAD\b"
+    r"|CHECKPOINT\b|REASSIGN\b"
+    r"|BEGIN\s*;|COMMIT;|ROLLBACK;|START TRANSACTION|END;"
+    r")",
+    re.IGNORECASE,
+)
+
+ROWCOUNT_RE = re.compile(r"^\(\d+ rows?\)$")
+# 结果行合法性：| 分列的值或纯文本值；排掉表头分隔线/续行缩进等
+RESULT_LINE_RE = re.compile(r"^\S.*$")
+
+
+def norm(s: str) -> str:
+    """规范化语句文本（空白折叠）用于 expected 内查找。"""
+    return re.sub(r"\s+", " ", s).strip().rstrip(";")
+
+
+def parse_expected(out_path: Path) -> dict[str, tuple[bool, list[str] | None]]:
+    """解析 expected/*.out：返回 {规范化语句: (期望 error, 结果行 or None)}。
+
+    psql 回显格式：语句行（可能多行）后跟
+      - `ERROR:  ...`（错误期望）
+      - 或表头 + ---- 分隔线 + 数据行（可能空）+ 可选 (N rows) 页脚
+    单列结果无 | 分隔；多列用 " | " 分隔。
+    解析不干净的结果块标 None（调用方降级）。
+    """
+    text = out_path.read_text(encoding="utf-8", errors="replace")
+    lines = text.splitlines()
+    mapping: dict[str, tuple[bool, list[str] | None]] = {}
+    i = 0
+    n = len(lines)
+    while i < n:
+        line = lines[i]
+        # 语句回显检测：非空、不以 ERROR/WARNING/LINE/NOTE/CONTEXT/白空格开头
+        if (
+            line
+            and not line.startswith(("ERROR:", "WARNING:", "LINE ", "NOTE:", "CONTEXT:", " "))
+            and not ROWCOUNT_RE.match(line.strip())
+            and not line.startswith("--")
+        ):
+            # 收集完整语句回显（到分号结尾）
+            echo_lines = [line]
+            stmt_text = line
+            while not stmt_text.rstrip().endswith(";") and i + 1 < n:
+                i += 1
+                echo_lines.append(lines[i])
+                stmt_text += "\n" + lines[i]
+            key = norm(stmt_text)
+            i += 1
+            # 期望块首行
+            if i < n and lines[i].startswith("ERROR:"):
+                mapping[key] = (True, None)
+            else:
+                # 结果块：表头行（可无）+ 分隔线（---+---）+ 数据行
+                rows: list[str] = []
+                clean = True
+                j = i
+                # psql 对齐格式：表头行 + 分隔线（全 -+| 构成）+ 数据行。
+                # 判据 = 分隔线本身；其正上方一行（若存在）为表头，一并吞掉。
+                if j < n and lines[j].strip() and set(lines[j].strip()) <= set("-+|"):
+                    # 当前行是分隔线：表头在它上面（i 指向语句后首行=表头）
+                    j += 1  # 跳过表头（i）与分隔线（j）
+                elif (
+                    j + 1 < n
+                    and lines[j + 1].strip()
+                    and set(lines[j + 1].strip()) <= set("-+|")
+                    and lines[j].strip()
+                    and not lines[j].startswith("ERROR:")
+                ):
+                    j += 2  # 跳过表头（j）与分隔线（j+1）
+                while j < n:
+                    l = lines[j]
+                    if not l.strip():
+                        break  # 空行 = 块结束
+                    if ROWCOUNT_RE.match(l.strip()):
+                        j += 1
+                        continue
+                    if l.startswith("ERROR:"):
+                        clean = False
+                        break
+                    # 数据行：允许 | 分列或整行单值；不允许制表对齐续行
+                    vals = [v.strip() for v in l.split("|")] if "|" in l else [l.strip()]
+                    if all(RESULT_LINE_RE.match(v) or v == "" for v in vals):
+                        rows.append("\t".join(vals))
+                    else:
+                        clean = False
+                    j += 1
+                if key and key not in mapping:
+                    mapping[key] = (False, rows if clean else None)
+                i = j
+                continue
+        i += 1
+    return mapping
+
+
+def convert_file(sql_path: Path, expected_map: dict[str, tuple[bool, list[str] | None]]) -> tuple[str, int, int, int]:
+    """返回 (slt 内容, statement 数, query 数, 跳过行数)。"""
+    text = sql_path.read_text(encoding="utf-8", errors="replace")
+    lines = text.splitlines()
+    out: list[str] = [
+        f"# Converted from PostgreSQL regress: {sql_path.name}",
+        "# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）",
+        "",
+    ]
+    stmts = queries = skipped = 0
+    buf: list[str] = []
+
+    def flush():
+        nonlocal stmts, queries
+        if not buf:
+            return
+        sql = "\n".join(buf).strip()
+        buf.clear()
+        if not sql:
+            return
+        key = norm(sql)
+        exp = expected_map.get(key)
+        upper = sql.lstrip().upper()
+        if exp and exp[0]:
+            out.append("statement error")
+            out.append(sql)
+            out.append("")
+            stmts += 1
+        elif upper.startswith("SELECT") and exp and exp[1]:
+            ncols = 1 if "\t" not in exp[1][0] else exp[1][0].count("\t") + 1
+            out.append("query T" + "T" * (ncols - 1) + " rowsort")
+            out.append(sql)
+            out.append("----")
+            for r in exp[1]:
+                out.append(r)
+            out.append("")
+            queries += 1
+        elif upper.startswith("SELECT") and (exp is None or exp[1] is None):
+            # expected 解析不稳或无配对：降级 statement（结果不校验）
+            out.append("statement ok")
+            out.append(sql)
+            out.append("")
+            stmts += 1
+        else:
+            out.append("statement ok")
+            out.append(sql)
+            out.append("")
+            stmts += 1
+
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("--"):
+            continue
+        if SKIP_LINE.match(stripped):
+            skipped += 1
+            continue
+        buf.append(line)
+        if stripped.endswith(";"):
+            flush()
+    flush()
+    return "\n".join(out), stmts, queries, skipped
+
+
+def main() -> None:
+    src = Path(sys.argv[1] if len(sys.argv) > 1 else "corpus/pg-regress")
+    dst = Path(sys.argv[2] if len(sys.argv) > 2 else "corpus/pg-regress-slt")
+    sql_dir, exp_dir = src / "sql", src / "expected"
+    if not sql_dir.is_dir():
+        sys.exit(f"源目录不存在：{sql_dir}")
+
+    # 清理旧产物（幂等重转）
+    if dst.exists():
+        for old in dst.glob("*.slt"):
+            old.unlink()
+    dst.mkdir(parents=True, exist_ok=True)
+
+    total_stmts = total_queries = total_errors = total_skipped = converted = 0
+    for sql_path in sorted(sql_dir.glob("*.sql")):
+        if sql_path.name in SKIP_FILES:
+            continue
+        out_path = exp_dir / (sql_path.stem + ".out")
+        expected_map = parse_expected(out_path) if out_path.exists() else {}
+        total_errors += sum(1 for e in expected_map.values() if e[0])
+        content, stmts, queries, skipped = convert_file(sql_path, expected_map)
+        if stmts + queries == 0:
+            continue
+        (dst / (sql_path.stem + ".slt")).write_text(content, encoding="utf-8")
+        total_stmts += stmts
+        total_queries += queries
+        total_skipped += skipped
+        converted += 1
+
+    print(
+        f"[pg-regress→slt v2] {converted} 文件：{total_stmts} statements"
+        f"（含 error 期望 {total_errors} 条）+ {total_queries} queries，"
+        f"跳过 {total_skipped} 行 PG 专有语法"
+    )
+    print(f"[pg-regress→slt v2] 输出：{dst}")
+
+
+if __name__ == "__main__":
+    main()

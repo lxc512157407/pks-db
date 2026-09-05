@@ -11,6 +11,7 @@
 //! 注意：不存在 MCP 协议级 stdio 入口（rmcp 未启用 transport-io feature；
 //! 20260825 审计清理：旧注释虚构的 `--mcp` 入口已随收割删除）。
 
+pub mod registry;
 mod tools;
 mod tools_admin;
 #[doc(hidden)]
@@ -18,7 +19,6 @@ pub mod tools_route;
 mod tools_transact;
 #[doc(hidden)]
 pub mod tools_translate;
-pub mod registry;
 // Plan 24：rmcp 3.x 协议引擎（默认不编译，--features mcp-sdk 启用）
 #[cfg(feature = "mcp-sdk")]
 pub mod rmcp_engine;
@@ -99,10 +99,7 @@ impl McpServer {
         let v: serde_json::Value = match serde_json::from_str(raw) {
             Ok(v) => v,
             Err(e) => {
-                return format!(
-                    "{{\"status\":\"error\",\"error\":\"parse error: {}\"}}",
-                    e
-                );
+                return format!("{{\"status\":\"error\",\"error\":\"parse error: {}\"}}", e);
             }
         };
         match self.call_dsqp(&v) {

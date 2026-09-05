@@ -16,9 +16,7 @@ use crate::mcp::http_helpers::json_response;
 use crate::mcp::server::McpServer;
 
 /// GET /api/monitoring
-pub fn handle_get_monitoring(
-    server: &McpServer,
-) -> Result<Response<Full<Bytes>>, hyper::Error> {
+pub fn handle_get_monitoring(server: &McpServer) -> Result<Response<Full<Bytes>>, hyper::Error> {
     let cfg = server.db.executor.metrics.effective_config();
     let data = json!({
         "enable_performance": cfg.enable_performance,
@@ -50,7 +48,7 @@ where
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &err("Body read error"),
-            ))
+            ));
         }
     };
     let body: serde_json::Value = match serde_json::from_slice(&collected) {
@@ -59,7 +57,7 @@ where
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &err(&format!("Invalid JSON: {e}")),
-            ))
+            ));
         }
     };
 
@@ -76,11 +74,7 @@ where
         ));
     };
 
-    server
-        .db
-        .executor
-        .metrics
-        .set_slow_query_threshold(t);
+    server.db.executor.metrics.set_slow_query_threshold(t);
 
     let cfg = server.db.executor.metrics.effective_config();
     let data = json!({
@@ -99,9 +93,7 @@ where
 /// /api/monitoring 的热调阈值实时联动（同一 AtomicU64 覆盖层）。
 /// DELETE 同路径清空日志（A 类只读观测数据的重置，无 confirm 要求——
 /// 清的是内存环形缓冲，不落任何持久层）。
-pub fn handle_get_slow_queries(
-    server: &McpServer,
-) -> Result<Response<Full<Bytes>>, hyper::Error> {
+pub fn handle_get_slow_queries(server: &McpServer) -> Result<Response<Full<Bytes>>, hyper::Error> {
     let log = server.db.executor.metrics.slow_query_log();
     let records: Vec<_> = log
         .snapshot()

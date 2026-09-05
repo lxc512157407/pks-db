@@ -114,7 +114,9 @@ impl super::PaxTable {
     }
 
     /// 晋升结果写回块（两版 ensure_block_hot 的公共尾部）
-    fn finish_promotion(
+    /// 复杂度来自多层级晋升结果的匹配分发，属热路径不宜拆分。
+#[allow(clippy::cognitive_complexity, clippy::type_complexity)]
+fn finish_promotion(
         &mut self,
         block_idx: usize,
         promoted: Option<(

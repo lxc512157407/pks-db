@@ -26,7 +26,7 @@
 //! ## 排序语义
 //!
 //! - 键缺失（bitmap 位 0）/ payload 短 / 非数值 CompactValue → 视同 null，
-//!     **稳定排尾部**（null 聚一块对 `IS NULL` 也是聚类收益）；
+//!   **稳定排尾部**（null 聚一块对 `IS NULL` 也是聚类收益）；
 //! - 数值统一升序（i64 位模式 / f64 全序位模式，见 `SortKey`）；
 //! - 只在本窗口内排序，窗口间重叠是接受的现实（§2 局部排序数学）。
 
@@ -256,7 +256,7 @@ pub(super) fn sort_rows_by_cluster_key<'a>(
     }
 
     // 稳定排序：null_last 相同键按原 idx 序（sort_by 稳定语义 ✓）
-    keyed.sort_by(|a, b| a.0.cmp(&b.0));
+    keyed.sort_by_key(|a| a.0);
 
     // 一次 permute（borrow 回 owned 引用，payload 零拷贝）
     Some(

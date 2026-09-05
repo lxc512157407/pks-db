@@ -32,6 +32,8 @@ impl DsqpExecutor {
     }
 
     /// 执行查询操作 - 智能路由入口（薄路由由：短路检测 → 解析过滤 → 取行 → 后处理）。
+    /// 复杂度来自智能路由的多级分发（短路/过滤/JOIN/后处理），属查询主路径。
+    #[allow(clippy::cognitive_complexity)]
     pub fn execute_select(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         // 脏读修复（Phase 3 表级 2PL）：取表读锁，与写操作的写锁互斥，确保 SELECT
         // 期间该表无未提交写对其可见（消除脏读）。语句级释放。自跳过：若本事务已
@@ -55,8 +57,8 @@ impl DsqpExecutor {
             }
             // plan40 P0 on_result（出口覆盖补全）：复合查询路径过读路径结果钩子。
             // registry 空时 O(1) 跳过。
-            if let Some(registry) = self.hook_registry.as_ref() {
-                if !registry.is_empty() {
+            if let Some(registry) = self.hook_registry.as_ref()
+                && !registry.is_empty() {
                     let qctx = crate::hooks::QueryCtx {
                         statement: req.table.clone(),
                         tables: vec![req.table.clone()],
@@ -64,7 +66,6 @@ impl DsqpExecutor {
                     };
                     registry.run_on_result(&qctx, &mut resp.data);
                 }
-            }
             return Ok(resp);
         }
         // 2. JOIN 检测（跨表关联）
@@ -91,8 +92,8 @@ impl DsqpExecutor {
                 self.column_security.filter_response(&mut resp, &principal);
             }
             // plan40 P0 on_result（出口覆盖补全）：JOIN 路径过读路径结果钩子。
-            if let Some(registry) = self.hook_registry.as_ref() {
-                if !registry.is_empty() {
+            if let Some(registry) = self.hook_registry.as_ref()
+                && !registry.is_empty() {
                     let qctx = crate::hooks::QueryCtx {
                         statement: req.table.clone(),
                         tables: std::iter::once(req.table.clone())
@@ -102,7 +103,6 @@ impl DsqpExecutor {
                     };
                     registry.run_on_result(&qctx, &mut resp.data);
                 }
-            }
             return Ok(resp);
         }
         // 3. 主键点查短路（P0 优化）
@@ -272,11 +272,10 @@ impl DsqpExecutor {
                 .cloned()
                 .collect();
             for f in fl.iter().filter(|f| f.contains('.')) {
-                if let Some(root) = f.split('.').next() {
-                    if !roots.iter().any(|r| r == root) {
+                if let Some(root) = f.split('.').next()
+                    && !roots.iter().any(|r| r == root) {
                         roots.push(root.to_string());
                     }
-                }
             }
             roots
         });
@@ -386,8 +385,8 @@ impl DsqpExecutor {
         }
         // plan40 P0 on_result：结果集组装完、返回前（脱敏/水印/结果集审计）。
         // registry 空时 O(1) 跳过——逐字节不变（零回退验收锚点）。
-        if let Some(registry) = self.hook_registry.as_ref() {
-            if !registry.is_empty() {
+        if let Some(registry) = self.hook_registry.as_ref()
+            && !registry.is_empty() {
                 let qctx = crate::hooks::QueryCtx {
                     statement: req.table.clone(),
                     tables: vec![req.table.clone()],
@@ -395,7 +394,6 @@ impl DsqpExecutor {
                 };
                 registry.run_on_result(&qctx, &mut resp.data);
             }
-        }
         resp
     }
 
@@ -510,8 +508,8 @@ impl DsqpExecutor {
                 self.column_security.filter_response(&mut resp, &principal);
             }
             // plan40 P0 on_result（出口覆盖补全）：PK 短路路径过读路径结果钩子。
-            if let Some(registry) = self.hook_registry.as_ref() {
-                if !registry.is_empty() {
+            if let Some(registry) = self.hook_registry.as_ref()
+                && !registry.is_empty() {
                     let qctx = crate::hooks::QueryCtx {
                         statement: req.table.clone(),
                         tables: vec![req.table.clone()],
@@ -519,7 +517,6 @@ impl DsqpExecutor {
                     };
                     registry.run_on_result(&qctx, &mut resp.data);
                 }
-            }
             return Ok(Some(resp));
         }
         Ok(None)

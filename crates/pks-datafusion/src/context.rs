@@ -256,8 +256,8 @@ impl PksSessionContext {
         self.register_all()?;
         self.register_foreign_all().await;
         let df = self.ctx.sql(sql).await?;
-        let out = df.collect().await;
-        out
+        
+        df.collect().await
     }
 
     /// 同 [`sql`]，但返回未执行的 `DataFrame`（供流式消费 `execute_stream`）。
@@ -589,6 +589,8 @@ impl PksSessionContext {
     /// - `Generic` → 骨架注册
     ///
     /// 供 `/api/foreign/register` 端点调用。
+    /// 复杂度来自外部源类型的逐类注册分支。
+    #[allow(clippy::cognitive_complexity)]
     pub async fn register_from_meta(
         &self,
         meta: &ForeignTableMeta,
@@ -739,15 +741,14 @@ impl PksSessionContext {
         self.register_from_meta(&meta).await?;
 
         // 6. 更新内存 DashMap 中的 meta（register_from_meta 已插入，但本地化字段可能丢失）
-        if let Some(handle) = self.get_foreign_table_meta(source_id) {
-            if let Ok(mut m) = handle.write() {
+        if let Some(handle) = self.get_foreign_table_meta(source_id)
+            && let Ok(mut m) = handle.write() {
                 m.localized = meta.localized;
                 m.rows_copied = meta.rows_copied;
                 m.row_count = meta.row_count;
                 m.last_query_at = meta.last_query_at.clone();
                 m.last_copy_at = meta.last_copy_at.clone();
             }
-        }
 
         Ok(())
     }

@@ -37,7 +37,7 @@ pub fn field_type_to_arrow(ft: &FieldType) -> DataType {
         } // 秒级时间戳
         FieldType::Decimal { precision, scale } => {
             // Decimal 类型映射到 Arrow Decimal128
-            DataType::Decimal128(*precision as u8, *scale as i8)
+            DataType::Decimal128(*precision, *scale as i8)
         }
         FieldType::Enum { .. } => DataType::Utf8, // Enum 作为字符串存储
         FieldType::Array { .. } => DataType::List(
@@ -356,7 +356,7 @@ pub fn iso_to_days(s: &str) -> Option<i32> {
     let y = if m <= 2 { y - 1 } else { y };
     let era = if y >= 0 { y } else { y - 399 } / 400;
     let yoe = y - era * 400;
-    let mp = if m > 2 { m - 3 } else { m + 9 } as i32;
+    let mp = if m > 2 { m - 3 } else { m + 9 };
     let doy = (153 * mp + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     Some(era * 146097 + doe - 719468)
@@ -401,6 +401,8 @@ pub enum PredValue {
 /// 谓词列缺列 / 类型不可比 → 整 chunk 放行（保守多扫不算错，FilterExec
 /// 兜底）。null 行不满足任何比较谓词（与 SQL 三值逻辑一致：NULL 比较
 /// 结果 UNKNOWN → FilterExec 剔除；此处提前剔除等价）。
+/// 复杂度来自谓词 × 列类型的逐组合判定（比较分发热路径）。
+#[allow(clippy::cognitive_complexity)]
 pub fn chunk_live_rows(
     chunk: &crate::storage::pks_backend::ColumnarChunk,
     preds: &[ScanPredicate],
@@ -1248,8 +1250,7 @@ pub fn rows_to_record_batch(rows: &[Row], fields: &[FieldDef]) -> ArrowResult<Re
 /// = 240 万次分配，是转换税大头。
 ///
 /// 现在委托给 `crate::storage::pks_backend::decimal::parse_decimal_to_i128`，
-/// 存储层不能依赖 `datafusion` feature，所以实现住在那里。
-
+// 存储层不能依赖 `datafusion` feature，所以实现住在那里。（历史实现说明，非本项 doc）
 /// 将 i128 unscaled integer 按 scale 还原为可读十进制字符串。
 ///
 /// `format_decimal_from_i128(123456, 2)` → `"1234.56"`
@@ -1443,6 +1444,8 @@ pub fn record_batches_to_rows(batches: &[RecordBatch]) -> Vec<serde_json::Value>
 /// - 主键字段存在且为整数：取出作为返回元组的 key；同时**保留**在 HashMap 里（与 DSQP insert 行为一致）。
 /// - 主键字段缺失或非整数：返回 `Err`（调用方决定是否回退 auto_increment——
 ///   PKS 的 auto_increment 在 executor 层，storage 层 insert_many 不做，故这里要求显式主键）。
+/// 返回类型 (key, 行 map) 即 PKS 行装配契约，加别名会遮蔽字段语义。
+#[allow(clippy::type_complexity)]
 pub fn record_batches_to_pk_rows(
     batches: &[RecordBatch],
     pk_field_name: &str,
@@ -1571,8 +1574,8 @@ pub fn arrow_to_pks(dt: &DataType) -> FieldType {
         DataType::Date32 | DataType::Date64 => FieldType::Date,
         DataType::Timestamp(_, _) => FieldType::Timestamp,
         DataType::Decimal128(p, s) => FieldType::Decimal {
-            precision: *p as u8,
-            scale: *s as i8 as u8,
+            precision: *p,
+            scale: *s as u8,
         },
         DataType::FixedSizeBinary(16) => FieldType::Uuid,
         DataType::List(f) => {

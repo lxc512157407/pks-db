@@ -71,6 +71,8 @@ impl PksDb {
     /// 使用指定配置打开持久化数据库
     ///
     /// 配置经校验后应用到存储后端，并加载已持久化的向量索引。
+    /// 复杂度来自配置校验 + 引擎回退 + 存储初始化的串行步骤。
+    #[allow(clippy::cognitive_complexity)]
     pub fn open_with_config(path: &std::path::Path, config: PksConfig) -> PksResult<Self> {
         config.validate()?;
         let registry = Arc::new(PluginRegistry::from_config_ext(&config.plugins));
@@ -183,7 +185,8 @@ impl PksDb {
             audit_manager,
             #[cfg(feature = "distributed")]
             None,
-            #[cfg(feature = "distributed")]
+            // cxl_pool：签名端 cfg=all(distributed, experimental-cxl)，调用端同门对齐
+            #[cfg(all(feature = "distributed", feature = "experimental-cxl"))]
             None,
             #[cfg(feature = "distributed")]
             None,
@@ -298,8 +301,11 @@ impl PksDb {
     /// 仅 open_with_config 使用——"配不对就打不开"语义下早退是正确的。
     /// 运行时热切换走 apply_config_diff（增量 + 失败收集）。
     ///
-    /// S1.24 未消费配置清单（待对应 Plan 接入）：
-    /// 以下配置段已定义但尚未在运行时消费，会输出 warn 日志提醒用户。
+    /// S1.24 死旋钮清单已清零（2026-09-05）：bm25.k1/b、hnsw.ef_search/m/m0/
+    /// ef_construction、semantic_cache.max_entries/similarity_threshold、
+    /// learning 五学习率、security.actuate_whitelist（执行器注入）、
+    /// bitcask.batch_buffer_kb 全部接线；tls_min_version 于 http.rs 协议
+    /// 版本协商生效（listener 构建期定型，热改仍 C 类拒绝）。
     fn apply_config(&self, config: &PksConfig) -> PksResult<()> {
         self.storage
             .set_region_size_mb(config.bitcask.region_size_mb)?;
@@ -316,40 +322,108 @@ impl PksDb {
         self.storage
             .set_compression(config.bitcask.enable_compression)?;
 
-        // 对未消费的配置段输出警告，提醒用户这些配置当前不会生效
-        let mut unapplied = Vec::new();
-        if config.hnsw.ef_construction > 0 || config.hnsw.m > 0 {
-            unapplied.push("hnsw");
-        }
-        if config.bm25.k1 > 0.0 || config.bm25.b > 0.0 {
-            unapplied.push("bm25");
-        }
-        if config.semantic_cache.similarity_threshold > 0.0 || config.semantic_cache.max_entries > 0
-        {
-            unapplied.push("semantic_cache");
-        }
-        if config.learning.unified_learning_rate > 0.0 || config.learning.gnn_learning_rate > 0.0 {
-            unapplied.push("learning");
-        }
-        if !config.security.actuate_whitelist.is_empty()
-            || !config.security.tls_min_version.is_empty()
-        {
-            unapplied.push("security");
-        }
-        if config.bitcask.batch_buffer_kb > 0 {
-            unapplied.push("bitcask.batch_buffer_kb");
-        }
-        if !unapplied.is_empty() {
-            tracing::warn!(
-                sections = %unapplied.join(", "),
-                "以下配置段已设置但尚未接入运行时，当前不会生效"
+        // 读路径运行时基线（2026-09-05 审计 O2：启动/热切换不对称修复）。
+        // 此前这些配置只有 admin PUT 热切换（apply_config_diff）生效、重启即
+        // 静默失效；现启动路径用同一批 setter 建立基线，语义与热路径一致。
+        // 值未设置/越界（ef_search=0、k1<=0、b 出 [0,1]）时跳过不造新错误
+        // 路径——合法性已由 open_with_config 的 config.validate() 前置把关。
+        // hnsw.m/ef_construction 等结构参数无运行时 setter，仍走下方 unapplied 警告。
+        #[cfg(feature = "vector-search")]
+        if config.hnsw.ef_search > 0 {
+            crate::storage::vector::EF_SEARCH_RUNTIME.store(
+                config.hnsw.ef_search,
+                std::sync::atomic::Ordering::Relaxed,
             );
         }
+        if config.bm25.k1 > 0.0 {
+            crate::storage::bm25::set_runtime_k1(config.bm25.k1);
+        }
+        if (0.0..=1.0).contains(&config.bm25.b) {
+            crate::storage::bm25::set_runtime_b(config.bm25.b);
+        }
+        #[cfg(feature = "vector-search")]
+        {
+            crate::storage::vector::MAX_ENTRIES_RUNTIME.store(
+                config.semantic_cache.max_entries,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+
+        // [learning] 五学习率 + [semantic_cache].similarity_threshold + [hnsw]
+        // 结构参数（2026-09-05 死旋钮接线，经 pks-vector learning_params 静态）。
+        // 均为构造期参数：热切换更新静态只影响后续新建实例；hnsw 仅影响
+        // 新建索引（持久化索引按文件头恢复，不受影响）。
+        // ⚠️ 行为变更：[hnsw] 配置默认 ef_construction=200 vs RouterConfig
+        // 历史硬编码 100——未自定义配置的用户新建索引生效值 100→200
+        // （建图变慢、召回升高）。m/m0 历史值与配置默认一致，无变化。
+        #[cfg(feature = "vector-search")]
+        {
+            use crate::storage::vector::learning_params as lp;
+            if config.learning.unified_learning_rate > 0.0 {
+                lp::UNIFIED_LEARNING_RATE.store(
+                    config.learning.unified_learning_rate.to_bits(),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+            }
+            if config.learning.litune_learning_rate > 0.0 {
+                lp::LITUNE_LEARNING_RATE.store(
+                    config.learning.litune_learning_rate.to_bits(),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+            }
+            if config.learning.transql_learning_rate > 0.0 {
+                lp::TRANSQL_LEARNING_RATE.store(
+                    config.learning.transql_learning_rate.to_bits(),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+            }
+            if config.learning.gnn_learning_rate > 0.0 {
+                lp::GNN_LEARNING_RATE.store(
+                    config.learning.gnn_learning_rate.to_bits(),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+            }
+            if config.learning.cache_learning_rate > 0.0 {
+                lp::CACHE_LEARNING_RATE.store(
+                    config.learning.cache_learning_rate.to_bits(),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+            }
+            if config.semantic_cache.similarity_threshold > 0.0 {
+                lp::SIMILARITY_THRESHOLD.store(
+                    config.semantic_cache.similarity_threshold.to_bits(),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+            }
+            if config.hnsw.m > 0 {
+                lp::HNSW_M_BUILD.store(config.hnsw.m, std::sync::atomic::Ordering::Relaxed);
+            }
+            if config.hnsw.m0 > 0 {
+                lp::HNSW_M0_BUILD.store(config.hnsw.m0, std::sync::atomic::Ordering::Relaxed);
+            }
+            if config.hnsw.ef_construction > 0 {
+                lp::HNSW_EF_CONSTRUCTION_BUILD.store(
+                    config.hnsw.ef_construction,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+            }
+        }
+
+        // [security].actuate_whitelist（2026-09-05 接线）：非空 = deny-by-default
+        // 白名单注入执行器；env PKS_ACTUATE_WHITELIST 降级为未配置时的回落。
+        // 启动期生效；热切换保持 C 类拒绝（安全边界不静默热变更）。
+        pks_executor::actuate::set_actuate_whitelist(config.security.actuate_whitelist.clone());
+
+        // [bitcask].batch_buffer_kb（2026-09-05 接线）：写批缓冲启动基线；
+        // CAMAL 调参器激活后仍拥有运行时覆盖权（sync_camal_writer_params）。
+        self.storage.set_batch_buffer_kb(config.bitcask.batch_buffer_kb)?;
 
         Ok(())
     }
 
     /// 增量 diff 应用：只对相对旧快照变化的字段调 setter，失败收集不早退
+    /// 复杂度来自逐字段的 diff 比较 + setter 调用穷举（每个配置项一段）。
+    #[allow(clippy::cognitive_complexity)]
     fn apply_config_diff(&self, old: &PksConfig, new: &PksConfig) -> ConfigApplyReport {
         let mut report = ConfigApplyReport::default();
         let (b_old, b_new) = (&old.bitcask, &new.bitcask);
@@ -470,14 +544,121 @@ impl PksDb {
             record_outcome(&mut report, "semantic_cache.max_entries", Ok(()));
         }
 
+        // similarity_threshold + 五学习率 + hnsw 结构参数（2026-09-05 接线）。
+        // 阈值/学习率写运行时静态（构造期参数：只影响后续新建实例/条目盖章）；
+        // hnsw 结构参数仅影响新建索引。
+        #[cfg(feature = "vector-search")]
+        if old.semantic_cache.similarity_threshold != new.semantic_cache.similarity_threshold {
+            let thr = new.semantic_cache.similarity_threshold;
+            let outcome = if thr > 0.0 {
+                crate::storage::vector::learning_params::SIMILARITY_THRESHOLD.store(
+                    thr.to_bits(),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+                Ok(())
+            } else {
+                Err(PksError::ConfigError(format!(
+                    "invalid semantic_cache.similarity_threshold {thr}: must be > 0"
+                )))
+            };
+            record_outcome(&mut report, "semantic_cache.similarity_threshold", outcome);
+        }
+        #[cfg(feature = "vector-search")]
+        if old.learning.unified_learning_rate != new.learning.unified_learning_rate
+            && new.learning.unified_learning_rate > 0.0
+        {
+            crate::storage::vector::learning_params::UNIFIED_LEARNING_RATE.store(
+                new.learning.unified_learning_rate.to_bits(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            record_outcome(&mut report, "learning.unified_learning_rate", Ok(()));
+        }
+        #[cfg(feature = "vector-search")]
+        if old.learning.litune_learning_rate != new.learning.litune_learning_rate
+            && new.learning.litune_learning_rate > 0.0
+        {
+            crate::storage::vector::learning_params::LITUNE_LEARNING_RATE.store(
+                new.learning.litune_learning_rate.to_bits(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            record_outcome(&mut report, "learning.litune_learning_rate", Ok(()));
+        }
+        #[cfg(feature = "vector-search")]
+        if old.learning.transql_learning_rate != new.learning.transql_learning_rate
+            && new.learning.transql_learning_rate > 0.0
+        {
+            crate::storage::vector::learning_params::TRANSQL_LEARNING_RATE.store(
+                new.learning.transql_learning_rate.to_bits(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            record_outcome(&mut report, "learning.transql_learning_rate", Ok(()));
+        }
+        #[cfg(feature = "vector-search")]
+        if old.learning.gnn_learning_rate != new.learning.gnn_learning_rate
+            && new.learning.gnn_learning_rate > 0.0
+        {
+            crate::storage::vector::learning_params::GNN_LEARNING_RATE.store(
+                new.learning.gnn_learning_rate.to_bits(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            record_outcome(&mut report, "learning.gnn_learning_rate", Ok(()));
+        }
+        #[cfg(feature = "vector-search")]
+        if old.learning.cache_learning_rate != new.learning.cache_learning_rate
+            && new.learning.cache_learning_rate > 0.0
+        {
+            crate::storage::vector::learning_params::CACHE_LEARNING_RATE.store(
+                new.learning.cache_learning_rate.to_bits(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            record_outcome(&mut report, "learning.cache_learning_rate", Ok(()));
+        }
+        #[cfg(feature = "vector-search")]
+        if old.hnsw.m != new.hnsw.m && new.hnsw.m > 0 {
+            crate::storage::vector::learning_params::HNSW_M_BUILD.store(
+                new.hnsw.m,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            record_outcome(&mut report, "hnsw.m(新建索引生效)", Ok(()));
+        }
+        #[cfg(feature = "vector-search")]
+        if old.hnsw.m0 != new.hnsw.m0 && new.hnsw.m0 > 0 {
+            crate::storage::vector::learning_params::HNSW_M0_BUILD.store(
+                new.hnsw.m0,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            record_outcome(&mut report, "hnsw.m0(新建索引生效)", Ok(()));
+        }
+        #[cfg(feature = "vector-search")]
+        if old.hnsw.ef_construction != new.hnsw.ef_construction && new.hnsw.ef_construction > 0 {
+            crate::storage::vector::learning_params::HNSW_EF_CONSTRUCTION_BUILD.store(
+                new.hnsw.ef_construction,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            record_outcome(&mut report, "hnsw.ef_construction(新建索引生效)", Ok(()));
+        }
+
+        // bitcask 批缓冲基线（2026-09-05 接线；CAMAL 激活后拥有运行时覆盖权）
+        if b_old.batch_buffer_kb != b_new.batch_buffer_kb {
+            record_outcome(
+                &mut report,
+                "bitcask.batch_buffer_kb",
+                self.storage.set_batch_buffer_kb(b_new.batch_buffer_kb),
+            );
+        }
+
         // 已变化但未接线的段。区别于启动路径的"设了就 warn"：热切换只对
         // 本次实际修改过的段提醒，避免每次 PUT 都重复警告未动过的段。
         let mut h_old = old.hnsw.clone();
         h_old.ef_search = new.hnsw.ef_search;
+        // m/m0/ef_construction 已接线（2026-09-05，新建索引生效）
+        h_old.m = new.hnsw.m;
+        h_old.m0 = new.hnsw.m0;
+        h_old.ef_construction = new.hnsw.ef_construction;
         if h_old != new.hnsw {
             report
                 .unwired_sections
-                .push("hnsw(m/m0/ef_construction/structure)".to_string());
+                .push("hnsw(level_mult/dim/pq_m/search_patience 等结构参数)".to_string());
         }
         let mut bm_old = old.bm25.clone();
         bm_old.k1 = new.bm25.k1;
@@ -491,27 +672,18 @@ impl PksDb {
         {
             let mut sc_old = old.semantic_cache.clone();
             sc_old.max_entries = new.semantic_cache.max_entries;
+            // similarity_threshold 已接线（2026-09-05）
+            sc_old.similarity_threshold = new.semantic_cache.similarity_threshold;
             if sc_old != new.semantic_cache {
                 report
                     .unwired_sections
-                    .push("semantic_cache(threshold/ttl/rl)".to_string());
+                    .push("semantic_cache(ttl/epsilon/reward_window 等 RL 参数)".to_string());
             }
         }
-        #[cfg(not(feature = "vector-search"))]
-        if old.semantic_cache != new.semantic_cache {
-            report.unwired_sections.push("semantic_cache".to_string());
-        }
-        if old.learning != new.learning {
-            report.unwired_sections.push(
-                // 2e 核验：learning 段为纯预留——5 个学习率字段与运行对象
-                // 脱钩（TransqlEngine 硬编码 TransqlConfig::default()，
-                // UnifiedLearner 硬编码 0.01），无 setter 可接。
-                "learning(reserved, not consumed at runtime)".to_string(),
-            );
-        }
-        // 2d 前置核验结论：三字段运行时零消费（TLS 服务端未实现、白名单
-        // 零读取点、key_zeroize 由 zeroize crate 编译期决定）→ 归 C 类
-        // 结构参数，热改明确拒绝而非静默 unwired（假热切换清零要求）。
+        // 三字段热改均拒绝（C 类，语义更新于 2026-09-05 接线后）：
+        // tls_min_version 已接线（http.rs 协议版本协商，listener 构建期定型）；
+        // actuate_whitelist 已接线（启动期注入执行器，安全边界不静默热变更）；
+        // key_zeroize 由 zeroize crate 编译期决定（无运行时对象）。
         for (field, changed) in [
             (
                 "security.tls_min_version",

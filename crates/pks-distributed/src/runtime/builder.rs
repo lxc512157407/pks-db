@@ -231,6 +231,33 @@ impl DistributedRuntimeBuilder {
             state_store,
         ));
 
+        // 对账钩子预装配（2026-09-05 审计 R3 接线）：多节点 + 未禁用时经
+        // coordinator 通道构建检查器（Follower 应答走 transport.reconcile；
+        // 分叉只告警不阻断，对账是观测面）。单节点 / 纯内存(无持久日志) /
+        // PKS_RECONCILE_DISABLE=1 → None，诚实跳过（无副本或无可对账日志）。
+        let reconciliation_hook = if !is_single
+            && std::env::var("PKS_RECONCILE_DISABLE")
+                .map(|v| v != "1")
+                .unwrap_or(true)
+        {
+            let followers: Vec<crate::types::NodeId> = config
+                .nodes
+                .iter()
+                .filter(|n| n.id != config.local_id)
+                .map(|n| n.id)
+                .collect();
+            let checker = crate::reconciliation::ReconciliationChecker::with_coordinator(
+                coordinator.clone(),
+                Arc::clone(&transport),
+                followers,
+            );
+            Some(Arc::new(
+                crate::reconciliation::ReconciliationHook::with_checker(1024, 64, checker),
+            ))
+        } else {
+            None
+        };
+
         // G3: 启动恢复 —— 重放 raft_log.dat 中未 Apply 的条目。
         // 单节点场景下这等价于崩溃恢复（已 fsync 的日志 100% 不丢）；
         // 多节点场景下 apply 已提交条目，commit_index 等 Leader AppendEntries 更新。
@@ -340,6 +367,7 @@ impl DistributedRuntimeBuilder {
             read_decider,
             redirect_guard,
             snapshot,
+            reconciliation_hook,
             replication_hook,
             config,
             shard_router: shard_router_opt.clone(),

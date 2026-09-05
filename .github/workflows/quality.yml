@@ -102,6 +102,32 @@ jobs:
         env:
           MIRIFLAGS: "-Zmiri-disable-isolation"
 
+  # ── TSan 线程数据竞争检测（plan41 W2-7，差距 5 后半）──
+  # TSan 需要 nightly + -Zsanitizer=thread；Windows MSVC 无 TSan，仅 Linux。
+  # 先跑 pks-engine/pks-distributed 单模块摸假阳性率（plan41 §11.2 W2-7）；
+  # TSan 全量编译内存开销大，schedule-only（周日夜巡档）跑。
+  tsan:
+    name: TSan (pks-engine + pks-distributed, nightly)
+    if: github.event_name == 'schedule'
+    timeout-minutes: 120
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+      - name: TSan test (pks-engine module)
+        run: |
+          cargo +nightly -Z build-std test --lib -p pks-engine -- --test-threads=2
+        env:
+          RUSTFLAGS: "-Zsanitizer=thread"
+          TSAN_OPTIONS: "halt_on_error=0"
+      - name: TSan test (pks-distributed module)
+        run: |
+          cargo +nightly -Z build-std test --lib -p pks-distributed -- --test-threads=2
+        env:
+          RUSTFLAGS: "-Zsanitizer=thread"
+          TSAN_OPTIONS: "halt_on_error=0"
+
   # ── cargo-udeps 未用依赖检测 ──
   # nightly-only 工具（依赖 -Z unstable-options）。default features 全量编译
   # 后扫描，列出 Cargo.toml 声明但代码未使用的依赖（供应链瘦身 + 编译时间）。

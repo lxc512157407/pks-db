@@ -12,9 +12,9 @@
 //!
 //! builtin 角色（7 个）的事实源是代码——不可创建同名/不可改/不可删。
 
+use http_body_util::Full;
 use hyper::body::Bytes;
 use hyper::{Response, StatusCode};
-use http_body_util::Full;
 
 use crate::auth::principal_context;
 use crate::auth::rbac::{Permission, Privilege, Resource, Role};
@@ -40,9 +40,16 @@ pub fn handle_list_roles(server: &McpServer) -> BoxRes {
         roles.push(role_json(&r));
     }
     roles.sort_by(|a, b| {
-        let ab = a.get("is_builtin").and_then(|v| v.as_bool()).unwrap_or(false);
-        let bb = b.get("is_builtin").and_then(|v| v.as_bool()).unwrap_or(false);
-        bb.cmp(&ab).then(a["name"].as_str().cmp(&b["name"].as_str()))
+        let ab = a
+            .get("is_builtin")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let bb = b
+            .get("is_builtin")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        bb.cmp(&ab)
+            .then(a["name"].as_str().cmp(&b["name"].as_str()))
     });
     Ok(json_response(
         StatusCode::OK,
@@ -90,7 +97,11 @@ fn parse_permission(v: &serde_json::Value) -> Result<Permission, String> {
         .ok_or("permission missing 'resource'")?;
     let resource = parse_resource(resource)?;
     let grantable = v.get("grantable").and_then(|g| g.as_bool()).unwrap_or(true);
-    Ok(Permission { privilege, resource, grantable })
+    Ok(Permission {
+        privilege,
+        resource,
+        grantable,
+    })
 }
 
 fn parse_privilege(name: &str) -> Option<Privilege> {
@@ -128,7 +139,9 @@ fn parse_resource(s: &str) -> Result<Resource, String> {
     if let Some(p) = s.strip_prefix("pattern:") {
         return Ok(Resource::TablePattern(p.into()));
     }
-    Err(format!("resource must be 'cluster' | 'table:<name>' | 'pattern:<glob>', got '{s}'"))
+    Err(format!(
+        "resource must be 'cluster' | 'table:<name>' | 'pattern:<glob>', got '{s}'"
+    ))
 }
 
 // ── 创建 ──────────────────────────────────────────────────────────────
@@ -142,9 +155,15 @@ where
         Err(resp) => return Ok(resp),
     };
     let Some(name) = body.get("name").and_then(|v| v.as_str()).map(String::from) else {
-        return Ok(json_response(StatusCode::BAD_REQUEST, &err("missing 'name'")));
+        return Ok(json_response(
+            StatusCode::BAD_REQUEST,
+            &err("missing 'name'"),
+        ));
     };
-    if name.is_empty() || name.len() > 64 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+    if name.is_empty()
+        || name.len() > 64
+        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
         return Ok(json_response(
             StatusCode::BAD_REQUEST,
             &err("role name: 1..=64 chars of [A-Za-z0-9_]"),
@@ -152,7 +171,10 @@ where
     }
     let reg = server.db.role_registry();
     if reg.get(&name).is_some() {
-        return Ok(json_response(StatusCode::CONFLICT, &err("role already exists")));
+        return Ok(json_response(
+            StatusCode::CONFLICT,
+            &err("role already exists"),
+        ));
     }
     let perms_json = body
         .get("permissions")
@@ -166,7 +188,11 @@ where
             Err(e) => return Ok(json_response(StatusCode::BAD_REQUEST, &err(&e))),
         }
     }
-    let role = Role { name: name.clone(), permissions, is_builtin: false };
+    let role = Role {
+        name: name.clone(),
+        permissions,
+        is_builtin: false,
+    };
 
     let entries = match role_entries_create(&role) {
         Ok(e) => e,
@@ -193,14 +219,19 @@ fn role_entries_create(role: &Role) -> crate::error::PksResult<Vec<WalEntry>> {
     let acl = auth_changes::create_role_entry(role)?;
     let row = std::collections::HashMap::from([
         ("role_name".to_string(), serde_json::json!(role.name)),
-        ("role_json".to_string(), serde_json::json!(serde_json::to_string(role).unwrap_or_default())),
+        (
+            "role_json".to_string(),
+            serde_json::json!(serde_json::to_string(role).unwrap_or_default()),
+        ),
         ("is_builtin".to_string(), serde_json::json!(false)),
         (
             "created_at".to_string(),
-            serde_json::json!(std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0)),
+            serde_json::json!(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0)
+            ),
         ),
     ]);
     let dml = auth_changes::dml_entry(
@@ -215,11 +246,7 @@ fn role_entries_create(role: &Role) -> crate::error::PksResult<Vec<WalEntry>> {
 
 // ── 更新（权限矩阵整体替换）───────────────────────────────────────────
 
-pub async fn handle_update_role<B>(
-    req: hyper::Request<B>,
-    name: &str,
-    server: &McpServer,
-) -> BoxRes
+pub async fn handle_update_role<B>(req: hyper::Request<B>, name: &str, server: &McpServer) -> BoxRes
 where
     B: http_body_util::BodyExt + Send + Unpin,
 {
@@ -250,7 +277,11 @@ where
             Err(e) => return Ok(json_response(StatusCode::BAD_REQUEST, &err(&e))),
         }
     }
-    let role = Role { name: name.to_string(), permissions, is_builtin: false };
+    let role = Role {
+        name: name.to_string(),
+        permissions,
+        is_builtin: false,
+    };
 
     // 更新 = DropRole + CreateRole（ACL 语义无 "Replace" op；state_machine 的
     // create_role 幂等覆盖 + grant 逐条，重建等价整体替换）
@@ -287,11 +318,7 @@ fn role_entries_replace(role: &Role) -> crate::error::PksResult<Vec<WalEntry>> {
 
 // ── 删除 ──────────────────────────────────────────────────────────────
 
-pub async fn handle_delete_role<B>(
-    req: hyper::Request<B>,
-    name: &str,
-    server: &McpServer,
-) -> BoxRes
+pub async fn handle_delete_role<B>(req: hyper::Request<B>, name: &str, server: &McpServer) -> BoxRes
 where
     B: http_body_util::BodyExt + Send + Unpin,
 {
@@ -344,7 +371,13 @@ where
 
 // ── 变更执行器（与 users.rs apply_change 同构，角色版本）───────────────
 
-fn apply_role_change<F>(db: &PksDb, action: &str, changes: serde_json::Value, entries: Vec<WalEntry>, local: F) -> BoxRes
+fn apply_role_change<F>(
+    db: &PksDb,
+    action: &str,
+    changes: serde_json::Value,
+    entries: Vec<WalEntry>,
+    local: F,
+) -> BoxRes
 where
     F: FnOnce() -> crate::error::PksResult<serde_json::Value>,
 {
@@ -370,12 +403,10 @@ where
             &fail_msg
         }
     };
-    let _ = db.executor.audit_manager.record_config_change(
-        &operator,
-        changes,
-        audit_result,
-        None,
-    );
+    let _ = db
+        .executor
+        .audit_manager
+        .record_config_change(&operator, changes, audit_result, None);
 
     match result {
         Ok(data) => Ok(json_response(StatusCode::OK, &ok(data))),
@@ -385,13 +416,16 @@ where
 
 // ── 小工具 ────────────────────────────────────────────────────────────
 
-async fn read_json_body<B>(req: hyper::Request<B>) -> Result<serde_json::Value, Response<Full<Bytes>>>
+async fn read_json_body<B>(
+    req: hyper::Request<B>,
+) -> Result<serde_json::Value, Response<Full<Bytes>>>
 where
     B: http_body_util::BodyExt + Send + Unpin,
 {
-    let bytes = req.into_body().collect().await.map_err(|_| {
-        json_response(StatusCode::BAD_REQUEST, &err("failed to read request body"))
-    })?;
+    let bytes =
+        req.into_body().collect().await.map_err(|_| {
+            json_response(StatusCode::BAD_REQUEST, &err("failed to read request body"))
+        })?;
     serde_json::from_slice(bytes.to_bytes().as_ref())
         .map_err(|_| json_response(StatusCode::BAD_REQUEST, &err("invalid JSON body")))
 }

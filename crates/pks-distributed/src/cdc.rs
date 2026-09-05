@@ -23,9 +23,9 @@
 //!
 //! ## 与现有基础设施的关系
 //!
-//! - `ObserverSystem`（[storage/observer.rs](file:///f:/datachain/pks-db/src/storage/observer.rs)）: 单机事件源，CDC 订阅其事件并转换为 `CdcChangeSet`
+//! - `ObserverSystem`（[pks-storage/observer.rs](../../pks-storage/src/observer.rs)）: 单机事件源，CDC 订阅其事件并转换为 `CdcChangeSet`
 //! - `SharedWal`（Phase 3）: 提供全局 LSN 时间线，CDC 使用 `since_lsn` 保证Exactly-Once
-//! - `HlcClock`（[distributed/hlc.rs](file:///f:/datachain/pks-db/src/distributed/hlc.rs)）: 提供跨节点逻辑时钟
+//! - `HlcClock`（[hlc.rs](hlc.rs)）: 提供跨节点逻辑时钟
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -538,7 +538,9 @@ impl DistributedCdcManager {
             end_lsn = end_lsn.max(changeset.end_lsn);
         }
 
-        // 2. 远程观察者（骨架：暂不实际拉取，待 gRPC 订阅实现）
+        // 2. "远程"观察者——真实语义：remote_observers 只能注册同进程
+        //    ObserverSystem（经 LocalCdcStream 拉取）；跨节点 gRPC 订阅
+        //    未实现，多进程部署下此分支为空集。
         let remotes = self.remote_observers.read();
         for (remote_node_id, obs) in remotes.iter() {
             let stream = LocalCdcStream::new(Arc::clone(obs), *remote_node_id);

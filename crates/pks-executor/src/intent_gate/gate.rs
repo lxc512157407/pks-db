@@ -322,10 +322,8 @@ impl IntentGate {
                     }),
                 );
                 let message = match reason {
-                    TokenRejectReason::FingerprintMismatch => format!(
-                        "confirm_token does not match this request (operation/table/filters/\
-                         meta.why/estimated_rows must be identical to the challenged request)"
-                    ),
+                    TokenRejectReason::FingerprintMismatch => "confirm_token does not match this request (operation/table/filters/\
+                         meta.why/estimated_rows must be identical to the challenged request)".to_string(),
                     TokenRejectReason::AlreadyConsumed => {
                         "confirm_token already consumed (one-time)".to_string()
                     }

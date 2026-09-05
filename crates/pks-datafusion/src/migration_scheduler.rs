@@ -426,6 +426,8 @@ pub fn start_scheduler(db: Arc<PksDb>) {
 }
 
 /// 单次 tick：检查所有启用的规则并触发匹配的任务。
+/// 复杂度来自规则遍历 + 触发条件判定的调度循环。
+#[allow(clippy::cognitive_complexity)]
 async fn tick(db: Arc<PksDb>) -> PksResult<()> {
     let rules = list_schedules(db.as_ref())?;
     let now = Utc::now();
@@ -435,14 +437,13 @@ async fn tick(db: Arc<PksDb>) -> PksResult<()> {
             continue;
         }
         // 避免同一分钟重复触发
-        if let Some(last) = &rule.last_run_at {
-            if let Ok(last_dt) = DateTime::parse_from_rfc3339(last) {
+        if let Some(last) = &rule.last_run_at
+            && let Ok(last_dt) = DateTime::parse_from_rfc3339(last) {
                 let last_utc: DateTime<Utc> = last_dt.with_timezone(&Utc);
                 if (now - last_utc).num_minutes() < 1 {
                     continue;
                 }
             }
-        }
 
         let matched = match cron_match(&rule.cron, &now) {
             Ok(m) => m,
@@ -475,14 +476,13 @@ async fn trigger_from_schedule(db: Arc<PksDb>, rule: ScheduleRule) -> PksResult<
     };
 
     // 增量同步：如果有 timestamp_field 且 last_sync_time 存在，生成 WHERE 条件
-    let condition =
-        if rule.incremental && rule.timestamp_field.is_some() && rule.last_sync_time.is_some() {
-            let field = rule.timestamp_field.as_ref().unwrap();
-            let last = rule.last_sync_time.as_ref().unwrap();
-            format!("{} > '{}'", field, last.replace("'", "''"))
-        } else {
-            "1=1".into()
-        };
+    let condition = if rule.incremental
+        && let (Some(field), Some(last)) = (&rule.timestamp_field, &rule.last_sync_time)
+    {
+        format!("{} > '{}'", field, last.replace("'", "''"))
+    } else {
+        "1=1".into()
+    };
 
     let task = MigrationTask {
         task_id: generate_task_id(),

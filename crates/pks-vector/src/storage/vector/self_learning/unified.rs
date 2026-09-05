@@ -84,7 +84,7 @@ impl Default for UnifiedLearner {
         Self {
             shared_weights: vec![0.1; 16],
             task_weights,
-            learning_rate: 0.01,
+            learning_rate: crate::storage::vector::learning_params::effective_unified_learning_rate(0.01),
             task_train_counts: HashMap::new(),
         }
     }

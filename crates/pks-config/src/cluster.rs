@@ -8,6 +8,7 @@
 //! 本节是面向 TOML 的声明式配置，`build()` 负责 glue 转换。
 
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "distributed")] // 仅 to_cluster_config（distributed 门内）与 distributed 测试使用
 use std::net::SocketAddr;
 
 /// 集群部署模式

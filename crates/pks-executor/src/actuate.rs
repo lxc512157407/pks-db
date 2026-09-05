@@ -17,6 +17,18 @@ use crate::protocol::{DsqpRequest, DsqpResponse};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
+/// [security].actuate_whitelist 运行时注入点（2026-09-05 死旋钮接线）。
+/// None = 未配置（回落 env / 全开放语义）。启动期由引擎注入；热切换保持
+/// C 类拒绝（安全边界不做静默热变更）。
+static ACTUATE_WHITELIST_RUNTIME: parking_lot::RwLock<Option<String>> =
+    parking_lot::RwLock::new(None);
+
+/// 引擎启动路径注入 [security].actuate_whitelist（逗号分隔 action 列表）。
+/// 空串 = 清除（回落 env / 全开放）。由 pks-engine engine_config 调用。
+pub fn set_actuate_whitelist(list: String) {
+    *ACTUATE_WHITELIST_RUNTIME.write() = (!list.trim().is_empty()).then_some(list);
+}
+
 /// 动作类型枚举（对齐 DSQP v1.6 spec :793 target 轴：device/service/notification/internal）
 #[derive(Debug, Clone)]
 pub enum ActionType {
@@ -66,12 +78,15 @@ impl DsqpExecutor {
     }
 
     /// 执行 Actuate 操作
-    /// spec §10.3.2 第一层白名单：部署经 `PKS_ACTUATE_WHITELIST` 收紧
-    /// （逗号分隔 action 列表，如 "turn_on,send,http_request"；未设置 =
-    /// 默认全开放保持兼容）。白名单外 action 拒 ACTION_NOT_ALLOWED。
+    /// spec §10.3.2 第一层白名单。来源优先级 = [security].actuate_whitelist
+    /// 配置（2026-09-05 接线，启动期注入）> `PKS_ACTUATE_WHITELIST` 环境变量
+    /// （既有部署路径保留为回落）> 未设置 = 默认全开放保持兼容。白名单非空
+    /// 即 deny-by-default：名单外 action 拒 PermissionDenied。
     fn actuate_whitelist_allows(action: &str) -> bool {
-        match std::env::var("PKS_ACTUATE_WHITELIST") {
-            Ok(list) if !list.trim().is_empty() => list
+        let configured = ACTUATE_WHITELIST_RUNTIME.read().clone();
+        let list = configured.or_else(|| std::env::var("PKS_ACTUATE_WHITELIST").ok());
+        match list {
+            Some(list) if !list.trim().is_empty() => list
                 .split(',')
                 .map(|s| s.trim())
                 .any(|allowed| allowed == action),

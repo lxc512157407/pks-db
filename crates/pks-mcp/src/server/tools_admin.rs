@@ -105,7 +105,7 @@ impl super::McpServer {
                         return Err(format!(
                             "unknown relation access '{}'. Expected one of: auto|explicit|private",
                             s
-                        ))
+                        ));
                     }
                 };
                 let name = r
@@ -208,11 +208,9 @@ impl super::McpServer {
         // v1.6 S3：admin_enabled 闸门（默认 false）。
         // 错误码口径与 DSQP 通道一致：OPERATION_NOT_SUPPORTED（spec §8）
         if !self.db.admin_enabled {
-            return Err(
-                "operation_not_supported: admin operations are disabled \
+            return Err("operation_not_supported: admin operations are disabled \
                  (set admin_enabled=true in config)"
-                    .into(),
-            );
+                .into());
         }
 
         let action = args

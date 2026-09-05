@@ -4,24 +4,31 @@
 //! 同时提供 EncryptedBlob 封装/校验与 SM2 验签的共享实现，
 //! 供 InternalProvider / GmCryptoProvider 复用（铁律 22：消除双 provider 重复）。
 
-use super::types::{ENC_SM4_GCM, EncryptedBlob};
-use pks_common::error::{PksError, PksResult};
 #[cfg(feature = "crypto-gm")]
 use crate::crypto_guard::CryptoGuard;
+#[cfg(feature = "crypto-gm")]
+use pks_common::error::{PksError, PksResult};
+#[cfg(feature = "crypto-gm")]
+use super::types::{EncryptedBlob, ENC_SM4_GCM};
 
 /// SM4 密钥大小（128-bit）
+#[allow(dead_code)]
 pub const SM4_KEY_SIZE: usize = 16;
 
 /// GCM nonce 大小（96-bit，标准推荐）
+#[allow(dead_code)]
 pub const SM4_NONCE_SIZE: usize = 12;
 
 /// GCM 认证标签大小（128-bit）
+#[allow(dead_code)]
 pub const SM4_TAG_SIZE: usize = 16;
 
 /// 加密开销 = nonce + tag
+#[allow(dead_code)]
 pub const SM4_OVERHEAD: usize = SM4_NONCE_SIZE + SM4_TAG_SIZE;
 
 /// 从环境变量 `PKSDB_SM4_KEY` 读取 16 字节 SM4 key。
+#[allow(dead_code)]
 pub fn load_sm4_key_from_env() -> Option<[u8; SM4_KEY_SIZE]> {
     let key_hex = std::env::var("PKSDB_SM4_KEY").ok()?;
     if key_hex.len() != 32 {
@@ -137,6 +144,7 @@ pub fn clear_encrypted_tag(tag: u8) -> u8 {
     tag & 0x7F
 }
 
+#[allow(dead_code)] // load_sm4_key_from_env（cfg 门内）的解析内核
 fn decode_hex_16(hex: &str) -> Option<[u8; SM4_KEY_SIZE]> {
     let mut out = [0u8; SM4_KEY_SIZE];
     for i in 0..SM4_KEY_SIZE {

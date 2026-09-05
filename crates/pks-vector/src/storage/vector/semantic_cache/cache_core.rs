@@ -235,7 +235,7 @@ impl SemanticCacheOptimizer {
             created_at: now,
             last_accessed: now, // A11: LRU — 初始化最近访问时间
             hits: 0,
-            similarity_threshold: self.config.similarity_threshold,
+            similarity_threshold: crate::storage::vector::learning_params::effective_similarity_threshold(self.config.similarity_threshold),
             vcache_accepts: 0,
             vcache_rejects: 0,
         };
@@ -328,7 +328,9 @@ impl SemanticCacheOptimizer {
             }
         };
 
-        let lr = self.config.learning_rate;
+        let lr = crate::storage::vector::learning_params::effective_cache_learning_rate(
+            self.config.learning_rate,
+        );
         match action {
             RetrievalAction::Increase => {
                 self.rl_state.ef_search =

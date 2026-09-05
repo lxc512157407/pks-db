@@ -287,9 +287,13 @@ pub struct PksDbStateMachine {
     /// `apply_wal_entry`），对受影响表调用此回调——失效本地 CacheManager 并
     /// 推进 generation 计数器。None 时跳过（单节点由 dispatch_post 兜底）。
     /// 通过回调解耦，避免 distributed 模块硬依赖 executor/cache 类型。
+    /// 回调 trait object 的包装类型即线程安全契约。
+    #[allow(clippy::type_complexity)]
     invalidate_hook: parking_lot::Mutex<Option<Box<dyn Fn(&str) + Send + Sync>>>,
     /// ShardConfigChange 回调：apply 分片配置变更时，通知 runtime 切路由 + rebuild coordinator。
     /// None 时跳过（单节点/未注入）。回调收到 (ShardConfig, ShardMap) 的反序列化结果。
+    /// 回调 trait object 的包装类型即线程安全契约。
+    #[allow(clippy::type_complexity)]
     shard_config_hook: parking_lot::Mutex<
         Option<
             Box<
@@ -302,6 +306,8 @@ pub struct PksDbStateMachine {
     /// 共享表版本号 map（Phase 2 / Bug 2 补全）。restore_snapshot 后清空+重初始化，
     /// 防止 Snapshot 前的旧缓存条目通过 generation 校验（防 Snapshot 后缓存中毒）。
     /// 由 executor 共享注入；None 时跳过（分布式未启用 / 单节点）。
+    /// 共享计数器的嵌套 Arc 类型即所有权契约。
+    #[allow(clippy::type_complexity)]
     table_generations: parking_lot::Mutex<Option<Arc<dashmap::DashMap<String, Arc<AtomicU64>>>>>,
     /// 🟠-2 修复：快照生成写冻结锁。
     ///

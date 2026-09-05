@@ -123,6 +123,7 @@ pub mod distributed {
     pub use crate::block_persistence;
     pub use crate::cdc;
     pub use crate::compute_cache;
+    #[cfg(feature = "experimental-cxl")]
     pub use crate::cxl_memory;
     pub use crate::election;
     pub use crate::faulty_transport;
@@ -167,6 +168,7 @@ pub mod hlc;
 pub mod membership;
 /// 分布式对账（校验体系 ⑥）：Leader/Follower Raft 日志区间链式摘要比对，
 /// `ReconciliationHook` 挂 ⑤ after_batch 周期探测（插件优先，不装零开销）。
+/// 当前未接线：全仓无构造方，见模块头「当前状态」。
 pub mod reconciliation;
 pub mod remote_backend;
 pub mod replication;
@@ -184,6 +186,7 @@ pub mod background;
 pub mod block_persistence;
 pub mod cdc;
 pub mod compute_cache;
+#[cfg(feature = "experimental-cxl")]
 pub mod cxl_memory;
 pub mod leader_lease;
 pub mod leader_redirect;
@@ -225,6 +228,7 @@ pub use cdc::{
     LocalCdcStream,
 };
 pub use compute_cache::ComputeNodeCache;
+#[cfg(feature = "experimental-cxl")]
 pub use cxl_memory::{CxlBlock, CxlMemoryPool, CxlPoolConfig, CxlRegionId, RemoteMemoryBackend};
 pub use election::{ElectionManager, ElectionState, ElectionTimer};
 pub use hlc::HlcClock;

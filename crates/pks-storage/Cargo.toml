@@ -48,14 +48,15 @@ tempfile = "3"
 proptest = "1.0"
 serial_test = "3"
 rstest = "0.26.1"
+# plan41 W1 差距 1：loom 确定性并发仿真（wal/loom_model.rs，cfg(loom) 门控）
+loom = "0.5"
 
 [features]
 # fail-rs 故障注入（仅 failpoints feature；与 pks-bitcask 同款门控）
 failpoints = ["dep:fail", "fail/failpoints"]
 approx-query = ["dep:pks-approx"]
-# crypto-gm 需转发 pks-bitcask：column_chunk_secure 的 provider_from_env
-# cfg 门在 pks-bitcask 侧，漏转发则单 crate 测试 secure 链断（missing PAX
-# secure provider，2026-08-25 单测实锤）。与根包 Cargo.toml crypto-gm 转发面对齐。
+# plan41 W1 差距 1：loom 确定性仿真（cargo test --features loom + RUSTFLAGS="--cfg loom" 启用）
+loom = []
 crypto-gm = ["dep:pks-crypto", "pks-crypto/crypto-gm", "pks-bitcask/crypto-gm"]
 object-store = ["dep:object_store", "dep:tokio", "dep:futures", "object_store/aws", "object_store/gcp", "object_store/azure"]
 

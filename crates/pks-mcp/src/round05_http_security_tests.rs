@@ -522,4 +522,3 @@ mod headers_attack_tests {
         );
     }
 }
-

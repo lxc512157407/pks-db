@@ -178,7 +178,9 @@ async fn handle_txn_control(
                         Ok(_batches) => SqlResponse {
                             success: true,
                             rows: vec![],
-                            message: Some(format!("transaction {kind} completed (txn_id={txn_id})")),
+                            message: Some(format!(
+                                "transaction {kind} completed (txn_id={txn_id})"
+                            )),
                             execution_time_us: Some(start.elapsed().as_micros() as u64),
                         },
                         Err(e) => SqlResponse::error(format!(

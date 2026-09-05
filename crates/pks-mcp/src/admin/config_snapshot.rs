@@ -174,7 +174,10 @@ where
         }
     };
     // 格式版本检查：只拒绝不认识的更高版本（旧版快照可导入——字段缺失走 diff 报告）
-    if let Some(v) = body.get("snapshot").and_then(|s| s.get("snapshot_format_version")) {
+    if let Some(v) = body
+        .get("snapshot")
+        .and_then(|s| s.get("snapshot_format_version"))
+    {
         match v.as_u64() {
             Some(n) if n as u32 > SNAPSHOT_FORMAT_VERSION => {
                 return Ok(json_response(
@@ -231,12 +234,15 @@ where
     }
 
     if !apply {
-        return Ok(json_response(StatusCode::OK, &ok(json!({
-            "applied": false,
-            "changed_fields": diff.len(),
-            "diff": diff,
-            "message": "preview only; POST again with apply=true to import",
-        }))));
+        return Ok(json_response(
+            StatusCode::OK,
+            &ok(json!({
+                "applied": false,
+                "changed_fields": diff.len(),
+                "diff": diff,
+                "message": "preview only; POST again with apply=true to import",
+            })),
+        ));
     }
 
     // 应用：复用 update_config（增量 diff + 分类管控 + 失败收集 + 快照回写）。
@@ -272,15 +278,18 @@ where
         None,
     );
 
-    Ok(json_response(StatusCode::OK, &ok(json!({
-        "applied": true,
-        "changed_fields": diff.len(),
-        "applied_fields": report.applied,
-        "failed_fields": report.failed,
-        "unwired_sections": report.unwired_sections,
-        "message": "snapshot imported via update_config; persist via PUT /api/config \
-                    if you want it to survive restart",
-    }))))
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(json!({
+            "applied": true,
+            "changed_fields": diff.len(),
+            "applied_fields": report.applied,
+            "failed_fields": report.failed,
+            "unwired_sections": report.unwired_sections,
+            "message": "snapshot imported via update_config; persist via PUT /api/config \
+                        if you want it to survive restart",
+        })),
+    ))
 }
 
 /// GET /api/config/drift — 三层漂移对比
@@ -306,11 +315,12 @@ pub fn handle_drift(server: &McpServer) -> BoxRes {
         },
         _ => (None, None),
     };
-    let runtime_v = runtime_layer.ok().and_then(|r| serde_json::to_value(&r).ok());
+    let runtime_v = runtime_layer
+        .ok()
+        .and_then(|r| serde_json::to_value(&r).ok());
 
     // pks.toml 不存在或不可解析：诚实返回不可对比，不虚构层
-    let (Some(toml_v), Some(toml_env_v), Some(runtime_v)) = (toml_v, toml_env_v, runtime_v)
-    else {
+    let (Some(toml_v), Some(toml_env_v), Some(runtime_v)) = (toml_v, toml_env_v, runtime_v) else {
         let data = json!({
             "comparable": false,
             "toml_file_exists": path.exists(),

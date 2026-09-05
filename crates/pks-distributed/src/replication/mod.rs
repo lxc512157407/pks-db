@@ -358,6 +358,20 @@ impl ReplicationCoordinator {
         self.inner.lock().next_log_index
     }
 
+    /// 从指定 index 起读本地日志条目（2026-09-05 对账钩子用）。
+    /// 无持久日志存储时报错（纯内存模式无可对账）。
+    pub fn recover_entries_from_index(
+        &self,
+        start_index: u64,
+    ) -> crate::error::PksResult<Vec<RaftLogEntry>> {
+        let store = self.log_store.as_ref().ok_or_else(|| {
+            crate::error::PksError::Internal("no persistent raft log store".to_string())
+        })?;
+        store.lock().recover_entries_from(start_index).map_err(|e| {
+            crate::error::PksError::Internal(format!("raft log read failed: {e}"))
+        })
+    }
+
     /// 查给定 index 的日志条目 term（用于 Election Restriction 的 last_log_term）
     pub fn last_log_term(&self, index: u64) -> u64 {
         if index == 0 {

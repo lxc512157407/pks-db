@@ -127,15 +127,14 @@ impl ConfirmTokenRegistry {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         self.evict_expired(&mut guard, now);
         // 软上限：超限按最旧发放淘汰（token 是短命对象，正常流量到不了上限）
-        if guard.len() >= self.max_entries {
-            if let Some(oldest) = guard
+        if guard.len() >= self.max_entries
+            && let Some(oldest) = guard
                 .iter()
                 .min_by_key(|(_, e)| e.issued_at)
                 .map(|(k, _)| k.clone())
             {
                 guard.remove(&oldest);
             }
-        }
         guard.insert(
             token.clone(),
             TokenEntry {

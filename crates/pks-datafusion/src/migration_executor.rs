@@ -59,10 +59,6 @@ impl VersionMeta {
     }
 }
 
-/// 对 SQL 标识符做标准双引号转义（DataFusion 标准 SQL 方言）。
-/// 规则：内嵌双引号加倍 `"` → `""`，整体用 `"..."` 包裹。
-/// 探测外部表（已注册为 DataFusion catalog）的总行数。
-
 /// 迁移执行器——在后台异步执行导入任务并追踪进度。
 ///
 /// 持有 `Arc<PksDb>`（owned），可整体 move 进 `tokio::spawn`。
@@ -183,6 +179,8 @@ impl MigrationExecutor {
     ///
     /// 由 `execute_import`、`execute_copy`、`execute_copy_with_ctx` 共用。
     /// `version_meta` 控制版本记录的 source/rollback/note 字段。
+    /// 复杂度来自断点续传 + 取消检查 + 版本记录的串行状态步骤。
+    #[allow(clippy::cognitive_complexity)]
     async fn run_copy_core(
         &self,
         ctx: &PksSessionContext,
@@ -236,13 +234,12 @@ impl MigrationExecutor {
                     0
                 }
             };
-            if total_rows > 0 {
-                if let Err(e) = crate::datafusion::migration_tasks::set_task_total_rows(
+            if total_rows > 0
+                && let Err(e) = crate::datafusion::migration_tasks::set_task_total_rows(
                     &self.db, task_id, total_rows,
                 ) {
                     tracing::warn!(error = %e, task_id, "写入 total_rows 失败（不影响复制）");
                 }
-            }
         }
 
         // 5. 可取消 + 断点续传复制
@@ -257,7 +254,7 @@ impl MigrationExecutor {
                 "1=1",
                 write_mode,
                 start_offset,
-                &task
+                task
                     .as_ref()
                     .map(|t| t.field_mappings.as_slice())
                     .unwrap_or_default(),
@@ -294,8 +291,8 @@ impl MigrationExecutor {
                     .unwrap_or(false);
 
                 if !was_cancelled {
-                    if stats.rows_skipped > 0 {
-                        if let Ok(Some(t)) =
+                    if stats.rows_skipped > 0
+                        && let Ok(Some(t)) =
                             crate::datafusion::migration_tasks::get_task(&self.db, task_id)
                         {
                             let _ = crate::datafusion::migration_tasks::update_task_progress(
@@ -306,7 +303,6 @@ impl MigrationExecutor {
                                 t.last_offset,
                             );
                         }
-                    }
                     if let Err(e) = update_task_status(&self.db, task_id, TaskStatus::Completed) {
                         tracing::warn!(error = %e, task_id, "更新任务状态为 Completed 失败");
                     }

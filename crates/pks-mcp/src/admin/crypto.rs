@@ -286,7 +286,10 @@ pub fn handle_sm9_info() -> BoxRes {
 /// crypto-gm 关闭时 crypto_guard 为 `Option<()>` 占位，返回 501。
 /// 注意：签名开关属 plan26 分类学 B 类（危险热调），管理员权限门与变更
 /// 审计随 plan26 1.3/1.4 补齐；本端点先消除前端 404。
-pub async fn handle_sign_toggle<B>(req: Request<B>, server: &crate::mcp::server::McpServer) -> BoxRes
+pub async fn handle_sign_toggle<B>(
+    req: Request<B>,
+    server: &crate::mcp::server::McpServer,
+) -> BoxRes
 where
     B: BodyExt + Send + Unpin,
 {
@@ -296,7 +299,7 @@ where
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &err("Body read error"),
-            ))
+            ));
         }
     };
     let value: serde_json::Value = match serde_json::from_slice(&body) {
@@ -305,7 +308,7 @@ where
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &err(&format!("Invalid JSON: {e}")),
-            ))
+            ));
         }
     };
     let enabled = match value.get("enabled").and_then(|v| v.as_bool()) {
@@ -314,7 +317,7 @@ where
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &err("Field 'enabled' (boolean) is required"),
-            ))
+            ));
         }
     };
 

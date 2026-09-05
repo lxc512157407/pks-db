@@ -25,6 +25,8 @@ pub struct ComputeNodeCache {
     ///
     /// moka 不支持前缀失效，需维护次级索引。写路径 best-effort 维护，
     /// 竞争失败仅影响 DDL 批量失效精度（TTL 仍兜底）。
+    /// 类型即契约（表名→[(表名,行键)] 二级索引），加别名反而遮蔽键序语义。
+    #[allow(clippy::type_complexity)]
     table_keys: Arc<parking_lot::RwLock<HashMap<String, Vec<(String, i64)>>>>,
     /// 每表最大追踪 key 数（防止 table_keys 内存无限增长）。
     max_tracked_keys_per_table: usize,

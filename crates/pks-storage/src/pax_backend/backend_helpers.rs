@@ -422,7 +422,9 @@ impl PaxBackend {
     /// 将扫描到的原始二进制行按格式标识分离为 (V2, V3, fallback) 三组。
     ///
     /// V2/V3 行携带 payload 切片引用，fallback 行仅记录 key（走自描述旧路径）。
-    fn split_raw_rows_by_fmt(
+    /// 复杂度来自 V2/V3/fallback 三路分支，拆分会打散并行构建逻辑。
+#[allow(clippy::cognitive_complexity, clippy::type_complexity)]
+fn split_raw_rows_by_fmt(
         raw_rows: &[(i64, u8, Vec<u8>)],
         format_v2: u8,
     ) -> (Vec<(i64, &[u8])>, Vec<(i64, &[u8])>, Vec<i64>) {

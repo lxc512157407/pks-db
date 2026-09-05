@@ -146,11 +146,10 @@ pub fn handle_metrics_json(server: &McpServer) -> Result<Response<Full<Bytes>>, 
             _ => {}
         }
     }
-    let avg_latency_us = if perf.total_queries > 0 {
-        perf.total_latency_us / perf.total_queries
-    } else {
-        0
-    };
+    let avg_latency_us = perf
+        .total_latency_us
+        .checked_div(perf.total_queries)
+        .unwrap_or(0);
     let data = json!({
         "query_count": perf.total_queries,
         "error_count": perf.total_errors,
@@ -218,7 +217,10 @@ pub fn handle_cache_advice(server: &McpServer) -> Result<Response<Full<Bytes>>, 
 pub fn handle_env_status() -> Result<Response<Full<Bytes>>, hyper::Error> {
     let keys = [
         ("PKS_DATA_DIR", "Data directory (overrides CLI --data-dir)"),
-        ("PKS_SERVER_HOST", "Bind address host:port (overrides CLI --bind)"),
+        (
+            "PKS_SERVER_HOST",
+            "Bind address host:port (overrides CLI --bind)",
+        ),
         (
             "PKS_CONFIG_PATH",
             "Config file path (pks.toml, overrides default lookup)",

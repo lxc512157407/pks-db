@@ -442,7 +442,7 @@ impl DsqpExecutor {
             // v1.6 S4 审计扩展：
             // - agent_id 修正——原 "mcp-agent" 常量使所有主体归因失真；改取
             //   task-local principal_ctx（无认证退化为常量，与 distributed
-            //   钩子路径 adapters.rs 同语义——ADR-039 主体口径要求）。
+            //   钩子路径 adapters/ 模块同语义——ADR-039 主体口径要求）。
             // - extend 写 {meta_why, meta_approval, intent_match_result}
             //   （on_behalf_of 先例，零 schema 变更）。
             let audit_agent_id = crate::intent_gate::gate::current_subject();
@@ -481,6 +481,7 @@ impl DsqpExecutor {
     /// - `meta_why`/`meta_approval`：请求意图声明原值留痕（合规证据）。
     /// - `intent_match_result`：闸门 L1 判定（matched|observed），经放行戳
     ///   thread_local 传递；非闸门操作（无戳）不写该键。
+    ///
     /// 三键全空时返回 None（零 schema 变更，on_behalf_of 先例）。
     fn audit_extend_for(&self, req: &DsqpRequest) -> Option<Value> {
         let meta = req.meta.as_ref();
@@ -560,10 +561,8 @@ impl DsqpExecutor {
         if crate::intent_gate::stamp::intent_match_result() == Some("observed") {
             response.warnings.push(crate::protocol::DsqpWarning {
                 code: "INTENT_MISMATCH".into(),
-                message: format!(
-                    "meta.why does not match the table's intent policy \
-                     (governance_mode=observe); operation allowed and audited"
-                ),
+                message: "meta.why does not match the table's intent policy \
+                     (governance_mode=observe); operation allowed and audited".to_string(),
                 fields: None,
             });
         }

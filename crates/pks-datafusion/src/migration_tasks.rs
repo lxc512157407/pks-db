@@ -98,6 +98,7 @@ impl TaskStatus {
     }
 
     /// 从字符串解析。
+    #[allow(clippy::should_implement_trait)] // 与 as_str 对称的固有方法，非 FromStr trait 语义
     pub fn from_str(s: &str) -> Self {
         match s {
             "running" => TaskStatus::Running,
@@ -147,6 +148,7 @@ impl VersionStatus {
     }
 
     /// 从字符串解析（未知值回退为 Active）。
+    #[allow(clippy::should_implement_trait)] // 与 as_str 对称的固有方法，非 FromStr trait 语义
     pub fn from_str(s: &str) -> Self {
         match s {
             "rolled_back" => VersionStatus::RolledBack,
@@ -304,11 +306,10 @@ pub fn list_versions(db: &PksDb, target_table: &str) -> PksResult<Vec<MigrationV
     let mut versions = Vec::new();
     for row in storage.scan(SYS_MIGRATION_VERSIONS)? {
         let map = row_to_map(&row);
-        if let Ok(v) = values_to_version(&map) {
-            if v.target_table == target_table {
+        if let Ok(v) = values_to_version(&map)
+            && v.target_table == target_table {
                 versions.push(v);
             }
-        }
     }
     versions.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     Ok(versions)
@@ -688,6 +689,8 @@ impl Default for TaskPerfConfig {
 impl TaskPerfConfig {
     /// 从 JSON 请求体解析性能调优参数：缺失字段用默认值，非法值钳制到安全范围，
     /// index_strategy 仅接受白名单（防注入）。
+    /// 复杂度来自逐字段的解析 + 钳制分支。
+    #[allow(clippy::cognitive_complexity)]
     pub fn from_body(body: &serde_json::Value) -> Self {
         let mut cfg = Self::default();
         let Some(obj) = body.as_object() else {
@@ -990,11 +993,10 @@ pub fn get_task(db: &PksDb, task_id: &str) -> PksResult<Option<MigrationTask>> {
     let rows = storage.scan(SYS_MIGRATION_TASKS)?;
     for row in rows {
         let map = row_to_map(&row);
-        if let Some(tid) = map.get("task_id").and_then(|v| v.as_str()) {
-            if tid == task_id {
+        if let Some(tid) = map.get("task_id").and_then(|v| v.as_str())
+            && tid == task_id {
                 return Ok(Some(values_to_task(&map)?));
             }
-        }
     }
     Ok(None)
 }
@@ -1130,14 +1132,13 @@ pub fn delete_task(db: &PksDb, task_id: &str) -> PksResult<bool> {
         return Ok(false);
     }
     // 仅终态任务可删除
-    if let Some(t) = &task {
-        if !t.status.is_terminal() {
+    if let Some(t) = &task
+        && !t.status.is_terminal() {
             return Err(crate::error::PksError::StorageError(format!(
                 "task '{task_id}' is not terminal ({:?}), cannot be deleted. Cancel it first.",
                 t.status
             )));
         }
-    }
     let key = task_key(task_id);
     db.storage().delete(SYS_MIGRATION_TASKS, key)?;
     Ok(true)

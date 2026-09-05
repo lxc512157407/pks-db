@@ -64,10 +64,7 @@ pub fn serve_asset(path: &str) -> Response<Full<Bytes>> {
 
 /// SPA 入口：嵌入存在 → index.html；空清单（dist 未构建）→ 引导 JSON
 pub fn serve_index() -> Response<Full<Bytes>> {
-    if let Some((_, body)) = DASHBOARD_FILES
-        .iter()
-        .find(|(p, _)| *p == "/index.html")
-    {
+    if let Some((_, body)) = DASHBOARD_FILES.iter().find(|(p, _)| *p == "/index.html") {
         return asset_response("/index.html", body);
     }
     json_response(

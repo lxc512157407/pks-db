@@ -49,13 +49,11 @@ impl SeqFastPath {
             return true;
         }
         let first = keys[0];
-        // 用 get_unchecked 避免 bounds check
-        for i in 1..keys.len() {
-            if keys[i] != first + i as i64 {
-                return false;
-            }
-        }
-        true
+        // 等差数列检测：keys[i] == first + i（enumerate 免索引边界检查）
+        keys.iter()
+            .enumerate()
+            .skip(1)
+            .all(|(i, &k)| k == first + i as i64)
     }
 
     /// 尝试写入连续 key——成功返回 true

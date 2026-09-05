@@ -42,7 +42,6 @@ pub mod sql_compat {
 
 #[cfg(feature = "sql-compat")]
 use crate::engine::PksDb;
-use crate::protocol::DsqpRequest;
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "sql-compat")]
 use sqlparser::ast::{Expr, ObjectName, Statement};
@@ -159,7 +158,9 @@ impl SqlCompatPlugin {
 
         // Step 4: 执行 DsqpRequest（复用现有执行层）
         let dsqp_request = translation_result.unwrap();
-        let result = match self.db.execute_async(dsqp_request).await {
+        
+
+        match self.db.execute_async(dsqp_request).await {
             Ok(response) => {
                 let execution_time = start.elapsed().as_micros() as u64;
                 // 将 DsqpResponse.data 转换为 JSON rows
@@ -176,12 +177,12 @@ impl SqlCompatPlugin {
                 }
             }
             Err(e) => SqlResponse::error(format!("execution failed: {}", e)),
-        };
-
-        result
+        }
     }
 
     /// 🎯 处理 DDL 语句
+    /// 复杂度来自 DDL 语句类型的逐分支处理。
+    #[allow(clippy::cognitive_complexity)]
     async fn handle_ddl_statement(
         &self,
         statement: Statement,
@@ -394,9 +395,11 @@ impl SqlCompatPlugin {
                     };
                 }
 
-                let mut entity = EntityDef::default();
-                entity.table_name = leaf.clone();
-                entity.fields = fields;
+                let entity = EntityDef {
+                    table_name: leaf.clone(),
+                    fields,
+                    ..Default::default()
+                };
 
                 match self.db.create_table(entity) {
                     Ok(()) => {
@@ -429,7 +432,7 @@ impl SqlCompatPlugin {
                 SqlResponse {
                     success: false,
                     rows: vec![],
-                    message: Some(format!("DDL statement received but not yet supported for execution")),
+                    message: Some("DDL statement received but not yet supported for execution".to_string()),
                     execution_time_us: Some(execution_time),
                 }
             }
@@ -439,6 +442,7 @@ impl SqlCompatPlugin {
 
 /// 从表达式提取列名（简化版本，用于DDL处理）
 #[cfg(feature = "sql-compat")]
+#[allow(dead_code)] // DDL 演进保留的解析辅助
 fn extract_column_name(expr: &Expr) -> String {
     match expr {
         Expr::Identifier(ident) => ident.value.clone(),
@@ -453,6 +457,7 @@ fn extract_column_name(expr: &Expr) -> String {
 
 /// 从 OrderByExpr 提取列名
 #[cfg(feature = "sql-compat")]
+#[allow(dead_code)] // DDL 演进保留的解析辅助
 fn extract_column_name_from_order_by(col: &sqlparser::ast::OrderByExpr) -> String {
     extract_column_name(&col.expr)
 }

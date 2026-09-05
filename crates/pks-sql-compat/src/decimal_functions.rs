@@ -165,10 +165,13 @@ pub fn decimal_div_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionE
 mod udf_impl {
     use super::*;
     use datafusion::arrow::datatypes::DataType;
-    use std::any::Any;
+    
 
     type DecimalFn = fn(&[ScalarValue]) -> Result<ScalarValue, DataFusionError>;
 
+    /// UDF 注册表项按 name 去重；fn 指针参与派生比较仅为同一函数自等，
+    /// 地址唯一性无保证。
+    #[allow(unpredictable_function_pointer_comparisons)]
     #[derive(Debug, PartialEq, Eq, Hash)]
     pub struct DecimalUdf {
         name: &'static str,

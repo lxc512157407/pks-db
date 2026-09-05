@@ -8,6 +8,13 @@
 //! offset 校验 / TiDB 的 `raftlog consistency check` / etcd 的
 //! `--experimental-compact-hash-check`——业界共识：副本一致性要独立通道验证）。
 //!
+//! ## 当前状态（2026-09-05 审计补记）
+//!
+//! 算法与插件本体就位，但**全仓尚无构造方**：没有任何 builder/二进制把
+//! `ReconciliationHook` 注册进 `HookRegistry`——当前所有部署形态下对账
+//! 实际不运行（插件范式"不装即不存在"使然）。接线方式 = builder 显式
+//! 挂载本插件；接通前请勿假设副本分叉会被本机制发现。
+//!
 //! ## 机制
 //!
 //! 1. `ReconciliationHook`（PksHook 插件，挂 ⑤ `after_batch`）在每批复制
@@ -43,6 +50,7 @@ use crate::error::PksResult;
 use crate::hooks::{AccessCtx, AccessResult, GateAction, HookCtx, PksHook};
 use crate::raft_log::RaftLogStore;
 use crate::transport::{ReconcileRequest, ReplicationTransport};
+use crate::replication::ReplicationCoordinator;
 use crate::types::{NodeId, RaftLogEntry};
 
 /// 对账探测的 Raft 日志区间（闭区间，index 单调递增）。
@@ -186,7 +194,7 @@ impl ReconciliationHook {
 
     fn on_batch_done(&self) {
         let n = self.batches_seen.fetch_add(1, Ordering::SeqCst) + 1;
-        if n % self.every_n_batches != 0 {
+        if !n.is_multiple_of(self.every_n_batches) {
             return;
         }
         let mut guard = self.checker.lock();
@@ -235,9 +243,16 @@ impl PksHook for ReconciliationHook {
 
 // ── 对账检查器（Leader 侧执行体）─────────────────────────────────────────
 
+/// Leader 侧日志读源：直连存储（测试用）或经 Coordinator（运行时挂载，
+/// 2026-09-05 接线——coordinator 独占持有 log_store，运行时只能经它读）。
+enum LeaderLogSource {
+    Store(Arc<RaftLogStore>),
+    Coordinator(Arc<ReplicationCoordinator>),
+}
+
 /// Leader 侧对账执行体：本地日志区间摘要 ↔ Follower 应答比对。
 pub struct ReconciliationChecker {
-    leader_log: Arc<RaftLogStore>,
+    leader_log: LeaderLogSource,
     transport: Arc<dyn ReplicationTransport>,
     followers: Vec<NodeId>,
     last: parking_lot::RwLock<Option<ReconcileReport>>,
@@ -250,16 +265,48 @@ impl ReconciliationChecker {
         followers: Vec<NodeId>,
     ) -> Self {
         Self {
-            leader_log,
+            leader_log: LeaderLogSource::Store(leader_log),
             transport,
             followers,
             last: parking_lot::RwLock::new(None),
         }
     }
 
+    /// 运行时挂载构造（2026-09-05 审计 R3 接线）：经 Coordinator 读本地日志。
+    pub fn with_coordinator(
+        coordinator: Arc<ReplicationCoordinator>,
+        transport: Arc<dyn ReplicationTransport>,
+        followers: Vec<NodeId>,
+    ) -> Self {
+        Self {
+            leader_log: LeaderLogSource::Coordinator(coordinator),
+            transport,
+            followers,
+            last: parking_lot::RwLock::new(None),
+        }
+    }
+
+    /// 本地最新 log index（下一写入位）。
+    fn local_next_index(&self) -> u64 {
+        match &self.leader_log {
+            LeaderLogSource::Store(s) => s.next_index(),
+            LeaderLogSource::Coordinator(c) => c.next_log_index(),
+        }
+    }
+
+    /// 从指定 index 起读本地日志条目。
+    fn recover_entries_from(&self, start_index: u64) -> PksResult<Vec<RaftLogEntry>> {
+        match &self.leader_log {
+            LeaderLogSource::Store(s) => s.recover_entries_from(start_index).map_err(|e| {
+                crate::error::PksError::Internal(format!("raft log read failed: {e}"))
+            }),
+            LeaderLogSource::Coordinator(c) => c.recover_entries_from_index(start_index),
+        }
+    }
+
     /// 从本地最新 index 往回取 `span_len` 条作为探测区间并比对。
     pub fn probe_latest(&self, span_len: u64) -> PksResult<ReconcileReport> {
-        let next = self.leader_log.next_index();
+        let next = self.local_next_index();
         if next <= 1 {
             // 空日志：无区间可探，报成功空报告（计数 0、无 Follower 判定）。
             return Ok(ReconcileReport {
@@ -277,7 +324,7 @@ impl ReconciliationChecker {
     /// 对 [start_index, end_index] 闭区间执行一轮对账（term=0：当前任期视角，
     /// 探测语义不参与选举——Follower 只回摘要不改协议状态）。
     pub fn probe_span(&self, start_index: u64, end_index: u64, term: u64) -> PksResult<ReconcileReport> {
-        let all = self.leader_log.recover_entries_from(start_index)?;
+        let all = self.recover_entries_from(start_index)?;
         let span_entries: Vec<_> = all.into_iter().filter(|e| e.index <= end_index).collect();
         let (leader_digest, entry_count) = digest_entries(&span_entries);
 

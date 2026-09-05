@@ -5832,6 +5832,7 @@ dependencies = [
  "dashmap 7.0.0-rc2",
  "fail",
  "hex",
+ "loom",
  "lz4_flex 0.11.6",
  "memmap2",
  "moka",
@@ -6276,6 +6277,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pks-loom-models"
+version = "0.1.0"
+dependencies = [
+ "loom",
+]
+
+[[package]]
 name = "pks-matview"
 version = "0.9.2"
 dependencies = [
@@ -6443,6 +6451,7 @@ dependencies = [
  "dashmap 7.0.0-rc2",
  "fail",
  "futures",
+ "loom",
  "lz4_flex 0.11.6",
  "memmap2",
  "moka",

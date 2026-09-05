@@ -15,9 +15,9 @@
 //!
 //! 消息政策：英文源码串 + i18n（对齐 sessions.rs 风格）。
 
+use http_body_util::Full;
 use hyper::body::Bytes;
 use hyper::{Response, StatusCode};
-use http_body_util::Full;
 
 use crate::auth::principal_context;
 use crate::auth::user_registry::{self, UserEntry};
@@ -70,19 +70,14 @@ fn apply_change(db: &PksDb, ch: AuthChange<'_>) -> BoxRes {
             &result_str_storage
         }
     };
-    let _ = db.executor.audit_manager.record_config_change(
-        &operator,
-        ch.changes,
-        audit_result,
-        None,
-    );
+    let _ =
+        db.executor
+            .audit_manager
+            .record_config_change(&operator, ch.changes, audit_result, None);
 
     match result {
         Ok(data) => Ok(json_response(StatusCode::OK, &ok(data))),
-        Err(e) => Ok(json_response(
-            StatusCode::BAD_REQUEST,
-            &err(&e.to_string()),
-        )),
+        Err(e) => Ok(json_response(StatusCode::BAD_REQUEST, &err(&e.to_string()))),
     }
 }
 
@@ -124,7 +119,12 @@ where
     };
     let user_id = match req_str(&body, "user_id") {
         Some(v) => v,
-        None => return Ok(json_response(StatusCode::BAD_REQUEST, &err("missing 'user_id'"))),
+        None => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err("missing 'user_id'"),
+            ));
+        }
     };
     if let Err(e) = user_registry::validate_user_id(&user_id) {
         return Ok(json_response(StatusCode::BAD_REQUEST, &err(&e.to_string())));
@@ -138,7 +138,10 @@ where
     }
     let kind = body.get("kind").and_then(|v| v.as_str()).unwrap_or("user");
     if !matches!(kind, "user" | "service") {
-        return Ok(json_response(StatusCode::BAD_REQUEST, &err("kind must be 'user' or 'service'")));
+        return Ok(json_response(
+            StatusCode::BAD_REQUEST,
+            &err("kind must be 'user' or 'service'"),
+        ));
     }
     let roles = str_array(&body, "roles");
     let tenant_id = body
@@ -336,13 +339,10 @@ where
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &err("kind must be 'api_key' or 'password'"),
-            ))
+            ));
         }
     };
-    let expires_at = body
-        .get("expires_at")
-        .and_then(|v| v.as_i64())
-        .unwrap_or(0);
+    let expires_at = body.get("expires_at").and_then(|v| v.as_i64()).unwrap_or(0);
 
     let db = server.db.clone();
     let uid = user_id.to_string();
@@ -403,17 +403,16 @@ where
                     Ok(serde_json::json!({ "cred_id": cred_row.cred_id, "kind": "password" }))
                 }),
             },
-        )
+        );
     }
 
     // api_key：CSPRNG 生成（只在 handler 节点）；本地路径返回明文，Raft 路径
     // 的明文经 leader apply 后同样只在响应中一次性出现。
-    let (cred_id, plaintext) = match user_registry::generate_api_key().and_then(|k| {
-        new_cred_id().map(|c| (c, k))
-    }) {
-        Ok(v) => v,
-        Err(e) => return Ok(json_response(StatusCode::BAD_REQUEST, &err(&e.to_string()))),
-    };
+    let (cred_id, plaintext) =
+        match user_registry::generate_api_key().and_then(|k| new_cred_id().map(|c| (c, k))) {
+            Ok(v) => v,
+            Err(e) => return Ok(json_response(StatusCode::BAD_REQUEST, &err(&e.to_string()))),
+        };
     let key_hash = hex::encode(user_registry::credential_hash(plaintext.as_bytes()));
     let row = credential_row(&uid, &cred_id, "api_key", &key_hash, expires_at);
     let entries = match auth_changes::dml_entry(
@@ -483,13 +482,13 @@ where
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
                 &err("credential does not belong to user"),
-            ))
+            ));
         }
         None => {
             return Ok(json_response(
                 StatusCode::NOT_FOUND,
                 &err("credential not found"),
-            ))
+            ));
         }
     }
 
@@ -542,13 +541,16 @@ pub fn handle_list_credentials(user_id: &str) -> BoxRes {
 
 // ── 小工具 ────────────────────────────────────────────────────────────
 
-async fn read_json_body<B>(req: hyper::Request<B>) -> Result<serde_json::Value, Response<Full<Bytes>>>
+async fn read_json_body<B>(
+    req: hyper::Request<B>,
+) -> Result<serde_json::Value, Response<Full<Bytes>>>
 where
     B: http_body_util::BodyExt + Send + Unpin,
 {
-    let bytes = req.into_body().collect().await.map_err(|_| {
-        json_response(StatusCode::BAD_REQUEST, &err("failed to read request body"))
-    })?;
+    let bytes =
+        req.into_body().collect().await.map_err(|_| {
+            json_response(StatusCode::BAD_REQUEST, &err("failed to read request body"))
+        })?;
     serde_json::from_slice(bytes.to_bytes().as_ref())
         .map_err(|_| json_response(StatusCode::BAD_REQUEST, &err("invalid JSON body")))
 }
@@ -610,7 +612,10 @@ fn user_registry_row(u: &UserEntry) -> std::collections::HashMap<String, serde_j
     std::collections::HashMap::from([
         ("user_id".into(), serde_json::json!(u.user_id)),
         ("kind".into(), serde_json::json!(u.kind)),
-        ("roles".into(), serde_json::json!(serde_json::to_string(&u.roles).unwrap_or_default())),
+        (
+            "roles".into(),
+            serde_json::json!(serde_json::to_string(&u.roles).unwrap_or_default()),
+        ),
         ("enabled".into(), serde_json::json!(u.enabled)),
         ("tenant_id".into(), serde_json::json!(u.tenant_id)),
         ("created_at".into(), serde_json::json!(u.created_at)),

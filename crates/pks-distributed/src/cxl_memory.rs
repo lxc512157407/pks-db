@@ -25,10 +25,11 @@
 //! 3. **成本降低**：CXL 内存成本低于本地 DRAM，存储成本进一步降低
 //! 4. **故障域隔离**：计算节点宕机不丢失内存数据（内存池持久化）
 //!
-//! ## Feature 门控
+//! ## Feature 门控（⚠️ 未兑现）
 //!
-//! 本模块受 `experimental-cxl` feature 控制。关闭时（默认）不编译进二进制，
-//! 避免生产环境携带未使用的骨架代码。
+//! 设计上本模块应受 `experimental-cxl` feature 控制、关闭时不编译进二进制，
+//! 但当前 `pub mod cxl_memory` 为**无条件编译**（pks-distributed lib.rs），
+//! 骨架代码始终进二进制——门控属未兑现承诺，接线真实 CXL 驱动时一并落地。
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -164,32 +165,22 @@ impl CxlMemoryPool {
         true
     }
 
-    /// 读取 CXL 内存块内容（模拟）
-    pub fn read(&self, block_id: CxlRegionId, buf: &mut [u8]) -> bool {
-        let blocks = self.blocks.read();
-        let block = match blocks.get(&block_id) {
-            Some(b) if b.allocated => b,
-            _ => return false,
-        };
-        // Phase 4 骨架：模拟读取（实际通过 CXL 驱动访问远程内存）
-        let len = buf.len().min(block.size);
-        buf[..len].fill(0xFF);
-        true
+    /// 读取 CXL 内存块内容
+    ///
+    /// ⚠️ 本池是纯元数据骨架（allocate/free 记账），**不承载数据**：
+    /// 读取恒返回 `false`。此前骨架版曾"填 0xFF 并返回 true"（假成功，
+    /// 一旦接线即静默腐蚀数据），2026-09-05 审计改为显式失败。
+    pub fn read(&self, _block_id: CxlRegionId, _buf: &mut [u8]) -> bool {
+        false
     }
 
-    /// 写入 CXL 内存块内容（模拟）
-    pub fn write(&self, block_id: CxlRegionId, data: &[u8]) -> bool {
-        let blocks = self.blocks.read();
-        let block = match blocks.get(&block_id) {
-            Some(b) if b.allocated => b,
-            _ => return false,
-        };
-        if data.len() > block.size {
-            return false;
-        }
-        // Phase 4 骨架：模拟写入
-        let _ = data;
-        true
+    /// 写入 CXL 内存块内容
+    ///
+    /// ⚠️ 元数据骨架：写入被**拒绝**（恒返回 `false`），数据不会被存储。
+    /// 此前骨架版曾"丢弃数据并返回 true"（假成功），2026-09-05 审计改为
+    /// 显式拒绝；接线真实 CXL 驱动前，本池不得被当作数据面使用。
+    pub fn write(&self, _block_id: CxlRegionId, _data: &[u8]) -> bool {
+        false
     }
 
     /// 内存池使用率（0.0 ~ 1.0）
@@ -214,7 +205,7 @@ impl CxlMemoryPool {
 // RemoteMemoryBackend — 基于 CXL 内存池的 StorageBackend（骨架）
 // ────────────────────────────────────────────────────────────────────────────────
 
-use crate::error::PksResult;
+use crate::error::{PksError, PksResult};
 use crate::storage::pks_backend::StorageBackend;
 
 /// 基于 CXL 内存池的存储后端（骨架）
@@ -242,13 +233,14 @@ impl RemoteMemoryBackend {
     }
 
     /// 将表数据提升到 CXL 内存池（从本地 DRAM 迁移）
+    ///
+    /// ⚠️ 未实现：本池不承载数据，无迁移可做——显式报错而非假成功
+    /// （2026-09-05 审计；此前返回 Ok(()) 但只插了空元数据）。
     pub fn promote_to_cxl(&self, table: &str) -> PksResult<()> {
-        // Phase 4 完整实现：扫描本地热数据 → 写入 CXL 内存池 → 更新映射
-        tracing::info!(table = table, "promote_to_cxl（骨架：仅记录元数据）");
-        self.table_blocks
-            .write()
-            .insert(table.to_string(), Vec::new());
-        Ok(())
+        let _ = table;
+        Err(PksError::NotImplemented(
+            "promote_to_cxl: CXL memory pool is a metadata-only skeleton (Phase 4)".to_string(),
+        ))
     }
 
     /// 将表数据降级回本地 DRAM
@@ -421,8 +413,9 @@ mod tests {
         assert!(pool.allocate(128, 1).is_some());
 
         let mut buf = [0u8; 256];
-        assert!(pool.read(id2, &mut buf));
-        assert!(pool.write(id2, b"hello"));
+        // 元数据骨架不承载数据：读写显式失败（2026-09-05 审计拆除假成功语义）
+        assert!(!pool.read(id2, &mut buf));
+        assert!(!pool.write(id2, b"hello"));
     }
 
     #[test]

@@ -51,7 +51,10 @@ impl super::McpServer {
                         // B54: filters/data 反序列化失败必须拒绝请求，避免静默全表操作
                         let filters: HashMap<String, Value> = match s.get("filters") {
                             Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
-                                format!("step '{}' filters deserialization failed: {}", step_name, e)
+                                format!(
+                                    "step '{}' filters deserialization failed: {}",
+                                    step_name, e
+                                )
                             })?,
                             None => HashMap::new(),
                         };
@@ -142,7 +145,10 @@ impl super::McpServer {
                         // B54: filters/data 反序列化失败必须拒绝请求
                         let filters: HashMap<String, Value> = match s.get("filters") {
                             Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
-                                format!("step '{}' filters deserialization failed: {}", step_name, e)
+                                format!(
+                                    "step '{}' filters deserialization failed: {}",
+                                    step_name, e
+                                )
                             })?,
                             None => HashMap::new(),
                         };

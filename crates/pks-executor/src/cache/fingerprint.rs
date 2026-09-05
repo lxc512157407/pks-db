@@ -34,6 +34,7 @@ fn hash_field(hasher: &mut Sha256, bytes: &[u8]) {
 /// - 每个字段/值先写入 u64 小端长度前缀，再写入内容
 /// - 长度前缀无法被内容字节伪造，`("selec","tusers")` 与 `("select","users")` 不会碰撞
 /// - filters/fields 按键排序后遍历，保证相同逻辑条件顺序一致时指纹一致
+///
 /// 当前实现无拼接碰撞风险，缓存命中正确性有保证。
 pub fn fingerprint(
     operation: &str,
@@ -60,6 +61,8 @@ pub fn fingerprint(
 /// 🔴 P2 蜕变测试挖出的缓存串结果 bug：指纹原不含 order_by/pagination/
 /// distinct，导致 DESC 查询命中 ASC 缓存返回升序数据、LIMIT/OFFSET 翻页
 /// 查询命中未分页缓存返回全量行。三个输出语义维度必须全部参与哈希。
+/// 8 个参数全部参与哈希（缺一即碰撞），不合并成 struct。
+#[allow(clippy::too_many_arguments)]
 pub fn fingerprint_for_subject(
     operation: &str,
     table: &str,

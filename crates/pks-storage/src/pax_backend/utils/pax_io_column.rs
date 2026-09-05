@@ -28,7 +28,7 @@ fn with_zstd_decompressor<T>(
 ) -> io::Result<T> {
     thread_local! {
         static DECOMP: std::cell::RefCell<Option<zstd::bulk::Decompressor<'static>>> =
-            std::cell::RefCell::new(None);
+            const { std::cell::RefCell::new(None) };
     }
     DECOMP.with(|cell| {
         let mut g = cell.borrow_mut();
@@ -362,7 +362,7 @@ pub fn skip_column_block_from_slice(data: &[u8]) -> io::Result<usize> {
             let frame_len =
                 read_u32_from(data, &mut pos, "PAX v4 frame_len truncated")? as usize;
             const MAX_FRAME: usize = 1 << 28;
-            if frame_len > MAX_FRAME || frame_len < 1 {
+            if !(1..=MAX_FRAME).contains(&frame_len) {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!("PAX v4 frame_len invalid: {frame_len}"),
@@ -517,6 +517,8 @@ fn bitmap_to_nulls(bitmap: &[u8], n: usize) -> Vec<bool> {
 
 /// 裸 LE 字节 → 定宽 TypedColumn（按 phys 变体号构造，schema scale 由上层
 /// FieldType 穿透——与老路径 Decimal128 读回占位 scale=0 同语义）。
+/// 复杂度来自 10+ 种物理变体的逐宽度构造分支。
+#[allow(clippy::cognitive_complexity)]
 fn fixed_raw_to_typed(phys: u8, width: u8, raw: &[u8], n: usize) -> io::Result<TypedColumn> {
     let expect = n
         .checked_mul(width as usize)
@@ -610,7 +612,7 @@ fn read_v4_fixed_column(
 ) -> io::Result<ColumnBlock> {
     let frame_len = read_u32_from(data, pos, "PAX v4 frame_len truncated")? as usize;
     const MAX_FRAME: usize = 1 << 28;
-    if frame_len > MAX_FRAME || frame_len < 2 {
+    if !(2..=MAX_FRAME).contains(&frame_len) {
         // frame_len < 2 时 data[*pos+1]（width）会越界——不可信源下限校验
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -644,7 +646,7 @@ fn read_v4_var_column(
 ) -> io::Result<ColumnBlock> {
     let frame_len = read_u32_from(data, pos, "PAX v4 frame_len truncated")? as usize;
     const MAX_FRAME: usize = 1 << 28;
-    if frame_len > MAX_FRAME || frame_len < 1 {
+    if !(1..=MAX_FRAME).contains(&frame_len) {
         // frame_len = 0 时 data[*pos]（phys）越过帧体——不可信源下限校验
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -727,7 +729,7 @@ fn read_v4_dict_column(
 ) -> io::Result<ColumnBlock> {
     let frame_len = read_u32_from(data, pos, "PAX v4 dict frame_len truncated")? as usize;
     const MAX_FRAME: usize = 1 << 28;
-    if frame_len > MAX_FRAME || frame_len < 1 {
+    if !(1..=MAX_FRAME).contains(&frame_len) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("PAX v4 dict frame_len invalid: {frame_len}"),
@@ -798,12 +800,12 @@ fn read_v4_dict_column(
     let mut bytes: Vec<u8> = Vec::new();
     let mut offsets = Vec::with_capacity(data_count + 1);
     offsets.push(0u32);
-    for i in 0..data_count {
+    for (i, &code) in codes.iter().enumerate() {
         if null_bitmap.get(i).copied().unwrap_or(false) {
             offsets.push(bytes.len() as u32);
             continue;
         }
-        let val = codebook.get(codes[i] as usize).ok_or_else(|| {
+        let val = codebook.get(code as usize).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("v4 dict code out of range: {}", codes[i]),
@@ -848,6 +850,8 @@ fn read_v4_dict_column(
 /// 时 packed 为空，全部值 = base。null 位由 validity 位图管（与 v4 一致，
 /// null 行的差值位无意义）。写侧保证 bit_width ≤ 56（见 try_forbp_raw），
 /// 逐值 u64 车道移位读出——写读对称，无 unsafe。
+/// 解码侧性能关键路径：位流批量解包 + 变宽还原，循环展开属于手工优化。
+#[allow(clippy::cognitive_complexity)]
 fn read_v5_forbp_column(
     data: &[u8],
     pos: &mut usize,
@@ -855,7 +859,7 @@ fn read_v5_forbp_column(
 ) -> io::Result<ColumnBlock> {
     let frame_len = read_u32_from(data, pos, "PAX v5 frame_len truncated")? as usize;
     const MAX_FRAME: usize = 1 << 28;
-    if frame_len > MAX_FRAME || frame_len < 2 {
+    if !(2..=MAX_FRAME).contains(&frame_len) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("PAX v5 frame_len invalid: {frame_len}"),
@@ -894,12 +898,12 @@ fn read_v5_forbp_column(
     }
     let packed = &data_region[width as usize + 1..];
     let expect_bits = bit_width as usize * data_count;
-    if packed.len() != (expect_bits + 7) / 8 {
+    if packed.len() != expect_bits.div_ceil(8) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
                 "PAX v5 packed size mismatch: expected {}, got {}",
-                (expect_bits + 7) / 8,
+                expect_bits.div_ceil(8),
                 packed.len()
             ),
         ));
@@ -928,6 +932,10 @@ fn read_v5_forbp_column(
         /// 编译期展开的 32 值批解包：第 i 值从第 i*BW/8 字节起移位取出。
         /// 车道读取尾端不足补零（写侧保证有效位不超 packed.len()*8）。
         #[inline]
+        // 位解包内核：seq_macro 展开后 i 为字面常量（0、1、…），
+        // 前两次展开产生 `0 * BW` / `1 * BW`，clippy 会误报 erasing_op/identity_op。
+        // 复杂度来自逐 bit 手工移位（性能关键路径），不做拆分。
+        #[allow(clippy::erasing_op, clippy::identity_op, clippy::cognitive_complexity)]
         fn unpack32_batch<const BW: usize>(packed: &[u8], out: &mut [u32; 32]) {
             if BW == 0 {
                 *out = [0u32; 32];
@@ -958,6 +966,8 @@ fn read_v5_forbp_column(
 
         /// 批量解包驱动：bw ∈ 1..=32 时 32 值批分发（跳转表 → 单态化内核），
         /// 尾批 scalar 兜底；sink 收到 (差值 u32 截断前的低 32 位, 行号)。
+        /// 复杂度来自 seq_macro 展开的 32 路分发 + 尾批兜底。
+        #[allow(clippy::cognitive_complexity)]
         #[inline]
         fn unpack_stream(packed: &[u8], bw: u32, n: usize, mut sink: impl FnMut(u64, usize)) {
             debug_assert!((1..=32).contains(&bw));
@@ -1117,6 +1127,11 @@ fn read_v5_forbp_column(
 /// u128 绝对值流 → 原 TypedColumn（与 fixed_raw_to_typed 的 phys/width
 /// 分发同构，但输入是解包后的值而非裸字节）。值域回宽校验：超出目标宽度
 /// 的位必须为零（写侧不可能产生，损坏文件显式报错不静默截断）。
+/// u128 绝对值流 → 原 TypedColumn（与 fixed_raw_to_typed 的 phys/width
+/// 分发同构，但输入是解包后的值而非裸字节）。值域回宽校验：超出目标宽度
+/// 的位必须为零（写侧不可能产生，损坏文件显式报错不静默截断）。
+/// 复杂度来自 10+ 种物理变体的逐宽度构造分支。
+#[allow(clippy::cognitive_complexity)]
 fn forbp_vals_to_typed(
     phys: u8,
     width: u8,

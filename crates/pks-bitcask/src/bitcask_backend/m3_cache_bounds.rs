@@ -14,10 +14,7 @@
 //! `PKS_RECORD_CACHE_MAX` 可覆盖（测试/嵌入式调价用）。
 
 use super::open::BitcaskBackend;
-use std::collections::HashMap;
-use std::sync::Arc;
 
-use pks_common::value::Row;
 
 const DEFAULT_CACHE_LIMIT: usize = 65_536;
 
@@ -59,6 +56,7 @@ impl BitcaskBackend {
 
     /// 测试口：注入上限的护栏（env 是进程级，并行测试会互染——护栏逻辑
     /// 本体走本入口，env 版只是 limit 来源不同的薄包装）。
+    #[allow(dead_code)] // 仅 m3_tests 调用
     pub(crate) fn evict_if_over_with_limit(&self, limit: usize) -> (bool, bool) {
         let cache_evicted = if self.record_cache_total() >= limit {
             self.record_cache.write().clear();

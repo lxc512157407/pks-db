@@ -87,7 +87,7 @@ pub fn handle_audit_verify(server: &McpServer) -> Result<Response<Full<Bytes>>, 
     }
 }
 
-/// query string 解析（与 import.rs/export.rs 同款本地副本）
+/// query string 解析（与 import/foreign.rs/export.rs 同款本地副本）
 fn parse_query_params(query: &str) -> std::collections::HashMap<String, String> {
     let mut params = std::collections::HashMap::new();
     for pair in query.split('&') {
@@ -111,7 +111,10 @@ fn parse_query_params(query: &str) -> std::collections::HashMap<String, String> 
 /// 查询参数：
 /// - `limit`: 最大返回条数，默认 100
 /// - `table`: 按表名过滤（可选）
-pub async fn handle_audit_list<B>(req: Request<B>, server: &McpServer) -> Result<Response<Full<Bytes>>, hyper::Error> {
+pub async fn handle_audit_list<B>(
+    req: Request<B>,
+    server: &McpServer,
+) -> Result<Response<Full<Bytes>>, hyper::Error> {
     let query = req.uri().query().unwrap_or_default();
     let params = parse_query_params(query);
     let limit: usize = params

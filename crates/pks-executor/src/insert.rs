@@ -288,11 +288,10 @@ impl DsqpExecutor {
         // 至多下轮重启多一次对请求方不可见的自愈。
         let key = self.next_auto_id(table) as i64;
         tracing::info!(table = %table, max_key, new_key = key, "auto_id 碰撞自愈：计数器推高+新键已分配");
-        if let Some(ref dir) = self.persist_dir {
-            if let Err(e) = crate::executor::save_auto_id_to_file(self, dir) {
+        if let Some(ref dir) = self.persist_dir
+            && let Err(e) = crate::executor::save_auto_id_to_file(self, dir) {
                 tracing::warn!(table = %table, error = %e, "auto_id 自愈后落盘失败（内存计数器已修复，不影响本次写入）");
             }
-        }
         Some(key)
     }
 

@@ -148,11 +148,7 @@ where
             crate::mcp::http_security::AdminGateDecision::Deny(msg) => {
                 return Ok(json_response(
                     StatusCode::FORBIDDEN,
-                    &err(&format!(
-                        "{} (blocked fields: {})",
-                        msg,
-                        b_class.join(", ")
-                    )),
+                    &err(&format!("{} (blocked fields: {})", msg, b_class.join(", "))),
                 ));
             }
         }
@@ -262,11 +258,7 @@ pub fn handle_reload_config<B>(req: Request<B>, server: &McpServer) -> BoxRes {
             crate::mcp::http_security::AdminGateDecision::Deny(msg) => {
                 return Ok(json_response(
                     StatusCode::FORBIDDEN,
-                    &err(&format!(
-                        "{} (blocked fields: {})",
-                        msg,
-                        b_class.join(", ")
-                    )),
+                    &err(&format!("{} (blocked fields: {})", msg, b_class.join(", "))),
                 ));
             }
         }

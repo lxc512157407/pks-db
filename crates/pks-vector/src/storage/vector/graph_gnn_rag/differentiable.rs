@@ -19,7 +19,7 @@ impl DifferentiableRetriever {
         Self {
             doc_weights: vec![1.0; num_docs],
             temperature: 1.0,
-            learning_rate: 0.01,
+            learning_rate: crate::storage::vector::learning_params::effective_gnn_learning_rate(0.01),
         }
     }
 

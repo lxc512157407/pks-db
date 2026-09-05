@@ -267,6 +267,8 @@ impl<'a> CopyEngine<'a> {
     /// 中止时返回的 `CopyStats.rows_copied` 是**本次调用**写入的行数（不含 start_offset）。
     /// 调方应将 `start_offset + rows_copied` 作为新的 `last_offset` 持久化，
     /// 下次恢复时传入即可跳过已写部分。
+    /// 复杂度来自可取消拷贝的状态机（进度/取消/断点续传）。
+    #[allow(clippy::cognitive_complexity, clippy::too_many_arguments)] // 9 参含断点续传/进度/取消回调的完整契约
     pub async fn copy_cancellable(
         &self,
         external_table: &str,
@@ -542,14 +544,13 @@ impl<'a> CopyEngine<'a> {
             if let Err(e) = persist_foreign_table_meta(self.db, &meta) {
                 tracing::warn!(error = %e, table = %pks_table, "持久化外部表元数据失败");
             }
-            if let Some(handle) = self.session.get_foreign_table_meta(pks_table) {
-                if let Ok(mut m) = handle.write() {
+            if let Some(handle) = self.session.get_foreign_table_meta(pks_table)
+                && let Ok(mut m) = handle.write() {
                     m.localized = is_full_copy;
                     m.rows_copied = start_offset + written;
                     m.row_count = start_offset + written;
                     m.last_copy_at = Some(now);
                 }
-            }
         }
 
         Ok(CopyStats {
@@ -649,6 +650,9 @@ impl<'a> CopyEngine<'a> {
     /// 3. 把 Arrow RecordBatch 转为 PKS Row 格式。
     /// 4. 分批写入 PKS（每批 10000 行，防 OOM），每批后回调进度。
     /// 5. 更新本地化进度表。
+    ///
+    /// 复杂度来自分批写入 + 进度回调 + 错误传播的串行步骤。
+    #[allow(clippy::cognitive_complexity)]
     pub async fn copy_with_progress(
         &self,
         external_table: &str,
@@ -810,8 +814,8 @@ impl<'a> CopyEngine<'a> {
         }
 
         // 5b. 同步更新内存中的 ForeignTableMeta DashMap
-        if let Some(handle) = self.session.get_foreign_table_meta(pks_table) {
-            if let Ok(mut m) = handle.write() {
+        if let Some(handle) = self.session.get_foreign_table_meta(pks_table)
+            && let Ok(mut m) = handle.write() {
                 m.localized = is_full_copy;
                 m.rows_copied = total_rows;
                 if is_full_copy {
@@ -819,7 +823,6 @@ impl<'a> CopyEngine<'a> {
                 }
                 m.last_copy_at = Some(now);
             }
-        }
 
         let elapsed = start.elapsed().as_secs_f64();
         Ok(CopyStats {
@@ -881,20 +884,17 @@ impl<'a> CopyEngine<'a> {
             // COUNT(*) 在 DataFusion 中返回 Int64 列
             use datafusion::arrow::array::Array;
             let col = batch.column(0);
-            if let Some(arr) = col.as_any().downcast_ref::<Int64Array>() {
-                if arr.len() > 0 {
+            if let Some(arr) = col.as_any().downcast_ref::<Int64Array>()
+                && !arr.is_empty() {
                     return Some(arr.value(0));
                 }
-            }
             // 某些外部源可能返回 Int32/UInt64；尝试数值字符串解析兜底
             if let Some(s) = col
                 .as_any()
                 .downcast_ref::<datafusion::arrow::array::StringArray>()
-            {
-                if s.len() > 0 {
+                && s.len() > 0 {
                     return s.value(0).parse::<i64>().ok();
                 }
-            }
         }
         None
     }
@@ -1189,7 +1189,7 @@ pub fn persist_foreign_table_meta(db: &PksDb, meta: &ForeignTableMeta) -> PksRes
     let kind_str = meta
         .kind
         .as_ref()
-        .map(|k| serialize_kind(k))
+        .map(serialize_kind)
         .unwrap_or_default();
 
     // source_id 的稳定哈希作为 key（SipHash，碰撞概率 ~2^-64）
@@ -1284,7 +1284,7 @@ pub fn load_foreign_tables(db: &PksDb) -> PksResult<Vec<(String, ForeignTableMet
             let kind = if kind_str.is_empty() {
                 None
             } else {
-                Some(parse_external_source_kind(&kind_str))
+                Some(parse_external_source_kind(kind_str))
             };
 
             Some((
@@ -1335,11 +1335,10 @@ fn serialize_kind(kind: &ExternalSourceKind) -> String {
 pub fn parse_external_source_kind(s: &str) -> ExternalSourceKind {
     // 新格式：JSON（以 `{` 开头）
     let trimmed = s.trim_start();
-    if trimmed.starts_with('{') {
-        if let Ok(kind) = serde_json::from_str::<ExternalSourceKind>(s) {
+    if trimmed.starts_with('{')
+        && let Ok(kind) = serde_json::from_str::<ExternalSourceKind>(s) {
             return kind;
         }
-    }
     // 旧格式：description() 字符串（无 conn_str，仅 type:schema.table）
     parse_external_source_kind_legacy(s)
 }

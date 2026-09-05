@@ -229,7 +229,6 @@ fn mcp_tools_all_have_standard_annotations() {
     }
 }
 
-
 // ─── 幂等性 / 确定性 ────────────────────────────────────────────────
 
 /// 多次调用 mcp_tools 返回相同数量
@@ -239,4 +238,3 @@ fn mcp_tools_idempotent() {
     let b = mcp_tools();
     assert_eq!(a.len(), b.len(), "mcp_tools 多次调用长度不一致");
 }
-

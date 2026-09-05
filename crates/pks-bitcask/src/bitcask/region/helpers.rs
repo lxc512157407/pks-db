@@ -158,6 +158,7 @@ fn row_to_json(row: &pks_common::value::Row) -> Option<serde_json::Value> {
 
 /// 封印时构建排序索引和字段 Zone Map
 /// 纯计算函数，不获取任何锁
+#[allow(clippy::field_reassign_with_default)] // SortedFieldIndex 含 cfg 门私有字段，无法用 struct update 语法
 pub fn build_sorted_indexes(
     region_id: u16,
     journal: &crate::bitcask::journal::Journal,

@@ -127,6 +127,8 @@ impl VerificationReport {
 /// # 返回
 /// `VerificationReport`。即便验证过程出错也会返回 `status = Failed`，
 /// 错误详情记入 `errors`，方便前端展示。
+/// 复杂度来自多项校验的串行步骤（行数/抽样/校验和）。
+#[allow(clippy::cognitive_complexity)]
 pub async fn verify_migration(
     db: &PksDb,
     session: &PksSessionContext,
@@ -511,8 +513,8 @@ async fn check_null_loss(
         .filter_map(|r| r.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()))
         .flatten()
         .filter(|name| {
-            name != &"id"
-                && name != &"_id"
+            name != "id"
+                && name != "_id"
                 && !name.starts_with("_pks_")
                 && Some(name.as_str()) != pk_field.as_deref()
         })
@@ -769,11 +771,10 @@ fn normalize_row(row: &serde_json::Value) -> String {
     obj.retain(|k, _| k != "id" && k != "_id" && !k.starts_with("_pks_"));
     // 数值规范化：100.0 和 100 视为相等（转字符串后统一）
     for (_, v) in obj.iter_mut() {
-        if let Some(f) = v.as_f64() {
-            if f.fract() == 0.0 && f.abs() < i64::MAX as f64 {
+        if let Some(f) = v.as_f64()
+            && f.fract() == 0.0 && f.abs() < i64::MAX as f64 {
                 *v = serde_json::json!(f as i64);
             }
-        }
     }
     // BTreeMap 自动按键排序
     let sorted: std::collections::BTreeMap<&String, &serde_json::Value> = obj.iter().collect();

@@ -70,6 +70,8 @@ pub struct MemoryArbiter {
     total: AtomicU64,
     used: AtomicU64,
     over_budget_events: AtomicU64,
+    /// 池槽位 (id, name, drop 时残留)；类型即契约，加别名遮蔽语义。
+    #[allow(clippy::type_complexity)]
     pools: Mutex<Vec<Option<(usize, &'static str, u64)>>>, // (id, name, drop 时残留)
     next_id: AtomicU64,
 }
@@ -90,6 +92,7 @@ impl MemoryArbiter {
     }
 
     /// 测试/内部口：不设预算也建（记账仍工作，总量视为 u64::MAX）。
+    #[allow(dead_code)] // 测试专用构造口
     fn unbounded() -> Self {
         Self {
             total: AtomicU64::new(u64::MAX),
@@ -117,11 +120,10 @@ impl MemoryArbiter {
     }
 
     fn unregister(&self, id: usize, _residual: u64) {
-        if let Ok(mut pools) = self.pools.lock() {
-            if let Some(slot) = pools.get_mut(id) {
+        if let Ok(mut pools) = self.pools.lock()
+            && let Some(slot) = pools.get_mut(id) {
                 *slot = None;
             }
-        }
     }
 
     /// 当前总用量（字节）。

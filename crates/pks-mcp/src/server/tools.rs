@@ -146,7 +146,7 @@ impl super::McpServer {
                             self.call_list_tables()
                         } else {
                             self.call_get_stats()
-                        }
+                        };
                     }
                     "create_table" => {
                         // 参数适配：DSQP 协议面用 table 字段（与 select/insert 一致），
@@ -240,8 +240,11 @@ impl super::McpServer {
             Ok(r) => r,
             Err(e) => {
                 let table = req.table.as_str();
-                let envelope =
-                    crate::protocol::DsqpResponse::from_error(&req.operation.to_string(), table, &e);
+                let envelope = crate::protocol::DsqpResponse::from_error(
+                    &req.operation.to_string(),
+                    table,
+                    &e,
+                );
                 return serde_json::to_string_pretty(&envelope).map_err(|e| e.to_string());
             }
         };
@@ -253,6 +256,8 @@ impl super::McpServer {
     // ────────────────────────────────────────────────────────────────────
 
     /// 根据 operation（9 选 1）构建 DsqpRequest，自动路由到内部操作
+    /// 复杂度来自 9 种 operation 的逐分支请求构建。
+    #[allow(clippy::cognitive_complexity)]
     fn build_request_v2(&self, args: &Value, op: &str) -> Result<DsqpRequest, String> {
         let operation = route_operation(op, args)?;
 
@@ -271,12 +276,9 @@ impl super::McpServer {
             if let Some(obj) = admin_data.as_object_mut() {
                 obj.remove("meta");
             }
-            let meta = args
-                .get("meta")
-                .and_then(|m| {
-                    serde_json::from_value::<crate::protocol::request::RequestMeta>(m.clone())
-                        .ok()
-                });
+            let meta = args.get("meta").and_then(|m| {
+                serde_json::from_value::<crate::protocol::request::RequestMeta>(m.clone()).ok()
+            });
             return Ok(DsqpRequest {
                 operation: DsqpOperation::Admin,
                 action: Some(action.to_string()),
@@ -360,16 +362,14 @@ impl super::McpServer {
                     .collect()
             })
             .unwrap_or_default();
-        let main_object_refs: std::collections::HashSet<&str> = main_object_fields
-            .iter()
-            .map(|s| s.as_str())
-            .collect();
+        let main_object_refs: std::collections::HashSet<&str> =
+            main_object_fields.iter().map(|s| s.as_str()).collect();
         // D7（续）：select 裸字段的歧义推断——材料（main_field_names/
         // relation_field_tables）已在上方构建，此处改写数组：
         // 裸字段 + 主表无此列 + 关联表有 → 展开为**每个命中表**的限定名
         //（spec §3.3 多表同名"全部返回并用点号区分"）
-        let select_arr: Option<Vec<Value>> = args.get("select").and_then(|v| v.as_array()).map(
-            |arr| {
+        let select_arr: Option<Vec<Value>> =
+            args.get("select").and_then(|v| v.as_array()).map(|arr| {
                 let mut out: Vec<Value> = Vec::with_capacity(arr.len());
                 for item in arr.iter().take(MAX_SELECT_FIELDS) {
                     match item.as_str() {
@@ -390,8 +390,7 @@ impl super::McpServer {
                     }
                 }
                 out
-            },
-        );
+            });
         let fields: HashMap<String, Vec<String>> = select_arr
             .map(|arr| {
                 parse_select(
@@ -462,17 +461,26 @@ impl super::McpServer {
             // object/predicates/max_depth 顶层字段映射到 DsqpRequest 同名
             // 字段。与上方 src/dst/node 同理——不提取则执行器读不到，
             // spec 形态的 kg_add 必报 "subject must not be empty"。
-            req.subject = args.get("subject").and_then(|v| v.as_str()).map(String::from);
+            req.subject = args
+                .get("subject")
+                .and_then(|v| v.as_str())
+                .map(String::from);
             req.predicate = args
                 .get("predicate")
                 .and_then(|v| v.as_str())
                 .map(String::from);
-            req.object = args.get("object").and_then(|v| v.as_str()).map(String::from);
+            req.object = args
+                .get("object")
+                .and_then(|v| v.as_str())
+                .map(String::from);
             req.predicates = args
                 .get("predicates")
                 .and_then(|v| v.as_str())
                 .map(String::from);
-            req.max_depth = args.get("max_depth").and_then(|v| v.as_u64()).map(|d| d as usize);
+            req.max_depth = args
+                .get("max_depth")
+                .and_then(|v| v.as_u64())
+                .map(|d| d as usize);
         }
 
         // 其余 actuate target 落内部执行器形态。action_type 从 action 映射：
@@ -502,10 +510,8 @@ impl super::McpServer {
         // 合成为 {"content": "<key>: <value>"}——键值都保留，recall(BM25) 可命中。
         if op == "memory"
             && args.get("action").and_then(|v| v.as_str()) == Some("remember")
-            && let (Some(k), Some(v)) = (
-                args.get("key").and_then(|v| v.as_str()),
-                args.get("value"),
-            )
+            && let (Some(k), Some(v)) =
+                (args.get("key").and_then(|v| v.as_str()), args.get("value"))
             && req.data.get("content").is_none()
         {
             req.data = json!({
@@ -842,9 +848,8 @@ impl super::McpServer {
         // 被判缺戳；直调 db.execute 的测试无法暴露此层）。serde 直映 RequestMeta，
         // 字段超集/格式错按 None 处理由闸门 L1 兜底。
         if let Some(m) = args.get("meta")
-            && let Ok(meta) = serde_json::from_value::<crate::protocol::request::RequestMeta>(
-                m.clone(),
-            )
+            && let Ok(meta) =
+                serde_json::from_value::<crate::protocol::request::RequestMeta>(m.clone())
         {
             req.meta = Some(meta);
         }

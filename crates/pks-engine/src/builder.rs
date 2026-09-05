@@ -61,7 +61,7 @@ pub struct PksDbBuilder {
     #[cfg(feature = "distributed")]
     cdc_enabled: bool,
     /// Phase 4: CXL 内存池（None = 未启用 CXL）
-    #[cfg(feature = "distributed")]
+    #[cfg(all(feature = "distributed", feature = "experimental-cxl"))]
     cxl_pool: Option<Arc<crate::distributed::cxl_memory::CxlMemoryPool>>,
     /// Phase 1b: 计算节点行缓存容量（0 = 禁用，默认 10000）
     #[cfg(feature = "distributed")]
@@ -133,7 +133,7 @@ impl PksDbBuilder {
             auto_scale_enabled: false,
             #[cfg(feature = "distributed")]
             cdc_enabled: false,
-            #[cfg(feature = "distributed")]
+            #[cfg(all(feature = "distributed", feature = "experimental-cxl"))]
             cxl_pool: None,
             #[cfg(feature = "distributed")]
             compute_cache_capacity: 10_000,
@@ -188,7 +188,7 @@ impl PksDbBuilder {
             auto_scale_enabled: false,
             #[cfg(feature = "distributed")]
             cdc_enabled: false,
-            #[cfg(feature = "distributed")]
+            #[cfg(all(feature = "distributed", feature = "experimental-cxl"))]
             cxl_pool: None,
             #[cfg(feature = "distributed")]
             compute_cache_capacity: 10_000,
@@ -452,6 +452,8 @@ impl PksDbBuilder {
     }
 
     /// 构建 PksDb。
+    /// 复杂度来自构建流程的串行装配步骤（配置加载 → 引擎回退 → 组件初始化）。
+    #[allow(clippy::cognitive_complexity)]
     pub fn build(mut self) -> PksResult<PksDb> {
         // A-82-6: 若用户未显式设置 registry，尝试从数据目录的 pks.toml 加载 PluginConfig。
         // 同时（G1）解析 `[cluster]` 段：启用则注入 ClusterConfig，进入分布式路径。
@@ -648,6 +650,8 @@ impl PksDbBuilder {
             self.path,
             audit_manager.clone(),
             self.shared_wal,
+            // cxl_pool：签名端 cfg=all(distributed, experimental-cxl)，调用端同门对齐
+            #[cfg(all(feature = "distributed", feature = "experimental-cxl"))]
             self.cxl_pool,
             self.cdc_manager,
             cluster_scaler,
@@ -989,6 +993,7 @@ impl PksDbBuilder {
     ///   ├─ hook → coordinator → state_machine.apply → 原始 storage
     ///   └─ rpc → 跨节点转发
     #[cfg(feature = "distributed")]
+    #[allow(clippy::type_complexity)] // 返回 (runtime, 包装 storage) 二元组即装配契约
     fn build_distributed_runtime(
         &mut self,
         cluster_config: crate::distributed::types::ClusterConfig,
@@ -1046,6 +1051,22 @@ impl PksDbBuilder {
 
         // 3. 从 runtime 获取 hook（含表级 AckLevel 配置）
         let hook = runtime.replication_hook();
+
+        // 对账钩子挂载（2026-09-05 审计 R3 接线）：多节点模式下 runtime 预装
+        // 的 ReconciliationHook 注册进 HookRegistry——after_batch 每 1024 批对
+        // 最近 64 条日志区间做链式摘要比对（PKS-RECON-V1），Follower 应答由
+        // transport.reconcile 提供；分叉只告警不阻断（对账是观测面）。
+        // 单节点/纯内存/显式禁用场景 runtime 侧为 None，天然跳过。
+        if !is_single && std::env::var("PKS_RECONCILE_DISABLE").map(|v| v != "1").unwrap_or(true)
+        {
+            if let (Some(reg), Some(recon_hook)) = (
+                hook_registry.as_ref().map(|r| Arc::clone(r)),
+                runtime.reconciliation_hook(),
+            ) {
+                reg.register(recon_hook);
+                tracing::info!("对账钩子已挂载（after_batch，每 1024 批探测一次）");
+            }
+        }
 
         // 5. 用 RemoteShardBackend 包装原始 storage（单节点跳过 2PC；多节点注入路由 + 2PC）
         let remote_backend = self.build_remote_backend(
@@ -1190,6 +1211,7 @@ impl PksDbBuilder {
     /// build_distributed_runtime 辅助：用 RemoteShardBackend 包装原始 storage。
     /// 单节点跳过 2PC；多节点构造 ShardRouter + TwoPhaseCoordinator 注入分片路由 + 跨分片 2PC。
     #[cfg(feature = "distributed")]
+    #[allow(clippy::too_many_arguments)] // 9 参是分布式装配的完整依赖面，合并 struct 收益低
     fn build_remote_backend(
         &self,
         cluster_config: crate::distributed::types::ClusterConfig,
@@ -1280,13 +1302,12 @@ impl PksDbBuilder {
         // （插件 trait 面不为此加方法，避免波及 bitcask 等其他引擎实现）。
         // 此后 build() 的后续注入（block_persistence / tiered GC / hooks）照常进行，
         // 与工厂产物无异。
-        if self.pax_lazy_open && self.engine == "pax" {
-            if let Some(path) = &self.path {
+        if self.pax_lazy_open && self.engine == "pax"
+            && let Some(path) = &self.path {
                 return Ok(Arc::new(
                     crate::storage::pax_backend::PaxBackend::open_path_lazy(path)?,
                 ));
             }
-        }
         match &self.path {
             Some(path) => self
                 .registry

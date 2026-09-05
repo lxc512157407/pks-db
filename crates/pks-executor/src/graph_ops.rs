@@ -116,6 +116,8 @@ impl DsqpExecutor {
     }
 
     /// 查询边（关系）
+    /// 复杂度来自多步图查询逻辑（参数解析 → 边过滤 → 结果组装），属查询热路径。
+    #[allow(clippy::cognitive_complexity)]
     pub fn execute_graph_query_edge(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         // 1. 解析参数
         let from = req
@@ -207,8 +209,8 @@ impl DsqpExecutor {
                     row.insert("node".into(), json!(label));
                     row.insert("degree".into(), json!(deg));
                     // return_data：回源 node_type 表按主键取本节点行
-                    if req.data.get("return_data").and_then(|v| v.as_bool()) == Some(true) {
-                        if let Ok(Some(stored)) =
+                    if req.data.get("return_data").and_then(|v| v.as_bool()) == Some(true)
+                        && let Ok(Some(stored)) =
                             node_id.parse::<i64>().map_err(|_| ()).and_then(|k| {
                                 self.storage.get(node_type, k).map_err(|_| ())
                             })
@@ -217,7 +219,6 @@ impl DsqpExecutor {
                                 row.insert(name.to_string(), val.to_json_value());
                             }
                         }
-                    }
                     data.push(row);
                 }
             }

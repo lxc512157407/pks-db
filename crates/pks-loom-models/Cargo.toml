@@ -1,0 +1,30 @@
+# pks-loom-models — loom 确定性仿真叶子 crate（plan41 W1-1，差距 1）
+#
+# 为什么独立叶子 crate（标准做法，同 crossbeam/parking_lot 的 loom 测试形态）：
+# 主仓所有 pks-* crate 经 pks-common 连到 tokio，而 RUSTFLAGS="--cfg loom" 是
+# 全局编译开关——tokio 作为依赖被编译时其 loom 适配层（src/loom/mod.rs 的
+# `all(test, loom)` 门控）不生效，cfg(not(loom)) 又排除了 AtomicWaker 实现体
+# （E0432 实测，tokio-1.53.1/src/macros/cfg.rs:111），依赖树内枚举必炸。
+# 本 crate 只依赖 loom（树里无 tokio），模型与库内模型同构，枚举模式可跑。
+#
+# 与库内模型的双轨关系：
+# - 库内（crates/pks-storage/src/wal/loom_model.rs 等，std 冒烟）：随常规测试跑，
+#   语义回归用；模型代码同构维护。
+# - 本 crate（真 loom 枚举）：RUSTFLAGS="--cfg loom" cargo test 枚举全交错，
+#   Nightly CI 档（.github/workflows/ci.yml loom-models job）。
+#
+# 跑法：
+#   枚举模式：RUSTFLAGS="--cfg loom" cargo test -p pks-loom-models
+#   （std 模式下 loom crate 透明转发到 std 原语，cargo test 直接跑=单遍冒烟）
+[package]
+name = "pks-loom-models"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Loom deterministic simulation models for PKS-DB concurrent structures"
+
+[dependencies]
+# std 模式下 loom 内部转发 std::sync；cfg(loom) 时才是模拟原语——单依赖双模式
+loom = "0.5"
+
+# 不加 [workspace] 空表：本 crate 由根 workspace members 显式收编。

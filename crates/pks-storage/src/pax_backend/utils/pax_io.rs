@@ -164,6 +164,9 @@ fn typed_fixed_raw(data: &crate::columnar_store::types::TypedColumn) -> Option<(
 ///   与 v4-fixed 裸路径"null 行原宽占位"同语义）；
 /// - bit_width == 0 是合法态（全同值列），packed 为空；
 /// - 位宽 >56 不适用（u64 车道装不下），回落 v4-fixed。
+///
+/// FOR+bitpack 探测内核：宽度探测 + 差值编码 + null 位图装配的穷举分支。
+#[allow(clippy::cognitive_complexity)]
 fn try_forbp_raw(
     data: &crate::columnar_store::types::TypedColumn,
 ) -> Option<(u8, u8, u128, u8, Vec<u8>)> {
@@ -186,8 +189,8 @@ fn try_forbp_raw(
         TypedColumn::I32(v) => (
             PHYS_I32,
             4,
-            v.iter().map(|&x| x as i32 as i128).collect(),
-            v.iter().map(|&x| x as i32 as i128 as u128).collect(),
+            v.iter().map(|&x| x as i128).collect(),
+            v.iter().map(|&x| x as i128 as u128).collect(),
         ),
         TypedColumn::U64(v) => (
             PHYS_U64,
@@ -204,8 +207,8 @@ fn try_forbp_raw(
         TypedColumn::Date(v) => (
             PHYS_DATE,
             4,
-            v.iter().map(|&x| x as i32 as i128).collect(),
-            v.iter().map(|&x| x as i32 as i128 as u128).collect(),
+            v.iter().map(|&x| x as i128).collect(),
+            v.iter().map(|&x| x as i128 as u128).collect(),
         ),
         TypedColumn::Time(v) => (
             PHYS_TIME,
@@ -222,7 +225,7 @@ fn try_forbp_raw(
         TypedColumn::Decimal128(v, _) => (
             PHYS_DEC128,
             16,
-            v.iter().map(|&x| x as i128).collect(),
+            v.iter().copied().collect(),
             v.iter().map(|&x| x as u128).collect(),
         ),
         // Bool/F64/变长：不参与（Bool 已 1B 无利可图；F64 位模式无 FOR 语义）
@@ -266,7 +269,7 @@ fn try_forbp_raw(
     }
 
     let total_bits = bit_width as usize * vals.len();
-    let mut packed = vec![0u8; (total_bits + 7) / 8];
+    let mut packed = vec![0u8; total_bits.div_ceil(8)];
     if bit_width > 0 {
         // 紧凑位打包：第 i 值占 bit [i*bw, (i+1)*bw)。u128 差值最高 56bit，
         // 逐值移位写入（写路径 O(n)，物化窗口可接受；读侧才是热路径，SIMD 展开）。
@@ -381,7 +384,7 @@ fn try_dict_raw(
 fn try_build_v4_frame(col: &ColumnBlock) -> Option<Vec<u8>> {
     let n = col.data.len();
     // validity 位图：bit=1 表示 null（与老格式 null_bitmap true=null 同义）
-    let mut bitmap = vec![0u8; (n + 7) / 8];
+    let mut bitmap = vec![0u8; n.div_ceil(8)];
     for i in 0..n {
         if col.null_bitmap.get(i).copied().unwrap_or(false) {
             bitmap[i / 8] |= 1 << (i % 8);

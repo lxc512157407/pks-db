@@ -69,6 +69,8 @@ pub mod semi_join_build_side;
 #[cfg(feature = "sql-compat")]
 pub mod router;
 #[cfg(feature = "sql-compat")]
+pub mod router_projection;
+#[cfg(feature = "sql-compat")]
 pub mod router_utils;
 pub mod txn_session_registry;
 pub mod verification;

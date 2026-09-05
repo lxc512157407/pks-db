@@ -105,6 +105,25 @@ impl super::PksEngine {
         }
     }
 
+    /// 应用 [bitcask].batch_buffer_kb 配置基线到所有 region（2026-09-05 接线）。
+    /// kb=0 视为未配置跳过（round26 边界口径）；CAMAL 调参器激活后其调参
+    /// 结果继续拥有运行时覆盖权（sync_camal_writer_params），配置值 = 启动
+    /// 基线（对齐 max_entries"管理员覆盖 > 调参基线"的反向：调参优先）。
+    pub fn set_batch_buffer_kb(&self, kb: u64) {
+        if kb == 0 {
+            return;
+        }
+        let batch_bytes = (kb as usize).saturating_mul(1024);
+        let batch_count = (batch_bytes / 256).clamp(64, 8192);
+        for meta in self.regions.metas() {
+            if let Some(journal) = self.regions.get_journal(meta.id) {
+                let mut writer = journal.writer.lock();
+                writer.batch_max_bytes = batch_bytes;
+                writer.batch_max_count = batch_count;
+            }
+        }
+    }
+
     /// 读取当前 Journal 刷盘间隔（毫秒），取 active region 的值
     pub fn flush_interval_ms(&self) -> u64 {
         for meta in self.regions.metas() {

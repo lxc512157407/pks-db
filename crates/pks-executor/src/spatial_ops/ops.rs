@@ -302,6 +302,8 @@ pub fn execute_spatial_persist(
 // ── 辅助函数 ──────────────────────────────────────────────
 
 /// 从列存表提取 Point/Rect 列数据
+/// 返回三元组 (points, rects, row_ids) 即空间索引的装配契约。
+#[allow(clippy::type_complexity)]
 fn extract_spatial_column(
     executor: &crate::executor::DsqpExecutor,
     table: &str,

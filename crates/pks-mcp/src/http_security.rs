@@ -123,16 +123,16 @@ pub fn check_auth<B>(req: &Request<B>, api_key: &Option<String>) -> bool {
 /// 返回 `(principal, auth_source)`；auth_source 供 /api/auth/me 与
 /// 访问记录标注。信任边界：调用方已过入口门（check_auth 或
 /// [`auth_pass_with_user_keys`]）——本函数只解析身份，不做拒绝。
-pub fn resolve_principal<B>(
-    req: &Request<B>,
-) -> (Option<crate::auth::Principal>, &'static str) {
+pub fn resolve_principal<B>(req: &Request<B>) -> (Option<crate::auth::Principal>, &'static str) {
     // 1. 会话头（优先级最高——登录态明确；无效/过期会话回退 Bearer 链）
-    if let Some(sid) = req.headers().get("x-pks-session").and_then(|v| v.to_str().ok()) {
-        if let Some(store) = crate::mcp::admin::sessions::try_global_sessions()
-            && let Some(p) = session_principal(&store, sid)
-        {
-            return (Some(p), "session");
-        }
+    if let Some(sid) = req
+        .headers()
+        .get("x-pks-session")
+        .and_then(|v| v.to_str().ok())
+        && let Some(store) = crate::mcp::admin::sessions::try_global_sessions()
+        && let Some(p) = session_principal(&store, sid)
+    {
+        return (Some(p), "session");
     }
     // 2/3/4. Bearer 链：per-user Key → JWT/OAuth（plan24 P0b，插件式，
     //     见 authenticate_oauth 文档）→ 全局 Key ≡ super_admin。
@@ -210,14 +210,21 @@ pub fn auth_pass_with_user_keys<B>(req: &Request<B>, api_key: &Option<String>) -
     // 会话头（plan31 2.1 浏览器登录态）：dashboard 登录后只发 X-PKS-Session
     // 不发 Bearer——门不认 session 则登录态的 /dsqp、/sql 全 401（浏览器
     // 实测揭出）。session_principal 实时刷新 roles/enabled，禁用/吊销即时拒。
-    if let Some(sid) = req.headers().get("x-pks-session").and_then(|v| v.to_str().ok())
+    if let Some(sid) = req
+        .headers()
+        .get("x-pks-session")
+        .and_then(|v| v.to_str().ok())
         && let Some(store) = crate::mcp::admin::sessions::try_global_sessions()
         && session_principal(&store, sid).is_some()
     {
         return true;
     }
     bearer_value(req)
-        .map(|b| crate::auth::user_registry::global().verify_api_key(&b).is_some())
+        .map(|b| {
+            crate::auth::user_registry::global()
+                .verify_api_key(&b)
+                .is_some()
+        })
         .unwrap_or(false)
 }
 

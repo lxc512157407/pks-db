@@ -151,8 +151,8 @@ pub async fn read_excel(
     let mut fields = Vec::with_capacity(num_cols);
     let mut columns: Vec<Arc<dyn datafusion::arrow::array::Array>> = Vec::with_capacity(num_cols);
 
-    for col_idx in 0..num_cols {
-        let col_name = headers[col_idx].clone();
+    for (col_idx, col_header) in headers.iter().enumerate() {
+        let col_name = col_header.clone();
         let values: Vec<Option<Data>> = data_rows
             .iter()
             .map(|row| row.get(col_idx).cloned())

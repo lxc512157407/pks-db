@@ -77,17 +77,21 @@ where
 
     let collected = match req.into_body().collect().await {
         Ok(c) => c.to_bytes(),
-        Err(_) => return Ok(json_response(
-            StatusCode::BAD_REQUEST,
-            &err("Body read error"),
-        )),
+        Err(_) => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err("Body read error"),
+            ));
+        }
     };
     let body: serde_json::Value = match serde_json::from_slice(&collected) {
         Ok(v) => v,
-        Err(e) => return Ok(json_response(
-            StatusCode::BAD_REQUEST,
-            &err(&format!("Invalid JSON: {e}")),
-        )),
+        Err(e) => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &err(&format!("Invalid JSON: {e}")),
+            ));
+        }
     };
 
     // 当前生效值起步，允许部分字段提交
@@ -107,10 +111,12 @@ where
     if let Some(v) = body.get("max_requests") {
         match v.as_u64() {
             Some(m) if m <= u32::MAX as u64 => max_req = m as u32,
-            _ => return Ok(json_response(
-                StatusCode::BAD_REQUEST,
-                &err("max_requests must be an integer in [0, u32::MAX]"),
-            )),
+            _ => {
+                return Ok(json_response(
+                    StatusCode::BAD_REQUEST,
+                    &err("max_requests must be an integer in [0, u32::MAX]"),
+                ));
+            }
         }
     }
 

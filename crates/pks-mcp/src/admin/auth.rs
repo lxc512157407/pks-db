@@ -16,9 +16,9 @@
 //! 头）；Principal 的 roles/enabled 每请求经 session_principal() 实时刷新
 //! （禁用/改角色即时生效——见 http_security）。
 
+use http_body_util::Full;
 use hyper::body::Bytes;
 use hyper::{Response, StatusCode};
-use http_body_util::Full;
 
 use crate::auth::principal_context;
 use crate::auth::session::SessionStore;
@@ -30,10 +30,7 @@ type BoxRes = Result<Response<Full<Bytes>>, hyper::Error>;
 
 /// 未知用户/坏密码的统一响应（不泄漏用户存在性）。
 fn invalid_credentials() -> Response<Full<Bytes>> {
-    json_response(
-        StatusCode::UNAUTHORIZED,
-        &err("invalid credentials"),
-    )
+    json_response(StatusCode::UNAUTHORIZED, &err("invalid credentials"))
 }
 
 /// POST /api/auth/login {user_id, password}
@@ -85,7 +82,10 @@ pub fn logout(store: &SessionStore, session_id: Option<&str>) -> BoxRes {
     if let Some(sid) = session_id {
         store.invalidate(sid);
     }
-    Ok(json_response(StatusCode::OK, &ok(serde_json::json!({ "logged_out": true }))))
+    Ok(json_response(
+        StatusCode::OK,
+        &ok(serde_json::json!({ "logged_out": true })),
+    ))
 }
 
 /// GET /api/auth/me
@@ -137,7 +137,8 @@ mod tests {
     #[test]
     fn login_roundtrip() {
         let db = crate::engine::PksDb::open_memory().expect("db");
-        user_registry::ensure_user_tables(db.storage().as_ref(), &db.entity_graph()).expect("ensure");
+        user_registry::ensure_user_tables(db.storage().as_ref(), &db.entity_graph())
+            .expect("ensure");
         user_registry::write_user_row(
             db.storage().as_ref(),
             &user_registry::UserEntry {
@@ -150,7 +151,13 @@ mod tests {
             },
         )
         .expect("write");
-        user_registry::create_password_credential(db.storage().as_ref(), "alice", "pw-secret-123", 0).expect("cred");
+        user_registry::create_password_credential(
+            db.storage().as_ref(),
+            "alice",
+            "pw-secret-123",
+            0,
+        )
+        .expect("cred");
 
         let reg = user_registry::global();
         reg.attach_storage(db.storage());
@@ -186,10 +193,13 @@ mod tests {
         let res = me("test").expect("resp");
         assert_eq!(res.status(), StatusCode::OK);
 
-        let _g = crate::auth::scope_principal(Some(crate::auth::Principal::super_admin("root")), async {
-            let res = me("test").expect("resp");
-            assert_eq!(res.status(), StatusCode::OK);
-            async {}.await
-        });
+        let _g = crate::auth::scope_principal(
+            Some(crate::auth::Principal::super_admin("root")),
+            async {
+                let res = me("test").expect("resp");
+                assert_eq!(res.status(), StatusCode::OK);
+                async {}.await
+            },
+        );
     }
 }

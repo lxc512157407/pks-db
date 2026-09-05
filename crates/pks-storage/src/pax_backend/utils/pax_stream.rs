@@ -301,6 +301,9 @@ impl PaxStreamTableWriter {
 /// 读取 .pax.idx：返回逐块 `(offset, row_count, key_min, key_max)`。
 /// v2 文件另含统计节，调用方用 [`read_pax_idx_stats`] 获取聚合统计。
 /// 文件不存在返回 None（惰性扫描方自行顺序解析）。
+/// 返回类型是 .pax.idx 的公开磁盘布局（offset, row_count, key_min, key_max），
+/// 引入别名会遮蔽四元组语义，维持原类型并豁免 type_complexity。
+#[allow(clippy::type_complexity)]
 pub fn read_pax_idx(path: &Path) -> io::Result<Option<Vec<(u64, u32, i64, i64)>>> {
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
@@ -341,7 +344,7 @@ pub fn read_pax_idx(path: &Path) -> io::Result<Option<Vec<(u64, u32, i64, i64)>>
 }
 
 /// idx v2 聚合统计（每列一份，按实体字段位索引）
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IdxColumnStats {
     /// 全表 null 数（含全 null 列贡献）
     pub null_count: u64,
@@ -359,6 +362,8 @@ pub struct IdxColumnStats {
 /// mode=1（全量）: count × num_columns × `[has u8][null u64][distinct u64]`
 ///                 + has=1 时 `[tail_len u32][cv min][cv max]`
 /// mode=2（精简）: count × num_columns × `[has u8][null u64][distinct u64]`
+/// 统计节逐块解析：嵌套循环按块×列聚合，复杂度来自分支数（截断/占位/模式）。
+#[allow(clippy::cognitive_complexity, clippy::type_complexity)]
 pub fn read_pax_idx_stats(
     path: &Path,
     num_blocks: usize,
@@ -401,7 +406,7 @@ pub fn read_pax_idx_stats(
     let mut out = vec![IdxColumnStats::default(); num_columns];
     let mut pos = base_end + 12;
     for _b in 0..count {
-        for col in 0..num_columns {
+        for stats in out.iter_mut() {
             if pos >= bytes.len() {
                 return Ok(None); // 截断
             }
@@ -419,9 +424,9 @@ pub fn read_pax_idx_stats(
             let null = u64::from_le_bytes(bytes[pos..pos + 8].try_into().unwrap());
             let distinct = u64::from_le_bytes(bytes[pos + 8..pos + 16].try_into().unwrap());
             pos += 16;
-            out[col].null_count += null;
-            out[col].distinct_sum += distinct;
-            out[col].blocks_with_stats += 1;
+            stats.null_count += null;
+            stats.distinct_sum += distinct;
+            stats.blocks_with_stats += 1;
             if mode == 1 {
                 if pos + 4 > bytes.len() {
                     return Ok(None);

@@ -29,6 +29,8 @@
 //! - `SLT_MAX_FILE_MB` 单文件大小上限（默认 64）
 //! - `SLT_MAX_ENTRIES_PER_FILE` 台账每文件明细上限（默认 50，超出只计数）
 //! - `SLT_STRICT`      =1 时 mismatch/exec_error 视为测试失败（默认只出账）
+//! - `SLT_GATE_MISMATCH` =1 时仅阻断 mismatch>0（正确性回归），exec_err 记录不阻断（DF 能力差距）
+//! - `SLT_GATE_PASS_RATE` 门禁 pass_rate 下限（浮点，如 "98.0"），低于则阻断（能力回归）
 //! - `SLT_LEDGER_DIR`  台账输出目录（默认 `target/slt-ledger`）
 //!
 //! 跑法（sql-full feature 门控，与骨架 runner 同款）：
@@ -1358,6 +1360,23 @@ async fn slt_corpus_sweep() {
             (g.queries_mismatch, g.queries_exec_err),
             (0, 0),
             "[slt-corpus] SLT_STRICT=1：存在 mismatch/exec_error，见台账"
+        );
+    }
+    // 独立门禁：正确性回归（mismatch）与能力回归（pass_rate 下限）分开阻断。
+    // exec_err 属 DF 能力差距（挂台账清偿），不进阻断面（plan41 差距 3）。
+    if env_or("SLT_GATE_MISMATCH", "0") == "1" {
+        assert_eq!(
+            g.queries_mismatch, 0,
+            "[slt-corpus] SLT_GATE_MISMATCH=1：存在 result_mismatch（正确性回归），见台账"
+        );
+    }
+    if let Some(min_rate) = std::env::var("SLT_GATE_PASS_RATE")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+    {
+        assert!(
+            pass_rate >= min_rate,
+            "[slt-corpus] SLT_GATE_PASS_RATE={min_rate}：实际 pass_rate {pass_rate:.2} 低于门禁（能力回归），见台账"
         );
     }
 }
