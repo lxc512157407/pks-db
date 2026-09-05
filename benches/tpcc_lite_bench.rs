@@ -70,35 +70,107 @@ fn exec(db: &PksDb, req: DsqpRequest) -> Vec<std::collections::HashMap<String, s
     })
 }
 
-/// 事务包装：Begin → ops → Commit（失败/超时则 Rollback，保证原子性）
-/// 混用 bench 客户端与 DSQP 原生操作，begin/commit/rollback 都走同一 exec 通道。
-fn txn_begin(db: &PksDb) {
-    let _ = exec(
+/// 带事务上下文的请求封装（per-thread 事务隔离：每线程独立 txn_id）
+fn with_txn(mut req: DsqpRequest, txn: &str) -> DsqpRequest {
+    req.via.insert("transaction_id".into(), txn.to_string());
+    req
+}
+
+/// 事务包装：Begin → ops → Commit/Rollback（每线程独立 transaction_id，保证原子性）
+/// BEGIN 捕获服务端签发的 transaction_id，后续所有操作通过 via 携带，COMMIT/ROLLBACK 消费。
+/// 与 txn_rollback_pk_phantom_repro.rs 的 with_txn 模式一致。
+fn txn_begin(db: &PksDb) -> String {
+    let resp = exec(
         db,
         DsqpRequest {
             operation: DsqpOperation::Begin,
             ..Default::default()
         },
     );
+    // 从响应中提取 transaction_id（M7：服务端签发）
+    resp.first()
+        .and_then(|row| row.get("transaction_id"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .expect("Begin 响应应携带 transaction_id")
 }
 
-fn txn_commit(db: &PksDb) {
+fn txn_commit(db: &PksDb, txn: &str) {
     let _ = exec(
         db,
-        DsqpRequest {
-            operation: DsqpOperation::Commit,
-            ..Default::default()
-        },
+        with_txn(
+            DsqpRequest {
+                operation: DsqpOperation::Commit,
+                ..Default::default()
+            },
+            txn,
+        ),
     );
 }
 
-fn txn_rollback(db: &PksDb) {
+fn txn_rollback(db: &PksDb, txn: &str) {
     let _ = exec(
         db,
-        DsqpRequest {
-            operation: DsqpOperation::Rollback,
-            ..Default::default()
-        },
+        with_txn(
+            DsqpRequest {
+                operation: DsqpOperation::Rollback,
+                ..Default::default()
+            },
+            txn,
+        ),
+    );
+}
+
+/// 带事务上下文的 Select
+fn sel_i64_txn(db: &PksDb, txn: &str, table: &str, key_field: &str, key: i64, val_field: &str) -> i64 {
+    let rows = exec(
+        db,
+        with_txn(
+            DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: table.into(),
+                filters: [(key_field.into(), json!(key))].into(),
+                ..Default::default()
+            },
+            txn,
+        ),
+    );
+    rows.first()
+        .and_then(|r| r.get(val_field))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(-1)
+}
+
+/// 带事务上下文的 Update
+fn upd_field_txn(db: &PksDb, txn: &str, table: &str, key_field: &str, key: i64, val_field: &str, new_val: i64) {
+    let _ = exec(
+        db,
+        with_txn(
+            DsqpRequest {
+                operation: DsqpOperation::Update,
+                table: table.into(),
+                filters: [(key_field.into(), json!(key))].into(),
+                data: json!({ val_field: new_val }),
+                ..Default::default()
+            },
+            txn,
+        ),
+    );
+}
+
+/// 带事务上下文的 Insert
+fn insert_txn(db: &PksDb, txn: &str, table: &str, data: serde_json::Value) {
+    let _ = exec(
+        db,
+        with_txn(
+            DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: table.into(),
+                data,
+                ..Default::default()
+            },
+            txn,
+        ),
     );
 }
 
@@ -209,23 +281,15 @@ fn txn_new_order(db: &PksDb, ledger: &Ledger, rng: &mut impl Rng) {
     let qty = rng.gen_range(1..=5i64);
     let c = rng.gen_range(1..=CUSTOMERS_PER_D * DISTRICTS_PER_W);
 
-    txn_begin(db);
+    let txn = txn_begin(db);
     // 扣库存（read-modify-write，事务内防丢失更新）
-    let cur = sel_i64(db, "stock", "s_i_id", item, "s_quantity");
+    let cur = sel_i64_txn(db, &txn, "stock", "s_i_id", item, "s_quantity");
     if cur >= 0 {
-        upd_field(db, "stock", "s_i_id", item, "s_quantity", cur - qty);
+        upd_field_txn(db, &txn, "stock", "s_i_id", item, "s_quantity", cur - qty);
     }
     // 建订单
-    let _ = exec(
-        db,
-        DsqpRequest {
-            operation: DsqpOperation::Insert,
-            table: "orders".into(),
-            data: json!([{ "o_id": c * 1000 + item, "c_id": c, "w_id": w, "delivered": 0 }]),
-            ..Default::default()
-        },
-    );
-    txn_commit(db);
+    insert_txn(db, &txn, "orders", json!([{ "o_id": c * 1000 + item, "c_id": c, "w_id": w, "delivered": 0 }]));
+    txn_commit(db, &txn);
     ledger.neworder_qty_total.fetch_add(qty as u64, Ordering::Relaxed);
     ledger.record("NewOrder");
 }
@@ -235,17 +299,17 @@ fn txn_payment(db: &PksDb, ledger: &Ledger, rng: &mut impl Rng) {
     let c = rng.gen_range(1..=CUSTOMERS_PER_D * DISTRICTS_PER_W);
     let v = rng.gen_range(1..=50i64);
 
-    txn_begin(db);
+    let txn = txn_begin(db);
     // 客户扣款 + 仓库进账（金额转移：L1，事务内原子）
-    let bal = sel_i64(db, "customer", "c_id", c, "c_balance");
+    let bal = sel_i64_txn(db, &txn, "customer", "c_id", c, "c_balance");
     if bal >= 0 {
-        upd_field(db, "customer", "c_id", c, "c_balance", bal - v);
+        upd_field_txn(db, &txn, "customer", "c_id", c, "c_balance", bal - v);
     }
-    let ytd = sel_i64(db, "warehouse", "w_id", w, "w_ytd");
+    let ytd = sel_i64_txn(db, &txn, "warehouse", "w_id", w, "w_ytd");
     if ytd >= 0 {
-        upd_field(db, "warehouse", "w_id", w, "w_ytd", ytd + v);
+        upd_field_txn(db, &txn, "warehouse", "w_id", w, "w_ytd", ytd + v);
     }
-    txn_commit(db);
+    txn_commit(db, &txn);
     ledger.payment_total.fetch_add(v as u64, Ordering::Relaxed);
     ledger.record("Payment");
 }
@@ -266,9 +330,9 @@ fn txn_order_status(db: &PksDb, ledger: &Ledger, rng: &mut impl Rng) {
 
 fn txn_delivery(db: &PksDb, ledger: &Ledger, rng: &mut impl Rng) {
     let c = rng.gen_range(1..=CUSTOMERS_PER_D * DISTRICTS_PER_W);
-    txn_begin(db);
-    upd_field(db, "orders", "o_id", c * 1000, "delivered", 1);
-    txn_commit(db);
+    let txn = txn_begin(db);
+    upd_field_txn(db, &txn, "orders", "o_id", c * 1000, "delivered", 1);
+    txn_commit(db, &txn);
     ledger.record("Delivery");
 }
 

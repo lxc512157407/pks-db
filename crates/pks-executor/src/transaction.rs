@@ -169,7 +169,17 @@ impl DsqpExecutor {
         self.check_txn_ttl(txn_id)?;
 
         // OCC 工作集：ROLLBACK 直接清空缓冲（存储零改动，未提交数据从未进存储）。
-        self.discard_workspace(txn_id);
+        // 用 take_workspace 取出（而非 discard 丢弃）：事务内 SELECT 会把工作集
+        // 视图（含未提交行）写入结果缓存，ROLLBACK 后若不清缓存，后续点查会
+        // 命中过期条目返回已回滚的幻影行——须对涉及表 invalidate_table，与
+        // COMMIT 路径（刷盘后 invalidate_table + bump_generation）对称。
+        if let Some(ws) = self.take_workspace(txn_id) {
+            for table in ws.tables.keys() {
+                self.cache_manager
+                    .invalidate_table(&self.cache_table_key(table));
+                self.bump_generation(table);
+            }
+        }
 
         tracing::info!(
             txn_id = %txn_id,
