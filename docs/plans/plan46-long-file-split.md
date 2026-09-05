@@ -314,3 +314,11 @@ crate::principal / crate::rbac / crate::RoleRegistry（首次误写 crate::auth:
 bump_epoch/GLOBAL_EPOCH 经 super:: 导入。
 注：root check 当前红 5 错全部位于同事在飞的 builder.rs/engine_config.rs
 （11→12 参与类型不匹配，其重构中间态），与本次拆分无关。
+
+## 3.17 cypher_parser.rs → cypher_parser/ 目录（934 行 → 5 文件，✅ 全绿）
+
+mod.rs(模块文档) / parse.rs(parse_cypher 入口) / cursor.rs(CypherParser 递归下降核心) /
+fmt.rs(format_results) / tests.rs(19/19 绿)。本拆经验：①子模块下移一层后原
+super::pattern 须上提为 crate::storage::graph_store::pattern（super 语义随层变）；
+②原 use 清单不含 EdgePattern/EdgeDir/CompareOp（靠裸名解析兜着），拆分后裸名
+失效须补全；③cursor 边界带出下段 doc 注释 + tests 尾闭合花括号，逐轮收敛。
