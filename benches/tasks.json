@@ -77,7 +77,10 @@
         { "label": "proptest_hlc",             "command": "cargo test -p pks-distributed --features distributed --test hlc_proptest" },
         { "label": "proptest_rtree",           "command": "cargo test -p pks-spatial --test rtree_proptest" },
         { "label": "proptest_approx_codec",    "command": "cargo test -p pks-approx --test cache_codec_proptest" },
-        { "label": "proptest_hlc2",            "command": "cargo test -p pks-distributed --features distributed --test hlc_proptest" }
+        { "label": "proptest_hlc2",            "command": "cargo test -p pks-distributed --features distributed --test hlc_proptest" },
+        { "label": "occ_lost_update_repro",    "command": "cargo test --features sql-full --test occ_lost_update_repro -- --test-threads=1" },
+        { "label": "two_node_network",         "command": "cargo test -p pks-distributed --features distributed --test two_node_network_tests -- --test-threads=1" },
+        { "label": "rollback_pk_phantom_repro","command": "cargo test --features sql-full --test txn_rollback_pk_phantom_repro -- --test-threads=1" }
       ]
     },
     {
