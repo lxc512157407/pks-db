@@ -127,6 +127,16 @@
       "tasks": [
         { "label": "llm_sql_gen_poc", "command": "cargo bench --features manual-bench,llm-poc,sql-full --bench llm_sql_gen_poc -- --nocapture", "report": { "kind": "census", "artifact": "target/llm-sql-gen/execution_report.json" } }
       ]
+    },
+    {
+      "name": "llm_e2e_replay",
+      "_comment": "LLM-E2E 合并战役重放（plan47 B4，2026-09-05 接线）：协议层场景/边界（默认 feature）+ A1 万条 corpus + V2 TLP 分区不变量（后两者 sql-full；corpus 缺失时优雅跳过）。注意：唯一预期红 = 🔴 rollback 后点查幻影（188808ae 登记，a3_transaction_atomicity#5），修复前禁改 fixture 掩盖，修复后应转绿。",
+      "gate": { "min_minutes_left": 15, "time_skip_message": "llm_e2e_replay skipped, less than 15 min left" },
+      "tasks": [
+        { "label": "llm_e2e_merged", "command": "cargo test --test llm_e2e_merged_tests -- --test-threads=1 --ignored", "report": { "kind": "census" } },
+        { "label": "llm_e2e_a1", "command": "cargo test --test llm_e2e_a1_sql_replay --features sql-full -- --ignored --nocapture", "report": { "kind": "census" } },
+        { "label": "llm_e2e_v2_tlp", "command": "cargo test --test llm_e2e_v2_tlp_replay --features sql-full -- --ignored --nocapture", "report": { "kind": "census" } }
+      ]
     }
   ]
 }
