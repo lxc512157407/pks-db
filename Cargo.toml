@@ -510,6 +510,8 @@ quickcheck = "1.0"  # 传统的QuickCheck实现（补充proptest）
 static_assertions = "1.1"  # 编译时断言
 # sqllogictest 差分测试引擎（tests/sqllogictest_runner.rs + tests/slt/*.slt）
 sqllogictest = "0.29.1"
+# S7 SLT 搬运器 hash 折叠比对（与 crate 同实现 md-5 0.10，口型一致）
+md-5 = "0.10"
 # 性能分析辅助
 # criterion-cycles = "0.1"  # CPU周期精确测量 - 暂时注释，包不可用
 # v1.6 S4：Arrow 往返测试依赖（payload_formats feature 门控）

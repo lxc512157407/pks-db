@@ -95,25 +95,46 @@ common_aggregate_optimizer / remove_duplicate_groups`。
 
 ### W1：免解压统计目录（G1，纯我们层，确定性最高，2~3 天）
 
-**设计**（两个方案，主推 A）：
-- **A（主推）**：`.pax.idx` 扩展——每块每列追加 `null_count / distinct_count / min / max`
-  （物化时 zone map 已在手上，顺手聚合落盘；idx 格式版本位门控，旧数据集无此列则回退现状）。
-  查询期统计 = 开表一次顺序读 idx + O(块数) 求和，零解压零 IO。
-  体量核算：SF=10 lineitem ~5.9K 块 × 16 列 × ~24B ≈ 2.2MB idx，可接受；SF=1000 为 2.2GB 级
-  → 大 SF 门控（如块数 > 阈值仅存 null_count/distinct_count 或按需惰性）。
-- **B（兼容回退）**：老数据集不重物化时，开库后惰性逐帧 seek 读帧尾 zone map
-  （region 跳过原语已有），读一次缓存于表元数据。慢但零格式变更。
+> **状态（2026-09-04）：代码刀已落地入库（commit 2eef7c5b，随 plan43 批次），
+> 测试全绿；bench 验证门（22✓ + A/B + geomean）待 soak v8 让出窗口。**
 
-**接线**：`partition_statistics`（pks_scan_exec.rs:510）的 null 统计从 O(n) 位图求和
-切换到目录读取；`PKS_NULL_STATS` 开关翻转为**默认开**（保留环境变量逃生门）；
-Chunks 源（内存态）路径在 chunk 装载时缓存 null_count，防重复 O(n)。
+**设计（实施方案 = A 的细化，"v1 基表原样 + 尾部自描述统计节"）**：
+- idx v2 布局：`[PXI1][version=2][count u32]`（12B，同 v1）+ `count × 28B` 基表
+  （**逐字节不动**——fuzz 测试硬编码首条目 offset 在 [12..20]，零改动过测）+
+  统计节头 `[PXS1 magic][mode u8][pad 3B][num_columns u32]`；
+  - mode=1（全量，块数 ≤100K）：每块每列 `[has u8][null u64][distinct u64][tail_len u32][cv min][cv max]`
+    ——min/max 落盘备 plan43 E2 列级剪枝，当前读侧仅跳过；
+  - mode=2（精简，块数 >100K）：每块每列 `[has u8][null u64][distinct u64]`（定长 17B）。
+  - 全 null 列无 zone map（compute_zone_map 不产）→ has=0 诚实降级 Absent。
+- 写侧：`PaxStreamTableWriter::write_block` 把 `block.columns[].zone_map`（物化期
+  真值）逐块流式写**临时文件**（`.pax.idx.stats.tmp`，内存界=单块承诺不破），
+  finish() 时 append 回 idx + 清理。
+- 读侧：`LazyPaxSource::open` 调 `read_pax_idx_stats` 单遍聚合（只 null/distinct，
+  min/max 靠 tail_len O(1) 跳过），缓存每列汇总于 LazyPaxSource——不留逐块明细
+  （SF=300 明细 ~135MB 常驻不可接受）。
+- 接线：`LazyChunkStream::column_null_distinct_counts()`（idx 聚合 + delta 尾块
+  null 合并）+ `delta_free()`；`partition_statistics` Streaming 分支上报
+  null_count（delta_free→Exact 否则 Inexact）+ distinct_count（**恒 Inexact**，
+  跨块求和是上界）；`PKS_NULL_STATS` 判定翻转为 `!= Some("0")`（默认开，
+  =0 逃生门）。Chunks 源不动（plan43 E1a-1 NullMask 惰性计数已覆盖）。
+- 降级语义：v1 idx / 统计节损坏 / 块数列数交叉校验失败 → None → 统计 Absent，
+  扫描照常（不报错不谎报）。
 
-**收益口径**：Q2/Q19 每查询 15~25ms 规划税消除（实测依据 §12.8）；PR #24821 合并后
-join 键 IS NOT NULL 消除红利自动到账（自家 PR 吃自家统计）；distinct_count 落目录后
-为将来 NDV → JoinSelection（DF #22300 线）备好弹药。
+**落地锚点**：pax_stream.rs（PXI_VERSION=2 + write_block 统计节 + read_pax_idx_stats）、
+pax_lazy.rs（idx_stats 缓存 + idx_column_stats() 访问器）、pax_lazy_stream.rs
+（column_null_distinct_counts + delta_free）、pks_scan_exec.rs:560（默认翻转）、
+pax_io.rs（write_cv_to_vec pub(crate)）。
 
-**验收**：22✓ 行数对拍；Q2/Q19 回归 45.5/47.3 基线（§12.8 门控版实测口径）；
-geomean 不回退；SF=300 抽查 idx 体量与开表延迟。
+**测试（全绿）**：pax_stream_tests 7/7（含 v2 回环真值对拍 / v1 兼容 / 截断降级）、
+pax_format_fuzz 2/2（零改动）、pax_lazy_tests 差分 14/14、plan29 parity 7/7、
+tests/plan44_idx_stats_tests.rs 3/3（端到端：v2 上报 Exact/Inexact、delta 注入降级、
+v1 Absent）。
+
+**待办（bench 窗口，soak v8 在跑禁 bench）**：SF=10 数据集再物化（删
+benches/tpch_data/10 触发，产 v2 idx）→ 22✓ 行数对拍 → A/B 三轮中位
+（默认 vs PKS_NULL_STATS=0，验收 = 两者同速且 Q2/Q19 无回退）→ geomean 对
+42.49ms 基线不回退 → idx 体量抽查（预期 MB 级）。SF=300 抽查留待
+（再物化 87min 超会话界）。
 
 ### W2：Q7/Q9 OR join 形状——上游第三张牌（G2，最大税，探针先行）
 

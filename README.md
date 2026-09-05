@@ -129,11 +129,11 @@ cargo build --release --features crypto-gm
 | 特性 | 说明 |
 |---|---|
 | **五种部署形态** | 嵌入式 / C/S / 分布式 / AI 原生 / 云原生，一套内核 |
-| **DSQP 协议** | 声明式 JSON 查询协议：9 个操作驱动 60+ 底层引擎，零 SQL 注入风险 |
+| **DSQP 协议** | 声明式 JSON 查询协议：75 个操作驱动 60+ 底层引擎，零 SQL 注入风险 |
 | **PaxBackend 列存** | PAX 格式列存 + bitcask L0 热区行缓冲 |
 | **Multi-Raft 分布式** | per-shard 独立选举 + 自动分片分裂 + gRPC 全链路 |
 | **国密全栈** | SM2/SM3/SM4/SM9（crypto-gm feature 按需打包） |
-| **插件优先架构** | PksHook 10 挂载点，横切能力全部做成插件 |
+| **插件优先架构** | PksHook 13 挂载点（写路径 10 + 读路径 3），横切能力全部做成插件 |
 | **空间索引** | R*-Tree 动态插入/删除 + .pksr 持久化 + KNN/窗口/半径查询 |
 | **图查询** | Cypher 子集（MATCH/WHERE/变长路径）+ GraphRAG |
 | **向量检索** | HNSW + DiskANN + GPU 加速 + BM25 全文 |

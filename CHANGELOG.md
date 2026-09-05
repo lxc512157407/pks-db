@@ -55,6 +55,7 @@
 - **优化器计划 diff 基线库**：8 查询基线 + 快照 + PLAN_REBASELINE 重基线机制
 - **有状态 fuzz 形态化**：bitcask_opseq_fuzz（字节驱动交错 + 镜像状态机，cov 1715 零违例）、pax_opseq_fuzz（双写路径 × BLOCK_SIZE 旋转 + P1-P6 守恒律，708runs / cov 1670 零违例）；fuzz target 全仓 27 个
 - **蜕变测试万条冲刺**：9,613 条 / 96.1% 执行成功 / 真脆性 0；LLM 生成变体接入执行闭环（95/99）
+- **SLT 黄金语料搬运（S7，四轮 2026-09-04~05）**：harness `tests/slt_corpus_runner.rs`（容错逐记录+分类台账）+ 1.1GB SQLite 语料；全套件 96.3%→**98.3%**（mismatch 清零）→ 大 sweep 161 万条 94.4%→**99.2%**。台账 mismatch 驱动 **10 项引擎正确性修复**：①DSQP 转译同字段多条件覆盖 ②approx 缓存 semantic_lookup 顶替精确查询 ③FilterOp AllOf 变体（静默丢条件）④开区间误闭 Between ⑤表达式投影路由（算术/CASE 投影静默返回全 NULL）⑥hash 折叠记录比对+值粒度展平 ⑦numeric_to_between 互补对误并 ⑧ORDER BY 投影序号静默丢排序键 ⑨DELETE 双修（无下推被当无 WHERE 全删+部分下推后静默忽略剩余条件删超集）⑩DSQP 出口 HashMap 键序随机→投影序漂移（serde preserve_order 全局 IndexMap；新建 router_projection.rs 恢复 SELECT 投影序）。回归 slt_correctness_regression_tests 6 条全绿；残留 delete 285 条（0.7% 时序深水区）+ 1846 exec_err（DF 执行能力差距）
 - 全仓 `#[test]` 22,651（src 内嵌 6,544 + tests/ 集成 16,107）
 
 ### testhub：DSQP 原生协议测试平台（plan42，P0-P5 全 ✅ 2026-09-03~06）
@@ -77,6 +78,7 @@
 - **plan33 rotation-clustering 门 #4 部分达标收口**（用户拍板 2026-08-26）：SF=0.5 地板归因 v2 盘格式解压税（非冷缓存非 recluster）
 
 ### 工程化与清理
+- **深度 codeview 清账（2026-09-05，GLM 免费窗口三轮扫描）**：TODO 普查全库 11 处标记→4 活项全处置（admin backup/restore 死桩删除 F46 已拦截不可达、sm9 过期 P0 注记修正、crash_recovery undo 端到端测试补课 5 用例、cdc 陈旧引用）；隐形桩扫描 15 处定性零静默桩；注释引用核验 388 个 .rs 文件名→56 幽灵→16 处活指针修正（plan34/46 拆分后陈旧路径）；TTL S-3"instance-ize TODO"实锤早已完成、修两处撒谎注释；sm9 节点面 nonce 去重落地（verify_with_replay + NodeAuthenticator 持窗）+ verify_request 烧-nonce DoS 顺序修复（nonce 移到验签后登记）；plan48 立项登记两条密码学专项（常量时间秘密标量 / G2 批量配对）
 - **i18n 生产消息英文化全仓扫尾**（60+ 串 / 9 crate），门禁零豁免
 - pax_transcode v3 游标双重 + 4 块错位修复；RBAC 旧测试 11 红清零
 - 全量 lib tests 分模块跑批脚本（Windows CRLF 坑修复）；nightly sancov 回归护栏

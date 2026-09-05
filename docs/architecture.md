@@ -307,12 +307,12 @@ flowchart LR
 ```
 
 **关键并发点**（对应代码）：
-- `replicate_batch()`（`replication.rs:614`）：ParallelRaft Phase 2，本地 fsync 与网络复制并行执行，总延迟 = `max(T_fsync, T_rtt)`
-- `replicate_to_followers()`（`replication.rs:739`）：每个 Follower 一个线程并发发送 AppendEntries
-- `RaftReplicationHook::on_batch_flushed`（`wal_hook.rs:198`）：Multi-Raft 按 shard 分组，不同 shard 走不同 Raft 日志，完全独立并发
+- `replicate_batch()`（`replication/replicate.rs`）：ParallelRaft Phase 2，本地 fsync 与网络复制并行执行，总延迟 = `max(T_fsync, T_rtt)`
+- `replicate_to_followers()`（`replication/replicate.rs`）：每个 Follower 一个线程并发发送 AppendEntries
+- `RaftReplicationHook::on_batch_flushed`（`wal_hook.rs`）：Multi-Raft 按 shard 分组，不同 shard 走不同 Raft 日志，完全独立并发
 - `GroupCommitWal`（`group_commit.rs`）：多个客户端并发写入，在同一个 1ms（默认，可配 max_batch_wait；预设 high_throughput=2ms / embedded_emmc=100ms）窗口内被合并为一次 fsync
 
-**为什么攒批是钩子、且在节点外**：WAL 的 after 钩子（现源码名 `on_batch_flushed`，[`wal_hook.rs:37`](../crates/pks-distributed/src/wal_hook.rs)；统一钩子 trait 后叫 `on_batch`）在 WAL flush 后触发，接收的是已攒成批的 `&[WalEntry]`，做的就是"攒批 + Raft flow 复制"。把攒批抽象成这个钩子，意味着**节点接到的永远是批量**——节点设计因此简化：只管处理批量（判行写/列写），不再自己收集、不再等窗口。**批量根本不触发这个钩子**（数量已知，直接组装写，不经窗口）；只有并发走 ⑤。多节点的 Raft flow 也是钩子的一部分（攒成批后一次性复制，比逐条复制高效）；单节点这个 flow 被跳过，只攒批——这就是"单节点=分布式特例"：同一套骨架，单节点只是少了 flow 复制。
+**为什么攒批是钩子、且在节点外**：WAL 的 after 钩子（现源码名 `on_batch_flushed`，[`wal_hook.rs`](../crates/pks-distributed/src/wal_hook.rs)；统一钩子 trait 后叫 `on_batch`）在 WAL flush 后触发，接收的是已攒成批的 `&[WalEntry]`，做的就是"攒批 + Raft flow 复制"。把攒批抽象成这个钩子，意味着**节点接到的永远是批量**——节点设计因此简化：只管处理批量（判行写/列写），不再自己收集、不再等窗口。**批量根本不触发这个钩子**（数量已知，直接组装写，不经窗口）；只有并发走 ⑤。多节点的 Raft flow 也是钩子的一部分（攒成批后一次性复制，比逐条复制高效）；单节点这个 flow 被跳过，只攒批——这就是"单节点=分布式特例"：同一套骨架，单节点只是少了 flow 复制。
 
 **批量直接写、并发提前组装（投机列拼装）**：WAL 在 ④ 就知道这批是**批量**还是**并发**——这是后续路径的分水岭，画成和"判列写阈值"一样的判断框（`批量?`）。
 
@@ -415,16 +415,16 @@ flowchart LR
 | 模块 | 文件 | 职责 | 代码锚点 |
 |:---|:---|:---|:---|
 | `ShardRouter` | `shard_router.rs` | 按 table+key 路由到目标 Shard Leader | `ShardRouter::route()` L277 |
-| `ReplicationCoordinator` | `replication.rs` | Raft 复制协调（日志分配 / AppendEntries / commitIndex 推进） | `replicate_batch()` L614 |
+| `ReplicationCoordinator` | `replication/replicate.rs` | Raft 复制协调（日志分配 / AppendEntries / commitIndex 推进） | `replicate_batch()` |
 | `SharedWal` trait | `shared_wal.rs` | WAL 接口抽象（Phase 1/2 Local / Phase 3 Palf 共享日志） | `SharedWal` trait L33 |
 | `RaftLogStore` | `raft_log.rs` | Raft 日志持久化（`raft_log.dat` + `raft_state.dat` + 后台 fsync 线程） | `RaftLogStore` L1+ |
 | `RaftStateMachine` | `state_machine.rs` | Apply 已提交日志到状态机（`apply` / `create_snapshot` / `restore_snapshot`） | `RaftStateMachine` trait L27 |
 | `ParallelApplier` | `state_machine.rs` | 乱序 Apply 缓冲 + drain，保证按 index 顺序提交 | `ParallelApplier` L1+ |
-| `TwoPhaseCoordinator` | `two_phase.rs` | 跨分片两阶段提交（Prepare / Commit / Abort + always-abort 恢复策略） | `TwoPhaseCoordinator` L318 |
+| `TwoPhaseCoordinator` | `two_phase/coordinator.rs` | 跨分片两阶段提交（Prepare / Commit / Abort + always-abort 恢复策略） | `TwoPhaseCoordinator` |
 | `FollowerReadDecider` | `leader_lease.rs` | Follower 读决策（Lease Read / Read Index / RedirectToLeader） | `ReadMode` enum L31 |
-| `RemoteShardBackend` | `remote_backend.rs` | 分布式透明化 StorageBackend（DML 按 shard 路由 / DDL 走 Raft 日志） | `RemoteShardBackend` L58 |
+| `RemoteShardBackend` | `remote_backend/mod.rs` | 分布式透明化 StorageBackend（DML 按 shard 路由 / DDL 走 Raft 日志） | `RemoteShardBackend` |
 | `DistributedCdcManager` | `cdc.rs` | 变更数据捕获（ObserverSystem → CdcChangeSet → 跨节点事件流） | `CdcChangeSet` L1+ |
-| `ShardManager` | `shard_split.rs` | 分片分裂 / 合并 / 再平衡（先快照后迁移） | `ShardManager::plan_split` L99 |
+| `ShardManager` | `shard_split/manager.rs` | 分片分裂 / 合并 / 再平衡（先快照后迁移） | `ShardManager::plan_split` |
 
 ### 单节点 vs 分布式路径
 
@@ -438,9 +438,9 @@ flowchart LR
 ```
 
 **关键并发点**（对应代码）：
-- `replicate_batch()`（`replication.rs:614`）：ParallelRaft Phase 2，本地 fsync 与网络复制并行执行，总延迟 = `max(T_fsync, T_rtt)`
-- `replicate_to_followers()`（`replication.rs:739`）：每个 Follower 一个线程并发发送 AppendEntries
-- `RaftReplicationHook::on_batch_flushed`（`wal_hook.rs:198`）：Multi-Raft 按 shard 分组，不同 shard 走不同 Raft 日志，完全独立并发
+- `replicate_batch()`（`replication/replicate.rs`）：ParallelRaft Phase 2，本地 fsync 与网络复制并行执行，总延迟 = `max(T_fsync, T_rtt)`
+- `replicate_to_followers()`（`replication/replicate.rs`）：每个 Follower 一个线程并发发送 AppendEntries
+- `RaftReplicationHook::on_batch_flushed`（`wal_hook.rs`）：Multi-Raft 按 shard 分组，不同 shard 走不同 Raft 日志，完全独立并发
 - `GroupCommitWal`（`group_commit.rs`）：多个客户端并发写入，在同一个 1ms（默认，可配 max_batch_wait；预设 high_throughput=2ms / embedded_emmc=100ms）窗口内被合并为一次 fsync
 
 ### 2PC 跨分片事务
@@ -450,7 +450,7 @@ flowchart LR
 - **Commit**：all_ack → Commit（写 CommitLog + fsync）；any_nack/timeout → Abort
 - **恢复**：Coordinator 重启后扫描 CommitLog，**always-abort**（MVP 安全默认）
 
-当前状态：2PC 骨架已实现，`CommitLog` 已加 `sync_all()`（`two_phase.rs:189`，断电场景下 CommitLog 持久性承诺已兑现）。
+当前状态：2PC 骨架已实现，`CommitLog` 已加 `sync_all()`（`two_phase/types.rs`，断电场景下 CommitLog 持久性承诺已兑现）。
 
 ### RemoteShardBackend 透明路由
 
@@ -703,7 +703,7 @@ L0  Principal + SM9/SM2/API-Key/密码（已验证，绑入 via）
 | 沙箱模式（操作白名单 + 表级权限 + QPS） | **已实现，默认关闭** | `crates/pks-storage/src/sandbox.rs` |
 | SM9 客户端认证（HTTP 中间件） | **已接线**。`Sm9Authenticator::verify_request` 在 `sm9_auth_middleware.rs` 验证客户端签名 + `SessionStore` 会话管理 | `crates/pks-mcp/src/sm9_auth_middleware.rs:61` / `crates/pks-auth/src/sm9_auth.rs` |
 | SM9 节点间认证（Raft 通信） | **已接线（opt-in，默认关）**。`NodeAuthenticator` 在 `distributed/node_auth.rs` 对 RPC 消息签名/验签；`node_auth_config` 默认 `None`，需 `.with_node_auth()` 显式启用 | `crates/pks-distributed/src/node_auth.rs` |
-| 权限前置钩子（AuthzHook） | **已实现（PksHook 插件）** | `crates/pks-engine/src/hooks/adapters/authz.rs`（`AuthzHook`，`before_gate` 可短路；挂载点接入 remote_backend.rs `run_before_gate`） |
+| 权限前置钩子（AuthzHook） | **已实现（PksHook 插件）** | `crates/pks-engine/src/hooks/adapters/authz.rs`（`AuthzHook`，`before_gate` 可短路；挂载点接入 remote_backend/storage_impl.rs `run_before_gate`） |
 | 归属章闸门（OwnershipGateHook） | **已实现（PksHook 插件，默认启用）**。WAL 前按行 owner 强制：Insert 盖章值+key 碰撞校验 / Update·Delete 现有行匹配；批量整批判；孤儿行仅超管 | `crates/pks-engine/src/hooks/adapters/rls.rs`（`OwnershipGateHook`）/ [`docs/features/ownership-rls.md`](features/ownership-rls.md) |
 | RBAC + RLS + 列级权限 | **已实现**。RBAC fail-closed 默认（无 Authorizer 时 DML 拒绝）+ `RbacAuthorizer` 可注入 + 租户过滤 + 归属章行级安全 + 列级权限（ColumnSecurity）均接线 | `crates/pks-executor/src/dispatch_guard.rs:69` / `crates/pks-auth/src/rls.rs` / `crates/pks-auth/src/owner_stamp.rs` / `crates/pks-auth/src/column_security.rs` |
 | dispatch_guard 内 SM9 用法 | **已修复**（S23.0）。原自签自验已移除；模块头注释（`:5`）+ `authorize` doc（`:69`）说明 fail-closed 策略。正确客户端认证在 `sm9_auth_middleware.rs` | `crates/pks-executor/src/dispatch_guard.rs:5`（模块头）/ `:69`（authorize doc） |

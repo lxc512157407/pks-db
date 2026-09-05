@@ -9,7 +9,7 @@ PKS-DB 是纯 Rust 多形态数据库（嵌入式 / 传统 C/S / 分布式 / AI 
 
 ## ★ 核心开发范式：插件优先 + 钩子挂载（强制）
 
-钩子管道已建好：[`crates/pks-hooks/`](crates/pks-hooks/) 的 `PksHook` trait（10 挂载点）+ `HookRegistry`（Plan34 拆分；root `src/hooks/` 仅余转发 shim）。
+钩子管道已建好：[`crates/pks-hooks/`](crates/pks-hooks/) 的 `PksHook` trait（13 挂载点：写路径 10 + 读路径 3）+ `HookRegistry`（Plan34 拆分；root `src/hooks/` 仅余转发 shim）。
 
 **任何横切能力（权限/审计/加密/脱敏/CDC/监控/访问记录/热区/RLS…）默认做成 `PksHook` 插件，挂到挂载点，而不是写进主路径。**
 
@@ -26,6 +26,7 @@ PKS-DB 是纯 Rust 多形态数据库（嵌入式 / 传统 C/S / 分布式 / AI 
 | `before_wal`/`after_wal` | ④WAL落盘前后 | 否 | Leader |
 | `before_batch`/`on_batch`/`after_batch` | ⑤攒批+Raft flow | on_batch可失败 | Leader |
 | `before_node`/`after_node` | 节点(apply)前后 | 否 | Leader+Follower |
+| `on_query`/`before_scan`/`on_result` | 读路径（plan40 P0）：查询解析后 / 扫描前 / 结果返回前 | 前两者可 Deny 短路；on_result 可改写 | 入口层/执行器 |
 
 ### 禁止的反模式
 - ❌ 把横切逻辑散写到 `leader_dml`/`dispatch_sm9`/executor 主路径的每个分支
