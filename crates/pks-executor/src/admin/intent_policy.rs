@@ -1,0 +1,209 @@
+//! Admin intent policy 动作——`get/set_intent_policy` + `add/revoke_intent_label`。
+//!
+//! 自 `admin.rs` 原位置平移（第十四拆），逻辑零改动。
+
+use crate::error::PksResult;
+use crate::protocol::DsqpResponse;
+use serde_json::{Value, json};
+pub(super) fn execute_get_intent_policy(
+    storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
+    args: &Value,
+) -> PksResult<DsqpResponse> {
+    let table = args.get("table").and_then(|v| v.as_str()).ok_or_else(|| {
+        crate::error::PksError::ValidationError("get_intent_policy 缺少 table".into())
+    })?;
+    let store = crate::intent_gate::IntentPolicyStore::new(std::sync::Arc::clone(storage));
+    let policy = store.get(table)?;
+    Ok(DsqpResponse {
+        status: "success".into(),
+        operation: crate::admin::actions::GET_INTENT_POLICY.into(),
+        data: vec![
+            serde_json::from_value(json!({
+                "table": table,
+                "policy": policy,
+            }))
+            .unwrap(),
+        ],
+        ..Default::default()
+    })
+}
+
+pub(super) fn execute_set_intent_policy(
+    storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
+    args: &Value,
+) -> PksResult<DsqpResponse> {
+    let table = args.get("table").and_then(|v| v.as_str()).ok_or_else(|| {
+        crate::error::PksError::ValidationError("set_intent_policy 缺少 table".into())
+    })?;
+    let policy_val = args.get("policy").ok_or_else(|| {
+        crate::error::PksError::ValidationError("set_intent_policy 缺少 policy".into())
+    })?;
+    let mut policy: crate::intent_gate::IntentPolicy = serde_json::from_value(policy_val.clone())
+        .map_err(|e| {
+        crate::error::PksError::ValidationError(format!("security_policy JSON 反序列化失败: {}", e))
+    })?;
+    // 标签晋升防蠕变：格式 + 上限校验。
+    for label in &policy.intent_labels {
+        if !crate::protocol::is_valid_why_label(label) {
+            return Err(crate::error::PksError::ValidationError(format!(
+                "intent_labels 含非法标签 '{}'（需 ^[a-z][a-z0-9_]*$）",
+                label
+            )));
+        }
+    }
+    if policy.intent_labels.len() > policy.label_cap {
+        return Err(crate::error::PksError::ValidationError(format!(
+            "intent_labels 数量 {} 超过 label_cap {}",
+            policy.intent_labels.len(),
+            policy.label_cap
+        )));
+    }
+    // 标签到期时间默认值：未设 TTL 时补 7 天（防蠕变）。
+    if policy.label_expires.is_empty() && !policy.intent_labels.is_empty() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        policy.label_expires = policy
+            .intent_labels
+            .iter()
+            .map(|l| (l.clone(), now + 7 * 24 * 3600))
+            .collect();
+    }
+    let store = crate::intent_gate::IntentPolicyStore::new(std::sync::Arc::clone(storage));
+    let old = store.get(table)?;
+    store.set(table, &policy, "admin:set_intent_policy")?;
+    Ok(DsqpResponse {
+        status: "success".into(),
+        operation: crate::admin::actions::SET_INTENT_POLICY.into(),
+        data: vec![
+            serde_json::from_value(json!({
+                "table": table,
+                "old_policy": old,
+                "new_policy": policy,
+            }))
+            .unwrap(),
+        ],
+        ..Default::default()
+    })
+}
+
+pub(super) fn execute_add_intent_label(
+    storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
+    args: &Value,
+) -> PksResult<DsqpResponse> {
+    let table = args.get("table").and_then(|v| v.as_str()).ok_or_else(|| {
+        crate::error::PksError::ValidationError("add_intent_label 缺少 table".into())
+    })?;
+    // spec §2.10：label 双形态——字符串或 {label_id, description} 对象
+    let label = match args.get("label") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Object(o)) => o
+            .get("label_id")
+            .and_then(|v| v.as_str())
+            .map(String::from)
+            .ok_or_else(|| {
+                crate::error::PksError::ValidationError(
+                    "add_intent_label 的 label 对象需含 label_id".into(),
+                )
+            })?,
+        _ => {
+            return Err(crate::error::PksError::ValidationError(
+                "add_intent_label 缺少 label".into(),
+            ));
+        }
+    };
+    let label = &label;
+    if !crate::protocol::is_valid_why_label(label) {
+        return Err(crate::error::PksError::ValidationError(format!(
+            "非法标签 '{}'（需 ^[a-z][a-z0-9_]*$）",
+            label
+        )));
+    }
+    let ttl_secs = args
+        .get("ttl_secs")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(7 * 24 * 3600);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let expires = now + ttl_secs;
+
+    let store = crate::intent_gate::IntentPolicyStore::new(std::sync::Arc::clone(storage));
+    let mut policy = store.get(table)?.unwrap_or_default();
+    if !policy.intent_labels.contains(&label.to_string()) {
+        policy.intent_labels.push(label.to_string());
+    }
+    policy.label_expires.insert(label.to_string(), expires);
+    if policy.intent_labels.len() > policy.label_cap {
+        // spec §10.3.16：超限 fail-closed 返回 INTENT_MISMATCH（结构化响应，
+        // 此前 Err 文本经 from_error 映射为 INVALID_REQUEST，语义失真）
+        return Ok(DsqpResponse {
+            status: "error".into(),
+            operation: crate::admin::actions::ADD_INTENT_LABEL.into(),
+            error: Some(format!(
+                "intent_labels 数量 {} 超过 label_cap {}（标签晋升防蠕变）",
+                policy.intent_labels.len(),
+                policy.label_cap
+            )),
+            error_code: Some(crate::protocol::DsqpErrorCode::IntentMismatch),
+            retryable: Some(false),
+            ..Default::default()
+        });
+    }
+    store.set(table, &policy, "admin:add_intent_label")?;
+    Ok(DsqpResponse {
+        status: "success".into(),
+        operation: crate::admin::actions::ADD_INTENT_LABEL.into(),
+        data: vec![
+            serde_json::from_value(json!({
+                "table": table,
+                "label": label,
+                "expires": expires,
+            }))
+            .unwrap(),
+        ],
+        ..Default::default()
+    })
+}
+
+pub(super) fn execute_revoke_intent_label(
+    storage: &std::sync::Arc<dyn crate::storage::pks_backend::StorageBackend>,
+    args: &Value,
+) -> PksResult<DsqpResponse> {
+    let table = args.get("table").and_then(|v| v.as_str()).ok_or_else(|| {
+        crate::error::PksError::ValidationError("revoke_intent_label 缺少 table".into())
+    })?;
+    // spec §2.10：label_id 形态（{"label_id":"bulk_migration"}）；label 为兼容
+    let label = match args.get("label_id").and_then(|v| v.as_str()) {
+        Some(l) => l.to_string(),
+        None => args
+            .get("label")
+            .and_then(|v| v.as_str())
+            .map(String::from)
+            .ok_or_else(|| {
+                crate::error::PksError::ValidationError("revoke_intent_label 缺少 label_id".into())
+            })?,
+    };
+
+    let store = crate::intent_gate::IntentPolicyStore::new(std::sync::Arc::clone(storage));
+    let mut policy = store.get(table)?.unwrap_or_default();
+    policy.intent_labels.retain(|l| l != &label);
+    policy.label_expires.remove(&label);
+    store.set(table, &policy, "admin:revoke_intent_label")?;
+    Ok(DsqpResponse {
+        status: "success".into(),
+        operation: crate::admin::actions::REVOKE_INTENT_LABEL.into(),
+        data: vec![
+            serde_json::from_value(json!({
+                "table": table,
+                "label": label,
+            }))
+            .unwrap(),
+        ],
+        ..Default::default()
+    })
+}
+
+// ── DsqpExecutor 入口 ────────────────────────────────────────────────
