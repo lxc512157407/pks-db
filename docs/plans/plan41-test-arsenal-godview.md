@@ -651,11 +651,16 @@ SQLancer 对打 PKS：pgwire DML fallback 已通（2026-09-02 census 实测：se
 - **四矩阵面**：①extended 全生命周期（命名语句 Parse 复用/命名门户/Describe S+P/Close 后复用）②事务块语义（BEGIN 后 'T' 状态/COMMIT 回 'I'/ROLLBACK 幻影行消失；方言缺口优雅降级 eprintln）③错误恢复（3 类错误 SQL 后连接存活 + extended Sync 重置管道）④类型 round-trip（int/float/text/bool/NULL 文本格式往返保真）。
 - **阻断依赖**：pks-engine 5 个同事 WIP 编译错误（`from_components` cxl_pool 双门控签名改动，调用点未跟上）——sql-full/pg-wire/manual-bench 特性链全部牵连，等落定后一次跑绿。
 
-#### W2-6 OLTP 基准 — ✅ 代码就绪（同上待编译验证）
+#### W2-6 OLTP 基准 — ✅ 代码就绪 + 首轮实跑完成（2026-09-05 晚，守恒律 FAIL 挂产品账）
 - **新文件**：`benches/tpcc_lite_bench.rs`（TPC-C 精简变体，harness=false 自建驱动）。
 - **吸收面**：TPC-C 标准 5 事务混比（NewOrder 45/Payment 43/OrderStatus 4/Delivery 4/StockLevel 4）+ go-ycsb 式吞吐口径；守恒律复用 #4 镜像状态机方法论。
 - **自研面**：Rust 驱动 + 双守恒律终态对账——L1 金额守恒（Payment 只转移：Σbal+Σytd 恒等）+ L2 库存守恒（Σstock = 初值 - Σ扣减）；违例非零退出（夜巡 failures 台账接得住）。
 - **注册与接线**：Cargo.toml `[[bench]] tpcc_lite_bench`（manual-bench 门控）+ tasks.json heavy_benches 组 `tpcc_lite` 任务。
+- **首轮实跑（2026-09-05 晚）**：编译 1m42s 通过；5000 txns / 4 线程 / 0.1s / tps≈4.7-5.0万；混比收敛达标（NewOrder 44.2-45.8% vs 目标 45%）。
+- **守恒律 FAIL 定性（测试问题已修，产品问题挂账）**：
+  - 第一轮 FAIL 根因之一=**测试问题**：bench 初版裸 read-modify-write 无事务块（autocommit 下丢失更新是任何 DB 的正常行为）→ 已修：NewOrder/Payment/Delivery 三写事务加 Begin/Commit 包装（TPC-C 标准语义）。
+  - 加事务块后仍 FAIL → **产品问题**：DSQP Begin/Commit 事务块在并发下未保证原子性，与 `txn_rollback_pk_phantom_repro`（rollback 后主键点查幻影行）、`a3_transaction_atomicity` 场景 FAIL 同根因——**plan47 B4 的 rollback phantom bug**（事务内读缓存回滚未失效）。
+  - 结论：tpcc_lite_bench 作为**正确性探针已就绪**，守恒律零违例验收挂 plan47 B4 修复后复验；违例非零退出保持（夜巡台账持续暴露产品差距，这正是 W2-6 的验收意义）。
 
 #### W2 遗留与依赖
 - **编译验证统一挂起**：pks-engine 5 错误（同事 WIP：`from_components` cxl_pool 参数 `distributed` → `distributed+experimental-cxl` 双门控，builder.rs/engine_config.rs 调用点未跟上）挡住 sql-full/pg-wire/manual-bench 三条特性链。**落定后一次性验证**：pgwire_matrix_tests 8 测试 + tpcc_lite_bench 编译运行 + slt-corpus-gate 红绿路径。

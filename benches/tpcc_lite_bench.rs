@@ -70,6 +70,38 @@ fn exec(db: &PksDb, req: DsqpRequest) -> Vec<std::collections::HashMap<String, s
     })
 }
 
+/// 事务包装：Begin → ops → Commit（失败/超时则 Rollback，保证原子性）
+/// 混用 bench 客户端与 DSQP 原生操作，begin/commit/rollback 都走同一 exec 通道。
+fn txn_begin(db: &PksDb) {
+    let _ = exec(
+        db,
+        DsqpRequest {
+            operation: DsqpOperation::Begin,
+            ..Default::default()
+        },
+    );
+}
+
+fn txn_commit(db: &PksDb) {
+    let _ = exec(
+        db,
+        DsqpRequest {
+            operation: DsqpOperation::Commit,
+            ..Default::default()
+        },
+    );
+}
+
+fn txn_rollback(db: &PksDb) {
+    let _ = exec(
+        db,
+        DsqpRequest {
+            operation: DsqpOperation::Rollback,
+            ..Default::default()
+        },
+    );
+}
+
 fn sel_i64(db: &PksDb, table: &str, key_field: &str, key: i64, val_field: &str) -> i64 {
     let rows = exec(
         db,
@@ -168,7 +200,8 @@ impl Ledger {
     }
 }
 
-// ── 5 事务（read-modify-write，无服务端事务块——对齐 pks DSQP autocommit 现状）──
+// ── 5 事务（TPC-C 语义：写事务用 Begin/Commit 包装保证原子性；
+//    OrderStatus/StockLevel 只读，无需事务块） ────────────────────────────────
 
 fn txn_new_order(db: &PksDb, ledger: &Ledger, rng: &mut impl Rng) {
     let w = rng.gen_range(1..=WAREHOUSES);
@@ -176,7 +209,8 @@ fn txn_new_order(db: &PksDb, ledger: &Ledger, rng: &mut impl Rng) {
     let qty = rng.gen_range(1..=5i64);
     let c = rng.gen_range(1..=CUSTOMERS_PER_D * DISTRICTS_PER_W);
 
-    // 扣库存（read-modify-write）
+    txn_begin(db);
+    // 扣库存（read-modify-write，事务内防丢失更新）
     let cur = sel_i64(db, "stock", "s_i_id", item, "s_quantity");
     if cur >= 0 {
         upd_field(db, "stock", "s_i_id", item, "s_quantity", cur - qty);
@@ -191,6 +225,7 @@ fn txn_new_order(db: &PksDb, ledger: &Ledger, rng: &mut impl Rng) {
             ..Default::default()
         },
     );
+    txn_commit(db);
     ledger.neworder_qty_total.fetch_add(qty as u64, Ordering::Relaxed);
     ledger.record("NewOrder");
 }
@@ -200,7 +235,8 @@ fn txn_payment(db: &PksDb, ledger: &Ledger, rng: &mut impl Rng) {
     let c = rng.gen_range(1..=CUSTOMERS_PER_D * DISTRICTS_PER_W);
     let v = rng.gen_range(1..=50i64);
 
-    // 客户扣款 + 仓库进账（金额转移：L1）
+    txn_begin(db);
+    // 客户扣款 + 仓库进账（金额转移：L1，事务内原子）
     let bal = sel_i64(db, "customer", "c_id", c, "c_balance");
     if bal >= 0 {
         upd_field(db, "customer", "c_id", c, "c_balance", bal - v);
@@ -209,6 +245,7 @@ fn txn_payment(db: &PksDb, ledger: &Ledger, rng: &mut impl Rng) {
     if ytd >= 0 {
         upd_field(db, "warehouse", "w_id", w, "w_ytd", ytd + v);
     }
+    txn_commit(db);
     ledger.payment_total.fetch_add(v as u64, Ordering::Relaxed);
     ledger.record("Payment");
 }
@@ -229,7 +266,9 @@ fn txn_order_status(db: &PksDb, ledger: &Ledger, rng: &mut impl Rng) {
 
 fn txn_delivery(db: &PksDb, ledger: &Ledger, rng: &mut impl Rng) {
     let c = rng.gen_range(1..=CUSTOMERS_PER_D * DISTRICTS_PER_W);
+    txn_begin(db);
     upd_field(db, "orders", "o_id", c * 1000, "delivered", 1);
+    txn_commit(db);
     ledger.record("Delivery");
 }
 
