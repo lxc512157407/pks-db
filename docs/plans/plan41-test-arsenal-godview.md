@@ -661,6 +661,13 @@ SQLancer 对打 PKS：pgwire DML fallback 已通（2026-09-02 census 实测：se
   - 第一轮 FAIL 根因之一=**测试问题**：bench 初版裸 read-modify-write 无事务块（autocommit 下丢失更新是任何 DB 的正常行为）→ 已修：NewOrder/Payment/Delivery 三写事务加 Begin/Commit 包装（TPC-C 标准语义）。
   - 加事务块后仍 FAIL → **产品问题**：DSQP Begin/Commit 事务块在并发下未保证原子性，与 `txn_rollback_pk_phantom_repro`（rollback 后主键点查幻影行）、`a3_transaction_atomicity` 场景 FAIL 同根因——**plan47 B4 的 rollback phantom bug**（事务内读缓存回滚未失效）。
   - 结论：tpcc_lite_bench 作为**正确性探针已就绪**，守恒律零违例验收挂 plan47 B4 修复后复验；违例非零退出保持（夜巡台账持续暴露产品差距，这正是 W2-6 的验收意义）。
+- **🔴→✅ 守恒律零违例达成（2026-09-05 深夜收官，`3b45f28d`）**：tpcc 作为正确性探针挖出**并发丢失更新引擎 bug 三连**，全部修复后 4 线程×5000 三轮双守恒律全 PASS（≈3 万 tps）：
+  1. **根因一（主）**：事务内 SELECT 命中 F6 结果缓存（dispatch.rs）绕过 workspace——不合并 pending（read-your-writes 失效）+ 不记 snapshot（OCC 无凭据）→ 基于过期缓存值写覆盖已提交数据。修复：显式事务 Select 跳过结果缓存。
+  2. **根因二**：架构声称"写写 2PL 已覆盖 OCC"（architecture.md:819 以此论证不需 MVCC）但 COMMIT 无读集校验。修复：execute_commit 增 validate_occ_read_set（first-committer-wins）。
+  3. **根因三**：OCC 冲突提前 return 泄漏表写锁→全局挂死（4 线程死锁实证）。修复：冲突路径完整 abort 清理（与 rollback 对称）。
+  - 最小复现沉淀：`tests/occ_lost_update_repro.rs`（4 线程×250 RMW 守恒律断言，修复前 diff≠0 交错丢失、修复后 8/8 轮 diff=0）转正式回归。
+  - 定位方法论：单线程 PASS 收窄 → 三点 trace（read/validate/flush）时间线对账 → 发现"READ 后无 VALIDATE 直接 FLUSH"批段锁定缓存路径。
+  - 附带战果：llm_e2e a4 场景判卷失败 11→4（6 个 llmgen 场景因事务语义修复转绿）。
 
 #### W2 遗留与依赖
 - **编译验证统一挂起**：pks-engine 5 错误（同事 WIP：`from_components` cxl_pool 参数 `distributed` → `distributed+experimental-cxl` 双门控，builder.rs/engine_config.rs 调用点未跟上）挡住 sql-full/pg-wire/manual-bench 三条特性链。**落定后一次性验证**：pgwire_matrix_tests 8 测试 + tpcc_lite_bench 编译运行 + slt-corpus-gate 红绿路径。
