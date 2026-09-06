@@ -81,6 +81,7 @@
         { "label": "occ_lost_update_repro",    "command": "cargo test --features sql-full --test occ_lost_update_repro -- --test-threads=1" },
         { "label": "two_node_network",         "command": "cargo test -p pks-distributed --features distributed --test two_node_network_tests -- --test-threads=1" },
         { "label": "wal_divergence",           "command": "cargo test -p pks-distributed --features distributed --test wal_divergence_tests -- --test-threads=1" },
+        { "label": "query_metamorphic",        "command": "cargo test --features sql-full --test query_metamorphic_tests -- --test-threads=1" },
         { "label": "rollback_pk_phantom_repro","command": "cargo test --features sql-full --test txn_rollback_pk_phantom_repro -- --test-threads=1" }
       ]
     },
