@@ -82,6 +82,7 @@
         { "label": "go_libpq_e2e",              "command": "cargo test --features pg-wire,sql-full --test go_e2e_tests -- --test-threads=1" },
         { "label": "wsl_two_process",            "command": "cargo test --features distributed --test wsl_two_process_tests -- --test-threads=1" },
         { "label": "wsl_three_node",             "command": "cargo test --features distributed --test wsl_three_node_tests -- --test-threads=1" },
+        { "label": "wsl_fault_injection",        "command": "cargo test --features distributed --test wsl_fault_injection_tests -- --test-threads=1" },
         { "label": "two_node_network",         "command": "cargo test -p pks-distributed --features distributed --test two_node_network_tests -- --test-threads=1" },
         { "label": "wal_divergence",           "command": "cargo test -p pks-distributed --features distributed --test wal_divergence_tests -- --test-threads=1" },
         { "label": "query_metamorphic",        "command": "cargo test --features sql-full --test query_metamorphic_tests -- --test-threads=1" },
