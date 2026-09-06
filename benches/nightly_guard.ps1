@@ -1,4 +1,4 @@
-#!/usr/bin/env powershell
+﻿#!/usr/bin/env powershell
 # plan41 W1 差距 5：nightly_watch 外层存活性守护（看门狗看守门狗）
 # 检测：进程在/日志心跳新鲜/transcript mtime，停摆即告警
 # 用法：.\nightly_guard.ps1 -WatchLogPath "benches/reports/watch_session.log" -CheckIntervalSec 300
@@ -20,7 +20,8 @@ function Get-TranscriptFreshness {
     if (-not (Test-Path $Path)) { return @{ status = "MISSING"; stale_minutes = -1 } }
     $item = Get-Item $Path
     $stale = (New-TimeSpan -Start $item.LastWriteTime -End (Get-Date)).TotalMinutes
-    return @{ status = if ($stale -le $MaxStaleMinutes) { "FRESH" } else { "STALE" }
+    # FIX 2026-09-06: 哈希表值内联 if 在 WinPS 5.1 下取值恒 $null（所有判定分支失效→永远误报 "exited cleanly"），须 $() 包裹
+    return @{ status = $(if ($stale -le $MaxStaleMinutes) { "FRESH" } else { "STALE" })
               stale_minutes = [math]::Round($stale, 1)
               last_write = $item.LastWriteTime }
 }
@@ -30,9 +31,9 @@ function Test-WatchProcess {
     $procs = Get-CimInstance Win32_Process | Where-Object {
         $_.Name -eq "powershell.exe" -and $_.CommandLine -match "nightly_watch"
     }
-    return @{ status = if ($procs.Count -gt 0) { "RUNNING" } else { "DEAD" }
-              count = $procs.Count
-              pids = $procs.ProcessId }
+    return @{ status = $(if (@($procs).Count -gt 0) { "RUNNING" } else { "DEAD" })
+              count = @($procs).Count
+              pids = @($procs).ProcessId }
 }
 
 # ── 主循环 ───────────────────────────────────────────────────────────────
@@ -77,12 +78,12 @@ while ($true) {
     }
 
     # 写状态文件（JSON）
-    $state | ConvertTo-Json | Set-Content $stateFile -Encoding UTF8
+    # FIX 2026-09-06: Set-Content/变量在此文件原编码（UTF-8 无 BOM）下会静默取 null（$state json_len=0 实证）——补 BOM + .NET 直写双保险
+    $stateJson = $state | ConvertTo-Json
+    [IO.File]::WriteAllText($stateFile, $stateJson, [Text.Encoding]::UTF8)
 
-    # 控制台输出
-    $color = "Green"
-    if ($alert) { $color = "Red" } elseif ($warn) { $color = "Yellow" }
-    Write-Host "[$($now.ToString('HH:mm:ss'))] $msg" -ForegroundColor $color
+    # FIX 2026-09-06: -ForegroundColor 在部分宿主下绑定 ConsoleColor 报 Null（ParameterBindingException 杀死首轮探针，状态文件从未落盘）——着色纯装饰，去掉保契约
+    Write-Host "[$($now.ToString('HH:mm:ss'))] $msg"
 
     if ($alert) {
         # 告警触发：Windows 弹窗 + 退出码 1（供外部监控捕获）

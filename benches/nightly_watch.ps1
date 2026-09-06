@@ -16,8 +16,10 @@ Set-Location (Join-Path $PSScriptRoot '..')
 Write-Host "workdir: $(Get-Location)"
 
 # 夜间值守：若当前已过 19:00，deadline 顺延到次日 10:00（用户 2026-08-29 拍板：跑满到 10 点）
+# FIX 2026-09-06: 凌晨(00:00~09:59)启动=通宵场延续，deadline=当天 10:00（同拍板口径；此前该窗口启动会误判成当晚 19:00，白天继续跑扰同事）
 $dl = Get-Date "19:00"
 if ((Get-Date) -ge $dl) { $dl = (Get-Date "10:00").AddDays(1) }
+elseif ((Get-Date).TimeOfDay -lt (Get-Date "10:00").TimeOfDay) { $dl = Get-Date "10:00" }
 $deadline = $dl
 
 function Wait-ForSlot {
@@ -109,13 +111,15 @@ function Invoke-Report {
         Write-Host "[$tag] report-failed exit: $LASTEXITCODE"
         return
     }
-    if (-not (Test-Path $spec.artifact)) {
+    # FIX 2026-09-06: 无 artifact 字段的 report spec（如 kind=census 纯状态上报）被 Test-Path $null 误判 artifact missing → 绿任务刷 failures 台账噪声
+    if ($spec.artifact -and -not (Test-Path $spec.artifact)) {
         & $reportBin --run-id $runId --git-rev $gitRev --task "$($spec.kind)" --task-failed "artifact missing: $($spec.artifact)" --failure-kind other
         Write-Host "[$tag] report-failed(missing) exit: $LASTEXITCODE"
         return
     }
     # P3 §九：tpch 上报成功后同步回写 DSQP 基线（7d 窗口中位数；样本下限 5 = CLI 缺省）
-    $cliArgs = @('--run-id', $runId, '--git-rev', $gitRev, '--artifact', "$($spec.kind)=$($spec.artifact)")
+    $cliArgs = @('--run-id', $runId, '--git-rev', $gitRev)
+    if ($spec.artifact) { $cliArgs += @('--artifact', "$($spec.kind)=$($spec.artifact)") }
     if (($spec.kind -eq 'tpch') -and ($null -ne $code) -and ($code -eq 0)) { $cliArgs += '--update-baseline' }
     & $reportBin @cliArgs
     Write-Host "[$tag] report exit code: $LASTEXITCODE"
