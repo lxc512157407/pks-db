@@ -12,6 +12,8 @@
 //!   --ctrl-port    控制 HTTP 端口（编排器健康探针/驱动操作）
 //!   --wal-dir      WAL 持久化目录（RaftLogStore::open）
 //!   --peer         对等节点 "id:rpc_port"（可多个，逗号分隔）
+//!   --rpc-bind     gRPC 监听地址（默认 127.0.0.1；跨 OS 测试用 0.0.0.0）
+//!   --ctrl-bind    控制 HTTP 监听地址（默认 127.0.0.1；跨 OS 测试用 0.0.0.0）
 //!
 //! 控制 HTTP 面（纯 std，无框架——保持依赖薄）：
 //!   GET  /health          → "OK"（进程存活探针）
@@ -119,6 +121,9 @@ struct Args {
     ctrl_port: u16,
     wal_dir: String,
     peers: Vec<(u64, u16)>, // (id, rpc_port)
+    // 跨 OS/多机测试：bind 地址参数化（默认 127.0.0.1 保持现有测试兼容）
+    rpc_bind: String,   // gRPC 服务监听地址（默认 127.0.0.1）
+    ctrl_bind: String,  // 控制 HTTP 监听地址（默认 127.0.0.1）
 }
 
 fn parse_args() -> Args {
@@ -127,6 +132,8 @@ fn parse_args() -> Args {
     let mut ctrl_port = 0u16;
     let mut wal_dir = String::new();
     let mut peers = Vec::new();
+    let mut rpc_bind = "127.0.0.1".to_string();
+    let mut ctrl_bind = "127.0.0.1".to_string();
     let argv: Vec<String> = std::env::args().collect();
     let mut i = 1;
     while i < argv.len() {
@@ -135,6 +142,8 @@ fn parse_args() -> Args {
             "--rpc-port" => { rpc_port = argv[i + 1].parse().unwrap(); i += 2; }
             "--ctrl-port" => { ctrl_port = argv[i + 1].parse().unwrap(); i += 2; }
             "--wal-dir" => { wal_dir = argv[i + 1].clone(); i += 2; }
+            "--rpc-bind" => { rpc_bind = argv[i + 1].clone(); i += 2; }
+            "--ctrl-bind" => { ctrl_bind = argv[i + 1].clone(); i += 2; }
             "--peer" => {
                 // "2:19103" 或多个逗号分隔
                 for p in argv[i + 1].split(',') {
@@ -148,13 +157,13 @@ fn parse_args() -> Args {
     }
     assert!(id != 0 && rpc_port != 0 && ctrl_port != 0 && !wal_dir.is_empty(),
             "--id/--rpc-port/--ctrl-port/--wal-dir 必填");
-    Args { id, rpc_port, ctrl_port, wal_dir, peers }
+    Args { id, rpc_port, ctrl_port, wal_dir, peers, rpc_bind, ctrl_bind }
 }
 
-fn node_addr(id: u64, rpc_port: u16) -> NodeAddr {
+fn node_addr(id: u64, rpc_bind: &str, rpc_port: u16) -> NodeAddr {
     NodeAddr {
         id: NodeId::new(id),
-        rpc_addr: format!("127.0.0.1:{rpc_port}").parse().unwrap(),
+        rpc_addr: format!("{}:{rpc_port}", rpc_bind).parse().unwrap(),
         internal_addr: None,
         rack_id: None,
     }
@@ -162,12 +171,13 @@ fn node_addr(id: u64, rpc_port: u16) -> NodeAddr {
 
 /// 极简 HTTP 控制面（无框架，单连接处理循环）。
 fn serve_ctrl(
+    ctrl_bind: &str,
     ctrl_port: u16,
     coordinator: Arc<ReplicationCoordinator>,
     storage: Arc<mock_storage::MockStorage>,
 ) {
-    let listener = TcpListener::bind(("127.0.0.1", ctrl_port)).expect("ctrl bind");
-    eprintln!("[raft-node] ctrl listening 127.0.0.1:{ctrl_port}");
+    let listener = TcpListener::bind((ctrl_bind, ctrl_port)).expect("ctrl bind");
+    eprintln!("[raft-node] ctrl listening {ctrl_bind}:{ctrl_port}");
     for conn in listener.incoming() {
         let Ok(mut stream) = conn else { continue };
         let mut buf = vec![0u8; 4096];
@@ -236,13 +246,13 @@ fn handle_ctrl(
 
 fn main() {
     let args = parse_args();
-    eprintln!("[raft-node] id={} rpc={} ctrl={} wal={} peers={:?}",
-              args.id, args.rpc_port, args.ctrl_port, args.wal_dir, args.peers);
+    eprintln!("[raft-node] id={} rpc={}:{} ctrl={}:{} wal={} peers={:?}",
+              args.id, args.rpc_bind, args.rpc_port, args.ctrl_bind, args.ctrl_port, args.wal_dir, args.peers);
 
     // 集群配置：本节点 + peers（three_node 构造器覆写 node_count）
-    let mut nodes = vec![node_addr(args.id, args.rpc_port)];
+    let mut nodes = vec![node_addr(args.id, &args.rpc_bind, args.rpc_port)];
     for (pid, pport) in &args.peers {
-        nodes.push(node_addr(*pid, *pport));
+        nodes.push(node_addr(*pid, &args.rpc_bind, *pport));
     }
     let config = ClusterConfig::three_node(args.id, nodes);
 
@@ -266,13 +276,14 @@ fn main() {
     // 控制 HTTP 线程
     let coord_c = coordinator.clone();
     let storage_c = storage.clone();
+    let ctrl_bind = args.ctrl_bind.clone();
     let ctrl_port = args.ctrl_port;
-    std::thread::spawn(move || serve_ctrl(ctrl_port, coord_c, storage_c));
+    std::thread::spawn(move || serve_ctrl(&ctrl_bind, ctrl_port, coord_c, storage_c));
 
     // Raft gRPC server（主线程阻塞）
     let handler = Arc::new(CoordinatorRpcHandler::new(coordinator));
     // GrpcTransport 内部派生 rpc+1（与 two_node_network_tests 同构）
-    let listen_addr: SocketAddr = format!("127.0.0.1:{}", args.rpc_port + 1).parse().unwrap();
+    let listen_addr: SocketAddr = format!("{}:{}", args.rpc_bind, args.rpc_port + 1).parse().unwrap();
     eprintln!("[raft-node] raft gRPC listening {listen_addr}");
     let server = RaftGrpcServer::new(handler, listen_addr);
     let rt = tokio::runtime::Runtime::new().expect("rt");
