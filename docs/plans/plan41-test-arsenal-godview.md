@@ -898,9 +898,9 @@ SQLancer 对打 PKS：pgwire DML fallback 已通（2026-09-02 census 实测：se
 
 **来源**：本轮任务 P1-4 驱动的审计发现。
 
-### §6.2 新增：跨进程混沌矩阵核对（2026-09-07）
+### §6.2 新增：跨进程混沌矩阵核对 + 实跑验证（2026-09-07）
 
-**事件**：#24 分布式测试矩阵覆盖度核对。
+**事件**：#24 分布式测试矩阵覆盖度核对 + 全量实跑。
 
 **矩阵现状**：
 | 故障类型 | 测试文件 | 场景数 |
@@ -915,5 +915,79 @@ SQLancer 对打 PKS：pgwire DML fallback 已通（2026-09-02 census 实测：se
 
 **剩余差距**：真网络分区注入（WSL 环境限制无独立网络故障域，需跨物理机方案）
 
+
+### §6.3 unsafe 审计二批 + 混沌矩阵实跑（2026-09-07 第二批）
+
+**unsafe 二批**：7 文件 68 处补全（filter/wide_msvc/pipelined_distance/sm3_avx2/sharded_key_index/init/sm9_avx2），累计 12 文件。cargo check --lib 零新增错误（`86bb953b`）。
+
+**混沌矩阵实跑（串行 --test-threads=1，`--features distributed`）**：
+| 测试 | 结果 |
+|:---|:---|
+| two_node_network | 3/3 ✅ |
+| three_node_cluster | 3/3 ✅ |
+| partition_injection | 3/3 ✅ |
+| wal_divergence | 3/3 ✅ |
+| wsl_cross_os（真跨 OS，468.82s） | 2/2 ✅ |
+| **合计** | **14/14 全绿** |
+
+⚠️ 已知边界入档：三节点测试在 `--test-threads=2` 并行时端口竞争偶发红（单独/串行全绿）——集成测试绑固定端口所致，非产品缺陷；跑法口径 = 串行。
+
 **来源**：#24 当前水位 85%（1865/20），剩余真网络分区注入待环境就绪。
+
+### §11.11 第 0 步验假设：上帝视角审查结论（2026-09-07 凌晨）
+
+#### 背景
+plan41 §5.5 #7 声称"700 万语料已跑 161 万条"，sweep v3/v4 mismatch 声称 467 条。但未核验这些数字的真实性。
+
+#### 数字挤水分
+| 原声称 | 实际 | 来源 |
+|---------|------|------|
+| SQLite mismatch 467 | **303** | 2026-09-05 sweep 实测（230/622 文件） |
+| PG regress mismatch 2186 | **93 + 32** | 首轮 15 类型文件 |
+| "700 万已跑 99.9%" | **仅跑 230/622 文件** | random/ 391 文件完全未重放 |
+| C 桶（hash 比对问题） | **0 条，假设不成立** | 实证：select4 是 `_pks_uid` 泄漏、delete 是 DML 语义问题 |
+
+#### 根因假设修正
+1. **select4 18 条**：expected 768 值（128 行 × 6 列）vs actual 896 值（128 行 × **7 列**）
+   - 根因：`SELECT *` 泄漏了 PKS 内部主键列 `_pks_uid`
+   - 修复：已落地 `select_postprocess.rs:96`（494b8632，2026-09-06 22:12）——`SELECT *` 时过滤 `_pks_uid`
+   - 状态：**已修未验**（需重新跑 sweep 复验）
+
+2. **delete/10000 30 条**：expected 空值，actual 返回 613 行
+   - 根因：InList 空列表被 optimizer 吞 WHERE 条件导致 truncate 放大 + buffer 行未刷盘导致"复活"
+   - 修复：已落地 `pks_provider.rs` InList 支持 + `backend_helpers.rs` buffer 补扫（b4a2cdf2，2026-09-06 23:48）
+   - 状态：**已修未验**
+
+3. **C 桶假设证伪**：原猜测是 hash 比对路径问题，实测是引擎语义问题
+
+#### 覆盖率缺口
+- **random/ 391 文件未重放**：不是被 64MB cap 过滤（单文件最大 3MB），是 `DEFAULT_SMOKE` 没包含
+- plan41 §5.5 #7 "零成本存量"是**未完成承诺**
+
+#### B 桶 exec_err 台账（2026-09-05 sweep，1,610,604 条）
+| 类别 | 数量 | 根因 |
+|------|------|------|
+| 物理计划不支持 | 1415 | ScalarSubquery (99) + InSubquery (4)，DF 执行能力差距 |
+| 递归超限 | 275 | 表达式树深度超 DataFusion 内部限制（**fuzzer 压力用例，非业务需求**——实测 SQL 4600+ 字符嵌套布尔表达式） |
+| 投影列名冲突 | 128 | 同一 SELECT 多列同名 |
+| 其他 | 28 | 表不存在等 |
+
+**定性**：RecursionLimit 的 275 条样本是 SQLite SLT fuzzer 构造的极端压力用例，**非业务需求**，调参无效。
+
+#### 修复未验清单
+| 缺陷 | 修复提交 | 修复时间 | 验证方式 |
+|------|----------|----------|----------|
+| SELECT * 泄漏 _pks_uid | 494b8632 | 2026-09-06 22:12 | 重跑 select4.test |
+| InList 空删 + buffer 漏扫 | b4a2cdf2 | 2026-09-06 23:48 | 重跑 index/delete/10000/ |
+
+#### 复验结果（2026-09-07 05:49，✅ 双双清零）
+- **select4.test**：mismatch **18 → 0**（2832 queries 全 pass）——494b8632 `_pks_uid` 过滤实锤生效
+- **index/delete/10000/slt_good_0.test**：mismatch **30 → 0**（202 queries 全 pass）——b4a2cdf2 DELETE 修复链实锤生效
+- 全局：queries 3034 / pass 3034 / mismatch 0 / exec_err 0（台账 target/slt-ledger/slt-ledger-1788731366.json，elapsed 12.6s）
+- **A 桶 48 条 mismatch（select4 18 + delete 30）全部清偿**——303 基线中 A 桶部分归零，剩余 mismatch 属其他文件（见 sweep 台账）
+
+#### 结论
+- 原方案 **3 个关键假设错误**：467 数字、C 桶假设、random/ 已跑
+- 三桶甄别流水线的 **A 桶和 B 桶已定性完成**
+- 待复验后更新 plan41 差距台账
 
