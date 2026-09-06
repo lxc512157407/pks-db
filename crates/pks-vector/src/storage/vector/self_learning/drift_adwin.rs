@@ -83,7 +83,7 @@ impl AdwinDetector {
             let epsilon_cut = ((1.0 / (2.0 * m)) * (4.0 / self.delta).ln()).sqrt();
 
             // 修复：当 best_split 为 None 或 diff 更大时更新
-            if diff > epsilon_cut && (best_split.is_none() || diff > best_split.unwrap().1) {
+            if diff > epsilon_cut && (best_split.is_none() || diff > best_split.expect("or 短路守卫 is_none 分支不会到此").1) {
                 best_split = Some((split, diff));
             }
         }

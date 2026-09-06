@@ -90,7 +90,7 @@ impl ESTuneManager {
                 final_performance: None,
             });
 
-        let obs = self.observations.get_mut(&config_id).unwrap();
+        let obs = self.observations.get_mut(&config_id).expect("上方 entry().or_insert_with 保证存在");
         // 🟡-3 修复：已完成的配置不再接受新 segment，防止 observations 无界增长。
         if obs.completed {
             return EarlyStopDecision::Stop(obs.final_performance.unwrap_or(0.0));
@@ -128,7 +128,7 @@ impl ESTuneManager {
             let lcb = predicted - uncertainty;
             let threshold = self.best_performance * self.early_stop_threshold;
             if lcb < threshold {
-                let obs = self.observations.get_mut(&config_id).unwrap();
+                let obs = self.observations.get_mut(&config_id).expect("上方 entry().or_insert_with 保证存在");
                 obs.completed = true;
                 obs.final_performance = Some(predicted);
                 self.early_stopped_count += 1;

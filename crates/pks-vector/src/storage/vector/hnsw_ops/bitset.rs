@@ -290,7 +290,7 @@ impl HnswIndex {
         for (i, opt) in self.nodes.iter().enumerate() {
             if i as NodeId != excluded
                 && opt.is_some()
-                && self.id_map.contains_key(&opt.as_ref().unwrap().id)
+                && self.id_map.contains_key(&opt.as_ref().expect("上文 opt.is_some() 守卫").id)
             {
                 return Some(i as NodeId);
             }

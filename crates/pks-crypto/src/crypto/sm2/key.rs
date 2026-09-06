@@ -180,7 +180,7 @@ impl Sm2KeyPair {
             hasher.update(&self.public_key.y.v.to_bytes_be());
             hasher.finalize()
         });
-        Ok(self.za_default.get().unwrap())
+        Ok(self.za_default.get().expect("za_default 已在上方 get_or_init 填充"))
     }
 
     /// 获取签名辅助量：`(1 + d)^(-1) mod n`

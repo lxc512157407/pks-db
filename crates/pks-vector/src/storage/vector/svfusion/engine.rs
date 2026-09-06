@@ -267,7 +267,7 @@ impl SVFusionEngine {
             let outcome = match tokio::runtime::Handle::try_current() {
                 Ok(handle) => tokio::task::block_in_place(|| handle.block_on(fut)),
                 Err(_) => {
-                    let rt = tokio::runtime::Runtime::new().unwrap();
+                    let rt = tokio::runtime::Runtime::new().expect("同步路径兜底 runtime 创建（仅线程/内存耗尽时失败）");
                     rt.block_on(fut)
                 }
             };
@@ -290,7 +290,7 @@ impl SVFusionEngine {
                     let _ = tokio::task::block_in_place(|| handle.block_on(fut));
                 }
                 Err(_) => {
-                    let rt = tokio::runtime::Runtime::new().unwrap();
+                    let rt = tokio::runtime::Runtime::new().expect("同步路径兜底 runtime 创建（仅线程/内存耗尽时失败）");
                     let _ = rt.block_on(fut);
                 }
             }

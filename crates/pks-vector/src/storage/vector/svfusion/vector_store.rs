@@ -176,7 +176,7 @@ impl VectorStore {
         // 解析索引条目（顺序存储，直到遇到全零条目）
         for chunk in index_buf.chunks(INDEX_ENTRY_SIZE as usize) {
             if chunk.len() == INDEX_ENTRY_SIZE as usize
-                && let Some(entry) = IndexEntry::from_bytes(&chunk.try_into().ok().unwrap())
+                && let Some(entry) = IndexEntry::from_bytes(&chunk.try_into().expect("chunk 定长为 IndexEntry 帧"))
             {
                 // 检查是否是有效条目（offset 非零表示有效）
                 if entry.offset > 0 {

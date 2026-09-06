@@ -192,7 +192,7 @@ impl Sm3Hash {
                 let p = &padded[msg_idx];
                 let off = block_idx * 64;
                 // 安全性：padded 已填充到 64 倍数，off+64 不越界
-                blocks[lane] = p[off..off + 64].try_into().unwrap();
+                blocks[lane] = p[off..off + 64].try_into().expect("padded 为 64 倍数，off+64 不越界");
             }
             // SAFETY: batch_hash 已确认 AVX2 支持
             unsafe { super::avx2::compress_8_blocks(&mut states, &blocks) };

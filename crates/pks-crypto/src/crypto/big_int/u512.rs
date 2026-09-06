@@ -96,14 +96,14 @@ impl U512 {
         padded[64 - bytes.len()..].copy_from_slice(bytes);
         Ok(Self {
             words: [
-                u64::from_be_bytes(padded[56..64].try_into().unwrap()),
-                u64::from_be_bytes(padded[48..56].try_into().unwrap()),
-                u64::from_be_bytes(padded[40..48].try_into().unwrap()),
-                u64::from_be_bytes(padded[32..40].try_into().unwrap()),
-                u64::from_be_bytes(padded[24..32].try_into().unwrap()),
-                u64::from_be_bytes(padded[16..24].try_into().unwrap()),
-                u64::from_be_bytes(padded[8..16].try_into().unwrap()),
-                u64::from_be_bytes(padded[0..8].try_into().unwrap()),
+                u64::from_be_bytes(padded[56..64].try_into().expect("padded 定长 8 字节切片")),
+                u64::from_be_bytes(padded[48..56].try_into().expect("padded 定长 8 字节切片")),
+                u64::from_be_bytes(padded[40..48].try_into().expect("padded 定长 8 字节切片")),
+                u64::from_be_bytes(padded[32..40].try_into().expect("padded 定长 8 字节切片")),
+                u64::from_be_bytes(padded[24..32].try_into().expect("padded 定长 8 字节切片")),
+                u64::from_be_bytes(padded[16..24].try_into().expect("padded 定长 8 字节切片")),
+                u64::from_be_bytes(padded[8..16].try_into().expect("padded 定长 8 字节切片")),
+                u64::from_be_bytes(padded[0..8].try_into().expect("padded 定长 8 字节切片")),
             ],
         })
     }

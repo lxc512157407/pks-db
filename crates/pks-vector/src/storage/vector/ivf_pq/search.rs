@@ -178,7 +178,7 @@ impl IvfPqIndex {
                 Self::heapify_max(top_k_worst_first);
             } else {
                 // 填充阶段：保持最大值在头部即可（线性找最大，k 通常很小）
-                let last = *top_k_worst_first.last().unwrap();
+                let last = *top_k_worst_first.last().expect("填充分支内 vec 非空");
                 if last > top_k_worst_first[0] {
                     let last_idx = top_k_worst_first.len() - 1;
                     top_k_worst_first.swap(0, last_idx);
