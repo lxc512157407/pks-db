@@ -508,12 +508,34 @@ impl ReplicationCoordinator {
                     *slot = mi;
                 }
             }
+            // CR-2026-09-06-#24b：ACK 成功后显式推进 next_index = mi+1（Raft 论文
+            // 标准维护动作，与 heartbeat 追赶路径 election.rs:350 语义对齐）。
+            // 此前只更新 match_index 不推进 ni——重试路径切片锚点停在旧位置，
+            // 会重发 Follower 已确认的条目（幂等但浪费往返）。
+            // max 语义防乱序响应回退（旧批的 ACK 晚到时不覆盖新值）。
+            // 只升不降：decrement 路径是刻意的无 mi+1 下限设计（见 decrement
+            // 处注释），分叉场景下 match_index 可能 stale-high，无下限回退是
+            // 对齐探测的唯一活路。
+            if let Some(ni) = inner.next_index.get_mut(&peer_id) {
+                let advanced = mi + 1;
+                if advanced > *ni {
+                    *ni = advanced;
+                }
+            }
         }
     }
 
     /// 递减某 Follower 的 next_index（日志不匹配时回退）
     /// CR-2026-09-06-#24：降指定节点 next_index（1 次 1 步）。
     /// replicate_batch 与 send_heartbeat 共用（heartbeat 失败响应也需回退）。
+    ///
+    /// **为什么故意不设 match_index+1 下限（CR-2026-09-06-#24b）**：
+    /// 选举时只重置 next_index、不重置 match_index（election.rs become_leader），
+    /// 分叉场景（Figure 8）下 match_index 可能 stale-high——Follower 在别的
+    /// Leader 手下截断过冲突后缀，本节点 mi 记着已被截掉的位置。若本函数以
+    /// mi+1 为下限，prev=mi 永远被拒且降不下去 → 活锁，对齐探测的唯一活路
+    /// 被自己堵死。乱序 ACK（stale 成功响应把 mi 顶高）同理由此纠偏。
+    /// 宁可重复探测，不可活锁。
     pub fn decrement_next_index(&self, node_id: NodeId) {
         let mut inner = self.inner.lock();
         if let Some(ni) = inner.next_index.get_mut(&node_id) {

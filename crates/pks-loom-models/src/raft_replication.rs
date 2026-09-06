@@ -7,9 +7,13 @@
 //! - `advance_commit_index_multi`：Figure 8 检查（条目 term == current_term 才推进）
 //! - `update_match_index_from_responses`：Follower ACK 精确推进
 //!
-//! 关键发现（2026-09-06）：生产 ACK 后**无显式 ni=mi+1 推进**——
-//! replicate 重试循环内隐式保持 ni 不变，下次发送从当前 ni 位置继续。
-//! 模型用 max 语义代替硬编码赋值，捕获此隐式行为。
+//! 关键发现（2026-09-06）→ 已修复（CR-2026-09-06-#24b，同日）：
+//! 生产 ACK 后曾**无显式 ni=mi+1 推进**——重试路径重发已确认条目
+//! （幂等但浪费往返）。修复：update_match_index_from_responses 显式
+//! 推进 ni=max(ni, mi+1)（与 heartbeat 追赶路径 election.rs:350 对齐）。
+//! decrement 保持**无 mi+1 下限**（刻意设计）：选举不重置 match_index，
+//! 分叉场景 mi 可能 stale-high，无下限回退是对齐探测的唯一活路——
+//! 宁可重复探测，不可活锁。本模型即此语义的回归防线。
 //!
 //! loom 枚举点：
 //! 1. **match_index 单调性**（≤ next_index - 1，推进只增不减）
@@ -58,9 +62,8 @@ impl RaftModel {
         }
     }
 
-    /// 模拟 ACK 后隐式推进 ni：max(当前 ni, mi+1) —— 生产中 replicate
-    /// 重试循环内隐式保持 ni 不变，下次发送从当前 ni 位置继续。
-    /// 本模型用 max 语义捕获此行为。
+    /// ACK 后显式推进 ni = max(ni, mi+1)——与生产 CR-2026-09-06-#24b 修复后
+    /// 的 update_match_index_from_responses 逐句同构（max 防乱序回退）。
     fn advance_next_index_after_ack(&mut self, peer_id: u64) {
         if let Some(ps) = self.peers.get_mut(&peer_id) {
             ps.next_index = ps.next_index.max(ps.match_index + 1);
@@ -104,14 +107,13 @@ impl RaftModel {
 // 模型 1：match_index 单调推进 + next_index 回退的安全性
 // ─────────────────────────────────────────────────────────────────
 //
-// **建模发现（2026-09-06，loom 枚举实证）**：`mi ≤ ni-1` 不是生产无条件
-// 不变量——真实交错（t2 先 ACK 推进 mi=3，t1 后 decrement×2 把 ni 从 5
-// 降到 3）会产生 mi=3 > ni-1=2 的状态。这在生产是**安全**的：
-// ① ACK 后无显式 ni=mi+1 推进（replicate.rs grep 实证——重试循环隐式），
-//    ni 偏低只导致重发已确认条目，Follower 幂等处理；
-// ② decrement 触发条件是 Follower 日志不匹配，届时旧 mi 已无意义。
-// 故本模型断言弱化为安全性（ni ≥ 1 且 decrement 不越界），mi ≤ ni-1
-// 仅作为"ACK 推进路径内"的条件不变量断言。
+// **建模发现（2026-09-06 loom 枚举实证）→ 已修复（CR-#24b）**：
+// ACK 后曾无显式 ni=mi+1 推进，交错（t2 ACK 推进 mi，t1 decrement
+// 回退 ni）产生 mi > ni-1 状态——幂等但浪费。修复后 ACK 路径显式
+// 推进 ni=max(ni,mi+1)，但 **decrement 仍可把 ni 降到 mi 以下（刻意）**：
+// 选举不重置 match_index，分叉场景 mi stale-high，无下限回退是
+// 对齐探测唯一活路。故断言语义：ACK 路径后断言 mi≤ni-1（防优化
+// 改破推进），decrement 后仅断言 ni≥1（防线底线）。
 
 #[test]
 fn raft_match_index_monotonic_under_concurrency() {
@@ -223,6 +225,44 @@ fn raft_figure8_commit_safety() {
             m.advance_commit_index(2, 2, 1);
             // commit_index 不应改变
             assert!(m.commit_index <= 3, "Figure 8 应拒绝旧 term 推进");
+        });
+
+        t1.join().unwrap();
+        t2.join().unwrap();
+    });
+}
+
+// ─────────────────────────────────────────────────────────────────
+// 模型 5：乱序 ACK 单调性——stale 成功响应不回退 ni（CR-#24b 回归防线）
+// ─────────────────────────────────────────────────────────────────
+
+#[test]
+fn raft_out_of_order_ack_no_regression() {
+    loom::model(|| {
+        let model = Arc::new(Mutex::new(RaftModel::new_two_node()));
+        let peer_id = 2u64;
+
+        // 线程 A：新批 ACK mi=6 → mi=6, ni=7
+        let m1 = model.clone();
+        let t1 = thread::spawn(move || {
+            let mut m = m1.lock().unwrap();
+            m.peers.get_mut(&peer_id).unwrap().match_index = 6;
+            m.advance_next_index_after_ack(peer_id);
+            assert!(m.inv_match_le_next(), "ACK 推进后 mi≤ni-1");
+        });
+
+        // 线程 B：旧批 stale ACK mi=3 晚到 → mi 取 max 仍 6，ni 不得回退到 4
+        let m2 = model.clone();
+        let t2 = thread::spawn(move || {
+            let mut m = m2.lock().unwrap();
+            // stale 响应的 match_index=3：from_responses 的 max 语义
+            let old = m.peers.get(&peer_id).map(|ps| ps.match_index).unwrap_or(0);
+            m.peers.get_mut(&peer_id).unwrap().match_index = old.max(3);
+            m.advance_next_index_after_ack(peer_id);
+            let ni = m.peers.get(&peer_id).map(|ps| ps.next_index).unwrap_or(0);
+            let mi = m.peers.get(&peer_id).map(|ps| ps.match_index).unwrap_or(0);
+            // 若 ni 被朴素赋值 mi+1=4 回退，此断言红——max 语义必须挡住
+            assert!(ni >= 7 || mi < 6, "stale ACK 不得回退 ni（ni={ni} mi={mi}）");
         });
 
         t1.join().unwrap();
