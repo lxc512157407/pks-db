@@ -1,0 +1,80 @@
+{
+  "id": "agent_subscription_tiers",
+  "stratum": "A4",
+  "description": "订阅新购-升级-再升级（upsert 语义）",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "upsert",
+      "data": {
+        "id": 1,
+        "amount": 30,
+        "memo": "basic"
+      },
+      "expect": "ok"
+    },
+    {
+      "op": "upsert",
+      "data": {
+        "id": 1,
+        "amount": 80,
+        "memo": "pro"
+      },
+      "expect": "ok"
+    },
+    {
+      "op": "upsert",
+      "data": {
+        "id": 1,
+        "amount": 120,
+        "memo": "max"
+      },
+      "expect": "ok"
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 1
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "memo",
+        "value": "max"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 120
+      }
+    }
+  ]
+}

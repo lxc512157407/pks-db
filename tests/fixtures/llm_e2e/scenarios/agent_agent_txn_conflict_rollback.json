@@ -1,0 +1,68 @@
+{
+  "id": "agent_txn_conflict_rollback",
+  "stratum": "A4",
+  "description": "事务内冲突插入回滚",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 66,
+          "memo": "row-1"
+        }
+      ]
+    },
+    {
+      "op": "begin"
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 1,
+        "amount": 77
+      },
+      "expect": "error"
+    },
+    {
+      "op": "rollback"
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 1
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "amount",
+        "value": 66
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    }
+  ]
+}

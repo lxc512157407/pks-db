@@ -1,0 +1,94 @@
+{
+  "id": "agent_restaurant_order",
+  "stratum": "A4",
+  "description": "餐厅点单-加菜-退菜-结账",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 40,
+          "memo": "row-1"
+        },
+        {
+          "id": 2,
+          "amount": 60,
+          "memo": "row-2"
+        }
+      ]
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 2
+      },
+      "data": {
+        "amount": 75
+      }
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 3,
+          "amount": 30,
+          "memo": "row-3"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 145
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 3
+      },
+      "meta": {
+        "why": "cancel_dish"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 115
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 2
+      }
+    }
+  ]
+}

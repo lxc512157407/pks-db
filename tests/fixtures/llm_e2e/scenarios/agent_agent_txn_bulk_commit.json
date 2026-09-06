@@ -1,0 +1,79 @@
+{
+  "id": "agent_txn_bulk_commit",
+  "stratum": "A4",
+  "description": "事务内批量入库提交",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 10,
+          "memo": "row-1"
+        }
+      ]
+    },
+    {
+      "op": "begin"
+    },
+    {
+      "op": "bulk_insert",
+      "data": [
+        {
+          "id": 2,
+          "amount": 20
+        },
+        {
+          "id": 3,
+          "amount": 30
+        }
+      ]
+    },
+    {
+      "op": "commit"
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 3
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 60
+      }
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 3,
+        "amount": 1
+      },
+      "expect": "error"
+    }
+  ]
+}

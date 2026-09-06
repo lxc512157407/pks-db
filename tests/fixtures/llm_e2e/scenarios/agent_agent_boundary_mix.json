@@ -1,0 +1,89 @@
+{
+  "id": "agent_boundary_mix",
+  "stratum": "A4",
+  "description": "边界值组合-零/负/null 共存",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 0,
+          "memo": "row-1"
+        },
+        {
+          "id": 2,
+          "amount": -5,
+          "memo": "row-2"
+        }
+      ]
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 3,
+        "amount": null,
+        "memo": "n"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 3
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 1
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "amount",
+        "value": 0
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 2
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "amount",
+        "value": -5
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 3
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "memo",
+        "value": "n"
+      }
+    }
+  ]
+}

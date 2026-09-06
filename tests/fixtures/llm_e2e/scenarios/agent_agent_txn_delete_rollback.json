@@ -1,0 +1,83 @@
+{
+  "id": "agent_txn_delete_rollback",
+  "stratum": "A4",
+  "description": "事务内删除回滚恢复",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 111,
+          "memo": "row-1"
+        },
+        {
+          "id": 2,
+          "amount": 222,
+          "memo": "row-2"
+        }
+      ]
+    },
+    {
+      "op": "begin"
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 1
+      },
+      "meta": {
+        "why": "mistake_delete"
+      }
+    },
+    {
+      "op": "rollback"
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 2
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 1
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "amount",
+        "value": 111
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 333
+      }
+    }
+  ]
+}
