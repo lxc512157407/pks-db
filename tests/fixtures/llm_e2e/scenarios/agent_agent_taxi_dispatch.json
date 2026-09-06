@@ -1,0 +1,68 @@
+{
+  "id": "agent_taxi_dispatch",
+  "stratum": "A4",
+  "description": "网约车派单-接单-完成-取消",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 30,
+          "memo": "row-1"
+        }
+      ]
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 1
+      },
+      "data": {
+        "amount": 45
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 1
+      },
+      "meta": {
+        "why": "trip_cancel"
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 1
+      },
+      "expect": "any"
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 0
+      }
+    }
+  ]
+}

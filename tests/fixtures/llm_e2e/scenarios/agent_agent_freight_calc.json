@@ -1,0 +1,82 @@
+{
+  "id": "agent_freight_calc",
+  "stratum": "A4",
+  "description": "运费计算-首重-续重-优惠",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 12,
+          "memo": "row-1"
+        }
+      ]
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 2,
+          "amount": 24,
+          "memo": "row-2"
+        }
+      ]
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 2
+      },
+      "data": {
+        "amount": 20
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 32
+      }
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 3,
+          "amount": -5,
+          "memo": "row-3"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 27
+      }
+    }
+  ]
+}

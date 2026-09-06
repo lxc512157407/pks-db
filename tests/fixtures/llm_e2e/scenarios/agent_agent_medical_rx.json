@@ -1,0 +1,84 @@
+{
+  "id": "agent_medical_rx",
+  "stratum": "A4",
+  "description": "处方开药-发药-退药",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 3,
+          "memo": "row-1"
+        },
+        {
+          "id": 2,
+          "amount": 5,
+          "memo": "row-2"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 2
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 1
+      },
+      "meta": {
+        "why": "rx_return"
+      }
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 3,
+          "amount": 2,
+          "memo": "row-3"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 7
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 2
+      }
+    }
+  ]
+}

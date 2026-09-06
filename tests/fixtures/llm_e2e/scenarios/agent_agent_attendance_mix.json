@@ -1,0 +1,65 @@
+{
+  "id": "agent_attendance_mix",
+  "stratum": "A4",
+  "description": "员工考勤-打卡-请假-加班",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 8,
+          "memo": "row-1"
+        }
+      ]
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 1
+      },
+      "meta": {
+        "why": "sick_leave"
+      }
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 2,
+          "amount": 10,
+          "memo": "row-2"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 2
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "amount",
+        "value": 10
+      }
+    }
+  ]
+}

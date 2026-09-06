@@ -1,0 +1,73 @@
+{
+  "id": "agent_clinic_reregister",
+  "stratum": "A4",
+  "description": "医疗挂号-退号-改号",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 50,
+          "memo": "row-1"
+        }
+      ]
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 1
+      },
+      "meta": {
+        "why": "cancel_appointment"
+      }
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 2,
+          "amount": 60,
+          "memo": "row-2"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 2
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "amount",
+        "value": 60
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    }
+  ]
+}

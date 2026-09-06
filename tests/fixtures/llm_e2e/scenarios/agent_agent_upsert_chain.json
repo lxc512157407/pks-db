@@ -1,0 +1,82 @@
+{
+  "id": "agent_upsert_chain",
+  "stratum": "A4",
+  "description": "upsert 新行-更新-再更新",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "upsert",
+      "data": {
+        "id": 1,
+        "amount": 100,
+        "memo": "v1"
+      },
+      "expect": "ok"
+    },
+    {
+      "op": "upsert",
+      "data": {
+        "id": 1,
+        "amount": 200,
+        "memo": "v2"
+      },
+      "expect": "ok"
+    },
+    {
+      "op": "upsert",
+      "data": {
+        "id": 1,
+        "amount": 300,
+        "memo": "v3"
+      },
+      "expect": "ok"
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 1
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "memo",
+        "value": "v3"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {
+        "id": 1
+      },
+      "verify": {
+        "kind": "field_equals",
+        "column": "amount",
+        "value": 300
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 1
+      }
+    }
+  ]
+}

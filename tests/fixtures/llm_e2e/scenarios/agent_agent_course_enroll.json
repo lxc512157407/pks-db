@@ -1,0 +1,88 @@
+{
+  "id": "agent_course_enroll",
+  "stratum": "A4",
+  "description": "课程报名-满员-候补转正",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 30,
+          "memo": "row-1"
+        },
+        {
+          "id": 2,
+          "amount": 30,
+          "memo": "row-2"
+        },
+        {
+          "id": 3,
+          "amount": 30,
+          "memo": "row-3"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 3
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 1
+      },
+      "meta": {
+        "why": "drop_out"
+      }
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 4,
+          "amount": 30,
+          "memo": "row-4"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 3
+      }
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 4,
+        "amount": 1
+      },
+      "expect": "error"
+    }
+  ]
+}

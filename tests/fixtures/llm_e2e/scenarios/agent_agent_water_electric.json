@@ -1,0 +1,71 @@
+{
+  "id": "agent_water_electric",
+  "stratum": "A4",
+  "description": "水电缴费-账单生成-支付",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 150,
+          "memo": "row-1"
+        }
+      ]
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 1
+      },
+      "data": {
+        "amount": 200
+      }
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 2,
+          "amount": -200,
+          "memo": "row-2"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 0
+      }
+    },
+    {
+      "op": "insert",
+      "data": {
+        "id": 2,
+        "amount": 1
+      },
+      "expect": "error"
+    }
+  ]
+}

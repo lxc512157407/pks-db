@@ -1,0 +1,90 @@
+{
+  "id": "agent_voting_poll",
+  "stratum": "A4",
+  "description": "投票统计-投票-改票-截止",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 1,
+          "memo": "row-1"
+        },
+        {
+          "id": 2,
+          "amount": 1,
+          "memo": "row-2"
+        },
+        {
+          "id": 3,
+          "amount": 1,
+          "memo": "row-3"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 3
+      }
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 1
+      },
+      "data": {
+        "amount": 0
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 2
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 3
+      },
+      "meta": {
+        "why": "vote_closed"
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 1
+      }
+    }
+  ]
+}

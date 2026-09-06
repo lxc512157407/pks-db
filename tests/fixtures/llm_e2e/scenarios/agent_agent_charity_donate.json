@@ -1,0 +1,81 @@
+{
+  "id": "agent_charity_donate",
+  "stratum": "A4",
+  "description": "慈善捐款-募捐-拨款-公示",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 1000,
+          "memo": "row-1"
+        },
+        {
+          "id": 2,
+          "amount": 500,
+          "memo": "row-2"
+        },
+        {
+          "id": 3,
+          "amount": 800,
+          "memo": "row-3"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 2300
+      }
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 4,
+          "amount": -1200,
+          "memo": "row-4"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 1100
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 4
+      }
+    }
+  ]
+}

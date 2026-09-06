@@ -1,0 +1,82 @@
+{
+  "id": "agent_lease_contract",
+  "stratum": "A4",
+  "description": "租约签订-租金支付-退租结算",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 3000,
+          "memo": "row-1"
+        },
+        {
+          "id": 2,
+          "amount": 3000,
+          "memo": "row-2"
+        },
+        {
+          "id": 3,
+          "amount": 3000,
+          "memo": "row-3"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 9000
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 3
+      },
+      "meta": {
+        "why": "lease_end"
+      }
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 4,
+          "amount": -1500,
+          "memo": "row-4"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 4500
+      }
+    }
+  ]
+}

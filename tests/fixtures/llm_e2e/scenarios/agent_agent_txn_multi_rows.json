@@ -1,0 +1,87 @@
+{
+  "id": "agent_txn_multi_rows",
+  "stratum": "A4",
+  "description": "事务内多行操作提交",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "begin"
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 10,
+          "memo": "row-1"
+        }
+      ]
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 2,
+          "amount": 20,
+          "memo": "row-2"
+        }
+      ]
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 3,
+          "amount": 30,
+          "memo": "row-3"
+        }
+      ]
+    },
+    {
+      "op": "update",
+      "filters": {
+        "id": 1
+      },
+      "data": {
+        "amount": 15
+      }
+    },
+    {
+      "op": "commit"
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 3
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 65
+      }
+    }
+  ]
+}

@@ -1,0 +1,90 @@
+{
+  "id": "agent_logistics_hub",
+  "stratum": "A4",
+  "description": "物流枢纽-到件-分拣-发件",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 50,
+          "memo": "row-1"
+        },
+        {
+          "id": 2,
+          "amount": 50,
+          "memo": "row-2"
+        },
+        {
+          "id": 3,
+          "amount": 50,
+          "memo": "row-3"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 150
+      }
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 1
+      },
+      "meta": {
+        "why": "sorted_out"
+      }
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 4,
+          "amount": 48,
+          "memo": "row-4"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 148
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 3
+      }
+    }
+  ]
+}

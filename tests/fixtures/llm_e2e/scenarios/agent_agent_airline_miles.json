@@ -1,0 +1,81 @@
+{
+  "id": "agent_airline_miles",
+  "stratum": "A4",
+  "description": "航空里程-累积-兑换-过期",
+  "fields": [
+    {
+      "name": "id",
+      "type": "I64",
+      "primary_key": true,
+      "nullable": false
+    },
+    {
+      "name": "amount",
+      "type": "I64",
+      "nullable": true
+    },
+    {
+      "name": "memo",
+      "type": "String",
+      "nullable": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 1,
+          "amount": 5000,
+          "memo": "row-1"
+        }
+      ]
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 2,
+          "amount": -2000,
+          "memo": "row-2"
+        }
+      ]
+    },
+    {
+      "op": "delete",
+      "filters": {
+        "id": 2
+      },
+      "meta": {
+        "why": "miles_expire"
+      }
+    },
+    {
+      "op": "insert",
+      "data": [
+        {
+          "id": 3,
+          "amount": 1000,
+          "memo": "row-3"
+        }
+      ]
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "sum",
+        "column": "amount",
+        "equals": 6000
+      }
+    },
+    {
+      "op": "select",
+      "filters": {},
+      "verify": {
+        "kind": "row_count",
+        "equals": 2
+      }
+    }
+  ]
+}
