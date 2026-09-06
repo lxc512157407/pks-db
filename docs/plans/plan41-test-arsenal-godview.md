@@ -258,6 +258,36 @@
 - **向量系**：原表全空白，#14/#15/#16 三刀覆盖"召回率 + 数值正确性 + 真实 embedding"三面；
 - **国内生态实质**：SQL 系 TiDB(#10) 可拿；向量系只有 Zilliz VectorDBBench(#16) 独苗；腾讯云/华为无开源资产。
 
+### 5.5c 语料管理架构决策（2026-09-06 用户拍板）
+
+> 触发：用户问"语料仓独立还是混主仓"，定案**私有仓 + 公司内部公用**。
+
+**分层决策**：
+| 层 | 内容 | 去处 | 理由 |
+|---|------|------|------|
+| harness/门禁 | `tests/slt_corpus_runner.rs`、recall loader、CI wiring | **主仓** | 与引擎同仓，改语义同步改断言；CI 天然可达 |
+| **外部多源语料** | SQLite SLT / PG regress / DuckDB SLT / MySQL MTR / 向量集 | **私有仓 `pks-corpus`** | 公司内部公用不触发 GPL（GPL 义务以"向法人外分发"为触发）；统一版本对齐；不随产品开源 |
+| 自产语料 | 场景集、生成器种子、MTR→SLT 转换产物、skip/台账 | 私有仓 `native/` 子目录（将来可单独公开） | 与 external/ 严格分层——衍生隔离（MTR 原文件 GPLv2，转换产物/skip 台账非衍生可自由处置） |
+
+**私有仓结构约定**：
+```
+pks-corpus/               # 私有，永不随产品公开
+├── external/             # 外部多源，目录名带许可标注
+│   ├── sqlite-slt/       # public domain
+│   ├── pg-regress/       # PostgreSQL License
+│   ├── duckdb-slt/       # MIT
+│   ├── mysql-mtr/        # GPLv2 ← 红线源
+│   └── ann-benchmarks/   # 数据随上游
+├── native/               # 自产：场景/种子/转换产物/台账
+└── MANIFEST.toml         # 每源：上游 commit / 许可 / 拉取日期 / 总 SHA
+```
+
+**MANIFEST.toml 是 TiDB 死因的制度化解药**——每源 pin 上游 commit + 记录拉取日期，同步断裂（上游推进、我方没跟）一眼可见，杜绝"镜像停在 2014 没人发现"。
+
+**时机**：现在就建（不等门禁化）——多源已在册（SQLite/PG 落盘中，MySQL/向量排队），越晚建散落越多，统一成本越高。建好后门禁化直接 pin manifest 里的 commit，harness 路径不变。
+
+**GPL 红线重申**：`pks-corpus` 永不随 PKS-DB 产品公开；将来开源时产品仓引用 harness 即可，语料靠拉取脚本指向私有仓，结构与现状完全兼容。
+
 ---
 
 ## 六、2026 顶会前沿吸收（第三轮外部评审，2026-09-01）
