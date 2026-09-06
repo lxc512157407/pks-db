@@ -37,7 +37,7 @@
 | 19 | 变异测试（mutation） | 🟡 40% | 30%（试点）已超 | 渐进 | ✅ 复测三连跳 0.0%→21.3%→45.4%（2026-09-03，§10.1）；✅ 二次复测 45.4%→**78.9%**（2026-09-04：按 324 missed 热区分布六文件补 72 条测试，663 mutants / 523 caught / 53 missed / 70min，超 30% 试点目标；**顺手挖出第三例迁移失联**：extract_expr_value 一元负号分支在 plan34 S5-批B（11151ee1）迁移时丢失→PostGIS 负坐标 bug 复活→已重落地+回归断言，见 §10.1）；剩余 53 多为等价变异与 DDL 深链路，转运营 |
 | 20 | UB/内存安全（Miri） | 🟡 30% | 50%（天花板） | 结构受限 | **WSL 通道可行（2026-09-06 定性：非结构性排除）**——Windows MSVC 不可用，但 WSL 子系统可跑（wrapper 已建 scripts/wsl/miri-wrapper.sh，CI 口径 quality.yml 现役）；当前唯一卡点=同事未提交的 [patch.crates-io] datafusion 本地路径 patch 在 WSL 断链（路径桥接 symlink 后仍因 workspace.package.edition 断链），**patch 提交即可重试上探**；50% 天花板理由仅剩 tokio/io 不支持（见 §9.3） |
 | 21 | **确定性仿真（loom/shuttle）** | 🟡 55%（`cfcfb072`/`1d871182`） | **60%** | 渐进（§11 差距1） | ✅ **枚举档完整（2026-09-06）**：`pks-loom-models` 叶子 crate 5 模型 13/13 真枚举全绿（`1d871182` 增 batch_window 攒批窗口 + txn_journal_full OCC 撤销日志 I1-I4——rollback phantom journal 侧锚）；**库内双分支模型的 loom 枚举此前被 tokio loom-cfg 冲突阻断，本轮回宿后首次跑通**。建模教训入档：Condvar 阻塞等待不可枚举（栈溢出）→ 两阶段形态。剩余：Raft 复制层状态机（replicate/commit 竞态）、benchmark 驱动枚举规模上调；对标 FoundationDB Flow/TigerBeetle VOPR |
-| 22 | **生态兼容/驱动矩阵** | 🟢 50%（`66df92d3`/`04daaf1f`/`fa547101`） | **50% 达标** | 渐进（§11 差距4） | ✅ **三大生态官方/经典驱动 E2E（2026-09-06）**：①psycopg3 Python 六面（`66df92d3`）；②pgjdbc 42.7.4 Java 五面（`04daaf1f`，宿主便携 JDK17）；③lib/pq Go 五面（`fa547101`，宿主 Go 1.26.4 + vendor 源码入库离线 CI）。**累计修 4 个 wire 协议缺陷**（Bind 参数丢弃/二进制解码/CommandComplete 双行数/ParameterDescription 申报缺失——后两个由 lib/pq 严格性暴露）。⚠️ pgwire_matrix/dml FAIL 为 pre-existing 陈旧（v1 只读门，待 v2 写面）。剩余：ODBC（市场触发）、Python SDK 扩展 |
+| 22 | **生态兼容/驱动矩阵** | 🟢 50%（`66df92d3`/`04daaf1f`/`fa547101`） | **50% 达标** | 渐进（§11 差距4） | ✅ **三大生态官方/经典驱动 E2E（2026-09-06）**：①psycopg3 Python 六面（`66df92d3`）；②pgjdbc 42.7.4 Java 五面（`04daaf1f`，宿主便携 JDK17）；③lib/pq Go 五面（`fa547101`，宿主 Go 1.26.4 + vendor 源码入库离线 CI）。**累计修 4 个 wire 协议缺陷**（Bind 参数丢弃/二进制解码/CommandComplete 双行数/ParameterDescription 申报缺失——后两个由 lib/pq 严格性暴露）。⚠️ pgwire_matrix/dml FAIL 为 pre-existing 陈旧（v1 只读门，待 v2 写面）。剩余：ODBC 按 §ODBC 决策（市场触发，见决策记录）、Python SDK 扩展 |
 | 23 | **OLTP 负载基准（TPC-C/YCSB 类）** | 🟢 45%（`6943deb3`/`3b45f28d`/ycsb） | **40% 达标** | 可冲刺（§11 差距6） | ✅ **双形态落地（2026-09-05~06）**：①`tpcc_lite_bench`——TPC-C 标准 5 事务混比（45/43/4/4/4）+ 双守恒律（金额转移+库存扣减），曾挖出并发丢失更新引擎 bug 三连修（`3b45f28d`），修复后 4 线程三轮全 PASS（≈3万tps）；②`ycsb_lite_bench`（`66df92d3` 后续）——YCSB-core A/B/C/F 四 workload，F=事务 RMW 守恒律探针（4 线程 3000 RMW final=expected 精确对账 PASS），A 3.6万/B 18万/C 27万 ops/s。两者均挂夜巡 heavy_benches 组（守恒律违例=非零退出）。剩余：长稳 soak（plan45 联动）与 YCSB D/E（扫描形态）按需补 |
 | 24 | **多机分布式测试** | 🟢 50%（`5b0dc279`/`1a35ca64`/`9d0aba9f`） | **40% 超额** | 渐进（§11 差距2） | ✅ **三台阶交付（2026-09-06）**：①`two_node_network_tests`（`5b0dc279`）——双节点真网络链路三场景（选举/复制/majority 检测）；②`partition_injection_tests`（`1a35ca64`）——FaultyTransport 定向分区三场景（分区拒写/愈合恢复/单侧安全）；③`wal_divergence_tests`（`9d0aba9f`）——WAL 日志分叉三场景（prevLogTerm 冲突拒绝/过时 Leader 拒绝/更高 term 退位），**挖出并入档已知边界**：纯内存模式无 term 历史，Log Matching Property 只有保守保证（生产必须 with_persistence）。⚠️ 引擎缺口在档：Follower 落后补发不存在——多机交付前必修。剩余：WSL2 双进程隔离；Jepsen 按需，分布式形态对外交付时升准入门槛 |
 | 25 | **向量检索正确性（recall/数值）** | 🔴 0%（原表 24 项全遗漏——2026-09-06 用户点名补列） | **40%** | 可冲刺 | 现状=引擎丰富（HNSW/DiskANN/IVF-PQ/SQ/crack-IVF）+ recall 闭环已建（`pks-vector` tests/recall_eval.rs brute_force+compute_recall）但**全喂随机向量，零外部语料、零已知答案断言**；第一刀=§5.5b #14 ann-benchmarks SIFT1M HDF5（自带 gt）+ #15 pgvector 数值断言集，~1 人日填真空；国内 Zilliz VectorDBBench(#16) 独苗在册 |
@@ -397,6 +397,20 @@ pks-corpus/               # 私有，永不随产品公开
 
 ## 八、JVM 工具链定案的局部修订 + WSL 环境实录（2026-09-01 下午）
 
+### 8.0 ODBC 决策（2026-09-06 定案：市场触发，不随 dashboard 触发）
+
+> 背景：三生态驱动 E2E 落地后（#22 达标），评估 ODBC 是否随 dashboard 排期。
+
+**结论：ODBC 留作"市场触发"项，dashboard 不构成触发条件。**
+
+判定依据：
+- **dashboard 的接入架构与 ODBC 无关**：38 页 dashboard（plan31/plan26）是纯 Web UI——浏览器走 HTTP + DSQP/MCP 协议直连后端；数据消费面（Browser 行内编辑/Tables schema/QueryEditor/Copilot/外部数据源管理）零 ODBC 需求；数据出口（`crates/pks-mcp/src/admin/export.rs`）只产 csv/xlsx，前端导出走 IndexedDB 本地快照，**不经数据库连接层**。dashboard 全链路是自家前端+自家协议的封闭链路。
+- **ODBC 的真实消费方**是"第三方 BI 工具作为客户端连进数据库"（Tableau/Power BI/Grafana 经 ODBC 发 SQL）——该场景目前无客户、无 POC、无产品承诺。
+- **激活条件**（任一成立即排期）：① 客户/POC 要求 Tableau/Power BI/Metabase/Grafana 直连做报表；② 产品对外承诺"兼容 Windows 数据源生态"；③ 分布式/云形态准入清单列入（与 Jepsen 同处理范式）。
+- **激活后的优先级**：Tableau/Metabase/Grafana 均原生支持 PostgreSQL 协议——**先试 pgwire 直连**（已过三大官方驱动验证：psycopg3/pgjdbc/lib/pq，累计修 4 个 wire 缺陷），**ODBC 只留给只认 ODBC 数据源的老工具**，大概率是第二选项非第一。
+
+---
+
 > 背景：用户追问"金仓达梦做不做 Jepsen/TLA+/SQLancer → 有 WSL 是不是就能跑"。
 > 结论修正：原"⚫ 排除（JVM/离线）"的定案对 **TLA+/Jepsen 维持不变**（真成本在
 > 规约工程/测试工程与多机环境，不在 JVM 装机），但 **SQLancer 解除排除**——
@@ -665,7 +679,7 @@ SQLancer 对打 PKS：pgwire DML fallback 已通（2026-09-02 census 实测：se
 | 1 | 确定性仿真缺位（loom 声明未用） | loom 模型先行：WAL GroupCommit/攒批窗口/OCC txn_journal 各 1-2 个并发结构 2-3 线程枚举模型，失败可确定性重放；中期评估 shuttle 全局调度 | W1（可冲刺） | #21 |
 | 2 | 多机分布式测试平台 | WSL2 双节点最小场景起步（Raft 崩溃/重启/WAL 追赶单链路）→ 分区/脑裂/WAL 分叉 → Jepsen checker 按需转正（§8 定案衔接）；分布式形态对外交付前升准入门槛 | W3 | #24 |
 | 3 | 黄金语料门禁化不足 | ①pinned SLT 子集（98.3%）升 CI 阻断门 ②PG regress 语料搬运（harness 现成，近零边际）③1846 条 exec_err 建清偿台账（挂 DF 执行能力差距账） | W1（可冲刺） | #18 联动 |
-| 4 | 生态兼容/驱动矩阵 | pgwire 协议测试矩阵化（扩展查询协议/事务块/错误恢复/类型往返）；Python SDK E2E 扩多语言（Go/Java 按产品承诺排序）；JDBC/ODBC 按市场优先级 | W2 | #22 |
+| 4 | 生态兼容/驱动矩阵 | pgwire 协议测试矩阵化（扩展查询协议/事务块/错误恢复/类型往返）；Python SDK E2E 扩多语言（Go/Java 按产品承诺排序）；JDBC/ODBC 按市场优先级（ODBC 已定案市场触发：dashboard 为自家 Web UI 链路不构成触发，BI 工具接入先试 pgwire 直连——见 §8.0） | W2 | #22 |
 | 5 | 常驻化与运营连续性 | ①SQLancer+sqlsmith 常驻夜巡档（WSL 编排，环境全备）②nightly_watch 外层存活性守护（看门狗看守门狗）③TSan 档（WSL nightly，quality.yml）④磁盘满 Linux-only 解封（WSL 跑） | W1（可冲刺） | #6/#11 联动 |
 | 6 | OLTP 负载基准 | TPC-C 精简变体（5 事务 × 并发 × 守恒律对账）或 YCSB-core workload A-F；与 plan45 soak 台账联动（审计无界 #1/#2 即 OLTP soak 的已知死因） | W2 | #23 |
 | 7 | rollback phantom 类调度敏感 bug | 修复已登记 bug（plan47 B4，事务内读缓存回滚未失效）+ **该类 bug 转化为 loom 靶场第一刀**（差距 1 的实战验证） | W1 | #21 联动 |
