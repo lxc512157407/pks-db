@@ -11,9 +11,14 @@
 //!   --rpc-port     Raft gRPC 服务端口（对等节点连此口）
 //!   --ctrl-port    控制 HTTP 端口（编排器健康探针/驱动操作）
 //!   --wal-dir      WAL 持久化目录（RaftLogStore::open）
-//!   --peer         对等节点 "id:rpc_port"（可多个，逗号分隔）
+//!   --peer         对等节点（可多个，逗号分隔），两种形态：
+//!                  "id:rpc_port"——同机，IP 用本机 advertise；
+//!                  "id@ip:rpc_port"——跨机/跨 OS，peer 真实 IP（如 Windows 节点
+//!                  从 WSL 视角的 gateway IP 172.28.x.1）
 //!   --rpc-bind     gRPC 监听地址（默认 127.0.0.1；跨 OS 测试用 0.0.0.0）
 //!   --ctrl-bind    控制 HTTP 监听地址（默认 127.0.0.1；跨 OS 测试用 0.0.0.0）
+//!   --advertise-ip 对等互连地址（默认=rpc-bind；bind 0.0.0.0 时须给真实 IP，
+//!                  如 WSL eth0——0.0.0.0 不能作为拨号目标）
 //!
 //! 控制 HTTP 面（纯 std，无框架——保持依赖薄）：
 //!   GET  /health          → "OK"（进程存活探针）
@@ -120,10 +125,15 @@ struct Args {
     rpc_port: u16,
     ctrl_port: u16,
     wal_dir: String,
-    peers: Vec<(u64, u16)>, // (id, rpc_port)
+    peers: Vec<(u64, String)>, // (id, advertise_ip:rpc_port)——跨 OS 时 peer IP 与本机不同
     // 跨 OS/多机测试：bind 地址参数化（默认 127.0.0.1 保持现有测试兼容）
     rpc_bind: String,   // gRPC 服务监听地址（默认 127.0.0.1）
     ctrl_bind: String,  // 控制 HTTP 监听地址（默认 127.0.0.1）
+    // advertise：对等节点互连地址（ClusterConfig.nodes 里的 rpc_addr）。
+    // 与监听解耦：bind 0.0.0.0 时 peer 拨号不能也用 0.0.0.0（依赖 OS
+    // 把 0.0.0.0 当 localhost 的巧合），须告知对端真实可达 IP（如 WSL
+    // eth0）。默认 = rpc_bind（单机回环场景监听即互连，行为不变）。
+    advertise_ip: String,
 }
 
 fn parse_args() -> Args {
@@ -134,6 +144,7 @@ fn parse_args() -> Args {
     let mut peers = Vec::new();
     let mut rpc_bind = "127.0.0.1".to_string();
     let mut ctrl_bind = "127.0.0.1".to_string();
+    let mut advertise_ip = String::new(); // 空 = 跟随 rpc_bind
     let argv: Vec<String> = std::env::args().collect();
     let mut i = 1;
     while i < argv.len() {
@@ -144,11 +155,19 @@ fn parse_args() -> Args {
             "--wal-dir" => { wal_dir = argv[i + 1].clone(); i += 2; }
             "--rpc-bind" => { rpc_bind = argv[i + 1].clone(); i += 2; }
             "--ctrl-bind" => { ctrl_bind = argv[i + 1].clone(); i += 2; }
+            "--advertise-ip" => { advertise_ip = argv[i + 1].clone(); i += 2; }
             "--peer" => {
-                // "2:19103" 或多个逗号分隔
+                // "2:19103"（同机：IP 用本机 advertise）或 "2@172.28.116.163:19103"
+                // （跨机/跨 OS：peer 真实 IP）。多个逗号分隔。
                 for p in argv[i + 1].split(',') {
-                    let (pid, pport) = p.split_once(':').expect("--peer id:port");
-                    peers.push((pid.parse().unwrap(), pport.parse().unwrap()));
+                    let (pid_str, addr_str) = match p.split_once('@') {
+                        Some((pid, addr)) => (pid, addr.to_string()),
+                        None => {
+                            let (pid, port) = p.split_once(':').expect("--peer id:port 或 id@ip:port");
+                            (pid, format!("__SELF__:{port}")) // 占位：解析后替换为 advertise_ip
+                        }
+                    };
+                    peers.push((pid_str.parse().unwrap(), addr_str));
                 }
                 i += 2;
             }
@@ -157,13 +176,15 @@ fn parse_args() -> Args {
     }
     assert!(id != 0 && rpc_port != 0 && ctrl_port != 0 && !wal_dir.is_empty(),
             "--id/--rpc-port/--ctrl-port/--wal-dir 必填");
-    Args { id, rpc_port, ctrl_port, wal_dir, peers, rpc_bind, ctrl_bind }
+    let advertise_ip = if advertise_ip.is_empty() { rpc_bind.clone() } else { advertise_ip };
+    Args { id, rpc_port, ctrl_port, wal_dir, peers, rpc_bind, ctrl_bind, advertise_ip }
 }
 
-fn node_addr(id: u64, rpc_bind: &str, rpc_port: u16) -> NodeAddr {
+fn self_node_addr(id: u64, advertise_ip: &str, rpc_port: u16) -> NodeAddr {
     NodeAddr {
         id: NodeId::new(id),
-        rpc_addr: format!("{}:{rpc_port}", rpc_bind).parse().unwrap(),
+        // 互连地址用 advertise（对端真实可达 IP）；监听是另一回事（rpc_bind）
+        rpc_addr: format!("{}:{rpc_port}", advertise_ip).parse().unwrap(),
         internal_addr: None,
         rack_id: None,
     }
@@ -246,13 +267,24 @@ fn handle_ctrl(
 
 fn main() {
     let args = parse_args();
-    eprintln!("[raft-node] id={} rpc={}:{} ctrl={}:{} wal={} peers={:?}",
-              args.id, args.rpc_bind, args.rpc_port, args.ctrl_bind, args.ctrl_port, args.wal_dir, args.peers);
+    eprintln!("[raft-node] id={} rpc={}:{} ctrl={}:{} advertise={} wal={} peers={:?}",
+              args.id, args.rpc_bind, args.rpc_port, args.ctrl_bind, args.ctrl_port,
+              args.advertise_ip, args.wal_dir, args.peers);
 
-    // 集群配置：本节点 + peers（three_node 构造器覆写 node_count）
-    let mut nodes = vec![node_addr(args.id, &args.rpc_bind, args.rpc_port)];
-    for (pid, pport) in &args.peers {
-        nodes.push(node_addr(*pid, &args.rpc_bind, *pport));
+    // 集群配置：本节点 + peers（three_node 构造器覆写 node_count）。
+    // peer 互连地址全部用本机 advertise_ip 口径——同机编排假设（现有测试
+    // 均如此）；peer 的 rpc_port 取其自身端口。
+    let mut nodes = vec![self_node_addr(args.id, &args.advertise_ip, args.rpc_port)];
+    for (pid, addr_str) in &args.peers {
+        let resolved = addr_str.replace("__SELF__", &args.advertise_ip);
+        let (ip, port) = resolved.rsplit_once(':').expect("peer addr ip:port");
+        let rpc_addr = format!("{}:{}", ip, port.parse::<u16>().unwrap()).parse().unwrap();
+        nodes.push(NodeAddr {
+            id: NodeId::new(*pid),
+            rpc_addr,
+            internal_addr: None,
+            rack_id: None,
+        });
     }
     let config = ClusterConfig::three_node(args.id, nodes);
 

@@ -890,6 +890,7 @@ fn complete_delete_request_returns_table_error() {
     }));
 
     // Assert
+    eprintln!("[diag-del] ret = {:?}", result);
     assert!(result.is_err(), "delete 在不存在的表应返回错误");
     let err_msg = result.unwrap_err();
     assert!(

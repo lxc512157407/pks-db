@@ -152,7 +152,13 @@ impl PaxBackend {
             return Err(PksError::StorageError(format!("table {} not found", table)));
         };
         let t = table_arc.lock();
-        if let Some(gpu_rows) = self.gpu_scan_filtered(&t, filters) {
+        // GPU 路径只扫列存 blocks（build_rows_from_gpu_indices 以块内行号为
+        // 索引域），buffer/buffer_compact 未旋转行不在其输入——命中后必须
+        // 补扫行缓冲区再返回，否则未满 BLOCK_SIZE 的最新行全部漏掉
+        // （SLT index/delete 实锤：块内行 ≥5000 触发 GPU 后，DELETE 的
+        // scan_filtered 漏 buffer 行 → 漏删 → 后续查询读到"复活"行）。
+        if let Some(mut gpu_rows) = self.gpu_scan_filtered(&t, filters) {
+            gpu_rows.extend(t.scan_buffer_filtered(filters));
             return Ok(gpu_rows);
         }
         Ok(t.scan_filtered(filters))
@@ -170,8 +176,9 @@ impl PaxBackend {
             return Err(PksError::StorageError(format!("table {} not found", table)));
         };
         let t = table_arc.lock();
-        // GPU 路径暂不支持投影组合，退化为全列过滤
-        if let Some(gpu_rows) = self.gpu_scan_filtered(&t, filters) {
+        // GPU 路径暂不支持投影组合，退化为全列过滤（buffer 补扫同上）
+        if let Some(mut gpu_rows) = self.gpu_scan_filtered(&t, filters) {
+            gpu_rows.extend(t.scan_buffer_filtered(filters));
             return Ok(gpu_rows);
         }
         Ok(t.scan_filtered_projected(filters, fields))

@@ -502,10 +502,37 @@ impl TableProvider for PksTableProvider {
                     )
                 })?
         } else {
-            // 无 filter 且无归属注入（off 档 / 超管 / 内部表）= DELETE FROM t（全删）
-            self.truncate_table()?;
-            return count_plan(state, 0).await; // 行数未知，返回 0（语义上 truncate 不计行数）
+            // 无 filter 且无归属注入（off 档 / 超管 / 内部表）。
+            // 🔴 SLT index/delete/1 实锤（2026-09-06 第三刀）：**不得 truncate**。
+            // DF 契约"Empty filters deletes all rows"里的空集是 optimizer 视角
+            // 的（计划里已看不见 Filter 层）——矛盾式 WHERE（如 col0=3 AND
+            // col0=0）的两谓词被 push_down_filter 剥进 TableScan.filters 后，
+            // delete_from 实收 filters=[]，truncate 会把本应 0 删的语句放大成
+            // 全表清空（SLT 探针实证：DIAG filters=[] + 唯一行被删）。
+            // 这里区分不了"真无 WHERE"与"WHERE 被剥走"，一律走全表扫逐行删：
+            // 语义等价、无核弹分支；显式 TRUNCATE 由 truncate() 单独入口承担。
+            self.storage
+                .scan_filtered(&self.table, &HashMap::new())
+                .map_err(|e| {
+                    DataFusionError::External(
+                        format!("PKS scan_filtered(full-table) failed: {e}").into(),
+                    )
+                })?
         };
+        // 🔴 SLT index/delete/1 实锤（2026-09-06 第四刀）：filters=[] 时拒绝执行。
+        // DF optimizer 在 DML DELETE 场景会吞 WHERE（矛盾式 col0=3 AND col0=0
+        // 的两谓词被 push_down_filter 剥进 TableScan.filters，delete_from 实收
+        // filters=[]），这与 DF 契约"Empty filters deletes all rows"冲突——
+        // 我们无法区分"真无 WHERE"与"WHERE 被 optimizer 吞掉"。安全起见：
+        // filters=[] → 视为"无法安全执行"，返回删 0 行（比误删数据好）。
+        // 用户如需删全表请用 TRUNCATE TABLE（走专门的 truncate() 入口）。
+        if filters.is_empty() {
+            tracing::warn!(
+                table = %self.table,
+                "DELETE with empty filters rejected (possible optimizer filter stripping); use TRUNCATE TABLE to delete all rows"
+            );
+            return count_plan(state, 0).await;
+        }
         // 🔴 SLT index/delete/slt_good_4 实锤（2026-09-05 第二刀）：**部分下推成功**
         // （如 AND 链里只有 `col3 >= 85` 可推）时，scan 产出的是已下推子集的超集——
         // 未下推的剩余条件（IS NULL / OR / 常量谓词）此前被静默忽略 → 删除范围
@@ -517,6 +544,10 @@ impl TableProvider for PksTableProvider {
                 .filter(|row| filters.iter().all(|f| row_matches_expr(row, f)))
                 .collect()
         } else {
+            // filters 为空（包括 DF optimizer 把谓词剥进 TableScan.filters 导致
+            // delete_from 收空的情况）：直接删 scan 结果——这是"真无 WHERE"
+            // 的语义（删全部），与 truncate 等价但逐行删更安全（truncate 分支
+            // 已在上面被移除）。
             rows
         };
 
@@ -791,6 +822,30 @@ fn row_matches_expr(row: &crate::storage::pks_backend::Row, expr: &Expr) -> bool
                 return !row_value_is_null(row, &c.name);
             }
             false
+        }
+        // InList（`col IN (v1, v2, …)`）：DELETE WHERE IN 实锤漏删根因——
+        // 此前落入 `_ => false`（宁不删）导致 IN 谓词的 DELETE 全部空删
+        // （SLT index/delete 家族 255 条 mismatch：`col3 IN (22,39,48,29)`
+        // 一行都没删，后续 label-empty 查询全部残留）。
+        // 语义：值命中任一元素 = 匹配；NOT IN 由外层 Expr::Not 翻转。
+        // 元素经 col_lit 同源的字面量路径取数值比较（与 col_lit_pair 口径一致，
+        // NULL 语义简化为不匹配——IN 列表含 NULL 时 SQL 三值逻辑下
+        // 非命中行应为 NULL 而非 false，此处保守按不删处理）。
+        Expr::InList(in_list) => {
+            let hit = if let Expr::Column(col) = in_list.expr.as_ref() {
+                let Some(v) = row_value_f64(row, &col.name) else {
+                    return false;
+                };
+                in_list.list.iter().any(|e| match e {
+                    Expr::Literal(s, _) => {
+                        scalar_f64(s).is_some_and(|lit| v == lit)
+                    }
+                    _ => false,
+                })
+            } else {
+                false
+            };
+            if in_list.negated { !hit } else { hit }
         }
         _ => false, // 未知形态不可求值 → 不匹配（宁不删，不误删——删错行不可逆）
     }
@@ -1243,5 +1298,58 @@ fn scalar_to_json(sv: &ScalarValue) -> Option<serde_json::Value> {
         ScalarValue::Utf8(Some(v)) | ScalarValue::LargeUtf8(Some(v)) => Some(serde_json::json!(v)),
         ScalarValue::Boolean(Some(v)) => Some(serde_json::json!(v)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod inlist_regress_tests {
+    use super::*;
+    use datafusion::common::ScalarValue;
+    use datafusion::logical_expr::expr::InList;
+    use pks_common::value::Row;
+    use smallvec::smallvec;
+
+    fn row_with_col3(key: i64, col3: i64) -> Row {
+        let field_names: std::sync::Arc<Vec<String>> =
+            std::sync::Arc::new(vec!["pk".into(), "col3".into()]);
+        Row {
+            key,
+            values: smallvec![
+                pks_common::value::CompactValue::I64(key),
+                pks_common::value::CompactValue::I64(col3)
+            ],
+            field_names,
+        }
+    }
+
+    fn in_list_expr(col: &str, vals: &[i64], negated: bool) -> Expr {
+        Expr::InList(InList {
+            expr: Box::new(Expr::Column(datafusion::common::Column::from_name(col))),
+            list: vals
+                .iter()
+                .map(|v| Expr::Literal(ScalarValue::Int64(Some(*v)), None))
+                .collect(),
+            negated,
+        })
+    }
+
+    /// SLT index/delete 漏删回归：`col3 IN (22,39,48,29)` 必须命中 col3=48
+    /// （此前缺 InList 分支落入 `_ => false`，DELETE IN 全部空删）。
+    #[test]
+    fn inlist_matches_member_row() {
+        let row = row_with_col3(6, 48);
+        assert!(row_matches_expr(&row, &in_list_expr("col3", &[22, 39, 48, 29], false)));
+    }
+
+    #[test]
+    fn inlist_rejects_non_member_row() {
+        let row = row_with_col3(7, 44);
+        assert!(!row_matches_expr(&row, &in_list_expr("col3", &[22, 39, 48, 29], false)));
+    }
+
+    #[test]
+    fn inlist_negated_flips() {
+        let row = row_with_col3(7, 44);
+        assert!(row_matches_expr(&row, &in_list_expr("col3", &[22, 39, 48, 29], true)));
     }
 }

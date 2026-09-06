@@ -236,7 +236,15 @@ impl super::McpServer {
         // DSQP v1.6 错误信封统一（spec §标准错误码体系）：执行失败不再是纯文本
         // Err——包装成结构化 DsqpResponse（error/error_code/retryable），AI 可程序化
         // 处理。error_code 由 PksError 统一映射（DsqpResponse::from_error）。
-        let resp = match self.db.execute(&req) {
+        // S23.0 fail-closed 适配：call_dsqp 是本地直调入口（无网络面），
+        // rmcp_engine 的 OAuth/API Key 认证层不在此路径上。本地直调 =
+        // 可信管理通道，注入 super_admin 身份（与 plan31 2.1 直调入口定位
+        // 一致）。无此注入则 S23.0 后所有 DML 被权限闸门拒（anonymous）。
+        let resp = match crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("mcp-local-direct")),
+            None,
+            || self.db.execute(&req),
+        ) {
             Ok(r) => r,
             Err(e) => {
                 let table = req.table.as_str();

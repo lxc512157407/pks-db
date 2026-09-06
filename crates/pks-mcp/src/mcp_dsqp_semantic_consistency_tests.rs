@@ -61,11 +61,12 @@ fn make_indexed_server() -> McpServer {
         (4, "active", 40, "dave@test.com"),
         (5, "banned", 50, "eve@test.com"),
     ] {
-        let _ = srv.call_dsqp(&json!({
+        let r = srv.call_dsqp(&json!({
             "operation": "insert",
             "table": "users",
             "data": {"id": id, "status": status, "age": age, "email": email}
         }));
+        if id == 1 { eprintln!("[diag-ins] ret = {:?}", r); }
     }
     srv
 }
@@ -105,6 +106,10 @@ fn query_ids(srv: &McpServer, filters: Value) -> Vec<i64> {
 fn eq_pk_filter_returns_exact_match() {
     // 用 PK 等值查询 → 触发 try_pk_short_circuit 路径
     let srv = make_indexed_server();
+    let raw = srv.call_dsqp(&json!({
+        "operation": "query", "table": "users", "filters": json!({"id": 3})
+    })).unwrap_or_else(|e| e);
+    eprintln!("[diag-mcp] raw query ret = {:?}", raw);
     let ids = query_ids(&srv, json!({"id": 3}));
     assert_eq!(ids, vec![3], "PK 等值查询应精确返回 id=3");
 }

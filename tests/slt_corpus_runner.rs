@@ -731,6 +731,19 @@ fn preprocess_script(script: &str) -> String {
                 }
             }
         }
+        // PG regress 语料兼容：psql 元命令行（\getenv / \set / \d / \pset 等，
+        // 行首反斜杠开头）不是 SQL，SLT parser 也吞不下——整个转为注释跳过。
+        // 这些是 psql 会话控制指令（变量/显示/条件块），在 SQL 语义层无对应物；
+        // 保留则触发 statement 解析失败 → 文件毒化 → 丢整文件 oracle。
+        // 条件块（\if/\else/\endif）随指令行整体跳过——块内 SQL 仍照常执行，
+        // 语义偏差为"全部分支都执行"（PG regress 的条件多为 mssql/oracle 分支，
+        // 对我们本就无意义）。
+        if t.starts_with('\\') {
+            out.push_str("# psql-cmd: ");
+            out.push_str(t);
+            out.push('\n');
+            continue;
+        }
         out.push_str(line);
         out.push('\n');
     }
@@ -863,18 +876,11 @@ async fn run_file(path: &Path, rel: &str, ledger: &mut Ledger, caps: &FileCaps) 
                 // 索引/统计/维护类 DDL：不支持时跳过不毒化（pinned 结果与索引无关）
                 if is_planner_only_stmt(sql) {
                     stats.stmts -= 1;
-                    if entries_this_file < caps.max_entries {
-                        ledger.add(
-                            rel,
-                            loc.line(),
-                            "skip_planner_ddl",
-                            sql,
-                            "planner-only 语句（索引/统计/维护），跳过不毒化".into(),
-                        );
-                        entries_this_file += 1;
-                    } else {
-                        ledger.bump("skip_planner_ddl");
-                    }
+                    // skip_planner_ddl 不占 cap：它们是 CREATE INDEX 样板（一个
+                    // index/delete 文件可达 200 条），占满 cap 会把真正有价值的
+                    // mismatch 明细挤出台账（index/delete/10 复跑实证：85 条
+                    // mismatch 全部被 200 条 skip 挤没）。
+                    ledger.bump("skip_planner_ddl");
                     continue;
                 }
                 let out = runner.apply_record(rec.clone()).await;
