@@ -523,7 +523,9 @@ mod executor_learning_tests;
 #[cfg(test)]
 mod executor_module_tests;
 
-#[cfg(test)]
+// FIX 2026-09-06: 09-05 pks-gpu 改 optional 后本测试未跟 feature 门 → 默认特性下 lib test E0432（crate::storage::gpu configured out）
+// 连坐夜巡 module_tests；对齐 executor_learning_tests 的门控先例
+#[cfg(all(test, feature = "gpu"))]
 mod gpu_executor_tests;
 
 #[cfg(test)]
