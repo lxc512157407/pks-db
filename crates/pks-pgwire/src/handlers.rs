@@ -140,11 +140,12 @@ fn query_response(
     fields: Arc<Vec<FieldInfo>>,
     rows: Vec<pgwire::messages::data::DataRow>,
 ) -> Response {
-    let row_count = rows.len();
     let stream = stream::iter(rows.into_iter().map(Ok));
-    let mut resp = QueryResponse::new(fields, stream);
-    // QueryResponse::new 默认 tag "SELECT"；带行数（psql 显示 "SELECT n"）
-    resp.command_tag = format!("SELECT {row_count}");
+    let resp = QueryResponse::new(fields, stream);
+    // command_tag 保持框架默认 "SELECT"——pgwire 框架在 send_query_response
+    // 里会 Tag::new(tag).with_rows(rows) 自动拼行数。此前手动填 "SELECT {n}"
+    // 会产出 "SELECT 4 4"（双行数）——psycopg 宽容不解析 tag，lib/pq 严格
+    // 解析数字部分直接报错（go_e2e 发现：could not parse commandTag）。
     Response::Query(resp)
 }
 
@@ -283,10 +284,15 @@ impl QueryParser for PksQueryParser {
         })
     }
 
-    fn get_parameter_types(&self, _stmt: &Self::Statement) -> PgWireResult<Vec<PgType>> {
-        // v1 不支持参数化查询；空 = 语句无参数（Bind 带参数将被 pgwire 以
-        // 参数个数不匹配拒绝——parameter_types 为空时 portal::try_new 报错）
-        Ok(vec![])
+    fn get_parameter_types(&self, stmt: &Self::Statement) -> PgWireResult<Vec<PgType>> {
+        // v1 参数化 = Bind 参数文本代入（do_query 的 substitute_placeholders），
+        // 执行引擎侧无真参数类型；但 Parse→ParameterDescription 必须如实申报
+        // 占位符数量——驱动（lib/pq/pgjdbc）按此校验 Bind 参数个数，申报 0 而
+        // Bind 带 n 会直接被拒（go_e2e 发现：got 1 parameters but the
+        // statement requires 0）。类型全报 Text（PG 最低公分母；实际解码在
+        // substitute_placeholders 按 Bind 格式分流 text/binary）。
+        let n = count_placeholders(&stmt.sql);
+        Ok(vec![PgType::TEXT; n])
     }
 
     fn get_result_schema(
@@ -348,6 +354,35 @@ impl ExtendedQueryHandler for PksExtendedQueryHandler {
         let (fields, rows) = plan_and_execute(&self.ctx, &sql, self.max_rows).await?;
         Ok(query_response(fields, rows))
     }
+}
+
+/// 统计 SQL 里的 `$N` 占位符个数（= 最大 N；PG 规定占位符编号从 1 连续）。
+/// 字符串字面量内的 `$` 不算（'...' 跳过）。
+fn count_placeholders(sql: &str) -> usize {
+    let mut max = 0usize;
+    let mut in_str = false;
+    let bytes: Vec<char> = sql.chars().collect();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        match c {
+            '\'' => in_str = !in_str,
+            '$' if !in_str && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() => {
+                let mut j = i + 1;
+                let mut n = 0usize;
+                while j < bytes.len() && bytes[j].is_ascii_digit() {
+                    n = n * 10 + bytes[j].to_digit(10).unwrap() as usize;
+                    j += 1;
+                }
+                max = max.max(n);
+                i = j;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    max
 }
 
 /// 把 `$1`、`$2`… 占位符替换为 Bind 参数的字面量。
