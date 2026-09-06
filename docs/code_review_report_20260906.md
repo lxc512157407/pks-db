@@ -198,6 +198,35 @@
 | pks-engine | 43 | 131 | |
 | **TOTAL** | **502** | **2,053** | 复测口径见上方说明 |
 
+### 6.1 unwrap 清扫收官（2026-09-06 深夜 → 09-07，P1–P4 四批完成）
+
+复测的 2,053 仍带两类误计，**P1 起步时进一步校准**：
+1. **孤儿测试文件**：35fff599（2026-07-13 测试重组）把 ~130 个集成测试
+   搬入 src/ 但未加 mod 声明——54 个文件不编译却被计入（bitcask 的
+   1,048 主要由此而来）。已全部接回复活（§9.6）。
+2. **cfg 变体漏配**：剥离器原只认字面 `#[cfg(test)]`，漏
+   `#[cfg(all(test, feature = "..."))]` 门控变体。
+
+**校准后真生产面 ≈ 190 处，四批全部清零**：
+
+| 批 | crate | 真生产面 | 处置范式 |
+|:---|:---|:---:|:---|
+| P1 | pks-distributed + pks-mcp | 42 + 13 | 锁迁移 parking_lot / 2PC join panic 降级 / grpc helper 收敛 / serde 降级 |
+| P2 | pks-engine + pks-executor | 12 + 20 | alert_webhook/rls/audit_log 锁迁移 + json! 字面量/守卫蕴含 expect 语义化 |
+| P3 | pks-bitcask | 52 | read_at 定长切片 expect + direct_index 锁迁移 |
+| P4 | pks-crypto + pks-vector | 29 + 22 | SIMD 定长切片/OnceLock 不变量 expect 语义化 |
+
+**deliverable 不是数字清零而是四类产品语义落地**：
+- **锁中毒 panic 面消除**：hlc / alert_webhook / rls / audit_log（SM3 链）/
+  direct_index 统一 parking_lot（锁中毒不再传染 panic）
+- **panic 传染降级**：2PC join().unwrap() → error 日志 + 单 peer 跳过；
+  filters 序列化失败 → warn + 无过滤下发
+- **样板收敛**：grpc_transport 11 处 Response builder → 单 helper
+- **fail-fast 语义化保留**：构造期必填/标准曲线参数/溢出检查的 expect
+  补不变量说明（panic 语义正确的场合不强行消音）
+
+对应提交：a1b13c2c（P1）/ 45f61cc7（P2）/ 78d073b2（P3）/ af2e242a（P4）。
+
 ---
 
 ## 七、上线建议
