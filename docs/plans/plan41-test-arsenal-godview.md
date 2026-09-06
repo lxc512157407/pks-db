@@ -288,6 +288,13 @@ pks-corpus/               # 私有，永不随产品公开
 
 **GPL 红线重申**：`pks-corpus` 永不随 PKS-DB 产品公开；将来开源时产品仓引用 harness 即可，语料靠拉取脚本指向私有仓，结构与现状完全兼容。
 
+**✅ 建仓完成（2026-09-06 同日落地）**：
+- 仓库：github.com/lxc512157407/pks-corpus（**private**），本地 `F:\datachain\pks-corpus`（与主仓平级）；
+- 首推：`fb07028`（834 文件 / 4503.8 万行）→ `c2fbfd4`（MANIFEST 指纹回填）；
+- 首批迁入：`external/sqlite-slt`（622 文件 1.1GB，Public Domain）+ `external/pg-regress`（210 文件 4.9MB，PG License）+ `external/mysql-mtr` 占位（GPLv2 红线源，待 sparse checkout）；
+- MANIFEST.toml：每源许可/上游 commit/拉取日期/内容指纹（首版 tree 聚合 `59ed419a8471c958`）；sqlite-slt 的 upstream_commit 标 unknown（迁入自纯文件拷贝无 .git），**下次同步 gregrahn 上游时补 pin**；
+- 主仓 harness 兼容：`tests/slt_corpus_runner.rs` 语料根探测顺序改为 `../pks-corpus/external/sqlite-slt` 优先 → `corpus/sqllogictest-src/test` 兜底，`SLT_CORPUS_DIR` 显式指定仍最高优先——旧本地目录不动也能跑，新同事 clone 私有仓即用。
+
 ---
 
 ## 六、2026 顶会前沿吸收（第三轮外部评审，2026-09-01）

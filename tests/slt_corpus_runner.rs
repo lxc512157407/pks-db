@@ -24,7 +24,8 @@
 //!   毒化点记入 `poisoned_at`，修复后重跑即恢复。
 //!
 //! 环境变量：
-//! - `SLT_CORPUS_DIR`  语料根（默认 `<repo>/corpus/sqllogictest-src/test`；不存在则跳过本测试）
+//! - `SLT_CORPUS_DIR`  语料根（默认探测顺序：`../pks-corpus/external/sqlite-slt`（私有语料仓，推荐）→
+//!   `corpus/sqllogictest-src/test`（本地旧路径兜底）；不存在则跳过本测试）
 //! - `SLT_FILES`       逗号分隔的文件/目录（目录递归收 *.test）/`@all`（全量）；默认冒烟集
 //! - `SLT_MAX_FILE_MB` 单文件大小上限（默认 64）
 //! - `SLT_MAX_ENTRIES_PER_FILE` 台账每文件明细上限（默认 50，超出只计数）
@@ -1217,7 +1218,21 @@ impl LedgerJson<'_> {
 #[tokio::test]
 async fn slt_corpus_sweep() {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let corpus_root = manifest.join(env_or("SLT_CORPUS_DIR", "corpus/sqllogictest-src/test"));
+    // 语料根探测顺序：私有语料仓（pks-corpus，统一管理）优先，本地旧路径兜底——
+    // 两者内容同源（pks-corpus 由 corpus/sqllogictest-src 迁入，MANIFEST 指纹 59ed419a）。
+    let corpus_root = match std::env::var("SLT_CORPUS_DIR") {
+        Ok(dir) => manifest.join(dir),
+        Err(_) => {
+            let candidates = [
+                manifest.join("../pks-corpus/external/sqlite-slt"),
+                manifest.join("corpus/sqllogictest-src/test"),
+            ];
+            match candidates.iter().find(|p| p.is_dir()) {
+                Some(p) => p.clone(),
+                None => candidates[1].clone(),
+            }
+        }
+    };
     if !corpus_root.is_dir() {
         eprintln!(
             "[slt-corpus] 语料目录不存在（{}），跳过——拉取语料见文件头注释 gh api 通道",
