@@ -181,7 +181,7 @@ impl super::PksEngine {
                     || fmt == format::FORMAT_V2
                     || fmt == pks_common::binary_codec::FORMAT_V3)
             {
-                let key = i64::from_le_bytes(v[1..9].try_into().unwrap());
+                let key = i64::from_le_bytes(v[1..9].try_into().expect("定长 8 字节切片"));
                 f(key, fmt, &v[9..]);
             }
         }
@@ -212,7 +212,7 @@ impl super::PksEngine {
                     || fmt == format::FORMAT_V2
                     || fmt == pks_common::binary_codec::FORMAT_V3)
             {
-                let key = i64::from_le_bytes(value_bytes[1..9].try_into().unwrap());
+                let key = i64::from_le_bytes(value_bytes[1..9].try_into().expect("定长 8 字节切片"));
                 f(key, fmt, &value_bytes[9..]);
             }
         }

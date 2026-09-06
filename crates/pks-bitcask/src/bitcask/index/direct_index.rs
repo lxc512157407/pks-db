@@ -11,7 +11,10 @@
 
 use arc_swap::ArcSwap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+// CR-2026-09-06-UnwrapSweep：锁迁移 parking_lot（锁中毒 panic 面消除）
+use parking_lot::Mutex;
 
 /// 空槽位标记
 const DIRECT_EMPTY: u64 = u64::MAX;
@@ -201,7 +204,7 @@ impl DirectIndex {
         if self.offsets.load().len() > min_idx {
             return;
         }
-        let _lock = self.grow_lock.lock().unwrap();
+        let _lock = self.grow_lock.lock();
         // 双重检查：持锁后再次确认是否仍需扩容
         let cur = self.offsets.load();
         if min_idx < cur.len() {
