@@ -18,6 +18,9 @@ const WAL_SYNC_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct GroupCommitWal {
     /// 当前 LSN
     lsn: Arc<AtomicU64>,
+    /// CR-2026-09-06-D4：LSN 分配+发送排序门（见 allocate_and_enqueue）。
+    /// parking_lot（无中毒、无副作用）而非 std Mutex。
+    send_gate: parking_lot::Mutex<()>,
     /// 发送通道
     tx: crossbeam_channel::Sender<WalWriteRequest>,
     /// 后台线程句柄
@@ -78,6 +81,7 @@ impl GroupCommitWal {
 
         Ok(Self {
             lsn,
+            send_gate: parking_lot::Mutex::new(()),
             tx,
             handle: Some(handle),
             shutdown,
@@ -126,21 +130,55 @@ impl GroupCommitWal {
         self.runtime.effective(&self.baseline)
     }
 
+    /// CR-2026-09-06-D4：WAL LSN 乱序根治——LSN 分配与 channel send 原子化。
+    ///
+    /// 问题根因：`lsn.fetch_add` 与 `tx.send` 之间是开放窗口，并发写下
+    /// channel 接收序可能倒置（如线程 A 拿到 lsn=1 后被抢占，线程 B 拿到
+    /// lsn=2 先 send 成功）→ WAL 文件物理序 ≠ LSN 序。消费端（PITR 回放、
+    /// CDC since_lsn、崩溃恢复 prev_lsn Undo 链）均假设单调递增。
+    ///
+    /// 方案：`send_gate`（Mutex）串行化"分配 LSN → 重算 checksum → send"全程，
+    /// 保证 channel 接收序严格 = LSN 递增序。
+    ///
+    /// 性能评估（为什么不牺牲吞吐）：
+    /// - 临界区 = fetch_add + CRC32（SIMD，~1GB/s+）+ crossbeam send（lock-free
+    ///   队列入队，百纳秒级）——全程无系统调用、无 IO 等待。
+    /// - 背压语义：bounded channel（10000）满时 send 阻塞会拖住门，后续写线程
+    ///   在门口排队——这正是需要的：channel 满 = 后台 fsync 消费不动，此时
+    ///   全局节流是正确行为（原实现同样在此处阻塞，只是阻塞期间顺序会乱）。
+    /// - 正常负载（channel 不满）下临界区 < 1µs，单线程写路径零变化
+    ///   （无竞争时 Mutex 加解锁 ~20ns）。
+    /// - group commit 攒批收益不受影响：攒批发生在后台线程（recv 侧聚合），
+    ///   与发送顺序无关。
+    fn allocate_and_enqueue(
+        &self,
+        entries: Vec<WalEntry>,
+        done_tx: Option<std::sync::mpsc::Sender<Result<u64, String>>>,
+    ) -> io::Result<Vec<u64>> {
+        let n = entries.len() as u64;
+        let mut entries = entries;
+        let mut lsns = Vec::with_capacity(entries.len());
+        {
+            let _gate = self.send_gate.lock();
+            let start = self.lsn.fetch_add(n, Ordering::SeqCst);
+            for (next_lsn, entry) in (start..).zip(entries.iter_mut()) {
+                entry.lsn = WalLsn(next_lsn);
+                entry.checksum = entry.compute_checksum();
+                lsns.push(next_lsn);
+            }
+            let req = WalWriteRequest { entries, done_tx };
+            self.tx.send(req).map_err(|_| {
+                io::Error::new(io::ErrorKind::BrokenPipe, "WAL channel closed")
+            })?;
+        }
+        Ok(lsns)
+    }
+
     /// 同步写入 WAL（阻塞等待 Group Commit 完成）
-    pub fn write(&self, mut entry: WalEntry) -> io::Result<u64> {
-        let lsn = self.lsn.fetch_add(1, Ordering::SeqCst);
-        entry.lsn = WalLsn(lsn);
-        entry.checksum = entry.compute_checksum();
-
+    pub fn write(&self, entry: WalEntry) -> io::Result<u64> {
         let (done_tx, done_rx) = std::sync::mpsc::channel();
-        let req = WalWriteRequest {
-            entries: vec![entry],
-            done_tx: Some(done_tx),
-        };
-
-        self.tx
-            .send(req)
-            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "WAL channel closed"))?;
+        let mut lsns = self.allocate_and_enqueue(vec![entry], Some(done_tx))?;
+        let lsn = lsns.swap_remove(0);
 
         match done_rx.recv_timeout(WAL_SYNC_TIMEOUT) {
             Ok(Ok(lsn)) => Ok(lsn),
@@ -157,21 +195,9 @@ impl GroupCommitWal {
     }
 
     /// 异步写入 WAL（不等待 fsync，用于非关键路径）
-    pub fn write_async(&self, mut entry: WalEntry) -> io::Result<u64> {
-        let lsn = self.lsn.fetch_add(1, Ordering::SeqCst);
-        entry.lsn = WalLsn(lsn);
-        entry.checksum = entry.compute_checksum();
-
-        let req = WalWriteRequest {
-            entries: vec![entry],
-            done_tx: None,
-        };
-
-        self.tx
-            .send(req)
-            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "WAL channel closed"))?;
-
-        Ok(lsn)
+    pub fn write_async(&self, entry: WalEntry) -> io::Result<u64> {
+        let mut lsns = self.allocate_and_enqueue(vec![entry], None)?;
+        Ok(lsns.swap_remove(0))
     }
 
     /// 批量异步写入 WAL（真正批量：1 次 LSN 分配 + 1 次 channel 交互）
@@ -180,28 +206,11 @@ impl GroupCommitWal {
     /// - 原子 LSN 分配次数：N → 1
     /// - channel send 次数：N → 1
     ///   返回每条 entry 对应的 LSN（按入参顺序连续递增）。
-    pub fn write_batch_async(&self, mut entries: Vec<WalEntry>) -> io::Result<Vec<u64>> {
+    pub fn write_batch_async(&self, entries: Vec<WalEntry>) -> io::Result<Vec<u64>> {
         if entries.is_empty() {
             return Ok(Vec::new());
         }
-        // 1 次原子操作分配连续 LSN 区间 [start, start + n)
-        let n = entries.len() as u64;
-        let start = self.lsn.fetch_add(n, Ordering::SeqCst);
-        let mut lsns = Vec::with_capacity(entries.len());
-        for (next_lsn, entry) in (start..).zip(entries.iter_mut()) {
-            entry.lsn = WalLsn(next_lsn);
-            entry.checksum = entry.compute_checksum();
-            lsns.push(next_lsn);
-        }
-        // 1 次 channel send 携带全部 entries
-        let req = WalWriteRequest {
-            entries,
-            done_tx: None,
-        };
-        self.tx
-            .send(req)
-            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "WAL channel closed"))?;
-        Ok(lsns)
+        self.allocate_and_enqueue(entries, None)
     }
 
     /// 批量同步写入 WAL（阻塞等待 group-commit fsync 完成）
@@ -209,26 +218,12 @@ impl GroupCommitWal {
     /// 与 `write_batch_async` 的区别：通过 per-batch `done_tx` 同步等待后台
     /// fsync 线程确认落盘后才返回。用于需要立即可读性的场景（如 SharedWal
     /// append 后 read_from 必须看到刚写入的条目）。
-    pub fn write_batch_sync(&self, mut entries: Vec<WalEntry>) -> io::Result<Vec<u64>> {
+    pub fn write_batch_sync(&self, entries: Vec<WalEntry>) -> io::Result<Vec<u64>> {
         if entries.is_empty() {
             return Ok(Vec::new());
         }
-        let n = entries.len() as u64;
-        let start = self.lsn.fetch_add(n, Ordering::SeqCst);
-        let mut lsns = Vec::with_capacity(entries.len());
-        for (next_lsn, entry) in (start..).zip(entries.iter_mut()) {
-            entry.lsn = WalLsn(next_lsn);
-            entry.checksum = entry.compute_checksum();
-            lsns.push(next_lsn);
-        }
         let (done_tx, done_rx) = std::sync::mpsc::channel();
-        let req = WalWriteRequest {
-            entries,
-            done_tx: Some(done_tx),
-        };
-        self.tx
-            .send(req)
-            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "WAL channel closed"))?;
+        let lsns = self.allocate_and_enqueue(entries, Some(done_tx))?;
         // 17-🟠-2: 对齐 write() 的 30s 超时。此前用裸 recv()，后台 fsync 线程卡死
         // （坏盘/NFS hang）时所有 write_batch_sync 调用方永久阻塞，且 Drop 的
         // handle.join() 也永久阻塞 → 进程无法正常关闭。write_batch_sync 被 Raft

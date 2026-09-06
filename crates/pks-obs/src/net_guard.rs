@@ -271,22 +271,62 @@ pub fn validate_db_host(host: &str) -> PksResult<()> {
     }
 
     // 2. IPv6 特殊处理（规范化 + IPv4 映射地址检查）
+    // CR-2026-09-06-#7：IPv6 分支优先走 parse + is_ip_unsafe（与 HTTP 面
+    // validate_safe_url 同一金标准，含 6to4/Teredo/NAT64 解包、fe80::/10
+    // 位运算段判定）。文本层 contains 匹配对等价变体有盲区（非压缩
+    // `0:0:0:0:0:ffff:127.0.0.1`、zone-id `fe80::1%eth0` 等）。
+    // parse 失败的串（含 zone-id 等非标准形式）保留原文本层判定，
+    // fail-closed 语义不变：文本层判不出的非标准形式由 DNS 解析段兜底。
     if host.contains(':') {
+        let trimmed = host.trim_start_matches('[').trim_end_matches(']');
+        // 上帝视角复核：原注释声称"parse 失败由 DNS 兜底"是错的——IPv6 分支
+        // 自带 return，zone-id 串（fe80::1%eth0）parse 失败后直接落入文本层
+        // contains 匹配（盲区）→ 静默放行。修复：剥离 zone-id 后重新 parse
+        // （zone 只影响出接口选择，不影响地址段的安全性判定）。
+        let addr_part = trimmed.split('%').next().unwrap_or(trimmed);
+        if let Ok(ip) = addr_part.parse::<IpAddr>() {
+            if is_ip_unsafe(ip) {
+                return Err(PksError::ValidationError(format!(
+                    "数据库主机 IPv6 指向受限内网: {}",
+                    host
+                )));
+            }
+            return Ok(());
+        }
+        // 剥 zone 后仍 parse 不出的非标准形式：文本层判定，两道都不识别的
+        // 形态拒绝（fail-closed）——原实现在这里静默 return Ok 是放行漏洞。
         let normalized = normalize_ipv6(host);
-        if is_unsafe_ipv6(&normalized) {
+        if is_unsafe_ipv6(&normalized) || is_ipv4_mapped_unsafe(host) {
             return Err(PksError::ValidationError(format!(
                 "数据库主机 IPv6 指向受限内网: {}",
                 host
             )));
         }
-        if is_ipv4_mapped_unsafe(host) {
-            return Err(PksError::ValidationError(format!(
-                "数据库主机 IPv6 映射内网地址: {}",
-                host
-            )));
+        // 括号剥过/zone 剥过仍无法判定为合法 IPv6 的串按未知主机处理：
+        // 走 DNS 解析兜底（与域名同路径），解析失败 = 拒绝。
+        if let Ok(addrs) = (addr_part, 0u16).to_socket_addrs()
+            && addrs.count() > 0
+        {
+            // 已知可解析：逐 IP 复检
+            for addr in (addr_part, 0u16)
+                .to_socket_addrs()
+                .into_iter()
+                .flatten()
+            {
+                if is_ip_unsafe(addr.ip()) {
+                    return Err(PksError::ValidationError(format!(
+                        "数据库主机 IPv6 解析返回受限内网地址: {} -> {}",
+                        host,
+                        addr.ip()
+                    )));
+                }
+            }
+            return Ok(());
         }
-        // 合法 IPv6 直接放行（文本层已过）
-        return Ok(());
+        return Err(PksError::ValidationError(format!(
+            "数据库主机 IPv6 格式无法解析: {}",
+            host
+        )));
     }
 
     // 3. 若 host 本身就是 IP 地址，直接判定
@@ -531,5 +571,49 @@ mod tests {
             "直接 IP 输入应返回非空地址列表供调用方 pinning"
         );
         assert_eq!(addrs[0].ip().to_string(), "93.184.216.34");
+    }
+}
+
+#[cfg(test)]
+mod god_view_tests {
+    use super::*;
+
+    /// CR-2026-09-06-#7 上帝视角回归：zone-id 形态 fe80::1%eth0 在修复前
+    /// parse 失败落入文本层 contains 匹配（fe80 不在匹配清单）→ 静默放行。
+    /// 修复后：剥 zone-id 再 parse → is_ip_unsafe 判定 link-local → 拒绝。
+    #[test]
+    fn validate_db_host_rejects_ipv6_with_zone_id() {
+        assert!(validate_db_host("fe80::1%eth0").is_err(), "zone-id link-local 必须被拒");
+        assert!(validate_db_host("::1%lo").is_err(), "zone-id 回环必须被拒");
+        assert!(validate_db_host("[fe80::1%eth0]").is_err(), "括号+zone 形态同样拒绝");
+    }
+
+    /// 非压缩等价变体（文本 contains 盲区）走 parse 路径。
+    #[test]
+    fn validate_db_host_rejects_ipv6_equivalent_variants() {
+        assert!(validate_db_host("0:0:0:0:0:ffff:127.0.0.1").is_err());
+        assert!(validate_db_host("0::ffff:7f00:1").is_err(), "映射回环十六进制段形式");
+    }
+
+    /// zone-id 任何形态一律拒绝（产品级策略，见 net_guard_core::is_unsafe_host
+    /// 的 RFC 3986 差分向量注释）——包括公网段。本测试固化该语义：修复前
+    /// 依赖文本层误打误撞，修复后 IPv6 分支剥 zone 判定（拒绝内网段）+
+    /// 第 1 步 is_unsafe_host 拒绝一切 % 字符（含公网段），双保险。
+    #[test]
+    fn validate_db_host_rejects_all_zone_id_forms() {
+        assert!(validate_db_host("fe80::1%eth0").is_err(), "zone-id link-local 必须被拒");
+        assert!(validate_db_host("::1%lo").is_err(), "zone-id 回环必须被拒");
+        assert!(validate_db_host("[fe80::1%eth0]").is_err(), "括号+zone 形态同样拒绝");
+        assert!(
+            validate_db_host("2606:4700:4700::1111%eth0").is_err(),
+            "公网 zone-id 同样拒绝（RFC 3986 host 禁 %）"
+        );
+    }
+
+    /// 合法公网 IPv6（无 zone）应放行（修复不误伤合法形态）。
+    #[test]
+    fn validate_db_host_allows_public_ipv6_plain() {
+        assert!(validate_db_host("2606:4700:4700::1111").is_ok());
+        assert!(validate_db_host("[2001:db8::1]").is_ok());
     }
 }

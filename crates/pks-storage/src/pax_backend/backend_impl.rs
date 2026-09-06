@@ -135,13 +135,28 @@ impl StorageBackend for PaxBackend {
         // 删除内存表
         self.tables.remove(table);
         // 删除物理文件（.pax 数据 + schemas/{table}.json 定义）
+        // CR-2026-09-06-#6：物理删除失败不再静默吞。原实现 `let _ =` ——文件
+        // 删除失败（权限/被占用）后重启，save/load 路径会按磁盘文件重建表，
+        // "已 drop 的表复活"且含旧数据。删除失败 → 显式报错（用户可见）+
+        // warn 留痕；NotFound 是幂等成功语义（文件本就不存在 = 目标已达成）。
         if !self.data_dir.as_os_str().is_empty() {
-            let _ = std::fs::remove_file(self.data_dir.join(format!("{}.pax", table)));
-            let _ = std::fs::remove_file(
-                self.data_dir
-                    .join("schemas")
-                    .join(format!("{}.json", table)),
-            );
+            let pax_path = self.data_dir.join(format!("{}.pax", table));
+            if let Err(e) = std::fs::remove_file(&pax_path)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(path = %pax_path.display(), error = %e, "drop_table: .pax 删除失败（表可能复活，请人工清理）");
+                return Err(PksError::Io(e));
+            }
+            let schema_path = self
+                .data_dir
+                .join("schemas")
+                .join(format!("{}.json", table));
+            if let Err(e) = std::fs::remove_file(&schema_path)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(path = %schema_path.display(), error = %e, "drop_table: schema json 删除失败（表定义可能复活，请人工清理）");
+                return Err(PksError::Io(e));
+            }
         }
         Ok(())
     }
@@ -735,8 +750,11 @@ impl StorageBackend for PaxBackend {
         let reader = WalReader::open(&wal_path)
             .map_err(|e| PksError::Internal(format!("PITR: open WAL failed: {e}")))?;
 
-        // key → (field_names, values)，用 HashMap 记录最后一次写入的状态
-        let mut state: HashMap<i64, HashMap<String, Value>> = HashMap::new();
+        // key → (values, 该值的 LSN)，用 HashMap 记录"LSN 序"最后一次写入的状态
+        // CR-2026-09-06-D3：值附带 LSN——同 key 多次写时以 LSN 比较（而非物理
+        // 文件序）决定谁胜出。WAL 物理序可能因 GroupCommitWal 的分配/发送交错
+        // 出现相邻倒置，AS OF 语义的时间轴是 LSN，不是文件偏移。
+        let mut state: HashMap<i64, (HashMap<String, Value>, u64)> = HashMap::new();
 
         for entry in reader {
             let entry = match entry {
@@ -744,8 +762,14 @@ impl StorageBackend for PaxBackend {
                 // 尾部撕裂帧（WAL 未完整 fsync）→ 停止回放，返回已重建状态
                 Err(_) => break,
             };
+            // CR-2026-09-06-D1：不再假设 WAL 物理序 = LSN 单调序。
+            // GroupCommitWal::write 的 LSN 分配（fetch_add）与 channel send 之间
+            // 存在交错窗口：并发写下 channel 接收序可能为 [lsn=2, lsn=1]。
+            // 原实现 `lsn > as_of → break` 会在 lsn=2 处提前终止，漏掉后续
+            // 物理位置更靠后的 lsn=1。改为 continue（扫描全文件，逐条过滤），
+            // 正确性优先——PITR 非热路径，全扫描成本可接受。
             if entry.lsn.0 > as_of_lsn {
-                break; // AS OF 语义：只回放到此 LSN（含），后续记录不可见
+                continue; // AS OF 语义：只回放 lsn <= as_of 的记录
             }
             if entry.table != table {
                 continue;
@@ -756,14 +780,29 @@ impl StorageBackend for PaxBackend {
                     if let Ok(pax) = PaxWalEntry::decode(&entry.data) {
                         match pax.op {
                             PaxWalOp::Insert(map) | PaxWalOp::Update(map) => {
-                                state.insert(entry.key, map);
+                                // D3：仅当本条 LSN 比 key 现值的 LSN 新才覆盖
+                                // （物理序倒置时旧 LSN 不得覆盖新 LSN）
+                                let is_newer = state
+                                    .get(&entry.key)
+                                    .map(|(_, old_lsn)| entry.lsn.0 > *old_lsn)
+                                    .unwrap_or(true);
+                                if is_newer {
+                                    state.insert(entry.key, (map, entry.lsn.0));
+                                }
                             }
                             _ => {}
                         }
                     }
                 }
                 WalOpType::Delete => {
-                    state.remove(&entry.key);
+                    // Delete 也按 LSN 序生效：更旧的 Delete 不得删除更新的写
+                    let is_newer = state
+                        .get(&entry.key)
+                        .map(|(_, old_lsn)| entry.lsn.0 > *old_lsn)
+                        .unwrap_or(true);
+                    if is_newer {
+                        state.remove(&entry.key);
+                    }
                 }
                 _ => {} // Begin/Commit/DDL/ACL 不影响表数据
             }
@@ -772,14 +811,14 @@ impl StorageBackend for PaxBackend {
         // 收集所有出现过的字段名（用于 Row::from_hashmap 的 field_names 参数）
         let field_set: Vec<String> = state
             .values()
-            .flat_map(|m| m.keys().cloned())
+            .flat_map(|(m, _)| m.keys().cloned())
             .collect::<std::collections::HashSet<_>>()
             .into_iter()
             .collect();
 
         let rows = state
             .into_iter()
-            .map(|(key, map)| Row::from_hashmap(key, map, &field_set))
+            .map(|(key, (map, _))| Row::from_hashmap(key, map, &field_set))
             .collect();
         Ok(rows)
     }

@@ -518,6 +518,18 @@ impl Journal {
         let new_len = new_file.metadata()?.len();
         let new_mmap = unsafe { Mmap::map(&new_file)? };
 
+        // CR-2026-09-06-#5：swap 尾段（步骤 5/6）失败不再让 journal 卡在
+        // 陈旧 mmap 状态。原实现：writer.file/write_pos 已切换到新文件，
+        // 但后续步骤（UpdateFile / remove_file）失败提前 return Err 时
+        // mmap_state 仍是旧文件映射——而旧文件已被 rename 覆盖删除，
+        // 读路径经 mmap_state 读到的是已释放/错误内容且永不自愈。
+        // 修复：新 mmap 一旦建立就立刻 publish（它对旧状态的任何后续步骤
+        // 都是严格更新），尾段失败只影响清理性动作，降级为 warn。
+        self.mmap_state.store(Arc::new(MmapState {
+            mmap: new_mmap,
+            len: new_len,
+        }));
+
         writer.file = new_file;
         writer.write_pos = new_len;
 
@@ -525,8 +537,16 @@ impl Journal {
         if matches!(self.sync_policy, SyncPolicy::AsyncFlush)
             && let Some(ref aio) = self.async_io
         {
-            let bg_clone = writer.file.try_clone()?;
-            Self::wait_io_task(&aio.tx, |ack| AsyncTask::UpdateFile(bg_clone, ack))?;
+            match writer.file.try_clone() {
+                Ok(bg_clone) => {
+                    Self::wait_io_task(&aio.tx, |ack| AsyncTask::UpdateFile(bg_clone, ack))?;
+                }
+                Err(e) => {
+                    // 清理性动作失败：mmap/写位置已 publish，journal 可用。
+                    // 后台线程持有旧句柄会在其下次 IO 时暴露错误（可重试 swap）。
+                    tracing::warn!(error = %e, "swap: try_clone 后台句柄失败（数据已安全）");
+                }
+            }
         }
 
         // ── 故障注入点（crash 注入测试）──
@@ -540,13 +560,10 @@ impl Journal {
             ))
         });
 
-        // 6. 清理临时 swap 文件
-        let _ = fs::remove_file(self.path.with_extension("tmp_swap"));
-
-        self.mmap_state.store(Arc::new(MmapState {
-            mmap: new_mmap,
-            len: new_len,
-        }));
+        // 6. 清理临时 swap 文件（清理性失败不影响数据安全）
+        if let Err(e) = fs::remove_file(self.path.with_extension("tmp_swap")) {
+            tracing::warn!(error = %e, "swap: 清理 tmp_swap 残留失败（下次 swap 覆盖重建）");
+        }
 
         Ok(())
     }

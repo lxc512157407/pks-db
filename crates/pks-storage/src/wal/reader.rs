@@ -76,6 +76,10 @@ impl WalReader {
             self.data[self.pos + 3],
         ]) as usize;
         self.pos = end;
+        // 上帝视角复核：CR-#8 读侧原想加"对称防御"，实际上本检查早已存在
+        // （pos+record_len 对账文件剩余长度），此前提交的版本只是重复注释、
+        // 零行为变更——读侧真正的分配防线是 read_data 的 ensure_remaining
+        // （end 边界内精确分配）。此注释仅澄清，勿再叠加"伪修复"。
         if self.pos + record_len > self.data.len() {
             return Err(Self::unexpected_eof("WAL record truncated"));
         }

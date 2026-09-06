@@ -125,6 +125,21 @@ impl GroupCommitWal {
         }
         // ARIES: 新增 txn_id(8) + prev_lsn(8) = 16 字节
         let total_len = 8usize + 8 + 8 + 1 + 2 + table_bytes.len() + 8 + 4 + entry.data.len() + 4;
+        // CR-2026-09-06-#8：单条记录上限 256MB（远小于 u32::MAX）。
+        // 审查报告 DOS 项：恶意/失控的大 payload（如一次几 GB 的行数据）会
+        // 生成巨型 WAL 帧——写侧撑爆磁盘，读侧（replay/PITR 全文件读入内存）
+        // 分配对应大缓冲。256MB 覆盖 TPC-H SF=300 的最大行（lineitem ~200B
+        // 量级）五个数量级，真实业务不可能触达；触达即拒绝并报错。
+        const MAX_RECORD_LEN: usize = 256 * 1024 * 1024;
+        if total_len > MAX_RECORD_LEN {
+            tracing::error!(
+                table = %entry.table,
+                data_len = entry.data.len(),
+                total_len,
+                "WAL record exceeds 256MB cap, refusing to write (CR-#8: DOS guard)"
+            );
+            return false;
+        }
         if total_len > u32::MAX as usize {
             tracing::error!(
                 table = %entry.table,
