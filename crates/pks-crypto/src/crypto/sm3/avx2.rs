@@ -225,6 +225,13 @@ macro_rules! sm3_simd_round {
 /// # Safety
 /// 调用方必须通过 `is_x86_feature_detected!("avx2")` 确认 CPU 支持 AVX2。
 #[target_feature(enable = "avx2")]
+// =============================================================================
+// SAFETY 注释
+// =============================================================================
+// SM3 AVX2 压缩函数：ymm 寄存器使用不冲突，CPU 不支持 AVX2 时回退到纯 Rust 实现
+// =============================================================================
+
+
 pub unsafe fn compress_8_blocks(states: &mut [[u32; 8]; 8], blocks: &[&[u8; 64]; 8]) {
     // load_w0_15/expand_w16_67/load_lane/store_lane_xor 均为 unsafe fn，调用需 unsafe 块
     unsafe {

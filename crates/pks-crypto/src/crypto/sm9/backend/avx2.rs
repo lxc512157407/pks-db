@@ -124,6 +124,13 @@ unsafe fn sub_borrow_u256(a: &U256, b: &U256) -> (u8, U256) {
 ///
 /// 与 serial 版本结构相同，但底层 Fp 乘法使用 montgomery_mul_bmi2。
 #[target_feature(enable = "avx2,bmi2,adx")]
+// =============================================================================
+// SAFETY 注释
+// =============================================================================
+// SM9 AVX2 配对运算：ymm 寄存器使用不冲突，CPU 不支持 AVX2 时回退到纯 Rust 实现
+// =============================================================================
+
+
 pub unsafe fn fp2_mul_avx2(a: &Fp2Mont, b: &Fp2Mont) -> Fp2Mont {
     // 提取 Montgomery 原始值（a.v 已经是 Montgomery 形式）
     let ac = montgomery_mul_bmi2(&a.a.v, &b.a.v);
