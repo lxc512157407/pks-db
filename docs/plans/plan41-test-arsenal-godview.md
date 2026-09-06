@@ -39,7 +39,7 @@
 | 21 | **确定性仿真（loom/shuttle）** | 🟡 55%（`cfcfb072`/`1d871182`） | **60%** | 渐进（§11 差距1） | ✅ **枚举档完整（2026-09-06）**：`pks-loom-models` 叶子 crate 5 模型 13/13 真枚举全绿（`1d871182` 增 batch_window 攒批窗口 + txn_journal_full OCC 撤销日志 I1-I4——rollback phantom journal 侧锚）；**库内双分支模型的 loom 枚举此前被 tokio loom-cfg 冲突阻断，本轮回宿后首次跑通**。建模教训入档：Condvar 阻塞等待不可枚举（栈溢出）→ 两阶段形态。剩余：Raft 复制层状态机（replicate/commit 竞态）、benchmark 驱动枚举规模上调；对标 FoundationDB Flow/TigerBeetle VOPR |
 | 22 | **生态兼容/驱动矩阵** | 🟢 50%（`66df92d3`/`04daaf1f`/`fa547101`） | **50% 达标** | 渐进（§11 差距4） | ✅ **三大生态官方/经典驱动 E2E（2026-09-06）**：①psycopg3 Python 六面（`66df92d3`）；②pgjdbc 42.7.4 Java 五面（`04daaf1f`，宿主便携 JDK17）；③lib/pq Go 五面（`fa547101`，宿主 Go 1.26.4 + vendor 源码入库离线 CI）。**累计修 4 个 wire 协议缺陷**（Bind 参数丢弃/二进制解码/CommandComplete 双行数/ParameterDescription 申报缺失——后两个由 lib/pq 严格性暴露）。⚠️ pgwire_matrix/dml FAIL 为 pre-existing 陈旧（v1 只读门，待 v2 写面）。剩余：ODBC 按 §ODBC 决策（市场触发，见决策记录）、Python SDK 扩展 |
 | 23 | **OLTP 负载基准（TPC-C/YCSB 类）** | 🟢 45%（`6943deb3`/`3b45f28d`/ycsb） | **40% 达标** | 可冲刺（§11 差距6） | ✅ **双形态落地（2026-09-05~06）**：①`tpcc_lite_bench`——TPC-C 标准 5 事务混比（45/43/4/4/4）+ 双守恒律（金额转移+库存扣减），曾挖出并发丢失更新引擎 bug 三连修（`3b45f28d`），修复后 4 线程三轮全 PASS（≈3万tps）；②`ycsb_lite_bench`（`66df92d3` 后续）——YCSB-core A/B/C/F 四 workload，F=事务 RMW 守恒律探针（4 线程 3000 RMW final=expected 精确对账 PASS），A 3.6万/B 18万/C 27万 ops/s。两者均挂夜巡 heavy_benches 组（守恒律违例=非零退出）。剩余：长稳 soak（plan45 联动）与 YCSB D/E（扫描形态）按需补 |
-| 24 | **多机分布式测试** | 🟢 60%（`5b0dc279`/`1a35ca64`/`9d0aba9f`/`8a135668`） | **50% 超额** | 渐进（§11 差距2） | ✅ **WSL2 双进程隔离三面全绿（2026-09-06，`8a135668`）**：①raft-node bin——单节点独立进程（gRPC+控制 HTTP+WAL 持久化）；②wsl_two_process_tests.rs——Windows 侧编排器经 wsl 启停 WSL 内进程，双节点全入 WSL（同 Linux 网栈跨向防火墙免疫）；③三面验收：跨进程选举+复制 / kill -9 N2 后 N1 存活 / N2 重启同 WAL 目录恢复（链路自愈）——**同进程测试无法覆盖的真进程崩溃+持久化恢复面**。⚠️ 引擎缺口在档：Follower 落后补发不存在（多机交付前必修）。剩余：CockroachDB roachtest 式矩阵（按需） |
+| 24 | **多机分布式测试** | 🟢 70%（`5b0dc279`/`1a35ca64`/`9d0aba9f`/`8a135668`/`2e1417bc`） | **50% 大幅超额** | 渐进（§11 差距2） | ✅ **引擎修复 + 三节点矩阵（2026-09-06，`2e1417bc`）**：①Follower 落后补发修复——send_heartbeat 此前忽略 success=false 不调 decrement_next_index，Follower 永久掉队（多机交付前必修项 → 已修）；②WSL2 三节点 roachtest 式矩阵四场景全绿：多数派复制 / leader 隔离（新 leader 产生+数据不丢）/ 多数派交接（复制链重建）/ 非多数派节点崩溃（集群继续工作）。前置：WSL2 双进程隔离三面（`8a135668`）。剩余：真多机（多 WSL 实例或跨物理机）、更丰富故障注入（时钟偏移/磁盘满）按需 |
 | 25 | **向量检索正确性（recall/数值）** | 🔴 0%（原表 24 项全遗漏——2026-09-06 用户点名补列） | **40%** | 可冲刺 | 现状=引擎丰富（HNSW/DiskANN/IVF-PQ/SQ/crack-IVF）+ recall 闭环已建（`pks-vector` tests/recall_eval.rs brute_force+compute_recall）但**全喂随机向量，零外部语料、零已知答案断言**；第一刀=§5.5b #14 ann-benchmarks SIFT1M HDF5（自带 gt）+ #15 pgvector 数值断言集，~1 人日填真空；国内 Zilliz VectorDBBench(#16) 独苗在册 |
 
 **目标口径说明**（2026-09-01 增列）：
@@ -382,6 +382,7 @@ pks-corpus/               # 私有，永不随产品公开
 | **第 16 轮（2026-09-06 上午：隔离矩阵 v2——渐进线第二项）** | — | **90.0%**（Σ=1800/20：#12 80→90 五大异常 v2 重验全绿（`d2280c1c`）+ update RMW 读集快照修复——写偏序防护凭据补齐） |
 | **第 17 轮（2026-09-06 中午：Go 驱动——三生态收官）** | — | **90.5%**（Σ=1810/20：#22 40→50 达标 lib/pq 五面 E2E（`fa547101`）+ 两 wire 协议修复：CommandComplete 双行数 / ParameterDescription 申报缺失——lib/pq 严格性暴露的宽容驱动盲区） |
 | **第 18 轮（2026-09-06 下午：WSL2 双进程——真多机台阶）** | — | **91.0%**（Σ=1820/20：#24 50→60 超额 WSL2 双进程隔离三面全绿（`8a135668`）——真独立进程崩溃+持久化恢复，同进程测试无法覆盖的面） |
+| **第 19 轮（2026-09-06 下午：三节点矩阵+引擎修复——#24 双杀）** | — | **91.5%**（Σ=1830/20：#24 60→70 大幅超额：Follower 落后补发引擎修复（多机交付必修项闭环）+ 三节点 roachtest 式矩阵四场景全绿（`2e1417bc`）） |
 | 观望池全转正（P6/S5→30） | — | **73.3%** |
 | 远期天花板全拉满 | — | **~76%** |
 
