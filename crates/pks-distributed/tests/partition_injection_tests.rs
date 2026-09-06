@@ -374,6 +374,14 @@ fn partition_heal_restores_replication() {
 
     // 愈合
     n1.faulty.restore_peer(NodeId::new(2));
+
+    // CR-2026-09-06-FollowerCatchUp2 配套：E4b/E4c 修复后（空洞不再被默默
+    // 接受），分区期间错过的条目（index 4，未 commit）靠心跳追赶补发
+    // （持久模式从 RaftLogStore 读历史条目）。生产由 background.rs 心跳线程
+    // 驱动；测试环境手动驱动两轮（第一轮把 index 4 补到 N2，第二轮把
+    // leader_commit 推平）。
+    let _ = n1.coordinator.send_heartbeat();
+    let _ = n1.coordinator.send_heartbeat();
     std::thread::sleep(Duration::from_millis(300));
 
     // 愈合后新写成功（Follower prev_log 校验通过即恢复）
