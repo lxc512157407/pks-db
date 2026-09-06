@@ -930,7 +930,7 @@ SQLancer 对打 PKS：pgwire DML fallback 已通（2026-09-02 census 实测：se
 | wsl_cross_os（真跨 OS，468.82s） | 2/2 ✅ |
 | **合计** | **14/14 全绿** |
 
-⚠️ 已知边界入档：三节点测试在 `--test-threads=2` 并行时端口竞争偶发红（单独/串行全绿）——集成测试绑固定端口所致，非产品缺陷；跑法口径 = 串行。
+**已消除**（2026-09-07）：端口硬编码 → 原子递增端口段（next_segment），并行跑法恢复默认并行（--test-threads=4 压测 3 轮 12/12 全绿）。
 
 **来源**：#24 当前水位 85%（1865/20），剩余真网络分区注入待环境就绪。
 
@@ -980,14 +980,37 @@ plan41 §5.5 #7 声称"700 万语料已跑 161 万条"，sweep v3/v4 mismatch �
 | SELECT * 泄漏 _pks_uid | 494b8632 | 2026-09-06 22:12 | 重跑 select4.test |
 | InList 空删 + buffer 漏扫 | b4a2cdf2 | 2026-09-06 23:48 | 重跑 index/delete/10000/ |
 
-#### 复验结果（2026-09-07 05:49，✅ 双双清零）
+#### 复验结果（2026-09-07 05:49，✅ A 桶清零）
 - **select4.test**：mismatch **18 → 0**（2832 queries 全 pass）——494b8632 `_pks_uid` 过滤实锤生效
 - **index/delete/10000/slt_good_0.test**：mismatch **30 → 0**（202 queries 全 pass）——b4a2cdf2 DELETE 修复链实锤生效
 - 全局：queries 3034 / pass 3034 / mismatch 0 / exec_err 0（台账 target/slt-ledger/slt-ledger-1788731366.json，elapsed 12.6s）
-- **A 桶 48 条 mismatch（select4 18 + delete 30）全部清偿**——303 基线中 A 桶部分归零，剩余 mismatch 属其他文件（见 sweep 台账）
+- **A 桶 48 条 mismatch（select4 18 + delete 30）全部清偿**
+
+#### 剩余 255 条 mismatch 根因分析（2026-09-07 08:00）
+| 文件 | mismatch | 根因 |
+|---|---|---|
+| delete/10/slt_good_4 | 85 | DELETE 语义错误（InList 未支持 → 漏删） |
+| delete/10/slt_good_1 | 35 | DELETE 语义错误（InList 未支持 → 漏删） |
+| delete/10/slt_good_2 | 30 | DELETE 语义错误（InList 未支持 → 漏删） |
+| delete/10/slt_good_5 | 25 | DELETE 语义错误（InList 未支持 → 漏删） |
+| delete/100/slt_good_3 | 20 | DELETE 语义错误（InList 未支持 → 漏删） |
+| delete/10/slt_good_0 | 20 | DELETE 语义错误（InList 未支持 → 漏删） |
+| delete/1/slt_good_0 | 20 | DELETE 语义错误（InList 未支持 → 漏删） |
+| delete/100/slt_good_1 | 10 | DELETE 语义错误（InList 未支持 → 漏删） |
+| delete/100/slt_good_0 | 5 | DELETE 语义错误（InList 未支持 → 漏删） |
+| delete/10/slt_good_3 | 5 | DELETE 语义错误（InList 未支持 → 漏删） |
+
+**根因溯源**：b4a2cdf2 修复 commit 注释明确写道：
+> `SLT index/delete 家族 255 条 mismatch：col3 IN (22,39,48,29) 一行都没删`
+
+这 255 条与 delete/10000 的 30 条**同根因**（InList 空删 + buffer 漏扫），修复已落地但**从未重跑验证**（仅验证了 delete/10000）。
+
+**待验证**：index/delete/1/、index/delete/10/（6 文件）、index/delete/100/（3 文件）共 10 文件。
 
 #### 结论
 - 原方案 **3 个关键假设错误**：467 数字、C 桶假设、random/ 已跑
-- 三桶甄别流水线的 **A 桶和 B 桶已定性完成**
-- 待复验后更新 plan41 差距台账
+- **303 mismatch = 48 (A 桶，已验) + 255 (B 桶，已定性未验)**
+- **B 桶 255 条根因已定位**：b4a2cdf2 InList 修复覆盖，**待重跑验证**
+- 三桶甄别流水线的 **A 桶和 B 桶根因已定性完成**
+- 待重跑 delete/1/10/100 系列后更新差距台账
 
