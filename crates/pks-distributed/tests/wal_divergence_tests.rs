@@ -173,8 +173,15 @@ impl StorageBackend for MockStorage {
 
 // ── 端口段 183xx（181xx/182xx 归前两个测试文件） ──
 
-const N1_RPC_PORT: u16 = 18301;
-const N2_RPC_PORT: u16 = 18303;
+const N1_RPC_PORT_BASE: u16 = 18301;
+const N2_RPC_PORT_BASE: u16 = 18303;
+
+// 进程内原子递增端口段（见 three_node_cluster_tests 注）
+static PORT_SEGMENT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+
+fn next_segment() -> u16 {
+    PORT_SEGMENT.fetch_add(1, std::sync::atomic::Ordering::SeqCst) * 16
+}
 
 fn node_addr(id: u64, rpc_port: u16) -> NodeAddr {
     NodeAddr {
@@ -185,10 +192,10 @@ fn node_addr(id: u64, rpc_port: u16) -> NodeAddr {
     }
 }
 
-fn cluster_config(local_id: u64) -> ClusterConfig {
+fn cluster_config(local_id: u64, segment: u16) -> ClusterConfig {
     ClusterConfig::three_node(
         local_id,
-        vec![node_addr(1, N1_RPC_PORT), node_addr(2, N2_RPC_PORT)],
+        vec![node_addr(1, N1_RPC_PORT_BASE + segment), node_addr(2, N2_RPC_PORT_BASE + segment)],
     )
 }
 
@@ -202,8 +209,8 @@ struct TestNode {
 /// term_for_index 是 prevLogTerm 检查的凭据来源）——纯内存模式无 term 历史，
 /// Log Matching Property 只有保守保证（见 follower.rs check_prev_log_match
 /// 的已知边界注释）。
-fn make_node(id: u64, persist_dir: Option<&std::path::Path>) -> (TestNode, RaftGrpcServer) {
-    let config = cluster_config(id);
+fn make_node(id: u64, persist_dir: Option<&std::path::Path>, segment: u16) -> (TestNode, RaftGrpcServer) {
+    let config = cluster_config(id, segment);
     let storage = Arc::new(MockStorage::new());
     let sm = Arc::new(PksDbStateMachine::new(storage.clone() as Arc<dyn StorageBackend>));
     let hlc = Arc::new(HlcClock::new(NodeId::new(id)));
@@ -326,10 +333,11 @@ fn send_append(
 ///    prev(term=3) 不匹配 → success=false（🟠-3 prevLogTerm 检查回归锚）。
 #[test]
 fn divergent_entry_rejected() {
+    let segment = next_segment();
     let dir1 = tempfile::tempdir().expect("tmpdir1");
     let dir2 = tempfile::tempdir().expect("tmpdir2");
-    let (n1, s1) = make_node(1, Some(dir1.path()));
-    let (_n2, s2) = make_node(2, Some(dir2.path()));
+    let (n1, s1) = make_node(1, Some(dir1.path()), segment);
+    let (_n2, s2) = make_node(2, Some(dir2.path()), segment);
     let h1 = ServerHandle::spawn(s1);
     let h2 = ServerHandle::spawn(s2);
 
@@ -362,8 +370,9 @@ fn divergent_entry_rejected() {
 ///    （过时 Leader 不得压制新 term——Raft §5.1）。
 #[test]
 fn stale_term_leader_rejected() {
-    let (n1, s1) = make_node(1, None);
-    let (_n2, s2) = make_node(2, None);
+    let segment = next_segment();
+    let (n1, s1) = make_node(1, None, segment);
+    let (_n2, s2) = make_node(2, None, segment);
     let h1 = ServerHandle::spawn(s1);
     let h2 = ServerHandle::spawn(s2);
 
@@ -385,8 +394,9 @@ fn stale_term_leader_rejected() {
 ///    投票响应 → step down（broadcast_request_vote 内的 step_down 路径）。
 #[test]
 fn higher_term_follower_steps_down_candidate() {
-    let (n1, s1) = make_node(1, None);
-    let (_n2, s2) = make_node(2, None);
+    let segment = next_segment();
+    let (n1, s1) = make_node(1, None, segment);
+    let (_n2, s2) = make_node(2, None, segment);
     let h1 = ServerHandle::spawn(s1);
     let h2 = ServerHandle::spawn(s2);
 

@@ -195,8 +195,15 @@ impl StorageBackend for MockStorage {
 /// 测试用端口段：避开 integration_tests 的 18001-18003，用 181xx。
 /// N1: rpc 18101（服务监听 internal = rpc+1 = 18102）
 /// N2: rpc 18103（服务监听 internal = rpc+1 = 18104）
-const N1_RPC_PORT: u16 = 18101;
-const N2_RPC_PORT: u16 = 18103;
+const N1_RPC_PORT_BASE: u16 = 18101;
+const N2_RPC_PORT_BASE: u16 = 18103;
+
+// 进程内原子递增端口段（见 three_node_cluster_tests 注）
+static PORT_SEGMENT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+
+fn next_segment() -> u16 {
+    PORT_SEGMENT.fetch_add(1, std::sync::atomic::Ordering::SeqCst) * 16
+}
 
 fn node_addr(id: u64, rpc_port: u16) -> NodeAddr {
     NodeAddr {
@@ -209,10 +216,10 @@ fn node_addr(id: u64, rpc_port: u16) -> NodeAddr {
 
 /// 两节点集群配置（three_node 构造器传 2 地址——ClusterConfig.node_count
 /// 按 nodes.len() 覆写，多数派=2）
-fn cluster_config(local_id: u64) -> ClusterConfig {
+fn cluster_config(local_id: u64, segment: u16) -> ClusterConfig {
     ClusterConfig::three_node(
         local_id,
-        vec![node_addr(1, N1_RPC_PORT), node_addr(2, N2_RPC_PORT)],
+        vec![node_addr(1, N1_RPC_PORT_BASE + segment), node_addr(2, N2_RPC_PORT_BASE + segment)],
     )
 }
 
@@ -223,8 +230,8 @@ struct TestNode {
 }
 
 impl TestNode {
-    fn new(id: u64) -> (Self, RaftGrpcServer) {
-        let config = cluster_config(id);
+    fn new(id: u64, segment: u16) -> (Self, RaftGrpcServer) {
+        let config = cluster_config(id, segment);
         let storage = Arc::new(MockStorage::new());
         let sm = Arc::new(PksDbStateMachine::new(storage.clone() as Arc<dyn StorageBackend>));
         let hlc = Arc::new(HlcClock::new(NodeId::new(id)));
@@ -314,8 +321,9 @@ impl ServerHandle {
 ///    Restriction 拒绝 last_log=(0,0) 的旧候选人，属正确语义非 bug。）
 #[test]
 fn leader_election_over_network() {
-    let (n1, server1) = TestNode::new(1);
-    let (_n2, server2) = TestNode::new(2);
+    let segment = next_segment();
+    let (n1, server1) = TestNode::new(1, segment);
+    let (_n2, server2) = TestNode::new(2, segment);
 
     let h1 = ServerHandle::spawn(server1);
     let h2 = ServerHandle::spawn(server2);
@@ -352,8 +360,9 @@ fn leader_election_over_network() {
 /// 2. 日志复制链路：become_leader + replicate_batch 经真网络写 N2 存储。
 #[test]
 fn log_replication_over_network() {
-    let (n1, server1) = TestNode::new(1);
-    let (n2, server2) = TestNode::new(2);
+    let segment = next_segment();
+    let (n1, server1) = TestNode::new(1, segment);
+    let (n2, server2) = TestNode::new(2, segment);
 
     let h1 = ServerHandle::spawn(server1);
     let h2 = ServerHandle::spawn(server2);
@@ -389,8 +398,9 @@ fn log_replication_over_network() {
 ///    但 N1 自身数据与已提交状态不受影响（单节点脑裂安全面）。
 #[test]
 fn leader_failure_detected_over_network() {
-    let (n1, server1) = TestNode::new(1);
-    let (_n2, server2) = TestNode::new(2);
+    let segment = next_segment();
+    let (n1, server1) = TestNode::new(1, segment);
+    let (_n2, server2) = TestNode::new(2, segment);
 
     let h1 = ServerHandle::spawn(server1);
     let h2 = ServerHandle::spawn(server2);

@@ -174,8 +174,15 @@ impl StorageBackend for MockStorage {
 
 // ── 端口段：182xx（181xx 归 two_node_network_tests，防并行冲突） ──
 
-const N1_RPC_PORT: u16 = 18201;
-const N2_RPC_PORT: u16 = 18203;
+const N1_RPC_PORT_BASE: u16 = 18201;
+const N2_RPC_PORT_BASE: u16 = 18203;
+
+// 进程内原子递增端口段（见 three_node_cluster_tests 注）
+static PORT_SEGMENT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+
+fn next_segment() -> u16 {
+    PORT_SEGMENT.fetch_add(1, std::sync::atomic::Ordering::SeqCst) * 16
+}
 
 fn node_addr(id: u64, rpc_port: u16) -> NodeAddr {
     NodeAddr {
@@ -186,10 +193,10 @@ fn node_addr(id: u64, rpc_port: u16) -> NodeAddr {
     }
 }
 
-fn cluster_config(local_id: u64) -> ClusterConfig {
+fn cluster_config(local_id: u64, segment: u16) -> ClusterConfig {
     ClusterConfig::three_node(
         local_id,
-        vec![node_addr(1, N1_RPC_PORT), node_addr(2, N2_RPC_PORT)],
+        vec![node_addr(1, N1_RPC_PORT_BASE + segment), node_addr(2, N2_RPC_PORT_BASE + segment)],
     )
 }
 
@@ -204,8 +211,8 @@ impl PartitionNode {
     /// `persist_dir`：Some → 走 with_persistence（RaftLogStore 持久日志，
     /// 支持 Follower 落后补发——心跳/重试按 next_index 从持久日志回读）；
     /// None → 纯内存模式（无历史可回溯，补发依赖重写）。
-    fn new(id: u64, persist_dir: Option<&std::path::Path>) -> (Self, RaftGrpcServer) {
-        let config = cluster_config(id);
+    fn new(id: u64, persist_dir: Option<&std::path::Path>, segment: u16) -> (Self, RaftGrpcServer) {
+        let config = cluster_config(id, segment);
         let storage = Arc::new(MockStorage::new());
         let sm = Arc::new(PksDbStateMachine::new(storage.clone() as Arc<dyn StorageBackend>));
         let hlc = Arc::new(HlcClock::new(NodeId::new(id)));
@@ -308,8 +315,9 @@ impl ServerHandle {
 /// 1. 分区期间复制必须失败（拒绝假成功——Raft 安全性底线）。
 #[test]
 fn partition_blocks_replication() {
-    let (n1, server1) = PartitionNode::new(1, None);
-    let (_n2, server2) = PartitionNode::new(2, None);
+    let segment = next_segment();
+    let (n1, server1) = PartitionNode::new(1, None, segment);
+    let (_n2, server2) = PartitionNode::new(2, None, segment);
 
     let h1 = ServerHandle::spawn(server1);
     let h2 = ServerHandle::spawn(server2);
@@ -349,10 +357,11 @@ fn partition_blocks_replication() {
 ///    Follower 至少持有分区前已 commit 数据 + 愈合后新数据。
 #[test]
 fn partition_heal_restores_replication() {
+    let segment = next_segment();
     let dir1 = tempfile::tempdir().expect("tmpdir n1");
     let dir2 = tempfile::tempdir().expect("tmpdir n2");
-    let (n1, server1) = PartitionNode::new(1, Some(dir1.path()));
-    let (n2, server2) = PartitionNode::new(2, Some(dir2.path()));
+    let (n1, server1) = PartitionNode::new(1, Some(dir1.path()), segment);
+    let (n2, server2) = PartitionNode::new(2, Some(dir2.path()), segment);
 
     let h1 = ServerHandle::spawn(server1);
     let h2 = ServerHandle::spawn(server2);
@@ -405,8 +414,9 @@ fn partition_heal_restores_replication() {
 /// 3. 分区中 Leader 单侧安全：已 commit 数据保持，新写不推进 commit。
 #[test]
 fn leader_survives_partition_alone() {
-    let (n1, server1) = PartitionNode::new(1, None);
-    let (_n2, server2) = PartitionNode::new(2, None);
+    let segment = next_segment();
+    let (n1, server1) = PartitionNode::new(1, None, segment);
+    let (_n2, server2) = PartitionNode::new(2, None, segment);
 
     let h1 = ServerHandle::spawn(server1);
     let h2 = ServerHandle::spawn(server2);

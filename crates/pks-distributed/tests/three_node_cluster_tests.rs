@@ -195,10 +195,10 @@ impl StorageBackend for MockStorage {
 // 三节点集群构造
 // ────────────────────────────────────────────────────────────────────────────────
 
-const N1_PORT: u16 = 19401;
-const N2_PORT: u16 = 19403;
-const N3_PORT: u16 = 19405;
-const N4_PORT: u16 = 19407;
+const N1_PORT_BASE: u16 = 19401;
+const N2_PORT_BASE: u16 = 19403;
+const N3_PORT_BASE: u16 = 19405;
+const N4_PORT_BASE: u16 = 19407;
 
 fn node_addr(id: u64, port: u16) -> NodeAddr {
     NodeAddr {
@@ -209,15 +209,25 @@ fn node_addr(id: u64, port: u16) -> NodeAddr {
     }
 }
 
+// 进程内原子递增端口段：每个测试用例独占一段 16 端口（4 节点 × 2 端口 × 安全边距）。
+// 同一测试内的重启调用 make_node 必须复用同一 segment——否则节点地址变化导致集群认知断裂。
+// 使用 AtomicU16 确保多线程并行时各测试用例拿到不同段（彻底消除 thread-id 哈希碰撞）。
+static PORT_SEGMENT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+
+fn next_segment() -> u16 {
+    // 64 段 × 16 端口 = 1024 端口空间，测试用例数远小于此
+    PORT_SEGMENT.fetch_add(1, std::sync::atomic::Ordering::SeqCst) * 16
+}
+
 /// 三节点集群配置（local_id 视角）。member_ids 支持含/不含 N4（场景 3 用）。
-fn cluster_config(local_id: u64, include_n4: bool) -> ClusterConfig {
+fn cluster_config(local_id: u64, include_n4: bool, segment: u16) -> ClusterConfig {
     let mut addrs = vec![
-        node_addr(1, N1_PORT),
-        node_addr(2, N2_PORT),
-        node_addr(3, N3_PORT),
+        node_addr(1, N1_PORT_BASE + segment),
+        node_addr(2, N2_PORT_BASE + segment),
+        node_addr(3, N3_PORT_BASE + segment),
     ];
     if include_n4 {
-        addrs.push(node_addr(4, N4_PORT));
+        addrs.push(node_addr(4, N4_PORT_BASE + segment));
     }
     ClusterConfig::three_node(local_id, addrs)
 }
@@ -231,12 +241,14 @@ struct TestNode {
 /// `persist_dir` = Some 时挂持久 Raft 日志（场景 2 重启恢复必需）；
 /// None = 纯内存（场景 1/3 用，避免重启残留污染）。
 /// `include_n4`：config 是否预含 N4（场景 3 的成员变更后重建）。
+/// `segment`：端口段（同测试用例的多次调用——含重启——必须传同值）。
 fn make_node(
     id: u64,
     persist_dir: Option<&Path>,
     include_n4: bool,
+    segment: u16,
 ) -> (TestNode, RaftGrpcServer) {
-    let config = cluster_config(id, include_n4);
+    let config = cluster_config(id, include_n4, segment);
     let storage = Arc::new(MockStorage::new());
     let sm = Arc::new(PksDbStateMachine::new(storage.clone() as Arc<dyn StorageBackend>));
     let hlc = Arc::new(HlcClock::new(NodeId::new(id)));
@@ -367,14 +379,15 @@ fn elect_leader_n1(n1: &TestNode, term: u64) {
 /// 不得收到假提交（majority=2 需要 2 个节点响应）。愈合后 N2 追齐。
 #[test]
 fn partition_does_not_break_replication_convergence() {
+    let segment = next_segment();
     // 持久化模式：分区愈合后的追赶依赖 Leader 从 RaftLogStore 读历史条目
     // （内存模式无历史条目来源，属已知降级边界，见 wal_divergence_tests 注档）
     let dir1 = tempfile::tempdir().expect("tmpdir1");
     let dir2 = tempfile::tempdir().expect("tmpdir2");
     let dir3 = tempfile::tempdir().expect("tmpdir3");
-    let (n1, s1) = make_node(1, Some(dir1.path()), false);
-    let (_n2, s2) = make_node(2, Some(dir2.path()), false);
-    let (n3, s3) = make_node(3, Some(dir3.path()), false);
+    let (n1, s1) = make_node(1, Some(dir1.path()), false, segment);
+    let (_n2, s2) = make_node(2, Some(dir2.path()), false, segment);
+    let (n3, s3) = make_node(3, Some(dir3.path()), false, segment);
     let h1 = ServerHandle::spawn(s1);
     let h2 = ServerHandle::spawn(s2);
     let h3 = ServerHandle::spawn(s3);
@@ -447,13 +460,14 @@ fn partition_does_not_break_replication_convergence() {
 /// N2/N3 的数据不受 N1 重启影响（副本一致）。
 #[test]
 fn leader_crash_restart_preserves_committed_data() {
+    let segment = next_segment();
     let dir1 = tempfile::tempdir().expect("tmpdir1");
     let dir2 = tempfile::tempdir().expect("tmpdir2");
     let dir3 = tempfile::tempdir().expect("tmpdir3");
 
-    let (n1, s1) = make_node(1, Some(dir1.path()), false);
-    let (n2, s2) = make_node(2, Some(dir2.path()), false);
-    let (n3, s3) = make_node(3, Some(dir3.path()), false);
+    let (n1, s1) = make_node(1, Some(dir1.path()), false, segment);
+    let (n2, s2) = make_node(2, Some(dir2.path()), false, segment);
+    let (n3, s3) = make_node(3, Some(dir3.path()), false, segment);
     let h1 = ServerHandle::spawn(s1);
     let h2 = ServerHandle::spawn(s2);
     let h3 = ServerHandle::spawn(s3);
@@ -483,7 +497,7 @@ fn leader_crash_restart_preserves_committed_data() {
     drop(n1);
 
     // 重启：同目录重开 coordinator（RaftLogStore::open 同一目录）
-    let (n1b, s1b) = make_node(1, Some(dir1.path()), false);
+    let (n1b, s1b) = make_node(1, Some(dir1.path()), false, segment);
     let h1b = ServerHandle::spawn(s1b);
 
     // 验证 1：重启后 term 恢复（持久化的 votedFor/current_term）
@@ -549,9 +563,10 @@ fn leader_crash_restart_preserves_committed_data() {
 /// 断言：N1/N2/N3 的 nodes 列表均含 N4（majority 认知一致，防配置分裂）。
 #[test]
 fn membership_change_applies_to_all_peers() {
-    let (n1, s1) = make_node(1, None, false);
-    let (n2, s2) = make_node(2, None, false);
-    let (n3, s3) = make_node(3, None, false);
+    let segment = next_segment();
+    let (n1, s1) = make_node(1, None, false, segment);
+    let (n2, s2) = make_node(2, None, false, segment);
+    let (n3, s3) = make_node(3, None, false, segment);
     let h1 = ServerHandle::spawn(s1);
     let h2 = ServerHandle::spawn(s2);
     let h3 = ServerHandle::spawn(s3);
@@ -560,7 +575,7 @@ fn membership_change_applies_to_all_peers() {
 
     // 提交成员变更：加入 N4
     n1.coordinator
-        .propose_add_node(node_addr(4, N4_PORT))
+        .propose_add_node(node_addr(4, N4_PORT_BASE + segment))
         .expect("Leader 提案 add_node 应成功（majority 复制）");
 
     // 等复制 + 应用传播到 N2/N3（心跳应用周期）
