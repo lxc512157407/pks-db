@@ -33,4 +33,6 @@ mod batch_window;
 mod occ_txn_journal;
 #[cfg(test)]
 mod txn_journal_full;
+#[cfg(test)]
+mod raft_replication;
 mod wal_group_commit;
