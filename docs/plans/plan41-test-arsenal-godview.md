@@ -152,6 +152,31 @@
 | SQLite | 51,445 用例、测试:功能代码 590:1、四套独立测试工具（含 dbsqlfuzz、SLT） | 2.26 万用例；工具数量占优（27 fuzz+proptest+混沌+模型检验），**量级差 ~2.3×**，但 SQLite 口径含 SLT 衍生用例非纯手写 |
 | TiDB | TiPocket 7×24 测试平台、Chaos Mesh、go-elle 一致性检查、bank/porcupine、go-sqlsmith 随机 SQL | 混沌 50 fn / journal_replay fuzz / sqlsmith-lite 随机生成（2026-09-01）有；**porcupine 类检测器=骨架留位（V3b），常驻多机平台=差距#6 远期** |
 
+### 5.2b 语料维度业界对标（2026-09-06 专项查证，用户问"我们在开源中处于什么位置"）
+
+> 查证方法：逐仓 tree API 计数 + workflow/Makefile 现役门禁核验（非 README 自述口径）。
+
+| 数据库 | 外部大语料全量回归 | 量级（tree API 实数） | CI 阻断门 | 
+|---|---|---|---|
+| **DuckDB** | **是**——fork `duckdb/sqllogictest` 跑 SQLite 原套 + 自维护 test/sql | test/sql 4001 文件 + SQLite 622 文件 | **是**（NightlyTests.yml `sqllogic` job，`make sqlite`） |
+| **CockroachDB** | 部分（自建 logic test 为主） | 610 个 .test + 28 配置矩阵 | 是（Bazel 必跑） |
+| **SQLite 官方** | 自产语料 | 622 .test / "millions of test vectors"（官方 wiki 自述） | 发布前必跑 |
+| RisingWave | 自产 SLT（非 SQLite 原套） | 640 .slt + 614 .slt.part | 是（+madsim 确定性模拟 + `check_slt_coverage.py` 防漏挂） |
+| ClickHouse | 否（自建 stateless） | ~5000+ 自写 | 是 |
+| **TiDB** | **否**——主仓搜 `sqllogic` 空；sqllogictest 镜像仓 **2023-01 归档**、TiPocket **2024-12 归档** | 现役=自写 290 个 integrationtest | 集成测试是门，外部语料不在门内 |
+| **OceanBase** | **否**——主仓 `sqllogic\|slt` 计数 **0** | unittest(gtest)+mittest | 仅单测门 |
+| openGauss | 否（继承 PG regress） | 1615 个 .sql（PG 原套+华为扩展） | 未开源确认 |
+| PolarDB-PG | 否（PG fork 原套） | PG 原生 regress+少量自加 | Cirrus CI 沿用 PG 基建 |
+| Apache Doris | **否** | 8889 个自写 .groovy（P0 分层） | 是（pipeline 门） |
+| TDengine | 否 | pytest 自写 + crash_gen 混沌 | 有 CI |
+| CnosDB/StoneDB | 否 | 自写单测 | — |
+
+**定位结论（2026-09-06）**：
+1. **国内开源数据库无一家做"外部成熟语料全量搬运当 oracle"**——一线三家实证：TiDB 归档了、OceanBase 计数 0、Doris 纯自写。共同模式="自写语料+自养 fuzzer"。我们的 SQLite 700 万（161 万已重放 99.2%）+ PG 100 万 + SQLancer 在役 + 多源在册，**语料维度领先国内全部一个身位**；
+2. **国际上唯二把外部语料当门禁的是 DuckDB 与 CockroachDB**——我们与 DuckDB 玩法同类，差距不在"跑什么"在三件工程化收尾：**①门禁化**（failing 拒合入）②**防漂移**（RisingWave 式 coverage 自检）③**多配置矩阵**（CockroachDB 28 变体/madsim 双跑）；
+3. **oracle 质量论据**：161 万条重放修出 10 个引擎 bug（§5.5 S7 台账），佐证"20 年多引擎交叉验证的期望结果"优于自写用例的想象力覆盖——这是国内库拿不到的免费正交覆盖；
+4. **向量语料方向国内空白**：ann-benchmarks+pgvector 路线（§5.5b B 表）国内开源库无同类公开实践。
+
 ### 5.3 对标素材中的失实项（纠偏记录，防止以讹传讹）
 
 | 外部断言 | 仓库事实 |
