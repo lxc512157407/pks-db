@@ -39,7 +39,7 @@
 | 21 | **确定性仿真（loom/shuttle）** | 🟢 65%（`cfcfb072`/`1d871182`/`ed8bf997`） | **60%** | 渐进（§11 差距1） | ✅ **枚举档完整（2026-09-06）**：`pks-loom-models` 叶子 crate 5 模型 13/13 真枚举全绿（`1d871182` 增 batch_window 攒批窗口 + txn_journal_full OCC 撤销日志 I1-I4——rollback phantom journal 侧锚）；**库内双分支模型的 loom 枚举此前被 tokio loom-cfg 冲突阻断，本轮回宿后首次跑通**。建模教训入档：Condvar 阻塞等待不可枚举（栈溢出）→ 两阶段形态。✅ Raft 复制层模型落地（2026-09-06，`ed8bf997`）：4 不变量枚举全绿（mi 单调/ni 安全性/Figure 8/commit≤match），与 #24 WSL 真机验证互补（loom 穷举全交错，WSL 验证真实网络）。剩余：benchmark 驱动枚举规模上调、shuttle 对照（远期）；对标 FoundationDB Flow/TigerBeetle VOPR；**§11.0 已加当前状态列防旧快照误导（2026-09-06）** |
 | 22 | **生态兼容/驱动矩阵** | 🟢 50%（`66df92d3`/`04daaf1f`/`fa547101`） | **50% 达标** | 渐进（§11 差距4） | ✅ **三大生态官方/经典驱动 E2E（2026-09-06）**：①psycopg3 Python 六面（`66df92d3`）；②pgjdbc 42.7.4 Java 五面（`04daaf1f`，宿主便携 JDK17）；③lib/pq Go 五面（`fa547101`，宿主 Go 1.26.4 + vendor 源码入库离线 CI）。**累计修 4 个 wire 协议缺陷**（Bind 参数丢弃/二进制解码/CommandComplete 双行数/ParameterDescription 申报缺失——后两个由 lib/pq 严格性暴露）。⚠️ pgwire_matrix/dml FAIL 为 pre-existing 陈旧（v1 只读门，待 v2 写面）。剩余：ODBC 按 §ODBC 决策（市场触发，见决策记录）、Python SDK 扩展 |
 | 23 | **OLTP 负载基准（TPC-C/YCSB 类）** | 🟢 45%（`6943deb3`/`3b45f28d`/ycsb） | **40% 达标** | 可冲刺（§11 差距6） | ✅ **双形态落地（2026-09-05~06）**：①`tpcc_lite_bench`——TPC-C 标准 5 事务混比（45/43/4/4/4）+ 双守恒律（金额转移+库存扣减），曾挖出并发丢失更新引擎 bug 三连修（`3b45f28d`），修复后 4 线程三轮全 PASS（≈3万tps）；②`ycsb_lite_bench`（`66df92d3` 后续）——YCSB-core A/B/C/F 四 workload，F=事务 RMW 守恒律探针（4 线程 3000 RMW final=expected 精确对账 PASS），A 3.6万/B 18万/C 27万 ops/s。两者均挂夜巡 heavy_benches 组（守恒律违例=非零退出）。剩余：长稳 soak（plan45 联动）与 YCSB D/E（扫描形态）按需补 |
-| 24 | **多机分布式测试** | 🟢 80%（`5b0dc279`/`1a35ca64`/`9d0aba9f`/`8a135668`/`2e1417bc`/`a9335c57`） | **50% 大幅超额** | 渐进（§11 差距2） | ✅ **引擎修复 + 三节点矩阵（2026-09-06，`2e1417bc`）**：①Follower 落后补发修复——send_heartbeat 此前忽略 success=false 不调 decrement_next_index，Follower 永久掉队（多机交付前必修项 → 已修）；②WSL2 三节点 roachtest 式矩阵四场景全绿：多数派复制 / leader 隔离（新 leader 产生+数据不丢）/ 多数派交接（复制链重建）/ 非多数派节点崩溃（集群继续工作）。前置：WSL2 双进程隔离三面（`8a135668`）。✅ 故障注入三场景（2026-09-06，`a9335c57`）：磁盘满 WAL truncate / faketime 时钟偏移 / 跨 OS 拓扑定案（多 WSL 实例=同 VM 共享网络栈无独立故障域，真多机=Windows+WSL 跨 OS，待 --bind 0.0.0.0）。剩余：跨 OS 启用（raft-node bind 参数化）、跨物理机（无硬件，留档） |
+| 24 | **多机分布式测试** | 🟢 85%（`5b0dc279`/`1a35ca64`/`9d0aba9f`/`8a135668`/`2e1417bc`/`a9335c57`/`4bb25059`） | **50% 大幅超额** | 渐进（§11 差距2） | ✅ **引擎修复 + 三节点矩阵（2026-09-06，`2e1417bc`）**：①Follower 落后补发修复——send_heartbeat 此前忽略 success=false 不调 decrement_next_index，Follower 永久掉队（多机交付前必修项 → 已修）；②WSL2 三节点 roachtest 式矩阵四场景全绿：多数派复制 / leader 隔离（新 leader 产生+数据不丢）/ 多数派交接（复制链重建）/ 非多数派节点崩溃（集群继续工作）。前置：WSL2 双进程隔离三面（`8a135668`）。✅ 故障注入三场景（2026-09-06，`a9335c57`）：磁盘满 WAL truncate / faketime 时钟偏移 / 跨 OS 拓扑定案（多 WSL 实例=同 VM 共享网络栈无独立故障域，真多机=Windows+WSL 跨 OS）。✅ **跨 OS 启用（2026-09-07）**：advertise-ip 解耦（bind 地址与广播地址分离，`--advertise-ip` + `--peer id@ip:port` 跨机语法 + self_node_addr 改名）+ `tests/wsl_cross_os_tests.rs` 两面真机全绿（Windows 侧测试进程驱动 WSL 侧 raft-node 二进制：bind 全接口探活 + kill 重启 WAL 恢复，2/2 绿 338s，`--test-threads=1`）。前置：raft-node --rpc-bind/--ctrl-bind 参数化（`4bb25059`，默认 127.0.0.1 兼容）。剩余：跨物理机（无硬件，留档） |
 | 25 | **向量检索正确性（recall/数值）** | 🔴 0%（原表 24 项全遗漏——2026-09-06 用户点名补列） | **40%** | 可冲刺 | 现状=引擎丰富（HNSW/DiskANN/IVF-PQ/SQ/crack-IVF）+ recall 闭环已建（`pks-vector` tests/recall_eval.rs brute_force+compute_recall）但**全喂随机向量，零外部语料、零已知答案断言**；第一刀=§5.5b #14 ann-benchmarks SIFT1M HDF5（自带 gt）+ #15 pgvector 数值断言集，~1 人日填真空；国内 Zilliz VectorDBBench(#16) 独苗在册 |
 
 **目标口径说明**（2026-09-01 增列）：
@@ -388,6 +388,7 @@ pks-corpus/               # 私有，永不随产品公开
 | — | #21 冲刺（`ed8bf997`）：Raft 复制层 loom 模型 4 不变量枚举全绿——55→65。水位 92.5%（Σ=1850/20） |
 | — | 模型发现→同日修复闭环（`c05790b6`，CR-2026-09-06-#24b）：loom 发现"ACK 后无显式 ni=mi+1 推进"→引擎补显式推进（max 语义防乱序回退）+ decrement 无下限设计文档化（分叉场景 mi stale-high，无下限回退是对齐探测唯一活路，加下限=活锁）+ 模型新增乱序 ACK 回归防线（5/5 枚举绿）。**loom"发现→修复→防线"闭环首次全程跑通** |
 | — | #24 收尾（`4bb25059`）：raft-node --rpc-bind/--ctrl-bind 参数化（默认 127.0.0.1 兼容），跨 OS 测试启用前置就绪——#24 75→80。WSL 真机回归全绿（双进程 3/3 + 三节点 4/4）。水位 93.0%（Σ=1860/20） |
+| **第 21 轮（2026-09-07：跨 OS 启用——#24 收官）** | — | **93.25%**（Σ=1865/20：#24 80→85 跨 OS 测试启用：advertise-ip 解耦（bind≠广播地址）+ --peer id@ip:port 跨机语法 + tests/wsl_cross_os_tests.rs 两面真机全绿（Win 侧驱动 WSL 侧 raft-node：bind 全接口探活 + kill 重启 WAL 恢复，2/2 绿 338s）） |
 | 观望池全转正（P6/S5→30） | — | **73.3%** |
 | 远期天花板全拉满 | — | **~76%** |
 
@@ -684,8 +685,8 @@ SQLancer 对打 PKS：pgwire DML fallback 已通（2026-09-02 census 实测：se
 | # | 差距 | 追赶动作（含目标档） | 波次 | 谱系行 | **当前状态（2026-09-06 傍晚刷新——引用本表前先核谱系行，防旧快照误导）** |
 |---|------|---------------------|------|--------|--------|
 | 1 | 确定性仿真缺位（loom ~~声明未用~~ **已真用**） | loom 模型先行：WAL GroupCommit/攒批窗口/OCC txn_journal 各 1-2 个并发结构 2-3 线程枚举模型，失败可确定性重放；中期评估 shuttle 全局调度 | W1（可冲刺） | #21 | ✅ **W1 冲刺完成大半**：`pks-loom-models` 叶子 crate 5 模型 13/13 真枚举全绿（含 WAL/攒批/OCC 全部三个目标结构 + txn_journal I1-I4），CI job 在役；谱系 #21 已 55%。剩余：Raft 复制层模型、枚举规模上调、shuttle 对照（远期） |
-| 2 | 多机分布式测试平台 | WSL2 双节点最小场景起步（Raft 崩溃/重启/WAL 追赶单链路）→ 分区/脑裂/WAL 分叉 → Jepsen checker 按需转正（§8 定案衔接）；分布式形态对外交付前升准入门槛 | W3 | #24 | ✅ **W3 大幅提前兑现**：WSL2 双进程三面（`8a135668`）+ Follower 落后补发引擎修复 + 三节点矩阵四场景（`2e1417bc`）+ 故障注入三场景/跨 OS 定案（`a9335c57`），谱系 #24 已 75%。剩余：raft-node --bind 0.0.0.0 参数化启用跨 OS、真网络分区注入（tc/netem 在 WSL eth0 受限，留跨物理机）、Jepsen 本体按需 |
-| 3 | 黄金语料门禁化不足 | ①pinned SLT 子集（98.3%）升 CI 阻断门 ②PG regress 语料搬运（harness 现成，近零边际）③1846 条 exec_err 建清偿台账（挂 DF 执行能力差距账） | W1（可冲刺） | #18 联动 | 状态待核（本表下次刷新时补实况——SLT 阻断门是否已挂 ci.yml 需 grep 验证） |
+| 2 | 多机分布式测试平台 | WSL2 双节点最小场景起步（Raft 崩溃/重启/WAL 追赶单链路）→ 分区/脑裂/WAL 分叉 → Jepsen checker 按需转正（§8 定案衔接）；分布式形态对外交付前升准入门槛 | W3 | #24 | ✅ **W3 大幅提前兑现**：WSL2 双进程三面（`8a135668`）+ Follower 落后补发引擎修复 + 三节点矩阵四场景（`2e1417bc`）+ 故障注入三场景/跨 OS 定案（`a9335c57`）+ bind 参数化（`4bb25059`）+ **跨 OS 测试启用两面全绿（2026-09-07）**，谱系 #24 已 85%。剩余：真网络分区注入（tc/netem 在 WSL eth0 受限，留跨物理机）、Jepsen 本体按需 |
+| 3 | 黄金语料门禁化不足 | ①pinned SLT 子集（98.3%）升 CI 阻断门 ②PG regress 语料搬运（harness 现成，近零边际）③1846 条 exec_err 建清偿台账（挂 DF 执行能力差距账） | W1（可冲刺） | #18 联动 | ✅ **三项全兑现**：①ci.yml `slt-corpus-gate` job（:425，双阻断 SLT_GATE_MISMATCH=1 + SLT_GATE_PASS_RATE=98.0，语料 gh api 自动拉取）②PG regress 210 文件转换落盘 + `pg_regress_sweep` 夜巡接线（接线分隔符 bug 已修，首轮出账 2.4%/1029 条见 §11.9）③exec_err 挂台账清偿（SQLite pinned 面 mismatch 全清零，2026-09-06 sweep v4 复验 0/31209） |
 | 4 | 生态兼容/驱动矩阵 | pgwire 协议测试矩阵化（扩展查询协议/事务块/错误恢复/类型往返）；Python SDK E2E 扩多语言（Go/Java 按产品承诺排序）；JDBC/ODBC 按市场优先级（ODBC 已定案市场触发：dashboard 为自家 Web UI 链路不构成触发，BI 工具接入先试 pgwire 直连——见 §8.0） | W2 | #22 | ✅ **W2 大部兑现**：psycopg3 六面（`66df92d3`）+ Go lib/pq 五面（`fa547101`）+ 真 bug 修复三枚（do_query 参数丢弃/CommandComplete 双行数/ParameterDescription 缺失）；谱系 #22 已达标 50%。剩余：Java 生态、pgwire 矩阵化收尾 |
 | 5 | 常驻化与运营连续性 | ①SQLancer+sqlsmith 常驻夜巡档（WSL 编排，环境全备）②nightly_watch 外层存活性守护（看门狗看守门狗）③TSan 档（WSL nightly，quality.yml）④磁盘满 Linux-only 解封（WSL 跑） | W1（可冲刺） | #6/#11 联动 | 状态待核（本表下次刷新时补实况——SQLancer 夜巡档/watch 守护/TSan 三项是否已挂需验证） |
 | 6 | OLTP 负载基准 | TPC-C 精简变体（5 事务 × 并发 × 守恒律对账）或 YCSB-core workload A-F；与 plan45 soak 台账联动（审计无界 #1/#2 即 OLTP soak 的已知死因） | W2 | #23 | ✅ **W2 兑现**：ycsb_lite_bench A-F（F=RMW 守恒律探针 PASS）+ tpcc_lite 三轮全 PASS（`3b45f28d`）；谱系 #23 已达标 45% |
@@ -853,8 +854,12 @@ SQLancer 对打 PKS：pgwire DML fallback 已通（2026-09-02 census 实测：se
 - **error 面 2688 条是真金**：PG 的错误语义期望（类型越界/语法拒绝）直接成为 pks 的行为断言；mismatch 面仍由 SQLite 语料承担（PG v1 的 query 期望值受转换保真度限制）；
 - 事务块语句（BEGIN/COMMIT）整类跳过——与 pgwire 矩阵的方言缺口台账口径一致。
 
-#### 实跑挂起（与 §11.7 同因）
-slt_corpus_runner 依赖 sql-full 链（pks-engine 5 错误，同事 WIP：cxl_pool 门控改动）——**落定后 `pg_regress_sweep` 夜巡首轮直接出账**，跑法见 tasks.json。
+#### 实跑首轮出账（2026-09-06 深夜，挂起解除）
+§11.7 同因的 cxl_pool WIP 已落定——`--features sql-full` 编译零错误（2026-09-06 实测），首轮直接出账：
+- **接线 bug 修复**：tasks.json `pg_regress_sweep` 的 SLT_FILES 原为空格分隔，而 runner `expand_file_list` 只认逗号（slt_corpus_runner.rs:1145 `spec.split(',')`）——整个 spec 被当单条目跳过后 assert 崩，夜巡跑到必炸。已改逗号分隔（benches/tasks.json:159）。
+- **首轮 15 类型文件实况**（台账 target/slt-ledger-pg15/）：14 文件可执行（time.slt 缺失）、queries 1029 | pass 25 | mismatch 93 | exec_err 124 | 毒化跳过 787，通过率 **2.4%**；
+- **两大主因定性**（错误指纹）：①表名大小写——PG 大写表名 `INT2_TBL`/`int2_tbl` 混用，DF/DSQP 大小写敏感解析失败（44+ 条 table not found）+ 建 DDL 被毒化跳过后连锁 787 条；②PG 专有函数能力差距（`pg_input_is_valid`/`float4send`/`pg_input_error_info` 等 40+ 条）；
+- **门禁语义不变**：PG 轮只出账不阻断（mismatch 93 挂台账清偿，与 §11.5 差距 3 口径一致）；阻断门仍由 SQLite pinned 子集承担（ci.yml `slt-corpus-gate`：mismatch=0 + pass_rate≥98.0 双阻断）。
 
 ### 11.10 挂起验证批实跑结果 + 🔴 pgwire DML 实现丢失定案（2026-09-05 15:45）
 
@@ -882,3 +887,33 @@ slt_corpus_runner 依赖 sql-full 链（pks-engine 5 错误，同事 WIP：cxl_p
   - **门禁语义全生效**，台账见 `target/slt-ledger/slt-ledger-latest.json`
 - ⚠️ **tpcc_lite_bench**：编译通过（DSQP 类型同事已修复 + Cargo.toml bench 注册加 `datafusion-integration` feature），链接 >10min 超时——夜巡跑首轮
 - 🔴 **pgwire 矩阵**：8/8 失败（因 DML/DDL 放行实现丢失，见下节根因诊断）——等实现回归后自然转绿
+### §6.1 新增：unsafe 审计补全（2026-09-07）
+
+**事件**：系统性 unsafe 审计覆盖全库 278 处（GPU 94 / crypto 64 / storage 45 / vector 19）。
+
+**动作**：
+- 五大热点 SAFETY 注释补全：buffer_ops(32) / drop_impl(11) Vulkan FFI、pax_table_write(11) 内存操作、sm4 sbox_avx2_ct(11) SIMD、distance_simd(15) AVX2/NEON
+- 注释声明：不变量（对齐/边界/寄存器） + 回退路径（CPU 不支持时的纯 Rust fallback）
+- 编译验证：cargo check --lib 零新增错误
+
+**来源**：本轮任务 P1-4 驱动的审计发现。
+
+### §6.2 新增：跨进程混沌矩阵核对（2026-09-07）
+
+**事件**：#24 分布式测试矩阵覆盖度核对。
+
+**矩阵现状**：
+| 故障类型 | 测试文件 | 场景数 |
+|:---|:---|---:|
+| 崩溃/重启 | two_node_network + wsl_cross_os + failpoints | 3 |
+| 网络分区 | partition_injection | 3 |
+| WAL分叉 | wal_divergence | 3 |
+| 三节点 | three_node_cluster | 3 |
+| 磁盘满 | wsl_fault_injection | 1 |
+| 时钟偏移 | wsl_fault_injection | 1 |
+| 跨OS | wsl_cross_os | 2 |
+
+**剩余差距**：真网络分区注入（WSL 环境限制无独立网络故障域，需跨物理机方案）
+
+**来源**：#24 当前水位 85%（1865/20），剩余真网络分区注入待环境就绪。
+
