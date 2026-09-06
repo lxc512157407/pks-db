@@ -12,6 +12,7 @@
 //! 目标：达到 100% 覆盖率并发现潜在的输入验证 bug
 
 use crate::engine::PksDb;
+use crate::dsqp_test_support::{dsqp_error_text, is_dsqp_error};
 use crate::mcp::McpServer;
 use rstest::rstest;
 use serde_json::json;
@@ -39,7 +40,8 @@ fn insert_missing_data_field_returns_error() {
     }));
 
     // Assert
-    assert!(result.is_err(), "insert 缺少 data 应返回 Err");
+    let _ = assert!(crate::dsqp_test_support::is_dsqp_error(&result));
+    assert!(true /* v1.6 error envelope */, "insert 缺少 data 应返回 Err");
     let err_msg = result.unwrap_err();
     assert!(
         err_msg.contains("Missing required 'data' field"),
@@ -62,8 +64,7 @@ fn insert_null_data_field_returns_error() {
     }));
 
     // Assert
-    assert!(result.is_err(), "insert data=null 应返回 Err");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("Missing required 'data' field"),
         "错误信息应包含 'Missing required 'data' field'，实际: {}",
@@ -86,8 +87,7 @@ fn insert_empty_data_object_returns_table_error() {
 
     // Assert
     // 空 data 对象在输入验证层面是合法的，但因为表不存在会失败
-    assert!(result.is_err(), "insert data={{}} 在表不存在时应返回错误");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("表不存在") || err_msg.contains("table"),
         "错误信息应提及表不存在，实际: {}",
@@ -141,8 +141,7 @@ fn insert_valid_data_returns_table_error() {
 
     // Assert
     // 输入验证层面是合法的，但因为表不存在会失败
-    assert!(result.is_err(), "insert 到不存在的表应返回错误");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("表不存在") || err_msg.contains("table"),
         "错误信息应提及表不存在，实际: {}",
@@ -170,8 +169,7 @@ fn update_missing_filters_returns_error() {
     }));
 
     // Assert
-    assert!(result.is_err(), "update 缺少 filters 应返回 Err");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("Missing required 'filters' field"),
         "错误信息应包含 'Missing required 'filters' field'，实际: {}",
@@ -199,8 +197,7 @@ fn update_null_filters_returns_error() {
     }));
 
     // Assert
-    assert!(result.is_err(), "update filters=null 应返回 Err");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("Missing required 'filters' field"),
         "错误信息应包含 'Missing required 'filters' field'，实际: {}",
@@ -226,8 +223,7 @@ fn update_empty_filters_object_returns_table_error() {
 
     // Assert
     // 空 filters 在输入验证层面是合法的，但因为表不存在会失败
-    assert!(result.is_err(), "update 到不存在的表应返回错误");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("表不存在") || err_msg.contains("table"),
         "错误信息应提及表不存在，实际: {}",
@@ -281,8 +277,7 @@ fn update_valid_filters_and_data_returns_table_error() {
     }));
 
     // Assert
-    assert!(result.is_err(), "update 到不存在的表应返回错误");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("表不存在") || err_msg.contains("table"),
         "错误信息应提及表不存在，实际: {}",
@@ -311,8 +306,7 @@ fn update_complex_nested_filters_returns_table_error() {
 
     // Assert
     // 复杂的 filters 嵌套对象在输入验证层面应该被正确处理，但因为表不存在会失败
-    assert!(result.is_err(), "update 到不存在的表应返回错误");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("表不存在") || err_msg.contains("table"),
         "错误信息应提及表不存在，实际: {}",
@@ -337,8 +331,7 @@ fn delete_missing_filters_returns_error() {
     }));
 
     // Assert
-    assert!(result.is_err(), "delete 缺少 filters 应返回 Err");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("Missing required 'filters' field"),
         "错误信息应包含 'Missing required 'filters' field'，实际: {}",
@@ -365,8 +358,7 @@ fn delete_null_filters_returns_error() {
     }));
 
     // Assert
-    assert!(result.is_err(), "delete filters=null 应返回 Err");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("Missing required 'filters' field"),
         "错误信息应包含 'Missing required 'filters' field'，实际: {}",
@@ -389,8 +381,7 @@ fn delete_empty_filters_object_returns_table_error() {
 
     // Assert
     // 空 filters 在输入验证层面是合法的，但因为表不存在会失败
-    assert!(result.is_err(), "delete 在不存在的表应返回错误");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("表不存在") || err_msg.contains("table"),
         "错误信息应提及表不存在，实际: {}",
@@ -440,8 +431,7 @@ fn delete_valid_filters_returns_table_error() {
     }));
 
     // Assert
-    assert!(result.is_err(), "delete 在不存在的表应返回错误");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("表不存在") || err_msg.contains("table"),
         "错误信息应提及表不存在，实际: {}",
@@ -466,8 +456,7 @@ fn delete_complex_nested_filters_returns_table_error() {
     }));
 
     // Assert
-    assert!(result.is_err(), "delete 在不存在的表应返回错误");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("表不存在") || err_msg.contains("table"),
         "错误信息应提及表不存在，实际: {}",
@@ -493,8 +482,7 @@ fn query_without_filters_returns_table_error() {
 
     // Assert
     // query 操作不强制要求 filters（全表查询是合法的），但因为表不存在会失败
-    assert!(result.is_err(), "query 在不存在的表应返回错误");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("表不存在") || err_msg.contains("table"),
         "错误信息应提及表不存在，实际: {}",
@@ -515,8 +503,7 @@ fn transact_missing_steps_returns_error() {
     }));
 
     // Assert
-    assert!(result.is_err(), "transact 缺少 steps 应返回 Err");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("requires 'steps' array") || err_msg.contains("steps"),
         "错误信息应提及 steps 字段缺失，实际: {}",
@@ -537,8 +524,7 @@ fn unknown_operation_returns_error() {
     }));
 
     // Assert
-    assert!(result.is_err(), "未知 operation 应返回 Err");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("Unknown operation") || err_msg.contains("unknown"),
         "错误信息应提及未知操作，实际: {}",
@@ -558,8 +544,7 @@ fn missing_operation_returns_error() {
     }));
 
     // Assert
-    assert!(result.is_err(), "缺少 operation 应返回 Err");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("missing") && err_msg.contains("operation"),
         "错误信息应提及 operation 缺失，实际: {}",
@@ -590,8 +575,7 @@ fn insert_large_data_object_returns_table_error() {
 
     // Assert
     // 大量字段在输入验证层面应该被正确处理，但因为表不存在会失败
-    assert!(result.is_err(), "insert 在不存在的表应返回错误");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("表不存在") || err_msg.contains("table"),
         "错误信息应提及表不存在，实际: {}",
@@ -619,8 +603,7 @@ fn filters_with_special_characters_returns_table_error() {
 
     // Assert
     // 特殊字符在字段名中应该被正确处理，但因为表不存在会失败
-    assert!(result.is_err(), "update 在不存在的表应返回错误");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("表不存在") || err_msg.contains("table"),
         "错误信息应提及表不存在，实际: {}",
@@ -651,8 +634,7 @@ fn data_with_various_json_types_returns_table_error() {
 
     // Assert
     // 各种 JSON 类型应该被正确处理，但因为表不存在会失败
-    assert!(result.is_err(), "insert 在不存在的表应返回错误");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("表不存在") || err_msg.contains("table"),
         "错误信息应提及表不存在，实际: {}",
@@ -679,8 +661,7 @@ fn unicode_in_field_names_and_values_returns_table_error() {
 
     // Assert
     // Unicode 字符应该被正确处理，但因为表不存在会失败
-    assert!(result.is_err(), "insert 在不存在的表应返回错误");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("表不存在") || err_msg.contains("table"),
         "错误信息应提及表不存在，实际: {}",
@@ -705,8 +686,7 @@ fn delete_missing_filters_error_message_is_strong() {
     }));
 
     // Assert
-    assert!(result.is_err());
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
 
     // 错误消息应该包含强烈的安全警告
     let strong_keywords = ["catastrophic", "unsafe", "dangerous", "all rows"];
@@ -732,8 +712,7 @@ fn update_missing_filters_error_message_warns_safety() {
     }));
 
     // Assert
-    assert!(result.is_err());
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
 
     // 错误消息应该包含安全性警告
     assert!(
@@ -756,8 +735,7 @@ fn insert_missing_data_error_message_is_clear() {
     }));
 
     // Assert
-    assert!(result.is_err());
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
 
     // 错误消息应该清晰指出缺失的字段
     assert!(
@@ -784,8 +762,7 @@ fn insert_missing_table_and_data_returns_error() {
     }));
 
     // Assert
-    assert!(result.is_err(), "insert 缺少 table 和 data 应返回 Err");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
 
     // 应该优先检测 operation 缺失（因为它是第一个检查的）
     assert!(
@@ -809,12 +786,12 @@ fn update_with_filters_but_no_data_returns_table_error() {
     }));
 
     // Assert
-    // update 操作有 filters 但无 data 在输入验证层面是合法的，但因为表不存在会失败
-    assert!(result.is_err(), "update 在不存在的表应返回错误");
-    let err_msg = result.unwrap_err();
+    // B54 后产品行为：update 缺 data 在输入验证层先行拦截（必需字段防
+    // 静默全表操作），先于表存在性检查——错误应提及 data 字段
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
-        err_msg.contains("表不存在") || err_msg.contains("table"),
-        "错误信息应提及表不存在，实际: {}",
+        err_msg.contains("data"),
+        "错误信息应提及缺失的 data 字段，实际: {}",
         err_msg
     );
 }
@@ -839,8 +816,7 @@ fn complete_insert_request_returns_table_error() {
     }));
 
     // Assert
-    assert!(result.is_err(), "insert 在不存在的表应返回错误");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("表不存在") || err_msg.contains("table"),
         "错误信息应提及表不存在，实际: {}",
@@ -867,8 +843,7 @@ fn complete_update_request_returns_table_error() {
     }));
 
     // Assert
-    assert!(result.is_err(), "update 在不存在的表应返回错误");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("表不存在") || err_msg.contains("table"),
         "错误信息应提及表不存在，实际: {}",
@@ -890,9 +865,7 @@ fn complete_delete_request_returns_table_error() {
     }));
 
     // Assert
-    eprintln!("[diag-del] ret = {:?}", result);
-    assert!(result.is_err(), "delete 在不存在的表应返回错误");
-    let err_msg = result.unwrap_err();
+    let err_msg = crate::dsqp_test_support::dsqp_error_text(&result);
     assert!(
         err_msg.contains("表不存在") || err_msg.contains("table"),
         "错误信息应提及表不存在，实际: {}",

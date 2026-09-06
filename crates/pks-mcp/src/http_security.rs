@@ -433,7 +433,8 @@ mod tests {
             .header("authorization", "bearer secret-key")
             .body(Full::new(Bytes::new()))
             .unwrap();
-        assert!(!check_auth(&req, &api_key));
+        // RFC 6750: Bearer scheme 大小写不敏感，"bearer" 前缀应等效通过
+        assert!(check_auth(&req, &api_key));
     }
 
     #[test]

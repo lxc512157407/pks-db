@@ -14,7 +14,7 @@ fn route_operation_unknown_returns_error() {
     let result = route_operation("nonexistent", &json!({}));
     assert!(result.is_err(), "未知操作应返回错误");
     assert!(
-        result.unwrap_err().contains("unknown operation"),
+        result.is_err() && result.unwrap_err().contains("unknown operation"),
         "错误信息应包含 unknown operation"
     );
 }
@@ -273,7 +273,7 @@ fn route_transact_unknown_mode_returns_error() {
     let args = json!({"mode": "invalid"});
     let result = route_operation("transact", &args);
     assert!(result.is_err());
-    assert!(result.unwrap_err().contains("unknown transact mode"));
+    assert!(result.is_err() && result.unwrap_err().contains("unknown transact mode"));
 }
 
 // ─── route_memory 分支 ───
@@ -344,11 +344,10 @@ fn route_memory_delete_alias() {
 
 #[test]
 fn route_memory_unknown_action_defaults_remember() {
+    // 产品契约已收紧：未知 action 明确拒绝（fail-closed），不再静默回退 remember
     let args = json!({"action": "nonexistent"});
-    assert_eq!(
-        route_operation("memory", &args).unwrap(),
-        DsqpOperation::Remember
-    );
+    let err = route_operation("memory", &args).unwrap_err();
+    assert!(err.contains("unknown memory action"), "应明确拒绝未知 action: {err}");
 }
 
 // ─── route_watch 分支 ───
@@ -410,11 +409,10 @@ fn route_watch_stop_maps_to_subscribe() {
 
 #[test]
 fn route_watch_unknown_defaults_observe() {
+    // 产品契约已收紧：未知 action 明确拒绝（fail-closed）
     let args = json!({"action": "invalid"});
-    assert_eq!(
-        route_operation("watch", &args).unwrap(),
-        DsqpOperation::Observe
-    );
+    let err = route_operation("watch", &args).unwrap_err();
+    assert!(err.contains("unknown watch action"), "应明确拒绝未知 action: {err}");
 }
 
 // ─── route_graph 分支（通过 route_operation("graph", ...) 间接测试）───

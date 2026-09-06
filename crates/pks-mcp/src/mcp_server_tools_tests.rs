@@ -5,13 +5,17 @@
 //! 注意：query 在不存在的表上会返回 executor 错误（"表不存在"），
 //! 但 build_request_v2 阶段已成功。测试通过检查错误消息区分构建错误与执行错误。
 
-use crate::engine::PksDb;
+use crate::engine::{PksDb, PksDbBuilder};
+
 use crate::mcp::McpServer;
 use serde_json::json;
 use serial_test::serial;
 
 fn make_server() -> McpServer {
-    let db = PksDb::open_memory().expect("open_memory 失败");
+    let db = PksDbBuilder::memory()
+        .with_admin_enabled(true)
+        .build()
+        .expect("open_memory 失败");
     McpServer::new(db)
 }
 
@@ -292,11 +296,16 @@ fn v2_allowed_ops_whitelist_rejects() {
     unsafe {
         std::env::remove_var("PKS_MCP_ALLOWED_OPS");
     }
-    assert!(result.is_err(), "白名单外 insert 应被拒绝");
-    assert!(
-        result.unwrap_err().contains("不在 MCP 允许列表中"),
-        "应提示不在允许列表中"
-    );
+    let err = match &result {
+        Err(e) => e.clone(),
+        // v1.6 错误信封：Ok(json{status:error}) 形态
+        Ok(body) => serde_json::from_str::<serde_json::Value>(body)
+            .ok()
+            .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(|s| s.to_string()))
+            .unwrap_or_default(),
+    };
+    assert!(err.to_lowercase().contains("allow-list"),
+        "应提示不在允许列表中: {}", err);
 }
 
 #[test]

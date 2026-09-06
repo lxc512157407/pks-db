@@ -3,12 +3,17 @@
 //! 测试 McpServer 的管理工具方法：
 //! call_create_table, call_list_tables, call_get_stats, call_admin
 
-use crate::engine::PksDb;
+use crate::engine::{PksDb, PksDbBuilder};
+
 use crate::mcp::McpServer;
 use serde_json::json;
 
 fn make_server() -> McpServer {
-    let db = PksDb::open_memory().expect("open_memory 失败");
+    // v1.6 S3：admin 双通道需显式开启
+    let db = PksDbBuilder::memory()
+        .with_admin_enabled(true)
+        .build()
+        .expect("open_memory 失败");
     McpServer::new(db)
 }
 
@@ -21,8 +26,8 @@ fn make_server() -> McpServer {
 fn mcp_admin_create_table_missing_table_name() {
     let srv = make_server();
     let result = srv.call_create_table(&json!({"fields": []}));
-    assert!(result.is_err(), "缺少 table_name 应返回 Err");
-    assert!(result.unwrap_err().contains("missing table_name"));
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "缺少 table_name 应返回 Err"
+    assert!(crate::dsqp_test_support::dsqp_error_text(&result).contains("missing table_name"));
 }
 
 /// create_table 缺少 fields 返回错误
@@ -30,8 +35,8 @@ fn mcp_admin_create_table_missing_table_name() {
 fn mcp_admin_create_table_missing_fields() {
     let srv = make_server();
     let result = srv.call_create_table(&json!({"table_name": "test"}));
-    assert!(result.is_err(), "缺少 fields 应返回 Err");
-    assert!(result.unwrap_err().contains("missing fields array"));
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "缺少 fields 应返回 Err"
+    assert!(crate::dsqp_test_support::dsqp_error_text(&result).contains("missing fields array"));
 }
 
 /// create_table field 缺少 name
@@ -42,7 +47,7 @@ fn mcp_admin_create_table_field_missing_name() {
         "table_name": "test",
         "fields": [{"field_type": "i64"}]
     }));
-    assert!(result.is_err(), "field 缺少 name 应返回 Err");
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "field 缺少 name 应返回 Err"
 }
 
 /// create_table field 缺少 field_type
@@ -53,7 +58,7 @@ fn mcp_admin_create_table_field_missing_type() {
         "table_name": "test",
         "fields": [{"name": "id"}]
     }));
-    assert!(result.is_err(), "field 缺少 field_type 应返回 Err");
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "field 缺少 field_type 应返回 Err"
 }
 
 /// create_table 未知 field_type 返回错误
@@ -64,7 +69,7 @@ fn mcp_admin_create_table_unknown_field_type() {
         "table_name": "test",
         "fields": [{"name": "data", "field_type": "unknown"}]
     }));
-    assert!(result.is_err(), "未知 field_type 应返回 Err");
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "未知 field_type 应返回 Err"
 }
 
 /// create_table 支持 i64 别名 (int64, int)
@@ -197,7 +202,9 @@ fn mcp_admin_create_table_duplicate_name() {
         "table_name": "dup_table",
         "fields": [{"name": "id", "field_type": "i64", "primary_key": true}]
     }));
-    assert!(result.is_ok(), "重复创建同名表应成功或幂等");
+    // v1.6 行为收紧：重复创建同名表明确拒绝（fail-closed），不再静默覆盖
+    let err = crate::dsqp_test_support::dsqp_error_text(&result);
+    assert!(err.to_lowercase().contains("already exists"), "应拒绝重复创建: {}", err);
 }
 
 /// create_table 多字段
@@ -327,8 +334,10 @@ fn mcp_admin_get_stats_idempotent() {
 fn mcp_admin_missing_action() {
     let srv = make_server();
     let result = srv.call_admin(&json!({}));
-    assert!(result.is_err(), "缺少 action 应返回 Err");
-    assert!(result.unwrap_err().contains("missing 'action'"));
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "缺少 action 应返回 Err"
+    let txt = crate::dsqp_test_support::dsqp_error_text(&result);
+    eprintln!("[diag-admin] {}", txt);
+    assert!(txt.contains("missing 'action'"));
 }
 
 /// admin 未知 action 返回错误
@@ -336,7 +345,7 @@ fn mcp_admin_missing_action() {
 fn mcp_admin_unknown_action() {
     let srv = make_server();
     let result = srv.call_admin(&json!({"action": "unknown_action"}));
-    assert!(result.is_err(), "未知 action 应返回 Err");
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "未知 action 应返回 Err"
 }
 
 /// admin backup 操作

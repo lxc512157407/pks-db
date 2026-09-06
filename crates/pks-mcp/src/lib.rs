@@ -110,6 +110,9 @@ pub use server::McpServer;
 mod mcp_input_validation_attack_tests;
 
 #[cfg(test)]
+pub mod dsqp_test_support;
+
+#[cfg(test)]
 mod mcp_input_validation_tests;
 
 #[cfg(test)]

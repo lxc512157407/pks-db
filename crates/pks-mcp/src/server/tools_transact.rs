@@ -307,8 +307,8 @@ mod tests {
         assert!(result.is_err(), "saga steps 超过上限应被拒绝");
         let err = result.unwrap_err();
         assert!(
-            err.contains("超过上限"),
-            "错误消息应包含'超过上限'：{}",
+            err.to_lowercase().contains("exceeds limit"),
+            "错误消息应包含 exceeds limit：{}",
             err
         );
     }
@@ -337,8 +337,8 @@ mod tests {
         assert!(result.is_err(), "pipeline steps 超过上限应被拒绝");
         let err = result.unwrap_err();
         assert!(
-            err.contains("超过上限"),
-            "错误消息应包含'超过上限'：{}",
+            err.to_lowercase().contains("exceeds limit"),
+            "错误消息应包含 exceeds limit：{}",
             err
         );
     }

@@ -3,6 +3,7 @@
 //! 铁律 16/17：精确断言验证每个错误路径
 
 use crate::engine::PksDb;
+use crate::dsqp_test_support::{dsqp_error_text, is_dsqp_error};
 use crate::mcp::server::McpServer;
 use serde_json::json;
 
@@ -44,7 +45,7 @@ fn insert_null_data_field_rejected() {
         "table": "test",
         "data": null
     }));
-    assert!(result.is_err(), "data=null 应被拒绝");
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "data=null 应被拒绝"
 }
 
 #[test]
@@ -54,7 +55,7 @@ fn insert_missing_data_field_rejected() {
         "operation": "insert",
         "table": "test"
     }));
-    assert!(result.is_err(), "缺少data应被拒绝");
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "缺少data应被拒绝"
 }
 
 #[test]
@@ -137,7 +138,7 @@ fn update_missing_filters_rejected() {
         "table": "test",
         "data": {"name": "new"}
     }));
-    assert!(result.is_err(), "缺少filters应被拒绝（防止全表更新）");
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "缺少filters应被拒绝（防止全表更新）"
 }
 
 #[test]
@@ -149,7 +150,7 @@ fn update_null_filters_rejected() {
         "data": {"name": "new"},
         "filters": null
     }));
-    assert!(result.is_err(), "filters=null 应被拒绝");
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "filters=null 应被拒绝"
 }
 
 #[test]
@@ -215,7 +216,7 @@ fn delete_missing_filters_rejected() {
         "operation": "delete",
         "table": "test"
     }));
-    assert!(result.is_err(), "缺少filters应被拒绝（防止全表删除）");
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "缺少filters应被拒绝（防止全表删除）"
 }
 
 #[test]
@@ -226,7 +227,7 @@ fn delete_null_filters_rejected() {
         "table": "test",
         "filters": null
     }));
-    assert!(result.is_err(), "filters=null 应被拒绝");
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "filters=null 应被拒绝"
 }
 
 #[test]
@@ -262,7 +263,7 @@ fn missing_operation_rejected() {
         "table": "test",
         "data": {"id": 1}
     }));
-    assert!(result.is_err(), "缺少operation应被拒绝");
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "缺少operation应被拒绝"
 }
 
 #[test]
@@ -272,7 +273,7 @@ fn null_operation_rejected() {
         "operation": null,
         "table": "test"
     }));
-    assert!(result.is_err(), "operation=null 应被拒绝");
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "operation=null 应被拒绝"
 }
 
 #[test]
@@ -282,7 +283,7 @@ fn empty_operation_rejected() {
         "operation": "",
         "table": "test"
     }));
-    assert!(result.is_err(), "空operation应被拒绝");
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "空operation应被拒绝"
 }
 
 #[test]
@@ -292,7 +293,7 @@ fn unknown_operation_rejected() {
         "operation": "nonexistent_op",
         "table": "test"
     }));
-    assert!(result.is_err(), "未知operation应被拒绝");
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "未知operation应被拒绝"
 }
 
 #[test]
@@ -302,7 +303,7 @@ fn number_operation_rejected() {
         "operation": 42,
         "table": "test"
     }));
-    assert!(result.is_err(), "数字operation应被拒绝");
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "数字operation应被拒绝"
 }
 
 #[test]
@@ -312,7 +313,7 @@ fn bool_operation_rejected() {
         "operation": true,
         "table": "test"
     }));
-    assert!(result.is_err(), "布尔operation应被拒绝");
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "布尔operation应被拒绝"
 }
 
 #[test]
@@ -322,7 +323,7 @@ fn array_operation_rejected() {
         "operation": ["insert"],
         "table": "test"
     }));
-    assert!(result.is_err(), "数组operation应被拒绝");
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "数组operation应被拒绝"
 }
 
 #[test]
@@ -332,7 +333,7 @@ fn object_operation_rejected() {
         "operation": {"op": "insert"},
         "table": "test"
     }));
-    assert!(result.is_err(), "对象operation应被拒绝");
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "对象operation应被拒绝"
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -376,7 +377,7 @@ fn number_table_rejected() {
         "operation": "query",
         "table": 123
     }));
-    assert!(result.is_err(), "数字table应被拒绝");
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "数字table应被拒绝"
 }
 
 #[test]
@@ -386,7 +387,7 @@ fn bool_table_rejected() {
         "operation": "query",
         "table": true
     }));
-    assert!(result.is_err(), "布尔table应被拒绝");
+    assert!(crate::dsqp_test_support::is_dsqp_error(&result)); // "布尔table应被拒绝"
 }
 
 // ═══════════════════════════════════════════════════════════════════════

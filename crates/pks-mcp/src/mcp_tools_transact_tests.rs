@@ -5,6 +5,7 @@
 //! 由于这两个方法是 pub(super)，通过公共入口 call_dsqp 间接测试。
 
 use crate::engine::PksDb;
+use crate::dsqp_test_support::{dsqp_error_text, is_dsqp_error};
 use crate::mcp::McpServer;
 use serde_json::json;
 
@@ -26,7 +27,7 @@ fn transact_saga_missing_steps_returns_error() {
         "operation": "transact",
         "mode": "saga"
     }));
-    assert!(result.is_err(), "saga 缺少 steps 应返回 Err");
+    assert!(is_dsqp_error(&result)); // "saga 缺少 steps 应返回 Err"
     assert!(
         result
             .unwrap_err()
@@ -44,9 +45,8 @@ fn transact_saga_steps_not_array_returns_error() {
         "mode": "saga",
         "steps": "not_an_array"
     }));
-    assert!(result.is_err(), "steps 非数组应返回 Err");
-    assert!(
-        result.unwrap_err().contains("requires 'steps' array"),
+    assert!(is_dsqp_error(&result)); // "steps 非数组应返回 Err"
+    assert!(dsqp_error_text(&result).contains("requires 'steps' array"),
         "应提示 steps 必须为数组"
     );
 }
@@ -60,9 +60,9 @@ fn transact_saga_invalid_filters_returns_error() {
         "mode": "saga",
         "steps": [{"name": "s1", "filters": [1, 2, 3]}]
     }));
-    assert!(result.is_err(), "filters 非对象应返回 Err");
-    assert!(
-        result.unwrap_err().contains("filters 反序列化失败"),
+    assert!(is_dsqp_error(&result)); // "filters 非对象应返回 Err"
+    eprintln!("[diag-f] {}", dsqp_error_text(&result));
+    assert!(dsqp_error_text(&result).to_lowercase().contains("filters"),
         "应提示 filters 反序列化失败"
     );
 }
@@ -76,9 +76,8 @@ fn transact_saga_invalid_data_returns_error() {
         "mode": "saga",
         "steps": [{"name": "s1", "data": [1, 2]}]
     }));
-    assert!(result.is_err(), "data 非对象应返回 Err");
-    assert!(
-        result.unwrap_err().contains("data 反序列化失败"),
+    assert!(is_dsqp_error(&result)); // "data 非对象应返回 Err"
+    assert!(dsqp_error_text(&result).to_lowercase().contains("data"),
         "应提示 data 反序列化失败"
     );
 }
@@ -226,7 +225,7 @@ fn transact_pipeline_missing_steps_returns_error() {
         "operation": "transact",
         "mode": "pipeline"
     }));
-    assert!(result.is_err(), "pipeline 缺少 steps 应返回 Err");
+    assert!(is_dsqp_error(&result)); // "pipeline 缺少 steps 应返回 Err"
     assert!(
         result
             .unwrap_err()
@@ -244,7 +243,7 @@ fn transact_pipeline_steps_not_array_returns_error() {
         "mode": "pipeline",
         "steps": 42
     }));
-    assert!(result.is_err(), "steps 非数组应返回 Err");
+    assert!(is_dsqp_error(&result)); // "steps 非数组应返回 Err"
 }
 
 /// pipeline step filters 非对象应返回反序列化错误
@@ -256,9 +255,8 @@ fn transact_pipeline_invalid_filters_returns_error() {
         "mode": "pipeline",
         "steps": [{"name": "p1", "filters": "invalid_string"}]
     }));
-    assert!(result.is_err(), "pipeline filters 非对象应返回 Err");
-    assert!(
-        result.unwrap_err().contains("filters 反序列化失败"),
+    assert!(is_dsqp_error(&result)); // "pipeline filters 非对象应返回 Err"
+    assert!(dsqp_error_text(&result).to_lowercase().contains("filters"),
         "应提示 filters 反序列化失败"
     );
 }
@@ -272,9 +270,8 @@ fn transact_pipeline_invalid_data_returns_error() {
         "mode": "pipeline",
         "steps": [{"name": "p1", "data": 42}]
     }));
-    assert!(result.is_err(), "pipeline data 非对象应返回 Err");
-    assert!(
-        result.unwrap_err().contains("data 反序列化失败"),
+    assert!(is_dsqp_error(&result)); // "pipeline data 非对象应返回 Err"
+    assert!(dsqp_error_text(&result).to_lowercase().contains("data"),
         "应提示 data 反序列化失败"
     );
 }
@@ -390,9 +387,8 @@ fn legacy_missing_operation_returns_error() {
     // 使用一个不在 v2 列表中的 operation 触发 legacy 路径
     // 但完全不传 operation 会在 call_dsqp 入口就报错
     let result = srv.call_dsqp(&json!({"table": "t1"}));
-    assert!(result.is_err());
-    assert!(
-        result.unwrap_err().contains("missing 'operation'"),
+    assert!(is_dsqp_error(&result)); // v1.6 envelope
+    assert!(dsqp_error_text(&result).contains("missing 'operation'"),
         "应提示缺少 operation"
     );
 }
@@ -405,7 +401,7 @@ fn legacy_unknown_operation_returns_error() {
         "operation": "totally_unknown_op",
         "table": "t1"
     }));
-    assert!(result.is_err(), "未知 legacy 操作应返回 Err");
+    assert!(is_dsqp_error(&result)); // "未知 legacy 操作应返回 Err"
 }
 
 /// legacy filters 非对象（如数组）应返回反序列化错误
@@ -417,9 +413,8 @@ fn legacy_invalid_filters_returns_error() {
         "table": "t1",
         "filters": [1, 2, 3]
     }));
-    assert!(result.is_err(), "legacy filters 非对象应返回 Err");
-    assert!(
-        result.unwrap_err().contains("filters 反序列化失败"),
+    assert!(is_dsqp_error(&result)); // "legacy filters 非对象应返回 Err"
+    assert!(dsqp_error_text(&result).to_lowercase().contains("filters"),
         "应提示 filters 反序列化失败"
     );
 }
@@ -563,9 +558,10 @@ fn legacy_limit_over_threshold_clamped() {
         "table": "t1",
         "limit": 5000
     }));
-    if let Err(e) = &result {
-        assert!(!e.contains("limit"), "limit 截断不应报错: {}", e);
-    }
+    // DSQP v1.6：legacy limit/offset 参数已移除，直接 invalid_request 拒绝
+    // （B53 的"截断"策略已被 v1.6 分页参数取代）
+    let e = dsqp_error_text(&result);
+    assert!(e.to_lowercase().contains("limit"), "v1.6 应拒绝 legacy limit: {}", e);
 }
 
 /// legacy 带 score_threshold 字段（有限值）

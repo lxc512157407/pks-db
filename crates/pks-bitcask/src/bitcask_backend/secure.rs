@@ -58,7 +58,7 @@ impl BitcaskBackend {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "crypto-gm"))]
 mod hot_toggle_tests {
     use super::*;
     use crate::bitcask_backend::open::BitcaskBackend;

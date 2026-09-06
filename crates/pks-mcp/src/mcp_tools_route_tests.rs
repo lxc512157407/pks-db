@@ -16,6 +16,7 @@
 //! 使用 serde_json::json! 构造参数，断言精确 DsqpOperation 变体。
 
 use serde_json::{Value, json};
+use crate::dsqp_test_support::{dsqp_error_text, is_dsqp_error};
 
 use crate::mcp::server::tools_route::{
     route_actuate, route_delete, route_graph, route_insert, route_memory, route_operation,
@@ -42,7 +43,7 @@ fn route_operation_unknown_returns_error() {
     let result = route_operation("not_a_real_op", &args);
 
     // Assert
-    assert!(result.is_err());
+    assert!(result.is_err()); // v1.6 envelope
     let msg = result.unwrap_err();
     assert!(
         msg.contains("unknown operation"),
@@ -305,7 +306,7 @@ fn route_transact_default_is_saga() {
 fn route_transact_unknown_mode_returns_error() {
     let args = json!({"mode": "unknown"});
     let result = route_transact(&args);
-    assert!(result.is_err());
+    assert!(result.is_err()); // v1.6 envelope
     let msg = result.unwrap_err();
     assert!(msg.contains("unknown transact mode"));
     assert!(msg.contains("unknown"));
@@ -373,8 +374,10 @@ fn route_memory_default_is_remember() {
 /// 未知 action fallback 到 Remember。
 #[test]
 fn route_memory_unknown_falls_back_to_remember() {
+    // 产品契约已收紧：未知 action 明确拒绝（fail-closed），不再静默回退
     let args = json!({"action": "weird"});
-    assert_eq!(route_memory(&args).unwrap(), DsqpOperation::Remember);
+    let err = route_memory(&args).unwrap_err();
+    assert!(err.contains("unknown memory action"), "应明确拒绝: {err}");
 }
 
 // ====================================================================
@@ -430,8 +433,10 @@ fn route_watch_default_is_observe() {
 /// 未知 action fallback 到 Observe。
 #[test]
 fn route_watch_unknown_falls_back_to_observe() {
+    // 产品契约已收紧：未知 action 明确拒绝（fail-closed），不再静默回退
     let args = json!({"action": "weird"});
-    assert_eq!(route_watch(&args).unwrap(), DsqpOperation::Observe);
+    let err = route_watch(&args).unwrap_err();
+    assert!(err.contains("unknown watch action"), "应明确拒绝: {err}");
 }
 
 // ====================================================================

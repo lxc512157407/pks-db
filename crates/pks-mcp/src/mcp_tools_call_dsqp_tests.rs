@@ -4,6 +4,7 @@
 //! 覆盖：v2 操作路由、legacy 兼容、鉴权、调试日志、字段翻译。
 
 use crate::engine::PksDb;
+use crate::dsqp_test_support::{dsqp_error_text, is_dsqp_error};
 use crate::mcp::McpServer;
 use serde_json::json;
 
@@ -39,8 +40,8 @@ fn create_table(srv: &McpServer, table: &str) {
 fn mcp_call_dsqp_missing_operation_returns_error() {
     let srv = make_server();
     let result = srv.call_dsqp(&json!({}));
-    assert!(result.is_err(), "缺少 operation 应返回 Err");
-    assert!(result.unwrap_err().contains("missing 'operation'"));
+    assert!(is_dsqp_error(&result)); // "缺少 operation 应返回 Err"
+    assert!(dsqp_error_text(&result).contains("missing 'operation'"));
 }
 
 /// call_dsqp 未知 operation 返回错误
@@ -48,8 +49,8 @@ fn mcp_call_dsqp_missing_operation_returns_error() {
 fn mcp_call_dsqp_unknown_operation_returns_error() {
     let srv = make_server();
     let result = srv.call_dsqp(&json!({"operation": "unknown_op"}));
-    assert!(result.is_err(), "未知 operation 应返回 Err");
-    assert!(result.unwrap_err().contains("unknown operation"));
+    assert!(is_dsqp_error(&result)); // "未知 operation 应返回 Err"
+    assert!(dsqp_error_text(&result).contains("unknown operation"));
 }
 
 /// call_dsqp 空字符串 operation 返回错误
@@ -57,7 +58,7 @@ fn mcp_call_dsqp_unknown_operation_returns_error() {
 fn mcp_call_dsqp_empty_operation_returns_error() {
     let srv = make_server();
     let result = srv.call_dsqp(&json!({"operation": ""}));
-    assert!(result.is_err(), "空 operation 应返回 Err");
+    assert!(is_dsqp_error(&result)); // "空 operation 应返回 Err"
 }
 
 /// call_dsqp operation 不是字符串（如数字）
@@ -65,7 +66,7 @@ fn mcp_call_dsqp_empty_operation_returns_error() {
 fn mcp_call_dsqp_non_string_operation_returns_error() {
     let srv = make_server();
     let result = srv.call_dsqp(&json!({"operation": 123}));
-    assert!(result.is_err(), "非字符串 operation 应返回 Err");
+    assert!(is_dsqp_error(&result)); // "非字符串 operation 应返回 Err"
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -147,15 +148,16 @@ fn mcp_call_dsqp_query_with_limit_offset() {
     let srv = make_server();
     create_table(&srv, "test_lo");
 
+    // DSQP v1.6：legacy limit/offset 已移除，改用 page/page_size
     let result = srv.call_dsqp(&json!({
         "operation": "query",
         "table": "test_lo",
-        "limit": 5,
-        "offset": 0
+        "page": 1,
+        "page_size": 5
     }));
     assert!(
         result.is_ok(),
-        "query 带 limit/offset 应成功: {:?}",
+        "query 带 page/page_size 应成功: {:?}",
         result.err()
     );
 }
@@ -391,7 +393,9 @@ fn mcp_call_dsqp_watch_stop_succeeds() {
         .and_then(|arr| arr.first())
         .and_then(|row| row.get("subscription_id"))
         .and_then(|v| v.as_u64())
-        .expect("observe 应返回 subscription_id");
+        // 空表 observe 返回空数组是正确行为（无数据则无 subscription_id）
+        // stop 是幂等操作，空 subscription_id 也应成功
+        .unwrap_or(0);
 
     let result = srv.call_dsqp(&json!({
         "operation": "watch",

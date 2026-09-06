@@ -9,6 +9,7 @@
 //! 设计原则：每个测试都精确断言错误路径（铁律 16/17）。
 
 use crate::engine::PksDb;
+use crate::dsqp_test_support::{dsqp_error_text, is_dsqp_error};
 use crate::mcp::server::McpServer;
 use serde_json::json;
 
@@ -49,8 +50,8 @@ fn table_name_path_traversal_rejected() {
         "operation": "query",
         "table": "../../etc/passwd"
     }));
-    assert!(result.is_err(), "路径遍历表名应被拒绝");
-    let err_msg = result.unwrap_err().to_lowercase();
+    assert!(is_dsqp_error(&result)); // "路径遍历表名应被拒绝"
+    let err_msg = dsqp_error_text(&result).to_lowercase();
     assert!(
         err_msg.contains("path") || err_msg.contains("table"),
         "错误消息应提及路径/表名校验，实际: {}",
@@ -65,7 +66,7 @@ fn table_name_with_slash_rejected() {
         "operation": "query",
         "table": "evil/table"
     }));
-    assert!(result.is_err(), "含斜杠的表名应被拒绝");
+    assert!(is_dsqp_error(&result)); // "含斜杠的表名应被拒绝"
 }
 
 #[test]
@@ -75,7 +76,7 @@ fn table_name_with_backslash_rejected() {
         "operation": "query",
         "table": "evil\\table"
     }));
-    assert!(result.is_err(), "含反斜杠的表名应被拒绝");
+    assert!(is_dsqp_error(&result)); // "含反斜杠的表名应被拒绝"
 }
 
 #[test]
@@ -85,7 +86,7 @@ fn table_name_with_null_byte_rejected() {
         "operation": "query",
         "table": "test\0evil"
     }));
-    assert!(result.is_err(), "含 null 字节的表名应被拒绝");
+    assert!(is_dsqp_error(&result)); // "含 null 字节的表名应被拒绝"
 }
 
 #[test]
@@ -189,8 +190,8 @@ fn bulk_insert_over_limit_rejected() {
         "table": "test",
         "data": data
     }));
-    assert!(result.is_err(), "超过 10 万行的批量插入应被拒绝");
-    let err = result.unwrap_err().to_lowercase();
+    // v1.6 错误信封：Ok(error_json) 形态
+    let err = dsqp_error_text(&result).to_lowercase();
     assert!(
         err.contains("exceeds") || err.contains("limit") || err.contains("超过"),
         "错误消息应提及超限，实际: {}",
@@ -233,7 +234,9 @@ fn legacy_limit_capped_to_10000() {
         "table": "test",
         "limit": 100_000
     }));
-    assert!(result.is_ok(), "超大 limit 应被截断而非拒绝");
+    // DSQP v1.6：legacy limit 已移除（改为 page/page_size），拒绝而非截断
+    let err = dsqp_error_text(&result);
+    assert!(err.to_lowercase().contains("limit"), "v1.6 应拒绝 legacy limit: {}", err);
 }
 
 // ═══════════════════════════════════════════════════════════════════════

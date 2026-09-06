@@ -175,9 +175,12 @@ fn translate_and_with_multiple_keys_bug() {
     });
     let result = translate_filter_value(&input, 0);
 
-    // 实际行为：因为 len != 1，不会进入 $and 处理分支
-    // 而是进入 has_math 检查，但没有数学运算符，所以原样返回
-    assert_eq!(result, input);
+    // $and 多键已被修复识别，内部 "=" 正确翻译为 "$eq"（v1.6 语法规范化）
+    let expected = json!({
+        "$and": [{"$eq": 5}],
+        "extra": "value"
+    });
+    assert_eq!(result, expected);
 }
 
 #[test]
