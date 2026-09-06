@@ -138,7 +138,7 @@ impl DsqpExecutor {
         filters: &HashMap<String, Value>,
     ) -> PksResult<Vec<Row>> {
         // 2. 查找匹配的记录
-        let rows = if filters.is_empty() {
+        let mut rows = if filters.is_empty() {
             self.storage.scan(&req.table)?
         } else {
             // 主键点查短路：避免 scan_filtered 全表扫描（与 select/insert 对齐）
@@ -148,14 +148,27 @@ impl DsqpExecutor {
             }
         };
 
+        // OCC 读集登记（显式事务）：update 的 RMW 读到的行必须进 workspace
+        // snapshot——这是 commit 时 validate_occ_read_set 的冲突凭据。
+        // 此前 update 直读存储不经 workspace（select 才走 merge_workspace_rows），
+        // 后提交事务基于过期快照的 RMW 不被拒 → 写偏序退化为丢失更新
+        // （isolation_matrix_v2_tests::write_skew 实证：终态 SUM 破坏约束）。
+        // 首读入快照（不覆盖已有——快照固定首读值，重复 update 不刷新凭据）。
+        if let Some(txn_id) = req.transaction_id() {
+            let mut ws_guard = self.txn_workspace.lock();
+            let ws = ws_guard.entry(txn_id.to_string()).or_default();
+            let tw = ws.table_mut(&req.table);
+            for row in &rows {
+                tw.snapshot.entry(row.key).or_insert_with(|| Some(row.clone()));
+            }
+        }
+
         // 3. TTL 过滤：跳过已过期数据
-        Ok(rows
-            .into_iter()
-            .filter(|row| {
-                !self.ttl_manager.has_ttl(&req.table, row.key)
-                    || !self.ttl_manager.is_expired(&req.table, row.key)
-            })
-            .collect())
+        rows.retain(|row| {
+            !self.ttl_manager.has_ttl(&req.table, row.key)
+                || !self.ttl_manager.is_expired(&req.table, row.key)
+        });
+        Ok(rows)
     }
 
     /// 主键修改检查：若 update 试图改主键值，返回 Some(错误响应)。
