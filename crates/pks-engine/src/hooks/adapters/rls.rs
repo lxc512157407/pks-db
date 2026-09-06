@@ -491,7 +491,7 @@ impl RowPredicate for OwnerEqualsPredicate {
 /// - 后续整批访问：O(1) 查 cache → 拿到 `RlsPolicy::AllowAll`/`DenyAll` → 整批放行/拒绝。
 /// - `RwLock` 保护：读路径用 `read()`，编译路径用 `write()`；批量化场景下读多写少，开销可忽略。
 pub struct CompiledPolicyCache {
-    inner: std::sync::RwLock<std::collections::HashMap<(String, String), Arc<RlsPolicy>>>,
+    inner: parking_lot::RwLock<std::collections::HashMap<(String, String), Arc<RlsPolicy>>>,
     /// 策略编译函数：(principal_id, table) → RlsPolicy
     /// 回调 trait object 的包装类型即线程安全契约。
     #[allow(clippy::type_complexity)]
@@ -503,7 +503,7 @@ impl CompiledPolicyCache {
     #[allow(clippy::type_complexity)]
     pub fn new(compiler: Arc<dyn Fn(&str, &str) -> RlsPolicy + Send + Sync>) -> Self {
         Self {
-            inner: std::sync::RwLock::new(std::collections::HashMap::new()),
+            inner: parking_lot::RwLock::new(std::collections::HashMap::new()),
             compiler,
         }
     }
@@ -513,11 +513,11 @@ impl CompiledPolicyCache {
     /// **性能**：稳态 O(1) read lock + HashMap get。
     pub fn get(&self, principal_id: &str, table: &str) -> Arc<RlsPolicy> {
         let key = (principal_id.to_string(), table.to_string());
-        if let Some(p) = self.inner.read().unwrap().get(&key) {
+        if let Some(p) = self.inner.read().get(&key) {
             return Arc::clone(p);
         }
         // 未命中：编译并写入
-        let mut w = self.inner.write().unwrap();
+        let mut w = self.inner.write();
         // double-check
         if let Some(p) = w.get(&key) {
             return Arc::clone(p);
@@ -529,6 +529,6 @@ impl CompiledPolicyCache {
 
     /// 失效（角色变更 / 策略 reload 时调用）
     pub fn invalidate(&self) {
-        self.inner.write().unwrap().clear();
+        self.inner.write().clear();
     }
 }

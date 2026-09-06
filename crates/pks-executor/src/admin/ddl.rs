@@ -177,7 +177,7 @@ pub(super) fn execute_create_table(
                 "table": table_name,
                 "fields": fields_arr.len(),
             }))
-            .unwrap(),
+            .expect("json! 字面量反序列化为响应结构静态可成功"),
         ],
         ..Default::default()
     })
@@ -210,7 +210,7 @@ pub(super) fn execute_get_stats(
                 "table_count": tables.len(),
                 "tables": tables,
             }))
-            .unwrap(),
+            .expect("json! 字面量反序列化为响应结构静态可成功"),
         ],
         ..Default::default()
     })

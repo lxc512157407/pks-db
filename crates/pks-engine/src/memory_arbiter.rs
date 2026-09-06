@@ -16,7 +16,11 @@
 //! 供周期日志与后续 dashboard/testhub 上报消费。
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+// CR-2026-09-06-UnwrapSweep：锁迁移 parking_lot（锁中毒 panic 面消除，
+// 与 hooks/adapters 同批）
+use parking_lot::Mutex;
 
 /// 单池记账句柄（注册时发放）。Drop 时归还登记字节数（防漏 release 的
 /// 假性耗尽——S4 设计风险项的第一道防线）。
@@ -106,7 +110,7 @@ impl MemoryArbiter {
     /// 注册一个记账池。
     pub fn register(self: &Arc<Self>, name: &'static str, initial_bytes: u64) -> PoolHandle {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) as usize;
-        self.pools.lock().unwrap().push(Some((id, name, 0)));
+        self.pools.lock().push(Some((id, name, 0)));
         let handle = PoolHandle {
             arbiter: Arc::clone(self),
             id,
@@ -120,10 +124,9 @@ impl MemoryArbiter {
     }
 
     fn unregister(&self, id: usize, _residual: u64) {
-        if let Ok(mut pools) = self.pools.lock()
-            && let Some(slot) = pools.get_mut(id) {
-                *slot = None;
-            }
+        if let Some(slot) = self.pools.lock().get_mut(id) {
+            *slot = None;
+        }
     }
 
     /// 当前总用量（字节）。
@@ -141,8 +144,9 @@ impl MemoryArbiter {
     pub fn pool_names(&self) -> Vec<&'static str> {
         self.pools
             .lock()
-            .map(|p| p.iter().filter_map(|s| s.map(|(_, name, _)| name)).collect())
-            .unwrap_or_default()
+            .iter()
+            .filter_map(|s| s.map(|(_, name, _)| name))
+            .collect()
     }
 }
 

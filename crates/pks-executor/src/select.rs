@@ -659,7 +659,7 @@ impl DsqpExecutor {
         // 1. 应用 pending 到已有行（Update 覆盖值，Delete 移除）
         let pending_keys: Vec<i64> = tw.pending.keys().copied().collect();
         for key in &pending_keys {
-            let pw = tw.pending.get(key).unwrap();
+            let pw = tw.pending.get(key).expect("key 来自 pending.keys() 迭代");
             match pw {
                 super::write_buffer::PendingWrite::Delete { .. } => {
                     storage_rows.retain(|r| r.key != *key);

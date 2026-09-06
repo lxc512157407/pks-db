@@ -147,12 +147,12 @@ pub struct AuditLogManager {
     /// SM3 哈希链的"上一条 hash"游标（writer 线程持续更新，verify 读取）。
     /// attach_storage 时扫表取最后一条的 hash 恢复，保证重启后链连续。
     /// 全零 = 空表/未恢复（第一条记录 hash = SM3(zeros || canonical)）。
-    last_hash: Arc<std::sync::Mutex<[u8; 32]>>,
+    last_hash: Arc<parking_lot::Mutex<[u8; 32]>>,
     /// SM3 哈希链的"链首 hash"锚点（verify_audit_chain 校验起点）。
     ///
     /// 初始全零 = 从表首条记录开始校验。retention GC 删除头部旧记录后
     /// 更新为被删最后一条的 hash，使 verify 从此点开始校验，链不断裂。
-    head_hash: Arc<std::sync::Mutex<[u8; 32]>>,
+    head_hash: Arc<parking_lot::Mutex<[u8; 32]>>,
     /// retention GC 线程句柄（drop 时 join）。
     gc_handle: Option<thread::JoinHandle<()>>,
     /// retention GC 线程关闭标志（独立于 writer shutdown）。
@@ -199,8 +199,8 @@ impl AuditLogManager {
             writer_tx: None,
             writer_handle: None,
             shutdown: Arc::new(AtomicBool::new(false)),
-            last_hash: Arc::new(std::sync::Mutex::new([0u8; 32])),
-            head_hash: Arc::new(std::sync::Mutex::new([0u8; 32])),
+            last_hash: Arc::new(parking_lot::Mutex::new([0u8; 32])),
+            head_hash: Arc::new(parking_lot::Mutex::new([0u8; 32])),
             gc_handle: None,
             gc_shutdown: Arc::new(AtomicBool::new(false)),
         }
@@ -316,13 +316,13 @@ impl AuditLogManager {
                 && let Some(hex) = &h.prev_hash
                 && let Ok(bytes) = hex_to_bytes32(hex)
             {
-                *self.last_hash.lock().unwrap() = bytes;
+                *self.last_hash.lock() = bytes;
             }
         }
 
         // 2b. 恢复 head_hash（retention GC 的链首锚点）
         if let Some(ref rcfg) = retention {
-            *self.head_hash.lock().unwrap() = load_head_hash(&rcfg.archive_dir);
+            *self.head_hash.lock() = load_head_hash(&rcfg.archive_dir);
         }
 
         // 3. 启动后台 writer 线程（channel 容量可由 retention 配置携带，
@@ -371,7 +371,7 @@ impl AuditLogManager {
         rx: crossbeam_channel::Receiver<AuditEntryWithKey>,
         storage: Arc<dyn StorageBackend>,
         shutdown: Arc<AtomicBool>,
-        last_hash: Arc<std::sync::Mutex<[u8; 32]>>,
+        last_hash: Arc<parking_lot::Mutex<[u8; 32]>>,
     ) {
         let mut batch: Vec<AuditEntryWithKey> = Vec::with_capacity(AUDIT_FLUSH_BATCH);
         loop {
@@ -413,7 +413,7 @@ impl AuditLogManager {
     fn flush_batch(
         storage: &Arc<dyn StorageBackend>,
         batch: &mut Vec<AuditEntryWithKey>,
-        last_hash: &Arc<std::sync::Mutex<[u8; 32]>>,
+        last_hash: &Arc<parking_lot::Mutex<[u8; 32]>>,
     ) {
         if batch.is_empty() {
             return;
@@ -422,7 +422,7 @@ impl AuditLogManager {
         batch.sort_unstable_by_key(|a| a.key);
         // 逐条链式计算 SM3
         {
-            let mut prev = last_hash.lock().unwrap();
+            let mut prev = last_hash.lock();
             for item in batch.iter_mut() {
                 let this_hash = compute_entry_hash(&prev, &item.entry);
                 item.entry.prev_hash = Some(bytes32_to_hex(&this_hash));
@@ -657,7 +657,7 @@ impl AuditLogManager {
         const BATCH: i64 = 10_000;
         // 校验起点：head_hash（retention GC 删除头部记录后的锚点）。
         // 无 retention 时为全零（从表首条记录开始校验）。
-        let mut prev: [u8; 32] = *self.head_hash.lock().unwrap();
+        let mut prev: [u8; 32] = *self.head_hash.lock();
         let mut cursor: i64 = i64::MIN;
         loop {
             let batch_end = cursor.saturating_add(BATCH);
@@ -811,7 +811,7 @@ impl AuditLogManager {
     fn purge_expired(
         storage: &Arc<dyn StorageBackend>,
         cfg: &RetentionConfig,
-        head_hash: &Arc<std::sync::Mutex<[u8; 32]>>,
+        head_hash: &Arc<parking_lot::Mutex<[u8; 32]>>,
     ) -> PksResult<usize> {
         // 1. 扫描全表，收集待清除记录（超期 ∪ FIFO 超量）
         let cutoff_ts = make_cutoff_timestamp(cfg.retention_days);
@@ -921,7 +921,7 @@ impl AuditLogManager {
 
         // 5. 持久化 head_hash 到 .chain_head（重启恢复用）+ 更新内存
         persist_head_hash(&cfg.archive_dir, &new_head)?;
-        *head_hash.lock().unwrap() = new_head;
+        *head_hash.lock() = new_head;
 
         tracing::info!(
             purged = to_purge.len(),
@@ -1520,7 +1520,7 @@ mod tests {
 
         let mut mgr = AuditLogManager::new();
         mgr.storage = Some(Arc::downgrade(&storage));
-        mgr.head_hash = Arc::new(std::sync::Mutex::new([0u8; 32]));
+        mgr.head_hash = Arc::new(parking_lot::Mutex::new([0u8; 32]));
         let purged = mgr.purge_expired_now(&cfg).expect("purge");
         assert_eq!(purged, 3);
 
@@ -1582,7 +1582,7 @@ mod tests {
 
         let purged = mgr.purge_expired_now(&cfg).expect("purge");
         assert_eq!(purged, 5);
-        let head_after_purge = *mgr.head_hash.lock().unwrap();
+        let head_after_purge = *mgr.head_hash.lock();
         assert_ne!(head_after_purge, [0u8; 32], "purge 后 head_hash 应非零");
 
         // 模拟重启：drop 旧 manager，新建 manager，attach 时应从 .chain_head 恢复 head_hash
@@ -1590,7 +1590,7 @@ mod tests {
         let mut mgr2 = AuditLogManager::new();
         mgr2.attach_storage_with_retention(Arc::clone(&storage), &eg, &rg, Some(cfg.clone()))
             .expect("restart attach");
-        let head_recovered = *mgr2.head_hash.lock().unwrap();
+        let head_recovered = *mgr2.head_hash.lock();
         assert_eq!(
             head_recovered, head_after_purge,
             "重启后 head_hash 应从 .chain_head 恢复"

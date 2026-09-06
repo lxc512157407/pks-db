@@ -59,9 +59,9 @@ struct AlertEvent {
 pub struct AlertWebhookHook {
     cfg: AlertWebhookConfig,
     /// 窗口内失败时间戳（Unix 毫秒）——滑动窗口实现：push 时弹出过期项。
-    pub(crate) failures: std::sync::Mutex<Vec<u64>>,
-    last_path: std::sync::Mutex<String>,
-    last_agent: std::sync::Mutex<String>,
+    pub(crate) failures: parking_lot::Mutex<Vec<u64>>,
+    last_path: parking_lot::Mutex<String>,
+    last_agent: parking_lot::Mutex<String>,
     last_alert_ms: std::sync::atomic::AtomicU64,
     /// 后台投递队列（容量 8——积压即丢，告警不追赶）。
     tx: std::sync::mpsc::SyncSender<AlertEvent>,
@@ -85,7 +85,7 @@ impl AlertWebhookHook {
             .expect("alert webhook thread spawn");
         Self {
             cfg,
-            failures: std::sync::Mutex::new(Vec::new()),
+            failures: parking_lot::Mutex::new(Vec::new()),
             last_path: std::sync::Mutex::new(String::new()),
             last_agent: std::sync::Mutex::new(String::new()),
             last_alert_ms: std::sync::atomic::AtomicU64::new(0),
@@ -103,7 +103,7 @@ impl AlertWebhookHook {
     /// 记一次失败并判定是否触发告警（返回触发的累计数；0 = 未触发）。
     pub(crate) fn record_failure(&self, now_ms: u64) -> u32 {
         let window_ms = self.cfg.window_secs.saturating_mul(1000);
-        let mut failures = self.failures.lock().unwrap();
+        let mut failures = self.failures.lock();
         failures.push(now_ms);
         failures.retain(|t| now_ms.saturating_sub(*t) < window_ms);
         if failures.len() < self.cfg.threshold as usize {
@@ -152,7 +152,7 @@ mod alert_webhook_tests {
         assert_eq!(h.record_failure(BASE_MS + 3_000), 3);
         // 冷却期内窗口内失败数仍达标也不重发（len=4 只计数不发）
         assert_eq!(h.record_failure(BASE_MS + 4_000), 0);
-        assert_eq!(h.failures.lock().unwrap().len(), 4);
+        assert_eq!(h.failures.lock().len(), 4);
         // 冷却过后窗口已过期清空——需重新攒满阈值才再触发
         assert_eq!(h.record_failure(BASE_MS + 303_001), 0); // 窗口只剩 1 条
         assert_eq!(h.record_failure(BASE_MS + 303_002), 0); // 2 条
@@ -166,7 +166,7 @@ mod alert_webhook_tests {
         h.record_failure(BASE_MS + 2_000);
         // 窗口 60s：now=62s 时 t=1s/2s 过期弹出，只剩本次 1 条，不达阈值
         assert_eq!(h.record_failure(BASE_MS + 62_000), 0);
-        assert_eq!(h.failures.lock().unwrap().len(), 1);
+        assert_eq!(h.failures.lock().len(), 1);
         // 再补两条达到阈值
         h.record_failure(BASE_MS + 63_000);
         assert_eq!(h.record_failure(BASE_MS + 64_000), 3);
@@ -185,7 +185,7 @@ mod alert_webhook_tests {
             credential: String::new(),
         };
         h.on_access(&ctx, crate::hooks::AccessResult::AuthFailed);
-        assert!(h.failures.lock().unwrap().is_empty());
+        assert!(h.failures.lock().is_empty());
     }
 }
 
@@ -288,8 +288,8 @@ impl PksHook for AlertWebhookHook {
         if !is_failure {
             return;
         }
-        *self.last_path.lock().unwrap() = ctx.path.clone();
-        *self.last_agent.lock().unwrap() = ctx
+        *self.last_path.lock() = ctx.path.clone();
+        *self.last_agent.lock() = ctx
             .principal_id
             .clone()
             .unwrap_or_else(|| ctx.agent_id.clone());
@@ -303,8 +303,8 @@ impl PksHook for AlertWebhookHook {
             triggered_at_ms: now,
             failure_count: count,
             window_secs: self.cfg.window_secs,
-            last_path: self.last_path.lock().unwrap().clone(),
-            last_agent: self.last_agent.lock().unwrap().clone(),
+            last_path: self.last_path.lock().clone(),
+            last_agent: self.last_agent.lock().clone(),
         };
         // 队列满即丢（try_send）：告警积压说明接收端故障，追赶无意义。
         let _ = self.tx.try_send(event);
