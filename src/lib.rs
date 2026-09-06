@@ -147,6 +147,22 @@ pub fn memory_db() -> error::PksResult<PksDb> {
 use crate::entity::EntityDef;
 use parking_lot::Mutex;
 
+// ── 断链测试接回（CR-2026-09-06-OrphanResurrection）──
+// 这三个测试体用 crate::PksDb（根 crate 符号），plan34/46 抽 crate 后留在
+// executor 目录失联。挂回根 crate 测试树（#[path] 指回原文件，不搬文件）。
+
+#[cfg(test)]
+#[path = "../crates/pks-executor/src/executor_bug_hunt_boundary_tests.rs"]
+mod executor_bug_hunt_boundary_tests;
+
+#[cfg(test)]
+#[path = "../crates/pks-executor/src/executor_core_coverage_supplement_tests.rs"]
+mod executor_core_coverage_supplement_tests;
+
+#[cfg(test)]
+#[path = "../crates/pks-executor/src/multi_instance_tests.rs"]
+mod multi_instance_tests;
+
 #[cfg(test)]
 mod engine_tests;
 

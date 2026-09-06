@@ -13,6 +13,15 @@
 //! 运行：`cargo bench --features manual-bench,sql-full --bench tpch_bench -- --nocapture`
 //! 报告输出到 `benches/reports/tpch_report.md`
 
+// plan44 W0：duckdb-bench 臂（bundled）的 ub_src_common.o 引用 Windows Restart
+// Manager API（RmStartSession/RmEndSession/RmRegisterResources/RmGetList）——
+// libduckdb-sys 未自动链 rstrtmgr.lib 导致 LNK1120。在本编译单元注入链接依赖
+// （仅重编 bench 本体，全部依赖产物复用）。MSVC 专属；非 Windows/未开 duckdb
+// 臂时本块整体不存在。
+#[cfg(all(target_os = "windows", feature = "duckdb-bench"))]
+#[link(name = "rstrtmgr")]
+unsafe extern "C" {}
+
 use std::fs;
 use std::io::Write;
 use std::path::Path;

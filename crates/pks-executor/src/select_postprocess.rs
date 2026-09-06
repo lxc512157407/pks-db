@@ -4,6 +4,7 @@ use super::DsqpExecutor;
 /// 从 select.rs 拆分，保持单文件 ≤300 行
 use super::field_security::FieldSecurity;
 use crate::error::PksResult;
+use crate::executor::uid::UID_FIELD;
 use crate::protocol::{DsqpRequest, SortDirection};
 use crate::storage::pks_backend::{CompactValue, Row};
 use serde_json::Value;
@@ -92,6 +93,15 @@ pub(super) fn row_to_map(
 ) -> HashMap<String, Value> {
     row.iter()
         .filter(|(k, _)| {
+            // SELECT *（field_list=None）不暴露内部主键列 _pks_uid：
+            // 它是 PKS 行身份实现细节，SQL 语义上不属于用户 schema
+            // （SQLite SLT 语料 SELECT * 期望不含主键列，实测多列致
+            // hash 值数不符 324 vs 243，select4.test/slt_good_* 全量命中）。
+            // 显式投影 _pks_uid（field_list 含它）时仍可读——管理面/回填
+            // 场景依赖。
+            if *k == UID_FIELD && field_list.is_none() {
+                return false;
+            }
             if let Some(fl) = field_list
                 && !fl.iter().any(|f| f.as_str() == *k)
             {

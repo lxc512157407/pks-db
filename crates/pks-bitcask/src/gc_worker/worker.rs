@@ -198,6 +198,8 @@ impl GcWorker {
         }
 
         let interval = Duration::from_secs(config.gc_interval_secs.max(10));
+        let check_interval = Duration::from_secs(config.gc_check_interval_secs.max(10));
+        let trigger_ratio = config.gc_dead_ratio_trigger;
         let shutdown = Arc::new(AtomicBool::new(false));
         let shutdown_clone = shutdown.clone();
 
@@ -212,6 +214,8 @@ impl GcWorker {
                     check_fn,
                     compact_fn,
                     interval,
+                    check_interval,
+                    trigger_ratio,
                     shutdown_clone,
                     gc_counter_clone,
                 );
@@ -225,36 +229,50 @@ impl GcWorker {
         })
     }
 
-    /// 回调模式主循环
+    /// 回调模式主循环（2026-09-05 v11：双时钟）。
+    ///
+    /// 与 RegionManager 模式同思想：小周期 `check_interval` 醒来问 check_fn，
+    /// 大周期 `interval` 到点强制 GC；check_fn 内部已封装水位/触发线判定。
     fn run_callbacks(
         check_fn: Arc<dyn Fn() -> bool + Send + Sync>,
         compact_fn: Arc<dyn Fn() + Send + Sync>,
         interval: Duration,
+        check_interval: Duration,
+        _trigger_ratio: f64,
         shutdown: Arc<AtomicBool>,
         gc_counter: Arc<Mutex<crate::crdt::GCounter>>,
     ) {
         tracing::info!(
             interval_secs = interval.as_secs(),
-            "GC worker (callback mode) started"
+            check_interval_secs = check_interval.as_secs(),
+            "GC worker (callback mode, dual-clock) started"
         );
+
+        let mut last_full_gc = std::time::Instant::now();
+        let sleep_for = check_interval.min(interval);
 
         loop {
             if shutdown.load(Ordering::Relaxed) {
                 break;
             }
-            std::thread::park_timeout(interval);
+            std::thread::park_timeout(sleep_for);
             if shutdown.load(Ordering::Relaxed) {
                 break;
             }
 
-            if check_fn() {
-                tracing::info!("GC triggered (callback mode)");
+            let due_by_interval = last_full_gc.elapsed() >= interval;
+            let due_by_watermark = check_fn();
+
+            if due_by_interval || due_by_watermark {
+                tracing::info!(
+                    trigger = if due_by_watermark { "watermark" } else { "interval" },
+                    "GC triggered (callback mode, dual-clock)"
+                );
                 compact_fn();
-                // A49: 用 GCounter CRDT 记录 GC 触发次数（回调模式）
-                // S-3 FIXED: 使用实例 counter 而非全局静态变量
                 if let Ok(mut counter) = gc_counter.lock() {
                     counter.increment("callback");
                 }
+                last_full_gc = std::time::Instant::now();
             }
         }
 

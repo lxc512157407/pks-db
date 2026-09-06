@@ -30,3 +30,62 @@ pub use vlog::{SEPARATION_THRESHOLD, VLogManager, VLogRef};
 #[cfg(test)]
 mod bitcask_scan_boundary_tests;
 
+// ── 断链测试接回（CR-2026-09-06-OrphanResurrection）──
+
+#[cfg(test)]
+#[path = "bitcask_concurrent_safety_tests.rs"]
+mod bitcask_concurrent_safety_tests;
+#[cfg(test)]
+#[path = "bitcask_core_tests.rs"]
+mod bitcask_core_tests;
+#[cfg(test)]
+#[path = "bitcask_engine_insert_tests.rs"]
+mod bitcask_engine_insert_tests;
+#[cfg(test)]
+#[path = "bitcask_format_encode_tests.rs"]
+mod bitcask_format_encode_tests;
+#[cfg(test)]
+#[path = "bitcask_get_tests.rs"]
+mod bitcask_get_tests;
+#[cfg(test)]
+#[path = "bitcask_hash_index_batch_tests.rs"]
+mod bitcask_hash_index_batch_tests;
+#[cfg(test)]
+#[path = "bitcask_hash_index_boundary_tests.rs"]
+mod bitcask_hash_index_boundary_tests;
+#[cfg(test)]
+#[path = "bitcask_insert_tests.rs"]
+mod bitcask_insert_tests;
+#[cfg(test)]
+#[path = "bitcask_journal_core_tests.rs"]
+mod bitcask_journal_core_tests;
+#[cfg(test)]
+#[path = "bitcask_journal_core_threshold_tests.rs"]
+mod bitcask_journal_core_threshold_tests;
+#[cfg(test)]
+#[path = "bitcask_journal_reader_tests.rs"]
+mod bitcask_journal_reader_tests;
+#[cfg(test)]
+#[path = "bitcask_scan_tests.rs"]
+mod bitcask_scan_tests;
+#[cfg(test)]
+#[path = "bitcask_vlog_segment_tests.rs"]
+mod bitcask_vlog_segment_tests;
+#[cfg(test)]
+#[path = "r18_bitcask_insert_bug_verification_tests.rs"]
+mod r18_bitcask_insert_bug_verification_tests;
+#[cfg(test)]
+#[path = "round19_bitcask_boundary_tests.rs"]
+mod round19_bitcask_boundary_tests;
+#[cfg(test)]
+#[path = "round1_bitcask_insert_tests.rs"]
+mod round1_bitcask_insert_tests;
+#[cfg(test)]
+#[path = "round2_bitcask_boundary_tests.rs"]
+mod round2_bitcask_boundary_tests;
+#[cfg(test)]
+#[path = "round35_bitcask_engine_boundary_tests.rs"]
+mod round35_bitcask_engine_boundary_tests;
+#[cfg(all(test, feature = "crypto-gm"))]
+#[path = "secure_record_bitcask_boundary_tests.rs"]
+mod secure_record_bitcask_boundary_tests;

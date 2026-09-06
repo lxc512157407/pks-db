@@ -13,6 +13,13 @@
 //! 10. Async Execute 边界：并发安全、任务失败处理
 
 use crate::PksDb;
+
+/// OrphanResurrection：open_memory 现预注册 4 张 RBAC 系统表
+/// （__pks_credentials/__pks_users/__audit_log/__pks_roles）——用户表
+/// 计数需过滤 `__` 前缀。
+fn user_tables(db: &PksDb) -> Vec<String> {
+    db.list_tables().into_iter().filter(|t| !t.starts_with("__")).collect()
+}
 use std::path::PathBuf;
 use tempfile::TempDir;
 
@@ -24,7 +31,7 @@ fn test_pks_db_open_memory() {
 
     let db = db.unwrap();
     // 验证基本操作
-    let tables = db.list_tables();
+    let tables = user_tables(&db);
     assert_eq!(tables.len(), 0, "新内存数据库应该没有表");
 }
 
@@ -35,7 +42,7 @@ fn test_pks_db_open_pax_memory() {
     assert!(db.is_ok(), "PAX 内存数据库应该成功创建");
 
     let db = db.unwrap();
-    let tables = db.list_tables();
+    let tables = user_tables(&db);
     assert_eq!(tables.len(), 0, "新 PAX 数据库应该没有表");
 }
 
@@ -49,7 +56,7 @@ fn test_pks_db_open_path_with_tempdir() {
     // 临时目录可能因权限问题被拒绝，这是正常的
     if db.is_ok() {
         let db = db.unwrap();
-        let tables = db.list_tables();
+        let tables = user_tables(&db);
         assert_eq!(tables.len(), 0, "新数据库应该没有表");
     }
     // 不强制断言，因为这是环境相关的问题
@@ -74,7 +81,6 @@ fn test_create_table_empty_name() {
             indexed: false,
             zone_map: false,
             embed: false,
-            max_length: None,
             max_length: None,
         }],
         ..Default::default()
@@ -107,7 +113,6 @@ fn test_create_table_very_long_name() {
             indexed: false,
             zone_map: false,
             embed: false,
-            max_length: None,
             max_length: None,
         }],
         ..Default::default()
@@ -150,7 +155,6 @@ fn test_create_table_special_chars_name() {
                 zone_map: false,
                 embed: false,
                 max_length: None,
-                max_length: None,
             }],
             ..Default::default()
         };
@@ -161,7 +165,7 @@ fn test_create_table_special_chars_name() {
         let _ = result;
 
         // 验证不会 panic
-        let tables = db.list_tables();
+        let tables = user_tables(&db);
         let _ = tables;
     }
 }
@@ -185,7 +189,6 @@ fn test_create_table_duplicate() {
             indexed: false,
             zone_map: false,
             embed: false,
-            max_length: None,
             max_length: None,
         }],
         ..Default::default()
@@ -239,7 +242,7 @@ fn test_drop_table_path_traversal() {
         let _ = result;
 
         // 验证不会 panic
-        let tables = db.list_tables();
+        let tables = user_tables(&db);
         let _ = tables;
     }
 }
@@ -266,20 +269,19 @@ fn test_clear_all_schemas() {
                 zone_map: false,
                 embed: false,
                 max_length: None,
-                max_length: None,
             }],
             ..Default::default()
         };
         let _ = db.create_table(entity);
     }
 
-    let tables_before = db.list_tables();
+    let tables_before = user_tables(&db);
     assert!(tables_before.len() >= 5, "应该创建了至少 5 个表");
 
     // 清空所有 schema
     db.clear_all_schemas();
 
-    let tables_after = db.list_tables();
+    let tables_after = user_tables(&db);
     assert_eq!(tables_after.len(), 0, "清空后应该没有表");
 }
 
@@ -297,8 +299,8 @@ fn test_list_tables_empty_database() {
     // BUG-34-013: 列出空数据库的表应该返回空列表
     let db = PksDb::open_memory().unwrap();
 
-    let tables = db.list_tables();
-    assert_eq!(tables.len(), 0, "空数据库应该返回空表列表");
+    let tables = user_tables(&db);
+    assert_eq!(tables.len(), 0, "空数据库应无用户表（系统表不计）");
 }
 
 #[test]
@@ -323,20 +325,19 @@ fn test_list_tables_after_operations() {
                 zone_map: false,
                 embed: false,
                 max_length: None,
-                max_length: None,
             }],
             ..Default::default()
         };
         let _ = db.create_table(entity);
     }
 
-    let tables = db.list_tables();
+    let tables = user_tables(&db);
     assert_eq!(tables.len(), 3, "应该有 3 个表");
 
     // 删除一个表
     let _ = db.drop_table("table_1");
 
-    let tables_after = db.list_tables();
+    let tables_after = user_tables(&db);
     assert_eq!(tables_after.len(), 2, "删除后应该有 2 个表");
 }
 
@@ -368,7 +369,6 @@ fn test_get_entity_after_create() {
             indexed: false,
             zone_map: false,
             embed: false,
-            max_length: None,
             max_length: None,
         }],
         ..Default::default()
@@ -510,7 +510,6 @@ fn test_backup_restore_with_tempdir() {
                 zone_map: false,
                 embed: false,
                 max_length: None,
-                max_length: None,
             }],
             ..Default::default()
         };
@@ -535,7 +534,7 @@ fn test_persist_dir_boundary_empty_path() {
     let db = PksDb::open_memory().unwrap();
 
     // 空路径数据库应该能正常工作（内存数据库无持久化目录）
-    let tables = db.list_tables();
+    let tables = user_tables(&db);
     assert_eq!(tables.len(), 0, "新内存数据库应该没有表");
 }
 
@@ -591,7 +590,6 @@ fn test_entity_persist_path_traversal_protection() {
                 zone_map: false,
                 embed: false,
                 max_length: None,
-                max_length: None,
             }],
             ..Default::default()
         };
@@ -604,7 +602,7 @@ fn test_entity_persist_path_traversal_protection() {
         let _ = drop_result;
 
         // 验证不会 panic
-        let tables = db.list_tables();
+        let tables = user_tables(&db);
         let _ = tables;
     }
 }
@@ -640,7 +638,6 @@ fn test_concurrent_table_operations() {
                     zone_map: false,
                     embed: false,
                     max_length: None,
-                    max_length: None,
                 }],
                 ..Default::default()
             };
@@ -660,7 +657,7 @@ fn test_concurrent_table_operations() {
     }
 
     // 验证不会 panic
-    let tables = db.list_tables();
+    let tables = user_tables(&db);
     let _ = tables;
 }
 
@@ -686,7 +683,6 @@ fn test_database_drop_behavior() {
                 zone_map: false,
                 embed: false,
                 max_length: None,
-                max_length: None,
             }],
             ..Default::default()
         };
@@ -695,7 +691,7 @@ fn test_database_drop_behavior() {
 
     // 离开作用域，触发 Drop（内存数据库自动清理）
     // 验证不会 panic
-    let tables = db.list_tables();
+    let tables = user_tables(&db);
     let _ = tables;
 }
 
@@ -722,7 +718,6 @@ fn test_unicode_table_names_operations() {
                 zone_map: false,
                 embed: false,
                 max_length: None,
-                max_length: None,
             }],
             ..Default::default()
         };
@@ -731,7 +726,7 @@ fn test_unicode_table_names_operations() {
         let _ = result;
 
         // 验证不会 panic
-        let tables = db.list_tables();
+        let tables = user_tables(&db);
         let _ = tables;
     }
 }

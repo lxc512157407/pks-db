@@ -399,3 +399,12 @@ mod config_migration_tests;
 
 #[cfg(test)]
 mod round26_config_boundary_tests;
+
+// ── 断链测试接回（CR-2026-09-06-OrphanResurrection）──
+
+#[cfg(test)]
+#[path = "config_comprehensive_execution_tests.rs"]
+mod config_comprehensive_execution_tests;
+#[cfg(test)]
+#[path = "config_env_override_tests.rs"]
+mod config_env_override_tests;

@@ -26,3 +26,12 @@ pub use encode::{
 pub use decode::{Record, decode_record};
 
 pub use frame_reader::read_frame;
+
+// ── 断链测试接回（CR-2026-09-06-OrphanResurrection）──
+
+#[cfg(test)]
+#[path = "tests_extended.rs"]
+mod tests_extended;
+#[cfg(test)]
+#[path = "tests_frame.rs"]
+mod tests_frame;

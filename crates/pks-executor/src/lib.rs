@@ -542,3 +542,8 @@ mod round79_saga_executor_boundary_tests;
 
 #[cfg(test)]
 mod saga_executor_tests;
+
+// ── 断链测试接回（CR-2026-09-06-OrphanResurrection）──
+
+// （PksDb 级断链测试挂根 crate——executor 内 crate::PksDb 不可解析，
+//  见 src/lib.rs 的 OrphanResurrection 区）

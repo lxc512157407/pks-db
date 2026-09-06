@@ -1,6 +1,6 @@
 # Plan 44：DuckDB 对标考古优化——哪里慢就抄哪里，能整合则胜于蓝
 
-> 状态：计划制定（2026-09-04）。方法论拍板（用户）：**哪里慢，先看 DuckDB 是怎么实现的，再定我们的刀**。
+> 状态：**W0 ✅（2026-09-06）**——对拍账本补全 + 合流漂移抓到并分层归因（统计税 +122ms 实测 / E3 字典帧嫌疑 ~400ms）+ duckdb-bench 臂 Windows 链接修复；W1 代码刀已入库但其 bench 验收门实测默认开净负（建议翻回默认关）；W0→W1→W2/W3/W4 依 §7 执行序，E3-2 升为优先刀。方法论拍板（用户）：**哪里慢，先看 DuckDB 是怎么实现的，再定我们的刀**。
 > 前置账本：plan39（S0~S13 全裁决）+ plan36（v5 帧/物化）+ 上游双线（PR #24821 / Issue #24822）。
 > 上一个 plan 编号 plan43 已被占用，本 plan 使用 44。
 
@@ -86,12 +86,35 @@ common_aggregate_optimizer / remove_duplicate_groups`。
 
 ## 5. 刀序（探针先行；每刀过 ≥2x 门才保留）
 
-### W0：对拍账本补全（先决条件，0.5 天）
+### W0：对拍账本补全（先决条件，0.5 天）→ **✅ 2026-09-06 完成（含意外产出：抓到合流漂移）**
 
-跑一轮 `TPCH_SF=10 TPCH_DUCKDB=1`（+地板）全 22 题逐题落盘到
-`benches/reports/tpch_compare_sf10_<date>.md`，补齐 DuckDB 逐题列（当前只有 6 题）。
-产出：逐题差距排序表 = 后续刀序的排刀依据。纪律：`TPCH_WARMUP=1`、三轮中位、
-夜间空闲时段（计时质量建议项）、照常过内存核算门（SF=10 按 2-4GB 级估 + 3GB 余量）。
+**执行记录**：三臂同一二进制（release-fast，features manual-bench+sql-full+duckdb-bench）
+`TPCH_SF=10 TPCH_WARMUP=1 TPCH_ROUNDS=3` 逐查询中位，22✓/0✗ × 3 臂：
+
+| 臂 | 22 题中位总和 | geomean |
+|:--|---:|---:|
+| DuckDB 1.4.5 | 436.5ms | 13.5ms |
+| DataFusion 地板 | 856.6ms | 22.9ms |
+| PKS 全链（现行默认，stats 开） | 1930.7ms | 66.9ms |
+| PKS 全链（PKS_NULL_STATS=0，⚠️污染窗口） | 1809ms（仅方向性） | — |
+
+账本（逐题排序 + 漂移归因）：`benches/reports/tpch_compare_sf10_20260906.md`；
+原始三臂 tpch_{pks,floor,duckdb}_sf10_20260906.md。DuckDB 逐题列补齐（W0 目标达成）。
+
+**两项超纲产出**：
+
+1. **抓到合流漂移（W0"锁基线"的本职产出）**：PKS 1931ms vs 08-29 账本
+   1413ms（+37%，三臂主跑窗口干净）——分层归因：① `PKS_NULL_STATS` 默认开
+   （W1 翻转）方向净负（Q21/Q12/Q7 join 型受损，无题受益；量值采于后续
+   污染窗口已降级）；② 数据集世代 gen1→gen2 的 ~400ms 残余**归因开放**——
+   E3 字典帧假设已当日证伪（见下），候选转向统计节 I/O / lazy 开库路径。
+2. **duckdb-bench 臂 Windows 链接修复**：libduckdb-sys bundled 引用 Restart
+   Manager API 未链 rstrtmgr.lib（LNK2019×4）——tpch_bench.rs 头部注入
+   `#[link(name="rstrtmgr")] unsafe extern "C" {}`（duckdb-bench 门控，
+   仅重编 bench 本体）。
+
+**排刀更新**：E3-2（plan43 遗留观察项）证据升级，**升为 W2/W3 之前的优先刀**
+（写侧高重复列判定排除，预估 30 行 + 重物化 + A/B）。
 
 ### W1：免解压统计目录（G1，纯我们层，确定性最高，2~3 天）
 

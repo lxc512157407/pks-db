@@ -237,23 +237,24 @@ fn walden_empty_train_lookup_fallback_to_pla() {
 #[test]
 fn walden_keys_longer_than_positions_truncates_gracefully() {
     let mut idx = WaldenIndex::new(8);
-    // keys 5 个，positions 3 个
-    idx.train(&[1.0, 2.0, 3.0, 4.0, 5.0], &[0, 10, 20]);
-
-    // 不应 panic，能查询有效范围内的 key
-    let (pos, needs_search) = idx.lookup(2.0);
-    assert!(!needs_search || pos >= 0); // 合理返回
+    // OrphanResurrection 契约更新：不等长 train 现为硬拒（pla.rs BATCH15
+    // 长度断言）——断链前"截断到 min 优雅处理"已演进为 fail-fast（截断
+    // 掩盖调用方数据构造错误）。
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        idx.train(&[1.0, 2.0, 3.0, 4.0, 5.0], &[0, 10, 20])
+    }));
+    assert!(r.is_err(), "不等长 train 应被拒绝（fail-fast）");
 }
 
 /// positions 长度 > keys 长度 → train 截断到 min，不 panic
 #[test]
 fn walden_positions_longer_than_keys_truncates_gracefully() {
     let mut idx = WaldenIndex::new(8);
-    // keys 3 个，positions 5 个
-    idx.train(&[1.0, 2.0, 3.0], &[0, 10, 20, 30, 40]);
-
-    // 不应 panic
-    let _ = idx.lookup(2.0);
+    // 同上：不等长 train 硬拒（fail-fast）
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        idx.train(&[1.0, 2.0, 3.0], &[0, 10, 20, 30, 40])
+    }));
+    assert!(r.is_err(), "不等长 train 应被拒绝（fail-fast）");
 }
 
 /// 重复 train → 状态完全清理（exact_map/access_count/weighted_keys/clear）
@@ -355,22 +356,22 @@ fn walden_reorder_empty_access_noop() {
 #[test]
 fn walden_all_nan_train_fallback_to_pla() {
     let mut idx = WaldenIndex::new(8);
-    idx.train(&[f64::NAN, f64::NAN], &[0, 10]);
-
-    // NaN 训练数据会导致 PLA 预测
-    let (pos, needs_search) = idx.lookup(f64::NAN);
-    // 由于 PLA 可能无法精确预测 NaN，需要 last-mile
-    assert!(needs_search || pos >= 0);
+    // OrphanResurrection 契约更新：train 对非有限 key 现为硬拒（pla.rs
+    // BATCH15 防御断言）——断链前"NaN 容忍训练 + 查询 last-mile 兜底"
+    // 已演进为 fail-fast（NaN key 在排序/PLA 拟合中行为未定义，早拒更好）。
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| idx.train(&[f64::NAN, f64::NAN], &[0, 10])));
+    assert!(r.is_err(), "NaN 训练数据应被 train 拒绝（fail-fast）");
 }
 
 /// 全 Inf 训练 → 类似 NaN，查询需 last-mile
 #[test]
 fn walden_all_inf_train_fallback_to_pla() {
     let mut idx = WaldenIndex::new(8);
-    idx.train(&[f64::INFINITY, f64::NEG_INFINITY], &[0, 100]);
-
-    let (pos, needs_search) = idx.lookup(f64::INFINITY);
-    assert!(needs_search || pos >= 0);
+    // 同上：Inf 训练数据现被 train 硬拒（fail-fast）
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        idx.train(&[f64::INFINITY, f64::NEG_INFINITY], &[0, 100])
+    }));
+    assert!(r.is_err(), "Inf 训练数据应被 train 拒绝（fail-fast）");
 }
 
 /// 单样本训练 → 不影响基础功能
@@ -397,8 +398,15 @@ proptest! {
         query_key in -100.0f64..100.0
     ) {
         let mut idx = SelfDesigningIndex::new();
-        let valid_keys: Vec<f64> = keys.into_iter().filter(|k| k.is_finite()).collect();
-        let valid_positions: Vec<u64> = positions.into_iter().take(valid_keys.len()).collect();
+        // OrphanResurrection：zip 对齐（filter 后 keys 长度可能超 positions，
+        // train 的 BATCH15 长度断言会暴露——原 take 构造有缺陷）
+        let valid: Vec<(f64, u64)> = keys
+            .into_iter()
+            .filter(|k| k.is_finite())
+            .zip(positions.into_iter())
+            .collect();
+        let valid_keys: Vec<f64> = valid.iter().map(|(k, _)| *k).collect();
+        let valid_positions: Vec<u64> = valid.iter().map(|(_, p)| *p).collect();
 
         if valid_keys.len() >= 10 {
             idx.auto_train(&valid_keys, &valid_positions);
@@ -419,8 +427,15 @@ proptest! {
         positions in prop::collection::vec(0u64..1000u64, 10..20)
     ) {
         let mut idx = SelfDesigningIndex::new();
-        let valid_keys: Vec<f64> = keys.into_iter().filter(|k| k.is_finite()).collect();
-        let valid_positions: Vec<u64> = positions.into_iter().take(valid_keys.len()).collect();
+        // OrphanResurrection：zip 对齐（filter 后 keys 长度可能超 positions，
+        // train 的 BATCH15 长度断言会暴露——原 take 构造有缺陷）
+        let valid: Vec<(f64, u64)> = keys
+            .into_iter()
+            .filter(|k| k.is_finite())
+            .zip(positions.into_iter())
+            .collect();
+        let valid_keys: Vec<f64> = valid.iter().map(|(k, _)| *k).collect();
+        let valid_positions: Vec<u64> = valid.iter().map(|(_, p)| *p).collect();
 
         if valid_keys.len() >= 10 {
             idx.auto_train(&valid_keys, &valid_positions);
@@ -443,8 +458,15 @@ proptest! {
         positions in prop::collection::vec(0u64..1000u64, 5..10)
     ) {
         let mut idx = WaldenIndex::new(8);
-        let valid_keys: Vec<f64> = keys.into_iter().filter(|k| k.is_finite()).collect();
-        let valid_positions: Vec<u64> = positions.into_iter().take(valid_keys.len()).collect();
+        // OrphanResurrection：zip 对齐（filter 后 keys 长度可能超 positions，
+        // train 的 BATCH15 长度断言会暴露——原 take 构造有缺陷）
+        let valid: Vec<(f64, u64)> = keys
+            .into_iter()
+            .filter(|k| k.is_finite())
+            .zip(positions.into_iter())
+            .collect();
+        let valid_keys: Vec<f64> = valid.iter().map(|(k, _)| *k).collect();
+        let valid_positions: Vec<u64> = valid.iter().map(|(_, p)| *p).collect();
 
         idx.train(&valid_keys, &valid_positions);
 
@@ -464,10 +486,18 @@ proptest! {
         positions in prop::collection::vec(0u64..1000u64, 5..10)
     ) {
         let mut idx = WaldenIndex::new(8);
-        let valid_keys: Vec<f64> = keys.into_iter().filter(|k| k.is_finite()).collect();
-        let valid_positions: Vec<u64> = positions.into_iter().take(valid_keys.len()).collect();
+        // OrphanResurrection 修复：原构造 positions.take(valid_keys.len())
+        // 在 keys 过滤 finite 后长度可能超过 positions（两 vec 独立采样），
+        // train 的长度断言（BATCH15 防御）暴露此缺陷。zip 对齐保证等长。
+        let valid: Vec<(f64, u64)> = keys
+            .into_iter()
+            .filter(|k| k.is_finite())
+            .zip(positions.into_iter())
+            .collect();
+        let valid_keys: Vec<f64> = valid.iter().map(|(k, _)| *k).collect();
+        let valid_positions: Vec<u64> = valid.iter().map(|(_, p)| *p).collect();
 
-        if valid_keys.len() > 0 {
+        if !valid_keys.is_empty() {
             idx.train(&valid_keys, &valid_positions);
 
             // 每个唯一 key 查询一次
@@ -494,10 +524,21 @@ proptest! {
         positions2 in prop::collection::vec(0u64..1000u64, 5..10)
     ) {
         let mut idx = WaldenIndex::new(8);
-        let valid1: Vec<f64> = keys1.into_iter().filter(|k| k.is_finite()).collect();
-        let pos1: Vec<u64> = positions1.into_iter().take(valid1.len()).collect();
-        let valid2: Vec<f64> = keys2.into_iter().filter(|k| k.is_finite()).collect();
-        let pos2: Vec<u64> = positions2.into_iter().take(valid2.len()).collect();
+        // OrphanResurrection：zip 对齐（同上 take 缺陷）
+        let pairs1: Vec<(f64, u64)> = keys1
+            .into_iter()
+            .filter(|k| k.is_finite())
+            .zip(positions1.into_iter())
+            .collect();
+        let valid1: Vec<f64> = pairs1.iter().map(|(k, _)| *k).collect();
+        let pos1: Vec<u64> = pairs1.iter().map(|(_, p)| *p).collect();
+        let pairs2: Vec<(f64, u64)> = keys2
+            .into_iter()
+            .filter(|k| k.is_finite())
+            .zip(positions2.into_iter())
+            .collect();
+        let valid2: Vec<f64> = pairs2.iter().map(|(k, _)| *k).collect();
+        let pos2: Vec<u64> = pairs2.iter().map(|(_, p)| *p).collect();
 
         if valid1.len() >= 2 && valid2.len() >= 2 {
             idx.train(&valid1, &pos1);

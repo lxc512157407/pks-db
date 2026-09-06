@@ -287,14 +287,21 @@ mod config_save_tests {
     #[test]
     fn test_save_to_invalid_path() {
         // Arrange
-        let invalid_path = std::path::PathBuf::from("/invalid/nonexistent/path/config.toml");
+        // OrphanResurrection：🟠-6 修复后 save 会自动 create_dir_all 父目录
+        // ——原"/invalid/..."在 Windows 下可被创建，不再是无效路径。
+        // 现用目录本身当文件路径（create 一个与目录同名的文件必然 EISDIR/拒绝）。
+        let dir_as_file = {
+            let tmp = std::env::temp_dir().join("pks_config_save_invalid_probe_dir");
+            let _ = std::fs::create_dir_all(&tmp);
+            tmp // 目录本体作为 write 目标：atomic_write 必失败
+        };
         let config = PksConfig::default();
 
         // Act
-        let result = config.save(&invalid_path);
+        let result = config.save(&dir_as_file);
 
         // Assert
-        assert!(result.is_err(), "导出到无效路径应该失败");
+        assert!(result.is_err(), "目录路径作为导出目标应该失败");
     }
 }
 
@@ -360,7 +367,7 @@ mod config_validate_tests {
 
         // Assert
         assert!(result.is_err(), "region_size_mb 超出上限应该校验失败");
-        assert!(result.unwrap_err().to_string().contains("超出上限"));
+        assert!(result.unwrap_err().to_string().contains("exceeds limit"));
     }
 
     /// 测试：校验 HNSW m = 0
@@ -389,7 +396,7 @@ mod config_validate_tests {
 
         // Assert
         assert!(result.is_err(), "hnsw.m 超出上限应该校验失败");
-        assert!(result.unwrap_err().to_string().contains("超出上限"));
+        assert!(result.unwrap_err().to_string().contains("exceeds limit"));
     }
 
     /// 测试：校验 BM25 k1 <= 0
@@ -447,7 +454,7 @@ mod config_validate_tests {
 
         // Assert
         assert!(result.is_err(), "max_entries 超出上限应该校验失败");
-        assert!(result.unwrap_err().to_string().contains("超出上限"));
+        assert!(result.unwrap_err().to_string().contains("exceeds limit"));
     }
 }
 

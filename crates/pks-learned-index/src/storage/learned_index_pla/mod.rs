@@ -60,3 +60,12 @@ mod learned_index_tiny_model_tests;
 mod learned_index_walden_tests;
 #[cfg(test)]
 mod storage_learned_index_tests;
+
+// ── 断链测试接回（CR-2026-09-06-OrphanResurrection）──
+
+#[cfg(test)]
+#[path = "hire_tests.rs"]
+mod hire_tests;
+#[cfg(test)]
+#[path = "learned_index_self_designing_walden_boundary_tests.rs"]
+mod learned_index_self_designing_walden_boundary_tests;

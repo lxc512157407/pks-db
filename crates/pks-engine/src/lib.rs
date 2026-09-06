@@ -1389,3 +1389,9 @@ mod round16_ffx_engine_boundary_tests;
 
 #[cfg(test)]
 mod svfusion_engine_tests;
+
+// ── 断链测试接回（CR-2026-09-06-OrphanResurrection）──
+
+#[cfg(test)]
+#[path = "round34_engine_boundary_tests.rs"]
+mod round34_engine_boundary_tests;

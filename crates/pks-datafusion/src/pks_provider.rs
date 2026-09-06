@@ -55,13 +55,27 @@ impl std::fmt::Debug for PksTableProvider {
 }
 
 impl PksTableProvider {
+    /// 行身份列名（与 `pks_executor::uid::UID_FIELD` 同值；crate 间无依赖，
+    /// 就地声明避免 datafusion→executor 循环依赖）。
+    const UID_FIELD: &str = "_pks_uid";
+
     pub fn new(
         storage: Arc<dyn StorageBackend>,
         table: impl Into<String>,
         entity: Arc<EntityDef>,
     ) -> Self {
         Self {
-            visible_fields: entity.fields.iter().filter(|f| !f.hidden).cloned().collect(),
+            // hidden 列之外再剔除 _pks_uid：它注入时未标 hidden（engine lib.rs
+            // 建表注入，V3 列序绑定不能回溯改 schema），但它是行身份实现细节
+            // 不属于用户 schema——SQL 语义下 SELECT * 不应暴露（slt_good 多表
+            // JOIN 实测 12 列 vs 期望 9 列，hash 值数不符 324 vs 243）。
+            // GSI/后台回填走 storage 层不经此 provider，不受影响。
+            visible_fields: entity
+                .fields
+                .iter()
+                .filter(|f| !f.hidden && f.name != Self::UID_FIELD)
+                .cloned()
+                .collect(),
             storage,
             table: table.into(),
             entity,

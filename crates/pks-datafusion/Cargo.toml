@@ -56,7 +56,9 @@ datafusion-integration = [
     "pks-engine/datafusion-integration",
 ]
 # Excel 导入/读取（.xlsx/.xls/.ods）—— dashboard 迁移/传统 DB 形态；embedded 核心 SQL 不需要
-excel-import = ["dep:calamine"]
+# pks-common 的 PksError::Calamine 变体也在其 excel-import feature 后
+# （2026-09-05 拆分时漏配透传，file_reader.rs 的 map_err 编译断链）
+excel-import = ["dep:calamine", "pks-common/excel-import"]
 # DF55 升级摘出的外挂数据源（PG/MySQL/SQLite TableProvider）。
 # 恢复条件：datafusion-table-providers 0.14+ 支持 DF55 后回接进
 # datafusion-integration，context.rs 的 #[cfg(feature = "external-tables")]

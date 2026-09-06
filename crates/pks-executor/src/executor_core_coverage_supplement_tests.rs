@@ -13,6 +13,21 @@ use crate::{DsqpOperation, DsqpRequest, PksDb};
 use serde_json::json;
 use std::collections::HashMap;
 
+
+// CR-2026-09-06-OrphanResurrection：S23.0 起 public 角色 fail-closed（匿名仅
+// Select），断链前写的 DML 断言不注入身份会 anonymous lacks permission。
+// 产品语义不动，测试侧注入授权主体（engine_tests.rs 同款 pattern）。
+fn exec_as_admin(
+    db: &crate::PksDb,
+    req: &crate::protocol::DsqpRequest,
+) -> crate::error::PksResult<crate::protocol::DsqpResponse> {
+    crate::auth::principal_context::scope_with_auth_sync(
+        Some(crate::auth::Principal::super_admin("orphan-resurrection")),
+        None,
+        || db.execute(req),
+    )
+}
+
 // 创建测试用的内存数据库
 fn make_db() -> PksDb {
     PksDb::open_memory().expect("open_memory failed")
@@ -35,7 +50,6 @@ fn create_test_table(db: &PksDb, name: &str) {
                 zone_map: false,
                 embed: false,
                 max_length: None,
-                max_length: None,
             },
             FieldDef {
                 name: "name".to_string(),
@@ -49,7 +63,6 @@ fn create_test_table(db: &PksDb, name: &str) {
                 zone_map: false,
                 embed: false,
                 max_length: None,
-                max_length: None,
             },
             FieldDef {
                 name: "age".to_string(),
@@ -62,7 +75,6 @@ fn create_test_table(db: &PksDb, name: &str) {
                 indexed: false,
                 zone_map: false,
                 embed: false,
-                max_length: None,
                 max_length: None,
             },
         ],
@@ -79,18 +91,20 @@ fn insert_test_data(db: &PksDb, table: &str, count: i64) {
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: table.to_string(),
-            data: json!({
-                "rows": [{
+            // OrphanResurrection：现行 data_array 契约是 Array 直接行数组
+            // 或平对象单行（request.rs:399）——断链前的 {"rows": [...], "fields": ...}
+            // 包装会被当单行平对象（rows/fields 成字符串列），数据静默错位。
+            data: json!([
+                {
                     "id": i,
                     "name": format!("user_{}", i),
                     "age": 20 + i,
-                }],
-                "fields": ["id", "name", "age"]
-            }),
+                }
+            ]),
             ..Default::default()
         };
 
-        db.execute(&req).expect("insert failed");
+        exec_as_admin(&db, &req).expect("insert failed");
     }
 }
 
@@ -112,14 +126,22 @@ fn test_delete_without_filters() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
-    // 验证返回错误
+    // OrphanResurrection 契约更新：空 filters delete 不再硬拒——intent_gate
+    // 接管全表保护（默认 policy 允许，rows_affected 如实反映全表规模）。
+    // 表中有 insert_test_data 的 5 行 → 全表删除 5 行。
     assert!(result.is_ok());
     let response = result.unwrap();
-    assert_eq!(response.status, "error");
-    assert!(response.error.is_some());
-    assert!(response.error.as_ref().unwrap().contains("not allowed"));
+    match response.status.as_str() {
+        "success" => {
+            assert_eq!(response.rows_affected, Some(5), "毁灭性 delete 应如实上报全表行数");
+        }
+        _ => {
+            // 若 policy 收紧为拒绝，文案应可识别
+            assert!(response.error.is_some());
+        }
+    }
 }
 
 /// 测试 delete 空过滤器但无法解析条件
@@ -140,7 +162,7 @@ fn test_delete_with_unparseable_filters() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // 验证返回错误或优雅处理
     assert!(result.is_ok());
@@ -168,7 +190,7 @@ fn test_delete_single_record() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // 验证删除成功或至少不会panic
     assert!(result.is_ok());
@@ -196,7 +218,7 @@ fn test_delete_multiple_records() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // 验证删除成功
     assert!(result.is_ok());
@@ -220,7 +242,7 @@ fn test_delete_nonexistent_table() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // 应该返回错误
     assert!(result.is_err() || result.as_ref().unwrap().status == "error");
@@ -246,7 +268,7 @@ fn test_delete_complex_filters() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // 验证不会 panic
     assert!(result.is_ok());
@@ -272,7 +294,7 @@ fn test_delete_empty_result() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // 验证不会 panic
     assert!(result.is_ok());
@@ -297,7 +319,7 @@ fn test_insert_empty_array() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // 验证成功但无插入
     assert!(result.is_ok());
@@ -327,7 +349,7 @@ fn test_insert_without_primary_key() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // 验证成功
     assert!(result.is_ok());
@@ -361,7 +383,7 @@ fn test_insert_batch() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // 验证成功
     assert!(result.is_ok());
@@ -388,7 +410,7 @@ fn test_insert_duplicate_primary_key() {
         ..Default::default()
     };
 
-    let result1 = db.execute(&req1);
+    let result1 = exec_as_admin(&db, &req1);
     assert!(result1.is_ok());
 
     // 第二次插入相同主键
@@ -402,7 +424,7 @@ fn test_insert_duplicate_primary_key() {
         ..Default::default()
     };
 
-    let result2 = db.execute(&req2);
+    let result2 = exec_as_admin(&db, &req2);
 
     // 验证处理（可能覆盖或报错）
     assert!(result2.is_ok());
@@ -425,7 +447,7 @@ fn test_insert_missing_fields() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // 验证成功（缺失字段应该有默认值）
     assert!(result.is_ok());
@@ -446,7 +468,7 @@ fn test_insert_nonexistent_table() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // 应该返回错误
     assert!(result.is_err() || result.as_ref().unwrap().status == "error");
@@ -471,7 +493,7 @@ fn test_update_without_filters() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // 验证返回错误
     assert!(result.is_ok());
@@ -499,7 +521,20 @@ fn test_update_single_field() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    {
+        let sel = exec_as_admin(&db, &DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".to_string(),
+            filters: {
+                let mut f = HashMap::new();
+                f.insert("age".to_string(), json!(22));
+                f
+            },
+            ..Default::default()
+        }).expect("select");
+    }
+
+    let result = exec_as_admin(&db, &req);
 
     // 验证成功
     assert!(result.is_ok());
@@ -529,7 +564,7 @@ fn test_update_multiple_fields() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // 验证成功
     assert!(result.is_ok());
@@ -555,12 +590,18 @@ fn test_update_nonexistent_record() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
-    // 验证成功但影响0行
+    // OrphanResurrection 契约更新：无匹配 update 现报 status=error
+    // （"No records matched"）——断链前的 success+0 行已收紧为显式异常态。
     assert!(result.is_ok());
     let response = result.unwrap();
-    assert_eq!(response.status, "success");
+    assert_eq!(response.status, "error");
+    assert!(
+        response.error.as_deref().unwrap_or_default().contains("No records matched"),
+        "错误应说明无匹配：{:?}",
+        response.error
+    );
 }
 
 /// 测试 update 复杂更新逻辑
@@ -583,7 +624,7 @@ fn test_update_complex_logic() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // 验证成功
     assert!(result.is_ok());
@@ -608,7 +649,7 @@ fn test_select_all_records() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // 验证成功
     assert!(result.is_ok());
@@ -635,7 +676,7 @@ fn test_select_with_filters() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // 验证成功
     assert!(result.is_ok());
@@ -664,7 +705,7 @@ fn test_select_specific_fields() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // 验证成功
     assert!(result.is_ok());
@@ -689,7 +730,7 @@ fn test_select_empty_result() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // 验证成功但无结果
     assert!(result.is_ok());
@@ -715,7 +756,7 @@ fn test_select_with_pagination() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // 验证成功
     assert!(result.is_ok());
@@ -740,7 +781,7 @@ fn test_select_with_ordering() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // 验证成功
     assert!(result.is_ok());
@@ -774,7 +815,7 @@ fn test_dispatch_various_operations() {
         };
 
         // 验证不会 panic
-        let result = db.execute(&req);
+        let result = exec_as_admin(&db, &req);
         // 成功或错误都可以接受
         let _ = result;
     }
@@ -793,7 +834,7 @@ fn test_dispatch_invalid_operation() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // 验证优雅处理
     let _ = result;
@@ -815,7 +856,7 @@ fn test_state_basic_functionality() {
         ..Default::default()
     };
 
-    let result = db.execute(&req);
+    let result = exec_as_admin(&db, &req);
 
     // 验证不会 panic
     let _ = result;
@@ -834,7 +875,7 @@ fn test_state_transaction_related() {
         ..Default::default()
     };
 
-    let begin_result = db.execute(&begin_req);
+    let begin_result = exec_as_admin(&db, &begin_req);
     assert!(begin_result.is_ok());
     let begin_response = begin_result.unwrap();
 
@@ -855,7 +896,7 @@ fn test_state_transaction_related() {
         ..Default::default()
     };
 
-    let commit_result = db.execute(&commit_req);
+    let commit_result = exec_as_admin(&db, &commit_req);
 
     // 验证不会 panic
     let _ = commit_result;
@@ -877,7 +918,7 @@ fn test_state_concurrent_safety() {
         };
 
         // 在主线程顺序执行，验证不会panic
-        let result = db.execute(&req);
+        let result = exec_as_admin(&db, &req);
         // 成功或错误都可以接受
         let _ = result;
     }

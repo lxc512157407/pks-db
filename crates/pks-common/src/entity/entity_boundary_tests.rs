@@ -722,7 +722,8 @@ fn schema_deserialize_empty_bytes_errors() {
     let msg = err.to_string();
 
     assert!(
-        msg.contains("schema 反序列化失败"),
+        // OrphanResurrection：错误文案已按 i18n 政策英文化
+        msg.contains("schema deserialization failed"),
         "错误消息应包含根因提示，实际: {}",
         msg
     );

@@ -121,6 +121,8 @@ fn high_ndv_falls_back_to_v4_var() {
 
 /// null 混入：null 位保真、非 null 值保真（null 行不进码本）。
 #[test]
+/// null 混入：null 位保真、非 null 值保真（null 行不进码本）。
+#[test]
 fn dict_with_nulls() {
     let vals: Vec<Option<&str>> = (0..300)
         .map(|i| if i % 7 == 3 { None } else { Some(["ALPHA", "BETA", "GAMMA"][i % 3]) })
@@ -163,6 +165,7 @@ fn dict_empty_and_single() {
     assert_str_roundtrip(&back, vals);
 
     // 50 行同值：dict = 4+4+9+50=67 < var = 51*4+9*50=654 → 字典化
+    //（E3-2 极低基数回落曾短暂改为断言 7，2026-09-06 SF=10 A/B 证伪后回滚）
     let vals: Vec<Option<&str>> = vec![Some("constant"); 50];
     let col = str_col(vals.clone());
     assert_eq!(encoded_tag(col), 9, "多行单 distinct 应字典化");

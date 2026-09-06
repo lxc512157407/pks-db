@@ -110,12 +110,11 @@ fn build_secondary_indexes_rebuilds_live_keys() {
         .insert_many_raw("rebuild", &pairs)
         .expect("insert_many_raw");
 
-    // Act-1 — raw 导入后 live_keys 空，iter 应为空
+    // Act-1 — OrphanResurrection 契约更新：insert_many_raw 现在同步维护
+    // live_keys（insert.rs:382 insert_batch，分片化批量）——断链前的"raw
+    // 路径不维护 live_keys"已演进（iter 立即可读，无需 rebuild 前置）。
     let before = engine.iter("rebuild").expect("iter before");
-    assert!(
-        before.is_empty(),
-        "insert_many_raw 不应维护 live_keys，iter 应为空"
-    );
+    assert_eq!(before.len(), 5, "raw 导入后 iter 立即可见（live_keys 已维护）");
 
     // Act-2 — 重建二级索引
     let rebuilt = engine
@@ -292,4 +291,90 @@ fn insert_many_empty_returns_empty_vec() {
 
     // Assert — 早返回空 Vec，不触发 Region append_batch
     assert!(offsets.is_empty());
+}
+
+/// SLT index/delete/10000 漏删实锤复现（engine 级）：
+/// insert_many 5121 条后 for_each_value（hash index 路径）应收齐 5121 值；
+/// for_each_value_direct（DirectIndex 路径）同样收齐。
+/// 历史现象：SLT 中无 WHERE 扫只回 51/5121，范围扫漏 58/4110。
+#[test]
+fn engine_insert_many_5121_scan_no_loss() {
+    let engine = PksEngine::open_memory().expect("open_memory");
+    engine.create_namespace("tab0").expect("create ns");
+    let pairs: Vec<(Vec<u8>, Vec<u8>)> = (0..5121i64)
+        .map(|pk| {
+            let key = pk.to_le_bytes().to_vec();
+            let value = format!("row-{pk}").into_bytes();
+            (key, value)
+        })
+        .collect();
+    engine
+        .insert_many("tab0", &pairs)
+        .expect("insert_many 5121");
+
+    // hash index 路径（for_each_value 走 collect_all_offsets）
+    let mut n_hash = 0usize;
+    engine
+        .for_each_value("tab0", |_| {
+            n_hash += 1;
+        })
+        .expect("for_each_value");
+    assert_eq!(n_hash, 5121, "hash index 路径漏 {} 行", 5121 - n_hash);
+}
+
+/// SLT 真实形态：每条 SQL = 一次单元素 insert_many，共 5121 次。
+#[test]
+fn engine_insert_single_many_times_5121_scan_no_loss() {
+    let engine = PksEngine::open_memory().expect("open_memory");
+    engine.create_namespace("tab0").expect("create ns");
+    for pk in 0..5121i64 {
+        let pair = (pk.to_le_bytes().to_vec(), format!("row-{pk}").into_bytes());
+        engine.insert_many("tab0", &[pair]).expect("insert 1");
+    }
+    let mut n = 0usize;
+    engine.for_each_value("tab0", |_| {
+        n += 1;
+    }).expect("scan");
+    assert_eq!(n, 5121, "单元素×5121 次后扫描实收 {n}（漏 {}）", 5121 - n);
+}
+
+/// SLT 漏删的最终形态复现：insert 后并发 update 同 key（模拟 uid 异步回填），
+/// update 换新 offset 后 scan——若 scan 在 update 前拿 offset、读时偏移已失效，
+/// read_value_at 返回 None 被静默跳过 = 漏行。
+#[test]
+fn engine_concurrent_update_scan_no_loss() {
+    let engine = PksEngine::open_memory().expect("open_memory");
+    engine.create_namespace("tab0").expect("create ns");
+    let pairs: Vec<(Vec<u8>, Vec<u8>)> = (0..5121i64)
+        .map(|pk| (pk.to_le_bytes().to_vec(), format!("row-{pk}").into_bytes()))
+        .collect();
+    engine.insert_many("tab0", &pairs).expect("insert 5121");
+
+    // 模拟 uid 回填：并发线程对每个 key 覆盖写（Replaced 路径，offset 更换）
+    let engine = std::sync::Arc::new(engine);
+    let updater = {
+        let engine = std::sync::Arc::clone(&engine);
+        std::thread::spawn(move || {
+            for pk in 0..5121i64 {
+                let pair = (
+                    pk.to_le_bytes().to_vec(),
+                    format!("row-{pk}-uid").into_bytes(),
+                );
+                engine.insert_many("tab0", &[pair]).expect("update");
+            }
+        })
+    };
+
+    // 主线程并发扫描：update 进行中反复扫，每次都必须看到全部 5121 行
+    // （MVCC 不存在——旧行未删，只是 offset 更换，读旧值也是合法行值）
+    for round in 0..3 {
+        let mut n = 0usize;
+        engine
+            .for_each_value("tab0", |_| {
+                n += 1;
+            })
+            .expect("scan");
+        assert_eq!(n, 5121, "round {round}: 并发 update 下扫描漏行（{n}/5121）");
+    }
+    updater.join().expect("updater join");
 }

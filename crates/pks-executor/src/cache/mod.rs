@@ -206,3 +206,12 @@ mod plan_cache_invariant_tests;
 
 #[cfg(test)]
 mod plan_cache_tests;
+
+// ── 断链测试接回（CR-2026-09-06-OrphanResurrection）──
+
+#[cfg(test)]
+#[path = "cache_concurrency_bug_verification_tests.rs"]
+mod cache_concurrency_bug_verification_tests;
+#[cfg(test)]
+#[path = "r18_adaptive_cache_bug_verification_tests.rs"]
+mod r18_adaptive_cache_bug_verification_tests;

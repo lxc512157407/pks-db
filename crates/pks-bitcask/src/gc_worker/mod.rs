@@ -14,3 +14,15 @@ mod worker;
 
 pub use noop::NoopGcWorker;
 pub use worker::GcWorker;
+
+// ── 断链测试接回（CR-2026-09-06-OrphanResurrection）──
+
+#[cfg(test)]
+#[path = "tests_data_integrity.rs"]
+mod tests_data_integrity;
+#[cfg(test)]
+#[path = "tests_multi_table.rs"]
+mod tests_multi_table;
+
+#[cfg(test)]
+mod tests_basic;

@@ -19,3 +19,21 @@ mod posting;
 
 pub use manager::FieldIndexManager;
 pub use posting::FieldPostingIndex;
+
+// ── 断链测试接回（CR-2026-09-06-OrphanResurrection）──
+
+#[cfg(test)]
+#[path = "manager_extra_tests.rs"]
+mod manager_extra_tests;
+#[cfg(test)]
+#[path = "manager_tests.rs"]
+mod manager_tests;
+#[cfg(test)]
+#[path = "posting_tests.rs"]
+mod posting_tests;
+#[cfg(test)]
+#[path = "query_tests.rs"]
+mod query_tests;
+#[cfg(test)]
+#[path = "stress_tests.rs"]
+mod stress_tests;

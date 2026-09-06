@@ -43,3 +43,12 @@ mod entity_graph_bug_verification_tests;
 
 #[cfg(test)]
 mod entity_relation_tests;
+
+// ── 断链测试接回（CR-2026-09-06-OrphanResurrection）──
+
+#[cfg(test)]
+#[path = "entity_comprehensive_execution_tests.rs"]
+mod entity_comprehensive_execution_tests;
+#[cfg(test)]
+#[path = "entity_graph_boundary_tests.rs"]
+mod entity_graph_boundary_tests;

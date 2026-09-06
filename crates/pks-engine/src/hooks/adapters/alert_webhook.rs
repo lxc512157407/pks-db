@@ -86,8 +86,8 @@ impl AlertWebhookHook {
         Self {
             cfg,
             failures: parking_lot::Mutex::new(Vec::new()),
-            last_path: std::sync::Mutex::new(String::new()),
-            last_agent: std::sync::Mutex::new(String::new()),
+            last_path: parking_lot::Mutex::new(String::new()),
+            last_agent: parking_lot::Mutex::new(String::new()),
             last_alert_ms: std::sync::atomic::AtomicU64::new(0),
             tx,
         }

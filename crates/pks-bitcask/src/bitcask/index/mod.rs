@@ -18,3 +18,18 @@ pub use direct_index::DirectIndex;
 pub use hash::hash_key;
 pub use hash_index::{Index, ReplaceResult};
 pub(crate) use partitioned::{PartitionedIndex, thread_shard_index};
+
+// ── 断链测试接回（CR-2026-09-06-OrphanResurrection）──
+
+#[cfg(test)]
+#[path = "tests_direct.rs"]
+mod tests_direct;
+#[cfg(test)]
+#[path = "tests_hash.rs"]
+mod tests_hash;
+#[cfg(test)]
+#[path = "tests_index.rs"]
+mod tests_index;
+#[cfg(test)]
+#[path = "tests_index_stress.rs"]
+mod tests_index_stress;

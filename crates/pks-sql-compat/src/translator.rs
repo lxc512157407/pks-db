@@ -445,8 +445,16 @@ fn extract_projection(
                 .iter()
                 .map(|item| match item {
                     sqlparser::ast::SelectItem::UnnamedExpr(expr) => extract_column_name(expr),
-                    sqlparser::ast::SelectItem::ExprWithAlias { expr: _, alias } => {
-                        alias.value.clone()
+                    sqlparser::ast::SelectItem::ExprWithAlias { expr, alias } => {
+                        // 投影下推取的是**存储层列名**：expr 是简单列引用时必须
+                        // 用原始列（`SELECT col1 AS col2` 要读 col1 的值），
+                        // 直接取 alias 会把同名列（col2）反噬成投影目标——
+                        // SLT random/select 实测返回了 col2 的值（slt_good_1:1402）。
+                        // alias 仅是输出命名，不参与下推；expr 非 simple column
+                        // （表达式/字面量）时无存储层列可下推，返回空串由
+                        // 上层 has_real_cols 判定退化路径。
+                        let col = extract_column_name(expr);
+                        if col.is_empty() { alias.value.clone() } else { col }
                     }
                     sqlparser::ast::SelectItem::ExprWithAliases { .. } => {
                         // 多个别名的情况，暂时返回空字符串
@@ -824,11 +832,13 @@ mod tests {
 
     #[test]
     fn test_select_alias_and_qualified() {
-        // 别名 + 限定名列（CompoundIdentifier join "."）
+        // 别名 + 限定名列（CompoundIdentifier join "."）。
+        // 投影下推语义修正（SLT slt_good_1:1402 反噬实锤）：`t.age AS a`
+        // 下推**原始列** t.age（读 age 的值），alias 仅是输出命名不再入 fields。
         let req = translate_ok("SELECT t.age AS a, t.name FROM t");
         assert_eq!(
             req.fields.get("t"),
-            Some(&vec!["a".to_string(), "t.name".to_string()])
+            Some(&vec!["t.age".to_string(), "t.name".to_string()])
         );
     }
 

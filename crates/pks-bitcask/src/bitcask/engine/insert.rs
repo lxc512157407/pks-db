@@ -290,8 +290,9 @@ impl super::PksEngine {
     ///
     /// 与 [`insert_many`](Self::insert_many) 的差异：
     /// - 不检查 VLog 分离，所有 value 行内存储
-    /// - 不维护 live_keys、字段倒排索引
-    /// - 仅更新主键哈希索引与 record_count
+    /// - 不维护字段倒排索引（live_keys 现已同步维护——见下方 insert_batch，
+    ///   OrphanResurrection 实测发现本注释曾与实现脱节）
+    /// - 仅更新主键哈希索引、live_keys 与 record_count
     ///
     /// 适合导入阶段或后续通过 [`build_secondary_indexes`](Self::build_secondary_indexes)
     /// 统一重建索引的场景。

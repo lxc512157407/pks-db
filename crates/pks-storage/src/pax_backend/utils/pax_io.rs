@@ -364,6 +364,12 @@ fn try_dict_raw(
 
     // 体积判定：字典方案（码本 + n 字节码流）须严格小于 V4_VAR 方案
     // （(n+1)×4 offsets + 全量 bytes）——否则字典化只费 CPU 不省体积。
+    //
+    // plan43 E3-2「极低基数回落」已证伪（2026-09-06 SF=10 A/B，勿重试）：
+    // distinct≤4 回落 V4_VAR 后总量 +16.4%（1931→2248ms，Q18 +34%/Q17 +29%），
+    // 且随扫描量单调回退——字典帧码流经 lz4 后极小，读侧 IO/解压节省 >
+    // 逐行查表展开税，低基数字典帧是净收益。证伪记录：
+    // benches/reports/tpch_compare_sf10_20260906.md 归因节补记。
     let dict_size = 4 + codebook.iter().map(|v| 4 + v.len()).sum::<usize>() + n;
     let var_size = (n + 1) * 4 + bytes.len();
     if dict_size >= var_size {

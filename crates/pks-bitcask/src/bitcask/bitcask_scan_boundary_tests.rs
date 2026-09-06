@@ -571,3 +571,171 @@ fn bug_19_1130_for_each_value_at_ptrs_with_all_same_value() {
     );
     let _ = call_count;
 }
+
+/// SLT index/delete/10000 漏删复现（BitcaskBackend 级，模拟 uid 异步回填竞态）：
+/// 主线程逐条 INSERT（≤1024 进 record_cache）+ DELETE 范围删；
+/// 副线程并发对每行做 backfill 式 update_with_txn（get→patch→update）。
+/// DELETE 后范围扫必须为空（回填不得复活已删行，DELETE 不得漏删）。
+#[test]
+fn backend_concurrent_backfill_delete_no_resurrect() {
+    use crate::bitcask_backend::open::BitcaskBackend;
+    use pks_common::storage_backend::StorageBackend;
+    use pks_common::value::Row;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    let backend = Arc::new(BitcaskBackend::open_memory().expect("open"));
+    backend.create_table(&test_entity_def("tab0")).expect("create");
+    let n = 600i64;
+    for pk in 0..n {
+        let mut values = std::collections::HashMap::new();
+        values.insert("pk".to_string(), serde_json::json!(pk));
+        values.insert("col3".to_string(), serde_json::json!(pk % 100));
+        backend.insert("tab0", pk, values).expect("insert");
+    }
+    // 副线程模拟 backfill：get → patch _pks_uid → update_with_txn
+    let b2 = Arc::clone(&backend);
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop2 = Arc::clone(&stop);
+    let filler = std::thread::spawn(move || {
+        while !stop2.load(std::sync::atomic::Ordering::Relaxed) {
+            for pk in 0..n {
+                if b2.get("tab0", pk).expect("get").is_some() {
+                    let mut patch = HashMap::new();
+                    patch.insert("_pks_uid".to_string(), serde_json::json!("pks-x"));
+                    let _ = b2.update_with_txn("tab0", pk, patch, None);
+                }
+            }
+        }
+    });
+    // 主线程 DELETE col3 < 50（应删一半）
+    let mut filters = HashMap::new();
+    filters.insert("col3".to_string(), serde_json::json!({"$lt": 50}));
+    let rows = backend.scan_filtered("tab0", &filters).expect("scan");
+    for r in &rows {
+        backend.delete("tab0", r.key).expect("del");
+    }
+    // 立即复查（不停回填线程，模拟 SLT 时序）
+    let left = backend.scan_filtered("tab0", &filters).expect("rescan");
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    filler.join().expect("join");
+    let mut resurrected: Vec<i64> = left.iter().map(|r| r.key).collect();
+    resurrected.sort_unstable();
+    assert!(
+        resurrected.is_empty(),
+        "DELETE 后被复活/漏删 {} 行：{:?}…",
+        resurrected.len(),
+        &resurrected[..resurrected.len().min(10)]
+    );
+}
+
+fn test_entity_def(table: &str) -> pks_common::entity::EntityDef {
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+    EntityDef {
+        table_name: table.to_string(),
+        fields: vec![
+            FieldDef { name: "pk".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
+            FieldDef { name: "col3".into(), field_type: FieldType::I64, ..Default::default() },
+        ],
+        ..Default::default()
+    }
+}
+
+/// 更贴近 SLT 时序：主线程逐条 INSERT 期间副线程就已并发回填（逐行 get→update）。
+/// 5121 行规模（对齐 SLT 复现阈值）+ DELETE 边界验证。
+#[test]
+fn backend_interleaved_insert_backfill_delete_5121() {
+    use crate::bitcask_backend::open::BitcaskBackend;
+    use pks_common::storage_backend::StorageBackend;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+
+    let backend = Arc::new(BitcaskBackend::open_memory().expect("open"));
+    backend.create_table(&test_entity_def("tab0")).expect("create");
+    let n = 5121i64;
+    let insert_cursor = Arc::new(AtomicI64::new(0)); // 副线程只回填已插入的 key
+    let stop = Arc::new(AtomicBool::new(false));
+
+    let b2 = Arc::clone(&backend);
+    let cur2 = Arc::clone(&insert_cursor);
+    let stop2 = Arc::clone(&stop);
+    let filler = std::thread::spawn(move || {
+        while !stop2.load(Ordering::Relaxed) {
+            let upto = cur2.load(Ordering::Acquire);
+            for pk in 0..upto {
+                if b2.get("tab0", pk).ok().flatten().is_some() {
+                    let mut patch = HashMap::new();
+                    patch.insert("_pks_uid".to_string(), serde_json::json!("pks-x"));
+                    let _ = b2.update_with_txn("tab0", pk, patch, None);
+                }
+            }
+        }
+    });
+
+    // 主线程逐条插入（SLT 真实形态：每条 SQL 一行）
+    for pk in 0..n {
+        let mut values = HashMap::new();
+        values.insert("pk".to_string(), serde_json::json!(pk));
+        // col3 形态对齐原语料：pk=5120 → 10748（<=78747 应删）
+        let col3 = if pk == 5120 { 10748 } else { pk % 100000 };
+        values.insert("col3".to_string(), serde_json::json!(col3));
+        backend.insert("tab0", pk, values).expect("insert");
+        insert_cursor.store(pk + 1, Ordering::Release);
+    }
+
+    // INSERT INTO tab4 SELECT * FROM tab0 不关键（只读）——略
+    // DELETE col3 <= 78747
+    let mut filters = HashMap::new();
+    filters.insert("col3".to_string(), serde_json::json!({"$lte": 78747}));
+    let rows = backend.scan_filtered("tab0", &filters).expect("scan");
+    for r in &rows {
+        backend.delete("tab0", r.key).expect("del");
+    }
+    let left = backend.scan_filtered("tab0", &filters).expect("rescan");
+    stop.store(true, Ordering::Relaxed);
+    filler.join().expect("join");
+    let mut left_keys: Vec<i64> = left.iter().map(|r| r.key).collect();
+    left_keys.sort_unstable();
+    assert!(
+        left_keys.is_empty(),
+        "漏删/复活 {} 行: {:?}…",
+        left_keys.len(),
+        &left_keys[..left_keys.len().min(10)]
+    );
+}
+
+/// SLT 复现终极形态：entity 含主键 pk（对齐 CREATE TABLE pk INTEGER PRIMARY KEY）、
+/// col3 范围过滤（对齐 DELETE WHERE col3<=78747）。5121 条逐条 JSON insert 后
+/// scan_filtered 必须返回全部 4052 条命中（期望按 col3%100000 计算）。
+#[test]
+fn backend_pk_table_5121_scan_filtered_no_loss() {
+    use crate::bitcask_backend::open::BitcaskBackend;
+    use pks_common::storage_backend::StorageBackend;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    let backend = Arc::new(BitcaskBackend::open_memory().expect("open"));
+    backend.create_table(&test_entity_def("tab0")).expect("create");
+    let n = 5121i64;
+    let mut expect_hit = 0i64;
+    for pk in 0..n {
+        let col3 = if pk == 5120 { 10748 } else { pk % 100000 };
+        if col3 <= 78747 {
+            expect_hit += 1;
+        }
+        let mut values = HashMap::new();
+        values.insert("pk".to_string(), serde_json::json!(pk));
+        values.insert("col3".to_string(), serde_json::json!(col3));
+        backend.insert("tab0", pk, values).expect("insert");
+    }
+    let mut filters = HashMap::new();
+    filters.insert("col3".to_string(), serde_json::json!({"$lte": 78747}));
+    let rows = backend.scan_filtered("tab0", &filters).expect("scan");
+    let got = rows.len() as i64;
+    assert_eq!(
+        got, expect_hit,
+        "scan_filtered 命中 {got}，期望 {expect_hit}（漏 {}）",
+        expect_hit - got
+    );
+}

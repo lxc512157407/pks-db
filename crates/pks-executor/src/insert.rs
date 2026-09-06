@@ -419,6 +419,16 @@ impl DsqpExecutor {
         if !entity_has_uid {
             return;
         }
+        // 诊断开关（非永久功能）：PKS_UID_BACKFILL=off 把回填串行化为同线程
+        // 执行，用于隔离异步回填竞态（SLT index/delete 漏删排查）。
+        if let Ok(v) = std::env::var("PKS_UID_BACKFILL")
+            && v.eq_ignore_ascii_case("off")
+        {
+            let keys: Vec<i64> = batch_refs.iter().map(|(k, _)| *k).collect();
+            let storage = std::sync::Arc::clone(&self.storage);
+            crate::executor::uid::backfill_uids(storage, req.table.clone(), keys);
+            return;
+        }
         let keys: Vec<i64> = batch_refs.iter().map(|(k, _)| *k).collect();
         let storage = std::sync::Arc::clone(&self.storage);
         let table = req.table.clone();

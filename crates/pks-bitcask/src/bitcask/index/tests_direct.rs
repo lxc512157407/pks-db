@@ -168,3 +168,16 @@ fn test_direct_index_many_keys() {
         assert_eq!(di.get(i as i64), None);
     }
 }
+
+/// SLT index/delete/10000 漏删复现（probe3）：无 WHERE 全表扫 5121 行只回 51 行。
+/// DirectIndex 单键 set 5121 次后 collect_offsets 必须收齐。
+#[test]
+fn test_direct_index_5121_keys_no_loss() {
+    let di = DirectIndex::with_capacity(64);
+    for pk in 0..5121i64 {
+        di.set(pk, pk as u64 + 1);
+    }
+    let offsets = di.collect_offsets();
+    assert_eq!(offsets.len(), 5121,
+        "5121 键 collect_offsets 实收 {}（漏 {}）", offsets.len(), 5121 - offsets.len());
+}

@@ -11,7 +11,7 @@ use super::slot::{STATE_EMPTY, STATE_OCCUPIED};
 fn test_basic_insert_get() {
     let index = Index::new();
     let key = b"test_key";
-    let h = hash_key(key);
+    let h = index.hash(key); // OrphanResurrection：Index 现用随机种子（防碰撞 DoS），须走 index.hash 而非裸 hash_key
     let shard_idx = (h as usize) & (NUM_SHARDS - 1);
     let shard = &index.shards[shard_idx];
     let inner = shard.inner.read();
@@ -233,4 +233,45 @@ fn test_index_key_shard_index_distribution() {
     for (i, &count) in counts.iter().enumerate() {
         assert!(count > 0, "shard {} got 0 keys, distribution is broken", i);
     }
+}
+
+/// SLT index/delete/10000 漏删实锤复现：5121 条连续 i64 key 写入后，
+/// collect_all_offsets 漏收部分条目（slt sweep：n=5121 时范围扫漏 58 行，
+/// 5120 行时不漏）。key 按引擎真实形态 = pk.to_le_bytes()。
+#[test]
+fn test_collect_all_offsets_5121_no_loss() {
+    let index = Index::new();
+    // key_verifier 返回 None（模拟偏移处无旧 key）——纯插入路径
+    for pk in 0..5121i64 {
+        let key = pk.to_le_bytes();
+        index.replace(&key, pk as u64 + 1, |_| None);
+    }
+    let offsets = index.collect_all_offsets();
+    assert_eq!(
+        offsets.len(),
+        5121,
+        "collect_all_offsets 应收齐 5121 条；实际 {} 条（漏 {}）",
+        offsets.len(),
+        5121 - offsets.len()
+    );
+}
+
+/// replace_batch 路径复现：SLT 单行 INSERT 也走 insert_many → replace_batch。
+/// 5121 条经 batch 路径写入后 collect_all_offsets 必须收齐。
+#[test]
+fn test_collect_all_offsets_5121_batch_no_loss() {
+    let index = Index::new();
+    for pk in 0..5121i64 {
+        let key = pk.to_le_bytes();
+        // batch 形态：单元素 slice（与 executor 单行 INSERT 一致）
+        index.replace_batch(&[(&key, pk as u64 + 1)], |_| None);
+    }
+    let offsets = index.collect_all_offsets();
+    assert_eq!(
+        offsets.len(),
+        5121,
+        "batch 路径 5121 条 collect_all_offsets 实收 {}（漏 {}）",
+        offsets.len(),
+        5121 - offsets.len()
+    );
 }

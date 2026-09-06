@@ -88,7 +88,7 @@ fn graph_register_entity_adds_edges() {
 
     // Assert
     let adj = graph.adjacency.read();
-    assert_eq!(adj.len(), 1, "应注册1个表");
+    assert_eq!(adj.len(), 2, "正向注册 + spec §3.3 反向边自动推断");
     assert!(adj.contains_key("users"), "应包含users表");
     let edges = adj.get("users").unwrap();
     assert_eq!(edges.len(), 1, "users应有1条出边");
@@ -110,7 +110,7 @@ fn graph_register_multiple_entities() {
 
     // Assert
     let adj = graph.adjacency.read();
-    assert_eq!(adj.len(), 2, "应注册2个表");
+    assert_eq!(adj.len(), 3, "2 表注册 + 反向边推断的目标表项（spec §3.3）");
     assert!(adj.contains_key("users"));
     assert!(adj.contains_key("orders"));
 }
@@ -124,9 +124,12 @@ fn graph_load_entity_same_as_register() {
     // Act
     graph.load_entity(&entity);
 
+    // OrphanResurrection 契约更新：DSQP spec §3.3 反向边自动推断
+    // （graph.rs:63）——声明 users→orders 关联时自动建 orders 邻接项
+    // （反向边，keys 互换），断链前只有单向。
     // Assert
     let adj = graph.adjacency.read();
-    assert_eq!(adj.len(), 1);
+    assert_eq!(adj.len(), 2, "正向 + 反向边自动推断");
     assert!(adj.contains_key("users"));
     let edges = adj.get("users").unwrap();
     assert_eq!(edges.len(), 1);
@@ -503,8 +506,18 @@ proptest! {
         }
 
         let adj = graph.adjacency.read();
-        // 不变量：注册的表数等于输入表数
-        assert_eq!(adj.len(), graph_data.tables.len());
+        // 不变量（spec §3.3 反向边推断后）：邻接项 = 注册表 + 关系引入的目标表
+        // 的并集 ≥ 输入表数。断链前"等于输入表数"是不含反向边的旧不变量。
+        let declared: std::collections::HashSet<&String> =
+            graph_data.tables.keys().collect();
+        let targets: std::collections::HashSet<&String> = graph_data
+            .tables
+            .values()
+            .flatten()
+            .map(|(t, _, _)| t)
+            .collect();
+        let expected: std::collections::HashSet<&String> = declared.union(&targets).copied().collect();
+        assert_eq!(adj.len(), expected.len());
 
         // 不变量：每个表的出边数等于其关系数
         // 注意：EntityDef.relations是HashMap，同一目标表只能有一个关系
@@ -518,7 +531,20 @@ proptest! {
                     // 有重复目标表，这是无效的测试数据，跳过检查
                     continue;
                 }
-                assert_eq!(edges.len(), relations.len(), "{}的出边数应匹配关系数", table);
+                // spec §3.3 反向边推断：该表若被其它表声明为目标，会额外获得
+                // 反向边（keys 互换）——出边数 = 正向关系数 + 反向边数。
+                let back_edges: usize = graph_data
+                    .tables
+                    .iter()
+                    .flat_map(|(src_t, rels)| rels.iter().map(move |r| (src_t, r)))
+                    .filter(|(_, (t, _, _))| t == table)
+                    .count();
+                assert_eq!(
+                    edges.len(),
+                    relations.len() + back_edges,
+                    "{}的出边数应=正向关系数+反向边数（spec §3.3）",
+                    table
+                );
             }
         }
     }

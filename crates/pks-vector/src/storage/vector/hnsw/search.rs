@@ -154,6 +154,12 @@ impl HnswIndex {
     {
         // 采样估算过滤选择率
         let sample_size = 100.min(self.nodes.len());
+        // CR-2026-09-06-OrphanResurrection：断链测试接回实验（hnsw_search_tests::
+        // search_filtered_empty_index）撞出空索引除零——sample_size=0 时
+        // live_count/sample_size 除零 panic。空索引无候选可搜，提前返回。
+        if self.nodes.is_empty() || sample_size == 0 {
+            return vec![];
+        }
         // BATCH16-🔴-1: 审计报告指出采样无跨步，偏向靠前节点。
         // 经源码核验：确实使用 .take(sample_size)，而 compute_ada_ef（同文件 L43-60）
         // 已使用 stride = live_count / sample_size 跨步采样。此处修复为一致。

@@ -4,6 +4,8 @@
 //! 子模块按功能分组：基础距离、HNSW 操作、基准测试、召回率、优势报告等。
 
 mod advantage_report;
+#[path = "../hnsw_search_tests.rs"]
+mod hnsw_search_tests;
 mod bench_hybrid;
 mod bench_scale;
 mod distance_basic;
@@ -13,6 +15,59 @@ mod sift1m_recall;
 mod tuner_integration;
 mod tuner_ivf2;
 mod v5_advantage_report;
+
+#[path = "../hnsw_diskann_boundary_tests.rs"]
+mod hnsw_diskann_boundary_tests;
+#[path = "../hnsw_insert_tests.rs"]
+mod hnsw_insert_tests;
+#[path = "../hnsw_merge_tests.rs"]
+mod hnsw_merge_tests;
+#[path = "../hnsw_persist_tests.rs"]
+mod hnsw_persist_tests;
+#[path = "../hnsw_types_shg_tests.rs"]
+mod hnsw_types_shg_tests;
+#[path = "../hnsw_types_tests.rs"]
+mod hnsw_types_tests;
+#[path = "../plan0_vector_diskann_tests.rs"]
+mod plan0_vector_diskann_tests;
+#[path = "../plan0_vector_equiv_tests.rs"]
+mod plan0_vector_equiv_tests;
+#[path = "../plan0_vector_ivf_store_router_tests.rs"]
+mod plan0_vector_ivf_store_router_tests;
+#[path = "../plan0_vector_ivfpq_tests.rs"]
+mod plan0_vector_ivfpq_tests;
+#[path = "../plan0_vector_persist_tests.rs"]
+mod plan0_vector_persist_tests;
+#[path = "../plan0_vector_router_litune_tests.rs"]
+mod plan0_vector_router_litune_tests;
+#[path = "../plan0_vector_router_tests.rs"]
+mod plan0_vector_router_tests;
+#[path = "../storage_vector_distance_neon_tests.rs"]
+mod storage_vector_distance_neon_tests;
+#[path = "../storage_vector_hnsw_merge_tests.rs"]
+mod storage_vector_hnsw_merge_tests;
+#[path = "../storage_vector_hnsw_search_adaptive_tests.rs"]
+mod storage_vector_hnsw_search_adaptive_tests;
+#[path = "../storage_vector_persist_tests.rs"]
+mod storage_vector_persist_tests;
+#[path = "../storage_vector_vector_stream_tests.rs"]
+mod storage_vector_vector_stream_tests;
+#[path = "../vector_differentiable_retriever_tests.rs"]
+mod vector_differentiable_retriever_tests;
+#[path = "../vector_distance_boundary_tests.rs"]
+mod vector_distance_boundary_tests;
+#[path = "../vector_ivf2_tests.rs"]
+mod vector_ivf2_tests;
+#[path = "../vector_meta_codec_boundary_tests.rs"]
+mod vector_meta_codec_boundary_tests;
+#[path = "../vector_rbac_tests.rs"]
+mod vector_rbac_tests;
+#[path = "../vector_store_search_tests.rs"]
+mod vector_store_search_tests;
+#[path = "../vector_stream_tests.rs"]
+mod vector_stream_tests;
+#[path = "../vector_tests.rs"]
+mod vector_tests;
 
 // ── 从父模块 re-export 类型（供子模块通过 super:: 使用）──
 pub(crate) use super::distance::{DistanceMetric, distance, normalize};

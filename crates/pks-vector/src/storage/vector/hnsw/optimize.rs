@@ -33,7 +33,14 @@ impl HnswIndex {
                 None => continue,
             };
             for (layer_idx, layer) in node.neighbors.iter().enumerate() {
-                if layer.len() <= m {
+                // CR-2026-09-06-OrphanResurrection 幂等修复：判定阈值与
+                // apply_neighbor_pruning 同口径——layer 0 用 m0.max(m)
+                // （apply 侧 L138），否则首调用"收集剪了但写回被拒"
+                // （layer.len() > m 但 ≤ m0），pruned_edges 虚增而邻居
+                // 列表不变 → 二次调用重记一遍（非幂等，litune_quake_tests
+                // ::hnsw_optimize_fasthnsw_idempotent 复现）。
+                let layer_m = if layer_idx == 0 { self.config.m0.max(m) } else { m };
+                if layer.len() <= layer_m {
                     continue;
                 }
                 let node_vec = &node.vector;

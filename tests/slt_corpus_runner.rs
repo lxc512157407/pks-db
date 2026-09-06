@@ -574,10 +574,20 @@ fn one_line(s: &str, max: usize) -> String {
     }
 }
 
-/// crate default_normalizer 同款：trim + 折叠空白（比对口径对齐）。
+/// crate default_normalizer 同款：trim + 折叠空白 + 整值浮点去 ".0" 尾。
+/// （与 with_normalizer 注入的数值归一同口径——台账侧比对若不做同款归一，
+/// 第一层 apply_record 通过的记录会被第二层 rows_match 误记 mismatch。）
 fn norm_line(s: &str) -> String {
     s.trim()
         .split_ascii_whitespace()
+        .map(|w| {
+            if let Some(stripped) = w.strip_suffix(".0") {
+                if stripped.parse::<i64>().is_ok() {
+                    return stripped.to_string();
+                }
+            }
+            w.to_string()
+        })
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -797,6 +807,25 @@ async fn run_file(path: &Path, rel: &str, ledger: &mut Ledger, caps: &FileCaps) 
     };
     let mut runner = sqllogictest::Runner::new(|| async {
         Ok::<_, SltError>(PksSltDb::new())
+    });
+    // 数值形态归一化：整值浮点渲染去 ".0" 尾（"35.0"→"35"，"10.5" 不动）。
+    // 语料 pinned 期望由 SQLite 生成，int 列算术经 CAST REAL 提升后 SQLite
+    // 仍按 int 形态落 pinned；我们浮点列如实渲染 ".0" → 字符串比对误报。
+    // normalizer 输入可能是整行（expected，多值空白分隔）也可能是单单元格
+    // （actual），故对空白折叠出的每个词做归一，再 join。
+    runner.with_normalizer(|s: &String| {
+        s.trim()
+            .split_ascii_whitespace()
+            .map(|w| {
+                if let Some(stripped) = w.strip_suffix(".0") {
+                    if stripped.parse::<i64>().is_ok() {
+                        return stripped.to_string();
+                    }
+                }
+                w.to_string()
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
     });
     let mut poisoned: Option<u32> = None;
     let mut entries_this_file = 0usize;
@@ -1098,7 +1127,7 @@ fn collect_tests(dir: &Path, out: &mut Vec<PathBuf>) {
         let p = e.path();
         if p.is_dir() {
             collect_tests(&p, out);
-        } else if p.extension().is_some_and(|ext| ext == "test") {
+        } else if p.extension().is_some_and(|ext| ext == "test" || ext == "slt") {
             out.push(p);
         }
     }

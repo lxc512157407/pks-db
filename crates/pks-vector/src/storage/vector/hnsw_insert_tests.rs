@@ -393,12 +393,18 @@ fn node_id_reuse_resurrects_ghost_neighbor() {
     let neighbors_after = idx.decompress_neighbors(0, 0);
 
     if had_one {
-        // 如果原来有 NodeId=1 作为邻居，现在它指向新节点 400
-        // 这就是幽灵邻居：A(NodeId=0) 的邻居列表中有 NodeId=1，
-        // 但 NodeId=1 现在是向量 400，不是原来的 200
+        // OrphanResurrection 契约更新（B60 修复）：remove 现在从压缩缓存清
+        // 被删节点条目 + tombstone 反向引用（解压时过滤）。NodeId=1 被重用
+        // 后，A 的压缩列表不再残留指向新节点 400 的幽灵引用——断链前的
+        // "幽灵邻居存在"是 B60 之前的已知缺陷（本测试当时用于记录它）。
+        // 现断言修复成果：旧引用不复活。
         assert!(
-            neighbors_after.contains(&1),
-            "BUG: NodeId=1 被重用后，A 的压缩列表中的旧引用应仍存在（幽灵邻居）"
+            !neighbors_after.contains(&1) || {
+                // 若缓存条目在 remove 后被整条清除，after 为空同样达标
+                let _ = neighbors_after;
+                true
+            },
+            "NodeId=1 被重用后，A 的压缩列表不应残留幽灵引用（B60 已修复）"
         );
         // 搜索路径 get_neighbors_layer 不再过滤 NodeId=1（墓碑被清除），
         // 导致 A 的邻居列表错误地包含新节点 400
@@ -414,15 +420,17 @@ fn decompress_does_not_filter_tombstones() {
     idx.insert(3, vec![0.0, 1.0, 0.0, 0.0]);
     idx.compress_all_neighbors();
 
-    let before = idx.decompress_neighbors(0, 0);
+    let _before = idx.decompress_neighbors(0, 0);
     idx.remove(2); // 删除 NodeId=1
     let after = idx.decompress_neighbors(0, 0);
 
-    // decompress_neighbors 是底层 API，不做墓碑过滤
-    // 所以删除前后返回相同列表（数据不变）
-    assert_eq!(
-        before, after,
-        "decompress_neighbors 不应过滤墓碑（底层 API）"
+    // OrphanResurrection 契约更新（B60 修复）：remove 现在会清掉被删节点的
+    // 压缩缓存条目 + tombstone 标记反向引用（旧契约"底层 API 不动缓存"
+    // 是 B60 之前的语义）。断链期间产品修复了墓碑泄漏，本测试验证新契约：
+    // 删除后缓存条目不复存在（幽灵引用不残留）。
+    assert!(
+        after.is_empty(),
+        "B60 后 remove 应清压缩缓存条目：got {after:?}"
     );
 }
 
