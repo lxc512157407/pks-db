@@ -12,6 +12,13 @@
 //!                        （loom 枚举抓 bug 的最小验证面，差距 7 的验证模式）
 //! 2. `wal_group_commit`  WAL GroupCommit：并发 LSN 分配不重不漏 + fsync 栅栏
 //! 3. `occ_txn_journal`   OCC 撤销日志状态机：终态移除对后续读者立即可见
+//! 4. `batch_window`      攒批窗口（group_commit_loop）：send/collect/flush/
+//!                        shutdown-drain 竞态——I1 无丢失 ack + I2 drain 兜底 +
+//!                        I3 批上界（两阶段建模：Condvar 阻塞等待在 loom 下
+//!                        状态爆炸实测栈溢出，等待语义非被测不变量）
+//! 5. `txn_journal_full`  bitcask txn_journal 完整状态机 I1-I4：并发 begin 收敛/
+//!                        undo-before-begin no-op/pending_undo 原子/commit 移除
+//!                        （rollback phantom 的 journal 侧锚）
 //!
 //! 跑法：
 //! - 枚举模式（穷举全交错）：`RUSTFLAGS="--cfg loom" cargo test -p pks-loom-models`
@@ -22,6 +29,8 @@
 #[cfg(test)]
 mod broken_vs_cas;
 #[cfg(test)]
+mod batch_window;
 mod occ_txn_journal;
 #[cfg(test)]
+mod txn_journal_full;
 mod wal_group_commit;
