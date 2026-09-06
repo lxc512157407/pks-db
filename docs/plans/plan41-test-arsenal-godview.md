@@ -204,7 +204,7 @@
 | 10 | **TiDB test 语料** | github.com/pingcap/tidb（Apache 2.0） | 258 个 .test + .result 对 | 🟡 中：自定义格式需转换器 | MySQL 兼容面断言（国内开源第一梯队） | B 级 |
 | 11 | **CockroachDB logic tests** | github.com/cockroachdb/cockroach | 610 个 logic test | 🟡 中：自定义格式需适配 | 分布式语义断言（我们用得上的是单机 SQL 子集） | B 级 |
 | 12 | **ClickHouse functional tests** | github.com/ClickHouse/ClickHouse（Apache 2.0） | 3845+ SQL + 配对 .reference | 🟡 中：格式转换（.sql+.reference→SLT） | 分析型查询语义（聚合/数组/嵌套类型强区） | B 级 |
-| 13 | ~~MySQL MTR / MariaDB test~~ | 官方套件 | 量级最大 | 🔴 合规风险：MySQL 专有许可 / MariaDB GPLv2 | 不搬（许可风险） | ❌ 排除 |
+| 13 | **MySQL MTR / MariaDB mysql-test** | github.com/mysql/mysql-server `mysql-test/`（**GPLv2**——2026-09-06 纠偏：社区版套件随服务器 GPL 分发，原表"专有许可"系误写）+ github.com/MariaDB/server（GPLv2） | **全球量级最大**：main/rpl/innodb 等数千套 .test+.result（实测数以 sparse checkout 清点为准） | 🟡 中：MTR 自有指令集（connect/error ER_xxx/enable_query_log）+ MySQL 方言（backtick/LIMIT x,y/隐式转换断言）需转换器 + skip 台账（MySQL 特有行为的"失败"≠bug，甄别成本同 SLT 先例） | **许可再定性（2026-09-06 用户拍板，原"❌排除"撤回）**：GPLv2 第 0 条明文"运行不在许可范围"，义务仅以**分发**为触发——内部下载跑测试=内部复制+运行，不触发任何义务；测试文件是引擎的输入数据、非代码链接，不构成衍生作品（白嫖 oracle 不污染引擎本体）。**唯一红线：GPL 文件不入库**——`corpus/` 已整体 gitignore（.gitignore:188），语料放 `corpus/mysql-test/` 天然不跟踪，连"将来删"都不需要（比"开源前清理 git 历史"更稳）。量级与覆盖面全球最大，值得为转换器付成本 | **A 级：可拿，真实门槛在方言转换不在许可** |
 | 14 | ~~sqllogictest-rs test_files~~ | 扫描结论：**无聚合语料**（仅是运行引擎） | — | — | 不存在白嫖项 | ❌ 不存在 |
 
 #### B. 向量检索语料（原表 24 项全空白——本仓 recall 基建已就位，缺的只是喂数据）
