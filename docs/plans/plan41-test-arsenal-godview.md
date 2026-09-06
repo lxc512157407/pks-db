@@ -40,6 +40,7 @@
 | 22 | **生态兼容/驱动矩阵** | 🟡 40%（`66df92d3`/`04daaf1f`） | **50%** | 渐进（§11 差距4） | ✅ **双官方驱动 E2E（2026-09-06）**：①psycopg3 六面（`66df92d3`）——连接/认证/类型往返/参数化/prepared/错误恢复/聚合全绿，**顺带修复真兼容 bug**（do_query 丢弃 Bind 参数 + 二进制解码）；②pgjdbc 42.7.4 五面（`04daaf1f`）——Java 生态（Hibernate/JPA 底层），宿主便携 JDK17（WSL→宿主被防火墙拦的绕行），jar 随仓库入库。⚠️ pgwire_matrix_tests 8/8 FAIL 为 pre-existing（CREATE 被 v1 只读门拦，待 v2 写面）。剩余：Go（无工具链，环境待备）/ODBC、Python SDK 扩展 |
 | 23 | **OLTP 负载基准（TPC-C/YCSB 类）** | 🟢 45%（`6943deb3`/`3b45f28d`/ycsb） | **40% 达标** | 可冲刺（§11 差距6） | ✅ **双形态落地（2026-09-05~06）**：①`tpcc_lite_bench`——TPC-C 标准 5 事务混比（45/43/4/4/4）+ 双守恒律（金额转移+库存扣减），曾挖出并发丢失更新引擎 bug 三连修（`3b45f28d`），修复后 4 线程三轮全 PASS（≈3万tps）；②`ycsb_lite_bench`（`66df92d3` 后续）——YCSB-core A/B/C/F 四 workload，F=事务 RMW 守恒律探针（4 线程 3000 RMW final=expected 精确对账 PASS），A 3.6万/B 18万/C 27万 ops/s。两者均挂夜巡 heavy_benches 组（守恒律违例=非零退出）。剩余：长稳 soak（plan45 联动）与 YCSB D/E（扫描形态）按需补 |
 | 24 | **多机分布式测试** | 🟢 50%（`5b0dc279`/`1a35ca64`/`9d0aba9f`） | **40% 超额** | 渐进（§11 差距2） | ✅ **三台阶交付（2026-09-06）**：①`two_node_network_tests`（`5b0dc279`）——双节点真网络链路三场景（选举/复制/majority 检测）；②`partition_injection_tests`（`1a35ca64`）——FaultyTransport 定向分区三场景（分区拒写/愈合恢复/单侧安全）；③`wal_divergence_tests`（`9d0aba9f`）——WAL 日志分叉三场景（prevLogTerm 冲突拒绝/过时 Leader 拒绝/更高 term 退位），**挖出并入档已知边界**：纯内存模式无 term 历史，Log Matching Property 只有保守保证（生产必须 with_persistence）。⚠️ 引擎缺口在档：Follower 落后补发不存在——多机交付前必修。剩余：WSL2 双进程隔离；Jepsen 按需，分布式形态对外交付时升准入门槛 |
+| 25 | **向量检索正确性（recall/数值）** | 🔴 0%（原表 24 项全遗漏——2026-09-06 用户点名补列） | **40%** | 可冲刺 | 现状=引擎丰富（HNSW/DiskANN/IVF-PQ/SQ/crack-IVF）+ recall 闭环已建（`pks-vector` tests/recall_eval.rs brute_force+compute_recall）但**全喂随机向量，零外部语料、零已知答案断言**；第一刀=§5.5b #15 ann-benchmarks SIFT1M HDF5（自带 gt）+ #16 pgvector 数值断言集，~1 人日填真空；国内 Zilliz VectorDBBench(#17) 独苗在册 |
 
 **目标口径说明**（2026-09-01 增列）：
 - **可冲刺**（#4/9/10/11，2026-09-06 增 #18）：真空白、投入即产出，是"下一步做什么"的优先序——**首推 #11（SQLancer 对打，环境全备只差 pgwire DML）与 #10 接 P6**；#18 新入列：SLT 黄金语料搬运=白得百万级 oracle（§5.5，全表 ROI 最高的一刀）；
@@ -186,6 +187,51 @@
 - #3 复用同一 harness，几乎零边际成本；
 - #4 sqlsmith 挂 WSL 与 SQLancer 并列跑（生成空间互补：SQLancer 偏 oracle 驱动、sqlsmith 偏深度随机）；
 - #6 等网络窗口解除 DuckDB feature 挂起后再议。
+
+### 5.5b 语料扩面全景（2026-09-06 第二轮扫描：SQL 系 + 向量系 + 国内生态）
+
+> 触发：用户挑战"别人 700 万我们只拿 161 万剩下的不重要？白得的还要丢？包括国内的"。
+> 先纠正一关键事实：**SQLite SLT 1.1GB 全量（622 文件）早已落盘 `corpus/sqllogictest-src/test/`**——
+> "700 万 vs 161 万"的差距不是没下载，是 harness 只重放了 7 个冒烟文件集（161 万条），剩余 ~540 万条是**已落盘未重放的零成本存量**（#7）。
+
+#### A. SQL 系黄金语料（接 #2/#3 同一 SLT harness）
+
+| # | 资产 | 来源/许可 | 体量 | 对接难度 | 能拿到什么 | 优先级 |
+|---|------|-----------|------|----------|-----------|--------|
+| 7 | **SQLite SLT 剩余 ~540 万条** | 已落盘 `corpus/sqllogictest-src/test/`（Apache 2.0） | select1~5/index/evidence/random 全集 622 文件，1.1GB | 🟢 **零成本**——存量没跑而已 | 白得增量；select1 现水位 66% 说明 exec_err 修复后还有大片空间 | **S 级：先补跑全量，边际成本≈0** |
+| 8 | **DuckDB SLT 全集** | github.com/duckdb/duckdb `test/sql`（MIT） | ~4000 个 SLT 文件，60+ 类目（select/aggregate/join/window/json/types/storage……） | 🟢 低：标准 SLT 格式，`SLT_CORPUS_DIR` 指过去即跑 | 现代兼容性语义（比 SQLite 原版更贴 DataFusion 能力面），类型/JSON/window 全覆盖 | **S 级：与我们 DataFusion 能力面最对口** |
+| 9 | **RisingWave SLT** | github.com/risingwavelabs/risingwave（Apache 2.0） | ~640 个 SLT 文件 | 🟢 低：标准 SLT | 流批一体视角 SQL 断言（窗口函数/物化视图语义） | A 级 |
+| 10 | **TiDB test 语料** | github.com/pingcap/tidb（Apache 2.0） | 258 个 .test + .result 对 | 🟡 中：自定义格式需转换器 | MySQL 兼容面断言（国内开源第一梯队） | B 级 |
+| 11 | **CockroachDB logic tests** | github.com/cockroachdb/cockroach | 610 个 logic test | 🟡 中：自定义格式需适配 | 分布式语义断言（我们用得上的是单机 SQL 子集） | B 级 |
+| 12 | **ClickHouse functional tests** | github.com/ClickHouse/ClickHouse（Apache 2.0） | 3845+ SQL + 配对 .reference | 🟡 中：格式转换（.sql+.reference→SLT） | 分析型查询语义（聚合/数组/嵌套类型强区） | B 级 |
+| 13 | ~~MySQL MTR / MariaDB test~~ | 官方套件 | 量级最大 | 🔴 合规风险：MySQL 专有许可 / MariaDB GPLv2 | 不搬（许可风险） | ❌ 排除 |
+| 14 | ~~sqllogictest-rs test_files~~ | 扫描结论：**无聚合语料**（仅是运行引擎） | — | — | 不存在白嫖项 | ❌ 不存在 |
+
+#### B. 向量检索语料（原表 24 项全空白——本仓 recall 基建已就位，缺的只是喂数据）
+
+> 本仓现状：`pks-vector` 已实现 HNSW/DiskANN(Vamana)/IVF-PQ/SQ/crack-IVF/engine_router，
+> recall 对拍闭环已在 `crates/pks-vector/src/storage/vector/tests/recall_eval.rs`（`brute_force_top_k` + `compute_recall`），
+> 但全部喂均匀随机向量——**外部语料只需一个文件 loader 即接入，harness 零改动**。
+
+| # | 资产 | 来源/许可 | 体量 | 对接难度 | 能拿到什么 | 优先级 |
+|---|------|-----------|------|----------|-----------|--------|
+| 15 | **ann-benchmarks HDF5 全家** | ann-benchmarks.com（仓库 MIT，数据随上游） | 15+ 数据集：SIFT-128(501MB)/GIST-960(3.6GB)/DEEP-96/GloVe-25~200/Fashion-MNIST/NYTimes/Last.fm；**全部自带 train/test/top-100 ground truth** | 🟢 极低：`hdf5` crate 读 train/test/neighbors 三 dataset → 直接喂现成 compute_recall | **召回率黄金 oracle**——免自建 brute-force 成本，全引擎（HNSW/IVF/DiskANN/PQ）共用 | **S 级：一个下午落地，填掉"零外部向量语料"真空** |
+| 16 | **pgvector test/sql 断言集** | github.com/pgvector/pgvector（Apache 2.0） | 15 个回归文件 + expected（vector_type/halfvec/sparsevec/bit/hnsw_*/ivfflat_*） | 🟢 极低：SQL 字面量断言 1:1 翻 Rust 单测 | **数值正确性已知答案 oracle**（L2/IP/cosine 已知答案断言）——补"现只有随机向量 recall 阈值"的缺口 | **S 级：与 #15 并列第一刀** |
+| 17 | **VectorDBBench Parquet 语料**（Zilliz） | github.com/zilliztech/VectorDBBench（MIT） | SIFT-500K/GIST-100K/Cohere/OpenAI/**LAION-100M(768d)**；parquet 约定 train/test/neighbors.parquet（预生成 gt） | 🟢 低：`arrow-rs` parquet 读取成熟 | **国内唯一实质可搬向量资产**；LAION-100M 真实 embedding 带 gt 别处拿不到；BM25+向量混合用例与本仓 `pks-vector` bm25/hybrid 直接对口 | **A 级：国内资产独苗** |
+| 18 | **VIBE 数据集** | github.com/vector-index-bench/vibe（MIT，ann-benchmarks 官方后继） | 19 个现代 embedding 集（200–2048 维，最大 21M 向量），HuggingFace HDF5 | 🟢 低：同为 HDF5，与 #15 共用 loader | 真实 RAG 负载（AG News/arXiv/MSMARCO/CLIP） | A 级 |
+| 19 | **NeurIPS big-ann-benchmarks 四赛道** | github.com/harsha-simhadri/big-ann-benchmarks（MIT） | YFCC-10M(带属性过滤)/text2image-10M/MSMARCO 稀疏/MS Turing-30M 流式 | 🟡 中：需跑 create_dataset.py | **filtered-ANN 唯一公开语料**——与本仓 quotient_filter/ensemble_bloom 直接对口 | A 级（做 filter+HNSW 时必拿） |
+| 20 | SIFT1B/Deep1B 全量 | IRISA/Yandex（fvecs/bvecs） | 1B 级（128–384GB） | 🔴 高：存储+自建 gt | 本地 bigbench 手动跑 | C 级：不进 CI |
+| 21 | Milvus/Qdrant/Weaviate/Chroma/LanceDB 测试 | 各仓 | 语料全是程序化生成 | — | 无文件可搬，只抄用例设计（Milvus test_large_topk 并发/稳定性场景值得抄） | 方法论参考 |
+| 22 | ~~腾讯云 VectorDB / 华为 GaussDB 向量~~ | 扫描结论：**均无开源语料资产** | — | — | 不存在白嫖项 | ❌ 不存在 |
+
+**向量系第一刀建议**：#15（SIFT1M HDF5 loader + HNSW/IVF/DiskANN recall@10 硬断言）+ #16（pgvector 数值断言翻译），合计 ~1 人日，直接填掉总览表 24 项之外被遗漏的**第 25 项——向量检索正确性**（0%→试点）。
+
+#### C. 结论修正（2026-09-06）
+
+- **"700 万只拿 161 万"的真相**：不是下载缺口是重放缺口——补跑剩余 ~540 万条（#7）零成本，排在所有新搬运之前；
+- **SQL 系新搬运第一刀**：#8 DuckDB SLT（标准格式即插即跑，与 DataFusion 能力面最对口）；
+- **向量系**：原表全空白，#15/#16/#17 三刀覆盖"召回率 + 数值正确性 + 真实 embedding"三面；
+- **国内生态实质**：SQL 系 TiDB(#10) 可拿；向量系只有 Zilliz VectorDBBench(#17) 独苗；腾讯云/华为无开源资产。
 
 ---
 
