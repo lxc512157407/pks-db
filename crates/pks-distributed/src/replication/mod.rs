@@ -67,6 +67,23 @@ pub struct ReplicationCoordinator {
 
     // ─── Raft 状态（受 lock 保护）───
     inner: Mutex<RaftInner>,
+
+    /// CR-2026-09-06-E1/E2：Leader 身份变化回调（选举计时器重置 + Leader 路由同步）。
+    ///
+    /// 背景（上线前 code review 🔴-1/🔴-2）：`ElectionManager::handle_leader_message`
+    /// 与 `RemoteShardBackend::update_known_leader` 此前全仓零生产调用——gRPC 入站
+    /// 直连 coordinator 绕过 ElectionManager，导致 Follower 选举计时器永不因心跳
+    /// 重置（周期性选举颠簸）+ Leader 路由表永不更新（Follower 读写本地执行）。
+    ///
+    /// 接线方案：coordinator 在"接受合法 Leader 消息"（Follower 侧 handle_append_entries
+    /// 的 term>=current 分支）与"角色切换"（become_leader/step_down）时触发本回调组。
+    /// 用回调槽而非 Arc<ElectionManager> 反向引用，避免
+    /// ElectionManager(强持有 coordinator) ↔ coordinator(强持有 ElectionManager)
+    /// 的 Arc 循环——注册方持 Weak 或克隆所需状态。
+    /// Vec 支持多订阅（选举层 + 路由层各注册一个）；空 = 未注册（测试/embedded 单机），
+    /// 行为与修复前一致。
+    #[allow(clippy::type_complexity)]
+    leader_change_hooks: parking_lot::RwLock<Vec<Arc<dyn Fn(Option<NodeId>, u64) + Send + Sync>>>,
 }
 
 struct RaftInner {
@@ -186,6 +203,36 @@ impl ReplicationCoordinator {
                 match_index,
                 next_index,
             }),
+            leader_change_hooks: parking_lot::RwLock::new(Vec::new()),
+        }
+    }
+
+    /// CR-2026-09-06-E1/E2：注册 Leader 身份变化回调（可多订阅：选举层 + 路由层）。
+    ///
+    /// `(Some(leader_id), term)` = 确认了某 Leader（收到合法 AppendEntries 或
+    /// 本节点当选）；`(None, term)` = 本节点 step down（退回 Follower、当前
+    /// Leader 未知）。回调方应幂等（重复通知同值无副作用）。
+    pub fn add_leader_change_hook(
+        &self,
+        hook: Arc<dyn Fn(Option<NodeId>, u64) + Send + Sync>,
+    ) {
+        self.leader_change_hooks.write().push(hook);
+    }
+
+    /// CR-2026-09-06-E1/E2：触发 Leader 变化回调组（内部）。
+    ///
+    /// 性能：心跳路径（每 ~100ms 每条）会走这里。优化——空 Vec 快路径，
+    /// 不 clone 不分配；非空时单条 Arc clone（1-2 个订阅）成本 ~百 ns，
+    /// 相对心跳间隔可忽略。
+    fn notify_leader_change(&self, leader: Option<NodeId>, term: u64) {
+        let guard = self.leader_change_hooks.read();
+        if guard.is_empty() {
+            return;
+        }
+        let hooks = guard.clone();
+        drop(guard); // 回调内可能锁 ElectionManager 状态，不在读锁内执行（防死锁）
+        for hook in hooks {
+            hook(leader, term);
         }
     }
 
@@ -274,6 +321,26 @@ impl ReplicationCoordinator {
         {
             let config = self.config.read();
             if let Err(reason) = config.validate_membership_change(&change) {
+                // CR-2026-09-06-E5b：区分"已收敛"与"真冲突"。
+                // propose 失败重试场景（条目已持久化、复制超时返回 Err，但本地/部分
+                // Follower 已 apply_membership_change）：再次 propose 同一 AddNode 会被
+                // "node already exists"拒绝 → 变更永久卡死。幂等重入判定：
+                // 同 id 且同地址的 Add = 已收敛，直接返回 Ok（无新日志需要提交）；
+                // 其余拒绝语义不变。Remove 不需要此处理（config 已无该节点时
+                // remove_node_by_id 在上游就返回 None/Err，到不了这里）。
+                let already_converged = change.is_add()
+                    && config
+                        .nodes
+                        .iter()
+                        .any(|n| n.id == change.node.id && n.rpc_addr == change.node.rpc_addr)
+                    && reason.contains("already exists");
+                if already_converged {
+                    tracing::info!(
+                        node = %change.target_id(),
+                        "成员变更幂等重入：节点已在集群配置中（此前 propose 已生效），跳过"
+                    );
+                    return Ok(());
+                }
                 return Err(PksError::Internal(format!(
                     "membership change validation failed: {}",
                     reason
@@ -389,6 +456,15 @@ impl ReplicationCoordinator {
     /// 是否为单节点模式
     pub fn is_single_node(&self) -> bool {
         self.config.read().replication.is_single_node()
+    }
+
+    /// 当前集群拓扑快照（成员变更后的认知观测面）。
+    ///
+    /// E5 配套：三节点集群 E2E 需要断言"各节点对成员列表的认知一致"
+    /// （防 majority 认知分裂），此前 config 字段无私有性必要的对外只读访问，
+    /// 集成测试只能黑盒。返回克隆快照，不暴露锁。
+    pub fn cluster_config(&self) -> ClusterConfig {
+        self.config.read().clone()
     }
 
     /// HLC 时钟引用（供 runtime 做 peer 时钟对齐 / split 重建 coordinator）

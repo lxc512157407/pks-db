@@ -58,6 +58,17 @@ impl SnapshotManager {
         log_len >= self.compaction_threshold
     }
 
+    /// CR-2026-09-06-#3：暴露阈值与 Leader 判定，供 runtime 层为多 shard
+    /// 构建独立 SnapshotManager（与 builder 同一配置来源）并做 per-shard
+    /// Leader 检查（原循环直接用外部 coordinator.is_leader()）。
+    pub fn compaction_threshold(&self) -> u64 {
+        self.compaction_threshold
+    }
+
+    pub fn is_leader(&self) -> bool {
+        self.coordinator.is_leader()
+    }
+
     /// Leader 创建快照并推送到所有 Follower
     ///
     /// 返回成功推送的 Follower 数量。
@@ -89,12 +100,21 @@ impl SnapshotManager {
                 };
 
                 match self.coordinator.install_snapshot_to_peer(*peer_id, request) {
-                    Ok(_) => {
+                    Ok(resp) if resp.install_ok => {
                         pushed += 1;
                         tracing::info!(
                             peer = %peer_id,
                             index = snapshot.last_included_index,
                             "快照推送到 Follower 完成"
+                        );
+                    }
+                    // CR-2026-09-06-#4：Follower 收到快照但恢复失败——不计入成功，
+                    // 由下轮 compaction 检查重推（match_index 未推进会持续触发）。
+                    Ok(_) => {
+                        tracing::warn!(
+                            peer = %peer_id,
+                            index = snapshot.last_included_index,
+                            "快照推送到 Follower 后恢复失败（install_ok=false），下轮重推"
                         );
                     }
                     Err(e) => {

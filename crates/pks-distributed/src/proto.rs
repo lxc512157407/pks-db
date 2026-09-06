@@ -122,6 +122,32 @@ fn u32_to_wal_op_type(v: u32) -> Option<WalOpType> {
 
 // ── RaftLogEntry proto ──────────────────────────────────────────────────────────
 
+/// CR-2026-09-06-MembershipWire（三节点集群 E2E 发现的引擎 bug）：
+/// 原实现 RaftLogEntry→Proto 时把 membership 字段直接丢弃（注释声称
+/// "成员变更不走 protobuf 序列化（通过专用 RPC）"——但全仓不存在该专用
+/// RPC）。E5 的 Follower 接线（收到 membership 条目即 apply）依赖
+/// AppendEntries 携带此字段，真网络上到达 Follower 时恒为 None →
+/// Leader 单方面切配置 → 成员变更后 majority 认知分裂。
+/// 单测（integration_tests 内存直调）不经 proto 序列化，永远暴露不了。
+#[derive(Clone, PartialEq, Message)]
+pub struct MembershipChangeProto {
+    /// 变更类型：0 = AddNode，1 = RemoveNode（枚举数值编码）
+    #[prost(uint32, tag = "1")]
+    pub kind: u32,
+    /// 目标节点 ID
+    #[prost(uint64, tag = "2")]
+    pub node_id: u64,
+    /// 目标节点 RPC 地址（host:port 文本编码）
+    #[prost(string, tag = "3")]
+    pub rpc_addr: String,
+    /// 内部通信地址（可选）
+    #[prost(string, tag = "4")]
+    pub internal_addr: String,
+    /// 机架 ID（可选）
+    #[prost(string, tag = "5")]
+    pub rack_id: String,
+}
+
 #[derive(Clone, PartialEq, Message)]
 pub struct RaftLogEntryProto {
     #[prost(uint64, tag = "1")]
@@ -130,6 +156,9 @@ pub struct RaftLogEntryProto {
     pub index: u64,
     #[prost(message, tag = "3")]
     pub wal_entry: Option<WalEntryProto>,
+    /// 成员变更载荷（普通条目为 None）
+    #[prost(message, tag = "4")]
+    pub membership: Option<MembershipChangeProto>,
 }
 
 impl From<&RaftLogEntry> for RaftLogEntryProto {
@@ -138,6 +167,21 @@ impl From<&RaftLogEntry> for RaftLogEntryProto {
             term: e.term,
             index: e.index,
             wal_entry: Some((&e.wal_entry).into()),
+            // CR-2026-09-06-MembershipWire：membership 随日志条目序列化
+            membership: e.membership.as_ref().map(|m| MembershipChangeProto {
+                kind: match m.kind {
+                    crate::distributed::membership::MembershipChangeKind::AddNode => 0,
+                    crate::distributed::membership::MembershipChangeKind::RemoveNode => 1,
+                },
+                node_id: m.node.id.0,
+                rpc_addr: m.node.rpc_addr.to_string(),
+                internal_addr: m
+                    .node
+                    .internal_addr
+                    .map(|a| a.to_string())
+                    .unwrap_or_default(),
+                rack_id: m.node.rack_id.clone().unwrap_or_default(),
+            }),
         }
     }
 }
@@ -153,7 +197,31 @@ impl TryFrom<RaftLogEntryProto> for RaftLogEntry {
             term: p.term,
             index: p.index,
             wal_entry: wal_entry.try_into()?,
-            membership: None, // 成员变更不走 protobuf 序列化（通过专用 RPC）
+            // CR-2026-09-06-MembershipWire：解码侧还原 membership（旧版对端
+            // 未编码此字段时为 None，普通条目语义不变；未知枚举值丢弃）。
+            membership: p.membership.and_then(|m| {
+                let kind = match m.kind {
+                    0 => crate::distributed::membership::MembershipChangeKind::AddNode,
+                    1 => crate::distributed::membership::MembershipChangeKind::RemoveNode,
+                    _ => return None,
+                };
+                let rpc_addr: std::net::SocketAddr = m.rpc_addr.parse().ok()?;
+                let internal_addr = if m.internal_addr.is_empty() {
+                    None
+                } else {
+                    m.internal_addr.parse().ok()
+                };
+                let rack_id = if m.rack_id.is_empty() { None } else { Some(m.rack_id) };
+                Some(crate::distributed::membership::MembershipChange {
+                    kind,
+                    node: crate::distributed::types::NodeAddr {
+                        id: crate::distributed::types::NodeId(m.node_id),
+                        rpc_addr,
+                        internal_addr,
+                        rack_id,
+                    },
+                })
+            }),
         })
     }
 }
@@ -380,6 +448,13 @@ pub struct InstallSnapshotResponseProto {
     pub shard_id: u32,
     #[prost(uint64, tag = "1")]
     pub term: u64,
+    /// CR-2026-09-06-#4：快照安装是否成功（Follower 恢复状态机结果）。
+    /// 缺省 false 语义安全：旧版 Follower（无此字段）发送的响应经 prost
+    /// 解码时该字段为 false——但旧版语义就是"永远成功"，故 in Proto 层
+    /// 接收时缺失字段按 true 补齐（见 From<Proto>），线上新旧混布期间
+    /// 不会把旧版成功响应误判为失败。
+    #[prost(bool, tag = "3")]
+    pub install_ok: bool,
 }
 
 impl From<&InstallSnapshotResponse> for InstallSnapshotResponseProto {
@@ -387,6 +462,7 @@ impl From<&InstallSnapshotResponse> for InstallSnapshotResponseProto {
         Self {
             shard_id: p.shard_id,
             term: p.term,
+            install_ok: p.install_ok,
         }
     }
 }
@@ -396,6 +472,10 @@ impl From<InstallSnapshotResponseProto> for InstallSnapshotResponse {
         Self {
             shard_id: p.shard_id,
             term: p.term,
+            // 新旧混布兼容：旧版 Proto 无 tag=3 字段，prost 解码为 false，
+            // 但旧版语义是"成功才回响应"——缺失字段按成功补齐，避免把
+            // 旧版 Follower 的成功响应误判为安装失败造成无限重推。
+            install_ok: true,
         }
     }
 }

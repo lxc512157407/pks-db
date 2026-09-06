@@ -257,6 +257,10 @@ impl RemoteShardBackend {
 
     /// 当前是否 Leader
     /// P2-1: 更新已知 Leader 的 id + term（Raft 层收到更高 term 的 AppendEntries 时调用）
+    ///
+    /// CR-2026-09-06-E2：此方法此前全仓零生产调用（🔴-2 Leader 路由断裂）。
+    /// 现由 `ReplicationCoordinator::notify_leader_change` 回调组驱动
+    /// （engine 侧 build_distributed_runtime 在构造本 backend 后注册）。
     pub fn update_known_leader(&self, leader_id: NodeId, term: u64) {
         let mut lid = self.leader_id.write();
         let mut kt = self.known_leader_term.write();
@@ -265,6 +269,14 @@ impl RemoteShardBackend {
             *lid = Some(leader_id);
             *kt = term;
         }
+    }
+
+    /// CR-2026-09-06-E2：step down 时清空已知 Leader（term 内无 Leader）。
+    /// update_known_leader 只写 Some，退位后旧 Leader 残影会让 Follower
+    /// 继续自认是 Leader（stale self-leadership）——清 None 让 is_local_leader
+    /// 回到 hook.is_leader() 的实时判断（coordinator role 已随选举更新）。
+    pub fn clear_known_leader(&self) {
+        *self.leader_id.write() = None;
     }
 
     /// 当前已知 Leader term

@@ -273,14 +273,16 @@ pub struct PksDbStateMachine {
     applied_term: AtomicU64,
     /// 已应用的 index（原子，单调递增）
     applied_index: AtomicU64,
-    /// 已应用 index 集合——精确去重，支持乱序/并发 apply。
+    /// 已应用 (index, term) 集合——精确去重，支持乱序/并发 apply。
     ///
     /// `applied_index`（高水位）只能防止"重放已 apply 的最大 index"，
     /// 但并发 replicate_batch 会乱序 apply（index=6 的线程先于 index=2 的线程完成），
     /// 导致 `2 <= 6` 误判 → entry@2 被静默跳过 = 数据丢失。
-    /// HashSet 确保每个 index 恰好 apply 一次，不依赖顺序。
+    /// HashSet 确保每个 (index, term) 恰好 apply 一次，不依赖顺序。
+    /// 键含 term（CR-2026-09-06-E3）：分叉重放的新 term 条目不被旧 term 的
+    /// 同 index 记录误吞（详见 apply 注释）。
     /// restore_snapshot 时清空（快照已含全部状态，旧 set 作废）。
-    applied_indices: parking_lot::Mutex<std::collections::HashSet<u64>>,
+    applied_indices: parking_lot::Mutex<std::collections::HashSet<(u64, u64)>>,
     /// 缓存失效回调（Phase 2 分布式缓存中毒修复）。
     ///
     /// 当 DML 经 Raft apply 时（Leader 本地 apply + Follower 复制 apply 都走
@@ -663,10 +665,23 @@ impl RaftStateMachine for PksDbStateMachine {
         // 场景下会误杀：index=6 的线程先 apply 后，index=2 的线程发现 `2 <= 6`
         // 就静默跳过 → 数据丢失。改用 HashSet 精确记录每个已 apply 的 index，
         // 与 apply 顺序无关（CheckPoint/CLR 等空 op 也记录，防重复消耗）。
+        //
+        // CR-2026-09-06-E3：幂等键从 index 扩为 (index, term)。
+        // 日志分叉场景（Leader 崩溃后新 Leader 以不同 term 重发同一 index 的
+        // 条目），Follower truncate_divergent_entries 截断了日志，但状态机
+        // 无法回滚已 apply 的旧 term 条目；若仍按 index 判重，新 term 条目
+        // 会被跳过 → 该副本状态机永久缺失该条目（State Machine Safety 违例，
+        // 副本静默分叉）。键入 (index, term) 后，不同 term 的重发会被重新
+        // apply（同 key last-write-wins，与 Leader 终态一致）。
+        // 内存代价：(u64,u64) 16 字节 vs 原 u64 8 字节，快照恢复时清空重建。
         {
             let mut applied = self.applied_indices.lock();
-            if !applied.insert(entry.index) {
-                tracing::debug!(index = entry.index, "跳过已 Apply 的日志条目（幂等保护）");
+            if !applied.insert((entry.index, entry.term)) {
+                tracing::debug!(
+                    index = entry.index,
+                    term = entry.term,
+                    "跳过已 Apply 的日志条目（幂等保护）"
+                );
                 return Ok(());
             }
         }

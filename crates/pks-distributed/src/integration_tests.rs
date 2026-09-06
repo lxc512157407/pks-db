@@ -123,6 +123,7 @@ impl ReplicationTransport for DirectTransport {
         Ok(InstallSnapshotResponse {
             shard_id: 0,
             term: 0,
+            install_ok: true,
         })
     }
 }
@@ -392,6 +393,7 @@ fn build_three_node_cluster() -> (
                     RpcResponse::InstallSnapshot(InstallSnapshotResponse {
                         shard_id: 0,
                         term: 0,
+                        install_ok: true,
                     })
                 }
             }
@@ -419,6 +421,7 @@ fn build_three_node_cluster() -> (
                 RpcResponse::InstallSnapshot(InstallSnapshotResponse {
                     shard_id: 0,
                     term: 0,
+                    install_ok: true,
                 })
             }
         }),
@@ -445,6 +448,7 @@ fn build_three_node_cluster() -> (
                 RpcResponse::InstallSnapshot(InstallSnapshotResponse {
                     shard_id: 0,
                     term: 0,
+                    install_ok: true,
                 })
             }
         }),

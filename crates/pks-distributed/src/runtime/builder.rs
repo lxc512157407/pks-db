@@ -351,6 +351,25 @@ impl DistributedRuntimeBuilder {
             config.replication.election_timeout_max(),
         ));
 
+        // CR-2026-09-06-E1/E2：装配 Leader 变化回调——把 coordinator 的 Leader 通知
+        // 接到 ElectionManager（重置选举计时器，修 🔴-1 选举颠簸）。
+        // 用 Weak 避免 coordinator ↔ ElectionManager 的 Arc 循环（election 强持有
+        // coordinator）。RemoteShardBackend 的 Leader 路由同步（修 🔴-2）由
+        // engine 侧 build_remote_backend 在拿到 runtime 后叠加注册——同一回调槽
+        // 只能注册一个，两者合并为一个闭包在此注册（E2 部分在 engine builder，
+        // 通过 DistributedRuntime::election/coordinator 的 pub 字段访问）。
+        {
+            let election_weak = Arc::downgrade(&election);
+            coordinator.add_leader_change_hook(Arc::new(move |leader, term| {
+                if let Some(em) = election_weak.upgrade() {
+                    match leader {
+                        Some(leader_id) => em.handle_leader_message(term, leader_id),
+                        None => {} // step down：本侧状态已由 coordinator 更新，无需额外动作
+                    }
+                }
+            }));
+        }
+
         // 构建 Follower 读决策器
         let read_decider = Arc::new(FollowerReadDecider::new(coordinator.clone()));
 

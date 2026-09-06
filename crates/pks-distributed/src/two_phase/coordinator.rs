@@ -6,6 +6,7 @@ use crate::error::{PksError, PksResult};
 use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// 2PC 协调器对存储后端的抽象接口
 ///
@@ -57,9 +58,12 @@ pub struct TwoPhaseCoordinator {
     local_id: NodeId,
     rpc: Arc<dyn NodeRpcClient>,
     local_backend: Arc<dyn RemoteBackendHandle>,
-    in_flight: RwLock<HashMap<String, TwoPhaseState>>,
+    /// CR-2026-09-06-#2：加时间戳支撑超时清理。
+    /// 原实现 HashMap<String, TwoPhaseState> 永不删除 → 长进程 in_flight 无界增长。
+    in_flight: RwLock<HashMap<String, (Instant, TwoPhaseState)>>,
     /// Prepare 阶段缓存的 ops_by_shard（供 commit/rollback 复用）
-    ops_cache: RwLock<HashMap<String, HashMap<ShardId, Vec<TxnOp>>>>,
+    /// CR-2026-09-06-#2：同样带时间戳，evict 时一并清。
+    ops_cache: RwLock<HashMap<String, (Instant, HashMap<ShardId, Vec<TxnOp>>)>>,
 }
 
 impl TwoPhaseCoordinator {
@@ -80,6 +84,55 @@ impl TwoPhaseCoordinator {
             in_flight: RwLock::new(HashMap::new()),
             ops_cache: RwLock::new(HashMap::new()),
         }
+    }
+
+    /// CR-2026-09-06-#2：清扫泄漏的 in-flight 2PC 事务。
+    ///
+    /// 原问题：in_flight / ops_cache 只增不减，崩溃恢复（recover()）或调用方
+    /// 异常路径（prepare 后 panic / Err 上抛忘记 rollback）留下的条目永不释放
+    /// → 长进程内存无界增长。
+    ///
+    /// 语义：超过 `max_age` 的事务条目被移除并记 warn（带 txn_id，可对账）。
+    /// 移除仅清内存簿记——真正的中止由 CommitLog.find_in_doubt + recover()
+    /// 的 always-abort 路径兜底（崩溃恢复语义不变），这里不做隐式 rollback
+    /// （避免与调用方稍后的显式 rollback 竞态）。
+    /// 建议由后台线程周期调用（如 60s 一次，max_age=10min）。
+    pub fn evict_stale(&self, max_age: Duration) -> Vec<String> {
+        let now = Instant::now();
+        let mut evicted = Vec::new();
+
+        // 清 in_flight
+        {
+            let mut guard = self.in_flight.write();
+            guard.retain(|txn_id, (at, state)| {
+                let stale = now.duration_since(*at) > max_age;
+                if stale {
+                    evicted.push(txn_id.clone());
+                    tracing::warn!(
+                        txn_id = %txn_id,
+                        state = ?state,
+                        "2PC in_flight 条目超时泄漏，清扫（中止语义由 recover() 兜底）"
+                    );
+                }
+                !stale
+            });
+        }
+        // 清 ops_cache
+        {
+            let mut guard = self.ops_cache.write();
+            guard.retain(|txn_id, (at, _)| {
+                let stale = now.duration_since(*at) > max_age;
+                if stale {
+                    // 如果不在 evicted 里就加进去（可能只有 cache 条目没有 in_flight 条目）
+                    if !evicted.contains(txn_id) {
+                        evicted.push(txn_id.clone());
+                    }
+                }
+                !stale
+            });
+        }
+
+        evicted
     }
 
     /// 判断是否需要 2PC
@@ -120,7 +173,7 @@ impl TwoPhaseCoordinator {
 
         self.in_flight
             .write()
-            .insert(txn_id.to_string(), TwoPhaseState::Preparing);
+            .insert(txn_id.to_string(), (Instant::now(), TwoPhaseState::Preparing));
 
         let votes: HashMap<ShardId, Vote> = self.prepare_all(txn_id, &ops_by_shard)?;
 
@@ -131,7 +184,7 @@ impl TwoPhaseCoordinator {
             let _ = self.abort_all(txn_id, &ops_by_shard);
             self.in_flight
                 .write()
-                .insert(txn_id.to_string(), TwoPhaseState::Aborted);
+                .insert(txn_id.to_string(), (Instant::now(), TwoPhaseState::Aborted));
             return Err(PksError::TransactionError(format!(
                 "2PC 事务 {} Prepare 阶段被否决（{} 个参与者中有 {} 个投票反对或超时）",
                 txn_id,
@@ -144,19 +197,19 @@ impl TwoPhaseCoordinator {
         self.commit_log.log_decision(txn_id, true)?;
         self.in_flight
             .write()
-            .insert(txn_id.to_string(), TwoPhaseState::Prepared);
+            .insert(txn_id.to_string(), (Instant::now(), TwoPhaseState::Prepared));
 
         // 缓存 ops_by_shard 供后续 commit/rollback 使用（按 txn_id 索引）
         self.ops_cache
             .write()
-            .insert(txn_id.to_string(), ops_by_shard.clone());
+            .insert(txn_id.to_string(), (Instant::now(), ops_by_shard.clone()));
 
         Ok(ops_by_shard)
     }
 
     /// Phase 2: Commit — 向所有参与者发送提交决定
     pub fn commit(&self, txn_id: &str) -> PksResult<()> {
-        let ops_by_shard = self.ops_cache.write().remove(txn_id).ok_or_else(|| {
+        let ops_by_shard = self.ops_cache.write().remove(txn_id).map(|(_, ops)| ops).ok_or_else(|| {
             PksError::Internal(format!(
                 "2PC commit: 无缓存的 ops_by_shard（txn_id={}，可能未先 prepare）",
                 txn_id
@@ -165,19 +218,19 @@ impl TwoPhaseCoordinator {
         self.commit_all(txn_id, &ops_by_shard)?;
         self.in_flight
             .write()
-            .insert(txn_id.to_string(), TwoPhaseState::Committed);
+            .insert(txn_id.to_string(), (Instant::now(), TwoPhaseState::Committed));
         tracing::info!(txn_id = %txn_id, "2PC 事务已提交");
         Ok(())
     }
 
     /// Phase 2: Rollback — 向所有参与者发送中止决定
     pub fn rollback(&self, txn_id: &str) -> PksResult<()> {
-        if let Some(ops_by_shard) = self.ops_cache.write().remove(txn_id) {
+        if let Some((_, ops_by_shard)) = self.ops_cache.write().remove(txn_id) {
             let _ = self.abort_all(txn_id, &ops_by_shard);
         }
         self.in_flight
             .write()
-            .insert(txn_id.to_string(), TwoPhaseState::Aborted);
+            .insert(txn_id.to_string(), (Instant::now(), TwoPhaseState::Aborted));
         Ok(())
     }
 

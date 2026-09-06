@@ -593,14 +593,24 @@ impl StorageBackend for RemoteShardBackend {
         let coord = self.two_phase.as_ref().ok_or_else(|| {
             PksError::Internal("RemoteShardBackend: TwoPhaseCoordinator not configured".into())
         })?;
-        coord.commit(txn_id)
+        let r = coord.commit(txn_id);
+        // CR-2026-09-06-#2 接线：终态已定的路径顺手清扫泄漏条目（上次验证
+        // 发现 evict_stale 曾零调用方——死代码修复）。10 分钟以上未推进的
+        // in_flight/ops_cache 条目只可能是泄漏（正常 2PC 毫秒级完成），
+        // 清理不影响本事务（本 txn 已在上一步 remove）。retain 全量扫描
+        // 仅在提交路径执行且 map 通常个位数条目，开销可忽略。
+        coord.evict_stale(std::time::Duration::from_secs(600));
+        r
     }
 
     fn rollback_two_phase(&self, txn_id: &str) -> PksResult<()> {
         let coord = self.two_phase.as_ref().ok_or_else(|| {
             PksError::Internal("RemoteShardBackend: TwoPhaseCoordinator not configured".into())
         })?;
-        coord.rollback(txn_id)
+        let r = coord.rollback(txn_id);
+        // 同上：终态路径顺手清扫。
+        coord.evict_stale(std::time::Duration::from_secs(600));
+        r
     }
 
     fn needs_two_phase(&self, ops: &[(String, i64)]) -> PksResult<bool> {

@@ -17,6 +17,7 @@ impl ReplicationCoordinator {
             return crate::distributed::transport::InstallSnapshotResponse {
                 shard_id: request.shard_id,
                 term: inner.current_term,
+                install_ok: false, // 过期任期的请求未安装（CR-#4）
             };
         }
 
@@ -37,32 +38,51 @@ impl ReplicationCoordinator {
             last_included_term: request.last_included_term,
             data: request.data,
         };
-        if let Err(e) = self.state_machine.restore_snapshot(&snapshot) {
-            tracing::error!(error = %e, "InstallSnapshot 恢复失败");
-        } else {
-            // 4. 更新 commit_index 和 last_applied
-            let mut inner = self.inner.lock();
-            if request.last_included_index > inner.commit_index {
-                inner.commit_index = request.last_included_index;
+        // CR-2026-09-06-#4：restore 失败必须显式失败，不能"只记 log 照常回成功"。
+        // 原实现 Err 分支仅 tracing::error，仍返回成功响应且不推进 commit——
+        // Leader 误认为该 Follower 已恢复到快照边界，后续按 next_index =
+        // last_included+1 继续发增量，而 Follower 状态机仍是旧数据（且本地
+        // 日志可能已被上一次成功安装截断）→ 副本静默分叉。
+        // 修复：返回 Err 响应（复用 InstallSnapshotResponse 的 Err 字段），
+        // Leader 侧据此重发/告警。term 更新（步骤 2）保留——任期推进是 Raft
+        // 安全性要求，与快照安装是否成功无关。
+        let snapshot_result = self.state_machine.restore_snapshot(&snapshot);
+        let install_ok = snapshot_result.is_ok();
+        match &snapshot_result {
+            Err(e) => {
+                tracing::error!(
+                    error = %e,
+                    index = request.last_included_index,
+                    "InstallSnapshot 恢复失败（返回失败响应，Leader 将重试）"
+                );
             }
-            // P1-2: 更新 next_log_index + 快照边界 + 截断旧日志
-            inner.next_log_index = inner.next_log_index.max(request.last_included_index + 1);
-            if let Some(ref store) = self.log_store {
-                store
-                    .lock()
-                    .set_last_included(request.last_included_index, request.last_included_term);
-                let _ = store.lock().truncate(request.last_included_index + 1);
+            Ok(_) => {
+                // 4. 更新 commit_index 和 last_applied
+                let mut inner = self.inner.lock();
+                if request.last_included_index > inner.commit_index {
+                    inner.commit_index = request.last_included_index;
+                }
+                // P1-2: 更新 next_log_index + 快照边界 + 截断旧日志
+                inner.next_log_index =
+                    inner.next_log_index.max(request.last_included_index + 1);
+                if let Some(ref store) = self.log_store {
+                    store
+                        .lock()
+                        .set_last_included(request.last_included_index, request.last_included_term);
+                    let _ = store.lock().truncate(request.last_included_index + 1);
+                }
+                tracing::info!(
+                    index = request.last_included_index,
+                    term = request.last_included_term,
+                    "InstallSnapshot 完成"
+                );
             }
-            tracing::info!(
-                index = request.last_included_index,
-                term = request.last_included_term,
-                "InstallSnapshot 完成"
-            );
         }
 
         crate::distributed::transport::InstallSnapshotResponse {
             shard_id: request.shard_id,
             term: response_term,
+            install_ok,
         }
     }
 
@@ -248,6 +268,25 @@ impl ReplicationCoordinator {
                     table = %entry.wal_entry.table,
                     "崩溃恢复跳过未提交事务的数据变更（避免幻影数据）"
                 );
+                continue;
+            }
+            // CR-2026-09-06-E5c：重放已提交的成员变更条目到本地 config。
+            // 运行期路径（Leader replicate_batch / Follower handle_append_entries）
+            // 已应用 membership，但崩溃重启后 config 从静态配置文件加载——若不在
+            // 恢复时重放，已 commit 的成员变更丢失，节点回到旧 Cold，majority 认知
+            // 分裂（与 E5 修的运行期缺口同源）。幂等：apply_membership_change 对
+            // 已存在 Add 跳过、不存在 Remove 无效果。
+            if let Some(ref change) = entry.membership {
+                let new_count = self.config.write().apply_membership_change(change);
+                tracing::info!(
+                    index = entry.index,
+                    term = entry.term,
+                    kind = ?change.kind,
+                    new_node_count = new_count,
+                    "崩溃恢复重放成员变更到本地 config"
+                );
+                // membership 条目不进状态机（不落存储引擎数据），计 applied 继续
+                applied_count += 1;
                 continue;
             }
             if let Err(e) = self.state_machine.apply(entry) {

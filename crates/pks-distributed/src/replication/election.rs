@@ -270,6 +270,8 @@ impl ReplicationCoordinator {
         // 与 replicate_to_followers 一致：用 term_for_index(prev_log_index)。
         // 原实现填 term（当前任期）→ Follower handle_append_entries 仍校验 prevLogTerm
         // （L1113），分叉节点可能错误接受心跳 → 压制合法选举。
+        // （FollowerCatchUp2 后全局 prev 仅作无追赶条目时的回退值，per-peer
+        // 追赶请求在循环内按 peer_next 重算。）
         let prev_log_index = next_index.saturating_sub(1);
         let prev_log_term = if prev_log_index == 0 {
             0
@@ -278,23 +280,75 @@ impl ReplicationCoordinator {
         } else {
             term // 无 log_store（纯内存模式）：回退到原简化假设
         };
-        let request = AppendEntriesRequest {
-            shard_id: self.shard_id.0,
-            term,
-            leader_id,
-            prev_log_index,
-            prev_log_term,
-            entries: Vec::new(), // 空 entries = heartbeat
-            leader_commit: commit_index,
-            // 搭载 Leader HLC 时间戳，供 Follower 时钟对齐
-            leader_hlc_ts: self.hlc.now().encode(),
-        };
 
         for peer_id in &peers {
-            match self.transport.append_entries(*peer_id, request.clone()) {
+            // CR-2026-09-06-FollowerCatchUp2（三节点集群 E2E 发现的引擎缺口）：
+            // 原实现统一发空 entries 心跳——失败时只 decrement_next_index，
+            // 但**没有任何路径会按 per-peer next_index 携带历史条目补发**：
+            // replicate_batch 只发新批（E4b 修复后落后于批开头就停止重试，
+            // "等 heartbeat 对齐"），而 heartbeat 对齐了 next_index 却不发条目
+            // → 分区愈合/重启落后的 Follower 永远追不上（除非恰好来一批
+            // 新写入且 prev 恰好对齐）。Raft 标准做法：Leader 对 next_index
+            // 落后的 peer 直接携带 [next_index, next_log_index) 的条目发送。
+            //
+            // 仅持久化模式可补发（RaftLogStore 提供历史条目）；纯内存模式
+            // 无历史条目来源，维持空心跳降级（内存模式 Log Matching 边界
+            // 已在 wal_divergence_tests 入档；生产部署必用 with_persistence）。
+            let peer_next = {
+                let inner = self.inner.lock();
+                inner.next_index.get(peer_id).copied().unwrap_or(1)
+            };
+            let catchup_entries: Vec<crate::distributed::types::RaftLogEntry> = if peer_next
+                < next_index
+                && let Some(ref store) = self.log_store
+            {
+                let from = peer_next.max(1);
+                match store.lock().recover_entries_from(from) {
+                    Ok(entries) => entries,
+                    Err(e) => {
+                        tracing::warn!(peer = %peer_id, error = %e, "heartbeat 追赶条目读取失败，退化为空心跳");
+                        Vec::new()
+                    }
+                }
+            } else {
+                Vec::new()
+            };
+
+            // prev 按该 peer 的 next_index 计算（追赶语义），无追赶条目时用全局值
+            let (hb_prev_index, hb_prev_term) = if catchup_entries.is_empty() {
+                (prev_log_index, prev_log_term)
+            } else {
+                let p = peer_next.saturating_sub(1);
+                let t = if p == 0 {
+                    0
+                } else if let Some(ref store) = self.log_store {
+                    store.lock().term_for_index(p).unwrap_or(term)
+                } else {
+                    term
+                };
+                (p, t)
+            };
+            let peer_request = AppendEntriesRequest {
+                shard_id: self.shard_id.0,
+                term,
+                leader_id,
+                prev_log_index: hb_prev_index,
+                prev_log_term: hb_prev_term,
+                entries: catchup_entries,
+                leader_commit: commit_index,
+                leader_hlc_ts: self.hlc.now().encode(),
+            };
+            match self.transport.append_entries(*peer_id, peer_request) {
                 Ok(resp) => {
                     if resp.success {
                         ack_count += 1;
+                        // 追赶成功：推进该 peer 的 next_index 到 match+1
+                        if resp.match_index + 1 > peer_next {
+                            self.inner
+                                .lock()
+                                .next_index
+                                .insert(*peer_id, resp.match_index + 1);
+                        }
                     } else {
                         // CR-2026-09-06-#24-FollowerCatchUp：heartbeat 收到失败
                         // 响应时也应回退 next_index——否则 replicate_batch 失败后

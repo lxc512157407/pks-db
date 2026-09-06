@@ -106,6 +106,10 @@ pub struct InstallSnapshotResponse {
     pub shard_id: u32,
     /// 响方的当前任期号
     pub term: u64,
+    /// CR-2026-09-06-#4：快照安装是否成功。
+    /// false = Follower 恢复状态机失败，Leader 应重试或告警。
+    /// 兼容旧版未带此字段：默认 true（无此字段的旧节点视为成功）。
+    pub install_ok: bool,
 }
 
 /// 对账探测请求（Leader → Follower，校验体系 ⑥ 区间摘要比对）
@@ -276,9 +280,13 @@ impl ReplicationTransport for PassthroughTransport {
         _target: NodeId,
         request: InstallSnapshotRequest,
     ) -> Result<InstallSnapshotResponse, TransportError> {
+        // 单节点模式：无远端 Follower，本地安装即完成 → install_ok 恒 true
+        // （CR-#4 上帝视角复核：此语义正确，非硬编码谎言；多节点的真实
+        // 安装结果由 grpc_transport → coordinator.handle_install_snapshot 返回）。
         Ok(InstallSnapshotResponse {
             shard_id: request.shard_id,
             term: request.term,
+            install_ok: true,
         })
     }
 }

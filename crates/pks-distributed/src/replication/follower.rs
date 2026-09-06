@@ -54,9 +54,41 @@ impl ReplicationCoordinator {
             drop(inner);
         }
 
+        // CR-2026-09-06-E1/E2：接受合法 Leader 的消息（含心跳）→ 通知选举层与路由层。
+        // 这是 🔴-1（Follower 计时器永不因心跳重置 → 周期性选举颠簸）与
+        // 🔴-2（Leader 路由表永不更新 → Follower 本地执行读写）的修复接线点：
+        // 回调由 runtime 装配（Weak<ElectionManager>::handle_leader_message +
+        // RemoteShardBackend::update_known_leader），见 runtime/builder.rs。
+        // 每条合法消息都触发（心跳频率 ~百 ms 级，回调是计时器重置 + RwLock 写，
+        // 开销可忽略）；幂等：重复通知同 (leader, term) 无副作用。
+        // 在 drop(inner) 后触发：回调可能锁 ElectionManager 内部状态，不在持锁内调用。
+        self.notify_leader_change(Some(request.leader_id), request.term);
+
         // 3. 检查 prevLogIndex/prevLogTerm 匹配
         // 简化：如果 prev_log_index <= commit_index，视为匹配
         if !prev_ok {
+            let inner = self.inner.lock();
+            return AppendEntriesResponse {
+                shard_id: request.shard_id,
+                term: inner.current_term,
+                success: false,
+                match_index: inner.commit_index,
+            };
+        }
+
+        // CR-2026-09-06-E4c：日志连续性防御（纵深防御，配合 Leader 端 E4/E4b）。
+        // prev 匹配后，本批首条 index 必须恰为 prev_log_index + 1——大于它意味着
+        // [prev+1, first) 区间会留下空洞（Follower 直接追加到日志尾部）。Leader 端
+        // 已在重试路径保证对齐，这里挡住任何其他来源（版本混部/bug）的错位请求。
+        // 小于它（重发已有序列）无害——幂等覆盖。
+        if let Some(first) = request.entries.first()
+            && first.index > request.prev_log_index + 1
+        {
+            tracing::warn!(
+                prev_log_index = request.prev_log_index,
+                first_index = first.index,
+                "拒绝制造日志空洞的 AppendEntries（first.index != prev+1）"
+            );
             let inner = self.inner.lock();
             return AppendEntriesResponse {
                 shard_id: request.shard_id,
@@ -78,6 +110,26 @@ impl ReplicationCoordinator {
             if let Some(resp) = self.truncate_divergent_entries(&request.entries, request.shard_id)
             {
                 return resp;
+            }
+
+            // CR-2026-09-06-E5：成员变更条目的 Follower 侧应用。
+            // membership.rs:36-39 的设计文档声明 Follower"立即 apply_membership_change"，
+            // 但实现从未接线——Leader 提交成员变更后单方面切 config，Follower 停在
+            // 旧配置 → 新旧节点对 majority 的认知不同 → 单步变更的安全性前提被破坏。
+            // 此处按文档契约接线：收到 membership 条目即应用（apply_membership_change
+            // 幂等：已存在的 Add 跳过、不存在的 Remove 无效果，重放安全）。
+            // 注意：成员变更先于 state machine apply——它不进存储引擎（只是 config）。
+            for entry in &request.entries {
+                if let Some(ref change) = entry.membership {
+                    let new_count = self.config.write().apply_membership_change(change);
+                    tracing::info!(
+                        index = entry.index,
+                        kind = ?change.kind,
+                        target = ?change.target_id(),
+                        new_node_count = new_count,
+                        "Follower 应用成员变更（Raft 日志驱动）"
+                    );
+                }
             }
 
             // Follower 先持久化完整 Raft 日志（含 WalEntry 数据），再 Apply

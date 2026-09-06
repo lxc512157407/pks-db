@@ -208,8 +208,14 @@ impl DistributedRuntime {
             self.read_decider.renew_lease(leader_id, term);
         }
 
-        // 闭合 HLC 时钟同步：收到 Leader 的 HLC 时间戳 → observe 对齐（仅 shard 0）
-        if response.success && leader_hlc_ts > 0 && response.shard_id == 0 {
+        // 闭合 HLC 时钟同步：收到 Leader 的 HLC 时间戳 → observe 对齐
+        // CR-2026-09-06-#1：HLC 是进程级物理时钟（HlcClock 全节点共享实例），
+        // 原实现限定 shard 0 才 observe——Multi-Raft 下若 shard 0 的 Leader
+        // 恰为本节点（只发不收），其它 shard 的 Follower 心跳携带的 HLC 戳
+        // 被丢弃 → 时钟漂移收敛慢。observe 幂等且取 max（HLC 语义），任何
+        // shard 的合法 Leader 戳都参与对齐是安全的（term 校验已在
+        // handle_append_entries 内完成，这里 response.success 已含）。
+        if response.success && leader_hlc_ts > 0 {
             let remote_ts = super::hlc::HlcTimestamp::decode(leader_hlc_ts);
             self.coordinator.hlc().observe(remote_ts);
         }

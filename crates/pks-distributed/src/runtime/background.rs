@@ -52,6 +52,20 @@ impl DistributedRuntime {
                     et_min,
                     et_max,
                 ));
+                // CR-2026-09-06-E1b：per-shard coordinator 同样注册选举回调
+                // （与 runtime/builder.rs 对默认 coordinator 的装配同款）。
+                // 不注册则 per-shard Follower 的计时器同样不会因心跳重置——
+                // 交叉验证发现的覆盖缺口：E1 首版只接了 shard 0。
+                {
+                    let em_weak = std::sync::Arc::downgrade(&em);
+                    coord.add_leader_change_hook(Arc::new(move |leader, term| {
+                        if let Some(em) = em_weak.upgrade() {
+                            if let Some(leader_id) = leader {
+                                em.handle_leader_message(term, leader_id);
+                            }
+                        }
+                    }));
+                }
                 shards.push((coord, em));
             }
             let _ms_stop = crate::distributed::background::start_background_tasks_multi_shard(
@@ -62,26 +76,48 @@ impl DistributedRuntime {
         }
 
         // 线程 3: 定期检查 snapshot compaction（仅 Leader 执行）
+        // CR-2026-09-06-#3：遍历全部 shard（默认 coordinator = shard 0 +
+        // shard_coordinators 里的 per-shard coordinator）。原实现只盯默认
+        // coordinator → Multi-Raft 下 shard>0 的日志永不压缩，raft_log 无界增长。
+        // per-shard 各建独立 SnapshotManager（与 builder 同源阈值：从既有
+        // snapshot manager 读取，保持配置一致性），仅该 shard 的 Leader 执行压缩。
         let compaction_check_interval = Duration::from_secs(30);
         let snap_stop = stop.clone();
+        let mut snapshot_mgrs: Vec<(
+            crate::distributed::shard_router::ShardId,
+            Arc<crate::distributed::snapshot::SnapshotManager>,
+        )> = vec![(
+            crate::distributed::shard_router::ShardId(0),
+            snapshot.clone(),
+        )];
+        let per_shard_threshold = snapshot.compaction_threshold();
+        for (sid, coord) in self.shard_coordinators.read().clone() {
+            let sm = Arc::new(crate::distributed::snapshot::SnapshotManager::new(
+                coord,
+                per_shard_threshold,
+            ));
+            snapshot_mgrs.push((sid, sm));
+        }
         std::thread::Builder::new()
             .name("pks-snapshot-compaction".into())
             .spawn(move || {
                 while !snap_stop.load(std::sync::atomic::Ordering::Relaxed) {
                     std::thread::sleep(compaction_check_interval);
 
-                    if !coordinator.is_leader() {
-                        continue;
-                    }
+                    for (sid, sm) in &snapshot_mgrs {
+                        if !sm.is_leader() {
+                            continue;
+                        }
 
-                    if snapshot.should_compact() {
-                        tracing::info!("触发日志压缩（snapshot compaction）");
-                        match snapshot.create_and_push() {
-                            Ok(pushed) => {
-                                tracing::info!(pushed, "快照推送完成");
-                            }
-                            Err(e) => {
-                                tracing::warn!(error = %e, "快照创建/推送失败");
+                        if sm.should_compact() {
+                            tracing::info!(shard = ?sid, "触发日志压缩（snapshot compaction）");
+                            match sm.create_and_push() {
+                                Ok(pushed) => {
+                                    tracing::info!(shard = ?sid, pushed, "快照推送完成");
+                                }
+                                Err(e) => {
+                                    tracing::warn!(shard = ?sid, error = %e, "快照创建/推送失败");
+                                }
                             }
                         }
                     }
