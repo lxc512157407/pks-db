@@ -318,5 +318,5 @@ pub async fn handle_sse_events<B>(
         .header("Content-Type", "text/event-stream")
         .header("Cache-Control", "no-cache")
         .body(Full::new(Bytes::from(body)))
-        .unwrap())
+        .expect("标准状态码 + Full body 静态不可失败"))
 }

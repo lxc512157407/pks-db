@@ -184,7 +184,7 @@ impl ShardManager {
                 if let (Some(old_shard), Some((new_shard, new_leader))) = (old_shard, new_route) {
                     let old_leader = router.shard_leader(old_shard);
                     // Leader 节点变化 → 数据需要搬移（无论 shard_id 是否变化）
-                    if old_leader.is_some() && old_leader.unwrap() != new_leader {
+                    if old_leader.is_some_and(|old| old != new_leader) {
                         moves.insert((old_shard, new_shard), new_leader);
                     }
                 }

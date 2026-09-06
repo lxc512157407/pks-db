@@ -58,8 +58,8 @@ where
         Some(v) => match serde_json::from_value(v.clone()) {
             Ok(m) => m,
             Err(_) => {
-                // 兼容前端传来的 transform 字符串形式
-                parse_field_mappings_from_json(mappings_val.unwrap())
+                // 兼容前端传来的 transform 字符串形式（v 与 mappings_val.unwrap() 同值）
+                parse_field_mappings_from_json(v)
             }
         },
         None => {

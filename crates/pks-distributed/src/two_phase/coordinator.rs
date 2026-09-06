@@ -279,7 +279,19 @@ impl TwoPhaseCoordinator {
 
             handlers
                 .into_iter()
-                .map(|h| h.join().unwrap())
+                .map(|h| {
+                    // CR-2026-09-06-UnwrapSweep：线程 panic 后 join 返回 Err，
+                    // 原 unwrap 会二次 panic 丢掉真实 panic 上下文；降级为
+                    // error 日志 + None（单 peer 失败不拖垮整个收集轮）。
+                    match h.join() {
+                        Ok(v) => Some(v),
+                        Err(panic_payload) => {
+                            tracing::error!(?panic_payload, "2PC 并发 RPC 线程 panic");
+                            None
+                        }
+                    }
+                })
+                .flatten()
                 .collect::<HashMap<_, _>>()
         });
 

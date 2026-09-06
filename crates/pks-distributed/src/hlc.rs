@@ -20,7 +20,7 @@
 //! 替换本地 `TXN_ID_COUNTER`（executor/mod.rs 的 AtomicU64）。
 
 use std::path::Path;
-use std::sync::Mutex;
+use parking_lot::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::types::NodeId;
@@ -134,7 +134,7 @@ impl HlcClock {
     /// 3. 若 `new_physical > last_physical`：`logical = 0`
     /// 4. 更新 `last_physical = new_physical`
     pub fn now(&self) -> HlcTimestamp {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         let system_now = current_unix_micros();
 
         let new_physical = if system_now > inner.last_physical_us {
@@ -170,7 +170,7 @@ impl HlcClock {
     ///
     /// 返回更新后的 HLC 时间戳。
     pub fn observe(&self, remote: HlcTimestamp) -> HlcTimestamp {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         let system_now = current_unix_micros();
 
         // 漂移检测：如果远程时间戳远超本地系统时间，标记降级
@@ -212,12 +212,12 @@ impl HlcClock {
 
     /// 时钟是否健康（未检测到漂移）
     pub fn is_healthy(&self) -> bool {
-        self.inner.lock().unwrap().health == ClockHealth::Healthy
+        self.inner.lock().health == ClockHealth::Healthy
     }
 
     /// 获取当前时钟健康状态
     pub fn health(&self) -> ClockHealth {
-        self.inner.lock().unwrap().health
+        self.inner.lock().health
     }
 
     /// 当前节点 ID
@@ -231,7 +231,7 @@ impl HlcClock {
     ///
     /// 格式：8 字节 physical_ts + 8 字节 logical（小端）
     pub fn persist(&self, path: &Path) -> std::io::Result<()> {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock();
         let mut buf = [0u8; 16];
         buf[..8].copy_from_slice(&inner.last_physical_us.to_le_bytes());
         buf[8..].copy_from_slice(&inner.logical.to_le_bytes());
@@ -256,7 +256,7 @@ impl HlcClock {
             data[8], data[9], data[10], data[11], data[12], data[13], data[14], data[15],
         ]);
 
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         let system_now = current_unix_micros();
         // 防止时钟倒退：取 max(persisted, system_now)
         inner.last_physical_us = persisted_physical.max(system_now);

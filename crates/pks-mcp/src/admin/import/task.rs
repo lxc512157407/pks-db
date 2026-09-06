@@ -201,7 +201,7 @@ pub async fn handle_task_progress_sse(
         return Ok(Response::builder()
             .status(StatusCode::BAD_REQUEST)
             .body(body)
-            .unwrap());
+            .expect("标准状态码 + Full body 静态不可失败"));
     }
 
     let db = Arc::clone(&server.db);
@@ -265,7 +265,7 @@ pub async fn handle_task_progress_sse(
         .header("cache-control", "no-cache")
         .header("connection", "keep-alive")
         .body(body)
-        .unwrap())
+        .expect("标准状态码 + Full body 静态不可失败"))
 }
 
 #[cfg(feature = "datafusion-integration")]

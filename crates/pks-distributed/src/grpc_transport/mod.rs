@@ -52,6 +52,27 @@ use crate::distributed::w3c_trace::{self, HEADER_TRACEPARENT};
 // ── gRPC 帧编解码 ───────────────────────────────────────────────────────────────
 
 /// 编码 gRPC 帧：`[压缩标志(1B, 0=无压缩)] [长度(4B, BE)] [消息体]`
+
+/// CR-2026-09-06-UnwrapSweep：gRPC HTTP 层错误响应构造 helper。
+///
+/// 原本 11 处 `Response::builder()...body(...).unwrap()`——hyper builder 的
+/// body Err 仅在非法 status/header 时出现，此处 status 全部为标准常量，
+/// 静态不可失败；但每处裸 unwrap 都是独立 panic 面与重复样板。收敛到
+/// 单点（内部 expect 带语义，防御性处理未来改动引入的非法配置）。
+fn grpc_http_response(
+    status: hyper::StatusCode,
+    content_type: Option<&str>,
+    body: impl Into<hyper::body::Bytes>,
+) -> hyper::Response<http_body_util::Full<hyper::body::Bytes>> {
+    let mut builder = hyper::Response::builder().status(status);
+    if let Some(ct) = content_type {
+        builder = builder.header("content-type", ct);
+    }
+    builder
+        .body(http_body_util::Full::new(body.into()))
+        .expect("标准状态码 + Full body 构建静态不可失败")
+}
+
 fn encode_grpc_frame(body: &[u8]) -> Vec<u8> {
     let mut frame = Vec::with_capacity(5 + body.len());
     frame.push(0u8); // 无压缩
@@ -547,13 +568,10 @@ async fn handle_grpc_request(
     let body_bytes = match req.collect().await {
         Ok(collected) => collected.to_bytes().to_vec(),
         Err(e) => {
-            return Ok(Response::builder()
-                .status(StatusCode::BAD_REQUEST)
-                .body(Full::new(hyper::body::Bytes::from(format!(
+            return Ok(grpc_http_response(hyper::StatusCode::BAD_REQUEST, None, format!(
                     "body read error: {}",
                     e
-                ))))
-                .unwrap());
+                )));
         }
     };
 
@@ -561,10 +579,7 @@ async fn handle_grpc_request(
     let msg_body = match decode_grpc_frame(&body_bytes) {
         Ok(b) => b,
         Err(e) => {
-            return Ok(Response::builder()
-                .status(StatusCode::BAD_REQUEST)
-                .body(Full::new(hyper::body::Bytes::from(format!("{}", e))))
-                .unwrap());
+            return Ok(grpc_http_response(hyper::StatusCode::BAD_REQUEST, None, format!("{}", e)));
         }
     };
 
@@ -579,37 +594,28 @@ async fn handle_grpc_request(
                 ) {
                     Ok(b) => b,
                     Err(e) => {
-                        return Ok(Response::builder()
-                            .status(StatusCode::UNAUTHORIZED)
-                            .body(Full::new(hyper::body::Bytes::from(format!(
+                        return Ok(grpc_http_response(hyper::StatusCode::UNAUTHORIZED, None, format!(
                                 "base64 解码失败: {}",
                                 e
-                            ))))
-                            .unwrap());
+                            )));
                     }
                 };
                 let signed: crate::auth::sm9_node::SignedNodeMessage =
                     match postcard::from_bytes(&sig_bytes) {
                         Ok(m) => m,
                         Err(e) => {
-                            return Ok(Response::builder()
-                                .status(StatusCode::UNAUTHORIZED)
-                                .body(Full::new(hyper::body::Bytes::from(format!(
+                            return Ok(grpc_http_response(hyper::StatusCode::UNAUTHORIZED, None, format!(
                                     "SignedNodeMessage 反序列化失败: {}",
                                     e
-                                ))))
-                                .unwrap());
+                                )));
                         }
                     };
                 if let Err(e) = auth.verify_message(&signed) {
                     tracing::warn!(error = %e, "gRPC 节点签名验证失败");
-                    return Ok(Response::builder()
-                        .status(StatusCode::FORBIDDEN)
-                        .body(Full::new(hyper::body::Bytes::from(format!(
+                    return Ok(grpc_http_response(hyper::StatusCode::FORBIDDEN, None, format!(
                             "节点签名验证失败: {}",
                             e
-                        ))))
-                        .unwrap());
+                        )));
                 }
             }
             None => {
@@ -621,10 +627,7 @@ async fn handle_grpc_request(
                     );
                 } else {
                     tracing::warn!("gRPC 请求缺少节点签名 header");
-                    return Ok(Response::builder()
-                        .status(StatusCode::UNAUTHORIZED)
-                        .body(Full::new(hyper::body::Bytes::from("缺少节点签名")))
-                        .unwrap());
+                    return Ok(grpc_http_response(hyper::StatusCode::UNAUTHORIZED, None, "缺少节点签名".to_string()));
                 }
             }
         }
@@ -636,13 +639,10 @@ async fn handle_grpc_request(
             let proto = match AppendEntriesRequestProto::decode(msg_body) {
                 Ok(p) => p,
                 Err(e) => {
-                    return Ok(Response::builder()
-                        .status(StatusCode::BAD_REQUEST)
-                        .body(Full::new(hyper::body::Bytes::from(format!(
+                    return Ok(grpc_http_response(hyper::StatusCode::BAD_REQUEST, None, format!(
                             "decode error: {}",
                             e
-                        ))))
-                        .unwrap());
+                        )));
                 }
             };
             let resp = handler.handle_append_entries(proto);
@@ -652,13 +652,10 @@ async fn handle_grpc_request(
             let proto = match RequestVoteRequestProto::decode(msg_body) {
                 Ok(p) => p,
                 Err(e) => {
-                    return Ok(Response::builder()
-                        .status(StatusCode::BAD_REQUEST)
-                        .body(Full::new(hyper::body::Bytes::from(format!(
+                    return Ok(grpc_http_response(hyper::StatusCode::BAD_REQUEST, None, format!(
                             "decode error: {}",
                             e
-                        ))))
-                        .unwrap());
+                        )));
                 }
             };
             let resp = handler.handle_request_vote(proto);
@@ -668,34 +665,24 @@ async fn handle_grpc_request(
             let proto = match InstallSnapshotRequestProto::decode(msg_body) {
                 Ok(p) => p,
                 Err(e) => {
-                    return Ok(Response::builder()
-                        .status(StatusCode::BAD_REQUEST)
-                        .body(Full::new(hyper::body::Bytes::from(format!(
+                    return Ok(grpc_http_response(hyper::StatusCode::BAD_REQUEST, None, format!(
                             "decode error: {}",
                             e
-                        ))))
-                        .unwrap());
+                        )));
                 }
             };
             let resp = handler.handle_install_snapshot(proto);
             encode_grpc_frame(&resp.encode_to_vec())
         }
         _ => {
-            return Ok(Response::builder()
-                .status(StatusCode::NOT_FOUND)
-                .body(Full::new(hyper::body::Bytes::from(format!(
+            return Ok(grpc_http_response(hyper::StatusCode::NOT_FOUND, None, format!(
                     "unknown gRPC path: {}",
                     path
-                ))))
-                .unwrap());
+                )));
         }
     };
 
-    Ok(Response::builder()
-        .status(StatusCode::OK)
-        .header("content-type", "application/grpc")
-        .body(Full::new(hyper::body::Bytes::from(response_frame)))
-        .unwrap())
+    Ok(grpc_http_response(hyper::StatusCode::OK, Some("application/grpc"), response_frame))
 
 }
 #[cfg(test)]

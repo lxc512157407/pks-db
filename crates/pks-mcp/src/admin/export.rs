@@ -132,7 +132,7 @@ where
                 .header("Content-Type", content_type)
                 .header("Content-Disposition", cd_value)
                 .body(Full::new(body))
-                .unwrap())
+                .expect("标准状态码 + Full body 静态不可失败"))
         }
         Err(e) => {
             audit_export(server, table, format, "error", 0);
@@ -223,7 +223,7 @@ where
                 .header("Content-Type", content_type)
                 .header("Content-Disposition", cd_value)
                 .body(Full::new(body))
-                .unwrap())
+                .expect("标准状态码 + Full body 静态不可失败"))
         }
         Err(e) => {
             audit_export(server, "query_result", format, "error", 0);
@@ -399,9 +399,9 @@ fn parquet_compression(s: &str) -> parquet::basic::Compression {
     match s.to_lowercase().as_str() {
         "none" | "uncompressed" => Compression::UNCOMPRESSED,
         "snappy" => Compression::SNAPPY,
-        "gzip" => Compression::GZIP(GzipLevel::try_new(6).unwrap()),
+        "gzip" => Compression::GZIP(GzipLevel::try_new(6).expect("gzip level 6 在合法范围")),
         // 默认：ZSTD level 3（zstd 推荐的平衡点）
-        _ => Compression::ZSTD(ZstdLevel::try_new(3).unwrap()),
+        _ => Compression::ZSTD(ZstdLevel::try_new(3).expect("zstd level 3 在合法范围")),
     }
 }
 

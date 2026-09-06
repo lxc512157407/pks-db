@@ -222,7 +222,13 @@ impl NodeRpcClient for GrpcNodeClient {
             "table": table,
         });
         if !filters.is_empty() {
-            body["filters"] = serde_json::to_value(filters).unwrap();
+            // CR-2026-09-06-UnwrapSweep：FilterValue 全为可序列化类型，序列化
+            // 失败仅理论上可能（非静态保证）——降级跳过 filters 并告警，不 panic
+            // 拒绝整个请求。
+            match serde_json::to_value(filters) {
+                Ok(v) => body["filters"] = v,
+                Err(e) => tracing::warn!(error = %e, "filters 序列化失败，按无过滤下发"),
+            }
         }
         let resp = self.send_dsqp(target, &body.to_string())?;
 

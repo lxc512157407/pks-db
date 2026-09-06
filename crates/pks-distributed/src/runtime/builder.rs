@@ -293,8 +293,13 @@ impl DistributedRuntimeBuilder {
                 .map(|r| r.shard_ids().len() > 1)
                 .unwrap_or(false);
         if multi_shard {
+            // multi_shard=true 蕴含 shard_router_opt=Some（上文条件已判定），
+            // 原裸 unwrap 换 expect 带不变量说明，防止未来条件改动后静默 panic。
+            let router = shard_router_opt
+                .as_ref()
+                .expect("multi_shard 为 true 时 shard router 必已装配");
             build_multi_shard_coordinators(
-                shard_router_opt.as_ref().unwrap(),
+                router,
                 &raft_dir_owned,
                 &config,
                 &transport,
@@ -327,7 +332,10 @@ impl DistributedRuntimeBuilder {
         let replication_hook: Arc<dyn WalReplicationHook> = if is_single {
             Arc::new(NoopReplicationHook)
         } else if multi_shard {
-            let router = shard_router_opt.as_ref().unwrap().clone();
+            let router = shard_router_opt
+                .as_ref()
+                .expect("multi_shard 为 true 时 shard router 必已装配")
+                .clone();
             let hook = RaftReplicationHook::new(coordinator.clone())
                 .with_multi_raft(shard_coord_map.clone(), router)
                 .with_ack_levels(per_table, default_ack)

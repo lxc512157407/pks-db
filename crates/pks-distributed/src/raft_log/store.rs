@@ -355,8 +355,8 @@ impl RaftLogStore {
         let mut buf = [0u8; 16];
         use std::io::Read;
         file.read_exact(&mut buf)?;
-        let index = u64::from_le_bytes(buf[..8].try_into().unwrap());
-        let term = u64::from_le_bytes(buf[8..].try_into().unwrap());
+        let index = u64::from_le_bytes(buf[..8].try_into().expect("8 字节定长切片转 u64 静态安全"));
+        let term = u64::from_le_bytes(buf[8..].try_into().expect("8 字节定长切片转 u64 静态安全"));
         Ok((index, term))
     }
 
@@ -492,9 +492,9 @@ impl RaftLogStore {
         loop {
             match file.read_exact(&mut header) {
                 Ok(()) => {
-                    let index = u64::from_le_bytes(header[0..8].try_into().unwrap());
-                    let term = u64::from_le_bytes(header[8..16].try_into().unwrap());
-                    let entry_len = u32::from_le_bytes(header[16..20].try_into().unwrap()) as usize;
+                    let index = u64::from_le_bytes(header[0..8].try_into().expect("8 字节定长切片转 u64 静态安全"));
+                    let term = u64::from_le_bytes(header[8..16].try_into().expect("8 字节定长切片转 u64 静态安全"));
+                    let entry_len = u32::from_le_bytes(header[16..20].try_into().expect("4 字节定长切片转 u32 静态安全")) as usize;
 
                     let mut wal_data = vec![0u8; entry_len];
                     file.read_exact(&mut wal_data)?;

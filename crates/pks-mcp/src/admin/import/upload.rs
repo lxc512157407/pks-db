@@ -202,7 +202,8 @@ where
 
     if is_database_mode {
         // --- 数据库直连预览 ---
-        let src = source_obj.unwrap();
+        // is_database_mode 的定义（L166）蕴含 source_obj.is_some()
+        let src = source_obj.expect("database 模式蕴含 source 已校验");
         let db_type = src
             .get("db_type")
             .and_then(|v| v.as_str())
@@ -465,7 +466,7 @@ where
 
     if is_database_mode {
         // --- 数据库直连模式 ---
-        let src = body.get("source").unwrap();
+        let src = body.get("source").expect("database 模式蕴含 source 已校验");
         let db_type = src
             .get("db_type")
             .and_then(|v| v.as_str())
