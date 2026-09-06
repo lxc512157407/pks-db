@@ -677,19 +677,19 @@ SQLancer 对打 PKS：pgwire DML fallback 已通（2026-09-02 census 实测：se
 
 ### 11.0 七差距 × 追赶路线总表
 
-| # | 差距 | 追赶动作（含目标档） | 波次 | 谱系行 |
-|---|------|---------------------|------|--------|
-| 1 | 确定性仿真缺位（loom 声明未用） | loom 模型先行：WAL GroupCommit/攒批窗口/OCC txn_journal 各 1-2 个并发结构 2-3 线程枚举模型，失败可确定性重放；中期评估 shuttle 全局调度 | W1（可冲刺） | #21 |
-| 2 | 多机分布式测试平台 | WSL2 双节点最小场景起步（Raft 崩溃/重启/WAL 追赶单链路）→ 分区/脑裂/WAL 分叉 → Jepsen checker 按需转正（§8 定案衔接）；分布式形态对外交付前升准入门槛 | W3 | #24 |
-| 3 | 黄金语料门禁化不足 | ①pinned SLT 子集（98.3%）升 CI 阻断门 ②PG regress 语料搬运（harness 现成，近零边际）③1846 条 exec_err 建清偿台账（挂 DF 执行能力差距账） | W1（可冲刺） | #18 联动 |
-| 4 | 生态兼容/驱动矩阵 | pgwire 协议测试矩阵化（扩展查询协议/事务块/错误恢复/类型往返）；Python SDK E2E 扩多语言（Go/Java 按产品承诺排序）；JDBC/ODBC 按市场优先级（ODBC 已定案市场触发：dashboard 为自家 Web UI 链路不构成触发，BI 工具接入先试 pgwire 直连——见 §8.0） | W2 | #22 |
-| 5 | 常驻化与运营连续性 | ①SQLancer+sqlsmith 常驻夜巡档（WSL 编排，环境全备）②nightly_watch 外层存活性守护（看门狗看守门狗）③TSan 档（WSL nightly，quality.yml）④磁盘满 Linux-only 解封（WSL 跑） | W1（可冲刺） | #6/#11 联动 |
-| 6 | OLTP 负载基准 | TPC-C 精简变体（5 事务 × 并发 × 守恒律对账）或 YCSB-core workload A-F；与 plan45 soak 台账联动（审计无界 #1/#2 即 OLTP soak 的已知死因） | W2 | #23 |
-| 7 | rollback phantom 类调度敏感 bug | 修复已登记 bug（plan47 B4，事务内读缓存回滚未失效）+ **该类 bug 转化为 loom 靶场第一刀**（差距 1 的实战验证） | W1 | #21 联动 |
+| # | 差距 | 追赶动作（含目标档） | 波次 | 谱系行 | **当前状态（2026-09-06 傍晚刷新——引用本表前先核谱系行，防旧快照误导）** |
+|---|------|---------------------|------|--------|--------|
+| 1 | 确定性仿真缺位（loom ~~声明未用~~ **已真用**） | loom 模型先行：WAL GroupCommit/攒批窗口/OCC txn_journal 各 1-2 个并发结构 2-3 线程枚举模型，失败可确定性重放；中期评估 shuttle 全局调度 | W1（可冲刺） | #21 | ✅ **W1 冲刺完成大半**：`pks-loom-models` 叶子 crate 5 模型 13/13 真枚举全绿（含 WAL/攒批/OCC 全部三个目标结构 + txn_journal I1-I4），CI job 在役；谱系 #21 已 55%。剩余：Raft 复制层模型、枚举规模上调、shuttle 对照（远期） |
+| 2 | 多机分布式测试平台 | WSL2 双节点最小场景起步（Raft 崩溃/重启/WAL 追赶单链路）→ 分区/脑裂/WAL 分叉 → Jepsen checker 按需转正（§8 定案衔接）；分布式形态对外交付前升准入门槛 | W3 | #24 | ✅ **W3 大幅提前兑现**：WSL2 双进程三面（`8a135668`）+ Follower 落后补发引擎修复 + 三节点矩阵四场景（`2e1417bc`）+ 故障注入三场景/跨 OS 定案（`a9335c57`），谱系 #24 已 75%。剩余：raft-node --bind 0.0.0.0 参数化启用跨 OS、真网络分区注入（tc/netem 在 WSL eth0 受限，留跨物理机）、Jepsen 本体按需 |
+| 3 | 黄金语料门禁化不足 | ①pinned SLT 子集（98.3%）升 CI 阻断门 ②PG regress 语料搬运（harness 现成，近零边际）③1846 条 exec_err 建清偿台账（挂 DF 执行能力差距账） | W1（可冲刺） | #18 联动 | 状态待核（本表下次刷新时补实况——SLT 阻断门是否已挂 ci.yml 需 grep 验证） |
+| 4 | 生态兼容/驱动矩阵 | pgwire 协议测试矩阵化（扩展查询协议/事务块/错误恢复/类型往返）；Python SDK E2E 扩多语言（Go/Java 按产品承诺排序）；JDBC/ODBC 按市场优先级（ODBC 已定案市场触发：dashboard 为自家 Web UI 链路不构成触发，BI 工具接入先试 pgwire 直连——见 §8.0） | W2 | #22 | ✅ **W2 大部兑现**：psycopg3 六面（`66df92d3`）+ Go lib/pq 五面（`fa547101`）+ 真 bug 修复三枚（do_query 参数丢弃/CommandComplete 双行数/ParameterDescription 缺失）；谱系 #22 已达标 50%。剩余：Java 生态、pgwire 矩阵化收尾 |
+| 5 | 常驻化与运营连续性 | ①SQLancer+sqlsmith 常驻夜巡档（WSL 编排，环境全备）②nightly_watch 外层存活性守护（看门狗看守门狗）③TSan 档（WSL nightly，quality.yml）④磁盘满 Linux-only 解封（WSL 跑） | W1（可冲刺） | #6/#11 联动 | 状态待核（本表下次刷新时补实况——SQLancer 夜巡档/watch 守护/TSan 三项是否已挂需验证） |
+| 6 | OLTP 负载基准 | TPC-C 精简变体（5 事务 × 并发 × 守恒律对账）或 YCSB-core workload A-F；与 plan45 soak 台账联动（审计无界 #1/#2 即 OLTP soak 的已知死因） | W2 | #23 | ✅ **W2 兑现**：ycsb_lite_bench A-F（F=RMW 守恒律探针 PASS）+ tpcc_lite 三轮全 PASS（`3b45f28d`）；谱系 #23 已达标 45% |
+| 7 | rollback phantom 类调度敏感 bug | 修复已登记 bug（plan47 B4，事务内读缓存回滚未失效）+ **该类 bug 转化为 loom 靶场第一刀**（差距 1 的实战验证） | W1 | #21 联动 | ✅ **靶场已建**：txn_journal_full 模型（I1-I4）即 rollback phantom 的 journal 侧锚，13/13 枚举绿中含此项 |
 
 ### 11.1 追赶（W1，可冲刺——环境/依赖全备，纯执行）
 
-1. **loom 真用起来**（差距 1+7 合并）：依赖已声明零成本；第一刀靶场=事务缓存失效链（rollback phantom 的调度面）+ WAL GroupCommit 窗口交错。验收：≥3 个 loom 模型文件 + ≥1 次确定性重放演示（哪怕零 bug 也要证明覆盖）。
+1. **loom 真用起来**（差距 1+7 合并）：依赖已声明零成本；第一刀靶场=事务缓存失效链（rollback phantom 的调度面）+ WAL GroupCommit 窗口交错。验收：≥3 个 loom 模型文件 + ≥1 次确定性重放演示（哪怕零 bug 也要证明覆盖）。**✅ 已完成**（5 模型 13 测试超验收线：broken_vs_cas/wal_group_commit/occ_txn_journal/batch_window/txn_journal_full）。
 2. **SLT 升门禁 + PG 语料搬运**（差距 3）：pinned 子集进 ci.yml 阻断；PG regress 复用 slt_corpus_runner 近零边际。验收：CI job 红=合并被拦实测一次。
 3. **SQLancer/sqlsmith 常驻化**（差距 5 前半）：夜巡档接 WSL wrapper（sqlancer-wrapper.sh 已入库）。验收：连续 7 夜无人值守跑。
 4. **watch 守护**（差距 5 核心）：外层存活性探针（进程在/日志心跳新鲜/transcript mtime），停摆即告警。验收：人为 kill 一次验证告警触发。
@@ -718,7 +718,7 @@ SQLancer 对打 PKS：pgwire DML fallback 已通（2026-09-02 census 实测：se
 
 | 差距 | 可直接吸收（现成轮子） | 必须自研（适配层） | 吸收比例 |
 |------|----------------------|------------------|---------|
-| 1 确定性仿真 | **loom crate 本体**（已声明未用——调度器/枚举/重放全是别人的，Cargo.toml:487 装好即用）；loom 官方 examples 与知名项目模型（tokio/parity 的 loom 测试）当范本；中期 shuttle（AWS 开源）做全局调度对照 | 只写**我们自己的并发结构模型**（WAL/攒批/OCC 的状态机断言）——这是靶场定义，没有通用轮子 | **~80% 吸收**（引擎全吸收，只写模型） |
+| 1 确定性仿真 | **loom crate 本体**（~~已声明未用~~ **已真用**：`pks-loom-models` crate 5 模型 13 测试真枚举在役，2026-09-06 兑现）；中期 shuttle（AWS 开源）做全局调度对照 | 只写**我们自己的并发结构模型**（WAL/攒批/OCC/Raft 的状态机断言）——这是靶场定义，没有通用轮子 | **~80% 吸收**（引擎全吸收，只写模型——已按此兑现） |
 | 2 多机分布式 | **Jepsen 框架本体**（Clojure，Apache 2.0——nemesis 编排/历史记录/checker 框架全套，§8 已定"环境就绪"）；Chaos Mesh（TiDB 系，K8s 场景参考）；roachtest 的**场景目录结构**当设计参照 | DSQP/集群的 nemesis 适配器 + checker 对接（#15 porcupine 已内联一半）；WSL2 双节点编排脚本 | **~60% 吸收**（框架吸收，适配自研） |
 | 3 SLT 门禁化 | **三重免费资产全部现成**：①SQLite SLT 语料 1.1GB 已落盘（§5.5 #2 已搬运）②PG regress 语料（源码公开，同 harness 复用）③**sqllogictest-rs 执行器已是 dev-dependency**（Cargo.toml:513，v0.29.1——DuckDB 自用同款引擎） | 仅 CI 接线（pinned 子集进 ci.yml）+ exec_err 清偿台账 | **~95% 吸收**（本轮七差距中吸收率最高——语料、引擎、先例全在） |
 | 4 驱动矩阵 | **官方驱动自带测试套件直接拿来跑**：psycopg3/pgjdbc/pgx（PG 官方生态，CockroachDB/Yugabyte 同款做法——兼容面测试不是自写协议断言，是把别人家的验收卷子拿来考自己）；psqlodbc | pgwire 差异层的 fixture 修剪（不支持的特性跳过台账，同 SLT 模式）；Go/Java SDK 按产品承诺排期 | **~70% 吸收**（考卷别人的，只是按方言裁卷） |
@@ -761,7 +761,7 @@ SQLancer 对打 PKS：pgwire DML fallback 已通（2026-09-02 census 实测：se
 
 #### W1 净增量
 - 谱系 #18（SLT 黄金语料）：门禁化 ✅（CI 阻断 + 台账）。
-- 谱系 #21（确定性仿真）：loom 真用起来 ✅（3 模型 10 测试，引擎吸收，模型自研）。
+- 谱系 #21（确定性仿真）：loom 真用起来 ✅（**现况 5 模型 13 测试**，引擎吸收，模型自研；初记 3 模型 10 测试，2026-09-06 `1d871182` 扩 batch_window + txn_journal_full）。
 - 谱系 #5（常驻化运营）：sqlsmith 接线 ✅ + watch 守护 ✅。
 
 ### 11.7 W2 实施记录（2026-09-05 下午，W1 收尾 + W2 三件）
