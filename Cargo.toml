@@ -43,6 +43,14 @@ crate-type = ["rlib", "cdylib"]
 name = "pks-db"
 path = "src/main.rs"
 
+# raft-node：WSL2 双进程隔离测试的节点二进制（plan41 #24 W3 台阶）。
+# 单节点独立进程（gRPC + 控制 HTTP + WAL 持久化），编排器=tests/
+# wsl_two_process_tests.rs（Windows 侧 cargo test 调 wsl 启停）。
+[[bin]]
+name = "raft-node"
+path = "src/bin/raft-node.rs"
+required-features = ["distributed"]
+
 # TPC-H 端到端基准——重型（release 全量数据），仅 manual-bench 时编译。
 [[bin]]
 name = "benchmark"
@@ -547,6 +555,11 @@ naga = { version = "29", features = ["glsl-in", "spv-out"] }
 # 铁律 15/CI 优化：所有 benchmark 统一门控 manual-bench feature，
 # 默认（cargo test / cargo check）不编译 benchmark，避免全量测试被拖慢。
 # 跑 benchmark：cargo bench --features manual-bench
+[[bench]]
+name = "d4_wal_perf_probe"
+harness = false
+# CR-2026-09-06-D4：send_gate 串行化的吞吐回归探针（无 harness，打印 RESULT 行）
+
 [[bench]]
 name = "dsqp_benchmark"
 harness = false
