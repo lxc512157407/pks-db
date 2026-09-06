@@ -507,6 +507,14 @@ export interface AuditStatusView {
     retention_days: number
     archive_dir: string
     gc_interval_secs: number
+    /** 快速检查间隔（秒）：水位达到提前触发线立即 GC，不等大周期 */
+    gc_check_interval_secs?: number
+    /** 提前触发系数：热表条数 ≥ max_entries × 本值即提前触发（1.0=关闭） */
+    gc_trigger_ratio?: number
+    /** 低水位系数：GC 后删到 max_entries × 本值（滞回防抖动） */
+    gc_low_watermark_ratio?: number
+    /** 审计写入 channel 容量（在途内存上限 ≈ 容量 × ~80KB/条） */
+    channel_capacity?: number
     enabled: boolean
   }
   audit_enabled: boolean

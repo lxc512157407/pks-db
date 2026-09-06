@@ -33,6 +33,36 @@ macro_rules! declare_dsqp_operations {
                 ]
             }
 
+            /// 服务端当前协议版本（spec §10.3.3，plan35）——与 `docs/dsqp.md`
+            /// 规范文档版本对齐（v1.6：意图闸门/admin 双通道/载荷协商/版本协商
+            /// 语义全部就位）。每升一版 +1，并保持对旧版本的"加不加删"兼容。
+            pub const SUPPORTED_PROTOCOL_VERSION: &'static str = "1.6";
+
+            /// 兼容接受的版本集合（含当前）。"加不加删"原则下 1.0 起的全部
+            /// 1.x 声明语义仍成立（只增不删）；超出集合（更高版本/非 1.x/
+            /// 非法格式）= 服务端无法保证语义解释 → `INVALID_REQUEST` 拒绝
+            /// （fail-closed：静默按旧语义解释未知版本 = 静默错误结果）。
+            pub const SUPPORTED_PROTOCOL_VERSIONS: &'static [&'static str] =
+                &["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6"];
+
+            /// 版本协商校验（spec §10.3.3，plan35 落地）。
+            ///
+            /// - `None`：客户端未声明 → 按当前版本处理（响应不回显版本字段）
+            /// - `Some(v)` 且 v ∈ SUPPORTED_PROTOCOL_VERSIONS → 放行（响应回显）
+            /// - 其他 → Err（错误消息列出支持集，客户端可自愈）
+            pub fn validate_protocol_version(declared: Option<&str>) -> Result<(), String> {
+                match declared {
+                    None => Ok(()),
+                    Some(v) if Self::SUPPORTED_PROTOCOL_VERSIONS.contains(&v) => Ok(()),
+                    Some(v) => Err(format!(
+                        "unsupported protocol_version '{}': this server supports {:?} (current: {})",
+                        v,
+                        Self::SUPPORTED_PROTOCOL_VERSIONS,
+                        Self::SUPPORTED_PROTOCOL_VERSION,
+                    )),
+                }
+            }
+
             /// 判断操作是否需要表名参数。
             ///
             /// 基于代码审查建议（P1-3）：消除硬编码操作列表，
@@ -337,10 +367,122 @@ impl std::str::FromStr for DsqpOperation {
 #[cfg(test)]
 mod operation_coverage_tests {
     use super::*;
+    use crate::protocol_types::request::DsqpRequest;
 
     // =========================================================================
     // Stage 1: Coverage - Macro-generated code completeness
     // =========================================================================
+
+    // ── plan35 版本协商（spec §10.3.3）──
+
+    /// 当前版本常量与支持集末位一致（防止两处漂移）
+    #[test]
+    fn current_version_is_last_of_supported_set() {
+        let last = DsqpOperation::SUPPORTED_PROTOCOL_VERSIONS
+            .last()
+            .copied()
+            .expect("支持集非空");
+        assert_eq!(
+            DsqpOperation::SUPPORTED_PROTOCOL_VERSION,
+            last,
+            "SUPPORTED_PROTOCOL_VERSION 必须是支持集的最新版本"
+        );
+    }
+
+    /// None = 未声明 → 放行（按当前版本处理）
+    #[test]
+    fn undeclared_version_passes() {
+        assert!(DsqpOperation::validate_protocol_version(None).is_ok());
+    }
+
+    /// 支持集内声明（1.0 初始版本 + 当前 1.6）→ 放行
+    #[test]
+    fn declared_supported_versions_pass() {
+        for v in DsqpOperation::SUPPORTED_PROTOCOL_VERSIONS {
+            assert!(
+                DsqpOperation::validate_protocol_version(Some(v)).is_ok(),
+                "声明 {v} 应放行"
+            );
+        }
+    }
+
+    /// 更高版本/非法格式 → 拒绝且错误消息含支持集（客户端可自愈）
+    #[test]
+    fn declared_unsupported_versions_rejected_with_selfhealing_message() {
+        for bad in ["9.9", "2.0", "1.7", "abc", ""] {
+            let err = DsqpOperation::validate_protocol_version(Some(bad))
+                .expect_err(&format!("声明 {bad:?} 应拒绝"));
+            assert!(
+                err.contains("1.6"),
+                "错误消息应含当前版本供客户端自愈，实际：{err}"
+            );
+        }
+    }
+
+    /// supported_operations（宏派生）非空且覆盖 spec §2.0 速查表的 10 个
+    /// 高层操作。速查表把 **MCP 路由面动作**与 **DSQP wire 原子操作**混列——
+    /// plan35 对账钉死的分层映射（tools_route.rs 路由表 ↔ 宏清单）：
+    /// `query`→Select 别名 / `transact`→saga+pipeline / `memory`→
+    /// remember+recall+forget / `watch`→observe+subscribe / `graph`→
+    /// graph_* 族；其余 5 个为直接 wire 名。
+    #[test]
+    fn all_operation_names_covers_spec_table() {
+        let names = DsqpOperation::all_operation_names();
+        assert!(!names.is_empty(), "宏派生操作清单非空");
+        let require_all = |family: &[&str]| {
+            for op in family {
+                assert!(
+                    names.contains(op),
+                    "spec §2.0 操作族 `{family:?}` 的 wire 操作 `{op}` 不在宏派生清单中"
+                );
+            }
+        };
+        require_all(&["insert"]);
+        require_all(&["update"]);
+        require_all(&["delete"]);
+        require_all(&["actuate"]);
+        require_all(&["admin"]);
+        // query ≡ Select（wire 别名）：FromStr 语义存在性
+        assert!(
+            "query".parse::<DsqpOperation>().is_ok(),
+            "spec §2.0 操作 `query` 应可解析（Select 别名）"
+        );
+        require_all(&["saga", "pipeline"]); // transact 族
+        require_all(&["remember", "recall", "forget"]); // memory 族
+        require_all(&["observe", "subscribe"]); // watch 族
+        require_all(&["graph_add_edge"]); // graph 族（代表性 wire 名）
+    }
+
+    /// wire 兼容：protocol_version 字段 skip_serializing_if —— 未声明时
+    /// DsqpRequest 序列化不含该键（旧客户端/旧服务端互操作零破坏）
+    #[test]
+    fn undeclared_protocol_version_absent_from_wire() {
+        let req = DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".into(),
+            ..Default::default()
+        };
+        let s = serde_json::to_string(&req).expect("序列化应成功");
+        assert!(
+            !s.contains("protocol_version"),
+            "未声明版本时 wire 不得出现 protocol_version 键，实际：{s}"
+        );
+    }
+
+    /// wire 往返：声明版本 → 序列化含该键 → 反序列化还原
+    #[test]
+    fn declared_protocol_version_roundtrips() {
+        let req = DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".into(),
+            protocol_version: Some("1.0".into()),
+            ..Default::default()
+        };
+        let s = serde_json::to_string(&req).expect("序列化应成功");
+        assert!(s.contains("\"protocol_version\":\"1.0\""), "实际：{s}");
+        let back: DsqpRequest = serde_json::from_str(&s).expect("反序列化应成功");
+        assert_eq!(back.protocol_version.as_deref(), Some("1.0"));
+    }
 
     #[test]
     fn all_operation_names_completeness() {
@@ -587,15 +729,8 @@ mod operation_coverage_tests {
             (DsqpOperation::VectorSearch, true),
             (DsqpOperation::TextSearch, true),
             (DsqpOperation::HybridSearch, true),
-            (DsqpOperation::Observe, true),
-            (DsqpOperation::Actuate, true),
-            (DsqpOperation::Subscribe, true),
-            (DsqpOperation::Remember, true),
-            (DsqpOperation::Recall, true),
-            (DsqpOperation::Forget, true),
             (DsqpOperation::Saga, true),
             (DsqpOperation::Pipeline, true),
-            (DsqpOperation::Call, true),
         ];
 
         let no_table_required = vec![
@@ -606,6 +741,30 @@ mod operation_coverage_tests {
             (DsqpOperation::Restore, false),
             (DsqpOperation::Metrics, false),
             (DsqpOperation::DropTable, false),
+            (DsqpOperation::Admin, false),
+            // plan35 修正（2026-09-06）：以下各操作挪入本组——实现侧排除名单
+            // 与 §注释（spec wire 上本就不带 table 字段：watch 订阅以
+            // action+since 工作、memory 作用域、graph 节点是字符串 ID、
+            // actuate/call 为 target/action 参数化动作）自诞生即如此，本测试
+            // 此前误放 requires_table 组（pre-existing 红，实现有设计注释
+            // 背书，断言错）。
+            (DsqpOperation::Remember, false),
+            (DsqpOperation::Recall, false),
+            (DsqpOperation::Forget, false),
+            (DsqpOperation::Observe, false),
+            (DsqpOperation::Subscribe, false),
+            (DsqpOperation::GraphAddEdge, false),
+            (DsqpOperation::GraphQueryEdge, false),
+            (DsqpOperation::GraphQueryDegree, false),
+            (DsqpOperation::GraphTopNodes, false),
+            (DsqpOperation::KgAddTriple, false),
+            (DsqpOperation::KgQuery, false),
+            (DsqpOperation::KgPathQuery, false),
+            (DsqpOperation::KgTransitiveClosure, false),
+            (DsqpOperation::KgForwardReason, false),
+            (DsqpOperation::KgStats, false),
+            (DsqpOperation::Actuate, false),
+            (DsqpOperation::Call, false),
         ];
 
         for (op, expected) in requires_table {

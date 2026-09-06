@@ -2032,20 +2032,42 @@ AI 可以在执行前预检查询计划，了解性能影响：
 
 #### 10.3.3 版本协商
 
-请求中携带协议版本，响应中返回服务端支持的操作列表：
+请求中携带协议版本，响应中返回服务端当前版本与支持的操作列表：
 
 ```json
-// 请求头：
+// 请求头（HTTP 双落点之二）：
 "dsqp-version": "1.0"
 
-// 响应中：
+// 或请求体一等字段（嵌入式/MCP/HTTP 全通道；header 与 body 同时出现时 body 优先）：
+{ "operation": "query", "table": "t", "protocol_version": "1.0" }
+
+// 响应中（仅请求显式声明版本时回显——协商驱动；未声明响应不含以下两字段，wire 零变化）：
 {
-  "protocol_version": "1.0",
-  "supported_operations": ["insert", "query", "update", "delete", "transact", "memory", "watch", "graph", "actuate"]
+  "protocol_version": "1.6",
+  "supported_operations": ["select", "insert", "upsert", "update", "delete", "bulk_insert", "bulk_upsert", "aggregate", "observe", "actuate", "subscribe", "remember", "recall", "forget", "saga", "pipeline", "call", "begin", "commit", "rollback", "..."]
 }
 ```
 
+**版本语义（2026-09-06 plan35 落地定稿）**：
+
+- 服务端当前版本 = **v1.6**（与 §九 版本历史表对齐）；支持集 = `1.0`..=`1.6`
+  （"加不加删"原则下 1.0 起全部 1.x 声明语义仍成立）。
+- 请求**未声明**版本：按服务端当前版本处理，响应不回显版本字段（存量客户端
+  与既有部署 wire 零变化）。
+- 声明**在支持集内**：放行，响应回显 `protocol_version`（服务端实际版本）与
+  `supported_operations`（wire 原子操作全集，由实现宏单一事实源派生——§2.0
+  速查表的 `query`/`transact`/`memory`/`watch`/`graph` 是 MCP 路由面动作名，
+  wire 上分别对应 select / saga+pipeline / remember·recall·forget /
+  observe+subscribe / graph_* 族）。
+- 声明**更高版本或非法格式**：拒绝（`INVALID_REQUEST`，错误消息含支持集供
+  客户端自愈）——fail-closed：静默按旧语义解释未知版本 = 静默错误结果，重于
+  拒绝。
+- 实现校验点：executor dispatch 入口（一切副作用之前——协商失败不消耗幂等键/
+  触发闸门 token）。
+
 遵循"加不加删"原则：只增加操作和参数，永不删除或修改已有语义。
+规范↔代码零漂移由 `tests/dsqp_spec_drift_tests.rs` 门禁双向保障（§2.0 操作表
+存在性 + §九 最新版本 == 实现常量；任一侧单方面演进即红）。
 
 #### 10.3.4 批量操作上限与资源控制
 

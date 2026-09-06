@@ -1,11 +1,11 @@
 # Plan 17：PQC 转型主线（后量子密码学插件化预研）
 
-> **状态**：⬜ 未启动（Tier 3 路线图跟踪，2026 年不动主 crate src/）
+> **状态**：🟢 **M1"跟踪就绪"达成（2026-09-06 执行落账）**——S17.1 跟踪文档（`docs/pqc-tracking/` 4 份，RFC 9954/IANA curveSM2MLKEM768 两处实测核验）+ S17.2 插件 crate 骨架（`plugins/sec-pqc`，build + smoke 2/2 + lib 5/5 + 门禁 B/C 过）+ S17.6 学术评估报告（论文原文实测）+ S17.7 v1.0 归档（`docs/archive/plan17-v1-original.md`）全部完成；**S17.3/S17.4/S17.5 按时间线排队**（2026-Q4 / 2027-Q1 / 2027-Q2，启动前须重评标准稳定性与 pqcrypto audit）。逐项验收记录见 §9.2。
 > **优先级**：P3（长期预研，不阻断主线 Plan 14/15/16/18/19）
 > **依赖**：Plan 18（插件化架构命名规范 + 三道门禁）、Plan 14（安全红线与信创合规）
 > **预估任务数**：7 个 Section（S17.1-S17.7）
 > **性质声明**：本文档是 **PQC 转型路线图**，2026 年以"标准跟踪 + 独立 crate PoC"为主，**不改动主 crate 任何 src/ 代码**（铁律 11 升级版）。
-> **顶层依据**：[`docs/crypto-strategy-2026.md`](../docs/crypto-strategy-2026.md) §5 PQC 路线图
+> **顶层依据**：`docs/crypto-strategy-2026.md` §5 PQC 路线图（该文档已随工程演进移除，plan17 §0.2/§2.3 为其存档摘要）
 
 ---
 
@@ -420,12 +420,12 @@ impl Sm2MlKem768KeyPair {
 
 | 里程碑 | 内容 | 预计完成 | 依赖 |
 |--------|------|----------|------|
-| **M1：跟踪就绪** | S17.1 文档 + S17.2 crate 骨架 | 2026-Q3 | Plan 18 §18.1 命名规范 |
+| **M1：跟踪就绪** | S17.1 文档 + S17.2 crate 骨架 | 2026-Q3 → **✅ 2026-09-06 达成**（见 §9.2） | Plan 18 §18.1 命名规范 |
 | **M2：ML-KEM 可用** | S17.3 KAT 全过 + benchmark | 2027-Q1 | M1 |
 | **M3：ML-DSA 可用** | S17.4 KAT 全过 + benchmark | 2027-Q2 | M1 |
 | **M4：混合可用** | S17.5 SM2MLKEM768 PoC | 2027-Q3 | M2 |
 | **M5：互通验证** | S17.5 与 OpenSSL/Tongsuo 互通 | 2028-Q1 | M4 + Tongsuo 支持 |
-| **M6：学术储备** | S17.6 ID-ML-KEM 评估报告 | 2028-Q3 | 论文进展（外部） |
+| **M6：学术储备** | S17.6 ID-ML-KEM 评估报告 | 2028-Q3 → **✅ 2026-09-06 首轮评估提前完成**（论文原文实测，`docs/pqc-tracking/id-ml-kem.md`；国标窗口重评） | 论文进展（外部） |
 
 ### 4.3 关键决策点
 
@@ -619,5 +619,34 @@ impl Sm2MlKem768KeyPair {
 **状态**：⬜ 未启动（Tier 3 路线图跟踪）。Tier 3 前瞻路线图，2026 年不做主 crate 修改。主线 Plan 4/6/8 现已全部关闭，PQC 可开始独立 crate 预研。国密 PQC 国标未出（预计 2027-2028），ID-ML-KEM 2028 年前不实施。
 
 > **后续回归验收说明**：下次回归审核时，直接在本章节下方新增 `### 9.2 第 2 轮审核` 条目，不覆盖本次记录。
+
+---
+
+### 9.2 第 2 轮审核（2026-09-06，AI Agent，M1 执行落账）
+
+| 项 | 内容 |
+|----|------|
+| **审核轮次** | 第 2 轮（M1 里程碑执行验收） |
+| **审核日期** | 2026-09-06 |
+| **审核者** | AI Agent |
+| **审核方法论** | 铁律 11（源码/URL 实测）+ 铁律 24（编译实跑）+ 铁律 13（不宣称已支持 PQC） |
+
+#### 逐 Section 验收记录
+
+| Section | 动作 | 验收证据 |
+|----|------|------|
+| **S17.1** ✅ | 建 `docs/pqc-tracking/` 4 份（standards/ngcc/industry/id-ml-kem） | 覆盖 NIST/IETF/NGCC/Cloudflare/Tongsuo 五维度；**2 处 URL 本会话实测**（datatracker→发现 hybrid-design 已成 **RFC 9954**（2026-07，Informational）；IANA→注册名实为 **curveSM2MLKEM768**（Recommended=N，承载 draft-yang-tls-hybrid-sm2-mlkem-03）——两处与本文 §1.3/§3.5 立项口径有偏差，已入跟踪文档复审记录，正文 draft 引用留待下次 Plan 修订更新）；其余 URL 诚实标 [待验]（FIPS PDF 非自动抓取格式） |
+| **S17.2** ✅ | 建 `plugins/sec-pqc/`（包名 pks-plugin-sec-pqc，对齐 sec-xinchuang 先例：workspace 成员 + 独立构建 + 主 crate 空 feature 规避循环依赖——**实现形态与 §2.2 草案"optional 依赖"不同**，plan34 后循环依赖约束所致） | `cargo build --manifest-path plugins/sec-pqc/Cargo.toml` Finished（5m48s，含主 crate 全量重编）；smoke_tests **2/2 绿**（实例化/命名契约/Send+Sync）；lib 单测 **5/5 绿**；门禁 B：`--no-default-features`（9.79s）与 `--features sec-pqc`（6.86s）双路径 Finished；**门禁 C 实测通过**（grep Cargo.lock 零 PQC 算法 crate）；CI 新增 `pqc-plugin-build` job（ci.yml，build+smoke+门禁C 步骤，**YAML safe_load 解析验证 13 jobs 通过**）。CI 形态与原文差异说明：§3.2 验收原文要求"主 crate `--features sec-pqc` 构建"——现实架构下 sec-pqc 是空标记 feature（循环依赖约束，同 sec-xinchuang 先例），主 crate 构建该 feature 无增量意义，故 CI 验证对象改为**插件 crate 自身 build+smoke**（语义等价：PQC 代码始终编译在插件 crate 内） |
+| S17.3 | 未启动（时间线 2026-Q4） | 依赖候选（pqcrypto/pqc-kyber）未引入——骨架零 PQC 依赖即门禁 C 基线 |
+| S17.4 | 未启动（时间线 2027-Q1） | 同上 |
+| S17.5 | 未启动（时间线 2027-Q2） | 模块 doc 已按 **RFC 9954** 预记语义契约修正点（拼接法/KEM 复用抗性/定长秘密） |
+| **S17.6** ✅（评估报告先行，代码禁令维持） | 建 `docs/pqc-tracking/id-ml-kem.md` 首轮学术评估 | 论文原文**实测抓取**（arXiv:2602.04238 实为《Post-Quantum Identity-Based TLS for 5G SBA》——比立项摘要信息量更大：GPV 格 trapdoor + Module-NTRU + IBE-TLS 协议）；验收四项全满足（核心贡献 ≤500 字/SM9 对比表/可行性评估/引用 5 篇）；`id_ml_kem.rs` 仅含 todo!() 占位 + deprecated（**生产代码禁令未破**）；重要发现：论文安全级仅 **IND-sID-CPA**（弱于 SM9 的 IND-ID-CCA）——2028 国标窗口重评的关键输入 |
+| **S17.7** ✅ | v1.0 原文归档 | `docs/archive/plan17-v1-original.md`（397 行，git 8cbcd5a4 版本=fiat-crypto/GLV/并行 SM3/SM9-ZK 四机会原文）；归属映射维持 §3.7 记录 |
+
+#### 本轮审核结论
+
+**状态**：🟢 **M1 达成 + M6 首轮评估提前完成**；S17.3/S17.4/S17.5 按时间线排队（外部依赖：pqcrypto audit、标准稳定性、国标窗口）。主 crate src/ 零改动（铁律 11 升级版遵守——仅 Cargo.toml feature 标记位与 workspace members 接线）。sec-pqc feature 不进 default（普通用户零编译成本，§0.3 战略纪律遵守）。**禁止宣称"已支持 PQC"**（§8.2）——本 crate 是接入点，无任何 PQC 算法实现。
+
+> **后续回归验收说明**：下次回归审核新增 `### 9.3 第 3 轮审核` 条目；触发条件 = S17.3 启动（2026-Q4）或 NGCC 国标进展或季度复审到期（2026-12）。
 
 ---

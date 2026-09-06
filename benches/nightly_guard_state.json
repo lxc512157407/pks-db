@@ -1,0 +1,12 @@
+﻿{
+    "message":  "ALERT: watch dead + transcript stale (34.6min)",
+    "warn":  false,
+    "transcript_stale_minutes":  34.6,
+    "process_status":  "DEAD",
+    "timestamp":  "2026-09-06T10:35:30",
+    "process_count":  0,
+    "transcript_status":  "STALE",
+    "alert":  true,
+    "watch_log":  "F:\\datachain\\pks-db\\benches\\reports\\watch_session.log",
+    "transcript_last_write":  "\/Date(1788660054235)\/"
+}

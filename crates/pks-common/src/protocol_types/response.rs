@@ -103,6 +103,15 @@ pub struct DsqpResponse {
     /// 读路径 wire 零变化。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rows_affected: Option<u64>,
+    // ── DSQP 版本协商回显（spec §10.3.3，plan35）──
+    /// 服务端实际协议版本（仅请求显式声明 `protocol_version` 时回显——
+    /// 协商驱动；未协商响应不含本字段，wire 零变化，golden 基线不动）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protocol_version: Option<String>,
+    /// 服务端支持的全操作清单（宏 `all_operation_names()` 派生——单一事实
+    /// 源；仅版本协商响应携带）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub supported_operations: Option<Vec<String>>,
 }
 
 impl Default for DsqpResponse {
@@ -136,6 +145,8 @@ impl Default for DsqpResponse {
             data_arrow: None,
             latest_id: None,
             rows_affected: None,
+            protocol_version: None,
+            supported_operations: None,
         }
     }
 }
@@ -180,6 +191,8 @@ impl DsqpResponse {
             data_arrow: None,
             latest_id: None,
             rows_affected: None,
+            protocol_version: None,
+            supported_operations: None,
         }
     }
 
@@ -217,6 +230,8 @@ impl DsqpResponse {
             data_arrow: None,
             latest_id: None,
             rows_affected: None,
+            protocol_version: None,
+            supported_operations: None,
         }
     }
 
@@ -260,6 +275,8 @@ impl DsqpResponse {
             data_arrow: None,
             latest_id: None,
             rows_affected: None,
+            protocol_version: None,
+            supported_operations: None,
         }
     }
 
@@ -404,6 +421,8 @@ impl DsqpResponse {
             data_arrow: None,
             latest_id: None,
             rows_affected: None,
+            protocol_version: None,
+            supported_operations: None,
         }
     }
 
@@ -440,6 +459,8 @@ impl DsqpResponse {
             data_arrow: None,
             latest_id: None,
             rows_affected: None,
+            protocol_version: None,
+            supported_operations: None,
         }
     }
 
@@ -485,6 +506,8 @@ impl DsqpResponse {
             data_arrow: None,
             latest_id: None,
             rows_affected: None,
+            protocol_version: None,
+            supported_operations: None,
         }
     }
 }

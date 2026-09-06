@@ -1,6 +1,15 @@
 # PKS-DB 并行开发计划总览
 
-> 本目录将 [`LANDING_PLAN.md`](../LANDING_PLAN.md) 拆分为 10 个可独立执行的 Plan，支持多窗口并行开发。
+> **⚠️ 历史档案注记（2026-09-06 全量验证后回填）**：本目录是 2026 年 6 月启动期的
+> 并行开发计划总览，所引 `LANDING_PLAN.md`、`.trae/rules/`、`docs/crypto-strategy-2026.md`
+> 均已随工程演进移除/迁移。**plan0-plan22 主线已全部收口**（验收通过/判定关闭/被
+> 后续 plan 超越，逐文件状态以各 plan 头部"状态"行为准——2026-09-06 已全量对账）。
+> **当前活跃计划在 [`docs/plans/`](../docs/plans/)（plan23-plan48 及专项矩阵）**，
+> 工程纪律以根 [`AGENTS.md`](../AGENTS.md) 为唯一事实源（原 23 条铁律已演进为
+> AGENTS.md + docs/AUDIT-SOP.md 体系）。下文原文保留为启动期档案，依赖图/排期/
+> 引用链接均已过期，勿按其施工。
+
+> 本目录将 `LANDING_PLAN.md`（已移除）拆分为 10 个可独立执行的 Plan，支持多窗口并行开发。
 
 ---
 

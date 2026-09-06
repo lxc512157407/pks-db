@@ -78,7 +78,7 @@
 | S13.5 | 集成到 `scripts/pre-commit.ps1`（Plan 9 S9.R2） | `scripts/pre-commit.ps1` | ✅ | 2026-06-20 |
 | S13.6 | 集成到 `.github/workflows/ci.yml`（llvm-cov 多平台矩阵） | `.github/workflows/ci.yml` | ✅ | 2026-06-20 |
 | S13.7 | 生成首份有效覆盖率报告 + 按模块统计 | `docs/coverage-baseline-2026-06-19.md`（--lib 基线；全量阻塞见 §13.7 阻塞 2） | ✅ 部分 | 2026-06-20 |
-| S13.8 | 补测：未达 99% 的核心模块补测试 | `tests/plan0_*_coverage_tests.rs` | ⛔ 阻塞（cache_table_key 非误诊已排除；全量采集被 Windows std 库进程管理 bug 阻塞，需 Linux CI 生成全量基线） | - |
+| S13.8 | 补测：未达 99% 的核心模块补测试 | `tests/plan0_*_coverage_tests.rs` | ⚠️ **阻塞条件已消除、补测仍开放（2026-09-06 全量验证对账）**：CI 覆盖率门已配置且阻断（`.github/workflows/ci.yml:628` `check-coverage-regression.py --minimum 98.0` + `continue-on-error: false`，Linux runner 每次强制）——原"等 Linux CI 全量基线"的前置已由 CI 常态化满足；但按 98% 门补齐核心模块测试的动作本身仍未执行，达标与否以 CI 实跑为准 | - |
 
 ---
 

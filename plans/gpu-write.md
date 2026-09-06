@@ -65,8 +65,8 @@
 
 | Shader | 文件 | 设计 | Rust 接入状态 |
 |--------|------|------|--------------|
-| **`scan_filter.comp`** | [shaders/scan_filter.comp](file:///f:/datachain/pks-db/shaders/scan_filter.comp) | 4 binding（binary_data/filter_bytes/filter_ops/results）+ push constant 4×u32（row_count/field_count/row_stride/filter_offset），支持 Eq/Ne/Gt/Ge/Lt/Le + AND，保序编码 tag(1B)+payload | ❌ Rust 侧无 pipeline 创建、无 kernel 调用；[executor.rs:144-150](file:///f:/datachain/pks-db/src/storage/gpu/executor.rs#L144) Router 强制 CPU |
-| **`batch_insert.comp`** | [shaders/batch_insert.comp](file:///f:/datachain/pks-db/shaders/batch_insert.comp) | 4 binding（input_data/row_lengths/output_offsets/output_data）+ push constant 2×u32（row_count/header_size） | ❌ Rust 侧无调用；设计粗糙（硬编码 1024B/行 + 依赖外部 prefix sum），**优先级下调** |
+| **`scan_filter.comp`** | [shaders/scan_filter.comp](file:///f:/datachain/pks-db/shaders/scan_filter.comp) | 4 binding（binary_data/filter_bytes/filter_ops/results）+ push constant 4×u32（row_count/field_count/row_stride/filter_offset），支持 Eq/Ne/Gt/Ge/Lt/Le + AND，保序编码 tag(1B)+payload | ✅ **已接通（2026-09-06 全量验证回填：原 ❌ 过期）**——`crates/pks-gpu/src/gpu/executor.rs` scan_filter GPU 路径在役；batch_distance/batch_reduce 同批接通 GPU |
+| **`batch_insert.comp`** | [shaders/batch_insert.comp](file:///f:/datachain/pks-db/shaders/batch_insert.comp) | 4 binding（input_data/row_lengths/output_offsets/output_data）+ push constant 2×u32（row_count/header_size） | ❌ **仍未接通（2026-09-06 复核维持）**：`GpuExecutorImpl::batch_insert_serialize`（executor.rs:90-92）与 CpuExecutor（:44-46）均直调 `batch_insert_serialize_cpu`——shader 在、dispatch 走 CPU；设计粗糙（硬编码 1024B/行 + 依赖外部 prefix sum），**优先级维持下调**（P3） |
 
 ### 2.4 关键不一致：CPU 与 GPU 编码路径不统一（接通前必须解决）
 

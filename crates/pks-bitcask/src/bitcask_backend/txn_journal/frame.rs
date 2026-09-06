@@ -58,6 +58,21 @@ pub(crate) enum ReplayError {
     Eof,
     /// 帧损坏 / 截断（尾部撕裂写入）。
     Corrupt(String),
+    /// CR-2026-09-06-C2b：IO 级错误（权限/磁盘故障等，非 EOF 也非格式问题）。
+    /// 必须与 Corrupt 区分：Corrupt 在文件尾部 = 撕裂写入，安全截断继续；
+    /// Io 错误意味着日志可能整体不可读，截断会静默丢弃全部 undo 信息——
+    /// 上抛让 open 拒绝脏启动（replay_error 路径）。
+    Io(String),
+}
+
+/// CR-2026-09-06-C2b：把 io::Error 按 kind 分类（EOF / IO 错误）。
+/// 仅 UnexpectedEof 是"读完了"；其余 IO 错误一律 Io（上抛）。
+pub(super) fn map_io_err(e: io::Error) -> ReplayError {
+    if e.kind() == std::io::ErrorKind::UnexpectedEof {
+        ReplayError::Eof
+    } else {
+        ReplayError::Io(format!("io error during replay: {e}"))
+    }
 }
 
 /// 读取恰好 1 字节，EOF 视为正常结束。
@@ -65,11 +80,5 @@ pub(super) fn read_exact_or_eof(
     file: &mut std::fs::File,
     buf: &mut [u8; 1],
 ) -> Result<(), ReplayError> {
-    file.read_exact(buf).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::UnexpectedEof {
-            ReplayError::Eof
-        } else {
-            ReplayError::Corrupt(format!("read failed: {e}"))
-        }
-    })
+    file.read_exact(buf).map_err(map_io_err)
 }

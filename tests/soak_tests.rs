@@ -28,6 +28,10 @@ use std::time::{Duration, Instant};
 /// 审计 __audit_log 无界累积（2026-09-04 v6 归因实锤，probe K 2-4 行/op）。
 /// 经 with_audit_config 真正接线：默认上限 5000 条（FIFO 归档 WORM），
 /// GC 间隔默认 300s，均可被环境变量覆盖。
+/// 2026-09-05 v9 优化：双时钟（gc_check_interval_secs 快速检查水位）+
+/// 高低水位滞回（gc_trigger_ratio 提前触发、gc_low_watermark_ratio 删到低水位），
+/// 峰值内存 = 触发线 × ~80KB/条（默认 5000×0.8×80KB ≈ 320MB），比 v8/v9
+/// 实测峰值 469~714MB 降 30~55%。
 fn soak_db() -> pks_db::engine::PksDb {
     let max_entries: u64 = std::env::var("SOAK_AUDIT_MAX_ENTRIES")
         .ok()
@@ -40,6 +44,10 @@ fn soak_db() -> pks_db::engine::PksDb {
     let mut audit = pks_db::config::AuditConfig::default();
     audit.max_entries = max_entries;
     audit.gc_interval_secs = gc_secs;
+    audit.gc_check_interval_secs = 60; // 双时钟：60s 检查一次水位
+    audit.gc_trigger_ratio = 0.8; // 水位到 4000 即提前触发
+    audit.gc_low_watermark_ratio = 0.5; // GC 删到 2500（滞回防抖动）
+    audit.channel_capacity = 1000; // 在途缓冲 1000 条 × ~80KB ≈ 80MB
     PksDbBuilder::memory()
         .with_admin_enabled(true)
         .with_audit_config(audit)

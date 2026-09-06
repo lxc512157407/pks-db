@@ -483,7 +483,9 @@ impl TableProvider for PksTableProvider {
             self.storage
                 .scan_filtered(&self.table, &HashMap::new())
                 .map_err(|e| {
-                    DataFusionError::External(format!("PKS scan_filtered(全表) failed: {e}").into())
+                    DataFusionError::External(
+                        format!("PKS scan_filtered(full-table) failed: {e}").into(),
+                    )
                 })?
         } else {
             // 无 filter 且无归属注入（off 档 / 超管 / 内部表）= DELETE FROM t（全删）

@@ -9,7 +9,10 @@
 
 use crate::engine::PksDb;
 use crate::mcp::server::McpServer;
-use crate::protocol::{FilterOp, parse_filter};
+// plan34 后 parse_filter 真身在 pks_common::protocol_types::filter（本 crate
+// protocol 门面只导出 FilterOp/filter 子模块——plan35 复核补 import 修正）
+use crate::protocol::FilterOp;
+use pks_common::protocol_types::parse_filter;
 use serde_json::{Value, json};
 
 fn make_server_with_data(n: usize) -> McpServer {

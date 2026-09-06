@@ -35,6 +35,15 @@ where
         .unwrap_or("application/json")
         .to_string();
 
+    // plan35 版本协商（spec §10.3.3）双落点之一：`DSQP-Version` HTTP header。
+    // 请求体显式 protocol_version 字段优先；body 未声明时 header 作为协商
+    // 声明注入（校验在 executor dispatch 入口统一执行）。
+    let dsqp_version_header: Option<String> = req
+        .headers()
+        .get("dsqp-version")
+        .and_then(|v| v.to_str().ok())
+        .map(String::from);
+
     // 外部请求身份（plan31 2.1）：请求已过入口门（check_auth 或 per-user
     // API Key 扩展门），统一走 resolve_principal 三源链——会话 → per-user
     // Key（受限 Principal，RBAC 按角色求值）→ 全局 Key ≡ super_admin。
@@ -133,8 +142,9 @@ where
         // via_principal（集群转发）优先；否则回退 API key 身份（外部请求）。
         let (principal, cleaned_body) = extract_via_principal(body_str);
         let effective_principal = principal.or(auth_principal);
+        let version_header = dsqp_version_header.clone();
         let response = crate::auth::principal_context::scope(effective_principal, async {
-            dispatch_native_dsqp(&cleaned_body, server)
+            dispatch_native_dsqp(&cleaned_body, server, version_header)
         })
         .await;
         Ok(session_json_response(
@@ -149,8 +159,16 @@ where
 ///
 /// JSON-RPC 信封（`method` 字段）不是 /dsqp 协议——返回 -32600 指引 /mcp，
 /// 不再回歧义的 -32700 Parse error（旧实现把协议用错伪装成解析失败）。
-fn dispatch_native_dsqp(body: &str, server: &McpServer) -> serde_json::Value {
-    let v: serde_json::Value = match serde_json::from_str(body) {
+///
+/// `header_version`：`DSQP-Version` HTTP header（plan35 双落点之二）。请求体
+/// 显式 `protocol_version` 字段优先；body 未声明时注入 header 值——版本校验
+/// 与响应回显在 executor dispatch 统一执行（此函数只做落点合并）。
+fn dispatch_native_dsqp(
+    body: &str,
+    server: &McpServer,
+    header_version: Option<String>,
+) -> serde_json::Value {
+    let mut v: serde_json::Value = match serde_json::from_str(body) {
         Ok(v) => v,
         Err(e) => {
             return json!({
@@ -165,6 +183,12 @@ fn dispatch_native_dsqp(body: &str, server: &McpServer) -> serde_json::Value {
                 "message": "Invalid Request: /dsqp 只接受原生 DSQP JSON（顶层 operation 字段）；MCP 协议请求请发 /mcp",
             }
         });
+    }
+    // plan35：header 版本声明回填（请求体显式字段优先，缺省注入）。
+    if let (Some(hv), Some(obj)) = (header_version, v.as_object_mut())
+        && !obj.contains_key("protocol_version")
+    {
+        obj.insert("protocol_version".to_string(), json!(hv));
     }
     match server.call_dsqp(&v) {
         // call_dsqp 返回 JSON 文本（业务层已序列化），原样解析回 Value 透传

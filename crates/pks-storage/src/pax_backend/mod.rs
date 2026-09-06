@@ -542,6 +542,7 @@ impl PaxBackend {
         }
         let reader = WalReader::open(&wal_path)?;
         let mut count = 0;
+        let mut last_applied_lsn: u64 = 0; // CR-2026-09-06-D2：乱序检测基准
         for (entry_index, entry) in reader.enumerate() {
             let entry = match entry {
                 Ok(e) => e,
@@ -580,7 +581,24 @@ impl PaxBackend {
                     break;
                 }
             };
-            // B86: 传播闭包内部错误
+            // B86: 传播闭包内部错误。
+            // CR-2026-09-06-D2：物理乱序容忍——按帧到达（物理文件）序 apply。
+            // GroupCommitWal 并发写下 LSN 分配与 channel send 有交错窗口，
+            // WAL 文件内相邻两条可能出现 lsn 倒置（如 ...lsn=7, lsn=6）。
+            // 崩溃恢复的 apply_fn 是"同 key last-write-wins"语义：乱序对同 key
+            // 会回放出错误终态。此处在 apply 前对相邻 lsn 倒置告警（数据面不改，
+            // 排查依据），完整的按 LSN 排序回放属于 WAL 写路径串行化改造（登记
+            // 为后续工作，不在本次修复内——改写路径需动 GroupCommitWal 临界区，
+            // 风险面大，先以观测性收敛）。
+            if entry.lsn.0 <= last_applied_lsn {
+                tracing::warn!(
+                    lsn = entry.lsn.0,
+                    last_applied_lsn,
+                    "WAL replay: non-monotonic LSN detected (concurrent-write interleave); \
+                     same-key replay order may differ from commit order"
+                );
+            }
+            last_applied_lsn = last_applied_lsn.max(entry.lsn.0);
             apply_fn(&pax_entry.table, pax_entry.key, &pax_entry.op)?;
             count += 1;
         }

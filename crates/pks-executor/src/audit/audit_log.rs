@@ -44,7 +44,9 @@ const AUDIT_FLUSH_BATCH: usize = 64;
 /// 后台 writer 攒批超时：超过此时长无论攒够几条都 flush（保证低延迟）。
 const AUDIT_FLUSH_TIMEOUT: Duration = Duration::from_millis(500);
 /// channel 容量：足够吸收突发，并在落表落后时背压限流（仿 WAL 的 10000）。
-const AUDIT_CHANNEL_CAPACITY: usize = 10000;
+/// attach_storage_with_retention 未传 channel_capacity 时使用；
+/// 配置值 >0 时优先配置（新部署默认 1000，见 AuditConfig::channel_capacity 注释）。
+const AUDIT_CHANNEL_CAPACITY: usize = 1000;
 
 /// 审计日志条目（序列化进 `__audit_log` 表的一行）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -169,6 +171,14 @@ pub struct RetentionConfig {
     pub archive_dir: String,
     /// GC 轮询间隔（秒）。
     pub gc_interval_secs: u64,
+    /// 快速检查间隔（秒）：水位达到提前触发线立即 purge（双时钟）。
+    pub gc_check_interval_secs: u64,
+    /// 提前触发系数：热表条数 ≥ max_entries × 本值即提前 purge。
+    pub gc_trigger_ratio: f64,
+    /// 低水位系数：FIFO 驱逐目标 = 删到 max_entries × 本值（滞回防抖动）。
+    pub gc_low_watermark_ratio: f64,
+    /// 审计写入 channel 容量（0 = 用内置默认 1000）。
+    pub channel_capacity: u64,
 }
 
 impl Default for AuditLogManager {
@@ -229,6 +239,10 @@ impl AuditLogManager {
             max_entries: config.max_entries,
             archive_dir: config.archive_dir.clone(),
             gc_interval_secs: config.gc_interval_secs,
+            gc_check_interval_secs: config.gc_check_interval_secs,
+            gc_trigger_ratio: config.gc_trigger_ratio,
+            gc_low_watermark_ratio: config.gc_low_watermark_ratio,
+            channel_capacity: config.channel_capacity,
         })
     }
 
@@ -311,8 +325,14 @@ impl AuditLogManager {
             *self.head_hash.lock().unwrap() = load_head_hash(&rcfg.archive_dir);
         }
 
-        // 3. 启动后台 writer 线程
-        let (tx, rx) = crossbeam_channel::bounded::<AuditEntryWithKey>(AUDIT_CHANNEL_CAPACITY);
+        // 3. 启动后台 writer 线程（channel 容量可由 retention 配置携带，
+        //    0 = 内置默认；新旧调用方（attach_storage 无 retention）不受影响）
+        let capacity = retention
+            .as_ref()
+            .map(|r| r.channel_capacity as usize)
+            .filter(|c| *c > 0)
+            .unwrap_or(AUDIT_CHANNEL_CAPACITY);
+        let (tx, rx) = crossbeam_channel::bounded::<AuditEntryWithKey>(capacity);
         let shutdown = Arc::new(AtomicBool::new(false));
         let shutdown_for_thread = Arc::clone(&shutdown);
         let storage_for_thread: Arc<dyn StorageBackend> = Arc::clone(&storage);
@@ -691,10 +711,25 @@ impl AuditLogManager {
 
     /// 启动 retention GC 后台线程（仿 cold GC sleeper 模式）。
     ///
-    /// 仅在 `retention_days > 0` 时调用。线程周期性扫描 `__audit_log`，
-    /// 把超期记录归档到 WORM 文件后从热表删除，并更新 head_hash 锚点。
+    /// 双时钟触发（2026-09-05 soak v9 优化）：快速检查时钟
+    /// （`gc_check_interval_secs`，默认 60s）监视热表水位，达到提前触发线
+    /// （`max_entries × gc_trigger_ratio`，默认 0.8）立即 purge，不等大周期
+    /// （`gc_interval_secs`）到点——高写入速率下把热表峰值从 max_entries
+    /// 压到 max_entries × ratio，削掉 (1-ratio) 的峰值内存。
     pub fn start_retention_gc(&mut self, cfg: RetentionConfig, storage: Arc<dyn StorageBackend>) {
+        // 快速检查间隔：双时钟里的小周期（0/超大 = 不快速检查，仅到点 GC）
+        let check_interval = if cfg.gc_check_interval_secs > 0 {
+            Duration::from_secs(cfg.gc_check_interval_secs.min(cfg.gc_interval_secs.max(60)))
+        } else {
+            Duration::from_secs(u64::MAX / 2) // effectively disabled
+        };
         let interval = Duration::from_secs(cfg.gc_interval_secs.max(60));
+        // 提前触发线：max_entries × ratio（ratio=1.0 或 max_entries=0 → 关闭）
+        let trigger_line: u64 = if cfg.max_entries > 0 && cfg.gc_trigger_ratio < 1.0 {
+            ((cfg.max_entries as f64) * cfg.gc_trigger_ratio.clamp(0.0, 1.0)) as u64
+        } else {
+            u64::MAX // effectively disabled
+        };
         let gc_shutdown = Arc::new(AtomicBool::new(false));
         let gc_shutdown_for_thread = Arc::clone(&gc_shutdown);
         let head_hash = Arc::clone(&self.head_hash);
@@ -703,22 +738,44 @@ impl AuditLogManager {
 
         let handle = thread::Builder::new()
             .name("pks-audit-retention-gc".to_string())
-            .spawn(move || loop {
-                if gc_shutdown_for_thread.load(Ordering::Relaxed) {
-                    break;
-                }
-                thread::sleep(interval);
-                if gc_shutdown_for_thread.load(Ordering::Relaxed) {
-                    break;
-                }
-                let Some(storage_arc) = weak.upgrade() else {
-                    tracing::debug!("AuditLogManager 已释放，retention GC 线程退出");
-                    return;
-                };
-                if let Err(e) =
-                    Self::purge_expired(&storage_arc, &cfg_for_thread, &head_hash)
-                {
-                    tracing::warn!(error = %e, "审计 retention GC 清除失败（fail-open，下轮重试）");
+            .spawn(move || {
+                let mut last_purge = std::time::Instant::now();
+                loop {
+                    if gc_shutdown_for_thread.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    // 双时钟取小者：快速检查时钟唤醒后判定"水位到线 or 大周期到点"
+                    let sleep_for = check_interval.min(interval);
+                    thread::sleep(sleep_for);
+                    if gc_shutdown_for_thread.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let Some(storage_arc) = weak.upgrade() else {
+                        tracing::debug!("AuditLogManager 已释放，retention GC 线程退出");
+                        return;
+                    };
+                    // 判定是否该 purge：大周期到点，或水位达到提前触发线
+                    let due_by_time = last_purge.elapsed() >= interval;
+                    let due_by_watermark = trigger_line != u64::MAX
+                        && storage_arc.scan(SYS_AUDIT_LOG).map(|r| r.len() as u64).unwrap_or(0)
+                            >= trigger_line;
+                    if !due_by_time && !due_by_watermark {
+                        continue;
+                    }
+                    match Self::purge_expired(&storage_arc, &cfg_for_thread, &head_hash) {
+                        Ok(0) => {}
+                        Ok(n) => {
+                            tracing::info!(
+                                purged = n,
+                                trigger = if due_by_watermark { "watermark" } else { "interval" },
+                                "审计 retention GC：热表瘦身完成（双时钟触发）"
+                            );
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "审计 retention GC 清除失败（fail-open，下轮重试）")
+                        }
+                    }
+                    last_purge = std::time::Instant::now();
                 }
             })
             .expect("审计 retention GC 线程 spawn 失败");
@@ -773,10 +830,23 @@ impl AuditLogManager {
             .cloned()
             .collect();
 
-        // FIFO 超量：超出 max_entries 的最老记录（key 升序前 overflow 条）
-        let overflow: Vec<Row> = if cfg.max_entries > 0 && sorted.len() as u64 > cfg.max_entries
+        // FIFO 驱逐目标（高低水位滞回，2026-09-05 soak v9 优化）：
+        // 旧逻辑删到恰好 max_entries，导致"提前触发"在 trigger_line 处白跑
+        // （此时表 < max_entries，overflow=0）。改为删到 max_entries ×
+        // gc_low_watermark_ratio（默认 0.5），触发线与低水位之间留出接收窗口，
+        // 水位不在触发线附近抖动、GC 不空转。低水位 clamp 到 ≤ trigger_ratio
+        //（配置反序时取小者，保证删完一定低于触发线）。
+        let target_entries: u64 = if cfg.max_entries > 0 {
+            let low_ratio = cfg
+                .gc_low_watermark_ratio
+                .clamp(0.0, cfg.gc_trigger_ratio.clamp(0.0, 1.0));
+            (cfg.max_entries as f64 * low_ratio) as u64
+        } else {
+            0
+        };
+        let overflow: Vec<Row> = if cfg.max_entries > 0 && sorted.len() as u64 > target_entries
         {
-            let overflow_n = (sorted.len() as u64 - cfg.max_entries) as usize;
+            let overflow_n = (sorted.len() as u64 - target_entries) as usize;
             sorted[..overflow_n.min(sorted.len())].to_vec()
         } else {
             Vec::new()
@@ -1357,6 +1427,10 @@ mod tests {
                 .to_string_lossy()
                 .into_owned(),
             gc_interval_secs: 3600,
+            gc_check_interval_secs: 60,
+            gc_trigger_ratio: 0.8,
+            gc_low_watermark_ratio: 0.5,
+            channel_capacity: 1000,
         };
         let _ = std::fs::remove_dir_all(&cfg.archive_dir);
 
@@ -1399,6 +1473,10 @@ mod tests {
                 .to_string_lossy()
                 .into_owned(),
             gc_interval_secs: 3600,
+            gc_check_interval_secs: 60,
+            gc_trigger_ratio: 0.8,
+            gc_low_watermark_ratio: 0.5,
+            channel_capacity: 1000,
         };
         let _ = std::fs::remove_dir_all(&cfg.archive_dir);
 
@@ -1433,6 +1511,10 @@ mod tests {
                 .to_string_lossy()
                 .into_owned(),
             gc_interval_secs: 3600,
+            gc_check_interval_secs: 60,
+            gc_trigger_ratio: 0.8,
+            gc_low_watermark_ratio: 0.5,
+            channel_capacity: 1000,
         };
         let _ = std::fs::remove_dir_all(&cfg.archive_dir);
 
@@ -1488,6 +1570,10 @@ mod tests {
             max_entries: 0,
             archive_dir: archive_dir.clone(),
             gc_interval_secs: 3600,
+            gc_check_interval_secs: 60,
+            gc_trigger_ratio: 0.8,
+            gc_low_watermark_ratio: 0.5,
+            channel_capacity: 1000,
         };
 
         mgr.attach_storage_with_retention(Arc::clone(&storage), &eg, &rg, Some(cfg.clone()))
@@ -1552,6 +1638,10 @@ mod tests {
                 .to_string_lossy()
                 .into_owned(),
             gc_interval_secs: 3600,
+            gc_check_interval_secs: 60,
+            gc_trigger_ratio: 0.8,
+            gc_low_watermark_ratio: 0.5,
+            channel_capacity: 1000,
         };
         let _ = std::fs::remove_dir_all(&cfg.archive_dir);
 
@@ -1568,6 +1658,95 @@ mod tests {
         // 热表记录数不变
         let remaining = storage.scan(SYS_AUDIT_LOG).unwrap();
         assert_eq!(remaining.len(), 5, "热表记录不应减少");
+
+        let _ = std::fs::remove_dir_all(&cfg.archive_dir);
+    }
+
+    /// 2026-09-05 soak v9 优化：验证高低水位滞回逻辑
+    /// - 触发线 = max_entries × gc_trigger_ratio (0.8 × 3000 = 2400)
+    /// - 低水位 = max_entries × gc_low_watermark_ratio (0.5 × 3000 = 1500)
+    /// 插入 2500 条（超过触发线），验证 purge 后条数降到 ~1500
+    #[test]
+    fn test_gc_watermark_hysteresis() {
+        let (mgr, storage, _eg, _rg) = setup_manager_with_storage();
+        let cfg = RetentionConfig {
+            retention_days: 0, // 不按天删，只按量删
+            max_entries: 3000,
+            archive_dir: std::env::temp_dir()
+                .join("pks_audit_test_watermark")
+                .to_string_lossy()
+                .into_owned(),
+            gc_interval_secs: 3600,
+            gc_check_interval_secs: 60,
+            gc_trigger_ratio: 0.8,
+            gc_low_watermark_ratio: 0.5,
+            channel_capacity: 1000,
+        };
+        let _ = std::fs::remove_dir_all(&cfg.archive_dir);
+
+        // 插入 2500 条（超过触发线 2400）
+        let ts = "2099-12-31T23:59:59.999Z";
+        let timestamps: Vec<&str> = (0..2500).map(|_| ts).collect();
+        insert_audit_rows_with_ts(&storage, &timestamps);
+        std::thread::sleep(Duration::from_millis(200));
+
+        // purge 前应该有 2500 条
+        let before = storage.scan(SYS_AUDIT_LOG).unwrap();
+        assert_eq!(before.len(), 2500, "purge 前应有 2500 条");
+
+        // 手动触发 purge（模拟 GC 线程调用）
+        let purged = mgr.purge_expired_now(&cfg).expect("purge");
+        // 触发线 2400，超出部分 2500-1500=1000 条应被删除
+        assert_eq!(purged, 1000, "应删除 1000 条（删到低水位 1500）");
+
+        // purge 后应剩约 1500 条
+        let after = storage.scan(SYS_AUDIT_LOG).unwrap();
+        assert!(
+            after.len() <= 1550 && after.len() >= 1450,
+            "purge 后应在 1450~1550 区间（低水位 1500 附近），实际 {}",
+            after.len()
+        );
+
+        let _ = std::fs::remove_dir_all(&cfg.archive_dir);
+    }
+
+    /// 验证 gc_trigger_ratio=1.0 时 purge 行为（直接调用 purge_expired_now，
+    /// 不走 GC 线程触发逻辑——测试的是 purge 本身用低水位做目标）。
+    /// max_entries=1000, low_watermark=0.5 → 目标=500，插入 900 条应删 400。
+    #[test]
+    fn test_gc_trigger_ratio_disabled() {
+        let (mgr, storage, _eg, _rg) = setup_manager_with_storage();
+        let cfg = RetentionConfig {
+            retention_days: 0,
+            max_entries: 1000,
+            archive_dir: std::env::temp_dir()
+                .join("pks_audit_test_trigger_off")
+                .to_string_lossy()
+                .into_owned(),
+            gc_interval_secs: 3600,
+            gc_check_interval_secs: 60,
+            gc_trigger_ratio: 1.0, // 关闭提前触发（GC 线程层面）
+            gc_low_watermark_ratio: 0.5,
+            channel_capacity: 1000,
+        };
+        let _ = std::fs::remove_dir_all(&cfg.archive_dir);
+
+        // 插入 900 条（max_entries=1000，低水位目标=500）
+        let ts = "2099-12-31T23:59:59.999Z";
+        let timestamps: Vec<&str> = (0..900).map(|_| ts).collect();
+        insert_audit_rows_with_ts(&storage, &timestamps);
+        std::thread::sleep(Duration::from_millis(200));
+
+        // purge 用低水位做目标：900 - 500 = 400 条应被删除
+        let purged = mgr.purge_expired_now(&cfg).expect("purge");
+        assert_eq!(purged, 400, "900 条删到低水位 500，应删 400 条");
+
+        let after = storage.scan(SYS_AUDIT_LOG).unwrap();
+        assert!(
+            after.len() <= 550 && after.len() >= 450,
+            "purge 后应在 450~550 区间（低水位 500 附近），实际 {}",
+            after.len()
+        );
 
         let _ = std::fs::remove_dir_all(&cfg.archive_dir);
     }

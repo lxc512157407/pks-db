@@ -454,7 +454,7 @@ jobs:
 
 #### 本轮审核结论
 
-**状态**：⏳ 部分完成。9 个工具安装实测完成，3 个有限制（audit/geiger/miri）。CI 集成方案未落地。质量评级 C 级（43/100），需提升至 A 级才能支持开源发布。
+**状态**：⏳ 部分完成（2026-09-06 全量验证对账更新）。9 个工具安装实测完成，3 个有限制（audit/geiger/miri）。~~CI 集成方案未落地~~ **CI 集成已落地且超出原方案**（quality.yml 现有 security-audit/license-check/sbom/miri/tsan/udeps/five-debt-gates/llm-poc-wiring-guard 八类 job + fuzz.yml 独立 fuzz 面；文档内三个阻断项状态：①fuzz target 名错配已修、③protobuf 漏洞已消，②**.semgrep/rules.yml 自定义规则仍缺失**——quality.yml 的 semgrep job 为 informational 不阻断）。质量评级 C 级（43/100）**未复评**，需提升至 A 级才能支持开源发布。
 
 > **后续回归验收说明**：下次回归审核时，直接在本章节下方新增 `### 22.12.2 第 2 轮审核` 条目，不覆盖本次记录。
 

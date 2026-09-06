@@ -189,6 +189,15 @@ pub struct DsqpRequest {
     /// `data_arrow` = base64(Arrow IPC stream)；非法值 → `INVALID_REQUEST`）。
     #[serde(default)]
     pub response_format: Option<String>,
+    /// 协议版本协商（spec §10.3.3，plan35 落地）：客户端声明的 DSQP wire 版本。
+    ///
+    /// 语义（"加不加删"原则）：`None` = 按服务端当前版本处理（响应不回显版本
+    /// 字段——wire 零变化）；声明 ≤ 当前版本（`"1.0"`..=`"1.6"`）→ 放行，响应
+    /// 回显 `protocol_version` + `supported_operations`；声明更高/非法格式 →
+    /// `INVALID_REQUEST`（fail-closed：静默按旧语义解释未知版本 = 静默错误
+    /// 结果，重于拒绝）。HTTP 面亦接受 `DSQP-Version` header（请求体优先）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol_version: Option<String>,
     // ── DSQP v1.6 `x-` 命名空间扩展点（spec 变更日志 :1843）──
     /// 客户端自定义扩展键（wire 上即顶层 `x-*` 字段；serde flatten 收集）。
     /// 引擎不解释内容——透传到审计 extend（`x_extensions` 键）与响应回显。
@@ -310,6 +319,7 @@ impl Default for DsqpRequest {
             as_of: None,
             meta: None,
             response_format: None,
+            protocol_version: None,
             x_extensions: std::collections::HashMap::new(),
         }
     }

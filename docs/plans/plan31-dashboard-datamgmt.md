@@ -228,8 +228,11 @@
 - **安装**：`build_hook_registry` 尾部按环境变量安装——`PKS_ALERT_WEBHOOK_URL`
   设置即挂载（未设 = 不存在，插件语义）；`_THRESHOLD`/`_WINDOW_SECS`/`_COOLDOWN_SECS`
   可选覆盖。主路径 import 零新增（use 在 if 块内）。
-- **单测**：3 例（阈值触发+success 不计数 / 滑窗弹出过期条目 / URL 空 = 禁用态
-  不计数），与 metrics 3 例一起等编译窗口。
+- **单测**：3 例已补齐落账（2026-09-06 补齐——原记录"与 metrics 3 例一起等
+  编译窗口"未兑现，plan30-43 全量验证时发现补上）：阈值触发+冷却压制 /
+  滑窗过期弹出 / URL 空=禁用态 on_access 不计数
+  （`crates/pks-engine/src/hooks/adapters/alert_webhook.rs` alert_webhook_tests
+  模块；metrics 3 例已于早前窗口跑绿，slow_query_tests 3/3 在册）。
 
 **补遗（plan31 2.3 发现的落地修复）**：create_table DSQP 面透传 `relations`
 数组（tools_admin.rs +70 行）——声明外键关联 → RelationGraph 出边，ER 图页

@@ -1,6 +1,6 @@
 # Plan 21：基于顶论与 SM9 经验的 SM2/SM3/SM4 性能优化
 
-> **状态**：调研完成，待落地
+> **状态**：调研完成，待落地（**2026-09-06 对账注记**：调研建议中的 safegcd/hedged nonce/SM2 Solinas BMI2 三项已在 `crates/pks-crypto/src/crypto/{safegcd.rs, hedged_nonce.rs, sm2_solinas_bmi2.rs}` 落地——经由 plan14/plan20 路径实现，本文档主体优化项仍待专项落地，落地时以本文为蓝本）
 > **优先级**：P2（性能增强）
 > **依赖**：Plan 20（SM9 优化经验）
 > **目标**：将 SM9 优化方法论 + 2024-2026 顶论成果迁移到 SM2/SM3/SM4

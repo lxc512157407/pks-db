@@ -122,6 +122,73 @@ impl AlertWebhookHook {
     }
 }
 
+// plan31 §3.2 交付记录承诺的单测（原记录"与 metrics 3 例一起等编译窗口"
+// 未落账，2026-09-06 验证补齐）。只测计数/滑窗/禁用态纯逻辑，不碰网络。
+#[cfg(test)]
+mod alert_webhook_tests {
+    use super::*;
+
+    fn hook(url: &str, threshold: u32, window_secs: u64, cooldown_secs: u64) -> AlertWebhookHook {
+        AlertWebhookHook::new(AlertWebhookConfig {
+            url: url.to_string(),
+            threshold,
+            window_secs,
+            cooldown_secs,
+        })
+    }
+
+    // last_alert_ms 初始为 0：合成时间戳必须取真实 epoch 尺度（否则
+    // now-0 < cooldown 会把首次触发也压掉——真实部署 now 为 epoch 毫秒，
+    // 恒大于 cooldown，无此影响）。
+    const BASE_MS: u64 = 1_700_000_000_000;
+
+    #[test]
+    fn threshold_triggers_and_cooldown_suppresses() {
+        let h = hook("http://127.0.0.1:1/x", 3, 60, 300);
+        // 前两次低于阈值不触发
+        assert_eq!(h.record_failure(BASE_MS + 1_000), 0);
+        assert_eq!(h.record_failure(BASE_MS + 2_000), 0);
+        // 第三次达到阈值触发，返回窗口内累计数
+        assert_eq!(h.record_failure(BASE_MS + 3_000), 3);
+        // 冷却期内窗口内失败数仍达标也不重发（len=4 只计数不发）
+        assert_eq!(h.record_failure(BASE_MS + 4_000), 0);
+        assert_eq!(h.failures.lock().unwrap().len(), 4);
+        // 冷却过后窗口已过期清空——需重新攒满阈值才再触发
+        assert_eq!(h.record_failure(BASE_MS + 303_001), 0); // 窗口只剩 1 条
+        assert_eq!(h.record_failure(BASE_MS + 303_002), 0); // 2 条
+        assert_eq!(h.record_failure(BASE_MS + 303_003), 3); // 重新触发
+    }
+
+    #[test]
+    fn sliding_window_evicts_expired() {
+        let h = hook("http://127.0.0.1:1/x", 3, 60, 300);
+        h.record_failure(BASE_MS + 1_000);
+        h.record_failure(BASE_MS + 2_000);
+        // 窗口 60s：now=62s 时 t=1s/2s 过期弹出，只剩本次 1 条，不达阈值
+        assert_eq!(h.record_failure(BASE_MS + 62_000), 0);
+        assert_eq!(h.failures.lock().unwrap().len(), 1);
+        // 再补两条达到阈值
+        h.record_failure(BASE_MS + 63_000);
+        assert_eq!(h.record_failure(BASE_MS + 64_000), 3);
+    }
+
+    #[test]
+    fn empty_url_is_disabled_noop() {
+        // URL 空 = 禁用态：on_access 短路返回，不计数（投递线程吞队列残留）。
+        let h = hook("", 1, 60, 300);
+        let ctx = crate::hooks::AccessCtx {
+            method: "POST".to_string(),
+            path: "/dsqp".to_string(),
+            agent_id: "test-agent".to_string(),
+            ip: None,
+            principal_id: None,
+            credential: String::new(),
+        };
+        h.on_access(&ctx, crate::hooks::AccessResult::AuthFailed);
+        assert!(h.failures.lock().unwrap().is_empty());
+    }
+}
+
 /// HTTP POST 投递（阻塞，后台线程上下文）。HTTPS 需 remote-embed feature
 /// （与 actuate webhook 同策略：默认构建只支持 http:// 目标）。
 fn deliver_webhook(url: &str, event: &AlertEvent) -> PksResult<()> {

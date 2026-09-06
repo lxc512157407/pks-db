@@ -14,7 +14,13 @@ pub(crate) fn normalize_field_value(value: &serde_json::Value) -> String {
         serde_json::Value::Number(n) => {
             // 统一数值表示：浮点数去掉尾随零
             if n.is_f64() {
-                let f = n.as_f64().unwrap();
+                // CR-2026-09-06-C3：is_f64() 为真时 as_f64() 理论上恒 Some，
+                // 但 serde_json 的 is_f64 实现路径（u64/i64 溢出判定）与 as_f64
+                // 并非同一份代码，保守起见不再 unwrap——溢出边界值回退
+                // n.to_string()（整数精确表示，索引等值语义不受影响）。
+                let Some(f) = n.as_f64() else {
+                    return n.to_string();
+                };
                 // 统一零：+0.0 与 -0.0 在 IEEE 754 中相等，规范化必须一致
                 // （否则 -0.0 会产生 "-0"，与 0.0 的 "0" 破坏等值语义）
                 if f == 0.0 {

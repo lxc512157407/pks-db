@@ -6298,6 +6298,7 @@ dependencies = [
 name = "pks-mcp"
 version = "0.9.2"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "dashmap 7.0.0-rc2",
  "datafusion 55.0.0",
@@ -6359,6 +6360,7 @@ name = "pks-pgwire"
 version = "0.9.2"
 dependencies = [
  "async-trait",
+ "bytes",
  "datafusion 55.0.0",
  "futures",
  "pgwire",
@@ -6386,6 +6388,14 @@ dependencies = [
 name = "pks-plugin-obs-prometheus"
 version = "0.9.2"
 dependencies = [
+ "pks-db",
+]
+
+[[package]]
+name = "pks-plugin-sec-pqc"
+version = "0.9.2"
+dependencies = [
+ "criterion",
  "pks-db",
 ]
 

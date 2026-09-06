@@ -217,6 +217,10 @@ pub mod auth {
     pub use pks_auth::*;
 }
 
+/// plan40 P0 RLS 读侧迁出：列级安全 on_result 钩子（原 select 主路径
+/// `column_security.filter_response` 直调的插件化，纯搬运）。
+pub mod column_security_hook;
+
 pub mod hooks {
     pub use pks_hooks::*;
 }
@@ -482,6 +486,11 @@ pub(crate) const TXN_TTL_SECS: u64 = 30;
 
 #[cfg(test)]
 mod executor_boundary_tests;
+
+// SIFT1M 真实语料端到端：DSQP VectorSearch 全链路（建表→插入→搜索→召回）。
+// 语料目录不存在时跳过（不进常规 CI）。
+#[cfg(all(test, feature = "vector-search"))]
+mod dsqp_vector_e2e_tests;
 
 // ⚠️ S5 拆分遗留：测试体用 crate::engine::PksDb（executor 不依赖 engine，
 // 单测 crate 时不可达）。这批是 PksDb 级并发语义测试，正确归属 pks-engine

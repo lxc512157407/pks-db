@@ -1,6 +1,8 @@
 # Plan 40：钩子挂载点路线图——从写路径全覆盖到全路径覆盖
 
-> 日期：2026-08-30。状态：**路线图已拍板（用户指示：更新到 plan + 架构后继续实现）**。
+> 日期：2026-08-30。状态：**P0 全量收口（2026-09-06）**——读路径三挂载点
+> + 示例插件（cd84a548）+ RLS 读侧迁出 + before_batch/before_wal 零消费者
+> 裁决（两项遗留已于 2026-09-06 补齐，见 §6 验收记录）。
 > 依据：plan34（hooks crate 拆分）+ §3.6 插件优先范式运行两月后的空白区盘点。
 > 上游：AGENTS.md ★核心开发范式；docs/deep-dive/hook-system-design.md。
 
@@ -144,3 +146,55 @@ registry 空时 `run_*` 是 O(1) 空查，逐字节同计划由设计保证**。
 post_process_select 主路径迁出为 on_result 插件——迁移窗口纪律，
 纯搬运不夹带语义修复，独立提交）；`before_batch`/`before_wal`
 零消费者审查（§4 加一必审一）。
+
+### before_batch / before_wal 零消费者审查裁决（2026-09-06，§4"加一必审一"兑现）
+
+- **盘点口径**：grep 全 workspace 所有 `impl PksHook`（含 pks-engine
+  adapters/ 全部 17+ 适配器、各测试桩）——**两挂载点零插件覆写**（只有
+  trait 默认 noop 方法体）。调用链仍在：WAL 层（GroupCommitWal 路径）
+  与攒批层保留 `run_before_wal`/`run_before_batch` 分发调用，属于
+  "有调用方、无消费者"的悬空挂载点。
+- **before_batch 裁决**：零消费者实锤。§4 的"并入 on_batch 前置语义"
+  候选成立（on_batch 已可短路可失败，before_batch 纯观测无独立时机价值）。
+  **物理合并推迟至 P1/P2 挂载点演进批**——与 on_txn_commit/on_ddl 等
+  新挂载点同批做"加一必审一"，避免单独的 trait API 破坏性变更窗口。
+- **before_wal 裁决**：零消费者实锤（审计系插件全挂 after_wal）。
+  按 §4 原文"P2 时点评估删除"执行——删除动作涉及 WAL 层调用点同步
+  清理（distributed 热区），P0 只入档不动。
+- **判据复核**：两挂载点当前不满足"存在的唯一理由是有插件需要这个
+  时机"，但删除的收益（trait 面 -2 方法）小于单独开破坏性变更窗口的
+  协调成本——按批处理原则推迟，此处审查记录即为 §4 要求的裁决产出。
+
+### RLS 读侧迁出落地（2026-09-06，纯搬运不夹带）
+
+- **迁出内容**：select.rs 四处 `column_security.filter_response` 直调
+  （复合查询 / JOIN / post_process_select / PK 短路）→ 迁为
+  `ColumnSecurityHook`（on_result）插件。语义等价核验：
+  `filter_response` = `filter_row` 逐行循环；四处 `resp.table` 均
+  `req.table.clone()`，JOIN 路径 hook 侧 `ctx.tables.first()` = 主表
+  精确对齐（compound/join.rs:75 实证）。
+- **落点（与初版例插件不同的关键裁定）**：hook 定义挪
+  `pks-executor/src/column_security_hook.rs` 而非 pks-engine adapters——
+  原 engine 侧定义**从未注册**（grep 零 consumer），且
+  `build_hook_registry` 在 `#[cfg(not(feature="distributed"))]` 面恒
+  返回 None，engine 侧注册会漏嵌入式/单机 C-S 形态。自注册放 executor
+  builder 两点：`with_column_security`（非空策略就地建/挂 registry）
+  + `with_hook_registry`（后注 registry 时补挂，幂等——按 hook 名查重）。
+- **空策略零成本**：`ColumnSecurity::is_permissive()`（pks-auth 新增）
+  判定空策略跳过注册，与原"零开销 retain"等价；registry 空时
+  `run_on_result` O(1) 空查（既有红线）。
+- **engine 侧处理**：`pks-engine/src/hooks/adapters/query_hooks.rs` 的
+  旧定义删除，改 `pub use pks_executor::column_security_hook::
+  ColumnSecurityHook;` 转发（类型路径不断链，无双胞胎漂移源）。
+- **既有测试语义锚**：tests/auth_domain_integration_tests.rs
+  （`with_column_security` 注入策略的集成测试）行为不变——策略注入
+  即注册，on_result 触发点即原直调点。
+- **验证门（2026-09-06 实测）**：`cargo check --lib` 零错误；
+  `cargo test --test auth_domain_integration_tests` **5/5 绿**（
+  `executor_select_filters_columns_by_role`/`_keeps_columns_for_matching_role`
+  即迁出后的行为实证）；`cargo test -p pks-executor --lib select` **10/10
+  绿**（P0 验收口径复核）。
+- **修正记录（check 首跑抓获）**：`ColumnSecurityPolicy::is_empty()` 已有
+  同名定义（首版新增撞 E0592）——且既有定义漏判 plan38 S3 的
+  conditional 规则（"条件脱敏策略"会被误判为空策略），已增强为
+  `rules.is_empty() && conditional.is_empty()`，删除重复定义。

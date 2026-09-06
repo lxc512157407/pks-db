@@ -131,6 +131,9 @@ mod mcp_tools_admin_tests;
 mod mcp_tools_call_dsqp_tests;
 
 #[cfg(test)]
+mod plan35_version_negotiation_tests;
+
+#[cfg(test)]
 mod mcp_tools_route_tests;
 
 #[cfg(test)]

@@ -28,6 +28,9 @@ impl GcWorker {
 
         let interval = Duration::from_secs(config.gc_interval_secs.max(10));
         let threshold = config.gc_dead_ratio_threshold;
+        let trigger_ratio = config.gc_dead_ratio_trigger;
+        let low_watermark_ratio = config.gc_dead_ratio_low_watermark;
+        let check_interval = Duration::from_secs(config.gc_check_interval_secs.max(10));
         let shutdown = Arc::new(AtomicBool::new(false));
         let shutdown_clone = shutdown.clone();
 
@@ -43,6 +46,9 @@ impl GcWorker {
                     compact_fn,
                     interval,
                     threshold,
+                    trigger_ratio,
+                    low_watermark_ratio,
+                    check_interval,
                     shutdown_clone,
                     gc_counter_clone,
                 );
@@ -56,29 +62,59 @@ impl GcWorker {
         })
     }
 
-    /// Main loop: sleep, check, compact, repeat.
+    /// Main loop: dual-clock GC with high-low watermark hysteresis (2026-09-05).
+    ///
+    /// - 大周期：`interval`（默认 60s），到点必定检查所有 Region
+    /// - 快速检查：`check_interval`（默认 60s），仅检查是否达到提前触发线
+    /// - 提前触发：`threshold × trigger_ratio`（例如 0.5 × 0.8 = 0.4）就触发
+    /// - 低水位滞回：压缩后目标 dead_ratio < `threshold × low_watermark_ratio`
     fn run(
         region_managers: Arc<parking_lot::RwLock<HashMap<String, Arc<RegionManager>>>>,
         compact_fn: Arc<dyn Fn(&str) + Send + Sync>,
         interval: Duration,
         threshold: f64,
+        trigger_ratio: f64,
+        low_watermark_ratio: f64,
+        check_interval: Duration,
         shutdown: Arc<AtomicBool>,
         gc_counter: Arc<Mutex<crate::crdt::GCounter>>,
     ) {
         tracing::info!(
             interval_secs = interval.as_secs(),
             threshold = threshold,
-            "GC worker started"
+            trigger_ratio = trigger_ratio,
+            low_watermark_ratio = low_watermark_ratio,
+            check_interval_secs = check_interval.as_secs(),
+            "GC worker started (dual-clock mode)"
         );
+
+        // 提前触发线 = threshold × trigger_ratio（例如 0.5 × 0.8 = 0.4）
+        let trigger_line = threshold * trigger_ratio.clamp(0.0, 1.0);
+        // 低水位目标 = threshold × low_watermark_ratio（例如 0.5 × 0.3 = 0.15）
+        let low_watermark = threshold * low_watermark_ratio.clamp(0.0, 1.0);
+        let mut last_full_gc = std::time::Instant::now();
 
         loop {
             // Interruptible sleep
             if shutdown.load(Ordering::Relaxed) {
                 break;
             }
-            std::thread::park_timeout(interval);
+            // 双时钟取小者：快速检查时钟先醒，判定是否提前触发
+            let sleep_for = check_interval.min(interval);
+            std::thread::park_timeout(sleep_for);
             if shutdown.load(Ordering::Relaxed) {
                 break;
+            }
+
+            // 判定是否该 GC：大周期到点，或水位达到提前触发线
+            let due_by_interval = last_full_gc.elapsed() >= interval;
+            let due_by_watermark = Self::check_watermark_trigger(
+                &region_managers,
+                trigger_line,
+            );
+
+            if !due_by_interval && !due_by_watermark {
+                continue;
             }
 
             // Snapshot the table list (avoid holding lock during compaction)
@@ -86,7 +122,10 @@ impl GcWorker {
                 let mgrs = region_managers.read();
                 mgrs.iter()
                     .filter_map(|(table, mgr)| {
-                        let needing_gc = mgr.regions_needing_gc();
+                        let needing_gc = mgr.regions_needing_gc_with_hysteresis(
+                            trigger_line,
+                            low_watermark,
+                        );
                         if needing_gc.is_empty() {
                             None
                         } else {
@@ -98,7 +137,12 @@ impl GcWorker {
 
             // Trigger compaction for tables with Regions needing GC
             for (table, region_ids) in tables {
-                tracing::info!(table = %table, regions = ?region_ids, "GC triggered");
+                tracing::info!(
+                    table = %table,
+                    regions = ?region_ids,
+                    trigger = if due_by_watermark { "watermark" } else { "interval" },
+                    "GC triggered (dual-clock)"
+                );
                 compact_fn(&table);
                 // A49: 用 GCounter CRDT 记录 GC 触发次数（按表名作为副本维度）
                 // S-3 FIXED: 使用实例 counter 而非全局静态变量
@@ -106,9 +150,28 @@ impl GcWorker {
                     counter.increment(&table);
                 }
             }
+
+            if due_by_interval {
+                last_full_gc = std::time::Instant::now();
+            }
         }
 
         tracing::info!("GC worker stopped");
+    }
+
+    /// 快速检查：是否有任何 Region 达到提前触发线（dead_ratio ≥ trigger_line）。
+    /// 用于双时钟的快速检查分支，避免每轮都遍历所有 Region。
+    fn check_watermark_trigger(
+        region_managers: &Arc<parking_lot::RwLock<HashMap<String, Arc<RegionManager>>>>,
+        trigger_line: f64,
+    ) -> bool {
+        let mgrs = region_managers.read();
+        for mgr in mgrs.values() {
+            if mgr.has_region_above_dead_ratio(trigger_line) {
+                return true;
+            }
+        }
+        false
     }
 
     /// 回调模式启动：适用于 PksEngine 等单 RegionManager 架构。

@@ -1,6 +1,6 @@
 # Plan 45 — 浸泡线加固：增长台账 × 后台维护调度器 × soak 深度
 
-> **日期**：2026-09-05 ｜ **状态**：🟢 S1 ✅ + S2a ✅ + S3 ✅ + **S4a ✅**（MemoryArbiter 记账骨架 3/3 测试，pks-engine/src/memory_arbiter.rs；S4b/c 待嵌入式战役定预算默认值后接线）；**S2b/M1/M4/M5 随 plan43 M 线降观察**（v8 终局 24h peak=469MB，条件分支表第一行）
+> **日期**：2026-09-05 ｜ **状态**：🟢 S1 ✅ + S2a ✅ + S3 ✅ + **S4a 🟡 骨架落地、零接线（2026-09-06 全量验证诚实化修正：原 ✅ 偏宽）**——`crates/pks-engine/src/memory_arbiter.rs`（185 行，try_reserve/release/register + 3 单测）在位，但全仓除自身文件**零引用**、`[memory] total_budget_mb` 配置解析点不存在（§2-4 的配置面与"各池上报+周期日志"验收面均未接线，接线归 plan46 嵌入式战役④）；**S4b/c 未做**（待嵌入式战役定预算默认值后接线）；**S2b/M1/M4/M5 随 plan43 M 线降观察**（v8 终局 24h peak=469MB，条件分支表第一行）
 > **立项修正记录**：S2 原案"统一后台维护调度器"经侦察**作废**——bitcask 已有完备 GcWorker（双模式+MVCC 让路+Drop 停止），不重复造轮子；真实缺口=默认面静默（S2a 已补）+ pax 侧后台化（S2b=M4 后台版）。
 > **附带修复**：testhub 固定二进制原指 `target\release\pks-db.exe` 本体——运行实例锁文件，每次 release 编译撞 os error 5（2026-09-04 实证）。已拷至 `F:/datachain/testhub-data/bin/pks-db.exe` 并改 `benches/testhub_start.ps1` 指向固定拷贝（运行实例不中断，下次重启生效）。
 > **来源**：plan43 E 线（执行层）/M 线（存储池化）之后的浸泡维度差距盘点——对照 Postgres（autovacuum/bgwriter/checkpointer）、RocksDB（compaction 线程组）、DuckDB（独立 vacuumer + checkpoint 线程）。

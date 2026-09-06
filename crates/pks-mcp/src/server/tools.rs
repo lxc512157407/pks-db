@@ -843,6 +843,13 @@ impl super::McpServer {
         if let Some(v) = args.get("response_format").and_then(|v| v.as_str()) {
             req.response_format = Some(v.to_string());
         }
+        // plan35：协议版本声明透传（spec §10.3.3）——与 response_format 同款
+        // 协商字段（上帝视角复核抓到的断链：e2e 直调 db.execute 绕过本层，
+        // 漏透传则 /dsqp 主路径版本声明静默丢失——plan37 ① response_format
+        // 断链完全同款同位置）。
+        if let Some(v) = args.get("protocol_version").and_then(|v| v.as_str()) {
+            req.protocol_version = Some(v.to_string());
+        }
         // v1.6 S6 收口补漏：meta 意图容器透传（spec §10.3.16）——此前 call_dsqp
         // 入口不提取 meta，意图闸门在 MCP/HTTP 协议面断链（毁灭性操作带 why 也
         // 被判缺戳；直调 db.execute 的测试无法暴露此层）。serde 直映 RequestMeta，

@@ -172,7 +172,17 @@ impl SVFusionEngine {
         }
 
         // 委托真实 GPU 距离计算（内部自动 GPU/CPU 切换）
+        #[cfg(feature = "gpu")]
         let distances = pks_gpu::gpu::batch_distance(query, &flat_data, dim);
+        #[cfg(not(feature = "gpu"))]
+        let distances: Vec<f32> = flat_data
+            .chunks(dim)
+            .map(|v| crate::storage::vector::distance::distance(
+                query,
+                v,
+                crate::storage::vector::distance::DistanceMetric::L2,
+            ))
+            .collect();
 
         // 组装 (id, distance) 结果
         valid_ids.into_iter().zip(distances).collect()

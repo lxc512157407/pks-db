@@ -129,9 +129,9 @@ PKS-DB 的安全是**四层正交结构**，归属章只管其中一层：
 | 身份组内被攻陷 agent 的写破坏面 | 缓解已落地 | 组内互通意味着一个 agent 被攻陷可写坏全组行——与"共享账号"同源，映射要最小化；**追责链已闭环**：审计 extend 记 `on_behalf_of`（agent 操作时自动写所属用户身份，信任根为服务端 `__pks_identity_links`），事后审计可同时定位 agent（操作者）与用户（身份归属） |
 | zone-map 对组 `$in` 的剪枝 | 已修复 | 字符串字典序区间剪枝（`may_contain` Str 分支）+ `$in` 逐元素 OR 判定（zone-map 与 bloom 双路径）——组过滤命中存储聚类时块级剪枝生效，无误剪（假阴性零容忍，非字符串/非 `$in` 形态保守放行） |
 | ~~on-behalf 审计双值~~ | 已落地 | 审计 extend 槽记录 `{"on_behalf_of": "<user>"}`（仅 agent 有映射时；普通用户/系统无此值）；`_pks_owner` 行归属语义不变（创建者=出身） |
-| 向量检索 / agent-memory 路径 | P3 | 未接归属过滤 |
+| 向量检索 / agent-memory 路径 | 已落地（plan24 P1-B） | 向量检索接归属过滤：ANN pre-filter 与 Select 共用同一条 strip-then-inject 管道（`vector_ops/index_ops.rs`、`search_ops.rs`；`$in` 组过滤在 `search_ops_helpers.rs`） |
 | 存量表补列迁移 | P4 | owner 档对旧表放行（靠 linter 告警兜底）；strict 档对存量库不可用 |
-| 策略调试工具 | P5 | 无 "policy EXPLAIN"（为什么查不到的诊断） |
+| 策略调试工具 | 已落地（plan38 S1） | `explain=true` 的 plan JSON 含 `security` 决策树（principal/rls/ownership/verdict/denied_by；`dispatch_validate.rs` explain_security）——为什么查不到可诊断 |
 
 规划中的补法见 deep-dive 文档 §路线图——核心思路：不发明新策略语言，复用 DSQP filter DSL + CompiledPolicyCache + 同一条 strip-then-inject 管道；归属恒为地板，策略叠加其上（保持默认安全性质）。
 

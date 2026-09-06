@@ -9,6 +9,7 @@ mod bench_scale;
 mod distance_basic;
 mod hnsw_ops;
 mod recall_eval;
+mod sift1m_recall;
 mod tuner_integration;
 mod tuner_ivf2;
 mod v5_advantage_report;

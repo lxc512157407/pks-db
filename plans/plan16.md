@@ -1,6 +1,6 @@
 # Plan 16：SM9 合规可用级（取消深度优化，聚焦合规与功能保全）
 
-> **状态**：✅ **核心合规功能已验收（v3.2）**——S16.1 H1/H2 合规修复 + S16.2 配对黄金向量 + S16.3 外部参考向量 + S16.4 sm9\_core 评估（不 fork）+ S16.5 预对齐全部完成；MGF1-SM3 外部标准向量逐字节断言已完成（5 个 KAT 测试）；ct_mod_reduce_u256 常时性已标注（mask-select 等价于 ConstantTimeLess）；**待闭合项**：`cargo test --all-targets` + `cargo clippy --all-targets` 全量门禁
+> **状态**：✅ **核心合规功能已验收（v3.2）**——S16.1 H1/H2 合规修复 + S16.2 配对黄金向量 + S16.3 外部参考向量 + S16.4 sm9\_core 评估（不 fork）+ S16.5 预对齐全部完成；MGF1-SM3 外部标准向量逐字节断言已完成（5 个 KAT 测试）；ct_mod_reduce_u256 常时性已标注（mask-select 等价于 ConstantTimeLess）；~~待闭合项~~ **已闭合（2026-09-06 全量验证回填）**：全量门禁已固化进 CI 阻断面——`ci.yml:72` `cargo clippy --all-targets -- -D warnings`（Linux+Windows 矩阵）+ `ci.yml:116` `cargo test --all-targets`（quality.yml:149 udeps 同口径），待闭合条件由"人工执行一次"升级为"CI 每次强制"
 > **优先级**：P1（合规红线 + 功能护城河保全）
 > **依赖**：Plan 0（功能保全基线）、Plan 8 Phase 5（SM9配对正确性已固化）、Plan 14（信创合规增强插件，已完成）
 > **执行顺序**：S16.1 → S16.2 → S16.3 → S16.4 → S16.5（全部完成）

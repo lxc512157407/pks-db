@@ -1,4 +1,3 @@
-use crate::auth::ColumnSecurity;
 use crate::hooks::PksHook;
 use std::collections::HashMap;
 
@@ -63,35 +62,11 @@ impl PksHook for MaskingHook {
 
 /// 列级安全钩子（`on_result`）：按主体角色移除不可见列（等保/GDPR）。
 ///
-/// plan40 P0 迁移项：原 executor 主路径 `column_security.filter_response`
-/// 的插件化——**纯搬运**（复用 `ColumnSecurity::filter_row`，语义/顺序
-/// 与原调用点完全一致：结果组装完、返回前）。空策略（permissive）=
-/// 零移除，与原"零开销 retain"等价。无状态（策略在 `ColumnSecurity`
-/// 内只读），禁持锁约束天然满足。
-pub struct ColumnSecurityHook {
-    security: ColumnSecurity,
-}
-
-impl ColumnSecurityHook {
-    pub fn new(security: ColumnSecurity) -> Self {
-        Self { security }
-    }
-}
-
-impl PksHook for ColumnSecurityHook {
-    fn name(&self) -> &'static str {
-        "column_security"
-    }
-
-    fn on_result(&self, ctx: &super::QueryCtx, rows: &mut [HashMap<String, serde_json::Value>]) {
-        // 未认证路径（嵌入式无 auth）不过滤——与原调用点
-        // `if let Some(principal) = current()` 语义一致。
-        let Some(principal) = crate::auth::principal_context::current() else {
-            return;
-        };
-        let table = ctx.tables.first().map(String::as_str).unwrap_or("");
-        for row in rows.iter_mut() {
-            self.security.filter_row(row, table, &principal);
-        }
-    }
-}
+/// plan40 RLS 读侧迁出（2026-09-06）：**真身已迁 pks-executor**
+/// （`pks_executor::column_security_hook`）——消费者是 DsqpExecutor 的
+/// select 路径，且 `build_hook_registry` 在非 distributed 面返回 None，
+/// engine 侧注册会漏嵌入式/单机 C-S 形态。executor 在
+/// `with_column_security`/`with_hook_registry` 两装配点自注册；
+/// 本处仅转发类型（保 `pks_db::engine::hooks::adapters::ColumnSecurityHook`
+/// 路径不断链），不再持有第二份定义。
+pub use pks_executor::column_security_hook::ColumnSecurityHook;

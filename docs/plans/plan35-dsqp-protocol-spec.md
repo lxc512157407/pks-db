@@ -1,8 +1,14 @@
 # plan35：DSQP 协议规范化——开源前必须完成的"协议即产品"
 
-> 立项日期：2026-08-24。状态：**草案（讨论沉淀，未开工）**。
+> 立项日期：2026-08-24。状态：**✅ 已收口（2026-09-06 执行落账，验收门 1-5 全部达成）**——
+> 规范本体 = `docs/dsqp.md` v1.6（plan37 定稿，2512 行）；版本协商全通道落地
+> （`protocol_version` 一等字段 + HTTP header 双落点 + 协商驱动回显，wire 零变化）；
+> 规范↔代码零漂移门 `tests/dsqp_spec_drift_tests.rs`（规范改动必红）；golden 对
+> 8/8 不动。逐门验收记录见 §4；§5 开放讨论题缺省裁决已追记。
 > 来源：三方对照基准收尾后的架构讨论（用户 + ZCode），核心命题由用户拍板：
 > **PKS-DB 是 DSQP 的标准实现，协议本身就是产品——开源前必须把协议从"内部接口"升格为"可开放的规范"。**
+> （§3 依赖表写于 2026-08-24，其中 plan29/30/32/34 的"未开工/进行中"状态已全部过期——
+> 各前置均已收官，见各 plan 文档；§3 保留为立项时序档案不再逐行更新。）
 
 ## 1. 问题定义
 
@@ -69,22 +75,44 @@ Arrow 赢在不选边站（中立基金会 + 所有主流引擎共同实现）�
 → 开源发布。plan35 本体工作量约 2-3 周（规范成文 + 版本字段 + 契约测试 +
 双轨编码骨架），但必须等 WIP 域清净后开工。
 
-## 4. 验收门（草案，开工时细化）
+## 4. 验收门（草案，开工时细化）→ **执行落账（2026-09-06，见逐门状态）**
 
-1. `docs/protocol/dsqp-spec.md` 存在且覆盖：操作码语义表（与
-   `declare_dsqp_operations!` 宏生成结果零漂移，文档生成器校验）、
-   版本协商、错误码、双内容编码协商、认证挂钩点；
-2. 握手/请求携带 `protocol_version`，旧版本请求有明确兼容行为（测试覆盖）；
-3. 协议契约测试（golden 对）进 CI 面，规范改动必红；
-4. 大结果集响应支持 Arrow IPC 编码（内容协商可切换，JSON 默认不破）；
-5. MCP 面全操作码可发现、可调用（作为规范的首个消费者验证）。
+1. ~~`docs/protocol/dsqp-spec.md` 存在~~ → **以 `docs/dsqp.md` 为规范本体**
+   （plan37 v1.6 定稿 966a24c3 已入库 2512 行——独立成文实质达成；不再另立
+   dsqp-spec.md 造成两份手工维护规范，正是 §6 反对的漂移源）。操作码语义表
+   零漂移校验 ✅ `tests/dsqp_spec_drift_tests.rs`（宏 `all_operation_names()`
+   单一事实源 ↔ spec §2.0 速查表双向对账 + §九 最新版本 == 实现常量——
+   规范改动必红）。版本协商 ✅（§10.3.3 已回写定稿语义）。错误码/双内容
+   编码/认证挂钩点 ✅（spec §10.3/§2.7/v1.6 变更日志既有覆盖）。
+2. ✅ **protocol_version 已落地**：`DsqpRequest.protocol_version`（一等字段）
+   + HTTP `DSQP-Version` header 双落点（body 优先）；支持集 1.0..=1.6
+   （"加不加删"）；未声明 = wire 零变化（golden 8/8 不动）；更高/非法版本
+   fail-closed 拒绝（错误含支持集自愈）。e2e 5/5（tests/plan35_protocol_version_tests.rs）
+   + pks-common 单测 17/17。
+3. ✅ golden 对在默认测试面（`tests/golden_dsqp_protocol_tests.rs` 8/8 +
+   `tests/golden/` 4 基线）；**规范改动必红**由 drift 门承接（drift 3/3）。
+4. ✅ 已由 plan37 S4 实现（`response_format="arrow"` + `data_arrow`，feature
+   `payload_formats` 门控，JSON 默认 wire 不破）。
+5. ✅ MCP 工具清单从宏 `all_operation_names()` 自动派生（`registry.rs`
+   mcp_tools()）；plan35 对账钉死分层映射：§2.0 速查表 5 个路由面动作
+   （query/transact/memory/watch/graph）↔ wire 原子族，drift 测试锁定。
 
-## 5. 开放讨论题（开工前需拍板）
+**门 1-5 全部达成，plan35 收口。** 开放讨论题（§5）的缺省裁决见 §5 追记。
 
-- 版本字段放哪：DSQP 请求体 vs HTTP header vs 握手一次协商？
-- Arrow IPC 双轨的切换阈值：按响应大小（如 >1MB）还是显式客户端声明？
-- 错误码目录与 i18n-design 的映射是否需要升格为协议级错误规范？
-- 是否预留"第三方实现符合性测试套件"（TCK）的位置——哪怕开源时只带 3 个用例。
+## 5. 开放讨论题（开工前需拍板）→ **落地裁决追记（2026-09-06）**
+
+- **版本字段放哪** → **双落点**：`DsqpRequest.protocol_version` 一等字段
+  （嵌入式/MCP/HTTP 全通道）+ HTTP `DSQP-Version` header（body 优先）——
+  单一"握手一次协商"无法覆盖嵌入式直调与无状态 HTTP 两种形态。校验统一在
+  executor dispatch 入口（副作用前）。
+- **Arrow IPC 切换阈值** → plan37 S4 已答：**显式客户端声明**（`response_format="arrow"`），
+  无自动大小阈值——保留"按响应大小自动切换"为未来选项。
+- **错误码升格协议级** → 维持现状：错误码体系已在 spec §10.3 与
+  `response_error_code.rs` 双侧覆盖（v1.6 四新码 + OPERATION_NOT_SUPPORTED
+  统一），i18n 映射随 plan25 B2-2 S3 批推进，不另立文档。
+- **TCK 预留** → `tests/dsqp_spec_drift_tests.rs` 即 TCK 雏形（spec↔代码
+  双向对账 3 用例）；开源时可扩展为第三方实现符合性套件（解析 §2.0 表 +
+  执行 golden 请求响应对），无需新立项。
 
 ## 6. 与讨论结论的一致性备忘
 

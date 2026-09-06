@@ -83,12 +83,18 @@ impl BitcaskBackend {
             "crash recovery: uncommitted transactions found, starting undo replay"
         );
 
-        let (undone_count, failed_count, txn_ids_done) = self.replay_pending(pending);
+        let (undone_count, failed_count, txn_ids_done, txn_ids_failed) = self.replay_pending(pending);
 
-        // 清理 journal 中已处理的事务记录（写回 RolledBack 终态）
+        // CR-2026-09-06-C4：终态顺序修复——只把 undo 全部成功的事务写成 RolledBack
+        // 终态；失败的事务保持 pending，让 Err 上抛（进程拒绝启动/运维介入）后
+        // 下次重启 pending_undo() 仍能取到它们重试 undo。原实现先无差别 finalize
+        // 再检查 failed_count，失败事务的 undo 记录被提前销毁，脏数据永久残留、
+        // 报错让运维介入时恢复信息已经没了。
         self.finalize_rolled_back(&txn_ids_done);
 
-        // 恢复完成后 flush 一次，确保 undo 物化到 journal 落盘（防二次崩溃）
+        // 恢复完成后 flush 一次，确保 undo 物化到 journal 落盘（防二次崩溃）。
+        // 失败路径同样 flush：已成功的 undo 要落盘（幂等，重跑无害），失败事务的
+        // pending 记录保持在 journal 中（replay 回放 Begin/Undo 帧，未见终态帧）。
         if let Err(e) = self.engine.flush() {
             tracing::warn!(error = %e, "post-crash-recovery flush failed");
         }
@@ -97,8 +103,11 @@ impl BitcaskBackend {
         // 若 failed_count > 0,返回 Err 让运维介入,而非伪装成功。
         if failed_count > 0 {
             return Err(PksError::TransactionError(format!(
-                "crash-recovery undo failed: {} undos unsuccessful (phantom rows/stale values remain); database started with dirty data",
-                failed_count
+                "crash-recovery undo failed: {} undos unsuccessful across {} transactions \
+                 (phantom rows/stale values remain); those transactions stay pending in \
+                 txn_journal and will retry on next restart. Inspect/fix the underlying \
+                 rows before restarting",
+                failed_count, txn_ids_failed
             )));
         }
 
@@ -134,27 +143,41 @@ impl BitcaskBackend {
         )
     }
 
-    /// 逐事务、逐条目回放 undo，返回 (成功数, 失败数, 已处理事务 id 列表)。
+    /// 逐事务、逐条目回放 undo。
+    ///
+    /// 返回 (成功数, 失败数, 完全成功的事务 id 列表, 含失败条目的事务数)。
+    /// CR-C4：区分"全部成功的事务"（可安全写终态）与"有失败条目的事务"
+    /// （必须保持 pending，下次重启重试）——事务只要有任一条目失败，它的
+    /// 其他已回放条目也一并保持 pending（undo 幂等，重跑无害）。
     fn replay_pending(
         &self,
         pending: Vec<(String, Vec<UndoEntry>)>,
-    ) -> (usize, usize, Vec<String>) {
+    ) -> (usize, usize, Vec<String>, usize) {
         let mut undone_count = 0usize;
         let mut failed_count = 0usize;
         let mut txn_ids_done: Vec<String> = Vec::new();
+        let mut txn_failed_count = 0usize;
 
         for (txn_id, undo_entries) in pending {
+            let mut txn_has_failure = false;
             for entry in &undo_entries {
                 match self.replay_undo_entry(&txn_id, entry) {
                     UndoResult::Undone => undone_count += 1,
-                    UndoResult::Failed => failed_count += 1,
+                    UndoResult::Failed => {
+                        failed_count += 1;
+                        txn_has_failure = true;
+                    }
                     UndoResult::Skipped => {}
                 }
             }
-            txn_ids_done.push(txn_id);
+            if txn_has_failure {
+                txn_failed_count += 1;
+            } else {
+                txn_ids_done.push(txn_id);
+            }
         }
 
-        (undone_count, failed_count, txn_ids_done)
+        (undone_count, failed_count, txn_ids_done, txn_failed_count)
     }
 
     /// 回放单条 undo 条目：拆分 `snapshot_key` 并分派到 insert/overwrite 还原逻辑。

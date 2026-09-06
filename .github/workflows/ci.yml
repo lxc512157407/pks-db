@@ -687,3 +687,33 @@ jobs:
           name: dudect-timing-reports
           path: target/dudect-reports/
           retention-days: 90
+
+  # Plan 17 S17.2：PQC 插件骨架构建门禁（铁律 18 三路径的插件侧实现）。
+  # 注意：sec-pqc 是空标记 feature（主 crate 不声明 optional 依赖——pks-db ↔
+  # 插件循环依赖约束，同 sec-xinchuang 先例），有意义的验证 = 插件 crate
+  # 自身 build + smoke test；S17.3-S17.5 引入 pqcrypto 后本 job 自动成为
+  # PQC 跨平台编译门（届时补 aarch64 矩阵，见 Plan 17 §3.3 风险栏）。
+  pqc-plugin-build:
+    name: PQC Plugin Skeleton Build
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build pks-plugin-sec-pqc
+        run: cargo build --manifest-path plugins/sec-pqc/Cargo.toml
+
+      - name: Run smoke tests
+        run: cargo test --manifest-path plugins/sec-pqc/Cargo.toml --test smoke_tests
+
+      # 门禁 C 核验（Plan 17 §5.1）：workspace 共享根 Cargo.lock 不得出现
+      # PQC 算法 crate（插件自身 pks-plugin-sec-pqc 是预期成员，不在匹配名单）
+      - name: Gate C — no PQC algorithm crates in lockfile
+        run: |
+          if grep -qiE "^name = \"(pqcrypto|pqc-kyber|oqs)\"" Cargo.lock; then
+            echo "::error::gate C violated: PQC algorithm crate found in Cargo.lock"
+            exit 1
+          fi
+          echo "gate C ok: no PQC algorithm crates in Cargo.lock"

@@ -52,6 +52,9 @@ rstest = "0.26.1"
 proptest = "1.0"
 serial_test = "3.5.0"
 tempfile = "3"
+# sm9_auth_middleware 测试模块的 SM9 签名 base64 编码（plan35 复核补声明——
+# 测试代码引用在先、依赖声明缺失，lib test 目标未跑过故未暴露）
+base64 = "0.22"
 
 [features]
 default = ["http-server", "distributed", "crypto-gm", "vector-search", "fulltext"]

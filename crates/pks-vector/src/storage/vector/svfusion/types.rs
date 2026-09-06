@@ -45,7 +45,14 @@ impl Default for SVFusionConfig {
 /// - 否则恒 false
 ///   - 原 SVFusion 自带的 try_vulkan/try_windows_registry 已移除（铁律 22 代码重复）
 pub fn detect_gpu() -> bool {
-    pks_gpu::gpu::thresholds::is_gpu_available()
+    #[cfg(feature = "gpu")]
+    {
+        pks_gpu::gpu::thresholds::is_gpu_available()
+    }
+    #[cfg(not(feature = "gpu"))]
+    {
+        false
+    }
 }
 
 /// 运行时检测 SSD 是否可用（W12 新增）

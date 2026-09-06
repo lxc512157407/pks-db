@@ -107,6 +107,11 @@ pub struct TxnJournal {
     wal_size: u64,
     /// 是否启用持久化（内存模式 / 未配置目录 → 关闭，退化为原有纯内存行为）。
     enabled: bool,
+    /// CR-2026-09-06-C2：open 时 replay 的 IO 级失败（非尾部撕裂截断）。
+    /// 尾部撕裂在 replay 内部安全截断、仍返回 Ok；只有文件打不开/读失败等
+    /// IO 错误才会置位。置位后由 BitcaskBackend::open_path 拒绝启动
+    /// （与 crash_recovery 的 🟠-2"拒绝带脏启动"口径对齐），不再静默降级为空日志。
+    replay_error: Option<String>,
 }
 
 impl TxnJournal {
@@ -118,12 +123,16 @@ impl TxnJournal {
             writer: None,
             wal_size: 0,
             enabled: false,
+            replay_error: None,
         }
     }
 
     /// 启用持久化：回放 WAL 重建内存镜像，打开追加句柄。
     ///
-    /// WAL 不存在或损坏 → 视为空日志（不阻塞启动，记录 warn）。
+    /// WAL 不存在 → 空日志（正常首启）。
+    /// 尾部撕裂帧 → replay 内部安全截断到有效帧（返回 Ok）。
+    /// IO 级失败（权限/磁盘错误）→ 记录 `replay_error`，由调用方决定拒绝启动
+    /// （CR-C2：不再静默降级为空日志——那会丢失全部 undo 信息且幻影行永久残留）。
     /// 检测到旧格式 `txn_journal.dat`（JSON）→ 迁移到新 `.wal` 格式。
     pub(crate) fn open(dir: &Path) -> Self {
         let path = dir.join("txn_journal.wal");
@@ -135,15 +144,15 @@ impl TxnJournal {
         }
 
         // 回放 WAL 重建内存镜像
-        let (records, wal_size) = match Self::replay(&path) {
-            Ok(v) => v,
+        let (records, wal_size, replay_error) = match Self::replay(&path) {
+            Ok(v) => (v.0, v.1, None),
             Err(e) => {
-                tracing::warn!(
+                tracing::error!(
                     path = %path.display(),
                     error = %e,
-                    "txn_journal.wal replay failed; treating as an empty log (crash recovery may be incomplete)"
+                    "txn_journal.wal replay failed with IO error; caller must refuse dirty start"
                 );
-                (HashMap::new(), 0)
+                (HashMap::new(), 0, Some(e.to_string()))
             }
         };
 
@@ -160,7 +169,13 @@ impl TxnJournal {
             writer,
             wal_size,
             enabled: true,
+            replay_error,
         }
+    }
+
+    /// open 时 replay 是否发生 IO 级失败（Some = 拒绝启动的理由）。
+    pub(crate) fn replay_error(&self) -> Option<&str> {
+        self.replay_error.as_deref()
     }
 
     pub(crate) fn enabled(&self) -> bool {
@@ -365,6 +380,16 @@ impl TxnJournal {
                     let _ = file.set_len(valid_bytes);
                     break;
                 }
+                // CR-2026-09-06-C2b：IO 级错误（权限/磁盘故障）不做截断——
+                // 截断 = 静默丢弃其后全部 undo 信息。上抛给 open 的 replay_error
+                // 路径，拒绝脏启动。文件位置非 EOF 也非格式问题，只有真 IO 错误
+                // 会走到这里。
+                Err(ReplayError::Io(msg)) => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::Other,
+                        format!("txn_journal WAL read IO error at offset {pos_before}: {msg}"),
+                    ));
+                }
             }
         }
 
@@ -375,13 +400,7 @@ impl TxnJournal {
     fn read_frame(file: &mut std::fs::File) -> Result<(WalOp, String, Vec<u8>), ReplayError> {
         // magic
         let mut buf = [0u8; 1];
-        file.read_exact(&mut buf).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::UnexpectedEof {
-                ReplayError::Eof
-            } else {
-                ReplayError::Corrupt(format!("failed to read magic: {e}"))
-            }
-        })?;
+        file.read_exact(&mut buf).map_err(frame::map_io_err)?;
         if buf[0] != FRAME_MAGIC {
             return Err(ReplayError::Corrupt(format!(
                 "magic mismatch: 0x{:02X} ≠ 0x{:02X}",
@@ -396,13 +415,7 @@ impl TxnJournal {
 
         // txn_id_len
         let mut len_buf = [0u8; 2];
-        file.read_exact(&mut len_buf).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::UnexpectedEof {
-                ReplayError::Eof
-            } else {
-                ReplayError::Corrupt(format!("failed to read txn_id_len: {e}"))
-            }
-        })?;
+        file.read_exact(&mut len_buf).map_err(frame::map_io_err)?;
         let txn_id_len = u16::from_le_bytes(len_buf) as usize;
 
         // txn_id
@@ -411,7 +424,7 @@ impl TxnJournal {
             if e.kind() == std::io::ErrorKind::UnexpectedEof {
                 ReplayError::Corrupt("txn_id truncated".into())
             } else {
-                ReplayError::Corrupt(format!("failed to read txn_id: {e}"))
+                ReplayError::Io(format!("failed to read txn_id: {e}"))
             }
         })?;
         let txn_id = String::from_utf8_lossy(&txn_id_buf).into_owned();
@@ -427,7 +440,7 @@ impl TxnJournal {
                     if e.kind() == std::io::ErrorKind::UnexpectedEof {
                         ReplayError::Corrupt("undo payload snapshot_key_len truncated".into())
                     } else {
-                        ReplayError::Corrupt(format!("failed to read sk_len: {e}"))
+                        ReplayError::Io(format!("failed to read sk_len: {e}"))
                     }
                 })?;
                 let sk_len = u16::from_le_bytes(sk_len_buf) as usize;
@@ -439,7 +452,7 @@ impl TxnJournal {
                     if e.kind() == std::io::ErrorKind::UnexpectedEof {
                         ReplayError::Corrupt("undo payload body truncated".into())
                     } else {
-                        ReplayError::Corrupt(format!("failed to read undo body: {e}"))
+                        ReplayError::Io(format!("failed to read undo body: {e}"))
                     }
                 })?;
 
@@ -456,7 +469,7 @@ impl TxnJournal {
                     if e.kind() == std::io::ErrorKind::UnexpectedEof {
                         ReplayError::Corrupt("undo old_bytes truncated".into())
                     } else {
-                        ReplayError::Corrupt(format!("failed to read old_bytes: {e}"))
+                        ReplayError::Io(format!("failed to read old_bytes: {e}"))
                     }
                 })?;
 
@@ -476,7 +489,7 @@ impl TxnJournal {
             if e.kind() == std::io::ErrorKind::UnexpectedEof {
                 ReplayError::Corrupt("crc32 truncated".into())
             } else {
-                ReplayError::Corrupt(format!("failed to read crc32: {e}"))
+                ReplayError::Io(format!("failed to read crc32: {e}"))
             }
         })?;
         let expected_crc = u32::from_le_bytes(crc_buf);

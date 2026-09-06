@@ -79,7 +79,10 @@ impl TxnTableLock {
         timeout: Duration,
     ) -> Result<TableWriteGuard, LockTimeout> {
         let key = txn_id.map(|s| s.to_string());
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(|e| {
+            tracing::warn!("txn table lock poisoned; recovering (CR-A1)");
+            e.into_inner()
+        });
         let deadline = std::time::Instant::now() + timeout;
         loop {
             // 写只检查是否有其他写锁持有人（不检查读锁——读写不再互斥）
@@ -99,7 +102,14 @@ impl TxnTableLock {
             if now >= deadline {
                 return Err(LockTimeout);
             }
-            let (s, _) = self.cv.wait_timeout(state, deadline - now).unwrap();
+            let (s, _) = self
+                .cv
+                .wait_timeout(state, deadline - now)
+                .unwrap_or_else(|e| {
+                    // Condvar wait 中毒：PoisonError 已含 (guard, WaitTimeoutResult)，
+                    // guard 已被强制解锁，直接恢复数据继续
+                    e.into_inner()
+                });
             state = s;
         }
     }
@@ -122,7 +132,10 @@ impl TxnTableLock {
         txn_id: Option<&str>,
     ) -> Result<TableReadGuard, LockTimeout> {
         let key = txn_id.map(|s| s.to_string());
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(|e| {
+            tracing::warn!("txn table lock poisoned; recovering (CR-A1)");
+            e.into_inner()
+        });
         match &key {
             Some(id) => {
                 state.txn_readers.insert(id.clone());
@@ -138,7 +151,10 @@ impl TxnTableLock {
     }
 
     fn release_write(&self, txn_id: &Option<String>) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(|e| {
+            tracing::warn!("txn table lock poisoned; recovering (CR-A1)");
+            e.into_inner()
+        });
         match txn_id {
             Some(id) => {
                 if state.txn_writer.as_deref() == Some(id.as_str()) {
@@ -152,7 +168,10 @@ impl TxnTableLock {
     }
 
     fn release_read(&self, txn_id: &Option<String>) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(|e| {
+            tracing::warn!("txn table lock poisoned; recovering (CR-A1)");
+            e.into_inner()
+        });
         match txn_id {
             Some(id) => {
                 state.txn_readers.remove(id);

@@ -43,6 +43,37 @@ pub struct AuditConfig {
     pub archive_dir: String,
     /// GC 轮询间隔秒（默认 3600 = 1 小时）。
     pub gc_interval_secs: u64,
+    /// GC 快速检查间隔秒（默认 60）。
+    ///
+    /// 与 `gc_interval_secs` 组成双时钟：GC 线程每本值醒来一次检查热表水位，
+    /// 若达到提前触发线（见 `gc_trigger_ratio`）立即 purge，不等大周期到点。
+    /// 高写入速率下把"峰值内存"从 `max_entries` 压到 `max_entries × ratio`。
+    /// 值越小响应越快、空转开销越大（检查本身只做一次计数查询，开销可忽略）。
+    pub gc_check_interval_secs: u64,
+    /// 提前触发系数（默认 0.8，取值 0.0~1.0）。
+    ///
+    /// 热表条数 ≥ `max_entries × 本值` 时 GC 提前触发（配合
+    /// `gc_check_interval_secs` 快速检查）。例如 max_entries=5000、本值 0.8：
+    /// 条数到 4000 即归档瘦身，而不是等攒满 5000 才动作——削掉 20% 峰值内存。
+    /// 1.0 = 关闭提前触发（回到纯到点 GC 的旧行为）。
+    pub gc_trigger_ratio: f64,
+    /// 低水位系数（默认 0.5，取值 0.0~1.0）。
+    ///
+    /// GC 触发后 FIFO 驱逐的目标：删到 `max_entries × 本值` 为止（而非删到
+    /// 恰好 max_entries）。与 `gc_trigger_ratio` 构成高低水位滞回：4000 触发、
+    /// 删到 2500，两次 GC 之间可接收 1500 条，避免水位在触发线附近抖动导致
+    /// GC 频繁空转。有效值自动 clamp 到 ≤ gc_trigger_ratio（低水位不得高于
+    /// 触发线，否则删完仍在触发线上）。soak v9 实测口径：每条 ~80KB，
+    /// max_entries=5000 时峰值内存 ≈ 4000×80KB=320MB（旧口径 5000 条满表）。
+    pub gc_low_watermark_ratio: f64,
+    /// 审计写入 channel 容量（默认 1000）。
+    ///
+    /// 业务线程 audit() → channel → 后台 writer 落表。channel 是内存中的
+    /// 在途缓冲：容量 × 单条大小 ≈ 峰值积压内存（soak v9 实测 ~80KB/条，
+    /// 旧默认 10000 ≈ 800MB 上限）。写满后业务线程背压阻塞（fail-open 语义
+    /// 不丢已 send 的条目，但新 audit 调用会慢）。低内存部署可降到 200~500；
+    /// 高突发写入场景可调回 5000~10000 吸收毛刺。0 表示用默认值 1000。
+    pub channel_capacity: u64,
 }
 
 impl Default for AuditConfig {
@@ -57,6 +88,10 @@ impl Default for AuditConfig {
             max_entries: 0,
             archive_dir: "audit_archive".to_string(),
             gc_interval_secs: 3600,
+            gc_check_interval_secs: 60,
+            gc_trigger_ratio: 0.8,
+            gc_low_watermark_ratio: 0.5,
+            channel_capacity: 1000,
         }
     }
 }

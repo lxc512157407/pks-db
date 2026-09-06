@@ -1,5 +1,7 @@
 # Plan 18：插件化架构演进（模块外迁为可选插件）
 
+> **状态（2026-09-06 全量验证裁定）：被 plan34 workspace 拆分以另一架构形态超越替代，本文档关闭、不再按原方案施工**——GPU/MCP/BM25/Graph/HNSW/向量等重依赖模块已整体外迁为 `crates/pks-gpu`、`pks-mcp`、`pks-fulltext`、`pks-graph`、`pks-vector` 等 27 个 workspace crate（feature 按需启用语义由根包 Cargo.toml 转发面保真），本文 Phase 2-9 的"外迁为独立 crate"目标实质达成且架构形态更彻底（workspace 成员 + 独立编译单元 vs 可选插件 crate）；obs-prometheus/sec-xinchuang 两插件按原 Phase 9 P0 落于 `plugins/`。正文保留为历史设计档案。
+
 > **目标**：把 PKS-DB 中场景性、体积大、依赖重的模块外迁为**独立 crate 插件**，通过 Cargo feature 按需启用。默认安装时所有插件随主 crate 一起编译，用户可 `default-features = false` 精简安装。
 > **Tier**：Tier 2（架构演进）
 > **预计周期**：多阶段，每阶段独立交付

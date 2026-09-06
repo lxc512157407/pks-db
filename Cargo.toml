@@ -29,7 +29,7 @@ all-features = true
 # 的 target 目录约定（fuzz/target/）在挂靠后会重定向到 workspace 根 target，
 # 且本机 nightly 缺 rustc 组件无法端到端验证（pre-existing），未验证变更不入库。
 [workspace]
-members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask", "crates/pks-storage", "crates/pks-ai", "crates/pks-distributed", "crates/pks-executor", "crates/pks-config", "crates/pks-engine", "crates/pks-sql-compat", "crates/pks-datafusion", "crates/pks-pgwire", "crates/pks-mcp", "crates/pks-loom-models", "plugins/obs-prometheus", "plugins/sec-xinchuang",
+members = ["crates/pks-common", "crates/pks-hooks", "crates/pks-plugin-core", "crates/pks-obs", "crates/pks-gpu", "crates/pks-crypto", "crates/pks-fulltext", "crates/pks-vector", "crates/pks-graph", "crates/pks-spatial", "crates/pks-learned-index", "crates/pks-auth", "crates/pks-approx", "crates/pks-matview", "crates/pks-protocol", "crates/pks-bitcask", "crates/pks-storage", "crates/pks-ai", "crates/pks-distributed", "crates/pks-executor", "crates/pks-config", "crates/pks-engine", "crates/pks-sql-compat", "crates/pks-datafusion", "crates/pks-pgwire", "crates/pks-mcp", "crates/pks-loom-models", "plugins/obs-prometheus", "plugins/sec-xinchuang", "plugins/sec-pqc",
     "scripts/gen_data", "fuzz"]
 exclude = [
     "fuzz",
@@ -192,6 +192,11 @@ external-tables = ["datafusion-integration", "dep:datafusion-table-providers", "
 # sql-full 定义已上移至 sql-core 旁（line ~141），此处仅注释保留。
 # Plan 14 §S14.7：信创合规增强门禁。插件 crate 独立构建，主 crate 提供 feature 门禁入口。
 sec-xinchuang = []
+# Plan 17 §S17.2：PQC 插件能力标记位（不进 default——前瞻性工作零用户编译成本）。
+# 空 feature 对齐 sec-xinchuang 先例：插件 crate（plugins/sec-pqc）独立构建
+# （cargo build --manifest-path plugins/sec-pqc/Cargo.toml），主 crate 不声明
+# optional 依赖（pks-db ↔ 插件循环依赖约束，见 [dependencies] 区 S14.7 注释）。
+sec-pqc = []
 # Plan 24 P0：MCP 协议引擎 rmcp 3.x 替换（默认不开，spike 验证后打 default）。
 # rmcp 版本 pin 见 docs/plans/plan24.md §依赖 pin。
 # 2026-08-20 已验证：transport-streamable-http-server 为有效 feature 名（rmcp Cargo.toml:160）。

@@ -164,11 +164,12 @@ impl DsqpExecutor {
             .unwrap_or_else(|| self.next_auto_id(&req.table) as i64);
 
         // 检查主键是否已存在（仅对用户提供的主键值有意义）
-        if pk_field_name
+        // CR-2026-09-06-A3：unwrap 改 if-let 绑定，语义不变（is_some_and 与
+        // filter 等价），但消除 None 直达 panic 的脆弱点。
+        if let Some(pk_name) = pk_field_name
             .as_ref()
-            .is_some_and(|pk| row_data.contains_key(pk))
+            .filter(|pk| row_data.contains_key(*pk))
         {
-            let pk_name = pk_field_name.as_ref().unwrap();
             if let Err(e) = self.ensure_pk_unique(req, pk_name, key) {
                 // F1 自愈（testhub e2e 20260904 三轮复现）：auto_id 高水位仅在
                 // DDL 后落盘，insert 推高从不落盘；硬杀/崩溃重启后从 stale
@@ -354,13 +355,25 @@ impl DsqpExecutor {
     }
 
     /// 表是否有辅助索引（向量/全文/embed）。
+    /// CR-2026-09-06-A4：RwLock 中毒 unwrap 改恢复策略（同文件 index_rebuild_lock
+    /// 的 map_err 先例）——索引存在性探测失败不应 panic 整个请求路径，按"无索引"
+    /// 降级会让索引路径漏同步，故恢复锁数据后继续判断（临界区只有 HashMap 查找，
+    /// 无不变量需要修复）。
     pub(crate) fn table_has_secondary_indexes(&self, table: &str) -> bool {
         #[cfg(feature = "vector-search")]
-        let has_vec = self.vector_stores().read().unwrap().contains_key(table);
+        let has_vec = self
+            .vector_stores()
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(table);
         #[cfg(not(feature = "vector-search"))]
         let has_vec = false;
         #[cfg(feature = "fulltext")]
-        let has_text = self.text_indexes().read().unwrap().contains_key(table);
+        let has_text = self
+            .text_indexes()
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(table);
         #[cfg(not(feature = "fulltext"))]
         let has_text = false;
         let has_embed = self

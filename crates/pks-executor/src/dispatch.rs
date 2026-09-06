@@ -134,6 +134,16 @@ impl DsqpExecutor {
             )));
         }
 
+        // plan35：协议版本协商校验（spec §10.3.3）。与 response_format 同一
+        // 副作用前位置——版本协商失败同样不消耗幂等键/触发闸门 token。
+        // None = 未声明（按当前版本处理，响应零回显）；声明在支持集 → 放行；
+        // 更高版本/非法格式 → 拒绝（fail-closed，错误消息含支持集供自愈）。
+        if let Err(msg) =
+            crate::protocol::DsqpOperation::validate_protocol_version(req.protocol_version.as_deref())
+        {
+            return Err(crate::error::PksError::ValidationError(msg));
+        }
+
         // 前置处理：幂等 / 缓存 / 表校验 / 确认
         if let Some(cached) = self.check_idempotency_and_cache(req)? {
             return Ok(cached);

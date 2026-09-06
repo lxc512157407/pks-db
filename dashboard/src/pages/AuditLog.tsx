@@ -202,6 +202,34 @@ export default function AuditLog() {
                   <span>保留 {status.retention.retention_days} 天</span>
                   <span>归档目录 {status.retention.archive_dir}</span>
                   <span>GC 间隔 {status.retention.gc_interval_secs}s</span>
+                  {status.retention.gc_check_interval_secs != null && (
+                    <span
+                      title="快速检查时钟：热表水位达到提前触发线（max_entries × 触发系数）时立即归档瘦身，不等大周期到点——高写入速率下削掉峰值内存"
+                    >
+                      水位检查 {status.retention.gc_check_interval_secs}s
+                    </span>
+                  )}
+                  {status.retention.gc_trigger_ratio != null && (
+                    <span
+                      title={`提前触发系数：热表条数达 max_entries × ${status.retention.gc_trigger_ratio} 即 GC（1.0 = 关闭提前触发）`}
+                    >
+                      触发线 ×{status.retention.gc_trigger_ratio}
+                    </span>
+                  )}
+                  {status.retention.gc_low_watermark_ratio != null && (
+                    <span
+                      title={`低水位系数：GC 后删到 max_entries × ${status.retention.gc_low_watermark_ratio} 为止——与触发线构成高低水位滞回，避免水位在触发线附近抖动导致 GC 空转`}
+                    >
+                      低水位 ×{status.retention.gc_low_watermark_ratio}
+                    </span>
+                  )}
+                  {status.retention.channel_capacity != null && (
+                    <span
+                      title="审计写入 channel 容量（在途内存缓冲）：容量 × 单条大小（实测 ~80KB）≈ 峰值积压内存。写满后业务线程背压阻塞；低内存部署可调小，高突发可调大"
+                    >
+                      写入缓冲 {status.retention.channel_capacity} 条
+                    </span>
+                  )}
                 </>
               ) : (
                 <span>无限留存（retention_days=0，GC 未启动）</span>

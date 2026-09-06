@@ -2,6 +2,7 @@
 
 > **本 Plan 是司法级前置依赖**（顺序司法）。所有其他 Plan（1-12）在启动**新阶段**之前，必须先完成本 Plan 对应的前置检查。
 > 跨 Plan 引用本 Plan 的检查项时，统一入口为「Plan 0 验收标准」一节，禁止各自复制验收条目（避免规则漂移，违反铁律 22）。
+> **现状注记（2026-09-06 全量验证对账）**：本 Plan 已验收通过；0.3.2 归档物（`baseline/original/`、`docs/feature-inventory/`）与 `docs/test-baseline-2026-06-19.md`、`docs/KNOWN_TEST_FAILURES.md` 已按 §0.5 允许的验收后清理于 2026-06-26~07-12 移除（git `21897e86`/`ed03521f`/`5a3a336c`），验收事实以 golden 基线（`tests/golden/` 4 份）与 `docs/test-scenarios/` 为现存活证。
 
 > **目标**：在继续任何新 Plan 前，建立"功能保全"的安全网。确保 8 个已执行 Plan 的改造没有悄悄丢失功能。
 >

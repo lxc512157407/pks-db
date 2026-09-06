@@ -415,13 +415,22 @@ impl DsqpExecutor {
     }
 
     /// 检测表是否有辅助索引（向量/全文/嵌入），决定是否需要 index_rebuild_lock。
+    /// CR-2026-09-06-A4：RwLock 中毒 unwrap 改恢复（与 insert.rs 同修复）。
     fn table_needs_aux_index(&self, table: &str) -> bool {
         #[cfg(feature = "vector-search")]
-        let has_vec = self.vector_stores().read().unwrap().contains_key(table);
+        let has_vec = self
+            .vector_stores()
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(table);
         #[cfg(not(feature = "vector-search"))]
         let has_vec = false;
         #[cfg(feature = "fulltext")]
-        let has_text = self.text_indexes().read().unwrap().contains_key(table);
+        let has_text = self
+            .text_indexes()
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(table);
         #[cfg(not(feature = "fulltext"))]
         let has_text = false;
         let has_embed = self

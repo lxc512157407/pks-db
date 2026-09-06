@@ -69,16 +69,18 @@ PKS-DB 的架构核心不是“五层堆叠”，而是**一条二进制处理�
 > **这是开发规范，不是建议。** 新功能默认按此范式开发；现有功能改造时也优先
 > 朝这个方向重构（如 SM2/SM9 加密、CDC、脱敏、监控都可作为插件挪出去）。
 
-钩子管道已建好（[`crates/pks-hooks/`](../crates/pks-hooks/)：`PksHook` trait 10 挂载点 + `HookRegistry`；具体插件在 [`crates/pks-engine/src/hooks/adapters/`](../crates/pks-engine/src/hooks/adapters/)——按插件分文件，Plan34 拆分后 root `src/hooks/` 仅余转发 shim）。
+钩子管道已建好（[`crates/pks-hooks/`](../crates/pks-hooks/)：`PksHook` trait 13 挂载点（写路径 10 + 读路径 3，plan40 P0）+ `HookRegistry`；具体插件在 [`crates/pks-engine/src/hooks/adapters/`](../crates/pks-engine/src/hooks/adapters/)——按插件分文件（16 个 `impl PksHook`，全量清册以 grep 为准），Plan34 拆分后 root `src/hooks/` 仅余转发 shim）。
 **任何横切能力，先做成插件，再挂到挂载点——而不是写进主路径。**
 
-> **覆盖面边界**：现有 10 挂载点全部钉在**写数据流**（access→gate→WAL→batch→node）。
-> 读路径 / 事务·DDL / 生命周期 / 分布式事件的衍生挂载点路线图见
-> [`docs/plans/plan40-hook-mountpoint-roadmap.md`](plans/plan40-hook-mountpoint-roadmap.md)
-> （P0=读路径 on_query/before_scan/on_result）。在对应挂载点落地前，相关横切逻辑
-> （如 RLS 读侧/脱敏）暂留主路径，挂上后必须迁出。
+> **覆盖面现状**：写路径 10 挂载点全在役；读路径三挂载点（`on_query`/`before_scan`/
+> `on_result`）已随 plan40 P0 落地（2026-08-30），列级安全已从 select 主路径迁出为
+> `ColumnSecurityHook`（on_result，executor 装配点自注册）——**"读侧横切暂留主路径"
+> 的过渡期状态已结束**，新读路径横切能力一律走挂载点。事务·DDL / 生命周期 / 分布式
+> 事件挂载点（P1/P2/P3）仍未落地，路线图见
+> [`docs/plans/plan40-hook-mountpoint-roadmap.md`](plans/plan40-hook-mountpoint-roadmap.md)。
 > **挂载点生命周期纪律**：加一必审一（plan40 §4）——每加新挂载点必须同时审查
-> 现有挂载点是否该合并/删除（`before_batch` vs `on_batch` 已知重叠待裁决）。
+> 现有挂载点是否该合并/删除（`before_batch`/`before_wal` 零消费者已裁决：推迟至
+> P1/P2 挂载点演进批同批处理，2026-09-06）。
 
 **开发三步法**：
 
@@ -138,7 +140,7 @@ PKS-DB 的架构核心不是“五层堆叠”，而是**一条二进制处理�
 
 ### 物理 crate 布局（Plan34 workspace 拆分，2026-08）
 
-逻辑分层之上还有物理包边界——26 个成员 crate + 根包 `pks-db`（facade，保号：bins/benches/examples/跨域集成 tests 全留根，`pub use pks_x as x` 重导出使下游零感知）。速查（完整依赖图见 [plan34-workspace-crate-split.md](plans/plan34-workspace-crate-split.md)）：
+逻辑分层之上还有物理包边界——27 个成员 crate + 根包 `pks-db`（facade，保号：bins/benches/examples/跨域集成 tests 全留根，`pub use pks_x as x` 重导出使下游零感知）。速查（完整依赖图见 [plan34-workspace-crate-split.md](plans/plan34-workspace-crate-split.md)）：
 
 | 层 | crate |
 |:--|:--|

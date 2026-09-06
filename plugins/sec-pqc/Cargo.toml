@@ -1,0 +1,27 @@
+[package]
+name = "pks-plugin-sec-pqc"
+edition = "2024"
+version = "0.9.2"
+rust-version = "1.95"
+license = "MulanPSL-2.0"
+description = "后量子密码学（PQC）插件骨架：ML-KEM/ML-DSA/SM2MLKEM768 预研接入点（Plan 17，默认关闭）"
+repository = "https://gitee.com/lxc.com/pks-db"
+
+[dependencies]
+pks-db = { path = "../.." }
+
+# S17.3-S17.5 PoC 启动时才引入 PQC 算法依赖（pqcrypto / pqc-kyber 二选一，
+# 见 Plan 17 §3.2 依赖候选评估表）。骨架阶段零 PQC 依赖——门禁 C：
+# 关闭 sec-pqc 时 Cargo.lock 不含任何 PQC 依赖；本 crate 本身也不引，
+# 避免workspace 全量编译税（对齐 sec-xinchuang 先例：插件独立构建）。
+
+[dev-dependencies]
+# S17.3 落地时补 Criterion benchmark（benches/pqc_bench.rs）
+criterion = "0.5"
+
+[lib]
+name = "pks_plugin_sec_pqc"
+crate-type = ["lib"]
+
+[lints]
+workspace = true

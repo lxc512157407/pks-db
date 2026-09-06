@@ -2,7 +2,7 @@
 
 让 psql / pgAdmin / psycopg / tokio-postgres / Grafana 等 PG 生态客户端直连 PKS-DB 执行只读查询——不重复造协议轮子，协议层直接用 [pgwire](https://crates.io/crates/pgwire) crate（与 MCP 用 rmcp 同一模式），PKS 只写编排层。
 
-**源码**: `src/pgwire/`（encode / handlers / serve）
+**源码**: `crates/pks-pgwire/`（encode / handlers / serve；plan34 S5-批C 迁入 workspace）
 
 ## 使用方式
 

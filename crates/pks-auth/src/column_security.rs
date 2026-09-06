@@ -126,9 +126,10 @@ impl ColumnSecurityPolicy {
         self.rules.len()
     }
 
-    /// 是否为空策略（无任何列级限制）。
+    /// 是否为空策略（无任何列级限制——角色规则与 plan38 S3 条件脱敏
+    /// 规则皆无；后者是 2026-08-27 S3 落地后补入判定的修正项）。
     pub fn is_empty(&self) -> bool {
-        self.rules.is_empty()
+        self.rules.is_empty() && self.conditional.is_empty()
     }
 }
 
@@ -149,6 +150,13 @@ impl ColumnSecurity {
     /// 创建空策略执行器（不做任何列过滤）。
     pub fn permissive() -> Self {
         Self::new(ColumnSecurityPolicy::new())
+    }
+
+    /// 空策略判定——plan40 RLS 读侧迁出：executor 据此跳过 ColumnSecurityHook
+    /// 注册（空策略 = filter_row 零移除，跳过注册与逐行 retain 语义等价且
+    /// 零开销）。
+    pub fn is_permissive(&self) -> bool {
+        self.policy.is_empty()
     }
 
     /// 过滤单行：移除对当前主体不可见的列。

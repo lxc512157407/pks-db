@@ -1080,6 +1080,21 @@ impl PksDbBuilder {
             hook_registry,
         )?;
 
+        // CR-2026-09-06-E2：注册 Leader 路由同步回调——coordinator 确认/变更
+        // Leader 时同步 RemoteShardBackend 的 leader_id（修 🔴-2 Follower 本地执行）。
+        // runtime builder 已注册选举层回调（E1），此处叠加路由层（多播 Vec）。
+        // RemoteShardBackend 内部是 parking_lot RwLock，回调幂等。
+        runtime.coordinator.add_leader_change_hook({
+            let backend_arc = remote_backend.clone();
+            Arc::new(move |leader, term| match leader {
+                Some(leader_id) => backend_arc.update_known_leader(leader_id, term),
+                None => backend_arc.clear_known_leader(),
+            })
+        });
+
+        // 此处擦除为 dyn（调用方 build() 按 Arc<dyn StorageBackend> 消费）
+        let remote_backend: Arc<dyn StorageBackend> = remote_backend;
+
         tracing::info!(
             %local_id,
             node_count,
@@ -1222,7 +1237,10 @@ impl PksDbBuilder {
         local_id: crate::distributed::types::NodeId,
         is_single: bool,
         hook_registry: Option<&Arc<crate::hooks::HookRegistry>>,
-    ) -> PksResult<Arc<dyn StorageBackend>> {
+    ) -> PksResult<Arc<crate::distributed::remote_backend::RemoteShardBackend>> {
+        // CR-2026-09-06-E2：返回具体类型（非 dyn）——调用方需注册 Leader 路由同步
+        /// 回调（update_known_leader/clear_known_leader 是具体类型方法），
+        /// 再由调用方擦除为 Arc<dyn StorageBackend>。
         if is_single {
             let mut backend = crate::distributed::remote_backend::RemoteShardBackend::new(
                 Arc::clone(local_storage),
@@ -1234,7 +1252,7 @@ impl PksDbBuilder {
             if let Some(reg) = hook_registry {
                 backend = backend.with_hook_registry(Arc::clone(reg));
             }
-            return Ok(Arc::new(backend) as Arc<dyn StorageBackend>);
+            return Ok(Arc::new(backend));
         }
         // 多节点：构造默认分片路由（round-robin Leader 分配）+ 跨分片 2PC
         use crate::distributed::shard_router::{ShardConfig, ShardRouter, build_default_shard_map};
@@ -1294,7 +1312,7 @@ impl PksDbBuilder {
         if let Some(reg) = hook_registry {
             backend = backend.with_hook_registry(Arc::clone(reg));
         }
-        Ok(Arc::new(backend) as Arc<dyn StorageBackend>)
+        Ok(Arc::new(backend))
     }
 
     fn create_storage(&self) -> PksResult<Arc<dyn StorageBackend>> {

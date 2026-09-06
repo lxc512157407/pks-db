@@ -265,6 +265,13 @@ impl super::McpServer {
             req.score_threshold = Some(v as f32);
         }
 
+        // plan35：协议版本声明透传（spec §10.3.3）——legacy 面（非 v2 白名单
+        // 操作）同样可协商版本；漏透传 = 版本声明在 legacy 路径静默丢失
+        //（plan37 ① response_format 断链同款模式）。
+        if let Some(v) = args.get("protocol_version").and_then(|v| v.as_str()) {
+            req.protocol_version = Some(v.to_string());
+        }
+
         Ok(req)
     }
 }

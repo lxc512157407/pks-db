@@ -506,6 +506,20 @@ impl DsqpExecutor {
 
     /// 丰富响应元数据：trace_id, has_more, integrity_hash, rows_affected
     fn enrich_response_metadata(&self, req: &DsqpRequest, response: &mut DsqpResponse) {
+        // plan35：版本协商回显（spec §10.3.3）。仅请求显式声明 protocol_version
+        // 时回显服务端版本 + 支持操作清单（宏 all_operation_names() 派生——
+        // 单一事实源）；未协商响应不含两字段，wire 零变化（golden 基线不动）。
+        if req.protocol_version.is_some() {
+            response.protocol_version =
+                Some(crate::protocol::DsqpOperation::SUPPORTED_PROTOCOL_VERSION.to_string());
+            response.supported_operations = Some(
+                crate::protocol::DsqpOperation::all_operation_names()
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+            );
+        }
+
         let hash = self.last_integrity_hash();
         if hash != [0u8; 32] {
             const HEX_CHARS: &[u8; 16] = b"0123456789abcdef";

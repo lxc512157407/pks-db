@@ -622,7 +622,15 @@ pub async fn serve_http(
                         }
                     });
 
-                    if let Err(err) = http1::Builder::new().serve_connection(io, service).await {
+                    // CR-2026-09-06-B1：Slowloris 防护——header_read_timeout 给请求头
+                    // 解析加硬上限（默认无超时，慢客户端逐字节发头可永久占住连接）。
+                    // 30s 对正常请求足够宽（头部通常 < 1s），对慢速攻击足够紧。
+                    if let Err(err) = http1::Builder::new()
+                        .header_read_timeout(std::time::Duration::from_secs(30))
+                        .keep_alive(true)
+                        .serve_connection(io, service)
+                        .await
+                    {
                         eprintln!("HTTP connection error: {}", err);
                     }
                 });

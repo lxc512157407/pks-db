@@ -109,14 +109,14 @@
 - 3.9 ✅ 审计保留期/GC——前置核验定案：**retention GC 的引擎接线已存在**（engine/config.rs retention_from_config → attach_storage_with_retention → start_retention_gc 后台线程），但为构建期接线（参数 move 进线程）→ audit 段运行时改动 apply_config_diff **class-C 明确拒绝**（否则假热切换：配置说 7 天、线程仍跑旧值）；enabled 仅文档语义（v2 审计始终建表落表）；GET /api/audit/status（计数 + retention 只读展示）+ POST /api/audit/verify（SM3 链完整性人工校验，断裂是数据状态非请求错误故 200 + chain_intact=false）+ AuditLog.tsx 状态卡（retention 徽标 + 校验按钮）。测试 3/3
 - 通道统一：跨重启持久的（3.4/3.5/3.9）并入 PksConfig 走 PUT /api/config + persist；纯运行时调优独立端点不落盘
 
-### 阶段 4：轻量增强 + 文档纠偏（轮 4）✅ 2026-08-22 完成（4.5 快照项除外）
+### 阶段 4：轻量增强 + 文档纠偏（轮 4）✅ 2026-08-22 完成（4.5 快照项已由阶段 5 交付——2026-09-06 全量验证回填，原"除外"注记过期）
 - ✅ GPU 阈值补 scan_bytes/reduce（3a996853：setter 扩 2 参 + GET/PUT/回显透出，Gpu.tsx 动态渲染自动跟上）
 - ✅ EmbedPlayground 内联 embed.cache/fallback 折叠配置区（3d314712：读 GET /api/config · 存 PUT /api/config；apply_config_diff 补 embed unwired 臂消除静默假热切换）
 - ✅ Settings 服务端启动参数只读面板（90f99279：GET /api/system/env 8 项 bool 化 + 表格面板）
 - ✅ 前端校验镜像——核验零缺口：Config.tsx `validateConfig()` 六条规则已与后端 validate() 一一对应
 - ✅ feature 编译期门控项灰显——核验 Gpu.tsx 已消费 feature_enabled、Spatial.tsx 已删；Crypto 页 404 文案补"编译期决定"
 - ✅ 文档纠偏：00-index 三节状态刷新（轻量项/断点四类/全绿）；02/03 头部过时断点标注修正
-- ✅ pnpm build 零错误（阶段 4 收官轮已验）；⬜ 嵌入形态人工走查清单（附录 B）——留待统一交付验证
+- ✅ pnpm build 零错误（阶段 4 收官轮已验）；✅ 嵌入形态人工走查清单（附录 B）——已执行（:129 走查记录，33 路由二轮，2026-08-22）
 
 ### 阶段 6：附录 B 走查轮（2026-08-22）——代码全绿，浏览器走查被环境阻塞
 

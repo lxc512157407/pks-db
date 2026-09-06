@@ -69,16 +69,18 @@ fn mask_str(s: &str) -> String {
         if local.chars().count() <= 1 {
             return format!("*{}", domain);
         }
-        // 使用 char 边界安全切片，避免 UTF-8 panic
-        let first_char = local.chars().next().unwrap();
+        // 使用 char 边界安全切片，避免 UTF-8 panic。
+        // chars().count() > 1 已保证 local 非空，next() 必为 Some——写成
+        // unwrap_or 兜底以防上游分支被改后空串直达此处（脱敏不该 panic）。
+        let first_char = local.chars().next().unwrap_or('*');
         return format!("{}****{}", first_char, domain);
     }
     // 通用：保留首尾各 1 字符（使用 char 操作避免 UTF-8 panic）
     if chars.len() <= 2 {
         return "****".to_string();
     }
-    let first = chars.first().unwrap();
-    let last = chars.last().unwrap();
+    let first = chars.first().copied().unwrap_or('*');
+    let last = chars.last().copied().unwrap_or('*');
     format!("{}****{}", first, last)
 }
 

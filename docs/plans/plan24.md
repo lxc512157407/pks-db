@@ -289,7 +289,7 @@ pub fn cdc_stream(&self) -> Option<Arc<dyn crate::distributed::cdc::CdcStream>> 
 | 回归 | `cargo check --lib` 0 错误；攻击矩阵串行+3×并行稳定 |
 | 性能 | zone-map 剪枝覆盖率不下降（现有 177 家族测试全绿）；tools/list P99 不退化超 50% |
 | 回滚 | `mcp-sdk` feature 关掉 → legacy 引擎编译通过 + 全量测试实际跑通（rollback drill） |
-| 文档 | 本计划每阶段完成后更新 docs/features/ownership-rls.md 边界表 |
+| 文档 | 本计划每阶段完成后更新 docs/features/ownership-rls.md 边界表 ✅（**2026-09-06 全量验证补落**：边界表"向量检索 P3 未接归属过滤"→已落地 P1-B（ANN pre-filter 与 Select 共用 strip-then-inject）；"无 policy EXPLAIN"→已落地 plan38 S1 explain_security——原文档两行过期标记已修正） |
 | 过渡期 | CI matrix `[mcp-sdk, default]` 双跑连续 30 天全绿才收割旧代码 |
 
 ---

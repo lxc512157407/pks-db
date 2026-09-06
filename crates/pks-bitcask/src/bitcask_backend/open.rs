@@ -252,6 +252,24 @@ impl BitcaskBackend {
             txn_journal: Mutex::new(TxnJournal::open(path)),
         };
 
+        // CR-2026-09-06-C2：txn_journal WAL 的 IO 级 replay 失败（权限/磁盘错误）
+        // 拒绝带脏启动——静默降级为空日志会丢掉全部 undo 信息，未提交事务的
+        // 幻影行将永久残留且后续无任何恢复手段。与下方 recover_pending_txns
+        // 的 🟠-2 口径对齐（失败上抛让运维介入，而非伪装成功启动）。
+        // 注：尾部撕裂帧不在此列（replay 内部已安全截断，返回 Ok）。
+        if let Some(reason) = backend
+            .txn_journal
+            .lock()
+            .map(|j| j.replay_error().map(str::to_string))
+            .unwrap_or_else(|e| Some(format!("txn_journal lock poisoned: {e}")))
+        {
+            return Err(PksError::StorageError(format!(
+                "txn_journal.wal replay failed ({reason}); refusing to start with potentially \
+                 unrecoverable uncommitted transactions. Fix the underlying IO issue (permissions/\
+                 disk) and restart."
+            )));
+        }
+
         // Phase 4：engine.recover_runtime_state 已无差别重放所有 journal insert（含
         // 未提交幻影行），此处回放 txn_journal 中未 Committed 事务的 undo，消除幻影行
         // /恢复被覆盖旧值，保证重启后无悬挂脏数据（ACID Atomicity 跨重启）。

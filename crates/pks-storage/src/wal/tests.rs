@@ -164,3 +164,61 @@ fn test_wal_corruption_detection() {
     let result = reader.last().unwrap();
     assert!(result.is_err());
 }
+
+/// CR-2026-09-06-D4：并发写下 WAL 物理序必须严格 = LSN 递增序。
+///
+/// 修复前：write/write_async 的 fetch_add 与 channel send 之间存在交错窗口，
+/// 高并发下文件内可出现相邻 LSN 倒置（该测试在修复前以低概率复现——
+/// 8 线程 × 200 条的调度压力下窗口命中率可观）。
+/// 修复后：send_gate 串行化"分配+checksum+send"，物理序恒单调。
+#[test]
+fn test_wal_concurrent_lsn_monotonic() {
+    let dir = TempDir::new().unwrap();
+    let wal_path = dir.path().join("mono.wal");
+    let wal = GroupCommitWal::new(WalConfig::new(&wal_path)).unwrap();
+
+    const THREADS: usize = 8;
+    const PER_THREAD: usize = 200;
+    let wal = std::sync::Arc::new(wal);
+    let handles: Vec<_> = (0..THREADS)
+        .map(|t| {
+            let wal = wal.clone();
+            thread::spawn(move || {
+                for i in 0..PER_THREAD {
+                    let entry = WalEntry::new(
+                        WalLsn(0),
+                        TxnId(t as u64),
+                        WalLsn(0),
+                        WalOpType::Insert,
+                        format!("tbl_{t}"),
+                        i,
+                        vec![0u8; 32],
+                    );
+                    wal.write_async(entry).unwrap();
+                }
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+
+    let total = THREADS * PER_THREAD;
+    // drop 触发 drain（后台线程把 channel 内剩余请求写完再退出）
+    drop(wal);
+
+    let mut reader = WalReader::open(&wal_path).unwrap();
+    let mut prev_lsn: u64 = 0;
+    let mut count: u64 = 0;
+    for entry in reader.by_ref() {
+        let e = entry.unwrap();
+        assert!(
+            e.lsn.0 > prev_lsn,
+            "WAL 物理序 LSN 倒置：prev={prev_lsn}, current={}（D4 send_gate 失效）",
+            e.lsn.0
+        );
+        prev_lsn = e.lsn.0;
+        count += 1;
+    }
+    assert_eq!(count, total as u64, "并发写入条数不全（drain 丢失）");
+}

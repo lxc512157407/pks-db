@@ -95,15 +95,20 @@ impl DsqpExecutor {
         self.apply_bitcask_params(best);
 
         // A78: 同步调整密码学 GPU 阈值（由 CAMAL 工作负载画像驱动）
+        #[cfg(feature = "gpu")]
         self.apply_gpu_thresholds_from_workload(&wl);
 
         // A78 RL: 让 UCB1 多臂老虎机在候选阈值中选一个应用
         // 这是真正的"数据库自学习"——每次 tune 后 RL agent 都会根据历史吞吐决策
+        #[cfg(feature = "gpu")]
         crate::storage::gpu::gpu_threshold_rl::run_rl_decision(wl.data_size, wl.write_ratio);
 
         // A78 观测：返回 RL 当前最优阈值（供运维诊断）
+        #[cfg(feature = "gpu")]
         let (rl_sm2, rl_sm3, rl_sm9) =
             crate::storage::gpu::gpu_threshold_rl::current_best_thresholds();
+        #[cfg(not(feature = "gpu"))]
+        let (rl_sm2, rl_sm3, rl_sm9) = (0usize, 0usize, 0usize);
 
         Ok(DsqpResponse {
             status: "success".into(),
@@ -177,6 +182,8 @@ impl DsqpExecutor {
     /// - 范围查询比例高 → SM3 哈希需求大，适度降低 SM3 阈值
     ///
     /// 阈值不写死，由负载画像 + 数据规模联合决定，符合"自学习调整"原则。
+    /// 2026-09-05 pks-gpu 改 optional：gpu feature 关闭时整段跳过（嵌入式裁剪形态不编）
+    #[cfg(feature = "gpu")]
     fn apply_gpu_thresholds_from_workload(&self, profile: &WorkloadProfile) {
         // 数据规模因子：>1GB 视为大批量场景
         let large_data = profile.data_size > 1024 * 1024 * 1024;

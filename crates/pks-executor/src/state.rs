@@ -613,7 +613,27 @@ impl DsqpExecutor {
 
     /// 注入列级安全策略（构造器模式）。启用后 executor 的 SELECT 响应自动
     /// 按当前 Principal 角色移除不可见列（等保/GDPR 场景）。
+    ///
+    /// plan40 RLS 读侧迁出：策略经 `ColumnSecurityHook`（on_result）生效，
+    /// select 主路径不再直调 `filter_response`。非空策略时若无 registry
+    /// 则就地建一个（仅挂本钩子）；空策略跳过注册（零成本等价）。
     pub fn with_column_security(mut self, security: crate::auth::ColumnSecurity) -> Self {
+        if !security.is_permissive() {
+            let hook = std::sync::Arc::new(
+                crate::column_security_hook::ColumnSecurityHook::new(security.clone()),
+            );
+            match self.hook_registry.take() {
+                Some(reg) => {
+                    reg.register(hook);
+                    self.hook_registry = Some(reg);
+                }
+                None => {
+                    let reg = std::sync::Arc::new(crate::hooks::HookRegistry::new());
+                    reg.register(hook);
+                    self.hook_registry = Some(reg);
+                }
+            }
+        }
         self.column_security = security;
         self
     }
@@ -633,7 +653,18 @@ impl DsqpExecutor {
     /// 不调用此方法 = 不注册钩子（默认，零开销）。
     /// PksDbBuilder 从 [hooks] 配置构造并注入，使 AuthzHook/AccessLogHook 等
     /// 在非分布式模式下也能生效。
+    ///
+    /// plan40 RLS 读侧迁出：已注入非空列安全策略时，本钩子随 registry
+    /// 一起补挂（覆盖"先 with_column_security 后 with_hook_registry"的
+    /// 装配序——彼时 registry 尚未到位，钩子只能挂起待补）。
     pub fn with_hook_registry(mut self, registry: Arc<crate::hooks::HookRegistry>) -> Self {
+        if !self.column_security.is_permissive()
+            && !registry.names().iter().any(|n| *n == "column_security")
+        {
+            registry.register(std::sync::Arc::new(
+                crate::column_security_hook::ColumnSecurityHook::new(self.column_security.clone()),
+            ));
+        }
         self.hook_registry = Some(registry);
         self
     }
@@ -857,13 +888,15 @@ impl DsqpExecutor {
     }
 
     /// 记录某事务已持某表写锁（与 store_write_guard 配合维护重入判断标记）。
+    /// CR-2026-09-06-A5：expect(中毒) 改 into_inner 恢复——本临界区仅
+    /// HashMap insert/remove，无不变量需修复；连锁 panic 会让事务子系统整体不可用。
     pub(crate) fn mark_held_write_table(&self, txn_id: &str, table: &str) {
         // 写锁表名记录复用 txn_write_guards 的旁路 HashMap：为避免在 guard 内塞表名，
         // 用独立的 held 集合。此处用 DashMap 风格的事务→表集合。
         let mut held = self
             .held_write_tables
             .write()
-            .expect("held_write_tables lock poisoned");
+            .unwrap_or_else(|e| e.into_inner());
         held.entry(txn_id.to_string())
             .or_default()
             .insert(table.to_string());
@@ -874,7 +907,7 @@ impl DsqpExecutor {
         let mut held = self
             .held_write_tables
             .write()
-            .expect("held_write_tables lock poisoned");
+            .unwrap_or_else(|e| e.into_inner());
         held.remove(txn_id);
     }
 
@@ -883,7 +916,7 @@ impl DsqpExecutor {
         let held = self
             .held_write_tables
             .read()
-            .expect("held_write_tables lock poisoned");
+            .unwrap_or_else(|e| e.into_inner());
         held.get(txn_id).cloned()
     }
 

@@ -1,6 +1,6 @@
 # KG（知识图谱）统一重构计划：从"散装四模块"到"单存储多能力"
 
-> **状态**：调研完成，待落地（R-Tree 之后启动）
+> **状态**：✅ **已落地（2026-09-06 全量验证回填：原"调研完成待落地"标记过期）**——以 `crates/pks-graph` crate 形态实现，且超出本文方案：graph_store（CSR + Cypher 解析器 5 文件 + pattern_engine + persist）/ kg_reasoner（manager/reasoning/query/batch/graph 5 文件）/ graph_rag / graph_stream 四模块整域；对照本文"散装四模块"目标已收敛并超额
 > **优先级**：P2（偿还技术债，收敛"六边形战士"的图/KG 角）
 > **依赖**：建议先完成 R-Tree（避免两条线同时改大模块）
 > **目标**：把散落在 4 个模块、3 套数据结构、4 个执行器入口的 KG 能力，收敛为「一个统一图存储 + N 个上层能力」的架构

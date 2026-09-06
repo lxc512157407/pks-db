@@ -35,10 +35,14 @@ pub fn handle_audit_status(server: &McpServer) -> Result<Response<Full<Bytes>>, 
             "retention_days": audit_cfg.retention_days,
             "archive_dir": audit_cfg.archive_dir,
             "gc_interval_secs": audit_cfg.gc_interval_secs,
-            "enabled": audit_cfg.retention_days > 0,
+            "gc_check_interval_secs": audit_cfg.gc_check_interval_secs,
+            "gc_trigger_ratio": audit_cfg.gc_trigger_ratio,
+            "gc_low_watermark_ratio": audit_cfg.gc_low_watermark_ratio,
+            "channel_capacity": audit_cfg.channel_capacity,
+            "enabled": audit_cfg.retention_days > 0 || audit_cfg.max_entries > 0,
         },
         "audit_enabled": audit_cfg.enabled,
-        "notes": "retention params are build-time (class-C, moved into the GC thread at engine start, restart to change); verify endpoint checks the SM3 hash chain (WORM evidence)",
+        "notes": "retention/gc params are build-time (class-C, moved into the GC thread at engine start, restart to change); verify endpoint checks the SM3 hash chain (WORM evidence)",
     });
     Ok(json_response(StatusCode::OK, &ok(data)))
 }

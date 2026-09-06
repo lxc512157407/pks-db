@@ -125,7 +125,17 @@ impl VectorStore {
         if all_ids.is_empty() {
             return vec![];
         }
+        #[cfg(feature = "gpu")]
         let distances = pks_gpu::gpu::batch_distance(query, &all_vectors, dim);
+        #[cfg(not(feature = "gpu"))]
+        let distances: Vec<f32> = all_vectors
+            .chunks(dim)
+            .map(|v| crate::storage::vector::distance::distance(
+                query,
+                v,
+                crate::storage::vector::distance::DistanceMetric::L2,
+            ))
+            .collect();
         let mut pairs: Vec<(usize, f32)> = distances.into_iter().enumerate().collect();
         pairs.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
         pairs.truncate(k);

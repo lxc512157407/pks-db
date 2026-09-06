@@ -5,7 +5,6 @@
 use pks_common::error::{PksError, PksResult};
 use pks_bitcask::secure_record::{CryptoProvider, open_record, provider_from_env, seal_record};
 use std::io;
-use std::sync::OnceLock;
 
 const COLUMN_CHUNK_MAGIC: &[u8; 4] = b"PKSC";
 const HEADER_LEN: usize = 8;
@@ -18,14 +17,36 @@ const HEADER_LEN: usize = 8;
 /// PAX 路径下密封记录读取时验签必然失败。对比 bitcask_backend 在 open 时缓存
 /// provider（生命周期稳定），只有 PAX 路径有此 bug。
 ///
-/// 修复：用 OnceLock 在进程内缓存首个成功构造的 provider，保证同一进程内 seal
-/// 与 open 共享同一组签名密钥。（CryptoProvider: Send + Sync，Arc<dyn> 可安全
-/// 放入 OnceLock。）
-static PAX_PROVIDER: OnceLock<Option<pks_bitcask::secure_record::SharedCryptoProvider>> =
-    OnceLock::new();
+/// 修复：进程内缓存首个成功构造的 provider，保证同一进程内 seal 与 open 共享
+/// 同一组签名密钥。（CryptoProvider: Send + Sync，Arc<dyn> 可安全跨线程。）
+///
+/// 🔴 CR-2026-09-06-P1：失败结果不再永久缓存。
+/// 原实现用 `OnceLock<Option>`，`get_or_init(provider_from_env)` 在首次调用时
+/// 若环境变量未就绪（并发测试先以无 env 状态触达、或进程先启动后补配置），
+/// **None 被永久缓存**——此后即使 env 齐备，seal/open 也永远报
+/// "missing PAX secure provider"。改为 RwLock + "只缓存成功"：
+/// 未命中缓存的构造失败可重试（构造仅在 secure_pax_enabled()=1 时到达，
+/// 且 provider_from_env 的开销是 env 读取 + 密钥生成，重试仅发生在配置
+/// 缺失场景，正常生产一次成功后恒走 fast path）。
+static PAX_PROVIDER: parking_lot::RwLock<Option<pks_bitcask::secure_record::SharedCryptoProvider>> =
+    parking_lot::RwLock::new(None);
 
 fn cached_pax_provider() -> Option<pks_bitcask::secure_record::SharedCryptoProvider> {
-    PAX_PROVIDER.get_or_init(provider_from_env).clone()
+    // fast path：首个成功构造后进程内稳定，读锁 + clone(Arc)
+    if let Some(p) = PAX_PROVIDER.read().clone() {
+        return Some(p);
+    }
+    // slow path：构造；仅成功才缓存（失败可重试，不永久化）
+    let constructed = provider_from_env();
+    if constructed.is_some() {
+        let mut w = PAX_PROVIDER.write();
+        // 双检：并发下另一线程可能已缓存（保留先到者，签名密钥一致性优先）
+        if w.is_none() {
+            *w = constructed.clone();
+        }
+        return w.clone();
+    }
+    None
 }
 
 /// 判断是否为 ColumnChunkSecureRecord。

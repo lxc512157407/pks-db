@@ -51,10 +51,8 @@ impl DsqpExecutor {
         // 1. 复合查询检测（$or/$and/$not）
         if self.has_compound_filters(&req.filters) {
             let mut resp = self.execute_compound_query(req)?;
-            // 🟠-17.12: 复合查询路径也必须过列级安全过滤（与 post_process_select 一致）
-            if let Some(principal) = crate::auth::principal_context::current() {
-                self.column_security.filter_response(&mut resp, &principal);
-            }
+            // 🟠-17.12 列级安全过滤已迁出为 ColumnSecurityHook（on_result）——
+            // plan40 RLS 读侧迁出，语义/顺序不变（下方 run_on_result 即其触发点）。
             // plan40 P0 on_result（出口覆盖补全）：复合查询路径过读路径结果钩子。
             // registry 空时 O(1) 跳过。
             if let Some(registry) = self.hook_registry.as_ref()
@@ -87,10 +85,9 @@ impl DsqpExecutor {
                 }
             }
             let mut resp = self.execute_select_joined(req, &join_tables)?;
-            // 🟠-17.12: JOIN 路径也必须过列级安全过滤（与 post_process_select 一致）
-            if let Some(principal) = crate::auth::principal_context::current() {
-                self.column_security.filter_response(&mut resp, &principal);
-            }
+            // 🟠-17.12 列级安全过滤已迁出为 ColumnSecurityHook（on_result）——
+            // plan40 RLS 读侧迁出（JOIN 路径过滤表 = ctx.tables.first() = 主表，
+            // 与原 resp.table 语义一致）。
             // plan40 P0 on_result（出口覆盖补全）：JOIN 路径过读路径结果钩子。
             if let Some(registry) = self.hook_registry.as_ref()
                 && !registry.is_empty() {
@@ -378,11 +375,8 @@ impl DsqpExecutor {
             let page = p.offset / p.limit.max(1) + 1;
             resp.page = Some(page);
         }
-        // 列级安全：按当前 Principal 角色移除不可见列（等保/GDPR）。
-        // 空策略（默认）= filter_response 零开销 retain（所有列对所有角色可见）。
-        if let Some(principal) = crate::auth::principal_context::current() {
-            self.column_security.filter_response(&mut resp, &principal);
-        }
+        // 列级安全已迁出为 ColumnSecurityHook（on_result）——plan40 RLS 读侧
+        // 迁出；空策略时 executor 不注册该钩子，零成本等价原"零开销 retain"。
         // plan40 P0 on_result：结果集组装完、返回前（脱敏/水印/结果集审计）。
         // registry 空时 O(1) 跳过——逐字节不变（零回退验收锚点）。
         if let Some(registry) = self.hook_registry.as_ref()
@@ -503,10 +497,8 @@ impl DsqpExecutor {
                 error_code: None,
                 ..Default::default()
             };
-            // 列级安全：PK 短路路径同样按角色移除不可见列
-            if let Some(principal) = crate::auth::principal_context::current() {
-                self.column_security.filter_response(&mut resp, &principal);
-            }
+            // 列级安全已迁出为 ColumnSecurityHook（on_result）——plan40 RLS
+            // 读侧迁出，PK 短路路径同享（run_on_result 即触发点）。
             // plan40 P0 on_result（出口覆盖补全）：PK 短路路径过读路径结果钩子。
             if let Some(registry) = self.hook_registry.as_ref()
                 && !registry.is_empty() {

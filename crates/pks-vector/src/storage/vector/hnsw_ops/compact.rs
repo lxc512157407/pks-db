@@ -88,7 +88,17 @@ impl HnswIndex {
 
         let mut results = Vec::with_capacity(queries.len());
         for query in queries {
+            #[cfg(feature = "gpu")]
             let dists = pks_gpu::gpu::batch_distance(query, &data_flat, dim);
+            #[cfg(not(feature = "gpu"))]
+            let dists: Vec<f32> = data_flat
+                .chunks(dim)
+                .map(|v| crate::storage::vector::distance::distance(
+                    query,
+                    v,
+                    crate::storage::vector::distance::DistanceMetric::L2,
+                ))
+                .collect();
             let mut pairs: Vec<(VectorId, f32)> = all_vectors
                 .iter()
                 .zip(dists.iter())

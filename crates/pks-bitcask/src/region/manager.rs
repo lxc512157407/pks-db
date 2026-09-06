@@ -204,6 +204,28 @@ impl RegionManager {
             .collect()
     }
 
+    /// 双时钟滞回版：用提前触发线（trigger_line）替代静态阈值。
+    ///
+    /// 2026-09-05 soak v11 优化（与审计 GC 同思想）：大周期到点或水位达
+    /// 提前触发线时，用 trigger_line（threshold × trigger_ratio）选中 Region，
+    /// 压缩后 dead_ratio 自然回落到低水位以下，不再在静态阈值附近抖动空转。
+    pub fn regions_needing_gc_with_hysteresis(&self, trigger_line: f64, _low_watermark: f64) -> Vec<u32> {
+        let regions = self.regions.read();
+        regions
+            .values()
+            .filter(|r| r.state == RegionState::Sealed && r.dead_ratio() >= trigger_line)
+            .map(|r| r.region_id)
+            .collect()
+    }
+
+    /// 是否存在 dead_ratio ≥ 指定值的 Region（快速检查用，找到即短路）。
+    pub fn has_region_above_dead_ratio(&self, ratio: f64) -> bool {
+        let regions = self.regions.read();
+        regions
+            .values()
+            .any(|r| r.state == RegionState::Sealed && r.dead_ratio() >= ratio)
+    }
+
     /// Region 总数。
     pub fn region_count(&self) -> usize {
         let regions = self.regions.read();

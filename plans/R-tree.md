@@ -1,6 +1,6 @@
 # R-Tree 空间索引实现计划（Point + Rect + R\*-Tree + STR）
 
-> **状态**：调研完成，待落地
+> **状态**：✅ **已落地（2026-09-06 全量验证回填：原"调研完成待落地"标记过期）**——以 `crates/pks-spatial/src/rtree/`（mod/geom/insert/search/persist/types/build_str 7 文件）+ `rtree_plugin.rs`（RTreeIndexPlugin 插件，lib.rs 导出）形态实现；`spatial` feature optional 语义保真
 > **优先级**：P1（六边形战士第六角补齐）
 > **依赖**：无（纯新增，零回归风险）
 > **目标**：为 PKS-DB 补齐空间查询能力，让百万级 Point/Rect 数据支持高效窗口查询、包含查询、空间 KNN

@@ -135,17 +135,21 @@ impl TextPostingIndex {
 
     /// 对单个 term 的 posting list 评分：posting 量超阈值且 Classic 变体走 GPU 批量路径，否则走 CPU 标量路径。
     fn score_term(&self, posting_list: &[Posting], idf: f32, scores: &mut HashMap<u64, f32>) {
-        let threshold =
-            pks_gpu::gpu::GPU_BM25_THRESHOLD.load(std::sync::atomic::Ordering::Relaxed);
+        #[cfg(feature = "gpu")]
+        {
+            let threshold =
+                pks_gpu::gpu::GPU_BM25_THRESHOLD.load(std::sync::atomic::Ordering::Relaxed);
 
-        if posting_list.len() >= threshold && self.params.variant == Bm25Variant::Classic {
-            self.score_term_via_gpu(posting_list, idf, scores);
-        } else {
-            self.score_term_via_cpu(posting_list, idf, scores);
+            if posting_list.len() >= threshold && self.params.variant == Bm25Variant::Classic {
+                self.score_term_via_gpu(posting_list, idf, scores);
+                return;
+            }
         }
+        self.score_term_via_cpu(posting_list, idf, scores);
     }
 
     /// GPU 批量评分路径：收集 tf/doc_len 向量后调用批量 BM25 内核。
+    #[cfg(feature = "gpu")]
     fn score_term_via_gpu(
         &self,
         posting_list: &[Posting],

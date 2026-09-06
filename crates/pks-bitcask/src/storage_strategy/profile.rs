@@ -24,6 +24,17 @@ pub struct ResolvedConfig {
     pub stripe_size: u32,
     pub physical_partition: bool,
     pub gc_dead_ratio_threshold: f64,
+    /// 提前触发系数（默认 0.8）：dead_ratio ≥ threshold × 本值时提前触发 GC。
+    /// 例如 threshold=0.5, trigger=0.8 → dead_ratio ≥ 0.4 就触发（不等满 0.5）。
+    /// 1.0 = 关闭提前触发（回到纯大周期 GC 旧行为）。
+    pub gc_dead_ratio_trigger: f64,
+    /// 低水位系数（默认 0.3）：GC 后目标是把 dead_ratio 压到 threshold × 本值。
+    /// 与 trigger 构成高低水位滞回，避免 dead_ratio 在触发线附近抖动导致频繁空转。
+    /// 例如 threshold=0.5, low_watermark=0.3 → 压缩到 dead_ratio < 0.15。
+    pub gc_dead_ratio_low_watermark: f64,
+    /// 快速检查间隔（秒）：双时钟里的小周期，用于提前触发检查。
+    /// 0 = 用默认值 60s。配合 trigger 使用。
+    pub gc_check_interval_secs: u64,
     pub gc_background_thread: bool,
     pub gc_interval_secs: u64,
     pub flush_policy: FlushStrategy,
@@ -112,6 +123,9 @@ impl ResolvedConfig {
                 stripe_size: 128,
                 physical_partition: false,
                 gc_dead_ratio_threshold: 0.7,
+                gc_dead_ratio_trigger: 0.8,
+                gc_dead_ratio_low_watermark: 0.3,
+                gc_check_interval_secs: 60,
                 gc_background_thread: false,
                 gc_interval_secs: 0,
                 flush_policy: FlushStrategy::Group,
@@ -127,6 +141,9 @@ impl ResolvedConfig {
                 stripe_size: 64,
                 physical_partition: false,
                 gc_dead_ratio_threshold: 0.5,
+                gc_dead_ratio_trigger: 0.8,
+                gc_dead_ratio_low_watermark: 0.3,
+                gc_check_interval_secs: 60,
                 gc_background_thread: false,
                 gc_interval_secs: 0,
                 flush_policy: FlushStrategy::Group,
@@ -142,6 +159,9 @@ impl ResolvedConfig {
                 stripe_size: 64,
                 physical_partition: true,
                 gc_dead_ratio_threshold: 0.4,
+                gc_dead_ratio_trigger: 0.8,
+                gc_dead_ratio_low_watermark: 0.3,
+                gc_check_interval_secs: 60,
                 gc_background_thread: true,
                 gc_interval_secs: 60,
                 flush_policy: FlushStrategy::WriteThrough,

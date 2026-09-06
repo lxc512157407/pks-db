@@ -1,4 +1,4 @@
-use super::error::EngineResult;
+use super::error::{EngineError, EngineResult};
 use super::namespace::NamespaceRuntime;
 use crate::bitcask::format;
 use crate::bitcask::index::{ReplaceResult, thread_shard_index};
@@ -222,7 +222,8 @@ impl super::PksEngine {
             });
 
         let mut new_key_indices: Vec<usize> = Vec::new();
-        let mut replace_indices: Vec<(u64, usize)> = Vec::new();
+        let mut replace_indices: Vec<(u64, usize)> = Vec::new(); // (old_offset, pair_idx)
+        let mut need_grow_count: usize = 0; // CR-2026-09-06-C2：泄露 key 计数（替代静默吞）
 
         for (i, result) in results {
             match result {
@@ -232,8 +233,25 @@ impl super::PksEngine {
                 ReplaceResult::Replaced(old_offset) => {
                     replace_indices.push((old_offset, i));
                 }
-                ReplaceResult::NeedGrow => {}
+                // CR-2026-09-06-C2：不再静默吞 NeedGrow。底层 process_shard_batch
+                // 有 grow 循环兜底（hash_index_batch.rs:103-126），返回 NeedGrow 说明
+                // 扩容后仍失败——该 key 的索引未写入，数据进 journal 但永远查不到。
+                // 上报错误让调用方感知并处理（重试或告警），而不是伪装成功。
+                ReplaceResult::NeedGrow => {
+                    need_grow_count += 1;
+                }
             }
+        }
+
+        if need_grow_count > 0 {
+            return Err(EngineError::Corrupted {
+                offset: 0,
+                reason: format!(
+                    "insert_many: {} key(s) failed index update (hash table grow-retry exhausted); \
+                     those keys are in journal but not indexed — data leak. Retry with smaller batch",
+                    need_grow_count
+                ),
+            });
         }
 
         if !new_key_indices.is_empty() {
@@ -331,14 +349,32 @@ impl super::PksEngine {
         // 收集新增 key，批量插入分片化 live_keys（64 分片，无全局锁）
         let mut new_keys: Vec<Vec<u8>> = Vec::new();
         let mut count: u64 = 0;
+        let mut raw_need_grow_count: usize = 0; // CR-2026-09-06-C2：同 insert_many，不静默吞
         for (i, result) in results {
             match result {
                 ReplaceResult::Inserted => {
                     new_keys.push(pairs[i].0.clone());
                     count += 1;
                 }
-                ReplaceResult::Replaced(_) | ReplaceResult::NeedGrow => {}
+                ReplaceResult::Replaced(_) => {}
+                ReplaceResult::NeedGrow => {
+                    raw_need_grow_count += 1;
+                }
             }
+        }
+
+        // CR-2026-09-06-C2：NeedGrow 经 grow-retry 兜底后仍出现 = 索引未写入，
+        // 返回错误而非静默丢索引（insert_many_raw 常用于批量导入，静默丢索引
+        // 意味着导入"成功"但部分 key 永远查不到）。
+        if raw_need_grow_count > 0 {
+            return Err(EngineError::Corrupted {
+                offset: 0,
+                reason: format!(
+                    "insert_many_raw: {} key(s) failed index update (hash table grow-retry exhausted); \
+                     those keys are in journal but not indexed. Retry with smaller batch",
+                    raw_need_grow_count
+                ),
+            });
         }
 
         if !new_keys.is_empty() {
