@@ -24,10 +24,11 @@ impl ReplicationCoordinator {
 
     /// 变为 Leader
     pub fn become_leader(&self, term: u64) {
+        let local_id = self.config.read().local_id;
         let mut inner = self.inner.lock();
         inner.current_term = term;
         inner.role = NodeRole::Leader;
-        inner.known_leader = Some(self.config.read().local_id);
+        inner.known_leader = Some(local_id);
         // 重置所有 Follower 的 next_index 到 next_log_index
         let next = inner.next_log_index;
         for ni in inner.next_index.values_mut() {
@@ -35,6 +36,8 @@ impl ReplicationCoordinator {
         }
         drop(inner);
         self.persist_state();
+        // CR-E1/E2：本节点当选 → 通知选举层（重置计时器语义）与路由层（Leader 是我）
+        self.notify_leader_change(Some(local_id), term);
 
         // P0-2 Figure 8: 新 Leader 追加一条本 term 的 noop entry。
         // Raft 论文 Figure 8 指出：Leader 不能用旧 term 的条目直接 commit。
@@ -86,6 +89,8 @@ impl ReplicationCoordinator {
         inner.role = NodeRole::Follower;
         drop(inner);
         self.persist_state();
+        // CR-E1/E2：退位 → Leader 未知（等下一个合法 AppendEntries 确认新 Leader）
+        self.notify_leader_change(None, new_term);
     }
 
     /// 尝试投票给某候选人（Raft restriction: one vote per term）
@@ -290,6 +295,12 @@ impl ReplicationCoordinator {
                 Ok(resp) => {
                     if resp.success {
                         ack_count += 1;
+                    } else {
+                        // CR-2026-09-06-#24-FollowerCatchUp：heartbeat 收到失败
+                        // 响应时也应回退 next_index——否则 replicate_batch 失败后
+                        // heartbeat 继续带着错误的 next_index 发 AppendEntries，
+                        // 永远无法对齐。这就是"Follower 落后补发不存在"的引擎缺口。
+                        self.decrement_next_index(*peer_id);
                     }
                 }
                 Err(e) => {

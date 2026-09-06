@@ -63,6 +63,10 @@ impl ReplicationCoordinator {
         // 单节点：无网络复制，直接串行 fsync + Apply
         if is_single {
             self.persist_entries(&raft_entries, wait_fsync);
+            // CR-2026-09-06-E5（Leader 侧）：membership 条目 apply 时应用本地 config。
+            // Follower 侧已在 handle_append_entries 接线；apply_membership_change
+            // 幂等（Add 已存在跳过 / Remove 不存在无效果），两端最终收敛同一 Cnew。
+            self.apply_membership_entries(&raft_entries);
             for entry in &raft_entries {
                 self.state_machine.apply(entry)?;
             }
@@ -94,6 +98,8 @@ impl ReplicationCoordinator {
         }
 
         // Apply 到本地状态机（fsync 与复制均已完成）
+        // CR-2026-09-06-E5（Leader 侧）：membership 条目随批 apply 到本地 config。
+        self.apply_membership_entries(&raft_entries);
         for entry in &raft_entries {
             self.state_machine.apply(entry)?;
         }
@@ -149,6 +155,30 @@ impl ReplicationCoordinator {
         Ok(raft_entries.iter().map(|e| (e.term, e.index)).collect())
     }
 
+    /// CR-2026-09-06-E5：Leader 侧应用批内的成员变更条目到本地 config。
+    ///
+    /// membership.rs 流程文档第 4 步"commit 后 apply_membership_change"此前
+    /// 只在 propose_membership_change 调用方（replication/mod.rs）手工做，
+    /// 复制重放/重启恢复路径不经过它 → Leader 与 Follower 的 config 脱节。
+    /// 此处在 Leader 的 apply 循环处统一应用（幂等：Add 已存在跳过、
+    /// Remove 不存在无效果），与 Follower 侧（follower.rs handle_append_entries）
+    /// 的应用点构成两端收敛。
+    fn apply_membership_entries(&self, entries: &[RaftLogEntry]) {
+        for entry in entries {
+            if let Some(ref change) = entry.membership {
+                let new_count = self.config.write().apply_membership_change(change);
+                tracing::info!(
+                    index = entry.index,
+                    term = entry.term,
+                    kind = ?change.kind,
+                    target = ?change.target_id(),
+                    new_node_count = new_count,
+                    "Leader 应用成员变更（Raft 日志驱动）"
+                );
+            }
+        }
+    }
+
     /// 将日志条目复制到所有 Follower
     ///
     /// 返回成功 ACK 的节点数（含 Leader 自己）。
@@ -166,6 +196,10 @@ impl ReplicationCoordinator {
         if peers.is_empty() {
             return Ok(1); // 只有 Leader 自己
         }
+
+        // CR-2026-09-06-E4：本批首条 index（重试切片锚点）。
+        // entries 由 replicate_batch 按 start..start+n 连续分配，first().index 即锚。
+        let start_index = entries.first().map(|e| e.index).unwrap_or(1);
 
         // 🟠-3 修复：prev_log_term 不再简化假设为当前 term，而是从本地日志查真实 term。
         // 日志分叉场景下（分区+选举），同一 index 可能有不同 term 的条目，
@@ -239,6 +273,7 @@ impl ReplicationCoordinator {
                                 &req_clone,
                                 entries,
                                 term,
+                                start_index,
                                 transport_ref,
                             )
                         })
@@ -308,6 +343,8 @@ impl ReplicationCoordinator {
         request: &AppendEntriesRequest,
         entries: &[RaftLogEntry],
         term: u64,
+        // CR-2026-09-06-E4：本批首条 index（重试切片的锚点）
+        start_index: u64,
         transport: &Arc<dyn ReplicationTransport>,
     ) -> (NodeId, Result<AppendEntriesResponse, TransportError>) {
         let req_owned = request.clone();
@@ -331,6 +368,20 @@ impl ReplicationCoordinator {
                         let inner = self.inner.lock();
                         inner.next_index.get(&peer_id).copied().unwrap_or(1)
                     };
+                    // CR-2026-09-06-E4b：next_index 回退越过本批首条（Follower 落后
+                    // 于批开头）时停止重试——本批无法补齐 [ni, start_index) 的历史
+                    // 条目（它们不在 entries 里），任何形式的重发都会在 Follower
+                    // 日志留下 [ni, start_index) 空洞。正确路径是返回失败让
+                    // heartbeat 常规流程对齐 next_index 后，由后续批次/快照追上。
+                    if ni < start_index {
+                        tracing::info!(
+                            peer = %peer_id,
+                            ni,
+                            batch_start = start_index,
+                            "peer 落后于本批首条，停止重试（等待 heartbeat 对齐后由后续批补齐）"
+                        );
+                        break;
+                    }
                     // 构造退后后的请求：prev_log_index = ni-1
                     let prev_log_index = ni.saturating_sub(1);
                     let prev_log_term = if prev_log_index == 0 {
@@ -346,7 +397,18 @@ impl ReplicationCoordinator {
                         leader_id: req_owned.leader_id,
                         prev_log_index,
                         prev_log_term,
-                        entries: entries.to_vec(),
+                        // CR-2026-09-06-E4：按回退后的 next_index 切片重发。
+                        // 原实现 entries 原样重发：prev_log_index 已递减，但
+                        // Follower 匹配 prev 后从 prev+1 开始追加，条目自带
+                        // index 与追加位置错位 → 日志空洞。
+                        // 切片语义：ni 是 Follower 下一条预期 index，重发必须
+                        // 从 ni 开始（到批尾），使 prev_log_index = ni-1 与
+                        // entries[0].index = ni 严格对齐（E4b 已保证 ni >= start_index，
+                        // skip 落在批内，slice 恒非空）。
+                        entries: {
+                            let skip = (ni - start_index) as usize;
+                            entries.get(skip..).unwrap_or(&[]).to_vec()
+                        },
                         leader_commit: req_owned.leader_commit,
                         leader_hlc_ts: req_owned.leader_hlc_ts,
                     };
@@ -398,13 +460,38 @@ impl ReplicationCoordinator {
     }
 
     /// 更新各 Follower 的 match_index
+    ///
+    /// CR-2026-09-06-E6：仅推进**本次复制流程存活**的 Follower。
+    /// 原实现 `for mi in inner.match_index.values_mut()` 无差别 max(last_index)——
+    /// 对复制失败/无响应的 Follower 也推进 match_index，SnapshotManager 据此
+    /// 误判"该 Follower 已追上"而永不发 InstallSnapshot → 落后者永久落后。
+    /// 语义修正：本方法只在"整批复制成功"路径调用（replicate_batch 的 Ok 分支
+    /// 与 become_leader noop），存活集合 = inner.match_index 全量——但这不等于
+    /// "本次 ACK 成功"。精确更新走 update_match_index_from_responses（已由
+    /// replicate_to_followers 内部调用）。为消除无差别污染，本方法改为
+    /// 仅对 next_index 表明仍在线追赶的 Follower 推进，并把无差别 max 改为
+    /// next_index 锚定（next_index 由 per-peer 重试维护，反映真实进度）。
     pub(super) fn update_match_index(&self, entries: &[RaftLogEntry]) {
         let last_index = entries.last().map(|e| e.index).unwrap_or(0);
         let mut inner = self.inner.lock();
-        for mi in inner.match_index.values_mut() {
-            // 简化：假设所有成功 ACK 的 Follower 都到了 last_index
-            // 完整版需要根据 AppendEntriesResponse.match_index 精确更新
-            *mi = (*mi).max(last_index);
+        // CR-E6：先快照 next_index（迭代中不能同时不可变借用 inner）。
+        let next_index_snapshot: Vec<(NodeId, u64)> = inner
+            .next_index
+            .iter()
+            .map(|(k, v)| (*k, *v))
+            .collect();
+        for (peer, mi) in inner.match_index.iter_mut() {
+            let ni = next_index_snapshot
+                .iter()
+                .find(|(p, _)| p == peer)
+                .map(|(_, v)| *v)
+                .unwrap_or(1);
+            // next_index > last_index 说明该 peer 已确认过 last_index（重试循环
+            // 推进 ni 到已 ACK 位置+1）；next_index <= last_index 说明仍在追赶
+            // 或未响应——保持原 match_index，由精确路径（from_responses）推进。
+            if ni > last_index {
+                *mi = (*mi).max(last_index);
+            }
         }
     }
 
@@ -425,7 +512,9 @@ impl ReplicationCoordinator {
     }
 
     /// 递减某 Follower 的 next_index（日志不匹配时回退）
-    fn decrement_next_index(&self, node_id: NodeId) {
+    /// CR-2026-09-06-#24：降指定节点 next_index（1 次 1 步）。
+    /// replicate_batch 与 send_heartbeat 共用（heartbeat 失败响应也需回退）。
+    pub fn decrement_next_index(&self, node_id: NodeId) {
         let mut inner = self.inner.lock();
         if let Some(ni) = inner.next_index.get_mut(&node_id) {
             *ni = ni.saturating_sub(1).max(1);
