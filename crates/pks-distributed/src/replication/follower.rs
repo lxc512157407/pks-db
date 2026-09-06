@@ -207,11 +207,16 @@ impl ReplicationCoordinator {
                 None => false,
             }
         } else {
-            // 无 log_store（纯内存模式）：用 next_log_index 判定——
-            // next_log_index 是下一个预期 index，若 prev_log_index < next_log_index
-            // 说明该位置已被此前 AppendEntries 填充（内存模式按顺序 apply，
-            // 不保留 term 历史但保证 index 连续）。term 匹配性由 Leader 的
-            // current_term 保守保证（内存模式 batch 全用 current_term 构造）。
+            // 无 log_store（纯内存模式）：next_log_index 是下一个预期 index——
+            // prev_log_index >= next_log_index 说明请求指向尚未到达的位置（空洞）。
+            //
+            // ⚠️ 已知边界：内存模式不保留 term 历史，无法对 prev_log_term 做
+            // 精确校验（RaftLogStore 的 term_for_index 不在）。Raft 生产部署必须
+            // 用 with_persistence（RaftLogStore）才获 Log Matching Property 完整
+            // 保证；内存模式依赖"顺序 apply + 同 term 不并发 Leader"假设——跨 term
+            // 分叉场景（分区后新 Leader）此保证不成立。
+            // wal_divergence_tests::divergent_entry_rejected 用持久日志模式锚定
+            // 此边界；内存模式走保守路径（index 连续性判定 + 空 panic 防倒退）。
             prev_log_index < next_log_index
         }
     }
