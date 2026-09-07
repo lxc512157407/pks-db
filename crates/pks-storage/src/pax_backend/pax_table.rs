@@ -377,12 +377,13 @@ impl PaxTable {
 
         if live == 0 {
             // 全空：清壳归还（keys/deleted/columns 全 take）
-            let block = self.blocks.get_mut(block_idx).unwrap();
-            let _ = std::mem::take(&mut block.keys);
-            let _ = std::mem::take(&mut block.deleted);
-            let _ = std::mem::take(&mut block.columns);
-            let _ = std::mem::take(&mut block.bloom);
-            block.row_count = 0;
+            if let Some(block) = self.blocks.get_mut(block_idx) {
+                let _ = std::mem::take(&mut block.keys);
+                let _ = std::mem::take(&mut block.deleted);
+                let _ = std::mem::take(&mut block.columns);
+                let _ = std::mem::take(&mut block.bloom);
+                block.row_count = 0;
+            }
             return;
         }
 
@@ -395,19 +396,20 @@ impl PaxTable {
         // 的 block_idx 不变仅 offset 变，扫描/读取零额外代价。
         let field_names = Arc::clone(&self.field_names_arc);
         let mut rows: Vec<(i64, Vec<CompactValue>)> = Vec::with_capacity(live);
-        let block = self.blocks.get(block_idx).unwrap();
-        for offset in 0..block.row_count {
-            if !block.deleted[offset] {
-                let mut vals = Vec::with_capacity(field_names.len());
-                for (col_idx, _fname) in field_names.iter().enumerate() {
-                    let cv = if col_idx < block.columns.len() {
-                        super::pax_blocks::column_get_compact(&block.columns[col_idx], offset)
-                    } else {
-                        CompactValue::Null
-                    };
-                    vals.push(cv);
+        if let Some(block) = self.blocks.get(block_idx) {
+            for offset in 0..block.row_count {
+                if !block.deleted[offset] {
+                    let mut vals = Vec::with_capacity(field_names.len());
+                    for (col_idx, _fname) in field_names.iter().enumerate() {
+                        let cv = if col_idx < block.columns.len() {
+                            super::pax_blocks::column_get_compact(&block.columns[col_idx], offset)
+                        } else {
+                            CompactValue::Null
+                        };
+                        vals.push(cv);
+                    }
+                    rows.push((block.keys[offset], vals));
                 }
-                rows.push((block.keys[offset], vals));
             }
         }
         let new_block = Self::build_block_from_compact_values(

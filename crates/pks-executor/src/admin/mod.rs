@@ -317,7 +317,7 @@ impl DsqpExecutor {
                     "allowed_why": t.allowed_why,
                     "max_rows": t.max_rows,
                 }))
-                .expect("json! 字面量反序列化为响应结构静态可成功"),
+                .map_err(crate::error::PksError::from)?,
             ],
             ..Default::default()
         })
@@ -338,7 +338,7 @@ impl DsqpExecutor {
                     "ticket_id": ticket_id,
                     "found": found,
                 }))
-                .expect("json! 字面量反序列化为响应结构静态可成功"),
+                .map_err(crate::error::PksError::from)?,
             ],
             ..Default::default()
         })
@@ -362,7 +362,7 @@ impl DsqpExecutor {
                     "ticket_ids": ids,
                     "count": ids.len(),
                 }))
-                .expect("json! 字面量反序列化为响应结构静态可成功"),
+                .map_err(crate::error::PksError::from)?,
             ],
             ..Default::default()
         })

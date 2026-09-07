@@ -177,7 +177,7 @@ pub(super) fn execute_create_table(
                 "table": table_name,
                 "fields": fields_arr.len(),
             }))
-            .expect("json! 字面量反序列化为响应结构静态可成功"),
+            .map_err(crate::error::PksError::from)?,
         ],
         ..Default::default()
     })
@@ -193,7 +193,7 @@ pub(super) fn execute_list_tables(
     Ok(DsqpResponse {
         status: "success".into(),
         operation: crate::admin::actions::LIST_TABLES.into(),
-        data: vec![serde_json::from_value(json!({ "tables": table_info })).unwrap()],
+        data: vec![serde_json::from_value(json!({ "tables": table_info })).map_err(crate::error::PksError::from)?],
         ..Default::default()
     })
 }
@@ -210,7 +210,7 @@ pub(super) fn execute_get_stats(
                 "table_count": tables.len(),
                 "tables": tables,
             }))
-            .expect("json! 字面量反序列化为响应结构静态可成功"),
+            .map_err(crate::error::PksError::from)?,
         ],
         ..Default::default()
     })

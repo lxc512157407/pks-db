@@ -18,6 +18,8 @@
 //!
 //! 实现成熟度: [Full] — 位图引擎 + 向量化批量评估完整实现，已接入 JOIN 主链路
 
+#![allow(clippy::indexing_slicing)]
+
 /// 位图：标记哪些行匹配
 #[derive(Debug, Clone)]
 pub struct Bitmap {

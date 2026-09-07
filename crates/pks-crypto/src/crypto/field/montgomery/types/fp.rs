@@ -78,7 +78,11 @@ impl FpMont {
     }
 
     pub(crate) fn select(a: &Self, b: &Self, mask: u64) -> Self {
-        let words = std::array::from_fn(|i| (a.v.words[i] & mask) | (b.v.words[i] & !mask));
+        // from_fn 闭包参数 i ∈ 0..4 与 words 长度恒等；get 兜底 0 消除裸索引
+        let words = std::array::from_fn(|i| {
+            (a.v.words.get(i).copied().unwrap_or(0) & mask)
+                | (b.v.words.get(i).copied().unwrap_or(0) & !mask)
+        });
         Self {
             v: U256 { words },
             p: a.p,

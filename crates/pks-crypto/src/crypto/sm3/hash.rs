@@ -5,6 +5,8 @@
 //!
 //! 实现成熟度: [Full]
 
+// 密码学核心模块：数组/切片边界恒定，文件级豁免
+#![allow(clippy::indexing_slicing)]
 use super::core::{IV, compress, pad};
 
 /// SM3 哈希计算实例
@@ -81,6 +83,11 @@ impl Sm3Hash {
     }
 
     /// 完成哈希计算，返回 32 字节摘要
+    ///
+    /// # Panics
+    ///
+    /// 消息长度超过 u64::MAX 字节时触发（实际不可能，保留 expect）。
+    #[allow(clippy::expect_used)] // 实际消息长度不会超 u64::MAX
     pub fn finalize(mut self) -> [u8; 32] {
         let total = self
             .total_len
@@ -130,6 +137,11 @@ impl Sm3Hash {
     ///
     /// 策略：按"填充后块数"分组，相同块数的消息一起 multi-buffer 压缩。
     /// 不足 8 个的尾部回退标量。
+    ///
+    /// # Panics
+    ///
+    /// padded 为 64 倍数，off+64 恒不越界——不可达分支。
+    #[allow(clippy::expect_used)] // padded 为 64 倍数校验后恒安全
     #[cfg(target_arch = "x86_64")]
     fn batch_hash_avx2(messages: &[&[u8]]) -> Vec<[u8; 32]> {
         let n = messages.len();
@@ -192,7 +204,11 @@ impl Sm3Hash {
                 let p = &padded[msg_idx];
                 let off = block_idx * 64;
                 // 安全性：padded 已填充到 64 倍数，off+64 不越界
-                blocks[lane] = p[off..off + 64].try_into().expect("padded 为 64 倍数，off+64 不越界");
+                // padded 为 64 倍数校验后恒安全，expect 为不可达分支
+                #[allow(clippy::expect_used)]
+                {
+                    blocks[lane] = p[off..off + 64].try_into().expect("padded 为 64 倍数，off+64 不越界");
+                }
             }
             // SAFETY: batch_hash 已确认 AVX2 支持
             unsafe { super::avx2::compress_8_blocks(&mut states, &blocks) };
@@ -328,6 +344,11 @@ impl Sm3Hash {
     /// L34 修复：消息长度用 u64 计算，并显式校验长度上界，
     /// 避免 `msg_len * 8` 在 msg_len ≥ 2^61 时发生算术溢出
     /// （尽管实际中无法构造如此大的输入，但调试/边界场景下可能触发 panic）。
+    ///
+    /// # Panics
+    ///
+    /// 消息长度超过 2^64-1 位时触发（实际不可能）。
+    #[allow(clippy::expect_used)] // 实际消息不会超 2^64-1 位
     fn pad_message(msg: &[u8]) -> Vec<u8> {
         let msg_len = msg.len() as u64;
         let msg_bits = msg_len

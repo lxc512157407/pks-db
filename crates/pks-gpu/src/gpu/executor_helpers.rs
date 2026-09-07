@@ -36,9 +36,11 @@ fn filter_str_eq(bitmap: &mut [bool], values: &[String], target: &FilterValue) {
         FilterValue::Str(s) => s.as_str(),
         _ => return,
     };
-    for (i, v) in values.iter().enumerate() {
-        if bitmap[i] && v != t {
-            bitmap[i] = false;
+    // bitmap 由调用方保证与 values 等长（apply_column_filter_str 已校验 row_count），
+    // 此处 zip 迭代天然越界安全
+    for (flag, v) in bitmap.iter_mut().zip(values.iter()) {
+        if *flag && v != t {
+            *flag = false;
         }
     }
 }
@@ -48,9 +50,9 @@ fn filter_str_ne(bitmap: &mut [bool], values: &[String], target: &FilterValue) {
         FilterValue::Str(s) => s.as_str(),
         _ => return,
     };
-    for (i, v) in values.iter().enumerate() {
-        if bitmap[i] && v == t {
-            bitmap[i] = false;
+    for (flag, v) in bitmap.iter_mut().zip(values.iter()) {
+        if *flag && v == t {
+            *flag = false;
         }
     }
 }
@@ -63,9 +65,9 @@ fn filter_str_in(bitmap: &mut [bool], values: &[String], targets: &[FilterValue]
             _ => None,
         })
         .collect();
-    for (i, v) in values.iter().enumerate() {
-        if bitmap[i] && !tv.iter().any(|&t| v == t) {
-            bitmap[i] = false;
+    for (flag, v) in bitmap.iter_mut().zip(values.iter()) {
+        if *flag && !tv.iter().any(|&t| v == t) {
+            *flag = false;
         }
     }
 }
@@ -90,54 +92,54 @@ pub(super) fn apply_column_filter(bitmap: &mut [bool], col: &ColumnFilterInput, 
 
 fn filter_eq(bitmap: &mut [bool], values: &[f64], target: &FilterValue) {
     let t = filter_value_to_f64(target);
-    for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && (v - t).abs() > f64::EPSILON {
-            bitmap[i] = false;
+    for (flag, &v) in bitmap.iter_mut().zip(values.iter()) {
+        if *flag && (v - t).abs() > f64::EPSILON {
+            *flag = false;
         }
     }
 }
 
 fn filter_ne(bitmap: &mut [bool], values: &[f64], target: &FilterValue) {
     let t = filter_value_to_f64(target);
-    for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && (v - t).abs() <= f64::EPSILON {
-            bitmap[i] = false;
+    for (flag, &v) in bitmap.iter_mut().zip(values.iter()) {
+        if *flag && (v - t).abs() <= f64::EPSILON {
+            *flag = false;
         }
     }
 }
 
 fn filter_gt(bitmap: &mut [bool], values: &[f64], target: &FilterValue) {
     let t = filter_value_to_f64(target);
-    for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && v <= t {
-            bitmap[i] = false;
+    for (flag, &v) in bitmap.iter_mut().zip(values.iter()) {
+        if *flag && v <= t {
+            *flag = false;
         }
     }
 }
 
 fn filter_ge(bitmap: &mut [bool], values: &[f64], target: &FilterValue) {
     let t = filter_value_to_f64(target);
-    for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && v < t {
-            bitmap[i] = false;
+    for (flag, &v) in bitmap.iter_mut().zip(values.iter()) {
+        if *flag && v < t {
+            *flag = false;
         }
     }
 }
 
 fn filter_lt(bitmap: &mut [bool], values: &[f64], target: &FilterValue) {
     let t = filter_value_to_f64(target);
-    for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && v >= t {
-            bitmap[i] = false;
+    for (flag, &v) in bitmap.iter_mut().zip(values.iter()) {
+        if *flag && v >= t {
+            *flag = false;
         }
     }
 }
 
 fn filter_le(bitmap: &mut [bool], values: &[f64], target: &FilterValue) {
     let t = filter_value_to_f64(target);
-    for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && v > t {
-            bitmap[i] = false;
+    for (flag, &v) in bitmap.iter_mut().zip(values.iter()) {
+        if *flag && v > t {
+            *flag = false;
         }
     }
 }
@@ -145,18 +147,18 @@ fn filter_le(bitmap: &mut [bool], values: &[f64], target: &FilterValue) {
 fn filter_range(bitmap: &mut [bool], values: &[f64], min: &FilterValue, max: &FilterValue) {
     let min_v = filter_value_to_f64(min);
     let max_v = filter_value_to_f64(max);
-    for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && (v < min_v || v > max_v) {
-            bitmap[i] = false;
+    for (flag, &v) in bitmap.iter_mut().zip(values.iter()) {
+        if *flag && (v < min_v || v > max_v) {
+            *flag = false;
         }
     }
 }
 
 fn filter_in(bitmap: &mut [bool], values: &[f64], targets: &[FilterValue]) {
     let tv: Vec<f64> = targets.iter().map(filter_value_to_f64).collect();
-    for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && !tv.iter().any(|&t| (v - t).abs() <= f64::EPSILON) {
-            bitmap[i] = false;
+    for (flag, &v) in bitmap.iter_mut().zip(values.iter()) {
+        if *flag && !tv.iter().any(|&t| (v - t).abs() <= f64::EPSILON) {
+            *flag = false;
         }
     }
 }

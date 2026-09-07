@@ -179,11 +179,16 @@ fn parse_bbox_op(arr: &[Value], kind: SpatialOpKind) -> FilterOp {
         tracing::error!("空间谓词参数含非数字，降级为 Eq(Null)");
         return FilterOp::Eq(Value::Null);
     }
+    // len==4 已校验；get 兜底 0.0 消除 panic 家族索引
+    let (xmin, ymin, xmax, ymax) = (
+        coords.first().copied().unwrap_or(0.0),
+        coords.get(1).copied().unwrap_or(0.0),
+        coords.get(2).copied().unwrap_or(0.0),
+        coords.get(3).copied().unwrap_or(0.0),
+    );
     match kind {
-        SpatialOpKind::Within => FilterOp::Within(coords[0], coords[1], coords[2], coords[3]),
-        SpatialOpKind::Intersects => {
-            FilterOp::Intersects(coords[0], coords[1], coords[2], coords[3])
-        }
+        SpatialOpKind::Within => FilterOp::Within(xmin, ymin, xmax, ymax),
+        SpatialOpKind::Intersects => FilterOp::Intersects(xmin, ymin, xmax, ymax),
     }
 }
 
@@ -196,8 +201,9 @@ fn parse_near_op(arr: &[Value]) -> FilterOp {
         );
         return FilterOp::Eq(Value::Null);
     }
-    let x = arr[0].as_f64();
-    let y = arr[1].as_f64();
+    // len>=2 已校验；get 双保险消除 panic 家族索引
+    let x = arr.first().and_then(|v| v.as_f64());
+    let y = arr.get(1).and_then(|v| v.as_f64());
     let k = arr.get(2).and_then(|v| v.as_u64()).unwrap_or(10).min(1000) as usize;
     match (x, y) {
         (Some(x), Some(y)) => FilterOp::Near(x, y, k),

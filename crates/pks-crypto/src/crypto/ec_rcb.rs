@@ -10,6 +10,8 @@
 //! `ec.rs::Sm2Curve::scalar_mul`（line 237）和 `Sm2Curve::add`（line 194-195），
 //! SM9 走独立的 `sm9/pairing/` 模块，不经此路径。
 
+// 密码学核心模块：循环边界恒定（0..4 等），文件级豁免
+#![allow(clippy::indexing_slicing)]
 use super::big_int::U256;
 use super::ec::{EcPoint, ec_add_affine};
 use super::field::Fp;

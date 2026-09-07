@@ -81,7 +81,7 @@ impl Plugin for PaxEnginePlugin {
 
 impl StorageEnginePlugin for PaxEnginePlugin {
     fn create_memory_backend(&self) -> crate::error::PksResult<Arc<dyn StorageBackend>> {
-        Ok(Arc::new(crate::storage::pax_backend::PaxBackend::new()))
+        Ok(Arc::new(crate::storage::pax_backend::PaxBackend::try_new()?))
     }
 
     /// PAX 持久化后端（P6.R16 方案 B：真实实现）。

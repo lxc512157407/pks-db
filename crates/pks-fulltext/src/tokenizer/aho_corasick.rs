@@ -36,58 +36,85 @@ impl AhoCorasick {
         }
         let mut node_idx = 0; // root
         for &c in &chars {
-            let node = &self.nodes[node_idx];
-            let next_idx = if let Some(&child) = node.children.get(&c) {
-                child
-            } else {
-                let new_idx = self.nodes.len();
-                self.nodes[node_idx].children.insert(c, new_idx);
-                self.nodes.push(ACNode {
-                    children: HashMap::new(),
-                    fail: 0,
-                    output: None,
-                    depth: self.nodes[node_idx].depth + 1,
-                });
-                new_idx
-            };
-            node_idx = next_idx;
+            node_idx = self.step_add(node_idx, c);
         }
         // 在最后一个节点记录输出
-        self.nodes[node_idx].output = Some(word.to_string());
+        if let Some(node) = self.nodes.get_mut(node_idx) {
+            node.output = Some(word.to_string());
+        }
+    }
+
+    /// 在 node_idx 节点下取或插入 c 子节点，返回子节点 ID。
+    ///
+    /// 节点 ID 只能由本函数产生且 `nodes` 只增不减，ID 恒有效；
+    /// `get()` 失败时按防御性回退处理（视作 root 的 depth），不 panic。
+    fn step_add(&mut self, node_idx: usize, c: char) -> usize {
+        if let Some(&child) = self.nodes.get(node_idx).and_then(|n| n.children.get(&c)) {
+            return child;
+        }
+        let new_idx = self.nodes.len();
+        let depth = self.nodes.get(node_idx).map_or(1, |n| n.depth + 1);
+        if let Some(node) = self.nodes.get_mut(node_idx) {
+            node.children.insert(c, new_idx);
+        }
+        self.nodes.push(ACNode {
+            children: HashMap::new(),
+            fail: 0,
+            output: None,
+            depth,
+        });
+        new_idx
     }
 
     /// BFS 构建 fail 指针
     pub(super) fn build_fail_links(&mut self) {
         let mut queue = VecDeque::new();
         // root 的直接子节点 fail -> root
-        let root_children: Vec<(char, usize)> =
-            self.nodes[0].children.clone().into_iter().collect();
+        let root_children: Vec<(char, usize)> = self
+            .nodes
+            .first()
+            .map(|root| root.children.clone())
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
         for (_, child_idx) in root_children {
-            self.nodes[child_idx].fail = 0;
+            if let Some(child) = self.nodes.get_mut(child_idx) {
+                child.fail = 0;
+            }
             queue.push_back(child_idx);
         }
 
         while let Some(node_idx) = queue.pop_front() {
-            let node_children: Vec<(char, usize)> =
-                self.nodes[node_idx].children.clone().into_iter().collect();
+            let node_children: Vec<(char, usize)> = self
+                .nodes
+                .get(node_idx)
+                .map(|n| n.children.clone())
+                .unwrap_or_default()
+                .into_iter()
+                .collect();
+            let node_fail = self.nodes.get(node_idx).map_or(0, |n| n.fail);
             for (c, child_idx) in node_children {
                 // 找 fail 链上第一个有 c 转移的节点
-                let mut f = self.nodes[node_idx].fail;
+                let mut f = node_fail;
                 loop {
-                    if self.nodes[f].children.contains_key(&c)
-                        && self.nodes[f].children[&c] != child_idx
-                    {
+                    let has_c = self
+                        .nodes
+                        .get(f)
+                        .and_then(|n| n.children.get(&c))
+                        .is_some_and(|&idx| idx != child_idx);
+                    if has_c || f == 0 {
                         break;
                     }
-                    if f == 0 {
-                        break;
-                    }
-                    f = self.nodes[f].fail;
+                    f = self.nodes.get(f).map_or(0, |n| n.fail);
                 }
-                if f != node_idx && self.nodes[f].children.contains_key(&c) {
-                    self.nodes[child_idx].fail = self.nodes[f].children[&c];
-                } else {
-                    self.nodes[child_idx].fail = 0;
+                let mut new_fail = 0;
+                if f != node_idx {
+                    if let Some(&target) = self.nodes.get(f).and_then(|n| n.children.get(&c)) {
+                        new_fail = target;
+                    }
+                }
+                if let Some(child) = self.nodes.get_mut(child_idx) {
+                    child.fail = new_fail;
                 }
                 queue.push_back(child_idx);
             }
@@ -103,10 +130,17 @@ impl AhoCorasick {
 
         for (i, &c) in chars.iter().enumerate() {
             // 跟 fail 链转移
-            while state != 0 && !self.nodes[state].children.contains_key(&c) {
-                state = self.nodes[state].fail;
+            while state != 0 {
+                let has_c = self
+                    .nodes
+                    .get(state)
+                    .is_some_and(|n| n.children.contains_key(&c));
+                if has_c {
+                    break;
+                }
+                state = self.nodes.get(state).map_or(0, |n| n.fail);
             }
-            if let Some(&next) = self.nodes[state].children.get(&c) {
+            if let Some(&next) = self.nodes.get(state).and_then(|n| n.children.get(&c)) {
                 state = next;
             } else {
                 state = 0;
@@ -116,12 +150,12 @@ impl AhoCorasick {
             // 收集当前状态及 fail 链上所有 output
             let mut s = state;
             while s != 0 {
-                if let Some(ref word) = self.nodes[s].output {
+                if let Some(word) = self.nodes.get(s).and_then(|n| n.output.as_ref()) {
                     let word_len = word.chars().count();
                     let start = i + 1 - word_len;
                     all_matches.push((start, i + 1, word.clone()));
                 }
-                s = self.nodes[s].fail;
+                s = self.nodes.get(s).map_or(0, |n| n.fail);
             }
         }
 

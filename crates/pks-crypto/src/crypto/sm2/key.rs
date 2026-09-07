@@ -7,6 +7,8 @@
 //!
 //! 实现成熟度: [Full]
 
+// 密码学核心模块：数组/切片边界恒定，文件级豁免
+#![allow(clippy::indexing_slicing)]
 use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm2Curve};
 use super::super::field::Fp;
@@ -166,6 +168,11 @@ impl Sm2KeyPair {
     ///
     /// 首次：冷启动开销 ≈ 1 次 SM3 压缩
     /// 后续：纯内存读取 ≈ 0 开销
+    ///
+    /// # Panics
+    ///
+    /// get_or_init 填充后 .get() 必然返回 Some，expect 为不可达分支。
+    #[allow(clippy::expect_used)] // get_or_init 后 get 恒返回 Some，不可达分支
     pub fn za_default(&self) -> PksResult<&[u8; 32]> {
         self.za_default.get_or_init(|| {
             // 从预计算中间状态恢复，只需要追加 Px||Py

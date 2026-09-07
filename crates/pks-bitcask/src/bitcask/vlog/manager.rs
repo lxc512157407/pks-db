@@ -114,7 +114,7 @@ impl VLogManager {
             // B48: LRU 淘汰——sealed_mmaps 超过 MAX_SEALED_MMAPS 时移除最旧的
             // segment id 单调递增，最小的 id 即最旧（最不可能再被读取）
             while sealed.len() > MAX_SEALED_MMAPS {
-                let oldest = *sealed.keys().min().expect("HashMap non-empty (len > MAX)");
+                let oldest = *sealed.keys().min().unwrap_or(&0);
                 sealed.remove(&oldest);
                 tracing::debug!(
                     segment_id = oldest,

@@ -1,11 +1,16 @@
 /// paper_ops 辅助函数 — 参数解析 + 响应构建
 ///
 /// 从 paper_ops.rs 拆分，降低单文件行数。
-use crate::protocol::{DsqpErrorCode, DsqpRequest, DsqpResponse};
+#[cfg(any(feature = "vector-search", feature = "mat-view"))]
+use crate::protocol::{DsqpErrorCode, DsqpResponse};
+#[cfg(feature = "vector-search")]
+use crate::protocol::DsqpRequest;
 #[cfg(feature = "vector-search")]
 use crate::storage::vector::VectorStore;
 
+#[cfg(any(feature = "vector-search", feature = "mat-view"))]
 use serde_json::json;
+#[cfg(any(feature = "vector-search", feature = "mat-view"))]
 use std::collections::HashMap;
 
 // ── 批量搜索辅助 ──────────────────────────────────────────────────

@@ -164,9 +164,10 @@ impl DsqpExecutor {
             error_code: None,
             ..Default::default()
         });
-        if let Some(old) = old_values {
-            resp.as_mut().expect("resp 刚构造为 Some").old_values = Some(old);
-        }
+        if let Some(old) = old_values
+            && let Ok(ref mut r) = resp {
+                r.old_values = Some(old);
+            }
         resp
     }
 }

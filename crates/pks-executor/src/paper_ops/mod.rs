@@ -9,15 +9,21 @@ mod drop_table;
 mod helpers;
 
 use super::DsqpExecutor;
+#[cfg(any(feature = "vector-search", feature = "mat-view"))]
 use crate::error::PksResult;
+#[cfg(any(feature = "vector-search", feature = "mat-view"))]
 use crate::protocol::{DsqpErrorCode, DsqpRequest, DsqpResponse};
+#[cfg(feature = "vector-search")]
 use crate::storage::pks_backend::Row;
 #[cfg(feature = "vector-search")]
 use crate::storage::vector::VectorId;
 
+#[cfg(any(feature = "vector-search", feature = "mat-view"))]
 use serde_json::json;
+#[cfg(any(feature = "vector-search", feature = "mat-view"))]
 use std::collections::HashMap;
 
+#[cfg(any(feature = "vector-search", feature = "mat-view"))]
 use helpers::*;
 
 // ── DsqpExecutor 实现 ────────────────────────────────────────────

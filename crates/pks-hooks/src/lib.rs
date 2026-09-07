@@ -324,7 +324,8 @@ impl HookRegistry {
 
     /// 注册一个钩子（追加到链尾，后注册的先生效……不对，按注册顺序执行）。
     pub fn register(&self, hook: Arc<dyn PksHook>) {
-        self.hooks.write().unwrap().push(hook);
+        // 锁中毒 = 前持锁线程 panic；恢复数据继续（Vec push 无半完成态）
+        pks_common::lock_util::write_or_recover(&self.hooks).push(hook);
     }
 
     /// Builder 风格：链式注册。
@@ -335,12 +336,12 @@ impl HookRegistry {
 
     /// 当前已注册的钩子数（调试/测试用）。
     pub fn len(&self) -> usize {
-        self.hooks.read().unwrap().len()
+        pks_common::lock_util::read_or_recover(&self.hooks).len()
     }
 
     /// 是否为空。
     pub fn is_empty(&self) -> bool {
-        self.hooks.read().unwrap().is_empty()
+        pks_common::lock_util::read_or_recover(&self.hooks).is_empty()
     }
 
     /// 按注册顺序列出已注册钩子名（plan26 3.8：dashboard 挂载只读视图）。
@@ -348,9 +349,7 @@ impl HookRegistry {
     /// 只回名不回 trait 对象——挂载点是编译期语义（trait 方法默认 noop，
     /// 运行时无法探测哪些被 override），前端展示按 name 对静态表。
     pub fn names(&self) -> Vec<&'static str> {
-        self.hooks
-            .read()
-            .unwrap()
+        pks_common::lock_util::read_or_recover(&self.hooks)
             .iter()
             .map(|h| h.name())
             .collect()
@@ -360,7 +359,7 @@ impl HookRegistry {
 
     /// 执行 `on_access`（认证之前，凡到即记）。访问日志/合规追溯钩子挂这。
     pub fn run_on_access(&self, ctx: &AccessCtx, result: AccessResult) {
-        for hook in self.hooks.read().unwrap().iter() {
+        for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
             hook.on_access(ctx, result);
         }
     }
@@ -370,7 +369,7 @@ impl HookRegistry {
     /// 按顺序执行 `before_gate`，遇 `ShortCircuit` 停止并返回其结果。
     /// 全部 Continue → 返回 None（放行）。
     pub fn run_before_gate(&self, ctx: &HookCtx) -> Option<PksResult<()>> {
-        for hook in self.hooks.read().unwrap().iter() {
+        for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
             if let GateAction::ShortCircuit(r) = hook.before_gate(ctx) {
                 return Some(r);
             }
@@ -386,7 +385,7 @@ impl HookRegistry {
     ///
     /// 单条 DML 路径不要用这个，调 `run_before_gate` 避免切片分配。
     pub fn run_before_gate_many(&self, entries: &[WalEntry]) -> Option<PksResult<()>> {
-        for hook in self.hooks.read().unwrap().iter() {
+        for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
             if let GateAction::ShortCircuit(r) = hook.before_gate_many(entries) {
                 return Some(r);
             }
@@ -396,7 +395,7 @@ impl HookRegistry {
 
     /// 全部执行 `after_gate`。
     pub fn run_after_gate(&self, ctx: &HookCtx) {
-        for hook in self.hooks.read().unwrap().iter() {
+        for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
             hook.after_gate(ctx);
         }
     }
@@ -405,14 +404,14 @@ impl HookRegistry {
 
     /// 全部执行 `before_wal`。
     pub fn run_before_wal(&self, ctx: &HookCtx) {
-        for hook in self.hooks.read().unwrap().iter() {
+        for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
             hook.before_wal(ctx);
         }
     }
 
     /// 全部执行 `after_wal`（热区注册、审计取值等，不可失败）。
     pub fn run_after_wal(&self, ctx: &HookCtx) {
-        for hook in self.hooks.read().unwrap().iter() {
+        for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
             hook.after_wal(ctx);
         }
     }
@@ -421,14 +420,14 @@ impl HookRegistry {
 
     /// 全部执行 `before_batch`（计时起点）。
     pub fn run_before_batch(&self, ctx: &HookCtx) {
-        for hook in self.hooks.read().unwrap().iter() {
+        for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
             hook.before_batch(ctx);
         }
     }
 
     /// 执行 `on_batch`（Raft flow）。任一失败即返回 Err（上抛）。
     pub fn run_on_batch(&self, entries: &[WalEntry], ack: AckLevel) -> PksResult<()> {
-        for hook in self.hooks.read().unwrap().iter() {
+        for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
             hook.on_batch(entries, ack)?;
         }
         Ok(())
@@ -436,7 +435,7 @@ impl HookRegistry {
 
     /// 全部执行 `after_batch`（计时终点）。
     pub fn run_after_batch(&self, ctx: &HookCtx, result: &PksResult<()>) {
-        for hook in self.hooks.read().unwrap().iter() {
+        for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
             hook.after_batch(ctx, result);
         }
     }
@@ -445,14 +444,14 @@ impl HookRegistry {
 
     /// 全部执行 `before_node`（观测/计时起点）。
     pub fn run_before_node(&self, ctx: &HookCtx) {
-        for hook in self.hooks.read().unwrap().iter() {
+        for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
             hook.before_node(ctx);
         }
     }
 
     /// 全部执行 `after_node`（观测终点、缓存失效、ACL/分片变更）。
     pub fn run_after_node(&self, ctx: &HookCtx, result: &PksResult<()>) {
-        for hook in self.hooks.read().unwrap().iter() {
+        for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
             hook.after_node(ctx, result);
         }
     }
@@ -461,14 +460,14 @@ impl HookRegistry {
 
     /// 是否 Leader（任一钩子说是 Leader 即是）。
     pub fn is_leader(&self) -> bool {
-        self.hooks.read().unwrap().iter().any(|h| h.is_leader())
+        pks_common::lock_util::read_or_recover(&self.hooks)
+            .iter()
+            .any(|h| h.is_leader())
     }
 
     /// Leader 地址（取首个提供地址的钩子）。
     pub fn leader_addr(&self) -> Option<SocketAddr> {
-        self.hooks
-            .read()
-            .unwrap()
+        pks_common::lock_util::read_or_recover(&self.hooks)
             .iter()
             .find_map(|h| h.leader_addr())
     }
@@ -481,7 +480,7 @@ impl HookRegistry {
         if self.is_empty() {
             return None;
         }
-        for hook in self.hooks.read().unwrap().iter() {
+        for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
             if let QueryAction::Deny(r) = hook.on_query(ctx) {
                 return Some(r);
             }
@@ -495,7 +494,7 @@ impl HookRegistry {
         if self.is_empty() {
             return None;
         }
-        for hook in self.hooks.read().unwrap().iter() {
+        for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
             if let QueryAction::Deny(r) = hook.before_scan(ctx) {
                 return Some(r);
             }
@@ -513,7 +512,7 @@ impl HookRegistry {
         if self.is_empty() {
             return;
         }
-        for hook in self.hooks.read().unwrap().iter() {
+        for hook in pks_common::lock_util::read_or_recover(&self.hooks).iter() {
             hook.on_result(ctx, rows);
         }
     }

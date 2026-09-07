@@ -38,7 +38,10 @@ fn main() {
         scalar_times.push(start.elapsed());
     }
     scalar_times.sort();
-    let scalar_best = scalar_times[0];
+    let Some(scalar_best) = scalar_times.first().copied() else {
+        eprintln!("scalar_times 为空");
+        std::process::exit(1);
+    };
     let scalar_mbs = (pt.len() as f64 / 1_048_576.0) / scalar_best.as_secs_f64();
 
     // AVX2 batch（恒时安全）
@@ -49,7 +52,10 @@ fn main() {
         avx2_times.push(start.elapsed());
     }
     avx2_times.sort();
-    let avx2_best = avx2_times[0];
+    let Some(avx2_best) = avx2_times.first().copied() else {
+        eprintln!("avx2_times 为空");
+        std::process::exit(1);
+    };
     let avx2_mbs = (pt.len() as f64 / 1_048_576.0) / avx2_best.as_secs_f64();
 
     // 单块等效延迟

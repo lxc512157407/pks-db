@@ -91,44 +91,45 @@ pub fn encode_rows_binary(rows: &[HashMap<String, Value>]) -> Result<Vec<u8>, St
 ///
 /// 编码格式：[row_count: u32] [for each row: [field_count: u16] [for each field: [key_len: u8] [key_bytes] [val_len: u16] [val_bytes]]]
 pub fn decode_rows_binary(buf: &[u8]) -> Vec<HashMap<String, Value>> {
-    if buf.len() < 4 {
+    // 安全解码：所有读取经 get 切片，任一越界/格式异常返回空 Vec（调用方按 miss 处理）
+    let Some(&row_count_bytes) = buf.first_chunk::<4>() else {
         return Vec::new();
-    }
-    let row_count = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize;
+    };
+    let row_count = u32::from_le_bytes(row_count_bytes) as usize;
     let mut pos = 4;
     let mut rows = Vec::new();
 
     for _ in 0..row_count {
-        if pos + 2 > buf.len() {
+        let Some(&field_count_bytes) = buf.get(pos..).and_then(|s| s.first_chunk::<2>()) else {
             return Vec::new();
-        }
-        let field_count = u16::from_le_bytes([buf[pos], buf[pos + 1]]) as usize;
+        };
+        let field_count = u16::from_le_bytes(field_count_bytes) as usize;
         pos += 2;
         let mut row = HashMap::with_capacity(field_count);
 
         for _ in 0..field_count {
             // key_len: u8
-            if pos + 1 > buf.len() {
+            let Some(&key_len_byte) = buf.get(pos) else {
                 return Vec::new();
-            }
-            let key_len = buf[pos] as usize;
+            };
+            let key_len = key_len_byte as usize;
             pos += 1;
-            if pos + key_len > buf.len() {
+            let Some(key_bytes) = buf.get(pos..pos + key_len) else {
                 return Vec::new();
-            }
-            let key = String::from_utf8_lossy(&buf[pos..pos + key_len]).to_string();
+            };
+            let key = String::from_utf8_lossy(key_bytes).to_string();
             pos += key_len;
 
             // val_len: u16
-            if pos + 2 > buf.len() {
+            let Some(&val_len_bytes) = buf.get(pos..).and_then(|s| s.first_chunk::<2>()) else {
                 return Vec::new();
-            }
-            let val_len = u16::from_le_bytes([buf[pos], buf[pos + 1]]) as usize;
+            };
+            let val_len = u16::from_le_bytes(val_len_bytes) as usize;
             pos += 2;
-            if pos + val_len > buf.len() {
+            let Some(val_bytes) = buf.get(pos..pos + val_len) else {
                 return Vec::new();
-            }
-            let val_str = String::from_utf8_lossy(&buf[pos..pos + val_len]);
+            };
+            let val_str = String::from_utf8_lossy(val_bytes);
             pos += val_len;
 
             // 尝试解析为 JSON Value，失败则作为字符串

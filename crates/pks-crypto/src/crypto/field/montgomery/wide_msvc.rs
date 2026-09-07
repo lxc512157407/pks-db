@@ -2,6 +2,10 @@
 //!
 //! 保留 MULX/ADCX/ADOX 实验路径和对应 manual-bench 单测。
 
+// MULX/ADCX 内核：offset = i+j ≤ 6（i,j ≤ 3），r 长 8；while 循环自带 idx < 8
+// 边界检查——编译期/运行时已证安全的实验路径（triple-gated，生产零接触），文件级豁免。
+#![allow(clippy::indexing_slicing)]
+
 #[cfg(all(target_arch = "x86_64", target_env = "msvc"))]
 #[inline]
 #[allow(dead_code)]

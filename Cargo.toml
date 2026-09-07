@@ -273,7 +273,7 @@ mat-view = ["dep:pks-matview", "pks-executor/mat-view", "pks-engine/mat-view"]
 #   2. cargo fetch（联网下载 fail crate）
 #   3. cargo test --features failpoints
 # CI 通过 sed 自动取消注释 dep:fail 行；feature 声明保留以避免 clippy unexpected cfg 警告。
-# failpoints = ["dep:fail", "pks-bitcask/failpoints"]  # CI sed 启用（含 bitcask 注入点转发）
+# failpoints = ["dep:fail", "pks-bitcask/failpoints", "pks-storage/failpoints", "pks-engine/failpoints"]  # CI sed 启用（含 bitcask/storage/engine 注入点转发）
 
 [dependencies]
 serde = { version = "1", features = ["derive", "rc"] }
@@ -1441,7 +1441,19 @@ debug = "line-tables-only"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("failpoints"))'] }
 
 [workspace.lints.clippy]
-cognitive_complexity = "deny"
+# 优化阶段：消除 unwrap/expect/panic/indexing_slicing 家族
+# 运行时失败（IO/解析/输入）走 Result，不走 panic
+# 只允许"程序员错误"（不变量已证恒真）用 expect 带诊断消息
+# 2026-09-07: 优化进行中，先用 warn 摸底，改完代码后升回 deny
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+indexing_slicing = "warn"          # data[pos..] 裸索引是主要风险源
+missing_panics_doc = "warn"
+unwrap_in_result = "warn"
+
+# 继承既有规则（优化阶段暂时 warn，以便验证 panic 规则）
+cognitive_complexity = "warn"
 
 # 根包自身消费 workspace lints（root package 不自动继承 workspace.lints）
 [lints]

@@ -41,11 +41,16 @@ tokio = { version = "1", features = ["rt", "sync"] }
 tracing = "0.1"
 tempfile = "3"
 arc-swap = "1"
+# fail-rs 故障注入（仅 failpoints feature；与 pks-storage/pks-bitcask 同款门控，
+# backup/restore/audit 持久化路径注入点——plan41 #7 按新模块扩 failpoint）
+fail = { version = "0.5", optional = true }
 # AlertWebhookHook HTTPS 分支（remote-embed 门控；plan34 拆分漏转发——20260825 审计 🔴-1c）
 reqwest = { version = "0.12", features = ["json", "blocking"], optional = true }
 
 [features]
 default = []
+# 与根包 failpoints 同名转发（backup/restore 持久化注入面）
+failpoints = ["dep:fail", "fail/failpoints"]
 # 与根包同名 feature 1:1 转发
 distributed = ["dep:pks-distributed", "pks-distributed/distributed", "pks-config/distributed", "pks-executor/distributed"]
 crypto-gm = ["pks-auth/crypto-gm", "pks-crypto/crypto-gm", "pks-bitcask/crypto-gm", "pks-executor/crypto-gm", "pks-distributed/crypto-gm"]

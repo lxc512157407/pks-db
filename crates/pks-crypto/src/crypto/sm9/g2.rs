@@ -7,6 +7,8 @@
 //!
 //! 实现成熟度: [Full]（Fp2 代数已对齐 GM/T 0044 标准，G2 点运算通过 on-curve 验证）
 
+// 密码学核心模块：数组/切片边界恒定，文件级豁免
+#![allow(clippy::indexing_slicing)]
 use super::super::big_int::U256;
 use super::super::ec::Sm9Curve;
 use super::super::field::{Fp, Fp2};

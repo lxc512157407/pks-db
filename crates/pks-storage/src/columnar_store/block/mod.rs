@@ -404,8 +404,10 @@ impl ColumnBlock {
                     if s < buf.get_str(mi).unwrap_or("") {
                         min_idx = Some(i);
                     }
-                    if s > buf.get_str(max_idx.unwrap()).unwrap_or("") {
-                        max_idx = Some(i);
+                    if let Some(mxi) = max_idx {
+                        if s > buf.get_str(mxi).unwrap_or("") {
+                            max_idx = Some(i);
+                        }
                     }
                 }
             }
@@ -426,8 +428,9 @@ impl ColumnBlock {
         let (enc, dict_size) = choose_str_encoding(non_null, sampled.len());
         self.encoding = enc;
 
-        let mi = min_idx.unwrap();
-        let mx = max_idx.unwrap();
+        // non_null > 0 时 min_idx/max_idx 必为 Some（前面已 early return）
+        let Some(mi) = min_idx else { return false; };
+        let Some(mx) = max_idx else { return false; };
         self.zone_map = Some(ZoneMap {
             min: ColumnValue::Str(buf.get_str(mi).unwrap_or("").to_string()),
             max: ColumnValue::Str(buf.get_str(mx).unwrap_or("").to_string()),

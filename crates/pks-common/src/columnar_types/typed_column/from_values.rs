@@ -127,7 +127,9 @@ impl TypedColumn {
         let mut v = Vec::with_capacity(values.len());
         for (i, x) in values.iter().enumerate() {
             if let ColumnValue::Null = x {
-                null_bitmap[i] = true;
+                if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                 v.push(zero);
             } else {
                 v.push(conv(x));
@@ -143,7 +145,9 @@ impl TypedColumn {
         let mut pending: Option<i8> = None;
         for (i, v) in values.iter().enumerate() {
             if let ColumnValue::Null = v {
-                null_bitmap[i] = true;
+                if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                 // Null 用 0 占位
                 pack_i4(&mut buf, &mut pending, 0);
             } else {
@@ -162,7 +166,9 @@ impl TypedColumn {
         let mut v = Vec::with_capacity(values.len());
         for (i, x) in values.iter().enumerate() {
             if let ColumnValue::Null = x {
-                null_bitmap[i] = true;
+                if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                 v.push(0);
             } else if let ColumnValue::U64(u) = x {
                 v.push(*u);
@@ -179,7 +185,9 @@ impl TypedColumn {
         for (i, x) in values.iter().enumerate() {
             match x {
                 ColumnValue::Null => {
-                    null_bitmap[i] = true;
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                     v.push(0);
                 }
                 ColumnValue::Date(d) => v.push(*d),
@@ -194,7 +202,9 @@ impl TypedColumn {
         let mut v = Vec::with_capacity(values.len());
         for (i, x) in values.iter().enumerate() {
             if let ColumnValue::Null = x {
-                null_bitmap[i] = true;
+                if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                 v.push(0);
             } else if let ColumnValue::Time(t) = x {
                 v.push(*t);
@@ -210,7 +220,9 @@ impl TypedColumn {
         let mut v = Vec::with_capacity(values.len());
         for (i, x) in values.iter().enumerate() {
             if let ColumnValue::Null = x {
-                null_bitmap[i] = true;
+                if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                 v.push(0);
             } else if let ColumnValue::Timestamp(t) = x {
                 v.push(*t);
@@ -230,7 +242,9 @@ impl TypedColumn {
         for (i, x) in values.iter().enumerate() {
             match x {
                 ColumnValue::Null => {
-                    null_bitmap[i] = true;
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                     v.push(0);
                 }
                 ColumnValue::Decimal128(d, s) => {
@@ -251,7 +265,9 @@ impl TypedColumn {
         for (i, x) in values.iter().enumerate() {
             match x {
                 ColumnValue::Null => {
-                    null_bitmap[i] = true;
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                     v.push(&[]); // 空占位，保持 offsets 对齐
                 }
                 ColumnValue::Bytes(b) => v.push(b),
@@ -269,7 +285,9 @@ impl TypedColumn {
         for (i, x) in values.iter().enumerate() {
             match x {
                 ColumnValue::Null => {
-                    null_bitmap[i] = true;
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                     v.push(&[]); // 空占位
                 }
                 ColumnValue::Json(b) => v.push(b),
@@ -287,7 +305,9 @@ impl TypedColumn {
         for (i, x) in values.iter().enumerate() {
             match x {
                 ColumnValue::Null => {
-                    null_bitmap[i] = true;
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                     v.push(&[]); // 空占位
                 }
                 ColumnValue::Str(s) => v.push(s.as_bytes()),
@@ -332,7 +352,9 @@ impl TypedColumn {
                         "B119: ColumnValue::Bytes silently nulled on the TargetType::Str path (length={})",
                         b.len()
                     );
-                    null_bitmap[i] = true;
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                     v.push(&[]); // 空占位
                 }
                 ColumnValue::Json(j) => {
@@ -340,7 +362,9 @@ impl TypedColumn {
                         "B119: ColumnValue::Json silently nulled on the TargetType::Str path (length={})",
                         j.len()
                     );
-                    null_bitmap[i] = true;
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                     v.push(&[]); // 空占位
                 }
                 ColumnValue::Wkb(w) => {
@@ -348,7 +372,9 @@ impl TypedColumn {
                         "B119: ColumnValue::Wkb silently nulled on the TargetType::Str path (length={})",
                         w.len()
                     );
-                    null_bitmap[i] = true;
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                     v.push(&[]); // 空占位
                 }
             }
@@ -362,7 +388,9 @@ impl TypedColumn {
         for (i, x) in values.iter().enumerate() {
             match x {
                 ColumnValue::Null => {
-                    null_bitmap[i] = true;
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                     v.push(0);
                 }
                 ColumnValue::Uuid(u) => v.push(*u),
@@ -378,7 +406,9 @@ impl TypedColumn {
         for (i, x) in values.iter().enumerate() {
             match x {
                 ColumnValue::Null => {
-                    null_bitmap[i] = true;
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                     v.push(0);
                 }
                 ColumnValue::IPv4(ip) => v.push(*ip),
@@ -394,7 +424,9 @@ impl TypedColumn {
         for (i, x) in values.iter().enumerate() {
             match x {
                 ColumnValue::Null => {
-                    null_bitmap[i] = true;
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                     v.push(0);
                 }
                 ColumnValue::IPv6(ip) => v.push(*ip),
@@ -410,7 +442,9 @@ impl TypedColumn {
         for (i, x) in values.iter().enumerate() {
             match x {
                 ColumnValue::Null => {
-                    null_bitmap[i] = true;
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                     v.push(0);
                 }
                 ColumnValue::MacAddr(mac) => v.push(*mac),
@@ -426,7 +460,9 @@ impl TypedColumn {
         for (i, x) in values.iter().enumerate() {
             match x {
                 ColumnValue::Null => {
-                    null_bitmap[i] = true;
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                     v.push([0.0, 0.0]);
                 }
                 ColumnValue::Point(lng, lat) => v.push([*lng, *lat]),
@@ -442,7 +478,9 @@ impl TypedColumn {
         for (i, x) in values.iter().enumerate() {
             match x {
                 ColumnValue::Null => {
-                    null_bitmap[i] = true;
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                     v.push([0.0, 0.0, 0.0, 0.0]);
                 }
                 ColumnValue::Rect(xmin, ymin, xmax, ymax) => {

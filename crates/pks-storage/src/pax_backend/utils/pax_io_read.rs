@@ -23,7 +23,13 @@ pub fn read_pax_block_v3_from_slice(
             "v3 block too small (missing CRC prefix)",
         ));
     }
-    let expect = u32::from_le_bytes(data[0..4].try_into().unwrap());
+    let expect = u32::from_le_bytes(
+        data.get(0..4)
+            .and_then(|s| s.try_into().ok())
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "v3 block CRC prefix truncated")
+            })?,
+    );
     let (block, consumed) = read_pax_block_from_slice(&data[4..], num_columns, projected)?;
     let actual = crc32fast::hash(&data[4..4 + consumed]);
     if actual != expect {
@@ -174,7 +180,13 @@ pub fn read_pax_block_v3_parallel(
             "v3 block too small (missing CRC prefix)",
         ));
     }
-    let expect = u32::from_le_bytes(data[0..4].try_into().unwrap());
+    let expect = u32::from_le_bytes(
+        data.get(0..4)
+            .and_then(|s| s.try_into().ok())
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "v3 block CRC prefix truncated")
+            })?,
+    );
     let (block, consumed) = read_pax_block_parallel(&data[4..], num_columns, projected)?;
     let actual = crc32fast::hash(&data[4..4 + consumed]);
     if actual != expect {

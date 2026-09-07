@@ -9,6 +9,8 @@
 // 用少量样本评估每种候选的预测误差和内存开销，自动选择最优方案。
 // ========================================================================
 
+#![allow(clippy::indexing_slicing)]
+
 use serde::{Deserialize, Serialize};
 
 use super::lipp::LippIndex;

@@ -3,6 +3,10 @@
 //! 与 Rust baseline 代码完全相同，只是加了 target_feature
 //! 让 LLVM 知道可以用 MULX/ADCX/ADOX 指令。验证 LLVM 自动优化是否够用。
 
+// CIOS 内核（同 cios_core.rs）：const generic O/I ∈ 0..3，t 长 8、x/p 长 4，
+// 索引恒在界内——编译期已证明安全的热核索引，文件级豁免。
+#![allow(clippy::indexing_slicing)]
+
 #[cfg(all(target_arch = "x86_64", target_env = "msvc"))]
 use crate::crypto::big_int::U256;
 

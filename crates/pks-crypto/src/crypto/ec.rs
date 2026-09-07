@@ -69,13 +69,25 @@ impl EcPoint {
                 bytes.len()
             )));
         }
-        if bytes[0] != 0x04 {
+        // bytes.len() == 65 已校验；使用 get 双保险
+        let first_byte = *bytes.first().ok_or_else(|| {
+            PksError::ValidationError("EcPoint 编码为空".into())
+        })?;
+        if first_byte != 0x04 {
             return Err(PksError::ValidationError(
                 "EcPoint 未压缩编码必须以 0x04 开头".into(),
             ));
         }
-        let x = U256::from_bytes_be(&bytes[1..33])?;
-        let y = U256::from_bytes_be(&bytes[33..65])?;
+        let x = U256::from_bytes_be(
+            bytes.get(1..33).ok_or_else(|| {
+                PksError::ValidationError("EcPoint x 坐标截断".into())
+            })?,
+        )?;
+        let y = U256::from_bytes_be(
+            bytes.get(33..65).ok_or_else(|| {
+                PksError::ValidationError("EcPoint y 坐标截断".into())
+            })?,
+        )?;
         // Fp 元素要求 v < p
         if !x.lt(&p) || !y.lt(&p) {
             return Err(PksError::ValidationError(
@@ -86,6 +98,7 @@ impl EcPoint {
     }
 
     /// 无分支选择：当 mask 为全 1 时返回 a，mask 为全 0 时返回 b
+    #[allow(clippy::indexing_slicing)] // select 循环 w∈0..4 与 words[4] 恒等
     pub fn select(a: &EcPoint, b: &EcPoint, mask: u64) -> Self {
         let mut result = *b;
         for w in 0..4 {
@@ -154,6 +167,12 @@ impl Sm2Curve {
     ///
     /// 13 个调用方（sign/verify/encrypt/decrypt/keygen/ecdh）均经此入口，
     /// 优化前每次重解析 6 个 hex 字符串（含 atoi + Vec 分配）。
+    ///
+    /// # Panics
+    ///
+    /// 仅当编译期硬编码的标准曲线参数 hex 非法（长度 > 32 字节）时 panic——
+    /// GB/T 32918 标准参数恒合法，此分支不可达（不变量恒真，expect 带诊断消息保留）。
+    #[allow(clippy::expect_used)] // 标准曲线常量 hex 恒合法，不可达分支
     pub fn params() -> Self {
         static SM2_CURVE: LazyLock<Sm2Curve> = LazyLock::new(|| Sm2Curve {
             p: U256::from_bytes_be(&hex_to_bytes(
@@ -364,6 +383,12 @@ impl Sm9Curve {
     /// 18 个调用方（sign/wrap/pairing/key/cp_abe）均经此入口。
     /// 优化前每次重解析 5 个 hex 字符串（含 atoi + Vec 分配），
     /// 批量配对场景下累积开销可达毫秒级。
+    ///
+    /// # Panics
+    ///
+    /// 仅当编译期硬编码的标准曲线参数 hex 非法（长度 > 32 字节）时 panic——
+    /// GM/T 0044 标准参数恒合法，此分支不可达（不变量恒真，expect 带诊断消息保留）。
+    #[allow(clippy::expect_used)] // 标准曲线常量 hex 恒合法，不可达分支
     pub fn params() -> Self {
         static SM9_CURVE: LazyLock<Sm9Curve> = LazyLock::new(|| Sm9Curve {
             p: U256::from_bytes_be(&hex_to_bytes(

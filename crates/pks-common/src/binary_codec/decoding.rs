@@ -32,52 +32,30 @@ fn decode_value_depth(bytes: &[u8], depth: u32) -> Option<(CompactValue, usize)>
     if depth >= MAX_DECODE_DEPTH {
         return None;
     }
-    if bytes.is_empty() {
-        return None;
-    }
-
-    let tag = bytes[0];
+    let tag = *bytes.first()?;
     match tag {
         // Null
         0x00 => Some((CompactValue::Null, 1)),
         // Bool
-        0x01 => {
-            if bytes.len() < 2 {
-                None
-            } else {
-                Some((CompactValue::Bool(bytes[1] != 0), 2))
-            }
-        }
+        0x01 => Some((CompactValue::Bool(*bytes.get(1)? != 0), 2)),
         // I64（XOR 编码）
         0x02 => {
-            if bytes.len() < 9 {
-                None
-            } else {
-                let encoded = u64::from_le_bytes(bytes[1..9].try_into().ok()?);
-                let value = (encoded ^ 0x8000000000000000) as i64;
-                Some((CompactValue::I64(value), 9))
-            }
+            let encoded = u64::from_le_bytes(bytes.get(1..9)?.try_into().ok()?);
+            let value = (encoded ^ 0x8000000000000000) as i64;
+            Some((CompactValue::I64(value), 9))
         }
         // U64
         0x03 => {
-            if bytes.len() < 9 {
-                None
-            } else {
-                let value = u64::from_le_bytes(bytes[1..9].try_into().ok()?);
-                Some((CompactValue::U64(value), 9))
-            }
+            let value = u64::from_le_bytes(bytes.get(1..9)?.try_into().ok()?);
+            Some((CompactValue::U64(value), 9))
         }
         // F64（符号翻转编码）
         0x04 => {
-            if bytes.len() < 9 {
-                None
-            } else {
-                let signed_bits = u64::from_le_bytes(bytes[1..9].try_into().ok()?);
-                // 逆编码：MSB=1 则只翻转符号位（原正数），MSB=0 则翻转所有位（原负数）
-                let bits =
-                    signed_bits ^ (((signed_bits >> 63).wrapping_sub(1)) | 0x8000000000000000);
-                Some((CompactValue::F64(f64::from_bits(bits)), 9))
-            }
+            let signed_bits = u64::from_le_bytes(bytes.get(1..9)?.try_into().ok()?);
+            // 逆编码：MSB=1 则只翻转符号位（原正数），MSB=0 则翻转所有位（原负数）
+            let bits =
+                signed_bits ^ (((signed_bits >> 63).wrapping_sub(1)) | 0x8000000000000000);
+            Some((CompactValue::F64(f64::from_bits(bits)), 9))
         }
         // String（长度前缀）
         0x05 => decode_string_value(bytes),
@@ -91,16 +69,10 @@ fn decode_value_depth(bytes: &[u8], depth: u32) -> Option<(CompactValue, usize)>
 
 /// 解码字符串值
 fn decode_string_value(bytes: &[u8]) -> Option<(CompactValue, usize)> {
-    if bytes.len() < 5 {
-        return None;
-    }
-    let len = u32::from_le_bytes(bytes[1..5].try_into().ok()?) as usize;
-    if bytes.len() < 5 + len {
-        return None;
-    }
+    let len = u32::from_le_bytes(bytes.get(1..5)?.try_into().ok()?) as usize;
+    let raw = bytes.get(5..5 + len)?;
     // Q5: 避免 from_utf8_lossy → to_string() 双重分配
     // 先尝试 SmallStr（inline 不分配），失败再走 String::from_utf8_lossy
-    let raw = &bytes[5..5 + len];
     // SmallStr 装得下时，直接从 bytes 构造，零堆分配
     if let Some(cv) = std::str::from_utf8(raw)
         .ok()
@@ -115,10 +87,7 @@ fn decode_string_value(bytes: &[u8]) -> Option<(CompactValue, usize)> {
 
 /// 解码 JSON 数组
 fn decode_array_value(bytes: &[u8], depth: u32) -> Option<(CompactValue, usize)> {
-    if bytes.len() < 5 {
-        return None;
-    }
-    let count = u32::from_le_bytes(bytes[1..5].try_into().ok()?) as usize;
+    let count = u32::from_le_bytes(bytes.get(1..5)?.try_into().ok()?) as usize;
     let mut pos = 5;
     // 防 OOM/DoS：count 来自不可信输入，未校验会让 Vec::with_capacity 直接分配巨量内存
     // （实测可达 ~60GB，曾导致测试进程 STATUS_STACK_BUFFER_OVERRUN 崩溃，甚至间接触发系统蓝屏）。
@@ -128,7 +97,7 @@ fn decode_array_value(bytes: &[u8], depth: u32) -> Option<(CompactValue, usize)>
     }
     let mut values = Vec::with_capacity(count);
     for _ in 0..count {
-        let (val, sz) = decode_value_depth(&bytes[pos..], depth)?;
+        let (val, sz) = decode_value_depth(bytes.get(pos..)?, depth)?;
         values.push(val.to_json_value());
         pos += sz;
     }
@@ -137,10 +106,7 @@ fn decode_array_value(bytes: &[u8], depth: u32) -> Option<(CompactValue, usize)>
 
 /// 解码 JSON 对象
 fn decode_object_value(bytes: &[u8], depth: u32) -> Option<(CompactValue, usize)> {
-    if bytes.len() < 5 {
-        return None;
-    }
-    let count = u32::from_le_bytes(bytes[1..5].try_into().ok()?) as usize;
+    let count = u32::from_le_bytes(bytes.get(1..5)?.try_into().ok()?) as usize;
     let mut pos = 5;
     // 与 decode_array_value 对称的防御：count 来自不可信输入，提前卡死。
     // 当前用 Map::new() 不预分配，但若未来引入 reserve(count)，这道校验可避免其退化为
@@ -151,18 +117,15 @@ fn decode_object_value(bytes: &[u8], depth: u32) -> Option<(CompactValue, usize)
     let mut map = serde_json::Map::new();
     for _ in 0..count {
         // 键编码为 tag 0x05 + 4B 长度 + UTF-8 数据
-        if pos + 5 > bytes.len() || bytes[pos] != 0x05 {
+        if *bytes.get(pos)? != 0x05 {
             return None;
         }
         pos += 1; // 跳过 0x05 tag
-        let key_len = u32::from_le_bytes(bytes[pos..pos + 4].try_into().ok()?) as usize;
+        let key_len = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?) as usize;
         pos += 4;
-        if pos + key_len > bytes.len() {
-            return None;
-        }
-        let key = String::from_utf8_lossy(&bytes[pos..pos + key_len]).to_string();
+        let key = String::from_utf8_lossy(bytes.get(pos..pos + key_len)?).to_string();
         pos += key_len;
-        let (val, sz) = decode_value_depth(&bytes[pos..], depth)?;
+        let (val, sz) = decode_value_depth(bytes.get(pos..)?, depth)?;
         map.insert(key, val.to_json_value());
         pos += sz;
     }
@@ -185,11 +148,7 @@ fn skip_value_depth(bytes: &[u8], depth: u32) -> Option<usize> {
     if depth >= MAX_RECURSION_DEPTH {
         return None;
     }
-    if bytes.is_empty() {
-        return None;
-    }
-
-    let tag = bytes[0];
+    let tag = *bytes.first()?;
     match tag {
         0x00 => Some(1),
         // 审计20 🟠-1 修复：镜像 decode_value 守卫。原对 0x01/0x02-04 直接返回 Some(2)/Some(9)
@@ -209,18 +168,14 @@ fn skip_value_depth(bytes: &[u8], depth: u32) -> Option<usize> {
             }
         }
         0x05 => {
-            if bytes.len() < 5 {
+            let len = u32::from_le_bytes(bytes.get(1..5)?.try_into().ok()?) as usize;
+            // BugHunt-R2 FIX (BUG-6): 声明长度超出实际数据时返回 Some(5+len)，
+            // 导致 skip_array_values/skip_object_values 中 pos += sz 后
+            // &bytes[pos..] 越界 panic
+            if 5 + len > bytes.len() {
                 None
             } else {
-                let len = u32::from_le_bytes(bytes[1..5].try_into().ok()?) as usize;
-                // BugHunt-R2 FIX (BUG-6): 声明长度超出实际数据时返回 Some(5+len)，
-                // 导致 skip_array_values/skip_object_values 中 pos += sz 后
-                // &bytes[pos..] 越界 panic
-                if 5 + len > bytes.len() {
-                    None
-                } else {
-                    Some(5 + len)
-                }
+                Some(5 + len)
             }
         }
         0x06 => skip_array_values_depth(bytes, depth + 1),
@@ -231,13 +186,10 @@ fn skip_value_depth(bytes: &[u8], depth: u32) -> Option<usize> {
 
 /// 跳过数组中的所有元素
 fn skip_array_values_depth(bytes: &[u8], depth: u32) -> Option<usize> {
-    if bytes.len() < 5 {
-        return None;
-    }
-    let count = u32::from_le_bytes(bytes[1..5].try_into().ok()?) as usize;
+    let count = u32::from_le_bytes(bytes.get(1..5)?.try_into().ok()?) as usize;
     let mut pos = 5;
     for _ in 0..count {
-        let sz = skip_value_depth(&bytes[pos..], depth)?;
+        let sz = skip_value_depth(bytes.get(pos..)?, depth)?;
         pos += sz;
     }
     Some(pos)
@@ -245,27 +197,21 @@ fn skip_array_values_depth(bytes: &[u8], depth: u32) -> Option<usize> {
 
 /// 跳过对象中的所有键值对
 fn skip_object_values_depth(bytes: &[u8], depth: u32) -> Option<usize> {
-    if bytes.len() < 5 {
-        return None;
-    }
-    let count = u32::from_le_bytes(bytes[1..5].try_into().ok()?) as usize;
+    let count = u32::from_le_bytes(bytes.get(1..5)?.try_into().ok()?) as usize;
     let mut pos = 5;
     for _ in 0..count {
         // 键编码为 tag 0x05 + 4B 长度 + UTF-8 数据
-        if pos + 5 > bytes.len() || bytes[pos] != 0x05 {
+        if *bytes.get(pos)? != 0x05 {
             return None;
         }
         pos += 1; // 跳过 0x05 tag
-        let key_len = u32::from_le_bytes(bytes[pos..pos + 4].try_into().ok()?) as usize;
+        let key_len = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?) as usize;
         pos += 4;
         // ROUND-17 BUG-FIX-1：声明的 key_len 越界时必须返回 None。否则 pos += key_len
         // 后 &bytes[pos..] 越界 panic（畸形/损坏输入下的拒绝服务）。守卫与
         // decode_object_value 的对应分支保持一致。
-        if pos + key_len > bytes.len() {
-            return None;
-        }
         pos += key_len;
-        let sz = skip_value_depth(&bytes[pos..], depth)?;
+        let sz = skip_value_depth(bytes.get(pos..)?, depth)?;
         pos += sz;
     }
     Some(pos)
@@ -282,13 +228,13 @@ fn skip_object_values_depth(bytes: &[u8], depth: u32) -> Option<usize> {
 /// **统一编解码**：单机引擎 WAL 路径与分布式 Raft apply 路径均用此格式，
 /// 不再有 `PaxWalEntry` 的独立编解码（已随 `pax_wal` 模块删除）。
 pub fn decode_compact_values(data: &[u8]) -> Vec<CompactValue> {
-    if data.is_empty() {
-        return Vec::new();
-    }
     let mut values = Vec::new();
     let mut pos = 0;
-    while pos < data.len() {
-        match decode_value_from_bytes(&data[pos..]) {
+    while let Some(rest) = data.get(pos..) {
+        if rest.is_empty() {
+            break;
+        }
+        match decode_value_from_bytes(rest) {
             Some((cv, consumed)) => {
                 values.push(cv);
                 pos += consumed;

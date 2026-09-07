@@ -144,7 +144,8 @@ pub fn execute_spatial_search(
         .as_object()
         .ok_or_else(|| PksError::ValidationError("data must be a JSON object".into()))?;
     let bbox = parse_f64_array(data_obj, "bbox", 4)?;
-    let bbox_arr = [bbox[0], bbox[1], bbox[2], bbox[3]];
+    // parse_f64_array 已校验长度恒为 4，get 防御性访问
+    let bbox_arr: [f64; 4] = std::array::from_fn(|i| bbox.get(i).copied().unwrap_or(0.0));
 
     // 2. 在 guard 作用域内完成查询（避免返回引用跨越 RwLockReadGuard）
     let hits: Vec<u64> = {
@@ -205,7 +206,10 @@ pub fn execute_spatial_knn(
         let tree = any
             .downcast_ref::<RTreeIndex>()
             .ok_or_else(|| PksError::Internal("index type mismatch, expected RTreeIndex".into()))?;
-        tree.search_knn([point[0] as f32, point[1] as f32], top_k)
+        // parse_f64_array 已校验长度恒为 2，get 防御性访问
+        let px = point.first().copied().unwrap_or(0.0) as f32;
+        let py = point.get(1).copied().unwrap_or(0.0) as f32;
+        tree.search_knn([px, py], top_k)
     };
 
     // 3. 返回结果（带距离）

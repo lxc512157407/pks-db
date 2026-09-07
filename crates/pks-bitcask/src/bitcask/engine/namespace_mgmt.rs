@@ -115,7 +115,8 @@ impl super::PksEngine {
         let keys: Vec<Vec<u8>> = ns.live_keys.collect_all();
         for key_bytes in &keys {
             if key_bytes.len() == 8 {
-                let k = i64::from_le_bytes(key_bytes.as_slice().try_into().expect("定长 8 字节切片"));
+                let kb = key_bytes.as_slice();
+                let k = i64::from_le_bytes([kb[0], kb[1], kb[2], kb[3], kb[4], kb[5], kb[6], kb[7]]);
                 if let Some(offset) = ns.index.get(key_bytes) {
                     di.set(k, offset);
                 }

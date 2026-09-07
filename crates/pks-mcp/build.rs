@@ -10,8 +10,14 @@ fn main() {
 }
 
 fn gen_dashboard_manifest() {
-    let manifest_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
-    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+    // cargo 注入的环境变量，缺失 = 构建环境异常，构建期 fail-fast
+    let manifest_dir = env::var("CARGO_MANIFEST_DIR")
+        .unwrap_or_else(|_| "../..".to_string());
+    let out_dir = PathBuf::from(
+        env::var("OUT_DIR").unwrap_or_else(|_| {
+            panic!("build.rs: OUT_DIR not set by cargo (must run under cargo build)")
+        }),
+    );
     let dist = PathBuf::from(&manifest_dir)
         .join("..")
         .join("..")
@@ -45,7 +51,10 @@ fn gen_dashboard_manifest() {
         ));
     }
     code.push_str("];\n");
-    std::fs::write(out_dir.join("dashboard_manifest.rs"), code).unwrap();
+    if let Err(e) = std::fs::write(out_dir.join("dashboard_manifest.rs"), code) {
+        // 写清单失败 = 后续 include! 必炸，构建期 fail-fast 并给出可诊断信息
+        panic!("build.rs: failed to write dashboard manifest: {e}");
+    }
 }
 
 /// 递归收集 dist 下全部文件，映射为 URL 路径（/ 开头，Windows 分隔符归一为 /）
@@ -59,9 +68,10 @@ fn collect_dist_files(root: &std::path::Path, dir: &std::path::Path, out: &mut V
         if path.is_dir() {
             collect_dist_files(root, &path, out);
         } else {
-            let rel = path
-                .strip_prefix(root)
-                .expect("collect path must be under root");
+            // path 由 root 递归 join 产生，strip_prefix 恒成功；失败跳过该文件
+            let Ok(rel) = path.strip_prefix(root) else {
+                continue;
+            };
             let url = rel
                 .components()
                 .map(|c| c.as_os_str().to_string_lossy())

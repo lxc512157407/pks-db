@@ -80,8 +80,9 @@ impl DsqpExecutor {
                     principal_id: crate::auth::principal_context::current()
                         .map(|p| p.id.clone()),
                 };
-                if let Some(denied) = registry.run_on_query(&qctx) {
-                    return Err(denied.unwrap_err());
+                if let Some(Err(e)) = registry.run_on_query(&qctx) {
+                    // run_on_query 返回 Some(Err) 时传播错误，不 unwrap_err 触发 panic
+                    return Err(e);
                 }
             }
             let mut resp = self.execute_select_joined(req, &join_tables)?;
@@ -116,11 +117,12 @@ impl DsqpExecutor {
                 tables: vec![req.table.clone()],
                 principal_id: crate::auth::principal_context::current().map(|p| p.id.clone()),
             };
-            if let Some(denied) = registry.run_on_query(&qctx) {
-                return Err(denied.unwrap_err());
+            // run_on_query / run_before_scan 返回 Some(Err) 时提取 PksError 传播，不 unwrap_err 触发 panic
+            if let Some(Err(e)) = registry.run_on_query(&qctx) {
+                return Err(e);
             }
-            if let Some(denied) = registry.run_before_scan(&qctx) {
-                return Err(denied.unwrap_err());
+            if let Some(Err(e)) = registry.run_before_scan(&qctx) {
+                return Err(e);
             }
         }
         // 5. 解析过滤条件（OPT-7 预编译缓存）
@@ -659,15 +661,21 @@ impl DsqpExecutor {
         // 1. 应用 pending 到已有行（Update 覆盖值，Delete 移除）
         let pending_keys: Vec<i64> = tw.pending.keys().copied().collect();
         for key in &pending_keys {
-            let pw = tw.pending.get(key).expect("key 来自 pending.keys() 迭代");
+            // get 防御性访问，key 来自 pending.keys() 但以防万一
+            let pw = match tw.pending.get(key) {
+                Some(p) => p,
+                None => continue,
+            };
             match pw {
                 super::write_buffer::PendingWrite::Delete { .. } => {
                     storage_rows.retain(|r| r.key != *key);
                 }
                 super::write_buffer::PendingWrite::Update { values, .. } => {
-                    if let Some(pos) = storage_rows.iter().position(|r| r.key == *key) {
-                        storage_rows[pos] = self.build_row_from_values(table, *key, values.clone());
-                    }
+                    // get 防御性更新：pos 可能因 retain 而失效
+                    if let Some(pos) = storage_rows.iter().position(|r| r.key == *key)
+                        && let Some(row) = storage_rows.get_mut(pos) {
+                            *row = self.build_row_from_values(table, *key, values.clone());
+                        }
                     // 不在存储结果里：可能是匹配条件从"不匹配"变为"匹配"
                     // 的 Update。用快照 / 存储值 + 更新值构造后补入。
                     if !storage_rows.iter().any(|r| r.key == *key)
@@ -713,8 +721,11 @@ impl DsqpExecutor {
     /// 将 pending Update 值合并到已有 Row（PATCH 语义：只覆盖提供的字段）。
     fn merge_values_into_row(row: &mut Row, values: &HashMap<String, Value>) {
         for (name, val) in values {
-            if let Some(pos) = row.field_names.iter().position(|n| n == name) {
-                row.values[pos] = CompactValue::from_json_value(val.clone());
+            // position 命中后 get_mut 防御性访问，pos 越界（field_names/values 长度不一致）时跳过
+            if let Some(pos) = row.field_names.iter().position(|n| n == name)
+                && let Some(slot) = row.values.get_mut(pos)
+            {
+                *slot = CompactValue::from_json_value(val.clone());
             }
         }
     }

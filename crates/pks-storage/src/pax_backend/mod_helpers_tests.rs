@@ -315,7 +315,7 @@ fn table_with_object_store_cold() -> PaxTable {
     use crate::tiered_store::backends::ObjectStoreBlockPersistence;
     let persistence: std::sync::Arc<
         dyn crate::tiered_store::BlockPersistence + Send + Sync,
-    > = ObjectStoreBlockPersistence::in_memory("pks/cold").into_arc();
+    > = ObjectStoreBlockPersistence::in_memory("pks/cold").unwrap().into_arc();
     let entity = EntityDef {
         table_name: "os_cold_test".to_string(),
         fields: vec![FieldDef {

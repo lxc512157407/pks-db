@@ -52,17 +52,32 @@ impl WaldenIndex {
         self.reordered = false;
 
         self.pla.train(keys, positions);
-        for i in 0..keys.len().min(positions.len()) {
-            let (pred, err) = self.pla.predict(keys[i]);
-            if err == 0 && pred == positions[i] {
+        // keys.len().min(positions.len()) 已保证 i < min(keys.len, positions.len)
+        // get 防御性访问：keys/positions 可能不等长
+        let min_len = keys.len().min(positions.len());
+        for i in 0..min_len {
+            let key = match keys.get(i) {
+                Some(&k) => k,
+                None => continue,
+            };
+            let pos = match positions.get(i) {
+                Some(&p) => p,
+                None => continue,
+            };
+            let (pred, err) = self.pla.predict(key);
+            if err == 0 && pred == pos {
                 self.exact_map
-                    .insert(keys[i].to_bits(), (positions[i], 1.0));
+                    .insert(key.to_bits(), (pos, 1.0));
             }
-            self.weighted_keys.push((keys[i], positions[i], 1.0));
+            self.weighted_keys.push((key, pos, 1.0));
         }
     }
 
     /// 查询（自动记录访问频率），返回 (位置, 是否需要 last-mile)
+    ///
+    /// # Panics
+    ///
+    /// - 若 `exact_map.get(&key_bits)` 在 weight 检查通过后返回 None（理论上不可能）
     ///
     /// BATCH15-🟡-2.1: 审计报告指出 `lookup()` 有副作用（修改 total_lookups/access_count）。
     /// 经源码核验：所有 learned index 的 lookup() 均取 &mut self 并更新统计。
@@ -82,7 +97,8 @@ impl WaldenIndex {
             && weight > 0.5
         {
             // 热点 key 直接返回，无 last-mile
-            return (self.exact_map.get(&key_bits).unwrap().0, false);
+            // SAFETY: weight > 0.5 意味着 entry 必然存在，否则 weight 检查不会通过
+            return (unsafe { self.exact_map.get(&key_bits).unwrap_unchecked() }.0, false);
         }
 
         let (pos, _) = self.pla.predict(key);

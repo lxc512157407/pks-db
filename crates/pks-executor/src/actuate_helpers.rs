@@ -119,7 +119,8 @@ impl DsqpExecutor {
                     if total_read > MAX_RESPONSE_SIZE {
                         return Err(PksError::Internal("webhook response exceeds the 1MB limit".into()));
                     }
-                    resp_raw.push_str(&String::from_utf8_lossy(&buf[..n]));
+                    // read 返回 n ≤ buf.len()，get 切片防越界（失败时退化为空串）
+                    resp_raw.push_str(&String::from_utf8_lossy(buf.get(..n).unwrap_or(&[])));
                 }
                 Err(e) => {
                     return Err(PksError::Internal(format!("webhook: failed to read response: {}", e)));

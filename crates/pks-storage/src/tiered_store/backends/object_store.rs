@@ -62,17 +62,18 @@ pub struct ObjectStoreBlockPersistence {
 
 impl ObjectStoreBlockPersistence {
     /// 用已构造的 ObjectStore + 前缀构造（注入测试用 InMemoryStore）。
-    pub fn with_store(store: Arc<dyn ObjectStore>, prefix: impl Into<String>) -> Self {
-        Self {
+    pub fn with_store(store: Arc<dyn ObjectStore>, prefix: impl Into<String>) -> Result<Self, String> {
+        let rt = Runtime::new().map_err(|e| format!("starting tokio runtime: {e}"))?;
+        Ok(Self {
             store,
-            rt: Runtime::new().expect("starting tokio runtime"),
+            rt,
             prefix: prefix.into(),
             index: Mutex::new(std::collections::HashMap::new()),
-        }
+        })
     }
 
     /// 内存对象存储（测试用，零外部依赖）。
-    pub fn in_memory(prefix: impl Into<String>) -> Self {
+    pub fn in_memory(prefix: impl Into<String>) -> Result<Self, String> {
         Self::with_store(Arc::new(InMemory::new()), prefix)
     }
 
@@ -121,7 +122,7 @@ impl ObjectStoreBlockPersistence {
                 ));
             }
         };
-        Ok(Self::with_store(store, prefix))
+        Ok(Self::with_store(store, prefix)?)
     }
 
     fn object_key(&self, table: &str, block_idx: usize) -> String {
@@ -250,7 +251,7 @@ mod tests {
 
     #[test]
     fn object_store_roundtrip_in_memory() {
-        let p = ObjectStoreBlockPersistence::in_memory("pks/cold");
+        let p = ObjectStoreBlockPersistence::in_memory("pks/cold").unwrap();
 
         let block = sample_block(7);
         let handle = p.write_block("events", 7, &block).unwrap();
@@ -272,7 +273,7 @@ mod tests {
 
     #[test]
     fn object_store_table_isolation() {
-        let p = ObjectStoreBlockPersistence::in_memory("cold");
+        let p = ObjectStoreBlockPersistence::in_memory("cold").unwrap();
         let block = sample_block(3);
 
         let h_a = p.write_block("orders", 3, &block).unwrap();
@@ -288,7 +289,7 @@ mod tests {
 
     #[test]
     fn object_store_read_missing() {
-        let p = ObjectStoreBlockPersistence::in_memory("cold");
+        let p = ObjectStoreBlockPersistence::in_memory("cold").unwrap();
         let empty: Vec<u8> = Vec::new();
         assert!(p.read_block("nope", 999, &empty).unwrap().is_none());
     }

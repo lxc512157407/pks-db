@@ -5,6 +5,11 @@
 //!
 //! 拆分自 cios.rs（Plan 21 Phase 1，铁律 2：核心逻辑 ≤400 行）。
 
+// CIOS 内核：O/I 为 const generic（调用点仅 0/1/2/3），t 长 8、x/p 长 4，
+// O+3 ≤ 6、I+4 ≤ 7 恒在界内——编译期已证明安全的密码学热核索引，
+// 逐处改 get() 会破坏 add_mul_limb 的内联数据流（gmsm 对齐），文件级豁免。
+#![allow(clippy::indexing_slicing)]
+
 use crate::crypto::big_int::U256;
 
 // 🔴-2 安全说明（09-crypto 审计）：`cios_block_msvc` 汇编路径 triple-gated，
@@ -168,9 +173,15 @@ pub(super) fn subtract_p_with_head(x: [u64; 4], head: u64, p: &U256) -> U256 {
     let mut diff = [0u64; 4];
     let mut borrow = 0u64;
     for i in 0..4 {
-        let (d1, b1) = x[i].overflowing_sub(p.words[i]);
+        let (d1, b1) = x
+            .get(i)
+            .copied()
+            .unwrap_or(0)
+            .overflowing_sub(p.words.get(i).copied().unwrap_or(0));
         let (d2, b2) = d1.overflowing_sub(borrow);
-        diff[i] = d2;
+        if let Some(slot) = diff.get_mut(i) {
+            *slot = d2;
+        }
         borrow = (b1 as u64) | (b2 as u64);
     }
 

@@ -10,6 +10,9 @@
 //!
 //! 实现成熟度: [Full]
 
+// 密码学核心模块：数组/切片边界恒定，文件级豁免
+#![allow(clippy::indexing_slicing)]
+#![allow(clippy::expect_used)]
 use super::super::constant_time::constant_time_eq;
 use super::super::rng;
 use super::Sm4Cipher;
@@ -280,6 +283,11 @@ fn ghash_mul(x: &[u8; 16], h: &[u8; 16]) -> [u8; 16] {
 /// 计算 GHASH（支持 AAD）
 ///
 /// 按照 GCM 标准处理 AAD || ciphertext || len(AAD)_bits || len(ciphertext)_bits。
+///
+/// # Panics
+///
+/// AAD/ciphertext 长度超过 2^64-1 位时触发（实际不可能）。
+#[allow(clippy::expect_used)] // 实际数据长度不会超 2^64-1 位
 fn ghash(h: &[u8; 16], aad: &[u8], ciphertext: &[u8]) -> [u8; 16] {
     let mut y = [0u8; 16];
     ghash_absorb(&mut y, h, aad);

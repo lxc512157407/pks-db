@@ -21,12 +21,15 @@ impl PqCodec {
         let num_centroids = self.config.centroids_per_subspace;
         for s in 0..num_subspaces {
             let offset = s * sub_dim;
+            // 安全切片：get 过滤越界（顶部已保证 v.len() >= dim >= offset+sub_dim，正常不丢元素）
             let sub_vectors: Vec<&[f32]> = vectors
                 .iter()
-                .map(|v| &v[offset..offset + sub_dim])
+                .filter_map(|v| v.get(offset..offset + sub_dim))
                 .collect();
             let centroids = kmeans(&sub_vectors, sub_dim, num_centroids, 10);
-            self.codebooks[s] = centroids;
+            if let Some(book) = self.codebooks.get_mut(s) {
+                *book = centroids;
+            }
         }
         self.trained = true;
     }
@@ -57,11 +60,19 @@ impl PqCodec {
         let mut code = Vec::with_capacity(num_subspaces);
         for s in 0..num_subspaces {
             let offset = s * sub_dim;
-            let sub_vec = &vector[offset..offset + sub_dim];
+            let Some(sub_vec) = vector.get(offset..offset + sub_dim) else {
+                continue;
+            };
             let mut best_id = 0u8;
             // IP 场景找最大点积；L2 场景找最小距离
             let mut best_score: f32 = if is_inner_product { f32::MIN } else { f32::MAX };
-            for (cid, centroid) in self.codebooks[s].iter().enumerate() {
+            for (cid, centroid) in self
+                .codebooks
+                .get(s)
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
                 if cid >= 256 {
                     break;
                 }
@@ -109,13 +120,17 @@ impl PqCodec {
         }
         // B100: 先检测非法码，任一码值越界即返回最大距离
         for (s, &code_byte) in code.iter().enumerate().take(self.config.num_subspaces) {
-            if (code_byte as usize) >= self.codebooks[s].len() {
-                tracing::error!(
-                    subspace = s,
-                    code_byte = code_byte,
-                    codebook_len = self.codebooks[s].len(),
-                    "B100: illegal quantization code, returning f32::MAX (corrupted vector excluded from NN)"
-                );
+            if let Some(book) = self.codebooks.get(s) {
+                if (code_byte as usize) >= book.len() {
+                    tracing::error!(
+                        subspace = s,
+                        code_byte = code_byte,
+                        codebook_len = book.len(),
+                        "B100: illegal quantization code, returning f32::MAX (corrupted vector excluded from NN)"
+                    );
+                    return f32::MAX;
+                }
+            } else {
                 return f32::MAX;
             }
         }
@@ -128,8 +143,15 @@ impl PqCodec {
         let mut total_dist = 0.0f32;
         for (s, &code_byte) in code.iter().enumerate().take(num_subspaces) {
             let offset = s * sub_dim;
-            let sub_query = &query[offset..offset + sub_dim];
-            let centroid = &self.codebooks[s][code_byte as usize];
+            let Some(sub_query) = query.get(offset..offset + sub_dim) else {
+                continue;
+            };
+            let Some(book) = self.codebooks.get(s) else {
+                continue;
+            };
+            let Some(centroid) = book.get(code_byte as usize) else {
+                continue;
+            };
             total_dist += sub_query
                 .iter()
                 .zip(centroid.iter())
@@ -148,8 +170,15 @@ impl PqCodec {
         let mut total_dot = 0.0f32;
         for (s, &code_byte) in code.iter().enumerate().take(num_subspaces) {
             let offset = s * sub_dim;
-            let sub_query = &query[offset..offset + sub_dim];
-            let centroid = &self.codebooks[s][code_byte as usize];
+            let Some(sub_query) = query.get(offset..offset + sub_dim) else {
+                continue;
+            };
+            let Some(book) = self.codebooks.get(s) else {
+                continue;
+            };
+            let Some(centroid) = book.get(code_byte as usize) else {
+                continue;
+            };
             total_dot += sub_query
                 .iter()
                 .zip(centroid.iter())
@@ -169,11 +198,16 @@ impl PqCodec {
         let mut table = Vec::with_capacity(num_subspaces);
         for s in 0..num_subspaces {
             let offset = s * sub_dim;
-            let sub_query = &query[offset..offset + sub_dim];
+            let Some(sub_query) = query.get(offset..offset + sub_dim) else {
+                table.push(Vec::new());
+                continue;
+            };
             let dists: Vec<f32> = if self.config.metric_code != 1 {
                 // 审计21 🔴-1: Cosine/IP → 点积（-dot）；L2 → 平方差
-                self.codebooks[s]
-                    .iter()
+                self.codebooks
+                    .get(s)
+                    .into_iter()
+                    .flatten()
                     .map(|centroid| {
                         -sub_query
                             .iter()
@@ -183,8 +217,10 @@ impl PqCodec {
                     })
                     .collect()
             } else {
-                self.codebooks[s]
-                    .iter()
+                self.codebooks
+                    .get(s)
+                    .into_iter()
+                    .flatten()
                     .map(|centroid| {
                         sub_query
                             .iter()
@@ -203,8 +239,10 @@ impl PqCodec {
     pub fn distance_with_table(table: &[Vec<f32>], code: &[u8]) -> f32 {
         let mut total = 0.0f32;
         for (s, &cid) in code.iter().enumerate() {
-            if s < table.len() && (cid as usize) < table[s].len() {
-                total += table[s][cid as usize];
+            if let Some(sub_table) = table.get(s) {
+                if let Some(&dist) = sub_table.get(cid as usize) {
+                    total += dist;
+                }
             }
         }
         total

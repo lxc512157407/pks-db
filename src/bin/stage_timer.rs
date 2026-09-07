@@ -111,7 +111,7 @@ fn main() {
                 .step_by(BLOCK_SIZE)
                 .map(|start| {
                     let end = (start + BLOCK_SIZE).min(col.len());
-                    let chunk = col[start..end].to_vec();
+                    let chunk = col.get(start..end).unwrap_or(col).to_vec();
                     ColumnBlock::from_values(chunk)
                 })
                 .collect::<Vec<_>>()

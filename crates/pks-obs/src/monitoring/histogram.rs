@@ -66,8 +66,9 @@ impl Histogram {
         if let Ok(mut values) = self.values.write() {
             if values.len() < self.max_samples {
                 values.push(value);
-            } else {
-                values[index] = value;
+            } else if let Some(slot) = values.get_mut(index) {
+                // index < max_samples ≤ values.len()（已满分支），恒在界内
+                *slot = value;
             }
         }
     }
@@ -171,6 +172,7 @@ impl LatencyHistogram {
     }
 
     /// 记录查询延迟
+    #[allow(clippy::indexing_slicing)] // i < bucket_bounds_sec.len() == bucket_counts.len()，恒在界内
     pub fn record_latency(&self, latency: Duration) {
         self.histogram.record(latency);
         let sec = latency.as_secs_f64();

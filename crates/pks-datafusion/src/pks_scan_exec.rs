@@ -301,19 +301,17 @@ impl ExecutionPlan for PksScanExec {
                         futures::stream::once(fut),
                     )));
                 }
-                let slot = &chunks[partition];
-                // take 所有权（重复执行同分区 = 上一次已消费 → 此处 None → 响亮报错）
-                let chunk = slot
-                    .lock()
-                    .map_err(|_| {
-                        DataFusionError::Execution("PksScanExec: partition lock poisoned".to_string())
-                    })?
-                    .take()
-                    .ok_or_else(|| {
-                        DataFusionError::Execution(format!(
-                            "PksScanExec: partition {partition} already consumed (same plan instance cannot execute twice; re-scan required)"
-                        ))
-                    })?;
+                let chunk = chunks.get(partition).and_then(|slot| {
+                    slot.lock()
+                        .ok()
+                        // take 所有权（重复执行同分区 = 上一次已消费 → 此处 None → 响亮报错）
+                        .and_then(|mut g| g.take())
+                });
+                let chunk = chunk.ok_or_else(|| {
+                    DataFusionError::Execution(format!(
+                        "PksScanExec: partition {partition} unavailable or already consumed (same plan instance cannot execute twice; re-scan required)"
+                    ))
+                })?;
                 let baseline = BaselineMetrics::new(&self.metrics, partition);
                 self.execute_chunk(chunk, baseline)
             }
@@ -572,7 +570,9 @@ impl ExecutionPlan for PksScanExec {
                                 .iter()
                                 .position(|n| n == f.name())
                             {
-                                nulls[out_i] += c.columns.get(col_i).map(|col| col.null_count()).unwrap_or(0);
+                                if let Some(out_slot) = nulls.get_mut(out_i) {
+                                    *out_slot += c.columns.get(col_i).map(|col| col.null_count()).unwrap_or(0);
+                                }
                             }
                         }
                     }

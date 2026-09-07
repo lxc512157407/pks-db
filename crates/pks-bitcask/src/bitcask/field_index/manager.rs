@@ -260,7 +260,11 @@ fn read_u32_le(data: &[u8], pos: &mut usize) -> Option<usize> {
     if *pos + 4 > data.len() {
         return None;
     }
-    let v = u32::from_le_bytes(data[*pos..*pos + 4].try_into().expect("定长 4 字节切片"));
+    let v = u32::from_le_bytes(
+        data[*pos..*pos + 4]
+            .try_into()
+            .ok()?,
+    );
     *pos += 4;
     Some(v as usize)
 }
@@ -271,7 +275,11 @@ fn read_u16_le(data: &[u8], pos: &mut usize) -> Option<usize> {
     if *pos + 2 > data.len() {
         return None;
     }
-    let v = u16::from_le_bytes(data[*pos..*pos + 2].try_into().expect("定长 2 字节切片"));
+    let v = u16::from_le_bytes(
+        data[*pos..*pos + 2]
+            .try_into()
+            .ok()?,
+    );
     *pos += 2;
     Some(v as usize)
 }

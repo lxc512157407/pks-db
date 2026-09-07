@@ -28,6 +28,7 @@ use crate::storage::text_dedup::TextDedupIndex;
 use crate::storage::vector::VectorStore;
 use crate::storage::zset_view::ZSetView;
 use dashmap::DashMap;
+#[cfg(feature = "vector-search")]
 use parking_lot::Mutex as PLMutex;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -70,24 +71,32 @@ pub struct DsqpExecutor {
     /// 向量存储实例映射 (table_name -> VectorStore)
     #[cfg(feature = "vector-search")]
     pub(crate) vector_stores: RwLock<HashMap<String, Arc<PLMutex<VectorStore>>>>,
+    /// feature 关闭时的占位字段（构造初始化为 `()`，无读取方）
     #[cfg(not(feature = "vector-search"))]
+    #[allow(dead_code)]
     pub(crate) vector_stores: (),
     /// 文本索引实例映射 (table_name -> TextPostingIndex)
     #[cfg(feature = "fulltext")]
     pub(crate) text_indexes: RwLock<HashMap<String, TextPostingIndex>>,
+    /// feature 关闭时的占位字段（构造初始化为 `()`，无读取方）
     #[cfg(not(feature = "fulltext"))]
+    #[allow(dead_code)]
     pub(crate) text_indexes: (),
     /// 文本去重索引实例映射 (table_name -> TextDedupIndex)
     pub(crate) dedup_indexes: RwLock<HashMap<String, TextDedupIndex>>,
     /// 图流索引实例映射 (table_name -> GraphStreamIndex)
     #[cfg(feature = "graph")]
     pub(crate) graph_indexes: RwLock<HashMap<String, GraphStreamIndex>>,
+    /// feature 关闭时的占位字段（构造初始化为 `()`，无读取方）
     #[cfg(not(feature = "graph"))]
+    #[allow(dead_code)]
     pub(crate) graph_indexes: (),
     /// 备选索引管理器
     #[cfg(feature = "learned-index")]
     pub(crate) alt_indexes: RwLock<AltIndexManager>,
+    /// feature 关闭时的占位字段（构造初始化为 `()`，无读取方）
     #[cfg(not(feature = "learned-index"))]
+    #[allow(dead_code)]
     pub(crate) alt_indexes: (),
     /// CAMAL 调优器实例映射 (table_name -> CamalTuner)
     pub(crate) camal_tuners: RwLock<HashMap<String, CamalTuner>>,
@@ -105,37 +114,49 @@ pub struct DsqpExecutor {
     /// GraphRagEngine 通过 with_shared_kg() 注入同一个 Arc，两者共享同一份图数据。
     #[cfg(feature = "graph")]
     pub(crate) kg_graphs: RwLock<KgManager>,
+    /// feature 关闭时的占位字段（构造初始化为 `()`，无读取方）
     #[cfg(not(feature = "graph"))]
+    #[allow(dead_code)]
     pub(crate) kg_graphs: (),
     /// GraphRAG 引擎实例映射 (table_name -> GraphRagEngine)
     #[cfg(feature = "graph")]
     pub(crate) graph_rag_engines:
         RwLock<HashMap<String, crate::storage::graph_rag::GraphRagEngine>>,
+    /// feature 关闭时的占位字段（构造初始化为 `()`，无读取方）
     #[cfg(not(feature = "graph"))]
+    #[allow(dead_code)]
     pub(crate) graph_rag_engines: (),
     /// 列存管理器
     pub(crate) columnar_tables: RwLock<ColumnarManager>,
     /// 自动嵌入管理器
     #[cfg(feature = "ai-native")]
     pub(crate) embed_manager: RwLock<crate::storage::auto_embed::AutoEmbedManager>,
+    /// feature 关闭时的占位字段（构造初始化为 `()`，无读取方）
     #[cfg(not(feature = "ai-native"))]
+    #[allow(dead_code)]
     pub(crate) embed_manager: (),
     /// 嵌入配置
     #[cfg(feature = "ai-native")]
     pub(crate) embed_config: RwLock<crate::storage::auto_embed::EmbedConfig>,
+    /// feature 关闭时的占位字段（构造初始化为 `()`，无读取方）
     #[cfg(not(feature = "ai-native"))]
+    #[allow(dead_code)]
     pub(crate) embed_config: (),
     /// 事务开始时间映射 (txn_id -> Instant)
     pub(crate) txn_start_times: RwLock<HashMap<String, std::time::Instant>>,
     /// DiskANN indices mapped by table name — S-3: instance-ized from global static
     #[cfg(feature = "vector-search")]
     pub(crate) diskann_indices: RwLock<HashMap<String, crate::storage::diskann::DiskAnnIndex>>,
+    /// feature 关闭时的占位字段（构造初始化为 `()`，无读取方）
     #[cfg(not(feature = "vector-search"))]
+    #[allow(dead_code)]
     pub(crate) diskann_indices: (),
     /// 实例级学习状态（Plan 4 Phase 3：TransQL 引擎 + WorkloadTuner）
     #[cfg(feature = "vector-search")]
     pub(crate) learning_state: super::learning::TableLearningState,
+    /// feature 关闭时的占位字段（构造初始化为 `()`，无读取方）
     #[cfg(not(feature = "vector-search"))]
+    #[allow(dead_code)]
     pub(crate) learning_state: (),
     /// 实例级增强监控系统（Plan 10：替换基础 PksMetrics，提供百分位/健康度/日志）
     ///
@@ -160,11 +181,13 @@ pub struct DsqpExecutor {
     #[cfg(feature = "distributed")]
     pub(crate) cdc_manager: Option<Arc<crate::distributed::cdc::DistributedCdcManager>>,
     #[cfg(not(feature = "distributed"))]
+    #[allow(dead_code)]
     pub(crate) cdc_manager: (),
     /// M13: 实例级 LAI 自适应路由器，替代全局 ADAPTIVE_ROUTER。
     #[cfg(feature = "learned-index")]
     pub(crate) adaptive_router: RwLock<AdaptiveRouter>,
     #[cfg(not(feature = "learned-index"))]
+    #[allow(dead_code)]
     pub(crate) adaptive_router: (),
     /// M13: 实例级变更广播总线，替代全局 CHANGE_BUS。
     pub(crate) change_bus: Arc<ChangeBus>,
@@ -172,6 +195,7 @@ pub struct DsqpExecutor {
     #[cfg(feature = "approx-query")]
     pub(crate) approx_cache: ApproxQueryCache,
     #[cfg(not(feature = "approx-query"))]
+    #[allow(dead_code)]
     pub(crate) approx_cache: (),
     /// W5: 实例级 DBSP Z-set 增量物化视图（替代全局 VIEWS static）
     pub(crate) zset_view: RwLock<ZSetView>,
@@ -236,14 +260,27 @@ pub struct DsqpExecutor {
     #[cfg(feature = "mat-view")]
     pub(crate) view_manager: Arc<crate::storage::materialized_view::MaterializedViewManager>,
     #[cfg(not(feature = "mat-view"))]
+    #[allow(dead_code)]
     pub(crate) view_manager: (),
     /// D3：实例级 CAMAL 调优参数缓存（替代全局 GLOBAL_CAMAL_CACHE）。
     /// 经 StorageBackend::set_camal_cache 注入到 bitcask PksEngine/RegionManager，与存储层共享同一份。
     pub(crate) camal_cache: Arc<crate::storage::camal_tuner::CamalParamsCache>,
     /// v5.0：统一索引插件入口（R-Tree 走这里；HNSW/DiskANN 后续迁移）
+    ///（唯一读取方 spatial_ops 在 spatial feature 门下）
+    #[cfg(feature = "spatial")]
     pub(crate) index_plugins: RwLock<HashMap<String, Arc<dyn crate::plugin::IndexPlugin>>>,
+    /// feature 关闭时的占位字段（构造初始化为 `()`，无读取方）
+    #[cfg(not(feature = "spatial"))]
+    #[allow(dead_code)]
+    pub(crate) index_plugins: (),
     /// v5.0：已构建的索引实例（key = "table::field", value = 类型擦除的索引）
+    ///（读取方 spatial_ops / drop_table 级联清理均在 spatial feature 门下）
+    #[cfg(feature = "spatial")]
     pub(crate) built_indices: RwLock<HashMap<String, Box<dyn std::any::Any + Send + Sync>>>,
+    /// feature 关闭时的占位字段（构造初始化为 `()`，无读取方）
+    #[cfg(not(feature = "spatial"))]
+    #[allow(dead_code)]
+    pub(crate) built_indices: (),
     /// 并发隔离基础设施：per-table 事务感知写锁（PK TOCTOU + 脏读 2PL 复用）。
     ///
     /// 由 PksDb 持有共享 `Arc<DashMap>`，所有衍生执行器（async/backup/restore）
@@ -268,6 +305,7 @@ pub struct DsqpExecutor {
     #[cfg(feature = "distributed")]
     pub(crate) cluster_scaler: Option<Arc<crate::distributed::scaler::ClusterScaler>>,
     #[cfg(not(feature = "distributed"))]
+    #[allow(dead_code)]
     pub(crate) cluster_scaler: (),
     /// 事务私有工作集（OCC 写延迟 + 快照隔离）：txn_id → 该事务的工作集。
     ///
@@ -300,6 +338,11 @@ pub struct DsqpExecutor {
 
 impl DsqpExecutor {
     /// 创建新的执行器实例
+    ///
+    /// # Panics
+    ///
+    /// crypto-gm feature 启用且 `CryptoGuard::from_env()` 返回 Err 时 panic
+    /// （B2 策略：加密配置非法禁止静默降级为禁用态——fail-fast 优于带病运行）。
     pub fn new(storage: Arc<dyn StorageBackend>) -> Self {
         let storage_for_policy = Arc::clone(&storage);
         Self {
@@ -317,7 +360,7 @@ impl DsqpExecutor {
                 }
                 #[cfg(not(feature = "vector-search"))]
                 {
-                    ()
+                    
                 }
             },
             text_indexes: {
@@ -327,7 +370,7 @@ impl DsqpExecutor {
                 }
                 #[cfg(not(feature = "fulltext"))]
                 {
-                    ()
+                    
                 }
             },
             dedup_indexes: RwLock::new(HashMap::new()),
@@ -338,7 +381,7 @@ impl DsqpExecutor {
                 }
                 #[cfg(not(feature = "graph"))]
                 {
-                    ()
+                    
                 }
             },
             alt_indexes: {
@@ -348,7 +391,7 @@ impl DsqpExecutor {
                 }
                 #[cfg(not(feature = "learned-index"))]
                 {
-                    ()
+                    
                 }
             },
             camal_tuners: RwLock::new(HashMap::new()),
@@ -361,7 +404,7 @@ impl DsqpExecutor {
                 }
                 #[cfg(not(feature = "graph"))]
                 {
-                    ()
+                    
                 }
             },
             graph_rag_engines: {
@@ -371,7 +414,7 @@ impl DsqpExecutor {
                 }
                 #[cfg(not(feature = "graph"))]
                 {
-                    ()
+                    
                 }
             },
             columnar_tables: RwLock::new(ColumnarManager::new()),
@@ -382,7 +425,7 @@ impl DsqpExecutor {
                 }
                 #[cfg(not(feature = "ai-native"))]
                 {
-                    ()
+                    
                 }
             },
             embed_config: {
@@ -392,7 +435,7 @@ impl DsqpExecutor {
                 }
                 #[cfg(not(feature = "ai-native"))]
                 {
-                    ()
+                    
                 }
             },
             txn_start_times: RwLock::new(HashMap::new()),
@@ -403,7 +446,7 @@ impl DsqpExecutor {
                 }
                 #[cfg(not(feature = "vector-search"))]
                 {
-                    ()
+                    
                 }
             },
             learning_state: {
@@ -413,7 +456,7 @@ impl DsqpExecutor {
                 }
                 #[cfg(not(feature = "vector-search"))]
                 {
-                    ()
+                    
                 }
             },
             metrics: crate::monitoring::MonitoringSystem::new(
@@ -438,7 +481,7 @@ impl DsqpExecutor {
                 }
                 #[cfg(not(feature = "learned-index"))]
                 {
-                    ()
+                    
                 }
             },
             change_bus: ChangeBus::new(),
@@ -449,7 +492,7 @@ impl DsqpExecutor {
                 }
                 #[cfg(not(feature = "approx-query"))]
                 {
-                    ()
+                    
                 }
             },
             zset_view: RwLock::new(ZSetView::new()),
@@ -457,8 +500,10 @@ impl DsqpExecutor {
             persist_dir: None,
             sandbox: std::sync::Mutex::new(crate::storage::sandbox::SandboxRegistry::new()),
             crypto_guard: std::sync::Mutex::new({
+                // fail-fast：见 DsqpExecutor::new 的 # Panics 说明
                 #[cfg(feature = "crypto-gm")]
                 {
+                    #[allow(clippy::expect_used)] // B2 拍板：加密配置非法须 fail-fast，禁止静默降级
                     crate::storage::crypto_guard::CryptoGuard::from_env()
                         .expect("B2: invalid CryptoGuard configuration; silent degradation to disabled state is forbidden")
                 }
@@ -491,14 +536,20 @@ impl DsqpExecutor {
                 }
                 #[cfg(not(feature = "mat-view"))]
                 {
-                    ()
+                    
                 }
             },
             // D3：默认独立 CamalParamsCache；PksDb 通过 with_camal_cache 注入并同步到存储层
             camal_cache: Arc::new(crate::storage::camal_tuner::CamalParamsCache::new()),
             // v5.0：初始化空的索引插件表（R-Tree 由 PksDb 注入或按需注册）
+            #[cfg(feature = "spatial")]
             index_plugins: RwLock::new(HashMap::new()),
+            #[cfg(feature = "spatial")]
             built_indices: RwLock::new(HashMap::new()),
+            #[cfg(not(feature = "spatial"))]
+            index_plugins: (),
+            #[cfg(not(feature = "spatial"))]
+            built_indices: (),
             // 并发隔离基础设施：默认独立实例；PksDb 通过 with_table_locks/
             // with_table_generations 注入共享 Arc，确保衍生 executor 锁一致。
             table_locks: Arc::new(DashMap::new()),
@@ -513,7 +564,7 @@ impl DsqpExecutor {
                 }
                 #[cfg(not(feature = "distributed"))]
                 {
-                    ()
+                    
                 }
             },
             cluster_scaler: {
@@ -523,7 +574,7 @@ impl DsqpExecutor {
                 }
                 #[cfg(not(feature = "distributed"))]
                 {
-                    ()
+                    
                 }
             },
             // 🟡-2: per-table auto_id 计数器初始化为空（首次使用时按需创建）
@@ -659,7 +710,7 @@ impl DsqpExecutor {
     /// 装配序——彼时 registry 尚未到位，钩子只能挂起待补）。
     pub fn with_hook_registry(mut self, registry: Arc<crate::hooks::HookRegistry>) -> Self {
         if !self.column_security.is_permissive()
-            && !registry.names().iter().any(|n| *n == "column_security")
+            && !registry.names().contains(&"column_security")
         {
             registry.register(std::sync::Arc::new(
                 crate::column_security_hook::ColumnSecurityHook::new(self.column_security.clone()),
@@ -1088,11 +1139,6 @@ impl DsqpExecutor {
         }
     }
 
-    /// 丢弃某事务的工作集（ROLLBACK 调用）。
-    pub(crate) fn discard_workspace(&self, txn_id: &str) {
-        self.txn_workspace.lock().remove(txn_id);
-    }
-
     /// 注入集群扩缩容调度器（构造器模式，D6）。
     #[cfg(feature = "distributed")]
     pub fn with_cluster_scaler(
@@ -1357,7 +1403,8 @@ impl DsqpExecutor {
         &self.idempotency_cache
     }
 
-    /// 获取索引重建读写锁的引用
+    /// 获取索引重建读写锁的引用（调用方 text_hybrid_ops 需 vector-search+fulltext）
+    #[cfg(all(feature = "vector-search", feature = "fulltext"))]
     pub(crate) fn index_rebuild_lock(&self) -> &RwLock<()> {
         &self.index_rebuild_lock
     }

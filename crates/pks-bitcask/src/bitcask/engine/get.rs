@@ -15,8 +15,8 @@ impl super::PksEngine {
         if key.len() == 8 {
             let di_guard = ns.direct_index.read();
             if let Some(ref di) = *di_guard {
-                // Safe: key.len() == 8 ensures try_into() to [u8; 8] always succeeds
-                let k = i64::from_le_bytes(key.try_into().expect("key length verified as 8 bytes"));
+                // Safe: key.len() == 8 ensures try_into() succeeds
+                let k = i64::from_le_bytes([key[0], key[1], key[2], key[3], key[4], key[5], key[6], key[7]]);
                 if let Some(off) = di.get(k) {
                     return self.read_value_at(off, ns.id);
                 }

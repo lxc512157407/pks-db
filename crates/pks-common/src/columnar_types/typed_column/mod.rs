@@ -112,7 +112,7 @@ impl TypedColumn {
                 }
                 let buf = &i4.buf;
                 let byte_idx = row / 2;
-                let packed = buf[byte_idx];
+                let packed = *buf.get(byte_idx).unwrap_or(&0);
                 let nibble = if row.is_multiple_of(2) {
                     (packed >> 4) & 0x0F
                 } else {

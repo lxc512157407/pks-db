@@ -53,15 +53,39 @@ impl LazyPaxSource {
         let data = &mmap[..];
 
         // header：magic(4) + version(4) + num_blocks(4) + num_columns(4) + block_size(4) + reserved(12)
-        if data.len() < 32 || &data[0..4] != b"PAX1" {
+        if data.len() < 32 || data.get(0..4) != Some(b"PAX1") {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "lazy: 非法 PAX 魔数",
             ));
         }
-        let num_columns = u32::from_le_bytes(data[12..16].try_into().unwrap()) as usize;
-        let num_blocks = u32::from_le_bytes(data[8..12].try_into().unwrap()) as usize;
-        let version = u32::from_le_bytes(data[4..8].try_into().unwrap());
+        let num_columns = u32::from_le_bytes(
+            data.get(12..16)
+                .and_then(|s| s.try_into().ok())
+                .ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "lazy: 截断的 num_columns",
+                    )
+                })?,
+        ) as usize;
+        let num_blocks = u32::from_le_bytes(
+            data.get(8..12)
+                .and_then(|s| s.try_into().ok())
+                .ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "lazy: 截断的 num_blocks",
+                    )
+                })?,
+        ) as usize;
+        let version = u32::from_le_bytes(
+            data.get(4..8)
+                .and_then(|s| s.try_into().ok())
+                .ok_or_else(|| {
+                    std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "lazy: 截断的版本号")
+                })?,
+        );
         let block_crc = version >= 3;
 
         // 跳过字段名表（与 load_table_from_file 同款遍历——校验长度防越界）
@@ -73,8 +97,16 @@ impl LazyPaxSource {
                     "lazy: 字段名长度截断",
                 ));
             }
-            let name_len =
-                u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
+            let name_len = u32::from_le_bytes(
+                data.get(pos..pos + 4)
+                    .and_then(|s| s.try_into().ok())
+                    .ok_or_else(|| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            "lazy: 截断的字段名长度",
+                        )
+                    })?,
+            ) as usize;
             pos += 4 + name_len;
         }
         let data_start = pos;

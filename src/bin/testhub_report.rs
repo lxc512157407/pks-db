@@ -350,7 +350,7 @@ use std::collections::HashMap;
 
 fn split_marker<'a>(rest: &'a str, sep: &str) -> Option<(&'a str, &'a str)> {
     let idx = rest.find(sep)?;
-    Some((&rest[..idx], &rest[idx + sep.len()..]))
+    Some((rest.get(..idx)?, rest.get(idx + sep.len()..)?))
 }
 
 /// "15:45:33" → 当日秒数。transcript 无日期，跨午夜由调用方 +86400 兜底。
@@ -393,13 +393,18 @@ fn adapt_tpch(text: &str, artifact_path: &str) -> Result<TaskOutcome, String> {
         if cols.len() < 6 {
             continue;
         }
-        let q = cols[1];
-        if !q.starts_with('Q') || q.len() < 2 || q[1..].chars().any(|c| !c.is_ascii_digit()) {
+        let q = cols.get(1).copied().unwrap_or("");
+        if !q.starts_with('Q')
+            || q.len() < 2
+            || q.get(1..).is_none_or(|tail| tail.chars().any(|c| !c.is_ascii_digit()))
+        {
             continue;
         }
-        let rows = parse_f64_lenient(cols[2]).unwrap_or(0.0);
-        let ms = parse_f64_lenient(cols[3]).unwrap_or(0.0);
-        let ok = cols[4].contains("OK") && !cols[4].contains("FAIL");
+        let rows = parse_f64_lenient(cols.get(2).copied().unwrap_or("")).unwrap_or(0.0);
+        let ms = parse_f64_lenient(cols.get(3).copied().unwrap_or("")).unwrap_or(0.0);
+        let ok = cols
+            .get(4)
+            .is_some_and(|c| c.contains("OK") && !c.contains("FAIL"));
         out.total += 1;
         if ok { out.passed += 1; } else { out.failed += 1; }
         out.metrics.push(MetricRow {
@@ -510,9 +515,9 @@ fn adapt_fuzz(text: &str, artifact_path: &str) -> Result<TaskOutcome, String> {
         }
         if t.starts_with('[') {
             if let Some(close) = t.find(']') {
-                let label = &t[1..close];
+                let label = t.get(1..close).unwrap_or("");
                 if label.starts_with("fuzz_") {
-                    if let Some(nstr) = t[close + 1..].strip_prefix(" exit code: ") {
+                    if let Some(nstr) = t.get(close + 1..).unwrap_or("").strip_prefix(" exit code: ") {
                         if let Ok(n) = nstr.trim().parse::<i64>() {
                             let e = runs.entry(label.to_string()).or_insert((0, 0, 0, 0));
                             e.0 += 1;
@@ -691,15 +696,17 @@ const BASELINE_WINDOW_MS: i64 = 7 * 24 * 3600 * 1000;
 
 /// 排序取中位数；空返回 0.0（调用方已保证非空）。
 fn median_sorted(vals: &mut Vec<f64>) -> f64 {
-    vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    vals.sort_by(f64::total_cmp);
     let n = vals.len();
     if n == 0 {
         return 0.0;
     }
     if n % 2 == 1 {
-        vals[n / 2]
+        *vals.get(n / 2).unwrap_or(&0.0)
     } else {
-        (vals[n / 2 - 1] + vals[n / 2]) / 2.0
+        let a = vals.get(n / 2 - 1).copied().unwrap_or(0.0);
+        let b = vals.get(n / 2).copied().unwrap_or(0.0);
+        (a + b) / 2.0
     }
 }
 

@@ -140,17 +140,22 @@ pub async fn read_excel(
     }
 
     // 第一行为表头
-    let headers = rows[0]
-        .iter()
-        .map(|cell| match cell {
-            Data::String(s) => s.clone(),
-            Data::Empty => format!("col_{}", 0),
-            other => format!("{:?}", other),
+    let headers = rows
+        .first()
+        .map(|first| {
+            first
+                .iter()
+                .map(|cell| match cell {
+                    Data::String(s) => s.clone(),
+                    Data::Empty => format!("col_{}", 0),
+                    other => format!("{:?}", other),
+                })
+                .collect::<Vec<_>>()
         })
-        .collect::<Vec<_>>();
+        .unwrap_or_default();
 
     // 数据行（跳过表头）
-    let data_rows = &rows[1..];
+    let data_rows = rows.get(1..).unwrap_or(&[]);
     let _num_rows = data_rows.len(); // 预留（行数上报接线中）
     let num_cols = headers.len();
 

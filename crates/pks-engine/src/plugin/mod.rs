@@ -78,6 +78,23 @@ fn downcast_storage_engine(any: &dyn std::any::Any) -> Option<&dyn StorageEngine
     None
 }
 
+/// 核心插件注册（初始化阶段专用的断言式注册）。
+///
+/// 仅用于 `with_defaults` 内部，注册编译时已知的核心插件。
+/// 失败 = 代码 Bug（插件名冲突/格式错误），非运行时可恢复错误。
+#[inline]
+fn register_core_plugin_for_init(
+    registry: &PluginRegistry,
+    plugin: std::sync::Arc<dyn Plugin>,
+    name: &'static str,
+) {
+    // B123: 核心插件注册失败应 panic，这些是编译时已知的内部插件
+    // 名称冲突意味着代码 bug，非运行时可恢复
+    registry
+        .register(plugin)
+        .unwrap_or_else(|e| panic!("B123: 核心插件 {} 注册失败（不应发生）: {}", name, e));
+}
+
 /// 单个核心插件注册（容错：失败记 error 继续，不中断其余插件）。
 ///
 /// Plan34 破环#4：原为 PluginRegistry 私有方法，随装配逻辑移出契约 crate。
@@ -136,17 +153,12 @@ impl PluginRegistryExt for PluginRegistry {
     fn with_defaults(&self) -> &Self {
         // B123: 核心插件注册失败应 panic 而非静默继续，
         // 这些是编译时已知的内部插件，名称冲突意味着代码 bug
-        self.register(Arc::new(DsqpProtocolPlugin))
-            .expect("B123: 核心插件 DsqpProtocolPlugin 注册失败（不应发生）");
-        self.register(Arc::new(BitcaskEnginePlugin))
-            .expect("B123: 核心插件 BitcaskEnginePlugin 注册失败（不应发生）");
-        self.register(Arc::new(PaxEnginePlugin))
-            .expect("B123: 核心插件 PaxEnginePlugin 注册失败（不应发生）");
-        self.register(Arc::new(SmCryptoPlugin))
-            .expect("B123: 核心插件 SmCryptoPlugin 注册失败（不应发生）");
+        register_core_plugin_for_init(self, Arc::new(DsqpProtocolPlugin), "DsqpProtocolPlugin");
+        register_core_plugin_for_init(self, Arc::new(BitcaskEnginePlugin), "BitcaskEnginePlugin");
+        register_core_plugin_for_init(self, Arc::new(PaxEnginePlugin), "PaxEnginePlugin");
+        register_core_plugin_for_init(self, Arc::new(SmCryptoPlugin), "SmCryptoPlugin");
         #[cfg(feature = "spatial")]
-        self.register(Arc::new(RTreeIndexPlugin::new_default()))
-            .expect("B123: 核心插件 RTreeIndexPlugin 注册失败（不应发生）");
+        register_core_plugin_for_init(self, Arc::new(RTreeIndexPlugin::new_default()), "RTreeIndexPlugin");
         self
     }
 

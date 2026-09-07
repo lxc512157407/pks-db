@@ -19,6 +19,8 @@
 //! - tP：Jacobian 坐标标量乘（`scalar_mul_pub`，公开标量无需常量时间）
 //! - **GPU 路径**：所有 sG 和 tP 批量提交到 GPU 并行完成
 
+// 密码学核心模块：数组/切片边界恒定，文件级豁免
+#![allow(clippy::indexing_slicing)]
 use super::sign::Sm2Signature;
 use crate::crypto::big_int::U256;
 use crate::crypto::ec::{EcPoint, Sm2Curve};

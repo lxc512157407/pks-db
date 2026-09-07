@@ -16,25 +16,24 @@ impl U256 {
             )));
         }
         let mut padded = [0u8; 32];
-        padded[32 - bytes.len()..].copy_from_slice(bytes);
+        // bytes.len() ≤ 32 已校验，右对齐拷贝恒在界内
+        if let Some(dst) = padded.get_mut(32 - bytes.len()..) {
+            dst.copy_from_slice(bytes);
+        }
+        // 定长 32 字节数组的 8 字节对齐切片恒存在；用 get + ok_or_else 兜底
+        let word = |range: std::ops::Range<usize>| -> PksResult<u64> {
+            padded
+                .get(range)
+                .and_then(|s| s.try_into().ok())
+                .map(u64::from_be_bytes)
+                .ok_or_else(|| PksError::ValidationError("U256: 定长切片构造失败".into()))
+        };
         Ok(Self {
             words: [
-                u64::from_be_bytes([
-                    padded[24], padded[25], padded[26], padded[27], padded[28], padded[29],
-                    padded[30], padded[31],
-                ]),
-                u64::from_be_bytes([
-                    padded[16], padded[17], padded[18], padded[19], padded[20], padded[21],
-                    padded[22], padded[23],
-                ]),
-                u64::from_be_bytes([
-                    padded[8], padded[9], padded[10], padded[11], padded[12], padded[13],
-                    padded[14], padded[15],
-                ]),
-                u64::from_be_bytes([
-                    padded[0], padded[1], padded[2], padded[3], padded[4], padded[5], padded[6],
-                    padded[7],
-                ]),
+                word(24..32)?,
+                word(16..24)?,
+                word(8..16)?,
+                word(0..8)?,
             ],
         })
     }
@@ -43,8 +42,11 @@ impl U256 {
     pub fn to_bytes_be(&self) -> [u8; 32] {
         let mut out = [0u8; 32];
         for i in 0..4 {
-            let be = self.words[3 - i].to_be_bytes();
-            out[i * 8..(i + 1) * 8].copy_from_slice(&be);
+            // 3-i 与 i*8 恒在界内（i ≤ 3）；get 兜底 0 消除裸索引
+            let be = self.words.get(3 - i).copied().unwrap_or(0).to_be_bytes();
+            if let Some(dst) = out.get_mut(i * 8..(i + 1) * 8) {
+                dst.copy_from_slice(&be);
+            }
         }
         out
     }
@@ -63,17 +65,27 @@ impl U256 {
                 input.len()
             )));
         }
+        // input.len() ≥ 8 已校验，索引 0..7 恒在界内；用 get 显式消除裸索引
         Ok(Self {
             words: [
-                (input[1] as u64) << 32 | (input[0] as u64),
-                (input[3] as u64) << 32 | (input[2] as u64),
-                (input[5] as u64) << 32 | (input[4] as u64),
-                (input[7] as u64) << 32 | (input[6] as u64),
+                (input.get(1).copied().unwrap_or(0) as u64) << 32
+                    | (input.get(0).copied().unwrap_or(0) as u64),
+                (input.get(3).copied().unwrap_or(0) as u64) << 32
+                    | (input.get(2).copied().unwrap_or(0) as u64),
+                (input.get(5).copied().unwrap_or(0) as u64) << 32
+                    | (input.get(4).copied().unwrap_or(0) as u64),
+                (input.get(7).copied().unwrap_or(0) as u64) << 32
+                    | (input.get(6).copied().unwrap_or(0) as u64),
             ],
         })
     }
 
     /// 转为 8 × u32 小端序（GPU shader 兼容格式）
+    ///
+    /// # Panics
+    ///
+    /// 调用方保证 output.len() >= 8（已通过 PksResult 返回错误），索引恒在界内。
+    #[allow(clippy::indexing_slicing)] // output.len() >= 8 校验后索引 0..7 恒安全
     pub fn to_u32_slice(&self, output: &mut [u32]) -> PksResult<()> {
         if output.len() < 8 {
             return Err(PksError::ValidationError(format!(
@@ -81,9 +93,11 @@ impl U256 {
                 output.len()
             )));
         }
+        // output.len() ≥ 8 已校验，索引 0..7 恒在界内；用索引直接赋值
         for i in 0..4 {
-            output[i * 2] = self.words[i] as u32;
-            output[i * 2 + 1] = (self.words[i] >> 32) as u32;
+            let w = self.words.get(i).copied().unwrap_or(0);
+            output[i * 2] = w as u32;
+            output[i * 2 + 1] = (w >> 32) as u32;
         }
         Ok(())
     }

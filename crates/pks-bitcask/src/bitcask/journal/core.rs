@@ -28,16 +28,15 @@ impl AsyncIoWorker {
     ///
     /// channel 容量 64：每个 chunk 最大 256KB，背压上限约 16MB，
     /// 既给磁盘足够的缓冲又不至于内存失控。
-    pub(crate) fn start(file: std::fs::File) -> Self {
+    pub(crate) fn start(file: std::fs::File) -> std::io::Result<Self> {
         let (tx, rx) = mpsc::sync_channel::<AsyncTask>(64);
         let join = std::thread::Builder::new()
             .name("pks-journal-aio".into())
-            .spawn(move || Self::io_loop(file, rx))
-            .expect("L30: failed to spawn journal async IO thread");
-        Self {
+            .spawn(move || Self::io_loop(file, rx))?;
+        Ok(Self {
             tx,
             join: std::sync::Mutex::new(Some(join)),
-        }
+        })
     }
 
     /// 后台 IO 线程主循环
@@ -103,7 +102,7 @@ impl Journal {
         // 必须在 file 被 move 进 JournalWriter 之前完成
         let async_io = if matches!(sync_policy, SyncPolicy::AsyncFlush) {
             let bg_file = file.try_clone()?;
-            Some(AsyncIoWorker::start(bg_file))
+            Some(AsyncIoWorker::start(bg_file)?)
         } else {
             None
         };

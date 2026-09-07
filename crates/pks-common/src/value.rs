@@ -32,7 +32,10 @@ impl SmallStr {
             return None;
         }
         let mut buf = [0u8; 22];
-        buf[..bytes.len()].copy_from_slice(bytes);
+        // len ≤ 22 已校验，get 双保险消除 panic 家族切片
+        if let Some(slice) = buf.get_mut(..bytes.len()) {
+            slice.copy_from_slice(bytes);
+        }
         Some(SmallStr {
             len: bytes.len() as u8,
             buf,
@@ -51,7 +54,10 @@ impl SmallStr {
         // 必须校验 UTF-8 合法性，否则 as_str() 的 from_utf8_unchecked 会 UB
         std::str::from_utf8(bytes).ok()?;
         let mut buf = [0u8; 22];
-        buf[..bytes.len()].copy_from_slice(bytes);
+        // len ≤ 22 已校验，get 双保险消除 panic 家族切片
+        if let Some(slice) = buf.get_mut(..bytes.len()) {
+            slice.copy_from_slice(bytes);
+        }
         Some(SmallStr {
             len: bytes.len() as u8,
             buf,
@@ -61,7 +67,8 @@ impl SmallStr {
     /// 返回内部字节切片（不校验 UTF-8，用于二进制序列化）
     #[inline]
     pub fn as_bytes(&self) -> &[u8] {
-        &self.buf[..self.len as usize]
+        // len ≤ 22 内部不变式保证，get 双保险消除 panic 家族切片
+        self.buf.get(..self.len as usize).unwrap_or(&[])
     }
 
     #[inline]

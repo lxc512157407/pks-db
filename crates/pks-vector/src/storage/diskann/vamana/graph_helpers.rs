@@ -18,13 +18,18 @@ impl VamanaGraph {
         if self.config.metric_code != 1 {
             let mut total_dot = 0.0f32;
             for s in 0..num_subspaces {
-                let ca = code_a[s] as usize;
-                let cb = code_b[s] as usize;
-                if ca < self.pq_codec.codebooks[s].len() && cb < self.pq_codec.codebooks[s].len() {
-                    let a = &self.pq_codec.codebooks[s][ca];
-                    let b = &self.pq_codec.codebooks[s][cb];
-                    for i in 0..sub_dim {
-                        total_dot += a[i] * b[i];
+                let (ca, cb) = match (code_a.get(s), code_b.get(s)) {
+                    (Some(&ca), Some(&cb)) => (ca as usize, cb as usize),
+                    _ => continue,
+                };
+                let Some(codebook) = self.pq_codec.codebooks.get(s) else {
+                    continue;
+                };
+                if ca < codebook.len() && cb < codebook.len() {
+                    if let (Some(a), Some(b)) = (codebook.get(ca), codebook.get(cb)) {
+                        for (x, y) in a.iter().zip(b.iter()).take(sub_dim) {
+                            total_dot += x * y;
+                        }
                     }
                 }
             }
@@ -32,14 +37,19 @@ impl VamanaGraph {
         }
         let mut total = 0.0f32;
         for s in 0..num_subspaces {
-            let ca = code_a[s] as usize;
-            let cb = code_b[s] as usize;
-            if ca < self.pq_codec.codebooks[s].len() && cb < self.pq_codec.codebooks[s].len() {
-                let a = &self.pq_codec.codebooks[s][ca];
-                let b = &self.pq_codec.codebooks[s][cb];
-                for i in 0..sub_dim {
-                    let diff = a[i] - b[i];
-                    total += diff * diff;
+            let (ca, cb) = match (code_a.get(s), code_b.get(s)) {
+                (Some(&ca), Some(&cb)) => (ca as usize, cb as usize),
+                _ => continue,
+            };
+            let Some(codebook) = self.pq_codec.codebooks.get(s) else {
+                continue;
+            };
+            if ca < codebook.len() && cb < codebook.len() {
+                if let (Some(a), Some(b)) = (codebook.get(ca), codebook.get(cb)) {
+                    for (x, y) in a.iter().zip(b.iter()).take(sub_dim) {
+                        let diff = x - y;
+                        total += diff * diff;
+                    }
                 }
             }
         }
@@ -61,8 +71,10 @@ impl VamanaGraph {
         for i in 0..sample_size {
             let mut total = 0.0f32;
             for j in 0..sample_size {
-                if i != j {
-                    total += self.pq_distance(&self.nodes[i].pq_code, &self.nodes[j].pq_code);
+                if i != j
+                    && let (Some(ni), Some(nj)) = (self.nodes.get(i), self.nodes.get(j))
+                {
+                    total += self.pq_distance(&ni.pq_code, &nj.pq_code);
                 }
             }
             if total < best_total {

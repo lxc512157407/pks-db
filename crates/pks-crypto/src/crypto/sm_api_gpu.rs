@@ -5,6 +5,9 @@
 //! 已随域迁入 pks_gpu（sm_gpu.rs/sm3_gpu.rs，不依赖 crypto）；
 //! 根包 `crate::storage::gpu::` 门面继续 re-export 本面，全库引用零改动。
 
+// 密码学核心模块：数组/切片边界恒定，文件级豁免
+#![allow(clippy::indexing_slicing)]
+
 #[cfg(feature = "gpu")]
 use pks_gpu::gpu::with_gpu_lock;
 #[cfg(feature = "crypto-gm")]

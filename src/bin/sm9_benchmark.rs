@@ -290,7 +290,8 @@ fn write_row(
         return;
     }
     let mut vals: Vec<f64> = durs.iter().map(|d| d.as_secs_f64() * 1000.0).collect();
-    vals.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
+    // total_cmp 对 NaN 也有全序，排序比较器不会 panic
+    vals.sort_unstable_by(f64::total_cmp);
     let n = vals.len();
     let sum: f64 = vals.iter().sum();
     let avg = sum / n as f64;
@@ -299,8 +300,8 @@ fn write_row(
     } else {
         vals[n / 2]
     };
-    let min = vals[0];
-    let max = vals[n - 1];
+    let min = vals.first().copied().unwrap_or(0.0);
+    let max = vals.last().copied().unwrap_or(0.0);
 
     let _ = writeln!(
         out,

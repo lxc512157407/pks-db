@@ -81,7 +81,9 @@ impl VamanaGraph {
                     neighbors.push(nb as u32);
                 }
             }
-            self.nodes[i].neighbors = neighbors;
+            if let Some(node) = self.nodes.get_mut(i) {
+                node.neighbors = neighbors;
+            }
         }
     }
 
@@ -90,10 +92,13 @@ impl VamanaGraph {
         let rounds = self.config.optimize_rounds.unwrap_or(2);
         for _round in 0..rounds {
             for i in 0..n {
-                let query_code = self.nodes[i].pq_code.clone();
-                let candidates = self.search_with_pq(&query_code, max_degree * 2);
+                let query_code = self.nodes.get(i).map(|n| n.pq_code.clone());
+                let Some(code) = query_code else { continue; };
+                let candidates = self.search_with_pq(&code, max_degree * 2);
                 let new_neighbors = self.alpha_select(i as u32, &candidates);
-                self.nodes[i].neighbors = new_neighbors;
+                if let Some(node) = self.nodes.get_mut(i) {
+                    node.neighbors = new_neighbors;
+                }
             }
         }
     }
@@ -111,7 +116,10 @@ impl VamanaGraph {
         let mut best: BinaryHeap<std::cmp::Reverse<(OrderedFloat, u32)>> = BinaryHeap::new();
         let mut candidates: BinaryHeap<(OrderedFloat, u32)> = BinaryHeap::new();
         let entry = self.entry_point;
-        let entry_dist = self.pq_distance(query_code, &self.nodes[entry as usize].pq_code);
+        let entry_dist = self
+            .nodes
+            .get(entry as usize)
+            .map_or(f32::MAX, |node| self.pq_distance(query_code, &node.pq_code));
         visited.insert(entry);
         candidates.push((OrderedFloat(-entry_dist), entry));
         best.push(std::cmp::Reverse((OrderedFloat(-entry_dist), entry)));
@@ -127,13 +135,16 @@ impl VamanaGraph {
             if (node_idx as usize) >= n {
                 continue;
             }
-            for &nb in &self.nodes[node_idx as usize].neighbors {
+            for &nb in self.nodes.get(node_idx as usize).map_or(&[] as &[u32], |n| &n.neighbors) {
                 // B13: 防御 neighbor 索引越界
                 if (nb as usize) >= n {
                     continue;
                 }
                 if visited.insert(nb) {
-                    let nb_dist = self.pq_distance(query_code, &self.nodes[nb as usize].pq_code);
+                    let nb_dist = self
+                        .nodes
+                        .get(nb as usize)
+                        .map_or(f32::MAX, |n| self.pq_distance(query_code, &n.pq_code));
                     if best.len() < k || nb_dist < self.best_max_dist(&best) {
                         candidates.push((OrderedFloat(-nb_dist), nb));
                         best.push(std::cmp::Reverse((OrderedFloat(-nb_dist), nb)));
@@ -188,9 +199,13 @@ impl VamanaGraph {
     ///       比较 `inter_dist < alpha * cand_dist` 对 L2 和 IP 均正确。
     /// 修复方向：无需修复。
     fn is_diverse(&self, cand_idx: u32, cand_dist: f32, selected: &[u32], alpha: f32) -> bool {
-        let cand_code = &self.nodes[cand_idx as usize].pq_code;
+        let Some(cand_code) = self.nodes.get(cand_idx as usize).map(|n| &n.pq_code) else {
+            return false;
+        };
         for &sel_idx in selected {
-            let sel_code = &self.nodes[sel_idx as usize].pq_code;
+            let Some(sel_code) = self.nodes.get(sel_idx as usize).map(|n| &n.pq_code) else {
+                continue;
+            };
             let inter_dist = self.pq_distance(cand_code, sel_code);
             if inter_dist < alpha * cand_dist {
                 return false;
@@ -232,8 +247,12 @@ impl VamanaGraph {
         let mut best: BinaryHeap<std::cmp::Reverse<(OrderedFloat, u32)>> = BinaryHeap::new();
         let mut candidates: BinaryHeap<(OrderedFloat, u32)> = BinaryHeap::new();
         let entry = self.entry_point;
-        let entry_dist =
-            PqCodec::distance_with_table(&dist_table, &self.nodes[entry as usize].pq_code);
+        let entry_dist = self
+            .nodes
+            .get(entry as usize)
+            .map_or(f32::MAX, |node| {
+                PqCodec::distance_with_table(&dist_table, &node.pq_code)
+            });
         visited.insert(entry);
         candidates.push((OrderedFloat(-entry_dist), entry));
         best.push(std::cmp::Reverse((OrderedFloat(-entry_dist), entry)));
@@ -249,14 +268,18 @@ impl VamanaGraph {
             if (node_idx as usize) >= n {
                 continue;
             }
-            for &nb in &self.nodes[node_idx as usize].neighbors {
+            for &nb in self.nodes.get(node_idx as usize).map_or(&[] as &[u32], |n| &n.neighbors) {
                 // B13: 防御 neighbor 索引越界
                 if (nb as usize) >= n {
                     continue;
                 }
                 if visited.insert(nb) {
-                    let nb_dist =
-                        PqCodec::distance_with_table(&dist_table, &self.nodes[nb as usize].pq_code);
+                    let nb_dist = self
+                        .nodes
+                        .get(nb as usize)
+                        .map_or(f32::MAX, |n| {
+                            PqCodec::distance_with_table(&dist_table, &n.pq_code)
+                        });
                     if best.len() < k || nb_dist < self.best_max_dist(&best) {
                         candidates.push((OrderedFloat(-nb_dist), nb));
                         best.push(std::cmp::Reverse((OrderedFloat(-nb_dist), nb)));

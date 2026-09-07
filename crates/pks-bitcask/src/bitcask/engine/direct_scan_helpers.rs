@@ -175,14 +175,17 @@ impl super::PksEngine {
             ]),
         };
         if let Ok(v) = self.vlog.read(&vref) {
-            let fmt = v[0];
-            if v.len() > 9
-                && (fmt == format::FORMAT_BINCODE
-                    || fmt == format::FORMAT_V2
-                    || fmt == pks_common::binary_codec::FORMAT_V3)
-            {
-                let key = i64::from_le_bytes(v[1..9].try_into().expect("定长 8 字节切片"));
-                f(key, fmt, &v[9..]);
+            if let Some(&fmt) = v.first() {
+                if v.len() > 9
+                    && (fmt == format::FORMAT_BINCODE
+                        || fmt == format::FORMAT_V2
+                        || fmt == pks_common::binary_codec::FORMAT_V3)
+                {
+                    let key = i64::from_le_bytes([
+                        v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8],
+                    ]);
+                    f(key, fmt, &v[9..]);
+                }
             }
         }
     }
@@ -206,14 +209,24 @@ impl super::PksEngine {
         let value_end = value_start + value_len;
         if slice.len() >= value_end && value_len > 0 {
             let value_bytes = &slice[value_start..value_end];
-            let fmt = value_bytes[0];
-            if value_bytes.len() > 9
-                && (fmt == format::FORMAT_BINCODE
-                    || fmt == format::FORMAT_V2
-                    || fmt == pks_common::binary_codec::FORMAT_V3)
-            {
-                let key = i64::from_le_bytes(value_bytes[1..9].try_into().expect("定长 8 字节切片"));
-                f(key, fmt, &value_bytes[9..]);
+            if let Some(&fmt) = value_bytes.first() {
+                if value_bytes.len() > 9
+                    && (fmt == format::FORMAT_BINCODE
+                        || fmt == format::FORMAT_V2
+                        || fmt == pks_common::binary_codec::FORMAT_V3)
+                {
+                    let key = i64::from_le_bytes([
+                        value_bytes[1],
+                        value_bytes[2],
+                        value_bytes[3],
+                        value_bytes[4],
+                        value_bytes[5],
+                        value_bytes[6],
+                        value_bytes[7],
+                        value_bytes[8],
+                    ]);
+                    f(key, fmt, &value_bytes[9..]);
+                }
             }
         }
     }

@@ -223,7 +223,12 @@ pub struct PaxBackend {
 impl PaxBackend {
     /// 创建纯内存引擎
     pub fn new() -> Self {
-        let bitcask = BitcaskBackend::open_memory().expect("bitcask init");
+        Self::try_new().expect("PaxBackend::new: open_memory failed (OOM?)")
+    }
+
+    /// 创建纯内存引擎（返回 Result，可用于生产路径错误处理）。
+    pub fn try_new() -> pks_common::error::PksResult<Self> {
+        let bitcask = BitcaskBackend::open_memory()?;
         let backend = PaxBackend {
             tables: dashmap::DashMap::new(),
             gpu_router: GpuExecutorRouter::new(),
@@ -240,7 +245,7 @@ impl PaxBackend {
             lazy_sources: dashmap::DashMap::new(),
         };
         backend.sync_entity_graph();
-        backend
+        Ok(backend)
     }
 
     /// 创建带 WAL 持久化的引擎
@@ -699,7 +704,7 @@ impl PaxBackend {
     /// 线程模型：std::thread + sleep（与 heartbeat/election 一致，不在 tokio 里跑）。
     pub fn start_ttl_scanner(self: &Arc<Self>, interval: std::time::Duration) {
         let weak = Arc::downgrade(self);
-        std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name("pks-ttl-scanner".into())
             .spawn(move || {
                 loop {
@@ -744,8 +749,10 @@ impl PaxBackend {
                         }
                     }
                 }
-            })
-            .expect("TTL scanner thread spawn 失败");
+            });
+        if let Err(e) = spawned {
+            tracing::error!(error = %e, "TTL scanner thread spawn 失败（内存/线程资源耗尽？），TTL 自动淘汰不可用");
+        }
     }
 
     /// 启动冷块 GC 后台线程（按 retention 清理超期 cold block）。
@@ -760,7 +767,7 @@ impl PaxBackend {
     ) {
         let retention_secs = retention.as_secs();
         let weak = Arc::downgrade(&storage);
-        std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name("pks-cold-gc".into())
             .spawn(move || {
                 loop {
@@ -769,10 +776,15 @@ impl PaxBackend {
                         tracing::debug!("PaxBackend 已释放，Cold GC 线程退出");
                         return;
                     };
-                    let pax_backend = storage_arc
-                        .as_any()
-                        .downcast_ref::<PaxBackend>()
-                        .expect("start_cold_gc: storage is not PaxBackend");
+                    // downcast 失败说明 storage 不是 PaxBackend（调用方契约破坏），
+                    // 记错误并退出线程而不是 panic 整个进程。
+                    let Some(pax_backend) = storage_arc.as_any().downcast_ref::<PaxBackend>()
+                    else {
+                        tracing::error!(
+                            "start_cold_gc: storage is not PaxBackend, cold GC 线程退出"
+                        );
+                        return;
+                    };
                     // 快照表名 + Arc，避免遍历 DashMap 时持有闭包跨 sleep
                     let tables: Vec<(String, Arc<parking_lot::Mutex<PaxTable>>)> = pax_backend
                         .tables
@@ -783,8 +795,10 @@ impl PaxBackend {
                         pax_backend.gc_cold_for_table(&table_name, &table_arc, retention_secs);
                     }
                 }
-            })
-            .expect("Cold GC thread spawn 失败");
+            });
+        if let Err(e) = spawned {
+            tracing::error!(error = %e, "Cold GC thread spawn 失败（内存/线程资源耗尽？），冷块 GC 不可用");
+        }
     }
 
     /// 单表冷块 GC：evict 超期 cold block 并删除其持久化副本。

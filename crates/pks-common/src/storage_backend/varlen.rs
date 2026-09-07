@@ -102,7 +102,7 @@ impl VarLenBuffer {
     pub fn get(&self, i: usize) -> Option<&[u8]> {
         let start = *self.offsets.get(i)? as usize;
         let end = *self.offsets.get(i + 1)? as usize;
-        Some(&self.bytes[start..end])
+        self.bytes.get(start..end)
     }
 
     /// 获取第 i 个元素作为 &str（Str 列专用，假定 UTF-8）
@@ -110,7 +110,7 @@ impl VarLenBuffer {
     pub fn get_str(&self, i: usize) -> Option<&str> {
         // SAFETY：Str 列的 bytes 全部来自 String/SmallStr，保证 UTF-8
         // 使用 get; from_utf8 做安全检查（极少数混合路径可能写入非 UTF-8）
-        self.get(i).map(|b| std::str::from_utf8(b).unwrap_or(""))
+        self.get(i).and_then(|b| std::str::from_utf8(b).ok())
     }
 
     /// 迭代所有元素作为 &str
@@ -118,7 +118,13 @@ impl VarLenBuffer {
         let bytes = &self.bytes;
         self.offsets
             .windows(2)
-            .map(move |w| std::str::from_utf8(&bytes[w[0] as usize..w[1] as usize]).unwrap_or(""))
+            .filter_map(move |w| {
+                // windows(2) 恒产 2 元素；get 双保险消除 panic 家族索引
+                let start = w.first().copied().unwrap_or(0) as usize;
+                let end = w.get(1).copied().unwrap_or(0) as usize;
+                bytes.get(start..end)
+            })
+            .filter_map(|b| std::str::from_utf8(b).ok())
     }
 
     /// 迭代所有元素作为 &[u8]
@@ -126,7 +132,12 @@ impl VarLenBuffer {
         let bytes = &self.bytes;
         self.offsets
             .windows(2)
-            .map(move |w| &bytes[w[0] as usize..w[1] as usize])
+            .filter_map(move |w| {
+                // windows(2) 恒产 2 元素；get 双保险消除 panic 家族索引
+                let start = w.first().copied().unwrap_or(0) as usize;
+                let end = w.get(1).copied().unwrap_or(0) as usize;
+                bytes.get(start..end)
+            })
     }
 
     /// 连续字节缓冲区引用（序列化/直读用）
@@ -144,12 +155,14 @@ impl VarLenBuffer {
     /// 审计20 🟠-2 修复：原直接接受任意 offsets，get/get_str 首次切片 panic。
     /// 现校验：① offsets 非空且首元素 0 ② 单调非递减 ③ 全部 ≤ bytes.len()，失败返回 None。
     pub fn from_raw(bytes: Vec<u8>, offsets: Vec<u32>) -> Option<Self> {
-        if offsets.is_empty() || offsets[0] != 0 {
+        if offsets.first() != Some(&0) {
             return None;
         }
         let bytes_len = bytes.len() as u32;
         for w in offsets.windows(2) {
-            if w[0] > w[1] || w[1] > bytes_len {
+            // windows(2) 恒产 2 元素；get 双保险消除 panic 家族索引
+            let (a, b) = (w.first().copied().unwrap_or(0), w.get(1).copied().unwrap_or(0));
+            if a > b || b > bytes_len {
                 return None;
             }
         }

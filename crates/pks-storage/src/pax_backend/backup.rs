@@ -259,13 +259,15 @@ mod tests {
         use crate::tiered_store::WarmBlock;
         use crate::tiered_store::backends::ObjectStoreBlockPersistence;
 
-        let backup_store = Arc::new(ObjectStoreBlockPersistence::in_memory("backup"));
+        let backup_store = Arc::new(
+            ObjectStoreBlockPersistence::in_memory("backup").unwrap(),
+        );
 
         let table = "test_table";
         let block_idx = 0usize;
 
         // 模拟 primary 写入一个块
-        let primary = Arc::new(ObjectStoreBlockPersistence::in_memory("primary"));
+        let primary = Arc::new(ObjectStoreBlockPersistence::in_memory("primary").unwrap());
         let block = WarmBlock {
             block_idx,
             compressed_columns: Vec::new(),
@@ -293,7 +295,7 @@ mod tests {
         assert_eq!(backup_list.len(), 1, "backup 应有 1 个块");
 
         // 模拟 restore：从 backup 读回，写入新 primary
-        let restored_primary = Arc::new(ObjectStoreBlockPersistence::in_memory("restored"));
+        let restored_primary = Arc::new(ObjectStoreBlockPersistence::in_memory("restored").unwrap());
         let (ridx, rhandle) = &backup_list[0];
         let restored_block = backup_store
             .read_block(table, *ridx, rhandle)
@@ -321,7 +323,7 @@ mod tests {
     fn restore_empty_backup_returns_zero_blocks() {
         // 构造一个空 backup + 空 PaxBackend
         let backup_store: Arc<dyn BlockPersistence> = Arc::new(
-            crate::tiered_store::backends::ObjectStoreBlockPersistence::in_memory("empty"),
+            crate::tiered_store::backends::ObjectStoreBlockPersistence::in_memory("empty").unwrap(),
         );
 
         // BackupManager 需要 PaxBackend，这里验证空 list_blocks 的行为

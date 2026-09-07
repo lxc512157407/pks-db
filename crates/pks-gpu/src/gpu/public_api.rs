@@ -78,9 +78,13 @@ pub(crate) fn batch_distance_cpu(query: &[f32], data: &[f32], dim: usize) -> Vec
     for i in 0..count {
         let start = i * dim;
         let end = start + dim;
+        // is_multiple_of(dim) 已保证 [start, end) 不越界；get 防御性访问，越界时跳过该行
+        let Some(window) = data.get(start..end) else {
+            continue;
+        };
         let dist: f32 = query
             .iter()
-            .zip(&data[start..end])
+            .zip(window)
             .map(|(a, b)| (a - b) * (a - b))
             .sum::<f32>()
             .sqrt();
@@ -102,7 +106,6 @@ pub fn batch_bm25_score(input: &Bm25BatchInput, params: &Bm25BatchParams) -> Vec
 /// CPU 批量 BM25 评分（chunk 批处理，缓存友好）
 pub(crate) fn batch_bm25_score_cpu(input: &Bm25BatchInput, params: &Bm25BatchParams) -> Vec<f32> {
     let n = input.tf.len();
-    let doc_len_n = input.doc_len.len();
     let mut scores = Vec::with_capacity(n);
     let k1 = params.k1;
     let b = params.b;
@@ -114,13 +117,12 @@ pub(crate) fn batch_bm25_score_cpu(input: &Bm25BatchInput, params: &Bm25BatchPar
     for chunk_start in (0..n).step_by(CHUNK) {
         let chunk_end = (chunk_start + CHUNK).min(n);
         for i in chunk_start..chunk_end {
-            let tf = input.tf[i];
-            // 边界检查：doc_len 长度不足时使用默认值
-            let dl = if i < doc_len_n {
-                input.doc_len[i]
-            } else {
-                params.avgdl
+            // tf 访问：i < n 由外部循环保证；get 防御性访问，None 时跳过该行
+            let Some(&tf) = input.tf.get(i) else {
+                continue;
             };
+            // doc_len 访问：i < doc_len_n 时读取，否则使用 avgdl 兜底
+            let dl = input.doc_len.get(i).copied().unwrap_or(params.avgdl);
             let norm = one_minus_b + b * (dl / avgdl);
             let score = idf * (tf * k1_plus_1) / (tf + k1 * norm);
             scores.push(score);

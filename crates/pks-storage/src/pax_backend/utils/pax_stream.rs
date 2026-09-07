@@ -310,20 +310,32 @@ pub fn read_pax_idx(path: &Path) -> io::Result<Option<Vec<(u64, u32, i64, i64)>>
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    if bytes.len() < 12 || &bytes[0..4] != PXI_MAGIC {
+    if bytes.len() < 12 || bytes.get(0..4) != Some(PXI_MAGIC) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "pax.idx: 非法魔数",
         ));
     }
-    let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+    let version = u32::from_le_bytes(
+        bytes
+            .get(4..8)
+            .and_then(|s| s.try_into().ok())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx: 截断的版本号"))?,
+    );
     if version != 1 && version != PXI_VERSION {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("pax.idx: unsupported version {version}"),
         ));
     }
-    let count = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    let count = u32::from_le_bytes(
+        bytes
+            .get(8..12)
+            .and_then(|s| s.try_into().ok())
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx: 截断的条目数")
+            })?,
+    ) as usize;
     if bytes.len() < 12 + count * 28 {
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,
@@ -333,12 +345,35 @@ pub fn read_pax_idx(path: &Path) -> io::Result<Option<Vec<(u64, u32, i64, i64)>>
     let mut out = Vec::with_capacity(count);
     for i in 0..count {
         let p = 12 + i * 28;
-        out.push((
-            u64::from_le_bytes(bytes[p..p + 8].try_into().unwrap()),
-            u32::from_le_bytes(bytes[p + 8..p + 12].try_into().unwrap()),
-            i64::from_le_bytes(bytes[p + 12..p + 20].try_into().unwrap()),
-            i64::from_le_bytes(bytes[p + 20..p + 28].try_into().unwrap()),
-        ));
+        let entry = (
+            bytes
+                .get(p..p + 8)
+                .and_then(|s| <[u8; 8]>::try_from(s).ok())
+                .map(u64::from_le_bytes),
+            bytes
+                .get(p + 8..p + 12)
+                .and_then(|s| <[u8; 4]>::try_from(s).ok())
+                .map(u32::from_le_bytes),
+            bytes
+                .get(p + 12..p + 20)
+                .and_then(|s| <[u8; 8]>::try_from(s).ok())
+                .map(i64::from_le_bytes),
+            bytes
+                .get(p + 20..p + 28)
+                .and_then(|s| <[u8; 8]>::try_from(s).ok())
+                .map(i64::from_le_bytes),
+        );
+        match entry {
+            (Some(offset), Some(row_count), Some(key_min), Some(key_max)) => {
+                out.push((offset, row_count, key_min, key_max));
+            }
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "pax.idx: 条目读取越界",
+                ));
+            }
+        }
     }
     Ok(Some(out))
 }
@@ -374,14 +409,26 @@ pub fn read_pax_idx_stats(
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    if bytes.len() < 12 || &bytes[0..4] != PXI_MAGIC {
+    if bytes.len() < 12 || bytes.get(0..4) != Some(PXI_MAGIC) {
         return Ok(None); // 交给 read_pax_idx 报错；本函数只读统计节
     }
-    let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+    let version = u32::from_le_bytes(
+        bytes
+            .get(4..8)
+            .and_then(|s| s.try_into().ok())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx: 截断的版本号"))?,
+    );
     if version < 2 {
         return Ok(None); // v1 无统计节
     }
-    let count = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    let count = u32::from_le_bytes(
+        bytes
+            .get(8..12)
+            .and_then(|s| s.try_into().ok())
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx: 截断的条目数")
+            })?,
+    ) as usize;
     if count != num_blocks {
         return Ok(None); // 与文件头不一致，交 read_pax_idx 交叉校验
     }
@@ -390,12 +437,28 @@ pub fn read_pax_idx_stats(
         return Ok(None); // 统计节头都放不下
     }
     // 统计节头
-    if u32::from_le_bytes(bytes[base_end..base_end + 4].try_into().unwrap()) != PXS_MAGIC {
+    if u32::from_le_bytes(
+        bytes
+            .get(base_end..base_end + 4)
+            .and_then(|s| s.try_into().ok())
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx: 截断的统计节 magic")
+            })?,
+    ) != PXS_MAGIC
+    {
         return Ok(None); // 非 PXS1 magic——旧 v2 或损坏，降级
     }
-    let mode = bytes[base_end + 4];
-    let file_num_columns =
-        u32::from_le_bytes(bytes[base_end + 8..base_end + 12].try_into().unwrap()) as usize;
+    let mode = *bytes
+        .get(base_end + 4)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx: 截断的 mode 字节"))?;
+    let file_num_columns = u32::from_le_bytes(
+        bytes
+            .get(base_end + 8..base_end + 12)
+            .and_then(|s| s.try_into().ok())
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx: 截断的列数")
+            })?,
+    ) as usize;
     if file_num_columns != num_columns {
         return Ok(None); // 列数与 schema 不符，降级
     }
@@ -407,10 +470,9 @@ pub fn read_pax_idx_stats(
     let mut pos = base_end + 12;
     for _b in 0..count {
         for stats in out.iter_mut() {
-            if pos >= bytes.len() {
+            let Some(&has) = bytes.get(pos) else {
                 return Ok(None); // 截断
-            }
-            let has = bytes[pos];
+            };
             pos += 1;
             if has == 0 {
                 if mode == 2 {
@@ -421,8 +483,25 @@ pub fn read_pax_idx_stats(
             if pos + 16 > bytes.len() {
                 return Ok(None);
             }
-            let null = u64::from_le_bytes(bytes[pos..pos + 8].try_into().unwrap());
-            let distinct = u64::from_le_bytes(bytes[pos + 8..pos + 16].try_into().unwrap());
+            let null = u64::from_le_bytes(
+                bytes
+                    .get(pos..pos + 8)
+                    .and_then(|s| s.try_into().ok())
+                    .ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::UnexpectedEof, "pax.idx: 截断的 null_count")
+                    })?,
+            );
+            let distinct = u64::from_le_bytes(
+                bytes
+                    .get(pos + 8..pos + 16)
+                    .and_then(|s| s.try_into().ok())
+                    .ok_or_else(|| {
+                        io::Error::new(
+                            io::ErrorKind::UnexpectedEof,
+                            "pax.idx: 截断的 distinct_count",
+                        )
+                    })?,
+            );
             pos += 16;
             stats.null_count += null;
             stats.distinct_sum += distinct;
@@ -431,8 +510,17 @@ pub fn read_pax_idx_stats(
                 if pos + 4 > bytes.len() {
                     return Ok(None);
                 }
-                let tail_len =
-                    u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
+                let tail_len = u32::from_le_bytes(
+                    bytes
+                        .get(pos..pos + 4)
+                        .and_then(|s| s.try_into().ok())
+                        .ok_or_else(|| {
+                            io::Error::new(
+                                io::ErrorKind::UnexpectedEof,
+                                "pax.idx: 截断的 cv tail_len",
+                            )
+                        })?,
+                ) as usize;
                 pos += 4 + tail_len; // 跳过 cv min/max（E2 落地时再解析）
                 if pos > bytes.len() {
                     return Ok(None);

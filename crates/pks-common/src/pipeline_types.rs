@@ -342,7 +342,7 @@ impl WhenCondition {
                 let abs_idx = start + idx;
                 // 检查运算符后面是否紧跟 '='
                 let after = abs_idx + op_len;
-                if after < bytes.len() && bytes[after] == b'=' {
+                if after < bytes.len() && bytes.get(after).copied() == Some(b'=') {
                     // 跳过这个匹配，继续查找
                     start = abs_idx + op_len;
                     continue;

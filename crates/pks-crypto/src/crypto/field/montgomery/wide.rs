@@ -2,6 +2,11 @@
 //!
 //! 负责 256×256→512 宽乘和平台加速路由，供 `mul_mod_fast` 复用。
 
+// 宽乘内核：i/j ∈ 0..4 且 r 长 8、a/b 长 4，i+j ≤ 6、i+4 ≤ 7 恒在界内；
+// asm! 操作数 a[0..3] 为定长数组字面索引——编译期已证明安全的密码学热核，
+// 文件级豁免（改 get() 会切断 asm 操作数的数据流）。
+#![allow(clippy::indexing_slicing)]
+
 use crate::crypto::big_int::U256;
 
 #[cfg(all(target_arch = "x86_64", target_env = "msvc"))]

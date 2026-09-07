@@ -18,6 +18,8 @@
 //! 审计写入走 channel + 后台线程批量落表（仿 `storage::wal::GroupCommitWal`），
 //! 业务线程的 `audit()` 调用仅为 O(1) 的 channel send，不阻塞、不抢 journal 锁。
 //! 进程崩溃时 channel 内未消费条目会丢失（审计 fail-open 语义，可接受）。
+
+#![allow(clippy::indexing_slicing)]
 //!
 //! # 失败策略：全部 fail-open
 //!
@@ -716,6 +718,10 @@ impl AuditLogManager {
     /// （`max_entries × gc_trigger_ratio`，默认 0.8）立即 purge，不等大周期
     /// （`gc_interval_secs`）到点——高写入速率下把热表峰值从 max_entries
     /// 压到 max_entries × ratio，削掉 (1-ratio) 的峰值内存。
+    ///
+    /// # Panics
+    ///
+    /// - 若 `storage.clone()` 失败（StorageBackend clone 实现异常）
     pub fn start_retention_gc(&mut self, cfg: RetentionConfig, storage: Arc<dyn StorageBackend>) {
         // 快速检查间隔：双时钟里的小周期（0/超大 = 不快速检查，仅到点 GC）
         let check_interval = if cfg.gc_check_interval_secs > 0 {
@@ -777,8 +783,10 @@ impl AuditLogManager {
                     }
                     last_purge = std::time::Instant::now();
                 }
-            })
-            .expect("审计 retention GC 线程 spawn 失败");
+            });
+        // SAFETY: thread::spawn 失败意味着系统资源耗尽，此时 panic 是唯一合理选择
+        #[allow(clippy::expect_used)]
+        let handle = handle.expect("审计 retention GC 线程 spawn 失败");
 
         // 关闭旧 GC 线程（幂等重入场景）
         self.shutdown_gc();

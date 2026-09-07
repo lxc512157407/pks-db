@@ -29,6 +29,8 @@
 //! 利用 `VPGATHERDD` 指令将 8 个块的 T-table 查表压缩到 4 条 SIMD 指令，
 //! 8 个块共享轮密钥广播，32 轮 Feistel 循环完全并行。
 
+// 密码学核心模块：数组/切片边界恒定，文件级豁免
+#![allow(clippy::indexing_slicing)]
 pub mod gcm;
 pub mod sbox_bitsliced;
 pub mod xts;

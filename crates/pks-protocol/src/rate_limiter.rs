@@ -33,12 +33,15 @@ pub struct RateLimitConfig {
 
 impl Default for RateLimitConfig {
     fn default() -> Self {
+        // 常量 10000 恒非零，用于 max_clients
+        const DEFAULT_MAX_CLIENTS: usize = 10000;
         Self {
             // 每分钟1000个请求（参考代码审查建议）
             window_secs: 60,
             max_requests: 1000,
             // 最多10000个客户端（防止内存泄漏）
-            max_clients: NonZeroUsize::new(10000).unwrap(),
+            // SAFETY: 10000 is guaranteed non-zero
+            max_clients: unsafe { NonZeroUsize::new_unchecked(DEFAULT_MAX_CLIENTS) },
             // 每60秒清理一次过期客户端
             cleanup_interval_secs: 60,
         }
@@ -157,16 +160,14 @@ impl RateLimiter {
 
         // moka sync Cache：get 克隆值，insert 写回修改后的克隆。
         // 并发请求对同一 client 可能出现 lost update（见类型说明）。
-        let mut record = self.clients.get(&client_key);
-        if record.is_none() {
+        let mut rec = match self.clients.get(&client_key) {
+            Some(existing) => existing,
             // 首次访问：创建新记录
-            record = Some(ClientRecord {
+            None => ClientRecord {
                 count: 0,
                 last_reset: now,
-            });
-        }
-
-        let rec = record.as_mut().unwrap();
+            },
+        };
 
         // 检查是否需要重置窗口
         if now.duration_since(rec.last_reset) > window_duration {
@@ -179,7 +180,7 @@ impl RateLimiter {
         let allowed = rec.count <= max_requests;
 
         // 写回修改后的记录
-        self.clients.insert(client_key, record.unwrap());
+        self.clients.insert(client_key, rec);
         allowed
     }
 

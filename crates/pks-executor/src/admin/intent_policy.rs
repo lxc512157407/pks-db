@@ -22,7 +22,7 @@ pub(super) fn execute_get_intent_policy(
                 "table": table,
                 "policy": policy,
             }))
-            .expect("json! 字面量反序列化为响应结构静态可成功"),
+            .map_err(crate::error::PksError::from)?,
         ],
         ..Default::default()
     })
@@ -82,7 +82,7 @@ pub(super) fn execute_set_intent_policy(
                 "old_policy": old,
                 "new_policy": policy,
             }))
-            .expect("json! 字面量反序列化为响应结构静态可成功"),
+            .map_err(crate::error::PksError::from)?,
         ],
         ..Default::default()
     })
@@ -162,7 +162,7 @@ pub(super) fn execute_add_intent_label(
                 "label": label,
                 "expires": expires,
             }))
-            .expect("json! 字面量反序列化为响应结构静态可成功"),
+            .map_err(crate::error::PksError::from)?,
         ],
         ..Default::default()
     })
@@ -200,7 +200,7 @@ pub(super) fn execute_revoke_intent_label(
                 "table": table,
                 "label": label,
             }))
-            .expect("json! 字面量反序列化为响应结构静态可成功"),
+            .map_err(crate::error::PksError::from)?,
         ],
         ..Default::default()
     })

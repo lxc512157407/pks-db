@@ -980,3 +980,85 @@ fn test_pruned_chunk_count_clustered_vs_unsorted() {
         "plan33 验收 #3：聚类 chunk ({n_clustered}) 应 < 非聚类 ({n_unsorted}) 的 50%"
     );
 }
+
+// ══════════════════════════════════════════════════════════════════
+// 块帧层往返回归（2026-09-07）：v4/v5 帧读路径（read_region 消费方）
+// 此前零测试覆盖——编码层 tests（pax_compress/encoding/tests.rs）只测
+// encode/decode_column，不测块帧布局。清扫重构曾在 read_region 引入游标
+// 错位回归（头 9 字节被 take_slice 推进后丢弃，头字段从 payload 区错位
+// 读取），单测全绿但 TPC-H 全 22 查询 lazy 读失败。本组测试钉住该层。
+// ═════════════════════════════ ×1024+31（跨块边界）——已并入下方测试
+/// 流式写（PaxStreamTableWriter）→ lazy 读（LazyPaxSource::read_block）全
+/// 帧布局往返：覆盖 v5 FORBP 帧（I64 窄值域）+ Lz4 压缩档，TPC-H 物化与
+/// 查询的同款路径。行数 1024×2+31，跨块边界。
+#[test]
+fn pax_stream_lazy_roundtrip_forbp_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("orders.pax");
+    let entity = EntityDef {
+        table_name: "orders".into(),
+        fields: vec![
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "qty".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "price".into(),
+                field_type: FieldType::F64,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    const TOTAL: usize = 1024 * 2 + 31;
+    // —— I64 窄值域触发 v5 FORBP 帧（read_region 消费方）：
+    //    qty ∈ 1..=50，位移后位宽 < 8 字节的 0.75 阈值
+    let mut writer = crate::pax_backend::utils::pax_stream::PaxStreamTableWriter::create(
+        &path,
+        &entity,
+        TOTAL as u64,
+        CompressionAlgo::Lz4,
+        true,
+    )
+    .unwrap();
+    for i in 0..TOTAL as i64 {
+        let row = serde_json::json!({
+            "id": i,
+            "qty": (i % 50) as i64 + 1, // 窄域：FOR+BP 必选
+            "price": (i as f64) * 0.01,
+        });
+        writer.push_row(i, row).unwrap();
+    }
+    let blocks_written = writer.finish().unwrap();
+    assert!(blocks_written >= 2, "应至少跨 2 块（2079 行 / 块 1024）");
+
+    // lazy 打开（mmap 不驻留，按需读块——TPC-H 失败路径同款）
+    let src = crate::pax_backend::utils::pax_lazy::LazyPaxSource::open(&path, &entity).unwrap();
+    assert_eq!(src.num_blocks(), blocks_written as usize);
+
+    for bi in 0..src.num_blocks() {
+        let Some(block) = src.read_block(bi, None).unwrap() else {
+            panic!("块 {bi} 不应被剪枝");
+        };
+        assert_eq!(block.columns.len(), 3, "列数必须 = 字段数（flatten 回归守卫）");
+        let lo = bi * 1024;
+        let hi = ((bi + 1) * 1024).min(TOTAL);
+        for r in lo..hi {
+            let row = r - lo;
+            assert_eq!(block.keys[row], r as i64);
+            assert_eq!(block.columns[1].get(row), Some(ColumnValue::I64((r as i64 % 50) + 1)));
+            let price = (r as f64) * 0.01;
+            match block.columns[2].get(row) {
+                Some(ColumnValue::F64(v)) => assert!((v - price).abs() < 1e-9),
+                other => panic!("price 列行 {row} 应为 F64，得到 {other:?}"),
+            }
+        }
+    }
+}

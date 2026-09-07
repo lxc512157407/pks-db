@@ -76,6 +76,8 @@ impl crate::executor::DsqpExecutor {
         // 🟡-18.18 修复：清理 built_indices 中该表的空间索引缓存。
         // 原实现遗漏此清理——drop+recreate 后仍服务陈旧 R-Tree。
         // key 格式为 "table::column"，清理所有以 "table::" 为前缀的条目。
+        //（built_indices 字段本体在 spatial feature 门下，此清理与其对称）
+        #[cfg(feature = "spatial")]
         if let Ok(mut bi) = self.built_indices.write() {
             let prefix = format!("{}::", table);
             bi.retain(|key, _| !key.starts_with(&prefix));

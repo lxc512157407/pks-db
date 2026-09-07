@@ -145,20 +145,17 @@ mod tests {
 }
 
 use super::DsqpExecutor;
-/// 请求后置处理模块 - 缓存刷新、审计日志、事件推送
-///
-/// 职责：
-/// 1. 写操作后清除缓存 + 审计日志
-/// 2. 丰富响应元数据（trace_id, has_more, 幂等缓存）
-/// 3. 写操作事件推送（Observer 模式）
+#[cfg(feature = "learned-index")]
 use super::utils::extract_table_filters;
 use crate::cache;
+#[cfg(feature = "learned-index")]
 use crate::entity::EntityDef;
 use crate::error::PksResult;
 use crate::protocol::{ChangeEvent, ChangeEventType, DsqpOperation, DsqpRequest, DsqpResponse};
 use crate::storage::ChangeOp;
 #[cfg(feature = "learned-index")]
 use crate::storage::learned_index::QueryType;
+#[cfg(feature = "learned-index")]
 use dashmap::DashMap;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -281,15 +278,16 @@ impl DsqpExecutor {
         // select/aggregate 两读路径；写响应数据量小维持 json）。
         #[cfg(feature = "payload_formats")]
         if req.response_format.as_deref() == Some("arrow")
-            && (req.operation == DsqpOperation::Select
-                || req.operation == DsqpOperation::Aggregate)
+            && matches!(
+                req.operation,
+                DsqpOperation::Select | DsqpOperation::Aggregate
+            )
             && response.error.is_none()
+            && let Some(b64) = crate::arrow_util::encode_data_arrow(&response.data)
         {
-            if let Some(b64) = crate::arrow_util::encode_data_arrow(&response.data) {
-                response.data_arrow = Some(b64);
-                response.data.clear();
-                response.response_format = Some("arrow".to_string());
-            }
+            response.data_arrow = Some(b64);
+            response.data.clear();
+            response.response_format = Some("arrow".to_string());
         }
 
         if req.operation == DsqpOperation::Select {
@@ -310,6 +308,8 @@ impl DsqpExecutor {
                 tracing::debug!(table = %req.table, table_total, "query recorded for LAI");
             }
 
+            //（all_fields 被 approx-query 分支的 approx_cache.put 使用）
+            #[cfg_attr(not(feature = "approx-query"), allow(unused_variables))]
             let all_fields: Vec<String> = req.fields.values().flatten().cloned().collect();
             let cache_table = self.cache_table_key(&req.table);
             // 🔴 缓存跨用户中毒修复：与 GET 侧（dispatch.rs）一致，fingerprint
@@ -505,6 +505,7 @@ impl DsqpExecutor {
     }
 
     /// 丰富响应元数据：trace_id, has_more, integrity_hash, rows_affected
+    #[allow(clippy::cognitive_complexity)]
     fn enrich_response_metadata(&self, req: &DsqpRequest, response: &mut DsqpResponse) {
         // plan35：版本协商回显（spec §10.3.3）。仅请求显式声明 protocol_version
         // 时回显服务端版本 + 支持操作清单（宏 all_operation_names() 派生——
@@ -525,8 +526,13 @@ impl DsqpExecutor {
             const HEX_CHARS: &[u8; 16] = b"0123456789abcdef";
             let mut hex_str = String::with_capacity(64);
             for &byte in &hash {
-                hex_str.push(HEX_CHARS[(byte >> 4) as usize] as char);
-                hex_str.push(HEX_CHARS[(byte & 0x0f) as usize] as char);
+                // HEX_CHARS 索引恒 < 16，get 防御性访问
+                if let Some(&hi) = HEX_CHARS.get((byte >> 4) as usize) {
+                    hex_str.push(hi as char);
+                }
+                if let Some(&lo) = HEX_CHARS.get((byte & 0x0f) as usize) {
+                    hex_str.push(lo as char);
+                }
             }
             response.integrity_hash = Some(hex_str);
         }

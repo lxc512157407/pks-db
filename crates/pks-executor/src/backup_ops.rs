@@ -56,6 +56,7 @@ use std::sync::Arc;
 ///
 /// crypto-gm 启用时用 SM3，关闭时降级为 SHA-256（sha2 已在 deps）。
 /// 两者均产生 32 字节摘要，校验和长度不变，仅算法不同。
+#[cfg(feature = "vector-search")]
 fn backup_checksum(data: &[u8]) -> [u8; 32] {
     #[cfg(feature = "crypto-gm")]
     {
@@ -78,9 +79,9 @@ impl DsqpExecutor {
             // .pksb 格式以向量索引为中心（头部 num_tables = 向量存储数 + 每表一段向量段）。
             // 未启用 vector-search 时不存在 VectorStore，该格式无意义，返回明确错误而非崩溃。
             let _ = req;
-            return Err(PksError::Internal(
+            Err(PksError::Internal(
                 "backup requires the vector-search feature (.pksb format is vector-index-centric)".into(),
-            ));
+            ))
         }
         #[cfg(feature = "vector-search")]
         {
@@ -218,9 +219,9 @@ impl DsqpExecutor {
             // .pksb 格式以向量索引为中心（头部 num_tables + 每表一段向量段）。
             // 未启用 vector-search 时不存在 VectorStore，恢复该格式无意义，返回明确错误。
             let _ = req;
-            return Err(PksError::Internal(
+            Err(PksError::Internal(
                 "restore requires the vector-search feature (.pksb format is vector-index-centric)".into(),
-            ));
+            ))
         }
         #[cfg(feature = "vector-search")]
         {

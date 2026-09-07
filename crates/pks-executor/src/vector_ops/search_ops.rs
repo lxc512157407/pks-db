@@ -228,11 +228,12 @@ impl DsqpExecutor {
         if let Some(ref pag) = req.pagination {
             let offset = pag.offset as usize;
             let limit = pag.limit as usize;
-            if offset < data.len() {
-                data = data[offset..].to_vec();
-                data.truncate(limit);
-            } else {
-                data.clear();
+            match data.get(offset..) {
+                Some(page) => {
+                    data = page.to_vec();
+                    data.truncate(limit);
+                }
+                None => data.clear(),
             }
         }
 

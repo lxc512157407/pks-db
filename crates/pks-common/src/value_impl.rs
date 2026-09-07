@@ -104,7 +104,8 @@ impl Row {
         self.field_names
             .iter()
             .position(|f| f == field)
-            .map(|i| &self.values[i])
+            // field_names 与 values 等长不变式，get 双保险消除 panic 家族索引
+            .and_then(|i| self.values.get(i))
     }
 
     #[inline]
@@ -112,12 +113,18 @@ impl Row {
         self.field_names
             .iter()
             .position(|f| f == field)
-            .map(move |i| &mut self.values[i])
+            // field_names 与 values 等长不变式，get_mut 双保险消除 panic 家族索引
+            .and_then(move |i| self.values.get_mut(i))
     }
 
     pub fn set(&mut self, field: &str, value: CompactValue) {
         if let Some(i) = self.field_names.iter().position(|f| f == field) {
-            self.values[i] = value;
+            // field_names 与 values 等长不变式，get_mut 双保险消除 panic 家族索引
+            if let Some(slot) = self.values.get_mut(i) {
+                *slot = value;
+            } else {
+                self.values.push(value);
+            }
         } else {
             Arc::make_mut(&mut self.field_names).push(field.to_string());
             self.values.push(value);

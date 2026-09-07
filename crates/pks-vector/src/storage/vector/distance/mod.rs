@@ -22,8 +22,8 @@ pub fn distance(a: &[f32], b: &[f32], metric: DistanceMetric) -> f32 {
     // BugHunt-13 FIX: 长度不匹配时 AVX2 用 a.len() 读 b 会 OOB，
     // 标量路径 zip() 截断。统一截断到 min_len 保证一致性。
     let n = a.len().min(b.len());
-    let a = &a[..n];
-    let b = &b[..n];
+    let a = a.get(..n).unwrap_or(a);
+    let b = b.get(..n).unwrap_or(b);
     match metric {
         DistanceMetric::Cosine => distance_simd::distance_cosine_simd(a, b),
         DistanceMetric::L2 => distance_simd::distance_l2_simd(a, b),

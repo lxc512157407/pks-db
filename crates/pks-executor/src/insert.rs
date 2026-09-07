@@ -169,8 +169,7 @@ impl DsqpExecutor {
         if let Some(pk_name) = pk_field_name
             .as_ref()
             .filter(|pk| row_data.contains_key(*pk))
-        {
-            if let Err(e) = self.ensure_pk_unique(req, pk_name, key) {
+            && let Err(e) = self.ensure_pk_unique(req, pk_name, key) {
                 // F1 自愈（testhub e2e 20260904 三轮复现）：auto_id 高水位仅在
                 // DDL 后落盘，insert 推高从不落盘；硬杀/崩溃重启后从 stale
                 // auto_id.dat 恢复的计数器可能低于 WAL 重放回来的既有行 key，
@@ -194,7 +193,6 @@ impl DsqpExecutor {
                     return Err(e);
                 }
             }
-        }
 
         let mut values = HashMap::new();
         values.insert("id".into(), json!(key));

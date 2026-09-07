@@ -104,7 +104,7 @@ async fn app_logic(db: &PksDb) -> Result<(), String> {
         }
 
         // 4. 验证数据正确性
-        let row = &resp.data[0];
+        let row = resp.data.first().ok_or("查询返回空数据")?;
         let name = row.get("name").and_then(|v| v.as_str()).unwrap_or("");
         if name != "PKS-DB Enterprise License" {
             return Err(format!("数据不一致: name={}", name));
@@ -179,22 +179,27 @@ async fn form4_distributed_raft() -> Result<(), String> {
 
     // 验证 three_node 配置可构造
     use pks_db::distributed::types::{ClusterConfig, NodeAddr, NodeId};
+    // 常量地址字面量，parse 失败即 demo 配置写错——带诊断消息暴露而非静默 panic
+    let parse_addr = |s: &str| {
+        s.parse()
+            .map_err(|e| format!("demo 节点地址 {} 无效: {}", s, e))
+    };
     let node_addrs = vec![
         NodeAddr {
             id: NodeId::new(1),
-            rpc_addr: "127.0.0.1:18001".parse().unwrap(),
+            rpc_addr: parse_addr("127.0.0.1:18001")?,
             internal_addr: None,
             rack_id: None,
         },
         NodeAddr {
             id: NodeId::new(2),
-            rpc_addr: "127.0.0.1:18002".parse().unwrap(),
+            rpc_addr: parse_addr("127.0.0.1:18002")?,
             internal_addr: None,
             rack_id: None,
         },
         NodeAddr {
             id: NodeId::new(3),
-            rpc_addr: "127.0.0.1:18003".parse().unwrap(),
+            rpc_addr: parse_addr("127.0.0.1:18003")?,
             internal_addr: None,
             rack_id: None,
         },

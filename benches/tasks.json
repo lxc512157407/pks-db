@@ -52,7 +52,9 @@
         { "label": "fuzz_vector_quant",      "command": "cd fuzz; cargo +nightly fuzz run vector_quant_fuzz -- -max_total_time=180; cd .." },
         { "label": "fuzz_persist_codec",     "command": "cd fuzz; cargo +nightly fuzz run persist_codec_fuzz -- -max_total_time=180; cd .." },
         { "label": "fuzz_bitcask_opseq",     "command": "cd fuzz; cargo +nightly fuzz run bitcask_opseq_fuzz -- -max_total_time=300; cd .." },
-        { "label": "fuzz_pax_opseq",         "command": "cd fuzz; cargo +nightly fuzz run pax_opseq_fuzz -- -max_total_time=300; cd .." }
+        { "label": "fuzz_pax_opseq",         "command": "cd fuzz; cargo +nightly fuzz run pax_opseq_fuzz -- -max_total_time=300; cd .." },
+        { "label": "fuzz_pax_multitable",    "command": "cd fuzz; cargo +nightly fuzz run pax_multitable_opseq_fuzz -- -max_total_time=300; cd .." },
+        { "label": "fuzz_bitcask_table_opseq", "command": "cd fuzz; cargo +nightly fuzz run bitcask_table_opseq_fuzz -- -max_total_time=300; cd .." }
       ]
     },
     {
@@ -87,7 +89,8 @@
         { "label": "wal_divergence",           "command": "cargo test -p pks-distributed --features distributed --test wal_divergence_tests -- --test-threads=1" },
         { "label": "query_metamorphic",        "command": "cargo test --features sql-full --test query_metamorphic_tests -- --test-threads=1" },
         { "label": "isolation_matrix_v2",      "command": "cargo test --features sql-full --test isolation_matrix_v2_tests -- --test-threads=1" },
-        { "label": "rollback_pk_phantom_repro","command": "cargo test --features sql-full --test txn_rollback_pk_phantom_repro -- --test-threads=1" }
+        { "label": "rollback_pk_phantom_repro","command": "cargo test --features sql-full --test txn_rollback_pk_phantom_repro -- --test-threads=1" },
+        { "label": "proptest_regression_gate", "command": "python scripts/proptest_regression_gate.py --continue-on-fail", "report": { "kind": "census" } }
       ]
     },
     {
@@ -156,7 +159,7 @@
       "gate": { "min_minutes_left": 30, "time_skip_message": "slt_corpus skipped, less than 30 min left" },
       "tasks": [
         { "label": "slt_gate_pinned", "command": "cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1", "report": { "kind": "census", "artifact": "target/slt-ledger/slt-ledger-latest.json" } },
-        { "label": "pg_regress_sweep", "command": "SLT_CORPUS_DIR=corpus/pg-regress-slt SLT_FILES=\"int2.slt int4.slt int8.slt boolean.slt float4.slt float8.slt numeric.slt char.slt text.slt varchar.slt date.slt time.slt timestamp.slt interval.slt\" cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1", "report": { "kind": "census", "artifact": "target/slt-ledger/slt-ledger-latest.json" } }
+        { "label": "pg_regress_sweep", "command": "SLT_CORPUS_DIR=corpus/pg-regress-slt SLT_FILES=\"int2.slt,int4.slt,int8.slt,boolean.slt,float4.slt,float8.slt,numeric.slt,char.slt,text.slt,varchar.slt,date.slt,time.slt,timestamp.slt,interval.slt\" cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1", "report": { "kind": "census", "artifact": "target/slt-ledger/slt-ledger-latest.json" } }
       ]
     },
     {

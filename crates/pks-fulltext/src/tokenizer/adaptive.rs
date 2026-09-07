@@ -131,10 +131,8 @@ impl AdaptiveTokenizer {
 
         for (word, _count) in words {
             let chars: Vec<char> = word.chars().collect();
-            if chars.len() == 2 {
-                let a = chars[0];
-                let b = chars[1];
-                if cooc.pmi_score(a, b) >= threshold {
+            if let [a, b] = chars.as_slice() {
+                if cooc.pmi_score(*a, *b) >= threshold {
                     ac.add_word(&word);
                     self.dirty.store(true, Ordering::Release);
                 }
@@ -175,31 +173,31 @@ impl AdaptiveTokenizer {
         let chars: Vec<char> = text.chars().collect();
         let mut tokens = Vec::new();
         let mut i = 0;
-        let n = chars.len();
 
-        while i < n {
-            let c = chars[i];
+        while let Some(&c) = chars.get(i) {
             if c.is_whitespace() || is_separator(c) {
                 i += 1;
             } else if is_cjk(c) {
                 // 收集连续 CJK 段并分词
                 let start = i;
-                while i < n && is_cjk(chars[i]) && !is_separator(chars[i]) {
+                while chars.get(i).is_some_and(|&c| is_cjk(c) && !is_separator(c)) {
                     i += 1;
                 }
-                let seg: Vec<char> = chars[start..i].to_vec();
-                tokens.extend(Self::tokenize_cjk_with_ac(&ac, &seg));
+                if let Some(seg) = chars.get(start..i) {
+                    tokens.extend(Self::tokenize_cjk_with_ac(&ac, seg));
+                }
             } else {
                 // 拉丁/其他：按空白和标点拆分
                 let start = i;
-                while i < n
-                    && !is_cjk(chars[i])
-                    && !chars[i].is_whitespace()
-                    && !is_separator(chars[i])
+                while chars
+                    .get(i)
+                    .is_some_and(|&c| !is_cjk(c) && !c.is_whitespace() && !is_separator(c))
                 {
                     i += 1;
                 }
-                tokens.extend(Self::tokenize_latin_segment(&chars, start, i));
+                if let Some(seg) = chars.get(start..i) {
+                    tokens.extend(Self::tokenize_latin_segment(seg));
+                }
             }
         }
         Self::filter_stop_words(tokens)
@@ -228,10 +226,10 @@ impl AdaptiveTokenizer {
         for (match_start, match_end, word) in &matches {
             // 匹配前的间隙用 bigram 回退
             while pos < *match_start {
-                if pos + 2 <= seg.len() {
-                    tokens.push(seg[pos..pos + 2].iter().collect());
-                } else {
-                    tokens.push(seg[pos].to_string());
+                if let Some(bigram) = seg.get(pos..pos + 2) {
+                    tokens.push(bigram.iter().collect());
+                } else if let Some(&c) = seg.get(pos) {
+                    tokens.push(c.to_string());
                 }
                 pos += 1;
             }
@@ -239,34 +237,32 @@ impl AdaptiveTokenizer {
             pos = *match_end;
         }
         // 尾部未匹配用 bigram
-        tokens.extend(Self::emit_bigram_fallback(&seg[pos..]));
+        if let Some(tail) = seg.get(pos..) {
+            tokens.extend(Self::emit_bigram_fallback(tail));
+        }
         tokens
     }
 
     /// 无 AC 匹配时的 bigram 回退分词
     fn emit_bigram_fallback(seg: &[char]) -> Vec<String> {
-        let len = seg.len();
-        if len == 0 {
-            return vec![];
+        match seg {
+            [] => vec![],
+            [c] => vec![c.to_string()],
+            [a, b] => vec![
+                a.to_string(),
+                b.to_string(),
+                vec![*a, *b].into_iter().collect(),
+            ],
+            _ => seg
+                .windows(2)
+                .map(|bigram| bigram.iter().collect())
+                .collect(),
         }
-        if len == 1 {
-            return vec![seg[0].to_string()];
-        }
-        if len == 2 {
-            return vec![
-                seg[0].to_string(),
-                seg[1].to_string(),
-                seg[0..2].iter().collect(),
-            ];
-        }
-        (0..len - 1)
-            .map(|j| seg[j..j + 2].iter().collect())
-            .collect()
     }
 
     /// 提取拉丁/英文段，过滤非字母数字并转小写
-    fn tokenize_latin_segment(chars: &[char], start: usize, end: usize) -> Vec<String> {
-        let word: String = chars[start..end]
+    fn tokenize_latin_segment(seg: &[char]) -> Vec<String> {
+        let word: String = seg
             .iter()
             .filter(|c| c.is_alphanumeric() || **c == '_')
             .collect();

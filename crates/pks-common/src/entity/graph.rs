@@ -188,10 +188,13 @@ fn enqueue_paths(
     queue: &mut std::collections::VecDeque<Vec<JoinHop>>,
 ) {
     for p in paths {
-        let dest = p.last().expect("路径至少含一跳").table.clone();
-        if force || !visited.contains(&dest) {
-            visited.insert(dest);
-            queue.push_back(p);
+        // 路径非空已在入队处校验（至少含一跳），get_last() 双保险消除 expect 警告
+        if let Some(dest_node) = p.last() {
+            let dest = dest_node.table.clone();
+            if force || !visited.contains(&dest) {
+                visited.insert(dest);
+                queue.push_back(p);
+            }
         }
     }
 }
@@ -224,8 +227,10 @@ impl RelationGraph {
         }
         // BFS 循环展开
         while let Some(path) = queue.pop_front() {
-            // Safe: paths enqueued by enqueue_paths() are guaranteed non-empty
-            let last_table = &path.last().expect("enqueued paths are non-empty").table;
+            // 路径非空已在入队处校验（enqueue_paths 只入队非空路径），get_last() 双保险
+            let Some(last_table) = path.last().map(|hop| &hop.table) else {
+                continue;
+            };
             // Bug修复：via 消歧 fallback。
             // 当 via 指定的 key 不匹配但路径已到达 target 时，classify_path 会把该路径
             // 放入 preferred 队列而非立即返回。此处补上 fallback：若出队的路径已到达 target，

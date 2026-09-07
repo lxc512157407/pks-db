@@ -9,6 +9,9 @@
 //! 将高位 a[8..15] 一次折叠到低位 a[0..7]，再进位传播 + 条件减 p。
 //! 相比通用 mod_reduce 的 256 次条件减法，仅需一次矩阵折叠 + 进位传播。
 
+// 密码学核心模块：数组索引边界恒定（0..8, 0..4 等），clippy indexing_slicing 警告不影响安全性
+#![allow(clippy::indexing_slicing)]
+
 use crate::crypto::big_int::{U256, U512};
 
 /// SM2 素数 p（小端 64-bit 字）

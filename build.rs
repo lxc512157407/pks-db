@@ -9,8 +9,11 @@ fn main() {
 }
 
 fn gen_dashboard_manifest() {
-    let manifest_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
-    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let manifest_dir = env::var("CARGO_MANIFEST_DIR")
+        .expect("CARGO_MANIFEST_DIR must be set by cargo");
+    let out_dir = PathBuf::from(
+        env::var("OUT_DIR").expect("OUT_DIR must be set by cargo")
+    );
     let dist = PathBuf::from(&manifest_dir).join("dashboard").join("dist");
 
     println!("cargo:rerun-if-changed=dashboard/dist");
@@ -41,7 +44,7 @@ fn gen_dashboard_manifest() {
     }
     code.push_str("];\n");
     std::fs::write(out_dir.join("dashboard_manifest.rs"), code)
-        .expect("write dashboard_manifest.rs failed");
+        .expect("写入 dashboard_manifest.rs 失败：确保有写权限");
     eprintln!("[build] dashboard manifest: {} files embedded", files.len());
 }
 

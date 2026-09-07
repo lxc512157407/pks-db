@@ -134,25 +134,29 @@ impl QuotientFilter {
         let n = self.slots.len();
         let mut s = q;
         // 回退到 cluster 首槽：前一槽仍 used 说明尚未到 cluster 边界
-        while self.slots[Self::dec(s, n)].used {
+        while self
+            .slots
+            .get(Self::dec(s, n))
+            .map_or(false, |slot| slot.used)
+        {
             s = Self::dec(s, n);
         }
         // cluster 首 run 的桶 = 首 occupied 桶（≥ cluster 首槽）。
         // 注意：经删除左移紧缩后，首 run 可能落在其规范桶左侧，故不能假设「首槽即首桶」。
         let mut b = s;
-        while !self.slots[b].occupied {
+        while !self.slots.get(b).map_or(false, |slot| slot.occupied) {
             b = Self::next(b, n);
         }
         // 逐 run 前进，直到 b == q——此时 s 即 q 的 run 起点
         while b != q {
             // 跳过当前 run：前进到其 run_end，再越一格进入下一 run 起点
-            while !self.slots[s].end {
+            while !self.slots.get(s).map_or(false, |slot| slot.end) {
                 s = Self::next(s, n);
             }
             s = Self::next(s, n);
             // 规范桶游标推进到下一个 occupied 桶
             b = Self::next(b, n);
-            while !self.slots[b].occupied {
+            while !self.slots.get(b).map_or(false, |slot| slot.occupied) {
                 b = Self::next(b, n);
             }
         }
@@ -178,9 +182,11 @@ impl QuotientFilter {
     pub(crate) fn insert_hash_no_expand(&mut self, hash: u64) {
         let (q, remainder) = self.decompose(hash);
 
-        if !self.slots[q].occupied {
+        if !self.slots.get(q).map_or(false, |slot| slot.occupied) {
             // 新规范桶：find_run_start(q) 依桶序算出 run 应处位置（即便 q 尚无 run）
-            self.slots[q].occupied = true;
+            if let Some(slot) = self.slots.get_mut(q) {
+                slot.occupied = true;
+            }
             let pos = self.find_run_start(q);
             // 单元素 run：cont=false, end=true；其右元素属别的 run，保持自身 cont
             self.shift_insert(pos, hash, remainder, false, true, false);
@@ -198,7 +204,9 @@ impl QuotientFilter {
         let at_run_start = ins == start;
         if appending {
             // 旧 run_end 让位给新末元素
-            self.slots[last].end = false;
+            if let Some(slot) = self.slots.get_mut(last) {
+                slot.end = false;
+            }
         }
         // 新元素 cont：插在 run 起点则为新起点(false)，否则延续(true)
         // promote：仅当插在已有 run 起点时，被挤出的原起点迁后须变延续
@@ -220,16 +228,19 @@ impl QuotientFilter {
         let mut s = start;
         let mut iter = 0usize;
         loop {
+            let Some(cur) = self.slots.get(s) else {
+                return None; // 槽位索引越界：结构损坏，按去重处理由调用方回退
+            };
             // 先判等：命中即去重
-            if self.slots[s].remainder == remainder {
+            if cur.remainder == remainder {
                 return None;
             }
             // 升序 run：首个 > remainder 的位置即为插入点
-            if self.slots[s].remainder > remainder {
+            if cur.remainder > remainder {
                 return Some((s, false, s));
             }
             // remainder 更大，继续；若已到 run 末尾则追加
-            if self.slots[s].end {
+            if cur.end {
                 return Some((Self::next(s, n), true, s));
             }
             s = Self::next(s, n);
@@ -265,9 +276,11 @@ impl QuotientFilter {
         let mut first = true;
         let mut iter = 0usize;
         loop {
-            if !self.slots[pos].used {
-                // 空槽：落下搬运值
-                let slot = &mut self.slots[pos];
+            if !self.slots.get(pos).map_or(false, |slot| slot.used) {
+                // 空槽（或越界视为空槽）：落下搬运值
+                let Some(slot) = self.slots.get_mut(pos) else {
+                    return;
+                };
                 slot.remainder = val_rem;
                 slot.hash_value = val_hash;
                 slot.cont = val_cont;
@@ -276,12 +289,17 @@ impl QuotientFilter {
                 return;
             }
             // 取出被挤出元素，写入搬运值
-            let (d_rem, d_hash, d_cont, d_end) = {
-                let s = &self.slots[pos];
-                (s.remainder, s.hash_value, s.cont, s.end)
+            let Some((d_rem, d_hash, d_cont, d_end)) =
+                self.slots.get(pos).map(|s| {
+                    (s.remainder, s.hash_value, s.cont, s.end)
+                })
+            else {
+                return;
             };
             {
-                let slot = &mut self.slots[pos];
+                let Some(slot) = self.slots.get_mut(pos) else {
+                    return;
+                };
                 slot.remainder = val_rem;
                 slot.hash_value = val_hash;
                 slot.cont = val_cont;
@@ -308,17 +326,20 @@ impl QuotientFilter {
     pub fn contains(&self, data: &[u8]) -> bool {
         let hash = self.hash(data);
         let (q, remainder) = self.decompose(hash);
-        if !self.slots[q].occupied {
+        if !self.slots.get(q).map_or(false, |slot| slot.occupied) {
             return false;
         }
         let n = self.slots.len();
         let mut s = self.find_run_start(q);
         let mut iter = 0usize;
         loop {
-            if self.slots[s].remainder == remainder {
+            let Some(cur) = self.slots.get(s) else {
+                return false;
+            };
+            if cur.remainder == remainder {
                 return true;
             }
-            if self.slots[s].end {
+            if cur.end {
                 return false;
             }
             s = Self::next(s, n);
@@ -345,7 +366,7 @@ impl QuotientFilter {
     pub fn delete(&mut self, data: &[u8]) -> bool {
         let target = self.hash(data);
         let (tq, tr) = self.decompose(target);
-        if !self.slots[tq].occupied {
+        if !self.slots.get(tq).map_or(false, |slot| slot.occupied) {
             return false;
         }
 

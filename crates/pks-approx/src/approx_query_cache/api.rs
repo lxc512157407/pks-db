@@ -108,10 +108,12 @@ impl ApproxQueryCache {
         let mut cache = self.cache.write().unwrap_or_else(|p| p.into_inner());
         cache.put_binary(key, binary, total, feature_vec);
 
+        // 🟠-2 修复（同 get）：锁中毒时 into_inner() 恢复守卫继续注册
+        //（列表最多数百表，无毒可言的纯追加操作）
         let mut tables = self
             .registered_tables
             .lock()
-            .expect("registered tables lock poisoned");
+            .unwrap_or_else(|p| p.into_inner());
         if !tables.iter().any(|t| t == table) {
             let cache_arc = Arc::clone(&self.cache);
             let _observer_id = observers

@@ -210,11 +210,11 @@ fn delta_encoding(non_null: &[i64]) -> Option<ColumnEncoding> {
 
 /// Bit-Packing 候选判定：min ≥ 0 且 max 落在 u8/u16 范围内时适合 BitPack。
 fn bitpack_encoding(non_null: &[i64]) -> Option<ColumnEncoding> {
-    let min_val = *non_null.iter().min().unwrap();
+    let min_val = *non_null.iter().min()?;
     if min_val < 0 {
         return None;
     }
-    let max_val = *non_null.iter().max().unwrap();
+    let max_val = *non_null.iter().max()?;
     if max_val <= 255 {
         return Some(ColumnEncoding::BitPack);
     }

@@ -6,6 +6,8 @@
 //! **安全**：G 是公开标准常量，预计算无侧信道风险。表仅供固定基标量乘使用，
 //! 秘密标量必须走 CT（常量时间）查表路径。
 
+// 密码学核心模块：循环边界恒定（0..4 等），文件级豁免
+#![allow(clippy::indexing_slicing)]
 use super::ec::{EcPoint, Sm2Curve};
 use super::ec_jacobian::JacobianPoint;
 use std::sync::LazyLock;

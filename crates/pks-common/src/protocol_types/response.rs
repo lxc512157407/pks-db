@@ -352,7 +352,9 @@ impl DsqpResponse {
             let count = errors.len();
             // 最多展示前 5 条错误详情，避免响应体膨胀
             let max_detail = 5usize.min(count);
-            let details: Vec<String> = errors[..max_detail]
+            let details: Vec<String> = errors
+                .get(..max_detail)
+                .unwrap_or(&[])
                 .iter()
                 .map(|e| {
                     e.get("issue")

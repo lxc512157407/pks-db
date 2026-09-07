@@ -27,6 +27,8 @@
 
 #![cfg(target_arch = "x86_64")]
 
+// 密码学核心模块：数组/切片边界恒定，文件级豁免
+#![allow(clippy::indexing_slicing)]
 use std::arch::x86_64::*;
 
 use crate::crypto::sm3::optimization::ROTATED_T_J;

@@ -137,8 +137,9 @@ pub fn normalize_ipv6(host: &str) -> String {
     // Handle compressed addresses with ::
     if normalized.contains("::") {
         let parts: Vec<&str> = normalized.split("::").collect();
-        if parts.len() == 2 {
-            let left: Vec<String> = parts[0]
+        // split("::") 产生 2 段时 get(0)/get(1) 恒 Some；get 兜底防御
+        if let (Some(left_part), Some(right_part)) = (parts.first().copied(), parts.get(1).copied()) {
+            let left: Vec<String> = left_part
                 .split(':')
                 .filter(|p| !p.is_empty())
                 .map(|p| {
@@ -148,7 +149,7 @@ pub fn normalize_ipv6(host: &str) -> String {
                 })
                 .collect();
 
-            let right: Vec<String> = parts[1]
+            let right: Vec<String> = right_part
                 .split(':')
                 .filter(|p| !p.is_empty())
                 .map(|p| {
@@ -234,48 +235,50 @@ pub fn ipv6_embedded_ipv4(normalized: &str) -> Option<String> {
     if nums.len() != 8 {
         return None;
     }
+    // nums.len()==8 已由上方校验；n(i) 是安全取值助手（越界仅内存腐败时可能，按 0 处理）
+    let n = |i: usize| nums.get(i).copied().unwrap_or(0);
 
     // 检查 6to4 形式：前两段非零，后四段为 IPv4
-    if nums[0] != 0 && nums[1] == 0 && nums[2] == 0 && nums[3] == 0 && nums[4] == 0 {
+    if n(0) != 0 && n(1) == 0 && n(2) == 0 && n(3) == 0 && n(4) == 0 {
         let ipv4 = Ipv4Addr::new(
-            (nums[6] >> 8) as u8,
-            nums[6] as u8,
-            (nums[7] >> 8) as u8,
-            nums[7] as u8,
+            (n(6) >> 8) as u8,
+            n(6) as u8,
+            (n(7) >> 8) as u8,
+            n(7) as u8,
         );
         return Some(ipv4.to_string());
     }
 
     // 检查 ISATAP 形式：第 2 段为 0x5efe，后两段为 IPv4
-    if nums[0] == 0
-        && nums[1] == 0
-        && nums[2] == 0
-        && nums[3] == 0
-        && nums[4] == 0
-        && nums[5] == 0x5efe
+    if n(0) == 0
+        && n(1) == 0
+        && n(2) == 0
+        && n(3) == 0
+        && n(4) == 0
+        && n(5) == 0x5efe
     {
         let ipv4 = Ipv4Addr::new(
-            (nums[6] >> 8) as u8,
-            nums[6] as u8,
-            (nums[7] >> 8) as u8,
-            nums[7] as u8,
+            (n(6) >> 8) as u8,
+            n(6) as u8,
+            (n(7) >> 8) as u8,
+            n(7) as u8,
         );
         return Some(ipv4.to_string());
     }
 
     // 检查 IPv4-mapped 形式 (::ffff:x.x.x.x in 8-segment format)
-    if nums[0] == 0
-        && nums[1] == 0
-        && nums[2] == 0
-        && nums[3] == 0
-        && nums[4] == 0
-        && nums[5] == 0xffff
+    if n(0) == 0
+        && n(1) == 0
+        && n(2) == 0
+        && n(3) == 0
+        && n(4) == 0
+        && n(5) == 0xffff
     {
         let ipv4 = Ipv4Addr::new(
-            (nums[6] >> 8) as u8,
-            nums[6] as u8,
-            (nums[7] >> 8) as u8,
-            nums[7] as u8,
+            (n(6) >> 8) as u8,
+            n(6) as u8,
+            (n(7) >> 8) as u8,
+            n(7) as u8,
         );
         return Some(ipv4.to_string());
     }
@@ -440,11 +443,19 @@ pub fn check_ipv4(host: &str) -> Option<bool> {
     }
 
     let nums: Vec<u8> = parts.iter().filter_map(|p| p.parse::<u8>().ok()).collect();
+    // nums.len() == 4 已由上方校验；索引安全取值
     if nums.len() != 4 {
         return None;
     }
+    let n = |i: usize| nums.get(i).copied();
 
-    let ipv4 = Ipv4Addr::new(nums[0], nums[1], nums[2], nums[3]);
+    // nums.len()==4 保证所有下标有效
+    let ipv4 = Ipv4Addr::new(
+        n(0).unwrap_or(0),
+        n(1).unwrap_or(0),
+        n(2).unwrap_or(0),
+        n(3).unwrap_or(0),
+    );
     Some(is_ipv4_unsafe_addr(ipv4))
 }
 
@@ -482,35 +493,42 @@ fn parse_inet_aton_ipv4(host: &str) -> Option<Ipv4Addr> {
         .iter()
         .map(|p| parse_part(p))
         .collect::<Option<Vec<_>>>()?;
+    // values.len() ∈ [1,4]，下标访问需 get() 兜底
     match values.len() {
         1 => {
             // values[0] is u32 — always ≤ u32::MAX, no range check needed
-            // (sibling arms check against 0xFFFF/0xFF per their bit-width)
-            Some(Ipv4Addr::from(values[0]))
+            // get 兜底防御完整性
+            Some(Ipv4Addr::from(*values.first()?))
         }
         2 => {
-            if values.iter().any(|&v| v > 0xFFFF) {
+            let v0 = *values.first()?;
+            let v1 = *values.get(1)?;
+            if v0 > 0xFFFF || v1 > 0xFFFF {
                 return None;
             }
-            Some(Ipv4Addr::from((values[0] << 16) | values[1]))
+            Some(Ipv4Addr::from((v0 << 16) | v1))
         }
         3 => {
-            if values[0] > 0xFF || values[1] > 0xFF || values[2] > 0xFFFF {
+            let v0 = *values.first()?;
+            let v1 = *values.get(1)?;
+            let v2 = *values.get(2)?;
+            if v0 > 0xFF || v1 > 0xFF || v2 > 0xFFFF {
                 return None;
             }
             Some(Ipv4Addr::from(
-                (values[0] << 24) | (values[1] << 16) | values[2],
+                (v0 << 24) | (v1 << 16) | v2,
             ))
         }
         4 => {
             if values.iter().any(|&v| v > 0xFF) {
                 return None;
             }
+            // values.len()==4 时 first/get 恒 Some；用 unwrap_or 兜底满足 clippy
             Some(Ipv4Addr::new(
-                values[0] as u8,
-                values[1] as u8,
-                values[2] as u8,
-                values[3] as u8,
+                *values.first().unwrap_or(&0) as u8,
+                *values.get(1).unwrap_or(&0) as u8,
+                *values.get(2).unwrap_or(&0) as u8,
+                *values.get(3).unwrap_or(&0) as u8,
             ))
         }
         _ => None,

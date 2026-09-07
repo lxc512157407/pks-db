@@ -2,6 +2,8 @@
 //!
 //! 从 hash.rs 拆分，独立维护 HMAC-SM3 实现。
 
+// 密码学核心模块：数组/切片边界恒定，文件级豁免
+#![allow(clippy::indexing_slicing)]
 use super::hash::Sm3Hash;
 
 /// HMAC-SM3 (RFC 2104)

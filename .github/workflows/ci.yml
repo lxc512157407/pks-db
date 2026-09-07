@@ -520,10 +520,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       # 启用 failpoints feature + fail 依赖（Cargo.toml 中默认注释，因离线环境无法拉取。
-      # CI 在线 Linux runner 可拉取 fail crate。取消注释 [features] 和 [dependencies] 两处。）
+      # CI 在线 Linux runner 可拉取 fail crate。取消注释 [features] 和 [dependencies] 两处。
+      # 2026-09-07 plan41 #7：转发链扩 pks-storage/pks-engine（backup/restore 注入面）。）
       - name: Enable failpoints feature and dependency
         run: |
-          sed -i 's/^# failpoints = \["dep:fail", "pks-bitcask\/failpoints"\].*$/failpoints = ["dep:fail", "pks-bitcask\/failpoints"]/' Cargo.toml
+          sed -i 's/^# failpoints = \["dep:fail".*$/failpoints = ["dep:fail", "pks-bitcask\/failpoints", "pks-storage\/failpoints", "pks-engine\/failpoints"]/' Cargo.toml
           sed -i 's/^# fail = { version = "0.5", optional = true }.*$/fail = { version = "0.5", optional = true }/' Cargo.toml
           grep -n 'failpoints\|^fail ' Cargo.toml | head -4
 
@@ -531,6 +532,8 @@ jobs:
         run: cargo test --features failpoints --test crash_injection_tests -- --nocapture
       - name: Run crash recovery tests
         run: cargo test --features failpoints --test crash_recovery_tests -- --nocapture
+      - name: Run engine backup/restore failpoint tests (plan41 #7)
+        run: cargo test --features failpoints -p pks-engine --lib engine_backup_restore_failpoints -- --nocapture
 
   # Plan 24 收割后：rmcp 引擎（/mcp 端点）+ rmcp_spike_smoke 回归防线。
   # 2026-08-21 提前收割删除旧 JSON-RPC 引擎后，30 天双跑矩阵作废——

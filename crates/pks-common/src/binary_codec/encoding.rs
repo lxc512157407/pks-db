@@ -33,11 +33,8 @@ pub fn encode_i64_ordered(v: i64) -> u64 {
 ///
 /// 调用方 `eval_filter_binary` 对 None 返回 false，不 panic。
 pub fn compare_encoded(a: &[u8], b: &[u8]) -> Option<Ordering> {
-    if a.is_empty() || b.is_empty() {
-        return None;
-    }
-    let tag_a = a[0];
-    let tag_b = b[0];
+    let tag_a = *a.first()?;
+    let tag_b = *b.first()?;
 
     // 不同类型按 tag 值排序
     if tag_a != tag_b {
@@ -46,40 +43,18 @@ pub fn compare_encoded(a: &[u8], b: &[u8]) -> Option<Ordering> {
 
     match tag_a {
         0x00 => Some(Ordering::Equal),
-        0x01 => {
-            // BugHunt-R2 FIX (BUG-4): Bool tag 仅含 tag 字节时 a[1]/b[1] 越界 panic
-            if a.len() < 2 || b.len() < 2 {
-                None
-            } else {
-                Some(a[1].cmp(&b[1]))
-            }
-        }
+        0x01 => Some(a.get(1)?.cmp(b.get(1)?)),
         0x02..=0x04 => {
-            if a.len() < 9 || b.len() < 9 {
-                None
-            } else {
-                // 修复：LE 字节数组字典序比较会破坏数值排序（L136），
-                // 应解析为 u64 LE 后数值比较，确保排序正确。
-                let va = u64::from_le_bytes(a[1..9].try_into().ok()?);
-                let vb = u64::from_le_bytes(b[1..9].try_into().ok()?);
-                Some(va.cmp(&vb))
-            }
+            // 修复：LE 字节数组字典序比较会破坏数值排序（L136），
+            // 应解析为 u64 LE 后数值比较，确保排序正确。
+            let va = u64::from_le_bytes(a.get(1..9)?.try_into().ok()?);
+            let vb = u64::from_le_bytes(b.get(1..9)?.try_into().ok()?);
+            Some(va.cmp(&vb))
         }
         0x05 => {
-            // BugHunt-R3 FIX: a.len() < 5 时 a[1..5] 切片越界 panic
-            // （BugHunt-R2 只修了 Bool/Numeric，String tag 漏修同款缺陷）
-            // 用 get(1..5)? 安全取长度前缀，越界返回 None 而非 panic
             let len_a = u32::from_le_bytes(a.get(1..5)?.try_into().ok()?) as usize;
             let len_b = u32::from_le_bytes(b.get(1..5)?.try_into().ok()?) as usize;
-            // BugHunt-R2 FIX (BUG-5): 声明长度超出实际数据时
-            // a[5..5+len_a] 越界 panic，应返回 None
-            if 5 + len_a > a.len() || 5 + len_b > b.len() {
-                None
-            } else {
-                let data_a = &a[5..5 + len_a];
-                let data_b = &b[5..5 + len_b];
-                Some(data_a.cmp(data_b))
-            }
+            Some(a.get(5..5 + len_a)?.cmp(b.get(5..5 + len_b)?))
         }
         _ => None,
     }

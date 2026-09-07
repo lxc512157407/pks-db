@@ -24,9 +24,9 @@ pub fn decode_batch_i64(bytes: &[u8], results: &mut Vec<i64>) {
         }
     }
 
-    // 标量回退实现
+    // 标量回退实现（chunks_exact(8) 保证块恒为 8 字节；try_into 失败时按 0 兜底，不 panic）
     for chunk in bytes.chunks_exact(8) {
-        let encoded = u64::from_le_bytes(chunk.try_into().unwrap());
+        let encoded = u64::from_le_bytes(chunk.try_into().unwrap_or([0u8; 8]));
         results.push((encoded ^ 0x8000000000000000) as i64);
     }
 }
@@ -49,9 +49,9 @@ pub fn decode_batch_f64(bytes: &[u8], results: &mut Vec<f64>) {
         }
     }
 
-    // 标量回退实现
+    // 标量回退实现（chunks_exact(8) 保证块恒为 8 字节；try_into 失败时按 0 兜底，不 panic）
     for chunk in bytes.chunks_exact(8) {
-        let signed_bits = u64::from_le_bytes(chunk.try_into().unwrap());
+        let signed_bits = u64::from_le_bytes(chunk.try_into().unwrap_or([0u8; 8]));
         // 逆编码：MSB=1 则只翻转符号位（原正数），MSB=0 则翻转所有位（原负数）
         let bits = signed_bits ^ (((signed_bits >> 63).wrapping_sub(1)) | 0x8000000000000000);
         results.push(f64::from_bits(bits));

@@ -363,6 +363,8 @@ impl DsqpExecutor {
             // 首行查缓存），两套重复设施合并为生效的一套。
 
             // 精确值缓存检查
+            //（all_fields 被 approx-query 分支的 approx_cache.get 使用）
+            #[cfg_attr(not(feature = "approx-query"), allow(unused_variables))]
             let all_fields: Vec<String> = req.fields.values().flatten().cloned().collect();
             // BUG 修复（缓存 fp 不一致）：原 GET 用裸 req.table 计算 fingerprint，
             // 而 PUT（finalize_response）用 cache_table_key（带 instance_id 前缀），

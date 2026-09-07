@@ -133,7 +133,17 @@ pub fn decode_delta_payload(stored: &[u8]) -> io::Result<Vec<u8>> {
         ));
     }
 
-    let original_len = u32::from_le_bytes(stored[5..9].try_into().unwrap()) as usize;
+    let original_len = u32::from_le_bytes(
+        stored
+            .get(5..9)
+            .and_then(|s| s.try_into().ok())
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "delta payload original_len truncated",
+                )
+            })?,
+    ) as usize;
     // 防 OOM/DoS：original_len 来自不可信 delta payload，未校验会让 Vec::with_capacity(original_len)
     // 巨量分配，与 persist/decoding 同形地雷。
     const MAX_DELTA_PAYLOAD: usize = 1 << 28; // 256MB，远超单列 delta 还原体积
@@ -143,7 +153,17 @@ pub fn decode_delta_payload(stored: &[u8]) -> io::Result<Vec<u8>> {
             "delta original_len too large",
         ));
     }
-    let run_count = u32::from_le_bytes(stored[9..13].try_into().unwrap()) as usize;
+    let run_count = u32::from_le_bytes(
+        stored
+            .get(9..13)
+            .and_then(|s| s.try_into().ok())
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "delta payload run_count truncated",
+                )
+            })?,
+    ) as usize;
     let mut pos = 13;
     let mut out = Vec::with_capacity(original_len);
 
@@ -156,7 +176,14 @@ pub fn decode_delta_payload(stored: &[u8]) -> io::Result<Vec<u8>> {
         }
         let tag = stored[pos];
         pos += 1;
-        let len = u32::from_le_bytes(stored[pos..pos + 4].try_into().unwrap()) as usize;
+        let len = u32::from_le_bytes(
+            stored
+                .get(pos..pos + 4)
+                .and_then(|s| s.try_into().ok())
+                .ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidData, "delta run length truncated")
+                })?,
+        ) as usize;
         pos += 4;
 
         match tag {

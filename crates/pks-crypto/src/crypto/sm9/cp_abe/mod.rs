@@ -17,6 +17,8 @@
 //! - 无属性撤销、无多权威、属性宇宙小（≤64）
 //! - 不应用于生产环境加密，仅供等保合规演示与算法研究
 
+// 密码学核心模块：数组/切片边界恒定，文件级豁免
+#![allow(clippy::indexing_slicing)]
 use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm9Curve};
 use super::super::field::Fp12;

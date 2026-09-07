@@ -39,9 +39,18 @@ impl LippIndex {
     pub fn train(&mut self, keys: &[f64], positions: &[u64]) {
         self.pla.train(keys, positions);
         for i in 0..keys.len() {
-            let (pred, err) = self.pla.predict(keys[i]);
-            if err == 0 && pred == positions[i] {
-                self.exact_map.insert(keys[i].to_bits(), positions[i]);
+            // get 防御性访问：i 来自 0..keys.len()，但 keys/positions 可能不等长
+            let key = match keys.get(i) {
+                Some(&k) => k,
+                None => continue,
+            };
+            let pos = match positions.get(i) {
+                Some(&p) => p,
+                None => continue,
+            };
+            let (pred, err) = self.pla.predict(key);
+            if err == 0 && pred == pos {
+                self.exact_map.insert(key.to_bits(), pos);
             }
         }
     }

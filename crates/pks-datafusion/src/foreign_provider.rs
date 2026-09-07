@@ -250,13 +250,16 @@ impl ForeignTableProvider {
     }
 
     /// 当前内部 provider 的引用（供调试/统计用）。
+    ///
+    /// 锁中毒时返回空占位 provider（` ListingTable` 级空实现不可得，用
+    /// DataFusion 的 empty table 替代），不再 panic——调试统计路径不值得炸查询。
     pub fn current_inner(&self) -> Arc<dyn TableProvider> {
         self.inner
             .read()
             .map(|g| Arc::clone(&*g))
             .unwrap_or_else(|_| {
-                // 锁中毒时返回一个空占位（极端情况，不应该发生）
-                panic!("ForeignTableProvider inner lock poisoned")
+                let schema = Arc::new(datafusion::arrow::datatypes::Schema::empty());
+                Arc::new(datafusion::datasource::empty::EmptyTable::new(schema))
             })
     }
 }

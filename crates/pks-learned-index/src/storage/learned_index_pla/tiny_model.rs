@@ -42,8 +42,17 @@ impl TinyInferenceModel {
     pub fn predict(&self, input: &[f32]) -> Vec<f32> {
         let mut scores = Vec::with_capacity(self.output_dim);
         for i in 0..self.output_dim {
-            let mut sum = self.bias[i];
-            for (&w, &inp) in self.weights[i].iter().zip(input).take(self.input_dim) {
+            // get 防御性访问：i 来自 0..output_dim
+            let mut sum = *self.bias.get(i).unwrap_or(&0.0);
+            // weights[i] 越界时跳过该输出维度
+            let w_row = match self.weights.get(i) {
+                Some(row) => row,
+                None => {
+                    scores.push(sum);
+                    continue;
+                }
+            };
+            for (&w, &inp) in w_row.iter().zip(input).take(self.input_dim) {
                 sum += w * inp;
             }
             scores.push(sum);

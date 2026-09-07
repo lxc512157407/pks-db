@@ -735,3 +735,242 @@ fn soak_txn_workload() {
         read_us_sum as f64 / read_n.max(1) as f64 / 1000.0
     );
 }
+
+/// 峰谷流量模型（diurnal pattern）：模拟真实业务潮汐——白天高峰写负载、夜间低谷清理。
+///
+/// 与平压 soak（写读稳态）和 churn（写删交替）互补——峰谷的独特价值：
+/// 1. **强度波动**：batch_size/round_interval 由正弦波驱动，检测"只有高负载才暴露"的泄漏/碎片
+/// 2. **谷底清理**：valley 相执行 TTL 风格删除（删 N 轮前批次），验证回收机制在低负载期正常工作
+/// 3. **相分离延迟统计**：peak/mid/valley 三相延迟分别累计，检测"高峰退化"（last_peak_lat > 3×first_peak_lat）
+///
+/// 参数：
+/// - SOAK_DIURNAL=1 门控（默认跳过）
+/// - SOAK_DURATION_SECS: 时长（默认 300s，CI 友好）
+/// - SOAK_DIURNAL_CYCLE_SECS: 周期，默认 60s（5 周期/300s）
+/// - SOAK_DIURNAL_BASE_BATCH: 基准批次行数（默认 40）
+/// - SOAK_DIURNAL_BASE_SLEEP_MS: 基准休眠 ms（默认 30）
+/// - SOAK_DIURNAL_DRIFT_MULT: 峰值延迟漂移容忍倍数（默认 3.0）
+///
+/// 对账口径：live = inserted - deleted，count 聚合每 30 轮核验。
+/// 内存：peak_mem 预算门同其他 soak。
+#[test]
+fn soak_diurnal_peak_valley() {
+    if std::env::var("SOAK_DIURNAL").ok().as_deref() != Some("1") {
+        eprintln!("[soak-diurnal] 跳过：SOAK_DIURNAL=1 才跑（峰谷流量模型）");
+        return;
+    }
+    let dur_secs: u64 = std::env::var("SOAK_DIURNAL_DURATION_SECS")
+        .or_else(|_| std::env::var("SOAK_DURATION_SECS"))
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(300);
+    let mem_budget_mb: u64 = std::env::var("SOAK_DIURNAL_MEM_BUDGET_MB")
+        .or_else(|_| std::env::var("SOAK_MEM_BUDGET_MB"))
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(4096);
+    let cycle_secs: f64 = std::env::var("SOAK_DIURNAL_CYCLE_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(60.0);
+    let base_batch: usize = std::env::var("SOAK_DIURNAL_BASE_BATCH")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(40);
+    let base_sleep_ms: u64 = std::env::var("SOAK_DIURNAL_BASE_SLEEP_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(30);
+    let drift_mult: f64 = std::env::var("SOAK_DIURNAL_DRIFT_MULT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3.0);
+    let ttl_rounds: u64 = std::env::var("SOAK_DIURNAL_TTL_ROUNDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(60);
+
+    let deadline = Instant::now() + Duration::from_secs(dur_secs);
+
+    let db = soak_db();
+    let server = McpServer::new(db);
+    let _ = call(&server, json!({"operation":"admin","action":"create_table",
+        "table_name":"soak_diurnal",
+        "fields":[
+            {"name":"id","field_type":"i64","primary_key":true},
+            {"name":"grp","field_type":"i64"},
+            {"name":"val","field_type":"string"}]}));
+
+    // grp 取值空间 = ttl_rounds，确保谷底清理时可删历史 grp
+    let grp_mod = ttl_rounds as i64;
+
+    let mut next_id: i64 = 0;
+    let mut inserted_total: i64 = 0;
+    let mut deleted_total: i64 = 0;
+    let mut live: i64 = 0;
+    let mut rounds: u64 = 0;
+    let mut peak_mem = sample_mem_mb();
+    let mut write_us_sum: u64 = 0;
+    let mut del_us_sum: u64 = 0;
+    let mut read_us_sum: u64 = 0;
+    let mut read_n: u64 = 0;
+    // 相分离延迟统计
+    let mut phase_write_us: (u64, u64, u64) = (0, 0, 0); // (peak, mid, valley) write latency sum
+    let mut phase_write_n: (u64, u64, u64) = (0, 0, 0);   // (peak, mid, valley) write count
+    let mut first_peak_latency: Option<f64> = None;
+    let mut last_peak_latency: f64 = 0.0;
+
+    let start = Instant::now();
+
+    while Instant::now() < deadline {
+        let elapsed = start.elapsed().as_secs_f64();
+        // 强度函数：intensity(t) = 0.15 + 0.85 * (1 - cos(2πt/T))/2 → [0.15, 1.0]
+        let norm = (1.0 - (2.0 * std::f64::consts::PI * elapsed / cycle_secs).cos()) / 2.0;
+        let intensity = 0.15 + 0.85 * norm;
+
+        // 相划分：peak > 0.75, valley < 0.35, 其余 mid
+        let phase = if intensity > 0.75 {
+            "peak"
+        } else if intensity < 0.35 {
+            "valley"
+        } else {
+            "mid"
+        };
+
+        // 动态 batch + interval
+        let batch_rows = (base_batch as f64 * intensity).ceil() as usize;
+        let sleep_ms = ((base_sleep_ms as f64) / intensity).round() as u64;
+
+        // ① insert（grp = round_id 模 ttl_rounds）
+        let g = (rounds % ttl_rounds) as i64;
+        let mut rows = Vec::with_capacity(batch_rows);
+        for _ in 0..batch_rows {
+            next_id += 1;
+            rows.push(json!({"id": next_id, "grp": g,
+                "val": format!("v{next_id}-{}", "x".repeat(64))}));
+        }
+        let w0 = Instant::now();
+        let r = call(&server, json!({"operation":"insert","table":"soak_diurnal","data":rows}));
+        let lat_us = w0.elapsed().as_micros() as u64;
+        write_us_sum += lat_us;
+        assert_eq!(r["status"], "success", "轮 {rounds} ({phase}) 插入: {r}");
+        inserted_total += batch_rows as i64;
+        live += batch_rows as i64;
+
+        // 相延迟累计
+        match phase {
+            "peak" => {
+                phase_write_us.0 += lat_us;
+                phase_write_n.0 += 1;
+                if first_peak_latency.is_none() {
+                    first_peak_latency = Some(lat_us as f64 / 1000.0);
+                }
+                last_peak_latency = lat_us as f64 / 1000.0;
+            }
+            "mid" => {
+                phase_write_us.1 += lat_us;
+                phase_write_n.1 += 1;
+            }
+            _ => { // valley
+                phase_write_us.2 += lat_us;
+                phase_write_n.2 += 1;
+            }
+        }
+
+        // ② valley 相执行 TTL 清理：删 ttl_rounds 轮前的 grp
+        let mut del_affected = 0i64;
+        if phase == "valley" {
+            let g_del = ((rounds + ttl_rounds / 2) % ttl_rounds) as i64;
+            let d0 = Instant::now();
+            let r = call(&server, json!({"operation":"delete","table":"soak_diurnal",
+                "filters":{"grp": g_del}}));
+            del_us_sum += d0.elapsed().as_micros() as u64;
+            assert_eq!(r["status"], "success", "轮 {rounds} valley 删除: {r}");
+            del_affected = r["rows_affected"].as_i64()
+                .or_else(|| r["total"].as_i64())
+                .unwrap_or(0)
+                .max(0);
+            deleted_total += del_affected;
+            live -= del_affected;
+        }
+
+        // ③ 读混合
+        let t0 = Instant::now();
+        let _ = call(&server, json!({"operation":"query","table":"soak_diurnal",
+            "filters":{"grp": g}}));
+        read_us_sum += t0.elapsed().as_micros() as u64;
+        read_n += 1;
+
+        rounds += 1;
+        if sleep_ms > 0 {
+            std::thread::sleep(Duration::from_millis(sleep_ms));
+        }
+
+        // 每 30 轮对账 + 内存采样
+        if rounds % 30 == 0 {
+            let q = call(&server, json!({"operation":"query","table":"soak_diurnal",
+                "aggregate":{"aggregates":[{"function":"count","field":"*"}]}}));
+            let actual = q["data"][0]["count_*"].as_i64().unwrap_or(-1);
+            let qs = format!("{q}");
+            assert_eq!(actual, live, "轮 {rounds} diurnal 对账失败（疑似泄漏/丢失）: {}", &qs[..qs.len().min(300)]);
+            let m = sample_mem_mb();
+            if m > peak_mem {
+                peak_mem = m;
+            }
+            if m > mem_budget_mb {
+                panic!("轮 {rounds} 内存 {m}MB 超预算 {mem_budget_mb}MB");
+            }
+
+            // 计算各相平均延迟
+            let peak_lat = if phase_write_n.0 > 0 { phase_write_us.0 as f64 / phase_write_n.0 as f64 / 1000.0 } else { 0.0 };
+            let mid_lat = if phase_write_n.1 > 0 { phase_write_us.1 as f64 / phase_write_n.1 as f64 / 1000.0 } else { 0.0 };
+            let valley_lat = if phase_write_n.2 > 0 { phase_write_us.2 as f64 / phase_write_n.2 as f64 / 1000.0 } else { 0.0 };
+            println!(
+                "[soak-diurnal] t={:.0}s rounds={rounds} i={:.2} phase={} live={} ins={} del={} \
+                 mem={}MB peak={}MB lat: w={:.1}ms d={:.1}ms r={:.1}ms \
+                 phase_lat: peak={:.1}ms mid={:.1}ms valley={:.1}ms",
+                elapsed, rounds, intensity, phase, live, inserted_total, deleted_total,
+                m, peak_mem,
+                write_us_sum as f64 / rounds as f64 / 1000.0,
+                del_us_sum as f64 / rounds.max(1) as f64 / 1000.0,
+                read_us_sum as f64 / read_n.max(1) as f64 / 1000.0,
+                peak_lat, mid_lat, valley_lat
+            );
+        }
+    }
+
+    // 终局对账
+    let q = call(&server, json!({"operation":"query","table":"soak_diurnal",
+        "aggregate":{"aggregates":[{"function":"count","field":"*"}]}}));
+    let actual = q["data"][0]["count_*"].as_i64().unwrap_or(-1);
+    let qs = format!("{q}");
+    assert_eq!(actual, live, "终局 diurnal 对账失败: {}", &qs[..qs.len().min(300)]);
+
+    // 峰值延迟漂移检测
+    let first_peak = first_peak_latency.unwrap_or(0.0);
+    let drift_ratio = if first_peak > 0.0 {
+        last_peak_latency / first_peak
+    } else {
+        1.0
+    };
+    if drift_ratio > drift_mult {
+        panic!(
+            "峰值延迟漂移超限：首峰 {:.1}ms → 末峰 {:.1}ms（倍数 {:.1} > {}）",
+            first_peak, last_peak_latency, drift_ratio, drift_mult
+        );
+    }
+
+    // 各相平均延迟
+    let peak_lat = if phase_write_n.0 > 0 { phase_write_us.0 as f64 / phase_write_n.0 as f64 / 1000.0 } else { 0.0 };
+    let mid_lat = if phase_write_n.1 > 0 { phase_write_us.1 as f64 / phase_write_n.1 as f64 / 1000.0 } else { 0.0 };
+    let valley_lat = if phase_write_n.2 > 0 { phase_write_us.2 as f64 / phase_write_n.2 as f64 / 1000.0 } else { 0.0 };
+
+    println!(
+        "[soak-diurnal] DONE duration={}s rounds={} ins={} del={} live={} \
+         peak_mem={}MB drift={:.1}x first_peak={:.1}ms last_peak={:.1}ms \
+         phase_lat: peak={:.1}ms mid={:.1}ms valley={:.1}ms",
+        dur_secs, rounds, inserted_total, deleted_total, live, peak_mem,
+        drift_ratio, first_peak, last_peak_latency,
+        peak_lat, mid_lat, valley_lat
+    );
+}

@@ -926,10 +926,27 @@ impl<'a> CopyEngine<'a> {
                     ..Default::default()
                 });
             }
-            let schema = batches1[0].schema();
+            let schema = match batches1.first() {
+                Some(b) => b.schema(),
+                // 真空表/不可读 → 空 schema（后续可用 DDL 调整）
+                None => {
+                    return Ok(EntityDef {
+                        table_name: pks_table.into(),
+                        ..Default::default()
+                    })
+                }
+            };
             return Ok(arrow_conv::arrow_schema_to_entity(&schema, pks_table));
         }
-        let schema = batches[0].schema();
+        let schema = match batches.first() {
+            Some(b) => b.schema(),
+            None => {
+                return Ok(EntityDef {
+                    table_name: pks_table.into(),
+                    ..Default::default()
+                })
+            }
+        };
         Ok(arrow_conv::arrow_schema_to_entity(&schema, pks_table))
     }
 }
@@ -1356,21 +1373,21 @@ fn parse_external_source_kind_legacy(s: &str) -> ExternalSourceKind {
     }
     if let Some(rest) = s.strip_prefix("PostgreSQL:") {
         let parts: Vec<&str> = rest.split('.').collect();
-        if parts.len() == 2 {
+        if let [schema, table] = parts.as_slice() {
             return ExternalSourceKind::Postgres {
                 conn_str: "".into(),
-                schema: parts[0].into(),
-                table: parts[1].into(),
+                schema: (*schema).into(),
+                table: (*table).into(),
             };
         }
     }
     if let Some(rest) = s.strip_prefix("MySQL:") {
         let parts: Vec<&str> = rest.split('.').collect();
-        if parts.len() == 2 {
+        if let [schema, table] = parts.as_slice() {
             return ExternalSourceKind::MySql {
                 conn_str: "".into(),
-                schema: parts[0].into(),
-                table: parts[1].into(),
+                schema: (*schema).into(),
+                table: (*table).into(),
             };
         }
     }

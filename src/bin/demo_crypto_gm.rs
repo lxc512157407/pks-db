@@ -225,8 +225,9 @@ fn demo_constant_time() {
     println!("   ✅ 不同 32 字节数组正确拒绝");
 
     // 不同长度
+    let a31 = a.get(..31).unwrap_or(&a);
     assert!(
-        !constant_time_eq(&a, &a[..31]),
+        !constant_time_eq(&a, a31),
         "常量时间比较失败：长度不同"
     );
     println!("   ✅ 长度差异正确拒绝");

@@ -67,9 +67,16 @@ pub(super) fn build_initial_result_rows(
 /// 解析多跳路径中某一跳的 JOIN key 在结果行中的字段名
 pub(super) fn resolve_hop_join_key_field(path: &[JoinHop], hop_idx: usize) -> String {
     if hop_idx == 0 {
-        path[0].source_key.clone()
+        // get(0) 防御性访问：path 为空时回退空串（调用方本应保证非空）
+        path.first()
+            .map(|h| h.source_key.clone())
+            .unwrap_or_default()
     } else {
-        format!("{}.{}", path[hop_idx - 1].table, path[hop_idx].source_key)
+        // get(hop_idx-1) / get(hop_idx) 防御性访问，越界时回退空串
+        match (path.get(hop_idx - 1), path.get(hop_idx)) {
+            (Some(prev), Some(cur)) => format!("{}.{}", prev.table, cur.source_key),
+            _ => String::new(),
+        }
     }
 }
 

@@ -43,7 +43,11 @@ fn critical_value_95(sample_size: usize) -> f64 {
         1.96
     } else {
         let df = sample_size.saturating_sub(1).max(1);
-        T_CRITICAL_95[df - 1]
+        // df ∈ [1, 29]（sample_size < 30 分支），表长 29，下标恒在界内
+        T_CRITICAL_95
+            .get(df - 1)
+            .copied()
+            .unwrap_or(2.045 /* df→∞ 渐近值，兜底不触发 */)
     }
 }
 
@@ -85,7 +89,11 @@ impl HyperLogLog {
         let idx = (hash >> (64 - HLL_PRECISION)) as usize;
         let remaining = hash << HLL_PRECISION;
         let rank = (remaining.leading_zeros() + 1).min(64 - HLL_PRECISION as u32 + 1) as u8;
-        self.registers[idx] = self.registers[idx].max(rank);
+        // idx = hash 高 12 位 ∈ [0, 4096)，与寄存器数同源（1<<12），恒在界内；
+        // get_mut 兜底越界（仅内存腐败时可能，跳过该值）
+        if let Some(reg) = self.registers.get_mut(idx) {
+            *reg = (*reg).max(rank);
+        }
     }
 
     fn estimate(&self) -> f64 {

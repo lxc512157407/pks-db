@@ -299,12 +299,17 @@ impl DsqpExecutor {
         plan: &mut serde_json::Map<String, serde_json::Value>,
     ) {
         if !req.order_by.is_empty() {
+            // is_empty 检查后 first() 理论上安全，get 防御性访问
+            let first = match req.order_by.first() {
+                Some(o) => o,
+                None => return,
+            };
             plan.insert(
                 "sort".into(),
                 serde_json::json!(format!(
                     "by {} {}",
-                    req.order_by[0].field,
-                    if req.order_by[0].direction == crate::protocol::SortDirection::Desc {
+                    first.field,
+                    if first.direction == crate::protocol::SortDirection::Desc {
                         "desc"
                     } else {
                         "asc"

@@ -13,10 +13,13 @@
 //! 注意：KG/TextIndex/GraphIndex 等 v3 扩展段见 backup_v3_sections.rs
 
 use super::DsqpExecutor;
+#[cfg(feature = "vector-search")]
 use crate::error::{PksError, PksResult};
+#[cfg(feature = "vector-search")]
 use std::io::{Read, Write};
 
 /// 表数据段：表名、向量数、向量列表、元数据列表
+#[cfg(feature = "vector-search")]
 pub(super) type TableSection = (String, usize, Vec<(u64, Vec<f32>)>, Vec<Option<Vec<u8>>>);
 
 impl DsqpExecutor {
@@ -57,6 +60,7 @@ impl DsqpExecutor {
     }
 
     /// 写入 Entity 定义段到主备份文件
+    #[cfg(feature = "vector-search")]
     pub(super) fn write_entity_section<W: Write>(
         w: &mut W,
         defs: &[crate::entity::EntityDef],
@@ -72,6 +76,7 @@ impl DsqpExecutor {
     }
 
     /// 写入 KV 行数据段到主备份文件
+    #[cfg(feature = "vector-search")]
     pub(super) fn write_kv_section<W: Write>(
         &self,
         w: &mut W,
@@ -98,6 +103,7 @@ impl DsqpExecutor {
     }
 
     /// 从主备份文件读取单个表段，返回表名、维度、向量与元数据
+    #[cfg(feature = "vector-search")]
     pub(super) fn read_table_section<R: Read>(r: &mut R) -> PksResult<TableSection> {
         // EXEC-003 修复：恢复时长度上限校验，防止恶意/损坏备份导致 OOM
         const MAX_NAME_LEN: usize = 256;
@@ -174,6 +180,7 @@ impl DsqpExecutor {
     /// 从主备份文件读取 Entity 定义段
     ///
     /// 接收 `&self` 以访问实例级 entity_graph / relation_graph（Plan 4 P4.R1）。
+    #[cfg(feature = "vector-search")]
     pub(super) fn read_entity_section<R: Read>(&self, r: &mut R) -> PksResult<()> {
         // EXEC-003（E2）：恢复时长度上限校验，防止恶意/损坏备份 OOM
         const MAX_ENTITIES: usize = 100_000;
@@ -207,6 +214,7 @@ impl DsqpExecutor {
     }
 
     /// 从主备份文件读取并恢复 KV 行数据段
+    #[cfg(feature = "vector-search")]
     pub(super) fn read_kv_section<R: Read>(&self, r: &mut R) -> PksResult<u64> {
         // EXEC-003（E2）：恢复时长度上限校验，防止恶意/损坏备份 OOM
         const MAX_TABLES: usize = 100_000;
@@ -280,6 +288,8 @@ impl DsqpExecutor {
     }
 
     /// 统一将 IO 错误转为 PksError::Internal
+    ///（backup_ops / backup_v3_sections 的调用方均在 vector-search 门控内）
+    #[cfg(feature = "vector-search")]
     pub(super) fn io_err(e: std::io::Error) -> PksError {
         PksError::Internal(format!("IO error: {}", e))
     }

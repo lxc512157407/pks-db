@@ -185,8 +185,12 @@ fn eval_spatial_within(v: &CompactValue, xmin: f64, ymin: f64, xmax: f64, ymax: 
         None => return false,
     };
     match coords.len() {
-        2 => coords[0] >= xmin && coords[0] <= xmax && coords[1] >= ymin && coords[1] <= ymax,
-        4 => coords[0] >= xmin && coords[1] >= ymin && coords[2] <= xmax && coords[3] <= ymax,
+        2 => coords.get(0).is_some_and(|&x| x >= xmin && x <= xmax)
+            && coords.get(1).is_some_and(|&y| y >= ymin && y <= ymax),
+        4 => coords.get(0).is_some_and(|&x| x >= xmin)
+            && coords.get(1).is_some_and(|&y| y >= ymin)
+            && coords.get(2).is_some_and(|&x| x <= xmax)
+            && coords.get(3).is_some_and(|&y| y <= ymax),
         _ => false,
     }
 }
@@ -198,11 +202,10 @@ fn eval_spatial_intersects(v: &CompactValue, xmin: f64, ymin: f64, xmax: f64, ym
         Some(c) => c,
         None => return false,
     };
-    let (gxmin, gymin, gxmax, gymax) = match coords.len() {
-        2 => (coords[0], coords[1], coords[0], coords[1]),
-        4 => (coords[0], coords[1], coords[2], coords[3]),
-        _ => return false,
-    };
+    let gxmin = coords.get(0).copied().unwrap_or(f64::NAN);
+    let gymin = coords.get(1).copied().unwrap_or(f64::NAN);
+    let gxmax = coords.get(coords.len().saturating_sub(2)).copied().unwrap_or(gxmin);
+    let gymax = coords.get(coords.len().saturating_sub(1)).copied().unwrap_or(gymin);
     // AABB 相交：两个区间都重叠
     gxmin <= xmax && gxmax >= xmin && gymin <= ymax && gymax >= ymin
 }
@@ -367,8 +370,9 @@ fn wildcard_match_impl(s: &str, pattern: &str, depth: u32) -> bool {
     let mut ci = 0; // 字符维度索引（对应 s_bounds）
     let mut pi = 0; // pattern 字节索引
     while ci < s_bounds.len() && pi < p_bytes.len() {
-        let si = s_bounds[ci];
-        match p_bytes[pi] {
+        let si = s_bounds.get(ci).copied().unwrap_or(s.len());
+        let Some(cur) = p_bytes.get(pi).copied() else { break };
+        match cur {
             b'%' => {
                 pi += 1;
                 if pi == p_bytes.len() {
@@ -376,8 +380,13 @@ fn wildcard_match_impl(s: &str, pattern: &str, depth: u32) -> bool {
                 }
                 // % 匹配零到多个字符，按字符维度逐个尝试递归
                 while ci < s_bounds.len() {
-                    if wildcard_match_impl(&s[s_bounds[ci]..], &pattern[pi..], depth + 1) {
-                        return true;
+                    let ci_start = *s_bounds.get(ci).unwrap_or(&s.len());
+                    let (s_rest, p_rest) = (s.get(ci_start..), pattern.get(pi..));
+                    match (s_rest, p_rest) {
+                        (Some(sr), Some(pr)) if wildcard_match_impl(sr, pr, depth + 1) => {
+                            return true;
+                        }
+                        _ => {}
                     }
                     ci += 1;
                 }
@@ -389,7 +398,7 @@ fn wildcard_match_impl(s: &str, pattern: &str, depth: u32) -> bool {
                 pi += 1;
             }
             pc => {
-                if s_bytes[si] != pc {
+                if s_bytes.get(si).copied() != Some(pc) {
                     return false;
                 }
                 ci += 1;
@@ -397,7 +406,7 @@ fn wildcard_match_impl(s: &str, pattern: &str, depth: u32) -> bool {
             }
         }
     }
-    while pi < p_bytes.len() && p_bytes[pi] == b'%' {
+    while pi < p_bytes.len() && p_bytes.get(pi).copied() == Some(b'%') {
         pi += 1;
     }
     ci == s_bounds.len() && pi == p_bytes.len()

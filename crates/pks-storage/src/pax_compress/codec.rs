@@ -334,18 +334,26 @@ fn read_i64(data: &[u8], pos: &mut usize, ctx: &str) -> io::Result<i64> {
 }
 
 #[inline]
+fn read_u32(data: &[u8], pos: &mut usize, ctx: &str) -> io::Result<u32> {
+    let arr = read_fixed::<4>(data, pos, ctx)?;
+    Ok(u32::from_le_bytes(arr))
+}
+
+#[inline]
 fn read_f64(data: &[u8], pos: &mut usize, ctx: &str) -> io::Result<f64> {
     let arr = read_fixed::<8>(data, pos, ctx)?;
     Ok(f64::from_le_bytes(arr))
 }
 
-/// 读取 N 字节定长数据（泛型，零分配）
+/// 读取 N 字节定长数据（泛型，零分配）。
+/// get 越界返回 None（不 panic），与 try_into 合并后单表达式完成
+/// 边界检查 + 定长转换，全程无 panic 路径。
 #[inline]
 fn read_fixed<const N: usize>(data: &[u8], pos: &mut usize, ctx: &str) -> io::Result<[u8; N]> {
-    if *pos + N > data.len() {
-        return Err(eof_err(ctx));
-    }
-    let arr = data[*pos..*pos + N].try_into().unwrap();
+    let arr: [u8; N] = data
+        .get(*pos..*pos + N)
+        .and_then(|s| s.try_into().ok())
+        .ok_or_else(|| eof_err(ctx))?;
     *pos += N;
     Ok(arr)
 }
@@ -353,11 +361,7 @@ fn read_fixed<const N: usize>(data: &[u8], pos: &mut usize, ctx: &str) -> io::Re
 /// 读取变长字节序列：[u32 LE 长度][数据]
 #[inline]
 fn read_varchar_bytes(data: &[u8], pos: &mut usize, ctx: &str) -> io::Result<Vec<u8>> {
-    if *pos + 4 > data.len() {
-        return Err(eof_err(&format!("{} len", ctx)));
-    }
-    let len = u32::from_le_bytes(data[*pos..*pos + 4].try_into().unwrap()) as usize;
-    *pos += 4;
+    let len = read_u32(data, pos, &format!("{} len", ctx))? as usize;
     if *pos + len > data.len() {
         return Err(eof_err(&format!("{} data", ctx)));
     }

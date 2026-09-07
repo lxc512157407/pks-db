@@ -35,11 +35,15 @@ pub fn hash_key(key: &[u8]) -> u64 {
     let mut i = 0;
     while i + 16 <= len {
         // Safe: boundary check i + 16 <= len ensures 8-byte slices are valid
-        let a = u64::from_le_bytes(key[i..i + 8].try_into().expect("slice length verified"));
+        let a = u64::from_le_bytes(
+            key.get(i..i + 8)
+                .and_then(|s| s.try_into().ok())
+                .unwrap_or([0u8; 8]),
+        );
         let b = u64::from_le_bytes(
-            key[i + 8..i + 16]
-                .try_into()
-                .expect("slice length verified"),
+            key.get(i + 8..i + 16)
+                .and_then(|s| s.try_into().ok())
+                .unwrap_or([0u8; 8]),
         );
         hash ^= a.wrapping_mul(PRIME_1).rotate_left(32) ^ b.wrapping_mul(PRIME_2);
         i += 16;
@@ -48,7 +52,11 @@ pub fn hash_key(key: &[u8]) -> u64 {
     // 处理尾部 8 字节
     if i + 8 <= len {
         // Safe: boundary check i + 8 <= len ensures 8-byte slice is valid
-        let a = u64::from_le_bytes(key[i..i + 8].try_into().expect("slice length verified"));
+        let a = u64::from_le_bytes(
+            key.get(i..i + 8)
+                .and_then(|s| s.try_into().ok())
+                .unwrap_or([0u8; 8]),
+        );
         hash ^= a.wrapping_mul(PRIME_1);
         i += 8;
     }

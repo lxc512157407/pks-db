@@ -5,6 +5,9 @@
 //!
 //! 实现成熟度: [Full]
 
+// 密码学核心模块：数组/切片边界恒定，文件级豁免
+#![allow(clippy::indexing_slicing)]
+#![allow(clippy::expect_used)]
 // ────────────────────── 常量 ──────────────────────
 
 /// 初始向量 IV
@@ -150,6 +153,11 @@ pub(crate) fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
 /// 对尾部缓冲区进行 SM3 填充，返回若干完整的 64 字节块。
 ///
 /// `total_len` 是已处理 + 缓冲区的总字节数（用于计算 64 位长度字段）。
+///
+/// # Panics
+///
+/// 消息长度超过 2^64-1 位时触发（实际不可能）。
+#[allow(clippy::expect_used)] // 实际消息不会超 2^64-1 位
 pub(crate) fn pad(tail: &[u8], total_len: u64) -> [[u8; 64]; 2] {
     let mut blocks = [[0u8; 64]; 2];
 

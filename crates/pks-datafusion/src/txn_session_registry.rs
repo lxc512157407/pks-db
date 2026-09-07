@@ -60,6 +60,8 @@ impl Default for TxnSessionRegistry {
 /// PksDb 上只挂类型擦除槽（engine 不 import 本域类型，L4 ↛ L5）；本函数
 /// get_or_init 惰性构建具体 `TxnSessionRegistry` 填槽并 downcast 取回。
 /// 首次访问前（无事务开启）等价于空注册表，与旧版构建期即时创建行为一致。
+// 真不变量：槽内只可能被本函数初始化为 TxnSessionRegistry，downcast 恒成功
+#[allow(clippy::expect_used)]
 pub fn registry_for(db: &crate::engine::PksDb) -> &TxnSessionRegistry {
     let slot = db.sql_txn_registry_slot();
     slot.get_or_init(|| {

@@ -19,6 +19,8 @@
 //!
 //! 整条 `hash_to_scalar` 路径所有秘密依赖操作均常量时间。
 
+// 密码学核心模块：数组/切片边界恒定，文件级豁免
+#![allow(clippy::indexing_slicing)]
 use crate::crypto::Sm3Hash;
 use crate::crypto::big_int::{U256, U512};
 

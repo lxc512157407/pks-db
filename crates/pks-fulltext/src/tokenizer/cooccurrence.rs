@@ -35,21 +35,25 @@ impl CooccurrenceEngine {
             return;
         }
         for i in 0..chars.len() {
+            let Some(&cur) = chars.get(i) else {
+                break;
+            };
             if self.unigram_counts.len() >= self.max_entries
-                && !self.unigram_counts.contains_key(&chars[i])
+                && !self.unigram_counts.contains_key(&cur)
             {
                 self.evict_oldest_unigram();
             }
-            *self.unigram_counts.entry(chars[i]).or_insert(0) += 1;
-            if i + 1 < chars.len() {
+            *self.unigram_counts.entry(cur).or_insert(0) += 1;
+            if let Some(&next) = chars.get(i + 1) {
+                let key = (cur, next);
                 if self.bigram_counts.len() >= self.max_entries
-                    && !self.bigram_counts.contains_key(&(chars[i], chars[i + 1]))
+                    && !self.bigram_counts.contains_key(&key)
                 {
                     self.evict_oldest_bigram();
                 }
                 *self
                     .bigram_counts
-                    .entry((chars[i], chars[i + 1]))
+                    .entry(key)
                     .or_insert(0) += 1;
             }
         }

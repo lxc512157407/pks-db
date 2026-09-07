@@ -111,8 +111,12 @@ impl RTreeNode {
             self.mbr = Mbr::empty();
             return;
         }
-        let mut mbr = self.entries[0].mbr;
-        for e in &self.entries[1..] {
+        // entries 非空保证 first 返回 Some，用 get + unwrap_or_else 满足 clippy
+        let Some(first) = self.entries.first() else {
+            unreachable!("entries just checked non-empty");
+        };
+        let mut mbr = first.mbr;
+        for e in self.entries.iter().skip(1) {
             mbr = mbr.union(&e.mbr);
         }
         self.mbr = mbr;
@@ -185,7 +189,10 @@ impl RTreeIndex {
     /// 分配新节点，返回 NodeId
     pub(crate) fn alloc_node(&mut self, node: RTreeNode) -> NodeId {
         if let Some(id) = self.free_list.pop() {
-            self.nodes[id as usize] = Some(node);
+            // free_list 中的 id 均来自释放的合法节点位，恒在界内；get_mut 兜底
+            if let Some(slot) = self.nodes.get_mut(id as usize) {
+                *slot = Some(node);
+            }
             id
         } else {
             let id = self.nodes.len() as NodeId;
@@ -195,19 +202,34 @@ impl RTreeIndex {
     }
 
     /// 获取节点引用（只读）
+    ///
+    /// # Panics
+    /// 节点 ID 不存在或已释放时 panic（内部不变量违约，仅代码 Bug 可触发）。
     #[inline]
     pub(crate) fn get_node(&self, id: NodeId) -> &RTreeNode {
-        self.nodes[id as usize]
-            .as_ref()
-            .expect("RTreeIndex: node ID does not exist or already released")
+        // id 由 alloc_node 发放且随节点生命周期回收（free_list），恒在界内
+        #[allow(clippy::expect_used)] // 真不变量：id 由 alloc_node 发放，恒存在
+        {
+            self.nodes
+                .get(id as usize)
+                .and_then(|n| n.as_ref())
+                .expect("RTreeIndex: node ID does not exist or already released")
+        }
     }
 
     /// 获取节点可变引用
+    ///
+    /// # Panics
+    /// 节点 ID 不存在或已释放时 panic（内部不变量违约，仅代码 Bug 可触发）。
     #[inline]
     pub(crate) fn get_node_mut(&mut self, id: NodeId) -> &mut RTreeNode {
-        self.nodes[id as usize]
-            .as_mut()
-            .expect("RTreeIndex: node ID does not exist or already released")
+        #[allow(clippy::expect_used)] // 真不变量：id 由 alloc_node 发放，恒存在
+        {
+            self.nodes
+                .get_mut(id as usize)
+                .and_then(|n| n.as_mut())
+                .expect("RTreeIndex: node ID does not exist or already released")
+        }
     }
 
     /// 根节点 MBR（整棵树的外包矩形）

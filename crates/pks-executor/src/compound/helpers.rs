@@ -17,10 +17,11 @@ impl DsqpExecutor {
             for (key, val) in obj {
                 let field_name = if key.contains('.') {
                     let parts: Vec<&str> = key.splitn(2, '.').collect();
-                    if parts[0] == table {
-                        parts[1].to_string()
-                    } else {
-                        continue;
+                    // splitn(2, '.') 含 '.' 时必产生 2 段；get 防御性访问，不足 2 段时跳过该键
+                    match (parts.first(), parts.get(1)) {
+                        (Some(&p0), Some(p1)) if p0 == table => p1.to_string(),
+                        (Some(&p0), Some(_)) if p0 != table => continue,
+                        _ => continue,
                     }
                 } else {
                     key.clone()

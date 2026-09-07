@@ -323,7 +323,8 @@ impl ColumnarChunk {
                     .position(|n| n == fname)
                     .and_then(|i| row.values.get(i).cloned())
                     .unwrap_or(CompactValue::Null);
-                if let ChunkColumn::Compact(col) = &mut columns[ci] {
+                // columns 与 fields 等长（同源构建），get_mut 双保险消除 panic 家族索引
+                if let Some(ChunkColumn::Compact(col)) = columns.get_mut(ci) {
                     col.push(v);
                 }
             }

@@ -490,7 +490,9 @@ fn split_raw_rows_by_fmt(
                 .map(|i| super::pax_table_write::ColKind::from_field_type(&field_types[i]));
             match key_kind {
                 Some(kind) if kind != super::pax_table_write::ColKind::Str => {
-                    let key_field_idx = field_names.iter().position(|n| n == key).unwrap();
+                    let Some(key_field_idx) = field_names.iter().position(|n| n == key) else {
+                        return;
+                    };
                     let col_kinds =
                         super::PaxTable::compute_col_kinds(field_names.len(), &field_types);
                     (

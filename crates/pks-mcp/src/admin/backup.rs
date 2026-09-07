@@ -59,7 +59,9 @@ fn build_backup_persistence(
     use crate::storage::tiered_store::backends::ObjectStoreBlockPersistence;
 
     if target.is_empty() || target == "memory" {
-        return Ok(ObjectStoreBlockPersistence::in_memory("backup").into_arc());
+        return Ok(ObjectStoreBlockPersistence::in_memory("backup")
+            .map_err(|e| format!("in-memory backup backend: {e}"))?
+            .into_arc());
     }
 
     // 解析 URI
@@ -110,7 +112,9 @@ fn build_backup_persistence(
     }
 
     // 默认：内存
-    Ok(ObjectStoreBlockPersistence::in_memory("backup").into_arc())
+    Ok(ObjectStoreBlockPersistence::in_memory("backup")
+        .map_err(|e| format!("in-memory backup backend: {e}"))?
+        .into_arc())
 }
 
 /// 🟠-18.106: 对 S3 target URL 做凭证脱敏——在响应/日志中隐藏 query string 中的密钥

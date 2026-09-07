@@ -80,6 +80,7 @@ fn month_last_day(year: i32, month: u32) -> u32 {
 /// 算法：以 1600-01-01 为锚点（400 年周期 = 146097 天），
 /// 先算到 1600-01-01 的总天数，再减去锚定偏移（1600-01-01 到 1970-01-01 = 135140 天）。
 /// 支持范围：1600-01-01 ~ 9999-12-31（超出返回 0）。
+#[allow(clippy::indexing_slicing)] // month ∈ [1,12] → month-1 ∈ [0,11]，恒在 MONTH_DAYS[leap] 界内
 fn days_since_epoch(year: i32, month: u32, day: u32) -> i32 {
     if !(1600..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return 0;
@@ -121,6 +122,7 @@ fn target_days_to_ymd(days: i32) -> Result<(i32, u32, u32), String> {
     }
     let leap = is_leap_year(y) as usize;
     let mut month = 1;
+    #[allow(clippy::indexing_slicing)] // m ∈ [1,12] → m-1 ∈ [0,11]，m 可取 12（索引 12 = 年底累计），恒在界内
     for m in 1..=12 {
         let days_in_month = MONTH_DAYS[leap][m] - MONTH_DAYS[leap][m - 1];
         if remaining < days_in_month {

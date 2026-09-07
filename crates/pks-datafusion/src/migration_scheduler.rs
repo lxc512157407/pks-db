@@ -351,19 +351,19 @@ async fn notify_webhook(url: &str, payload: &serde_json::Value) -> PksResult<()>
 /// 支持 `*`、`N`、`*/N`、`N-M` 四种格式。
 pub fn cron_match(cron: &str, dt: &DateTime<Utc>) -> Result<bool, String> {
     let fields: Vec<&str> = cron.split_whitespace().collect();
-    if fields.len() != 5 {
+    let [minute_f, hour_f, day_f, month_f, weekday_f] = fields.as_slice() else {
         return Err(format!(
             "cron expression requires 5 fields, got {}: {cron}",
             fields.len()
         ));
-    }
+    };
 
-    let minute = match_field(fields[0], 0, 59)?;
-    let hour = match_field(fields[1], 0, 23)?;
-    let day = match_field(fields[2], 1, 31)?;
-    let month = match_field(fields[3], 1, 12)?;
+    let minute = match_field(minute_f, 0, 59)?;
+    let hour = match_field(hour_f, 0, 23)?;
+    let day = match_field(day_f, 1, 31)?;
+    let month = match_field(month_f, 1, 12)?;
     // 周几：0=周日,1=周一...6=周六（标准 cron）
-    let weekday = match_field(fields[4], 0, 6)?;
+    let weekday = match_field(weekday_f, 0, 6)?;
 
     Ok(minute.contains(&(dt.minute() as i32))
         && hour.contains(&(dt.hour() as i32))
@@ -388,12 +388,14 @@ fn match_field(field: &str, min: i32, max: i32) -> Result<Vec<i32>, String> {
         if parts.len() != 2 {
             return Err(format!("invalid range: {field}"));
         }
-        let start: i32 = parts[0]
-            .parse()
-            .map_err(|_| format!("invalid range start: {field}"))?;
-        let end: i32 = parts[1]
-            .parse()
-            .map_err(|_| format!("invalid range end: {field}"))?;
+        let start: i32 = parts
+            .first()
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| format!("invalid range start: {field}"))?;
+        let end: i32 = parts
+            .get(1)
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| format!("invalid range end: {field}"))?;
         return Ok((start..=end).collect());
     }
     // 任意值

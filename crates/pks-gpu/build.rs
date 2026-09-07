@@ -5,8 +5,16 @@
 
 use std::env;
 use std::path::PathBuf;
+use std::process;
 
 fn main() {
+    if let Err(e) = run() {
+        eprintln!("[build] GPU shader compilation failed: {e}");
+        process::exit(1);
+    }
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
     let shaders = [
         "distance_l2.comp",
         "distance_cosine.comp",
@@ -26,8 +34,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_GPU");
 
     if env::var("CARGO_FEATURE_GPU").is_ok() {
-        let manifest_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
-        let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+        let manifest_dir = env::var("CARGO_MANIFEST_DIR")?;
+        let out_dir = PathBuf::from(env::var("OUT_DIR")?);
         let shaders_dir = PathBuf::from(&manifest_dir).join("shaders");
 
         for shader_name in &shaders {
@@ -36,7 +44,7 @@ fn main() {
             let spv_path = out_dir.join(&spv_name);
 
             if glsl_path.exists() {
-                compile_glsl_to_spirv(&glsl_path, &spv_path);
+                compile_glsl_to_spirv(&glsl_path, &spv_path)?;
                 eprintln!(
                     "[build] GPU shader compiled: {} -> {}",
                     shader_name, spv_name
@@ -44,10 +52,15 @@ fn main() {
             }
         }
     }
+    Ok(())
 }
 
-fn compile_glsl_to_spirv(glsl_path: &std::path::Path, spv_path: &std::path::Path) {
-    let glsl_source = std::fs::read_to_string(glsl_path).expect("Failed to read GLSL shader");
+fn compile_glsl_to_spirv(
+    glsl_path: &std::path::Path,
+    spv_path: &std::path::Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let glsl_source = std::fs::read_to_string(glsl_path)
+        .map_err(|e| format!("failed to read GLSL shader {glsl_path:?}: {e}"))?;
 
     let mut parser = naga::front::glsl::Frontend::default();
     let module = parser
@@ -58,14 +71,14 @@ fn compile_glsl_to_spirv(glsl_path: &std::path::Path, spv_path: &std::path::Path
             },
             &glsl_source,
         )
-        .expect("Failed to parse GLSL shader");
+        .map_err(|errors| format!("failed to parse GLSL shader {glsl_path:?}: {errors:?}"))?;
 
     let info = naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::all(),
     )
     .validate(&module)
-    .expect("Failed to validate shader module");
+    .map_err(|e| format!("failed to validate shader module {glsl_path:?}: {e:?}"))?;
 
     let spv = naga::back::spv::write_vec(
         &module,
@@ -77,8 +90,10 @@ fn compile_glsl_to_spirv(glsl_path: &std::path::Path, spv_path: &std::path::Path
         },
         None,
     )
-    .expect("Failed to generate SPIR-V");
+    .map_err(|e| format!("failed to generate SPIR-V for {glsl_path:?}: {e:?}"))?;
 
     let spv_bytes: Vec<u8> = spv.iter().flat_map(|&w| w.to_le_bytes()).collect();
-    std::fs::write(spv_path, &spv_bytes).expect("Failed to write SPIR-V file");
+    std::fs::write(spv_path, &spv_bytes)
+        .map_err(|e| format!("failed to write SPIR-V file {spv_path:?}: {e}"))?;
+    Ok(())
 }

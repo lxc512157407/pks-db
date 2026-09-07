@@ -104,7 +104,10 @@ fn phase_evict_to_cold(
 
     // 策略：淘汰 block_idx=2（最旧、行数最少）
     let evict_idx = 2;
-    let (_, handle) = handles.iter().find(|(idx, _)| *idx == evict_idx).unwrap();
+    let Some((_, handle)) = handles.iter().find(|(idx, _)| *idx == evict_idx) else {
+        eprintln!("未找到待淘汰块 block_idx={evict_idx}");
+        std::process::exit(1);
+    };
 
     // 1. 从 cold 读取（模拟从 primary 读出）
     let block_opt = primary
@@ -144,7 +147,10 @@ fn phase_promote_from_cold(
 ) {
     section("阶段 3：热访问触发提升（Cold → Warm）");
 
-    let (block_idx, cold_handle) = &cold_handles[0];
+    let Some((block_idx, cold_handle)) = cold_handles.first() else {
+        eprintln!("cold_handles 为空，无可提升块");
+        std::process::exit(1);
+    };
 
     // 1. 尝试从 primary 读取（预期 miss）
     let miss = primary
@@ -196,7 +202,7 @@ fn phase_summary(
         println!(
             "         block_idx={} handle={}...",
             idx,
-            hex::encode(&handle[..8])
+            hex::encode(handle.get(..8).unwrap_or(handle))
         );
     }
     println!("      Cold (S3/OSS):      {} 块", cold_list.len());
@@ -204,7 +210,7 @@ fn phase_summary(
         println!(
             "         block_idx={} handle={}...",
             idx,
-            hex::encode(&handle[..8])
+            hex::encode(handle.get(..8).unwrap_or(handle))
         );
     }
 

@@ -2,6 +2,7 @@
 ///
 /// 包含零拷贝快速路径和回退路径的值读取逻辑
 use super::super::format;
+use super::error::EngineError;
 use super::{EngineResult, PksEngine};
 use crate::secure_record::provider_utils::clear_encrypted_tag;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -108,7 +109,15 @@ impl PksEngine {
         let value_len_buf = self
             .regions
             .read_at(payload_offset + value_len_offset as u64, 4)?;
-        let value_len = u32::from_le_bytes(value_len_buf.as_slice().try_into().expect("read_at(4) 返回 4 字节")) as usize;
+        let value_len = u32::from_le_bytes(
+            value_len_buf
+                .as_slice()
+                .try_into()
+                .map_err(|_| EngineError::Corrupted {
+                    offset: payload_offset + value_len_offset as u64,
+                    reason: "read_at(4) short read".into(),
+                })?,
+        ) as usize;
         if value_len == 0 {
             return Ok(Some(Vec::new()));
         }
@@ -138,12 +147,26 @@ impl PksEngine {
             let value_len_buf = self
                 .regions
                 .read_at(payload_offset + value_len_offset as u64, 4)?;
-            let value_len =
-                u32::from_le_bytes(value_len_buf.as_slice().try_into().expect("read_at(4) 返回 4 字节")) as usize;
+            let value_len = u32::from_le_bytes(
+                value_len_buf
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| EngineError::Corrupted {
+                        offset: payload_offset + value_len_offset as u64,
+                        reason: "read_at(4) short read".into(),
+                    })?,
+            ) as usize;
             payload_offset + value_len_offset as u64 + 4 + value_len as u64
         };
         let buf = self.regions.read_at(expires_at_offset, 8)?;
-        Ok(u64::from_le_bytes(buf.as_slice().try_into().expect("read_at(8) 返回 8 字节")))
+        Ok(u64::from_le_bytes(
+            buf.as_slice()
+                .try_into()
+                .map_err(|_| EngineError::Corrupted {
+                    offset: expires_at_offset,
+                    reason: "read_at(8) short read".into(),
+                })?,
+        ))
     }
 
     /// 🟡-18.43: 校验记录是否未过期。

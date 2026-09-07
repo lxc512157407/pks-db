@@ -93,17 +93,28 @@ impl U512 {
             )));
         }
         let mut padded = [0u8; 64];
-        padded[64 - bytes.len()..].copy_from_slice(bytes);
+        // bytes.len() ≤ 64 已校验，右对齐拷贝恒在界内
+        if let Some(dst) = padded.get_mut(64 - bytes.len()..) {
+            dst.copy_from_slice(bytes);
+        }
+        // 定长 64 字节数组的 8 字节对齐切片恒存在；ok_or_else 传播解析错误
+        let word = |range: std::ops::Range<usize>| -> PksResult<u64> {
+            padded
+                .get(range)
+                .and_then(|s| s.try_into().ok())
+                .map(u64::from_be_bytes)
+                .ok_or_else(|| PksError::ValidationError("U512: 定长切片构造失败".into()))
+        };
         Ok(Self {
             words: [
-                u64::from_be_bytes(padded[56..64].try_into().expect("padded 定长 8 字节切片")),
-                u64::from_be_bytes(padded[48..56].try_into().expect("padded 定长 8 字节切片")),
-                u64::from_be_bytes(padded[40..48].try_into().expect("padded 定长 8 字节切片")),
-                u64::from_be_bytes(padded[32..40].try_into().expect("padded 定长 8 字节切片")),
-                u64::from_be_bytes(padded[24..32].try_into().expect("padded 定长 8 字节切片")),
-                u64::from_be_bytes(padded[16..24].try_into().expect("padded 定长 8 字节切片")),
-                u64::from_be_bytes(padded[8..16].try_into().expect("padded 定长 8 字节切片")),
-                u64::from_be_bytes(padded[0..8].try_into().expect("padded 定长 8 字节切片")),
+                word(56..64)?,
+                word(48..56)?,
+                word(40..48)?,
+                word(32..40)?,
+                word(24..32)?,
+                word(16..24)?,
+                word(8..16)?,
+                word(0..8)?,
             ],
         })
     }
@@ -112,8 +123,11 @@ impl U512 {
     pub fn to_bytes_be(&self) -> [u8; 64] {
         let mut out = [0u8; 64];
         for i in 0..8 {
-            let be = self.words[7 - i].to_be_bytes();
-            out[i * 8..(i + 1) * 8].copy_from_slice(&be);
+            // 7-i 与 i*8 恒在界内（i ≤ 7）；get 兜底 0 消除裸索引
+            let be = self.words.get(7 - i).copied().unwrap_or(0).to_be_bytes();
+            if let Some(dst) = out.get_mut(i * 8..(i + 1) * 8) {
+                dst.copy_from_slice(&be);
+            }
         }
         out
     }
@@ -125,14 +139,16 @@ impl U512 {
         }
         let word_idx = (i / 64) as usize;
         let bit_idx = i % 64;
-        (self.words[word_idx] >> bit_idx) & 1 == 1
+        // i < 512 已拦截，word_idx ≤ 7 恒在界内
+        (self.words.get(word_idx).copied().unwrap_or(0) >> bit_idx) & 1 == 1
     }
 
     /// 有效位数（最高 1-bit 的位置 + 1）
     pub fn bit_len(&self) -> u32 {
         for i in (0..8).rev() {
-            if self.words[i] != 0 {
-                return (i as u32) * 64 + (64 - self.words[i].leading_zeros());
+            let w = self.words.get(i).copied().unwrap_or(0);
+            if w != 0 {
+                return (i as u32) * 64 + (64 - w.leading_zeros());
             }
         }
         0
@@ -141,27 +157,46 @@ impl U512 {
     /// 512x512 → 1024-bit 乘法，返回 (高位 U512, 低位 U512)
     pub fn mul_wide(&self, other: &Self) -> (U512, U512) {
         let mut result = [0u64; 16];
+        // i/j ∈ 0..8 且 result 长 16，i+j ≤ 14、i+8 ≤ 15 恒在界内；
+        // 用 get/get_mut 显式消除裸索引
         for i in 0..8 {
             let mut carry: u128 = 0;
+            let a = self.words.get(i).copied().unwrap_or(0);
             for j in 0..8 {
-                let prod = (self.words[i] as u128) * (other.words[j] as u128)
-                    + (result[i + j] as u128)
-                    + carry;
-                result[i + j] = prod as u64;
+                let b = other.words.get(j).copied().unwrap_or(0);
+                let acc = result.get(i + j).copied().unwrap_or(0);
+                let prod = (a as u128) * (b as u128) + (acc as u128) + carry;
+                if let Some(slot) = result.get_mut(i + j) {
+                    *slot = prod as u64;
+                }
                 carry = prod >> 64;
             }
-            result[i + 8] = carry as u64;
+            if let Some(slot) = result.get_mut(i + 8) {
+                *slot = carry as u64;
+            }
         }
         let lo = U512 {
             words: [
-                result[0], result[1], result[2], result[3], result[4], result[5], result[6],
-                result[7],
+                result.get(0).copied().unwrap_or(0),
+                result.get(1).copied().unwrap_or(0),
+                result.get(2).copied().unwrap_or(0),
+                result.get(3).copied().unwrap_or(0),
+                result.get(4).copied().unwrap_or(0),
+                result.get(5).copied().unwrap_or(0),
+                result.get(6).copied().unwrap_or(0),
+                result.get(7).copied().unwrap_or(0),
             ],
         };
         let hi = U512 {
             words: [
-                result[8], result[9], result[10], result[11], result[12], result[13], result[14],
-                result[15],
+                result.get(8).copied().unwrap_or(0),
+                result.get(9).copied().unwrap_or(0),
+                result.get(10).copied().unwrap_or(0),
+                result.get(11).copied().unwrap_or(0),
+                result.get(12).copied().unwrap_or(0),
+                result.get(13).copied().unwrap_or(0),
+                result.get(14).copied().unwrap_or(0),
+                result.get(15).copied().unwrap_or(0),
             ],
         };
         (hi, lo)
@@ -170,10 +205,12 @@ impl U512 {
     /// 比较 self 和 other：返回 Ordering
     pub fn compare(&self, other: &Self) -> std::cmp::Ordering {
         for i in (0..8).rev() {
-            if self.words[i] > other.words[i] {
+            let a = self.words.get(i).copied().unwrap_or(0);
+            let b = other.words.get(i).copied().unwrap_or(0);
+            if a > b {
                 return std::cmp::Ordering::Greater;
             }
-            if self.words[i] < other.words[i] {
+            if a < b {
                 return std::cmp::Ordering::Less;
             }
         }

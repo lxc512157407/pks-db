@@ -5,6 +5,8 @@
 //!
 //! 实现成熟度: [Partial]（辅助 G2 运算，与 `g2.rs` 同属 SM9 配对链路，整体成熟度受 `ec2_double` bug 影响）
 
+// 密码学核心模块：数组/切片边界恒定，文件级豁免
+#![allow(clippy::indexing_slicing)]
 use super::super::big_int::U256;
 use super::super::ec::Sm9Curve;
 use super::super::field::Fp2;

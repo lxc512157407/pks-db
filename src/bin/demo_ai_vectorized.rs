@@ -104,7 +104,9 @@ fn phase_columnar_vectorized() {
     row5.insert("quantity".into(), ColumnValue::I64(25));
     row5.insert("price".into(), ColumnValue::F64(399.0));
 
-    let all_rows = vec![rows.into_iter().next().unwrap(), row2, row3, row4, row5];
+    // rows 由上方单行 vec 构造，next() 必有值；防御性 first() 兜底
+    let first_row = rows.into_iter().next().unwrap_or_default();
+    let all_rows = vec![first_row, row2, row3, row4, row5];
     table.insert_batch(all_rows);
     println!("   ✅ 批量插入 5 行数据");
 

@@ -273,10 +273,15 @@ impl MappingEngine {
         // 为每个目标字段查找最佳匹配
         for target_field in &target_entity.fields {
             let best = self.find_best_match(target_field, &source_fields);
-            match best {
-                Some((src_idx, _score)) => {
-                    source_matched[src_idx] = true;
-                    let src = &source_fields[src_idx];
+            match best.and_then(|(src_idx, score)| {
+                source_fields
+                    .get(src_idx)
+                    .map(|src| (src_idx, src, score))
+            }) {
+                Some((src_idx, src, _score)) => {
+                    if let Some(flag) = source_matched.get_mut(src_idx) {
+                        *flag = true;
+                    }
                     let (transform, risk) = self.determine_transform_and_risk(src, target_field);
                     // 风险同时记录到字段映射和结果风险列表
                     if let Some(r) = &risk {
@@ -583,14 +588,24 @@ fn edit_distance(a: &str, b: &str) -> usize {
     let mut curr: Vec<usize> = vec![0; b_len + 1];
 
     for (i, ca) in a.chars().enumerate() {
-        curr[0] = i + 1;
+        if let Some(c0) = curr.get_mut(0) {
+            *c0 = i + 1;
+        }
         for (j, cb) in b.chars().enumerate() {
             let cost = if ca == cb { 0 } else { 1 };
-            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+            // j+1 与 prev/curr 的 j+1 槽位由 b_len+1 长度保证存在
+            let curr_j = curr.get(j).copied().unwrap_or(usize::MAX);
+            let prev_j1 = prev.get(j + 1).copied().unwrap_or(usize::MAX);
+            let prev_j = prev.get(j).copied().unwrap_or(usize::MAX);
+            if let Some(dst) = curr.get_mut(j + 1) {
+                *dst = (prev_j1.saturating_add(1))
+                    .min(curr_j.saturating_add(1))
+                    .min(prev_j.saturating_add(cost));
+            }
         }
         std::mem::swap(&mut prev, &mut curr);
     }
-    prev[b_len]
+    prev.get(b_len).copied().unwrap_or(b_len)
 }
 
 // ===== 数据转换：把源 RecordBatch 按映射规则转为目标 RecordBatch =====
@@ -691,7 +706,7 @@ fn truncate_utf8(
         truncated.push(v.map(|s| {
             let chars: Vec<char> = s.chars().collect();
             if chars.len() > max_len {
-                chars[..max_len].iter().collect()
+                chars.get(..max_len).map(|c| c.iter().collect()).unwrap_or_default()
             } else {
                 s.to_string()
             }
@@ -703,6 +718,8 @@ fn truncate_utf8(
 /// 将 array 中所有 null 替换为 `default_val`（与源列同类型）。
 ///
 /// 用于 `TransformRule::Default` 在数组级别生效。
+/// 内部 downcast 由 data_type() 分派保证成功（真不变量）。
+#[allow(clippy::unwrap_used)]
 fn fill_default(array: &StdArc<dyn Array>, default_val: &serde_json::Value) -> StdArc<dyn Array> {
     use datafusion::arrow::array::*;
     use datafusion::arrow::datatypes::DataType;

@@ -8,6 +8,8 @@
 //! 修复历史：GM/T 0044.5-2016 标准参数对齐后，G2 on-curve 验证通过，
 //! 配对双线性验证通过（sm9_pairing_correctness_tests 8/8），KAT 通过（sm9_kat_tests 8/8）。
 
+// 密码学核心模块：数组/切片边界恒定，文件级豁免
+#![allow(clippy::indexing_slicing)]
 use super::super::big_int::U256;
 use super::super::constant_time::{constant_time_eq, crypto_retry_backoff};
 use super::super::ec::{EcPoint, Sm9Curve};

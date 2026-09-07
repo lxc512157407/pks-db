@@ -37,8 +37,10 @@ unsafe fn distance_l2_avx2(a: &[f32], b: &[f32]) -> f32 {
         // 尾部标量处理：n 不一定是 8 的倍数，剩余 0~7 个元素无法填满一个寄存器，
         // 若强行用 SIMD 加载会越界读相邻内存；必须逐元素补算，保证结果完整。
         while i < n {
-            let diff = a[i] - b[i];
-            final_sum += diff * diff;
+            if let (Some(&ai), Some(&bi)) = (a.get(i), b.get(i)) {
+                let diff = ai - bi;
+                final_sum += diff * diff;
+            }
             i += 1;
         }
         final_sum.sqrt()
@@ -68,8 +70,10 @@ unsafe fn distance_l2_neon(a: &[f32], b: &[f32]) -> f32 {
     // 尾部标量处理：同 AVX2 版，n 不一定是 4 的倍数，剩余元素逐个补算，
     // 避免越界读或丢数据。
     while i < n {
-        let diff = a[i] - b[i];
-        final_sum += diff * diff;
+        if let (Some(&ai), Some(&bi)) = (a.get(i), b.get(i)) {
+            let diff = ai - bi;
+            final_sum += diff * diff;
+        }
         i += 1;
     }
     final_sum.sqrt()
@@ -140,9 +144,11 @@ unsafe fn distance_cosine_avx2(a: &[f32], b: &[f32]) -> f32 {
         // 尾部标量处理：余弦距离的尾部必须同时补三个量，否则点积与范数口径不一致，
         // 导致最终 cos 值系统性偏移。H41 修复正是此处曾遗漏平方和累加所致。
         while i < n {
-            final_dot += a[i] * b[i];
-            sum_sq_a += a[i] * a[i];
-            sum_sq_b += b[i] * b[i];
+            if let (Some(&ai), Some(&bi)) = (a.get(i), b.get(i)) {
+                final_dot += ai * bi;
+                sum_sq_a += ai * ai;
+                sum_sq_b += bi * bi;
+            }
             i += 1;
         }
         // 范数统一在尾部累加完成后才开根号：先累加再 sqrt 比每步 sqrt 更精确，
@@ -186,9 +192,11 @@ unsafe fn distance_cosine_neon(a: &[f32], b: &[f32]) -> f32 {
     // 尾部标量处理：必须同步补三个累加器，与 AVX2 版保持口径一致，
     // 否则点积和范数来自不同元素集合，cos 值会偏移。
     while i < n {
-        final_dot += a[i] * b[i];
-        final_norm_a += a[i] * a[i];
-        final_norm_b += b[i] * b[i];
+        if let (Some(&ai), Some(&bi)) = (a.get(i), b.get(i)) {
+            final_dot += ai * bi;
+            final_norm_a += ai * ai;
+            final_norm_b += bi * bi;
+        }
         i += 1;
     }
     final_norm_a = final_norm_a.sqrt();
@@ -254,7 +262,9 @@ unsafe fn distance_ip_avx2(a: &[f32], b: &[f32]) -> f32 {
         let mut final_dot = dot_result.iter().sum::<f32>();
         // 尾部标量处理：剩余不足 8 个的元素逐个补算点积，避免越界或丢数据。
         while i < n {
-            final_dot += a[i] * b[i];
+            if let (Some(&ai), Some(&bi)) = (a.get(i), b.get(i)) {
+                final_dot += ai * bi;
+            }
             i += 1;
         }
         // 返回 -dot：把"内积越大越相似"翻转为"距离越小越相似"，
@@ -282,7 +292,9 @@ unsafe fn distance_ip_neon(a: &[f32], b: &[f32]) -> f32 {
     let mut final_dot = vaddvq_f32(dot);
     // 尾部标量处理：剩余元素逐个补算，与 AVX2 版语义一致。
     while i < n {
-        final_dot += a[i] * b[i];
+        if let (Some(&ai), Some(&bi)) = (a.get(i), b.get(i)) {
+            final_dot += ai * bi;
+        }
         i += 1;
     }
     // 返回 -dot：同 AVX2 版，翻转度量方向以兼容"最小距离"索引。

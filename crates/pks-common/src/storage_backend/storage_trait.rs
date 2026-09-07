@@ -120,7 +120,11 @@ pub trait StorageBackend: Send + Sync {
         }
         // P4.R1：trait 默认实现无实例级 entity_graph，直接以首行 keys 为字段序。
         // 具体后端会覆盖此方法并使用自身 entity_graph 保证字段顺序一致性。
-        let field_names: Vec<String> = rows[0].1.keys().cloned().collect();
+        // （is_empty 已提前返回，first 恒命中；get 双保险消除 panic 家族索引）
+        let field_names: Vec<String> = rows
+            .first()
+            .map(|(_, values)| values.keys().cloned().collect())
+            .unwrap_or_default();
 
         let binary_rows: Vec<(i64, Vec<CompactValue>)> = rows
             .iter()
@@ -147,7 +151,11 @@ pub trait StorageBackend: Send + Sync {
         if rows.is_empty() {
             return Ok(());
         }
-        let field_names: Vec<String> = rows[0].1.keys().cloned().collect();
+        // （is_empty 已提前返回，first 恒命中；get 双保险消除 panic 家族索引）
+        let field_names: Vec<String> = rows
+            .first()
+            .map(|(_, values)| values.keys().cloned().collect())
+            .unwrap_or_default();
         let binary_rows: Vec<(i64, Vec<CompactValue>)> = rows
             .iter()
             .map(|(key, values)| {

@@ -31,11 +31,7 @@ fn section(title: &str) {
 fn print_entry(idx: usize, entry: &WalEntry) {
     let data_hex = hex::encode(&entry.data);
     let data_str = String::from_utf8_lossy(&entry.data);
-    let preview = if data_str.len() < 40 {
-        data_str.as_ref()
-    } else {
-        &data_str[..40]
-    };
+    let preview = data_str.get(..40).unwrap_or(data_str.as_ref());
     println!(
         "   [{:02}] LSN={:<4} op={:<8} table={:<10} key={:<6} data={}",
         idx,
@@ -49,7 +45,7 @@ fn print_entry(idx: usize, entry: &WalEntry) {
         println!(
             "         ... ({} bytes total, hex={}...)",
             entry.data.len(),
-            &data_hex[..16]
+            data_hex.get(..16).unwrap_or(data_hex.as_str())
         );
     }
 }
@@ -272,8 +268,8 @@ fn main() {
     println!(
         "\n   ✅ 共写入 {} 个条目，LSN 范围: {} ~ {}",
         lsns.len(),
-        lsns[0],
-        lsns[lsns.len() - 1]
+        lsns.first().copied().unwrap_or(0),
+        lsns.last().copied().unwrap_or(0)
     );
 
     // 3. 完整回放
@@ -285,7 +281,14 @@ fn main() {
     }
 
     // 4. Point-in-Time 回放 — 模拟 "AS OF LSN 4"（事务已提交，但 orders/101 尚未写入）
-    let target_lsn = lsns[4]; // Commit 的 LSN
+    // write_test_wal 固定写 5 条（Begin/Insert/Update/Delete/Commit），index 4 = Commit
+    let target_lsn = match lsns.get(4) {
+        Some(&lsn) => lsn,
+        None => {
+            eprintln!("WAL 条目数不足（期望 5 条 Commit 序列，实际 {} 条）", lsns.len());
+            std::process::exit(1);
+        }
+    };
     section(&format!(
         "阶段 3：Point-in-Time 回放（AS OF LSN {}）",
         target_lsn

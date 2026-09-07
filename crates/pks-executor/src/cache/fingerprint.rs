@@ -11,8 +11,13 @@ pub fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut s = String::with_capacity(bytes.len() * 2);
     for &b in bytes {
-        s.push(HEX[(b >> 4) as usize] as char);
-        s.push(HEX[(b & 0x0f) as usize] as char);
+        // b >> 4 与 b & 0x0f 恒 < 16 = HEX.len()，get 防御性访问，失败跳过该半字节
+        if let Some(&hi) = HEX.get((b >> 4) as usize) {
+            s.push(hi as char);
+        }
+        if let Some(&lo) = HEX.get((b & 0x0f) as usize) {
+            s.push(lo as char);
+        }
     }
     s
 }

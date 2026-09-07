@@ -155,7 +155,10 @@ impl DsqpExecutor {
     }
 
     /// SM3 数据完整性哈希
+    ///（req/guard 仅 crypto-gm 分支使用；crypto-gm 关闭时为 no-op）
+    #[cfg_attr(not(feature = "crypto-gm"), allow(unused_variables))]
     fn sm3_integrity_hash(&self, req: &DsqpRequest) {
+        #[cfg_attr(not(feature = "crypto-gm"), allow(unused_variables))]
         let guard = match self.crypto_guard.lock() {
             Ok(guard) => guard,
             Err(poisoned) => {

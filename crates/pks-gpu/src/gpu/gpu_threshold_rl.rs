@@ -111,11 +111,11 @@ impl CryptoThresholdAgent {
     /// 将奖励归一化到 [0, 1]（除以一个经验上限）
     pub fn reward(&mut self, throughput_ops_per_sec: f64) {
         let idx = self.current_arm;
-        if idx < self.arms.len() {
+        if let Some(arm) = self.arms.get_mut(idx) {
             // 归一化：假设 100000 ops/sec 为理论上限
             let normalized = (throughput_ops_per_sec / 100_000.0).clamp(0.0, 1.0);
-            self.arms[idx].total_reward += normalized;
-            self.arms[idx].pulls += 1;
+            arm.total_reward += normalized;
+            arm.pulls += 1;
         }
     }
 
@@ -155,9 +155,11 @@ impl GpuThresholdRLManager {
         let sm3_idx = self.sm3_agent.select();
         let sm9_idx = self.sm9_agent.select();
 
-        let sm2_t = self.sm2_agent.arms[sm2_idx].threshold;
-        let sm3_t = self.sm3_agent.arms[sm3_idx].threshold;
-        let sm9_t = self.sm9_agent.arms[sm9_idx].threshold;
+        // select() 返回的 idx 必然来自 arms 的 enumerate（空时返回 0，
+        // 但 arms 为空时 0 也会越界，故用 get 兜底默认阈值 64，不 panic）
+        let sm2_t = self.sm2_agent.arms.get(sm2_idx).map_or(64, |a| a.threshold);
+        let sm3_t = self.sm3_agent.arms.get(sm3_idx).map_or(64, |a| a.threshold);
+        let sm9_t = self.sm9_agent.arms.get(sm9_idx).map_or(64, |a| a.threshold);
 
         // 应用到全局原子阈值（密码学 API 会立即读取到新值）
         super::GPU_SM2_VERIFY_THRESHOLD.store(sm2_t, Ordering::Relaxed);

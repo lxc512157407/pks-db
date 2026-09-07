@@ -192,6 +192,13 @@ path = "fuzz_targets/pax_opseq_fuzz.rs"
 test = false
 doc = false
 
+# plan41 谱系 #4 多表并发形态：3 表交错操作 × 键域重叠 × schema 差异（M1 表隔离守恒律）
+[[bin]]
+name = "pax_multitable_opseq_fuzz"
+path = "fuzz_targets/pax_multitable_opseq_fuzz.rs"
+test = false
+doc = false
+
 # 2026-09-05 注册失联收口：journal_replay/rbac_authz 源文件早已落地但 [[bin]] 未注册
 # （全仓零记录，target 无法构建——与 bitcask_opseq 同款失联模式，见 plan41 §9.8）。
 [[bin]]
@@ -203,6 +210,14 @@ doc = false
 [[bin]]
 name = "rbac_authz_fuzz"
 path = "fuzz_targets/rbac_authz_fuzz.rs"
+test = false
+doc = false
+
+# plan41 谱系 #4 深水区（2026-09-07）：BitcaskBackend 表级 opseq——
+# 多表并发形态 + record_cache/deleted_keys 淘汰交互（T1-T6 守恒律）。
+[[bin]]
+name = "bitcask_table_opseq_fuzz"
+path = "fuzz_targets/bitcask_table_opseq_fuzz.rs"
 test = false
 doc = false
 

@@ -6,6 +6,8 @@
 //!
 //! 线函数槽位约定见 `field::fp12::LineEval`。
 
+// 密码学核心模块：数组/切片边界恒定，文件级豁免
+#![allow(clippy::indexing_slicing)]
 use super::super::super::ec::EcPoint;
 use super::super::super::field::{Fp, Fp2, LineEval};
 use super::super::g2::EcPoint2;

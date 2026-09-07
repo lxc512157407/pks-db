@@ -16,6 +16,8 @@
 // - `prediction_accuracy()` 暴露 predictor 的准确率统计（L149-151）
 // ========================================================================
 
+#![allow(clippy::indexing_slicing)]
+
 use serde::{Deserialize, Serialize};
 use std::sync::RwLock;
 
@@ -97,6 +99,11 @@ impl PiecewiseLinearIndex {
     }
 
     /// 用 (key, position) 对训练分段线性模型
+    ///
+    /// # Panics
+    ///
+    /// - 若 `keys.len() != positions.len()`（长度不相等）
+    /// - 若 `keys` 包含 NaN 或 Inf（非有限值）
     ///
     /// BATCH15-🔴-1.1: 审计报告指出 `train()` 缺少输入验证。
     /// 经源码核验：原实现直接接受 keys/positions，存在两个风险：

@@ -37,8 +37,8 @@ fn main() {
         let elapsed = start.elapsed();
         println!(
             "sm2_fast_reduce hi={:x?} lo={:x?}: {} iterations in {:.2}ms ({:.2} ns/iter)",
-            &input.words[4..8],
-            &input.words[0..4],
+            input.words.get(4..8).unwrap_or(&input.words),
+            input.words.get(0..4).unwrap_or(&input.words),
             iterations,
             elapsed.as_secs_f64() * 1000.0,
             elapsed.as_nanos() as f64 / iterations as f64

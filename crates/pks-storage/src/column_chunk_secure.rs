@@ -120,7 +120,16 @@ fn read_payload_len(data: &[u8]) -> io::Result<usize> {
             "ColumnChunkSecureRecord header truncated",
         ));
     }
-    Ok(u32::from_le_bytes(data[4..8].try_into().unwrap()) as usize)
+    Ok(u32::from_le_bytes(
+        data.get(4..8)
+            .and_then(|s| s.try_into().ok())
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "ColumnChunkSecureRecord: 截断的 payload_len",
+                )
+            })?,
+    ) as usize)
 }
 
 fn to_io_error(err: PksError) -> io::Error {

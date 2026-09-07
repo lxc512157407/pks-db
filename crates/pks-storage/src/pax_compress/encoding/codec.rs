@@ -1,6 +1,50 @@
 use super::{ColumnEncoding, MAX_COLUMN_VALUES, choose_encoding};
 use crate::columnar_store::ColumnValue;
 use std::io;
+
+/// 从字节切片安全取 4 字节并转 u32（边界检查 + 类型转换合一）
+fn get_u32(data: &[u8], pos: usize) -> io::Result<u32> {
+    let slice = data.get(pos..pos + 4).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::UnexpectedEof, "truncated u32")
+    })?;
+    let arr: [u8; 4] = slice.try_into().map_err(|_| {
+        io::Error::new(io::ErrorKind::UnexpectedEof, "truncated u32")
+    })?;
+    Ok(u32::from_le_bytes(arr))
+}
+
+/// 从字节切片安全取 8 字节并转 i64
+fn get_i64(data: &[u8], pos: usize) -> io::Result<i64> {
+    let slice = data.get(pos..pos + 8).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::UnexpectedEof, "truncated i64")
+    })?;
+    let arr: [u8; 8] = slice.try_into().map_err(|_| {
+        io::Error::new(io::ErrorKind::UnexpectedEof, "truncated i64")
+    })?;
+    Ok(i64::from_le_bytes(arr))
+}
+
+/// 从字节切片安全取 4 字节并转 u16
+fn get_u16(data: &[u8], pos: usize) -> io::Result<u16> {
+    let slice = data.get(pos..pos + 2).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::UnexpectedEof, "truncated u16")
+    })?;
+    let arr: [u8; 2] = slice.try_into().map_err(|_| {
+        io::Error::new(io::ErrorKind::UnexpectedEof, "truncated u16")
+    })?;
+    Ok(u16::from_le_bytes(arr))
+}
+
+/// 从字节切片安全取 8 字节并转 u64
+fn get_u64(data: &[u8], pos: usize) -> io::Result<u64> {
+    let slice = data.get(pos..pos + 8).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::UnexpectedEof, "truncated u64")
+    })?;
+    let arr: [u8; 8] = slice.try_into().map_err(|_| {
+        io::Error::new(io::ErrorKind::UnexpectedEof, "truncated u64")
+    })?;
+    Ok(u64::from_le_bytes(arr))
+}
 pub fn encode_column(values: &[ColumnValue]) -> Vec<u8> {
     let encoding = choose_encoding(values);
     let mut buf = Vec::with_capacity(values.len() * 8);
@@ -22,7 +66,9 @@ pub fn encode_column(values: &[ColumnValue]) -> Vec<u8> {
             let raw = crate::pax_compress::serialize_column_values(values);
             let payload = encode_fsst_payload(values);
             if payload.len() >= raw.len() {
-                buf[0] = ColumnEncoding::Raw as u8;
+                if let Some(first) = buf.first_mut() {
+                    *first = ColumnEncoding::Raw as u8;
+                }
                 buf.extend_from_slice(&raw);
             } else {
                 buf.extend_from_slice(&payload);
@@ -35,16 +81,16 @@ pub fn encode_column(values: &[ColumnValue]) -> Vec<u8> {
 
 /// 解码一列
 pub fn decode_column(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
-    if data.is_empty() {
+    let Some(&tag) = data.first() else {
         return Ok(Vec::new());
-    }
-    let encoding = ColumnEncoding::from_u8(data[0]).ok_or_else(|| {
+    };
+    let encoding = ColumnEncoding::from_u8(tag).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("Unknown column encoding: 0x{:02X}", data[0]),
+            format!("Unknown column encoding: 0x{tag:02X}"),
         )
     })?;
-    let payload = &data[1..];
+    let payload = data.get(1..).unwrap_or_default();
 
     match encoding {
         ColumnEncoding::Raw => crate::pax_compress::deserialize_column(payload),
@@ -63,10 +109,9 @@ pub fn decode_column(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
 
 pub(super) fn encode_rle(values: &[ColumnValue], buf: &mut Vec<u8>) {
     let mut i = 0;
-    while i < values.len() {
-        let current = &values[i];
+    while let Some(current) = values.get(i) {
         let mut count = 1u32;
-        while (i + count as usize) < values.len() && values[i + count as usize] == *current {
+        while values.get(i + count as usize).is_some_and(|v| v == current) {
             count += 1;
         }
         buf.extend_from_slice(&count.to_le_bytes());
@@ -80,10 +125,7 @@ pub(super) fn decode_rle(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
     let mut values = Vec::new();
     let mut pos = 0;
     while pos < data.len() {
-        if pos + 4 > data.len() {
-            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "RLE count"));
-        }
-        let count = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
+        let count = get_u32(data, pos)? as usize;
         if count > MAX_COLUMN_VALUES {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -140,16 +182,14 @@ pub(super) fn decode_delta(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
     if data.len() < 12 {
         return Ok(Vec::new());
     }
-    let first = i64::from_le_bytes(data[0..8].try_into().unwrap());
-    let delta_count = u32::from_le_bytes(data[8..12].try_into().unwrap()) as usize;
+    let first = get_i64(data, 0)?;
+    let delta_count = get_u32(data, 8)? as usize;
     let mut values = vec![ColumnValue::I64(first)];
     let mut current = first;
     for i in 0..delta_count {
         let offset = 12 + i;
-        if offset >= data.len() {
-            break;
-        }
-        let delta = data[offset] as i8 as i64;
+        let Some(&delta_byte) = data.get(offset) else { break };
+        let delta = delta_byte as i8 as i64;
         current += delta;
         values.push(ColumnValue::I64(current));
     }
@@ -176,8 +216,9 @@ pub(super) fn encode_bitpack(values: &[ColumnValue], buf: &mut Vec<u8>) {
         return;
     }
 
-    let min_val = *i64s.iter().min().unwrap();
-    let max_val = *i64s.iter().max().unwrap();
+    // 空 slice 已在上方提前 return；min/max 必为 Some，防御分支直接返回
+    let Some(&min_val) = i64s.iter().min() else { return };
+    let Some(&max_val) = i64s.iter().max() else { return };
     let range = max_val - min_val;
 
     buf.extend_from_slice(&min_val.to_le_bytes());
@@ -202,8 +243,8 @@ pub(super) fn decode_bitpack(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
     if data.len() < 12 {
         return Ok(Vec::new());
     }
-    let count = u32::from_le_bytes(data[0..4].try_into().unwrap()) as usize;
-    let min_val = i64::from_le_bytes(data[4..12].try_into().unwrap());
+    let count = get_u32(data, 0)? as usize;
+    let min_val = get_i64(data, 4)?;
     if count > MAX_COLUMN_VALUES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -223,25 +264,21 @@ pub(super) fn decode_bitpack(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
     match bytes_per_value {
         1 => {
             for i in 0..count {
-                if i < payload.len() {
-                    values.push(ColumnValue::I64(payload[i] as i64 + min_val));
+                if let Some(&v) = payload.get(i) {
+                    values.push(ColumnValue::I64(v as i64 + min_val));
                 }
             }
         }
         2 => {
             for i in 0..count {
-                let offset = i * 2;
-                if offset + 2 <= payload.len() {
-                    let v = u16::from_le_bytes(payload[offset..offset + 2].try_into().unwrap());
+                if let Ok(v) = get_u16(payload, i * 2) {
                     values.push(ColumnValue::I64(v as i64 + min_val));
                 }
             }
         }
         _ => {
             for i in 0..count {
-                let offset = i * 8;
-                if offset + 8 <= payload.len() {
-                    let v = i64::from_le_bytes(payload[offset..offset + 8].try_into().unwrap());
+                if let Ok(v) = get_i64(payload, i * 8) {
                     values.push(ColumnValue::I64(v));
                 }
             }
@@ -312,7 +349,7 @@ pub(super) fn decode_dictionary(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
         return Ok(Vec::new());
     }
     let mut pos = 0;
-    let dict_size = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
+    let dict_size = get_u32(data, pos)? as usize;
     pos += 4;
     if dict_size > MAX_COLUMN_VALUES {
         return Err(io::Error::new(
@@ -325,23 +362,24 @@ pub(super) fn decode_dictionary(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
 
     let mut dict: Vec<String> = Vec::with_capacity(dict_size.min(1024));
     for _ in 0..dict_size {
-        if pos + 4 > data.len() {
-            break;
-        }
-        let len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
+        let len = match get_u32(data, pos) {
+            Ok(l) => l as usize,
+            Err(_) => break, // 提前终止，解码容错
+        };
         pos += 4;
-        if pos + len > data.len() {
-            break;
-        }
-        dict.push(String::from_utf8_lossy(&data[pos..pos + len]).into_owned());
+        let slice = match data.get(pos..pos + len) {
+            Some(s) => s,
+            None => break, // 提前终止
+        };
+        dict.push(String::from_utf8_lossy(slice).into_owned());
         pos += len;
     }
 
     // null bitmask 长度 + 数据
-    if pos + 4 > data.len() {
-        return Ok(Vec::new());
-    }
-    let mask_len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
+    let mask_len = match get_u32(data, pos) {
+        Ok(l) => l as usize,
+        Err(_) => return Ok(Vec::new()),
+    };
     pos += 4;
     if mask_len > MAX_COLUMN_VALUES {
         return Err(io::Error::new(
@@ -353,17 +391,18 @@ pub(super) fn decode_dictionary(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
     }
     let mut null_words: Vec<u64> = Vec::with_capacity(mask_len.min(1024));
     for _ in 0..mask_len {
-        if pos + 8 > data.len() {
-            break;
+        if let Ok(w) = get_u64(data, pos) {
+            null_words.push(w);
+            pos += 8;
+        } else {
+            break; // 提前终止
         }
-        null_words.push(u64::from_le_bytes(data[pos..pos + 8].try_into().unwrap()));
-        pos += 8;
     }
 
-    if pos + 4 > data.len() {
-        return Ok(Vec::new());
-    }
-    let index_count = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
+    let index_count = match get_u32(data, pos) {
+        Ok(l) => l as usize,
+        Err(_) => return Ok(Vec::new()),
+    };
     pos += 4;
     if index_count > MAX_COLUMN_VALUES {
         return Err(io::Error::new(
@@ -376,10 +415,10 @@ pub(super) fn decode_dictionary(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
 
     let mut values = Vec::with_capacity(index_count.min(1024));
     for i in 0..index_count {
-        if pos + 4 > data.len() {
-            break;
-        }
-        let idx = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
+        let idx = match get_u32(data, pos) {
+            Ok(l) => l as usize,
+            Err(_) => break,
+        };
         pos += 4;
         let word = i / 64;
         let bit = i % 64;
@@ -441,7 +480,10 @@ pub(super) fn decode_fsst(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
         return Ok(Vec::new());
     }
     let mut pos = 0;
-    let mask_len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
+    let mask_len = match get_u32(data, pos) {
+        Ok(l) => l as usize,
+        Err(_) => return Ok(Vec::new()),
+    };
     pos += 4;
     if mask_len > MAX_COLUMN_VALUES {
         return Err(io::Error::new(
@@ -453,24 +495,28 @@ pub(super) fn decode_fsst(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
     }
     let mut null_words: Vec<u64> = Vec::with_capacity(mask_len.min(1024));
     for _ in 0..mask_len {
-        if pos + 8 > data.len() {
+        if let Ok(w) = get_u64(data, pos) {
+            null_words.push(w);
+            pos += 8;
+        } else {
             return Ok(Vec::new());
         }
-        null_words.push(u64::from_le_bytes(data[pos..pos + 8].try_into().unwrap()));
-        pos += 8;
     }
-    if pos + 4 > data.len() {
-        return Ok(Vec::new());
-    }
-    let blob_len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
+    let blob_len = match get_u32(data, pos) {
+        Ok(l) => l as usize,
+        Err(_) => return Ok(Vec::new()),
+    };
     pos += 4;
-    if pos + blob_len > data.len() {
-        return Err(io::Error::new(
-            io::ErrorKind::UnexpectedEof,
-            "FSST blob 长度越界",
-        ));
-    }
-    let concat = omnizip_fsst::decompress(&data[pos..pos + blob_len]).map_err(|e| {
+    let blob = match data.get(pos..pos + blob_len) {
+        Some(b) => b,
+        None => {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "FSST blob 长度越界",
+            ))
+        }
+    };
+    let concat = omnizip_fsst::decompress(blob).map_err(|e| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             format!("FSST decode failed: {e}"),
@@ -481,15 +527,21 @@ pub(super) fn decode_fsst(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
     let mut strings: Vec<String> = Vec::new();
     let mut p = 0;
     while p + 4 <= concat.len() {
-        let len = u32::from_le_bytes(concat[p..p + 4].try_into().unwrap()) as usize;
+        let len = match get_u32(&concat, p) {
+            Ok(l) => l as usize,
+            Err(_) => break,
+        };
         p += 4;
-        if p + len > concat.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "FSST 字符串序列截断",
-            ));
-        }
-        strings.push(String::from_utf8_lossy(&concat[p..p + len]).into_owned());
+        let slice = match concat.get(p..p + len) {
+            Some(s) => s,
+            None => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "FSST 字符串序列截断",
+                ))
+            }
+        };
+        strings.push(String::from_utf8_lossy(slice).into_owned());
         p += len;
     }
     let null_total: usize = null_words.iter().map(|w| w.count_ones() as usize).sum();
@@ -546,49 +598,46 @@ pub(super) fn encode_single_value(v: &ColumnValue, buf: &mut Vec<u8>) {
 }
 
 pub(super) fn decode_single_value(data: &[u8], pos: usize) -> io::Result<(ColumnValue, usize)> {
-    if pos >= data.len() {
+    let Some(&tag) = data.get(pos) else {
         return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "value tag"));
-    }
-    let tag = data[pos];
+    };
     let mut consumed = 1;
     let value = match tag {
         0x00 => ColumnValue::Null,
         0x01 => {
-            if pos + 9 > data.len() {
-                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "I64"));
-            }
+            let v = get_i64(data, pos + 1).map_err(|_| {
+                io::Error::new(io::ErrorKind::UnexpectedEof, "I64")
+            })?;
             consumed += 8;
-            ColumnValue::I64(i64::from_le_bytes(
-                data[pos + 1..pos + 9].try_into().unwrap(),
-            ))
+            ColumnValue::I64(v)
         }
         0x02 => {
-            if pos + 9 > data.len() {
-                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "F64"));
-            }
+            let slice = data.get(pos + 1..pos + 9).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::UnexpectedEof, "F64")
+            })?;
+            let arr: [u8; 8] = slice.try_into().map_err(|_| {
+                io::Error::new(io::ErrorKind::UnexpectedEof, "F64")
+            })?;
             consumed += 8;
-            ColumnValue::F64(f64::from_le_bytes(
-                data[pos + 1..pos + 9].try_into().unwrap(),
-            ))
+            ColumnValue::F64(f64::from_le_bytes(arr))
         }
         0x03 => {
-            if pos + 5 > data.len() {
-                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "Str len"));
-            }
-            let len = u32::from_le_bytes(data[pos + 1..pos + 5].try_into().unwrap()) as usize;
+            let len = get_u32(data, pos + 1).map_err(|_| {
+                io::Error::new(io::ErrorKind::UnexpectedEof, "Str len")
+            })? as usize;
             consumed += 4 + len;
-            if pos + 5 + len > data.len() {
-                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "Str data"));
-            }
-            let s = String::from_utf8_lossy(&data[pos + 5..pos + 5 + len]).into_owned();
+            let slice = data.get(pos + 5..pos + 5 + len).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::UnexpectedEof, "Str data")
+            })?;
+            let s = String::from_utf8_lossy(slice).into_owned();
             ColumnValue::Str(s)
         }
         0x04 => {
-            if pos + 2 > data.len() {
+            let Some(&b) = data.get(pos + 1) else {
                 return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "Bool"));
-            }
+            };
             consumed += 1;
-            ColumnValue::Bool(data[pos + 1] != 0)
+            ColumnValue::Bool(b != 0)
         }
         _ => ColumnValue::Null,
     };

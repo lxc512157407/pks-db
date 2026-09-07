@@ -159,7 +159,8 @@ impl Fp2Mont {
         for i in 0..256 {
             let word_idx = i / 64;
             let bit_idx = i % 64;
-            if (exp.words[word_idx] >> bit_idx) & 1 == 1 {
+            // i < 256 → word_idx ≤ 3 恒在界内；get 兜底 0 消除裸索引
+            if ((exp.words.get(word_idx).copied().unwrap_or(0)) >> bit_idx) & 1 == 1 {
                 result = result.mul(&base);
             }
             base = base.sqr();

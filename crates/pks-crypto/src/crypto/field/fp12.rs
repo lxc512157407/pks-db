@@ -218,7 +218,8 @@ impl Fp12 {
         for i in 0..256 {
             let word_idx = i / 64;
             let bit_idx = i % 64;
-            let bit = (exp.words[word_idx] >> bit_idx) & 1;
+            // i < 256 → word_idx ≤ 3 恒在 words[4] 界内；get 兜底 0 消除裸索引
+            let bit = ((exp.words.get(word_idx).copied().unwrap_or(0)) >> bit_idx) & 1;
             // 无条件计算乘积，再按 bit 做 ct-select（不再用 if 分支）
             let product = result.mul(&base);
             let mask = 0u64.wrapping_sub(bit); // bit=1 → 全 1，bit=0 → 全 0

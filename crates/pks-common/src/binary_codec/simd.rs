@@ -40,8 +40,8 @@ pub(crate) unsafe fn decode_batch_i64_simd(bytes: &[u8], results: &mut Vec<i64>)
         // 处理剩余不足 4 个的元素
         while i < n {
             let start = i * 8;
-            let end = start + 8;
-            let chunk = &bytes[start..end];
+            // chunks_exact 校验后恒有足够字节，安全切片
+            let chunk = bytes.get(start..start + 8).unwrap_or(&[0u8; 8]);
             let mut buf = [0u8; 8];
             buf.copy_from_slice(chunk);
             let encoded = u64::from_le_bytes(buf);
@@ -102,8 +102,8 @@ pub(crate) unsafe fn decode_batch_f64_simd(bytes: &[u8], results: &mut Vec<f64>)
         // 处理剩余不足 4 个的元素
         while i < n {
             let start = i * 8;
-            let end = start + 8;
-            let chunk = &bytes[start..end];
+            // chunks_exact 校验后恒有足够字节，安全切片
+            let chunk = bytes.get(start..start + 8).unwrap_or(&[0u8; 8]);
             let mut buf = [0u8; 8];
             buf.copy_from_slice(chunk);
             let signed_bits = u64::from_le_bytes(buf);

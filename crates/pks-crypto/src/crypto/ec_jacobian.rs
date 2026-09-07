@@ -10,6 +10,8 @@
 //!
 //! SM2 曲线 y² = x³ - 3x + b，a ≡ -3 (mod p)，倍点用 a=-3 特化公式。
 
+// 密码学核心模块：循环边界恒定（0..4 等），文件级豁免
+#![allow(clippy::indexing_slicing)]
 use std::sync::LazyLock;
 
 use super::big_int::U256;

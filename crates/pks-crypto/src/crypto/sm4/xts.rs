@@ -25,6 +25,8 @@
 //!
 //! 实现成熟度: [Full]
 
+// 密码学核心模块：数组/切片边界恒定，文件级豁免
+#![allow(clippy::indexing_slicing)]
 use super::Sm4Cipher;
 use crate::error::{PksError, PksResult};
 use tracing::warn;

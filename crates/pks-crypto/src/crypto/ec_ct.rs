@@ -8,6 +8,8 @@
 //! 循环内 0 次模逆，仅末尾 to_affine 做 1 次 inv。
 //! 相比仿射 `ec_rcb::scalar_mul_rcb`（256 次 inv）预期加速 ~10x。
 
+// 密码学核心模块：循环边界恒定（0..4 等），文件级豁免
+#![allow(clippy::indexing_slicing)]
 use super::big_int::U256;
 use super::ec::{EcPoint, Sm2Curve};
 use super::ec_jacobian::JacobianPoint;

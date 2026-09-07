@@ -129,6 +129,11 @@ impl Fp {
     /// S14.6：使用 safegcd（Bernstein-Yang 2019，常量时间）替代 Fermat 小定理。
     /// safegcd 比 Fermat 快约 4×，且天然常量时间（divstep 数量固定，不依赖输入值）。
     /// 若 safegcd 返回 None（a 为零或与 p 不互素），fallback 到 Fermat。
+    ///
+    /// # Panics
+    ///
+    /// 零元素不可逆：调用方必须保证输入非零（🟡-18.68 修复，立即暴露而非
+    /// 传播"零逆元"错误结果到 Fp6/Fp12）。
     pub fn inv(&self) -> Self {
         // 🟡-18.68 修复：零元素的逆元不存在——原实现 fallback 到 Fermat
         // 小定理 0^(p-2) = 0 产生"零逆元"无错误，传播到 Fp6/Fp12::inv
@@ -160,7 +165,11 @@ impl Fp {
         let neg_v = self.p.sub_mod256(&self.v);
         // is_zero 时 mask=0xFFFF...F（选 self.v=0），否则 mask=0（选 neg_v）
         let mask = 0u64.wrapping_sub(self.is_zero() as u64);
-        let words = std::array::from_fn(|i| (self.v.words[i] & mask) | (neg_v.words[i] & !mask));
+        // from_fn 闭包参数 i ∈ 0..4 与 words 长度恒等；get 兜底 0 消除裸索引
+        let words = std::array::from_fn(|i| {
+            (self.v.words.get(i).copied().unwrap_or(0) & mask)
+                | (neg_v.words.get(i).copied().unwrap_or(0) & !mask)
+        });
         Self {
             v: U256 { words },
             p: self.p,

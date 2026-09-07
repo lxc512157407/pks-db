@@ -5,6 +5,7 @@ use super::persist::scan_registry_data;
 use super::{CredentialEntry, RegistryData, UserEntry, UserRegistry};
 use crate::principal::{Principal, PrincipalKind};
 use pks_common::error::{PksError, PksResult};
+use pks_common::lock_util::{read_or_recover, write_or_recover};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
@@ -29,13 +30,11 @@ pub fn global() -> &'static UserRegistry {
 impl UserRegistry {
     /// builder 启动挂 storage（后续写原语与懒重载都经它）。
     pub fn attach_storage(&self, storage: Arc<dyn pks_common::storage_backend::StorageBackend>) {
-        *self.storage.write().unwrap() = Some(storage);
+        *write_or_recover(&self.storage) = Some(storage);
     }
 
     fn storage(&self) -> PksResult<Arc<dyn pks_common::storage_backend::StorageBackend>> {
-        self.storage
-            .read()
-            .unwrap()
+        read_or_recover(&self.storage)
             .clone()
             .ok_or_else(|| PksError::ConfigError("user registry storage not attached".into()))
     }
@@ -47,7 +46,7 @@ impl UserRegistry {
         let storage = self.storage()?;
         let data = scan_registry_data(storage.as_ref())?;
         let n = data.users.len();
-        *self.data.write().unwrap() = Arc::new(data);
+        *write_or_recover(&self.data) = Arc::new(data);
         self.loaded_epoch
             .store(GLOBAL_EPOCH.load(Ordering::Acquire), Ordering::Release);
         Ok(n)
@@ -58,7 +57,11 @@ impl UserRegistry {
         if self.loaded_epoch.load(Ordering::Acquire) == GLOBAL_EPOCH.load(Ordering::Acquire) {
             return;
         }
-        let _guard = self.reload_lock.lock().unwrap();
+        // 锁中毒 = 前持锁线程 panic；降级恢复继续重载（注册表数据可全量重建，无毒可言）
+        let _guard = self
+            .reload_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if self.loaded_epoch.load(Ordering::Acquire) == GLOBAL_EPOCH.load(Ordering::Acquire) {
             return;
         }
@@ -72,7 +75,7 @@ impl UserRegistry {
 
     fn snapshot(&self) -> Arc<RegistryData> {
         self.maybe_reload();
-        self.data.read().unwrap().clone()
+        read_or_recover(&self.data).clone()
     }
 
     // ── 读路径（认证消费）────────────────────────────────────────────
@@ -163,7 +166,7 @@ impl UserRegistry {
     /// 测试钩子：直接注入快照（不碰 storage——纯逻辑单测用）。
     /// （Plan34 S4-1：去 cfg(test) 门——回根集成测试经根包也需构造独立实例）
     pub fn set_data_for_test(&self, data: RegistryData) {
-        *self.data.write().unwrap() = Arc::new(data);
+        *write_or_recover(&self.data) = Arc::new(data);
         self.loaded_epoch
             .store(GLOBAL_EPOCH.load(Ordering::Acquire), Ordering::Release);
     }

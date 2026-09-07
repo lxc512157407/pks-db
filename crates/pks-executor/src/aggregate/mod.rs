@@ -34,7 +34,10 @@ impl DsqpExecutor {
             && agg_spec.having.is_empty()
             && agg_spec.aggregates.len() == 1
         {
-            let agg = &agg_spec.aggregates[0];
+            // len()==1 已在上面校验，first() 理论上恒返回 Some；但防御性用 get(0) 兜底
+            let agg = agg_spec.aggregates.first().ok_or_else(|| {
+                PksError::Internal("aggregates should not be empty".into())
+            })?;
             let is_count_star = agg.function == AggregateFunction::Count
                 && matches!(agg.field.as_deref(), None | Some("*"));
             if is_count_star {

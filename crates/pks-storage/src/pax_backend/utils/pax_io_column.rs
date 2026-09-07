@@ -32,14 +32,16 @@ fn with_zstd_decompressor<T>(
     }
     DECOMP.with(|cell| {
         let mut g = cell.borrow_mut();
-        if g.is_none() {
-            *g = Some(
-                zstd::bulk::Decompressor::new()
-                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
-            );
-        }
-        // get_or_insert 后必为 Some；unwrap 不会 panic（刚保证）
-        f(g.as_mut().expect("decompressor just ensured"))
+        // 用 insert 替代 expect：若为 None 则插入新建的 decompressor，返回 &mut 引用
+        let decomp = match g.as_mut() {
+            Some(d) => d,
+            None => {
+                let new_decomp = zstd::bulk::Decompressor::new()
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                g.insert(new_decomp)
+            }
+        };
+        f(decomp)
     })
 }
 
@@ -51,27 +53,41 @@ fn require_len(data: &[u8], pos: usize, len: usize, msg: &str) -> io::Result<()>
     }
 }
 
-fn read_u32_from(data: &[u8], pos: &mut usize, msg: &str) -> io::Result<u32> {
-    require_len(data, *pos, 4, msg)?;
-    let value = u32::from_le_bytes([data[*pos], data[*pos + 1], data[*pos + 2], data[*pos + 3]]);
-    *pos += 4;
-    Ok(value)
+/// 取 pos..pos+len 子切片并推进游标（require_len + 裸切片合一，消除检查与使用分离）
+fn take_slice<'a>(data: &'a [u8], pos: &mut usize, len: usize, msg: &str) -> io::Result<&'a [u8]> {
+    let end = pos.checked_add(len).ok_or_else(|| eof(msg))?;
+    let s = data.get(*pos..end).ok_or_else(|| eof(msg))?;
+    *pos = end;
+    Ok(s)
 }
 
+/// 取 pos 处单字节并推进游标
+fn take_byte(data: &[u8], pos: &mut usize, msg: &str) -> io::Result<u8> {
+    let b = *data.get(*pos).ok_or_else(|| eof(msg))?;
+    *pos += 1;
+    Ok(b)
+}
+
+/// 从 pos 读取 4 字节，边界安全（get 替代裸索引；checked_add 防范围回绕）
+fn read_u32_from(data: &[u8], pos: &mut usize, msg: &str) -> io::Result<u32> {
+    let end = pos.checked_add(4).ok_or_else(|| eof(msg))?;
+    let slice: [u8; 4] = data
+        .get(*pos..end)
+        .and_then(|s| s.try_into().ok())
+        .ok_or_else(|| eof(msg))?;
+    *pos = end;
+    Ok(u32::from_le_bytes(slice))
+}
+
+/// 从 pos 读取 8 字节，边界安全
 fn read_u64_from(data: &[u8], pos: &mut usize, msg: &str) -> io::Result<u64> {
-    require_len(data, *pos, 8, msg)?;
-    let value = u64::from_le_bytes([
-        data[*pos],
-        data[*pos + 1],
-        data[*pos + 2],
-        data[*pos + 3],
-        data[*pos + 4],
-        data[*pos + 5],
-        data[*pos + 6],
-        data[*pos + 7],
-    ]);
-    *pos += 8;
-    Ok(value)
+    let end = pos.checked_add(8).ok_or_else(|| eof(msg))?;
+    let slice: [u8; 8] = data
+        .get(*pos..end)
+        .and_then(|s| s.try_into().ok())
+        .ok_or_else(|| eof(msg))?;
+    *pos = end;
+    Ok(u64::from_le_bytes(slice))
 }
 
 // ========================================================================
@@ -96,10 +112,15 @@ enum ColumnParseTask {
 fn execute_column_task(data: &[u8], task: ColumnParseTask) -> io::Result<ColumnBlock> {
     match task {
         ColumnParseTask::Uncompressed { start, len, data_count } => {
-            parse_uncompressed_column_from_pos(&data[start..start + len], data_count, &mut 0)
+            let region = data
+                .get(start..start.checked_add(len).ok_or_else(|| eof("column region overflow"))?)
+                .ok_or_else(|| eof("column region truncated"))?;
+            parse_uncompressed_column_from_pos(region, data_count, &mut 0)
         }
         ColumnParseTask::Zstd { start, len, data_count, raw_size } => {
-            let compressed = &data[start..start + len];
+            let compressed = data
+                .get(start..start.checked_add(len).ok_or_else(|| eof("column region overflow"))?)
+                .ok_or_else(|| eof("column region truncated"))?;
             let raw = zstd::stream::decode_all(compressed)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
             if raw.len() != raw_size {
@@ -112,7 +133,9 @@ fn execute_column_task(data: &[u8], task: ColumnParseTask) -> io::Result<ColumnB
             Ok(col)
         }
         ColumnParseTask::Lz4 { start, len, data_count, raw_size } => {
-            let compressed = &data[start..start + len];
+            let compressed = data
+                .get(start..start.checked_add(len).ok_or_else(|| eof("column region overflow"))?)
+                .ok_or_else(|| eof("column region truncated"))?;
             let raw = lz4_flex::decompress(compressed, raw_size)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
             let (col, _) = parse_uncompressed_column(&raw, data_count)?;
@@ -130,11 +153,8 @@ pub fn read_pax_block_parallel(
     num_columns: usize,
     projected: Option<&[usize]>,
 ) -> io::Result<(PaxBlock, usize)> {
-    if data.len() < 4 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "block too small"));
-    }
     let mut pos = 0;
-    let row_count = u32::from_le_bytes([data[0], data[1], data[2], data[3]]) as usize;
+    let row_count = read_u32_from(data, &mut pos, "block too small")? as usize;
     const MAX_ROWS: usize = 1 << 20;
     if row_count > MAX_ROWS {
         return Err(io::Error::new(
@@ -145,7 +165,6 @@ pub fn read_pax_block_parallel(
     if row_count == 0 {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "row_count 0 is not a valid block"));
     }
-    pos += 4;
 
     let keys = read_keys_from_slice(data, &mut pos, row_count)?;
     let deleted = read_deleted_from_slice(data, &mut pos, row_count)?;
@@ -156,12 +175,13 @@ pub fn read_pax_block_parallel(
     for col_idx in 0..num_columns {
         if projected.is_some_and(|p| !p.contains(&col_idx)) {
             // 非投影列：跳帧不解压（列序用空占位保持，投影消费方按索引取列）
-            let skipped = skip_column_block_from_slice(&data[pos..])?;
+            let remaining = data.get(pos..).ok_or_else(|| eof("PAX column truncated"))?;
+            let skipped = skip_column_block_from_slice(remaining)?;
             pos += skipped;
             columns.push(Some(ColumnBlock::empty()));
             continue;
         }
-        if let Some((opened, consumed)) = open_column_chunk_if_secure(&data[pos..])? {
+        if let Some((opened, consumed)) = open_column_chunk_if_secure(data.get(pos..).ok_or_else(|| eof("PAX column truncated"))?)? {
             let (col, _) = read_column_block_from_slice(&opened)?;
             pos += consumed;
             columns.push(Some(col));
@@ -182,7 +202,8 @@ pub fn read_pax_block_parallel(
             || enc_tag == ENC_TAG_V4_DICT
             || enc_tag == ENC_TAG_V5_FORBP
         {
-            let (col, consumed) = read_column_block_from_slice(&data[col_start..])?;
+            let remaining = data.get(col_start..).ok_or_else(|| eof("PAX column truncated"))?;
+            let (col, consumed) = read_column_block_from_slice(remaining)?;
             pos = col_start + consumed;
             columns.push(Some(col));
             continue;
@@ -243,11 +264,19 @@ pub fn read_pax_block_parallel(
             .collect();
 
         for (col_idx, col) in results? {
-            columns[col_idx] = Some(col);
+            if let Some(slot) = columns.get_mut(col_idx) {
+                *slot = Some(col);
+            }
         }
     }
 
-    let columns: Vec<ColumnBlock> = columns.into_iter().map(|opt| opt.unwrap()).collect();
+    // 所有 None 槽只可能来自上方 tasks 延迟回填，此处必已回填；保持 unwrap
+    // 显式断言——flatten 会静默丢列，产出的畸形块（列数 < num_columns）
+    // 会把解码 bug 掩盖成下游按列索引取列的数据错误
+    let columns: Vec<ColumnBlock> = columns
+        .into_iter()
+        .map(|opt| opt.expect("column slot must be filled after task join"))
+        .collect();
 
     Ok((
         PaxBlock {
@@ -374,18 +403,20 @@ pub fn skip_column_block_from_slice(data: &[u8]) -> io::Result<usize> {
         _ => {
             // 非压缩列：逐值跳过值流 + null bitmap + zone map
             for _ in 0..data_count {
-                let (_, consumed) = read_cv_from_slice(&data[pos..])?;
+                let remaining = data.get(pos..).ok_or_else(|| eof("PAX value stream truncated"))?;
+                let (_, consumed) = read_cv_from_slice(remaining)?;
                 pos += consumed;
             }
             require_len(data, pos, data_count, "PAX null bitmap truncated")?;
             pos += data_count;
             require_len(data, pos, 1, "PAX zone map flag truncated")?;
-            let has_zm = data[pos] != 0;
-            pos += 1;
+            let has_zm = take_byte(data, &mut pos, "PAX zone map flag truncated")? != 0;
             if has_zm {
-                let (_, c1) = read_cv_from_slice(&data[pos..])?;
+                let remaining = data.get(pos..).ok_or_else(|| eof("PAX zone map truncated"))?;
+                let (_, c1) = read_cv_from_slice(remaining)?;
                 pos += c1;
-                let (_, c2) = read_cv_from_slice(&data[pos..])?;
+                let remaining = data.get(pos..).ok_or_else(|| eof("PAX zone map truncated"))?;
+                let (_, c2) = read_cv_from_slice(remaining)?;
                 pos += c2;
                 require_len(data, pos, 16, "PAX zone map stats truncated")?;
                 pos += 16;
@@ -412,9 +443,7 @@ fn read_lz4_column(
         ));
     }
     let compressed_size = read_u32_from(data, pos, "PAX LZ4 size truncated")? as usize;
-    require_len(data, *pos, compressed_size, "PAX LZ4 payload truncated")?;
-    let compressed = &data[*pos..*pos + compressed_size];
-    *pos += compressed_size;
+    let compressed = take_slice(data, pos, compressed_size, "PAX LZ4 payload truncated")?;
 
     let raw = lz4_flex::decompress(compressed, raw_size)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
@@ -437,9 +466,7 @@ fn read_zstd_column(
         ));
     }
     let compressed_size = read_u32_from(data, pos, "PAX ZSTD size truncated")? as usize;
-    require_len(data, *pos, compressed_size, "PAX ZSTD payload truncated")?;
-    let compressed = &data[*pos..*pos + compressed_size];
-    *pos += compressed_size;
+    let compressed = take_slice(data, pos, compressed_size, "PAX ZSTD payload truncated")?;
 
     let raw = zstd::stream::decode_all(compressed)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
@@ -470,26 +497,25 @@ fn read_zstd_column(
 /// 解压工作（zstd 官方文档明确要求复用 context）。
 fn read_region(data: &[u8], pos: &mut usize, what: &str) -> io::Result<Vec<u8>> {
     const MAX_REGION: usize = 1 << 28; // 256MB，与老路径解压界同款
-    require_len(data, *pos, 9, what)?;
-    let is_comp = data[*pos];
-    let raw_len =
-        u32::from_le_bytes(data[*pos + 1..*pos + 5].try_into().unwrap()) as usize;
-    let comp_len =
-        u32::from_le_bytes(data[*pos + 5..*pos + 9].try_into().unwrap()) as usize;
+    // 头 9 字节先切出再从子切片读：take_* 会推进 pos，若边推进边读头字段
+    // 会错位到 payload 区（2026-09-07 清扫重构回归，TPC-H 全查询 lazy 读失败）
+    let header = take_slice(data, pos, 9, what)?; // is_comp + raw_len + comp_len
+    let mut hpos = 0;
+    let is_comp = take_byte(header, &mut hpos, what)?;
+    let raw_len = read_u32_from(header, &mut hpos, what)? as usize;
+    let comp_len = read_u32_from(header, &mut hpos, what)? as usize;
     if raw_len > MAX_REGION || comp_len > MAX_REGION {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("{what} region size too large: raw {raw_len} comp {comp_len}"),
         ));
     }
-    *pos += 9;
     if is_comp == 1 {
-        require_len(data, *pos, comp_len, what)?;
+        let compressed = take_slice(data, pos, comp_len, what)?;
         let raw = with_zstd_decompressor(|dec| {
-            dec.decompress(&data[*pos..*pos + comp_len], raw_len)
+            dec.decompress(compressed, raw_len)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
         })?;
-        *pos += comp_len;
         if raw.len() != raw_len {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -501,9 +527,7 @@ fn read_region(data: &[u8], pos: &mut usize, what: &str) -> io::Result<Vec<u8>> 
         }
         Ok(raw)
     } else {
-        require_len(data, *pos, raw_len, what)?;
-        let raw = data[*pos..*pos + raw_len].to_vec();
-        *pos += raw_len;
+        let raw = take_slice(data, pos, raw_len, what)?.to_vec();
         Ok(raw)
     }
 }
@@ -620,9 +644,8 @@ fn read_v4_fixed_column(
         ));
     }
     require_len(data, *pos, frame_len, "PAX v4 frame truncated")?;
-    let phys = data[*pos];
-    let width = data[*pos + 1];
-    *pos += 2;
+    let phys = take_byte(data, pos, "PAX v4 phys truncated")?;
+    let width = take_byte(data, pos, "PAX v4 width truncated")?;
     let validity = read_region(data, pos, "PAX v4 validity")?;
     let raw_data = read_region(data, pos, "PAX v4 data")?;
     let zone_map = parse_zone_map_from_slice(data, pos)?;
@@ -654,8 +677,8 @@ fn read_v4_var_column(
         ));
     }
     require_len(data, *pos, frame_len, "PAX v4 frame truncated")?;
-    let phys = data[*pos];
-    *pos += 2; // phys + width 占位（变长 width 恒 0，与写侧 body 布局对齐）
+    let phys = take_byte(data, pos, "PAX v4 phys truncated")?;
+    *pos += 1; // width 占位（变长 width 恒 0，与写侧 body 布局对齐）
     let validity = read_region(data, pos, "PAX v4 validity")?;
     let offsets_raw = read_region(data, pos, "PAX v4 offsets")?;
     let bytes_raw = read_region(data, pos, "PAX v4 bytes")?;
@@ -736,8 +759,8 @@ fn read_v4_dict_column(
         ));
     }
     require_len(data, *pos, frame_len, "PAX v4 dict frame truncated")?;
-    let phys = data[*pos];
-    *pos += 2; // phys + width 占位（字典帧 width 恒 0）
+    let phys = take_byte(data, pos, "PAX v4 dict phys truncated")?;
+    *pos += 1; // width 占位（字典帧 width 恒 0）
     let validity = read_region(data, pos, "PAX v4 dict validity")?;
     let codebook_raw = read_region(data, pos, "PAX v4 dict codebook")?;
     let codes = read_region(data, pos, "PAX v4 dict codes")?;
@@ -750,9 +773,9 @@ fn read_v4_dict_column(
             "v4 dict codebook too short",
         ));
     }
-    let distinct =
-        u32::from_le_bytes([codebook_raw[0], codebook_raw[1], codebook_raw[2], codebook_raw[3]])
-            as usize;
+    let mut distinct_pos = 0usize;
+    let distinct = read_u32_from(&codebook_raw, &mut distinct_pos, "v4 dict codebook too short")?
+        as usize;
     if distinct == 0 || distinct > 256 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -763,26 +786,36 @@ fn read_v4_dict_column(
     let mut cp = 4usize;
     let mut codebook: Vec<&[u8]> = Vec::with_capacity(distinct);
     for _ in 0..distinct {
-        if cp + 4 > codebook_raw.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "v4 dict codebook entry header truncated",
-            ));
-        }
-        let len = u32::from_le_bytes([
-            codebook_raw[cp],
-            codebook_raw[cp + 1],
-            codebook_raw[cp + 2],
-            codebook_raw[cp + 3],
-        ]) as usize;
+        let len = match codebook_raw
+            .get(cp..cp.saturating_add(4))
+            .and_then(|s| s.try_into().ok())
+            .map(u32::from_le_bytes)
+        {
+            Some(l) => l as usize,
+            None => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v4 dict codebook entry header truncated",
+                ))
+            }
+        };
         cp += 4;
-        if len > MAX_DICT_STR || cp + len > codebook_raw.len() {
+        if len > MAX_DICT_STR {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "v4 dict codebook entry truncated",
+                "v4 dict codebook entry too long",
             ));
         }
-        codebook.push(&codebook_raw[cp..cp + len]);
+        let entry = match codebook_raw.get(cp..cp + len) {
+            Some(e) => e,
+            None => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "v4 dict codebook entry truncated",
+                ))
+            }
+        };
+        codebook.push(entry);
         cp += len;
     }
     if codes.len() != data_count {

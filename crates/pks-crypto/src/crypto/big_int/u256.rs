@@ -114,10 +114,11 @@ impl U256 {
     pub(crate) fn sub_words(a: &[u64; 4], b: &[u64; 4]) -> ([u64; 4], u64) {
         let mut borrow = 0u64;
         let mut result = [0u64; 4];
-        for i in 0..4 {
-            let (diff1, b1) = a[i].overflowing_sub(b[i]);
+        // 迭代器 zip 三方遍历，消除变量索引（长度恒等 4）
+        for ((r, &a), &b) in result.iter_mut().zip(a).zip(b) {
+            let (diff1, b1) = a.overflowing_sub(b);
             let (diff2, b2) = diff1.overflowing_sub(borrow);
-            result[i] = diff2;
+            *r = diff2;
             borrow = (b1 as u64) | (b2 as u64);
         }
         (result, borrow)
@@ -151,8 +152,12 @@ impl U256 {
     pub fn add_mod(&self, other: &Self, p: &Self) -> Self {
         let mut carry = 0u64;
         let mut sum_words = [0u64; 4];
-        for (i, out) in sum_words.iter_mut().enumerate() {
-            let sum = self.words[i] as u128 + other.words[i] as u128 + carry as u128;
+        // 迭代器 zip 三方遍历，消除变量索引（长度恒等 4）
+        for (out, (&a, &b)) in sum_words
+            .iter_mut()
+            .zip(self.words.iter().zip(&other.words))
+        {
+            let sum = a as u128 + b as u128 + carry as u128;
             *out = sum as u64;
             carry = (sum >> 64) as u64;
         }
@@ -174,8 +179,9 @@ impl U256 {
         // 两条路径都计算，再按 borrow mask 选择，避免私有值分支。
         let mut carry = 0u64;
         let mut wrapped = [0u64; 4];
-        for (i, out) in wrapped.iter_mut().enumerate() {
-            let sum = diff[i] as u128 + p.words[i] as u128 + carry as u128;
+        // 迭代器 zip 三方遍历，消除变量索引（长度恒等 4）
+        for (out, (&d, &p)) in wrapped.iter_mut().zip(diff.iter().zip(&p.words)) {
+            let sum = d as u128 + p as u128 + carry as u128;
             *out = sum as u64;
             carry = (sum >> 64) as u64;
         }
@@ -196,16 +202,23 @@ impl U256 {
     /// 256x256 → 512-bit 乘法
     pub fn mul_wide(&self, other: &Self) -> super::U512 {
         let mut result = [0u64; 8];
+        // i/j ∈ 0..4 且 result 长 8，i+j ≤ 6、i+4 ≤ 7 恒在界内；
+        // 用 get/get_mut 显式消除裸索引
         for i in 0..4 {
             let mut carry: u128 = 0;
+            let a = self.words.get(i).copied().unwrap_or(0);
             for j in 0..4 {
-                let prod = (self.words[i] as u128) * (other.words[j] as u128)
-                    + (result[i + j] as u128)
-                    + carry;
-                result[i + j] = prod as u64;
+                let b = other.words.get(j).copied().unwrap_or(0);
+                let acc = result.get(i + j).copied().unwrap_or(0);
+                let prod = (a as u128) * (b as u128) + (acc as u128) + carry;
+                if let Some(slot) = result.get_mut(i + j) {
+                    *slot = prod as u64;
+                }
                 carry = prod >> 64;
             }
-            result[i + 4] = carry as u64;
+            if let Some(slot) = result.get_mut(i + 4) {
+                *slot = carry as u64;
+            }
         }
         super::U512 { words: result }
     }
@@ -264,7 +277,8 @@ impl U256 {
         for i in 0..256 {
             let w = i / 64;
             let b = i % 64;
-            let bit = (exp.words[w] >> b) & 1;
+            // w ≤ 255/64 = 3 恒在 words[4] 界内；get 兜底 0 消除裸索引
+            let bit = ((exp.words.get(w).copied().unwrap_or(0)) >> b) & 1;
 
             // 无条件计算乘积（即使 bit=0 也算，避免分支泄漏），
             // 再用 select_words 按 bit 位选择：bit=1 取 product，bit=0 保持 result。

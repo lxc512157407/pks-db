@@ -44,14 +44,15 @@ fn mask_str(s: &str) -> String {
     let chars: Vec<char> = s.chars().collect();
     // 手机号：11 位纯数字
     if chars.len() == 11 && chars.iter().all(|c| c.is_ascii_digit()) {
-        let prefix: String = chars[..3].iter().collect();
-        let suffix: String = chars[7..].iter().collect();
+        // len==11 已保证 3..7 与 7.. 均在界内；get 切片失败时退化为空段（脱敏不 panic）
+        let prefix: String = chars.get(..3).unwrap_or(&[]).iter().collect();
+        let suffix: String = chars.get(7..).unwrap_or(&[]).iter().collect();
         return format!("{}****{}", prefix, suffix);
     }
     // 身份证：18 位（最后一位可能是 X）
-    if chars.len() == 18 && chars[..17].iter().all(|c| c.is_ascii_digit()) {
-        let prefix: String = chars[..6].iter().collect();
-        let suffix: String = chars[14..].iter().collect();
+    if chars.len() == 18 && chars.get(..17).unwrap_or(&[]).iter().all(|c| c.is_ascii_digit()) {
+        let prefix: String = chars.get(..6).unwrap_or(&[]).iter().collect();
+        let suffix: String = chars.get(14..).unwrap_or(&[]).iter().collect();
         return format!("{}****{}", prefix, suffix);
     }
     // 邮箱
@@ -64,7 +65,10 @@ fn mask_str(s: &str) -> String {
                 return "****".to_string();
             }
             let chars: Vec<char> = local.chars().collect();
-            return format!("{}****{}", chars[0], chars[chars.len() - 1]);
+            // count > 2 已保证首尾存在；first/last 兜底 '*' 防御分支被改
+            let first = chars.first().copied().unwrap_or('*');
+            let last = chars.last().copied().unwrap_or('*');
+            return format!("{}****{}", first, last);
         }
         if local.chars().count() <= 1 {
             return format!("*{}", domain);

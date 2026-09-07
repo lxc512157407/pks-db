@@ -88,7 +88,11 @@ impl PipelineCore {
                 }
                 let chunk = PipelineChunk {
                     index: chunk_idx,
-                    data: producer_data[start..end].to_vec(),
+                    // get 切片防越界；end 已被 min(len) 封顶、start < end 已验，None 分支不可达
+                    data: producer_data
+                        .get(start..end)
+                        .unwrap_or_default()
+                        .to_vec(),
                 };
                 // BATCH4-🔴-8 修复：send 失败不再 break 丢弃后续 chunk。
                 // Consumer 端如果出错会通过 rx 返回 Err，Producer 应发送完所有 chunk

@@ -1,2 +1,10 @@
 # 铁律 3：圈复杂度 ≤ 10
 cognitive-complexity-threshold = 10
+
+# 优化阶段：unwrap/expect/panic 统计
+# 测试代码豁免（官方惯用法，测试失败 = 测试本身失败，无安全风险）
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+
+# indexing_slicing 相关：data[pos..] 裸索引应改为 .get() 防止越界
+allow-indexing-slicing-in-tests = true

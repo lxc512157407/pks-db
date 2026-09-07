@@ -60,7 +60,8 @@ impl RTreeIndex {
             current = next;
         }
 
-        tree.root = Some(current[0].0);
+        // while 循环保证 current.len() == 1，first 恒 Some
+        tree.root = current.first().map(|&(id, _)| id);
         tree.count = items.len();
         tree.height = (level + 1) as usize;
         tree

@@ -146,28 +146,50 @@ fn parse_args() -> Args {
     let mut ctrl_bind = "127.0.0.1".to_string();
     let mut advertise_ip = String::new(); // 空 = 跟随 rpc_bind
     let argv: Vec<String> = std::env::args().collect();
+    // 取第 i 个参数值；缺失/不可解析时 eprintln + exit(1)（bin 入口惯用法）
+    let arg_or_die = |i: usize, flag: &str| -> String {
+        match argv.get(i) {
+            Some(v) => v.clone(),
+            None => {
+                eprintln!("missing value for {flag}");
+                std::process::exit(2);
+            }
+        }
+    };
     let mut i = 1;
     while i < argv.len() {
         match argv[i].as_str() {
-            "--id" => { id = argv[i + 1].parse().unwrap(); i += 2; }
-            "--rpc-port" => { rpc_port = argv[i + 1].parse().unwrap(); i += 2; }
-            "--ctrl-port" => { ctrl_port = argv[i + 1].parse().unwrap(); i += 2; }
-            "--wal-dir" => { wal_dir = argv[i + 1].clone(); i += 2; }
-            "--rpc-bind" => { rpc_bind = argv[i + 1].clone(); i += 2; }
-            "--ctrl-bind" => { ctrl_bind = argv[i + 1].clone(); i += 2; }
-            "--advertise-ip" => { advertise_ip = argv[i + 1].clone(); i += 2; }
+            "--id" => {
+                id = arg_or_die(i + 1, "--id").parse().unwrap_or_else(|_| { eprintln!("--id 需为 u64"); std::process::exit(2) });
+                i += 2;
+            }
+            "--rpc-port" => {
+                rpc_port = arg_or_die(i + 1, "--rpc-port").parse().unwrap_or_else(|_| { eprintln!("--rpc-port 需为 u16"); std::process::exit(2) });
+                i += 2;
+            }
+            "--ctrl-port" => {
+                ctrl_port = arg_or_die(i + 1, "--ctrl-port").parse().unwrap_or_else(|_| { eprintln!("--ctrl-port 需为 u16"); std::process::exit(2) });
+                i += 2;
+            }
+            "--wal-dir" => { wal_dir = arg_or_die(i + 1, "--wal-dir"); i += 2; }
+            "--rpc-bind" => { rpc_bind = arg_or_die(i + 1, "--rpc-bind"); i += 2; }
+            "--ctrl-bind" => { ctrl_bind = arg_or_die(i + 1, "--ctrl-bind"); i += 2; }
+            "--advertise-ip" => { advertise_ip = arg_or_die(i + 1, "--advertise-ip"); i += 2; }
             "--peer" => {
                 // "2:19103"（同机：IP 用本机 advertise）或 "2@172.28.116.163:19103"
                 // （跨机/跨 OS：peer 真实 IP）。多个逗号分隔。
-                for p in argv[i + 1].split(',') {
+                for p in arg_or_die(i + 1, "--peer").split(',') {
                     let (pid_str, addr_str) = match p.split_once('@') {
                         Some((pid, addr)) => (pid, addr.to_string()),
                         None => {
-                            let (pid, port) = p.split_once(':').expect("--peer id:port 或 id@ip:port");
+                            let Some((pid, port)) = p.split_once(':') else {
+                                eprintln!("--peer 需为 id:port 或 id@ip:port，实际: {p}");
+                                std::process::exit(2);
+                            };
                             (pid, format!("__SELF__:{port}")) // 占位：解析后替换为 advertise_ip
                         }
                     };
-                    peers.push((pid_str.parse().unwrap(), addr_str));
+                    peers.push((pid_str.parse().unwrap_or_else(|_| { eprintln!("--peer id 需为 u64，实际: {pid_str}"); std::process::exit(2) }), addr_str));
                 }
                 i += 2;
             }
@@ -180,14 +202,16 @@ fn parse_args() -> Args {
     Args { id, rpc_port, ctrl_port, wal_dir, peers, rpc_bind, ctrl_bind, advertise_ip }
 }
 
-fn self_node_addr(id: u64, advertise_ip: &str, rpc_port: u16) -> NodeAddr {
-    NodeAddr {
+fn self_node_addr(id: u64, advertise_ip: &str, rpc_port: u16) -> Result<NodeAddr, String> {
+    Ok(NodeAddr {
         id: NodeId::new(id),
         // 互连地址用 advertise（对端真实可达 IP）；监听是另一回事（rpc_bind）
-        rpc_addr: format!("{}:{rpc_port}", advertise_ip).parse().unwrap(),
+        rpc_addr: format!("{}:{rpc_port}", advertise_ip)
+            .parse()
+            .map_err(|e| format!("advertise 地址 {}:{rpc_port} 无效: {}", advertise_ip, e))?,
         internal_addr: None,
         rack_id: None,
-    }
+    })
 }
 
 /// 极简 HTTP 控制面（无框架，单连接处理循环）。
@@ -197,13 +221,19 @@ fn serve_ctrl(
     coordinator: Arc<ReplicationCoordinator>,
     storage: Arc<mock_storage::MockStorage>,
 ) {
-    let listener = TcpListener::bind((ctrl_bind, ctrl_port)).expect("ctrl bind");
+    let listener = match TcpListener::bind((ctrl_bind, ctrl_port)) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("[raft-node] ctrl bind {ctrl_bind}:{ctrl_port} 失败: {e}");
+            std::process::exit(1);
+        }
+    };
     eprintln!("[raft-node] ctrl listening {ctrl_bind}:{ctrl_port}");
     for conn in listener.incoming() {
         let Ok(mut stream) = conn else { continue };
         let mut buf = vec![0u8; 4096];
         let n = match stream.read(&mut buf) { Ok(n) => n, Err(_) => continue };
-        let req = String::from_utf8_lossy(&buf[..n]).to_string();
+        let req = String::from_utf8_lossy(buf.get(..n).unwrap_or(&[])).to_string();
         let line = req.lines().next().unwrap_or("").to_string();
         let (method, path) = {
             let mut it = line.split_whitespace();
@@ -274,11 +304,24 @@ fn main() {
     // 集群配置：本节点 + peers（three_node 构造器覆写 node_count）。
     // peer 互连地址全部用本机 advertise_ip 口径——同机编排假设（现有测试
     // 均如此）；peer 的 rpc_port 取其自身端口。
-    let mut nodes = vec![self_node_addr(args.id, &args.advertise_ip, args.rpc_port)];
+    let mut nodes = vec![match self_node_addr(args.id, &args.advertise_ip, args.rpc_port) {
+        Ok(addr) => addr,
+        Err(e) => { eprintln!("[raft-node] {e}"); std::process::exit(1); }
+    }];
     for (pid, addr_str) in &args.peers {
         let resolved = addr_str.replace("__SELF__", &args.advertise_ip);
-        let (ip, port) = resolved.rsplit_once(':').expect("peer addr ip:port");
-        let rpc_addr = format!("{}:{}", ip, port.parse::<u16>().unwrap()).parse().unwrap();
+        let Some((ip, port)) = resolved.rsplit_once(':') else {
+            eprintln!("[raft-node] peer 地址缺端口: {resolved}");
+            std::process::exit(1);
+        };
+        let port: u16 = match port.parse() {
+            Ok(p) => p,
+            Err(e) => { eprintln!("[raft-node] peer 端口 {port} 无效: {e}"); std::process::exit(1); }
+        };
+        let rpc_addr = match format!("{}:{}", ip, port).parse() {
+            Ok(a) => a,
+            Err(e) => { eprintln!("[raft-node] peer 地址 {ip}:{port} 无效: {e}"); std::process::exit(1); }
+        };
         nodes.push(NodeAddr {
             id: NodeId::new(*pid),
             rpc_addr,
@@ -315,7 +358,9 @@ fn main() {
     // Raft gRPC server（主线程阻塞）
     let handler = Arc::new(CoordinatorRpcHandler::new(coordinator));
     // GrpcTransport 内部派生 rpc+1（与 two_node_network_tests 同构）
-    let listen_addr: SocketAddr = format!("{}:{}", args.rpc_bind, args.rpc_port + 1).parse().unwrap();
+    let listen_addr: SocketAddr = format!("{}:{}", args.rpc_bind, args.rpc_port + 1)
+        .parse()
+        .unwrap_or_else(|e| { eprintln!("[raft-node] 监听地址无效: {e}"); std::process::exit(1) });
     eprintln!("[raft-node] raft gRPC listening {listen_addr}");
     let server = RaftGrpcServer::new(handler, listen_addr);
     let rt = tokio::runtime::Runtime::new().expect("rt");

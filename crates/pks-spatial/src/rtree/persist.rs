@@ -102,13 +102,15 @@ impl RTreeIndex {
             ));
         }
 
-        // 校验 magic
-        if &file_content[..MAGIC.len()] != MAGIC {
+        // 校验 magic（长度已在上方 ≥ MAGIC.len()+1 保证，get 兜底防御）
+        if file_content.get(..MAGIC.len()) != Some(MAGIC) {
             return Err("magic mismatch; not a valid .pksr file".into());
         }
 
         // 校验版本
-        let version = file_content[MAGIC.len()];
+        let Some(&version) = file_content.get(MAGIC.len()) else {
+            return Err("file too short; missing version byte".into());
+        };
         if version != FORMAT_VERSION {
             return Err(format!(
                 "unsupported .pksr version: {} (currently supported: {})",
@@ -117,7 +119,9 @@ impl RTreeIndex {
         }
 
         // 反序列化 payload
-        let payload = &file_content[MAGIC.len() + 1..];
+        let payload = file_content
+            .get(MAGIC.len() + 1..)
+            .ok_or("file too short; missing payload")?;
         let snapshot: RTreeSnapshot =
             postcard::from_bytes(payload).map_err(|e| format!("deserialization failed: {e}"))?;
 
@@ -128,7 +132,10 @@ impl RTreeIndex {
         let mut free_list: Vec<NodeId> = Vec::new();
 
         for (id, node) in &snapshot.nodes {
-            nodes[*id as usize] = Some(node.clone());
+            // id ≤ max_id 由 nodes 容量保证；get_mut 兜底损坏快照跳过
+            if let Some(slot) = nodes.get_mut(*id as usize) {
+                *slot = Some(node.clone());
+            }
         }
 
         // 扫描空位，填充 free_list（倒序，pop 时复用小 ID）

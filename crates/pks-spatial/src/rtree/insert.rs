@@ -76,7 +76,9 @@ impl RTreeIndex {
     /// 叶层（下一层是叶子）：选面积扩大最小的节点
     /// 非叶层：选 overlap 扩大最小的节点
     fn choose_subtree(&self, mbr: Mbr) -> NodeId {
-        let root = self.root.unwrap();
+        // insert() 已保证空树时先建根，root 恒 Some
+        #[allow(clippy::expect_used)] // 真不变量：insert 已保证非空树时 root 必存在
+        let root = self.root.expect("choose_subtree: root must exist (insert guarantees)");
         let mut current = root;
 
         while !self.get_node(current).is_leaf() {
@@ -84,9 +86,10 @@ impl RTreeIndex {
 
             // 如果只有一个子节点，直接下降
             if node.entries.len() == 1 {
-                match node.entries[0].child {
-                    Child::Internal(id) => current = id,
-                    Child::Leaf(_) => break, // 不应发生（非叶节点不该指向叶子条目）
+                // len==1 保证 first 返回 Some
+                match node.entries.first().map(|e| &e.child) {
+                    Some(Child::Internal(id)) => current = *id,
+                    Some(Child::Leaf(_)) | None => break, // 不应发生（非叶节点不该指向叶子条目）
                 }
                 continue;
             }
@@ -147,7 +150,15 @@ impl RTreeIndex {
             }
         }
 
-        entries[best_idx].child.clone()
+        // best_idx 初始 0 且仅更新为 enumerate 产出索引；entries 非空（debug_assert）
+        #[allow(clippy::expect_used)] // 真不变量：debug_assert 已保证 entries 非空
+        {
+            entries
+                .get(best_idx)
+                .or_else(|| entries.first())
+                .map(|e| e.child.clone())
+                .expect("pick_best_child: entries must be non-empty")
+        }
     }
 
     /// R* OverflowTreatment：溢出节点处理
@@ -238,16 +249,24 @@ impl RTreeIndex {
             // 按 lower bound 排序
             let mut sorted_lo = entries.to_vec();
             sorted_lo.sort_by(|a, b| {
-                a.mbr.min[axis]
-                    .partial_cmp(&b.mbr.min[axis])
+                a.mbr
+                    .min
+                    .get(axis)
+                    .copied()
+                    .unwrap_or(f32::MAX)
+                    .partial_cmp(&b.mbr.min.get(axis).copied().unwrap_or(f32::MAX))
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
 
             // 按 upper bound 排序
             let mut sorted_hi = entries.to_vec();
             sorted_hi.sort_by(|a, b| {
-                a.mbr.max[axis]
-                    .partial_cmp(&b.mbr.max[axis])
+                a.mbr
+                    .max
+                    .get(axis)
+                    .copied()
+                    .unwrap_or(f32::MAX)
+                    .partial_cmp(&b.mbr.max.get(axis).copied().unwrap_or(f32::MAX))
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
 
@@ -277,10 +296,15 @@ impl RTreeIndex {
         let max_k = sorted.len() - min;
         let mut total = 0.0f32;
         for k in min..=max_k {
-            let mbr1 = sorted[..k]
+            // k ∈ [min, len-min]，两侧切片恒在界内；get 兜底异常分布按空集处理
+            let mbr1 = sorted
+                .get(..k)
+                .unwrap_or_default()
                 .iter()
                 .fold(Mbr::empty(), |acc, e| acc.union(&e.mbr));
-            let mbr2 = sorted[k..]
+            let mbr2 = sorted
+                .get(k..)
+                .unwrap_or_default()
                 .iter()
                 .fold(Mbr::empty(), |acc, e| acc.union(&e.mbr));
             total += mbr1.margin() + mbr2.margin();
@@ -300,10 +324,15 @@ impl RTreeIndex {
         let mut best_area = f32::MAX;
 
         for k in min..=max_k {
-            let mbr1 = sorted[..k]
+            // k ∈ [min, len-min]，两侧切片恒在界内；get 兜底异常分布按空集处理
+            let mbr1 = sorted
+                .get(..k)
+                .unwrap_or_default()
                 .iter()
                 .fold(Mbr::empty(), |acc, e| acc.union(&e.mbr));
-            let mbr2 = sorted[k..]
+            let mbr2 = sorted
+                .get(k..)
+                .unwrap_or_default()
                 .iter()
                 .fold(Mbr::empty(), |acc, e| acc.union(&e.mbr));
 

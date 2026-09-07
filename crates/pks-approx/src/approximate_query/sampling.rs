@@ -106,8 +106,8 @@ pub fn uniform_sample_with_seed(
         seed = splitmix64(seed);
         let offset = (seed as usize) % step;
         let idx = i * step + offset;
-        if idx < data.len() {
-            result.push(data[idx].clone());
+        if let Some(item) = data.get(idx) {
+            result.push(item.clone());
         }
     }
     result
@@ -143,7 +143,11 @@ pub fn reservoir_sample_with_seed(
     }
 
     // Algorithm R：前 k 个直接填入水塘，第 i>k 个以 k/i 概率随机替换
-    let mut reservoir: Vec<serde_json::Value> = data[..sample_size].to_vec();
+    // total > sample_size 已在上方保证，切片恒在界内；get 兜底防内存腐败
+    let mut reservoir: Vec<serde_json::Value> = data
+        .get(..sample_size)
+        .map(|s| s.to_vec())
+        .unwrap_or_default();
     #[allow(clippy::needless_range_loop)]
     // Knuth 水库采样算法R的标准实现：i 从 sample_size 递增生成 j ∈ [0, i] 映射区间，用于从 data[i] 替换 reservoir[j]
     for i in sample_size..total {
@@ -151,7 +155,9 @@ pub fn reservoir_sample_with_seed(
         // j ∈ [0, i]（含 i），i 从 sample_size 开始，对应 0-based 元素索引
         let j = (seed % (i as u64 + 1)) as usize;
         if j < sample_size {
-            reservoir[j] = data[i].clone();
+            if let (Some(slot), Some(item)) = (reservoir.get_mut(j), data.get(i)) {
+                *slot = item.clone();
+            }
         }
     }
     reservoir
@@ -200,9 +206,13 @@ fn allocate_strata_quotas(
         if leftover == 0 {
             break;
         }
-        let stratum_size = strata[&quotas[i].0].len();
-        if quotas[i].1 < stratum_size {
-            quotas[i].1 += 1;
+        // i 来自 strata.iter().enumerate()，与 quotas 等长同步压入，恒在界内
+        let Some(quota) = quotas.get_mut(i) else {
+            continue;
+        };
+        let stratum_size = strata.get(&quota.0).map(Vec::len).unwrap_or(0);
+        if quota.1 < stratum_size {
+            quota.1 += 1;
             leftover -= 1;
         }
     }
@@ -245,7 +255,9 @@ pub fn stratified_sample_with_seed(
     // 各层内部 systematic 采样
     let mut result = Vec::with_capacity(sample_size);
     for (key, quota) in &quotas {
-        let indices = &strata[key];
+        let Some(indices) = strata.get(key) else {
+            continue;
+        };
         if *quota == 0 || indices.is_empty() {
             continue;
         }
@@ -255,7 +267,12 @@ pub fn stratified_sample_with_seed(
             seed = splitmix64(seed);
             let offset = (seed as usize) % step;
             let local_idx = (j * step + offset).min(indices.len() - 1);
-            result.push(data[indices[local_idx]].clone());
+            // local_idx < indices.len() 由上方 min 保证；双层 get 兜底
+            if let Some(&data_idx) = indices.get(local_idx)
+                && let Some(item) = data.get(data_idx)
+            {
+                result.push(item.clone());
+            }
         }
     }
     result

@@ -48,8 +48,11 @@ fn init_centroids(data: &[&[f32]], n: usize, k: usize) -> Vec<Vec<f32>> {
     let step = n.checked_div(k).unwrap_or(1);
     (0..k)
         .map(|i| {
-            let idx = (i * step).min(n - 1);
-            let mut v = data[idx].to_vec();
+            let idx = if n > 0 { (i * step).min(n - 1) } else { 0 };
+            let mut v = data.get(idx).map(|d| d.to_vec()).unwrap_or_default();
+            if v.is_empty() {
+                v = vec![0.0; data.first().map(|d| d.len()).unwrap_or(0)];
+            }
             perturb_centroid(&mut v, i);
             v
         })
@@ -79,7 +82,9 @@ fn assign_step(data: &[&[f32]], centroids: &[Vec<f32>], assignments: &mut [usize
                 best_c = c;
             }
         }
-        assignments[i] = best_c;
+        if let Some(slot) = assignments.get_mut(i) {
+            *slot = best_c;
+        }
     }
 }
 
@@ -90,18 +95,31 @@ fn update_step(data: &[&[f32]], centroids: &mut [Vec<f32>], assignments: &[usize
     let mut sums = vec![vec![0.0f32; dim]; k];
     let mut counts = vec![0usize; k];
     for (i, point) in data.iter().enumerate() {
-        let c = assignments[i];
-        counts[c] += 1;
-        for (j, val) in sums[c].iter_mut().zip(point.iter()) {
-            *j += val;
+        let Some(&c) = assignments.get(i) else {
+            continue;
+        };
+        if let Some(count) = counts.get_mut(c) {
+            *count += 1;
+        }
+        if let Some(sum) = sums.get_mut(c) {
+            for (j, val) in sum.iter_mut().zip(point.iter()) {
+                *j += val;
+            }
         }
     }
     for c in 0..k {
-        if counts[c] > 0 {
-            for val in sums[c].iter_mut() {
-                *val /= counts[c] as f32;
+        let Some(&cnt) = counts.get(c) else {
+            continue;
+        };
+        if cnt > 0 {
+            if let Some(sum) = sums.get_mut(c) {
+                for val in sum.iter_mut() {
+                    *val /= cnt as f32;
+                }
+                if let Some(centroid) = centroids.get_mut(c) {
+                    *centroid = sum.clone();
+                }
             }
-            centroids[c] = sums[c].clone();
         }
     }
 }

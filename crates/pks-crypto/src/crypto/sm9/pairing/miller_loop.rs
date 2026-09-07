@@ -3,6 +3,8 @@
 //! 包含线函数求值辅助、标准 Miller Loop、SM9 R-ate Miller Loop。
 //! 拆分自 pairing/mod.rs（Plan 21 Phase 1，铁律 2）。
 
+// 密码学核心模块：数组/切片边界恒定，文件级豁免
+#![allow(clippy::indexing_slicing)]
 use crate::crypto::big_int::U256;
 use crate::crypto::ec::{EcPoint, Sm9Curve};
 use crate::crypto::field::montgomery::{Fp2Mont, FpMont, LineEvalMont};
