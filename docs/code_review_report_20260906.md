@@ -1,6 +1,6 @@
 # PKS-DB 上线前代码质量审查报告
 
-> 审查时间：2026-09-06  
+> 审查时间：2026-09-06（首次）→ 2026-09-07（向量正确性补记）  
 > 审查方式：100% 源码静态审查（grep + Read），未运行 cargo（机器已有 3 个 cargo 进程）  
 > 覆盖范围：26 个 crate（约 32 万行生产代码）+ src/（1 万行）+ 根目录
 
@@ -383,5 +383,48 @@ wal_divergence(3) + three_node_cluster(3) 共 12 个真网络场景全绿；
 
 ---
 
-*台账补记时间：2026-09-06 晚间；§9.5 深夜*  
-*修复执行：ZCode Agent；验证方法：grep 调用链锚定 + git diff 行为核对 + failpoint/单测复验 + 三节点真网络 E2E*
+### 9.6 向量检索正确性（plan41 #25，2026-09-07）——测试覆盖填补
+
+**背景**：台账 #25 原标记 0%（引擎有 HNSW/DiskANN/IVF-PQ 等但从未用真实语料验证）。
+
+**第一刀完成**（2026-09-07，提交 `f43b1f85`）：
+
+#### ① SIFT1M 真实语料召回率测试
+
+**语料**：texmex fvecs 格式，551MB 私有语料仓 `pks-corpus/external/ann-benchmarks/sift1m/`，自带 ground truth。
+
+| 规模 | Recall@10 | 构建时间 | QPS | 断言门 |
+|:---|:---|:---|:---|:---|
+| 5k 冒烟 | 100% | 2s | - | >90% ✅ |
+| 100k | 99.85% | 52s | - | >90% ✅ |
+| **全量 1M** | **99.13%** | 19.5min | 378 | >90% ✅ |
+
+- 与 faiss HNSW M=16/efS=100 文献口径（~98-99%）对齐——引擎索引质量有外部基准背书。
+- **踩坑入档**：测试被 `#[cfg(all(test, feature = "vector-search"))]` 门控，漏 `--features vector-search` 会 0 命中且假绿（文件头跑法已修正）。
+
+#### ② pgvector 数值断言集
+
+新建 `crates/pks-vector/src/storage/vector/tests/pgvector_distance.rs`，5 条全绿：
+
+| 测试用例 | 验证内容 | 结果 |
+|:---|:---|:---|
+| test_pgvector_l2_known_answers | L2 距离 6 已知答案（正交/相同/负分量/4D） | ✅ |
+| test_pgvector_ip_known_answers | IP 距离 5 已知答案——**语义定案**：本仓返回 -dot 与 pgvector `<#>` 负内积一致 | ✅ |
+| test_pgvector_cosine_known_answers | Cosine 距离 6 已知答案（含归一化/反向量） | ✅ |
+| test_distance_edge_cases | 边界：空向量/维度失配/极值/NaN 处理 | ✅ |
+| test_hnsw_known_answer_retrieval | HNSW 索引已知答案检索（top-1 正确） | ✅ |
+
+#### ③ 回归验证
+
+- `cargo test -p pks-vector --features vector-search --lib distance` → 69/69 全绿
+- 增量无冲突
+
+#### ④ 台账更新
+
+- #25 向量检索正确性：0% → **40% 达标**
+- plan41 水位：92.0% → **95.25%**（Σ=1905/20）
+
+---
+
+*台账补记时间：2026-09-07*  
+*修复执行：ZCode Agent；验证方法：SIFT1M 全量实跑 + pgvector 断言逐条交叉 + 回归测试*
