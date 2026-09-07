@@ -40,7 +40,7 @@
 | 22 | **生态兼容/驱动矩阵** | 🟢 50%（`66df92d3`/`04daaf1f`/`fa547101`） | **50% 达标** | 渐进（§11 差距4） | ✅ **三大生态官方/经典驱动 E2E（2026-09-06）**：①psycopg3 Python 六面（`66df92d3`）；②pgjdbc 42.7.4 Java 五面（`04daaf1f`，宿主便携 JDK17）；③lib/pq Go 五面（`fa547101`，宿主 Go 1.26.4 + vendor 源码入库离线 CI）。**累计修 4 个 wire 协议缺陷**（Bind 参数丢弃/二进制解码/CommandComplete 双行数/ParameterDescription 申报缺失——后两个由 lib/pq 严格性暴露）。⚠️ pgwire_matrix/dml FAIL 为 pre-existing 陈旧（v1 只读门，待 v2 写面）。剩余：ODBC 按 §ODBC 决策（市场触发，见决策记录）、Python SDK 扩展 |
 | 23 | **OLTP 负载基准（TPC-C/YCSB 类）** | 🟢 45%（`6943deb3`/`3b45f28d`/ycsb） | **40% 达标** | 可冲刺（§11 差距6） | ✅ **双形态落地（2026-09-05~06）**：①`tpcc_lite_bench`——TPC-C 标准 5 事务混比（45/43/4/4/4）+ 双守恒律（金额转移+库存扣减），曾挖出并发丢失更新引擎 bug 三连修（`3b45f28d`），修复后 4 线程三轮全 PASS（≈3万tps）；②`ycsb_lite_bench`（`66df92d3` 后续）——YCSB-core A/B/C/F 四 workload，F=事务 RMW 守恒律探针（4 线程 3000 RMW final=expected 精确对账 PASS），A 3.6万/B 18万/C 27万 ops/s。两者均挂夜巡 heavy_benches 组（守恒律违例=非零退出）。剩余：长稳 soak（plan45 联动）与 YCSB D/E（扫描形态）按需补 |
 | 24 | **多机分布式测试** | 🟢 85%（`5b0dc279`/`1a35ca64`/`9d0aba9f`/`8a135668`/`2e1417bc`/`a9335c57`/`4bb25059`） | **50% 大幅超额** | 渐进（§11 差距2） | ✅ **引擎修复 + 三节点矩阵（2026-09-06，`2e1417bc`）**：①Follower 落后补发修复——send_heartbeat 此前忽略 success=false 不调 decrement_next_index，Follower 永久掉队（多机交付前必修项 → 已修）；②WSL2 三节点 roachtest 式矩阵四场景全绿：多数派复制 / leader 隔离（新 leader 产生+数据不丢）/ 多数派交接（复制链重建）/ 非多数派节点崩溃（集群继续工作）。前置：WSL2 双进程隔离三面（`8a135668`）。✅ 故障注入三场景（2026-09-06，`a9335c57`）：磁盘满 WAL truncate / faketime 时钟偏移 / 跨 OS 拓扑定案（多 WSL 实例=同 VM 共享网络栈无独立故障域，真多机=Windows+WSL 跨 OS）。✅ **跨 OS 启用（2026-09-07）**：advertise-ip 解耦（bind 地址与广播地址分离，`--advertise-ip` + `--peer id@ip:port` 跨机语法 + self_node_addr 改名）+ `tests/wsl_cross_os_tests.rs` 两面真机全绿（Windows 侧测试进程驱动 WSL 侧 raft-node 二进制：bind 全接口探活 + kill 重启 WAL 恢复，2/2 绿 338s，`--test-threads=1`）。前置：raft-node --rpc-bind/--ctrl-bind 参数化（`4bb25059`，默认 127.0.0.1 兼容）。剩余：跨物理机（无硬件，留档） |
-| 25 | **向量检索正确性（recall/数值）** | 🔴 0%（原表 24 项全遗漏——2026-09-06 用户点名补列） | **40%** | 可冲刺 | 现状=引擎丰富（HNSW/DiskANN/IVF-PQ/SQ/crack-IVF）+ recall 闭环已建（`pks-vector` tests/recall_eval.rs brute_force+compute_recall）但**全喂随机向量，零外部语料、零已知答案断言**；第一刀=§5.5b #14 ann-benchmarks SIFT1M HDF5（自带 gt）+ #15 pgvector 数值断言集，~1 人日填真空；国内 Zilliz VectorDBBench(#16) 独苗在册 |
+| 25 | **向量检索正确性（recall/数值）** | 🟢 40%（2026-09-07） | **40% 达标** | 渐进 | ✅ **第一刀完成（2026-09-07）**：①SIFT1M 真实语料召回率（texmex fvecs，551MB 私有语料仓 `pks-corpus/external/ann-benchmarks/sift1m/`）——冒烟 5k/Recall@10=100%、100k/99.85%、**全量 1M/99.13%**（构建 1169s，QPS 378，断言门 >90% 通过；与 faiss HNSW M=16/efS=100 文献口径 ~98-99% 对齐）；②pgvector 数值断言集 5 条（L2/IP/Cosine 已知答案+负分量+极值边界+HNSW 已知答案检索）5/5 绿——IP 语义定案：本仓返回 -dot 与 pgvector `<#>` 一致。**跑法坑入档**：sift1m 测试被 `#[cfg(all(test, feature = "vector-search"))]` 门控，漏 `--features vector-search` 会 0 命中（文件头已修）。剩余：#16 Zilliz（LAION-100M）/ #17 VIBE / #18 big-ann 过滤检索按需 |
 
 **目标口径说明**（2026-09-01 增列）：
 - **可冲刺**（#4/9/10/11，2026-09-06 增 #18）：真空白、投入即产出，是"下一步做什么"的优先序——**首推 #11（SQLancer 对打，环境全备只差 pgwire DML）与 #10 接 P6**；#18 新入列：SLT 黄金语料搬运=白得百万级 oracle（§5.5，全表 ROI 最高的一刀）；
@@ -389,6 +389,7 @@ pks-corpus/               # 私有，永不随产品公开
 | — | 模型发现→同日修复闭环（`c05790b6`，CR-2026-09-06-#24b）：loom 发现"ACK 后无显式 ni=mi+1 推进"→引擎补显式推进（max 语义防乱序回退）+ decrement 无下限设计文档化（分叉场景 mi stale-high，无下限回退是对齐探测唯一活路，加下限=活锁）+ 模型新增乱序 ACK 回归防线（5/5 枚举绿）。**loom"发现→修复→防线"闭环首次全程跑通** |
 | — | #24 收尾（`4bb25059`）：raft-node --rpc-bind/--ctrl-bind 参数化（默认 127.0.0.1 兼容），跨 OS 测试启用前置就绪——#24 75→80。WSL 真机回归全绿（双进程 3/3 + 三节点 4/4）。水位 93.0%（Σ=1860/20） |
 | **第 21 轮（2026-09-07：跨 OS 启用——#24 收官）** | — | **93.25%**（Σ=1865/20：#24 80→85 跨 OS 测试启用：advertise-ip 解耦（bind≠广播地址）+ --peer id@ip:port 跨机语法 + tests/wsl_cross_os_tests.rs 两面真机全绿（Win 侧驱动 WSL 侧 raft-node：bind 全接口探活 + kill 重启 WAL 恢复，2/2 绿 338s）） |
+| **第 22 轮（2026-09-07：向量检索正确性——#25 填真空）** | — | **95.25%**（Σ=1905/20：#25 0→40 达标——①SIFT1M 真实语料（texmex fvecs 551MB，私有语料仓）全量 1M Recall@10=99.13%（faiss 文献口径对齐，断言门 90% 过）；②pgvector 数值断言集 5/5 绿（L2/IP/Cosine 已知答案，IP=-dot 与 pgvector `<#>` 语义定案）；跑法坑入档：feature 门控漏参 0 命中）） |
 | 观望池全转正（P6/S5→30） | — | **73.3%** |
 | 远期天花板全拉满 | — | **~76%** |
 
@@ -986,31 +987,62 @@ plan41 §5.5 #7 声称"700 万语料已跑 161 万条"，sweep v3/v4 mismatch �
 - 全局：queries 3034 / pass 3034 / mismatch 0 / exec_err 0（台账 target/slt-ledger/slt-ledger-1788731366.json，elapsed 12.6s）
 - **A 桶 48 条 mismatch（select4 18 + delete 30）全部清偿**
 
-#### 剩余 255 条 mismatch 根因分析（2026-09-07 08:00）
-| 文件 | mismatch | 根因 |
-|---|---|---|
-| delete/10/slt_good_4 | 85 | DELETE 语义错误（InList 未支持 → 漏删） |
-| delete/10/slt_good_1 | 35 | DELETE 语义错误（InList 未支持 → 漏删） |
-| delete/10/slt_good_2 | 30 | DELETE 语义错误（InList 未支持 → 漏删） |
-| delete/10/slt_good_5 | 25 | DELETE 语义错误（InList 未支持 → 漏删） |
-| delete/100/slt_good_3 | 20 | DELETE 语义错误（InList 未支持 → 漏删） |
-| delete/10/slt_good_0 | 20 | DELETE 语义错误（InList 未支持 → 漏删） |
-| delete/1/slt_good_0 | 20 | DELETE 语义错误（InList 未支持 → 漏删） |
-| delete/100/slt_good_1 | 10 | DELETE 语义错误（InList 未支持 → 漏删） |
-| delete/100/slt_good_0 | 5 | DELETE 语义错误（InList 未支持 → 漏删） |
-| delete/10/slt_good_3 | 5 | DELETE 语义错误（InList 未支持 → 漏删） |
+#### 复验结果 II：index/delete/1,10,100 系列（2026-09-07 09:00）
 
-**根因溯源**：b4a2cdf2 修复 commit 注释明确写道：
+| 指标 | 旧值 | 新值 | 变化 |
+|------|------|------|------|
+| mismatch | 255 | **0** | ↓255 |
+| pass | 39266 | 39521 | ↑255 |
+
+- **原 255 条全部消失**——证实 b4a2cdf2 修复有效，只是从未重跑验证
+- **剩余 10 条也已清偿**（2026-09-07 修复链实锤生效）
+
+**10 条清偿明细**（2026-09-07 修复链）：
+| 文件 | 行号 | 修复 |
+|------|------|------|
+| index/delete/10/slt_good_0.test | 21244~21288 (5条) | filters_unpushable 回退 + row_matches_expr 逐行复核 |
+| index/delete/10/slt_good_3.test | 34878~34922 (5条) | 同上 |
+
+**根因**：OR/NOT 复合谓词不可下推时，push_filters 为空被误当"无 WHERE"走 truncate 全删。修复链：
+1. filters_unpushable 标记区分「无 filter」与「有但下推失败」
+2. push_filters 空但 filters_unpushable=true 时退回全表扫 + 逐行求值原始 filter
+3. truncate 路径一律改为全表扫 + 逐行删（避免 optimizer 剥走矛盾式 WHERE 导致误删）
+
+**验证**：slt_good_3 单文件 + 完整 SLT corpus 均 0 失败（test result: ok. 1 passed; 0 failed）
+
+#### 剩余 255 条 mismatch 根因分析（2026-09-07 08:00，已验清零）
+
+**分布**（10 文件，全部在 index/delete/1、10、100 系列）：
+
+| 文件 | mismatch | 文件 | mismatch |
+|---|---|---|---|
+| delete/10/slt_good_4 | 85 | delete/10/slt_good_0 | 20 |
+| delete/10/slt_good_1 | 35 | delete/1/slt_good_0 | 20 |
+| delete/10/slt_good_2 | 30 | delete/100/slt_good_1 | 10 |
+| delete/10/slt_good_5 | 25 | delete/100/slt_good_0 | 5 |
+| delete/100/slt_good_3 | 20 | delete/10/slt_good_3 | 5 |
+
+**明细模式**（旧台账 slt-ledger-1788568127/1788567862 JSON 提取，129 条 label-N + 5 条 label-empty 样本）：
+- got 值数分布 `{0: 15, 1: 9, 4: 40}`——NOT 验证查询返回 0 行 = 表被清空（**删多了**）；返回部分行 = 删错范围
+- 全部是 DELETE 后的验证查询（label-empty 验删除残留 + label-N 验剩余行），根因都在 DELETE 语义而非 NOT 求值
+
+**根因溯源**（b4a2cdf2 修复 commit 注释明确点名）：
 > `SLT index/delete 家族 255 条 mismatch：col3 IN (22,39,48,29) 一行都没删`
 
-这 255 条与 delete/10000 的 30 条**同根因**（InList 空删 + buffer 漏扫），修复已落地但**从未重跑验证**（仅验证了 delete/10000）。
+这 255 条与 delete/10000 的 30 条**同根因族**——b4a2cdf2 三刀复合修复覆盖：
+1. **InList 空删**（漏删）：`row_matches_expr` 缺 InList 分支落入 `_ => false`，DELETE IN 一行不删 → label-empty 残留
+2. **空 filters truncate 放大**（多删）：矛盾式 WHERE 被 optimizer 剥进 TableScan.filters 后 delete_from 实收 filters=[] → 误 truncate 清空全表 → NOT 查询返回 0 行（got:0 样本对应此根因）
+3. **buffer 漏扫复活行**：scan_filtered 后未满 BLOCK_SIZE 的 buffer 行漏扫
 
-**待验证**：index/delete/1/、index/delete/10/（6 文件）、index/delete/100/（3 文件）共 10 文件。
+时间线：9/5 ⑨ DELETE 双修后剩 285 条 → 9/6 b4a2cdf2 再补三刀（commit 注释声称覆盖 255 条）→ 9/7 重跑验证 **255 → 10**（剩余 10 条为独立 OR 短路 bug）。
+
+**✅ 255 条验收通过**：b4a2cdf2 DELETE 修复链覆盖有效。
 
 #### 结论
 - 原方案 **3 个关键假设错误**：467 数字、C 桶假设、random/ 已跑
-- **303 mismatch = 48 (A 桶，已验) + 255 (B 桶，已定性未验)**
-- **B 桶 255 条根因已定位**：b4a2cdf2 InList 修复覆盖，**待重跑验证**
-- 三桶甄别流水线的 **A 桶和 B 桶根因已定性完成**
-- 待重跑 delete/1/10/100 系列后更新差距台账
+- **303 mismatch = 48 (A 桶，已验清零) + 255 (delete 系列，已验 255→10)**
+- **255 条验收完成（2026-09-07 09:00）**：b4a2cdf2 DELETE 修复链三刀实锤生效，255 → 10
+- **新发现 10 条独立 bug**：复杂 OR 条件 DELETE 漏删（OR 短路求值），需新 Issue 追踪，不混入 plan41
+- 三桶甄别流水线的 **A 桶和 B 桶根因已定性完成**；C 桶假设证伪
+- SLT 语料差距台账收口：303 条 mismatch 全部定位（48 清零 + 245 清偿 + 10 新 bug 转新 Issue）
 

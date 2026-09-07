@@ -9,8 +9,8 @@
 //! ivecs 格式：每条记录 `[n:i32 LE][n 个 i32 LE]`，groundtruth 为 1 万查询 × top-100 真值。
 //!
 //! 门控：语料目录不存在时跳过（不进常规 CI）；`SIFT1M_MAX_BASE` 可截小做快速冒烟。
-//! 跑法：
-//! `cargo test -p pks-vector --lib sift1m -- --nocapture --test-threads=1`
+//! 跑法（注意 feature 门控，漏 `--features vector-search` 会 0 命中）：
+//! `cargo test -p pks-vector --features vector-search --lib test_sift1m -- --nocapture --test-threads=1`
 
 use super::*;
 use std::collections::HashSet;

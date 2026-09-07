@@ -10,6 +10,7 @@ mod bench_hybrid;
 mod bench_scale;
 mod distance_basic;
 mod hnsw_ops;
+mod pgvector_distance;
 mod recall_eval;
 mod sift1m_recall;
 mod tuner_integration;
