@@ -140,6 +140,8 @@ impl DsqpExecutor {
         })
     }
 
+    // query_text 仅 ai-native 档消费（AutoEmbed 回退）；非 ai-native 档纯 BM25 不用文本
+    #[cfg_attr(not(feature = "ai-native"), allow(unused_variables))]
     fn resolve_query_vector<'a>(
         &self,
         req: &'a DsqpRequest,

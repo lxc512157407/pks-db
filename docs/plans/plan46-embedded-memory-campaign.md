@@ -37,6 +37,18 @@ cargo check --no-default-features --features embedded  # → 5 错误
 - **真正根因**：同事 WIP 改动在 engine_config.rs 引入的 cfg 条件不一致（调用点传 12 参数含 distributed，lib.rs:230 签名端 cfg 组合导致参数个数不匹配）
 - **下一步**：等同事提交 engine_config.rs 后，用干净 HEAD 重新验证；如仍红，则需修复 engine_config 的 cfg 适配（feature-gate 真债）
 
+**pks-executor feature 组合矩阵实测（2026-09-07，7 组全绿）**：
+```bash
+# check 5 组：mat-view 单开 / spatial+mat-view / vector-search+fulltext+mat-view / 裸开 / default 全开
+# clippy 2 组：vector-search+fulltext / learned-index
+```
+- 组合矩阵首跑暴露 3 处 feature 门真债，已清偿：
+  1. **mat-view 单开 E0277**：`pks-executor/Cargo.toml` 的 `mat-view` 缺 `pks-storage/approx-query` 转发——create/drop_view 收 `&dyn TableChangeNotifier`（trait 在 pks-approx，impl 在 pks-storage/approx-query 门下），不转发则单开时找不到 impl。已补 `mat-view = ["dep:pks-matview", "pks-storage/approx-query"]`
+  2. **import 未按方法门收窄**（`graph_altindex_camal_ops.rs`）：`PksError/PksResult`、`serde_json::json`、`HashMap` 等在 graph/learned-index 全关时 unused——已加 `#[cfg(any(feature = "graph", feature = "learned-index"))]`；`DsqpErrorCode` 仅 learned-index 方法用，单独 `#[cfg(feature = "learned-index")]`
+  3. **跨档 unused_variables**（`text_hybrid_ops.rs`）：`resolve_query_vector` 的 query_text 仅 ai-native 档 AutoEmbed 回退消费——已加 `#[cfg_attr(not(feature = "ai-native"), allow(unused_variables))]`
+- 修复后 7 组全部 exit=0（存量 unused 告警不计），pks-common 健康探测 0 错误
+- 对本战役意义：executor 层 feature 组合矩阵已绿，形态裁剪（§2①）在 executor 层无障碍；engine 层 engine_config.rs cfg 债仍待同事提交后复验
+
 **分析维度**：
 1. 二进制体积：default 全量 46MB（已测，pks-db.exe）→ embedded 形态 ?
 2. 启动基线内存：272MB → ?（**注意**：AI 能力常驻结构（HNSW/分词词表/图谱）属能力代价非浪费，按形态分别报账）

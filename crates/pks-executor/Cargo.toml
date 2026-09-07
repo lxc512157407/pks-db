@@ -65,7 +65,9 @@ graph = []
 spatial = ["dep:pks-spatial"]
 fulltext = ["dep:pks-fulltext"]
 approx-query = ["dep:pks-approx", "pks-storage/approx-query"]
-mat-view = ["dep:pks-matview"]
+# mat-view：create/drop_view 收 &dyn TableChangeNotifier（trait 在 pks-approx），
+# impl 在 pks-storage/approx-query 门下——不转发则 mat-view 单开 E0277
+mat-view = ["dep:pks-matview", "pks-storage/approx-query"]
 learned-index = ["dep:pks-learned-index"]
 # v1.6 S4：DSQP response_format="arrow" 载荷协商（默认关闭——json 零变化）
 payload_formats = ["dep:arrow-ipc", "dep:arrow-array", "dep:arrow-schema"]

@@ -5,13 +5,19 @@
 //! 2. AltIndexBuild/Lookup/Stats：替代索引
 
 use super::super::DsqpExecutor;
+#[cfg(any(feature = "graph", feature = "learned-index"))]
 use crate::error::{PksError, PksResult};
-use crate::protocol::{DsqpErrorCode, DsqpRequest, DsqpResponse};
+#[cfg(any(feature = "graph", feature = "learned-index"))]
+use crate::protocol::{DsqpRequest, DsqpResponse};
+#[cfg(feature = "learned-index")]
+use crate::protocol::DsqpErrorCode;
 #[cfg(feature = "learned-index")]
 use crate::storage::alt_index::AltIndexConfig;
 #[cfg(feature = "graph")]
 use crate::storage::graph_stream as gs;
+#[cfg(any(feature = "graph", feature = "learned-index"))]
 use serde_json::json;
+#[cfg(any(feature = "graph", feature = "learned-index"))]
 use std::collections::HashMap;
 
 impl DsqpExecutor {
