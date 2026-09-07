@@ -102,8 +102,8 @@ pub fn columnar_chunk_to_record_batch(
         .iter()
         .filter(|f| !f.hidden)
         .map(|f| {
-            match col_index.get(f.name.as_str()).copied() {
-                Some(ci) => build_column_from_chunk(&f.field_type, &chunk.columns[ci]),
+            match col_index.get(f.name.as_str()).copied().and_then(|ci| chunk.columns.get(ci)) {
+                Some(col) => build_column_from_chunk(&f.field_type, col),
                 None => {
                     // chunk 无此列（投影不匹配的兜底）→ 全 null 列
                     let n = chunk.num_rows();
@@ -176,10 +176,17 @@ pub fn merge_columnar_chunks(
 ) -> Result<ColumnarChunk, Vec<ColumnarChunk>> {
     use crate::storage::pks_backend::ChunkColumn;
     if chunks.len() == 1 {
-        return Ok(chunks.into_iter().next().expect("len==1 checked"));
+        // len==1 已检查；next() 必 Some，空组 Err 等价直通（调用方逐 chunk）
+        return match chunks.into_iter().next() {
+            Some(single) => Ok(single),
+            None => Err(Vec::new()),
+        };
     }
     let n_total: usize = chunks.iter().map(|c| c.num_rows()).sum();
-    let field_names = chunks[0].field_names.clone();
+    let Some(first) = chunks.first() else {
+        return Err(chunks);
+    };
+    let field_names = first.field_names.clone();
 
     let merge_one = |col_idx: usize| -> Option<ChunkColumn> {
         let mut acc: Option<ChunkColumn> = None;
@@ -305,8 +312,8 @@ fn concat_chunk_column(
             },
         ) => {
             let base = *oa.last()? as usize;
-            for &o in &ob[1..] {
-                oa.push((base + o as usize) as u32);
+            for o in ob.iter().skip(1) {
+                oa.push((base + *o as usize) as u32);
             }
             ba.extend_from_slice(bb);
             na.extend_from_slice(nb);
@@ -333,12 +340,13 @@ fn concat_chunk_column(
 /// 与 tpch_bench days_to_iso 互为逆变换（数据集 Date32 化同源）。
 pub fn iso_to_days(s: &str) -> Option<i32> {
     let bytes = s.as_bytes();
-    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+    if bytes.len() != 10 || bytes.get(4) != Some(&b'-') || bytes.get(7) != Some(&b'-') {
         return None;
     }
     let digit = |r: std::ops::Range<usize>| -> Option<i32> {
         let mut v = 0i32;
-        for &b in &bytes[r] {
+        let seg = bytes.get(r)?;
+        for &b in seg {
             if !b.is_ascii_digit() {
                 return None;
             }
@@ -403,6 +411,7 @@ pub enum PredValue {
 /// 结果 UNKNOWN → FilterExec 剔除；此处提前剔除等价）。
 /// 复杂度来自谓词 × 列类型的逐组合判定（比较分发热路径）。
 #[allow(clippy::cognitive_complexity)]
+#[allow(clippy::indexing_slicing)]
 pub fn chunk_live_rows(
     chunk: &crate::storage::pks_backend::ColumnarChunk,
     preds: &[ScanPredicate],
@@ -425,9 +434,9 @@ pub fn chunk_live_rows(
                 };
                 let _ = is_int;
                 for i in 0..n {
-                    if live[i]
+                    if live.get(i).copied().unwrap_or(false)
                         && !nulls.get(i).copied().unwrap_or(true)
-                        && !cmp_f64(values[i] as f64, rv, p.op)
+                        && !cmp_f64(values.get(i).copied().unwrap_or_default() as f64, rv, p.op)
                     {
                         live[i] = false;
                     }
@@ -440,9 +449,9 @@ pub fn chunk_live_rows(
                     _ => return None,
                 };
                 for i in 0..n {
-                    if live[i]
+                    if live.get(i).copied().unwrap_or(false)
                         && !nulls.get(i).copied().unwrap_or(true)
-                        && !cmp_f64(values[i] as f64, rv, p.op)
+                        && !cmp_f64(values.get(i).copied().unwrap_or_default() as f64, rv, p.op)
                     {
                         live[i] = false;
                     }
@@ -455,9 +464,9 @@ pub fn chunk_live_rows(
                     _ => return None,
                 };
                 for i in 0..n {
-                    if live[i]
+                    if live.get(i).copied().unwrap_or(false)
                         && !nulls.get(i).copied().unwrap_or(true)
-                        && !cmp_f64(values[i], rv, p.op)
+                        && !cmp_f64(values.get(i).copied().unwrap_or_default(), rv, p.op)
                     {
                         live[i] = false;
                     }
@@ -470,9 +479,9 @@ pub fn chunk_live_rows(
                     _ => return None,
                 };
                 for i in 0..n {
-                    if live[i]
+                    if live.get(i).copied().unwrap_or(false)
                         && !nulls.get(i).copied().unwrap_or(true)
-                        && !cmp_f64(values[i], rv, p.op)
+                        && !cmp_f64(values.get(i).copied().unwrap_or_default(), rv, p.op)
                     {
                         live[i] = false;
                     }
@@ -488,15 +497,18 @@ pub fn chunk_live_rows(
                     _ => return None,
                 };
                 for i in 0..n {
-                    if !live[i] {
+                    if !live.get(i).copied().unwrap_or(false) {
                         continue;
                     }
                     if nulls.get(i).copied().unwrap_or(true) {
                         live[i] = false;
                         continue;
                     }
-                    let seg = &bytes[offsets[i] as usize..offsets[i + 1] as usize];
-                    let hit = seg == sv;
+                    let (s, e) = (
+                        offsets.get(i).copied().unwrap_or(0) as usize,
+                        offsets.get(i + 1).copied().unwrap_or(0) as usize,
+                    );
+                    let hit = bytes.get(s..e).map(|seg| seg == sv).unwrap_or(false);
                     if (p.op == PredicateOp::Eq) != hit {
                         live[i] = false;
                     }
@@ -513,15 +525,18 @@ pub fn chunk_live_rows(
                 let bytes = buf.raw_bytes();
                 let offs = buf.offsets();
                 for i in 0..n {
-                    if !live[i] {
+                    if !live.get(i).copied().unwrap_or(false) {
                         continue;
                     }
                     if nulls.get(i).copied().unwrap_or(true) {
                         live[i] = false;
                         continue;
                     }
-                    let seg = &bytes[offs[i] as usize..offs[i + 1] as usize];
-                    let hit = seg == sv;
+                    let (s, e) = (
+                        offs.get(i).copied().unwrap_or(0) as usize,
+                        offs.get(i + 1).copied().unwrap_or(0) as usize,
+                    );
+                    let hit = bytes.get(s..e).map(|seg| seg == sv).unwrap_or(false);
                     if (p.op == PredicateOp::Eq) != hit {
                         live[i] = false;
                     }
@@ -532,7 +547,7 @@ pub fn chunk_live_rows(
             _ => return None,
         }
     }
-    Some((0..n).filter(|&i| live[i]).collect())
+    Some((0..n).filter(|&i| live.get(i).copied().unwrap_or(true)).collect())
 }
 
 #[inline]
@@ -577,25 +592,25 @@ pub fn prune_chunk_by_rows(
             field_names: chunk.field_names.clone(),
         });
     }
-    let keys: Vec<i64> = live.iter().map(|&i| chunk.keys[i]).collect();
+    let keys: Vec<i64> = live.iter().map(|&i| chunk.keys.get(i).copied().unwrap_or_default()).collect();
     let mut columns = Vec::with_capacity(chunk.columns.len());
     for col in &chunk.columns {
         columns.push(match col {
             ChunkColumn::I64 { values, nulls } => ChunkColumn::I64 {
-                values: live.iter().map(|&i| values[i]).collect(),
-                nulls: NullMask::new(live.iter().map(|&i| nulls[i]).collect()),
+                values: live.iter().map(|&i| values.get(i).copied().unwrap_or_default()).collect(),
+                nulls: NullMask::new(live.iter().map(|&i| nulls.get(i).copied().unwrap_or(true)).collect()),
             },
             ChunkColumn::SharedI64 { values, nulls } => ChunkColumn::I64 {
-                values: live.iter().map(|&i| values[i]).collect(),
-                nulls: NullMask::new(live.iter().map(|&i| nulls[i]).collect()),
+                values: live.iter().map(|&i| values.get(i).copied().unwrap_or_default()).collect(),
+                nulls: NullMask::new(live.iter().map(|&i| nulls.get(i).copied().unwrap_or(true)).collect()),
             },
             ChunkColumn::F64 { values, nulls } => ChunkColumn::F64 {
-                values: live.iter().map(|&i| values[i]).collect(),
-                nulls: NullMask::new(live.iter().map(|&i| nulls[i]).collect()),
+                values: live.iter().map(|&i| values.get(i).copied().unwrap_or_default()).collect(),
+                nulls: NullMask::new(live.iter().map(|&i| nulls.get(i).copied().unwrap_or(true)).collect()),
             },
             ChunkColumn::SharedF64 { values, nulls } => ChunkColumn::F64 {
-                values: live.iter().map(|&i| values[i]).collect(),
-                nulls: NullMask::new(live.iter().map(|&i| nulls[i]).collect()),
+                values: live.iter().map(|&i| values.get(i).copied().unwrap_or_default()).collect(),
+                nulls: NullMask::new(live.iter().map(|&i| nulls.get(i).copied().unwrap_or(true)).collect()),
             },
             // 其余变体：裁剪不可行——调用方退回原 chunk（多扫不算错）
             _ => return None,
@@ -643,12 +658,12 @@ pub fn columnar_chunk_into_record_batch(
                     // 顺序一致：直接按序 take（省 HashMap 查找）
                     let idx = next_idx;
                     next_idx += 1;
-                    columns[idx].take()
+                    columns.get_mut(idx).and_then(|c| c.take())
                 } else {
                     col_index
                         .get(f.name.as_str())
                         .copied()
-                        .and_then(|ci| columns[ci].take())
+                        .and_then(|ci| columns.get_mut(ci).and_then(|c| c.take()))
                 };
                 match (&f.field_type, taken) {
                 (FieldType::I64 | FieldType::Serial, Some(ChunkColumn::I64 { values, nulls })) => {
@@ -735,8 +750,7 @@ pub fn columnar_chunk_into_record_batch(
                             .collect();
                         let arr: ArrayRef = Arc::new(
                             Decimal128Array::from(v)
-                                .with_precision_and_scale(*precision, s_i8)
-                                .expect("precision/scale within FieldType::Decimal constraints"),
+                                .with_precision_and_scale(*precision, s_i8)?,
                         );
                         Ok(arr)
                     }
@@ -818,8 +832,7 @@ pub fn columnar_chunk_into_record_batch(
                             .collect();
                         let arr: ArrayRef = Arc::new(
                             Decimal128Array::from(v)
-                                .with_precision_and_scale(*precision, s_i8)
-                                .expect("precision/scale within FieldType::Decimal constraints"),
+                                .with_precision_and_scale(*precision, s_i8)?,
                         );
                         Ok(arr)
                     }
@@ -889,6 +902,7 @@ impl SharedNative for i128 {}
 /// 该 Vec——共享仅发生在干净块（无删除/无热区覆盖/已 finalize），update 走
 /// unfinalize→pending 整值替换，不原地改 Arc 内 Vec。
 /// nulls 语义与 owned 路径一致（true=NULL → validity 取反）；全 false 省略。
+#[allow(clippy::expect_used)] // NonNull::new 永远 Some（Vec 指针永不 null）
 fn primitive_shared<T: SharedNative>(
     dt: DataType,
     values: Arc<Vec<T>>,
@@ -917,6 +931,7 @@ fn primitive_shared<T: SharedNative>(
 /// SharedVarStr → Utf8 `StringArray`：bytes 缓冲零拷贝（owner = Arc<VarLenBuffer>），
 /// offsets 单遍 u32→i32、nulls 位打包（与 owned 路径 `utf8_from_parts` 同构）。
 /// 整块 UTF-8 预检失败返回 None（调用方回落借用版逐值路径，坏值→null 旧语义）。
+#[allow(clippy::expect_used)] // NonNull::new 永远 Some（Vec 指针永不 null）
 fn utf8_shared_from_parts(
     buf: Arc<crate::storage::columnar_store::types::VarLenBuffer>,
     nulls: NullMask,
@@ -951,7 +966,7 @@ fn utf8_shared_from_parts(
         let validity: Vec<bool> = nulls.iter().map(|x| !x).collect();
         b = b.nulls(Some(NullBuffer::from(validity)));
     }
-    Some(make_array(b.build().expect("offsets monotonic + UTF-8 pre-checked")))
+    Some(make_array(b.build().ok()?))
 }
 
 /// SharedVarStr → 借用版 VarStr（整块 UTF-8 预检失败的回落路径用）。
@@ -1017,12 +1032,16 @@ fn decimal_from_parts(
     let mut values: Vec<i128> = Vec::with_capacity(nulls.len());
     let mut out_nulls: Vec<bool> = Vec::with_capacity(nulls.len());
     for i in 0..nulls.len() {
-        let parsed = if nulls[i] {
+        let parsed = if nulls.get(i).copied().unwrap_or(true) {
             None
         } else {
-            let (s, e) = (offsets[i] as usize, offsets[i + 1] as usize);
-            std::str::from_utf8(&bytes[s..e])
-                .ok()
+            let (s, e) = (
+                offsets.get(i).copied().unwrap_or(0) as usize,
+                offsets.get(i + 1).copied().unwrap_or(0) as usize,
+            );
+            bytes
+                .get(s..e)
+                .and_then(|seg| std::str::from_utf8(seg).ok())
                 .and_then(|txt| parse_decimal_to_i128(txt, scale.max(0) as u8))
         };
         match parsed {
@@ -1112,11 +1131,14 @@ fn build_column_from_chunk(ft: &FieldType, col: &crate::storage::pks_backend::Ch
         ) => {
             let v: Vec<Option<&str>> = (0..nulls.len())
                 .map(|i| {
-                    if nulls[i] {
+                    if nulls.get(i).copied().unwrap_or(true) {
                         return None;
                     }
-                    let (s, e) = (offsets[i] as usize, offsets[i + 1] as usize);
-                    std::str::from_utf8(&bytes[s..e]).ok()
+                    let (s, e) = (
+                        offsets.get(i).copied().unwrap_or(0) as usize,
+                        offsets.get(i + 1).copied().unwrap_or(0) as usize,
+                    );
+                    bytes.get(s..e).and_then(|seg| std::str::from_utf8(seg).ok())
                 })
                 .collect();
             Arc::new(v.into_iter().collect::<StringArray>())
@@ -1150,11 +1172,10 @@ fn build_column_from_chunk(ft: &FieldType, col: &crate::storage::pks_backend::Ch
                     }
                 })
                 .collect();
-            Arc::new(
-                Decimal128Array::from(v)
-                    .with_precision_and_scale(p, s_i8)
-                    .expect("precision/scale within FieldType::Decimal constraints"),
-            )
+            // 真不变量：p/s 已由 FieldType::Decimal 构造校验，恒在 Decimal128 域内
+            #[allow(clippy::unwrap_used)] // 真不变量：p/s 已由 FieldType::Decimal 构造校验
+            let arr = Decimal128Array::from(v).with_precision_and_scale(p, s_i8).unwrap();
+            Arc::new(arr)
         }
         // Decimal ← VarStr chunk：从 &str 切片直解 i128，无中间 String
         (
@@ -1169,20 +1190,23 @@ fn build_column_from_chunk(ft: &FieldType, col: &crate::storage::pks_backend::Ch
             let s_i8: i8 = *scale as i8;
             let v: Vec<Option<i128>> = (0..nulls.len())
                 .map(|i| {
-                    if nulls[i] {
+                    if nulls.get(i).copied().unwrap_or(true) {
                         return None;
                     }
-                    let (s, e) = (offsets[i] as usize, offsets[i + 1] as usize);
-                    std::str::from_utf8(&bytes[s..e])
-                        .ok()
+                    let (s, e) = (
+                        offsets.get(i).copied().unwrap_or(0) as usize,
+                        offsets.get(i + 1).copied().unwrap_or(0) as usize,
+                    );
+                    bytes
+                        .get(s..e)
+                        .and_then(|seg| std::str::from_utf8(seg).ok())
                         .and_then(|txt| parse_decimal_to_i128(txt, *scale))
                 })
                 .collect();
-            Arc::new(
-                Decimal128Array::from(v)
-                    .with_precision_and_scale(p, s_i8)
-                    .expect("precision/scale within FieldType::Decimal constraints"),
-            )
+            // 真不变量：p/s 已由 FieldType::Decimal 构造校验，恒在 Decimal128 域内
+            #[allow(clippy::unwrap_used)] // 真不变量：p/s 已由 FieldType::Decimal 构造校验
+            let arr = Decimal128Array::from(v).with_precision_and_scale(p, s_i8).unwrap();
+            Arc::new(arr)
         }
         // 其余组合（类型不匹配 / Compact 回退列）：逐值还原走旧路径，语义零偏差
         _ => {
@@ -1271,9 +1295,9 @@ fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> ArrayRef {
             return None;
         }
         let mut bytes = [0u8; 16];
-        for i in 0..16 {
-            let byte_str = &hex_str[i * 2..i * 2 + 2];
-            bytes[i] = u8::from_str_radix(byte_str, 16).ok()?;
+        for (i, byte) in bytes.iter_mut().enumerate() {
+            let byte_str = hex_str.get(i * 2..i * 2 + 2)?;
+            *byte = u8::from_str_radix(byte_str, 16).ok()?;
         }
         Some(bytes.to_vec())
     };
@@ -1332,18 +1356,40 @@ fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> ArrayRef {
 
         // 🎯 新增类型的 Arrow 数组构建（简化处理）
         FieldType::Date => {
-            // Date 类型作为 Int32 存储
+            // Date 类型作为 Int32 存储。字符串形态（SQL INSERT 'YYYY-MM-DD' 字面量
+            // 从热区 Compact 路径直达此处）按 ISO 解析为 days since epoch——
+            // 与 storage 写侧 build_gen_col_temporal / iso_date_to_days 同一语义。
             let v: Vec<Option<i32>> = values
                 .iter()
-                .map(|opt| opt.and_then(|c| c.as_i64().map(|d| d as i32)))
+                .map(|opt| {
+                    opt.and_then(|c| match c {
+                        CompactValue::I64(x) => Some(*x as i32),
+                        CompactValue::U64(x) => Some(*x as i32),
+                        CompactValue::String(s) => {
+                            pks_common::entity::extended_types::ExtendedValue::iso_date_to_days(s)
+                        }
+                        CompactValue::SmallStr(s) => pks_common::entity::extended_types::ExtendedValue::iso_date_to_days(s.as_str()),
+                        _ => None,
+                    })
+                })
                 .collect();
             Arc::new(datafusion::arrow::array::Date32Array::from(v))
         }
         FieldType::Timestamp => {
-            // Timestamp 类型作为 Int64 存储
+            // Timestamp 类型作为 Int64 存储。字符串形态同 Date 分支（ISO → secs）。
             let v: Vec<Option<i64>> = values
                 .iter()
-                .map(|opt| opt.and_then(|c| c.as_i64()))
+                .map(|opt| {
+                    opt.and_then(|c| match c {
+                        CompactValue::I64(x) => Some(*x),
+                        CompactValue::U64(x) => Some(*x as i64),
+                        CompactValue::String(s) => {
+                            pks_common::entity::extended_types::ExtendedValue::iso_ts_to_secs(s)
+                        }
+                        CompactValue::SmallStr(s) => pks_common::entity::extended_types::ExtendedValue::iso_ts_to_secs(s.as_str()),
+                        _ => None,
+                    })
+                })
                 .collect();
             Arc::new(datafusion::arrow::array::TimestampSecondArray::from(v))
         }
@@ -1358,11 +1404,10 @@ fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> ArrayRef {
                 .iter()
                 .map(|opt| opt.and_then(|c| parse_decimal_to_i128(&c.to_string(), *scale)))
                 .collect();
-            Arc::new(
-                Decimal128Array::from(v)
-                    .with_precision_and_scale(p, s_i8)
-                    .expect("precision/scale within FieldType::Decimal constraints"),
-            )
+            // 真不变量：p/s 已由 FieldType::Decimal 构造校验，恒在 Decimal128 域内
+            #[allow(clippy::unwrap_used)] // 真不变量：p/s 已由 FieldType::Decimal 构造校验
+            let arr = Decimal128Array::from(v).with_precision_and_scale(p, s_i8).unwrap();
+            Arc::new(arr)
         }
         FieldType::Enum { .. } => {
             // Enum 类型作为字符串存储

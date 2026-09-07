@@ -167,6 +167,12 @@ pub fn is_complex_statement(stmt: &Statement) -> bool {
             if select.having.is_some() {
                 return true;
             }
+            // QUALIFY —— DSQP 转译器不认识该子句，走 DSQP 会被静默丢弃
+            // （返回未过滤全表，DuckDB SLT qualify 12 条 mismatch 实锤）。
+            // DataFusion 55 原生完整支持（datafusion-sql select.rs 别名解引用+Filter 落地）。
+            if select.qualify.is_some() {
+                return true;
+            }
             // 投影含函数调用（聚合 / 窗口函数也是 Expr::Function）→ DSQP 不支持
             if select.projection.iter().any(proj_has_function) {
                 return true;

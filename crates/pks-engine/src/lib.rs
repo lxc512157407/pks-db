@@ -663,8 +663,13 @@ impl PksDb {
         self.register_table_handle(entity.clone());
         self.executor.clear_plan_cache();
         // DDL 变更后联动失效所有缓存（结果缓存 + 过滤计划缓存）
-        // F6: 迁移到实例级 cache_manager（原全局 crate::cache::* 已移除）
-        self.cache_manager.invalidate_on_ddl(&entity.table_name);
+        // F6: 迁移到实例级 cache_manager。
+        // 🔴 键修正（2026-09-07 SLT eq_ineq_join 追踪）：缓存 mapping 键是
+        // cache_table_key()（`{instance}::{table}` 命名空间，PUT 侧统一），
+        // 裸表名与之不匹配 → DDL 后结果缓存永不失效，同名重建表读到旧 schema
+        // 的缓存响应（DROP+CREATE 后 SELECT * 仍返回旧列集）。
+        self.cache_manager
+            .invalidate_on_ddl(&format!("{}::{}", self.executor.instance_id, entity.table_name));
         // 持久化 entity_graph 到磁盘（reopen 时恢复）
         crate::executor::entity_persist::save_entity_graph(&self.persist_dir, &self.entity_graph)?;
         // 持久化 per-table AUTO_ID，避免下次启动全表扫描
@@ -722,8 +727,11 @@ impl PksDb {
         self.remove_table_handle(table);
         self.executor.clear_plan_cache();
         // DDL 变更后联动失效所有缓存（结果缓存 + 过滤计划缓存）
-        // F6: 迁移到实例级 cache_manager
-        self.cache_manager.invalidate_on_ddl(table);
+        // F6: 迁移到实例级 cache_manager。
+        // 🔴 键修正（同 create_table 处）：mapping 键带 instance 前缀，须用
+        // cache_table_key 才能命中——裸表名失效全部 miss（缓存服务旧 schema）。
+        self.cache_manager
+            .invalidate_on_ddl(&format!("{}::{}", self.executor.instance_id, table));
         // 持久化更新后的 entity_graph（覆盖写入最新快照）
         crate::executor::entity_persist::save_entity_graph(&self.persist_dir, &self.entity_graph)?;
         // 🟡-1 修复：DDL 审计失败不阻塞删表，但需可观测。
@@ -986,6 +994,15 @@ impl PksDb {
 
     /// 备份数据库（KV 刷盘 + 向量索引快照导出）
     pub fn backup(&self, path: &str) -> PksResult<crate::protocol::DsqpResponse> {
+        // ── 故障注入点（plan41 #7 按新模块扩 failpoint）──
+        // backup 持久化失败注入：验证调用方得 Err + 半截备份不留档
+        //（restore 侧拒收不完整快照，见 restore_drill_tests 篡改拒收面）。
+        #[cfg(feature = "failpoints")]
+        fail::fail_point!("engine_backup", |_| {
+            Err(crate::error::PksError::StorageError(
+                "injected: engine backup failure".into(),
+            ))
+        });
         let request = crate::protocol::DsqpRequest {
             operation: crate::protocol::DsqpOperation::Backup,
             backup_path: Some(path.to_string()),
@@ -998,6 +1015,14 @@ impl PksDb {
 
     /// 从备份恢复数据库（向量索引重建）
     pub fn restore(&self, path: &str) -> PksResult<crate::protocol::DsqpResponse> {
+        // ── 故障注入点（plan41 #7）──
+        // restore 失败注入：验证失败后库仍可服务（不半死状态）
+        #[cfg(feature = "failpoints")]
+        fail::fail_point!("engine_restore", |_| {
+            Err(crate::error::PksError::StorageError(
+                "injected: engine restore failure".into(),
+            ))
+        });
         let request = crate::protocol::DsqpRequest {
             operation: crate::protocol::DsqpOperation::Restore,
             backup_path: Some(path.to_string()),
@@ -1389,6 +1414,10 @@ mod round16_ffx_engine_boundary_tests;
 
 #[cfg(test)]
 mod svfusion_engine_tests;
+
+// plan41 #7：backup/restore 故障注入（fail-rs；仅 failpoints feature 下编译）
+#[cfg(all(test, feature = "failpoints"))]
+mod engine_backup_restore_failpoints_tests;
 
 // ── 断链测试接回（CR-2026-09-06-OrphanResurrection）──
 

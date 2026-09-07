@@ -48,8 +48,15 @@ impl PksSessionContext {
     ///
     /// **Phase 1-4**：自动从 `__foreign_tables` 系统表恢复外部表本地化进度。
     pub fn new(db: &PksDb) -> Self {
+        // 调大递归限制：sqlite-slt 语料大量复杂子查询（plan41 刀2）
+        // 默认 50 不够会报 RecursionLimitExceeded
+        let config = datafusion::prelude::SessionConfig::new()
+            .set_usize("datafusion.sql_parser.recursion_limit", 200);
         let ctx = SessionContext::new_with_state(
-            Self::state_with_pks_rules(SessionStateBuilder::new_with_default_features()),
+            Self::state_with_pks_rules(
+                SessionStateBuilder::new_with_default_features()
+                    .with_config(config),
+            ),
         );
         Self::with_session(ctx, db)
     }
@@ -65,7 +72,9 @@ impl PksSessionContext {
     /// 注意：扫描侧（PksScanExec 的块解压分配）不进 DataFusion 内存池的账
     /// ——那是存储层开销，报告口径须分开记录（plan36 文档已注明）。
     pub fn new_with_runtime(db: &PksDb, rt: Arc<datafusion::execution::runtime_env::RuntimeEnv>) -> Self {
-        let config = datafusion::prelude::SessionConfig::new();
+        // 调大递归限制：sqlite-slt 语料大量复杂子查询（plan41 刀2）
+        let config = datafusion::prelude::SessionConfig::new()
+            .set_usize("datafusion.sql_parser.recursion_limit", 200);
         let ctx = SessionContext::new_with_state(
             Self::state_with_pks_rules(
                 SessionStateBuilder::new_with_default_features()
@@ -544,10 +553,10 @@ impl PksSessionContext {
     ) -> datafusion::common::Result<datafusion::arrow::datatypes::SchemaRef> {
         let sql = format!("SELECT * FROM {} LIMIT 0", external_table);
         let batches = self.sql(&sql).await?;
-        if batches.is_empty() {
-            return Ok(Arc::new(datafusion::arrow::datatypes::Schema::empty()));
-        }
-        Ok(batches[0].schema())
+        Ok(batches
+            .first()
+            .map(|b| b.schema())
+            .unwrap_or_else(|| Arc::new(datafusion::arrow::datatypes::Schema::empty())))
     }
 
     /// 列出所有已注册的外部表元数据。
@@ -951,7 +960,10 @@ fn parse_conn_str_params(
     params
 }
 
-#[cfg(all(test, feature = "datafusion-integration"))]
+// cfg 门与被测函数对齐：parse_conn_str_params 在 external-tables 门后，
+// 单测也须同门（原 datafusion-integration 门导致 lib test 在该组合下编译炸，
+// E0432 unresolved import——pre-existing，随 2026-09-07 sweep 回归一起修）。
+#[cfg(all(test, feature = "external-tables"))]
 mod conn_str_tests {
     use super::parse_conn_str_params;
     use secrecy::ExposeSecret;

@@ -54,6 +54,13 @@ pub(crate) enum ColKind {
     Str,
 }
 
+/// Date/Timestamp 列的字符串边界转换目标（build_gen_col_temporal 用）。
+#[derive(Clone, Copy)]
+pub(crate) enum TemporalKind {
+    Date,
+    Timestamp,
+}
+
 /// 列累加器：在 build_block_from_raw 的单遍扫描中按列收集 typed buffer + min/max
 enum ColAcc {
     I64(Vec<i64>, i64, i64),
@@ -112,8 +119,8 @@ fn build_value_column(
     bloom: &mut FieldBloomFilters,
     null_bitmap: &mut [bool],
 ) -> TypedColumn {
-    let kind = if col_idx < field_types.len() {
-        ColKind::from_field_type(&field_types[col_idx])
+    let kind = if let Some(ft) = field_types.get(col_idx) {
+        ColKind::from_field_type(ft)
     } else {
         ColKind::I64
     };
@@ -123,11 +130,12 @@ fn build_value_column(
         ColKind::Bool => build_bool_value_column(rows, col_idx, null_bitmap),
         ColKind::Str => {
             // Decimal 列特殊处理：parse 一次存 i128（不走 Str 文本管道）
-            if col_idx < field_types.len()
-                && matches!(&field_types[col_idx], FieldType::Decimal { .. })
-            {
-                let scale = match &field_types[col_idx] {
-                    FieldType::Decimal { scale, .. } => *scale,
+            let is_decimal = field_types
+                .get(col_idx)
+                .is_some_and(|ft| matches!(ft, FieldType::Decimal { .. }));
+            if is_decimal {
+                let scale = match field_types.get(col_idx) {
+                    Some(FieldType::Decimal { scale, .. }) => *scale,
                     _ => 0,
                 };
                 build_decimal_value_column(rows, col_idx, scale, null_bitmap)
@@ -149,7 +157,9 @@ fn build_i64_value_column(
         match values.get(col_idx) {
             Some(Value::Number(n)) => buf.push(n.as_i64().unwrap_or(0)),
             Some(Value::Null) | None => {
-                null_bitmap[i] = true;
+                if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                 buf.push(0);
             }
             Some(Value::String(s)) => buf.push(s.parse::<i64>().unwrap_or(0)),
@@ -171,7 +181,9 @@ fn build_f64_value_column(
         match values.get(col_idx) {
             Some(Value::Number(n)) => buf.push(n.as_f64().unwrap_or(0.0)),
             Some(Value::Null) | None => {
-                null_bitmap[i] = true;
+                if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                 buf.push(0.0);
             }
             Some(Value::String(s)) => buf.push(s.parse::<f64>().unwrap_or(0.0)),
@@ -193,7 +205,9 @@ fn build_bool_value_column(
         match values.get(col_idx) {
             Some(Value::Bool(b)) => buf.push(*b),
             Some(Value::Null) | None => {
-                null_bitmap[i] = true;
+                if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                 buf.push(false);
             }
             Some(Value::Number(n)) => buf.push(n.as_i64().map(|x| x != 0).unwrap_or(false)),
@@ -231,7 +245,9 @@ fn build_str_value_column(
                 buf.push_string(s);
             }
             Some(Value::Null) | None => {
-                null_bitmap[i] = true;
+                if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                 buf.push(&[]);
             }
             Some(other) => {
@@ -267,7 +283,9 @@ fn build_decimal_value_column(
         }) {
             Some(raw) => buf.push(raw),
             None => {
-                null_bitmap[i] = true;
+                if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                 buf.push(0);
             }
         }
@@ -508,7 +526,32 @@ impl super::PaxTable {
                     Self::build_gen_col_bool(rows, col_idx, &mut null_bitmap, &mut null_count)
                 }
                 ColKind::I64 => {
-                    Self::build_gen_col_i64(rows, col_idx, &mut null_bitmap, &mut null_count, n)
+                    // Date/Timestamp 列的字符串字面量边界转换：SQL INSERT 的
+                    // '2019-01-02' 到这里是 CompactValue::SmallStr，不转会被
+                    // i64 构建器标 null（DuckDB SLT qualify power 表 rank=2 零行实锤）。
+                    // 转换函数与 Arrow Date32/Timestamp(s) 同构（days/secs since epoch）。
+                    let temporal = if has_schema && col_idx < field_types.len() {
+                        match &field_types[col_idx] {
+                            FieldType::Date => Some(TemporalKind::Date),
+                            FieldType::Timestamp => Some(TemporalKind::Timestamp),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                    match temporal {
+                        Some(kind) => Self::build_gen_col_temporal(
+                            rows,
+                            col_idx,
+                            kind,
+                            &mut null_bitmap,
+                            &mut null_count,
+                            n,
+                        ),
+                        None => {
+                            Self::build_gen_col_i64(rows, col_idx, &mut null_bitmap, &mut null_count, n)
+                        }
+                    }
                 }
             };
 
@@ -571,7 +614,9 @@ impl super::PaxTable {
                     max_v = max_v.map(|m| m.max(raw)).or(Some(raw));
                 }
                 None => {
-                    null_bitmap[i] = true;
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                     *null_count += 1;
                     buf.push(0);
                 }
@@ -625,7 +670,9 @@ impl super::PaxTable {
                     as_str = Some(std::borrow::Cow::Owned(s));
                 }
                 CompactValue::Null => {
-                    null_bitmap[i] = true;
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                     *null_count += 1;
                 }
                 CompactValue::I64(x) => as_str = Some(std::borrow::Cow::Owned(x.to_string())),
@@ -679,7 +726,9 @@ impl super::PaxTable {
             match cv {
                 CompactValue::Bool(b) => buf.push(*b),
                 CompactValue::Null => {
-                    null_bitmap[i] = true;
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                     *null_count += 1;
                     buf.push(false);
                 }
@@ -764,12 +813,16 @@ impl super::PaxTable {
                         *max_v = *x;
                     }
                 } else {
-                    null_bitmap[i] = true;
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                     *null_count += 1;
                     buf.push(0.0);
                 }
             } else {
-                null_bitmap[i] = true;
+                if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                 *null_count += 1;
                 buf.push(0.0);
             }
@@ -824,7 +877,9 @@ impl super::PaxTable {
                     }
                 }
                 CompactValue::Null => {
-                    null_bitmap[i] = true;
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                     *null_count += 1;
                     buf.push(0.0);
                 }
@@ -834,6 +889,72 @@ impl super::PaxTable {
     }
 
     /// build_block_generic 辅助：I64 列构建（含 B9 fast-path：首非Null为 I64 则纯 I64 提取）。
+    /// Date/Timestamp 列构建：I64 直通 + 字符串字面量按 ISO 解析
+    /// （Date→days、Timestamp→secs，`ExtendedValue::iso_date_to_days`/
+    /// `iso_ts_to_secs`；非法格式标 null 位，与 Decimal 脏值同语义）。
+    #[allow(clippy::type_complexity)]
+    fn build_gen_col_temporal<C: AsRef<[CompactValue]>>(
+        rows: &[(i64, C)],
+        col_idx: usize,
+        kind: TemporalKind,
+        null_bitmap: &mut [bool],
+        null_count: &mut usize,
+        n: usize,
+    ) -> (TypedColumn, ColumnValue, ColumnValue) {
+        let to_i64 = |cv: &CompactValue| -> Option<i64> {
+            match cv {
+                CompactValue::I64(x) => Some(*x),
+                CompactValue::U64(x) => Some(*x as i64),
+                CompactValue::String(s) => match kind {
+                    TemporalKind::Date => {
+                        pks_common::entity::extended_types::ExtendedValue::iso_date_to_days(s).map(|d| d as i64)
+                    }
+                    TemporalKind::Timestamp => {
+                        pks_common::entity::extended_types::ExtendedValue::iso_ts_to_secs(s)
+                    }
+                },
+                CompactValue::SmallStr(s) => match kind {
+                    TemporalKind::Date => {
+                        pks_common::entity::extended_types::ExtendedValue::iso_date_to_days(s.as_str())
+                            .map(|d| d as i64)
+                    }
+                    TemporalKind::Timestamp => {
+                        pks_common::entity::extended_types::ExtendedValue::iso_ts_to_secs(s.as_str())
+                    }
+                },
+                _ => None,
+            }
+        };
+        let mut buf = Vec::with_capacity(n);
+        let mut min_v = i64::MAX;
+        let mut max_v = i64::MIN;
+        for (i, (_, cvs)) in rows.iter().enumerate() {
+            let slice = cvs.as_ref();
+            let cv = if col_idx < slice.len() {
+                unsafe { slice.get_unchecked(col_idx) }
+            } else {
+                &CompactValue::Null
+            };
+            match to_i64(cv) {
+                Some(v) => {
+                    buf.push(v);
+                    min_v = min_v.min(v);
+                    max_v = max_v.max(v);
+                }
+                None => {
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                        *slot = true;
+                    }
+                    *null_count += 1;
+                    buf.push(0);
+                }
+            }
+        }
+        let zone_min = if min_v <= max_v { ColumnValue::I64(min_v) } else { ColumnValue::Null };
+        let zone_max = if min_v <= max_v { ColumnValue::I64(max_v) } else { ColumnValue::Null };
+        (TypedColumn::I64(std::sync::Arc::new(buf)), zone_min, zone_max)
+    }
+
     fn build_gen_col_i64<C: AsRef<[CompactValue]>>(
         rows: &[(i64, C)],
         col_idx: usize,
@@ -927,13 +1048,17 @@ impl super::PaxTable {
                         }
                     }
                     _ => {
-                        null_bitmap[i] = true;
+                        if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                         *null_count += 1;
                         buf.push(0);
                     }
                 }
             } else {
-                null_bitmap[i] = true;
+                if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                 *null_count += 1;
                 buf.push(0);
             }
@@ -978,14 +1103,18 @@ impl super::PaxTable {
                     }
                 }
                 CompactValue::Null => {
-                    null_bitmap[i] = true;
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                     *null_count += 1;
                     buf.push(0);
                 }
                 // 类型不匹配（Str/F64 混入整数列）不能静默清零——必须标 null，
                 // 否则值 0 会冒充真实数据（2026-08-24 复查 fast/slow 对齐时补）
                 _ => {
-                    null_bitmap[i] = true;
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
                     *null_count += 1;
                     buf.push(0);
                 }
@@ -1112,7 +1241,11 @@ impl super::PaxTable {
                 continue;
             }
 
-            let bitmap = u64::from_le_bytes(payload[0..8].try_into().unwrap_or([0; 8]));
+            let bitmap = payload
+        .get(0..8)
+        .and_then(|s| s.try_into().ok())
+        .map(u64::from_le_bytes)
+        .unwrap_or(0);
             let mut pos = 8usize;
 
             // ── schema 驱动快路径：全字段 present + 全定长 → unsafe 裸读 ──
@@ -1583,8 +1716,11 @@ impl super::PaxTable {
         };
         if !tagged {
             // V3: raw LE 直读，8B
-            if *pos + 8 <= payload.len() {
-                let val = i64::from_le_bytes(payload[*pos..*pos + 8].try_into().unwrap_or([0; 8]));
+            if let Some(val) = payload
+                .get(*pos..*pos + 8)
+                .and_then(|s| s.try_into().ok())
+                .map(i64::from_le_bytes)
+            {
                 acc.push(val);
                 if val < *min_v {
                     *min_v = val;
@@ -1594,13 +1730,18 @@ impl super::PaxTable {
                 }
                 *pos += 8;
             } else {
-                null_bitmaps[field_idx][row_idx] = true;
+                if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+                    *nb = true;
+                }
                 acc.push(0);
             }
-        } else if *pos + 9 <= payload.len() && payload[*pos] == 0x02 {
+        } else if payload.get(*pos).is_some_and(|&t| t == 0x02) && *pos + 9 <= payload.len() {
             // V2: tag 0x02 + 8B XOR 编码
-            let encoded =
-                u64::from_le_bytes(payload[*pos + 1..*pos + 9].try_into().unwrap_or([0; 8]));
+            let encoded = payload
+                .get(*pos + 1..*pos + 9)
+                .and_then(|s| s.try_into().ok())
+                .map(u64::from_le_bytes)
+                .unwrap_or(0);
             let val = (encoded ^ 0x8000000000000000) as i64;
             acc.push(val);
             if val < *min_v {
@@ -1622,7 +1763,9 @@ impl super::PaxTable {
                 row_idx,
             );
         } else {
-            null_bitmaps[field_idx][row_idx] = true;
+            if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+                *nb = true;
+            }
             acc.push(0);
         }
     }
@@ -1640,7 +1783,9 @@ impl super::PaxTable {
         field_idx: usize,
         row_idx: usize,
     ) {
-        let (cv, sz) = pks_common::binary_codec::decode_value_from_bytes(&payload[*pos..])
+        let (cv, sz) = payload
+            .get(*pos..)
+            .and_then(pks_common::binary_codec::decode_value_from_bytes)
             .unwrap_or((CompactValue::Null, 0));
         *pos += sz;
         let val = match cv {
@@ -1648,7 +1793,11 @@ impl super::PaxTable {
             CompactValue::U64(x) => x as i64,
             CompactValue::F64(x) => x as i64,
             _ => {
-                null_bitmaps[field_idx][row_idx] = true;
+                if let Some(nb) =
+                    null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx))
+                {
+                    *nb = true;
+                }
                 0
             }
         };
@@ -1682,8 +1831,11 @@ impl super::PaxTable {
         };
         if !tagged {
             // V3: raw IEEE 754 bits，8B
-            if *pos + 8 <= payload.len() {
-                let val = f64::from_le_bytes(payload[*pos..*pos + 8].try_into().unwrap_or([0; 8]));
+            if let Some(val) = payload
+                .get(*pos..*pos + 8)
+                .and_then(|s| s.try_into().ok())
+                .map(f64::from_le_bytes)
+            {
                 acc.push(val);
                 if val < *min_v {
                     *min_v = val;
@@ -1693,13 +1845,18 @@ impl super::PaxTable {
                 }
                 *pos += 8;
             } else {
-                null_bitmaps[field_idx][row_idx] = true;
+                if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+                    *nb = true;
+                }
                 acc.push(0.0);
             }
-        } else if *pos + 9 <= payload.len() && payload[*pos] == 0x04 {
+        } else if payload.get(*pos).is_some_and(|&t| t == 0x04) && *pos + 9 <= payload.len() {
             // V2: tag 0x04 + 8B sign-flip 编码
-            let signed_bits =
-                u64::from_le_bytes(payload[*pos + 1..*pos + 9].try_into().unwrap_or([0; 8]));
+            let signed_bits = payload
+                .get(*pos + 1..*pos + 9)
+                .and_then(|s| s.try_into().ok())
+                .map(u64::from_le_bytes)
+                .unwrap_or(0);
             let bits = signed_bits ^ (((signed_bits >> 63).wrapping_sub(1)) | 0x8000000000000000);
             let val = f64::from_bits(bits);
             acc.push(val);
@@ -1722,13 +1879,14 @@ impl super::PaxTable {
                 row_idx,
             );
         } else {
-            null_bitmaps[field_idx][row_idx] = true;
+            if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+                *nb = true;
+            }
             acc.push(0.0);
         }
     }
 
     /// CompactValue 回退解码 f64（decode_slow_f64 辅助）
-    /// 复杂度来自 8 参数的 CompactValue 解析分发。
     #[allow(clippy::too_many_arguments)]
     fn decode_f64_from_compact(
         payload: &[u8],
@@ -1740,7 +1898,9 @@ impl super::PaxTable {
         field_idx: usize,
         row_idx: usize,
     ) {
-        let (cv, sz) = pks_common::binary_codec::decode_value_from_bytes(&payload[*pos..])
+        let (cv, sz) = payload
+            .get(*pos..)
+            .and_then(pks_common::binary_codec::decode_value_from_bytes)
             .unwrap_or((CompactValue::Null, 0));
         *pos += sz;
         let val = match cv {
@@ -1748,7 +1908,9 @@ impl super::PaxTable {
             CompactValue::I64(x) => x as f64,
             CompactValue::U64(x) => x as f64,
             _ => {
-                null_bitmaps[field_idx][row_idx] = true;
+                if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+                    *nb = true;
+                }
                 0.0
             }
         };
@@ -1777,32 +1939,48 @@ impl super::PaxTable {
         let acc = if let ColAcc::Bool(a) = &mut accs[field_idx] {
             a
         } else {
-            unreachable!()
+            return; // 类型不匹配时静默跳过（编码错误无法恢复）
         };
         if !tagged {
-            if *pos < payload.len() {
-                acc.push(payload[*pos] != 0);
+            if let Some(&b) = payload.get(*pos) {
+                acc.push(b != 0);
                 *pos += 1;
             } else {
-                null_bitmaps[field_idx][row_idx] = true;
+                if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+                    *nb = true;
+                }
                 acc.push(false);
             }
-        } else if *pos + 2 <= payload.len() && payload[*pos] == 0x01 {
-            acc.push(payload[*pos + 1] != 0);
-            *pos += 2;
+        } else if payload.get(*pos).is_some_and(|&t| t == 0x01) && *pos + 2 <= payload.len() {
+            // V2: tag 0x01 + 1B value
+            if let Some(&b) = payload.get(*pos + 1) {
+                acc.push(b != 0);
+                *pos += 2;
+            } else {
+                if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+                    *nb = true;
+                }
+                acc.push(false);
+            }
         } else if *pos < payload.len() {
-            let (cv, sz) =
-                decode_value_from_bytes(&payload[*pos..]).unwrap_or((CompactValue::Null, 0));
+            let (cv, sz) = payload
+                .get(*pos..)
+                .and_then(decode_value_from_bytes)
+                .unwrap_or((CompactValue::Null, 0));
             *pos += sz;
             match cv {
                 CompactValue::Bool(b) => acc.push(b),
                 _ => {
-                    null_bitmaps[field_idx][row_idx] = true;
+                    if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+                        *nb = true;
+                    }
                     acc.push(false);
                 }
             }
         } else {
-            null_bitmaps[field_idx][row_idx] = true;
+            if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+                *nb = true;
+            }
             acc.push(false);
         }
     }
@@ -1823,39 +2001,52 @@ impl super::PaxTable {
         let acc = if let ColAcc::Str(a) = &mut accs[field_idx] {
             a
         } else {
-            unreachable!()
+            return; // 类型不匹配时静默跳过（编码错误无法恢复）
         };
         if !tagged {
-            if *pos + 4 <= payload.len() {
-                let len = u32::from_le_bytes(payload[*pos..*pos + 4].try_into().unwrap_or([0; 4]))
-                    as usize;
+            if let Some(len) = payload
+                .get(*pos..*pos + 4)
+                .and_then(|s| s.try_into().ok())
+                .map(u32::from_le_bytes)
+                .map(|l| l as usize)
+            {
                 *pos += 4;
-                if *pos + len <= payload.len() {
-                    acc.push(&payload[*pos..*pos + len]);
+                if let Some(bytes) = payload.get(*pos..*pos + len) {
+                    acc.push(bytes);
                     *pos += len;
                 } else {
-                    null_bitmaps[field_idx][row_idx] = true;
+                    if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+                        *nb = true;
+                    }
                     acc.push(&[]);
                 }
             } else {
-                null_bitmaps[field_idx][row_idx] = true;
+                if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+                    *nb = true;
+                }
                 acc.push(&[]);
             }
         } else if *pos < payload.len() {
-            let (cv, sz) =
-                decode_value_from_bytes(&payload[*pos..]).unwrap_or((CompactValue::Null, 0));
+            let (cv, sz) = payload
+                .get(*pos..)
+                .and_then(decode_value_from_bytes)
+                .unwrap_or((CompactValue::Null, 0));
             *pos += sz;
             match cv {
                 CompactValue::String(s) => acc.push_string(s),
                 CompactValue::SmallStr(s) => acc.push(s.as_str().as_bytes()),
                 CompactValue::Json(val) => acc.push_string(val.to_string()),
                 _ => {
-                    null_bitmaps[field_idx][row_idx] = true;
+                    if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+                        *nb = true;
+                    }
                     acc.push(&[]);
                 }
             }
         } else {
-            null_bitmaps[field_idx][row_idx] = true;
+            if let Some(nb) = null_bitmaps.get_mut(field_idx).and_then(|nb| nb.get_mut(row_idx)) {
+                *nb = true;
+            }
             acc.push(&[]);
         }
     }

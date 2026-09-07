@@ -62,9 +62,37 @@ impl ExtendedValue {
         // 审计 11 🟠-2：原「每月30天+无闰年」手算错误。改用 chrono 格里高利历转换
         let naive = chrono::NaiveDate::from_ymd_opt(year, month, day)
             .ok_or_else(|| format!("Invalid date: {}-{:02}-{:02}", year, month, day))?;
-        let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap();
-        let days_since_epoch = (naive - epoch).num_days() as i32;
+        // 1970-01-01 恒为合法日期（None 分支不可达），用 unwrap_or(0) 消除 panic 家族调用
+        let days_since_epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1)
+            .map(|epoch| (naive - epoch).num_days())
+            .unwrap_or(0) as i32;
         Ok(ExtendedValue::Date(days_since_epoch))
+    }
+
+    /// ISO 日期串 "YYYY-MM-DD" → 自纪元天数（Arrow Date32 同构）。
+    /// 写路径类型边界转换：schema 为 Date 的列收到字符串字面量（SQL INSERT 的
+    /// `'2019-01-02'` 经 JSON 到 CompactValue::SmallStr）时转成 days 存储；
+    /// 非法格式返回 None（调用方标 null 位，不静默清零——与 Decimal 列脏值同语义）。
+    pub fn iso_date_to_days(s: &str) -> Option<i32> {
+        let d = chrono::NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok()?;
+        chrono::NaiveDate::from_ymd_opt(1970, 1, 1).map(|e| (d - e).num_days() as i32)
+    }
+
+    /// ISO 时间戳串 "YYYY-MM-DD[ T]HH:MM:SS" → 自纪元秒数。
+    /// 与 [iso_date_to_days] 同一写路径边界（Timestamp 列收字符串字面量）。
+    /// 无时区后缀按 UTC 解析；非法格式返回 None。
+    pub fn iso_ts_to_secs(s: &str) -> Option<i64> {
+        let t = s.trim();
+        // 三种形态依次尝试：空格分隔 / ISO T 分隔 / 纯日期（DATE 隐式转 TIMESTAMP 取零点）
+        let naive = chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%d %H:%M:%S")
+            .or_else(|_| chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S"))
+            .ok()
+            .or_else(|| {
+                chrono::NaiveDate::parse_from_str(t, "%Y-%m-%d")
+                    .ok()
+                    .and_then(|d| d.and_hms_opt(0, 0, 0))
+            })?;
+        Some(naive.and_utc().timestamp())
     }
 
     /// 创建时间戳值（当前时间戳）
@@ -109,23 +137,23 @@ impl ExtendedValue {
             return false;
         }
         let mut i = 0;
-        if bytes[0] == b'+' || bytes[0] == b'-' {
+        if matches!(bytes.first(), Some(b'+') | Some(b'-')) {
             i += 1;
         }
         let int_start = i;
-        while i < bytes.len() && bytes[i].is_ascii_digit() {
+        while bytes.get(i).is_some_and(|b| b.is_ascii_digit()) {
             i += 1;
         }
         if i == int_start {
             return false;
         } // 缺整数数字：""/"-"/"."/"+" 均拒
         if i < bytes.len() {
-            if bytes[i] != b'.' {
+            if bytes.get(i).copied() != Some(b'.') {
                 return false;
             } // 整数后非点：1-2/1a
             i += 1;
             let frac_start = i;
-            while i < bytes.len() && bytes[i].is_ascii_digit() {
+            while bytes.get(i).is_some_and(|b| b.is_ascii_digit()) {
                 i += 1;
             }
             if i == frac_start {
@@ -155,9 +183,16 @@ impl ExtendedValue {
 
         let mut bytes = [0u8; 16];
         for i in 0..16 {
-            let byte_str = &hex_str[i * 2..i * 2 + 2];
-            bytes[i] = u8::from_str_radix(byte_str, 16)
+            // len==32 已校验，切片恒在界内；get 双保险消除 panic 家族调用
+            let Some(byte_str) = hex_str.get(i * 2..i * 2 + 2) else {
+                return Err(format!("Invalid UUID length: {}", hex_str.len()));
+            };
+            let v = u8::from_str_radix(byte_str, 16)
                 .map_err(|e| format!("Invalid UUID byte: {}", e))?;
+            // i<16 恒在数组界内，get_mut 双保险消除 panic 家族索引
+            if let Some(slot) = bytes.get_mut(i) {
+                *slot = v;
+            }
         }
 
         Ok(bytes)
@@ -172,8 +207,11 @@ impl ExtendedValue {
             ExtendedValue::Bool(v) => v.to_string(),
             ExtendedValue::Date(days) => {
                 // 审计 11 🟠-2：原 days/365 手算会还原出不存在的日期，改用 chrono 反推
-                let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap();
-                let date = epoch + chrono::Duration::days(*days as i64);
+                // epoch 兜底 1970-01-01（None 分支不可达），失败时原样回退 epoch+days
+                let date = chrono::NaiveDate::from_ymd_opt(1970, 1, 1)
+                    .unwrap_or_default()
+                    .checked_add_signed(chrono::Duration::days(*days as i64))
+                    .unwrap_or_default();
                 format!("{}", date.format("%Y-%m-%d"))
             }
             ExtendedValue::Timestamp(secs) => {
@@ -342,16 +380,14 @@ impl TypeConverter {
         if parts.len() != 3 {
             return Err(format!("Invalid date format: {}, expected YYYY-MM-DD", s));
         }
+        // 长度已校验，get() 双保险
+        let y = *parts.get(0).unwrap_or(&"1970");
+        let m = *parts.get(1).unwrap_or(&"1");
+        let d = *parts.get(2).unwrap_or(&"1");
 
-        let year: i32 = parts[0]
-            .parse()
-            .map_err(|_| format!("Invalid year: {}", parts[0]))?;
-        let month: u32 = parts[1]
-            .parse()
-            .map_err(|_| format!("Invalid month: {}", parts[1]))?;
-        let day: u32 = parts[2]
-            .parse()
-            .map_err(|_| format!("Invalid day: {}", parts[2]))?;
+        let year: i32 = y.parse().map_err(|_| format!("Invalid year: {y}"))?;
+        let month: u32 = m.parse().map_err(|_| format!("Invalid month: {m}"))?;
+        let day: u32 = d.parse().map_err(|_| format!("Invalid day: {d}"))?;
 
         ExtendedValue::date(year, month, day)
     }
@@ -365,8 +401,10 @@ impl TypeConverter {
             ExtendedValue::Bool(v) => serde_json::json!(v),
             ExtendedValue::Date(days) => {
                 // 审计 11 🟠-2：与 to_display_string 同源 chrono 反推，保证 date→days→date 往返一致
-                let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap();
-                let date = epoch + chrono::Duration::days(*days as i64);
+                let date = chrono::NaiveDate::from_ymd_opt(1970, 1, 1)
+                    .unwrap_or_default()
+                    .checked_add_signed(chrono::Duration::days(*days as i64))
+                    .unwrap_or_default();
                 serde_json::json!(date.format("%Y-%m-%d").to_string())
             }
             ExtendedValue::Timestamp(secs) => {
@@ -415,6 +453,42 @@ impl TypeConverter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn iso_date_to_days_matches_epoch_semantics() {
+        // 与 Arrow Date32 / ExtendedValue::date 同构：days since 1970-01-01
+        assert_eq!(ExtendedValue::iso_date_to_days("1970-01-01"), Some(0));
+        assert_eq!(ExtendedValue::iso_date_to_days("2019-01-02"), Some(17898));
+        // 与 date() 权威实现互验
+        let via_ctor = match ExtendedValue::date(2019, 1, 2).unwrap() {
+            ExtendedValue::Date(d) => d,
+            _ => panic!("not a date"),
+        };
+        assert_eq!(ExtendedValue::iso_date_to_days("2019-01-02"), Some(via_ctor));
+        // 边界与脏值
+        assert_eq!(ExtendedValue::iso_date_to_days("1969-12-31"), Some(-1));
+        assert_eq!(ExtendedValue::iso_date_to_days("2019-02-30"), None);
+        assert_eq!(ExtendedValue::iso_date_to_days("not-a-date"), None);
+        assert_eq!(ExtendedValue::iso_date_to_days(""), None);
+        // 尾随空白容错
+        assert_eq!(ExtendedValue::iso_date_to_days(" 2019-01-02 "), Some(17898));
+    }
+
+    #[test]
+    fn iso_ts_to_secs_three_forms() {
+        // 空格分隔 / T 分隔 / 纯日期（零点）
+        assert_eq!(
+            ExtendedValue::iso_ts_to_secs("2019-01-02 00:00:00"),
+            ExtendedValue::iso_ts_to_secs("2019-01-02T00:00:00")
+        );
+        assert_eq!(
+            ExtendedValue::iso_ts_to_secs("2019-01-02"),
+            ExtendedValue::iso_ts_to_secs("2019-01-02 00:00:00")
+        );
+        // 已知锚点：2019-01-02 00:00:00 UTC = 1546387200
+        assert_eq!(ExtendedValue::iso_ts_to_secs("2019-01-02 00:00:00"), Some(1546387200));
+        assert_eq!(ExtendedValue::iso_ts_to_secs("garbage"), None);
+    }
 
     #[test]
     fn test_date_creation() {

@@ -468,7 +468,23 @@ impl PksSqlRouter {
                 for name in names {
                     let table = leaf_name(&name);
                     match self.db.drop_table(&table) {
-                        Ok(()) => {}
+                        Ok(()) => {
+                            // 摘除 DF catalog 的 stale 注册：PksTableProvider 持有建注册时的
+                            // schema 快照，内核 drop 不碰 DF catalog；不摘的话同名 CREATE 后
+                            // register_all 的 table_exist 幂等守卫会跳过重注册，SELECT * 打到
+                            // 旧 provider → 旧列集（DuckDB SLT eq_ineq_join 8 条 mismatch 实锤）。
+                            // 仅当前会话 ctx；跨会话（TxnSessionRegistry）的 stale 注册由各会话
+                            // register_all 时 table_exist 同样遮蔽——多会话 DDL 传播是已知边界。
+                            if let Err(e) =
+                                self.ctx.session_context().deregister_table(table.clone())
+                            {
+                                tracing::warn!(
+                                    table = %table,
+                                    error = %e,
+                                    "drop_table 后摘除 DataFusion catalog 注册失败"
+                                );
+                            }
+                        }
                         // IF EXISTS：表不存在时静默跳过（SQL 语义）
                         Err(crate::error::PksError::TableNotFound(_)) if *if_exists => {}
                         Err(e) => return Err(RouterError::Dsqp(e)),
@@ -1009,6 +1025,112 @@ mod foreign_table_routing_tests {
     // 注：原 extract_sql_pattern_folds_string_literals 测试已随 495d077b
     // 删除 extract_sql_pattern() 一并移除——AST 缓存键已改为原始 SQL 全文
     // （修复同形不同值 SQL 串值复放），字面量折叠语义不复存在。
+
+    /// DuckDB SLT sweep（2026-09-07）三刀回归：QUALIFY 曾被判"简单查询"走 DSQP
+    /// 转译、子句被静默丢弃（返回未过滤全表）。修复后必须交 DataFusion
+    /// （DF55 原生支持 QUALIFY）执行。
+    #[tokio::test]
+    async fn qualify_routes_to_datafusion() {
+        let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+        db.create_table(EntityDef {
+            table_name: "qt".into(),
+            fields: vec![
+                FieldDef {
+                    name: "b".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "c".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        })
+        .expect("create_table");
+        let router = PksSqlRouter::new(Arc::clone(&db));
+        // 绕过权限门的直写（与同模块既有测试同款）：权限/RLS 行为不在本回归范围
+        let storage = db.storage();
+        let row = |b: &str, c: i64| {
+            let mut d = HashMap::new();
+            d.insert("b".to_string(), json!(b));
+            d.insert("c".to_string(), json!(c));
+            d
+        };
+        storage.insert("qt", 1, row("A", 1)).expect("insert");
+        storage.insert("qt", 2, row("A", 2)).expect("insert");
+        storage.insert("qt", 3, row("B", 1)).expect("insert");
+        storage.insert("qt", 4, row("B", 2)).expect("insert");
+
+        // QUALIFY row_number()=1 只留每组第一行（2 行）；若走 DSQP 会返回 4 行
+        let result = router
+            .execute("SELECT * FROM qt QUALIFY row_number() OVER (PARTITION BY b ORDER BY c) = 1")
+            .await
+            .expect("qualify query");
+        let n = match &result {
+            RouteResult::DataFusion(batches) => batches.iter().map(|b| b.num_rows()).sum::<usize>(),
+            RouteResult::DataFusionCacheHit(batches) => {
+                batches.iter().map(|b| b.num_rows()).sum::<usize>()
+            }
+            RouteResult::Dsqp(_) => panic!("QUALIFY 必须走 DataFusion，不能走 DSQP 转译"),
+        };
+        assert_eq!(n, 2, "QUALIFY 过滤后应为 2 行，got {n}");
+    }
+
+    /// DuckDB SLT eq_ineq_join 8 条 mismatch 回归：DROP TABLE 后 DF catalog 的
+    /// stale PksTableProvider 未摘除，同名 CREATE 后 register_all 的 table_exist
+    /// 幂等守卫跳过重注册 → SELECT * 读到旧 schema（2 列而非 3 列）。
+    #[tokio::test]
+    async fn drop_table_then_recreate_selects_new_schema() {
+        let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(Arc::clone(&db));
+
+        let mk = |cols: &str| format!("CREATE TABLE t_drop_recreate ({cols})");
+        router.execute(&mk("a INTEGER, b INTEGER")).await.expect("create v1");
+        // 直写（权限门不在回归范围，与同模块既有测试同款）
+        let mut v1 = HashMap::new();
+        v1.insert("a".to_string(), json!(11));
+        v1.insert("b".to_string(), json!(1));
+        db.storage().insert("t_drop_recreate", 11, v1).expect("insert v1");
+        // DF 侧先扫一次，让 stale provider 落进 catalog（复现前提）
+        router.execute("SELECT * FROM t_drop_recreate").await.expect("scan v1");
+
+        router.execute("DROP TABLE t_drop_recreate").await.expect("drop");
+        router
+            .execute(&mk("a INTEGER, b INTEGER, str VARCHAR"))
+            .await
+            .expect("create v2");
+        let mut v2 = HashMap::new();
+        v2.insert("a".to_string(), json!(11));
+        v2.insert("b".to_string(), json!(1));
+        v2.insert("str".to_string(), json!("a"));
+        db.storage().insert("t_drop_recreate", 11, v2).expect("insert v2");
+
+        // 修复后：DROP 摘除 stale 注册 → v2 的 3 列可见
+        let result = router
+            .execute("SELECT * FROM t_drop_recreate")
+            .await
+            .expect("scan v2");
+        match &result {
+            RouteResult::DataFusion(batches) => {
+                let n_cols = batches.first().map(|b| b.num_columns()).unwrap_or(0);
+                assert_eq!(n_cols, 3, "重建后 SELECT * 应见 3 列（新 schema），got {n_cols}");
+            }
+            RouteResult::DataFusionCacheHit(batches) => {
+                let n_cols = batches.first().map(|b| b.num_columns()).unwrap_or(0);
+                assert_eq!(n_cols, 3, "缓存命中路径也应见 3 列，got {n_cols}");
+            }
+            RouteResult::Dsqp(resp) => {
+                // 系统列 _pks_uid/_pks_owner 由 SELECT * 语义过滤（hidden/UID 规则），
+                // 用户列必须齐 3 个：a/b/str
+                let row = resp.data.first().expect("DSQP 应返回 1 行");
+                for col in ["a", "b", "str"] {
+                    assert!(row.contains_key(col), "DSQP 路径缺列 {col}，实际行: {row:?}");
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
