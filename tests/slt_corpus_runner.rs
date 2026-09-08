@@ -8,7 +8,7 @@
 //! - `file_parse_error`   整文件 SLT 格式解析失败（crate 解析器不认识的语法）
 //! - `file_too_large`     超过 SLT_MAX_FILE_MB 的文件（防止单文件吃满内存，random/ 大文件走夜巡单独跑）
 //! - `skip_include`       include 指令（v1 不展开，计数跳过）
-//! - `stmt_error`         `statement ok` 实际报错（毒化本文件，后续记录计 skipped_poisoned）
+//! - `stmt_error`         `statement ok` 实际报错（只记本条；后续记录照常执行）
 //! - `stmt_error_text_mismatch`  `statement error` 报错但文案与 pinned 正则不符（语义已对，不毒化）
 //! - `expected_error_not_raised` 期望报错但引擎成功了（方言更宽松）
 //! - `stmt_count_mismatch`       `statement count N` 行数不符
@@ -29,8 +29,9 @@
 //! - DSQP 直译路径返回 HashMap（列序丢失）：本 runner 用字符串级投影名提取恢复列序，
 //!   仅覆盖"全裸标识符投影"；其余回退按键名排序（与 HTTP JSON 出口一致）。
 //! - 浮点渲染按 SQLite %!.15g 语义仿真（语料 pinned 口径）。
-//! - 毒化策略：任一 `statement ok` 报错即跳过本文件剩余记录（防级联噪声），
-//!   毒化点记入 `poisoned_at`，修复后重跑即恢复。
+//! - 失败隔离（2026-09-08 拆毒化闸门）：`statement ok` 报错只记本条 stmts_err，
+//!   后续语句/查询照常真实执行——依赖失败对象的自然报错（exec_err），
+//!   不依赖的该 pass 就 pass。`poisoned_at` 保留为文件首个失败点标记（仅定位用）。
 //!
 //! 环境变量：
 //! - `SLT_CORPUS_DIR`  语料根（默认探测顺序：`../pks-corpus/external/sqlite-slt`（私有语料仓，推荐）→
@@ -123,6 +124,26 @@ impl AsyncDB for PksSltDb {
     /// 身份：RBAC fail-closed 后 DDL/DML 全部以 super_admin 执行（与骨架 runner 同模式）
     /// ——SLT 验证 SQL 语义正确性，权限矩阵另有专属攻击测试。
     async fn run(&mut self, sql: &str) -> Result<DBOutput<DefaultColumnType>, SltError> {
+        // DuckDB 方言配置吞吐（slt_ext 预处理层原则的执行侧补位）：
+        // `SET default_null_order=...` / `PRAGMA ...` 等 DuckDB 会话配置指令
+        // 在记录体内（statement ok 块）逐条透传到 SQL 层，DF 不认 config 键
+        // 直接报错毒化文件。这类指令只影响 DuckDB 本地行为口径（NULL 排序等
+        // 语料期望已 pinned 在期望值里），对对拍语义无影响——吞吐为
+        // StatementComplete（catalog sweep 实证 16 条/文件级毒化）。
+        let first_word = sql
+            .trim_start()
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_ascii_uppercase();
+        if (first_word == "SET" && !sql.to_ascii_uppercase().contains(" TRANSACTION"))
+            || first_word == "PRAGMA"
+            || first_word == "INSTALL"
+            || first_word == "LOAD"
+        {
+            return Ok(DBOutput::StatementComplete(0));
+        }
+
         let result = scope_principal(
             Some(Principal::super_admin("slt-corpus")),
             async { self.router.execute(sql).await },
@@ -596,6 +617,8 @@ fn one_line(s: &str, max: usize) -> String {
 /// - "3.0" → "3"：整值浮点去掉无意义的 .0 尾
 /// - "-0.0" → "0"：IEEE 754 与 SQL 比较语义下 -0 == 0，且语料生成器渲染 REAL 零恒为 "0"，
 ///   引擎输出 "-0" 形态与 pinned "0" 的差异是渲染口径不是值差异（slt_good_20 等 8 条实证）。
+/// - "Inf" → "inf"：浮点特殊值渲染口径统一（DuckDB 语料 types sweep，2026-09-08）——
+///   DuckDB 渲染 inf/nan，DataFusion 渲染 Inf/NaN，同一 IEEE 值仅大小写差。
 fn norm_word(w: &str) -> String {
     // 整值浮点去 ".0" 尾（"3.0"→"3"，"-0.0"→"-0"）
     if let Some(stripped) = w.strip_suffix(".0") {
@@ -613,12 +636,44 @@ fn norm_word(w: &str) -> String {
             return "0".to_string();
         }
     }
+    // 浮点尾零等价归一（DuckDB round/数值函数按 scale 补零渲染 "42.120000"，
+    // DataFusion 输出最简形 "42.12"——同值不同打印；解析回 f64 比较即可）
+    if let Ok(v) = w.parse::<f64>() {
+        if v.is_finite() && !v.is_nan() {
+            // 纯数值 token 的尾零差异归一为规范形式（整数不带小数点、
+            // 小数去尾零）；大整数（>2^53）不经 f64 回转，保持原文防精度损失
+            if v.abs() < 9.0e15 {
+                let normalized = format!("{v}");
+                // format! 对整值 f64 产 "42"（无 .0），小数产最简形
+                return normalized;
+            }
+        }
+    }
+    // 浮点特殊值大小写归一（Inf/inf、NaN/nan 同一 IEEE 值）
+    match w {
+        "Inf" | "INF" | "Infinity" | "+Inf" | "+inf" | "infinity" => return "inf".to_string(),
+        "-Inf" | "-INF" | "-Infinity" | "-infinity" => return "-inf".to_string(),
+        "NaN" | "NAN" | "+NaN" | "+nan" => return "nan".to_string(),
+        "-NaN" | "-NAN" => return "nan".to_string(),
+        _ => {}
+    }
+    // 布尔渲染归一（DuckDB 语料：true/false vs DataFusion 1/0——同一布尔值仅
+    // 渲染形态差；types sweep 94 条实证，且我侧无 true 形态输出，无歧义风险）
+    match w {
+        "true" => return "1".to_string(),
+        "false" => return "0".to_string(),
+        _ => {}
+    }
     w.to_string()
 }
 
 fn norm_line(s: &str) -> String {
+    // DuckDB 语料空串标记归一：期望侧空串渲染为 "(empty)" 字面标记，actual
+    // 侧空串经 split_ascii_whitespace 会消失（token 折叠）——把 "(empty)"
+    // 也折叠掉使两侧值序列对齐（值数一致才能逐值比对；trim 系 mismatch 11 条实证）
     s.trim()
         .split_ascii_whitespace()
+        .filter(|w| *w != "(empty)")
         .map(norm_word)
         .collect::<Vec<_>>()
         .join(" ")
@@ -936,10 +991,9 @@ async fn run_file(path: &Path, rel: &str, corpus_root: &Path, ledger: &mut Ledge
             } => {
                 pending_conds.clear(); // parser 已把条件挂进记录本体
                 stats.stmts += 1;
-                if poisoned.is_some() {
-                    ledger.bump("skipped_poisoned");
-                    continue;
-                }
+                // （毒化机制已移除 2026-09-08）失败语句只记自身 stmts_err，
+                // 后续语句/查询照常真实执行：依赖失败对象的自然报错（exec_err），
+                // 不依赖的该 pass 就 pass——不再"一颗老鼠屎坏一锅汤"。
                 // 索引/统计/维护类 DDL：不支持时跳过不毒化（pinned 结果与索引无关）
                 if is_planner_only_stmt(sql) {
                     stats.stmts -= 1;
@@ -1050,11 +1104,6 @@ async fn run_file(path: &Path, rel: &str, corpus_root: &Path, ledger: &mut Ledge
             } => {
                 pending_conds.clear(); // parser 已把条件挂进记录本体
                 stats.queries += 1;
-                if poisoned.is_some() {
-                    ledger.bump("skipped_poisoned");
-                    stats.queries_poisoned += 1;
-                    continue;
-                }
                 let out = runner.apply_record(rec.clone()).await;
                 match out {
                     // 条件跳过：不计入查询总数
