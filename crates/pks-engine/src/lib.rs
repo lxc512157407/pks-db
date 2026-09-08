@@ -572,7 +572,10 @@ impl PksDb {
         //（多数派不可达）会 "未达多数派" 拒绝使 build 失败。schema 一致性由
         // DDL 的 Raft 复制语义保证；本节点 namespace 已在磁盘（Pax reopen 自恢复）。
         // entity_graph / AUTO_ID 恢复照常执行。
+        #[cfg(feature = "distributed")]
         let distributed_skip_storage = self.distributed.is_some();
+        #[cfg(not(feature = "distributed"))]
+        let distributed_skip_storage = false;
         for e in &entities {
             if distributed_skip_storage {
                 continue;

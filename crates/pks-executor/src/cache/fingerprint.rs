@@ -83,7 +83,9 @@ pub fn fingerprint_for_subject(
     hash_field(&mut hasher, table.as_bytes());
     hash_field(&mut hasher, subject.as_bytes());
     hash_filters_and_fields(&mut hasher, filters, fields);
-    // 排序：字段名 + 方向。顺序敏感（ORDER BY a,b ≠ ORDER BY b,a），按请求序哈希。
+    // 排序：字段名 + 方向 + nulls 位次。顺序敏感（ORDER BY a,b ≠ ORDER BY b,a），
+    // 按请求序哈希。nulls_first 必须入指纹（2026-09-08 DuckDB topn 语料实锤）：
+    // 同 field+direction 但 NULLS FIRST/LAST 语义不同的查询曾共享缓存互吃结果。
     for order in order_by {
         hash_field(&mut hasher, order.field.as_bytes());
         let dir = if order.direction == crate::protocol::SortDirection::Desc {
@@ -92,6 +94,12 @@ pub fn fingerprint_for_subject(
             "asc"
         };
         hash_field(&mut hasher, dir.as_bytes());
+        let nulls = match order.nulls_first {
+            Some(true) => "nf",
+            Some(false) => "nl",
+            None => "nd",
+        };
+        hash_field(&mut hasher, nulls.as_bytes());
     }
     // 分页：None 与 Some 也必须区分（无分页=全量，有分页=截断）
     if let Some(p) = pagination {

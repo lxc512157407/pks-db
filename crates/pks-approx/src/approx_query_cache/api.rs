@@ -178,14 +178,23 @@ pub fn query_fingerprint(
     let order_str = order_by
         .iter()
         .map(|o| {
+            // nulls_first 必须入指纹（2026-09-08 DuckDB topn 语料实锤，与主缓存
+            // fingerprint.rs 同步）：同 field+direction 但 NULLS FIRST/LAST 语义
+            // 不同的查询会共享缓存互吃结果。
+            let nulls = match o.nulls_first {
+                Some(true) => ":nf",
+                Some(false) => ":nl",
+                None => ":nd",
+            };
             format!(
-                "{}:{}",
+                "{}:{}{}",
                 o.field,
                 if o.direction == pks_common::protocol_types::types::SortDirection::Desc {
                     "desc"
                 } else {
                     "asc"
-                }
+                },
+                nulls
             )
         })
         .collect::<Vec<_>>()

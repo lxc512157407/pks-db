@@ -146,7 +146,10 @@ pub fn translate_statement_to_dsqp(statement: Statement) -> Result<DsqpRequest, 
     translate_statement_to_dsqp_with_schema(statement, &|_table| None)
 }
 
-/// 带 schema 查询回调的转译：无列清单 INSERT 按表 schema 用户列对位 VALUES。
+/// 带 schema 查询回调的转译：无列清单 INSERT 按表 schema 用户列对位 VALUES；
+/// **部分列 INSERT 缺列时按 schema DEFAULT 填充**（2026-09-08 实锤修复：
+/// 此前缺列一律不填 → DSQP 路径插 Null，`v INTEGER DEFAULT 42` 列 INSERT
+/// 指定列后读出 NULL 而非 42——test_default_not_null 语料实锤）。
 ///
 /// 回调返回该表 schema 的**全部列名**（含内核注入的系统列，按存储列序）；
 /// `_pks_` 前缀系统列不参与用户 VALUES 对位，按 null 补齐（nullable，内核回填）。
@@ -202,10 +205,19 @@ fn extract_object_name(obj_name: &sqlparser::ast::ObjectName) -> String {
         .0
         .iter()
         .map(|part| match part {
-            sqlparser::ast::ObjectNamePart::Identifier(ident) => ident.value.as_str(),
-            _ => "",
+            // 裸标识符折叠小写（对齐 DF enable_ident_normalization 与 DSQP
+            // create_table 的 normalize_ident——双侧同折叠才互相找得到）；
+            // 带引号保留原样 = SQL 标准大小写敏感语义
+            sqlparser::ast::ObjectNamePart::Identifier(ident) => {
+                if ident.quote_style.is_some() {
+                    ident.value.clone()
+                } else {
+                    ident.value.to_ascii_lowercase()
+                }
+            }
+            _ => String::new(),
         })
-        .collect::<Vec<&str>>()
+        .collect::<Vec<String>>()
         .join(".")
 }
 
@@ -580,7 +592,11 @@ fn extract_order_by(query: &Query) -> Vec<OrderBy> {
             Some(false) => SortDirection::Desc,
             _ => SortDirection::Asc, // Some(true) 或 None（默认）→ Asc
         };
-        out.push(OrderBy { field, direction });
+        // 🔴 DuckDB topn 语料实锤（2026-09-08）：此前忽略 NULLS FIRST/LAST 子句
+        // → DSQP 返回 nulls last（硬编码），与用户显式指定相悖。提取 nulls_first
+        // 字段并传递到排序执行层。
+        let nulls_first = obe.options.nulls_first;
+        out.push(OrderBy { field, direction, nulls_first });
     }
     out
 }

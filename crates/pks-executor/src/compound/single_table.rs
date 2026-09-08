@@ -7,7 +7,7 @@ use crate::error::PksResult;
 use crate::executor::DsqpExecutor;
 use crate::protocol::filter::FilterOp;
 use crate::protocol::{DsqpRequest, DsqpResponse, SortDirection};
-use crate::storage::pks_backend::Row;
+use crate::storage::pks_backend::{CompactValue, Row};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -188,48 +188,102 @@ impl DsqpExecutor {
     }
 
     /// 按请求的 order_by 对行排序；支持数值/字符串与缺失字段排末尾语义
+    /// + NULLS FIRST/LAST（2026-09-08 DuckDB topn 语料）
     fn sort_rows_by_order(rows: &mut [Row], req: &DsqpRequest) {
         if req.order_by.is_empty() {
             return;
         }
         for order in &req.order_by {
             let desc = order.direction == SortDirection::Desc;
-            rows.sort_by(|a, b| Self::compare_rows_by_field(a, b, &order.field, desc));
+            // 🔴 DuckDB topn 语料实锤：此前忽略 nulls_first，nulls 排序由字段存在性
+            // 判定（None=缺失排末尾）。现支持用户显式的 NULLS FIRST/LAST。
+            rows.sort_by(|a, b| Self::compare_rows_by_field(a, b, &order.field, desc, order.nulls_first));
         }
     }
 
-    /// 比较两行在指定字段上的顺序：数值优先，其次字符串，再考虑缺失字段
-    fn compare_rows_by_field(a: &Row, b: &Row, field: &str, desc: bool) -> std::cmp::Ordering {
+    /// 比较两行在指定字段上的顺序：数值优先，其次字符串，再考虑缺失字段和 NULL 值
+    /// - nulls_first = None：历史行为（字段缺失排末尾，NULL 值参与变体排序 Null 排最前）
+    /// - nulls_first = Some(true)：NULL/缺失字段排最前
+    /// - nulls_first = Some(false)：NULL/缺失字段排最后
+    fn compare_rows_by_field(
+        a: &Row,
+        b: &Row,
+        field: &str,
+        desc: bool,
+        nulls_first: Option<bool>,
+    ) -> std::cmp::Ordering {
         let va = a.get(field);
         let vb = b.get(field);
-        match (va, vb) {
-            (Some(a_val), Some(b_val)) => {
-                if let (Some(na), Some(nb)) = (a_val.as_f64(), b_val.as_f64()) {
-                    let cmp = na.total_cmp(&nb);
-                    return if desc { cmp.reverse() } else { cmp };
-                }
-                if let (Some(sa), Some(sb)) = (a_val.as_str(), b_val.as_str()) {
-                    let cmp = sa.cmp(sb);
-                    return if desc { cmp.reverse() } else { cmp };
-                }
-                std::cmp::Ordering::Equal
+        // 分离"字段缺失"与"字段存在值为 NULL"：字段存在时值是 Some(CompactValue)
+        let a_missing = va.is_none();
+        let b_missing = vb.is_none();
+        let a_null = va.is_some() && matches!(va, Some(CompactValue::Null));
+        let b_null = vb.is_some() && matches!(vb, Some(CompactValue::Null));
+        
+        // 1. 字段缺失 vs 字段缺失 → Equal
+        if a_missing && b_missing {
+            return std::cmp::Ordering::Equal;
+        }
+        // 2. 字段缺失 vs 字段存在（含 NULL 和非 NULL）
+        if a_missing {
+            return Self::null_order(false, nulls_first, desc); // a 缺失，应排前还是后？
+        }
+        if b_missing {
+            return Self::null_order(true, nulls_first, desc); // b 缺失，应排前还是后？
+        }
+        // 3. 双字段存在：比较值（NULL 在 CompactValue 变体中排最前，参与比较时 Null < 其他值）
+        // 但 nulls_first 控制最终序：NULL 应该排前还是后？
+        if a_null && b_null {
+            return std::cmp::Ordering::Equal;
+        }
+        if a_null {
+            return Self::null_order(true, nulls_first, desc); // a 是 NULL
+        }
+        if b_null {
+            return Self::null_order(false, nulls_first, desc); // b 是 NULL
+        }
+        // 4. 双非 NULL：值级比较
+        if let (Some(na), Some(nb)) = (va.and_then(|v| v.as_f64()), vb.and_then(|v| v.as_f64())) {
+            let cmp = na.total_cmp(&nb);
+            return if desc { cmp.reverse() } else { cmp };
+        }
+        if let (Some(sa), Some(sb)) = (va.and_then(|v| v.as_str()), vb.and_then(|v| v.as_str())) {
+            let cmp = sa.cmp(sb);
+            return if desc { cmp.reverse() } else { cmp };
+        }
+        std::cmp::Ordering::Equal
+    }
+
+    /// 判定"空值"（字段缺失或值为 NULL）应排前还是后
+    /// - `is_a_null` = true 表示"a 是空值，b 不是"
+    /// - `nulls_first` = None 时按历史语义：字段缺失排末尾
+    fn null_order(is_a_null: bool, nulls_first: Option<bool>, desc: bool) -> std::cmp::Ordering {
+        // 历史行为：字段缺失排末尾（与 nulls_last 相同）
+        let default_nulls_last = || {
+            if desc {
+                std::cmp::Ordering::Less // DESC 时缺失排前（最大）
+            } else {
+                std::cmp::Ordering::Greater // ASC 时缺失排后（最小）
             }
-            // B16: 缺失字段排在最后（非 desc 时），而非当作 Equal
-            (Some(_), None) => {
-                if desc {
+        };
+        match nulls_first {
+            None => default_nulls_last(), // 字段缺失：历史行为
+            Some(true) => {
+                // NULLS FIRST：空值排最前
+                if is_a_null {
                     std::cmp::Ordering::Less
                 } else {
                     std::cmp::Ordering::Greater
                 }
             }
-            (None, Some(_)) => {
-                if desc {
+            Some(false) => {
+                // NULLS LAST：空值排最后
+                if is_a_null {
                     std::cmp::Ordering::Greater
                 } else {
                     std::cmp::Ordering::Less
                 }
             }
-            (None, None) => std::cmp::Ordering::Equal,
         }
     }
 

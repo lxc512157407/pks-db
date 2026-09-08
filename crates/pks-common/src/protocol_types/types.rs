@@ -32,6 +32,11 @@ pub struct OrderBy {
     pub field: String,
     #[serde(default = "default_asc")]
     pub direction: SortDirection,
+    /// NULL 排序位置（SQL `NULLS FIRST/LAST`）：None = 引擎默认（nulls last，
+    /// 2026-09-08 DuckDB topn 语料实锤该子句此前被静默丢弃）。`#[serde(default)]`
+    /// 保证旧客户端 JSON 不含此字段时行为不变。
+    #[serde(default)]
+    pub nulls_first: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]

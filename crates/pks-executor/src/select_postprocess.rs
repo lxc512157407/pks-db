@@ -11,7 +11,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 impl DsqpExecutor {
-    /// 对扫描结果按指定字段排序（A70: 支持多字段排序）
+    /// 对扫描结果按指定字段排序（A70: 支持多字段排序 + NULLS FIRST/LAST）
     pub(super) fn apply_sorting(
         &self,
         mut rows: Vec<Row>,
@@ -23,12 +23,12 @@ impl DsqpExecutor {
                 for order in orders {
                     let val_a = a.get(&order.field);
                     let val_b = b.get(&order.field);
-                    let cmp = compact_value_opt_cmp(val_a, val_b);
-                    let cmp = if order.direction == SortDirection::Desc {
-                        cmp.reverse()
-                    } else {
-                        cmp
-                    };
+                    let desc = order.direction == SortDirection::Desc;
+                    // 🔴 DuckDB topn 语料实锤（2026-09-08）：此前忽略 nulls_first，
+                    // 硬编码 nulls last。显式 NULLS FIRST/LAST 位次是绝对位次，
+                    // 不随 DESC reverse 翻转（SQL 标准语义）——只有值比较随方向。
+                    let cmp =
+                        compact_value_opt_cmp_with_nulls(val_a, val_b, order.nulls_first, desc);
                     if cmp != std::cmp::Ordering::Equal {
                         return cmp;
                     }
@@ -150,6 +150,64 @@ fn nested_projections(
 /// 比较两个可选 CompactValue 的大小
 /// None < Some(_)，同类型按值比较，不同类型按类型判别式排序
 pub(super) fn compact_value_opt_cmp(
+    a: Option<&CompactValue>,
+    b: Option<&CompactValue>,
+) -> std::cmp::Ordering {
+    // 兼容入口：默认（nulls_first=None, asc）下与历史行为完全一致
+    compact_value_opt_cmp_with_nulls(a, b, None, false)
+}
+
+/// 同 [`compact_value_opt_cmp`]，但支持 SQL `NULLS FIRST/LAST` 语义：
+/// - `nulls_first = None`：引擎默认 nulls last（历史行为，向后兼容）
+/// - `nulls_first = Some(true)`：NULL 排最前（含 CompactValue::Null 与缺失字段）
+/// - `nulls_first = Some(false)`：NULL 排最后
+/// `desc` 参数表示"倒序"，用于值比较时 reverse，但 NULL 位次是**绝对**的（SQL 标准）：
+/// DESC NULLS FIRST 意味着 NULL 永远在最前，不因倒序而变成最后。
+pub(super) fn compact_value_opt_cmp_with_nulls(
+    a: Option<&CompactValue>,
+    b: Option<&CompactValue>,
+    nulls_first: Option<bool>,
+    desc: bool,
+) -> std::cmp::Ordering {
+    let is_null = |v: Option<&CompactValue>| v.is_none_or(|c| matches!(c, CompactValue::Null));
+    match (is_null(a), is_null(b)) {
+        (true, false) => match nulls_first {
+            Some(true) => std::cmp::Ordering::Less,  // NULL 永远在最前
+            Some(false) => std::cmp::Ordering::Greater, // NULL 永远在最后
+            None => {
+                // 历史行为：字段缺失排末尾，等价于 nulls last
+                if desc {
+                    std::cmp::Ordering::Less
+                } else {
+                    std::cmp::Ordering::Greater
+                }
+            }
+        },
+        (false, true) => match nulls_first {
+            Some(true) => std::cmp::Ordering::Greater,
+            Some(false) => std::cmp::Ordering::Less,
+            None => {
+                if desc {
+                    std::cmp::Ordering::Greater
+                } else {
+                    std::cmp::Ordering::Less
+                }
+            }
+        },
+        // 双 NULL 或双非 NULL → 原比较器（类型内序）+ desc reverse
+        _ => {
+            let inner = compact_value_opt_cmp_inner(a, b);
+            if desc {
+                inner.reverse()
+            } else {
+                inner
+            }
+        }
+    }
+}
+
+/// 原值级比较（无 null 位次语义）
+fn compact_value_opt_cmp_inner(
     a: Option<&CompactValue>,
     b: Option<&CompactValue>,
 ) -> std::cmp::Ordering {

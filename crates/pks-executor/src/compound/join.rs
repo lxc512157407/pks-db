@@ -169,29 +169,60 @@ impl DsqpExecutor {
     }
 
     /// 按请求的 order_by 对 JOIN 结果排序；支持数值/字符串与缺失字段排末尾语义
+    /// + NULLS FIRST/LAST（2026-09-08 DuckDB topn 语料）
     fn sort_join_response(response: &mut DsqpResponse, req: &DsqpRequest) {
         if req.order_by.is_empty() {
             return;
         }
         for order in &req.order_by {
             let desc = order.direction == SortDirection::Desc;
-            response
-                .data
-                .sort_by(|a, b| Self::compare_join_order_values(a, b, &order.field, desc));
+            response.data.sort_by(|a, b| {
+                Self::compare_join_order_values(a, b, &order.field, desc, order.nulls_first)
+            });
         }
     }
 
-    /// 比较两行在指定字段上的顺序：数值优先，其次字符串，再考虑缺失字段
+    /// 比较两行在指定字段上的顺序：数值优先，其次字符串，再考虑缺失字段和 NULL 值。
+    /// nulls_first 语义同 [`super::single_table`] 的 compare_rows_by_field。
     fn compare_join_order_values(
         a: &HashMap<String, Value>,
         b: &HashMap<String, Value>,
         field: &str,
         desc: bool,
+        nulls_first: Option<bool>,
     ) -> std::cmp::Ordering {
         let va = a.get(field);
         let vb = b.get(field);
-        match (va, vb) {
-            (Some(va_val), Some(vb_val)) => {
+        let is_null = |v: Option<&Value>| v.is_none_or(|x| x.is_null());
+        match (is_null(va), is_null(vb)) {
+            (true, true) => std::cmp::Ordering::Equal,
+            // 🔴 DuckDB topn 语料实锤（2026-09-08）：此前 nulls 位次硬编码（缺失排末尾），
+            // NULLS FIRST/LAST 子句被静默丢弃。显式指定位次不随 desc 翻转。
+            (true, false) => match nulls_first {
+                Some(true) => std::cmp::Ordering::Less,
+                Some(false) => std::cmp::Ordering::Greater,
+                // 历史行为（B16 实测：缺失当最小值，与注释相反的实测口径）
+                None => {
+                    if desc {
+                        std::cmp::Ordering::Greater
+                    } else {
+                        std::cmp::Ordering::Less
+                    }
+                }
+            },
+            (false, true) => match nulls_first {
+                Some(true) => std::cmp::Ordering::Greater,
+                Some(false) => std::cmp::Ordering::Less,
+                None => {
+                    if desc {
+                        std::cmp::Ordering::Less
+                    } else {
+                        std::cmp::Ordering::Greater
+                    }
+                }
+            },
+            (false, false) => {
+                let (va_val, vb_val) = (va.unwrap(), vb.unwrap());
                 if let (Some(na), Some(nb)) = (va_val.as_f64(), vb_val.as_f64()) {
                     let cmp = na.total_cmp(&nb);
                     return if desc { cmp.reverse() } else { cmp };
@@ -202,22 +233,6 @@ impl DsqpExecutor {
                 }
                 std::cmp::Ordering::Equal
             }
-            // B16: 缺失字段排在最后（非 desc 时）
-            (Some(_), None) => {
-                if desc {
-                    std::cmp::Ordering::Less
-                } else {
-                    std::cmp::Ordering::Greater
-                }
-            }
-            (None, Some(_)) => {
-                if desc {
-                    std::cmp::Ordering::Greater
-                } else {
-                    std::cmp::Ordering::Less
-                }
-            }
-            (None, None) => std::cmp::Ordering::Equal,
         }
     }
 

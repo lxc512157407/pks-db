@@ -114,7 +114,7 @@ fn compare_numeric_ascending() {
     let b = row(&[("score", json!(20))]);
 
     assert_eq!(
-        DsqpExecutor::compare_join_order_values(&a, &b, "score", false),
+        DsqpExecutor::compare_join_order_values(&a, &b, "score", false, None),
         Ordering::Less
     );
 }
@@ -125,7 +125,7 @@ fn compare_numeric_descending_reversed() {
     let b = row(&[("score", json!(20))]);
 
     assert_eq!(
-        DsqpExecutor::compare_join_order_values(&a, &b, "score", true),
+        DsqpExecutor::compare_join_order_values(&a, &b, "score", true, None),
         Ordering::Greater
     );
 }
@@ -136,7 +136,7 @@ fn compare_string_lexicographic() {
     let b = row(&[("name", json!("banana"))]);
 
     assert_eq!(
-        DsqpExecutor::compare_join_order_values(&a, &b, "name", false),
+        DsqpExecutor::compare_join_order_values(&a, &b, "name", false, None),
         Ordering::Less
     );
 }
@@ -151,7 +151,7 @@ fn compare_missing_field_treated_as_smallest_ascending() {
     let missing = row(&[]);
 
     assert_eq!(
-        DsqpExecutor::compare_join_order_values(&with_val, &missing, "score", false),
+        DsqpExecutor::compare_join_order_values(&with_val, &missing, "score", false, None),
         Ordering::Greater,
         "升序实际行为：缺失当最小值，with_val > missing（与 B16 注释相反）"
     );
@@ -163,7 +163,7 @@ fn compare_both_missing_equal() {
     let b = row(&[]);
 
     assert_eq!(
-        DsqpExecutor::compare_join_order_values(&a, &b, "score", false),
+        DsqpExecutor::compare_join_order_values(&a, &b, "score", false, None),
         Ordering::Equal
     );
 }
@@ -181,6 +181,7 @@ fn sort_join_response_orders_ascending_by_field() {
         order_by: vec![OrderBy {
             field: "score".into(),
             direction: SortDirection::Asc,
+            nulls_first: None,
         }],
         ..Default::default()
     };

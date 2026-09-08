@@ -216,6 +216,7 @@ fn test_sort_and_limit_handling() {
     req.order_by = vec![crate::protocol::OrderBy {
         field: "age".into(),
         direction: crate::protocol::SortDirection::Desc,
+            nulls_first: None,
     }];
     let plan = planner.plan(&req, None);
     assert!(plan.fast_path);
