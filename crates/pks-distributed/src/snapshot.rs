@@ -52,10 +52,16 @@ impl SnapshotManager {
     }
 
     /// 检查是否需要触发快照
+    ///
+    /// CR-2026-09-08-P8：判定依据改为"快照边界之后的日志量"
+    /// （next_log_index - last_included_index）。原公式 next-commit 算的是
+    /// 未提交积压——稳态下全部 Majority 提交后恒为 0，自动压缩永不触发，
+    /// raft_log 无界增长（正是 background 压缩线程要防的问题）。
     pub fn should_compact(&self) -> bool {
         let stats = self.coordinator.stats();
-        let log_len = stats.next_log_index.saturating_sub(stats.commit_index);
-        log_len >= self.compaction_threshold
+        let log_since_snapshot =
+            stats.next_log_index.saturating_sub(stats.last_included_index);
+        log_since_snapshot >= self.compaction_threshold
     }
 
     /// CR-2026-09-06-#3：暴露阈值与 Leader 判定，供 runtime 层为多 shard

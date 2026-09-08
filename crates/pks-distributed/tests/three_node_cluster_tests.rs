@@ -234,7 +234,9 @@ fn cluster_config(local_id: u64, include_n4: bool, segment: u16) -> ClusterConfi
 
 struct TestNode {
     coordinator: Arc<ReplicationCoordinator>,
-    storage: Arc<MockStorage>,
+    // CR-2026-09-08-#1：泛化为 trait 对象——MockStorage（快路径）与真 PaxBackend
+    // （端到端场景 6）共用一套节点装配。count/scan_raw 均为 StorageBackend trait 方法。
+    storage: Arc<dyn StorageBackend>,
     transport: Arc<FaultyTransport>,
 }
 
@@ -294,6 +296,69 @@ fn make_node(
         .rpc_addr
         .port();
     // 与 wal_divergence_tests 同规约：RaftGrpcServer 监听 rpc_addr.port()+1
+    let listen_addr: SocketAddr = format!("127.0.0.1:{}", rpc_port + 1).parse().unwrap();
+    (
+        TestNode {
+            coordinator,
+            storage: storage as Arc<dyn StorageBackend>,
+            transport,
+        },
+        RaftGrpcServer::new(handler, listen_addr),
+    )
+}
+
+/// CR-2026-09-08-#1：真 PaxBackend 节点（分布式 × 真引擎端到端）。
+/// 与 make_node 同构，仅 storage 换 PaxBackend::open_path（独立数据目录）。
+fn make_node_real(
+    id: u64,
+    persist_dir: Option<&Path>,
+    pax_dir: &Path,
+    segment: u16,
+) -> (TestNode, RaftGrpcServer) {
+    let config = cluster_config(id, false, segment);
+    let storage: Arc<dyn StorageBackend> =
+        Arc::new(pks_storage::pax_backend::PaxBackend::open_path(pax_dir).expect("PaxBackend open"));
+    let sm = Arc::new(PksDbStateMachine::new(storage.clone()));
+    let hlc = Arc::new(HlcClock::new(NodeId::new(id)));
+    let transport = Arc::new(FaultyTransport::new(
+        Arc::new(GrpcTransport::new(&config)) as Arc<dyn ReplicationTransport>,
+        FaultyConfig {
+            seed: 42,
+            drop_rate: 0.0,
+            delay_rate: 0.0,
+            delay_ms: 0,
+            duplicate_rate: 0.0,
+            local_id: NodeId::new(id),
+        },
+    ));
+    let coordinator = match persist_dir {
+        Some(dir) => {
+            let log_store = pks_distributed::raft_log::RaftLogStore::open(dir).unwrap();
+            let state_store = pks_distributed::raft_log::RaftStateStore::open(dir).unwrap();
+            Arc::new(ReplicationCoordinator::with_persistence(
+                config.clone(),
+                transport.clone(),
+                sm,
+                hlc,
+                Some(log_store),
+                Some(state_store),
+            ))
+        }
+        None => Arc::new(ReplicationCoordinator::new(
+            config.clone(),
+            transport.clone(),
+            sm,
+            hlc,
+        )),
+    };
+    let handler = Arc::new(CoordinatorRpcHandler::new(coordinator.clone()));
+    let rpc_port = config
+        .nodes
+        .iter()
+        .find(|n| n.id.0 == id)
+        .unwrap()
+        .rpc_addr
+        .port();
     let listen_addr: SocketAddr = format!("127.0.0.1:{}", rpc_port + 1).parse().unwrap();
     (
         TestNode {
@@ -781,6 +846,512 @@ fn chaos_drop_delay_final_convergence() {
         n2_count >= TOTAL || n3_count >= TOTAL,
         "至少一个 Follower 应持有全部数据（多数派语义）：N2={n2_count} N3={n3_count}"
     );
+
+    h1.shutdown();
+    h2.shutdown();
+    h3.shutdown();
+}
+
+// ── 场景 6：分布式 × 真 PaxBackend 端到端（差距 #1，CR-2026-09-08） ──────────────
+
+/// 此前全部分布式测试用 MockStorage——掩盖了真引擎的关键语义：
+/// ①建表是显式的 CreateTable WalEntry（data = EntityDef JSON），无隐式建表；
+/// ②Follower apply 走真 PaxBackend 的 insert_binary/scan（列存 + namespace + WAL）；
+/// ③Leader 崩溃重启后真 backend 数据从盘恢复并与 Raft 日志对齐。
+/// 本场景补齐该验证：DDL 复制 → DML 复制 → 三节点数据一致 → N1 重启恢复 → 新写收敛。
+#[test]
+fn real_pax_backend_three_node_end_to_end() {
+    use pks_common::entity::entity_def::EntityDef;
+    use pks_common::entity::field::{FieldDef, FieldType};
+    use pks_distributed::storage::pks_backend::CompactValue;
+    use pks_distributed::storage::wal::WalOpType;
+
+    let segment = next_segment();
+    let raft_dir1 = tempfile::tempdir().expect("raft tmpdir");
+    let pax1 = tempfile::tempdir().expect("pax1");
+    let pax2 = tempfile::tempdir().expect("pax2");
+    let pax3 = tempfile::tempdir().expect("pax3");
+    let (n1, s1) = make_node_real(1, Some(raft_dir1.path()), pax1.path(), segment);
+    let (n2, s2) = make_node_real(2, None, pax2.path(), segment);
+    let (n3, s3) = make_node_real(3, None, pax3.path(), segment);
+    let h1 = ServerHandle::spawn(s1);
+    let h2 = ServerHandle::spawn(s2);
+    let h3 = ServerHandle::spawn(s3);
+
+    elect_leader_n1(&n1, 1);
+
+    let table = "real_pax_e2e";
+    // replicate_batch 接受 WalEntry（term/index 由 Phase 1 按日志序分配）
+    let make_ddl = |lsn: u64| -> pks_common::wal::WalEntry {
+        let entity = EntityDef {
+            table_name: table.to_string(),
+            fields: vec![FieldDef {
+                name: "v".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        pks_common::wal::WalEntry::new(
+            pks_common::wal::WalLsn(lsn),
+            pks_common::wal::TxnId(0),
+            pks_common::wal::WalLsn(0),
+            WalOpType::CreateTable,
+            table.to_string(),
+            0,
+            serde_json::to_vec(&entity).expect("EntityDef 序列化"),
+        )
+    };
+    let make_dml = |lsn: u64, key: i64, v: i64| -> pks_common::wal::WalEntry {
+        let data = pks_distributed::storage::binary_codec::decoding::encode_compact_values(&[
+            CompactValue::I64(v),
+        ]);
+        pks_common::wal::WalEntry::new(
+            pks_common::wal::WalLsn(lsn),
+            pks_common::wal::TxnId(0),
+            pks_common::wal::WalLsn(0),
+            WalOpType::Insert,
+            table.to_string(),
+            key,
+            data,
+        )
+    };
+
+    // 1. DDL 经 Raft 复制到三节点（真引擎上显式建表语义）
+    n1.coordinator
+        .replicate_batch(vec![make_ddl(1)], AckLevel::Majority)
+        .expect("CreateTable 复制应成功");
+
+    // 2. DML 复制 5 条（key 1..=5，value=key*100）
+    for k in 1..=5u64 {
+        n1.coordinator
+            .replicate_batch(vec![make_dml(k + 1, k as i64, (k * 100) as i64)], AckLevel::Majority)
+            .unwrap_or_else(|e| panic!("真引擎第 {k} 条 DML 复制失败: {e}"));
+    }
+    std::thread::sleep(Duration::from_millis(400));
+
+    // 3. 三节点数据一致（真 PaxBackend 读回：行数 + 值正确）
+    for (label, node) in [("N1", &n1), ("N2", &n2), ("N3", &n3)] {
+        let rows = node.storage.scan_raw(table).expect("scan 应成功");
+        assert_eq!(
+            rows.len(),
+            5,
+            "{label} 真引擎应有 5 行（DDL+DML 经 Raft apply）: got {:?}",
+            rows.iter().map(|(k, _)| k).collect::<Vec<_>>()
+        );
+    }
+    // 值正确性抽验：N3（Follower）key=3 的行——用结构化 get（scan_raw 返回
+    // 引擎内部 region 行编码，非 compact_values 直通：MockStorage 掩盖的语义差异）
+    let n3_row = n3.storage.get(table, 3).expect("get 应成功").expect("key=3 应存在");
+    assert!(
+        n3_row.values.iter().any(|v| matches!(v, CompactValue::I64(x) if *x == 300)),
+        "Follower 真引擎数据值应正确（v=300）: {:?}",
+        n3_row.values
+    );
+
+    // 4. N1 崩溃重启（同 raft 目录 + 同 pax 目录）：数据从盘恢复 + 新写收敛
+    h1.shutdown();
+    drop(n1);
+    let (n1b, s1b) = make_node_real(1, Some(raft_dir1.path()), pax1.path(), segment);
+    let h1b = ServerHandle::spawn(s1b);
+    n1b.coordinator.become_leader(2);
+    n1b.coordinator
+        .replicate_batch(vec![make_dml(7, 6, 600)], AckLevel::Majority)
+        .expect("重启后的 N1 应能继续提交（真引擎）");
+    std::thread::sleep(Duration::from_millis(400));
+
+    let n1_rows = n1b.storage.scan_raw(table).unwrap();
+    let n2_rows = n2.storage.scan_raw(table).unwrap();
+    assert!(
+        n1_rows.len() >= 6 && n2_rows.len() >= 6,
+        "重启后新旧数据应齐备：N1={} N2={}",
+        n1_rows.len(),
+        n2_rows.len()
+    );
+
+    h1b.shutdown();
+    h2.shutdown();
+    h3.shutdown();
+}
+
+// ── 场景 7：自动快照全链路（差距 #3，CR-2026-09-08-P8） ─────────────────────────
+
+/// 验证自动 compaction 的完整链条：阈值判定 → Leader create_snapshot →
+/// 落后 Follower 经 InstallSnapshot（gRPC，P1 修复路径）恢复 → 日志截断 →
+/// 后续增量复制正常。使用真 PaxBackend（快照 restore 在真引擎上重建数据）。
+///
+/// P8 回归锚：修复前 should_compact 算 next-commit（未提交积压）——全 Majority
+/// 提交的稳态下恒为 0，自动压缩永不触发、raft_log 无界增长。修复后按
+/// "快照边界之后的日志量"判定。
+#[test]
+fn auto_snapshot_full_chain_real_backend() {
+    use pks_common::entity::entity_def::EntityDef;
+    use pks_common::entity::field::{FieldDef, FieldType};
+    use pks_distributed::storage::pks_backend::CompactValue;
+    use pks_distributed::storage::wal::WalOpType;
+
+    let segment = next_segment();
+    let raft_dir1 = tempfile::tempdir().expect("raft tmpdir");
+    let pax1 = tempfile::tempdir().expect("pax1");
+    let pax2 = tempfile::tempdir().expect("pax2");
+    let pax3 = tempfile::tempdir().expect("pax3");
+    let (n1, s1) = make_node_real(1, Some(raft_dir1.path()), pax1.path(), segment);
+    let (n2, s2) = make_node_real(2, None, pax2.path(), segment);
+    let (n3, s3) = make_node_real(3, None, pax3.path(), segment);
+    let h1 = ServerHandle::spawn(s1);
+    let h2 = ServerHandle::spawn(s2);
+    let h3 = ServerHandle::spawn(s3);
+
+    elect_leader_n1(&n1, 1);
+
+    let table = "auto_snap_e2e";
+    let make_ddl = |lsn: u64| -> pks_common::wal::WalEntry {
+        let entity = EntityDef {
+            table_name: table.to_string(),
+            fields: vec![FieldDef {
+                name: "v".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        pks_common::wal::WalEntry::new(
+            pks_common::wal::WalLsn(lsn),
+            pks_common::wal::TxnId(0),
+            pks_common::wal::WalLsn(0),
+            WalOpType::CreateTable,
+            table.to_string(),
+            0,
+            serde_json::to_vec(&entity).expect("EntityDef 序列化"),
+        )
+    };
+    let make_dml = |lsn: u64, key: i64, v: i64| -> pks_common::wal::WalEntry {
+        let data = pks_distributed::storage::binary_codec::decoding::encode_compact_values(&[
+            CompactValue::I64(v),
+        ]);
+        pks_common::wal::WalEntry::new(
+            pks_common::wal::WalLsn(lsn),
+            pks_common::wal::TxnId(0),
+            pks_common::wal::WalLsn(0),
+            WalOpType::Insert,
+            table.to_string(),
+            key,
+            data,
+        )
+    };
+
+    // 阈值 8：写 8 条日志后应触发（P8 新公式）
+    let snap_mgr = pks_distributed::distributed::snapshot::SnapshotManager::new(
+        n1.coordinator.clone(),
+        8,
+    );
+
+    // DDL（index 1）+ 10 条 DML（index 2..11），三节点全齐
+    n1.coordinator
+        .replicate_batch(vec![make_ddl(1)], AckLevel::Majority)
+        .expect("DDL 复制应成功");
+    for k in 1..=10u64 {
+        n1.coordinator
+            .replicate_batch(vec![make_dml(k + 1, k as i64, (k * 100) as i64)], AckLevel::Majority)
+            .expect("DML 复制应成功");
+    }
+
+    // N2 分区 → 再写 5 条（N1+N3 提交，N2 落后 5 条）
+    n1.transport.cut_peer(NodeId::new(2));
+    for k in 11..=15u64 {
+        n1.coordinator
+            .replicate_batch(vec![make_dml(k + 1, k as i64, (k * 100) as i64)], AckLevel::Majority)
+            .expect("分区期间多数派提交应成功");
+    }
+
+    // P8 回归锚：16 条日志、全部已提交（旧公式 next-commit=0 → 永不触发）
+    assert!(
+        snap_mgr.should_compact(),
+        "快照边界后日志量 16 ≥ 阈值 8 应触发压缩（P8：旧公式在此恒 false）"
+    );
+
+    // 愈合 + 创建快照并推送：N2 match 落后 < 快照边界 → InstallSnapshot 路径
+    n1.transport.restore_peer(NodeId::new(2));
+    let pushed = snap_mgr.create_and_push().expect("快照创建+推送应成功");
+    assert!(pushed >= 1, "至少应推送给落后的 N2：pushed={pushed}");
+
+    // N2 经快照恢复追齐全量 15 行（DDL+15 DML）
+    std::thread::sleep(Duration::from_millis(600));
+    let n2_count = n2.storage.scan_raw(table).unwrap().len();
+    assert_eq!(
+        n2_count, 15,
+        "N2 应经快照恢复全部 15 行（含分区期间错过的 5 条）"
+    );
+
+    // 快照后新写正常（快照边界推进不破坏增量复制）
+    n1b_heartbeat_and_write(&n1, table, 16);
+
+    let n2_after = n2.storage.scan_raw(table).unwrap().len();
+    let n3_after = n3.storage.scan_raw(table).unwrap().len();
+    assert!(
+        n2_after >= 16 && n3_after >= 16,
+        "快照后新写入应正常复制：N2={n2_after} N3={n3_after}"
+    );
+
+    h1.shutdown();
+    h2.shutdown();
+    h3.shutdown();
+}
+
+/// 场景 7 辅助：心跳对齐 + 写一条（key=16）
+fn n1b_heartbeat_and_write(n1: &TestNode, table: &str, lsn: u64) {
+    let _ = n1.coordinator.send_heartbeat();
+    let data = pks_distributed::storage::binary_codec::decoding::encode_compact_values(&[
+        pks_distributed::storage::pks_backend::CompactValue::I64(1600),
+    ]);
+    let entry = pks_common::wal::WalEntry::new(
+        pks_common::wal::WalLsn(lsn),
+        pks_common::wal::TxnId(0),
+        pks_common::wal::WalLsn(0),
+        pks_distributed::storage::wal::WalOpType::Insert,
+        table.to_string(),
+        lsn as i64,
+        data,
+    );
+    n1.coordinator
+        .replicate_batch(vec![entry], AckLevel::Majority)
+        .expect("快照后新写应成功");
+}
+
+// ── 场景 8：滚动升级混布语义（差距 #4，CR-2026-09-08-P1 场景化验证） ─────────────
+
+/// 旧版 Follower 的 InstallSnapshotResponse 编码无 tag=3 字段；新版 Leader 的
+/// `From<Proto>` 解码得 None → 按旧版"成功才回响应"语义补 true。
+/// `LegacySimTransport` 在测试内精确复刻该效果：被标记为旧版的 peer，
+/// 无论其真实恢复成败，Leader 看到的 install_ok 恒为 true。
+///
+/// 断言混布窗口的已知降级边界：
+/// ①坏快照推给**新版**节点 N3 → 精确感知失败（false）——升级完成后的目标语义；
+/// ②坏快照推给**旧版**节点 N2 → Leader 误信成功（true）——混布期间的已知妥协，
+///   本测试将其固化为文档化行为；升级窗口关闭后（全量新版本）①的语义全局生效。
+struct LegacySimTransport {
+    inner: Arc<FaultyTransport>,
+    legacy_peers: parking_lot::Mutex<std::collections::HashSet<NodeId>>,
+}
+
+impl LegacySimTransport {
+    fn mark_legacy(&self, peer: NodeId) {
+        self.legacy_peers.lock().insert(peer);
+    }
+}
+
+impl ReplicationTransport for LegacySimTransport {
+    fn append_entries(
+        &self,
+        target: NodeId,
+        request: pks_distributed::distributed::transport::AppendEntriesRequest,
+    ) -> Result<pks_distributed::distributed::transport::AppendEntriesResponse, pks_distributed::distributed::transport::TransportError> {
+        self.inner.append_entries(target, request)
+    }
+
+    fn request_vote(
+        &self,
+        target: NodeId,
+        request: RequestVoteRequest,
+    ) -> Result<pks_distributed::distributed::transport::RequestVoteResponse, pks_distributed::distributed::transport::TransportError> {
+        self.inner.request_vote(target, request)
+    }
+
+    fn install_snapshot(
+        &self,
+        target: NodeId,
+        request: InstallSnapshotRequest,
+    ) -> Result<pks_distributed::distributed::transport::InstallSnapshotResponse, pks_distributed::distributed::transport::TransportError> {
+        let resp = self.inner.install_snapshot(target, request)?;
+        if self.legacy_peers.lock().contains(&target) {
+            // 旧版语义模拟：响应恒成功（新版 Leader 对旧版响应的实际解读结果）
+            return Ok(pks_distributed::distributed::transport::InstallSnapshotResponse {
+                install_ok: true,
+                ..resp
+            });
+        }
+        Ok(resp)
+    }
+}
+
+#[test]
+fn rolling_upgrade_mixed_version_semantics() {
+    let segment = next_segment();
+
+    // N1 的出站 transport 用 LegacySim 包装（Leader 视角验证）
+    let config = cluster_config(1, false, segment);
+    let storage1 = Arc::new(MockStorage::new());
+    let sm1 = Arc::new(PksDbStateMachine::new(storage1.clone() as Arc<dyn StorageBackend>));
+    let hlc1 = Arc::new(HlcClock::new(NodeId::new(1)));
+    let inner_transport = Arc::new(FaultyTransport::new(
+        Arc::new(GrpcTransport::new(&config)) as Arc<dyn ReplicationTransport>,
+        FaultyConfig {
+            seed: 42,
+            drop_rate: 0.0,
+            delay_rate: 0.0,
+            delay_ms: 0,
+            duplicate_rate: 0.0,
+            local_id: NodeId::new(1),
+        },
+    ));
+    let legacy_sim = Arc::new(LegacySimTransport {
+        inner: inner_transport.clone(),
+        legacy_peers: parking_lot::Mutex::new(std::collections::HashSet::new()),
+    });
+    let coordinator1 = Arc::new(ReplicationCoordinator::new(
+        config.clone(),
+        legacy_sim.clone() as Arc<dyn ReplicationTransport>,
+        sm1,
+        hlc1,
+    ));
+    let rpc_port1 = config.nodes.iter().find(|n| n.id.0 == 1).unwrap().rpc_addr.port();
+    let n1 = TestNode {
+        coordinator: coordinator1,
+        storage: storage1 as Arc<dyn StorageBackend>,
+        transport: inner_transport,
+    };
+    let h1 = ServerHandle::spawn(RaftGrpcServer::new(
+        Arc::new(CoordinatorRpcHandler::new(n1.coordinator.clone())),
+        format!("127.0.0.1:{}", rpc_port1 + 1).parse().unwrap(),
+    ));
+
+    // N2/N3 常规节点
+    let (n2, s2) = make_node(2, None, false, segment);
+    let (n3, s3) = make_node(3, None, false, segment);
+    let h2 = ServerHandle::spawn(s2);
+    let h3 = ServerHandle::spawn(s3);
+
+    // 选举走 N1 的 LegacySim（request_vote 透传）
+    elect_leader_n1(&n1, 1);
+
+    // 坏快照（表名截断 → 真实 restore 失败）
+    let bad_request = |term: u64| InstallSnapshotRequest {
+        shard_id: 0,
+        term,
+        leader_id: NodeId::new(1),
+        last_included_index: 10,
+        last_included_term: term,
+        data: {
+            let mut d = Vec::new();
+            d.extend_from_slice(&1u32.to_le_bytes());
+            d.extend_from_slice(&100u32.to_le_bytes());
+            d
+        },
+        done: true,
+    };
+
+    // ① 新版节点 N3：精确感知恢复失败
+    let resp_new = n1
+        .coordinator
+        .install_snapshot_to_peer(NodeId::new(3), bad_request(1))
+        .expect("RPC 应送达 N3");
+    assert!(
+        !resp_new.install_ok,
+        "新版 Follower 的恢复失败必须精确可感知（P1 修复语义）"
+    );
+
+    // ② 旧版节点 N2（标记 legacy）：Leader 误信成功——混布窗口的已知妥协
+    legacy_sim.mark_legacy(NodeId::new(2));
+    let resp_legacy = n1
+        .coordinator
+        .install_snapshot_to_peer(NodeId::new(2), bad_request(1))
+        .expect("RPC 应送达 N2");
+    assert!(
+        resp_legacy.install_ok,
+        "旧版 Follower 的响应经新版解码恒为 true（None 补齐语义）——\
+         混布窗口内恢复失败不可感知，滚动升级须尽快收敛到全量新版本"
+    );
+
+    h1.shutdown();
+    h2.shutdown();
+    h3.shutdown();
+}
+
+// ── 场景 9：分布式复制性能基线（差距 #6，#[ignore] 显式运行） ─────────────────────
+
+/// 三节点 Majority 复制的吞吐/延迟基线。首基线（2026-09-08）记录当前数字，
+/// 后续同环境重跑对比（回归 >10% 须解释——对齐 SOP 五债门 5 的精神）。
+/// 运行：cargo test --test three_node_cluster_tests perf_replication_baseline
+///       --features distributed -- --ignored --test-threads=1
+#[test]
+#[ignore = "性能基线：显式运行（--ignored）"]
+fn perf_replication_baseline() {
+    use std::time::Instant;
+
+    let segment = next_segment();
+    let (n1, s1) = make_node(1, None, false, segment);
+    let (n2, s2) = make_node(2, None, false, segment);
+    let (n3, s3) = make_node(3, None, false, segment);
+    let h1 = ServerHandle::spawn(s1);
+    let h2 = ServerHandle::spawn(s2);
+    let h3 = ServerHandle::spawn(s3);
+
+    elect_leader_n1(&n1, 1);
+
+    let mut latencies: Vec<Duration> = Vec::new();
+
+    // 预热 50 条
+    for k in 1..=50u64 {
+        n1.coordinator
+            .replicate_batch(vec![make_entry(k)], AckLevel::Majority)
+            .expect("预热写入应成功");
+    }
+
+    // 单条延迟采样 500 条（每批 1 条，同步等 Majority ACK）
+    const N: u64 = 500;
+    let t0 = Instant::now();
+    for k in 51..=50 + N {
+        let start = Instant::now();
+        n1.coordinator
+            .replicate_batch(vec![make_entry(k)], AckLevel::Majority)
+            .expect("基线写入应成功");
+        latencies.push(start.elapsed());
+    }
+    let total = t0.elapsed();
+    latencies.sort();
+
+    let p = |q: f64| -> Duration { latencies[((latencies.len() - 1) as f64 * q) as usize] };
+    let throughput = N as f64 / total.as_secs_f64();
+
+    // 批量吞吐：10 批 × 50 条（攒批形态）
+    let tb = Instant::now();
+    let mut batch_total = 0u64;
+    for b in 0..10u64 {
+        let entries: Vec<_> = (0..50)
+            .map(|i| make_entry(1000 + b * 50 + i))
+            .collect();
+        batch_total += n1
+            .coordinator
+            .replicate_batch(entries, AckLevel::Majority)
+            .expect("批量基线写入应成功")
+            .len() as u64;
+    }
+    let batch_throughput = batch_total as f64 / tb.elapsed().as_secs_f64();
+
+    // 数据完整性：Leader + 至少一个 Follower 持有全部
+    assert_eq!(
+        n1.storage.count("cluster_test").unwrap() as u64,
+        50 + N + batch_total,
+        "Leader 应持有全部基线写入"
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    let follower_max = n2.storage
+        .count("cluster_test")
+        .unwrap()
+        .max(n3.storage.count("cluster_test").unwrap());
+    assert!(
+        follower_max as u64 >= 50 + N + batch_total,
+        "多数派语义下至少一个 Follower 应持有全部数据"
+    );
+
+    eprintln!("\n===== 分布式复制性能基线（三节点 Majority，2026-09-08）=====");
+    eprintln!("单条写吞吐      : {:.0} ops/s（{} 条同步等 ACK）", throughput, N);
+    eprintln!("单条延迟 p50    : {:?}", p(0.50));
+    eprintln!("单条延迟 p95    : {:?}", p(0.95));
+    eprintln!("单条延迟 p99    : {:?}", p(0.99));
+    eprintln!("单条延迟 max    : {:?}", latencies.last().unwrap());
+    eprintln!("批量写吞吐      : {:.0} ops/s（10 批 × 50 条）", batch_throughput);
+    eprintln!("==============================================\n");
 
     h1.shutdown();
     h2.shutdown();

@@ -39,6 +39,16 @@ impl PksHook for AuthzHook {
         let principal = match &ctx.principal {
             Some(p) => p,
             None => {
+                // CR-2026-09-08-P14：内部表（`__` 前缀：用户目录/审计/CDC 等系统表）
+                // 的 ensure/写是**节点内部写**（build 期 ensure_user_tables、审计
+                // writer、registry 回灌），无外部请求上下文属正常——按"表级系统
+                // 写"放行，不适用外部请求的 fail-closed。用户表维持 fail-closed
+                //（无认证的 DML 一律拒，语义不变）。此前系统表 ensure 也被拦，
+                // 分布式 build 直接失败（真 E2E 首跑暴露；单节点路径不经
+                // leader_dml 闸门故未察觉）。
+                if ctx.table.starts_with("__") {
+                    return GateAction::Continue;
+                }
                 return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
                     "leader_dml 权限钩子：未认证请求被拒绝（fail-closed）".into(),
                 )));
@@ -85,6 +95,10 @@ impl PksHook for AuthzHook {
             }
         }
         // principal 走 task-local（与 HookCtx::request 同源）
+        // 内部表豁免同单条版（CR-2026-09-08-P14，见 before_gate 注释）
+        if first.table.starts_with("__") {
+            return GateAction::Continue;
+        }
         let Some(principal) = crate::auth::principal_context::current() else {
             return GateAction::ShortCircuit(Err(PksError::PermissionDenied(
                 "leader_dml 权限钩子：批量未认证请求被拒绝（fail-closed）".into(),

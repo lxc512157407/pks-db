@@ -522,6 +522,13 @@ pub struct ReplicationStats {
     pub current_term: u64,
     pub commit_index: u64,
     pub next_log_index: u64,
+    /// CR-2026-09-08-P8：快照边界（自上次快照以来已截断到的 index）。
+    /// 自动 compaction 的判定依据应为"快照边界之后的日志量"
+    /// （next_log_index - last_included_index），而非 next-commit（未提交
+    /// 积压）——稳态下全部 Majority 提交后 next==commit，旧公式恒 0，
+    /// 自动压缩永不触发 → raft_log 无界增长（正是该机制要防的问题）。
+    /// 内存模式无 log_store，恒 0（内存模式本无日志可压）。
+    pub last_included_index: u64,
     pub match_index: std::collections::HashMap<NodeId, u64>,
     pub is_single_node: bool,
 }

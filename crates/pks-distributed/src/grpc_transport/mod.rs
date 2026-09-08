@@ -311,6 +311,11 @@ impl crate::distributed::transport::ReplicationTransport for GrpcTransport {
 /// 使用 hyper HTTP/2 server 接收 gRPC 请求，分发到 RpcHandler。
 ///
 /// P3：可选 SM9 节点认证器（验证入站 RPC 的签名）。
+///
+/// Clone（CR-2026-09-08 控制面 E2E）：handler 是 Arc、地址/认证器是值——
+/// 克隆共享同一 handler 集群拓扑，serve() 各自消耗一个句柄（监听同地址的
+/// 第二个实例会 bind 失败，克隆仅供装配期转移所有权用）。
+#[derive(Clone)]
 pub struct RaftGrpcServer {
     handler: Arc<dyn RpcHandler>,
     listen_addr: SocketAddr,

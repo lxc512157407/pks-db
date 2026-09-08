@@ -41,6 +41,10 @@ pub struct DistributedRuntimeBuilder {
     /// Some(dir) → build() 时 `RaftLogStore::open(dir)` + `RaftStateStore::open(dir)`
     /// 并接通 `with_persistence`；None → 仅内存（测试用，崩溃即丢）。
     raft_dir: Option<PathBuf>,
+    /// ① 上线条件（CR-2026-09-08）：多节点 + 无 raft_dir = 内存模式（崩溃即丢、
+    /// 丢包缺口不可恢复，P6 边界）——默认拒绝构建；测试显式
+    /// `allow_in_memory_distributed(true)` 声明接受。
+    allow_in_memory_distributed: bool,
     /// Multi-Raft：分片路由器。Some → build 时为每个 shard 建独立 coordinator。
     shard_router: Option<Arc<crate::distributed::shard_router::ShardRouter>>,
     /// 节点 RPC 客户端（split/rebalance 搬数据用）
@@ -125,6 +129,13 @@ impl DistributedRuntimeBuilder {
         self
     }
 
+    /// ① 上线条件（CR-2026-09-08）：显式放行"多节点 + 内存模式"（测试场景）。
+    /// 生产多节点部署必须配置 raft_dir（with_persistence），否则 build() 拒绝。
+    pub fn allow_in_memory_distributed(mut self, allow: bool) -> Self {
+        self.allow_in_memory_distributed = allow;
+        self
+    }
+
     /// Multi-Raft：注入分片路由器。build 时按 ShardMap 为每 shard 建独立 coordinator。
     pub fn shard_router(
         mut self,
@@ -189,6 +200,20 @@ impl DistributedRuntimeBuilder {
     }
 
     pub fn build(self) -> DistributedRuntime {
+        // ① 上线条件（CR-2026-09-08）：多节点 + 无 raft_dir 拒绝构建——
+        // 内存模式崩溃即丢、丢包缺口不可恢复（P6 边界），不允许静默降级。
+        // 单节点不受限；测试用 allow_in_memory_distributed 显式声明。
+        if let Some(ref config) = self.config
+            && !config.replication.is_single_node()
+            && self.raft_dir.is_none()
+            && !self.allow_in_memory_distributed
+        {
+            panic!(
+                "CR-2026-09-08-上线条件①: 多节点分布式必须配置 raft_dir（with_persistence）
+                 内存模式下崩溃即丢、丢包缺口不可恢复（P6 边界），拒绝静默降级。
+                 测试场景请显式调用 .allow_in_memory_distributed(true) 声明接受。"
+            );
+        }
         let config = self.config.expect("config 必填");
         let transport = self.transport.expect("transport 必填");
         let storage = self.storage.expect("storage 必填");

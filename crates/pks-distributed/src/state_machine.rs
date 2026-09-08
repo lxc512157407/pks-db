@@ -324,6 +324,12 @@ pub struct PksDbStateMachine {
     ///
     /// 持有 `Arc<RoleRegistry>` 的引用，使 ACL 变更经 Raft apply 后即时生效于所有节点。
     acl_change_hook: parking_lot::Mutex<Option<Arc<crate::auth::rbac::RoleRegistry>>>,
+    /// CR-2026-09-08-P15：PksDb 实例级 entity_graph（DDL apply 端 schema 注册用）。
+    /// None = 未接线（旧测试构造，DDL 复制只建 storage namespace——graph 注册
+    /// 由各节点 build 期 recover 自行完成）；Some = engine 装配（Follower 收到
+    /// CreateTable/DropTable 复制时同步注册/注销 graph，Select/executor 才能
+    /// 发现复制来的表——否则 "table not found"。
+    entity_graph: parking_lot::Mutex<Option<Arc<dashmap::DashMap<String, crate::entity::EntityDef>>>>,
 }
 
 impl PksDbStateMachine {
@@ -340,6 +346,7 @@ impl PksDbStateMachine {
             snapshot_freeze: parking_lot::Mutex::new(()),
             apply_hook_registry: parking_lot::Mutex::new(None),
             acl_change_hook: parking_lot::Mutex::new(None),
+            entity_graph: parking_lot::Mutex::new(None),
         }
     }
 
@@ -378,6 +385,15 @@ impl PksDbStateMachine {
     /// 在 `PksDbBuilder::build()` 中与 `RbacAuthorizer` 共享同一 `Arc<RoleRegistry>` 实例。
     pub fn set_role_registry(&self, registry: Arc<crate::auth::rbac::RoleRegistry>) {
         *self.acl_change_hook.lock() = Some(registry);
+    }
+
+    /// CR-2026-09-08-P15：注入 PksDb 实例级 entity_graph（engine 装配调用）。
+    /// DDL 复制 apply 时注册 schema，使 Follower 的 executor 能发现复制来的表。
+    pub fn set_entity_graph(
+        &self,
+        graph: Arc<dashmap::DashMap<String, crate::entity::EntityDef>>,
+    ) {
+        *self.entity_graph.lock() = Some(graph);
     }
 
     /// 恢复 last_applied（从持久化文件加载）
@@ -475,6 +491,11 @@ impl PksDbStateMachine {
                         ))
                     })?;
                 self.storage.create_table(&entity)?;
+                // CR-2026-09-08-P15：同步注册 entity_graph（engine 装配了才生效）。
+                // 幂等 insert：Follower 重放旧 DDL 不破坏现有注册。
+                if let Some(graph) = self.entity_graph.lock().clone() {
+                    graph.insert(entity.table_name.clone(), entity);
+                }
             }
             WalOpType::DropTable => {
                 // 不可变表保护（第三层防御）：分布式 WAL 回放也跳过不可变系统表，
@@ -578,6 +599,10 @@ impl PksDbStateMachine {
         }
         let _freeze_guard = self.snapshot_freeze.lock();
         self.storage.drop_table(&entry.table)?;
+        // CR-2026-09-08-P15：同步注销 entity_graph（与 CreateTable 注册对称）
+        if let Some(graph) = self.entity_graph.lock().clone() {
+            graph.remove(&entry.table);
+        }
         Ok(())
     }
 

@@ -129,6 +129,7 @@ fn p1_1_per_table_ack_level_resolved() {
 
     let rt = DistributedRuntime::builder()
         .config(config)
+        .allow_in_memory_distributed(true)
         .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
         .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
         .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
@@ -179,12 +180,27 @@ fn make_multi_shard_env(local_id: u64) -> (ClusterConfig, Arc<ShardRouter>) {
     (config, router)
 }
 
+/// CR-2026-09-08-上线条件①：多节点 + 无 raft_dir 且未显式放行 → build 必须 fail-fast。
+/// 这是"生产必用 with_persistence"从部署纪律固化为代码门禁的验证锚。
+#[test]
+#[should_panic(expected = "多节点分布式必须配置 raft_dir")]
+fn multi_node_without_raft_dir_fails_fast() {
+    let (config, _router) = make_multi_shard_env(1);
+    let _ = DistributedRuntime::builder()
+        .config(config)
+        .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+        .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+        .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+        .build();
+}
+
 /// B1 + 核心：注入 shard_router 后，build 建立多个独立 shard coordinator。
 #[test]
 fn multi_raft_build_creates_per_shard_coordinators() {
     let (config, router) = make_multi_shard_env(1);
     let rt = DistributedRuntime::builder()
         .config(config)
+        .allow_in_memory_distributed(true)
         .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
         .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
         .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
@@ -217,6 +233,7 @@ fn multi_raft_hook_dispatches_by_shard() {
     let router_clone = Arc::clone(&router);
     let rt = DistributedRuntime::builder()
         .config(config)
+        .allow_in_memory_distributed(true)
         .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
         .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
         .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
@@ -292,6 +309,7 @@ fn multi_raft_log_files_isolated_per_shard() {
     let (config, router) = make_multi_shard_env(1);
     let rt = DistributedRuntime::builder()
         .config(config)
+        .allow_in_memory_distributed(true)
         .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
         .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
         .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
@@ -342,6 +360,7 @@ fn multi_raft_three_node_end_to_end() {
     let (config, router) = make_multi_shard_env(1);
     let rt = DistributedRuntime::builder()
         .config(config)
+        .allow_in_memory_distributed(true)
         .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
         .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
         .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
@@ -390,6 +409,7 @@ fn per_shard_independent_term() {
     let (config, router) = make_multi_shard_env(1);
     let rt = DistributedRuntime::builder()
         .config(config)
+        .allow_in_memory_distributed(true)
         .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
         .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
         .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
@@ -425,6 +445,7 @@ fn per_shard_vote_isolation() {
     let (config, router) = make_multi_shard_env(1);
     let rt = DistributedRuntime::builder()
         .config(config)
+        .allow_in_memory_distributed(true)
         .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
         .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
         .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
@@ -461,6 +482,7 @@ fn per_shard_append_entries_routing() {
     let (config, router) = make_multi_shard_env(1);
     let rt = DistributedRuntime::builder()
         .config(config)
+        .allow_in_memory_distributed(true)
         .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
         .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
         .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
@@ -522,6 +544,7 @@ fn multi_shard_rpc_handler_routes_by_shard() {
     let (config, router) = make_multi_shard_env(1);
     let rt = DistributedRuntime::builder()
         .config(config)
+        .allow_in_memory_distributed(true)
         .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
         .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
         .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
@@ -583,6 +606,7 @@ fn per_shard_background_starts_without_panic() {
     let (config, router) = make_multi_shard_env(1);
     let rt = DistributedRuntime::builder()
         .config(config)
+        .allow_in_memory_distributed(true)
         .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
         .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
         .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
@@ -617,6 +641,7 @@ fn dynamic_split_rebuilds_coordinators() {
     let router_clone = Arc::clone(&router);
     let rt = DistributedRuntime::builder()
         .config(config)
+        .allow_in_memory_distributed(true)
         .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
         .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
         .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
@@ -661,6 +686,7 @@ fn dynamic_rebalance_to_target_count() {
     let router_clone = Arc::clone(&router);
     let rt = DistributedRuntime::builder()
         .config(config)
+        .allow_in_memory_distributed(true)
         .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
         .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
         .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
@@ -697,6 +723,7 @@ fn dynamic_merge_halves_and_cleans_coordinators() {
     let router_clone = Arc::clone(&router);
     let rt = DistributedRuntime::builder()
         .config(config)
+        .allow_in_memory_distributed(true)
         .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
         .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
         .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
@@ -748,6 +775,7 @@ fn split_persists_shard_map_json() {
     let router_clone = Arc::clone(&router);
     let rt = DistributedRuntime::builder()
         .config(config)
+        .allow_in_memory_distributed(true)
         .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
         .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
         .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
@@ -785,6 +813,7 @@ fn restart_recovers_shard_map_from_json() {
     let router1_clone = Arc::clone(&router1);
     let rt1 = DistributedRuntime::builder()
         .config(config1)
+        .allow_in_memory_distributed(true)
         .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
         .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
         .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
@@ -831,6 +860,7 @@ fn d3_dml_path_records_shard_write_count() {
     let (config, router) = make_multi_shard_env(1);
     let rt = DistributedRuntime::builder()
         .config(config)
+        .allow_in_memory_distributed(true)
         .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
         .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
         .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
@@ -877,6 +907,7 @@ fn d3_trigger_split_if_hot_splits_shards() {
     let router_clone = Arc::clone(&router);
     let rt = DistributedRuntime::builder()
         .config(config)
+        .allow_in_memory_distributed(true)
         .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
         .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
         .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
@@ -935,6 +966,7 @@ fn d3_trigger_split_no_hot_noop() {
     let router_clone = Arc::clone(&router);
     let rt = DistributedRuntime::builder()
         .config(config)
+        .allow_in_memory_distributed(true)
         .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
         .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
         .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
@@ -1030,6 +1062,7 @@ fn d8_backup_restore_multi_shard() {
     let (config, router) = make_multi_shard_env(1);
     let rt = DistributedRuntime::builder()
         .config(config)
+        .allow_in_memory_distributed(true)
         .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
         .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
         .hlc(Arc::new(HlcClock::new(NodeId::new(1))))

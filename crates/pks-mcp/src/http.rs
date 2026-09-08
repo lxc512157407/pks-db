@@ -625,7 +625,14 @@ pub async fn serve_http(
                     // CR-2026-09-06-B1：Slowloris 防护——header_read_timeout 给请求头
                     // 解析加硬上限（默认无超时，慢客户端逐字节发头可永久占住连接）。
                     // 30s 对正常请求足够宽（头部通常 < 1s），对慢速攻击足够紧。
+                    //
+                    // CR-2026-09-08-P10 修复：B1 引入 header_read_timeout 时未配
+                    // timer——hyper 语义是"Configured timeout + Time::Empty = panic"
+                    //（hyper-1.11 src/common/time.rs check()），导致自 B1 起**每个**
+                    // HTTP/1 连接 worker panic 断开（C/S 形态整体不可用；既有测试
+                    // 直调 handler 未走真 socket，未暴露）。补 TokioTimer。
                     if let Err(err) = http1::Builder::new()
+                        .timer(hyper_util::rt::TokioTimer::new())
                         .header_read_timeout(std::time::Duration::from_secs(30))
                         .keep_alive(true)
                         .serve_connection(io, service)

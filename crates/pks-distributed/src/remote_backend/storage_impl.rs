@@ -148,24 +148,27 @@ impl StorageBackend for RemoteShardBackend {
         // （stamp 幂等——普通用户的显式值会被覆盖为自己的，重盖无害）；绕过
         // executor 的调用方（内部 API / 集群转发）在此兜底获得归属。表无归属
         // 列 / 内部表跳过。无 principal + 过滤模式 → fail-closed（闸门语义一致）。
+        //
+        // CR-2026-09-08-P9 修复：原实现盖章后 `return self.insert_many_with_txn(...)`
+        // 递归自身且无状态变化——表有归属列 + 已认证身份的批量写必然无限递归
+        // 栈溢出（SQL 批量 Insert / 集群批量转发 100% 触发）。改为盖章后原地
+        // 替换行集，一次性进入实现函数。
         let table_has_owner = self.local.table_has_field(table, crate::auth::OWNER_FIELD);
-        if table_has_owner && !crate::auth::is_internal_table(table) {
-            match crate::auth::current_principal() {
-                Some(p) if !p.is_super_admin() => {
-                    let stamped: Vec<(i64, std::collections::HashMap<String, serde_json::Value>)> =
-                        rows.iter()
-                            .map(|(k, v)| {
-                                let mut row = v.clone();
-                                crate::auth::stamp_insert_row(&mut row, &p)?;
-                                Ok((*k, row))
-                            })
-                            .collect::<PksResult<_>>()?;
-                    return self.insert_many_with_txn(table, &stamped, txn_id);
-                }
-                Some(p) => {
-                    // 超管：行可能带代写归属，只补缺失章（不覆盖显式值）。
-                    let stamped: Vec<(i64, std::collections::HashMap<String, serde_json::Value>)> =
-                        rows.iter()
+        let effective_rows: Vec<(i64, std::collections::HashMap<String, serde_json::Value>)> =
+            if table_has_owner && !crate::auth::is_internal_table(table) {
+                match crate::auth::current_principal() {
+                    Some(p) if !p.is_super_admin() => rows
+                        .iter()
+                        .map(|(k, v)| {
+                            let mut row = v.clone();
+                            crate::auth::stamp_insert_row(&mut row, &p)?;
+                            Ok((*k, row))
+                        })
+                        .collect::<PksResult<_>>()?,
+                    Some(p) => {
+                        // 超管：行可能带代写归属，只补缺失章（不覆盖显式值）。
+                        rows
+                            .iter()
                             .map(|(k, v)| {
                                 let mut row = v.clone();
                                 if !row.contains_key(crate::auth::OWNER_FIELD) {
@@ -173,106 +176,23 @@ impl StorageBackend for RemoteShardBackend {
                                 }
                                 Ok((*k, row))
                             })
-                            .collect::<PksResult<_>>()?;
-                    return self.insert_many_with_txn(table, &stamped, txn_id);
-                }
-                None => {
-                    if crate::auth::rls_mode() != crate::auth::RlsMode::Off {
-                        return Err(PksError::PermissionDenied(format!(
-                            "表 '{}'：写入需要已认证主体（{}）",
-                            table,
-                            crate::auth::DENY_OR_MISSING
-                        )));
+                            .collect::<PksResult<_>>()?
+                    }
+                    None => {
+                        if crate::auth::rls_mode() != crate::auth::RlsMode::Off {
+                            return Err(PksError::PermissionDenied(format!(
+                                "表 '{}'：写入需要已认证主体（{}）",
+                                table,
+                                crate::auth::DENY_OR_MISSING
+                            )));
+                        }
+                        rows.to_vec()
                     }
                 }
-            }
-        }
-
-        // 【统一钩子体系】③ 批量闸门前置——**所有分支统一过门**（P0 修复）。
-        // 单节点/分片/Leader 三分支曾只有 Leader 分支过门；单节点是嵌入式默认形态，
-        // 绕门 = 默认部署批量写零权限检查。整批一次调用（O(批)），未注册 registry 零开销跳过。
-        if let Some(reg) = &self.hook_registry {
-            use crate::storage::pks_backend::utils::values_to_compact;
-            let gate_entries: Vec<crate::storage::wal::WalEntry> = rows
-                .iter()
-                .map(|(key, values)| {
-                    let field_names: Vec<String> = values.keys().cloned().collect();
-                    let compact = values_to_compact(values, &field_names);
-                    crate::storage::wal::WalEntry::new(
-                        WalLsn(0),
-                        TxnId(0),
-                        WalLsn(0),
-                        crate::storage::wal::WalOpType::Insert,
-                        table.to_string(),
-                        *key,
-                        self.serialize_values(&compact),
-                    )
-                })
-                .collect();
-            if let Some(r) = reg.run_before_gate_many(&gate_entries) {
-                return r; // ShortCircuit：拒绝整批
-            }
-        }
-
-        // 单节点模式：直接委托本地批量写入（已有批量优化，绕过逐条 Raft）
-        if self.config.replication.is_single_node() {
-            return self.local.insert_many_with_txn(table, rows, txn_id);
-        }
-
-        // Phase 2 分片模式：逐条路由（批量优化需跨分片分组聚合，暂不实现）
-        if self.shard_router.is_some() {
-            use crate::storage::pks_backend::utils::values_to_compact;
-            for (key, values) in rows {
-                let field_names: Vec<String> = values.keys().cloned().collect();
-                let compact = values_to_compact(values, &field_names);
-                self.insert_binary(table, *key, &compact)?;
-            }
-            return Ok(());
-        }
-
-        if self.is_local_leader() {
-            // 多节点 Leader：批量构造 WalEntry → 一次 Raft replicate_batch
-            use crate::storage::pks_backend::utils::values_to_compact;
-            let entries: Vec<crate::storage::wal::WalEntry> = rows
-                .iter()
-                .map(|(key, values)| {
-                    let field_names: Vec<String> = values.keys().cloned().collect();
-                    let compact = values_to_compact(values, &field_names);
-                    crate::storage::wal::WalEntry::new(
-                        WalLsn(0),
-                        TxnId(txn_id.and_then(|s| s.parse().ok()).unwrap_or(0)),
-                        WalLsn(0),
-                        crate::storage::wal::WalOpType::Insert,
-                        table.to_string(),
-                        *key,
-                        self.serialize_values(&compact),
-                    )
-                })
-                .collect();
-            // 一次提交全部 WalEntry（state_machine 批量 apply 到本地 + 复制到 Followers）
-            // 闸门已在方法入口统一过（见函数开头 run_before_gate_many），此处不再重复。
-            let result = self
-                .hook
-                .on_batch_flushed(&entries, crate::distributed::types::AckLevel::Majority);
-            result?;
-            // Phase 1b: 批量写入后失效所有受影响行的缓存
-            for (key, _) in rows {
-                self.invalidate_cache_entry(table, *key);
-            }
-            return Ok(());
-        }
-
-        // Follower：逐条转发到 Leader（Phase 2 可优化为批量 RPC）
-        use crate::storage::pks_backend::utils::values_to_compact;
-        for (key, values) in rows {
-            let field_names: Vec<String> = values.keys().cloned().collect();
-            let compact = values_to_compact(values, &field_names);
-            self.rpc
-                .remote_insert(self.route_target(), table, *key, &compact)?;
-            // Phase 1b: 逐条转发成功后失效本地缓存
-            self.invalidate_cache_entry(table, *key);
-        }
-        Ok(())
+            } else {
+                rows.to_vec()
+            };
+        self.insert_many_with_txn_impl(table, &effective_rows, txn_id)
     }
 
     fn get_raw(&self, table: &str, key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
@@ -633,3 +553,104 @@ impl StorageBackend for RemoteShardBackend {
         self.local.list_tables()
     }
 }
+
+impl RemoteShardBackend {
+        /// insert_many_with_txn 的实现体（归属盖章完成后进入；见 P9 注释）。
+        fn insert_many_with_txn_impl(
+            &self,
+            table: &str,
+            rows: &[(i64, std::collections::HashMap<String, serde_json::Value>)],
+            txn_id: Option<&str>,
+        ) -> PksResult<()> {
+            if rows.is_empty() {
+                return Ok(());
+            }
+    
+            // 【统一钩子体系】③ 批量闸门前置——**所有分支统一过门**（P0 修复）。
+            // 单节点/分片/Leader 三分支曾只有 Leader 分支过门；单节点是嵌入式默认形态，
+            // 绕门 = 默认部署批量写零权限检查。整批一次调用（O(批)），未注册 registry 零开销跳过。
+            if let Some(reg) = &self.hook_registry {
+                use crate::storage::pks_backend::utils::values_to_compact;
+                let gate_entries: Vec<crate::storage::wal::WalEntry> = rows
+                    .iter()
+                    .map(|(key, values)| {
+                        let field_names: Vec<String> = values.keys().cloned().collect();
+                        let compact = values_to_compact(values, &field_names);
+                        crate::storage::wal::WalEntry::new(
+                            WalLsn(0),
+                            TxnId(0),
+                            WalLsn(0),
+                            crate::storage::wal::WalOpType::Insert,
+                            table.to_string(),
+                            *key,
+                            self.serialize_values(&compact),
+                        )
+                    })
+                    .collect();
+                if let Some(r) = reg.run_before_gate_many(&gate_entries) {
+                    return r; // ShortCircuit：拒绝整批
+                }
+            }
+    
+            // 单节点模式：直接委托本地批量写入（已有批量优化，绕过逐条 Raft）
+            if self.config.replication.is_single_node() {
+                return self.local.insert_many_with_txn(table, rows, txn_id);
+            }
+    
+            // Phase 2 分片模式：逐条路由（批量优化需跨分片分组聚合，暂不实现）
+            if self.shard_router.is_some() {
+                use crate::storage::pks_backend::utils::values_to_compact;
+                for (key, values) in rows {
+                    let field_names: Vec<String> = values.keys().cloned().collect();
+                    let compact = values_to_compact(values, &field_names);
+                    self.insert_binary(table, *key, &compact)?;
+                }
+                return Ok(());
+            }
+    
+            if self.is_local_leader() {
+                // 多节点 Leader：批量构造 WalEntry → 一次 Raft replicate_batch
+                use crate::storage::pks_backend::utils::values_to_compact;
+                let entries: Vec<crate::storage::wal::WalEntry> = rows
+                    .iter()
+                    .map(|(key, values)| {
+                        let field_names: Vec<String> = values.keys().cloned().collect();
+                        let compact = values_to_compact(values, &field_names);
+                        crate::storage::wal::WalEntry::new(
+                            WalLsn(0),
+                            TxnId(txn_id.and_then(|s| s.parse().ok()).unwrap_or(0)),
+                            WalLsn(0),
+                            crate::storage::wal::WalOpType::Insert,
+                            table.to_string(),
+                            *key,
+                            self.serialize_values(&compact),
+                        )
+                    })
+                    .collect();
+                // 一次提交全部 WalEntry（state_machine 批量 apply 到本地 + 复制到 Followers）
+                // 闸门已在方法入口统一过（见函数开头 run_before_gate_many），此处不再重复。
+                let result = self
+                    .hook
+                    .on_batch_flushed(&entries, crate::distributed::types::AckLevel::Majority);
+                result?;
+                // Phase 1b: 批量写入后失效所有受影响行的缓存
+                for (key, _) in rows {
+                    self.invalidate_cache_entry(table, *key);
+                }
+                return Ok(());
+            }
+    
+            // Follower：逐条转发到 Leader（Phase 2 可优化为批量 RPC）
+            use crate::storage::pks_backend::utils::values_to_compact;
+            for (key, values) in rows {
+                let field_names: Vec<String> = values.keys().cloned().collect();
+                let compact = values_to_compact(values, &field_names);
+                self.rpc
+                    .remote_insert(self.route_target(), table, *key, &compact)?;
+                // Phase 1b: 逐条转发成功后失效本地缓存
+                self.invalidate_cache_entry(table, *key);
+            }
+            Ok(())
+        }
+}
+

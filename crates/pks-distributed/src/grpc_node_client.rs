@@ -5,6 +5,8 @@
 
 #![cfg(feature = "distributed")]
 
+use std::error::Error as _;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -67,6 +69,13 @@ impl GrpcNodeClient {
     /// 伪造防护：`via_principal` 仅在请求以集群共享 API Key 到达时被信任
     /// （外部用户用自己的 Key，值不同），见 http_dsqp::handle_dsqp_post。
     fn send_dsqp(&self, target: NodeId, body_json: &str) -> Result<String, PksError> {
+        // CR-2026-09-08-P12：本方法用 reqwest::blocking，但会被 async 上下文调用
+        //（MCP /dsqp handler 收到跨节点转发时）——blocking client 在 async worker
+        // 里创建/丢弃内部 runtime 会 panic（tokio shutdown.rs "Cannot drop a
+        // runtime..."，每个被转发请求都炸，连接被杀）。block_in_place 把当前
+        // worker 线程转成阻塞模式，使 blocking 调用合法；仅在 tokio multi-thread
+        // runtime 内生效，非 runtime 上下文（测试直调/raft 线程）直接执行。
+        let send_inner = |target: NodeId, body_json: &str| -> Result<String, PksError> {
         let addr = self
             .peer_addrs
             .get(&target)
@@ -104,7 +113,13 @@ impl GrpcNodeClient {
         let response = req
             .body(final_body)
             .send()
-            .map_err(|e| PksError::Internal(format!("DSQP forwarding failed: {}", e)))?;
+            .map_err(|e| {
+                let src = e
+                    .source()
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| "no-source".into());
+                PksError::Internal(format!("DSQP forwarding failed: {e} (source: {src})"))
+            })?;
 
         let status = response.status();
         let body = response
@@ -119,6 +134,15 @@ impl GrpcNodeClient {
         }
 
         Ok(body)
+        };
+        if tokio::runtime::Handle::try_current().is_ok() {
+            // 已在 tokio runtime 内（如 MCP /dsqp handler 的 async 上下文）——
+            // block_in_place 让 blocking 调用合法（要求 multi-thread runtime；
+            // current_thread runtime 下会 panic，但 MCP server 恒为 multi-thread）
+            tokio::task::block_in_place(|| send_inner(target, body_json))
+        } else {
+            send_inner(target, body_json)
+        }
     }
 }
 
@@ -177,7 +201,7 @@ impl NodeRpcClient for GrpcNodeClient {
             .map_err(|e| PksError::Internal(format!("JSON parsing failed: {}", e)))?;
         if let Some(err) = resp_json.get("error") {
             return Err(PksError::Internal(format!(
-                "远程 DSQP 拒绝: {}",
+                "远程 DSQP 拒绝: {} (full: {err})",
                 err["message"].as_str().unwrap_or("unknown")
             )));
         }
@@ -217,8 +241,13 @@ impl NodeRpcClient for GrpcNodeClient {
         table: &str,
         filters: &HashMap<String, serde_json::Value>,
     ) -> PksResult<Vec<Row>> {
+        // CR-2026-09-08-P11 修复：原硬编码 "operation": "scan" 不在 DsqpOperation
+        // 合法枚举内——对端反序列化直接 unknown operation 拒绝，remote_scan 转发
+        // 100% 失败（此前无真转发 E2E，从未暴露）。remote_scan 语义 = 全行多列
+        // 读取（Row 含全部 field），对应协议操作是 select（columnar_scan 是单列
+        // 聚合语义，fields 校验会拒）。filters 已在 body 传递（下推过滤）。
         let mut body = serde_json::json!({
-            "operation": "scan",
+            "operation": "select",
             "table": table,
         });
         if !filters.is_empty() {
@@ -236,7 +265,7 @@ impl NodeRpcClient for GrpcNodeClient {
             .map_err(|e| PksError::Internal(format!("JSON parsing failed: {}", e)))?;
         if let Some(err) = resp_json.get("error") {
             return Err(PksError::Internal(format!(
-                "远程 DSQP 拒绝: {}",
+                "远程 DSQP 拒绝: {} (full: {err})",
                 err["message"].as_str().unwrap_or("unknown")
             )));
         }
@@ -248,7 +277,14 @@ impl NodeRpcClient for GrpcNodeClient {
                     .iter()
                     .filter_map(|r| {
                         r.as_object().map(|obj| {
-                            let key = obj.get("key").and_then(|v| v.as_i64()).unwrap_or(0);
+                            // CR-2026-09-08-P11：Select 响应无 "key" 字段——按
+                            // 主键约定回退链取行身份（id → _pks_uid → 0）。
+                            // key 在 scan 消费侧仅作行身份（投影/合并原样保留），
+                            // 兜底 0 不破坏行数据本身。
+                            let key = ["key", "id", "_pks_uid"]
+                                .iter()
+                                .find_map(|c| obj.get(*c).and_then(|v| v.as_i64()))
+                                .unwrap_or(0);
                             let mut field_names: Vec<String> = Vec::new();
                             let mut values: smallvec::SmallVec<[CompactValue; 8]> =
                                 smallvec::smallvec![];

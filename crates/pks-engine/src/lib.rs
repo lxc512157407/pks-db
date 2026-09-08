@@ -149,6 +149,12 @@ pub use engine_config::revert_failed_fields;
 pub use config_holder::ConfigHolder;
 
 /// PKS-DB 数据库引擎
+///
+/// Clone（CR-2026-09-08 控制面 E2E）：浅共享句柄——全字段 Arc/ArcSwap/DashMap，
+/// 克隆得到的两个实例指向同一引擎（schema 锁/配置/表句柄同源），等价于同一
+/// 实例的两个引用。用途：同一 PksDb 既被嵌入方直接持有，又按值传给需要所有权
+/// 的入口层（如 MCP `serve_http(db, addr)`）。不是快照/深拷贝。
+#[derive(Clone)]
 pub struct PksDb {
     pub storage: Arc<dyn StorageBackend>,
     /// 持久化的 DSQP 执行器实例（承载所有实例级状态）
@@ -388,6 +394,7 @@ impl PksDb {
         self.distributed.as_ref()
     }
 
+
     /// 获取无状态计算节点（仅 with_stateless_compute 构建时可用）
     ///
     /// build 后需手动调 `.start()` 才会增量重放 SharedWal 预热缓存（若有 local_cache）。
@@ -560,7 +567,16 @@ impl PksDb {
             .iter()
             .map(|e| e.value().clone())
             .collect();
+        // CR-2026-09-08-P14d：分布式形态下 build 期恢复的 storage 层建表跳过——
+        // self.storage 是 RemoteShardBackend（集群写），build 期集群尚未就绪
+        //（多数派不可达）会 "未达多数派" 拒绝使 build 失败。schema 一致性由
+        // DDL 的 Raft 复制语义保证；本节点 namespace 已在磁盘（Pax reopen 自恢复）。
+        // entity_graph / AUTO_ID 恢复照常执行。
+        let distributed_skip_storage = self.distributed.is_some();
         for e in &entities {
+            if distributed_skip_storage {
+                continue;
+            }
             // F1: create_table 恢复时，Bitcask 后端对已注册表返回 ValidationError（正常恢复），
             // 此类错误容忍；其他真实错误（IO/损坏）必须传播，否则 entity_graph 有表而 storage 无注册。
             match self.storage.create_table(e) {

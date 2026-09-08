@@ -794,7 +794,7 @@ fn alert_hook_triggers_at_threshold_and_cooldowns() {
         &alert_ctx("/dsqp", "ok"),
         crate::hooks::AccessResult::Success,
     );
-    let failures = hook.failures.lock().unwrap();
+    let failures = hook.failures.lock();
     assert_eq!(
         failures.len(),
         4,
@@ -816,10 +816,10 @@ fn alert_hook_window_evicts_expired() {
     for _ in 0..5 {
         hook.record_failure(t0);
     }
-    assert_eq!(hook.failures.lock().unwrap().len(), 5);
+    assert_eq!(hook.failures.lock().len(), 5);
     // 窗口外（+2s > window 1s）：旧条目被弹出，只剩新 1 条
     hook.record_failure(t0 + 2000);
-    assert_eq!(hook.failures.lock().unwrap().len(), 1);
+    assert_eq!(hook.failures.lock().len(), 1);
 }
 
 #[test]
@@ -833,7 +833,7 @@ fn alert_hook_disabled_when_url_empty() {
         crate::hooks::AccessResult::AuthFailed,
     );
     assert!(
-        hook.failures.lock().unwrap().is_empty(),
+        hook.failures.lock().is_empty(),
         "disabled hook must not count"
     );
 }

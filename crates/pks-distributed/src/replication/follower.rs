@@ -276,11 +276,19 @@ impl ReplicationCoordinator {
     /// 获取复制统计信息
     pub fn stats(&self) -> ReplicationStats {
         let inner = self.inner.lock();
+        // CR-2026-09-08-P8：暴露快照边界——自动 compaction 判定依据
+        // （next_log_index - last_included_index），内存模式无日志恒 0。
+        let last_included_index = self
+            .log_store
+            .as_ref()
+            .map(|s| s.lock().last_included_index())
+            .unwrap_or(0);
         ReplicationStats {
             role: inner.role,
             current_term: inner.current_term,
             commit_index: inner.commit_index,
             next_log_index: inner.next_log_index,
+            last_included_index,
             match_index: inner.match_index.clone(),
             is_single_node: self.is_single_node(),
         }

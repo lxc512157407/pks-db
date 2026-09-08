@@ -601,7 +601,7 @@ impl PksDbBuilder {
                 hook_registry.as_ref(),
             )?
         } else {
-            (None, local_storage)
+            (None, local_storage.clone())
         };
 
         #[cfg(not(feature = "distributed"))]
@@ -675,6 +675,14 @@ impl PksDbBuilder {
         Self::wire_distributed_post_build(&mut db, runtime_opt, &role_registry)?;
 
         Self::reload_identity_links(&db);
+        // CR-2026-09-08-P14b：ensure_user_tables 传 **local** storage 而非
+        // db.storage()（RemoteShardBackend 包装）——系统目录表的 ensure 是本节点
+        // schema 初始化，build 期集群可能尚未就绪（其他节点 server 未起），
+        // 走 Raft 多数派会 "未达多数派" 拒绝使 build 失败。ensure 幂等，
+        // 各节点本地一致；用户/角色数据面仍经 Raft 复制。
+        #[cfg(feature = "distributed")]
+        Self::init_user_registry_at(&db, &role_registry, &local_storage);
+        #[cfg(not(feature = "distributed"))]
         Self::init_user_registry(&db, &role_registry);
 
         // D29：持久实例 build 即恢复（entity_graph / storage 表注册 / AUTO_ID）。
@@ -694,6 +702,36 @@ impl PksDbBuilder {
     /// "自定义角色重启即丢"——此前 RoleRegistry 纯内存且无任何持久化）。
     /// 失败只降级用户认证面（per-user key/login 不可用，全局 API Key 不受影响），
     /// 不阻断启动。
+    #[cfg(feature = "distributed")]
+    fn init_user_registry_at(
+        db: &PksDb,
+        role_registry: &crate::auth::RoleRegistry,
+        local_storage: &Arc<dyn StorageBackend>,
+    ) {
+        if let Err(e) = crate::auth::user_registry::ensure_user_tables(
+            local_storage.as_ref(),
+            &db.entity_graph(),
+        ) {
+            tracing::warn!(error = %e, "user tables ensure 失败（用户认证面降级为不可用）");
+            return;
+        }
+        let reg = crate::auth::user_registry::global();
+        // registry 后续读写仍挂 db.storage()（数据面走复制）；仅 ensure 落本地
+        reg.attach_storage(db.storage());
+        match reg.reload_from_storage() {
+            Ok(n) => tracing::info!(users = n, "user registry loaded"),
+            Err(e) => tracing::warn!(error = %e, "user registry 启动加载失败（per-user 认证降级）"),
+        }
+        match crate::auth::user_registry::load_custom_roles_into(
+            role_registry,
+            db.storage().as_ref(),
+        ) {
+            Ok(n) if n > 0 => tracing::info!(roles = n, "custom roles restored"),
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "custom roles 加载失败（沿用内置角色）"),
+        }
+    }
+
     fn init_user_registry(db: &PksDb, role_registry: &crate::auth::RoleRegistry) {
         if let Err(e) = crate::auth::user_registry::ensure_user_tables(
             db.storage().as_ref(),
@@ -805,6 +843,31 @@ impl PksDbBuilder {
                 .downcast_ref::<crate::distributed::state_machine::PksDbStateMachine>()
             {
                 pks_sm.set_role_registry(Arc::clone(role_registry));
+            }
+        }
+
+        // CR-2026-09-08-P15：把 PksDb 实例级 entity_graph 注入 state_machine——
+        // DDL 复制 apply 端注册 schema（Follower 收到 CreateTable 复制后
+        // executor/Select 才能发现该表，否则 "table not found"）。幂等 insert。
+        // 同款 per-shard coordinator 也注入（Multi-Raft 各 shard 组的 DDL 条目
+        // 路由到各自 coordinator，apply 端语义一致）。
+        if let Some(ref rt) = db.distributed {
+            let graph = Arc::clone(&db.entity_graph);
+            let sm = rt.coordinator.state_machine();
+            if let Some(pks_sm) = sm
+                .as_any()
+                .downcast_ref::<crate::distributed::state_machine::PksDbStateMachine>()
+            {
+                pks_sm.set_entity_graph(graph.clone());
+            }
+            for (_, shard_coord) in rt.shard_coordinators_snapshot() {
+                let sm = shard_coord.state_machine();
+                if let Some(pks_sm) = sm
+                    .as_any()
+                    .downcast_ref::<crate::distributed::state_machine::PksDbStateMachine>()
+                {
+                    pks_sm.set_entity_graph(graph.clone());
+                }
             }
         }
         Ok(())
@@ -1091,6 +1154,27 @@ impl PksDbBuilder {
                 None => backend_arc.clear_known_leader(),
             })
         });
+
+        // CR-2026-09-08-P3：per-shard Leader 认知接线（Multi-Raft）。各 shard 组
+        // 独立选举，Leader 可能各不相同且不等于静态 ShardMap 分配——为每个
+        // shard coordinator 注册路由回调，同步 RemoteShardBackend 的
+        // per_shard_leader 表（resolve_target_node 优先于静态 ShardMap）。
+        // shard 0 复用默认 coordinator，上面的集群级回调已覆盖（不重复注册）。
+        if runtime.shard_router().is_some() {
+            remote_backend.enable_per_shard_leader_tracking();
+            for (shard_id, shard_coord) in runtime.shard_coordinators_snapshot() {
+                shard_coord.add_leader_change_hook({
+                    let backend_arc = remote_backend.clone();
+                    Arc::new(move |leader, term| {
+                        backend_arc.update_shard_leader(shard_id, leader, term)
+                    })
+                });
+            }
+            tracing::info!(
+                shards = runtime.shard_ids().len(),
+                "P3: per-shard Leader 路由已接线（动态认知优先于静态 ShardMap）"
+            );
+        }
 
         // 此处擦除为 dyn（调用方 build() 按 Arc<dyn StorageBackend> 消费）
         let remote_backend: Arc<dyn StorageBackend> = remote_backend;

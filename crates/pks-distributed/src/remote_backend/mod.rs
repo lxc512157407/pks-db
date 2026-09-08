@@ -76,4 +76,21 @@ pub struct RemoteShardBackend {
     stateless_mode: bool,
     /// Phase 1b: 计算节点热行缓存（仅 stateless_mode 下启用，减少热键 RPC 跳数）。
     compute_cache: Option<crate::distributed::compute_cache::ComputeNodeCache>,
+    /// CR-2026-09-08-P3：per-shard Leader 认知表（shard → (leader, term)）。
+    ///
+    /// Multi-Raft 下每个 shard 组独立选举，Leader 可能各不相同；静态 ShardMap
+    /// 的 leader 是初始分配，不随选举更新。此表由各 shard coordinator 的
+    /// leader_change_hook 实时同步（engine builder 装配后注册），路由时优先
+    /// 于静态 ShardMap（缺省回退静态——旧部署/未接线场景兼容）。
+    /// None = per-shard 选举未启用（单 group 部署，走原 leader_id 路径）。
+    per_shard_leader_slot: parking_lot::RwLock<
+        Option<
+            parking_lot::RwLock<
+                std::collections::HashMap<
+                    crate::distributed::shard_router::ShardId,
+                    (NodeId, u64),
+                >,
+            >,
+        >,
+    >,
 }

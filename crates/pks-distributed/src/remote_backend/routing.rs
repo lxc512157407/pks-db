@@ -31,7 +31,62 @@ impl RemoteShardBackend {
             hook_registry: None,
             stateless_mode: false,
             compute_cache: None,
+            per_shard_leader_slot: parking_lot::RwLock::new(None),
         }
+    }
+
+    /// CR-2026-09-08-P3：启用 per-shard Leader 认知表（Multi-Raft 部署）。
+    ///
+    /// 启用后路由优先查动态表（`update_shard_leader` 同步），miss 回退静态
+    /// ShardMap。由 engine builder 在注册 shard 级 leader_change_hook 前调用。
+    pub fn enable_per_shard_leader_tracking(&self) {
+        let mut w = self.per_shard_leader_slot.write();
+        if w.is_none() {
+            *w = Some(parking_lot::RwLock::new(HashMap::new()));
+        }
+    }
+
+    /// CR-2026-09-08-P3：更新某 shard 的 Leader 认知（leader_change_hook 驱动）。
+    ///
+    /// `(Some(leader), term)` = 该 shard 确认 Leader；`(None, term)` = 该 shard
+    /// step down（移除条目，路由回退静态 ShardMap，等待新选举）。
+    /// 同 shard 只接受 ≥ 已知 term 的更新（防旧消息回写）。
+    pub fn update_shard_leader(
+        &self,
+        shard: crate::distributed::shard_router::ShardId,
+        leader: Option<NodeId>,
+        term: u64,
+    ) {
+        let slot = self.per_shard_leader_slot.read();
+        if let Some(ref table) = *slot {
+            let mut w = table.write();
+            match leader {
+                Some(id) => {
+                    let accept = w
+                        .get(&shard)
+                        .map(|(_, known_term)| term >= *known_term)
+                        .unwrap_or(true);
+                    if accept {
+                        w.insert(shard, (id, term));
+                    }
+                }
+                None => {
+                    w.remove(&shard);
+                }
+            }
+        }
+    }
+
+    /// CR-2026-09-08-P3：查询某 shard 的动态 Leader 认知（未启用/未知 → None）。
+    pub fn shard_leader_of(
+        &self,
+        shard: crate::distributed::shard_router::ShardId,
+    ) -> Option<NodeId> {
+        let slot = self.per_shard_leader_slot.read();
+        slot.as_ref()?
+            .read()
+            .get(&shard)
+            .map(|(id, _)| *id)
     }
 
     /// Phase 2：注入分片路由器
@@ -111,6 +166,7 @@ impl RemoteShardBackend {
             hook_registry: None,
             stateless_mode: false,
             compute_cache: None,
+            per_shard_leader_slot: parking_lot::RwLock::new(None),
         }
     }
 
@@ -124,9 +180,15 @@ impl RemoteShardBackend {
     /// 返回 `None` 表示本节点不是目标（需转发到目标节点）。
     pub(super) fn resolve_target_node(&self, table: &str, key: i64) -> NodeId {
         if let Some(ref router) = self.shard_router
-            && let Some((_shard_id, leader)) = router.route(table, key)
+            && let Some((shard_id, static_leader)) = router.route(table, key)
         {
-            return leader;
+            // CR-2026-09-08-P3：per-shard 动态 Leader 认知优先于静态 ShardMap
+            // 分配（Multi-Raft 各 shard 独立选举，静态分配不随选举更新）。
+            // 未知 shard（未接线/选举未发生）回退静态 leader。
+            if let Some(dynamic) = self.shard_leader_of(shard_id) {
+                return dynamic;
+            }
+            return static_leader;
         }
         self.route_target()
     }
@@ -180,6 +242,13 @@ impl RemoteShardBackend {
         mut local_rows: Vec<Row>,
         filters: &HashMap<String, serde_json::Value>,
     ) -> PksResult<Vec<Row>> {
+        // CR-2026-09-08-P13：内部表（`__` 前缀：审计/CDC 等系统表）是每节点
+        // 本地表，不参与分片路由——此前无差别 merge 会把 __audit_log 跨节点
+        // remote_scan（对端再触发自身审计读，转发风暴直至 5s 超时；真转发
+        // E2E 首跑暴露）。本地行即全量。
+        if crate::auth::is_internal_table(table) {
+            return Ok(local_rows);
+        }
         let Some(router) = &self.shard_router else {
             return Ok(local_rows);
         };

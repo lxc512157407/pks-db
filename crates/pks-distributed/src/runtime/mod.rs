@@ -190,6 +190,60 @@ impl DistributedRuntime {
         coordinators.keys().copied().collect()
     }
 
+    /// CR-2026-09-08-P3：分片路由器访问器（None = 单 group 部署）。
+    /// engine builder 装配 per-shard Leader 路由接线时判断 Multi-Raft 模式用。
+    pub fn shard_router(&self) -> Option<Arc<super::shard_router::ShardRouter>> {
+        self.shard_router.clone()
+    }
+
+    /// CR-2026-09-08-#8 观测面 + 测试/运维入口：快照所有 per-shard coordinator。
+    ///
+    /// 用途：①运维诊断逐 shard 的复制状态（match_index/commit 差 = 落后量）；
+    /// ②集成测试对 per-shard 选举做驱动（Multi-Raft 下每个 shard 组独立选主，
+    /// 无背景选举线程时需显式 become_leader）。快照语义避免持锁跨调用。
+    pub fn shard_coordinators_snapshot(
+        &self,
+    ) -> Vec<(super::shard_router::ShardId, Arc<ReplicationCoordinator>)> {
+        self.shard_coordinators
+            .read()
+            .iter()
+            .map(|(sid, c)| (*sid, Arc::clone(c)))
+            .collect()
+    }
+
+    /// CR-2026-09-08-#8 观测面：全集群复制落后量快照（Leader 视角）。
+    ///
+    /// 返回 (shard_id, [(peer, match_index), ...], commit_index)——match_index
+    /// 距 commit_index 的差即该 Follower 的日志落后量。单 group 场景 shard_id=0。
+    pub fn replication_lag_snapshot(
+        &self,
+    ) -> Vec<(
+        super::shard_router::ShardId,
+        u64,
+        Vec<(NodeId, u64)>,
+    )> {
+        let mut out = Vec::new();
+        let default_stats = self.coordinator.stats();
+        out.push((
+            super::shard_router::ShardId::new(0),
+            default_stats.commit_index,
+            default_stats
+                .match_index
+                .iter()
+                .map(|(id, idx)| (*id, *idx))
+                .collect(),
+        ));
+        for (sid, coord) in self.shard_coordinators_snapshot() {
+            let stats = coord.stats();
+            out.push((
+                sid,
+                stats.commit_index,
+                stats.match_index.iter().map(|(id, idx)| (*id, *idx)).collect(),
+            ));
+        }
+        out
+    }
+
     /// 处理 Leader 发来的 AppendEntries（含 heartbeat）
     ///
     /// 在 coordinator 原有逻辑之上，额外闭合 Leader Lease 续约回路。
