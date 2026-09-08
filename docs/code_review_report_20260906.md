@@ -106,10 +106,13 @@
   - 配套基建：PksDb/RaftGrpcServer 加 Clone（浅共享句柄语义，ConfigHolder 改
     Arc<ArcSwap> 共享热切换源）；测试进程内起真 MCP 控制面（/dsqp + 鉴权 +
     via_principal 身份保留链路）。
-  - **剩余 blocker（标注在测试上）**：DDL 的 per-shard 复制语义依赖**背景选举
-    线程**（生产由 runtime/background 提供；测试手工 become_leader 无法构造
-    真实选举拓扑）——归 Multi-Raft 生产化批次（plan41）。已打通部分：控制面
-    起服务/鉴权/转发/建表复制/插入。
+  - **剩余（P20，2026-09-09 深挖后收窄）**：①多分片数据分布不均下的选举稳定化
+    ——users_cp 的日志只在部分节点，Election Restriction（日志新旧比对）使部分
+    节点拒绝投票（pre_votes=1/2），当选节点随数据分布漂移重选；②跨节点认知
+    互指的转发链（N1 认 N3、N2 认 N1……四层嵌套转发 429）。两者同根：**分片
+    数据分布与选举语义的交互**——修复需要 Raft 语义级设计（如leader lease
+    优先沿用静态 ShardMap 分配、或 Log Matching 后追加同步），非机械修复。
+    链路已全通一轮（insert×3 + 双端读 3 行），P20 修复后解除 ignore。
 
 - **P9 🔴 批量写盖章递归栈溢出（SQL 层 E2E 排查中挖出并修复）**：
   `RemoteShardBackend::insert_many_with_txn` 归属盖章分支 `return self.insert_many_with_txn(...)`

@@ -95,20 +95,17 @@ impl StorageBackend for RemoteShardBackend {
     }
 
     fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
-        if table == "users_cp" {
-            let t = self.shard_leader_of(crate::distributed::shard_router::ShardId::new(
-                self.shard_router.as_ref().and_then(|r| r.compute_shard_id(table, key)).map(|s| s.0).unwrap_or(0),
-            ));
-            let tgt = self.resolve_target_node(table, key);
-            let is_t = self.is_target_leader(table, key);
-        }
-        let result = if self.is_target_leader(table, key) {
+        // CR-2026-09-08-P20a：单次 resolve，行动以该结果为准——原实现判定与
+        // 转发各 resolve 一次，两次之间动态表被心跳更新（如本机当选）会使
+        // 转发目标落回本机，GrpcNodeClient 对自身 peer 查询报 unknown node。
+        // 行动时重验 target==local → 走 leader_dml（竞态下正确性优先）。
+        let target = self.resolve_target_node(table, key);
+        let result = if target == self.config.local_id || self.is_target_leader(table, key) {
             // 本节点是目标 shard Leader：执行 DML（单节点直接写 / 多节点走 Raft 复制）
             self.leader_dml(crate::storage::wal::WalOpType::Insert, table, key, values)
         } else {
             // 非 Leader：转发到目标 shard Leader
-            self.rpc
-                .remote_insert(self.resolve_target_node(table, key), table, key, values)
+            self.rpc.remote_insert(target, table, key, values)
         };
         result?;
         // Phase 1b: 写成功后失效本地缓存（compute node 可能刚写过期的 Row）
@@ -279,11 +276,12 @@ impl StorageBackend for RemoteShardBackend {
     }
 
     fn update_binary(&self, table: &str, key: i64, updates: &[CompactValue]) -> PksResult<()> {
-        let result = if self.is_target_leader(table, key) {
+        // CR-2026-09-08-P20a：同 insert_binary（单次 resolve + 行动重验）
+        let target = self.resolve_target_node(table, key);
+        let result = if target == self.config.local_id || self.is_target_leader(table, key) {
             self.leader_dml(crate::storage::wal::WalOpType::Update, table, key, updates)
         } else {
-            self.rpc
-                .remote_update(self.resolve_target_node(table, key), table, key, updates)
+            self.rpc.remote_update(target, table, key, updates)
         };
         result?;
         self.invalidate_cache_entry(table, key);
@@ -342,11 +340,12 @@ impl StorageBackend for RemoteShardBackend {
     }
 
     fn delete_binary(&self, table: &str, key: i64) -> PksResult<()> {
-        let result = if self.is_target_leader(table, key) {
+        // CR-2026-09-08-P20a：同 insert_binary（单次 resolve + 行动重验）
+        let target = self.resolve_target_node(table, key);
+        let result = if target == self.config.local_id || self.is_target_leader(table, key) {
             self.leader_dml(crate::storage::wal::WalOpType::Delete, table, key, &[])
         } else {
-            self.rpc
-                .remote_delete(self.resolve_target_node(table, key), table, key)
+            self.rpc.remote_delete(target, table, key)
         };
         result?;
         self.invalidate_cache_entry(table, key);

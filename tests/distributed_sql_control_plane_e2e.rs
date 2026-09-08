@@ -174,7 +174,7 @@ fn build_node(id: u64, segment: u16, dir: &std::path::Path) -> NodeRig {
 ///   的 uid 回填与显式主键冲突）。
 /// 两问题归因数据已在 docs/code_review_report，修复后解除 ignore。
 #[test]
-#[ignore = "blocked: leader 认知竞态 + Follower 读 id 覆盖（P20，已诊断）"]
+#[ignore = "blocked: P20 多分片选举稳定化（数据分布不均下 Election Restriction 拒选 + 跨节点认知互指转发链，详见报告 P20 段）"]
 fn sql_layer_control_plane_three_node_e2e() {
     // 控制面强制鉴权（铁律 20）：测试进程内设集群共享 key——GrpcNodeClient
     // 读同一 env 自动画 Bearer 头，转发链路以真实鉴权形态跑通
