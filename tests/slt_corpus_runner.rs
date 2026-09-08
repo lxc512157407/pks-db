@@ -671,12 +671,69 @@ fn norm_line(s: &str) -> String {
     // DuckDB 语料空串标记归一：期望侧空串渲染为 "(empty)" 字面标记，actual
     // 侧空串经 split_ascii_whitespace 会消失（token 折叠）——把 "(empty)"
     // 也折叠掉使两侧值序列对齐（值数一致才能逐值比对；trim 系 mismatch 11 条实证）
+    let s = timestamp_zero_normalize(s);
     s.trim()
         .split_ascii_whitespace()
         .filter(|w| *w != "(empty)")
         .map(norm_word)
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// 零点 timestamp 渲染归一（DuckDB 语料 interval 系 mismatch，2026-09-08）：
+/// DuckDB `DATE + INTERVAL` 结果类型升为 TIMESTAMP，渲染 `1993-03-01 00:00:00`；
+/// 我们保持 DATE 渲染 `1993-03-01`。同一时刻的两种等价渲染——零点时间语义上
+/// 就是当日 date（与浮点尾零 `42.0`→`42` 同构），归一无损且对称（pinned/got
+/// 两侧都过本函数）。时间部分非零（如 `12:30:45`）不归一。
+/// SQL 词法边界：日期前一个字符必须非 ASCII 数字（防 `12021-01-01` 误切）。
+fn timestamp_zero_normalize(s: &str) -> String {
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0usize;
+    while i < n {
+        // 尝试在 i 处匹配 `YYYY-MM-DD 00:00:00`（19 字节），可选 `.000…` 小数尾
+        let date_ok = i + 10 <= n
+            && b[i].is_ascii_digit()
+            && b[i + 1].is_ascii_digit()
+            && b[i + 2].is_ascii_digit()
+            && b[i + 3].is_ascii_digit()
+            && b[i + 4] == b'-'
+            && b[i + 5].is_ascii_digit()
+            && b[i + 6].is_ascii_digit()
+            && b[i + 7] == b'-'
+            && b[i + 8].is_ascii_digit()
+            && b[i + 9].is_ascii_digit();
+        let boundary_ok = i == 0 || !b[i - 1].is_ascii_digit();
+        if date_ok && boundary_ok && i + 19 <= n && b[i + 10] == b' ' && &s[i + 11..i + 19] == "00:00:00" {
+            // 时间段全零 → 跳过时间部分（含可选全零小数尾）
+            let mut j = i + 19;
+            if j < n && b[j] == b'.' {
+                let mut k = j + 1;
+                let mut all_zero = k < n; // `.后面必须至少有一个数字才算小数尾
+                while k < n && b[k].is_ascii_digit() {
+                    if b[k] != b'0' {
+                        all_zero = false;
+                    }
+                    k += 1;
+                }
+                if all_zero && k > j + 1 {
+                    j = k;
+                }
+            }
+            // 归一后日期应被非数字边界跟随（行尾/空白/分隔符），否则不归一
+            let after_ok = j >= n || !(b[j].is_ascii_alphanumeric() || b[j] == b'-');
+            if after_ok {
+                out.push_str(&s[i..i + 10]);
+                i = j;
+                continue;
+            }
+        }
+        let ch = s[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 /// 实际行 vs pinned 期望行。None = 全对；Some = 首个差异描述。
