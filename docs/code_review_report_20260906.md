@@ -49,6 +49,34 @@
 
 ### 本轮已兑现
 
+- **Multi-Raft 生产化批次（2026-09-08 第二批）——E2E 换纯生产形态（真选举
+  自组织 + start_raft_server + 真控制面），再挖出并修复 6 个真 bug**：
+  - **P11b 🔴 remote_get 操作名非法**：硬编码 "get" 不在协议枚举——跨节点点查
+    转发从未能工作（P11 的 get 侧同类）。修：select + id 过滤。
+  - **P13b 🟠 内部表 get 转发风暴**：serve_http 的迁移调度器周期查
+    `__migration_tasks`，get 路径未豁免内部表（scan 侧 P13 已修）——500+ 次/秒
+    跨节点转发挤爆限流（429），用户请求被饿死。修：get 同款豁免。
+  - **P17 🟠 gRPC 无 connect_timeout**：对未监听端口的连接建立在 Windows 默认
+    ~21s（SYN 重试），选举广播串行卡死选举线程（背景选举被拖死、term 飙升
+    重选风暴）。修：connect_timeout 500ms（内网直连足够）。
+  - **P18 🟠 per-shard 动态 Leader 认知互指成环**：两节点动态表更新时机差异
+    → A 认 B、B 认 A → insert 双向转发环直至超时。修：本机该 shard
+    coordinator 实时 role 为 Leader → 目标恒为本机（Leader 对自身身份的判断
+    权威）；RemoteShardBackend 注入 per-shard coordinator（engine 装配）。
+  - **P18b 🟠 merge_remote_scan 用静态表与动态判定矛盾**：scan 聚合直接读
+    静态 shard_leader，与 is_target_leader 的动态认知互相矛盾（A 静态转 B、
+    B 动态转 A）。修：统一走 resolve_target_shard_leader（动态优先 + 本机
+    leader 仲裁 + 静态回退）。
+  - **P19 🔴 单表 scan 枚举全部分片**：分片按**表名**哈希，一张表只在一个
+    shard——原 merge 对单表 scan 转发全部 4 分片 leader（其余分片无此表，
+    对端再转发/报错，嵌套转发风暴）。修：只读目标 shard。
+  - **剩余（已诊断，测试标注 blocker）**：①leader 认知竞态窗口
+    （become_leader 多步非原子，窗口内判定矛盾 → "unknown node" 转自己）；
+    ②Follower 读回 id 列被同一大数覆盖（3631372854240477189，疑似
+    AUTO_ID/uid 回填在 Follower 响应加工中串列——select_postprocess uid
+    回填与显式主键冲突）。E2E 链路已全通一轮（insert×3 + 双端读 3 行），
+    修复上述两问题后解除 ignore。
+
 - **控制面 E2E 批次（2026-09-08，root tests/distributed_sql_control_plane_e2e.rs）——
   一次测试推进挖出并修复 6 个真 bug**（全部为"首个真转发/真 socket E2E 才能暴露"类）：
   - **P10 🔴 hyper 无 timer 致每个 HTTP/1 连接 panic**：B1（2026-09-06）加

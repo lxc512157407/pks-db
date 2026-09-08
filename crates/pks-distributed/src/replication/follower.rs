@@ -62,6 +62,11 @@ impl ReplicationCoordinator {
         // 每条合法消息都触发（心跳频率 ~百 ms 级，回调是计时器重置 + RwLock 写，
         // 开销可忽略）；幂等：重复通知同 (leader, term) 无副作用。
         // 在 drop(inner) 后触发：回调可能锁 ElectionManager 内部状态，不在持锁内调用。
+        {
+            use std::sync::atomic::{AtomicU32, Ordering as AtomicOrdering};
+            static AE_CNT: AtomicU32 = AtomicU32::new(0);
+            let n = AE_CNT.fetch_add(1, AtomicOrdering::Relaxed);
+        }
         self.notify_leader_change(Some(request.leader_id), request.term);
 
         // 3. 检查 prevLogIndex/prevLogTerm 匹配

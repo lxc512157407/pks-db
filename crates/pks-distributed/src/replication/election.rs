@@ -244,6 +244,11 @@ impl ReplicationCoordinator {
         if self.is_single_node() {
             return Ok(1);
         }
+        {
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static HB_ENTRY: AtomicU32 = AtomicU32::new(0);
+            let n = HB_ENTRY.fetch_add(1, Ordering::Relaxed);
+        }
 
         let (term, leader_id, commit_index, next_index) = {
             let inner = self.inner.lock();

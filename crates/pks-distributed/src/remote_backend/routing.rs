@@ -32,7 +32,19 @@ impl RemoteShardBackend {
             stateless_mode: false,
             compute_cache: None,
             per_shard_leader_slot: parking_lot::RwLock::new(None),
+            shard_coordinators: parking_lot::RwLock::new(std::collections::HashMap::new()),
         }
+    }
+
+    /// CR-2026-09-08-P18：注入 per-shard coordinator（engine 装配）。
+    pub fn set_shard_coordinators(
+        &self,
+        map: std::collections::HashMap<
+            crate::distributed::shard_router::ShardId,
+            Arc<crate::distributed::replication::ReplicationCoordinator>,
+        >,
+    ) {
+        *self.shard_coordinators.write() = map;
     }
 
     /// CR-2026-09-08-P3：启用 per-shard Leader 认知表（Multi-Raft 部署）。
@@ -167,8 +179,10 @@ impl RemoteShardBackend {
             stateless_mode: false,
             compute_cache: None,
             per_shard_leader_slot: parking_lot::RwLock::new(None),
+            shard_coordinators: parking_lot::RwLock::new(std::collections::HashMap::new()),
         }
     }
+
 
     /// Phase 2：分片感知路由
     ///
@@ -178,6 +192,28 @@ impl RemoteShardBackend {
     ///
     /// 返回 `Some(node_id)` 表示本节点应处理（是目标 shard 的 Leader），
     /// 返回 `None` 表示本节点不是目标（需转发到目标节点）。
+    /// CR-2026-09-08-P18b：shard 维度的 Leader 解析（merge_remote_scan 用）。
+    /// 与 resolve_target_node 同语义但直接以 shard_id 入参。
+    pub(super) fn resolve_target_shard_leader(
+        &self,
+        shard: &crate::distributed::shard_router::ShardId,
+    ) -> Option<NodeId> {
+        // 本机仲裁（P18）：本机该 shard coordinator 是 Leader → 本机
+        if let Some(coord) = self.shard_coordinators.read().get(shard)
+            && coord.is_leader()
+        {
+            return Some(self.config.local_id);
+        }
+        // 动态认知优先
+        if let Some(dynamic) = self.shard_leader_of(*shard) {
+            return Some(dynamic);
+        }
+        // 静态回退
+        self.shard_router
+            .as_ref()?
+            .shard_leader(*shard)
+    }
+
     pub(super) fn resolve_target_node(&self, table: &str, key: i64) -> NodeId {
         if let Some(ref router) = self.shard_router
             && let Some((shard_id, static_leader)) = router.route(table, key)
@@ -185,6 +221,17 @@ impl RemoteShardBackend {
             // CR-2026-09-08-P3：per-shard 动态 Leader 认知优先于静态 ShardMap
             // 分配（Multi-Raft 各 shard 独立选举，静态分配不随选举更新）。
             // 未知 shard（未接线/选举未发生）回退静态 leader。
+            //
+            // CR-2026-09-08-P18 环熔断：动态认知可能互相矛盾（A 认 B、B 认 A
+            // ——更新时机差异），无条件信任会形成双向转发环（insert A→B→A→…
+            // 直到超时）。仲裁：本机该 shard coordinator 实时 role 为 Leader →
+            // 目标恒为本机（Leader 对自己身份的判断永远权威，term 已由选举
+            // 层保证单调）。
+            if let Some(coord) = self.shard_coordinators.read().get(&shard_id)
+                && coord.is_leader()
+            {
+                return self.config.local_id;
+            }
             if let Some(dynamic) = self.shard_leader_of(shard_id) {
                 return dynamic;
             }
@@ -256,16 +303,23 @@ impl RemoteShardBackend {
             return Ok(local_rows);
         }
 
-        // 枚举非本地分片的 Leader，并行远程 scan
+        // CR-2026-09-08-P19：分片按**表名**哈希（compute_shard_id 的分片键是
+        // 表名/亲和组），一张表只存在于一个 shard——原实现对单表 scan 枚举
+        // **全部**分片 leader 转发（其余分片无此表；对端为查不存在的表再
+        // 转发/报错，嵌套成转发风暴直至超时）。改为只读该表所在 shard：
+        // 本机不是其 leader 时转发该 shard leader 一次。
         let local_id = self.config.local_id;
         let rpc = Arc::clone(&self.rpc);
-        let shards = router.shard_ids();
         let filters = filters.clone();
+        let target_shard = router
+            .compute_shard_id(table, 0)
+            .unwrap_or(crate::distributed::shard_router::ShardId::new(0));
 
-        let handles: Vec<_> = shards
-            .into_iter()
-            .filter_map(|shard| {
-                let leader = router.shard_leader(shard)?;
+        let handles: Vec<_> = std::iter::once(target_shard).filter_map(|shard| {
+                // CR-2026-09-08-P18b：转发目标用 resolve（动态认知 + 本机 leader
+                // 仲裁）——直接读静态 shard_leader 会与 is_target_leader 的动态
+                // 判定互相矛盾（A 静态转 B、B 动态转 A = 双向环）。
+                let leader = self.resolve_target_shard_leader(&shard)?;
                 // 跳过本节点（本地分片结果已在 local_rows 中）
                 if leader == local_id {
                     return None;

@@ -1162,6 +1162,13 @@ impl PksDbBuilder {
         // shard 0 复用默认 coordinator，上面的集群级回调已覆盖（不重复注册）。
         if runtime.shard_router().is_some() {
             remote_backend.enable_per_shard_leader_tracking();
+            // CR-2026-09-08-P18：注入 per-shard coordinator（转发环仲裁源）
+            remote_backend.set_shard_coordinators(
+                runtime
+                    .shard_coordinators_snapshot()
+                    .into_iter()
+                    .collect(),
+            );
             for (shard_id, shard_coord) in runtime.shard_coordinators_snapshot() {
                 shard_coord.add_leader_change_hook({
                     let backend_arc = remote_backend.clone();

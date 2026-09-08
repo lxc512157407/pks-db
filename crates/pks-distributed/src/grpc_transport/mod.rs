@@ -162,6 +162,12 @@ impl GrpcTransport {
             // 本机代理软件会劫持 127.0.0.1 流量且常不支持 h2 prior-knowledge，
             // 导致 grpc e2e 在开着代理的机器上假失败。
             .no_proxy()
+            // CR-2026-09-08-P17：补 connect_timeout——只设总 timeout 时，对
+            // **未监听**端口的连接建立在 Windows 上默认 ~21s（SYN 重试），选举
+            // 广播串行卡住选举线程数十秒（背景选举被拖死、term 飙升重选风暴）。
+            // Raft 心跳/拉票语义要求快速失败：500ms 连接（内网直连足够）+
+            // 5s 总超时（正常请求含处理时间）。
+            .connect_timeout(Duration::from_millis(500))
             .timeout(Duration::from_secs(5))
             .build()
             .expect("gRPC HTTP/2 client 构建失败");
@@ -276,9 +282,13 @@ impl crate::distributed::transport::ReplicationTransport for GrpcTransport {
         target: NodeId,
         request: AppendEntriesRequest,
     ) -> Result<AppendEntriesResponse, TransportError> {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static AE_SEND: AtomicU32 = AtomicU32::new(0);
+        let __dbg = AE_SEND.fetch_add(1, Ordering::Relaxed) < 6;
         let proto = AppendEntriesRequestProto::from(&request);
-        let resp: AppendEntriesResponseProto =
-            self.send_unary(target, PATH_APPEND_ENTRIES, &proto)?;
+        let result: Result<AppendEntriesResponseProto, TransportError> =
+            self.send_unary(target, PATH_APPEND_ENTRIES, &proto);
+        let resp: AppendEntriesResponseProto = result?;
         Ok(resp.into())
     }
 

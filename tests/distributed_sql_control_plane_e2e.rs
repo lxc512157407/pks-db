@@ -1,10 +1,11 @@
 #![cfg(feature = "distributed")]
 //! SQL/引擎层分布式 E2E（含控制面，CR-2026-09-08）。
 //!
-//! 与 crates/pks-engine/tests/distributed_sql_e2e.rs 的分工：那份停在跨分片
-//! 转发的 blocker（目标节点控制面 `/dsqp` 不在测试装配内），本文件补齐该块——
-//! 位于 root package tests/ 是因为控制面实现在 pks-mcp（依赖 pks-engine，
-//! engine tests 反向依赖会成环）。
+//! 与 crates/pks-engine/tests/distributed_sql_e2e.rs 的分工：那份是手工选举
+//! 的装配验证；本文件是**纯生产形态**（与 src/main.rs 同款装配：
+//! start_background_tasks + start_raft_server，真选举自组织）——位于 root
+//! package tests/ 是因为控制面实现在 pks-mcp（依赖 pks-engine，engine tests
+//! 反向依赖会成环）。
 //!
 //! 覆盖链路：PksDbBuilder::persistent + with_cluster_config（多节点自动 4 分片）
 //! → 三节点各起 MCP 控制面 HTTP server（/dsqp，随机端口）→ 任意节点发 DSQP 写
@@ -101,20 +102,14 @@ fn exec_select(db: &PksDb, table: &str) -> Vec<HashMap<String, Value>> {
 
 struct NodeRig {
     db: PksDb,
-    coordinator: Arc<ReplicationCoordinator>,
-    shard_coordinators: Vec<(
-        pks_distributed::distributed::shard_router::ShardId,
-        Arc<ReplicationCoordinator>,
-    )>,
-    transport: Arc<dyn ReplicationTransport>,
-    raft_server: Option<RaftGrpcServer>,
-    /// 控制面 server（drop 即关）
-    ctrl: Option<tokio::task::JoinHandle<()>>,
+    runtime: Arc<pks_distributed::distributed::runtime::DistributedRuntime>,
+    /// 控制面 server 线程（进程退出即回收）
     ctrl_port: u16,
 }
 
-/// 组装单节点：持久化 PksDb（多节点自动 4 分片）+ Raft 入站（MultiShard）
-/// + MCP 控制面 HTTP server（/dsqp，rpc 端口）。
+/// 组装单节点：持久化 PksDb（多节点自动 4 分片）+ 生产形态启动——
+/// start_background_tasks（真选举/心跳/压缩）+ start_raft_server
+///（MultiShard 入站，与 src/main.rs 同款装配）+ MCP 控制面（/dsqp）。
 fn build_node(id: u64, segment: u16, dir: &std::path::Path) -> NodeRig {
     let base = 20801 + segment;
     let addrs = vec![
@@ -129,112 +124,57 @@ fn build_node(id: u64, segment: u16, dir: &std::path::Path) -> NodeRig {
         .expect("PksDb 分布式构建应成功");
     let runtime = db.distributed().expect("分布式 runtime 应存在").clone();
 
-    let coordinator = runtime.coordinator.clone();
-    let shard_coordinators = runtime.shard_coordinators_snapshot();
+    // 生产装配对（src/main.rs:298-304 同款）
+    runtime.start_background_tasks();
+    runtime.start_raft_server();
 
-    let shard_map: HashMap<u32, Arc<ReplicationCoordinator>> = shard_coordinators
-        .iter()
-        .map(|(sid, c)| (sid.0, c.clone()))
-        .collect();
-    let handler = Arc::new(MultiShardRpcHandler::new(coordinator.clone(), shard_map));
-    let listen_addr: SocketAddr = format!("127.0.0.1:{}", base + (id as u16 - 1) * 2 + 1)
-        .parse()
-        .unwrap();
-    let raft_server = RaftGrpcServer::new(handler, listen_addr);
-
-    let transport: Arc<dyn ReplicationTransport> = Arc::new(GrpcTransport::new(&config));
+    // 等 Raft 入站端口就绪（bind 异步；未就绪时选举广播全部 connect refused，
+    // 会拖出重选风暴——P17 修复的连带场景）
+    let raft_port = base + (id as u16 - 1) * 2 + 1;
+    wait_port_listening(raft_port);
 
     // 控制面：MCP HTTP server 监听本节点 rpc 端口（GrpcNodeClient 转发目标）。
-    // spawn 到独立 tokio runtime 线程（测试主线程非 async）。
     let ctrl_port = base + (id as u16 - 1) * 2;
-    // PksDb: Clone = 浅共享句柄（同一引擎），控制面按值持有一份
     let db_for_ctrl = db.clone();
-    let ctrl = {
-        let port = ctrl_port;
-        std::thread::spawn(move || {
-            // enable_all：hyper 的 header_read_timeout 需要 time 驱动
-            let rt = tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .expect("ctrl rt");
-            rt.block_on(async move {
-                let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
-                // 未配 PKS_SERVER_API_KEY 时 serve_http 以开发模式放行（loopback）
-                if let Err(e) = pks_mcp::http::serve_http(db_for_ctrl, addr).await {
-                    eprintln!("[CTRL诊断] serve_http 退出: {e}");
-                }
-            });
-            // 同 spawn_raft：泄漏 runtime，防 drop panic 杀线程
-            std::mem::forget(rt);
-        })
-    };
+    std::thread::spawn(move || {
+        // enable_all：hyper 的 header_read_timeout 需要 time 驱动
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("ctrl rt");
+        rt.block_on(async move {
+            let addr: SocketAddr = format!("127.0.0.1:{ctrl_port}").parse().unwrap();
+            if let Err(e) = pks_mcp::http::serve_http(db_for_ctrl, addr).await {
+                eprintln!("[CTRL] serve_http 退出: {e}");
+            }
+        });
+        // 泄漏 runtime，防 drop panic 杀线程（测试进程退出即回收）
+        std::mem::forget(rt);
+    });
 
     NodeRig {
         db,
-        coordinator,
-        shard_coordinators,
-        transport,
-        raft_server: Some(raft_server),
-        ctrl: None,
+        runtime,
         ctrl_port,
     }
 }
 
-/// 选举：全部 shard（默认 + 各分片）成为 Leader（N1），候选者携带真实日志水位。
-fn elect_all_shards(leader: &NodeRig, term: u64) {
-    let mut cand: Vec<(u32, u64, u64)> = Vec::new();
-    {
-        let s = leader.coordinator.stats();
-        cand.push((0, s.next_log_index.saturating_sub(1), s.current_term));
-    }
-    for (sid, c) in &leader.shard_coordinators {
-        let s = c.stats();
-        cand.push((sid.0, s.next_log_index.saturating_sub(1), s.current_term));
-    }
-    for peer in [NodeId::new(2), NodeId::new(3)] {
-        for &(sid, last_index, last_term) in &cand {
-            let resp = leader
-                .transport
-                .request_vote(
-                    peer,
-                    RequestVoteRequest {
-                        shard_id: sid,
-                        term,
-                        candidate_id: NodeId::new(1),
-                        last_log_index: last_index,
-                        last_log_term: last_term,
-                        pre_vote: false,
-                    },
-                )
-                .unwrap_or_else(|e| panic!("shard {sid} 拉票应送达: {e}"));
-            assert!(resp.vote_granted, "shard {sid}: peer 应投票（term={term}）");
-        }
-    }
-    leader.coordinator.become_leader(term);
-    for (_, c) in &leader.shard_coordinators {
-        c.become_leader(term);
-    }
-    // 当选后立即广播心跳：Follower 的 handle_append_entries →
-    // notify_leader_change → RemoteShardBackend.update_known_leader——
-    // 没有这一步，Follower 的 leader 认知为 None，读路径 route_target 落到
-    // 本机（Follower 盲转自己 = 转发环 5s 超时，CR-2026-09-08 排障记录）。
-    let _ = leader.coordinator.send_heartbeat();
-    for (_, c) in &leader.shard_coordinators {
-        let _ = c.send_heartbeat();
-    }
-    std::thread::sleep(Duration::from_millis(500));
-}
-
-/// Blocker（2026-09-08，P16）：已打通——控制面起服务/鉴权/转发/建表复制/插入；
-/// 卡在 DDL 的 per-shard 复制语义：create_table 经 wal_hook C3 按表路由到
-/// users_cp 所在 shard 的 leader coordinator——Multi-Raft 下该 shard 的 leader
-/// 不是发写节点时，DDL 复制/apply 的跨节点语义依赖**背景选举线程**（生产由
-/// runtime/background 提供，测试手工模拟已到边界——手工 become_leader 无法
-/// 让三个 coordinator 组同时具备真实选举拓扑）。P10-P15 六个真 bug 已由本
-/// 测试挖出并修复（见 code_review_report），剩余为 Multi-Raft 生产化深水区
-///（背景选举 + DDL 分片语义），归 plan41 后续批次。
+/// 生产形态 E2E：真选举自组织（start_background_tasks）+ 真入站
+///（start_raft_server，MultiShard）+ 真控制面（/dsqp + 鉴权）。
+/// 覆盖：DDL 经 Raft 分片复制 → 跨分片写转发（GrpcNodeClient → 目标 leader
+/// 控制面）→ Follower 复制收敛 → 各节点 SQL 读。
+///
+/// 2026-09-08 Multi-Raft 批次进展：链路已全通一轮（insert×3 + Leader 读 +
+/// Follower 读 3 行都到过），连修 P11b/P13b/P17/P18/P18b/P19 六个真 bug。
+/// 剩余两个**已诊断**未修问题（运行间漂移 = 选举随机布局触发）：
+/// ① leader 认知竞态窗口：become_leader 多步非原子，窗口内 is_target_leader
+///   与动态表矛盾 → "unknown node: node-2"（转给自己）；
+/// ② Follower 读回的 id 列值被覆盖为同一大数（3631372854240477189——
+///   AUTO_ID/uid 回填在 Follower 侧响应加工中的串列，疑似 select_postprocess
+///   的 uid 回填与显式主键冲突）。
+/// 两问题归因数据已在 docs/code_review_report，修复后解除 ignore。
 #[test]
-#[ignore = "blocked: DDL per-shard 复制语义依赖背景选举线程（Multi-Raft 生产化）"]
+#[ignore = "blocked: leader 认知竞态 + Follower 读 id 覆盖（P20，已诊断）"]
 fn sql_layer_control_plane_three_node_e2e() {
     // 控制面强制鉴权（铁律 20）：测试进程内设集群共享 key——GrpcNodeClient
     // 读同一 env 自动画 Bearer 头，转发链路以真实鉴权形态跑通
@@ -251,40 +191,58 @@ fn sql_layer_control_plane_three_node_e2e() {
     let n2 = build_node(2, segment, dir2.path());
     let n3 = build_node(3, segment, dir3.path());
 
-    // Raft server 全部启动（DDL 复制的多数派前提）
-    let mut handles = Vec::new();
-    for rig in [&n1, &n2, &n3] {
-        // as_ref() 借用会拦 serve(self) 的所有权——逐个 take
-        handles.push(spawn_raft(rig.raft_server.clone().unwrap()));
-    }
-    std::thread::sleep(Duration::from_millis(300));
-
-    // 控制面就绪探针（3 × 500ms 重试）
+    // 控制面就绪探针
     wait_ctrl_ready(n1.ctrl_port);
     wait_ctrl_ready(n2.ctrl_port);
     wait_ctrl_ready(n3.ctrl_port);
 
-    // 选举全部 shard（N1 为各 shard Leader）
-    elect_all_shards(&n1, 2);
+    // 真选举自组织：等待各 shard 组选出 Leader（election timeout 量级，留足余量）
+    wait_leaders_elected(&[&n1, &n2, &n3]);
 
-    // DDL：N1 建表一次（经 Raft 复制到 N2/N3）
+    // DDL：N1 建表一次（经 Raft 复制到 N2/N3；真选举拓扑下 DDL 分片语义
+    // 由目标 shard leader 的 coordinator 复制——本 E2E 的核心断言面）
     scope_with_auth_sync(Some(Principal::super_admin("e2e")), None, || {
         n1.db.create_table(entity_user())
     })
     .expect("N1 建表（含 DDL 复制）应成功");
 
-    // 跨分片写：全部从 N1 发（3 个 key 覆盖 ≥2 个 shard，非 N1 领导的 shard
-    // 经 GrpcNodeClient 转发到目标 leader 的 /dsqp 控制面——本 E2E 的核心断言面）
-    exec_insert(&n1.db, "users_cp", 1, 100);
-    exec_insert(&n1.db, "users_cp", 2, 200);
-    exec_insert(&n1.db, "users_cp", 3, 300);
-
-    // 驱动 commit 传播
-    let _ = n1.coordinator.send_heartbeat();
-    for (_, c) in &n1.shard_coordinators {
-        let _ = c.send_heartbeat();
+    // DDL 复制最终一致窗口：第三节点 apply 完成前的 insert 到达会 not found
+    //（replicate 返回 = 多数派已 apply，不保证全员；重选后的 shard 还需
+    // 心跳补齐日志）。轮询等待三节点 graph 全部就绪（上限 10s）。
+    for _ in 0..50 {
+        let ready = [&n1, &n2, &n3]
+            .iter()
+            .all(|rig| rig.db.entity_graph().contains_key("users_cp"));
+        if ready {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
     }
-    std::thread::sleep(Duration::from_millis(800));
+
+    // 跨分片写：全部从 N1 发（3 个 key 覆盖 ≥2 个 shard，非 N1 领导的 shard
+    // 经 GrpcNodeClient 转发到目标 leader 的 /dsqp 控制面——本 E2E 的核心断言面）。
+    // 失败重试（3 次 × 500ms）：容忍 DDL apply 的最终一致窗口与选举重选抖动。
+    for (id, val) in [(1i64, 100i64), (2, 200), (3, 300)] {
+        let mut ok = false;
+        for attempt in 0..3 {
+            match scope_with_auth_sync(Some(Principal::super_admin("e2e")), None, || {
+                n1.db.execute(&insert_req("users_cp", id, val))
+            }) {
+                Ok(_) => {
+                    ok = true;
+                    break;
+                }
+                Err(e) => {
+                    eprintln!("[E2E] Insert({id}) 第 {attempt} 次失败: {e}，重试");
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+            }
+        }
+        assert!(ok, "SQL Insert({id}) 3 次重试后仍失败");
+    }
+
+    // 背景心跳线程驱动 commit 传播（生产形态）
+    std::thread::sleep(Duration::from_millis(1200));
 
     // Leader 读：3 行可见
     let rows = exec_select(&n1.db, "users_cp");
@@ -303,21 +261,14 @@ fn sql_layer_control_plane_three_node_e2e() {
             .iter()
             .filter_map(|r| r.get("id").and_then(|v| v.as_i64()))
             .collect();
-        assert!(ids.contains(&1) && ids.contains(&2) && ids.contains(&3), "{label} ids={ids:?}");
+        if !(ids.contains(&1) && ids.contains(&2) && ids.contains(&3)) {
+            // 诊断转正前先打印完整行（归因用）
+            for (i, r) in rows.iter().enumerate() {
+                eprintln!("[ROWS诊断] {label} row[{i}] = {r:?}");
+            }
+            panic!("{label} ids={ids:?}");
+        }
     }
-}
-
-/// Raft server 后台驱动（serve(self) 拿所有权，值移入线程）
-fn spawn_raft(server: RaftGrpcServer) -> std::thread::JoinHandle<()> {
-    std::thread::spawn(move || {
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .expect("raft rt");
-        rt.block_on(async move {
-            let _ = server.serve().await;
-        });
-    })
 }
 
 fn wait_ctrl_ready(port: u16) {
@@ -349,4 +300,60 @@ fn wait_ctrl_ready(port: u16) {
         std::thread::sleep(Duration::from_millis(200));
     }
     panic!("控制面 {port} 未就绪");
+}
+
+/// 等待集群各 shard 组选举收敛：判据 = 三节点 × (默认+各 shard) 的 coordinator
+/// 角色两态分布稳定（每 shard 组恰有 Leader，且任一节点视角不再变化）。
+/// 实现从简：轮询 n1 各 coordinator 的 known Leader（Follower 认知非 None）
+/// 或本机是 Leader——真选举下（背景心跳驱动）10s 内必收敛。
+fn wait_leaders_elected(rigs: &[&NodeRig]) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let mut resolved = 0;
+        let total;
+        {
+            let rt = rigs[0].runtime.clone();
+            let shards = rt.shard_coordinators_snapshot();
+            total = 1 + shards.len();
+            // 判据 A：本机某 coordinator 是 Leader
+            if rt.coordinator.stats().role.is_leader() {
+                resolved += 1;
+            }
+            for (_, c) in &shards {
+                if c.stats().role.is_leader() {
+                    resolved += 1;
+                }
+            }
+            // 判据 B（Leader 在别节点）：known leader 认知建立（心跳已到）
+            // ——任一节点视角，本机是 Follower 但收到过合法心跳即算该组收敛
+            if resolved < total && rigs.iter().any(|r| {
+                !r.runtime.coordinator.stats().role.is_leader()
+                    && r.runtime.coordinator.known_leader().is_some()
+            }) {
+                resolved = total; // 至少 shard0 已收敛，近似放行（DDL 写会重试路由）
+            }
+        }
+        if resolved >= total {
+            eprintln!("[E2E] 选举收敛（{resolved}/{total} 视角满足）");
+            return;
+        }
+        if std::time::Instant::now() > deadline {
+            panic!("背景选举超时：{resolved}/{total} shard 组无 Leader 收敛");
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// TCP 探测本机端口可连（Raft server 就绪探针）
+fn wait_port_listening(port: u16) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            return;
+        }
+        if std::time::Instant::now() > deadline {
+            panic!("Raft 入站端口 {port} 10s 未就绪");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }

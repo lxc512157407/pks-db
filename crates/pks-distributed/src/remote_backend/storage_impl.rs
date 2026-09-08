@@ -52,6 +52,19 @@ impl StorageBackend for RemoteShardBackend {
         }
         self.hook
             .on_batch_flushed(&[entry], crate::distributed::types::AckLevel::Majority)?;
+        // CR-2026-09-08-P16：Raft 共识成功后，**发起端本地立即建 namespace**。
+        // 真 leader（Multi-Raft 下按 shard 路由，可能是别的节点）apply 的是它
+        // 自己的 storage/graph；发起端若不本地建，共识已成功但本节点
+        // executor 仍 table not found（时序缺陷：apply 只发生在 leader）。
+        // 幂等容错：本地已建（例如本机就是 leader 已 apply）返回 ValidationError，
+        // 吞掉；其他错误（IO）传播。graph 注册由 P15 的 apply 端 + 本节点
+        // executor.create_table 上游完成（PksDb::create_table 注册后调本方法）。
+        if let Err(e) = self.local.create_table(entity) {
+            match e {
+                PksError::ValidationError(_) => {} // 已存在（leader 已 apply 到本机）
+                other => return Err(other),
+            }
+        }
         Ok(())
     }
 
@@ -78,10 +91,17 @@ impl StorageBackend for RemoteShardBackend {
         }
         self.hook
             .on_batch_flushed(&[entry], crate::distributed::types::AckLevel::Majority)?;
-        Ok(())
+                Ok(())
     }
 
     fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
+        if table == "users_cp" {
+            let t = self.shard_leader_of(crate::distributed::shard_router::ShardId::new(
+                self.shard_router.as_ref().and_then(|r| r.compute_shard_id(table, key)).map(|s| s.0).unwrap_or(0),
+            ));
+            let tgt = self.resolve_target_node(table, key);
+            let is_t = self.is_target_leader(table, key);
+        }
         let result = if self.is_target_leader(table, key) {
             // 本节点是目标 shard Leader：执行 DML（单节点直接写 / 多节点走 Raft 复制）
             self.leader_dml(crate::storage::wal::WalOpType::Insert, table, key, values)
@@ -222,8 +242,14 @@ impl StorageBackend for RemoteShardBackend {
                 return Ok(Some(row));
             }
         }
-        // Phase 2 分片模式：先检查本节点是否持有目标 shard 数据
-        if self.shard_router.is_some() && !self.is_target_leader(table, key) {
+        // Phase 2 分片模式：先检查本节点是否持有目标 shard 数据。
+        // CR-2026-09-08-P13b：内部表（`__` 前缀）是每节点本地表，不参与分片
+        // 转发（与 scan 侧 P13 同语义；serve_http 的迁移调度器周期查
+        // __migration_tasks，不豁免会形成跨节点转发风暴，挤爆限流）。
+        if self.shard_router.is_some()
+            && !crate::auth::is_internal_table(table)
+            && !self.is_target_leader(table, key)
+        {
             // 数据不在本节点：转发到目标 shard Leader
             let row = self
                 .rpc

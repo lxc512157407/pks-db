@@ -621,6 +621,9 @@ impl super::McpServer {
                         req.order_by.push(OrderBy {
                             field: field.to_string(),
                             direction,
+                            // 对齐同事 WIP（types.rs 新增 nulls_first）；本调用
+                            // 点无 NULLS FIRST/LAST 解析——None = 引擎默认。
+                            nulls_first: None,
                         });
                     }
                 }

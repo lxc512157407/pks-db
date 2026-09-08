@@ -83,6 +83,15 @@ pub struct RemoteShardBackend {
     /// leader_change_hook 实时同步（engine builder 装配后注册），路由时优先
     /// 于静态 ShardMap（缺省回退静态——旧部署/未接线场景兼容）。
     /// None = per-shard 选举未启用（单 group 部署，走原 leader_id 路径）。
+    /// CR-2026-09-08-P18：per-shard coordinator 引用（engine 装配注入）。
+    /// 动态 Leader 认知冲突时的仲裁源：本机该 shard coordinator 实时 role
+    /// 为 Leader → 目标就是本机（防止两节点动态表互指对方成转发环）。
+    shard_coordinators: parking_lot::RwLock<
+        std::collections::HashMap<
+            crate::distributed::shard_router::ShardId,
+            Arc<crate::distributed::replication::ReplicationCoordinator>,
+        >,
+    >,
     per_shard_leader_slot: parking_lot::RwLock<
         Option<
             parking_lot::RwLock<

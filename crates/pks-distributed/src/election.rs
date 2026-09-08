@@ -198,6 +198,7 @@ impl ElectionManager {
         };
         let pre_votes = self.coordinator.broadcast_request_vote(&pre_vote_req);
         let majority = self.node_count / 2 + 1;
+        eprintln!("[ELECT诊断] node={:?} shard={} pre_votes={pre_votes}/{majority}", self.local_id, self.coordinator.shard_id().0);
         if pre_votes < majority {
             tracing::info!(
                 node = %self.local_id,
@@ -246,6 +247,7 @@ impl ElectionManager {
         };
 
         let votes = self.coordinator.broadcast_request_vote(&request);
+        eprintln!("[ELECT诊断] node={:?} shard={} term={term} formal_votes={votes}/{majority}", self.local_id, self.coordinator.shard_id().0);
 
         // 检查是否获得多数派
         let majority = self.node_count / 2 + 1;

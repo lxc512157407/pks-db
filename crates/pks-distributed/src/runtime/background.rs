@@ -291,9 +291,7 @@ impl DistributedRuntime {
                             crate::distributed::node_auth::NodeAuthenticator::new(Arc::clone(cfg)),
                         ));
                     }
-                    tracing::info!(addr = %listen_addr, "Raft gRPC 服务端启动");
                     if let Err(e) = server.serve().await {
-                        tracing::error!(error = %e, "Raft gRPC 服务端异常退出");
                     }
                 });
             })

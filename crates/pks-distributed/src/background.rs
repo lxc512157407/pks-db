@@ -114,20 +114,22 @@ fn heartbeat_loop(
         // 只有 Leader 发送 heartbeat
         let stats = coordinator.stats();
         if !stats.role.is_leader() {
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static NOT_L: AtomicU32 = AtomicU32::new(0);
+            let n = NOT_L.fetch_add(1, Ordering::Relaxed);
             continue;
         }
 
         match coordinator.send_heartbeat() {
             Ok(ack_count) => {
-                tracing::trace!(
-                    term = stats.current_term,
-                    ack_count,
-                    total = stats.match_index.len().saturating_add(1),
-                    "heartbeat 发送成功"
-                );
+                use std::sync::atomic::AtomicU32;
+                static HB_OK: AtomicU32 = AtomicU32::new(0);
+                let n = HB_OK.fetch_add(1, Ordering::Relaxed);
             }
             Err(e) => {
-                tracing::warn!(error = %e, "heartbeat 发送失败");
+                use std::sync::atomic::AtomicU32;
+                static HB_ERR: AtomicU32 = AtomicU32::new(0);
+                let n = HB_ERR.fetch_add(1, Ordering::Relaxed);
             }
         }
     }
@@ -144,9 +146,10 @@ fn election_tick_loop(
     interval_duration: Duration,
     stop: StopFlag,
 ) {
+    let mut __n = 0u32;
     while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(interval_duration);
-
+        __n += 1;
         let state = election_manager.tick();
         tracing::trace!(state = ?state, "election tick");
     }

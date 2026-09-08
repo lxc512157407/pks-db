@@ -79,7 +79,9 @@ impl GrpcNodeClient {
         let addr = self
             .peer_addrs
             .get(&target)
-            .ok_or_else(|| PksError::Internal(format!("unknown node: {}", target)))?;
+            .ok_or_else(|| {
+                PksError::Internal(format!("unknown node: {}", target))
+            })?;
 
         let mut req = self
             .client
@@ -110,6 +112,9 @@ impl GrpcNodeClient {
             None => body_json.to_string(),
         };
 
+        if std::env::var("PKS_E2E_DEBUG").is_ok() {
+            eprintln!("[FWD诊断] -> {target:?} body={}", &final_body.chars().take(120).collect::<String>());
+        }
         let response = req
             .body(final_body)
             .send()
@@ -154,6 +159,7 @@ impl NodeRpcClient for GrpcNodeClient {
         key: i64,
         values: &[CompactValue],
     ) -> PksResult<()> {
+
         // Phase 1: 使用 DSQP JSON 协议转发 insert
         let body = serde_json::json!({
             "operation": "insert",
@@ -189,10 +195,13 @@ impl NodeRpcClient for GrpcNodeClient {
     }
 
     fn remote_get(&self, target: NodeId, table: &str, key: i64) -> PksResult<Option<Arc<Row>>> {
+        // CR-2026-09-08-P11b 修复：原硬编码 "get" 不在 DsqpOperation 枚举——
+        // 对端 unknown operation 拒绝，remote_get 转发从未能工作（与 P11 的
+        // "scan" 同类，真转发 E2E 暴露）。点查语义用 select + key 过滤表达。
         let body = serde_json::json!({
-            "operation": "get",
+            "operation": "select",
             "table": table,
-            "filters": { "key": key },
+            "filters": { "id": key },
         });
         let resp = self.send_dsqp(target, &body.to_string())?;
 
