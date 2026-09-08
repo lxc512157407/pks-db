@@ -310,6 +310,18 @@ impl ReplicationCoordinator {
                         Vec::new()
                     }
                 }
+            } else if peer_next < next_index {
+                // CR-2026-09-08-P6：内存模式追赶降级的可观测性——Follower 落后
+                // 但无 RaftLogStore 可回读历史条目，只能维持空心跳（Log Matching
+                // 边界）。debug 级别：心跳热路径不刷屏；生产必用 with_persistence
+                // 时此分支不可达。
+                tracing::debug!(
+                    peer = %peer_id,
+                    peer_next,
+                    leader_next = next_index,
+                    "内存模式无历史条目可追赶，落后 Follower 维持空心跳降级（P6 边界，生产必用 with_persistence）"
+                );
+                Vec::new()
             } else {
                 Vec::new()
             };

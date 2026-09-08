@@ -13,6 +13,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
+/// CR-2026-09-08-P2：单条 raft_log 条目（WalEntry 编码后）大小上限。
+/// 读侧防御：损坏/被篡改的日志文件可声称 entry_len 高达 u32::MAX（4GB），
+/// 直接 `vec![0u8; entry_len]` 会按声称长度分配内存造成 DOS；写侧对称防御：
+/// 拒绝单条超限日志落盘。与仓库其他帧上限同口径
+/// （bitcask frame_reader 256MB / saga journal 256MB）。
+const MAX_ENTRY_LEN: usize = 256 * 1024 * 1024;
+
 impl RaftLogStore {
     /// 打开或创建日志文件，并启动后台 fsync 线程（使用默认配置）
     pub fn open(dir: &Path) -> io::Result<Self> {
@@ -217,7 +224,7 @@ impl RaftLogStore {
         // 1. 序列化并写入 BufWriter
         let mut buf = Vec::new();
         for entry in entries {
-            Self::encode_entry(&mut buf, entry);
+            Self::encode_entry(&mut buf, entry)?;
         }
         self.file.write_all(&buf)?;
 
@@ -365,16 +372,29 @@ impl RaftLogStore {
     /// 编码一条 RaftLogEntry 到 buffer
     ///
     /// 格式：[index: u64] [term: u64] [entry_len: u32] [WalEntry 数据]
-    fn encode_entry(buf: &mut Vec<u8>, entry: &RaftLogEntry) {
+    ///
+    /// CR-2026-09-08-P2：超限条目返回 Err 拒绝落盘（读侧 read_all_entries 同口径检查）。
+    fn encode_entry(buf: &mut Vec<u8>, entry: &RaftLogEntry) -> io::Result<()> {
         // 先序列化 WalEntry 到临时 buffer（需要计算长度）
         let mut wal_buf = Vec::new();
         Self::encode_wal_entry(&mut wal_buf, &entry.wal_entry);
+
+        if wal_buf.len() > MAX_ENTRY_LEN {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "raft_log entry 超过 256MB 上限（{} bytes），拒绝写入",
+                    wal_buf.len()
+                ),
+            ));
+        }
 
         // 写入 header
         buf.extend_from_slice(&entry.index.to_le_bytes());
         buf.extend_from_slice(&entry.term.to_le_bytes());
         buf.extend_from_slice(&(wal_buf.len() as u32).to_le_bytes());
         buf.extend_from_slice(&wal_buf);
+        Ok(())
     }
 
     /// 序列化 WalEntry
@@ -496,6 +516,18 @@ impl RaftLogStore {
                     let term = u64::from_le_bytes(header[8..16].try_into().expect("8 字节定长切片转 u64 静态安全"));
                     let entry_len = u32::from_le_bytes(header[16..20].try_into().expect("4 字节定长切片转 u32 静态安全")) as usize;
 
+                    // CR-2026-09-08-P2：损坏/被篡改文件可声称 entry_len 高达 4GB，
+                    // 直接按声称长度分配内存会造成 DOS——超限即判文件损坏，报错拒绝
+                    // （与写侧 encode_entry 同口径）。
+                    if entry_len > MAX_ENTRY_LEN {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!(
+                                "raft_log entry_len 超过 256MB 上限（{entry_len} bytes），日志文件疑似损坏"
+                            ),
+                        ));
+                    }
+
                     let mut wal_data = vec![0u8; entry_len];
                     file.read_exact(&mut wal_data)?;
 
@@ -569,7 +601,7 @@ impl RaftLogStore {
 
         for entry in &kept {
             let mut buf = Vec::new();
-            Self::encode_entry(&mut buf, entry);
+            Self::encode_entry(&mut buf, entry)?;
             new_file.write_all(&buf)?;
         }
         new_file.sync_all()?;

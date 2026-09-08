@@ -448,13 +448,15 @@ pub struct InstallSnapshotResponseProto {
     pub shard_id: u32,
     #[prost(uint64, tag = "1")]
     pub term: u64,
-    /// CR-2026-09-06-#4：快照安装是否成功（Follower 恢复状态机结果）。
-    /// 缺省 false 语义安全：旧版 Follower（无此字段）发送的响应经 prost
-    /// 解码时该字段为 false——但旧版语义就是"永远成功"，故 in Proto 层
-    /// 接收时缺失字段按 true 补齐（见 From<Proto>），线上新旧混布期间
-    /// 不会把旧版成功响应误判为失败。
-    #[prost(bool, tag = "3")]
-    pub install_ok: bool,
+    /// CR-2026-09-06-#4 / CR-2026-09-08-P1：快照安装是否成功（Follower 恢复状态机结果）。
+    /// `Option` 区分两种"非 true"来源：`None` = 旧版 Follower 无 tag=3 字段（prost
+    /// 解码缺失字段为 None）——旧版语义是"成功才回响应"，按 true 补齐，线上新旧
+    /// 混布期间不会把旧版成功响应误判为失败造成无限重推；`Some(false)` = 新版
+    /// Follower 显式报告安装失败，必须原样保留，Leader 侧据此不推进
+    /// commit/next_index 并重推。（原裸 bool 实现把两者都补成 true，
+    /// 新版失败信号在 gRPC 路径被掩蔽——保护分支成为死代码。）
+    #[prost(bool, optional, tag = "3")]
+    pub install_ok: Option<bool>,
 }
 
 impl From<&InstallSnapshotResponse> for InstallSnapshotResponseProto {
@@ -462,7 +464,8 @@ impl From<&InstallSnapshotResponse> for InstallSnapshotResponseProto {
         Self {
             shard_id: p.shard_id,
             term: p.term,
-            install_ok: p.install_ok,
+            // CR-2026-09-08-P1：新版总是显式发送，接收方据此区分"新版失败"与"旧版缺字段"
+            install_ok: Some(p.install_ok),
         }
     }
 }
@@ -472,10 +475,9 @@ impl From<InstallSnapshotResponseProto> for InstallSnapshotResponse {
         Self {
             shard_id: p.shard_id,
             term: p.term,
-            // 新旧混布兼容：旧版 Proto 无 tag=3 字段，prost 解码为 false，
-            // 但旧版语义是"成功才回响应"——缺失字段按成功补齐，避免把
-            // 旧版 Follower 的成功响应误判为安装失败造成无限重推。
-            install_ok: true,
+            // CR-2026-09-08-P1：None = 旧版缺失字段，按旧版"成功才回响应"语义补 true；
+            // Some(false) = 新版显式失败，原样保留（原实现硬编码 true，掩蔽了新版失败信号）。
+            install_ok: p.install_ok.unwrap_or(true),
         }
     }
 }
@@ -594,5 +596,39 @@ mod tests {
         assert_eq!(restored.last_included_index, 100);
         assert_eq!(restored.data.len(), 1024);
         assert!(restored.done);
+    }
+
+    // CR-2026-09-08-P1：新版 Follower 显式报告安装失败，经真实线格式编解码后
+    // 必须保留 false——原裸 bool 实现在此路径掩蔽为 true，Leader 重推保护成死代码。
+    #[test]
+    fn install_snapshot_response_false_survives_roundtrip() {
+        let resp = InstallSnapshotResponse {
+            shard_id: 1,
+            term: 9,
+            install_ok: false,
+        };
+        let proto = InstallSnapshotResponseProto::from(&resp);
+        assert_eq!(proto.install_ok, Some(false));
+        let bytes = proto.encode_to_vec();
+        let decoded = InstallSnapshotResponseProto::decode(bytes.as_slice()).unwrap();
+        assert_eq!(decoded.install_ok, Some(false));
+        let restored: InstallSnapshotResponse = decoded.into();
+        assert!(!restored.install_ok);
+    }
+
+    // CR-2026-09-08-P1：旧版 Follower 响应无 tag=3 字段（prost 解码为 None），
+    // 按旧版"成功才回响应"语义补 true——新旧混布不误判。
+    #[test]
+    fn install_snapshot_response_legacy_missing_field_defaults_true() {
+        let proto = InstallSnapshotResponseProto {
+            shard_id: 1,
+            term: 9,
+            install_ok: None,
+        };
+        let bytes = proto.encode_to_vec();
+        let decoded = InstallSnapshotResponseProto::decode(bytes.as_slice()).unwrap();
+        assert_eq!(decoded.install_ok, None);
+        let restored: InstallSnapshotResponse = decoded.into();
+        assert!(restored.install_ok);
     }
 }

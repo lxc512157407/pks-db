@@ -84,6 +84,19 @@ pub struct ReplicationCoordinator {
     /// 行为与修复前一致。
     #[allow(clippy::type_complexity)]
     leader_change_hooks: parking_lot::RwLock<Vec<Arc<dyn Fn(Option<NodeId>, u64) + Send + Sync>>>,
+
+    /// CR-2026-09-08-P7：复制段串行化门——保证并发 `replicate_batch` 的
+    /// AppendEntries 按日志序到达各 Follower。
+    ///
+    /// 背景：并发调用者各自在 inner.lock 下按序分配连续 index，但随后各自
+    /// 并行直发——后一批可能先于前批到达 Follower，被 E4c 空洞防御
+    /// （拒绝 first.index > prev_log_index + 1）拒绝，且 per-peer 降级重试
+    /// 只重发本批条目、补不了"前驱缺失"，单次写即误报"未达多数派"（写入
+    /// 本身安全，但客户端收到可避免的 Err）。生产攒批路径单线程串行调用
+    /// replicate_batch，不受此门影响；此门只把并发调用方的复制段串行化
+    /// （Raft 正确性优先于并发复制吞吐）。门内不重入、心跳路径不经过此门，
+    /// 无死锁环。
+    replication_gate: parking_lot::Mutex<()>,
 }
 
 struct RaftInner {
@@ -204,6 +217,7 @@ impl ReplicationCoordinator {
                 next_index,
             }),
             leader_change_hooks: parking_lot::RwLock::new(Vec::new()),
+            replication_gate: parking_lot::Mutex::new(()),
         }
     }
 

@@ -186,3 +186,24 @@ fn state_store_empty() {
     assert_eq!(term, 0);
     assert_eq!(voted, None);
 }
+
+// CR-2026-09-08-P2：损坏日志文件的 header 可声称 entry_len 高达 u32::MAX（4GB）。
+// 读侧必须报错拒绝，而非按声称长度分配内存（DOS 防御，与写侧 encode_entry 同口径）。
+#[test]
+fn read_rejects_corrupted_oversized_entry_len() {
+    let dir = TempDir::new().unwrap();
+    let mut raw = Vec::new();
+    raw.extend_from_slice(&1u64.to_le_bytes()); // index
+    raw.extend_from_slice(&1u64.to_le_bytes()); // term
+    raw.extend_from_slice(&u32::MAX.to_le_bytes()); // entry_len：声称 4GB（损坏）
+    raw.extend_from_slice(&[0u8; 8]); // 残尾（真实文件远短于声称长度）
+    std::fs::write(dir.path().join("raft_log.dat"), &raw).unwrap();
+
+    // open 阶段读既有索引（read_existing → read_all_entries）即触发上限检查，
+    // 检查先于按声称长度的内存分配。
+    let open_result = RaftLogStore::open(dir.path());
+    assert!(
+        open_result.is_err(),
+        "超限 entry_len 的损坏文件必须被拒绝打开，而非分配 4GB 内存"
+    );
+}

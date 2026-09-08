@@ -29,6 +29,19 @@ impl ReplicationCoordinator {
             return Ok(Vec::new());
         }
 
+        // CR-2026-09-08-P7：复制串行化门在 Phase 1（index 分配）**之前**获取——
+        // 锁获取序 = 日志 index 分配序 = AppendEntries 到达 Follower 的顺序。
+        // 并发调用者各自分配连续 index 后并行直发时，后一批可能先于前批到达，
+        // 被 Follower E4c 空洞防御拒绝；per-peer 重试只重发本批条目、补不了
+        // 前驱缺失（E4b 正确放弃），单次写即误报"未达多数派"（写入本身安全，
+        // 但客户端收到可避免的 Err）。注意：门必须罩住 Phase 1——若在 index
+        // 分配之后才排队，锁序与 index 序仍可交错（A 分配后暂让出 CPU，B
+        // 完成整批，A 恢复后后发，序又乱）。生产攒批路径单线程串行调用
+        // replicate_batch，不受此门影响；此门只把并发调用方语义串行化
+        // （Raft 正确性优先于并发复制吞吐）。门内不重入、心跳路径不经过
+        // 此门，无死锁环。
+        let _gate = self.replication_gate.lock();
+
         let is_single = self.is_single_node();
 
         // 1. 分配 term/index
@@ -76,6 +89,7 @@ impl ReplicationCoordinator {
         }
 
         // 多节点：fsync 与网络复制并行执行
+        // （复制段串行化门已在函数入口获取——见 P7 注释）
         let last_index = start_index + raft_entries.len() as u64 - 1;
 
         let (persist_done, replication_result) = std::thread::scope(|s| {

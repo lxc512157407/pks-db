@@ -38,7 +38,7 @@ use pks_distributed::distributed::hlc::HlcClock;
 use pks_distributed::distributed::replication::ReplicationCoordinator;
 use pks_distributed::distributed::state_machine::PksDbStateMachine;
 use pks_distributed::distributed::transport::{
-    ReplicationTransport, RequestVoteRequest,
+    InstallSnapshotRequest, ReplicationTransport, RequestVoteRequest,
 };
 use pks_distributed::distributed::types::{
     AckLevel, ClusterConfig, NodeAddr, NodeId,
@@ -614,6 +614,173 @@ fn membership_change_applies_to_all_peers() {
             label
         );
     }
+
+    h1.shutdown();
+    h2.shutdown();
+    h3.shutdown();
+}
+
+// ── 场景 4：快照安装失败 → Leader 如实感知（CR-2026-09-08-P1 端到端回归锚） ──────────
+
+/// Leader 向 Follower 推送损坏快照（data 在表名处截断）→ Follower
+/// `restore_snapshot` 截断守卫返回 Err → 如实响应 `install_ok=false`
+/// → 经真 gRPC 网络（prost `Option<bool>` 编解码）传回 Leader。
+///
+/// 反证语义：原裸 bool 实现在 proto 解码层把 `install_ok` 硬编码为 true——
+/// 新版 Follower 的失败信号在 gRPC 路径被掩蔽，Leader 侧"失败不推进/重推"
+/// 保护成为死代码，本场景在该实现下必失败（掩蔽为 true → 断言炸）。
+#[test]
+fn install_snapshot_failure_reported_to_leader() {
+    let segment = next_segment();
+    let (n1, s1) = make_node(1, None, false, segment);
+    let (n2, s2) = make_node(2, None, false, segment);
+    let (n3, s3) = make_node(3, None, false, segment);
+    let h1 = ServerHandle::spawn(s1);
+    let h2 = ServerHandle::spawn(s2);
+    let h3 = ServerHandle::spawn(s3);
+
+    elect_leader_n1(&n1, 1);
+
+    // 损坏快照 data：声称 table_count=1，但表名长度声称 100 字节、
+    // data 到此结束 → Follower 侧"快照数据截断: 表名"守卫 → Err
+    let mut bad_data = Vec::new();
+    bad_data.extend_from_slice(&1u32.to_le_bytes());
+    bad_data.extend_from_slice(&100u32.to_le_bytes());
+
+    let request = InstallSnapshotRequest {
+        shard_id: 0,
+        term: 1, // 与集群当前 term 一致：不触发过期 term 前置拒绝，直抵 restore_snapshot
+        leader_id: NodeId::new(1),
+        last_included_index: 10,
+        last_included_term: 1,
+        data: bad_data,
+        done: true,
+    };
+    let resp = n1
+        .coordinator
+        .install_snapshot_to_peer(NodeId::new(2), request)
+        .expect("InstallSnapshot RPC 应送达 N2");
+    assert!(
+        !resp.install_ok,
+        "Follower 恢复失败必须如实返回 install_ok=false（CR-2026-09-08-P1：\
+         原 gRPC 解码硬编码 true 会在此掩蔽失败）"
+    );
+
+    // 失败安装不得破坏 Follower 状态：坏快照被拒后 N2 仍可继续参与复制
+    // （推送一个合法空快照 data=[] 走"只恢复 last_applied"分支，应成功）
+    let retry = InstallSnapshotRequest {
+        shard_id: 0,
+        term: 1,
+        leader_id: NodeId::new(1),
+        last_included_index: 10,
+        last_included_term: 1,
+        data: Vec::new(),
+        done: true,
+    };
+    let resp2 = n1
+        .coordinator
+        .install_snapshot_to_peer(NodeId::new(2), retry)
+        .expect("重试 RPC 应送达");
+    assert!(
+        resp2.install_ok,
+        "坏快照被拒后，合法快照安装应成功（Follower 状态未被破坏）"
+    );
+
+    h1.shutdown();
+    h2.shutdown();
+    h3.shutdown();
+}
+
+// ── 场景 5：混沌注入（丢包+延迟+重复）下的最终收敛（plan41 #24 第一刀） ─────────────
+
+/// 对 Leader 出站注入 20% 丢包 + 30% 延迟（≤30ms）+ 5% 重复，提交 12 条数据。
+///
+/// Raft 语义：丢包导致个别写返回 Err（错误消息即建议客户端"请重试"）——
+/// 本场景验证的是**最终收敛**而非零容错：每条经有限次重试后全部成功、
+/// 数据无丢失、多数派语义成立（每次 Majority ACK = 该 Follower 已持有条目，
+/// 故至少一个 Follower 持有全部数据）。重复消息由 (index,term) 幂等去重吸收。
+/// FaultyConfig seed 固定 → 故障序列可复现。
+#[test]
+fn chaos_drop_delay_final_convergence() {
+    let segment = next_segment();
+    // N1 用持久化模式：丢包缺口的补齐依赖心跳追赶（FollowerCatchUp2），
+    // 而追赶条目只能从 RaftLogStore 回读——内存模式追赶为 P6 已知降级边界。
+    let dir1 = tempfile::tempdir().expect("tmpdir1");
+    let (n1, s1) = make_node(1, Some(dir1.path()), false, segment);
+    let (n2, s2) = make_node(2, None, false, segment);
+    let (n3, s3) = make_node(3, None, false, segment);
+    let h1 = ServerHandle::spawn(s1);
+    let h2 = ServerHandle::spawn(s2);
+    let h3 = ServerHandle::spawn(s3);
+
+    elect_leader_n1(&n1, 1);
+
+    // 混沌注入（仅 Leader 出站方向）
+    n1.transport.update_config(FaultyConfig {
+        seed: 424242,
+        drop_rate: 0.20,
+        delay_rate: 0.30,
+        delay_ms: 30,
+        duplicate_rate: 0.05,
+        local_id: NodeId::new(1),
+    });
+
+    // 每条数据最多尝试 5 次，模拟生产语义：客户端重试 ∥ 后台心跳追赶
+    // （缺口的补齐由心跳携带追赶条目完成，重试在补齐后自然成功）。
+    // 持久化模式下 20% 丢包 + 心跳补齐后，连续 5 次全失败已不可能。
+    const TOTAL: u64 = 12;
+    for k in 1..=TOTAL {
+        let mut last_err = None;
+        for _attempt in 0..5 {
+            match n1
+                .coordinator
+                .replicate_batch(vec![make_entry(k)], AckLevel::Majority)
+            {
+                Ok(_) => {
+                    last_err = None;
+                    break;
+                }
+                Err(e) => {
+                    last_err = Some(e);
+                    // 生产由后台心跳线程驱动缺口追赶；测试手动驱动一次
+                    let _ = n1.coordinator.send_heartbeat();
+                }
+            }
+        }
+        assert!(
+            last_err.is_none(),
+            "混沌下第 {k} 条写入重试 5 次仍失败: {:?}",
+            last_err
+        );
+    }
+
+    // 关闭混沌 + 驱动心跳传播 commit/追齐
+    n1.transport.update_config(FaultyConfig {
+        seed: 424242,
+        drop_rate: 0.0,
+        delay_rate: 0.0,
+        delay_ms: 0,
+        duplicate_rate: 0.0,
+        local_id: NodeId::new(1),
+    });
+    for _ in 0..3 {
+        let _ = n1.coordinator.send_heartbeat();
+    }
+    std::thread::sleep(Duration::from_millis(500));
+
+    // 无丢失：Leader 持有全部数据
+    assert_eq!(
+        n1.storage.count("cluster_test").unwrap(),
+        TOTAL,
+        "Leader 应持有全部混沌期写入"
+    );
+    // 多数派语义：至少一个 Follower 持有全部数据
+    let n2_count = n2.storage.count("cluster_test").unwrap();
+    let n3_count = n3.storage.count("cluster_test").unwrap();
+    assert!(
+        n2_count >= TOTAL || n3_count >= TOTAL,
+        "至少一个 Follower 应持有全部数据（多数派语义）：N2={n2_count} N3={n3_count}"
+    );
 
     h1.shutdown();
     h2.shutdown();

@@ -117,7 +117,11 @@ fn new_span_id() -> [u8; SPAN_ID_LEN] {
     let seq = next_seq();
     let mut id = [0u8; SPAN_ID_LEN];
     id[..4].copy_from_slice(&ts.to_be_bytes()[..4]);
-    id[4..].copy_from_slice(&seq.to_be_bytes()[..4]);
+    // CR-2026-09-08-P5b：seq 必须取低 32 位（be_bytes[4..]）。原实现
+    // `to_be_bytes()[..4]` 取的是高 32 位——seq < 2^32 时恒为 0，span-id
+    // 退化为"时间戳高 32 位 + 全零"（约 4.3 秒窗口内全部碰撞），并发/循环
+    // 场景生成的 span-id 大面积重复。
+    id[4..].copy_from_slice(&seq.to_be_bytes()[4..]);
     if id == INVALID_SPAN_ID {
         // 极小概率：递归再取一次（序列号递增保证下次必不同）
         return new_span_id();
