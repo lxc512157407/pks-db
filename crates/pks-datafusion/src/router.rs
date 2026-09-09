@@ -510,7 +510,106 @@ impl PksSqlRouter {
                 use crate::entity::{EntityDef, FieldDef};
                 use crate::sql_compat::translator::sql_data_type_to_field_type;
 
+                /// DEFAULT 表达式 → JSON 字面量（字面量/负数/布尔；函数调用等
+                /// 非字面量默认值不支持，返回 None 由 INSERT 缺列按普通缺列处理）
+                fn default_expr_to_json(expr: &sqlparser::ast::Expr) -> Option<serde_json::Value> {
+                    crate::sql_compat::translator_filters::extract_expr_value(expr)
+                        .ok()
+                        .flatten()
+                }
+
                 let table_name = leaf_name(&ct.name);
+
+                // 🔴 CTAS 写路径（真 bug #6，DuckDB topn/catalog 语料实锤 2026-09-08）：
+                // CREATE TABLE AS SELECT 此前与列定义式建表同分支——columns 为空 →
+                // 建空壳表后直接 return，AS SELECT 从不执行（数据静默丢失、报成功）。
+                // 修：检测 ct.query → 执行 AS SELECT → schema 构造 EntityDef 注册 →
+                // batches 经 arrow-json NDJSON 中转保类型灌入（BulkInsert）。
+                if let Some(query) = &ct.query {
+                    let query_sql = query.to_string();
+                    let batches = self.ctx.sql(&query_sql).await?;
+                    let schema = batches
+                        .first()
+                        .map(|b| b.schema())
+                        .unwrap_or_else(|| datafusion::arrow::datatypes::SchemaRef::new(datafusion::arrow::datatypes::Schema::empty()));
+
+                    // arrow DataType → FieldType（CTAS schema 推断用）
+                    fn arrow_type_to_field_type(dt: &datafusion::arrow::datatypes::DataType) -> Result<crate::entity::field::FieldType, RouterError> {
+                        use crate::entity::field::FieldType;
+                        use datafusion::arrow::datatypes::DataType as Adt;
+                        Ok(match dt {
+                            Adt::Int8 | Adt::Int16 | Adt::Int32 | Adt::Int64
+                            | Adt::UInt8 | Adt::UInt16 | Adt::UInt32 | Adt::UInt64 => FieldType::I64,
+                            Adt::Float32 | Adt::Float64 | Adt::Float16 => FieldType::F64,
+                            Adt::Boolean => FieldType::Bool,
+                            Adt::Utf8 | Adt::LargeUtf8 | Adt::Utf8View => FieldType::String,
+                            Adt::Date32 => FieldType::Date,
+                            Adt::Timestamp(_, _) => FieldType::Timestamp,
+                            Adt::Decimal128(_, _) | Adt::Decimal256(_, _) => FieldType::Decimal { precision: 38, scale: 9 },
+                            // Null 类型（SELECT NULL）与其他未识别类型兜底字符串
+                            _ => FieldType::String,
+                        })
+                    }
+
+                    let mut fields = Vec::new();
+                    for f in schema.fields() {
+                        let field_type = arrow_type_to_field_type(f.data_type())?;
+                        fields.push(FieldDef {
+                            name: f.name().clone(),
+                            field_type,
+                            nullable: f.is_nullable(),
+                            ..Default::default()
+                        });
+                    }
+                    let mut entity = EntityDef::default();
+                    entity.table_name = table_name.clone();
+                    entity.fields = fields;
+                    self.db.create_table(entity)?;
+
+                    // 数据灌入：arrow-json NDJSON 中转（保类型：数字/bool/string/null）
+                    if !batches.is_empty() {
+                        use datafusion::arrow::json::writer::{Writer, WriterBuilder as JsonWriterBuilder};
+                        let mut buf = Vec::new();
+                        let refs: Vec<&datafusion::arrow::record_batch::RecordBatch> =
+                            batches.iter().collect();
+                        let mut writer = JsonWriterBuilder::new().build::<_, datafusion::arrow::json::writer::LineDelimited>(&mut buf);
+                        writer
+                            .write_batches(&refs)
+                            .map_err(|e| {
+                                RouterError::Dsqp(crate::error::PksError::Internal(format!(
+                                    "CTAS NDJSON write failed: {e}"
+                                )))
+                            })?;
+                        let ndjson = String::from_utf8(buf).map_err(|e| {
+                            RouterError::Dsqp(crate::error::PksError::Internal(format!(
+                                "CTAS NDJSON decode failed: {e}"
+                            )))
+                        })?;
+                        let rows: Vec<std::collections::HashMap<String, serde_json::Value>> = ndjson
+                            .lines()
+                            .filter(|l| !l.trim().is_empty())
+                            .map(serde_json::from_str)
+                            .collect::<Result<_, _>>()
+                            .map_err(|e| {
+                                RouterError::Dsqp(crate::error::PksError::Internal(format!(
+                                    "CTAS NDJSON parse failed: {e}"
+                                )))
+                            })?;
+                        if !rows.is_empty() {
+                            let req = crate::protocol::DsqpRequest {
+                                operation: crate::protocol::DsqpOperation::BulkInsert,
+                                table: table_name.clone(),
+                                data: serde_json::json!(rows),
+                                ..Default::default()
+                            };
+                            self.db.execute_async(req).await?;
+                        }
+                    }
+                    // 写后失效 CTAS 目标表缓存（与列定义式建表口径一致）
+                    self.apply_invalidation(Some(InvalidationScope::Tables(vec![table_name])));
+                    return Ok(RouteResult::DataFusion(vec![]));
+                }
+
                 let mut fields = Vec::new();
                 for col in &ct.columns {
                     let field_type = match sql_data_type_to_field_type(&col.data_type) {
@@ -521,8 +620,15 @@ impl PksSqlRouter {
                             )));
                         }
                     };
+                    // 裸标识符折叠小写（对齐 DF enable_ident_normalization），
+                    // 带引号保留原样——见 router_utils::normalize_ident 注释
+                    let col_name = super::router_utils::normalize_ident(&col.name);
                     let mut nullable = true;
                     let mut primary_key = false;
+                    // DEFAULT 列默认值（2026-09-08 实锤修复：此前 ColumnOption::Default
+                    // 被丢弃 → FieldDef.default 恒 None → INSERT 缺列时 DSQP 路径
+                    // 插 Null（应填默认值）。test_default_not_null 语料 v=NULL/42 差异）
+                    let mut default_value: Option<serde_json::Value> = None;
                     for opt_def in &col.options {
                         use sqlparser::ast::ColumnOption;
                         match &opt_def.option {
@@ -532,14 +638,18 @@ impl PksSqlRouter {
                                 primary_key = true;
                                 nullable = false;
                             }
+                            ColumnOption::Default(expr) => {
+                                default_value = default_expr_to_json(expr);
+                            }
                             _ => {}
                         }
                     }
                     fields.push(FieldDef {
-                        name: col.name.value.clone(),
+                        name: col_name,
                         field_type,
                         primary_key,
                         nullable,
+                        default: default_value,
                         ..Default::default()
                     });
                 }
@@ -556,11 +666,17 @@ impl PksSqlRouter {
                 Statement::CreateIndex { .. }
                 | Statement::Drop { .. }
                 | Statement::Truncate { .. } => {
-                    let tables = statement_table_names(stmt);
-                    let batches = self.ctx.sql(sql).await?;
-                    self.cache
-                        .put_execution(sql, Arc::new(batches.clone()), &tables);
-                    return Ok(RouteResult::DataFusion(batches));
+                    // 注释撒谎清扫（2026-09-09）：DDL 是写语句，不得入执行缓存——
+                    // 原实现无条件 put_execution，TTL 内第二次同文 CREATE INDEX
+                    // 直接缓存命中跳过执行（索引实际未创建）；且 write_invalidation
+                    // 不覆盖 CreateIndex，条目永不失效。DROP/TRUNCATE 此前靠
+                    // invalidate_all 侥幸缓解，现统一不缓存（DDL 重放结果无意义）。
+                    return self
+                        .ctx
+                        .sql(sql)
+                        .await
+                        .map(RouteResult::DataFusion)
+                        .map_err(RouterError::DataFusion);
                 }
                 _ => {}
             }
@@ -641,13 +757,17 @@ impl PksSqlRouter {
         if let Some(stmt) = stmt {
             if let Some((table, lsn)) = extract_pitr_version(stmt) {
                 // 复用 translator 转译 WHERE 等其余部分，再覆盖 table + as_of
+                // P2x 修复（吞错回退全表扫描）：原实现转译失败（JOIN/表达式
+                // ORDER BY 等必 Err）时 unwrap_or_else 回退成**无 fields 无 filters
+                // 的裸 Select**——COUNT(*) FOR SYSTEM_TIME 等复杂查询静默返回该
+                // LSN 整表所有行。改为显式报错拒绝。
                 let mut req =
                     crate::sql_compat::translator::translate_statement_to_dsqp(stmt.clone())
-                        .unwrap_or_else(|_| crate::protocol::DsqpRequest {
-                            operation: crate::protocol::DsqpOperation::Select,
-                            table: table.clone(),
-                            ..Default::default()
-                        });
+                        .map_err(|e| {
+                            datafusion::error::DataFusionError::Execution(format!(
+                                "PITR (FOR SYSTEM_TIME AS OF) statement could not be translated; refusing to fall back to a full-table scan: {e}"
+                            ))
+                        })?;
                 req.table = table;
                 req.as_of = Some(lsn);
                 let resp = self.db.execute_async(req).await?;
@@ -681,8 +801,16 @@ impl PksSqlRouter {
         // 复杂查询 / 转译失败 / 解析失败 → DataFusion
         let tables = stmt.map(statement_table_names).unwrap_or_default();
         let batches = self.ctx.sql(sql).await?;
-        self.cache
-            .put_execution(sql, Arc::new(batches.clone()), &tables);
+        // P2x 修复（写结果被缓存 → 同文写静默 no-op）：兜底执行不区分读写——
+        // 转译失败的 INSERT/UPDATE/DELETE（如 INSERT ... SELECT）真执行后其结果
+        // 也被 put_execution，且 statement_table_names 对写语句返回空 Vec（条目
+        // 无表键）→ 写失效摸不到它，TTL 内重复执行同文写语句缓存命中直接返回
+        // 旧 rows_affected——第二次写根本没发生。只缓存查询，写语句不入执行缓存。
+        let is_query = stmt.is_some_and(|s| matches!(s, sqlparser::ast::Statement::Query(_)));
+        if is_query {
+            self.cache
+                .put_execution(sql, Arc::new(batches.clone()), &tables);
+        }
         Ok(RouteResult::DataFusion(batches))
     }
 
@@ -695,6 +823,14 @@ impl PksSqlRouter {
         // 命中 PK/indexed 等值 → DSQP 稳赢，直接放行
         if self.filter_hits_index(req) {
             return true;
+        }
+        // 🔴 视图/CTE 误路由修复（2026-09-08，DuckDB 语料 catalog sweep 实锤）：
+        // 表不存在于 entity_graph（视图只在 DataFusion catalog、CTE 甚至不落
+        // catalog）时，下方 count().unwrap_or(0) 把它当"空小表"放行 DSQP，
+        // executor verify_entity_table 一律 TableNotFound——视图查询本可在
+        // DataFusion 执行。非 DSQP 表一律回退 DataFusion。
+        if self.db.get_entity(&req.table).is_none() {
+            return false;
         }
         // 表行数；count 失败时保守当作 0（倾向 DSQP——DF 也无法处理不存在的表）
         let row_count = self.db.storage().count(&req.table).unwrap_or(0);
