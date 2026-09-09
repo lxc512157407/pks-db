@@ -71,7 +71,11 @@ impl ReplicationCoordinator {
         // noop 复制失败不 fatal——下个心跳会补发（noop 已在 Leader 日志里，
         // replicate_to_followers 按 next_index 发，未 ACK 的 Follower 下次重试）。
         let entries = vec![noop];
-        self.persist_entries(&entries, true);
+        if let Err(e) = self.persist_entries(&entries, true) {
+            // noop 丢失只影响 Figure 8 窗口的收敛速度（下批写入会补齐），不破坏
+            // 安全性；但必须显式可见，不能静默吞掉。
+            tracing::error!(error = %e, "新 Leader noop entry 持久化失败");
+        }
         tracing::info!(term, noop_index, "新 Leader 追加 Figure 8 noop entry");
         if let Ok(acked_count) = self.replicate_to_followers(term, &entries, AckLevel::Majority) {
             self.update_match_index(&entries);

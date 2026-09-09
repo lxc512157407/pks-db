@@ -26,6 +26,26 @@ impl ReplicationCoordinator {
             inner.current_term = request.term;
             inner.voted_for = None;
         }
+
+        // 2.5 快照新鲜度守卫：last_included_index 落后于本地已提交位置 → 旧快照。
+        // restore_snapshot 全量覆盖状态机，安装旧快照会把已 commit 的数据回滚
+        // （换届/重传可触发；损坏对端可借此把副本打到任意历史点），必须拒绝。
+        // 任期推进（步骤 2）保留——任期安全与快照新旧无关。
+        if request.last_included_index < inner.commit_index {
+            let (commit_index, term) = (inner.commit_index, inner.current_term);
+            drop(inner);
+            tracing::warn!(
+                index = request.last_included_index,
+                commit_index,
+                "InstallSnapshot rejected: snapshot is older than local commit position"
+            );
+            return crate::distributed::transport::InstallSnapshotResponse {
+                shard_id: request.shard_id,
+                term,
+                install_ok: false,
+            };
+        }
+
         inner.role = NodeRole::Follower;
         inner.known_leader = Some(request.leader_id);
 

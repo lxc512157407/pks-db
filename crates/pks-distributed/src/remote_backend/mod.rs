@@ -70,6 +70,15 @@ pub struct RemoteShardBackend {
     /// 注入后 leader_dml 的③闸门(before_gate/after_gate)、单节点 after_wal、
     /// state_machine 的节点前/后(before_node/after_node)都经此 registry 触发。
     hook_registry: Option<Arc<crate::hooks::HookRegistry>>,
+    /// P2x：entity schema 图（inject_entity_graph 时留存副本）。
+    ///
+    /// update/update_atomic 把命名 map 展开为 schema 全宽位置序时取字段序用
+    /// （apply 侧 compact_values_to_map 按 schema 位置对齐字段名）。本地是
+    /// `Arc<dyn StorageBackend>` trait 对象，无法直接读 PaxBackend 的
+    /// entity_graph——故注入时留存一份。None = 未注入（回退原行 field_names 序）。
+    entity_graph: parking_lot::RwLock<
+        Option<Arc<dashmap::DashMap<String, pks_common::entity::EntityDef>>>,
+    >,
     /// Phase 3 存算分离：计算节点无本地状态，所有读写必须经 shard_router 转发。
     ///
     /// `true` 时 `should_read_locally()` 强制返回 false，防止读操作落到 EmptyStorageBackend。

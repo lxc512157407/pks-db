@@ -75,7 +75,13 @@ impl ReplicationCoordinator {
 
         // 单节点：无网络复制，直接串行 fsync + Apply
         if is_single {
-            self.persist_entries(&raft_entries, wait_fsync);
+            // 单节点无多数派兜底：本地 fsync 失败 = 提交即丢，必须拒绝提交
+            // （与"崩溃恢复只认 WAL+fsync"的模块承诺一致）。
+            if let Err(e) = self.persist_entries(&raft_entries, wait_fsync) {
+                return Err(crate::error::PksError::Internal(format!(
+                    "raft_log persist failed (single-node, refusing to commit): {e}"
+                )));
+            }
             // CR-2026-09-06-E5（Leader 侧）：membership 条目 apply 时应用本地 config。
             // Follower 侧已在 handle_append_entries 接线；apply_membership_change
             // 幂等（Add 已存在跳过 / Remove 不存在无效果），两端最终收敛同一 Cnew。
@@ -93,10 +99,15 @@ impl ReplicationCoordinator {
         let last_index = start_index + raft_entries.len() as u64 - 1;
 
         let (persist_done, replication_result) = std::thread::scope(|s| {
-            // 线程 A：本地 fsync（持久化 Raft 日志）
-            let persist_handle = s.spawn(|| {
-                self.persist_entries(&raft_entries, wait_fsync);
-                true
+            // 线程 A：本地 fsync（持久化 Raft 日志）。失败必须可见——原实现闭包
+            // 恒返回 true，磁盘故障被"线程异常退出"死代码掩蔽。
+            let persist_handle = s.spawn(|| match self.persist_entries(&raft_entries, wait_fsync)
+            {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::error!(error = %e, "Leader 本地 Raft 日志持久化失败");
+                    false
+                }
             });
 
             // 主线程：并行发送 AppendEntries 到所有 Follower（Phase 1 已并行化）

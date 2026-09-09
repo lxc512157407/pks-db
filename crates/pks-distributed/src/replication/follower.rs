@@ -138,8 +138,18 @@ impl ReplicationCoordinator {
             }
 
             // Follower 先持久化完整 Raft 日志（含 WalEntry 数据），再 Apply
-            // Follower 必须同步 fsync（Raft 持久化承诺）
-            self.persist_entries(&request.entries, true);
+            // Follower 必须同步 fsync（Raft 持久化承诺）。
+            // 持久化失败必须拒绝本次 AppendEntries——原实现吞错后照常 apply 并回
+            // success，崩溃恢复时这些条目不存在 → 已 ACK 数据静默丢失。
+            if let Err(e) = self.persist_entries(&request.entries, true) {
+                tracing::error!(error = %e, "Follower Raft 日志持久化失败，拒绝本次 AppendEntries");
+                return AppendEntriesResponse {
+                    shard_id: request.shard_id,
+                    term: self.inner.lock().current_term,
+                    success: false,
+                    match_index: 0,
+                };
+            }
 
             if let Some(resp) = self.apply_entries_on_follower(&request.entries, request.shard_id) {
                 return resp;

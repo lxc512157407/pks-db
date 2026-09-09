@@ -112,9 +112,9 @@ impl GrpcNodeClient {
             None => body_json.to_string(),
         };
 
-        if std::env::var("PKS_E2E_DEBUG").is_ok() {
-            eprintln!("[FWD诊断] -> {target:?} body={}", &final_body.chars().take(120).collect::<String>());
-        }
+        // P2x：诊断残留转 tracing——原 eprintln（PKS_E2E_DEBUG 门）打印请求体前
+        // 120 字符，转发载荷可能含用户数据，属泄密面。debug 级只留目标与体积。
+        tracing::debug!(target = ?target, body_len = final_body.len(), "forwarding request body");
         let response = req
             .body(final_body)
             .send()

@@ -294,12 +294,19 @@ impl StorageBackend for RemoteShardBackend {
         key: i64,
         values: HashMap<String, serde_json::Value>,
     ) -> PksResult<()> {
-        // BUG 修复（PK TOCTOU 分布式旁路）：原实现 `self.local.update(...)` 直接写
+        // 修复（PK TOCTOU 分布式旁路）：原实现 `self.local.update(...)` 直接写
         // 本地，绕过 Leader 路由——若改 PK 字段，两节点并发可静默丢失更新、且不走
         // Leader 的表写锁。改为与 update_binary 一致：路由到 shard Leader。
-        // HashMap → CompactValue[] 后走 binary 路径（leader_dml / remote_update）。
-        let compact: Vec<crate::storage::pks_backend::CompactValue> =
-            values.into_values().map(|v| v.into()).collect();
+        //
+        // P2x 修复（字段错位损坏）：原实现 `values.into_values()` 按 HashMap 随机
+        // 序把命名 map 转位置参数，而 apply 侧 compact_values_to_map 按 schema
+        // 位置对齐字段名——部分更新必然错位、多字段更新大概率错位。改走
+        // expand_named_to_schema_width：按 entity 字段序全宽展开、未提及字段取
+        // 原行现值，位置与 apply 侧对齐契约严格一致。
+        let compact = self.expand_named_to_schema_width(table, key, &values)?;
+        if compact.is_empty() {
+            return Ok(()); // 行不存在：no-op（与 PaxBackend::update_row 语义一致）
+        }
         let result = if self.is_target_leader(table, key) {
             self.leader_dml(crate::storage::wal::WalOpType::Update, table, key, &compact)
         } else {
@@ -317,20 +324,22 @@ impl StorageBackend for RemoteShardBackend {
         key: i64,
         atomic_data: &HashMap<String, serde_json::Value>,
     ) -> PksResult<()> {
-        // BUG 修复（PK TOCTOU 分布式旁路）：同 update，原实现绕过 Leader。
-        // 注意：原子更新（$inc 等）语义在 Raft binary 路径（update_binary 不做原子
-        // 递增）下会退化为覆盖，故仅 Leader 本地执行保证原子语义，非 Leader 转发
-        // 整个 atomic_data 让 Leader 本地跑 update_atomic（保证原子性不丢失）。
+        // P2x 修复（双 bug）：
+        // ① 原 Leader 分支 `local.update_atomic` 直写本地，完全绕过 Raft 复制——
+        //    $inc 类写只存在于 Leader 本地，Follower 永久缺失，故障切换即丢写
+        //    （副本静默分叉，且不触发任何错误）；
+        // ② 原非 Leader 分支把算子对象按 HashMap 随机序位置化转发——字段错位且
+        //    算子语义丢失（覆盖而非递增）。
+        // 统一改走 expand_named_to_schema_width：算子对象经 from_json_value 保留
+        // 为 CompactValue::Json，apply 侧 update_row 检出算子对象后按原子语义对
+        // 各副本本地现值求值——原子语义与复制一致性同时成立。
+        let compact = self.expand_named_to_schema_width(table, key, atomic_data)?;
+        if compact.is_empty() {
+            return Ok(());
+        }
         let result = if self.is_target_leader(table, key) {
-            self.local.update_atomic(table, key, atomic_data)
+            self.leader_dml(crate::storage::wal::WalOpType::Update, table, key, &compact)
         } else {
-            // 非 Leader：转发原子操作整体到 Leader。复用 remote_update 走值集合；
-            // atomic 语义由 Leader 本地 update_atomic 保证（值已含运算结果解析）。
-            // 为简化，这里先解析为普通 update 转发——atomic 算子在 Leader
-            // execute 层已展开为最终值时适用；纯存储层 $inc 在跨节点转发时退化为
-            // 覆盖（已知限制，见计划文档"已知范围外"）。
-            let compact: Vec<crate::storage::pks_backend::CompactValue> =
-                atomic_data.values().map(|v| v.clone().into()).collect();
             self.rpc
                 .remote_update(self.resolve_target_node(table, key), table, key, &compact)
         };
@@ -568,6 +577,8 @@ impl StorageBackend for RemoteShardBackend {
     fn inject_entity_graph(&self, graph: Arc<dashmap::DashMap<String, EntityDef>>) {
         // 注入 schema：本地注入 + 走 Raft 日志（DDL 同理）
         self.local.inject_entity_graph(Arc::clone(&graph));
+        // P2x：留存副本——update/update_atomic 展开 schema 全宽位置序取字段序用
+        *self.entity_graph.write() = Some(graph);
     }
 
     fn table_has_field(&self, table: &str, field: &str) -> bool {
@@ -580,6 +591,72 @@ impl StorageBackend for RemoteShardBackend {
 }
 
 impl RemoteShardBackend {
+    /// P2x：命名 map → schema 全宽位置序 CompactValues（update/update_atomic 共用）。
+    ///
+    /// 背景：apply 侧（compact_values_to_map）把位置参数按 entity 字段序对齐字段
+    /// 名——位置序必须与 schema 严格一致，且未提及字段必须以原行现值补全（Null
+    /// 会被当作真值写入）。此前调用方用 `HashMap::into_values()` 随机序直接位置
+    /// 化：部分更新必然错位、多字段更新大概率错位（SET age=30 写进 schema 首字段）。
+    ///
+    /// 更新值允许是原子算子对象（{"$inc":1}）：`from_json_value` 保留为
+    /// CompactValue::Json，apply 的 update_row 检出算子对象后按原子语义对现值
+    /// 求值——$inc 语义经 Raft 复制在各副本一致成立。
+    ///
+    /// 返回空 Vec = 目标行不存在（无可更新目标，与 PaxBackend::update_row 的
+    /// no-op 语义一致），调用方短路返回 Ok。
+    fn expand_named_to_schema_width(
+        &self,
+        table: &str,
+        key: i64,
+        updates: &HashMap<String, serde_json::Value>,
+    ) -> PksResult<Vec<crate::storage::pks_backend::CompactValue>> {
+        // 字段序来源：优先注入的 entity schema；未注入回退原行 field_names 序
+        // （行本身即按该序存储，round-trip 自洽）。
+        let schema_names: Option<Vec<String>> = {
+            let guard = self.entity_graph.read();
+            guard.as_ref().and_then(|g| {
+                pks_common::entity::registry::get_entity(g.as_ref(), table).map(|e| {
+                    e.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+                })
+            })
+        };
+        let row = match self.get(table, key)? {
+            Some(r) => r,
+            None => return Ok(Vec::new()),
+        };
+        let order: Vec<String> = match schema_names {
+            Some(names) => names,
+            None => row.field_names.as_ref().clone(),
+        };
+        if order.is_empty() {
+            return Err(PksError::TableNotFound(table.to_string()));
+        }
+        // 原行现值打底：保留原始 CompactValue（Decimal128 等不经 JSON round-trip，
+        // 防止 scale/类型污染），仅更新字段走 from_json_value 转换。
+        let mut merged: HashMap<String, crate::storage::pks_backend::CompactValue> =
+            HashMap::with_capacity(order.len());
+        for (i, fname) in row.field_names.iter().enumerate() {
+            if let Some(cv) = row.values.get(i) {
+                merged.insert(fname.clone(), cv.clone());
+            }
+        }
+        for (k, v) in updates {
+            merged.insert(
+                k.clone(),
+                crate::storage::pks_backend::CompactValue::from_json_value(v.clone()),
+            );
+        }
+        Ok(order
+            .iter()
+            .map(|f| {
+                merged
+                    .get(f)
+                    .cloned()
+                    .unwrap_or(crate::storage::pks_backend::CompactValue::Null)
+            })
+            .collect())
+    }
+
         /// insert_many_with_txn 的实现体（归属盖章完成后进入；见 P9 注释）。
         fn insert_many_with_txn_impl(
             &self,

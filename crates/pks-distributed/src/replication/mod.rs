@@ -272,13 +272,17 @@ impl ReplicationCoordinator {
     ///
     /// - `wait_fsync = true`：同步等待 fsync 完成（AckLevel::Majority / Follower 必须同步）
     /// - `wait_fsync = false`：异步 fsync，立即返回（AckLevel::LeaderOnly 可异步）
-    pub fn persist_entries(&self, entries: &[RaftLogEntry], wait_fsync: bool) {
+    ///
+    /// 返回 `Err` = 磁盘满/IO 错误，fsync 未完成——调用方必须把这次写视为失败
+    /// （拒绝提交 / 拒绝 AppendEntries），否则已 ACK 的数据崩溃后不可恢复。
+    pub fn persist_entries(&self, entries: &[RaftLogEntry], wait_fsync: bool) -> PksResult<()> {
         if let Some(ref store) = self.log_store {
-            let mut store = store.lock();
-            if let Err(e) = store.append_entries(entries, wait_fsync) {
-                tracing::warn!(error = %e, "raft_log 持久化失败");
-            }
+            store
+                .lock()
+                .append_entries(entries, wait_fsync)
+                .map_err(|e| PksError::Internal(format!("raft_log append/fsync failed: {e}")))?;
         }
+        Ok(())
     }
 
     /// 从 raft_log.dat 恢复完整日志条目（崩溃恢复）
@@ -371,8 +375,9 @@ impl ReplicationCoordinator {
         };
         let raft_entry = RaftLogEntry::new_membership(term, index, change.clone());
 
-        // 成员变更必须同步 fsync（Majority 级别）
-        self.persist_entries(std::slice::from_ref(&raft_entry), true);
+        // 成员变更必须同步 fsync（Majority 级别）；持久化失败 = 该变更未落盘，
+        // 不能继续复制/提交，否则崩溃后成员配置回退（脑裂风险）。
+        self.persist_entries(std::slice::from_ref(&raft_entry), true)?;
 
         if self.is_single_node() {
             self.config.write().apply_membership_change(&change);

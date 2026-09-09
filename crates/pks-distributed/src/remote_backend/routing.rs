@@ -29,6 +29,7 @@ impl RemoteShardBackend {
             shard_router: None,
             two_phase: None,
             hook_registry: None,
+            entity_graph: parking_lot::RwLock::new(None),
             stateless_mode: false,
             compute_cache: None,
             per_shard_leader_slot: parking_lot::RwLock::new(None),
@@ -176,13 +177,13 @@ impl RemoteShardBackend {
             shard_router: None,
             two_phase: None,
             hook_registry: None,
+            entity_graph: parking_lot::RwLock::new(None),
             stateless_mode: false,
             compute_cache: None,
             per_shard_leader_slot: parking_lot::RwLock::new(None),
             shard_coordinators: parking_lot::RwLock::new(std::collections::HashMap::new()),
         }
     }
-
 
     /// Phase 2：分片感知路由
     ///

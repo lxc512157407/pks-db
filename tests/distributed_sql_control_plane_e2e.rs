@@ -118,7 +118,12 @@ fn build_node(id: u64, segment: u16, dir: &std::path::Path) -> NodeRig {
         node_addr(3, base + 4),
     ];
     let config = ClusterConfig::three_node(id, addrs);
+    // P21：调高限流（选举风暴期转发密集，默认限流会 429 饿死用户请求）
+    let mut cfg = pks_engine::config::PksConfig::default();
+    cfg.rate_limit.max_requests = 1_000_000;
+    cfg.rate_limit.window_secs = 1;
     let db = PksDbBuilder::persistent(dir)
+        .with_pks_config(cfg)
         .with_cluster_config(config.clone())
         .build()
         .expect("PksDb 分布式构建应成功");

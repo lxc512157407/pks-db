@@ -473,12 +473,20 @@ impl RpcHandler for MultiShardRpcHandler {
     fn handle_request_vote(&self, req: RequestVoteRequestProto) -> RequestVoteResponseProto {
         let req: RequestVoteRequest = req.into();
         let coord = self.coord_for(req.shard_id);
-        let granted = coord.try_vote(
-            req.candidate_id,
-            req.term,
-            req.last_log_index,
-            req.last_log_term,
-        );
+        // Pre-Vote 分流：预投票探测绝不能走 try_vote（它会推进 term 并罢黜在任
+        // Leader）——否则任何节点的 pre-vote 探测都会把在任 Leader 废黜、烧掉
+        // 全集群投票权，Pre-Vote 要防的 disruptive server 反被自己制造。
+        // 与 ElectionManager::handle_request_vote（election.rs）同语义。
+        let granted = if req.pre_vote {
+            coord.pre_vote(req.term, req.last_log_index, req.last_log_term)
+        } else {
+            coord.try_vote(
+                req.candidate_id,
+                req.term,
+                req.last_log_index,
+                req.last_log_term,
+            )
+        };
         let term = coord.current_term();
         RequestVoteResponseProto {
             shard_id: req.shard_id,
@@ -525,12 +533,18 @@ impl RpcHandler for CoordinatorRpcHandler {
         // Election Restriction（候选者 last_log_index/last_log_term 不能比投票者旧）。
         // 出站 broadcast_request_vote 也不检查（两端对称）。
         // Election Restriction 已在 try_vote 实现（last_log_index/term 比较）
-        let granted = self.coordinator.try_vote(
-            req.candidate_id,
-            req.term,
-            req.last_log_index,
-            req.last_log_term,
-        );
+        // Pre-Vote 分流同 MultiShardRpcHandler：预投票探测不得触发任期推进。
+        let granted = if req.pre_vote {
+            self.coordinator
+                .pre_vote(req.term, req.last_log_index, req.last_log_term)
+        } else {
+            self.coordinator.try_vote(
+                req.candidate_id,
+                req.term,
+                req.last_log_index,
+                req.last_log_term,
+            )
+        };
         let term = self.coordinator.current_term();
         RequestVoteResponseProto {
             shard_id: self.coordinator.shard_id().0,
