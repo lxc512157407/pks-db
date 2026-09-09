@@ -86,6 +86,11 @@ pub struct PksDbBuilder {
     /// `[audit]` 段配置（审计 retention/GC），从 pks.toml 加载——builder 路径
     /// 的 audit_manager attach 用它提取 retention（与 open_with_config 同口径）
     audit_config: crate::config::AuditConfig,
+    /// CR-2026-09-08-P21：完整 PksConfig 注入（None = 默认）。builder 路径
+    /// 此前 config_holder 恒为 Default——[rate_limit]/[tls] 等段对嵌入式/
+    /// 测试不可调（分布式 E2E 的 429 限流阻断即此）。with_audit_config 仍
+    /// 独立保留（audit 段有专用降级语义）。
+    pks_config: Option<crate::config::PksConfig>,
     /// CDC 变更数据捕获管理器
     #[cfg(feature = "distributed")]
     cdc_manager: Option<Arc<crate::distributed::cdc::DistributedCdcManager>>,
@@ -146,6 +151,7 @@ impl PksDbBuilder {
             block_persistence: None,
             storage_config: crate::config::StorageConfig::default(),
             audit_config: crate::config::AuditConfig::default(),
+            pks_config: None,
             #[cfg(feature = "distributed")]
             cdc_manager: None,
             #[cfg(all(feature = "distributed", feature = "crypto-gm"))]
@@ -201,6 +207,7 @@ impl PksDbBuilder {
             block_persistence: None,
             storage_config: crate::config::StorageConfig::default(),
             audit_config: crate::config::AuditConfig::default(),
+            pks_config: None,
             #[cfg(feature = "distributed")]
             cdc_manager: None,
             #[cfg(all(feature = "distributed", feature = "crypto-gm"))]
@@ -246,6 +253,14 @@ impl PksDbBuilder {
     /// 任一 >0 才启动审计 GC 线程（retention_from_config），默认全 0 = 不限
     /// 累积——嵌入式/测试内存模式长期运行必须显式设上限，否则 __audit_log
     /// 无界增长（probe K 实测 2-4 行/op）。
+    /// CR-2026-09-08-P21：注入完整 PksConfig（None = 默认）。
+    /// 覆盖 [rate_limit]/[tls]/[audit] 等全部段；with_audit_config 的 audit 段
+    /// 优先级更高（后设置者覆盖，见 build 内合并顺序）。
+    pub fn with_pks_config(mut self, config: crate::config::PksConfig) -> Self {
+        self.pks_config = Some(config);
+        self
+    }
+
     pub fn with_audit_config(mut self, config: crate::config::AuditConfig) -> Self {
         self.audit_config = config;
         self
@@ -673,6 +688,12 @@ impl PksDbBuilder {
 
         #[cfg(feature = "distributed")]
         Self::wire_distributed_post_build(&mut db, runtime_opt, &role_registry)?;
+
+        // CR-2026-09-08-P21：用户注入的 PksConfig 在 from_components 之后
+        // 原子替换进 config_holder（限流/TLS 等段在 serve_http 启动时读取）。
+        if let Some(cfg) = self.pks_config.take() {
+            db.config_holder.store(cfg);
+        }
 
         Self::reload_identity_links(&db);
         // CR-2026-09-08-P14b：ensure_user_tables 传 **local** storage 而非
