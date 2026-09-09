@@ -657,6 +657,23 @@ fn norm_word(w: &str) -> String {
         "-NaN" | "-NAN" => return "nan".to_string(),
         _ => {}
     }
+    // ISO timestamp 分隔符归一（DuckDB interval 系语料 2026-09-08）：DF 渲染
+    // `1993-03-01T00:00:01`（T 分隔），DuckDB/PG pinned 用空格——同一时刻仅
+    // 分隔符差。词形态校验：位置 10 为 T 且两侧是数字/时间形态才替换。
+    if w.len() >= 19 {
+        let wb = w.as_bytes();
+        if wb[10] == b'T'
+            && wb[4] == b'-'
+            && wb[7] == b'-'
+            && wb[13] == b':'
+            && wb[0..4].iter().all(|c| c.is_ascii_digit())
+            && wb[5..7].iter().all(|c| c.is_ascii_digit())
+            && wb[8..10].iter().all(|c| c.is_ascii_digit())
+            && wb[11..13].iter().all(|c| c.is_ascii_digit())
+        {
+            return format!("{} {}", &w[..10], &w[11..]);
+        }
+    }
     // 布尔渲染归一（DuckDB 语料：true/false vs DataFusion 1/0——同一布尔值仅
     // 渲染形态差；types sweep 94 条实证，且我侧无 true 形态输出，无歧义风险）
     match w {
@@ -705,7 +722,7 @@ fn timestamp_zero_normalize(s: &str) -> String {
             && b[i + 8].is_ascii_digit()
             && b[i + 9].is_ascii_digit();
         let boundary_ok = i == 0 || !b[i - 1].is_ascii_digit();
-        if date_ok && boundary_ok && i + 19 <= n && b[i + 10] == b' ' && &s[i + 11..i + 19] == "00:00:00" {
+        if date_ok && boundary_ok && i + 19 <= n && (b[i + 10] == b' ' || b[i + 10] == b'T') && &s[i + 11..i + 19] == "00:00:00" {
             // 时间段全零 → 跳过时间部分（含可选全零小数尾）
             let mut j = i + 19;
             if j < n && b[j] == b'.' {

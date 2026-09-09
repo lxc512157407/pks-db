@@ -262,10 +262,19 @@ impl PksSessionContext {
         &self,
         sql: &str,
     ) -> datafusion::common::Result<Vec<datafusion::arrow::record_batch::RecordBatch>> {
+        // 深度防护（DoS，2026-09-08）：DF 内置 sqlparser 同为递归下降，超深表达式
+        // 爆栈（overflow/expression_tree_depth 语料实锤）；我们的 parse_sql 门拦截后
+        // 语句仍会流到 DF 兜底路径——此处同门拦截。
+        // P2x：调用随模块一起 feature 门（crate::sql_compat 仅 sql-compat 特性下
+        // 存在——单包构建/关特性时此处曾 E0433 编译失败）。
+        #[cfg(feature = "sql-compat")]
+        let sql = crate::sql_compat::parser::rewrite_date_interval_elevation(sql);
+        #[cfg(feature = "sql-compat")]
+        crate::sql_compat::parser::depth_guard(&sql).map_err(datafusion::error::DataFusionError::Plan)?;
         self.register_all()?;
         self.register_foreign_all().await;
-        let df = self.ctx.sql(sql).await?;
-        
+        let df = self.ctx.sql(&sql).await?;
+
         df.collect().await
     }
 
@@ -277,9 +286,15 @@ impl PksSessionContext {
         &self,
         sql: &str,
     ) -> datafusion::common::Result<datafusion::dataframe::DataFrame> {
+        // 深度防护（DoS）：见 sql() 同款注释——DF 内置 parser 递归下降爆栈防护
+        #[cfg(feature = "sql-compat")]
+        let sql = crate::sql_compat::parser::rewrite_date_interval_elevation(sql);
+        #[cfg(feature = "sql-compat")]
+        crate::sql_compat::parser::depth_guard(&sql)
+            .map_err(datafusion::error::DataFusionError::Plan)?;
         self.register_all()?;
         self.register_foreign_all().await;
-        self.ctx.sql(sql).await
+        self.ctx.sql(&sql).await
     }
 
     /// 取内部 DataFusion `SessionContext`（仅用于文件读/注册临时表等高级用例）。
@@ -879,6 +894,9 @@ impl PksSessionContext {
         ctx.register_udf(create_decimal_sub_udf().expect("decimal_sub_udf"));
         ctx.register_udf(create_decimal_mul_udf().expect("decimal_mul_udf"));
         ctx.register_udf(create_decimal_div_udf().expect("decimal_div_udf"));
+        // round 覆盖（同名替换内置）：DF54 round(x, 1000) 因子溢出产出 NaN
+        // （10f64.powi(1000)=inf → x*inf/inf），scale 超界浮点输入透传原值
+        ctx.register_udf(create_round_udf().expect("round_udf"));
 
         // 注册 Array/Enum/UUID 函数
         ctx.register_udf(create_array_length_udf().expect("array_length_udf"));
