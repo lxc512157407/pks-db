@@ -15,6 +15,7 @@ fn main() {
     cmd.env("TPCH_DIFF", "1")
         .current_dir(std::env::current_dir().expect("cwd"))
         .args([
+            "bench",
             "--features",
             "manual-bench,sql-full",
             "--bench",
