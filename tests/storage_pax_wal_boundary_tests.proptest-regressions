@@ -1,9 +1,0 @@
-# Seeds for failure cases proptest has generated in the past. It is
-# automatically read and these particular cases re-run before any
-# novel cases are generated.
-#
-# It is recommended to check this file in to source control so that
-# everyone who runs the test benefits from these saved cases.
-cc 5055eb2db638c4ee02dd176b5c6e810d619520f59ff0a29df77ab51f8d98e4e3 # shrinks to table = "a", key = 0, field_name = "a", field_val = Array [Object {"key": Number(6.01776987068095e+162)}]
-cc 63d035ecdd6ad8999f91ae864992ebde85412c5f3c3d902d3e6de78b9400dbab # shrinks to table = "a", key = 0, field_name = "a", field_val = Number(9.762709431591183e+214)
-cc d7a65e1b1e2af2071e08efcf3fecf5752d91e8a5c4a92fe5cceac746221453d6 # shrinks to table = "a", key = 0, field_name = "a", field_val = Number(251634.24571295222)

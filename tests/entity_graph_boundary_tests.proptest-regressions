@@ -1,7 +1,0 @@
-# Seeds for failure cases proptest has generated in the past. It is
-# automatically read and these particular cases re-run before any
-# novel cases are generated.
-#
-# It is recommended to check this file in to source control so that
-# everyone who runs the test benefits from these saved cases.
-cc bcb69fea750692e53a0f1942b267b79122503bbb13b3f7d9f490a9436b2e9b76 # shrinks to graph_data = TestGraphData { tables: {"a": [("q", "a", "a"), ("q", "a", "a")]} }

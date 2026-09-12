@@ -33,13 +33,20 @@ class TestTarget:
 
 
 def find_proptest_seeds() -> List[TestTarget]:
-    """扫描所有 .proptest-regressions 文件，生成测试目标列表"""
+    """扫描所有 .proptest-regressions 文件，生成测试目标列表。
+
+    孤儿种子目录（对应测试文件已删除/改名，目录残留）跳过并 WARN，
+    不算失败——2026-09-11 首夜实跑教训：bitcask_binary_boundary_tests 等
+    15 个孤儿目录让 cargo test 报 "no test target named" → gate 假阳性 exit 1。
+    """
     targets = []
 
     # 1. tests/ 目录下的
     if TESTS_DIR.exists():
         for seed_file in TESTS_DIR.glob("*.proptest-regressions"):
             name = seed_file.stem  # 去掉 .proptest-regressions 后缀
+            if not _test_source_exists(name, TESTS_DIR / f"{name}.rs"):
+                continue
             targets.append(TestTarget(
                 name=name,
                 cmd=f"cargo test --test {name} -- --test-threads=2"
@@ -55,6 +62,8 @@ def find_proptest_seeds() -> List[TestTarget]:
                 for seed_file in tests_subdir.glob("*.proptest-regressions"):
                     name = seed_file.stem
                     crate = crate_dir.name
+                    if not _test_source_exists(name, tests_subdir / f"{name}.rs"):
+                        continue
                     targets.append(TestTarget(
                         name=name,
                         crate=crate,
@@ -64,6 +73,20 @@ def find_proptest_seeds() -> List[TestTarget]:
     # 排序（同名 crate 的排前面方便观察）
     targets.sort(key=lambda t: (t.crate, t.name))
     return targets
+
+
+def _test_source_exists(name: str, direct_path: Path) -> bool:
+    """测试源文件存在性：tests/{name}.rs 直查 + tests/ 子目录一层兜底。"""
+    if direct_path.exists():
+        return True
+    parent = direct_path.parent
+    if parent.exists():
+        for sub in parent.iterdir():
+            if sub.is_dir() and (sub / f"{direct_path.name}").exists():
+                print(f"  [info] {name}: 源文件在子目录 {sub.name}/（自动发现）")
+                return True
+    print(f"  [WARN] 跳过孤儿种子目录: {name}（无对应测试源文件，历史残留）")
+    return False
 
 
 def count_seed_lines(seed_file: Path) -> int:
