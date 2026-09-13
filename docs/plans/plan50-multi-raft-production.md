@@ -97,7 +97,12 @@
 
 ### WP2: soak 长稳测试（Priority: P1）
 
-> 前置：WP1 E2E 稳定
+> 前置：WP1 E2E 稳定 ✅（2026-09-13 满足——E2E 3/3 稳定通过并正式解除 ignore，见 Task 1.4）
+
+#### Task 2.0: 1h 验证模式基线跑（2026-09-13 启动）
+
+- [x] **1h 验证模式启动**：`SOAK_DURATION_SECS=3600 SOAK_MEM_BUDGET_MB=6144 SOAK_ROUND_INTERVAL_MS=300 SOAK_BATCH_ROWS=50`（60 万行级写入，内存预算 6GB，空闲 31.7GB 过内存门）。参数核算：1h × 300ms ≈ 1.2 万轮 × 50 行 ≈ 60 万行主表（按实测 ~4.2KB/行 ≈ 2.5GB，远低于预算）。前 90s 检查点：4 次对账全过、RSS 464MB、延迟平稳（w=0.6ms / r=0.3ms）。
+- [ ] 完整 1h 结果出账后决定 24h 挂夜间档（期间禁起其他测试批次，按 TPC-H 同口径）。
 
 #### Task 2.1: 扩展 soak 测试框架至 Multi-Raft 拓扑
 
