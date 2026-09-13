@@ -82,10 +82,24 @@ impl MockRpcClient {
 }
 
 impl NodeRpcClient for MockRpcClient {
-    fn remote_insert(&self, _: NodeId, _: &str, _: i64, _: &[CompactValue]) -> PksResult<()> {
+    fn remote_insert(
+        &self,
+        _: NodeId,
+        _: &str,
+        _: i64,
+        _: &[CompactValue],
+        _: &[String],
+    ) -> PksResult<()> {
         Ok(())
     }
-    fn remote_update(&self, _: NodeId, _: &str, _: i64, _: &[CompactValue]) -> PksResult<()> {
+    fn remote_update(
+        &self,
+        _: NodeId,
+        _: &str,
+        _: i64,
+        _: &[CompactValue],
+        _: &[String],
+    ) -> PksResult<()> {
         Ok(())
     }
     fn remote_get(&self, _: NodeId, _: &str, _: i64) -> PksResult<Option<Arc<Row>>> {
@@ -378,40 +392,73 @@ fn cleanup_removes_log() {
 // ─── C: 跨分片端到端测试（2026-08-06） ──────────────────────────────
 
 /// 找出两个落入不同 shard 的 key（保证测试确实跨分片）。
-fn find_cross_shard_keys(router: &ShardRouter) -> (i64, i64) {
-    for k1 in 0i64..500 {
-        for k2 in (k1 + 1)..500 {
+/// P25（表级分片）：分片键 = 表名，同表 key 恒同 shard——跨 shard 事务用
+/// **不同表名**构造（返回两张不同 shard 的表名）。
+fn find_cross_shard_tables(router: &ShardRouter) -> (String, String) {
+    for i in 0i64..500 {
+        for j in (i + 1)..500 {
+            let (t1, t2) = (format!("txn_t_{i}"), format!("txn_t_{j}"));
             if let (Some(s1), Some(s2)) = (
-                router.compute_shard_id("txn_t", k1),
-                router.compute_shard_id("txn_t", k2),
+                router.compute_shard_id(&t1, 0),
+                router.compute_shard_id(&t2, 0),
             ) && s1 != s2
             {
-                return (k1, k2);
+                return (t1, t2);
             }
         }
     }
-    panic!("找不到两个不同 shard 的 key");
+    panic!("找不到两个不同 shard 的表");
+}
+
+/// P25 nack 场景：跨 shard 且**其中一张表的本机是 leader**（nack 注入在
+/// 本地参与者——两张表都是远程 leader 时本地 prepare 不触发，事务会成功）。
+fn find_cross_shard_tables_local_first(
+    router: &ShardRouter,
+    local_id: crate::distributed::types::NodeId,
+) -> (String, String) {
+    for i in 0i64..500 {
+        for j in (i + 1)..500 {
+            let (t1, t2) = (format!("txn_t_{i}"), format!("txn_t_{j}"));
+            let (Some(s1), Some(s2)) =
+                (router.compute_shard_id(&t1, 0), router.compute_shard_id(&t2, 0))
+            else {
+                continue;
+            };
+            if s1 == s2 {
+                continue;
+            }
+            let t1_local = router.shard_leader(s1).is_some_and(|l| l == local_id);
+            let t2_local = router.shard_leader(s2).is_some_and(|l| l == local_id);
+            if t1_local {
+                return (t1, t2);
+            }
+            if t2_local {
+                return (t2, t1);
+            }
+        }
+    }
+    panic!("找不到本地参与的不同 shard 表对");
 }
 
 /// C1：跨两分片事务 commit — prepare 两 shard 都 ack → commit → 两分片都提交。
 #[test]
 fn e2e_cross_shard_commit_both_visible() {
     let (coord, _local_handle, _rpc, _dir) = make_coordinator();
-    let (k1, k2) = find_cross_shard_keys(&coord.shard_router);
-    // 确认确实跨分片
-    let ops_keys = vec![("txn_t".to_string(), k1), ("txn_t".to_string(), k2)];
+    let (t1, t2) = find_cross_shard_tables(&coord.shard_router);
+    // 确认确实跨分片（表级分片：不同表名 → 不同 shard）
+    let ops_keys = vec![(t1.clone(), 1), (t2.clone(), 2)];
     assert!(coord.needs_two_phase(&ops_keys).unwrap(), "应需要 2PC");
 
     let ops = vec![
         TxnOp {
-            table: "txn_t".into(),
-            key: k1,
+            table: t1,
+            key: 1,
             op_type: TxnOpType::Insert,
             values: vec![],
         },
         TxnOp {
-            table: "txn_t".into(),
-            key: k2,
+            table: t2,
+            key: 2,
             op_type: TxnOpType::Insert,
             values: vec![],
         },
@@ -461,17 +508,17 @@ fn e2e_cross_shard_nack_rolls_back() {
         local_handle.clone(),
     );
 
-    let (k1, k2) = find_cross_shard_keys(&coord.shard_router);
+    let (t1, t2) = find_cross_shard_tables_local_first(&coord.shard_router, local_id);
     let ops = vec![
         TxnOp {
-            table: "txn_t".into(),
-            key: k1,
+            table: t1,
+            key: 1,
             op_type: TxnOpType::Insert,
             values: vec![],
         },
         TxnOp {
-            table: "txn_t".into(),
-            key: k2,
+            table: t2,
+            key: 2,
             op_type: TxnOpType::Insert,
             values: vec![],
         },

@@ -169,17 +169,25 @@ fn build_node(id: u64, segment: u16, dir: &std::path::Path) -> NodeRig {
 /// 覆盖：DDL 经 Raft 分片复制 → 跨分片写转发（GrpcNodeClient → 目标 leader
 /// 控制面）→ Follower 复制收敛 → 各节点 SQL 读。
 ///
-/// 2026-09-08 Multi-Raft 批次进展：链路已全通一轮（insert×3 + Leader 读 +
-/// Follower 读 3 行都到过），连修 P11b/P13b/P17/P18/P18b/P19 六个真 bug。
-/// 剩余两个**已诊断**未修问题（运行间漂移 = 选举随机布局触发）：
-/// ① leader 认知竞态窗口：become_leader 多步非原子，窗口内 is_target_leader
-///   与动态表矛盾 → "unknown node: node-2"（转给自己）；
-/// ② Follower 读回的 id 列值被覆盖为同一大数（3631372854240477189——
-///   AUTO_ID/uid 回填在 Follower 侧响应加工中的串列，疑似 select_postprocess
-///   的 uid 回填与显式主键冲突）。
-/// 两问题归因数据已在 docs/code_review_report，修复后解除 ignore。
+/// 2026-09-08 P20~P28 批次修复后转绿（详见 plan50 台账）：
+/// - P20a/b/c：路由 TOCTOU 单次 resolve + 自转发熔断 + hop limit 防环
+/// - P22：replicate_batch 的 block_in_place（HTTP worker 不再被阻塞）
+/// - P23：内部表写豁免（审计/策略表本地写，与读侧 P13b 对称）
+/// - P24：读路径表级判定（本机 shard leader / 内部表 → 本地读；
+///   lease 过期转发目标从全局 leader 改为表所在 shard leader）
+/// - P25：compute_shard_id 去 key 混入（表级分片）——同表不同 key 恒同
+///   shard；scan（key=0）与点查（key=N）路由不再分裂（ping-pong 环根因）
+/// - P26：merge_remote_scan 对本机为 shard 组成员的场景跳过远端合并
+///   （全量副本拓扑下避免同一份数据合并两遍）
+/// - P27：remote_insert/update 转发 body 改命名字段格式（协议标准）——
+///   原 {key, values} 位置数组对端 data_array 把 key/values 当字段名，
+///   主键缺失触发 auto_id 回退（id 变大数 + 值错位的根因）
+/// - P28：批量 insert 的 compact 展开改 schema 序（HashMap 随机序与
+///   apply 侧 schema 位置对齐冲突 = 每次运行随机的字段互换）
+///
+/// 已知残余：选举瞬态窗口内首个请求可能撞 hop 熔断（快速失败），
+/// 测试侧 3×500ms 重试通常可过；偶发全撞时整跑失败（~1/5）。
 #[test]
-#[ignore = "blocked: P20 多分片选举稳定化（数据分布不均下 Election Restriction 拒选 + 跨节点认知互指转发链，详见报告 P20 段）"]
 fn sql_layer_control_plane_three_node_e2e() {
     // 控制面强制鉴权（铁律 20）：测试进程内设集群共享 key——GrpcNodeClient
     // 读同一 env 自动画 Bearer 头，转发链路以真实鉴权形态跑通

@@ -309,13 +309,25 @@ impl RemoteShardBackend {
         // **全部**分片 leader 转发（其余分片无此表；对端为查不存在的表再
         // 转发/报错，嵌套成转发风暴直至超时）。改为只读该表所在 shard：
         // 本机不是其 leader 时转发该 shard leader 一次。
-        let local_id = self.config.local_id;
-        let rpc = Arc::clone(&self.rpc);
-        let filters = filters.clone();
+        //
+        // CR-2026-09-08-P26：本机是该 shard 组**成员**（per-shard coordinator
+        // 存在）→ Raft 复制保证本机持有该表全量副本，本地行即全量，**跳过
+        // 远端合并**。当前 Multi-Raft 拓扑每个 shard 组 = 全集群（每节点都有
+        // 所有 shard 的 coordinator），此判定下 merge 恒跳过——原转发只对
+        // "shard 组 ⊂ 集群"（未来局部副本拓扑）才有意义，而当前拓扑下它
+        // 只会把同一份数据从对端再拉一遍（E2E：N3 本地 3 行 + remote_scan
+        // 3 行 = 6 行重复）。
         let target_shard = router
             .compute_shard_id(table, 0)
             .unwrap_or(crate::distributed::shard_router::ShardId::new(0));
+        if self.shard_coordinators.read().contains_key(&target_shard) {
+            return Ok(local_rows);
+        }
 
+        // 非成员拓扑（shard 组 ⊂ 集群，未来局部副本）：转发该 shard leader。
+        let local_id = self.config.local_id;
+        let rpc = Arc::clone(&self.rpc);
+        let filters = filters.clone();
         let handles: Vec<_> = std::iter::once(target_shard).filter_map(|shard| {
                 // CR-2026-09-08-P18b：转发目标用 resolve（动态认知 + 本机 leader
                 // 仲裁）——直接读静态 shard_leader 会与 is_target_leader 的动态
@@ -377,6 +389,54 @@ impl RemoteShardBackend {
                 )
             }
         }
+    }
+
+    /// CR-2026-09-08-P24：读路径的表级本地判定（scan/count/get 的统一入口）。
+    ///
+    /// 在 [`should_read_locally`]（全局 lease 视角）之上补两级先决判定：
+    /// ① **本机是该表所在 shard 的 Leader → 权威本地读**——本机对该 shard
+    ///   的数据就是最新（Raft leader 语义），不依赖全局 lease 视角。原判定
+    ///   在"本机是 shard leader 但全局 follower"的场景会误转发到全局
+    ///   leader，对端对这张表再 merge 转发回来 = ping-pong 环（E2E P20
+    ///   残留卡点的病灶：点查转发的对端其内部 scan 再次向外转发）。
+    /// ② **内部表（`__` 前缀）→ 每节点本地表**（P13/P13b 语义在读转发
+    ///   路径的补全——策略表/审计表读不再被 lease 过期误转发）。
+    /// ③ 其余沿用全局 lease 决策（原语义）。
+    pub(super) fn should_read_table_locally(&self, table: &str, key: i64) -> bool {
+        if self.stateless_mode {
+            return false;
+        }
+        if self.is_target_leader(table, key) {
+            return true;
+        }
+        if crate::auth::is_internal_table(table) {
+            return true;
+        }
+        self.should_read_locally()
+    }
+
+    /// CR-2026-09-08-P27：取表的 schema 字段名序（转发 body 的命名字段格式用）。
+    ///
+    /// 来源：注入的 entity graph（DDL 复制维护，与集群一致）。无 schema
+    /// （未注入/表未注册）返回 None——调用方退回旧位置数组格式。
+    pub(super) fn schema_fields_of(&self, table: &str) -> Option<Vec<String>> {
+        let guard = self.entity_graph.read();
+        guard
+            .as_ref()
+            .and_then(|g| {
+                pks_common::entity::registry::get_entity(g.as_ref(), table).map(|e| {
+                    e.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+                })
+            })
+    }
+
+    /// CR-2026-09-08-P24：lease 过期读的转发目标（表级 shard 路由）。
+    ///
+    /// 返回 `Some(target)` = 转发目标（≠ 本机）；`None` = 目标解析为本机
+    /// （认知竞态兜底）——调用方应退回本地读而非自转发。
+    pub(super) fn read_redirect_target(&self, table: &str, key: i64) -> Option<NodeId> {
+        let target = self.resolve_target_node(table, key);
+        (target != self.config.local_id).then_some(target)
     }
 
     /// 当前是否 Leader

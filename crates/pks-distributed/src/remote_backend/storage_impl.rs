@@ -95,6 +95,15 @@ impl StorageBackend for RemoteShardBackend {
     }
 
     fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
+        // CR-2026-09-08-P23：内部表（`__` 前缀：审计/CDC 等系统表）是每节点
+        // 本地表，写路径不参与分片路由——与读路径豁免（P13/P13b）对称。
+        // 此前无豁免：审计钩子写 __audit_log 也走 shard 路由转发到目标
+        // leader → 对端再触发自身审计写 → 再转发……嵌套转发风暴直至
+        // 超时（N3 处理跨分片 insert 时主表写入从未到达 leader_dml 的
+        // 真实卡点，E2E 诊断：dispatch 到达但 leader_dml 缺席）。
+        if crate::auth::is_internal_table(table) {
+            return self.local.insert_binary(table, key, values);
+        }
         // CR-2026-09-08-P20a：单次 resolve，行动以该结果为准——原实现判定与
         // 转发各 resolve 一次，两次之间动态表被心跳更新（如本机当选）会使
         // 转发目标落回本机，GrpcNodeClient 对自身 peer 查询报 unknown node。
@@ -104,8 +113,9 @@ impl StorageBackend for RemoteShardBackend {
             // 本节点是目标 shard Leader：执行 DML（单节点直接写 / 多节点走 Raft 复制）
             self.leader_dml(crate::storage::wal::WalOpType::Insert, table, key, values)
         } else {
-            // 非 Leader：转发到目标 shard Leader
-            self.rpc.remote_insert(target, table, key, values)
+            // 非 Leader：转发到目标 shard Leader（P27：命名字段格式）
+            let fields = self.schema_fields_of(table).unwrap_or_default();
+            self.rpc.remote_insert(target, table, key, values, &fields)
         };
         result?;
         // Phase 1b: 写成功后失效本地缓存（compute node 可能刚写过期的 Row）
@@ -119,7 +129,9 @@ impl StorageBackend for RemoteShardBackend {
     /// 复用 Insert op_type 经 Raft 复制（apply 时覆盖目标行）；单节点分支显式
     /// 调本地 `replace_binary` 以走 replace_row_impl（允许覆盖已存在主键）。
     fn replace_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
-        let result = if self.is_target_leader(table, key) {
+        // CR-2026-09-08-P20a：同 insert_binary（单次 resolve + 行动重验）
+        let target = self.resolve_target_node(table, key);
+        let result = if target == self.config.local_id || self.is_target_leader(table, key) {
             // Leader：单节点走本地 replace_row_impl；多节点走 Raft（Insert op，apply 覆盖）。
             // 多节点分支经 leader_dml（已含 before_gate 闸门）；单节点分支原先"无 Principal
             // 上下文不挂闸门"（P0：PUT 全量覆盖写零权限检查）——现统一补闸门：
@@ -141,9 +153,9 @@ impl StorageBackend for RemoteShardBackend {
                 self.leader_dml(crate::storage::wal::WalOpType::Insert, table, key, values)
             }
         } else {
-            // 非 Leader：转发（语义上 PUT 全量写，复用 insert 通道）
-            self.rpc
-                .remote_insert(self.resolve_target_node(table, key), table, key, values)
+            // 非 Leader：转发（语义上 PUT 全量写，复用 insert 通道；P27 命名字段）
+            let fields = self.schema_fields_of(table).unwrap_or_default();
+            self.rpc.remote_insert(target, table, key, values, &fields)
         };
         result?;
         self.invalidate_cache_entry(table, key);
@@ -243,45 +255,57 @@ impl StorageBackend for RemoteShardBackend {
         // CR-2026-09-08-P13b：内部表（`__` 前缀）是每节点本地表，不参与分片
         // 转发（与 scan 侧 P13 同语义；serve_http 的迁移调度器周期查
         // __migration_tasks，不豁免会形成跨节点转发风暴，挤爆限流）。
-        if self.shard_router.is_some()
-            && !crate::auth::is_internal_table(table)
-            && !self.is_target_leader(table, key)
-        {
-            // 数据不在本节点：转发到目标 shard Leader
-            let row = self
-                .rpc
-                .remote_get(self.resolve_target_node(table, key), table, key)?;
-            // Phase 1b: RPC miss 后写缓存
-            if self.stateless_mode
-                && let (Some(cache), Some(row)) = (&self.compute_cache, &row)
-            {
-                cache.insert(table, key, Arc::clone(row));
+        // CR-2026-09-08-P20a：单次 resolve + 行动重验（同 insert_binary）——
+        // 原判定与转发各 resolve 一次，两次之间认知更新会使转发目标漂移。
+        if self.shard_router.is_some() && !crate::auth::is_internal_table(table) {
+            let target = self.resolve_target_node(table, key);
+            if target != self.config.local_id && !self.is_target_leader(table, key) {
+                // 数据不在本节点：转发到目标 shard Leader
+                let row = self.rpc.remote_get(target, table, key)?;
+                // Phase 1b: RPC miss 后写缓存
+                if self.stateless_mode
+                    && let (Some(cache), Some(row)) = (&self.compute_cache, &row)
+                {
+                    cache.insert(table, key, Arc::clone(row));
+                }
+                return Ok(row);
             }
-            return Ok(row);
         }
-        // 数据在本节点：Lease 读决策
-        if self.should_read_locally() {
+        // 数据在本节点：Lease 读决策（P24：表级判定——本机是 shard leader /
+        // 内部表 → 权威本地读；lease 过期的 follower 转发到该表 shard leader）
+        if self.should_read_table_locally(table, key) {
             self.local.get(table, key)
         } else {
-            // Follower + Lease 过期：转发到 Leader（保证线性一致）
-            let row = self.rpc.remote_get(self.route_target(), table, key)?;
-            // Phase 1b: RPC miss 后写缓存
-            if self.stateless_mode
-                && let (Some(cache), Some(row)) = (&self.compute_cache, &row)
-            {
-                cache.insert(table, key, Arc::clone(row));
+            // Follower + Lease 过期：转发到该表 shard Leader（P24：原 route_target
+            // 是全局 leader，与表所在 shard 不一致时对端再 merge 转回 = 环）
+            match self.read_redirect_target(table, key) {
+                Some(target) => {
+                    let row = self.rpc.remote_get(target, table, key)?;
+                    // Phase 1b: RPC miss 后写缓存
+                    if self.stateless_mode
+                        && let (Some(cache), Some(row)) = (&self.compute_cache, &row)
+                    {
+                        cache.insert(table, key, Arc::clone(row));
+                    }
+                    Ok(row)
+                }
+                None => self.local.get(table, key), // 解析回本机（竞态兜底）：本地读
             }
-            Ok(row)
         }
     }
 
     fn update_binary(&self, table: &str, key: i64, updates: &[CompactValue]) -> PksResult<()> {
+        // CR-2026-09-08-P23：内部表写豁免（同 insert_binary）
+        if crate::auth::is_internal_table(table) {
+            return self.local.update_binary(table, key, updates);
+        }
         // CR-2026-09-08-P20a：同 insert_binary（单次 resolve + 行动重验）
         let target = self.resolve_target_node(table, key);
         let result = if target == self.config.local_id || self.is_target_leader(table, key) {
             self.leader_dml(crate::storage::wal::WalOpType::Update, table, key, updates)
         } else {
-            self.rpc.remote_update(target, table, key, updates)
+            let fields = self.schema_fields_of(table).unwrap_or_default();
+            self.rpc.remote_update(target, table, key, updates, &fields)
         };
         result?;
         self.invalidate_cache_entry(table, key);
@@ -307,11 +331,13 @@ impl StorageBackend for RemoteShardBackend {
         if compact.is_empty() {
             return Ok(()); // 行不存在：no-op（与 PaxBackend::update_row 语义一致）
         }
-        let result = if self.is_target_leader(table, key) {
+        // CR-2026-09-08-P20a：同 insert_binary（单次 resolve + 行动重验）
+        let target = self.resolve_target_node(table, key);
+        let result = if target == self.config.local_id || self.is_target_leader(table, key) {
             self.leader_dml(crate::storage::wal::WalOpType::Update, table, key, &compact)
         } else {
-            self.rpc
-                .remote_update(self.resolve_target_node(table, key), table, key, &compact)
+            let fields = self.schema_fields_of(table).unwrap_or_default();
+            self.rpc.remote_update(target, table, key, &compact, &fields)
         };
         result?;
         self.invalidate_cache_entry(table, key);
@@ -337,11 +363,13 @@ impl StorageBackend for RemoteShardBackend {
         if compact.is_empty() {
             return Ok(());
         }
-        let result = if self.is_target_leader(table, key) {
+        // CR-2026-09-08-P20a：同 insert_binary（单次 resolve + 行动重验）
+        let target = self.resolve_target_node(table, key);
+        let result = if target == self.config.local_id || self.is_target_leader(table, key) {
             self.leader_dml(crate::storage::wal::WalOpType::Update, table, key, &compact)
         } else {
-            self.rpc
-                .remote_update(self.resolve_target_node(table, key), table, key, &compact)
+            let fields = self.schema_fields_of(table).unwrap_or_default();
+            self.rpc.remote_update(target, table, key, &compact, &fields)
         };
         result?;
         self.invalidate_cache_entry(table, key);
@@ -349,6 +377,10 @@ impl StorageBackend for RemoteShardBackend {
     }
 
     fn delete_binary(&self, table: &str, key: i64) -> PksResult<()> {
+        // CR-2026-09-08-P23：内部表写豁免（同 insert_binary）
+        if crate::auth::is_internal_table(table) {
+            return self.local.delete_binary(table, key);
+        }
         // CR-2026-09-08-P20a：同 insert_binary（单次 resolve + 行动重验）
         let target = self.resolve_target_node(table, key);
         let result = if target == self.config.local_id || self.is_target_leader(table, key) {
@@ -367,29 +399,44 @@ impl StorageBackend for RemoteShardBackend {
     }
 
     fn scan(&self, table: &str) -> PksResult<Vec<Row>> {
-        if self.should_read_locally() {
+        // P24：表级判定（本机 shard leader / 内部表 → 本地读 + 跨分片合并；
+        // lease 过期 → 转发该表 shard leader，由 Leader 执行本地读 + 合并）
+        if self.should_read_table_locally(table, 0) {
             // Leader / 单节点 / Lease 安全窗口内：本地读 + 跨分片合并
             let local_rows = self.local.scan(table)?;
             self.merge_remote_scan(table, local_rows, &HashMap::new())
         } else {
-            // Bug 1 加固：Follower Lease 过期（ReadIndex/RedirectToLeader）→
-            // 转发到 Leader，由 Leader 执行本地读 + 跨分片合并，保证线性一致
-            // （不再静默返回过期数据）
-            self.rpc
-                .remote_scan(self.route_target(), table, &HashMap::new())
+            // Bug 1 加固 + P24：Follower Lease 过期（ReadIndex/RedirectToLeader）→
+            // 转发到该表 shard Leader（原 route_target 全局 leader 会与表 shard
+            // 不一致，对端 merge 再转回 = ping-pong 环），由 Leader 执行本地读
+            // + 跨分片合并，保证线性一致（不再静默返回过期数据）
+            match self.read_redirect_target(table, 0) {
+                Some(target) => self.rpc.remote_scan(target, table, &HashMap::new()),
+                None => {
+                    let local_rows = self.local.scan(table)?;
+                    self.merge_remote_scan(table, local_rows, &HashMap::new())
+                } // 解析回本机（竞态兜底）
+            }
         }
     }
 
     fn scan_projected(&self, table: &str, fields: &[String]) -> PksResult<Vec<Row>> {
-        let merged = if self.should_read_locally() {
+        // P24：表级判定（同 scan）
+        let merged = if self.should_read_table_locally(table, 0) {
             // Leader / 单节点 / Lease 安全窗口内：本地投影读 + 跨分片合并
             let local_rows = self.local.scan_projected(table, fields)?;
             // 投影已在本地执行，远程分片返回全量行后再投影
             self.merge_remote_scan(table, local_rows, &HashMap::new())?
         } else {
-            // Bug 1 加固：Follower Lease 过期 → 转发到 Leader 取全量行，再本地投影
-            self.rpc
-                .remote_scan(self.route_target(), table, &HashMap::new())?
+            // Bug 1 加固 + P24：Follower Lease 过期 → 转发到该表 shard Leader
+            // 取全量行，再本地投影（原 route_target 全局 leader 会形成环）
+            match self.read_redirect_target(table, 0) {
+                Some(target) => self.rpc.remote_scan(target, table, &HashMap::new())?,
+                None => {
+                    let local_rows = self.local.scan_projected(table, fields)?;
+                    self.merge_remote_scan(table, local_rows, &HashMap::new())?
+                } // 解析回本机（竞态兜底）
+            }
         };
         // 对远程行的投影（复用 StorageBackend trait 方法，但这里需要手动投影）
         if fields.is_empty() {
@@ -425,15 +472,23 @@ impl StorageBackend for RemoteShardBackend {
         table: &str,
         filters: &HashMap<String, serde_json::Value>,
     ) -> PksResult<Vec<Row>> {
-        if self.should_read_locally() {
+        // P24：表级判定（同 scan）
+        if self.should_read_table_locally(table, 0) {
             // Leader / 单节点 / Lease 安全窗口内：本地过滤读 + 跨分片合并
             let local_rows = self.local.scan_filtered(table, filters)?;
             // 远程行已在远程节点执行过滤（GrpcNodeClient 转发带 filters 的 scan）
             // 本地行已过滤，合并结果无需再过滤
             self.merge_remote_scan(table, local_rows, filters)
         } else {
-            // Bug 1 加固：Follower Lease 过期 → 转发到 Leader（带 filters 下推）
-            self.rpc.remote_scan(self.route_target(), table, filters)
+            // Bug 1 加固 + P24：Follower Lease 过期 → 转发到该表 shard Leader
+            // （带 filters 下推；原 route_target 全局 leader 会形成环）
+            match self.read_redirect_target(table, 0) {
+                Some(target) => self.rpc.remote_scan(target, table, filters),
+                None => {
+                    let local_rows = self.local.scan_filtered(table, filters)?;
+                    self.merge_remote_scan(table, local_rows, filters)
+                } // 解析回本机（竞态兜底）
+            }
         }
     }
 
@@ -446,13 +501,15 @@ impl StorageBackend for RemoteShardBackend {
     }
 
     fn count(&self, table: &str) -> PksResult<u64> {
-        // Bug 1 加固：Follower Lease 过期 → 转发整个 count 到 Leader，
-        // 由 Leader 完成本地 count + 跨分片求和，保证线性一致
-        if !self.should_read_locally() {
-            let rows = self
-                .rpc
-                .remote_scan(self.route_target(), table, &HashMap::new())?;
-            return Ok(rows.len() as u64);
+        // Bug 1 加固 + P24：Follower Lease 过期 → 转发整个 count 到该表 shard
+        // Leader（原 route_target 全局 leader 会形成环），由 Leader 完成本地
+        // count + 跨分片求和，保证线性一致
+        if !self.should_read_table_locally(table, 0) {
+            if let Some(target) = self.read_redirect_target(table, 0) {
+                let rows = self.rpc.remote_scan(target, table, &HashMap::new())?;
+                return Ok(rows.len() as u64);
+            }
+            // 解析回本机（竞态兜底）：落到下方本地 count 路径
         }
         match &self.shard_router {
             None => self.local.count(table),
@@ -673,10 +730,17 @@ impl RemoteShardBackend {
             // 绕门 = 默认部署批量写零权限检查。整批一次调用（O(批)），未注册 registry 零开销跳过。
             if let Some(reg) = &self.hook_registry {
                 use crate::storage::pks_backend::utils::values_to_compact;
+                // P28：schema 序（apply 侧按 schema 位置对齐；None 退回行键序）
+                let schema_order = self.schema_fields_of(table);
                 let gate_entries: Vec<crate::storage::wal::WalEntry> = rows
                     .iter()
                     .map(|(key, values)| {
-                        let field_names: Vec<String> = values.keys().cloned().collect();
+                        // CR-2026-09-08-P28：字段序必须用 entity schema 序——
+                        // apply 侧 compact_values_to_map 按 schema 位置对齐，
+                        // HashMap.keys() 随机序会使值列错位（每次运行随机互换）。
+                        let field_names = schema_order
+                            .clone()
+                            .unwrap_or_else(|| values.keys().cloned().collect());
                         let compact = values_to_compact(values, &field_names);
                         crate::storage::wal::WalEntry::new(
                             WalLsn(0),
@@ -702,8 +766,11 @@ impl RemoteShardBackend {
             // Phase 2 分片模式：逐条路由（批量优化需跨分片分组聚合，暂不实现）
             if self.shard_router.is_some() {
                 use crate::storage::pks_backend::utils::values_to_compact;
+                // P28：schema 序展开（见上方注释；None 时退回行自身键序）
+                let schema_order = self.schema_fields_of(table);
                 for (key, values) in rows {
-                    let field_names: Vec<String> = values.keys().cloned().collect();
+                    let field_names =
+                        schema_order.clone().unwrap_or_else(|| values.keys().cloned().collect());
                     let compact = values_to_compact(values, &field_names);
                     self.insert_binary(table, *key, &compact)?;
                 }
@@ -713,10 +780,17 @@ impl RemoteShardBackend {
             if self.is_local_leader() {
                 // 多节点 Leader：批量构造 WalEntry → 一次 Raft replicate_batch
                 use crate::storage::pks_backend::utils::values_to_compact;
+                // P28：schema 序展开（同上）
+                let schema_order = self.schema_fields_of(table);
                 let entries: Vec<crate::storage::wal::WalEntry> = rows
                     .iter()
                     .map(|(key, values)| {
-                        let field_names: Vec<String> = values.keys().cloned().collect();
+                        // CR-2026-09-08-P28：字段序必须用 entity schema 序——
+                        // apply 侧 compact_values_to_map 按 schema 位置对齐，
+                        // HashMap.keys() 随机序会使值列错位（每次运行随机互换）。
+                        let field_names = schema_order
+                            .clone()
+                            .unwrap_or_else(|| values.keys().cloned().collect());
                         let compact = values_to_compact(values, &field_names);
                         crate::storage::wal::WalEntry::new(
                             WalLsn(0),
@@ -742,17 +816,19 @@ impl RemoteShardBackend {
                 return Ok(());
             }
     
-            // Follower：逐条转发到 Leader（Phase 2 可优化为批量 RPC）
+            // Follower：逐条路由转发到目标 shard Leader（P22 修复：改用 resolve_target_node
+            // 而非 route_target——前者按 shard 路由，后者是全局 leader）
             use crate::storage::pks_backend::utils::values_to_compact;
             for (key, values) in rows {
                 let field_names: Vec<String> = values.keys().cloned().collect();
                 let compact = values_to_compact(values, &field_names);
+                let target = self.resolve_target_node(table, *key);
                 self.rpc
-                    .remote_insert(self.route_target(), table, *key, &compact)?;
+                    .remote_insert(target, table, *key, &compact, &field_names)?;
                 // Phase 1b: 逐条转发成功后失效本地缓存
                 self.invalidate_cache_entry(table, *key);
             }
             Ok(())
         }
-}
+    }
 

@@ -13,7 +13,36 @@ impl ReplicationCoordinator {
     /// 这是 GroupCommitWal 攒批后调用的入口。一个 batch 同时做 fsync + 复制。
     ///
     /// 返回所有 entry 的 `(term, index)`。
+    ///
+    /// CR-2026-09-08-P22：入口检测 async 上下文并 block_in_place 包装。
+    /// 复制路径（replicate_to_followers → GrpcTransport::append_entries）
+    /// 用 reqwest::blocking——在 HTTP async worker（MCP /dsqp handler 处理
+    /// 跨节点转发的写请求）上直接调用会 park worker 线程：tokio 不感知的
+    /// 外部阻塞耗尽 worker 池，响应永远发不回，上游转发 5s 超时
+    /// （E2E：DDL 从测试线程直调成功、转发的 insert 必超时的差异根因）。
+    /// block_in_place 通知 runtime 补线程；非 runtime 上下文（测试直调/
+    /// raft 线程/攒批线程）零开销直通。与 GrpcNodeClient::send_dsqp 的
+    /// P12 修复同款模式。
     pub fn replicate_batch(
+        &self,
+        entries: Vec<WalEntry>,
+        ack_level: AckLevel,
+    ) -> PksResult<Vec<(u64, u64)>> {
+        // P22：block_in_place 仅在网络 transport（grpc feature）下需要——
+        // 内存 transport（测试）无外部阻塞，非 runtime 上下文直通零开销。
+        #[cfg(feature = "grpc")]
+        {
+            if tokio::runtime::Handle::try_current().is_ok() {
+                tokio::task::block_in_place(|| self.replicate_batch_impl(entries, ack_level))
+            } else {
+                self.replicate_batch_impl(entries, ack_level)
+            }
+        }
+        #[cfg(not(feature = "grpc"))]
+        self.replicate_batch_impl(entries, ack_level)
+    }
+
+    fn replicate_batch_impl(
         &self,
         entries: Vec<WalEntry>,
         ack_level: AckLevel,

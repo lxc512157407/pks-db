@@ -12,21 +12,30 @@ use crate::storage::pks_backend::{CompactValue, Row, StorageBackend};
 /// 用于跨节点的 DML 转发（当请求路由到非本地节点时）。
 pub trait NodeRpcClient: Send + Sync {
     /// 转发 insert 请求到目标节点
+    ///
+    /// `field_names`：values 的字段名序（与 values 一一对应）。CR-2026-09-08-P27：
+    /// 转发 body 用命名字段格式（协议标准 `data: [{field: value}]`）——原
+    /// `{key, values}` 位置数组格式对端 `data_array()` 会把 key/values 当作
+    /// **字段名**解析：主键字段缺失 → auto_id 回退分配随机大数 key、`values`
+    /// 被当作不存在的列（数据错位，E2E Follower 读回 id/val 互换的根因）。
+    /// field_names 为空（无 schema 的裸 KV 场景）退回旧格式。
     fn remote_insert(
         &self,
         target: NodeId,
         table: &str,
         key: i64,
         values: &[CompactValue],
+        field_names: &[String],
     ) -> PksResult<()>;
 
-    /// 转发 update 请求到目标节点
+    /// 转发 update 请求到目标节点（field_names 语义同 remote_insert）
     fn remote_update(
         &self,
         target: NodeId,
         table: &str,
         key: i64,
         values: &[CompactValue],
+        field_names: &[String],
     ) -> PksResult<()>;
 
     /// 转发 get 请求到目标节点
@@ -155,6 +164,7 @@ impl NodeRpcClient for PassthroughRpc {
         _table: &str,
         _key: i64,
         _values: &[CompactValue],
+        _field_names: &[String],
     ) -> PksResult<()> {
         Err(PksError::Internal(
             "PassthroughRpc: 单节点模式不应调用 remote_insert".into(),
@@ -167,6 +177,7 @@ impl NodeRpcClient for PassthroughRpc {
         _table: &str,
         _key: i64,
         _values: &[CompactValue],
+        _field_names: &[String],
     ) -> PksResult<()> {
         Err(PksError::Internal(
             "PassthroughRpc: 单节点模式不应调用 remote_update".into(),
@@ -237,6 +248,7 @@ impl NodeRpcClient for InMemoryRpc {
         table: &str,
         key: i64,
         values: &[CompactValue],
+        _field_names: &[String],
     ) -> PksResult<()> {
         let backend = self
             .backends
@@ -251,6 +263,7 @@ impl NodeRpcClient for InMemoryRpc {
         table: &str,
         key: i64,
         values: &[CompactValue],
+        _field_names: &[String],
     ) -> PksResult<()> {
         let backend = self
             .backends

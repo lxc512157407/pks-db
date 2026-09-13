@@ -353,8 +353,12 @@ fn multi_raft_log_files_isolated_per_shard() {
     );
 }
 
-/// B4：3 节点多分片端到端——leader 写入经 multi-raft hook 分散到不同 shard，
+/// B4：3 节点多分片端到端——leader 写入经 multi-raft hook 分发到不同 shard，
 /// 各 shard 在 shared-leader 模式下经 PassthroughTransport 各自提交。
+///
+/// P25（2026-09-08）：分片键 = 表名（key 不混入哈希）——多 shard 分散用
+/// **不同表名**构造（旧断言"同表 8 key 分散多 shard"编码的是 key 混入
+/// 哈希的已废弃行为，该行为是 scan/点查路由不一致 + 数据拆散的根源）。
 #[test]
 fn multi_raft_three_node_end_to_end() {
     let (config, router) = make_multi_shard_env(1);
@@ -367,7 +371,7 @@ fn multi_raft_three_node_end_to_end() {
         .shard_router(router.clone())
         .build();
 
-    // 写入 8 条数据，分散到不同 shard（4 分片 → 每分片 ~2 条）
+    // 写入 8 张表（表级分片 → 分散到不同 shard；4 分片 → 每分片 ~2 张表）
     let mut entries = Vec::new();
     for i in 0..8 {
         entries.push(WalEntry::new(
@@ -375,23 +379,32 @@ fn multi_raft_three_node_end_to_end() {
             TxnId(0),
             WalLsn(0),
             WalOpType::Insert,
-            "shard_test".into(),
+            format!("shard_test_{i}"),
             i,
             vec![],
         ));
     }
     let hook = rt.replication_hook();
     hook.on_batch_flushed(&entries, AckLevel::Majority)
-        .expect("8 条多分片写入应成功");
+        .expect("8 表多分片写入应成功");
 
     // 统计实际涉及的 shard 数（验证确实分散了，不是全进一个 shard）
+    // P25 对齐断言：同表不同 key 恒同 shard（单表单 shard 语义）
     let distinct: std::collections::HashSet<_> = (0..8)
-        .filter_map(|k| router.compute_shard_id("shard_test", k))
+        .filter_map(|k| router.compute_shard_id(&format!("shard_test_{k}"), k))
         .collect();
     assert!(
         distinct.len() > 1,
-        "8 个 key 应分散到多个 shard，实际: {} 个",
+        "8 张表应分散到多个 shard，实际: {} 个",
         distinct.len()
+    );
+    let same_shard = (0..8)
+        .filter_map(|k| router.compute_shard_id("shard_test", k))
+        .collect::<std::collections::HashSet<_>>();
+    assert_eq!(
+        same_shard.len(),
+        1,
+        "P25：同表不同 key 应恒落同一 shard（表级分片）"
     );
 
     // 验证各 involved shard 的 coordinator commit_index 都推进

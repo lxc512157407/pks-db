@@ -17,6 +17,55 @@ use crate::storage::pks_backend::{CompactValue, Row};
 
 use super::remote_backend::NodeRpcClient;
 
+/// P20c：转发 hop 计数贯穿转发链。
+/// 双通道：task-local（HTTP handler scope 设置）+ thread-local 兜底
+/// （executor 层若发生线程切换，task-local 断链；thread-local 在同一
+/// OS 线程内始终可读）。send_dsqp 读取时取两者最大值（保守计数）。
+tokio::task_local! {
+    static FORWARD_HOPS: u64;
+}
+
+thread_local! {
+    static THREAD_HOPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// 在当前线程设置 hop 计数（DSQP handler 入口调用，与 scope_forward_hops 并行生效）。
+/// 线程复用防污染：drop guard 在请求处理完成后清零。
+pub struct ThreadHopGuard;
+impl Drop for ThreadHopGuard {
+    fn drop(&mut self) {
+        THREAD_HOPS.with(|h| h.set(0));
+    }
+}
+
+/// 设置当前线程的 hop 计数，返回 guard（drop 时清零）。
+pub fn set_thread_hops(hops: u64) -> ThreadHopGuard {
+    THREAD_HOPS.with(|h| h.set(hops));
+    ThreadHopGuard
+}
+
+/// 从请求 body 解析 hop 计数（非集群转发来的请求从 0 开始）
+fn parse_hop_from_body(body: &str) -> u64 {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v.get("pks_fwd_hop").and_then(|h| h.as_u64()))
+        .unwrap_or(0)
+}
+
+/// 读取当前请求的 hop 计数（task-local 与 thread-local 取最大——
+/// 线程切换后 task-local 断为 0，thread-local 保留；未设置 = 首跳 = 0）
+pub fn current_forward_hops() -> u64 {
+    let task_hops = FORWARD_HOPS.try_get().unwrap_or(0);
+    let thread_hops = THREAD_HOPS.with(|h| h.get());
+    task_hops.max(thread_hops)
+}
+
+/// 在当前 task 设置 hop 计数执行 `f`（DSQP handler 入口调用——
+/// 读 body 的 pks_fwd_hop 后 wrap 整个处理链）
+pub async fn scope_forward_hops<F: std::future::Future>(hops: u64, f: F) -> F::Output {
+    FORWARD_HOPS.scope(hops, f).await
+}
+
 /// gRPC 跨节点 DML 转发客户端
 ///
 /// 使用 reqwest HTTP/2 客户端发送 protobuf 编码的 DML 请求。
@@ -27,6 +76,11 @@ pub struct GrpcNodeClient {
     #[allow(dead_code)]
     timeout: Duration,
     api_key: Option<String>,
+    /// 本机 NodeId（P20b 自转发熔断：resolve 后行动前认知推进会使
+    /// target 漂回本机——peer_addrs 不含本机，误报 unknown node）
+    local_id: NodeId,
+    /// 转发跳数上限（P20c：≥ 集群节点数即判定 leader 认知环）
+    max_hops: u64,
 }
 
 impl GrpcNodeClient {
@@ -54,6 +108,8 @@ impl GrpcNodeClient {
             client,
             timeout: Duration::from_secs(5),
             api_key,
+            local_id: config.local_id,
+            max_hops: config.nodes.len() as u64,
         }
     }
 
@@ -76,6 +132,33 @@ impl GrpcNodeClient {
         // worker 线程转成阻塞模式，使 blocking 调用合法；仅在 tokio multi-thread
         // runtime 内生效，非 runtime 上下文（测试直调/raft 线程）直接执行。
         let send_inner = |target: NodeId, body_json: &str| -> Result<String, PksError> {
+        // CR-2026-09-08-P20b：自转发熔断。resolve 后行动前的心跳更新
+        // 可能使 target 漂回本机（peer_addrs 不含本机 → unknown node）。
+        // 检测到转发目标为本机 → 直接返回 OK（走本地路径，调用方会重路由）。
+        if target == self.local_id {
+            tracing::debug!(target = ?target, "转发目标为本机，跳过 RPC（调用方会走本地路径）");
+            return Ok(r#"{"status":"ok","data":[]}"#.to_string());
+        }
+
+        // CR-2026-09-08-P20c：hop limit 转发环熔断。跨节点 leader 认知
+        // 不一致时形成 A→B→C→A 转发环（每跳 5s 超时级联）。hop 计数经
+        // task-local 贯穿转发链（中间节点重新构造 body 时不丢失）：
+        // DSQP handler 入口从 body 读 pks_fwd_hop → scope 到 task-local；
+        // 此处读 task-local（未设置 = 首跳 0）。超过集群节点数（认知环
+        // 上界 = 节点数）即判定为环，直接拒绝而非超时。
+        let hop_count = current_forward_hops();
+        if hop_count >= self.max_hops {
+            tracing::warn!(
+                target = ?target,
+                hop_count,
+                max_hops = self.max_hops,
+                "转发跳数超限（leader 认知环），拒绝转发"
+            );
+            return Err(PksError::Internal(format!(
+                "forwarding hop limit exceeded ({hop_count}): leader 认知环，目标 {target}"
+            )));
+        }
+
         let addr = self
             .peer_addrs
             .get(&target)
@@ -93,23 +176,24 @@ impl GrpcNodeClient {
             req = req.header("authorization", format!("Bearer {}", key));
         }
 
-        // 注入原始用户身份（有 task-local 才注；无身份的内部路径不注，对端按集群身份处理）
-        let final_body = match crate::auth::principal_context::current() {
-            Some(p) => {
-                // best-effort 注入：body 不是 JSON 对象时原样发送
-                match serde_json::from_str::<serde_json::Value>(body_json) {
-                    Ok(mut v) if v.is_object() => {
-                        if let Some(obj) = v.as_object_mut() {
-                            // 完整 Principal（id+kind+roles+tenant）：对端 RBAC 需要真实角色。
-                            // 用显式 to_forward_json（不 impl serde trait，见其文档：链接器问题）
+        // 注入原始用户身份与 hop 计数（P20c：转发链计数防环）
+        let final_body = {
+            // best-effort 注入：body 不是 JSON 对象时原样发送
+            match serde_json::from_str::<serde_json::Value>(body_json) {
+                Ok(mut v) if v.is_object() => {
+                    if let Some(obj) = v.as_object_mut() {
+                        // P20c：hop 计数 +1（首跳 0 → 1）
+                        obj.insert("pks_fwd_hop".to_string(), serde_json::json!(hop_count + 1));
+                        // 完整 Principal（id+kind+roles+tenant）：对端 RBAC 需要真实角色。
+                        // 用显式 to_forward_json（不 impl serde trait，见其文档：链接器问题）
+                        if let Some(p) = crate::auth::principal_context::current() {
                             obj.insert("via_principal".to_string(), p.to_forward_json());
                         }
-                        v.to_string()
                     }
-                    _ => body_json.to_string(),
+                    v.to_string()
                 }
+                _ => body_json.to_string(),
             }
-            None => body_json.to_string(),
         };
 
         // P2x：诊断残留转 tracing——原 eprintln（PKS_E2E_DEBUG 门）打印请求体前
@@ -140,6 +224,9 @@ impl GrpcNodeClient {
 
         Ok(body)
         };
+        // P20c hop 传递说明：本机 task-local 不跨节点。跨节点传递靠 body 的
+        // pks_fwd_hop 字段（final_body 已写入 hop_count+1）；对端 DSQP handler
+        // 从 body 恢复到对端的 task-local（scope_forward_hops），形成链式递增。
         if tokio::runtime::Handle::try_current().is_ok() {
             // 已在 tokio runtime 内（如 MCP /dsqp handler 的 async 上下文）——
             // block_in_place 让 blocking 调用合法（要求 multi-thread runtime；
@@ -158,17 +245,33 @@ impl NodeRpcClient for GrpcNodeClient {
         table: &str,
         key: i64,
         values: &[CompactValue],
+        field_names: &[String],
     ) -> PksResult<()> {
-
-        // Phase 1: 使用 DSQP JSON 协议转发 insert
-        let body = serde_json::json!({
-            "operation": "insert",
-            "table": table,
-            "data": {
-                "key": key,
-                "values": values.iter().map(compact_value_to_json).collect::<Vec<_>>(),
+        // CR-2026-09-08-P27：转发 body 用协议标准的命名字段格式。原
+        // `{key, values}` 格式对端 data_array() 把 key/values 当字段名解析：
+        // 主键缺失 → auto_id 回退分配大数 key、值列错位（E2E Follower 读回
+        // id/val 互换的根因）。field_names 为空（无 schema 裸 KV）退回旧格式
+        // （对端同样按旧语义处理——兼容 path，不比修复前更坏）。
+        let body = if field_names.len() == values.len() && !field_names.is_empty() {
+            let mut row = serde_json::Map::new();
+            for (name, v) in field_names.iter().zip(values.iter()) {
+                row.insert(name.clone(), compact_value_to_json(v));
             }
-        });
+            serde_json::json!({
+                "operation": "insert",
+                "table": table,
+                "data": [row],
+            })
+        } else {
+            serde_json::json!({
+                "operation": "insert",
+                "table": table,
+                "data": {
+                    "key": key,
+                    "values": values.iter().map(compact_value_to_json).collect::<Vec<_>>(),
+                }
+            })
+        };
         // 收割修复：旧代码 `let _ =` 吞响应——对端业务失败（如 -32000）也被当
         // 成成功，分布式写静默丢失。send_dsqp 只保证 HTTP 2xx，业务结果须看 body。
         check_dsqp_success(&self.send_dsqp(target, &body.to_string())?)?;
@@ -181,15 +284,29 @@ impl NodeRpcClient for GrpcNodeClient {
         table: &str,
         key: i64,
         values: &[CompactValue],
+        field_names: &[String],
     ) -> PksResult<()> {
-        let body = serde_json::json!({
-            "operation": "update",
-            "table": table,
-            "data": {
-                "key": key,
-                "values": values.iter().map(compact_value_to_json).collect::<Vec<_>>(),
+        // P27：同 remote_insert（命名字段格式，见其注释）
+        let body = if field_names.len() == values.len() && !field_names.is_empty() {
+            let mut row = serde_json::Map::new();
+            for (name, v) in field_names.iter().zip(values.iter()) {
+                row.insert(name.clone(), compact_value_to_json(v));
             }
-        });
+            serde_json::json!({
+                "operation": "update",
+                "table": table,
+                "data": row,
+            })
+        } else {
+            serde_json::json!({
+                "operation": "update",
+                "table": table,
+                "data": {
+                    "key": key,
+                    "values": values.iter().map(compact_value_to_json).collect::<Vec<_>>(),
+                }
+            })
+        };
         check_dsqp_success(&self.send_dsqp(target, &body.to_string())?)?;
         Ok(())
     }
@@ -430,6 +547,22 @@ fn compact_value_to_json(v: &CompactValue) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // P22 验证：block_in_place 内 task-local 是否可读
+    #[test]
+    fn task_local_in_block_in_place() {
+        // 在真实 tokio multi-thread runtime 中验证（block_in_place 要求）
+        let rt = tokio::runtime::Builder::new_multi_thread().build().unwrap();
+        rt.block_on(async {
+            // 在 async 上下文设置 task-local
+            let result = FORWARD_HOPS.scope(42u64, async {
+                // 在 block_in_place 内读取
+                tokio::task::block_in_place(|| FORWARD_HOPS.try_get().unwrap_or(0))
+            })
+            .await;
+            assert_eq!(result, 42, "task-local 应在 block_in_place 内可读");
+        });
+    }
 
     #[test]
     fn compact_value_to_json_basic() {

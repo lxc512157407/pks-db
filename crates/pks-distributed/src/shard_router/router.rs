@@ -110,6 +110,17 @@ impl ShardRouter {
     /// 分片键选择逻辑：
     /// - 表属于某亲和性组 → 用亲和性组的 shard_key 计算
     /// - 表不属于任何亲和性组 → 用表名本身作为分片键
+    ///
+    /// CR-2026-09-08-P25：分片键 = 表名/亲和组 shard_key，**key 不混入哈希**。
+    /// 原实现 `fnv(shard_key) ^ fnv(key)` 使同一张表的不同 key 路由到不同
+    /// shard，直接破坏两个前提：
+    /// ① P19（单表 scan 只读所在 shard）——merge_remote_scan 用 key=0 计算
+    ///   shard，而点查/写入用 key=N 计算，两者路由到**不同** shard → 点查
+    ///   转发到 shard A 的 leader，对端 scan 又转发 shard B 的 leader =
+    ///   ping-pong 转发环（E2E P20 残留卡点的最终根因）；
+    /// ② 数据完整性——同表数据被拆散到多个 shard，任何单 shard 读取都
+    ///   只见部分行（scan(key=0) 恒丢其他 shard 的行）。
+    /// key 参数保留（接口兼容 + 亲和组语义下未来可做行级分片），当前恒不参与。
     pub fn compute_shard_id(&self, table: &str, _key: i64) -> Option<ShardId> {
         let config = self.config.read();
         let shard_count = config.shard_count;
@@ -127,7 +138,7 @@ impl ShardRouter {
         };
 
         // FNV-1a 哈希（稳定、快速，集群内各节点结果一致）
-        let hash = fnv_hash(shard_key_str.as_bytes()) ^ fnv_hash(&_key.to_le_bytes());
+        let hash = fnv_hash(shard_key_str.as_bytes());
         Some(ShardId(hash % shard_count))
     }
 

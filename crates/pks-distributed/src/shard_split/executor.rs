@@ -208,10 +208,14 @@ impl MigrationExecutor {
             return;
         }
 
-        match self
-            .rpc
-            .remote_insert(new_leader, table, row.key, &row.values)
-        {
+        // P27：命名字段转发（row 自带 field_names，与 values 一一对应）
+        match self.rpc.remote_insert(
+            new_leader,
+            table,
+            row.key,
+            &row.values,
+            &row.field_names,
+        ) {
             Ok(()) => {
                 if let Err(e) = self.rpc.remote_delete(old_leader, table, row.key) {
                     tracing::warn!(
