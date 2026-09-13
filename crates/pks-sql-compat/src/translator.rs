@@ -102,10 +102,11 @@ pub fn sql_data_type_to_field_type(
         Dt::JSON | Dt::JSONB => FieldType::String,
         // UUID
         Dt::Uuid => FieldType::Uuid,
-        // 其余未覆盖 → 兜底 String（与 plans/1 §1.2 arrow_to_pks 兜底一致）
+        // 其余未覆盖 → 显式报错（注释撒谎清扫 2026-09-09：原注释称"兜底 String"，
+        // 但实现直接 return Err；错误消息也自相矛盾。行为本身合理，但注释误导维护者）。
         _ => {
             return Err(format!(
-                "SQL 类型 '{dt}' 暂未映射到 PKS-DB FieldType，默认按 String 处理失败（请通过 DSQP schema API 指定类型）"
+                "SQL 类型 '{dt}' 暂未映射到 PKS-DB FieldType，请通过 DSQP schema API 指定类型"
             ));
         }
     })
@@ -274,6 +275,16 @@ fn translate_select(query: Query) -> Result<DsqpRequest, String> {
     // 提取字段
     let fields = extract_projection(&query.body, &table_name)?;
 
+    // 🔴 SLT random/aggregates 实锤（2026-09-11）：DSQP 行模型是
+    // HashMap<String, Value>——键天然去重，`SELECT col1, col1` 的第二个
+    // col1 在出口被吞（期望 2 列只出 1 列）。重复列投影必须交 DataFusion。
+    if let Some(cols) = fields.get(&table_name) {
+        let uniq = cols.iter().collect::<std::collections::HashSet<_>>();
+        if cols.len() != uniq.len() {
+            return Err("投影含重复列名，DSQP 行模型（键去重）无法表达，交 DataFusion 处理".into());
+        }
+    }
+
     // 转译 WHERE 条件为 filters
     let filters = extract_filters_from_query(&query)?;
 
@@ -336,6 +347,21 @@ fn translate_insert(
         columns
     };
 
+    // P2x 修复（静默丢值/补空）：显式列清单下，每行 VALUES 表达式数必须与列数
+    // 严格一致——原实现 values.get(i) 逐位取，多了静默丢、少了静默让列走空，
+    // 且照常报成功（PG 两者均报 "INSERT has more/fewer expressions than target
+    // columns"）。无列清单路径已有同款校验（schema 列序对位，见上方 user_cols）。
+    for (row_no, values) in all_rows.iter().enumerate() {
+        if values.len() != columns.len() {
+            return Err(format!(
+                "INSERT INTO {table_name}: row {} has {} expressions but {} target columns were given",
+                row_no + 1,
+                values.len(),
+                columns.len()
+            ));
+        }
+    }
+
     if all_rows.len() == 1 {
         // 单行：保持向后兼容，用 Value::Object
         let mut data = HashMap::new();
@@ -386,10 +412,26 @@ fn translate_update(
     let mut data = HashMap::new();
     for assignment in assignment_list {
         let key = extract_target_column(&assignment.target)?;
-        let value = extract_expr_value(&assignment.value)?;
-        if let Some(val) = value {
-            data.insert(key, val);
-        }
+        // P2x 修复（UPDATE SET x = NULL 静默丢赋值）：原实现 extract_expr_value 对
+        // NULL 字面量返回 Ok(None)，`if let Some` 把整条赋值丢掉——`SET note = NULL`
+        // 报成功但字段值不变（pgwire 直达无兜底）。NULL 字面量显式落 null；
+        // 非常量表达式（列引用/运算）从"静默丢"改为显式报错（半更新比报错更危险）。
+        let value = match &assignment.value {
+            sqlparser::ast::Expr::Value(v)
+                if matches!(v.value, sqlparser::ast::Value::Null) =>
+            {
+                serde_json::Value::Null
+            }
+            _ => match extract_expr_value(&assignment.value)? {
+                Some(v) => v,
+                None => {
+                    return Err(format!(
+                        "UPDATE SET {key}: only literal values (number/string/bool/NULL) are supported; got a non-constant expression"
+                    ))
+                }
+            },
+        };
+        data.insert(key, value);
     }
 
     let filters = if let Some(sel) = selection {
@@ -456,26 +498,30 @@ fn extract_projection(
                 .projection
                 .iter()
                 .map(|item| match item {
-                    sqlparser::ast::SelectItem::UnnamedExpr(expr) => extract_column_name(expr),
+                    sqlparser::ast::SelectItem::UnnamedExpr(expr) => Ok(extract_column_name(expr)),
                     sqlparser::ast::SelectItem::ExprWithAlias { expr, alias } => {
-                        // 投影下推取的是**存储层列名**：expr 是简单列引用时必须
-                        // 用原始列（`SELECT col1 AS col2` 要读 col1 的值），
-                        // 直接取 alias 会把同名列（col2）反噬成投影目标——
-                        // SLT random/select 实测返回了 col2 的值（slt_good_1:1402）。
-                        // alias 仅是输出命名，不参与下推；expr 非 simple column
-                        // （表达式/字面量）时无存储层列可下推，返回空串由
-                        // 上层 has_real_cols 判定退化路径。
+                        // 🔴 2026-09-11 彻底修复：任何别名投影（显式 AS 或隐式 col col）
+                        // 都无法在 DSQP 下推中正确处理。根因：
+                        // - translator 下推送存储层原列名
+                        // - runner 输出时按投影名找行键，别名键不存在
+                        // - 即使 col==alias（隐式别名如 `col1 col1`），输出列名也是别名
+                        //   而非原列名，导致值对不上（random/aggregates 17 条 mismatch）。
+                        // 解决方案：所有 ExprWithAlias 一律拒绝 DSQP，整体交 DataFusion。
                         let col = extract_column_name(expr);
-                        if col.is_empty() { alias.value.clone() } else { col }
+                        Err(format!(
+                            "投影别名 {}{}，DSQP 行键无别名语义，交 DataFusion 处理",
+                            alias.value,
+                            if col.is_empty() { "".to_string() } else { format!(" (原列名 {col})") }
+                        ))
                     }
                     sqlparser::ast::SelectItem::ExprWithAliases { .. } => {
                         // 多个别名的情况，暂时返回空字符串
-                        "".to_string()
+                        Ok("".to_string())
                     }
-                    sqlparser::ast::SelectItem::QualifiedWildcard(_, _) => "*".to_string(),
-                    sqlparser::ast::SelectItem::Wildcard(_) => "*".to_string(),
+                    sqlparser::ast::SelectItem::QualifiedWildcard(_, _) => Ok("*".to_string()),
+                    sqlparser::ast::SelectItem::Wildcard(_) => Ok("*".to_string()),
                 })
-                .collect();
+                .collect::<Result<Vec<_>, _>>()?;
 
             // 仅当含具体列名时下推投影；纯 `SELECT *`（只含通配符）留空 fields →
             // 执行器走全表扫（execute_filtered_scan），避免 scan_projected 把 "*" 当列名查不到而返回空。
@@ -517,7 +563,7 @@ fn extract_pagination(query: &Query) -> Option<Pagination> {
     let limit_val = limit
         .as_ref()
         .and_then(expr_to_u64)
-        .unwrap_or(MAX_LIMIT) // 仅 OFFSET 时默认上限
+        .unwrap_or(OFFSET_ONLY_LIMIT) // 仅 OFFSET：兜底对齐 executor 部署门
         .min(MAX_LIMIT);
     let offset_val = offset
         .as_ref()
@@ -642,7 +688,16 @@ fn extract_values_from_query(query: Query) -> Result<Vec<Vec<serde_json::Value>>
 }
 
 const MAX_INSERT_ROWS: usize = 65536;
-const MAX_LIMIT: u64 = 1_000_000;
+/// SQL 翻译层对显式 LIMIT 的钳位上限（与 protocol ABSOLUTE_MAX_LIMIT 一致）。
+/// 真 bug #10：原值 1_000_000 与两层校验门不一致——仅 OFFSET 查询的 limit
+/// 兜底值传入后被 protocol（10 万）拒绝；显式 LIMIT 大值被钳到 100 万再被
+/// executor 门（1 万）拒绝，报错口径混乱。
+const MAX_LIMIT: u64 = pks_protocol::validate::ABSOLUTE_MAX_LIMIT;
+/// 仅 OFFSET（无 LIMIT）时 limit 的兜底值：语义=返回 OFFSET 后全部剩余行，
+/// 取 executor 部署默认门（state.max_limit=10_000，dispatch.rs:124 校验用）
+/// 一致值——超过此门的无界查询本就该显式写 LIMIT。OFFSET-only 大结果集
+/// 场景走 DF 路径（无此门）不受影响。
+const OFFSET_ONLY_LIMIT: u64 = 10_000;
 
 // ══ plan41 #19 第 12 轮 mutants 热区补测（translator.rs 105 missed）══
 // 口径：全走 SQL 字符串 → sqlparser 解析 → translate 断言（真实 AST，非手工构造）；
@@ -962,6 +1017,55 @@ mod tests {
     }
 
     #[test]
+    fn test_update_set_null_is_preserved() {
+        // P2x 回归（UPDATE SET x = NULL 静默丢赋值）：原实现 extract_expr_value
+        // 对 NULL 返回 Ok(None) 被 `if let Some` 丢弃——SET note = NULL 报成功
+        // 但字段不变。修复后 NULL 字面量必须显式落到 data。
+        let req = translate_ok("UPDATE users SET note = NULL WHERE id = 1");
+        assert_eq!(req.data.get("note"), Some(&serde_json::Value::Null));
+
+        // 混合赋值：NULL 与常量共存，各自落位
+        let req = translate_ok("UPDATE users SET note = NULL, age = 5 WHERE id = 1");
+        assert_eq!(req.data.get("note"), Some(&serde_json::Value::Null));
+        assert_eq!(req.data.get("age"), Some(&serde_json::json!(5)));
+    }
+
+    #[test]
+    fn test_update_set_non_constant_expression_errors() {
+        // P2x 回归（半更新比报错更危险）：非常量表达式（列引用/运算）从静默
+        // 丢赋值改为显式报错。
+        let err = translate_err("UPDATE users SET a = b WHERE id = 1");
+        assert!(
+            err.contains("only literal values") || err.contains("non-constant"),
+            "unexpected error: {err}"
+        );
+        let err = translate_err("UPDATE users SET a = 1 + 2 WHERE id = 1");
+        assert!(
+            err.contains("only literal values") || err.contains("non-constant"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_insert_column_count_mismatch_rejected() {
+        // P2x 回归（静默丢值/补空）：显式列清单下表达式数≠列数必须报错
+        // （PG："INSERT has more/fewer expressions than target columns"）。
+        let err = translate_err("INSERT INTO t (a, b, c) VALUES (1, 2)");
+        assert!(
+            err.contains("expressions") && err.contains("target columns"),
+            "unexpected error: {err}"
+        );
+        let err = translate_err("INSERT INTO t (a, b) VALUES (1, 2, 3)");
+        assert!(
+            err.contains("expressions") && err.contains("target columns"),
+            "unexpected error: {err}"
+        );
+        // 恰好相等照常通过
+        let req = translate_ok("INSERT INTO t (a, b) VALUES (1, 2)");
+        assert!(matches!(req.operation, DsqpOperation::Insert));
+    }
+
+    #[test]
     fn test_ddl_marker_strings() {
         // 五类 DDL 返回标记串，交由 lib.rs handle_ddl_statement 分派
         let cases = [
@@ -980,13 +1084,15 @@ mod tests {
 
     #[test]
     fn test_pagination_offset_only_and_limit_clamp() {
-        // 仅 OFFSET：limit 兜底 MAX_LIMIT
+        // 仅 OFFSET：limit 兜底 OFFSET_ONLY_LIMIT（真 bug #10：原 1_000_000
+        // 被 protocol 10 万门拒；现对齐 executor 部署门 1 万，OFFSET-only
+        // 查询直达分页语义，大结果集走 DF 路径）
         let req = translate_ok("SELECT * FROM t OFFSET 3");
         let p = req.pagination.expect("pagination");
-        assert_eq!((p.limit, p.offset), (1_000_000, 3));
-        // LIMIT 超上限钳位
+        assert_eq!((p.limit, p.offset), (10_000, 3));
+        // LIMIT 超上限钳位（与 protocol ABSOLUTE_MAX_LIMIT 一致）
         let req = translate_ok("SELECT * FROM t LIMIT 2000000");
-        assert_eq!(req.pagination.unwrap().limit, 1_000_000);
+        assert_eq!(req.pagination.unwrap().limit, 100_000);
         // 正常 LIMIT 单独
         let req = translate_ok("SELECT * FROM t LIMIT 7");
         assert_eq!(req.pagination.unwrap().limit, 7);
