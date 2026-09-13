@@ -42,6 +42,11 @@ llvm-cov-*.txt
 saga_journal*.jsonl
 saga_journal.jsonl
 
+# 根目录运行时临时目录：脚本的 {TEMP_DIR} 模板变量未展开时产生的字面量
+# 目录（2026-09-13 实锤，3 个小 csv）。属运行时产物，铁律 28 的
+# check-root-cleanliness.sh 对 gitignored 路径放行（is_gitignored 分支）。
+/{TEMP_DIR}/
+
 # 根目录散落的编译产物/调试二进制（应在 target/ 下，不该入库）
 /*.exe
 /*.pdb

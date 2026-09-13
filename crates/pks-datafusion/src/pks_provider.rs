@@ -7,7 +7,8 @@
 //! 本 provider 收 RecordBatch → 转 PKS 行 → storage.insert_many）。
 
 use crate::datafusion::arrow_conv::{
-    fields_to_schema, record_batches_to_pk_rows, rows_to_record_batch,
+    fields_to_schema, record_batches_to_pk_rows, record_batches_to_pk_rows_nopk,
+    rows_to_record_batch,
 };
 use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::storage::pks_backend::{NumericOrStr, RangeBound};
@@ -118,6 +119,9 @@ impl TableProvider for PksTableProvider {
         // 范围谓词不再下推：低选择性范围（如 l_quantity < 24 命中 90%+）会把
         // 全表行化后再转 Arrow——改为列直出 + DataFusion FilterExec 向量化过滤。
         let mut eq_filters = build_eq_filters(filters);
+        // P3（RLS lazy 通道）：lazy 流式扫描的归属白名单（Inject 决策时填充，
+        // 流式构造处经 PksScanExec::with_owner_allowed 接入 chunk 层裁剪）
+        let mut lazy_owner_allowed: Option<Vec<String>> = None;
 
         // 行级归属过滤（读侧自动注入）：在存储层 filter 里追加
         // `_pks_owner ∈ 当前身份组`（$in 形态，parse_filter 消费；单元素组 =
@@ -130,9 +134,16 @@ impl TableProvider for PksTableProvider {
             crate::auth::current_principal().as_ref(),
         ) {
             crate::auth::OwnerReadDecision::Inject(group) => {
+                // P2x→P3 演进（RLS lazy 通道）：P2x 期此处对 lazy 表 fail-closed
+                // 拒绝（流式路径不消费 eq_filters，归属过滤被静默旁路）。P3 落地
+                // chunk 层 owner 白名单裁剪（PksScanExec::with_owner_allowed，
+                // owner 列是 hidden 列不在 Arrow schema——chunk 裁剪是唯一权威
+                // 过滤点），lazy 表不再拒绝。白名单同时仍注入 eq_filters（eager
+                // 点查路径与下方 scan_columns eager 兜底路径继续生效）。
                 // 值形态是 {"$in": [...]} 对象而非纯等值字面量——不走
                 // build_eq_filters 的值槽，直接组键值对（scan_filtered →
                 // parse_filter 按对象操作符解析 $in）。
+                lazy_owner_allowed = Some(group.clone());
                 eq_filters.insert(
                     crate::auth::OWNER_FIELD.into(),
                     serde_json::json!({ "$in": group }),
@@ -249,11 +260,15 @@ impl TableProvider for PksTableProvider {
                 } else {
                     Vec::new()
                 };
-                return Ok(Arc::new(
-                    crate::datafusion::pks_scan_exec::PksScanExec::new_streaming(
-                        stream, out_fields, schema, predicates,
-                    ),
-                ));
+                let mut plan = crate::datafusion::pks_scan_exec::PksScanExec::new_streaming(
+                    stream, out_fields, schema, predicates,
+                );
+                // P3（RLS lazy 通道）：归属白名单接 chunk 层裁剪（权威过滤，
+                // owner hidden 列不在 Arrow schema、FilterExec 兜不到）
+                if let Some(allowed) = &lazy_owner_allowed {
+                    plan = plan.with_owner_allowed(allowed.clone());
+                }
+                return Ok(Arc::new(plan));
             }
             // lazy 源竞态消失（表被并发重开等极端情况）→ 落 eager 路径兜底
         }
@@ -370,7 +385,8 @@ impl TableProvider for PksTableProvider {
     /// 4. 返回单行 UInt64 "count" plan（DataFusion 契约要求）
     ///
     /// **InsertOp 处理**：Append/Replace 都走 insert_many（PKS upsert 语义天然覆盖 Replace）；
-    /// Overwrite 当前按"清空再插"语义实现（先 storage.delete_all 再 insert）。
+    /// Overwrite 按"清空再插"语义实现（先 truncate_table——scan 全部主键逐行 delete，再 insert）。
+    /// （注释撒谎清扫 2026-09-09：原注释引用的 `storage.delete_all` 不存在，实际是 truncate_table。）
     async fn insert_into(
         &self,
         state: &dyn Session,
@@ -380,21 +396,34 @@ impl TableProvider for PksTableProvider {
         // 1. 执行 input plan 收集 batch
         let batches = collect_batches(input, state).await?;
 
-        // 2. 取主键字段名（PKS schema 决定，非来自 batch）
-        let pk_name = self
-            .entity
-            .primary_key()
-            .map(|f| f.name.clone())
-            .ok_or_else(|| {
-                DataFusionError::Execution(format!(
-                    "表 {} 无主键字段定义，无法执行 INSERT（PKS 要求 i64 主键）",
-                    self.table
-                ))
-            })?;
+        // 2. 取主键字段名（PKS schema 决定，非来自 batch）。
+        // 无 PK 表兜底（2026-09-13，topn 语料实锤）：DuckDB/SQLite 允许无主键表，
+        // DSQP 单行路径对此有 auto_id 回退（insert.rs 的 next_auto_id），而本
+        // DF 通道原实现直接拒绝——同库两写入通道语义不一致，且 INSERT INTO
+        // ... SELECT 形态只能走本通道（语料 `INSERT INTO t SELECT ...` 建表
+        // 成功后必 0 行）。兜底=行序生成递增 key（1..=n，与 auto_id 的
+        // "分配即身份"同语义；表有既有数据时沿用 max(key)+i 起点防撞键）。
+        let pk_name: Option<String> = self.entity.primary_key().map(|f| f.name.clone());
 
-        // 3. batch → (i64 主键, HashMap 行)
-        let mut rows = record_batches_to_pk_rows(&batches, &pk_name)
-            .map_err(|e| DataFusionError::External(e.into()))?;
+        // 3. batch → (i64 主键, HashMap 行)：有 PK 按 PK 列提取；无 PK 先扫
+        //    max(key) 再行序续号（撞键即 upsert 覆盖，与 PK 路径同语义）。
+        let mut rows = match &pk_name {
+            Some(pk) => record_batches_to_pk_rows(&batches, pk)
+                .map_err(|e| DataFusionError::External(e.into()))?,
+            None => {
+                let base = self
+                    .storage
+                    .scan(&self.table)
+                    .map(|rows| rows.iter().map(|r| r.key).max().unwrap_or(0))
+                    .unwrap_or(0);
+                record_batches_to_pk_rows_nopk(&batches)
+                    .map_err(|e| DataFusionError::External(e.into()))?
+                    .into_iter()
+                    .enumerate()
+                    .map(|(offset, (_ph, row))| (base + 1 + offset as i64, row))
+                    .collect()
+            }
+        };
         let count = rows.len() as u64;
 
         // 4. Overwrite 语义：先清空（PKS 无 truncate-by-key，用 scan+delete 兜底）
@@ -470,6 +499,34 @@ impl TableProvider for PksTableProvider {
                 format!("table '{}' is an immutable system table, DELETE is forbidden", self.table).into(),
             ));
         }
+        // P2x→P3 演进（lazy DML）：P2x 期此处 fail-closed 拒绝（scan/do_scan 只见
+        // delta 表 + bitcask，磁盘驻留行静默漏删）。P3 落地 PaxBackend::
+        // lazy_scan_all_rows（磁盘 stable + delta 尾块 + bitcask 热区三源合并，
+        // 与 lazy 读路径同语义），lazy 表不再拒绝——行集经它枚举后照常行级
+        // 复核 + 逐键点删（delete_row 对 evicted 块 force 回提，磁盘行可达）。
+        let lazy_rows: Option<Vec<crate::storage::pks_backend::Row>> =
+            if self.storage.has_lazy_scan(&self.table) {
+                match self
+                    .storage
+                    .as_any()
+                    .downcast_ref::<crate::storage::pks_backend::PaxBackend>()
+                {
+                    Some(pax) => pax.lazy_scan_all_rows(&self.table).map_err(|e| {
+                        DataFusionError::External(
+                            format!("PKS lazy_scan_all_rows failed: {e}").into(),
+                        )
+                    })?,
+                    None => Some(
+                        self.storage
+                            .scan(&self.table)
+                            .map_err(|e| DataFusionError::External(
+                                format!("PKS scan failed: {e}").into(),
+                            ))?,
+                    ),
+                }
+            } else {
+                None
+            };
         let mut push_filters = build_push_filters(&filters, &self.entity.fields);
         // 🔴 SLT index/delete 实锤（2026-09-05）：filters **非空**但全部不可下推
         // （OR / NOT 复合谓词在 try_push_filter 返回 None 被跳过）时，push_filters
@@ -486,7 +543,12 @@ impl TableProvider for PksTableProvider {
         ) {
             return Err(DataFusionError::Execution(format!("{e}")));
         }
-        let rows = if !push_filters.is_empty() {
+        // P3（lazy DML）：lazy 表行集来自三源合并枚举（磁盘+delta+bitcask）；
+        // eager 表走原 scan_filtered 路径。
+        let is_lazy = lazy_rows.is_some();
+        let rows = if let Some(lazy) = lazy_rows {
+            lazy
+        } else if !push_filters.is_empty() {
             self.storage
                 .scan_filtered(&self.table, &push_filters)
                 .map_err(|e| {
@@ -537,20 +599,55 @@ impl TableProvider for PksTableProvider {
         // （如 AND 链里只有 `col3 >= 85` 可推）时，scan 产出的是已下推子集的超集——
         // 未下推的剩余条件（IS NULL / OR / 常量谓词）此前被静默忽略 → 删除范围
         // 超集（多删行）。只要调用方给了 filters，删除行集一律对**全部原始
-        // filters** 行级复核（多 filter 间 AND）；filters 为空才直接删 scan 结果。
+        // filters** 行级复核（多 filter 间 AND）。
+        // 注释撒谎清扫（2026-09-09）：下方 else 分支（filters 为空直接放行）为
+        // **不可达死代码**——上方第四刀的 early return 已把空 filters 拦截；
+        // 第三刀注释"一律走全表扫逐行删"描述的也正是已被第四刀覆盖的路径。
         // 不可求值形态 row_matches_expr 返回 false（宁不删不误删）。
         let rows: Vec<_> = if !filters.is_empty() {
             rows.into_iter()
                 .filter(|row| filters.iter().all(|f| row_matches_expr(row, f)))
                 .collect()
         } else {
-            // filters 为空（包括 DF optimizer 把谓词剥进 TableScan.filters 导致
-            // delete_from 收空的情况）：直接删 scan 结果——这是"真无 WHERE"
-            // 的语义（删全部），与 truncate 等价但逐行删更安全（truncate 分支
-            // 已在上面被移除）。
+            // 不可达：上方 filters.is_empty() 已 early return（第四刀）。
             rows
         };
-
+        // P3（lazy DML）：lazy 行集未经 owner 过滤（eager 路径在 scan_filtered
+        // 注入，lazy 路径 lazy_rows 是全量）——复核后对归属列再做白名单把关，
+        // 与 eager 注入语义等价（B2：枚举性 WHERE 只能枚举到自己 scope 内的行）。
+        let rows: Vec<_> = if is_lazy {
+            let decision = crate::auth::owner_read_decision(
+                &self.table,
+                crate::auth::has_owner_field(&self.entity.fields),
+                crate::auth::current_principal().as_ref(),
+            );
+            match decision {
+                crate::auth::OwnerReadDecision::Inject(group) => {
+                    let allowed: std::collections::HashSet<&str> =
+                        group.iter().map(|s| s.as_str()).collect();
+                    rows.into_iter()
+                        .filter(|row| {
+                            row.field_names
+                                .iter()
+                                .position(|f| f == crate::auth::OWNER_FIELD)
+                                .and_then(|idx| row.values.get(idx))
+                                .is_some_and(|cv| match cv {
+                                    crate::storage::pks_backend::CompactValue::SmallStr(s) => {
+                                        allowed.contains(s.as_str())
+                                    }
+                                    crate::storage::pks_backend::CompactValue::String(s) => {
+                                        allowed.contains(s.as_str())
+                                    }
+                                    _ => false, // owner NULL/缺失 = 无归属，拒绝（fail-closed）
+                                })
+                        })
+                        .collect()
+                }
+                _ => rows,
+            }
+        } else {
+            rows
+        };
         // 🟡-17c.2 修复：原先失败行用 `is_ok()` 静默跳过，返回 deleted 低于实际，
         // 调用方无感知。现累计失败数并 warn，让操作者能发现部分删除失败。
         let mut deleted: u64 = 0;
@@ -598,21 +695,49 @@ impl TableProvider for PksTableProvider {
                 format!("table '{}' is an immutable system table, UPDATE is forbidden", self.table).into(),
             ));
         }
-        // assignments → HashMap<列, 新值>（仅字面量）
+        // assignments 分两类：字面量（静态模板，一次转换）与非常量表达式
+        // （P3 支持：逐行代入求值——`SET col = col + 1`/`SET a = b`/`SET x = 7*6`）
         let mut updates: HashMap<String, serde_json::Value> = HashMap::new();
+        let mut row_exprs: Vec<(String, Expr)> = Vec::new();
         for (col, expr) in &assignments {
             if let Some(v) = expr_to_json_value(expr) {
                 updates.insert(col.clone(), v);
             } else {
-                return Err(DataFusionError::NotImplemented(format!(
-                    "UPDATE SET {col} = {expr:?}：仅支持字面量赋值（数字/字符串/布尔/NULL）"
-                )));
+                // 非字面量：交逐行求值器（eval_expr_with_row 支持的算术/列引用
+                // 形态）；完全不支持的形态求值时返回 None → 逐行报错
+                row_exprs.push((col.clone(), expr.clone()));
             }
         }
         // 归属列不可 SET（B7）：UPDATE 永不改归属（整行重写以原行 owner 为准，
         // 下面"以 existing 为基础合并"天然保留原归属，此处剥离防显式 SET 走私）。
         crate::auth::strip_owner_from_update(&mut updates);
 
+        // P2x→P3 演进（lazy DML）：P2x 期 fail-closed 拒绝（磁盘驻留行静默漏改）。
+        // P3 落地 lazy_scan_all_rows 三源合并枚举（同 delete_from），照常行级
+        // 复核 + owner 白名单把关 + 逐键点更（update_row force 回提磁盘行可达）。
+        let lazy_rows: Option<Vec<crate::storage::pks_backend::Row>> =
+            if self.storage.has_lazy_scan(&self.table) {
+                match self
+                    .storage
+                    .as_any()
+                    .downcast_ref::<crate::storage::pks_backend::PaxBackend>()
+                {
+                    Some(pax) => pax.lazy_scan_all_rows(&self.table).map_err(|e| {
+                        DataFusionError::External(
+                            format!("PKS lazy_scan_all_rows failed: {e}").into(),
+                        )
+                    })?,
+                    None => Some(
+                        self.storage
+                            .scan(&self.table)
+                            .map_err(|e| DataFusionError::External(
+                                format!("PKS scan failed: {e}").into(),
+                            ))?,
+                    ),
+                }
+            } else {
+                None
+            };
         // scan 匹配行 + 归属过滤（B2：枚举性 WHERE 只能枚举到自己 scope 内的行）
         let mut push_filters = build_push_filters(&filters, &self.entity.fields);
         if let Err(e) = crate::auth::apply_owner_read_filter(
@@ -622,7 +747,10 @@ impl TableProvider for PksTableProvider {
         ) {
             return Err(DataFusionError::Execution(format!("{e}")));
         }
-        let rows = if !push_filters.is_empty() {
+        let is_lazy = lazy_rows.is_some();
+        let rows = if let Some(lazy) = lazy_rows {
+            lazy
+        } else if !push_filters.is_empty() {
             self.storage
                 .scan_filtered(&self.table, &push_filters)
                 .map_err(|e| {
@@ -632,6 +760,50 @@ impl TableProvider for PksTableProvider {
             self.storage
                 .scan(&self.table)
                 .map_err(|e| DataFusionError::External(format!("PKS scan failed: {e}").into()))?
+        };
+        // P2x 修复（WHERE 放大为全表更新）：部分下推（AND 链只有一腿可推）或
+        // 完全不可下推（OR/NOT/函数）时，scan 产出的是 WHERE 结果的超集甚至全表
+        // ——逐行对**原始 filters** 复核（多 filter 间 AND），不可求值形态
+        // row_matches_expr 返回 false（宁不更新不误更新）。与 delete_from 的行级
+        // 复核同款防御；filters 为空（无 WHERE）时 all() 恒真，语义不变。
+        let rows: Vec<_> = rows
+            .into_iter()
+            .filter(|row| filters.iter().all(|f| row_matches_expr(row, f)))
+            .collect();
+        // P3（lazy DML）：lazy 行集未经 owner 过滤——复核后白名单把关
+        // （与 delete_from 同款；eager 路径在 scan_filtered 已注入，这里只对
+        // lazy 分支补齐，语义与 B2 等价）。
+        let rows: Vec<_> = if is_lazy {
+            match crate::auth::owner_read_decision(
+                &self.table,
+                crate::auth::has_owner_field(&self.entity.fields),
+                crate::auth::current_principal().as_ref(),
+            ) {
+                crate::auth::OwnerReadDecision::Inject(group) => {
+                    let allowed: std::collections::HashSet<&str> =
+                        group.iter().map(|s| s.as_str()).collect();
+                    rows.into_iter()
+                        .filter(|row| {
+                            row.field_names
+                                .iter()
+                                .position(|f| f == crate::auth::OWNER_FIELD)
+                                .and_then(|idx| row.values.get(idx))
+                                .is_some_and(|cv| match cv {
+                                    crate::storage::pks_backend::CompactValue::SmallStr(s) => {
+                                        allowed.contains(s.as_str())
+                                    }
+                                    crate::storage::pks_backend::CompactValue::String(s) => {
+                                        allowed.contains(s.as_str())
+                                    }
+                                    _ => false,
+                                })
+                        })
+                        .collect()
+                }
+                _ => rows,
+            }
+        } else {
+            rows
         };
 
         let mut updated: u64 = 0;
@@ -649,9 +821,23 @@ impl TableProvider for PksTableProvider {
                         );
                     }
                 }
-                // 覆盖被 SET 的字段
+                // 覆盖被 SET 的字段：字面量模板 + 表达式逐行求值（P3：SET col = col + 1
+                // 等非常量赋值按本行现值代入求值；求值失败报错而非静默跳过）
                 for (k, v) in &updates {
                     new_values.insert(k.clone(), v.clone());
+                }
+                for (col, expr) in &row_exprs {
+                    match eval_expr_with_row(expr, &existing) {
+                        Some(v) => {
+                            new_values.insert(col.clone(), v);
+                        }
+                        None => {
+                            return Err(DataFusionError::NotImplemented(format!(
+                                "UPDATE SET {col} = {expr:?}：表达式无法对行 key={} 求值（支持列引用/字面量/算术/比较；子查询等不支持）",
+                                row.key
+                            )));
+                        }
+                    }
                 }
                 self.storage
                     .update(&self.table, row.key, new_values)
@@ -869,6 +1055,74 @@ fn col_lit_pair<'a>(left: &'a Expr, right: &'a Expr) -> Option<(&'a str, f64)> {
     match (left, right) {
         (Expr::Column(c), Expr::Literal(s, _)) => Some((c.name.as_str(), scalar_f64(s)?)),
         (Expr::Literal(s, _), Expr::Column(c)) => Some((c.name.as_str(), scalar_f64(s)?)),
+        _ => None,
+    }
+}
+
+/// UPDATE SET 表达式的逐行求值（P3：非常量赋值支持）。
+///
+/// 以本行现值为环境求值：列引用取行值（数值优先 f64，字符串原样）、字面量
+/// 取标量、算术（+ - * /）与比较（= <> < <= > >=）递归求值。数值与字符串
+/// 双轨：两侧都是字符串时走字符串拼接/比较，否则走 f64 算术。返回 None =
+/// 形态不支持或对当前行不可求值（调用方报错——半更新比报错更危险）。
+fn eval_expr_with_row(
+    expr: &Expr,
+    row: &crate::storage::pks_backend::Row,
+) -> Option<serde_json::Value> {
+    use datafusion::logical_expr::{BinaryExpr, Expr};
+    match expr {
+        Expr::Literal(s, _) => Some(scalar_value_to_json(s)),
+        Expr::Column(c) => {
+            let idx = row.field_names.iter().position(|f| *f == c.name)?;
+            let cv = row.values.get(idx)?;
+            compact_value_to_json(cv)
+        }
+        Expr::BinaryExpr(BinaryExpr { left, op, right }) => {
+            let l = eval_expr_with_row(left, row)?;
+            let r = eval_expr_with_row(right, row)?;
+            use datafusion::logical_expr::Operator;
+            // 数值轨（任一侧是 JSON 数字即按数值，PG 隐式转换语义近似）
+            let ln = l.as_f64();
+            let rn = r.as_f64();
+            if let (Some(a), Some(b)) = (ln, rn) {
+                let v = match op {
+                    Operator::Plus => a + b,
+                    Operator::Minus => a - b,
+                    Operator::Multiply => a * b,
+                    Operator::Divide => {
+                        if b == 0.0 {
+                            return Some(serde_json::Value::Null); // 除零 = NULL（SQL 语义）
+                        }
+                        a / b
+                    }
+                    Operator::Eq => return Some(serde_json::json!(a == b)),
+                    Operator::NotEq => return Some(serde_json::json!(a != b)),
+                    Operator::Lt => return Some(serde_json::json!(a < b)),
+                    Operator::LtEq => return Some(serde_json::json!(a <= b)),
+                    Operator::Gt => return Some(serde_json::json!(a > b)),
+                    Operator::GtEq => return Some(serde_json::json!(a >= b)),
+                    _ => return None,
+                };
+                // 整数结果保持整数（col0 = col0 + 1 不产生 71.0）
+                return Some(if v.fract() == 0.0 && v.is_finite() {
+                    serde_json::json!(v as i64)
+                } else {
+                    serde_json::json!(v)
+                });
+            }
+            // 字符串轨：拼接与比较
+            let (ls, rs) = (l.as_str()?, r.as_str()?);
+            match op {
+                Operator::Plus => Some(serde_json::json!(format!("{ls}{rs}"))),
+                Operator::Eq => Some(serde_json::json!(ls == rs)),
+                Operator::NotEq => Some(serde_json::json!(ls != rs)),
+                Operator::Lt => Some(serde_json::json!(ls < rs)),
+                Operator::LtEq => Some(serde_json::json!(ls <= rs)),
+                Operator::Gt => Some(serde_json::json!(ls > rs)),
+                Operator::GtEq => Some(serde_json::json!(ls >= rs)),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }

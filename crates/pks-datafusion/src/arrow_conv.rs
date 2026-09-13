@@ -1524,6 +1524,31 @@ pub fn record_batches_to_pk_rows(
     Ok(out)
 }
 
+/// 无主键表的行组装（`insert_into` 的无 PK 兜底通道，2026-09-13）：
+/// 只组行不提主键——key 由调用方（pks_provider）按表内 max(key)+行序
+/// 续号分配，与 DSQP 路径的 auto_id 兜底同语义。返回的 i64 占位恒 0，
+/// 调用方以 `(base + 1 + offset)` 覆盖。
+pub fn record_batches_to_pk_rows_nopk(
+    batches: &[RecordBatch],
+) -> Result<Vec<(i64, HashMap<String, serde_json::Value>)>, String> {
+    let mut out = Vec::new();
+    for batch in batches {
+        let schema = batch.schema();
+        let fields = schema.fields();
+        for i in 0..batch.num_rows() {
+            let mut row_map: HashMap<String, serde_json::Value> = HashMap::new();
+            for (j, field) in fields.iter().enumerate() {
+                row_map.insert(
+                    field.name().clone(),
+                    array_value_to_json(batch.column(j), i),
+                );
+            }
+            out.push((0, row_map));
+        }
+    }
+    Ok(out)
+}
+
 /// 从 Arrow Array 第 `i` 行提取 `i64`（主键用）。支持 Int64/Int32/UInt32 等整数类型。
 fn extract_i64(col: &dyn Array, i: usize) -> Result<i64, String> {
     use datafusion::arrow::array::{
