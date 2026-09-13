@@ -193,12 +193,25 @@ impl DsqpExecutor {
         if req.order_by.is_empty() {
             return;
         }
-        for order in &req.order_by {
-            let desc = order.direction == SortDirection::Desc;
-            // 🔴 DuckDB topn 语料实锤：此前忽略 nulls_first，nulls 排序由字段存在性
-            // 判定（None=缺失排末尾）。现支持用户显式的 NULLS FIRST/LAST。
-            rows.sort_by(|a, b| Self::compare_rows_by_field(a, b, &order.field, desc, order.nulls_first));
-        }
+        // P2x 修复（多键优先级倒置）：原实现逐键独立 sort_by（稳定排序）——最后
+        // 一个键成为主排序键，前面的键只作平局裁决（ORDER BY a,b 实际按 b 排）。
+        // 改为单比较器内按序逐键比较，首个非 Equal 即返回（与 select_postprocess
+        // 的 apply_sorting 同构）。
+        rows.sort_by(|a, b| {
+            for order in &req.order_by {
+                let cmp = Self::compare_rows_by_field(
+                    a,
+                    b,
+                    &order.field,
+                    order.direction == SortDirection::Desc,
+                    order.nulls_first,
+                );
+                if cmp != std::cmp::Ordering::Equal {
+                    return cmp;
+                }
+            }
+            std::cmp::Ordering::Equal
+        });
     }
 
     /// 比较两行在指定字段上的顺序：数值优先，其次字符串，再考虑缺失字段和 NULL 值
@@ -226,10 +239,10 @@ impl DsqpExecutor {
         }
         // 2. 字段缺失 vs 字段存在（含 NULL 和非 NULL）
         if a_missing {
-            return Self::null_order(false, nulls_first, desc); // a 缺失，应排前还是后？
+            return Self::null_order(true, nulls_first, desc); // a 缺失，应排前还是后？
         }
         if b_missing {
-            return Self::null_order(true, nulls_first, desc); // b 缺失，应排前还是后？
+            return Self::null_order(false, nulls_first, desc); // b 缺失，应排前还是后？
         }
         // 3. 双字段存在：比较值（NULL 在 CompactValue 变体中排最前，参与比较时 Null < 其他值）
         // 但 nulls_first 控制最终序：NULL 应该排前还是后？
@@ -249,6 +262,12 @@ impl DsqpExecutor {
         }
         if let (Some(sa), Some(sb)) = (va.and_then(|v| v.as_str()), vb.and_then(|v| v.as_str())) {
             let cmp = sa.cmp(sb);
+            return if desc { cmp.reverse() } else { cmp };
+        }
+        // 真_bug #7（2026-09-09）：list 列（Json 变体）此前落 Equal 平局不参与
+        // 排序；接 select_postprocess 的元素级语义比较（[100] 应排在 [2] 后）。
+        if let (Some(CompactValue::Json(ja)), Some(CompactValue::Json(jb))) = (va, vb) {
+            let cmp = crate::select_postprocess::json_value_semantic_cmp(ja, jb);
             return if desc { cmp.reverse() } else { cmp };
         }
         std::cmp::Ordering::Equal

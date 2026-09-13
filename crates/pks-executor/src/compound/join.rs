@@ -174,16 +174,30 @@ impl DsqpExecutor {
         if req.order_by.is_empty() {
             return;
         }
-        for order in &req.order_by {
-            let desc = order.direction == SortDirection::Desc;
-            response.data.sort_by(|a, b| {
-                Self::compare_join_order_values(a, b, &order.field, desc, order.nulls_first)
-            });
-        }
+        // P2x 修复（多键优先级倒置）：原实现逐键独立 sort_by（稳定排序）——最后
+        // 一个键成为主排序键，前面的键只作平局裁决（ORDER BY a,b 实际按 b 排）。
+        // 改为单比较器内按序逐键比较，首个非 Equal 即返回（与 select_postprocess
+        // 的 apply_sorting 同构）。
+        response.data.sort_by(|a, b| {
+            for order in &req.order_by {
+                let cmp = Self::compare_join_order_values(
+                    a,
+                    b,
+                    &order.field,
+                    order.direction == SortDirection::Desc,
+                    order.nulls_first,
+                );
+                if cmp != std::cmp::Ordering::Equal {
+                    return cmp;
+                }
+            }
+            std::cmp::Ordering::Equal
+        });
     }
 
     /// 比较两行在指定字段上的顺序：数值优先，其次字符串，再考虑缺失字段和 NULL 值。
-    /// nulls_first 语义同 [`super::single_table`] 的 compare_rows_by_field。
+    /// nulls_first 语义同 select_postprocess 的 compact_value_opt_cmp_with_nulls
+    /// （2026-09-09 对齐后真等价：默认 NULL 当最大值，显式位次为绝对位次不随 desc 翻转）。
     fn compare_join_order_values(
         a: &HashMap<String, Value>,
         b: &HashMap<String, Value>,
@@ -201,12 +215,15 @@ impl DsqpExecutor {
             (true, false) => match nulls_first {
                 Some(true) => std::cmp::Ordering::Less,
                 Some(false) => std::cmp::Ordering::Greater,
-                // 历史行为（B16 实测：缺失当最小值，与注释相反的实测口径）
+                // 注释撒谎清扫裁决（2026-09-09）：引擎统一默认 = NULL 当最大值
+                // （ASC 排后 / DESC 排前，Postgres/DuckDB 风格）——与 select_postprocess
+                // 的 compact_value_opt_cmp_with_nulls 及 single_table 的 null_order 对齐。
+                // 原实现方向相反（NULL 当最小值），是三处排序中唯一异类（B16 疑点终裁）。
                 None => {
                     if desc {
-                        std::cmp::Ordering::Greater
-                    } else {
                         std::cmp::Ordering::Less
+                    } else {
+                        std::cmp::Ordering::Greater
                     }
                 }
             },
@@ -215,9 +232,9 @@ impl DsqpExecutor {
                 Some(false) => std::cmp::Ordering::Less,
                 None => {
                     if desc {
-                        std::cmp::Ordering::Less
-                    } else {
                         std::cmp::Ordering::Greater
+                    } else {
+                        std::cmp::Ordering::Less
                     }
                 }
             },
@@ -231,7 +248,10 @@ impl DsqpExecutor {
                     let cmp = sa.cmp(sb);
                     return if desc { cmp.reverse() } else { cmp };
                 }
-                std::cmp::Ordering::Equal
+                // 真_bug #7（2026-09-09）：list 值排序——此前落 Equal 平局，
+                // 接 select_postprocess 的元素级语义比较（与 DSQP 路径对齐）。
+                let cmp = crate::select_postprocess::json_value_semantic_cmp(va_val, vb_val);
+                return if desc { cmp.reverse() } else { cmp };
             }
         }
     }

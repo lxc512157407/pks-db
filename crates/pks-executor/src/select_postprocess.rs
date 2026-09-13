@@ -254,6 +254,10 @@ fn compact_value_opt_cmp_inner(
                     (None, None) => std::cmp::Ordering::Equal,
                 }
             }
+            // 真_bug #7（2026-09-09）：list 排序曾落 fallback 的 format!("{:?}")
+            // 字典序——[100] 排在 [2] 前（首字符 '1'<'2'）。DuckDB/PG 语义是元素级
+            // 递归比较：逐元素按数值/字符串序，前缀相等则短者小，null 参与变体序。
+            (CompactValue::Json(ja), CompactValue::Json(jb)) => json_value_semantic_cmp(ja, jb),
             _ => {
                 let fa = va.as_f64();
                 let fb = vb.as_f64();
@@ -263,6 +267,47 @@ fn compact_value_opt_cmp_inner(
                 }
             }
         },
+    }
+}
+
+/// serde_json::Value 的语义比较（真_bug #7：list 列排序）。
+/// - 数值：total_cmp 数值序（含 int/float 混布）
+/// - 字符串：字典序
+/// - 数组：元素级递归比较（DuckDB/PG 语义），前缀相等则短者小
+/// - null 元素：**当最大值**（PG 数组比较语义："nulls are compared as larger
+///   than any non-null value"；DuckDB 同——语料实证：`[NULL]` 在 ASC 排
+///   `[999]` 之后、DESC 排最前）。注意与外层裸 NULL 的位次（由 SQL
+///   NULLS FIRST/LAST 子句控制，见 compact_value_opt_cmp_with_nulls）
+///   是两层不同语义：内层 null 元素固定当最大，外层 null 行位次可指定。
+/// - 其他/类型不匹配：canonical 字符串兜底（保持全序）
+pub(super) fn json_value_semantic_cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a, b) {
+        (Value::Null, Value::Null) => Ordering::Equal,
+        (Value::Null, _) => Ordering::Greater,
+        (_, Value::Null) => Ordering::Less,
+        (Value::Number(na), Value::Number(nb)) => {
+            // i64/u64/f64 混布先对齐到 i64，超界再落 f64 total_cmp
+            match (na.as_i64(), nb.as_i64()) {
+                (Some(x), Some(y)) => x.cmp(&y),
+                _ => na
+                    .as_f64()
+                    .and_then(|x| nb.as_f64().map(|y| x.total_cmp(&y)))
+                    .unwrap_or(Ordering::Equal),
+            }
+        }
+        (Value::String(sa), Value::String(sb)) => sa.cmp(sb),
+        (Value::Array(xa), Value::Array(xb)) => {
+            for (ea, eb) in xa.iter().zip(xb.iter()) {
+                let cmp = json_value_semantic_cmp(ea, eb);
+                if cmp != Ordering::Equal {
+                    return cmp;
+                }
+            }
+            xa.len().cmp(&xb.len())
+        }
+        (Value::Bool(ba), Value::Bool(bb)) => ba.cmp(bb),
+        _ => a.to_string().cmp(&b.to_string()),
     }
 }
 
@@ -309,5 +354,53 @@ mod decimal_order_tests {
         let d = CompactValue::Decimal128(1000, 2); // 10.00
         let i = CompactValue::I64(9);
         assert_eq!(compact_value_opt_cmp(Some(&d), Some(&i)), Ordering::Greater);
+    }
+
+    // ── 真_bug #7 回归测试（list 排序）────
+    use serde_json::json;
+
+    /// [100] > [2]（元素级数值比较，非字典序 "1"<"2"）。
+    #[test]
+    fn list_numeric_element_ordering() {
+        let a = CompactValue::Json(json!([100]));
+        let b = CompactValue::Json(json!([2]));
+        assert_eq!(compact_value_opt_cmp(Some(&a), Some(&b)), Ordering::Greater);
+        assert_eq!(compact_value_opt_cmp(Some(&b), Some(&a)), Ordering::Less);
+    }
+
+    /// 前缀相等时短数组更小（[1,2] < [1,2,3]）。
+    #[test]
+    fn list_prefix_shorter_is_less() {
+        let a = CompactValue::Json(json!([1, 2]));
+        let b = CompactValue::Json(json!([1, 2, 3]));
+        assert_eq!(compact_value_opt_cmp(Some(&a), Some(&b)), Ordering::Less);
+    }
+
+    /// [1, 100] > [1, 2]（首元素相等时比第二元素）。
+    #[test]
+    fn list_second_element_comparison() {
+        let a = CompactValue::Json(json!([1, 100]));
+        let b = CompactValue::Json(json!([1, 2]));
+        assert_eq!(compact_value_opt_cmp(Some(&a), Some(&b)), Ordering::Greater);
+    }
+
+    /// 嵌套数组 [[1]] < [[1,2]]（递归比较）。
+    #[test]
+    fn list_nested_comparison() {
+        let a = CompactValue::Json(json!([[1]]));
+        let b = CompactValue::Json(json!([[1, 2]]));
+        assert_eq!(compact_value_opt_cmp(Some(&a), Some(&b)), Ordering::Less);
+    }
+
+    /// null 元素参与比较：null 当最大（PG/DuckDB 数组比较语义，
+    /// 语料实证 `[NULL]` ASC 排 [999] 后、DESC 排最前）。
+    #[test]
+    fn list_null_element_ordering() {
+        let a = CompactValue::Json(json!([null]));
+        let b = CompactValue::Json(json!([1]));
+        assert_eq!(compact_value_opt_cmp(Some(&a), Some(&b)), Ordering::Greater);
+        // ASC 全序：[0] < [1] < [999] < [NULL]
+        let c = CompactValue::Json(json!([999]));
+        assert_eq!(compact_value_opt_cmp(Some(&c), Some(&a)), Ordering::Less);
     }
 }

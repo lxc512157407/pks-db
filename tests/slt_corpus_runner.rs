@@ -494,9 +494,9 @@ fn simple_projection(sql: &str) -> Option<Vec<String>> {
     };
     let mut names = Vec::with_capacity(items.len());
     for item in &items {
-        // `expr AS alias`：顶层 AS 之后的别名
+        // `expr AS alias`：顶层 AS 之后的位置（指向 'A'）
         let name = if let Some(pos) = find_top_level_as(item) {
-            item[pos + 3..].trim().to_string()
+            item[pos + 2..].trim().to_string()
         } else {
             item.clone()
         };
@@ -514,14 +514,17 @@ fn find_top_level_as(s: &str) -> Option<usize> {
     let upper = s.to_ascii_uppercase();
     let mut depth = 0i32;
     let mut i = 0usize;
-    while i + 4 <= bytes.len() {
+    while i + 2 < bytes.len() {
         match bytes[i] {
             b'(' => depth += 1,
             b')' => depth -= 1,
+            // AS 完整词检测：i 指向 'A'，前界=开头/空白，后界=空白/结尾。
+            // 旧版模式含前导空格（" AS "）与前空白检查互斥——两条件永不同时成立，
+            // 导致别名投影恒 None（2026-09-11 SLT random/aggregates 实锤）。
             _ if depth == 0
                 && (i == 0 || bytes[i - 1].is_ascii_whitespace())
-                && upper[i..].starts_with(" AS ")
-                && bytes.get(i + 3).map_or(false, |c| c.is_ascii_whitespace()) =>
+                && upper[i..].starts_with("AS")
+                && bytes.get(i + 2).is_none_or(|c| c.is_ascii_whitespace()) =>
             {
                 return Some(i);
             }
@@ -680,6 +683,20 @@ fn norm_word(w: &str) -> String {
         "true" => return "1".to_string(),
         "false" => return "0".to_string(),
         _ => {}
+    }
+    // list 内 null 元素渲染归一（DuckDB topn lists 语料，2026-09-13）：DSQP 路径
+    // 的 serde_json 数组渲染 null 为小写 `[null]`，DuckDB pinned 大写 `[NULL]`
+    // ——同一 null 值仅大小写差（Inf/inf 同型归一先例）。
+    if w.contains('[') && w.contains("null") {
+        return w.replace("null", "NULL");
+    }
+    // struct 渲染引号归一（DuckDB topn structs 语料，2026-09-13）：DuckDB 输出
+    // `{'i': 0}`（key 带单引号），我们 arrow/serde 路径输出 `{i: 0}`——同一
+    // struct 值仅 key 引号差（list null 大小写同型归一先例）。注意 token 化后
+    // `{'i':` 与 `0}` 分属两词（struct 渲染带空格），条件按"含 { 或 } 且含 '"
+    // 判定而非首尾包裹。对称：'key'→key。
+    if (w.contains('{') || w.contains('}')) && w.contains('\'') {
+        return w.replace('\'', "");
     }
     w.to_string()
 }
@@ -1324,6 +1341,29 @@ fn env_or(name: &str, default: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| default.to_string())
 }
 
+/// 检查可用提交内存（commit）/物理内存，任一低于阈值则返回 true（需要熔断）。
+/// 阈值由 `SLT_MIN_AVAIL_COMMIT_MB` 环境变量控制（默认 8192MB = 8GB）。
+/// 背景（2026-09-11 事故）：@all 全库 sweep 执行中内存爬升冲爆 commit
+/// （上限 59GB = 47GB RAM + 12GB 固定 pagefile），Event 2004 资源耗尽 →
+/// Kernel-Power 41 黑屏两次。起跑前检查挡不住执行中爬升，故每个文件边界复查。
+#[cfg(target_os = "windows")]
+fn is_commit_exhausted(threshold_mb: u64) -> bool {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut ms: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    ms.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    if unsafe { GlobalMemoryStatusEx(&mut ms) } == 0 {
+        return false; // 查询失败按安全处理，不熔断
+    }
+    let avail_commit_mb = ms.ullAvailPageFile / (1024 * 1024);
+    let avail_phys_mb = ms.ullAvailPhys / (1024 * 1024);
+    avail_commit_mb < threshold_mb || avail_phys_mb < threshold_mb
+}
+
+#[cfg(not(target_os = "windows"))]
+fn is_commit_exhausted(_threshold_mb: u64) -> bool {
+    false // 非 Windows 无此事故面，恒安全
+}
+
 /// 默认冒烟集：核心 select1 + evidence IN 语义 + 聚合函数 + index 小文件。
 const DEFAULT_SMOKE: &str = "select1.test,\
 evidence/in1.test,\
@@ -1520,6 +1560,17 @@ async fn slt_corpus_sweep() {
         );
         return;
     }
+    // 内存 watchdog（起跑前门）：低于阈值直接跳过本次执行，由驱动脚本重试。
+    // 不落台账（一个记录都没跑，无意义），只打 stderr。
+    let min_avail_commit_mb: u64 = env_or("SLT_MIN_AVAIL_COMMIT_MB", "8192")
+        .parse()
+        .unwrap_or(8192);
+    if is_commit_exhausted(min_avail_commit_mb) {
+        eprintln!(
+            "[slt-corpus] ⚠️ 内存 watchdog 起跑前熔断：可用提交/物理内存低于 {min_avail_commit_mb}MB，跳过执行"
+        );
+        return;
+    }
     let spec = env_or("SLT_FILES", DEFAULT_SMOKE);
     let files = expand_file_list(&spec, &corpus_root);
     let max_file_mb: u64 = env_or("SLT_MAX_FILE_MB", "64").parse().unwrap_or(64);
@@ -1529,16 +1580,40 @@ async fn slt_corpus_sweep() {
             .unwrap_or(50),
     };
     // 大文件按体积过滤（random/ 大文件交给夜巡单文件跑），台账只记一笔
+    // 内容炸弹检测：过滤意图制造 OOM 的测试用例（如 range(10^16)），这类测试
+    // 用于验证 DB 正确 abort/拒绝，不应在常规 sweep 里跑（会吃掉 100GB+ commit）。
     let mut ledger = Ledger::default();
     let mut runnable: Vec<PathBuf> = Vec::new();
+
+    // 检测危险 SQL 模式：range(N)/generate_series(N) 中 N >= 10^9。
+    // 扫描全部出现（首处小、后文藏大的混合文件同样拦截），返回首个命中字面量。
+    fn is_dangerous_sql(content: &str) -> bool {
+        for pat in ["range(", "generate_series("] {
+            let mut from = 0usize;
+            while let Some(rel) = content[from..].find(pat) {
+                let idx = from + rel + pat.len();
+                let digits: String = content[idx..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect();
+                if digits.len() >= 10 {
+                    // 10 位以上数字字面量（>= 10^9）即炸弹形态
+                    return true;
+                }
+                from = idx;
+            }
+        }
+        false
+    }
+
     for f in &files {
+        let rel = f
+            .strip_prefix(&corpus_root)
+            .unwrap_or(f)
+            .to_string_lossy()
+            .replace('\\', "/");
         let mb = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0) / (1024 * 1024);
         if mb > max_file_mb {
-            let rel = f
-                .strip_prefix(&corpus_root)
-                .unwrap_or(f)
-                .to_string_lossy()
-                .to_string();
             ledger.add(
                 &rel,
                 0,
@@ -1546,6 +1621,18 @@ async fn slt_corpus_sweep() {
                 "",
                 format!("{mb} MB > {max_file_mb} MB（夜巡单文件跑）"),
             );
+        } else if let Ok(content) = std::fs::read_to_string(f) {
+            if is_dangerous_sql(&content) {
+                ledger.add(
+                    &rel,
+                    0,
+                    "oom_test_skipped",
+                    "",
+                    "包含超大生成器（range/generate_series >= 10^9 行），意图制造 OOM/abort 的用例，常规 sweep 跳过".to_string(),
+                );
+            } else {
+                runnable.push(f.clone());
+            }
         } else {
             runnable.push(f.clone());
         }
@@ -1556,13 +1643,40 @@ async fn slt_corpus_sweep() {
     );
 
     let t0 = Instant::now();
-    for f in &runnable {
+    let mut halted_at: Option<usize> = None;
+    for (i, f) in runnable.iter().enumerate() {
+        // 内存 watchdog（文件边界复查）：执行中内存爬升是 @all 事故的直接死因，
+        // 起跑门挡不住。低于阈值即熔断：剩余文件记一笔 watchdog_halt，保留已跑结果。
+        if i > 0 && is_commit_exhausted(min_avail_commit_mb) {
+            halted_at = Some(i);
+            eprintln!(
+                "[slt-corpus] ⚠️ 内存 watchdog 执行中熔断：可用提交/物理内存低于 {min_avail_commit_mb}MB，剩余 {} 个文件不再执行",
+                runnable.len() - i
+            );
+            break;
+        }
         let rel = f
             .strip_prefix(&corpus_root)
             .unwrap_or(f)
             .to_string_lossy()
             .replace('\\', "/");
+        // 逐文件进度行：挂死/panic 时从日志直接看到最后一个进入的文件（rc=124
+        // 无台账可查，无此行则只能盲二分）
+        eprintln!("[slt-corpus] ({}/{}) RUN {rel}", i + 1, runnable.len());
         run_file(f, &rel, &corpus_root, &mut ledger, &caps).await;
+    }
+    if let Some(i) = halted_at {
+        ledger.add(
+            "__watchdog__",
+            0,
+            "watchdog_halt",
+            "",
+            format!(
+                "内存熔断于第 {i}/{} 个文件，剩余 {} 个未执行（防黑屏保机器）",
+                runnable.len(),
+                runnable.len() - i
+            ),
+        );
     }
     let elapsed = t0.elapsed();
 
@@ -1655,8 +1769,12 @@ async fn slt_corpus_sweep() {
     );
 
     // ---- 断言门 ----
+    // require 依赖不满足的文件级跳过（skip_ext_require，DuckDB SkipTest 同款
+    // 语义）是合法出口：全部文件被 require 跳过时 0 记录是预期，不是 harness
+    // 异常（timezone/tpch/tpcds/variant 全 require icu/tpch/parquet 曾误爆）。
+    let ext_require_skips = ledger.kind_counts.get("skip_ext_require").copied().unwrap_or(0);
     assert!(
-        g.queries + g.stmts > 0,
+        g.queries + g.stmts > 0 || ext_require_skips > 0,
         "[slt-corpus] 一个记录都没执行到，harness 异常"
     );
     if env_or("SLT_STRICT", "0") == "1" {
