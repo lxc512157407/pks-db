@@ -20,6 +20,21 @@ pub(crate) fn get_field_names(
     )
 }
 
+/// 从实例级 entity 注册表获取表的字段类型顺序（与 get_field_names 一一对应）。
+/// V3 无 tag 行的按类型字节跳转依赖此表。
+pub(crate) fn get_field_types(
+    table: &str,
+    entity_graph: &dashmap::DashMap<String, pks_common::entity::EntityDef>,
+) -> Arc<Vec<pks_common::entity::FieldType>> {
+    Arc::new(
+        pks_common::entity::registry::get_entity(entity_graph, table)
+            .map(|e| e.fields.iter().map(|f| f.field_type.clone()).collect())
+            .unwrap_or_default(),
+    )
+}
+
+
+
 /// 从 HashMap 构造 Row
 pub(crate) fn hashmap_to_row(
     key: i64,
