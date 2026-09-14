@@ -490,6 +490,10 @@ pks-corpus/               # 私有，永不随产品公开
 | **第 36 轮（2026-09-13：topn 82 条连坐根因修复——range()/generate_series() 无别名列名方言差异适配）** | #11 70→70（正确性面） | — | 第 32 轮挂账的"topn 82 条连坐（range CTAS 后部分形态仍空）"根因实锤并修复：**DuckDB `range(N)` 无别名引用时输出列名=函数名（`SELECT range j FROM range(1000)`），DF 同形态输出列名=`range()`（带括号）**——引用 `range` 直接 Schema error（`No field named range. Valid fields are "range()"`，topn/test_top_n_nulls_small 台账实锤），CTAS setup 语句失败 → 全文件 query 连坐（39 条 0 pass）。修复=适配层转写 `rewrite_table_function_column_aliases`（pks-sql-compat/parser.rs，同 rewrite_date_interval_elevation 先例层）：`FROM range(...)` 无别名形态 → `AS __pks_tfn(range)` 显式列别名把 DF 输出列名钉回 DuckDB 口径；已有别名（`tbl(i)`/`AS t`）不动；字符串字面量内不转写（单测抓到并修复的真 bug：`'...FROM range(5)...'` 字面量曾被误改写）；`xfrom` 词边界防误命中；换行分隔 FROM（`\nfrom range(5)`）覆盖（快路径 contains(" FROM ") 漏掉的形态）；多参数 range(a,b,step) 括号配对深度扫描。PksSessionContext sql/sql_dataframe 双入口接线。**验证**：test_top_n_nulls_small 0/39 → **39/39 全绿**（修复前 0 pass/39 exec_err）；topn 全类目 pass 12→**74**（+62）；sql-compat 单测 10 断言全绿（5 形态 × 正反例）；SQLite **@all 全量门禁 622 文件 / 1,131,705 条 query / mismatch 0 / 100.0% 通过率**（SQLite 语料 range 函数零命中，转写零触发零误伤——grep 实证 622 文件 0 命中）。**影响面预估**：DuckDB 语料 1029 文件含 FROM range(/generate_series( 形态，无别名形态常见（`FROM range(100)`/`select range a from range(2000)`），后续类目 sweep 直接受益。 |
 | **第 37 轮（2026-09-13：topn 残差四连修——转写扩展/分批灌入/UNION 类型统一/struct 渲染归一，类目 12→105 pass）** | #11 70→70（正确性面） | — | 第 36 轮后 topn 残差逐族清偿，四修独立落地：**①转写两扩展**（parser.rs）：JOIN 词边界同形支持（`t1 JOIN range(5)` 无别名）+ **别名判定关键字修正**——原"标识符起始字符即有别名"把 WHERE/ON/GROUP/UNION/LIMIT 等 22 个 SQL 子句关键字全误判为别名，`FROM range(1000) WHERE ...` 形态漏转写（JOIN 扩展测试实锤牵出）；修法=读完整 token 后查非别名关键字集。**②CTAS 分批灌入**（router.rs）：100 万行 CTAS（topn_medium）被双层协议防护整包拒绝（req.data 100k 节点/16MB + BulkInsert 单请求 1 万行上限）→ 表空 0 行；修法=10_000 行/批循环灌入，**协议 DoS 防护不放宽**（外部单请求限制原样，内部通路分批）。medium 2/2 全绿。**③UNION NULL∪Int64 类型统一**（router.rs，真 bug）：CTAS 建表 schema 取自 `df.schema()`（**逻辑计划**）——DF 55 的 UNION 类型统一在物理执行层完成，逻辑计划对 `NULL ∪ Int64` 仍报 Null 类型（探针实证 df.schema i=Null 而 collect 后 batch i=Int64），落 `arrow_type_to_field_type` 的 `_ => String` 兜底把 i 列字符串化 → 排序字典序（nulls_small loop2 4 条：期望 0|1|2|3|4 实得 0|1|10|11|12）。修法=schema 改从**物理 batches.first()** 取（类型统一后），空 batches 回退逻辑 schema。**④struct 渲染引号归一**（slt_corpus_runner norm_word）：DuckDB `{'i': 0}` vs 我方 `{i: 0}` 同值仅 key 引号差（token 化后 `{'i':` 与 `0}` 分词——条件按"含 { 或 } 且含 '"判定）；structs 12/12 全绿。**终验**：topn 全类目 **105 pass / 83.3%**（本日累计 12→105，+93）；四修各有回归锁（parser 单测 16 断言/medium 语料/探针转正的 nulls_small loop2 schema 断言/structs 语料）；SQLite 冒烟 21105 总 **mismatch 0**；四包 cargo check 0 错。**残差登记**：10 mismatch（EXPLAIN 计划文本 7=引擎特定格式差挂账；offset>10 万边界 2；连坐 1）+ 11 exec_err（USING SAMPLE 方言 2/STRUCT+unnest 4/capacity 边界 4/表生命周期/HUGEINT 1）均定性为已知差距类，无静默错误 |
 | **第 38 轮（2026-09-13：四修全库 sweep 出账——pass 3806→7304（+92%），残差指纹定性）** | #11 70→70（正确性面+全库水位） | — | 第 37 轮四修的全库真实收益验证：**DuckDB 全库 4031 文件 @all sweep（3886s）**：queries 27039（第 28 轮 22956 → +4083 条首次真实执行）、**pass 3806→7304（+3498/+92%）**、stmt ok 14057、mismatch 3077、exec_err 16445。四修收益实锤（range 转写解锁 1029 文件的 CTAS setup → 后续 query 首次真实执行 → pass/mismatch 双升）。**残差指纹 Top 定性**：①`simplify_expressions failed` 1796 条=DF optimizer constant-folding 阶段 eager cast（`Cannot cast string 'hello' to Int64` 在 optimize 期报错）vs DuckDB 行级 cast 错误的路径/消息口径差——第 27 轮"类型转换 148"的放大版（CTAS 通了 cast 语料大面积暴露），挂 DF 能力差距台账；②CHECKPOINT 语句 460 条=方言不支持（预期）；③`pragma_storage_info`/`list_aggr`/`read_csv(_auto)` 等 DuckDB 专有表函数 700+ 条=待实现清单（read_csv 226 条若实现可再解锁一批 CTAS 建表）；④`No field named all` 182 条=**新富矿候选**（`all` 列名 vs 保留字冲突，下轮开刀）；⑤`typeof` 114/`getvariable` 104=适配层可转写 A 类清单（第 27 轮已列）。**结论**：无新静默错误；残差全部为已知差距/待实现/方言类，水位证据链完整入账。同事 WIP 2 红登记：translator"表达式别名改 Err 拒绝"行为变更未同步测试（`test_select_alias_and_qualified`/`test_filter_unsupported_exprs_err`），diff 实锤归属同事改动面，待其收尾 |
+| **第 39 轮（2026-09-13：ORDER BY ALL 方言适配——富矿④开刀，185 条→1 条）** | #11 70→70（正确性面） | — | 第 38 轮富矿④ `No field named all` 185 条根因与修复：**DuckDB `ORDER BY ALL` 扩展语义 = 按 SELECT 输出列从左到右全部排序**，DF 55 无此扩展把 ALL 解析成列引用报 Schema error。修复三件套（pks-sql-compat/parser.rs）：①PksDialect 开 `supports_order_by_all`（sqlparser 0.62 原生支持该 AST，PG 方言默认关）——`ORDER BY ALL` 进 `OrderByKind::All(opts)` 不再误解析；②`rewrite_order_by_all_in_stmts` 内嵌 parse_sql：AST 层把 All 改写为 `ORDER BY 1, 2, ..., n`（序号继承 ASC/DESC/NULLS 修饰；Wildcard/EXCLUDE 投影列数未知保守跳过；列名恰好叫 all 的小写引用形态 keyword 匹配不命中保持原行为）；③`rewrite_order_by_all` 文本入口接线 PksSessionContext.sql——**双层改写自吞坑**（parse_sql 内嵌改写后外层 All 匹配恒失败 changed=false 原文返回，探针实证）修法=外层只 Display 渲染+防扰动分支（渲染仍含 ORDER BY ALL 即未改写返回原文）。**连带第二门**：`supports_group_by_expr` 同开（PG 方言默认关）——`GROUP BY (), course, ()`/`GROUPING SETS` 此前直接 ParserError 连带同语句 ORDER BY ALL 转写一并跳过（grouping_sets 语料 22 条实锤）。**验证**：infinity_test 24 条 all 错误→**0**（92 条 pass 84，剩 8 条为独立缺陷：`f='inf'::FLOAT` 字符串转无穷大过滤另族）；multiple_grouping_sets 22 条→1（复合边缘：`grouping sets((` 无空格+FILTER 子句）；parser 单测 5/5（基本/DESC/ASC+NULLS/表达式投影/Wildcard 保守/列名 all/零扰动）；SQLite 冒烟 select1+evidence 1105 条 **mismatch 0**（转写 SQLite 零命中）；两包 check 0 错。**遗留**：DF 不支持 GROUPING SETS 语义本身（parse 通了执行仍 PlannerError"must be in GROUP BY"）——grouping sets 系列的正确性差距属 DF 能力面，挂台账 |
+| **第 40 轮（2026-09-13：±inf 全链六点修复——serde_json 非有限浮点折叠 null 系统性堵点，infinity_test 92/92 全绿）** | #11 70→70（正确性面） | — | 第 39 轮遗留的 `f='inf'::FLOAT` 8 条深挖成**系统性缺陷**：serde_json Number 不承载非有限浮点（±inf/NaN 经 `json!`/`Number::from_f64` 全部折叠成 **null**），从 INSERT 落库到 DF 下推到 DSQP 出口渲染共五处独立折叠点，逐层探针定位（DF 原生 cast 'inf'→Float32=inf 正确，问题全在我方中转层）。**六点修复**：①`array_value_to_json`（arrow_conv.rs）补 Float32Array 分支——此前落兜底输出**类型名字符串 "Float32"**（无限值/有限值全错）；②读侧 F64 列字符串归一（pax_table_scan.rs 新增 `f64_col_indexes`+`normalize_f64_string_row`，仿 decimal 归一先例）：'INF' 字符串在 JSON buffer 无法数值化，scan_all/scan_buffer_filtered/get 三读回点按列类型直转 `CompactValue::F64(inf)`；③bitcask 链同款（utils.rs `hashmap_to_row` 加 field_types 参数，4 调用点）；④DF 下推字面量（pks_provider.rs `scalar_to_json`/`scalar_value_to_json` 两处）：非有限 Float32/64 落 canonical 字符串 "inf"/"-inf"/"NaN"（不再折叠 null 下推）；⑤`eq_json`（value.rs）补 `(F64, String)` 数值解析分支（与 §7.1 字符串数字对称）——F64(inf) vs "inf" 探针按值命中；⑥`to_json_value`（value.rs）非有限 F64 落 canonical 字符串（DSQP 出口不再渲染 NULL）+ insert.rs F64 列有限值矫正（无限值保留字符串交读侧归一）。**验证**：探针 `probe_inf_string_cast` 转回归锁（F64(inf) 落库形态 + WHERE 等值命中双断言）；**infinity_test 92/92 100%**（84 pass+8 mismatch→全绿）；4 探针全绿；SQLite 冒烟 select1+evidence 1105 条 + index 20000 条 **mismatch 0**；五包 check 0 错。**插曲**：infinity_test 中途 84→68 假回退（六点中⑤⑥未落地时 F64(inf) 已落库但出口仍折叠 null）——修复顺序敏感，全链落地后一次性收敛。同事 WIP 登记：pax_core_and_handle_tests.rs（untracked）编辑半成品致 pks-storage lib test 编译红，非本轮改动面 |
+| **第 41 轮（2026-09-13：typeof UDF 落地——DuckDB 类型名口径，函数缺失族清偿）** | #11 70→70（正确性面） | — | 第 38 轮 A 类清单 ②`typeof` 114/116 条开刀：DF 55 只有 `arrow_typeof`（输出 Arrow 名 `Int64`），DuckDB 的 `typeof` 函数名不存在 + SQL 名口径（BIGINT/VARCHAR/DECIMAL(p,s)/T[]）。**落地**（三文件）：①`typeof_udf`（date_functions.rs，now_udf 同模式）：`Signature::any(1, Immutable)` 取输入 DataType，`duckdb_type_name` 映射 20+ 类型（Int8→TINYINT、Utf8→VARCHAR、Binary→BLOB、List(T)→`T[]`、Struct→`STRUCT(a T, ...)`、Decimal128→DECIMAL(p,s)、Timestamp 分精度→TIMESTAMP_S/MS/NS；未映射退 Arrow 名——宽容口径）；②`create_typeof_udf` 导出（functions.rs）；③注册（context.rs register_custom_functions）。**验证**：`Invalid function 'typeof'` **清零**（integer_literal_binding/decimal_average/test_tuple/negation_limits/type_literal/decimal_combinations 六文件复测）；SQLite 冒烟 1105 条 **mismatch 0**（typeof SQLite 零命中零扰动）；两包 check 0 错。**残差定性（函数通了，语义差距浮出——全部挂账）**：①DF 数值提升 vs DuckDB 保型：`typeof(100::TINYINT + 1)` DF 提升到 Int64 报 BIGINT、DuckDB 保 TINYINT（integer_literal_binding 20 条核心）；②无符号整型 UTINYINT/USMALLINT/UINTEGER/UBIGINT：DF 55 `Unsupported SQL type`（decimal_combinations 16 条 stmt 连坐根因）；③TUPLE vs STRUCT：`typeof(row(1,'a'))` DF 报 `STRUCT(c0 BIGINT, c1 VARCHAR)`、DuckDB `TUPLE(INTEGER, VARCHAR)`（test_tuple 域）；④decimal_average DuckDB 专有聚合未实现（16 条）。**getvariable 43 条挂账**：语句域（ALTER TABLE SET/ATTACH 选项）非查询域，转写层不适用，待语句域方言支持。**结论**：typeof 函数族清偿完成；残差全部为类型系统语义差距（DF 能力面），非适配层可解，逐族挂台账 |
+| **第 42 轮（2026-09-14：COPY TO 写端打通 + read_csv UDTF 落地——write_header 链半程）** | #11 70→70（正确性面） | — | 第 41 轮后两条语料链开刀：**①COPY TO 选项方言转写**（parser.rs `rewrite_copy_to_dialect`，文本级）：DuckDB `(FORMAT CSV, DELIMITER '\t', HEADER 0)` → DF `STORED AS CSV OPTIONS ('format.delimiter' '<TAB>', 'format.has_header' 'false')`——DF 55 parser 对 DuckDB 选项形态报 `Expected: end of statement`（179 条 COPY 系 ParserError 根因）；FAST 路径词边界 + 字面量感知括号配对；DELIMITER 转义还原（`'\t'` 反斜杠+t → 真 TAB，DF parse u8 实锤）；HEADER 缺省补 `format.has_header` true（DuckDB COPY TO 默认写 header——write_header_default 期望值实锤）；单测 7 断言全绿。**②read_csv/read_csv_auto UDTF**（pks-datafusion/read_csv_table_fn.rs，TableFunctionImpl + ListingTable infer_schema）：注册同名双函数；路径扩展名感知（.tsv 不再被 .csv 过滤——"No files found" 修一半）；DuckDB 命名选项（header=0 等）在 DF planner 层被解析成列等值表达式炸（No field named header/buffer_size），文本层 `rewrite_read_csv_args` 剥离非首参命名选项（UDTF 只收路径+显式参数直转 CsvReadOptions）。**验证**：write_header_default COPY 全通（stmt ok 5/0，文件真落盘含 delimiter 真字符）；探针 4 个（三形态写端/inf cast/UDTF 行为锁/端到端）；SQLite 冒烟 select1+evidence **mismatch 0**。**半程与遗留**：①读端 UDTF 对单文件 ListingTable 的 infer_schema 在 Windows 本地 store list 返回空（探针锁死行为，"No files found" 残 3 条）——需改走 SessionState::read_csv 多路径（下轮）；②header=0 语义（文件无 header 时的列名/行对齐）待 UDTF 读通后对拍；③structs/EXPLAIN 等 DF 能力差距维持挂账 |
 
 #### §7.4 Fuzz Exit 1 根因台账（2026-09-07 记录）
 
@@ -986,6 +990,8 @@ SQLancer 对打 PKS：pgwire DML fallback 已通（2026-09-02 census 实测：se
 
 ### 11.10 挂起验证批实跑结果 + 🔴 pgwire DML 实现丢失定案（2026-09-05 15:45）
 
+> **✅ 销账（2026-09-14 复验）**：本节"实现丢失"结论已过期。66df92d3（2026-09-06 psycopg3 E2E 轮）已把分型放行实现落地（handlers.rs classify_sql/SqlCategory + execute_write + substitute_placeholders 全在），fa547101（同日 lib/pq 轮）继续加固。当日实测：pgwire_dml_tests **4/4 绿**（INSERT/UPDATE/DELETE/CREATE/DROP 真实 TCP 往返）+ pgwire_matrix_tests **8/8 绿**（含事务回滚/错误恢复）。原文保留留痕。
+
 #### 同事 WIP 落定
 15:31-15:32 builder.rs/engine_config.rs 最后修改后，sql-full 链编译错误归零（5→0）。挂起验证批解锁。
 
@@ -1295,3 +1301,236 @@ plan41 §5.5 #7 声称"700 万语料已跑 161 万条"，sweep v3/v4 mismatch �
 
 **新增工程坑（mutants grad2 排除法失效）**：cargo-mutants 的 `exclude_re`/`--exclude-re` 匹配的是 **workspace 相对路径**（`crates/pks-common/src/...`）——`^src/...` 锚**静默排除零文件**（`--list` 1868 mutants 铁证），不报错不警告。修=`-f/--file` include 白名单（glob 形态必须带 `*` 前缀：`*filter*` / `*src/router.rs`），脚本加"白名单 mutant 计数>0"预检段防再犯；mutants-config 目录删除。
 
+**第 37 轮三续（2026-09-13 下午）：filter 面 missed 164 补测——score 29.7%→68.3%**
+- **打法**（grad1 三连跳同款）：missed 按函数聚类（wildcard_match_impl 45 / build_simple_op 32 / filter_rows 15 / eval_filter_op 11 / get_or_compile_regex 10）→ 读源码 → 20 条新测试（filter.rs tests 追加 wildcard 矩阵/eval 算子补全/filter_rows 主路径/logical 四算子 + parser.rs 新建 tests mod 补 build_simple_op 降级矩阵/regex dry-run/IN 上限/numeric 字符串转换/near 形态/logical array）。
+- **复测**：249 mutants / **170 caught** / 59 missed / 16 unviable / 4 timeouts / **score 68.3%**（baseline tests 329→352），missed -64%。剩余 59 条分布：filter_rows 15 / get_or_compile_regex 7 / wildcard_match_impl 5 / parse_logical_object_op 5 等——转运营清单。报告 `mutants_grad2_pks-common_20260913_153841.md`。
+- **三次断言修正 = 三条产品语义实锤入档**（先验证再断言）：①`CompactValue::String("10").as_f64()=Some(10.0)`——DSQP §7.1 字符串数字自动转换是文档化语义（value.rs:214 注释锚），数值比较断言必须按宽松转换写；②`FilterOp::Or` 组间 OR、**组内 AND**——测试数据结构错会假红；③pax/like 类"深度限制"用例必须用**宽度 1** 形态（见下）。
+- **🔴 安全发现（挂账，源码加固范畴非本轮动）**：`wildcard_match_impl` 的 MAX_DEPTH=64 **只限深不防宽度爆炸**——`"a%"×N` 交替 pattern 配长 s 时每层递归 ≈ len(s) 个起点，树宽 len(s)^64 级（实测测试进程 CPU 烧 969s+ 无输出）。且 `$like` 的 pattern **无长度上限**（`$regex` 有 MAX_REGEX_LEN=256 parse 期防护，`$like` 没有）——恶意 `$like` pattern 是潜在 CPU DoS 面。修法方向：pattern 长度上限 + 通配符数量上限，或 % 匹配改 DP 两指针法（O(n·m) 消回溯）。登记待安全审查排期。
+- **工程坑（并发自我踩踏）**：多次 cargo test 被会话后台化后并发运行——共享 target 文件锁互等 + 同名测试 exe LNK1104 + 残留进程锁文件。纪律补条：**同一 crate 的 cargo test 严禁并发起跑**，前一轮未收账不起下一轮。
+
+**第 37 轮四续（2026-09-13 晚）：filter 面 59 missed 第二批补测——score 68.3%→77.1%，全轮累计 29.7%→77.1%**
+- **第二批补测**（59 missed 针对性）：filter.rs 追加 19 条（between 上下界恰值/Gt/Lt/Gte/Lte 边界/In/Nin 精确匹配/intersects 边缘相接/wildcard 精确匹配与 % _ 矩阵/regex 缓存淘汰与超长拒绝/Type array/Ne null/Gt 非数字）+ parser.rs 追加 9 条（$nor 数组/check_filter_limits 计数递增与深度上限/$or $and $not Object 形态/Eq(Null) 传染/$between 边界/try_nor_op/$all 上限恰边界/regex size_limit 算术）。82 测试全绿。
+- **最终复测**：249 mutants / **192 caught** / 38 missed / 13 unviable / 6 timeouts / **score 77.1%**（baseline 380 tests）。全轮累计 29.7%→77.1%（+47.4pp），missed 164→38（-77%）。报告 `mutants_grad2_pks-common_20260913_205545.md`。
+- **剩余 38 missed 定性**：集中在 `build_simple_op` 的 `10*1024*1024` 算术替换（size_limit/dfa_size_limit → `+`/`/`）与 `arr.len() <= MAX_IN_LIST_ITEMS` guard 替换。算术类 mutant 需构造 NFA 大小恰在 2058B~10MB 之间的模式才能区分（regex crate 状态大小不可精确控制）——**等价 mutant 嫌疑，ROI 低，转运营清单**。
+- **🔴 工程坑（脏 target 缓存假失败，重要）**：**中途 kill cargo-mutants 会留下损坏的共享 target 增量缓存**（CARGO_TARGET_DIR 被 scratch 继承）——后续 cargo test 用 stale 混链二进制跑出 23 个确定性假失败（failures 全是新增测试），触碰源码重编译即自愈。教训：①mutants 起跑后**绝不中途杀**（等跑完或提前算好 timeout）；②见"稳定测试突然批量挂"先怀疑缓存（重编译验证）再怀疑代码；③nohup 与会话后台双通道起跑同一脚本 = 自我踩踏（本轮实测：nohup run 覆盖了正规 run 的 tee log + missed.txt 清空）。
+- **grad2 脚本两 bug 修复**：①pks-datafusion 分支 glob 形态错误——`-f '*src/router.rs'` 的 `*` 不跨 `/`（cargo-mutants 27.1.0 实测 0 匹配），改 `**/router.rs` 形态（75 mutants 实证）；②主命令漏 `--features sql-compat`（router* 模块 cfg 门控，无 feature 时白名单文件内零 mutant）。修复后 pks-datafusion 预检 3/3 通过，router 三文件 226 mutants 待跑（首次实跑因脏缓存 baseline Failure(101) 中断——同上工程坑）。
+
+**第 37 轮五续（2026-09-14）：🔴 CARGO_TARGET_DIR 全局污染——filter 面全部历史数据作废重测，真实 score 87%→92.5%**
+- **🔴 重大发现（推翻本轮全部历史数据）**：本机全局 `CARGO_TARGET_DIR=D:\pks-cache\pks-db\target` 被 cargo-mutants scratch 继承——mutant 编译产物写进主 target，cargo fingerprint 检测**源码变化但产物路径相同** → cargo 复用基线旧二进制跑 mutant 测试。**实测铁证**（mutants.out/log）：手动应用 `wildcard_match→true` mutant 后本地跑 9 测试 FAILED，但 cargo-mutants 同 mutant 判 MISSED 且 log 显示 `Running pks_common-aee9964fc1a12aa8.exe` + `380 passed 0 failed`（基线全绿）。**此前 87%/88.9%/91.7% 全部失真**（mutant 根本没被执行，missed 是假阴性+caught 是运气）。
+- **修复链（三轮迭代）**：①脚本强制专用持久 target（`MUTANTS_TARGET_DIR=D:/pks-cache/pks-db-mutants-target`，隔离主 target + 依赖缓存复用）；②专用 target 与 `-j>1` 不兼容——并行 mutant job 的测试 exe **同名**（metadata hash 不含源码内容），A 跑测试时 exe 已被 B 重编译覆盖 → 结果随机互踩（实测 missed 38/42/30 三次全不同）→ **强制 -j 1 串行**；③专用 target 被前次 -j2 污染后 baseline Failure(101) → 清空重跑。
+- **重测结果（干净链路）**：249 mutants / 逐轮 204→205→206→208→209 caught（27→25→22→19→17 missed）/ 19 unviable / 3-4 timeouts / **score 87%→92.5%**。新增 30+ 条猎杀测试（六批迭代），**每条均手动应用 mutant 验证可杀**（先杀后还原铁律）。pks-common lib 测试 380→421 全绿。
+- **六批猎杀测试清单**（filter.rs + parser.rs tests mod）：①第一批 82 绿基线（Ne null/Type bool/Between 精确/Gt 非 number/等）；②第二批 Ne/NotLike/IsNull 否定语义 + Between [10,10] 闭区间；③第三批 Type string/null/array arms + spatial within x 越界/intersects x/y disjoint + wildcard depth 70 层（宽度 1 构造）+ Gt/Lt 具体值断言；④第四批 Gte/Lte 边界/Nin 具体值/wildcard 尾部 %/literal mismatch fail-fast；⑤第五批 limits 恰边界（`>`→`>=` 用 cond=MAX-1→MAX 区分）+ spatial && 角点/y 越界 + LRU 淘汰重编译；⑥第六批 $nin 超长守卫区分输入（**v 不在列表中**——降级永不匹配 vs mutant 匹配）+ 33 层 $and 嵌套 depth 降级 + a{200000} size_limit 边界 + a{15000} 正常编译。
+- **产品语义实锤入档**（先验证再断言）：①`CompactValue::String("10").as_f64()=Some(10.0)`（DSQP §7.1 类型自动转换）；②`FilterOp::Or` 组间 OR、组内 AND；③pax/like 深度限制用例必须**宽度 1** 构造（% 递归配长 s 会宽度爆炸：200 字符 × 64 层 = 不可控树宽）；④wildcard `%` 匹配 mid-% 才递归、尾部 % 走 while 循环不递归（depth 测试必须用 mid-% 链）；⑤`assert_eq!`/`assert!` 消息含 `{200000}` 会被 format! 解析为位置参数——**必须 `{{}}` 转义**。
+- **剩余 17 missed 定性**：①71:28/71:35/481:40/481:47 dfa_size_limit 算术（DFA 懒构建运行期才触发，编译期 dry-run 不受影响——**准等价**）；②78:44 evict_count `/`→`%`（淘汰粒度外部不可观察）；③92:5 clear_regex_cache→()（对外行为等价——重编译结果相同）；④138 "array" arm 恒 false 同 fallback（**真等价**）；⑤148 Value::Number arm 同表达式 fallback（**真等价**）；⑥372:37/409:14 while 边界（防御性 break 语义兜底，等价）；⑦37/114/132 depth+1（混合路径，单点 mutant 下其他 +1 仍撑住——需纯单路径嵌套构造，成本高暂缓）。
+- **关键教训**：①**mutation score 数字必须先验证 mutant 真被编译执行**——手动应用 mutant → 跑测试 → 确认 FAILED → 还原（本轮靠这招发现 CARGO_TARGET_DIR 污染）；②cargo-mutants + 全局 CARGO_TARGET_DIR + 并行 = 三重坑（产物串写 + fingerprint 误判 + exe 同名互踩），脚本已三重防护（专用 target + 串行 + baseline 前置检查）。
+
+### §11.16 proptest 扩面（2026-09-14）：storage + auth-rbac 首组属性测试入账
+
+**背景**：plan41 P2 扩面，此前 storage/auth-rbac 无 proptest。
+
+**产出**：
+| crate | 测试文件 | 属性数 | 结果 |
+|-------|---------|--------|------|
+| pks-storage | [`crates/pks-storage/src/pax_compress/codec_proptests.rs`](crates/pks-storage/src/pax_compress/codec_proptests.rs) | 3 | ✅ 3/3 通过 |
+| pks-auth | [`crates/pks-auth/tests/rbac_proptest.rs`](crates/pks-auth/tests/rbac_proptest.rs) | 4 | ✅ 4/4 通过 |
+
+**属性清单**：
+- **pks-storage（codec）**：
+  1. `prop_serde_roundtrip_all_variants`：任意变体混合向量 serialize→deserialize 逐值还原（归一化后基准）
+  2. `prop_serialize_values_matches_block`：两条序列化路径字节级一致
+  3. `prop_compress_roundtrip_redundant`：高冗余列 compress→decompress 逐值还原
+- **pks-auth（rbac）**：
+  1. `prop_covers_table_semantics`：Resource::covers_table 通配匹配语义正确
+  2. `prop_from_operation_deterministic`：DsqpOperation→Privilege 映射确定性（枚举遍历）
+  3. `prop_authz_deny_precedence`：deny > allow 决策顺序
+  4. `prop_disabled_principal_always_denied`：禁用主体即时拒绝
+
+**发现（入档）**：
+1. **pks-storage roundtrip 契约修正**：异质混合列（如 `[I4(0), I64(x)]`）经 `ColumnBlock::from_values` → `TypedColumn::from_values` 归一化为统一类型后序列化，**原值≠归一化后值**，往返后是归一化结果。这是设计语义非 bug，测试断言改为期望归一化后值。
+2. **pks-auth 权限缺口定性**：`Privilege::from_operation` 映射的 Execute/Backup/TransactionControl 权限（Call/Saga/Pipeline/Backup/Begin 等操作）**不在 builtin_roles 出厂权限域内**——默认部署仅超管可执行这些操作。这是 fail-closed 设计的自然结果，值得显式确认（plan41 P2 台账挂账）。
+3. **proptest! 宏坑**：proptest 宏内**必须至少有一个 `in` 参数**，无参 fn 会导致宏解析崩溃且错误位置误导。解决方案：确定性枚举测试用普通 `#[test]` 即可。
+
+### §11.17 failpoint 系统化盘点（2026-09-14）
+
+**背景**：P3 任务——fail_point! 注入点对齐关键路径每环节（todo 旧记"11 注入点"为过期数，实测 16 个）。
+
+**全仓注入点清单**（16 个，grep `fail::fail_point!` 实测）：
+| 路径 | 注入点 | 位置 |
+|------|--------|------|
+| WAL | `wal_group_fsync` | pks-storage/src/wal/group_commit_batch.rs |
+| PAX 落盘 | `pax_block_write` / `pax_delta_write` / `pax_flush_write` | pks-storage/src/pax_backend/{utils/pax_io.rs, mod.rs} |
+| bitcask journal | `journal_append`×2 / `journal_sync_pre` / `journal_sync_post` / `journal_swap_pre` / `journal_swap_post` | pks-bitcask/src/bitcask/journal/core.rs |
+| bitcask txn | `txn_wal_append` / `txn_wal_compact` | pks-bitcask/src/bitcask_backend/txn_journal/mod.rs |
+| raft log | `raft_log_append` / `raft_log_sync` | pks-distributed/src/raft_log/store.rs |
+| grpc | `grpc_send_unary` | pks-distributed/src/grpc_transport/mod.rs |
+| 备份/恢复 | `engine_backup` / `engine_restore` | pks-engine/src/lib.rs |
+
+**写路径 ①~⑧ 环节映射**：④WAL ✅（wal_group_fsync）；⑤Raft ✅（raft_log_append/sync + grpc_send_unary，分布式）；⑦PAX 落盘 ✅（三腿）；⑧bitcask L0 ✅（journal 5 点 + txn 2 点）；备份恢复 ✅。
+
+**缺口（挂账）**：
+1. **⑥节点 apply**：follower.rs `apply_entries_on_follower`（replication/follower.rs:231）无注入点——容错恢复核心环节。pks-distributed 处同事 WIP 区，不动源码，待 WIP 落定后补。
+2. **snapshot 安装**：replication/snapshot.rs `install_snapshot_to_peer`（:130）无注入点，同上。
+3. **单机 DML 事务路径**：executor flush_workspace_to_storage 无注入点（第 37 轮旧账延续）。
+
+**nemesis 覆盖现状**：FAULT_POINTS 2/16（pax 双腿，已标定活跃）。journal 5 点待标定验证（单机 insert_many 可能纯内存不经 journal——FAULT_POINTS 注释已列待验证清单）；raft/grpc 点需分布式集成环境（root nemesis-faults 亦未转发 pks-distributed/failpoints，接线挂账同上 WIP 制约）。
+
+### §11.18 proptest 扩面第二轮（2026-09-14 夜）：5 crate 首组属性测试入账 + Derived 判定缺口发现
+
+**背景**：用户问"20 多个 crate 是否都达标"——按"每核心 crate 有属性契约"标准全仓扫描（27 crate 的 proptest/`#[test]`/failpoint 三维计数实测），5 个核心 crate 完全无 proptest：pks-datafusion（路由）、pks-sql-compat（转写层）、pks-config、pks-fulltext、pks-hooks。本轮全部补上首组。
+
+**产出**（6 文件 59 测试，全部实跑绿，`--test-threads=2`）：
+| crate | 测试文件 | 测试数 | 属性面 |
+|-------|---------|--------|--------|
+| pks-datafusion | [`crates/pks-datafusion/tests/router_proptest.rs`](crates/pks-datafusion/tests/router_proptest.rs) | 11 | 路由判定确定性/简单-复杂边界/表名提取完整性/失效范围语义/派生表防线 |
+| pks-sql-compat | [`crates/pks-sql-compat/tests/rewrite_proptest.rs`](crates/pks-sql-compat/tests/rewrite_proptest.rs) | 18 | 6 个 rewrite_* 转写器幂等性/零扰动/depth_guard 确定性+字符串感知 |
+| pks-config | [`crates/pks-config/tests/config_proptest.rs`](crates/pks-config/tests/config_proptest.rs) | 9 | Override 空覆盖=恒等/Some 精确覆盖/TOML 往返/三级优先级 table>instance>global/二进制持久化往返 |
+| pks-fulltext | [`crates/pks-fulltext/tests/tokenizer_proptest.rs`](crates/pks-fulltext/tests/tokenizer_proptest.rs) | 12 | 分词确定性/非空守恒/拉丁小写归一/字符分类边界 |
+| pks-hooks | [`crates/pks-hooks/tests/registry_proptest.rs`](crates/pks-hooks/tests/registry_proptest.rs) | 9 | 注册计数守恒/names()=注册顺序/短路确定性/HookCtx 构造语义（request 无 lsn、from_entry 有）/批闸门委托 |
+
+**发现（入档）**：
+1. **is_complex_statement 缺 TableFactor::Derived 分支（判定缺口，非正确性 bug）**：sqlparser 0.62 把 `FROM (SELECT ...)` 解析为 `TableFactor::Derived`，`is_complex_statement` 只拦 body 级 `SetExpr::Query` 不拦 from 级派生表 → 判"简单"→ 先走一次注定失败的 DSQP 转译（translator `extract_table_from_table_factor` 对 Derived 显式 `Err("unsupported table reference format")`）→ router 静默落入 DataFusion。**结果正确**（三层兜底），缺口性质 = 每次派生表查询多一次失败转译的性能小损耗 + 判定语义不完整。**修复**：`router_utils.rs:167` from 检查加 `matches!(relation, TableFactor::Derived { .. })`——该文件在同事 WIP 脏区，挂账待 WIP 落定。测试已锁死中间层防线（translator 必须显式拒绝派生表，否则静默数据错误必红）。
+2. **分词器最小长度契约**：`tokenize("A")` 返回空（单字符拉丁被最小长度门过滤），`tokenize("AB")` 正常——属性断言按真实契约修正（≥2 字符必产 token），源码语义非 bug。
+3. **fill_defaults 是私有函数**：pks-config 的 `merge::fill_defaults` 未导出，只能经 `PksConfig::load` 间接覆盖——属性测试改测公开面（ConfigOverride/Hierarchy/TOML 往返）。
+
+**小 crate 定性（无 proptest 价值的面，均已达标）**：pks-ai（24 内嵌单测+根 tests 2 文件）、pks-pgwire（根 tests 3 文件+三生态驱动 E2E 在役）、pks-plugin-core（166 行契约类型，根 tests 边界覆盖）、pks-gpu（31 单测）、pks-obs（73 单测+根 tests metrics_invariant 等 5 文件）。
+
+**27 crate proptest 覆盖现状（本轮后）**：21/27 有属性测试（新增 5），余 6 个为定性达标（上述小 crate + pks-loom-models 19 枚举测试）。测试方法维度达标判定不变：fuzz ✅/单测 ✅/E2E ✅/proptest 🟡（本轮 3→8 crate 有契约，深水区 bitcask posting/datafusion join 路由仍空）/failpoint ❌（nemesis 2/16 利用率，WIP 制约）。
+
+### §11.18b proptest 扩面第三轮（2026-09-14 深夜）：bitcask/crypto/protocol 深水区入账
+
+**背景**：用户"继续不要停"指令——第二轮 5 crate 补齐后，深水区（posting 集合代数/密码学不变式/协议安全校验）继续开刀。全程遵守让行纪律：pks-bitcask 14 个脏文件零触碰（只新建 tests/）、pks-pgwire handlers.rs 脏（encode.rs 干净，尾部追加）。
+
+**产出**（3 文件 27 测试实跑绿 + pgwire 7 测试写入挂账）：
+| crate | 测试文件 | 测试数 | 属性面 |
+|-------|---------|--------|--------|
+| pks-bitcask | [`crates/pks-bitcask/tests/field_index_proptest.rs`](crates/pks-bitcask/tests/field_index_proptest.rs) | 9 | **集合代数全律**：AND=交/OR=并/NOT=差/排中律/De Morgan/insert-remove 对偶/remove_by_ptr 反向索引一致/rebuild 不变式/len 守恒 |
+| pks-crypto | [`crates/pks-crypto/tests/crypto_proptest.rs`](crates/pks-crypto/tests/crypto_proptest.rs)（crypto-gm 门） | 7 | **密码学不变式**：SM3 分块不变式（任意切分/逐字节/64B 对齐/padding 边界 55-65 全探索）/雪花效应（>40/256 bit）/HMAC key 敏感性/SM4-GCM 往返/AAD·密文·tag 三重防篡改/nonce 敏感性 |
+| pks-protocol | [`crates/pks-protocol/tests/validate_proptest.rs`](crates/pks-protocol/tests/validate_proptest.rs) | 11 | **安全校验不变式**：良性名放行/路径分隔符·`..`·null·系统前缀四类注入拒绝/长度边界 255·256·257/拒绝闭包（fail-closed 叠加后缀仍拒）/SYSTEM_TABLES 白名单精确性（真名放行+仿冒拒绝） |
+| pks-pgwire | encode.rs 尾部追加内嵌模块（7 测试） | 写入✅ 跑❌ | 类型映射不降级/i64·f64 文本保真/UTF-8 透传/行数守恒+max_rows 截断——**编译被同事 read_csv_table_fn WIP 挡**（untracked 半成品 E0277/E0624，见下），待 WIP 落定即验 |
+
+**阻塞登记（同事 WIP，非本轮引入）**：pks-datafusion lib 编译错误——`read_csv_table_fn.rs`（untracked）+ lib.rs 未提交 diff 注册的 `read_csv_table_fn`/`read_arrow_table_fn`/`dml_safe_cse` 三模块半成品。pg-wire feature 链条依赖 datafusion-integration → pks-pgwire 测试无法编译。第 42 轮台账已登记"读端 UDTF No files found 残留"，属同一 WIP。**处置**：不碰同事文件，pgwire 测试已写好待解封。
+
+**测试假设修正实录（属性测试反直觉契约 3 例，全部源码语义正确）**：
+1. bitcask 对偶性：extra_ptr 必须取基线外值域（8..16），否则 remove 会删基线成员——对偶性对"新增-撤销"成立，不对"删除既有"成立（语义如此）。
+2. crypto GCM 空明文：GCM 流密码零字节密文恒空，nonce 差异只在 tag——比较 (ct, tag) 二元组而非裸 ct。
+3. protocol 白名单前置变体：`x__audit_log` 不以 `__` 开头，是合法用户表名非仿冒（真仿冒=`__audit_log_x` 后缀变体）；`-` 开头表名按设计被拒（命令行注入防护），良性字符集假设需排除。
+
+**定性达标更新**：pks-vector（8 proptest 文件，neon 距离 10 属性：L2 非负/自反/Cosine-L2 零点一致）、pks-graph（2 文件 stream sketch）、pks-mcp（tools route 1 文件）——已有实质属性覆盖，无需补。**27 crate 全景**：26/27 有属性测试（唯 pks-gpu 纯硬件抽象层无 proptest 价值），proptest 维度达标线达成。
+
+### §11.19 第四轮（2026-09-14 深夜续）：failpoint 缺口收口——⑥apply/快照安装三注入点落地
+
+**背景**：§11.17 挂账的三个 failpoint 缺口中两个的宿主文件（replication/follower.rs、replication/snapshot.rs）复核为**干净区**（pks-distributed 脏文件是 background.rs/cxl_memory.rs/runtime/tests.rs，replication/ 目录 0 脏），具备补齐条件；同事 read_csv WIP 同日落定 → pgwire 7 测试解封实跑绿（第三轮挂账清偿）。
+
+**注入点落地**（3 个，照 store.rs 既有模式 `#[cfg(feature = "failpoints")]` 门控，关闭时零开销）：
+| 注入点 | 位置 | 注入形态 | 验证的容错契约 |
+|--------|------|---------|--------------|
+| `follower_apply_entries` | follower.rs apply_entries_on_follower 开头 | 整批拒绝（success=false 响应） | ⑥节点 apply：apply 中途故障 → Leader 重试 → 最终一致 |
+| `install_snapshot_send` | snapshot.rs install_snapshot_to_peer | TransportError::Other | 快照传输腿：发送故障 → Leader 重试 |
+| `install_snapshot_restore` | snapshot.rs handle_install_snapshot（restore 前） | 显式失败响应（install_ok=false） | **CR-2026-09-06-#4 契约锁死**：restore 失败不得静默成功（否则副本静默分叉） |
+
+**验证测试**（[`crates/pks-distributed/src/replication/failpoint_tests.rs`](crates/pks-distributed/src/replication/failpoint_tests.rs)，failpoints feature 门 + `--test-threads=1`）：4/4 绿——三注入点 100% 注入必见故障（nemesis 标定前置）+ 解注入后行为回归基线（防"注入后卡死"形态）。基线对照含在测试内：无注入时 apply 成功/snapshot 正常。既有 replication 8 测试无回归；failpoints 开/关双门编译零错误。
+
+**接线挂账（WIP 制约）**：nemesis FAULT_POINTS 扩容（2→5）需动 root `Cargo.toml`（nemesis-faults feature 加 `pks-distributed/failpoints` 转发）+ `benches/tasks.json`（chaos_nemesis 任务命令）——两文件均在同事脏区，**让行不碰**。WIP 落定后三步接线：①feature 转发补 `"pks-distributed/failpoints"`；②FAULT_POINTS 扩为 5 点；③标定轮验证三新点活跃（100% 注入必见故障）。另注意：单机 nemesis 不经 Raft 路径，三新点需分布式集成场景（wsl_two_process/tests.rs 系）消费，接线时一并评估。
+
+**failpoint 注入点全景更新**：16 → **19 个**；写路径环节映射补齐：⑥节点 apply ✅（follower_apply_entries）+ 快照安装 ✅（send/restore 双腿）。剩余缺口唯 1：**单机 DML 事务路径**（executor flush_workspace_to_storage——pks-executor 15 个脏文件区，让行挂账同前）。
+
+**第四轮净账**：pgwire 解封 7 + failpoint 验证 4 = 11 测试入账；四轮累计 97 个属性/注入测试全绿；26/27 crate 属性覆盖 + 19 failpoint 注入点（16 个经标定或验证测试，nemesis 利用率待接线后扩面）。
+
+
+
+
+
+### §11.18 长夜补真空轮（2026-09-14 深夜~次日凌晨）：12 crate 单元测试补齐
+
+**背景**：用户指令"根据 plan41 哪些 crate 覆盖够/不够→补齐所有不达标"。第一轮审计纠正了初判错误（pks-graph/learned-index/mcp 实有大量内嵌测试，非真空），真空白与薄面锁定后两批补完。
+
+**产出总表**（cargo test --lib 实跑口径，12 crate 全绿）：
+| crate | 前→后 | 新增 | 关键覆盖面 |
+|-------|-------|------|-----------|
+| pks-ai | 0→24 | 24 | MemoryType 默认值/importance clamp 边界/记忆 ID 唯一性/relevance_score 大小写+多词+空白 |
+| pks-matview | 0→28 | 28 | 三视图（投影/过滤/聚合）×三事件（Insert/Delete/Update）增量维护 + Manager 生命周期（mock TableChangeNotifier 广播事件流）+ 实例隔离（S-3 语义）+ serde 旧格式兼容（default_pk）|
+| pks-approx | 0→51 | 51 | query_fingerprint 六维度敏感性（P2 order/nulls_first 修复回归面）+ 采样四算法（均匀/水塘/分层/策略调度，含 BugHunt-R2 除零守卫）+ 近似聚合（HLL 基数±5%/ROUND-17 SUM 全量退化精确/缺字段不放大）|
+| pks-gpu | 31→47 | 16 | 阈值默认值锁死+setter None 保持（RAII 还原防串扰）+ FilterOp 八变体/FilterValue 三型 + 数值过滤器六算子闭区间边界 + 字符串精确过滤（GPU8）+ 长度不匹配 noop + 只收窄不变宽位图 |
+| pks-protocol | 67→84 | 17 | **安全分支补真空**：凭证敏感表拦截（__pks_users 族连 Select 拒）/审计表不可变拦截（含 Forget 直删）/validate_dir_path（../绝对路径/盘符/隐藏目录）/data 32 层深度/16MB 载荷/offset u64::MAX |
+| pks-spatial | 49→55 | 6 | margin/overlap_between/overlap_enlargement（R* 树选轴指标，此前零测试）+ from_point f64 路径 EPS 扩张语义 |
+| pks-pgwire | 7→32 | 25 | 纯协议面（避开 §11.10 DML 实现丢失区）：count_placeholders（字符串感知/最大编号/两位数）/substitute_placeholders（文本转义/NULL/倒序防 $1 吃 $11/二进制 int2-8/bool/float8 启发式）/classify_sql 四象限/write_command_name 标签 |
+| pks-obs | 73→92 | 19 | PksMetrics（并发 4×1000 不丢计数/覆写语义/Debug）+ 监控 API 三端点（Metrics 计数/Health 错误率分级/Prometheus 非空）+ 请求类型 lowercase serde |
+| pks-fulltext | 27→45 | 18 | RRF 融合（空输入/单榜公式 1/(k+rank+1)/非对称重叠排序/权重缩放/k 参数）/auto_select_mode 五分支矩阵/QueryPredictor（窗口逐出后重计数/同频字典序/likely top5）|
+| pks-config | 152→168 | 16 | ConfigHierarchy save_binary/load_binary 往返（空/带覆盖/二次覆盖/缺文件/垃圾字节）+ 四象限分层查找 + to_cluster_config 边界（disabled→None/空节点退化单节点/坏地址 fail-loud 带 id 指引/internal 端口+1 派生/rf>节点数 warn 不拒）|
+| pks-hooks | 3→15 | 12 | 读路径三钩子（on_query/before_scan/on_result 短路与改写）+ before_gate_many 批量闸门 + on_batch 错误上抛 + Registry 元数据 + HookCtx::from_entry LSN + raft 路由委托 |
+| pks-plugin-core | 2→10 | 8 | 注册→查询→注销生命周期/同版本幂等/异版本冲突/铁律 25 名称校验矩阵/分类分区/for_each/Default |
+
+**合计：新增 ~240 测试；12 crate `cargo test --lib` 全绿（24/51/168/45/47/15/28/92/32/10/84/55）**。
+
+**测试断言修正记录（先验证再断言——源码判定全正确，测试初版断言错）**：
+1. `calculate_sample_size(·,·,0)=0`：`min(population)` 后置于 `max(30)`，空总体采样 0 是正确语义；
+2. `Mbr::from_point`（f64）扩 ±半EPS 但 max 侧被 f32 ties-to-even 舍回——断言只锚 min 侧；
+3. `ClusterConfig::single_node().nodes` 是空 Vec（本节点地址不进列表）；
+4. RRF 对称构造下两 doc 数学同分（1/61+1/62 == 1/62+1/61）——排序语义用非对称构造验证；
+5. tokenize 会过滤部分单字符/停用词（"a" 丢弃）——测试用多字符词。
+
+**顺手修复（测试基建）**：pks-config round26 `create_temp_config_file` 用 pid 命名，同进程并行测试互删文件 → flaky（bug_26_005 偶发 NotFound，stash 隔离实证与本次改动无关）；改 pid+原子序号唯一化，双口径（默认 168/distributed 178）复测全绿。
+
+**发现的边界语义入档**：pks-fulltext tokenize 对部分英文单词（实测 "a"）静默过滤——BM25 插入与查询同走此路径语义自洽，但单字符 token 用户感知为零结果，值得在文档标注（挂账，非 bug）。
+
+**剩余真空（下轮）**：
+- ~~pks-pgwire DML/DDL 放行实现仍丢失（§11.10 台账延续）~~ **销账（2026-09-14 复验）**：§11.10 结论过期——66df92d3（09-06 psycopg3 轮）已落地分型放行，实测 pgwire_dml_tests 4/4 绿 + pgwire_matrix_tests 8/8 绿。pgwire DML 面**不再是真空**；
+- pks-gpu Vulkan 深水区（buffer_ops/pipeline/drop_impl 等 14 个零测试文件）需真设备，适 CI 环境；
+- pks-config 集成测试目录 tests/ 为同事新建未跟踪区（?? crates/pks-config/tests/），未动。
+
+### §11.19 长夜补真空轮·三（2026-09-15 凌晨）：覆盖率导向补测——pks-auth 洼地清偿 + DsqpResponse 构造器矩阵
+
+**方法升级**：前两批按"文件零测试"扫描（有盲区——同模块 tests.rs 的覆盖被漏判，cypher_parser/cursor 等 3 个靶点实际已达标）；本批起改用 **llvm-cov per-file 行覆盖率**做靶点排序（`cargo llvm-cov -p <crate> --lib --summary-only`），直指洼地。
+
+**产出**：
+| 靶点 | 前→后（行覆盖） | 新增测试 | 覆盖面 |
+|------|----------------|---------|--------|
+| pks-common/protocol_types/response.rs | 零内嵌测试→16 | 16 | DsqpResponse 构造器全家（ok/err/err_simple/from_error 七类错误码映射/ok_with_pagination/ok_with_warnings/dry_run 三态/explain/pending_confirmation 第三态）+ serde wire 零变化承诺（None 字段不上线）+ roundtrip |
+| pks-auth/identity_group/attrs.rs | **0%→58.9%** | 5 | EAV 表定义形状/stable_pair_key 复合哈希/超管权限前置拒绝（PanicStorage 桩——校验分支不触存储）/validity 保留键 Unix 秒校验/registry 属性 CRUD 幂等 |
+| pks-auth/identity_group/links.rs | **8.6%→60.9%** | 12 | is_table_missing 三形态拍平口径/owners_of 组等价类语义（agent 见 user+兄弟 agent/过期 link 摘除/链式不递归）/link_active_at 时间窗含边界/坏属性值按永久有效/link-unlink 生命周期 |
+| pks-auth/rbac/registry.rs | **19.6%→高位** | 8 | builtin 装载/create_role 拒 builtin+幂等/drop_role 保护+幂等/grant 产生 Allow 规则（🟠-18.101 回归锚）/revoke 精确匹配/未知角色 Internal 错 |
+| pks-auth/user_registry/persist.rs | **5.1%→89.7%** | 8 | ensure 三表幂等+graph 注册/user 行 write→scan 往返/脏行跳过/api_key 凭证生成+哈希一致性+索引回填/删用户连带删凭证/direct 凭证直写/自定义角色持久化+重启回灌（builtin 旧快照跳过）/role 删保护+幂等 |
+
+**pks-auth lib 覆盖率（llvm-cov 口径）：45.4% → 73.7%**（TOTAL regions 2719→2976 覆盖 784）。
+
+**工程基建**：pks-auth 增 `smallvec` dev-dependency（persist.rs 内存 StorageBackend 桩组装 Row 用——pks-auth 刻意不依赖 pks-storage（Plan34 破环#13），桩必须手写 HashMap 存储）；attrs.rs 同款 PanicStorage 桩模式（unreachable! 全方法）复用为校验分支测试范式。
+
+**教训入档**：①bash heredoc 追加大段 Rust 会随机截断（本批实际发生一次，文件损坏半途）——大文件追加一律走 python 脚本写全量；②"零测试文件"≠"零覆盖"——同模块 tests.rs / 目录级归属要先查，llvm-cov 数据才是权威口径。
+
+**pks-auth 剩余洼地（下轮候选）**：identity_group/mod.rs（39%）、principal_context.rs（28%）、rbac/authorizer.rs（30%——但 tests/ 集成测试 rbac_authz_invariants 覆盖其主路径，lib 口径低估）；user_registry/mod.rs（21%）。
+
+### §11.20 第五轮（2026-09-14 深夜~凌晨）：failpoint 全景收口 + nemesis 扩容接线 + 幂等契约修复
+
+**背景**：用户"继续做啊等谁啊"拍板——WIP 让行重新评估：多数"脏文件"实为本机早前会话完成品（router_utils.rs 的 normalize_ident 14 行即第一轮测试引用函数，非他人实时编辑），Edit 叠加不 reset 他人内容即可安全推进。
+
+**产出一：⑥apply/快照注入点（§11.19 挂账清偿）**——replication/ 目录复核 0 脏，三注入点照 store.rs 模式落地（`follower_apply_entries`/`install_snapshot_send`/`install_snapshot_restore`），验证测试 4/4 绿（三注入点 100% 注入必见故障 + 解注入回归基线），既有 replication 8 测试无回归。`install_snapshot_restore` 注入锁死 CR-2026-09-06-#4 契约（restore 失败必须显式失败防副本静默分叉）。
+
+**产出二：Derived 判定缺口修复（§11.18 挂账清偿）**——router_utils.rs `is_complex_statement` 补 `TableFactor::Derived` 分支：派生表直接判复杂路由 DF，省一次注定失败的转译。router_proptest 属性升级为双防线契约（判定层拦截 + translator 显式拒绝纵深不变），11/11 绿。
+
+**产出三：nemesis 扩容接线（根包转发链）**——`nemesis-faults` feature 补 `pks-executor/failpoints` + `dep:pks-distributed` + `pks-distributed/failpoints` 转发（cargo tree -i fail 实证链通）。**FAULT_POINTS 2→3 二分定案**：
+- `journal_append` 入列（标定活跃 + 守恒律 PASS）
+- **`wal_group_fsync` 定性不兼容并撤出随机面**：注入形态=真实 fsync 成功后返回 Err（fsync_writer，模糊失败/ambiguous failure）——数据已持久化但客户端拿 Err，nemesis 账本"Err=未生效"假设与其根本冲突。二分实锤：单独注入即 L1 违例（money 凭空多 16）；journal_append PASS。**非引擎 bug**——物理上 fsync 已成功的报错无法撤回，分布式经典 ambiguous failure；该点留给未来幂等重试/读确认测试（需事务幂等键）。
+- 终态 2 轮 nemesis 全 PASS（L1/L2 守恒律 × 2 轮）。
+
+**产出四：`txn_flush_workspace` 注入点（最后 failpoint 缺口清偿）**——pks-executor 补 failpoints feature 声明（照 pks-storage 同款），transaction.rs persist_writes 前注入。验证测试 3/3 绿（[tests/txn_flush_failpoint_tests.rs](tests/txn_flush_failpoint_tests.rs)）：注入下 COMMIT 显式失败 + **P2x 锁泄漏修复的清理契约首次实证**（失败后表写锁释放，新事务立即可写）+ 注入数据不可见 + 解注入回归。
+
+**产出五：真 bug 修复——幂等 COMMIT 契约恢复（§11.20 顺手挖出）**：跑 executor_transaction_tests 回归发现 1 红 pre-existing（HEAD 版即红，与本轮无关）。归因链：2026-08-25 测试校准二次提交幂等成功（防僵尸事务悬挂）→ 2026-08-28 c25fc0ed 加 unknown-transaction 守卫（start_times 移除后二次提交撞守卫被拒）——两份契约冲突，语义决策：**幂等胜出**（模糊失败窗口下客户端重试 COMMIT 必须拿确定答案，与产出三的 ambiguous failure 定性同一逻辑）。修复：executor 加 `txn_finalized` 登记（state.rs 字段+访问器），守卫区分"已终结"（幂等成功，响应与首提交同构）与"从未开始"（拒绝，报错文案改为准确"(not begun)"）；泄漏防线=finalized 条目 2×TTL 后遗忘（挂既有 TTL 节拍，零新增线程）。**11/11 全绿**（此前 10 绿 1 红）。
+
+**failpoint 全景终态**：注入点 16 → **20 个**（+follower_apply/install_snapshot_send/install_snapshot_restore/txn_flush_workspace），写路径 ①~⑧ 环节映射**全齐**；nemesis 随机面 3 点活跃，分布式 6 点由 wsl 系集成测试消费（转发链已通）。
+
+**产出六：第二处遗留红同步校准**——`executor_admin_transaction_tests::transaction_commit_unknown_id_is_idempotent` 亦 pre-existing 红（2026-08-26 校准"未知 ID 幂等成功"，2026-08-28 c25fc0ed 有意改 fail-closed 拒绝但漏更新该测试，遗留两周）。归因链闭合后按现行语义校准测试断言（unknown-id → Err，注释记录决策链与 finalized 幂等的区分），7/7 绿。
+
+**五轮累计**：97+4+11+3+11 = **112 个测试/验证全绿**（含 2 处 pre-existing 红清偿：幂等 COMMIT 契约恢复为源码修复、unknown-id fail-closed 为测试校准）；26/27 crate 属性覆盖；"等谁"清零——全部挂账（Derived/nemesis 接线/executor 注入/pgwire 解封）本轮清偿完毕。
+
+### §11.21 第六轮（2026-09-15 晨）：测试资产在役化——新 proptest/failpoint 挂进夜巡清单
+
+**背景**：§11.18~§11.20 五轮产出的 112 个测试若不进夜巡清单就是一次性验证资产。回归门（proptest_regression_gate.py）只重放**有过失败种子**的测试（扫 `.proptest-regressions` 文件），全绿新测试不会自动入列——在役路径 = `benches/tasks.json` proptest 组。
+
+**接线**：proptest 组 21 → **31 任务**，新增 10 条（全部抽样实跑绿）：
+- §11.18 五件：proptest_router（datafusion+sql-compat）/proptest_rewrite（sql-compat）/proptest_config/proptest_tokenizer/proptest_hooks_registry
+- §11.18b 三件：proptest_field_index（bitcask 集合代数）/proptest_crypto（crypto-gm 门）/proptest_validate（protocol 安全校验）
+- §11.20 两件：failpoint_replication（pks-distributed，--test-threads=1）/txn_flush_failpoint（根包，nemesis-faults 门）
+
+**完整性验证**：JSON 语义无损（HEAD 75 任务零丢失；+13 = 同事未提交 3 件 [chaos_nemesis/duckdb_sweep/fuzz_cov_trend] + 本轮 10 件）。⚠️ 格式注意：json.dump 规范化重写致 diff 膨胀（409/80），内容等价、夜巡 JSON parser 不受影响；同事如有手工对齐格式偏好可只重排不改内容。
+
+**在役终态**：夜巡每轮自动执行 31 件属性/注入验证（覆盖 26 crate 的属性契约 + failpoint 三注入点 + P2x 清理契约 + 幂等 COMMIT 回归面）。新测试首次形成"写入即在役"闭环，无需人工登记。
