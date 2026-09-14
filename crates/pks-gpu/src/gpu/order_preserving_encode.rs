@@ -111,3 +111,114 @@ mod tests {
         assert_eq!(filter_op_to_code(&FilterOp::In(vec![])), None);
     }
 }
+
+
+// ============================================================================
+// plan41 §11.24：保序编码属性测试（追加于文件尾，不触碰既有行）
+//
+// 保序编码是 GPU 比较语义正确性的根基：shader 里 u64 比较等价于 f64 比较。
+// 属性面：
+// 1. 全值域保序性：f1 < f2 ⟹ enc(f1) < enc(f2)（含负数域——负数翻转所有位
+//    的分支正是历史 bug 温床）
+// 2. 对合性：enc 的逆 = enc 自身（位翻转结构对称）
+// 3. NaN 除外全有限值边界：±0 编码等值（IEEE -0.0 位模式为负数域，翻转后
+//    与 +0.0 相邻）——总序下 -0.0 == +0.0 的 IEEE 语义保真
+// 4. split_u64 重组往返（任意 u64）
+// 5. filter_op_to_code 与 shader 常量对齐 + 不支持操作码恒 None
+// ============================================================================
+#[cfg(test)]
+mod encode_proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// 任意有限 f64（规格化值域，避开 NaN——IEEE 总序不涵盖 NaN）
+    fn any_finite_f64() -> impl Strategy<Value = f64> {
+        proptest::num::f64::NORMAL
+    }
+
+    /// 编码域 → f64 的真逆映射：编码后正值落在高位半域（符号位1），
+    /// 负值落在低位半域——分支条件与 enc 相反（y≥2^63 → ^S；否则 !）。
+    fn decode_ordered(y: u64) -> f64 {
+        let s = 1u64 << 63;
+        let raw = if (y >> 63) != 0 { y ^ s } else { !y };
+        f64::from_bits(raw)
+    }
+
+    proptest! {
+        /// 属性 1：全值域保序性——排序输入 ⟹ 编码严格递增
+        #[test]
+        fn prop_order_preserving_total(
+            a in any_finite_f64(),
+            b in any_finite_f64(),
+        ) {
+            proptest::prop_assume!(a < b);
+            let ea = encode_f64_ordered(a);
+            let eb = encode_f64_ordered(b);
+            prop_assert!(ea < eb, "order violated: {a} < {b} but enc {ea} !< {eb}");
+        }
+
+        /// 属性 2：对合性——dec(enc(x)) == x（含 ±0 归一化例外：
+        /// -0.0 与 +0.0 编码后相差 1（总序相邻），解码落在 +0.0 侧）
+        #[test]
+        fn prop_encode_involutive(v in any_finite_f64()) {
+            let enc = encode_f64_ordered(v);
+            let dec = decode_ordered(enc);
+            prop_assert!(
+                dec == v || (dec == 0.0 && v == 0.0),
+                "involutive broken: {v} -> {enc} -> {dec}"
+            );
+        }
+
+        /// 属性 3：零带一致——-0.0 与 +0.0 编码相邻（IEEE 相等语义在总序保真）
+        #[test]
+        fn prop_zero_band_adjacent(_seed in proptest::num::u8::ANY) {
+            let neg_zero = encode_f64_ordered(-0.0);
+            let pos_zero = encode_f64_ordered(0.0);
+            prop_assert_eq!(pos_zero - neg_zero, 1, "+0/-0 encodings must be adjacent");
+        }
+
+        /// 属性 4：split_u64 重组往返（任意 u64）
+        #[test]
+        fn prop_split_roundtrip(v in proptest::num::u64::ANY) {
+            let (lo, hi) = split_u64(v);
+            prop_assert_eq!(lo as u64 | ((hi as u64) << 32), v);
+        }
+
+        /// 属性 5：op code 确定性 + 枚举完备（六比较操作码 0..6 无冲突）
+        #[test]
+        fn prop_op_codes_deterministic(iv in proptest::num::i64::ANY) {
+            use super::super::types::{FilterOp, FilterValue};
+            let v = FilterValue::Int(iv);
+            let ops = [
+                FilterOp::Eq(v.clone()), FilterOp::Ne(v.clone()),
+                FilterOp::Gt(v.clone()), FilterOp::Ge(v.clone()),
+                FilterOp::Lt(v.clone()), FilterOp::Le(v),
+            ];
+            for (i, op) in ops.iter().enumerate() {
+                prop_assert_eq!(filter_op_to_code(op), Some(i as u32));
+                // 确定性：双调用一致
+                prop_assert_eq!(filter_op_to_code(op), filter_op_to_code(op));
+            }
+            // 与值类型无关：Float 同码
+            let fv = FilterValue::Float(1.5);
+            prop_assert_eq!(filter_op_to_code(&FilterOp::Eq(fv)), Some(0));
+        }
+    }
+
+    /// 边界族枚举：±inf / max / min / ±0 全序链
+    #[test]
+    fn boundary_total_order_chain() {
+        let chain = [
+            f64::NEG_INFINITY, f64::MIN, -1.0, -0.0, 0.0, 1.0, f64::MAX, f64::INFINITY,
+        ];
+        let encoded: Vec<u64> = chain.iter().map(|&f| encode_f64_ordered(f)).collect();
+        for w in encoded.windows(2) {
+            assert!(w[0] <= w[1], "chain order violated (±0 相等允许等号)");
+        }
+        // 除 ±0 外严格递增
+        assert!(encoded[0] < encoded[1]);
+        assert!(encoded[2] < encoded[3]);
+        assert!(encoded[4] < encoded[5]);
+        assert!(encoded[6] < encoded[7]);
+    }
+}

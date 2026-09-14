@@ -71,7 +71,7 @@ set +e
 (cd "crates/${TARGET}" && CARGO_TARGET_DIR="${MUTANTS_TARGET_DIR}" cargo mutants \
     ${FEATURES:+--features "${FEATURES}"} \
     --gitignore true \
-    --timeout 120 \
+    --timeout 900 \
     --build-timeout 900 \
     "${JOBS_ARGS[@]}" \
     "${FILES[@]}" \

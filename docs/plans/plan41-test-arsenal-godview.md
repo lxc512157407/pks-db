@@ -1624,3 +1624,19 @@ plan41 §5.5 #7 声称"700 万语料已跑 161 万条"，sweep v3/v4 mismatch �
 **终态：wsl_follower_apply_injection / wsl_raft_log_append_injection / wsl_no_env_no_arming（阴性对照）3/3 绿（44s）**——⑥apply 与 ⑤raft_log 注入点首次在真多进程消费，FAILPOINTS 跨进程布防通道全链验证（环境变量 → setup_failpoints 自解析 → cfg 注册表 → 注入点触发）。
 
 **grad3 mutation 启动**（夜间窗口长跑）：scripts/run-mutants-grad3.sh 两 profile——pks-executor **/transaction.rs（幂等契约+P2x 清理面）+ pks-distributed **/replication/{follower,snapshot}.rs（注入点+registry 语义面，failpoints feature）。继承 grad2 全部教训（三层硬预检/工作区相对 glob/专用 target/强制串行）。存活突变 = 新属性/注入测试的强度直接度量。
+
+### §11.24 第九轮（2026-09-15 凌晨续）：pks-gpu 深水区开工——零 Vulkan 纯逻辑面属性测试
+
+**背景**：用户"显卡我们都有"——pks-gpu 20 文件 5492 行盘点：零测试 14 文件中真需设备的只有一半（buffer_ops/distance_gpu/executor 等 Vulkan 管线面），**纯逻辑面可立即测试**：order_preserving_encode.rs（保序编码——GPU 比较语义正确性的数学根基）+ VulkanBufferPool（buffer_pool.rs，纯 bookkeeping 无 Vulkan 调用）。
+
+**产出**（2 文件 7 属性，双 feature 门全绿）：
+| 面 | 属性 | 结果 |
+|----|------|------|
+| 保序编码（order_preserving_encode.rs 尾部追加 proptest mod） | ①全值域保序 f1<f2⟹enc(f1)<enc(f2)（负数翻转位分支全覆盖）②真逆映射 dec(enc(x))==x（±0 归一化例外）③±0 编码相邻（IEEE 相等语义总序保真）④split_u64 重组往返 ⑤op code 确定性+Float/Int 同码 ⑥±inf/max/min 边界全序链 | 6/6 绿 |
+| BufferPool（buffer_pool.rs 尾部追加 pool_proptests） | 随机操作序列（≤60 步 Release/Acquire/Drain）vs 镜像 HashMap 模型逐步一致：release 接受⟺容量未满 / acquire 取出必为此前 release 进同 size 池的 handle（不串池）/ drain 排空守恒 | 1/1 绿（256 cases） |
+
+**排障**：①decode 逆映射初版数学写错（enc 在编码域的分支条件与动作需对调，非自对合）——属性测试抓的是**测试自己的假设错误**，修正后过；②PooledGpuBuffer 无 Debug——panic 消息改字段级格式化。
+
+**回归**：pks-gpu gpu 门 65/65、非 gpu 门 53/53 全绿（原 47 测试无回归）。
+
+**grad3 mutation 进行中**：pks-executor transaction.rs 93 mutants 串行长跑（首次启动基线 410 测试 121.8s 恰好撞 120s 超时——timeout 提至 900 后预检全过）。

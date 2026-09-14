@@ -31,6 +31,8 @@ naga = { version = "29", features = ["glsl-in", "spv-out"] }
 
 [dev-dependencies]
 tempfile = "3"
+# plan41 §11.24 保序编码属性测试
+proptest = "1"
 
 # plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
 [lints]
