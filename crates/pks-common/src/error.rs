@@ -137,7 +137,8 @@ pub enum PksError {
     Io(#[from] std::io::Error),
 
     /// 带操作上下文的 IO 错误：context 描述"做什么"，source 保留底层 io::Error 源链（铁律 19）
-    #[error("{context}")]
+    /// Display 输出 context + source 链，便于排查（plan41 §11.12）
+    #[error("{context}: {source}")]
     IoContext {
         context: String,
         #[source]

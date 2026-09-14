@@ -209,7 +209,7 @@ pub fn fast_scan_values_v2_projected(
 /// 字节宽度与 `encode_v3_value`/`decode_v3_typed` 的编码映射严格一致
 /// （I64/U64/F64 → 8B；Bool → 1B；其余运行时均为 SmallStr/String/Json → 4B len + bytes）。
 /// 越界返回 `None`（数据畸形，整体解码失败）。
-fn skip_v3_typed(ft: &pks_common::entity::FieldType, data: &[u8], pos: &mut usize) -> Option<()> {
+pub(super) fn skip_v3_typed(ft: &pks_common::entity::FieldType, data: &[u8], pos: &mut usize) -> Option<()> {
     use pks_common::entity::FieldType;
     match ft {
         FieldType::I64 | FieldType::F64 => {
@@ -234,7 +234,7 @@ fn skip_v3_typed(ft: &pks_common::entity::FieldType, data: &[u8], pos: &mut usiz
 
 /// 读取变长字符串的 4B 长度前缀并推进 `*pos` 到载荷末尾（不读载荷内容）。
 /// 返回 `Some(())` 表示跳过成功；越界返回 `None`。
-fn decode_v3_string_size(data: &[u8], pos: &mut usize) -> Option<()> {
+pub(super) fn decode_v3_string_size(data: &[u8], pos: &mut usize) -> Option<()> {
     if *pos + 4 > data.len() {
         return None;
     }

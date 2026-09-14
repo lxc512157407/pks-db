@@ -1,7 +1,7 @@
 /// 范围扫描和辅助操作实现
 use pks_common::error::PksResult;
 use crate::bitcask_backend::open::BitcaskBackend;
-use crate::bitcask_backend::serialize::deserialize_row_shared;
+use crate::bitcask_backend::serialize::deserialize_row_with_graph;
 use crate::bitcask_backend::utils::get_field_names;
 use pks_common::value::Row;
 
@@ -21,11 +21,20 @@ impl BitcaskBackend {
                 key >= start && key < end
             })?;
 
+        // Bug修复（覆盖率补测发现）：schema 表写入 V3 格式（首字节 0x03），
+        // 原 deserialize_row_shared 只认 V2/BINCODE/JSON，V3 行被静默丢弃 →
+        // schema 表范围扫描恒返回空。改用 get_impl 同款的 graph 路径（V3 typeless
+        // decode 依赖 schema 字段类型表，graph 版内部自动取）。
         let shared_fn = get_field_names(table, &self.entity_graph_arc());
         let mut rows: Vec<Row> = Vec::with_capacity(values.len());
         for value_bytes in &values {
             let plain = self.open_value_bytes(value_bytes)?;
-            if let Some(row) = deserialize_row_shared(&plain, &shared_fn) {
+            if let Some(row) = deserialize_row_with_graph(&plain, table, &self.entity_graph_arc())
+                .or_else(|| {
+                    // graph 路径失败时按 shared_fn 兜底（无 schema 表的 V2/BINCODE 行）
+                    crate::bitcask_backend::serialize::deserialize_row_shared(&plain, &shared_fn)
+                })
+            {
                 rows.push(row);
             }
         }

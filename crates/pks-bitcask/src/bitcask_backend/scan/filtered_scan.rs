@@ -3,9 +3,9 @@ use pks_common::error::PksResult;
 use pks_common::protocol_types::FilterOp;
 use crate::bitcask_backend::open::BitcaskBackend;
 use crate::bitcask_backend::serialize::{
-    deserialize_row_shared, raw_field_matches_binary,
+    deserialize_row_shared, deserialize_row_with_graph, raw_field_matches_binary,
 };
-use crate::bitcask_backend::utils::get_field_names;
+use crate::bitcask_backend::utils::{get_field_names, get_field_types};
 use pks_common::value::CompactValue;
 use pks_common::value::Row;
 use pks_common::backend_utils::filter_rows;
@@ -64,6 +64,7 @@ impl BitcaskBackend {
         }
 
         let shared_fn = get_field_names(table, &self.entity_graph_arc());
+        let field_types = get_field_types(table, &self.entity_graph_arc());
         let capacity = self.engine.count(table).unwrap_or(0) as usize;
         // Bug修复：并发下 record_count 虚高可能触发 capacity overflow，限制预分配上限。
         let safe_capacity = capacity.min(1_048_576);
@@ -83,9 +84,12 @@ impl BitcaskBackend {
                 let plain_ref = plain.as_slice();
                 let passes = filters.iter().all(|(field, cv_val)| {
                     let op = FilterOp::Eq(cv_val.clone().into());
-                    raw_field_matches_binary(plain_ref, field, cv_val, &op, &shared_fn)
+                    raw_field_matches_binary(plain_ref, field, cv_val, &op, &shared_fn, &field_types)
                 });
-                if passes && let Some(row) = deserialize_row_shared(plain_ref, &shared_fn) {
+                // Bug修复：V3 格式行用 graph 版反序列化（与 get_impl 一致）
+                if passes && let Some(row) = deserialize_row_with_graph(plain_ref, table, &self.entity_graph_arc())
+                    .or_else(|| deserialize_row_shared(plain_ref, &shared_fn))
+                {
                     rows.push(row);
                 }
             })?;
