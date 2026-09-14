@@ -2246,3 +2246,9 @@ git log 确认第 36-38 轮已由并行会话入账（真 bug #7/#9/#10 修复 +
 ## 今日提交链（7 个）
 c5d5208b 113 测试文件 → 26107984 V3 修复 → ebc4dc4d utils 闭包 → 6b97d4d0 台账
 → 6beb2a43 缺陷 #2 → cfe34554 bulk 深测 → f3025d5a recluster 深测
+
+## distributed 补测（12:10）
+- storage_impl 34.32% → 34.59%（+0.27；TOTAL 67.23→67.29）
+- 接口面已全（replace_binary + two_phase 生命周期补齐），剩余缺口在
+  leader_dml 深分支/转发失败路径（需复杂拓扑模拟，投入产出比低，挂下轮）
+- distributed 245 测试全绿
