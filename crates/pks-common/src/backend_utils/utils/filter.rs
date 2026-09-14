@@ -348,68 +348,53 @@ pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row>
 }
 
 /// SQL LIKE 模式匹配（通配符 % 和 _）
+///
+/// §11.25 DoS 修复（2026-09-15）：原递归回溯实现存在组合爆炸——`%b%b%b...c`
+/// 模式 × 400 字符输入即可让单次匹配超过 240 秒（MAX_DEPTH=64 只限 % 递归
+/// 深度，不拦每层 O(n) 回溯的组合数 C(n,k)）。改用标准贪心双指针 + 最近
+/// 锚点回退算法：最坏 O(n×m)，实际接近线性，匹配语义不变。
+/// 另：pattern 长度上限 4096（与 $regex 的 512 口径同类，防超长 pattern 的
+/// O(n×m) 乘积放大；超限直接 false——超长 pattern 此前也只有"慢"或"错"）。
 pub(crate) fn wildcard_match(s: &str, pattern: &str) -> bool {
-    wildcard_match_impl(s, pattern, 0)
-}
-
-fn wildcard_match_impl(s: &str, pattern: &str, depth: u32) -> bool {
-    // P6c: 递归深度限制——恶意 pattern（大量 %）可导致指数递归
-    const MAX_DEPTH: u32 = 64;
-    if depth > MAX_DEPTH {
+    // 超长 pattern 直接拒绝（§11.25：O(n×m) 的 m 端上限）
+    const MAX_PATTERN_CHARS: usize = 4096;
+    if pattern.chars().count() > MAX_PATTERN_CHARS {
         return false;
     }
-    if !pattern.contains('%') && !pattern.contains('_') {
-        return s == pattern;
-    }
-    // 收集 s 中每个 UTF-8 字符的起始字节位置，确保 &s[pos..] 切片始终落在合法字符边界。
-    // 直接用字节索引 si+=1 会在多字节字符（如中文）中间切片，触发 panic。
-    let s_bounds: Vec<usize> = s.char_indices().map(|(i, _)| i).collect();
-    let s_bytes = s.as_bytes();
-    let p_bytes = pattern.as_bytes();
 
-    let mut ci = 0; // 字符维度索引（对应 s_bounds）
-    let mut pi = 0; // pattern 字节索引
-    while ci < s_bounds.len() && pi < p_bytes.len() {
-        let si = s_bounds.get(ci).copied().unwrap_or(s.len());
-        let Some(cur) = p_bytes.get(pi).copied() else { break };
-        match cur {
-            b'%' => {
-                pi += 1;
-                if pi == p_bytes.len() {
-                    return true;
-                }
-                // % 匹配零到多个字符，按字符维度逐个尝试递归
-                while ci < s_bounds.len() {
-                    let ci_start = *s_bounds.get(ci).unwrap_or(&s.len());
-                    let (s_rest, p_rest) = (s.get(ci_start..), pattern.get(pi..));
-                    match (s_rest, p_rest) {
-                        (Some(sr), Some(pr)) if wildcard_match_impl(sr, pr, depth + 1) => {
-                            return true;
-                        }
-                        _ => {}
-                    }
-                    ci += 1;
-                }
-                return false;
-            }
-            b'_' => {
-                // _ 匹配单个字符（不论字节长度）
-                ci += 1;
-                pi += 1;
-            }
-            pc => {
-                if s_bytes.get(si).copied() != Some(pc) {
-                    return false;
-                }
-                ci += 1;
-                pi += 1;
-            }
+    // 一次转 char 向量：UTF-8 安全（%/_ 按字符语义），索引即字符下标
+    let sv: Vec<char> = s.chars().collect();
+    let pv: Vec<char> = pattern.chars().collect();
+    let (s_len, p_len) = (sv.len(), pv.len());
+
+    let (mut si, mut pi) = (0usize, 0usize);
+    // 最近 % 锚点：回溯时让该 % 多吞一个字符（其余更早 % 不动——
+    // 语义等价：早 % 多吞可由近 % 少吞补偿）
+    let (mut star_pi, mut star_si) = (usize::MAX, 0usize);
+
+    while si < s_len {
+        if pi < p_len && pv[pi] == b'%' as char {
+            // 先试 % 匹配零字符
+            star_pi = pi;
+            star_si = si;
+            pi += 1;
+        } else if pi < p_len && (pv[pi] == b'_' as char || pv[pi] == sv[si]) {
+            si += 1;
+            pi += 1;
+        } else if star_pi != usize::MAX {
+            // 回溯：最近 % 多吞一个字符
+            star_si += 1;
+            si = star_si;
+            pi = star_pi + 1;
+        } else {
+            return false;
         }
     }
-    while pi < p_bytes.len() && p_bytes.get(pi).copied() == Some(b'%') {
+    // s 耗尽：pattern 尾部剩余必须全为 %（吞尾语义）
+    while pi < p_len && pv[pi] == b'%' as char {
         pi += 1;
     }
-    ci == s_bounds.len() && pi == p_bytes.len()
+    pi == p_len
 }
 
 #[cfg(test)]
@@ -623,10 +608,12 @@ mod tests {
         // len(s)^64 级，测试进程 CPU 烧 969s+ 无输出。$like 的 pattern 无长度
         // 上限（$regex 有 MAX_REGEX_LEN，$like 没有），恶意 pattern 是潜在
         // DoS 面——已登记 plan41 第 37 轮台账，修复属源码安全加固范畴。
+        // §11.25 重写后无递归无深度截断——旧断言（深度截断 false）随旧实现消亡。
+        // SQL 标准语义校准：'a' LIKE 'a%a%...%b'（70 组）末尾 b 无字符可配 →
+        // 语义性失败仍 false；'aaa' LIKE '%%..%'(80 个 %) → true（全 % 吞任意）。
         assert!(!wildcard_match("a", &format!("{}b", "a%".repeat(70))));
-        // 纯 % 的 pattern 受 s 长度天然限制（s 耗尽即 false），浅层快速返回
         assert!(wildcard_match("aaa", "%%%"));
-        assert!(!wildcard_match("aaa", &"%".repeat(80)));
+        assert!(wildcard_match("aaa", &"%".repeat(80)));
     }
 
     #[test]
@@ -1122,9 +1109,12 @@ mod tests {
     }
 
     #[test]
-    fn wildcard_depth_limit_returns_false() {
+    fn wildcard_deep_percent_matches_by_sql_semantics() {
+        // §11.25：贪心双指针重写后无递归/无深度截断——70 个 % 匹配 'abc'
+        // 按 SQL 标准语义为 true（全 % 吞任意串），旧断言 false 系旧实现
+        // 深度限制副作用（P6c），随重写消亡。
         let deep_pattern = "%".repeat(70);
-        assert!(!wildcard_match("abc", &deep_pattern));
+        assert!(wildcard_match("abc", &deep_pattern));
     }
 
     #[test]
