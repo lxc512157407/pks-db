@@ -31,6 +31,7 @@ impl NodeRpcClient for TestRpc {
         _table: &str,
         _key: i64,
         _v: &[CompactValue],
+        _field_names: &[String],
     ) -> PksResult<()> {
         Err(PksError::Internal("not used".into()))
     }
@@ -40,6 +41,7 @@ impl NodeRpcClient for TestRpc {
         _table: &str,
         _key: i64,
         _v: &[CompactValue],
+        _field_names: &[String],
     ) -> PksResult<()> {
         Err(PksError::Internal("not used".into()))
     }

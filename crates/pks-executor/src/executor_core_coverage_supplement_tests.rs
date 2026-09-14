@@ -777,6 +777,7 @@ fn test_select_with_ordering() {
         order_by: vec![crate::protocol::OrderBy {
             field: "age".to_string(),
             direction: crate::protocol::SortDirection::Asc,
+            nulls_first: None,
         }],
         ..Default::default()
     };
