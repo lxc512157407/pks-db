@@ -217,6 +217,12 @@ impl Role {
                     perm(Insert, Resource::Cluster),
                     perm(Update, Resource::Cluster),
                     perm(Delete, Resource::Cluster),
+                    // §11.25 权限域确认修复：Begin/Commit/Rollback 映射到
+                    // TransactionControl，此前不在任何内置角色域——read_write
+                    // 有 DML 权限却无法使用显式事务（真功能缺陷，既有测试全
+                    // 走 super_admin 旁路从未暴露）。能写即能包事务；只读
+                    // 角色维持无事务（fail-closed 不变）。
+                    perm(TransactionControl, Resource::Cluster),
                 ],
                 is_builtin: true,
             },

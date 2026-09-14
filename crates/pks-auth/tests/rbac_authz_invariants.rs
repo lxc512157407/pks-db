@@ -316,3 +316,87 @@ fn allow_role_with_specific_table_only() {
     let result_users = authorizer.authorize(&principal, &ctx_users).unwrap();
     assert!(!result_users.is_allow(), "users 表必须 Deny");
 }
+
+// ============================================================================
+// §11.25 权限域确认修复回归：read_write 事务控制授权
+//
+// 修复前：Begin/Commit/Rollback → TransactionControl 不在任何内置角色域 →
+// read_write（有 DML）无法使用显式事务（既有测试全走 super_admin 旁路未暴露）。
+// ============================================================================
+
+#[test]
+fn i13_read_write_can_use_transactions() {
+    let registry = Arc::new(RoleRegistry::default());
+    let authorizer = RbacAuthorizer::new(registry);
+
+    let rw = Principal {
+        id: "rw_user".into(),
+        kind: pks_common::principal::PrincipalKind::User,
+        tenant_id: None,
+        roles: vec![pks_auth::rbac::BUILTIN_READ_WRITE.to_string()],
+        enabled: true,
+    };
+
+    for op in [
+        DsqpOperation::Begin,
+        DsqpOperation::Commit,
+        DsqpOperation::Rollback,
+    ] {
+        let ctx = AuthorizationContext {
+            operation: op.clone(),
+            table: "t".into(),
+            row_keys: Vec::new(),
+            row_owner_values: Vec::new(),
+        };
+        let decision = authorizer.authorize(&rw, &ctx).expect("authorize");
+        assert!(decision.is_allow(), "read_write must be allowed {:?} (§11.25)", op);
+    }
+}
+
+#[test]
+fn i14_read_only_still_denied_transactions() {
+    // 只读角色维持无事务（fail-closed 不变——只读用户无 begin/commit 需求）
+    let registry = Arc::new(RoleRegistry::default());
+    let authorizer = RbacAuthorizer::new(registry);
+
+    let ro = Principal {
+        id: "ro_user".into(),
+        kind: pks_common::principal::PrincipalKind::User,
+        tenant_id: None,
+        roles: vec![pks_auth::rbac::BUILTIN_READ_ONLY.to_string()],
+        enabled: true,
+    };
+
+    let ctx = AuthorizationContext {
+        operation: DsqpOperation::Begin,
+        table: "t".into(),
+        row_keys: Vec::new(),
+        row_owner_values: Vec::new(),
+    };
+    let decision = authorizer.authorize(&ro, &ctx).expect("authorize");
+    assert!(!decision.is_allow(), "read_only must NOT be allowed Begin (fail-closed)");
+}
+
+#[test]
+fn i15_public_still_denied_transactions() {
+    // public（匿名默认角色）维持无事务
+    let registry = Arc::new(RoleRegistry::default());
+    let authorizer = RbacAuthorizer::new(registry);
+
+    let anon = Principal {
+        id: "anon".into(),
+        kind: pks_common::principal::PrincipalKind::User,
+        tenant_id: None,
+        roles: vec![pks_auth::rbac::BUILTIN_PUBLIC.to_string()],
+        enabled: true,
+    };
+
+    let ctx = AuthorizationContext {
+        operation: DsqpOperation::Begin,
+        table: "t".into(),
+        row_keys: Vec::new(),
+        row_owner_values: Vec::new(),
+    };
+    let decision = authorizer.authorize(&anon, &ctx).expect("authorize");
+    assert!(!decision.is_allow(), "public must NOT be allowed Begin (fail-closed)");
+}

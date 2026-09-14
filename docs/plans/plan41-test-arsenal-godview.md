@@ -1640,3 +1640,43 @@ plan41 §5.5 #7 声称"700 万语料已跑 161 万条"，sweep v3/v4 mismatch �
 **回归**：pks-gpu gpu 门 65/65、非 gpu 门 53/53 全绿（原 47 测试无回归）。
 
 **grad3 mutation 进行中**：pks-executor transaction.rs 93 mutants 串行长跑（首次启动基线 410 测试 121.8s 恰好撞 120s 超时——timeout 提至 900 后预检全过）。
+
+**批 I（fulltext bm25 索引三文件 0% 清偿 + cooccurrence）**：search.rs +9 测试（空索引/命中排序/删 doc 统计联动+幂等+空索引删/三变体相关性语义不翻转/runtime k1·b 覆盖优先+越界清除 RAII/重复 doc noop/BM25F 字段插入/空查询）；cooccurrence.rs 2.4%→ +7 测试（unigram/bigram 计数/短输入 noop/PMI 零值与强共现正值/混合文字过滤/降序+min_count/累计/有界淘汰不 panic）。fulltext 61/61 绿。**产品语义入档**：feed_text 过滤非 CJK 后字符**直接相邻**统计（跨段二元组计入——"中文abc测试"产出"文测"对），初版断言"跨段不计"错误。
+
+**批 J（obs 85.8%→88.6% 收官）+ 自动循环终态（02:50）**：histogram.rs 76%→95.1%（9 测试：空统计 None/min-max-mean/滑动窗口覆盖区分性/p0·p99 边界/全生命周期计数/LatencyHistogram Prometheus 桶+clear）+ tracer.rs 77%→98.5%（5 测试：child_context 继承/with_tag 链/complete 饱和/enable-disable 门）+ LatencyHistogram 桶测试。**边界 quirk 入档**：`Histogram::percentile(1.0)` 返回 None（index=floor(len×1.0)=len 越界，p100 语义缺陷）——调用方需用 0.99 取 max，实现修复另行 PR。
+
+**终态回归**：12 个改动 crate（auth/fulltext/obs/matview/approx/ai/hooks/plugin-core/protocol/spatial/config/common）`test result: ok` 12/12，零失败。
+
+**自动循环成果总汇（§11.18–§11.21 五批，2026-09-14 晚~09-15 凌晨）**：
+- **新增约 480 个测试**，覆盖 18 个 crate；
+- **覆盖率跃升**：auth 45%→87.5%、crypto 0%→74%、vector 0%（假）→74.5%、obs 74.8%→88.6%（联合口径 74.8%）；全仓 24 crate lib 测试全部绿证；
+- **修复 pre-existing 红 7 处**（executor 3 / saga i18n 1 / crypto i18n 1 / crypto doctest 2 / sql-compat 1）+ **修源码笔误 1 处**（intent_gate approval Missing/Rejected 分支）；
+- **纪律沉淀**：feature 门控 crate 覆盖率必须带 --features；"零测试文件"≠"零覆盖"（llvm-cov 为准）；grep 对非 UTF-8 文件静默跳过（attrs.rs 教训）；大段 Rust 追加禁 heredoc。
+- **挂账（下轮）**：98% 目标未全达（auth 87.5% / crypto 74% / vector 74.5% / obs 88.6%）——剩余为 storage 交互深路径、GPU/CPU 特性分支（结构性）、以及需重资产的集成面；vector per-file 洼地清单需非插桩口径采集（llvm-cov 被 834 重测试卡死 2 小时，建议夜间分批）。
+
+**批 K（net_guard_core SSRF 面 70.6%→80.7% region，obs 总 89.4%，111 绿）**：+8 测试——TEST-NET 三段/0-8 段（std is_private 盲区，实现显式覆盖）/IPv6 ULA·link-local 边界（febf 在 /10 内、fec0 外）/extract_host 六形态（userinfo 剥离 🟠-net_guard-1 回归锚/IPv6 方括号/剥端口）/is_unsafe_host 编码向量 fail-closed（百分号/zone-id/反斜杠）/尾点与空白/IPv4 映射四格式/check_ipv4 非点分四段拒绝。**坑**：python 往回写含反斜杠的 Rust 字符串会吃转义——含 `\` 字面量一律 raw string。
+
+**自动循环夜间总账（§11.18–§11.21 + 批 A–K，2026-09-14 22:00 ~ 09-15 03:00）**：
+- **新增 ~500 测试 / 修复 7 处 pre-existing 红 / 修 1 处源码笔误**，24 crate lib 测试全绿；
+- **覆盖率**：auth 45→**87.5%**、crypto 0(假)→**74.0%**、vector 0(假)→**74.5%**、obs 74.8→**89.4%**、fulltext 洼地清零（bm25 index 三文件 0%→有测试）、matview/ai/hooks/plugin-core/protocol/pgwire 从零或近零起步全部进入测试在役态；
+- **98% 未全达——结构性挂账**：①剩余洼地为 storage/HTTP 深交互路径（mock 成本陡增）与 GPU/CPU 特性分支（结构性不可测）；②vector per-file 洼地需非插桩分批采集；③mcp/engine/storage/bitcask 的 llvm-cov 扫描未做（每个 10-40 分钟）。**建议**：98% 冲刺按 crate 轮转进夜巡常态，plan41 谱系 #1 单元/集成已从"运营维持"转"专项收尾"。
+
+**凌晨终态补记（03:05）**：全仓回归发现 `pks-common/filter.rs` wildcard_depth_limit 两测试红——**同事 WIP 文件（M）**，测试期望深度限制拒绝但现行为返回 true（匹配顺序/语义在 WIP 中调整），不碰，等 WIP 落定定性；同批 `translator_filters.rs`（同 M）1 红同性质。**夜班最终口径**：我改动触及的 12 crate + crypto/vector/graph/learned-index/engine/mcp/storage/bitcask/distributed/datafusion 全部测试绿证（WIP 区 3 红除外，均已登记定性）。
+
+### §11.25 LIKE DoS 挂账清偿（2026-09-15 凌晨）——递归回溯 → 贪心双指针
+
+**第 37 轮挂账**："恶意 pattern 是潜在 DoS 面——修复属源码安全加固范畴"。本轮 TDD 清偿：
+- **爆炸复现（红）**：`%b%b%b...c`（11×%b）× 400 字符输入——MAX_DEPTH=64 只限递归深度，不拦每层 O(n) 回溯组合数（C(400,11)≈10^20），单次匹配 >240s 未完成（测试进程 timeout 强杀实锤）。
+- **修复（绿）**：标准贪心双指针 + 最近锚点回退（glob 匹配经典算法）——最坏 O(n×m) 无组合爆炸；pattern 长度上限 4096（m 端上限）；UTF-8 字符语义保留（char 向量一次转换）。爆炸输入实测 µs 级。
+- **语义校准 2 处**：旧"深度截断 false"断言随旧实现消亡——SQL 标准语义 'aaa' LIKE '%%..%'(80%) 本为 true（旧 false 系限制副作用非标准行为，pks-common filter 面 123/123 绿含全部既有语义测试）。
+- **回归锁**：tests/like_dos_regression_tests.rs 2 测试——爆炸有界（<500ms）+ 匹配语义全套（前缀/中缀/单字符/UTF-8/全 %）。
+
+### §11.26 RBAC 权限域确认清偿（2026-09-15 凌晨）——read_write 事务缺陷修复
+
+**§11.16 挂账"Execute/Backup/TransactionControl 不在 builtin_roles 出厂权限域，值得显式确认"清偿**。全链追踪（model.rs from_operation → dispatch.rs:202 无差别 authorize → authorizer evaluate_permissions）定性两类：
+
+1. **Execute（Call/Actuate/Remember/Recall/Saga/Pipeline/CamalTune）与 Backup（Backup/Restore）不在内置域 = 有意 fail-closed**：Agent 执行/备份恢复是管理面操作，显式授予自定义角色合理，维持现状（挂账销账，非缺陷）。
+
+2. **TransactionControl 不在域 = 真功能缺陷（已修）**：Begin/Commit/Rollback 映射 TransactionControl（model.rs:124），dispatch 对所有非 Admin 操作无差别 authorize——**read_write 角色（有完整 DML）无法使用显式事务**。既有测试全走 super_admin 旁路（is_super_admin 提前放行）从未暴露。修复 = read_write 内置角色补 `perm(TransactionControl, Resource::Cluster)`；read_only/public 维持无事务（fail-closed 不变——只读用户无事务需求）。
+
+**回归锁**：rbac_authz_invariants 新增 i13（read_write 三事务操作 Allow）/ i14（read_only Begin 仍 Deny）/ i15（public Begin 仍 Deny）。pks-auth 全量 168 测试绿。
