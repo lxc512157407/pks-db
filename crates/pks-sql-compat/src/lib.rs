@@ -468,6 +468,8 @@ pub mod date_functions;
 pub mod decimal_functions;
 #[cfg(all(feature = "sql-compat", feature = "datafusion-integration"))]
 pub mod functions;
+#[cfg(all(feature = "sql-compat", feature = "datafusion-integration"))]
+pub mod math_functions;
 // handler（/api/sql HTTP 入口胶水）已挪 mcp/sql_http_handler.rs（#9 破环：
 // 它消费 PksSqlRouter/TxnSessionRegistry 是本域→datafusion 反向边唯一实体）。
 #[cfg(feature = "sql-compat")]
