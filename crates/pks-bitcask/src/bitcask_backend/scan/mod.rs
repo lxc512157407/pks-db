@@ -8,3 +8,5 @@
 mod basic_scan;
 mod filtered_scan;
 mod range_scan;
+#[cfg(test)]
+mod scan_tests;

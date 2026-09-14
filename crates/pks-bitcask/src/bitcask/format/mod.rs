@@ -9,6 +9,10 @@
 mod constants;
 mod decode;
 mod encode;
+#[cfg(test)]
+mod decode_tests;
+#[cfg(test)]
+mod encode_posting_tests;
 mod frame_reader;
 
 // ── 重导出所有公共类型 ──────────────────────────────────────────────────

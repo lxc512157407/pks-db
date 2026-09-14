@@ -13,6 +13,8 @@ use super::types::{ColumnValue, Encoding, TypedColumn, compare_values, values_eq
 use super::zone_map::ZoneMap;
 
 mod encoding_select;
+#[cfg(test)]
+mod encoding_select_tests;
 pub use encoding_select::value_distinct_key;
 use encoding_select::*;
 
@@ -809,3 +811,5 @@ impl ColumnBlock {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod block_more_tests;

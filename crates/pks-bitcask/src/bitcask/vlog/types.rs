@@ -41,3 +41,35 @@ impl VLogRef {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vlog_ref_encode_decode_roundtrip() {
+        let r = VLogRef {
+            segment_id: 0xBEEF,
+            offset: 0x1234_5678,
+            value_len: 0x0000_ABCD,
+        };
+        let buf = r.encode();
+        assert_eq!(buf.len(), VLOG_REF_SIZE);
+        let d = VLogRef::decode(&buf).unwrap();
+        assert_eq!(d.segment_id, 0xBEEF);
+        assert_eq!(d.offset, 0x1234_5678);
+        assert_eq!(d.value_len, 0x0000_ABCD);
+    }
+
+    #[test]
+    fn vlog_ref_decode_too_short_is_none() {
+        assert!(VLogRef::decode(&[0u8; 9]).is_none());
+        assert!(VLogRef::decode(&[]).is_none());
+    }
+
+    #[test]
+    fn separation_threshold_is_4k() {
+        assert_eq!(SEPARATION_THRESHOLD, 4096);
+        assert_eq!(VLOG_REF_SIZE, 10);
+    }
+}

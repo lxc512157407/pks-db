@@ -9,6 +9,8 @@
 /// - 字段索引（Posting List，后续可替换为 Roaring Bitmap）
 /// - KV 分离（WiscKey 风格，大 value 写入 vLog segment）
 pub mod core;
+#[cfg(test)]
+mod core_cpu_tests;
 pub mod cpu_cache;
 pub mod engine;
 pub mod field_index;

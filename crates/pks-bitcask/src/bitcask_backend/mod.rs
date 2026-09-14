@@ -3,11 +3,19 @@
 //! 自研 Bitcask 引擎后端，实现 StorageBackend trait
 mod backend_helpers;
 mod backend_impl;
+#[cfg(test)]
+mod backend_impl_tests;
 mod crash_recovery;
 mod delete;
 mod get;
 mod insert;
+#[cfg(test)]
+mod insert_tests;
 mod m3_cache_bounds;
+#[cfg(test)]
+mod open_tests;
+#[cfg(test)]
+mod update_tests;
 pub mod open;
 mod region_prune;
 mod scan;

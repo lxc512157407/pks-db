@@ -32,3 +32,7 @@ pub fn serialize_column_values(values: &[crate::columnar_store::ColumnValue]) ->
     let block = ColumnBlock::from_values(values.to_vec());
     serialize_column(&block)
 }
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod codec_roundtrip_tests;

@@ -293,3 +293,47 @@ pub struct Journal {
     /// AsyncFlush 模式下的后台 IO 工作器（其他模式为 None）
     pub(crate) async_io: Option<AsyncIoWorker>,
 }
+
+#[cfg(test)]
+mod types_tests {
+    use super::*;
+
+    /// AllocatedOffset 算术 + Display + Deref + 与 u64 比较/排序
+    #[test]
+    fn allocated_offset_ops() {
+        let a = AllocatedOffset::new(100);
+        let b = a + 50u64;
+        assert_eq!(b.get(), 150);
+        let c = b - 30u64;
+        assert_eq!(c.get(), 120);
+        assert_eq!(format!("{}", c), "120");
+        assert_eq!(*c, 120); // Deref
+        assert!(c == 120u64);
+        assert!(c > 100u64);
+        assert_eq!(u64::from(c), 120);
+    }
+
+    /// DurableOffset 同款算术 + 与 AllocatedOffset 类型不可互转（typestate 隔离）
+    #[test]
+    fn durable_offset_ops() {
+        let d = DurableOffset::new(200);
+        let d2 = d + 10u64 - 5u64;
+        assert_eq!(d2.get(), 205);
+        assert_eq!(format!("{}", d2), "205");
+        assert_eq!(*d2, 205);
+        assert!(d2 == 205u64);
+        assert!(d2 >= 200u64);
+        assert_eq!(u64::from(d2), 205);
+    }
+
+    /// SyncPolicy 默认值 = OnFlush（高性能默认）
+    #[test]
+    fn sync_policy_default_is_on_flush() {
+        assert!(matches!(SyncPolicy::default(), SyncPolicy::OnFlush));
+        // 四种策略可构造
+        let _ = SyncPolicy::OnFlush;
+        let _ = SyncPolicy::GroupCommit { max_batch: 16 };
+        let _ = SyncPolicy::WriteThrough;
+        let _ = SyncPolicy::AsyncFlush;
+    }
+}

@@ -11,6 +11,8 @@
 
 mod manager;
 mod segment;
+#[cfg(test)]
+mod segment_tests;
 mod types;
 
 pub use manager::VLogManager;

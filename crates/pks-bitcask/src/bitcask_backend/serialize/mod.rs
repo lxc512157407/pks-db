@@ -16,6 +16,12 @@ pub mod fast_scan;
 pub mod field_match;
 #[doc(hidden)]
 pub mod row_codec;
+#[cfg(test)]
+mod serialize_tests;
+#[cfg(test)]
+mod types_tests;
+#[cfg(test)]
+mod fast_scan_tests;
 // 铁律 17 §4：通过 #[doc(hidden)] pub 暴露给集成测试，与 fast_scan/row_codec 同模式
 #[doc(hidden)]
 pub mod types;

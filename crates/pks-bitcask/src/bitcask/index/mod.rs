@@ -11,6 +11,8 @@ mod hash_index_batch;
 mod hash_index_write;
 mod hash_index_write_helpers;
 mod partitioned;
+#[cfg(test)]
+mod partitioned_tests;
 mod shard;
 mod slot;
 
@@ -28,8 +30,12 @@ mod tests_direct;
 #[path = "tests_hash.rs"]
 mod tests_hash;
 #[cfg(test)]
+mod write_helpers_tests;
+#[cfg(test)]
 #[path = "tests_index.rs"]
 mod tests_index;
 #[cfg(test)]
 #[path = "tests_index_stress.rs"]
 mod tests_index_stress;
+#[cfg(test)]
+mod slot_shard_tests;

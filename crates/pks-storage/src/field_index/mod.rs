@@ -9,5 +9,9 @@
 
 mod bitmap;
 mod index;
+#[cfg(test)]
+mod bitmap_index_tests;
 pub use bitmap::Bitmap;
 pub use index::FieldIndex;
+#[cfg(test)]
+mod tests;

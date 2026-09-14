@@ -25,3 +25,7 @@ pub use block_dirty_map::BlockDirtyMap;
 pub use double_buffer::{DoubleBuffer, DoubleBufferState};
 pub use incremental_checkpoint::IncrementalCheckpoint;
 pub use stats::IncrementalStats;
+#[cfg(test)]
+mod incremental_tests;
+#[cfg(test)]
+mod delta_tests;

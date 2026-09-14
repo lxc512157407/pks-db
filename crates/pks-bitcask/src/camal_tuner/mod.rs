@@ -29,3 +29,5 @@ pub use pks_common::storage_config::CamalParamsCache;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tuner_tests;

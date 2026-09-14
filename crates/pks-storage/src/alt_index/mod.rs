@@ -19,3 +19,11 @@ pub mod manager;
 pub use gpl::{LinearSegment, gpl_segment};
 pub use index::{AltIndex, AltIndexConfig, AltIndexStats};
 pub use manager::AltIndexManager;
+#[cfg(test)]
+mod gpl_tests;
+#[cfg(test)]
+mod art_tests;
+#[cfg(test)]
+mod ops_more_tests;
+#[cfg(test)]
+mod manager_tests;

@@ -22,6 +22,10 @@ pub mod config;
 pub mod persistence;
 pub mod store;
 pub mod warm_block;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod local_file_more_tests;
 
 // 重新导出公共接口，确保对外接口不变
 pub use config::{Tier, TieredConfig, TieredStats};

@@ -255,3 +255,5 @@ mod integration_tests;
 
 #[cfg(test)]
 pub(crate) use integration_tests::TestStorage;
+#[cfg(test)]
+mod tiered_rpc_tests;

@@ -5,10 +5,20 @@ pub mod pax_lazy;
 mod pax_io;
 mod pax_io_column;
 pub mod pax_io_read;
+#[cfg(test)]
+mod pax_io_read_tests;
 mod pax_io_table;
 pub mod pax_stream;
 mod type_convert;
 mod zone_map;
+#[cfg(test)]
+mod zone_map_compute_tests;
+#[cfg(test)]
+mod filter_simd_tests;
+#[cfg(test)]
+mod type_convert_tests;
+#[cfg(test)]
+mod pax_io_read_err_tests;
 
 // 类型转换
 pub use type_convert::{
@@ -37,6 +47,8 @@ pub use pax_io_read::{
 
 // PAX 持久化 - 列级读取
 pub use pax_io_column::{read_column_block_from_slice, read_cv_from_slice, skip_column_block_from_slice};
+// 测试需要 CV 往返编码侧（crate 内使用）
+pub(crate) use pax_io::write_cv_to_vec;
 
 // PAX 持久化 - 表级加载
 pub use pax_io_table::load_table_from_file;

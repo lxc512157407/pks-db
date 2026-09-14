@@ -258,3 +258,60 @@ impl From<crate::bitcask::region::RegionMeta> for RegionMeta {
         }
     }
 }
+
+#[cfg(test)]
+mod meta_tests {
+    use super::*;
+
+    /// should_seal：达到 capacity 触发封印，Sealed 状态不再触发
+    #[test]
+    fn should_seal_at_capacity() {
+        let mut meta = RegionMeta::with_capacity(1, 3, 2);
+        assert!(!meta.record_write(10));
+        assert!(!meta.record_write(20));
+        assert!(meta.record_write(30), "第 3 行达到 capacity 应封印");
+        assert!(meta.should_seal());
+        // 已封印后再写不再报 should_seal
+        meta.state = RegionState::Sealed;
+        assert!(!meta.should_seal());
+    }
+
+    /// dead_ratio 与 needs_gc：Sealed + 死亡率超阈值才触发
+    #[test]
+    fn dead_ratio_and_gc() {
+        let mut meta = RegionMeta::with_capacity(2, 100, 4);
+        assert_eq!(meta.dead_ratio(), 0.0, "空 region 死亡率 0");
+        for _ in 0..10 {
+            meta.record_write(8);
+        }
+        for _ in 0..6 {
+            meta.record_dead();
+        }
+        assert!((meta.dead_ratio() - 0.6).abs() < 1e-9);
+        // Active 状态不触发 GC
+        assert!(!meta.needs_gc());
+        meta.state = RegionState::Sealed;
+        assert!(meta.needs_gc(), "Sealed + 死亡率 0.6 > 阈值 0.5 应触发 GC");
+    }
+
+    /// stripe_for_record：按 stripe_size 分桶
+    #[test]
+    fn stripe_for_record_buckets() {
+        let meta = RegionMeta::with_capacity(3, 100, 4);
+        assert_eq!(meta.stripe_for_record(0), 0);
+        assert_eq!(meta.stripe_for_record(3), 0);
+        assert_eq!(meta.stripe_for_record(4), 1);
+        assert_eq!(meta.stripe_for_record(8), 2);
+    }
+
+    /// avg_value_size 与 total_bytes 累计
+    #[test]
+    fn write_stats_accumulate() {
+        let mut meta = RegionMeta::with_capacity(4, 100, 4);
+        meta.record_write(10);
+        meta.record_write(30);
+        assert_eq!(meta.total_bytes, 40);
+        assert_eq!(meta.avg_value_size, 20);
+        assert_eq!(meta.record_count, 2);
+    }
+}

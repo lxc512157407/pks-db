@@ -33,6 +33,10 @@ pub use router::ShardRouter;
 pub use types::{AffinityGroup, ShardConfig, ShardId, ShardMap, ShardPlacement, ShardStrategy};
 
 mod builders;
+#[cfg(test)]
+mod builders_tests;
+#[cfg(test)]
+mod types_tests;
 mod router;
 #[cfg(test)]
 mod tests;

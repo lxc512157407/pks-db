@@ -27,3 +27,11 @@ pub use manager::ColumnarManager;
 pub use table::{BlockStats, ColumnDef, ColumnarSchema, ColumnarTable};
 pub use types::{Aggregation, ColumnType, ColumnValue, Encoding, compare_values, values_equal};
 pub use zone_map::ZoneMap;
+#[cfg(test)]
+mod manager_table_tests;
+#[cfg(test)]
+mod zero_copy_tests;
+#[cfg(test)]
+mod block_tests;
+#[cfg(test)]
+mod tests;

@@ -11,6 +11,10 @@
 //! 全库 `crate::x` 旧路径零改动。
 
 pub mod alt_index;
+#[cfg(test)]
+mod alt_index_cache_tests;
+#[cfg(test)]
+mod aeris_filter_tests;
 pub mod field_index;
 pub mod pax_compress;
 pub mod pax_incremental;
@@ -23,15 +27,33 @@ pub mod tiered_store;
 pub mod adaptive_cache;
 pub mod aeris_filter;
 pub mod column_chunk_secure;
+#[cfg(test)]
+mod column_chunk_secure_tests;
+#[cfg(test)]
+mod codec_and_stream_tests;
+#[cfg(test)]
+mod misc_low_coverage_tests;
 pub mod columnar_store;
 /// 兼容 shim：compact 引擎级测试已迁移至 tests/compact_engine_tests.rs
 /// （原文件引用根 crate PksEngine，无法在 pks-storage lib 内编译——2026-08-28 归位）。
 /// 保留空模块仅为不断链 pks-executor / 根 crate 的 re-export。
 pub mod compact {}
 pub mod observe;
+#[cfg(test)]
+mod observer_tests;
+#[cfg(test)]
+mod observe_pubsub_tests;
 pub mod observer;
 pub mod pax_double_buffer;
 pub mod pax_parallel;
+#[cfg(test)]
+mod pax_parallel_tests;
+#[cfg(test)]
+mod pax_core_and_handle_tests;
+#[cfg(test)]
+mod tiered_config_tests;
+#[cfg(test)]
+mod table_and_tiered_stats_tests;
 /// 兼容 shim：persistence 引擎级测试已迁移至 tests/persistence_engine_tests.rs（同上）。
 pub mod persistence {}
 pub mod sandbox;
@@ -39,7 +61,11 @@ pub mod table;
 pub mod text_dedup;
 pub mod ttl;
 pub mod zone_map;
+#[cfg(test)]
+mod zone_map_pruning_tests;
 pub mod zset_view;
+#[cfg(test)]
+mod zset_view_tests;
 
 /// `ObserverSystem` 实现 pks-approx 的 `TableChangeNotifier` 窄 trait
 /// （plan34 S3-d 孤儿规则落位：trait 在 pks-approx、类型在根包，impl 必须在

@@ -12,3 +12,7 @@ mod types;
 
 // 重导出所有被外部引用的公共类型
 pub use types::{AllocatedOffset, BatchResult, DurableOffset, Journal, MmapState, SyncPolicy};
+#[cfg(test)]
+mod reader_tests;
+#[cfg(test)]
+mod core_swap_tests;

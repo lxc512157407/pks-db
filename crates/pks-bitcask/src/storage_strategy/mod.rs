@@ -10,6 +10,8 @@
 //! 4. 可通过环境变量 PKSDB_PROFILE 覆盖
 
 mod profile;
+#[cfg(test)]
+mod profile_tests;
 
 pub use profile::{
     DeviceCapabilities, FlushStrategy, ResolvedConfig, StorageProfile, StorageType, global_config,

@@ -56,10 +56,14 @@ use std::time::Duration;
 pub use state_store::RaftStateStore;
 
 mod state_store;
+#[cfg(test)]
+mod state_store_tests;
 mod store;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod config_tests;
 
 /// WAL 同步写入超时（30s）
 const RAFT_LOG_SYNC_TIMEOUT: Duration = Duration::from_secs(30);

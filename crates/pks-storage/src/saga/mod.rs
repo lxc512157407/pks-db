@@ -10,3 +10,7 @@ mod executor;
 mod types;
 pub use executor::{SagaExecutor, SagaJournalEntry};
 pub use types::{SagaResult, SagaStep, SagaStepResult};
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod saga_journal_tests;

@@ -21,6 +21,8 @@
 pub mod group_commit;
 pub mod group_commit_batch;
 pub mod group_commit_io;
+#[cfg(test)]
+mod group_commit_io_tests;
 pub mod reader;
 pub mod types;
 
@@ -39,3 +41,5 @@ pub use group_commit::GroupCommitWal;
 pub use group_commit_batch::BatchPolicy;
 pub use reader::WalReader;
 pub use types::{GlobalLsn, ObserveLsn, TxnId, WalConfig, WalEntry, WalLsn, WalOpType};
+#[cfg(test)]
+mod tests;

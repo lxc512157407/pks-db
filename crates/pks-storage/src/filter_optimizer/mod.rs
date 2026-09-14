@@ -41,3 +41,7 @@ pub use scalar::{evaluate_condition, filter_rows};
 pub use stats::{
     FilterStats, FilterStrategy, estimate_selectivity, order_by_selectivity, select_strategy,
 };
+#[cfg(test)]
+mod stats_tests;
+#[cfg(test)]
+mod scalar_tests;

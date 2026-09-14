@@ -6,6 +6,8 @@
 pub mod helpers;
 pub mod manager;
 pub mod types;
+#[cfg(test)]
+mod types_tests;
 pub mod zone_map_pruner;
 
 pub use helpers::{discover_region_ids, pack_record_ptr, region_path, unpack_record_ptr};

@@ -44,3 +44,7 @@ pub trait PipeStage: StorageCore {
         true
     }
 }
+#[cfg(test)]
+mod wal_tests;
+#[cfg(test)]
+mod pipe_stage_tests;

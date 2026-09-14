@@ -30,6 +30,28 @@ mod rotation_cluster;
 mod sharded_key_index;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod pax_write_tests;
+#[cfg(test)]
+mod pax_table_lifecycle_tests;
+#[cfg(test)]
+mod pax_scan_more_tests;
+#[cfg(test)]
+mod backend_helper_more_tests;
+#[cfg(test)]
+mod low_coverage_tests;
+#[cfg(test)]
+mod write_agg_tests;
+#[cfg(test)]
+mod sharded_key_index_tests;
+#[cfg(test)]
+mod scan_filter_tests;
+#[cfg(test)]
+mod pax_blocks_tests;
+#[cfg(test)]
+mod cv_roundtrip_tests;
+#[cfg(test)]
+mod lazy_stream_tests;
 pub mod utils;
 /// WAL entry 编解码（替代已删除的 `pax_wal` 模块）
 pub mod wal_codec;
@@ -660,6 +682,18 @@ impl PaxBackend {
                 self.incremental_stats.lock().record_full(total_blocks);
             } else {
                 let _fnames = table.field_names.clone();
+                // 故障注入（failpoints feature）：与全量 flush（flush_table_to_file_with
+                // 的 pax_flush_write/pax_block_write）对称的增量腿注入点。
+                // 2026-09-13 nemesis 标定发现：should_merge=false 时检查点走本增量腿，
+                // 此前零注入面——全量注入点变或然事件，检查点故障面断腿。补齐后
+                // 全量/增量两腿全覆盖（chaos_nemesis_tests 标定轮消费）。
+                #[cfg(feature = "failpoints")]
+                fail::fail_point!("pax_delta_write", |_| {
+                    Err(PksError::Io(std::io::Error::new(
+                        std::io::ErrorKind::Other,
+                        "injected pax_delta_write failure",
+                    )))
+                });
                 self.incremental
                     .write_delta(&pax_path, total_blocks as u32, |w, block_idx| {
                         if let Some(block) = table.blocks.get(block_idx) {
@@ -1336,3 +1370,5 @@ impl Default for PaxBackend {
 }
 
 // StorageBackend trait 实现已移至 backend_impl.rs
+#[cfg(test)]
+mod mod_helpers_tests;
