@@ -317,6 +317,8 @@ fn dry_run_delete_without_filters_reports_error() {
     };
 
     let resp = db.execute(&req).expect("dry_run ok");
+    // 注：毁灭性 Delete（空 filters）先被意图闸门拦（缺 meta.why）——
+    // 闸门拒绝在 dry_run 下同样回填 valid=false（2026-09-14 修复）
     assert_eq!(resp.valid, Some(false), "Delete 缺 filters 应报错");
 }
 
@@ -533,7 +535,8 @@ fn explain_with_order_by_includes_sort() {
     req.order_by.push(pks_db::protocol::OrderBy {
         field: "name".into(),
         direction: SortDirection::Desc,
-    });
+    
+            nulls_first: None,});
 
     let resp = db.execute(&req).expect("explain ok");
     let plan = resp.explain.expect("plan");

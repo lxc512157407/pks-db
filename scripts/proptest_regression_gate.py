@@ -205,12 +205,13 @@ def main():
     print(f"Passed: {passed}")
     print(f"Failed: {total - passed}")
 
+    # 失败清单每次运行覆盖写（含空态清空）——旧清单残留会让上次失败冒名本次 exit 1
+    fail_file = REPO_ROOT / "target" / "proptest_regression_failures.txt"
+    fail_file.parent.mkdir(parents=True, exist_ok=True)
+    fail_file.write_text("\n".join(failed))
+
     if failed:
         print(f"\nFailed tests: {', '.join(failed)}")
-        # 保存失败列表
-        fail_file = REPO_ROOT / "target" / "proptest_regression_failures.txt"
-        fail_file.parent.mkdir(parents=True, exist_ok=True)
-        fail_file.write_text("\n".join(failed))
         print(f"Failure list saved to: {fail_file}")
         sys.exit(1)
     else:

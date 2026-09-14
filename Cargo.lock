@@ -5813,6 +5813,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "smallvec",
  "subtle",
  "tempfile",
  "thiserror",
@@ -5891,6 +5892,7 @@ dependencies = [
  "pks-distributed",
  "pks-graph",
  "pks-storage",
+ "proptest",
  "rstest",
  "serde",
  "serde_ignored",
@@ -5942,6 +5944,7 @@ dependencies = [
  "pks-protocol",
  "pks-sql-compat",
  "pks-storage",
+ "proptest",
  "reqwest",
  "secrecy",
  "serde",
@@ -5983,6 +5986,7 @@ dependencies = [
  "datafusion-table-providers",
  "duckdb",
  "expect-test",
+ "fail",
  "futures",
  "googletest",
  "hex",
@@ -6070,6 +6074,7 @@ dependencies = [
  "tracing-subscriber",
  "trybuild",
  "unicode-normalization",
+ "windows-sys 0.61.2",
  "wiremock",
  "zeroize",
  "zstd",
@@ -6181,6 +6186,7 @@ dependencies = [
  "base64 0.22.1",
  "crossbeam-channel",
  "dashmap 7.0.0-rc2",
+ "fail",
  "moka",
  "once_cell",
  "parking_lot",
@@ -6224,6 +6230,7 @@ version = "0.9.2"
 dependencies = [
  "pks-common",
  "pks-gpu",
+ "proptest",
  "tracing",
 ]
 
@@ -6261,6 +6268,7 @@ name = "pks-hooks"
 version = "0.9.2"
 dependencies = [
  "pks-common",
+ "proptest",
  "serde_json",
 ]
 
@@ -6371,6 +6379,7 @@ dependencies = [
  "pks-executor",
  "pks-sql-compat",
  "postgres-types",
+ "proptest",
  "serde_json",
  "sqlparser",
  "tokio",
@@ -6444,6 +6453,7 @@ dependencies = [
  "pks-common",
  "pks-engine",
  "pks-protocol",
+ "proptest",
  "serde",
  "serde_json",
  "sqlparser",

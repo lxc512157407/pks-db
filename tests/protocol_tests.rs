@@ -18,6 +18,20 @@ use pks_db::protocol::{
 use serde_json::json;
 use std::collections::HashMap;
 
+/// DSQP 管道带权限闸门（anonymous 缺 Insert/Aggregate 授权），本文件聚焦
+/// 协议行为而非认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("protocol-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
 // ============================================================================
 // 辅助函数
 // ============================================================================
@@ -87,7 +101,7 @@ fn create_test_db_for_protocol() -> PksDb {
             }),
             ..Default::default()
         };
-        db.execute(&insert)
+        exec_db(&db, &insert)
             .unwrap_or_else(|_| panic!("insert {} failed", i));
     }
 
@@ -109,7 +123,7 @@ fn dsqp_request_with_minimal_fields() {
         ..Default::default()
     };
 
-    let result = db.execute(&minimal_request);
+    let result = exec_db(&db, &minimal_request);
     assert!(result.is_ok(), "最简请求应该成功");
 }
 
@@ -124,7 +138,7 @@ fn dsqp_request_with_empty_table_name() {
         ..Default::default()
     };
 
-    let result = db.execute(&empty_table_request);
+    let result = exec_db(&db, &empty_table_request);
     // 空表名应该被明确处理
     assert!(result.is_ok() || result.is_err(), "空表名应该有明确处理");
 }
@@ -140,7 +154,7 @@ fn dsqp_request_with_nonexistent_table() {
         ..Default::default()
     };
 
-    let result = db.execute(&nonexistent_request);
+    let result = exec_db(&db, &nonexistent_request);
     // 不存在表应该被明确处理
     assert!(result.is_ok() || result.is_err(), "不存在表应该有明确处理");
 }
@@ -165,7 +179,7 @@ fn dsqp_request_with_all_operations() {
             ..Default::default()
         };
 
-        let result = db.execute(&request);
+        let result = exec_db(&db, &request);
         // 所有操作类型应该被正确处理
         assert!(
             result.is_ok() || result.is_err(),
@@ -191,7 +205,7 @@ fn filter_with_simple_equality() {
         ..Default::default()
     };
 
-    let result = db.execute(&filter_request);
+    let result = exec_db(&db, &filter_request);
     assert!(result.is_ok(), "简单等值过滤应该成功");
 }
 
@@ -214,7 +228,7 @@ fn filter_with_numeric_comparison() {
             ..Default::default()
         };
 
-        let result = db.execute(&filter_request);
+        let result = exec_db(&db, &filter_request);
         assert!(
             result.is_ok() || result.is_err(),
             "数值比较过滤应该有明确处理"
@@ -237,7 +251,7 @@ fn filter_with_boolean_field() {
             ..Default::default()
         };
 
-        let result = db.execute(&filter_request);
+        let result = exec_db(&db, &filter_request);
         assert!(result.is_ok(), "布尔字段过滤应该成功");
     }
 }
@@ -261,7 +275,7 @@ fn filter_with_multiple_conditions() {
         ..Default::default()
     };
 
-    let result = db.execute(&multi_filter_request);
+    let result = exec_db(&db, &multi_filter_request);
     assert!(
         result.is_ok() || result.is_err(),
         "多条件过滤应该有明确处理"
@@ -280,7 +294,7 @@ fn filter_with_empty_filters() {
         ..Default::default()
     };
 
-    let result = db.execute(&empty_filter_request);
+    let result = exec_db(&db, &empty_filter_request);
     assert!(result.is_ok(), "空过滤条件应该成功");
 }
 
@@ -296,7 +310,7 @@ fn filter_with_nonexistent_field() {
         ..Default::default()
     };
 
-    let result = db.execute(&nonexistent_field_request);
+    let result = exec_db(&db, &nonexistent_field_request);
     // 不存在字段应该被明确处理
     assert!(
         result.is_ok() || result.is_err(),
@@ -328,7 +342,7 @@ fn aggregate_with_count_star() {
         ..Default::default()
     };
 
-    let result = db.execute(&count_request);
+    let result = exec_db(&db, &count_request);
     assert!(result.is_ok(), "COUNT(*)聚合应该成功");
 }
 
@@ -364,7 +378,7 @@ fn aggregate_with_multiple_functions() {
         ..Default::default()
     };
 
-    let result = db.execute(&multi_agg_request);
+    let result = exec_db(&db, &multi_agg_request);
     assert!(result.is_ok(), "多函数聚合应该成功");
 }
 
@@ -388,7 +402,7 @@ fn aggregate_with_group_by() {
         ..Default::default()
     };
 
-    let result = db.execute(&group_by_request);
+    let result = exec_db(&db, &group_by_request);
     assert!(result.is_ok(), "GROUP BY聚合应该成功");
 }
 
@@ -415,7 +429,7 @@ fn aggregate_with_having() {
         ..Default::default()
     };
 
-    let result = db.execute(&having_request);
+    let result = exec_db(&db, &having_request);
     assert!(
         result.is_ok() || result.is_err(),
         "HAVING条件聚合应该有明确处理"
@@ -438,7 +452,7 @@ fn aggregate_with_empty_spec() {
         ..Default::default()
     };
 
-    let result = db.execute(&empty_agg_request);
+    let result = exec_db(&db, &empty_agg_request);
     // 空聚合规格应该被明确处理
     assert!(
         result.is_ok() || result.is_err(),
@@ -461,7 +475,7 @@ fn dsqp_response_structure_validation() {
         ..Default::default()
     };
 
-    let result = db.execute(&select_request);
+    let result = exec_db(&db, &select_request);
     assert!(result.is_ok(), "查询应该成功");
 
     let response = result.unwrap();
@@ -483,7 +497,7 @@ fn dsqp_response_with_data_array() {
         ..Default::default()
     };
 
-    let result = db.execute(&select_request);
+    let result = exec_db(&db, &select_request);
     assert!(result.is_ok(), "查询应该成功");
 
     let response = result.unwrap();
@@ -504,7 +518,7 @@ fn dsqp_response_error_structure() {
         ..Default::default()
     };
 
-    let result = db.execute(&error_request);
+    let result = exec_db(&db, &error_request);
 
     // 可能成功或失败，取决于实现
     if let Ok(response) = result {
@@ -529,7 +543,7 @@ fn field_projection_with_single_field() {
         ..Default::default()
     };
 
-    let result = db.execute(&projection_request);
+    let result = exec_db(&db, &projection_request);
     assert!(result.is_ok(), "单字段投影应该成功");
 }
 
@@ -548,7 +562,7 @@ fn field_projection_with_multiple_fields() {
         ..Default::default()
     };
 
-    let result = db.execute(&projection_request);
+    let result = exec_db(&db, &projection_request);
     assert!(result.is_ok(), "多字段投影应该成功");
 }
 
@@ -567,7 +581,7 @@ fn field_projection_with_nonexistent_field() {
         ..Default::default()
     };
 
-    let result = db.execute(&projection_request);
+    let result = exec_db(&db, &projection_request);
     // 不存在字段投影应该被明确处理
     assert!(
         result.is_ok() || result.is_err(),
@@ -587,7 +601,7 @@ fn field_projection_with_empty_fields() {
         ..Default::default()
     };
 
-    let result = db.execute(&projection_request);
+    let result = exec_db(&db, &projection_request);
     // 空字段投影应该被明确处理
     assert!(
         result.is_ok() || result.is_err(),
@@ -610,11 +624,12 @@ fn ordering_with_single_field() {
         order_by: vec![OrderBy {
             field: "age".to_string(),
             direction: SortDirection::Asc,
-        }],
+        
+            nulls_first: None,}],
         ..Default::default()
     };
 
-    let result = db.execute(&order_request);
+    let result = exec_db(&db, &order_request);
     assert!(
         result.is_ok() || result.is_err(),
         "单字段排序应该有明确处理"
@@ -633,16 +648,18 @@ fn ordering_with_multiple_fields() {
             OrderBy {
                 field: "active".to_string(),
                 direction: SortDirection::Desc,
-            },
+            
+            nulls_first: None,},
             OrderBy {
                 field: "age".to_string(),
                 direction: SortDirection::Asc,
-            },
+            
+            nulls_first: None,},
         ],
         ..Default::default()
     };
 
-    let result = db.execute(&order_request);
+    let result = exec_db(&db, &order_request);
     assert!(
         result.is_ok() || result.is_err(),
         "多字段排序应该有明确处理"
@@ -660,11 +677,12 @@ fn ordering_with_nonexistent_field() {
         order_by: vec![OrderBy {
             field: "nonexistent_field".to_string(),
             direction: SortDirection::Asc,
-        }],
+        
+            nulls_first: None,}],
         ..Default::default()
     };
 
-    let result = db.execute(&order_request);
+    let result = exec_db(&db, &order_request);
     // 不存在字段排序应该被明确处理
     assert!(
         result.is_ok() || result.is_err(),
@@ -691,7 +709,7 @@ fn pagination_with_limit_only() {
         ..Default::default()
     };
 
-    let result = db.execute(&page_request);
+    let result = exec_db(&db, &page_request);
     assert!(result.is_ok() || result.is_err(), "限制分页应该有明确处理");
 }
 
@@ -710,7 +728,7 @@ fn pagination_with_limit_and_offset() {
         ..Default::default()
     };
 
-    let result = db.execute(&page_request);
+    let result = exec_db(&db, &page_request);
     assert!(result.is_ok() || result.is_err(), "偏移分页应该有明确处理");
 }
 
@@ -729,7 +747,7 @@ fn pagination_with_zero_limit() {
         ..Default::default()
     };
 
-    let result = db.execute(&page_request);
+    let result = exec_db(&db, &page_request);
     // 零限制应该被明确处理
     assert!(
         result.is_ok() || result.is_err(),
@@ -752,7 +770,7 @@ fn pagination_with_large_offset() {
         ..Default::default()
     };
 
-    let result = db.execute(&page_request);
+    let result = exec_db(&db, &page_request);
     // 大偏移应该被正确处理
     assert!(
         result.is_ok() || result.is_err(),
@@ -777,7 +795,7 @@ fn request_with_very_long_table_name() {
         ..Default::default()
     };
 
-    let result = db.execute(&long_table_request);
+    let result = exec_db(&db, &long_table_request);
     // 超长表名应该被明确处理
     assert!(result.is_ok() || result.is_err(), "超长表名应该有明确处理");
 }
@@ -796,7 +814,7 @@ fn request_with_special_characters_in_table_name() {
             ..Default::default()
         };
 
-        let result = db.execute(&request);
+        let result = exec_db(&db, &request);
         // 特殊字符表名应该被正确处理
         assert!(
             result.is_ok() || result.is_err(),
@@ -819,7 +837,7 @@ fn request_with_unicode_characters() {
             ..Default::default()
         };
 
-        let result = db.execute(&request);
+        let result = exec_db(&db, &request);
         // Unicode字符应该被正确处理
         assert!(
             result.is_ok() || result.is_err(),

@@ -6,6 +6,22 @@ use serde_json::json;
 use std::sync::Arc;
 use std::thread;
 
+/// DSQP 管道带权限闸门（anonymous 缺写授权）。并发场景下每个工作线程
+/// 需在自身线程内重建 scope（task-local 不跨 std::thread 传播）——
+/// 按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("concurrent-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 static TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
 fn setup_db() -> (Arc<PksDb>, parking_lot::MutexGuard<'static, ()>) {
@@ -53,7 +69,7 @@ fn test_concurrent_inserts() {
                     data: json!({"thread": i, "item": j}),
                     ..Default::default()
                 };
-                db_clone.execute(&req).unwrap();
+                exec_db(&db_clone, &req).unwrap();
             }
         }));
     }
@@ -67,7 +83,7 @@ fn test_concurrent_inserts() {
         table: "concurrent_test".into(),
         ..Default::default()
     };
-    let resp = db.execute(&req).unwrap();
+    let resp = exec_db(&db, &req).unwrap();
     assert_eq!(resp.total, Some(1000));
 }
 
@@ -82,7 +98,7 @@ fn test_concurrent_read_write() {
             data: json!({"thread": 0, "item": i}),
             ..Default::default()
         };
-        db.execute(&req).unwrap();
+        exec_db(&db, &req).unwrap();
     }
 
     let mut handles = Vec::new();
@@ -96,7 +112,7 @@ fn test_concurrent_read_write() {
                 data: json!({"thread": 1, "item": i}),
                 ..Default::default()
             };
-            db_w.execute(&req).unwrap();
+            exec_db(&db_w, &req).unwrap();
         }
     }));
 
@@ -109,7 +125,7 @@ fn test_concurrent_read_write() {
                     table: "concurrent_test".into(),
                     ..Default::default()
                 };
-                db_r.execute(&req).unwrap();
+                exec_db(&db_r, &req).unwrap();
             }
         }));
     }
@@ -132,7 +148,7 @@ fn test_batch_performance() {
         data: serde_json::Value::Array(batch),
         ..Default::default()
     };
-    let resp = db.execute(&req).unwrap();
+    let resp = exec_db(&db, &req).unwrap();
     assert_eq!(resp.total, Some(500));
 }
 
@@ -159,7 +175,14 @@ fn test_transaction_batch() {
             ..Default::default()
         },
     ];
-    let responses = db.execute_batch(&requests);
+    let responses = {
+        use pks_db::auth::principal_context::scope_with_auth_sync;
+        scope_with_auth_sync(
+            Some(pks_db::auth::Principal::super_admin("concurrent-t")),
+            None,
+            || db.execute_batch(&requests),
+        )
+    };
     assert_eq!(responses.len(), 3);
     for resp in &responses {
         assert_eq!(resp.status, "success");

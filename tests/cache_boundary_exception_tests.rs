@@ -88,7 +88,7 @@ fn prepare_filter_handles_newline_and_tab_in_values() {
 #[case::gt(FilterOp::Gt(json!(10)), json!({"$gte": 10}), "Gt 应输出 $gte 包装")]
 #[case::lt(FilterOp::Lt(json!(100)), json!({"$lte": 100}), "Lt 应输出 $lte 包装")]
 #[case::range(FilterOp::Range(json!(1), json!(10)), json!({"$gte": 1, "$lte": 10}), "Range 应输出 $gte+$lte 复合")]
-#[case::in_list(FilterOp::In(vec![json!("a"), json!("b")]), json!(["a", "b"]), "In 应输出 Array")]
+#[case::in_list(FilterOp::In(vec![json!("a"), json!("b")]), json!({"$in": ["a", "b"]}), "In 应输出 $in 包装")]
 fn to_filters_map_outputs_correct_json_for_all_variants(
     #[case] case: FilterOp,
     #[case] expected: Value,

@@ -13,6 +13,21 @@ use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest, RequestMeta};
 use serde_json::json;
 
+/// DSQP 管道带权限闸门（anonymous 缺写授权），本文件聚焦 dispatch 行为 而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("dispatch-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 /// 构造内存数据库。
 fn make_db() -> PksDb {
     PksDb::open_memory().expect("open_memory failed")
@@ -52,8 +67,7 @@ fn select_req(table: &str) -> DsqpRequest {
 
 /// 从 Metrics 响应读取 query_count。
 fn query_count(db: &PksDb) -> u64 {
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Metrics,
             ..Default::default()
         })
@@ -65,8 +79,7 @@ fn query_count(db: &PksDb) -> u64 {
 
 /// 从 Metrics 响应读取 error_count。
 fn error_count(db: &PksDb) -> u64 {
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Metrics,
             ..Default::default()
         })
@@ -89,7 +102,7 @@ fn execute_success_increments_query_count() {
     let before = query_count(&db);
 
     // Act — 执行一次成功 Select（空表也返回成功响应）
-    let resp = db.execute(&select_req("t")).expect("select should succeed");
+    let resp = exec_db(&db, &select_req("t")).expect("select should succeed");
     assert_eq!(resp.status, "success");
 
     let after = query_count(&db);
@@ -108,7 +121,7 @@ fn execute_failure_increments_error_count() {
     let before = error_count(&db);
 
     // Act — 对不存在的表 Select 触发 TableNotFound（Err 路径）
-    let _ = db.execute(&select_req("nonexistent"));
+    let _ = exec_db(&db, &select_req("nonexistent"));
 
     let after = error_count(&db);
     assert!(
@@ -128,7 +141,7 @@ fn metrics_operation_not_counted_in_query_count() {
 
     // Act — 多次执行 Metrics
     for _ in 0..3 {
-        let _ = db.execute(&DsqpRequest {
+        let _ = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Metrics,
             ..Default::default()
         });
@@ -151,8 +164,7 @@ fn metrics_operation_not_counted_in_query_count() {
 fn select_on_missing_table_returns_table_not_found() {
     let db = make_db();
 
-    let err = db
-        .execute(&select_req("ghost"))
+    let err = exec_db(&db, &select_req("ghost"))
         .expect_err("missing table must error");
 
     let msg = format!("{}", err);
@@ -169,7 +181,7 @@ fn transaction_begin_bypasses_table_check() {
     let db = make_db();
 
     // Begin 不应因表不存在被拦截（可能因事务逻辑返回响应，但不是 TableNotFound）
-    let result = db.execute(&DsqpRequest {
+    let result = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Begin,
         ..Default::default()
     });
@@ -194,8 +206,7 @@ fn transaction_begin_bypasses_table_check() {
 fn backup_without_meta_why_returns_meta_why_required() {
     let db = make_db();
 
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Backup,
             data: json!({"backup_path": "F:/datachain/pks-db/target-amh/tmp/bk.pksb"}),
             ..Default::default()
@@ -218,8 +229,7 @@ fn backup_without_meta_why_returns_meta_why_required() {
 fn backup_with_meta_why_returns_pending_confirmation() {
     let db = make_db();
 
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Backup,
             meta: Some(RequestMeta {
                 why: Some("nightly_backup".into()),
@@ -245,8 +255,7 @@ fn backup_with_meta_why_returns_pending_confirmation() {
 fn dropview_without_meta_why_returns_meta_why_required() {
     let db = make_db();
 
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::DropView,
             table: "v1".into(),
             data: json!({"view": "v1"}),
@@ -268,8 +277,7 @@ fn dry_run_request_returns_dry_run_result() {
     let db = make_db();
     create_simple_table(&db, "dry");
 
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "dry".into(),
             dry_run: Some(true),
@@ -287,8 +295,7 @@ fn explain_request_returns_execution_plan() {
     let db = make_db();
     create_simple_table(&db, "exp");
 
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "exp".into(),
             explain: Some(true),
@@ -324,7 +331,7 @@ fn idempotency_key_second_call_returns_cached_response() {
         trace_id: Some("trace-first".into()),
         ..Default::default()
     };
-    let resp1 = db.execute(&req1).expect("first select");
+    let resp1 = exec_db(&db, &req1).expect("first select");
     assert_eq!(resp1.status, "success");
 
     // 第二次相同 key，应命中缓存（trace_id 被替换为本次请求的）
@@ -335,7 +342,7 @@ fn idempotency_key_second_call_returns_cached_response() {
         trace_id: Some("trace-second".into()),
         ..Default::default()
     };
-    let resp2 = db.execute(&req2).expect("second select (cached)");
+    let resp2 = exec_db(&db, &req2).expect("second select (cached)");
 
     assert_eq!(resp2.status, "success");
     // trace_id 应被替换为第二次请求的（证明走了缓存覆盖分支）
@@ -352,16 +359,14 @@ fn different_idempotency_keys_execute_independently() {
     let db = make_db();
     create_simple_table(&db, "idem2");
 
-    let r1 = db
-        .execute(&DsqpRequest {
+    let r1 = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "idem2".into(),
             idempotency_key: Some("key-a".into()),
             ..Default::default()
         })
         .expect("key-a");
-    let r2 = db
-        .execute(&DsqpRequest {
+    let r2 = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "idem2".into(),
             idempotency_key: Some("key-b".into()),

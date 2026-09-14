@@ -378,7 +378,7 @@ fn operation_from_str_internal_whitespace_rejected(#[case] input: &str) {
 
     // Assert
     let err = result.expect_err("含空白/制表符的输入应被拒绝");
-    assert!(err.contains("未知操作"), "错误应说明未知操作，实际: {err}");
+    assert!(err.contains("unknown operation"), "错误应说明未知操作（i18n 后），实际: {err}");
 }
 
 /// DsqpOperation::from_str 接收超长未知字符串应返回错误且不 panic。
@@ -392,7 +392,7 @@ fn operation_from_str_very_long_unknown_string_returns_error() {
 
     // Assert
     let err = result.expect_err("超长未知字符串应返回错误");
-    assert!(err.contains("未知操作"), "错误应说明未知操作，实际: {err}");
+    assert!(err.contains("unknown operation"), "错误应说明未知操作（i18n 后），实际: {err}");
 }
 
 // ===========================================================================

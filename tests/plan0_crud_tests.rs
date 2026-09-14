@@ -79,14 +79,12 @@ fn make_user_entity(table: &str) -> EntityDef {
 fn make_backend(table: &str) -> BitcaskBackend {
     let backend = BitcaskBackend::open_memory().expect("创建内存后端失败");
 
-    // 使用原子计数器获取唯一表名
-    let counter = TEST_TABLE_COUNTER.fetch_add(1, Ordering::SeqCst);
-    let unique_table = format!("{}_{}", table, counter);
-
-    let entity = make_user_entity(&unique_table);
+    // 保留调用方原表名：测试 body 全部按原名操作。历史版本的 unique_table
+    // 改名与 body 脱节（schema 注册在改名后的表上，body 按原名操作查不到
+    // schema → field_names 空），自 HEAD 起即失败。
+    let entity = make_user_entity(table);
     // 构造实例级 entity_graph 并注册当前实体，再注入到 backend
     let entity_graph = std::sync::Arc::new(dashmap::DashMap::new());
-    entity_graph.insert(entity.table_name.clone(), entity.clone());
     backend.inject_entity_graph(entity_graph);
     backend.create_table(&entity).expect("建表失败");
     backend

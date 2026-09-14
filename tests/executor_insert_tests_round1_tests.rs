@@ -14,6 +14,21 @@ use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 
+/// DSQP 管道带权限闸门（anonymous 缺写授权），本文件聚焦插入行为而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("insert-r1-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 #[cfg(test)]
 mod executor_insert_round1_tests {
     use super::*;
@@ -65,7 +80,7 @@ mod executor_insert_round1_tests {
             data: json!([json!({"name": "Alice", "age": 30})]),
             ..Default::default()
         };
-        let insert_resp = db.execute(&insert_req).unwrap();
+        let insert_resp = exec_db(&db, &insert_req).unwrap();
 
         assert_eq!(insert_resp.status, "success");
         assert_eq!(insert_resp.data.len(), 1);
@@ -109,7 +124,7 @@ mod executor_insert_round1_tests {
             ]),
             ..Default::default()
         };
-        let insert_resp = db.execute(&insert_req).unwrap();
+        let insert_resp = exec_db(&db, &insert_req).unwrap();
 
         assert_eq!(insert_resp.status, "success");
         assert_eq!(insert_resp.data.len(), 3);
@@ -156,7 +171,7 @@ mod executor_insert_round1_tests {
             data: json!([json!({"email": "new@example.com", "name": "New Customer"})]),
             ..Default::default()
         };
-        let upsert_resp = db.execute(&upsert_req).unwrap();
+        let upsert_resp = exec_db(&db, &upsert_req).unwrap();
 
         assert_eq!(upsert_resp.status, "success");
         assert_eq!(upsert_resp.data.len(), 1);
@@ -195,7 +210,7 @@ mod executor_insert_round1_tests {
             data: json!([json!({"sku": "SKU123", "quantity": 10})]),
             ..Default::default()
         };
-        let insert_resp = db.execute(&insert_req).unwrap();
+        let insert_resp = exec_db(&db, &insert_req).unwrap();
         let inserted_id = insert_resp.data[0].get("id").unwrap().as_i64().unwrap();
 
         // Upsert更新数据
@@ -206,7 +221,7 @@ mod executor_insert_round1_tests {
             filters: std::collections::HashMap::from([("id".into(), json!(inserted_id))]),
             ..Default::default()
         };
-        let upsert_resp = db.execute(&upsert_req).unwrap();
+        let upsert_resp = exec_db(&db, &upsert_req).unwrap();
 
         assert_eq!(upsert_resp.status, "success");
         assert_eq!(upsert_resp.data.len(), 1);
@@ -246,7 +261,7 @@ mod executor_insert_round1_tests {
             ttl: Some(3600),
             ..Default::default()
         };
-        let insert_resp = db.execute(&insert_req).unwrap();
+        let insert_resp = exec_db(&db, &insert_req).unwrap();
 
         assert_eq!(insert_resp.status, "success");
         assert_eq!(insert_resp.data.len(), 1);
@@ -269,7 +284,7 @@ mod executor_insert_round1_tests {
             data: json!([json!({})]),
             ..Default::default()
         };
-        let insert_resp = db.execute(&insert_req).unwrap();
+        let insert_resp = exec_db(&db, &insert_req).unwrap();
 
         assert_eq!(insert_resp.status, "success");
         assert_eq!(insert_resp.data.len(), 1);
@@ -313,7 +328,7 @@ mod executor_insert_round1_tests {
             })]),
             ..Default::default()
         };
-        let insert_resp = db.execute(&insert_req).unwrap();
+        let insert_resp = exec_db(&db, &insert_req).unwrap();
 
         assert_eq!(insert_resp.status, "success");
         assert_eq!(insert_resp.data.len(), 1);
@@ -368,7 +383,7 @@ mod executor_insert_round1_tests {
             data: json!([json!({"姓名": "张三", "城市": "北京市"})]),
             ..Default::default()
         };
-        let insert_resp = db.execute(&insert_req).unwrap();
+        let insert_resp = exec_db(&db, &insert_req).unwrap();
 
         assert_eq!(insert_resp.status, "success");
         assert_eq!(insert_resp.data.len(), 1);
@@ -410,7 +425,7 @@ mod executor_insert_round1_tests {
                 data: json!([json!({"content": content})]),
                 ..Default::default()
             };
-            let insert_resp = db.execute(&insert_req).unwrap();
+            let insert_resp = exec_db(&db, &insert_req).unwrap();
             assert_eq!(insert_resp.status, "success");
 
             let inserted_row = &insert_resp.data[0];
@@ -444,7 +459,7 @@ mod executor_insert_round1_tests {
             data: json!(data_vec),
             ..Default::default()
         };
-        let insert_resp = db.execute(&insert_req).unwrap();
+        let insert_resp = exec_db(&db, &insert_req).unwrap();
 
         assert_eq!(insert_resp.status, "success");
         assert_eq!(insert_resp.data.len(), batch_size);
@@ -481,7 +496,7 @@ mod executor_insert_round1_tests {
             data: json!([]),
             ..Default::default()
         };
-        let insert_resp = db.execute(&insert_req).unwrap();
+        let insert_resp = exec_db(&db, &insert_req).unwrap();
 
         assert_eq!(insert_resp.status, "success");
         assert_eq!(insert_resp.data.len(), 0);
@@ -522,7 +537,7 @@ mod executor_insert_round1_tests {
                         data: json!([json!({"data": format!("{}_{}", table, i)})]),
                         ..Default::default()
                     };
-                    let insert_resp = db_clone.execute(&insert_req).unwrap();
+                    let insert_resp = exec_db(&db_clone, &insert_req).unwrap();
                     assert_eq!(insert_resp.status, "success");
                 }
             });
@@ -555,7 +570,7 @@ mod executor_insert_round1_tests {
             data: json!([json!({"data": "transaction_data"})]),
             ..Default::default()
         };
-        let insert_resp = db.execute(&insert_req).unwrap();
+        let insert_resp = exec_db(&db, &insert_req).unwrap();
 
         assert_eq!(insert_resp.status, "success");
         assert_eq!(insert_resp.data.len(), 1);
@@ -586,7 +601,7 @@ mod executor_insert_round1_tests {
             })]),
             ..Default::default()
         };
-        let insert_resp = db.execute(&insert_req).unwrap();
+        let insert_resp = exec_db(&db, &insert_req).unwrap();
 
         assert_eq!(insert_resp.status, "success");
         assert_eq!(insert_resp.data.len(), 1);
@@ -623,7 +638,7 @@ mod executor_insert_round1_tests {
             })]),
             ..Default::default()
         };
-        let insert_resp = db.execute(&insert_req).unwrap();
+        let insert_resp = exec_db(&db, &insert_req).unwrap();
 
         assert_eq!(insert_resp.status, "success");
         assert_eq!(insert_resp.data.len(), 1);

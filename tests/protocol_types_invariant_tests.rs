@@ -89,7 +89,8 @@ proptest! {
         let original = OrderBy {
             field: field.clone(),
             direction: if is_desc { SortDirection::Desc } else { SortDirection::Asc },
-        };
+        
+            nulls_first: None,};
 
         // Act
         let json = serde_json::to_string(&original).expect("序列化失败");

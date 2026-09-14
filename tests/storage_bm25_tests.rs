@@ -20,7 +20,8 @@ use std::collections::HashMap;
 #[test]
 fn test_tokenize() {
     let tokens = tokenize("Hello, World! This is a test.");
-    assert_eq!(tokens, vec!["hello", "world", "this", "is", "a", "test"]);
+    // 停用词表演进：this/is/a 已加入停用词
+    assert_eq!(tokens, vec!["hello", "world", "test"]);
 }
 
 #[test]

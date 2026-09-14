@@ -688,6 +688,7 @@ fn explain_order_by_adds_sort_entry() {
         order_by: vec![OrderBy {
             field: "age".to_string(),
             direction: SortDirection::Desc,
+            nulls_first: None,
         }],
         explain: Some(true),
         ..Default::default()
@@ -714,6 +715,7 @@ fn explain_order_by_asc_direction_reflected() {
         order_by: vec![OrderBy {
             field: "name".to_string(),
             direction: SortDirection::Asc,
+            nulls_first: None,
         }],
         explain: Some(true),
         ..Default::default()

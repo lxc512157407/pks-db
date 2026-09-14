@@ -6,6 +6,21 @@ use pks_db::PksDb;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 
+/// DSQP 管道带权限闸门（anonymous 缺写授权），本文件聚焦主键不变量而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("pk-bug-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 fn setup_db() -> PksDb {
     let db = PksDb::open_memory().unwrap();
     let _ = db.create_table(pks_db::entity::EntityDef {
@@ -40,6 +55,15 @@ fn make_insert(data: serde_json::Value) -> DsqpRequest {
     }
 }
 
+fn make_upsert(data: serde_json::Value) -> DsqpRequest {
+    DsqpRequest {
+        operation: DsqpOperation::Upsert,
+        table: "users".to_string(),
+        data,
+        ..Default::default()
+    }
+}
+
 fn make_select() -> DsqpRequest {
     DsqpRequest {
         operation: DsqpOperation::Select,
@@ -53,15 +77,20 @@ fn duplicate_primary_key_bug() {
     let db = setup_db();
 
     // 插入 id=1
-    let result = db.execute(&make_insert(json!({"id": 1, "name": "Alice"})));
+    let result = exec_db(&db, &make_insert(json!({"id": 1, "name": "Alice"})));
     assert!(result.is_ok(), "第一次插入应成功");
 
-    // 插入 id=1 重复
-    let result = db.execute(&make_insert(json!({"id": 1, "name": "Bob"})));
-    assert!(result.is_ok(), "第二次插入应成功（覆盖）");
+    // 插入 id=1 重复：安全演进——Insert 重复报 DuplicateKey，覆盖走 Upsert
+    let result = exec_db(&db, &make_insert(json!({"id": 1, "name": "Bob"})));
+    assert!(
+        matches!(result, Err(pks_db::error::PksError::DuplicateKey(_))),
+        "重复 Insert 应报 DuplicateKey"
+    );
+    let result = exec_db(&db, &make_upsert(json!({"id": 1, "name": "Bob"})));
+    assert!(result.is_ok(), "Upsert 覆盖应成功");
 
     // 查询
-    let result = db.execute(&make_select());
+    let result = exec_db(&db, &make_select());
     let resp = result.unwrap();
 
     // BUG: 应该只有1条记录，但实际有2条
@@ -82,10 +111,10 @@ fn duplicate_primary_key_bug() {
 fn duplicate_primary_key_returns_correct_data() {
     let db = setup_db();
 
-    let _ = db.execute(&make_insert(json!({"id": 1, "name": "Alice"})));
-    let _ = db.execute(&make_insert(json!({"id": 1, "name": "Bob"})));
+    let _ = exec_db(&db, &make_insert(json!({"id": 1, "name": "Alice"})));
+    let _ = exec_db(&db, &make_upsert(json!({"id": 1, "name": "Bob"})));
 
-    let result = db.execute(&make_select());
+    let result = exec_db(&db, &make_select());
     let resp = result.unwrap();
 
     if resp.data.len() == 1 {
@@ -105,11 +134,11 @@ fn duplicate_primary_key_returns_correct_data() {
 fn three_duplicate_keys_bug() {
     let db = setup_db();
 
-    let _ = db.execute(&make_insert(json!({"id": 1, "name": "Alice"})));
-    let _ = db.execute(&make_insert(json!({"id": 1, "name": "Bob"})));
-    let _ = db.execute(&make_insert(json!({"id": 1, "name": "Charlie"})));
+    let _ = exec_db(&db, &make_insert(json!({"id": 1, "name": "Alice"})));
+    let _ = exec_db(&db, &make_upsert(json!({"id": 1, "name": "Bob"})));
+    let _ = exec_db(&db, &make_insert(json!({"id": 1, "name": "Charlie"})));
 
-    let result = db.execute(&make_select());
+    let result = exec_db(&db, &make_select());
     let resp = result.unwrap();
 
     // BUG: 应该只有1条记录
@@ -125,11 +154,11 @@ fn three_duplicate_keys_bug() {
 fn different_keys_not_affected() {
     let db = setup_db();
 
-    let _ = db.execute(&make_insert(json!({"id": 1, "name": "Alice"})));
-    let _ = db.execute(&make_insert(json!({"id": 2, "name": "Bob"})));
-    let _ = db.execute(&make_insert(json!({"id": 3, "name": "Charlie"})));
+    let _ = exec_db(&db, &make_insert(json!({"id": 1, "name": "Alice"})));
+    let _ = exec_db(&db, &make_insert(json!({"id": 2, "name": "Bob"})));
+    let _ = exec_db(&db, &make_insert(json!({"id": 3, "name": "Charlie"})));
 
-    let result = db.execute(&make_select());
+    let result = exec_db(&db, &make_select());
     let resp = result.unwrap();
 
     // 不同主键应该有3条记录
@@ -140,10 +169,10 @@ fn different_keys_not_affected() {
 fn overwrite_updates_all_fields() {
     let db = setup_db();
 
-    let _ = db.execute(&make_insert(json!({"id": 1, "name": "Alice"})));
-    let _ = db.execute(&make_insert(json!({"id": 1, "name": "Bob"})));
+    let _ = exec_db(&db, &make_insert(json!({"id": 1, "name": "Alice"})));
+    let _ = exec_db(&db, &make_upsert(json!({"id": 1, "name": "Bob"})));
 
-    let result = db.execute(&make_select());
+    let result = exec_db(&db, &make_select());
     let resp = result.unwrap();
 
     if resp.data.len() == 1 {

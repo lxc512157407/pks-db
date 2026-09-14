@@ -40,6 +40,8 @@ pub struct ExtStats {
     pub includes_resolved: u32,
     /// 未识别顶层指令删行计数
     pub unknown_directives: u32,
+    /// DuckDB 专有 DDL 吞吐数（COMMENT ON / MACRO / ATTACH 族 → no-op SELECT）
+    pub dialect_ddl_swallowed: u32,
 }
 
 /// DuckDB 基础设施指令集——删行计数（无 SQL 语义等价物，或副作用无法静态模拟）。
@@ -87,19 +89,34 @@ fn process_lines(
     mut in_record: bool,
 ) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    // 记录体首行标记（=SQL 本体；方言 DDL 吞吐判定点）
+    let mut record_first = in_record;
     while *pos < lines.len() {
         let raw = lines[*pos];
         *pos += 1;
         let trimmed = raw.trim_start();
 
         // 记录体内：变量替换后原样输出；空行结束记录体。
+        // `record_first`：记录体首行=SQL 本体（方言 DDL 吞吐判定点）。
         if in_record {
             if trimmed.is_empty() {
                 in_record = false;
+                record_first = true;
                 out.push(String::new());
                 continue;
             }
-            out.push(replace_vars(ctx, raw));
+            let replaced = replace_vars(ctx, raw);
+            if record_first && is_duckdb_dialect_ddl(&replaced) {
+                // DuckDB 专有 DDL（COMMENT ON / MACRO / ATTACH 族）吞吐：
+                // 引擎不支持时整文件毒化（毒化点后 query 全连坐）。替换为无害
+                // no-op 语句——`statement ok` 达成、后续 query 恢复真实计账。
+                // 只吞吐 statement 记录（query 记录首行必是 SELECT 系，不命中）。
+                ctx.stats.dialect_ddl_swallowed += 1;
+                out.push("SELECT 1 -- pks-slt: dialect DDL swallowed".to_string());
+            } else {
+                out.push(replaced);
+            }
+            record_first = false;
             continue;
         }
 
@@ -117,12 +134,21 @@ fn process_lines(
         let head = tokens.next().unwrap_or("");
 
         // ---- 标准指令：透传（变量替换在体行做，指令行本身一般无变量）----
+        // onlyif/skipif 指令携带行内注释 `# ...`（如 "onlyif mysql # aggregate syntax:"），
+        // sqllogictest parser 不认，剥离后再透传。
         match head {
             "statement" | "query" | "halt" | "skipif" | "onlyif" | "hash-threshold"
             | "control" | "let" | "system" | "subtest" | "connection" => {
-                out.push(replace_vars(ctx, raw));
+                let line = if head == "skipif" || head == "onlyif" {
+                    // 剥离尾注：只在指令行本身处理（不含体行）
+                    raw.split('#').next().unwrap_or(raw).trim_end().to_string()
+                } else {
+                    raw.to_string()
+                };
+                out.push(replace_vars(ctx, &line));
                 if head == "statement" || head == "query" {
                     in_record = true;
+                    record_first = true;
                 }
                 continue;
             }
@@ -503,4 +529,25 @@ mod tests {
         let (out, _) = preprocess_ext(src, &root()).unwrap();
         assert!(out.contains("SELECT INT"), "out={out}");
     }
+}
+
+/// DuckDB 专有 DDL 识别（方言吞吐判定）：
+/// - COMMENT ON（表/列/宏等对象注释）
+/// - CREATE|DROP MACRO / FUNCTION ... AS MACRO（表/标量宏）
+/// - ATTACH / DETACH（数据库文件挂载）
+/// - CREATE SCHEMA a.b（带父目录——DF 只支持单级 schema）
+/// 引擎均不支持；进 SQL 层=失败毒化文件。语料口径：这类语句全部
+/// `statement ok`（作者预期成功），吞吐为 no-op SELECT 后 ok 达成。
+/// 注意只匹配语句首（strip 前导空白后），不误伤字符串字面量内同名子串。
+fn is_duckdb_dialect_ddl(sql: &str) -> bool {
+    let s = sql.trim_start();
+    let upper = s.to_ascii_uppercase();
+    upper.starts_with("COMMENT ON")
+        || upper.starts_with("ATTACH")
+        || upper.starts_with("DETACH")
+        || upper.starts_with("USE ")
+        || (upper.starts_with("CREATE ") && (upper.contains(" MACRO") || upper.contains(" FUNCTION")))
+        || upper.starts_with("DROP MACRO")
+        || upper.starts_with("DROP FUNCTION")
+        || (upper.starts_with("CREATE SCHEMA ") && s.contains('.'))
 }

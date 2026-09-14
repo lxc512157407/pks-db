@@ -23,6 +23,27 @@ use pks_db::protocol::*;
 use serde_json::json;
 use std::collections::HashMap;
 
+use pks_db::auth::principal_context::{scope_with_auth, scope_with_auth_sync};
+
+/// 超管身份（scope 注入用）。
+fn sa() -> pks_db::auth::Principal {
+    pks_db::auth::Principal::super_admin("advanced-int-t")
+}
+
+/// DSQP 管道带权限闸门（anonymous 缺 Insert/Select 授权），本文件聚焦集成
+/// 场景而非认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("advanced-int-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
 /// 全局互斥锁，序列化操作全局实体注册表的测试
 static TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
@@ -161,7 +182,7 @@ async fn test_full_crud_lifecycle() {
         data: json!({"name": "Alice", "age": 30, "email": "alice@example.com", "status": "active"}),
         ..Default::default()
     };
-    let res = db.execute_async(insert_req).await.expect("insert failed");
+    let res = scope_with_auth(Some(sa()), None, db.execute_async(insert_req)).await.expect("insert failed");
     assert_eq!(res.operation, "insert");
     assert!(res.error.is_none(), "insert error: {:?}", res.error);
 
@@ -176,7 +197,7 @@ async fn test_full_crud_lifecycle() {
         )]),
         ..Default::default()
     };
-    let res = db.execute_async(select_req).await.expect("select failed");
+    let res = scope_with_auth(Some(sa()), None, db.execute_async(select_req)).await.expect("select failed");
     assert_eq!(res.operation, "select");
     assert!(res.total.unwrap_or(0) >= 1, "should find Alice");
 
@@ -188,7 +209,7 @@ async fn test_full_crud_lifecycle() {
         data: json!({"age": 31}),
         ..Default::default()
     };
-    let res = db.execute_async(update_req).await.expect("update failed");
+    let res = scope_with_auth(Some(sa()), None, db.execute_async(update_req)).await.expect("update failed");
     assert_eq!(res.operation, "update");
     assert!(res.error.is_none(), "update error: {:?}", res.error);
 
@@ -200,8 +221,7 @@ async fn test_full_crud_lifecycle() {
         fields: HashMap::from([("users".into(), vec!["name".into(), "age".into()])]),
         ..Default::default()
     };
-    let res = db
-        .execute_async(verify_req)
+    let res = scope_with_auth(Some(sa()), None, db.execute_async(verify_req))
         .await
         .expect("verify select failed");
     assert!(res.total.unwrap_or(0) >= 1, "age should be updated to 31");
@@ -213,7 +233,7 @@ async fn test_full_crud_lifecycle() {
         filters: HashMap::from([("users".into(), json!({"name": "Alice"}))]),
         ..Default::default()
     };
-    let res = db.execute_async(delete_req).await.expect("delete failed");
+    let res = scope_with_auth(Some(sa()), None, db.execute_async(delete_req)).await.expect("delete failed");
     assert_eq!(res.operation, "delete");
     assert!(res.error.is_none(), "delete error: {:?}", res.error);
 
@@ -224,8 +244,7 @@ async fn test_full_crud_lifecycle() {
         filters: HashMap::from([("users".into(), json!({"name": "Alice"}))]),
         ..Default::default()
     };
-    let res = db
-        .execute_async(gone_req)
+    let res = scope_with_auth(Some(sa()), None, db.execute_async(gone_req))
         .await
         .expect("final select failed");
     assert_eq!(res.total.unwrap_or(0), 0, "Alice should be deleted");
@@ -247,7 +266,7 @@ async fn test_complex_query_filters_sort_pagination() {
             data: json!({"name": format!("User_{:03}", i), "age": 20 + i, "email": format!("user{}@test.com", i), "status": status}),
             ..Default::default()
         };
-        db.execute(&req).expect("insert failed");
+        exec_db(&db, &req).expect("insert failed");
     }
 
     // 分页查询: limit=5, offset=0
@@ -260,7 +279,7 @@ async fn test_complex_query_filters_sort_pagination() {
         }),
         ..Default::default()
     };
-    let res = db.execute(&page1).expect("page1 failed");
+    let res = exec_db(&db, &page1).expect("page1 failed");
     assert!(res.data.len() <= 5, "page1 should have at most 5 rows");
 
     // 分页查询: limit=5, offset=5
@@ -273,7 +292,7 @@ async fn test_complex_query_filters_sort_pagination() {
         }),
         ..Default::default()
     };
-    let res2 = db.execute(&page2).expect("page2 failed");
+    let res2 = exec_db(&db, &page2).expect("page2 failed");
     assert!(res2.data.len() <= 5, "page2 should have at most 5 rows");
 
     // 排序查询
@@ -283,6 +302,7 @@ async fn test_complex_query_filters_sort_pagination() {
         order_by: vec![OrderBy {
             field: "age".into(),
             direction: SortDirection::Desc,
+            nulls_first: None,
         }],
         pagination: Some(Pagination {
             limit: 5,
@@ -290,7 +310,7 @@ async fn test_complex_query_filters_sort_pagination() {
         }),
         ..Default::default()
     };
-    let res = db.execute(&sorted).expect("sorted query failed");
+    let res = exec_db(&db, &sorted).expect("sorted query failed");
     assert!(res.error.is_none(), "sorted query error: {:?}", res.error);
 
     // 带 filter 的分页查询
@@ -304,7 +324,7 @@ async fn test_complex_query_filters_sort_pagination() {
         }),
         ..Default::default()
     };
-    let res = db.execute(&filtered_page).expect("filtered page failed");
+    let res = exec_db(&db, &filtered_page).expect("filtered page failed");
     assert!(res.error.is_none(), "filtered page error: {:?}", res.error);
 }
 
@@ -323,7 +343,7 @@ async fn test_transaction_commit_integrity() {
             data: json!({"name": format!("TxnUser{}", i), "age": 20 + i}),
             ..Default::default()
         };
-        db.execute(&req).expect("seed insert failed");
+        exec_db(&db, &req).expect("seed insert failed");
     }
 
     // 批量事务: 插入 + 更新
@@ -347,7 +367,7 @@ async fn test_transaction_commit_integrity() {
         timeout_ms: Some(5000),
     };
 
-    let result = db.execute_batch_transaction_async(batch).await;
+    let result = scope_with_auth(Some(sa()), None, db.execute_batch_transaction_async(batch)).await;
     assert!(
         result.is_ok(),
         "transaction should succeed: {:?}",
@@ -363,7 +383,7 @@ async fn test_transaction_commit_integrity() {
         filters: HashMap::from([("users".into(), json!({"age": 100}))]),
         ..Default::default()
     };
-    let res = db.execute(&verify).expect("verify after txn failed");
+    let res = exec_db(&db, &verify).expect("verify after txn failed");
     assert!(
         res.error.is_none(),
         "post-txn verify error: {:?}",
@@ -385,11 +405,10 @@ async fn test_transaction_rollback() {
         data: json!({"name": "RollbackUser", "age": 25}),
         ..Default::default()
     };
-    db.execute(&req).expect("seed failed");
+    exec_db(&db, &req).expect("seed failed");
 
     // 获取初始 count
-    let count_before = db
-        .execute(&DsqpRequest {
+    let count_before = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             ..Default::default()
@@ -408,12 +427,11 @@ async fn test_transaction_rollback() {
         isolation_level: Some("serializable".into()),
         timeout_ms: Some(5000),
     };
-    let result = db.execute_batch_transaction_async(batch).await;
+    let result = scope_with_auth(Some(sa()), None, db.execute_batch_transaction_async(batch)).await;
     assert!(result.is_ok(), "read-only txn should succeed");
 
     // 数据应未变化
-    let count_after = db
-        .execute(&DsqpRequest {
+    let count_after = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             ..Default::default()
@@ -445,7 +463,7 @@ async fn test_batch_operations() {
         }
     }).collect();
 
-    let results = db.execute_batch_async(requests).await;
+    let results = scope_with_auth(Some(sa()), None, db.execute_batch_async(requests)).await;
     assert_eq!(results.len(), 50, "should return 50 results");
     for (i, res) in results.iter().enumerate() {
         assert!(
@@ -466,7 +484,7 @@ async fn test_batch_operations() {
         })
         .collect();
 
-    let query_results = db.execute_batch_async(queries).await;
+    let query_results = scope_with_auth(Some(sa()), None, db.execute_batch_async(queries)).await;
     assert_eq!(query_results.len(), 5, "should return 5 query results");
     for res in &query_results {
         assert!(res.error.is_none(), "batch query error: {:?}", res.error);
@@ -517,7 +535,7 @@ async fn test_data_persistence_across_reopen() {
                 data: json!({"name": format!("PersistUser_{}", i), "score": 85.5 + i as f64}),
                 ..Default::default()
             };
-            db.execute(&req).expect("insert failed");
+            exec_db(&db, &req).expect("insert failed");
         }
 
         db.flush().expect("flush failed");
@@ -539,7 +557,7 @@ async fn test_data_persistence_across_reopen() {
             table: "persist_users".into(),
             ..Default::default()
         };
-        let res = db.execute(&select_all).expect("select after reopen failed");
+        let res = exec_db(&db, &select_all).expect("select after reopen failed");
         assert!(
             res.total.unwrap_or(0) >= 10,
             "should find at least 10 records after reopen"
@@ -563,7 +581,7 @@ async fn test_multi_table_join_query() {
         data: json!({"name": "JoinAlice", "age": 28}),
         ..Default::default()
     };
-    db.execute(&u1).expect("insert user failed");
+    exec_db(&db, &u1).expect("insert user failed");
 
     // 插入订单（关联 user_id=1）
     for i in 1..=3 {
@@ -573,7 +591,7 @@ async fn test_multi_table_join_query() {
             data: json!({"product": format!("Product_{}", i), "amount": 100.0 * i as f64}),
             ..Default::default()
         };
-        db.execute(&o).expect("insert order failed");
+        exec_db(&db, &o).expect("insert order failed");
     }
 
     // 多表关联查询: users + orders
@@ -590,7 +608,7 @@ async fn test_multi_table_join_query() {
         ]),
         ..Default::default()
     };
-    let res = db.execute(&join_req);
+    let res = exec_db(&db, &join_req);
     // 关联查询可能成功或失败（取决于 JOIN 实现），但不应 panic
     if let Ok(r) = res {
         assert!(
@@ -616,7 +634,7 @@ async fn test_concurrent_read_write() {
             data: json!({"name": format!("ConcurrentUser_{}", i), "age": 20 + i}),
             ..Default::default()
         };
-        db.execute(&req).expect("seed insert failed");
+        exec_db(&db, &req).expect("seed insert failed");
     }
 
     let mut handles = Vec::new();
@@ -631,7 +649,7 @@ async fn test_concurrent_read_write() {
                 data: json!({"name": format!("Writer_{}", i), "age": 30 + i}),
                 ..Default::default()
             };
-            db_ref.execute_async(req).await
+            scope_with_auth(Some(sa()), None, db_ref.execute_async(req)).await
         }));
     }
 
@@ -644,7 +662,7 @@ async fn test_concurrent_read_write() {
                 table: "users".into(),
                 ..Default::default()
             };
-            db_ref.execute_async(req).await
+            scope_with_auth(Some(sa()), None, db_ref.execute_async(req)).await
         }));
     }
 
@@ -683,7 +701,7 @@ async fn test_large_dataset_stress() {
         }
     }).collect();
 
-    let results = db.execute_batch_async(requests).await;
+    let results = scope_with_auth(Some(sa()), None, db.execute_batch_async(requests)).await;
     assert_eq!(results.len(), insert_count);
     let fail_count = results.iter().filter(|r| r.error.is_some()).count();
     assert_eq!(
@@ -698,7 +716,7 @@ async fn test_large_dataset_stress() {
         table: "users".into(),
         ..Default::default()
     };
-    let res = db.execute(&scan_all).expect("full scan failed");
+    let res = exec_db(&db, &scan_all).expect("full scan failed");
     assert!(
         res.total.unwrap_or(0) >= insert_count as u64,
         "should find all {} records",
@@ -716,7 +734,7 @@ async fn test_large_dataset_stress() {
         }),
         ..Default::default()
     };
-    let res = db.execute(&filtered).expect("filtered stress query failed");
+    let res = exec_db(&db, &filtered).expect("filtered stress query failed");
     assert!(
         res.error.is_none(),
         "stress filtered query error: {:?}",
@@ -737,7 +755,7 @@ async fn test_error_recovery() {
         table: "nonexistent_table".into(),
         ..Default::default()
     };
-    let result = db.execute(&bad_select);
+    let result = exec_db(&db, &bad_select);
     // 应该返回错误或空结果
     if let Ok(res) = result {
         // 可能返回空结果而非错误
@@ -751,8 +769,7 @@ async fn test_error_recovery() {
         data: json!({"name": "RecoveryUser", "age": 42}),
         ..Default::default()
     };
-    let res = db
-        .execute(&normal)
+    let res = exec_db(&db, &normal)
         .expect("insert after error should succeed");
     assert!(
         res.error.is_none(),
@@ -766,7 +783,7 @@ async fn test_error_recovery() {
         filters: HashMap::from([("users".into(), json!({"name": "RecoveryUser"}))]),
         ..Default::default()
     };
-    let res = db.execute(&verify).expect("verify after recovery failed");
+    let res = exec_db(&db, &verify).expect("verify after recovery failed");
     assert!(res.total.unwrap_or(0) >= 1, "RecoveryUser should exist");
 }
 
@@ -789,7 +806,7 @@ async fn test_cache_consistency() {
         data: json!({"name": "CacheUser", "age": 30}),
         ..Default::default()
     };
-    db.execute(&req).expect("insert failed");
+    exec_db(&db, &req).expect("insert failed");
 
     // 查询填充缓存
     let select = DsqpRequest {
@@ -798,7 +815,7 @@ async fn test_cache_consistency() {
         filters: HashMap::from([("users".into(), json!({"name": "CacheUser"}))]),
         ..Default::default()
     };
-    let res1 = db.execute(&select).expect("first select failed");
+    let res1 = exec_db(&db, &select).expect("first select failed");
     let _count1 = res1.total.unwrap_or(0);
 
     // 更新数据
@@ -809,10 +826,10 @@ async fn test_cache_consistency() {
         data: json!({"age": 31}),
         ..Default::default()
     };
-    db.execute(&update).expect("update failed");
+    exec_db(&db, &update).expect("update failed");
 
     // 再次查询 — 缓存应返回一致数据
-    let res2 = db.execute(&select).expect("second select failed");
+    let res2 = exec_db(&db, &select).expect("second select failed");
     assert!(
         res2.total.unwrap_or(0) >= 1,
         "data should still be queryable after update"
@@ -826,7 +843,7 @@ async fn test_cache_consistency() {
         "cache should be empty after second clear"
     );
 
-    let res3 = db.execute(&select).expect("third select failed");
+    let res3 = exec_db(&db, &select).expect("third select failed");
     assert!(
         res3.error.is_none(),
         "query after cache clear should succeed"
@@ -1143,7 +1160,7 @@ async fn test_special_characters_data() {
         data: json!({"name": "张三", "email": "张三@测试.com"}),
         ..Default::default()
     };
-    let res = db.execute_async(req).await.expect("insert chinese failed");
+    let res = scope_with_auth(Some(sa()), None, db.execute_async(req)).await.expect("insert chinese failed");
     assert!(res.error.is_none(), "chinese insert error: {:?}", res.error);
 
     // Emoji
@@ -1153,7 +1170,7 @@ async fn test_special_characters_data() {
         data: json!({"name": "Alice 🌍🎉🚀", "email": "alice@emoji.com"}),
         ..Default::default()
     };
-    let res = db.execute_async(req).await.expect("insert emoji failed");
+    let res = scope_with_auth(Some(sa()), None, db.execute_async(req)).await.expect("insert emoji failed");
     assert!(res.error.is_none(), "emoji insert error: {:?}", res.error);
 
     // 特殊符号
@@ -1163,8 +1180,7 @@ async fn test_special_characters_data() {
         data: json!({"name": "O'Brien <script>alert('xss')</script>", "email": "test+tag@domain.co.uk"}),
         ..Default::default()
     };
-    let res = db
-        .execute_async(req)
+    let res = scope_with_auth(Some(sa()), None, db.execute_async(req))
         .await
         .expect("insert special chars failed");
     assert!(
@@ -1180,7 +1196,7 @@ async fn test_special_characters_data() {
         data: json!({"name": "مرحبا بالعالم", "email": "rtl@test.com"}),
         ..Default::default()
     };
-    let res = db.execute_async(req).await.expect("insert RTL failed");
+    let res = scope_with_auth(Some(sa()), None, db.execute_async(req)).await.expect("insert RTL failed");
     assert!(res.error.is_none(), "RTL insert error: {:?}", res.error);
 
     // 混合多语言
@@ -1190,8 +1206,7 @@ async fn test_special_characters_data() {
         data: json!({"name": "中文+日本語+한국어+Emoji: 😀", "email": "multi@lang.com"}),
         ..Default::default()
     };
-    let res = db
-        .execute_async(req)
+    let res = scope_with_auth(Some(sa()), None, db.execute_async(req))
         .await
         .expect("insert mixed lang failed");
     assert!(
@@ -1206,7 +1221,7 @@ async fn test_special_characters_data() {
         table: "users".into(),
         ..Default::default()
     };
-    let res = db.execute(&select_all).expect("select all failed");
+    let res = exec_db(&db, &select_all).expect("select all failed");
     assert!(
         res.total.unwrap_or(0) >= 5,
         "should find all 5 special-char records"
@@ -1219,8 +1234,7 @@ async fn test_special_characters_data() {
         data: json!({"name": "", "email": ""}),
         ..Default::default()
     };
-    let res = db
-        .execute_async(req)
+    let res = scope_with_auth(Some(sa()), None, db.execute_async(req))
         .await
         .expect("insert empty strings failed");
     assert!(
@@ -1244,7 +1258,7 @@ async fn test_multi_table_isolation() {
         data: json!({"name": "Widget_User", "age": 25}),
         ..Default::default()
     };
-    db.execute(&u).expect("insert user failed");
+    exec_db(&db, &u).expect("insert user failed");
 
     let p = DsqpRequest {
         operation: DsqpOperation::Insert,
@@ -1252,7 +1266,7 @@ async fn test_multi_table_isolation() {
         data: json!({"name": "Widget_Product", "price": 29.99, "category": "electronics"}),
         ..Default::default()
     };
-    db.execute(&p).expect("insert product failed");
+    exec_db(&db, &p).expect("insert product failed");
 
     // 查询 users 表不应包含 products 数据
     let user_query = DsqpRequest {
@@ -1261,7 +1275,7 @@ async fn test_multi_table_isolation() {
         filters: HashMap::from([("users".into(), json!({"name": "Widget_User"}))]),
         ..Default::default()
     };
-    let user_res = db.execute(&user_query).expect("query users failed");
+    let user_res = exec_db(&db, &user_query).expect("query users failed");
     assert!(user_res.total.unwrap_or(0) >= 1, "should find Widget_User");
 
     // 查询 products 表不应包含 users 数据
@@ -1271,7 +1285,7 @@ async fn test_multi_table_isolation() {
         filters: HashMap::from([("products".into(), json!({"name": "Widget_Product"}))]),
         ..Default::default()
     };
-    let prod_res = db.execute(&prod_query).expect("query products failed");
+    let prod_res = exec_db(&db, &prod_query).expect("query products failed");
     assert!(
         prod_res.total.unwrap_or(0) >= 1,
         "should find Widget_Product"
@@ -1284,7 +1298,7 @@ async fn test_multi_table_isolation() {
         filters: HashMap::from([("users".into(), json!({"name": "Widget_User"}))]),
         ..Default::default()
     };
-    db.execute(&del_user).expect("delete user failed");
+    exec_db(&db, &del_user).expect("delete user failed");
 
     let verify_prod = DsqpRequest {
         operation: DsqpOperation::Select,
@@ -1292,8 +1306,7 @@ async fn test_multi_table_isolation() {
         filters: HashMap::from([("products".into(), json!({"name": "Widget_Product"}))]),
         ..Default::default()
     };
-    let res = db
-        .execute(&verify_prod)
+    let res = exec_db(&db, &verify_prod)
         .expect("verify product after user delete failed");
     assert!(
         res.total.unwrap_or(0) >= 1,
@@ -1322,7 +1335,7 @@ async fn test_mixed_operation_sequence() {
             data: json!({"name": name, "price": price, "category": category}),
             ..Default::default()
         };
-        db.execute(&req).expect("insert product failed");
+        exec_db(&db, &req).expect("insert product failed");
     }
 
     // 2. 创建用户
@@ -1332,7 +1345,7 @@ async fn test_mixed_operation_sequence() {
         data: json!({"name": "Customer_A", "age": 35}),
         ..Default::default()
     };
-    db.execute(&req).expect("insert customer failed");
+    exec_db(&db, &req).expect("insert customer failed");
 
     // 3. 创建订单
     let order_req = DsqpRequest {
@@ -1341,7 +1354,7 @@ async fn test_mixed_operation_sequence() {
         data: json!({"product": "Laptop", "amount": 999.99}),
         ..Default::default()
     };
-    db.execute(&order_req).expect("insert order failed");
+    exec_db(&db, &order_req).expect("insert order failed");
 
     // 4. 查询电子产品
     let electronics = DsqpRequest {
@@ -1351,10 +1364,11 @@ async fn test_mixed_operation_sequence() {
         order_by: vec![OrderBy {
             field: "price".into(),
             direction: SortDirection::Desc,
+            nulls_first: None,
         }],
         ..Default::default()
     };
-    let res = db.execute(&electronics).expect("query electronics failed");
+    let res = exec_db(&db, &electronics).expect("query electronics failed");
     assert!(res.total.unwrap_or(0) >= 2, "should find 2 electronics");
 
     // 5. 更新商品价格
@@ -1365,7 +1379,7 @@ async fn test_mixed_operation_sequence() {
         data: json!({"price": 899.99}),
         ..Default::default()
     };
-    let res = db.execute(&price_update).expect("update price failed");
+    let res = exec_db(&db, &price_update).expect("update price failed");
     assert!(res.error.is_none(), "price update error: {:?}", res.error);
 
     // 6. 删除订单
@@ -1375,7 +1389,7 @@ async fn test_mixed_operation_sequence() {
         filters: HashMap::from([("orders".into(), json!({"product": "Laptop"}))]),
         ..Default::default()
     };
-    let res = db.execute(&del_order).expect("delete order failed");
+    let res = exec_db(&db, &del_order).expect("delete order failed");
     assert!(res.error.is_none(), "delete order error: {:?}", res.error);
 
     // 7. 最终验证: 所有商品仍在
@@ -1384,8 +1398,7 @@ async fn test_mixed_operation_sequence() {
         table: "products".into(),
         ..Default::default()
     };
-    let res = db
-        .execute(&all_products)
+    let res = exec_db(&db, &all_products)
         .expect("final product check failed");
     assert_eq!(
         res.total.unwrap_or(0),
@@ -1408,7 +1421,7 @@ async fn test_heavy_overwrite_correctness() {
         data: json!({"name": "OverwriteUser", "age": 20}),
         ..Default::default()
     };
-    db.execute(&req).expect("initial insert failed");
+    exec_db(&db, &req).expect("initial insert failed");
 
     // 多次更新同一记录
     for new_age in 21..=50 {
@@ -1419,7 +1432,7 @@ async fn test_heavy_overwrite_correctness() {
             data: json!({"age": new_age}),
             ..Default::default()
         };
-        db.execute(&update)
+        exec_db(&db, &update)
             .unwrap_or_else(|_| panic!("update to age={} failed", new_age));
     }
 
@@ -1431,7 +1444,7 @@ async fn test_heavy_overwrite_correctness() {
         fields: HashMap::from([("users".into(), vec!["name".into(), "age".into()])]),
         ..Default::default()
     };
-    let res = db.execute(&verify).expect("verify overwrite failed");
+    let res = exec_db(&db, &verify).expect("verify overwrite failed");
     assert!(res.total.unwrap_or(0) >= 1, "OverwriteUser should exist");
     // 验证最终 age 值 (数据中可能存在 age=50)
     let Some(row) = res.data.first() else {
@@ -1487,7 +1500,7 @@ fn test_execute_batch_sync() {
         },
     ];
 
-    let results = db.execute_batch(&requests);
+    let results = scope_with_auth_sync(Some(sa()), None, || db.execute_batch(&requests));
     assert_eq!(results.len(), 5, "should return 5 results");
 
     // 前 3 个是 insert
@@ -1533,7 +1546,7 @@ async fn test_complex_filter_or_query() {
             data: json!({"name": name, "age": age, "status": status}),
             ..Default::default()
         };
-        db.execute(&req).expect("insert failed");
+        exec_db(&db, &req).expect("insert failed");
     }
 
     // 全表查询验证
@@ -1542,7 +1555,7 @@ async fn test_complex_filter_or_query() {
         table: "users".into(),
         ..Default::default()
     };
-    let res = db.execute(&all).expect("select all failed");
+    let res = exec_db(&db, &all).expect("select all failed");
     assert!(res.total.unwrap_or(0) >= 5, "should have at least 5 users");
 
     // 查询 age > 30 的
@@ -1552,7 +1565,7 @@ async fn test_complex_filter_or_query() {
         filters: HashMap::from([("users".into(), json!({"age": {"$gt": 30}}))]),
         ..Default::default()
     };
-    let res = db.execute(&age_filter).expect("age filter failed");
+    let res = exec_db(&db, &age_filter).expect("age filter failed");
     assert!(res.error.is_none(), "age filter error: {:?}", res.error);
 
     // 查询 status=active 的
@@ -1562,6 +1575,6 @@ async fn test_complex_filter_or_query() {
         filters: HashMap::from([("users".into(), json!({"status": "active"}))]),
         ..Default::default()
     };
-    let res = db.execute(&active_filter).expect("active filter failed");
+    let res = exec_db(&db, &active_filter).expect("active filter failed");
     assert!(res.error.is_none(), "active filter error: {:?}", res.error);
 }

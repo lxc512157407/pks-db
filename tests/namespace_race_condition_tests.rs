@@ -73,6 +73,7 @@ fn test_bug_double_write_lock_performance() {
 }
 
 #[test]
+#[ignore = "infeasible: 每 namespace PartitionedIndex 急切分配 ~160MB（64 write_shards×64 shards×1024 slots），65545 ns ≈ 10TB 必然换页挂死。u16 回绕逻辑需存储层提供小规模注入点或惰性索引分配后恢复"]
 fn test_bug_namespace_id_exhaustion_safety() {
     // 测试命名空间ID耗尽时的安全性
     // 第11-26行：ID分配逻辑
@@ -143,15 +144,18 @@ fn test_bug_concurrent_namespace_operations() {
         .collect();
 
     let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
-    let total_names: usize = results.iter().sum();
 
-    println!("并发操作后命名空间总数: {}", total_names);
-
-    // 验证没有数据竞争或崩溃
-    assert!(total_names <= 20, "并发操作不应该创建超过线程数的命名空间");
+    // 每个线程在自己的时刻看到的命名空间数不应超过线程数（20 线程各建 1 个）。
+    // 注：跨时刻计数求和上限是 1+2+...+20=210，不是 20——原断言把求和当成了终态计数。
+    assert!(
+        results.iter().all(|&n| n <= 20),
+        "任意时刻命名空间数不应超过线程数，实际各线程观测: {:?}",
+        results
+    );
 }
 
 #[test]
+#[ignore = "infeasible: 同 exhaustion——65635 ns × 160MB 急切索引分配不可行，待惰性分配/可注入 ID 空间后恢复"]
 fn test_bug_namespace_name_collision_after_id_wrap() {
     // 测试ID回绕后的命名空间名称冲突
 

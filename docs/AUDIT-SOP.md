@@ -377,7 +377,7 @@ PR 作者自检(合入前打勾;答不上来就标"需审核者重点看",不要
 | 2 | 错误链拍平 | `grep -rn 'StorageError(format!' src/ crates/ --include='*.rs' \| grep -E '\\{e\\}\|\\{err\\}\|\\{io_err\\}'` | 0 条(外部库错误必须走 `#[from]` 类型化变体;纯业务逻辑"表/任务/模板不存在"允许 `StorageError(format!`)。2026-09-05 全仓核验:`StorageError(format!` 共 19 处均为合法业务断言,违例 0——原命令只扫 `src/` 属范围失真,已修正为全仓) |
 | 3 | 测试命名 | `find src -name 'bughunt*'` | 0 个(新测试进 `tests/` 或用描述性模块名,如 `scan_columns_p0_regression.rs`) |
 | 4 | 死代码/skeleton | `grep -rn 'unimplemented!\|todo!\|panic!("not implemented"' src/ --include='*.rs'` | 0 条 |
-| 5 | 性能基线 | `ls benches/reports/duckdb_compare.md` | 文件存在;每月 cron(benchmark.yml)自动重跑,回归 >10% 须在 PR 里解释 |
+| 5 | 性能基线 | `ls benches/reports/tpch_compare_sf10_20260906.md` | 文件存在;三方对拍(DuckDB/DataFusion地板/PKS全链)每轮新测即更新,回归 >10% 须在 PR 里解释 |
 
 补充纪律(来自清偿过程中的真实教训):
 

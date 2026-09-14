@@ -64,7 +64,7 @@ fn test_parse_select_with_empty_select_array() {
     let select: Vec<Value> = vec![];
 
     // Act
-    let fields = parse_select(&select, "users");
+    let fields = parse_select(&select, "users", None);
 
     // Assert: 空 select 应返回空 HashMap
     assert!(fields.is_empty());
@@ -76,7 +76,7 @@ fn test_parse_select_with_non_string_elements() {
     let select = vec![json!(123), json!(null), json!(true), json!("field")];
 
     // Act
-    let fields = parse_select(&select, "users");
+    let fields = parse_select(&select, "users", None);
 
     // Assert: 非字符串元素应被跳过
     assert_eq!(fields.get("users"), Some(&vec!["field".to_string()]));
@@ -145,7 +145,7 @@ mod proptest_invariants {
             fields in prop::collection::vec("[a-zA-Z_][a-zA-Z0-9_]*", 1..20)
         ) {
             let select: Vec<Value> = fields.iter().map(|f| json!(f)).collect();
-            let parsed = parse_select(&select, "main");
+            let parsed = parse_select(&select, "main", None);
             let total_fields: usize = parsed.values().map(|v| v.len()).sum();
             assert_eq!(total_fields, fields.len());
         }

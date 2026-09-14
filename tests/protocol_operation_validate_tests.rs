@@ -382,8 +382,8 @@ fn validate_limit_above_absolute_clamped_by_effective_max() {
         "select",
         r#"{"operation":"select","table":"t","pagination":{"limit":999999}}"#,
     );
-    // 999999 < ABSOLUTE_MAX_LIMIT(1_000_000) → Ok
-    assert!(validate_request(&r, u64::MAX).is_ok());
+    // 常量演进：ABSOLUTE_MAX_LIMIT 1_000_000 → 100_000，999999 现超限应拒
+    assert!(validate_request(&r, u64::MAX).is_err());
     // 但 limit 超过 ABSOLUTE_MAX_LIMIT 时，即使 max_limit=u64::MAX 也拒绝
     let r2 = req(
         "select",
@@ -514,7 +514,10 @@ fn validate_backup_path_drive_prefix_rejected() {
 #[test]
 fn validate_backup_path_valid_relative_ok() {
     let r: DsqpRequest =
-        serde_json::from_str(r#"{"operation":"backup","table":"","backup_path":"backups/snap"}"#)
-            .unwrap();
+        serde_json::from_str(
+            r#"{"operation":"backup","table":"","backup_path":"backups/snap.pksb"}"#,
+        )
+        .unwrap();
+    // .pksb 扩展名硬化：合法相对路径需带扩展名
     assert!(validate_request_default(&r).is_ok());
 }

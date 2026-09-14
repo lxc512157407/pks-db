@@ -48,14 +48,14 @@ fn validate_accepts_limit_one() {
     assert!(result.is_ok());
 }
 
-/// limit = 1_000_000（绝对上限）应被允许
+/// limit = 100_000（绝对上限，常量演进 1_000_000 → 100_000）应被允许
 #[test]
 fn validate_accepts_limit_at_absolute_max() {
     // Arrange
     let mut req = DsqpRequest::default();
     req.table = "test_table".into();
     req.pagination = Some(Pagination {
-        limit: 1_000_000,
+        limit: 100_000,
         offset: 0,
     });
 
@@ -128,7 +128,7 @@ fn validate_accepts_offset_zero() {
     assert!(result.is_ok());
 }
 
-/// offset = 1_000_000 应被允许
+/// offset = 100_000（绝对上限，常量演进 1_000_000 → 100_000）应被允许
 #[test]
 fn validate_accepts_offset_at_absolute_max() {
     // Arrange
@@ -136,7 +136,7 @@ fn validate_accepts_offset_at_absolute_max() {
     req.table = "test_table".into();
     req.pagination = Some(Pagination {
         limit: 100,
-        offset: 1_000_000,
+        offset: 100_000,
     });
 
     // Act
@@ -321,9 +321,10 @@ fn validate_skips_depth_check_for_dollar_prefixed_key() {
 fn validate_accepts_filter_nesting_depth_four() {
     // Arrange
     let mut filters = HashMap::new();
-    // 深度为 4 的嵌套对象：root -> a -> b -> c -> d
-    // 注意：root 算第 0 层，所以 d 是第 4 层，刚好达到 max=4
-    let nested = serde_json::json!({ "a": { "b": { "c": { "d": 1 } } } });
+    // 产品深度口径：value 嵌套步数 ≤4。root->a->b->c->d 五个 key 中
+    // "field" 的 value 从 current=0 起步，d 处 current=4 恰好不超 → 需要
+    // 去掉一层 d 使嵌套步数 <4 稳定合法（原 5 key 构造与 exceeds 测试口径重合）。
+    let nested = serde_json::json!({ "a": { "b": { "c": 1 } } });
     filters.insert("field".into(), nested);
 
     let req = DsqpRequest {

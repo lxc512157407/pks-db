@@ -138,13 +138,15 @@ fn filters_depth_exactly_4_levels() {
 
 #[test]
 fn filters_depth_exceeds_by_one() {
-    // 测试超限：5层嵌套
-    let deep_5 = json!({
+    // 测试超限：产品深度口径 = value 嵌套步数 ≤4（l1..l5 恰在边界仍合法），6 key 才超
+    let deep_6 = json!({
         "l1": {
             "l2": {
                 "l3": {
                     "l4": {
-                        "l5": "too_deep"
+                        "l5": {
+                            "l6": "too_deep"
+                        }
                     }
                 }
             }
@@ -154,7 +156,7 @@ fn filters_depth_exceeds_by_one() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "test".to_string(),
-        filters: deep_5.as_object().unwrap().clone().into_iter().collect(),
+        filters: deep_6.as_object().unwrap().clone().into_iter().collect(),
         ..Default::default()
     };
 

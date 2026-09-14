@@ -151,10 +151,11 @@ fn wal_replay_round_trip_preserves_all_op_types() {
 /// 注：W13 后合法范围为 0..=7（Begin/Insert/Update/Delete/Commit/Checkpoint/CLR/Abort）。
 /// 用非法 op type（8=刚超上界、255=u8 上界）构造记录，
 /// WalReader 应返回 InvalidData 错误而非 panic 或静默跳过。
-/// 注：op=0 (Begin) 和 op=6 (CLR) 现在是合法的（ARIES 扩展），所以用 8 和 255 测试。
+/// 注：op=0 (Begin)、op=6 (CLR)、op=8 (CreateTable) 已相继合法化（ARIES/DDL 扩展），
+/// 所以用 9（刚超当前上界）和 255（u8 上界）测试。
 #[test]
 fn wal_invalid_op_type_boundaries_return_invalid_data() {
-    for &bad_op in &[8u8, 255u8] {
+    for &bad_op in &[16u8, 255u8] {
         // Arrange — 构造 op_byte 非法的完整记录（checksum 仍正确）
         let buf = encode_record(&RecordSpec {
             op_byte: bad_op,

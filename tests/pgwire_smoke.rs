@@ -4,7 +4,7 @@
 //! 覆盖：
 //! 1. cleartext 认证（对/错密码）
 //! 2. simple query：RowDescription 列名 + DataRow 值 + CommandComplete
-//! 3. 只读门：INSERT 被 0A000 拒绝
+//! 3. DML 写面（v1.1 分型放行）：INSERT 落库 + 回读对账
 //! 4. extended query（Parse/Bind/Execute/Sync）：tokio-postgres/psycopg3 同款路径
 //!
 //! 运行：cargo test --test pgwire_smoke --features pg-wire -- --test-threads=1
@@ -385,8 +385,11 @@ async fn wrong_password_rejected() {
     assert_eq!(code, "28P01", "invalid_password");
 }
 
+/// v1.1 写面（plan41 #11 SQLancer 前置）：INSERT 走 DSQP 分型放行并真实落库，
+/// 回读对账。旧 v1 只读门（0A000 read-only 拒绝）由 unsupported 面测试承担
+/// （EXPLAIN/SHOW/BEGIN 仍拒，见 pgwire_dml_tests::unsupported_statements_still_rejected）。
 #[tokio::test]
-async fn write_statements_rejected_read_only() {
+async fn write_statement_dml_roundtrip() {
     let addr = spawn_server().await;
     let mut client = PgClient::connect(&addr, "postgres", API_KEY).await;
     client.wait_ready().await;
@@ -394,10 +397,16 @@ async fn write_statements_rejected_read_only() {
     let msgs = client
         .simple_query(&format!("INSERT INTO {TABLE} (id, name) VALUES (4, 'dave')"))
         .await;
-    let err = msgs.iter().find(|m| m.tag == b'E').expect("写语句必须被拒");
-    let (code, msg) = err.error_fields();
-    assert_eq!(code, "0A000");
-    assert!(msg.contains("read-only"), "msg={msg}");
+    let cc = msgs.iter().find(|m| m.tag == b'C').expect("INSERT CommandComplete");
+    let tag_text = String::from_utf8_lossy(&cc.payload[..cc.payload.len().saturating_sub(1)]);
+    assert!(tag_text.starts_with("INSERT"), "tag={tag_text}");
+
+    // 回读对账：4 行（3 行种子 + dave）
+    let msgs = client
+        .simple_query(&format!("SELECT id FROM {TABLE} ORDER BY id"))
+        .await;
+    let rows: Vec<_> = msgs.iter().filter(|m| m.tag == b'D').collect();
+    assert_eq!(rows.len(), 4, "INSERT 后应 4 行");
 }
 
 #[tokio::test]

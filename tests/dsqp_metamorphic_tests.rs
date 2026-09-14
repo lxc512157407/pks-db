@@ -261,7 +261,8 @@ proptest! {
             order_by: vec![OrderBy {
                 field: "id".into(),
                 direction: SortDirection::Asc,
-            }],
+            
+            nulls_first: None,}],
             ..Default::default()
         });
         let desc = exec(db, &DsqpRequest {
@@ -270,7 +271,8 @@ proptest! {
             order_by: vec![OrderBy {
                 field: "id".into(),
                 direction: SortDirection::Desc,
-            }],
+            
+            nulls_first: None,}],
             ..Default::default()
         });
         let ids = |r: &DsqpResponse| -> Vec<i64> {
@@ -498,7 +500,8 @@ fn mr3x_cache_fp_isolates_direction() {
         order_by: vec![OrderBy {
             field: "id".into(),
             direction: SortDirection::Asc,
-        }],
+        
+            nulls_first: None,}],
         ..Default::default()
     };
     let desc = DsqpRequest {
@@ -507,7 +510,8 @@ fn mr3x_cache_fp_isolates_direction() {
         order_by: vec![OrderBy {
             field: "id".into(),
             direction: SortDirection::Desc,
-        }],
+        
+            nulls_first: None,}],
         ..Default::default()
     };
     let fp = |r: &DsqpRequest| {
@@ -572,7 +576,8 @@ fn mr3y_minimal_desc_repro() {
             order_by: vec![OrderBy {
                 field: "id".into(),
                 direction: SortDirection::Desc,
-            }],
+            
+            nulls_first: None,}],
             ..Default::default()
         },
     );

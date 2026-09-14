@@ -15,6 +15,21 @@ use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 use std::collections::HashMap;
 
+/// DSQP 管道带权限闸门（anonymous 缺写授权），本文件聚焦 混合引擎形态 而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("hybrid-eng-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 /// 构建含向量字段的文档表
 fn docs_entity() -> EntityDef {
     EntityDef {
@@ -53,7 +68,7 @@ fn insert_doc_with_vector(db: &PksDb, table: &str, title: &str, content: &str, v
         }),
         ..Default::default()
     };
-    let resp = db.execute(&req).expect("insert doc failed");
+    let resp = exec_db(&db, &req).expect("insert doc failed");
     assert_eq!(resp.status, "success", "插入含向量文档应成功");
 }
 
@@ -72,7 +87,7 @@ fn bitcask_engine_insert_select_roundtrip() {
         data: json!({"title": "Hello", "content": "World"}),
         ..Default::default()
     };
-    let resp = handle.db.execute(&req).expect("insert failed");
+    let resp = exec_db(&handle.db, &req).expect("insert failed");
     assert_eq!(resp.status, "success");
 
     let select_req = DsqpRequest {
@@ -80,7 +95,7 @@ fn bitcask_engine_insert_select_roundtrip() {
         table,
         ..Default::default()
     };
-    let resp = handle.db.execute(&select_req).expect("select failed");
+    let resp = exec_db(&handle.db, &select_req).expect("select failed");
     assert_eq!(resp.data.len(), 1);
 }
 
@@ -121,7 +136,7 @@ fn pax_engine_insert_select_roundtrip() {
         data: json!({"name": "Widget", "price": 9.99}),
         ..Default::default()
     };
-    let resp = db.execute(&insert_req).expect("pax insert failed");
+    let resp = exec_db(&db, &insert_req).expect("pax insert failed");
     assert_eq!(resp.status, "success");
 
     let select_req = DsqpRequest {
@@ -129,7 +144,7 @@ fn pax_engine_insert_select_roundtrip() {
         table: "pax_items".into(),
         ..Default::default()
     };
-    let resp = db.execute(&select_req).expect("pax select failed");
+    let resp = exec_db(&db, &select_req).expect("pax select failed");
     assert_eq!(resp.data.len(), 1);
     assert_eq!(resp.data[0].get("name"), Some(&json!("Widget")));
 }
@@ -174,9 +189,7 @@ fn vector_insert_then_search_returns_results() {
         top_k: Some(1),
         ..Default::default()
     };
-    let resp = handle
-        .db
-        .execute(&search_req)
+    let resp = exec_db(&handle.db, &search_req)
         .expect("vector search failed");
 
     // 向量搜索应返回结果（top_k=1）
@@ -195,7 +208,7 @@ fn vector_search_empty_index_returns_empty_or_error() {
         top_k: Some(5),
         ..Default::default()
     };
-    let result = handle.db.execute(&search_req);
+    let result = exec_db(&handle.db, &search_req);
     // 空索引搜索应优雅返回（空结果或错误），不 panic
     if let Ok(resp) = result {
         assert!(
@@ -230,7 +243,7 @@ fn vector_search_top_k_limits_results() {
         top_k: Some(2),
         ..Default::default()
     };
-    let resp = handle.db.execute(&search_req).expect("search failed");
+    let resp = exec_db(&handle.db, &search_req).expect("search failed");
     assert!(
         resp.data.len() <= 2,
         "top_k=2 应最多返回 2 条结果，实际 {}",
@@ -263,7 +276,7 @@ fn hybrid_structured_and_vector_data_coexist() {
         filters: HashMap::from([("title".into(), json!("Hybrid Doc"))]),
         ..Default::default()
     };
-    let resp = handle.db.execute(&select_req).expect("select failed");
+    let resp = exec_db(&handle.db, &select_req).expect("select failed");
     assert_eq!(resp.data.len(), 1);
     assert_eq!(
         resp.data[0].get("content"),
@@ -280,9 +293,7 @@ fn multiple_inserts_with_different_vector_dims_isolated() {
     insert_doc_with_vector(&handle.db, &table, "D1", "c", vec![1.0, 0.0, 0.0, 0.0]);
     insert_doc_with_vector(&handle.db, &table, "D2", "c", vec![0.0, 1.0, 0.0, 0.0]);
 
-    let select_resp = handle
-        .db
-        .execute(&DsqpRequest {
+    let select_resp = exec_db(&handle.db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: table.clone(),
             ..Default::default()
@@ -310,7 +321,7 @@ fn vector_search_without_vector_field_errors() {
         top_k: Some(1),
         ..Default::default()
     };
-    let result = handle.db.execute(&search_req);
+    let result = exec_db(&handle.db, &search_req);
     assert!(result.is_err(), "无 vector 参数的向量搜索应返回错误");
 }
 
@@ -334,14 +345,14 @@ fn vector_doc_insert_then_delete_disappears() {
         filters: HashMap::from([("title".into(), json!("ToDelete"))]),
         ..Default::default()
     };
-    handle.db.execute(&del_req).unwrap();
+    exec_db(&handle.db, &del_req).unwrap();
 
     let select_req = DsqpRequest {
         operation: DsqpOperation::Select,
         table,
         ..Default::default()
     };
-    let resp = handle.db.execute(&select_req).unwrap();
+    let resp = exec_db(&handle.db, &select_req).unwrap();
     assert_eq!(resp.data.len(), 0, "删除后应查不到");
 }
 
@@ -375,7 +386,7 @@ fn pax_engine_batch_100_records() {
             data: json!({"val": i}),
             ..Default::default()
         };
-        db.execute(&req).expect("batch insert failed");
+        exec_db(&db, &req).expect("batch insert failed");
     }
 
     let select_req = DsqpRequest {
@@ -383,7 +394,7 @@ fn pax_engine_batch_100_records() {
         table: "pax_batch".into(),
         ..Default::default()
     };
-    let resp = db.execute(&select_req).unwrap();
+    let resp = exec_db(&db, &select_req).unwrap();
     assert_eq!(resp.data.len(), 100, "PAX 应查到全部 100 条");
 }
 
@@ -406,7 +417,7 @@ fn vector_search_score_threshold_filters_low_scores() {
         score_threshold: Some(0.99),
         ..Default::default()
     };
-    let resp = handle.db.execute(&search_req).expect("search failed");
+    let resp = exec_db(&handle.db, &search_req).expect("search failed");
     // 高阈值下只有完全匹配（X）应通过
     // 注意：不同实现下阈值含义可能不同，这里验证不 panic 且结果 <= 2
     assert!(resp.data.len() <= 2);

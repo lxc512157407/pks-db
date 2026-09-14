@@ -22,6 +22,21 @@ use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::pipeline::PipelineStep;
 use serde_json::{Value, json};
 
+/// DSQP 管道带权限闸门（anonymous 缺写授权），本文件聚焦 Pipeline 行为而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("pipe-ser-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 // ============================================================================
 // 测试 fixture
 // ============================================================================
@@ -143,7 +158,7 @@ fn pipeline_all_steps_succeed_with_failfast() {
     );
 
     // Act
-    let resp = db.execute(&req).expect("pipeline 执行失败");
+    let resp = exec_db(&db, &req).expect("pipeline 执行失败");
 
     // Assert
     assert_eq!(resp.status, "success");
@@ -167,7 +182,7 @@ fn pipeline_all_steps_succeed_with_continue() {
         Some("Continue"),
     );
 
-    let resp = db.execute(&req).expect("pipeline 失败");
+    let resp = exec_db(&db, &req).expect("pipeline 失败");
 
     assert_eq!(resp.status, "success");
     assert_eq!(pipeline_status(&resp.data), "completed");
@@ -185,7 +200,7 @@ fn pipeline_all_steps_succeed_with_abort() {
         Some("Abort"),
     );
 
-    let resp = db.execute(&req).expect("pipeline 失败");
+    let resp = exec_db(&db, &req).expect("pipeline 失败");
 
     assert_eq!(resp.status, "success");
     assert_eq!(pipeline_status(&resp.data), "completed");
@@ -205,7 +220,7 @@ fn pipeline_exceeds_step_limit_returns_error() {
     let req = pipeline_req(steps, Some("FailFast"));
 
     // Act
-    let resp = db_for_limit_test().execute(&req).expect("不应返回 Err");
+    let resp = exec_db(&db_for_limit_test(), &req).expect("不应返回 Err");
 
     // Assert
     assert_eq!(resp.status, "error");
@@ -228,7 +243,7 @@ fn pipeline_empty_steps_no_on_error_returns_err() {
     let req = pipeline_req(vec![], None);
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_db(&db, &req);
 
     // Assert — execute_pipeline 入口返回 Err
     assert!(result.is_err(), "空步骤无 on_error 应返回 Err");
@@ -433,7 +448,7 @@ fn pipeline_failfast_with_on_error_handler_triggered() {
     );
     req.on_error = vec![insert_step("cleanup", 99, "cleanup", 0)];
 
-    let resp = db.execute(&req).expect("pipeline 不应 panic");
+    let resp = exec_db(&db, &req).expect("pipeline 不应 panic");
 
     // Assert — on_error 处理器应执行成功
     let triggered = resp.data[0]
@@ -458,7 +473,7 @@ fn pipeline_abort_rolls_back_insert() {
     );
 
     // Act
-    let resp = db.execute(&req).expect("pipeline 不应 panic");
+    let resp = exec_db(&db, &req).expect("pipeline 不应 panic");
 
     // Assert — status=aborted，rollback 数组非空
     assert_eq!(resp.status, "aborted");
@@ -466,8 +481,7 @@ fn pipeline_abort_rolls_back_insert() {
     assert!(rollback.is_some_and(|r| !r.is_empty()), "应有回滚记录");
 
     // Assert — H10：回滚后 users 表中 id=1 应被删除
-    let select_resp = db
-        .execute(&DsqpRequest {
+    let select_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             filters: HashMap::from([("id".into(), json!(1))]),
@@ -491,7 +505,7 @@ fn pipeline_abort_reverse_order_multiple_rollback() {
         Some("Abort"),
     );
 
-    let resp = db.execute(&req).expect("pipeline 不应 panic");
+    let resp = exec_db(&db, &req).expect("pipeline 不应 panic");
 
     // Assert — rollback 数组应有 3 个元素（s3, s2, s1 逆序）
     assert_eq!(resp.status, "aborted");
@@ -556,5 +570,5 @@ fn pipeline_default_policy_is_failfast() {
 
 /// 执行 pipeline 并断言不 panic
 fn db_execute(db: &PksDb, req: &DsqpRequest) -> pks_db::protocol::DsqpResponse {
-    db.execute(req).expect("pipeline 执行不应返回 Err")
+    exec_db(&db, req).expect("pipeline 执行不应返回 Err")
 }

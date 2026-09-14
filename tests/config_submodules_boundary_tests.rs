@@ -627,8 +627,8 @@ fn env_override_bitcask_region_empty_string_returns_config_error() {
     assert!(matches!(err, PksError::ConfigError(_)));
     let msg = format!("{err}");
     assert!(
-        msg.contains("PKS_BITCASK_REGION_SIZE_MB") && msg.contains("解析失败"),
-        "错误消息应含变量名与解析失败，实际: {}",
+        msg.contains("PKS_BITCASK_REGION_SIZE_MB") && msg.contains("parse failed"),
+        "错误消息应含变量名与解析失败（i18n 英文化后文案），实际: {}",
         msg
     );
 }

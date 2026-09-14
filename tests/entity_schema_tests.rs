@@ -349,8 +349,8 @@ fn deserialize_entity_rejects_empty_bytes() {
     assert!(result.is_err(), "空字节必须导致反序列化失败");
     let err = result.unwrap_err().to_string();
     assert!(
-        err.contains("schema 反序列化失败"),
-        "错误消息必须包含 'schema 反序列化失败'，实际: {}",
+        err.contains("schema deserialization failed"),
+        "错误消息必须包含 'schema deserialization failed'，实际: {}",
         err
     );
 }
@@ -365,8 +365,8 @@ fn deserialize_entity_rejects_corrupted_bytes() {
     assert!(result.is_err(), "损坏字节必须导致反序列化失败");
     let err = result.unwrap_err().to_string();
     assert!(
-        err.contains("schema 反序列化失败"),
-        "错误消息必须包含 'schema 反序列化失败'，实际: {}",
+        err.contains("schema deserialization failed"),
+        "错误消息必须包含 'schema deserialization failed'，实际: {}",
         err
     );
 }
@@ -384,8 +384,8 @@ fn deserialize_entity_rejects_truncated_bytes() {
     assert!(result.is_err(), "截断字节必须导致反序列化失败");
     let err = result.unwrap_err().to_string();
     assert!(
-        err.contains("schema 反序列化失败"),
-        "错误消息必须包含 'schema 反序列化失败'，实际: {}",
+        err.contains("schema deserialization failed"),
+        "错误消息必须包含 'schema deserialization failed'，实际: {}",
         err
     );
 }

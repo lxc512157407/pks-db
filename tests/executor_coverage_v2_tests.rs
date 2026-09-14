@@ -15,6 +15,21 @@ use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use std::collections::HashMap;
 
+/// DSQP 管道带权限闸门（anonymous 缺写授权），本文件聚焦 executor 覆盖面 而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("exec-cov2-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 // ============================================================================
 // 测试组 1：DSQP 基础操作测试
 // ============================================================================
@@ -75,7 +90,7 @@ mod dsqp_operations_tests {
                 data: serde_json::json!([{"id": i, "name": format!("user_{}", i), "age": 20 + i}]),
                 ..Default::default()
             };
-            db.execute(&request).unwrap();
+            exec_db(&db, &request).unwrap();
         }
 
         // Act: 查询所有数据
@@ -85,7 +100,7 @@ mod dsqp_operations_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&select_request);
+        let result = exec_db(&db, &select_request);
 
         // Assert: 查询成功
         assert!(result.is_ok(), "Select 操作应该成功");
@@ -109,7 +124,7 @@ mod dsqp_operations_tests {
                 data: serde_json::json!([{"id": i, "name": format!("product_{}", i), "age": i * 10}]),
                 ..Default::default()
             };
-            db.execute(&request).unwrap();
+            exec_db(&db, &request).unwrap();
         }
 
         // Act: 查询特定age的数据
@@ -123,7 +138,7 @@ mod dsqp_operations_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&select_request);
+        let result = exec_db(&db, &select_request);
 
         // Assert: 查询成功
         assert!(result.is_ok(), "带 Filters 的 Select 应该成功");
@@ -147,7 +162,7 @@ mod dsqp_operations_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&request);
+        let result = exec_db(&db, &request);
 
         // Assert: 插入成功
         assert!(result.is_ok(), "Insert 操作应该成功");
@@ -159,7 +174,7 @@ mod dsqp_operations_tests {
             ..Default::default()
         };
 
-        let select_result = db.execute(&select_request);
+        let select_result = exec_db(&db, &select_request);
         assert!(select_result.is_ok(), "验证查询应该成功");
 
         let response = select_result.unwrap();
@@ -180,7 +195,7 @@ mod dsqp_operations_tests {
             data: serde_json::json!([{"id": 1, "name": "Alice", "age": 30}]),
             ..Default::default()
         };
-        db.execute(&insert_request).unwrap();
+        exec_db(&db, &insert_request).unwrap();
 
         // Act: 更新数据
         let update_request = DsqpRequest {
@@ -190,7 +205,7 @@ mod dsqp_operations_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&update_request);
+        let result = exec_db(&db, &update_request);
 
         // Assert: 更新成功
         assert!(result.is_ok(), "Update 操作应该成功");
@@ -210,7 +225,7 @@ mod dsqp_operations_tests {
             data: serde_json::json!([{"id": 1, "name": "Alice", "age": 30}]),
             ..Default::default()
         };
-        db.execute(&insert_request).unwrap();
+        exec_db(&db, &insert_request).unwrap();
 
         // Act: 删除数据（使用filters指定要删除的行）
         let mut filters = HashMap::new();
@@ -223,7 +238,7 @@ mod dsqp_operations_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&delete_request);
+        let result = exec_db(&db, &delete_request);
 
         // Assert: 删除成功
         assert!(result.is_ok(), "Delete 操作应该成功");
@@ -235,7 +250,7 @@ mod dsqp_operations_tests {
             ..Default::default()
         };
 
-        let select_result = db.execute(&select_request);
+        let select_result = exec_db(&db, &select_request);
         assert!(select_result.is_ok(), "验证查询应该成功");
 
         let response = select_result.unwrap();
@@ -294,7 +309,7 @@ mod query_features_tests {
                 data: serde_json::json!([{"id": i, "value": i}]),
                 ..Default::default()
             };
-            db.execute(&request).unwrap();
+            exec_db(&db, &request).unwrap();
         }
 
         // Act: 使用多个 Filters 查询
@@ -308,7 +323,7 @@ mod query_features_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&select_request);
+        let result = exec_db(&db, &select_request);
 
         // Assert: 查询成功
         assert!(result.is_ok(), "多个 Filters 查询应该成功");
@@ -332,7 +347,7 @@ mod query_features_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&select_request);
+        let result = exec_db(&db, &select_request);
 
         // Assert: 查询成功但返回空
         assert!(result.is_ok(), "查询空表应该成功");
@@ -356,7 +371,7 @@ mod query_features_tests {
                 data: serde_json::json!([{"id": i, "value": i * 10}]),
                 ..Default::default()
             };
-            db.execute(&request).unwrap();
+            exec_db(&db, &request).unwrap();
         }
 
         // Act: 使用不存在的字段过滤
@@ -370,7 +385,7 @@ mod query_features_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&select_request);
+        let result = exec_db(&db, &select_request);
 
         // Assert: 查询应该成功（可能返回空结果）
         assert!(result.is_ok(), "使用不存在字段过滤应该成功或优雅处理");
@@ -419,7 +434,7 @@ mod executor_boundary_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&request);
+        let result = exec_db(&db, &request);
 
         // Assert: 应该失败
         assert!(result.is_err(), "查询不存在的表应该失败");
@@ -439,7 +454,7 @@ mod executor_boundary_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&request);
+        let result = exec_db(&db, &request);
 
         // Assert: 应该失败
         assert!(result.is_err(), "插入到不存在的表应该失败");
@@ -459,7 +474,7 @@ mod executor_boundary_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&request);
+        let result = exec_db(&db, &request);
 
         // Assert: 应该失败
         assert!(result.is_err(), "更新不存在的表应该失败");
@@ -478,7 +493,7 @@ mod executor_boundary_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&request);
+        let result = exec_db(&db, &request);
 
         // Assert: 应该失败
         assert!(result.is_err(), "删除不存在的表应该失败");
@@ -499,7 +514,7 @@ mod executor_boundary_tests {
                 data: serde_json::json!([{"id": i}]),
                 ..Default::default()
             };
-            db.execute(&request).unwrap();
+            exec_db(&db, &request).unwrap();
         }
 
         // Assert: 验证所有数据都被插入
@@ -509,7 +524,7 @@ mod executor_boundary_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&select_request);
+        let result = exec_db(&db, &select_request);
         assert!(result.is_ok(), "批量插入后查询应该成功");
 
         let response = result.unwrap();
@@ -530,7 +545,7 @@ mod executor_boundary_tests {
             data: serde_json::json!([{"id": 1}]),
             ..Default::default()
         };
-        assert!(db.execute(&insert_request).is_ok(), "Insert 应该成功");
+        assert!(exec_db(&db, &insert_request).is_ok(), "Insert 应该成功");
 
         // Act & Assert: Select 验证插入
         let select_request = DsqpRequest {
@@ -538,7 +553,7 @@ mod executor_boundary_tests {
             table: "seq_test".to_string(),
             ..Default::default()
         };
-        let select_result = db.execute(&select_request);
+        let select_result = exec_db(&db, &select_request);
         assert!(select_result.is_ok(), "Select 应该成功");
         assert_eq!(select_result.unwrap().data.len(), 1, "应该有1行");
 
@@ -552,10 +567,10 @@ mod executor_boundary_tests {
             filters,
             ..Default::default()
         };
-        assert!(db.execute(&delete_request).is_ok(), "Delete 应该成功");
+        assert!(exec_db(&db, &delete_request).is_ok(), "Delete 应该成功");
 
         // Verify deletion
-        let verify_result = db.execute(&select_request);
+        let verify_result = exec_db(&db, &select_request);
         assert_eq!(verify_result.unwrap().data.len(), 0, "应该没有数据");
     }
 }

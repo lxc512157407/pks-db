@@ -507,7 +507,8 @@ async fn decimal_dsqp_order_by_numeric() {
         vec![OrderBy {
             field: "d_amount".into(),
             direction: SortDirection::Desc,
-        }],
+        
+            nulls_first: None,}],
         None,
     )
     .await;

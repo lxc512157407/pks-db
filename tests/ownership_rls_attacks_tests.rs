@@ -363,7 +363,7 @@ async fn insert_key_collision_rejected() {
     .await
     .expect_err("本人重复键应为 Err(ValidationError)");
     assert!(
-        matches!(err, pks_db::error::PksError::ValidationError(ref e) if e.contains("Duplicate")),
+        matches!(err, pks_db::error::PksError::DuplicateKey(ref e) if e.contains("Duplicate")),
         "本人行的重复键是提示性错误（Duplicate），不是权限拒绝（实际 {err:?}）"
     );
 }
@@ -595,7 +595,7 @@ async fn group_key_collision_is_duplicate_not_denied() {
     .await
     .expect_err("组内同 key 应为 Err");
     assert!(
-        matches!(err, pks_db::error::PksError::ValidationError(ref e) if e.contains("Duplicate")),
+        matches!(err, pks_db::error::PksError::DuplicateKey(ref e) if e.contains("Duplicate")),
         "组内 key 碰撞 = Duplicate（非权限拒绝）（实际 {err:?}）"
     );
 
@@ -686,7 +686,7 @@ async fn unlinked_agent_is_singleton() {
     .await
     .expect_err("同 key 应 Err");
     assert!(
-        matches!(err, pks_db::error::PksError::ValidationError(ref e) if e.contains("Duplicate")),
+        matches!(err, pks_db::error::PksError::DuplicateKey(ref e) if e.contains("Duplicate")),
         "无映射主体同 key = Duplicate（实际 {err:?}）"
     );
 }

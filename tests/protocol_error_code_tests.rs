@@ -60,7 +60,27 @@ const OPS: &[(DsqpErrorCode, &str, bool)] = &[
     ),
     (DsqpErrorCode::CacheStale, "CACHE_STALE", true),
     (DsqpErrorCode::InternalError, "INTERNAL_ERROR", false),
-];
+
+    (
+        DsqpErrorCode::MetaWhyRequired,
+        "META_WHY_REQUIRED",
+        false,
+    ),
+    (
+        DsqpErrorCode::IntentMismatch,
+        "INTENT_MISMATCH",
+        false,
+    ),
+    (
+        DsqpErrorCode::ApprovalRequired,
+        "APPROVAL_REQUIRED",
+        false,
+    ),
+    (
+        DsqpErrorCode::ConfirmInvalid,
+        "CONFIRM_INVALID",
+        false,
+    ),];
 
 #[test]
 fn each_named_variant_maps_to_expected_str_and_retryability() {
@@ -75,7 +95,7 @@ fn each_named_variant_maps_to_expected_str_and_retryability() {
         );
     }
     // 守护：变体数变化时此断言会提醒更新表
-    assert_eq!(OPS.len(), 27);
+    assert_eq!(OPS.len(), 30);
 }
 
 #[test]

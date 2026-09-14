@@ -16,6 +16,21 @@ use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 use std::collections::HashMap;
 
+/// DSQP 管道带权限闸门（anonymous 缺写授权），本文件聚焦 存储高级特性 而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("sto-adv-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 // ============================================================================
 // 辅助函数
 // ============================================================================
@@ -81,7 +96,7 @@ fn wal_persistence_after_insert() {
             }),
             ..Default::default()
         };
-        db.execute(&insert)
+        exec_db(&db, &insert)
             .unwrap_or_else(|_| panic!("insert {} failed", i));
     }
 
@@ -92,7 +107,7 @@ fn wal_persistence_after_insert() {
         ..Default::default()
     };
 
-    let result = db.execute(&select);
+    let result = exec_db(&db, &select);
     assert!(result.is_ok(), "查询应该成功");
     let response = result.unwrap();
     assert_eq!(response.total.unwrap_or(0), 10, "应该插入10条记录");
@@ -114,7 +129,7 @@ fn wal_persistence_after_update() {
         }),
         ..Default::default()
     };
-    db.execute(&insert).expect("insert failed");
+    exec_db(&db, &insert).expect("insert failed");
 
     // 更新数据
     let update = DsqpRequest {
@@ -124,7 +139,7 @@ fn wal_persistence_after_update() {
         data: json!({"value": 200.0, "active": true}),
         ..Default::default()
     };
-    db.execute(&update).expect("update failed");
+    exec_db(&db, &update).expect("update failed");
 
     // 验证更新后的数据
     let select = DsqpRequest {
@@ -134,7 +149,7 @@ fn wal_persistence_after_update() {
         ..Default::default()
     };
 
-    let result = db.execute(&select);
+    let result = exec_db(&db, &select);
     assert!(result.is_ok(), "查询应该成功");
 }
 
@@ -155,7 +170,7 @@ fn wal_persistence_after_delete() {
             }),
             ..Default::default()
         };
-        db.execute(&insert)
+        exec_db(&db, &insert)
             .unwrap_or_else(|_| panic!("insert {} failed", i));
     }
 
@@ -166,7 +181,7 @@ fn wal_persistence_after_delete() {
         filters: HashMap::from([("storage_test".to_string(), json!({"data": "delete_test_2"}))]),
         ..Default::default()
     };
-    db.execute(&delete).expect("delete failed");
+    exec_db(&db, &delete).expect("delete failed");
 
     // 验证删除后的数据
     let select = DsqpRequest {
@@ -175,7 +190,7 @@ fn wal_persistence_after_delete() {
         ..Default::default()
     };
 
-    let result = db.execute(&select);
+    let result = exec_db(&db, &select);
     assert!(result.is_ok(), "查询应该成功");
     let response = result.unwrap();
     assert_eq!(response.total.unwrap_or(0), 4, "应该剩余4条记录");
@@ -204,7 +219,7 @@ fn compression_with_large_string_data() {
         ..Default::default()
     };
 
-    let result = db.execute(&insert);
+    let result = exec_db(&db, &insert);
     assert!(result.is_ok(), "大数据插入应该成功");
 
     // 验证数据是否正确存储
@@ -214,7 +229,7 @@ fn compression_with_large_string_data() {
         ..Default::default()
     };
 
-    let query_result = db.execute(&select);
+    let query_result = exec_db(&db, &select);
     assert!(query_result.is_ok(), "查询应该成功");
 }
 
@@ -237,7 +252,7 @@ fn compression_with_repeated_patterns() {
         ..Default::default()
     };
 
-    let result = db.execute(&insert);
+    let result = exec_db(&db, &insert);
     assert!(result.is_ok(), "重复模式数据插入应该成功");
 }
 
@@ -258,7 +273,7 @@ fn compression_with_sparse_data() {
             }),
             ..Default::default()
         };
-        db.execute(&insert).ok();
+        exec_db(&db, &insert).ok();
     }
 
     // 验证稀疏数据存储
@@ -268,7 +283,7 @@ fn compression_with_sparse_data() {
         ..Default::default()
     };
 
-    let result = db.execute(&select);
+    let result = exec_db(&db, &select);
     assert!(result.is_ok(), "稀疏数据查询应该成功");
 }
 
@@ -293,7 +308,7 @@ fn zonemap_with_range_queries() {
             }),
             ..Default::default()
         };
-        db.execute(&insert)
+        exec_db(&db, &insert)
             .unwrap_or_else(|_| panic!("insert {} failed", i));
     }
 
@@ -305,7 +320,7 @@ fn zonemap_with_range_queries() {
         ..Default::default()
     };
 
-    let result = db.execute(&select);
+    let result = exec_db(&db, &select);
     assert!(result.is_ok(), "范围查询应该成功");
 }
 
@@ -328,7 +343,7 @@ fn zonemap_with_min_max_values() {
             }),
             ..Default::default()
         };
-        db.execute(&insert)
+        exec_db(&db, &insert)
             .unwrap_or_else(|_| panic!("insert {} failed", i));
     }
 
@@ -340,7 +355,7 @@ fn zonemap_with_min_max_values() {
         ..Default::default()
     };
 
-    let result = db.execute(&select_min);
+    let result = exec_db(&db, &select_min);
     assert!(result.is_ok() || result.is_err(), "极值查询应该有明确结果");
 }
 
@@ -371,7 +386,7 @@ fn encrypted_record_with_sensitive_data() {
             }),
             ..Default::default()
         };
-        db.execute(&insert)
+        exec_db(&db, &insert)
             .unwrap_or_else(|_| panic!("insert {} failed", i));
     }
 
@@ -382,7 +397,7 @@ fn encrypted_record_with_sensitive_data() {
         ..Default::default()
     };
 
-    let result = db.execute(&select);
+    let result = exec_db(&db, &select);
     assert!(result.is_ok(), "加密数据查询应该成功");
 }
 
@@ -410,7 +425,7 @@ fn encrypted_record_with_unicode() {
             }),
             ..Default::default()
         };
-        db.execute(&insert).ok();
+        exec_db(&db, &insert).ok();
     }
 
     // 验证Unicode加密数据
@@ -420,7 +435,7 @@ fn encrypted_record_with_unicode() {
         ..Default::default()
     };
 
-    let result = db.execute(&select);
+    let result = exec_db(&db, &select);
     assert!(result.is_ok(), "Unicode加密数据查询应该成功");
 }
 
@@ -445,7 +460,7 @@ fn concurrent_insert_operations() {
             }),
             ..Default::default()
         };
-        db.execute(&insert)
+        exec_db(&db, &insert)
             .unwrap_or_else(|_| panic!("insert {} failed", i));
     }
 
@@ -456,7 +471,7 @@ fn concurrent_insert_operations() {
         ..Default::default()
     };
 
-    let result = db.execute(&select);
+    let result = exec_db(&db, &select);
     assert!(result.is_ok(), "并发插入查询应该成功");
     let response = result.unwrap();
     assert!(response.total.unwrap_or(0) >= 50, "应该至少插入50条记录");
@@ -478,7 +493,7 @@ fn concurrent_update_operations() {
         }),
         ..Default::default()
     };
-    db.execute(&insert).expect("insert failed");
+    exec_db(&db, &insert).expect("insert failed");
 
     // 快速连续更新
     for i in 0..20 {
@@ -492,7 +507,7 @@ fn concurrent_update_operations() {
             data: json!({"value": i as f64, "active": i % 2 == 0}),
             ..Default::default()
         };
-        db.execute(&update).ok();
+        exec_db(&db, &update).ok();
     }
 
     // 验证最终状态
@@ -506,7 +521,7 @@ fn concurrent_update_operations() {
         ..Default::default()
     };
 
-    let result = db.execute(&select);
+    let result = exec_db(&db, &select);
     assert!(result.is_ok(), "并发更新查询应该成功");
 }
 
@@ -528,7 +543,7 @@ fn concurrent_mixed_operations() {
             }),
             ..Default::default()
         };
-        db.execute(&insert).ok();
+        exec_db(&db, &insert).ok();
 
         // 查询
         let select = DsqpRequest {
@@ -536,7 +551,7 @@ fn concurrent_mixed_operations() {
             table: "storage_test".to_string(),
             ..Default::default()
         };
-        db.execute(&select).ok();
+        exec_db(&db, &select).ok();
     }
 
     // 最终验证
@@ -546,7 +561,7 @@ fn concurrent_mixed_operations() {
         ..Default::default()
     };
 
-    let result = db.execute(&final_select);
+    let result = exec_db(&db, &final_select);
     assert!(result.is_ok(), "混合操作查询应该成功");
 }
 
@@ -570,7 +585,7 @@ fn storage_with_empty_strings() {
         ..Default::default()
     };
 
-    let result = db.execute(&insert);
+    let result = exec_db(&db, &insert);
     assert!(result.is_ok(), "空字符串存储应该成功");
 }
 
@@ -590,7 +605,7 @@ fn storage_with_null_values() {
         ..Default::default()
     };
 
-    let result = db.execute(&insert);
+    let result = exec_db(&db, &insert);
     assert!(
         result.is_ok() || result.is_err(),
         "NULL值存储应该有明确处理"
@@ -613,7 +628,7 @@ fn storage_with_very_large_values() {
         ..Default::default()
     };
 
-    let result = db.execute(&insert);
+    let result = exec_db(&db, &insert);
     assert!(
         result.is_ok() || result.is_err(),
         "超大值存储应该有明确处理"
@@ -644,7 +659,7 @@ fn storage_with_special_characters() {
             }),
             ..Default::default()
         };
-        db.execute(&insert).ok();
+        exec_db(&db, &insert).ok();
     }
 
     // 验证特殊字符存储
@@ -654,6 +669,6 @@ fn storage_with_special_characters() {
         ..Default::default()
     };
 
-    let result = db.execute(&select);
+    let result = exec_db(&db, &select);
     assert!(result.is_ok(), "特殊字符查询应该成功");
 }

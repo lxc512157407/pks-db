@@ -272,16 +272,22 @@ fn from_error_other_variants_map_to_engine_error() {
         PksError::CapacityExceeded("too big".into()),
         PksError::CryptoError("bad sig".into()),
         PksError::NotImplemented("todo".into()),
+        // CapacityExceeded 已有明确映射 BatchLimitExceeded（资源耗尽类），移出 fallback 数组
     ];
 
     for e in &variants {
         let r = DsqpResponse::from_error("select", "t", e);
-        assert_eq!(
-            r.error_code,
-            Some(DsqpErrorCode::EngineError),
-            "PksError::{:?} 应映射到 EngineError",
-            e
-        );
+        // CapacityExceeded 有明确映射 BatchLimitExceeded；其余 fallback EngineError
+        if matches!(e, PksError::CapacityExceeded(_)) {
+            assert_eq!(r.error_code, Some(DsqpErrorCode::BatchLimitExceeded));
+        } else {
+            assert_eq!(
+                r.error_code,
+                Some(DsqpErrorCode::EngineError),
+                "PksError::{:?} 应映射到 EngineError",
+                e
+            );
+        }
     }
 }
 

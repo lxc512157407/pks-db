@@ -12,16 +12,36 @@
 mod common;
 
 use common::{TestDbBuilder, namespace_for, unique_table};
+use pks_db::{PksDb, protocol::DsqpResponse};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
+
+/// DSQP 管道带权限闸门（anonymous 缺 Insert 授权），本文件聚焦公共行为
+/// 而非认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("common-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
 
 #[test]
 fn test_memory_db_users_table_registered() {
     let handle = TestDbBuilder::new().with_users_table().build();
     let tables = handle.db.list_tables();
-    assert_eq!(tables.len(), 1, "应注册 1 张表");
+    assert_eq!(
+        tables.iter().filter(|t| t.starts_with("users_")).count(),
+        1,
+        "应注册 1 张 users 表（内置系统表不计入）"
+    );
     assert!(
-        tables[0].starts_with("users_"),
+        tables.iter().any(|t| t.starts_with("users_")),
         "表名应附加唯一后缀: {}",
         tables[0]
     );
@@ -31,7 +51,11 @@ fn test_memory_db_users_table_registered() {
 fn test_persisted_db_users_table_registered() {
     let handle = TestDbBuilder::new().persisted().with_users_table().build();
     let tables = handle.db.list_tables();
-    assert_eq!(tables.len(), 1);
+    assert_eq!(
+        tables.iter().filter(|t| t.starts_with("users_")).count(),
+        1,
+        "应注册 1 张 users 表（内置系统表不计入）"
+    );
 }
 
 #[test]
@@ -45,7 +69,7 @@ fn test_insert_and_select_via_builder() {
         data: json!({"name": "Alice", "age": 30, "email": "a@b.c"}),
         ..Default::default()
     };
-    let resp = handle.db.execute(&insert_req).expect("insert failed");
+    let resp = exec_db(handle.db(), &insert_req).expect("insert failed");
     assert_eq!(resp.operation, "insert");
 
     let select_req = DsqpRequest {
@@ -53,7 +77,7 @@ fn test_insert_and_select_via_builder() {
         table,
         ..Default::default()
     };
-    let resp = handle.db.execute(&select_req).expect("select failed");
+    let resp = exec_db(handle.db(), &select_req).expect("select failed");
     assert_eq!(resp.operation, "select");
     assert_eq!(resp.data.len(), 1, "应查到 1 行");
 }
@@ -130,7 +154,11 @@ fn test_builder_db_accessor() {
     let handle = TestDbBuilder::new().with_users_table().build();
     // 验证 db() 访问器返回同一实例
     let tables = handle.db().list_tables();
-    assert_eq!(tables.len(), 1);
+    assert_eq!(
+        tables.iter().filter(|t| t.starts_with("users_")).count(),
+        1,
+        "应注册 1 张 users 表（内置系统表不计入）"
+    );
 }
 
 #[test]

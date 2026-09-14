@@ -15,6 +15,21 @@ use pks_db::protocol::{DsqpOperation, DsqpRequest, Pagination};
 use serde_json::json;
 use std::collections::HashMap;
 
+/// DSQP 管道带权限闸门（anonymous 缺写授权），本文件聚焦变异攻击场景而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("mut-attack-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 // ============================================================================
 // 辅助函数
 // ============================================================================
@@ -80,7 +95,7 @@ fn mutation_attack_integer_overflow_i64_max() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert: 应该成功插入，不应该 panic
     assert!(
@@ -100,7 +115,7 @@ fn mutation_attack_integer_overflow_i64_max() {
         ..Default::default()
     };
 
-    let select_result = db.execute(&select_request);
+    let select_result = exec_db(&db, &select_request);
     assert!(select_result.is_ok(), "Select should succeed");
 
     let response = select_result.unwrap();
@@ -127,7 +142,7 @@ fn mutation_attack_integer_overflow_i64_min() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert: 应该成功插入，不应该 panic
     assert!(
@@ -147,7 +162,7 @@ fn mutation_attack_integer_overflow_i64_min() {
         ..Default::default()
     };
 
-    let select_result = db.execute(&select_request);
+    let select_result = exec_db(&db, &select_request);
     assert!(select_result.is_ok(), "Select should succeed");
 
     let response = select_result.unwrap();
@@ -174,7 +189,7 @@ fn mutation_attack_integer_overflow_zero() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert
     assert!(
@@ -194,7 +209,7 @@ fn mutation_attack_integer_overflow_zero() {
         ..Default::default()
     };
 
-    let select_result = db.execute(&select_request);
+    let select_result = exec_db(&db, &select_request);
     assert!(select_result.is_ok(), "Select should succeed");
 
     let response = select_result.unwrap();
@@ -221,7 +236,7 @@ fn mutation_attack_integer_overflow_negative() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert
     assert!(
@@ -241,7 +256,7 @@ fn mutation_attack_integer_overflow_negative() {
         ..Default::default()
     };
 
-    let select_result = db.execute(&select_request);
+    let select_result = exec_db(&db, &select_request);
     assert!(select_result.is_ok(), "Select should succeed");
 
     let response = select_result.unwrap();
@@ -272,7 +287,7 @@ fn mutation_attack_float_nan() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert: NaN 应该被处理，不应该 panic
     let _result = result;
@@ -298,7 +313,7 @@ fn mutation_attack_float_infinity() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert: Infinity 应该被处理，不应该 panic
     let _result = result;
@@ -324,7 +339,7 @@ fn mutation_attack_float_negative_infinity() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert: -Infinity 应该被处理，不应该 panic
     let _result = result;
@@ -350,7 +365,7 @@ fn mutation_attack_float_subnormal() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert
     assert!(
@@ -384,7 +399,7 @@ fn mutation_attack_string_empty() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert
     assert!(
@@ -415,7 +430,7 @@ fn mutation_attack_string_very_long() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert: 超长字符串应该被处理，不应该 panic
     let _result = result;
@@ -441,7 +456,7 @@ fn mutation_attack_string_null_bytes() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert: NUL 字节应该被处理，不应该 panic
     assert!(
@@ -461,7 +476,7 @@ fn mutation_attack_string_null_bytes() {
         ..Default::default()
     };
 
-    let select_result = db.execute(&select_request);
+    let select_result = exec_db(&db, &select_request);
     assert!(select_result.is_ok(), "Select should succeed");
 
     let response = select_result.unwrap();
@@ -495,7 +510,7 @@ fn mutation_attack_string_unicode() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert
     assert!(
@@ -515,7 +530,7 @@ fn mutation_attack_string_unicode() {
         ..Default::default()
     };
 
-    let select_result = db.execute(&select_request);
+    let select_result = exec_db(&db, &select_request);
     assert!(select_result.is_ok(), "Select should succeed");
 
     let response = select_result.unwrap();
@@ -553,7 +568,7 @@ fn mutation_attack_bool_true() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert
     assert!(
@@ -583,7 +598,7 @@ fn mutation_attack_bool_false() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert
     assert!(
@@ -622,7 +637,7 @@ fn mutation_attack_nested_object() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert: 嵌套对象应该被处理
     let _result = result;
@@ -649,7 +664,7 @@ fn mutation_attack_array_value() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert: 数组值应该被处理
     let _result = result;
@@ -673,7 +688,7 @@ fn mutation_attack_pagination_zero_limit() {
             data: json!({"id": i, "name": format!("user_{}", i), "value": i}),
             ..Default::default()
         };
-        db.execute(&request).unwrap();
+        exec_db(&db, &request).unwrap();
     }
 
     // 查询 limit=0
@@ -688,7 +703,7 @@ fn mutation_attack_pagination_zero_limit() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert: limit=0 应该返回空结果或错误
     let _result = result;
@@ -708,7 +723,7 @@ fn mutation_attack_pagination_max_offset() {
             data: json!({"id": i, "name": format!("user_{}", i), "value": i}),
             ..Default::default()
         };
-        db.execute(&request).unwrap();
+        exec_db(&db, &request).unwrap();
     }
 
     // 查询 offset=u64::MAX
@@ -723,7 +738,7 @@ fn mutation_attack_pagination_max_offset() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert: 超大 offset 应该返回空结果
     let _result = result;
@@ -743,7 +758,7 @@ fn mutation_attack_pagination_max_limit() {
             data: json!({"id": i, "name": format!("user_{}", i), "value": i}),
             ..Default::default()
         };
-        db.execute(&request).unwrap();
+        exec_db(&db, &request).unwrap();
     }
 
     // 查询 limit=u64::MAX
@@ -758,7 +773,7 @@ fn mutation_attack_pagination_max_limit() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert: 超大 limit 应该被 clamp
     let _result = result;
@@ -781,7 +796,7 @@ fn mutation_attack_filter_eq_null() {
         data: json!({"id": 1, "name": "test", "value": 0}),
         ..Default::default()
     };
-    db.execute(&request).unwrap();
+    exec_db(&db, &request).unwrap();
 
     // 查询 name = null
     let mut filters = HashMap::new();
@@ -795,7 +810,7 @@ fn mutation_attack_filter_eq_null() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert: null 过滤器应该被处理
     let _result = result;
@@ -814,7 +829,7 @@ fn mutation_attack_filter_gt_string() {
         data: json!({"id": 1, "name": "test", "value": 100}),
         ..Default::default()
     };
-    db.execute(&request).unwrap();
+    exec_db(&db, &request).unwrap();
 
     // 查询 value > "not_a_number"（类型错误）
     let mut filters = HashMap::new();
@@ -828,7 +843,7 @@ fn mutation_attack_filter_gt_string() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert: 类型错误应该被优雅处理
     let _result = result;
@@ -848,7 +863,7 @@ fn mutation_attack_filter_in_mixed_types() {
             data: json!({"id": i, "name": format!("user_{}", i), "value": i}),
             ..Default::default()
         };
-        db.execute(&request).unwrap();
+        exec_db(&db, &request).unwrap();
     }
 
     // 查询 id $in [1, "two", 3.0, true, null]
@@ -866,7 +881,7 @@ fn mutation_attack_filter_in_mixed_types() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert: 混合类型应该被处理
     let _result = result;
@@ -899,7 +914,7 @@ fn mutation_attack_concurrent_same_key() {
                 ..Default::default()
             };
 
-            db_clone.execute(&request)
+            exec_db(&db_clone, &request)
         });
         handles.push(handle);
     }
@@ -918,7 +933,7 @@ fn mutation_attack_concurrent_same_key() {
         ..Default::default()
     };
 
-    let select_result = db.execute(&select_request);
+    let select_result = exec_db(&db, &select_request);
     assert!(select_result.is_ok(), "Select should succeed");
 
     let response = select_result.unwrap();
@@ -955,7 +970,7 @@ fn mutation_attack_insert_then_immediate_query() {
         ..Default::default()
     };
 
-    let insert_result = db.execute(&insert_request);
+    let insert_result = exec_db(&db, &insert_request);
     assert!(
         insert_result.is_ok(),
         "Insert should succeed: {:?}",
@@ -973,7 +988,7 @@ fn mutation_attack_insert_then_immediate_query() {
         ..Default::default()
     };
 
-    let select_result = db.execute(&select_request);
+    let select_result = exec_db(&db, &select_request);
     assert!(
         select_result.is_ok(),
         "Select should succeed: {:?}",
@@ -1005,7 +1020,7 @@ fn mutation_attack_update_then_immediate_query() {
         data: json!({"id": 1, "name": "original", "value": 100}),
         ..Default::default()
     };
-    db.execute(&insert_request).unwrap();
+    exec_db(&db, &insert_request).unwrap();
 
     // 更新数据
     let mut filters = HashMap::new();
@@ -1018,7 +1033,7 @@ fn mutation_attack_update_then_immediate_query() {
         data: json!({"name": "updated", "value": 200}),
         ..Default::default()
     };
-    let update_result = db.execute(&update_request);
+    let update_result = exec_db(&db, &update_request);
     assert!(
         update_result.is_ok(),
         "Update should succeed: {:?}",
@@ -1036,7 +1051,7 @@ fn mutation_attack_update_then_immediate_query() {
         ..Default::default()
     };
 
-    let select_result = db.execute(&select_request);
+    let select_result = exec_db(&db, &select_request);
     assert!(select_result.is_ok(), "Select should succeed");
 
     let response = select_result.unwrap();
@@ -1061,7 +1076,7 @@ fn mutation_attack_delete_then_immediate_query() {
             data: json!({"id": i, "name": format!("user_{}", i), "value": i}),
             ..Default::default()
         };
-        db.execute(&request).unwrap();
+        exec_db(&db, &request).unwrap();
     }
 
     // 删除 id=5
@@ -1074,7 +1089,7 @@ fn mutation_attack_delete_then_immediate_query() {
         filters,
         ..Default::default()
     };
-    let delete_result = db.execute(&delete_request);
+    let delete_result = exec_db(&db, &delete_request);
     assert!(
         delete_result.is_ok(),
         "Delete should succeed: {:?}",
@@ -1088,7 +1103,7 @@ fn mutation_attack_delete_then_immediate_query() {
         ..Default::default()
     };
 
-    let select_result = db.execute(&select_request);
+    let select_result = exec_db(&db, &select_request);
     assert!(select_result.is_ok(), "Select should succeed");
 
     let response = select_result.unwrap();
@@ -1119,7 +1134,7 @@ fn mutation_attack_upsert_first_insert() {
     };
 
     // Act
-    let result = db.execute(&request);
+    let result = exec_db(&db, &request);
 
     // Assert
     assert!(
@@ -1139,7 +1154,7 @@ fn mutation_attack_upsert_first_insert() {
         ..Default::default()
     };
 
-    let select_result = db.execute(&select_request);
+    let select_result = exec_db(&db, &select_request);
     assert!(select_result.is_ok(), "Select should succeed");
 
     let response = select_result.unwrap();
@@ -1163,7 +1178,7 @@ fn mutation_attack_upsert_second_update() {
         data: json!({"id": 1, "name": "first", "value": 100}),
         ..Default::default()
     };
-    db.execute(&request1).unwrap();
+    exec_db(&db, &request1).unwrap();
 
     // 第二次 upsert（相同 key）
     let request2 = DsqpRequest {
@@ -1174,7 +1189,7 @@ fn mutation_attack_upsert_second_update() {
     };
 
     // Act
-    let result = db.execute(&request2);
+    let result = exec_db(&db, &request2);
 
     // Assert
     assert!(
@@ -1194,7 +1209,7 @@ fn mutation_attack_upsert_second_update() {
         ..Default::default()
     };
 
-    let select_result = db.execute(&select_request);
+    let select_result = exec_db(&db, &select_request);
     assert!(select_result.is_ok(), "Select should succeed");
 
     let response = select_result.unwrap();

@@ -8,8 +8,8 @@
 > 编译模式：--release  
 > 向量维度：128维
 >
-> 📌 **时效提示（2026-09-04）**：本报告测于 2026-06-12（v0.8 时代早期）。当前版本 v0.9.2，
-> 写入端到端（batch=1000 → 15.6M rows/s）与 TPC-H 分析负载实测见 `benches/reports/`（dsqp_e2e_bench、duckdb_compare、tpch 系列）。
+> 📌 **时效提示（2026-09-14）**：本报告测于 2026-06-12（v0.8 时代早期）。当前版本 v0.9.2，
+> 写入端到端（batch=1000 → 15.6M rows/s）与 TPC-H 分析负载实测见 `benches/reports/tpch_compare_sf10_20260906.md`（DuckDB 437ms vs PKS 1931ms = 4.42x）。
 
 ---
 

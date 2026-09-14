@@ -62,16 +62,37 @@ jobs:
       fail-fast: false
       matrix:
         target:
-          - dsqp_json_fuzz
-          - wal_decode_fuzz
-          - operation_fromstr_fuzz
+          - approx_cache_fuzz
+          - auth_parse_fuzz
+          - bitcask_opseq_fuzz
           - bitcask_record_fuzz
-          - pax_block_fuzz
-          - filter_parse_fuzz
+          - bitcask_row_fuzz
+          - bitcask_table_opseq_fuzz
           - compact_value_fuzz
-          - v3_scan_fuzz
-          - sql_parse_fuzz
+          - config_toml_fuzz
+          - distributed_parse_fuzz
+          - dsqp_json_fuzz
+          - entity_schema_fuzz
+          - filter_parse_fuzz
+          - fulltext_tokenize_fuzz
+          - graph_embedding_fuzz
+          - journal_replay_fuzz
+          - operation_fromstr_fuzz
+          - pax_block_fuzz
+          - pax_compress_fuzz
+          - pax_multitable_opseq_fuzz
+          - pax_opseq_fuzz
+          - persist_codec_fuzz
+          - rbac_authz_fuzz
+          - secure_record_fuzz
           - sm9_key_fuzz
+          - spatial_pksr_fuzz
+          - sql_parse_fuzz
+          - v3_scan_fuzz
+          - vector_quant_fuzz
+          - vector_vec0_fuzz
+          - wal_codec_fuzz
+          - wal_decode_fuzz
     steps:
       - uses: actions/checkout@v4
 
@@ -128,16 +149,37 @@ jobs:
       fail-fast: false
       matrix:
         target:
-          - dsqp_json_fuzz
-          - wal_decode_fuzz
-          - operation_fromstr_fuzz
+          - approx_cache_fuzz
+          - auth_parse_fuzz
+          - bitcask_opseq_fuzz
           - bitcask_record_fuzz
-          - pax_block_fuzz
-          - filter_parse_fuzz
+          - bitcask_row_fuzz
+          - bitcask_table_opseq_fuzz
           - compact_value_fuzz
-          - v3_scan_fuzz
-          - sql_parse_fuzz
+          - config_toml_fuzz
+          - distributed_parse_fuzz
+          - dsqp_json_fuzz
+          - entity_schema_fuzz
+          - filter_parse_fuzz
+          - fulltext_tokenize_fuzz
+          - graph_embedding_fuzz
+          - journal_replay_fuzz
+          - operation_fromstr_fuzz
+          - pax_block_fuzz
+          - pax_compress_fuzz
+          - pax_multitable_opseq_fuzz
+          - pax_opseq_fuzz
+          - persist_codec_fuzz
+          - rbac_authz_fuzz
+          - secure_record_fuzz
           - sm9_key_fuzz
+          - spatial_pksr_fuzz
+          - sql_parse_fuzz
+          - v3_scan_fuzz
+          - vector_quant_fuzz
+          - vector_vec0_fuzz
+          - wal_codec_fuzz
+          - wal_decode_fuzz
     steps:
       - uses: actions/checkout@v4
 

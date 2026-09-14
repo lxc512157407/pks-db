@@ -171,7 +171,7 @@ fn add_edge_overflow_weight_returns_validation_error() {
 
     let msg = format!("{}", err);
     assert!(
-        msg.contains("超出") || msg.contains("范围"),
+        msg.contains("representable range"),
         "错误应提及溢出，实际：{}",
         msg
     );
@@ -191,7 +191,7 @@ fn add_edge_weight_scaled_exceeds_u64_max_returns_validation_error() {
 
     let msg = format!("{}", err);
     assert!(
-        msg.contains("超出") || msg.contains("范围"),
+        msg.contains("representable range"),
         "错误应提及范围，实际：{}",
         msg
     );

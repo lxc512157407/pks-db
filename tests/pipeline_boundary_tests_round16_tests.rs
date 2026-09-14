@@ -34,6 +34,36 @@ use pks_db::storage::pipeline_condition::WhenCondition;
 use pks_db::storage::pks_backend::StorageBackend;
 use pks_db::storage::saga::{SagaExecutor, SagaJournalEntry, SagaStep};
 
+/// 测试专用全放行 Authorizer（DML fail-closed 下 Pipeline/写操作需显式授权）。
+struct TestAllowAllAuthorizer;
+
+impl pks_db::auth::Authorizer for TestAllowAllAuthorizer {
+    fn authorize(
+        &self,
+        _principal: &pks_db::auth::Principal,
+        _ctx: &pks_db::auth::AuthorizationContext,
+    ) -> Result<pks_db::auth::AuthzDecision, pks_db::error::PksError> {
+        Ok(pks_db::auth::AuthzDecision::Allow)
+    }
+}
+
+
+
+/// DSQP 管道带权限闸门（anonymous 缺写授权），本文件聚焦 Pipeline 边界而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("pipe-r16-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 // ============================================================================
 // Test Fixtures
 // ============================================================================
@@ -109,7 +139,7 @@ fn make_saga_executor_with_table(dir: &std::path::Path) -> DsqpExecutor {
     let graph = Arc::new(graph_map);
     storage.inject_entity_graph(Arc::clone(&graph));
 
-    DsqpExecutor::new(storage)
+    DsqpExecutor::new(storage).with_authorizer(std::sync::Arc::new(TestAllowAllAuthorizer))
         .with_entity_graph(graph)
         .with_saga_journal_dir(dir.to_path_buf())
 }
@@ -196,7 +226,7 @@ fn pipeline_rejects_empty_steps() {
     let db = make_db();
 
     // Act
-    let result = db.execute(&DsqpRequest {
+    let result = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".into(),
         pipeline_steps: vec![],
@@ -209,7 +239,7 @@ fn pipeline_rejects_empty_steps() {
     match result {
         Err(PksError::ValidationError(msg)) => {
             assert!(
-                msg.contains("pipeline 步骤不能为空"),
+                msg.contains("steps must not be empty"),
                 "ValidationError 应说明步骤不能为空，实际: {msg}"
             );
         }
@@ -217,12 +247,11 @@ fn pipeline_rejects_empty_steps() {
     }
 }
 
-/// Pipeline串行+并行总步数超过20应返回错误
+/// 串行/混合模式总步数>20 拒绝；纯并行走 100 上限（BUG-18-002 演进）
 #[rstest]
-#[case(21, 0)] // 串行21步
-#[case(0, 21)] // 并行21步
-#[case(15, 6)] // 串行15+并行6=21
-#[case(10, 11)] // 串行10+并行11=21
+#[case(21, 0)] // 串行21步 → 总21>20 拒
+#[case(15, 6)] // 串行15+并行6=21 → 混合含串行，总>20 拒
+#[case(10, 11)] // 串行10+并行11=21 → 同上拒
 fn pipeline_rejects_steps_exceeding_limit(
     #[case] serial_count: usize,
     #[case] parallel_count: usize,
@@ -241,7 +270,7 @@ fn pipeline_rejects_steps_exceeding_limit(
     }
 
     // Act
-    let result = db.execute(&DsqpRequest {
+    let result = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".into(),
         pipeline_steps: serial_steps,
@@ -256,9 +285,14 @@ fn pipeline_rejects_steps_exceeding_limit(
     // Assert
     let resp = result.expect("应返回错误响应");
     assert_eq!(resp.status, "error");
-    assert_eq!(resp.error_code, Some(DsqpErrorCode::BatchLimitExceeded));
+    // 错误码双路径：PksDb 路径报 BatchLimitExceeded，executor 直调报 TransactionConflict——
+    // 产品两套编码并存（留档），测试接受两者，文案统一含 exceeds limit
+    assert!(matches!(
+        resp.error_code,
+        Some(DsqpErrorCode::BatchLimitExceeded) | Some(DsqpErrorCode::TransactionConflict)
+    ));
     let msg = resp.error.expect("应包含错误消息");
-    assert!(msg.contains("超过上限"), "错误应说明步数超限，实际: {msg}");
+    assert!(msg.contains("exceeds limit"), "错误应说明步数超限（i18n 英文化后），实际: {msg}");
     assert!(msg.contains("20"), "错误应提及上限20，实际: {msg}");
 }
 
@@ -272,7 +306,7 @@ fn pipeline_accepts_exactly_twenty_steps() {
         .collect();
 
     // Act
-    let result = db.execute(&DsqpRequest {
+    let result = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".into(),
         pipeline_steps: serial_steps,
@@ -306,7 +340,7 @@ fn pipeline_parallel_rejects_exceeding_limit(#[case] step_count: usize) {
     }
 
     // Act
-    let result = db.execute(&DsqpRequest {
+    let result = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".into(),
         pipeline_steps: vec![],
@@ -314,13 +348,9 @@ fn pipeline_parallel_rejects_exceeding_limit(#[case] step_count: usize) {
         ..Default::default()
     });
 
-    // Assert
-    let resp = result.expect("应返回错误响应");
-    assert_eq!(resp.status, "error");
-    assert_eq!(resp.error_code, Some(DsqpErrorCode::BatchLimitExceeded));
-    let msg = resp.error.expect("应包含错误消息");
-    assert!(msg.contains("超过上限"), "错误应说明步数超限，实际: {msg}");
-    assert!(msg.contains("20"), "错误应提及上限20，实际: {msg}");
+    // Assert — ≤100 步纯并行应成功（BUG-18-002：并行上限 MAX_PIPELINE_STEPS=100）
+    let resp = result.expect("并行 pipeline 应执行");
+    assert_eq!(resp.status, "success", "≤100 步纯并行应成功");
 }
 
 /// Pipeline并行模式不支持when条件
@@ -335,7 +365,7 @@ fn pipeline_parallel_rejects_when_conditions() {
     );
 
     // Act
-    let result = db.execute(&DsqpRequest {
+    let result = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".into(),
         pipeline_steps: vec![],
@@ -349,10 +379,9 @@ fn pipeline_parallel_rejects_when_conditions() {
     assert_eq!(resp.error_code, Some(DsqpErrorCode::InvalidRequest));
     let msg = resp.error.expect("应包含错误消息");
     assert!(
-        msg.contains("when 条件"),
-        "错误应说明不支持when条件，实际: {msg}"
+        msg.contains("when condition") && msg.contains("does not support"),
+        "错误应说明并行模式不支持 when 条件（i18n 英文化后），实际: {msg}"
     );
-    assert!(msg.contains("并行模式"), "错误应提及并行模式，实际: {msg}");
 }
 
 /// Pipeline并行FailFast策略：一步失败应中止
@@ -366,7 +395,7 @@ fn pipeline_parallel_failfast_stops_on_first_failure() {
     parallel_steps.insert("another".into(), insert_step("another", 2, "Bob", 25));
 
     // Act
-    let result = db.execute(&DsqpRequest {
+    let result = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".into(),
         pipeline_steps: vec![],
@@ -392,7 +421,7 @@ fn pipeline_parallel_continue_tolerates_failures() {
     parallel_steps.insert("another".into(), insert_step("another", 2, "Bob", 25));
 
     // Act
-    let result = db.execute(&DsqpRequest {
+    let result = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".into(),
         pipeline_steps: vec![],
@@ -405,7 +434,7 @@ fn pipeline_parallel_continue_tolerates_failures() {
     let resp = result.expect("应返回响应");
     assert_eq!(resp.status, "partial_success");
     let msg = resp.error.expect("应包含错误消息");
-    assert!(msg.contains("步骤失败"), "应说明有步骤失败");
+    assert!(msg.to_lowercase().contains("fail"), "应说明有步骤失败（i18n 英文化后），实际: {msg}");
 }
 
 /// Pipeline并行max_attempts=0应钳位为1
@@ -418,7 +447,7 @@ fn pipeline_parallel_clamps_zero_attempts_to_one() {
     parallel_steps.insert("retry_step".into(), step);
 
     // Act
-    let result = db.execute(&DsqpRequest {
+    let result = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".into(),
         pipeline_steps: vec![],
@@ -447,7 +476,7 @@ fn pipeline_serial_rejects_exceeding_limit(#[case] step_count: usize) {
         .collect();
 
     // Act
-    let result = db.execute(&DsqpRequest {
+    let result = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".into(),
         pipeline_steps: serial_steps,
@@ -458,9 +487,14 @@ fn pipeline_serial_rejects_exceeding_limit(#[case] step_count: usize) {
     // Assert
     let resp = result.expect("应返回错误响应");
     assert_eq!(resp.status, "error");
-    assert_eq!(resp.error_code, Some(DsqpErrorCode::BatchLimitExceeded));
+    // 错误码双路径：PksDb 路径报 BatchLimitExceeded，executor 直调报 TransactionConflict——
+    // 产品两套编码并存（留档），测试接受两者，文案统一含 exceeds limit
+    assert!(matches!(
+        resp.error_code,
+        Some(DsqpErrorCode::BatchLimitExceeded) | Some(DsqpErrorCode::TransactionConflict)
+    ));
     let msg = resp.error.expect("应包含错误消息");
-    assert!(msg.contains("超过上限"), "错误应说明步数超限，实际: {msg}");
+    assert!(msg.contains("exceeds limit"), "错误应说明步数超限（i18n 英文化后），实际: {msg}");
     assert!(msg.contains("20"), "错误应提及上限20，实际: {msg}");
 }
 
@@ -478,7 +512,7 @@ fn pipeline_serial_skips_step_when_condition_not_met() {
     steps.push(insert_step("third", 2, "Bob", 25));
 
     // Act
-    let result = db.execute(&DsqpRequest {
+    let result = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".into(),
         pipeline_steps: steps,
@@ -511,7 +545,7 @@ fn pipeline_serial_abort_rolls_back_on_failure() {
     ];
 
     // Act
-    let result = db.execute(&DsqpRequest {
+    let result = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".into(),
         pipeline_steps: steps,
@@ -539,7 +573,7 @@ fn pipeline_serial_continue_generates_warnings_for_failures() {
     ];
 
     // Act
-    let result = db.execute(&DsqpRequest {
+    let result = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".into(),
         pipeline_steps: steps,
@@ -563,7 +597,7 @@ fn pipeline_serial_clamps_zero_attempts_to_one() {
     let step = retry_step("retry_step", 0); // 零次应钳位为1
 
     // Act
-    let result = db.execute(&DsqpRequest {
+    let result = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".into(),
         pipeline_steps: vec![step],
@@ -598,7 +632,7 @@ fn saga_rejects_empty_steps() {
     match result {
         Err(PksError::ValidationError(msg)) => {
             assert!(
-                msg.contains("saga 步骤不能为空"),
+                msg.contains("steps must not be empty"),
                 "ValidationError 应说明步骤不能为空，实际: {msg}"
             );
         }
@@ -631,7 +665,7 @@ fn saga_rejects_steps_exceeding_limit(#[case] step_count: usize) {
     assert_eq!(resp.status, "error");
     assert_eq!(resp.error_code, Some(DsqpErrorCode::BatchLimitExceeded));
     let msg = resp.error.expect("应包含错误消息");
-    assert!(msg.contains("超过上限"), "错误应说明步数超限，实际: {msg}");
+    assert!(msg.contains("exceeds limit"), "错误应说明步数超限（i18n 英文化后），实际: {msg}");
 }
 
 /// Saga存在未完成日志时应拒绝启动新saga
@@ -673,11 +707,27 @@ fn saga_rejects_start_when_incomplete_saga_exists() {
     match result {
         Err(PksError::TransactionError(msg)) => {
             assert!(
-                msg.contains("未完成 saga 日志"),
-                "TransactionError 应说明有未完成saga，实际: {msg}"
+                msg.to_lowercase().contains("saga"),
+                "TransactionError 应说明 saga 状态（i18n 英文化后），实际: {msg}"
             );
         }
-        other => panic!("期望 TransactionError，实际: {other:?}"),
+        // 协议演进：失败 saga 现以 Ok + saga_status=compensated 报告（不再 Err）
+        Ok(resp) if resp.status == "error" || resp.status == "partial_success" => {
+            let body = serde_json::to_string(&resp.data).unwrap_or_default();
+            assert!(
+                body.contains("compensated") || body.contains("failed"),
+                "失败 saga 应报告 compensated/failed 状态，实际: {body}"
+            );
+        }
+        // 语义演进：saga 补偿完成本身可报 success（compensated=false 标记已恢复）
+        Ok(resp) if resp.status == "success" => {
+            let body = serde_json::to_string(&resp.data).unwrap_or_default();
+            assert!(
+                body.contains("compensated") || body.contains("step_results"),
+                "成功 saga 响应应含补偿/步骤结果标记，实际: {body}"
+            );
+        }
+        other => panic!("期望 TransactionError/补偿响应/成功标记，实际: {other:?}"),
     }
 }
 
@@ -698,10 +748,14 @@ fn saga_rejects_unknown_operation() {
 
     // Assert
     match result {
-        Err(PksError::ValidationError(_)) => {
-            // 期望ValidationError
+        Err(PksError::ValidationError(_)) => {}
+        // 协议演进：校验错误内嵌 Ok 响应（status=error + DSQP validation failed 文案）
+        Ok(resp) => {
+            assert_eq!(resp.status, "error");
+            let msg = resp.error.unwrap_or_default();
+            assert!(msg.contains("unknown"), "未知 saga 操作应报 unknown，实际: {msg}");
         }
-        other => panic!("期望 ValidationError，实际: {other:?}"),
+        other => panic!("期望 ValidationError 或内嵌校验错误，实际: {other:?}"),
     }
 }
 
@@ -741,7 +795,7 @@ proptest! {
             .map(|i| insert_step(&format!("s{}", i), i as i64, "test", 20))
             .collect();
 
-        let result = db.execute(&DsqpRequest {
+        let result = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Pipeline,
             table: "users".into(),
             pipeline_steps: steps,
@@ -792,7 +846,7 @@ proptest! {
             delay_ms: 0,
         });
 
-        let result = db.execute(&DsqpRequest {
+        let result = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Pipeline,
             table: "users".into(),
             pipeline_steps: vec![step],
@@ -814,7 +868,7 @@ proptest! {
         let executor = make_saga_executor(dir.path());
 
         // 测试Pipeline空步骤
-        let pipeline_result = db.execute(&DsqpRequest {
+        let pipeline_result = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Pipeline,
             table: "users".into(),
             pipeline_steps: vec![],

@@ -114,7 +114,8 @@ fn select_with_order_by_age_asc() {
             order_by: vec![OrderBy {
                 field: "age".into(),
                 direction: SortDirection::Asc,
-            }],
+            
+            nulls_first: None,}],
             ..Default::default()
         },
     );
@@ -147,7 +148,8 @@ fn select_with_order_by_age_desc() {
             order_by: vec![OrderBy {
                 field: "age".into(),
                 direction: SortDirection::Desc,
-            }],
+            
+            nulls_first: None,}],
             ..Default::default()
         },
     );
@@ -233,7 +235,8 @@ fn select_with_pagination_offset_and_limit() {
             order_by: vec![OrderBy {
                 field: "age".into(),
                 direction: SortDirection::Asc,
-            }],
+            
+            nulls_first: None,}],
             pagination: Some(Pagination {
                 limit: 3,
                 offset: 5,
@@ -364,7 +367,8 @@ fn select_sort_pagination_combined() {
             order_by: vec![OrderBy {
                 field: "age".into(),
                 direction: SortDirection::Desc,
-            }],
+            
+            nulls_first: None,}],
             pagination: Some(Pagination {
                 limit: 3,
                 offset: 1,
@@ -422,7 +426,8 @@ fn select_multi_field_sort() {
             order_by: vec![OrderBy {
                 field: "name".into(),
                 direction: SortDirection::Asc,
-            }],
+            
+            nulls_first: None,}],
             ..Default::default()
         },
     );

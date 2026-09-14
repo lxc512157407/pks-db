@@ -21,8 +21,8 @@ fn from_str_parses_all_variant_names() {
     // 分布式批次操作等新增；数量变化时更新此数字）
     assert_eq!(
         names.len(),
-        74,
-        "all_operation_names 应返回 74 个名称，若数字变化需更新测试"
+        75,
+        "all_operation_names 应返回 75 个名称（操作集扩展后）"
     );
 
     let mut parsed = 0usize;
@@ -51,7 +51,7 @@ fn from_str_parses_all_variant_names() {
         "FromStr 未能解析以下名称: {:?}",
         failures
     );
-    assert_eq!(parsed, 74, "应成功解析全部 74 个变体，实际解析 {parsed}");
+    assert_eq!(parsed, 75, "应成功解析全部 75 个变体，实际解析 {parsed}");
 }
 
 // =========================================================================

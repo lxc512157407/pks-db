@@ -254,7 +254,8 @@ fn compound_not_with_sort_desc() {
         order_by: vec![pks_db::protocol::OrderBy {
             field: "age".into(),
             direction: SortDirection::Desc,
-        }],
+        
+            nulls_first: None,}],
         ..Default::default()
     };
 

@@ -27,6 +27,8 @@ fn block_from(values: Vec<ColumnValue>) -> ColumnBlock {
     for v in values {
         b.push(v);
     }
+    // 零拷贝访问器只对定型（Finalized）块有效：pending → TypedColumn
+    b.finalize();
     b
 }
 

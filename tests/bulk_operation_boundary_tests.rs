@@ -11,6 +11,21 @@ use pks_db::entity::EntityDef;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 
+/// DSQP 管道带权限闸门（anonymous 缺写授权），本文件聚焦 批量操作行为 而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("bulk-op-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 /// 构造最小测试 entity
 fn make_entity() -> EntityDef {
     EntityDef {
@@ -81,7 +96,7 @@ fn bulk_insert_writes_multiple_rows() {
         ..Default::default()
     };
 
-    let resp = db.execute(&req).expect("bulk_insert 应成功");
+    let resp = exec_db(&db, &req).expect("bulk_insert 应成功");
     assert_eq!(resp.total, Some(3), "应写入 3 条");
     assert_eq!(
         resp.operation, "insert",
@@ -102,7 +117,7 @@ fn bulk_insert_empty_array_returns_zero() {
         ..Default::default()
     };
 
-    let resp = db.execute(&req).expect("空 bulk_insert 应成功");
+    let resp = exec_db(&db, &req).expect("空 bulk_insert 应成功");
     assert_eq!(resp.total, Some(0));
 }
 
@@ -123,7 +138,7 @@ fn bulk_insert_updates_zset_cardinality() {
         ]),
         ..Default::default()
     };
-    db.execute(&req).expect("bulk_insert 应成功");
+    exec_db(&db, &req).expect("bulk_insert 应成功");
 
     // 查询 Z-set 基数
     let qreq = DsqpRequest {
@@ -132,7 +147,7 @@ fn bulk_insert_updates_zset_cardinality() {
         data: json!({"view_name": "nonexistent"}),
         ..Default::default()
     };
-    let resp = db.execute(&qreq).expect("query_view 应成功");
+    let resp = exec_db(&db, &qreq).expect("query_view 应成功");
     let card = resp.data[0]
         .get("zset_cardinality")
         .and_then(|v| v.as_u64())
@@ -156,6 +171,6 @@ fn bulk_upsert_inserts_when_not_exists() {
         ..Default::default()
     };
 
-    let resp = db.execute(&req).expect("bulk_upsert 应成功");
+    let resp = exec_db(&db, &req).expect("bulk_upsert 应成功");
     assert_eq!(resp.total, Some(2), "应 upsert 2 条");
 }

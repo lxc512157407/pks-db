@@ -256,7 +256,8 @@ mod executor_order_by_tests {
             order_by: vec![OrderBy {
                 field: "id".to_string(),
                 direction: SortDirection::Asc,
-            }],
+            
+            nulls_first: None,}],
             ..Default::default()
         };
 
@@ -277,7 +278,8 @@ mod executor_order_by_tests {
             order_by: vec![OrderBy {
                 field: "id".to_string(),
                 direction: SortDirection::Desc,
-            }],
+            
+            nulls_first: None,}],
             ..Default::default()
         };
 

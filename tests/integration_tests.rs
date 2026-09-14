@@ -16,6 +16,21 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// DSQP 管道带权限闸门（anonymous 缺写授权），本文件聚焦 集成场景 而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("integration-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 #[cfg(test)]
 mod integration_round5_tests {
     use super::*;
@@ -63,8 +78,7 @@ mod integration_round5_tests {
         ))
         .unwrap();
 
-        let insert_resp = db
-            .execute(&DsqpRequest {
+        let insert_resp = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "lifecycle_r5".to_string(),
                 data: json!({"name": "Alice", "age": 30, "email": "alice@example.com"}),
@@ -73,8 +87,7 @@ mod integration_round5_tests {
             .unwrap();
         let inserted_id = insert_resp.data[0].get("id").unwrap().as_i64().unwrap();
 
-        let select_resp = db
-            .execute(&DsqpRequest {
+        let select_resp = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Select,
                 table: "lifecycle_r5".to_string(),
                 filters: HashMap::from([("id".into(), json!(inserted_id))]),
@@ -83,7 +96,7 @@ mod integration_round5_tests {
             .unwrap();
         assert_eq!(select_resp.data.len(), 1);
 
-        let _ = db.execute(&DsqpRequest {
+        let _ = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Update,
             table: "lifecycle_r5".to_string(),
             filters: HashMap::from([("id".into(), json!(inserted_id))]),
@@ -91,7 +104,7 @@ mod integration_round5_tests {
             ..Default::default()
         });
 
-        let _ = db.execute(&DsqpRequest {
+        let _ = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Delete,
             table: "lifecycle_r5".to_string(),
             filters: HashMap::from([("id".into(), json!(inserted_id))]),
@@ -125,15 +138,14 @@ mod integration_round5_tests {
         for i in 0..batch_size {
             data_vec.push(json!({"name": format!("user_{}", i), "score": i * 10}));
         }
-        let _ = db.execute(&DsqpRequest {
+        let _ = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "batch_r5".to_string(),
             data: json!(data_vec),
             ..Default::default()
         });
 
-        let select_resp = db
-            .execute(&DsqpRequest {
+        let select_resp = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Select,
                 table: "batch_r5".to_string(),
                 ..Default::default()
@@ -159,7 +171,7 @@ mod integration_round5_tests {
         .unwrap();
 
         for title in &["item1", "item2", "item3"] {
-            let _ = db.execute(&DsqpRequest {
+            let _ = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "vector_r5".to_string(),
                 data: json!({"title": title}),
@@ -167,7 +179,7 @@ mod integration_round5_tests {
             });
         }
 
-        let search_resp = db.execute(&DsqpRequest {
+        let search_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::VectorSearch,
             table: "vector_r5".to_string(),
             data: json!({"$vector": [1.0, 0.0, 0.0], "$topk": 3}),
@@ -203,7 +215,7 @@ mod integration_round5_tests {
             json!({"title": "RustDB", "content": "Build high-performance DB with Rust"}),
         ];
         for doc in test_docs {
-            let _ = db.execute(&DsqpRequest {
+            let _ = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "textsearch_r5".to_string(),
                 data: doc,
@@ -211,7 +223,7 @@ mod integration_round5_tests {
             });
         }
 
-        let search_resp = db.execute(&DsqpRequest {
+        let search_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::TextSearch,
             table: "textsearch_r5".to_string(),
             data: json!({"$text": "Rust database"}),
@@ -241,14 +253,14 @@ mod integration_round5_tests {
         ))
         .unwrap();
 
-        let _ = db.execute(&DsqpRequest {
+        let _ = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "hybrid_r5".to_string(),
             data: json!({"title": "AI", "content": "Artificial intelligence"}),
             ..Default::default()
         });
 
-        let hybrid_resp = db.execute(&DsqpRequest {
+        let hybrid_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::HybridSearch,
             table: "hybrid_r5".to_string(),
             data: json!({"$text": "AI", "$vector": [1.0, 0.5, 0.3], "$topk": 5}),
@@ -290,7 +302,7 @@ mod integration_round5_tests {
         ))
         .unwrap();
 
-        let reg_resp = db.execute(&DsqpRequest {
+        let reg_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users_r5".to_string(),
             data: json!({"username": "john_doe", "email": "john@example.com", "password_hash": format!("{:?}", Sm3Hash::hash(b"password123")), "role": "user"}),
@@ -298,14 +310,14 @@ mod integration_round5_tests {
         }).unwrap();
         let user_id = reg_resp.data[0].get("id").unwrap().as_i64().unwrap();
 
-        let _ = db.execute(&DsqpRequest {
+        let _ = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users_r5".to_string(),
             filters: HashMap::from([("username".into(), json!("john_doe"))]),
             ..Default::default()
         });
 
-        let _ = db.execute(&DsqpRequest {
+        let _ = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Update,
             table: "users_r5".to_string(),
             filters: HashMap::from([("id".into(), json!(user_id))]),
@@ -313,7 +325,7 @@ mod integration_round5_tests {
             ..Default::default()
         });
 
-        let _ = db.execute(&DsqpRequest {
+        let _ = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Delete,
             table: "users_r5".to_string(),
             filters: HashMap::from([("id".into(), json!(user_id))]),
@@ -357,7 +369,7 @@ mod integration_round5_tests {
         ))
         .unwrap();
 
-        let order_resp = db.execute(&DsqpRequest {
+        let order_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "orders_r5".to_string(),
             data: json!({"user_id": 1, "product": "Laptop", "quantity": 1, "price": 999.99, "status": "pending"}),
@@ -365,7 +377,7 @@ mod integration_round5_tests {
         }).unwrap();
         let order_id = order_resp.data[0].get("id").unwrap().as_i64().unwrap();
 
-        let _ = db.execute(&DsqpRequest {
+        let _ = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Update,
             table: "orders_r5".to_string(),
             filters: HashMap::from([("id".into(), json!(order_id))]),
@@ -373,7 +385,7 @@ mod integration_round5_tests {
             ..Default::default()
         });
 
-        let _ = db.execute(&DsqpRequest {
+        let _ = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Update,
             table: "orders_r5".to_string(),
             filters: HashMap::from([("id".into(), json!(order_id))]),
@@ -381,7 +393,7 @@ mod integration_round5_tests {
             ..Default::default()
         });
 
-        let _ = db.execute(&DsqpRequest {
+        let _ = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "orders_r5".to_string(),
             filters: HashMap::from([("id".into(), json!(order_id))]),
@@ -411,7 +423,7 @@ mod integration_round5_tests {
         .unwrap();
 
         for i in 0..100 {
-            let _ = db.execute(&DsqpRequest {
+            let _ = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "migrate_r5".to_string(),
                 data: json!({"key": format!("key_{}", i), "value": format!("value_{}", i)}),
@@ -419,8 +431,7 @@ mod integration_round5_tests {
             });
         }
 
-        let select_resp = db
-            .execute(&DsqpRequest {
+        let select_resp = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Select,
                 table: "migrate_r5".to_string(),
                 ..Default::default()
@@ -443,8 +454,7 @@ mod integration_round5_tests {
         ))
         .unwrap();
 
-        let init_resp = db
-            .execute(&DsqpRequest {
+        let init_resp = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "concurrent_r5".to_string(),
                 data: json!({"counter": 0}),
@@ -458,7 +468,7 @@ mod integration_round5_tests {
             let db_clone = Arc::clone(&db);
             let handle = std::thread::spawn(move || {
                 for _ in 0..100 {
-                    let _ = db_clone.execute(&DsqpRequest {
+                    let _ = exec_db(&db_clone, &DsqpRequest {
                         operation: DsqpOperation::Update,
                         table: "concurrent_r5".to_string(),
                         filters: HashMap::from([("id".into(), json!(counter_id))]),
@@ -473,8 +483,7 @@ mod integration_round5_tests {
             handle.join().unwrap();
         }
 
-        let final_resp = db
-            .execute(&DsqpRequest {
+        let final_resp = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Select,
                 table: "concurrent_r5".to_string(),
                 filters: HashMap::from([("id".into(), json!(counter_id))]),
@@ -523,7 +532,7 @@ mod integration_round5_tests {
             json!({"name": "Course", "category": "Education", "price": 199.99, "stock": 200}),
         ];
         for product in products {
-            let _ = db.execute(&DsqpRequest {
+            let _ = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "products_r5".to_string(),
                 data: product,
@@ -531,14 +540,14 @@ mod integration_round5_tests {
             });
         }
 
-        let _ = db.execute(&DsqpRequest {
+        let _ = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "products_r5".to_string(),
             filters: HashMap::from([("category".into(), json!("Electronics"))]),
             ..Default::default()
         });
 
-        let _ = db.execute(&DsqpRequest {
+        let _ = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "products_r5".to_string(),
             filters: HashMap::from([("stock".into(), json!({"$gt": 50}))]),
@@ -580,7 +589,7 @@ mod integration_round5_tests {
             json!({"product": "A", "amount": 300, "region": "North"}),
         ];
         for sale in sales_data {
-            let _ = db.execute(&DsqpRequest {
+            let _ = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "sales_r5".to_string(),
                 data: sale,
@@ -588,7 +597,7 @@ mod integration_round5_tests {
             });
         }
 
-        let aggregate_resp = db.execute(&DsqpRequest {
+        let aggregate_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Aggregate,
             table: "sales_r5".to_string(),
             data: json!({"group_by": ["product"], "aggregations": [{"field": "amount", "op": "sum", "as": "total_amount"}]}),
@@ -618,8 +627,7 @@ mod integration_round5_tests {
         ))
         .unwrap();
 
-        let alice_resp = db
-            .execute(&DsqpRequest {
+        let alice_resp = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "accounts_r5".to_string(),
                 data: json!({"name": "Alice", "balance": 1000}),
@@ -628,8 +636,7 @@ mod integration_round5_tests {
             .unwrap();
         let alice_id = alice_resp.data[0].get("id").unwrap().as_i64().unwrap();
 
-        let bob_resp = db
-            .execute(&DsqpRequest {
+        let bob_resp = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "accounts_r5".to_string(),
                 data: json!({"name": "Bob", "balance": 500}),
@@ -638,7 +645,7 @@ mod integration_round5_tests {
             .unwrap();
         let bob_id = bob_resp.data[0].get("id").unwrap().as_i64().unwrap();
 
-        let _ = db.execute(&DsqpRequest {
+        let _ = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Update,
             table: "accounts_r5".to_string(),
             filters: HashMap::from([("id".into(), json!(alice_id))]),
@@ -646,7 +653,7 @@ mod integration_round5_tests {
             ..Default::default()
         });
 
-        let _ = db.execute(&DsqpRequest {
+        let _ = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Update,
             table: "accounts_r5".to_string(),
             filters: HashMap::from([("id".into(), json!(bob_id))]),
@@ -681,15 +688,14 @@ mod integration_round5_tests {
         for i in 0..import_size {
             import_data.push(json!({"name": format!("item_{}", i), "value": i * 10}));
         }
-        let _ = db.execute(&DsqpRequest {
+        let _ = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "import_r5".to_string(),
             data: json!(import_data),
             ..Default::default()
         });
 
-        let export_resp = db
-            .execute(&DsqpRequest {
+        let export_resp = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Select,
                 table: "import_r5".to_string(),
                 ..Default::default()
@@ -712,7 +718,7 @@ mod integration_round5_tests {
         ))
         .unwrap();
 
-        let _ = db.execute(&DsqpRequest {
+        let _ = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "error_r5".to_string(),
             data: json!({"value": 42}),
@@ -720,7 +726,7 @@ mod integration_round5_tests {
         });
 
         // 尝试查询不存在的表
-        let invalid_table_resp = db.execute(&DsqpRequest {
+        let invalid_table_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "nonexistent_table".to_string(),
             ..Default::default()
@@ -730,8 +736,7 @@ mod integration_round5_tests {
         }
 
         // 验证系统仍然正常工作
-        let verify_resp = db
-            .execute(&DsqpRequest {
+        let verify_resp = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Select,
                 table: "error_r5".to_string(),
                 ..Default::default()
@@ -770,7 +775,7 @@ mod integration_round5_tests {
             .unwrap();
         }
 
-        let _ = db.execute(&DsqpRequest {
+        let _ = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users_app".to_string(),
             data: json!({"content": "Admin", "author_id": 0}),
@@ -778,7 +783,7 @@ mod integration_round5_tests {
         });
 
         for i in 0..10 {
-            let _ = db.execute(&DsqpRequest {
+            let _ = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "posts_app".to_string(),
                 data: json!({"content": format!("Post {}", i), "author_id": 1}),
@@ -786,8 +791,7 @@ mod integration_round5_tests {
             });
         }
 
-        let posts_resp = db
-            .execute(&DsqpRequest {
+        let posts_resp = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Select,
                 table: "posts_app".to_string(),
                 ..Default::default()
@@ -813,7 +817,7 @@ mod integration_round5_tests {
         let start = std::time::Instant::now();
         let num_records = 1000;
         for i in 0..num_records {
-            let _ = db.execute(&DsqpRequest {
+            let _ = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "perf_r5".to_string(),
                 data: json!({"data": format!("record_{}", i)}),
@@ -824,8 +828,7 @@ mod integration_round5_tests {
         println!("插入 {} 条记录耗时: {:?}", num_records, insert_duration);
 
         let start = std::time::Instant::now();
-        let select_resp = db
-            .execute(&DsqpRequest {
+        let select_resp = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Select,
                 table: "perf_r5".to_string(),
                 ..Default::default()
@@ -866,15 +869,14 @@ mod integration_round5_tests {
         let test_data = "sensitive_data";
         let data_hash = Sm3Hash::hash(test_data.as_bytes());
 
-        let _ = db.execute(&DsqpRequest {
+        let _ = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "integrity_r5".to_string(),
             data: json!({"hash": format!("{:?}", data_hash), "data": test_data}),
             ..Default::default()
         });
 
-        let select_resp = db
-            .execute(&DsqpRequest {
+        let select_resp = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Select,
                 table: "integrity_r5".to_string(),
                 ..Default::default()
@@ -906,7 +908,7 @@ mod integration_round5_tests {
 
         for tenant_id in 1..=3 {
             for i in 0..5 {
-                db.execute(&DsqpRequest {
+                exec_db(&db, &DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "tenant_r5".to_string(),
                     data: json!({"tenant_id": tenant_id, "data": format!("tenant_{}_data_{}", tenant_id, i)}),
@@ -916,8 +918,7 @@ mod integration_round5_tests {
         }
 
         // Verify all inserts succeeded using unfiltered select
-        let all_resp = db
-            .execute(&DsqpRequest {
+        let all_resp = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Select,
                 table: "tenant_r5".to_string(),
                 ..Default::default()
@@ -927,8 +928,7 @@ mod integration_round5_tests {
 
         // Verify each tenant's data using filtered queries
         for tenant_id in 1..=3 {
-            let select_resp = db
-                .execute(&DsqpRequest {
+            let select_resp = exec_db(&db, &DsqpRequest {
                     operation: DsqpOperation::Select,
                     table: "tenant_r5".to_string(),
                     filters: HashMap::from([("tenant_id".into(), json!(tenant_id))]),
@@ -979,7 +979,7 @@ mod integration_round5_tests {
 
         let doc_id = "doc_001";
         for version in 1..=5 {
-            let _ = db.execute(&DsqpRequest {
+            let _ = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "versioned_r5".to_string(),
                 data: json!({"doc_id": doc_id, "version": version, "content": format!("Version {} content", version)}),
@@ -987,8 +987,7 @@ mod integration_round5_tests {
             });
         }
 
-        let select_resp = db
-            .execute(&DsqpRequest {
+        let select_resp = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Select,
                 table: "versioned_r5".to_string(),
                 filters: HashMap::from([("doc_id".into(), json!(doc_id))]),
@@ -1029,21 +1028,21 @@ mod integration_round5_tests {
             .unwrap();
         }
 
-        let _ = db.execute(&DsqpRequest {
+        let _ = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "sys_config_r5v".to_string(),
             data: json!({"key": "app_name", "value": "PKS-DB Test"}),
             ..Default::default()
         });
 
-        let _ = db.execute(&DsqpRequest {
+        let _ = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "audit_log_r5v".to_string(),
             data: json!({"key": "system_start", "value": "System initialized"}),
             ..Default::default()
         });
 
-        let _ = db.execute(&DsqpRequest {
+        let _ = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "user_sessions_r5v".to_string(),
             data: json!({"key": "session_123", "value": "active"}),
@@ -1051,8 +1050,7 @@ mod integration_round5_tests {
         });
 
         for table in &tables {
-            let select_resp = db
-                .execute(&DsqpRequest {
+            let select_resp = exec_db(&db, &DsqpRequest {
                     operation: DsqpOperation::Select,
                     table: table.to_string(),
                     ..Default::default()
@@ -1061,8 +1059,7 @@ mod integration_round5_tests {
             assert!(!select_resp.data.is_empty(), "表 {} 应该有数据", table);
         }
 
-        let config_resp = db
-            .execute(&DsqpRequest {
+        let config_resp = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Select,
                 table: "sys_config_r5v".to_string(),
                 filters: HashMap::from([("key".into(), json!("app_name"))]),

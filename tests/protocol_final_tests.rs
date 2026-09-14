@@ -164,6 +164,7 @@ fn orderby_with_asc_direction() {
     let orderby = types::OrderBy {
         field: "created_at".to_string(),
         direction: types::SortDirection::Asc,
+        nulls_first: None,
     };
 
     assert_eq!(orderby.field, "created_at");
@@ -175,6 +176,7 @@ fn orderby_with_desc_direction() {
     let orderby = types::OrderBy {
         field: "price".to_string(),
         direction: types::SortDirection::Desc,
+        nulls_first: None,
     };
 
     assert_eq!(orderby.field, "price");
@@ -414,6 +416,11 @@ fn serialize_deserialize_response_with_all_fields() {
         // v1.6 S4 fields
         response_format: None,
         data_arrow: None,
+        // v1.6 尾部扩展字段（D3 rows_affected 一等字段 + 握手族）
+        latest_id: Some(1),
+        rows_affected: Some(1),
+        protocol_version: Some("1.6".to_string()),
+        supported_operations: Some(vec!["select".to_string(), "insert".to_string()]),
     };
 
     let serialized = serde_json::to_string(&response).unwrap();

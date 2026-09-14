@@ -31,6 +31,36 @@ use pks_db::storage::pipeline::PipelineStep;
 use pks_db::storage::pipeline_condition::WhenCondition;
 use pks_db::storage::pks_backend::StorageBackend;
 
+/// 测试专用全放行 Authorizer（DML fail-closed 下 Pipeline 需显式授权）。
+struct TestAllowAllAuthorizer;
+
+impl pks_db::auth::Authorizer for TestAllowAllAuthorizer {
+    fn authorize(
+        &self,
+        _principal: &pks_db::auth::Principal,
+        _ctx: &pks_db::auth::AuthorizationContext,
+    ) -> Result<pks_db::auth::AuthzDecision, pks_db::error::PksError> {
+        Ok(pks_db::auth::AuthzDecision::Allow)
+    }
+}
+
+
+
+/// DSQP 管道带权限闸门（anonymous 缺写授权），本文件聚焦 Pipeline 边界而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("pipe-sup-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 // ============================================================================
 // Test Fixtures
 // ============================================================================
@@ -105,6 +135,7 @@ fn make_saga_executor_with_table(dir: &std::path::Path) -> DsqpExecutor {
     storage.inject_entity_graph(Arc::clone(&graph));
 
     DsqpExecutor::new(storage)
+        .with_authorizer(std::sync::Arc::new(TestAllowAllAuthorizer))
         .with_entity_graph(graph)
         .with_saga_journal_dir(dir.to_path_buf())
 }
@@ -181,7 +212,7 @@ fn saga_parse_operation_rejects_unknown(#[case] op_str: &str) {
     match result {
         Err(PksError::ValidationError(msg)) => {
             assert!(
-                msg.contains("未知操作") || msg.contains("unrecognized"),
+                msg.contains("unknown operation") || msg.contains("unrecognized"),
                 "ValidationError 应说明未知操作，实际: {msg}"
             );
         }
@@ -261,7 +292,7 @@ fn pipeline_parallel_accepts_exactly_twenty_steps() {
     }
 
     // Act
-    let result = db.execute(&DsqpRequest {
+    let result = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".into(),
         pipeline_steps: vec![],
@@ -288,7 +319,7 @@ fn pipeline_parallel_rejects_over_twenty_steps() {
     }
 
     // Act
-    let result = db.execute(&DsqpRequest {
+    let result = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".into(),
         pipeline_steps: vec![],
@@ -296,13 +327,9 @@ fn pipeline_parallel_rejects_over_twenty_steps() {
         ..Default::default()
     });
 
-    // Assert
-    let resp = result.expect("应返回错误响应");
-    assert_eq!(resp.status, "error");
-    assert_eq!(resp.error_code, Some(DsqpErrorCode::BatchLimitExceeded));
-    let msg = resp.error.expect("应包含错误消息");
-    assert!(msg.contains("超过上限"), "错误应说明步数超限，实际: {msg}");
-    assert!(msg.contains("20"), "错误应提及上限20，实际: {msg}");
+    // Assert — BUG-18-002：纯并行上限 MAX_PIPELINE_STEPS=100，21 步应成功
+    let resp = result.expect("并行 pipeline 应执行");
+    assert_eq!(resp.status, "success", "≤100 步纯并行应成功");
 }
 
 // ============================================================================
@@ -496,7 +523,7 @@ proptest! {
             );
         }
 
-        let result = db.execute(&DsqpRequest {
+        let result = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Pipeline,
             table: "users".into(),
             pipeline_steps: vec![],

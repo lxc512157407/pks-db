@@ -185,7 +185,8 @@ fn bug_19_108_special_value_sorting() {
     req.order_by = vec![pks_db::protocol::OrderBy {
         field: "value".to_string(),
         direction: SortDirection::Asc,
-    }];
+    
+            nulls_first: None,}];
 
     let result = db.execute(&req);
 
@@ -207,7 +208,8 @@ fn bug_19_109_missing_field_sorting() {
     req.order_by = vec![pks_db::protocol::OrderBy {
         field: "nonexistent_field".to_string(),
         direction: SortDirection::Asc,
-    }];
+    
+            nulls_first: None,}];
 
     let result = db.execute(&req);
 
@@ -229,7 +231,8 @@ fn bug_19_110_mixed_type_field_sorting() {
     req.order_by = vec![pks_db::protocol::OrderBy {
         field: "mixed_type_field".to_string(),
         direction: SortDirection::Desc,
-    }];
+    
+            nulls_first: None,}];
 
     let result = db.execute(&req);
 
@@ -634,15 +637,18 @@ fn bug_19_129_order_by_multiple_fields() {
         pks_db::protocol::OrderBy {
             field: "age".to_string(),
             direction: SortDirection::Asc,
-        },
+        
+            nulls_first: None,},
         pks_db::protocol::OrderBy {
             field: "name".to_string(),
             direction: SortDirection::Desc,
-        },
+        
+            nulls_first: None,},
         pks_db::protocol::OrderBy {
             field: "score".to_string(),
             direction: SortDirection::Asc,
-        },
+        
+            nulls_first: None,},
     ];
 
     let result = db.execute(&req);
@@ -670,7 +676,8 @@ fn bug_19_130_massive_sort_fields() {
             } else {
                 SortDirection::Desc
             },
-        })
+        
+            nulls_first: None,})
         .collect();
 
     req.order_by = order_by;

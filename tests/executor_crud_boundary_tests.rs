@@ -548,7 +548,8 @@ fn select_valid_pagination_returns_correct_page() {
         order_by: vec![OrderBy {
             field: "idx".into(),
             direction: SortDirection::Asc,
-        }],
+        
+            nulls_first: None,}],
         ..Default::default()
     };
     let page2 = DsqpRequest {
@@ -561,7 +562,8 @@ fn select_valid_pagination_returns_correct_page() {
         order_by: vec![OrderBy {
             field: "idx".into(),
             direction: SortDirection::Asc,
-        }],
+        
+            nulls_first: None,}],
         ..Default::default()
     };
 

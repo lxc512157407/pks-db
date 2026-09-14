@@ -58,7 +58,6 @@ fn make_backend(table: &str) -> BitcaskBackend {
     let entity = make_user_entity(table);
     // 构造实例级 entity_graph 并注册当前实体，再注入到 backend
     let entity_graph = std::sync::Arc::new(dashmap::DashMap::new());
-    entity_graph.insert(entity.table_name.clone(), entity.clone());
     backend.inject_entity_graph(entity_graph);
     backend.create_table(&entity).expect("建表失败");
     backend

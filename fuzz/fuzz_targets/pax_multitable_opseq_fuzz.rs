@@ -86,7 +86,7 @@ fn make_schema_7fields() -> EntityDef {
 
 // ── 字节辅助 ─────────────────────────────────────────────────────────
 
-fn byte_or(data: &[u8], idx: usize, fallback: u8) -> u8 {
+fn byte_or(data: &[u8], idx: usize, _fallback: u8) -> u8 {
     data[idx % data.len()]
 }
 
@@ -233,7 +233,7 @@ fuzz_target!(|data: &[u8]| {
 
         let table = &mut tables[tbl_idx];
         let mirror = &mut mirrors[tbl_idx];
-        let seen = &all_seen[tbl_idx];
+        let seen = &mut all_seen[tbl_idx];
 
         match op_byte % 8 {
             0 | 1 => {
@@ -270,11 +270,17 @@ fuzz_target!(|data: &[u8]| {
                         1 => Value::Number(serde_json::Number::from_f64(pay_byte as f64 * 0.25 + 0.125).unwrap()),
                         _ => Value::String(format!("u{}", f)),
                     };
-                    updates.insert(match tbl_idx {
-                        0 => ["x", "y", "id"],
-                        1 => ["a", "b", "c", "d", "id"],
-                        _ => ["p", "q", "r", "s", "t", "u", "id"],
-                    }[fnum % match tbl_idx { 0 => 3, 1 => 5, _ => 7 }].to_string(), v);
+                    // 三表字段名数组长度不同（3/5/7），match 臂无法统一数组类型，
+                    // 先借切片（&[&str]）取出再索引
+                    let field_names: &[&str] = match tbl_idx {
+                        0 => &["x", "y", "id"],
+                        1 => &["a", "b", "c", "d", "id"],
+                        _ => &["p", "q", "r", "s", "t", "u", "id"],
+                    };
+                    updates.insert(
+                        field_names[fnum % field_names.len()].to_string(),
+                        v,
+                    );
                 }
                 let _ = table.update_row(key, &updates);
                 if let Some(vals) = mirror.get_mut(&key) {
@@ -315,7 +321,7 @@ fuzz_target!(|data: &[u8]| {
     // ── M1 交叉验证：同名 key 在各表独立 ───────────────────────────────
     // 抽样验证：取若干 key，确认在各表中状态独立
     for sample_key in [0, 100, 500, 1000, 1500, 2000] {
-        let states: Vec<_> = tables.iter().map(|t| t.get(sample_key).is_some()).collect();
+        let _states: Vec<_> = tables.iter().map(|t| t.get(sample_key).is_some()).collect();
         // 不强制特定状态，只验证各表独立（mutates of one table don't affect others）
         // 这是一个"运行时不变"：不报错即通过
     }

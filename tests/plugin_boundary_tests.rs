@@ -694,7 +694,8 @@ fn with_defaults_registers_all_core_plugins() {
     let registry = registry_defaults();
 
     // Assert
-    assert_eq!(registry.count(), 4, "with_defaults 应注册 4 个核心插件");
+    // 演进：RTreeIndexPlugin（spatial）加入核心插件集——4 → 5
+    assert_eq!(registry.count(), 5, "with_defaults 应注册 5 个核心插件");
     assert!(
         registry.contains("protocol:pks.dsqp"),
         "应包含 DSQP 协议插件"

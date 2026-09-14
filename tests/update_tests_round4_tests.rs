@@ -5,6 +5,20 @@ use pks_db::protocol::{DsqpOperation, DsqpRequest, OrderBy, Pagination, SortDire
 use serde_json::json;
 use std::collections::HashMap;
 
+/// DSQP 管道带权限闸门（anonymous 缺 Insert/Update/Delete 授权），本文件聚焦
+/// 更新删除行为而非认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("update-r4-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
 static TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
 fn setup_db() -> (PksDb, parking_lot::MutexGuard<'static, ()>) {
@@ -53,7 +67,7 @@ fn insert_row(db: &PksDb, data: serde_json::Value) -> i64 {
         data,
         ..Default::default()
     };
-    let resp = db.execute(&req).unwrap();
+    let resp = exec_db(&db, &req).unwrap();
     resp.data[0]["id"].as_i64().unwrap()
 }
 
@@ -70,7 +84,7 @@ fn test_update_set_field() {
         data: json!({"age": 31}),
         ..Default::default()
     };
-    let resp = db.execute(&req).unwrap();
+    let resp = exec_db(&db, &req).unwrap();
     assert_eq!(resp.status, "success");
 }
 
@@ -87,7 +101,7 @@ fn test_update_inc_field() {
         data: json!({"$inc": {"score": 10}}),
         ..Default::default()
     };
-    let resp = db.execute(&req).unwrap();
+    let resp = exec_db(&db, &req).unwrap();
     assert_eq!(resp.status, "success");
 }
 
@@ -105,7 +119,7 @@ fn test_delete_multiple() {
         filters,
         ..Default::default()
     };
-    let resp = db.execute(&req).unwrap();
+    let resp = exec_db(&db, &req).unwrap();
     assert_eq!(resp.status, "success");
 }
 
@@ -122,7 +136,7 @@ fn test_upsert_update_existing() {
         data: json!({"name": "Alice", "age": 31}),
         ..Default::default()
     };
-    let resp = db.execute(&req).unwrap();
+    let resp = exec_db(&db, &req).unwrap();
     assert_eq!(resp.status, "success");
 }
 
@@ -141,7 +155,7 @@ fn test_select_with_limit() {
         }),
         ..Default::default()
     };
-    let resp = db.execute(&req).unwrap();
+    let resp = exec_db(&db, &req).unwrap();
     assert_eq!(resp.status, "success");
 }
 
@@ -157,9 +171,10 @@ fn test_select_with_order() {
         order_by: vec![OrderBy {
             field: "idx".into(),
             direction: SortDirection::Asc,
-        }],
+        
+            nulls_first: None,}],
         ..Default::default()
     };
-    let resp = db.execute(&req).unwrap();
+    let resp = exec_db(&db, &req).unwrap();
     assert_eq!(resp.status, "success");
 }

@@ -8,10 +8,13 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Arc, Barrier};
 
-// Helper: create a unique table name to avoid global entity registry collisions.
-// Uses process ID + line number to ensure uniqueness across parallel tests.
+// Helper: create a unique table name to avoid entity registry collisions.
+// Uses process ID + monotonic counter for uniqueness across parallel tests.
+// （原 line!() 写法在 helper 函数体内展开为常量行号，无法区分调用点 → 并行测试表名冲突）
 fn unique_table(label: &str) -> String {
-    format!("adv_{}_{}_{}", label, std::process::id(), line!())
+    static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    format!("adv_{}_{}_{}", label, std::process::id(), seq)
 }
 
 fn make_backend(table: &str) -> BitcaskBackend {
@@ -20,9 +23,9 @@ fn make_backend(table: &str) -> BitcaskBackend {
         table_name: table.into(),
         ..Default::default()
     };
-    // P4.R1：注入 entity_graph（实例级隔离）
+    // P4.R1：注入空 entity_graph（实例级隔离）；create_table 自注册 schema。
+    // （若先插 entity 再 create，防覆盖检查会自塞自拒）
     let entity_graph = std::sync::Arc::new(dashmap::DashMap::new());
-    entity_graph.insert(entity.table_name.clone(), entity.clone());
     backend.inject_entity_graph(entity_graph);
     backend.create_table(&entity).expect("create_table failed");
     backend
@@ -370,7 +373,6 @@ mod transaction_stress {
                 ..Default::default()
             };
             let entity_graph = Arc::new(dashmap::DashMap::new());
-            entity_graph.insert(entity.table_name.clone(), entity.clone());
             backend.inject_entity_graph(entity_graph);
             backend.create_table(&entity).expect("create_table failed");
             backend
@@ -390,7 +392,7 @@ mod transaction_stress {
             let mut update = HashMap::new();
             update.insert("v".to_string(), json!(format!("update_{}", i)));
             backend
-                .update(&table, 1, update)
+                .update_with_txn(&table, 1, update, Some("txn_r"))
                 .unwrap_or_else(|e| panic!("update {} failed: {}", i, e));
         }
 
@@ -482,7 +484,6 @@ mod transaction_stress {
                 ..Default::default()
             };
             let entity_graph = Arc::new(dashmap::DashMap::new());
-            entity_graph.insert(entity.table_name.clone(), entity.clone());
             backend.inject_entity_graph(entity_graph);
             backend.create_table(&entity).expect("create_table failed");
             backend
@@ -500,7 +501,7 @@ mod transaction_stress {
         let mut update = HashMap::new();
         update.insert("v".to_string(), json!("txn1_value"));
         backend
-            .update(&table, 1, update)
+            .update_with_txn(&table, 1, update, Some("txn1"))
             .expect("update txn1 failed");
 
         // Begin txn2, update key=1 again
@@ -508,7 +509,7 @@ mod transaction_stress {
         let mut update2 = HashMap::new();
         update2.insert("v".to_string(), json!("txn2_value"));
         backend
-            .update(&table, 1, update2)
+            .update_with_txn(&table, 1, update2, Some("txn2"))
             .expect("update txn2 failed");
 
         // Current value should be txn2_value
@@ -559,7 +560,6 @@ mod transaction_stress {
                 ..Default::default()
             };
             let entity_graph = Arc::new(dashmap::DashMap::new());
-            entity_graph.insert(entity.table_name.clone(), entity.clone());
             backend.inject_entity_graph(entity_graph);
             backend.create_table(&entity).expect("create_table failed");
             backend

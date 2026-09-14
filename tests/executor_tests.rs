@@ -17,6 +17,21 @@ use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest, Pagination};
 use std::collections::HashMap;
 
+/// DSQP 管道带权限闸门（anonymous 缺读写授权），本文件聚焦 executor 行为
+/// 而非认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("executor-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 // ============================================================================
 // 测试组 1：DSQP 基础操作测试
 // ============================================================================
@@ -77,7 +92,7 @@ mod dsqp_operations_tests {
                 data: serde_json::json!([i, format!("user_{}", i), 20 + i]),
                 ..Default::default()
             };
-            db.execute(&request).unwrap();
+            exec_db(&db, &request).unwrap();
         }
 
         // Act: 查询所有数据
@@ -87,7 +102,7 @@ mod dsqp_operations_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&select_request);
+        let result = exec_db(&db, &select_request);
 
         // Assert: 查询成功
         assert!(result.is_ok(), "Select 操作应该成功");
@@ -112,7 +127,7 @@ mod dsqp_operations_tests {
                 data: serde_json::json!([i, format!("product_{}", i), i * 10]),
                 ..Default::default()
             };
-            db.execute(&request).unwrap();
+            exec_db(&db, &request).unwrap();
         }
 
         // Act: 查询 age > 50 的数据
@@ -126,7 +141,7 @@ mod dsqp_operations_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&select_request);
+        let result = exec_db(&db, &select_request);
 
         // Assert: 查询成功
         assert!(result.is_ok(), "带 Filters 的 Select 应该成功");
@@ -152,7 +167,7 @@ mod dsqp_operations_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&request);
+        let result = exec_db(&db, &request);
 
         // Assert: 插入成功
         assert!(result.is_ok(), "Insert 操作应该成功");
@@ -164,7 +179,7 @@ mod dsqp_operations_tests {
             ..Default::default()
         };
 
-        let select_result = db.execute(&select_request);
+        let select_result = exec_db(&db, &select_request);
         assert!(select_result.is_ok(), "验证查询应该成功");
 
         let response = select_result.unwrap();
@@ -185,7 +200,7 @@ mod dsqp_operations_tests {
             data: serde_json::json!([1, "Alice", 30]),
             ..Default::default()
         };
-        db.execute(&insert_request).unwrap();
+        exec_db(&db, &insert_request).unwrap();
 
         // Act: 更新数据
         let mut updates = HashMap::new();
@@ -198,7 +213,7 @@ mod dsqp_operations_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&update_request);
+        let result = exec_db(&db, &update_request);
 
         // Assert: 更新成功
         assert!(result.is_ok(), "Update 操作应该成功");
@@ -218,7 +233,7 @@ mod dsqp_operations_tests {
             data: serde_json::json!([1, "Alice", 30]),
             ..Default::default()
         };
-        db.execute(&insert_request).unwrap();
+        exec_db(&db, &insert_request).unwrap();
 
         // Act: 删除数据
         let delete_request = DsqpRequest {
@@ -227,7 +242,7 @@ mod dsqp_operations_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&delete_request);
+        let result = exec_db(&db, &delete_request);
 
         // Assert: 删除成功
         assert!(result.is_ok(), "Delete 操作应该成功");
@@ -239,7 +254,7 @@ mod dsqp_operations_tests {
             ..Default::default()
         };
 
-        let select_result = db.execute(&select_request);
+        let select_result = exec_db(&db, &select_request);
         assert!(select_result.is_ok(), "验证查询应该成功");
 
         let response = select_result.unwrap();
@@ -298,7 +313,7 @@ mod query_features_tests {
                 data: serde_json::json!([i, i * 10]),
                 ..Default::default()
             };
-            db.execute(&request).unwrap();
+            exec_db(&db, &request).unwrap();
         }
 
         // Act: 查询前3条数据
@@ -312,7 +327,7 @@ mod query_features_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&select_request);
+        let result = exec_db(&db, &select_request);
 
         // Assert: 查询成功且只返回3条
         assert!(result.is_ok(), "带 Limit 的 Select 应该成功");
@@ -337,7 +352,7 @@ mod query_features_tests {
                 data: serde_json::json!([i, i * 10]),
                 ..Default::default()
             };
-            db.execute(&request).unwrap();
+            exec_db(&db, &request).unwrap();
         }
 
         // Act: 跳过前5条，查询后5条
@@ -351,7 +366,7 @@ mod query_features_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&select_request);
+        let result = exec_db(&db, &select_request);
 
         // Assert: 查询成功
         assert!(result.is_ok(), "带 Offset 的 Select 应该成功");
@@ -376,7 +391,7 @@ mod query_features_tests {
                 data: serde_json::json!([i, i * 10]),
                 ..Default::default()
             };
-            db.execute(&request).unwrap();
+            exec_db(&db, &request).unwrap();
         }
 
         // Act: 跳过前3条，取接下来的2条
@@ -390,7 +405,7 @@ mod query_features_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&select_request);
+        let result = exec_db(&db, &select_request);
 
         // Assert: 查询成功且返回正确数量
         assert!(result.is_ok(), "Limit + Offset 应该成功");
@@ -415,7 +430,7 @@ mod query_features_tests {
                 data: serde_json::json!([i, i]),
                 ..Default::default()
             };
-            db.execute(&request).unwrap();
+            exec_db(&db, &request).unwrap();
         }
 
         // Act: 使用多个 Filters 查询
@@ -433,7 +448,7 @@ mod query_features_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&select_request);
+        let result = exec_db(&db, &select_request);
 
         // Assert: 查询成功
         assert!(result.is_ok(), "多个 Filters 查询应该成功");
@@ -563,7 +578,7 @@ mod executor_boundary_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&request);
+        let result = exec_db(&db, &request);
 
         // Assert: 应该失败
         assert!(result.is_err(), "查询不存在的表应该失败");
@@ -583,7 +598,7 @@ mod executor_boundary_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&request);
+        let result = exec_db(&db, &request);
 
         // Assert: 应该失败
         assert!(result.is_err(), "插入到不存在的表应该失败");
@@ -603,7 +618,7 @@ mod executor_boundary_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&request);
+        let result = exec_db(&db, &request);
 
         // Assert: 查询成功但返回空数组
         assert!(result.is_ok(), "查询空表应该成功");
@@ -626,7 +641,7 @@ mod executor_boundary_tests {
             data: serde_json::json!([1]),
             ..Default::default()
         };
-        db.execute(&request).unwrap();
+        exec_db(&db, &request).unwrap();
 
         // Act: 查询 limit=0
         let select_request = DsqpRequest {
@@ -639,7 +654,7 @@ mod executor_boundary_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&select_request);
+        let result = exec_db(&db, &select_request);
 
         // Assert: 查询成功
         assert!(result.is_ok(), "limit=0 应该成功或被处理");
@@ -659,7 +674,7 @@ mod executor_boundary_tests {
             data: serde_json::json!([1]),
             ..Default::default()
         };
-        db.execute(&request).unwrap();
+        exec_db(&db, &request).unwrap();
 
         // Act: 使用大 offset
         let select_request = DsqpRequest {
@@ -672,7 +687,7 @@ mod executor_boundary_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&select_request);
+        let result = exec_db(&db, &select_request);
 
         // Assert: 查询成功但返回空
         assert!(result.is_ok(), "大 offset 应该成功");
@@ -740,7 +755,7 @@ mod executor_performance_tests {
                 data: serde_json::json!([i, format!("data_{}", i)]),
                 ..Default::default()
             };
-            db.execute(&request).unwrap();
+            exec_db(&db, &request).unwrap();
         }
 
         // Assert: 验证所有数据都被插入
@@ -750,7 +765,7 @@ mod executor_performance_tests {
             ..Default::default()
         };
 
-        let result = db.execute(&select_request);
+        let result = exec_db(&db, &select_request);
         assert!(result.is_ok(), "批量插入后查询应该成功");
 
         let response = result.unwrap();
@@ -772,7 +787,7 @@ mod executor_performance_tests {
                 data: serde_json::json!([i, format!("data_{}", i)]),
                 ..Default::default()
             };
-            db.execute(&request).unwrap();
+            exec_db(&db, &request).unwrap();
         }
 
         // Act: 执行多次查询
@@ -783,7 +798,7 @@ mod executor_performance_tests {
                 ..Default::default()
             };
 
-            let result = db.execute(&select_request);
+            let result = exec_db(&db, &select_request);
             assert!(result.is_ok(), "批量查询中每次都应该成功");
         }
 

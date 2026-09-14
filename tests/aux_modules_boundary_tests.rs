@@ -536,6 +536,7 @@ fn avg_latency_division_contract(#[case] total: u64, #[case] count: u64, #[case]
         query_count: count,
         error_count: 0,
         total_latency_us: total,
+        replication_lag: Vec::new(),
     };
 
     // Act
@@ -648,8 +649,8 @@ fn lock_err_returns_internal_variant_with_context() {
         msg
     );
     assert!(
-        msg.contains("获取"),
-        "错误消息应含 '获取' 前缀，实际: {}",
+        msg.contains("acquire"),
+        "错误消息应含 'acquire' 动词（i18n 英文化后文案），实际: {}",
         msg
     );
 }

@@ -379,7 +379,8 @@ fn select_with_order_by_sorts_results() {
         order_by: vec![pks_db::protocol::OrderBy {
             field: "id".into(),
             direction: pks_db::protocol::SortDirection::Asc,
-        }],
+        
+            nulls_first: None,}],
         ..Default::default()
     };
 

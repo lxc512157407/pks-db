@@ -215,7 +215,8 @@ fn order_by_unicode_field_roundtrips_through_serde() {
     let original = OrderBy {
         field: "字段\0名".to_string(),
         direction: SortDirection::Desc,
-    };
+    
+            nulls_first: None,};
 
     // Act
     let json = serde_json::to_string(&original).expect("序列化失败");
@@ -862,8 +863,8 @@ fn from_str_nul_in_input_returns_err_with_original_input() {
         err
     );
     assert!(
-        err.contains("未知操作") || err.contains("拼写错误"),
-        "错误消息应含中文提示，实际: {}",
+        err.contains("unknown operation") || err.contains("possible typo"),
+        "错误消息应含未知操作提示（i18n 英文化后文案），实际: {}",
         err
     );
 }

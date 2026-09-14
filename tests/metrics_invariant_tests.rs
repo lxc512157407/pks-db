@@ -115,7 +115,8 @@ proptest! {
             query_count,
             error_count: 0,
             total_latency_us,
-        };
+        
+        replication_lag: Vec::new(),};
 
         // Act — 不应 panic
         let avg = snap.avg_latency_us();

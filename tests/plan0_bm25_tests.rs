@@ -37,9 +37,10 @@ fn df_zero_returns_empty() {
     index.insert_doc(1, "p0bm25df0 filler");
     index.insert_doc(2, "p0bm25df0 filler");
 
-    // Act — 查询完全不在索引中的词
-    let df = index.doc_freq("p0bm25df0_absent");
-    let results = index.search("p0bm25df0_absent", 10);
+    // Act — 查询完全不在索引中的词（注意 '_' 是分隔符：'a_b' 会拆成子词 a、b，
+    // 子词命中即有结果——用不含分隔符的词保证真正零命中）
+    let df = index.doc_freq("nonexistentword");
+    let results = index.search("nonexistentword", 10);
 
     // Assert — df=0 且结果为空，未 panic
     assert_eq!(df, 0, "df 应为 0");

@@ -16,12 +16,28 @@
 //! dangerous_confirm 四道前置流程，public API 覆盖不足。
 
 use pks_db::executor::DsqpExecutor;
+use pks_db::PksDb;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::crypto_guard::CryptoGuard;
 use pks_db::storage::sandbox::SandboxPolicy;
 use std::collections::HashMap;
 use std::sync::Arc;
+
+/// DSQP 管道带权限闸门（anonymous 缺写授权），本文件聚焦 dispatch 守卫 而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("dispatch-guard-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
 
 fn make_executor() -> DsqpExecutor {
     let storage: Arc<dyn pks_db::storage::StorageBackend> =
@@ -92,8 +108,8 @@ fn check_sandbox_rejects_unregistered_agent() {
     let err = result.expect_err("未注册 agent 应被拒绝");
     let msg = err.to_string();
     assert!(
-        msg.contains("沙箱拒绝"),
-        "错误消息应含'沙箱拒绝'，实际: {}",
+        msg.contains("sandbox refused") && msg.contains("unregistered"),
+        "错误消息应含沙箱拒绝与未注册 agent（i18n 英文化后文案），实际: {}",
         msg
     );
 }
@@ -107,8 +123,8 @@ fn check_sandbox_rejects_unauthorized_operation() {
     let result = executor.check_sandbox(&req);
     let err = result.expect_err("操作不在白名单应被拒绝");
     assert!(
-        err.to_string().contains("未在白名单"),
-        "错误消息应含'未在白名单'"
+        err.to_string().contains("sandbox refused"),
+        "错误消息应含沙箱拒绝（i18n 英文化后文案）"
     );
 }
 
@@ -120,7 +136,7 @@ fn check_sandbox_rejects_unauthorized_table() {
     let req = make_req_with_agent(DsqpOperation::Select, "forbidden_table", "tbl-agent");
     let result = executor.check_sandbox(&req);
     let err = result.expect_err("表不在白名单应被拒绝");
-    assert!(err.to_string().contains("未授权"), "错误消息应含'未授权'");
+    assert!(err.to_string().contains("sandbox refused"), "错误消息应含沙箱拒绝（i18n 英文化后文案）");
 }
 
 /// 操作和表都在白名单应放行。

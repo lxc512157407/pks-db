@@ -36,6 +36,9 @@ const MAX_OPS: usize = 64;
 const MAX_TABLES: usize = 4;
 const MAX_KEYS: usize = 16;
 
+/// 墓碑全局清门槛（对应 m3_cache_bounds.rs:68-70，env PKS_RECORD_CACHE_MAX）
+const TOMBSTONE_EVICT_LIMIT: usize = 32;
+
 // ── 字节驱动生成 ───────────────────────────────────────────────────
 
 fn table_from_idx(idx: u8) -> String {
@@ -51,30 +54,100 @@ fn key_from_idx(idx: u8) -> i64 {
 /// 镜像状态机：table -> (key -> JSON 行值)。值为 serde_json::Value 形态，
 /// 与 StorageBackend trait 的 insert/update 入参（HashMap<String, Value>）
 /// 同口径，读回比较走 JSON 语义相等（数字/字符串归一）。
+///
+/// 墓碑建模（对应 BitcaskBackend 语义）：
+///   - delete 无条件写墓碑（行不存在也写）
+///   - insert/upsert/rollback 清除墓碑
+///   - update 见墓碑静默吞掉（防复活）
+///   - 墓碑超限全局清（TOMBSTONE_EVICT_LIMIT）
 #[derive(Default)]
 struct State {
     data: HashMap<String, HashMap<i64, HashMap<String, Value>>>,
     tables: HashSet<String>,
+    /// 墓碑集合：table -> 已删除 key 集合。存在时该 key 不可复活（除非 insert/upsert 清除）
+    tombstones: HashMap<String, HashSet<i64>>,
 }
 
 impl State {
     fn create_table(&mut self, table: &str) {
         self.tables.insert(table.to_string());
         self.data.entry(table.to_string()).or_default();
+        self.tombstones.entry(table.to_string()).or_default();
     }
 
+    /// 插入时清除墓碑（对应 insert.rs:106）
     fn insert(&mut self, table: &str, key: i64, values: HashMap<String, Value>) {
+        self.tombstones
+            .get_mut(table)
+            .map(|t| t.remove(&key));
         self.data
             .entry(table.to_string())
             .or_default()
             .insert(key, values);
     }
 
+    /// 删除时无条件写墓碑（对应 delete.rs:35），写前过全局护栏
+    /// （对应 m3_cache_bounds.rs:68-70：total >= limit 时全局清空所有表的墓碑）
     fn delete(&mut self, table: &str, key: i64) -> bool {
+        let global_total: usize = self.tombstones.values().map(|t| t.len()).sum();
+        if global_total >= TOMBSTONE_EVICT_LIMIT {
+            for t in self.tombstones.values_mut() {
+                t.clear();
+            }
+        }
+        // 无条件写墓碑（即使 key 不存在也写）
+        self.tombstones
+            .entry(table.to_string())
+            .or_default()
+            .insert(key);
         self.data
             .get_mut(table)
             .map(|m| m.remove(&key).is_some())
             .unwrap_or(false)
+    }
+
+    /// 检查 key 是否有墓碑（对应 update.rs:52-56 防复活逻辑）
+    fn has_tombstone(&self, table: &str, key: i64) -> bool {
+        self.tombstones
+            .get(table)
+            .map(|t| t.contains(&key))
+            .unwrap_or(false)
+    }
+
+    /// 更新时检查墓碑：存在则返回 false（静默吞掉，对应 update.rs:52-56）
+    /// 不存在且 key 存在时 apply 更新。
+    /// 不存在且 key 不存在时：upsert 建模——全 Null 空行 + apply 更新 + 写入镜像
+    /// （对应 update.rs:77-87；注意 id 字段是 Null——Row.key 是内部键，不回填 id 列）
+    fn update(
+        &mut self,
+        table: &str,
+        key: i64,
+        updates: &HashMap<String, Value>,
+    ) -> bool {
+        // 墓碑存在：update 被吞，返回 false
+        if self.has_tombstone(table, key) {
+            return false;
+        }
+        // key 存在：直接 apply 更新
+        if let Some(vals) = self.data.get_mut(table).and_then(|m| m.get_mut(&key)) {
+            for (f, v) in updates {
+                vals.insert(f.clone(), v.clone());
+            }
+            return true;
+        }
+        // key 不存在且无墓碑：upsert 建模——全 Null 空行 + apply 更新（对应 update.rs:77-87）
+        let mut new_row = HashMap::new();
+        new_row.insert("id".into(), Value::Null);
+        new_row.insert("name".into(), Value::Null);
+        new_row.insert("age".into(), Value::Null);
+        for (f, v) in updates {
+            new_row.insert(f.clone(), v.clone());
+        }
+        self.data
+            .entry(table.to_string())
+            .or_default()
+            .insert(key, new_row);
+        true
     }
 
     fn get(&self, table: &str, key: i64) -> Option<&HashMap<String, Value>> {
@@ -83,17 +156,6 @@ impl State {
 
     fn count(&self, table: &str) -> usize {
         self.data.get(table).map(|m| m.len()).unwrap_or(0)
-    }
-
-    fn update(&mut self, table: &str, key: i64, updates: &HashMap<String, Value>) -> bool {
-        if let Some(vals) = self.data.get_mut(table).and_then(|m| m.get_mut(&key)) {
-            for (f, v) in updates {
-                vals.insert(f.clone(), v.clone());
-            }
-            true
-        } else {
-            false
-        }
     }
 }
 
@@ -256,7 +318,10 @@ fuzz_target!(|data: &[u8]| {
                 }
                 // 删不存在的 key：不得 panic、不得影响其他行（终检兜底）
             }
-            // Update（T6）
+            // Update（T6 + upsert + 墓碑防复活——三条路径全建模）：
+            //   a) key 存在：apply 更新（常规）
+            //   b) key 不存在且无墓碑：upsert 空行+apply（update.rs:77-87 产品语义）
+            //   c) key 有墓碑：静默吞掉返回 Ok（update.rs:52-56 防复活）
             3 => {
                 let mut updates: HashMap<String, Value> = HashMap::new();
                 updates.insert(
@@ -269,17 +334,19 @@ fuzz_target!(|data: &[u8]| {
                         Value::String(format!("u{}_{}", pay_byte % 13, i % 5)),
                     );
                 }
-                let expect = state.get(&table, key).is_some();
+                // 镜像先行：返回 false = 墓碑命中被吞（engine 同样静默 Ok 不落盘）
+                let applied = state.update(&table, key, &updates);
                 let result = backend.update(&table, key, updates.clone());
-                if expect {
-                    assert!(result.is_ok(), "T6: 更新存在的 key 必须成功 table={table} key={key}");
-                    state.update(&table, key, &updates);
+                assert!(
+                    result.is_ok(),
+                    "T6: update 必须返回 Ok（墓碑吞/upsert/常规三路径均 Ok）table={table} key={key}"
+                );
+                if applied {
                     assert_get_matches(&backend, &state, &table, key, "op-update(post)");
                 }
-                // 更新不存在的 key：允许 Err 或静默（语义未文档化），不 panic 即可
             }
-            // Count（T5）：engine count 可能 >= state count，因为 update on missing key 会 upsert
-            // （update 源码走"不存在则新建空行+apply 更新+engine.insert"的 upsert 路径）
+            // Count（T5）：镜像已精确建模 upsert/墓碑，正常应 ==；
+            // 保留 >= 单向兜底（不误报），出现 > 即镜像漏了某条写入路径——红=新信息
             4 => {
                 let engine_count = backend.count(&table).unwrap_or(0) as usize;
                 let state_count = state.count(&table);

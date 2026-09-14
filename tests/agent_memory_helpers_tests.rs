@@ -12,6 +12,20 @@ use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest, Pagination};
 use serde_json::json;
 
+/// DSQP 管道带权限闸门（anonymous 缺 Insert/Subscribe 授权），本文件聚焦
+/// 事件订阅行为而非认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("agent-mem-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
 // =========================================================================
 // 辅助函数
 // =========================================================================
@@ -47,7 +61,7 @@ fn observe(db: &PksDb) -> u64 {
         table: "events".into(),
         ..Default::default()
     };
-    let resp = db.execute(&req).expect("observe 失败");
+    let resp = exec_db(&db, &req).expect("observe 失败");
     resp.data[0]["subscription_id"]
         .as_u64()
         .expect("subscription_id 应为 u64 数字")
@@ -79,7 +93,7 @@ fn insert_row(db: &PksDb, payload: &str) -> i64 {
         data: json!({ "payload": payload }),
         ..Default::default()
     };
-    let resp = db.execute(&req).expect("insert 失败");
+    let resp = exec_db(&db, &req).expect("insert 失败");
     resp.data[0]["id"]
         .as_i64()
         .expect("insert 响应应包含 id 字段")
@@ -99,7 +113,7 @@ fn watch_push_with_numeric_subscription_id_drains_queue() {
 
     // Act — push 模式拉取，subscription_id 用数字形式
     let req = subscribe_req(Some("push"), json!({ "subscription_id": sub_id }));
-    let resp = db.execute(&req).expect("watch push 失败");
+    let resp = exec_db(&db, &req).expect("watch push 失败");
 
     // Assert — push 路由返回 watch_push operation，元数据含 subscription_id
     assert_eq!(resp.operation, "watch_push");
@@ -123,7 +137,7 @@ fn watch_push_with_string_subscription_id_drains_queue() {
 
     // Act — push 模式拉取，subscription_id 用字符串形式（命中 as_str+parse 分支）
     let req = subscribe_req(Some("push"), json!({ "subscription_id": sub_id_str }));
-    let resp = db.execute(&req).expect("watch push 失败");
+    let resp = exec_db(&db, &req).expect("watch push 失败");
 
     // Assert — 字符串解析后元数据中的 subscription_id 应为解析后的 u64
     assert_eq!(resp.operation, "watch_push");
@@ -138,7 +152,7 @@ fn watch_push_without_subscription_id_returns_error() {
 
     // Act — push 模式但不传 subscription_id
     let req = subscribe_req(Some("push"), json!({}));
-    let result = db.execute(&req);
+    let result = exec_db(&db, &req);
 
     // Assert
     assert!(
@@ -157,7 +171,7 @@ fn watch_push_metadata_contains_events_pushed_and_pending_before() {
 
     // Act
     let req = subscribe_req(Some("push"), json!({ "subscription_id": sub_id }));
-    let resp = db.execute(&req).expect("watch push 失败");
+    let resp = exec_db(&db, &req).expect("watch push 失败");
 
     // Assert — 三个 meta 字段必须存在
     assert!(
@@ -187,7 +201,7 @@ fn watch_stop_with_numeric_subscription_id_cancels() {
 
     // Act — stop 该订阅
     let req = subscribe_req(Some("stop"), json!({ "subscription_id": sub_id }));
-    let resp = db.execute(&req).expect("watch stop 失败");
+    let resp = exec_db(&db, &req).expect("watch stop 失败");
 
     // Assert — stop 路由返回 watch_stop operation
     // cancelled 字段：unregister_observer(subscription_id) 几乎总返回 false，
@@ -212,7 +226,7 @@ fn watch_stop_with_string_subscription_id_cancels() {
 
     // Act
     let req = subscribe_req(Some("stop"), json!({ "subscription_id": sub_id_str }));
-    let resp = db.execute(&req).expect("watch stop 失败");
+    let resp = exec_db(&db, &req).expect("watch stop 失败");
 
     // Assert — 字符串解析后 subscription_id 字段应为解析后的 u64
     assert_eq!(resp.operation, "watch_stop");
@@ -227,7 +241,7 @@ fn watch_stop_without_subscription_id_returns_error() {
 
     // Act — stop 模式但不传 subscription_id
     let req = subscribe_req(Some("stop"), json!({}));
-    let result = db.execute(&req);
+    let result = exec_db(&db, &req);
 
     // Assert
     assert!(
@@ -248,7 +262,7 @@ fn subscribe_pull_default_returns_empty_when_no_events() {
 
     // Act — 默认 pull（无 watch_action）
     let req = subscribe_req(None, json!({}));
-    let resp = db.execute(&req).expect("subscribe pull 失败");
+    let resp = exec_db(&db, &req).expect("subscribe pull 失败");
 
     // Assert — 默认 pull 路由返回 subscribe operation
     assert_eq!(resp.operation, "subscribe");
@@ -275,7 +289,7 @@ fn subscribe_pull_with_custom_pagination_limits_results() {
         }),
         ..Default::default()
     };
-    let resp = db.execute(&req).expect("subscribe pull 失败");
+    let resp = exec_db(&db, &req).expect("subscribe pull 失败");
 
     // Assert — 3 个事件被 limit=2 截断为 2
     assert_eq!(resp.operation, "subscribe");
@@ -299,7 +313,7 @@ fn subscribe_pull_returns_insert_event_type() {
 
     // Act
     let req = subscribe_req(None, json!({}));
-    let resp = db.execute(&req).expect("subscribe pull 失败");
+    let resp = exec_db(&db, &req).expect("subscribe pull 失败");
 
     // Assert — 应至少有 1 条 insert 事件
     let has_insert = resp
@@ -326,11 +340,11 @@ fn subscribe_pull_returns_update_event_type() {
         data: json!({ "payload": "updated" }),
         ..Default::default()
     };
-    db.execute(&upd_req).expect("update 失败");
+    exec_db(&db, &upd_req).expect("update 失败");
 
     // Act
     let req = subscribe_req(None, json!({}));
-    let resp = db.execute(&req).expect("subscribe pull 失败");
+    let resp = exec_db(&db, &req).expect("subscribe pull 失败");
 
     // Assert — 应至少有 1 条 update 事件
     let has_update = resp
@@ -356,11 +370,11 @@ fn subscribe_pull_returns_delete_event_type() {
         },
         ..Default::default()
     };
-    db.execute(&del_req).expect("delete 失败");
+    exec_db(&db, &del_req).expect("delete 失败");
 
     // Act
     let req = subscribe_req(None, json!({}));
-    let resp = db.execute(&req).expect("subscribe pull 失败");
+    let resp = exec_db(&db, &req).expect("subscribe pull 失败");
 
     // Assert — 应至少有 1 条 delete 事件
     let has_delete = resp
@@ -380,7 +394,7 @@ fn watch_push_drains_insert_event_with_debug_format() {
 
     // Act
     let req = subscribe_req(Some("push"), json!({ "subscription_id": sub_id }));
-    let resp = db.execute(&req).expect("watch push 失败");
+    let resp = exec_db(&db, &req).expect("watch push 失败");
 
     // Assert — push 路径 event_type 用 format!("{:?}") 输出（Insert 而非 "insert"）
     let has_insert_debug = resp.data.iter().any(|r| {

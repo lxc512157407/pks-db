@@ -233,7 +233,8 @@ fn test_sort_and_limit_handling() {
     req.order_by = vec![pks_db::protocol::OrderBy {
         field: "age".into(),
         direction: pks_db::protocol::SortDirection::Desc,
-    }];
+    
+            nulls_first: None,}];
     let plan = planner.plan(&req, None);
     assert!(plan.fast_path);
     assert_eq!(plan.primary_table, "users");

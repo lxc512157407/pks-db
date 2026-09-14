@@ -485,37 +485,26 @@ fn deserialize_error_with_special_chars() {
 
 #[test]
 fn deserialize_lowercase_standard_errors() {
-    // 测试小写格式的标准错误码也能正确反序列化
+    // 产品契约（response_error_code.rs from_str legacy 块）：snake_case 别名
+    // 仅存在于 legacy 兼容子集；无别名的 snake_case（如 "table_not_found"）走
+    // Unknown passthrough（PR6）。本表只测确有别名的项 + 各自真实映射目标。
     let lowercase_mappings = vec![
-        ("table_not_found", DsqpErrorCode::TableNotFound),
-        ("field_not_found", DsqpErrorCode::FieldNotFound),
-        ("invalid_filter", DsqpErrorCode::InvalidFilter),
-        (
-            "operation_not_supported",
-            DsqpErrorCode::OperationNotSupported,
-        ),
-        ("invalid_type", DsqpErrorCode::InvalidType),
-        ("missing_required", DsqpErrorCode::MissingRequired),
-        ("duplicate_key", DsqpErrorCode::DuplicateKey),
-        ("not_found", DsqpErrorCode::NotFound),
-        ("invalid_request", DsqpErrorCode::InvalidRequest),
-        ("capacity_exceeded", DsqpErrorCode::CapacityExceeded),
-        ("foreign_key_violation", DsqpErrorCode::ForeignKeyViolation),
+        ("validation_failed", DsqpErrorCode::MissingRequired),
+        ("ValidationFailed", DsqpErrorCode::MissingRequired),
+        ("unique_violation", DsqpErrorCode::DuplicateKey),
         ("not_null_violation", DsqpErrorCode::NotNullViolation),
+        ("foreign_key_violation", DsqpErrorCode::ForeignKeyViolation),
         ("transaction_not_found", DsqpErrorCode::TransactionNotFound),
         ("transaction_conflict", DsqpErrorCode::TransactionConflict),
         ("transaction_timeout", DsqpErrorCode::TransactionTimeout),
-        ("action_not_allowed", DsqpErrorCode::ActionNotAllowed),
-        ("ssrf_blocked", DsqpErrorCode::SsrfBlocked),
-        ("batch_limit_exceeded", DsqpErrorCode::BatchLimitExceeded),
-        ("vector_dim_limit", DsqpErrorCode::VectorDimLimit),
-        ("result_truncated", DsqpErrorCode::ResultTruncated),
-        ("rate_limited", DsqpErrorCode::RateLimited),
-        ("engine_error", DsqpErrorCode::EngineError),
-        ("timeout", DsqpErrorCode::Timeout),
-        ("service_unavailable", DsqpErrorCode::ServiceUnavailable),
-        ("cache_stale", DsqpErrorCode::CacheStale),
+        ("storage_error", DsqpErrorCode::EngineError),
+        ("permission_denied", DsqpErrorCode::ActionNotAllowed),
+        ("invalid_operation", DsqpErrorCode::OperationNotSupported),
+        ("invalid_request", DsqpErrorCode::InvalidRequest),
+        ("invalid_filter", DsqpErrorCode::InvalidFilter),
+        ("capacity_exceeded", DsqpErrorCode::CapacityExceeded),
         ("internal_error", DsqpErrorCode::InternalError),
+        ("InternalError", DsqpErrorCode::InternalError),
     ];
 
     for (lowercase_str, expected) in lowercase_mappings {

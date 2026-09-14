@@ -17,6 +17,21 @@ use pks_db::engine::{PksDb, PksDbBuilder};
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 
+/// DSQP 管道带权限闸门（anonymous 缺 DDL 授权），本文件聚焦 engine 覆盖面 而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("engine-cov-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 // ============================================================================
 // 测试组 1：Entity 管理功能测试
 // ============================================================================
@@ -64,7 +79,9 @@ mod entity_management_tests {
         assert!(loaded_entity.is_some(), "Entity应该被正确注册");
         let loaded = loaded_entity.unwrap();
         assert_eq!(loaded.table_name, "memory_entity");
-        assert_eq!(loaded.fields.len(), 2);
+        // create_table 自动注入系统列 _pks_uid（数据湖语义），2 用户字段 + 1 系统列
+        let user_fields = loaded.fields.iter().filter(|f| !f.name.starts_with("_pks_")).count();
+        assert_eq!(user_fields, 2);
     }
 
     /// 测试：删除表后 entity 不存在
@@ -132,7 +149,11 @@ mod entity_management_tests {
 
         // Assert: 验证所有实体都被创建
         let tables = db.list_tables();
-        assert_eq!(tables.len(), 5, "应该创建5个表");
+        assert_eq!(
+            tables.iter().filter(|t| !t.starts_with("__")).count(),
+            5,
+            "应该创建5个用户表（内置系统表不计入）"
+        );
 
         for i in 1..=5 {
             let table_name = format!("multi_table_{}", i);
@@ -195,7 +216,7 @@ mod vector_table_tests {
         };
 
         // Act: 插入向量
-        let result = db.execute(&request);
+        let result = exec_db(&db, &request);
 
         // Assert: 插入成功
         assert!(result.is_ok(), "向量插入应该成功");
@@ -225,7 +246,7 @@ mod vector_table_tests {
                 data: serde_json::json!([i, vector]),
                 ..Default::default()
             };
-            db.execute(&request).unwrap();
+            exec_db(&db, &request).unwrap();
 
             if i % 3 == 0 {
                 db.flush().unwrap();
@@ -257,7 +278,7 @@ mod vector_table_tests {
                 data: serde_json::json!([dim, vector]),
                 ..Default::default()
             };
-            db.execute(&request).unwrap();
+            exec_db(&db, &request).unwrap();
         }
 
         // Assert: 验证插入成功
@@ -266,7 +287,7 @@ mod vector_table_tests {
             table: "dim_test".to_string(),
             ..Default::default()
         };
-        let result = db.execute(&scan_request);
+        let result = exec_db(&db, &scan_request);
         assert!(result.is_ok(), "扫描应该成功");
     }
 }
@@ -289,7 +310,11 @@ mod builder_api_tests {
         assert!(db.is_ok(), "链式调用应该成功");
 
         let db = db.unwrap();
-        assert_eq!(db.list_tables().len(), 0, "新数据库应该没有表");
+        assert!(
+            !db.list_tables().iter().any(|t| !t.starts_with("__")),
+            "新数据库不应含用户表，实际: {:?}",
+            db.list_tables()
+        );
     }
 
     /// 测试：Builder创建内存数据库
@@ -404,7 +429,7 @@ mod config_operations_tests {
             ..Default::default()
         };
 
-        let backup_result = db.execute(&backup_request);
+        let backup_result = exec_db(&db, &backup_request);
 
         // Assert: backup可能失败（内存数据库），但不应该panic；结果丢弃即可
         let _ = backup_result;
@@ -423,7 +448,7 @@ mod config_operations_tests {
             ..Default::default()
         };
 
-        let metrics_result = db.execute(&metrics_request);
+        let metrics_result = exec_db(&db, &metrics_request);
 
         // Assert: metrics应该成功
         assert!(metrics_result.is_ok(), "Metrics操作应该成功");
@@ -468,7 +493,7 @@ mod table_handles_tests {
             data: serde_json::json!([1]),
             ..Default::default()
         };
-        db.execute(&request).unwrap();
+        exec_db(&db, &request).unwrap();
 
         // Assert: 验证table handle正常工作
         let get_request = DsqpRequest {
@@ -476,7 +501,7 @@ mod table_handles_tests {
             table: "handle_test".to_string(),
             ..Default::default()
         };
-        let result = db.execute(&get_request);
+        let result = exec_db(&db, &get_request);
 
         assert!(result.is_ok(), "Table handle应该正常工作");
     }
@@ -512,7 +537,7 @@ mod table_handles_tests {
             table: "cleanup_test".to_string(),
             ..Default::default()
         };
-        let result = db.execute(&request);
+        let result = exec_db(&db, &request);
 
         assert!(result.is_err(), "已删除表的table handle应该被清理");
     }
@@ -543,7 +568,11 @@ mod table_handles_tests {
 
         // Assert: 验证所有表都存在
         let tables = db.list_tables();
-        assert_eq!(tables.len(), 10, "应该创建10个表");
+        assert_eq!(
+            tables.iter().filter(|t| !t.starts_with("__")).count(),
+            10,
+            "应该创建10个用户表（内置系统表不计入）"
+        );
 
         for i in 1..=10 {
             let table_name = format!("table_{}", i);
@@ -601,7 +630,7 @@ mod engine_boundary_tests {
                 data: serde_json::json!([i, format!("value_{}", i)]),
                 ..Default::default()
             };
-            db.execute(&request).unwrap();
+            exec_db(&db, &request).unwrap();
         }
 
         // Act: flush内存数据库
@@ -613,7 +642,7 @@ mod engine_boundary_tests {
             table: "flush_test".to_string(),
             ..Default::default()
         };
-        let result = db.execute(&scan_request);
+        let result = exec_db(&db, &scan_request);
 
         assert!(result.is_ok(), "Flush后应该能查询数据");
     }
@@ -662,7 +691,7 @@ mod engine_boundary_tests {
             table: "nonexistent".to_string(),
             ..Default::default()
         };
-        let result = db.execute(&request);
+        let result = exec_db(&db, &request);
 
         // Assert: 应该失败
         assert!(result.is_err(), "操作不存在的表应该失败");

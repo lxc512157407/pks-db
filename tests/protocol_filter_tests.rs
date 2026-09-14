@@ -268,21 +268,14 @@ fn total_conditions_beyond_limit_degrades_to_eq_null() {
     // Act — 不应 panic / 不应耗尽内存
     let parsed = parse_filter("$and", &wide);
 
-    // Assert — 至少一个深处条件已降级为 Eq(Null)
-    let mut saw_degraded = false;
-    let mut scan = |op: &FilterOp| {
-        if let FilterOp::And(branches) = op {
-            for branch in branches {
-                for (_, fop) in branch {
-                    if matches!(fop, FilterOp::Eq(Value::Null)) {
-                        saw_degraded = true;
-                    }
-                }
-            }
-        }
-    };
-    scan(&parsed);
-    assert!(saw_degraded, "超 10000 条件应有降级为 Eq(Null) 的分支");
+    // Assert — 安全 propagated 语义（parser.rs parse_logical_array_op）：
+    // 任一分支超限 → 整棵子树降级为顶层 Eq(Null)（防部分解析绕过限制），
+    // 而非分支内散落 Eq(Null)
+    assert!(
+        matches!(parsed, FilterOp::Eq(ref v) if v.is_null()),
+        "超 10000 条件应整树降级为 Eq(Null)，实际 {:?}",
+        std::mem::discriminant(&parsed)
+    );
 }
 
 // ===========================================================================

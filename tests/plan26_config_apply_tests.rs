@@ -54,11 +54,13 @@ fn update_config_unwired_section_reported_only_when_changed() {
 
     let report = db.update_config(config).expect("hot-swap");
 
-    assert!(report.applied.is_empty());
-    assert_eq!(
-        report.unwired_sections,
-        vec!["semantic_cache(threshold/ttl/rl)"]
-    );
+    // S1.24 死旋钮清单清零（2026-09-05）：semantic_cache.threshold 已接线——
+    // 改动进入 applied 而非 unwired_sections
+    assert!(report.unwired_sections.is_empty(), "死旋钮应已清零");
+    assert!(report
+        .applied
+        .iter()
+        .any(|f| f.contains("semantic_cache")), "threshold 改动应进 applied");
 }
 
 // =========================================================================
@@ -284,11 +286,10 @@ mod read_side_atomic_params_tests {
 
         let report = db.update_config(config).expect("hot-swap");
 
-        assert!(report.applied.is_empty());
-        assert_eq!(
-            report.unwired_sections,
-            vec!["hnsw(m/m0/ef_construction/structure)"]
-        );
+        // S1.24 接线完成：hnsw.m 走 record_outcome("hnsw.m(新建索引生效)")，
+        // 不再进 unwired_sections
+        assert!(report.unwired_sections.is_empty(), "hnsw.m 已接线，不应进 unwired");
+        assert!(report.applied.iter().any(|f| f.contains("hnsw.m")), "hnsw.m 应进 applied");
         assert_eq!(
             pks_db::storage::vector::EF_SEARCH_RUNTIME
                 .load(std::sync::atomic::Ordering::Relaxed),
@@ -338,11 +339,9 @@ mod read_side_atomic_params_tests {
 
         let report = db.update_config(config).expect("hot-swap");
 
-        assert!(report.applied.is_empty());
-        assert_eq!(
-            report.unwired_sections,
-            vec!["semantic_cache(threshold/ttl/rl)"]
-        );
+        // S1.24 接线完成：similarity_threshold 走 record_outcome
+        assert!(report.unwired_sections.is_empty(), "threshold 已接线，不应进 unwired");
+        assert!(report.applied.iter().any(|f| f.contains("similarity_threshold")));
         assert_eq!(
             pks_db::storage::vector::MAX_ENTRIES_RUNTIME
                 .load(std::sync::atomic::Ordering::Relaxed),

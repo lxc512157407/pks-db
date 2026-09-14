@@ -114,7 +114,7 @@ fn test_parse_select_splits_dot_notation() {
     let select = vec![json!("name"), json!("age"), json!("orders.amount")];
 
     // Act
-    let fields = parse_select(&select, "users");
+    let fields = parse_select(&select, "users", None);
 
     // Assert
     assert_eq!(fields["users"], vec!["name", "age"]);
@@ -127,7 +127,7 @@ fn test_parse_select_empty_string_handling() {
     let select = vec![json!(""), json!("field")];
 
     // Act
-    let fields = parse_select(&select, "users");
+    let fields = parse_select(&select, "users", None);
 
     // Assert
     assert!(!fields.get("").is_some()); // 空字符串不创建键
@@ -140,7 +140,7 @@ fn test_parse_select_multiple_dots() {
     let select = vec![json!("a.b.c")];
 
     // Act
-    let fields = parse_select(&select, "main");
+    let fields = parse_select(&select, "main", None);
 
     // Assert
     assert_eq!(fields["a"], vec!["b.c"]);

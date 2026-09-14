@@ -30,8 +30,8 @@ fn test_dsqp_operation_all_variants_display() {
         assert!(name.len() < 100, "操作名不应过长");
     }
 
-    // 验证操作数量正确（实际是 65 个，不是 56 个）
-    assert_eq!(all_names.len(), 65, "应该有 65 个操作变体");
+    // 验证操作数量正确（65→75：后续 round 增补操作变体）
+    assert_eq!(all_names.len(), 75, "应该有 75 个操作变体（spatial/upsert 扩展后）");
 }
 
 #[test]
@@ -95,10 +95,12 @@ fn test_dsqp_request_very_long_table_name() {
     let json = serde_json::to_string(&req).unwrap();
     let restored: DsqpRequest = serde_json::from_str(&json).unwrap();
     assert_eq!(restored.table.len(), 100_000);
+    // serde roundtrip 不丢；validate 侧由 validate_table_name 长度上限把关
 
-    // 验证应该成功（长度限制由业务层决定）
+    // 产品硬化：validate_table_name 上限 256 字节——超长表名必须拒绝
+    //（原断言"应该成功"基于"长度限制由业务层决定"的旧假设，硬化后失效）
     let result = validate_request_default(&restored);
-    assert!(result.is_ok(), "超长表名验证应该成功");
+    assert!(result.is_err(), "超长表名（100_000 字节 > 256 上限）应该验证失败");
 }
 
 #[test]
@@ -141,7 +143,8 @@ fn test_validate_pagination_limit_zero() {
     };
 
     let result = validate_request_default(&req);
-    assert!(result.is_err(), "limit=0 应该验证失败");
+    // 语义修正（validate.rs）：LIMIT 0 = 合法空结果集，不再报错
+    assert!(result.is_ok(), "limit=0 应该验证通过（空结果语义）");
 }
 
 #[test]
@@ -401,10 +404,10 @@ fn test_backup_restore_path_validation() {
 
     // 安全路径应该验证成功
     let safe_paths = vec![
-        "backup.json",
-        "backups/2023-07-03/backup.json",
-        "../relative/backup.json", // 相对路径（虽然包含 ..，但不是父目录遍历）
-        "deep/nested/path/backup.json",
+        "backup.pksb",
+        "backups/2023-07-03/backup.pksb",
+        "../relative/backup.pksb", // 相对路径（虽然包含 ..，但不是父目录遍历）
+        "deep/nested/path/backup.pksb",
     ];
 
     for path in &safe_paths {

@@ -51,8 +51,8 @@ fn assert_txn_state_invalid(result: Result<(), PksError>) {
     match result.unwrap_err() {
         PksError::TransactionError(msg) => {
             assert!(
-                msg.contains("状态无效") || msg.contains("不存在"),
-                "错误信息应包含'状态无效'或'不存在'，实际: {}",
+                msg.contains("状态无效") || msg.contains("不存在") || msg.contains("not found"),
+                "错误信息应包含'状态无效'或'不存在'（i18n 英文化后为 not found），实际: {}",
                 msg
             );
         }

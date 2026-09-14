@@ -81,7 +81,7 @@ mod cli_entry_tests {
         assert!(result.is_err(), "缺少子命令应该返回错误");
         match result.unwrap_err() {
             CliError::Usage(msg) => {
-                assert!(msg.contains("缺少子命令"), "错误消息应该提到缺少子命令");
+                assert!(msg.contains("missing subcommand"), "错误消息应该提到缺少子命令（i18n 英文化后）");
             }
             _ => panic!("应该返回 Usage 错误"),
         }
@@ -100,7 +100,7 @@ mod cli_entry_tests {
         assert!(result.is_err(), "未知子命令应该返回错误");
         match result.unwrap_err() {
             CliError::Usage(msg) => {
-                assert!(msg.contains("未知子命令"), "错误消息应该提到未知子命令");
+                assert!(msg.contains("unknown subcommand"), "错误消息应该提到未知子命令（i18n 英文化后）");
                 assert!(msg.contains("unknown"), "错误消息应该包含命令名");
             }
             _ => panic!("应该返回 Usage 错误"),
@@ -514,8 +514,8 @@ mod cli_stats_tests {
         match result.unwrap_err() {
             CliError::Exec(msg) => {
                 assert!(
-                    msg.contains("不存在") || msg.contains("找不到"),
-                    "错误消息应该提到数据库不存在"
+                    msg.contains("does not exist") || msg.contains("not found"),
+                    "错误消息应该提到数据库不存在（i18n 英文化后）"
                 );
             }
             _ => panic!("应该返回 Exec 错误"),

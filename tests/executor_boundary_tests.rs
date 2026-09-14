@@ -9,6 +9,7 @@
 //! 4. 缓存边界（空键、过期）
 //! 5. 并发事务冲突
 
+use pks_db::PksDb;
 use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
@@ -16,14 +17,54 @@ use pks_db::storage::pks_backend::StorageBackend;
 use serde_json::json;
 use std::sync::Arc;
 
+/// DSQP 管道带权限闸门：在超管 scope 内执行任意调用（i18n 后 fail-closed
+/// 对匿名一律拒绝，事务/守卫测试按 actuate_tests 同款接线恢复语义）。
+fn exec_scoped<T>(f: impl FnOnce() -> T) -> T {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("exec-scoped-t")),
+        None,
+        f,
+    )
+}
+
+
+/// DSQP 管道带权限闸门（anonymous 缺事务授权），本文件聚焦事务幂等而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("exec-bnd-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 // ============================================================
 // Helper Functions
 // ============================================================
 
+/// 测试专用全放行 Authorizer（DML fail-closed 下事务操作需显式授权）。
+struct TestAllowAllAuthorizer;
+
+impl pks_db::auth::Authorizer for TestAllowAllAuthorizer {
+    fn authorize(
+        &self,
+        _principal: &pks_db::auth::Principal,
+        _ctx: &pks_db::auth::AuthorizationContext,
+    ) -> Result<pks_db::auth::AuthzDecision, pks_db::error::PksError> {
+        Ok(pks_db::auth::AuthzDecision::Allow)
+    }
+}
+
 fn make_executor() -> DsqpExecutor {
     let storage: Arc<dyn StorageBackend> =
         Arc::new(BitcaskBackend::open_memory().expect("创建后端失败"));
-    DsqpExecutor::new(storage)
+    DsqpExecutor::new(storage).with_authorizer(Arc::new(TestAllowAllAuthorizer))
 }
 
 fn make_select_request(table: &str) -> DsqpRequest {
@@ -46,7 +87,7 @@ fn bug_20_001_operation_on_nonexistent_table() {
 
     // 尝试查询不存在的表
     let req = make_select_request("nonexistent_table");
-    let result = executor.execute(&req);
+    let result = exec_scoped(|| executor.execute(&req));
 
     // 应该返回错误
     assert!(result.is_err());
@@ -64,7 +105,7 @@ fn bug_20_002_empty_table_name() {
         ..Default::default()
     };
 
-    let result = executor.execute(&req);
+    let result = exec_scoped(|| executor.execute(&req));
 
     // 应该被拒绝（空表名）
     assert!(result.is_err());
@@ -83,7 +124,7 @@ fn bug_20_003_oversized_table_name() {
         ..Default::default()
     };
 
-    let _result = executor.execute(&req);
+    let _result = exec_scoped(|| executor.execute(&req));
 
     // 应该被拒绝或处理
     // 不应该 panic
@@ -110,7 +151,7 @@ fn bug_20_004_special_chars_table_name() {
             ..Default::default()
         };
 
-        let _result = executor.execute(&req);
+        let _result = exec_scoped(|| executor.execute(&req));
 
         // 应该被拒绝或处理
         // 不应该 panic
@@ -133,7 +174,10 @@ fn bug_20_005_duplicate_begin() {
         table: "test_txn".to_string(),
         ..Default::default()
     };
-    let result1 = executor.execute(&req1);
+    let result1 = exec_scoped(|| executor.execute(&req1));
+    if let Err(e) = &result1 {
+        eprintln!("[diag] begin err = {:?}", e);
+    }
 
     assert!(result1.is_ok());
     let resp1 = result1.unwrap();
@@ -149,7 +193,7 @@ fn bug_20_005_duplicate_begin() {
         table: "test_txn".to_string(),
         ..Default::default()
     };
-    let result2 = executor.execute(&req2);
+    let result2 = exec_scoped(|| executor.execute(&req2));
 
     assert!(result2.is_ok());
     let resp2 = result2.unwrap();
@@ -176,7 +220,7 @@ fn bug_20_006_commit_nonexistent_txn() {
         ..Default::default()
     };
 
-    let result = executor.execute(&req);
+    let result = exec_scoped(|| executor.execute(&req));
 
     // 应该返回错误
     assert!(result.is_err());
@@ -195,7 +239,7 @@ fn bug_20_007_rollback_nonexistent_txn() {
         ..Default::default()
     };
 
-    let result = executor.execute(&req);
+    let result = exec_scoped(|| executor.execute(&req));
 
     // 应该返回错误
     assert!(result.is_err());
@@ -213,7 +257,7 @@ fn bug_20_008_duplicate_commit() {
         table: "test_txn".to_string(),
         ..Default::default()
     };
-    let result_begin = executor.execute(&req_begin);
+    let result_begin = exec_scoped(|| executor.execute(&req_begin));
     assert!(result_begin.is_ok());
 
     let resp_begin = result_begin.unwrap();
@@ -230,7 +274,7 @@ fn bug_20_008_duplicate_commit() {
         data: json!({"transaction_id": txn_id}),
         ..Default::default()
     };
-    let result1 = executor.execute(&req_commit1);
+    let result1 = exec_scoped(|| executor.execute(&req_commit1));
     assert!(result1.is_ok());
 
     // 第二次 commit
@@ -240,7 +284,7 @@ fn bug_20_008_duplicate_commit() {
         data: json!({"transaction_id": txn_id}),
         ..Default::default()
     };
-    let result2 = executor.execute(&req_commit2);
+    let result2 = exec_scoped(|| executor.execute(&req_commit2));
 
     // 应该返回错误（事务已提交）
     assert!(result2.is_err());
@@ -258,7 +302,7 @@ fn bug_20_009_duplicate_rollback() {
         table: "test_txn".to_string(),
         ..Default::default()
     };
-    let result_begin = executor.execute(&req_begin);
+    let result_begin = exec_scoped(|| executor.execute(&req_begin));
     assert!(result_begin.is_ok());
 
     let resp_begin = result_begin.unwrap();
@@ -275,7 +319,7 @@ fn bug_20_009_duplicate_rollback() {
         data: json!({"transaction_id": txn_id}),
         ..Default::default()
     };
-    let result1 = executor.execute(&req_rb1);
+    let result1 = exec_scoped(|| executor.execute(&req_rb1));
     assert!(result1.is_ok());
 
     // 第二次 rollback
@@ -285,7 +329,7 @@ fn bug_20_009_duplicate_rollback() {
         data: json!({"transaction_id": txn_id}),
         ..Default::default()
     };
-    let result2 = executor.execute(&req_rb2);
+    let result2 = exec_scoped(|| executor.execute(&req_rb2));
 
     // 应该返回错误（事务已回滚）
     assert!(result2.is_err());
@@ -304,7 +348,7 @@ fn bug_20_010_commit_missing_txn_id() {
         ..Default::default()
     };
 
-    let result = executor.execute(&req);
+    let result = exec_scoped(|| executor.execute(&req));
 
     // 应该返回验证错误
     assert!(result.is_err());
@@ -323,7 +367,7 @@ fn bug_20_011_rollback_missing_txn_id() {
         ..Default::default()
     };
 
-    let result = executor.execute(&req);
+    let result = exec_scoped(|| executor.execute(&req));
 
     // 应该返回验证错误
     assert!(result.is_err());
@@ -346,7 +390,7 @@ fn bug_20_012_empty_idempotency_key() {
         ..Default::default()
     };
 
-    let _result = executor.execute(&req);
+    let _result = exec_scoped(|| executor.execute(&req));
 
     // 空键应该被忽略或拒绝
     // 不应该 panic
@@ -366,7 +410,7 @@ fn bug_20_013_oversized_idempotency_key() {
         ..Default::default()
     };
 
-    let _result = executor.execute(&req);
+    let _result = exec_scoped(|| executor.execute(&req));
 
     // 应该被拒绝或处理
     // 不应该 panic
@@ -411,7 +455,7 @@ fn bug_20_015_error_handling_completeness() {
             ..Default::default()
         };
 
-        let _result = executor.execute(&req);
+        let _result = exec_scoped(|| executor.execute(&req));
 
         // 所有操作都应该有错误处理
         // 不应该 panic（这个测试已经通过不 panic 来验证）

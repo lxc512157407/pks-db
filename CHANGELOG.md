@@ -94,7 +94,7 @@
 
 ### TPC-H 真实基准
 - 完整 22 个标准查询全绿（SF=0.01 子集），中位 540ms，600K 行三方对账差 0
-- DuckDB 同数据集基线入库（`benches/reports/duckdb_compare.md`），差距分析与口径说明诚实化
+- DuckDB 同数据集基线入库（`benches/reports/tpch_compare_sf10_20260906.md`，三方对拍 SF=10：DuckDB 437ms vs PKS 1931ms = 4.42x），差距分析与口径说明诚实化
 
 ### 五债清零（代码质量超越一线门槛）
 - **注释撒谎**：辩护性注释清除，文档与代码行为对齐

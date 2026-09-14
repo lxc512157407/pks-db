@@ -18,6 +18,21 @@ use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 use std::collections::HashMap;
 
+/// DSQP 管道带权限闸门（anonymous 缺写授权），本文件聚焦 简单 CRUD 而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("exec-crud-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 /// 在 super_admin 身份下执行写操作（S23.0 fail-closed：anonymous DML 被拒）
 fn exec_as_admin(db: &PksDb, req: &DsqpRequest) -> pks_db::error::PksResult<pks_db::protocol::DsqpResponse> {
     pks_db::auth::principal_context::scope_with_auth_sync(

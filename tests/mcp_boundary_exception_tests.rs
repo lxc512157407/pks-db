@@ -181,7 +181,7 @@ fn translate_filters_existing_dollar_format_preserved() {
 #[test]
 fn parse_select_empty_slice_returns_empty_map() {
     // Act
-    let fields = parse_select(&[], "main");
+    let fields = parse_select(&[], "main", None);
 
     // Assert
     assert!(fields.is_empty(), "空 select 应返回空 fields map");
@@ -200,7 +200,7 @@ fn parse_select_empty_string_and_non_string_skipped() {
     ];
 
     // Act
-    let fields = parse_select(&select, "users");
+    let fields = parse_select(&select, "users", None);
 
     // Assert — 仅 name 和 age 被收集
     let main = fields.get("users").expect("main 表应有字段");
@@ -221,7 +221,7 @@ fn parse_select_dot_edge_cases_skipped(#[case] case: &str) {
     let select = vec![json!(case)];
 
     // Act — 边界点号项不应 panic
-    let fields = parse_select(&select, "main");
+    let fields = parse_select(&select, "main", None);
 
     // Assert — 这些边界项应被跳过，不产生有效字段
     let total: usize = fields.values().map(|v| v.len()).sum();
@@ -244,7 +244,7 @@ fn parse_select_cross_table_dot_syntax() {
     ];
 
     // Act
-    let fields = parse_select(&select, "main");
+    let fields = parse_select(&select, "main", None);
 
     // Assert
     assert_eq!(

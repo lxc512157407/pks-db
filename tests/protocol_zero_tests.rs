@@ -423,7 +423,7 @@ fn test_operation_from_str_error_messages_contain_operation_name() {
     assert!(result.is_err());
     let error = result.unwrap_err();
     assert!(error.contains("foo_bar"));
-    assert!(error.contains("未知操作"));
+    assert!(error.contains("unknown operation"), "错误应说明未知操作（i18n 后）");
 }
 
 // ========================================
@@ -778,7 +778,7 @@ fn test_deserialize_entity_invalid_data() {
     if let Err(e) = result {
         assert!(matches!(e, pks_db::PksError::Internal(_)));
         let error_msg = format!("{}", e);
-        assert!(error_msg.contains("schema 反序列化失败"));
+        assert!(error_msg.contains("schema deserialization failed"));
     }
 }
 

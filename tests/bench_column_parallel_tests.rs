@@ -156,7 +156,7 @@ fn build_single_column(
                     _ => buf.push(0.0),
                 }
             }
-            TypedColumn::F64(buf)
+            TypedColumn::F64(buf.into())
         }
         _ => {
             let mut buf = Vec::with_capacity(n);
@@ -167,7 +167,7 @@ fn build_single_column(
                     _ => buf.push(0),
                 }
             }
-            TypedColumn::I64(buf)
+            TypedColumn::I64(buf.into())
         }
     };
     col.compute_zone_map();

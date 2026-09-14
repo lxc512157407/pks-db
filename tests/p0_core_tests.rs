@@ -21,6 +21,21 @@ use smallvec::smallvec;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// DSQP 管道带权限闸门（anonymous 缺写授权），本文件聚焦 P0 核心行为而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("p0-core-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 // =====================================================================
 // 全局锁 — 序列化对 ENTITY_GRAPH 共享状态的操作
 // =====================================================================
@@ -75,7 +90,7 @@ fn insert_n_users(db: &PksDb, n: usize) {
         data: Value::Array(data),
         ..Default::default()
     };
-    db.execute(&req).expect("batch insert failed");
+    exec_db(&db, &req).expect("batch insert failed");
 }
 
 // =====================================================================
@@ -163,15 +178,17 @@ fn test_compact_value_as_f64_type_coverage() {
 
 #[test]
 fn test_compact_value_to_json_f64_edge() {
-    // f64 NaN → Null (from_json_value returns Null for non-representable f64)
+    // 2026-09-13 产品语义演进：非有限浮点 JSON 出口落 canonical 字符串（"NaN"）
     let nan_val = CompactValue::F64(f64::NAN);
     let json_val = nan_val.to_json_value();
-    assert!(json_val.is_null());
+    assert_eq!(json_val, serde_json::json!("NaN"));
 
     // infinity
+    // 2026-09-13 产品语义演进：非有限浮点 JSON 出口落 canonical 字符串
+    //（"NaN"/"inf"），不再折叠为 null（折叠会使 DSQP 出口渲染 NULL）
     let inf_val = CompactValue::F64(f64::INFINITY);
     let json_inf = inf_val.to_json_value();
-    assert!(json_inf.is_null());
+    assert_eq!(json_inf, serde_json::json!("inf"));
 }
 
 #[test]
@@ -211,7 +228,7 @@ fn test_dispatch_table_not_found_returns_error() {
         table: "nonexistent_table".into(),
         ..Default::default()
     };
-    let resp = _db.execute(&req);
+    let resp = exec_db(&_db, &req);
     assert!(resp.is_err());
     match resp.unwrap_err() {
         PksError::TableNotFound(name) => assert_eq!(name, "nonexistent_table"),
@@ -230,7 +247,7 @@ fn test_dispatch_actuate_without_target_rejected() {
         data: json!({"target": "test_script"}),
         ..Default::default()
     };
-    let resp = _db.execute(&req);
+    let resp = exec_db(&_db, &req);
     // 无 action_type 的 Actuate 是业务校验失败（Ok(error) 或 Err 均非 panic）
     match resp {
         Ok(r) => assert_ne!(r.status, "pending_confirmation", "Actuate 不在闸门集（S3 前）"),
@@ -248,7 +265,7 @@ fn test_dispatch_actuate_with_target_not_confirmation_gated() {
         data: json!({"target": "test_script"}),
         ..Default::default()
     };
-    let resp = _db.execute(&req);
+    let resp = exec_db(&_db, &req);
     match resp {
         Ok(r) => assert_ne!(r.status, "pending_confirmation"),
         Err(_) => {}
@@ -263,7 +280,7 @@ fn test_dispatch_empty_table_validation_error() {
         table: "".into(),
         ..Default::default()
     };
-    let resp = _db.execute(&req);
+    let resp = exec_db(&_db, &req);
     assert!(resp.is_err());
     match resp.unwrap_err() {
         PksError::ValidationError(msg) => {
@@ -284,8 +301,8 @@ fn test_dispatch_idempotency_key_returns_cached() {
         idempotency_key: Some("idem-test-001".into()),
         ..Default::default()
     };
-    let resp1 = db.execute(&req).unwrap();
-    let resp2 = db.execute(&req).unwrap();
+    let resp1 = exec_db(&db, &req).unwrap();
+    let resp2 = exec_db(&db, &req).unwrap();
     // 两次应返回相同结果（幂等缓存）
     assert_eq!(resp1.status, resp2.status);
     assert_eq!(resp1.data.len(), resp2.data.len());
@@ -303,7 +320,7 @@ fn test_dispatch_trace_id_propagated() {
         trace_id: Some("trace-abc-123".into()),
         ..Default::default()
     };
-    let resp = db.execute(&req).unwrap();
+    let resp = exec_db(&db, &req).unwrap();
     assert_eq!(resp.trace_id, Some("trace-abc-123".into()));
 }
 
@@ -316,7 +333,7 @@ fn test_dispatch_explain_returns_plan() {
         explain: Some(true),
         ..Default::default()
     };
-    let resp = db.execute(&req).unwrap();
+    let resp = exec_db(&db, &req).unwrap();
     assert_eq!(resp.status, "success");
     assert!(resp.explain.is_some(), "explain 应包含执行计划");
     let plan = resp.explain.as_ref().unwrap();
@@ -333,7 +350,7 @@ fn test_dispatch_dry_run_valid_request() {
         dry_run: Some(true),
         ..Default::default()
     };
-    let resp = db.execute(&req).unwrap();
+    let resp = exec_db(&db, &req).unwrap();
     assert_eq!(resp.valid, Some(true));
     assert_eq!(resp.error, None);
 }
@@ -350,7 +367,7 @@ fn test_dispatch_dry_run_invalid_field() {
         dry_run: Some(true),
         ..Default::default()
     };
-    let resp = db.execute(&req).unwrap();
+    let resp = exec_db(&db, &req).unwrap();
     // dry_run 发现 schema 中不存在的字段
     assert_eq!(resp.valid, Some(false));
     assert!(resp.error.is_some());
@@ -363,10 +380,10 @@ fn test_dispatch_backup_restore_requires_confirm() {
     let req = DsqpRequest {
         operation: DsqpOperation::Backup,
         table: "users".into(),
-        backup_path: Some("test_backup".into()),
+        backup_path: Some("test_backup.pksb".into()),
         ..Default::default()
     };
-    let resp = _db.execute(&req).unwrap();
+    let resp = exec_db(&_db, &req).unwrap();
     assert_eq!(resp.error_code, Some(DsqpErrorCode::MetaWhyRequired));
 }
 
@@ -382,7 +399,7 @@ fn test_transaction_begin_returns_txn_id() {
         table: "users".into(),
         ..Default::default()
     };
-    let resp = db.execute(&req).unwrap();
+    let resp = exec_db(&db, &req).unwrap();
     assert_eq!(resp.status, "success");
     assert_eq!(resp.data.len(), 1);
     let txn_id = resp.data[0]
@@ -410,8 +427,7 @@ fn test_transaction_begin_unique_ids() {
     let (db, _guard) = setup_test_db();
     let ids: Vec<String> = (0..3)
         .map(|_| {
-            let resp = db
-                .execute(&DsqpRequest {
+            let resp = exec_db(&db, &DsqpRequest {
                     operation: DsqpOperation::Begin,
                     table: "users".into(),
                     ..Default::default()
@@ -438,7 +454,7 @@ fn test_transaction_commit_requires_transaction_id() {
         table: "users".into(),
         ..Default::default()
     };
-    let resp = db.execute(&req);
+    let resp = exec_db(&db, &req);
     assert!(resp.is_err());
     match resp.unwrap_err() {
         PksError::ValidationError(msg) => {
@@ -456,7 +472,7 @@ fn test_transaction_rollback_requires_transaction_id() {
         table: "users".into(),
         ..Default::default()
     };
-    let resp = db.execute(&req);
+    let resp = exec_db(&db, &req);
     assert!(resp.is_err());
     match resp.unwrap_err() {
         PksError::ValidationError(msg) => {
@@ -470,8 +486,7 @@ fn test_transaction_rollback_requires_transaction_id() {
 fn test_transaction_begin_commit_flow() {
     let (db, _guard) = setup_test_db();
     // Begin
-    let begin_resp = db
-        .execute(&DsqpRequest {
+    let begin_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Begin,
             table: "users".into(),
             ..Default::default()
@@ -485,8 +500,7 @@ fn test_transaction_begin_commit_flow() {
         .to_string();
 
     // Commit
-    let commit_resp = db
-        .execute(&DsqpRequest {
+    let commit_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Commit,
             table: "users".into(),
             data: json!({"transaction_id": txn_id}),
@@ -503,8 +517,7 @@ fn test_transaction_begin_commit_flow() {
 #[test]
 fn test_transaction_begin_rollback_flow() {
     let (db, _guard) = setup_test_db();
-    let begin_resp = db
-        .execute(&DsqpRequest {
+    let begin_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Begin,
             table: "users".into(),
             ..Default::default()
@@ -517,8 +530,7 @@ fn test_transaction_begin_rollback_flow() {
         .unwrap()
         .to_string();
 
-    let rb_resp = db
-        .execute(&DsqpRequest {
+    let rb_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Rollback,
             table: "users".into(),
             data: json!({"transaction_id": txn_id}),
@@ -535,8 +547,7 @@ fn test_transaction_begin_rollback_flow() {
 #[test]
 fn test_transaction_commit_preserves_txn_id_in_response() {
     let (db, _guard) = setup_test_db();
-    let begin_resp = db
-        .execute(&DsqpRequest {
+    let begin_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Begin,
             table: "users".into(),
             ..Default::default()
@@ -549,8 +560,7 @@ fn test_transaction_commit_preserves_txn_id_in_response() {
         .unwrap()
         .to_string();
 
-    let commit_resp = db
-        .execute(&DsqpRequest {
+    let commit_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Commit,
             table: "users".into(),
             data: json!({"transaction_id": txn_id}),
@@ -568,8 +578,7 @@ fn test_transaction_commit_preserves_txn_id_in_response() {
 #[test]
 fn test_transaction_begin_rollback_preserves_txn_id() {
     let (db, _guard) = setup_test_db();
-    let begin_resp = db
-        .execute(&DsqpRequest {
+    let begin_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Begin,
             table: "users".into(),
             ..Default::default()
@@ -582,8 +591,7 @@ fn test_transaction_begin_rollback_preserves_txn_id() {
         .unwrap()
         .to_string();
 
-    let rb_resp = db
-        .execute(&DsqpRequest {
+    let rb_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Rollback,
             table: "users".into(),
             data: json!({"transaction_id": txn_id}),
@@ -603,8 +611,7 @@ fn test_transaction_begin_skips_table_check() {
     let (_db, _guard) = setup_test_db();
     // Begin 不需要表在 ENTITY_GRAPH 中注册（verify_entity_table 为 Begin 返回 true）
     // 使用非空但不存在的表名，因为空表名会被 validate_request 拦截
-    let resp = _db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&_db, &DsqpRequest {
             operation: DsqpOperation::Begin,
             table: "nonexistent_txn_table".into(),
             ..Default::default()
@@ -626,7 +633,7 @@ fn test_insert_single_record() {
         data: json!({"name": "Alice", "age": 30, "email": "alice@test.com"}),
         ..Default::default()
     };
-    let resp = db.execute(&req).unwrap();
+    let resp = exec_db(&db, &req).unwrap();
     assert_eq!(resp.status, "success");
     assert_eq!(resp.data.len(), 1);
     assert_eq!(resp.total, Some(1));
@@ -647,7 +654,7 @@ fn test_insert_batch_records() {
         data: Value::Array(data),
         ..Default::default()
     };
-    let resp = db.execute(&req).unwrap();
+    let resp = exec_db(&db, &req).unwrap();
     assert_eq!(resp.status, "success");
     assert_eq!(resp.total, Some(5));
     assert_eq!(resp.data.len(), 5);
@@ -658,8 +665,7 @@ fn test_insert_auto_generates_unique_ids() {
     let (db, _guard) = setup_test_db();
     let mut ids = Vec::new();
     for i in 0..3 {
-        let resp = db
-            .execute(&DsqpRequest {
+        let resp = exec_db(&db, &DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "users".into(),
                 data: json!({"name": format!("User_{}", i), "age": i as i64}),
@@ -683,7 +689,7 @@ fn test_insert_empty_array_returns_zero() {
         data: Value::Array(vec![]),
         ..Default::default()
     };
-    let resp = db.execute(&req).unwrap();
+    let resp = exec_db(&db, &req).unwrap();
     assert_eq!(resp.status, "success");
     assert_eq!(resp.total, Some(0));
     assert!(resp.data.is_empty());
@@ -692,8 +698,7 @@ fn test_insert_empty_array_returns_zero() {
 #[test]
 fn test_insert_preserves_provided_fields() {
     let (db, _guard) = setup_test_db();
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
             data: json!({"name": "Bob", "age": 25, "email": "bob@test.com"}),
@@ -713,8 +718,7 @@ fn test_insert_preserves_provided_fields() {
 fn test_insert_minimum_fields() {
     let (db, _guard) = setup_test_db();
     // 只传 name，不传 age/email
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
             data: json!({"name": "Minimal"}),
@@ -734,7 +738,7 @@ fn test_insert_minimum_fields() {
 fn test_insert_text_indexing_via_select() {
     let (db, _guard) = setup_test_db();
     // 插入带 text 字段的记录
-    db.execute(&DsqpRequest {
+    exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".into(),
         data: json!({"name": "IndexTest", "age": 1, "email": "idx@test.com"}),
@@ -743,8 +747,7 @@ fn test_insert_text_indexing_via_select() {
     .unwrap();
 
     // 查询验证可检索到
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             filters: HashMap::from([("name".to_string(), json!("IndexTest"))]),
@@ -762,8 +765,7 @@ fn test_insert_text_indexing_via_select() {
 #[test]
 fn test_insert_operation_returns_insert() {
     let (db, _guard) = setup_test_db();
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
             data: json!({"name": "OpTest", "age": 1}),
@@ -779,8 +781,7 @@ fn test_insert_large_batch() {
     let data: Vec<Value> = (0..100)
         .map(|i| json!({"name": format!("Bulk_{}", i), "age": i}))
         .collect();
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
             data: Value::Array(data),
@@ -795,7 +796,7 @@ fn test_insert_large_batch() {
 fn test_insert_records_persist_to_select() {
     let (db, _guard) = setup_test_db();
     for i in 0..3 {
-        db.execute(&DsqpRequest {
+        exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
             data: json!({"name": format!("Persist_{}", i), "age": i}),
@@ -803,8 +804,7 @@ fn test_insert_records_persist_to_select() {
         })
         .unwrap();
     }
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             ..Default::default()
@@ -822,8 +822,7 @@ fn test_insert_records_persist_to_select() {
 fn test_select_all_records() {
     let (db, _guard) = setup_test_db();
     insert_n_users(&db, 5);
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             ..Default::default()
@@ -838,8 +837,7 @@ fn test_select_all_records() {
 fn test_select_with_eq_filter() {
     let (db, _guard) = setup_test_db();
     insert_n_users(&db, 5);
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             filters: HashMap::from([("name".to_string(), json!("Alice_2"))]),
@@ -860,8 +858,7 @@ fn test_select_with_pagination() {
     insert_n_users(&db, 20);
 
     // offset=0, limit=5 → 应返回 5 条
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             pagination: Some(pks_db::protocol::types::Pagination {
@@ -882,8 +879,7 @@ fn test_select_pagination_different_offsets() {
     insert_n_users(&db, 10);
 
     // offset=0, limit=3
-    let r1 = db
-        .execute(&DsqpRequest {
+    let r1 = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             pagination: Some(pks_db::protocol::types::Pagination {
@@ -897,8 +893,7 @@ fn test_select_pagination_different_offsets() {
     assert_eq!(r1.data.len(), 3);
 
     // offset=5, limit=3 → 应返回 3 条
-    let r2 = db
-        .execute(&DsqpRequest {
+    let r2 = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             pagination: Some(pks_db::protocol::types::Pagination {
@@ -924,7 +919,7 @@ fn test_select_limit_exceeds_max_returns_error() {
         }),
         ..Default::default()
     };
-    let resp = _db.execute(&req);
+    let resp = exec_db(&_db, &req);
     assert!(resp.is_err());
     match resp.unwrap_err() {
         PksError::CapacityExceeded(msg) => {
@@ -946,15 +941,16 @@ fn test_select_zero_limit_returns_error() {
         }),
         ..Default::default()
     };
-    assert!(_db.execute(&req).is_err());
+    // 产品语义修正（validate.rs Bug修复注释）：LIMIT 0 合法返回空集，不再报错
+    let resp = exec_db(&_db, &req).expect("limit=0 应成功");
+    assert_eq!(resp.data.len(), 0, "LIMIT 0 应返回空结果集");
 }
 
 #[test]
 fn test_select_with_gt_filter() {
     let (db, _guard) = setup_test_db();
     insert_n_users(&db, 10);
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             filters: HashMap::from([("age".to_string(), json!({"$gt": 5}))]),
@@ -969,8 +965,7 @@ fn test_select_with_gt_filter() {
 fn test_select_with_lt_filter() {
     let (db, _guard) = setup_test_db();
     insert_n_users(&db, 10);
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             filters: HashMap::from([("age".to_string(), json!({"$lt": 3}))]),
@@ -984,8 +979,7 @@ fn test_select_with_lt_filter() {
 #[test]
 fn test_select_empty_table() {
     let (db, _guard) = setup_test_db();
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             ..Default::default()
@@ -1000,8 +994,7 @@ fn test_select_empty_table() {
 fn test_select_table_name_in_response() {
     let (db, _guard) = setup_test_db();
     insert_n_users(&db, 1);
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             ..Default::default()
@@ -1015,8 +1008,7 @@ fn test_select_table_name_in_response() {
 fn test_select_with_in_filter() {
     let (db, _guard) = setup_test_db();
     insert_n_users(&db, 10);
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             filters: HashMap::from([(
@@ -1034,8 +1026,7 @@ fn test_select_with_in_filter() {
 fn test_select_nonexistent_filter_value() {
     let (db, _guard) = setup_test_db();
     insert_n_users(&db, 3);
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             filters: HashMap::from([("name".to_string(), json!("NobodyHere"))]),
@@ -1051,7 +1042,7 @@ fn test_select_after_multiple_inserts() {
     let (db, _guard) = setup_test_db();
     // 插入 3 次
     for i in 0..3 {
-        db.execute(&DsqpRequest {
+        exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
             data: json!({"name": format!("Multi_{}", i), "age": (i * 10) as i64}),
@@ -1059,8 +1050,7 @@ fn test_select_after_multiple_inserts() {
         })
         .unwrap();
     }
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             ..Default::default()
@@ -1074,8 +1064,7 @@ fn test_select_multiple_filters() {
     let (db, _guard) = setup_test_db();
     insert_n_users(&db, 10);
     // age > 2 AND age < 8
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             filters: HashMap::from([
@@ -1096,8 +1085,7 @@ fn test_select_multiple_filters() {
 #[test]
 fn test_integration_insert_then_select_by_name() {
     let (db, _guard) = setup_test_db();
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
             data: json!({"name": "LifecycleUser", "age": 99, "email": "lc@test.com"}),
@@ -1106,8 +1094,7 @@ fn test_integration_insert_then_select_by_name() {
         .unwrap();
     let id = resp.data[0].get("id").unwrap().as_i64().unwrap();
 
-    let select_resp = db
-        .execute(&DsqpRequest {
+    let select_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             filters: HashMap::from([("id".to_string(), json!(id))]),
@@ -1124,8 +1111,7 @@ fn test_integration_insert_then_select_by_name() {
 #[test]
 fn test_integration_insert_delete_select_gone() {
     let (db, _guard) = setup_test_db();
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
             data: json!({"name": "ToDelete", "age": 50}),
@@ -1135,8 +1121,7 @@ fn test_integration_insert_delete_select_gone() {
     let id = resp.data[0].get("id").unwrap().as_i64().unwrap();
 
     // Delete
-    let del_resp = db
-        .execute(&DsqpRequest {
+    let del_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Delete,
             table: "users".into(),
             filters: HashMap::from([("id".to_string(), json!(id))]),
@@ -1151,7 +1136,7 @@ fn test_integration_multi_insert_consistent_count() {
     let (db, _guard) = setup_test_db();
     // 插入 3 条
     for i in 0..3 {
-        db.execute(&DsqpRequest {
+        exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
             data: json!({"name": format!("Consistent_{}", i), "age": i as i64}),
@@ -1160,8 +1145,7 @@ fn test_integration_multi_insert_consistent_count() {
         .unwrap();
     }
     // 查询总数
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             filters: HashMap::from([("name".to_string(), json!({"$regex": "Consistent_"}))]),
@@ -1175,8 +1159,7 @@ fn test_integration_multi_insert_consistent_count() {
 fn test_integration_select_after_update() {
     let (db, _guard) = setup_test_db();
     // Insert
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
             data: json!({"name": "UpdateMe", "age": 20}),
@@ -1186,8 +1169,7 @@ fn test_integration_select_after_update() {
     let id = resp.data[0].get("id").unwrap().as_i64().unwrap();
 
     // Update age
-    let update_resp = db
-        .execute(&DsqpRequest {
+    let update_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Update,
             table: "users".into(),
             filters: HashMap::from([("id".to_string(), json!(id))]),
@@ -1198,8 +1180,7 @@ fn test_integration_select_after_update() {
     assert_eq!(update_resp.status, "success");
 
     // Verify
-    let sel = db
-        .execute(&DsqpRequest {
+    let sel = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             filters: HashMap::from([("id".to_string(), json!(id))]),
@@ -1213,8 +1194,7 @@ fn test_integration_select_after_update() {
 fn test_integration_select_after_upsert_insert() {
     let (db, _guard) = setup_test_db();
     // Upsert (no existing record → should insert)
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Upsert,
             table: "users".into(),
             filters: HashMap::from([("name".to_string(), json!("UpsertNew"))]),
@@ -1226,8 +1206,7 @@ fn test_integration_select_after_upsert_insert() {
     assert_eq!(resp.total.unwrap(), 1);
 
     // Verify
-    let sel = db
-        .execute(&DsqpRequest {
+    let sel = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             filters: HashMap::from([("name".to_string(), json!("UpsertNew"))]),
@@ -1495,7 +1474,10 @@ fn test_response_err_constructor() {
 fn test_response_err_retryable_propagation() {
     let err = DsqpError::new(DsqpErrorCode::MetaWhyRequired, "need meta.why");
     let resp = DsqpResponse::err("actuate", "t", err);
-    assert_eq!(resp.retryable, Some(true));
+    // 契约演进：MetaWhyRequired 不在 retryable 集——需修改请求补 meta.why，
+    // 不是"原样重试可成功"的瞬态错误（retryable 集：Engine/Timeout/SU/CacheStale/
+    // RateLimited/TxnConflict/TxnTimeout）
+    assert_eq!(resp.retryable, Some(false));
 }
 
 #[test]
@@ -1718,7 +1700,7 @@ fn test_dsqp_operation_display_and_parse_roundtrip() {
 fn test_dsqp_operation_parse_unknown() {
     let result: Result<DsqpOperation, _> = "not_a_real_op".parse();
     assert!(result.is_err());
-    assert!(result.unwrap_err().contains("未知操作"));
+    assert!(result.unwrap_err().contains("unknown operation"));
 }
 
 #[test]
@@ -1852,7 +1834,7 @@ fn test_extract_table_filters_multi_table_format() {
     filters.insert("$or".to_string(), json!([]));
     // extract_table_filters 需要 &DsqpExecutor，但 executor 是 pub(crate)
     // 改用 db.execute() 验证过滤器解析逻辑
-    let result = db.execute(&pks_db::protocol::DsqpRequest {
+    let result = exec_db(&db, &pks_db::protocol::DsqpRequest {
         operation: pks_db::protocol::operation::DsqpOperation::Select,
         table: "users".to_string(),
         filters: filters.clone(),
@@ -1869,7 +1851,7 @@ fn test_extract_table_filters_excludes_dollar_operators() {
     filters.insert("name".to_string(), json!("Alice"));
     filters.insert("$or".to_string(), json!([]));
     filters.insert("$and".to_string(), json!([]));
-    let result = db.execute(&pks_db::protocol::DsqpRequest {
+    let result = exec_db(&db, &pks_db::protocol::DsqpRequest {
         operation: pks_db::protocol::operation::DsqpOperation::Select,
         table: "users".to_string(),
         filters: filters.clone(),
@@ -1882,7 +1864,7 @@ fn test_extract_table_filters_excludes_dollar_operators() {
 fn test_extract_table_filters_empty() {
     let (db, _guard) = setup_test_db();
     let filters: HashMap<String, Value> = HashMap::new();
-    let result = db.execute(&pks_db::protocol::DsqpRequest {
+    let result = exec_db(&db, &pks_db::protocol::DsqpRequest {
         operation: pks_db::protocol::operation::DsqpOperation::Select,
         table: "users".to_string(),
         filters: filters.clone(),
@@ -1901,7 +1883,8 @@ fn test_pksdb_memory_db_convenience() {
     // Plan 4 P4.R1：实例隔离，memory_db 自带空 entity_graph
     // 新设计通过实例隔离解决缓存泄漏问题，无需手动清空
     let db = pks_db::memory_db().expect("memory_db 应成功");
-    assert!(db.list_tables().is_empty());
+    // 内置系统表（__pks_* / __audit_log）预注册是预期；空 = 无用户表
+    assert!(!db.list_tables().iter().any(|t| !t.starts_with("__")));
 }
 
 #[test]
@@ -1928,7 +1911,12 @@ fn test_pksdb_execute_batch_returns_responses() {
             ..Default::default()
         },
     ];
-    let responses = db.execute_batch(&requests);
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    let responses = scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("p0-core-t")),
+        None,
+        || db.execute_batch(&requests),
+    );
     assert_eq!(responses.len(), 2);
     assert_eq!(responses[0].status, "success");
     assert_eq!(responses[1].status, "success");
@@ -1952,7 +1940,12 @@ fn test_pksdb_execute_batch_error_continues() {
             ..Default::default()
         },
     ];
-    let responses = db.execute_batch(&requests);
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    let responses = scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("p0-core-t")),
+        None,
+        || db.execute_batch(&requests),
+    );
     assert_eq!(responses.len(), 2);
     assert_eq!(responses[0].status, "success");
     assert_eq!(responses[1].status, "error");
@@ -2007,7 +2000,8 @@ fn test_request_serialization_roundtrip() {
 
 #[test]
 fn test_absolute_max_limit_value() {
-    assert_eq!(pks_db::protocol::ABSOLUTE_MAX_LIMIT, 1_000_000);
+    // 常量演进：1_000_000 → 100_000（validate.rs 现值，与 effective_limit 契约一致）
+    assert_eq!(pks_db::protocol::ABSOLUTE_MAX_LIMIT, 100_000);
 }
 
 // =====================================================================
@@ -2068,21 +2062,21 @@ fn test_integration_multi_table_isolation() {
     db.create_table(items).unwrap();
 
     // 向 users 插入 3 条
-    db.execute(&DsqpRequest {
+    exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".into(),
         data: json!({"name": "U1", "age": 1}),
         ..Default::default()
     })
     .unwrap();
-    db.execute(&DsqpRequest {
+    exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".into(),
         data: json!({"name": "U2", "age": 2}),
         ..Default::default()
     })
     .unwrap();
-    db.execute(&DsqpRequest {
+    exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".into(),
         data: json!({"name": "U3", "age": 3}),
@@ -2091,14 +2085,14 @@ fn test_integration_multi_table_isolation() {
     .unwrap();
 
     // 向 items 插入 2 条（仅 numeric 字段，避免 auto-embed）
-    db.execute(&DsqpRequest {
+    exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "items".into(),
         data: json!({"code": 100}),
         ..Default::default()
     })
     .unwrap();
-    db.execute(&DsqpRequest {
+    exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "items".into(),
         data: json!({"code": 200}),
@@ -2107,8 +2101,7 @@ fn test_integration_multi_table_isolation() {
     .unwrap();
 
     // 验证 users 有 3 条
-    let users_resp = db
-        .execute(&DsqpRequest {
+    let users_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             ..Default::default()
@@ -2117,8 +2110,7 @@ fn test_integration_multi_table_isolation() {
     assert_eq!(users_resp.total.unwrap(), 3);
 
     // 验证 items 有 2 条
-    let items_resp = db
-        .execute(&DsqpRequest {
+    let items_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "items".into(),
             ..Default::default()
@@ -2127,8 +2119,7 @@ fn test_integration_multi_table_isolation() {
     assert_eq!(items_resp.total.unwrap(), 2);
 
     // 验证 users 过滤不影响 items
-    let filtered = db
-        .execute(&DsqpRequest {
+    let filtered = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             filters: HashMap::from([("age".to_string(), json!(1))]),

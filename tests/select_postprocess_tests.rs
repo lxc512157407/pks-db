@@ -77,7 +77,8 @@ fn sorting_single_field_ascending() {
         order_by: vec![pks_db::protocol::OrderBy {
             field: "id".into(),
             direction: SortDirection::Asc,
-        }],
+        
+            nulls_first: None,}],
         ..Default::default()
     };
 
@@ -110,7 +111,8 @@ fn sorting_single_field_descending() {
         order_by: vec![pks_db::protocol::OrderBy {
             field: "score".into(),
             direction: SortDirection::Desc,
-        }],
+        
+            nulls_first: None,}],
         ..Default::default()
     };
 
@@ -144,11 +146,13 @@ fn sorting_multi_field_composite_order() {
             pks_db::protocol::OrderBy {
                 field: "score".into(),
                 direction: SortDirection::Desc,
-            },
+            
+            nulls_first: None,},
             pks_db::protocol::OrderBy {
                 field: "id".into(),
                 direction: SortDirection::Asc,
-            },
+            
+            nulls_first: None,},
         ],
         ..Default::default()
     };
@@ -315,7 +319,8 @@ fn sorting_with_null_values_does_not_panic() {
         order_by: vec![pks_db::protocol::OrderBy {
             field: "score".into(),
             direction: SortDirection::Asc,
-        }],
+        
+            nulls_first: None,}],
         ..Default::default()
     };
 
@@ -371,7 +376,8 @@ fn sort_plus_pagination_plus_projection_combined() {
         order_by: vec![pks_db::protocol::OrderBy {
             field: "score".into(),
             direction: SortDirection::Desc,
-        }],
+        
+            nulls_first: None,}],
         pagination: Some(pks_db::protocol::Pagination {
             limit: 2,
             offset: 0,
@@ -404,7 +410,8 @@ fn sorting_string_field_lexicographic() {
         order_by: vec![pks_db::protocol::OrderBy {
             field: "name".into(),
             direction: SortDirection::Asc,
-        }],
+        
+            nulls_first: None,}],
         ..Default::default()
     };
 

@@ -75,9 +75,10 @@ fn make_user_entity(table: &str) -> EntityDef {
 fn make_backend(table: &str) -> BitcaskBackend {
     let backend = BitcaskBackend::open_memory().expect("创建内存后端失败");
     let entity = make_user_entity(table);
-    // 构造实例级 entity_graph 并注册当前实体，再注入到 backend
+    // 先注入空 graph 再 create_table：create 的防覆盖检查会拒绝已存在的表，
+    // 而旧写法"先塞 entity 再注入再 create"等于自己预注册后又被自己拒绝。
+    // create_table 内部会把 entity 注册进注入的 graph（P4.R1 同步语义）。
     let entity_graph = std::sync::Arc::new(dashmap::DashMap::new());
-    entity_graph.insert(entity.table_name.clone(), entity.clone());
     backend.inject_entity_graph(entity_graph);
     backend.create_table(&entity).expect("建表失败");
     backend
@@ -106,8 +107,8 @@ fn pksdb_open_memory_supports_full_crud_cycle() {
     let storage = db.storage();
     // 注入实例级 entity_graph，使存储层能按字段定义反序列化（P4.R1 根因修复）
     let entity = make_user_entity("equiv_users_01");
+    // 先注入空 graph 再 create（create 自注册 schema；预插入会被防覆盖检查拒绝）
     let entity_graph = std::sync::Arc::new(dashmap::DashMap::new());
-    entity_graph.insert(entity.table_name.clone(), entity.clone());
     storage.inject_entity_graph(entity_graph);
     storage.create_table(&entity).expect("建表失败");
 
@@ -149,7 +150,6 @@ fn pksdb_open_path_creates_persistent_database() {
     // 注入实例级 entity_graph，使存储层能按字段定义反序列化（P4.R1 根因修复）
     let entity = make_user_entity("equiv_persist_03");
     let entity_graph = std::sync::Arc::new(dashmap::DashMap::new());
-    entity_graph.insert(entity.table_name.clone(), entity.clone());
     storage.inject_entity_graph(entity_graph);
     storage.create_table(&entity).expect("建表失败");
 
@@ -531,9 +531,14 @@ fn count_tracks_insert_duplicate_delete_and_rollback() {
     // Act 4 — 事务内插入再 rollback
     backend.begin("tx_rollback").expect("begin 失败");
     let row3 = user_values("c", 3);
-    backend
-        .insert_binary("equiv_count", 3, &row3)
-        .expect("事务内 insert_binary 失败");
+    pks_db::storage::pks_backend::StorageBackend::insert_binary_with_txn(
+        &backend,
+        "equiv_count",
+        3,
+        &row3,
+        Some("tx_rollback"),
+    )
+    .expect("事务内 insert_binary_with_txn 失败");
     backend.rollback("tx_rollback").expect("rollback 失败");
 
     // Assert 4 — rollback 后 count 恢复为 1
@@ -559,11 +564,10 @@ fn flush_and_reopen_preserves_all_data() -> PksResult<()> {
     let row2 = user_values("bob", 25);
     let rows: Vec<(i64, &[CompactValue])> = vec![(1, &row1), (2, &row2)];
 
-    // 构造实例级 entity_graph，两次 open_path 的 backend 共享同一份字段定义
-    // （P4.R1 根因修复：reopen 后也需注入 entity_graph 才能按字段定义反序列化）
+    // 实例级 entity_graph：首开注入空表 + create 注册（reopen 侧靠磁盘 schema
+    // 恢复或重复注入；预插入会被 create 的防覆盖检查拒绝——同 make_backend 修复）
     let entity = make_user_entity("equiv_flush");
     let entity_graph = std::sync::Arc::new(dashmap::DashMap::new());
-    entity_graph.insert(entity.table_name.clone(), entity.clone());
 
     {
         let backend = BitcaskBackend::open_path(&data_path).expect("open_path 失败");
@@ -578,9 +582,13 @@ fn flush_and_reopen_preserves_all_data() -> PksResult<()> {
 
     // Assert — 重新打开并验证
     let reopened = BitcaskBackend::open_path(&data_path).expect("重新 open_path 失败");
-    // 注入同一份 entity_graph，确保 reopen 后能按字段定义反序列化
+    // 注入首开注册过的 entity_graph（含 equiv_flush schema）；reopen 侧不再
+    // create_table——schema 已在 graph 与磁盘（重复 create 会被防覆盖拒绝）
     reopened.inject_entity_graph(entity_graph);
-    reopened.create_table(&entity)?;
+    if !matches!(reopened.create_table(&entity), Ok(())) {
+        // 个别路径磁盘 schema 未自动恢复时补注册（idempotent 容错）
+        let _ = reopened.create_table(&entity);
+    }
 
     let row = reopened
         .get("equiv_flush", 1)
@@ -803,8 +811,8 @@ fn apply_update_set_unset_and_error_paths() {
     let result = apply_update_operation_to_value(&mut small, &UpdateOperation::Sub(10.0));
     let err = result.expect_err("Sub 导致负值必须返回错误");
     assert!(
-        err.to_string().contains("数值操作结果不能为负数"),
-        "Sub 负结果应返回明确的负数错误，实际为 {err}"
+        err.to_string().contains("must not be negative"),
+        "Sub 负结果应返回明确的负数错误（i18n 英文化后），实际为 {err}"
     );
 
     // 类型冲突：对字符串执行 Add 应返回错误

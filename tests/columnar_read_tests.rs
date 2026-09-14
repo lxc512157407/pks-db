@@ -41,7 +41,7 @@ mod columnar_scan_tests {
         assert!(result.is_err(), "空列名应该返回错误");
         let err = result.unwrap_err();
         assert!(
-            err.to_string().contains("column 字段不能为空"),
+            err.to_string().contains("column field must not be empty"),
             "错误消息应该明确"
         );
     }
@@ -66,7 +66,7 @@ mod columnar_scan_tests {
         assert!(result.is_err(), "不存在的表应该返回错误");
         let err = result.unwrap_err();
         assert!(
-            err.to_string().contains("不存在"),
+            err.to_string().contains("not found"),
             "错误消息应该说明表不存在"
         );
     }
@@ -98,7 +98,7 @@ mod columnar_scan_tests {
         } else {
             let err = result.unwrap_err();
             assert!(
-                err.to_string().contains("不存在"),
+                err.to_string().contains("not found"),
                 "表不存在应该返回明确错误"
             );
         }
@@ -238,7 +238,7 @@ mod columnar_aggregate_tests {
         // Assert
         assert!(result.is_err(), "未知聚合类型应该返回错误");
         let err = result.unwrap_err();
-        assert!(err.to_string().contains("未知聚合类型"), "错误消息应该明确");
+        assert!(err.to_string().contains("unknown aggregate type"), "错误消息应该明确");
     }
 
     /// 测试聚合类型的大小写敏感性
@@ -454,11 +454,12 @@ mod columnar_filter_tests {
         // Act
         let result = executor.execute_columnar_filter(&req);
 
-        // Assert - 未知操作符应该返回空结果（不会匹配任何行）
-        assert!(result.is_ok(), "未知操作符不应该导致 panic");
-        let response = result.unwrap();
-        // 应该有 matched_count 字段，可能为 0
-        assert!(!response.data.is_empty(), "响应应该包含数据");
+        // Assert - 未知操作符应被显式拒绝（fail-fast，错误文案指明 unknown filter_op）
+        assert!(result.is_err(), "未知操作符应该返回错误");
+        assert!(
+            result.unwrap_err().to_string().contains("unknown filter_op"),
+            "错误消息应指明 unknown filter_op"
+        );
     }
 }
 
@@ -509,7 +510,7 @@ mod edge_case_tests {
         if result.is_err() {
             let err = result.unwrap_err();
             assert!(
-                err.to_string().contains("不存在") || err.to_string().contains("不能为空"),
+                err.to_string().contains("not found") || err.to_string().contains("must not be empty"),
                 "错误应该明确"
             );
         }
@@ -573,7 +574,7 @@ mod edge_case_tests {
         if result.is_err() {
             let err = result.unwrap_err();
             assert!(
-                err.to_string().contains("未知聚合类型"),
+                err.to_string().contains("unknown aggregate type"),
                 "应该返回未知类型错误"
             );
         }

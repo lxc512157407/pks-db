@@ -11,6 +11,21 @@ use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest, RequestMeta};
 use serde_json::json;
 
+/// DSQP 管道带权限闸门（anonymous 缺 DDL 授权），本文件聚焦 drop_table 流程 而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("drop-tbl-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 /// 构造带 super_admin RBAC 的 DropTable 请求（通过 authorize 检查）。
 fn drop_req(table: &str, confirmed: bool) -> DsqpRequest {
     let mut req = DsqpRequest {
@@ -38,14 +53,14 @@ fn drop_req(table: &str, confirmed: bool) -> DsqpRequest {
 /// 两跳确认链：首发拿 token → 重放请求（v1.6 确认客户端行为）。
 fn confirmed_drop(db: &PksDb, table: &str) -> DsqpResponseAlias {
     let first = drop_req(table, true);
-    let pending = db.execute(&first).expect("首发应返回 pending");
+    let pending = exec_db(&db, &first).expect("首发应返回 pending");
     let token = pending
         .confirm_token
         .clone()
         .expect("pending 必须携带 confirm_token");
     let mut replay = drop_req(table, true);
     req_meta_with_token(&mut replay, &token);
-    db.execute(&replay).expect("token 重放应执行删除")
+    exec_db(&db, &replay).expect("token 重放应执行删除")
 }
 
 /// DsqpResponse 类型别名（缩短签名）。
@@ -107,7 +122,7 @@ fn drop_table_removes_entity_registration() {
         table: "users_dt1".into(),
         ..Default::default()
     });
-    let result = db.execute(&req);
+    let result = exec_db(&db, &req);
     assert!(
         result.is_err(),
         "删除表后查询应返回 Err，实际: {:?}",
@@ -131,7 +146,7 @@ fn drop_table_allows_recreate_same_name() {
         data: json!({"id": 1, "name": "rebuilt"}),
         ..Default::default()
     });
-    let resp = db.execute(&req).expect("execute 失败");
+    let resp = exec_db(&db, &req).expect("execute 失败");
     assert_eq!(resp.status, "success", "重建表后插入应成功");
 }
 
@@ -149,7 +164,7 @@ fn drop_table_preserves_other_tables() {
         data: json!({"id": 1, "name": "persisted"}),
         ..Default::default()
     });
-    db.execute(&insert_keep).expect("写入 keep 失败");
+    exec_db(&db, &insert_keep).expect("写入 keep 失败");
 
     db.drop_table("drop_dt4").expect("drop_table 失败");
 
@@ -158,7 +173,7 @@ fn drop_table_preserves_other_tables() {
         table: "keep_dt4".into(),
         ..Default::default()
     });
-    let resp = db.execute(&select).expect("execute 失败");
+    let resp = exec_db(&db, &select).expect("execute 失败");
     assert_eq!(resp.status, "success", "其他表不受影响");
     assert_eq!(resp.total, Some(1), "keep 表数据应保留");
 }
@@ -174,20 +189,20 @@ fn drop_table_nonexistent_returns_error() {
 
     // 首发拿 token（表不存在不影响闸门挑战）
     let first = drop_req("ghost_dt7", true);
-    let pending = db.execute(&first).expect("首发应返回 pending");
+    let pending = exec_db(&db, &first).expect("首发应返回 pending");
     let token = pending
         .confirm_token
         .clone()
         .expect("pending 必须携带 token");
     let mut replay = drop_req("ghost_dt7", true);
     req_meta_with_token(&mut replay, &token);
-    let resp = db.execute(&replay).expect("execute 失败");
+    let resp = exec_db(&db, &replay).expect("execute 失败");
 
     assert_eq!(resp.status, "error", "删除不存在的表应返回 error");
     assert!(
         resp.error
             .as_ref()
-            .map(|e| e.contains("不存在"))
+            .map(|e| e.contains("not found"))
             .unwrap_or(false),
         "应提示表不存在，实际 error: {:?}",
         resp.error
@@ -203,7 +218,7 @@ fn drop_table_empty_succeeds_via_intent_gate() {
 
     // 未声明意图 → 拦截
     let req = drop_req("empty_dt8", false);
-    let resp = db.execute(&req).expect("execute 失败");
+    let resp = exec_db(&db, &req).expect("execute 失败");
     assert_eq!(
         resp.error_code,
         Some(DsqpErrorCode::MetaWhyRequired),
@@ -232,11 +247,11 @@ fn drop_table_with_data_requires_intent_confirmation() {
         data: json!({"id": 1, "name": "valuable"}),
         ..Default::default()
     });
-    db.execute(&insert).expect("插入数据失败");
+    exec_db(&db, &insert).expect("插入数据失败");
 
     // 不带意图声明尝试删除 → 拦截
     let req = drop_req("data_dt9", false);
-    let resp = db.execute(&req).expect("execute 失败");
+    let resp = exec_db(&db, &req).expect("execute 失败");
 
     assert_eq!(
         resp.error_code,
@@ -264,7 +279,7 @@ fn drop_table_with_data_and_token_succeeds() {
             data: json!({"id": i, "name": format!("item{}", i)}),
             ..Default::default()
         });
-        db.execute(&insert).expect("插入数据失败");
+        exec_db(&db, &insert).expect("插入数据失败");
     }
 
     // 两跳确认删除
@@ -282,7 +297,7 @@ fn drop_table_with_data_and_token_succeeds() {
         table: "forced_dt10".into(),
         ..Default::default()
     };
-    let after = db.execute(&select);
+    let after = exec_db(&db, &select);
     assert!(after.is_err(), "删除后查询应返回 Err");
 }
 
@@ -304,7 +319,7 @@ fn clear_all_schemas_removes_all_entity_registrations() {
             table: (*table).into(),
             ..Default::default()
         };
-        let result = db.execute(&req);
+        let result = exec_db(&db, &req);
         assert!(
             result.is_err(),
             "clear_all_schemas 后表 '{}' 应不可查询",

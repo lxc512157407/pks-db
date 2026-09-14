@@ -929,7 +929,7 @@ fn soak_diurnal_peak_valley() {
                 "[soak-diurnal] t={:.0}s rounds={rounds} i={:.2} phase={} live={} ins={} del={} \
                  mem={}MB peak={}MB lat: w={:.1}ms d={:.1}ms r={:.1}ms \
                  phase_lat: peak={:.1}ms mid={:.1}ms valley={:.1}ms",
-                elapsed, rounds, intensity, phase, live, inserted_total, deleted_total,
+                elapsed, intensity, phase, live, inserted_total, deleted_total,
                 m, peak_mem,
                 write_us_sum as f64 / rounds as f64 / 1000.0,
                 del_us_sum as f64 / rounds.max(1) as f64 / 1000.0,

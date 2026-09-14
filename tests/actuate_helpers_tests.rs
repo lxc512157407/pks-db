@@ -18,6 +18,20 @@ use serde_json::{Value, json};
 // 辅助函数
 // =========================================================================
 
+/// DSQP 管道带权限闸门（anonymous 缺 Actuate 授权），本文件聚焦 webhook
+/// SSRF 边界而非认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("actuate-helper-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
 /// 创建内存数据库并预注册 actuate 相关表（同 actuate_coverage_tests 模式）。
 fn setup_db() -> PksDb {
     let db = PksDb::open_memory().expect("打开内存数据库失败");
@@ -64,7 +78,7 @@ fn webhook_ftp_scheme_rejected_by_ssrf_guard() {
     let req = webhook_req("ftp://example.com/file", json!({}));
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_db(&db, &req);
 
     // Assert — validate_safe_url 要求 http:// 或 https:// 前缀
     assert!(result.is_err(), "FTP scheme 应被 SSRF 防护拒绝");
@@ -78,7 +92,7 @@ fn webhook_http_loopback_rejected_by_ssrf_guard() {
     let req = webhook_req("http://127.0.0.1:8080/hook", json!({}));
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_db(&db, &req);
 
     // Assert
     assert!(result.is_err(), "回环地址应被 SSRF 防护拒绝");
@@ -95,7 +109,7 @@ fn webhook_http_metadata_endpoint_rejected() {
     );
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_db(&db, &req);
 
     // Assert — link-local 段拦截，防止云元数据泄露
     assert!(result.is_err(), "云元数据地址应被 SSRF 防护拒绝");
@@ -109,7 +123,7 @@ fn webhook_http_private_network_10_rejected() {
     let req = webhook_req("http://10.0.0.1/admin", json!({}));
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_db(&db, &req);
 
     // Assert
     assert!(result.is_err(), "10.x 私有段应被 SSRF 防护拒绝");
@@ -123,7 +137,7 @@ fn webhook_http_private_network_192_rejected() {
     let req = webhook_req("http://192.168.1.1/router", json!({}));
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_db(&db, &req);
 
     // Assert
     assert!(result.is_err(), "192.168.x 私有段应被 SSRF 防护拒绝");
@@ -137,7 +151,7 @@ fn webhook_http_internal_domain_suffix_rejected() {
     let req = webhook_req("http://svc.internal/api", json!({}));
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_db(&db, &req);
 
     // Assert
     assert!(result.is_err(), ".internal 后缀应被 SSRF 防护拒绝");
@@ -151,7 +165,7 @@ fn webhook_http_localhost_rejected() {
     let req = webhook_req("http://localhost:3000/webhook", json!({}));
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_db(&db, &req);
 
     // Assert
     assert!(result.is_err(), "localhost 应被 SSRF 防护拒绝");
@@ -165,7 +179,7 @@ fn webhook_http_empty_host_rejected() {
     let req = webhook_req("http:///path/only", json!({}));
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_db(&db, &req);
 
     // Assert — extract_host 返回空字符串，validate_safe_url 拒绝
     assert!(result.is_err(), "空 host 应被 SSRF 防护拒绝");
@@ -188,7 +202,7 @@ fn webhook_https_without_tls_feature_returns_error() {
     );
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_db(&db, &req);
 
     // Assert — 非 remote-embed 编译时 HTTPS 分支返回错误
     assert!(
@@ -225,7 +239,7 @@ fn webhook_complex_payload_serialized_before_https_error() {
     let req = webhook_req("https://example.com/hook", payload);
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_db(&db, &req);
 
     // Assert — payload 序列化成功，因 HTTPS 未启用 feature 而返回错误
     assert!(result.is_err());
@@ -239,7 +253,7 @@ fn webhook_null_payload_handled_gracefully() {
     let req = webhook_req("https://example.com/hook", Value::Null);
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_db(&db, &req);
 
     // Assert — Null payload 序列化为 "null"，进入 HTTPS 错误分支
     assert!(result.is_err());
@@ -267,7 +281,7 @@ fn trigger_execution_invokes_now_secs() {
     };
 
     // Act
-    let resp = db.execute(&req).expect("trigger 执行失败");
+    let resp = exec_db(&db, &req).expect("trigger 执行失败");
 
     // Assert — now_secs 被调用（写入 trigger_log.fired_at），返回 status=fired
     assert_eq!(resp.data[0]["result"]["status"], json!("fired"));
@@ -288,7 +302,7 @@ fn webhook_http_with_port_and_path_parses_then_connection_fails() {
     let req = webhook_req("http://example.com:1/api/hook", json!({"event": "test"}));
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_db(&db, &req);
 
     // Assert — parse_http_url 解析成功后 TCP 连接到端口 1 应失败
     assert!(result.is_err(), "HTTP webhook 到端口 1 应连接失败");
@@ -303,7 +317,7 @@ fn webhook_http_no_path_defaults_to_root() {
     let req = webhook_req("http://example.com:1", json!({}));
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_db(&db, &req);
 
     // Assert — parse_http_url 解析 path="/"（默认），TCP 连接端口 1 失败
     assert!(result.is_err(), "HTTP webhook 到端口 1 应连接失败");
@@ -318,7 +332,7 @@ fn webhook_http_invalid_port_number_rejected() {
     let req = webhook_req("http://example.com:99999/hook", json!({"v": 2}));
 
     // Act
-    let result = db.execute(&req);
+    let result = exec_db(&db, &req);
 
     // Assert — parse_http_url 返回 None，execute_webhook 返回 ValidationError
     assert!(result.is_err(), "无效端口号应被 parse_http_url 拒绝");

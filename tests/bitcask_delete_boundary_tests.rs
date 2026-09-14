@@ -18,6 +18,20 @@ use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
+
+/// DSQP 管道带权限闸门（anonymous 缺 Insert/Delete 授权），本文件聚焦删除
+/// 边界行为而非认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("bitcask-del-t")),
+        None,
+        || database.execute(req),
+    )
+}
 use std::collections::HashMap;
 
 // ============================================================================
@@ -51,7 +65,7 @@ fn make_test_db(table_name: &str) -> PksDb {
 
 /// 插入测试数据
 fn insert_row(db: &PksDb, table: &str, id: i64, value: &str) {
-    db.execute(&DsqpRequest {
+    exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Insert,
         table: table.to_string(),
         data: json!({"id": id, "value": value}),
@@ -62,8 +76,7 @@ fn insert_row(db: &PksDb, table: &str, id: i64, value: &str) {
 
 /// 删除数据并返回受影响行数
 fn delete_row(db: &PksDb, table: &str, id: i64) -> Option<usize> {
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Delete,
             table: table.to_string(),
             filters: HashMap::from_iter([("id".to_string(), json!(id))]),
@@ -75,8 +88,7 @@ fn delete_row(db: &PksDb, table: &str, id: i64) -> Option<usize> {
 
 /// 查询数据是否存在
 fn row_exists(db: &PksDb, table: &str, id: i64) -> bool {
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: table.to_string(),
             filters: HashMap::from_iter([("id".to_string(), json!(id))]),
@@ -272,7 +284,7 @@ fn delete_from_nonexistent_table_returns_error() {
     let db = make_test_db("test_table");
 
     // Act & Assert
-    let result = db.execute(&DsqpRequest {
+    let result = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Delete,
         table: "nonexistent_table".to_string(),
         filters: HashMap::from_iter([("id".to_string(), json!(1))]),
@@ -289,7 +301,7 @@ fn delete_with_invalid_filter_type() {
     insert_row(&db, "test_table", 1, "v1");
 
     // Act: 使用字符串filter而不是数字
-    let result = db.execute(&DsqpRequest {
+    let result = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Delete,
         table: "test_table".to_string(),
         filters: HashMap::from_iter([("id".to_string(), json!("not_a_number"))]),

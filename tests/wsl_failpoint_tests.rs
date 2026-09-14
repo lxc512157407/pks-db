@@ -18,7 +18,7 @@ use std::process::Command;
 use std::time::Duration;
 
 const DISTRO: &str = "Ubuntu-22.04";
-const WSL_TARGET: &str = "/tmp/pks-wsl-target-fp";
+const WSL_TARGET: &str = "$HOME/pks-wsl-target-fp";
 const REPO_WIN: &str = r"F:\datachain\pks-db";
 
 fn repo_wsl() -> String {
@@ -73,7 +73,7 @@ fn ensure_wsl_failpoint_bin() -> Option<String> {
 fn start_two_nodes_with_n2_armed(bin: &str, run_id: &str, failpoints: &str, base_port: u16) -> Option<String> {
     let (n1_rpc, n1_ctrl) = (base_port, base_port + 1);
     let (n2_rpc, n2_ctrl) = (base_port + 2, base_port + 3);
-    let base = format!("/tmp/pks-raft-fp/{}", run_id);
+    let base = format!("$HOME/pks-raft-fp/{}", run_id);
 
     let _ = wsl_ok(&format!(
         "pkill -f 'raft-node.*{run_id}' 2>/dev/null; rm -rf {base}; true"
@@ -123,7 +123,7 @@ fn start_two_nodes_with_n2_armed(bin: &str, run_id: &str, failpoints: &str, base
 
 fn cleanup(run_id: &str) {
     let _ = wsl_ok(&format!(
-        "pkill -f 'raft-node.*{run_id}' 2>/dev/null; rm -rf /tmp/pks-raft-fp/{run_id}; true"
+        "pkill -f 'raft-node.*{run_id}' 2>/dev/null; rm -rf ~/pks-raft-fp/{run_id}; true"
     ));
 }
 

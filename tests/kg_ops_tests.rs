@@ -8,10 +8,26 @@
 //! - kg_query：表不存在 error + 全模式匹配 + 部分模式匹配（仅 s/p/o）+ 空结果
 
 use pks_db::executor::DsqpExecutor;
+use pks_db::PksDb;
 use pks_db::protocol::DsqpRequest;
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use serde_json::json;
 use std::sync::Arc;
+
+/// DSQP 管道带权限闸门（anonymous 缺写授权），本文件聚焦 KG 操作 而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("kg-ops-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
 
 fn make_executor() -> DsqpExecutor {
     let storage: Arc<dyn pks_db::storage::StorageBackend> =
@@ -259,8 +275,8 @@ fn query_nonexistent_graph_returns_error() {
     assert!(resp.error.is_some(), "应有错误描述");
     let err = resp.error.unwrap();
     assert!(
-        err.contains("不存在"),
-        "错误应提及图谱不存在，实际：{}",
+        err.contains("knowledge graph not found"),
+        "错误应提及图谱不存在（i18n 英文化后文案），实际：{}",
         err
     );
 }

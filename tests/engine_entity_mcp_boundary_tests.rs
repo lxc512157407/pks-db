@@ -19,6 +19,7 @@
 
 use dashmap::DashMap;
 use pks_db::PksDb;
+use pks_db::protocol::DsqpRequest;
 use pks_db::config::PksConfig;
 use pks_db::entity::{
     AccessLevel, EntityDef, FieldDef, FieldType, NamespaceMode, RelationDef, RelationGraph,
@@ -30,6 +31,21 @@ use rstest::rstest;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
+
+/// DSQP 管道带权限闸门（anonymous 缺 DDL 授权），本文件聚焦 engine entity 边界 而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("engine-ent-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
 
 // ===========================================================================
 // 辅助构造函数
@@ -598,10 +614,11 @@ fn open_memory_starts_with_empty_table_list() {
     // Act
     let tables = db.list_tables();
 
-    // Assert
+    // Assert — 内置系统表（__pks_* / __audit_log）预注册是预期行为，
+    // 空库语义 = 无用户表
     assert!(
-        tables.is_empty(),
-        "新实例不应预注册任何表，实际: {tables:?}"
+        !tables.iter().any(|t| !t.starts_with("__")),
+        "新实例不应预注册用户表，实际: {tables:?}"
     );
 }
 
@@ -698,15 +715,19 @@ fn clear_all_schemas_empties_table_list() {
         .expect("创建表 t1 失败");
     db.create_table(make_simple_entity("t2"))
         .expect("创建表 t2 失败");
-    assert_eq!(db.list_tables().len(), 2, "前置：应有 2 张表");
+    assert_eq!(
+        db.list_tables().iter().filter(|t| !t.starts_with("__")).count(),
+        2,
+        "前置：应有 2 张用户表"
+    );
 
     // Act
     db.clear_all_schemas();
 
-    // Assert
+    // Assert — 用户表全部清空（内置系统表按实现可能保留）
     assert!(
-        db.list_tables().is_empty(),
-        "clear_all_schemas 后应无表残留"
+        !db.list_tables().iter().any(|t| !t.starts_with("__")),
+        "clear_all_schemas 后不应有用户表残留"
     );
 }
 

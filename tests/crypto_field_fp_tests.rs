@@ -171,17 +171,15 @@ fn fp_inv_non_zero_sm2_produces_one_when_multiplied() {
 
 /// Fp::inv 对零元走 Fermat fallback（safegcd 返回 None）。
 #[test]
+#[test]
+#[should_panic(expected = "zero element is not invertible")]
 fn fp_inv_zero_uses_fermat_fallback() {
-    // Arrange
+    // 零的逆元数学上未定义。产品契约（fp.rs inv）：零元素不可逆，fail-fast
+    // panic 并提示调用方保证非零输入（密码学代码掩盖调用方 bug 比崩溃更危险），
+    // 本测试锁定该 fail-fast 契约不被静默回退破坏。
     let p = sm9_p();
     let zero = Fp::zero(p);
-
-    // Act — safegcd 对零返回 None，fallback 到 Fermat
-    let result = zero.inv();
-
-    // Assert — 不 panic 即可（零的逆元数学上未定义，但代码不应崩溃）
-    // Fermat fallback: 0^(p-2) mod p = 0
-    assert!(result.v.is_zero(), "0 的逆元 Fermat fallback 应为 0");
+    let _ = zero.inv();
 }
 
 // ====================================================================

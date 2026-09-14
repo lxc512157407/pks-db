@@ -18,6 +18,20 @@ use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
+
+/// DSQP 管道带权限闸门（anonymous 缺读写授权），本文件聚焦 get 边界行为 而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("bitcask-get-t")),
+        None,
+        || database.execute(req),
+    )
+}
 use std::collections::HashMap;
 
 // ============================================================================
@@ -49,7 +63,7 @@ fn make_test_db(table_name: &str) -> PksDb {
 }
 
 fn insert_row(db: &PksDb, table: &str, id: i64, value: &str) {
-    db.execute(&DsqpRequest {
+    exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Insert,
         table: table.to_string(),
         data: json!({"id": id, "value": value}),
@@ -59,8 +73,7 @@ fn insert_row(db: &PksDb, table: &str, id: i64, value: &str) {
 }
 
 fn get_row(db: &PksDb, table: &str, id: i64) -> Option<HashMap<String, serde_json::Value>> {
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: table.to_string(),
             filters: HashMap::from([("id".to_string(), json!(id))]),
@@ -216,8 +229,7 @@ fn get_many_returns_all_existing_keys() {
     insert_row(&db, "test_table", 3, "v3");
 
     // Act
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "test_table".to_string(),
             filters: HashMap::from([("id".to_string(), json!(1))]),
@@ -238,8 +250,7 @@ fn get_many_skips_nonexistent_keys() {
     insert_row(&db, "test_table", 3, "v3");
 
     // Act: 查询id=2（不存在）
-    let resp = db
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "test_table".to_string(),
             filters: HashMap::from([("id".to_string(), json!(2))]),
@@ -262,7 +273,7 @@ fn get_after_update_returns_new_value() {
     insert_row(&db, "test_table", 1, "original");
 
     // 更新
-    db.execute(&DsqpRequest {
+    exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Update,
         table: "test_table".to_string(),
         data: json!({"value": "updated"}),
@@ -286,7 +297,7 @@ fn get_after_delete_returns_none() {
     insert_row(&db, "test_table", 1, "to_delete");
 
     // 删除
-    db.execute(&DsqpRequest {
+    exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Delete,
         table: "test_table".to_string(),
         filters: HashMap::from([("id".to_string(), json!(1))]),
@@ -311,7 +322,7 @@ fn get_from_nonexistent_table_returns_error() {
     let db = make_test_db("test_table");
 
     // Act
-    let result = db.execute(&DsqpRequest {
+    let result = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Select,
         table: "nonexistent".to_string(),
         filters: HashMap::from([("id".to_string(), json!(1))]),
@@ -380,7 +391,7 @@ proptest::proptest! {
         }
 
         // Act
-        let resp = db.execute(&DsqpRequest {
+        let resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "test_table".to_string(),
             ..Default::default()
@@ -405,7 +416,7 @@ fn get_multiple_updates_preserves_idempotency() {
 
     // Act: 多次更新
     for i in 0..5 {
-        db.execute(&DsqpRequest {
+        exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Update,
             table: "test_table".to_string(),
             data: json!({"value": format!("v{}", i)}),
@@ -428,7 +439,7 @@ fn get_after_reinsert_works() {
     insert_row(&db, "test_table", 1, "first");
 
     // 删除
-    db.execute(&DsqpRequest {
+    exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Delete,
         table: "test_table".to_string(),
         filters: HashMap::from([("id".to_string(), json!(1))]),

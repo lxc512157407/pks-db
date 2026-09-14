@@ -212,7 +212,8 @@ fn test_sort_asc_basic() {
         order_by: vec![OrderBy {
             field: "name".to_string(),
             direction: SortDirection::Asc,
-        }],
+        
+            nulls_first: None,}],
         ..Default::default()
     };
 
@@ -234,7 +235,8 @@ fn test_sort_desc_basic() {
         order_by: vec![OrderBy {
             field: "age".to_string(),
             direction: SortDirection::Desc,
-        }],
+        
+            nulls_first: None,}],
         ..Default::default()
     };
 
@@ -257,11 +259,13 @@ fn test_sort_multiple_fields() {
             OrderBy {
                 field: "age".to_string(),
                 direction: SortDirection::Desc,
-            },
+            
+            nulls_first: None,},
             OrderBy {
                 field: "name".to_string(),
                 direction: SortDirection::Asc,
-            },
+            
+            nulls_first: None,},
         ],
         ..Default::default()
     };

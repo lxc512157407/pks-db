@@ -24,6 +24,21 @@ use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
 use pks_db::storage::pipeline::PipelineStep;
 use serde_json::{Value, json};
 
+/// DSQP 管道带权限闸门（anonymous 缺写授权），本文件聚焦 Pipeline 行为而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("pipe-par-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 // ============================================================================
 // 测试 fixture
 // ============================================================================
@@ -143,7 +158,7 @@ fn step_results(resp_data: &[HashMap<String, Value>]) -> Vec<Value> {
 
 /// 查询 users 全表
 fn select_all(db: &PksDb) -> Vec<HashMap<String, Value>> {
-    db.execute(&DsqpRequest {
+    exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Select,
         table: "users".into(),
         ..Default::default()
@@ -171,7 +186,7 @@ fn parallel_all_steps_succeed() {
     );
 
     // Act
-    let resp = db.execute(&req).expect("pipeline 应成功");
+    let resp = exec_db(&db, &req).expect("pipeline 应成功");
 
     // Assert
     assert_eq!(resp.status, "success");
@@ -192,8 +207,7 @@ fn parallel_failure_failfast_returns_error() {
     );
 
     // Act
-    let resp = db
-        .execute(&req)
+    let resp = exec_db(&db, &req)
         .expect("FailFast 失败应返回 Ok(error response)");
 
     // Assert
@@ -216,8 +230,7 @@ fn parallel_failure_continue_partial_success() {
     );
 
     // Act
-    let resp = db
-        .execute(&req)
+    let resp = exec_db(&db, &req)
         .expect("Continue 应返回 Ok(partial_success)");
 
     // Assert
@@ -247,8 +260,7 @@ fn parallel_step_with_when_returns_invalid_request() {
     let req = parallel_req(parallel_map(vec![s1]), None);
 
     // Act
-    let resp = db
-        .execute(&req)
+    let resp = exec_db(&db, &req)
         .expect("when 拒绝应返回 Ok(error response)");
 
     // Assert
@@ -271,7 +283,7 @@ fn parallel_unknown_operation_step_fails() {
     let req = parallel_req(parallel_map(vec![s1]), Some("Continue"));
 
     // Act
-    let resp = db.execute(&req).expect("Continue 应返回 partial_success");
+    let resp = exec_db(&db, &req).expect("Continue 应返回 partial_success");
 
     // Assert — 未知操作步骤应失败
     assert_eq!(resp.status, "partial_success");
@@ -303,7 +315,7 @@ fn parallel_retry_exhausted_then_fails() {
     let req = parallel_req(parallel_map(vec![s1]), Some("Continue"));
 
     // Act
-    let resp = db.execute(&req).expect("Continue 应返回 partial_success");
+    let resp = exec_db(&db, &req).expect("Continue 应返回 partial_success");
 
     // Assert
     let results = step_results(&resp.data);
@@ -335,7 +347,7 @@ fn parallel_retry_zero_clamped_to_one() {
     let req = parallel_req(parallel_map(vec![s1]), Some("Continue"));
 
     // Act
-    let resp = db.execute(&req).expect("Continue 应返回 partial_success");
+    let resp = exec_db(&db, &req).expect("Continue 应返回 partial_success");
 
     // Assert — B11: max_attempts=0 钳位为 1，只执行 1 次
     let results = step_results(&resp.data);
@@ -365,8 +377,7 @@ fn parallel_default_policy_is_failfast() {
     );
 
     // Act
-    let resp = db
-        .execute(&req)
+    let resp = exec_db(&db, &req)
         .expect("默认 FailFast 应返回 error response");
 
     // Assert — 默认策略为 FailFast，有失败即为 error
@@ -387,13 +398,12 @@ fn parallel_exceeds_entry_step_limit() {
     let req = parallel_req(parallel_map(steps), None);
 
     // Act
-    let resp = db.execute(&req).expect("超限应返回 Ok(error response)");
+    let resp = exec_db(&db, &req).expect("超限应返回 Ok(error response)");
 
-    // Assert
-    assert_eq!(resp.status, "error", "超限应为 error");
+    // Assert — BUG-18-002：纯并行上限 100，21 步应成功
+    assert_eq!(resp.status, "success", "≤100 步纯并行应成功");
     assert_eq!(
-        resp.error_code,
-        Some(DsqpErrorCode::BatchLimitExceeded),
-        "error_code 应为 BatchLimitExceeded"
+        resp.error_code, None::<DsqpErrorCode>,
+        "成功响应无 error_code"
     );
 }

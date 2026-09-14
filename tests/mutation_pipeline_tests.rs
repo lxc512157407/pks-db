@@ -12,6 +12,21 @@ use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
 use pks_db::storage::pipeline::PipelineStep;
 use pks_db::storage::pipeline_condition::WhenCondition;
 
+/// DSQP 管道带权限闸门（anonymous 缺写授权），本文件聚焦变异攻击场景而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("mut-pipe-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 // ============================================================================
 // Test Fixtures
 // ============================================================================
@@ -94,7 +109,7 @@ fn mutation_retry_zero_attempts() {
         delay_ms: 0,
     });
 
-    let resp = db.execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".to_string(),
         pipeline_steps: vec![step],
@@ -118,7 +133,7 @@ fn mutation_retry_one_attempt() {
         delay_ms: 0,
     });
 
-    let resp = db.execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".to_string(),
         pipeline_steps: vec![step],
@@ -139,7 +154,7 @@ fn mutation_retry_on_failure() {
         delay_ms: 0,
     });
 
-    let resp = db.execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".to_string(),
         pipeline_steps: vec![step],
@@ -156,7 +171,7 @@ fn mutation_retry_on_failure() {
 fn mutation_failfast_policy() {
     let db = make_db();
 
-    let resp = db.execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".to_string(),
         pipeline_steps: vec![
@@ -172,8 +187,7 @@ fn mutation_failfast_policy() {
     assert_eq!(r.status, "error", "FailFast 策略应该返回错误");
 
     // 验证 step3 没有执行
-    let select_resp = db
-        .execute(&DsqpRequest {
+    let select_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".to_string(),
             ..Default::default()
@@ -188,7 +202,7 @@ fn mutation_failfast_policy() {
 fn mutation_continue_policy() {
     let db = make_db();
 
-    let resp = db.execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".to_string(),
         pipeline_steps: vec![
@@ -207,8 +221,7 @@ fn mutation_continue_policy() {
     );
 
     // 验证 step3 也执行了
-    let select_resp = db
-        .execute(&DsqpRequest {
+    let select_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".to_string(),
             ..Default::default()
@@ -227,7 +240,7 @@ fn mutation_continue_policy() {
 fn mutation_abort_policy() {
     let db = make_db();
 
-    let resp = db.execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".to_string(),
         pipeline_steps: vec![
@@ -243,8 +256,7 @@ fn mutation_abort_policy() {
     assert_eq!(r.status, "aborted", "Abort 策略应该返回 aborted");
 
     // 验证 step1 和 step2 被回滚
-    let select_resp = db
-        .execute(&DsqpRequest {
+    let select_resp = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".to_string(),
             ..Default::default()
@@ -270,7 +282,7 @@ fn mutation_when_condition_skip() {
         "${step1.nonexistent} == true".to_string(),
     ));
 
-    let resp = db.execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".to_string(),
         pipeline_steps: vec![
@@ -284,8 +296,7 @@ fn mutation_when_condition_skip() {
     assert_eq!(r.status, "success", "when 条件跳过应该返回 success");
 
     // 验证 step1 的数据存在，step2 的数据不存在
-    let select_step1 = db
-        .execute(&DsqpRequest {
+    let select_step1 = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".to_string(),
             filters: HashMap::from([("id".to_string(), json!(99901))]),
@@ -295,8 +306,7 @@ fn mutation_when_condition_skip() {
     assert_eq!(select_step1.total, Some(1), "step1 数据应该存在");
 
     // 验证 step2 被跳过（数据不存在）
-    let select_step2 = db
-        .execute(&DsqpRequest {
+    let select_step2 = exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".to_string(),
             filters: HashMap::from([("id".to_string(), json!(99902))]),
@@ -311,7 +321,7 @@ fn mutation_when_condition_skip() {
 fn mutation_empty_pipeline() {
     let db = make_db();
 
-    let resp = db.execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".to_string(),
         pipeline_steps: vec![],
@@ -331,7 +341,7 @@ fn mutation_too_many_steps() {
         .map(|i| insert_step(&format!("step_{}", i), i as i64, "test", 20))
         .collect();
 
-    let resp = db.execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".to_string(),
         pipeline_steps: steps,
@@ -365,7 +375,7 @@ fn mutation_parallel_rejects_when() {
     let mut parallel_steps = HashMap::new();
     parallel_steps.insert("test".to_string(), step);
 
-    let resp = db.execute(&DsqpRequest {
+    let resp = exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Pipeline,
         table: "users".to_string(),
         pipeline_steps: vec![],

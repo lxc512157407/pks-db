@@ -109,9 +109,10 @@ fn protocol_update_operation_parse() {
         parse_update_operation(&serde_json::json!({"$unset": true})),
         Some(UpdateOperation::Unset)
     ));
+    // $inc 语义修复（MongoDB 化）：带数值参数 → Add(n)；无参/null 才是 Inc(+1)
     assert!(matches!(
         parse_update_operation(&serde_json::json!({"$inc": 1})),
-        Some(UpdateOperation::Inc)
+        Some(UpdateOperation::Add(n)) if n == 1.0
     ));
     assert!(matches!(
         parse_update_operation(&serde_json::json!({"$add": 5.0})),

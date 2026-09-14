@@ -10,6 +10,7 @@
 //!
 //! 阶段 1（覆盖率）+ 阶段 2 步骤 B（边界：空字节/未知字段/null 位）/ G（None 路径）。
 
+use pks_db::entity::FieldType;
 use pks_db::protocol::FilterOp;
 use pks_db::storage::bitcask_backend::serialize::field_match::{
     raw_field_matches_binary, raw_field_matches_binary_opt,
@@ -35,6 +36,21 @@ fn shared_of(pairs: &[(&str, Value)]) -> Vec<String> {
     pairs.iter().map(|(k, _)| k.to_string()).collect()
 }
 
+/// 与 shared_of 同序的字段类型表（V3 无 tag 跳转依赖）。
+/// 测试数据的运行时类型映射：i64/u64→I64/I64、f64→F64、bool→Bool、其余→String。
+fn types_of(pairs: &[(&str, Value)]) -> Vec<FieldType> {
+    use FieldType as FT;
+    pairs
+        .iter()
+        .map(|(_, v)| match v {
+            Value::Number(n) if n.is_i64() || n.is_u64() => FT::I64,
+            Value::Number(n) if n.is_f64() => FT::F64,
+            Value::Bool(_) => FT::Bool,
+            _ => FT::String,
+        })
+        .collect()
+}
+
 // ===== FORMAT_V2 分支 =====
 
 /// V2 格式等值匹配命中。
@@ -46,9 +62,10 @@ fn v2_format_eq_match_hit() {
     let cv = CompactValue::I64(30);
     let op = FilterOp::Eq(json!(30));
     let shared = shared_of(&[("age", json!(30)), ("name", json!("alice"))]);
+    let ftypes = types_of(&[("age", json!(30)), ("name", json!("alice"))]);
 
     // Act
-    let matched = raw_field_matches_binary(&bytes, "age", &cv, &op, &shared);
+    let matched = raw_field_matches_binary(&bytes, "age", &cv, &op, &shared, &ftypes);
 
     // Assert
     assert!(matched, "V2 格式 age=30 与 filter 30 应匹配");
@@ -63,9 +80,10 @@ fn v2_format_eq_match_miss() {
     let cv = CompactValue::I64(999);
     let op = FilterOp::Eq(json!(999));
     let shared = shared_of(&[("age", json!(30))]);
+    let ftypes = types_of(&[("age", json!(30))]);
 
     // Act
-    let matched = raw_field_matches_binary(&bytes, "age", &cv, &op, &shared);
+    let matched = raw_field_matches_binary(&bytes, "age", &cv, &op, &shared, &ftypes);
 
     // Assert
     assert!(!matched, "V2 格式 age=30 vs filter 999 应不匹配");
@@ -87,9 +105,10 @@ fn bincode_format_eq_match_hit() {
     let cv = CompactValue::I64(30);
     let op = FilterOp::Eq(json!(30));
     let shared = shared_of(&[("age", json!(30)), ("name", json!("alice"))]);
+    let ftypes = types_of(&[("age", json!(30)), ("name", json!("alice"))]);
 
     // Act
-    let matched = raw_field_matches_binary(&bytes, "age", &cv, &op, &shared);
+    let matched = raw_field_matches_binary(&bytes, "age", &cv, &op, &shared, &ftypes);
 
     // Assert
     assert!(matched, "BINCODE 格式 age=30 与 filter 30 应匹配");
@@ -105,9 +124,10 @@ fn json_fallback_eq_match_hit() {
     let cv = CompactValue::I64(30);
     let op = FilterOp::Eq(json!(30));
     let shared = vec!["age".to_string()];
+    let ftypes: Vec<FieldType> = vec![];
 
     // Act
-    let matched = raw_field_matches_binary(bytes, "age", &cv, &op, &shared);
+    let matched = raw_field_matches_binary(bytes, "age", &cv, &op, &shared, &ftypes);
 
     // Assert
     assert!(matched, "JSON 字节 age=30 与 filter 30 应经回退分支匹配");
@@ -122,9 +142,10 @@ fn opt_empty_bytes_returns_some_false() {
     let cv = CompactValue::I64(1);
     let op = FilterOp::Eq(json!(1));
     let shared = vec!["a".to_string()];
+    let ftypes: Vec<FieldType> = vec![];
 
     // Act
-    let result = raw_field_matches_binary_opt(&[], "a", &cv, &op, &shared);
+    let result = raw_field_matches_binary_opt(&[], "a", &cv, &op, &shared, &ftypes);
 
     // Assert
     assert_eq!(result, Some(false), "空字节应返回 Some(false)");
@@ -138,10 +159,11 @@ fn opt_v2_unknown_field_returns_some_false() {
     let bytes = serialize_row(&row, "t");
     let cv = CompactValue::I64(30);
     let op = FilterOp::Eq(json!(30));
-    let shared = vec!["age".to_string()]; // 不含 "unknown"
+    let shared = vec!["age".to_string()];
+    let ftypes: Vec<FieldType> = vec![]; // 不含 "unknown"
 
     // Act
-    let result = raw_field_matches_binary_opt(&bytes, "unknown", &cv, &op, &shared);
+    let result = raw_field_matches_binary_opt(&bytes, "unknown", &cv, &op, &shared, &ftypes);
 
     // Assert
     assert_eq!(result, Some(false), "字段不在 shared_fn 应返回 Some(false)");
@@ -156,9 +178,10 @@ fn opt_v2_unsupported_op_returns_none() {
     let cv = CompactValue::I64(0);
     let op = FilterOp::Like("ali".into()); // Like 不在 V2 的 op_code 映射
     let shared = vec!["name".to_string()];
+    let ftypes: Vec<FieldType> = vec![];
 
     // Act
-    let result = raw_field_matches_binary_opt(&bytes, "name", &cv, &op, &shared);
+    let result = raw_field_matches_binary_opt(&bytes, "name", &cv, &op, &shared, &ftypes);
 
     // Assert
     assert_eq!(
@@ -176,9 +199,10 @@ fn opt_v2_null_field_isnull_true_returns_some_true() {
     let cv = CompactValue::I64(0);
     let op = FilterOp::IsNull(true);
     let shared = vec!["age".to_string(), "nick".to_string()];
+    let ftypes: Vec<FieldType> = vec![];
 
     // Act
-    let result = raw_field_matches_binary_opt(&bytes, "nick", &cv, &op, &shared);
+    let result = raw_field_matches_binary_opt(&bytes, "nick", &cv, &op, &shared, &ftypes);
 
     // Assert — bitmap 位为 0 时特判 IsNull(true)
     assert_eq!(
@@ -197,9 +221,10 @@ fn opt_v2_null_field_eq_returns_some_false() {
     let cv = CompactValue::I64(0);
     let op = FilterOp::Eq(json!(0));
     let shared = vec!["age".to_string(), "nick".to_string()];
+    let ftypes: Vec<FieldType> = vec![];
 
     // Act
-    let result = raw_field_matches_binary_opt(&bytes, "nick", &cv, &op, &shared);
+    let result = raw_field_matches_binary_opt(&bytes, "nick", &cv, &op, &shared, &ftypes);
 
     // Assert — bitmap 位 0 且非 IsNull(true) → Some(false)
     assert_eq!(result, Some(false), "null 字段 + Eq 应返回 Some(false)");

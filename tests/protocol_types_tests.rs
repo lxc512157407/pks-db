@@ -190,7 +190,8 @@ fn order_by_serializes_field_and_direction() {
     let order_by = OrderBy {
         field: "age".to_string(),
         direction: SortDirection::Desc,
-    };
+    
+            nulls_first: None,};
 
     // Act
     let json_str = serde_json::to_string(&order_by).expect("序列化失败");
@@ -239,7 +240,8 @@ fn order_by_roundtrip_preserves_values() {
     let original = OrderBy {
         field: "created_at".to_string(),
         direction: SortDirection::Desc,
-    };
+    
+            nulls_first: None,};
 
     // Act
     let json = serde_json::to_string(&original).expect("序列化失败");

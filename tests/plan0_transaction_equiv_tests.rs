@@ -19,6 +19,21 @@ use pks_db::storage::saga::SagaStep;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
+/// DSQP 管道带权限闸门（anonymous 缺事务授权），本文件聚焦事务等价而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("txn-equiv-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 // ========================================================================
 // 辅助函数
 // ========================================================================
@@ -223,10 +238,14 @@ async fn txn16_async_batch_transaction_commit_visible() {
         timeout_ms: Some(5000),
     };
 
-    let responses = db
-        .execute_batch_transaction_async(batch)
-        .await
-        .expect("async batch 失败");
+    use pks_db::auth::principal_context::scope_with_auth;
+    let responses = scope_with_auth(
+        Some(pks_db::auth::Principal::super_admin("txn-equiv-t")),
+        None,
+        db.execute_batch_transaction_async(batch),
+    )
+    .await
+    .expect("async batch 失败");
     assert!(!responses.is_empty(), "应返回至少一个响应");
     assert!(
         responses[0].error.is_none(),
@@ -239,7 +258,7 @@ async fn txn16_async_batch_transaction_commit_visible() {
         table: "t16a".into(),
         ..Default::default()
     };
-    let resp = db.execute(&select).expect("select 失败");
+    let resp = exec_db(&db, &select).expect("select 失败");
     assert!(
         resp.total.unwrap_or(0) >= 1,
         "commit 后数据应可见, total={:?}",
@@ -273,7 +292,10 @@ async fn txn16_async_batch_transaction_failure_returns_error() {
         timeout_ms: Some(5000),
     };
 
-    let result = db.execute_batch_transaction_async(batch).await;
+    let result = {
+        use pks_db::auth::principal_context::scope_with_auth;
+        scope_with_auth(Some(pks_db::auth::Principal::super_admin("txn-equiv-t")), None, db.execute_batch_transaction_async(batch)).await
+    };
     assert!(
         result.is_err(),
         "包含非法表名的批量事务应返回 Err（而非静默成功）"
@@ -384,7 +406,7 @@ fn txn24_saga_all_succeed_no_compensation() {
         ..Default::default()
     };
 
-    let resp = db.execute(&req).expect("saga 执行失败");
+    let resp = exec_db(&db, &req).expect("saga 执行失败");
     assert_eq!(resp.status, "success", "全成功 saga 应返回 success");
     assert_eq!(
         resp.data[0].get("saga_status").and_then(|v| v.as_str()),
@@ -423,7 +445,7 @@ fn txn24_saga_failure_compensates_in_reverse_order() {
         ..Default::default()
     };
 
-    let resp = db.execute(&req).expect("saga 返回 Err 意外");
+    let resp = exec_db(&db, &req).expect("saga 返回 Err 意外");
     assert_eq!(resp.status, "error", "含失败步骤的 saga 应返回 error");
     assert_eq!(
         resp.data[0].get("saga_status").and_then(|v| v.as_str()),
@@ -491,9 +513,11 @@ fn txn12_multiple_writes_same_key_rollback_restores_original() {
     backend.insert("t12b", 1, balance_map(42)).expect("seed");
 
     backend.begin("tx1").expect("begin");
-    backend.update("t12b", 1, balance_map(100)).expect("upd 1");
-    backend.update("t12b", 1, balance_map(200)).expect("upd 2");
-    backend.update("t12b", 1, balance_map(300)).expect("upd 3");
+    for v in [100, 200, 300] {
+        backend
+            .update_with_txn("t12b", 1, balance_map(v), Some("tx1"))
+            .expect("upd in txn");
+    }
 
     backend.rollback("tx1").expect("rollback");
 
@@ -550,8 +574,11 @@ fn scenario2_rollback_cache_not_stale() {
     backend.insert("s2b", 1, balance_map(100)).expect("seed");
 
     backend.begin("tx1").expect("begin");
-    // update 后缓存被写入新值 999
-    backend.update("s2b", 1, balance_map(999)).expect("update");
+    // update 后缓存被写入新值 999（事务内写必须走 _with_txn 变体——
+    // autocommit 版不进快照，rollback 撤不掉）
+    backend
+        .update_with_txn("s2b", 1, balance_map(999), Some("tx1"))
+        .expect("update");
     let _during = backend.get("s2b", 1).unwrap().expect("in-txn get");
     assert_eq!(extract_balance(&_during), 999, "事务中读到 999");
 
@@ -648,8 +675,12 @@ fn scenario4_update_then_delete_in_txn_rollback() {
     backend.insert("s4c", 1, balance_map(100)).expect("seed");
 
     backend.begin("tx1").expect("begin");
-    backend.update("s4c", 1, balance_map(200)).expect("update");
-    backend.delete("s4c", 1).expect("delete");
+    backend
+        .update_with_txn("s4c", 1, balance_map(200), Some("tx1"))
+        .expect("update");
+    backend
+        .delete_with_txn("s4c", 1, Some("tx1"))
+        .expect("delete");
 
     backend.rollback("tx1").expect("rollback");
 
@@ -787,7 +818,7 @@ fn scenario7_commit_survives_restart() {
             table: "persist_t".into(),
             ..Default::default()
         };
-        let txn_id = extract_txn_id(&db.execute(&begin).expect("begin"));
+        let txn_id = extract_txn_id(&exec_db(&db, &begin).expect("begin"));
 
         let insert = DsqpRequest {
             operation: DsqpOperation::Insert,
@@ -796,7 +827,7 @@ fn scenario7_commit_survives_restart() {
             via: HashMap::from([("transaction_id".into(), txn_id.clone())]),
             ..Default::default()
         };
-        db.execute(&insert).expect("insert in txn");
+        exec_db(&db, &insert).expect("insert in txn");
 
         let commit = DsqpRequest {
             operation: DsqpOperation::Commit,
@@ -804,7 +835,7 @@ fn scenario7_commit_survives_restart() {
             data: json!({"transaction_id": txn_id}),
             ..Default::default()
         };
-        db.execute(&commit).expect("commit");
+        exec_db(&db, &commit).expect("commit");
         // 显式 flush + drop 确保 Windows 文件句柄释放
         db.flush().expect("flush before drop");
     }
@@ -815,18 +846,23 @@ fn scenario7_commit_survives_restart() {
     {
         let _g = ENTITY_LOCK.lock();
         let db = PksDb::open_path(&path).expect("reopen 失败");
-        db.create_table(EntityDef {
+        // schema 随 open_path 自动恢复；re-create 仅作容错（拒绝覆盖=已恢复，跳过）
+        if let Err(e) = db.create_table(EntityDef {
             table_name: "persist_t".into(),
             ..Default::default()
-        })
-        .expect("re-create_table");
+        }) {
+            assert!(
+                e.to_string().contains("already exists"),
+                "re-create 失败应为已存在（schema 已恢复），实际: {e}"
+            );
+        }
 
         let select = DsqpRequest {
             operation: DsqpOperation::Select,
             table: "persist_t".into(),
             ..Default::default()
         };
-        let resp = db.execute(&select).expect("select");
+        let resp = exec_db(&db, &select).expect("select");
         assert!(
             resp.total.unwrap_or(0) >= 1,
             "commit 后重启数据应可见, total={:?}",
@@ -859,7 +895,7 @@ fn scenario7_rollback_not_visible_after_flush() {
             data: json!({"name": "original"}),
             ..Default::default()
         };
-        db.execute(&seed).expect("seed insert");
+        exec_db(&db, &seed).expect("seed insert");
         db.flush().expect("seed flush");
 
         // 事务内 update 后 rollback
@@ -868,7 +904,7 @@ fn scenario7_rollback_not_visible_after_flush() {
             table: "rb_t".into(),
             ..Default::default()
         };
-        let txn_id = extract_txn_id(&db.execute(&begin).expect("begin"));
+        let txn_id = extract_txn_id(&exec_db(&db, &begin).expect("begin"));
 
         let update = DsqpRequest {
             operation: DsqpOperation::Update,
@@ -877,7 +913,7 @@ fn scenario7_rollback_not_visible_after_flush() {
             via: HashMap::from([("transaction_id".into(), txn_id.clone())]),
             ..Default::default()
         };
-        db.execute(&update).expect("update in txn");
+        exec_db(&db, &update).expect("update in txn");
 
         let rollback = DsqpRequest {
             operation: DsqpOperation::Rollback,
@@ -885,7 +921,7 @@ fn scenario7_rollback_not_visible_after_flush() {
             data: json!({"transaction_id": txn_id}),
             ..Default::default()
         };
-        db.execute(&rollback).expect("rollback");
+        exec_db(&db, &rollback).expect("rollback");
         db.flush().expect("post-rollback flush");
     }
     // Windows 下 mmap / GC 线程句柄释放需要短暂等待
@@ -895,18 +931,22 @@ fn scenario7_rollback_not_visible_after_flush() {
     {
         let _g = ENTITY_LOCK.lock();
         let db = PksDb::open_path(&path).expect("reopen");
-        db.create_table(EntityDef {
+        if let Err(e) = db.create_table(EntityDef {
             table_name: "rb_t".into(),
             ..Default::default()
-        })
-        .expect("re-create_table");
+        }) {
+            assert!(
+                e.to_string().contains("already exists"),
+                "re-create 失败应为已存在（schema 已恢复），实际: {e}"
+            );
+        }
 
         let select = DsqpRequest {
             operation: DsqpOperation::Select,
             table: "rb_t".into(),
             ..Default::default()
         };
-        let resp = db.execute(&select).expect("select");
+        let resp = exec_db(&db, &select).expect("select");
         assert!(resp.total.unwrap_or(0) >= 1, "预置数据应存在");
         // 验证值为 original（非 modified）
         let name_val = resp
@@ -943,7 +983,7 @@ fn scenario8_saga_insert_without_compensation_skipped() {
         ..Default::default()
     };
 
-    let resp = db.execute(&req).expect("saga 不应 panic");
+    let resp = exec_db(&db, &req).expect("saga 不应 panic");
     assert_eq!(resp.status, "error", "saga 应失败");
     assert_eq!(
         resp.data[0].get("compensated").and_then(|v| v.as_bool()),
@@ -957,7 +997,7 @@ fn scenario8_saga_insert_without_compensation_skipped() {
         table: "s8a".into(),
         ..Default::default()
     };
-    let after = db.execute(&select).expect("select");
+    let after = exec_db(&db, &select).expect("select");
     assert!(
         after.total.unwrap_or(0) >= 1,
         "无补偿的 insert 数据应残留（当前设计：insert 无快照自动补偿）"

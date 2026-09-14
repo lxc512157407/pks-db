@@ -367,6 +367,7 @@ fn bug_19_018_numeric_sorting_boundary() {
     req.order_by = vec![pks_db::protocol::OrderBy {
         field: "value".to_string(),
         direction: SortDirection::Asc,
+        nulls_first: None,
     }];
 
     let result = db.execute(&req);
@@ -389,6 +390,7 @@ fn bug_19_019_mixed_type_sorting() {
     req.order_by = vec![pks_db::protocol::OrderBy {
         field: "value".to_string(),
         direction: SortDirection::Desc,
+            nulls_first: None,
     }];
 
     let result = db.execute(&req);

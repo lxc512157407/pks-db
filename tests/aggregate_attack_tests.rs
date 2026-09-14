@@ -24,6 +24,20 @@ use std::collections::HashMap;
 // 辅助函数
 // ============================================================================
 
+/// DSQP 管道带权限闸门（anonymous 缺 Insert/Aggregate 授权），本文件聚焦
+/// 聚合攻击场景而非认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("aggregate-attack-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
 fn create_test_db_with_aggregation_data() -> PksDb {
     let db = PksDb::open_memory().expect("open_memory failed");
 
@@ -88,7 +102,7 @@ fn create_test_db_with_aggregation_data() -> PksDb {
             }),
             ..Default::default()
         };
-        db.execute(&insert)
+        exec_db(&db, &insert)
             .unwrap_or_else(|_| panic!("insert {} failed", i));
     }
 
@@ -133,7 +147,7 @@ fn count_star_on_empty_table() {
         ..Default::default()
     };
 
-    let result = db.execute(&agg_request);
+    let result = exec_db(&db, &agg_request);
 
     // 空表的COUNT(*)应该返回0
     assert!(result.is_ok(), "空表COUNT(*)应该成功");
@@ -164,7 +178,7 @@ fn sum_with_null_values() {
         ..Default::default()
     };
 
-    let _insert_result = db.execute(&insert_null);
+    let _insert_result = exec_db(&db, &insert_null);
 
     // 执行SUM聚合
     let agg_request = DsqpRequest {
@@ -182,7 +196,7 @@ fn sum_with_null_values() {
         ..Default::default()
     };
 
-    let result = db.execute(&agg_request);
+    let result = exec_db(&db, &agg_request);
 
     // NULL值应该被正确处理
     assert!(
@@ -214,7 +228,7 @@ fn avg_with_extreme_values() {
             }),
             ..Default::default()
         };
-        db.execute(&insert).ok(); // 允许失败
+        exec_db(&db, &insert).ok(); // 允许失败
     }
 
     // 执行AVG聚合
@@ -233,7 +247,7 @@ fn avg_with_extreme_values() {
         ..Default::default()
     };
 
-    let result = db.execute(&agg_request);
+    let result = exec_db(&db, &agg_request);
 
     // 极端值应该被正确处理
     assert!(
@@ -265,7 +279,7 @@ fn min_max_with_negative_values() {
             }),
             ..Default::default()
         };
-        db.execute(&insert).expect("insert failed");
+        exec_db(&db, &insert).expect("insert failed");
     }
 
     // 执行MIN和MAX聚合
@@ -291,7 +305,7 @@ fn min_max_with_negative_values() {
         ..Default::default()
     };
 
-    let result = db.execute(&agg_request);
+    let result = exec_db(&db, &agg_request);
 
     assert!(result.is_ok(), "MIN/MAX对负值应该成功");
 }
@@ -317,7 +331,7 @@ fn group_by_with_null_group_key() {
         ..Default::default()
     };
 
-    db.execute(&insert_null_key).ok();
+    exec_db(&db, &insert_null_key).ok();
 
     // 按product分组
     let agg_request = DsqpRequest {
@@ -335,7 +349,7 @@ fn group_by_with_null_group_key() {
         ..Default::default()
     };
 
-    let result = db.execute(&agg_request);
+    let result = exec_db(&db, &agg_request);
 
     // NULL分组键应该被正确处理
     assert!(
@@ -369,7 +383,7 @@ fn group_by_with_special_characters() {
             }),
             ..Default::default()
         };
-        db.execute(&insert).ok();
+        exec_db(&db, &insert).ok();
     }
 
     // 按product分组
@@ -388,7 +402,7 @@ fn group_by_with_special_characters() {
         ..Default::default()
     };
 
-    let result = db.execute(&agg_request);
+    let result = exec_db(&db, &agg_request);
 
     // 特殊字符分组应该被正确处理
     assert!(
@@ -414,7 +428,7 @@ fn group_by_with_empty_string() {
         ..Default::default()
     };
 
-    db.execute(&insert_empty).ok();
+    exec_db(&db, &insert_empty).ok();
 
     // 按product分组
     let agg_request = DsqpRequest {
@@ -432,7 +446,7 @@ fn group_by_with_empty_string() {
         ..Default::default()
     };
 
-    let result = db.execute(&agg_request);
+    let result = exec_db(&db, &agg_request);
 
     // 空字符串分组应该被正确处理
     assert!(
@@ -462,7 +476,7 @@ fn having_with_null_aggregate_result() {
         ..Default::default()
     };
 
-    db.execute(&insert_all_null).ok();
+    exec_db(&db, &insert_all_null).ok();
 
     // 使用HAVING过滤SUM结果
     let mut having_conditions = HashMap::new();
@@ -483,7 +497,7 @@ fn having_with_null_aggregate_result() {
         ..Default::default()
     };
 
-    let result = db.execute(&agg_request);
+    let result = exec_db(&db, &agg_request);
 
     // HAVING对NULL聚合结果应该有明确处理
     assert!(
@@ -524,7 +538,7 @@ fn having_with_complex_conditions() {
         ..Default::default()
     };
 
-    let result = db.execute(&agg_request);
+    let result = exec_db(&db, &agg_request);
 
     // 复杂HAVING条件应该被正确处理
     assert!(
@@ -557,7 +571,7 @@ fn having_with_invalid_operators() {
         ..Default::default()
     };
 
-    let result = db.execute(&agg_request);
+    let result = exec_db(&db, &agg_request);
 
     // 无效操作符应该被正确处理
     assert!(
@@ -612,7 +626,7 @@ fn multiple_aggregates_in_single_request() {
         ..Default::default()
     };
 
-    let result = db.execute(&agg_request);
+    let result = exec_db(&db, &agg_request);
 
     assert!(result.is_ok(), "多字段聚合应该成功");
     let response = result.unwrap();
@@ -654,7 +668,7 @@ fn aggregate_with_nonexistent_field() {
         ..Default::default()
     };
 
-    let result = db.execute(&agg_request);
+    let result = exec_db(&db, &agg_request);
 
     // 不存在字段的聚合应该被正确处理
     assert!(
@@ -683,7 +697,7 @@ fn group_by_with_nonexistent_field() {
         ..Default::default()
     };
 
-    let result = db.execute(&agg_request);
+    let result = exec_db(&db, &agg_request);
 
     // 按不存在字段分组应该被正确处理
     assert!(
@@ -714,7 +728,7 @@ fn aggregate_with_large_dataset() {
             }),
             ..Default::default()
         };
-        db.execute(&insert)
+        exec_db(&db, &insert)
             .unwrap_or_else(|_| panic!("insert {} failed", i));
     }
 
@@ -741,7 +755,7 @@ fn aggregate_with_large_dataset() {
         ..Default::default()
     };
 
-    let result = db.execute(&agg_request);
+    let result = exec_db(&db, &agg_request);
 
     // 大数据量聚合应该成功
     assert!(result.is_ok(), "大数据量聚合应该成功");
@@ -765,7 +779,7 @@ fn aggregate_with_empty_aggregate_spec() {
         ..Default::default()
     };
 
-    let result = db.execute(&agg_request);
+    let result = exec_db(&db, &agg_request);
 
     // 空聚合规格应该被正确处理
     assert!(

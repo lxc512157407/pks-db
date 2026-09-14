@@ -950,6 +950,23 @@ fn preprocess_script(script: &str) -> String {
     out
 }
 
+/// `{DATA_DIR}` 占位替换（2026-09-15，copy/ 语料 52 条 0 行 mismatch 解锁）。
+///
+/// DuckDB 语料的 `{DATA_DIR}` 指向 DuckDB 仓库根 `data/` 测试数据目录
+///（gh api 通道搬运至语料仓 `<corpus_root>/../duckdb-data/`，见
+/// scripts/fetch_duckdb_data_dir.sh）。目录不存在时保持占位原样——语句
+/// 照常 exec_err（与数据未搬运前行为一致，不毒化台账）。
+fn replace_data_dir(script: &str, corpus_root: &std::path::Path) -> String {
+    let data_dir = corpus_root
+        .parent()
+        .map(|p| p.join("duckdb-data"))
+        .unwrap_or_else(|| std::path::PathBuf::from("duckdb-data"));
+    if !data_dir.join("csv").is_dir() {
+        return script.to_string();
+    }
+    script.replace("{DATA_DIR}", &data_dir.to_string_lossy().replace('\\', "/"))
+}
+
 /// 经典语料的 `onlyif X halt` 惯用法：条件挂在 halt 前置的 Record::Condition 里
 /// （parser 只把累积条件挂进 statement/query 本体，halt 不消费）——
 /// crate 的 run_multi_async 对 halt 无条件 break，会把"onlyif mssql halt"
@@ -1034,7 +1051,9 @@ async fn run_file(path: &Path, rel: &str, corpus_root: &Path, ledger: &mut Ledge
     if ext.unknown_directives > 0 {
         ledger.bump("ext_unknown_directive");
     }
-    let records = match parse::<DefaultColumnType>(&preprocess_script(&script)) {
+    let records = match parse::<DefaultColumnType>(&preprocess_script(&replace_data_dir(
+        &script, corpus_root,
+    ))) {
         Ok(r) => r,
         Err(e) => {
             ledger.add(rel, 0, "file_parse_error", "", format!("SLT 解析失败: {e}"));

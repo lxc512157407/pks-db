@@ -23,6 +23,21 @@ use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest, RequestMeta};
 use serde_json::json;
 
+/// DSQP 管道带权限闸门（anonymous 缺写授权），本文件聚焦 路由分发 而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("dispatch-route-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 /// 创建内存 PksDb 并注册 users 表。
 fn make_db() -> PksDb {
     let db = PksDb::open_memory().expect("open_memory 失败");
@@ -67,7 +82,7 @@ fn update_route_executes() {
     let db = make_db();
     let mut r = req(DsqpOperation::Update, "users");
     r.data = json!({"id": 1, "name": "alice"});
-    let result = db.execute(&r);
+    let result = exec_db(&db, &r);
     assert!(result.is_ok(), "Update 路由应执行: {:?}", result.err());
 }
 
@@ -75,7 +90,7 @@ fn update_route_executes() {
 #[test]
 fn delete_route_executes() {
     let db = make_db();
-    let result = db.execute(&req(DsqpOperation::Delete, "users"));
+    let result = exec_db(&db, &req(DsqpOperation::Delete, "users"));
     assert!(result.is_ok(), "Delete 路由应执行: {:?}", result.err());
 }
 
@@ -85,7 +100,7 @@ fn upsert_route_executes() {
     let db = make_db();
     let mut r = req(DsqpOperation::Upsert, "users");
     r.data = json!({"id": 1, "name": "bob"});
-    let result = db.execute(&r);
+    let result = exec_db(&db, &r);
     assert!(result.is_ok(), "Upsert 路由应执行: {:?}", result.err());
 }
 
@@ -93,7 +108,7 @@ fn upsert_route_executes() {
 #[test]
 fn aggregate_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::Aggregate, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::Aggregate, "users"));
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -104,7 +119,7 @@ fn aggregate_route_executes() {
 #[test]
 fn restore_without_meta_why_returns_meta_why_required() {
     let db = make_db();
-    let result = db.execute(&req(DsqpOperation::Restore, "users"));
+    let result = exec_db(&db, &req(DsqpOperation::Restore, "users"));
     let resp = result.expect("Restore 缺意图声明应返回 Ok(error_response)");
     assert_eq!(resp.status, "error");
     assert_eq!(
@@ -123,8 +138,7 @@ fn restore_with_meta_why_returns_pending() {
         why: Some("disaster_recovery".into()),
         ..Default::default()
     });
-    let resp = db
-        .execute(&r)
+    let resp = exec_db(&db, &r)
         .expect("Restore 首发应返回 Ok(pending_response)");
     assert_eq!(
         resp.status, "pending_confirmation",
@@ -143,7 +157,7 @@ fn text_search_route_executes() {
     let db = make_db();
     let mut r = req(DsqpOperation::TextSearch, "users");
     r.query_text = Some("alice".into());
-    let _ = db.execute(&r);
+    let _ = exec_db(&db, &r);
 }
 
 /// HybridSearch 路由。
@@ -152,7 +166,7 @@ fn hybrid_search_route_executes() {
     let db = make_db();
     let mut r = req(DsqpOperation::HybridSearch, "users");
     r.query_text = Some("alice".into());
-    let _ = db.execute(&r);
+    let _ = exec_db(&db, &r);
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -165,7 +179,7 @@ fn remember_route_executes() {
     let db = make_db();
     let mut r = req(DsqpOperation::Remember, "users");
     r.data = json!({"content": "hello"});
-    let _ = db.execute(&r);
+    let _ = exec_db(&db, &r);
 }
 
 /// Recall 路由。
@@ -174,28 +188,28 @@ fn recall_route_executes() {
     let db = make_db();
     let mut r = req(DsqpOperation::Recall, "users");
     r.query_text = Some("hello".into());
-    let _ = db.execute(&r);
+    let _ = exec_db(&db, &r);
 }
 
 /// Forget 路由。
 #[test]
 fn forget_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::Forget, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::Forget, "users"));
 }
 
 /// Observe 路由。
 #[test]
 fn observe_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::Observe, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::Observe, "users"));
 }
 
 /// Subscribe 路由。
 #[test]
 fn subscribe_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::Subscribe, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::Subscribe, "users"));
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -208,14 +222,14 @@ fn dedup_check_route_executes() {
     let db = make_db();
     let mut r = req(DsqpOperation::DedupCheck, "users");
     r.data = json!({"id": 1});
-    let _ = db.execute(&r);
+    let _ = exec_db(&db, &r);
 }
 
 /// DedupFind 路由。
 #[test]
 fn dedup_find_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::DedupFind, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::DedupFind, "users"));
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -226,14 +240,14 @@ fn dedup_find_route_executes() {
 #[test]
 fn auto_embed_config_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::AutoEmbedConfig, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::AutoEmbedConfig, "users"));
 }
 
 /// AutoEmbedStatus 路由。
 #[test]
 fn auto_embed_status_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::AutoEmbedStatus, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::AutoEmbedStatus, "users"));
 }
 
 /// AutoEmbed（执行文本→向量嵌入）路由 — 端到端：dispatch → execute_auto_embed → 向量。
@@ -243,7 +257,7 @@ fn auto_embed_route_executes_and_returns_vector() {
     let db = make_db();
     let mut r = req(DsqpOperation::AutoEmbed, "users");
     r.data = json!({"text": "hello route"});
-    let resp = db.execute(&r).expect("auto_embed 路由应成功");
+    let resp = exec_db(&db, &r).expect("auto_embed 路由应成功");
     assert_eq!(resp.status, "success");
     assert_eq!(resp.operation, "auto_embed");
     let vec = resp.data[0]["vector"]
@@ -262,14 +276,14 @@ fn create_view_route_executes() {
     let db = PksDb::open_memory().expect("open_memory 失败");
     let mut r = req(DsqpOperation::CreateView, "v1");
     r.query_text = Some("SELECT * FROM users".into());
-    let _ = db.execute(&r);
+    let _ = exec_db(&db, &r);
 }
 
 /// QueryView 路由（豁免表检查）。
 #[test]
 fn query_view_route_executes() {
     let db = PksDb::open_memory().expect("open_memory 失败");
-    let _ = db.execute(&req(DsqpOperation::QueryView, "v1"));
+    let _ = exec_db(&db, &req(DsqpOperation::QueryView, "v1"));
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -280,35 +294,35 @@ fn query_view_route_executes() {
 #[test]
 fn vector_range_search_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::VectorRangeSearch, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::VectorRangeSearch, "users"));
 }
 
 /// DedupVector 路由。
 #[test]
 fn dedup_vector_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::DedupVector, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::DedupVector, "users"));
 }
 
 /// BatchVectorSearch 路由。
 #[test]
 fn batch_vector_search_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::BatchVectorSearch, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::BatchVectorSearch, "users"));
 }
 
 /// VectorMerge 路由。
 #[test]
 fn vector_merge_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::VectorMerge, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::VectorMerge, "users"));
 }
 
 /// VectorStats 路由。
 #[test]
 fn vector_stats_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::VectorStats, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::VectorStats, "users"));
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -321,7 +335,7 @@ fn graph_add_edge_route_executes() {
     let db = make_db();
     let mut r = req(DsqpOperation::GraphAddEdge, "users");
     r.data = json!({"from": 1, "to": 2});
-    let _ = db.execute(&r);
+    let _ = exec_db(&db, &r);
 }
 
 /// GraphQueryEdge 路由。
@@ -330,21 +344,21 @@ fn graph_query_edge_route_executes() {
     let db = make_db();
     let mut r = req(DsqpOperation::GraphQueryEdge, "users");
     r.data = json!({"from": 1, "to": 2});
-    let _ = db.execute(&r);
+    let _ = exec_db(&db, &r);
 }
 
 /// GraphQueryDegree 路由。
 #[test]
 fn graph_query_degree_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::GraphQueryDegree, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::GraphQueryDegree, "users"));
 }
 
 /// GraphTopNodes 路由。
 #[test]
 fn graph_top_nodes_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::GraphTopNodes, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::GraphTopNodes, "users"));
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -357,42 +371,42 @@ fn kg_add_triple_route_executes() {
     let db = make_db();
     let mut r = req(DsqpOperation::KgAddTriple, "users");
     r.data = json!({"subject": "s", "predicate": "p", "object": "o"});
-    let _ = db.execute(&r);
+    let _ = exec_db(&db, &r);
 }
 
 /// KgQuery 路由。
 #[test]
 fn kg_query_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::KgQuery, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::KgQuery, "users"));
 }
 
 /// KgPathQuery 路由。
 #[test]
 fn kg_path_query_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::KgPathQuery, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::KgPathQuery, "users"));
 }
 
 /// KgTransitiveClosure 路由。
 #[test]
 fn kg_transitive_closure_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::KgTransitiveClosure, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::KgTransitiveClosure, "users"));
 }
 
 /// KgForwardReason 路由。
 #[test]
 fn kg_forward_reason_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::KgForwardReason, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::KgForwardReason, "users"));
 }
 
 /// KgStats 路由。
 #[test]
 fn kg_stats_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::KgStats, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::KgStats, "users"));
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -405,7 +419,7 @@ fn graph_rag_insert_route_executes() {
     let db = make_db();
     let mut r = req(DsqpOperation::GraphRagInsert, "users");
     r.data = json!({"content": "test"});
-    let _ = db.execute(&r);
+    let _ = exec_db(&db, &r);
 }
 
 /// GraphRagSearch 路由。
@@ -414,21 +428,21 @@ fn graph_rag_search_route_executes() {
     let db = make_db();
     let mut r = req(DsqpOperation::GraphRagSearch, "users");
     r.query_text = Some("test".into());
-    let _ = db.execute(&r);
+    let _ = exec_db(&db, &r);
 }
 
 /// GraphRagCommunities 路由。
 #[test]
 fn graph_rag_communities_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::GraphRagCommunities, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::GraphRagCommunities, "users"));
 }
 
 /// GraphRagBatchSearch 路由。
 #[test]
 fn graph_rag_batch_search_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::GraphRagBatchSearch, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::GraphRagBatchSearch, "users"));
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -439,21 +453,21 @@ fn graph_rag_batch_search_route_executes() {
 #[test]
 fn alt_index_build_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::AltIndexBuild, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::AltIndexBuild, "users"));
 }
 
 /// AltIndexLookup 路由。
 #[test]
 fn alt_index_lookup_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::AltIndexLookup, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::AltIndexLookup, "users"));
 }
 
 /// AltIndexStats 路由。
 #[test]
 fn alt_index_stats_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::AltIndexStats, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::AltIndexStats, "users"));
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -464,14 +478,14 @@ fn alt_index_stats_route_executes() {
 #[test]
 fn camal_tune_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::CamalTune, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::CamalTune, "users"));
 }
 
 /// CamalStatus 路由。
 #[test]
 fn camal_status_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::CamalStatus, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::CamalStatus, "users"));
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -484,28 +498,28 @@ fn columnar_insert_route_executes() {
     let db = PksDb::open_memory().expect("open_memory 失败");
     let mut r = req(DsqpOperation::ColumnarInsert, "col_table");
     r.data = json!({"id": 1});
-    let _ = db.execute(&r);
+    let _ = exec_db(&db, &r);
 }
 
 /// ColumnarScan 路由（豁免表检查）。
 #[test]
 fn columnar_scan_route_executes() {
     let db = PksDb::open_memory().expect("open_memory 失败");
-    let _ = db.execute(&req(DsqpOperation::ColumnarScan, "col_table"));
+    let _ = exec_db(&db, &req(DsqpOperation::ColumnarScan, "col_table"));
 }
 
 /// ColumnarAggregate 路由（豁免表检查）。
 #[test]
 fn columnar_aggregate_route_executes() {
     let db = PksDb::open_memory().expect("open_memory 失败");
-    let _ = db.execute(&req(DsqpOperation::ColumnarAggregate, "col_table"));
+    let _ = exec_db(&db, &req(DsqpOperation::ColumnarAggregate, "col_table"));
 }
 
 /// ColumnarFilter 路由（豁免表检查）。
 #[test]
 fn columnar_filter_route_executes() {
     let db = PksDb::open_memory().expect("open_memory 失败");
-    let _ = db.execute(&req(DsqpOperation::ColumnarFilter, "col_table"));
+    let _ = exec_db(&db, &req(DsqpOperation::ColumnarFilter, "col_table"));
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -516,38 +530,40 @@ fn columnar_filter_route_executes() {
 #[test]
 fn saga_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::Saga, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::Saga, "users"));
 }
 
 /// Pipeline 路由。
 #[test]
 fn pipeline_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::Pipeline, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::Pipeline, "users"));
 }
 
 /// DiskAnnSearch 路由。
 #[test]
 fn diskann_search_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::DiskAnnSearch, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::DiskAnnSearch, "users"));
 }
 
 /// Call 路由。
 #[test]
 fn call_route_executes() {
     let db = make_db();
-    let _ = db.execute(&req(DsqpOperation::Call, "users"));
+    let _ = exec_db(&db, &req(DsqpOperation::Call, "users"));
 }
 
 /// Actuate 路由（S3 前不在意图闸门内——白名单标记接线后移）。
 #[test]
 fn actuate_route_executes() {
     let db = make_db();
-    let result = db.execute(&req(DsqpOperation::Actuate, "users"));
-    let resp = result.expect("Actuate 应返回 Ok（业务校验或执行）");
-    // 无 target 的 Actuate 返回业务错误响应
-    assert_ne!(resp.status, "pending_confirmation");
+    let result = exec_db(&db, &req(DsqpOperation::Actuate, "users"));
+    // 无 target 的 Actuate：ValidationError（target 前置校验）或业务错误响应均算拒绝
+    match result {
+        Err(_) => {} // 前置校验拒绝，合法
+        Ok(resp) => assert_ne!(resp.status, "pending_confirmation"),
+    }
 }
 
 /// VectorCompact 带 meta.why 首发 → pending（v1.6 意图闸门挑战）。
@@ -559,8 +575,7 @@ fn vector_compact_with_meta_why_returns_pending() {
         why: Some("index_maintenance".into()),
         ..Default::default()
     });
-    let resp = db
-        .execute(&r)
+    let resp = exec_db(&db, &r)
         .expect("VectorCompact 首发应返回 Ok(pending)");
     assert_eq!(
         resp.status, "pending_confirmation",

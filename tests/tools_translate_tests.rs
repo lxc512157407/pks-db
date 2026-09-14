@@ -160,7 +160,7 @@ fn parse_select_dot_and_plain_mixed() {
         json!("orders.date"),
         json!("age"),
     ];
-    let fields = parse_select(&select, "users");
+    let fields = parse_select(&select, "users", None);
     assert_eq!(fields["users"], vec!["name", "age"]);
     assert_eq!(fields["orders"], vec!["amount", "date"]);
 }
@@ -168,7 +168,7 @@ fn parse_select_dot_and_plain_mixed() {
 /// 测试 parse_select：空数组返回空 HashMap。
 #[test]
 fn parse_select_empty_returns_empty() {
-    let fields = parse_select(&[], "users");
+    let fields = parse_select(&[], "users", None);
     assert!(fields.is_empty());
 }
 
@@ -176,7 +176,7 @@ fn parse_select_empty_returns_empty() {
 #[test]
 fn parse_select_non_string_items_skipped() {
     let select = vec![json!("name"), json!(42), json!(true), json!(null)];
-    let fields = parse_select(&select, "users");
+    let fields = parse_select(&select, "users", None);
     assert_eq!(fields["users"], vec!["name"]);
 }
 
@@ -184,7 +184,7 @@ fn parse_select_non_string_items_skipped() {
 #[test]
 fn parse_select_empty_string_skipped() {
     let select = vec![json!(""), json!("name")];
-    let fields = parse_select(&select, "users");
+    let fields = parse_select(&select, "users", None);
     assert_eq!(fields["users"], vec!["name"]);
 }
 
@@ -192,7 +192,7 @@ fn parse_select_empty_string_skipped() {
 #[test]
 fn parse_select_empty_table_part_skipped() {
     let select = vec![json!(".field"), json!("name")];
-    let fields = parse_select(&select, "users");
+    let fields = parse_select(&select, "users", None);
     assert_eq!(fields["users"], vec!["name"]);
     assert!(!fields.contains_key(""));
 }
@@ -201,7 +201,7 @@ fn parse_select_empty_table_part_skipped() {
 #[test]
 fn parse_select_empty_field_part_skipped() {
     let select = vec![json!("orders."), json!("name")];
-    let fields = parse_select(&select, "users");
+    let fields = parse_select(&select, "users", None);
     assert_eq!(fields["users"], vec!["name"]);
     assert!(!fields.contains_key("orders"));
 }
@@ -210,7 +210,7 @@ fn parse_select_empty_field_part_skipped() {
 #[test]
 fn parse_select_multiple_tables_grouped() {
     let select = vec![json!("a.x"), json!("b.y"), json!("a.z"), json!("b.w")];
-    let fields = parse_select(&select, "main");
+    let fields = parse_select(&select, "main", None);
     assert_eq!(fields["a"], vec!["x", "z"]);
     assert_eq!(fields["b"], vec!["y", "w"]);
     assert!(!fields.contains_key("main"));

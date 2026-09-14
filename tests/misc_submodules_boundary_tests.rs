@@ -333,7 +333,8 @@ fn entity_schema_deserialize_empty_bytes_reports_schema_context() {
     // Act
     let result = deserialize_entity(bytes);
 
-    // Assert
+    // Assert（错误文案已按 i18n 政策英文化——与 crate 内
+    // entity_boundary_tests::schema_deserialize_empty_bytes_errors 同口径）
     match result {
         Err(pks_db::PksError::Internal(message)) => {
             assert!(
@@ -341,7 +342,7 @@ fn entity_schema_deserialize_empty_bytes_reports_schema_context() {
                 "错误应说明 schema 上下文: {message}"
             );
             assert!(
-                message.contains("反序列化"),
+                message.contains("deserialization"),
                 "错误应说明反序列化失败: {message}"
             );
         }
@@ -366,7 +367,7 @@ fn entity_schema_deserialize_corrupt_bytes_reports_internal_error(#[case] bytes:
     match result {
         Err(pks_db::PksError::Internal(message)) => {
             assert!(
-                message.contains("schema 反序列化失败"),
+                message.contains("deserialization failed"),
                 "错误上下文不完整: {message}"
             );
         }
@@ -501,10 +502,11 @@ fn ffi_execute_invalid_utf8_input_returns_structured_error_response() {
     assert!(!ptr.is_null(), "解析错误也应返回错误响应指针");
     assert_eq!(response["status"], json!("error"), "status 应为 error");
     assert!(
+        // ffi 错误前缀 "JSON parse error"（src/ffi.rs:266，英文口径）
         response["error"]
             .as_str()
             .unwrap_or_default()
-            .contains("JSON 解析错误"),
+            .contains("JSON parse error"),
         "错误消息应包含 JSON 解析错误，实际: {}",
         response["error"]
     );
@@ -575,7 +577,8 @@ fn metrics_snapshot_avg_latency_handles_boundary_counts(
         query_count,
         error_count: 0,
         total_latency_us,
-    };
+    
+        replication_lag: Vec::new(),};
 
     // Act
     let avg = snapshot.avg_latency_us();
@@ -698,7 +701,7 @@ fn mcp_parse_select_ignores_empty_non_string_and_incomplete_dot_fields() {
     ];
 
     // Act
-    let fields = parse_select(&select, "users");
+    let fields = parse_select(&select, "users", None);
 
     // Assert
     assert_eq!(

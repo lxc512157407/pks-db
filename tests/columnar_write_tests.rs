@@ -40,7 +40,7 @@ mod columnar_create_tests {
         assert!(result.is_err(), "空列定义应该返回错误");
         let err = result.unwrap_err();
         assert!(
-            err.to_string().contains("columns") || err.to_string().contains("不能为空"),
+            err.to_string().contains("columns") || err.to_string().contains("must not be empty"),
             "错误消息应该明确"
         );
     }
@@ -209,7 +209,7 @@ mod columnar_insert_tests {
         assert!(result.is_err(), "空行数组应该返回错误");
         let err = result.unwrap_err();
         assert!(
-            err.to_string().contains("rows") || err.to_string().contains("不能为空"),
+            err.to_string().contains("rows") || err.to_string().contains("must not be empty"),
             "错误消息应该明确"
         );
     }
@@ -238,7 +238,7 @@ mod columnar_insert_tests {
         assert!(result.is_err(), "不存在的表应该返回错误");
         let err = result.unwrap_err();
         assert!(
-            err.to_string().contains("不存在") || err.to_string().contains("未找到"),
+            err.to_string().contains("not found") || err.to_string().contains("not found"),
             "错误消息应该说明表不存在"
         );
     }

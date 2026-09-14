@@ -182,11 +182,16 @@ fn entity_transitive_join() {
 }
 
 #[test]
-fn entity_no_path() {
+fn entity_transitive_path_via_bidirectional_edges() {
     let (_eg, rg) = setup_test_entities();
-    // products 没有到 roles 的出边
+    // §3.3 反向边补全后（register_entity 顺序无关重建），products 虽无到
+    // roles 的正向出边，但可经 products→orders→users→roles 三跳传递可达。
     let path = find_join_path(&rg, "products", "roles", None);
-    assert!(path.is_none());
+    let path = path.expect("双向关联后 products 应传递可达 roles");
+    assert_eq!(path.len(), 3, "应为三跳：orders/users/roles");
+    assert_eq!(path[0].table, "orders");
+    assert_eq!(path[1].table, "users");
+    assert_eq!(path[2].table, "roles");
 }
 
 #[test]

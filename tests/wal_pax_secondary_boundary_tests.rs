@@ -826,8 +826,8 @@ fn pax_backend_scan_nonexistent_table_returns_storage_error() {
         "应返回 StorageError，实际: {err:?}"
     );
     assert!(
-        err.to_string().contains("不存在"),
-        "错误消息应提及表不存在，实际: {err}"
+        err.to_string().contains("not found"),
+        "错误消息应提及表不存在（i18n 英文化后），实际: {err}"
     );
 }
 

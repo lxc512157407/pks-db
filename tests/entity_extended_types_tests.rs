@@ -28,8 +28,8 @@ fn date_invalid_month_rejected() {
     for bad_month in [0u32, 13, 255] {
         let err = ExtendedValue::date(2024, bad_month, 15).unwrap_err();
         assert!(
-            err.contains("month"),
-            "月份 {bad_month} 错误消息应含 month：{err}"
+            err.contains("Invalid date"),
+            "月份 {bad_month} 错误消息应标记非法日期：{err}"
         );
     }
 }
@@ -38,7 +38,7 @@ fn date_invalid_month_rejected() {
 fn date_invalid_day_rejected() {
     for bad_day in [0u32, 32, 99] {
         let err = ExtendedValue::date(2024, 6, bad_day).unwrap_err();
-        assert!(err.contains("day"), "日 {bad_day} 错误消息应含 day：{err}");
+        assert!(err.contains("Invalid date"), "日 {bad_day} 错误消息应标记非法日期：{err}");
     }
 }
 

@@ -105,23 +105,29 @@ fn parse_filter_newline_key_preserved_in_eq() {
     }
 }
 
-/// 超大 $in 数组（10_001 元素）应被完整构造为 FilterOp::In，
-/// 验证 DoS 防护：解析超大数组不应 panic 或栈溢出。
-/// 注：$in 元素本身不递归累加条件数，故不触发 MAX_TOTAL_CONDITIONS 降级。
+/// 超大 $in 数组的 DoS 防护（Bug 8）：超 MAX_IN_LIST_ITEMS(10_000) 降级为
+/// Eq(Null)（永不匹配），恰在上限内的数组完整保留。
 #[test]
 fn parse_filter_huge_in_array_constructed_without_panic() {
-    // Arrange — 10_001 元素的大数组
-    let huge_array: Vec<Value> = (0..10_001).map(|i| json!(i)).collect();
-    let value = json!({ "$in": huge_array });
-
-    // Act
-    let op = parse_filter("field", &value);
-
-    // Assert — 数组完整保留，无崩溃
-    match op {
-        FilterOp::In(arr) => assert_eq!(arr.len(), 10_001, "$in 应完整保留 10_001 元素"),
+    // Arrange — 恰在上限：10_000 元素完整保留
+    let at_limit: Vec<Value> = (0..10_000).map(|i| json!(i)).collect();
+    match parse_filter("field", &json!({ "$in": at_limit })) {
+        FilterOp::In(arr) => assert_eq!(arr.len(), 10_000, "10_000 元素应完整保留"),
         other => panic!("期望 In，实际 {:?}", other),
     }
+
+    // Arrange — 超限：10_001 元素安全降级
+    let over_limit: Vec<Value> = (0..10_001).map(|i| json!(i)).collect();
+
+    // Act
+    let op = parse_filter("field", &json!({ "$in": over_limit }));
+
+    // Assert — 降级为 Eq(Null)（永不匹配），不 panic 不栈溢出
+    assert!(
+        matches!(op, FilterOp::Eq(Value::Null)),
+        "超限 $in 应降级 Eq(Null)，实际 {:?}",
+        op
+    );
 }
 
 /// $between 传入反向区间（lo > hi）应原样构造，不报错——
@@ -464,8 +470,8 @@ fn operation_from_str_surrounding_whitespace_rejected() {
     assert!(result.is_err(), "前后空格应被拒绝（实现不做 trim）");
     let err = result.unwrap_err();
     assert!(
-        err.contains("未知操作"),
-        "错误消息应说明未知操作，实际: {}",
+        err.contains("unknown operation"),
+        "错误消息应说明未知操作（i18n 英文化后），实际: {}",
         err
     );
     assert!(
@@ -487,7 +493,7 @@ fn operation_from_str_unknown_includes_input_in_message() {
     // Assert
     let err = result.expect_err("未知操作应返回 Err");
     assert!(err.contains("totally_made_up_op"), "错误消息应包含原始输入");
-    assert!(err.contains("未知操作"), "错误消息应说明是未知操作");
+    assert!(err.contains("unknown operation"), "错误消息应说明是未知操作（i18n 英文化后）");
 }
 
 /// FromStr 空字符串应返回错误（非 panic）。
@@ -498,7 +504,7 @@ fn operation_from_str_empty_string_returns_error_not_panic() {
 
     // Assert
     let err = result.expect_err("空字符串应返回 Err");
-    assert!(err.contains("未知操作"), "空字符串应落入未知操作分支");
+    assert!(err.contains("unknown operation"), "空字符串应落入未知操作分支（i18n 英文化后）");
 }
 
 /// Display 与 FromStr 应对所有变体保持双向一致。
@@ -705,14 +711,15 @@ fn response_from_error_validation_error_maps_to_invalid_request() {
 /// from_error 对未明确映射的 PksError 变体应回退到 DsqpErrorCode::EngineError。
 #[test]
 fn response_from_error_unmapped_falls_back_to_engine_error() {
-    // Arrange — StorageError 等未明确映射的变体走默认分支
+    // Arrange — CapacityExceeded 已有明确映射（资源耗尽类）；
+    // 未映射变体测试改用真正无映射的变体
     let err = PksError::CapacityExceeded("too big".into());
 
     // Act
     let resp = DsqpResponse::from_error("insert", "users", &err);
 
-    // Assert
-    assert_eq!(resp.error_code, Some(DsqpErrorCode::EngineError));
+    // Assert — CapacityExceeded 已有明确映射：BatchLimitExceeded（资源耗尽类）
+    assert_eq!(resp.error_code, Some(DsqpErrorCode::BatchLimitExceeded));
 }
 
 /// DsqpError Display 输出应包含错误码字符串和消息文本。

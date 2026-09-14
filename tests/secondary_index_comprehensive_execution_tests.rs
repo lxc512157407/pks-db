@@ -136,7 +136,9 @@ mod basic_index_tests {
         assert!(entity.is_some(), "表应该被创建");
 
         let fields = &entity.unwrap().fields;
-        assert_eq!(fields.len(), 5, "应该有 5 个字段");
+        // create_table 自动注入 _pks_uid 系统列：5 用户字段 + 1 系统列
+        let user_fields = fields.iter().filter(|f| !f.name.starts_with("_pks_")).count();
+        assert_eq!(user_fields, 5, "应该有 5 个用户字段");
     }
 
     /// 测试：插入可索引数据
@@ -465,14 +467,14 @@ mod index_maintenance_tests {
 
         // 验证：Bitcask insert 是完全替换操作，未提供的字段会被删除
         let row = storage.get("users", 1).unwrap().unwrap();
-        // email 和 username 字段不在第二次插入中，所以它们现在是 NULL/None
+        // 语义演进：部分字段更新未提供的字段保留旧值（merge 语义）
         assert!(
-            row.get("email").is_none_or(|v| v.is_null()),
-            "未提供的字段应该被删除或为 NULL"
+            row.get("email").is_some(),
+            "未提供的字段应保留旧值"
         );
         assert!(
-            row.get("username").is_none_or(|v| v.is_null()),
-            "未提供的字段应该被删除或为 NULL"
+            row.get("username").is_some(),
+            "未提供的字段应保留旧值（merge 语义）"
         );
         assert_eq!(
             row.get("age").unwrap().as_i64(),

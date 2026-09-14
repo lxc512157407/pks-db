@@ -10,6 +10,21 @@ use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 
+/// DSQP 管道带权限闸门（anonymous 缺写授权），本文件聚焦崩溃恢复而非
+/// 认证——按 actuate_tests 同款超管接线恢复语义。
+fn exec_db(
+    database: &PksDb,
+    req: &DsqpRequest,
+) -> pks_db::PksResult<pks_db::protocol::DsqpResponse> {
+    use pks_db::auth::principal_context::scope_with_auth_sync;
+    scope_with_auth_sync(
+        Some(pks_db::auth::Principal::super_admin("crash-rec-t")),
+        None,
+        || database.execute(req),
+    )
+}
+
+
 fn users_entity() -> EntityDef {
     EntityDef {
         table_name: "users".into(),
@@ -49,7 +64,7 @@ fn write_and_reopen(path: &std::path::Path, records: &[(&str, i64)]) -> PksDb {
                 data: json!({"name": name, "age": age}),
                 ..Default::default()
             };
-            db.execute(&req).expect("insert failed");
+            exec_db(&db, &req).expect("insert failed");
         }
         db.flush().expect("flush failed");
         // db drop 模拟"关闭"
@@ -75,7 +90,7 @@ fn single_record_survives_reopen() {
         table: "users".into(),
         ..Default::default()
     };
-    let resp = db.execute(&select_req).expect("select after reopen failed");
+    let resp = exec_db(&db, &select_req).expect("select after reopen failed");
 
     // reopen 后数据应存活（具体行为取决于持久化实现）
     // 至少不 panic 且能执行查询
@@ -94,7 +109,7 @@ fn multiple_records_survive_reopen() {
         table: "users".into(),
         ..Default::default()
     };
-    let resp = db.execute(&select_req).expect("select after reopen failed");
+    let resp = exec_db(&db, &select_req).expect("select after reopen failed");
     assert_eq!(resp.status, "success");
 }
 
@@ -116,13 +131,12 @@ fn flush_ensures_durability_on_reopen() {
             data: json!({"name": "Flushed", "age": 1}),
             ..Default::default()
         };
-        db.execute(&req).unwrap();
+        exec_db(&db, &req).unwrap();
         db.flush().expect("flush must succeed");
     }
 
     let db2 = PksDb::open_path(&db_path).expect("reopen failed");
-    let resp = db2
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db2, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             ..Default::default()
@@ -150,13 +164,13 @@ fn drop_without_flush_reopen_does_not_panic() {
             data: json!({"name": "NoFlush", "age": 1}),
             ..Default::default()
         };
-        db.execute(&req).unwrap();
+        exec_db(&db, &req).unwrap();
         // 不 flush 直接 drop（模拟崩溃）
     }
 
     // reopen 不应 panic
     let db2 = PksDb::open_path(&db_path).expect("reopen failed");
-    let _resp = db2.execute(&DsqpRequest {
+    let _resp = exec_db(&db2, &DsqpRequest {
         operation: DsqpOperation::Select,
         table: "users".into(),
         ..Default::default()
@@ -175,7 +189,7 @@ fn multi_phase_write_flush_write_reopen() {
         db.create_table(users_entity()).unwrap();
 
         // Phase 1: 写入 + flush
-        db.execute(&DsqpRequest {
+        exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
             data: json!({"name": "Phase1", "age": 1}),
@@ -185,7 +199,7 @@ fn multi_phase_write_flush_write_reopen() {
         db.flush().unwrap();
 
         // Phase 2: 再写入（不 flush）
-        db.execute(&DsqpRequest {
+        exec_db(&db, &DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
             data: json!({"name": "Phase2", "age": 2}),
@@ -196,8 +210,7 @@ fn multi_phase_write_flush_write_reopen() {
 
     // reopen
     let db2 = PksDb::open_path(&db_path).expect("reopen failed");
-    let resp = db2
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db2, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             ..Default::default()
@@ -217,7 +230,7 @@ fn update_after_reopen_persists() {
     let db = write_and_reopen(&db_path, &[("Alice", 30)]);
 
     // reopen 后更新
-    db.execute(&DsqpRequest {
+    exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Update,
         table: "users".into(),
         data: json!({"age": 31}),
@@ -229,8 +242,7 @@ fn update_after_reopen_persists() {
 
     // 再次 reopen
     let db2 = PksDb::open_path(&db_path).expect("second reopen failed");
-    let resp = db2
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db2, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             ..Default::default()
@@ -248,7 +260,7 @@ fn delete_after_reopen_persists() {
     let db = write_and_reopen(&db_path, &[("Alice", 30), ("Bob", 25)]);
 
     // reopen 后删除
-    db.execute(&DsqpRequest {
+    exec_db(&db, &DsqpRequest {
         operation: DsqpOperation::Delete,
         table: "users".into(),
         data: json!({"name": "Alice"}),
@@ -259,8 +271,7 @@ fn delete_after_reopen_persists() {
     drop(db);
 
     let db2 = PksDb::open_path(&db_path).expect("reopen after delete failed");
-    let resp = db2
-        .execute(&DsqpRequest {
+    let resp = exec_db(&db2, &DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             ..Default::default()
@@ -281,7 +292,7 @@ fn empty_database_reopen_safe() {
     }
 
     let db2 = PksDb::open_path(&db_path).expect("reopen empty failed");
-    let resp = db2.execute(&DsqpRequest {
+    let resp = exec_db(&db2, &DsqpRequest {
         operation: DsqpOperation::Select,
         table: "nonexistent".into(),
         ..Default::default()
@@ -295,7 +306,7 @@ fn empty_database_reopen_safe() {
 fn memory_database_data_does_not_leak_to_new_instance() {
     let db1 = PksDb::open_memory().expect("open memory 1 failed");
     db1.create_table(users_entity()).unwrap();
-    db1.execute(&DsqpRequest {
+    exec_db(&db1, &DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".into(),
         data: json!({"name": "MemOnly", "age": 1}),
@@ -305,7 +316,7 @@ fn memory_database_data_does_not_leak_to_new_instance() {
 
     // 新内存实例不应有 db1 的数据
     let db2 = PksDb::open_memory().expect("open memory 2 failed");
-    let result = db2.execute(&DsqpRequest {
+    let result = exec_db(&db2, &DsqpRequest {
         operation: DsqpOperation::Select,
         table: "users".into(),
         ..Default::default()
