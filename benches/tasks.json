@@ -314,6 +314,11 @@
         {
           "label": "txn_flush_failpoint",
           "command": "cargo test --features sql-full,nemesis-faults --test txn_flush_failpoint_tests -- --test-threads=1"
+        },
+        {
+          "label": "wsl_failpoint",
+          "command": "cargo test --test wsl_failpoint_tests --features distributed -- --test-threads=1 --nocapture",
+          "_comment": "plan41 §11.22：WSL 多进程 failpoint 消费——FAILPOINTS 环境变量静态布防（setup_failpoints 通道），场景=follower_apply/raft_log_append 注入下双节点容错 + 无布防阴性对照；无 WSL 自动 SKIP"
         }
       ]
     },

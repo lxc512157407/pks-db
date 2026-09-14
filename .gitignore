@@ -211,3 +211,4 @@ false/
 crates/pks-datafusion/target/
 # 环境变量占位符未展开的事故产物：测试把字面量 {TEMP_DIR} 当路径建目录塞 fixture
 tests/fixtures/{TEMP_DIR}/
+{DATA_DIR}/

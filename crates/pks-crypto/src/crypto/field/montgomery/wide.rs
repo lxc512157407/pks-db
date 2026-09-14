@@ -57,7 +57,7 @@ unsafe fn mul_wide_mulx_unchecked(a: &[u64; 4], b: &[u64; 4]) -> [u64; 8] {
         "mulx 24({b}), %rax, %r9",
         "adc %rax, 24({r})",
         "adc %r9, 32({r})",
-        "adc $0, 40({r})",
+        "adcq $0, 40({r})",
 
         // i=1: a[1] * b[0..3]
         "mov {a1}, %rdx",
@@ -73,7 +73,7 @@ unsafe fn mul_wide_mulx_unchecked(a: &[u64; 4], b: &[u64; 4]) -> [u64; 8] {
         "mulx 24({b}), %rax, %r9",
         "adc %rax, 32({r})",
         "adc %r9, 40({r})",
-        "adc $0, 48({r})",
+        "adcq $0, 48({r})",
 
         // i=2: a[2] * b[0..3]
         "mov {a2}, %rdx",
@@ -89,7 +89,7 @@ unsafe fn mul_wide_mulx_unchecked(a: &[u64; 4], b: &[u64; 4]) -> [u64; 8] {
         "mulx 24({b}), %rax, %r9",
         "adc %rax, 40({r})",
         "adc %r9, 48({r})",
-        "adc $0, 56({r})",
+        "adcq $0, 56({r})",
 
         // i=3: a[3] * b[0..3]
         "mov {a3}, %rdx",
@@ -115,7 +115,7 @@ unsafe fn mul_wide_mulx_unchecked(a: &[u64; 4], b: &[u64; 4]) -> [u64; 8] {
         out("rax") _,
         out("rdx") _,
         out("r9") _,
-        options(nostack),
+        options(nostack, att_syntax),
     );
 
     result

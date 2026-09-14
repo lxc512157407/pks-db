@@ -296,6 +296,9 @@ fn handle_ctrl(
 }
 
 fn main() {
+    // plan41 §11.22：跨进程 failpoint 布防（FAILPOINTS 环境变量，wsl_failpoint_tests 消费）
+    pks_distributed::setup_failpoints();
+
     let args = parse_args();
     eprintln!("[raft-node] id={} rpc={}:{} ctrl={}:{} advertise={} wal={} peers={:?}",
               args.id, args.rpc_bind, args.rpc_port, args.ctrl_bind, args.ctrl_port,

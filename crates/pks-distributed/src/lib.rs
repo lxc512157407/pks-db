@@ -246,6 +246,38 @@ pub use shared_wal::{PalfLogEntry, PalfWal, SharedWal, local_shared_wal, single_
 pub use state_machine::RaftStateMachine;
 pub use stateless_compute::StatelessComputeNode;
 pub use transport::ReplicationTransport;
+
+/// 跨进程 failpoint 布防入口（plan41 §11.22）。
+///
+/// 进程启动时从 `FAILPOINTS` 环境变量静态布防（格式 `"pt1=return;pt2=off"`）——
+/// raft-node 等多进程场景（WSL 集成测试）测试进程的 `fail::cfg` 够不到
+/// 独立节点进程，环境变量是标准注入通道（TiKV fail-rs 同款）。单进程
+/// 动态开关仍走 `fail::cfg`。failpoints 关闭时空实现零成本。
+#[cfg(feature = "failpoints")]
+pub fn setup_failpoints() {
+    // 注：不用 FailList::setup()——其返回的守卫长期持有 SCENARIO 锁，
+    // mem::forget 会死锁后续 fail::cfg；这里自解析同格式环境变量走
+    // 进程级 cfg 注册表（与动态开关共存）。
+    let Ok(spec) = std::env::var("FAILPOINTS") else { return };
+    for cfg in spec.split(';') {
+        let cfg = cfg.trim();
+        if cfg.is_empty() {
+            continue;
+        }
+        match cfg.split_once('=') {
+            Some((name, action)) => {
+                if let Err(e) = fail::cfg(name.trim(), action.trim()) {
+                    eprintln!("[failpoints] cfg({name}, {action}) failed: {e}");
+                } else {
+                    eprintln!("[failpoints] armed: {name}={action}");
+                }
+            }
+            None => eprintln!("[failpoints] ignored malformed entry: {cfg:?}"),
+        }
+    }
+}
+#[cfg(not(feature = "failpoints"))]
+pub fn setup_failpoints() {}
 pub use txn_id::TxnIdGenerator;
 pub use types::{AckLevel, ClusterConfig, NodeId, NodeRole, RaftLogEntry, ReplicationConfig};
 pub use wal_hook::{NoopReplicationHook, RaftReplicationHook, ReplicatedWal, WalReplicationHook};
