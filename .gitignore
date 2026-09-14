@@ -203,3 +203,9 @@ mutants.out.*/
 .env.local
 # JDBC E2E 编译产物（classes/ 不入库，源码 PksJdbcE2E.java + jar 入库）
 tests/drivers/jdbc/classes/
+
+# rustc 增量临时目录事故产物（cargo-fuzz RUSTFLAGS 参数错位时 rustc 把
+# build_script_build 临时 .o 建到名为 false/ 的目录，每次触发构建重生）
+false/
+# 误建的单 crate target（CARGO_TARGET_DIR 事故残留，含 probe 临时 tsv）
+crates/pks-datafusion/target/
