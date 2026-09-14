@@ -39,6 +39,10 @@ mod snapshot;
 #[cfg(test)]
 mod tests;
 
+// plan41 §11.19：failpoint 注入点验证（--test-threads=1，fail::cfg 是进程级注册表）
+#[cfg(all(test, feature = "failpoints"))]
+mod failpoint_tests;
+
 /// 复制协调器
 ///
 /// 负责：

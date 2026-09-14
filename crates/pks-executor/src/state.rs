@@ -144,6 +144,10 @@ pub struct DsqpExecutor {
     pub(crate) embed_config: (),
     /// 事务开始时间映射 (txn_id -> Instant)
     pub(crate) txn_start_times: RwLock<HashMap<String, std::time::Instant>>,
+    /// 已终结事务登记（txn_id -> finalize 时刻）——plan41 §11.20 幂等契约恢复：
+    /// COMMIT 成功/失败清理后登记，二次 COMMIT 据此区分"已终结"（幂等成功）
+    /// 与"从未开始"（拒绝）。TTL 扫描顺带清理防泄漏。
+    pub(crate) txn_finalized: RwLock<HashMap<String, std::time::Instant>>,
     /// DiskANN indices mapped by table name — S-3: instance-ized from global static
     #[cfg(feature = "vector-search")]
     pub(crate) diskann_indices: RwLock<HashMap<String, crate::storage::diskann::DiskAnnIndex>>,
@@ -439,6 +443,7 @@ impl DsqpExecutor {
                 }
             },
             txn_start_times: RwLock::new(HashMap::new()),
+            txn_finalized: RwLock::new(HashMap::new()),
             diskann_indices: {
                 #[cfg(feature = "vector-search")]
                 {
@@ -1445,6 +1450,11 @@ impl DsqpExecutor {
     #[doc(hidden)]
     pub fn txn_start_times(&self) -> &RwLock<HashMap<String, std::time::Instant>> {
         &self.txn_start_times
+    }
+
+    /// 获取已终结事务登记的引用（plan41 §11.20 幂等契约）
+    pub(crate) fn txn_finalized(&self) -> &RwLock<HashMap<String, std::time::Instant>> {
+        &self.txn_finalized
     }
 
     /// 获取 TransQL 引擎的 RwLock 引用

@@ -58,6 +58,17 @@ impl ReplicationCoordinator {
             last_included_term: request.last_included_term,
             data: request.data,
         };
+        // plan41 §11.19：快照安装环节注入点（Follower 安装腿，restore 之前）——
+        // nemesis 验证"restore 中途故障 → 显式失败响应 → Leader 重试不静默分叉"
+        // （CR-2026-09-06-#4 的防线：失败必须显式，注入测试锁死此契约）。
+        #[cfg(feature = "failpoints")]
+        fail::fail_point!("install_snapshot_restore", |_| {
+            crate::distributed::transport::InstallSnapshotResponse {
+                shard_id: request.shard_id,
+                term: response_term,
+                install_ok: false,
+            }
+        });
         // CR-2026-09-06-#4：restore 失败必须显式失败，不能"只记 log 照常回成功"。
         // 原实现 Err 分支仅 tracing::error，仍返回成功响应且不推进 commit——
         // Leader 误认为该 Follower 已恢复到快照边界，后续按 next_index =
@@ -132,6 +143,14 @@ impl ReplicationCoordinator {
         peer: NodeId,
         request: crate::distributed::transport::InstallSnapshotRequest,
     ) -> Result<crate::distributed::transport::InstallSnapshotResponse, TransportError> {
+        // plan41 §11.19：快照安装环节注入点（Leader 发送腿）——nemesis 验证
+        // "快照传输中途故障 → Leader 重试 → Follower 最终一致"。
+        #[cfg(feature = "failpoints")]
+        fail::fail_point!("install_snapshot_send", |_| {
+            Err(TransportError::Other(
+                "injected install_snapshot_send failure".into(),
+            ))
+        });
         self.transport.install_snapshot(peer, request)
     }
 

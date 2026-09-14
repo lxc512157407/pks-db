@@ -233,6 +233,19 @@ impl ReplicationCoordinator {
         entries: &[RaftLogEntry],
         shard_id: u32,
     ) -> Option<AppendEntriesResponse> {
+        // plan41 §11.19：⑥节点 apply 环节注入点（容错恢复核心——nemesis 验证
+        // "apply 中途故障 → Leader 重试/重启后 WAL 重放恢复一致性"）。
+        // failpoints 关闭时零开销；注入形态 = apply 整批拒绝（成功位置不受控）。
+        #[cfg(feature = "failpoints")]
+        fail::fail_point!("follower_apply_entries", |_| {
+            Some(AppendEntriesResponse {
+                shard_id,
+                term: self.inner.lock().current_term,
+                success: false,
+                match_index: 0,
+            })
+        });
+
         for entry in entries {
             if let Err(e) = self.state_machine.apply(entry) {
                 tracing::error!(

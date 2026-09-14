@@ -3,8 +3,8 @@
 //! 提供表名提取、缓存失效、SQL复杂度检测等辅助功能。
 
 use sqlparser::ast::{
-    Expr, FromTable, GroupByExpr, ObjectName, SelectItem, SetExpr, Statement, TableFactor,
-    TableObject, TableVersion, Value, ValueWithSpan,
+    CopySource, Expr, FromTable, GroupByExpr, ObjectName, SelectItem, SetExpr, Statement,
+    TableFactor, TableObject, TableVersion, Value, ValueWithSpan,
 };
 
 /// 提取 SELECT 涉及的全部表名（FROM 主表 + JOIN 表），供执行缓存按表失效。
@@ -92,6 +92,20 @@ pub fn leaf_name(name: &ObjectName) -> String {
         .unwrap_or(full)
 }
 
+/// 裸标识符规范化（SQL 标准大小写不敏感的实现惯例：折叠小写）。
+/// 带引号（`"HElLo"`）保留原样——引号=大小写敏感（case_insensitive_using
+/// 语料正靠这一对语义测试折叠）。DSQP 路径与 DF 查询侧（enable_ident_
+/// normalization 默认开）对齐，否则 `CREATE TABLE INTEGERS(I INTEGER)` 落库
+/// 保留大写、`SELECT i FROM integers` 的 DF 折叠查不到（catalog sweep 实锤
+/// 'No field named i. Did you mean "I"'）。
+pub fn normalize_ident(ident: &sqlparser::ast::Ident) -> String {
+    if ident.quote_style.is_some() {
+        ident.value.clone()
+    } else {
+        ident.value.to_ascii_lowercase()
+    }
+}
+
 /// 失效范围：数据写→涉及表；DDL→全部。
 pub enum InvalidationScope {
     Tables(Vec<String>),
@@ -132,6 +146,23 @@ pub fn write_invalidation_for_stmt(stmt: &Statement) -> Option<InvalidationScope
         | Statement::AlterTable(_)
         | Statement::Drop { .. }
         | Statement::Truncate(_) => Some(InvalidationScope::All),
+        // COPY（2026-09-14 write_header_default 实锤）：FROM 方向灌数据进表 →
+        // 按表失效；TO 方向改写**外部文件**——执行缓存以 SQL 文本为键，感知不到
+        // 文件内容变化（同文本 read_csv 查询在 COPY TO 重写文件后命中陈旧缓存，
+        // line 36 mismatch 根因）→ 只能全失效。Query 形态 FROM（COPY (SELECT..)
+        // FROM file INTO t）目标表不可静态判定，保守全失效。
+        Statement::Copy { source, to, .. } => {
+            if *to {
+                Some(InvalidationScope::All)
+            } else {
+                match source {
+                    CopySource::Table { table_name, .. } => {
+                        Some(InvalidationScope::Tables(vec![leaf_name(table_name)]))
+                    }
+                    CopySource::Query(_) => Some(InvalidationScope::All),
+                }
+            }
+        }
         _ => None, // 读
     }
 }
@@ -151,6 +182,17 @@ pub fn is_complex_statement(stmt: &Statement) -> bool {
         SetExpr::Select(select) => {
             // JOIN / 多表 FROM
             if select.from.iter().any(|twj| !twj.joins.is_empty()) || select.from.len() > 1 {
+                return true;
+            }
+            // 派生表（FROM (SELECT ...)）——DSQP 转译器 extract_table_from_table_factor
+            // 不认 TableFactor::Derived（显式 Err 拒绝）。此前不拦会先走一次注定失败的
+            // 转译再静默落 DataFusion（结果正确但每次多一次失败转译，判定语义不完整）。
+            // plan41 §11.18 属性测试实锤 + §11.20 修复。
+            if select
+                .from
+                .iter()
+                .any(|twj| matches!(twj.relation, TableFactor::Derived { .. }))
+            {
                 return true;
             }
             // DISTINCT —— DSQP 转译器不处理去重，交 DataFusion
@@ -301,5 +343,40 @@ mod tests {
         let sql = "SELECT status, COUNT(*) FROM users GROUP BY status";
         let stmt = parse_sql(sql).unwrap().into_iter().next().unwrap();
         assert!(is_complex_statement(&stmt));
+    }
+
+    /// COPY 失效范围（2026-09-14 write_header_default 实锤）：TO 改写外部文件
+    /// → All（SQL 文本键缓存感知不到文件变化）；FROM 灌表 → 按表失效。
+    #[test]
+    fn test_copy_invalidation_scope() {
+        // DuckDB 语料原文（write_header_default.test line 34，含尾分号）
+        let to_sql = "COPY t TO 'target/slt-ext-tmp/t_default.tsv' WITH (DELIMITER '\\t', HEADER 0);";
+        let stmt = match parse_sql(to_sql) {
+            Ok(mut s) => s.pop().expect("parsed"),
+            Err(e) => panic!("DuckDB COPY TO 应可被 PksDialect 解析: {e}"),
+        };
+        assert!(
+            matches!(stmt, Statement::Copy { to: true, .. }),
+            "expect Statement::Copy to=true, got {stmt:?}"
+        );
+        assert!(matches!(
+            write_invalidation_for_stmt(&stmt),
+            Some(InvalidationScope::All)
+        ));
+
+        // COPY FROM：按目标表失效
+        let from_sql = "COPY t FROM 'data/in.csv' (FORMAT CSV, HEADER 0);";
+        let stmt = match parse_sql(from_sql) {
+            Ok(mut s) => s.pop().expect("parsed"),
+            Err(e) => panic!("COPY FROM 应可被 PksDialect 解析: {e}"),
+        };
+        assert!(matches!(
+            write_invalidation_for_stmt(&stmt),
+            Some(InvalidationScope::Tables(_))
+        ));
+
+        // 读语句零失效（回归锁）
+        let sel = parse_sql("SELECT * FROM t").unwrap().pop().unwrap();
+        assert!(write_invalidation_for_stmt(&sel).is_none());
     }
 }
