@@ -18,6 +18,8 @@ serde_json = "1"
 
 [dev-dependencies]
 # 内嵌 tests（TraceHook/DenyHook）仅用 std；无额外 dev 依赖
+# plan41 §11.18 注册顺序/组合语义属性测试
+proptest = "1"
 
 # plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
 [lints]

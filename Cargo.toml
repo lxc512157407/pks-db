@@ -274,6 +274,11 @@ mat-view = ["dep:pks-matview", "pks-executor/mat-view", "pks-engine/mat-view"]
 #   3. cargo test --features failpoints
 # CI 通过 sed 自动取消注释 dep:fail 行；feature 声明保留以避免 clippy unexpected cfg 警告。
 # failpoints = ["dep:fail", "pks-bitcask/failpoints", "pks-storage/failpoints", "pks-engine/failpoints"]  # CI sed 启用（含 bitcask/storage/engine 注入点转发）
+# nemesis 故障注入面（plan41 第 36 轮 chaos_nemesis_tests）：只开子 crate 注入点，
+# 不含 dep:fail（根包 fail 走 dev-dependencies，仅测试侧 fail::cfg 用），与 CI sed 的
+# failpoints 互不干扰。注意：cargo 命令行 `pks-bitcask/failpoints` 语法对非 optional
+# 依赖会被静默忽略（2026-09-13 实测 cargo tree -i fail 铁证），必须经显式 feature 转发。
+nemesis-faults = ["pks-bitcask/failpoints", "pks-storage/failpoints", "pks-engine/failpoints", "pks-executor/failpoints", "dep:pks-distributed", "pks-distributed/failpoints"]
 
 [dependencies]
 serde = { version = "1", features = ["derive", "rc"] }
@@ -507,6 +512,15 @@ rustc-hash = "2.0"
 
 [dev-dependencies]
 criterion = { version = "0.5", features = ["html_reports"] }
+# fail-rs：chaos_nemesis_tests 的 fail::cfg 动态开关面（plan41 第 36 轮）。
+# 注入点本体在各子 crate 的 failpoints feature（fail_point! 宏），本依赖只提供
+# 测试侧的 fail::cfg 调用；0.5 与 pks-bitcask 等同版本（Cargo.lock 已有，零新增下载）。
+fail = "0.5"
+
+# SLT sweep 内存 watchdog（防 commit exhaustion 黑屏，2026-09-11 事故）：
+# 仅 Windows 需要；0.61 已是传递依赖，无新增下载。
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
 chrono = "0.4"
 hex = "0.4"

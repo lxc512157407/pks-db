@@ -70,6 +70,11 @@ sql-compat = ["dep:sqlparser", "dep:pks-sql-compat", "pks-sql-compat/sql-compat"
 # 隐式激活本 crate，若无此兜底，default-features=false 下源码 use datafusion:: 全线编译失败
 crypto-gm = ["dep:pks-crypto", "pks-crypto/crypto-gm", "datafusion-integration"]
 
+[dev-dependencies]
+# router 属性测试（plan41 §11.18 proptest 扩面）：转写幂等性/路由不变式
+proptest = "1"
+sqlparser = "0.62"
+
 # plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
 [lints]
 workspace = true

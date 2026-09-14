@@ -123,12 +123,13 @@ fn transaction_commit_unknown_id_is_idempotent() {
     commit_req
         .via
         .insert("transaction_id".into(), "txn_ghost_unknown".into());
-    // 未知 txn_id 在 fail-closed + super_admin 下幂等通过（当前语义：空事务无副作用）
+    // 未知 txn_id 拒绝（fail-closed，c25fc0ed 2026-08-28 语义：静默 no-op 成功是
+    // 协议面语义错误——调用方无从得知事务根本不存在；原断言"幂等成功"系该变更
+    // 未同步的遗留断言，plan41 §11.20 校准）。
+    // 注意区分：已终结事务（finalized 登记）二次 COMMIT 仍幂等成功——
+    // 见 transaction.rs 守卫的 §11.20 注释与 executor_transaction_tests 契约。
     let res = execute_as_admin(&db, &commit_req);
-    assert!(res.is_ok());
-    let resp = res.unwrap();
-    assert_eq!(resp.status, "success");
-    assert_eq!(resp.operation, "commit");
+    assert!(res.is_err(), "unknown (never-begun) txn_id must be rejected (fail-closed)");
 }
 
 #[test]

@@ -36,3 +36,5 @@ workspace = true
 [dev-dependencies]
 pks-auth = { path = "../pks-auth" }
 tokio = { version = "1", features = ["rt"] }
+# plan41 §11.18 转写层属性测试：幂等性/往返/守卫单调性
+proptest = "1"

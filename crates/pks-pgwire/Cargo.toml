@@ -36,3 +36,7 @@ datafusion-integration = ["dep:pks-datafusion", "pks-datafusion/datafusion-integ
 # plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
 [lints]
 workspace = true
+
+[dev-dependencies]
+# plan41 §11.18 第二轮：encode 层属性测试（类型映射/文本编码不变式）
+proptest = "1"

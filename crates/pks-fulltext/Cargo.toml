@@ -30,3 +30,7 @@ tracing = "0.1"
 # plan34 workspace lints 继承（cognitive_complexity=deny 全员生效）
 [lints]
 workspace = true
+
+[dev-dependencies]
+# plan41 §11.18 分词器属性测试
+proptest = "1"
