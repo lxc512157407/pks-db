@@ -69,10 +69,13 @@ fn ensure_wsl_failpoint_bin() -> Option<String> {
 }
 
 /// 双节点编排：N1（无布防，promote leader）+ N2（带 failpoints 布防）。
-/// 返回 (run_id, n2_log_path)；失败返回 None（调用方 SKIP）。
+/// 端口约定：gRPC 监听 rpc_port+1（GrpcTransport 内部派生），故每节点
+/// 占 3 个端口（rpc / rpc+1=gRPC / rpc+2=ctrl），节点间错开——ctrl 撞
+/// gRPC 会让 serve_ctrl bind 失败直接 exit(1)（§11.22 排障实录）。
+/// 返回 (n2_log_path)；失败返回 None（调用方 SKIP）。
 fn start_two_nodes_with_n2_armed(bin: &str, run_id: &str, failpoints: &str, base_port: u16) -> Option<String> {
-    let (n1_rpc, n1_ctrl) = (base_port, base_port + 1);
-    let (n2_rpc, n2_ctrl) = (base_port + 2, base_port + 3);
+    let (n1_rpc, n1_ctrl) = (base_port, base_port + 2);
+    let (n2_rpc, n2_ctrl) = (base_port + 3, base_port + 5);
     let base = format!("$HOME/pks-raft-fp/{}", run_id);
 
     let _ = wsl_ok(&format!(
@@ -84,9 +87,21 @@ fn start_two_nodes_with_n2_armed(bin: &str, run_id: &str, failpoints: &str, base
     let peers_n2 = format!("1:{n1_rpc}");
     // N2 带布防启动：FAILPOINTS 环境变量经 bash 前缀传入独立进程
     let start = |id: u32, rpc: u16, ctrl: u16, peers: String, env_prefix: String| {
+        // peers 为空时省略 --peer（空字符串会被参数校验拒绝 exit 1）
+        let peer_arg = if peers.is_empty() {
+            String::new()
+        } else {
+            format!("--peer '{peers}'")
+        };
+        // setsid -f bash -c 'exec ...' 包装（§11.22 排障实录三连）：
+        // 1. WSL 会话退出会 SIGKILL 后台进程树 → setsid 新会话脱离；
+        // 2. nohup/env/setsid 三家 GNU getopt 均参数重排，直接跟 $BIN 会把
+        //    --id 误吞为自己的选项 → 外层只给 setsid 一个 bash -c 字符串；
+        // 3. 内层 exec：FAILPOINTS 经 env_prefix 注入 setsid 环境，fork/exec
+        //    链继承到 raft-node；重定向在内层完成（log 落 $BASE）。
         format!(
-            "{env_prefix}nohup {bin} --id {id} --rpc-port {rpc} --ctrl-port {ctrl} \
-             --wal-dir {base}/n{id} --peer '{peers}' > {base}/n{id}.log 2>&1 & echo $! > {base}/n{id}.pid"
+            "{env_prefix}setsid -f bash -c 'exec {bin} --id {id} --rpc-port {rpc} --ctrl-port {ctrl} \
+             --wal-dir {base}/n{id} {peer_arg} > {base}/n{id}.log 2>&1 < /dev/null'"
         )
     };
     assert!(wsl_ok(&start(1, n1_rpc, n1_ctrl, peers_n1, String::new())));
@@ -152,8 +167,8 @@ fn wsl_follower_apply_injection() {
     );
 
     // 注入下容错：两节点均存活（N2 拒 apply 但服务正常；N1 面对复制失败不崩）
-    let n1_health = wsl(&format!("curl -s http://127.0.0.1:19601/health"));
-    let n2_health = wsl(&format!("curl -s http://127.0.0.1:19603/health"));
+    let n1_health = wsl(&format!("curl -s http://127.0.0.1:19602/health"));
+    let n2_health = wsl(&format!("curl -s http://127.0.0.1:19605/health"));
     assert!(
         n1_health.as_deref().map_or(false, |s| s.contains("OK")),
         "N1 leader 注入下应存活: {n1_health:?}"
@@ -185,7 +200,7 @@ fn wsl_raft_log_append_injection() {
         log.lines().take(5).collect::<Vec<_>>().join(" | ")
     );
 
-    let n1_health = wsl(&format!("curl -s http://127.0.0.1:19701/health"));
+    let n1_health = wsl(&format!("curl -s http://127.0.0.1:19702/health"));
     assert!(
         n1_health.as_deref().map_or(false, |s| s.contains("OK")),
         "N1 leader 在 follower 日志写失败下应存活: {n1_health:?}"

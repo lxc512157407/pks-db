@@ -38,7 +38,7 @@ case "${TARGET}" in
         echo "unknown MUTANTS_TARGET=${TARGET} (expected pks-executor | pks-distributed)"; exit 2 ;;
 esac
 
-REPORT_DIR="benches/reports"
+REPORT_DIR="$(pwd)/benches/reports"
 REPORT="${REPORT_DIR}/mutants_grad3_${TARGET}_$(date +%Y%m%d_%H%M%S).md"
 mkdir -p "${REPORT_DIR}"
 

@@ -496,6 +496,7 @@ pks-corpus/               # 私有，永不随产品公开
 | **第 42 轮（2026-09-14：COPY TO 写端打通 + read_csv UDTF 落地——write_header 链半程）** | #11 70→70（正确性面） | — | 第 41 轮后两条语料链开刀：**①COPY TO 选项方言转写**（parser.rs `rewrite_copy_to_dialect`，文本级）：DuckDB `(FORMAT CSV, DELIMITER '\t', HEADER 0)` → DF `STORED AS CSV OPTIONS ('format.delimiter' '<TAB>', 'format.has_header' 'false')`——DF 55 parser 对 DuckDB 选项形态报 `Expected: end of statement`（179 条 COPY 系 ParserError 根因）；FAST 路径词边界 + 字面量感知括号配对；DELIMITER 转义还原（`'\t'` 反斜杠+t → 真 TAB，DF parse u8 实锤）；HEADER 缺省补 `format.has_header` true（DuckDB COPY TO 默认写 header——write_header_default 期望值实锤）；单测 7 断言全绿。**②read_csv/read_csv_auto UDTF**（pks-datafusion/read_csv_table_fn.rs，TableFunctionImpl + ListingTable infer_schema）：注册同名双函数；路径扩展名感知（.tsv 不再被 .csv 过滤——"No files found" 修一半）；DuckDB 命名选项（header=0 等）在 DF planner 层被解析成列等值表达式炸（No field named header/buffer_size），文本层 `rewrite_read_csv_args` 剥离非首参命名选项（UDTF 只收路径+显式参数直转 CsvReadOptions）。**验证**：write_header_default COPY 全通（stmt ok 5/0，文件真落盘含 delimiter 真字符）；探针 4 个（三形态写端/inf cast/UDTF 行为锁/端到端）；SQLite 冒烟 select1+evidence **mismatch 0**。**半程与遗留**：①读端 UDTF 对单文件 ListingTable 的 infer_schema 在 Windows 本地 store list 返回空（探针锁死行为，"No files found" 残 3 条）——需改走 SessionState::read_csv 多路径（下轮）；②header=0 语义（文件无 header 时的列名/行对齐）待 UDTF 读通后对拍；③structs/EXPLAIN 等 DF 能力差距维持挂账 |
 | **第 43 轮（2026-09-14：write_header 链全通——嗅探反转 + read_csv 选项 query 串编码 + COPY 失效兜底三修，line 36 mismatch 清零）** | #11 70→70（正确性面；write_header_default 2 pass/1 mismatch→3 pass） | — | 第 42 轮半程收口。**根因三连（探针逐层实证）**：①读端嗅探反转——read_csv_table_fn.rs `sniff_header` 返回值与自身文档契约相反（首行数值应判"无 header"却返回 true），文件 `1
 | **第 44 轮（2026-09-15：挂账清偿——read_csv delimiter 嗅探/空格形态/数组多文件+glob+列序重排四刀，copy/ pass 20→37）** | #11 70→70（正确性面；copy/ 目录 pass 20→36→37，mismatch 89→91→86 净 -3） | — | 第 43 轮四项挂账核责：translator 2 红为同事 WIP 在改（translator_filters.rs +35 行未提交实证），其余三项无人接即本轮自做。**①delimiter 嗅探**（read_csv_table_fn.rs `sniff_delimiter`）：候选 [,	,|,;] 前 10 行切分一致性（字段数>1 且逐行相等，引号段内不计数），取字段数最多者，无候选→单列默认 ','；显式参数优先；test_type_candidates '|' 文件单列整行 mismatch 清零。**①b 空格形态**：`read_csv_auto (` 函数名与括号间空白——rewrite 词探测原要求紧跟括号，漏剥命名参数炸 planner（No field named auto_type_candidates 13 条）——函数名最长匹配 + 词尾边界防误匹配（read_csv_auto2/read_csvx 不中）+ 空白跳转括号。**①c 数组多文件 + glob + 列序重排**：UDTF 收多位置路径参数（rewrite 数组形态保留全部元素）；`expand_glob`（固定目录前缀列目录 + `glob_match` 回溯通配）；首文件定 delimiter/header/schema（DuckDB files_to_sniff=1 语义），后续文件按列名对齐（glob_reorder 语料 f1 `a,b` vs f2 `b,a` 列序重排 + cast 对齐 mostly-null 自推断类型），列名集合不一致报错（union_by_name 挂账）。**②类型推断定性**：HUGEINT/BIGNUM DF 55 类型系统不存在（与 USMALLINT 同族能力差距），多文件类型提升（files_to_sniff=-1 DOUBLE 合一）依赖类型系统，工程级挂账。**③{DATA_DIR} 定性**：corpus 无 data/ 目录（33MB 语料仅 .test），52 条 0 行类 mismatch 需先走 gh api 通道搬运 DuckDB test 数据（语料获取任务，非代码修复），挂账待数据到位。**验证**：UDTF 单测 5/5（含 multi_file_and_glob 新锁）；pks-datafusion lib 120/120；write_header_default STRICT 全绿复验；copy/ 全量 805 query：pass 20→37、mismatch 86（52 条 DATA_DIR 链定性 + 32 条类型/语义差距定性，零无主毒化）；SQLite 冒烟 1105 条 mismatch 0；check --lib 0 错 |
+| **第 45 轮（2026-09-15：{DATA_DIR} 数据搬运落地——copy/ pass 37→124，exec_err 421）** | #11 70→70（正确性面） | — | 第 44 轮定性两项的清偿启动。**数据搬运**：scripts/fetch_duckdb_data_dir.sh（gh api 通道，BFS+断点续传）搬运 DuckDB 仓库根 data/{csv,json} → 语料仓 external/duckdb-data/（1095 文件 / 73MB；唯一顽固文件 fuzzing/11.csv 走 contents base64 通道补齐）。**占位接线**：{DATA_DIR} 替换不进同事 WIP 文件（slt_ext/mod.rs +51 行方言 DDL 吞吐在改）——harness 侧 tests/slt_corpus_runner.rs 新增 `replace_data_dir`（parse 前文本替换，目标 = corpus_root 兄弟目录 duckdb-data，csv/ 子目录存在性校验，不存在保持占位原样不毒化）。**COPY FROM 选项透传**：rewrite_copy_from_dialect 由只消费 FORMAT 升级——HEADER（含无值布尔/0/false 形态）/DELIMITER/QUOTE/ESCAPE/COMPRESSION 编码进路径 query 串（UDTF 契约），字面量感知逗号切分，不可映射选项宽容丢弃。**水位**：copy/ 全量 805 query——pass 37→124（+87）、exec_err 662→421、mismatch 86→136（能跑的多了暴露新面）。**新暴露四族定性**：①丢行正确性案（test_auto_5250：3993 期望 vs 3966，差 27 行——arrow-csv reader 对 wiki 转储转义引号行解析差异，根因范围已定位，下轮开刀第 1 目标）；②header 列名错位族（header_detection/normalize_names/header_completion 全 NULL 行——UDTF 列名归一/对位语义，下轮）；③类型名 21 条（typeof 族，能力差距维持）；④导入空残余（{DATA_DIR} 内数据缺失/glob 数据）。**验证**：datafusion lib 120/120、write_header STRICT 全绿、SQLite select1 冒烟 mismatch 0、check --lib 0 错；sql-compat 2 红维持同事 WIP 定性 |
 2
 `'' 首行 `1` 被吃成列名只剩 2 行；单测 `sniff_header_numeric_first_line` 此前从未跑过（filter 未覆盖），反转后 3 断言全绿。②显式选项被丢——parser.rs `rewrite_read_csv_args` 把 `header = 0` 等命名参数**剥离**而非编码，UDTF 嗅探兜底救不了显式语义；改为 query 串编码 `read_csv('p.csv?header=0')`（UDTF 既有契约，见模块头），`named_option_pair` 三形态（k=v/k = v/k v）+ 值含引号/结构符拒绝编码保守剥离；DuckDB 空格形态单测覆盖。③执行缓存陈旧命中——router 执行缓存以 SQL 文本为键（router.rs get_execution），语料三个 query 文本全同，COPY TO 重写文件后同文本 read_csv 命中旧结果（文件字节已实证 3 行正确、读回 4 行）；且 DuckDB 选项形态 sqlparser PksDialect 拒解析（DELIMITER '	' 两字符 "Expect a char" 实锤）→ stmt=None → AST 级失效盲区。**双修**：router_utils `write_invalidation_for_stmt` 补 `Statement::Copy` 分支（TO→All/FROM→按表）；新增 `copy_scope_from_text` 文本兜底（深度 0 词序列：query 形态内层 FROM 不误判、Snowflake COPY INTO 按表、COPYRIGHT 前缀不误命中），router.execute 失效计算 or_else 接线。**验证**：write_header_default **STRICT 全绿**（3 query 0 mismatch，此前 line 36 4 行 vs 期望 3 行）；copy/ 目录 520 文件全量无本轮回归（mismatch 89 条定性：0 行类=DATA_DIR 占位/数据文件缺失环境差距，read_csv 27 条=UDTF 落地后 exec_err→mismatch 的新暴露语义差距——delimiter 嗅探/大整数类型推断，挂账下轮）；pks-datafusion lib 117/117 绿；SQLite 冒烟 mismatch 0；check --lib 0 错。**遗留挂账**：①UDTF delimiter 嗅探（read_csv_auto 无显式分隔符时 '|' 文件整行单列）；②UDTF 数值类型推断（bignum→VARCHAR vs DuckDB DOUBLE）；③COPY FROM 数据导入链（{DATA_DIR} 映射+glob）0 行类；④translator 2 红同事 WIP 维持 |
 
@@ -1591,3 +1592,35 @@ plan41 §5.5 #7 声称"700 万语料已跑 161 万条"，sweep v3/v4 mismatch �
 3. `saga_ops.rs` L10 断言中文"未完成 saga 日志" vs 实现英文消息（i18n 半途同款第三例）+ `saga_executor_tests` torn prefix 断言旧"忽略截断"契约 vs 50f4b9fd（08-26）"撕裂尾显式报错"fail-loud 强化——修测试对齐，并补干净 EOF 对照锚。
 
 **批 E/F（绿证扫描 + vector 解门覆盖 + sql-compat 旧红）**：pks-mcp **751/751 绿**（20+ 攻击测试文件，覆盖充分无洼地）/ pks-engine **295 绿** / pks-graph **236 绿** / pks-learned-index **184 绿** / pks-common **437 绿**（response.rs +16 后）/ pks-vector 解 `vector-search` 门 llvm-cov **74.46%**（22572 regions，834 测试在役）。pks-sql-compat 2 红定性：`translator.rs` 别名投影测试断言旧"下推原始列"契约 vs 现行"整条 Err 交 DataFusion"（SLT 修复族显式拒绝语义）——修测试对齐；`translator_filters.rs` 空 列静默插入 vs 现行 Err——**该文件同事 WIP 区（M），不动，登记**。
+
+**批 G（全仓 24 crate 绿证收官 + 覆盖率基线）**：
+| crate | lib 测试 | lib 覆盖率（llvm-cov 解门口径） |
+|-------|---------|------|
+| pks-storage | 585 绿 | 未扫（WIP 邻区） |
+| pks-bitcask | 833 绿 | 未扫 |
+| pks-mcp | 751 绿 | 攻击面测试极全 |
+| pks-engine | 295 绿 | 未扫（WIP 区） |
+| pks-vector | 834 绿（--features vector-search） | **74.46%** |
+| pks-common | 437 绿 | — |
+| pks-crypto | 654 绿（--features crypto-gm） | **73.98%** |
+| pks-auth | 135 绿 | **78.7%** |
+| pks-executor | 410 绿 | — |
+| pks-graph/learned-index/distributed/datafusion/pgwire | 236/184/245/120/32 绿 | — |
+
+**本轮 pre-existing 红修复累计 6 处**：executor 3（approval 源码笔误修源码 + take 语义测试对齐 + torn prefix 测试对齐）+ executor saga_ops L10 i18n + crypto should_panic i18n + crypto doctest 旧路径×2（算 1 批）+ sql-compat 别名投影测试对齐；translator_filters.rs 空 列静默改 Err 一处在**同事 WIP 文件内**，登记不动。
+
+**待续（下轮）**：pks-vector 74% 洼地文件清单（llvm-cov 后台产出后按纯函数面补）；auth 剩余（identity_group/mod 39%→已清大半/session 56%→已清/owner_stamp 79%→已清后复测）；engine/storage/bitcask/mcp 的 llvm-cov 洼地扫描（每个 10-40 分钟）。
+
+**批 H（auth 87.5% 收官）**：attrs.rs 69.4%（ensure 建表幂等+graph 注册/clear 超管前置拒绝——MemAttrsStorage 桩第四处复用），auth 137/137 绿，**lib 行覆盖 87.51%**（ regions 口径）。**工程坑**：identity_group/attrs.rs 含非 UTF-8 序列，grep/Read 工具视为二进制跳过（"Unsupported or binary text encoding"）——该文件操作一律走 python 按字符串读写；python 追加测试代码落在 mod tests 闭合括号外会致 use 作用域断裂（本轮实测），修复=包独立 `#[cfg(test)] mod` 并自带 use。auth 剩余 12% 主要是 storage 成功交互路径与 async scope 面，边际成本陡增，转运营。
+
+### §11.23 第八轮（2026-09-15 凌晨）：WSL 注入实跑 3/3 绿——排障四连 + grad3 启动
+
+**WSL 实跑解封**：同事 read_csv WIP 编译修复（0 错误）→ wsl_failpoint_tests 首次真跑。四个排障坑（全部环境层，产品零 bug）：
+1. **WSL_TARGET=/tmp 不持久**——WSL 关机清空 /tmp，二进制丢失 + 每次全量重建 6 分钟；迁 `$HOME/pks-wsl-target-fp`（vhdx 持久）。
+2. **ctrl 撞 gRPC 端口**——raft-node 的 gRPC 监听 rpc_port+1（GrpcTransport 派生），ctrl_port 撞上 → serve_ctrl bind 失败 exit(1)；端口间隔改 3（每节点 rpc/grpc/ctrl 三端口）。
+3. **WSL 会话杀后台进程树**——wsl.exe 调用结束 SIGKILL 全部子进程（nohup 无效）；setsid 新会话脱离。
+4. **GNU getopt 参数重排三连**——nohup/env/setsid 直接跟 `$BIN --id` 均把 --id 误吞为自己的选项（重排：选项提前）；终解 `setsid -f bash -c 'exec ...'` 包装——外层只给 setsid 一个字符串，内层自展开变量+重定向+exec，FAILPOINTS 经 setsid 环境 fork/exec 链继承。
+
+**终态：wsl_follower_apply_injection / wsl_raft_log_append_injection / wsl_no_env_no_arming（阴性对照）3/3 绿（44s）**——⑥apply 与 ⑤raft_log 注入点首次在真多进程消费，FAILPOINTS 跨进程布防通道全链验证（环境变量 → setup_failpoints 自解析 → cfg 注册表 → 注入点触发）。
+
+**grad3 mutation 启动**（夜间窗口长跑）：scripts/run-mutants-grad3.sh 两 profile——pks-executor **/transaction.rs（幂等契约+P2x 清理面）+ pks-distributed **/replication/{follower,snapshot}.rs（注入点+registry 语义面，failpoints feature）。继承 grad2 全部教训（三层硬预检/工作区相对 glob/专用 target/强制串行）。存活突变 = 新属性/注入测试的强度直接度量。
