@@ -758,8 +758,14 @@ fn split_raw_rows_by_fmt(
             if self.wal_append_batch(wal_entries).is_err() {
                 return false; // WAL 写入失败，回退到 bitcask 路径
             }
-            // 同步屏障：确保 WAL 条目已落盘，防止崩溃丢失
-            let _ = self.wal_sync();
+            // 同步屏障：确保 WAL 条目已落盘，防止崩溃丢失。
+            // 屏障失败 = 前置 WAL 条目未确认落盘——照旧注册数据块会把"已 ack 但
+            // 崩溃即丢"的整批数据伪装成成功；返回 false 回退 bitcask 路径（其写入
+            // 自带同步确认语义）。
+            if let Err(e) = self.wal_sync() {
+                tracing::error!(error = %e, table, "批量插入 WAL 同步屏障失败，回退 bitcask 路径");
+                return false;
+            }
         }
 
         // Phase 2: 锁外并行构建 blocks（无竞争，rayon 全速跑）
@@ -843,8 +849,12 @@ fn split_raw_rows_by_fmt(
             if self.wal_append_batch(wal_entries).is_err() {
                 return false; // WAL 写入失败，回退到 bitcask 路径
             }
-            // 同步屏障：确保 WAL 条目已落盘，防止崩溃丢失
-            let _ = self.wal_sync();
+            // 同步屏障失败必须回退（同 bulk_insert_columnar：屏障失败 = WAL 未
+            // 确认落盘，继续注册数据块会把整批数据伪装成已持久化）。
+            if let Err(e) = self.wal_sync() {
+                tracing::error!(error = %e, table, "批量插入 WAL 同步屏障失败，回退 bitcask 路径");
+                return false;
+            }
         }
 
         // Phase 2: 锁外并行构建 blocks（无竞争，rayon 全速跑）

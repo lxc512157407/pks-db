@@ -42,7 +42,7 @@ fn test_wal_write_read() {
     let mut reader = WalReader::open(&wal_path).unwrap();
     for i in 0..10 {
         let entry = reader.next().unwrap().unwrap();
-        assert_eq!(entry.lsn, i as u64 + 1);
+        assert_eq!(entry.lsn.get(), i as u64 + 1);
         assert_eq!(entry.op_type, WalOpType::Insert);
         assert_eq!(entry.table, "users");
         assert_eq!(entry.key, i);
@@ -191,7 +191,7 @@ fn test_wal_concurrent_lsn_monotonic() {
                         WalLsn(0),
                         WalOpType::Insert,
                         format!("tbl_{t}"),
-                        i,
+                        i as i64,
                         vec![0u8; 32],
                     );
                     wal.write_async(entry).unwrap();

@@ -378,3 +378,55 @@ fn engine_concurrent_update_scan_no_loss() {
     }
     updater.join().expect("updater join");
 }
+
+// ── R17 覆盖补强：insert_many_raw / build_secondary_indexes ──
+
+/// insert_many_raw：批量字节级写入 → 全部可读（shared-nothing region 写入路径）
+#[test]
+fn insert_many_raw_batch_write_readable() {
+    let engine = PksEngine::open_memory().expect("open_memory 失败");
+    engine.create_namespace("raw_ns").expect("创建命名空间失败");
+
+    let pairs: Vec<(Vec<u8>, Vec<u8>)> = (0..100)
+        .map(|i| (format!("k{}", i).into_bytes(), format!("v{}", i).into_bytes()))
+        .collect();
+
+    let count = engine
+        .insert_many_raw("raw_ns", &pairs)
+        .expect("insert_many_raw 失败");
+    assert_eq!(count, 100, "应写入 100 条");
+
+    // 抽样读取
+    let v0 = engine.get("raw_ns", b"k0").expect("get 失败");
+    assert_eq!(v0, Some(b"v0".to_vec()));
+    let v99 = engine.get("raw_ns", b"k99").expect("get 失败");
+    assert_eq!(v99, Some(b"v99".to_vec()));
+}
+
+/// insert_many_raw 空批量 → 0 且不 panic
+#[test]
+fn insert_many_raw_empty_is_zero() {
+    let engine = PksEngine::open_memory().expect("open_memory 失败");
+    engine.create_namespace("raw_empty").expect("创建命名空间失败");
+    let count = engine
+        .insert_many_raw("raw_empty", &[])
+        .expect("空批量应成功");
+    assert_eq!(count, 0);
+}
+
+/// build_secondary_indexes：从 index 全量重建字段倒排索引（count 返回重建条数）
+#[test]
+fn build_secondary_indexes_rebuilds() {
+    let engine = PksEngine::open_memory().expect("open_memory 失败");
+    engine.create_namespace("bidx_ns").expect("创建命名空间失败");
+    for i in 0..10 {
+        engine
+            .insert("bidx_ns", format!("k{}", i).as_bytes(), format!("val{}", i).as_bytes())
+            .expect("insert 失败");
+    }
+
+    let rebuilt = engine
+        .build_secondary_indexes("bidx_ns")
+        .expect("build_secondary_indexes 失败");
+    assert_eq!(rebuilt, 10, "应重建 10 条索引");
+}

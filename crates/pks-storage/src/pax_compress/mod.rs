@@ -36,3 +36,5 @@ pub fn serialize_column_values(values: &[crate::columnar_store::ColumnValue]) ->
 mod tests;
 #[cfg(test)]
 mod codec_roundtrip_tests;
+#[cfg(test)]
+mod codec_proptests;

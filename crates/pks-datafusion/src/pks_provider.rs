@@ -1201,8 +1201,23 @@ fn scalar_value_to_json(s: &ScalarValue) -> serde_json::Value {
     match s {
         ScalarValue::Int64(Some(n)) => serde_json::json!(n),
         ScalarValue::Int32(Some(n)) => serde_json::json!(n),
-        ScalarValue::Float64(Some(n)) => serde_json::json!(n),
-        ScalarValue::Float32(Some(n)) => serde_json::json!(n),
+        ScalarValue::Float64(Some(n)) => {
+            // ±inf/NaN 无法经 serde_json Number 中转（折叠成 null）——落 canonical
+            // 字符串（"inf"/"-inf"/"NaN"），eq_json 的 F64×String 分支按数值解析
+            // （2026-09-13 infinity_test 'inf'::FLOAT 下推实锤）。
+            if n.is_finite() {
+                serde_json::json!(n)
+            } else {
+                serde_json::json!(format!("{n}"))
+            }
+        }
+        ScalarValue::Float32(Some(n)) => {
+            if n.is_finite() {
+                serde_json::json!(n)
+            } else {
+                serde_json::json!(format!("{n}"))
+            }
+        }
         ScalarValue::Utf8(Some(s))
         | ScalarValue::LargeUtf8(Some(s))
         | ScalarValue::Utf8View(Some(s)) => {
@@ -1548,7 +1563,23 @@ fn scalar_to_json(sv: &ScalarValue) -> Option<serde_json::Value> {
     match sv {
         ScalarValue::Int64(Some(v)) => Some(serde_json::json!(v)),
         ScalarValue::Int32(Some(v)) => Some(serde_json::json!(v)),
-        ScalarValue::Float64(Some(v)) => Some(serde_json::json!(v)),
+        ScalarValue::Float64(Some(v)) => {
+            // ±inf/NaN 经 json! 折叠成 null——落 canonical 字符串
+            // （"inf"/"-inf"/"NaN"），eq_json 的 F64×String 分支按数值解析
+            // （2026-09-13 infinity_test 'inf'::FLOAT 下推实锤）。
+            if v.is_finite() {
+                Some(serde_json::json!(v))
+            } else {
+                Some(serde_json::json!(format!("{v}")))
+            }
+        }
+        ScalarValue::Float32(Some(v)) => {
+            if v.is_finite() {
+                Some(serde_json::json!(v))
+            } else {
+                Some(serde_json::json!(format!("{v}")))
+            }
+        }
         ScalarValue::Utf8(Some(v)) | ScalarValue::LargeUtf8(Some(v)) => Some(serde_json::json!(v)),
         ScalarValue::Boolean(Some(v)) => Some(serde_json::json!(v)),
         _ => None,

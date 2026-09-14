@@ -37,7 +37,8 @@ use tokio::net::TcpListener;
 use super::admin;
 use super::http_dsqp;
 use super::http_helpers::{
-    health_response, json_response, k8s_healthz_response, k8s_readyz_response, not_found_response,
+    health_response, json_response, k8s_healthz_response, k8s_readyz_response,
+    not_found_response, prometheus_metrics_response,
     rate_limited_response, sse_heartbeat_response, unauthorized_response,
 };
 use super::http_security::{apply_cors_policy, check_auth};
@@ -721,6 +722,22 @@ where
         ("GET", "/health") => Ok(health_response()),
         ("GET", "/healthz") => Ok(k8s_healthz_response()),
         ("GET", "/readyz") => Ok(k8s_readyz_response(server)),
+        // plan50 WP3：Prometheus 抓取端点。鉴权与协议端点同门（Bearer API key，
+        // 监控侧 scrape_config 配置同 key）——指标含集群拓扑信息，不匿名暴露。
+        ("GET", "/metrics") => {
+            if !check_auth(&req, api_key) {
+                record_access_log(
+                    &server.db.executor.audit_manager,
+                    &method,
+                    path,
+                    &agent_id,
+                    "auth_failed",
+                    client_addr,
+                );
+                return Ok(unauthorized_response());
+            }
+            Ok(prometheus_metrics_response(server))
+        }
         // 三足鼎立架构：/mcp给AI Agent，/dsqp给机器，/sql给人类
         ("OPTIONS", "/mcp" | "/dsqp") => Ok(json_response(StatusCode::NO_CONTENT, &json!({}))),
         // 协议端点（/mcp、/dsqp、/sql、/dsqp/events/*）：鉴权+限流逻辑统一提取到下方辅助。

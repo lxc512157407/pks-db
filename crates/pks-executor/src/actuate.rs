@@ -456,3 +456,98 @@ impl DsqpExecutor {
         }))
     }
 }
+
+#[cfg(test)]
+mod actuate_security_tests {
+    use super::*;
+
+    // === ActionType::from_str 解析矩阵 ===
+
+    #[test]
+    fn action_type_parses_legacy_and_spec_names() {
+        assert!(matches!(ActionType::from_str("webhook"), ActionType::Webhook));
+        assert!(matches!(ActionType::from_str("notify"), ActionType::Notification), "旧名保留");
+        assert!(matches!(ActionType::from_str("notification"), ActionType::Notification));
+        assert!(matches!(ActionType::from_str("script"), ActionType::Script));
+        // 大小写不敏感
+        assert!(matches!(ActionType::from_str("WEBHOOK"), ActionType::Webhook));
+        // 未知值默认 Trigger（fail-safe：trigger 是内部动作类）
+        assert!(matches!(ActionType::from_str("whatever"), ActionType::Trigger));
+    }
+
+    // === validate_actuate_target（B72/B73 安全校验，安全关键）===
+
+    #[test]
+    fn target_empty_rejected() {
+        assert!(DsqpExecutor::validate_actuate_target("").is_err());
+    }
+
+    #[test]
+    fn target_shell_metacharacters_rejected() {
+        // B73：shell 注入字符全拒
+        for bad in ["http://x.com/hook;rm -rf", "a|b", "a&b", "$HOME", "`cmd`", "line
+break"] {
+            assert!(
+                DsqpExecutor::validate_actuate_target(bad).is_err(),
+                "含非法字符的 target 应拒：{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn target_path_traversal_rejected() {
+        assert!(DsqpExecutor::validate_actuate_target("../etc/passwd").is_err());
+        assert!(DsqpExecutor::validate_actuate_target("safe/../../escape").is_err());
+    }
+
+    #[test]
+    fn target_clean_values_pass() {
+        assert!(DsqpExecutor::validate_actuate_target("https://hooks.example.com/abc").is_ok());
+        assert!(DsqpExecutor::validate_actuate_target("lamp/living-room/on").is_ok());
+        assert!(DsqpExecutor::validate_actuate_target("notify-queue-1").is_ok());
+    }
+
+    // === 白名单（deny-by-default 语义）===
+
+    struct WhitelistGuard;
+    impl WhitelistGuard {
+        fn set(list: &str) -> Self {
+            set_actuate_whitelist(list.to_string());
+            WhitelistGuard
+        }
+    }
+    impl Drop for WhitelistGuard {
+        fn drop(&mut self) {
+            set_actuate_whitelist(String::new()); // 清除 → 回落 env/全开放
+        }
+    }
+
+    #[test]
+    fn whitelist_nonempty_is_deny_by_default() {
+        let _g = WhitelistGuard::set("webhook, notification");
+        assert!(DsqpExecutor::actuate_whitelist_allows("webhook"));
+        assert!(DsqpExecutor::actuate_whitelist_allows("notification"));
+        // 名单外拒绝（deny-by-default）
+        assert!(!DsqpExecutor::actuate_whitelist_allows("script"));
+        assert!(!DsqpExecutor::actuate_whitelist_allows("trigger"));
+    }
+
+    #[test]
+    fn whitelist_empty_or_unset_allows_all() {
+        // 空串 = 清除（回落 env/全开放）
+        let _g = WhitelistGuard::set("");
+        assert!(DsqpExecutor::actuate_whitelist_allows("anything"), "未配置默认全开放");
+    }
+
+    // === 毁灭性判定（env 驱动）===
+
+    #[test]
+    fn destructive_markers_from_env() {
+        // 环境变量未设置（CI 环境）→ 恒 false
+        // 若 CI 恰好设置了该 env，跳过而非误报
+        if std::env::var("PKS_ACTUATE_DESTRUCTIVE").is_err() {
+            assert!(!DsqpExecutor::actuate_is_destructive("shutdown"));
+            assert!(!DsqpExecutor::actuate_is_destructive("anything"));
+        }
+    }
+}

@@ -12,3 +12,5 @@ mod stats;
 mod tier_ops;
 
 pub use core::TieredStore;
+#[cfg(test)]
+mod core_tests;

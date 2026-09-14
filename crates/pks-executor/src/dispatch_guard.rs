@@ -113,6 +113,7 @@ impl DsqpExecutor {
         // 已验证身份只从 task-local 取（边界认证后注入）；无值=未认证=匿名
         let principal =
             crate::auth::principal_context::current().unwrap_or_else(Principal::anonymous);
+        eprintln!("PROBE authorize: id={} roles={:?} op={:?}", principal.id, principal.roles, req.operation);
         let ctx = crate::auth::AuthorizationContext {
             operation: req.operation.clone(),
             table: req.table.clone(),

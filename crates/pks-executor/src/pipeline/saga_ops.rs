@@ -416,7 +416,7 @@ mod tests {
             .expect_err("存在未完成 saga 日志时应拒绝启动新 saga");
 
         assert!(
-            err.to_string().contains("未完成 saga 日志"),
+            err.to_string().contains("unfinished saga journal entries"),
             "unexpected error: {}",
             err
         );

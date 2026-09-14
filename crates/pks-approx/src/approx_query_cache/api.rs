@@ -209,3 +209,244 @@ pub fn query_fingerprint(
 // D3：近似缓存全局单例（global_cache + cache_get/put/invalidate_table/stats/configure/clear）
 // 已删除——生产走 executor.approx_cache 实例，测试改用本地 ApproxQueryCache::new() 实例。
 // query_fingerprint 是纯函数无状态，保留。
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pks_common::change_event::{ChangeEvent, ChangeEventType};
+    use pks_common::protocol_types::types::SortDirection;
+    use pks_common::protocol_types::Pagination;
+
+    fn ob(field: &str, dir: SortDirection, nulls_first: Option<bool>) -> pks_common::protocol_types::OrderBy {
+        pks_common::protocol_types::OrderBy {
+            field: field.to_string(),
+            direction: dir,
+            nulls_first,
+        }
+    }
+
+    fn no_filters() -> HashMap<String, Value> {
+        HashMap::new()
+    }
+
+    // === query_fingerprint：键维度敏感性（P2 修复的回归面）===
+
+    #[test]
+    fn fingerprint_same_query_is_stable() {
+        let a = query_fingerprint("t", &no_filters(), &["a".to_string()], &[], None, false);
+        let b = query_fingerprint("t", &no_filters(), &["a".to_string()], &[], None, false);
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn fingerprint_differs_by_table() {
+        let a = query_fingerprint("t1", &no_filters(), &["a".to_string()], &[], None, false);
+        let b = query_fingerprint("t2", &no_filters(), &["a".to_string()], &[], None, false);
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn fingerprint_differs_by_order_direction() {
+        // P2 修复核心：DESC 不得命中 ASC 缓存
+        let asc = query_fingerprint(
+            "t", &no_filters(), &["a".to_string()],
+            &[ob("a", SortDirection::Asc, None)], None, false,
+        );
+        let desc = query_fingerprint(
+            "t", &no_filters(), &["a".to_string()],
+            &[ob("a", SortDirection::Desc, None)], None, false,
+        );
+        assert_ne!(asc, desc);
+    }
+
+    #[test]
+    fn fingerprint_differs_by_nulls_position() {
+        // 2026-09-08 修复：nulls_first 必须入指纹
+        let nf = query_fingerprint(
+            "t", &no_filters(), &["a".to_string()],
+            &[ob("a", SortDirection::Asc, Some(true))], None, false,
+        );
+        let nl = query_fingerprint(
+            "t", &no_filters(), &["a".to_string()],
+            &[ob("a", SortDirection::Asc, Some(false))], None, false,
+        );
+        let nd = query_fingerprint(
+            "t", &no_filters(), &["a".to_string()],
+            &[ob("a", SortDirection::Asc, None)], None, false,
+        );
+        assert_ne!(nf, nl, "NULLS FIRST/LAST 语义不同");
+        assert_ne!(nf, nd, "显式 NULLS FIRST 与默认不同");
+        assert_ne!(nl, nd);
+    }
+
+    #[test]
+    fn fingerprint_differs_by_pagination() {
+        let p1 = Pagination { limit: 10, offset: 0 };
+        let p2 = Pagination { limit: 10, offset: 10 };
+        let a = query_fingerprint("t", &no_filters(), &["a".to_string()], &[], Some(&p1), false);
+        let b = query_fingerprint("t", &no_filters(), &["a".to_string()], &[], Some(&p2), false);
+        let c = query_fingerprint("t", &no_filters(), &["a".to_string()], &[], None, false);
+        assert_ne!(a, b, "翻页不得共享缓存");
+        assert_ne!(a, c, "分页与未分页不同");
+    }
+
+    #[test]
+    fn fingerprint_differs_by_distinct() {
+        let a = query_fingerprint("t", &no_filters(), &["a".to_string()], &[], None, false);
+        let b = query_fingerprint("t", &no_filters(), &["a".to_string()], &[], None, true);
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn fingerprint_differs_by_fields_and_filters() {
+        let a = query_fingerprint("t", &no_filters(), &["a".to_string()], &[], None, false);
+        let b = query_fingerprint("t", &no_filters(), &["b".to_string()], &[], None, false);
+        assert_ne!(a, b);
+
+        let f = HashMap::from([("k".to_string(), serde_json::json!(1))]);
+        let c = query_fingerprint("t", &f, &["a".to_string()], &[], None, false);
+        assert_ne!(a, c);
+    }
+
+    #[test]
+    fn fingerprint_filter_key_order_insensitive() {
+        // HashMap→BTreeMap 排序：filter 键序不影响指纹
+        let f1 = HashMap::from([
+            ("a".to_string(), serde_json::json!(1)),
+            ("b".to_string(), serde_json::json!(2)),
+        ]);
+        let f2 = HashMap::from([
+            ("b".to_string(), serde_json::json!(2)),
+            ("a".to_string(), serde_json::json!(1)),
+        ]);
+        let x = query_fingerprint("t", &f1, &[], &[], None, false);
+        let y = query_fingerprint("t", &f2, &[], &[], None, false);
+        assert_eq!(x, y, "同内容不同键序的 filters 应同指纹");
+    }
+
+    // === ApproxQueryCache 生命周期 ===
+
+    struct NopNotifier;
+    impl TableChangeNotifier for NopNotifier {
+        fn register_change_observer(
+            &self,
+            _table: &str,
+            _callback: Box<dyn Fn(&ChangeEvent) + Send + Sync>,
+        ) -> u64 {
+            0
+        }
+    }
+
+    /// 构造 ≥10 行数据（put 的最小行数门槛）
+    fn ten_rows() -> Vec<HashMap<String, Value>> {
+        (0..10)
+            .map(|i| HashMap::from([("v".to_string(), serde_json::json!(i))]))
+            .collect()
+    }
+
+    #[test]
+    fn cache_put_then_get_roundtrip() {
+        let cache = ApproxQueryCache::new();
+        cache.put(
+            &NopNotifier, "t", &no_filters(), &["v".to_string()], &[], None, false,
+            ten_rows(), 10,
+        );
+        let hit = cache.get("t", &no_filters(), &["v".to_string()], &[], None, false);
+        assert!(hit.is_some(), "同键查询应命中");
+        let (data, total) = hit.unwrap();
+        assert_eq!(total, 10);
+        assert!(!data.is_empty());
+    }
+
+    #[test]
+    fn cache_put_below_min_rows_is_noop() {
+        let cache = ApproxQueryCache::new();
+        let rows: Vec<HashMap<String, Value>> = (0..9)
+            .map(|i| HashMap::from([("v".to_string(), serde_json::json!(i))]))
+            .collect();
+        cache.put(&NopNotifier, "t", &no_filters(), &["v".to_string()], &[], None, false, rows, 9);
+        let (entries, _) = cache.stats();
+        assert_eq!(entries, 0, "<10 行不写缓存");
+    }
+
+    #[test]
+    fn cache_miss_on_different_query_shape() {
+        let cache = ApproxQueryCache::new();
+        cache.put(
+            &NopNotifier, "t", &no_filters(), &["v".to_string()],
+            &[ob("v", SortDirection::Asc, None)], None, false,
+            ten_rows(), 10,
+        );
+        // DESC 查询不应命中 ASC 缓存（P2 语义）
+        let miss = cache.get(
+            "t", &no_filters(), &["v".to_string()],
+            &[ob("v", SortDirection::Desc, None)], None, false,
+        );
+        assert!(miss.is_none());
+    }
+
+    #[test]
+    fn cache_invalidate_table_scopes_by_table() {
+        let cache = ApproxQueryCache::new();
+        cache.put(&NopNotifier, "t1", &no_filters(), &["v".to_string()], &[], None, false, ten_rows(), 10);
+        cache.put(&NopNotifier, "t2", &no_filters(), &["v".to_string()], &[], None, false, ten_rows(), 10);
+        assert_eq!(cache.stats().0, 2);
+
+        cache.invalidate_table("t1");
+        assert!(cache.get("t1", &no_filters(), &["v".to_string()], &[], None, false).is_none());
+        assert!(cache.get("t2", &no_filters(), &["v".to_string()], &[], None, false).is_some(), "他表不受影响");
+    }
+
+    #[test]
+    fn cache_clear_and_configure() {
+        let cache = ApproxQueryCache::new();
+        cache.put(&NopNotifier, "t", &no_filters(), &["v".to_string()], &[], None, false, ten_rows(), 10);
+        cache.clear();
+        assert_eq!(cache.stats().0, 0);
+
+        // max_entries=0 → put 直接丢弃
+        cache.configure(60, 0);
+        cache.put(&NopNotifier, "t", &no_filters(), &["v".to_string()], &[], None, false, ten_rows(), 10);
+        assert_eq!(cache.stats().0, 0, "max_entries=0 不缓存");
+    }
+
+    #[test]
+    fn cache_stats_counts_hits() {
+        let cache = ApproxQueryCache::new();
+        cache.put(&NopNotifier, "t", &no_filters(), &["v".to_string()], &[], None, false, ten_rows(), 10);
+        let _ = cache.get("t", &no_filters(), &["v".to_string()], &[], None, false);
+        let _ = cache.get("t", &no_filters(), &["v".to_string()], &[], None, false);
+        let (entries, hits) = cache.stats();
+        assert_eq!(entries, 1);
+        assert_eq!(hits, 2, "两次 get 应计两次命中");
+    }
+
+    #[test]
+    fn cache_put_registers_table_observer_once() {
+        struct CountingNotifier(std::sync::atomic::AtomicUsize);
+        impl TableChangeNotifier for CountingNotifier {
+            fn register_change_observer(
+                &self,
+                _table: &str,
+                _callback: Box<dyn Fn(&ChangeEvent) + Send + Sync>,
+            ) -> u64 {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) as u64
+            }
+        }
+        let notifier = CountingNotifier(std::sync::atomic::AtomicUsize::new(0));
+        let cache = ApproxQueryCache::new();
+        cache.put(&notifier, "t", &no_filters(), &["v".to_string()], &[], None, false, ten_rows(), 10);
+        cache.put(&notifier, "t", &no_filters(), &["v".to_string()], &[], None, false, ten_rows(), 10);
+        assert_eq!(
+            notifier.0.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "同表重复 put 只注册一次 observer"
+        );
+    }
+
+    // ChangeEventType 引用消 warning（event 模块类型在本测试模块的静态依赖面）
+    #[test]
+    fn change_event_type_variants_exist() {
+        let _ = (ChangeEventType::Insert, ChangeEventType::Update, ChangeEventType::Delete);
+    }
+}

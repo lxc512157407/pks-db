@@ -908,6 +908,15 @@ impl PksDb {
         self.entity_graph.get(table).map(|r| r.clone())
     }
 
+    /// 表存在性快速判定（不 clone EntityDef）。
+    /// CTAS 路由的 IF NOT EXISTS 前置短路依赖此门：必须在执行 AS SELECT
+    /// **之前**判定，否则 range()/generate_series() 类表函数会在短路判定
+    /// 前被整段物化，构成资源耗尽攻击面（DuckDB create_table_as_abort.test
+    /// 实锤：range(10^16) 已存在表场景仍物化到冻结）。
+    pub fn table_exists(&self, table: &str) -> bool {
+        self.entity_graph.contains_key(table)
+    }
+
     /// 获取底层存储后端引用（供基准测试直接测试存储层）
     pub fn storage(&self) -> Arc<dyn StorageBackend> {
         Arc::clone(&self.storage)
@@ -1232,14 +1241,23 @@ impl PksDb {
     ) -> PksResult<Vec<crate::protocol::DsqpResponse>> {
         // 工作项3：复用主执行器（含完整事务/saga 状态）
         let executor = Arc::clone(&self.executor);
-        tokio::task::spawn_blocking(move || executor.execute_batch_transaction(&batch))
-            .await
-            .unwrap_or_else(|e| {
-                Err(crate::error::PksError::DatabaseError(format!(
-                    "异步事务执行失败: {}",
-                    e
-                )))
+        // 同 execute_async：task-local 不随 spawn_blocking 传播，捕获快照重建
+        // scope，保证显式事务路径的授权/RLS 与 HTTP 边界身份一致（此前漏了
+        // 这对捕获/重建，已认证用户的显式事务被闸门当匿名拒绝——
+        // advanced_integration_tests::test_transaction_commit_integrity 抓到）。
+        let (principal, auth) = crate::auth::principal_context::capture();
+        tokio::task::spawn_blocking(move || {
+            crate::auth::principal_context::scope_with_auth_sync(principal, auth, || {
+                executor.execute_batch_transaction(&batch)
             })
+        })
+        .await
+        .unwrap_or_else(|e| {
+            Err(crate::error::PksError::DatabaseError(format!(
+                "异步事务执行失败: {}",
+                e
+            )))
+        })
     }
 }
 

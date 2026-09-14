@@ -183,3 +183,282 @@ pub fn current_owners() -> Vec<String> {
         None => Vec::new(),
     }
 }
+
+#[cfg(test)]
+mod link_pure_tests {
+    use super::*;
+    use crate::identity_group::IdentityGroupRegistry;
+    use pks_common::principal::Principal;
+
+    // === is_table_missing 判定矩阵 ===
+
+    #[test]
+    fn table_missing_detection_matrix() {
+        use pks_common::error::PksError;
+        // 变体直判
+        assert!(is_table_missing(&PksError::TableNotFound("t".into())));
+        // StorageError 拍平口径三形态
+        assert!(is_table_missing(&PksError::StorageError("namespace not found: x".into())));
+        assert!(is_table_missing(&PksError::StorageError("表 t 不存在".into())));
+        assert!(is_table_missing(&PksError::StorageError("table t not found".into())));
+        // 非缺表错误
+        assert!(!is_table_missing(&PksError::StorageError("disk full".into())));
+        assert!(!is_table_missing(&PksError::ValidationError("v".into())));
+    }
+
+    // === stable_str_key ===
+
+    #[test]
+    fn str_key_deterministic_nonnegative_distinct() {
+        let a = stable_str_key("agent-1");
+        assert_eq!(a, stable_str_key("agent-1"), "同名同 key");
+        assert_ne!(a, stable_str_key("agent-2"), "异名异 key");
+        assert!(a > 0);
+        // anagram 防碰撞是键策略卖点
+        assert_ne!(stable_str_key("abc"), stable_str_key("bac"));
+    }
+
+    // === now_unix_secs 合理性 ===
+
+    #[test]
+    fn now_unix_secs_sane() {
+        let t = now_unix_secs();
+        // 2026 年 Unix 秒约 1.78e9；容差放到 1.7e9~2.0e9 防时钟边界
+        assert!(t > 1_700_000_000 && t < 2_000_000_000, "时间戳异常：{t}");
+    }
+
+    // === identity_links_entity_def 形状 ===
+
+    #[test]
+    fn links_entity_def_shape() {
+        let def = identity_links_entity_def();
+        assert_eq!(def.table_name, super::SYS_IDENTITY_LINKS);
+        assert_eq!(def.fields.len(), 2);
+        let names: Vec<&str> = def.fields.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, vec!["agent_id", "user_id"]);
+    }
+
+    // === link_active_at 时间窗语义（经 registry API 驱动）===
+
+    #[test]
+    fn link_active_window_semantics() {
+        let reg = IdentityGroupRegistry::new();
+        reg.link("a1", "user1");
+
+        // 无窗口属性 = 永久有效
+        assert!(reg.link_active_at("a1", 0));
+        assert!(reg.link_active_at("a1", 1_999_999_999));
+
+        // start 窗口：now < start → 失效
+        reg.set_attr("a1", "validity_start", "1000");
+        assert!(!reg.link_active_at("a1", 999), "窗口前无效");
+        assert!(reg.link_active_at("a1", 1000), "start 含边界");
+
+        // end 窗口：now > end → 失效
+        reg.set_attr("a1", "validity_end", "2000");
+        assert!(reg.link_active_at("a1", 2000), "end 含边界");
+        assert!(!reg.link_active_at("a1", 2001), "窗口后无效");
+
+        // 非数字属性值 → parse 失败按无窗口处理（不 panic）
+        reg.set_attr("a1", "validity_end", "garbage");
+        assert!(reg.link_active_at("a1", 1_999_999_999), "坏值按永久有效");
+    }
+
+    // === owners_of 组语义（核心判定）===
+
+    #[test]
+    fn owners_of_lone_principal_is_self() {
+        let reg = IdentityGroupRegistry::new();
+        let p = Principal::super_admin("solo");
+        let owners = reg.owners_of(&p);
+        assert_eq!(owners.len(), 1, "孤立主体只含自身");
+        assert!(owners[0].ends_with(":solo") || owners[0] == "solo", "含自身 id：{owners:?}");
+    }
+
+    #[test]
+    fn owners_of_agent_sees_user_and_siblings() {
+        let reg = IdentityGroupRegistry::new();
+        // user1 名下挂两个 agent
+        reg.link("agent-a", "user1");
+        reg.link("agent-b", "user1");
+
+        let p = Principal::super_admin("agent-a");
+        let owners = reg.owners_of(&p);
+        // 组 = {user1, agent-b, agent-a}（同一等价类）
+        assert_eq!(owners.len(), 3, "agent 应看到 user + 兄弟 agent + 自身：{owners:?}");
+        let flat = owners.join("|");
+        assert!(flat.contains("user1") && flat.contains("agent-a") && flat.contains("agent-b"));
+    }
+
+    #[test]
+    fn owners_of_expired_link_excluded() {
+        let reg = IdentityGroupRegistry::new();
+        reg.link("agent-x", "user1");
+        // 把 agent-x 的 link 窗口设为已过期（end=1）
+        reg.set_attr("agent-x", "validity_end", "1");
+        // user1 视角：过期 agent 摘除，组只剩 user1 自己
+        let p = Principal::super_admin("user1");
+        let owners = reg.owners_of(&p);
+        assert_eq!(owners.len(), 1, "过期 agent 应从组内摘除：{owners:?}");
+    }
+
+    // === link/unlink 基本语义 ===
+
+    #[test]
+    fn link_unlink_lifecycle() {
+        let reg = IdentityGroupRegistry::new();
+        assert!(reg.is_empty());
+        reg.link("a1", "u1");
+        assert_eq!(reg.len(), 1);
+        assert_eq!(reg.linked_user("a1"), Some("u1".into()));
+
+        // 幂等覆盖：同 agent 重 link 换 user
+        reg.link("a1", "u2");
+        assert_eq!(reg.linked_user("a1"), Some("u2".into()), "重复 link 覆盖");
+        assert_eq!(reg.len(), 1, "覆盖不增条目");
+
+        // unlink 后映射消失、属性清空
+        reg.set_attr("a1", "k", "v");
+        reg.unlink("a1");
+        assert_eq!(reg.linked_user("a1"), None);
+        assert!(reg.is_empty());
+        assert_eq!(reg.attr_of("a1", "k"), None, "unlink 应连带清属性");
+    }
+}
+
+#[cfg(test)]
+mod link_identity_write_through_tests {
+    use super::*;
+    use crate::identity_group::IdentityGroupRegistry;
+    use pks_common::entity::EntityDef;
+    use pks_common::storage_backend::StorageBackend;
+    use pks_common::value::{CompactValue, Row};
+    use smallvec::SmallVec;
+    use std::collections::HashMap;
+    use std::sync::{Arc, RwLock};
+
+    /// 内存存储桩（真存数据，支持 insert/delete/scan/create_table）
+    struct MemStorage {
+        tables: RwLock<HashMap<String, HashMap<i64, Row>>>,
+    }
+
+    impl MemStorage {
+        fn new() -> Self {
+            Self { tables: RwLock::new(HashMap::new()) }
+        }
+        fn count(&self, table: &str) -> usize {
+            self.tables.read().unwrap().get(table).map(|m| m.len()).unwrap_or(0)
+        }
+    }
+
+    impl StorageBackend for MemStorage {
+        fn as_any(&self) -> &dyn std::any::Any { self }
+        fn open(&self, _: &std::path::Path) -> pks_common::error::PksResult<()> { Ok(()) }
+        fn create_table(&self, e: &EntityDef) -> pks_common::error::PksResult<()> {
+            self.tables.write().unwrap().entry(e.table_name.clone()).or_default();
+            Ok(())
+        }
+        fn drop_table(&self, _: &str) -> pks_common::error::PksResult<()> { unreachable!() }
+        fn insert(&self, table: &str, key: i64, values: HashMap<String, serde_json::Value>) -> pks_common::error::PksResult<()> {
+            let mut names: Vec<String> = values.keys().cloned().collect();
+            names.sort();
+            let row = Row {
+                key,
+                field_names: Arc::new(names.clone()),
+                values: names
+                    .iter()
+                    .map(|n| CompactValue::String(values[n].as_str().unwrap_or_default().to_string()))
+                    .collect::<SmallVec<[CompactValue; 8]>>(),
+            };
+            self.tables.write().unwrap().entry(table.to_string()).or_default().insert(key, row);
+            Ok(())
+        }
+        fn get(&self, _: &str, _: i64) -> pks_common::error::PksResult<Option<Arc<Row>>> { unreachable!() }
+        fn delete(&self, table: &str, key: i64) -> pks_common::error::PksResult<()> {
+            self.tables.write().unwrap().get_mut(table).map(|m| m.remove(&key).map(|_| ()));
+            Ok(())
+        }
+        fn scan(&self, table: &str) -> pks_common::error::PksResult<Vec<Row>> {
+            match self.tables.read().unwrap().get(table) {
+                Some(m) => Ok(m.values().cloned().collect()),
+                None => Err(pks_common::error::PksError::StorageError(format!(
+                    "table {table} not found"
+                ))),
+            }
+        }
+        fn insert_binary(&self, _: &str, _: i64, _: &[CompactValue]) -> pks_common::error::PksResult<()> { unreachable!() }
+        fn get_raw(&self, _: &str, _: i64) -> pks_common::error::PksResult<Option<Arc<Vec<u8>>>> { unreachable!() }
+        fn update_binary(&self, _: &str, _: i64, _: &[CompactValue]) -> pks_common::error::PksResult<()> { unreachable!() }
+        fn update(&self, _: &str, _: i64, _: HashMap<String, serde_json::Value>) -> pks_common::error::PksResult<()> { unreachable!() }
+        fn update_atomic(&self, _: &str, _: i64, _: &HashMap<String, serde_json::Value>) -> pks_common::error::PksResult<()> { unreachable!() }
+        fn delete_binary(&self, _: &str, _: i64) -> pks_common::error::PksResult<()> { unreachable!() }
+        fn scan_raw(&self, _: &str) -> pks_common::error::PksResult<Vec<(i64, Vec<u8>)>> { unreachable!() }
+        fn scan_projected(&self, _: &str, _: &[String]) -> pks_common::error::PksResult<Vec<Row>> { unreachable!() }
+        fn scan_filtered(&self, _: &str, _: &HashMap<String, serde_json::Value>) -> pks_common::error::PksResult<Vec<Row>> { unreachable!() }
+        fn scan_range(&self, _: &str, _: i64, _: i64) -> pks_common::error::PksResult<Vec<Row>> { unreachable!() }
+        fn count(&self, _: &str) -> pks_common::error::PksResult<u64> { unreachable!() }
+        fn flush(&self) -> pks_common::error::PksResult<()> { unreachable!() }
+        fn begin(&self, _: &str) -> pks_common::error::PksResult<pks_common::transaction::Transaction> { unreachable!() }
+        fn commit(&self, _: &str) -> pks_common::error::PksResult<()> { unreachable!() }
+        fn rollback(&self, _: &str) -> pks_common::error::PksResult<()> { unreachable!() }
+    }
+
+    #[test]
+    fn link_identity_requires_super_admin() {
+        let st = MemStorage::new();
+        let graph = dashmap::DashMap::new();
+        let reg = IdentityGroupRegistry::new();
+        // 无 principal → 拒
+        let r = link_identity(&st, &graph, &reg, "a", "u");
+        assert!(matches!(r, Err(pks_common::error::PksError::PermissionDenied(_))));
+        // 非超管 → 拒
+        let p = pks_common::principal::Principal::anonymous();
+        super::principal_context::scope_with_auth_sync(Some(p), None, || {
+            let r = link_identity(&st, &graph, &reg, "a", "u");
+            assert!(matches!(r, Err(pks_common::error::PksError::PermissionDenied(_))));
+        });
+    }
+
+    #[test]
+    fn link_identity_validates_inputs() {
+        let st = MemStorage::new();
+        let graph = dashmap::DashMap::new();
+        let reg = IdentityGroupRegistry::new();
+        let admin = pks_common::principal::Principal::super_admin("root");
+        super::principal_context::scope_with_auth_sync(Some(admin), None, || {
+            assert!(matches!(
+                link_identity(&st, &graph, &reg, "", "u"),
+                Err(pks_common::error::PksError::ValidationError(_))
+            ));
+            assert!(matches!(
+                link_identity(&st, &graph, &reg, "a", ""),
+                Err(pks_common::error::PksError::ValidationError(_))
+            ));
+        });
+    }
+
+    #[test]
+    fn link_identity_write_through_and_unlink() {
+        let st = MemStorage::new();
+        let graph = dashmap::DashMap::new();
+        let reg = IdentityGroupRegistry::new();
+        let admin = pks_common::principal::Principal::super_admin("root");
+        super::principal_context::scope_with_auth_sync(Some(admin), None, || {
+            // 表自动 ensure + 行落盘 + 内存同步
+            link_identity(&st, &graph, &reg, "agent-x", "user1").unwrap();
+            assert!(graph.contains_key(SYS_IDENTITY_LINKS), "首链自动建表注册");
+            assert_eq!(st.count(SYS_IDENTITY_LINKS), 1);
+            assert_eq!(reg.linked_user("agent-x"), Some("user1".into()));
+
+            // 幂等 upsert：换 user 重链
+            link_identity(&st, &graph, &reg, "agent-x", "user2").unwrap();
+            assert_eq!(reg.linked_user("agent-x"), Some("user2".into()));
+
+            // unlink：内存 + 表行删除；未知 agent 幂等 Ok
+            unlink_identity(&st, &reg, "agent-x").unwrap();
+            assert_eq!(reg.linked_user("agent-x"), None);
+            assert_eq!(st.count(SYS_IDENTITY_LINKS), 0);
+            unlink_identity(&st, &reg, "never-linked").unwrap();
+        });
+    }
+}

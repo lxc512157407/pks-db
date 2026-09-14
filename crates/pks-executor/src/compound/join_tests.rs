@@ -141,10 +141,12 @@ fn compare_string_lexicographic() {
     );
 }
 
-/// 升序时缺失字段被当作最小值（compare 返回 Greater，缺失排前）。
-/// 注意：源码 B16 注释称"缺失字段排在最后（非 desc 时）"，但实际实现 (Some, None) asc
-/// 分支返回 Greater（with_val > missing → 缺失排前），与注释相反——疑似 bug。
-/// 此处固化实际行为，供维护者核实注释意图 vs 实现。
+/// 升序时缺失字段被当作最大值（compare 返回 Greater... 修正：with_val < missing 排序靠前，
+/// 缺失/null 排最后）。
+/// 注释撒谎清扫裁决（2026-09-09）：原测试固化了 join.rs 的异类行为（NULL 当最小值，
+/// 与 select_postprocess/single_table 的引擎统一语义"NULL 当最大值"相反）——
+/// 已修 join.rs 对齐引擎语义（Postgres/DuckDB 风格：ASC null 排后 / DESC null 排前）。
+/// 本测试同步改断言新语义，与 compare_missing_field DESC 分支对称。
 #[test]
 fn compare_missing_field_treated_as_smallest_ascending() {
     let with_val = row(&[("score", json!(10))]);
@@ -152,8 +154,8 @@ fn compare_missing_field_treated_as_smallest_ascending() {
 
     assert_eq!(
         DsqpExecutor::compare_join_order_values(&with_val, &missing, "score", false, None),
-        Ordering::Greater,
-        "升序实际行为：缺失当最小值，with_val > missing（与 B16 注释相反）"
+        Ordering::Less,
+        "升序引擎语义：null/缺失当最大值排后，with_val < missing"
     );
 }
 
@@ -204,6 +206,95 @@ fn sort_join_response_empty_order_by_is_noop() {
     DsqpExecutor::sort_join_response(&mut resp, &req);
 
     assert_eq!(resp.data.len(), 2, "无 order_by 不应排序");
+}
+
+/// P2x 回归（多键优先级倒置）：原实现逐键独立 sort_by（稳定排序）——最后
+/// 一个键成为实际主排序键（ORDER BY a,b 实际按 b 排）。修复后 a 是主键，
+/// b 只裁决平局。用"次键降序 + 主键乱序输入"构造旧实现必错的断言：
+/// 旧实现按 b 排 → b=1,3,5,7；新实现按 (a,b) 排 → a=1,1,2,2。
+#[test]
+fn sort_join_response_multi_key_priority_not_inverted() {
+    let mut resp = response_with(vec![
+        row(&[("a", json!(1)), ("b", json!(7))]),
+        row(&[("a", json!(2)), ("b", json!(1))]),
+        row(&[("a", json!(1)), ("b", json!(3))]),
+        row(&[("a", json!(2)), ("b", json!(5))]),
+    ]);
+    let req = DsqpRequest {
+        order_by: vec![
+            OrderBy {
+                field: "a".into(),
+                direction: SortDirection::Asc,
+                nulls_first: None,
+            },
+            OrderBy {
+                field: "b".into(),
+                direction: SortDirection::Desc,
+                nulls_first: None,
+            },
+        ],
+        ..Default::default()
+    };
+
+    DsqpExecutor::sort_join_response(&mut resp, &req);
+
+    let pairs: Vec<(i64, i64)> = resp
+        .data
+        .iter()
+        .map(|r| {
+            (
+                r["a"].as_i64().unwrap(),
+                r["b"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    // 主键 a 升序优先；a 平局内 b 降序
+    assert_eq!(pairs, vec![(1, 7), (1, 3), (2, 5), (2, 1)]);
+}
+
+/// 三键版本：中间键平局时第三键才生效。
+#[test]
+fn sort_join_response_three_key_tiebreak_chain() {
+    let mut resp = response_with(vec![
+        row(&[("a", json!(1)), ("b", json!(2)), ("c", json!(9))]),
+        row(&[("a", json!(1)), ("b", json!(2)), ("c", json!(1))]),
+        row(&[("a", json!(1)), ("b", json!(1)), ("c", json!(5))]),
+    ]);
+    let req = DsqpRequest {
+        order_by: vec![
+            OrderBy {
+                field: "a".into(),
+                direction: SortDirection::Asc,
+                nulls_first: None,
+            },
+            OrderBy {
+                field: "b".into(),
+                direction: SortDirection::Asc,
+                nulls_first: None,
+            },
+            OrderBy {
+                field: "c".into(),
+                direction: SortDirection::Asc,
+                nulls_first: None,
+            },
+        ],
+        ..Default::default()
+    };
+
+    DsqpExecutor::sort_join_response(&mut resp, &req);
+
+    let triples: Vec<(i64, i64, i64)> = resp
+        .data
+        .iter()
+        .map(|r| {
+            (
+                r["a"].as_i64().unwrap(),
+                r["b"].as_i64().unwrap(),
+                r["c"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(triples, vec![(1, 1, 5), (1, 2, 1), (1, 2, 9)]);
 }
 
 // ===== paginate_join_response =====

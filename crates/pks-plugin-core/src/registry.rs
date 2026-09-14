@@ -106,6 +106,160 @@ mod tests {
     }
 }
 
+/// 正常路径 + 冲突/校验错误路径的补充测试（与上方 poisoned-lock 测试互补）。
+#[cfg(test)]
+mod registry_normal_path_tests {
+    use super::{Plugin, PluginCategory, PluginRegistry, RegistryError};
+    use crate::types::is_valid_plugin_name;
+    use std::sync::Arc;
+
+    struct StubPlugin {
+        name: &'static str,
+        version: (u32, u32, u32),
+        category: PluginCategory,
+    }
+
+    impl Plugin for StubPlugin {
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn version(&self) -> (u32, u32, u32) {
+            self.version
+        }
+        fn category(&self) -> PluginCategory {
+            self.category
+        }
+    }
+
+    fn index_plugin(name: &'static str, version: (u32, u32, u32)) -> Arc<dyn Plugin> {
+        Arc::new(StubPlugin {
+            name,
+            version,
+            category: PluginCategory::Index,
+        })
+    }
+
+    #[test]
+    fn register_then_query_lifecycle() {
+        let reg = PluginRegistry::new();
+        reg.register(index_plugin("index:pks.alpha", (1, 0, 0)))
+            .expect("register should succeed");
+
+        assert_eq!(reg.count(), 1);
+        assert!(reg.contains("index:pks.alpha"));
+        assert!(!reg.contains("index:pks.missing"));
+        assert_eq!(reg.version("index:pks.alpha"), Some((1, 0, 0)));
+        assert_eq!(reg.version("index:pks.missing"), None);
+        assert_eq!(reg.category_of("index:pks.alpha"), Some(PluginCategory::Index));
+        assert!(reg.get("index:pks.alpha").is_some());
+        assert!(reg.get("index:pks.missing").is_none());
+        assert_eq!(reg.list(), vec!["index:pks.alpha".to_string()]);
+
+        reg.unregister("index:pks.alpha").expect("unregister should succeed");
+        assert_eq!(reg.count(), 0);
+        assert!(!reg.contains("index:pks.alpha"));
+    }
+
+    #[test]
+    fn register_same_name_same_version_is_idempotent() {
+        let reg = PluginRegistry::new();
+        reg.register(index_plugin("index:pks.alpha", (1, 0, 0)))
+            .expect("first register should succeed");
+        reg.register(index_plugin("index:pks.alpha", (1, 0, 0)))
+            .expect("same-version re-register should be idempotent");
+        assert_eq!(reg.count(), 1, "幂等注册不应增加条目");
+    }
+
+    #[test]
+    fn register_same_name_diff_version_conflicts() {
+        let reg = PluginRegistry::new();
+        reg.register(index_plugin("index:pks.alpha", (1, 0, 0)))
+            .expect("first register should succeed");
+        let err = reg
+            .register(index_plugin("index:pks.alpha", (2, 0, 0)))
+            .expect_err("version conflict should be rejected");
+        match err {
+            RegistryError::NameConflict(name, existing, incoming) => {
+                assert_eq!(name, "index:pks.alpha");
+                assert_eq!(existing, (1, 0, 0));
+                assert_eq!(incoming, (2, 0, 0));
+            }
+            other => panic!("应返回 NameConflict，实际 {other:?}"),
+        }
+        assert_eq!(reg.version("index:pks.alpha"), Some((1, 0, 0)), "冲突后保留原版本");
+    }
+
+    #[test]
+    fn plugin_name_format_validation() {
+        // 名称校验层（register 的前置检查）：合法/非法矩阵
+        assert!(!is_valid_plugin_name(""));
+        assert!(!is_valid_plugin_name("bare_name"));
+        assert!(!is_valid_plugin_name("unknown:pks.alpha"));
+        assert!(!is_valid_plugin_name("index:no-dot"));
+        assert!(!is_valid_plugin_name("index:PKS.alpha"));
+        assert!(is_valid_plugin_name("index:pks.alpha"));
+        assert!(is_valid_plugin_name("storage:pks.bitcask"));
+        assert!(is_valid_plugin_name("embedding:vendor0.my_plugin_2"));
+    }
+
+    #[test]
+    fn unregister_missing_returns_not_found() {
+        let reg = PluginRegistry::new();
+        let err = reg
+            .unregister("index:pks.ghost")
+            .expect_err("unregister missing should fail");
+        assert!(matches!(err, RegistryError::NotFound(_)));
+    }
+
+    #[test]
+    fn category_query_partitions_plugins() {
+        let reg = PluginRegistry::new();
+        reg.register(index_plugin("index:pks.alpha", (1, 0, 0)))
+            .expect("register alpha");
+        reg.register(index_plugin("index:pks.beta", (1, 2, 3)))
+            .expect("register beta");
+        reg.register(Arc::new(StubPlugin {
+            name: "storage:pks.gamma",
+            version: (0, 9, 0),
+            category: PluginCategory::Storage,
+        }))
+        .expect("register gamma");
+
+        let mut index_names = reg.get_by_category(PluginCategory::Index);
+        index_names.sort();
+        assert_eq!(
+            index_names,
+            vec!["index:pks.alpha".to_string(), "index:pks.beta".to_string()]
+        );
+        assert_eq!(reg.get_by_category(PluginCategory::Storage).len(), 1);
+        assert!(reg.get_by_category(PluginCategory::Protocol).is_empty());
+        assert_eq!(reg.count(), 3);
+    }
+
+    #[test]
+    fn for_each_visits_all_plugins() {
+        let reg = PluginRegistry::new();
+        reg.register(index_plugin("index:pks.alpha", (1, 0, 0)))
+            .expect("register alpha");
+        reg.register(index_plugin("index:pks.beta", (1, 0, 0)))
+            .expect("register beta");
+
+        let mut names: Vec<String> = Vec::new();
+        reg.for_each_plugin(|p| names.push(p.name().to_string()));
+        names.sort();
+        assert_eq!(names.len(), 2);
+        assert!(names.contains(&"index:pks.alpha".to_string()));
+        assert!(names.contains(&"index:pks.beta".to_string()));
+    }
+
+    #[test]
+    fn default_is_empty_registry() {
+        let reg = PluginRegistry::default();
+        assert_eq!(reg.count(), 0);
+        assert!(reg.list().is_empty());
+    }
+}
+
 /// 插件注册中心
 ///
 /// 线程安全（内部 RwLock），支持并发读写。

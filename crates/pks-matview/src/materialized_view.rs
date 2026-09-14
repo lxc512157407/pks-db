@@ -264,3 +264,265 @@ pub fn drop_view(observers: &dyn TableChangeNotifier, name: &str) -> bool {
 pub fn list_views() -> Vec<ViewDefinition> {
     GLOBAL_VIEW_MANAGER.list_views()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pks_approx::approx_query_cache::TableChangeNotifier;
+    use pks_common::change_event::{ChangeEvent, ChangeEventType};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Mutex;
+
+    /// Mock 通知源：记录注册/注销，保存回调可手动触发事件。
+    struct MockNotifier {
+        next_id: AtomicU64,
+        registered: Mutex<Vec<(String, u64)>>,
+        unregistered: Mutex<Vec<u64>>,
+        callbacks: Mutex<Vec<(u64, Box<dyn Fn(&ChangeEvent) + Send + Sync>)>>,
+    }
+
+    impl MockNotifier {
+        fn new() -> Self {
+            Self {
+                next_id: AtomicU64::new(1),
+                registered: Mutex::new(Vec::new()),
+                unregistered: Mutex::new(Vec::new()),
+                callbacks: Mutex::new(Vec::new()),
+            }
+        }
+
+        /// 触发所有已注册回调（模拟源表变更广播）
+        fn fire(&self, event: &ChangeEvent) {
+            let cbs = self.callbacks.lock().unwrap();
+            for (_, cb) in cbs.iter() {
+                cb(event);
+            }
+        }
+    }
+
+    impl TableChangeNotifier for MockNotifier {
+        fn register_change_observer(
+            &self,
+            table: &str,
+            callback: Box<dyn Fn(&ChangeEvent) + Send + Sync>,
+        ) -> u64 {
+            let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+            self.registered.lock().unwrap().push((table.to_string(), id));
+            self.callbacks.lock().unwrap().push((id, callback));
+            id
+        }
+
+        fn unregister_change_observer(&self, observer_id: u64) -> bool {
+            self.unregistered.lock().unwrap().push(observer_id);
+            let mut cbs = self.callbacks.lock().unwrap();
+            let before = cbs.len();
+            cbs.retain(|(id, _)| *id != observer_id);
+            cbs.len() < before
+        }
+    }
+
+    fn event(et: ChangeEventType, id: i64, data: serde_json::Value) -> ChangeEvent {
+        ChangeEvent {
+            event_type: et,
+            table: "orders".to_string(),
+            id,
+            data: serde_json::from_value(data).expect("event data must be a JSON object"),
+            timestamp: 0,
+        }
+    }
+
+    #[test]
+    fn manager_create_query_drop_lifecycle() {
+        let mgr = MaterializedViewManager::new();
+        let notifier = MockNotifier::new();
+
+        let def = ViewDefinition {
+            name: "v1".into(),
+            source_table: "orders".into(),
+            view_type: ViewType::Projection {
+                fields: vec!["id".into(), "amount".into()],
+            },
+            primary_key: "id".into(),
+        };
+        let msg = mgr.create_view(&notifier, def).expect("create should succeed");
+        assert!(msg.contains("v1"), "返回消息应含视图名：{msg}");
+
+        // 注册了一个 observer
+        assert_eq!(notifier.registered.lock().unwrap().len(), 1);
+        assert_eq!(mgr.list_views().len(), 1);
+
+        // 查询存在的视图
+        assert!(mgr.query_view("v1").is_some());
+        // 查询不存在的视图
+        assert!(mgr.query_view("ghost").is_none());
+
+        // 删除
+        assert!(mgr.drop_view(&notifier, "v1"));
+        assert!(mgr.query_view("v1").is_none());
+        assert!(mgr.list_views().is_empty());
+        // observer 被注销
+        assert_eq!(notifier.unregistered.lock().unwrap().len(), 1);
+
+        // 再删返回 false
+        assert!(!mgr.drop_view(&notifier, "v1"));
+    }
+
+    #[test]
+    fn manager_projection_view_receives_events() {
+        let mgr = MaterializedViewManager::new();
+        let notifier = MockNotifier::new();
+
+        mgr.create_view(
+            &notifier,
+            ViewDefinition {
+                name: "vproj".into(),
+                source_table: "orders".into(),
+                view_type: ViewType::Projection {
+                    fields: vec!["id".into(), "amount".into()],
+                },
+                primary_key: "id".into(),
+            },
+        )
+        .expect("create should succeed");
+
+        // 源表插入两行 → 视图应增量收行
+        notifier.fire(&event(ChangeEventType::Insert, 1, serde_json::json!({"id": 1, "amount": 10, "secret": "x"})));
+        notifier.fire(&event(ChangeEventType::Insert, 2, serde_json::json!({"id": 2, "amount": 20})));
+
+        match mgr.query_view("vproj") {
+            Some(ViewQueryResult::Rows(rows)) => {
+                assert_eq!(rows.len(), 2);
+                // 投影字段保留，非投影字段被过滤
+                assert!(rows[0].contains_key("amount"));
+                assert!(!rows[0].contains_key("secret"));
+            }
+            other => panic!("期望 Rows，实际 {other:?}"),
+        }
+
+        // 删除一行 → 视图同步减行
+        notifier.fire(&event(ChangeEventType::Delete, 1, serde_json::json!({"id": 1})));
+        match mgr.query_view("vproj") {
+            Some(ViewQueryResult::Rows(rows)) => assert_eq!(rows.len(), 1),
+            other => panic!("期望 Rows，实际 {other:?}"),
+        }
+    }
+
+    #[test]
+    fn manager_aggregate_view_incremental_maintenance() {
+        let mgr = MaterializedViewManager::new();
+        let notifier = MockNotifier::new();
+
+        mgr.create_view(
+            &notifier,
+            ViewDefinition {
+                name: "vagg".into(),
+                source_table: "orders".into(),
+                view_type: ViewType::Aggregate {
+                    field: "amount".into(),
+                    function: AggFn::Sum,
+                },
+                primary_key: "id".into(),
+            },
+        )
+        .expect("create should succeed");
+
+        // 插 3 行，sum=60
+        for (i, amt) in [(1, 10.0), (2, 20.0), (3, 30.0)] {
+            notifier.fire(&event(
+                ChangeEventType::Insert,
+                i,
+                serde_json::json!({"id": i, "amount": amt}),
+            ));
+        }
+
+        match mgr.query_view("vagg") {
+            Some(ViewQueryResult::Aggregate(map)) => {
+                assert_eq!(map.get("count").and_then(|v| v.as_u64()), Some(3));
+                let sum = map.get("sum").and_then(|v| v.as_f64()).unwrap();
+                assert!((sum - 60.0).abs() < 1e-9, "sum 应为 60，实际 {sum}");
+                let avg = map.get("avg").and_then(|v| v.as_f64()).unwrap();
+                assert!((avg - 20.0).abs() < 1e-9);
+            }
+            other => panic!("期望 Aggregate，实际 {other:?}"),
+        }
+
+        // 更新 rec2: 20 → 50，sum 应变 90
+        notifier.fire(&event(ChangeEventType::Update, 2, serde_json::json!({"id": 2, "amount": 50.0})));
+        match mgr.query_view("vagg") {
+            Some(ViewQueryResult::Aggregate(map)) => {
+                let sum = map.get("sum").and_then(|v| v.as_f64()).unwrap();
+                assert!((sum - 90.0).abs() < 1e-9, "更新后 sum 应为 90，实际 {sum}");
+            }
+            other => panic!("期望 Aggregate，实际 {other:?}"),
+        }
+
+        // 删 rec3，sum 应变 60、count=2
+        notifier.fire(&event(ChangeEventType::Delete, 3, serde_json::json!({"id": 3})));
+        match mgr.query_view("vagg") {
+            Some(ViewQueryResult::Aggregate(map)) => {
+                assert_eq!(map.get("count").and_then(|v| v.as_u64()), Some(2));
+                let sum = map.get("sum").and_then(|v| v.as_f64()).unwrap();
+                assert!((sum - 60.0).abs() < 1e-9);
+            }
+            other => panic!("期望 Aggregate，实际 {other:?}"),
+        }
+    }
+
+    #[test]
+    fn manager_views_are_isolated_per_instance() {
+        // S-3 修复的核心语义：两个 Manager 实例互不可见对方视图
+        let mgr_a = MaterializedViewManager::new();
+        let mgr_b = MaterializedViewManager::new();
+        let notifier = MockNotifier::new();
+
+        mgr_a
+            .create_view(
+                &notifier,
+                ViewDefinition {
+                    name: "va".into(),
+                    source_table: "orders".into(),
+                    view_type: ViewType::Projection { fields: vec!["id".into()] },
+                    primary_key: "id".into(),
+                },
+            )
+            .expect("create A should succeed");
+
+        assert_eq!(mgr_a.list_views().len(), 1);
+        assert_eq!(mgr_b.list_views().len(), 0, "实例 B 不应看到 A 的视图");
+        assert!(mgr_b.query_view("va").is_none());
+    }
+
+    #[test]
+    fn manager_default_equals_new() {
+        let mgr = MaterializedViewManager::default();
+        assert!(mgr.list_views().is_empty());
+        assert!(mgr.query_view("any").is_none());
+    }
+
+    #[test]
+    fn view_definition_serde_roundtrip() {
+        let def = ViewDefinition {
+            name: "v".into(),
+            source_table: "t".into(),
+            view_type: ViewType::Aggregate {
+                field: "amt".into(),
+                function: AggFn::Avg,
+            },
+            primary_key: "id".into(),
+        };
+        let json = serde_json::to_string(&def).unwrap();
+        let back: ViewDefinition = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.name, "v");
+        assert_eq!(back.source_table, "t");
+        assert_eq!(back.primary_key, "id");
+        assert!(matches!(back.view_type, ViewType::Aggregate { .. }));
+    }
+
+    #[test]
+    fn view_definition_serde_default_pk_backcompat() {
+        // 旧格式 JSON 无 primary_key 字段 → serde default 填 "id"
+        let json = r#"{"name":"v","source_table":"t","view_type":{"Projection":{"fields":["a"]}}}"#;
+        let def: ViewDefinition = serde_json::from_str(json).expect("旧格式应可反序列化");
+        assert_eq!(def.primary_key, "id");
+    }
+}

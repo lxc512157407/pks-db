@@ -25,11 +25,11 @@
 //! 3. **成本降低**：CXL 内存成本低于本地 DRAM，存储成本进一步降低
 //! 4. **故障域隔离**：计算节点宕机不丢失内存数据（内存池持久化）
 //!
-//! ## Feature 门控（⚠️ 未兑现）
+//! ## Feature 门控
 //!
-//! 设计上本模块应受 `experimental-cxl` feature 控制、关闭时不编译进二进制，
-//! 但当前 `pub mod cxl_memory` 为**无条件编译**（pks-distributed lib.rs），
-//! 骨架代码始终进二进制——门控属未兑现承诺，接线真实 CXL 驱动时一并落地。
+//! 本模块受 `experimental-cxl` feature 控制（pks-distributed/lib.rs:190），
+//! 关闭该 feature 时不编译进二进制。注释撒谎清扫（2026-09-09）：原注释称"无条件编译"，
+//! 实际已有门控——注释过时。真实 CXL 驱动接线时一并落地。
 
 use std::collections::HashMap;
 use std::sync::Arc;

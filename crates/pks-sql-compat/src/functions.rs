@@ -77,6 +77,20 @@ pub fn create_decimal_div_udf() -> Result<ScalarUDF, String> {
     Ok(decimal_functions::decimal_div_udf())
 }
 
+/// round 覆盖 UDF：DF54 powi 因子溢出（scale>308 → inf → NaN），
+/// 溢出域浮点输入透传原值，其余委托内置（math_functions.rs 模块文档）
+#[cfg(feature = "datafusion-integration")]
+pub fn create_round_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::round_udf())
+}
+
+/// typeof UDF（2026-09-13，DuckDB 语料 116 条）：DuckDB SQL 类型名口径
+/// （BIGINT/VARCHAR/DECIMAL(p,s)/T[]…），DF 只有 arrow_typeof（Arrow 名）。
+#[cfg(feature = "datafusion-integration")]
+pub fn create_typeof_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::typeof_udf())
+}
+
 #[cfg(feature = "datafusion-integration")]
 pub fn create_is_valid_enum_udf() -> Result<ScalarUDF, String> {
     Ok(array_enum_uuid_functions::is_valid_enum_udf())

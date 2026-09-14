@@ -13,7 +13,7 @@ use super::core::{IV, compress, pad};
 ///
 /// 用法：
 /// ```
-/// use pks_db::crypto::sm3::Sm3Hash;
+/// use pks_crypto::crypto::Sm3Hash;
 ///
 /// // 一次性
 /// let digest = Sm3Hash::hash(b"abc");

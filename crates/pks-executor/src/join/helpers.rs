@@ -129,6 +129,13 @@ pub(super) fn build_target_hash_map(
 
     for row in target_rows {
         if let Some(key_val) = row.get(target_key) {
+            // P2x：跳过 NULL join key——SQL 连接语义 NULL 与任何值（含 NULL）不
+            // 相等。原实现 Null 键照常入 map，主表 Null 行探测经 value.rs
+            // eq_json 的 (Null,Null)=>true 命中 → 两侧含 NULL 时多出行（INNER
+            // 出假匹配、LEFT 出匹配行而非 null 扩展行）。
+            if key_val.is_null() {
+                continue;
+            }
             let projected: HashMap<String, Value> = match target_fields {
                 Some(fields) => row
                     .iter()
@@ -150,19 +157,29 @@ pub(super) fn build_target_hash_map(
 }
 
 /// 构建 null row 模板（LEFT JOIN 使用，将未匹配行填充为 Null）
+///
+/// P2x 修复（schema 抖动）：原实现纯数据驱动——target_map 为空（目标表空/
+/// 过滤后无行）时返回空 map，未匹配行整体丢失目标列，同一查询的列集随
+/// "目标侧有无匹配行"变化。增加 schema 兜底：无样本行时按 target_fields
+/// 构造全 Null 目标列（命名与 hash map 投影的 `prefix.field` 口径一致）。
 pub(super) fn build_null_row_template(
     target_map: &HashMap<Value, Vec<HashMap<String, Value>>>,
+    target_prefix: &str,
+    target_fields: Option<&Vec<String>>,
     is_left_join: bool,
 ) -> HashMap<String, Value> {
-    if is_left_join {
-        target_map
-            .values()
-            .flatten()
-            .next()
-            .map(|sample| sample.keys().map(|k| (k.clone(), Value::Null)).collect())
-            .unwrap_or_default()
-    } else {
-        HashMap::new()
+    if !is_left_join {
+        return HashMap::new();
+    }
+    if let Some(sample) = target_map.values().flatten().next() {
+        return sample.keys().map(|k| (k.clone(), Value::Null)).collect();
+    }
+    match target_fields {
+        Some(fields) => fields
+            .iter()
+            .map(|f| (format!("{}.{}", target_prefix, f), Value::Null))
+            .collect(),
+        None => HashMap::new(),
     }
 }
 
@@ -214,4 +231,62 @@ pub(super) fn match_and_merge_rows(
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// P2x 回归（join NULL 键）：原实现 Null join key 照常入 hash map，
+    /// 主表 Null 行经 eq_json 的 (Null,Null)=>true 命中，导致 INNER JOIN
+    /// 出假匹配行。修复后 Null 键跳过不入 map。
+    #[test]
+    fn build_target_hash_map_skips_null_keys() {
+        let target_rows: Vec<HashMap<String, Value>> = vec![
+            HashMap::from([
+                ("id".to_string(), json!(1)),
+                ("name".to_string(), json!("a")),
+            ]),
+            HashMap::from([
+                ("id".to_string(), Value::Null),
+                ("name".to_string(), json!("null_key")),
+            ]),
+            HashMap::from([
+                ("id".to_string(), json!(2)),
+                ("name".to_string(), json!("b")),
+            ]),
+        ];
+
+        let result = build_target_hash_map(&target_rows, "id", "t", None);
+
+        assert_eq!(result.len(), 2, "Null key should be skipped");
+        assert!(result.contains_key(&json!(1)));
+        assert!(result.contains_key(&json!(2)));
+        assert!(!result.contains_key(&Value::Null));
+    }
+
+    /// P2x 回归（schema 抖动）：LEFT JOIN 目标表为空时，原实现返回空 map，
+    /// 导致未匹配行的目标列整体丢失。修复后按 target_fields 兜底构造全 Null 列集。
+    #[test]
+    fn build_null_row_template_schema_stability_with_fields() {
+        let empty_map: HashMap<Value, Vec<HashMap<String, Value>>> = HashMap::new();
+        let target_fields = vec!["id".to_string(), "name".to_string()];
+
+        let template = build_null_row_template(&empty_map, "t", Some(&target_fields), true);
+
+        assert_eq!(template.len(), 2);
+        assert_eq!(template.get("t.id"), Some(&Value::Null));
+        assert_eq!(template.get("t.name"), Some(&Value::Null));
+    }
+
+    /// 无 target_fields 时返回空 map（旧行为）
+    #[test]
+    fn build_null_row_template_without_fields_returns_empty() {
+        let empty_map: HashMap<Value, Vec<HashMap<String, Value>>> = HashMap::new();
+
+        let template = build_null_row_template(&empty_map, "t", None, true);
+
+        assert!(template.is_empty());
+    }
 }

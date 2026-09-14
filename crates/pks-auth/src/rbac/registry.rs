@@ -147,3 +147,149 @@ impl RoleRegistry {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod registry_tests {
+    use super::*;
+    use crate::rbac::model::{Privilege, Resource};
+
+    fn custom_role(name: &str) -> Role {
+        Role {
+            name: name.into(),
+            permissions: vec![],
+            is_builtin: false,
+        }
+    }
+
+    // === 默认装载 ===
+
+    #[test]
+    fn default_loads_builtin_roles() {
+        let reg = RoleRegistry::default();
+        assert!(!reg.is_empty());
+        assert!(reg.len() >= Role::builtin_roles().len(), "内置角色全量装载");
+        let names = reg.role_names();
+        assert_eq!(names, {
+            let mut n = names.clone();
+            n.sort();
+            n
+        }, "role_names 输出应排序稳定");
+    }
+
+    // === register/get/覆盖 ===
+
+    #[test]
+    fn register_get_and_override() {
+        let reg = RoleRegistry::default();
+        let before = reg.len();
+        reg.register(custom_role("auditor"));
+        assert_eq!(reg.len(), before + 1);
+        assert!(reg.get("auditor").is_some());
+        assert_eq!(reg.get("auditor").unwrap().permissions.len(), 0);
+
+        // register 覆盖同名
+        let mut r2 = custom_role("auditor");
+        r2.permissions.push(Permission {
+            privilege: Privilege::Select,
+            resource: Resource::Table("t".into()),
+            grantable: true,
+        });
+        reg.register(r2);
+        assert_eq!(reg.len(), before + 1, "覆盖不增条目");
+        assert_eq!(reg.get("auditor").unwrap().permissions.len(), 1);
+    }
+
+    // === create_role 内置保护 + 幂等 ===
+
+    #[test]
+    fn create_role_rejects_builtin() {
+        let reg = RoleRegistry::default();
+        let builtin = Role::builtin_roles().remove(0);
+        let r = reg.create_role(builtin);
+        assert!(matches!(r, Err(PksError::PermissionDenied(_))), "内置角色不可经 WAL 创建");
+    }
+
+    #[test]
+    fn create_role_idempotent() {
+        let reg = RoleRegistry::default();
+        reg.create_role(custom_role("r1")).unwrap();
+        reg.create_role(custom_role("r1")).unwrap(); // 幂等跳过
+        assert!(reg.get("r1").is_some());
+        let names = reg.role_names();
+        assert_eq!(names.iter().filter(|n| *n == "r1").count(), 1);
+    }
+
+    // === drop_role 保护与幂等 ===
+
+    #[test]
+    fn drop_role_builtin_protected_and_custom_ok() {
+        let reg = RoleRegistry::default();
+        let builtin_name = Role::builtin_roles()[0].name.clone();
+        assert!(matches!(
+            reg.drop_role(&builtin_name),
+            Err(PksError::PermissionDenied(_))
+        ));
+
+        reg.register(custom_role("temp"));
+        reg.drop_role("temp").unwrap();
+        assert!(reg.get("temp").is_none());
+        reg.drop_role("temp").unwrap(); // 幂等
+        reg.drop_role("never-existed").unwrap(); // 不存在跳过不报错
+    }
+
+    // === grant/revoke 生命周期 ===
+
+    #[test]
+    fn grant_creates_allow_rule_and_is_idempotent() {
+        let reg = RoleRegistry::default();
+        reg.register(custom_role("writer"));
+        reg.grant_permission("writer", Privilege::Insert, Resource::Table("orders".into()))
+            .unwrap();
+        let role = reg.get("writer").unwrap();
+        assert_eq!(role.permissions.len(), 1);
+        // 🟠-18.101 回归：授权必须产生 Allow（grantable=true）
+        assert!(role.permissions[0].grantable, "授权产生 Allow 规则");
+
+        // 幂等：重复 grant 不翻倍
+        reg.grant_permission("writer", Privilege::Insert, Resource::Table("orders".into()))
+            .unwrap();
+        assert_eq!(reg.get("writer").unwrap().permissions.len(), 1, "重复授权跳过");
+    }
+
+    #[test]
+    fn grant_on_missing_role_errors() {
+        let reg = RoleRegistry::default();
+        let r = reg.grant_permission("ghost", Privilege::Select, Resource::Cluster);
+        assert!(matches!(r, Err(PksError::Internal(_))));
+    }
+
+    #[test]
+    fn revoke_removes_exact_match_only() {
+        let reg = RoleRegistry::default();
+        reg.register(custom_role("multi"));
+        reg.grant_permission("multi", Privilege::Select, Resource::Table("t1".into()))
+            .unwrap();
+        reg.grant_permission("multi", Privilege::Select, Resource::Table("t2".into()))
+            .unwrap();
+        reg.grant_permission("multi", Privilege::Insert, Resource::Table("t1".into()))
+            .unwrap();
+
+        // 只撤 (Select, t1)
+        reg.revoke_permission("multi", Privilege::Select, &Resource::Table("t1".into()))
+            .unwrap();
+        let role = reg.get("multi").unwrap();
+        assert_eq!(role.permissions.len(), 2, "精确匹配撤销");
+        assert!(!role.permissions.iter().any(|p|
+            p.privilege == Privilege::Select && p.resource == Resource::Table("t1".into())));
+
+        // 幂等：撤不存在的组合 no-op
+        reg.revoke_permission("multi", Privilege::Drop, &Resource::Cluster).unwrap();
+        assert_eq!(reg.get("multi").unwrap().permissions.len(), 2);
+
+        // 未知角色报错
+        assert!(matches!(
+            reg.revoke_permission("ghost", Privilege::Select, &Resource::Cluster),
+            Err(PksError::Internal(_))
+        ));
+    }
+}

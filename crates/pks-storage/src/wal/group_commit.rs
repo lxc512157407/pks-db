@@ -150,11 +150,37 @@ impl GroupCommitWal {
     ///   （无竞争时 Mutex 加解锁 ~20ns）。
     /// - group commit 攒批收益不受影响：攒批发生在后台线程（recv 侧聚合），
     ///   与发送顺序无关。
+    /// 写侧前置校验：与 `group_commit_io::write_record` 的拒绝条件逐字对齐
+    /// （43 = 帧头 lsn8 + txn8 + prev_lsn8 + op1 + table_len2 + key8 +
+    /// data_len4 + crc4）。
+    ///
+    /// 此前置校验必须存在：write_record 的拒绝发生在后台线程，同步路径经
+    /// done_tx 能拿到 Err，**异步路径（write_async/write_batch_async）无人
+    /// 接收失败**——调用方拿到 Ok(lsn) 但记录静默丢失且 LSN 空洞。在分配
+    /// LSN 前同步拒绝，四条写路径语义一致：非法记录一律 Err、不占 LSN。
+    fn validate_entries(entries: &[WalEntry]) -> io::Result<()> {
+        const MAX_RECORD_LEN: usize = 256 * 1024 * 1024;
+        for entry in entries {
+            let total_len = 43usize + entry.table.len() + entry.data.len();
+            if entry.table.len() > u16::MAX as usize || total_len > MAX_RECORD_LEN {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "WAL record rejected before enqueue: table_len={} total_len={total_len} (table cap u16::MAX, record cap 256MB)",
+                        entry.table.len()
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn allocate_and_enqueue(
         &self,
         entries: Vec<WalEntry>,
         done_tx: Option<std::sync::mpsc::Sender<Result<u64, String>>>,
     ) -> io::Result<Vec<u64>> {
+        Self::validate_entries(&entries)?;
         let n = entries.len() as u64;
         let mut entries = entries;
         let mut lsns = Vec::with_capacity(entries.len());

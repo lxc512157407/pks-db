@@ -903,10 +903,13 @@ mod tests {
 
     #[test]
     fn test_select_alias_and_qualified() {
-        // 别名 + 限定名列（CompoundIdentifier join "."）。
-        // 投影下推语义修正（SLT slt_good_1:1402 反噬实锤）：`t.age AS a`
-        // 下推**原始列** t.age（读 age 的值），alias 仅是输出命名不再入 fields。
-        let req = translate_ok("SELECT t.age AS a, t.name FROM t");
+        // 别名投影现行契约：带 AS 别名的投影**整条 Err 交 DataFusion**
+        //（"DSQP 行键无别名语义"——与表达式投影路由修复同族：静默丢弃别名/
+        // 下推原始列曾致 SLT 反噬，现显式拒绝由 DF 保证投影序与命名）
+        let err = translate_err("SELECT t.age AS a, t.name FROM t");
+        assert!(err.contains("别名") && err.contains("DataFusion"), "别名投影显式拒绝：{err}");
+        // 无别名限定列仍走 DSQP 下推
+        let req = translate_ok("SELECT t.age, t.name FROM t");
         assert_eq!(
             req.fields.get("t"),
             Some(&vec!["t.age".to_string(), "t.name".to_string()])

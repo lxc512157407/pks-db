@@ -149,9 +149,9 @@ fn simple_projection(sql: &str) -> Option<Vec<String>> {
     };
     let mut names = Vec::with_capacity(items.len());
     for item in &items {
-        // `expr AS alias`：顶层 AS 之后的别名
+        // `expr AS alias`：顶层 AS 之后的别名（pos 指向 'A'，别名从 pos+2 起）
         let name = if let Some(pos) = find_top_level_as(item) {
-            item[pos + 3..].trim().to_string()
+            item[pos + 2..].trim().to_string()
         } else {
             item.clone()
         };
@@ -169,14 +169,18 @@ fn find_top_level_as(s: &str) -> Option<usize> {
     let upper = s.to_ascii_uppercase();
     let mut depth = 0i32;
     let mut i = 0usize;
-    while i + 4 <= bytes.len() {
+    while i + 2 < bytes.len() {
         match bytes[i] {
             b'(' => depth += 1,
             b')' => depth -= 1,
+            // AS 完整词检测：i 指向 'A'，前界=开头/空白，后界=空白/结尾。
+            // 旧版模式含前导空格（" AS "）与前空白检查互斥——i 在空格上时
+            // prev 查的是 AS 前一字符（非空白），i 在 'A' 上时模式又不匹配，
+            // 两条件永不同时成立 → 别名投影恒 None（projection 恢复静默失效）
             _ if depth == 0
                 && (i == 0 || bytes[i - 1].is_ascii_whitespace())
-                && upper[i..].starts_with(" AS ")
-                && bytes.get(i + 3).is_some_and(|c| c.is_ascii_whitespace()) =>
+                && upper[i..].starts_with("AS")
+                && bytes.get(i + 2).is_none_or(|c| c.is_ascii_whitespace()) =>
             {
                 return Some(i);
             }

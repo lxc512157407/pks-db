@@ -320,3 +320,184 @@ fn splitmix64(mut x: u64) -> u64 {
     x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     x ^ (x >> 31)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn data(n: usize) -> Vec<serde_json::Value> {
+        (0..n).map(|i| serde_json::json!({"v": i})).collect()
+    }
+
+    // === calculate_sample_size ===
+
+    #[test]
+    fn sample_size_higher_confidence_needs_more_samples() {
+        let low = calculate_sample_size(0.95, 0.80, 10_000);
+        let high = calculate_sample_size(0.95, 0.99, 10_000);
+        assert!(high > low, "99% 置信度应比 80% 需要更多样本：{high} vs {low}");
+    }
+
+    #[test]
+    fn sample_size_capped_by_population() {
+        let n = calculate_sample_size(0.99, 0.99, 50);
+        assert!(n <= 50, "样本量不得超过总体：{n}");
+    }
+
+    #[test]
+    fn sample_size_zero_population() {
+        // population=0：min(population) 在 max(30) 之后 → 空**总体**采样量为 0（语义正确）
+        let n = calculate_sample_size(0.95, 0.95, 0);
+        assert_eq!(n, 0, "空总体无需采样");
+    }
+
+    #[test]
+    fn sample_size_precision_zero_no_panic() {
+        // B4 FIX：precision=0 clamp 防除零
+        let n = calculate_sample_size(0.0, 0.95, 1000);
+        assert!(n >= 30);
+    }
+
+    #[test]
+    fn sample_size_min_floor_30() {
+        let n = calculate_sample_size(0.999, 0.80, 10_000);
+        assert!(n >= 30, "下限 30：{n}");
+    }
+
+    // === uniform_sample ===
+
+    #[test]
+    fn uniform_sample_zero_size_returns_all() {
+        // BugHunt-R2：sample_size=0 曾除零 panic，现返回全量
+        let d = data(100);
+        let out = uniform_sample(&d, 0);
+        assert_eq!(out.len(), 100);
+    }
+
+    #[test]
+    fn uniform_sample_size_ge_data_returns_all() {
+        let d = data(10);
+        assert_eq!(uniform_sample(&d, 10).len(), 10);
+        assert_eq!(uniform_sample(&d, 20).len(), 10);
+    }
+
+    #[test]
+    fn uniform_sample_with_seed_deterministic() {
+        let d = data(1000);
+        let a = uniform_sample_with_seed(&d, 50, 42);
+        let b = uniform_sample_with_seed(&d, 50, 42);
+        assert_eq!(a, b, "同种子采样应可复现");
+        assert_eq!(a.len(), 50);
+    }
+
+    #[test]
+    fn uniform_sample_with_seed_zero_size_guard() {
+        let d = data(10);
+        assert_eq!(uniform_sample_with_seed(&d, 0, 1).len(), 10);
+    }
+
+    // === reservoir_sample ===
+
+    #[test]
+    fn reservoir_sample_zero_size_returns_empty() {
+        // 与 uniform 语义不同：k=0 = 明确要求零样本
+        assert!(reservoir_sample(&data(100), 0).is_empty());
+    }
+
+    #[test]
+    fn reservoir_sample_empty_data_returns_empty() {
+        assert!(reservoir_sample(&[], 10).is_empty());
+    }
+
+    #[test]
+    fn reservoir_sample_small_data_returns_all() {
+        let d = data(8);
+        assert_eq!(reservoir_sample(&d, 10).len(), 8);
+    }
+
+    #[test]
+    fn reservoir_sample_with_seed_deterministic_and_sized() {
+        let d = data(1000);
+        let a = reservoir_sample_with_seed(&d, 30, 7);
+        let b = reservoir_sample_with_seed(&d, 30, 7);
+        assert_eq!(a, b);
+        assert_eq!(a.len(), 30);
+    }
+
+    #[test]
+    fn reservoir_sample_all_items_from_source() {
+        // 采样元素必须来自源数据（值域校验）
+        let d: Vec<serde_json::Value> = (0..500).map(|i| serde_json::json!({"id": i})).collect();
+        let out = reservoir_sample_with_seed(&d, 25, 99);
+        let ids: Vec<i64> = out.iter().map(|v| v["id"].as_i64().unwrap()).collect();
+        assert!(ids.iter().all(|&i| (0..500).contains(&i)));
+        assert_eq!(ids.len(), 25);
+    }
+
+    // === stratified_sample ===
+
+    fn stratified_data() -> Vec<serde_json::Value> {
+        // 3 层：A×30, B×20, C×10
+        let mut d = Vec::new();
+        for i in 0..30 {
+            d.push(serde_json::json!({"g": "A", "i": i}));
+        }
+        for i in 0..20 {
+            d.push(serde_json::json!({"g": "B", "i": i}));
+        }
+        for i in 0..10 {
+            d.push(serde_json::json!({"g": "C", "i": i}));
+        }
+        d
+    }
+
+    #[test]
+    fn stratified_sample_covers_all_strata() {
+        let d = stratified_data();
+        let out = stratified_sample_with_seed(&d, 12, "g", 1);
+        assert_eq!(out.len(), 12);
+        let groups: std::collections::BTreeSet<String> =
+            out.iter().map(|v| v["g"].as_str().unwrap().to_string()).collect();
+        assert_eq!(groups.len(), 3, "各层都应有代表：{groups:?}");
+    }
+
+    #[test]
+    fn stratified_sample_zero_size_or_empty() {
+        let d = stratified_data();
+        assert!(stratified_sample_with_seed(&d, 0, "g", 1).is_empty());
+        assert!(stratified_sample_with_seed(&[], 10, "g", 1).is_empty());
+    }
+
+    #[test]
+    fn stratified_sample_small_data_returns_all() {
+        let d = stratified_data();
+        assert_eq!(stratified_sample_with_seed(&d, 100, "g", 1).len(), 60);
+    }
+
+    #[test]
+    fn stratified_sample_single_stratum_falls_back_uniform() {
+        // 单层时分层无意义，回退均匀采样（不应 panic）
+        let d: Vec<serde_json::Value> =
+            (0..100).map(|i| serde_json::json!({"g": "only", "i": i})).collect();
+        let out = stratified_sample_with_seed(&d, 10, "g", 1);
+        assert_eq!(out.len(), 10);
+    }
+
+    // === sample_with_strategy 调度 ===
+
+    #[test]
+    fn strategy_dispatch_uniform_and_reservoir() {
+        let d = data(100);
+        assert_eq!(sample_with_strategy(&d, 10, &SamplingStrategy::Uniform, None).len(), 10);
+        assert_eq!(sample_with_strategy(&d, 10, &SamplingStrategy::Reservoir, None).len(), 10);
+    }
+
+    #[test]
+    fn strategy_dispatch_stratified_and_fallback() {
+        let d = stratified_data();
+        // Stratified + 字段 → 正常分层
+        assert_eq!(sample_with_strategy(&d, 9, &SamplingStrategy::Stratified, Some("g")).len(), 9);
+        // Stratified 无字段 → 安全降级为均匀
+        assert_eq!(sample_with_strategy(&d, 10, &SamplingStrategy::Stratified, None).len(), 10);
+    }
+}

@@ -428,8 +428,13 @@ impl PksSqlRouter {
             self.cache.put_ast_pattern(sql.to_string(), Arc::new(stmt.clone()));
         }
 
-        // 2. 从同一 AST 预计算写/DDL 失效范围
-        let write_scope = stmt.and_then(write_invalidation_for_stmt);
+        // 2. 从同一 AST 预计算写/DDL 失效范围（AST 解析失败的方言 COPY——
+        // 如 DuckDB `DELIMITER '\t'` sqlparser 拒解析——用文本形态兜底，
+        // router_utils::copy_scope_from_text：SQL 文本键缓存感知不到 COPY
+        // 改写的外部文件，write_header_default line 36 实锤）
+        let write_scope = stmt
+            .and_then(write_invalidation_for_stmt)
+            .or_else(|| super::router_utils::copy_scope_from_text(sql));
 
         // 3. 路由执行（简单→DSQP，复杂/失败→DataFusion）
         let result = self.route(sql, stmt).await?;
@@ -520,20 +525,71 @@ impl PksSqlRouter {
 
                 let table_name = leaf_name(&ct.name);
 
-                // 🔴 CTAS 写路径（真 bug #6，DuckDB topn/catalog 语料实锤 2026-09-08）：
-                // CREATE TABLE AS SELECT 此前与列定义式建表同分支——columns 为空 →
-                // 建空壳表后直接 return，AS SELECT 从不执行（数据静默丢失、报成功）。
-                // 修：检测 ct.query → 执行 AS SELECT → schema 构造 EntityDef 注册 →
-                // batches 经 arrow-json NDJSON 中转保类型灌入（BulkInsert）。
+                // 🔴 CTAS 短路守卫（bug #6 修复 + DoS 防护）：
+                // 1. IF NOT EXISTS 前置短路：表已存在时不执行 SELECT，直接返回
+                // 2. 物化行数上限：range()/generate_series() 等表函数可能生成海量数据，
+                //    用 execute_stream 流式计数，超 100 万行直接中止（防内存炸弹）
+                //    ——100 万行对应 ~8MB（int64），在安全和攻击之间取得平衡
                 if let Some(query) = &ct.query {
                     let query_sql = query.to_string();
-                    let batches = self.ctx.sql(&query_sql).await?;
+
+                    // 【前置短路】IF NOT EXISTS + 表已存在 → 直接 return，不执行 SELECT
+                    if ct.if_not_exists {
+                        if self.db.table_exists(&table_name) {
+                            tracing::debug!(table = %table_name, "CTAS IF NOT EXISTS: table already exists, skipping");
+                            return Ok(RouteResult::DataFusion(vec![]));
+                        }
+                    }
+
+                    // 【已存在报错】无 IF NOT EXISTS 且表已存在 → Catalog Error
+                    // （错误消息对齐 DuckDB SLT 正则：`.*Catalog Error.*already exists.*`）
+                    if self.db.table_exists(&table_name) {
+                        return Err(RouterError::Dsqp(crate::error::PksError::Internal(
+                            format!(
+                                "Catalog Error: Table with name {} already exists!",
+                                table_name
+                            ),
+                        )));
+                    }
+
+                    // 改用 sql_dataframe + execute_stream 流式计数，防 range() 炸弹
+                    const MAX_MATERIALIZE_ROWS: usize = 1_000_000;
+                    let df = self.ctx.sql_dataframe(&query_sql).await?;
+                    // 逻辑计划 schema 仅作空结果回退（clone 出 DFSchema 副本，
+                    // df 本体随后 move 进 execute_stream）
+                    let logical_schema = df.schema().clone();
+                    let stream = df.execute_stream().await?;
+                    use futures::stream::StreamExt;
+
+                    let mut batches = Vec::new();
+                    let mut row_count = 0usize;
+                    let mut stream = stream;
+                    while let Some(batch_result) = stream.next().await {
+                        let batch = batch_result?;
+                        let batch_rows = batch.num_rows();
+                        row_count += batch_rows;
+                        if row_count > MAX_MATERIALIZE_ROWS {
+                            return Err(RouterError::Dsqp(crate::error::PksError::Internal(
+                                format!(
+                                    "CTAS materialization aborted: row count {} exceeds limit {}",
+                                    row_count, MAX_MATERIALIZE_ROWS
+                                ),
+                            )));
+                        }
+                        batches.push(batch);
+                    }
+
+                    // Schema 取自物理 batches 而非 DataFrame 逻辑计划（2026-09-13，
+                    // topn nulls_small loop2 字典序根因）：DF 55 的 UNION 类型统一
+                    // 在物理执行层完成——`df.schema()`（逻辑计划）对 `NULL ∪ Int64`
+                    // 仍报 Null 类型（探针实证 PROBE-DF-LOGICAL i=Null），落到
+                    // arrow_type_to_field_type 的 `_ => String` 兜底把 i 列字符串化
+                    // → 排序字典序（0|1|10|11|12）。物理 batch 的 schema 是类型
+                    // 统一后的（collect 实证 Int64）。空 batches 时回退逻辑 schema。
                     let schema = batches
                         .first()
                         .map(|b| b.schema())
-                        .unwrap_or_else(|| datafusion::arrow::datatypes::SchemaRef::new(datafusion::arrow::datatypes::Schema::empty()));
-
-                    // arrow DataType → FieldType（CTAS schema 推断用）
+                        .unwrap_or_else(|| logical_schema.clone().into());
                     fn arrow_type_to_field_type(dt: &datafusion::arrow::datatypes::DataType) -> Result<crate::entity::field::FieldType, RouterError> {
                         use crate::entity::field::FieldType;
                         use datafusion::arrow::datatypes::DataType as Adt;
@@ -596,13 +652,22 @@ impl PksSqlRouter {
                                 )))
                             })?;
                         if !rows.is_empty() {
-                            let req = crate::protocol::DsqpRequest {
-                                operation: crate::protocol::DsqpOperation::BulkInsert,
-                                table: table_name.clone(),
-                                data: serde_json::json!(rows),
-                                ..Default::default()
-                            };
-                            self.db.execute_async(req).await?;
+                            // CTAS 分批灌入（2026-09-13，topn/test_top_n_medium 实锤）：
+                            // 双层协议防护都不放宽（安全边界不动），CTAS 内部通路分批：
+                            // ① req.data 100k 节点 + 16MB（validate.rs）；② BulkInsert
+                            // 单请求 10000 行上限（dispatch 侧 capacity 门）。取 10000
+                            // 行/批：2 列 ≈3 万节点（<100k）、≈0.4MB（<16MB），双层都
+                            // 留余量。100 万行 CTAS 此前被整包拒绝 → 表空 0 行。
+                            const CTAS_BATCH_ROWS: usize = 10_000;
+                            for chunk in rows.chunks(CTAS_BATCH_ROWS) {
+                                let req = crate::protocol::DsqpRequest {
+                                    operation: crate::protocol::DsqpOperation::BulkInsert,
+                                    table: table_name.clone(),
+                                    data: serde_json::json!(chunk),
+                                    ..Default::default()
+                                };
+                                self.db.execute_async(req).await?;
+                            }
                         }
                     }
                     // 写后失效 CTAS 目标表缓存（与列定义式建表口径一致）
@@ -938,6 +1003,263 @@ mod cost_routing_tests {
         db
     }
 
+    /// 探针 4（2026-09-13）：inf 字符串 cast 缺陷复现——
+    /// `INSERT INTO floats VALUES ('INF')` 入 FLOAT 列后 `WHERE f='inf'::FLOAT`
+    /// 查不到行（infinity_test 8 条）。两段嫌疑：①INSERT 链 'INF' 字符串→F64
+    /// 落库形态；②WHERE 'inf'::FLOAT 字面量 cast。DuckDB 语义：两者都产生
+    /// f64::INFINITY，等值命中。
+    /// f64::INFINITY，等值命中。
+    #[tokio::test]
+    async fn probe_write_header_option() {
+        // 探针（2026-09-13）：DF COPY TO CSV 的 OPTIONS ('format.has_header'
+        // 'true') 是否真写 header 行——write_header_default 语料链定位。
+        let native = datafusion::prelude::SessionContext::new();
+        native
+            .sql("CREATE TABLE t(a INTEGER) AS VALUES (1), (2)")
+            .await
+            .expect("create");
+        // DF 语法不允许 CTAS+INSERT 混用，直接用 VALUES 建表再 COPY
+        // 三形态对比定位：哪个 OPTIONS 形态导致文件未写
+        for (tag, opt_sql) in [
+            ("no-options", "COPY (SELECT 1 AS a) TO 'probe_a.csv'"),
+            (
+                "delimiter-only",
+                "COPY (SELECT 1 AS a) TO 'probe_b.csv' OPTIONS ('format.delimiter' '|')",
+            ),
+            (
+                "with-header",
+                "COPY (SELECT 1 AS a) TO 'probe_c.csv' STORED AS CSV OPTIONS ('format.has_header' 'true')",
+            ),
+        ] {
+            let _ = std::fs::remove_file(format!("probe_{tag}.csv"));
+            match native.sql(opt_sql).await {
+                Err(e) => eprintln!("PROBE3 {tag}: ERR {e}"),
+                Ok(_) => {
+                    let body = std::fs::read_to_string(format!("probe_{tag}.csv"))
+                        .unwrap_or_else(|e| format!("READ-ERR {e}"));
+                    eprintln!("PROBE3 {tag}: OK content={body:?}");
+                }
+            }
+        }
+    }
+
+    /// 探针 4（2026-09-13）：write_header_default 链——COPY TO WITH (DELIMITER
+    /// '\t', HEADER 0) 写出无 header 文件（1, 2, NULL-empty），read header=0
+    /// 应得 3 行（1, 2, NULL）。定位当前实现实际输出。
+    #[tokio::test]
+    async fn probe_write_header_chain() {
+        let db = std::sync::Arc::new(crate::engine::PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(std::sync::Arc::clone(&db));
+        for sql in [
+            "create table t (a integer)",
+            "insert into t values (1),(2),(NULL)",
+            "COPY t TO 'target/probe_wh.tsv' WITH (DELIMITER '\t')",
+        ] {
+            crate::auth::scope_principal(
+                Some(crate::auth::Principal::super_admin("probe")),
+                async { router.execute(sql).await },
+            )
+            .await
+            .expect("setup");
+        }
+        eprintln!(
+            "PROBE-FILE={}",
+            std::fs::read_to_string("target/probe_wh.tsv")
+                .unwrap_or_else(|e| format!("ERR {e}"))
+        );
+        let out = router
+            .execute_rows("select * from read_csv_auto('target/probe_wh.tsv', header = 0)")
+            .await
+            .expect("read");
+        eprintln!("PROBE-READ rows={} {:?}", out.len(), out);
+        // DuckDB COPY TO 默认写 header（write_header_default.test pinned：a,1,2,NULL
+        // 4 行——header a 作为数据行 + 1, 2 + NULL 空行）
+        assert_eq!(out.len(), 4, "expected 4 rows (header a + 1, 2 + NULL)");
+        assert_eq!(
+            out.iter()
+                .map(|r| r.get("column_1").map(|v| v.to_string()).unwrap_or_default())
+                .collect::<Vec<_>>(),
+            vec!["\"a\"", "\"1\"", "\"2\"", "null"],
+            "read should return 4 rows: a, 1, 2, null (header as data)"
+        );
+    }
+
+    /// 探针 5（2026-09-14）：HEADER 0 全链——写端文件字节 + 读端行数一锤定音。
+    /// `COPY t TO ... WITH (DELIMITER '\t', HEADER 0)` 须落盘无 header 文件
+    /// （3 行：1, 2, NULL-empty），`read_csv_auto(..., header = 0)` 须得 3 行。
+    #[tokio::test]
+    async fn probe_write_header_zero_chain() {
+        let db = std::sync::Arc::new(crate::engine::PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(std::sync::Arc::clone(&db));
+        for sql in [
+            "create table t (a integer)",
+            "insert into t values (1),(2),(NULL)",
+            "COPY t TO 'target/probe_wh0.tsv' WITH (DELIMITER '\t', HEADER 0)",
+        ] {
+            crate::auth::scope_principal(
+                Some(crate::auth::Principal::super_admin("probe")),
+                async { router.execute(sql).await },
+            )
+            .await
+            .expect("setup");
+        }
+        let file = std::fs::read_to_string("target/probe_wh0.tsv").expect("file exists");
+        eprintln!("PROBE-FILE-BYTES={file:?}");
+        assert!(
+            !file.starts_with('a'),
+            "HEADER 0 must not write header line, got {file:?}"
+        );
+        let out = router
+            .execute_rows("select * from read_csv_auto('target/probe_wh0.tsv', header = 0)")
+            .await
+            .expect("read");
+        eprintln!("PROBE-READ rows={} {:?}", out.len(), out);
+        assert_eq!(out.len(), 3, "expected 3 rows, got {out:?}");
+    }
+
+    #[tokio::test]
+    async fn probe_inf_string_cast() {
+        let db = std::sync::Arc::new(crate::engine::PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(std::sync::Arc::clone(&db));
+        for sql in [
+            "CREATE TABLE floats(f FLOAT)",
+            "INSERT INTO floats VALUES ('INF'), (1), ('-INF')",
+        ] {
+            crate::auth::scope_principal(
+                Some(crate::auth::Principal::super_admin("probe")),
+                async { router.execute(sql).await },
+            )
+            .await
+            .expect("setup");
+        }
+        // 存储层直读：'INF' 行须归一为 F64(inf)（serde_json 装不下非有限浮点，
+        // 落库字符串由读侧按列类型归一——2026-09-13 五点修复的回归锁）
+        let rows = db.storage().scan("floats").expect("scan");
+        let inf_count = rows
+            .iter()
+            .filter(|r| matches!(r.get("f").map(|v| v.as_f64()), Some(Some(f)) if f == f64::INFINITY))
+            .count();
+        assert_eq!(inf_count, 1, "1 inf row expected as F64(inf), got {inf_count}");
+        // DF 路径过滤（回归锁：'inf'::FLOAT 字面量下推 + F64(inf) 等值命中）
+        let out = router
+            .execute_rows("SELECT f FROM floats WHERE f = 'inf'::FLOAT")
+            .await
+            .expect("select");
+        eprintln!("inf filter rows={}", out.len());
+        assert_eq!(out.len(), 1, "expected 1 inf row, got {}", out.len());
+    }
+
+    /// 探针 3（2026-09-13）：nulls_small loop2 字典序排序复现——
+    /// `SELECT NULL i ... UNION ALL SELECT range i FROM range(1000)` 后
+    /// `ORDER BY i ASC NULLS LAST` 期望 0|1|2|3|4 实得 0|1|10|11|12（字典序）。
+    /// 嫌疑：NULL 分支使 UNION 类型统一退化为 Utf8，数值列被字符串化。
+    #[tokio::test]
+    async fn probe_union_null_stringifies_range() {
+        let db = std::sync::Arc::new(crate::engine::PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(std::sync::Arc::clone(&db));
+        let ctas_sql = "CREATE TABLE probe_t2 AS SELECT NULL i, i j FROM range(1000) tbl(i) UNION ALL SELECT range i, range j FROM range(1000)";
+        crate::auth::scope_principal(
+            Some(crate::auth::Principal::super_admin("probe")),
+            async { router.execute(ctas_sql).await },
+        )
+        .await
+        .expect("ctas");
+        // 回归锁：UNION NULL ∪ Int64 的 CTAS 列类型必须是数值（I64）而非
+        // 字符串化——此前 df.schema()（逻辑计划）报 Null 类型落 String 兜底，
+        // 排序变字典序（0|1|10|11|12，nulls_small loop2 4 条 mismatch 根因）。
+        if let Some(entity) = db.get_entity("probe_t2") {
+            let i_ty = entity.fields.iter().find(|f| f.name == "i").unwrap();
+            assert_eq!(
+                format!("{:?}", i_ty.field_type),
+                "I64",
+                "UNION NULL∪Int64 column must coerce to I64, got {:?}",
+                i_ty.field_type
+            );
+        }
+        let out = router
+            .execute_rows("SELECT i FROM probe_t2 ORDER BY i ASC NULLS LAST LIMIT 5")
+            .await
+            .expect("select");
+        let rendered: Vec<String> = out
+            .iter()
+            .map(|v| {
+                v.get("i")
+                    .map(|x| x.to_string())
+                    .unwrap_or_else(|| "<missing>".into())
+            })
+            .collect();
+        // 期望数值序 0..4（NULL 排后被 LIMIT 截掉）
+        assert_eq!(
+            rendered, vec!["0", "1", "2", "3", "4"],
+            "numeric order expected; lexicographic indicates Utf8 coercion"
+        );
+    }
+
+    #[tokio::test]
+    async fn probe_ctas_null_list_end_to_end() {
+        use crate::storage::pks_backend::CompactValue;
+        let db = std::sync::Arc::new(crate::engine::PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(std::sync::Arc::clone(&db));
+        let ctas_sql = "CREATE TABLE probe_tbl AS SELECT [i] l FROM range(1000) tbl(i) UNION ALL SELECT NULL l FROM range(3)";
+        crate::auth::scope_principal(
+            Some(crate::auth::Principal::super_admin("probe")),
+            async { router.execute(ctas_sql).await },
+        )
+        .await
+        .expect("ctas");
+        // DSQP 直读（scan 原始形态）
+        let storage = db.storage();
+        let rows = storage.scan("probe_tbl").expect("scan");
+        for (idx, row) in rows.iter().enumerate().take(6) {
+            eprintln!("probe idx={idx} key={} l={:?}", row.key, row.get("l"));
+        }
+        let nulls = rows
+            .iter()
+            .filter(|r| matches!(r.get("l"), None | Some(CompactValue::Null)))
+            .count();
+        let arrays = rows
+            .iter()
+            .filter(|r| {
+                matches!(r.get("l"), Some(CompactValue::Json(serde_json::Value::Array(_))))
+            })
+            .count();
+        assert!(
+            nulls >= 2,
+            "2 bare-NULL rows expected as Null, got {nulls} null / {arrays} arrays (rows={})",
+            rows.len()
+        );
+        // 出口层回归锁：DF 路径 SELECT l（mismatch 的真实路径——ORDER BY 走 DF）。
+        // 第 35 轮挂账的"裸 NULL → [null]"缺陷已随 range 转写修复清偿（26/26 全绿），
+        // 本断言锁死正确形态：3 行裸 null + 数值数组行，且数组行保持数组不降级字符串。
+        let out = router
+            .execute_rows("SELECT l FROM probe_tbl ORDER BY l NULLS FIRST")
+            .await
+            .expect("select");
+        let null_count = out
+            .iter()
+            .filter(|v| matches!(v.get("l"), Some(serde_json::Value::Null) | None))
+            .count();
+        let array_count = out
+            .iter()
+            .filter(|v| matches!(v.get("l"), Some(serde_json::Value::Array(_))))
+            .count();
+        let stray_null_array = out
+            .iter()
+            .filter(|v| {
+                matches!(
+                    v.get("l"),
+                    Some(serde_json::Value::Array(a)) if a.len() == 1 && a[0].is_null()
+                )
+            })
+            .count();
+        assert_eq!(null_count, 3, "3 bare-NULL rows expected as null");
+        assert_eq!(array_count, 1000, "1000 [i] array rows expected");
+        assert_eq!(
+            stray_null_array, 0,
+            "no [null] single-element arrays may appear (regression of round-35 defect)"
+        );
+    }
+
     #[tokio::test]
     async fn should_route_pk_hit_to_dsqp() {
         let db = setup().await;
@@ -952,6 +1274,65 @@ mod cost_routing_tests {
         };
 
         assert!(router.should_route_to_dsqp(&req));
+    }
+
+    /// 探针（2026-09-13，第 35 轮挂账的 list 裸 NULL → [null] 缺陷定位）：
+    /// CTAS 数据灌入走 arrow-json NDJSON 中转——List 列的 null 值在 NDJSON 里
+    /// 应输出 `null`（裸空），若输出 `[null]`（单元素 null 数组）则读回时
+    /// 排序位次虽对但值形态错（topn/test_top_n_lists 12 条 mismatch 根因链）。
+    /// 本探针直接驱动 writer 层，定位编码侧 vs 读回侧。
+    #[tokio::test]
+    async fn probe_ctas_ndjson_null_list_encoding() {
+        use datafusion::arrow::array::{Int64Array, ListArray};
+        use datafusion::arrow::buffer::{NullBuffer, OffsetBuffer};
+        use datafusion::arrow::datatypes::{DataType, Field, Schema};
+        use datafusion::arrow::json::writer::WriterBuilder as JsonWriterBuilder;
+        use datafusion::arrow::record_batch::RecordBatch;
+
+        // 构造 l 列：[[0], [1], [null], null]——裸 NULL 行 + [NULL] 元素数组行
+        let l = {
+            use datafusion::arrow::array::{Int64Array, ListArray};
+            use datafusion::arrow::buffer::{NullBuffer, OffsetBuffer};
+            let values = Int64Array::from(vec![Some(0), Some(1), None]);
+            let offsets = OffsetBuffer::new(vec![0i32, 1, 2, 3, 3].into());
+            let field = datafusion::arrow::datatypes::Field::new(
+                "item",
+                datafusion::arrow::datatypes::DataType::Int64,
+                true,
+            );
+            ListArray::new(
+                Arc::new(field),
+                offsets,
+                Arc::new(values),
+                Some(NullBuffer::from(vec![true, true, true, false])),
+            )
+        };
+        let schema = Arc::new(Schema::new(vec![Field::new(
+            "l",
+            DataType::List(Arc::new(Field::new("item", DataType::Int64, true))),
+            true,
+        )]));
+        let batch = RecordBatch::try_new(schema, vec![Arc::new(l)]).expect("batch");
+
+        let mut buf = Vec::new();
+        let mut writer = JsonWriterBuilder::new()
+            .build::<_, datafusion::arrow::json::writer::LineDelimited>(&mut buf);
+        writer.write_batches(&[&batch]).expect("write");
+        let ndjson = String::from_utf8(buf).expect("utf8");
+        let lines: Vec<&str> = ndjson.lines().collect();
+        assert_eq!(lines.len(), 4, "4 rows expected: {ndjson}");
+        // 行为锁（2026-09-13 定位结论）：arrow-json writer 对裸 NULL 槽位输出
+        // 字段缺失 `{}`（不是 "l":null）——CTAS 落库侧缺列 → DSQP null 语义，
+        // 正确性由端到端探针 probe_ctas_null_list_end_to_end 锁定；本探针只锁
+        // writer 原始行为（[NULL] 元素数组行输出 "[null]" 数组、裸 NULL 行无键）。
+        assert!(
+            lines.iter().any(|l| l.trim() == "{}"),
+            "bare NULL row serializes as field-missing {{}}: {ndjson}"
+        );
+        assert!(
+            lines.iter().any(|l| l.contains("[null]")),
+            "[NULL] element row should serialize as [null], got: {ndjson}"
+        );
     }
 
     #[tokio::test]
@@ -1295,5 +1676,61 @@ mod mask_conn_str_tests {
     fn non_url_passthrough() {
         let path = "/data/orders.csv";
         assert_eq!(mask_conn_str(path), path);
+    }
+}
+
+#[cfg(test)]
+mod ctas_ndjson_null_tests {
+    //! 真_bug #8 探针：CTAS 的 arrow-json NDJSON 中转对 null List 槽位的编码形态。
+    //! DuckDB 语料形态：`SELECT [i] l FROM range(1000) UNION ALL SELECT NULL`
+    //! —— l 列 List(Int64)，末 3 行是裸 NULL（整个 list 为 null）。
+    //! 期望 NDJSON 输出 `"l":null`；若输出 `"l":[null]` 则裸 NULL 被包层数组。
+
+    #[test]
+    fn arrow_json_null_list_slot_encoding() {
+        use datafusion::arrow::array::ArrayRef;
+        use std::sync::Arc;
+
+        // 构造 ListArray：[[0], [1], null, [3]]（第 3 槽位整体为 null）。
+        // 走 ListBuilder：append_value([x]) = 非 null 槽位，append_null() =
+        // 整个 list 为 null（validity bitmap=0），语义与 DuckDB
+        // `SELECT [i] UNION ALL SELECT NULL` 的裸 NULL 一致。
+        use datafusion::arrow::array::ListBuilder;
+        let values_builder = datafusion::arrow::array::Int64Builder::new();
+        let mut lb = ListBuilder::new(values_builder);
+        lb.values().append_value(0);
+        lb.append(true); // [0]
+        lb.values().append_value(1);
+        lb.append(true); // [1]
+        lb.append(false); // null（整个 list 为 null）
+        lb.values().append_value(3);
+        lb.append(true); // [3]
+        let list = lb.finish();
+        let col: ArrayRef = Arc::new(list);
+        let batch = datafusion::arrow::record_batch::RecordBatch::try_from_iter(vec![(
+            "l",
+            col,
+        )])
+        .unwrap();
+
+        // 与 router CTAS 同款 writer
+        use datafusion::arrow::json::writer::WriterBuilder as JsonWriterBuilder;
+        let mut buf = Vec::new();
+        let mut writer = JsonWriterBuilder::new()
+            .build::<_, datafusion::arrow::json::writer::LineDelimited>(&mut buf);
+        writer.write_batches(&[&batch]).unwrap();
+        let ndjson = String::from_utf8(buf).unwrap();
+        eprintln!("[CTAS探针] NDJSON 输出:\n{ndjson}");
+
+        // 探针记录的真实现状（2026-09-13）：arrow-json writer 对 null List 槽位
+        // 输出 {} —— 字段直接缺失（既不是 null 也不是 [null]）。这使 CTAS 的
+        // BulkInsert 行缺失 l 字段，存储层兜底决定落库形态（[null] 包层的
+        // 来源在缺字段兜底，不在 NDJSON 编码本身）。
+        let lines: Vec<&str> = ndjson.lines().collect();
+        assert_eq!(lines.len(), 4, "应有 4 行");
+        assert_eq!(lines[0], "{\"l\":[0]}");
+        assert_eq!(lines[1], "{\"l\":[1]}");
+        assert_eq!(lines[2], "{}", "null List 槽位输出空对象（字段缺失）——真_bug #8 根因");
+        assert_eq!(lines[3], "{\"l\":[3]}");
     }
 }

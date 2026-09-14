@@ -108,3 +108,108 @@ pub fn auto_select_mode(
         (false, false) => HybridMode::Fusion,    // 默认
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // === reciprocal_rank_fusion ===
+
+    #[test]
+    fn rrf_empty_inputs_empty_output() {
+        let out = reciprocal_rank_fusion(&[], &[], &RrfParams::default());
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn rrf_single_list_ranks_descending() {
+        let sparse = vec![(1u64, 9.0f32), (2, 5.0), (3, 1.0)];
+        let out = reciprocal_rank_fusion(&sparse, &[], &RrfParams::default());
+        // 只有稀疏侧：rank 0 > rank 1 > rank 2
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[0].0, 1);
+        assert_eq!(out[1].0, 2);
+        assert_eq!(out[2].0, 3);
+        assert!(out[0].1 > out[1].1 && out[1].1 > out[2].1);
+    }
+
+    #[test]
+    fn rrf_single_list_scores_formula() {
+        // k=60：rank r 的贡献 = 1/(60 + r + 1)。双榜重叠的排序语义由
+        // rrf_asymmetric_overlap_ranks_correctly 覆盖（对称构造下两 doc
+        // 数学上同分，无法断言严格不等）。
+        let sparse = vec![(1u64, 1.0f32), (2, 0.9)];
+        let out = reciprocal_rank_fusion(&sparse, &[], &RrfParams::default());
+        assert_eq!(out.len(), 2);
+        assert!((out[0].1 - 1.0 / 61.0).abs() < 1e-9, "rank0 贡献 = 1/61");
+        assert!((out[1].1 - 1.0 / 62.0).abs() < 1e-9, "rank1 贡献 = 1/62");
+    }
+
+    #[test]
+    fn rrf_asymmetric_overlap_ranks_correctly() {
+        // doc 9：稀疏 rank0 + 稠密 rank0 → 最高
+        // doc 8：稀疏 rank1（无稠密）
+        // doc 7：稠密 rank1（无稀疏）
+        let sparse = vec![(9u64, 1.0f32), (8, 0.5)];
+        let dense = vec![(9, 1.0), (7, 0.5)];
+        let out = reciprocal_rank_fusion(&sparse, &dense, &RrfParams::default());
+        assert_eq!(out[0].0, 9, "双榜首的 doc 必须第一");
+        assert_eq!(out.len(), 3);
+        // doc8（稀疏 rank1，1/62）与 doc7（稠密 rank1，1/62）对称同分
+        let (id2, s2) = out[1];
+        let (id3, s3) = out[2];
+        assert!((s2 - s3).abs() < 1e-12, "rank1 单侧得分应相等：{s2} vs {s3}");
+        assert!({ id2 == 8 && id3 == 7 } || { id2 == 7 && id3 == 8 });
+    }
+
+    #[test]
+    fn rrf_weights_scale_contributions() {
+        // sparse_weight=10、dense_weight=0 → 等价纯稀疏榜
+        let sparse = vec![(1u64, 1.0f32)];
+        let dense = vec![(2, 1.0)];
+        let params = RrfParams { k: 60, sparse_weight: 10.0, dense_weight: 0.0 };
+        let out = reciprocal_rank_fusion(&sparse, &dense, &params);
+        // dense 权 0：doc2 得 0 分但仍在结果里（HashMap 已插入 0.0）
+        let score1 = out.iter().find(|(id, _)| *id == 1).unwrap().1;
+        let score2 = out.iter().find(|(id, _)| *id == 2).unwrap().1;
+        assert!((score1 - 10.0 / 61.0).abs() < 1e-9);
+        assert_eq!(score2, 0.0);
+    }
+
+    #[test]
+    fn rrf_k_parameter_affects_scores() {
+        let sparse = vec![(1u64, 1.0f32)];
+        let small_k = reciprocal_rank_fusion(&sparse, &[], &RrfParams { k: 1, ..Default::default() });
+        let big_k = reciprocal_rank_fusion(&sparse, &[], &RrfParams { k: 1000, ..Default::default() });
+        assert!(small_k[0].1 > big_k[0].1, "k 越小 rank 贡献越大");
+    }
+
+    // === auto_select_mode 路由矩阵 ===
+
+    #[test]
+    fn mode_both_signals_low_selectivity_postfilter() {
+        assert_eq!(auto_select_mode(0.1, true, true), HybridMode::PostFilter);
+    }
+
+    #[test]
+    fn mode_both_signals_high_selectivity_fusion() {
+        assert_eq!(auto_select_mode(0.5, true, true), HybridMode::Fusion);
+        assert_eq!(auto_select_mode(0.3, true, true), HybridMode::Fusion, "边界 0.3 走 Fusion");
+    }
+
+    #[test]
+    fn mode_keyword_only_prefilter() {
+        assert_eq!(auto_select_mode(0.9, true, false), HybridMode::PreFilter);
+        assert_eq!(auto_select_mode(0.1, true, false), HybridMode::PreFilter, "纯关键词不看选择性");
+    }
+
+    #[test]
+    fn mode_vector_only_postfilter() {
+        assert_eq!(auto_select_mode(0.9, false, true), HybridMode::PostFilter);
+    }
+
+    #[test]
+    fn mode_no_signals_defaults_fusion() {
+        assert_eq!(auto_select_mode(0.5, false, false), HybridMode::Fusion);
+    }
+}

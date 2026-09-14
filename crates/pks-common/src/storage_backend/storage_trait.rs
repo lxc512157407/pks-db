@@ -24,6 +24,20 @@ pub trait StorageBackend: Send + Sync {
         values: &[CompactValue],
     ) -> crate::error::PksResult<()>;
 
+    /// 带事务归属的全二进制写入：rollback 时按快照撤销该行。
+    /// 默认实现降级为 autocommit（trait 层无快照通道）；BitcaskBackend/
+    /// PaxBackend 覆盖以接入事务快照。缺失此变体时，事务内 insert_binary
+    /// 静默变 autocommit → rollback 撤不掉（plan0_crud_equiv count 测试抓到）。
+    fn insert_binary_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        values: &[CompactValue],
+        _txn_id: Option<&str>,
+    ) -> crate::error::PksResult<()> {
+        self.insert_binary(table, key, values)
+    }
+
     /// 批量全二进制写入（核心接口）
     fn insert_many_binary(
         &self,

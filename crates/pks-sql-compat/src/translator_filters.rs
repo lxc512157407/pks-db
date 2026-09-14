@@ -90,6 +90,11 @@ fn translate_plain_expr(
         // 二元比较：age > 18
         Expr::BinaryOp { left, op, right } => {
             let field = extract_column_name(left);
+            // 非列表达式（常量/一元包裹）返回空串 → 空字段过滤器会被 DSQP 忽略 → 返回全表。
+            // 交 DataFusion 处理（正确处理 WHERE 子句）。
+            if field.is_empty() {
+                return Err("WHERE 条件左值非列引用，交 DataFusion 处理".into());
+            }
             let (op_str, value) = extract_binary_op_filter(op, right)?;
 
             // 注意：DSQP filter 解析器（protocol::parse_filter / PaxBackend）**不识别 `$eq`**——
@@ -189,6 +194,9 @@ pub fn extract_expr_value(expr: &Expr) -> Result<Option<serde_json::Value>, Stri
                 }
                 sqlparser::ast::Value::SingleQuotedString(s) => json!(s),
                 sqlparser::ast::Value::DoubleQuotedString(s) => json!(s),
+                // 布尔字面量（pgwire v1.1 DML 面：INSERT ... VALUES (..., true) 的
+                // BOOLEAN 列——此前落入 _ => Ok(None) 值被丢、列存 null）
+                sqlparser::ast::Value::Boolean(b) => json!(b),
                 _ => return Ok(None),
             };
             Ok(Some(json_val))
@@ -221,12 +229,21 @@ pub fn extract_expr_value(expr: &Expr) -> Result<Option<serde_json::Value>, Stri
 
 /// 提取列名
 pub fn extract_column_name(expr: &Expr) -> String {
+    // 裸标识符折叠小写（对齐 create_table/extract_object_name 的 normalize——
+    // WHERE I=1 对建表列 i 才能命中；带引号保留）
+    let norm = |id: &sqlparser::ast::Ident| {
+        if id.quote_style.is_some() {
+            id.value.clone()
+        } else {
+            id.value.to_ascii_lowercase()
+        }
+    };
     match expr {
-        Expr::Identifier(ident) => ident.value.clone(),
+        Expr::Identifier(ident) => norm(ident),
         Expr::CompoundIdentifier(idents) => idents
             .iter()
-            .map(|id| id.value.as_str())
-            .collect::<Vec<&str>>()
+            .map(norm)
+            .collect::<Vec<String>>()
             .join("."),
         _ => String::new(),
     }
@@ -455,8 +472,16 @@ mod tests {
         assert_eq!(extract_expr_value(&proj_expr("SELECT NULL")).unwrap(), None);
         // 标识符 → None（非值表达式）
         assert_eq!(extract_expr_value(&proj_expr("SELECT a FROM t")).unwrap(), None);
-        // 布尔字面量 → None（未覆盖的 Value 变体）
-        assert_eq!(extract_expr_value(&proj_expr("SELECT true")).unwrap(), None);
+        // 布尔字面量 → Some(true)（pgwire v1.1 DML 面补齐：INSERT ... VALUES
+        // (..., true) 的 BOOLEAN 列值此前被丢）——2026-09-08 起覆盖该变体
+        assert_eq!(
+            extract_expr_value(&proj_expr("SELECT true")).unwrap(),
+            Some(json!(true))
+        );
+        assert_eq!(
+            extract_expr_value(&proj_expr("SELECT false")).unwrap(),
+            Some(json!(false))
+        );
         // 负数字面量（一元负号修复回归，plan41 §9.7：PostGIS 负坐标误拒 bug）
         assert_eq!(
             extract_expr_value(&proj_expr("SELECT -5")).unwrap(),

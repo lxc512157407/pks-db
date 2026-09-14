@@ -31,7 +31,7 @@ impl BitcaskBackend {
 
         // Layer 5：先设 tombstone，确保任何并发 get_impl / update_impl 都能看到
         // （即使 record_cache 还没清理、或 backfill 已从 cache 读到旧值）。
-        self.deleted_keys_evict_if_over(); // plan43 M3：墓碑写入前护栏
+        self.deleted_keys_evict_if_over(); // plan43 M3：墓碑写入前护栏（全局清，铁律）
         self.deleted_keys
             .write()
             .entry(table.to_string())

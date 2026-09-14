@@ -9,8 +9,8 @@ use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::storage::pks_backend::decimal::parse_decimal_to_i128;
 use crate::storage::pks_backend::{ChunkColumn, ColumnarChunk, CompactValue, NullMask, Row};
 use datafusion::arrow::array::{
-    Array, ArrayDataBuilder, ArrayRef, BinaryArray, BooleanArray, Decimal128Array, Float64Array,
-    Int64Array, StringArray, make_array,
+    Array, ArrayDataBuilder, ArrayRef, BinaryArray, BooleanArray, Decimal128Array, Float32Array,
+    Float64Array, Int64Array, StringArray, make_array,
 };
 use datafusion::arrow::buffer::{BooleanBuffer, Buffer, NullBuffer};
 use datafusion::arrow::datatypes::{DataType, Field, Fields, Schema, SchemaRef};
@@ -1593,6 +1593,10 @@ fn array_value_to_json(col: &dyn Array, i: usize) -> serde_json::Value {
     if let Some(a) = any.downcast_ref::<Int64Array>() {
         serde_json::json!(a.value(i))
     } else if let Some(a) = any.downcast_ref::<Float64Array>() {
+        serde_json::json!(a.value(i))
+    } else if let Some(a) = any.downcast_ref::<Float32Array>() {
+        // Float32 此前落兜底分支输出类型名字符串 "Float32"（2026-09-13
+        // infinity_test 'inf'::FLOAT 探针实锤）——DF 原生 cast 值是 inf。
         serde_json::json!(a.value(i))
     } else if let Some(a) = any.downcast_ref::<StringArray>() {
         serde_json::json!(a.value(i))

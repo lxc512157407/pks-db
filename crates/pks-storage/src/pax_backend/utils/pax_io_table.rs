@@ -2,7 +2,8 @@
 
 use super::pax_io::{PAX_MAGIC, PAX_VERSION, PaxFileHeader};
 use super::pax_io_read::{read_pax_block_parallel, read_pax_block_v3_parallel};
-use pks_common::entity::EntityDef;
+use pks_common::columnar_types::TypedColumn;
+use pks_common::entity::{EntityDef, FieldType};
 use memmap2::Mmap;
 use std::fs::File;
 use std::io;
@@ -47,6 +48,27 @@ pub fn load_table_from_file(
     let num_columns = field_names.len();
 
     load_blocks(data, &mut pos, &mut table, num_columns)?;
+
+    // P2x：Decimal128 scale 回填。pax_io 读侧构造 TypedColumn::Decimal128 时
+    // scale 占位 0（schema 才是 scale 权威，见 pax_io_column v4 定宽与 v1-v3
+    // 逐值路径），但行读路径 column_get_compact 直接消费存储的 scale——不回
+    // 填则重启后 decimal 行读值错 10^scale 倍、等值/范围过滤与聚合量级全错，
+    // 且 update_row 重算的 zone map 产出假边界（范围查询剪掉本该命中的块 =
+    // 静默丢行）。scan_columns chunk 路径在读取时从 field_types 取 scale
+    // （pax_table_scan），行路径无 schema 上下文，必须在加载后统一回填——
+    // scale 是 TypedColumn::Decimal128 的值字段（u8），原地改写零拷贝。
+    for (col_idx, field) in entity.fields.iter().enumerate() {
+        let FieldType::Decimal { scale, .. } = &field.field_type else {
+            continue;
+        };
+        for block in &mut table.blocks {
+            if let Some(col) = block.columns.get_mut(col_idx)
+                && let TypedColumn::Decimal128(_, stored) = &mut col.data
+            {
+                *stored = *scale;
+            }
+        }
+    }
 
     // plan33：尾部聚类键 TLV 段（reserved[0]==1 才有）。v2 文件无段 → None。
     // 尾段短/截断/非 UTF-8 = 数据损坏，容忍降级 None（聚类只是优化，键读

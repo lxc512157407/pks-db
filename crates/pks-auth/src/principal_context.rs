@@ -152,3 +152,74 @@ mod tests {
         assert!(current().is_none());
     }
 }
+
+#[cfg(test)]
+mod auth_snapshot_tests {
+    use super::*;
+    use crate::session::{FreshnessResult, OpSensitivity, SessionPolicy};
+
+    fn snap(last_auth: u64) -> AuthSnapshot {
+        AuthSnapshot {
+            session_id: "sess-1".into(),
+            last_auth,
+            policy: SessionPolicy::default(),
+        }
+    }
+
+    #[test]
+    fn read_window_none_always_fresh() {
+        // 默认宽松档：Read 无窗口 → 永远 Fresh，无论多久没验签
+        let s = snap(0);
+        assert_eq!(s.check(OpSensitivity::Read, u64::MAX), FreshnessResult::Fresh);
+    }
+
+    #[test]
+    fn write_schema_windows_respected() {
+        let s = snap(1000);
+        let policy = SessionPolicy::default();
+        let w = policy.write_window_secs;
+        let sch = policy.schema_window_secs;
+
+        // 窗口内 → Fresh（恰等边界也算 Fresh：since > window 才 Stale）
+        assert_eq!(s.check(OpSensitivity::Write, 1000 + w), FreshnessResult::Fresh);
+        assert_eq!(s.check(OpSensitivity::Schema, 1000 + sch), FreshnessResult::Fresh);
+
+        // 超窗 → Stale 且带 since/window
+        match s.check(OpSensitivity::Write, 1000 + w + 1) {
+            FreshnessResult::Stale { since_auth, window } => {
+                assert_eq!(since_auth, w + 1);
+                assert_eq!(window, w);
+            }
+            other => panic!("应 Stale，实际 {other:?}"),
+        }
+    }
+
+    #[test]
+    fn saturating_sub_no_underflow() {
+        // now < last_auth（时钟回拨）不 panic
+        let s = snap(9999);
+        assert_eq!(s.check(OpSensitivity::Write, 0), FreshnessResult::Fresh);
+    }
+
+    #[test]
+    fn custom_windows_honored() {
+        let s = AuthSnapshot {
+            session_id: "s".into(),
+            last_auth: 0,
+            policy: SessionPolicy {
+                read_window_secs: Some(10),
+                write_window_secs: 20,
+                schema_window_secs: 30,
+            },
+        };
+        // 恰等窗口边界 → Fresh（since > window 才 Stale）
+        assert_eq!(s.check(OpSensitivity::Read, 10), FreshnessResult::Fresh);
+        match s.check(OpSensitivity::Read, 11) {
+            FreshnessResult::Stale { since_auth, window } => {
+                assert_eq!(since_auth, 11);
+                assert_eq!(window, 10);
+            }
+            other => panic!("Read 显式窗口超时应 Stale：{other:?}"),
+        }
+    }
+}

@@ -186,10 +186,12 @@ impl DsqpExecutor {
             .collect())
     }
 
-    /// 智能 JOIN：根据数据量自动选择最优 JOIN 策略
+    /// JOIN 执行入口：恒走 FFX 向量化 JOIN。
     ///
-    /// - > 1000 行主表：FFX 向量化 JOIN（预分配 + 批量列提取）
-    /// - <= 1000 行：行式 Hash JOIN（小数据集开销更低）
+    /// 注释撒谎清扫（2026-09-09）：原 doc 声称"根据数据量自动选择策略（>1000 行
+    /// 向量化 / <=1000 行行式 Hash）"，但该分流从未存在——实现无条件走向量化
+    /// （向量化在所有数据量上不劣于行式：预分配 + extend 快于逐行 insert）。
+    /// 保留函数名兼容既有调用方，语义 = execute_vectorized_join。
     pub fn execute_smart_join(
         &self,
         main_rows: &[HashMap<String, Value>],
@@ -234,7 +236,10 @@ impl DsqpExecutor {
         // 阶段 2: 构建 hash map（预分配容量）
         let target_map =
             build_target_hash_map(&filtered_rows, target_key, target_prefix, target_fields);
-        let null_row = build_null_row_template(&target_map, is_left_join);
+        // P2x：null 模板带 schema 兜底（目标侧零匹配时列集仍稳定，见
+        // build_null_row_template 文档）
+        let null_row =
+            build_null_row_template(&target_map, target_prefix, target_fields, is_left_join);
         // 阶段 3: 匹配主表行与 hash map
         match_and_merge_rows(main_rows, &target_map, &null_row, join_key, is_left_join)
     }

@@ -3,7 +3,9 @@
 //! 覆盖 IndexLru 全部操作 + 私有 detach 的三分支（head/middle/tail）。
 //! IndexLru 是 pub(crate)，tests/ 外部不可达；detach 三分支只能内嵌直达（85.96% 缺口根因）。
 
-use super::{IndexLru, TieredConfig, TieredStore};
+use crate::tiered_store::store::core::IndexLru;
+use super::TieredStore;
+use crate::tiered_store::config::TieredConfig;
 
 // ===== push_back =====
 

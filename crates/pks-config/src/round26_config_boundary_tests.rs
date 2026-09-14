@@ -1071,10 +1071,15 @@ fn bug_26_036_distance_metric_serialization() {
 // ============================================================
 
 fn create_temp_config_file(content: &str) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    // 全局原子计数：并行测试同进程共 run，pid 命名会互删文件（flaky 根源）
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+
     let temp_dir = std::env::temp_dir().join("pks-config-test");
     fs::create_dir_all(&temp_dir).unwrap();
 
-    let temp_file = temp_dir.join(format!("config-{}.toml", std::process::id()));
+    let temp_file = temp_dir.join(format!("config-{}-{seq}.toml", std::process::id()));
     let mut file = fs::File::create(&temp_file).unwrap();
     file.write_all(content.as_bytes()).unwrap();
 

@@ -1112,3 +1112,34 @@ fn d8_backup_restore_multi_shard() {
     rt.cluster_restore(tmp.path())
         .expect("多 shard restore 应成功");
 }
+
+/// R55：split_shards 二次分裂（4→8→16）与空表列表的 no-op 语义
+#[test]
+#[allow(non_snake_case)]
+fn split_shards_double_and_noop() {
+    use crate::distributed::remote_backend::PassthroughRpc;
+    let tmp = tempfile::tempdir().unwrap();
+    let (config, router) = make_multi_shard_env(1);
+    let router_clone = Arc::clone(&router);
+    let build_rt = || {
+        DistributedRuntime::builder()
+            .config(config.clone())
+            .transport(Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>)
+            .storage(Arc::new(TestStorage::new()) as Arc<dyn StorageBackend>)
+            .hlc(Arc::new(HlcClock::new(NodeId::new(1))))
+            .shard_router(router.clone())
+            .with_rpc_client(
+                Arc::new(PassthroughRpc) as Arc<dyn crate::distributed::remote_backend::NodeRpcClient>,
+            )
+            .raft_dir(tmp.path().to_path_buf())
+            .build()
+    };
+    let rt = build_rt();
+    rt.split_shards(&["users".to_string()]).expect("第一次 split");
+    assert_eq!(router_clone.config().shard_count, 8);
+    // 现状语义：plan_split 不检查 tables 空——空列表同样全局翻倍（4→8→16）。
+    // 若这是非预期行为，应视为待改进项（无表迁移的翻倍是纯开销）。
+    rt.split_shards(&[]).expect("空列表也会 split（现状语义）");
+    assert_eq!(router_clone.config().shard_count, 16, "空列表同样翻倍（现状）");
+    drop(rt);
+}

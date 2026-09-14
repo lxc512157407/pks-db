@@ -112,7 +112,12 @@ impl ResultCache {
     }
 
     /// 查询缓存统计
+    ///
+    /// 🟠 观测修正：moka 内部任务（淘汰/过期清理）是异步结算，直接读 entry_count
+    /// 会返回滞后的"pending"值。为保证监控 API 准确性，stats() 在读取前先结算
+    /// 待处理任务——监控是冷路径，开销可接受。
     pub fn stats(&self) -> CacheStats {
+        self.cache.run_pending_tasks();
         CacheStats {
             entries: self.cache.entry_count() as usize,
             total_hits: self.hit_count.load(Ordering::Relaxed),

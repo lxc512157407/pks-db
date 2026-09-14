@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc 5f0bf5f18e88474d3bb004cb040f75d0f44819f3967d0cc9a0402a8db5152e8f # shrinks to graph_data = TestGraphData { tables: {"a": [("a", "key_a", "target_key_a")]} }
 cc 74c7806afe2240a32a5dc5f70e823d97714a2966268805c7e94e89d68e13e4e3 # shrinks to graph_data = TestGraphData { tables: {"t": [("t", "key_t", "target_key_t")]} }
+cc 615603abc41632f78ad427d86e558aa144daa0719e48438a917c7357a375276e # shrinks to graph_data = TestGraphData { tables: {"rgsyp": [("h", "key_h", "target_key_h"), ("oibay", "key_oibay", "target_key_oibay")], "bfor": [("xoa", "key_xoa", "target_key_xoa"), ("f", "key_f", "target_key_f")], "f": [], "qoq": []} }

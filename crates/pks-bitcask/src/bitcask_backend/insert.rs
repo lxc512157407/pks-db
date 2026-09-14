@@ -158,11 +158,14 @@ impl BitcaskBackend {
         // record_cache 仅对小批量有意义；大批量写入时跳过缓存更新，
         // 避免全局写锁成为多线程瓶颈。读取时会从 engine lazy-load。
         if rows.len() <= 1024 {
-            self.record_cache_evict_if_over(); // plan43 M3：写入前护栏
+            // plan43 M3（2026-09-12 重设计）：超限时拒绝准入，零清理成本
+            let admit = self.record_cache_admit();
             let mut cache = self.record_cache.write();
             let table_cache = cache.entry(table.to_string()).or_default();
             for (key, row) in rows {
-                table_cache.insert(*key, Arc::new(row.clone()));
+                if admit {
+                    table_cache.insert(*key, Arc::new(row.clone()));
+                }
             }
             // Layer 5：插入新行时清除 deleted_keys tombstone，保证后续 get_impl
             // 不因 tombstone 误判行已删除。
@@ -344,13 +347,15 @@ impl BitcaskBackend {
             .insert(table, &key_bytes, &data)
             ?;
 
-        // record_cache 直接覆盖（PUT 语义允许主键相同）
-        self.record_cache_evict_if_over(); // plan43 M3：写入前护栏
-        self.record_cache
-            .write()
-            .entry(table.to_string())
-            .or_default()
-            .insert(row.key, Arc::new(row.clone()));
+        // record_cache 直接覆盖（PUT 语义允许主键相同）；
+        // plan43 M3（2026-09-12 重设计）：超限时拒绝准入，零清理成本
+        if self.record_cache_admit() {
+            self.record_cache
+                .write()
+                .entry(table.to_string())
+                .or_default()
+                .insert(row.key, Arc::new(row.clone()));
+        }
         Ok(())
     }
 
@@ -404,13 +409,15 @@ impl BitcaskBackend {
         if txn_id.is_some() || !self.transactions.read().is_ok_and(|t| t.is_empty()) {
             // 有活跃事务时逐行保存快照（上面已在循环中处理）
         }
-        self.record_cache_evict_if_over(); // plan43 M3：写入前护栏
-        for (key, row) in rows {
-            self.record_cache
-                .write()
-                .entry(table.to_string())
-                .or_default()
-                .insert(*key, Arc::new(row.clone()));
+        // 阶段3：更新 record_cache（plan43 M3 2026-09-12 重设计：超限拒绝准入）
+        if self.record_cache_admit() {
+            for (key, row) in rows {
+                self.record_cache
+                    .write()
+                    .entry(table.to_string())
+                    .or_default()
+                    .insert(*key, Arc::new(row.clone()));
+            }
         }
         Ok(())
     }

@@ -141,6 +141,10 @@ mod tests {
     use super::*;
     use pks_bitcask::secure_record::provider_for_test;
 
+    /// P2x 补门：provider_for_test 在 crypto-gm 关闭时返回明确错误（selector.rs
+    /// 的 fallback）——与 pax_backend/tests.rs 的 secure 测试同款 feature 门，
+    /// 默认 feature 组合下跳过而非误报失败。
+    #[cfg(feature = "crypto-gm")]
     #[test]
     fn test_column_chunk_secure_roundtrip() {
         let provider = provider_for_test([9u8; 16]).unwrap();

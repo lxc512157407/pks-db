@@ -5,12 +5,9 @@ use crate::pax_compress::CompressConfig;
 use crate::tiered_store::config::{Tier, TieredConfig};
 use crate::tiered_store::warm_block::estimate_column_size;
 
-/// 辅助函数：从值列表创建 ColumnBlock
+/// 辅助函数：从值列表创建 ColumnBlock（TypedColumn 迁移后走 from_values）
 fn make_column(values: Vec<ColumnValue>) -> ColumnBlock {
-    let mut col = ColumnBlock::new();
-    col.data = values;
-    col.row_count = col.data.len();
-    col.null_bitmap = col.data.iter().map(|v| v.is_null()).collect();
+    let col = ColumnBlock::from_values(values);
     col
 }
 
@@ -57,9 +54,9 @@ fn test_warm_block_roundtrip() {
     let decompressed = warm.decompress().unwrap();
     assert_eq!(decompressed.len(), 2);
     assert_eq!(decompressed[0].data.len(), 3);
-    assert!(matches!(decompressed[0].data[0], ColumnValue::I64(1)));
+    assert!(matches!(decompressed[0].data.get(0), Some(ColumnValue::I64(1))));
     assert_eq!(decompressed[1].data.len(), 3);
-    assert!(matches!(decompressed[1].data[0], ColumnValue::Str(_)));
+    assert!(matches!(decompressed[1].data.get(0), Some(ColumnValue::Str(_))));
 }
 
 #[test]
@@ -68,6 +65,7 @@ fn test_tiered_store_basic() {
         hot_budget: 1000,
         warm_budget: 2000,
         compress_config: CompressConfig::default(),
+        ..Default::default()
     };
     let mut store = TieredStore::new(config);
 
@@ -86,6 +84,7 @@ fn test_tiered_store_demote() {
         hot_budget: 500,
         warm_budget: 5000,
         compress_config: CompressConfig::default(),
+        ..Default::default()
     };
     let mut store = TieredStore::new(config);
 
@@ -110,6 +109,7 @@ fn test_tiered_store_promote() {
         hot_budget: 10000,
         warm_budget: 10000,
         compress_config: CompressConfig::default(),
+        ..Default::default()
     };
     let mut store = TieredStore::new(config);
 
@@ -133,8 +133,9 @@ fn test_tiered_store_promote() {
 fn test_tiered_store_evict() {
     let config = TieredConfig {
         hot_budget: 10000,
-        warm_budget: 1, // 极小预算，确保超预算
+        warm_budget: 1, // 极小预算，确保超预算,
         compress_config: CompressConfig::default(),
+        ..Default::default()
     };
     let mut store = TieredStore::new(config);
 
@@ -154,6 +155,7 @@ fn test_tiered_store_touch_lru() {
         hot_budget: 10000,
         warm_budget: 10000,
         compress_config: CompressConfig::default(),
+        ..Default::default()
     };
     let mut store = TieredStore::new(config);
 
@@ -163,7 +165,9 @@ fn test_tiered_store_touch_lru() {
 
     // Touch 块 0，使其变为最新
     store.touch_hot(0);
-    assert_eq!(*store.hot_lru.back().unwrap(), 0);
+    // back() 不存在——用 to_vec 尾部验证（touch 后 0 最新 = 队尾）
+    let lru_vec = store.hot_lru.to_vec();
+    assert_eq!(*lru_vec.last().unwrap(), 0, "touch 后 0 应在队尾（最新）");
 
     // 需要降级时，块 1 应该先被选中（最老未 touch 的）
     let needs = store.needs_demotion();

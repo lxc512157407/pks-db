@@ -198,3 +198,191 @@ fn user_from_entry(u: &UserEntry) -> Option<Principal> {
         enabled: true,
     })
 }
+
+#[cfg(test)]
+mod registry_read_path_tests {
+    use super::*;
+    use crate::user_registry::{
+        credential_hash, hash_password, CredentialEntry, RegistryData, UserEntry,
+    };
+
+    fn user(uid: &str, roles: &[&str], enabled: bool) -> UserEntry {
+        UserEntry {
+            user_id: uid.into(),
+            kind: "user".into(),
+            roles: roles.iter().map(|s| s.to_string()).collect(),
+            enabled,
+            tenant_id: String::new(),
+            created_at: 100,
+        }
+    }
+
+    fn api_cred(cred_id: &str, uid: &str, key_hash: &str, expires_at: i64) -> CredentialEntry {
+        CredentialEntry {
+            cred_id: cred_id.into(),
+            user_id: uid.into(),
+            kind: "api_key".into(),
+            key_hash: key_hash.into(),
+            expires_at,
+            created_at: 1,
+        }
+    }
+
+    fn pw_cred(cred_id: &str, uid: &str, phc: &str) -> CredentialEntry {
+        CredentialEntry {
+            cred_id: cred_id.into(),
+            user_id: uid.into(),
+            kind: "password".into(),
+            key_hash: phc.into(),
+            expires_at: 0,
+            created_at: 1,
+        }
+    }
+
+    #[test]
+    fn find_user_and_roles_of() {
+        let reg = UserRegistry::new_detached();
+        let mut data = RegistryData::default();
+        data.users.insert("alice".into(), user("alice", &["reader"], true));
+        reg.set_data_for_test(data);
+
+        let u = reg.find_user("alice").unwrap();
+        assert_eq!(u.roles, vec!["reader".to_string()]);
+        assert_eq!(reg.roles_of("alice"), Some(vec!["reader".to_string()]));
+        assert!(reg.find_user("ghost").is_none());
+        // 未知用户 None（区别于无角色用户的 Some(vec![])）
+        assert!(reg.roles_of("ghost").is_none());
+    }
+
+    #[test]
+    fn list_users_sorted_and_credentials_view() {
+        let reg = UserRegistry::new_detached();
+        let mut data = RegistryData::default();
+        data.users.insert("zoe".into(), user("zoe", &[], true));
+        data.users.insert("adam".into(), user("adam", &[], true));
+        reg.set_data_for_test(data);
+
+        let names: Vec<String> = reg.list_users().iter().map(|u| u.user_id.clone()).collect();
+        assert_eq!(names, vec!["adam", "zoe"], "admin 列表应按 user_id 排序");
+
+        let c1 = api_cred("c2", "adam", "h2", 0);
+        let c2 = api_cred("c1", "adam", "h1", 0);
+        let mut data2 = RegistryData::default();
+        data2.users.insert("adam".into(), user("adam", &[], true));
+        // created_at 乱序插入，credentials_of 按 created_at 排序
+        let mut cc = c2.clone();
+        cc.created_at = 2;
+        let mut cc1 = c1.clone();
+        cc1.created_at = 1;
+        data2.credentials.insert("c1".into(), cc1);
+        data2.credentials.insert("c2".into(), cc);
+        reg.set_data_for_test(data2);
+
+        let creds = reg.credentials_of("adam");
+        assert_eq!(creds.len(), 2);
+        assert!(creds[0].created_at <= creds[1].created_at, "按创建时间排序");
+        assert!(reg.credentials_of("ghost").is_empty());
+
+        assert!(reg.find_credential("c1").is_some());
+        assert!(reg.find_credential("ghost").is_none());
+    }
+
+    #[test]
+    fn verify_api_key_matrix() {
+        let reg = UserRegistry::new_detached();
+        // 空 key 直接拒
+        assert!(reg.verify_api_key("").is_none());
+
+        let plaintext = "pksk_test_key_0000000000000000000000000000";
+        let hash = hex::encode(credential_hash(plaintext.as_bytes()));
+        let mut data = RegistryData::default();
+        data.users.insert("alice".into(), user("alice", &["reader"], true));
+        let cred = api_cred("c1", "alice", &hash, 0);
+        data.credentials.insert("c1".into(), cred);
+        data.api_key_index.insert(hash.clone(), "alice".into());
+        reg.set_data_for_test(data);
+
+        // 命中 → Principal 带 roles
+        let p = reg.verify_api_key(plaintext).unwrap();
+        assert_eq!(p.id, "alice");
+        assert_eq!(p.roles, vec!["reader".to_string()]);
+
+        // 错 key / 未知用户挂索引 → None
+        assert!(reg.verify_api_key("pksk_wrong").is_none());
+
+        // 用户禁用 → None
+        let mut data = RegistryData::default();
+        data.users.insert("bob".into(), user("bob", &[], false));
+        let h2 = hex::encode(credential_hash(b"pksk_bob_key"));
+        let cred2 = api_cred("c2", "bob", &h2, 0);
+        data.credentials.insert("c2".into(), cred2);
+        data.api_key_index.insert(h2, "bob".into());
+        reg.set_data_for_test(data);
+        assert!(reg.verify_api_key("pksk_bob_key").is_none(), "disabled 即拒");
+
+        // 凭证过期 → None
+        let mut data = RegistryData::default();
+        data.users.insert("carl".into(), user("carl", &[], true));
+        let h3 = hex::encode(credential_hash(b"pksk_carl_key"));
+        let cred3 = api_cred("c3", "carl", &h3, 1); // expires_at=1 已过期
+        data.credentials.insert("c3".into(), cred3);
+        data.api_key_index.insert(h3, "carl".into());
+        reg.set_data_for_test(data);
+        assert!(reg.verify_api_key("pksk_carl_key").is_none(), "过期即拒");
+    }
+
+    #[test]
+    fn verify_password_matrix() {
+        let reg = UserRegistry::new_detached();
+        let pw = "s3cret-pass";
+        let phc = hash_password(pw).unwrap();
+
+        let mut data = RegistryData::default();
+        data.users.insert("dave".into(), user("dave", &["writer"], true));
+        data.credentials
+            .insert("c1".into(), pw_cred("c1", "dave", &phc));
+        reg.set_data_for_test(data);
+
+        // 对口令 → Principal
+        let p = reg.verify_password("dave", pw).unwrap();
+        assert_eq!(p.id, "dave");
+        // 错口令 → None
+        assert!(reg.verify_password("dave", "wrong").is_none());
+        // 未知用户 → None
+        assert!(reg.verify_password("ghost", pw).is_none());
+
+        // 禁用用户 → None
+        let mut data = RegistryData::default();
+        data.users.insert("eve".into(), user("eve", &[], false));
+        let phc2 = hash_password("x").unwrap();
+        data.credentials
+            .insert("c2".into(), pw_cred("c2", "eve", &phc2));
+        reg.set_data_for_test(data);
+        assert!(reg.verify_password("eve", "x").is_none());
+    }
+
+    #[test]
+    fn disabled_user_yields_none_via_user_from_entry() {
+        // 直接锚定 disabled 分支（verify 路径已隐式覆盖，此处显式）
+        let reg = UserRegistry::new_detached();
+        let mut data = RegistryData::default();
+        data.users.insert("off".into(), user("off", &["r"], false));
+        reg.set_data_for_test(data);
+        assert!(reg.find_user("off").unwrap().enabled == false);
+        // roles_of 不做 enabled 判断（原始条目透传）
+        assert_eq!(reg.roles_of("off"), Some(vec!["r".to_string()]));
+    }
+
+    #[test]
+    fn tenant_id_empty_maps_to_none() {
+        // user_from_entry：空 tenant → None（RLS 用）
+        let reg = UserRegistry::new_detached();
+        let mut data = RegistryData::default();
+        let mut u = user("t1", &[], true);
+        u.tenant_id = "tenant-x".into();
+        data.users.insert("t1".into(), u);
+        reg.set_data_for_test(data);
+        // 经 verify 不走 api_key——用 find_user 拿条目验证字段保留
+        assert_eq!(reg.find_user("t1").unwrap().tenant_id, "tenant-x");
+    }
+}

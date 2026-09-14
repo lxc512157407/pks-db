@@ -33,22 +33,44 @@ pub(crate) fn get_field_types(
     )
 }
 
-
-
-/// 从 HashMap 构造 Row
+/// 从 HashMap 构造 Row。`field_types` 与 `field_names` 一一对应（来自同一
+/// EntityDef；空表 schema 时为空 Vec，按无类型处理）。
+///
+/// F64 列的字符串值直转 CompactValue::F64（2026-09-13，DuckDB infinity_test
+/// 实锤）：`INSERT INTO floats VALUES ('INF')` 的 'INF' 无法经 serde_json 数值
+/// 中转（json! 宏把 ±inf 折叠成 null——serde_json Number 不承载非有限浮点），
+/// 唯一通路是在 Row 装配点按目标列类型直转（"INF"/"inf"/"-INF"/"1.5" 均合法
+/// f64 文本，Rust parse 原生支持 inf 形态）。parse 失败保留原字符串（宽松
+/// 口径，与 as_f64 的 §7.1 字符串数字转换一致）。
 pub(crate) fn hashmap_to_row(
     key: i64,
     map: &HashMap<String, Value>,
     field_names: &Arc<Vec<String>>,
+    field_types: &Arc<Vec<pks_common::entity::FieldType>>,
 ) -> Row {
+    // 按列类型矫正：F64 列的字符串值 → CompactValue::F64
+    let coerce = |name: &str, v: &Value| -> CompactValue {
+        let is_f64_col = field_names
+            .iter()
+            .position(|n| n == name)
+            .and_then(|idx| field_types.get(idx))
+            .is_some_and(|t| *t == pks_common::entity::FieldType::F64);
+        if is_f64_col {
+            if let Value::String(s) = v {
+                if let Ok(f) = s.parse::<f64>() {
+                    return CompactValue::F64(f);
+                }
+            }
+        }
+        CompactValue::from_json_value(v.clone())
+    };
     if field_names.is_empty() {
         let fn_vec: Vec<String> = map.keys().cloned().collect();
         let values = fn_vec
             .iter()
             .map(|k| {
                 map.get(k)
-                    .cloned()
-                    .map(CompactValue::from_json_value)
+                    .map(|v| coerce(k, v))
                     .unwrap_or(CompactValue::Null)
             })
             .collect();
@@ -62,8 +84,7 @@ pub(crate) fn hashmap_to_row(
         .iter()
         .map(|f| {
             map.get(f.as_str())
-                .cloned()
-                .map(CompactValue::from_json_value)
+                .map(|v| coerce(f, v))
                 .unwrap_or(CompactValue::Null)
         })
         .collect();

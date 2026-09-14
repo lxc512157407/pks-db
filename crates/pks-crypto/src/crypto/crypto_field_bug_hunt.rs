@@ -179,7 +179,8 @@ mod fp_multiplication_group_tests {
     /// 有意 panic（防"零逆元"静默传播到 Fp6/Fp12 产生无意义结果仍"成功"）。
     /// 本测试随语义演进改为断言 panic 发生（should_panic 对齐现行契约）。
     #[test]
-    #[should_panic(expected = "零元素不可逆")]
+    // i18n 迁移同步：panic 消息已按仓库政策英文化（fp.rs:143），断言随迁
+    #[should_panic(expected = "zero element is not invertible")]
     fn fp_zero_inverse_should_not_crash() {
         let p = U256::new(
             0xFFFFFFFEFFFFFFFF,

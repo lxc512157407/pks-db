@@ -74,3 +74,82 @@ impl QueryPredictor {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_predictor_empty() {
+        let p = QueryPredictor::new(10);
+        assert!(p.predict_top_terms(5).is_empty());
+        assert!(p.likely_terms().is_empty());
+    }
+
+    #[test]
+    fn record_accumulates_term_freq() {
+        let mut p = QueryPredictor::new(100);
+        p.record("hello world");
+        p.record("hello again");
+        let top = p.predict_top_terms(10);
+        // hello 出现 2 次居首
+        assert_eq!(top[0], ("hello".to_string(), 2));
+        let names: Vec<&str> = top.iter().map(|(t, _)| t.as_str()).collect();
+        assert!(names.contains(&"world") && names.contains(&"again"));
+    }
+
+    #[test]
+    fn window_evicts_old_queries() {
+        // 窗口=2：第 3 条进来时第 1 条被逐出，其 term 频率回落
+        let mut p = QueryPredictor::new(2);
+        p.record("alpha");
+        p.record("beta");
+        assert!(p.predict_top_terms(10).iter().any(|(t, _)| t == "alpha"));
+
+        p.record("gamma"); // alpha 被逐出
+        let top = p.predict_top_terms(10);
+        assert!(!top.iter().any(|(t, _)| t == "alpha"), "逐出后 term 应消失");
+        assert!(top.iter().any(|(t, _)| t == "beta"));
+        assert!(top.iter().any(|(t, _)| t == "gamma"));
+    }
+
+    #[test]
+    fn top_terms_sorted_desc_then_lexicographic() {
+        let mut p = QueryPredictor::new(100);
+        p.record("banana apple"); // apple:1 banana:1
+        p.record("apple"); // apple:2 → 首位
+        let top = p.predict_top_terms(10);
+        assert_eq!(top[0].0, "apple");
+        assert_eq!(top[0].1, 2);
+        // 同频 term（banana:1）按字典序排后
+        assert_eq!(top[1].0, "banana");
+    }
+
+    #[test]
+    fn top_k_truncates() {
+        let mut p = QueryPredictor::new(100);
+        p.record("x y z");
+        assert_eq!(p.predict_top_terms(2).len(), 2);
+        assert_eq!(p.likely_terms().len(), 3, "likely_terms 固定 top5（不足则全量）");
+    }
+
+    #[test]
+    fn record_empty_query_no_crash() {
+        let mut p = QueryPredictor::new(5);
+        p.record("");
+        p.record("   ");
+        assert!(p.predict_top_terms(5).is_empty());
+    }
+
+    #[test]
+    fn freq_counts_are_per_window_not_global() {
+        // 逐出后同 term 再出现 → 从 0 重新计数（非全局累计）
+        let mut p = QueryPredictor::new(1);
+        p.record("term");
+        p.record("other"); // term 逐出
+        p.record("term");  // 重新进入窗口
+        let top = p.predict_top_terms(10);
+        let term_count = top.iter().find(|(t, _)| t == "term").map(|(_, c)| *c);
+        assert_eq!(term_count, Some(1), "逐出后重新计数应为 1");
+    }
+}

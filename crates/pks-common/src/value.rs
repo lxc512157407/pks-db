@@ -183,9 +183,15 @@ impl CompactValue {
             CompactValue::Bool(b) => Value::Bool(*b),
             CompactValue::I64(v) => Value::Number((*v).into()),
             CompactValue::U64(v) => Value::Number((*v).into()),
-            CompactValue::F64(v) => serde_json::Number::from_f64(*v)
-                .map(Value::Number)
-                .unwrap_or(Value::Null),
+            CompactValue::F64(v) => match serde_json::Number::from_f64(*v) {
+                // 有限值走 Number；±inf/NaN 落 canonical 字符串（"inf"/"-inf"/"NaN"）
+                // ——serde_json Number 不承载非有限浮点（折叠成 null 会让
+                // DSQP 出口渲染 NULL，2026-09-13 infinity_test 实锤）。字符串
+                // 形态与 eq_json 的 F64×String 分支、scalar_to_json 的非有限
+                // 降级口径一致，读侧 json_cell/norm 按 f64 文本解析。
+                Some(n) => Value::Number(n),
+                None => Value::String(format!("{v}")),
+            },
             CompactValue::SmallStr(s) => Value::String(s.as_str().to_string()),
             CompactValue::String(s) => Value::String(s.clone()),
             CompactValue::Json(v) => v.clone(),
@@ -296,6 +302,12 @@ impl CompactValue {
             (CompactValue::I64(a), Value::Number(n)) => n.as_i64() == Some(*a),
             (CompactValue::U64(a), Value::Number(n)) => n.as_u64() == Some(*a),
             (CompactValue::F64(a), Value::Number(n)) => n.as_f64() == Some(*a),
+            // 数值列 vs canonical 字符串探针（2026-09-13 infinity_test）：±inf/NaN
+            // 无法经 serde_json Number 中转（下推层落 "inf"/"-inf"/"NaN" 字符串），
+            // 按 f64 文本解析数值比较（与下方字符串数字分支 §7.1 对称）。
+            (CompactValue::F64(a), Value::String(s)) => {
+                s.parse::<f64>().is_ok_and(|f| f == *a)
+            }
             (CompactValue::SmallStr(a), Value::String(b)) => a.as_str() == b.as_str(),
             (CompactValue::String(a), Value::String(b)) => a == b,
             // DSQP §7.1 类型自动转换：字符串数字列 vs 数值查询探针按数值比较

@@ -248,6 +248,30 @@ impl StorageBackend for PaxBackend {
         Ok(())
     }
 
+    fn insert_binary_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        values: &[CompactValue],
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        // 事务归属下沉 bitcask 热区（快照/rollback 由其 transactions 表管理），
+        // PAX 冷区 WAL 语义与 autocommit 一致（rollback 的冷区恢复走 bitcask 快照）
+        pks_common::storage_backend::StorageBackend::insert_binary_with_txn(
+            &self.bitcask,
+            table,
+            key,
+            values,
+            txn_id,
+        )?;
+        let value_map =
+            super::backend_helpers::compact_values_to_map(table, values, &self.entity_graph_arc());
+        self.wal_append(table, key, wal_codec::PaxWalOp::Insert(value_map))
+            .map_err(|e| PksError::DatabaseError(format!("WAL write failed: {}", e)))?;
+        self.hot_region.register(table, key);
+        Ok(())
+    }
+
     fn replace_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
         pks_common::storage_backend::StorageBackend::replace_binary(
             &self.bitcask,
@@ -348,6 +372,18 @@ impl StorageBackend for PaxBackend {
         let values = compact_values_to_map(table, updates, &self.entity_graph_arc());
         self.wal_append(table, key, wal_codec::PaxWalOp::Update(values.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL write failed: {}", e)))?;
+        // 热区同步更新（P2x 修复：更新静默丢失）：insert_binary/insert_many_binary
+        // 小批量把行写进 bitcask 且 get() bitcask 优先——不同步更新热区，热区行的
+        // 更新永远读回旧值。仅当行仍在热区时同步（bitcask update 对 missing key
+        // 会按"全 Null 基底 + 更新列"造出新行，无守卫反而制造部分行腐败）。
+        if pks_common::storage_backend::StorageBackend::get(&self.bitcask, table, key)?.is_some() {
+            pks_common::storage_backend::StorageBackend::update_binary(
+                &self.bitcask,
+                table,
+                key,
+                updates,
+            )?;
+        }
         let Some(table_arc) = self.tables.get(table) else {
             return Err(PksError::TableNotFound(table.to_string()));
         };
@@ -364,13 +400,23 @@ impl StorageBackend for PaxBackend {
         &self,
         table: &str,
         key: i64,
-        values: HashMap<String, Value>,
+        values: HashMap<String, serde_json::Value>,
         txn_id: Option<&str>,
     ) -> PksResult<()> {
         let old_row = self.get(table, key)?.map(|r| (*r).clone());
         self.save_txn_snapshot(txn_id, table, key, old_row)?;
         self.wal_append(table, key, wal_codec::PaxWalOp::Update(values.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL write failed: {}", e)))?;
+        // 热区同步更新（P2x，同 update_binary 的守卫理由：missing key 造新行）
+        if pks_common::storage_backend::StorageBackend::get(&self.bitcask, table, key)?.is_some() {
+            pks_common::storage_backend::StorageBackend::update_with_txn(
+                &self.bitcask,
+                table,
+                key,
+                values.clone(),
+                txn_id,
+            )?;
+        }
         let Some(table_arc) = self.tables.get(table) else {
             return Err(PksError::TableNotFound(table.to_string()));
         };
@@ -399,6 +445,16 @@ impl StorageBackend for PaxBackend {
         // 修复：原子列更新原代码没写 WAL，崩溃恢复丢失更新
         self.wal_append(table, key, wal_codec::PaxWalOp::Update(atomic_data.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL write failed: {}", e)))?;
+        // 热区同步原子更新（P2x，同 update_binary 的守卫理由：missing key 造新行）
+        if pks_common::storage_backend::StorageBackend::get(&self.bitcask, table, key)?.is_some() {
+            pks_common::storage_backend::StorageBackend::update_atomic_with_txn(
+                &self.bitcask,
+                table,
+                key,
+                atomic_data,
+                txn_id,
+            )?;
+        }
         let Some(table_arc) = self.tables.get(table) else {
             return Err(PksError::TableNotFound(table.to_string()));
         };
@@ -918,6 +974,56 @@ impl PaxBackend {
         Option<(std::sync::Arc<crate::pax_backend::pax_lazy_stream::LazyChunkStream>, usize)>,
     > {
         self.build_lazy_stream(table, &[], hints, true)
+    }
+
+    /// P3（lazy DML）：lazy 表全表行枚举（chunk 流 → Row），覆盖磁盘 stable +
+    /// delta 尾块 + bitcask 热区（与 lazy 读路径同一合并语义）。
+    ///
+    /// 供 provider 的 DELETE/UPDATE 行集枚举用——此前 fail-closed 拒绝因为
+    /// scan/do_scan 只见 delta 表（磁盘驻留行静默漏删/漏改）。返回 None =
+    /// 非 lazy 表（调用方走原 eager 路径）。
+    pub fn lazy_scan_all_rows(
+        &self,
+        table: &str,
+    ) -> PksResult<Option<Vec<pks_common::value::Row>>> {
+        let entity = match self.entity_graph.read().get(table) {
+            Some(e) => e.clone(),
+            None => return Err(PksError::TableNotFound(table.to_string())),
+        };
+        let names: Vec<String> = entity.fields.iter().map(|f| f.name.clone()).collect();
+        let Some((stream, _)) = self.build_lazy_stream(table, &names, &std::collections::HashMap::new(), false)?
+        else {
+            return Ok(None);
+        };
+        let field_names: std::sync::Arc<Vec<String>> = std::sync::Arc::new(names);
+        let mut rows: Vec<pks_common::value::Row> = Vec::new();
+        while let Some(chunk) = stream.next_chunk() {
+            let chunk = chunk?;
+            let n = chunk.num_rows();
+            for i in 0..n {
+                let values: smallvec::SmallVec<
+                    [pks_common::value::CompactValue; 8],
+                > = chunk
+                    .columns
+                    .iter()
+                    .map(|col| col.get_compact(i))
+                    .collect();
+                rows.push(pks_common::value::Row {
+                    key: *chunk
+                        .keys
+                        .get(i)
+                        .ok_or_else(|| PksError::Internal("lazy chunk keys underflow".into()))?,
+                    field_names: std::sync::Arc::clone(&field_names),
+                    values,
+                });
+            }
+        }
+        // bitcask 热区行（开库后写入未旋转）：同 key 覆盖 stable/delta 行
+        let hot = self.scan_bitcask(table)?;
+        if !hot.is_empty() {
+            Self::merge_rows_by_key(&mut rows, hot);
+        }
+        Ok(Some(rows))
     }
 
     /// 构建 lazy 扫描流（`scan_columns_iter` / `lazy_chunk_stream` 的共用实现）。

@@ -574,3 +574,239 @@ proptest! {
         }
     }
 }
+
+/// 安全分支补充：凭证敏感表 + 不可变表拦截 + dir_path（2026-09-14 补真空）
+#[cfg(test)]
+mod security_branch_tests {
+    use crate::{
+        ABSOLUTE_MAX_LIMIT, DsqpOperation, DsqpRequest, validate::validate_dir_path,
+        validate_request,
+    };
+
+    // ── 凭证敏感表（plan31 2.1）：__pks_users/__pks_credentials/__pks_roles
+    //    拒一切外部 DSQP 操作（含 Select）──
+
+    #[test]
+    fn credential_tables_reject_even_select() {
+        for table in ["__pks_users", "__pks_credentials", "__pks_roles"] {
+            let req = DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: table.to_string(),
+                ..Default::default()
+            };
+            let err = validate_request(&req, ABSOLUTE_MAX_LIMIT)
+                .expect_err("凭证敏感表连 Select 都应拒绝");
+            let msg = err.to_string();
+            assert!(
+                msg.contains("credential"),
+                "表 {table} 错误应指明凭证语义：{msg}"
+            );
+        }
+    }
+
+    #[test]
+    fn credential_tables_reject_write_ops() {
+        for op in [
+            DsqpOperation::Insert,
+            DsqpOperation::Update,
+            DsqpOperation::Delete,
+            DsqpOperation::DropTable,
+        ] {
+            let req = DsqpRequest {
+                operation: op.clone(),
+                table: "__pks_users".to_string(),
+                ..Default::default()
+            };
+            assert!(
+                validate_request(&req, ABSOLUTE_MAX_LIMIT).is_err(),
+                "凭证敏感表 {:?} 应被拒绝",
+                op
+            );
+        }
+    }
+
+    #[test]
+    fn credential_lookalike_names_also_rejected() {
+        // 仿冒名（非精确匹配）不走凭证分支——但会被系统前缀白名单校验拒
+        //（validate_table_name_system 精确匹配），同样 Err，不同分支
+        let req = DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "__pks_users_evil".to_string(),
+            ..Default::default()
+        };
+        assert!(validate_request(&req, ABSOLUTE_MAX_LIMIT).is_err());
+    }
+
+    // ── 不可变表操作拦截（第一层防御）：__audit_log 仅 Select/Insert/BulkInsert ──
+
+    #[test]
+    fn audit_log_select_and_insert_allowed() {
+        for op in [DsqpOperation::Select, DsqpOperation::Insert] {
+            let req = DsqpRequest {
+                operation: op.clone(),
+                table: "__audit_log".to_string(),
+                ..Default::default()
+            };
+            assert!(
+                validate_request(&req, ABSOLUTE_MAX_LIMIT).is_ok(),
+                "审计表 {:?} 应放行",
+                op
+            );
+        }
+    }
+
+    #[test]
+    fn audit_log_mutations_rejected() {
+        for op in [
+            DsqpOperation::Delete,
+            DsqpOperation::Update,
+            DsqpOperation::Upsert,
+            DsqpOperation::DropTable,
+        ] {
+            let req = DsqpRequest {
+                operation: op.clone(),
+                table: "__audit_log".to_string(),
+                ..Default::default()
+            };
+            let err = validate_request(&req, ABSOLUTE_MAX_LIMIT)
+                .expect_err("审计表篡改操作应被第一层防御拦截");
+            assert!(
+                err.to_string().contains("immutable")
+                    || err.to_string().contains("not allowed")
+                    || err.to_string().contains("denied")
+                    || err.to_string().contains("forbidden"),
+                "错误应为权限拒绝语义：{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn audit_log_forget_rejected() {
+        // Forget 直删路径也拦（覆盖所有 DSQP 操作的设计点）
+        let req = DsqpRequest {
+            operation: DsqpOperation::Forget,
+            table: "__audit_log".to_string(),
+            ..Default::default()
+        };
+        assert!(validate_request(&req, ABSOLUTE_MAX_LIMIT).is_err());
+    }
+
+    // ── requires_table 语义 ──
+
+    #[test]
+    fn table_required_op_with_empty_table_rejected() {
+        let req = DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: String::new(),
+            ..Default::default()
+        };
+        let err = validate_request(&req, ABSOLUTE_MAX_LIMIT).expect_err("Select 必须有表名");
+        assert!(err.to_string().contains("table is empty"));
+    }
+
+    // ── validate_dir_path（迁移域导出路径校验）──
+
+    #[test]
+    fn dir_path_valid_relative() {
+        assert!(validate_dir_path("exports/sub").is_ok());
+        assert!(validate_dir_path("exports").is_ok());
+    }
+
+    #[test]
+    fn dir_path_rejects_empty_and_null() {
+        assert!(validate_dir_path("").is_err());
+        assert!(validate_dir_path("a\0b").is_err());
+    }
+
+    #[test]
+    fn dir_path_rejects_traversal_absolute_prefix() {
+        assert!(validate_dir_path("../etc").is_err(), ".. 拒");
+        assert!(validate_dir_path("/abs").is_err(), "绝对路径拒");
+        #[cfg(windows)]
+        {
+            assert!(validate_dir_path(r"C:\data").is_err(), "盘符前缀拒");
+        }
+    }
+
+    #[test]
+    fn dir_path_rejects_hidden_components() {
+        assert!(validate_dir_path("exports/.hidden").is_err(), "隐藏目录拒");
+        assert!(validate_dir_path(".ssh").is_err());
+        // "." 本身放行（当前目录）
+        assert!(validate_dir_path(".").is_ok());
+    }
+
+    // ── data 深度校验（32 层，比 filters 的 4 层宽）──
+
+    #[test]
+    fn data_deep_nesting_beyond_32_rejected() {
+        // 构造 33 层嵌套数组
+        let mut v = serde_json::json!(0);
+        for _ in 0..33 {
+            v = serde_json::json!([v]);
+        }
+        let req = DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "t".to_string(),
+            data: v,
+            ..Default::default()
+        };
+        let err = validate_request(&req, ABSOLUTE_MAX_LIMIT).expect_err("33 层嵌套应超限");
+        assert!(err.to_string().contains("data"), "错误应标注 data 前缀：{err}");
+    }
+
+    #[test]
+    fn data_at_32_levels_accepted() {
+        let mut v = serde_json::json!(0);
+        for _ in 0..31 {
+            v = serde_json::json!([v]);
+        }
+        let req = DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "t".to_string(),
+            data: v,
+            ..Default::default()
+        };
+        assert!(validate_request(&req, ABSOLUTE_MAX_LIMIT).is_ok());
+    }
+
+    #[test]
+    fn data_oversize_payload_rejected() {
+        // >16MB 数据超上限
+        let big = "x".repeat(17 * 1024 * 1024);
+        let req = DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "t".to_string(),
+            data: serde_json::json!({ "blob": big }),
+            ..Default::default()
+        };
+        let err = validate_request(&req, ABSOLUTE_MAX_LIMIT).expect_err("超限载荷应拒");
+        assert!(err.to_string().contains("exceeds limit"));
+    }
+
+    #[test]
+    fn pagination_offset_beyond_absolute_max_rejected() {
+        let req = DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "t".to_string(),
+            pagination: Some(crate::types::Pagination {
+                limit: 10,
+                offset: u64::MAX,
+            }),
+            ..Default::default()
+        };
+        let err = validate_request(&req, ABSOLUTE_MAX_LIMIT).expect_err("offset 超限应拒");
+        assert!(err.to_string().contains("offset"));
+    }
+
+    #[test]
+    fn aggregate_without_spec_rejected_with_guidance() {
+        let req = DsqpRequest {
+            operation: DsqpOperation::Aggregate,
+            table: "t".to_string(),
+            ..Default::default()
+        };
+        let err = validate_request(&req, ABSOLUTE_MAX_LIMIT).expect_err("Aggregate 缺 spec 应拒");
+        assert!(err.to_string().contains("aggregate spec"));
+    }
+}

@@ -303,3 +303,152 @@ mod attrs;
 mod links;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod load_storage_tests {
+    use super::*;
+    use pks_common::entity::EntityDef;
+    use pks_common::storage_backend::StorageBackend;
+    use pks_common::value::{CompactValue, Row};
+    use smallvec::SmallVec;
+    use std::collections::HashMap;
+    use std::sync::{Arc, RwLock};
+
+    /// 内存存储桩（persist.rs 同款模式）：真存数据，scan 未建表回 not found
+    struct MemStorage {
+        tables: RwLock<HashMap<String, HashMap<i64, Row>>>,
+    }
+
+    impl MemStorage {
+        fn new() -> Self {
+            Self { tables: RwLock::new(HashMap::new()) }
+        }
+        fn insert_row(&self, table: &str, key: i64, fields: &[(&str, &str)]) {
+            let names: Vec<String> = fields.iter().map(|(k, _)| k.to_string()).collect();
+            let values: SmallVec<[CompactValue; 8]> = fields
+                .iter()
+                .map(|(_, v)| CompactValue::String(v.to_string()))
+                .collect();
+            self.tables
+                .write()
+                .unwrap()
+                .entry(table.to_string())
+                .or_default()
+                .insert(key, Row { key, field_names: Arc::new(names), values });
+        }
+    }
+
+    impl StorageBackend for MemStorage {
+        fn as_any(&self) -> &dyn std::any::Any { self }
+        fn open(&self, _: &std::path::Path) -> pks_common::error::PksResult<()> { Ok(()) }
+        fn create_table(&self, e: &EntityDef) -> pks_common::error::PksResult<()> {
+            self.tables.write().unwrap().entry(e.table_name.clone()).or_default();
+            Ok(())
+        }
+        fn drop_table(&self, _: &str) -> pks_common::error::PksResult<()> { unreachable!() }
+        fn insert(&self, _: &str, _: i64, _: HashMap<String, serde_json::Value>) -> pks_common::error::PksResult<()> { unreachable!() }
+        fn get(&self, _: &str, _: i64) -> pks_common::error::PksResult<Option<Arc<Row>>> { unreachable!() }
+        fn delete(&self, _: &str, _: i64) -> pks_common::error::PksResult<()> { unreachable!() }
+        fn scan(&self, table: &str) -> pks_common::error::PksResult<Vec<Row>> {
+            match self.tables.read().unwrap().get(table) {
+                Some(m) => Ok(m.values().cloned().collect()),
+                None => Err(pks_common::error::PksError::StorageError(format!(
+                    "table {table} not found"
+                ))),
+            }
+        }
+        fn insert_binary(&self, _: &str, _: i64, _: &[CompactValue]) -> pks_common::error::PksResult<()> { unreachable!() }
+        fn get_raw(&self, _: &str, _: i64) -> pks_common::error::PksResult<Option<Arc<Vec<u8>>>> { unreachable!() }
+        fn update_binary(&self, _: &str, _: i64, _: &[CompactValue]) -> pks_common::error::PksResult<()> { unreachable!() }
+        fn update(&self, _: &str, _: i64, _: HashMap<String, serde_json::Value>) -> pks_common::error::PksResult<()> { unreachable!() }
+        fn update_atomic(&self, _: &str, _: i64, _: &HashMap<String, serde_json::Value>) -> pks_common::error::PksResult<()> { unreachable!() }
+        fn delete_binary(&self, _: &str, _: i64) -> pks_common::error::PksResult<()> { unreachable!() }
+        fn scan_raw(&self, _: &str) -> pks_common::error::PksResult<Vec<(i64, Vec<u8>)>> { unreachable!() }
+        fn scan_projected(&self, _: &str, _: &[String]) -> pks_common::error::PksResult<Vec<Row>> { unreachable!() }
+        fn scan_filtered(&self, _: &str, _: &HashMap<String, serde_json::Value>) -> pks_common::error::PksResult<Vec<Row>> { unreachable!() }
+        fn scan_range(&self, _: &str, _: i64, _: i64) -> pks_common::error::PksResult<Vec<Row>> { unreachable!() }
+        fn count(&self, _: &str) -> pks_common::error::PksResult<u64> { unreachable!() }
+        fn flush(&self) -> pks_common::error::PksResult<()> { unreachable!() }
+        fn begin(&self, _: &str) -> pks_common::error::PksResult<pks_common::transaction::Transaction> { unreachable!() }
+        fn commit(&self, _: &str) -> pks_common::error::PksResult<()> { unreachable!() }
+        fn rollback(&self, _: &str) -> pks_common::error::PksResult<()> { unreachable!() }
+    }
+
+    fn seed_links(st: &MemStorage, rows: &[(&str, &str)]) {
+        for (i, (a, u)) in rows.iter().enumerate() {
+            st.insert_row(
+                SYS_IDENTITY_LINKS,
+                (i + 1) as i64,
+                &[("agent_id", a), ("user_id", u)],
+            );
+        }
+    }
+
+    #[test]
+    fn load_from_missing_tables_returns_zero() {
+        let reg = IdentityGroupRegistry::new();
+        let st = MemStorage::new();
+        // 两表都不存在（首次部署）→ Ok(0) 空注册表
+        assert_eq!(reg.load_from_storage(&st).unwrap(), 0);
+        assert!(reg.is_empty());
+    }
+
+    #[test]
+    fn load_links_authoritative_clear_and_fill() {
+        let reg = IdentityGroupRegistry::new();
+        // 预置残留映射（同进程先 build 的脏数据）——权威重载必须清掉
+        reg.link("stale", "old-user");
+        reg.set_attr("stale", "k", "v");
+
+        let st = MemStorage::new();
+        seed_links(&st, &[("agent-a", "user1"), ("agent-b", "user1")]);
+        assert_eq!(reg.load_from_storage(&st).unwrap(), 2);
+
+        assert!(reg.is_empty() == false);
+        assert_eq!(reg.linked_user("stale"), None, "残留映射必须被清掉");
+        assert_eq!(reg.linked_user("agent-a"), Some("user1".into()));
+        assert_eq!(reg.linked_user("agent-b"), Some("user1".into()));
+        assert_eq!(reg.attr_of("stale", "k"), None, "属性也随权威重载清空");
+    }
+
+    #[test]
+    fn load_skips_dirty_rows() {
+        let reg = IdentityGroupRegistry::new();
+        let st = MemStorage::new();
+        seed_links(&st, &[("good-agent", "u1")]);
+        // 脏行：缺 user_id
+        st.insert_row(SYS_IDENTITY_LINKS, 99, &[("agent_id", "bad")]);
+        assert_eq!(reg.load_from_storage(&st).unwrap(), 1, "脏行跳过不阻断");
+        assert!(reg.linked_user("bad").is_none());
+    }
+
+    #[test]
+    fn load_attrs_and_full_group_roundtrip() {
+        let reg = IdentityGroupRegistry::new();
+        let st = MemStorage::new();
+        seed_links(&st, &[("agent-a", "user1"), ("agent-b", "user1")]);
+        st.insert_row(
+            SYS_IDENTITY_ATTRS,
+            1,
+            &[("agent_id", "agent-a"), ("attr_key", "dept"), ("attr_value", "eng")],
+        );
+
+        assert_eq!(reg.load_from_storage(&st).unwrap(), 2);
+        // 属性随行加载
+        assert_eq!(reg.attr_of("agent-a", "dept"), Some("eng".into()));
+        // 组语义完整：agent-a 视角 = {user1, agent-b, agent-a}
+        let p = Principal::super_admin("agent-a");
+        let owners = reg.owners_of(&p);
+        assert_eq!(owners.len(), 3, "完整等价类：{owners:?}");
+    }
+
+    #[test]
+    fn load_attrs_only_clears_stale_attrs() {
+        let reg = IdentityGroupRegistry::new();
+        reg.set_attr("old", "k", "v");
+        let st = MemStorage::new();
+        // 属性表不存在 → Ok(0)，但旧属性已清
+        assert_eq!(reg.load_attrs_from_storage(&st).unwrap(), 0);
+        assert_eq!(reg.attr_of("old", "k"), None, "属性重载先清后载");
+    }
+}

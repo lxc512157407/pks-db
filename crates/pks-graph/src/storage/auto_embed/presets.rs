@@ -336,7 +336,8 @@ pub struct EmbedGlobalConfig {
     pub provider: String,
     /// 默认维度
     pub dimension: usize,
-    /// per-table 配置
+    /// per-table 配置（可选：无 per-table 覆盖时省略整段）
+    #[serde(default)]
     pub tables: std::collections::HashMap<String, TableEmbedConfig>,
     /// 各服务配置
     pub zhipu: Option<EmbedServiceConfig>,

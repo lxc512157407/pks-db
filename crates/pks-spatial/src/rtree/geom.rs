@@ -291,4 +291,68 @@ mod tests {
         let m = Mbr::from_rect_f32([0.0, 0.0, 2.0, 4.0]);
         assert_eq!(m.center(), [1.0, 2.0]);
     }
+
+    #[test]
+    fn test_margin() {
+        // 周长 = w + h：2x4 矩形 → 6
+        let m = Mbr::from_rect_f32([0.0, 0.0, 2.0, 4.0]);
+        assert_eq!(m.margin(), 6.0);
+        // 空 MBR → 0
+        assert_eq!(Mbr::empty().margin(), 0.0);
+    }
+
+    #[test]
+    fn test_overlap_between() {
+        let a = Mbr::from_rect_f32([0.0, 0.0, 2.0, 2.0]);
+        let b = Mbr::from_rect_f32([1.0, 1.0, 3.0, 3.0]);
+        // 重叠区域 1x1
+        assert_eq!(Mbr::overlap_between(&a, &b), 1.0);
+        // 不相交 → 0
+        let c = Mbr::from_rect_f32([5.0, 5.0, 6.0, 6.0]);
+        assert_eq!(Mbr::overlap_between(&a, &c), 0.0);
+    }
+
+    #[test]
+    fn test_overlap_enlargement_zero_when_no_overlap_change() {
+        // 节点与兄弟本无重叠，加入 other 后仍不重叠 → enlargement = 0
+        let node = Mbr::from_rect_f32([0.0, 0.0, 1.0, 1.0]);
+        let sibling = Mbr::from_rect_f32([5.0, 5.0, 6.0, 6.0]);
+        let other = Mbr::from_rect_f32([0.2, 0.2, 0.8, 0.8]);
+        assert_eq!(node.overlap_enlargement(&other, &[sibling]), 0.0);
+    }
+
+    #[test]
+    fn test_overlap_enlargement_positive_when_new_overlap_created() {
+        // 节点 [0,1]²，兄弟 [1,2]² 恰相邻不重叠；加入 other 扩到 [0,1.5]
+        // → 与兄弟产生 0.5×1 重叠 → enlargement = 0.5
+        let node = Mbr::from_rect_f32([0.0, 0.0, 1.0, 1.0]);
+        let sibling = Mbr::from_rect_f32([1.0, 0.0, 2.0, 1.0]);
+        let other = Mbr::from_rect_f32([0.5, 0.0, 1.5, 0.5]);
+        let e = node.overlap_enlargement(&other, &[sibling]);
+        assert!((e - 0.5).abs() < 1e-5, "扩容后新增重叠应为 0.5，实际 {e}");
+    }
+
+    #[test]
+    fn test_from_point_f32_exact_f64_inflates_epsilon() {
+        // from_point_f32：精确点（min == max，面积 0）
+        let p32 = Mbr::from_point_f32([1.0, 2.0]);
+        assert_eq!(p32.min, p32.max);
+        assert_eq!(p32.area(), 0.0);
+        assert!(!p32.is_empty(), "点 MBR 非空（空=+inf/-inf 哨兵）");
+
+        // from_point（f64）：有意扩 ±EPS 半径防退化。f32 舍入实证：1.0-EPS
+        // 落到 0.99999994（min 侧生效）；1.0+EPS 恰在 1.0 与下一可表示数的
+        // 正中间，ties-to-even 舍回 1.0（max 侧被精度吞掉）——断言只锚 min 侧
+        let p64 = Mbr::from_point([1.0, 2.0]);
+        assert!(p64.min[0] < 1.0, "min 侧应扩 EPS：{}", p64.min[0]);
+        assert!(p64.max[0] >= 1.0);
+        assert!(p64.area() >= 0.0);
+    }
+
+    #[test]
+    fn test_area_empty_is_zero() {
+        assert_eq!(Mbr::empty().area(), 0.0);
+        let unit = Mbr::from_rect_f32([0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(unit.area(), 1.0);
+    }
 }

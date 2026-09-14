@@ -160,3 +160,86 @@ fn detect_vulkan_device() -> bool {
     }
     has_compute
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+
+    /// 恢复默认值（测试隔离：阈值是全局静态，测完还原防串扰其他测试）
+    struct ThresholdGuard;
+
+    impl ThresholdGuard {
+        fn new() -> Self {
+            ThresholdGuard
+        }
+    }
+
+    impl Drop for ThresholdGuard {
+        fn drop(&mut self) {
+            GPU_DISTANCE_THRESHOLD.store(1000, Ordering::Relaxed);
+            GPU_BM25_THRESHOLD.store(5000, Ordering::Relaxed);
+            GPU_SCAN_THRESHOLD.store(5000, Ordering::Relaxed);
+            GPU_SCAN_BYTES_THRESHOLD.store(40_960, Ordering::Relaxed);
+            GPU_REDUCE_THRESHOLD.store(50_000, Ordering::Relaxed);
+            GPU_INSERT_THRESHOLD.store(10_000, Ordering::Relaxed);
+            GPU_SM2_VERIFY_THRESHOLD.store(64, Ordering::Relaxed);
+            GPU_SM3_HASH_THRESHOLD.store(256, Ordering::Relaxed);
+            GPU_SM9_VERIFY_THRESHOLD.store(32, Ordering::Relaxed);
+        }
+    }
+
+    #[test]
+    fn default_threshold_values() {
+        // 默认值是调优决策的锚点（dashboard/RL 调优器依赖），锁死防漂移
+        assert_eq!(GPU_DISTANCE_THRESHOLD.load(Ordering::Relaxed), 1000);
+        assert_eq!(GPU_BM25_THRESHOLD.load(Ordering::Relaxed), 5000);
+        assert_eq!(GPU_SCAN_THRESHOLD.load(Ordering::Relaxed), 5000);
+        assert_eq!(GPU_SCAN_BYTES_THRESHOLD.load(Ordering::Relaxed), 40_960);
+        assert_eq!(GPU_REDUCE_THRESHOLD.load(Ordering::Relaxed), 50_000);
+        assert_eq!(GPU_INSERT_THRESHOLD.load(Ordering::Relaxed), 10_000);
+        assert_eq!(GPU_SM2_VERIFY_THRESHOLD.load(Ordering::Relaxed), 64);
+        assert_eq!(GPU_SM3_HASH_THRESHOLD.load(Ordering::Relaxed), 256);
+        assert_eq!(GPU_SM9_VERIFY_THRESHOLD.load(Ordering::Relaxed), 32);
+    }
+
+    #[test]
+    fn set_gpu_thresholds_updates_all_dimensions() {
+        let _g = ThresholdGuard::new();
+        set_gpu_thresholds(Some(111), Some(222), Some(333), Some(444), Some(555), Some(666));
+        assert_eq!(GPU_DISTANCE_THRESHOLD.load(Ordering::Relaxed), 111);
+        assert_eq!(GPU_BM25_THRESHOLD.load(Ordering::Relaxed), 222);
+        assert_eq!(GPU_SCAN_THRESHOLD.load(Ordering::Relaxed), 333);
+        assert_eq!(GPU_INSERT_THRESHOLD.load(Ordering::Relaxed), 444);
+        assert_eq!(GPU_SCAN_BYTES_THRESHOLD.load(Ordering::Relaxed), 555);
+        assert_eq!(GPU_REDUCE_THRESHOLD.load(Ordering::Relaxed), 666);
+    }
+
+    #[test]
+    fn set_gpu_thresholds_none_preserves() {
+        let _g = ThresholdGuard::new();
+        set_gpu_thresholds(Some(1234), None, None, None, None, None);
+        assert_eq!(GPU_DISTANCE_THRESHOLD.load(Ordering::Relaxed), 1234);
+        assert_eq!(GPU_BM25_THRESHOLD.load(Ordering::Relaxed), 5000, "None 维度应保持不变");
+        assert_eq!(GPU_SCAN_THRESHOLD.load(Ordering::Relaxed), 5000);
+    }
+
+    #[test]
+    fn set_crypto_thresholds_updates_and_preserves() {
+        let _g = ThresholdGuard::new();
+        set_crypto_gpu_thresholds(Some(10), None, Some(20));
+        assert_eq!(GPU_SM2_VERIFY_THRESHOLD.load(Ordering::Relaxed), 10);
+        assert_eq!(GPU_SM3_HASH_THRESHOLD.load(Ordering::Relaxed), 256, "None 维度保持");
+        assert_eq!(GPU_SM9_VERIFY_THRESHOLD.load(Ordering::Relaxed), 20);
+    }
+
+    #[test]
+    fn is_gpu_available_is_stable() {
+        // OnceLock 语义：两次调用同值；无 gpu feature 时恒 false
+        let a = is_gpu_available();
+        let b = is_gpu_available();
+        assert_eq!(a, b);
+        #[cfg(not(feature = "gpu"))]
+        assert!(!a, "无 gpu feature 时应恒 false");
+    }
+}

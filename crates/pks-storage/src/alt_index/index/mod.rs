@@ -12,3 +12,5 @@ mod types;
 
 pub use ops::AltIndex;
 pub use types::{AltIndexConfig, AltIndexStats};
+#[cfg(test)]
+mod tests;

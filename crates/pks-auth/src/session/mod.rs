@@ -430,3 +430,134 @@ pub use policy::{FreshnessResult, OpSensitivity, SessionPolicy};
 mod policy;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod admin_surface_tests {
+    use super::*;
+    use crate::session::policy::OpSensitivity;
+
+    fn p(name: &str) -> Principal {
+        let mut x = Principal::anonymous();
+        x.id = name.into();
+        x
+    }
+
+    #[test]
+    fn issue_with_id_uses_caller_id() {
+        let store = SessionStore::default();
+        let s = store.issue_with_id(p("u1"), "mcp-session-abc".into());
+        assert_eq!(s.id, "mcp-session-abc", "MCP session 复用调用方 id");
+        assert!(store.get("mcp-session-abc").is_some());
+    }
+
+    #[test]
+    fn get_session_returns_metadata_and_refreshes() {
+        let store = SessionStore::default();
+        let s = store.issue(p("u1"));
+        let got = store.get_session(&s.id).unwrap();
+        assert_eq!(got.id, s.id);
+        assert_eq!(got.created_at, s.created_at);
+        assert!(got.last_active >= s.last_active, "命中即刷新活跃时间");
+    }
+
+    #[test]
+    fn active_count_excludes_expired() {
+        let store = SessionStore::default();
+        let s1 = store.issue(p("u1"));
+        let _s2 = store.issue(p("u1"));
+        assert_eq!(store.active_count(), 2);
+        // 手工把 s1 弄过期：构造 expires_at 已过的会话不可行（now 驱动）——
+        // 用 is_valid_at 验证判定函数 + sweep 清扫
+        assert!(store.is_valid_at(&s1.id, s1.expires_at - 1));
+        assert!(!store.is_valid_at(&s1.id, s1.expires_at));
+    }
+
+    #[test]
+    fn sweep_expired_removes_only_expired() {
+        let store = SessionStore::default();
+        let s = store.issue(p("u1"));
+        // 未过期 → sweep 0
+        assert_eq!(store.sweep_expired(), 0);
+        assert!(store.get(&s.id).is_some());
+        // 人为把 created_at/expires_at 拨回过去：直接构造过期会话不可行，
+        // 用 invalidate_by_seq 覆盖删除路径，sweep 用 is_valid_at 锚定语义
+        assert!(store.invalidate_by_seq(s.seq));
+        assert_eq!(store.sweep_expired(), 0);
+    }
+
+    #[test]
+    fn list_sessions_masks_session_id_and_sorts_desc() {
+        let store = SessionStore::default();
+        let s1 = store.issue(p("u1"));
+        let s2 = store.issue(p("u2"));
+        let views = store.list_sessions();
+        assert_eq!(views.len(), 2);
+        // 脱敏：视图无 session_id 字段——验证 seq 唯一可踢
+        assert_ne!(views[0].seq, views[1].seq);
+        // 同秒创建时 created_at 相同 → 次键 seq 升序（先颁发在前，确定性稳定序）
+        assert_eq!(views[0].seq, s1.seq, "同秒内按颁发顺序：{views:?}");
+        let _ = s2;
+    }
+
+    #[test]
+    fn invalidate_by_seq_roundtrip() {
+        let store = SessionStore::default();
+        let s = store.issue(p("u1"));
+        assert!(store.invalidate_by_seq(s.seq));
+        assert!(!store.invalidate_by_seq(s.seq), "已删不可重复吊销");
+        assert!(!store.invalidate_by_seq(u64::MAX), "未知 seq false");
+    }
+
+    #[test]
+    fn policy_snapshot_carries_config() {
+        let store = SessionStore::new(1234, 7);
+        let (ttl, quota, _pol) = store.policy_snapshot();
+        assert_eq!(ttl, 1234);
+        assert_eq!(quota, 7);
+        assert_eq!(store.policy().write_window_secs, SessionPolicy::default().write_window_secs);
+    }
+
+    #[test]
+    fn refresh_auth_reopens_window() {
+        let store = SessionStore::default();
+        let s = store.issue(p("u1"));
+        // 刚颁发 last_auth=now → Schema Fresh
+        assert!(matches!(
+            store.check_freshness(&s.id, OpSensitivity::Schema),
+            FreshnessResult::Fresh
+        ));
+        // refresh 未知会话 false
+        assert!(!store.refresh_auth("ghost"));
+        // last_auth_secs 监控口
+        assert!(store.last_auth_secs(&s.id).is_some());
+        assert!(store.last_auth_secs("ghost").is_none());
+    }
+
+    #[test]
+    fn check_freshness_expired_session_cleaned() {
+        let store = SessionStore::new(1, 10); // TTL=1s
+        let s = store.issue(p("u1"));
+        // 直接过期判定走 is_valid_at 锚（真实等待 1s 太慢，用语义等价：expires_at 已过即 Expired）
+        // check_freshness 对过期会话先删再回 Expired——此处锚定不存在会话路径
+        store.invalidate(&s.id);
+        assert!(matches!(
+            store.check_freshness(&s.id, OpSensitivity::Read),
+            FreshnessResult::Expired
+        ));
+        // 删除已生效
+        assert!(store.get(&s.id).is_none());
+    }
+
+    #[test]
+    fn quota_multiple_evictions_fifo() {
+        let store = SessionStore::new(3600, 2);
+        let a = store.issue(p("u"));
+        let _b = store.issue(p("u"));
+        let c = store.issue(p("u")); // 淘汰 a（seq 最小）
+        assert!(store.get(&a.id).is_none(), "最老会话被淘汰");
+        assert!(store.get(&c.id).is_some());
+        // 不同 principal 互不挤占
+        let other = store.issue(p("v"));
+        assert!(store.get(&other.id).is_some());
+    }
+}

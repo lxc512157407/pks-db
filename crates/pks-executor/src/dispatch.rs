@@ -158,7 +158,14 @@ impl DsqpExecutor {
         // 注意：放行戳 guard 必须存活到本次 execute 调用栈结束（覆盖
         // route_operation → execute_delete 的收尾动作放行），故绑定在此。
         let mut _intent_pass_guard: Option<crate::intent_gate::IntentPassGuard> = None;
-        if let Some(gate_resp) = self.check_intent_gate(req)? {
+        if let Some(mut gate_resp) = self.check_intent_gate(req)? {
+            // dry_run 契约：闸门拦截也是"校验失败"——valid 须回填 Some(false)，
+            // 否则调用方拿到 valid=None 无法区分（dispatch_validate e2e 实锤：
+            // dry_run 毁灭性 Delete 缺 meta.why 时 valid 丢失）。pending 挑战
+            // 响应 error=None 不受影响（挑战非终态校验结果，valid=None 语义保持）。
+            if req.dry_run.unwrap_or(false) && gate_resp.error.is_some() {
+                gate_resp.valid = Some(false);
+            }
             return Ok(gate_resp);
         } else {
             // check_intent_gate 返回 None = 闸门放行（或非闸门操作）。
@@ -167,7 +174,11 @@ impl DsqpExecutor {
             _intent_pass_guard = self.intent_pass_stamp_for(req);
             // ADR-039 internal call 整链预检：Saga/Pipeline 展开步骤集判定，
             // 外层单确认覆盖整链（持戳窗口内执行——内层危险步骤不重发 token）。
-            if let Some(preflight_resp) = self.intent_preflight_internal_chain(req)? {
+            if let Some(mut preflight_resp) = self.intent_preflight_internal_chain(req)? {
+                // 同上：dry_run 下整链预检拒绝也回填 valid=false
+                if req.dry_run.unwrap_or(false) && preflight_resp.error.is_some() {
+                    preflight_resp.valid = Some(false);
+                }
                 return Ok(preflight_resp);
             }
         }

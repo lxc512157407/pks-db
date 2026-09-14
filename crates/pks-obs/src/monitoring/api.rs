@@ -192,3 +192,124 @@ impl MonitoringSystem {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // === MonitoringResponse 构造 ===
+
+    #[test]
+    fn response_success_shape() {
+        let r = MonitoringResponse::success(serde_json::json!({"k": 1}));
+        assert!(r.success);
+        assert_eq!(r.data["k"], 1);
+        assert!(r.message.is_none());
+    }
+
+    #[test]
+    fn response_error_shape() {
+        let r = MonitoringResponse::error("boom".into());
+        assert!(!r.success);
+        assert!(r.data.is_null());
+        assert_eq!(r.message.as_deref(), Some("boom"));
+    }
+
+    // === 三类监控请求端到端（MonitoringSystem 全链）===
+
+    #[test]
+    fn metrics_request_reports_counters() {
+        let sys = MonitoringSystem::new(Default::default());
+        // 3 成功 + 1 失败，延迟 100+200+300+50
+        sys.record_query("select", true, 100);
+        sys.record_query("select", true, 200);
+        sys.record_query("insert", true, 300);
+        sys.record_query("delete", false, 50);
+
+        let resp = sys.handle_monitoring_request(MonitoringRequest {
+            request_type: MonitoringRequestType::Metrics,
+        });
+        assert!(resp.success);
+        assert_eq!(resp.data["total_queries"], 4);
+        assert_eq!(resp.data["total_errors"], 1);
+        assert_eq!(resp.data["total_latency_us"], 650);
+        assert_eq!(resp.data["avg_latency_us"], 162); // 650/4 截断
+    }
+
+    #[test]
+    fn metrics_request_cache_hit_rate() {
+        let sys = MonitoringSystem::new(Default::default());
+        // 3 命中 1 未命中 → 0.75
+        sys.record_cache_hit("approx", true);
+        sys.record_cache_hit("approx", true);
+        sys.record_cache_hit("row", true);
+        sys.record_cache_hit("row", false);
+
+        let resp = sys.handle_monitoring_request(MonitoringRequest {
+            request_type: MonitoringRequestType::Metrics,
+        });
+        let rate = resp.data["cache_hit_rate"].as_f64().unwrap();
+        assert!((rate - 0.75).abs() < 1e-9, "命中率应为 0.75，实际 {rate}");
+        assert_eq!(resp.data["cache_hits"], 3);
+        assert_eq!(resp.data["cache_misses"], 1);
+    }
+
+    #[test]
+    fn health_request_reports_status() {
+        let sys = MonitoringSystem::new(Default::default());
+        sys.record_query("select", true, 10);
+
+        let resp = sys.handle_monitoring_request(MonitoringRequest {
+            request_type: MonitoringRequestType::Health,
+        });
+        assert!(resp.success);
+        // 空载 + 全成功 → healthy
+        assert_eq!(resp.data["status"], "healthy");
+        assert_eq!(resp.data["total_queries"], 1);
+        assert_eq!(resp.data["error_rate"], 0.0);
+    }
+
+    #[test]
+    fn health_request_high_error_rate_flags_critical_or_warning() {
+        let sys = MonitoringSystem::new(Default::default());
+        // 10 查询 9 失败 → 错误率 0.9 → critical/warning（非 healthy）
+        for i in 0..10 {
+            sys.record_query("select", i == 0, 10);
+        }
+        let resp = sys.handle_monitoring_request(MonitoringRequest {
+            request_type: MonitoringRequestType::Health,
+        });
+        let status = resp.data["status"].as_str().unwrap();
+        assert_ne!(status, "healthy", "90% 错误率不应报 healthy：{status}");
+    }
+
+    #[test]
+    fn prometheus_request_exports_text() {
+        let sys = MonitoringSystem::new(Default::default());
+        sys.record_query("select", true, 100);
+
+        let resp = sys.handle_monitoring_request(MonitoringRequest {
+            request_type: MonitoringRequestType::Prometheus,
+        });
+        assert!(resp.success);
+        let text = resp.data["prometheus_metrics"].as_str().unwrap_or("");
+        assert!(!text.is_empty(), "Prometheus 导出不应为空");
+    }
+
+    // === 请求类型 serde 小写约定 ===
+
+    #[test]
+    fn request_type_deserializes_lowercase() {
+        let req: MonitoringRequest =
+            serde_json::from_str(r#"{"request_type": "metrics"}"#).unwrap();
+        assert!(matches!(req.request_type, MonitoringRequestType::Metrics));
+        let req: MonitoringRequest =
+            serde_json::from_str(r#"{"request_type": "health"}"#).unwrap();
+        assert!(matches!(req.request_type, MonitoringRequestType::Health));
+        let req: MonitoringRequest =
+            serde_json::from_str(r#"{"request_type": "prometheus"}"#).unwrap();
+        assert!(matches!(req.request_type, MonitoringRequestType::Prometheus));
+        // 大写不在 rename_all=lowercase 域 → 拒
+        assert!(serde_json::from_str::<MonitoringRequest>(r#"{"request_type": "Metrics"}"#).is_err());
+    }
+}

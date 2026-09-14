@@ -50,6 +50,7 @@ where
     // 不解析则 scope(None) 让无凭证调用方以 anonymous 走闸门，
     // DML 全被 fail-closed 拒绝——dashboard 数据管理写路径整体不可用。
     let (auth_principal, _auth_source) = crate::mcp::http_security::resolve_principal(&req);
+    eprintln!("PROBE dsqp principal: {:?} source={}", auth_principal.as_ref().map(|p| (p.id.clone(), p.roles.clone())), _auth_source);
 
     // 检查 Content-Length 是否超过上限（防止内存耗尽）
     if let Some(content_len) = req.headers().get("content-length")
@@ -141,10 +142,17 @@ where
         // 提取后从 body 剥除该字段（不透传给 executor 的请求解析）。
         // via_principal（集群转发）优先；否则回退 API key 身份（外部请求）。
         let (principal, cleaned_body) = extract_via_principal(body_str);
+        // P20c：提取并 scope 转发 hop 计数（跨节点链式递增）。
+        // 双通道：task-local（scope）+ thread-local（executor 线程切换时兜底）
+        let hops = extract_forward_hops(body_str);
         let effective_principal = principal.or(auth_principal);
         let version_header = dsqp_version_header.clone();
+        let _thread_hops = crate::distributed::grpc_node_client::set_thread_hops(hops);
         let response = crate::auth::principal_context::scope(effective_principal, async {
-            dispatch_native_dsqp(&cleaned_body, server, version_header)
+            // P20c：hop 计数 scope 贯穿整个处理链（后续转发 → send_dsqp 读到递增后的值）
+            crate::distributed::grpc_node_client::scope_forward_hops(hops, async {
+                dispatch_native_dsqp(&cleaned_body, server, version_header)
+            }).await
         })
         .await;
         Ok(session_json_response(
@@ -216,8 +224,19 @@ fn extract_via_principal(body: &str) -> (Option<crate::auth::Principal>, String)
     };
     match crate::auth::Principal::from_forward_json(&pv) {
         Some(p) => (Some(p), v.to_string()),
-        None => (None, v.to_string()),
+        None => (None, body.to_string()),
     }
+}
+
+/// P20c：提取 body 的 `pks_fwd_hop` 计数（转发环熔断用）。
+///
+/// 集群转发端（GrpcNodeClient::send_dsqp）注入；外部请求无此字段 → 0（首跳）。
+/// 伪造低值仅使环熔断退化为超时（回到修复前行为），不引入新风险。
+fn extract_forward_hops(body: &str) -> u64 {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v.get("pks_fwd_hop").and_then(|h| h.as_u64()))
+        .unwrap_or(0)
 }
 
 /// GET /dsqp — SSE 连接（服务端推送 notifications）

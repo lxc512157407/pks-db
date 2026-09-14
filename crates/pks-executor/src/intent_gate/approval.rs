@@ -124,9 +124,17 @@ impl Default for StaticTicketVerifier {
 
 impl ApprovalVerifier for StaticTicketVerifier {
     fn verify(&self, check: &ApprovalCheck<'_>) -> ApprovalOutcome {
-        // 凭据形状校验（与 record-only 同格式要求）
-        let Some(Value::Object(map)) = check.credential else {
-            return ApprovalOutcome::Missing;
+        // 凭据形状校验（与 record-only 同格式要求）：
+        // None = 未提供 → Missing；提供了但非对象 → Rejected（此前误归 Missing，
+        // 与 RecordOnlyVerifier 同分支语义不一致——f1b04f2c 引入时的笔误）
+        let cred = match check.credential {
+            None => return ApprovalOutcome::Missing,
+            Some(v) => v,
+        };
+        let Value::Object(map) = cred else {
+            return ApprovalOutcome::Rejected(
+                "meta.approval must be a non-empty object".into(),
+            );
         };
         let ticket_id = map.get("ticket_id").and_then(|v| v.as_str());
         let token = map.get("token").and_then(|v| v.as_str());
@@ -223,8 +231,16 @@ mod tests {
         // token 错 → Rejected（工单被消费——take 语义已移除，重放同拒）
         let wrong = json!({"ticket_id": "AP-001", "token": "wrong"});
         assert!(matches!(v.verify(&check("alice", Some(&wrong), 10, None)), ApprovalOutcome::Rejected(_)));
-        // 工单已在上一轮被 take 消费 → 不存在拒（一次性消费实证）
+        // ADR-039 修复后的消费语义：上一轮是 token 错（拒绝路径），工单**不消费**
+        //（"先查后验，全部通过才消费"）——正确凭据此刻应 Approved；
+        // 消费后重放才 Rejected（一次性消费实证移到本断言内闭环）
         let good = json!({"ticket_id": "AP-001", "token": "tok9"});
+        assert_eq!(
+            v.verify(&check("alice", Some(&good), 10, Some("data_migration"))),
+            ApprovalOutcome::Approved,
+            "拒绝路径不烧工单（ADR-039）"
+        );
+        // 全通过才消费：AP-001 已被上一轮合法消费 → 重放拒
         assert!(matches!(v.verify(&check("alice", Some(&good), 10, Some("data_migration"))), ApprovalOutcome::Rejected(_)));
 
         // 重注工单走全维校验

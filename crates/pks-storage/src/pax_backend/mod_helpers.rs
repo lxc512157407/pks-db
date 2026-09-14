@@ -49,7 +49,7 @@ impl PaxBackend {
     ///
     /// 列含任何非字符串值（数值/Null/时间…）时返回 None——调用方退化为 f64 数值路径
     /// （与修复前行为一致，不改变非字符串列的语义）。
-    fn collect_column_str(
+    pub(crate) fn collect_column_str(
         table: &PaxTable,
         col_idx: usize,
         capacity: usize,
@@ -69,7 +69,7 @@ impl PaxBackend {
     }
 
     /// 收集指定列的所有 f64 值（跨 block）
-    fn collect_column_f64(table: &PaxTable, col_idx: usize, capacity: usize) -> Vec<f64> {
+    pub(crate) fn collect_column_f64(table: &PaxTable, col_idx: usize, capacity: usize) -> Vec<f64> {
         let mut values = Vec::with_capacity(capacity);
         for block in &table.blocks {
             if col_idx < block.columns.len() {
@@ -104,7 +104,7 @@ impl PaxBackend {
     }
 
     /// 定位全局行索引对应的 (block_idx, offset)
-    fn locate_row(table: &PaxTable, mut remaining: usize) -> Option<(usize, usize)> {
+    pub(crate) fn locate_row(table: &PaxTable, mut remaining: usize) -> Option<(usize, usize)> {
         for (i, block) in table.blocks.iter().enumerate() {
             if remaining < block.row_count {
                 return Some((i, remaining));
@@ -115,7 +115,7 @@ impl PaxBackend {
     }
 
     /// 从 block 的指定 offset 组装一行 Row
-    fn assemble_row(
+    pub(crate) fn assemble_row(
         block: &PaxBlock,
         offset: usize,
         field_names: &[String],

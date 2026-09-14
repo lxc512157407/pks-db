@@ -326,3 +326,174 @@ pub fn approx_avg(data: &[serde_json::Value], field: &str, params: &ApproxParams
         sampling_rate: count as f64 / total as f64,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn nums(n: usize, base: f64) -> Vec<serde_json::Value> {
+        (0..n).map(|i| serde_json::json!({"v": base + i as f64})).collect()
+    }
+
+    // === approx_count ===
+
+    #[test]
+    fn approx_count_empty_data_is_zero() {
+        let r = approx_count(&[], &ApproxParams::default());
+        assert_eq!(r.estimate, 0.0);
+        assert_eq!(r.total_size, 0);
+    }
+
+    #[test]
+    fn approx_count_full_sample_is_exact() {
+        // max_sample_size >= total → 精确计数路径
+        let params = ApproxParams { max_sample_size: 100, ..Default::default() };
+        let r = approx_count(&nums(100, 0.0), &params);
+        assert_eq!(r.estimate, 100.0);
+        assert_eq!(r.lower_bound, 100.0);
+        assert_eq!(r.upper_bound, 100.0);
+        assert_eq!(r.confidence, 1.0);
+        assert_eq!(r.sampling_rate, 1.0);
+    }
+
+    #[test]
+    fn approx_count_sampled_estimate_centered_at_total() {
+        // 采样路径：点估计恒为 total，区间覆盖 total
+        let params = ApproxParams { max_sample_size: 30, ..Default::default() };
+        let r = approx_count(&nums(1000, 0.0), &params);
+        assert_eq!(r.estimate, 1000.0);
+        assert!(r.lower_bound <= 1000.0 && r.upper_bound >= 1000.0);
+        assert_eq!(r.sample_size, 30);
+        assert!((r.sampling_rate - 0.03).abs() < 1e-9);
+    }
+
+    // === approx_count_distinct（HLL）===
+
+    #[test]
+    fn count_distinct_all_same_values() {
+        let data: Vec<serde_json::Value> = (0..5000)
+            .map(|_| serde_json::json!({"k": "same"}))
+            .collect();
+        let r = approx_count_distinct(&data, "k", &ApproxParams::default());
+        let est = r.estimate;
+        assert!(est < 1.5, "全同值基数应≈1，实际 {est}");
+    }
+
+    #[test]
+    fn count_distinct_all_unique_reasonable() {
+        let data: Vec<serde_json::Value> = (0..5000)
+            .map(|i| serde_json::json!({"k": i}))
+            .collect();
+        let r = approx_count_distinct(&data, "k", &ApproxParams::default());
+        // HLL 12bit 相对误差 1.04/4096^0.5 ≈ 1.6%；5% 容差足够
+        assert!(
+            (r.estimate - 5000.0).abs() / 5000.0 < 0.05,
+            "唯一值基数估计应接近 5000，实际 {}",
+            r.estimate
+        );
+    }
+
+    #[test]
+    fn count_distinct_field_missing_zero() {
+        let data = nums(100, 0.0); // 无 "k" 字段
+        let r = approx_count_distinct(&data, "k", &ApproxParams::default());
+        assert_eq!(r.estimate, 0.0);
+        assert_eq!(r.sample_size, 0);
+    }
+
+    #[test]
+    fn count_distinct_empty_data_zero() {
+        let r = approx_count_distinct(&[], "k", &ApproxParams::default());
+        assert_eq!(r.estimate, 0.0);
+    }
+
+    // === approx_sum（ROUND-17 修复回归）===
+
+    #[test]
+    fn approx_sum_full_sample_degrades_to_exact() {
+        // ROUND-17 核心回归：n == N 时应退化为精确 SUM
+        let params = ApproxParams { max_sample_size: 100, ..Default::default() };
+        let r = approx_sum(&nums(100, 1.0), "v", &params); // sum = 1+2+...+100 = 5050
+        assert!((r.estimate - 5050.0).abs() < 1.0, "全量采样 SUM 应精确，实际 {}", r.estimate);
+    }
+
+    #[test]
+    fn approx_sum_rows_missing_field_not_inflated() {
+        // ROUND-17：部分行缺字段时不得按 N/count 放大
+        let mut data: Vec<serde_json::Value> = Vec::new();
+        for i in 0..50 {
+            data.push(serde_json::json!({"v": 2.0})); // 有字段，共贡献 100
+        }
+        for _ in 50..100 {
+            data.push(serde_json::json!({"other": 1})); // 缺字段
+        }
+        let params = ApproxParams { max_sample_size: 100, ..Default::default() };
+        let r = approx_sum(&data, "v", &params);
+        // 全量采样：精确 SUM=100；若按旧 bug（N/count 放大）会得 200
+        assert!((r.estimate - 100.0).abs() < 1e-6, "缺字段行贡献 0，SUM 应为 100，实际 {}", r.estimate);
+    }
+
+    #[test]
+    fn approx_sum_empty_or_no_numeric_zero() {
+        let params = ApproxParams::default();
+        assert_eq!(approx_sum(&[], "v", &params).estimate, 0.0);
+        let non_num: Vec<serde_json::Value> =
+            (0..10).map(|_| serde_json::json!({"v": "text"})).collect();
+        assert_eq!(approx_sum(&non_num, "v", &params).estimate, 0.0);
+    }
+
+    #[test]
+    fn approx_sum_sampled_within_tolerance() {
+        // 均匀采样下 SUM 估计应在合理容差内（值域均匀 1..1000，容差 15%）
+        let params = ApproxParams { max_sample_size: 200, ..Default::default() };
+        let r = approx_sum(&nums(1000, 1.0), "v", &params); // 精确 500500
+        assert!(
+            (r.estimate - 500_500.0).abs() / 500_500.0 < 0.15,
+            "采样 SUM 估计 {} 偏离 500500 超容差",
+            r.estimate
+        );
+    }
+
+    // === approx_avg ===
+
+    #[test]
+    fn approx_avg_uniform_range_centered() {
+        let params = ApproxParams { max_sample_size: 500, ..Default::default() };
+        let r = approx_avg(&nums(1000, 1.0), "v", &params); // 均值 = 500.5
+        assert!(
+            (r.estimate - 500.5).abs() < 20.0,
+            "均匀值域均值应≈500.5，实际 {}",
+            r.estimate
+        );
+        assert!(r.lower_bound <= r.estimate && r.upper_bound >= r.estimate);
+    }
+
+    #[test]
+    fn approx_avg_constant_data_exact() {
+        let data: Vec<serde_json::Value> = (0..200)
+            .map(|_| serde_json::json!({"v": 42.0}))
+            .collect();
+        let r = approx_avg(&data, "v", &ApproxParams::default());
+        assert!((r.estimate - 42.0).abs() < 1e-9);
+        assert!(r.lower_bound <= 42.0 && r.upper_bound >= 42.0);
+    }
+
+    #[test]
+    fn approx_avg_empty_or_non_numeric_zero() {
+        let params = ApproxParams::default();
+        assert_eq!(approx_avg(&[], "v", &params).estimate, 0.0);
+        let non_num: Vec<serde_json::Value> =
+            (0..10).map(|_| serde_json::json!({"v": null})).collect();
+        assert_eq!(approx_avg(&non_num, "v", &params).estimate, 0.0);
+    }
+
+    // === critical_value_95 边界 ===
+
+    #[test]
+    fn critical_value_boundary_at_30() {
+        assert_eq!(critical_value_95(30), 1.96);
+        assert_eq!(critical_value_95(1000), 1.96);
+        // 小样本走 t 分布表（df=n-1）
+        assert!(critical_value_95(2) > critical_value_95(30), "小样本 t 值应更大");
+    }
+}

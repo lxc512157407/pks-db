@@ -11,6 +11,22 @@ use std::sync::Mutex;
 /// 串行化环境变量测试，避免并行测试冲突
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
+/// RAII 环境变量 guard：drop 时（含 panic 展开）自动清理 secure 相关环境变量，
+/// 防止 panic 路径泄漏 `PKSDB_SECURE_PAX=1` 等状态污染同进程后续测试。
+struct EnvGuard;
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        // SAFETY: ENV_LOCK 持有期间 drop 必先于锁释放（guard 生命域内嵌于锁），
+        // 同一时间只有一个线程操作环境变量。
+        unsafe {
+            std::env::remove_var("PKSDB_SECURE_PAX");
+            std::env::remove_var("PKSDB_SECURE_RECORD");
+            std::env::remove_var("PKSDB_CRYPTO_PROVIDER");
+            std::env::remove_var("PKSDB_SM4_KEY");
+        }
+    }
+}
+
 fn make_test_entity() -> EntityDef {
     EntityDef {
         table_name: "users".into(),
@@ -416,9 +432,14 @@ fn test_pax_batch_insert() {
     assert_eq!(row.get("name").unwrap().as_str(), Some("user_2500"));
 }
 
+/// P2x 修复：secure provider 依赖 crypto-gm feature，feature 关闭时无 Provider 实现。
+/// panic 时 RAII guard 自动清理环境变量，防止泄漏到后续测试。
+#[cfg(feature = "crypto-gm")]
 #[test]
 fn test_pax_secure_column_chunk_persist_and_load() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = EnvGuard;
+
     // SAFETY: ENV_LOCK 互斥锁确保同一时间只有一个测试修改环境变量，
     // 避免了多线程环境变量操作的数据竞争，因此 unsafe 调用是安全的。
     unsafe {
@@ -445,14 +466,7 @@ fn test_pax_secure_column_chunk_persist_and_load() {
     let rows = table.scan_all();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[1].get("name").unwrap().as_str(), Some("user_1"));
-
-    // SAFETY: 仍持有 ENV_LOCK 互斥锁保护，环境变量清理操作安全。
-    unsafe {
-        std::env::remove_var("PKSDB_SECURE_PAX");
-        std::env::remove_var("PKSDB_SECURE_RECORD");
-        std::env::remove_var("PKSDB_CRYPTO_PROVIDER");
-        std::env::remove_var("PKSDB_SM4_KEY");
-    }
+    // RAII guard 在函数结束时自动清理环境变量
 }
 
 #[test]
@@ -474,6 +488,74 @@ fn test_pax_bitcask_insert_get() {
     let row = backend.get("users", 1).unwrap().unwrap();
     assert_eq!(row.key, 1);
     assert_eq!(row.get("name").unwrap().as_str(), Some("user_1"));
+}
+
+/// P2x 回归（热区更新静默丢失）：insert_binary 小批量把行写进 bitcask 热区，
+/// get() 优先查热区——update_binary 不同步热区时，热区行的更新永远读回旧值。
+/// 修复后 update_binary 对仍在热区的行同步 bitcask，读回新值。
+#[test]
+fn test_pax_bitcask_update_reads_back_new_value() {
+    let backend = PaxBackend::new();
+    backend.create_table(&make_test_entity()).unwrap();
+
+    let values = [
+        CompactValue::I64(1),
+        CompactValue::String("user_1".into()),
+        CompactValue::I64(26),
+        CompactValue::F64(50100.0),
+        CompactValue::String("active".into()),
+    ];
+    backend.insert_binary("users", 1, &values).unwrap();
+
+    // 更新 name：传完整 5 值数组（位置序对齐 entity 字段序，name=索引 1 新值，
+    // 其余保持原值——compact_values_to_map 按位置对齐，部分数组会错位到前段字段）
+    let updates = [
+        CompactValue::I64(1),
+        CompactValue::String("renamed".into()), // name (index 1)
+        CompactValue::I64(26),
+        CompactValue::F64(50100.0),
+        CompactValue::String("active".into()),
+    ];
+    backend.update_binary("users", 1, &updates).unwrap();
+
+    // 读回必须是新值（原 bug：热区未同步 → 永远读回 "user_1"）
+    let row = backend.get("users", 1).unwrap().unwrap();
+    assert_eq!(
+        row.get("name").unwrap().as_str(),
+        Some("renamed"),
+        "update 后热区读回应是新值（热区同步修复）"
+    );
+}
+
+/// P2x 回归（同上，update_with_txn 路径）：JSON map 形态更新热区行。
+#[test]
+fn test_pax_bitcask_update_with_txn_reads_back() {
+    use std::collections::HashMap;
+
+    let backend = PaxBackend::new();
+    backend.create_table(&make_test_entity()).unwrap();
+
+    let values = [
+        CompactValue::I64(7),
+        CompactValue::String("user_7".into()),
+        CompactValue::I64(30),
+        CompactValue::F64(100.0),
+        CompactValue::String("idle".into()),
+    ];
+    backend.insert_binary("users", 7, &values).unwrap();
+
+    let mut updates: HashMap<String, serde_json::Value> = HashMap::new();
+    updates.insert("status".to_string(), serde_json::json!("busy"));
+    backend
+        .update_with_txn("users", 7, updates, Some("txn_hotzone_1"))
+        .unwrap();
+
+    let row = backend.get("users", 7).unwrap().unwrap();
+    assert_eq!(
+        row.get("status").unwrap().as_str(),
+        Some("busy"),
+        "update_with_txn 后热区读回应是新值"
+    );
 }
 
 // ========================================================================

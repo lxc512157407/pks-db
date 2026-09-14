@@ -12,7 +12,29 @@
 //!
 //! Tier 1 范围：仅计数与延迟累计；直方图/Prometheus exporter 属 Tier 2（见 Plan 10 §10.4）。
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::RwLock;
+
+/// 单个 shard 的复制延迟快照（Leader 视角）
+///
+/// lag 口径（plan50 WP3 修正公式）：`leader_commit_index - follower_match_index`
+/// ——跨节点心跳索引比对，非本地 `applied - committed`（那是 apply 积压，
+/// 不是复制延迟）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ShardReplicationLag {
+    pub shard_id: u64,
+    pub leader_commit_index: u64,
+    /// 各 follower 的落后条目数（match_index 差值）；单节点 shard 为空
+    pub follower_lag_entries: HashMap<String, u64>,
+}
+
+impl ShardReplicationLag {
+    /// 该 shard 的最大 follower 落后条目数（最慢副本）
+    pub fn max_lag_entries(&self) -> u64 {
+        self.follower_lag_entries.values().copied().max().unwrap_or(0)
+    }
+}
 
 /// 查询指标快照（瞬时值，多字段读取期间可能有轻微漂移）
 ///
@@ -25,6 +47,8 @@ pub struct MetricsSnapshot {
     pub error_count: u64,
     /// 累计查询延迟（微秒）
     pub total_latency_us: u64,
+    /// 各 shard 复制延迟（plan50 WP3；单节点/未启用分布式为空）
+    pub replication_lag: Vec<ShardReplicationLag>,
 }
 
 impl MetricsSnapshot {
@@ -44,6 +68,9 @@ pub struct PksMetrics {
     query_count: AtomicU64,
     error_count: AtomicU64,
     total_latency_us: AtomicU64,
+    /// 各 shard 复制延迟（plan50 WP3）。读多写少（每次 /metrics 拉取全量覆写），
+    /// RwLock 语义清晰；热路径（计数器）不经过此锁。
+    replication_lag: RwLock<Vec<ShardReplicationLag>>,
 }
 
 impl PksMetrics {
@@ -53,7 +80,16 @@ impl PksMetrics {
             query_count: AtomicU64::new(0),
             error_count: AtomicU64::new(0),
             total_latency_us: AtomicU64::new(0),
+            replication_lag: RwLock::new(Vec::new()),
         }
+    }
+
+    /// 覆写各 shard 复制延迟快照（拉模式：/metrics 端点聚合时调用）
+    ///
+    /// 全量覆写而非逐项合并——lag 是瞬时状态，旧 shard 的残留条目
+    /// （如已下线的 shard）应随覆写消失。
+    pub fn set_replication_lag(&self, lags: Vec<ShardReplicationLag>) {
+        *self.replication_lag.write().unwrap_or_else(|e| e.into_inner()) = lags;
     }
 
     /// 记录一次查询完成
@@ -80,6 +116,11 @@ impl PksMetrics {
             query_count: self.query_count.load(Ordering::Relaxed),
             error_count: self.error_count.load(Ordering::Relaxed),
             total_latency_us: self.total_latency_us.load(Ordering::Relaxed),
+            replication_lag: self
+                .replication_lag
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
         }
     }
 }
@@ -98,5 +139,152 @@ impl std::fmt::Debug for PksMetrics {
             .field("error_count", &snap.error_count)
             .field("total_latency_us", &snap.total_latency_us)
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // === ShardReplicationLag ===
+
+    #[test]
+    fn max_lag_empty_followers_is_zero() {
+        let lag = ShardReplicationLag::default();
+        assert_eq!(lag.max_lag_entries(), 0, "单节点 shard（无 follower）lag=0");
+    }
+
+    #[test]
+    fn max_lag_takes_slowest_follower() {
+        let mut lag = ShardReplicationLag {
+            shard_id: 1,
+            leader_commit_index: 100,
+            follower_lag_entries: HashMap::new(),
+        };
+        lag.follower_lag_entries.insert("n1".into(), 3);
+        lag.follower_lag_entries.insert("n2".into(), 17);
+        lag.follower_lag_entries.insert("n3".into(), 5);
+        assert_eq!(lag.max_lag_entries(), 17, "取最慢副本");
+    }
+
+    // === MetricsSnapshot ===
+
+    #[test]
+    fn avg_latency_zero_when_no_queries() {
+        let snap = MetricsSnapshot::default();
+        assert_eq!(snap.avg_latency_us(), 0, "无查询避免除零");
+    }
+
+    #[test]
+    fn avg_latency_computes_mean() {
+        let snap = MetricsSnapshot {
+            query_count: 4,
+            error_count: 1,
+            total_latency_us: 1000,
+            replication_lag: vec![],
+        };
+        assert_eq!(snap.avg_latency_us(), 250);
+    }
+
+    // === PksMetrics 生命周期 ===
+
+    #[test]
+    fn new_counters_start_at_zero() {
+        let m = PksMetrics::new();
+        let snap = m.snapshot();
+        assert_eq!(snap.query_count, 0);
+        assert_eq!(snap.error_count, 0);
+        assert_eq!(snap.total_latency_us, 0);
+        assert!(snap.replication_lag.is_empty());
+    }
+
+    #[test]
+    fn record_query_success_and_failure() {
+        let m = PksMetrics::new();
+        m.record_query(true, 100);
+        m.record_query(true, 200);
+        m.record_query(false, 50);
+        let snap = m.snapshot();
+        assert_eq!(snap.query_count, 3, "失败也计入总查询数");
+        assert_eq!(snap.error_count, 1);
+        assert_eq!(snap.total_latency_us, 350);
+        assert_eq!(snap.avg_latency_us(), 116); // 350/3 = 116（整除截断）
+    }
+
+    #[test]
+    fn zero_latency_query_recorded() {
+        let m = PksMetrics::new();
+        m.record_query(true, 0);
+        let snap = m.snapshot();
+        assert_eq!(snap.query_count, 1);
+        assert_eq!(snap.total_latency_us, 0);
+        assert_eq!(snap.avg_latency_us(), 0);
+    }
+
+    #[test]
+    fn set_replication_lag_overwrites() {
+        let m = PksMetrics::new();
+        let old = vec![ShardReplicationLag {
+            shard_id: 1,
+            leader_commit_index: 10,
+            follower_lag_entries: HashMap::from([("n1".to_string(), 4)]),
+        }];
+        m.set_replication_lag(old);
+
+        let new = vec![
+            ShardReplicationLag {
+                shard_id: 2,
+                leader_commit_index: 50,
+                follower_lag_entries: HashMap::from([("n2".to_string(), 7)]),
+            },
+            ShardReplicationLag {
+                shard_id: 3,
+                leader_commit_index: 60,
+                follower_lag_entries: HashMap::new(),
+            },
+        ];
+        m.set_replication_lag(new);
+
+        let snap = m.snapshot();
+        assert_eq!(snap.replication_lag.len(), 2, "全量覆写：旧 shard 残留应消失");
+        assert!(snap.replication_lag.iter().all(|l| l.shard_id != 1));
+        assert_eq!(snap.replication_lag[0].max_lag_entries(), 7);
+    }
+
+    #[test]
+    fn concurrent_recording_counts_all() {
+        use std::sync::Arc;
+        use std::thread;
+        let m = Arc::new(PksMetrics::new());
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let m = Arc::clone(&m);
+            handles.push(thread::spawn(move || {
+                for _ in 0..1000 {
+                    m.record_query(true, 1);
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        let snap = m.snapshot();
+        assert_eq!(snap.query_count, 4000, "原子计数器并发不丢更新");
+        assert_eq!(snap.error_count, 0);
+        assert_eq!(snap.total_latency_us, 4000);
+    }
+
+    #[test]
+    fn default_equals_new() {
+        let m = PksMetrics::default();
+        assert_eq!(m.snapshot(), MetricsSnapshot::default());
+    }
+
+    #[test]
+    fn debug_impl_shows_counters() {
+        let m = PksMetrics::new();
+        m.record_query(false, 5);
+        let s = format!("{m:?}");
+        assert!(s.contains("query_count: 1") && s.contains("error_count: 1"), "Debug 应含计数：{s}");
     }
 }

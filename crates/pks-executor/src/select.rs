@@ -671,11 +671,22 @@ impl DsqpExecutor {
                     storage_rows.retain(|r| r.key != *key);
                 }
                 super::write_buffer::PendingWrite::Update { values, .. } => {
-                    // get 防御性更新：pos 可能因 retain 而失效
-                    if let Some(pos) = storage_rows.iter().position(|r| r.key == *key)
-                        && let Some(row) = storage_rows.get_mut(pos) {
-                            *row = self.build_row_from_values(table, *key, values.clone());
+                    // P2x 修复（read-your-writes 失真）：原实现原位替换后不重查
+                    // 过滤条件——行更新后已不匹配 WHERE（如 status 从 A 改 B）仍
+                    // 留在结果里，而下方"补入"分支有 row_matches 检查（同函数不
+                    // 对称）。替换后重查：不再匹配则从结果移除，语义与补入分支
+                    // 对齐；替换/移除后 key 不在结果里时走下方补入分支亦安全
+                    // （其 row_matches 会再次把关）。
+                    if let Some(pos) = storage_rows.iter().position(|r| r.key == *key) {
+                        let new_row = self.build_row_from_values(table, *key, values.clone());
+                        if Self::row_matches(&new_row, filters) {
+                            if let Some(row) = storage_rows.get_mut(pos) {
+                                *row = new_row;
+                            }
+                        } else {
+                            storage_rows.remove(pos);
                         }
+                    }
                     // 不在存储结果里：可能是匹配条件从"不匹配"变为"匹配"
                     // 的 Update。用快照 / 存储值 + 更新值构造后补入。
                     if !storage_rows.iter().any(|r| r.key == *key)

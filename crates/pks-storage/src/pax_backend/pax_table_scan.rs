@@ -30,6 +30,37 @@ impl super::PaxTable {
             .collect()
     }
 
+    /// F64 列下标（字符串→数值归一目标列，2026-09-13 DuckDB infinity_test）。
+    pub(super) fn f64_col_indexes(&self) -> Vec<usize> {
+        self.field_types
+            .iter()
+            .enumerate()
+            .filter(|(_, ft)| **ft == FieldType::F64)
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// 就地归一 F64 列的字符串值（含 ±inf，2026-09-13）：`INSERT INTO floats
+    /// VALUES ('INF')` 的字符串无法在 JSON buffer 中数值化（serde_json 不承载
+    /// 非有限浮点），读回时按列类型把合法 f64 文本直转 CompactValue::F64——
+    /// "INF"/"inf"/"-INF"/"1.5" 均合法（Rust parse 原生支持 inf 形态）。
+    /// 非 f64 文本保留原字符串（宽松口径，与 as_f64 §7.1 一致）。
+    pub(super) fn normalize_f64_string_row(f64_cols: &[usize], row: &mut Row) {
+        for &idx in f64_cols {
+            let Some(cv) = row.values.get_mut(idx) else {
+                continue;
+            };
+            match cv {
+                CompactValue::SmallStr(_) | CompactValue::String(_) => {
+                    if let Some(f) = cv.as_str().and_then(|s| s.parse::<f64>().ok()) {
+                        *cv = CompactValue::F64(f);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// 就地归一一行（dec_cols 来自 `decimal_col_scales`）
     pub(super) fn normalize_decimal_row(dec_cols: &[(usize, u8)], row: &mut Row) {
         for &(idx, scale) in dec_cols {
@@ -104,6 +135,7 @@ impl super::PaxTable {
         // 扫描缓冲区（Vec<Value> 按 schema 序，零 hash）；
         // Decimal 列归一（与 block 旋转后形态对齐，过滤/聚合/排序语义稳定）
         let dec_cols = self.decimal_col_scales();
+        let f64_cols = self.f64_col_indexes();
         for (key, values) in &self.buffer {
             let mut row = super::utils::vec_values_to_row(
                 *key,
@@ -111,6 +143,7 @@ impl super::PaxTable {
                 &self.field_names,
             );
             Self::normalize_decimal_row(&dec_cols, &mut row);
+            Self::normalize_f64_string_row(&f64_cols, &mut row);
             rows.push(row);
         }
 

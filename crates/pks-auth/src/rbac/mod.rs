@@ -22,7 +22,8 @@
 
 pub use authorizer::{AuthorizationContext, AuthzDecision, Authorizer, DenyAllAuthorizer, RbacAuthorizer};
 pub use model::{
-    BUILTIN_AGENT_SCOPED, BUILTIN_PUBLIC, BUILTIN_SUPER_ADMIN, Permission, Privilege, Resource, Role,
+    BUILTIN_AGENT_SCOPED, BUILTIN_DBA, BUILTIN_PUBLIC, BUILTIN_READ_ONLY, BUILTIN_READ_WRITE,
+    BUILTIN_SUPER_ADMIN, BUILTIN_VECTOR_SEARCH, Permission, Privilege, Resource, Role,
 };
 pub use registry::RoleRegistry;
 

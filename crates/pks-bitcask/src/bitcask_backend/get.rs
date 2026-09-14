@@ -40,12 +40,14 @@ impl BitcaskBackend {
         let bytes = self.open_value_bytes(&bytes)?;
         let row = deserialize_row_with_graph(&bytes, table, &self.entity_graph_arc());
         if let Some(row) = row {
-            self.record_cache_evict_if_over(); // plan43 M3：回填前护栏
-            self.record_cache
-                .write()
-                .entry(table.to_string())
-                .or_default()
-                .insert(key, Arc::new(row.clone()));
+            // plan43 M3（2026-09-12 重设计）：超限时拒绝准入，零清理成本
+            if self.record_cache_admit() {
+                self.record_cache
+                    .write()
+                    .entry(table.to_string())
+                    .or_default()
+                    .insert(key, Arc::new(row.clone()));
+            }
             Ok(Some(Arc::new(row)))
         } else {
             Ok(None)

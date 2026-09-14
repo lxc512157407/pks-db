@@ -167,6 +167,113 @@ pub fn write_invalidation_for_stmt(stmt: &Statement) -> Option<InvalidationScope
     }
 }
 
+/// 文本级 COPY 失效兜底（2026-09-14 write_header_default 实锤）。
+///
+/// DuckDB 方言选项（`DELIMITER '\t'` 等）sqlparser PksDialect 拒解析
+///（"Expect a char"）→ `parse_sql` 失败 → stmt=None，AST 级
+/// `write_invalidation_for_stmt` 盲区；而执行缓存以 SQL 文本为键——
+/// COPY TO 改写外部文件后，同文本 `read_csv` 查询会命中陈旧缓存。
+/// 本函数在 stmt 缺位时按文本形态给出失效范围：
+/// - `COPY ... TO ...`（含 `COPY (SELECT..) TO`）：改写外部文件 → `All`
+///   （缓存无法追溯文件依赖）
+/// - `COPY <t> FROM ...`：灌数据进表 → `Tables([t])`，表名提取不出保守 `All`
+/// - `COPY INTO <t> ...`（Snowflake）：→ `Tables([t])`
+///
+/// 词法：只取**括号深度 0** 的词（query 形态的内层 SELECT/FROM 不干扰方向
+/// 判定）；单引号字面量整体跳过。仅当文本（trim 后）以 COPY 词开头才生效
+/// ——合法语句中开头为 COPY 的只有 COPY 语句本身。
+pub fn copy_scope_from_text(sql: &str) -> Option<InvalidationScope> {
+    let head = sql.trim_start();
+    if head.len() < 4 || !head[..4].eq_ignore_ascii_case("COPY") {
+        return None;
+    }
+    if head.as_bytes().get(4).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_') {
+        return None; // COPYRIGHT 之类更长标识符开头，非 COPY 语句
+    }
+    // 深度 0 词序列
+    let b = head.as_bytes();
+    let mut tokens: Vec<String> = Vec::new();
+    let mut i = 4usize;
+    let mut depth = 0i32;
+    let mut in_sq = false;
+    while i < b.len() {
+        let c = b[i];
+        if in_sq {
+            if c == b'\'' {
+                in_sq = false;
+            }
+            i += 1;
+            continue;
+        }
+        match c {
+            b'\'' => in_sq = true,
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            b';' if depth == 0 => break,
+            c if depth == 0
+                && (c.is_ascii_alphanumeric() || c == b'_' || c == b'"' || c == b'.') =>
+            {
+                let start = i;
+                i += 1;
+                while i < b.len()
+                    && (b[i].is_ascii_alphanumeric()
+                        || b[i] == b'_'
+                        || b[i] == b'"'
+                        || b[i] == b'.')
+                {
+                    i += 1;
+                }
+                tokens.push(head[start..i].to_ascii_uppercase());
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let Some(first) = tokens.first() else {
+        return None;
+    };
+    if first == "INTO" {
+        // Snowflake COPY INTO <t> FROM ...
+        return Some(match tokens.get(1).and_then(|t| leaf_of_token(t)) {
+            Some(t) => InvalidationScope::Tables(vec![t]),
+            None => InvalidationScope::All,
+        });
+    }
+    if first == "TO" {
+        // query 形态 COPY (SELECT..) TO 'f'：深度 0 首词即方向
+        return Some(InvalidationScope::All);
+    }
+    let dir = tokens
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(_, t)| t.as_str() == "TO" || t.as_str() == "FROM")
+        .map(|(_, t)| t.as_str());
+    match dir {
+        Some("TO") => Some(InvalidationScope::All),
+        Some("FROM") => Some(match leaf_of_token(first) {
+            Some(t) => InvalidationScope::Tables(vec![t]),
+            None => InvalidationScope::All,
+        }),
+        _ => None,
+    }
+}
+
+/// COPY 兜底词 → 表叶名（剥双引号与 schema 前缀，小写；空则 None）。
+fn leaf_of_token(token: &str) -> Option<String> {
+    let leaf = token
+        .trim_matches('"')
+        .rsplit('.')
+        .next()?
+        .to_ascii_lowercase();
+    if leaf.is_empty() {
+        None
+    } else {
+        Some(leaf)
+    }
+}
+
 /// 判断 SQL 语句是否"复杂"（DSQP 无法正确处理，需兜底 DataFusion）。
 ///
 /// 检测：JOIN / 多表 FROM / GROUP BY / HAVING / 投影含函数（聚合等）/ 子查询 / UNION 等集合运算。
@@ -347,29 +454,30 @@ mod tests {
 
     /// COPY 失效范围（2026-09-14 write_header_default 实锤）：TO 改写外部文件
     /// → All（SQL 文本键缓存感知不到文件变化）；FROM 灌表 → 按表失效。
+    /// DuckDB 选项形态 sqlparser 拒解析（DELIMITER '\t' 两字符实锤）→
+    /// stmt=None，失效只能来自文本兜底 copy_scope_from_text。
     #[test]
     fn test_copy_invalidation_scope() {
-        // DuckDB 语料原文（write_header_default.test line 34，含尾分号）
-        let to_sql = "COPY t TO 'target/slt-ext-tmp/t_default.tsv' WITH (DELIMITER '\\t', HEADER 0);";
-        let stmt = match parse_sql(to_sql) {
-            Ok(mut s) => s.pop().expect("parsed"),
-            Err(e) => panic!("DuckDB COPY TO 应可被 PksDialect 解析: {e}"),
-        };
+        // DuckDB 语料原文（write_header_default.test line 34，含尾分号）：
+        // PksDialect 拒解析（实证），AST 级失效盲区
+        let to_sql =
+            "COPY t TO 'target/slt-ext-tmp/t_default.tsv' WITH (DELIMITER '\\t', HEADER 0);";
         assert!(
-            matches!(stmt, Statement::Copy { to: true, .. }),
-            "expect Statement::Copy to=true, got {stmt:?}"
+            parse_sql(to_sql).is_err(),
+            "PksDialect 拒解析 DuckDB DELIMITER 转义（实证契约，若通过则删文本兜底依赖）"
         );
         assert!(matches!(
-            write_invalidation_for_stmt(&stmt),
+            copy_scope_from_text(to_sql),
             Some(InvalidationScope::All)
         ));
 
-        // COPY FROM：按目标表失效
-        let from_sql = "COPY t FROM 'data/in.csv' (FORMAT CSV, HEADER 0);";
-        let stmt = match parse_sql(from_sql) {
-            Ok(mut s) => s.pop().expect("parsed"),
-            Err(e) => panic!("COPY FROM 应可被 PksDialect 解析: {e}"),
-        };
+        // PG 形态 COPY FROM（可解析）：按目标表失效
+        let from_sql = "COPY t FROM 'data.csv'";
+        let stmt = parse_sql(from_sql).expect("COPY FROM parseable").pop().unwrap();
+        assert!(
+            matches!(stmt, Statement::Copy { to: false, .. }),
+            "expect Statement::Copy to=false, got {stmt:?}"
+        );
         assert!(matches!(
             write_invalidation_for_stmt(&stmt),
             Some(InvalidationScope::Tables(_))
@@ -378,5 +486,44 @@ mod tests {
         // 读语句零失效（回归锁）
         let sel = parse_sql("SELECT * FROM t").unwrap().pop().unwrap();
         assert!(write_invalidation_for_stmt(&sel).is_none());
+    }
+
+    /// 文本级 COPY 兜底（sqlparser 拒解析 DuckDB 选项形态时的失效来源，
+    /// 2026-09-14 write_header_default line 36 实锤链）。
+    #[test]
+    fn test_copy_scope_from_text() {
+        use super::copy_scope_from_text as scope;
+        // DuckDB 语料原文：TO → All
+        assert!(matches!(
+            scope("COPY t TO 'target/slt-ext-tmp/t_default.tsv' WITH (DELIMITER '\\t', HEADER 0);"),
+            Some(InvalidationScope::All)
+        ));
+        // DF 形态 STORED AS / OPTIONS：TO → All
+        assert!(matches!(
+            scope("COPY t TO 'x.csv' STORED AS CSV OPTIONS ('format.has_header' 'false')"),
+            Some(InvalidationScope::All)
+        ));
+        // query 形态：深度 0 首词即 TO（内层 FROM 不误判）
+        assert!(matches!(
+            scope("COPY (SELECT i FROM ints) TO 'x.arrow' (FORMAT ARROW)"),
+            Some(InvalidationScope::All)
+        ));
+        // COPY <t> FROM：按表失效
+        assert!(matches!(
+            scope("COPY t FROM 'data/in.csv' (FORMAT CSV, HEADER 0);"),
+            Some(InvalidationScope::Tables(t)) if t == vec!["t".to_string()]
+        ));
+        // Snowflake COPY INTO：按表失效
+        assert!(matches!(
+            scope("COPY INTO mydb.s FROM @~/staged;"),
+            Some(InvalidationScope::Tables(t)) if t == vec!["s".to_string()]
+        ));
+        // 非 COPY 开头零命中
+        assert!(scope("SELECT * FROM t").is_none());
+        assert!(scope("").is_none());
+        // 更长标识符开头（COPYRIGHT）不误命中
+        assert!(scope("COPYRIGHTED_TABLE").is_none());
+        // 无方向词不猜
+        assert!(scope("COPY t 'x.csv'").is_none());
     }
 }

@@ -73,11 +73,21 @@ impl DsqpExecutor {
         // BATCH10-🟠-3: 使用 rayon::par_iter 替代 std::thread::scope，
         // 复用 rayon 全局工作线程池，避免为每个 Pipeline 步骤创建独立 OS 线程。
         // catch_unwind 保留原语义：单步 panic 不炸毁整批，转为失败结果。
+        // task-local 身份不随 rayon 工作线程传播（par_iter 跑在线程池，无当前
+        // task 上下文），闭包内 current() 得 None → 匿名 → fail-closed 拒绝。
+        // spawn 前捕获快照，每步闭包内显式重建 scope（与 execute_async 的
+        // spawn_blocking 同款修复——并行 Pipeline 此前对已认证用户全部
+        // PermissionDenied，pipeline_boundary_tests_round16 抓到）。
+        let (principal, auth) = crate::auth::principal_context::capture();
         let results: Vec<PipelineStepResult> = parallel_steps
             .par_iter()
             .map(|step| {
                 let step_name = step.name.clone();
+                let principal = principal.clone();
+                let auth = auth.clone();
                 let execute_result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+                    // rayon 工作线程无 task-local：scope_with_auth_sync 重建身份
+                    crate::auth::principal_context::scope_with_auth_sync(principal, auth, || {
                     let operation = match Self::parse_operation(&step.operation) {
                         Ok(op) => op,
                         Err(e) => {
@@ -136,6 +146,7 @@ impl DsqpExecutor {
                         }
                     }
                     unreachable!()
+                    })
                 }));
                 match execute_result {
                     Ok(r) => r,

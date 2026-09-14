@@ -776,6 +776,8 @@ pub fn rewrite_copy_from_dialect(sql: &str) -> String {
     // 分析选项块（在路径后面）
     let after_path = quote_pos + 1;
     let mut format = detect_format_from_path(file_path);
+    // 可映射进 query 串的选项对（CSV；与 UDTF 契约键名一致）
+    let mut query_pairs: Vec<(String, String)> = Vec::new();
 
     // 查找选项块
     let mut j = after_path;
@@ -819,18 +821,50 @@ pub fn rewrite_copy_from_dialect(sql: &str) -> String {
 
         if let Some(end) = block_end {
             let block = &sql[block_start + 1..end];
-            let opts_raw: Vec<String> = block
-                .split(',')
+            // 字面量感知顶层逗号切分（选项值可含引号内逗号）
+            let opts_raw = split_top_level_args(block)
+                .into_iter()
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
-                .collect();
+                .collect::<Vec<_>>();
 
             for opt in &opts_raw {
                 let norm = opt.trim_start_matches('=').trim().to_string();
-                if let Some((k, v)) = norm.split_once(|c: char| c == ' ' || c == '=') {
-                    if k.trim().eq_ignore_ascii_case("FORMAT") {
-                        format = v.trim().trim_matches('\'').to_ascii_uppercase();
+                let Some((k, v)) = norm.split_once(|c: char| c == ' ' || c == '=') else {
+                    // 无值布尔形态：HEADER（= true）
+                    if norm.eq_ignore_ascii_case("HEADER") {
+                        query_pairs.push(("header".into(), "true".into()));
                     }
+                    continue;
+                };
+                let key = k.trim().to_ascii_uppercase();
+                let val = v.trim().trim_matches('\'').to_string();
+                // 可编码值：非空且不含 query 串结构符
+                let encodable =
+                    |v: &str| !v.is_empty() && !v.chars().any(|c| matches!(c, '\'' | '&' | '?' | '#' | '%'));
+                match key.as_str() {
+                    "FORMAT" => format = val.to_ascii_uppercase(),
+                    "HEADER" => query_pairs.push((
+                        "header".into(),
+                        if val == "0" || val.eq_ignore_ascii_case("false") {
+                            "false".into()
+                        } else {
+                            "true".into()
+                        },
+                    )),
+                    "DELIMITER" | "DELIM" | "SEP" => {
+                        // `\t` 两字符原样透传——UDTF unescape_char 还原
+                        if encodable(&val) {
+                            query_pairs.push(("delimiter".into(), val));
+                        }
+                    }
+                    "QUOTE" if encodable(&val) => query_pairs.push(("quote".into(), val)),
+                    "ESCAPE" if encodable(&val) => query_pairs.push(("escape".into(), val)),
+                    "COMPRESSION" if encodable(&val) => {
+                        query_pairs.push(("compression".into(), val.to_ascii_lowercase()))
+                    }
+                    // 其余选项（NULL/FORCE_NOT_NULL/...）宽容丢弃
+                    _ => {}
                 }
             }
         }
@@ -849,11 +883,21 @@ pub fn rewrite_copy_from_dialect(sql: &str) -> String {
     // 构建表函数调用（表名 = COPY 与 FROM 之间的标识符，可含 schema 前缀）
     let table_name = sql[4..from_keyword].trim().to_string();
 
-    // CSV 选项经 DF planner 会按列等值表达式炸（read_csv_table_fn 实锤），
-    // 由 rewrite_read_csv_args 统一剥离——此处只透传路径，不拼命名选项。
-    let args = format!("'{file_path}'");
+    // CSV 可映射选项编码进路径 query 串（UDTF 契约 `'p?header=0&delim=|'`，
+    // 见 read_csv_table_fn 模块头）——UDTF 显式参数优先于嗅探
+    let mut args = file_path.to_string();
+    if !query_pairs.is_empty() && table_fn == "read_csv" {
+        args.push('?');
+        args.push_str(
+            &query_pairs
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join("&"),
+        );
+    }
 
-    format!("INSERT INTO {table_name} SELECT * FROM {table_fn}({args})")
+    format!("INSERT INTO {table_name} SELECT * FROM {table_fn}('{args}')")
 }
 
 /// 从文件路径检测格式
@@ -872,12 +916,13 @@ fn detect_format_from_path(path: &str) -> String {
     }
 }
 
-/// `read_csv`/`read_csv_auto` 命名参数剥离（2026-09-13，readahead 链实锤）。
-/// DF planner 把表函数命名参数（`buffer_size=65536`）按**列等值表达式**解析
-/// （列名不传给 UDTF，直接 `No field named buffer_size` 炸在 planner 层）——
-/// UDTF 无法收命名参数。本转写把首个路径参数保留，其余命名参数剥离（UDTF
-/// 默认 has_header=false 已对齐自产链路；DF 能表达的选项 UDTF 侧也收不到，
-/// 一并剥离——读得到是硬需求，选项语义差距挂账）。
+/// `read_csv`/`read_csv_auto` 命名参数转写（2026-09-13 剥离版；2026-09-14 改
+/// query 串编码）。DF planner 把表函数命名参数（`buffer_size=65536`）按**列
+/// 等值表达式**解析（列名不传给 UDTF，直接 `No field named buffer_size` 炸在
+/// planner 层）——UDTF 无法收命名参数。本转写保留首个路径参数，其余命名参数
+/// 编码进路径 query 串（`read_csv('p.csv', header = 0)` →
+/// `read_csv('p.csv?header=0')`，UDTF 侧解析契约见 read_csv_table_fn 模块头）；
+/// 无法安全编码（值含引号/结构符）的选项维持剥离。
 ///
 /// 保守边界：仅当首参是字符串字面量且函数名匹配时才处理；数组路径
 /// （`read_csv(['a.csv','b.csv'])`）保留首元素展开（DF ListingTableUrl 单路径）。
@@ -924,21 +969,39 @@ pub fn rewrite_read_csv_args(sql: &str) -> String {
             i += 1;
             continue;
         }
-        // 词边界后探测 read_csv / read_csv_auto（后跟 '('）
+        // 词边界后探测 read_csv / read_csv_auto——函数名后允许空白再 '('
+        //（`read_csv_auto ('x', ...)` 空格形态，test_type_candidates 实锤：
+        // 不匹配则命名参数漏剥照样炸 planner "No field named ..."）
         let at_word_start = i == 0
             || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
         let mut matched_len = 0usize;
-        if at_word_start && i + 14 <= n && b[i..i + 14].eq_ignore_ascii_case(b"read_csv_auto(")
+        if at_word_start && i + 13 <= n && b[i..i + 13].eq_ignore_ascii_case(b"read_csv_auto")
         {
-            matched_len = 13; // 函数名（不含 '('）
-        } else if at_word_start && i + 9 <= n
-            && b[i..i + 9].eq_ignore_ascii_case(b"read_csv(")
+            matched_len = 13;
+        } else if at_word_start && i + 8 <= n && b[i..i + 8].eq_ignore_ascii_case(b"read_csv")
         {
             matched_len = 8;
         }
         if matched_len > 0 {
+            // 词尾须是边界（防 read_csv_auto2 / read_csvx 误匹配）
+            let after = i + matched_len;
+            if after < n && (b[after].is_ascii_alphanumeric() || b[after] == b'_') {
+                matched_len = 0;
+            }
+        }
+        if matched_len > 0 {
             let fn_name = &sql[i..i + matched_len];
-            let open = i + matched_len; // '(' 下标
+            // 跳过函数名与 '(' 之间的空白
+            let mut open = i + matched_len;
+            while open < n && b[open].is_ascii_whitespace() {
+                open += 1;
+            }
+            if open >= n || b[open] != b'(' {
+                // 函数名后不是括号（标识符上下文）：原样拷贝
+                out.push_str(&sql[i..i + matched_len]);
+                i += matched_len;
+                continue;
+            }
             // 配对右括号（字面量感知）
             let mut depth = 0i32;
             let mut j = open;
@@ -974,25 +1037,71 @@ pub fn rewrite_read_csv_args(sql: &str) -> String {
                 continue;
             };
             let inner = &sql[open + 1..close];
+            let mut args_iter = split_top_level_args(inner).into_iter();
             // 取首参（顶层逗号前；字面量感知）
-            let first_arg = split_top_level_args(inner)
-                .into_iter()
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .to_string();
-            // 数组路径形态：['a.csv', ...] 取首元素
-            let first_arg = first_arg
-                .trim_start_matches('[')
-                .split(',')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            if first_arg.starts_with('\'') {
+            let first_arg = args_iter.next().unwrap_or_default().trim().to_string();
+            // 数组路径形态：['a.csv', 'b.csv', ...] 保留**全部**元素展开成
+            // 位置参数（UDTF 逐路径读取；此前只取首元素——glob/list_view 语料
+            // 实锤：多文件只读第一个，行数少报 mismatch）
+            let array_elems: Option<Vec<String>> = if first_arg.starts_with('[') {
+                let inner_arr = first_arg
+                    .trim_start_matches('[')
+                    .trim_end_matches(']')
+                    .to_string();
+                Some(
+                    split_top_level_args(&inner_arr)
+                        .into_iter()
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| s.starts_with('\'') && s.ends_with('\'') && s.len() >= 2)
+                        .collect(),
+                )
+            } else {
+                None
+            };
+            let first_elem = array_elems
+                .as_ref()
+                .and_then(|v| v.first().cloned())
+                .unwrap_or_else(|| first_arg.clone());
+            if first_elem.starts_with('\'') {
+                // 其余命名参数编码进路径 query 串（UDTF 契约见
+                // read_csv_table_fn 模块头：`'p?header=0&delim=|'`）——
+                // DF planner 对命名参数按列等值表达式解析直接炸，文本层转写。
+                // 无法安全编码（值含引号/分隔符）的选项维持剥离。
+                let path_inner: &str = match first_elem
+                    .strip_prefix('\'')
+                    .and_then(|p| p.strip_suffix('\''))
+                {
+                    Some(p) => p,
+                    None => &first_elem[1..],
+                };
+                let sep = if path_inner.contains('?') { '&' } else { '?' };
+                let mut query = String::new();
+                for arg in args_iter {
+                    if let Some((k, v)) = named_option_pair(arg.trim()) {
+                        if !query.is_empty() {
+                            query.push('&');
+                        }
+                        query.push_str(&k);
+                        query.push('=');
+                        query.push_str(&v);
+                    }
+                }
                 out.push_str(fn_name);
                 out.push('(');
-                out.push_str(&first_arg);
+                out.push('\'');
+                out.push_str(path_inner);
+                if !query.is_empty() {
+                    out.push(sep);
+                    out.push_str(&query);
+                }
+                out.push('\'');
+                // 数组其余元素 → 位置字符串参数
+                if let Some(elems) = &array_elems {
+                    for e in elems.iter().skip(1) {
+                        out.push(',');
+                        out.push_str(e);
+                    }
+                }
                 out.push(')');
                 i = close + 1;
                 continue;
@@ -1006,6 +1115,33 @@ pub fn rewrite_read_csv_args(sql: &str) -> String {
         i += 1;
     }
     out
+}
+
+/// 命名参数 → (k, v)，供 read_csv query 串编码（DuckDB `k = v` / `k v` /
+/// `k=v` 三形态）。键须为标识符；值剥单引号后不得含 query 串结构符
+///（`'` `&` `?` `#` `%`）——含则无法安全编码，返回 None 维持剥离。
+fn named_option_pair(arg: &str) -> Option<(String, String)> {
+    let arg = arg.trim();
+    if arg.is_empty() {
+        return None;
+    }
+    let (k, v) = match arg.split_once('=') {
+        Some((k, v)) => (k.trim(), v.trim()),
+        None => {
+            let mut it = arg.split_whitespace();
+            let k = it.next()?;
+            let v = it.next()?;
+            (k, v)
+        }
+    };
+    if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return None;
+    }
+    let v = v.trim_matches('\'');
+    if v.is_empty() || v.chars().any(|c| matches!(c, '\'' | '&' | '?' | '#' | '%')) {
+        return None;
+    }
+    Some((k.to_string(), v.to_string()))
 }
 
 /// 顶层逗号拆分（字面量与括号感知）。
@@ -1262,13 +1398,30 @@ mod tests {
             out2.contains("INSERT INTO my_table") && out2.contains("read_parquet('data.parquet')"),
             "parquet from: {out2}"
         );
-        // COPY FROM CSV → INSERT + read_csv（选项由 rewrite_read_csv_args 统一剥离）
+        // COPY FROM CSV → INSERT + read_csv（可映射选项编码进 query 串）
         let out3 = rewrite_copy_from_dialect(
             "COPY t FROM 'data.csv' (FORMAT CSV, DELIMITER '|', HEADER true)",
         );
         assert!(
-            out3.contains("INSERT INTO t") && out3.contains("read_csv('data.csv')"),
-            "csv from path-only: {out3}"
+            out3.contains("INSERT INTO t")
+                && out3.contains("read_csv('data.csv?delimiter=|&header=true')"),
+            "csv from options encoded: {out3}"
+        );
+        // 选项透传（2026-09-15）：可映射选项编码进路径 query 串（UDTF 契约）
+        let out3b = rewrite_copy_from_dialect(
+            "COPY t FROM 'data.csv' (FORMAT CSV, DELIMITER '|', HEADER 0)",
+        );
+        assert!(
+            out3b.contains("read_csv('data.csv?delimiter=|&header=false')"),
+            "csv from options encoded: {out3b}"
+        );
+        // 无值布尔形态 HEADER = true
+        let out3c = rewrite_copy_from_dialect(
+            "COPY t FROM 'data.csv' (FORMAT CSV, HEADER)",
+        );
+        assert!(
+            out3c.contains("read_csv('data.csv?header=true')"),
+            "bare header: {out3c}"
         );
         // COPY FROM 自动检测格式（.arrow 扩展名）
         let out4 = rewrite_copy_from_dialect("COPY t FROM 'data.arrow'");
@@ -1290,40 +1443,64 @@ mod tests {
         assert_eq!(rewrite_copy_from_dialect(into_sql), into_sql);
     }
 
-    // read_csv 命名参数剥离测试（2026-09-13，readahead 链 planner 炸点）
+    // read_csv 命名参数转写测试（2026-09-13 剥离版；2026-09-14 改 query 串编码）
     #[test]
     fn test_rewrite_read_csv_args() {
-        // 命名参数剥离：只留路径
+        // 命名参数编码进 query 串（buffer_size 无结构符风险，可透传）
         let out = rewrite_read_csv_args(
             "SELECT count(*) FROM read_csv('target/x.csv', buffer_size=65536)",
         );
         assert!(
-            out.contains("read_csv('target/x.csv')") && !out.contains("buffer_size"),
-            "named args stripped: {out}"
+            out.contains("read_csv('target/x.csv?buffer_size=65536')"),
+            "named args encoded: {out}"
         );
-        // read_csv_auto 同形
+        // read_csv_auto 同形：header = 0 → ?header=0（UDTF 显式关 header）
         let out2 = rewrite_read_csv_args(
             "select * from read_csv_auto('target/t.tsv', header = 0)",
         );
         assert!(
-            out2.contains("read_csv_auto('target/t.tsv')") && !out2.contains("header"),
+            out2.contains("read_csv_auto('target/t.tsv?header=0')"),
             "auto named args: {out2}"
         );
-        // 复杂选项对象（columns={...}）剥离
+        // DuckDB 空格形态 `header 0` 同样编码
+        let out2b = rewrite_read_csv_args(
+            "select * from read_csv_auto('target/t.tsv', header 0)",
+        );
+        assert!(
+            out2b.contains("read_csv_auto('target/t.tsv?header=0')"),
+            "space form: {out2b}"
+        );
+        // 函数名与括号间空白（test_type_candidates 实锤形态）：
+        // 不匹配则命名参数漏剥照样炸 planner
+        let out2c = rewrite_read_csv_args(
+            "SELECT * FROM read_csv_auto ('target/t.tsv', auto_type_candidates=['MAP'])",
+        );
+        assert!(
+            out2c.contains("read_csv_auto('target/t.tsv')")
+                && !out2c.contains("auto_type_candidates"),
+            "whitespace before paren, unsafe opt dropped: {out2c}"
+        );
+        // 词尾防误匹配：read_csv_auto2 / read_csvx 不动
+        let not_fn = "SELECT * FROM read_csv_auto2('x')";
+        assert_eq!(rewrite_read_csv_args(not_fn), not_fn);
+        let not_fn2 = "SELECT * FROM read_csvx('x')";
+        assert_eq!(rewrite_read_csv_args(not_fn2), not_fn2);
+        // 复杂选项对象（columns={...}）：值含引号 → 无法安全编码，维持剥离
         let out3 = rewrite_read_csv_args(
             "select * from read_csv('a.csv', auto_detect=false, columns={'i':'varchar'})",
         );
         assert!(
-            out3.contains("read_csv('a.csv')") && !out3.contains("auto_detect"),
+            out3.contains("read_csv('a.csv?auto_detect=false')")
+                && !out3.contains("columns"),
             "object args: {out3}"
         );
-        // 数组路径取首元素
+        // 数组路径：全部元素保留为位置参数（多文件读取）+ 命名参数编码进首路径
         let out4 = rewrite_read_csv_args(
             "SELECT * FROM read_csv(['data/a1.csv', 'data/a2.csv'], union_by_name = true)",
         );
         assert!(
-            out4.contains("read_csv('data/a1.csv')"),
-            "array path first elem: {out4}"
+            out4.contains("read_csv('data/a1.csv?union_by_name=true','data/a2.csv')"),
+            "array path all elems: {out4}"
         );
         // 无命名参数零扰动
         let plain = "SELECT * FROM read_csv('x.csv')";
@@ -1334,6 +1511,28 @@ mod tests {
         // 字符串字面量内的 read_csv 文本不动
         let lit = "SELECT 'call read_csv(x,y) today'";
         assert_eq!(rewrite_read_csv_args(lit), lit);
+    }
+
+    #[test]
+    fn test_named_option_pair() {
+        // k=v / k = v / k v 三形态 + 引号剥离
+        assert_eq!(
+            named_option_pair("header = 0"),
+            Some(("header".into(), "0".into()))
+        );
+        assert_eq!(
+            named_option_pair("delim '|'"),
+            Some(("delim".into(), "|".into()))
+        );
+        assert_eq!(
+            named_option_pair("header=true"),
+            Some(("header".into(), "true".into()))
+        );
+        // 值含结构符 → 拒绝编码
+        assert_eq!(named_option_pair("columns = {'a':'INT'}"), None);
+        // 键非标识符 → 拒绝
+        assert_eq!(named_option_pair("'weird key'=1"), None);
+        assert_eq!(named_option_pair(""), None);
     }
 
     // ORDER BY ALL 改写测试（2026-09-13，全库 sweep `No field named all` 185 条）

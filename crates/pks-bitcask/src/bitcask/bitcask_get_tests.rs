@@ -354,3 +354,159 @@ fn get_many_on_empty_namespace_returns_empty() {
     // Assert
     assert!(result.is_empty());
 }
+
+// ---------------------------------------------------------------------------
+// engine::get 深分支补测（R2 覆盖补强：DirectIndex 命中/未命中、8B key 路径）
+// ---------------------------------------------------------------------------
+
+/// 8 字节 key（i64 形态）走 DirectIndex 快路径：写入后可读回
+#[test]
+fn get_8byte_key_direct_index_hit() {
+    let engine = PksEngine::open_memory().expect("open_memory 失败");
+    engine.create_namespace("ns").expect("创建命名空间失败");
+    engine.insert("ns", &1i64.to_le_bytes(), b"dv1").expect("insert 失败");
+
+    let v = engine.get("ns", &1i64.to_le_bytes()).expect("get 失败");
+    assert_eq!(v, Some(b"dv1".to_vec()));
+}
+
+/// DirectIndex 覆盖写：同 8B key 二次 insert 读最新
+#[test]
+fn get_8byte_key_overwrite_returns_latest() {
+    let engine = PksEngine::open_memory().expect("open_memory 失败");
+    engine.create_namespace("ns").expect("创建命名空间失败");
+    engine.insert("ns", &7i64.to_le_bytes(), b"old").expect("insert 失败");
+    engine.insert("ns", &7i64.to_le_bytes(), b"new").expect("insert 失败");
+
+    let v = engine.get("ns", &7i64.to_le_bytes()).expect("get 失败");
+    assert_eq!(v, Some(b"new".to_vec()));
+}
+
+/// 8B key 删除后 DirectIndex 未命中 → 哈希索引回退 → None
+#[test]
+fn get_8byte_key_after_delete_is_none() {
+    let engine = PksEngine::open_memory().expect("open_memory 失败");
+    engine.create_namespace("ns").expect("创建命名空间失败");
+    engine.insert("ns", &5i64.to_le_bytes(), b"temp").expect("insert 失败");
+    engine.remove("ns", &5i64.to_le_bytes()).expect("remove 失败");
+
+    let v = engine.get("ns", &5i64.to_le_bytes()).expect("get 失败");
+    assert_eq!(v, None);
+}
+
+/// 非 8B key 不走 DirectIndex（回退哈希索引分支）
+#[test]
+fn get_varlen_key_bypasses_direct_index() {
+    let engine = PksEngine::open_memory().expect("open_memory 失败");
+    engine.create_namespace("ns").expect("创建命名空间失败");
+    engine.insert("ns", b"user:varlen", b"vv").expect("insert 失败");
+
+    let v = engine.get("ns", b"user:varlen").expect("get 失败");
+    assert_eq!(v, Some(b"vv".to_vec()));
+}
+
+// ── R17：direct_scan_raw 直扫路径（基线 15%）──
+
+/// scan_raw_direct：跨 region mmap 直扫（open_path 持久化模式）
+/// 调用契约：value 须为行格式（fmt + key 8B + data）——裸 KV 字符串 value
+/// 首字节非格式标识会被静默跳过（process_inline_insert 的设计假设）；
+/// 且 DirectIndex 须已启用、数据已 flush（mmap 只覆盖已落盘数据）。
+#[test]
+fn scan_raw_direct_returns_all_records() {
+    use crate::bitcask_backend::BitcaskBackend;
+    use pks_common::storage_backend::StorageBackend;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pks");
+    let backend = BitcaskBackend::open_path(&path).expect("open 失败");
+    backend
+        .create_table(&pks_common::entity::EntityDef {
+            table_name: "direct_ns".into(),
+            fields: vec![
+                pks_common::entity::FieldDef {
+                    name: "id".into(),
+                    field_type: pks_common::entity::FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+    backend
+        .engine
+        .enable_direct_index("direct_ns", 1024)
+        .unwrap();
+    // 行格式写入（V3）：scan_raw_direct 的调用契约要求 value 为行格式
+    for i in 0i64..30 {
+        let row = pks_common::value::Row {
+            key: i,
+            field_names: std::sync::Arc::new(vec!["id".to_string()]),
+            values: vec![pks_common::value::CompactValue::I64(i)].into(),
+        };
+        backend.insert_row_impl("direct_ns", &row).unwrap();
+    }
+    backend.flush().unwrap();
+
+    let raw = backend.engine.scan_raw_direct("direct_ns").expect("scan_raw_direct 失败");
+    assert_eq!(raw.len(), 30, "行格式 value 应全部读回");
+    // keys 排序后连续
+    let mut keys: Vec<i64> = raw.iter().map(|(k, _)| *k).collect();
+    keys.sort_unstable();
+    assert_eq!(keys.first(), Some(&0));
+    assert_eq!(keys.last(), Some(&29));
+}
+
+/// scan_raw_fmt_direct：返回 (key, fmt, payload) 三元组
+#[test]
+#[test]
+fn scan_raw_fmt_direct_returns_format_tags() {
+    use crate::bitcask_backend::BitcaskBackend;
+    use pks_common::storage_backend::StorageBackend;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pks");
+    let backend = BitcaskBackend::open_path(&path).expect("open 失败");
+    backend
+        .create_table(&pks_common::entity::EntityDef {
+            table_name: "fmt_ns".into(),
+            fields: vec![pks_common::entity::FieldDef {
+                name: "id".into(),
+                field_type: pks_common::entity::FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+    backend
+        .engine
+        .enable_direct_index("fmt_ns", 1024)
+        .unwrap();
+    for i in 0i64..5 {
+        let row = pks_common::value::Row {
+            key: i,
+            field_names: std::sync::Arc::new(vec!["id".to_string()]),
+            values: vec![pks_common::value::CompactValue::I64(i)].into(),
+        };
+        backend.insert_row_impl("fmt_ns", &row).unwrap();
+    }
+    backend.flush().unwrap();
+
+    let raw = backend
+        .engine
+        .scan_raw_fmt_direct("fmt_ns")
+        .expect("scan_raw_fmt_direct 失败");
+    assert_eq!(raw.len(), 5);
+    // fmt 是行格式标识（V3=0x03，schema 表写路径），非 journal tag
+    for (_, fmt, _) in &raw {
+        assert_eq!(*fmt, 0x03, "schema 表行格式应为 FORMAT_V3");
+    }
+}
+
+/// 不存在的 namespace → Err
+#[test]
+fn scan_raw_direct_missing_ns_is_err() {
+    let engine = PksEngine::open_memory().expect("open_memory 失败");
+    // 无 DirectIndex 的 ns：返回 NamespaceNotFound（direct_scan 的前置要求）
+    assert!(engine.scan_raw_direct("ghost_ns").is_err());
+}

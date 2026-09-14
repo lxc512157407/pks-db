@@ -199,6 +199,57 @@ impl DsqpExecutor {
         for (field, val) in row_data {
             values.insert(field.clone(), val.clone());
         }
+        // DEFAULT 填充 + NOT NULL 强制（2026-09-08，DuckDB 语料 test_default_not_null
+        // 实锤）：部分列 INSERT（`INSERT INTO t (a) VALUES (1)`）缺列此前直接不填
+        // → 落库缺值（读出 NULL）；显式插 NULL 到 NOT NULL 列静默成功。修复：
+        // 缺列按 schema default 填充；NOT NULL 列（非主键——主键上方已单独校验）
+        // 无 default 且无值 / 显式 NULL → ValidationError 拒绝。
+        if let Some(entity) = self.get_entity(&req.table) {
+            for field in &entity.fields {
+                if field.primary_key || field.name.starts_with("_pks_") {
+                    continue;
+                }
+                match values.get(&field.name) {
+                    None => {
+                        // 缺列：按 schema default 填充（DEFAULT 语义只覆盖缺列）
+                        if let Some(default) = &field.default {
+                            values.insert(field.name.clone(), default.clone());
+                        }
+                    }
+                    Some(Value::Null) => {
+                        // 显式 NULL：NOT NULL 列拒绝（default 不救显式 NULL——
+                        // SQL 语义：用户显式给 NULL 是违约，非缺省场景）
+                        if !field.nullable {
+                            return Err(PksError::ValidationError(format!(
+                                "NOT NULL constraint failed: {}.{}",
+                                req.table, field.name
+                            )));
+                        }
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        // Schema 驱动的数值列字符串矫正（2026-09-13，DuckDB infinity_test 实锤）：
+        // `INSERT INTO floats VALUES ('INF')` 入 FLOAT/F64 列——字符串原样落库
+        // （SmallStr("INF")），读侧类型统一失配。SQL 语义：INSERT 值按目标列
+        // 类型 cast。**注意 inf/-inf 经 serde_json::json! 会被折叠成 null**
+        // （serde_json Number 不承载非有限浮点）——所以这里只转**有限值**；
+        // 非有限形态（INF/-INF/NaN）保留字符串，由 hashmap_to_row 的类型感知
+        // 分支直产 CompactValue::F64(±inf)（绕开 JSON 中转）。
+        if let Some(entity) = self.get_entity(&req.table) {
+            for field in &entity.fields {
+                if field.field_type == crate::entity::field::FieldType::F64 {
+                    if let Some(Value::String(s)) = values.get(&field.name) {
+                        if let Ok(f) = s.parse::<f64>() {
+                            if f.is_finite() {
+                                values.insert(field.name.clone(), json!(f));
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Auto-embed：缺失 $vector 时自动生成（统一入口）
         self.auto_embed_if_needed(&req.table, &mut values);
         Ok((key, values))
@@ -347,7 +398,13 @@ impl DsqpExecutor {
             self.rebuild_insert_secondary_indexes(req, batch_refs)?;
         }
 
-        // _pks_uid 回填（显式事务延迟到 COMMIT 后，届时行已落盘）。
+        // _pks_uid 回填。
+        // ⚠️ 注释撒谎清扫（2026-09-09）：注释声称"显式事务延迟到 COMMIT 后"，
+        // 但实际：①execute_insert_locked 末尾无条件调用 spawn_insert_uid_backfill
+        //（异步立即执行）；②execute_commit 路径（transaction.rs）没有任何 uid 回填/
+        // TTL 注册/索引收尾调用——COMMIT 后行已落盘但 _pks_uid 永远不生成。
+        // 这是已知 bug（功能缺口），不是注释错误。显式事务场景下用户的 _pks_uid
+        // 列将永久为 NULL，除非后续手动触发回填。
         self.spawn_insert_uid_backfill(req, batch_refs);
         Ok(())
     }

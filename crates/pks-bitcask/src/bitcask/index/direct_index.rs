@@ -256,3 +256,56 @@ impl DirectIndex {
         }
     }
 }
+
+#[cfg(test)]
+mod deep_tests {
+    use super::*;
+
+    /// mark_removed：删除后 get None、collect_offsets 跳过、next_key 不回退
+    #[test]
+    fn mark_removed_semantics() {
+        let di = DirectIndex::with_capacity(16);
+        di.set(3, 300);
+        assert_eq!(di.get(3), Some(300));
+        di.mark_removed(3);
+        assert_eq!(di.get(3), None);
+        assert!(
+            !di.collect_offsets().contains(&300),
+            "已删 offset 不应出现在 collect_offsets"
+        );
+        // next_key 不回退：再 set 同 key 仍可写
+        di.set(3, 301);
+        assert_eq!(di.get(3), Some(301));
+    }
+
+    /// set_batch：连续 key 批量设置 + collect 全量
+    #[test]
+    fn set_batch_and_collect() {
+        let di = DirectIndex::with_capacity(64);
+        let offsets: Vec<u64> = (100..110).collect();
+        di.set_batch(5, &offsets);
+        for (i, off) in offsets.iter().enumerate() {
+            assert_eq!(di.get(5 + i as i64), Some(*off));
+        }
+        assert_eq!(di.collect_offsets().len(), 10);
+    }
+
+    /// 自动扩容：超初始容量 set 仍成功（ensure_capacity 慢速路径）
+    #[test]
+    fn set_beyond_initial_capacity_grows() {
+        let di = DirectIndex::with_capacity(4);
+        di.set(100, 12345);
+        assert_eq!(di.get(100), Some(12345));
+        // 小容量下的合法 key 仍可用
+        di.set(2, 222);
+        assert_eq!(di.get(2), Some(222));
+    }
+
+    /// 负 key：set 静默忽略（哈希索引才是数据来源），get 返回 None
+    #[test]
+    fn negative_key_set_is_ignored() {
+        let di = DirectIndex::with_capacity(16);
+        di.set(-5, 500);
+        assert_eq!(di.get(-5), None, "负 key 不应写入 DirectIndex");
+    }
+}

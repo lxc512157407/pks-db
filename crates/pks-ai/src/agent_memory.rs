@@ -113,3 +113,191 @@ pub fn relevance_score(content: &str, query: &str) -> f32 {
         .count();
     matched as f32 / query_terms.len() as f32
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    // === MemoryType 枚举测试 ===
+    #[test]
+    fn test_memory_type_default() {
+        let mt: MemoryType = MemoryType::default();
+        assert_eq!(mt, MemoryType::LongTerm);
+    }
+
+    #[test]
+    fn test_memory_type_variant_count() {
+        // 验证只有两个变体
+        match MemoryType::default() {
+            MemoryType::ShortTerm => {}
+            MemoryType::LongTerm => {}
+        }
+    }
+
+    // === calculate_importance 函数测试 ===
+    #[test]
+    fn test_calculate_importance_base() {
+        let imp = calculate_importance(0, 0.5);
+        assert_eq!(imp, 0.5);
+    }
+
+    #[test]
+    fn test_calculate_importance_with_access() {
+        let imp = calculate_importance(5, 0.5);
+        // base * (1 + 5 * 0.1) = 0.5 * 1.5 = 0.75
+        assert_eq!(imp, 0.75);
+    }
+
+    #[test]
+    fn test_calculate_importance_clamp_to_one() {
+        // 100 次访问应该超过 1.0，需要 clamp
+        let imp = calculate_importance(100, 1.0);
+        assert_eq!(imp, 1.0);
+    }
+
+    #[test]
+    fn test_calculate_importance_zero_base() {
+        let imp = calculate_importance(10, 0.0);
+        assert_eq!(imp, 0.0);
+    }
+
+    // === create_memory 函数测试 ===
+    #[test]
+    fn test_create_memory_short_term() {
+        let entry = create_memory("test content", MemoryType::ShortTerm, 0.8, HashMap::new());
+        assert!(entry.id > 0);
+        assert_eq!(entry.content, "test content");
+        assert_eq!(entry.memory_type, MemoryType::ShortTerm);
+        assert_eq!(entry.importance, 0.8);
+        assert_eq!(entry.access_count, 0);
+    }
+
+    #[test]
+    fn test_create_memory_long_term() {
+        let entry = create_memory("persistent memory", MemoryType::LongTerm, 0.5, HashMap::new());
+        assert_eq!(entry.memory_type, MemoryType::LongTerm);
+    }
+
+    #[test]
+    fn test_create_memory_unique_ids() {
+        let id1 = create_memory("content1", MemoryType::default(), 0.5, HashMap::new()).id;
+        let id2 = create_memory("content2", MemoryType::default(), 0.5, HashMap::new()).id;
+        assert_ne!(id1, id2);
+    }
+
+    #[test]
+    fn test_create_memory_with_metadata() {
+        let mut meta = HashMap::new();
+        meta.insert("source".to_string(), serde_json::json!("user_input"));
+        let entry = create_memory("content", MemoryType::default(), 0.5, meta);
+        assert_eq!(entry.metadata.get("source").unwrap(), "user_input");
+    }
+
+    // === relevance_score 函数测试 ===
+    #[test]
+    fn test_relevance_score_empty_content() {
+        let score = relevance_score("", "query");
+        assert_eq!(score, 0.0);
+    }
+
+    #[test]
+    fn test_relevance_score_empty_query() {
+        let score = relevance_score("content", "");
+        assert_eq!(score, 0.0);
+    }
+
+    #[test]
+    fn test_relevance_score_both_empty() {
+        let score = relevance_score("", "");
+        assert_eq!(score, 0.0);
+    }
+
+    #[test]
+    fn test_relevance_score_full_match() {
+        // "python rust" 完全匹配 "python rust"
+        let score = relevance_score("python rust", "python rust");
+        assert_eq!(score, 1.0);
+    }
+
+    #[test]
+    fn test_relevance_score_partial_match() {
+        // 单词查询 "python" 命中 content（1/1 = 1.0）
+        let score = relevance_score("python rust", "python");
+        assert_eq!(score, 1.0);
+    }
+
+    #[test]
+    fn test_relevance_score_no_match() {
+        let score = relevance_score("python rust", "java");
+        assert_eq!(score, 0.0);
+    }
+
+    #[test]
+    fn test_relevance_score_case_insensitive() {
+        let score = relevance_score("Python Rust", "PYTHON RUST");
+        assert_eq!(score, 1.0);
+    }
+
+    #[test]
+    fn test_relevance_score_partial_case_match() {
+        let score = relevance_score("Hello World", "hello");
+        assert_eq!(score, 1.0);
+    }
+
+    #[test]
+    fn test_relevance_score_multiple_terms() {
+        // "python rust go" 匹配 "python rust" (2/2 = 1.0)
+        let score = relevance_score("python rust go", "python rust");
+        assert_eq!(score, 1.0);
+    }
+
+    #[test]
+    fn test_relevance_score_one_of_two_terms() {
+        // "python rust" 匹配 "python java" (1/2 = 0.5)
+        let score = relevance_score("python rust", "python java");
+        assert_eq!(score, 0.5);
+    }
+
+    #[test]
+    fn test_relevance_score_whitespace_handling() {
+        // 多个空格/tab 应该被正确处理
+        let score = relevance_score("python    rust", "python rust");
+        assert_eq!(score, 1.0);
+    }
+
+    // === RememberResult 结构测试 ===
+    #[test]
+    fn test_remember_result_fields() {
+        let result = RememberResult {
+            id: 42,
+            memory_type: MemoryType::LongTerm,
+            importance: 0.9,
+        };
+        assert_eq!(result.id, 42);
+        assert_eq!(result.memory_type, MemoryType::LongTerm);
+        assert_eq!(result.importance, 0.9);
+    }
+
+    // === RecallResult 结构测试 ===
+    #[test]
+    fn test_recall_result_fields() {
+        let entry = create_memory("test", MemoryType::default(), 0.5, HashMap::new());
+        let result = RecallResult {
+            memories: vec![entry],
+            total: 1,
+        };
+        assert_eq!(result.total, 1);
+        assert_eq!(result.memories.len(), 1);
+    }
+
+    #[test]
+    fn test_recall_result_empty() {
+        let result = RecallResult {
+            memories: vec![],
+            total: 0,
+        };
+        assert_eq!(result.total, 0);
+        assert!(result.memories.is_empty());
+    }
+}

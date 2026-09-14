@@ -211,3 +211,175 @@ impl Authorizer for RbacAuthorizer {
         Ok(AuthzDecision::Deny)
     }
 }
+
+#[cfg(test)]
+mod authorizer_tests {
+    use super::*;
+    use crate::rbac::model::{Permission, Resource, Role};
+    use std::collections::HashMap;
+
+    fn principal(roles: Vec<&str>, enabled: bool) -> Principal {
+        let mut p = Principal::anonymous();
+        p.id = "u1".into();
+        p.roles = roles.iter().map(|s| s.to_string()).collect();
+        p.enabled = enabled;
+        p
+    }
+
+    fn ctx(op: DsqpOperation, table: &str) -> AuthorizationContext {
+        AuthorizationContext {
+            operation: op,
+            table: table.into(),
+            row_keys: vec![],
+            row_owner_values: vec![],
+        }
+    }
+
+    fn perm(privilege: Privilege, resource: Resource, grantable: bool) -> Permission {
+        Permission { privilege, resource, grantable }
+    }
+
+    // === DenyAllAuthorizer（fail-closed 占位）===
+
+    #[test]
+    fn deny_all_super_admin_allow_others_err() {
+        let a = DenyAllAuthorizer;
+        let c = ctx(DsqpOperation::Select, "t");
+        assert!(a.authorize(&Principal::super_admin("root"), &c).unwrap().is_allow());
+        // 禁用超管也拒（enabled 检查在最前）
+        let mut off = Principal::super_admin("root-off");
+        off.enabled = false;
+        assert!(matches!(a.authorize(&off, &c), Ok(AuthzDecision::Deny)));
+        // 普通主体 → Err（fail-closed 占位语义：未启用 RBAC）
+        assert!(a.authorize(&Principal::anonymous(), &c).is_err());
+    }
+
+    // === RbacAuthorizer 决策矩阵 ===
+
+    fn authz_with(roles: Vec<Role>) -> RbacAuthorizer {
+        let reg = Arc::new(RoleRegistry::default());
+        for r in roles {
+            reg.register(r);
+        }
+        RbacAuthorizer::new(reg)
+    }
+
+    #[test]
+    fn disabled_principal_denied_before_any_lookup() {
+        // enabled=false 即 Deny——即使挂着 super_admin 角色名
+        let authz = authz_with(vec![]);
+        let mut p = Principal::anonymous();
+        p.roles = vec!["super_admin".into()];
+        p.enabled = false;
+        assert!(matches!(
+            authz.authorize(&p, &ctx(DsqpOperation::Select, "t")),
+            Ok(AuthzDecision::Deny)
+        ));
+    }
+
+    #[test]
+    fn super_admin_allowed_without_roles_lookup() {
+        let authz = authz_with(vec![]);
+        assert!(
+            authz.authorize(&Principal::super_admin("root"), &ctx(DsqpOperation::DropTable, "x"))
+                .unwrap()
+                .is_allow()
+        );
+    }
+
+    #[test]
+    fn unmapped_operation_fails_closed() {
+        // 事务控制类操作不在 Privilege::from_operation 映射内 → Deny
+        let authz = authz_with(vec![]);
+        let mut p = Principal::anonymous();
+        p.roles = vec!["writer".into()];
+        let decision = authz.authorize(&p, &ctx(DsqpOperation::Begin, "t")).unwrap();
+        assert_eq!(decision, AuthzDecision::Deny);
+    }
+
+    #[test]
+    fn allow_rule_grants_matching_table_only() {
+        let role = Role {
+            name: "reader".into(),
+            permissions: vec![perm(
+                Privilege::Select,
+                Resource::Table("orders".into()),
+                true,
+            )],
+            is_builtin: false,
+        };
+        let authz = authz_with(vec![role]);
+        let mut p = Principal::anonymous();
+        p.roles = vec!["reader".into()];
+
+        assert!(authz.authorize(&p, &ctx(DsqpOperation::Select, "orders")).unwrap().is_allow());
+        assert_eq!(
+            authz.authorize(&p, &ctx(DsqpOperation::Select, "other")).unwrap(),
+            AuthzDecision::Deny,
+            "表不匹配 → fail-closed Deny"
+        );
+        assert_eq!(
+            authz.authorize(&p, &ctx(DsqpOperation::Insert, "orders")).unwrap(),
+            AuthzDecision::Deny,
+            "权限类型不匹配 → Deny"
+        );
+    }
+
+    #[test]
+    fn deny_rule_beats_allow_across_roles() {
+        // 角色A：Select orders Allow；角色B：Select orders Deny（grantable=false）
+        // → 显式拒绝优先（deny 扫描在 allow 之前，跨角色生效）
+        let a = Role {
+            name: "a".into(),
+            permissions: vec![perm(Privilege::Select, Resource::Table("orders".into()), true)],
+            is_builtin: false,
+        };
+        let b = Role {
+            name: "b".into(),
+            permissions: vec![perm(Privilege::Select, Resource::Table("orders".into()), false)],
+            is_builtin: false,
+        };
+        let authz = authz_with(vec![a, b]);
+        let mut p = Principal::anonymous();
+        p.roles = vec!["a".into(), "b".into()];
+        assert_eq!(
+            authz.authorize(&p, &ctx(DsqpOperation::Select, "orders")).unwrap(),
+            AuthzDecision::Deny,
+            "deny 优先于 allow"
+        );
+    }
+
+    #[test]
+    fn unknown_role_is_silent_miss_then_fail_closed() {
+        let authz = authz_with(vec![]);
+        let mut p = Principal::anonymous();
+        p.roles = vec!["ghost-role".into()];
+        assert_eq!(
+            authz.authorize(&p, &ctx(DsqpOperation::Select, "t")).unwrap(),
+            AuthzDecision::Deny
+        );
+    }
+
+    #[test]
+    fn wildcard_resource_covers_any_table() {
+        let role = Role {
+            name: "all-reader".into(),
+            permissions: vec![perm(Privilege::Select, Resource::Cluster, true)],
+            is_builtin: false,
+        };
+        let authz = authz_with(vec![role]);
+        let mut p = Principal::anonymous();
+        p.roles = vec!["all-reader".into()];
+        assert!(authz.authorize(&p, &ctx(DsqpOperation::Select, "anything")).unwrap().is_allow());
+    }
+
+    // === AuthorizationContext Default ===
+
+    #[test]
+    fn context_default_shape() {
+        let c = AuthorizationContext::default();
+        assert_eq!(c.operation, DsqpOperation::Insert, "默认 Insert（最常见写）");
+        assert!(c.table.is_empty() && c.row_keys.is_empty() && c.row_owner_values.is_empty());
+        let _unused: HashMap<String, i64> = HashMap::new();
+    }
+}

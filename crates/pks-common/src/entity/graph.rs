@@ -13,9 +13,10 @@
 use std::collections::HashMap;
 
 use crate::entity::entity_def::EntityDef;
+use crate::entity::relation::RelationDef;
 
 /// 关系图中的一条有向边
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RelationEdge {
     pub target_table: String,
     pub source_key: String,
@@ -37,6 +38,10 @@ pub struct JoinHop {
 pub struct RelationGraph {
     /// table_name → 出边列表
     pub adjacency: parking_lot::RwLock<HashMap<String, Vec<RelationEdge>>>,
+    /// table_name → 关系声明原件（§3.3 反向边推断的唯一事实源）。
+    /// adjacency 里的正向/反向边结构上不可区分，重注册/删除时无法只清其一，
+    /// 必须以声明原件全量重建（注册顺序无关性依赖于此）。
+    relations_raw: parking_lot::RwLock<HashMap<String, Vec<RelationDef>>>,
 }
 
 impl RelationGraph {
@@ -44,54 +49,85 @@ impl RelationGraph {
     pub fn new() -> Self {
         Self {
             adjacency: parking_lot::RwLock::new(HashMap::new()),
+            relations_raw: parking_lot::RwLock::new(HashMap::new()),
         }
+    }
+
+    /// 以 relations_raw 为事实源重建 table 的邻接 entry：
+    /// 正向边（本表声明）+ 反向边（所有其他表声明指向本表，keys 互换），去重。
+    fn rebuild_entry(
+        &self,
+        adj: &mut HashMap<String, Vec<RelationEdge>>,
+        table: &str,
+    ) {
+        let raw = self.relations_raw.read();
+        let mut edges: Vec<RelationEdge> = raw
+            .get(table)
+            .map(|rels| {
+                rels.iter()
+                    .map(|r| RelationEdge {
+                        target_table: r.target_table.clone(),
+                        source_key: r.key.clone(),
+                        target_key: r.target_key.clone(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (src, rels) in raw.iter() {
+            for r in rels {
+                // 自环（表指向自己）同样按 §3.3 生成反向自边（与旧实现的
+                // entry 推导一致：正向 1 条 + 反向自边 1 条）。
+                if r.target_table == table {
+                    let back = RelationEdge {
+                        target_table: src.clone(),
+                        source_key: r.target_key.clone(),
+                        target_key: r.key.clone(),
+                    };
+                    if !edges.contains(&back) {
+                        edges.push(back);
+                    }
+                }
+            }
+        }
+        adj.insert(table.to_string(), edges);
     }
 
     /// 注册表的所有出边
     pub(super) fn register_entity(&self, def: &EntityDef) {
+        // 先落关系声明原件，再全量重建本表 + 被指向表的 entry。
+        // 旧实现 adj.insert 直接覆盖：若被指向表先注册（其反向边由指向方
+        // 写入），后被指向方注册时正向空边把反向边覆盖丢失（prop_register_
+        // preserves_structure 抓到的注册序依赖 bug），改全量重建后与序无关。
+        self.relations_raw.write().insert(
+            def.table_name.clone(),
+            def.relations.values().cloned().collect(),
+        );
         let mut adj = self.adjacency.write();
-        let edges: Vec<RelationEdge> = def
-            .relations
-            .values()
-            .map(|r| RelationEdge {
-                target_table: r.target_table.clone(),
-                source_key: r.key.clone(),
-                target_key: r.target_key.clone(),
-            })
-            .collect();
-        adj.insert(def.table_name.clone(), edges);
-        // DSQP spec §3.3 自动推断：关联是双向可用的——orders 声明
-        // user_id→users.id 后，从 users 侧投影 orders.* 同样必须可 JOIN
-        //（反向边：source_key/target_key 互换）。缺反向边时 users→orders 的
-        // BFS 邻接表为空，点号跨表投影整体断链。
+        self.rebuild_entry(&mut adj, &def.table_name);
         for r in def.relations.values() {
-            let back = adj.entry(r.target_table.clone()).or_default();
-            if !back
-                .iter()
-                .any(|e| e.target_table == def.table_name && e.source_key == r.target_key)
-            {
-                back.push(RelationEdge {
-                    target_table: def.table_name.clone(),
-                    source_key: r.target_key.clone(),
-                    target_key: r.key.clone(),
-                });
+            if r.target_table != def.table_name {
+                self.rebuild_entry(&mut adj, &r.target_table);
             }
         }
     }
 
     /// 移除表节点及其关联边
     pub(super) fn remove_table(&self, table: &str) {
+        self.relations_raw.write().remove(table);
         let mut adj = self.adjacency.write();
         adj.remove(table);
-        // 同时移除其他表中指向该表的入边
-        for edges in adj.values_mut() {
-            edges.retain(|e| e.target_table != table);
+        // 剩余表全量重建：被删表声明的反向边贡献随事实源消失，
+        // 直接指向被删表的边也在重建中被剔除。
+        let tables: Vec<String> = adj.keys().cloned().collect();
+        for t in tables {
+            self.rebuild_entry(&mut adj, &t);
         }
     }
 
     /// 清空所有边
     pub(super) fn clear(&self) {
         self.adjacency.write().clear();
+        self.relations_raw.write().clear();
     }
 
     /// 从持久化文件加载实体时，恢复其所有出边（供 entity_persist.rs 调用）。

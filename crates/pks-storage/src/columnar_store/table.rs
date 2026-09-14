@@ -293,8 +293,22 @@ impl ColumnarTable {
         if row_idx >= self.row_count {
             return None;
         }
-        let block_idx = row_idx / BLOCK_SIZE;
-        let offset = row_idx % BLOCK_SIZE;
+        // 块不保证均匀满（逐行 insert → 每次Flush一块1行；批量 → 每块 BLOCK_SIZE 行）。
+        // 按 (block, offset) 定位须经各列块前缀和求全局行号——所有列的块行数
+        // 布局一致（同次 flush 同切分），取首列定位。
+        let first_col = self.schema.columns.first()?;
+        let blocks = self.columns.get(&first_col.name)?;
+        let mut remaining = row_idx;
+        let mut located: Option<(usize, usize)> = None;
+        for (bi, block) in blocks.iter().enumerate() {
+            let n = block.row_count;
+            if remaining < n {
+                located = Some((bi, remaining));
+                break;
+            }
+            remaining -= n;
+        }
+        let (block_idx, offset) = located?;
 
         let mut result = HashMap::new();
         for col_def in &self.schema.columns {

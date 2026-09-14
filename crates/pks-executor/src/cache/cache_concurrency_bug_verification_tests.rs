@@ -218,10 +218,11 @@ fn test_bug_memory_exhaustion_attack() {
 
 #[test]
 fn test_bug_counter_overflow_attack() {
-    // 测试命中计数器溢出
-
-    // 清空计数器（如果可能）
-    clear();
+    // 测试命中计数器溢出。
+    // 隔离性修正（2026-09-09）：原开头 clear() 打在共享 RC_CM 上会踢掉并发
+    // 邻居的条目（互踢闪烁源）；且 100 万次 get 递增的是共享计数器，断言
+    // "total_hits > 0" 对邻居干扰不敏感但语义混杂。改独立实例自含计数。
+    let cm = CacheManager::with_defaults();
 
     // 创建大量命中来测试计数器
     let fp = "counter_test_query".to_string();
@@ -232,14 +233,14 @@ fn test_bug_counter_overflow_attack() {
     };
 
     // 先缓存
-    put(fp.clone(), response, None, "counter_table");
+    cm.put_result(fp.clone(), response, "counter_table");
 
     // 大量get操作来递增计数器
     for _ in 0..1_000_000 {
-        get(&fp);
+        cm.get_result(&fp);
     }
 
-    let stats = stats();
+    let stats = cm.result_stats();
     println!("命中计数器值: {}", stats.total_hits);
 
     // 检查是否溢出（如果回绕到0说明溢出）
@@ -252,11 +253,16 @@ fn test_bug_counter_overflow_attack() {
 
 #[test]
 fn test_bug_race_condition_cache_miss() {
-    // 测试缓存未命中时的竞态条件
-
+    // 测试缓存未命中时的竞态条件。
+    // 隔离性修正（2026-09-09）：共享 RC_CM 下，并发邻居测试的 clear()/invalidate
+    // 会在本测试 100 线程 put→get 之间踢掉条目 → get miss → 断言闪烁
+    // （--test-threads=2 组合跑实证 1~3 个失败随机变化）。改独立实例，
+    // 竞态猎杀目标（同 key 并发 put/get 一致性）不变。
+    let cm = std::sync::Arc::new(CacheManager::with_defaults());
     let fp = "race_test_query".to_string();
     let handles: Vec<_> = (0..100)
-        .map(|i| {
+        .map(|_| {
+            let cm = std::sync::Arc::clone(&cm);
             let fp = fp.clone();
             thread::spawn(move || {
                 let response = DsqpResponse {
@@ -266,10 +272,10 @@ fn test_bug_race_condition_cache_miss() {
                 };
 
                 // 所有线程同时尝试put同一个key
-                put(fp.clone(), response, None, "race_table");
+                cm.put_result(fp.clone(), response, "race_table");
 
                 // 然后尝试get
-                get(&fp)
+                cm.get_result(&fp)
             })
         })
         .collect();
@@ -340,7 +346,12 @@ fn test_bug_ttl_edge_cases() {
 
 #[test]
 fn test_bug_invalidate_consistency() {
-    // 测试表失效的一致性
+    // 测试表失效的一致性。
+    // 隔离性修正（2026-09-09）：原用共享 RC_CM + 开头 clear() 清邻居残留——
+    // 但 clear() 反过来会踢掉并发邻居（concurrent_clear 等）刚 put 的条目，
+    // 双方互踢导致 --test-threads=2 下随机闪烁。改独立实例后邻居污染与
+    // 互踢同时消除；moka 异步结算是真时序属性，保留预热等待。
+    let cm = CacheManager::with_defaults();
 
     // 为多个表添加缓存
     for table in 0..5 {
@@ -351,17 +362,31 @@ fn test_bug_invalidate_consistency() {
                 operation: "select".to_string(),
                 ..Default::default()
             };
-            put(fp, response, None, &format!("table_{}", table));
+            cm.put_result(fp, response, &format!("table_{}", table));
         }
     }
 
-    let before_invalidate = stats();
+    // 预热结算：丢弃若干次快照直至插入可见（上限 20 次防御死循环）
+    let mut warmed = 0;
+    for _ in 0..20 {
+        if cm.result_stats().entries >= 50 {
+            warmed += 1;
+            if warmed >= 2 {
+                break;
+            }
+        } else {
+            warmed = 0;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let before_invalidate = cm.result_stats();
     println!("失效前缓存条目: {}", before_invalidate.entries);
 
     // 失效特定表
-    invalidate_table("table_0");
+    cm.invalidate_table("table_0");
 
-    let after_invalidate = stats();
+    let after_invalidate = cm.result_stats();
     println!("失效后缓存条目: {}", after_invalidate.entries);
 
     // 应该减少了约10个条目
@@ -376,7 +401,11 @@ fn test_bug_invalidate_consistency() {
 
 #[test]
 fn test_bug_concurrent_clear() {
-    // 测试并发clear操作
+    // 测试并发clear操作。
+    // 隔离性修正（2026-09-09）：本测试的 clear() 打在共享 RC_CM 上会把并发
+    // 邻居（invalidate_consistency/race_condition 等）的条目一并踢掉（互踢
+    // 闪烁源）。改独立实例，clear 并发语义猎杀目标不变。
+    let cm = std::sync::Arc::new(CacheManager::with_defaults());
 
     // 先填充缓存
     for i in 0..100 {
@@ -386,14 +415,15 @@ fn test_bug_concurrent_clear() {
             operation: "select".to_string(),
             ..Default::default()
         };
-        put(fp, response, None, "clear_table");
+        cm.put_result(fp, response, "clear_table");
     }
 
     let handles: Vec<_> = (0..10)
         .map(|_| {
-            thread::spawn(|| {
+            let cm = std::sync::Arc::clone(&cm);
+            thread::spawn(move || {
                 // 同时执行多个clear操作
-                clear();
+                cm.clear_results();
                 thread::sleep(Duration::from_millis(1));
 
                 // clear后立即添加新数据
@@ -403,7 +433,7 @@ fn test_bug_concurrent_clear() {
                     operation: "select".to_string(),
                     ..Default::default()
                 };
-                put(fp, response, None, "new_table");
+                cm.put_result(fp, response, "new_table");
             })
         })
         .collect();
@@ -412,7 +442,7 @@ fn test_bug_concurrent_clear() {
         handle.join().unwrap();
     }
 
-    let final_stats = stats();
+    let final_stats = cm.result_stats();
     println!("并发clear后缓存条目: {}", final_stats.entries);
     assert!(final_stats.entries < 1000, "并发clear后缓存条目异常多");
 }
@@ -468,10 +498,15 @@ fn test_bug_key_collisions_and_special_chars() {
 
 #[test]
 fn test_bug_stats_race_condition() {
-    // 测试统计信息获取的竞态条件
+    // 测试统计信息获取的竞态条件。
+    // 隔离性修正：共享静态 RC_CM 会累积其他并发测试的残留条目（TTL 60s 内
+    // 不清），`entries <= 100` 断言在共享实例下本质不可靠——改用独立实例，
+    // 只验证本测试自身的并发 put/get/stats 行为（Bug #10 的猎杀目标不变）。
+    let cm = std::sync::Arc::new(CacheManager::with_defaults());
 
     let handles: Vec<_> = (0..100)
         .map(|i| {
+            let cm = std::sync::Arc::clone(&cm);
             thread::spawn(move || {
                 if i % 3 == 0 {
                     // 缓存操作
@@ -481,16 +516,16 @@ fn test_bug_stats_race_condition() {
                         operation: "select".to_string(),
                         ..Default::default()
                     };
-                    put(fp, response, None, "stats_table");
+                    cm.put_result(fp, response, "stats_table");
                     None
                 } else if i % 3 == 1 {
                     // get操作（递增计数器）
                     let fp = "stats_test_0".to_string();
-                    get(&fp);
+                    cm.get_result(&fp);
                     None
                 } else {
                     // 获取统计信息
-                    Some(stats())
+                    Some(cm.result_stats())
                 }
             })
         })

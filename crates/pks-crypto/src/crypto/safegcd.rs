@@ -44,8 +44,8 @@ use crypto_bigint::{Odd, Uint};
 /// # 示例
 ///
 /// ```
-/// use pks_db::crypto::safegcd::safegcd_modinv;
-/// use pks_db::crypto::big_int::U256;
+/// use pks_crypto::crypto::safegcd::safegcd_modinv;
+/// use pks_crypto::crypto::big_int::U256;
 ///
 /// let p = U256::new(0xFFFFFFFFFFFFFFFF, 0xFFFFFFFF00000000, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFEFFFFFFFF);
 /// let a = U256::new(0x123456789ABCDEF0, 0, 0, 0);

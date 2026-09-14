@@ -86,6 +86,9 @@ pub struct PksScanExec {
     /// 这是 DataFusion `DynamicFilterPhysicalExpr` 的消费端接线：PksScanExec
     /// 持有 Arc 引用使 `is_used()=true`，join 侧才会真正计算并下推 bounds。
     dyn_filters: Vec<Arc<dyn datafusion::physical_expr::PhysicalExpr>>,
+    /// P3（RLS lazy 通道）：归属白名单（`_pks_owner ∈ allowed` 才放行）。
+    /// None = 无归属约束。chunk 层裁剪（转换前），hidden 列不进 Arrow schema。
+    owner_allowed: Option<Vec<String>>,
     /// plan39 S12：扫描解码可观测性。S11 Q1 拆账暴露本算子 metrics 空白
     /// （75% 端到端靠减法推出）——`elapsed_compute`（解码+转换 CPU）+ 
     /// `output_rows`（物化行数）按分区累计，EXPLAIN ANALYZE 直读。
@@ -116,6 +119,7 @@ impl PksScanExec {
             properties,
             predicates: Vec::new(),
             dyn_filters: Vec::new(),
+            owner_allowed: None,
             metrics: ExecutionPlanMetricsSet::new(),
         }
     }
@@ -150,8 +154,18 @@ impl PksScanExec {
             properties,
             predicates,
             dyn_filters: Vec::new(),
+            owner_allowed: None,
             metrics: ExecutionPlanMetricsSet::new(),
         }
+    }
+
+    /// P3（RLS lazy 通道）：注入归属白名单——流式扫描逐 chunk 裁掉
+    /// `_pks_owner` 不在白名单内的行（chunk 层有 hidden 列数据，裁剪在
+    /// chunk→Arrow 转换前做，owner 列天然不暴露给 DataFusion）。
+    /// None = 无归属约束（超管/off 档，原行为）。
+    pub fn with_owner_allowed(mut self, allowed: Vec<String>) -> Self {
+        self.owner_allowed = (!allowed.is_empty()).then_some(allowed);
+        self
     }
 
     /// 分区数（两种源统一口径）
@@ -201,7 +215,8 @@ impl PksScanExec {
                     let is_placeholder =
                         desc.contains("Boolean(true)");
                     if !is_placeholder {
-                        eprintln!("[S13v2] REAL filter arrived: {desc}");
+                        // P2x：S13 诊断探针转 tracing::debug（原 eprintln 直刷 stderr）
+                        tracing::debug!(filter = %desc, "S13: real (non-placeholder) dynamic filter arrived");
                     } else {
                         // 占位：不置位 S13_REAL_SEEN，继续等下一次
                         S13_REAL_SEEN.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -330,6 +345,10 @@ impl ExecutionPlan for PksScanExec {
                 let predicates = self.predicates.clone();
                 // plan39 S8：join 动态过滤（build 侧 min/max），batch 产出后应用
                 let dyn_filters = self.dyn_filters.clone();
+                // P3（RLS lazy 通道）：归属白名单 chunk 层裁剪（权威过滤——
+                // owner 列是 hidden 列不在 Arrow schema，FilterExec 无法兜底，
+                // 必须在此裁净；裁不动 = 安全失败直接报错而非放行）
+                let owner_allowed = self.owner_allowed.clone();
                 // plan39 S12：解码可观测性（每块转换计时累计）
                 let baseline = BaselineMetrics::new(&self.metrics, partition);
                 // unfold 状态 = Option<ColumnarChunk>：Some = 缓存待转换，None = 需从流取
@@ -341,6 +360,7 @@ impl ExecutionPlan for PksScanExec {
                         let schema = Arc::clone(&schema);
                         let predicates = predicates.clone();
                         let dyn_filters = dyn_filters.clone();
+                        let owner_allowed = owner_allowed.clone();
                         let baseline = baseline.clone();
                         async move {
                             let chunk = match stash_opt.take() {
@@ -359,6 +379,25 @@ impl ExecutionPlan for PksScanExec {
                                 },
                             };
                             let _timer = baseline.elapsed_compute().timer();
+                            // P3：归属裁剪先于谓词裁剪（权威安全过滤）。
+                            // 无归属约束直通；chunk 缺 owner 列 = schema 违约
+                            //（白名单在则表必有归属列），fail-closed 报错。
+                            let chunk = match &owner_allowed {
+                                None => chunk,
+                                Some(allowed) => {
+                                    match owner_prune_chunk(chunk, allowed) {
+                                        Ok(pruned) => pruned,
+                                        Err(e) => {
+                                            return Some((
+                                                Err(DataFusionError::Execution(format!(
+                                                    "PksScanExec: owner filtering failed: {e}"
+                                                ))),
+                                                None,
+                                            ))
+                                        }
+                                    }
+                                }
+                            };
                             let chunk = if predicates.is_empty() {
                                 chunk
                             } else {
@@ -424,9 +463,12 @@ impl ExecutionPlan for PksScanExec {
         _config: &datafusion::config::ConfigOptions,
     ) -> Result<datafusion::physical_plan::filter_pushdown::FilterDescription> {
         use datafusion::physical_plan::filter_pushdown::FilterDescription;
-        if std::env::var("PKS_S8_DEBUG").is_ok() {
-            eprintln!("[S8] PksScanExec.gather phase={:?} parents={}", _phase, parent_filters.len());
-        }
+        // P2x：S8 诊断探针转 tracing::debug（原 eprintln + PKS_S8_DEBUG 环境门）
+        tracing::debug!(
+            phase = ?_phase,
+            parents = parent_filters.len(),
+            "PksScanExec gather_filters_for_pushdown"
+        );
         Ok(FilterDescription::all_unsupported(
             &parent_filters,
             &self.children(),
@@ -456,30 +498,28 @@ impl ExecutionPlan for PksScanExec {
                         .map(|_| Arc::clone(&f.filter))
                 })
                 .collect();
-        if std::env::var("PKS_S8_DEBUG").is_ok() {
-            // S13 探针：dump 每个 dyn filter 的 inner 表达式类型——判定 DF55
-            // membership（InList/Map）下推是否抵达 scan 侧，还是仍只有
-            // min/max 区间（BinaryExpr）。纯诊断，不影响行为。
-            for (i, f) in dyn_filters.iter().enumerate() {
-                let inner_desc = f
-                    .downcast_ref::<
-                        datafusion::physical_plan::expressions::DynamicFilterPhysicalExpr,
-                    >()
-                    .map(|df| {
-                        df.current()
-                            .map(|e| format!("{:?}", e))
-                            .unwrap_or_else(|e| format!("<err {e}>"))
-                    })
-                    .unwrap_or_else(|| "<not-dyn>".into());
-                eprintln!("[S8] dyn_filter[{i}] inner={inner_desc}");
-            }
-            eprintln!(
-                "[S8] PksScanExec.handle phase={:?} parents={} dyn_found={}",
-                _phase,
-                child_pushdown_result.parent_filters.len(),
-                dyn_filters.len()
-            );
+        // P2x：S8/S13 诊断探针转 tracing::debug（原 eprintln + PKS_S8_DEBUG 环境
+        // 门，直刷 stderr）。S13 探针意图保留：dump 每个 dyn filter 的 inner 表达式
+        // 类型——判定 DF55 membership（InList/Map）下推是否抵达 scan 侧，纯诊断。
+        for (i, f) in dyn_filters.iter().enumerate() {
+            let inner_desc = f
+                .downcast_ref::<
+                    datafusion::physical_plan::expressions::DynamicFilterPhysicalExpr,
+                >()
+                .map(|df| {
+                    df.current()
+                        .map(|e| format!("{:?}", e))
+                        .unwrap_or_else(|e| format!("<err {e}>"))
+                })
+                .unwrap_or_else(|| "<not-dyn>".into());
+            tracing::debug!(idx = i, inner = %inner_desc, "S8: dynamic filter inner expr");
         }
+        tracing::debug!(
+            phase = ?_phase,
+            parents = child_pushdown_result.parent_filters.len(),
+            dyn_found = dyn_filters.len(),
+            "PksScanExec handle_child_pushdown_result"
+        );
         // plan39 S8（2026-08-30 实测后默认关闭）：min/max 区间型 dyn filter 对
         // TPC-H 连续键值域（l_orderkey 全表覆盖）裁 0 行，纯付每批 evaluate 税
         // ——Q18 174→205ms 负优化。协议接线保留：等 DataFusion membership
@@ -698,4 +738,77 @@ impl PksScanExec {
             futures::stream::once(fut),
         )))
     }
+}
+
+/// P3（RLS lazy 通道）：chunk 层归属白名单裁剪。
+///
+/// `_pks_owner` 列必须存在（白名单注入前提 = 表有归属列）；逐行取 VarStr/Compact
+/// 现值，不在白名单的行被裁掉。owner 列是 hidden 列（不在 Arrow schema、
+/// FilterExec 无法兜底）——此处是权威过滤，任何结构异常都以 Err 终止而非放行。
+fn owner_prune_chunk(
+    chunk: crate::storage::pks_backend::ColumnarChunk,
+    allowed: &[String],
+) -> std::result::Result<crate::storage::pks_backend::ColumnarChunk, String> {
+    use crate::storage::pks_backend::ChunkColumn;
+    let owner_idx = chunk
+        .field_names
+        .iter()
+        .position(|nm| nm == crate::auth::OWNER_FIELD)
+        .ok_or_else(|| {
+            format!(
+                "owner column '{}' missing from chunk (fields={:?})",
+                crate::auth::OWNER_FIELD,
+                chunk.field_names
+            )
+        })?;
+    let n = chunk.num_rows();
+    let allowed_set: std::collections::HashSet<&str> =
+        allowed.iter().map(|s| s.as_str()).collect();
+    let is_allowed = |i: usize| -> Result<bool, String> {
+        let col = chunk
+            .columns
+            .get(owner_idx)
+            .ok_or_else(|| "owner column index out of range".to_string())?;
+        match col {
+            ChunkColumn::VarStr {
+                bytes,
+                offsets,
+                nulls,
+            } => {
+                if nulls.bits().get(i).copied().unwrap_or(true) {
+                    return Ok(false); // owner NULL = 无归属，白名单语义下拒绝
+                }
+                let start = *offsets.get(i).ok_or("offsets underflow")? as usize;
+                let end = *offsets.get(i + 1).ok_or("offsets overflow")? as usize;
+                let s = std::str::from_utf8(&bytes[start..end]).map_err(|e| e.to_string())?;
+                Ok(allowed_set.contains(s))
+            }
+            ChunkColumn::Compact(vals) => match vals.get(i) {
+                Some(crate::storage::pks_backend::CompactValue::SmallStr(s)) => {
+                    Ok(allowed_set.contains(s.as_str()))
+                }
+                Some(crate::storage::pks_backend::CompactValue::String(s)) => {
+                    Ok(allowed_set.contains(s.as_str()))
+                }
+                Some(crate::storage::pks_backend::CompactValue::Null) => Ok(false),
+                Some(other) => Err(format!(
+                    "owner column has non-string value: {other:?}"
+                )),
+                None => Ok(false),
+            },
+            _ => Err("owner column has unsupported chunk variant".to_string()),
+        }
+    };
+    // 快路径：全存活原样返回（零拷贝）
+    let mut live: Vec<usize> = Vec::with_capacity(n);
+    for i in 0..n {
+        if is_allowed(i)? {
+            live.push(i);
+        }
+    }
+    if live.len() == n {
+        return Ok(chunk);
+    }
+    crate::datafusion::arrow_conv::prune_chunk_by_rows(&chunk, &live)
+        .ok_or_else(|| "prune_chunk_by_rows unsupported for this chunk variant".to_string())
 }

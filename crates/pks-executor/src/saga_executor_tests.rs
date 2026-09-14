@@ -325,7 +325,9 @@ fn recover_corrupted_body_returns_error() {
     assert!(result.is_err());
 }
 
-/// recover_incomplete 在合法记录后遇到截断（UnexpectedEof）时停止读取。
+/// 撕裂长度前缀（半个前缀）→ fail-loud Err（50f4b9fd 语义：拒绝静默丢数据，
+/// "recovery requires manual inspection"）。旧契约"忽略截断尾部返回已读条目"
+/// 已废弃——静默忽略可能丢掉写中断的最后一条记录。
 #[test]
 fn recover_stops_on_truncated_tail() {
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
@@ -333,7 +335,7 @@ fn recover_stops_on_truncated_tail() {
 
     // 先写一条合法记录
     SagaExecutor::write_journal_entry(&path, &make_entry("s1", "a", 0, true)).expect("写入失败");
-    // 追加 2 字节垃圾（不足 4 字节长度前缀）→ UnexpectedEof → break
+    // 追加 2 字节垃圾（不足 4 字节长度前缀）→ torn prefix → Err（fail-loud）
     let mut f = std::fs::OpenOptions::new()
         .append(true)
         .open(&path)
@@ -341,9 +343,21 @@ fn recover_stops_on_truncated_tail() {
     use std::io::Write;
     f.write_all(&[0xAB, 0xCD]).expect("追加垃圾失败");
 
-    let recovered = SagaExecutor::recover_incomplete(&path).expect("应返回 Ok");
-    // 合法记录读出，尾部截断被忽略
-    assert_eq!(recovered.len(), 1);
+    let err = SagaExecutor::recover_incomplete(&path)
+        .expect_err("撕裂前缀必须显式报错（50f4b9fd fail-loud 契约）");
+    let msg = err.to_string();
+    assert!(msg.contains("torn length prefix"), "错误应指明撕裂：{msg}");
+    // 干净 EOF（无追加）仍应 Ok 返回全部记录——对照锚
+    let clean = SagaExecutor::recover_incomplete(
+        &{
+            let p2 = tmp.path().join("clean.jrl");
+            SagaExecutor::write_journal_entry(&p2, &make_entry("s1", "a", 0, true))
+                .expect("写入失败");
+            p2
+        },
+    )
+    .expect("干净 journal 应 Ok");
+    assert_eq!(clean.len(), 1);
 }
 
 /// write_journal_entry 对无法打开的路径返回错误。

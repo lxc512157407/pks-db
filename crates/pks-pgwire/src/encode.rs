@@ -160,3 +160,113 @@ pub(crate) fn record_batches_to_data_rows(
     }
     Ok(rows)
 }
+
+// ============================================================================
+// plan41 §11.18 第二轮：encode 层属性测试（追加于文件尾，不触碰既有行）
+//
+// 属性面：
+// 1. arrow_type_to_pg 类型映射确定性 + 标量数值不降级 TEXT（驱动按 OID 强解码）
+// 2. value_to_text 数值文本保真：i64/f64 文本表示可无损 parse 回原值
+// 3. value_to_text UTF-8 零转换透传
+// 4. record_batches_to_data_rows 行数守恒 + max_rows 截断单调
+// ============================================================================
+#[cfg(all(test, feature = "pg-wire"))]
+mod encode_proptests {
+    use super::*;
+    use arrow::array::{ArrayRef, BooleanArray, Float64Array, Int64Array, StringArray};
+    use arrow::datatypes::{Field, Schema};
+    use proptest::prelude::*;
+
+    proptest! {
+        /// 属性 1：类型映射确定性 + 标量数值不降级
+        #[test]
+        fn prop_type_mapping_scalar_never_text(_v in proptest::num::i64::ANY) {
+            for dt in [
+                DataType::Boolean, DataType::Int8, DataType::Int16, DataType::Int32,
+                DataType::Int64, DataType::Float32, DataType::Float64,
+                DataType::Utf8, DataType::Date32,
+            ] {
+                prop_assert_eq!(arrow_type_to_pg(&dt), arrow_type_to_pg(&dt));
+            }
+            prop_assert_ne!(arrow_type_to_pg(&DataType::Int64), PgType::TEXT);
+            prop_assert_ne!(arrow_type_to_pg(&DataType::Float64), PgType::TEXT);
+            prop_assert_ne!(arrow_type_to_pg(&DataType::Boolean), PgType::TEXT);
+            prop_assert_eq!(arrow_type_to_pg(&DataType::Int64), PgType::INT8);
+            prop_assert_eq!(arrow_type_to_pg(&DataType::Float64), PgType::FLOAT8);
+            prop_assert_eq!(arrow_type_to_pg(&DataType::Utf8), PgType::TEXT);
+            // 未知容器类型保守降级 TEXT
+            prop_assert_eq!(
+                arrow_type_to_pg(&DataType::List(Arc::new(Field::new("i", DataType::Int64, true)))),
+                PgType::TEXT
+            );
+        }
+
+        /// 属性 2：i64 文本保真
+        #[test]
+        fn prop_int64_text_roundtrip(v in proptest::num::i64::ANY) {
+            let arr = Int64Array::from(vec![Some(v)]);
+            let text = value_to_text(&arr, &DataType::Int64, 0);
+            prop_assert_eq!(text.parse::<i64>(), Ok(v), "i64 text must roundtrip");
+        }
+
+        /// 属性 2b：f64 文本保真（有限值）
+        #[test]
+        fn prop_f64_text_roundtrip(v in proptest::num::f64::NORMAL) {
+            let arr = Float64Array::from(vec![Some(v)]);
+            let text = value_to_text(&arr, &DataType::Float64, 0);
+            let parsed = text.parse::<f64>().unwrap_or(f64::NAN);
+            prop_assert!(
+                parsed == v || (parsed - v).abs() <= f64::EPSILON * v.abs().max(1.0),
+                "f64 text must roundtrip: {v} -> {text}"
+            );
+        }
+
+        /// 属性 3：UTF-8 零转换透传
+        #[test]
+        fn prop_utf8_passthrough(s in "[\\x20-\\x7e\\u{4e00}-\\u{9fff}]{0,20}") {
+            let arr = StringArray::from(vec![Some(s.clone())]);
+            let text = value_to_text(&arr, &DataType::Utf8, 0);
+            prop_assert_eq!(text, s);
+        }
+    }
+
+    /// 属性 4：行数守恒 + max_rows 截断单调
+    #[test]
+    fn row_count_and_max_rows_truncation() {
+        let schema = Arc::new(Schema::new(vec![Field::new("v", DataType::Int64, true)]));
+        let make_batch = |n: i64| -> RecordBatch {
+            let values: Vec<Option<i64>> = (0..n).map(|i| Some(i)).collect();
+            let col: ArrayRef = Arc::new(Int64Array::from(values));
+            RecordBatch::try_new(schema.clone(), vec![col]).unwrap()
+        };
+        let batches = vec![make_batch(7), make_batch(5)];
+
+        let all = record_batches_to_data_rows(&batches, &schema, usize::MAX).unwrap();
+        assert_eq!(all.len(), 12, "row count must equal sum of batch rows");
+
+        for cap in [0usize, 1, 3, 12, 20] {
+            let rows = record_batches_to_data_rows(&batches, &schema, cap).unwrap();
+            assert!(rows.len() <= cap, "cap {cap} violated: {}", rows.len());
+        }
+        let capped = record_batches_to_data_rows(&batches, &schema, 4).unwrap();
+        assert_eq!(capped.len(), 4, "cap 4 must yield exactly 4");
+    }
+
+    /// 布尔 PG 文本惯例：true→"t" / false→"f"
+    #[test]
+    fn boolean_pg_text_convention() {
+        let arr = BooleanArray::from(vec![Some(true), Some(false)]);
+        assert_eq!(value_to_text(&arr, &DataType::Boolean, 0), "t");
+        assert_eq!(value_to_text(&arr, &DataType::Boolean, 1), "f");
+    }
+
+    /// NULL 行编码不 panic 且行数正确（NULL → PG NULL 短路路径）
+    #[test]
+    fn null_values_encode_as_pg_null() {
+        let schema = Arc::new(Schema::new(vec![Field::new("v", DataType::Int64, true)]));
+        let col: ArrayRef = Arc::new(Int64Array::from(vec![None::<i64>, Some(42)]));
+        let batch = RecordBatch::try_new(schema.clone(), vec![col]).unwrap();
+        let rows = record_batches_to_data_rows(&[batch], &schema, 10).unwrap();
+        assert_eq!(rows.len(), 2);
+    }
+}

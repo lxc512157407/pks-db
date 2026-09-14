@@ -61,6 +61,20 @@ mod field_query;
 mod get;
 mod insert;
 mod mod_helpers;
+#[cfg(test)]
+mod mod_helpers_tests;
+#[cfg(test)]
+mod direct_scan_more_tests;
+#[cfg(test)]
+mod open_recovery_tests;
+#[cfg(test)]
+mod namespace_mgmt_tests;
+#[cfg(test)]
+mod scan_iter_tests;
+#[cfg(test)]
+mod insert_many_tests;
+#[cfg(test)]
+mod value_reader_paths_tests;
 mod namespace;
 mod namespace_mgmt;
 mod open;
@@ -350,3 +364,5 @@ impl PksEngine {
         Ok(())
     }
 }
+#[cfg(test)]
+mod engine_layer_tests;

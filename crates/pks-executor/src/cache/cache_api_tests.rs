@@ -113,14 +113,12 @@ fn test_cache_get_nonexistent() {
 
 #[test]
 fn test_cache_clear() {
-    // Arrange: 先添加一些缓存，使用唯一指纹
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-
-    let fp1 = format!("fp_clear_1_{}", timestamp);
-    let fp2 = format!("fp_clear_2_{}", timestamp);
+    // 隔离性修正（2026-09-09）：clear() 打在共享 RC_CM 上会把并发邻居测试
+    // （如 empty_string_fingerprint）刚 put 的条目一并踢掉（实测闪烁）。
+    // 改独立实例，clear 语义猎杀目标不变。
+    let cm = CacheManager::with_defaults();
+    let fp1 = "fp_clear_1".to_string();
+    let fp2 = "fp_clear_2".to_string();
 
     let mut data_vec1 = Vec::new();
     let mut data1 = HashMap::new();
@@ -131,7 +129,7 @@ fn test_cache_clear() {
         data: data_vec1,
         ..Default::default()
     };
-    put(fp1.clone(), response1, None, "table1");
+    cm.put_result(fp1.clone(), response1, "table1");
 
     let mut data_vec2 = Vec::new();
     let mut data2 = HashMap::new();
@@ -142,30 +140,27 @@ fn test_cache_clear() {
         data: data_vec2,
         ..Default::default()
     };
-    put(fp2.clone(), response2, None, "table2");
+    cm.put_result(fp2.clone(), response2, "table2");
 
     // 验证数据存在
-    assert!(get(&fp1).is_some(), "清空前fp1应该存在");
-    assert!(get(&fp2).is_some(), "清空前fp2应该存在");
+    assert!(cm.get_result(&fp1).is_some(), "清空前fp1应该存在");
+    assert!(cm.get_result(&fp2).is_some(), "清空前fp2应该存在");
 
     // Act: 清空缓存
-    clear();
+    cm.clear_results();
 
     // Assert: 验证缓存已清空
-    assert!(get(&fp1).is_none(), "清空后fp1应该不存在");
-    assert!(get(&fp2).is_none(), "清空后fp2应该不存在");
+    assert!(cm.get_result(&fp1).is_none(), "清空后fp1应该不存在");
+    assert!(cm.get_result(&fp2).is_none(), "清空后fp2应该不存在");
 }
 
 #[test]
 fn test_cache_invalidate_table() {
-    // Arrange: 使用唯一指纹避免冲突
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-
-    let fp_users = format!("fp_users_invalid_{}", timestamp);
-    let fp_orders = format!("fp_orders_invalid_{}", timestamp);
+    // 隔离性修正（2026-09-09）：invalidate_table("users") 打在共享 RC_CM 上
+    // 会误伤并发邻居测试在 users 表上的条目。改独立实例，表级失效语义不变。
+    let cm = CacheManager::with_defaults();
+    let fp_users = "fp_users_invalid".to_string();
+    let fp_orders = "fp_orders_invalid".to_string();
 
     // 添加多个表的缓存
     let mut data_vec1 = Vec::new();
@@ -177,7 +172,7 @@ fn test_cache_invalidate_table() {
         data: data_vec1,
         ..Default::default()
     };
-    put(fp_users.clone(), response1, None, "users");
+    cm.put_result(fp_users.clone(), response1, "users");
 
     let mut data_vec2 = Vec::new();
     let mut data2 = HashMap::new();
@@ -188,14 +183,14 @@ fn test_cache_invalidate_table() {
         data: data_vec2,
         ..Default::default()
     };
-    put(fp_orders.clone(), response2, None, "orders");
+    cm.put_result(fp_orders.clone(), response2, "orders");
 
     // Act: 使users表的缓存失效
-    invalidate_table("users");
+    cm.invalidate_table("users");
 
     // Assert: users表缓存应该失效，orders表应该还在
-    assert!(get(&fp_users).is_none(), "users表缓存应该失效");
-    assert!(get(&fp_orders).is_some(), "orders表缓存应该还在");
+    assert!(cm.get_result(&fp_users).is_none(), "users表缓存应该失效");
+    assert!(cm.get_result(&fp_orders).is_some(), "orders表缓存应该还在");
 }
 
 #[test]

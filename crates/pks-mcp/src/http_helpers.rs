@@ -44,6 +44,53 @@ pub(super) fn k8s_readyz_response(server: &crate::mcp::server::McpServer) -> Res
     json_response(code, &json!({ "status": status }))
 }
 
+/// GET /metrics — Prometheus 0.0.4 文本格式指标端点（plan50 WP3）
+///
+/// 拉模式聚合：主体复用 `MonitoringSystem::export_prometheus_metrics`
+/// （既有完整指标族：queries/errors/latency histogram/cache），追加
+/// replication lag 段——从 distributed runtime 的 replication_lag_snapshot
+/// （CR-2026-09-08-#8 观测面）现算。零后台埋点线程，无写路径开销。
+///
+/// lag 口径 = leader commit_index - follower match_index（跨节点索引比对，
+/// 非本地 apply 积压）；单节点/未启用 distributed 时 lag 族缺席。
+pub(super) fn prometheus_metrics_response(
+    server: &crate::mcp::server::McpServer,
+) -> Response<Full<Bytes>> {
+    let mut body = server.db.executor.metrics.export_prometheus_metrics();
+
+    // 复制延迟（拉模式）：distributed runtime 现算追加
+    #[cfg(feature = "distributed")]
+    if let Some(rt) = server.db.distributed() {
+        let lags = rt.replication_lag_snapshot();
+        if !lags.is_empty() {
+            body.push_str(
+                "# HELP pks_replication_lag_entries Raft replication lag in log entries (leader commit_index - follower match_index).\n\
+                 # TYPE pks_replication_lag_entries gauge\n",
+            );
+            for (shard, commit, peers) in lags {
+                for (node, match_index) in peers {
+                    body.push_str(&format!(
+                        "pks_replication_lag_entries{{shard=\"{}\",node=\"node-{}\"}} {}\n",
+                        shard.0,
+                        node.0,
+                        commit.saturating_sub(match_index)
+                    ));
+                }
+            }
+        }
+    }
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+        .body(Full::new(Bytes::from(body)))
+        .unwrap_or_else(|_| {
+            Response::new(Full::new(Bytes::from(
+                "# HELP pks_metrics_render_error metrics render failed\n# TYPE pks_metrics_render_error gauge\npks_metrics_render_error 1\n",
+            )))
+        })
+}
+
 /// SSE 心跳响应（text/event-stream）
 pub fn sse_heartbeat_response() -> Response<Full<Bytes>> {
     let body = "event: ping\ndata: {}\n\n";
@@ -124,4 +171,38 @@ pub fn session_json_response(
         .header("Mcp-Session-Id", session_id)
         .body(Full::new(Bytes::from(json_str)))
         .unwrap_or_else(|_| Response::new(Full::new(Bytes::from("{}"))))
+}
+
+#[cfg(all(test, feature = "http-server"))]
+mod metrics_endpoint_tests {
+    //! plan50 WP3：/metrics 端点响应构造测试
+
+    use super::prometheus_metrics_response;
+    use crate::engine::PksDb;
+    use crate::mcp::server::McpServer;
+
+    #[tokio::test]
+    async fn single_node_metrics_has_base_families_no_lag() {
+        let db = PksDb::open_memory().unwrap();
+        let server = McpServer::new(db);
+        let resp = prometheus_metrics_response(&server);
+
+        assert_eq!(resp.status(), hyper::StatusCode::OK);
+        assert_eq!(
+            resp.headers().get("content-type").unwrap(),
+            "text/plain; version=0.0.4; charset=utf-8"
+        );
+
+        let body = http_body_util::BodyExt::collect(resp.into_body())
+            .await
+            .unwrap()
+            .to_bytes();
+        let text = String::from_utf8(body.to_vec()).unwrap();
+        // 基础指标族（MonitoringSystem 既有渲染）
+        assert!(text.contains("# TYPE pks_queries_total counter"), "{text}");
+        assert!(
+            !text.contains("pks_replication_lag_entries"),
+            "单节点不应输出 lag 指标族: {text}"
+        );
+    }
 }

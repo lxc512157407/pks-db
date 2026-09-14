@@ -197,12 +197,13 @@ impl GroupCommitWal {
             .sum()
     }
 
-    /// 打开 WAL 文件并创建 BufWriter，失败时打印错误并返回 None
+    /// 打开 WAL 文件并创建 BufWriter，失败时记错误日志并返回 None
     fn open_wal_writer(wal_path: &Path) -> Option<BufWriter<File>> {
         match OpenOptions::new().create(true).append(true).open(wal_path) {
             Ok(f) => Some(BufWriter::with_capacity(64 * 1024, f)),
             Err(e) => {
-                eprintln!("WAL: failed to open {}: {}", wal_path.display(), e);
+                // P2x：eprintln → tracing（后台线程直刷 stderr 不进日志管道）
+                tracing::error!(path = %wal_path.display(), error = %e, "WAL writer open failed; WAL writes disabled until restart");
                 None
             }
         }

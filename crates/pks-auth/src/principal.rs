@@ -105,3 +105,62 @@ mod tests {
         assert!(cred.is_expired(1001));
     }
 }
+
+#[cfg(test)]
+mod credential_display_tests {
+    use super::*;
+
+    #[test]
+    fn credential_kind_display_all_variants() {
+        assert_eq!(CredentialKind::ApiKey.to_string(), "api_key");
+        assert_eq!(CredentialKind::Sm2Signed.to_string(), "sm2_signed");
+        assert_eq!(CredentialKind::Sm9Signed.to_string(), "sm9_signed");
+        assert_eq!(CredentialKind::Password.to_string(), "password");
+        assert_eq!(CredentialKind::Jwt.to_string(), "jwt");
+    }
+
+    #[test]
+    fn verify_key_none_hash_always_false() {
+        // 签名类凭证 key_hash=None：verify_key 恒 false（不存在可比对密钥）
+        let cred = Credential {
+            principal_id: "u".into(),
+            kind: CredentialKind::Sm9Signed,
+            key_hash: None,
+            expires_at: None,
+        };
+        assert!(!cred.verify_key(&[]));
+        assert!(!cred.verify_key(&[0u8; 32]));
+    }
+
+    #[test]
+    fn verify_key_requires_exact_32_bytes() {
+        let cred = Credential {
+            principal_id: "u".into(),
+            kind: CredentialKind::ApiKey,
+            key_hash: Some([7u8; 32]),
+            expires_at: None,
+        };
+        // 长度不同的候选必 false（ct_eq 域外）
+        assert!(!cred.verify_key(&[7u8; 31]));
+        assert!(cred.verify_key(&[7u8; 32]));
+    }
+
+    #[test]
+    fn is_expired_none_never_expires() {
+        let cred = Credential {
+            principal_id: "u".into(),
+            kind: CredentialKind::Password,
+            key_hash: None,
+            expires_at: None,
+        };
+        assert!(!cred.is_expired(0));
+        assert!(!cred.is_expired(u64::MAX), "None = 永不过期");
+    }
+
+    #[test]
+    fn builtin_role_names_stable() {
+        // 内置角色名是全库契约（rbac/owner_stamp/session 共用），锁死防漂移
+        assert_eq!(BUILTIN_SUPER_ADMIN, "super_admin");
+        assert_eq!(BUILTIN_PUBLIC, "public");
+    }
+}

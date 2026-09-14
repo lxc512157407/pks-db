@@ -210,5 +210,31 @@ mod tests {
 
         // 停止后台线程，防止永生线程泄漏导致全量测试时资源耗尽
         stop.store(true, Ordering::Relaxed);
+
+    /// multi-shard：每 shard 各起 heartbeat + election 线程，StopFlag 统一停
+    #[test]
+    fn start_background_tasks_multi_shard_boots_and_stops() {
+        let mut shards = Vec::new();
+        for _ in 0..2 {
+            let (coordinator, config) = make_coordinator();
+            let election_manager = Arc::new(ElectionManager::new(
+                coordinator.clone(),
+                config.local_id,
+                1,
+                config.replication.election_timeout_min(),
+                config.replication.election_timeout_max(),
+            ));
+            shards.push((coordinator, election_manager));
+        }
+        let stop = start_background_tasks_multi_shard(
+            shards,
+            Duration::from_millis(50),
+            Duration::from_millis(20),
+        );
+        // 线程已 spawn；短跑后统一停（不 panic 即通过）
+        std::thread::sleep(Duration::from_millis(150));
+        stop.store(true, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(50));
+    }
     }
 }

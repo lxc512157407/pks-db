@@ -240,3 +240,123 @@ pub(crate) struct EcBufferPool {
     /// inf_buf 当前容量（字节）
     pub(crate) inf_cap: u64,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filter_op_variants_construct() {
+        let i = FilterValue::Int(42);
+        let f = FilterValue::Float(1.5);
+        let s = FilterValue::Str("abc".to_string());
+
+        assert!(matches!(FilterOp::Eq(i.clone()), FilterOp::Eq(_)));
+        assert!(matches!(FilterOp::Ne(f.clone()), FilterOp::Ne(_)));
+        assert!(matches!(FilterOp::Gt(i.clone()), FilterOp::Gt(_)));
+        assert!(matches!(FilterOp::Ge(f.clone()), FilterOp::Ge(_)));
+        assert!(matches!(FilterOp::Lt(i.clone()), FilterOp::Lt(_)));
+        assert!(matches!(FilterOp::Le(f), FilterOp::Le(_)));
+        assert!(matches!(FilterOp::Range(i.clone(), s.clone()), FilterOp::Range(_, _)));
+        assert!(matches!(FilterOp::In(vec![i, s]), FilterOp::In(_)));
+    }
+
+    #[test]
+    fn filter_value_clone_and_debug() {
+        let v = FilterValue::Int(-7);
+        let c = v.clone();
+        assert!(matches!(c, FilterValue::Int(-7)));
+        // Debug 派生可打印（ScanFilterResult 诊断路径依赖）
+        let _ = format!("{:?}", FilterOp::Eq(FilterValue::Float(0.5)));
+        let _ = format!("{:?}", FilterOp::In(vec![FilterValue::Str("x".into())]));
+    }
+
+    #[test]
+    fn column_filter_input_fields() {
+        let input = ColumnFilterInput {
+            column: "amount".to_string(),
+            values: vec![1.0, 2.0, 3.0],
+            op: FilterOp::Gt(FilterValue::Float(1.5)),
+            str_values: None,
+        };
+        assert_eq!(input.column, "amount");
+        assert_eq!(input.values.len(), 3);
+        assert!(input.str_values.is_none());
+    }
+
+    #[test]
+    fn column_filter_input_with_str_values() {
+        // GPU8：字符串列比较路径
+        let input = ColumnFilterInput {
+            column: "name".to_string(),
+            values: vec![0.0; 3],
+            op: FilterOp::Eq(FilterValue::Str("alice".to_string())),
+            str_values: Some(vec!["alice".to_string(), "bob".to_string(), "carol".to_string()]),
+        };
+        assert_eq!(input.str_values.as_ref().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn scan_filter_result_consistency() {
+        let r = ScanFilterResult {
+            row_indices: vec![0, 2, 4],
+            count: 3,
+        };
+        assert_eq!(r.row_indices.len(), r.count, "count 应与 row_indices 等长");
+    }
+
+    #[test]
+    fn batch_insert_types_roundtrip_shape() {
+        let input = BatchInsertInput {
+            table: "t".to_string(),
+            rows: vec![b"{\"a\":1}".to_vec()],
+            columns: vec!["a".to_string()],
+        };
+        assert_eq!(input.rows.len(), 1);
+        let result = BatchInsertResult {
+            inserted: 1,
+            serialized: input.rows[0].clone(),
+        };
+        assert_eq!(result.inserted, 1);
+        assert_eq!(result.serialized, b"{\"a\":1}");
+    }
+
+    #[test]
+    fn bm25_types_shape() {
+        let input = Bm25BatchInput {
+            tf: vec![1.0, 2.0],
+            doc_len: vec![10.0, 20.0],
+        };
+        let params = Bm25BatchParams {
+            k1: 1.2,
+            b: 0.75,
+            avgdl: 15.0,
+            idf: 3.5,
+        };
+        assert_eq!(input.tf.len(), input.doc_len.len());
+        assert!((params.k1 - 1.2).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn sm2_result_shape() {
+        // 每点 8×u32 = 256-bit 坐标不变量
+        let r = Sm2MulResult {
+            result_x: vec![0u32; 8],
+            result_y: vec![0u32; 8],
+            result_inf: vec![0u32; 1],
+        };
+        assert_eq!(r.result_x.len(), 8);
+        assert_eq!(r.result_y.len(), 8);
+        // Sm9MulResult 是类型别名，同构
+        let sm9: Sm9MulResult = r;
+        assert_eq!(sm9.result_x.len(), 8);
+    }
+
+    #[test]
+    fn gpu_distance_result_shape() {
+        let r = GpuDistanceResult {
+            distances: vec![0.5, 1.0, 1.5],
+        };
+        assert_eq!(r.distances.len(), 3);
+    }
+}

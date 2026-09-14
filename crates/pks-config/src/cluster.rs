@@ -300,3 +300,92 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, feature = "distributed"))]
+mod to_cluster_config_boundary_tests {
+    use super::*;
+    use crate::distributed::types::NodeId;
+
+    fn node(id: u64, addr: &str) -> NodeConfigEntry {
+        NodeConfigEntry {
+            id,
+            rpc_addr: addr.to_string(),
+            rack_id: None,
+        }
+    }
+
+    #[test]
+    fn disabled_cluster_returns_none() {
+        let mut s = ClusterConfigSection::default();
+        s.nodes = vec![node(1, "127.0.0.1:8000")];
+        // enabled=false（默认）→ Ok(None) 即使配了节点
+        assert!(s.to_cluster_config().unwrap().is_none());
+    }
+
+    #[test]
+    fn enabled_without_nodes_degrades_single_node() {
+        let mut s = ClusterConfigSection::default();
+        s.enabled = true;
+        let cfg = s.to_cluster_config().unwrap().expect("应返回 Some");
+        assert!(cfg.replication.single_node, "空 nodes 退化为单节点");
+        // ClusterConfig::single_node() 的 nodes 为空 Vec（本节点地址不进列表）
+        assert_eq!(cfg.nodes.len(), 0);
+    }
+
+    #[test]
+    fn multi_node_parses_addrs_and_derives_internal_port() {
+        let mut s = ClusterConfigSection::default();
+        s.enabled = true;
+        s.nodes = vec![
+            node(1, "127.0.0.1:8000"),
+            node(2, "127.0.0.1:8100"),
+            node(3, "127.0.0.1:8200"),
+        ];
+        let cfg = s.to_cluster_config().unwrap().unwrap();
+        assert_eq!(cfg.nodes.len(), 3);
+        assert!(!cfg.replication.single_node);
+        // internal 端口 = rpc 端口 + 1
+        for n in &cfg.nodes {
+            assert_eq!(
+                n.internal_addr.unwrap().port(),
+                n.rpc_addr.port() + 1,
+                "Raft gRPC 端口应自动派生"
+            );
+        }
+        assert_eq!(cfg.local_id, NodeId::new(1));
+    }
+
+    #[test]
+    fn bad_addr_fails_loud_with_node_context() {
+        let mut s = ClusterConfigSection::default();
+        s.enabled = true;
+        s.nodes = vec![
+            node(1, "127.0.0.1:8000"),
+            node(2, "not a valid addr"),
+        ];
+        let err = s.to_cluster_config().expect_err("坏地址必须 fail-loud");
+        let msg = err.to_string();
+        assert!(msg.contains("解析失败") || msg.contains("host:port"), "错误应带修正指引：{msg}");
+        assert!(msg.contains('2') && msg.contains("id=2"), "错误应指明第几个节点：{msg}");
+    }
+
+    #[test]
+    fn replication_factor_larger_than_nodes_warns_but_proceeds() {
+        // rf > 节点数：warn 但不拒（多数派按实际节点数算）
+        let mut s = ClusterConfigSection::default();
+        s.enabled = true;
+        s.replication_factor = 5;
+        s.nodes = vec![node(1, "127.0.0.1:8000"), node(2, "127.0.0.1:8100")];
+        let cfg = s.to_cluster_config().unwrap().unwrap();
+        assert_eq!(cfg.replication.node_count, 2);
+    }
+
+    #[test]
+    fn single_node_config_section_not_single_when_two_nodes() {
+        let mut s = ClusterConfigSection::default();
+        s.enabled = true;
+        s.nodes = vec![node(1, "127.0.0.1:8000"), node(2, "127.0.0.1:8100")];
+        let cfg = s.to_cluster_config().unwrap().unwrap();
+        assert!(!cfg.replication.single_node);
+    }
+}

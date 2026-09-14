@@ -317,12 +317,24 @@ fn test_batch_insert() {
 
 #[test]
 fn test_block_stats() {
+    // 逐行 insert 每条立即 flush → 单行块；用 insert_batch 保持原测试意图
+    // （一次 flush 切 BLOCK_SIZE 块，50 行 = 1 块）
     let mut table = ColumnarTable::new(make_schema("test"));
-    insert_test_data(&mut table, 50);
+    let rows: Vec<HashMap<String, ColumnValue>> = (0..50)
+        .map(|i| {
+            let mut row = HashMap::new();
+            row.insert("id".into(), ColumnValue::I64(i as i64));
+            row.insert("name".into(), ColumnValue::Str(format!("user_{}", i)));
+            row.insert("score".into(), ColumnValue::F64(i as f64 * 1.5));
+            row.insert("active".into(), ColumnValue::Bool(i % 2 == 0));
+            row
+        })
+        .collect();
+    table.insert_batch(rows);
     table.finalize();
 
     let stats = table.column_stats("score");
-    assert_eq!(stats.len(), 1);
+    assert_eq!(stats.len(), 1, "50 行批量 = 1 块");
     assert_eq!(stats[0].row_count, 50);
     assert!(stats[0].zone_map.is_some());
 }

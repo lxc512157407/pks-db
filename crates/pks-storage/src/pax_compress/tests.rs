@@ -4,23 +4,16 @@ use super::*;
 use crate::columnar_store::{ColumnBlock, ColumnValue};
 
 fn make_int_column(values: &[i64]) -> ColumnBlock {
-    let mut col = ColumnBlock::new();
-    col.row_count = values.len();
-    for &v in values {
-        col.data.push(ColumnValue::I64(v));
-        col.null_bitmap.push(false);
-    }
-    col
+    let vals: Vec<ColumnValue> = values.iter().map(|&v| ColumnValue::I64(v)).collect();
+    ColumnBlock::from_values(vals)
 }
 
 fn make_string_column(values: &[&str]) -> ColumnBlock {
-    let mut col = ColumnBlock::new();
-    col.row_count = values.len();
-    for &s in values {
-        col.data.push(ColumnValue::Str(s.to_string()));
-        col.null_bitmap.push(false);
-    }
-    col
+    let vals: Vec<ColumnValue> = values
+        .iter()
+        .map(|&s| ColumnValue::Str(s.to_string()))
+        .collect();
+    ColumnBlock::from_values(vals)
 }
 
 #[test]

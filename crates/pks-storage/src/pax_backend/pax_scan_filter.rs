@@ -403,10 +403,14 @@ impl super::PaxTable {
         // 下的过滤语义须一致——否则攒批旋转前后 $gt/$lt 结果漂移。
         // 按 schema 归一（与 scan_all/projected_rows_from_buffers 同一方法）。
         let dec_cols = self.decimal_col_scales();
+        // F64 列字符串归一（含 ±inf，2026-09-13；与 scan_all 同规则）——
+        // buffer 行的 'INF' 字符串须先转 F64(inf) 再过 eq 过滤。
+        let f64_cols = self.f64_col_indexes();
         let mut rows = Vec::new();
         for (key, vals) in &self.buffer {
             let mut row = super::utils::vec_values_to_row(*key, vals, &self.field_names);
             super::PaxTable::normalize_decimal_row(&dec_cols, &mut row);
+            super::PaxTable::normalize_f64_string_row(&f64_cols, &mut row);
             if super::utils::row_matches_filters(&row, filters) {
                 rows.push(match proj {
                     Some(spec) => project_row(&row, spec),
@@ -419,6 +423,7 @@ impl super::PaxTable {
         for (key, cvs) in &self.buffer_compact {
             let mut row = super::utils::compact_slice_to_row(*key, cvs, field_names_arc);
             super::PaxTable::normalize_decimal_row(&dec_cols, &mut row);
+            super::PaxTable::normalize_f64_string_row(&f64_cols, &mut row);
             if super::utils::row_matches_filters(&row, filters) {
                 rows.push(match proj {
                     Some(spec) => project_row(&row, spec),

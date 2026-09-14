@@ -1,7 +1,7 @@
 use pks_common::entity::EntityDef;
 use pks_common::error::{PksError, PksResult};
 use crate::bitcask_backend::open::BitcaskBackend;
-use crate::bitcask_backend::utils::{get_field_names, hashmap_to_row};
+use crate::bitcask_backend::utils::{get_field_names, get_field_types, hashmap_to_row};
 use pks_common::value::CompactValue;
 use pks_common::value::Row;
 use pks_common::storage_backend::StorageBackend;
@@ -129,6 +129,23 @@ impl StorageBackend for BitcaskBackend {
         BitcaskBackend::insert_row_impl(self, table, &row)
     }
 
+    fn insert_binary_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        values: &[CompactValue],
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        self.ensure_namespace(table)?;
+        let field_names = get_field_names(table, &self.entity_graph_arc());
+        let row = Row {
+            key,
+            field_names: field_names.clone(),
+            values: values.to_vec().into(),
+        };
+        BitcaskBackend::insert_row_with_txn_impl(self, table, &row, txn_id)
+    }
+
     fn insert_many_binary(&self, table: &str, rows: &[(i64, &[CompactValue])]) -> PksResult<()> {
         self.ensure_namespace(table)?;
         if rows.is_empty() {
@@ -152,7 +169,8 @@ impl StorageBackend for BitcaskBackend {
     ) -> PksResult<()> {
         self.ensure_namespace(table)?;
         let field_names = get_field_names(table, &self.entity_graph_arc());
-        let row = hashmap_to_row(key, &values, &field_names);
+        let field_types = get_field_types(table, &self.entity_graph_arc());
+        let row = hashmap_to_row(key, &values, &field_names, &field_types);
         BitcaskBackend::insert_row_with_txn_impl(self, table, &row, txn_id)
     }
 
@@ -162,9 +180,10 @@ impl StorageBackend for BitcaskBackend {
             return Ok(());
         }
         let field_names = get_field_names(table, &self.entity_graph_arc());
+        let field_types = get_field_types(table, &self.entity_graph_arc());
         let binary_rows: Vec<_> = rows
             .iter()
-            .map(|(k, v)| (*k, hashmap_to_row(*k, v, &field_names)))
+            .map(|(k, v)| (*k, hashmap_to_row(*k, v, &field_names, &field_types)))
             .collect();
         BitcaskBackend::insert_many_rows_impl(self, table, &binary_rows)
     }
@@ -181,9 +200,10 @@ impl StorageBackend for BitcaskBackend {
             return Ok(());
         }
         let field_names = get_field_names(table, &self.entity_graph_arc());
+        let field_types = get_field_types(table, &self.entity_graph_arc());
         let binary_rows: Vec<_> = rows
             .iter()
-            .map(|(k, v)| (*k, hashmap_to_row(*k, v, &field_names)))
+            .map(|(k, v)| (*k, hashmap_to_row(*k, v, &field_names, &field_types)))
             .collect();
         BitcaskBackend::insert_many_rows_with_txn_impl(self, table, &binary_rows, txn_id)
     }
@@ -275,7 +295,8 @@ impl StorageBackend for BitcaskBackend {
     ) -> PksResult<()> {
         self.ensure_namespace(table)?;
         let field_names = get_field_names(table, &self.entity_graph_arc());
-        let row = hashmap_to_row(key, &values, &field_names);
+        let field_types = get_field_types(table, &self.entity_graph_arc());
+        let row = hashmap_to_row(key, &values, &field_names, &field_types);
         BitcaskBackend::replace_row_with_txn_impl(self, table, &row, txn_id)
     }
 
@@ -294,9 +315,10 @@ impl StorageBackend for BitcaskBackend {
             return Ok(());
         }
         let field_names = get_field_names(table, &self.entity_graph_arc());
+        let field_types = get_field_types(table, &self.entity_graph_arc());
         let binary_rows: Vec<_> = rows
             .iter()
-            .map(|(k, v)| (*k, hashmap_to_row(*k, v, &field_names)))
+            .map(|(k, v)| (*k, hashmap_to_row(*k, v, &field_names, &field_types)))
             .collect();
         BitcaskBackend::replace_many_rows_with_txn_impl(self, table, &binary_rows, txn_id)
     }

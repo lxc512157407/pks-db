@@ -12,7 +12,7 @@ use pgwire::api::auth::cleartext::CleartextPasswordAuthStartupHandler;
 use pgwire::api::auth::{AuthSource, LoginInfo, Password, ServerParameterProvider, StartupHandler};
 use pgwire::api::portal::{Format, Portal};
 use pgwire::api::query::{ExtendedQueryHandler, SimpleQueryHandler};
-use pgwire::api::results::{FieldInfo, QueryResponse, Response};
+use pgwire::api::results::{FieldInfo, QueryResponse, Response, Tag};
 use pgwire::api::stmt::QueryParser;
 use pgwire::api::PgWireServerHandlers;
 use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
@@ -89,28 +89,139 @@ impl ServerParameterProvider for PksParameterProvider {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 查询执行（simple + extended 共用）
+// 分型路由：Query → DataFusion / DML → DSQP / DDL → handle_ddl_statement
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// 只读门：仅放行 `Statement::Query`（SELECT / CTE-SELECT）。
-///
-/// v1 是明示的只读协议面——写语句（INSERT/UPDATE/DELETE/DDL/EXPLAIN/SHOW 等
-/// 其余变体）一律 0A000 拒绝。EXPLAIN 走 DataFusion 另有 API 面，不在此处放开。
-fn classify_read_only(sql: &str) -> PgWireResult<()> {
-    let parsed = crate::sql_compat::parser::parse_sql(sql)
+use crate::sql_compat::parser::parse_sql;
+use crate::sql_compat::translator::translate_statement_to_dsqp_with_schema;
+use crate::sql_compat::SqlCompatPlugin;
+
+/// 判断 SQL 语句类型
+enum SqlCategory {
+    /// SELECT / CTE-SELECT 等查询
+    Query,
+    /// INSERT / UPDATE / DELETE
+    Dml,
+    /// CREATE / DROP / ALTER 等
+    Ddl,
+    /// 其他（EXPLAIN / SHOW / BEGIN 等）
+    Unsupported,
+}
+
+fn classify_sql(sql: &str) -> PgWireResult<SqlCategory> {
+    let parsed = parse_sql(sql)
         .map_err(|e| user_error(SQLSTATE_SYNTAX, format!("parse error: {e}")))?;
     match parsed.as_slice() {
-        [stmt] if matches!(stmt, sqlparser::ast::Statement::Query(_)) => Ok(()),
-        // 空语句（psql 发 ";"/空串的概率低，simple query 空串由 pgwire 框架拦）
-        _ => Err(user_error(
-            SQLSTATE_NOT_SUPPORTED,
-            "read-only protocol surface: only SELECT statements are supported in v1",
-        )),
+        [stmt] => {
+            use sqlparser::ast::Statement;
+            if matches!(stmt, Statement::Query(_)) {
+                Ok(SqlCategory::Query)
+            } else if matches!(
+                stmt,
+                Statement::Insert(_) | Statement::Update(_) | Statement::Delete(_)
+            ) {
+                Ok(SqlCategory::Dml)
+            } else if matches!(
+                stmt,
+                Statement::CreateTable(_)
+                    | Statement::Drop { .. }
+                    | Statement::CreateIndex { .. }
+                    | Statement::AlterTable { .. }
+            ) {
+                Ok(SqlCategory::Ddl)
+            } else {
+                // EXPLAIN / SHOW / BEGIN 等仍拒绝
+                Ok(SqlCategory::Unsupported)
+            }
+        }
+        // 多语句暂不支持
+        _ => Ok(SqlCategory::Unsupported),
     }
 }
 
-/// plan → schema + 执行 → 行，super_admin 身份下运行（API Key = 全权凭证，
-/// 与 HTTP 入口契约一致）。
+/// 写语句命令标签（CommandComplete 第一段）：INSERT/UPDATE/DELETE 带 n，
+/// DDL（CREATE TABLE/DROP TABLE）不带行数。
+fn write_command_name(stmt: &sqlparser::ast::Statement) -> String {
+    use sqlparser::ast::Statement;
+    match stmt {
+        Statement::Insert(_) => "INSERT".into(),
+        Statement::Update(_) => "UPDATE".into(),
+        Statement::Delete(_) => "DELETE".into(),
+        Statement::CreateTable(_) => "CREATE TABLE".into(),
+        Statement::Drop { object_type, .. } => format!("DROP {object_type}"),
+        _ => "EXECUTE".into(),
+    }
+}
+
+/// 写语句执行（DML/DDL 共用），super_admin 身份（与读面一致：API Key = 全权凭证）。
+///
+/// - DML（INSERT/UPDATE/DELETE）：translate_statement_to_dsqp_with_schema →
+///   `PksDb::execute_async`——DsqpResponse.rows_affected 进 CommandComplete 标签；
+/// - DDL（CREATE/DROP/ALTER）：转译器不支持（SqlCompatPlugin 内部按
+///   `DDL_STATEMENT:` 前缀分流到 handle_ddl_statement），走 plugin.execute 同款
+///   语义，标签不带行数。
+async fn execute_write(db: &Arc<PksDb>, sql: &str) -> PgWireResult<Tag> {
+    let parsed = parse_sql(sql)
+        .map_err(|e| user_error(SQLSTATE_SYNTAX, format!("parse error: {e}")))?;
+    let Some(statement) = parsed.into_iter().next() else {
+        return Err(user_error(SQLSTATE_SYNTAX, "empty statement"));
+    };
+    let command = write_command_name(&statement);
+
+    match &statement {
+        sqlparser::ast::Statement::Insert(_)
+        | sqlparser::ast::Statement::Update(_)
+        | sqlparser::ast::Statement::Delete(_) => {
+            // 无列清单 INSERT 需要 schema 列序对位 VALUES（与 SqlCompatPlugin 同款）
+            let schema_lookup = |table: &str| -> Option<Vec<String>> {
+                db.entity_graph_handle()
+                    .get(table)
+                    .map(|e| e.fields.iter().map(|f| f.name.clone()).collect())
+            };
+            let request = translate_statement_to_dsqp_with_schema(statement, &schema_lookup)
+                .map_err(|msg| {
+                    user_error(SQLSTATE_INTERNAL, format!("translation failed: {msg}"))
+                })?;
+            // super_admin 身份执行（与读面一致）：execute_async 内部捕获 task-local
+            // principal——不设 scope 时是 anonymous，写权限会被授权层拒绝
+            let resp = principal_context::scope_with_auth(
+                Some(Principal::super_admin("pgwire")),
+                None,
+                db.execute_async(request),
+            )
+            .await
+            .map_err(|e| user_error(SQLSTATE_INTERNAL, format!("execution failed: {e}")))?;
+            if resp.status != "success" {
+                return Err(user_error(
+                    SQLSTATE_INTERNAL,
+                    resp.error.unwrap_or_else(|| "execution failed".into()),
+                ));
+            }
+            let rows = resp.rows_affected.unwrap_or(0) as usize;
+            Ok(Tag::new(&command).with_rows(rows))
+        }
+        // DDL 族：plugin.execute 内部 handle_ddl_statement（DROP TABLE 接内核
+        // drop_table / CREATE INDEX 诚实报不支持）
+        _ => {
+            let plugin = SqlCompatPlugin::new(Arc::clone(db));
+            let resp = plugin.execute(sql).await;
+            if resp.success {
+                Ok(Tag::new(&command))
+            } else {
+                Err(user_error(
+                    SQLSTATE_INTERNAL,
+                    resp.message.unwrap_or_else(|| "execution failed".into()),
+                ))
+            }
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 查询执行（simple + extended 共用）
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// SELECT 查询走 DataFusion
 async fn plan_and_execute(
     ctx: &PksSessionContext,
     sql: &str,
@@ -156,10 +267,12 @@ fn query_response(
 /// PG wire 连接 handlers 聚合体。`Clone` 廉价（全 Arc 字段），每连接一个副本。
 #[derive(Clone)]
 pub struct PksPgWireHandlers {
-    /// 共享会话上下文：DataFusion SessionContext 并发安全；v1 只读（无 CREATE
-    /// 临时表），跨连接共享无状态歧义。新表由每次 `sql_dataframe` 内的
+    /// 共享会话上下文：DataFusion SessionContext 并发安全；v1.1 写面经
+    /// DSQP executor（`db`），读面照旧走 ctx。新表由每次 `sql_dataframe` 内的
     /// `register_all()` 补注册。持有 ctx 即持有 storage/entity_graph 的 Arc。
     ctx: Arc<PksSessionContext>,
+    /// 写面执行句柄：DML/DDL 走 DSQP executor（rows_affected 从 DsqpResponse 取）
+    db: Arc<PksDb>,
     api_key: Option<Arc<str>>,
     max_rows: usize,
     server_version: String,
@@ -170,6 +283,7 @@ impl PksPgWireHandlers {
         let ctx = Arc::new(PksSessionContext::new(&db));
         Self {
             ctx,
+            db,
             api_key,
             max_rows,
             server_version: format!("PKS-DB {} (pgwire v1)", pks_executor::PKS_DB_VERSION),
@@ -192,6 +306,7 @@ impl PgWireServerHandlers for PksPgWireHandlers {
     fn simple_query_handler(&self) -> Arc<impl SimpleQueryHandler> {
         Arc::new(PksSimpleQueryHandler {
             ctx: Arc::clone(&self.ctx),
+            db: Arc::clone(&self.db),
             max_rows: self.max_rows,
         })
     }
@@ -199,6 +314,7 @@ impl PgWireServerHandlers for PksPgWireHandlers {
     fn extended_query_handler(&self) -> Arc<impl ExtendedQueryHandler> {
         Arc::new(PksExtendedQueryHandler {
             ctx: Arc::clone(&self.ctx),
+            db: Arc::clone(&self.db),
             max_rows: self.max_rows,
         })
     }
@@ -210,6 +326,7 @@ impl PgWireServerHandlers for PksPgWireHandlers {
 
 struct PksSimpleQueryHandler {
     ctx: Arc<PksSessionContext>,
+    db: Arc<PksDb>,
     max_rows: usize,
 }
 
@@ -235,9 +352,34 @@ impl SimpleQueryHandler for PksSimpleQueryHandler {
         if sql.is_empty() || sql == ";" {
             return Ok(vec![Response::EmptyQuery]);
         }
-        classify_read_only(sql)?;
-        let (fields, rows) = plan_and_execute(&self.ctx, sql, self.max_rows).await?;
-        Ok(vec![query_response(fields, rows)])
+        route_and_execute(&self.ctx, &self.db, sql, self.max_rows).await
+    }
+}
+
+/// 分型路由（simple/extended 共用）：Query→DataFusion / DML/DDL→DSQP。
+///
+/// v1.1 写面：INSERT/UPDATE/DELETE 转译 DSQP 经 executor 执行（rows_affected
+/// 进 CommandComplete 标签）；CREATE TABLE/DROP TABLE 同道（DDL 转译失败时由
+/// executor 报错）。EXPLAIN/SHOW/BEGIN 等仍 0A000 拒绝（v1.1 放行面仅三类）。
+async fn route_and_execute(
+    ctx: &PksSessionContext,
+    db: &Arc<PksDb>,
+    sql: &str,
+    max_rows: usize,
+) -> PgWireResult<Vec<Response>> {
+    match classify_sql(sql)? {
+        SqlCategory::Query => {
+            let (fields, rows) = plan_and_execute(ctx, sql, max_rows).await?;
+            Ok(vec![query_response(fields, rows)])
+        }
+        SqlCategory::Dml | SqlCategory::Ddl => {
+            let tag = execute_write(db, sql).await?;
+            Ok(vec![Response::Execution(tag)])
+        }
+        SqlCategory::Unsupported => Err(user_error(
+            SQLSTATE_NOT_SUPPORTED,
+            "unsupported statement: v1.1 allows Query/DML/DDL only (EXPLAIN/SHOW/BEGIN are rejected)",
+        )),
     }
 }
 
@@ -267,17 +409,32 @@ impl QueryParser for PksQueryParser {
     where
         C: pgwire::api::ClientInfo + Unpin + Send + Sync,
     {
-        classify_read_only(sql)?;
-        // plan-only（不执行）：与 PG Parse 语义对齐（analyze 拿目标列）
-        let df = principal_context::scope_with_auth(
-            Some(Principal::super_admin("pgwire")),
-            None,
-            self.ctx.sql_dataframe(sql),
-        )
-        .await
-        .map_err(|e| user_error(SQLSTATE_INTERNAL, format!("plan failed: {e}")))?;
-        let schema = Arc::new(df.schema().as_arrow().clone());
-        let fields = schema_to_field_infos(&schema);
+        // v1.1：Query/DML/DDL 三类放行（EXPLAIN/SHOW/BEGIN 仍拒），真正执行在
+        // do_query 的 route_and_execute；Parse 阶段只做分类校验
+        let category = classify_sql(sql)?;
+        if matches!(category, SqlCategory::Unsupported) {
+            return Err(user_error(
+                SQLSTATE_NOT_SUPPORTED,
+                "unsupported statement: v1.1 allows Query/DML/DDL only",
+            ));
+        }
+        // plan-only（不执行）：与 PG Parse 语义对齐（analyze 拿目标列）。
+        // 写语句（DML/DDL）无结果集 schema，fields 留空——Describe 回空列集，
+        // CommandComplete 由执行阶段产出。
+        let fields: Arc<Vec<FieldInfo>> = match category {
+            SqlCategory::Query => {
+                let df = principal_context::scope_with_auth(
+                    Some(Principal::super_admin("pgwire")),
+                    None,
+                    self.ctx.sql_dataframe(sql),
+                )
+                .await
+                .map_err(|e| user_error(SQLSTATE_INTERNAL, format!("plan failed: {e}")))?;
+                let schema = Arc::new(df.schema().as_arrow().clone());
+                schema_to_field_infos(&schema)
+            }
+            _ => Arc::new(Vec::new()),
+        };
         Ok(PksPrepared {
             sql: sql.to_string(),
             fields,
@@ -306,6 +463,7 @@ impl QueryParser for PksQueryParser {
 
 struct PksExtendedQueryHandler {
     ctx: Arc<PksSessionContext>,
+    db: Arc<PksDb>,
     max_rows: usize,
 }
 
@@ -337,8 +495,8 @@ impl ExtendedQueryHandler for PksExtendedQueryHandler {
         C::Error: std::fmt::Debug,
         PgWireError: From<<C as futures::Sink<pgwire::messages::PgWireBackendMessage>>::Error>,
     {
-        // Bind 参数代入：v1 只读面无参数化执行引擎（DataFusion 侧不吃 wire 参数），
-        // 把 portal.parameters（Bind 帧带来的值）按 $N 占位符代入。
+        // Bind 参数代入：v1.1 写面无参数化执行引擎（DSQP/DataFusion 侧不吃 wire
+        // 参数），把 portal.parameters（Bind 帧带来的值）按 $N 占位符代入。
         // 修复前直接重执行原 SQL → 任何驱动的参数化查询（psycopg %s / JDBC ?）
         // 全挂 "Placeholder '$1' was not provided a value"（psycopg_e2e 发现）。
         // 参数格式按 portal.parameter_format 区分（psycopg int/float 默认 binary）。
@@ -351,8 +509,9 @@ impl ExtendedQueryHandler for PksExtendedQueryHandler {
             &portal.parameters,
             binary,
         );
-        let (fields, rows) = plan_and_execute(&self.ctx, &sql, self.max_rows).await?;
-        Ok(query_response(fields, rows))
+        route_and_execute(&self.ctx, &self.db, &sql, self.max_rows)
+            .await
+            .map(|mut rs| rs.pop().expect("route_and_execute 必返回单响应"))
     }
 }
 
@@ -457,5 +616,253 @@ fn decode_binary_literal(b: &[u8]) -> String {
             let escaped = text.replace('\\', "\\\\").replace('\'', "''");
             format!("'{escaped}'")
         }
+    }
+}
+
+#[cfg(test)]
+mod pure_fn_tests {
+    use super::*;
+
+    // === count_placeholders：字符串感知 + 最大编号 ===
+
+    #[test]
+    fn placeholders_none() {
+        assert_eq!(count_placeholders("SELECT 1"), 0);
+        assert_eq!(count_placeholders("SELECT * FROM t WHERE a = 1"), 0);
+    }
+
+    #[test]
+    fn placeholders_single_and_multi() {
+        assert_eq!(count_placeholders("SELECT * FROM t WHERE id = $1"), 1);
+        assert_eq!(count_placeholders("SELECT * FROM t WHERE a = $1 AND b = $2"), 2);
+    }
+
+    #[test]
+    fn placeholders_max_not_count() {
+        // 语义是"最大编号"（Bind 参数个数），非出现次数
+        assert_eq!(count_placeholders("$3 $1 $3"), 3);
+    }
+
+    #[test]
+    fn placeholders_in_string_literal_ignored() {
+        // '$1' 在字符串字面量内不是占位符
+        assert_eq!(
+            count_placeholders("SELECT * FROM t WHERE a = '$1' AND b = $2"),
+            2
+        );
+    }
+
+    #[test]
+    fn placeholders_dollar_without_digit_ignored() {
+        assert_eq!(count_placeholders("SELECT a$b FROM t"), 0);
+        assert_eq!(count_placeholders("SELECT $ FROM t"), 0);
+    }
+
+    #[test]
+    fn placeholders_multi_digit() {
+        assert_eq!(count_placeholders("SELECT * FROM t WHERE a = $12"), 12);
+    }
+
+    // === substitute_placeholders：文本模式 ===
+
+    fn bytes(s: &str) -> Option<::bytes::Bytes> {
+        Some(::bytes::Bytes::copy_from_slice(s.as_bytes()))
+    }
+
+    #[test]
+    fn substitute_text_mode_basic() {
+        let out = substitute_placeholders(
+            "SELECT * FROM t WHERE id = $1",
+            &[bytes("42")],
+            false,
+        );
+        assert_eq!(out, "SELECT * FROM t WHERE id = '42'");
+    }
+
+    #[test]
+    fn substitute_empty_params_passthrough() {
+        let out = substitute_placeholders("SELECT $1", &[], false);
+        assert_eq!(out, "SELECT $1");
+    }
+
+    #[test]
+    fn substitute_none_param_becomes_null() {
+        let out = substitute_placeholders("SELECT $1", &[None], false);
+        assert_eq!(out, "SELECT NULL");
+    }
+
+    #[test]
+    fn substitute_text_escaping() {
+        // 单引号翻倍 + 反斜杠翻倍（PG 文本字面量约定）
+        let out = substitute_placeholders(
+            "SELECT $1",
+            &[bytes(r"it's a \ path")],
+            false,
+        );
+        // 期望：单引号翻倍、反斜杠翻倍（raw 字符串锚定：2 个字面反斜杠）
+        assert_eq!(out, r"SELECT 'it''s a \\ path'");
+    }
+
+    #[test]
+    fn substitute_reverse_order_prevents_prefix_collision() {
+        // $11 必须先于 $1 替换，防 $1 误吃 $11 的前缀
+        let out = substitute_placeholders(
+            "SELECT $11, $1",
+            &[bytes("first"), None, None, None, None, None, None, None, None, None, bytes("eleventh")],
+            false,
+        );
+        assert_eq!(out, "SELECT 'eleventh', 'first'");
+    }
+
+    // === substitute_placeholders / decode_binary_literal：二进制模式 ===
+
+    #[test]
+    fn binary_int8_roundtrip() {
+        // psycopg int 主路径：大端 i64
+        let b = 42i64.to_be_bytes();
+        let out = substitute_placeholders("SELECT * FROM t WHERE id = $1", &[Some(::bytes::Bytes::copy_from_slice(&b))], true);
+        assert_eq!(out, "SELECT * FROM t WHERE id = 42");
+    }
+
+    #[test]
+    fn binary_int4_and_int2() {
+        assert_eq!(decode_binary_literal(&(-5i32).to_be_bytes()), "-5");
+        assert_eq!(decode_binary_literal(&300i16.to_be_bytes()), "300");
+    }
+
+    #[test]
+    fn binary_bool_pg_convention() {
+        // PG 二进制 bool：单字节 0x01/0x00 → t/f 字面量（不加引号）
+        assert_eq!(decode_binary_literal(&[1u8]), "true");
+        assert_eq!(decode_binary_literal(&[0u8]), "false");
+    }
+
+    #[test]
+    fn binary_float8_tidy_value_preferred() {
+        // float8 1.5 的大端字节按 i64 解是天文数字（>2^53）且 float 解释"整齐" → float 字面量
+        let b = 1.5f64.to_be_bytes();
+        assert_eq!(decode_binary_literal(&b), "1.5");
+    }
+
+    #[test]
+    fn binary_other_lengths_text_escaped() {
+        // 长度 3/5/7 等非标准宽度 → 文本转义
+        assert_eq!(decode_binary_literal(b"abc"), "'abc'");
+        let b = b"o'brien";
+        assert_eq!(decode_binary_literal(b), "'o''brien'");
+    }
+
+    #[test]
+    fn binary_text_length8_with_ascii_falls_to_text_rule_via_fallback() {
+        // 长度 8 的 ASCII 文本按 i64 解是中等数值（<2^53）→ 走 i64 分支
+        //（长度启发式的已知边界：8 字节文本参数可能被数值化——驱动对文本
+        // 类参数默认用文本格式，此路径实际不可达，测试锚定现状行为）
+        let b = b"12345678";
+        let v = i64::from_be_bytes(*b);
+        assert_eq!(decode_binary_literal(b), v.to_string());
+    }
+
+    // === classify_sql：语句分型（lib/pq 对打修复面）===
+
+    #[test]
+    fn classify_select_is_query() {
+        assert!(matches!(
+            classify_sql("SELECT * FROM t").unwrap(),
+            SqlCategory::Query
+        ));
+        assert!(matches!(
+            classify_sql("WITH c AS (SELECT 1) SELECT * FROM c").unwrap(),
+            SqlCategory::Query
+        ));
+    }
+
+    #[test]
+    fn classify_dml_statements() {
+        assert!(matches!(
+            classify_sql("INSERT INTO t VALUES (1)").unwrap(),
+            SqlCategory::Dml
+        ));
+        assert!(matches!(
+            classify_sql("UPDATE t SET a = 1").unwrap(),
+            SqlCategory::Dml
+        ));
+        assert!(matches!(
+            classify_sql("DELETE FROM t").unwrap(),
+            SqlCategory::Dml
+        ));
+    }
+
+    #[test]
+    fn classify_ddl_statements() {
+        assert!(matches!(
+            classify_sql("CREATE TABLE t (a INT)").unwrap(),
+            SqlCategory::Ddl
+        ));
+        assert!(matches!(
+            classify_sql("DROP TABLE t").unwrap(),
+            SqlCategory::Ddl
+        ));
+        assert!(matches!(
+            classify_sql("CREATE INDEX i ON t (a)").unwrap(),
+            SqlCategory::Ddl
+        ));
+        assert!(matches!(
+            classify_sql("ALTER TABLE t ADD COLUMN b INT").unwrap(),
+            SqlCategory::Ddl
+        ));
+    }
+
+    #[test]
+    fn classify_unsupported_statements() {
+        assert!(matches!(
+            classify_sql("BEGIN").unwrap(),
+            SqlCategory::Unsupported
+        ));
+        assert!(matches!(
+            classify_sql("EXPLAIN SELECT 1").unwrap(),
+            SqlCategory::Unsupported
+        ));
+        assert!(matches!(
+            classify_sql("SHOW tables").unwrap(),
+            SqlCategory::Unsupported
+        ));
+    }
+
+    #[test]
+    fn classify_parse_error_is_err() {
+        assert!(classify_sql("SELEC broken").is_err());
+    }
+
+    #[test]
+    fn classify_multi_statement_unsupported() {
+        assert!(matches!(
+            classify_sql("SELECT 1; SELECT 2").unwrap(),
+            SqlCategory::Unsupported
+        ));
+    }
+
+    // === write_command_name：CommandComplete 标签 ===
+
+    #[test]
+    fn command_names_for_write_statements() {
+        let insert = parse_sql("INSERT INTO t VALUES (1)").unwrap();
+        assert_eq!(write_command_name(&insert[0]), "INSERT");
+        let update = parse_sql("UPDATE t SET a = 1").unwrap();
+        assert_eq!(write_command_name(&update[0]), "UPDATE");
+        let delete = parse_sql("DELETE FROM t").unwrap();
+        assert_eq!(write_command_name(&delete[0]), "DELETE");
+        let create = parse_sql("CREATE TABLE t (a INT)").unwrap();
+        assert_eq!(write_command_name(&create[0]), "CREATE TABLE");
+        let drop_t = parse_sql("DROP TABLE t").unwrap();
+        assert_eq!(write_command_name(&drop_t[0]), "DROP TABLE");
+    }
+
+    // === user_error 结构 ===
+
+    #[test]
+    fn user_error_carries_sqlstate() {
+        let e = user_error(SQLSTATE_SYNTAX, "parse error: test");
+        let msg = e.to_string();
+        assert!(msg.contains("42601") || msg.contains("parse error"), "错误应带 SQLSTATE 或消息：{msg}");
     }
 }

@@ -24,8 +24,13 @@ impl DsqpExecutor {
         // 1. 提取过滤条件
         let filters = self.extract_table_filters(&req.filters, &req.table)?;
 
-        // A71: 全表保护 — 空 filters 时拒绝执行（防止误更新全表）
-        if filters.is_empty() && req.filters.is_empty() {
+        // A71: 全表保护 — 空 filters 时拒绝执行（防止误更新全表）。
+        // P2x 修复（守卫绕过）：原判据 `filters.is_empty() && req.filters.is_empty()`
+        // ——req.filters 非空但 extract_table_filters 对本表解析为空时（filters 键
+        // 指向其他表/畸形形态）跳过守卫，后续 scan_matching_rows 空 filters 走
+        // 全表扫描 → 全表改写。对齐 delete.rs：解析为空即拒绝；意图闸门放行的
+        // 空 filters 确认重放（客户端本就未提供 filters，闸门已验持戳）例外放行。
+        if filters.is_empty() && !crate::intent_gate::intent_gate_passed() {
             return Ok(DsqpResponse {
                 status: "error".into(),
                 data: vec![],

@@ -102,6 +102,27 @@ impl PaxTable {
     /// HashMap 在入口处一次性转成 Vec<Value>（按 schema 字段顺序），
     /// 后续 flush_buffer/build_block 全用 index 访问，零 hash。
     pub fn insert_row(&mut self, key: i64, mut values: HashMap<String, Value>) {
+        // F64 列字符串值类型矫正（2026-09-13，DuckDB infinity_test 实锤）：
+        // `INSERT INTO floats VALUES ('INF')`——±inf 无法经 serde_json 数值中转
+        // （json! / Number::from_f64 对非有限值产 None→null），所以**有限值**走
+        // Number 中转，**非有限值**（INF/-INF/NaN）在消费侧（get/flush 的
+        // from_json_value）之前无法区分——直接保留字符串由读侧 as_f64 解析
+        // （as_f64 原生支持 "INF"→inf）。有限数字串（"1.5"）则转 Number 落库。
+        for (idx, fname) in self.field_names.iter().enumerate() {
+            if self
+                .field_types
+                .get(idx)
+                .is_some_and(|t| *t == FieldType::F64)
+            {
+                if let Some(Value::String(s)) = values.get(fname) {
+                    if let Ok(f) = s.parse::<f64>() {
+                        if let Some(n) = serde_json::Number::from_f64(f) {
+                            values.insert(fname.clone(), Value::Number(n));
+                        }
+                    }
+                }
+            }
+        }
         let vec: Vec<Value> = self
             .field_names
             .iter()
@@ -150,12 +171,23 @@ impl PaxTable {
         // JSON 缓冲区：Vec<Value> 按 schema 字段顺序，零 hash 直接 index。
         for (k, values) in self.buffer.iter().rev() {
             if *k == key {
-                let row_values: smallvec::SmallVec<[_; 8]> = values
+                let mut row_values: smallvec::SmallVec<[_; 8]> = values
                     .iter()
                     .map(|v| CompactValue::from_json_value(v.clone()))
                     .collect();
+                // F64 列字符串归一（含 ±inf，2026-09-13；与 scan_all 同规则）：
+                // 'INF' 字符串在 JSON buffer 无法数值化（serde_json 限制），
+                // 读回时按列类型直转 F64。
+                let f64_cols = self.f64_col_indexes();
+                let mut row = Row {
+                    key: *k,
+                    field_names: Arc::clone(&self.field_names_arc),
+                    values: row_values,
+                };
+                Self::normalize_f64_string_row(&f64_cols, &mut row);
+                row_values = row.values;
                 return Some(Row {
-                    key,
+                    key: *k,
                     field_names: Arc::clone(&self.field_names_arc),
                     values: row_values,
                 });

@@ -25,6 +25,7 @@ use crate::exporter::PrometheusExporter;
 ///     query_count: 100,
 ///     error_count: 5,
 ///     total_latency_us: 500_000,
+///     ..Default::default()
 /// };
 /// let prom_text = plugin.export(&snap);
 /// ```
@@ -132,6 +133,7 @@ mod tests {
             query_count: 42,
             error_count: 3,
             total_latency_us: 210_000,
+            ..Default::default()
         };
         let out = plugin.export(&snap);
 
