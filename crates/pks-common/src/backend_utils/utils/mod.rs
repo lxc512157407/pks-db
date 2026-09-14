@@ -10,6 +10,6 @@ pub mod project;
 pub mod update;
 
 // 重导出所有公共函数
-pub use filter::{eval_filter_op, filter_rows};
+pub use filter::{eval_filter_op, eval_filter_op_logical, filter_rows};
 pub use project::{project_fields, values_to_compact};
 pub use update::{apply_update_operation_to_value, parse_snapshot_key};

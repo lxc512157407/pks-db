@@ -117,14 +117,9 @@ mod scan_filter_tests {
         assert_eq!(rows.len(), 1);
     }
 
-    /// 【缺陷登记，非固化】has_logical_ops 检测 $or 切换到 scalar_scan_block_logical，
-    /// 但行级求值器 row_matches_filters（utils/filter.rs:362）对 "$or" 键
-    /// row.get 不命中直接跳过 → $or 过滤全表放行不生效。
-    /// 修复需实现 $or/$and/$nor/$not 递归求值器（功能开发，涉及主路径，
-    /// 须单独 PR + 白天时段）。本测试当前会失败（6 行全放行），标 ignore 留作
-    /// 修复后的验收用例。
+    /// $or 块路径验收（缺陷 #2 已修）：row_matches_filters 增加 FilterOp::Or/And/Nor/Not
+    /// 前置分支，委托 pks-common eval_filter_op_logical 求值（与 filter_rows 同语义）。
     #[test]
-    #[ignore = "缺陷：$or 在块路径全表放行（row_matches_filters 不支持逻辑算子），修复 PR 后解除"]
     fn logical_or_via_block_path() {
         let t = table_with_block(6);
         let mut filters = HashMap::new();
@@ -137,6 +132,57 @@ mod scan_filter_tests {
         // 逻辑算子时 filter_specs 传空（内部 has_logical_ops 分支接管）
         let rows = t.scan_single_block(0, &[], &filters, &names_arc, 3, None);
         assert_eq!(rows.len(), 2, "$or 应命中 score=10 和 40");
+    }
+
+    /// $and 逻辑算子：所有条件组全部满足
+    #[test]
+    fn logical_and_via_block_path() {
+        let t = table_with_block(6);
+        let mut filters = HashMap::new();
+        filters.insert("$and".to_string(), json!([
+            {"score": {"$gte": 20}},
+            {"score": {"$lt": 50}}
+        ]));
+        let names_arc = std::sync::Arc::new(vec![
+            "id".to_string(),
+            "score".to_string(),
+            "name".to_string(),
+        ]);
+        let rows = t.scan_single_block(0, &[], &filters, &names_arc, 3, None);
+        assert_eq!(rows.len(), 3, "$and 应命中 score 20/30/40（0/10 不满足 gte20，50 不满足 lt50）");
+    }
+
+    /// $not 逻辑算子：子条件取反
+    #[test]
+    fn logical_not_via_block_path() {
+        let t = table_with_block(6);
+        let mut filters = HashMap::new();
+        filters.insert("$not".to_string(), json!({"score": 30}));
+        let names_arc = std::sync::Arc::new(vec![
+            "id".to_string(),
+            "score".to_string(),
+            "name".to_string(),
+        ]);
+        let rows = t.scan_single_block(0, &[], &filters, &names_arc, 3, None);
+        assert_eq!(rows.len(), 5, "$not(score=30) 应排除 id=3，剩余 5 行");
+    }
+
+    /// $nor 逻辑算子：所有条件组都不满足
+    #[test]
+    fn logical_nor_via_block_path() {
+        let t = table_with_block(6);
+        let mut filters = HashMap::new();
+        filters.insert("$nor".to_string(), json!([
+            {"score": 10},
+            {"score": 30}
+        ]));
+        let names_arc = std::sync::Arc::new(vec![
+            "id".to_string(),
+            "score".to_string(),
+            "name".to_string(),
+        ]);
+        let rows = t.scan_single_block(0, &[], &filters, &names_arc, 3, None);
+        assert_eq!(rows.len(), 4, "$nor 应排除 score=10/30，剩余 id 0/2/4/5");
     }
 
     #[test]

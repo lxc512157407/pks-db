@@ -356,13 +356,30 @@ fn number_to_filter_value(v: &Value) -> Option<FilterValue> {
     }
 }
 
-/// 行级过滤（等值 + 范围）。经 `protocol::parse_filter` + `eval_filter_op` 求值，
-/// 支持 `{col: v}` 等值与 `{col: {"$gte": n}}` 等范围算子（此前用 `eq_json` 只支持等值，
-/// 范围对象被当整体比较恒不命中→错误过滤）。
+/// 行级过滤（等值 + 范围 + 逻辑算子 $or/$and/$nor/$not）。
+/// 经 `protocol::parse_filter` + `eval_filter_op` 求值，
+/// 支持 `{col: v}` 等值与 `{col: {"$gte": n}}` 等范围算子。
+/// 逻辑算子（$or/$and/$nor/$not）的 key 是逻辑关键字而非字段名，
+/// 必须走 `eval_filter_op_logical` 前置分支求值（否则 row.get 返回 None → 跳过 → 全表放行）。
 pub fn row_matches_filters(row: &Row, filters: &HashMap<String, Value>) -> bool {
     for (field_name, filter_value) in filters {
+        let op = pks_common::protocol_types::parse_filter(field_name, filter_value);
+        // 组合操作符（$or/$and/$nor/$not）：filter key 是逻辑关键字，
+        // 不对应 row 内字段，row.get(key) 必然 None。
+        // 必须前置分支直接求值，否则会落入 None 分支被误判为不匹配。
+        if matches!(
+            &op,
+            pks_common::protocol_types::FilterOp::Or(_)
+                | pks_common::protocol_types::FilterOp::And(_)
+                | pks_common::protocol_types::FilterOp::Nor(_)
+                | pks_common::protocol_types::FilterOp::Not(_)
+        ) {
+            if !pks_common::backend_utils::eval_filter_op_logical(row, &op) {
+                return false;
+            }
+            continue;
+        }
         if let Some(cv) = row.get(field_name) {
-            let op = pks_common::protocol_types::parse_filter(field_name, filter_value);
             if !pks_common::backend_utils::eval_filter_op(cv, &op) {
                 return false;
             }
