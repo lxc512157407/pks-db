@@ -41,6 +41,8 @@ mod backend_helper_more_tests;
 #[cfg(test)]
 mod low_coverage_tests;
 #[cfg(test)]
+mod mod_tests;
+#[cfg(test)]
 mod write_agg_tests;
 #[cfg(test)]
 mod sharded_key_index_tests;
