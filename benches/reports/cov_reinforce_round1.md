@@ -2210,3 +2210,39 @@ git log 确认第 36-38 轮已由并行会话入账（真 bug #7/#9/#10 修复 +
 - 机器安全全程：free 31.8-33.1GB，7 次探针无挤压
 - 11 批小件 storage 523→560：field_index get_ne 族 6、columnar zero_copy 复测、pax_io_read CRC 错误分支 3、block 聚合 7、混家族 2 等
 - pax_lazy LazyPaxSource 因依赖 PaxStreamTableWriter 侧翼 .idx 跳过（集成已覆盖）
+
+---
+
+# 白天专项（2026-09-14 09:50 起）
+
+## 缺陷 #2 ✅ 已修（6beb2a43）
+- row_matches_filters（pks-storage/utils/filter.rs）增加 FilterOp::Or/And/Nor/Not
+  前置分支，委托 pks-common eval_filter_op_logical 求值（与 filter_rows 同语义）
+- 连带修复：parser 顶层 $not 标准形态 {"$not": {cond}} 此前落入 Eq(整对象) 永不匹配
+- 验收：logical_or_via_block_path 转正 + 新增 $and/$not/$nor 3 测试，scan_filter_tests 9 全绿
+- 回归：storage 564 / common filter 30 / backend_utils 106 / executor compound 19 全绿
+
+## 缺陷 #5 ✅ 关闭（定性：非 bug，调用契约）
+- 复查：scan_raw_direct 现文档化契约 = DirectIndex 已启用 + 行格式 value + 已 flush
+- 5 个 scan_raw 测试全绿（含 flush 后 30 行全回场景）
+- R17 时"空返回"根因 = 测试未满足契约（mmap 只覆盖已落盘 journal），非源码缺陷
+
+---
+
+# 白天续战（2026-09-14 10:00-12:00）
+
+## pax_table_write.rs 深水区成果
+| 模块 | R3 终值 | **本轮复测** | 提升 |
+|:---|:---|:---|:---|
+| pax_table_write.rs（2769 行写主路径） | 30.88% | **53.34%**（分支 54.02%） | **+22.46** |
+| pks-storage TOTAL | 44.99% | **56.77%** | **+11.78** |
+
+- bulk_insert_columnar 深路径 2 测试（8200 行全类型往返 + null 混合）
+- recluster_sorted Block 路径 3 测试（3000 行多块重排 + 删除压实 + null 尾排 + JSON buffer 混合 + 不存在列零返回）
+- 覆盖分支：build_block_generic 全 ColKind 分派 / adaptive_block_size / register_blocks_batch /
+  Loc::Block·Buf·BufC 三态 gather / deleted 压实 / null 键尾部
+- 期间误报一次 str 列全 Null（测试数据 5 列给 4 值类型错位），修正后产品行为正确
+
+## 今日提交链（7 个）
+c5d5208b 113 测试文件 → 26107984 V3 修复 → ebc4dc4d utils 闭包 → 6b97d4d0 台账
+→ 6beb2a43 缺陷 #2 → cfe34554 bulk 深测 → f3025d5a recluster 深测
