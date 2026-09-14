@@ -69,6 +69,7 @@ MUTANTS_TARGET_DIR="${MUTANTS_TARGET_DIR:-D:/pks-cache/pks-db-mutants-target}"
 echo "▶ running cargo-mutants (target=${MUTANTS_TARGET_DIR}, serial)..."
 set +e
 (cd "crates/${TARGET}" && CARGO_TARGET_DIR="${MUTANTS_TARGET_DIR}" cargo mutants \
+    -p "${TARGET}" \
     ${FEATURES:+--features "${FEATURES}"} \
     --gitignore true \
     --timeout 900 \
