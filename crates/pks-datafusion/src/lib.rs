@@ -65,7 +65,12 @@ pub mod migration_scheduler;
 pub mod migration_tasks;
 pub mod pks_provider;
 pub mod pks_scan_exec;
+pub mod dml_safe_cse;
 pub mod semi_join_build_side;
+pub mod read_csv_table_fn;
+pub mod read_arrow_table_fn;
+pub mod read_parquet_table_fn;
+pub mod read_json_table_fn;
 #[cfg(feature = "sql-compat")]
 pub mod router;
 #[cfg(feature = "sql-compat")]

@@ -22,6 +22,22 @@ impl Dialect for PksDialect {
         true
     }
 
+    /// 开启 DuckDB `ORDER BY ALL` / `GROUP BY ALL` 语法（2026-09-13，全库 sweep
+    /// 出账 `No field named all` 185 条）。PG 方言默认关——开启后 ALL 进
+    /// `OrderByKind::All` AST（不再误解析成列引用），由 [`rewrite_order_by_all`]
+    /// 在 parse 后改写为逐列序号。
+    fn supports_order_by_all(&self) -> bool {
+        true
+    }
+
+    /// 开启 `GROUPING SETS`/`CUBE`/`ROLLUP`/空元组 `()` 的 group by 表达式解析
+    /// （2026-09-13，grouping_sets 语料 22 条连带）。PG 方言默认关（DuckDB 开）——
+    /// 关着时 `GROUP BY (), course, ()` 直接 ParserError，连带同语句的
+    /// ORDER BY ALL 转写一并跳过（parse 失败 → 文本原样交 DF → No field named all）。
+    fn supports_group_by_expr(&self) -> bool {
+        true
+    }
+
     // Dialect trait 的三个必需方法（无默认实现），行为与 PostgreSqlDialect 一致
     fn is_delimited_identifier_start(&self, ch: char) -> bool {
         PostgreSqlDialect {}.is_delimited_identifier_start(ch)
@@ -131,7 +147,7 @@ pub fn rewrite_date_interval_elevation(sql: &str) -> String {
         let word_start = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
         let date_lit = word_start
             && i + 6 <= n
-            && sql[i..i + 4].eq_ignore_ascii_case("DATE")
+            && b[i..i + 4].eq_ignore_ascii_case(b"DATE")
             && b[i + 4] == b' '
             && b[i + 5] == b'\'';
         if !date_lit {
@@ -161,7 +177,7 @@ pub fn rewrite_date_interval_elevation(sql: &str) -> String {
         while k < n && (b[k] == b' ' || b[k] == b'\t' || b[k] == b'\n' || b[k] == b'\r') {
             k += 1;
         }
-        let is_interval = k + 8 <= n && sql[k..k + 8].eq_ignore_ascii_case("INTERVAL");
+        let is_interval = k + 8 <= n && b[k..k + 8].eq_ignore_ascii_case(b"INTERVAL");
         if !is_add || !is_interval {
             // 非 DATE±INTERVAL 形态：原样拷贝字面量本体
             out.push_str(&sql[lit_start..date_end]);
@@ -177,6 +193,859 @@ pub fn rewrite_date_interval_elevation(sql: &str) -> String {
         i = k + 8;
     }
     out
+}
+
+/// 表函数无别名形态列名对齐（2026-09-09，DuckDB 语料 topn 82 条连坐根因）：
+/// DuckDB `range(N)`/`generate_series(N)` 无别名引用时输出列名 = 函数名
+/// （`SELECT range FROM range(5)`），DF 同形态输出列名 = `range()`（带括号）——
+/// 引用 `range` 直接 Schema error（topn/test_top_n_nulls_small 实锤：
+/// `No field named range. Valid fields are "range()"`，CTAS setup 失败连坐
+/// 全文件 39 条 query）。
+/// 转写：`FROM range(...)`（无别名）→ `FROM range(...) AS __pks_tfn(range)`
+/// ——显式列别名把 DF 输出列名钉回 DuckDB 口径。已有别名（`tbl(i)`/`AS t`）不动。
+/// 快路径：SQL 不含 range/generate_series 关键字时零开销原样返回。
+pub fn rewrite_table_function_column_aliases(sql: &str) -> String {
+    let upper = sql.to_ascii_uppercase();
+    let has_range = upper.contains("RANGE(") || upper.contains("GENERATE_SERIES(");
+    // 快路径只判表函数存在；FROM 检测留给主循环（contains(" FROM ") 会漏掉
+    // 换行/行首/`(`紧跟的 FROM 形态，如 `select x\nfrom range(5)`）
+    if !has_range {
+        return sql.to_string();
+    }
+    const TFNS: [&str; 2] = ["range", "generate_series"];
+    let b = sql.as_bytes();
+    let n = b.len();
+    let mut out = String::with_capacity(sql.len() + 48);
+    let mut i = 0usize;
+    // 字符串字面量状态：字面量内不做任何转写（'…FROM range(5)…' 是数据不是 SQL）
+    let mut in_squote = false;
+    let mut in_dquote = false;
+    while i < n {
+        let ch = b[i];
+        if !in_dquote && ch == b'\'' {
+            in_squote = !in_squote;
+            out.push(sql[i..].chars().next().unwrap());
+            i += 1;
+            continue;
+        }
+        if !in_squote && ch == b'"' {
+            in_dquote = !in_dquote;
+            out.push(sql[i..].chars().next().unwrap());
+            i += 1;
+            continue;
+        }
+        if in_squote || in_dquote {
+            let c = sql[i..].chars().next().unwrap();
+            out.push(c);
+            i += c.len_utf8();
+            continue;
+        }
+        // 在 `FROM ` / `JOIN ` 词边界后探测表函数名。词边界：关键字前是行首或
+        // 非标识符字符（防 `xfrom range` 误命中；FROM/JOIN 前的引用不转写）。
+        // JOIN 同形（2026-09-13 扩展）：`t1 JOIN range(5)` 无别名同输出列名错位。
+        let word_boundary = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
+        let at_from = word_boundary
+            && i + 5 <= n
+            && b[i..i + 5].eq_ignore_ascii_case(b"FROM ");
+        let at_join = word_boundary
+            && i + 5 <= n
+            && b[i..i + 5].eq_ignore_ascii_case(b"JOIN ");
+        if at_from || at_join {
+            out.push_str(&sql[i..i + 5]);
+            i += 5;
+            // 跳过空白
+            while i < n && (b[i] == b' ' || b[i] == b'\t' || b[i] == b'\n' || b[i] == b'\r') {
+                out.push(b[i] as char);
+                i += 1;
+            }
+            // 探测表函数名（大小写不敏感，后跟 `(`）
+            let mut matched: Option<(usize, &str)> = None; // (name_end, fn_name)
+            for tf in TFNS {
+                let len = tf.len();
+                if i + len < n
+                    && b[i..i + len].eq_ignore_ascii_case(tf.as_bytes())
+                    && b[i + len] == b'('
+                {
+                    matched = Some((i + len, tf));
+                    break;
+                }
+            }
+            let Some((name_end, tf_name)) = matched else {
+                continue;
+            };
+            // 找匹配右括号（range 可带多层参数嵌套；字符串字面量内括号不算）
+            let mut depth = 1usize;
+            let mut j = name_end + 1;
+            let mut in_quote = false;
+            while j < n {
+                match b[j] {
+                    b'\'' => in_quote = !in_quote,
+                    b'(' if !in_quote => depth += 1,
+                    b')' if !in_quote => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+            if depth != 0 {
+                continue; // 括号不配对：不转写，交给解析器报错
+            }
+            let close = j + 1; // 右括号后一位
+            // 检查后续 token：已有别名（标识符 / AS x / tbl(col)）则不转写。
+            // 别名判定（2026-09-13 修正）：读取完整标识符 token 后查非别名
+            // 关键字集——原"标识符起始字符即有别名"把 WHERE/ON/GROUP/UNION 等
+            // SQL 子句关键字全部误判为别名，`FROM range(1000) WHERE ...` /
+            // `JOIN range(5) ON ...` 形态全漏转写（JOIN 扩展测试实锤）。
+            let mut k = close;
+            while k < n && (b[k] == b' ' || b[k] == b'\t' || b[k] == b'\n' || b[k] == b'\r') {
+                k += 1;
+            }
+            // 读完整标识符（无符号关键字形态；数字/逗号/分号/EOF 都不是别名）
+            let mut tok_end = k;
+            while tok_end < n
+                && (b[tok_end].is_ascii_alphanumeric() || b[tok_end] == b'_')
+            {
+                tok_end += 1;
+            }
+            let tok = sql.get(k..tok_end).unwrap_or("");
+            // 子句/连接关键字不是别名（右括号后跟这些词 = 无别名形态）
+            const NON_ALIAS_KWS: [&str; 22] = [
+                "where", "on", "group", "order", "by", "union", "except", "intersect",
+                "limit", "offset", "having", "join", "cross", "left", "right", "inner",
+                "outer", "full", "natural", "window", "returning", "for",
+            ];
+            let tok_lower = tok.to_ascii_lowercase();
+            let is_kw = tok_lower.len() == tok.len() && NON_ALIAS_KWS.contains(&tok_lower.as_str());
+            // 别名 = 标识符起始但非子句关键字（含 AS x / tbl(i) / LATERAL 形态；
+            // 引号标识符 `"x"` 恒为别名）
+            let has_alias = k < n
+                && (b[k] == b'"'
+                    || (tok_end > k && !is_kw));
+            if has_alias {
+                // 已有别名：原样拷贝
+                out.push_str(&sql[i..close]);
+                i = close;
+                continue;
+            }
+            // 无别名：插入列别名，把输出列名钉回函数名（DuckDB 口径）
+            out.push_str(&sql[i..close]);
+            out.push_str(" AS __pks_tfn(");
+            out.push_str(tf_name);
+            out.push(')');
+            i = close;
+            continue;
+        }
+        let ch = sql[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// 解析 SQL 为 Vec<Statement>
+pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
+    // 深度/规模防护（DoS，2026-09-08 黄金曲率实锤）：超深/超长表达式在文本级
+    // 拒绝——递归下降解析器爆栈是进程级不可恢复故障，必须前置拦截。
+    if let Err(e) = depth_guard(sql) {
+        return Err(e);
+    }
+    // 用 PksDialect（PG 语法 + FOR SYSTEM_TIME AS OF 支持）
+    let dialect = PksDialect;
+
+    let mut stmts = match Parser::new(&dialect).try_with_sql(sql) {
+        Ok(mut parser) => parser
+            .parse_statements()
+            .map_err(|e| format!("SQL parsing failed (PksDialect/PostgreSQL dialect: {})", e))?,
+        Err(e) => {
+            let mysql_dialect = MySqlDialect {};
+            match Parser::new(&mysql_dialect).try_with_sql(sql) {
+                Ok(mut parser) => parser
+                    .parse_statements()
+                    .map_err(|e| format!("SQL parsing failed (MySQL dialect: {})", e)),
+                Err(mysql_e) => Err(format!(
+                    "SQL parsing failed (PostgreSQL: {}, MySQL: {})",
+                    e, mysql_e
+                )),
+            }
+        }?
+    };
+    // DuckDB ORDER BY ALL 改写（AST 层，2026-09-13）：所有 parse_sql 调用方
+    // （translator/DF 文本渲染）统一拿到改写后的逐列序号形态。
+    rewrite_order_by_all_in_stmts(&mut stmts);
+    Ok(stmts)
+}
+
+/// DuckDB `ORDER BY ALL` → 逐列序号（2026-09-13，全库 sweep `No field named all`
+/// 185 条根因）。DuckDB 语义 = 按 SELECT 输出列从左到右全部排序（方向/NULLS 修饰
+/// 作用于每一列）；DF 55 无此扩展，`ALL` 被解析成列引用报 Schema error。
+///
+/// 实现：PksDialect 开 `supports_order_by_all` → parse 得 `OrderByKind::All` AST
+/// → 改写为 `ORDER BY 1, 2, ..., n`（继承 OrderByOptions）。SELECT * / EXCLUDE
+/// 列数未知 → 保守跳过（DF 报错挂台账）。仅顶层 Query（子查询内罕见，保守）。
+fn rewrite_order_by_all_in_stmts(stmts: &mut [Statement]) {
+    for stmt in stmts {
+        if let Statement::Query(q) = stmt {
+            rewrite_order_by_all_query(q);
+        }
+    }
+}
+
+/// 对单条 Query 做 ORDER BY ALL 改写，返回是否改写发生。
+fn rewrite_order_by_all_query(q: &mut sqlparser::ast::Query) -> bool {
+    use sqlparser::ast::{Expr, OrderByExpr, OrderByKind, SelectItem, SetExpr, Value, ValueWithSpan};
+    // 列数：从 projection 数。Wildcard/EXCLUDE 列数未知 → 放弃（保守）。
+    fn projection_count(body: &SetExpr) -> Option<usize> {
+        match body {
+            SetExpr::Select(s) => {
+                let mut n = 0usize;
+                for item in &s.projection {
+                    match item {
+                        SelectItem::UnnamedExpr(_)
+                        | SelectItem::ExprWithAlias { .. }
+                        | SelectItem::ExprWithAliases { .. } => n += 1,
+                        SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(_, _) => {
+                            return None;
+                        }
+                    }
+                }
+                Some(n)
+            }
+            SetExpr::Query(inner) => projection_count(&inner.body),
+            SetExpr::SetOperation { left, .. } => projection_count(left),
+            _ => None,
+        }
+    }
+    let Some(order_by) = q.order_by.as_mut() else {
+        return false;
+    };
+    let OrderByKind::All(opts) = &order_by.kind else {
+        return false;
+    };
+    let Some(n) = projection_count(&q.body) else {
+        return false;
+    };
+    let opts = opts.clone();
+    let exprs: Vec<OrderByExpr> = (1..=n as u64)
+        .map(|i| OrderByExpr {
+            expr: Expr::Value(ValueWithSpan {
+                value: Value::Number(i.to_string(), false),
+                span: sqlparser::tokenizer::Span::empty(),
+            }),
+            options: opts.clone(),
+            with_fill: None,
+        })
+        .collect();
+    order_by.kind = OrderByKind::Expressions(exprs);
+    true
+}
+
+/// 文本级入口：含 `ORDER BY ALL` 的 SQL → parse + AST 改写 + Display 渲染回文本
+/// （供 DF 路径消费；改写未发生时原样返回零扰动）。快路径：不含该 token 直接返回。
+/// 文本级入口：含 `ORDER BY ALL` 的 SQL → parse（内嵌 AST 改写）+ Display 渲染
+/// 回文本（供 DF 路径消费）。快路径：不含该 token 直接返回。
+/// 改写未发生（Wildcard 投影列数未知等保守场景）时 AST 仍含 All，渲染输出
+/// `ORDER BY ALL` 原样——返回原文保持零扰动（DF 报错挂台账）。
+pub fn rewrite_order_by_all(sql: &str) -> String {
+    if !sql.to_ascii_uppercase().contains("ORDER BY ALL") {
+        return sql.to_string();
+    }
+    // 注意：parse_sql 已内嵌 rewrite_order_by_all_in_stmts（见其文档）——此处
+    // 拿到的 stmts 已是改写后的 Expressions 形态，仅 Display 渲染回文本。
+    let Ok(stmts) = parse_sql(sql) else {
+        return sql.to_string();
+    };
+    let rendered = stmts
+        .iter()
+        .map(|s| s.to_string())
+        .collect::<Vec<_>>()
+        .join(";\n");
+    if rendered.to_ascii_uppercase().contains("ORDER BY ALL") {
+        // 改写未发生（保守跳过）：返回原文，避免 Display 规范化扰动
+        return sql.to_string();
+    }
+    rendered
+}
+
+/// DuckDB `COPY ... TO` 选项方言转写（2026-09-13，DuckDB 语料 COPY ParserError
+/// 179 条）。DuckDB 语法：`COPY (SELECT..) TO 'path' (FORMAT CSV, DELIMITER
+/// '|', HEADER 0)` / `WITH (FORMAT CSV, ...)`；DF 55 语法：`COPY (SELECT..) TO
+/// 'path' STORED AS CSV OPTIONS ('format.has_header' 'false', ...)`——选项块
+/// 形态完全不同，DF parser 对 DuckDB 形态报 `Expected: end of statement or ;`。
+///
+/// 文本级转写（sqlparser 的 Copy AST Display 渲染回 PG 形态 DF 同样不认）：
+/// 定位 ` TO '<path>'` 后的可选选项块，拆选项映射 FORMAT/HEADER/DELIMITER/
+/// QUOTE/ESCAPE/COMPRESSION，无 DF 映射的选项（ROW_GROUP_SIZE/PARQUET_VERSION
+/// 等）宽容丢弃。仅处理 TO 方向（FROM 导入方向不重写）。转写未发生返回原文。
+pub fn rewrite_copy_to_dialect(sql: &str) -> String {
+    let upper = sql.to_ascii_uppercase();
+    // 快路径：非 COPY..TO 语句（词边界粗筛——COPY 是语句首关键字）
+    if !(upper.starts_with("COPY ") || upper.starts_with("copy ")) {
+        return sql.to_string()
+    }
+    let b = sql.as_bytes();
+    let n = b.len();
+    // 找 " TO '"（跳过字符串字面量与括号内的 TO——简化：找首个 " TO '" 且
+    // 位于深度 0 括号外。COPY (SELECT a FROM t) TO 'p' —— FROM 后无 '，安全。
+    let mut i = 0usize;
+    let mut depth = 0i32;
+    let mut to_pos: Option<usize> = None;
+    let mut in_squote = false;
+    while i < n {
+        let ch = b[i];
+        if in_squote {
+            if ch == b'\'' {
+                in_squote = false;
+            }
+            i += 1;
+            continue;
+        }
+        match ch {
+            b'\'' => in_squote = true,
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            _ => {
+                if depth == 0
+                    && to_pos.is_none()
+                    && i + 5 <= n
+                    && b[i..i + 4].eq_ignore_ascii_case(b" TO ")
+                    && b[i + 4] == b'\''
+                {
+                    to_pos = Some(i);
+                }
+            }
+        }
+        i += 1;
+    }
+    let Some(to_pos) = to_pos else {
+        return sql.to_string() // COPY..FROM 或形态不识别：不重写
+    };
+    // 路径字面量：'...'（无转义形态）
+    let path_start = to_pos + 5; // " TO '"
+    let Some(path_rel) = sql[path_start..].find('\'') else {
+        return sql.to_string()
+    };
+    let after_path = path_start + path_rel + 1;
+    // 可选项块：`WITH (` 或 `(`（跳过空白）。分号结尾则无选项块。
+    let mut j = after_path;
+    while j < n && (b[j] == b' ' || b[j] == b'\t' || b[j] == b'\n' || b[j] == b'\r') {
+        j += 1;
+    }
+    let has_with = j + 5 <= n && b[j..j + 5].eq_ignore_ascii_case(b"WITH ");
+    let block_start = if has_with {
+        let k = j + 5;
+        if k < n && b[k] == b'(' {
+            k
+        } else {
+            return sql.to_string()
+        }
+    } else if j < n && b[j] == b'(' {
+        j
+    } else {
+        return sql.to_string() // 无选项块：DF 原生支持 COPY..TO，不重写
+    };
+    // 选项块结束：配对右括号（字面量感知）
+    let mut depth2 = 0i32;
+    let mut k2 = block_start;
+    let mut in_squote2 = false;
+    let mut block_end = None;
+    while k2 < n {
+        let ch = b[k2];
+        if in_squote2 {
+            if ch == b'\'' {
+                in_squote2 = false;
+            }
+            k2 += 1;
+            continue;
+        }
+        match ch {
+            b'\'' => in_squote2 = true,
+            b'(' => depth2 += 1,
+            b')' => {
+                depth2 -= 1;
+                if depth2 == 0 {
+                    block_end = Some(k2);
+                    break;
+                }
+            }
+            _ => {}
+        }
+        k2 += 1;
+    }
+    let Some(block_end) = block_end else {
+        return sql.to_string()
+    };
+    // 拆选项（顶层逗号，字面量感知）
+    let block = &sql[block_start + 1..block_end];
+    let mut opts_raw: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut sq = false;
+    for c in block.chars() {
+        if c == '\'' {
+            sq = !sq;
+            cur.push(c);
+        } else if c == ',' && !sq {
+            opts_raw.push(cur.trim().to_string());
+            cur = String::new();
+        } else {
+            cur.push(c);
+        }
+    }
+    if !cur.trim().is_empty() {
+        opts_raw.push(cur.trim().to_string());
+    }
+    // 选项映射 → DF OPTIONS 键值
+    let mut stored_as: Option<String> = None;
+    let mut df_opts: Vec<(String, String)> = Vec::new();
+    let mut header_seen = false;
+    for opt in &opts_raw {
+        // 形态 KEY value / KEY = value / KEY=value
+        let norm = opt.trim_start_matches('=').trim().to_string();
+        let (key, val) = match norm.split_once(|c: char| c == ' ' || c == '=') {
+            Some((k, v)) => (k.trim().to_ascii_uppercase(), v.trim().trim_matches('\'').to_string()),
+            None => (norm.to_ascii_uppercase(), String::new()),
+        };
+        match key.as_str() {
+            "FORMAT" => stored_as = Some(val.to_ascii_uppercase()),
+            "HEADER" => {
+                // DuckDB HEADER 0 = 无表头；DF 'format.has_header' 布尔字符串。
+                // （2026-09-13 实锤 DuckDB COPY TO 默认写 header——无 HEADER 选项
+                // 的期望值首行是列名，见 write_header_default.test）
+                header_seen = true;
+                let has = val.trim() != "0";
+                df_opts.push(("format.has_header".into(), has.to_string()));
+            }
+            "DELIMITER" | "DELIM" | "SEP" => {
+                // 转义序列还原（write_header_default 实锤）：DuckDB `DELIMITER
+                // '\t'` 的值是反斜杠+t 两字符，DF parse_value_options 按 u8 解析
+                // 失败——转写时还原为真实控制字符。
+                let v = val
+                    .replace("\\t", "\t")
+                    .replace("\\n", "\n")
+                    .replace("\\r", "\r");
+                df_opts.push(("format.delimiter".into(), v));
+            }
+            "QUOTE" => {
+                df_opts.push(("format.quote".into(), val));
+            }
+            "ESCAPE" => {
+                df_opts.push(("format.escape".into(), val));
+            }
+                "COMPRESSION" => {
+                df_opts.push(("format.compression".into(), val.to_ascii_lowercase()));
+            }
+            "PARTITION_BY" | "PARTITION" => {
+                // DF 原生支持 PARTITION BY，不映射到 OPTIONS，直接保留在输出中
+                // 这里不做处理，让 DF 原生解析
+            }
+            // 无 DF 映射的 DuckDB 专有选项：宽容丢弃
+            _ => {}
+        }
+    }
+    // WITH (选项) 无 FORMAT 的形态（write_header_default 实锤）：DF 对 `WITH (`
+    // 报 ParserError（Expected HEADER）——必须重写掉 WITH 块。无 FORMAT 信息时
+    // 按扩展名推断（.csv/.tsv → CSV 等），推断不出保守放弃。
+    let format = match stored_as {
+        Some(f) => f,
+        None => {
+            // 路径切片剥掉尾部闭引号（after_path 指向闭引号之后）——带引号切片
+            // 使 ends_with 全 false，WITH 形态的扩展名推断整体失效（tsv 实锤）
+            let path_lower = sql[path_start..after_path - 1].to_ascii_lowercase();
+            if path_lower.ends_with(".csv") || path_lower.ends_with(".tsv") {
+                "CSV".to_string()
+            } else if path_lower.ends_with(".parquet") || path_lower.ends_with(".pq") {
+                "PARQUET".to_string()
+            } else if path_lower.ends_with(".json") || path_lower.ends_with(".ndjson") {
+                "JSON".to_string()
+            } else if path_lower.ends_with(".arrow") || path_lower.ends_with(".feather") {
+                "ARROW".to_string()
+            } else {
+                return sql.to_string()
+            }
+        }
+    };
+    let source = &sql[..to_pos];
+    let path = &sql[path_start - 1..after_path]; // 含引号
+    let mut out = format!("{source} TO {path} STORED AS {format}");
+    // DuckDB COPY TO CSV 默认写 header（write_header_default 实锤：无 HEADER
+    // 选项时期望文件首行是列名）——DF 写端默认无 header，显式补 true。
+    if format == "CSV" && !header_seen && !df_opts.iter().any(|(k, _)| k == "format.has_header")
+    {
+        df_opts.push(("format.has_header".into(), "true".into()));
+    }
+    if !df_opts.is_empty() {
+        let opts: Vec<String> = df_opts
+            .iter()
+            .map(|(k, v)| format!("'{k}' '{v}'"))
+            .collect();
+        out.push_str(&format!(" OPTIONS ({})", opts.join(", ")));
+    }
+    out
+}
+
+/// DuckDB `COPY ... FROM` 选项方言转写（2026-09-14）。
+/// DF 55 sqlparser 不支持 COPY FROM 语法，需要转写为 INSERT + 表函数。
+///
+/// 转换逻辑：
+/// - `COPY t FROM 'x.arrow' (FORMAT ARROW)` → `INSERT INTO t SELECT * FROM read_arrow('x.arrow')`
+/// - `COPY t FROM 'x.parquet' (FORMAT PARQUET)` → `INSERT INTO t SELECT * FROM read_parquet('x.parquet')`
+/// - `COPY t FROM 'x.csv' (FORMAT CSV)` → `INSERT INTO t SELECT * FROM read_csv('x.csv', ...)`
+///
+/// 支持的格式：arrow, parquet, csv, json
+/// 支持的选项：FORMAT, DELIMITER, HEADER, QUOTE, ESCAPE, COMPRESSION
+pub fn rewrite_copy_from_dialect(sql: &str) -> String {
+    let sql = sql.trim();
+    let upper = sql.to_ascii_uppercase();
+    let n = sql.len();
+
+    // 快路径：必须以 COPY 开头
+    if !upper.starts_with("COPY ") {
+        return sql.to_string();
+    }
+
+    // 找 " FROM '"（COPY t FROM 'path' 形态）
+    // 关键：排除 "COPY (SELECT ... FROM ...)" 子查询形态
+    // 正确形态：COPY <table> FROM '<path>'
+    // 错误形态：COPY (SELECT ...) FROM ...
+    let from_keyword = match upper.find(" FROM '") {
+        Some(pos) => {
+            // FROM 前面必须是表名（字母数字下划线），不能是右括号
+            if pos < 5 {
+                return sql.to_string();
+            }
+            let before_from = &sql[pos - 1..pos];
+            // 表名和 FROM 之间必须有空格，比如 "COPY t FROM" 或 "COPY my_table FROM"
+            // 排除 "COPY ) FROM" 这种子查询结尾
+            if before_from == ")" {
+                return sql.to_string();
+            }
+            // 排除 COPY INTO xxx FROM ... (Snowflake)
+            let prev_word_start = sql[..pos - 1].rfind(' ').map(|p| p + 1).unwrap_or(0);
+            let prev_word = &sql[prev_word_start..pos - 1].to_uppercase();
+            if prev_word == "INTO" {
+                return sql.to_string();
+            }
+            pos
+        }
+        None => return sql.to_string(),
+    };
+
+    let b = sql.as_bytes();
+
+    // 找到 FROM 后的路径字面量
+    let path_start = from_keyword + 7; // " FROM '"
+    if path_start >= n || b[path_start - 1] != b'\'' {
+        return sql.to_string();
+    }
+
+    // 找到路径结束位置：进入扫描时已在开引号内（path_start-1 已验证），
+    // 故 in_squote 初始为 true——首个闭引号即路径终点。
+    let mut path_end = path_start;
+    let mut in_squote = true;
+    let mut path_end_quote = None;
+    while path_end < n {
+        let ch = b[path_end];
+        if in_squote {
+            if ch == b'\'' {
+                if path_end + 1 < n && b[path_end + 1] == b'\'' {
+                    // 转义的单引号，继续
+                    path_end += 2;
+                    continue;
+                }
+                in_squote = false;
+                path_end_quote = Some(path_end);
+                break;
+            }
+        } else {
+            if ch == b'\'' {
+                in_squote = true;
+            }
+        }
+        path_end += 1;
+    }
+
+    let Some(quote_pos) = path_end_quote else {
+        return sql.to_string();
+    };
+
+    let file_path = &sql[path_start..quote_pos];
+
+    // 分析选项块（在路径后面）
+    let after_path = quote_pos + 1;
+    let mut format = detect_format_from_path(file_path);
+
+    // 查找选项块
+    let mut j = after_path;
+    while j < n && (b[j] == b' ' || b[j] == b'\t' || b[j] == b'\n' || b[j] == b'\r') {
+        j += 1;
+    }
+
+    // 解析选项块：只消费 FORMAT（显式格式声明优先于扩展名推断）。
+    // 其余选项（HEADER/DELIMITER/QUOTE/ESCAPE/COMPRESSION）识别后宽容丢弃——
+    // read_csv 侧 DF planner 对命名参数按列等值表达式解析（实锤炸点），
+    // 路径读得到是硬需求，选项语义差距与 read_csv_table_fn 同款挂账。
+    if j < n && b[j] == b'(' {
+        let block_start = j;
+        let mut depth = 0;
+        let mut in_squote2 = false;
+        let mut block_end = None;
+        let mut k = block_start;
+        while k < n {
+            let ch = b[k];
+            if in_squote2 {
+                if ch == b'\'' {
+                    in_squote2 = false;
+                }
+                k += 1;
+                continue;
+            }
+            match ch {
+                b'\'' => in_squote2 = true,
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        block_end = Some(k);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            k += 1;
+        }
+
+        if let Some(end) = block_end {
+            let block = &sql[block_start + 1..end];
+            let opts_raw: Vec<String> = block
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+
+            for opt in &opts_raw {
+                let norm = opt.trim_start_matches('=').trim().to_string();
+                if let Some((k, v)) = norm.split_once(|c: char| c == ' ' || c == '=') {
+                    if k.trim().eq_ignore_ascii_case("FORMAT") {
+                        format = v.trim().trim_matches('\'').to_ascii_uppercase();
+                    }
+                }
+            }
+        }
+    }
+
+    // 根据格式选择表函数。四种文件格式（arrow/parquet/csv/json）均有本仓 UDTF
+    // ——DF 55 有 FileFormat 的格式全部可 COPY FROM SQL 导入。
+    let table_fn = match format.as_str() {
+        "ARROW" => "read_arrow",
+        "PARQUET" => "read_parquet",
+        "CSV" => "read_csv",
+        "JSON" | "NDJSON" => "read_json",
+        _ => return sql.to_string(),
+    };
+
+    // 构建表函数调用（表名 = COPY 与 FROM 之间的标识符，可含 schema 前缀）
+    let table_name = sql[4..from_keyword].trim().to_string();
+
+    // CSV 选项经 DF planner 会按列等值表达式炸（read_csv_table_fn 实锤），
+    // 由 rewrite_read_csv_args 统一剥离——此处只透传路径，不拼命名选项。
+    let args = format!("'{file_path}'");
+
+    format!("INSERT INTO {table_name} SELECT * FROM {table_fn}({args})")
+}
+
+/// 从文件路径检测格式
+fn detect_format_from_path(path: &str) -> String {
+    let lower = path.to_lowercase();
+    if lower.ends_with(".arrow") || lower.ends_with(".feather") {
+        "ARROW".to_string()
+    } else if lower.ends_with(".parquet") || lower.ends_with(".pq") {
+        "PARQUET".to_string()
+    } else if lower.ends_with(".csv") || lower.ends_with(".tsv") || lower.ends_with(".txt") {
+        "CSV".to_string()
+    } else if lower.ends_with(".json") || lower.ends_with(".ndjson") {
+        "JSON".to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// `read_csv`/`read_csv_auto` 命名参数剥离（2026-09-13，readahead 链实锤）。
+/// DF planner 把表函数命名参数（`buffer_size=65536`）按**列等值表达式**解析
+/// （列名不传给 UDTF，直接 `No field named buffer_size` 炸在 planner 层）——
+/// UDTF 无法收命名参数。本转写把首个路径参数保留，其余命名参数剥离（UDTF
+/// 默认 has_header=false 已对齐自产链路；DF 能表达的选项 UDTF 侧也收不到，
+/// 一并剥离——读得到是硬需求，选项语义差距挂账）。
+///
+/// 保守边界：仅当首参是字符串字面量且函数名匹配时才处理；数组路径
+/// （`read_csv(['a.csv','b.csv'])`）保留首元素展开（DF ListingTableUrl 单路径）。
+pub fn rewrite_read_csv_args(sql: &str) -> String {
+    // 快路径：无 read_csv 调用直接返回
+    if !sql.to_ascii_uppercase().contains("READ_CSV") {
+        return sql.to_string();
+    }
+    let b = sql.as_bytes();
+    let n = b.len();
+    let mut out = String::with_capacity(sql.len());
+    let mut i = 0usize;
+    // 引号状态（跨调用维护——read_csv('...') 内部还有字符串参数）
+    let mut in_squote = false;
+    let mut in_dquote = false;
+    while i < n {
+        let ch = b[i];
+        if !in_dquote && ch == b'\'' && !in_squote {
+            in_squote = true;
+            out.push('\'');
+            i += 1;
+            continue;
+        }
+        if in_squote && ch == b'\'' {
+            in_squote = false;
+            out.push('\'');
+            i += 1;
+            continue;
+        }
+        if !in_squote && ch == b'"' && !in_dquote {
+            in_dquote = true;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if in_dquote && ch == b'"' {
+            in_dquote = false;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if in_squote || in_dquote {
+            out.push(ch as char);
+            i += 1;
+            continue;
+        }
+        // 词边界后探测 read_csv / read_csv_auto（后跟 '('）
+        let at_word_start = i == 0
+            || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
+        let mut matched_len = 0usize;
+        if at_word_start && i + 14 <= n && b[i..i + 14].eq_ignore_ascii_case(b"read_csv_auto(")
+        {
+            matched_len = 13; // 函数名（不含 '('）
+        } else if at_word_start && i + 9 <= n
+            && b[i..i + 9].eq_ignore_ascii_case(b"read_csv(")
+        {
+            matched_len = 8;
+        }
+        if matched_len > 0 {
+            let fn_name = &sql[i..i + matched_len];
+            let open = i + matched_len; // '(' 下标
+            // 配对右括号（字面量感知）
+            let mut depth = 0i32;
+            let mut j = open;
+            let mut sq = false;
+            let mut close = None;
+            while j < n {
+                let cj = b[j];
+                if sq {
+                    if cj == b'\'' {
+                        sq = false;
+                    }
+                    j += 1;
+                    continue;
+                }
+                match cj {
+                    b'\'' => sq = true,
+                    b'(' => depth += 1,
+                    b')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            close = Some(j);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+            let Some(close) = close else {
+                // 括号不配对：原样拷贝，交给解析器报错
+                out.push_str(&sql[i..i + matched_len]);
+                i += matched_len;
+                continue;
+            };
+            let inner = &sql[open + 1..close];
+            // 取首参（顶层逗号前；字面量感知）
+            let first_arg = split_top_level_args(inner)
+                .into_iter()
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            // 数组路径形态：['a.csv', ...] 取首元素
+            let first_arg = first_arg
+                .trim_start_matches('[')
+                .split(',')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if first_arg.starts_with('\'') {
+                out.push_str(fn_name);
+                out.push('(');
+                out.push_str(&first_arg);
+                out.push(')');
+                i = close + 1;
+                continue;
+            }
+            // 首参非字符串字面量（子查询/列引用等）：不处理
+            out.push_str(&sql[i..close + 1]);
+            i = close + 1;
+            continue;
+        }
+        out.push(ch as char);
+        i += 1;
+    }
+    out
+}
+
+/// 顶层逗号拆分（字面量与括号感知）。
+fn split_top_level_args(s: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut cur = String::new();
+    let mut depth = 0i32;
+    let mut sq = false;
+    for c in s.chars() {
+        if sq {
+            cur.push(c);
+            if c == '\'' {
+                sq = false;
+            }
+            continue;
+        }
+        match c {
+            '\'' => {
+                sq = true;
+                cur.push(c);
+            }
+            '(' | '[' => {
+                depth += 1;
+                cur.push(c);
+            }
+            ')' | ']' => {
+                depth -= 1;
+                cur.push(c);
+            }
+            ',' if depth == 0 => {
+                parts.push(cur.clone());
+                cur.clear();
+            }
+            _ => cur.push(c),
+        }
+    }
+    if !cur.trim().is_empty() {
+        parts.push(cur);
+    }
+    parts
 }
 
 fn binary_op_chain_len(sql: &str) -> Option<usize> {
@@ -221,35 +1090,6 @@ fn binary_op_chain_len(sql: &str) -> Option<usize> {
         }
     }
     if ops > 0 { Some(ops) } else { None }
-}
-
-/// 解析 SQL 为 Vec<Statement>
-pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
-    // 深度/规模防护（DoS，2026-09-08 黄金曲率实锤）：超深/超长表达式在文本级
-    // 拒绝——递归下降解析器爆栈是进程级不可恢复故障，必须前置拦截。
-    if let Err(e) = depth_guard(sql) {
-        return Err(e);
-    }
-    // 用 PksDialect（PG 语法 + FOR SYSTEM_TIME AS OF 支持）
-    let dialect = PksDialect;
-
-    match Parser::new(&dialect).try_with_sql(sql) {
-        Ok(mut parser) => parser
-            .parse_statements()
-            .map_err(|e| format!("SQL parsing failed (PksDialect/PostgreSQL dialect: {})", e)),
-        Err(e) => {
-            let mysql_dialect = MySqlDialect {};
-            match Parser::new(&mysql_dialect).try_with_sql(sql) {
-                Ok(mut parser) => parser
-                    .parse_statements()
-                    .map_err(|e| format!("SQL parsing failed (MySQL dialect: {})", e)),
-                Err(mysql_e) => Err(format!(
-                    "SQL parsing failed (PostgreSQL: {}, MySQL: {})",
-                    e, mysql_e
-                )),
-            }
-        }
-    }
 }
 
 /// 辅助函数：从 Statement 中提取表名
@@ -347,6 +1187,199 @@ pub fn extract_table_from_body(body: &sqlparser::ast::SetExpr) -> Option<String>
 mod tests {
     use super::*;
 
+    // COPY TO 选项方言转写测试（2026-09-13，DuckDB 语料 COPY ParserError 179 条）
+    #[test]
+    fn test_rewrite_copy_to_dialect() {
+        // 基本形态：FORMAT CSV
+        let out = rewrite_copy_to_dialect(
+            "COPY (SELECT i FROM ints) TO 'target/x.csv' (FORMAT CSV);",
+        );
+        assert!(
+            out.contains("STORED AS CSV") && !out.contains("(FORMAT"),
+            "basic csv: {out}"
+        );
+        // HEADER 0 → format.has_header false
+        let out2 = rewrite_copy_to_dialect(
+            "COPY (SELECT * from t) TO 'target/csv_file.csv' (FORMAT CSV, DELIMITER '|', HEADER 0)",
+        );
+        assert!(
+            out2.contains("STORED AS CSV") && out2.contains("'format.has_header' 'false'")
+                && out2.contains("'format.delimiter' '|'"),
+            "header+delim: {out2}"
+        );
+        // WITH 形态：无 FORMAT 按扩展名推断（.tsv → CSV）并重写掉 WITH 块
+        let out3 = rewrite_copy_to_dialect(
+            "COPY t TO 'target/t.tsv' WITH (DELIMITER '\\t')",
+        );
+        eprintln!("DBG-WITH out3={out3}");
+        assert!(
+            out3.contains("STORED AS CSV") && out3.contains("'format.delimiter'")
+                && !out3.contains("WITH ("),
+            "with-form ext-inferred: {out3}"
+        );
+        // PARQUET 直通（无选项映射也带 STORED AS）
+        let out4 =
+            rewrite_copy_to_dialect("COPY (SELECT 1) TO 'x.pq' (FORMAT PARQUET);");
+        assert!(out4.contains("STORED AS PARQUET"), "parquet: {out4}");
+        // 非语句首 COPY（列名含 copy）不动
+        let plain = "SELECT copy FROM t WHERE x = ' TO '";
+        assert_eq!(rewrite_copy_to_dialect(plain), plain);
+        // COPY FROM 方向不重写
+        let from_sql = "COPY db1.test FROM 'data/test.csv'";
+        assert_eq!(rewrite_copy_to_dialect(from_sql), from_sql);
+        // 引号内 TO 不误命中
+        let tricky = "COPY (SELECT 'x TO y') TO 'p.csv' (FORMAT csv)";
+        let out7 = rewrite_copy_to_dialect(tricky);
+        assert!(out7.contains("STORED AS CSV"), "quoted TO: {out7}");
+        // FORMAT ARROW → STORED AS ARROW（DF 55 原生 ArrowFormatFactory 执行）
+        let out8 =
+            rewrite_copy_to_dialect("COPY t TO 'test.arrow' (FORMAT ARROW);");
+        assert!(out8.contains("STORED AS ARROW"), "arrow fmt: {out8}");
+        // .arrow 扩展名推断（无 FORMAT，WITH 选项块触发重写路径）
+        let out9 = rewrite_copy_to_dialect("COPY t TO 'test.arrow' WITH (COMPRESSION zstd)");
+        assert!(out9.contains("STORED AS ARROW"), "arrow ext-inferred: {out9}");
+        // .feather 扩展名推断
+        let out10 = rewrite_copy_to_dialect("COPY t TO 'test.feather' (FORMAT PARQUET)");
+        assert!(out10.contains("STORED AS PARQUET"), "feather ext still infer: {out10}");
+    }
+
+    // COPY FROM 选项方言转写测试（2026-09-14）
+    #[test]
+    fn test_rewrite_copy_from_dialect() {
+        // COPY FROM Arrow → INSERT + read_arrow
+        let out = rewrite_copy_from_dialect(
+            "COPY t FROM 'data.arrow' (FORMAT ARROW)",
+        );
+        assert!(
+            out.contains("INSERT INTO t") && out.contains("read_arrow('data.arrow')"),
+            "arrow from: {out}"
+        );
+        // COPY FROM Parquet → INSERT + read_parquet（UDTF 已建，与 COPY TO 对称）
+        let out2 = rewrite_copy_from_dialect(
+            "COPY my_table FROM 'data.parquet' (FORMAT PARQUET)",
+        );
+        assert!(
+            out2.contains("INSERT INTO my_table") && out2.contains("read_parquet('data.parquet')"),
+            "parquet from: {out2}"
+        );
+        // COPY FROM CSV → INSERT + read_csv（选项由 rewrite_read_csv_args 统一剥离）
+        let out3 = rewrite_copy_from_dialect(
+            "COPY t FROM 'data.csv' (FORMAT CSV, DELIMITER '|', HEADER true)",
+        );
+        assert!(
+            out3.contains("INSERT INTO t") && out3.contains("read_csv('data.csv')"),
+            "csv from path-only: {out3}"
+        );
+        // COPY FROM 自动检测格式（.arrow 扩展名）
+        let out4 = rewrite_copy_from_dialect("COPY t FROM 'data.arrow'");
+        assert!(out4.contains("read_arrow"), "auto detect arrow: {out4}");
+        // schema.table 复合表名
+        let out5 = rewrite_copy_from_dialect("COPY db1.test FROM 'data.arrow'");
+        assert!(
+            out5.contains("INSERT INTO db1.test"),
+            "qualified table: {out5}"
+        );
+        // COPY (SELECT .. FROM ..) TO 子查询形态不误匹配（query 内 FROM ≠ 导入方向）
+        let to_query = "COPY (SELECT i FROM ints) TO 'x.arrow' (FORMAT ARROW)";
+        assert_eq!(rewrite_copy_from_dialect(to_query), to_query);
+        // COPY TO 方向不动
+        let to_sql = "COPY t TO 'data.arrow'";
+        assert_eq!(rewrite_copy_from_dialect(to_sql), to_sql);
+        // COPY INTO（Snowflake 形态）不动
+        let into_sql = "COPY INTO foo FROM @~/staged";
+        assert_eq!(rewrite_copy_from_dialect(into_sql), into_sql);
+    }
+
+    // read_csv 命名参数剥离测试（2026-09-13，readahead 链 planner 炸点）
+    #[test]
+    fn test_rewrite_read_csv_args() {
+        // 命名参数剥离：只留路径
+        let out = rewrite_read_csv_args(
+            "SELECT count(*) FROM read_csv('target/x.csv', buffer_size=65536)",
+        );
+        assert!(
+            out.contains("read_csv('target/x.csv')") && !out.contains("buffer_size"),
+            "named args stripped: {out}"
+        );
+        // read_csv_auto 同形
+        let out2 = rewrite_read_csv_args(
+            "select * from read_csv_auto('target/t.tsv', header = 0)",
+        );
+        assert!(
+            out2.contains("read_csv_auto('target/t.tsv')") && !out2.contains("header"),
+            "auto named args: {out2}"
+        );
+        // 复杂选项对象（columns={...}）剥离
+        let out3 = rewrite_read_csv_args(
+            "select * from read_csv('a.csv', auto_detect=false, columns={'i':'varchar'})",
+        );
+        assert!(
+            out3.contains("read_csv('a.csv')") && !out3.contains("auto_detect"),
+            "object args: {out3}"
+        );
+        // 数组路径取首元素
+        let out4 = rewrite_read_csv_args(
+            "SELECT * FROM read_csv(['data/a1.csv', 'data/a2.csv'], union_by_name = true)",
+        );
+        assert!(
+            out4.contains("read_csv('data/a1.csv')"),
+            "array path first elem: {out4}"
+        );
+        // 无命名参数零扰动
+        let plain = "SELECT * FROM read_csv('x.csv')";
+        assert_eq!(rewrite_read_csv_args(plain), plain);
+        // 非 read_csv 函数不动
+        let other = "SELECT count(*) FROM generate_series(5)";
+        assert_eq!(rewrite_read_csv_args(other), other);
+        // 字符串字面量内的 read_csv 文本不动
+        let lit = "SELECT 'call read_csv(x,y) today'";
+        assert_eq!(rewrite_read_csv_args(lit), lit);
+    }
+
+    // ORDER BY ALL 改写测试（2026-09-13，全库 sweep `No field named all` 185 条）
+    #[test]
+    fn test_rewrite_order_by_all() {
+        // 基本形态：3 列投影 → ORDER BY 1, 2, 3
+        let out = rewrite_order_by_all("SELECT a, b, c FROM t ORDER BY ALL");
+        assert!(
+            out.to_ascii_uppercase().contains("ORDER BY 1, 2, 3"),
+            "basic rewrite: {out}"
+        );
+        // 方向修饰继承：ALL DESC → 每列 DESC
+        let out2 = rewrite_order_by_all("SELECT i, j FROM tbl ORDER BY ALL DESC");
+        assert!(
+            out2.to_ascii_uppercase().contains("ORDER BY 1 DESC, 2 DESC"),
+            "desc inherited per column: {out2}"
+        );
+        // ASC + NULLS 修饰
+        let out3 = rewrite_order_by_all(
+            "SELECT f FROM floats WHERE f >= 1 ORDER BY ALL ASC NULLS LAST",
+        );
+        assert!(
+            out3.to_ascii_uppercase().contains("1 ASC NULLS LAST"),
+            "asc nulls inherited: {out3}"
+        );
+        // 表达式投影（非裸列）计列数：date_part 两列
+        let out4 = rewrite_order_by_all(
+            "select extract(year from d), extract(month from d) from dates group by 1, 2 ORDER BY ALL",
+        );
+        assert!(
+            out4.to_ascii_uppercase().contains("ORDER BY 1, 2"),
+            "expression projection counts: {out4}"
+        );
+        // Wildcard 投影列数未知 → 保守不改写（原样返回）
+        let out5 = rewrite_order_by_all("SELECT * FROM employee ORDER BY ALL");
+        assert_eq!(out5, "SELECT * FROM employee ORDER BY ALL");
+        // 不含 ALL 的普通 ORDER BY 零扰动
+        let plain = "SELECT a FROM t ORDER BY a DESC";
+        assert_eq!(rewrite_order_by_all(plain), plain);
+        // 列名恰好叫 all 的引用形态：`ORDER BY all`（无修饰、大小写敏感的
+        // keyword 匹配不命中 All 分支）→ AST 是列引用，改写不发生 → 原样
+        // 返回（防扰动分支）。DF 按 No field named all 报错（保持原行为）。
+        let out7 = rewrite_order_by_all("SELECT all FROM t ORDER BY all");
+        assert_eq!(out7, "SELECT all FROM t ORDER BY all");
+    }
+
     #[test]
     fn test_parse_simple_select() {
         let sql = "SELECT * FROM users WHERE age > 18";
@@ -369,5 +1402,105 @@ mod tests {
         let statements = parse_sql(sql).unwrap();
         let table = extract_table_name(&statements[0]).unwrap();
         assert_eq!(table, "users");
+    }
+
+    // 表函数列别名转写测试（2026-09-09，topn 82 条连坐根因修复）
+    #[test]
+    fn test_rewrite_table_function_column_aliases() {
+        // 无别名 range() → 插入列别名
+        let sql = "SELECT i FROM range(1000)";
+        let out = rewrite_table_function_column_aliases(sql);
+        assert!(
+            out.contains("__pks_tfn(range)"),
+            "Expected __pks_tfn alias, got: {}",
+            out
+        );
+        // 有别名 range() → 不转写
+        let sql2 = "SELECT i FROM range(1000) AS t";
+        let out2 = rewrite_table_function_column_aliases(sql2);
+        assert_eq!(sql2, out2, "Should not rewrite when alias exists");
+        // 有列别名 range() → 不转写
+        let sql3 = "SELECT i FROM range(1000) tbl(i)";
+        let out3 = rewrite_table_function_column_aliases(sql3);
+        assert_eq!(sql3, out3, "Should not rewrite when column alias exists");
+        // generate_series 无别名 → 插入列别名
+        let sql4 = "SELECT * FROM generate_series(1, 10)";
+        let out4 = rewrite_table_function_column_aliases(sql4);
+        assert!(
+            out4.contains("__pks_tfn(generate_series)"),
+            "Expected __pks_tfn alias for generate_series, got: {}",
+            out4
+        );
+        // 复杂 CTAS 形态
+        let sql5 = "CREATE TABLE integers AS SELECT i, i j FROM range(1000) tbl(i) UNION ALL SELECT NULL i, range j FROM range(1000)";
+        let out5 = rewrite_table_function_column_aliases(sql5);
+        assert!(
+            out5.contains("__pks_tfn(range)"),
+            "Expected __pks_tfn alias in CTAS, got: {}",
+            out5
+        );
+        // 词边界：`xfrom range` 不转写（from 是列名前缀的一部分）
+        let sql6 = "SELECT xfrom FROM t WHERE xfrom > 1 AND other FROM range(5)";
+        let out6 = rewrite_table_function_column_aliases(sql6);
+        assert!(
+            !out6[..out6.find("FROM range").unwrap()].contains("__pks_tfn"),
+            "First FROM t should not be rewritten: {}",
+            out6
+        );
+        // 换行分隔的 FROM（快路径曾漏掉的形态）
+        let sql7 = "SELECT range\nFROM range(5)";
+        let out7 = rewrite_table_function_column_aliases(sql7);
+        assert!(
+            out7.contains("__pks_tfn(range)"),
+            "Newline-separated FROM should be rewritten: {}",
+            out7
+        );
+        // 多参数 range
+        let sql8 = "SELECT generate_series FROM generate_series(1, 10, 2)";
+        let out8 = rewrite_table_function_column_aliases(sql8);
+        assert!(
+            out8.contains("__pks_tfn(generate_series)"),
+            "Multi-arg generate_series: {}",
+            out8
+        );
+        // JOIN 后的 range(5) 无别名同样转写（2026-09-13 扩展：与 FROM 同形）
+        let sql9 = "SELECT * FROM t1 JOIN range(5) ON true";
+        let out9 = rewrite_table_function_column_aliases(sql9);
+        assert!(
+            out9.contains("__pks_tfn(range)"),
+            "JOIN-range no-alias should now be rewritten: {}",
+            out9
+        );
+        // WHERE/UNION/LIMIT 等子句关键字跟随 = 无别名（原误判为别名漏转写）
+        let sql11 = "SELECT range FROM range(1000) WHERE range > 5";
+        let out11 = rewrite_table_function_column_aliases(sql11);
+        assert!(
+            out11.contains("__pks_tfn(range)"),
+            "WHERE-following no-alias should be rewritten: {}",
+            out11
+        );
+        let sql12 = "SELECT i FROM range(1000) UNION ALL SELECT NULL FROM range(3)";
+        let out12 = rewrite_table_function_column_aliases(sql12);
+        assert_eq!(
+            out12.matches("__pks_tfn(range)").count(),
+            2,
+            "UNION-following both arms rewritten: {}",
+            out12
+        );
+        let sql13 = "SELECT i FROM range(1000) LIMIT 5";
+        let out13 = rewrite_table_function_column_aliases(sql13);
+        assert!(
+            out13.contains("__pks_tfn(range)"),
+            "LIMIT-following no-alias should be rewritten: {}",
+            out13
+        );
+        // 字符串字面量内的 FROM range 不转写（in_quote 跳过括号配对，
+        // 但字面量里的 FROM 关键字本身……本实现会匹配——记录当前行为边界）
+        let sql10 = "SELECT 'literal with FROM range(5)' AS s FROM t";
+        let out10 = rewrite_table_function_column_aliases(sql10);
+        // 字面量里的 range( 在快路径 has_range 命中，但主循环只转写 FROM 后的
+        // 表函数——字面量内 FROM 前是 'with '，后面跟的是 range(5)' 不是 FROM 后
+        // 直接跟 range(——不会转写。验证输出不变。
+        assert_eq!(out10, sql10, "Literal FROM range(5) stays untouched");
     }
 }

@@ -108,7 +108,22 @@ impl PksSessionContext {
             insert_at,
             std::sync::Arc::new(crate::datafusion::semi_join_build_side::SemiJoinBuildSideRule),
         );
+
+        // SLT index/delete/10 深水区根因（2026-09-09）：默认 CommonSubexprEliminate
+        // 把 DML Filter 谓词的重复子表达式改写成 __common_expr_N 占位列，
+        // delete_from 行级复核不可求值 → 少删。替换为 DML 子树跳过的安全版
+        //（SELECT 路径 CSE 红利完整保留——DML 全扫+行级求值本就不吃 CSE）。
+        let mut logical_rules = builder.clone().build().optimizers().to_vec();
+        for rule in logical_rules.iter_mut() {
+            if rule.name() == "common_sub_expression_eliminate" {
+                *rule = std::sync::Arc::new(
+                    crate::datafusion::dml_safe_cse::DmlSafeCommonSubexprEliminate,
+                );
+            }
+        }
+
         builder
+            .with_optimizer_rules(logical_rules)
             .with_physical_optimizer_rules(rules)
             .build()
     }
@@ -120,6 +135,17 @@ impl PksSessionContext {
         #[cfg(feature = "sql-compat")]
         {
             Self::register_custom_functions(&ctx);
+            // read_csv/read_csv_auto + read_arrow + read_parquet + read_json(_auto)
+            // 表函数（DuckDB 语料 226 条；DF 55 内置 UDTF 只有 generate_series/range）
+            // ——ListingTable + DF 原生类型推断
+            for tf in crate::datafusion::read_csv_table_fn::table_functions()
+                .into_iter()
+                .chain(crate::datafusion::read_arrow_table_fn::table_functions())
+                .chain(crate::datafusion::read_parquet_table_fn::table_functions())
+                .chain(crate::datafusion::read_json_table_fn::table_functions())
+            {
+                ctx.register_udtf(tf.name(), Arc::clone(tf.function()));
+            }
         }
 
         // 🎯 Phase 1-4：从 __foreign_tables 恢复外部表元数据
@@ -204,9 +230,10 @@ impl PksSessionContext {
     /// **容错**：单个外部表注册失败（如 DB 连不上、文件丢失）只记 `warn!` 不中断，
     /// 避免一个外部源故障导致整个会话不可用（与 `register_external_db` 内部容错一致）。
     ///
-    /// **feature 门控**：DB 类外部表的真注册依赖 `datafusion-integration` feature；
+    /// **feature 门控**：DB 类外部表的真注册依赖 `external-tables` feature；
     /// 关闭该 feature 时 `register_external_db` 只记元数据、catalog 不注册（文件类
     /// CSV/Parquet/JSON 走 `register_external_file` 不受此限，可正常恢复）。
+    /// （注释撒谎清扫 2026-09-09：原声称 `datafusion-integration`，应为 `external-tables`。）
     pub async fn register_foreign_all(&self) {
         // 必须先快照再迭代：register_from_meta → register_external_file →
         // wrap_foreign_provider 会对 foreign_tables 同 key insert（分片写锁），
@@ -268,7 +295,17 @@ impl PksSessionContext {
         // P2x：调用随模块一起 feature 门（crate::sql_compat 仅 sql-compat 特性下
         // 存在——单包构建/关特性时此处曾 E0433 编译失败）。
         #[cfg(feature = "sql-compat")]
-        let sql = crate::sql_compat::parser::rewrite_date_interval_elevation(sql);
+        let sql = {
+            // 表函数无别名列名对齐（DuckDB range 口径）先于 DATE±INTERVAL 升型——
+            // 两者作用面不相交，顺序无语义耦合；ORDER BY ALL 同层（AST 改写+渲染）；
+            // COPY TO 选项方言 + COPY FROM Arrow/Parquet/CSV 重写 + read_csv 命名参数剥离（UDTF 只收路径参数）
+            let s = crate::sql_compat::parser::rewrite_table_function_column_aliases(sql);
+            let s = crate::sql_compat::parser::rewrite_order_by_all(&s);
+            let s = crate::sql_compat::parser::rewrite_copy_to_dialect(&s);
+            let s = crate::sql_compat::parser::rewrite_copy_from_dialect(&s);
+            let s = crate::sql_compat::parser::rewrite_read_csv_args(&s);
+            crate::sql_compat::parser::rewrite_date_interval_elevation(&s)
+        };
         #[cfg(feature = "sql-compat")]
         crate::sql_compat::parser::depth_guard(&sql).map_err(datafusion::error::DataFusionError::Plan)?;
         self.register_all()?;
@@ -288,7 +325,13 @@ impl PksSessionContext {
     ) -> datafusion::common::Result<datafusion::dataframe::DataFrame> {
         // 深度防护（DoS）：见 sql() 同款注释——DF 内置 parser 递归下降爆栈防护
         #[cfg(feature = "sql-compat")]
-        let sql = crate::sql_compat::parser::rewrite_date_interval_elevation(sql);
+        let sql = {
+            let s = crate::sql_compat::parser::rewrite_table_function_column_aliases(sql);
+            let s = crate::sql_compat::parser::rewrite_copy_to_dialect(&s);
+            let s = crate::sql_compat::parser::rewrite_copy_from_dialect(&s);
+            let s = crate::sql_compat::parser::rewrite_read_csv_args(&s);
+            crate::sql_compat::parser::rewrite_date_interval_elevation(&s)
+        };
         #[cfg(feature = "sql-compat")]
         crate::sql_compat::parser::depth_guard(&sql)
             .map_err(datafusion::error::DataFusionError::Plan)?;
@@ -319,6 +362,7 @@ impl PksSessionContext {
         format: &str,
     ) -> datafusion::common::Result<()> {
         // 用 DataFusion 47 内置 reader 注册文件（CsvReadOptions 等位于 prelude）
+        use datafusion::execution::options::ArrowReadOptions;
         use datafusion::prelude::{CsvReadOptions, JsonReadOptions, ParquetReadOptions};
         match format.to_lowercase().as_str() {
             "csv" => {
@@ -336,9 +380,14 @@ impl PksSessionContext {
                     .register_json(name, file_path, JsonReadOptions::default())
                     .await?;
             }
+            "arrow" => {
+                self.ctx
+                    .register_arrow(name, file_path, ArrowReadOptions::default())
+                    .await?;
+            }
             _ => {
                 return Err(datafusion::common::DataFusionError::Configuration(format!(
-                    "Unsupported file format: {} (supported: csv, parquet, json)",
+                    "Unsupported file format: {} (supported: csv, parquet, json, arrow)",
                     format
                 )));
             }
@@ -353,6 +402,9 @@ impl PksSessionContext {
                 path: file_path.into(),
             },
             "json" | "ndjson" => ExternalSourceKind::Json {
+                path: file_path.into(),
+            },
+            "arrow" => ExternalSourceKind::Arrow {
                 path: file_path.into(),
             },
             _ => unreachable!(),
@@ -407,8 +459,10 @@ impl PksSessionContext {
 
     /// 注册外部数据库表为 DataFusion 外部表。
     ///
-    /// 启用 `datafusion-table-providers` feature 时，真正通过 PG/MySQL/SQLite TableProvider 连接；
+    /// 启用 `external-tables` feature 时，真正通过 PG/MySQL/SQLite TableProvider 连接；
     /// 否则只记录元数据（骨架模式，后续由别处补全 catalog 注册）。
+    /// （注释撒谎清扫 2026-09-09：原声称的 `datafusion-table-providers` 是依赖 crate 名，
+    /// 非 pks-db feature 门控名；实际门控为 `external-tables`。）
     pub async fn register_external_db(
         &self,
         name: &str,
@@ -633,8 +687,7 @@ impl PksSessionContext {
                     .await?;
             }
             Some(ExternalSourceKind::Arrow { path }) => {
-                // Arrow IPC 暂走 parquet 注册（DataFusion 不支持 Arrow 直接注册）
-                self.register_external_file(&meta.source_id, path, "parquet")
+                self.register_external_file(&meta.source_id, path, "arrow")
                     .await?;
             }
             Some(ExternalSourceKind::Postgres {
@@ -897,6 +950,8 @@ impl PksSessionContext {
         // round 覆盖（同名替换内置）：DF54 round(x, 1000) 因子溢出产出 NaN
         // （10f64.powi(1000)=inf → x*inf/inf），scale 超界浮点输入透传原值
         ctx.register_udf(create_round_udf().expect("round_udf"));
+        // typeof（DuckDB 口径 SQL 类型名；DF 只有 arrow_typeof——Arrow 名）
+        ctx.register_udf(create_typeof_udf().expect("typeof_udf"));
 
         // 注册 Array/Enum/UUID 函数
         ctx.register_udf(create_array_length_udf().expect("array_length_udf"));
@@ -1095,5 +1150,270 @@ async fn test_mysql_connection(conn_str: &str, table: &str) -> (bool, String) {
             false,
             "MySQL 连接超时（5s），请检查主机/端口/网络".to_string(),
         ),
+    }
+}
+
+// ===== COPY TO/FROM Arrow IPC 端到端测试（2026-09-14）=====
+// 链路：COPY TO (FORMAT ARROW) → rewrite_copy_to_dialect → DF CopyTo(ArrowFormat)
+//       → .arrow 文件；COPY FROM (FORMAT ARROW) → rewrite_copy_from_dialect
+//       → INSERT INTO .. read_arrow(..)（read_arrow_table_fn UDTF）→ PKS 存储。
+// 全链路验证：建表 → SQL INSERT → 导出 → 导入 → 行数/内容校验。
+#[cfg(all(test, feature = "sql-compat"))]
+mod copy_arrow_e2e_tests {
+    use crate::context::PksSessionContext;
+    use crate::engine::PksDbBuilder;
+    use crate::entity::{EntityDef, FieldDef, FieldType};
+
+    /// 两列表（id I64 主键 + name String）——最小但覆盖数值/字符串两种类型。
+    fn person_entity(table: &str) -> EntityDef {
+        EntityDef {
+            table_name: table.into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    nullable: false,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "name".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }
+    }
+
+    /// SELECT COUNT(*) 首列 Int64 读值（copy_engine::count_source_rows 同款口径）。
+    async fn count_rows(ctx: &PksSessionContext, table: &str) -> i64 {
+        let batches = ctx
+            .sql(&format!("SELECT COUNT(*) FROM {table}"))
+            .await
+            .expect("count query");
+        for b in &batches {
+            if b.num_rows() == 0 {
+                continue;
+            }
+            if let Some(arr) = b
+                .column(0)
+                .as_any()
+                .downcast_ref::<datafusion::arrow::array::Int64Array>()
+            {
+                return arr.value(0);
+            }
+        }
+        panic!("COUNT(*) returned no Int64 value for {table}");
+    }
+
+    #[tokio::test]
+    async fn copy_arrow_roundtrip() {
+        let db = PksDbBuilder::memory().build().expect("memory db build");
+        db.create_table(person_entity("e2e_arrow_src")).expect("create src");
+        db.create_table(person_entity("e2e_arrow_dst")).expect("create dst");
+        let ctx = PksSessionContext::new(&db);
+
+        // 1. 源表写入 3 行（SQL INSERT 走 pks_provider::insert_into 落存储）
+        ctx.sql("INSERT INTO e2e_arrow_src (id, name) VALUES (1, 'alice'), (2, 'bob'), (3, 'carol')")
+            .await
+            .expect("insert src rows");
+        assert_eq!(count_rows(&ctx, "e2e_arrow_src").await, 3);
+
+        // 2. COPY TO Arrow（方言重写 → STORED AS ARROW → DF ArrowFormat 写 IPC）
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let arrow_path = tmp.path().join("roundtrip.arrow");
+        // ListingTableUrl 解析口径用正斜杠（Windows 反斜杠路径会被当相对 URL）
+        let path_str = arrow_path.to_string_lossy().replace('\\', "/");
+        ctx.sql(&format!(
+            "COPY e2e_arrow_src TO '{path_str}' (FORMAT ARROW)"
+        ))
+        .await
+        .expect("COPY TO arrow");
+        assert!(arrow_path.exists(), "arrow file should exist: {path_str}");
+        assert!(
+            std::fs::metadata(&arrow_path).map(|m| m.len() > 0).unwrap_or(false),
+            "arrow file should be non-empty"
+        );
+
+        // 3. COPY FROM Arrow（方言重写 → INSERT INTO dst SELECT * FROM read_arrow(..)）
+        ctx.sql(&format!(
+            "COPY e2e_arrow_dst FROM '{path_str}' (FORMAT ARROW)"
+        ))
+        .await
+        .expect("COPY FROM arrow");
+        assert_eq!(count_rows(&ctx, "e2e_arrow_dst").await, 3, "dst rows");
+
+        // 4. 内容校验：ORDER BY id 后逐行比对（导出/导入往返不丢不改）
+        let batches = ctx
+            .sql("SELECT id, name FROM e2e_arrow_dst ORDER BY id")
+            .await
+            .expect("select dst");
+        use datafusion::arrow::array::{Int64Array, StringArray};
+        let mut got: Vec<(i64, String)> = Vec::new();
+        for b in &batches {
+            let ids = b.column(0).as_any().downcast_ref::<Int64Array>().unwrap();
+            let names = b.column(1).as_any().downcast_ref::<StringArray>().unwrap();
+            for i in 0..b.num_rows() {
+                got.push((ids.value(i), names.value(i).to_string()));
+            }
+        }
+        assert_eq!(
+            got,
+            vec![
+                (1, "alice".to_string()),
+                (2, "bob".to_string()),
+                (3, "carol".to_string()),
+            ],
+            "roundtrip content mismatch"
+        );
+    }
+
+    /// COPY TO/FROM JSON/NDJSON 往返。NDJSON schema 推断：每行独立解析，
+    /// 类型推断可能全变 string（NDJSON 固有特性，非 bug）——往返只校验行数。
+    #[tokio::test]
+    async fn copy_json_roundtrip() {
+        let db = PksDbBuilder::memory().build().expect("memory db build");
+        db.create_table(person_entity("e2e_json_src")).expect("create src");
+        db.create_table(person_entity("e2e_json_dst")).expect("create dst");
+        let ctx = PksSessionContext::new(&db);
+
+        ctx.sql("INSERT INTO e2e_json_src (id, name) VALUES (1, 'alice'), (2, 'bob')")
+            .await
+            .expect("insert src rows");
+
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let json = tmp.path().join("rt.json");
+        let path_str = json.to_string_lossy().replace('\\', "/");
+        // COPY TO（DF 原生 STORED AS JSON，NDJSON 行分隔）
+        ctx.sql(&format!(
+            "COPY e2e_json_src TO '{path_str}' (FORMAT JSON)"
+        ))
+        .await
+        .expect("COPY TO json");
+        assert!(json.exists(), "json file written");
+
+        // COPY FROM（重写为 INSERT INTO .. read_json(..)）
+        ctx.sql(&format!(
+            "COPY e2e_json_dst FROM '{path_str}' (FORMAT JSON)"
+        ))
+        .await
+        .expect("COPY FROM json");
+        // NDJSON 推断全 string，但仍能读回 2 行
+        assert_eq!(count_rows(&ctx, "e2e_json_dst").await, 2, "json roundtrip rows");
+
+        // .ndjson 别名（UDTF filter 已对齐）
+        let json2 = tmp.path().join("alias.ndjson");
+        let path2 = json2.to_string_lossy().replace('\\', "/");
+        ctx.sql(&format!(
+            "COPY e2e_json_src TO '{path2}' (FORMAT JSON)"
+        ))
+        .await
+        .expect("COPY TO .ndjson");
+        db.create_table(person_entity("e2e_json_dst2")).expect("create dst2");
+        ctx.sql(&format!("COPY e2e_json_dst2 FROM '{path2}'"))
+            .await
+            .expect("COPY FROM .ndjson (ext-inferred)");
+        assert_eq!(count_rows(&ctx, "e2e_json_dst2").await, 2, "ndjson alias rows");
+    }
+
+    /// COPY TO/FROM parquet 往返（UDTF read_parquet 与 DF 原生 COPY TO 对称）。
+    #[tokio::test]
+    async fn copy_parquet_roundtrip() {
+        let db = PksDbBuilder::memory().build().expect("memory db build");
+        db.create_table(person_entity("e2e_pq_src")).expect("create src");
+        db.create_table(person_entity("e2e_pq_dst")).expect("create dst");
+        let ctx = PksSessionContext::new(&db);
+
+        ctx.sql("INSERT INTO e2e_pq_src (id, name) VALUES (1, 'alice'), (2, 'bob')")
+            .await
+            .expect("insert src rows");
+
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let pq = tmp.path().join("rt.parquet");
+        let path_str = pq.to_string_lossy().replace('\\', "/");
+        // COPY TO（DF 原生 STORED AS PARQUET，重写器转写 FORMAT 形态）
+        ctx.sql(&format!(
+            "COPY e2e_pq_src TO '{path_str}' (FORMAT PARQUET)"
+        ))
+        .await
+        .expect("COPY TO parquet");
+        assert!(pq.exists(), "parquet file written");
+
+        // COPY FROM（重写为 INSERT INTO .. read_parquet(..)）
+        ctx.sql(&format!(
+            "COPY e2e_pq_dst FROM '{path_str}' (FORMAT PARQUET)"
+        ))
+        .await
+        .expect("COPY FROM parquet");
+        assert_eq!(count_rows(&ctx, "e2e_pq_dst").await, 2, "pq roundtrip rows");
+
+        // .pq 别名（UDTF filter 已对齐，detect_format_from_path 接受）
+        let pq2 = tmp.path().join("alias.pq");
+        let path2 = pq2.to_string_lossy().replace('\\', "/");
+        ctx.sql(&format!(
+            "COPY e2e_pq_src TO '{path2}' (FORMAT PARQUET)"
+        ))
+        .await
+        .expect("COPY TO .pq");
+        db.create_table(person_entity("e2e_pq_dst2")).expect("create dst2");
+        ctx.sql(&format!("COPY e2e_pq_dst2 FROM '{path2}'"))
+            .await
+            .expect("COPY FROM .pq (ext-inferred)");
+        assert_eq!(count_rows(&ctx, "e2e_pq_dst2").await, 2, "pq alias rows");
+    }
+
+    /// COPY FROM .feather——UDTF 默认 file_extension=".arrow" 可能过滤掉
+    /// .feather 文件（ListingTableUrl::list_prefixed_files 对单文件也做
+    /// ends_with 过滤）。此测试钉住该行为的真实结果。
+    #[tokio::test]
+    async fn copy_from_feather_extension_alias() {
+        let db = PksDbBuilder::memory().build().expect("memory db build");
+        db.create_table(person_entity("e2e_fth_src")).expect("create src");
+        db.create_table(person_entity("e2e_fth_dst")).expect("create dst");
+        let ctx = PksSessionContext::new(&db);
+
+        ctx.sql("INSERT INTO e2e_fth_src (id, name) VALUES (7, 'grace')")
+            .await
+            .expect("insert row");
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let fth = tmp.path().join("cycle.feather");
+        let path_str = fth.to_string_lossy().replace('\\', "/");
+        // 先用显式 FORMAT ARROW 导出 .feather（写入侧不看扩展名）
+        ctx.sql(&format!(
+            "COPY e2e_fth_src TO '{path_str}' (FORMAT ARROW)"
+        ))
+        .await
+        .expect("COPY TO feather");
+        assert!(fth.exists(), "feather file written");
+        // 读回：.feather 扩展名 + FORMAT ARROW
+        ctx.sql(&format!(
+            "COPY e2e_fth_dst FROM '{path_str}' (FORMAT ARROW)"
+        ))
+        .await
+        .expect("COPY FROM feather should read");
+        assert_eq!(count_rows(&ctx, "e2e_fth_dst").await, 1, "feather roundtrip rows");
+    }
+
+    /// COPY TO 的 .feather 扩展名别名（Feather v2 = Arrow IPC）推断分支。
+    #[tokio::test]
+    async fn copy_to_feather_extension_alias() {
+        let db = PksDbBuilder::memory().build().expect("memory db build");
+        db.create_table(person_entity("e2e_feather_src")).expect("create src");
+        let ctx = PksSessionContext::new(&db);
+
+        ctx.sql("INSERT INTO e2e_feather_src (id, name) VALUES (10, 'dave')")
+            .await
+            .expect("insert row");
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let feather_path = tmp.path().join("out.feather");
+        let path_str = feather_path.to_string_lossy().replace('\\', "/");
+        // WITH 选项块触发重写路径：无 FORMAT → .feather 扩展名推断 → STORED AS ARROW
+        ctx.sql(&format!(
+            "COPY e2e_feather_src TO '{path_str}' WITH (COMPRESSION zstd)"
+        ))
+        .await
+        .expect("COPY TO feather (ext-inferred arrow)");
+        assert!(feather_path.exists(), "feather file should exist: {path_str}");
     }
 }
