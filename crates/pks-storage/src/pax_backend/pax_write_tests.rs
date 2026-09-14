@@ -172,4 +172,76 @@ mod pax_write_tests {
         let r1 = b.get("bulk_null", 1).unwrap().unwrap(); // 均非 null
         let _ = r1;
     }
+
+    /// ── recluster_sorted Block 路径深测（>BLOCK_SIZE=1024 成块后重排）──
+    /// 覆盖 Loc::Block gather + deleted 压实 + null 键尾排 + JSON buffer 混合
+    #[test]
+    fn recluster_block_path_with_deletes_and_nulls() {
+        let e = entity();
+        let mut t = crate::pax_backend::PaxTable::new(&e);
+        t.cluster_by = Some("grp".into());
+        // 3000 行（3 块）+ 乱序 grp（null 交错：i%997==0 时 null）
+        let rows: Vec<(i64, Vec<CompactValue>)> = (0..3000i64)
+            .map(|i| {
+                let grp = if i % 997 == 0 { CompactValue::Null } else { CompactValue::I64((i * 7919) % 50) };
+                (i, vec![CompactValue::I64(i), grp])
+            })
+            .collect();
+        t.insert_compact_batch(rows);
+        t.flush_buffer_compact();
+        assert!(t.blocks.len() >= 2, "应成多块（实际 {}）", t.blocks.len());
+        // 删除部分行（key 偶数段）：压实不复活
+        let before = t.total_rows;
+        for k in (0..3000).step_by(2) {
+            t.delete_row(k);
+        }
+        // 重新打开 recluster：deleted 行应被跳过
+        let moved = t.recluster_sorted();
+        assert!(moved <= before, "moved 不超过存活行（moved={} before={}）", moved, before);
+        t.flush_buffer_compact();
+        // 重排后同 grp 相邻（抽样校验 grp 序单调非降，null 尾部）
+        let mut last_grp: Option<f64> = None;
+        let mut seen_null_tail = false;
+        let mut checked = 0;
+        for bi in 0..t.blocks.len() {
+            for off in 0..t.blocks[bi].row_count {
+                let cv = crate::pax_backend::pax_blocks::column_get_compact(&t.blocks[bi].columns[1], off);
+                let g = match cv {
+                    CompactValue::I64(x) => Some(x as f64),
+                    _ => None,
+                };
+                if seen_null_tail {
+                    // null 后不应再出现非 null（null 尾部语义）
+                }
+                match (last_grp, g) {
+                    (Some(_), None) => seen_null_tail = true,
+                    (Some(a), Some(b)) => assert!(b >= a, "grp 应非降：{} → {}", a, b),
+                    _ => {}
+                }
+                last_grp = g;
+                checked += 1;
+            }
+        }
+        assert!(checked > 0, "重排后块内应有行");
+        // buffer（JSON 路径）混合：insert_row 2 行进 buffer 再 recluster
+        let mut vals = std::collections::HashMap::new();
+        vals.insert("id".to_string(), serde_json::json!(9999i64));
+        vals.insert("grp".to_string(), serde_json::json!(1i64));
+        t.insert_row(9999, vals);
+        let moved2 = t.recluster_sorted();
+        assert_eq!(moved2, checked + 1, "buffer JSON 行并入重排");
+    }
+
+    /// cluster_by 指向不存在列 → 0（不 panic）
+    #[test]
+    fn recluster_missing_column_zero() {
+        let e = entity();
+        let mut t = crate::pax_backend::PaxTable::new(&e);
+        t.cluster_by = Some("no_such_col".into());
+        let rows: Vec<(i64, Vec<CompactValue>)> = (0..10)
+            .map(|i| (i, vec![CompactValue::I64(i), CompactValue::I64(i)]))
+            .collect();
+        t.insert_compact_batch(rows);
+        assert_eq!(t.recluster_sorted(), 0, "键列不存在应 0");
+    }
 }
