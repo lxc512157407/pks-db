@@ -2252,3 +2252,24 @@ c5d5208b 113 测试文件 → 26107984 V3 修复 → ebc4dc4d utils 闭包 → 6
 - 接口面已全（replace_binary + two_phase 生命周期补齐），剩余缺口在
   leader_dml 深分支/转发失败路径（需复杂拓扑模拟，投入产出比低，挂下轮）
 - distributed 245 测试全绿
+
+---
+
+# 午间批次（2026-09-14 12:00-12:20）
+
+## 新增深测（a956fff5 / 717ec6d1）
+| 模块 | 基线 | 测试文件 | 内容 |
+|:---|:---|:---|:---|
+| pax_backend/mod.rs | 6.79%（1179 行） | mod_tests.rs（7） | WAL LSN/replay、save↔open_path/lazy 往返、空目录空引擎、insert_many_typed 全类型、TTL scanner 起停、诊断接口 |
+| pax_backend/backend_impl.rs | 28.19%（1419 行） | backend_impl_deep_tests.rs（7） | PITR 两极锚 + 跨表过滤、事务 commit 可见/rollback 幂等、配置接口往返、scan 五变体族一致 |
+
+## 疑点登记（不动主路径，待产品定夺）
+- **#7 count/scan 口径不一致**：count() 走列存口径（key_index+buffer），不含未旋转
+  bitcask 热区行；scan() 合并热区行——同一时刻 insert_binary 单行后 count=0、scan=1。
+  backend_impl.rs:713 count 的 bitcask 回退只在"表不在 pax_tables"分支。
+- **#8 current_lsn 与 PITR AS OF 窗口**：current_lsn 是 fetch_add 预分配游标，且
+  wal_sync 的 barrier entry 也消耗 LSN——实测 mid=current_lsn() 点的 AS OF 可包含
+  后续 insert。PITR 中间点需另行定义（如按条目计数/时间戳序）。
+
+## 环境备注
+- 12:17 起同事 fuzz 编译任务占内存（rustc 11.2GB），本线暂停 cargo，转纯文档。
