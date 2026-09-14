@@ -209,3 +209,5 @@ tests/drivers/jdbc/classes/
 false/
 # 误建的单 crate target（CARGO_TARGET_DIR 事故残留，含 probe 临时 tsv）
 crates/pks-datafusion/target/
+# 环境变量占位符未展开的事故产物：测试把字面量 {TEMP_DIR} 当路径建目录塞 fixture
+tests/fixtures/{TEMP_DIR}/
