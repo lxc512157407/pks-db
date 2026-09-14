@@ -8,7 +8,7 @@
 /// - 索引在 remove/update 后的正确性
 /// - compact 后索引重建
 /// - 持久化恢复后索引重建
-use pks_storage::bitcask::engine::PksEngine;
+use pks_bitcask::bitcask::engine::PksEngine;
 use serde_json::json;
 
 /// 辅助：创建带字段索引的内存引擎和命名空间

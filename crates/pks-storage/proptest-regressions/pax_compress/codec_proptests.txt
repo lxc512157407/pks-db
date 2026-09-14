@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 4efbe1c5c340cf4662b338a7d897a98f937ce7379892a98e11e06a55d8ef159b # shrinks to vals = [Bytes([]), U64(204023116)]
+cc 5ac36a282cafcdeed1265d3a4c7ccb570aa138cc7b8dcfdcb5e1f71811acceb1 # shrinks to pool = [I4(0), I64(-228254686246009271)]
+cc eddbd0501f3ab77af6d1c12ae515016343d7b1ab2ca9eea9ca588920e6dd5fe0 # shrinks to vals = []

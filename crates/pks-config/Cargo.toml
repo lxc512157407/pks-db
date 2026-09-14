@@ -40,3 +40,5 @@ workspace = true
 rstest = "0.26.1"
 # round26 测试经 lib.rs #[cfg(test)] 转门面引 vector::DistanceMetric
 pks-storage = { path = "../pks-storage" }
+# plan41 §11.18 配置层属性测试：填充/覆盖/合并确定性
+proptest = "1"

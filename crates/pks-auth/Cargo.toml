@@ -55,6 +55,8 @@ thiserror = "2"
 [dev-dependencies]
 rstest = "0.26.1"
 tempfile = "3"
+# persist.rs 测试的内存 StorageBackend mock 组装 Row 用
+smallvec = "1"
 proptest = "1.0"
 tokio = { version = "1", features = ["rt", "macros", "rt-multi-thread"] }
 

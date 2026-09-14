@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc e5dd68c8bb70dba8e1b0398076715f30786c90fb091e010e18fae030c0b29281 # shrinks to plain = "SELECT * FROM a", joined = "SELECT * FROM a JOIN a ON a.a = a.a"
