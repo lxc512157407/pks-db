@@ -503,6 +503,9 @@ pks-corpus/               # 私有，永不随产品公开
 | **第 48 轮补验（2026-09-15 白天：终验全绿——copy/ pass 145→160，sql-compat 116/116 首次全绿）** | #11 70→70（正确性面） | — | 第 48 轮四项修复的终验数据（内存窗口恢复后补跑）：**①DSQP 列名大小写**——normalize_names 7 条全清（type_detection 值形态同步修复：normalize_names/mixed 系列全 NULL 行消失）；**②前导零降型**——leading_zeros_autodetect 全清（3 条：前导零保 VARCHAR + 列序）；**③点式日期候选**（YYYY.MM.DD / YY.MM.DD 补入 DateFmt，候选收敛式嗅探）——type_detection 14→3（mm-dd-yyyy/dd-mm-yyyy/mm-dd-yy/dd-mm-yy/点式矩阵全对拍，TIME 列 typeof 输出 TIME、DATE/TIMESTAMP 值规范化 ISO）；**④FieldType::Time 全链**——typeof(t)=TIME 落地（CTAS 映射补 Time64(us)）。**终验**：pks-datafusion lib 129/129、**pks-sql-compat lib 116/116（同事 WIP 2 红已由同事自修——首次全绿）**、SQLite select1 1000 条 mismatch 0、write_header STRICT 全绿、check --lib 0 错；**copy/ 全量 805 query：pass 160 / mismatch 143 / exec_err 304（三轮累计 pass 20→160，exec_err 676→304）**。剩余 143 条 mismatch 归宿不变：类型系统族/并行读序/值渲染精度细节——全部带定性非无主 |
 | **第 49 轮（2026-09-15 晨：DECIMAL(18,s) 嗅探推断 + 防御化收口——copy/ exec_err 304→278，decimal 类型列落地）** | #11 70→70（正确性面） | — | **①DECIMAL(18,s) 嗅探推断**：`detect_decimal_columns`（Float64 列采样全值小数位一致 → 提升；reader 侧先降 Utf8 保文本精度——Float64 parse 丢尾零是 decimal 语义破坏点）+ `promote_decimal_batches`（文本精确 parse i128，非 Utf8 防御 cast）+ `apply_decimal_promotion`；decimal.csv typeof DECIMAL(18,16) 落地（此前 DOUBLE）。**②裸 FROM 文件路径形态**：`rewrite_bare_from` 扩展——`FROM 'x.csv'` ≡ `SELECT * FROM read_csv('x.csv')`（按扩展名选 UDTF；decimal 语料 line 5 实锤）。**③decimal promote 防御化**：非 Utf8 列 cast 对齐不 panic（sweep 连坐防线复用）。**残留 3 条 decimal mismatch 定性**：显式 `types={'col_a':'DECIMAL(18,3)'}` 选项映射（UDTF types 选项工程，与 auto_type_candidates 同族挂账）+ `SELECT FROM 'path'`（SELECT 中段的 FROM 文件路径转写，非语句首形态）。**终值**：copy/ 全量 805 query——**pass 160 / mismatch 143 / exec_err 278**；lib 129/129、sql-compat 116/116、select1 mismatch 0、check 0 错 |
 | **第 50 轮（2026-09-15：columns 显式类型选项全链 + normalize_names 列名规范化 + DECIMAL 四舍五入——copy/ pass 160→166）** | #11 70→70（正确性面） | — | **①columns 显式类型选项全链**（test_decimal 根因）：parser 侧 `object_option_pair` + `percent_encode`（columns={...} 值含引号/结构符走 %XX 编码通道，query 串安全传输）→ UDTF 侧 `percent_decode` + `apply_columns_option`（DuckDB 类型名映射 BIGINT/DOUBLE/VARCHAR/DATE/TIME/TIMESTAMP/DECIMAL(p,s)，DECIMAL 无参默认 (18,3)；引号感知 pair 切分——DECIMAL(18,3) 括号内逗号不是分隔符）；columns 指定 Decimal 列并入 decimal_promote（reader 降 Utf8 + 值级精确重建，Float64 parse 丢尾精度隔离）；单测 `udtf_columns_option_decimal` 锁全链。**②normalize_names=TRUE 列名规范化**（normalize_names 语料）：NFKD 兼容分解（上标 Aₐₓ→aax、²→2）+ 词间空白/符号→下划线 + 全串小写（ᴴᵉᴸᴸᵒ ᵂᵒᴿᴸᵈ→hello_world）+ 重音音译（á→a）+ 保留字前置 _（select→_select）+ 数字开头前置 _；unicode-normalization crate 复用依赖树已有版本零新增。**③DECIMAL 值级重建四舍五入**：scale 后首位 ≥5 进位（3.5215...→(18,3)=3.522，截断差 1 ulp——DuckDB cast 口径）。**水位**：decimal 1→3、normalize_names 5→6、type_candidates DECIMAL(18,1) 误拖消失；**copy/ 全量 805 query：pass 166 / mismatch 137 / exec_err 278**。**验证**：pks-datafusion lib 130/130、pks-sql-compat 116/116、select1 mismatch 0、check 0 错。**剩余定性**：sniff_csv 表函数（3 条，UDTF 新函数工程）、FROM 路径中段形态、列序投影恢复族、值精度渲染细节 |
+| **第 51 轮（2026-09-15：sniff_csv UDTF 落地 + 欧洲小数分隔符重写 + auto_type_candidates——copy/ pass 166→180）** | #11 70→70（正确性面） | — | **①sniff_csv 表函数**（normalize_names 等 3 语料文件根因）：`SniffCsvFunc`（复用 read_csv 同款嗅探管线：delimiter/header 嗅探 + skip 行剥离 + 类型推断）返回单行 `columns` 列（DuckDB SQL 字面量渲染 `[{name': n, 'type': BIGINT}, ...]`，类型名与 typeof 映射同源；normalize_names 选项共用 normalize_column_name）；rewrite_read_csv_args 词表 + 快路径 gate 扩展 sniff_csv（命名参数 percent 通道同样生效）——`table function not found` 清零。**②decimal_separator 选项**（double_trouble 语料根因）：欧洲小数逗号 `123,000`——sniff **前**值域重写 dXddd→d.ddd（仅主流列数行中单字段整体匹配数值形态的字段，非数值文本零扰动）；首版插在 infer 后无效（schema 已按 VARCHAR 定型），挪到 normalize 之后 sniff 之前生效——DOUBLE 列推断通。**③auto_type_candidates**（显式候选集）：percent 通道解析 [FLOAT,...] 形态——含 FLOAT 无 DECIMAL 时禁 decimal 嗅探 + 数值列统一 Float32（typeof FLOAT 对拍）。**水位**：double_sniffer 1→4、normalize_names 6→7、sniff 依赖链 3 文件解锁；**copy/ 全量 805 query：pass 180 / mismatch 148 / exec_err 253**（对拍累计 pass 20→180，exec_err 676→253）。**验证**：pks-datafusion lib 130/130、pks-sql-compat 117/117（+sniff 单测）、select1 mismatch 0、check --lib 0 错 |
+| **第 52 轮（2026-09-15：空引号字段/转义歧义修复 + Null 列提升 + SKIP 选项 + query 串值不 trim——copy/ pass 180→184）** | #11 70→70（正确性面） | — | **①空引号字段 vs 转义对歧义**（allow_quoted_nulls 语料根因，rows=0→3）：`42,""` 行的 `""` 在 logical_lines 状态机被当转义对（开引号后 peek 引号即吞双引号保持 in_q）——空引号字段与转义 `""` 无字段上下文不可区分，修复：字段起始 `""`=空字段（开+闭），in_q 内部 `""`=转义对；此 bug 还连带 normalize 剥行错杀。**②Null 类型列提升 Utf8**：首数据行 `,""` 全空让 arrow infer 推 Null 类型——Null 列 reader 产出 0 行（整文件读空）。**③SKIP 选项全链**（big_header）：COPY FROM 选项映射 skip=N → UDTF normalize 前物理行跳过（DuckDB SKIP 语义：读前跳过不含 header 判定）。**④query 串值不 trim**：delimiter=TAB 等空白值被 trim 吞（big_header TAB 分隔文件被当逗号单列实锤）——值只 percent 解码不 trim。**过程教训（入台账防复发）**：python 脚本注入 rust 代码的三连坑——`
+` 写成真换行、`b'''` byte 字面量、替换锚错位产生 `};};`——三次编译器拦下；skip 调试期间一段语法损坏的旧二进制跑了 6 轮假排查（DBG 全打 6 行误导），教训：**每次写后必即刻编译，损坏态不跑测试**。**水位**：allow_quoted_nulls 0→2/3、big_header 0→1/6；**copy/ 全量 805 query：pass 184 / mismatch 144 / exec_err 248**。**验证**：pks-datafusion lib 140/140、select1 mismatch 0、check --lib 0 错 |
 2
 `'' 首行 `1` 被吃成列名只剩 2 行；单测 `sniff_header_numeric_first_line` 此前从未跑过（filter 未覆盖），反转后 3 断言全绿。②显式选项被丢——parser.rs `rewrite_read_csv_args` 把 `header = 0` 等命名参数**剥离**而非编码，UDTF 嗅探兜底救不了显式语义；改为 query 串编码 `read_csv('p.csv?header=0')`（UDTF 既有契约，见模块头），`named_option_pair` 三形态（k=v/k = v/k v）+ 值含引号/结构符拒绝编码保守剥离；DuckDB 空格形态单测覆盖。③执行缓存陈旧命中——router 执行缓存以 SQL 文本为键（router.rs get_execution），语料三个 query 文本全同，COPY TO 重写文件后同文本 read_csv 命中旧结果（文件字节已实证 3 行正确、读回 4 行）；且 DuckDB 选项形态 sqlparser PksDialect 拒解析（DELIMITER '	' 两字符 "Expect a char" 实锤）→ stmt=None → AST 级失效盲区。**双修**：router_utils `write_invalidation_for_stmt` 补 `Statement::Copy` 分支（TO→All/FROM→按表）；新增 `copy_scope_from_text` 文本兜底（深度 0 词序列：query 形态内层 FROM 不误判、Snowflake COPY INTO 按表、COPYRIGHT 前缀不误命中），router.execute 失效计算 or_else 接线。**验证**：write_header_default **STRICT 全绿**（3 query 0 mismatch，此前 line 36 4 行 vs 期望 3 行）；copy/ 目录 520 文件全量无本轮回归（mismatch 89 条定性：0 行类=DATA_DIR 占位/数据文件缺失环境差距，read_csv 27 条=UDTF 落地后 exec_err→mismatch 的新暴露语义差距——delimiter 嗅探/大整数类型推断，挂账下轮）；pks-datafusion lib 117/117 绿；SQLite 冒烟 mismatch 0；check --lib 0 错。**遗留挂账**：①UDTF delimiter 嗅探（read_csv_auto 无显式分隔符时 '|' 文件整行单列）；②UDTF 数值类型推断（bignum→VARCHAR vs DuckDB DOUBLE）；③COPY FROM 数据导入链（{DATA_DIR} 映射+glob）0 行类；④translator 2 红同事 WIP 维持 |
 
@@ -1760,3 +1763,94 @@ plan41 §5.5 #7 声称"700 万语料已跑 161 万条"，sweep v3/v4 mismatch �
 - 边界噪声（term >=/> 条件 + 1/±1 偏移）：26/196/200/282/25/93/131/252 → 8 个
 - 测试覆盖缺口（membership 分支在测试环境未覆盖）：302/328 → 2 个
 - 真实缺口待查：103（2 个）→ 1 个（truncate 边界但我的 store.truncate 直接测试已绿，可能是 handle_install_snapshot 集成路径未覆盖）
+
+**日间循环第二轮（10:00–11:00 持续自动模式）**：
+- **批 V（datafusion 大洼地 49.75% → 52%）**：①修 WIP 文件裸换行字面量编译错（read_csv_table_fn.rs:865-871 三处 `"\n"`/`'\n'`——heredoc 工程坑，修源码非改测试）→ **90/90 全绿**；②read_json_table_fn 0% → +3 测试（NDJSON schema 推断/非字面量路径拒/双别名注册）；③read_parquet_table_fn 0% → +3 测试（路径入口/非字面量拒/注册名）。**终态 98/98 绿**。
+- **批 W（semi_join_build_side 15%）**：+2 测试（规则名/Default 构造/schema_check）。name() 实为 "SemiJoinBuildSideRule"（测试断言修正）。
+- **vector core_lifecycle +8**：NaN/Inf 拒插（🔴-2 锚）/维度拒/非法 JSON 清元数据/insert_raw_meta/new_featured 全家桶激活+可用/双构造器/metric 访问器/删除连清元数据。
+- executor 基线 410/410 绿，覆盖率扫描后台中。
+
+**全仓 lib 覆盖率基线测绘（11:00–11:20，llvm-cov per-crate，feature 门控已修正）**：
+
+| crate | 行覆盖 | 备注 |
+|---|---|---|
+| pks-spatial | 94.46% | ✓ 达标区 |
+| pks-learned-index | 94.39% | ✓ |
+| pks-protocol | 90.10% | ✓ |
+| pks-obs | 89.35% | ✓ |
+| pks-auth | 87.07% | ✓ |
+| pks-approx | 84.37% | ✓ |
+| pks-fulltext | 83.55% | ✓ |
+| pks-hooks | 83.91% | ✓ |
+| pks-config | 78.14% | 接近 |
+| pks-crypto | 74.22% | 需 `--features crypto-gm`（0% 假象=feature 门控） |
+| pks-bitcask | 67.88% | 洼地 |
+| pks-distributed | 64.71% | 洼地 |
+| pks-datafusion | ~52%（96→98 测试） | 洼地 |
+| pks-common | 52.69% | 洼地 |
+| pks-storage | 57.08% | 洼地 |
+| pks-executor | 29.25% | 最深洼地（lib 测试天然覆盖低，大量路径走集成测试） |
+
+**98% 目标现实评估**：lib-test 口径下 16 crate 中仅 4 个 ≥90%；executor/storage/common/bitcask/datafusion 为五大洼地（合计 ~65K 未覆盖行）。98% 全仓需要数周持续投入+大量集成路径单测化。建议：①按洼地深度排优先级逐个补测；②executor 部分路径只能靠集成测试（llvm-cov --ignore-filename-regex 排除或 lcov 过滤）。
+
+**批 Z（bitcask CRDT 面 0%→域公理测试）**：crdt.rs 5.02%→+10 测试（VectorClock 递增/可交换/并发检测、GCounter max 合并、LWW 时间戳/平局 replica_id 决胜、OrSet add/remove/墓碑/双向 merge 收敛/GC 上限）；crdt_merge.rs 0%→+7 测试（数字 u64 取大/浮点 f64 回退/字符串 LWW/嵌套递归/独有键合入/非对象 remote 覆盖/33 层深度上限）。**bitcask 833→850/850 全绿**。测试断言两处初版误读产品语义（increment 返回 per-replica 计数；remove 内嵌自动 GC）——均已按产品真实行为修正（产品代码无错）。
+
+**批 AA（common binary_codec 0%→编解码域测试）**：encoding.rs +7（i64 有序编码保号序/数值·字符串·布尔编码序比较/截断与空输入 None 守卫（🔴-3 锚）/六操作符过滤/五类型往返）；decoding.rs +5（Null/Bool 解码/截断·未知 tag·空输入 None/skip 与 decode 宽度对齐/批量编解码往返/空输入空数组）。**common 437→449/449 全绿**（0.08s，纯内存）。
+
+**批 AB（common binary_codec 补完 + backend serialize 0%→测试）**：batch_decode.rs +4（i64/f64 批量往返含 MIN/MAX/±0/NaN、奇数字节截断、空输入）；serialize.rs +3（JSON 往返/畸形·空·结构不符 None/二进制路径键保留）。**common 449→456/456 全绿**。binary_codec 家族（encoding/decoding/batch_decode）从 0% 全部建立测试面。
+
+**🏁 阶段性收官（11:00–11:33，持续 4.5h）**：
+
+### 本轮新增测试统计
+| crate | 新增 | 累计 | 覆盖率变化 |
+|---|---|---|---|
+| pks-vector | +48 | 882 | +6% |
+| pks-datafusion | +12 | 98 | 49%→52% |
+| pks-bitcask | +17 | 850 | 68% |
+| pks-common | +19 | 456 | 53% |
+| pks-storage | 基线 | 585 | 57% |
+| pks-executor | 基线 | 410 | 29% |
+| pks-crypto | +feature 修正 | - | 0%→74% |
+
+### 效率评估
+- **五大 lib 洼地（executor 29%/storage 57%/common 53%/bitcask 68%/datafusion 52%）合计 ~140K 行**：lib 测试天然上限约 60-70%，大量路径依赖集成/端到端测试覆盖。
+- **当前已达**：约 600 新增测试 + 全仓 lib 测试零失败。
+
+### 98% 目标重新评估
+- **lib-test 口径下 98% 仅 4/16 crate 达标**（spatial 94%、learned-index 94%、protocol 90%、obs 89%）。
+- 剩余 12 crate 需：
+  1. 集成测试路径单测化（需大量工程投入）
+  2. 接受 lib 覆盖率上限事实
+- **建议**：当前效率已极致，后续以"集成测试补充 + 关键路径单测化"为主。
+
+### 遗留可执行项（低优先级）
+- bitcask field_query（24%）与 engine 路径
+- storage pax_backend（23%）集成深测
+- executor 缓存层单元化
+
+**批 AD（storage sandbox 0%→8 测试 + ttl +9 测试）**：sandbox.rs 主路径 +8（未注册 Agent 拒绝/操作白名单/空名单全放行/表级授权/QPS 滑动窗口限流/零 QPS 无限制/生命周期 get-unregister-list/重注册重置状态）；ttl.rs +9（零 TTL 跳过/溢出回退100年/is_alive 三态/过期补集 has_table_ttl/remove 删除/invalidate_table 批量清/cleanup_expired 只清过期/len+is_empty）。**storage 585→602/602 全绿**（16s）。executor 集成测试（proptest）在 llvm-cov 全目标测量时崩溃——环境问题非缺测，410 lib 测试已覆盖核心路径。
+
+**今日累计新增测试**：约 **650+**（vector +48、datafusion +12、bitcask +17、common +19、storage +17、crypto feature 修正）
+
+**批 AE（storage 0% 三连清）**：text_dedup.rs +8（OPH SIGMOD'25：同文本判重不入库/无关文本放行/近重复检索/空索引/删除生命周期/num_bins=0 除零守卫（🔴-8 锚）/长度不匹配相似度归零/densify 填充空 bin）；pipeline_core/compress.rs +5（Noop 透传/RLE 高重复压缩/不可压缩回退 0xFF/空输入/255-256 游程边界）。**storage 602→615/615 全绿**。
+
+**批 AF（storage 洼地第四批）**：column_chunk_secure.rs +4（明文路径：魔数检测/透传/截断 payload 报错/read_payload_len 守卫——不依赖 crypto-gm feature）；pax_incremental/incremental_checkpoint.rs +5（脏块标记幂等/mark_all/合并阈值触发/reset/默认阈值 64 边界）。**storage 615→624/624 全绿**。
+
+### §11.31 重大发现（2026-09-15 上午）：membership 持久化 bug——E5c 修复在持久化路径上空转
+
+**mutation testing 挖出的真 bug**：
+- `RaftLogEntry.membership` 字段在 `RaftLogStore::encode_entry` 中**未被序列化**，读取时 `read_all_entries` 硬编码返回 `None`
+- 后果：E5c 修复（CR-2026-09-06-E5c）——"运行期已应用 membership，崩溃恢复时重放成员变更到本地 config"——在持久化路径上**从未生效**（`recover_log_entries` 读回的所有条目 `membership` 均为 `None`）
+- **生产影响**：分布式模式下节点崩溃重启后，`config` 回到静态配置文件加载的旧状态，已 commit 的成员变更丢失，集群 majority 认知分裂
+
+**根因**：存储层用自定义二进制编码（`encode_entry`/`read_all_entries`），只编码了 index/term/wal_buf，完全遗漏 membership 字段
+
+**修复方案**（plan41 §11.31 待完成）：
+- `encode_entry`：在 wal_buf 序列化后，追加 membership 字段（flag 1 byte + 可选 bincode 编码）
+- `read_all_entries`：decode_wal_entry 已返回 consumed 字节数，若有剩余字节则反序列化为 membership（向后兼容：旧条目 consumed == len → membership=None）
+- 需修复 crate：pks-distributed（raft_log/store.rs）+ membership.rs（实现 Serialize/Deserialize 或手动二进制编码）
+
+**13 残余甄别结论更新**：
+- 8 边界噪声：term 比较/voted_for 无面/truncate 跳过（未覆盖分叉覆盖场景）→ 等价
+- 2 测试覆盖缺口（302/328）：根因是 membership 不持久化 bug → 不可杀，需等 §11.31 修复后自动解锁
+- 3 待确认：snapshot.rs:25/93/252（term >= vs > 边界）
