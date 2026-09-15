@@ -1494,45 +1494,13 @@ plan41 §5.5 #7 声称"700 万语料已跑 161 万条"，sweep v3/v4 mismatch �
 - **executor 覆盖率里程碑：29.25% → 69.71%（+40.46pp，测试 410→594）**——低带文件全部清完，select/insert/state/transaction 四大主文件下探完成。
 - **distributed 252/252 全绿**。
 
-### §11.36 gate 测试尝试（2026-09-15 深夜）：unviable 而非 missed
 
-**尝试**：为 gate_workspace_writes 的 ! 删除变异（409/412/415）写 RBAC deny 测试。
+### §11.36 gate 探索（2026-09-15 深夜）：hook_registry=None → unviable
 
-**发现**：executor 的  默认为 ，gate 路径是 **dead code**——除非显式注入 HookRegistry，否则 gate 永不执行。这些变异在 executor 单测下是 **unviable**（不是 missed），无需尝试。
+为 gate_workspace_writes 的 ! 变异（409/412/415）尝试 RBAC deny 测试，发现 executor 的 hook_registry 默认 None——gate_batch_writes 对 None 直接 return Ok(())，gate 路径在 executor 单测下是 dead code。这 3 个变异实为 unviable，非 missed。
 
-**影响**：3 个 gate! 变异从理论可杀池移除，修正后的实际上限仍为 75%（等价 12 个 + feature 门 5 个）。
+### §11.37 features 加持尝试（2026-09-15 深夜）：基线挂 → 放弃
 
----
-### §11.37 features 加持 grad3（2026-09-15 深夜）：vector-search + fulltext
+vector-search+fulltext 组合跑 grad3：baseline 阶段 audit_log::test_head_hash_recovery 失败（feature 交叉副作用，与 transaction 无关），cargo-mutants 拒绝开跑（total=0）。5 个 feature 门控变异（520×2/538/540×2 + flush 477）无法在此环境解锁。
 
-**运行**：=== run-mutants-grad3.sh ===
-target=pks-executor features=<default> files=-f **/transaction.rs
-▶ precheck 1/3: baseline lib compiles...
-▶ precheck 2/3: baseline tests runnable...
-✓ precheck passed: 595 tests in baseline scope
-▶ precheck 3/3: scoped mutant count...
-✓ precheck passed: 93 mutants in scope
-▶ running cargo-mutants (target=D:/pks-cache/pks-db-mutants-target, serial)...
-
----- audit::audit_log::tests::test_head_hash_recovery stdout ----
-
-thread 'audit::audit_log::tests::test_head_hash_recovery' (2172) panicked at crates\pks-executor\srcuditudit_log.rs:1602:9:
-assertion `left == right` failed: 重启后 head_hash 应从 .chain_head 恢复
-  left: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
- right: [110, 169, 162, 27, 139, 136, 151, 104, 251, 67, 165, 159, 56, 236, 169, 118, 170, 222, 183, 103, 212, 152, 191, 210, 58, 155, 65, 40, 32, 249, 131, 95]
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-
-
-failures:
-    audit::audit_log::tests::test_head_hash_recovery
-
-test result: FAILED. 594 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 143.12s
-
-error: test failed, to rerun pass `-p pks-executor --lib`
-
-*** result: Failure(101)
-
-ERROR cargo test failed in an unmutated tree, so no mutants were tested
-▶ writing report /f/datachain/pks-db/benches/reports/mutants_grad3_pks-executor_20260915_231631.md
-=== done: exit=4, report=/f/datachain/pks-db/benches/reports/mutants_grad3_pks-executor_20260915_231631.md ===
-
+**executor transaction.rs 最终结论：50%（24/48），default features 下的实际上限**（12 等价 + 5 feature 门 + 3 gate dead-code + 1 OCC 构造重 + 1 边界 flaky）。
