@@ -57,6 +57,103 @@ impl std::error::Error for RegistryError {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// is_lower_snake_case 边界测试
+    #[test]
+    fn test_is_lower_snake_case_valid() {
+        // 合法：小写字母开头，后续小写+数字+下划线
+        assert!(is_lower_snake_case("abc"));
+        assert!(is_lower_snake_case("abc123"));
+        assert!(is_lower_snake_case("abc_123"));
+        assert!(is_lower_snake_case("a"));
+        assert!(is_lower_snake_case("a1b2c3"));
+    }
+
+    #[test]
+    fn test_is_lower_snake_case_invalid() {
+        // 非法：首字母大写/数字/空/其他字符
+        assert!(!is_lower_snake_case("Abc"));
+        assert!(!is_lower_snake_case("123abc"));
+        assert!(!is_lower_snake_case(""));
+        assert!(!is_lower_snake_case("abc-def"));
+        assert!(!is_lower_snake_case("abc.Def"));
+    }
+
+    /// is_valid_plugin_name 完整矩阵（registry 测试只覆盖部分）
+    #[test]
+    fn test_is_valid_plugin_name_exhaustive() {
+        // 合法名称
+        assert!(is_valid_plugin_name("protocol:pks.dsqp"));
+        assert!(is_valid_plugin_name("storage:pks.bitcask"));
+        assert!(is_valid_plugin_name("security:pks.sm_crypto"));
+        assert!(is_valid_plugin_name("observability:pks.metrics"));
+        assert!(is_valid_plugin_name("optimizer:pks.cost"));
+        assert!(is_valid_plugin_name("index:pks.rtree"));
+        assert!(is_valid_plugin_name("embedding:vendor.plugin_2"));
+        // 数字开头vendor（is_lower_snake_case 要求首字符为小写字母）
+        assert!(!is_valid_plugin_name("index:0pks.alpha"));
+
+        // 非法名称
+        assert!(!is_valid_plugin_name("")); // 空
+        assert!(!is_valid_plugin_name("protocol")); // 缺vendor.name
+        assert!(!is_valid_plugin_name("protocol:")); // 缺vendor.name
+        assert!(!is_valid_plugin_name("protocol:pks")); // 缺name
+        assert!(!is_valid_plugin_name("protocol:pks.")); // name空
+        assert!(!is_valid_plugin_name("protocol:."));
+        assert!(!is_valid_plugin_name("unknown:pks.alpha")); // 未知category
+        assert!(!is_valid_plugin_name("PROTOCOL:pks.alpha")); // category大写
+        assert!(!is_valid_plugin_name("protocol:Pks.alpha")); // vendor大写
+        assert!(!is_valid_plugin_name("protocol:pks.Alpha")); // name大写
+        assert!(!is_valid_plugin_name("protocol:pks.alpha ")); // 尾部空格
+        assert!(!is_valid_plugin_name(" protocol:pks.alpha")); // 头部空格
+    }
+
+    /// RegistryError Display 格式化
+    #[test]
+    fn test_registry_error_display() {
+        let err = RegistryError::NotFound("test_plugin".to_string());
+        assert!(err.to_string().contains("test_plugin"));
+        assert!(err.to_string().contains("not found"));
+
+        let err = RegistryError::InvalidName("bad name".to_string());
+        assert!(err.to_string().contains("bad name"));
+        assert!(err.to_string().contains("invalid"));
+
+        let err = RegistryError::LockPoisoned("write lock".to_string());
+        assert!(err.to_string().contains("poisoned"));
+
+        let err = RegistryError::NameConflict(
+            "plugin:x.y".to_string(),
+            (1, 2, 3),
+            (2, 0, 0),
+        );
+        let s = err.to_string();
+        assert!(s.contains("plugin:x.y"));
+        assert!(s.contains("v1.2.3"));
+        assert!(s.contains("v2.0.0"));
+    }
+
+    /// PluginCategory 变体完整性
+    #[test]
+    fn test_plugin_category_variants() {
+        // 确认所有分类都可访问
+        let _ = PluginCategory::Protocol;
+        let _ = PluginCategory::Storage;
+        let _ = PluginCategory::Security;
+        let _ = PluginCategory::Observability;
+        let _ = PluginCategory::Optimizer;
+        let _ = PluginCategory::Index;
+        let _ = PluginCategory::Embedding;
+
+        // 确认可比较
+        assert_eq!(PluginCategory::Protocol, PluginCategory::Protocol);
+        assert_ne!(PluginCategory::Protocol, PluginCategory::Storage);
+    }
+}
+
 /// 铁律 25 插件名格式校验
 ///
 /// 格式：`<category>:<vendor>.<name>`

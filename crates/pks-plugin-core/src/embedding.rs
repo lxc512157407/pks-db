@@ -112,3 +112,82 @@ pub struct EmbeddingPluginConfig {
     /// 自定义配置
     pub extra: HashMap<String, String>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    /// ContentType from_str 解析矩阵
+    #[test]
+    fn test_content_type_from_str() {
+        assert_eq!(ContentType::from_str("text"), Some(ContentType::Text));
+        assert_eq!(ContentType::from_str("TEXT"), Some(ContentType::Text));
+        assert_eq!(ContentType::from_str("image"), Some(ContentType::Image));
+        assert_eq!(ContentType::from_str("img"), Some(ContentType::Image));
+        assert_eq!(ContentType::from_str("audio"), Some(ContentType::Audio));
+        assert_eq!(ContentType::from_str("sound"), Some(ContentType::Audio));
+        assert_eq!(ContentType::from_str("video"), Some(ContentType::Video));
+        assert_eq!(ContentType::from_str("vid"), Some(ContentType::Video));
+        assert_eq!(ContentType::from_str("document"), Some(ContentType::Document));
+        assert_eq!(ContentType::from_str("doc"), Some(ContentType::Document));
+        assert_eq!(ContentType::from_str("pdf"), Some(ContentType::Document));
+        assert_eq!(ContentType::from_str("word"), Some(ContentType::Document));
+        assert_eq!(ContentType::from_str("unknown"), None);
+        assert_eq!(ContentType::from_str(""), None);
+    }
+
+    /// ContentType as_str 往返
+    #[test]
+    fn test_content_type_as_str_roundtrip() {
+        for ct in [
+            ContentType::Text,
+            ContentType::Image,
+            ContentType::Audio,
+            ContentType::Video,
+            ContentType::Document,
+        ] {
+            let s = ct.as_str();
+            assert_eq!(ContentType::from_str(s), Some(ct));
+        }
+    }
+
+    /// ContentType 变体完整性 + 比较
+    #[test]
+    fn test_content_type_variants() {
+        assert_eq!(ContentType::Text, ContentType::Text);
+        assert_ne!(ContentType::Text, ContentType::Image);
+    }
+
+    /// EmbeddingPluginConfig 构造与默认值
+    #[test]
+    fn test_embedding_plugin_config_defaults() {
+        let config = EmbeddingPluginConfig::default();
+        assert!(config.provider.is_empty());
+        assert!(config.api_key.is_none());
+        assert!(config.extra.is_empty());
+    }
+
+    /// EmbeddingPluginConfig 全字段构造
+    #[test]
+    fn test_embedding_plugin_config_full() {
+        let mut extra = HashMap::new();
+        extra.insert("timeout".to_string(), "30".to_string());
+
+        let config = EmbeddingPluginConfig {
+            provider: "openai".to_string(),
+            api_key: Some("sk-xxx".to_string()),
+            text_model: Some("text-embedding-3-small".to_string()),
+            image_model: Some("dall-e-3".to_string()),
+            audio_model: Some("whisper-1".to_string()),
+            video_model: None,
+            document_model: Some("doc-layout-reader".to_string()),
+            extra,
+        };
+
+        assert_eq!(config.provider, "openai");
+        assert_eq!(config.api_key, Some("sk-xxx".to_string()));
+        assert_eq!(config.text_model.as_deref(), Some("text-embedding-3-small"));
+        assert_eq!(config.extra.get("timeout"), Some(&"30".to_string()));
+    }
+}

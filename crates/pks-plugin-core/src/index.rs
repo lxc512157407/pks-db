@@ -98,3 +98,123 @@ pub trait IndexPlugin: Plugin {
         )))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn int32_col(vals: &[i32]) -> TypedColumn {
+        TypedColumn::I32(Arc::new(vals.to_vec()))
+    }
+
+    /// IndexCapability 变体完整性
+    #[test]
+    fn test_index_capability_variants() {
+        let _ = IndexCapability::Build;
+        let _ = IndexCapability::Search;
+        let _ = IndexCapability::Knn;
+        let _ = IndexCapability::Persist;
+        let _ = IndexCapability::StreamingUpd;
+
+        assert_eq!(IndexCapability::Build, IndexCapability::Build);
+        assert_ne!(IndexCapability::Build, IndexCapability::Search);
+    }
+
+    /// IndexQuery 默认构造
+    #[test]
+    fn test_index_query_default() {
+        let col = int32_col(&[1, 2, 3]);
+
+        let query = IndexQuery {
+            column: &col,
+            query_mbr: None,
+            query_point: None,
+            top_k: None,
+            radius: None,
+        };
+
+        assert_eq!(query.column.len(), 3);
+        assert!(query.query_mbr.is_none());
+        assert!(query.query_point.is_none());
+        assert!(query.radius.is_none());
+    }
+
+    /// IndexQuery 带窗口查询构造
+    #[test]
+    fn test_index_query_with_mbr() {
+        let col = int32_col(&[]);
+        let mbr = [0.0, 0.0, 100.0, 100.0];
+
+        let query = IndexQuery {
+            column: &col,
+            query_mbr: Some(mbr),
+            query_point: None,
+            top_k: None,
+            radius: None,
+        };
+
+        assert_eq!(query.query_mbr, Some(mbr));
+        assert_eq!(query.column.len(), 0);
+    }
+
+    /// IndexQuery 带 KNN 查询构造
+    #[test]
+    fn test_index_query_with_knn() {
+        let col = int32_col(&[7]);
+        let point = [1.0, 2.0];
+
+        let query = IndexQuery {
+            column: &col,
+            query_mbr: None,
+            query_point: Some(point),
+            top_k: Some(10),
+            radius: None,
+        };
+
+        assert_eq!(query.query_point, Some(point));
+        assert_eq!(query.top_k, Some(10));
+        assert_eq!(query.radius, None);
+    }
+
+    /// IndexQuery 半径查询
+    #[test]
+    fn test_index_query_with_radius() {
+        let col = int32_col(&[7]);
+
+        let query = IndexQuery {
+            column: &col,
+            query_mbr: None,
+            query_point: Some([3.0, 4.0]),
+            top_k: None,
+            radius: Some(5.0),
+        };
+
+        assert_eq!(query.radius, Some(5.0));
+        assert!(query.top_k.is_none());
+    }
+
+    /// IndexHit 构造与字段
+    #[test]
+    fn test_index_hit_construction() {
+        let hit = IndexHit {
+            row_id: 42,
+            score: Some(0.95),
+        };
+
+        assert_eq!(hit.row_id, 42);
+        assert_eq!(hit.score, Some(0.95));
+    }
+
+    /// IndexHit 无 score 情况
+    #[test]
+    fn test_index_hit_without_score() {
+        let hit = IndexHit {
+            row_id: 100,
+            score: None,
+        };
+
+        assert_eq!(hit.row_id, 100);
+        assert!(hit.score.is_none());
+    }
+}

@@ -41,3 +41,20 @@ pub trait SecurityPolicyPlugin: Plugin {
     /// 策略名称
     fn policy_name(&self) -> &str;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SmCryptoPlugin 基础契约：name 符合铁律 25 格式 + 分类正确
+    #[test]
+    fn sm_crypto_plugin_contract() {
+        let plugin = SmCryptoPlugin;
+        assert_eq!(plugin.name(), "security:pks.sm_crypto");
+        assert_eq!(plugin.version(), (0, 1, 0));
+        assert_eq!(plugin.category(), PluginCategory::Security);
+        assert_eq!(plugin.provider_name(), "sm_crypto");
+        // 铁律 25 格式自证（与 registry 校验同一函数）
+        assert!(crate::types::is_valid_plugin_name(plugin.name()));
+    }
+}

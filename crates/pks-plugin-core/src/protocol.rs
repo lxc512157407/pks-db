@@ -39,3 +39,20 @@ impl ProtocolPlugin for DsqpProtocolPlugin {
         "dsqp"
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// DsqpProtocolPlugin 基础契约
+    #[test]
+    fn dsqp_protocol_plugin_contract() {
+        let plugin = DsqpProtocolPlugin;
+        assert_eq!(plugin.name(), "protocol:pks.dsqp");
+        assert_eq!(plugin.version(), (0, 5, 0));
+        assert_eq!(plugin.category(), PluginCategory::Protocol);
+        assert_eq!(plugin.protocol_name(), "dsqp");
+        // 铁律 25 格式自证
+        assert!(crate::types::is_valid_plugin_name(plugin.name()));
+    }
+}
