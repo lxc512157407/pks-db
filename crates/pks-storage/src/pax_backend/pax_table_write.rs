@@ -58,6 +58,8 @@ pub(crate) enum ColKind {
 #[derive(Clone, Copy)]
 pub(crate) enum TemporalKind {
     Date,
+    /// Time 列（当天微秒整型存储；字符串字面量按 time_str_to_us 边界转换）
+    Time,
     Timestamp,
 }
 
@@ -125,7 +127,21 @@ fn build_value_column(
         ColKind::I64
     };
     match kind {
-        ColKind::I64 => build_i64_value_column(rows, col_idx, null_bitmap),
+        ColKind::I64 => {
+            // Date/Time/Timestamp 列走 temporal 边界转换（第 56 轮修复：
+            // ISO 字符串静默清零 → days/us/secs），与 CompactValue 路径的
+            // build_gen_col_temporal 同构
+            let temporal = field_types.get(col_idx).and_then(|ft| match ft {
+                FieldType::Date => Some(TemporalKind::Date),
+                FieldType::Time => Some(TemporalKind::Time),
+                FieldType::Timestamp => Some(TemporalKind::Timestamp),
+                _ => None,
+            });
+            match temporal {
+                Some(kind) => build_i64_temporal_value_column(rows, col_idx, kind, null_bitmap),
+                None => build_i64_value_column(rows, col_idx, null_bitmap),
+            }
+        }
         ColKind::F64 => build_f64_value_column(rows, col_idx, null_bitmap),
         ColKind::Bool => build_bool_value_column(rows, col_idx, null_bitmap),
         ColKind::Str => {
@@ -163,6 +179,56 @@ fn build_i64_value_column(
                 buf.push(0);
             }
             Some(Value::String(s)) => buf.push(s.parse::<i64>().unwrap_or(0)),
+            Some(Value::Bool(b)) => buf.push(if *b { 1 } else { 0 }),
+            _ => buf.push(0),
+        }
+    }
+    TypedColumn::I64(std::sync::Arc::new(buf))
+}
+
+/// JSON 路径 I64 列的 temporal 边界转换（第 56 轮 cranlogs 实锤修复）。
+///
+/// Date/Time/Timestamp 列在 ColKind 映射下归 I64 列，但 JSON 写入携带的是
+/// ISO 字符串（"2013-06-15"）——`build_i64_value_column` 的
+/// `s.parse::<i64>().unwrap_or(0)` 会把解析失败静默清零（1970-01-01 根因）。
+/// CompactValue 路径已有 `build_gen_col_temporal`（2026-09-13 qualify power
+/// 修复），本函数补齐 JSON 路径的同构转换：ISO 串 → days/us/secs。
+/// 解析失败的脏值与 CompactValue 路径同语义：标 null 位（不静默清零）。
+fn build_i64_temporal_value_column(
+    rows: &[(i64, Vec<Value>)],
+    col_idx: usize,
+    kind: TemporalKind,
+    null_bitmap: &mut [bool],
+) -> TypedColumn {
+    use pks_common::entity::extended_types::ExtendedValue;
+    let parse = |s: &str| -> Option<i64> {
+        match kind {
+            TemporalKind::Date => ExtendedValue::iso_date_to_days(s).map(|d| d as i64),
+            TemporalKind::Time => ExtendedValue::time_str_to_us(s),
+            TemporalKind::Timestamp => ExtendedValue::iso_ts_to_secs(s),
+        }
+    };
+    let mut buf = Vec::with_capacity(rows.len());
+    for (i, (_, values)) in rows.iter().enumerate() {
+        match values.get(col_idx) {
+            Some(Value::Number(n)) => buf.push(n.as_i64().unwrap_or(0)),
+            Some(Value::Null) | None => {
+                if let Some(slot) = null_bitmap.get_mut(i) {
+                    *slot = true;
+                }
+                buf.push(0);
+            }
+            Some(Value::String(s)) => match parse(s) {
+                Some(v) => buf.push(v),
+                None => {
+                    // 脏值（非法 ISO 形态）标 null——与 CompactValue 路径
+                    // build_gen_col_temporal 的 to_i64→None 同语义
+                    if let Some(slot) = null_bitmap.get_mut(i) {
+                        *slot = true;
+                    }
+                    buf.push(0);
+                }
+            },
             Some(Value::Bool(b)) => buf.push(if *b { 1 } else { 0 }),
             _ => buf.push(0),
         }
@@ -533,6 +599,7 @@ impl super::PaxTable {
                     let temporal = if has_schema && col_idx < field_types.len() {
                         match &field_types[col_idx] {
                             FieldType::Date => Some(TemporalKind::Date),
+                            FieldType::Time => Some(TemporalKind::Time),
                             FieldType::Timestamp => Some(TemporalKind::Timestamp),
                             _ => None,
                         }
@@ -909,6 +976,9 @@ impl super::PaxTable {
                     TemporalKind::Date => {
                         pks_common::entity::extended_types::ExtendedValue::iso_date_to_days(s).map(|d| d as i64)
                     }
+                    TemporalKind::Time => {
+                        pks_common::entity::extended_types::ExtendedValue::time_str_to_us(s)
+                    }
                     TemporalKind::Timestamp => {
                         pks_common::entity::extended_types::ExtendedValue::iso_ts_to_secs(s)
                     }
@@ -917,6 +987,9 @@ impl super::PaxTable {
                     TemporalKind::Date => {
                         pks_common::entity::extended_types::ExtendedValue::iso_date_to_days(s.as_str())
                             .map(|d| d as i64)
+                    }
+                    TemporalKind::Time => {
+                        pks_common::entity::extended_types::ExtendedValue::time_str_to_us(s.as_str())
                     }
                     TemporalKind::Timestamp => {
                         pks_common::entity::extended_types::ExtendedValue::iso_ts_to_secs(s.as_str())

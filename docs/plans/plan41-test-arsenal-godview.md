@@ -508,6 +508,7 @@ pks-corpus/               # 私有，永不随产品公开
 | **第 53 轮（2026-09-15：嗅探管线重排 + COPY FROM 无括号选项 + CTAS 节点预算分批——copy/ pass 184→190）** | #11 70→70（正确性面） | — | **①嗅探管线重排**（header_detection 34/46 根因）：skip→delimiter→quote→**normalize（skip 行剥离）**→header 嗅探→null_regex→decimal_separator→fold——此前 header 嗅探在 normalize 前，干扰行（"some notes..."）字段数不齐让首/次行比较误判 header=false（干扰行进数据、真 header 行当列名全 NULL）。重排后 skip_row 语料族通过；净 +5 无回归。**②COPY FROM 无括号选项形态**（ncvoter 根因）：`FROM 'x.csv' DELIMITER '<TAB>'`——选项裸跟路径后；synthetic_block 合成 `( ... )` 走同一选项解析（DELIMITER/HEADER/SKIP/NULL 映射 query 串）。**③CTAS 节点预算分批**（cranlogs 根因，37459 行主链通）：固定 10k 行/批在宽表超 validate 100k 节点门（10 列 × 10k 行 = 37 万节点）——按列数动态切：每批 ≤ 90_000/cols 行且 ≤10_000，宽表 cranlogs COUNT(*) 对拍通过。**水位**：copy/ 全量 **pass 190 / mismatch 138 / exec_err 248**；lib 140/140、select1 mismatch 0、check 0 错。**剩余定性**：ncvoter 值错位（94 列宽表灌入对位，深水区）、cranlogs date+time 组合渲染、并行读序 32、列序投影族 |
 | **第 54 轮（2026-09-15：DSQP 协议二进制化——请求侧 data_arrow 直灌替代 CTAS NDJSON 中转，第 53 轮③的协议级解法）** | #11（性能/协议面，对拍水位待复测） | — | **背景**：第 53 轮③的"按列数动态切批"（90_000/cols）是 JSON 载荷下的 workaround——**根治 = 载荷本身二进制化**。**协议**（对称响应侧 v1.6 S4 data_arrow）：`DsqpRequest.data_arrow: Option<String>`（base64 Arrow IPC，skip_serializing_if 零 wire 变化），仅 BulkInsert 允许（其他操作携带 fail-closed 拒）；validate 门 = 操作限定 + base64 长度估算门（64MB 解码上限，不解码即拦）。**生产端**（router.rs CTAS）：RecordBatch 直接 StreamWriter 编 IPC → base64 → data_arrow，**NDJSON 中转（arrow-json 序列化→parse 四层往返）整段删除**；单 batch >10k 行先 slice 零拷贝切（read_parquet 大源防撞行门），分批退化为纯 10k 行批。**消费端**（insert.rs execute_insert_locked）：入口解码 data_arrow 替代 data——解码点在 RLS/归属盖章/行数门**之前**（安全机制对二进制载荷同等生效零绕过）；双轨兼容（不携带时回退 data_array）；feature off 时 fail-closed。**decode 类型面**（arrow_util.rs arrow_value_to_json）：Int/UInt 族/Float 族/String 族/Bool/Binary/Decimal128（pks-common::decimal 保精度）/Date32/Date64/Time64(us)/Timestamp 秒毫秒微秒纳秒（统一微秒口径，纳秒截断）/List 递归（topn list 语料）。**feature 接线**：pks-engine/datafusion-integration → pks-executor/payload_formats（CTAS 生产端无条件填 data_arrow，消费端 decode 在 feature 门后——不拉起 = 断点）；根包既有 payload_formats 直挂保留。**收益**：JSON 对象树零构建（宽表每行 N 次堆分配消失）、100k 节点门天然不适用（base64=1 节点）、类型经 Arrow schema 直达（Time/Decimal 保真）。**验证**：cargo check 三组合全绿（默认/payload_formats/datafusion-integration）；端到端探针 probe_ctas_null_list_end_to_end 锁裸 NULL→Null + 数组行保数组形态。**文档**：docs/dsqp.md 新增「请求侧 Arrow 载荷」节；router.rs 既有 NDJSON 探针注释历史语境化（锁库行为，供 JSON 路径回归参照）。**遗留**：对拍复测（cranlogs COUNT + copy/ 全量水位）、ncvoter 值错位等深水区不变 |
 | **第 55 轮（2026-09-15：第 54 轮 data_arrow 直灌的 copy/ 对拍复测——零回归收官）** | #11 190→190（验收复测） | — | **背景**：第 54 轮改 CTAS 灌入全链（NDJSON 中转 → data_arrow 二进制直灌）后 copy/ 水位 190 未在新链路复测——验收缺口。**复测**（slt_corpus_runner，SLT_FILES=copy，805 query，212.5s）：**pass 190 / mismatch 138 / exec_err 248——与第 53 轮台账水位完全一致，零回归**。**cranlogs 文件级定性**：stmts 2/2 ok、exec_err 0（37459 行宽表灌入走 data_arrow 正常——第 53 轮③节点门 workaround 在新链路下同样通过）；剩 1 条 mismatch = date+time 组合渲染 `2013-06-15` vs `1970-01-01`（日期部分丢失——台账既有独立挂账，与本刀无关）。**结论**：协议二进制化对拍验收通过，第 54 轮收官；ledger 存 target/slt-ledger-r55/。**下一步**：ncvoter 值错位（94 列对位）/ cranlogs date+time 渲染 / 并行读序 32 / 列序投影族——均深水区 |
+| **第 56 轮（2026-09-15：cranlogs date 列 1970-01-01 根因修复——JSON 路径 temporal 边界转换补齐，copy/ pass 190→191）** | #11 191/137/248（+1） | — | **根因**（三层探针定位：DF 直查✓ → 存储 scan 出 I64(0) → 出口 Number(0)）：Date/Time/Timestamp 列在 ColKind 映射下归 I64 列，**JSON 写入路径**（build_block_from_values → build_i64_value_column）对 ISO 字符串执行 `s.parse::<i64>().unwrap_or(0)` 静默清零——"2013-06-15" 变 epoch 0。CompactValue 路径的 build_gen_col_temporal（2026-09-13 qualify power 修复）只修了二进制路径，JSON 路径漏同款。**修复**（pax_table_write.rs）：build_value_column 的 I64 分支按 field_types 判 temporal，新增 build_i64_temporal_value_column（ISO→days/us/secs，与 build_gen_col_temporal 同构；脏值标 null 不清零）。**验证**：probe_cranlogs 层2/4 存储出 I64(15871)（=2013-06-15）；单测 build_block_json_date_string_not_zeroed 锁 Date/Time/Timestamp 三型 + 脏值 null；pax_backend 模块 203/203；cranlogs 语料 3 query pass 2/mismatch 0（原 1/1）；**copy/ 全量 805：pass 191 / mismatch 137 / exec_err 248**（净 +1 零回归）。**DSQP 裸查渲染注**：execute_rows DSQP 路径 Date 仍出裸 I64(15871)（无类型感知渲染，既有口径）；DF 路径 arrow_conv Date32→ISO 渲染正确——SLT 对拍走 DF 路径不受影响。**剩余**：ncvoter 值错位、并行读序 32、列序投影族 |
 ` 写成真换行、`b'''` byte 字面量、替换锚错位产生 `};};`——三次编译器拦下；skip 调试期间一段语法损坏的旧二进制跑了 6 轮假排查（DBG 全打 6 行误导），教训：**每次写后必即刻编译，损坏态不跑测试**。**水位**：allow_quoted_nulls 0→2/3、big_header 0→1/6；**copy/ 全量 805 query：pass 184 / mismatch 144 / exec_err 248**。**验证**：pks-datafusion lib 140/140、select1 mismatch 0、check --lib 0 错 |
 2
 `'' 首行 `1` 被吃成列名只剩 2 行；单测 `sniff_header_numeric_first_line` 此前从未跑过（filter 未覆盖），反转后 3 断言全绿。②显式选项被丢——parser.rs `rewrite_read_csv_args` 把 `header = 0` 等命名参数**剥离**而非编码，UDTF 嗅探兜底救不了显式语义；改为 query 串编码 `read_csv('p.csv?header=0')`（UDTF 既有契约，见模块头），`named_option_pair` 三形态（k=v/k = v/k v）+ 值含引号/结构符拒绝编码保守剥离；DuckDB 空格形态单测覆盖。③执行缓存陈旧命中——router 执行缓存以 SQL 文本为键（router.rs get_execution），语料三个 query 文本全同，COPY TO 重写文件后同文本 read_csv 命中旧结果（文件字节已实证 3 行正确、读回 4 行）；且 DuckDB 选项形态 sqlparser PksDialect 拒解析（DELIMITER '	' 两字符 "Expect a char" 实锤）→ stmt=None → AST 级失效盲区。**双修**：router_utils `write_invalidation_for_stmt` 补 `Statement::Copy` 分支（TO→All/FROM→按表）；新增 `copy_scope_from_text` 文本兜底（深度 0 词序列：query 形态内层 FROM 不误判、Snowflake COPY INTO 按表、COPYRIGHT 前缀不误命中），router.execute 失效计算 or_else 接线。**验证**：write_header_default **STRICT 全绿**（3 query 0 mismatch，此前 line 36 4 行 vs 期望 3 行）；copy/ 目录 520 文件全量无本轮回归（mismatch 89 条定性：0 行类=DATA_DIR 占位/数据文件缺失环境差距，read_csv 27 条=UDTF 落地后 exec_err→mismatch 的新暴露语义差距——delimiter 嗅探/大整数类型推断，挂账下轮）；pks-datafusion lib 117/117 绿；SQLite 冒烟 mismatch 0；check --lib 0 错。**遗留挂账**：①UDTF delimiter 嗅探（read_csv_auto 无显式分隔符时 '|' 文件整行单列）；②UDTF 数值类型推断（bignum→VARCHAR vs DuckDB DOUBLE）；③COPY FROM 数据导入链（{DATA_DIR} 映射+glob）0 行类；④translator 2 红同事 WIP 维持 |
@@ -2030,3 +2031,40 @@ plan41 §5.5 #7 声称"700 万语料已跑 161 万条"，sweep v3/v4 mismatch �
 - 产品 bug 修复 1（🟠-IP1）+ 疑点登记 2（#9 entity_persist 快照裂缝 / #10 $or 补偿语义）+ flaky 1
 - 同事 WIP 救援 3 处编译错
 - 全仓 lib 零失败（skip 登记 flaky），编译门绿
+
+**批 BJ（夜间续：intent_gate gate 3.1% + tokens 4.2% → +16 测试）**：
+- gate.rs +7：非毁灭零成本直通/缺 why 拒（MetaWhyRequired）/非法标签格式拒三形态/observe 档签发 Pending+token+impact 断言/enforce 档不匹配拒（IntentMismatch 含标签名）/enforce 匹配进挑战/**首发取 token → 同 why 重放放行全周期**。
+- tokens.rs +9：issue-consume 往返+一次性（AlreadyConsumed）/指纹不符拒/跨主体拒/未知 token 拒/invalidate 作废/TTL 过期拒（下限 clamp 1s 防呆——new 的 max(1)）/impact_snapshot 与 issued_at 主体可见性+消费后失效/**软上限淘汰最旧**/拒绝原因字符串表。
+- **executor 503→519/519（skip flaky）全绿**。GateOutcome 无 Debug（panic 消息避免 {other:?}）。
+
+**批 BK（ddl.rs 11.65%→+8）**：最小建表+registrar 恰调一次/**14 种字段类型别名矩阵**（i64/int64/int…json/object + 大小写不敏感）/未知类型拒/缺件四形态拒（table_name/fields/name/field_type）/带 relation 建表往返（key 已声明）/relation key 未声明拒（"not a declared field"）/access 非法值拒（提示 auto|explicit|private）/list_tables+get_stats 响应形状。**executor 524→532/532（skip flaky）全绿**。
+
+**批 BL（saga_ops 12.3%→+8；saga 补偿语义实锤）**：双步 insert saga 落盘/空步拒/21 步超限拒（§10.3.4 MAX_BATCH_STEPS=20）/**显式补偿定义回滚验证**（compensations HashMap delete 补偿——insert 的逆操作须业务声明，产品不瞎猜）/无补偿定义跳过回滚（设计语义锁）/未知操作走统一失败路径（僵尸 journal 防护，非提前 ? 返回）/parse_operation 未知报错（B13：不静默变 Select）/reverse_operation 六形态矩阵（insert→delete、大小写不敏感、未知默认 Delete）。**executor 532→540/540（skip flaky）全绿**（97s）。
+
+**saga 补偿语义要点（测试实锤）**：insert 步骤失败回滚**必须显式声明 compensations**——自动快照只覆盖 update/delete/upsert（改前有行可拍），insert 无"改前状态"，逆向 delete 猜错会误删。业务级事务的正确设计。
+
+**批 BM（range.rs 4.3% + dispatch_validate 13% → +9 测试）**：
+- range.rs +5：OrderedFloat NaN 最小值语义/范围查闭区间含同值双 ptr/low>high 与未知字段空守卫/gt-gte-lt-lte 四操作精确边界/remove_ptr 反向索引连带清理（B111 O(1) 反查）。
+- dispatch_validate +4：dry_run 合法请求（契约：valid→data 空+success，无副作用）/未知过滤字段 FIELD_NOT_FOUND 标记/insert 缺 data 必填提示（data 行承载 issue + error 态）/explain plan 走 resp.explain 字段（含 engine/scan_strategy）。
+- 响应契约实锤：dry_run errors 走 data 行（{"issue":...}），explain plan 走 resp.explain（data 恒空）——v1.6 §预校验模式契约。
+**executor 540→549/549（skip flaky）全绿**。
+
+**批 BN（夜间段中收官：executor 覆盖率 57.77% → 64.64%）**：
+
+### 夜间段（19:55–20:23）+38 测试
+| 文件 | 覆盖率前 | 新增 |
+|---|---|---|
+| intent_gate/gate.rs | 3.1% | +7（闸门全路径含 token 确认周期） |
+| intent_gate/tokens.rs | 4.2% | +9（五类拒绝矩阵+软上限淘汰） |
+| admin/ddl.rs | 11.7% | +8（14 类型别名矩阵+relation 校验） |
+| pipeline/saga_ops.rs | 12.3% | +8（**补偿语义实锤**：insert 逆操作须显式声明） |
+| secondary_index/range.rs | 4.3% | +5（NaN 最小+四操作边界） |
+| dispatch_validate.rs | 13.1% | +4（dry_run/explain 响应契约） |
+
+### executor 覆盖率三级跳全程
+**29.25% → 41.3% → 53.9% → 57.8% → 64.64%**（测试 410→549，+139）
+
+### 语义发现（比数字更值钱）
+1. saga 补偿：insert 无快照分支，逆向 delete 必须业务显式声明（不瞎猜）
+2. dry_run/explain 响应契约：errors 走 data 行、plan 走 resp.explain
+3. token TTL 下限 clamp 1s（new 的 max(1) 防呆）

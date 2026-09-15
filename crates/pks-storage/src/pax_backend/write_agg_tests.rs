@@ -133,6 +133,39 @@ mod write_tests {
         assert!(ratio_col.null_bitmap[2], "ratio[2] 应为 null");
     }
 
+    /// 第 56 轮（2026-09-15，cranlogs date 1970-01-01 根因锁定）：
+    /// JSON 路径 Date 列的 ISO 字符串此前经 build_i64_value_column 的
+    /// `s.parse::<i64>().unwrap_or(0)` 静默清零——修复后按 temporal 边界
+    /// 转换（ISO → epoch days）。Time/Timestamp 同构；脏值标 null 不清零。
+    #[test]
+    fn build_block_json_date_string_not_zeroed() {
+        let rows: Vec<(i64, Vec<serde_json::Value>)> = vec![
+            (1, vec![json!("2013-06-15"), json!("00:18:11"), json!("2013-06-15 00:18:11")]),
+            (2, vec![json!("1970-01-01"), json!("23:59:59"), json!("not-a-date")]),
+        ];
+        let names = vec!["d".to_string(), "t".to_string(), "ts".to_string()];
+        let types = vec![FieldType::Date, FieldType::Time, FieldType::Timestamp];
+        let block = PaxTable::build_block_from_values(&rows, &names, &types);
+        // 2013-06-15 = epoch 15871 天
+        let d_col = &block.columns[0];
+        assert!(!d_col.null_bitmap[0], "合法日期不应 null");
+        assert_eq!(
+            crate::pax_backend::pax_blocks::column_get_compact(d_col, 0),
+            CompactValue::I64(15871),
+            "date ISO 串应转 epoch days 而非清零"
+        );
+        // 00:18:11 = 1091 秒 = 1_091_000_000 微秒
+        let t_col = &block.columns[1];
+        assert_eq!(
+            crate::pax_backend::pax_blocks::column_get_compact(t_col, 0),
+            CompactValue::I64(1_091_000_000),
+            "time 串应转当天微秒"
+        );
+        // 脏值标 null（不静默清零）
+        let ts_col = &block.columns[2];
+        assert!(ts_col.null_bitmap[1], "脏 timestamp 应标 null");
+    }
+
     /// 无 schema（field_types 空）→ first-row-wins 类型推断
     #[test]
     fn build_block_compact_first_row_wins() {
