@@ -384,9 +384,11 @@ fn replace_vars(ctx: &Ctx, line: &str) -> String {
         let old = format!("${{{name}}}");
         s = s.replace(&old, value).replace(&new, value);
     }
-    if s.contains("{TEST_DIR}") || s.contains("{BUILD_DIRECTORY}") {
+    if s.contains("{TEST_DIR}") || s.contains("{BUILD_DIRECTORY}") || s.contains("{TEMP_DIR}") {
         s = s.replace("{TEST_DIR}", "target/slt-ext-tmp");
         s = s.replace("{BUILD_DIRECTORY}", "target/slt-ext-tmp");
+        // TEMP_DIR 与 TEST_DIR 同为输出目录占位（ncvoter 语料 COPY TO 中转文件）
+        s = s.replace("{TEMP_DIR}", "target/slt-ext-tmp");
     }
     s
 }

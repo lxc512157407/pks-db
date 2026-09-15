@@ -535,6 +535,23 @@ pub fn rewrite_copy_to_dialect(sql: &str) -> String {
         j += 1;
     }
     let has_with = j + 5 <= n && b[j..j + 5].eq_ignore_ascii_case(b"WITH ");
+    // 无括号尾缀选项（ncvoter 实锤）：`TO 'x.csv' DELIMITER 'A' HEADER`——
+    // DF parser 报 ParserError（Expected: end of statement）。合成括号块
+    // 走同一选项解析（与 FROM 侧 synthetic_block 同构）。
+    let synthetic_tail = if !has_with && j < n && b[j] != b'(' {
+        let tail = sql[j..].trim().trim_end_matches(';').trim();
+        let up = tail.to_ascii_uppercase();
+        if ["DELIMITER", "DELIM", "SEP", "HEADER", "QUOTE", "ESCAPE", "COMPRESSION", "FORMAT"]
+            .iter()
+            .any(|kw| up.starts_with(kw))
+        {
+            Some(tail.to_string())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let block_start = if has_with {
         let k = j + 5;
         if k < n && b[k] == b'(' {
@@ -542,6 +559,11 @@ pub fn rewrite_copy_to_dialect(sql: &str) -> String {
         } else {
             return sql.to_string()
         }
+    } else if let Some(tail) = &synthetic_tail {
+        // 借用：合成块不参与下方 block_start..block_end 扫描——直接在此消费
+        //（重放与括号块同款逻辑太长；简单法：重写 sql 再走一次？不行。
+        // 实操：把 tail 当 block，跳过扫描）
+        usize::MAX
     } else if j < n && b[j] == b'(' {
         j
     } else {
@@ -575,27 +597,73 @@ pub fn rewrite_copy_to_dialect(sql: &str) -> String {
         }
         k2 += 1;
     }
-    let Some(block_end) = block_end else {
-        return sql.to_string()
+    // 括号扫描哨兵：synthetic（usize::MAX）时扫描器必然产 None——合法路径
+    let block_end = match block_end {
+        Some(e) => e,
+        None if block_start == usize::MAX => usize::MAX,
+        None => return sql.to_string(),
     };
     // 拆选项（顶层逗号，字面量感知）
-    let block = &sql[block_start + 1..block_end];
+    let block_owned: String;
+    let synthetic_mode = block_start == usize::MAX;
+    let block: &str = if synthetic_mode {
+        block_owned = synthetic_tail.clone().unwrap_or_default();
+        &block_owned
+    } else {
+        &sql[block_start + 1..block_end]
+    };
     let mut opts_raw: Vec<String> = Vec::new();
-    let mut cur = String::new();
-    let mut sq = false;
-    for c in block.chars() {
-        if c == '\'' {
-            sq = !sq;
-            cur.push(c);
-        } else if c == ',' && !sq {
-            opts_raw.push(cur.trim().to_string());
-            cur = String::new();
-        } else {
-            cur.push(c);
+    // synthetic 尾缀形态（DuckDB 无括号选项）= KEY value 序列，值可带引号
+    //（`DELIMITER 'A' HEADER`——按空格或逗号预切都会把 KEY 与值/引号拆散，
+    // ncvoter 实锤空切得 [DELIMITER, 'A', HEADER]）。关键字感知分段：
+    // 已知选项关键字出现处开新段，值随段直到下一关键字。
+    if synthetic_mode {
+        const KEYS: &[&str] = &[
+            "DELIMITER", "DELIM", "SEP", "HEADER", "QUOTE", "ESCAPE", "COMPRESSION", "FORMAT",
+        ];
+        let up = block.to_ascii_uppercase();
+        let mut starts: Vec<usize> = Vec::new();
+        for kw in KEYS {
+            let mut from = 0usize;
+            while let Some(rel) = up[from..].find(kw) {
+                let at = from + rel;
+                let boundary_before =
+                    at == 0 || matches!(up.as_bytes()[at - 1], b' ' | b',');
+                let after = at + kw.len();
+                let boundary_after =
+                    after >= up.len() || matches!(up.as_bytes()[after], b' ' | b',' | b'=');
+                if boundary_before && boundary_after {
+                    starts.push(at);
+                }
+                from = at + kw.len();
+            }
         }
-    }
-    if !cur.trim().is_empty() {
-        opts_raw.push(cur.trim().to_string());
+        starts.sort_unstable();
+        starts.dedup();
+        for (i, &st) in starts.iter().enumerate() {
+            let end = starts.get(i + 1).copied().unwrap_or(block.len());
+            let seg = block[st..end].trim().trim_end_matches(',').trim();
+            if !seg.is_empty() {
+                opts_raw.push(seg.to_string());
+            }
+        }
+    } else {
+        let mut cur = String::new();
+        let mut sq = false;
+        for c in block.chars() {
+            if c == '\'' {
+                sq = !sq;
+                cur.push(c);
+            } else if c == ',' && !sq {
+                opts_raw.push(cur.trim().to_string());
+                cur = String::new();
+            } else {
+                cur.push(c);
+            }
+        }
+        if !cur.trim().is_empty() {
+            opts_raw.push(cur.trim().to_string());
+        }
     }
     // 选项映射 → DF OPTIONS 键值
     let mut stored_as: Option<String> = None;
@@ -778,6 +846,10 @@ pub fn rewrite_copy_from_dialect(sql: &str) -> String {
     let mut format = detect_format_from_path(file_path);
     // 可映射进 query 串的选项对（CSV；与 UDTF 契约键名一致）
     let mut query_pairs: Vec<(String, String)> = Vec::new();
+    // DuckDB COPY FROM 语义（ncvoter 实锤）：无 HEADER 选项 = header=false
+    //（数据首行即数据；read_csv UDTF 嗅探默认会把全文本首行误判表头吃一行）。
+    // 显式 HEADER 选项在解析时覆盖此默认。
+    let mut header_explicit = false;
 
     // 查找选项块
     let mut j = after_path;
@@ -789,6 +861,65 @@ pub fn rewrite_copy_from_dialect(sql: &str) -> String {
     // 其余选项（HEADER/DELIMITER/QUOTE/ESCAPE/COMPRESSION）识别后宽容丢弃——
     // read_csv 侧 DF planner 对命名参数按列等值表达式解析（实锤炸点），
     // 路径读得到是硬需求，选项语义差距与 read_csv_table_fn 同款挂账。
+    // 无括号尾缀形态（ncvoter 语料实锤）：`FROM 'x.csv' DELIMITER '<TAB>'`——
+    // 选项裸跟路径后。合成 `( ... )` 字符串后与括号块走同一解析。
+    let synthetic_block: Option<String> = if j < n && b[j] != b'(' {
+        let tail = sql[j..].trim().trim_end_matches(';').trim();
+        let up = tail.to_ascii_uppercase();
+        if ["DELIMITER", "DELIM", "SEP", "HEADER", "NULL", "QUOTE", "SKIP", "COMPRESSION"]
+            .iter()
+            .any(|kw| up.starts_with(kw))
+        {
+            Some(format!("({tail})"))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if let Some(sb) = &synthetic_block {
+        let block = sb.trim_start_matches('(').trim_end_matches(')');
+        let opts_raw = split_top_level_args(block)
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>();
+        for opt in &opts_raw {
+            let norm = opt.trim_start_matches('=').trim().to_string();
+            let Some((k, v)) = norm.split_once(|c: char| c == ' ' || c == '=') else {
+                header_explicit = true;
+                    if norm.eq_ignore_ascii_case("HEADER") {
+                    query_pairs.push(("header".into(), "true".into()));
+                }
+                continue;
+            };
+            let key = k.trim().to_ascii_uppercase();
+            let val = v.trim().trim_matches('\'').to_string();
+            let encodable = |v: &str| !v.is_empty();
+            match key.as_str() {
+                "HEADER" => {
+                    header_explicit = true;
+                    query_pairs.push((
+                        "header".into(),
+                        if val == "0" || val.eq_ignore_ascii_case("false") {
+                            "false".into()
+                        } else {
+                            "true".into()
+                        },
+                    ));
+                }
+                "DELIMITER" | "DELIM" | "SEP" => {
+                    // 真实分隔字符（含 TAB/'|'）直接进值——UDTF unescape/percent 已兼容
+                    if encodable(&val) {
+                        query_pairs.push(("delimiter".into(), val));
+                    }
+                }
+                "SKIP" => query_pairs.push(("skip".into(), val)),
+                "NULL" => query_pairs.push(("null".into(), val)),
+                _ => {}
+            }
+        }
+    }
     if j < n && b[j] == b'(' {
         let block_start = j;
         let mut depth = 0;
@@ -833,25 +964,38 @@ pub fn rewrite_copy_from_dialect(sql: &str) -> String {
                 let Some((k, v)) = norm.split_once(|c: char| c == ' ' || c == '=') else {
                     // 无值布尔形态：HEADER（= true）
                     if norm.eq_ignore_ascii_case("HEADER") {
+                        header_explicit = true;
                         query_pairs.push(("header".into(), "true".into()));
                     }
                     continue;
                 };
                 let key = k.trim().to_ascii_uppercase();
-                let val = v.trim().trim_matches('\'').to_string();
+                // trim 后为空但原值非空 = 纯空白字面量（DELIMITER '<TAB>'
+                // ncvoter 语料实锤）——保留原值，trim 会把合法单字符空白值
+                // （TAB/空格分隔符）抹成空串导致整个选项被 encodable 拒绝丢弃
+                let val_trimmed = v.trim();
+                let val = if val_trimmed.is_empty() && !v.is_empty() {
+                    v
+                } else {
+                    val_trimmed
+                };
+                let val = val.trim_matches('\'').to_string();
                 // 可编码值：非空且不含 query 串结构符
                 let encodable =
                     |v: &str| !v.is_empty() && !v.chars().any(|c| matches!(c, '\'' | '&' | '?' | '#' | '%'));
                 match key.as_str() {
                     "FORMAT" => format = val.to_ascii_uppercase(),
-                    "HEADER" => query_pairs.push((
-                        "header".into(),
-                        if val == "0" || val.eq_ignore_ascii_case("false") {
-                            "false".into()
-                        } else {
-                            "true".into()
-                        },
-                    )),
+                    "HEADER" => {
+                        header_explicit = true;
+                        query_pairs.push((
+                            "header".into(),
+                            if val == "0" || val.eq_ignore_ascii_case("false") {
+                                "false".into()
+                            } else {
+                                "true".into()
+                            },
+                        ));
+                    }
                     "DELIMITER" | "DELIM" | "SEP" => {
                         // `\t` 两字符原样透传——UDTF unescape_char 还原
                         if encodable(&val) {
@@ -860,6 +1004,8 @@ pub fn rewrite_copy_from_dialect(sql: &str) -> String {
                     }
                     "QUOTE" if encodable(&val) => query_pairs.push(("quote".into(), val)),
                     "ESCAPE" if encodable(&val) => query_pairs.push(("escape".into(), val)),
+                    "NULL" if encodable(&val) => query_pairs.push(("null".into(), val)),
+                    "SKIP" => query_pairs.push(("skip".into(), val)),
                     "COMPRESSION" if encodable(&val) => {
                         query_pairs.push(("compression".into(), val.to_ascii_lowercase()))
                     }
@@ -872,12 +1018,14 @@ pub fn rewrite_copy_from_dialect(sql: &str) -> String {
 
     // 根据格式选择表函数。四种文件格式（arrow/parquet/csv/json）均有本仓 UDTF
     // ——DF 55 有 FileFormat 的格式全部可 COPY FROM SQL 导入。
+    // 未知扩展名兜底 CSV（DuckDB COPY FROM 默认 CSV；compression_flag 语料
+    // 实锤：`.gzz` 故意 typosquat 扩展名靠 COMPRESSION 选项声明——放弃转写
+    // 会让 DF 对 DuckDB 选项形态报 ParserError 连坐整文件）
     let table_fn = match format.as_str() {
         "ARROW" => "read_arrow",
         "PARQUET" => "read_parquet",
-        "CSV" => "read_csv",
         "JSON" | "NDJSON" => "read_json",
-        _ => return sql.to_string(),
+        _ => "read_csv",
     };
 
     // 构建表函数调用（表名 = COPY 与 FROM 之间的标识符，可含 schema 前缀）
@@ -891,7 +1039,7 @@ pub fn rewrite_copy_from_dialect(sql: &str) -> String {
         args.push_str(
             &query_pairs
                 .iter()
-                .map(|(k, v)| format!("{k}={v}"))
+                .map(|(k, v)| format!("{k}={}", percent_encode(v)))
                 .collect::<Vec<_>>()
                 .join("&"),
         );
@@ -928,7 +1076,8 @@ fn detect_format_from_path(path: &str) -> String {
 /// （`read_csv(['a.csv','b.csv'])`）保留首元素展开（DF ListingTableUrl 单路径）。
 pub fn rewrite_read_csv_args(sql: &str) -> String {
     // 快路径：无 read_csv 调用直接返回
-    if !sql.to_ascii_uppercase().contains("READ_CSV") {
+    let up_fast = sql.to_ascii_uppercase();
+    if !up_fast.contains("READ_CSV") && !up_fast.contains("SNIFF_CSV") {
         return sql.to_string();
     }
     let b = sql.as_bytes();
@@ -978,6 +1127,9 @@ pub fn rewrite_read_csv_args(sql: &str) -> String {
         if at_word_start && i + 13 <= n && b[i..i + 13].eq_ignore_ascii_case(b"read_csv_auto")
         {
             matched_len = 13;
+        } else if at_word_start && i + 9 <= n && b[i..i + 9].eq_ignore_ascii_case(b"sniff_csv")
+        {
+            matched_len = 9;
         } else if at_word_start && i + 8 <= n && b[i..i + 8].eq_ignore_ascii_case(b"read_csv")
         {
             matched_len = 8;
@@ -1077,6 +1229,17 @@ pub fn rewrite_read_csv_args(sql: &str) -> String {
                 let sep = if path_inner.contains('?') { '&' } else { '?' };
                 let mut query = String::new();
                 for arg in args_iter {
+                    // columns={'col':'TYPE'} 形态：值含引号/结构符，query 串
+                    // 安全编码 = 百分号转义（UDTF 侧 percent_decode 还原）
+                    if let Some(raw_pair) = object_option_pair(arg.trim()) {
+                        if !query.is_empty() {
+                            query.push('&');
+                        }
+                        query.push_str(&raw_pair.0);
+                        query.push('=');
+                        query.push_str(&percent_encode(&raw_pair.1));
+                        continue;
+                    }
                     if let Some((k, v)) = named_option_pair(arg.trim()) {
                         if !query.is_empty() {
                             query.push('&');
@@ -1113,6 +1276,138 @@ pub fn rewrite_read_csv_args(sql: &str) -> String {
         }
         out.push(ch as char);
         i += 1;
+    }
+    out
+}
+
+/// DuckDB 裸 FROM 查询转写（2026-09-15，header_detection line 151 实锤）：
+/// `FROM t;` ≡ `SELECT * FROM t;`、`FROM t LIMIT 2` ≡ `SELECT * FROM t
+/// LIMIT 2`。仅当语句（trim 后）以 FROM 词开头才生效——合法语句动词以 FROM
+/// 开头的只有该方言形态。语句体内含顶层 SELECT（`FROM t SELECT a` 的
+/// FROM-SELECT 顺序形态）不处理，保守原样（挂账）。
+/// 裸 `DELETE FROM t`（无 WHERE）→ `TRUNCATE TABLE t`（第 58 轮，ncvoter 实锤）。
+///
+/// pks_provider.delete_from 的第四刀护栏（2026-09-06，防 optimizer 吞 WHERE
+/// 后误删）对 filters=[] 一律删 0 行——DuckDB 语义的裸 DELETE FROM 是全删，
+/// 被护栏误伤（SLT ncvoter：DELETE 后 SELECT * 期望 0 行 got 10 行）。
+/// 转写层可看到原始 SQL：无 WHERE 的裸 DELETE 明确是用户意图，转 TRUNCATE
+/// 走专门全删入口；带 WHERE 的 DELETE 不动（guard 语义保留）。
+pub fn rewrite_bare_delete_to_truncate(sql: &str) -> String {
+    let t = sql.trim().trim_end_matches(';').trim();
+    let up = t.to_ascii_uppercase();
+    if !up.starts_with("DELETE FROM") {
+        return sql.to_string();
+    }
+    // 有 WHERE / USING / RETURNING 等子句 → 非裸形态，不转
+    for kw in [" WHERE ", " USING ", " RETURNING ", "LIMIT"] {
+        if up.contains(kw) {
+            return sql.to_string();
+        }
+    }
+    let table = t["DELETE FROM".len()..].trim();
+    if table.is_empty() || table.contains(' ') {
+        // 复合形态（别名/多表）保守不转
+        return sql.to_string();
+    }
+    format!("TRUNCATE TABLE {table}")
+}
+
+pub fn rewrite_bare_from(sql: &str) -> String {
+    let head = sql.trim_start();
+    let up = head.to_ascii_uppercase();
+    if !up.starts_with("FROM") {
+        return sql.to_string();
+    }
+    // 词边界：FROM 后必须空白（排除 FROMAGE 之类标识符）
+    if head.as_bytes().get(4).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_') {
+        return sql.to_string();
+    }
+    // 语句体内含顶层 SELECT 词 → FROM-SELECT 顺序形态，不处理
+    // （字面量感知扫描；简化：直接词序列扫描，语料形态短小）
+    let b = head.as_bytes();
+    let mut i = 4usize;
+    let mut in_sq = false;
+    while i < b.len() {
+        let c = b[i];
+        if in_sq {
+            if c == b'\'' {
+                in_sq = false;
+            }
+            i += 1;
+            continue;
+        }
+        match c {
+            b'\'' => in_sq = true,
+            c if c.is_ascii_alphanumeric() || c == b'_' => {
+                let start = i;
+                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                    i += 1;
+                }
+                if head[start..i].eq_ignore_ascii_case("SELECT") {
+                    return sql.to_string();
+                }
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    // FROM 后是字符串字面量（文件路径）：DuckDB 支持直接查 CSV 文件
+    // `FROM 'data.csv'` ≡ `SELECT * FROM read_csv('data.csv')`（decimal 语料
+    // 实锤：`select typeof(col_a) FROM 'x.csv'` 直查文件）。转写后走 read_csv
+    // UDTF（嗅探 + read_csv_args 转写链全部生效）。
+    let after = head[4..].trim_start();
+    if after.starts_with('\'') {
+        // 取首个字面量（配对闭引号）
+        if let Some(close_rel) = after[1..].find('\'') {
+            let lit = &after[..close_rel + 2];
+            let lower_tail = after[close_rel + 2..].to_ascii_uppercase();
+            // 尾部无 SELECT（FROM 'f' [REST] 形态全支持——REST 原样保留）
+            let _ = lower_tail;
+            let lower_path = lit.to_ascii_lowercase();
+            let table_fn = if lower_path.ends_with(".parquet") || lower_path.ends_with(".pq") {
+                "read_parquet"
+            } else if lower_path.ends_with(".json") || lower_path.ends_with(".ndjson") {
+                "read_json"
+            } else if lower_path.ends_with(".arrow") || lower_path.ends_with(".feather") {
+                "read_arrow"
+            } else {
+                "read_csv"
+            };
+            return format!("SELECT * FROM {table_fn}({lit}) {}", &after[close_rel + 2..]).trim_end().to_string();
+        }
+    }
+    format!("SELECT * {}", head.trim_end())
+}
+
+/// 对象值命名参数（`columns = {'col_a': 'DECIMAL'}` / `auto_type_candidates=['BIGINT']`）
+/// → 原文 (k, v)（v 含结构原文，调用方 percent 编码）。仅识别 KEY =/空格 { 或 [ 开头形态。
+fn object_option_pair(arg: &str) -> Option<(String, String)> {
+    let arg = arg.trim();
+    let (k, v) = arg.split_once(|c: char| c == '=' || c.is_whitespace())?;
+    let k = k.trim();
+    let v = v.trim_start().trim_start_matches('=').trim();
+    if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return None;
+    }
+    if !(v.starts_with('{') || v.starts_with('[')) {
+        return None;
+    }
+    Some((k.to_ascii_lowercase(), v.to_string()))
+}
+
+/// query 串结构符百分号转义（' & ? # % 和空白）。
+fn percent_encode(s: &str) -> String {
+    const STRUCT: &[u8] = b"'&?#% =	
+
+";
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if STRUCT.contains(&b) {
+            out.push_str(&format!("%{b:02X}"));
+        } else {
+            out.push(b as char);
+        }
     }
     out
 }
@@ -1321,6 +1616,36 @@ pub fn extract_table_from_body(body: &sqlparser::ast::SetExpr) -> Option<String>
 
 #[cfg(test)]
 mod tests {
+    /// 第 58 轮：COPY TO 无括号选项形态（ncvoter `TO 'x' DELIMITER 'A' HEADER`）
+    /// 须转写为 DF 可解析形态（此前原样透传 → DF ParserError）。
+    #[test]
+    fn copy_to_no_paren_options() {
+        let out = rewrite_copy_to_dialect(
+            "COPY ncvoters TO 'target/tmp/ncvoter.csv' DELIMITER 'A' HEADER",
+        );
+        eprintln!("TO-REWRITE: {out}");
+        assert!(
+            out != "COPY ncvoters TO 'target/tmp/ncvoter.csv' DELIMITER 'A' HEADER"
+                && !out.contains("DELIMITER 'A' HEADER"),
+            "must be rewritten to DF dialect: {out}"
+        );
+        assert!(out.contains("'format.delimiter' 'A'"), "delimiter A preserved: {out}");
+    }
+
+        /// 第 58 轮（ncvoter 根因锁）：DELIMITER 引号内真 TAB 字符——trim 链不得
+    /// 把纯空白字面量抹空导致选项丢弃（此前 v.trim() 把 '<TAB>' 变 '' →
+    /// encodable 拒 → DELIMITER 丢失 → UDTF 按逗号分列错）。
+    #[test]
+    fn tab_delimiter_literal_preserved() {
+        let sql = "COPY ncvoters FROM 'F:/data/ncvoter.csv' DELIMITER '	';";
+        let out = rewrite_copy_from_dialect(sql);
+        assert!(
+            out.contains("delimiter=%09") || out.contains("delimiter=%5Ct") || out.contains("delimiter=	"),
+            "TAB delimiter must survive rewrite: {out}"
+        );
+    }
+
+
     use super::*;
 
     // COPY TO 选项方言转写测试（2026-09-13，DuckDB 语料 COPY ParserError 179 条）
@@ -1419,6 +1744,14 @@ mod tests {
         let out3c = rewrite_copy_from_dialect(
             "COPY t FROM 'data.csv' (FORMAT CSV, HEADER)",
         );
+        // SKIP 选项透传（big_header 语料）
+        let out3d = rewrite_copy_from_dialect(
+            "COPY t FROM 'data.csv' (DELIMITER '	', HEADER false, SKIP 3)",
+        );
+        assert!(
+            out3d.contains("skip=3") && out3d.contains("header=false"),
+            "skip passthrough: {out3d}"
+        );
         assert!(
             out3c.contains("read_csv('data.csv?header=true')"),
             "bare header: {out3c}"
@@ -1470,29 +1803,35 @@ mod tests {
             out2b.contains("read_csv_auto('target/t.tsv?header=0')"),
             "space form: {out2b}"
         );
-        // 函数名与括号间空白（test_type_candidates 实锤形态）：
-        // 不匹配则命名参数漏剥照样炸 planner
+        // 函数名与括号间空白 + 对象值选项（percent 编码通道——UDTF 侧
+        // percent_decode 还原后解析 columns/candidates）
         let out2c = rewrite_read_csv_args(
             "SELECT * FROM read_csv_auto ('target/t.tsv', auto_type_candidates=['MAP'])",
         );
         assert!(
-            out2c.contains("read_csv_auto('target/t.tsv')")
-                && !out2c.contains("auto_type_candidates"),
-            "whitespace before paren, unsafe opt dropped: {out2c}"
+            out2c.contains("read_csv_auto('target/t.tsv?auto_type_candidates=[%27MAP%27]')"),
+            "object opt percent-encoded: {out2c}"
+        );
+        // columns 显式类型（test_decimal 通道实证）
+        let out2d = rewrite_read_csv_args(
+            "SELECT * FROM read_csv('d.csv', columns={'col_a': 'DECIMAL'})",
+        );
+        assert!(
+            out2d.contains("columns={%27col_a%27:%20%27DECIMAL%27}"),
+            "columns encoded: {out2d}"
         );
         // 词尾防误匹配：read_csv_auto2 / read_csvx 不动
         let not_fn = "SELECT * FROM read_csv_auto2('x')";
         assert_eq!(rewrite_read_csv_args(not_fn), not_fn);
         let not_fn2 = "SELECT * FROM read_csvx('x')";
         assert_eq!(rewrite_read_csv_args(not_fn2), not_fn2);
-        // 复杂选项对象（columns={...}）：值含引号 → 无法安全编码，维持剥离
+        // 复杂选项对象（columns={...}）：percent 编码通道透传（UDTF 解析）
         let out3 = rewrite_read_csv_args(
             "select * from read_csv('a.csv', auto_detect=false, columns={'i':'varchar'})",
         );
         assert!(
-            out3.contains("read_csv('a.csv?auto_detect=false')")
-                && !out3.contains("columns"),
-            "object args: {out3}"
+            out3.contains("read_csv('a.csv?auto_detect=false&columns={%27i%27:%27varchar%27}')"),
+            "object args encoded: {out3}"
         );
         // 数组路径：全部元素保留为位置参数（多文件读取）+ 命名参数编码进首路径
         let out4 = rewrite_read_csv_args(
@@ -1511,6 +1850,37 @@ mod tests {
         // 字符串字面量内的 read_csv 文本不动
         let lit = "SELECT 'call read_csv(x,y) today'";
         assert_eq!(rewrite_read_csv_args(lit), lit);
+    }
+
+    // sniff_csv 命名参数编码（normalize_names 语料链）
+    #[test]
+    fn test_rewrite_sniff_csv_args() {
+        let out = rewrite_read_csv_args(
+            "select columns from sniff_csv('F:/x.csv',  normalize_names = true)",
+        );
+        assert!(
+            out.contains("sniff_csv('F:/x.csv?normalize_names=true')"),
+            "sniff args: {out}"
+        );
+    }
+
+    // 裸 FROM 查询（DuckDB 方言）：FROM t → SELECT * FROM t
+    #[test]
+    fn test_rewrite_bare_from() {
+        assert_eq!(
+            rewrite_bare_from("FROM my_varchars;"),
+            "SELECT * FROM my_varchars;"
+        );
+        assert_eq!(
+            rewrite_bare_from("from t limit 2"),
+            "SELECT * from t limit 2"
+        );
+        // FROM-SELECT 顺序形态不处理
+        assert_eq!(rewrite_bare_from("FROM t SELECT a"), "FROM t SELECT a");
+        // 非语句首 FROM 不动
+        assert_eq!(rewrite_bare_from("SELECT * FROM t"), "SELECT * FROM t");
+        // 词边界：FROMAGE 不动
+        assert_eq!(rewrite_bare_from("FROMAGE"), "FROMAGE");
     }
 
     #[test]

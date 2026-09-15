@@ -706,12 +706,53 @@ fn norm_line(s: &str) -> String {
     // 侧空串经 split_ascii_whitespace 会消失（token 折叠）——把 "(empty)"
     // 也折叠掉使两侧值序列对齐（值数一致才能逐值比对；trim 系 mismatch 11 条实证）
     let s = timestamp_zero_normalize(s);
+    let s = iso_t_normalize(&s);
     s.trim()
         .split_ascii_whitespace()
         .filter(|w| *w != "(empty)")
         .map(norm_word)
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// arrow ArrayFormatter 对 Timestamp 输出 ISO-8601 `T` 分隔
+///（`2000-01-01T12:12:00`），DuckDB pinned 为空格分隔（`2000-01-01 12:12:00`）
+///——token 折叠比对下两者 token 数不同（1 vs 2）→ 结构性 mismatch。
+/// 仅替换精确形态（`YYYY-MM-DDTHH:MM:SS`）避免误伤含 T 的普通字符串值。
+fn iso_t_normalize(s: &str) -> String {
+    let b = s.as_bytes();
+    if b.len() < 19 {
+        return s.to_string();
+    }
+    let is_pat = |i: usize| -> bool {
+        b.len() >= i + 19
+            && b[i..i + 4].iter().all(|c| c.is_ascii_digit())
+            && b[i + 4] == b'-'
+            && b[i + 5..i + 7].iter().all(|c| c.is_ascii_digit())
+            && b[i + 7] == b'-'
+            && b[i + 8..i + 10].iter().all(|c| c.is_ascii_digit())
+            && b[i + 10] == b'T'
+            && b[i + 11..i + 13].iter().all(|c| c.is_ascii_digit())
+            && b[i + 13] == b':'
+            && b[i + 14..i + 16].iter().all(|c| c.is_ascii_digit())
+            && b[i + 16] == b':'
+            && b[i + 17..i + 19].iter().all(|c| c.is_ascii_digit())
+    };
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0usize;
+    while i < b.len() {
+        if is_pat(i) {
+            out.push_str(&s[i..i + 10]);
+            out.push(' ');
+            out.push_str(&s[i + 11..i + 19]);
+            i += 19;
+        } else {
+            let ch = s[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
 }
 
 /// 零点 timestamp 渲染归一（DuckDB 语料 interval 系 mismatch，2026-09-08）：

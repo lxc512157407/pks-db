@@ -26,7 +26,8 @@ use datafusion::logical_expr::Expr;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// 注册 `read_csv` 与 `read_csv_auto`（同名等价注册，均带嗅探/类型推断）。
+/// 注册 `read_csv` / `read_csv_auto` / `sniff_csv`（前两者同名等价，均带
+/// 嗅探/类型推断；sniff_csv 返回列元数据单行表——normalize_names 语料）。
 pub fn table_functions() -> Vec<Arc<TableFunction>> {
     vec![
         Arc::new(TableFunction::new(
@@ -37,7 +38,115 @@ pub fn table_functions() -> Vec<Arc<TableFunction>> {
             "read_csv_auto".into(),
             Arc::new(ReadCsvFunc),
         )),
+        Arc::new(TableFunction::new(
+            "sniff_csv".into(),
+            Arc::new(SniffCsvFunc),
+        )),
     ]
+}
+
+/// `sniff_csv('f.csv'[, normalize_names=...])` → 单行 `columns` 列
+/// （DuckDB：columns = [{'name': n, 'type': T}, ...] 的 SQL 字面量渲染）。
+#[derive(Debug)]
+pub struct SniffCsvFunc;
+
+impl datafusion::catalog::TableFunctionImpl for SniffCsvFunc {
+    fn call_with_args(&self, args: TableFunctionArgs) -> Result<Arc<dyn TableProvider>> {
+        let exprs = args.exprs();
+        let Some(Expr::Literal(s, _)) = exprs.first() else {
+            return plan_err!("sniff_csv requires a string literal path as first argument");
+        };
+        let raw = match s {
+            datafusion::common::ScalarValue::Utf8(Some(v)) => v.clone(),
+            other => {
+                return plan_err!("sniff_csv path argument must be a string, got {other:?}")
+            }
+        };
+        let (path, params) = split_path_params(&raw, Vec::new());
+        let get = |k: &str| -> Option<String> {
+            params
+                .iter()
+                .find(|(pk, _)| pk.eq_ignore_ascii_case(k))
+                .map(|(_, v)| v.clone())
+        };
+        let content = read_csv_file(&path)?;
+        let delimiter = get("delimiter")
+            .or_else(|| get("delim"))
+            .or_else(|| get("sep"))
+            .and_then(|v| unescape_char(&v))
+            .unwrap_or_else(|| sniff_delimiter(&content));
+        let header = match get("header").as_deref() {
+            Some("0") | Some("false") => false,
+            Some("1") | Some("true") => true,
+            _ => sniff_header(&content, delimiter),
+        };
+        let quote = get("quote").and_then(|v| unescape_char(&v)).unwrap_or(b'"');
+        let norm = get("normalize_names")
+            .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
+            .unwrap_or(false);
+
+        // 嗅探 schema（复用 read_csv 同款管线：skip 行剥离 + 类型推断）
+        use datafusion::arrow::csv::reader::Format;
+        let content_n = normalize_to_dominant_rows(&content, delimiter, quote);
+        let fmt = <Format as Default>::default()
+            .with_delimiter(delimiter)
+            .with_header(header);
+        let (schema, _) = fmt
+            .infer_schema(std::io::Cursor::new(content_n.as_bytes()), None)
+            .map_err(|e| {
+                datafusion::common::DataFusionError::Execution(format!(
+                    "sniff_csv: schema infer failed: {e}"
+                ))
+            })?;
+        // 渲染 DuckDB SQL 字面量：[{'name': a, 'type': BIGINT}, ...]
+        //（类型名 DuckDB 口径：Int64→BIGINT、Utf8→VARCHAR……与 typeof 映射一致）
+        let duck_name = |dt: &datafusion::arrow::datatypes::DataType| -> String {
+            use datafusion::arrow::datatypes::DataType;
+            match dt {
+                DataType::Int64 => "BIGINT".into(),
+                DataType::Int32 => "INTEGER".into(),
+                DataType::Int16 => "SMALLINT".into(),
+                DataType::Int8 => "TINYINT".into(),
+                DataType::Float64 => "DOUBLE".into(),
+                DataType::Float32 => "FLOAT".into(),
+                DataType::Boolean => "BOOLEAN".into(),
+                DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => "VARCHAR".into(),
+                DataType::Date32 | DataType::Date64 => "DATE".into(),
+                DataType::Time64(_) | DataType::Time32(_) => "TIME".into(),
+                DataType::Timestamp(_, _) => "TIMESTAMP".into(),
+                DataType::Decimal128(p, s) => format!("DECIMAL({p},{s})"),
+                other => format!("{other:?}").to_ascii_uppercase(),
+            }
+        };
+        let items: Vec<String> = schema
+            .fields()
+            .iter()
+            .map(|f| {
+                let name = if norm {
+                    normalize_column_name(f.name())
+                } else {
+                    f.name().clone()
+                };
+                format!("{{'name': {}, 'type': {}}}", name, duck_name(f.data_type()))
+            })
+            .collect();
+        let rendered = format!("[{}]", items.join(", "));
+        let field = datafusion::arrow::datatypes::Field::new("columns", datafusion::arrow::datatypes::DataType::Utf8, true);
+        let schema = Arc::new(datafusion::arrow::datatypes::Schema::new(vec![field]));
+        let vals = vec![Option::<String>::Some(rendered)];
+        let arr = datafusion::arrow::array::StringArray::from(vals);
+        let batch = datafusion::arrow::record_batch::RecordBatch::try_new(
+            Arc::clone(&schema),
+            vec![Arc::new(arr)],
+        )
+        .map_err(|e| {
+            datafusion::common::DataFusionError::Execution(format!(
+                "sniff_csv: batch build failed: {e}"
+            ))
+        })?;
+        let mem = MemTable::try_new(schema, vec![vec![batch]])?;
+        Ok(Arc::new(mem) as Arc<dyn TableProvider>)
+    }
 }
 
 #[derive(Debug)]
@@ -115,6 +224,35 @@ fn literal_of(e: &Expr) -> Option<String> {
     }
 }
 
+/// percent 解码（%XX → 字节）。parser 侧 percent_encode 的逆变换。
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(b.len());
+    let mut i = 0usize;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() + 1 && i + 2 < b.len() + 1 {
+            if let (Some(h), Some(l)) = (b.get(i + 1), b.get(i + 2)) {
+                let hex = |c: u8| -> Option<u8> {
+                    match c {
+                        b'0'..=b'9' => Some(c - b'0'),
+                        b'a'..=b'f' => Some(c - b'a' + 10),
+                        b'A'..=b'F' => Some(c - b'A' + 10),
+                        _ => None,
+                    }
+                };
+                if let (Some(hv), Some(lv)) = (hex(*h), hex(*l)) {
+                    out.push(hv * 16 + lv);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// 拆路径与 query 串选项：`p.csv?header=0&delimiter=|` → ("p.csv", [(header,0),(delimiter,|)])
 fn split_path_params(
     raw: &str,
@@ -125,7 +263,11 @@ fn split_path_params(
         Some((p, q)) => {
             for pair in q.split('&') {
                 if let Some((k, v)) = pair.split_once('=') {
-                    params.push((k.trim().to_string(), v.trim().to_string()));
+                    // percent 解码（columns={...} 等结构值的编码通道，见
+                    // parser.rs percent_encode——query 串结构符安全传输）。
+                    // 值只 percent 解码**不 trim**——delimiter=TAB 等空白值
+                    // 会被 trim 吞（big_header 实锤：TAB 分隔文件被当单列）。
+                    params.push((percent_decode(k.trim()), percent_decode(v)));
                 }
             }
             (p.to_string(), params)
@@ -177,18 +319,108 @@ fn build_csv_mem_table(
     // 首文件定 delimiter/header/schema（DuckDB files_to_sniff=1 语义：
     // 多文件统一按首文件嗅探结果与 schema 读取）
     let first_content = read_csv_file(&files[0])?;
+
+    // skip 选项（big_header 语料实锤）：跳过前 N 物理行（DuckDB COPY FROM
+    // SKIP 语义：读数据前跳过，先于一切嗅探）
+    let first_content = match get("skip").and_then(|s| s.trim().parse::<usize>().ok()) {
+        Some(n) if n > 0 => {
+            let all: Vec<&str> = first_content.lines().collect();
+            let rest: Vec<&str> = if n >= all.len() {
+                Vec::new()
+            } else {
+                all[n..].to_vec()
+            };
+            let mut s = rest.join("\n");
+            if first_content.ends_with('\n') {
+                s.push('\n');
+            }
+            s
+        }
+        _ => first_content,
+    };
+
     // 显式参数优先；无显式时按 DuckDB auto-detect 语义嗅探（',' 默认兜底）
     let delimiter = delim_explicit.unwrap_or_else(|| sniff_delimiter(&first_content));
 
+    // quote 策略：显式参数优先；无显式时做**引号可信度**检测——字段中间裸
+    // 引号（test_auto_5250 wiki 转储实锤：DuckDB 宽容写出 `0\t"` 形态，
+    // arrow 严格 RFC 解析把 `"` 当字段包裹 → 跨行吞行丢 27 行）→ 降级
+    // no-quote 解析（引号全当数据，逐物理行切分，与 DuckDB 宽容读对齐）。
+    let quote_explicit = get("quote").as_deref().and_then(unescape_char);
+    let quote_char = match quote_explicit {
+        Some(q) => q,
+        None => {
+            if has_untrustworthy_quotes(&first_content, delimiter) {
+                NO_QUOTE_BYTE
+            } else {
+                b'"'
+            }
+        }
+    };
+
+    // DuckDB auto sniffer 的 skip 行语义（skip_row / multiple_skip_row 语料
+    // 实锤）：与主流列数不符的行（如首行注释 "some notes..."）剥离——
+    // arrow 对列数不齐行直接 UnequalLengths 报错。合法文件所有逻辑行列数
+    // 相同（引号感知切行）→ 零扰动。必须在 header 嗅探**之前**（干扰行
+    // 字段数不齐会让首/次行比较误判 header=false，header_detection 34/46
+    // 实锤：干扰行进了数据、真 header 行当列名）。
+    let first_content = normalize_to_dominant_rows(&first_content, delimiter, quote_char);
+
     // header 判定：DuckDB read_csv(_auto) 嗅探——首行全字段非数值且次行有数值
-    // → 首行是 header。显式 header 参数覆盖嗅探。
-    let mut fmt = <Format as Default>::default().with_delimiter(delimiter);
+    // → 首行是 header。显式 header 参数覆盖嗅探（在 normalize 后的干净内容上嗅）。
     let header = match get("header").as_deref().map(str::trim) {
         Some("0") | Some("false") => false,
         Some("1") | Some("true") => true,
         _ => sniff_header(&first_content, delimiter),
     };
-    fmt = fmt.with_header(header);
+    let mut fmt = <Format as Default>::default()
+        .with_delimiter(delimiter)
+        .with_header(header)
+        .with_quote(quote_char);
+    // nullstr 选项（DuckDB NULL 'str' / COPY FROM NULL 'str' 透传）：
+    // 匹配字段值 → null（copy_null 语料实锤）
+    let null_regex = get("null")
+        .filter(|s| !s.is_empty())
+        .map(|null_str| {
+            let pattern = format!("^{}$", regex::escape(&null_str));
+            regex::Regex::new(&pattern).map_err(|e| {
+                datafusion::common::DataFusionError::Execution(format!(
+                    "read_csv: bad null pattern {null_str:?}: {e}"
+                ))
+            })
+        })
+        .transpose()?;
+    if let Some(re) = &null_regex {
+        fmt = fmt.with_null_regex(re.clone());
+    }
+
+    // decimal_separator 选项（double_trouble 语料实锤）：欧洲小数逗号
+    // `123,000` + decimal_separator=',' → 数值。必须在类型嗅探前重写
+    // dXddd→d.ddd（X=separator；仅主流列数行中单字段整体匹配 \d+[sep]\d+
+    // 的字段，非数值文本零扰动）
+    let first_content = match get("decimal_separator").filter(|s| !s.is_empty()) {
+        Some(sep) => {
+            let sep_char = sep.chars().next().unwrap_or(',');
+            if sep_char == '.' {
+                first_content
+            } else {
+                rewrite_decimal_separator(&first_content, delimiter, quote_char, sep_char)
+            }
+        }
+        None => first_content,
+    };
+
+    // 引号内换行折叠（14177 语料实锤）：arrow csv reader 按字节 chunk 解析，
+    // 多行字段跨 chunk 边界丢行（5 记录读出 3）。引号可信且存在引号内换行
+    //（逻辑行数 < 物理行数）→ 折叠为占位符，读出后还原（见 rebuild_batches）。
+    let fold_newlines = quote_char != NO_QUOTE_BYTE
+        && logical_lines(&first_content, delimiter, quote_char).len()
+            < first_content.lines().count();
+    let first_content = if fold_newlines {
+        fold_quoted_newlines(&first_content, delimiter, quote_char)
+    } else {
+        first_content
+    };
 
     let schema = fmt
         .infer_schema(std::io::Cursor::new(first_content.as_bytes()), None)
@@ -198,6 +430,250 @@ fn build_csv_mem_table(
             ))
         })?
         .0;
+    // 无 header 自动列名对齐 DuckDB：column0/column1/...（arrow infer 生成
+    // column_1 起 1 基——header_detection 语料实锤：SELECT column0 全 NULL）；
+    // 编号按列数补零（13 列 → column00..column12，3 列 → column0——
+    // unnamed_columns / missing_many_col 语料实锤，宽度 = (列数-1) 的位数）。
+    // 有 header 时做 DuckDB header completion：空列名补 column{位置}（同宽度
+    // 补零，missing_header_col 实锤），重复列名追加 _1、冲突级联 a_1_1
+    //（duplicate_header_col / duplicate_header_collision 实锤）——DF 对重复
+    // 列名直接 Schema error 拒绝 CTAS。
+    let zero_width = schema.fields().len().saturating_sub(1).to_string().len();
+    // 前导零降型（leading_zeros_autodetect 语料实锤）：Int64 列采样含前导零
+    // 值（`030151360`/`03`）→ DuckDB 类型候选保 VARCHAR（前导零是语义），
+    // arrow infer 推 BIGINT 丢零 → 该列改 Utf8 读原样字符串。
+    let schema = demote_leading_zero_columns(schema, &first_content, delimiter, quote_char, header);
+    let normalize_names = get("normalize_names")
+        .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
+        .unwrap_or(false);
+    let schema = if header {
+        let schema = if normalize_names {
+            let fields: Vec<_> = schema
+                .fields()
+                .iter()
+                .map(|f| {
+                    f.as_ref()
+                        .clone()
+                        .with_name(normalize_column_name(f.name()))
+                })
+                .collect();
+            datafusion::arrow::datatypes::Schema::new_with_metadata(
+                fields,
+                schema.metadata().clone(),
+            )
+        } else {
+            schema
+        };
+        complete_header_names(schema, zero_width)
+    } else {
+        let renamed: Vec<_> = schema
+            .fields()
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                f.as_ref()
+                    .clone()
+                    .with_name(format!("column{:0w$}", i, w = zero_width))
+            })
+            .collect();
+        datafusion::arrow::datatypes::Schema::new_with_metadata(
+            renamed,
+            schema.metadata().clone(),
+        )
+    };
+    // Null 类型列提升 Utf8（null_comparison 语料实锤）：首数据行 `42,""` 的
+    // 引号空字段让 arrow infer 把列推成 Null 类型——Null 列 reader 产出 0 行。
+    // 统一提升 Utf8 走字符串路径。
+    let schema = {
+        let needs = schema
+            .fields()
+            .iter()
+            .any(|f| f.data_type() == &datafusion::arrow::datatypes::DataType::Null);
+        if needs {
+            let fields: Vec<_> = schema
+                .fields()
+                .iter()
+                .map(|f| {
+                    if f.data_type() == &datafusion::arrow::datatypes::DataType::Null {
+                        f.as_ref()
+                            .clone()
+                            .with_data_type(datafusion::arrow::datatypes::DataType::Utf8)
+                    } else {
+                        f.as_ref().clone()
+                    }
+                })
+                .collect();
+            datafusion::arrow::datatypes::Schema::new_with_metadata(
+                fields,
+                schema.metadata().clone(),
+            )
+        } else {
+            schema
+        }
+    };
+    // raw_schema：Utf8 形态（arrow reader parse 用——美式日期等自定义格式
+    // arrow parser 不认，时间列提升走读后值级重建）；mem_schema：提升后
+    //（Time64(us)/Date32/Timestamp(us)）
+    // columns 显式类型选项（test_decimal 语料实锤）：`columns={'col_a':'DECIMAL'}`
+    // → 指定列类型覆盖嗅探（DuckDB 显式列定义；DECIMAL 无 scale 默认 (18,3)）。
+    // 指定 Decimal 的列并入 decimal_promote（reader 降 Utf8 + 读后值级精确重建）
+    let schema = apply_columns_option(schema, params);
+    // auto_type_candidates（double_sniffer 语料实锤）：显式候选集限制类型
+    // 推断域——['FLOAT'] → 数值列固定 Float32（decimal 嗅探禁用）；
+    // ['DECIMAL'] → 数值列固定 Decimal(18,3)；['NULL'] → 全列 VARCHAR。
+    // percent 通道传入（['FLOAT'] 形态）。
+    let type_candidates: Option<Vec<String>> = params
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("auto_type_candidates"))
+        .map(|(_, v)| {
+            v.trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .split(',')
+                .map(|s| s.trim().trim_matches('\'').trim().to_ascii_uppercase())
+                .filter(|s| !s.is_empty())
+                .collect()
+        });
+    let mut decimal_promote =
+        detect_decimal_columns(&first_content, delimiter, quote_char, header, &schema);
+    if let Some(cands) = &type_candidates {
+        if cands.iter().any(|c| c.contains("FLOAT")) && !cands.iter().any(|c| c.contains("DECIMAL")) {
+            decimal_promote.clear();
+        }
+    }
+    for (i, f) in schema.fields().iter().enumerate() {
+        if let datafusion::arrow::datatypes::DataType::Decimal128(_, s) = f.data_type() {
+            if *s > 0 && !decimal_promote.iter().any(|(pi, ps)| *pi == i && *ps == *s as u8) {
+                decimal_promote.push((i, *s as u8));
+            }
+        }
+    }
+    // FLOAT 候选：全数值列改 Float32（typeof FLOAT，double_sniffer 对拍）
+    let mut schema = schema;
+    if let Some(cands) = &type_candidates {
+        if cands.iter().any(|c| *c == "FLOAT") {
+            let fields: Vec<_> = schema
+                .fields()
+                .iter()
+                .map(|f| {
+                    if matches!(
+                        f.data_type(),
+                        datafusion::arrow::datatypes::DataType::Float64
+                            | datafusion::arrow::datatypes::DataType::Int64
+                            | datafusion::arrow::datatypes::DataType::Int32
+                    ) {
+                        f.as_ref()
+                            .clone()
+                            .with_data_type(datafusion::arrow::datatypes::DataType::Float32)
+                    } else {
+                        f.as_ref().clone()
+                    }
+                })
+                .collect();
+            schema = datafusion::arrow::datatypes::Schema::new_with_metadata(
+                fields,
+                schema.metadata().clone(),
+            );
+        }
+    }
+    // decimal 列 reader 降 Utf8 读（Float64 parse 丢小数尾精度——decimal 语义
+    // 必须保文本），读后重建 Decimal128
+    if !decimal_promote.is_empty() {
+        let fields: Vec<_> = schema
+            .fields()
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                if decimal_promote.iter().any(|(pi, _)| *pi == i) {
+                    f.as_ref()
+                        .clone()
+                        .with_data_type(datafusion::arrow::datatypes::DataType::Utf8)
+                } else {
+                    f.as_ref().clone()
+                }
+            })
+            .collect();
+        let schema = datafusion::arrow::datatypes::Schema::new_with_metadata(
+            fields,
+            schema.metadata().clone(),
+        );
+    }
+    let raw_schema = Arc::new(schema.clone());
+    let mut temporal_promote =
+        detect_temporal_columns(&first_content, delimiter, quote_char, header, &schema);
+    // （union_schema 构建在下方——union 路径与时间列提升互斥：promote 采样
+    // 基于首文件列序，union 并集列序不保证与之对齐，保守禁用）
+
+    // 多文件 union_by_name（2026-09-15）：header=true 且各文件列名集合不一致
+    // 时，按**首现序**取列名并集，缺列补 null（DuckDB union_by_name 语义）。
+    // 集合一致的多文件保持原有 perm 重排路径。
+    let union_schema: Option<Arc<datafusion::arrow::datatypes::Schema>> = if files.len() > 1 && header {
+        let mut seq: Vec<String> = Vec::new();
+        let mut first: Option<Vec<String>> = None;
+        let mut all_same = true;
+        for f in &files {
+            let c = if *f == files[0] {
+                first_content.clone()
+            } else {
+                read_csv_file(f)?
+            };
+            let (fs, _) = fmt
+                .infer_schema(std::io::Cursor::new(c.as_bytes()), None)
+                .map_err(|e| {
+                    datafusion::common::DataFusionError::Execution(format!(
+                        "read_csv: schema infer failed for {f}: {e}"
+                    ))
+                })?;
+            let names: Vec<String> = fs.fields().iter().map(|fl| fl.name().clone()).collect();
+            match &first {
+                None => first = Some(names.clone()),
+                Some(f0) => {
+                    if names != *f0 {
+                        all_same = false;
+                    }
+                }
+            }
+            for n in names {
+                if !seq.contains(&n) {
+                    seq.push(n);
+                }
+            }
+        }
+        match (all_same, first) {
+            (false, Some(_)) => {
+                let fields: Vec<_> = seq
+                    .iter()
+                    .map(|n| {
+                        datafusion::arrow::datatypes::Field::new(
+                            n.clone(),
+                            datafusion::arrow::datatypes::DataType::Utf8,
+                            true,
+                        )
+                    })
+                    .collect();
+                Some(Arc::new(datafusion::arrow::datatypes::Schema::new_with_metadata(
+                    fields,
+                    std::collections::HashMap::new(),
+                )))
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+
+    // mem_schema：union 路径用并集 Utf8 schema；否则首文件 schema + 时间提升
+    let mem_schema: Arc<datafusion::arrow::datatypes::Schema> = match &union_schema {
+        Some(us) => {
+            temporal_promote = Vec::new();
+            decimal_promote = Vec::new();
+            Arc::clone(us)
+        }
+        None => {
+            let with_decimal = apply_decimal_promotion(schema, &decimal_promote);
+            Arc::new(apply_temporal_promotion(with_decimal, &temporal_promote))
+        }
+    };
 
     // 逐文件按统一 schema 解析（多文件时每文件各自的 header 行独立跳过；
     // 语料文件为自产小文件，全量读进 MemTable 内存量级可接受）。
@@ -209,15 +685,24 @@ fn build_csv_mem_table(
         let content = if fi == 0 {
             first_content.clone()
         } else {
-            read_csv_file(f)?
+            let c = read_csv_file(f)?;
+            let c = normalize_to_dominant_rows(&c, delimiter, quote_char);
+            if fold_newlines {
+                fold_quoted_newlines(&c, delimiter, quote_char)
+            } else {
+                c
+            }
         };
         // 列序对齐（glob_reorder 语料实锤）：多文件各文件 header 列序可不同
-        //（f1 `a,b` / f2 `b,a`）——后续文件按列名重排到统一 schema；header=false
-        // 无列名，按位置读。列名集合不一致 → 报错（union_by_name 未支持挂账）。
+        //（f1 `a,b` / f2 `b,a`）——按列名重排到统一 schema；header=false 无列
+        // 名，按位置读；union 场景按文件自 header 读后投影到并集 schema。
         let mut file_schema: std::sync::Arc<datafusion::arrow::datatypes::Schema> =
-            Arc::new(schema.clone());
+            Arc::clone(&raw_schema);
         let mut perm: Option<Vec<usize>> = None;
-        if header && fi > 0 {
+        let union_read = union_schema.is_some();
+        if union_read {
+            // union 路径：文件按自身 header 推断读（批后投影到并集）
+        } else if header && fi > 0 {
             let (fs, _) = fmt
                 .infer_schema(std::io::Cursor::new(content.as_bytes()), None)
                 .map_err(|e| {
@@ -226,7 +711,8 @@ fn build_csv_mem_table(
                     ))
                 })?;
             let names: Vec<&str> = fs.fields().iter().map(|fl| fl.name().as_str()).collect();
-            let want: Vec<&str> = schema.fields().iter().map(|fl| fl.name().as_str()).collect();
+            let want: Vec<&str> =
+                raw_schema.fields().iter().map(|fl| fl.name().as_str()).collect();
             if names != want {
                 if names.len() == want.len() && names.iter().all(|n| want.contains(n)) {
                     // want 顺序下，各列在文件中的位置
@@ -238,14 +724,32 @@ fn build_csv_mem_table(
                     file_schema = Arc::new(fs);
                 } else {
                     return plan_err!(
-                        "read_csv: schema mismatch in {f}: {names:?} vs {want:?} (union_by_name not supported)"
+                        "read_csv: schema mismatch in {f}: {names:?} vs {want:?}"
                     );
                 }
             }
         }
-        let reader = ReaderBuilder::new(file_schema.clone())
+        let builder_target: Arc<datafusion::arrow::datatypes::Schema> = if union_read {
+            let (fs, _) = fmt
+                .infer_schema(std::io::Cursor::new(content.as_bytes()), None)
+                .map_err(|e| {
+                    datafusion::common::DataFusionError::Execution(format!(
+                        "read_csv: schema infer failed for {f}: {e}"
+                    ))
+                })?;
+            Arc::new(fs)
+        } else {
+            Arc::clone(&file_schema)
+        };
+        let builder = ReaderBuilder::new(builder_target)
             .with_delimiter(delimiter)
-            .with_header(header)
+            .with_quote(quote_char)
+            .with_header(header);
+        let builder = match &null_regex {
+            Some(re) => builder.with_null_regex(re.clone()),
+            None => builder,
+        };
+        let reader = builder
             .build(std::io::Cursor::new(content.as_bytes()))
             .map_err(|e| {
                 datafusion::common::DataFusionError::Execution(format!(
@@ -259,23 +763,65 @@ fn build_csv_mem_table(
                     "read_csv: csv parse failed for {f}: {e}"
                 ))
             })?;
-        if let Some(order) = perm {
+        if fold_newlines {
+            batches = batches
+                .into_iter()
+                .map(rebuild_batch_unfold_newlines)
+                .collect::<Result<Vec<_>>>()?;
+        }
+        if let Some(us) = &union_schema {
+            use datafusion::arrow::array::{new_null_array, Array as _};
+            batches = batches
+                .into_iter()
+                .map(|b| {
+                    let schema_ref = b.schema();
+                    let file_names: Vec<&str> =
+                        schema_ref.fields().iter().map(|fl| fl.name().as_str()).collect();
+                    let cols: Vec<Arc<dyn datafusion::arrow::array::Array>> = us
+                        .fields()
+                        .iter()
+                        .enumerate()
+                        .map(|(_ui, uf)| {
+                            match file_names.iter().position(|x| *x == uf.name().as_str()) {
+                                Some(pi) => datafusion::arrow::compute::cast(
+                                    b.column(pi),
+                                    uf.data_type(),
+                                )
+                                .unwrap_or_else(|_| {
+                                    new_null_array(uf.data_type(), b.num_rows())
+                                }),
+                                None => new_null_array(uf.data_type(), b.num_rows()),
+                            }
+                        })
+                        .collect();
+                    datafusion::arrow::record_batch::RecordBatch::try_new(
+                        Arc::clone(us),
+                        cols,
+                    )
+                })
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(|e| {
+                    datafusion::common::DataFusionError::Execution(format!(
+                        "read_csv: union projection failed for {f}: {e}"
+                    ))
+                })?;
+        } else if let Some(order) = perm {
             batches = batches
                 .into_iter()
                 .map(|b| {
                     let b = b.project(&order)?;
                     // 重排后列类型可能 ≠ 统一 schema（mostly-null 文件自推断
-                    // 常出 Utf8）——cast 对齐，MemTable schema 校验才过
+                    // 常出 Utf8）——cast 对齐（raw Utf8 形态，提升在批后统一做）
                     let cols = (0..b.num_columns())
                         .map(|i| {
                             datafusion::arrow::compute::cast(
                                 b.column(i),
-                                schema.field(i).data_type(),
+                                raw_schema.field(i).data_type(),
                             )
                         })
                         .collect::<std::result::Result<Vec<_>, _>>()?;
                     datafusion::arrow::record_batch::RecordBatch::try_new(
-                        Arc::new(schema.clone()),
+                        Arc::clone(&raw_schema),
                         cols,
                     )
                 })
@@ -289,14 +835,43 @@ fn build_csv_mem_table(
         all_batches.extend(batches);
     }
 
-    let mem = MemTable::try_new(Arc::new(schema), vec![all_batches])?;
+    // DECIMAL 列提升：Utf8 文本 → Decimal128（精度无损，尾零保留）
+    if !decimal_promote.is_empty() {
+        all_batches = promote_decimal_batches(all_batches, &decimal_promote, Arc::clone(&mem_schema))?;
+    }
+    // 时间列提升：Utf8 批次值级 parse 重建（Time64(us)/Date32/Timestamp(us)）
+    let all_batches = if temporal_promote.is_empty() {
+        all_batches
+    } else {
+        promote_temporal_batches(all_batches, &temporal_promote, Arc::clone(&mem_schema))?
+    };
+
+    let mem = MemTable::try_new(Arc::clone(&mem_schema), vec![all_batches])?;
     Ok(Arc::new(mem) as Arc<dyn TableProvider>)
 }
 
 fn read_csv_file(path: &str) -> Result<String> {
-    std::fs::read_to_string(path).map_err(|e| {
+    let raw = std::fs::read(path).map_err(|e| {
         datafusion::common::DataFusionError::Execution(format!(
             "read_csv: cannot read {path}: {e}"
+        ))
+    })?;
+    // gzip 魔数 1f 8b → 解压（compression_flag 语料实锤：.gz 文件 COPY FROM
+    // 导入 0 行；DuckDB 按扩展名/COMPRESSION 选项自动解压）
+    if raw.len() >= 2 && raw[0] == 0x1f && raw[1] == 0x8b {
+        use std::io::Read;
+        let mut decoder = flate2::read::GzDecoder::new(&raw[..]);
+        let mut s = String::new();
+        decoder.read_to_string(&mut s).map_err(|e| {
+            datafusion::common::DataFusionError::Execution(format!(
+                "read_csv: gzip decompress failed for {path}: {e}"
+            ))
+        })?;
+        return Ok(s);
+    }
+    String::from_utf8(raw).map_err(|e| {
+        datafusion::common::DataFusionError::Execution(format!(
+            "read_csv: not valid utf-8: {path}: {e}"
         ))
     })
 }
@@ -342,22 +917,1135 @@ fn glob_match(pat: &str, s: &str) -> bool {
     rec(&p, &t)
 }
 
+/// 欧洲小数分隔符重写：`\d+[sep]\d+`（且无空格/字母夹杂）→ `.` 形态。
+/// 字面量外不感知（重写发生在整文件文本层，非数值文本含该 pattern 的
+/// 场景（如 `a,b` 两个短字段）需列数一致性保护——只重写与主流列数一致
+/// 行中**单字段整体匹配** \d+[sep]\d+ 的字段）。
+fn rewrite_decimal_separator(
+    content: &str,
+    delimiter: u8,
+    quote: u8,
+    sep: char,
+) -> String {
+    if sep == '.' {
+        return content.to_string();
+    }
+    let lines = logical_lines(content, delimiter, quote);
+    let counts: Vec<usize> = lines.iter().map(|l| quoted_field_count(l, delimiter)).collect();
+    let mut freq: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    for &c in &counts {
+        *freq.entry(c).or_insert(0) += 1;
+    }
+    let dominant = freq.iter().max_by_key(|(k, v)| (**v, std::cmp::Reverse(**k))).map(|(k, _)| *k).unwrap_or(0);
+    let mut out_lines: Vec<String> = Vec::with_capacity(lines.len());
+    for (li, line) in lines.iter().enumerate() {
+        if counts.get(li).copied().unwrap_or(0) != dominant {
+            out_lines.push(line.clone());
+            continue;
+        }
+        let fields = split_quote_aware(line, delimiter);
+        let rewritten: Vec<String> = fields
+            .iter()
+            .map(|f| {
+                let f = f.trim();
+                // 单字段整体 \d+[sep]\d+（两侧无引号包裹才重写——保守）
+                let looks_numeric = !f.is_empty()
+                    && f.chars().next().map(|c| c.is_ascii_digit() || c == '-').unwrap_or(false)
+                    && f.contains(sep)
+                    && f.chars().all(|c| c.is_ascii_digit() || c == sep || c == '-');
+                if looks_numeric {
+                    f.replacen(sep, ".", 1)
+                } else {
+                    (*f).to_string()
+                }
+            })
+            .collect();
+        out_lines.push(rewritten.join(&(delimiter as char).to_string()));
+    }
+    let mut out = out_lines.join("\n");
+    if content.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+/// DuckDB `normalize_names=TRUE` 列名规范化（normalize_names 语料实锤）：
+/// - 去空白 + 空段折叠（`#  a ` → `a`）
+/// - 非 [a-zA-Z0-9_] ASCII 字符删除；重音字符音译近似（á→a，Ô→o）；
+///   非字母数字开头的列名（含保留字 select/insert/join、数字开头 0_a、
+///   纯符号 ☀）前置 `_`
+fn normalize_column_name(name: &str) -> String {
+    // NFKD 兼容分解（上标/下标/全角归一：Aₐₓ→Aax、ᴴᵉᴸᴸᵒ→HeLLo、²→2）后：
+    // 词间空白/符号 → 下划线 + 全串小写（DuckDB 口径：`ᴴᵉᴸᴸᵒ ᵂᵒᴿᴸᵈ` →
+    // hello_world、`Qty (m²)` → qty_m2、`#  Aₐₓ #` → aax——首尾分隔符裁掉）
+    use unicode_normalization::UnicodeNormalization as _;
+    let name: String = name.nfkd().collect();
+    let mut words = String::with_capacity(name.len());
+    let mut pending_sep = false;
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            if pending_sep && !words.is_empty() && !words.ends_with('_') {
+                words.push('_');
+            }
+            pending_sep = false;
+            words.extend(c.to_lowercase());
+        } else {
+            pending_sep = true;
+        }
+    }
+    let squashed: String = words.trim_matches('_').to_string();
+    let mut out = String::with_capacity(squashed.len());
+    for c in squashed.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            out.push(c);
+        } else if c == ' ' {
+            // 已折叠的空格删除（"#  a " → "a"：split_whitespace 已去首尾/折叠）
+        } else {
+            // 重音/变音符近似音译（á→a, Ô→o；to_ascii_lowercase 只处理 ASCII
+            // 字符原样返回——非 ASCII 需手工映射）。其余符号删除。
+            let mapped = match c {
+                'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' => Some('a'),
+                'Á' | 'À' | 'Â' | 'Ä' | 'Ã' | 'Å' => Some('A'),
+                'é' | 'è' | 'ê' | 'ë' => Some('e'),
+                'É' | 'È' | 'Ê' | 'Ë' => Some('E'),
+                'í' | 'ì' | 'î' | 'ï' => Some('i'),
+                'Í' | 'Ì' | 'Î' | 'Ï' => Some('I'),
+                'ó' | 'ò' | 'ô' | 'ö' | 'õ' => Some('o'),
+                'Ó' | 'Ò' | 'Ô' | 'Ö' | 'Õ' => Some('O'),
+                'ú' | 'ù' | 'û' | 'ü' => Some('u'),
+                'Ú' | 'Ù' | 'Û' | 'Ü' => Some('U'),
+                'ñ' => Some('n'),
+                'Ñ' => Some('N'),
+                'ç' => Some('c'),
+                'Ç' => Some('C'),
+                _ => None,
+            };
+            if let Some(m) = mapped {
+                out.push(m);
+            }
+        }
+    }
+    if out.is_empty() {
+        return "_".to_string();
+    }
+    // 保留字前置 _（DuckDB 规范化语义：保留字不作裸标识符）
+    const RESERVED: &[&str] = &[
+        "select", "insert", "update", "delete", "join", "from", "where", "group",
+        "order", "having", "limit", "offset", "union", "all", "and", "or", "not",
+        "null", "true", "false", "case", "when", "then", "else", "end", "as",
+        "on", "in", "is", "like", "between", "values", "table", "create", "drop",
+    ];
+    let lower = out.to_ascii_lowercase();
+    if RESERVED.contains(&lower.as_str()) {
+        return format!("_{out}");
+    }
+    let first = out.chars().next().unwrap();
+    if !first.is_ascii_alphabetic() && first != '_' {
+        format!("_{out}")
+    } else {
+        out
+    }
+}
+
+/// DuckDB header completion（2026-09-15，header_completion 语料实锤）：
+/// 空列名补 `column{位置}`（按 zero_width 补零，missing_header_col /
+/// missing_many_col 实锤）；重复列名 / 冲突名按"追加 `_1` 直到唯一"改名
+///（`a,b,a,a_1` → `a, b, a_1, a_1_1`）。否则 DF 对重复 qualified field name
+/// 直接 Schema error，CTAS 整链连坐。
+fn complete_header_names(
+    schema: datafusion::arrow::datatypes::Schema,
+    zero_width: usize,
+) -> datafusion::arrow::datatypes::Schema {
+    let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let renamed: Vec<_> = schema
+        .fields()
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let orig = f.name().clone();
+            let mut cand = if orig.is_empty() {
+                format!("column{:0w$}", i, w = zero_width)
+            } else {
+                orig.clone()
+            };
+            while used.contains(&cand) {
+                cand.push_str("_1");
+            }
+            used.insert(cand.clone());
+            f.as_ref().clone().with_name(cand)
+        })
+        .collect();
+    datafusion::arrow::datatypes::Schema::new_with_metadata(renamed, schema.metadata().clone())
+}
+
+/// no-quote 解析的 quote 占位字节（BEL 控制字符，文本数据中不会出现）。
+/// arrow ReaderBuilder 必须给一个 quote 字节，无"关闭 quote"开关。
+const NO_QUOTE_BYTE: u8 = 0x07;
+
+/// 引号内换行折叠占位符（BEL+1，与 NO_QUOTE_BYTE 同族的不可打印控制字符）。
+const NEWLINE_PLACEHOLDER: char = '\u{2}';
+
+/// 折叠引号内换行：引号可信文件中，多行字段的 `\n` 替换为占位符——
+/// arrow csv reader 字节 chunk 解析跨 chunk 丢行（14177 实锤），折叠后
+/// 每个记录单物理行，读出后 [`rebuild_batch_unfold_newlines`] 还原。
+fn fold_quoted_newlines(content: &str, delimiter: u8, quote: u8) -> String {
+    let _ = delimiter;
+    let q = quote as char;
+    let mut out = String::with_capacity(content.len());
+    let mut in_q = false;
+    let mut chars = content.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == q {
+            in_q = !in_q;
+            out.push(c);
+            if in_q && chars.peek() == Some(&q) {
+                out.push(chars.next().unwrap());
+            }
+        } else if c == '\n' && in_q {
+            out.push(NEWLINE_PLACEHOLDER);
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// 还原折叠：Utf8 列值中的占位符换回真实换行（数值列无占位符，零成本跳过）。
+fn rebuild_batch_unfold_newlines(
+    b: datafusion::arrow::record_batch::RecordBatch,
+) -> Result<datafusion::arrow::record_batch::RecordBatch> {
+    let mut changed = false;
+    use datafusion::arrow::array::Array;
+    let mut cols: Vec<Arc<dyn datafusion::arrow::array::Array>> = Vec::with_capacity(b.num_columns());
+    let schema_ref = b.schema();
+    for (i, col) in b.columns().iter().enumerate() {
+        let dt = schema_ref.field(i).data_type().clone();
+        if matches!(dt, datafusion::arrow::datatypes::DataType::Utf8) {
+            let arr = col
+                .as_any()
+                .downcast_ref::<datafusion::arrow::array::StringArray>()
+                .expect("utf8 col");
+            let vals: Vec<Option<String>> = (0..arr.len())
+                .map(|r| {
+                    if arr.is_null(r) {
+                        None
+                    } else {
+                        Some(arr.value(r).replace(NEWLINE_PLACEHOLDER, "\n"))
+                    }
+                })
+                .collect();
+            cols.push(Arc::new(datafusion::arrow::array::StringArray::from(
+                vals,
+            )));
+            changed = true;
+        } else {
+            cols.push(Arc::clone(col));
+        }
+    }
+    if !changed {
+        return Ok(b);
+    }
+    datafusion::arrow::record_batch::RecordBatch::try_new(b.schema(), cols)
+        .map_err(|e| e.into())
+}
+
+/// 引号感知逻辑行切分：返回各行原始字节（含引号内换行的多行字段并为一行）。
+fn logical_lines(content: &str, delimiter: u8, quote: u8) -> Vec<String> {
+    let d = delimiter as char;
+    let q = quote as char;
+    let _ = d;
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut in_q = false;
+    let mut chars = content.chars().peekable();
+    // `""` 语义消歧（null_comparison 实锤）：字段起始的 `""` 是空引号字段
+    // （42,"" 行——此前被当转义对，in_q 挂尾把后续行全吞成一个逻辑行）；
+    // 只有 in_q **内部**的 `""` 才是转义对。
+    while let Some(c) = chars.next() {
+        if c == q {
+            if in_q {
+                if chars.peek() == Some(&q) {
+                    // 内部转义对：两引号进字段（保持 in_q）
+                    cur.push(c);
+                    cur.push(chars.next().unwrap());
+                } else {
+                    // 闭引号
+                    in_q = false;
+                    cur.push(c);
+                }
+            } else {
+                cur.push(c);
+                if chars.peek() == Some(&q) {
+                    // 空引号字段 ""：开+闭
+                    cur.push(chars.next().unwrap());
+                } else {
+                    in_q = true;
+                }
+            }
+        } else if c == '\n' && !in_q {
+            out.push(std::mem::take(&mut cur));
+        } else {
+            cur.push(c);
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// 引号感知字段切分（`"x,y"` 作为一个字段；`""` 转义还原）。
+/// 字节级扫描：UTF-8 多字节序列的高位字节不会与 ASCII 引号/分隔符混淆。
+fn split_quote_aware(line: &str, delimiter: u8) -> Vec<&str> {
+    let b = line.as_bytes();
+    let mut fields: Vec<&str> = Vec::new();
+    let mut start = 0usize;
+    let mut in_q = false;
+    let mut i = 0usize;
+    while i < b.len() {
+        if b[i] == b'"' {
+            if in_q {
+                if b.get(i + 1) == Some(&b'"') {
+                    i += 2;
+                    continue;
+                }
+                in_q = false;
+            } else {
+                in_q = true;
+            }
+        } else if b[i] == delimiter && !in_q {
+            fields.push(&line[start..i]);
+            start = i + 1;
+        }
+        i += 1;
+    }
+    fields.push(&line[start..]);
+    fields
+}
+
+// ===== 时间/日期列采样提升（DuckDB CSV sniffer 对拍，2026-09-15）=====
+
+/// 日期部分的格式（歧义由多行候选收敛消解）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DateFmt {
+    /// `YYYY-MM-DD`
+    Iso,
+    /// `MM-DD-YYYY` / `MM/DD/YYYY`
+    Mdy4,
+    /// `DD-MM-YYYY` / `DD/MM/YYYY`
+    Dmy4,
+    /// `MM-DD-YY`（两位年：>=51 → 19yy，否则 20yy）
+    Mdy2,
+    /// `DD-MM-YY`
+    Dmy2,
+    /// `YYYY.MM.DD`
+    YmdDot,
+    /// `YY.MM.DD`
+    YmdDot2,
+}
+
+/// decimal 提升映射 → schema（Utf8 → Decimal128(18, s)）。
+fn apply_decimal_promotion(
+    schema: datafusion::arrow::datatypes::Schema,
+    promote: &[(usize, u8)],
+) -> datafusion::arrow::datatypes::Schema {
+    if promote.is_empty() {
+        return schema;
+    }
+    let fields: Vec<_> = schema
+        .fields()
+        .iter()
+        .enumerate()
+        .map(|(i, f)| match promote.iter().find(|(pi, _)| *pi == i) {
+            Some((_, s)) => f
+                .as_ref()
+                .clone()
+                .with_data_type(datafusion::arrow::datatypes::DataType::Decimal128(18, i8::try_from(*s).unwrap_or(18))),
+            None => f.as_ref().clone(),
+        })
+        .collect();
+    datafusion::arrow::datatypes::Schema::new_with_metadata(fields, schema.metadata().clone())
+}
+
+/// Utf8 批次 → Decimal128 列（文本精确 parse：`3.521` scale 3 → i128 3521）。
+fn promote_decimal_batches(
+    batches: Vec<datafusion::arrow::record_batch::RecordBatch>,
+    promote: &[(usize, u8)],
+    promoted_schema: std::sync::Arc<datafusion::arrow::datatypes::Schema>,
+) -> Result<Vec<datafusion::arrow::record_batch::RecordBatch>> {
+    use datafusion::arrow::array::{Array, Decimal128Array, StringArray};
+    let out = batches
+        .into_iter()
+        .map(|b| {
+            let mut cols: Vec<Arc<dyn Array>> = Vec::with_capacity(b.num_columns());
+            for (ci, col) in b.columns().iter().enumerate() {
+                let Some((_, scale)) = promote.iter().find(|(pi, _)| *pi == ci) else {
+                    cols.push(Arc::clone(col));
+                    continue;
+                };
+                let Some(arr) = col.as_any().downcast_ref::<StringArray>() else {
+                    // 防御：列非 Utf8（其他管线转换）→ cast 对齐，不 panic
+                    let casted = datafusion::arrow::compute::cast(
+                        col,
+                        &datafusion::arrow::datatypes::DataType::Decimal128(18, *scale as i8),
+                    )?;
+                    cols.push(casted);
+                    continue;
+                };
+                let vals: Vec<Option<i128>> = (0..arr.len())
+                    .map(|r| {
+                        if arr.is_null(r) {
+                            return None;
+                        }
+                        let v = arr.value(r).trim();
+                        if v.is_empty() {
+                            return None;
+                        }
+                        let (int_part, frac) = match v.split_once('.') {
+                            Some((a, b2)) => (a, b2),
+                            None => (v, ""),
+                        };
+                        let neg = int_part.starts_with('-');
+                        let int_digits: String = int_part.chars().filter(|c| c.is_ascii_digit()).collect();
+                        let s = *scale as usize;
+                        // scale 后首位四舍五入（DuckDB DECIMAL cast 口径：
+                        // 3.5215...→(18,3) = 3.522，截断会差 1 ulp）
+                        let round_up = frac.as_bytes().get(s).is_some_and(|b| *b >= b'5');
+                        let kept_frac: String = frac.chars().take(s).collect();
+                        let mut raw: i128 = format!("{int_digits}{kept_frac:<0s$}", s = s)
+                            .parse()
+                            .ok()?;
+                        if round_up {
+                            raw += 1;
+                        }
+                        Some(if neg { -raw } else { raw })
+                    })
+                    .collect();
+                cols.push(Arc::new(
+                    Decimal128Array::from(vals).with_precision_and_scale(18, *scale as i8)?,
+                ));
+            }
+            datafusion::arrow::record_batch::RecordBatch::try_new(
+                Arc::clone(&promoted_schema),
+                cols,
+            )
+            .map_err(|e| e.into())
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(out)
+}
+
+/// 采样检测出的时间语义。
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum TemporalKind {
+    /// `HH:MM[:SS[.fff]]`（24 小时）
+    Time,
+    Date(DateFmt),
+    Timestamp(DateFmt),
+}
+
+/// DECIMAL 提升（test_decimal 语料实锤）：Float64 列采样全值匹配
+/// `^[+-]?\d+.\d+$` 且小数位数一致 → Decimal128(18, s)（DuckDB 嗅探口径
+/// DECIMAL(18,s)）。返回 (列索引, scale)。
+fn detect_decimal_columns(
+    content: &str,
+    delimiter: u8,
+    quote: u8,
+    header: bool,
+    schema: &datafusion::arrow::datatypes::Schema,
+) -> Vec<(usize, u8)> {
+    let lines = logical_lines(content, delimiter, quote);
+    let skip = if header { 1 } else { 0 };
+    let sample: Vec<&String> = lines.iter().skip(skip).take(50).collect();
+    if sample.is_empty() {
+        return Vec::new();
+    }
+    let col_count = sample
+        .iter()
+        .map(|l| quoted_field_count(l, delimiter))
+        .max()
+        .unwrap_or(0);
+    let mut out = Vec::new();
+    for ci in 0..col_count {
+        let Some(f) = schema.fields().get(ci) else { continue };
+        if f.data_type() != &datafusion::arrow::datatypes::DataType::Float64 {
+            continue;
+        }
+        let mut scale: Option<usize> = None;
+        let mut seen = 0usize;
+        let mut ok = true;
+        for l in &sample {
+            let fields = split_quote_aware(l, delimiter);
+            let Some(v) = fields.get(ci) else { continue };
+            let v = v.trim();
+            if v.is_empty() {
+                continue;
+            }
+            let vn = v.strip_prefix('-').unwrap_or_else(|| v.strip_prefix('+').unwrap_or(v));
+            let Some(dot) = vn.find('.') else {
+                ok = false;
+                break;
+            };
+            let (int_part, frac) = (&vn[..dot], &vn[dot + 1..]);
+            if int_part.is_empty()
+                || frac.is_empty()
+                || !vn.chars().all(|c| c.is_ascii_digit() || c == '.')
+            {
+                ok = false;
+                break;
+            }
+            let s = frac.len();
+            match scale {
+                None => scale = Some(s),
+                Some(prev) if prev != s => {
+                    ok = false;
+                    break;
+                }
+                _ => {}
+            }
+            seen += 1;
+        }
+        if ok && seen > 0 {
+            if let Some(s) = scale {
+                out.push((ci, s as u8));
+            }
+        }
+    }
+    out
+}
+
+/// 日期串 → 候选解释集合（ISO / Mdy4 / Dmy4 / Mdy2 / Dmy2 全试，合法者保留）。
+fn parse_date_candidates(t: &str) -> Vec<(DateFmt, i32, u32, u32)> {
+    let d1 = if t.contains('-') {
+        '-'
+    } else if t.contains('/') {
+        '/'
+    } else if t.contains('.') {
+        '.'
+    } else {
+        return Vec::new();
+    };
+    let seg: Vec<&str> = t.split(d1).collect();
+    if seg.len() != 3 {
+        return Vec::new();
+    }
+    let num = |x: &str| -> Option<i32> {
+        if x.is_empty() || !x.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        x.parse().ok()
+    };
+    let (Some(a), Some(b), Some(c)) = (num(seg[0]), num(seg[1]), num(seg[2])) else {
+        return Vec::new();
+    };
+    let valid = |y: i32, m: i32, d: i32| -> bool {
+        (1..=12).contains(&m) && (1..=31).contains(&d) && (1..=9999).contains(&y)
+    };
+    let two = |y: i32| -> i32 { if y >= 51 { 1900 + y } else { 2000 + y } };
+    let mut out = Vec::new();
+    if seg[0].len() == 4 && valid(a, b, c) {
+        out.push((DateFmt::Iso, a, b as u32, c as u32));
+    }
+    if seg[2].len() == 4 {
+        if valid(c, a, b) {
+            out.push((DateFmt::Mdy4, c, a as u32, b as u32));
+        }
+        if valid(c, b, a) {
+            out.push((DateFmt::Dmy4, c, b as u32, a as u32));
+        }
+    }
+    if seg[0].len() == 2 && seg[2].len() == 2 {
+        if valid(two(c), a, b) {
+            out.push((DateFmt::Mdy2, two(c), a as u32, b as u32));
+        }
+        if valid(two(c), b, a) {
+            out.push((DateFmt::Dmy2, two(c), b as u32, a as u32));
+        }
+    }
+    if d1 == '.' {
+        // 点式：DuckDB 语料 YYYY.MM.DD / YY.MM.DD（年首）
+        if seg[0].len() == 4 && valid(a, b, c) {
+            out.push((DateFmt::YmdDot, a, b as u32, c as u32));
+        }
+        if seg[0].len() == 2 && valid(two(a), b, c) {
+            out.push((DateFmt::YmdDot2, two(a), b as u32, c as u32));
+        }
+    }
+    out
+}
+
+/// 时间部分（HH:MM[:SS[.fff]] / 12h AM/PM）→ (h, m, sec, usec)。
+fn parse_time_public(t: &str) -> Option<(u32, u32, u32, u32)> {
+    let (core, suffix) = match t.split_once(' ') {
+        Some((c, suf)) if suf.eq_ignore_ascii_case("AM") || suf.eq_ignore_ascii_case("PM") => {
+            (c, Some(suf.to_ascii_uppercase()))
+        }
+        _ => (t, None),
+    };
+    let mut it = core.split(':');
+    let h: u32 = it.next()?.parse().ok()?;
+    let m: u32 = it.next()?.parse().ok()?;
+    let (sec, usec) = match it.next() {
+        Some(sec_part) => {
+            let (s, frac) = match sec_part.split_once('.') {
+                Some((a, b)) => {
+                    let frac = format!("{:0<6}", b);
+                    let u: u32 = frac.get(..6)?.parse().ok()?;
+                    (a.parse().ok()?, u)
+                }
+                None => (sec_part.parse().ok()?, 0),
+            };
+            (s, frac)
+        }
+        None => (0, 0),
+    };
+    let mut h = h;
+    if matches!(suffix.as_deref(), Some("PM")) && h < 12 {
+        h += 12;
+    }
+    if matches!(suffix.as_deref(), Some("AM")) && h == 12 {
+        h = 0;
+    }
+    if h > 23 || m > 59 || sec > 59 {
+        return None;
+    }
+    Some((h, m, sec, usec))
+}
+
+fn parse_date_public(t: &str) -> Option<(i32, u32, u32)> {
+    let cands = parse_date_candidates(t);
+    cands.first().map(|(_, y, m, d)| (*y, *m, *d))
+}
+
+/// Hinnant days_from_civil（与 arrow_conv::iso_to_days 同源算法）。
+fn iso_days_from_ymd(y: i32, m: u32, d: u32) -> Option<i32> {
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy: i32 = (153 * (mp as i32) + 2) / 5 + d as i32 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146097 + doe - 719468)
+}
+
+/// 时间值 → (epoch 天, 当天微秒)；Date 形态微秒为 None。
+fn parse_temporal_value(s: &str, kind: TemporalKind) -> Option<(i32, Option<u64>)> {
+    let s = s.trim();
+    match kind {
+        TemporalKind::Time => {
+            let (h, m, sec, usec) = parse_time_public(s)?;
+            Some((
+                0,
+                Some(((h as u64 * 60 + m as u64) * 60 + sec as u64) * 1_000_000 + usec as u64),
+            ))
+        }
+        TemporalKind::Date(fmt) => {
+            let (y, m, d) = parse_date_with_fmt(s, fmt)?;
+            Some((iso_days_from_ymd(y, m, d)?, None))
+        }
+        TemporalKind::Timestamp(fmt) => {
+            let (date_part, time_part) = s.split_once(' ')?;
+            let (y, m, d) = parse_date_with_fmt(date_part, fmt)?;
+            let days = iso_days_from_ymd(y, m, d)?;
+            let (h, mi, sec, usec) = parse_time_public(time_part)?;
+            let usec_day =
+                ((h as u64 * 60 + mi as u64) * 60 + sec as u64) * 1_000_000 + usec as u64;
+            Some((days, Some(usec_day)))
+        }
+    }
+}
+
+/// 按固定格式解析日期串。
+fn parse_date_with_fmt(t: &str, fmt: DateFmt) -> Option<(i32, u32, u32)> {
+    parse_date_candidates(t)
+        .into_iter()
+        .find(|(f, _, _, _)| *f == fmt)
+        .map(|(_, y, m, d)| (y, m, d))
+}
+
+/// `'HH:MM:SS[.fff]'` / 12h AM/PM → 当天微秒。规则下沉 pks-common
+/// （ExtendedValue::time_str_to_us），storage 写路径与 UDTF 提升链共用。
+pub fn parse_time_str_to_us(s: &str) -> Option<i64> {
+    pks_common::entity::extended_types::ExtendedValue::time_str_to_us(s)
+}
+
+/// 采样检测可提升为时间类型的 Utf8 列（前 50 逻辑行，全列模式一致且
+/// 至少 1 个非空样本）。仅对 Utf8 列采样——arrow infer 已推出的 Date32/
+/// Date64/Timestamp 列渲染走原生 ISO 通道，重复提升会 downcast panic。
+/// header=true 时跳过首行（header 行非数据值会污染采样）。
+/// 返回 (列索引, TemporalKind) 列表。
+fn detect_temporal_columns(
+    content: &str,
+    delimiter: u8,
+    quote: u8,
+    header: bool,
+    schema: &datafusion::arrow::datatypes::Schema,
+) -> Vec<(usize, TemporalKind)> {
+    let lines = logical_lines(content, delimiter, quote);
+    let skip = if header { 1 } else { 0 };
+    let sample: Vec<&String> = lines.iter().skip(skip).take(50).collect();
+    if sample.is_empty() {
+        return Vec::new();
+    }
+    let col_count = sample.iter().map(|l| quoted_field_count(l, delimiter)).max().unwrap_or(0);
+        let all_date_fmts = [
+        DateFmt::Iso,
+        DateFmt::Mdy4,
+        DateFmt::Dmy4,
+        DateFmt::Mdy2,
+        DateFmt::Dmy2,
+        DateFmt::YmdDot,
+        DateFmt::YmdDot2,
+    ];
+    let initial: Vec<TemporalKind> = std::iter::once(TemporalKind::Time)
+        .chain(all_date_fmts.iter().copied().map(TemporalKind::Date))
+        .chain(all_date_fmts.iter().copied().map(TemporalKind::Timestamp))
+        .collect();
+    let mut kinds: Vec<Option<TemporalKind>> = vec![None; col_count];
+    for ci in 0..col_count {
+        // 非 Utf8 列（arrow 已推成数值/日期等）不参与提升
+        let Some(f) = schema.fields().get(ci) else { continue };
+        if f.data_type() != &datafusion::arrow::datatypes::DataType::Utf8 {
+            continue;
+        }
+        let mut cands = initial.clone();
+        let mut seen = 0usize;
+        for l in &sample {
+            let fields = split_quote_aware(l, delimiter);
+            let Some(v) = fields.get(ci) else { continue };
+            let v = v.trim();
+            if v.is_empty() {
+                continue;
+            }
+            cands.retain(|k| parse_temporal_value(v, *k).is_some());
+            seen += 1;
+            if cands.is_empty() {
+                break;
+            }
+        }
+        // 至少 1 个非空样本且候选唯一 → 提升；歧义（多候选并存，如 01-01-01）
+        // 保守不提升
+        kinds[ci] = if seen > 0 && cands.len() == 1 {
+            cands.pop()
+        } else {
+            None
+        };
+    }
+    kinds
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, k)| k.map(|k| (i, k)))
+        .collect()
+}
+
+/// 采样检测出的提升映射 → 提升 schema（Utf8 → Time64(us)/Date32/Timestamp(us)）。
+fn apply_temporal_promotion(
+    schema: datafusion::arrow::datatypes::Schema,
+    promote: &[(usize, TemporalKind)],
+) -> datafusion::arrow::datatypes::Schema {
+    if promote.is_empty() {
+        return schema;
+    }
+    use datafusion::arrow::datatypes::{DataType, TimeUnit};
+    let fields: Vec<_> = schema
+        .fields()
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            match promote.iter().find(|(pi, _)| *pi == i).map(|(_, k)| k) {
+                Some(TemporalKind::Time) => {
+                    f.as_ref().clone().with_data_type(DataType::Time64(TimeUnit::Microsecond))
+                }
+                Some(TemporalKind::Date(_)) => {
+                    f.as_ref().clone().with_data_type(DataType::Date32)
+                }
+                Some(TemporalKind::Timestamp(_)) => f
+                    .as_ref()
+                    .clone()
+                    .with_data_type(DataType::Timestamp(TimeUnit::Microsecond, None)),
+                None => f.as_ref().clone(),
+            }
+        })
+        .collect();
+    datafusion::arrow::datatypes::Schema::new_with_metadata(fields, schema.metadata().clone())
+}
+
+/// 把 Utf8 批次按提升映射重建为时间列（值级 parse；非法值 → null）。
+fn promote_temporal_batches(
+    batches: Vec<datafusion::arrow::record_batch::RecordBatch>,
+    promote: &[(usize, TemporalKind)],
+    promoted_schema: std::sync::Arc<datafusion::arrow::datatypes::Schema>,
+) -> Result<Vec<datafusion::arrow::record_batch::RecordBatch>> {
+    use datafusion::arrow::array::{
+        Array, Date32Array, StringArray, Time64MicrosecondArray, TimestampMicrosecondArray,
+    };
+    let out = batches
+        .into_iter()
+        .map(|b| {
+            let mut cols: Vec<Arc<dyn Array>> = Vec::with_capacity(b.num_columns());
+            for (ci, col) in b.columns().iter().enumerate() {
+                let Some((_, kind)) = promote.iter().find(|(pi, _)| *pi == ci) else {
+                    cols.push(Arc::clone(col));
+                    continue;
+                };
+                let arr = col
+                    .as_any()
+                    .downcast_ref::<StringArray>()
+                    .expect("promote source must be utf8");
+                match kind {
+                    TemporalKind::Date(_) => {
+                        let vals: Vec<Option<i32>> = (0..arr.len())
+                            .map(|r| {
+                                if arr.is_null(r) {
+                                    None
+                                } else {
+                                    parse_temporal_value(arr.value(r), *kind).map(|(d, _)| d)
+                                }
+                            })
+                            .collect();
+                        cols.push(Arc::new(Date32Array::from(vals)));
+                    }
+                    TemporalKind::Time => {
+                        let vals: Vec<Option<i64>> = (0..arr.len())
+                            .map(|r| {
+                                if arr.is_null(r) {
+                                    None
+                                } else {
+                                    parse_temporal_value(arr.value(r), *kind)
+                                        .and_then(|(_, u)| u.map(|u| u as i64))
+                                }
+                            })
+                            .collect();
+                        cols.push(Arc::new(Time64MicrosecondArray::from(vals)));
+                    }
+                    TemporalKind::Timestamp(_) => {
+                        let vals: Vec<Option<i64>> = (0..arr.len())
+                            .map(|r| {
+                                if arr.is_null(r) {
+                                    None
+                                } else {
+                                    parse_temporal_value(arr.value(r), *kind).map(|(d, u)| {
+                                        d as i64 * 86_400_000_000
+                                            + u.unwrap_or(0) as i64
+                                    })
+                                }
+                            })
+                            .collect();
+                        cols.push(Arc::new(TimestampMicrosecondArray::from(vals)));
+                    }
+                }
+            }
+            datafusion::arrow::record_batch::RecordBatch::try_new(
+                Arc::clone(&promoted_schema),
+                cols,
+            )
+            .map_err(|e| e.into())
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(out)
+}
+
+/// `columns={'name':'TYPE',...}` 选项 → 指定列类型覆盖（DuckDB 显式列定义）。
+/// 解析轻量对象字面量（'k':'v' 对），TYPE 按 DuckDB 名映射 Arrow DataType
+/// （DECIMAL 默认 (18,3)，BIGINT/DOUBLE/VARCHAR/TIMESTAMP/DATE/TIME）。
+/// 名字对不上嗅探列 → 忽略该键（宽容；列名集不匹配的严格报错语料未覆盖）。
+fn apply_columns_option(
+    schema: datafusion::arrow::datatypes::Schema,
+    params: &[(String, String)],
+) -> datafusion::arrow::datatypes::Schema {
+    use datafusion::arrow::datatypes::{DataType, TimeUnit};
+    let Some(raw) = params
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("columns"))
+        .map(|(_, v)| v.clone())
+    else {
+        return schema;
+    };
+    // 轻量解析 {'a':'T1','b':'T(18,3)'}——引号感知切分（DECIMAL(18,3) 的
+    // 括号内逗号不是分隔符）
+    let inner = raw.trim().trim_start_matches('{').trim_end_matches('}');
+    let mut pairs: Vec<String> = Vec::new();
+    {
+        let mut cur = String::new();
+        let mut in_q = false;
+        for c in inner.chars() {
+            match c {
+                '\'' => {
+                    in_q = !in_q;
+                    cur.push(c);
+                }
+                ',' if !in_q => {
+                    pairs.push(cur.clone());
+                    cur.clear();
+                }
+                _ => cur.push(c),
+            }
+        }
+        if !cur.trim().is_empty() {
+            pairs.push(cur);
+        }
+    }
+    let mut overrides: Vec<(String, DataType)> = Vec::new();
+    for pair in pairs {
+        let Some((k, v)) = pair.split_once(':') else { continue };
+        let k = k.trim().trim_matches('\'').trim_matches('"');
+        let v = v.trim().trim_matches('\'').trim_matches('"');
+        let dt = match v.to_ascii_uppercase().as_str() {
+            "BIGINT" | "INT8" | "LONG" => DataType::Int64,
+            "INTEGER" | "INT" | "INT4" => DataType::Int32,
+            "SMALLINT" => DataType::Int16,
+            "TINYINT" => DataType::Int8,
+            "DOUBLE" | "FLOAT8" => DataType::Float64,
+            "FLOAT" | "FLOAT4" | "REAL" => DataType::Float32,
+            "VARCHAR" | "TEXT" | "STRING" => DataType::Utf8,
+            "DATE" => DataType::Date32,
+            "TIME" => DataType::Time64(TimeUnit::Microsecond),
+            "TIMESTAMP" | "DATETIME" => DataType::Timestamp(TimeUnit::Microsecond, None),
+            "DECIMAL" | "NUMERIC" => DataType::Decimal128(18, 3),
+            other => {
+                // DECIMAL(p,s) 带参形态
+                if let Some(rest) = other.strip_prefix("DECIMAL(").or_else(|| other.strip_prefix("NUMERIC(")) {
+                    let nums: Vec<&str> = rest.trim_end_matches(')').split(',').collect();
+                    if nums.len() == 2 {
+                        if let (Ok(p), Ok(s)) = (nums[0].trim().parse::<u8>(), nums[1].trim().parse::<i8>()) {
+                            DataType::Decimal128(p, s)
+                        } else {
+                            continue;
+                        }
+                    } else if nums.len() == 1 {
+                        if let Ok(p) = nums[0].trim().parse::<u8>() {
+                            DataType::Decimal128(p, 0)
+                        } else {
+                            continue;
+                        }
+                    } else {
+                        continue;
+                    }
+                } else {
+                    continue;
+                }
+            }
+        };
+        overrides.push((k.to_string(), dt));
+    }
+    if overrides.is_empty() {
+        return schema;
+    }
+    let fields: Vec<_> = schema
+        .fields()
+        .iter()
+        .map(|f| {
+            match overrides.iter().find(|(k, _)| k == f.name()) {
+                Some((_, dt)) => f.as_ref().clone().with_data_type(dt.clone()),
+                None => f.as_ref().clone(),
+            }
+        })
+        .collect();
+    datafusion::arrow::datatypes::Schema::new_with_metadata(fields, schema.metadata().clone())
+}
+
+/// 前导零降型：Int64 列采样含 `0` 开头多位数字值 → 改 Utf8（值原样保留，
+/// 前导零是语义——邮编/行政区划码）。其余类型零扰动。
+fn demote_leading_zero_columns(
+    schema: datafusion::arrow::datatypes::Schema,
+    content: &str,
+    delimiter: u8,
+    quote: u8,
+    header: bool,
+) -> datafusion::arrow::datatypes::Schema {
+    use datafusion::arrow::datatypes::DataType;
+    let lines = logical_lines(content, delimiter, quote);
+    let skip = if header { 1 } else { 0 };
+    let sample: Vec<&String> = lines.iter().skip(skip).take(50).collect();
+    if sample.is_empty() {
+        return schema;
+    }
+    let has_leading_zero = |vals: Vec<Option<&str>>| -> bool {
+        vals.into_iter().flatten().any(|v| {
+            let v = v.trim();
+            v.len() > 1 && v.starts_with('0') && v.bytes().all(|b| b.is_ascii_digit())
+        })
+    };
+    let col_count = schema.fields().len();
+    let demote: Vec<usize> = (0..col_count)
+        .filter(|&ci| schema.field(ci).data_type() == &DataType::Int64)
+        .filter(|&ci| {
+            let vals: Vec<Option<&str>> = sample
+                .iter()
+                .filter_map(|l| split_quote_aware(l, delimiter).get(ci).copied())
+                .map(Some)
+                .collect();
+            has_leading_zero(vals)
+        })
+        .collect();
+    if demote.is_empty() {
+        return schema;
+    }
+    let fields: Vec<_> = schema
+        .fields()
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            if demote.contains(&i) {
+                f.as_ref().clone().with_data_type(DataType::Utf8)
+            } else {
+                f.as_ref().clone()
+            }
+        })
+        .collect();
+    datafusion::arrow::datatypes::Schema::new_with_metadata(fields, schema.metadata().clone())
+}
+
+/// 引号感知字段计数（split 的引号盲区：`"x,y"` 是 1 个字段不是 2）。
+fn quoted_field_count(line: &str, delimiter: u8) -> usize {
+    let d = delimiter as char;
+    let cs: Vec<char> = line.chars().collect();
+    let mut n = 1usize;
+    let mut in_q = false;
+    let mut i = 0usize;
+    while i < cs.len() {
+        if cs[i] == '"' {
+            if in_q {
+                if cs.get(i + 1) == Some(&'"') {
+                    i += 2;
+                    continue;
+                }
+                in_q = false;
+            } else {
+                in_q = true;
+            }
+        } else if cs[i] == d && !in_q {
+            n += 1;
+        }
+        i += 1;
+    }
+    n
+}
+
+/// 剥离与主流列数不符的逻辑行（DuckDB auto sniffer skip 行语义）。众数唯一
+/// 且存在偏离行才剥离；全文件行数一致（合法 CSV）→ 原样返回零扰动。
+fn normalize_to_dominant_rows(content: &str, delimiter: u8, quote: u8) -> String {
+    let lines = logical_lines(content, delimiter, quote);
+    if lines.len() <= 1 {
+        return content.to_string();
+    }
+    let counts: Vec<usize> = lines
+        .iter()
+        .map(|l| quoted_field_count(l, delimiter))
+        .collect();
+    // 众数
+    let mut freq: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    for &c in &counts {
+        *freq.entry(c).or_insert(0) += 1;
+    }
+    let dominant = freq
+        .iter()
+        .max_by_key(|(k, v)| (**v, std::cmp::Reverse(**k)))
+        .map(|(k, _)| *k)
+        .unwrap_or(0);
+    if counts.iter().all(|&c| c == dominant) {
+        return content.to_string();
+    }
+    let kept: Vec<String> = lines
+        .iter()
+        .zip(counts.iter())
+        .filter(|(_, c)| **c == dominant)
+        .map(|(l, _)| l.clone())
+        .collect();
+    let mut out = kept.join("\n");
+    // 保留原文件尾换行形态
+    if content.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+/// 引号可信度检测：RFC4180 合法形态 = 引号仅出现在 (a) 字段首（开引号）
+/// (b) 闭引号后紧跟字段尾（换行/EOF）或分隔符 (c) 字段内 `""` 转义对。
+/// 出现"字段中间裸引号"（开引号前非字段首，或闭引号后跟普通字符）→ 引号
+/// 不可信 → 调用方降级 no-quote 解析。裸引号文件为 DuckDB 宽容写出形态
+///（test_auto_5250 wiki 转储实锤：严格解析跨行吞行丢 27 行）。
+fn has_untrustworthy_quotes(content: &str, delimiter: u8) -> bool {
+    let d = delimiter as char;
+    let cs: Vec<char> = content.chars().collect();
+    let mut in_q = false;
+    let mut i = 0usize;
+    while i < cs.len() {
+        let c = cs[i];
+        if c == '"' {
+            if in_q {
+                // 字段内 `""` 转义对 → 合法，双跳
+                if cs.get(i + 1) == Some(&'"') {
+                    i += 2;
+                    continue;
+                }
+                in_q = false;
+                // 闭引号后必须：EOF / 换行 / 分隔符
+                match cs.get(i + 1) {
+                    None => {}
+                    Some('\n') | Some('\r') => {}
+                    Some(&x) if x == d => {}
+                    Some(_) => return true,
+                }
+            } else {
+                // 开引号必须字段首：行首 / 换行后 / 分隔符后
+                let ok_start = match i.checked_sub(1).map(|p| cs[p]) {
+                    None => true,
+                    Some('\n') | Some('\r') => true,
+                    Some(p) if p == d => true,
+                    _ => false,
+                };
+                if !ok_start {
+                    return true;
+                }
+                in_q = true;
+            }
+        }
+        i += 1;
+    }
+    // 文件结束仍在引号内（未闭合）→ 也不可信
+    in_q
+}
+
 /// 首行嗅探：首行任一字段可解析为数值 → 无 header；全部非数值 → header。
-/// （空文件/单行 → 无 header。）
+/// 单行文件同规则判内容（single_value.csv 单行 `Test` 非数值 → header、
+/// 数据 0 行；type_candidates 单行 `1|1.1|bla` 首字段数值 → 数据——两语料
+/// 对拍实锤，单行不是无条件 header）。
 fn sniff_header(content: &str, delimiter: u8) -> bool {
     let d = delimiter as char;
     let mut lines = content.lines();
-    let (Some(l1), Some(l2)) = (lines.next(), lines.next()) else {
+    let Some(l1) = lines.next() else {
         return false;
     };
-    let numeric = |s: &str| s.trim().parse::<f64>().is_ok();
-    let f1: Vec<&str> = l1.split(d).collect();
-    let f2: Vec<&str> = l2.split(d).collect();
-    if f1.len() != f2.len() {
-        return false;
+    // 剥引号再判数值（ncvoter 实锤：全列带引号 '"1"'，不剥则首行全非数值
+    // → 误判 header 吃掉首行；DuckDB 嗅探对引号值先剥后判）
+    let numeric = |s: &str| s.trim().trim_matches('"').parse::<f64>().is_ok();
+    match lines.next() {
+        None => {
+            // 单行：无次行可比 → 按内容判（首字段数值化 → 数据）
+            !l1.split(d).any(numeric)
+        }
+        Some(l2) => {
+            let f1 = split_quote_aware(l1, delimiter);
+            let f2 = split_quote_aware(l2, delimiter);
+            // 首行任一列数值化 → 无 header
+            if f1.iter().any(|f| numeric(f)) {
+                return false;
+            }
+            // 列级类型冲突（trailing comma / null_padding 语料实锤：header
+            // `id,name,lat,lon` + 数据行多一列——字段数不等，但首行非数值
+            // 列对应次行数值列 → 首行是 header）
+            let n = f1.len().min(f2.len());
+            if (0..n).any(|i| !numeric(f1[i]) && numeric(f2[i])) {
+                return true;
+            }
+            // 全非数值两行：字段数相等 → header；不等保守无 header
+            f1.len() == f2.len()
+        }
     }
-    // 首行任一字段可数值化 → 无 header（返回 false）；全部非数值 → 有 header
-    !f1.iter().any(|f| numeric(f))
 }
 
 /// 分隔符嗅探（DuckDB read_csv(_auto) auto-detect 简化版，2026-09-15）。
@@ -401,7 +2089,16 @@ fn unescape_char(s: &str) -> Option<u8> {
         "\\n" => Some(b'\n'),
         "\\r" => Some(b'\r'),
         "" => None,
-        other => other.as_bytes().first().copied(),
+        other => {
+            // arrow csv 的 delimiter/quote 均为单字节：多字节字符（unicode
+            // 分隔符）截断首字节会误命中多字节字符内部字节 → 切片 panic
+            //（copy/ 语料 unicode delimiter 实锤）→ 拒绝，落回嗅探/默认
+            let c = other.chars().next()?;
+            if other.chars().count() > 1 || c.len_utf8() != 1 {
+                return None;
+            }
+            Some(c as u8)
+        }
     }
 }
 
@@ -442,8 +2139,10 @@ mod read_csv_fn_tests {
         assert!(!sniff_header("1\n0\n", b','));
         // 首行非数值、次行数值 → header
         assert!(sniff_header("a\n1\n", b','));
-        // 字段数不齐 → 非 header
-        assert!(!sniff_header("a,b\n1,2,3\n", b','));
+        // 字段数不齐但列级冲突（a vs 1）→ header（8231 trailing comma 同判据）
+        assert!(sniff_header("a,b\n1,2,3\n", b','));
+        // 字段数不齐且无列级冲突（两行全非数值）→ 非 header
+        assert!(!sniff_header("a,b\nc,d,e\n", b','));
     }
 
     #[test]
@@ -466,6 +2165,325 @@ mod read_csv_fn_tests {
         assert_eq!(sniff("1|1.1|bla\n"), b'|');
     }
 
+    /// 回归锁（test_auto_5250，2026-09-15）：TAB 分隔 wiki 转储含 DuckDB
+    /// 宽容写出的裸引号行——arrow 严格 RFC 解析跨行吞行丢 27 行（3966），
+    /// 引号可信度检测降级 no-quote 后读全 3993 行（DuckDB 对拍值）。
+    #[tokio::test]
+    async fn probe_auto_5250_rowcount() {
+        // 语料数据为本机私有资产（F:/datachain/pks-corpus），缺失则跳过探针
+        let candidates = [
+            std::path::PathBuf::from("F:/datachain/pks-corpus/external/duckdb-data/csv/page_namespacepage_title_sample.csv"),
+            std::path::PathBuf::from("../pks-corpus/external/duckdb-data/csv/page_namespacepage_title_sample.csv"),
+        ];
+        let Some(path) = candidates.iter().find(|p| p.is_file()) else {
+            eprintln!("PROBE-5250 SKIP: corpus data not found");
+            return;
+        };
+        let content = std::fs::read_to_string(path).unwrap();
+        assert_eq!(
+            sniff_delimiter(&content) as char,
+            '\t',
+            "delimiter sniff must pick TAB"
+        );
+        let state = datafusion::execution::session_state::SessionStateBuilder::new()
+            .with_default_features()
+            .build();
+        let exprs = vec![Expr::Literal(
+            datafusion::common::ScalarValue::Utf8(Some(path.to_string_lossy().into())),
+            None,
+        )];
+        let provider = ReadCsvFunc
+            .call_with_args(TableFunctionArgs::new(&exprs, &state))
+            .expect("udtf call");
+        let batches = datafusion::physical_plan::collect(
+            provider.scan(&state, None, &[], None).await.unwrap(),
+            state.task_ctx(),
+        )
+        .await
+        .unwrap();
+        let total: usize = batches.iter().map(|b| b.num_rows()).sum();
+        assert_eq!(total, 3993, "no-quote fallback must read all rows");
+    }
+
+    #[test]
+    fn header_completion_names() {
+        use super::complete_header_names;
+        use datafusion::arrow::datatypes::{DataType, Field, Schema};
+        let mk = |names: &[&str]| {
+            Schema::new(
+                names
+                    .iter()
+                    .map(|n| Field::new(*n, DataType::Utf8, true))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let names = |s: Schema| s.fields().iter().map(|f| f.name().clone()).collect::<Vec<_>>();
+        // 重复列名 → a, b, a_1
+        assert_eq!(
+            names(complete_header_names(mk(&["a", "b", "a"]), 1)),
+            vec!["a", "b", "a_1"]
+        );
+        // 重复 + 冲突 → a, b, a_1, a_1_1
+        assert_eq!(
+            names(complete_header_names(mk(&["a", "b", "a", "a_1"]), 1)),
+            vec!["a", "b", "a_1", "a_1_1"]
+        );
+        // 空列名补 column{位置}，宽度 1
+        assert_eq!(
+            names(complete_header_names(mk(&["a", "", "c"]), 1)),
+            vec!["a", "column1", "c"]
+        );
+        // 宽度 2（13 列场景）：空名在 idx 1..11 → column01..column11
+        assert_eq!(
+            names(complete_header_names(mk(&["a", "", "", "", "", "", "", "", "", "", "", "", "c"]), 2))
+                .iter()
+                .filter(|n| n.starts_with("column"))
+                .collect::<Vec<_>>(),
+            vec![
+                "column01", "column02", "column03", "column04", "column05", "column06",
+                "column07", "column08", "column09", "column10", "column11"
+            ]
+        );
+        // 语料原形态（a + 12 空列）：末空列 idx 12 → column12
+        assert_eq!(
+            names(complete_header_names(mk(&["a", "", "", "", "", "", "", "", "", "", "", "", ""]), 2))
+                .iter()
+                .last()
+                .unwrap(),
+            "column12"
+        );
+        // 无冲突零扰动
+        assert_eq!(
+            names(complete_header_names(mk(&["x", "y"]), 1)),
+            vec!["x", "y"]
+        );
+        // 单行文件按内容判：非数值 `Test` → header（single_value.csv 对拍）
+        assert!(super::sniff_header("Test\n", b','));
+        // 单行数值首字段 → 数据行（type_candidates 单行 `1|1.1|bla` 对拍）
+        assert!(!super::sniff_header("1|1.1|bla\n", b'|'));
+    }
+
+    #[test]
+    fn skip_row_normalization() {
+        use super::{normalize_to_dominant_rows as norm, logical_lines};
+        // skip_row.csv 形态：首行注释 1 列，主流 3 列 → 剥离首行
+        let src = "some notes...\nnumber,text,date\n345.0,TEST3,2000-12-13\n";
+        let out = norm(src, b',', b'"');
+        assert!(!out.contains("some notes"), "skip row stripped: {out}");
+        assert_eq!(out.lines().count(), 2);
+        // 合法文件零扰动
+        let clean = "a,b\n1,2\n3,4\n";
+        assert_eq!(norm(clean, b',', b'"'), clean);
+        // 引号内换行：多行字段算 1 逻辑行，列数一致 → 零扰动
+        let ml = "a,b\n\"x\ny\",2\n";
+        assert_eq!(norm(ml, b',', b'"'), ml);
+        assert_eq!(logical_lines(ml, b',', b'"').len(), 2);
+        // 众数不唯一时取最大频次（并列取列数大者）
+        let tie = "1,2,3\n4,5\n6,7,8\n";
+        assert_eq!(norm(tie, b',', b'"'), "1,2,3\n6,7,8\n");
+    }
+
+    /// 探针（14177）：全 quoted + 引号内换行 RFC 文件，5 记录读出 3。
+    /// UDTF 直调数行数，定位丢行层（reader vs SQL 层）。
+    #[tokio::test]
+    async fn probe_14177_rowcount() {
+        let path = "F:/datachain/pks-corpus/external/duckdb-data/csv/auto/14177.csv";
+        if !std::path::Path::new(path).is_file() {
+            eprintln!("PROBE-14177 SKIP");
+            return;
+        }
+        let content = std::fs::read_to_string(path).unwrap();
+        assert!(super::quoted_field_count("a,\"x,y\",b", b',') == 3);
+        let state = datafusion::execution::session_state::SessionStateBuilder::new()
+            .with_default_features()
+            .build();
+        let exprs = vec![Expr::Literal(
+            datafusion::common::ScalarValue::Utf8(Some(path.to_string())),
+            None,
+        )];
+        let provider = ReadCsvFunc
+            .call_with_args(TableFunctionArgs::new(&exprs, &state))
+            .expect("udtf");
+        let batches = datafusion::physical_plan::collect(
+            provider.scan(&state, None, &[], None).await.unwrap(),
+            state.task_ctx(),
+        )
+        .await
+        .unwrap();
+        let total: usize = batches.iter().map(|b| b.num_rows()).sum();
+        eprintln!("PROBE-14177 rows={total}");
+        assert_eq!(total, 5);
+    }
+
+    /// union_by_name（2026-09-15）：多文件列名集合并集、缺列补 null。
+    #[tokio::test]
+    async fn udtf_union_by_name() {
+        use datafusion::arrow::util::pretty;
+        let dir = std::env::temp_dir().join("pks_udtf_union");
+        std::fs::create_dir_all(&dir).unwrap();
+        // 两文件列名集合不一致：u1 = a,b；u2 = a,c
+        std::fs::write(dir.join("u1.csv"), "a,b\n1,x\n").unwrap();
+        std::fs::write(dir.join("u2.csv"), "a,c\n2,y\n").unwrap();
+        let state = datafusion::execution::session_state::SessionStateBuilder::new()
+            .with_default_features()
+            .build();
+        let exprs = vec![Expr::Literal(
+            datafusion::common::ScalarValue::Utf8(Some(dir.join("u1.csv").to_string_lossy().into())),
+            None,
+        ), Expr::Literal(
+            datafusion::common::ScalarValue::Utf8(Some(dir.join("u2.csv").to_string_lossy().into())),
+            None,
+        )];
+        let provider = ReadCsvFunc
+            .call_with_args(TableFunctionArgs::new(&exprs, &state))
+            .expect("union call");
+        assert_eq!(provider.schema().fields().len(), 3, "union a,b,c");
+        let batches = datafusion::physical_plan::collect(
+            provider.scan(&state, None, &[], None).await.unwrap(),
+            state.task_ctx(),
+        )
+        .await
+        .unwrap();
+        let rendered = pretty::pretty_format_batches(&batches).unwrap().to_string();
+        // 列名并集（首现序 a,b,c），缺列补 null（pretty 渲染 null 为空格）
+        assert!(
+            rendered.contains(" a ") && rendered.contains(" b ") && rendered.contains(" c "),
+            "union columns: {rendered}"
+        );
+        use datafusion::arrow::array::Array as _;
+        // batches[0] = u1（b=x），batches[1] = u2（b 缺→null，c=y）
+        assert_eq!(batches.len(), 2, "one batch per file");
+        let u1_b = batches[0]
+            .column(1)
+            .as_any()
+            .downcast_ref::<datafusion::arrow::array::StringArray>()
+            .unwrap();
+        assert_eq!(u1_b.value(0), "x");
+        let u2_b = batches[1]
+            .column(1)
+            .as_any()
+            .downcast_ref::<datafusion::arrow::array::StringArray>()
+            .unwrap();
+        assert!(u2_b.is_null(0), "u2 缺 b 列应补 null");
+        let u2_c = batches[1]
+            .column(2)
+            .as_any()
+            .downcast_ref::<datafusion::arrow::array::StringArray>()
+            .unwrap();
+        assert_eq!(u2_c.value(0), "y", "u2 的 c 列值在");
+    }
+
+    /// columns 显式类型选项全链（percent 通道 + DECIMAL(18,3) 值级重建）
+    #[tokio::test]
+    async fn udtf_columns_option_decimal() {
+        let dir = std::env::temp_dir().join("pks_udtf_cols");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("dec.csv"), "col_a
+3.522
+").unwrap();
+        let state = datafusion::execution::session_state::SessionStateBuilder::new()
+            .with_default_features()
+            .build();
+        // percent 编码后的 query 串（模拟 rewrite_read_csv_args 输出）
+        let csv_path = dir.join("dec.csv").to_string_lossy().replace('\\', "/");
+        let path = format!(
+            "{csv_path}?columns={{%27col_a%27:%20%27DECIMAL(18,3)%27}}"
+        );
+        eprintln!("PROBE-COLS path={path}");
+        let exprs = vec![Expr::Literal(
+            datafusion::common::ScalarValue::Utf8(Some(path)),
+            None,
+        )];
+        let provider = ReadCsvFunc
+            .call_with_args(TableFunctionArgs::new(&exprs, &state))
+            .expect("udtf");
+        eprintln!("PROBE-COLS schema={:?}", provider.schema());
+        let batches = datafusion::physical_plan::collect(
+            provider.scan(&state, None, &[], None).await.unwrap(),
+            state.task_ctx(),
+        )
+        .await
+        .unwrap();
+        use datafusion::arrow::util::pretty;
+        eprintln!("{}", pretty::pretty_format_batches(&batches).unwrap());
+        assert_eq!(
+            provider.schema().field(0).data_type(),
+            &datafusion::arrow::datatypes::DataType::Decimal128(18, 3),
+            "columns DECIMAL(18,3) override"
+        );
+    }
+
+    /// null_comparison 探针（allow_quoted_nulls 语料）：`42,""` 行读 0 行定位
+    #[tokio::test]
+    async fn probe_null_comparison() {
+        let path = "F:/datachain/pks-corpus/external/duckdb-data/csv/null_comparison.csv";
+        if !std::path::Path::new(path).is_file() {
+            eprintln!("PROBE-NC SKIP");
+            return;
+        }
+        let content = std::fs::read_to_string(path).unwrap();
+        eprintln!(
+            "PROBE-NC sniff-delim={:?} untrusted={} header={}",
+            sniff_delimiter(&content) as char,
+            super::has_untrustworthy_quotes(&content, b','),
+            sniff_header(&content, b',')
+        );
+        let state = datafusion::execution::session_state::SessionStateBuilder::new()
+            .with_default_features()
+            .build();
+        let exprs = vec![Expr::Literal(
+            datafusion::common::ScalarValue::Utf8(Some(path.to_string())),
+            None,
+        )];
+        match ReadCsvFunc.call_with_args(TableFunctionArgs::new(&exprs, &state)) {
+            Ok(provider) => {
+                let batches = datafusion::physical_plan::collect(
+                    provider.scan(&state, None, &[], None).await.unwrap(),
+                    state.task_ctx(),
+                )
+.await
+                .unwrap();
+                let total: usize = batches.iter().map(|b| b.num_rows()).sum();
+                assert_eq!(total, 3, "null_comparison: 3 rows (quoted-empty fix)");
+            }
+            Err(e) => eprintln!("PROBE-NC err={e}"),
+        }
+    }
+
+    /// skip 选项探针（big_header）：TAB 分隔 + header false + skip 3
+    #[tokio::test]
+    async fn udtf_skip_option() {
+        let path = "F:/datachain/pks-corpus/external/duckdb-data/csv/test/big_header.csv";
+        if !std::path::Path::new(path).is_file() {
+            eprintln!("PROBE-SKIP: no corpus");
+            return;
+        }
+        let tab = "	";
+        let q = format!("{path}?delimiter={tab}&header=false&skip=3");
+        // query 串：delimiter=TAB&header=false&skip=3（parser percent 通道同构）
+        let state = datafusion::execution::session_state::SessionStateBuilder::new()
+            .with_default_features()
+            .build();
+        let exprs = vec![Expr::Literal(
+            datafusion::common::ScalarValue::Utf8(Some(q)),
+            None,
+        )];
+        match ReadCsvFunc.call_with_args(TableFunctionArgs::new(&exprs, &state)) {
+            Ok(provider) => {
+                let batches = datafusion::physical_plan::collect(
+                    provider.scan(&state, None, &[], None).await.unwrap(),
+                    state.task_ctx(),
+                )
+                .await
+                .unwrap();
+                let total: usize = batches.iter().map(|b| b.num_rows()).sum();
+                // 源文件 3 数据行（skip 3 剥 foo/----/空行后）
+                assert_eq!(total, 3);
+            }
+            Err(e) => panic!("PROBE-SKIP err={e}"),
+        }
+    }
+
     #[test]
     fn glob_match_basics() {
         use super::glob_match as m;
@@ -476,6 +2494,23 @@ mod read_csv_fn_tests {
         assert!(!m("f?csv", "f12csv"));
         assert!(m("*", "anything"));
         assert!(!m("*.csv", "data.csv.bak"));
+    }
+
+    #[test]
+    fn untrustworthy_quotes_detection() {
+        use super::has_untrustworthy_quotes as dirty;
+        // 合法形态 → 可信
+        assert!(!dirty("a,b\n1,\"x,y\"\n", b','));
+        assert!(!dirty("a,\"he said \"\"hi\"\"\"\n", b','));
+        assert!(!dirty("0\t!(O)_language\n", b'\t'));
+        // 空引号字段 ""（开+闭+行尾）合法
+        assert!(!dirty("0\t\"\"\n", b'\t'));
+        // 真裸引号：字段中间引号（前非分隔符）
+        assert!(dirty("0\t\"Chūsotsu\"_x\n", b'\t'));
+        // 闭引号后跟普通字符
+        assert!(dirty("a\t\"x\"y\n", b'\t'));
+        // 开引号前非字段首
+        assert!(dirty("a\tb\"x\"\n", b'\t'));
     }
 
     /// 多文件 + glob：数组/通配路径逐文件读取拼 MemTable（glob/list_view 语料链）
@@ -537,3 +2572,125 @@ mod read_csv_fn_tests {
     }
 }
 
+
+#[cfg(test)]
+mod multi_file_order_tests {
+    use super::*;
+
+    /// 多文件 read_csv 数组的行序保持（readahead 语料根因回归）。
+    /// DuckDB 语义：read_csv([f0,f1]) 按数组顺序输出行，row_number() OVER ()
+    /// 与 i+1 对齐。UDTF 逐文件按序 extend all_batches，任何跨文件重排都会使
+    /// `i + 1 <> rn` 计数非零——SLT readahead 前置语句同构。
+    #[cfg(all(test, feature = "sql-compat"))]
+    #[tokio::test]
+    async fn multi_file_read_csv_row_order_preserved() {
+        let dir = std::env::temp_dir().join("pks_probe_mf_order");
+        std::fs::create_dir_all(&dir).unwrap();
+        // 语料同构：4 文件由 COPY (SELECT range AS i FROM range(...)) TO 产出
+        //（与 SLT 前置语句完全一致——COPY 引擎的输出形态与手写 csv 不同）
+        let db = std::sync::Arc::new(crate::engine::PksDb::open_memory().expect("open"));
+        let router = crate::router::PksSqlRouter::new(std::sync::Arc::clone(&db));
+        let mut paths_csv = Vec::new();
+        for fi in 0..4 {
+            let fname = format!("ra_{fi}.csv");
+            let f = dir.join(&fname);
+            paths_csv.push(f.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"));
+            let sql = format!(
+                "COPY (SELECT range AS i FROM range({}, {})) TO '{}' (FORMAT csv)",
+                fi * 1_000, (fi + 1) * 1_000,
+                paths_csv[fi]
+            );
+            router.execute(&sql).await.expect("copy to");
+        }
+        // SLT 同款相对路径形态：count(*) + 子查询 + WHERE（聚合路径）
+        let rel_list = (0..4)
+            .map(|fi| format!("'target/slt-ext-tmp/probe_ra_{fi}.csv'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        for fi in 0..4 {
+            let src = std::path::Path::new(&paths_csv[fi]);
+            let dst = format!("target/slt-ext-tmp/probe_ra_{fi}.csv");
+            std::fs::create_dir_all(std::path::Path::new(&dst).parent().unwrap()).unwrap();
+            std::fs::copy(src, &dst).unwrap();
+        }
+        let rel_sql = format!(
+            "SELECT count(*) FROM (SELECT i, row_number() OVER () AS rn FROM read_csv([{rel_list}])) WHERE i + 1 <> rn"
+        );
+        let rel_rows = router.execute_rows(&rel_sql).await.expect("rel sql");
+        let bad = rel_rows
+            .first()
+            .and_then(|r| r.as_object().and_then(|o| o.values().next().cloned()))
+            .and_then(|v| v.as_i64())
+            .unwrap_or(-1);
+        assert_eq!(bad, 0, "row_number 必须与文件序对齐（i+1）");
+    }
+}
+
+#[cfg(test)]
+mod read_csv_unit_more_tests {
+    use super::*;
+
+    #[test]
+    fn normalize_column_name_duckdb_semantics() {
+        // DuckDB normalize_names 口径
+        assert_eq!(normalize_column_name("Hello World"), "hello_world");
+        assert_eq!(normalize_column_name("Qty (m²)"), "qty_m2");
+        assert_eq!(normalize_column_name("#  Aₐₓ #"), "aax", "NFKD + 首尾裁切");
+        assert_eq!(normalize_column_name("select"), "_select", "保留字前置 _");
+        assert_eq!(normalize_column_name("0_a"), "_0_a", "数字开头前置 _");
+        assert_eq!(normalize_column_name("☀"), "_", "纯符号前置 _");
+        assert_eq!(normalize_column_name("a__b"), "a__b", "既有下划线保留");
+        assert_eq!(normalize_column_name("ID"), "id", "全大写小写化");
+    }
+
+    #[test]
+    fn normalize_column_name_accent_transliteration() {
+        // NFKD 可分解重音：基字母保留 + 变音成分变分隔符（DuckDB 语料实锤行为）
+        assert_eq!(normalize_column_name("Café"), "cafe", "é 分解 e+´，´ 在尾部被裁");
+        assert_eq!(normalize_column_name("Ñoño"), "n_on_o", "Ñ 分解 N+~ → 分隔符");
+        assert_eq!(normalize_column_name("Über"), "u_ber", "Ü 分解 U+分音符 → 分隔符");
+    }
+
+    #[test]
+    fn glob_match_star_question() {
+        assert!(glob_match("*.csv", "data.csv"));
+        assert!(glob_match("data*", "data2024"));
+        assert!(glob_match("d?ta", "data"));
+        assert!(!glob_match("d?ta", "dataa"), "? 单字符");
+        assert!(glob_match("*", ""));
+        assert!(!glob_match("", "x"), "空模式只配空串");
+        assert!(glob_match("a*b*c", "aXbYc"));
+        assert!(!glob_match("a*b*c", "acb"));
+    }
+
+    #[test]
+    fn rewrite_decimal_separator_european_comma() {
+        // 欧洲小数 `3,14` → `3.14`（分号分隔避免歧义）
+        let input = "x;y\n1;3,14\n2;2,71\n";
+        let out = rewrite_decimal_separator(input, b';', b'"', ',');
+        assert!(out.contains("3.14"), "{out}");
+        assert!(out.contains("2.71"), "{out}");
+    }
+
+    #[test]
+    fn rewrite_decimal_separator_dot_passthrough() {
+        let input = "a;b\n1;2.5\n";
+        assert_eq!(rewrite_decimal_separator(input, b';', b'"', '.'), input, "sep='.' 直通");
+    }
+
+    #[test]
+    fn rewrite_decimal_separator_ignores_nonnumeric_fields() {
+        // 非纯数值字段不重写（"a,b" 保持原样）
+        let input = "x\na,b\n3,14\n";
+        let out = rewrite_decimal_separator(input, b'\n', b'"', ',');
+        assert!(out.contains("a,b"), "文本字段不重写");
+        assert!(out.contains("3.14"), "纯数值重写");
+    }
+
+    #[test]
+    fn rewrite_decimal_separator_negative_numbers() {
+        let input = "v\n-3,14\n";
+        let out = rewrite_decimal_separator(input, b'\n', b'"', ',');
+        assert!(out.contains("-3.14"), "负数也重写");
+    }
+}
