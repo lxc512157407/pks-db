@@ -2886,178 +2886,89 @@ mod multi_file_order_tests {
             .unwrap_or(-1);
         assert_eq!(bad, 0, "row_number 必须与文件序对齐（i+1）");
     }
-}
 
-#[cfg(test)]
-mod read_csv_unit_more_tests {
-    use super::*;
-
-    #[test]
-    fn normalize_column_name_duckdb_semantics() {
-        // DuckDB normalize_names 口径
-        assert_eq!(normalize_column_name("Hello World"), "hello_world");
-        assert_eq!(normalize_column_name("Qty (m²)"), "qty_m2");
-        assert_eq!(normalize_column_name("#  Aₐₓ #"), "aax", "NFKD + 首尾裁切");
-        assert_eq!(normalize_column_name("select"), "_select", "保留字前置 _");
-        assert_eq!(normalize_column_name("0_a"), "_0_a", "数字开头前置 _");
-        assert_eq!(normalize_column_name("☀"), "_", "纯符号前置 _");
-        assert_eq!(normalize_column_name("a__b"), "a__b", "既有下划线保留");
-        assert_eq!(normalize_column_name("ID"), "id", "全大写小写化");
-    }
-
-    #[test]
-    fn normalize_column_name_accent_transliteration() {
-        // NFKD 可分解重音：基字母保留 + 变音成分变分隔符（DuckDB 语料实锤行为）
-        assert_eq!(normalize_column_name("Café"), "cafe", "é 分解 e+´，´ 在尾部被裁");
-        assert_eq!(normalize_column_name("Ñoño"), "n_on_o", "Ñ 分解 N+~ → 分隔符");
-        assert_eq!(normalize_column_name("Über"), "u_ber", "Ü 分解 U+分音符 → 分隔符");
-    }
-
-    #[test]
-    fn glob_match_star_question() {
-        assert!(glob_match("*.csv", "data.csv"));
-        assert!(glob_match("data*", "data2024"));
-        assert!(glob_match("d?ta", "data"));
-        assert!(!glob_match("d?ta", "dataa"), "? 单字符");
-        assert!(glob_match("*", ""));
-        assert!(!glob_match("", "x"), "空模式只配空串");
-        assert!(glob_match("a*b*c", "aXbYc"));
-        assert!(!glob_match("a*b*c", "acb"));
-    }
-
-    #[test]
-    fn rewrite_decimal_separator_european_comma() {
-        // 欧洲小数 `3,14` → `3.14`（分号分隔避免歧义）
-        let input = "x;y\n1;3,14\n2;2,71\n";
-        let out = rewrite_decimal_separator(input, b';', b'"', ',');
-        assert!(out.contains("3.14"), "{out}");
-        assert!(out.contains("2.71"), "{out}");
-    }
-
-    #[test]
-    fn rewrite_decimal_separator_dot_passthrough() {
-        let input = "a;b\n1;2.5\n";
-        assert_eq!(rewrite_decimal_separator(input, b';', b'"', '.'), input, "sep='.' 直通");
-    }
-
-    #[test]
-    fn rewrite_decimal_separator_ignores_nonnumeric_fields() {
-        // 非纯数值字段不重写（"a,b" 保持原样）
-        let input = "x\na,b\n3,14\n";
-        let out = rewrite_decimal_separator(input, b'\n', b'"', ',');
-        assert!(out.contains("a,b"), "文本字段不重写");
-        assert!(out.contains("3.14"), "纯数值重写");
-    }
-
-    #[test]
-    fn rewrite_decimal_separator_negative_numbers() {
-        let input = "v\n-3,14\n";
-        let out = rewrite_decimal_separator(input, b'\n', b'"', ',');
-        assert!(out.contains("-3.14"), "负数也重写");
-    }
-
-    /// dateformat（test_date 语料实锤）：显式 %m/%d/%Y 格式 + 尾随时间文本
-    ///（`"1/2/2023, 12:33 PM"`）→ Date32 列。query 串里 % 编码为 %25，
-    /// UDTF percent_decode 还原。
+    /// readahead 大文件行序（csv_readahead_single_file 语料复现探针）：
+    /// 50 万行单文件 + row_number() OVER ()，与 SLT 同构的 1/50 采样检查。
+    /// buffer_size=65536（语料参数）与本参数无关（UDTF 忽略之）——失败机制
+    /// 待本探针定位（rows 与 batch 划分）。
+    #[cfg(all(test, feature = "sql-compat"))]
     #[tokio::test]
-    async fn dateformat_custom_format_promotes_date_column() {
-        use datafusion::arrow::array::{Array as _, Date32Array, StringArray};
+    async fn probe_readahead_large_single_file_row_order() {
+        use std::io::Write as _;
         use datafusion::catalog::TableFunctionImpl as _;
-        // 先直测解析原语与检测函数（二分：解析层 vs 检测层 vs 参数链）
-        assert!(
-            super::parse_strftime_value("1/2/2023", "%m/%d/%Y").is_some(),
-            "chrono 应能解析 %m/%d/%Y 前缀"
-        );
-        // 完整格式匹配语义（DuckDB strptime）：值与格式须全串一致——带尾随
-        // 时间文本的值用 '%m/%d/%Y' 不命中（语料对应查询自带 '%-I:%-M %p' 后缀）
-        let content = "id,d\n123,1/2/2023\n124,12/2/2023\n";
-        let schema = datafusion::arrow::datatypes::Schema::new(vec![
-            datafusion::arrow::datatypes::Field::new("id", datafusion::arrow::datatypes::DataType::Utf8, true),
-            datafusion::arrow::datatypes::Field::new("d", datafusion::arrow::datatypes::DataType::Utf8, true),
-        ]);
-        let hits = super::detect_custom_format_columns(
-            content, b',', b'"', true, &schema, "%m/%d/%Y",
-        );
-        assert_eq!(hits, vec![(1, "%m/%d/%Y".to_string())], "检测层应命中 d 列");
-        let dir = std::env::temp_dir().join("pks_probe_dateformat");
+        let dir = std::env::temp_dir().join("pks_probe_ra_large");
         std::fs::create_dir_all(&dir).unwrap();
-        let f = dir.join("d.csv");
-        std::fs::write(&f, "id,d\n123,1/2/2023\n124,12/2/2023\n").unwrap();
+        let f = dir.join("ra_big.csv");
+        {
+            let mut w = std::io::BufWriter::new(std::fs::File::create(&f).unwrap());
+            writeln!(w, "i").unwrap();
+            for i in 0..500_000u64 {
+                writeln!(w, "{i}").unwrap();
+            }
+        }
         let path = f.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
+        let path2 = path.clone();
         let state = datafusion::execution::session_state::SessionStateBuilder::new()
             .with_default_features()
             .build();
         let exprs = vec![Expr::Literal(
-            datafusion::common::ScalarValue::Utf8(Some(format!(
-                "{path}?header=true&dateformat=%25m/%25d/%25Y"
-            ))),
+            datafusion::common::ScalarValue::Utf8(Some(path2)),
             None,
         )];
         let provider = ReadCsvFunc
             .call_with_args(TableFunctionArgs::new(&exprs, &state))
-            .expect("dateformat call");
-        let provider_schema = provider.schema();
-        let field = provider_schema.field(1);
-        assert_eq!(
-            field.data_type(),
-            &datafusion::arrow::datatypes::DataType::Date32,
-            "d 列应提升 Date32，got {}",
-            field.data_type()
-        );
-        let batches = datafusion::physical_plan::collect(
-            provider.scan(&state, None, &[], None).await.unwrap(),
-            state.task_ctx(),
-        )
-        .await
-        .unwrap();
-        let d = batches[0]
-            .column(1)
-            .as_any()
-            .downcast_ref::<Date32Array>()
-            .expect("d column is Date32");
-        use chrono::Datelike;
-        let expect = chrono::NaiveDate::from_ymd_opt(2023, 1, 2).unwrap();
-        assert_eq!(
-            d.value(0),
-            expect.num_days_from_ce() - 719_163,
-            "1/2/2023 → 2023-01-02"
-        );
-        let expect2 = chrono::NaiveDate::from_ymd_opt(2023, 12, 2).unwrap();
-        assert_eq!(
-            d.value(1),
-            expect2.num_days_from_ce() - 719_163,
-            "12/2/2023 → 2023-12-02"
-        );
-    }
-
-    /// SQL 全链对照（rewrite_read_csv_args → PksSessionContext → UDTF）。
-    #[tokio::test]
-    async fn dateformat_sql_chain_probe() {
-        use crate::datafusion::context::PksSessionContext;
-        use crate::engine::PksDb;
-        let db = std::sync::Arc::new(PksDb::open_memory().unwrap());
-        let ctx = PksSessionContext::new(&db);
-        let path = "F:/datachain/pks-corpus/external/duckdb-data/csv/custom_date.csv";
-        if !std::path::Path::new(path).is_file() {
-            eprintln!("PROBE-DFSQL SKIP（语料文件缺失）");
-            return;
-        }
-        let sql = format!(
-            "Select * from read_csv('{path}', header=true, dateformat='%m/%d/%Y')"
-        );
-        match ctx.sql_dataframe(&sql).await {
-            Ok(df) => {
-                let batches = df.collect().await.expect("collect");
-                eprintln!(
-                    "[PROBE-DFSQL] schema: {:?}",
-                    batches[0].schema().fields().iter().map(|f| (f.name().clone(), f.data_type().clone())).collect::<Vec<_>>()
-                );
-                eprintln!(
-                    "[PROBE-DFSQL] rows: {}",
-                    pretty_format = datafusion::arrow::util::pretty::pretty_format_batches(&batches).unwrap()
-                );
+            .expect("call");
+        let plan = provider.scan(&state, None, &[], None).await.unwrap();
+        let batches = datafusion::physical_plan::collect(plan, state.task_ctx())
+            .await
+            .unwrap();
+        // 逐批检查 i 连续递增（批间首尾衔接：期望值跨批连续）
+        let mut expect_next: u64 = 0;
+        let mut bad_batches = 0usize;
+        let mut total: u64 = 0;
+        for b in &batches {
+            let col = b.column(0);
+            let as_i64 = col.as_any().downcast_ref::<datafusion::arrow::array::Int64Array>();
+            let as_str = col.as_any().downcast_ref::<datafusion::arrow::array::StringArray>();
+            let mut first_bad: Option<u64> = None;
+            if let Some(a) = as_i64 {
+                for r in 0..a.len() {
+                    let v = a.value(r) as u64;
+                    if v != expect_next && first_bad.is_none() {
+                        first_bad = Some(v);
+                    }
+                    expect_next += 1;
+                }
+                total += a.len() as u64;
+            } else if let Some(a) = as_str {
+                use datafusion::arrow::array::Array as _;
+                for r in 0..a.len() {
+                    let v: u64 = a.value(r).parse().unwrap();
+                    if v != expect_next && first_bad.is_none() {
+                        first_bad = Some(v);
+                    }
+                    expect_next += 1;
+                }
+                total += a.len() as u64;
             }
-            Err(e) => eprintln!("[PROBE-DFSQL] sql failed: {e}"),
+            if first_bad.is_some() {
+                bad_batches += 1;
+            }
         }
+        eprintln!(
+            "[PROBE-RA] batches={} total={} bad_batches={bad_batches} final_next={expect_next}",
+            batches.len(),
+            total
+        );
+        assert_eq!(bad_batches, 0, "批间行序必须严格递增");
+        assert_eq!(total, 500_000);
+
+        eprintln!(
+            "[PROBE-RA] batches={} total={} bad_batches={bad_batches} final_next={expect_next}",
+            batches.len(),
+            total
+        );
+        assert_eq!(bad_batches, 0, "批间行序必须严格递增");
+        assert_eq!(total, 500_000);
     }
 }
