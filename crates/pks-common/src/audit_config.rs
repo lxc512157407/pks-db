@@ -95,3 +95,55 @@ impl Default for AuditConfig {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Default 全字段口径（GC 双时钟/水位系数/channel 容量的文档化默认值）
+    #[test]
+    fn default_matches_documented_values() {
+        let c = AuditConfig::default();
+        assert!(c.enabled);
+        assert_eq!(c.retention_days, 0, "默认禁用按天保留");
+        assert_eq!(c.max_entries, 0, "默认不限热表条数");
+        assert_eq!(c.archive_dir, "audit_archive");
+        assert_eq!(c.gc_interval_secs, 3600, "GC 大周期 1 小时");
+        assert_eq!(c.gc_check_interval_secs, 60, "GC 快速检查 60s");
+        assert_eq!(c.gc_trigger_ratio, 0.8);
+        assert_eq!(c.gc_low_watermark_ratio, 0.5);
+        assert_eq!(c.channel_capacity, 1000);
+    }
+
+    /// 低水位必须不高于触发线（滞回有效性），Default 自身满足
+    #[test]
+    fn default_low_watermark_not_above_trigger() {
+        let c = AuditConfig::default();
+        assert!(
+            c.gc_low_watermark_ratio <= c.gc_trigger_ratio,
+            "低水位 {} 高于触发线 {}，滞回失效",
+            c.gc_low_watermark_ratio,
+            c.gc_trigger_ratio
+        );
+    }
+
+    /// serde default：空 TOML/JSON 反序列化不报错且等于 Default
+    #[test]
+    fn serde_default_deserializes_empty_object() {
+        let c: AuditConfig = serde_json::from_str("{}").expect("全字段 serde(default)");
+        let d = AuditConfig::default();
+        assert_eq!(c, d);
+    }
+
+    /// 旧配置含已废弃字段仍可解析（向后兼容承诺）
+    #[test]
+    fn serde_parses_legacy_deprecated_fields() {
+        let c: AuditConfig = serde_json::from_str(
+            r#"{"enabled": true, "dir": "/var/audit", "fsync_interval_secs": 10}"#,
+        )
+        .expect("废弃字段仅为兼容保留，不拒绝解析");
+        assert_eq!(c.dir, "/var/audit");
+        assert_eq!(c.fsync_interval_secs, 10);
+        assert_eq!(c.retention_days, 0, "未设置的字段落默认");
+    }
+}

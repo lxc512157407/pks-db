@@ -39,3 +39,50 @@ impl ChangeEvent {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(event_type: ChangeEventType) -> ChangeEvent {
+        ChangeEvent {
+            event_type,
+            table: "users".into(),
+            id: 7,
+            data: HashMap::from([("name".to_string(), Value::String("alice".into()))]),
+            timestamp: 1_700_000_000,
+        }
+    }
+
+    #[test]
+    fn to_value_maps_all_three_event_types() {
+        assert_eq!(event(ChangeEventType::Insert).to_value()["event_type"], "insert");
+        assert_eq!(event(ChangeEventType::Update).to_value()["event_type"], "update");
+        assert_eq!(event(ChangeEventType::Delete).to_value()["event_type"], "delete");
+    }
+
+    #[test]
+    fn to_value_carries_payload_fields() {
+        let v = event(ChangeEventType::Insert).to_value();
+        assert_eq!(v["table"], "users");
+        assert_eq!(v["id"], 7);
+        assert_eq!(v["timestamp"], 1_700_000_000);
+        assert_eq!(v["data"]["name"], "alice");
+    }
+
+    #[test]
+    fn serde_roundtrip_preserves_event() {
+        let e = event(ChangeEventType::Update);
+        let v = serde_json::to_value(&e).unwrap();
+        let back: ChangeEvent = serde_json::from_value(v).unwrap();
+        assert_eq!(back.event_type, ChangeEventType::Update);
+        assert_eq!(back.table, "users");
+        assert_eq!(back.id, 7);
+    }
+
+    #[test]
+    fn event_type_equality() {
+        assert_eq!(ChangeEventType::Insert, ChangeEventType::Insert);
+        assert_ne!(ChangeEventType::Insert, ChangeEventType::Delete);
+    }
+}
