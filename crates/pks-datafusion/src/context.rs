@@ -121,6 +121,11 @@ impl PksSessionContext {
                 );
             }
         }
+        // 表尾兜底：投影位 uncorrelated IN-subquery → LeftMark join（DF55 内建
+        // 解关联规则只覆盖 Filter 谓词位，SLT in1.test 48 条实证漏面）。
+        logical_rules.push(std::sync::Arc::new(
+            crate::datafusion::projection_in_subquery::InSubqueryProjectionRule,
+        ));
 
         builder
             .with_optimizer_rules(logical_rules)
@@ -301,6 +306,9 @@ impl PksSessionContext {
             // COPY TO 选项方言 + COPY FROM Arrow/Parquet/CSV 重写 + read_csv 命名参数剥离（UDTF 只收路径参数）
             let s = crate::sql_compat::parser::rewrite_table_function_column_aliases(sql);
             let s = crate::sql_compat::parser::rewrite_order_by_all(&s);
+            let s = crate::sql_compat::parser::rewrite_bare_from(&s);
+            let s = crate::sql_compat::parser::rewrite_empty_in_list(&s);
+            let s = crate::sql_compat::parser::rewrite_bare_delete_to_truncate(&s);
             let s = crate::sql_compat::parser::rewrite_copy_to_dialect(&s);
             let s = crate::sql_compat::parser::rewrite_copy_from_dialect(&s);
             let s = crate::sql_compat::parser::rewrite_read_csv_args(&s);
@@ -327,6 +335,9 @@ impl PksSessionContext {
         #[cfg(feature = "sql-compat")]
         let sql = {
             let s = crate::sql_compat::parser::rewrite_table_function_column_aliases(sql);
+            let s = crate::sql_compat::parser::rewrite_bare_from(&s);
+            let s = crate::sql_compat::parser::rewrite_empty_in_list(&s);
+            let s = crate::sql_compat::parser::rewrite_bare_delete_to_truncate(&s);
             let s = crate::sql_compat::parser::rewrite_copy_to_dialect(&s);
             let s = crate::sql_compat::parser::rewrite_copy_from_dialect(&s);
             let s = crate::sql_compat::parser::rewrite_read_csv_args(&s);
@@ -910,7 +921,8 @@ impl PksSessionContext {
     /// 供 QueryRouter / CopyEngine 单元测试构造外部数据源用。
     /// 生产代码用 [`register_external_file`](Self::register_external_file) /
     /// [`register_external_db`](Self::register_external_db)。
-    #[cfg(test)]
+    
+#[cfg(test)]
     pub fn register_mem_external_table(
         &self,
         name: &str,
@@ -1416,4 +1428,49 @@ mod copy_arrow_e2e_tests {
         .expect("COPY TO feather (ext-inferred arrow)");
         assert!(feather_path.exists(), "feather file should exist: {path_str}");
     }
+}
+
+#[cfg(all(test, feature = "sql-compat"))]
+mod delete_rewrite_probe {
+    use super::*;
+
+    /// 第 58 轮：裸 DELETE FROM 经 ctx.sql 转写链 → TRUNCATE 全删
+    /// （ncvoter 链路 DELETE 后 SELECT * 期望 0 行）。
+    #[tokio::test]
+    async fn probe_delete_truncate_rewrite() {
+        let db = std::sync::Arc::new(crate::engine::PksDb::open_memory().expect("open"));
+        let router = crate::router::PksSqlRouter::new(std::sync::Arc::clone(&db));
+        let admin = Some(crate::auth::Principal::super_admin("probe"));
+        let _ = crate::auth::scope_principal(admin.clone(), async {
+            router
+                .execute("CREATE TABLE delp (a INT)")
+                .await
+                .expect("create")
+        })
+        .await;
+        let _ = crate::auth::scope_principal(admin.clone(), async {
+            router
+                .execute("INSERT INTO delp VALUES (1),(2)")
+                .await
+                .expect("insert")
+        })
+        .await;
+        let _ = crate::auth::scope_principal(admin.clone(), async {
+            router.execute("DELETE FROM delp").await.expect("delete")
+        })
+        .await;
+        let out = crate::auth::scope_principal(admin, async {
+            router
+                .execute_rows("SELECT count(*) FROM delp")
+                .await
+                .expect("count")
+        })
+        .await;
+        let cnt = out
+            .first()
+            .and_then(|r| r.as_object().and_then(|o| o.values().next().cloned()))
+            .and_then(|v| v.as_i64());
+        assert_eq!(cnt, Some(0), "router 层裸 DELETE 应全删");
+    }
+
 }

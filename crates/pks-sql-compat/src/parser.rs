@@ -1312,6 +1312,74 @@ pub fn rewrite_bare_delete_to_truncate(sql: &str) -> String {
     format!("TRUNCATE TABLE {table}")
 }
 
+/// 空 IN 列表：`IN ()` / `NOT IN ()` → 参数位替换为空子查询 `(SELECT NULL WHERE 1=0)`。
+///
+/// SLT 语料（DuckDB 方言）允许空 IN 列表，语义 = 空集：`x IN ()` 恒 false、
+/// `x NOT IN ()` 恒 true（含 x 为 NULL 时；evidence/in2.test 8 条实证）。
+/// sqlparser 对空参数列表直接 ParserError "Expected: an expression, found: )"。
+/// 改写为 0 行子查询精确保留空集语义（IN 空集 false 与 NULL 语义一致）。
+/// 引号感知：字符串字面量/带引号标识符内的 "IN (" 不改写；字节级扫描
+///（多字节 UTF-8 不切分，逐字节拷贝）。
+pub fn rewrite_empty_in_list(sql: &str) -> String {
+    let b = sql.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(b.len() + 24);
+    let mut i = 0usize;
+    let mut sq = false; // ' 字符串字面量
+    let mut dq = false; // " 带引号标识符
+    while i < b.len() {
+        let c = b[i];
+        if c == b'\'' && !dq {
+            sq = !sq;
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        if c == b'"' && !sq {
+            dq = !dq;
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        if sq || dq {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        // 候选关键字 IN（词边界：前后均为非标识符字符；字节级比较避免 UTF-8 切片 panic）
+        let word_start = i == 0
+            || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
+        let word_end = |k: usize| k >= b.len() || !(b[k].is_ascii_alphanumeric() || b[k] == b'_');
+        if word_start
+            && i + 2 <= b.len()
+            && b[i].to_ascii_lowercase() == b'i'
+            && b[i + 1].to_ascii_lowercase() == b'n'
+            && word_end(i + 2)
+        {
+            // 跳过空白找 '('
+            let mut j = i + 2;
+            while j < b.len() && b[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < b.len() && b[j] == b'(' {
+                // 跳过空白找 ')'——全空白即空列表
+                let mut k = j + 1;
+                while k < b.len() && b[k].is_ascii_whitespace() {
+                    k += 1;
+                }
+                if k < b.len() && b[k] == b')' {
+                    out.extend_from_slice(&b[i..i + 2]); // 原样输出 IN
+                    out.extend_from_slice(b" (SELECT NULL WHERE 1=0)");
+                    i = k + 1;
+                    continue;
+                }
+            }
+        }
+        out.push(c);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| sql.to_string())
+}
+
 pub fn rewrite_bare_from(sql: &str) -> String {
     let head = sql.trim_start();
     let up = head.to_ascii_uppercase();
@@ -1947,6 +2015,38 @@ mod tests {
         // 返回（防扰动分支）。DF 按 No field named all 报错（保持原行为）。
         let out7 = rewrite_order_by_all("SELECT all FROM t ORDER BY all");
         assert_eq!(out7, "SELECT all FROM t ORDER BY all");
+    }
+
+    // 空 IN 列表改写测试（2026-09-16，evidence/in2.test 8 条 ParserError）
+    #[test]
+    fn test_rewrite_empty_in_list() {
+        // WHERE 位空列表 → 0 行子查询（空集 IN 恒 false 语义保留）
+        let out = rewrite_empty_in_list("SELECT 1 FROM t1 WHERE 1 IN ()");
+        assert_eq!(out, "SELECT 1 FROM t1 WHERE 1 IN (SELECT NULL WHERE 1=0)");
+        // NOT IN 空列表：NOT 部分原样保留
+        let out2 = rewrite_empty_in_list("SELECT 1 FROM t1 WHERE 1 NOT IN ()");
+        assert_eq!(
+            out2,
+            "SELECT 1 FROM t1 WHERE 1 NOT IN (SELECT NULL WHERE 1=0)"
+        );
+        // 多余空白形态
+        let out3 = rewrite_empty_in_list("select 1 where 1.0 IN  (  )");
+        assert_eq!(out3, "select 1 where 1.0 IN (SELECT NULL WHERE 1=0)");
+        // 非空列表零扰动
+        let keep = "SELECT 1 FROM t1 WHERE 1 IN (2, 3)";
+        assert_eq!(rewrite_empty_in_list(keep), keep);
+        // 非空子查询列表零扰动
+        let keep2 = "SELECT 1 WHERE 1 IN (SELECT * FROM t1)";
+        assert_eq!(rewrite_empty_in_list(keep2), keep2);
+        // 字符串字面量内的 IN () 不改写
+        let quoted = "SELECT 'IN ()' FROM t WHERE s = 'not in ()'";
+        assert_eq!(rewrite_empty_in_list(quoted), quoted);
+        // 词边界：标识符内 in 不命中（如 Lin、_in）
+        let ident = "SELECT lin() FROM t WHERE _in = 1";
+        assert_eq!(rewrite_empty_in_list(ident), ident);
+        // 函数名 IN 后无 ( 紧跟的列表形态不受影响：IN(非空)
+        let nonempty = "SELECT 1 WHERE 1 IN(2)";
+        assert_eq!(rewrite_empty_in_list(nonempty), nonempty);
     }
 
     #[test]
