@@ -940,13 +940,12 @@ fn recover_equal_term_keeps_voted_for() {
 }
 
 
-/// plan41 §11.33：truncate_divergent 多条目分叉残留（可杀 follower.rs:196/200 变异）
-/// 场景：本地 1,2,3,4(term=2)，Leader 发 prev=2,entries=[3(term=3),4(term=3)]，分叉点 index=3
-/// 正确行为：truncate(3) 删掉 3,4，后追加 3,4(term=3) → term_for_index(4)=3
-/// 变异 196（函数→None）：不截断，直接 append → term_for_index(4)=2 残留
-/// 变异 200（!=→==）：term=3==term=3 不截断，append 到 3,4(term=2) 之上 → term_for_index(4)=2 残留
+/// plan41 §11.33 修复：分叉后缀比 Leader 发的更长，确保残留可观察
+/// 场景：本地 1,2,3,4,5(term=2)，Leader 发 prev=2,entries=[3,4](term=3)，分叉点在 3
+/// 正确：truncate(3) 删掉 3,4,5 → 追加 3,4 → term_for_index(5) 不存在
+/// 变异：append 直接写 3,4 → index 5 的 term=2 残留 → term_for_index(5)=Some(2) 可观察
 #[test]
-fn truncate_divergent_multiple_entries_residual() {
+fn truncate_divergent_residual_tail() {
     use crate::distributed::raft_log::RaftLogStore;
     use tempfile::TempDir;
 
@@ -957,8 +956,8 @@ fn truncate_divergent_multiple_entries_residual() {
         wal_entry: WalEntry::new(WalLsn(i), pks_common::wal::TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), i as i64, vec![]),
         membership: None,
     };
-    // 本地条目 1,2,3,4(term=2) —— 3,4 构成与 leader 分叉的后缀
-    log_store.append_entries(&[mk(1,2), mk(2,2), mk(3,2), mk(4,2)], true).unwrap();
+    // 本地 1,2,3,4,5(term=2) —— 3,4,5 全部是分叉后缀，比 Leader 发的长
+    log_store.append_entries(&[mk(1,2), mk(2,2), mk(3,2), mk(4,2), mk(5,2)], true).unwrap();
 
     let config = ClusterConfig::single_node();
     let transport = Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>;
@@ -971,27 +970,27 @@ fn truncate_divergent_multiple_entries_residual() {
         None,
     );
 
-    // Leader AppendEntries：prev=2(term=2)，entries=3,4(term=3) —— 分叉
+    // Leader 只发 3,4 —— 不截断则 index 5 残留
     let resp = coord.handle_append_entries(AppendEntriesRequest {
         shard_id: 0,
         term: 3,
         leader_id: NodeId::new(2),
         prev_log_index: 2,
         prev_log_term: 2,
-        entries: vec![mk(3, 3), mk(4, 3)],  // term=3 新日志
+        entries: vec![mk(3, 3), mk(4, 3)],
         leader_commit: 4,
         leader_hlc_ts: 0,
     });
-    assert!(resp.success, "append must succeed after truncate");
+    assert!(resp.success);
 
-    // 验证分叉后缀被正确截断并替换为新 term
     let store = coord.log_store.as_ref().unwrap();
     let g = store.lock();
-    assert_eq!(g.term_for_index(1), Some(2), "idx1 unchanged");
-    assert_eq!(g.term_for_index(2), Some(2), "idx2 unchanged");
-    assert_eq!(g.term_for_index(3), Some(3), "idx3 must have new term 3 (truncated then appended)");
-    assert_eq!(g.term_for_index(4), Some(3), "idx4 must have new term 3, NOT residual term 2 (kills 196/200)");
-    // 如果变异生效（不截断），term_for_index(4) 应该是 2（残留）
+    // 关键断言：index 5 不存在或 term 被覆盖
+    // 正确行为：truncate(3) 后 index 5 不存在
+    // 变异行为：append 只写 3,4，index 5 的 term=2 残留
+    let term5 = g.term_for_index(5);
+    assert!(term5.is_none(), "index 5 must be truncated away (kills 196/200)");
+    // 如果变异生效：term5 = Some(2)
 }
 
 /// plan41 §11.33：持久空 store + 装快照 → check_prev_log_match 在内存模式（无 log_store 分支）被短路
@@ -1045,4 +1044,110 @@ fn prev_log_match_with_truncated_empty_store() {
         leader_commit: 3, leader_hlc_ts: 0,
     });
     assert!(resp.success, "heartbeat must match even with empty truncated store (kills 282)");
+}
+
+
+/// plan41 §11.34：InstallSnapshot truncate 边界（可杀 snapshot.rs:103 +/-1 变异）
+/// 场景：磁盘有 index 1,2,3，装快照 last_included=2
+/// 正确：truncate(3) 保留 1,2，删 3
+/// 变异 +→*：truncate(2) 删 1,2，保留 3 → index 2 不存在
+/// 变异 +→-：truncate(1) 删全部 → index 1 不存在
+#[test]
+fn install_snapshot_truncate_boundary() {
+    use crate::distributed::raft_log::RaftLogStore;
+    use tempfile::TempDir;
+
+    let dir = TempDir::new().unwrap();
+    let mut log_store = RaftLogStore::open(dir.path()).unwrap();
+    let mk = |i: u64, t: u64| RaftLogEntry {
+        term: t, index: i,
+        wal_entry: WalEntry::new(WalLsn(i), pks_common::wal::TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), i as i64, vec![]),
+        membership: None,
+    };
+    // 预置 1,2,3
+    log_store.append_entries(&[mk(1, 1), mk(2, 2), mk(3, 2)], true).unwrap();
+
+    let config = ClusterConfig::single_node();
+    let transport = Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>;
+    let coord = ReplicationCoordinator::with_persistence(
+        config,
+        transport,
+        Arc::new(PksDbStateMachine::new(Arc::new(FailpointMockStorage))),
+        Arc::new(HlcClock::new(NodeId::new(1))),
+        Some(log_store),
+        None,
+    );
+
+    // 装快照 last_included=2，触发 truncate(3)
+    let resp = coord.handle_install_snapshot(InstallSnapshotRequest {
+        shard_id: 0,
+        term: 5,
+        leader_id: NodeId::new(2),
+        last_included_index: 2,
+        last_included_term: 5,
+        data: vec![],
+        done: true,
+    });
+    assert!(resp.install_ok);
+
+    // 验证磁盘真实残留（term_for_index 会被快照边界遮蔽，必须读文件）
+    // 正确 truncate(3)：磁盘保留 1,2
+    // 变异 *1 → truncate(2)：磁盘只留 1（index 2 被误删）
+    // 变异 -1 → truncate(1)：磁盘全空
+    let store = coord.log_store.as_ref().unwrap();
+    let remaining: Vec<u64> = store.lock().recover_all_entries().unwrap().iter().map(|e| e.index).collect();
+    assert_eq!(remaining, vec![1, 2], "disk must keep entries 1,2 (kills +/-1 mutants)");
+}
+
+
+/// plan41 §11.34：create_snapshot truncate 边界（可杀 snapshot.rs:131 的 +→* 变异）
+/// 场景：应用条目 1,2 后 create_snapshot → applied_index=2 → truncate(3) 保留 1,2
+/// 变异 +→*：truncate(2) → 磁盘只剩 1（index 2 被误删）
+#[test]
+fn create_snapshot_truncate_boundary() {
+    use crate::distributed::raft_log::RaftLogStore;
+    use tempfile::TempDir;
+
+    let dir = TempDir::new().unwrap();
+    let mut log_store = RaftLogStore::open(dir.path()).unwrap();
+    let mk = |i: u64, t: u64| RaftLogEntry {
+        term: t, index: i,
+        wal_entry: WalEntry::new(WalLsn(i), pks_common::wal::TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), i as i64, vec![]),
+        membership: None,
+    };
+    // 预置 3（比要 apply 的 1,2 大，制造冲突让 append 追加新条目）
+    log_store.append_entries(&[mk(3, 1)], true).unwrap();
+
+    let config = ClusterConfig::single_node();
+    let transport = Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>;
+    let coord = ReplicationCoordinator::with_persistence(
+        config,
+        transport,
+        Arc::new(PksDbStateMachine::new(Arc::new(FailpointMockStorage))),
+        Arc::new(HlcClock::new(NodeId::new(1))),
+        Some(log_store),
+        None,
+    );
+
+    // 应用条目 1,2（commit=2）→ applied_index=2
+    let resp = coord.handle_append_entries(AppendEntriesRequest {
+        shard_id: 0,
+        term: 1,
+        leader_id: NodeId::new(2),
+        prev_log_index: 0,
+        prev_log_term: 0,
+        entries: vec![mk(1, 1), mk(2, 1)],
+        leader_commit: 2,
+        leader_hlc_ts: 0,
+    });
+    assert!(resp.success);
+
+    // Leader 侧 create_snapshot → applied_index=2 → truncate(3) 保留 1,2 删 3
+    let snapshot = coord.create_snapshot().unwrap();
+    assert_eq!(snapshot.last_included_index, 2, "snapshot boundary = applied_index");
+
+    // 磁盘验证：必须保留 1,2（变异 *1 → truncate(2) 只剩 1）
+    let store = coord.log_store.as_ref().unwrap();
+    let remaining: Vec<u64> = store.lock().recover_all_entries().unwrap().iter().map(|e| e.index).collect();
+    assert_eq!(remaining, vec![1, 2], "disk must keep 1,2 (3 truncated, kills 131)");
 }

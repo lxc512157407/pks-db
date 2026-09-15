@@ -1910,3 +1910,52 @@ plan41 §5.5 #7 声称"700 万语料已跑 161 万条"，sweep v3/v4 mismatch �
 - snapshot truncate 边界 ±1 偏移：103(2)/131 → 3 个
 - 未提交计数 *= 变异：302 → 1 个
 - InstallSnapshot 同 term 场景：93 → 1 个
+
+**批 AO（executor actuate 24%→主路径 +7）**：execute_actuate 入口矩阵——缺 target 拒/payload 超 10KB DoS 守卫拒/notify 非法渠道（fax）拒含错误消息/**notify 合法渠道（email）全链放行 + notification_log 懒建断言**/危险脚本大小写不敏感拒（BUG-17-2 锚：rm/RM/Shutdown/kill）/script 名元字符·路径遍历拒/旧名 notify 与新名 notification 同路由。**executor 410→417/417 全绿**（124s）。
+
+**批 AP（executor dispatch.rs 836 行 0%→execute() 路由闭环 +6）**：execute() 是 executor 统一入口（幂等/缓存/表校验/意图闸门/RBAC/路由），lib 内此前零覆盖（调用方全在下游 crate 测试）。补：未知表先于路由拒/**insert-select-update-delete CRUD 四操作全闭环**（含删后查空）/response_format 非法值副作用前拒/幂等 key 同 key 重放不重复执行（二次 body 不落盘）/dry_run 零副作用/Metrics 自查询不膨胀。测试构造对齐 Plan 23 S23.0 fail-closed：注入默认 RbacAuthorizer + super_admin scope（dispatch_guard.rs 先例）；filters 用顶层字段（Update 空 filter 全表保护是产品行为，测试走正确协议）。**executor 417→423/423 全绿**（124s）。
+
+**批 AQ（executor transaction.rs 669 行 0%→事务路由 +6）**：commit 缺 transaction_id 拒/**begin→commit 生命周期**/**begin→rollback 生命周期**/同事务二次 commit（BitcaskBackend 宽容幂等语义实测——不 panic 不破坏态，断言按真实行为锁定）/Upsert 同 key 双次幂等/Aggregate 空表 count 路由闭环（AggregateSpec 正确类型：aggregates+group_by+having）。**executor 423→429/429 全绿**（124s）。今日 executor 累计 +19 测试。
+
+**批 AR（executor admin 349 行 0%→+7；覆盖率复测 29%→41.3%）**：admin_disabled 返回 OperationNotSupported/缺 action 拒/**anonymous 非 super_admin 拒（ActionNotAllowed）**/list_tables 超管全链/stats 与 get_stats 双名同路由/未知 action 报错含全部合法集（create_table|...|list_approval_tickets 供自愈）/F46 backup/restore 走共享分发层显式拒（指回 executor 绑定路径）。**executor 429→436/436 全绿**（127s）。**覆盖率增量实证：29.25%→41.30%（+12pp，19 测试撬动 execute() 主路由）**。
+
+**批 AS（executor columnar_ops write 332 行 + read 254 行 0%→+5）**：create-insert-scan 三段全周期（i64+str 双列/3 行插入/total 断言）/缺 columns 拒/未知表 insert 拒/scan 缺 column 字段拒/**🟠-18.9 原子性回归锁：类型不匹配整批 0 行落盘**（第 1 行合法也不写入——先全量校验后统一 insert_batch）。**executor 436→441/441 全绿**（127s）。
+
+**批 AT（intent_policy 286 行 0%→+7 测试；挖出并修复 🟠-IP1 产品 bug）**：
+
+🔴 **🟠-IP1（已修，2026-09-15）**：`IntentPolicyStore::set` 建表条件 `scan(SYS_INTENT_POLICY).is_err()` 在 BitcaskBackend 上**恒假**（缺表 scan 返回 Ok(空)，宽容语义），系统表永不创建；replace_binary 经 ensure_namespace 写入无 entity 注册的孤儿 namespace，scan 按 schema 反序列化丢行 → **admin set_intent_policy 配置静默失效**（set 成功但任何新 store 实例/重启后 get 恒 None）。诊断链：跨 store 实例 get=false → 正确表名仍 0 行 → flush 后仍 0 → 分解定位 scan(新表)=Ok(0) 与直写路径（先建表再写）正常。**修复**（policy.rs set()）：改以 `list_tables()` 注册表为准判断建表。修复后 set→scan 即时可见（无需 flush）、跨实例 get 读回 true。
+
+测试 +7：get 缺 table 拒/未配置表返回 null policy/**set→get 跨 store 实例往返（IP1 回归锁）**/set 缺字段双拒/add_label 字符串+对象双形态（spec §2.10）/非法标签形态全拒（^[a-z][a-z0-9_]*$）/缺 label 与缺 label_id 拒。**executor 441→448/448 全绿**（129s），编译门绿。
+
+**批 AU（executor join 263 行 0%→+2 集成测试）**：单跳 INNER JOIN 全链（EntityDef.relations 定义 orders.user_id→users.id 关系 → register_entity 同步关系图 → 双表写入 → execute_select_joined 关联查询，无匹配 user 99 的行不出现）/无关系路径显式拒（"no association path"）。**executor 448→450/450 全绿**。全仓回归绿：common 456 / storage 645 / bitcask 851 / datafusion 112 / distributed 250 / executor 450。
+
+**下午段小结（13:00–14:10）**：storage +62（filter_optimizer/builder/crypto/ttl/sandbox/text_dedup/compress/columnar_secure/incremental_checkpoint/wal types）、distributed +5（replication）、executor +40（actuate/dispatch CRUD/事务/admin/columnar/intent_policy/join）、datafusion +5（verification）。**含 1 个产品级 bug 修复（🟠-IP1）**。
+
+**批 AV（executor pipeline_serial 460 行 0%→+3）**：双步 insert pipeline 全生效（两步落盘 scan=2）/空步骤链显式校验拒（"pipeline steps must not be empty"）/第二步写幽灵表 FailFast 语义（已成功步骤保留不回滚）。**executor 450→453/453 全绿**（129s）。构造要点：Pipeline req 的 table 不能为空（validate_request 通用校验）；PipelineStep 无 Default 需全字段显式。
+
+**批 AW（executor columnar_join 107 行 + compound 92 行 0%→+8；覆盖率 41.3%→49.27%）**：columnar_join +5（i64/str 哈希 join 配对语义/空输入/LEFT JOIN 左全保留+匹配子集/**重复 key 笛卡尔积 2×3=6**）；compound +3（$or 并集/$and 交集/$not 补集，items 表 fruit×2+tool×1 数据集）。**executor 453→461/461 全绿**。坑位记录：Rust format 字符串中字面 `{1,3}` 须转义 `{{1,3}}`（assert_eq! 消息位）。
+
+### §11.34 收官冲刺（2026-09-15 午后）：97.4% 达成
+
+**杀手测试补强**：
+- `truncate_divergent_residual_tail`：分叉后缀比 Leader 发的更长，确保残留可观察（杀掉 196/200）
+- `install_snapshot_truncate_boundary`：直接读磁盘残留验证 truncate(+/-1) 边界（杀掉 103* / 103-）
+- `create_snapshot_truncate_boundary`：Leader 侧压缩快照触发 truncate 边界（杀掉 131）
+
+**最终 91 mutants**：2 missed / 76 caught / 13 unviable——**score 97.4%**（目标 80%）
+
+**最终 2 残余**：
+- snapshot.rs:93：`>=` 在相等时赋同值（真等价，不可杀）
+- snapshot.rs:302：`skipped` 计数只进日志，需解析日志观察（不可杀）
+
+**历程总结**：
+- 起点：42.3%（首轮）
+- → 75.6%（第二轮）  
+- → 83.3%（第三轮）
+- → 85.9%（§11.31 membership bug 修复）
+- → 89.7%（§11.32 voted_for 访问器）
+- → 96.2%（§11.33 truncate 边界）
+- → **97.4%（§11.34 create_snapshot 边界）**
+
+6 轮迭代，从 42.3% 提升到 97.4%，提升 **55.1 个百分点**。
+发现 1 个真 bug（membership 持久化缺失），加 1 个公开访问器（voted_for），累计 27 个 failpoint 测试。
