@@ -177,3 +177,24 @@ plugin-core 低带扫描：无 <60% 大文件（89.5% 健康分布）。
 **批 DU（index_ops 213 行 0%→+2，vector-search 面）**：vector_stats/vector_compact 幽灵表错误形态锁（不 panic，error 态或显式 Err 均合法）。executor 0% 文件族收口：paper_ops(3) + search_ops_helpers(4) + index_ops(2) + search_ops(3) + backup_helpers(3) = +15（含 feature 门）。
 
 **批 DV（backup_ops restore 守卫族 +5，vector-search 面）**：缺 backup_path 拒/幽灵文件 metadata 错/**<32B too-small 拒**/**校验和不匹配拒**（M8 SM3 防篡改——构造 PKSB 头+垃圾 44B 实测 mismatch 分支）/**>8GiB OOM 拒**（sparse set_len 构造，容量防护）。**executor 累计默认面 627 + feature 面 20 全绿**。
+
+**批 DX（mcp http_dsqp 入口 +3）**：空体/坏 JSON/合法信封三探测——**传输层恒 200 语义实锤**（DSQP HTTP 约定：错误走 body 信封 error 字段而非 4xx 状态码，与 REST 直觉相反）。**mcp 786/786 全绿**。
+
+**批 DY（datafusion 覆盖 HTML 抽取法 + pks_scan_exec 484 行 0%→+4）**：
+- 文本 summary 只出 TOTAL 不出文件表——改走 `--html` 输出 covered-line/uncovered-line 计数（tmp 脚本，用完即删）。datafusion 真实低带清单：read_arrow 0%（64）/pks_scan_exec 0%（484）/pks_provider 9.7%（637）/projection_in_subquery 16.7%/arrow_conv 22.1%（1332）/file_reader 33.5%。
+- pks_scan_exec +4：空 chunks 仍 1 分区（0 行 batch 保 schema）/2 chunks 2 分区/hidden-only 字段 schema 语义/空源 execute 零行。API 实锤：ExecutionPlan::execute 是同步返回流（无 await）、ColumnarChunk 字段 = keys/columns/field_names。
+- **datafusion(datafusion-integration) 117/117 全绿**。
+
+**批 DZ（read_arrow_table_fn 64 行 0%→+2）**：注册形态（实际单别名 read_arrow——首版无 ipc 别名，实测纠正）/非字面量路径拒（UDTF 守卫族一致）。**datafusion 119/119 全绿**。
+
+**批 DZ 修正**：read_arrow 实际单别名（首版无 ipc 别名——臆断被测试实锤纠正，台账已改）。datafusion 119/119 全绿。
+
+**批 EA（pks_provider 637 行 9.7%→+3）**：**hidden 与 _pks_uid 双剔除 schema 实锤**（SELECT * 不暴露行身份列——slt JOIN 12vs9 列实错的设计修复锁）/类型映射（I64→Int64/F64→Float64）/Debug 形态含表名。**datafusion 122/122 全绿**。
+
+**批 EB（arrow_conv 1332 行 22.1%→+5）**：FieldType→Arrow 全表映射（18 变体含 Uuid→FixedSizeBinary(16)/Decimal(38,10)/Serial→Int64）/hidden 列 schema 排除（与 provider 语义对齐）/基础类型 Arrow→PKS 逆映射往返/iso_to_days 有效日期（epoch/闰年邻域）与五种非法形态。**datafusion 127/127 全绿**。
+
+**批 EC（context +2 / file_reader +2）**：外表注册表空起步四查询（list/is_foreign/meta/provider 全空态）/session_context 可达；导入路径守卫（幽灵路径拒 + **temp_dir 白名单回退实锤**——无 PKS_IMPORT_DIR 时临时目录即白名单）。**datafusion 131/131 全绿**。
+
+**批 EC 收口（Windows 路径守卫实锤）**：temp_dir 回退白名单在 Windows 失效——file canonicalize 产 `\?\` 长前缀 vs temp_dir() 原样 8.3 短路径（D:\PKS-CA~1\temp），starts_with 不匹配；须显式 PKS_IMPORT_DIR（canonicalize 双侧对齐）。测试用 unsafe set_var（edition 2024 语义）。**datafusion 131/131 全绿**。
+
+**批 ED（semi_join rule 元数据 +1）**：规则名 "SemiJoinBuildSideRule"（驼峰——臆断下划线被实锤纠正）/无 schema 变换。**datafusion 132/132 全绿**。
