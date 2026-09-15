@@ -123,3 +123,120 @@ pub fn decompress(data: &[u8]) -> Option<Vec<u8>> {
 pub fn is_compressed(data: &[u8]) -> bool {
     !data.is_empty() && data[0] == COMPRESS_MAGIC
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 小数据（< 128B 阈值）不压缩，原样返回
+    #[test]
+    fn small_value_passes_through_uncompressed() {
+        let data = b"small payload".to_vec();
+        let compressed = compress(&data);
+        assert_eq!(compressed, data, "小数据透传");
+        assert!(!is_compressed(&compressed));
+    }
+
+    /// 高度可压缩数据（重复 JSON 字段）压缩后带魔字节且体积缩小
+    #[test]
+    fn repetitive_json_compresses_with_magic() {
+        let json = format!("{:?}", vec!["user_profile_field_name"; 200]);
+        let data = json.as_bytes();
+        let compressed = compress(data);
+        assert!(compressed.len() > 1);
+        assert!(is_compressed(&compressed), "压缩后首字节为魔字节");
+        assert!(
+            compressed.len() < data.len(),
+            "高重复数据应显著缩减 ({} -> {})",
+            data.len(),
+            compressed.len()
+        );
+    }
+
+    /// 随机不可压缩数据即使超阈值也可能透传（压缩比不划算）
+    #[test]
+    fn incompressible_data_roundtrip_still_safe() {
+        // 伪随机字节（无 LCG 依赖，用乘法散列生成）
+        let mut data = Vec::with_capacity(256);
+        let mut x: u64 = 0x9E3779B97F4A7C15;
+        for _ in 0..256 {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            data.push((x >> 33) as u8);
+        }
+        let out = compress(&data);
+        // 无论压缩与否，往返必须无损
+        let back = decompress(&out).expect("往返不变量");
+        assert_eq!(back, data);
+    }
+
+    /// 🔴-4 核心不变量：首字节恰为 0xFF 的原始数据必须强制压缩消歧
+    #[test]
+    fn magic_leading_input_is_forced_through_compression() {
+        let mut data = vec![COMPRESS_MAGIC; 300]; // 首字节 0xFF + 超阈值
+        data[1] = 1;
+        data[2] = 2;
+        let out = compress(&data);
+        assert!(is_compressed(&out), "必须走压缩路径消除透传歧义");
+        let back = decompress(&out).expect("消歧后可无损还原");
+        assert_eq!(back, data);
+    }
+
+    /// 往返不变量：compress → decompress == 原数据（多形态输入）
+    #[test]
+    fn roundtrip_invariant_across_shapes() {
+        let shapes: Vec<Vec<u8>> = vec![
+            vec![],
+            vec![0],
+            vec![1, 2, 3],
+            vec![0xFF],
+            vec![0xFF; 64],
+            b"{\"name\": \"alice\", \"tags\": [\"a\"]}".to_vec(),
+            vec![0u8; 500],
+        ];
+        for data in shapes {
+            let out = compress(&data);
+            let back = decompress(&out)
+                .unwrap_or_else(|| panic!("往返失败: {:?}", data));
+            assert_eq!(back, data, "往返不变量违反: {:?}", data);
+        }
+    }
+
+    /// decompress 空输入返回空 Some
+    #[test]
+    fn decompress_empty_is_some_empty() {
+        assert_eq!(decompress(&[]), Some(vec![]));
+    }
+
+    /// decompress 畸形压缩流（魔字节后数据不全）返回 None
+    #[test]
+    fn decompress_truncated_stream_returns_none() {
+        let bad = vec![COMPRESS_MAGIC, 0x01, 0x02]; // <4B size 头
+        assert!(decompress(&bad).is_none());
+    }
+
+    /// decompress 声明 size 超 64MB 上限拒绝（防 OOM）
+    #[test]
+    fn decompress_refuses_oversized_declared_size() {
+        let mut bad = vec![COMPRESS_MAGIC];
+        bad.extend_from_slice(&(200u32 * 1024 * 1024).to_le_bytes()); // 声明 200MB
+        bad.extend_from_slice(&[0u8; 8]);
+        assert!(decompress(&bad).is_none(), "畸形 size 头必须拒绝");
+    }
+
+    /// decompress 非 LZ4 数据但首字节 0xFF → 解压失败 None（加密数据碰撞场景）
+    #[test]
+    fn decompress_magic_collision_garbage_returns_none() {
+        let mut bad = vec![COMPRESS_MAGIC];
+        bad.extend_from_slice(&100u32.to_le_bytes()); // 合法 size 声明
+        bad.extend_from_slice(&[0xAB; 32]); // 但内容非 LZ4 流
+        assert!(decompress(&bad).is_none());
+    }
+
+    /// is_compressed 边界
+    #[test]
+    fn is_compressed_boundaries() {
+        assert!(!is_compressed(&[]));
+        assert!(!is_compressed(&[0x00, 0x01]));
+        assert!(is_compressed(&[COMPRESS_MAGIC]));
+    }
+}
