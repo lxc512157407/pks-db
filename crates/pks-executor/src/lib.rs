@@ -487,6 +487,10 @@ pub(crate) const TXN_TTL_SECS: u64 = 30;
 #[cfg(test)]
 mod executor_boundary_tests;
 
+// plan41 §11.35：transaction.rs 突变杀手（响应字段 + 事务生命周期 + TTL/OCC 边界）
+#[cfg(test)]
+mod transaction_tests;
+
 // SIFT1M 真实语料端到端：DSQP VectorSearch 全链路（建表→插入→搜索→召回）。
 // 语料目录不存在时跳过（不进常规 CI）。
 #[cfg(all(test, feature = "vector-search"))]
