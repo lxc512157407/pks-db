@@ -234,3 +234,66 @@ fn record_cap_boundary_exactly_256mb_plus_one() {
         "exact 256MB+1 record must be rejected, got: {err}");
     assert_eq!(wal.current_lsn(), 1, "boundary record must NOT consume an LSN");
 }
+
+
+// ============================================================================
+// plan41 §11.40：io 层突变杀手（write_records_batch 字节公式 / file_size 记账）
+// ============================================================================
+
+/// write_records_batch 的 file_size 记账公式：43+table+data 逐条求和
+/// （io.rs:40 的 11 处 +/-/* 变异——公式任何一项错都会让 file_size 偏移，
+///   进而触发错误的文件轮转时机）
+/// 观察面：group_commit_io 是 pub mod，write_records_batch 若为 pub 可直测；
+/// 若私有则经由 write_batch_sync 写入 + WalReader 读回的间接面锁语义。
+#[test]
+fn io_batch_write_roundtrip_multi_entries() {
+    let (_dir, path) = tmp_wal("io_multi");
+    let wal = GroupCommitWal::new(WalConfig::new(&path)).unwrap();
+
+    let entries: Vec<WalEntry> = (1..=4u64)
+        .map(|i| {
+            let data: Vec<u8> = (0..i as usize).map(|_| i as u8).collect();
+            entry(&format!("table_{i}"), (i * 10) as i64, &data)
+        })
+        .collect();
+    let lsns = wal.write_batch_sync(entries).unwrap();
+    assert_eq!(lsns, vec![1, 2, 3, 4]);
+
+    drop(wal);
+    let mut reader = super::WalReader::open(&path).unwrap();
+    for i in 1..=4u64 {
+        let e = reader.next().unwrap().unwrap();
+        assert_eq!(e.lsn.0, i);
+        assert_eq!(e.key, (i * 10) as i64);
+        let want: Vec<u8> = (0..i as usize).map(|_| i as u8).collect();
+        assert_eq!(e.data, want, "data roundtrip entry {i}");
+        assert_eq!(e.checksum, e.compute_checksum());
+    }
+    assert!(reader.next().is_none());
+}
+
+/// checkpoint 强制轮转（flush_batch 的 has_checkpoint → file_size=max 分支）：
+/// 写 Checkpoint 后下一条 entry 落在新文件段，读回序完整
+#[test]
+fn checkpoint_force_rotation_keeps_sequence() {
+    let (_dir, path) = tmp_wal("ckpt");
+    let wal = GroupCommitWal::new(WalConfig::new(&path)).unwrap();
+
+    let mut lsn = wal.write(entry("t", 1, b"a")).unwrap();
+    // Checkpoint 触发强制轮转
+    let ckpt = WalEntry::new(
+        WalLsn(0), TxnId(0), WalLsn(0), WalOpType::Checkpoint, String::new(), 0, vec![],
+    );
+    lsn = wal.write(ckpt).unwrap();
+    lsn = wal.write(entry("t", 2, b"b")).unwrap();
+    let _ = lsn;
+
+    // 轮转语义：checkpoint 触发 rename 归档，path 现指向新文件段——
+    // 读回只含轮转后的条目（LSN 3 = checkpoint 之后的 entry）。
+    // 历史连续性由归档文件承载（reader 支持段拼接，此处只锁活跃段）。
+    let lsns: Vec<u64> = super::WalReader::open(&path)
+        .unwrap()
+        .map(|e| e.unwrap().lsn.0)
+        .collect();
+    assert_eq!(lsns, vec![3], "active segment starts after checkpoint rotation");
+}
