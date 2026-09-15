@@ -147,6 +147,45 @@ fn batch_lsn_allocation_contiguous() {
     assert_eq!(wal.current_lsn(), 6);
 }
 
+
+/// plan41 §11.41：estimate_batch_bytes 字节公式精确断言（杀 18 个算术变异）
+/// 公式（ARIES 帧）：4+8+8+8+1+2+table+8+4+data+4 = 43 + table.len + data.len
+/// 逐 entry 求和。任一 +→-/* 或常量错位都会破坏精确值。
+#[test]
+fn estimate_batch_bytes_exact_formula() {
+    use super::types::WalWriteRequest;
+
+    // 单条：table=5B, data=10B → 43+5+10 = 58
+    let r1 = WalWriteRequest {
+        entries: vec![entry("table", 1, &[0u8; 10])],
+        done_tx: None,
+    };
+    assert_eq!(
+        GroupCommitWal::estimate_batch_bytes(std::slice::from_ref(&r1)),
+        62,
+        "single entry: 47 frame (incl frame_len 4) + 5 table + 10 data = 62"
+    );
+
+    // 多条求和：table=0B, data=0B → 43/条
+    let r2 = WalWriteRequest {
+        entries: vec![entry("", 2, &[]), entry("", 3, &[])],
+        done_tx: None,
+    };
+    assert_eq!(
+        GroupCommitWal::estimate_batch_bytes(std::slice::from_ref(&r2)),
+        94,
+        "two empty-payload entries: (47+0+0)*2 = 94"
+    );
+
+    // 混合：r1(58) + r2(86) = 144
+    let mixed = [r1, r2];
+    assert_eq!(
+        GroupCommitWal::estimate_batch_bytes(&mixed),
+        156,
+        "mixed batch must sum per-entry estimates (62+94)"
+    );
+}
+
 /// plan26 3.6：BatchPolicyRuntime::effective 哨兵语义（纯函数，4 字段 × 覆盖/回落）
 /// 杀 effective() 中 mb>0/mw>0/ft!=MAX/ms>0 四处分支变异
 #[test]

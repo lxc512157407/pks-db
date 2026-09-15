@@ -186,7 +186,7 @@ impl GroupCommitWal {
     /// 记录格式（ARIES 增强）:
     ///   frame_len(4) + lsn(8) + txn_id(8) + prev_lsn(8) + op_type(1)
     ///   + table_len(2) + table + key(8) + data_len(4) + data + crc(4)
-    fn estimate_batch_bytes(batch: &[WalWriteRequest]) -> usize {
+    pub(crate) fn estimate_batch_bytes(batch: &[WalWriteRequest]) -> usize {
         batch
             .iter()
             .flat_map(|req| req.entries.iter())
