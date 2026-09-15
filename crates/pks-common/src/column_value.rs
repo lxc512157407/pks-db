@@ -182,3 +182,148 @@ impl ColumnValue {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// as_i64：全部数值/时间/Bool 变体
+    #[test]
+    fn as_i64_numeric_family() {
+        assert_eq!(ColumnValue::I4(-5).as_i64(), Some(-5));
+        assert_eq!(ColumnValue::I8(7).as_i64(), Some(7));
+        assert_eq!(ColumnValue::I16(1000).as_i64(), Some(1000));
+        assert_eq!(ColumnValue::I32(100_000).as_i64(), Some(100_000));
+        assert_eq!(ColumnValue::I64(i64::MIN).as_i64(), Some(i64::MIN));
+        assert_eq!(ColumnValue::U8(255).as_i64(), Some(255));
+        assert_eq!(ColumnValue::U16(65535).as_i64(), Some(65535));
+        assert_eq!(ColumnValue::U32(u32::MAX).as_i64(), Some(u32::MAX as i64));
+        assert_eq!(ColumnValue::Bool(true).as_i64(), Some(1));
+        assert_eq!(ColumnValue::Date(19_000).as_i64(), Some(19_000));
+        assert_eq!(ColumnValue::Time(86_400_000_000_000).as_i64(), Some(86_400_000_000_000));
+        assert_eq!(ColumnValue::Timestamp(1_700_000_000_000_000).as_i64(), Some(1_700_000_000_000_000));
+    }
+
+    /// as_i64：U64 超 i64 上限返回 None（防截断）
+    #[test]
+    fn as_i64_u64_overflow_is_none() {
+        assert_eq!(ColumnValue::U64(u64::MAX).as_i64(), None);
+        assert_eq!(ColumnValue::U64(i64::MAX as u64).as_i64(), Some(i64::MAX));
+    }
+
+    /// as_i64：Decimal128 范围内/外
+    #[test]
+    fn as_i64_decimal128_range() {
+        assert_eq!(ColumnValue::Decimal128(123, 2).as_i64(), Some(123));
+        assert_eq!(ColumnValue::Decimal128(i128::MAX, 0).as_i64(), None);
+        assert_eq!(ColumnValue::Decimal128(i128::MIN, 0).as_i64(), None);
+    }
+
+    /// as_i64：Str 可解析/不可解析；几何/网络/Null 一律 None
+    #[test]
+    fn as_i64_string_and_unsupported() {
+        assert_eq!(ColumnValue::Str("42".into()).as_i64(), Some(42));
+        assert_eq!(ColumnValue::Str("-7".into()).as_i64(), Some(-7));
+        assert_eq!(ColumnValue::Str("abc".into()).as_i64(), None);
+        assert_eq!(ColumnValue::Str("3.14".into()).as_i64(), None, "浮点串不是合法 i64");
+        assert_eq!(ColumnValue::Null.as_i64(), None);
+        assert_eq!(ColumnValue::Uuid(1).as_i64(), None);
+        assert_eq!(ColumnValue::Point(1.0, 2.0).as_i64(), None);
+    }
+
+    /// as_f64：Str 浮点串直接 parse（修复回归："3.14" 不得变 0.0）
+    #[test]
+    fn as_f64_string_float_parse() {
+        assert_eq!(ColumnValue::Str("3.14".into()).as_f64(), Some(3.14));
+        assert_eq!(ColumnValue::Str("1e3".into()).as_f64(), Some(1000.0));
+        assert_eq!(ColumnValue::Str("not_a_num".into()).as_f64(), None);
+    }
+
+    /// as_f64：Decimal128 感知 scale（unscaled 25000 scale=2 → 250.0）
+    #[test]
+    fn as_f64_decimal128_respects_scale() {
+        assert_eq!(ColumnValue::Decimal128(25_000, 2).as_f64(), Some(250.0));
+        assert_eq!(ColumnValue::Decimal128(-1234, 3).as_f64(), Some(-1.234));
+    }
+
+    /// as_f64：整型 widen + 浮点直通
+    #[test]
+    fn as_f64_widening() {
+        assert_eq!(ColumnValue::I32(7).as_f64(), Some(7.0));
+        assert_eq!(ColumnValue::F64(0.5).as_f64(), Some(0.5));
+        assert_eq!(ColumnValue::F32(1.5).as_f64(), Some(1.5));
+        assert_eq!(ColumnValue::Bool(true).as_f64(), Some(1.0));
+    }
+
+    /// as_str / as_bool / as_bytes 通道正确性
+    #[test]
+    fn typed_getters_route_correctly() {
+        assert_eq!(ColumnValue::Str("hi".into()).as_str(), Some("hi"));
+        assert_eq!(ColumnValue::Xml("<a/>".into()).as_str(), Some("<a/>"));
+        assert_eq!(ColumnValue::I32(1).as_str(), None);
+
+        assert_eq!(ColumnValue::Bool(false).as_bool(), Some(false));
+        assert_eq!(ColumnValue::I64(1).as_bool(), None);
+
+        let b = ColumnValue::Bytes(vec![1, 2]);
+        assert_eq!(b.as_bytes(), Some(&[1u8, 2][..]));
+        let j = ColumnValue::Json(b"{}".to_vec());
+        assert_eq!(j.as_bytes(), Some(&b"{}"[..]));
+        let w = ColumnValue::Wkb(vec![0]);
+        assert!(w.as_bytes().is_some());
+        assert!(ColumnValue::Str("x".into()).as_bytes().is_none());
+    }
+
+    /// is_null / is_numeric 分类
+    #[test]
+    fn null_and_numeric_classification() {
+        assert!(ColumnValue::Null.is_null());
+        assert!(!ColumnValue::Str(String::new()).is_null());
+
+        for v in [
+            ColumnValue::I4(1),
+            ColumnValue::U64(1),
+            ColumnValue::F32(0.0),
+            ColumnValue::F64(0.0),
+            ColumnValue::Date(0),
+            ColumnValue::Time(0),
+            ColumnValue::Timestamp(0),
+            ColumnValue::Decimal128(1, 0),
+        ] {
+            assert!(v.is_numeric(), "{:?} 应为数值", v);
+        }
+        for v in [
+            ColumnValue::Bool(true),
+            ColumnValue::Str("1".into()),
+            ColumnValue::Bytes(vec![]),
+            ColumnValue::Point(0.0, 0.0),
+            ColumnValue::Null,
+        ] {
+            assert!(!v.is_numeric(), "{:?} 不应为数值", v);
+        }
+    }
+
+    /// serde 往返：代表变体保真
+    #[test]
+    fn serde_roundtrip_representative_variants() {
+        for v in [
+            ColumnValue::I64(-9),
+            ColumnValue::U64(u64::MAX),
+            ColumnValue::F64(2.5),
+            ColumnValue::Timestamp(123),
+            ColumnValue::Bool(true),
+            ColumnValue::Str("文本".into()),
+            ColumnValue::Bytes(vec![1, 2, 3]),
+            ColumnValue::Decimal128(-105, 2),
+            ColumnValue::Uuid(42),
+            ColumnValue::IPv4(0x7F000001),
+            ColumnValue::Point(1.5, 2.5),
+            ColumnValue::Rect(0.0, 0.0, 1.0, 1.0),
+            ColumnValue::Null,
+        ] {
+            let s = serde_json::to_string(&v).unwrap();
+            let back: ColumnValue = serde_json::from_str(&s).unwrap();
+            assert_eq!(back, v, "serde 往返失真: {s}");
+        }
+    }
+}
