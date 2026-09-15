@@ -228,3 +228,15 @@ plugin-core 低带扫描：无 <60% 大文件（89.5% 健康分布）。
 **批 ES（storage 复测：57.89%→63.12%，+5.23pp）**：夜间以来 pax 系列补测（aggregate/scan/write/recluster/delete/update/mod/optimizer/lazy 流 +46 测试）落地。行覆盖 15382→12663 未覆盖（-2719 行）。
 
 **批 ES 补（bitcask 复测：68%→71.60%）**：bloom +5 与 secure_record codec/selector +6 落地；首次 llvm-cov 报告段崩（测试全绿后报告写盘失败）重跑成功——慢 I/O crate 复测偶发，不追因。
+
+**批 ET（pax scan_columns 深面 +4）**：单列投影（field_names 逐 chunk 断言）/排除键集生效/**scan_keys_pruned 零列 chunk 形态**（plan32 W2.5 count(*) 优化：columns/field_names 恒空、keys 携带行数）/未知 hint 列保守放行（多扫不算错）。RangeHint 构造实锤：Option<RangeBound::Inclusive(NumericOrStr::I64)>。（中间 Included 拼写错已修）**storage 709/709 全绿**。
+
+**批 EU（executor 终复测：66.20%）**：分母 32492→31567（同事 WIP 收敛），夜间 +30 测试落地。63.82%→66.20%。
+
+## 上午段汇总（06:50–07:42，批 EM–EU）
+
+**新增 +21**：executor state builder 2 / insert-upsert 4 / pax recluster 带 3 + delete 4 + update 3 + scan_columns 4 / secure_record codec 3 + selector 3（双口径）。
+
+**覆盖率复测落地**：storage 57.89→**63.12%**（+5.23pp）、bitcask 68→**71.60%**、executor →**66.20%**。
+
+**语义新增**：update_row 按 HashMap 名更新（非列序）/🔴-13 buffer 直改防块膨胀双路径锁/plan32 W2.5 零列 chunk 形态/RangeHint 三层嵌套构造/secure_record 九字段 v2 布局/selector fail-fast 双 feature 口径。
