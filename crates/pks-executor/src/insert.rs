@@ -34,6 +34,38 @@ impl DsqpExecutor {
     /// 直接调本方法避免自动提交（`txn_id=None`）下重入 `acquire_write_lock` 导致自死锁
     /// ——`acquire_write_lock` 的重入跳过仅覆盖显式事务 `Some(tid)`，不覆盖 `None`。
     fn execute_insert_locked(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        // 请求侧 Arrow 载荷（v1.6 S5，双轨）：BulkInsert 携带 data_arrow 时
+        // 解码为行集**替代** data（生产端 CTAS 直灌——RecordBatch → Arrow IPC
+        // → base64，跳过 JSON 对象树，宽表不再触发 100k 节点门）。解码点在
+        // RLS/归属盖章/行数门**之前**——安全机制对二进制载荷同等生效，零绕过。
+        // feature 关闭时 data_arrow 存在即拒（fail-closed，不静默丢载荷）。
+        #[cfg(feature = "payload_formats")]
+        let arrow_rows: Option<Vec<HashMap<String, Value>>> = match req.data_arrow.as_deref() {
+            Some(b64) => {
+                if req.operation != crate::protocol::DsqpOperation::BulkInsert {
+                    return Err(PksError::ValidationError(format!(
+                        "data_arrow is only allowed for bulk_insert operations (got {:?})",
+                        req.operation
+                    )));
+                }
+                Some(crate::arrow_util::decode_data_arrow(b64).map_err(
+                    |e| PksError::ValidationError(format!("data_arrow decode: {e}")),
+                )?)
+            }
+            None => None,
+        };
+        #[cfg(not(feature = "payload_formats"))]
+        if req.data_arrow.is_some() {
+            return Err(PksError::ValidationError(
+                "data_arrow requires the payload_formats feature (not compiled in)".into(),
+            ));
+        }
+
+        // 消费点用属性门控与声明点对称：cfg!() 是运行时判断（两分支都编译），
+        // feature 关闭时 arrow_rows 未声明 → E0425。
+        #[cfg(feature = "payload_formats")]
+        let mut rows = arrow_rows.unwrap_or_else(|| req.data_array());
+        #[cfg(not(feature = "payload_formats"))]
         let mut rows = req.data_array();
         if rows.is_empty() {
             return Ok(DsqpResponse::ok("insert", &req.table, vec![], Some(0)));

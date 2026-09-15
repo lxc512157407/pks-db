@@ -110,6 +110,28 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> pks_common::error:
             data_size, MAX_DATA_SIZE
         )));
     }
+    // 请求侧 Arrow 载荷校验（对称响应侧 data_arrow）：
+    // ①仅 BulkInsert 允许携带——其他操作（含 Insert 单条）出现即拒（fail-closed，
+    //   防载荷混淆：Insert 单条走 data，混入 data_arrow 语义不明）；
+    // ②字节门用 base64 编码长度估算（膨胀率 ~1.37），避免在 validate 层解码。
+    //   base64 长度 / 1.37 ≈ 原文 ≤ 64MB → decoded ≤ 64MB。
+    //   64MB（二进制列式）≈ 192MB~640MB JSON 载荷的行量，同等行量比 JSON 路径宽松。
+    // 字面量须带 u64 后缀：裸整数字面量按 i32 推断，64MiB×137 在 const 求值期溢出（E0080）。
+    const MAX_DATA_ARROW_B64_LEN: usize = (64u64 * 1024 * 1024 * 137 / 100) as usize;
+    if let Some(b64) = &req.data_arrow {
+        if req.operation != DsqpOperation::BulkInsert {
+            return Err(pks_common::error::PksError::ValidationError(format!(
+                "data_arrow is only allowed for bulk_insert operations (got {:?})",
+                req.operation
+            )));
+        }
+        if b64.len() > MAX_DATA_ARROW_B64_LEN {
+            return Err(pks_common::error::PksError::CapacityExceeded(format!(
+                "data_arrow base64 length {} exceeds estimated limit {} (decoded > 64MB)",
+                b64.len(), MAX_DATA_ARROW_B64_LEN
+            )));
+        }
+    }
     // 安全修复：data 的深度/节点数校验。此前 validate_value_depth 只作用于
     // req.filters，req.data（INSERT/UPDATE 真正载荷）无任何嵌套守卫——
     // 一个 16MB 的深度嵌套 JSON（如 [[[[...]]]] 数千层）能打穿下游 binary_codec

@@ -60,7 +60,12 @@ vector-search = ["pks-executor/vector-search", "pks-executor/fulltext"]
 graph = ["pks-executor/graph"]
 spatial = ["pks-executor/spatial"]
 mat-view = ["pks-executor/mat-view", "pks-executor/approx-query"]
-datafusion-integration = []
+datafusion-integration = [
+    # CTAS 请求侧 Arrow 直灌（2026-09-15）：
+    # router 无条件填 data_arrow，消费端 decode 在 pks-executor/payload_formats 门后——
+    # 不拉起 = feature 断点（验证/执行侧已实现但 CTAS 生产端无条件写）
+    "pks-executor/payload_formats",
+]
 ai-native = ["pks-executor/ai-native", "pks-executor/vector-search", "pks-executor/fulltext", "pks-ai"]
 object-store = ["pks-storage/object-store"]
 experimental-cxl = ["distributed"]

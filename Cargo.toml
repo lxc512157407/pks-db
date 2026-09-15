@@ -184,7 +184,7 @@ object-store = ["dep:object_store", "dep:bytes", "object_store/aws", "object_sto
 # DataFusion 集成插件（docs/plan-datafusion-integration.md）：
 # 作为与 sql_compat 平行的插件存在，**只读**复用 PksDb 现有公开访问器，不改底层存储/执行核心。
 # 复杂 SQL（JOIN/子查询/聚合，无法转译 DSQP）走 DataFusion，简单 CRUD 仍走 DSQP（双路由）。
-datafusion-integration = ["dep:datafusion", "dep:async-trait", "dep:parquet", "dep:reqwest", "dep:secrecy", "dep:futures", "dep:simdutf8", "sql-compat", "pks-common/datafusion-integration", "pks-sql-compat/datafusion-integration", "pks-engine/datafusion-integration", "dep:pks-datafusion", "pks-datafusion/datafusion-integration", "pks-datafusion/sql-compat", "pks-mcp/datafusion-integration"]
+datafusion-integration = ["dep:datafusion", "dep:async-trait", "dep:parquet", "dep:reqwest", "dep:secrecy", "dep:futures", "dep:simdutf8", "sql-compat", "pks-common/datafusion-integration", "pks-sql-compat/datafusion-integration", "pks-engine/datafusion-integration", "dep:pks-datafusion", "pks-datafusion/datafusion-integration", "pks-datafusion/sql-compat", "pks-mcp/datafusion-integration", "pks-executor/payload_formats"]
 # DF55 升级摘出（table-providers 0.13 钉 DF54）：外挂数据源 PG/MySQL/SQLite，
 # 等上游 0.14 后回接进 datafusion-integration。
 external-tables = ["datafusion-integration", "dep:datafusion-table-providers", "pks-datafusion/external-tables", "dep:secrecy"]

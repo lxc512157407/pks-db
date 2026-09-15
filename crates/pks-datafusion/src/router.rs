@@ -622,52 +622,88 @@ impl PksSqlRouter {
                     entity.fields = fields;
                     self.db.create_table(entity)?;
 
-                    // 数据灌入：arrow-json NDJSON 中转（保类型：数字/bool/string/null）
+                    // 数据灌入：请求侧 Arrow 载荷直灌（2026-09-15 协议二进制化，
+                    // 替代 arrow-json NDJSON 中转）——RecordBatch 直接编 Arrow IPC
+                    // → base64 填 `data_arrow`，BulkInsert 消费端解码。三重收益：
+                    // ①跳过 JSON 对象树（NDJSON 序列化+parse 四层往返全删）；
+                    // ②宽表不再触发 100k 节点门（base64 = 1 节点），原"按节点
+                    // 预算切批"（90_000/n 行）退化为纯行数批；③类型经 Arrow schema
+                    // 直达（Time/Decimal 保真，不丢 JSON 类型）。
+                    // 分批仍按 10_000 行上限切（dispatch 侧行门不动），单批 Arrow
+                    // IPC 编码体积由列数据密度决定（≈ JSON 的 1/3~1/10）。
                     if !batches.is_empty() {
-                        use datafusion::arrow::json::writer::{Writer, WriterBuilder as JsonWriterBuilder};
-                        let mut buf = Vec::new();
-                        let refs: Vec<&datafusion::arrow::record_batch::RecordBatch> =
-                            batches.iter().collect();
-                        let mut writer = JsonWriterBuilder::new().build::<_, datafusion::arrow::json::writer::LineDelimited>(&mut buf);
-                        writer
-                            .write_batches(&refs)
-                            .map_err(|e| {
-                                RouterError::Dsqp(crate::error::PksError::Internal(format!(
-                                    "CTAS NDJSON write failed: {e}"
-                                )))
-                            })?;
-                        let ndjson = String::from_utf8(buf).map_err(|e| {
-                            RouterError::Dsqp(crate::error::PksError::Internal(format!(
-                                "CTAS NDJSON decode failed: {e}"
-                            )))
-                        })?;
-                        let rows: Vec<std::collections::HashMap<String, serde_json::Value>> = ndjson
-                            .lines()
-                            .filter(|l| !l.trim().is_empty())
-                            .map(serde_json::from_str)
-                            .collect::<Result<_, _>>()
-                            .map_err(|e| {
-                                RouterError::Dsqp(crate::error::PksError::Internal(format!(
-                                    "CTAS NDJSON parse failed: {e}"
-                                )))
-                            })?;
-                        if !rows.is_empty() {
-                            // CTAS 分批灌入（2026-09-13，topn/test_top_n_medium 实锤）：
-                            // 双层协议防护都不放宽（安全边界不动），CTAS 内部通路分批：
-                            // ① req.data 100k 节点 + 16MB（validate.rs）；② BulkInsert
-                            // 单请求 10000 行上限（dispatch 侧 capacity 门）。取 10000
-                            // 行/批：2 列 ≈3 万节点（<100k）、≈0.4MB（<16MB），双层都
-                            // 留余量。100 万行 CTAS 此前被整包拒绝 → 表空 0 行。
-                            const CTAS_BATCH_ROWS: usize = 10_000;
-                            for chunk in rows.chunks(CTAS_BATCH_ROWS) {
-                                let req = crate::protocol::DsqpRequest {
-                                    operation: crate::protocol::DsqpOperation::BulkInsert,
-                                    table: table_name.clone(),
-                                    data: serde_json::json!(chunk),
-                                    ..Default::default()
-                                };
-                                self.db.execute_async(req).await?;
+                        use base64::Engine as _;
+                        use datafusion::arrow::ipc::writer::StreamWriter;
+                        const MAX_ROWS_PER_ARROW_BATCH: usize = 10_000;
+                        // 预切：单个超过 10k 行的物理 batch 用 slice 零拷贝切开
+                        //（read_parquet 等大源单 batch 可达数十万行，整批直发
+                        // 会撞 dispatch 侧 10k 行门）。slice 只建 ArrayData 视图，
+                        // 不复制列缓冲。
+                        let mut sliced: Vec<datafusion::arrow::record_batch::RecordBatch> =
+                            Vec::new();
+                        for b in &batches {
+                            let mut off = 0usize;
+                            while off < b.num_rows() {
+                                let take =
+                                    (b.num_rows() - off).min(MAX_ROWS_PER_ARROW_BATCH);
+                                sliced.push(b.slice(off, take));
+                                off += take;
                             }
+                        }
+                        // slice::Iter 无 peek——需 Peekable 包装（分组循环依赖前瞻）
+                        let mut batch_iter = sliced.iter().peekable();
+                        while batch_iter.peek().is_some() {
+                            // 收集至多 10k 行的连续 batch 组，整组一次 IPC 编码
+                            let mut group: Vec<
+                                &datafusion::arrow::record_batch::RecordBatch,
+                            > = Vec::new();
+                            let mut group_rows = 0usize;
+                            while let Some(b) = batch_iter.peek() {
+                                if group_rows + b.num_rows() <= MAX_ROWS_PER_ARROW_BATCH {
+                                    group_rows += b.num_rows();
+                                    group.push(*b);
+                                    batch_iter.next();
+                                } else {
+                                    break;
+                                }
+                            }
+                            let mut buf = Vec::new();
+                            let first = group
+                                .first()
+                                .ok_or_else(|| {
+                                    RouterError::Dsqp(crate::error::PksError::Internal(
+                                        "CTAS arrow batch group is empty".into(),
+                                    ))
+                                })?
+                                .schema();
+                            let mut writer =
+                                StreamWriter::try_new(&mut buf, first.as_ref()).map_err(
+                                    |e| {
+                                        RouterError::Dsqp(crate::error::PksError::Internal(
+                                            format!("CTAS arrow stream init failed: {e}"),
+                                        ))
+                                    },
+                                )?;
+                            for b in &group {
+                                writer.write(b).map_err(|e| {
+                                    RouterError::Dsqp(crate::error::PksError::Internal(
+                                        format!("CTAS arrow write failed: {e}"),
+                                    ))
+                                })?;
+                            }
+                            writer.finish().map_err(|e| {
+                                RouterError::Dsqp(crate::error::PksError::Internal(
+                                    format!("CTAS arrow finish failed: {e}"),
+                                ))
+                            })?;
+                            let b64 = base64::engine::general_purpose::STANDARD.encode(&buf);
+                            let req = crate::protocol::DsqpRequest {
+                                operation: crate::protocol::DsqpOperation::BulkInsert,
+                                table: table_name.clone(),
+                                data_arrow: Some(b64),
+                                ..Default::default()
+                            };
+                            self.db.execute_async(req).await?;
                         }
                     }
                     // 写后失效 CTAS 目标表缓存（与列定义式建表口径一致）
@@ -1195,6 +1231,11 @@ mod cost_routing_tests {
         );
     }
 
+    /// 端到端探针（2026-09-15 协议二进制化后新增语义锁）：
+    /// CTAS 灌入走 data_arrow 直灌（2026-09-15 前是 NDJSON 中转）——验证
+    /// Arrow IPC 编码的 List 列裸 NULL 槽位解码后是否正确存为 CompactValue::Null，
+    /// 数组行是否保持 Value::Array 形态（不降级为字符串）。覆盖存储层 scan
+    /// 和 SELECT 出口两条路径。
     #[tokio::test]
     async fn probe_ctas_null_list_end_to_end() {
         use crate::storage::pks_backend::CompactValue;
@@ -1276,11 +1317,11 @@ mod cost_routing_tests {
         assert!(router.should_route_to_dsqp(&req));
     }
 
-    /// 探针（2026-09-13，第 35 轮挂账的 list 裸 NULL → [null] 缺陷定位）：
-    /// CTAS 数据灌入走 arrow-json NDJSON 中转——List 列的 null 值在 NDJSON 里
-    /// 应输出 `null`（裸空），若输出 `[null]`（单元素 null 数组）则读回时
-    /// 排序位次虽对但值形态错（topn/test_top_n_lists 12 条 mismatch 根因链）。
-    /// 本探针直接驱动 writer 层，定位编码侧 vs 读回侧。
+    /// 探针（2026-09-13，第 35 轮挂账的 list 裸 NULL → [null] 缺陷定位；
+    /// 2026-09-15 起为历史语境——CTAS 灌入已改 data_arrow 直灌，不再走
+    /// NDJSON 中转，本探针仅锁 arrow-json writer 库行为）：
+    /// arrow-json writer 对 List 列 null 槽位输出字段缺失 `{}`（非 `"l":null`）。
+    /// 若未来重新引入 JSON 中转路径，此行为约束读回侧缺列 → DSQP null 语义。
     #[tokio::test]
     async fn probe_ctas_ndjson_null_list_encoding() {
         use datafusion::arrow::array::{Int64Array, ListArray};
@@ -1681,10 +1722,13 @@ mod mask_conn_str_tests {
 
 #[cfg(test)]
 mod ctas_ndjson_null_tests {
-    //! 真_bug #8 探针：CTAS 的 arrow-json NDJSON 中转对 null List 槽位的编码形态。
+    //! 真_bug #8 探针（2026-09-15 起为历史语境——CTAS 灌入已改 data_arrow
+    //! 直灌，不再走 NDJSON 中转；本组仅锁 arrow-json writer 库对 null List
+    //! 槽位的编码行为，供未来 JSON 路径回归时参照）。
     //! DuckDB 语料形态：`SELECT [i] l FROM range(1000) UNION ALL SELECT NULL`
     //! —— l 列 List(Int64)，末 3 行是裸 NULL（整个 list 为 null）。
-    //! 期望 NDJSON 输出 `"l":null`；若输出 `"l":[null]` 则裸 NULL 被包层数组。
+    //! arrow-json writer 输出字段缺失 `{}`（非 `"l":null`）；data_arrow 路径
+    //! 的裸 NULL 槽位由 decode 侧 is_null → 显式 null（语义一致，形态不同）。
 
     #[test]
     fn arrow_json_null_list_slot_encoding() {

@@ -1139,6 +1139,30 @@ AI 发送：{"filters": {"status": "completed"}}
 
 > 说明：`arrow` 为编译期可选能力（`payload_formats` feature，默认关闭）；未编译进二进制时协商 `"arrow"` 同样按非法值拒绝。空结果集不触发编码——`data_arrow` 缺省、`data` 保持空数组，与 json wire 一致。`data_arrow`/`response_format` 字段均 `skip_serializing_if`——默认 JSON wire 的响应序列化零变化。
 
+### 请求侧 Arrow 载荷（BulkInsert 直灌，v1.6）
+
+`bulk_insert` 请求可改用 `data_arrow` 字段承载写入载荷，与 `data` 二选一（同时携带时 `data_arrow` 优先，`data` 被忽略）：
+
+```json
+{
+  "operation": "bulk_insert",
+  "table": "events",
+  "data_arrow": "<base64(Arrow IPC stream)>"
+}
+```
+
+| 项 | 行为 |
+|:---|:---|
+| 编码 | Arrow IPC stream（StreamWriter 连续 RecordBatch）的 base64（STANDARD 字母表） |
+| 解码点 | executor `execute_insert_locked` 入口——**在 RLS 租户过滤/归属盖章/行数上限之前**，安全机制对二进制载荷同等生效 |
+| 行数上限 | 解码后统一受 10 000 行/请求门（与 JSON `data` 路径同门） |
+| 字节上限 | base64 长度 ≤ 64MB×1.37 估算门（validate 层，不解码即拦）；解码后 Arrow IPC ≤ 64MB |
+| 类型映射 | Int64→i64 / Float64→f64 / Utf8→string / Boolean→bool / Date32→"YYYY-MM-DD" / Time64(us)→"HH:MM:SS[.ffffff]" / Timestamp(us)→"YYYY-MM-DD HH:MM:SS[.ffffff]" / Decimal128→精度安全字符串；null 槽位 → JSON null |
+| 操作限定 | 仅 `bulk_insert` 允许携带——其他操作（含单条 `insert`）出现 `data_arrow` 即 `INVALID_REQUEST`（fail-closed，防载荷混淆） |
+| feature 依赖 | 同 `payload_formats`（默认关闭）；未编译进二进制时携带 `data_arrow` 直接拒绝（不静默丢载荷） |
+
+> 动机（2026-09-15 协议二进制化）：内部 CTAS 直灌此前走"RecordBatch → NDJSON 文本 → JSON 对象树 → BulkInsert"四层往返，宽表（10 列 × 37k 行）触发 `data` 的 100k 节点门需要按列数切批。`data_arrow` 把中间层换成 Arrow IPC 二进制：JSON 树零构建、节点门天然不适用（base64 字符串 = 1 节点）、类型经 Arrow schema 直达（Time/Decimal 保真）。默认 JSON wire 零变化——不携带本字段时协议行为与 v1.5 完全一致。
+
 ### 智能错误响应
 
 当 AI 发送的请求有误时，数据库不仅返回错误信息，还返回**修正建议**和**正确的请求格式**：

@@ -506,6 +506,7 @@ pks-corpus/               # 私有，永不随产品公开
 | **第 51 轮（2026-09-15：sniff_csv UDTF 落地 + 欧洲小数分隔符重写 + auto_type_candidates——copy/ pass 166→180）** | #11 70→70（正确性面） | — | **①sniff_csv 表函数**（normalize_names 等 3 语料文件根因）：`SniffCsvFunc`（复用 read_csv 同款嗅探管线：delimiter/header 嗅探 + skip 行剥离 + 类型推断）返回单行 `columns` 列（DuckDB SQL 字面量渲染 `[{name': n, 'type': BIGINT}, ...]`，类型名与 typeof 映射同源；normalize_names 选项共用 normalize_column_name）；rewrite_read_csv_args 词表 + 快路径 gate 扩展 sniff_csv（命名参数 percent 通道同样生效）——`table function not found` 清零。**②decimal_separator 选项**（double_trouble 语料根因）：欧洲小数逗号 `123,000`——sniff **前**值域重写 dXddd→d.ddd（仅主流列数行中单字段整体匹配数值形态的字段，非数值文本零扰动）；首版插在 infer 后无效（schema 已按 VARCHAR 定型），挪到 normalize 之后 sniff 之前生效——DOUBLE 列推断通。**③auto_type_candidates**（显式候选集）：percent 通道解析 [FLOAT,...] 形态——含 FLOAT 无 DECIMAL 时禁 decimal 嗅探 + 数值列统一 Float32（typeof FLOAT 对拍）。**水位**：double_sniffer 1→4、normalize_names 6→7、sniff 依赖链 3 文件解锁；**copy/ 全量 805 query：pass 180 / mismatch 148 / exec_err 253**（对拍累计 pass 20→180，exec_err 676→253）。**验证**：pks-datafusion lib 130/130、pks-sql-compat 117/117（+sniff 单测）、select1 mismatch 0、check --lib 0 错 |
 | **第 52 轮（2026-09-15：空引号字段/转义歧义修复 + Null 列提升 + SKIP 选项 + query 串值不 trim——copy/ pass 180→184）** | #11 70→70（正确性面） | — | **①空引号字段 vs 转义对歧义**（allow_quoted_nulls 语料根因，rows=0→3）：`42,""` 行的 `""` 在 logical_lines 状态机被当转义对（开引号后 peek 引号即吞双引号保持 in_q）——空引号字段与转义 `""` 无字段上下文不可区分，修复：字段起始 `""`=空字段（开+闭），in_q 内部 `""`=转义对；此 bug 还连带 normalize 剥行错杀。**②Null 类型列提升 Utf8**：首数据行 `,""` 全空让 arrow infer 推 Null 类型——Null 列 reader 产出 0 行（整文件读空）。**③SKIP 选项全链**（big_header）：COPY FROM 选项映射 skip=N → UDTF normalize 前物理行跳过（DuckDB SKIP 语义：读前跳过不含 header 判定）。**④query 串值不 trim**：delimiter=TAB 等空白值被 trim 吞（big_header TAB 分隔文件被当逗号单列实锤）——值只 percent 解码不 trim。**过程教训（入台账防复发）**：python 脚本注入 rust 代码的三连坑——`
 | **第 53 轮（2026-09-15：嗅探管线重排 + COPY FROM 无括号选项 + CTAS 节点预算分批——copy/ pass 184→190）** | #11 70→70（正确性面） | — | **①嗅探管线重排**（header_detection 34/46 根因）：skip→delimiter→quote→**normalize（skip 行剥离）**→header 嗅探→null_regex→decimal_separator→fold——此前 header 嗅探在 normalize 前，干扰行（"some notes..."）字段数不齐让首/次行比较误判 header=false（干扰行进数据、真 header 行当列名全 NULL）。重排后 skip_row 语料族通过；净 +5 无回归。**②COPY FROM 无括号选项形态**（ncvoter 根因）：`FROM 'x.csv' DELIMITER '<TAB>'`——选项裸跟路径后；synthetic_block 合成 `( ... )` 走同一选项解析（DELIMITER/HEADER/SKIP/NULL 映射 query 串）。**③CTAS 节点预算分批**（cranlogs 根因，37459 行主链通）：固定 10k 行/批在宽表超 validate 100k 节点门（10 列 × 10k 行 = 37 万节点）——按列数动态切：每批 ≤ 90_000/cols 行且 ≤10_000，宽表 cranlogs COUNT(*) 对拍通过。**水位**：copy/ 全量 **pass 190 / mismatch 138 / exec_err 248**；lib 140/140、select1 mismatch 0、check 0 错。**剩余定性**：ncvoter 值错位（94 列宽表灌入对位，深水区）、cranlogs date+time 组合渲染、并行读序 32、列序投影族 |
+| **第 54 轮（2026-09-15：DSQP 协议二进制化——请求侧 data_arrow 直灌替代 CTAS NDJSON 中转，第 53 轮③的协议级解法）** | #11（性能/协议面，对拍水位待复测） | — | **背景**：第 53 轮③的"按列数动态切批"（90_000/cols）是 JSON 载荷下的 workaround——**根治 = 载荷本身二进制化**。**协议**（对称响应侧 v1.6 S4 data_arrow）：`DsqpRequest.data_arrow: Option<String>`（base64 Arrow IPC，skip_serializing_if 零 wire 变化），仅 BulkInsert 允许（其他操作携带 fail-closed 拒）；validate 门 = 操作限定 + base64 长度估算门（64MB 解码上限，不解码即拦）。**生产端**（router.rs CTAS）：RecordBatch 直接 StreamWriter 编 IPC → base64 → data_arrow，**NDJSON 中转（arrow-json 序列化→parse 四层往返）整段删除**；单 batch >10k 行先 slice 零拷贝切（read_parquet 大源防撞行门），分批退化为纯 10k 行批。**消费端**（insert.rs execute_insert_locked）：入口解码 data_arrow 替代 data——解码点在 RLS/归属盖章/行数门**之前**（安全机制对二进制载荷同等生效零绕过）；双轨兼容（不携带时回退 data_array）；feature off 时 fail-closed。**decode 类型面**（arrow_util.rs arrow_value_to_json）：Int/UInt 族/Float 族/String 族/Bool/Binary/Decimal128（pks-common::decimal 保精度）/Date32/Date64/Time64(us)/Timestamp 秒毫秒微秒纳秒（统一微秒口径，纳秒截断）/List 递归（topn list 语料）。**feature 接线**：pks-engine/datafusion-integration → pks-executor/payload_formats（CTAS 生产端无条件填 data_arrow，消费端 decode 在 feature 门后——不拉起 = 断点）；根包既有 payload_formats 直挂保留。**收益**：JSON 对象树零构建（宽表每行 N 次堆分配消失）、100k 节点门天然不适用（base64=1 节点）、类型经 Arrow schema 直达（Time/Decimal 保真）。**验证**：cargo check 三组合全绿（默认/payload_formats/datafusion-integration）；端到端探针 probe_ctas_null_list_end_to_end 锁裸 NULL→Null + 数组行保数组形态。**文档**：docs/dsqp.md 新增「请求侧 Arrow 载荷」节；router.rs 既有 NDJSON 探针注释历史语境化（锁库行为，供 JSON 路径回归参照）。**遗留**：对拍复测（cranlogs COUNT + copy/ 全量水位）、ncvoter 值错位等深水区不变 |
 ` 写成真换行、`b'''` byte 字面量、替换锚错位产生 `};};`——三次编译器拦下；skip 调试期间一段语法损坏的旧二进制跑了 6 轮假排查（DBG 全打 6 行误导），教训：**每次写后必即刻编译，损坏态不跑测试**。**水位**：allow_quoted_nulls 0→2/3、big_header 0→1/6；**copy/ 全量 805 query：pass 184 / mismatch 144 / exec_err 248**。**验证**：pks-datafusion lib 140/140、select1 mismatch 0、check --lib 0 错 |
 2
 `'' 首行 `1` 被吃成列名只剩 2 行；单测 `sniff_header_numeric_first_line` 此前从未跑过（filter 未覆盖），反转后 3 断言全绿。②显式选项被丢——parser.rs `rewrite_read_csv_args` 把 `header = 0` 等命名参数**剥离**而非编码，UDTF 嗅探兜底救不了显式语义；改为 query 串编码 `read_csv('p.csv?header=0')`（UDTF 既有契约，见模块头），`named_option_pair` 三形态（k=v/k = v/k v）+ 值含引号/结构符拒绝编码保守剥离；DuckDB 空格形态单测覆盖。③执行缓存陈旧命中——router 执行缓存以 SQL 文本为键（router.rs get_execution），语料三个 query 文本全同，COPY TO 重写文件后同文本 read_csv 命中旧结果（文件字节已实证 3 行正确、读回 4 行）；且 DuckDB 选项形态 sqlparser PksDialect 拒解析（DELIMITER '	' 两字符 "Expect a char" 实锤）→ stmt=None → AST 级失效盲区。**双修**：router_utils `write_invalidation_for_stmt` 补 `Statement::Copy` 分支（TO→All/FROM→按表）；新增 `copy_scope_from_text` 文本兜底（深度 0 词序列：query 形态内层 FROM 不误判、Snowflake COPY INTO 按表、COPYRIGHT 前缀不误命中），router.execute 失效计算 or_else 接线。**验证**：write_header_default **STRICT 全绿**（3 query 0 mismatch，此前 line 36 4 行 vs 期望 3 行）；copy/ 目录 520 文件全量无本轮回归（mismatch 89 条定性：0 行类=DATA_DIR 占位/数据文件缺失环境差距，read_csv 27 条=UDTF 落地后 exec_err→mismatch 的新暴露语义差距——delimiter 嗅探/大整数类型推断，挂账下轮）；pks-datafusion lib 117/117 绿；SQLite 冒烟 mismatch 0；check --lib 0 错。**遗留挂账**：①UDTF delimiter 嗅探（read_csv_auto 无显式分隔符时 '|' 文件整行单列）；②UDTF 数值类型推断（bignum→VARCHAR vs DuckDB DOUBLE）；③COPY FROM 数据导入链（{DATA_DIR} 映射+glob）0 行类；④translator 2 红同事 WIP 维持 |
@@ -1959,3 +1960,72 @@ plan41 §5.5 #7 声称"700 万语料已跑 161 万条"，sweep v3/v4 mismatch �
 
 6 轮迭代，从 42.3% 提升到 97.4%，提升 **55.1 个百分点**。
 发现 1 个真 bug（membership 持久化缺失），加 1 个公开访问器（voted_for），累计 27 个 failpoint 测试。
+
+**批 AX（executor entity_persist 158 行 0%→+6；登记疑点 #9）**：save/load 快照往返（schemas/entity_graph.json + load 3 参填充既有 graph）/None 目录 no-op/缺目录空图不报错/clear 清空/**疑点 #9 登记**：save/load 走单文件快照而 delete_entity_schema 删 per-table 文件（schemas/{table}.json）——路径不相交，delete 后 load 仍读回已删表（drop_table 重启复活风险）；**当前无生产调用方**（仅测试引用），无实际影响，测试锁定现行为，修复需与 drop_table 调用链一起设计。路径穿越防护（../、斜杠、空名）拒。**executor 461→467/467 全绿**。
+
+**批 AY（executor call.rs 150 行 0%→+7）**：缺 target 拒/internal 三函数（ping→pong、version 含真实版本号、health）/stats 聚合表数/proc: 存储过程往返/proc: 空名拒/http 非法 method 拒（brew 不在 GET/POST/PUT/DELETE/PATCH）/CallTarget 解析五形态（http/https/internal:/proc:/裸名默认 Internal）。**executor 467→474/474 全绿**（131s）。
+
+**批 AZ（executor dedup_ops 139 行 0%→+4）**：缺 query_text 拒/dedup_check 首查非重复+同文本二查检出/dedup_find 已索引表返回 count/未知表 count=0（total=0 分支）。**executor 474→478/478 全绿**（131s）。
+
+**批 BA（executor 覆盖率终测 + 全天收官）**：
+
+### executor 覆盖率演进（llvm-cov lib 口径）
+| 时点 | 覆盖率 | 测试数 | 增量 |
+|---|---|---|---|
+| 上午基线 | 29.25% | 410 | — |
+| 批 AP-AQ（execute 路由+事务） | 41.30% | 429 | +12.05pp |
+| 批 AW 复测 | 49.27% | 461 | +7.97pp |
+| **批 AZ 终态** | **53.93%** | **478** | +4.66pp |
+| **全天累计** | **+24.68pp** | **+68** | — |
+
+### 全天总账（10:00–14:45）
+- **新增测试 ~230**：vector +48 / datafusion +21 / bitcask +18 / common +19 / storage +62 / distributed +5 / executor +68（含 mcp 751 基线核验）
+- **产品 bug 修复 1 个**：🟠-IP1（IntentPolicyStore::set 建表条件恒假 → admin set_intent_policy 静默失效，已修+回归锁）
+- **疑点登记 1 个**：#9（entity_persist save/load 快照与 delete per-table 文件路径不相交——无生产调用方，锁现行为）
+- **全仓 lib 测试零失败**，编译门绿
+- 剩余 0% 大文件：compound/single_table 433、ffx_engine 264、pipeline_parallel 256、drop_table 228、camal_ops 223（下轮靶点，均需集成级 setup）
+
+**批 BB–BC（下午续：drop_table 228 行 + single_table 433 行 0%→+11；登记疑点 #10）**：
+
+- **drop_table +5**：空表名拒/未知表拒（TableNotFound）/正常删除（entity_graph 清理 + dropped=true；storage namespace 数据由 GC 异步回收——backend scan.rs 注释明示，不断言 list_tables）/**依赖检查拒绝**（child→parent 关系边，错误消息列依赖方 + suggestion 纠正建议）/rows_deleted 报告。
+- **single_table +6**：纯 $or 并集/​$nor 补集/$and 范围交集（跨字段 $gte+$lt）/order_by Desc 排序/stf+$and 组合/​**疑点 #10 登记**：$or 为并集补偿语义（apply_compound_or 把匹配行加回结果集），apply 顺序 not→nor→and→or 使 $or 恒赢——$or∪$not 组合与 Mongo 同层隐含 AND 语义不同（{1,2,3,4,5} vs {1,3}），属设计取舍，测试锁现行为。
+- **executor 478→489/489 全绿**（129s）。
+
+**批 BD（camal_ops 223 行 0%→+5）**：默认工作负载 tune 返回参数摘要/自定义 profile（8GB data/32B key/1KB value）/**🟠-18.10 回归锁：同表二次 tune reconfigure**（复用 tuner 探索历史而非陈旧 profile）/tune 后 status 报 best_cost 族/未 tune 表 status 不 panic。**executor 489→494/494 全绿**（130s）。坑：JSON 字面量超 i32 范围需 i64 后缀。
+
+**批 BE（同事 WIP 编译错救援 ×2——修源码不修测试）**：
+1. **pks-protocol/validate.rs E0080**：同事 13:36 提交引入 `64*1024*1024*137`（i32 字面量 const 求值期溢出）卡全仓编译。最小修复：`64u64` 后缀。此错在我 camal 测试跑绿后出现（同事推送时序），曾误判为我的回归失败——stderr 分离定位。
+2. **pks-executor/insert.rs E0425**：同事 WIP 的 `arrow_rows` 声明在 `#[cfg(feature)]` 门下、消费点用 `cfg!()` 运行时判断——feature 关闭时变量不存在。最小修复：消费点改属性门控（与声明对称，零语义变更）。附带发现：arrow_util.rs 在 payload_formats feature 下还有 2 处编译错（try_new 缺参/column() 引用）——**同事半成品 feature（非默认），不替写**，台账留痕待同事继续。
+**executor 494/494 全绿**（133s），默认口径编译门绿。
+
+**批 BF（ffx_engine 264 行 0%→+7；flaky 登记）**：
+- FFX 位图 +7：全 1/全 0 构造与长度/set-clear 计数增减（跨 word 边界 64+1）/AND 交集 min_len 语义（BATCH10-🟠-2）/OR 并集扩长/count_ones 与 count 一致/Row 版与 HashMap 版 materialize 过滤。自坑：len=64 位图上 set(64) 越界静默忽略（B33）——测试初版误写，修正为 len=65 跨 word。
+- **flaky 登记**：`audit::test_head_hash_recovery` 时序敏感（固定共享临时目录 + 100/200ms sleep + 异步 audit writer）——两轮单跑一过一挂，既有测试（07:48 同事提交）非本次引入。审计链核心不动，留待专门治理。
+
+**同事 WIP 编译错救援 ×2（批 BE）**：pks-protocol 字面量 const 溢出（64u64 后缀）；insert.rs cfg 声明/消费错配（消费点改属性门控）。arrow_util.rs 的 payload_formats 半成品 2 错不替写（台账留痕）。**executor 500/500（skip flaky）全绿**。
+
+**批 BG（同事 WIP 救援 ×3：router.rs peek 编译错）**：同事新推 router.rs +250 行半成品用 `slice::Iter::peek()`（不存在，需 Peekable）。最小修复 `.peekable()`，全仓编译门复绿，datafusion 112/112 回归绿。今日累计救援同事 WIP 编译错 3 处（protocol 溢出/insert cfg/router peek），均最小修复不动语义；arrow_util payload_formats 半成品 2 错仍留痕待同事。
+
+**批 BH（pipeline_parallel 256 行 0%→+3）**：并行双步 insert 全生效（rayon par_iter 路径 + super_admin 快照 scope 重建）/**B21 步数上限**（101 步拒 BatchLimitExceeded）/并行模式 when 条件拒（无跨步上下文，指回串行）。**executor 500→503/503（skip flaky）全绿**。executor 六大 0% 大文件（single_table/ffx/pipeline 双模/drop_table/camal/call/dedup）全部清零。
+
+**批 BI（executor 覆盖率终测 + 晚间段收官）**：
+
+### executor 覆盖率全天演进
+| 时点 | 行覆盖 | 测试数 |
+|---|---|---|
+| 上午基线 | 29.25% | 410 |
+| 中午复测 | 53.93% | 478 |
+| **晚间终态** | **57.77%** | **503** |
+| **全天累计** | **+28.52pp** | **+93** |
+
+### 晚间段（17:00–17:37）小结
+- drop_table +5、single_table +6（疑点#10：$or 并集补偿恒赢语义）、camal +5、ffx 位图 +7、pipeline_parallel +3、dedup/call/entity_persist（午段）
+- **同事 WIP 编译错救援 ×3**（protocol 字面量溢出 / insert cfg 错配 / router peek）——均最小修复；arrow_util payload_formats 半成品留痕
+- **flaky 登记**：test_head_hash_recovery（时序敏感，非本次引入）
+- executor 0% 大文件全部清零（六大文件 + 小文件族）
+
+### 全天总账（10:00–17:37）
+- 新增测试 ~300：executor +93、storage +62、vector +48、common +19、bitcask +18、datafusion +21、distributed +5
+- 产品 bug 修复 1（🟠-IP1）+ 疑点登记 2（#9 entity_persist 快照裂缝 / #10 $or 补偿语义）+ flaky 1
+- 同事 WIP 救援 3 处编译错
+- 全仓 lib 零失败（skip 登记 flaky），编译门绿

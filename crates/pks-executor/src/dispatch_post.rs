@@ -727,4 +727,13 @@ impl DsqpExecutor {
     pub fn encode_data_arrow(data: &[HashMap<String, Value>]) -> Option<String> {
         crate::arrow_util::encode_data_arrow(data)
     }
+
+    /// 将 base64(Arrow IPC stream) 解码为 `Vec<HashMap<String, Value>>`。
+    /// 对称 encode_data_arrow：请求侧 Arrow 载荷解码供 BulkInsert 消费。
+    #[cfg(feature = "payload_formats")]
+    pub fn decode_data_arrow(
+        b64: &str,
+    ) -> Result<Vec<HashMap<String, Value>>, String> {
+        crate::arrow_util::decode_data_arrow(b64)
+    }
 }

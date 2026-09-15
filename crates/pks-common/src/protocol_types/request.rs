@@ -26,6 +26,15 @@ pub struct DsqpRequest {
     /// 操作数据：对象=单条操作，数组=批量操作
     #[serde(default = "default_data")]
     pub data: Value,
+    /// 请求侧 Arrow 载荷：base64(Arrow IPC stream)（对称响应侧 `data_arrow`）。
+    ///
+    /// 仅 BulkInsert 支持：存在时 executor 解码为行集**替代** `data`（data 保持
+    /// 缺省空对象，wire 零变化）。二进制载荷不走 JSON 节点计数（base64 字符串
+    /// = 1 节点），宽表大批量灌入不再触发 100k 节点门；解码后仍受 10k 行门
+    /// 与 16MB data 门之外的独立字节门（MAX_DATA_ARROW_SIZE）约束。
+    /// 非 BulkInsert 操作携带本字段 → `INVALID_REQUEST`（fail-closed，防载荷混淆）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_arrow: Option<String>,
     /// 更新模式：PATCH（增量合并）/ PUT（全量替换），默认 PATCH
     #[serde(default)]
     pub update_mode: UpdateMode,
@@ -266,6 +275,7 @@ impl Default for DsqpRequest {
             filters: HashMap::new(),
             fields: HashMap::new(),
             data: Value::Object(serde_json::Map::new()),
+            data_arrow: None,
             update_mode: UpdateMode::default(),
             via: HashMap::new(),
             pagination: None,
