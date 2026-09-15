@@ -240,3 +240,11 @@ plugin-core 低带扫描：无 <60% 大文件（89.5% 健康分布）。
 **覆盖率复测落地**：storage 57.89→**63.12%**（+5.23pp）、bitcask 68→**71.60%**、executor →**66.20%**。
 
 **语义新增**：update_row 按 HashMap 名更新（非列序）/🔴-13 buffer 直改防块膨胀双路径锁/plan32 W2.5 零列 chunk 形态/RangeHint 三层嵌套构造/secure_record 九字段 v2 布局/selector fail-fast 双 feature 口径。
+
+**批 EV（graph tongyi 插件元数据 +1）**：插件名 "embedding:tongyi.dashscope"/Embedding 分类。**graph 246/246 全绿**。tongyi 网络面（DashScope API 调用）不投——外部依赖。auto_embed/provider 39.7% 留下轮。
+
+**批 EW（auto_embed/provider +4）**：FNV-1a 标准测试向量（空串=offset basis/"a" 已知值）与雪崩/**🔴-2 固定 salt 跨实例确定性**（重启后持久化向量可比性——审计 26 修复锁）/文本区分度/维度精确+归一化（|norm-1|<1e-4）。**graph 250/250 全绿**。
+
+**批 EX（fulltext adaptive 分词 +4）**：词典词整词切出/新词发现-晋升全生命周期（**发现粒度实锤：bigram 二字窗口**——区块/块链，非三字整词）/低频噪声过滤/空串与 ascii 空格切分。**fulltext 65/65 全绿**。
+
+**批 EY（aho_corasick +4）**：最长匹配优先（数据库 ≠ 数据 前缀竞争）/跨文多命中/无匹配空/fail_links 幂等重建。**fulltext 69/69 全绿**。
