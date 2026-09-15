@@ -271,7 +271,7 @@ impl ReplicationCoordinator {
     /// 2. prev_log_index <= commit_index：已 commit 的条目 term 隐含匹配（Raft 保证已 commit 不可撤）
     /// 3. prev_log_index > commit_index：查本地 term_for_index 与 prev_log_term 比较；
     ///    无 log_store（纯内存模式）则用 next_log_index 判定（按顺序 apply 保证 index 连续）。
-    fn check_prev_log_match(
+    pub(crate) fn check_prev_log_match(
         prev_log_index: u64,
         prev_log_term: u64,
         commit_index: u64,

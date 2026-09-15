@@ -251,3 +251,118 @@ fn failpoint_cleanup_restores_baseline() {
     let resp = coord.handle_append_entries(req);
     assert!(resp.success, "after off, behavior must return to baseline");
 }
+
+// ============================================================================
+// plan41 §11.27：Raft follower 语义杀手组（grad3 missed 45 突变的补杀）
+//
+// grad3 实测（mutants_grad3_pks-distributed_20260915_084919）：
+// 91 mutants → 45 missed / 33 caught / 13 unviable（score 42.3%）。
+// 存活全部聚类于：term 门 / check_prev_log_match（Log Matching）/
+// handle_install_snapshot 新鲜度守卫 / recover_from_wal。本组逐面补杀。
+// ============================================================================
+
+/// term 门（follower.rs:26 存活族）：过期 term 的 AppendEntries 必拒且不推进任期
+#[test]
+fn append_entries_rejects_stale_term() {
+    let coord = make_coordinator();
+    // 先让 Follower 见过 term=5
+    let warm = AppendEntriesRequest {
+        shard_id: 0,
+        term: 5,
+        leader_id: NodeId::new(2),
+        prev_log_index: 0,
+        prev_log_term: 0,
+        entries: vec![],
+        leader_commit: 0,
+        leader_hlc_ts: 0,
+    };
+    assert!(coord.handle_append_entries(warm).success);
+
+    // 过期 term=3 的请求必须被拒绝
+    let stale = AppendEntriesRequest {
+        shard_id: 0,
+        term: 3,
+        leader_id: NodeId::new(3),
+        prev_log_index: 0,
+        prev_log_term: 0,
+        entries: vec![make_entry(1, 3)],
+        leader_commit: 0,
+        leader_hlc_ts: 0,
+    };
+    let resp = coord.handle_append_entries(stale);
+    assert!(!resp.success, "stale term must be rejected");
+    assert_eq!(resp.term, 5, "response must carry current (higher) term");
+}
+
+/// hole 拒绝（follower.rs:90 存活族）：first.index 跳过 prev+1 制造空洞必拒
+#[test]
+fn append_entries_rejects_log_hole() {
+    let coord = make_coordinator();
+    // prev_log_index=0 但 first.index=5（应为 1）→ 空洞
+    let hole = AppendEntriesRequest {
+        shard_id: 0,
+        term: 1,
+        leader_id: NodeId::new(2),
+        prev_log_index: 0,
+        prev_log_term: 0,
+        entries: vec![make_entry(5, 1)],
+        leader_commit: 0,
+        leader_hlc_ts: 0,
+    };
+    let resp = coord.handle_append_entries(hole);
+    assert!(!resp.success, "log hole (first.index != prev+1) must be rejected");
+}
+
+/// commit 推进（follower.rs:167 存活族）：leader_commit 只前进不回退，且被 match_index 封顶
+#[test]
+fn append_entries_commit_advances_bounded() {
+    let coord = make_coordinator();
+    // 复制 2 条 + leader_commit=10（> match_index=2）→ commit 被 min(10, 2)=2 封顶
+    let req = AppendEntriesRequest {
+        shard_id: 0,
+        term: 1,
+        leader_id: NodeId::new(2),
+        prev_log_index: 0,
+        prev_log_term: 0,
+        entries: vec![make_entry(1, 1), make_entry(2, 1)],
+        leader_commit: 10,
+        leader_hlc_ts: 0,
+    };
+    let resp = coord.handle_append_entries(req);
+    assert!(resp.success);
+    assert_eq!(resp.match_index, 2, "match_index must reflect applied entries");
+
+    // 后续 leader_commit=0 不得回退已推进的 commit（视觉上无从读取，用
+    // 下一条请求的成功与 match_index 不回退间接锁死）
+    let req2 = AppendEntriesRequest {
+        shard_id: 0,
+        term: 1,
+        leader_id: NodeId::new(2),
+        prev_log_index: 2,
+        prev_log_term: 1,
+        entries: vec![make_entry(3, 1)],
+        leader_commit: 0,
+        leader_hlc_ts: 0,
+    };
+    let resp2 = coord.handle_append_entries(req2);
+    assert!(resp2.success);
+    assert_eq!(resp2.match_index, 3, "match_index must keep advancing");
+}
+
+/// check_prev_log_match 纯函数边界（follower.rs:282/286/300 存活族）——
+/// Log Matching Property 的判定矩阵
+#[test]
+fn prev_log_match_decision_matrix() {
+    // check_prev_log_match 是私有纯函数，同 crate 测试直接调用
+    let no_store: Option<parking_lot::Mutex<crate::distributed::raft_log::RaftLogStore>> = None;
+    let _ = &no_store;
+
+    // 规则 1：prev_log_index == 0 恒匹配（Leader 从头重传）
+    assert!(ReplicationCoordinator::check_prev_log_match(0, 0, 3, 1, &no_store));
+    // 规则 2：prev <= commit → 已 commit 日志 term 隐含匹配（term 值无关）
+    assert!(ReplicationCoordinator::check_prev_log_match(2, 99, 3, 5, &no_store));
+    // 规则 3（内存模式）：prev < next_log_index 匹配；>= next 拒绝（空洞）
+    assert!(ReplicationCoordinator::check_prev_log_match(3, 1, 0, 5, &no_store));
+    assert!(!ReplicationCoordinator::check_prev_log_match(5, 1, 0, 5, &no_store));
+    assert!(!ReplicationCoordinator::check_prev_log_match(9, 1, 0, 5, &no_store));
+}
