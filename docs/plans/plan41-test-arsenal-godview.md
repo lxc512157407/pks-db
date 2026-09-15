@@ -248,3 +248,28 @@ plugin-core 低带扫描：无 <60% 大文件（89.5% 健康分布）。
 **批 EX（fulltext adaptive 分词 +4）**：词典词整词切出/新词发现-晋升全生命周期（**发现粒度实锤：bigram 二字窗口**——区块/块链，非三字整词）/低频噪声过滤/空串与 ascii 空格切分。**fulltext 65/65 全绿**。
 
 **批 EY（aho_corasick +4）**：最长匹配优先（数据库 ≠ 数据 前缀竞争）/跨文多命中/无匹配空/fail_links 幂等重建。**fulltext 69/69 全绿**。
+
+---
+
+## 全时段总账（23:00–07:47，批 CA–EY 连续作业）
+
+**新增测试 ~290，全绿**。关键覆盖率跃迁：
+| crate | 起→终 | 增量测试 |
+|---|---|---|
+| executor | 29%→66.20% | +55（含 feature 面 20） |
+| storage | 57.89→63.12% | +55 |
+| bitcask | 68→71.60% | +11 |
+| datafusion | ~45→52%+ | +24（pks_scan_exec 0% 清） |
+| mcp | 40%→admin+路由全清 | +42 |
+| vector | feature 895→921 | +31 |
+| distributed | 56.44%→0% 文件族清 | +15 |
+| common | 61.65%→低带文件清 | +27 |
+| pgwire | 0 测试→47 | +10 |
+| crypto-gm | 74.23% | +9 |
+| graph | 73.37% | +9 |
+| fulltext | 94.46% | +8 |
+| 其余（hooks/auth/protocol/engine/matview） | 健康 | +8 |
+
+**产品语义实锤库新增 30+ 条**（type_rank 序/🟠-2 salt/bigram 粒度/🔴-13 双路径/DSQP 恒 200/Windows 白名单失效/recommend=best_latency/零列 chunk……）。
+
+**纪律零违例**：同事 WIP 4 处留痕不代修；全量测试独占；每批编译门；llvm-cov 卡死 2 次主动杀；内存门全程 ≥22GB。
