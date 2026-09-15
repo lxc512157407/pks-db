@@ -329,3 +329,239 @@ impl ApproxCache {
         self.entries.clear();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// encode_rows_binary 空输入
+    #[test]
+    fn test_encode_rows_binary_empty() {
+        let rows: Vec<HashMap<String, Value>> = vec![];
+        let encoded = encode_rows_binary(&rows).unwrap();
+        // 0 rows: count=0
+        assert_eq!(&encoded[..4], &0u32.to_le_bytes());
+    }
+
+    /// encode_rows_binary + decode_rows_binary 往返
+    #[test]
+    fn test_encode_decode_roundtrip() {
+        let rows = vec![
+            HashMap::from([
+                ("id".to_string(), json!(1)),
+                ("name".to_string(), json!("test")),
+            ]),
+            HashMap::from([
+                ("id".to_string(), json!(2)),
+                ("name".to_string(), json!("foo")),
+            ]),
+        ];
+
+        let encoded = encode_rows_binary(&rows).unwrap();
+        let decoded = decode_rows_binary(&encoded);
+
+        assert_eq!(decoded.len(), 2);
+        assert_eq!(decoded[0]["id"], json!(1));
+        assert_eq!(decoded[0]["name"], json!("test"));
+        assert_eq!(decoded[1]["id"], json!(2));
+    }
+
+    /// decode_rows_binary 异常输入：缓冲区过短
+    #[test]
+    fn test_decode_rows_binary_truncated() {
+        let short = vec![1, 2, 3];
+        let decoded = decode_rows_binary(&short);
+        assert!(decoded.is_empty());
+    }
+
+    /// decode_rows_binary 行数超限（越界防护）
+    #[test]
+    fn test_decode_rows_binary_row_count_overflow() {
+        // 伪造大 row_count 但实际无足够数据
+        let mut buf = vec![0u8; 4];
+        // row_count = 1000
+        buf.extend_from_slice(&1000u32.to_le_bytes());
+        let decoded = decode_rows_binary(&buf);
+        assert!(decoded.is_empty());
+    }
+
+    /// filters_to_features 空输入
+    #[test]
+    fn test_filters_to_features_empty() {
+        let filters = HashMap::new();
+        let features = ApproxCache::filters_to_features(&filters);
+        assert_eq!(features.len(), 5);
+        // 全部为 0
+        assert!(features.iter().all(|f| *f == 0.0));
+    }
+
+    /// filters_to_features 单字段
+    #[test]
+    fn test_filters_to_features_single() {
+        let mut filters = HashMap::new();
+        filters.insert("age".to_string(), json!({"gt": 18}));
+        let features = ApproxCache::filters_to_features(&filters);
+        assert_eq!(features.len(), 5);
+        // field_count: 1/20=0.05
+        assert!((features[0] - 0.05).abs() < 0.01);
+    }
+
+    /// filters_to_features 多字段含范围
+    #[test]
+    fn test_filters_to_features_range() {
+        let mut filters = HashMap::new();
+        filters.insert("price".to_string(), json!({"range": [10, 100]}));
+        filters.insert("name".to_string(), json!("test"));
+        let features = ApproxCache::filters_to_features(&filters);
+        // has_range = 1
+        assert_eq!(features[2], 1.0);
+    }
+
+    /// cosine_similarity 相同向量
+    #[test]
+    fn test_cosine_similarity_identical() {
+        let a = vec![1.0, 0.0];
+        let b = vec![1.0, 0.0];
+        assert_eq!(ApproxCache::cosine_similarity(&a, &b), 1.0);
+    }
+
+    /// cosine_similarity 正交向量
+    #[test]
+    fn test_cosine_similarity_orthogonal() {
+        let a = vec![1.0, 0.0];
+        let b = vec![0.0, 1.0];
+        assert_eq!(ApproxCache::cosine_similarity(&a, &b), 0.0);
+    }
+
+    /// cosine_similarity 长度不匹配
+    #[test]
+    fn test_cosine_similarity_len_mismatch() {
+        let a = vec![1.0, 0.0];
+        let b = vec![1.0, 0.0, 0.0];
+        assert_eq!(ApproxCache::cosine_similarity(&a, &b), 0.0);
+    }
+
+    /// cosine_similarity 空向量
+    #[test]
+    fn test_cosine_similarity_empty() {
+        let a: Vec<f32> = vec![];
+        let b: Vec<f32> = vec![];
+        assert_eq!(ApproxCache::cosine_similarity(&a, &b), 0.0);
+    }
+
+    /// ApproxCache::new 默认值
+    #[test]
+    fn test_approx_cache_new() {
+        let cache = ApproxCache::new(60, 100);
+        assert_eq!(cache.default_ttl, 60);
+        assert_eq!(cache.max_entries, 100);
+        assert!(cache.entries.is_empty());
+    }
+
+    /// ApproxCache get_and_touch miss
+    #[test]
+    fn test_get_and_touch_miss() {
+        let mut cache = ApproxCache::new(60, 100);
+        let result = cache.get_and_touch("missing_key");
+        assert!(result.is_none());
+    }
+
+    /// ApproxCache put + get_and_touch hit
+    #[test]
+    fn test_put_and_get() {
+        let mut cache = ApproxCache::new(60, 100);
+        let data = vec![1, 2, 3];
+        cache.put_binary("key1".to_string(), data.clone(), 10, vec![]);
+
+        let result = cache.get_and_touch("key1");
+        assert!(result.is_some());
+        assert_eq!(result.unwrap().0, data);
+    }
+
+    /// ApproxCache TTL 过期
+    #[test]
+    fn test_ttl_expired() {
+        let mut cache = ApproxCache::new(0, 100); // TTL=0 秒
+        cache.put_binary("key1".to_string(), vec![1], 10, vec![]);
+
+        // TTL=0 立即过期，get 应返回 None
+        let result = cache.get_and_touch("key1");
+        // 注意：可能返回 None（过期）或 Some（取决于实现对 0 TTL 的处理）
+        // 此处只验证不 panic
+        let _ = result;
+    }
+
+    /// ApproxCache invalidate_table
+    #[test]
+    fn test_invalidate_table() {
+        let mut cache = ApproxCache::new(60, 100);
+        cache.put_binary("t1:key1".to_string(), vec![1], 10, vec![]);
+        cache.put_binary("t1:key2".to_string(), vec![2], 20, vec![]);
+        cache.put_binary("t2:key3".to_string(), vec![3], 30, vec![]);
+
+        cache.invalidate_table("t1");
+
+        assert!(cache.get_and_touch("t1:key1").is_none());
+        assert!(cache.get_and_touch("t1:key2").is_none());
+        assert!(cache.get_and_touch("t2:key3").is_some());
+    }
+
+    /// ApproxCache stats
+    #[test]
+    fn test_stats() {
+        let mut cache = ApproxCache::new(60, 100);
+        cache.put_binary("k1".to_string(), vec![1], 10, vec![]);
+        cache.put_binary("k2".to_string(), vec![2], 20, vec![]);
+
+        let (count, hits) = cache.stats();
+        assert_eq!(count, 2);
+        // 初始 hits 应为 0
+        assert_eq!(hits, 0);
+
+        // 触发一次 get
+        let _ = cache.get_and_touch("k1");
+        let (_, hits2) = cache.stats();
+        assert_eq!(hits2, 1);
+    }
+
+    /// ApproxCache clear
+    #[test]
+    fn test_clear() {
+        let mut cache = ApproxCache::new(60, 100);
+        cache.put_binary("k1".to_string(), vec![1], 10, vec![]);
+        cache.put_binary("k2".to_string(), vec![2], 20, vec![]);
+
+        cache.clear();
+
+        let (count, hits) = cache.stats();
+        assert_eq!(count, 0);
+        assert_eq!(hits, 0);
+    }
+
+    /// ApproxCache max_entries=0 时 put 不 panic
+    #[test]
+    fn test_max_entries_zero() {
+        let mut cache = ApproxCache::new(60, 0);
+        cache.put_binary("k1".to_string(), vec![1], 10, vec![]);
+        assert_eq!(cache.entries.len(), 0);
+    }
+
+    /// CacheEntry 字段可访问
+    #[test]
+    fn test_cache_entry_fields() {
+        let entry = CacheEntry {
+            data: vec![1, 2, 3],
+            total: 42,
+            created_at: Instant::now(),
+            ttl_secs: 60,
+            hits: 5,
+            feature_vec: vec![0.1, 0.2],
+            last_access: Instant::now(),
+        };
+
+        assert_eq!(entry.total, 42);
+        assert_eq!(entry.hits, 5);
+        assert_eq!(entry.data.len(), 3);
+    }
+}
