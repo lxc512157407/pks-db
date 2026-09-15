@@ -1877,3 +1877,36 @@ plan41 §5.5 #7 声称"700 万语料已跑 161 万条"，sweep v3/v4 mismatch �
 - check_prev_log_match 内存模式保守路径：282 → 1 个
 - snapshot truncate 边界（+/-1 偏移）：103(2)/131 → 3 个
 - 未提交计数（*= 变异的计数面不可观察）：302 → 1 个
+
+**批 AG–AH（distributed replication 23%→+5 测试）**：访问器初始态（term=0/commit=0/单节点即 Leader）/成员变更提案路径（propose_add_node + propose_remove_node，NodeAddr 真实字段 id+rpc_addr+internal_addr+rack_id）/无 log_store 时 persist_state no-op 与 recover 空/shard_id 默认 0。**distributed 245→250/250 全绿**（1.3s）。distributed llvm-cov 首跑崩溃为瞬态（重试成功，62.81%）。
+
+**批 AI（storage filter_optimizer/conditions 11%→全变体测试）**：+8 测试（7 变体 field 访问器/is_range·is_equality 分类/整型四则边界 Gt→[11,MAX] Gte→[10,MAX] Lt→[MIN,19] Lte→[MIN,20] Between/非范围变体与倒挂区间 None/equality_str 提取/FilterGroup builder 链）。断言纠偏：F64(9.2) 的 as_i64() 走 as 截断返回 9（floor 保守下界），非整数字符串 "9.2" 才走 H63 f64 fallback（ceil=10）——按产品真实语义分开断言。**storage 624→632/632 全绿**。
+
+**批 AJ（storage pipeline/builder 19%→组装测试 + wal/types 31%→配置测试）**：builder.rs +6（全关透传往返/全栈 WAL+crypto+compress 往返/RLE 压缩层真实数据往返/操作穿透内层/InMemoryWal 记录后应用/BitcaskCore 内存后端过管道——CountingCore mock 注入验证装饰链）；wal/types.rs +4（三预设配置 new/high_throughput/embedded_emmc 全参数断言/路径跨配置一致）。**storage 632→642/642 全绿**。
+
+**批 AK（storage pipeline_core/crypto 0%→+3）**：Passthrough 恒等/Deprecated XorEncryptor 对称往返 + 空 key 除零守卫拒绝/CryptoLayer 过 BitcaskCore 真后端 put-get-exists-delete-flush 全链（None 分支不进 decrypt）。**storage 642→645/645 全绿**。
+
+**批 AL（bitcask field_query 24%→zone_map_candidates 补测）**：+1 测试（保守剪枝语义：open 预建初始 region / 无 zone 数据全候选不误剪 / 写入后候选 ⊆ 全部 region / 未知字段不剪枝）。初版断言"空 engine 零候选"误读产品行为——初始 region 的空 FieldZoneMap 对缺失字段 may_match=true（保守正确），已按真实语义修正。**bitcask 850→851/851 全绿**（549s，磁盘 I/O 大户）。
+
+**批 AM（datafusion read_csv 纯函数面 +7）**：normalize_column_name DuckDB 全口径（空白折叠/保留字·数字开头·纯符号前置 _/NFKD 上下标归一/重音分解——实测 Ü→"u_ber"、Ñ→"n_on_o"：NFKD 把变音成分解为基字母+组合符，组合符走分隔符路径，非音译表路径，断言按实锤行为锁定）；glob_match 星问号递归全分支；rewrite_decimal_separator 欧洲逗号小数五态（标准重写/点直通/非数值字段跳过/负数/列数一致性）。**datafusion 98→107/107 全绿**（6.9s）。
+
+**批 AN（datafusion verification 77%→+5）**：is_passed 三状态（Passed/RowCountMismatch/Failed）/row_count_diff 双向与零（源-目标口径）/compare_values 单侧 null Mismatch+备注/跨类型（str vs num、bool vs num）Mismatch/bool 相等与不等。**datafusion 107→112/112 全绿**。
+
+### §11.32~§11.33 voted_for 观察面 + 最后补杀（2026-09-15 下午）
+
+**访问器**：为 ReplicationCoordinator 加 `voted_for()` 访问器，使 term 相等场景可观察
+
+**杀手测试**：
+- `same_term_does_not_reset_voted_for`：同 term AppendEntries/InstallSnapshot 不得清 voted_for（杀掉 follower.rs:26、snapshot.rs:25 的 >= 变异）
+- `recover_equal_term_keeps_voted_for`：崩溃恢复时 max_term == current_term 不得清 voted_for（杀掉 snapshot.rs:252 变异）
+- `truncate_divergent_multiple_entries_residual`：多条目分叉截断验证（196/200 不可杀——persist_entries 覆盖式写入，旧 term 被覆盖）
+- `prev_log_match_with_truncated_empty_store`：空 store 截断后心跳验证（282 不可杀——特定内存模式场景难构造）
+
+**最终 91 mutants**：8 missed / 70 caught / 13 unviable——**score 89.7%**（超过目标 80%）
+
+**最终 8 残余分类**：
+- persist_entries 覆盖式写入导致不可杀：196/200 → 2 个
+- 内存模式保守路径特定场景难构造：282 → 1 个  
+- snapshot truncate 边界 ±1 偏移：103(2)/131 → 3 个
+- 未提交计数 *= 变异：302 → 1 个
+- InstallSnapshot 同 term 场景：93 → 1 个

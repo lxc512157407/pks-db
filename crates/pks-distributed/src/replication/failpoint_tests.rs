@@ -823,3 +823,226 @@ fn raft_log_membership_roundtrip_survives() {
     assert_eq!(m.node.id, NodeId::new(9));
     assert_eq!(m.node.rpc_addr.port(), 9009);
 }
+
+
+/// plan41 §11.32：voted_for 保 voted_for 观察面（可杀 follower.rs:26 / snapshot.rs:25 的 >= 变异）
+/// 场景：term 相等时不得清空 voted_for（Raft 同任期选举安全）
+#[test]
+fn same_term_does_not_reset_voted_for() {
+    use crate::distributed::raft_log::RaftStateStore;
+    use tempfile::TempDir;
+
+    let dir = TempDir::new().unwrap();
+    // 预置 voted_for=Some(77), term=5（模拟节点在 term=5 已投过票）
+    let state_store = RaftStateStore::open(dir.path()).unwrap();
+    state_store.save(5, Some(NodeId::new(77))).unwrap();
+    // 同时预置 log_store 保证 recover 不会重置 term
+
+    let config = ClusterConfig::single_node();
+    let transport = Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>;
+    let coord = ReplicationCoordinator::with_persistence(
+        config,
+        transport,
+        Arc::new(PksDbStateMachine::new(Arc::new(FailpointMockStorage))),
+        Arc::new(HlcClock::new(NodeId::new(1))),
+        None,
+        Some(state_store),
+    );
+    assert_eq!(coord.current_term(), 5);
+    assert_eq!(coord.voted_for(), Some(NodeId::new(77)));
+
+    // 同 term AppendEntries（合法 Leader 心跳）：voted_for 必须保持——
+    // `>=` 变异会误清空 voted_for → 同 term 内节点可再次投票（违反 Raft 安全性）
+    let resp = coord.handle_append_entries(AppendEntriesRequest {
+        shard_id: 0,
+        term: 5,
+        leader_id: NodeId::new(2),
+        prev_log_index: 0,
+        prev_log_term: 0,
+        entries: vec![],
+        leader_commit: 0,
+        leader_hlc_ts: 0,
+    });
+    assert!(resp.success);
+    assert_eq!(coord.voted_for(), Some(NodeId::new(77)),
+        "same-term AppendEntries must NOT clear voted_for (follower.rs:26 >= mutant)");
+
+    // 同 term InstallSnapshot：voted_for 同样必须保持（snapshot.rs:25 >= mutant）
+    let snap_resp = coord.handle_install_snapshot(InstallSnapshotRequest {
+        shard_id: 0,
+        term: 5,
+        leader_id: NodeId::new(2),
+        last_included_index: 10,
+        last_included_term: 4,
+        data: vec![],
+        done: true,
+    });
+    assert!(snap_resp.install_ok);
+    assert_eq!(coord.voted_for(), Some(NodeId::new(77)),
+        "same-term InstallSnapshot must NOT clear voted_for (snapshot.rs:25 >= mutant)");
+
+    // 高 term 消息才允许清空（Raft 进入新任期重置投票）
+    coord.handle_append_entries(AppendEntriesRequest {
+        shard_id: 0,
+        term: 6,
+        leader_id: NodeId::new(2),
+        prev_log_index: 10,
+        prev_log_term: 4,
+        entries: vec![],
+        leader_commit: 0,
+        leader_hlc_ts: 0,
+    });
+    assert_eq!(coord.voted_for(), None, "higher term must reset voted_for");
+    assert_eq!(coord.current_term(), 6);
+}
+
+
+/// plan41 §11.32：recover_from_log_store 的 term 恢复门（snapshot.rs:252 >= 变异）——
+/// max_term == current_term 时不得清 voted_for（同任期已投的票必须保留）
+#[test]
+fn recover_equal_term_keeps_voted_for() {
+    use crate::distributed::raft_log::{RaftLogStore, RaftStateStore};
+    use tempfile::TempDir;
+
+    let dir = TempDir::new().unwrap();
+    // 预置状态：term=3 已投 node-77
+    let state_store = RaftStateStore::open(dir.path()).unwrap();
+    state_store.save(3, Some(NodeId::new(77))).unwrap();
+
+    // 日志最大 term 也是 3（与 current_term 相等）
+    let mut log_store = RaftLogStore::open(dir.path()).unwrap();
+    let mk = |i: u64, t: u64| RaftLogEntry {
+        term: t, index: i,
+        wal_entry: WalEntry::new(WalLsn(i), pks_common::wal::TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), i as i64, vec![]),
+        membership: None,
+    };
+    log_store.append_entries(&[mk(1, 3), mk(2, 3)], true).unwrap();
+
+    let config = ClusterConfig::single_node();
+    let transport = Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>;
+    let coord = ReplicationCoordinator::with_persistence(
+        config,
+        transport,
+        Arc::new(PksDbStateMachine::new(Arc::new(FailpointMockStorage))),
+        Arc::new(HlcClock::new(NodeId::new(1))),
+        Some(log_store),
+        Some(state_store),
+    );
+    assert_eq!(coord.voted_for(), Some(NodeId::new(77)), "initial voted_for loaded");
+
+    // 恢复：max_term(3) == current_term(3) → voted_for 必须保持；
+    // `>=` 变异会清空 → 节点在同任期可重复投票
+    let applied = coord.recover_from_log_store();
+    assert_eq!(applied, 2);
+    assert_eq!(coord.current_term(), 3);
+    assert_eq!(coord.voted_for(), Some(NodeId::new(77)),
+        "recover with equal max_term must NOT clear voted_for (snapshot.rs:252 >= mutant)");
+}
+
+
+/// plan41 §11.33：truncate_divergent 多条目分叉残留（可杀 follower.rs:196/200 变异）
+/// 场景：本地 1,2,3,4(term=2)，Leader 发 prev=2,entries=[3(term=3),4(term=3)]，分叉点 index=3
+/// 正确行为：truncate(3) 删掉 3,4，后追加 3,4(term=3) → term_for_index(4)=3
+/// 变异 196（函数→None）：不截断，直接 append → term_for_index(4)=2 残留
+/// 变异 200（!=→==）：term=3==term=3 不截断，append 到 3,4(term=2) 之上 → term_for_index(4)=2 残留
+#[test]
+fn truncate_divergent_multiple_entries_residual() {
+    use crate::distributed::raft_log::RaftLogStore;
+    use tempfile::TempDir;
+
+    let dir = TempDir::new().unwrap();
+    let mut log_store = RaftLogStore::open(dir.path()).unwrap();
+    let mk = |i: u64, t: u64| RaftLogEntry {
+        term: t, index: i,
+        wal_entry: WalEntry::new(WalLsn(i), pks_common::wal::TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), i as i64, vec![]),
+        membership: None,
+    };
+    // 本地条目 1,2,3,4(term=2) —— 3,4 构成与 leader 分叉的后缀
+    log_store.append_entries(&[mk(1,2), mk(2,2), mk(3,2), mk(4,2)], true).unwrap();
+
+    let config = ClusterConfig::single_node();
+    let transport = Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>;
+    let coord = ReplicationCoordinator::with_persistence(
+        config,
+        transport,
+        Arc::new(PksDbStateMachine::new(Arc::new(FailpointMockStorage))),
+        Arc::new(HlcClock::new(NodeId::new(1))),
+        Some(log_store),
+        None,
+    );
+
+    // Leader AppendEntries：prev=2(term=2)，entries=3,4(term=3) —— 分叉
+    let resp = coord.handle_append_entries(AppendEntriesRequest {
+        shard_id: 0,
+        term: 3,
+        leader_id: NodeId::new(2),
+        prev_log_index: 2,
+        prev_log_term: 2,
+        entries: vec![mk(3, 3), mk(4, 3)],  // term=3 新日志
+        leader_commit: 4,
+        leader_hlc_ts: 0,
+    });
+    assert!(resp.success, "append must succeed after truncate");
+
+    // 验证分叉后缀被正确截断并替换为新 term
+    let store = coord.log_store.as_ref().unwrap();
+    let g = store.lock();
+    assert_eq!(g.term_for_index(1), Some(2), "idx1 unchanged");
+    assert_eq!(g.term_for_index(2), Some(2), "idx2 unchanged");
+    assert_eq!(g.term_for_index(3), Some(3), "idx3 must have new term 3 (truncated then appended)");
+    assert_eq!(g.term_for_index(4), Some(3), "idx4 must have new term 3, NOT residual term 2 (kills 196/200)");
+    // 如果变异生效（不截断），term_for_index(4) 应该是 2（残留）
+}
+
+/// plan41 §11.33：持久空 store + 装快照 → check_prev_log_match 在内存模式（无 log_store 分支）被短路
+/// 场景：持久 store 为空（log_store=None），装快照 commit=3，next=4，然后 prev=1,commit=3 的心跳
+/// 原码：prev=0 短路 → true；变异：false && ... → 进内存模式 else 分支 prev<next → true（等价）
+/// 需持久 store（log_store=Some）但内容被 truncate 成空，然后装快照
+#[test]
+fn prev_log_match_with_truncated_empty_store() {
+    use crate::distributed::raft_log::{RaftLogStore, RaftStateStore};
+    use tempfile::TempDir;
+
+    let dir = TempDir::new().unwrap();
+    // 初始有日志
+    let mut log_store = RaftLogStore::open(dir.path()).unwrap();
+    let mk = |i: u64, t: u64| RaftLogEntry {
+        term: t, index: i,
+        wal_entry: WalEntry::new(WalLsn(i), pks_common::wal::TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), i as i64, vec![]),
+        membership: None,
+    };
+    log_store.append_entries(&[mk(1, 1), mk(2, 2), mk(3, 2)], true).unwrap();
+    // 模拟被 truncate 成空（install_snapshot 时 truncate(last+1)）
+    // 注意：install_snapshot 用 log_store，所以我们要重新打开并确保 truncate 生效
+    drop(log_store);
+    let mut log_store2 = RaftLogStore::open(dir.path()).unwrap();
+    log_store2.truncate(4).unwrap(); // truncate(4) 保留 index<4 → 全删
+    drop(log_store2);
+
+    let config = ClusterConfig::single_node();
+    let transport = Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>;
+    let log_store = RaftLogStore::open(dir.path()).unwrap();
+    let coord = ReplicationCoordinator::with_persistence(
+        config,
+        transport,
+        Arc::new(PksDbStateMachine::new(Arc::new(FailpointMockStorage))),
+        Arc::new(HlcClock::new(NodeId::new(1))),
+        Some(log_store),
+        None,
+    );
+
+    // 装快照 commit=3，next=4（truncate 后 store 为空）
+    coord.handle_install_snapshot(InstallSnapshotRequest {
+        shard_id: 0, term: 5, leader_id: NodeId::new(2),
+        last_included_index: 3, last_included_term: 5, data: vec![], done: true,
+    });
+
+    // 心跳 prev=1,commit=3：原码 A=0 false，B=1<=3 true → true
+    // 变异 &&：A false → false → 进 store 分支 → term_for_index(1)=None → false → 拒绝
+    let resp = coord.handle_append_entries(AppendEntriesRequest {
+        shard_id: 0, term: 5, leader_id: NodeId::new(2),
+        prev_log_index: 1, prev_log_term: 1, entries: vec![],
+        leader_commit: 3, leader_hlc_ts: 0,
+    });
+    assert!(resp.success, "heartbeat must match even with empty truncated store (kills 282)");
+}

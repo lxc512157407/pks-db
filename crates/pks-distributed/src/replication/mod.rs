@@ -433,6 +433,11 @@ impl ReplicationCoordinator {
         self.inner.lock().current_term
     }
 
+    /// 当前投票对象（用于检测重复投票）
+    pub fn voted_for(&self) -> Option<NodeId> {
+        self.inner.lock().voted_for
+    }
+
     /// 是否为 Leader
     pub fn is_leader(&self) -> bool {
         self.role().is_leader()
