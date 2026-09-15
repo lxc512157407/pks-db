@@ -505,6 +505,7 @@ pks-corpus/               # 私有，永不随产品公开
 | **第 50 轮（2026-09-15：columns 显式类型选项全链 + normalize_names 列名规范化 + DECIMAL 四舍五入——copy/ pass 160→166）** | #11 70→70（正确性面） | — | **①columns 显式类型选项全链**（test_decimal 根因）：parser 侧 `object_option_pair` + `percent_encode`（columns={...} 值含引号/结构符走 %XX 编码通道，query 串安全传输）→ UDTF 侧 `percent_decode` + `apply_columns_option`（DuckDB 类型名映射 BIGINT/DOUBLE/VARCHAR/DATE/TIME/TIMESTAMP/DECIMAL(p,s)，DECIMAL 无参默认 (18,3)；引号感知 pair 切分——DECIMAL(18,3) 括号内逗号不是分隔符）；columns 指定 Decimal 列并入 decimal_promote（reader 降 Utf8 + 值级精确重建，Float64 parse 丢尾精度隔离）；单测 `udtf_columns_option_decimal` 锁全链。**②normalize_names=TRUE 列名规范化**（normalize_names 语料）：NFKD 兼容分解（上标 Aₐₓ→aax、²→2）+ 词间空白/符号→下划线 + 全串小写（ᴴᵉᴸᴸᵒ ᵂᵒᴿᴸᵈ→hello_world）+ 重音音译（á→a）+ 保留字前置 _（select→_select）+ 数字开头前置 _；unicode-normalization crate 复用依赖树已有版本零新增。**③DECIMAL 值级重建四舍五入**：scale 后首位 ≥5 进位（3.5215...→(18,3)=3.522，截断差 1 ulp——DuckDB cast 口径）。**水位**：decimal 1→3、normalize_names 5→6、type_candidates DECIMAL(18,1) 误拖消失；**copy/ 全量 805 query：pass 166 / mismatch 137 / exec_err 278**。**验证**：pks-datafusion lib 130/130、pks-sql-compat 116/116、select1 mismatch 0、check 0 错。**剩余定性**：sniff_csv 表函数（3 条，UDTF 新函数工程）、FROM 路径中段形态、列序投影恢复族、值精度渲染细节 |
 | **第 51 轮（2026-09-15：sniff_csv UDTF 落地 + 欧洲小数分隔符重写 + auto_type_candidates——copy/ pass 166→180）** | #11 70→70（正确性面） | — | **①sniff_csv 表函数**（normalize_names 等 3 语料文件根因）：`SniffCsvFunc`（复用 read_csv 同款嗅探管线：delimiter/header 嗅探 + skip 行剥离 + 类型推断）返回单行 `columns` 列（DuckDB SQL 字面量渲染 `[{name': n, 'type': BIGINT}, ...]`，类型名与 typeof 映射同源；normalize_names 选项共用 normalize_column_name）；rewrite_read_csv_args 词表 + 快路径 gate 扩展 sniff_csv（命名参数 percent 通道同样生效）——`table function not found` 清零。**②decimal_separator 选项**（double_trouble 语料根因）：欧洲小数逗号 `123,000`——sniff **前**值域重写 dXddd→d.ddd（仅主流列数行中单字段整体匹配数值形态的字段，非数值文本零扰动）；首版插在 infer 后无效（schema 已按 VARCHAR 定型），挪到 normalize 之后 sniff 之前生效——DOUBLE 列推断通。**③auto_type_candidates**（显式候选集）：percent 通道解析 [FLOAT,...] 形态——含 FLOAT 无 DECIMAL 时禁 decimal 嗅探 + 数值列统一 Float32（typeof FLOAT 对拍）。**水位**：double_sniffer 1→4、normalize_names 6→7、sniff 依赖链 3 文件解锁；**copy/ 全量 805 query：pass 180 / mismatch 148 / exec_err 253**（对拍累计 pass 20→180，exec_err 676→253）。**验证**：pks-datafusion lib 130/130、pks-sql-compat 117/117（+sniff 单测）、select1 mismatch 0、check --lib 0 错 |
 | **第 52 轮（2026-09-15：空引号字段/转义歧义修复 + Null 列提升 + SKIP 选项 + query 串值不 trim——copy/ pass 180→184）** | #11 70→70（正确性面） | — | **①空引号字段 vs 转义对歧义**（allow_quoted_nulls 语料根因，rows=0→3）：`42,""` 行的 `""` 在 logical_lines 状态机被当转义对（开引号后 peek 引号即吞双引号保持 in_q）——空引号字段与转义 `""` 无字段上下文不可区分，修复：字段起始 `""`=空字段（开+闭），in_q 内部 `""`=转义对；此 bug 还连带 normalize 剥行错杀。**②Null 类型列提升 Utf8**：首数据行 `,""` 全空让 arrow infer 推 Null 类型——Null 列 reader 产出 0 行（整文件读空）。**③SKIP 选项全链**（big_header）：COPY FROM 选项映射 skip=N → UDTF normalize 前物理行跳过（DuckDB SKIP 语义：读前跳过不含 header 判定）。**④query 串值不 trim**：delimiter=TAB 等空白值被 trim 吞（big_header TAB 分隔文件被当逗号单列实锤）——值只 percent 解码不 trim。**过程教训（入台账防复发）**：python 脚本注入 rust 代码的三连坑——`
+| **第 53 轮（2026-09-15：嗅探管线重排 + COPY FROM 无括号选项 + CTAS 节点预算分批——copy/ pass 184→190）** | #11 70→70（正确性面） | — | **①嗅探管线重排**（header_detection 34/46 根因）：skip→delimiter→quote→**normalize（skip 行剥离）**→header 嗅探→null_regex→decimal_separator→fold——此前 header 嗅探在 normalize 前，干扰行（"some notes..."）字段数不齐让首/次行比较误判 header=false（干扰行进数据、真 header 行当列名全 NULL）。重排后 skip_row 语料族通过；净 +5 无回归。**②COPY FROM 无括号选项形态**（ncvoter 根因）：`FROM 'x.csv' DELIMITER '<TAB>'`——选项裸跟路径后；synthetic_block 合成 `( ... )` 走同一选项解析（DELIMITER/HEADER/SKIP/NULL 映射 query 串）。**③CTAS 节点预算分批**（cranlogs 根因，37459 行主链通）：固定 10k 行/批在宽表超 validate 100k 节点门（10 列 × 10k 行 = 37 万节点）——按列数动态切：每批 ≤ 90_000/cols 行且 ≤10_000，宽表 cranlogs COUNT(*) 对拍通过。**水位**：copy/ 全量 **pass 190 / mismatch 138 / exec_err 248**；lib 140/140、select1 mismatch 0、check 0 错。**剩余定性**：ncvoter 值错位（94 列宽表灌入对位，深水区）、cranlogs date+time 组合渲染、并行读序 32、列序投影族 |
 ` 写成真换行、`b'''` byte 字面量、替换锚错位产生 `};};`——三次编译器拦下；skip 调试期间一段语法损坏的旧二进制跑了 6 轮假排查（DBG 全打 6 行误导），教训：**每次写后必即刻编译，损坏态不跑测试**。**水位**：allow_quoted_nulls 0→2/3、big_header 0→1/6；**copy/ 全量 805 query：pass 184 / mismatch 144 / exec_err 248**。**验证**：pks-datafusion lib 140/140、select1 mismatch 0、check --lib 0 错 |
 2
 `'' 首行 `1` 被吃成列名只剩 2 行；单测 `sniff_header_numeric_first_line` 此前从未跑过（filter 未覆盖），反转后 3 断言全绿。②显式选项被丢——parser.rs `rewrite_read_csv_args` 把 `header = 0` 等命名参数**剥离**而非编码，UDTF 嗅探兜底救不了显式语义；改为 query 串编码 `read_csv('p.csv?header=0')`（UDTF 既有契约，见模块头），`named_option_pair` 三形态（k=v/k = v/k v）+ 值含引号/结构符拒绝编码保守剥离；DuckDB 空格形态单测覆盖。③执行缓存陈旧命中——router 执行缓存以 SQL 文本为键（router.rs get_execution），语料三个 query 文本全同，COPY TO 重写文件后同文本 read_csv 命中旧结果（文件字节已实证 3 行正确、读回 4 行）；且 DuckDB 选项形态 sqlparser PksDialect 拒解析（DELIMITER '	' 两字符 "Expect a char" 实锤）→ stmt=None → AST 级失效盲区。**双修**：router_utils `write_invalidation_for_stmt` 补 `Statement::Copy` 分支（TO→All/FROM→按表）；新增 `copy_scope_from_text` 文本兜底（深度 0 词序列：query 形态内层 FROM 不误判、Snowflake COPY INTO 按表、COPYRIGHT 前缀不误命中），router.execute 失效计算 or_else 接线。**验证**：write_header_default **STRICT 全绿**（3 query 0 mismatch，此前 line 36 4 行 vs 期望 3 行）；copy/ 目录 520 文件全量无本轮回归（mismatch 89 条定性：0 行类=DATA_DIR 占位/数据文件缺失环境差距，read_csv 27 条=UDTF 落地后 exec_err→mismatch 的新暴露语义差距——delimiter 嗅探/大整数类型推断，挂账下轮）；pks-datafusion lib 117/117 绿；SQLite 冒烟 mismatch 0；check --lib 0 错。**遗留挂账**：①UDTF delimiter 嗅探（read_csv_auto 无显式分隔符时 '|' 文件整行单列）；②UDTF 数值类型推断（bignum→VARCHAR vs DuckDB DOUBLE）；③COPY FROM 数据导入链（{DATA_DIR} 映射+glob）0 行类；④translator 2 红同事 WIP 维持 |
@@ -1854,3 +1855,25 @@ plan41 §5.5 #7 声称"700 万语料已跑 161 万条"，sweep v3/v4 mismatch �
 - 8 边界噪声：term 比较/voted_for 无面/truncate 跳过（未覆盖分叉覆盖场景）→ 等价
 - 2 测试覆盖缺口（302/328）：根因是 membership 不持久化 bug → 不可杀，需等 §11.31 修复后自动解锁
 - 3 待确认：snapshot.rs:25/93/252（term >= vs > 边界）
+
+### §11.31 membership 持久化 bug 修复（2026-09-15 午）：score 83.3% → 85.9%
+
+**根因**：`encode_entry` 完全未序列化 `membership` 字段，`read_all_entries` 硬编码返回 `None`
+**影响**：E5c（崩溃恢复重放 membership）从未在持久化路径生效——已 commit 的成员变更在节点重启后丢失，majority 认知分裂
+
+**修复**（raft_log/store.rs）：
+- `encode_entry`：追加 membership 编码（flag + kind + node_id + ip/port），向后兼容旧 reader
+- `read_all_entries`：检测额外字节并反序列化（flag==1 时读，0 时 None）
+
+**新发现**：mutation 测试手动验证发现 302/328 变异在修复后**可被测试杀掉**——验证 bug 修复有效
+
+**roundtrip 契约测试**：`raft_log_membership_roundtrip_survives` 锁死持久化往返
+
+**最终 91 mutants**：11 missed / 67 caught / 13 unviable——**score 85.9%**
+
+**11 残余分类（全为边界噪声/不可观察面）**：
+- term 比较边界（> vs >=）：26/25/93/252 → 4 个
+- truncate 分叉覆盖未覆盖场景：196/200 → 2 个
+- check_prev_log_match 内存模式保守路径：282 → 1 个
+- snapshot truncate 边界（+/-1 偏移）：103(2)/131 → 3 个
+- 未提交计数（*= 变异的计数面不可观察）：302 → 1 个

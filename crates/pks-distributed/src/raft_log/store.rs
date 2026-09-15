@@ -389,11 +389,42 @@ impl RaftLogStore {
             ));
         }
 
+        // membership 序列化（追加到 wal_buf 后面，向后兼容：旧 reader 读到 entry_len 为止）
+        let mut membership_buf = Vec::new();
+        if let Some(ref mc) = entry.membership {
+            membership_buf.push(1u8); // flag: 1 = present
+            // kind: 1=AddNode, 2=RemoveNode
+            membership_buf.push(match mc.kind {
+                crate::distributed::membership::MembershipChangeKind::AddNode => 1u8,
+                crate::distributed::membership::MembershipChangeKind::RemoveNode => 2u8,
+            });
+            // node.id.0 (u64)
+            membership_buf.extend_from_slice(&mc.node.id.0.to_le_bytes());
+            // node.rpc_addr: IpAddr（1 byte tag + 载荷）+ port
+            match mc.node.rpc_addr.ip() {
+                std::net::IpAddr::V4(v4) => {
+                    membership_buf.push(4u8);
+                    membership_buf.extend_from_slice(&v4.octets());
+                }
+                std::net::IpAddr::V6(v6) => {
+                    membership_buf.push(6u8);
+                    membership_buf.extend_from_slice(&v6.octets());
+                }
+            }
+            let port_u16 = mc.node.rpc_addr.port();
+            membership_buf.extend_from_slice(&port_u16.to_le_bytes());
+        } else {
+            membership_buf.push(0u8); // flag: 0 = absent
+        }
+
+        let total_len = wal_buf.len() + membership_buf.len();
+
         // 写入 header
         buf.extend_from_slice(&entry.index.to_le_bytes());
         buf.extend_from_slice(&entry.term.to_le_bytes());
-        buf.extend_from_slice(&(wal_buf.len() as u32).to_le_bytes());
+        buf.extend_from_slice(&(total_len as u32).to_le_bytes());
         buf.extend_from_slice(&wal_buf);
+        buf.extend_from_slice(&membership_buf);
         Ok(())
     }
 
@@ -531,15 +562,56 @@ impl RaftLogStore {
                     let mut wal_data = vec![0u8; entry_len];
                     file.read_exact(&mut wal_data)?;
 
-                    let (wal_entry, _) = Self::decode_wal_entry(&wal_data).ok_or_else(|| {
+                    let (wal_entry, wal_consumed) = Self::decode_wal_entry(&wal_data).ok_or_else(|| {
                         io::Error::new(io::ErrorKind::InvalidData, "WalEntry 反序列化失败")
                     })?;
+
+                    // membership 反序列化（向后兼容：旧条目没有额外字节）
+                    let membership = if wal_data.len() > wal_consumed {
+                        let mut pos = wal_consumed;
+                        let flag = wal_data[pos]; pos += 1;
+                        if flag == 1 {
+                            let kind_byte = wal_data[pos]; pos += 1;
+                            let kind = if kind_byte == 1 {
+                                crate::distributed::membership::MembershipChangeKind::AddNode
+                            } else {
+                                crate::distributed::membership::MembershipChangeKind::RemoveNode
+                            };
+                            let id_u64 = u64::from_le_bytes(wal_data[pos..pos+8].try_into().unwrap()); pos += 8;
+                            let ip_tag = wal_data[pos]; pos += 1;
+                            let ip = match ip_tag {
+                                4u8 => {
+                                    let o: [u8; 4] = wal_data[pos..pos+4].try_into().unwrap(); pos += 4;
+                                    std::net::IpAddr::V4(std::net::Ipv4Addr::from(o))
+                                }
+                                _ => {
+                                    let o: [u8; 16] = wal_data[pos..pos+16].try_into().unwrap(); pos += 16;
+                                    std::net::IpAddr::V6(std::net::Ipv6Addr::from(o))
+                                }
+                            };
+                            let port_u16 = u16::from_le_bytes(wal_data[pos..pos+2].try_into().unwrap()); pos += 2;
+                            let rpc_addr = std::net::SocketAddr::new(ip, port_u16);
+                            Some(crate::distributed::membership::MembershipChange {
+                                kind,
+                                node: crate::distributed::types::NodeAddr {
+                                    id: crate::distributed::types::NodeId(id_u64),
+                                    rpc_addr,
+                                    internal_addr: None,
+                                    rack_id: None,
+                                },
+                            })
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
 
                     entries.push(RaftLogEntry {
                         term,
                         index,
                         wal_entry,
-                        membership: None,
+                        membership,
                     });
                 }
                 Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => break,

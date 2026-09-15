@@ -787,3 +787,39 @@ fn recover_all_uncommitted_applies_zero() {
     let applied = coord.recover_from_log_store();
     assert_eq!(applied, 0, "all uncommitted applies nothing");
 }
+
+
+/// plan41 §11.31：membership 持久化 roundtrip 契约——
+/// 写入 Some(MembershipChange) 的条目经 append→read 往返后 membership 必须存活。
+/// 此前 encode_entry 完全漏写该字段（E5c 崩溃恢复重放在持久化路径上空转）。
+#[test]
+fn raft_log_membership_roundtrip_survives() {
+    use crate::distributed::membership::{MembershipChange, MembershipChangeKind};
+    use crate::distributed::raft_log::RaftLogStore;
+    use crate::distributed::types::NodeAddr;
+    use tempfile::TempDir;
+
+    let dir = TempDir::new().unwrap();
+    let mut store = RaftLogStore::open(dir.path()).unwrap();
+    let node = NodeAddr::new(NodeId::new(9), "127.0.0.1:9009".parse().unwrap());
+    let mem = Some(MembershipChange { kind: MembershipChangeKind::AddNode, node });
+    let plain = |i: u64| RaftLogEntry {
+        term: 1, index: i,
+        wal_entry: WalEntry::new(WalLsn(i), pks_common::wal::TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), i as i64, vec![]),
+        membership: None,
+    };
+    let mut e2 = plain(2);
+    e2.membership = mem;
+    store.append_entries(&[plain(1), e2], true).unwrap();
+    drop(store);
+
+    // 重开读回：membership 必须存活
+    let store2 = RaftLogStore::open(dir.path()).unwrap();
+    let recovered = store2.recover_all_entries().unwrap();
+    assert_eq!(recovered.len(), 2);
+    assert!(recovered[0].membership.is_none(), "plain entry stays None");
+    let m = recovered[1].membership.as_ref().expect("membership must survive roundtrip (§11.31 bug lock)");
+    assert!(matches!(m.kind, MembershipChangeKind::AddNode));
+    assert_eq!(m.node.id, NodeId::new(9));
+    assert_eq!(m.node.rpc_addr.port(), 9009);
+}
