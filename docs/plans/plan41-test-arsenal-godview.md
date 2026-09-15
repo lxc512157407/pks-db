@@ -212,3 +212,11 @@ plugin-core 低带扫描：无 <60% 大文件（89.5% 健康分布）。
 **批 EJ（外围 crate 快扫）**：sql-compat 93.57%（121 feature 面测试绿）/ config 77.55%（184 测试绿，无 <50% 大文件）——均健康不投。vector feature 面回归后台跑中。
 
 **批 EK（vector feature 面全量回归：921/921 全绿，1153s）**——昨夜 +31 增量无回归（6 轮前 895 → 921）。
+
+**批 EM（executor state builder +2）**：全链 builder（admin 开关/rls 配置链式）/双 admin 态构造。**executor 633/633（skip flaky×2）全绿**。
+
+**批 EN（pax_table_write recluster 第二刀 +3）**：带 cluster_by 重排——**乱序插入按 k 列聚簇升序**（5,1,4,2,3 → 1..5）/键集不变（只重排不丢行）/未知键 0。plan33 W2 两遍内存受界重建的主路径首测。**storage 698/698 全绿**。
+
+**批 EO（secure_record/codec +3）**：魔数阴性（空/普通数据非安全记录）/**v2 全字段编码-解码往返**（provider/cipher/sm3_hash/signature_alg/wrapped_dek/sm9_user_id/nonce 九字段保真）/**全长度逐级截断不 panic**（1..len 反复 decode——畸形输入安全网）。字段实锤：SecureRecord 九字段（sm3_hash 数组/alg u8/nonce 防重放 H100）。**bitcask secure_record 面 3/3 绿**。
+
+**批 EP（secure_record/selector +3，双 feature 口径）**：enable=false → None（按需装配）/未知 provider 名不 panic/测试 provider 双口径（默认面 fail-fast StorageError 含 "crypto-gm feature disabled"、gm 面可构造）。**双面 3/3 绿**。
