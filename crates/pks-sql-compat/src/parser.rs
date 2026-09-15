@@ -1432,20 +1432,105 @@ pub fn rewrite_bare_from(sql: &str) -> String {
             let lower_tail = after[close_rel + 2..].to_ascii_uppercase();
             // 尾部无 SELECT（FROM 'f' [REST] 形态全支持——REST 原样保留）
             let _ = lower_tail;
-            let lower_path = lit.to_ascii_lowercase();
-            let table_fn = if lower_path.ends_with(".parquet") || lower_path.ends_with(".pq") {
-                "read_parquet"
-            } else if lower_path.ends_with(".json") || lower_path.ends_with(".ndjson") {
-                "read_json"
-            } else if lower_path.ends_with(".arrow") || lower_path.ends_with(".feather") {
-                "read_arrow"
-            } else {
-                "read_csv"
-            };
+            // 去引号后再判后缀（'.parquet' 带闭引号时 ends_with 永假）
+            let lower_path = lit.trim_matches('\'').to_ascii_lowercase();
+            let table_fn = table_fn_for_path(&lower_path);
             return format!("SELECT * FROM {table_fn}({lit}) {}", &after[close_rel + 2..]).trim_end().to_string();
         }
     }
     format!("SELECT * {}", head.trim_end())
+}
+
+/// 文件路径字面量 → 对应 read 表函数名（DuckDB 直查文件的类型分派）。
+fn table_fn_for_path(lit_lower: &str) -> &'static str {
+    if lit_lower.ends_with(".parquet") || lit_lower.ends_with(".pq") {
+        "read_parquet"
+    } else if lit_lower.ends_with(".json") || lit_lower.ends_with(".ndjson") {
+        "read_json"
+    } else if lit_lower.ends_with(".arrow") || lit_lower.ends_with(".feather") {
+        "read_arrow"
+    } else {
+        "read_csv"
+    }
+}
+
+/// 语句中部 `SELECT ... FROM 'file.csv'` → `FROM read_csv('file.csv')`（DuckDB
+/// 直查文件语法；test_decimal 语料实锤——语句开头 FROM 的形态由
+/// [`rewrite_bare_from`] 处理，此处扫全语句的 FROM 词位）。仅当 FROM 后紧跟
+/// 字符串字面量且路径带已知扩展名时改写；字符串字面量内部的 FROM 不受影响
+///（quote 感知）。
+pub fn rewrite_from_file_literal(sql: &str) -> String {
+    // COPY 语句整体跳过：`COPY t FROM 'path.csv'` 的 FROM '路径' 是 COPY FROM
+    // 语法本体，改写成 read_csv 会破坏 COPY（test_copy_null 等语料实证）。
+    if sql.trim_start().len() >= 4 {
+        let head = sql.trim_start();
+        if head.as_bytes()[..4].eq_ignore_ascii_case(b"copy")
+            && head
+                .as_bytes()
+                .get(4)
+                .is_none_or(|c| !c.is_ascii_alphanumeric() && *c != b'_')
+        {
+            return sql.to_string();
+        }
+    }
+    let b = sql.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(b.len());
+    let mut i = 0usize;
+    let mut sq = false;
+    let mut dq = false;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'\'' && !dq {
+            sq = !sq;
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        if c == b'"' && !sq {
+            dq = !dq;
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        if sq || dq {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        let word_start = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
+        let word_end = |k: usize| k >= b.len() || !(b[k].is_ascii_alphanumeric() || b[k] == b'_');
+        let is_from = b.len() >= i + 4
+            && b[i].to_ascii_lowercase() == b'f'
+            && b[i + 1].to_ascii_lowercase() == b'r'
+            && b[i + 2].to_ascii_lowercase() == b'o'
+            && b[i + 3].to_ascii_lowercase() == b'm';
+        if word_start && is_from && word_end(i + 4) {
+            let mut j = i + 4;
+            while j < b.len() && b[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < b.len() && b[j] == b'\'' {
+                if let Some(close_rel) = sql[j + 1..].find('\'') {
+                    let lit_end = j + 1 + close_rel + 1; // 闭引号后一位
+                    let lit = &sql[j..lit_end]; // 含引号
+                    // 去引号后再判后缀（'.PARQUET' 带闭引号时 ends_with 永假）
+                    let path_inner = lit.trim_matches('\'').to_ascii_lowercase();
+                    let table_fn = table_fn_for_path(&path_inner);
+                    out.extend_from_slice(&b[i..i + 4]); // 原样输出 FROM（保大小写）
+                    out.push(b' ');
+                    out.extend_from_slice(table_fn.as_bytes());
+                    out.push(b'(');
+                    out.extend_from_slice(lit.as_bytes());
+                    out.push(b')');
+                    i = lit_end;
+                    continue;
+                }
+            }
+        }
+        out.push(c);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| sql.to_string())
 }
 
 /// 对象值命名参数（`columns = {'col_a': 'DECIMAL'}` / `auto_type_candidates=['BIGINT']`）
@@ -2017,7 +2102,34 @@ mod tests {
         assert_eq!(out7, "SELECT all FROM t ORDER BY all");
     }
 
-    // 空 IN 列表改写测试（2026-09-16，evidence/in2.test 8 条 ParserError）
+    // FROM 文件路径字面量改写测试（2026-09-16，test_decimal 语料实锤）
+    #[test]
+    fn test_rewrite_from_file_literal() {
+        // 语句中部 FROM 'csv' → read_csv
+        let out = rewrite_from_file_literal(
+            "select typeof (col_a) FROM 'F:/data/x/decimal.csv'",
+        );
+        assert_eq!(
+            out,
+            "select typeof (col_a) FROM read_csv('F:/data/x/decimal.csv')"
+        );
+        // 大小写不敏感的 from
+        let out2 = rewrite_from_file_literal("SELECT * from 'a/b.PARQUET'");
+        assert_eq!(out2, "SELECT * from read_parquet('a/b.PARQUET')");
+        // json 后缀
+        let out3 = rewrite_from_file_literal("SELECT a FROM 'x/y.json'");
+        assert_eq!(out3, "SELECT a FROM read_json('x/y.json')");
+        // 非文件后缀不改写（普通字符串字面量不是 FROM 目标形态）
+        let keep = "SELECT c FROM t WHERE s = 'x.csv'";
+        assert_eq!(rewrite_from_file_literal(keep), keep);
+        // 字面量内的 FROM 'path' 不改写
+        let quoted = "SELECT * FROM t WHERE note = 'see FROM ''a.csv'' below'";
+        assert_eq!(rewrite_from_file_literal(quoted), quoted);
+        // 多行/空白容忍
+        let out4 = rewrite_from_file_literal("SELECT *\nFROM\n  'd/f.csv'\nWHERE a=1");
+        assert_eq!(out4, "SELECT *\nFROM read_csv('d/f.csv')\nWHERE a=1");
+    }
+
     #[test]
     fn test_rewrite_empty_in_list() {
         // WHERE 位空列表 → 0 行子查询（空集 IN 恒 false 语义保留）

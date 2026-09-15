@@ -309,6 +309,7 @@ impl PksSessionContext {
             let s = crate::sql_compat::parser::rewrite_bare_from(&s);
             let s = crate::sql_compat::parser::rewrite_empty_in_list(&s);
             let s = crate::sql_compat::parser::rewrite_bare_delete_to_truncate(&s);
+            let s = crate::sql_compat::parser::rewrite_from_file_literal(&s);
             let s = crate::sql_compat::parser::rewrite_copy_to_dialect(&s);
             let s = crate::sql_compat::parser::rewrite_copy_from_dialect(&s);
             let s = crate::sql_compat::parser::rewrite_read_csv_args(&s);
@@ -338,6 +339,7 @@ impl PksSessionContext {
             let s = crate::sql_compat::parser::rewrite_bare_from(&s);
             let s = crate::sql_compat::parser::rewrite_empty_in_list(&s);
             let s = crate::sql_compat::parser::rewrite_bare_delete_to_truncate(&s);
+            let s = crate::sql_compat::parser::rewrite_from_file_literal(&s);
             let s = crate::sql_compat::parser::rewrite_copy_to_dialect(&s);
             let s = crate::sql_compat::parser::rewrite_copy_from_dialect(&s);
             let s = crate::sql_compat::parser::rewrite_read_csv_args(&s);
