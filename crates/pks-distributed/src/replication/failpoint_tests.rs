@@ -366,3 +366,179 @@ fn prev_log_match_decision_matrix() {
     assert!(!ReplicationCoordinator::check_prev_log_match(5, 1, 0, 5, &no_store));
     assert!(!ReplicationCoordinator::check_prev_log_match(9, 1, 0, 5, &no_store));
 }
+
+// ============================================================================
+// plan41 §11.28：快照/恢复面杀手组（grad3 残余 38 存活中的快照面 24 补杀）
+// ============================================================================
+
+/// InstallSnapshot 语义矩阵（snapshot.rs:16/25/34 存活族）：
+/// ①term 过期拒 ②旧快照（last_included < commit）拒 ③新鲜快照接受并推进 commit
+#[test]
+fn install_snapshot_semantics_matrix() {
+    let coord = make_coordinator();
+
+    // ①term 过期：Follower 当前 term=0，先见 term=5 的快照建立基线
+    let fresh5 = InstallSnapshotRequest {
+        shard_id: 0,
+        term: 5,
+        leader_id: NodeId::new(2),
+        last_included_index: 3,
+        last_included_term: 5,
+        data: Vec::new(),
+        done: true,
+    };
+    let resp = coord.handle_install_snapshot(fresh5);
+    assert!(resp.install_ok, "fresh snapshot must install");
+    assert_eq!(coord.current_term(), 5, "term must advance");
+    assert_eq!(coord.commit_index(), 3, "commit must advance to last_included");
+
+    // term=3 的过期快照必须拒（install_ok=false 且不回退 commit）
+    let stale_term = InstallSnapshotRequest {
+        shard_id: 0,
+        term: 3,
+        leader_id: NodeId::new(3),
+        last_included_index: 9,
+        last_included_term: 3,
+        data: Vec::new(),
+        done: true,
+    };
+    let resp = coord.handle_install_snapshot(stale_term);
+    assert!(!resp.install_ok, "stale-term snapshot must be rejected");
+    assert_eq!(coord.commit_index(), 3, "rejected snapshot must not touch commit");
+
+    // ②旧快照（last_included=2 < commit=3）必须拒（CR-#4 新鲜度守卫）
+    let stale_snap = InstallSnapshotRequest {
+        shard_id: 0,
+        term: 6,
+        leader_id: NodeId::new(3),
+        last_included_index: 2,
+        last_included_term: 6,
+        data: Vec::new(),
+        done: true,
+    };
+    let resp = coord.handle_install_snapshot(stale_snap);
+    assert!(!resp.install_ok, "stale snapshot (older than commit) must be rejected");
+    assert_eq!(coord.commit_index(), 3, "stale snapshot must not roll back commit");
+
+    // ③新鲜快照（term 更高 + index 更大）接受并推进
+    let fresh6 = InstallSnapshotRequest {
+        shard_id: 0,
+        term: 6,
+        leader_id: NodeId::new(3),
+        last_included_index: 7,
+        last_included_term: 6,
+        data: Vec::new(),
+        done: true,
+    };
+    let resp = coord.handle_install_snapshot(fresh6);
+    assert!(resp.install_ok, "fresh snapshot must install");
+    assert_eq!(coord.commit_index(), 7, "commit must advance to 7");
+    assert!(coord.next_log_index() >= 8, "next_log_index must advance past snapshot ({}:93/98 族)", coord.next_log_index());
+}
+
+/// recover_from_wal（snapshot.rs:168/174 存活族）：max_lsn+1 推进、空集不动
+#[test]
+fn recover_from_wal_advances_next_log_index() {
+    let coord = make_coordinator();
+    let baseline = coord.next_log_index();
+
+    // 空 entries：next_log_index 不动
+    coord.recover_from_wal(&[]);
+    assert_eq!(coord.next_log_index(), baseline, "empty recovery must not advance");
+
+    // 两条 WAL（lsn 1/2）：next = max_lsn + 1 = 3
+    let entries = vec![
+        WalEntry::new(WalLsn(1), pks_common::wal::TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), 1, Vec::new()),
+        WalEntry::new(WalLsn(2), pks_common::wal::TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), 2, Vec::new()),
+    ];
+    let applied = coord.recover_from_wal(&entries);
+    // make_entry 的 data 为空——state_machine 侧重放计数可为 0，
+    // 本测试锁的是 next_log_index 推进面（snapshot.rs:174 族）
+    let _ = applied;
+    assert_eq!(coord.next_log_index(), 3, "next_log_index = max_lsn + 1 (snapshot.rs:174 族)");
+}
+
+/// recover_from_log_store（snapshot.rs:252 存活族）：term 恢复到日志最大 term
+#[test]
+fn recover_from_log_store_restores_term() {
+    use crate::distributed::raft_log::RaftLogStore;
+    use tempfile::TempDir;
+
+    let dir = TempDir::new().unwrap();
+    let mut log_store = RaftLogStore::open(dir.path()).unwrap();
+    // 三条 term=7 的条目（txn_id=0 系统操作，免 C1 过滤）
+    let entries: Vec<RaftLogEntry> = (1..=3u64)
+        .map(|i| RaftLogEntry {
+            term: 7,
+            index: i,
+            wal_entry: WalEntry::new(
+                WalLsn(i),
+                pks_common::wal::TxnId(0),
+                WalLsn(0),
+                WalOpType::Insert,
+                "t".into(),
+                i as i64,
+                Vec::new(),
+            ),
+            membership: None,
+        })
+        .collect();
+    log_store.append_entries(&entries, true).unwrap();
+
+    let config = ClusterConfig::single_node();
+    let transport = Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>;
+    let coord = ReplicationCoordinator::with_persistence(
+        config,
+        transport,
+        Arc::new(PksDbStateMachine::new(Arc::new(FailpointMockStorage))),
+        Arc::new(HlcClock::new(NodeId::new(1))),
+        Some(log_store),
+        None,
+    );
+    let applied = coord.recover_from_log_store();
+    assert_eq!(applied, 3, "all entries must replay");
+    assert_eq!(coord.current_term(), 7, "term must recover to max log term (252 族)");
+    assert_eq!(coord.commit_index(), 3, "single-node commit = max_index");
+    assert_eq!(coord.next_log_index(), 4, "next = max_index + 1");
+}
+
+/// replay_entries_during_recovery 的 C1 过滤（snapshot.rs:302/328 存活族）：
+/// 未提交事务的数据变更必须跳过（防幻影数据），已提交/系统操作照常重放
+#[test]
+fn recover_filters_uncommitted_txn_mutations() {
+    use crate::distributed::raft_log::RaftLogStore;
+    use tempfile::TempDir;
+
+    let dir = TempDir::new().unwrap();
+    let mut log_store = RaftLogStore::open(dir.path()).unwrap();
+    let mk = |index: u64, txn: u64, op: WalOpType| RaftLogEntry {
+        term: 1,
+        index,
+        wal_entry: WalEntry::new(
+            WalLsn(index),
+            pks_common::wal::TxnId(txn),
+            WalLsn(0),
+            op,
+            "t".into(),
+            index as i64,
+            Vec::new(),
+        ),
+        membership: None,
+    };
+    // idx1: 系统插入（txn=0 不过滤）；idx2: 未提交事务插入（txn=5，无 Commit 帧）→ 跳过
+    let entries = vec![mk(1, 0, WalOpType::Insert), mk(2, 5, WalOpType::Insert)];
+    log_store.append_entries(&entries, true).unwrap();
+
+    let config = ClusterConfig::single_node();
+    let transport = Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>;
+    let coord = ReplicationCoordinator::with_persistence(
+        config,
+        transport,
+        Arc::new(PksDbStateMachine::new(Arc::new(FailpointMockStorage))),
+        Arc::new(HlcClock::new(NodeId::new(1))),
+        Some(log_store),
+        None,
+    );
+    let applied = coord.recover_from_log_store();
+    assert_eq!(applied, 1, "only the system entry replays; uncommitted txn must be skipped (302/328 族)");
+}

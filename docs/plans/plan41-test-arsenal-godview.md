@@ -1729,3 +1729,15 @@ plan41 §5.5 #7 声称"700 万语料已跑 161 万条"，sweep v3/v4 mismatch �
 - **配套**：check_prev_log_match 提为 pub(crate)（同 crate 测试面，铁律 17 §4 模式）
 
 **工具链口径沉淀（run-mutants-grad3.sh 三修）**：`-p` 限定成员（防全 workspace 变异）+ `--timeout 900`（executor 基线 121.8s 撞死 120s）+ `-- --lib`（跳 doctest 基线失败与集成大 exe 重链——--lib 后 91 mutants 仅 5 分钟，此前 executor profile 3.5h 无法完成基线的根因即缺此参数）。
+
+### §11.28 快照面杀手组（2026-09-15 晨续）：score 46.2% → 75.6%，追平 grad2 水平
+
+**§11.27 残余 38 存活中的快照面 24 补杀**（replication/failpoint_tests.rs 再追加 4 测试，累计 12）：
+- **install_snapshot_semantics_matrix**：InstallSnapshot 全语义矩阵——term 过期拒（不回退 commit）/旧快照（last_included < commit）拒（CR-#4 新鲜度守卫）/新鲜快照接受并推进 commit+next_log_index
+- **recover_from_wal_advances_next_log_index**：max_lsn+1 推进 + 空集不动
+- **recover_from_log_store_restores_term**：term 恢复到日志最大 term（防过期投票）+ 单节点 commit=max_index
+- **recover_filters_uncommitted_txn_mutations**：C1 未提交事务过滤（txn_id≠0 无 Commit 帧 → 跳过防幻影数据；系统操作 txn=0 照常重放）
+
+**复跑 grad3：19 missed / 59 caught / 13 unviable——score 59/78 = 75.6%**（首轮 42.3% → 两轮补杀 +33.3pct，26 存活被 8 测试击杀，追平 grad2 的 78.9% 水平）。
+
+**残余 19 存活**下一轮分类：预计含 tracing/错误消息文本变异（无断言面噪声）与等价变异——照镜像模型对照口径甄别后决定补杀或排除。
