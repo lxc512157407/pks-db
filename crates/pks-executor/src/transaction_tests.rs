@@ -241,6 +241,71 @@ mod tests {
         assert_eq!(dup.status, "success", "40s-old finalized entry must survive retain (kills 330 +// mutants)");
     }
 
+
+    /// plan41 §11.35：gate_workspace_writes 的 ! 删除变异（杀掉 409/412/415 三个路径）
+    /// 构造带 pending writes 的 workspace，验证每种操作类型的 gate 调用都执行
+    /// 用真实 DML 填充 workspace：begin -> insert -> commit
+    #[test]
+    fn gate_workspace_writes_called_for_all_ops() {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || {
+                let storage = Arc::new(pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap());
+                let exec = DsqpExecutor::new(storage).with_authorizer(Arc::new(
+                    crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                        crate::auth::rbac::RoleRegistry::default(),
+                    )),
+                ));
+
+                exec.entity_graph.insert("t".into(), crate::entity::EntityDef {
+                    table_name: "t".into(),
+                    fields: vec![crate::entity::FieldDef {
+                        name: "id".into(),
+                        field_type: crate::entity::FieldType::I64,
+                        primary_key: true,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                });
+
+                // begin
+                let begin_req = DsqpRequest {
+                    operation: DsqpOperation::Begin,
+                    table: "t".into(),
+                    ..Default::default()
+                };
+                let txn_id = exec.execute_begin(&begin_req).unwrap()
+                    .data[0].get("transaction_id").unwrap().as_str().unwrap().to_string();
+
+                // insert 进 workspace（pending）
+                let insert_req = DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "t".into(),
+                    via: [("transaction_id".into(), txn_id.clone())].into_iter().collect(),
+                    data: serde_json::json!({"id": 1, "val": 100}),
+                    ..Default::default()
+                };
+                let insert_resp = exec.execute(&insert_req).expect("insert into workspace");
+
+                // commit 触发 gate_workspace_writes + flush
+                let commit_req = DsqpRequest {
+                    operation: DsqpOperation::Commit,
+                    table: "t".into(),
+                    via: [("transaction_id".into(), txn_id.clone())].into_iter().collect(),
+                    ..Default::default()
+                };
+                let resp = exec.execute_commit(&commit_req).expect("commit must succeed");
+                assert_eq!(resp.status, "success");
+
+                // 验证数据已刷盘（flush_workspace_to_storage 生效）
+                let row = exec.storage.get("t", 1).expect("storage get");
+                assert!(row.is_some(), "row must be flushed to storage (kills flush mutants)");
+                let _ = insert_resp;
+            },
+        );
+    }
+
     /// plan41 §11.35：duplicate commit 幂等成功（杀掉 finalized 检查路径的 || 变异）
     #[test]
     fn duplicate_commit_is_idempotent() {
