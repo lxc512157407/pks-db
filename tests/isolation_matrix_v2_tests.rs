@@ -294,3 +294,107 @@ fn write_skew_serialized_by_table_lock() {
         "终态 SUM=100（row1=0 by T1，row2=100 未被过期 T2 覆盖）——约束保持"
     );
 }
+
+/// Read-your-writes（UPDATE 面）：同事务 INSERT 后 UPDATE 匹配该行。
+/// 行缓冲在 workspace pending（存储里不存在），UPDATE 的 scan_matching_rows
+/// 必须 merge pending，否则 "No records matched" → 0 行更新（agent_agent_txn_
+/// multi_rows step4 实证：update filters={id} 落空 → 终态 SUM 判卷失败）。
+#[test]
+fn update_matches_rows_inserted_in_same_txn() {
+    let db = open_seeded();
+    scope_with_auth_sync(Some(Principal::super_admin("iso")), None, || {
+        let begin_resp = db
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Begin,
+                ..Default::default()
+            })
+            .expect("begin");
+        let txn_id = begin_resp
+            .data
+            .first()
+            .and_then(|r| r.get("transaction_id"))
+            .and_then(|v| v.as_str())
+            .expect("txn id")
+            .to_string();
+
+        // 同事务 INSERT 新行 id=9
+        exec(
+            &db,
+            DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "iso_v2".into(),
+                data: json!({ "id": 9, "val": 900, "grp": 9 }),
+                via: vec![("transaction_id".into(), txn_id.clone())]
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            },
+        )
+        .expect("insert in txn");
+
+        // 同事务 UPDATE 该行：应匹配 1 行并成功（行在 workspace pending，
+        // 存储里不存在——scan_matching_rows 必须 merge pending）
+        let updated = exec(
+            &db,
+            DsqpRequest {
+                operation: DsqpOperation::Update,
+                table: "iso_v2".into(),
+                data: json!({ "val": 909 }),
+                filters: {
+                    let mut m = HashMap::new();
+                    m.insert("id".to_string(), json!(9));
+                    m
+                },
+                via: vec![("transaction_id".into(), txn_id.clone())]
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            },
+        )
+        .expect("同事务 UPDATE 应匹配 INSERT 的行（read-your-writes）");
+        assert_eq!(
+            updated.len(),
+            1,
+            "应恰好更新 1 行：{updated:?}"
+        );
+        assert_eq!(
+            updated[0].get("val").and_then(|v| v.as_i64()),
+            Some(909),
+            "更新后的行应为 909：{updated:?}"
+        );
+
+        // COMMIT 后终态可见
+        exec(
+            &db,
+            DsqpRequest {
+                operation: DsqpOperation::Commit,
+                via: vec![("transaction_id".into(), txn_id.clone())]
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            },
+        )
+        .expect("commit");
+
+        let rows = exec(
+            &db,
+            DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "iso_v2".into(),
+                data: json!({}),
+                filters: {
+                    let mut m = HashMap::new();
+                    m.insert("id".to_string(), json!(9));
+                    m
+                },
+                ..Default::default()
+            },
+        )
+        .expect("verify select");
+        assert_eq!(
+            rows.first().and_then(|r| r.get("val")).and_then(|v| v.as_i64()),
+            Some(909),
+            "COMMIT 后应读到更新值 909：{rows:?}"
+        );
+    });
+}
