@@ -28,10 +28,14 @@ use std::sync::Arc;
 use datafusion::common::tree_node::{Transformed, TransformedResult, TreeNode};
 use datafusion::common::Column;
 use datafusion::common::Result;
+use datafusion::common::ScalarValue;
+use datafusion::functions_aggregate::count::count;
 use datafusion::logical_expr::LogicalPlan;
 use datafusion::logical_expr::LogicalPlanBuilder;
 use datafusion::logical_expr::Expr;
 use datafusion::optimizer::{OptimizerConfig, OptimizerRule};
+use datafusion::prelude::col;
+use datafusion::prelude::lit;
 use datafusion::prelude::JoinType;
 
 /// 投影位 uncorrelated IN-subquery 上提规则。见模块文档。
@@ -94,8 +98,13 @@ impl OptimizerRule for InSubqueryProjectionRule {
                 }
                 key_seq += 1;
                 let alias = config.alias_generator().next("__inproj_sq");
+                let agg_alias = config.alias_generator().next("__inproj_agg");
                 let key_col = format!("__in_key_{key_seq}");
-                let sub_col_name = sq.subquery.subquery.schema().field(0).name().to_string();
+                // 子查询输出列（可能带表 qualifier，如 t1.x）——聚合 count 参数
+                // 在子查询 schema 上解析，必须带原 qualifier；join 右列在 alias
+                // 后，qualifier 统一为 __inproj_sq_N。
+                let (sub_qual, sub_field) = sq.subquery.subquery.schema().qualified_field(0);
+                let sub_col_name = sub_field.name().to_string();
                 let right = LogicalPlanBuilder::from(Arc::clone(&sq.subquery.subquery))
                     .alias(alias.as_str())?
                     .build()?;
@@ -120,18 +129,57 @@ impl OptimizerRule for InSubqueryProjectionRule {
                         JoinType::LeftMark,
                         (
                             vec![key_col.as_str()],
-                            vec![Column::new(Some(alias.as_str()), sub_col_name)],
+                            vec![Column::new(Some(alias.as_str()), sub_col_name.clone())],
                         ),
                         None,
                     )?
                     .build()?;
                 cur_input = Arc::new(joined);
+                // null-aware 补偿（SLT in1.test 26 条 NULL 语义实证）：mark join
+                // 只给 true/false，而 IN 的三值语义要求——空集→false、左键 NULL
+                // 且列表非空→NULL、右含 NULL 无匹配→NULL。挂一个单行聚合
+                //（count(*)=列表行数 n、count(col)=非 NULL 数 nn）cross join，
+                // CASE 精确还原三值逻辑（NOT 侧套 NOT：NOT(NULL)=NULL 保持）。
+                let n_col_name = "__sq_n";
+                let nn_col_name = "__sq_nn";
+                let agg = LogicalPlanBuilder::from(Arc::clone(&sq.subquery.subquery))
+                    .aggregate(
+                        Vec::<Expr>::new(),
+                        vec![
+                            count(lit(1i64)).alias(n_col_name),
+                            count(col(Column::new(
+                                sub_qual.cloned(),
+                                sub_col_name.clone(),
+                            )))
+                            .alias(nn_col_name),
+                        ],
+                    )?
+                    .alias(agg_alias.as_str())?
+                    .build()?;
+                cur_input = Arc::new(
+                    LogicalPlanBuilder::from(Arc::clone(&cur_input))
+                        .cross_join(agg)?
+                        .build()?,
+                );
                 let mark = Expr::Column(Column::new(Some(alias.as_str()), "mark"));
-                Ok(Transformed::yes(if sq.negated {
-                    Expr::Not(Box::new(mark))
+                let n_col = Expr::Column(Column::new(Some(agg_alias.as_str()), n_col_name));
+                let nn_col = Expr::Column(Column::new(Some(agg_alias.as_str()), nn_col_name));
+                let x_expr = (*sq.expr).clone();
+                let bool_lit = |v: Option<bool>| Expr::Literal(ScalarValue::Boolean(v), None);
+                let in_value = datafusion::logical_expr::expr_fn::when(
+                    n_col.clone().eq(lit(0i64)),
+                    bool_lit(Some(false)),
+                )
+                .when(mark.clone(), bool_lit(Some(true)))
+                .when(x_expr.clone().is_null(), bool_lit(None))
+                .when(nn_col.lt(n_col), bool_lit(None))
+                .otherwise(bool_lit(Some(false)))?;
+                let replaced = if sq.negated {
+                    Expr::Not(Box::new(in_value))
                 } else {
-                    mark
-                }))
+                    in_value
+                };
+                Ok(Transformed::yes(replaced))
             });
             let rewritten = rewritten.data()?;
             // 保 schema 逐位不变：显式 alias 回原列名

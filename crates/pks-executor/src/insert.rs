@@ -195,6 +195,16 @@ impl DsqpExecutor {
         let mut key = user_pk_key
             .unwrap_or_else(|| self.next_auto_id(&req.table) as i64);
 
+        // ⚠️ 已知缺口（2026-09-16 夜间，回退记录）：无主键表的双写入通道 key
+        // 分配不共享状态——DF INSERT-SELECT 通道按 scan max(key)+i 续号
+        //（pks_provider nopk 兜底），不推本侧 per-table 计数器；随后本通道按
+        // 计数器分配的 key 撞上 DF 通道已写的行时，无 PK 列 → ensure_pk_unique
+        // 不触发 → PAX append 静默覆盖既有行（SLT in1.test t4n 值 2 失踪实证）。
+        // 曾在此处加"nopk 分配前扫表对齐 max(key)"修复，但 nopk 单行 INSERT 在
+        // SLT 语料中高频出现（黄金门 61s → 100min+，O(n²) 实证）——回退。
+        // 正确修复方向：storage 层 per-table 单调 nopk 高水位（两通道共享
+        // fetch_add），白天实现，勿再走每 INSERT 全表扫描的老路。
+
         // 检查主键是否已存在（仅对用户提供的主键值有意义）
         // CR-2026-09-06-A3：unwrap 改 if-let 绑定，语义不变（is_some_and 与
         // filter 等价），但消除 None 直达 panic 的脆弱点。
@@ -684,5 +694,158 @@ impl DsqpExecutor {
                 index.insert_doc(key as u64, text);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod insert_deep_tests {
+    use crate::protocol::operation::DsqpOperation;
+    use crate::protocol::DsqpRequest;
+    use crate::DsqpExecutor;
+    use pks_common::entity::{EntityDef, FieldDef, FieldType};
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn executor() -> DsqpExecutor {
+        let storage = Arc::new(
+            pks_bitcask::bitcask_backend::BitcaskBackend::open_memory().unwrap(),
+        );
+        let e = DsqpExecutor::new(storage).with_authorizer(Arc::new(
+            crate::auth::rbac::RbacAuthorizer::new(Arc::new(
+                crate::auth::rbac::RoleRegistry::default(),
+            )),
+        ));
+        let entity = EntityDef {
+            table_name: "ins".into(),
+            fields: vec![
+                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
+                FieldDef { name: "v".into(), field_type: FieldType::I64, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        e.entity_graph.insert("ins".into(), entity.clone());
+        let _ = e.storage.create_table(&entity);
+        e
+    }
+
+    fn ins_req(op: DsqpOperation, data: serde_json::Value) -> DsqpRequest {
+        DsqpRequest {
+            operation: op,
+            table: "ins".into(),
+            via: HashMap::new(),
+            data,
+            ..Default::default()
+        }
+    }
+
+    fn as_admin<F, T>(e: &DsqpExecutor, f: F) -> T
+    where
+        F: FnOnce(&DsqpExecutor) -> T,
+    {
+        crate::auth::principal_context::scope_with_auth_sync(
+            Some(crate::auth::Principal::super_admin("root")),
+            None,
+            || f(e),
+        )
+    }
+
+    #[test]
+    fn insert_array_form_bulk() {
+        let e = executor();
+        as_admin(&e, |e| {
+            // data 数组形态：3 行批量
+            let r = ins_req(
+                DsqpOperation::Insert,
+                json!([{"id": 1, "v": 10}, {"id": 2, "v": 20}, {"id": 3, "v": 30}]),
+            );
+            let resp = e.execute(&r).expect("数组批量");
+            assert!(resp.error.is_none(), "{:?}", resp.error);
+            assert_eq!(e.storage.scan("ins").unwrap().len(), 3);
+        })
+    }
+
+    #[test]
+    fn insert_object_form_single() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let r = ins_req(DsqpOperation::Insert, json!({"id": 9, "v": 99}));
+            let resp = e.execute(&r).expect("对象单行");
+            assert!(resp.error.is_none());
+            assert_eq!(e.storage.scan("ins").unwrap().len(), 1);
+        })
+    }
+
+    #[test]
+    fn insert_duplicate_pk_rejected() {
+        // 实际行为：同主键二插报 DuplicateKey（非覆盖——覆盖是 UPSERT 职责；
+        // insert.rs 内注释"相同主键覆盖"与行为不符，台账备注注释过时）
+        let e = executor();
+        as_admin(&e, |e| {
+            let r1 = ins_req(DsqpOperation::Insert, json!({"id": 5, "v": 1}));
+            assert!(e.execute(&r1).is_ok());
+            let r2 = ins_req(DsqpOperation::Insert, json!({"id": 5, "v": 2}));
+            let err = e.execute(&r2).unwrap_err();
+            assert!(err.to_string().contains("Duplicate primary key"), "{err}");
+            assert_eq!(e.storage.scan("ins").unwrap().len(), 1, "原行保留");
+        })
+    }
+
+    #[test]
+    fn bulk_insert_limit_enforced() {
+        let e = executor();
+        as_admin(&e, |e| {
+            // spec §10.3.4：单次 insert 上限 10000
+            let rows: Vec<_> = (0..10_001)
+                .map(|i| json!({"id": i, "v": i}))
+                .collect();
+            let r = ins_req(DsqpOperation::Insert, serde_json::Value::Array(rows));
+            let err = e.execute(&r).unwrap_err();
+            assert!(err.to_string().contains("exceeds limit"), "{err}");
+        })
+    }
+
+    #[test]
+    fn upsert_insert_then_update_branches() {
+        let e = executor();
+        as_admin(&e, |e| {
+            // 首次：不存在 → inserted 分支
+            let r1 = ins_req(DsqpOperation::Upsert, json!({"id": 7, "v": 100}));
+            let resp1 = e.execute(&r1).expect("upsert insert 分支");
+            let s1 = serde_json::to_string(&resp1.data).unwrap();
+            assert!(s1.contains("inserted"), "{s1}");
+
+            // 二次：存在 → updated 分支（§2.1 wire 形态：主键在 data）
+            let r2 = ins_req(DsqpOperation::Upsert, json!({"id": 7, "v": 200}));
+            let resp2 = e.execute(&r2).expect("upsert update 分支");
+            let s2 = serde_json::to_string(&resp2.data).unwrap();
+            assert!(s2.contains("updated") || s2.contains("200"), "{s2}");
+            assert_eq!(e.storage.scan("ins").unwrap().len(), 1, "upsert 不增行");
+        })
+    }
+
+    #[test]
+    fn bulk_upsert_routes() {
+        let e = executor();
+        as_admin(&e, |e| {
+            let r = ins_req(
+                DsqpOperation::BulkUpsert,
+                json!([{"id": 1, "v": 1}, {"id": 2, "v": 2}]),
+            );
+            let resp = e.execute(&r).expect("bulk upsert");
+            assert!(resp.error.is_none(), "{:?}", resp.error);
+            assert_eq!(e.storage.scan("ins").unwrap().len(), 2);
+        })
+    }
+
+    #[test]
+    fn insert_empty_rows_ok() {
+        let e = executor();
+        as_admin(&e, |e| {
+            // 空数组：Ok + total=0（不报错）
+            let r = ins_req(DsqpOperation::Insert, json!([]));
+            let resp = e.execute(&r).expect("空批");
+            assert_eq!(resp.total, Some(0));
+        })
     }
 }
