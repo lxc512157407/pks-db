@@ -84,3 +84,102 @@ impl ConfigHierarchy {
         Ok(hierarchy)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::override_types::BitcaskConfigOverride;
+    use tempfile::TempDir;
+
+    /// ConfigHierarchy::new 仅 global
+    #[test]
+    fn test_hierarchy_new_only_global() {
+        let global = PksConfig::default();
+        let hierarchy = ConfigHierarchy::new(global.clone());
+
+        assert_eq!(hierarchy.global, global);
+        assert!(hierarchy.instance.is_empty());
+        assert!(hierarchy.table.is_empty());
+    }
+
+    /// set_instance / set_table 注册
+    #[test]
+    fn test_hierarchy_set_instance_and_table() {
+        let hierarchy = ConfigHierarchy::new(PksConfig::default());
+
+        let mut override_inst = ConfigOverride::default();
+        override_inst.bitcask = Some(BitcaskConfigOverride { region_size_mb: Some(256), ..Default::default() });
+
+        let mut override_tbl = ConfigOverride::default();
+        override_tbl.bitcask = Some(BitcaskConfigOverride { region_size_mb: Some(512), ..Default::default() });
+
+        let mut h = hierarchy;
+        h.set_instance("inst1", override_inst.clone());
+        h.set_table("tbl1", override_tbl.clone());
+
+        assert!(h.instance.contains_key("inst1"));
+        assert!(h.table.contains_key("tbl1"));
+    }
+
+    /// get 优先级：table > instance > global
+    #[test]
+    fn test_hierarchy_get_priority() {
+        let mut global = PksConfig::default();
+        global.bitcask.region_size_mb = 128;
+
+        let mut hierarchy = ConfigHierarchy::new(global);
+
+        // instance 覆盖
+        let mut override_inst = ConfigOverride::default();
+        override_inst.bitcask = Some(BitcaskConfigOverride { region_size_mb: Some(256), ..Default::default() });
+        hierarchy.set_instance("inst1", override_inst);
+
+        // table 覆盖
+        let mut override_tbl = ConfigOverride::default();
+        override_tbl.bitcask = Some(BitcaskConfigOverride { region_size_mb: Some(512), ..Default::default() });
+        hierarchy.set_table("tbl1", override_tbl);
+
+        // 全局查找
+        let cfg = hierarchy.get(None, None);
+        assert_eq!(cfg.bitcask.region_size_mb, 128);
+
+        // instance 覆盖
+        let cfg = hierarchy.get(Some("inst1"), None);
+        assert_eq!(cfg.bitcask.region_size_mb, 256);
+
+        // table 覆盖（优先级最高）
+        let cfg = hierarchy.get(Some("inst1"), Some("tbl1"));
+        assert_eq!(cfg.bitcask.region_size_mb, 512);
+
+        // table 单独覆盖
+        let cfg = hierarchy.get(None, Some("tbl1"));
+        assert_eq!(cfg.bitcask.region_size_mb, 512);
+    }
+
+    /// get 未定义的 instance/table 返回 global
+    #[test]
+    fn test_hierarchy_get_missing_returns_global() {
+        let mut global = PksConfig::default();
+        global.bitcask.region_size_mb = 128;
+
+        let hierarchy = ConfigHierarchy::new(global);
+
+        let cfg = hierarchy.get(Some("unknown_inst"), Some("unknown_tbl"));
+        assert_eq!(cfg.bitcask.region_size_mb, 128);
+    }
+
+    /// ConfigHierarchy Clone
+    #[test]
+    fn test_hierarchy_clone() {
+        let hierarchy = ConfigHierarchy::new(PksConfig::default());
+        let cloned = hierarchy.clone();
+        assert_eq!(cloned.global, hierarchy.global);
+    }
+
+    /// ConfigHierarchy Default
+    #[test]
+    fn test_hierarchy_default() {
+        let hierarchy = ConfigHierarchy::default();
+        assert_eq!(hierarchy.global, PksConfig::default());
+    }
+}
