@@ -336,3 +336,67 @@ fn checkpoint_force_rotation_keeps_sequence() {
         .collect();
     assert_eq!(lsns, vec![3], "active segment starts after checkpoint rotation");
 }
+
+/// §11.41b：validate/io 边界精确值杀手（各击破 165/118/133/134 的 >= 与公式变异）
+/// ①table=65536（==u16::MAX）：validate 与 write_record 均 `>` 判定 → 必须放行
+/// ②total=256MB 恰好：`>` 判定放行；`*`→`+` 使 MAX=262144 时拒绝（杀 162 常量变异）
+/// ③total=MAX+1：拒绝（已由 record_cap 测试覆盖，此处对齐 io.rs 134 `>=`）
+#[test]
+fn validate_and_write_boundary_exact_values() {
+    let (_dir, path) = tmp_wal("boundary_exact");
+    let wal = GroupCommitWal::new(WalConfig::new(&path)).unwrap();
+
+    // ①table 恰好 65535 字节（== u16::MAX）：`>` 严格判定 → 放行；
+    //   `>=` 变异（io.rs:118）会把 65535 也拒绝
+    let max_u16_table = entry(&"t".repeat(65_535), 1, b"x");
+    let lsn = wal.write(max_u16_table).unwrap();
+    assert_eq!(lsn, 1, "table == u16::MAX must be accepted (> is strict)");
+    // table = 65536（超 u16::MAX 1 字节）→ 必须拒
+    let over = entry(&"t".repeat(65_536), 1, b"x");
+    let err = wal.write(over).unwrap_err();
+    assert!(err.to_string().contains("rejected before enqueue"));
+
+    // ②data 使 total = 47 + 0 + data == 256MB 恰好 → 放行
+    let data_len = 256 * 1024 * 1024 - 47;
+    let lsn2 = wal.write(entry("", 2, &vec![0u8; data_len])).unwrap();
+    assert_eq!(lsn2, 2, "total == 256MB must be accepted (> is strict)");
+    assert_eq!(wal.current_lsn(), 3, "boundary records consume LSNs normally");
+}
+
+/// §11.41b：validate MAX 常量 256*1024*1024 的两个 `*` 变异（162:43/162:50）
+/// MAX→262144（+）时：300KB 合法记录被误拒。同步 write 必须成功。
+#[test]
+fn validate_max_constant_not_shrunk() {
+    let (_dir, path) = tmp_wal("maxconst");
+    let wal = GroupCommitWal::new(WalConfig::new(&path)).unwrap();
+
+    // 300KB 记录：合法（< 256MB）；若 MAX 被变异成 262144（256+1M+1M）则误拒
+    let data = vec![0u8; 300 * 1024];
+    let lsn = wal.write(entry("", 1, &data)).unwrap();
+    assert_eq!(lsn, 1, "300KB record must pass (MAX constant not shrunk)");
+
+    // 落盘可读
+    let mut reader = super::WalReader::open(&path).unwrap();
+    let e = reader.next().unwrap().unwrap();
+    assert_eq!(e.data.len(), 300 * 1024);
+}
+
+/// §11.41b：reader EOF 精确边界（杀 reader.rs:69 ==/>= 变异）
+/// 构造 record_len 恰好填满剩余字节的 WAL 文件：next() 必须正常返回（非 Err）
+#[test]
+fn reader_exact_eof_record_parses_clean() {
+    use super::group_commit_io as io_mod;
+    // 构造一条合法记录的原始字节：直接用 encode 逻辑（借 GroupCommitWal 写盘后读原始字节）
+    let (_dir, path) = tmp_wal("reader_eof");
+    let wal = GroupCommitWal::new(WalConfig::new(&path)).unwrap();
+    let payload = b"exact";
+    let lsn = wal.write(entry("t", 7, payload)).unwrap();
+    let _ = lsn;
+    drop(wal);
+
+    // 重开读回：恰好 EOF 的记录必须干净解析
+    let mut reader = super::WalReader::open(&path).unwrap();
+    let e = reader.next().unwrap().unwrap();
+    assert_eq!(e.data, payload);
+    assert!(reader.next().is_none(), "exact-EOF must end cleanly, not Err");
+}
