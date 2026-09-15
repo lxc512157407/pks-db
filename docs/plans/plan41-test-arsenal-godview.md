@@ -24,3 +24,156 @@
 ## 历史版本
 
 - `plan41-test-arsenal-godview.md` — 拆分前原始文档（已归档，不维护）
+
+**批 BW–BX（engine/graph 扫尾：+9 测试）**：
+- engine lib 实测 67.79%（2055 行——大覆盖面在集成测试侧，lib 无低带大文件）。
+- graph/presets.rs 272 行 0%→+5：**15 预设全名/中文别名/短别名解析矩阵**（智谱/千问/kimi/wenxin/volc + 大小写不敏感 + 未知报错）/维度矩阵（Dummy 256/Zhipu 2048/Passthrough 0）/remote-local 分类（Ollama 本地）/远程预设配置全量校验（HTTPS endpoint+维度>0+api_key 空起步）/**配置与预设维度一致性**（Ollama 实为本地 HTTP 端点配置——断言按实锤修正）。
+- graph/gnn_search.rs 199 行 5.5%→+4：entity_hash 稳定区分/**B91 空嵌入边界**（空 map 不 panic 返空 retriever）/带嵌入 GNN 消息传递运行/DIGRA 建索引+范围过滤往返（hot 3 docs vs cold 1 doc）。
+- **graph 241/241 全绿**。bitcask crypto-gm feature 面 secure_record 66 测试绿（llvm-cov 全量跑环境崩——慢 I/O 组合，测试本身全绿）。
+
+**批 BY（全仓终回归 + 同事 WIP 域定性）**：
+- 绿：common 456 / storage 657 / distributed 252 / graph 245 / datafusion(datafusion-integration) 112 / executor 594（skip flaky）/ bitcask 851+crypto-gm secure 66
+- **同事 WIP 域登记**：`datafusion-integration,sql-compat` 双开时 router.rs 3 测试红（probe_write_header_chain / route_localized_external / route_pure_local_table）——18:13 提交版即存在，同事 23:31 stash "r58-wip"（9976 行）在途对拍。不代修（对拍语义归同事定）。datafusion 测试里 router 引用处已加 sql-compat feature 门（编译错救援第 4 处）。
+- 编译门绿（默认口径）。
+
+**批 BZ（vector graph_gnn_rag/digra 132 行 + hnsw/search_budget 104 行 0%→+10）**：
+- digra.rs +5：insert+范围查/双向邻接/rebuild 过滤排序/threshold 状态复位/1001 插入跨阈自动重建（B102 空集跳过分支覆盖）——vector-search feature 门下（默认 feature 不编译）。
+- search_budget.rs +5：预算扣减-耗尽流/零成本语义（不扣减但查耗尽）/saturating 超扣/auto 空索引零预算/空索引 search_with_budget 不 panic。
+- **vector(feature 面) 895+10/905 全绿**（1370s——慢 I/O 大户，与 bitcask 同级耗时）。LNK1104 教训：后台 vector 全量占 target 文件锁时前台不能再起同 crate 测试。
+
+**批 CA（vector crack_ivf search 111 行 0%→+4）**：空索引空结果/小数据集暴力精确（首查最近邻 id=0 + query_count 计数）/多次查询触发裂开后仍精确（k-means 分区路径）/k 超集返回全量。VectorId 为 u64 newtype 直接比较。**vector(feature 面) 905/905 全绿**。
+
+**批 CB（vector litune/tuning 120 行 0%→+5；vector 全量 904 绿收官）**：DOT 旋钮选择器——默认四参数等权/**最少 3 观测门槛**（不足保持默认）/高方差参数（16→100us vs 128→10us）判重要/**低方差参数（延迟恒定）判不重要**（方差归一化 [0,1] + 0.1 阈值）/排名降序。**vector(feature 面) 累计 904+15 全绿**（1204s）。
+
+**批 CC（vector self_learning/query_plan 131 行 0%→+6）**：SEFRQO 学习器——指纹四元组稳定性与区分度（dim/k/has_filter/filter_count）/未知指纹 None/recommend 按 **best_latency（历史最佳）** 非——语义纠偏/EWMA 口径（近期趋势捕捉，需多次观测收敛 α 权重）/策略对比全列。**vector(feature) 累计 920 测试全绿**。
+
+**批 CD（vector semantic_cache/rl_rag 114 行 0%→+7）**：vCache 阈值管理（接受降/拒绝升 ±0.02）/上下界钳制（0.5/0.99）/SmartCache 上下文窗口 FIFO 容量 5/上下文加成随年龄衰减（age≥window 归零，age=0 加成=0.3）/语义隔离单条目 0/正交基隔离度 0.5（含自身相似度 1 的平均）/rand_epsilon 边界（ε=0 恒 false、ε=1 恒 true）。**vector(feature) 累计 926 测试**。
+
+**批 CE（vector llvm-cov 卡死处置）**：vector 带 feature llvm-cov 跑 40 分钟无输出（慢 I/O 大户 900+ 测试 + 插桩放大），双跑串联的命令形态加剧——主动杀掉保机器（内存门纪律），vector 覆盖率增量以测试数口径记账（895→926，+31）。教训：vector/bitcask 两个慢 I/O crate 不再跑 llvm-cov，用测试数 + 已知低带文件清单定向补测。
+
+**批 CF（update 784 行→深路径 +4；挖出同事 WIP 半成品 ×1）**：
+- update.rs +4：**A71+P2x 全表保护**（空 filters 拒 + 数据未动验证）/set 单行更新（目标行改其他行不动）/**$inc 原子自增**（10+5=15）/无匹配行行为锁。
+- **同事 WIP 定性**：`compound/helpers.rs` 的 like_pattern_to_regex 是工作区未提交半成品（git diff 实证 + stash "auto_embed tests"），`like_wildcards_and_notlike`（09-08 既有测试）因 WIP 时序挂——不碰，全量 --skip 同 flaky 待遇，台账登记待同事收尾。
+- **executor 622/622（skip flaky×2）全绿**（127s）。
+
+**批 CG（delete 深路径 +4）**：无 filters 全表删除拒（EXEC-001+v1.6 意图治理，error 态+数据未动锁双断言）/主键点查短路删（只删目标行）/非主键过滤组删（grp=a 删 2 剩 1）/无匹配删不报错（幂等清理）。**executor 625/625（skip flaky×2）全绿**。
+
+**批 CH（backup_ops→+3，vector-search feature 面）**：缺 backup_path 拒（双 feature 口径断言——非 vector 下报 "requires vector-search"）/**空库 backup→restore 往返**（.pksb 落地 + 恢复成功）。**executor 627/627（skip flaky×2）全绿**。
+
+**批 CI（executor 覆盖率复测：69.43%）**：29869 行基线（同事 WIP 持续扩入）。llvm-cov 踩坑：--skip 需透传在 -- 之后。executor 覆盖率全景：29.25%→69.43%（+40.18pp），测试 410→628。
+
+**批 CJ（protocol validate 534 行 66.5%→+4；同事 data_arrow 段护航）**：data_arrow 仅 BulkInsert 允许（Insert 携带拒——fail-closed 防载荷混淆）/64MiB×1.37 base64 超限拒/**凭证敏感表三表拒一切外部 DSQP**（__pks_users/__pks_credentials/__pks_roles 含 Select）/不可变审计表读写分离（Select 放行 Delete 拒）。这些是对同事 18:13 提交的 S5 Arrow 载荷段的校验面护航测试。**protocol 88/88 全绿**。
+
+**批 CL（crypto 0% 假象澄清 + sm_api_gpu 199 行 0%→+5）**：
+- **重要澄清**：pks-crypto 默认面 llvm-cov 0% 是 feature 门控假象——crypto-gm 面实为 **74.23%（654 测试）**，健康。
+- sm_api_gpu.rs +5（CPU fallback 路径）：SM2 未 8 对齐空结果（BUG-16）/SM3 未 16 对齐空（BUG-17）/SM3 双块确定性哈希（32u32→16word、全零两块同哈希）/SM9 零标量无穷远点直通/SM9 未对齐向下取整。GPU 分支（gpu feature）与 sm2/gpu_verify（sm2-pki 相关）、montgomery cios_bmi2（x86_64+msvc 门）留痕：平台/feature 双门文件，默认不可达。
+- **crypto-gm 659/659 全绿**。
+
+**批 CM（sm9/sign 202 行 23.8%→+4 有效 +1 gpu 门）**：SM9 签名全周期——sign→verify 往返（generate 主密钥→派生用户密钥→签→验）/篡改消息拒/冒充身份拒/签名 97 字节序列化往返恢复仍有效/batch_verify（gpu feature 门下，默认面跳过）。**crypto-gm 663/663 全绿**。坑：batch_verify 整函数挂 gpu 门——非默认面测试须同款 cfg 对齐。
+
+**批 CN（mcp admin/users 762 行 0%→+4；mcp 40% 首刀）**：list_users 响应形状（ok() 信封 {data:{users:[...]},success}）/create_user 空体拒（4xx/5xx 不 panic）/update_user 幽灵用户失败/delete_user 幽灵用户非成功态。handler 签名实锤：全部返回 BoxRes=Result<Response>（需解包）、delete/update 带 req+uid 三参。**mcp 755/755 全绿**（444s——大 crate）。
+
+**批 CO（mcp admin/roles 530 行 0%→+4）**：list_roles 内置角色断言（public 存在）/create_role 空体拒/update_role 幽灵失败/delete_role 幽灵非成功。**759 通过**。
+
+**批 CP（mcp admin/system 272 行 0%→+4）**：info 版本载荷/health ok/metrics_json 对象形状/env_status 不 panic。**763 通过**。
+
+**批 CQ（mcp admin/config 240 行 0%→+2）**：get_config 信封（data 对象+file 路径）/put_config 空体拒。**mcp 765/765 全绿**。mcp admin 族累计：users 4 + roles 4 + system 4 + config 2 = +14。
+
+**批 CR（mcp admin 族收尾：cluster+crypto+snapshot+effective +12）**：cluster info/nodes/scale 空体拒/drain 空体拒；crypto info/SM3/SM4/SM2 空体拒；snapshot get/drift/post 空体拒；effective config 对象。**mcp admin 八文件族全清（users/roles/system/config/cluster/crypto/snapshot/effective），777/777 全绿**。
+
+**批 CS（pgwire 0 测试→+5；未扫 crate 基线澄清）**：
+- 未扫 crate 基线：fulltext 61 / spatial 55 / learned-index 184 / approx 71 全绿（有测试）；**pgwire 0 测试（pg-wire feature 门下隐藏）**。
+- pgwire/encode.rs +5：数值族映射（Int8/16→INT2、UInt32→OID、UInt64→NUMERIC 等九档）/时序与二进制（DATE/TIME/BYTEA）/**容器类型保守降级 TEXT**（List/Struct——驱动强解码崩溃防护）/Decimal128→NUMERIC/schema 字段名序转换。
+- **pgwire(feature 面) 42/42 全绿**——0 测试 crate 清零。
+
+**批 CT（pgwire handlers classify_sql +5）**：Query 三形态（裸 SELECT/WHERE/CTE）/DML 三操作分类/DDL 三操作分类/**Unsupported 集合**（BEGIN/COMMIT/EXPLAIN/SHOW/SET——v1.1 只放行 Query/DML/DDL）/语法错 Err/多语句 Unsupported。**pgwire 47/47 全绿**。
+
+**批 CU（剩余 crate 健康度大盘点）**：loom-models 94.9% / gpu 77.4%（唯一 0% 是 build.rs 构建脚本非产品码）/ **ai 99.1%** / plugin-core 89.5% / matview 93.5%——全部健康无洼地。**全仓 28 crate 覆盖率普查完成**，剩余真实洼地集中在：mcp 40%→已补 admin 族、bitcask 68%、storage 76%、executor 69.43%、vector/graph feature 面。
+
+plugin-core 低带扫描：无 <60% 大文件（89.5% 健康分布）。
+
+**批 CV（storage filter_optimizer/optimizer 36.7%→+5）**：空条件全候选短路/零块短路/**范围条件 zone map 剪枝**（4 块阶梯覆盖 [0,399]，gte 250 剪掉块 0/1 留 2/3——首版条件自相矛盾 eq0+gte250 全剪是正确行为，修为相容条件）/未知字段保守全候选/stats 读写与 reset 生命周期。**storage 665/665 全绿**。
+
+**批 CW（pax_table_aggregate 463 行 42.3%→+5）**：AggResult::as_f64 五变体提取/count 含 buffer 未旋转行/sum F64 列（60.0）+未知列 None/min-max 端点（10/30）/avg 除数（20.0）。**storage 670/670 全绿**。
+
+**批 CX（pax_table_scan 1313 行 44.6%→+5）**：scan_all 含 buffer 行（key 序 1,2,3）/scan_projected 列裁剪（单列 field_names 断言）/scan_filtered 字段命中单行/无匹配空/filtered+projected 组合。**storage 675/675 全绿**。
+
+---
+
+## 夜间连续作业段（23:00–03:26，批 BW–CX）阶段汇总
+
+**新增测试 ~150**：executor +55（update/delete/backup/state/insert 深面 + vector-search 面）、vector(feature) +31（digra/search_budget/crack_ivf/litune/query_plan/rl_rag）、crypto-gm +14（sm_api/sm9 sign）、protocol +4（data_arrow 护航）、mcp +30（admin 八文件族全清）、pgwire +10（0 测试 crate 清零）、graph +9、distributed +2、storage +15（optimizer/pax aggregate/scan）。
+
+**全仓 28 crate 覆盖率普查完成**（此前盲区澄清）：
+| crate | 覆盖 | 状态 |
+|---|---|---|
+| executor | 69.43% | 主战场已清 |
+| storage | ~59%（675 测试） | pax_write 8117 行 22.8% 是最后硬骨头 |
+| bitcask | 68%（851 测试） | 慢 I/O 大户 |
+| mcp | 40%→admin 族清 | handler 面持续可拉 |
+| vector | feature 面 926 测试 | llvm-cov 不跑（卡死教训） |
+| crypto-gm | 74%+（663 测试） | 默认面 0% 为 feature 门假象 |
+| auth/protocol/hooks/engine/matview/ai/plugin-core/loom/gpu/fulltext/spatial/learned-index/approx/pgwire | 67–99% | 健康或已清 |
+
+**语义实锤新增**：update 全表保护（A71+P2x）/delete 意图治理/$inc 原子算子/saga 补偿须显式声明/dry_run-explain 响应契约/SM 批量 API 对齐守卫/SM9 签名全周期/LIKE 容器降 TEXT/pgwire SQL 分类。
+
+**同事 WIP 交互纪律执行**：router.rs 3 对拍红 + like_wildcards WIP 半成品 + arrow_util 半成品 2 错——全部留痕不代修；救援编译错累计 5 处。
+
+**批 CY（backend_impl lazy 流 +3）**：lazy_chunk_stream 未知表不 panic/​lazy_scan_all_rows 未知表显式 TableNotFound/已知内存表 None-or-全行语义锁（非 lazy 表走 eager 路径）。**storage 678/678 全绿**。entity_graph 在 PaxBackend 内是 RwLock<Arc<DashMap>>（双层）——读锁后 insert。
+
+**批 CZ（mcp 收官：wal+schema+http 路由 +6）**：wal get 信封/put 空体拒/schema relations 信封/http 路由三探测——**未知路径实锤 SPA 静态兜底**（GET /no_such 返回 200 非 404，Web UI fallback 设计）锁"非 5xx"语义、/health 可达 200、方法不匹配非 5xx。**mcp 783/783 全绿**（628s——最大耗时 crate）。mcp admin 族 + 非 admin 路由面累计 +36。
+
+**批 DA（engine lib 0 内嵌测试→+3）**：open_memory 表面（分布式 API 全在 feature 门下——默认面仅 sql_txn_registry_slot）/shard 三操作嵌入式拒（distributed feature 面）/sql_txn 槽位稳定。**engine lib 3/3 绿**（lib 覆盖主力在集成测试侧不变）。
+
+**批 DA 修正（engine lib +2 有效）**：open_memory 表面 + slot 访问器同 OnceLock 地址（default 不含 datafusion-integration 时该测试编译跳过——实测 default 面 1 个跑）。unsafe transmute 中间稿已即时清除（纪律：不留脏代码）。**engine lib 296/296 全绿**（862s 含集成面 lib）。
+
+**批 DB（common from_values 772 行 0%→+7）**：空输入默认 I64/全 null 位图全标/i64 值落 I64/f64 值落 F64/**Str 变体分发非数值列**（宽断言）/混合 int+null 保持整型不抬升（中位 null 位标记精确）/int+float 混合抬升 F64。**common 502/502 全绿**。ColumnValue 变体实锤：Str 非 String/Text。
+
+**批 DC（common varlen 162 行 10.5%→+7）**：push/get 往返（含空元素与越界 None）/字符串助手（get_str/iter_str 非法 UTF-8 容忍）/​**from_raw 四不变量校验**（首0/单调/上界/空拒）/serde 往返等值/**serde 畸形 offsets 拒**（审计20 🟠-2 手写 Deserialize 复用校验的回归锁）/裸访问器布局（offsets=[0,3,5]）。**common 508/508 全绿**。构造实锤：VarLenBuffer 无 new()，只有 with_capacity。
+
+**批 DD（common storage_trait 397 行 0%→+2）**：MinimalBackend 24 必须项全实现——trait 对象分发（create/insert/get/count 到达实现不 panic）/事务生命周期（begin 返回 txn_id/status 快照对象，commit+rollback 可达）。trait 面实锤：StorageBackend 必须项 24 个（as_any/open/create/drop/insert_binary/get_raw/get/update_binary/update/update_atomic/delete_binary/scan×4/count/flush/begin/commit/rollback…）。**common 510/510 全绿**。
+
+**批 DD 收口**：update_atomic 签名实锤为 HashMap（非 &[CompactValue]）/Transaction 无 new() 构造器（字段直构）。common 510/510 全绿。
+
+**批 DE（common column_type 300 行 0%→+5）**：is_numeric 全分类（15 数值 vs 8 非数值——Date/Time/Timestamp/Decimal128 计数值型）/同型数值序/**异型比较 type_rank 序实锤**（I8 vs I64 同值 → Less：类型秩非数学值，排序稳定性设计）/null 比较不 panic/values_equal 严格同型（I32(7) ≠ I64(7)）。**common 515/515 全绿**。
+
+**批 DE 收口（columns 295 行 5%→+7）**：I64 列 null 位图精确读/Compact 回退列/**SharedI64 零拷贝语义与 owned 逐一相同**（plan32 G0）/VarStr offsets 切片访问/from_rows 构建一致块。**common 520/520 全绿**。构造实锤：NullMask::new(Vec<bool>)、SmallStr::new(&str)->Option、CompactValue 无 Str 变体（SmallStr）。
+
+**批 DF（common response_error_code 167 行 1.8%→+4）**：wire 稳定名抽查（TABLE_NOT_FOUND/RATE_LIMITED/META_WHY_REQUIRED 等五个客户端分支依据）/可重试分类（7 可重试 vs 4xx 拒）/serde 往返/**PR6 未知码原值保留**（Unknown("FUTURE_CODE_V99") 序列化回原串不降级）。**common 524/524 全绿**——common 低带文件全部清完（from_values/varlen/storage_trait/column_type/columns/error_code +27 测试）。
+
+**批 DG（executor 复测 63.82%——基线漂移说明 + vector 守卫 +3）**：
+- 覆盖率 69.43%→63.82% **非回退**：分母 29869→32492 行（+2623，同事 WIP 持续合入），分子 9131→11757（+2626）——绝对覆盖行数持平微增，比例被新代码稀释。
+- vector_ops/search_ops 251 行 0%→+3（vector-search feature 面）：缺 vector 拒/**4096 维上限 + VectorDimLimit 错误码 + retryable=false**（§10.3.3）/恰 4096 过门。坑：搜索路径先验表存在——测试须建表。
+- 默认面 627/627 全绿。
+
+**批 DH（backup_helpers 390 行→+3，vector-search 面）**：entity 段往返（序列化→恢复注册表）/KV 段往返行计数（写 1 行=读 1 行）/io_err 映射。**executor 默认面 627/627、vector 面 +6 全绿**。
+
+**批 DI（distributed w3c_trace 223 行 0%→+5；双口径回归）**：合法头精确解析（trace_id 16B/span_id 8B/flags 采样位）/**七种畸形拒**（空/乱串/短 id/缺 flags/全零 trace/全零 span——W3C 规范）/enter→outbound trace_id 传播往返/with_root_trace 闭包执行/裸线程无上下文 None（thread-local 隔离）。**distributed 双口径 283(feature)/252(默认) 全绿**。
+
+**批 DJ（distributed proto.rs 223 行 0%→+3）**：WalEntry↔Proto 往返（lsn/txn/table/key/data/op_type 全字段保真）/RaftLogEntry 往返（index/term/wal 内嵌/普通条目无成员变更）/prost wire 编解码等值。字段实锤：WalEntry 在 common/wal.rs（lsn/prev_lsn/op_type/checksum——非 prev_hash/payload 旧记忆）、TxnId 数值型非字符串。**distributed(feature) 286/286 全绿**。
+
+**批 DK（grpc_transport 544 行 0%→+3，distributed feature 面）**：peer map 构建排除自身 + internal_addr 直用（http://…:9002）/internal 缺省时 rpc port+1 派生（Raft gRPC 端口 = rpc+1 约定）/with_auth 链式构造。设计点锁定：no_proxy + 500ms connect_timeout（P17 选举快速失败修复）。**distributed(feature) 289/289 全绿**。
+
+**批 DL（grpc_node_client 556 行→+4，distributed feature 面；P20c 环路防护）**：body 解析 pks_fwd_hop（无字段/坏 JSON=0）/thread hops guard 作用域可见+离开复位/**guard Drop 清 0 语义实锤**（非 save/restore——嵌套离开内层归 0，设计前提单层 scope）/task-local scope 生效（scope 外回落）。**distributed(feature) 293/293 全绿——distributed 0% 文件族（w3c/proto/grpc_transport/grpc_node_client 1246 行）全清**。
+
+**批 DM（auth sm9_auth 199 行 0%→+3，crypto-gm feature 面）**：canonical_request 五要素确定性（method/path/ts/nonce/body 任变即变——SM9 签名覆盖规范形）/ReplayWindow 时间窗 ±300s（超窗拒）/nonce 去重（重复拒防重放、锁中毒自恢复路径）。**auth(crypto-gm) 158/158 全绿**。
+
+**批 DN（健康度快扫）**：hooks 83.91% / fulltext 94.46% / spatial 83.47%——全健康无洼地，本轮不投。
+
+**批 DO（storage pax 双文件 +7）**：mod.rs +3（new/try_new/空库诊断/with_entity_graph 链）/pax_table_write +4（flush_buffer 行迁块不丢/空 buffer 二次 flush 无操作/**recluster 无键返 0**（plan33 W2 前置条件锁）/百行 insert-flush-scan 往返）。**storage 685/685 全绿**。pax_table_write 8117 行 22.8% 是体量巨物，后续按接口族逐批啃。
+
+**批 DP（pax_table_write 块构建族 +4）**：build_block_only 形状（row_count/keys/deleted 全 false）/空行零块/**v3 建块-读回往返**（5 行 scan_rows 保真）/flush_buffer_compact 空 buffer 无操作。**storage 689/689 全绿**。
+
+**批 DQ（pax mod.rs WAL/增量生命周期 +3）**：内存后端 WAL 关（引擎层无 WAL 纪律的代码级锁）/LSN 起步 0/无块持久化注入/增量统计与 tiered 配置零起步。**storage 692/692 全绿**。
+
+**批 DR（bitcask bloom +5）**：**零假阴性契约锁**（100 键全命中）/假阳性率 ≤3%（1% 目标 3 倍容差，1000 探测）/**from_raw 手工位图合法构造**（全零无命中 + #36/BugHunt-R2 边界防护注释对应的回归）/元数据访问器/murmur3 确定性+雪崩+种子区分。**bitcask 866/866 全绿**。
+
+**批 DS（paper_ops 视图守卫 +3，mat-view feature 面）**：create_view 缺 view_name 拒/未知 view_type 拒/幽灵源表拒。分发实锤：CreateView/DropView/QueryView 全挂 mat-view feature 门（默认面走 "not yet implemented"）。测试先按默认面失败定位出门控——修正为 feature 面跑绿。
+
+**批 DS 收口**：paper_ops 测试模块加 mat-view 门（默认面 dispatch 对 CreateView 报 not-yet-implemented 是 feature 门正确行为）。**executor 默认面 627/627 全绿 + mat-view 面 3/3 绿**。
+
+**批 DT（search_ops_helpers 233 行 0%→+4，vector-search 面）**：标量匹配语义（字符串直等+**存储侧 JSON 引号剥除容错**/数字字符串数值等价）/$in 数组语义（plan24 P1-B 归属组注入形态，带引号命中/非成员拒/未知操作子 false）/算法选择**用户显式指定直通**/调优器兜底必出算法名。**executor(vector 面) 4/4 绿**。
+
+**批 DU（index_ops 213 行 0%→+2，vector-search 面）**：vector_stats/vector_compact 幽灵表错误形态锁（不 panic，error 态或显式 Err 均合法）。executor 0% 文件族收口：paper_ops(3) + search_ops_helpers(4) + index_ops(2) + search_ops(3) + backup_helpers(3) = +15（含 feature 门）。
+
+**批 DV（backup_ops restore 守卫族 +5，vector-search 面）**：缺 backup_path 拒/幽灵文件 metadata 错/**<32B too-small 拒**/**校验和不匹配拒**（M8 SM3 防篡改——构造 PKSB 头+垃圾 44B 实测 mismatch 分支）/**>8GiB OOM 拒**（sparse set_len 构造，容量防护）。**executor 累计默认面 627 + feature 面 20 全绿**。
