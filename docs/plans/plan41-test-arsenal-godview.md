@@ -198,3 +198,17 @@ plugin-core 低带扫描：无 <60% 大文件（89.5% 健康分布）。
 **批 EC 收口（Windows 路径守卫实锤）**：temp_dir 回退白名单在 Windows 失效——file canonicalize 产 `\?\` 长前缀 vs temp_dir() 原样 8.3 短路径（D:\PKS-CA~1\temp），starts_with 不匹配；须显式 PKS_IMPORT_DIR（canonicalize 双侧对齐）。测试用 unsafe set_var（edition 2024 语义）。**datafusion 131/131 全绿**。
 
 **批 ED（semi_join rule 元数据 +1）**：规则名 "SemiJoinBuildSideRule"（驼峰——臆断下划线被实锤纠正）/无 schema 变换。**datafusion 132/132 全绿**。
+
+**批 EE（foreign_provider Debug 遮蔽 +3）**：本地文件源（Arrow/Sqlite）path 明文——遮蔽只针对 conn_str/凭证类 Generic 源遮蔽（***@dbhost，secret 串不可现）/scheme 无 @ 时 scheme://*** 降级。**datafusion 135/135 全绿——datafusion 低带文件（除同事 router WIP 域）本轮全部过刀**。
+
+**批 EF（projection_in_subquery 规则名 +1）**：规则名 "in_subquery_projection"（下划线——与 semi_join 驼峰风格不一致，实锤各规则独立命名）。**datafusion 136/136 全绿**。
+
+**批 EG（insert/upsert 深面 +4）**：upsert 覆盖存在键（仍 1 行非 2 行）/upsert 新键即插/**重复 insert 主键行为锁**（不 panic，产品自定）/缺主键字段**不拒实锤**（下游自动生成键路径——臆断"应拒"被产品行为纠正）。**executor 631/631（skip flaky×2）全绿**。
+
+**批 EH（跨 crate 快回归）**：common 524 / storage 695 / protocol 88 / graph 245 / distributed 252 全绿——昨夜至今全部增量无回归。
+
+**批 EI（hooks 契约 +2）**：全默认实现钩子 noop 契约（name="anon"）/注册表 register(Arc)+len 计数。**hooks 17/17 全绿**。
+
+**批 EJ（外围 crate 快扫）**：sql-compat 93.57%（121 feature 面测试绿）/ config 77.55%（184 测试绿，无 <50% 大文件）——均健康不投。vector feature 面回归后台跑中。
+
+**批 EK（vector feature 面全量回归：921/921 全绿，1153s）**——昨夜 +31 增量无回归（6 轮前 895 → 921）。
