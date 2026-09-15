@@ -38,6 +38,71 @@ impl PgWireConfig {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// PgWireConfig Default 值
+    #[test]
+    fn test_pgwire_config_default() {
+        let cfg = PgWireConfig::default();
+        assert_eq!(cfg.addr, "127.0.0.1:7432");
+        assert_eq!(cfg.max_rows, 10_000);
+        assert!(cfg.api_key.is_none());
+    }
+
+    /// effective_api_key 显式配置优先
+    #[test]
+    fn test_effective_api_key_explicit_first() {
+        let cfg = PgWireConfig {
+            addr: "127.0.0.1:7432".to_string(),
+            api_key: Some(Arc::from("explicit_key")),
+            max_rows: 100,
+        };
+
+        let key = cfg.effective_api_key();
+        assert_eq!(key.as_deref(), Some("explicit_key"));
+    }
+
+    /// effective_api_key 无显式时回退环境变量
+    #[test]
+    fn test_effective_api_key_env_fallback() {
+        let cfg = PgWireConfig {
+            addr: "127.0.0.1:7432".to_string(),
+            api_key: None,
+            max_rows: 100,
+        };
+
+        // 注意：此测试依赖环境变量，运行时会读取实际环境
+        // 测试设计：显式 None 时调用 effective_api_key 不会 panic
+        let _ = cfg.effective_api_key();
+    }
+
+    /// PgWireConfig Clone
+    #[test]
+    fn test_pgwire_config_clone() {
+        let cfg = PgWireConfig {
+            addr: "0.0.0.0:9999".to_string(),
+            api_key: Some(Arc::from("clone_test")),
+            max_rows: 5000,
+        };
+
+        let cloned = cfg.clone();
+        assert_eq!(cloned.addr, "0.0.0.0:9999");
+        assert_eq!(cloned.api_key.as_deref(), Some("clone_test"));
+        assert_eq!(cloned.max_rows, 5000);
+    }
+
+    /// PgWireConfig Debug 输出
+    #[test]
+    fn test_pgwire_config_debug() {
+        let cfg = PgWireConfig::default();
+        let debug_str = format!("{:?}", cfg);
+        assert!(debug_str.contains("PgWireConfig"));
+        assert!(debug_str.contains("addr"));
+    }
+}
+
 /// 启动 PG wire 服务（阻塞直至 listener 错误——通常随进程生命周期）。
 ///
 /// 用法：在 tokio runtime 内 `tokio::spawn(serve(db, cfg))`；`PksDb::open_memory`
