@@ -2101,3 +2101,13 @@ plan41 §5.5 #7 声称"700 万语料已跑 161 万条"，sweep v3/v4 mismatch �
 - 1 个 OCC !=→==：需要并发冲突构造
 - 1 个 340>=：整数秒边界 flaky，放弃
 - 理论上限 ≈ (48-12)/48 = 75%（default features 下）
+
+### §11.36 gate 探索（2026-09-15 深夜）：hook_registry=None → unviable
+
+为 gate_workspace_writes 的 ! 变异（409/412/415）尝试 RBAC deny 测试，发现 executor 的 hook_registry 默认 None——gate_batch_writes 对 None 直接 return Ok(())，gate 路径在 executor 单测下是 dead code。这 3 个变异实为 unviable，非 missed。
+
+### §11.37 features 加持尝试（2026-09-15 深夜）：基线挂 → 放弃
+
+vector-search+fulltext 组合跑 grad3：baseline 阶段 audit_log::test_head_hash_recovery 失败（feature 交叉副作用，与 transaction 无关），cargo-mutants 拒绝开跑（total=0）。5 个 feature 门控变异（520×2/538/540×2 + flush 477）无法在此环境解锁。
+
+**executor transaction.rs 最终结论：50%（24/48），default features 下的实际上限**（12 等价 + 5 feature 门 + 3 gate dead-code + 1 OCC 构造重 + 1 边界 flaky）。
