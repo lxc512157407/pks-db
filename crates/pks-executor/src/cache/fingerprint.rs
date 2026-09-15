@@ -231,3 +231,172 @@ fn strip_values_to_hash(hasher: &mut Sha256, v: &Value) {
         Value::Null => hasher.update(b"$null"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::{OrderBy, Pagination, SortDirection};
+    use serde_json::json;
+
+    fn no_filters() -> (HashMap<String, Value>, HashMap<String, Vec<String>>) {
+        (HashMap::new(), HashMap::new())
+    }
+
+    #[test]
+    fn hex_encode_known_vectors() {
+        assert_eq!(hex_encode(&[]), "");
+        assert_eq!(hex_encode(&[0x00, 0xff]), "00ff");
+        assert_eq!(hex_encode(&[0x0f, 0xa5]), "0fa5");
+    }
+
+    /// 相同输入 → 相同指纹（确定性）
+    #[test]
+    fn fingerprint_deterministic() {
+        let (f, fl) = no_filters();
+        let a = fingerprint("select", "users", &f, &fl);
+        let b = fingerprint("select", "users", &f, &fl);
+        assert_eq!(a, b);
+        assert_eq!(a.len(), 64, "SHA-256 hex");
+    }
+
+    /// 任一维度不同 → 指纹不同
+    #[test]
+    fn fingerprint_separates_dimensions() {
+        let (f, fl) = no_filters();
+        assert_ne!(
+            fingerprint("select", "users", &f, &fl),
+            fingerprint("insert", "users", &f, &fl),
+            "operation 参与哈希"
+        );
+        assert_ne!(
+            fingerprint("select", "users", &f, &fl),
+            fingerprint("select", "orders", &f, &fl),
+            "table 参与哈希"
+        );
+    }
+
+    /// 🔴-7 拼接碰撞：("selec","tusers") vs ("select","users") 不碰撞
+    #[test]
+    fn fingerprint_no_concat_ambiguity() {
+        let (f1, fl1) = no_filters();
+        let a = fingerprint("selec", "tusers", &f1, &fl1);
+        let b = fingerprint("select", "users", &f1, &fl1);
+        assert_ne!(a, b, "长度前缀哈希必须消除拼接歧义");
+    }
+
+    /// filters 顺序无关：相同键值对（插入序不同）→ 相同指纹
+    #[test]
+    fn fingerprint_filters_order_independent() {
+        let mut f1 = HashMap::new();
+        f1.insert("a".to_string(), json!(1));
+        f1.insert("b".to_string(), json!(2));
+        let mut f2 = HashMap::new();
+        f2.insert("b".to_string(), json!(2));
+        f2.insert("a".to_string(), json!(1));
+        let (fl, _) = (HashMap::new(), ());
+        assert_eq!(
+            fingerprint("select", "t", &f1, &fl),
+            fingerprint("select", "t", &f2, &fl),
+            "filters 按键排序后哈希，顺序无关"
+        );
+    }
+
+    /// fingerprint_for_subject：主体隔离（🔴 缓存跨用户中毒）
+    #[test]
+    fn fingerprint_for_subject_isolates_subjects() {
+        let (f, fl) = no_filters();
+        let a = fingerprint_for_subject("select", "t", &f, &fl, "tenant:alice", &[], None, false);
+        let b = fingerprint_for_subject("select", "t", &f, &fl, "tenant:bob", &[], None, false);
+        assert_ne!(a, b, "不同主体不得共享缓存键");
+        // 相同主体稳定
+        let a2 = fingerprint_for_subject("select", "t", &f, &fl, "tenant:alice", &[], None, false);
+        assert_eq!(a, a2);
+    }
+
+    /// 🔴 P2 蜕变 bug 回归：order_by/pagination/distinct 必须参与哈希
+    #[test]
+    fn fingerprint_for_subject_separates_output_semantics() {
+        let (f, fl) = no_filters();
+        let ob_asc = OrderBy { field: "id".into(), direction: SortDirection::Asc, nulls_first: None };
+        let ob_desc = OrderBy { field: "id".into(), direction: SortDirection::Desc, nulls_first: None };
+        let base = fingerprint_for_subject("select", "t", &f, &fl, "s", &[], None, false);
+
+        // DESC ≠ ASC ≠ 无排序
+        let asc = fingerprint_for_subject("select", "t", &f, &fl, "s", &[ob_asc.clone()], None, false);
+        let desc = fingerprint_for_subject("select", "t", &f, &fl, "s", &[ob_desc], None, false);
+        assert_ne!(base, asc);
+        assert_ne!(asc, desc);
+
+        // nulls_first 语义参与（2026-09-08 DuckDB topn 实锤）
+        let ob_nf = OrderBy { field: "id".into(), direction: SortDirection::Asc, nulls_first: Some(true) };
+        let ob_nl = OrderBy { field: "id".into(), direction: SortDirection::Asc, nulls_first: Some(false) };
+        assert_ne!(
+            fingerprint_for_subject("select", "t", &f, &fl, "s", &[ob_nf], None, false),
+            fingerprint_for_subject("select", "t", &f, &fl, "s", &[ob_nl], None, false),
+        );
+
+        // 分页 None ≠ Some；limit/offset 各自参与
+        let page1 = Pagination { limit: 10, offset: 0 };
+        let page2 = Pagination { limit: 10, offset: 10 };
+        let with_page = fingerprint_for_subject("select", "t", &f, &fl, "s", &[], Some(&page1), false);
+        assert_ne!(base, with_page, "有分页 ≠ 全量");
+        assert_ne!(
+            with_page,
+            fingerprint_for_subject("select", "t", &f, &fl, "s", &[], Some(&page2), false),
+        );
+
+        // distinct 参与
+        assert_ne!(
+            base,
+            fingerprint_for_subject("select", "t", &f, &fl, "s", &[], None, true),
+        );
+    }
+
+    /// 模式指纹：去值保结构——同模式不同值 → 相同；结构不同 → 不同
+    #[test]
+    fn pattern_fingerprint_strips_values_keeps_structure() {
+        let f1 = HashMap::from([("age".to_string(), json!({"$gt": 25}))]);
+        let f2 = HashMap::from([("age".to_string(), json!({"$gt": 30}))]);
+        let fl = HashMap::new();
+        assert_eq!(
+            pattern_fingerprint("select", "t", &f1, &fl),
+            pattern_fingerprint("select", "t", &f2, &fl),
+            "同模式不同值共享模式指纹"
+        );
+        let f3 = HashMap::from([("age".to_string(), json!({"$lt": 25}))]);
+        assert_ne!(
+            pattern_fingerprint("select", "t", &f1, &fl),
+            pattern_fingerprint("select", "t", &f3, &fl),
+            "$gt 与 $lt 结构不同"
+        );
+    }
+
+    /// 模式指纹：数组长度参与、元素值不参与
+    #[test]
+    fn pattern_fingerprint_array_shape() {
+        let f1 = HashMap::from([("ids".to_string(), json!(["a", "b"]))]);
+        let f2 = HashMap::from([("ids".to_string(), json!(["x", "y"]))]);
+        let f3 = HashMap::from([("ids".to_string(), json!(["x"]))]);
+        let fl = HashMap::new();
+        assert_eq!(
+            pattern_fingerprint("select", "t", &f1, &fl),
+            pattern_fingerprint("select", "t", &f2, &fl),
+        );
+        assert_ne!(
+            pattern_fingerprint("select", "t", &f1, &fl),
+            pattern_fingerprint("select", "t", &f3, &fl),
+            "长度不同的数组是不同模式"
+        );
+    }
+
+    /// 模式指纹与值指纹是不同空间：同输入两者不同
+    #[test]
+    fn pattern_and_value_fingerprints_differ() {
+        let f = HashMap::from([("age".to_string(), json!({"$gt": 25}))]);
+        let fl = HashMap::new();
+        assert_ne!(
+            fingerprint("select", "t", &f, &fl),
+            pattern_fingerprint("select", "t", &f, &fl),
+        );
+    }
+}
