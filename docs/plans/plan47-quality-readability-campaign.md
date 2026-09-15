@@ -10,7 +10,7 @@
 
 - **LLM 驱动 E2E 基建在本仓库不存在**：全仓无 `E2E_MODEL`（含 git 历史搜索）；用户指令中
   该词所指基建属其它仓库或待建。本仓库最接近资产 = `benches/llm_sql_gen_poc.rs`
-  （`LLM_PROVIDER`/`GLM_API_KEY`/`GLM_MODEL` 接线先例，plan41-test-arsenal-godview.md:123）。
+  （`LLM_PROVIDER`/`GLM_API_KEY`/`GLM_MODEL` 接线先例，plan41-sprints.md §三排期表 P6 行；原 plan41-test-arsenal-godview.md:123 已拆分归档）。
   现有端到端资产：tests/ 下 8 个 `*e2e*_tests.rs` 集成测试 + `tests/slt/` SLT 驱动正确性
   E2E + `test_fixtures/test_e2e.py`（SDK 级）+ `docs/test-scenarios/` 12 场景 md。
   → 本战役主线先落"门禁巡检 + 活性文档对账 + 测试可读性"；LLM-E2E 基建立项列 B4 待拍板。
@@ -62,6 +62,7 @@
 | 巡检 | 五债门禁夜窗巡检（同上退化条款；同事两日大批次合码后复检） | 五条命令全仓口径：门1 注释撒谎 0 / 门2 错误链拍平 0 / 门3 bughunt 命名 0 / 门4 skeleton 0 / 门5 duckdb_compare.md EXISTS | ✅ 2026-09-11 23:05 | 纯 grep 巡检，零文件改动，编译门豁免（台账留痕）；工作区脏文件 28→**164**（同事大规模 WIP：sql-compat/executor/datafusion/pgwire/mcp tests 域），全数避让未触碰；无 cargo/rustc 编译占用 |
 | 巡检 | 五债门禁夜窗巡检（同上退化条款） | 五条命令全仓口径：门1 注释撒谎 0 / 门2 错误链拍平 0 / 门3 bughunt 命名 0 / 门4 skeleton 0 / 门5 duckdb_compare.md EXISTS | ✅ 2026-09-12 23:05 | 纯 grep 巡检，零文件改动，编译门豁免（台账留痕）；脏文件 164→181（同事 WIP 续演），审查报告 code_review_report_20260908_sop.md 仍未跟踪未接——持续避让，待脏文件落定后普通交互轮评估接 B5 模式修复战役 |
 | 巡检+修复 | 五债门禁夜窗巡检——**门5 首次破防并当场修复** | 门1~4 全绿（0/0/0/0）；门5 翻红：duckdb_compare.md 消失——查证该文件**从未入 git**（log/索引双空，纯工作区本地产物），已被同事大批次期间清理；定性=基线演进未跟门：`tpch_duckdb_report.md`（09-06，TPC-H DuckDB 外部对照）接任现役基线，旧文件被清但门禁指向未更新——**§1 教训"门禁写死具体路径随重构腐烂"的门5 复刻**。修复：quality.yml five-debt-gates 门5 改指向 tpch_duckdb_report.md（YAML 合法性验证 + 文件 EXISTS 实测双过）；AUDIT-SOP §9 门5 行同需同步但 **SOP 当前在同事脏列表，避让待落定后改** | ✅ 2026-09-14 23:15 | 纯 CI yaml 批次（B2/B5 同类，编译门豁免）；脏文件 181→**280**（同事 WIP 继续膨胀）全数避让；**遗留**：①tpch_duckdb_report.md 本身也未入 git（同会再丢），普通交互轮建议入库基线文件；②SOP §9 门5 行同步 |
+| 巡检+对齐 | 五债门禁夜窗巡检——**门5 口径对齐收尾** | 门1~4 全绿（0/0/0/0）；门5 上轮遗留双解决：①AUDIT-SOP.md 已落定（出脏列表）且同事落定版**自行升级了门5 口径**——权威基线改为 `tpch_compare_sf10_20260906.md`（三方对拍：DuckDB/DataFusion地板/PKS全链，5.5KB 完整版）；②quality.yml 仍指我上轮改的 tpch_duckdb_report.md（729B 中间产物）→ **两处分裂**。修复：quality.yml 门5 对齐 SOP 权威指向（YAML 合法 + EXISTS 双验）；入库建议相应更新为 tpch_compare_sf10_20260906.md。审查报告 code_review_report_20260908_sop.md 已被同事提交入库（`7644abaf`）——是否接 B5 模式修复战役留普通交互轮评估 | ✅ 2026-09-15 23:10 | 纯 CI yaml 批次（编译门豁免）；脏文件 280→**93**（同事大批次落定大半）；教训补强：**"门禁随重构腐烂"有两向——路径腐烂（上轮）与口径分裂（本轮），权威口径源（SOP）更新后须同步核对所有门禁副本** |
 
 ### 2.1 B4 合并设计：多层语料 × 判卷矩阵（2026-09-05 用户拍板"类型越多越复杂越能找出自己的 bug"）
 
@@ -97,4 +98,4 @@
 
 - [plan46-long-file-split](plan46-long-file-split.md)（同事）：B1 正是其 hooks 拆分的下游文档对账。
 - [AUDIT-SOP §9](../AUDIT-SOP.md)（五债门禁）：本战役主巡检面；门1/门2 命令已于 2026-09-05 修正为全仓口径。
-- [plan41-test-arsenal-godview](plan41-test-arsenal-godview.md):123（LLM SQL 生成 POC）：B4 的接线先例。
+- [plan41-sprints](plan41-sprints.md) §三排期表 P6 行（LLM SQL 生成 POC）：B4 的接线先例（plan41 拆分后内容所在处）。
