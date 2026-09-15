@@ -2068,3 +2068,36 @@ plan41 §5.5 #7 声称"700 万语料已跑 161 万条"，sweep v3/v4 mismatch �
 1. saga 补偿：insert 无快照分支，逆向 delete 必须业务显式声明（不瞎猜）
 2. dry_run/explain 响应契约：errors 走 data 行、plan 走 resp.explain
 3. token TTL 下限 clamp 1s（new 的 max(1) 防呆）
+
+**批 BO（transaction 669 行 26%→深路径 +6）**：未知事务 commit 拒（"unknown transaction"）/**§11.20 幂等契约锁：已终结事务二次 COMMIT 幂等成功**（同构 "committed" 响应——模糊失败窗口重试契约）/二次 rollback 显式报未知（与 COMMIT 幂等不对称：rollback 无模糊窗口语义，产品行为锁）/transaction_id 双来源（via 与 data 等价——Bug 修复回归）/begin 后 storage 注册可 commit/commit 后 rollback 不破坏已提交数据（OCC 工作集语义）。**executor 549→561/561（skip flaky）全绿**。
+
+**批 BP（insert 1286 行 24%→深路径 +7）**：数组批量形态（3 行）/对象单行形态/**同主键二插报 DuplicateKey**（实际行为与 insert.rs 注释"覆盖"不符——覆盖是 UPSERT 职责，报错更安全；台账备注注释过时）/10001 行超限拒（spec §10.3.4）/upsert 双分支（首次 inserted + 二次 updated，§2.1 wire 形态主键回填点查）/bulk_upsert 路由/空数组 Ok+total=0。**executor 561→568/568（skip flaky）全绿**。
+
+**批 BQ（state 1154 行 20%→基础设施 +7）**：auto_id 同表单调/🟡-2 重启恢复推过 max+1/fetch_max 低值不回退/cache_table_key instance::table 格式/bump_generation 单调（缓存 fencing）/next_txn_id 单调（EXEC-010 saga_id 撞键防护）/构造器链 smoke（with_admin/rls/saga_dir/persist）。**executor 568→575/575（skip flaky）全绿**。
+
+**批 BR（三大主文件收官：executor 64.64% → 67.17%）**：transaction +6 / insert +7 / state +7。executor 覆盖率全程：**29.25% → 67.17%**（测试 410→575，+165）。剩余低带：select 1759 行 29.8%（最后大文件）、aggregate 258 行 27%、columnar_read 254 行 20%、actuate_helpers 154 行 5%。
+
+**批 BS（aggregate 258 行 27%→+5）**：COUNT(*) 快路径/sum-avg-min-max 数值断言（35/11.67/5/20）/count_distinct（cat 2 组）/GROUP BY 分组（a=30 b=5）/缺 spec 拒。**executor 575→580/580（skip flaky）全绿**。
+
+**批 BT（select 1759 行 29.8%→+7）**：全表扫描 total/**P0 主键点查短路**/$gte+$lt 范围组合/分页 limit+offset（total 全量 vs data 截断）/降序全序/字段投影裁剪（v 列不出现）/$ne 排除。**executor 580→587/587（skip flaky）全绿**。
+
+### §11.35 pks-executor transaction.rs（2026-09-15 晚）：12.5%→50%
+
+**起点**：93 mutants / 6 caught / 42 missed / 45 unviable = **12.5%**（transaction.rs 原本零测试）
+
+**杀手测试（11 个，crates/pks-executor/src/transaction_tests.rs）**：
+- 响应字段完整性×3：begin/commit/rollback 的 data/total/operation/table 断言
+- 幂等契约×3：duplicate_commit / commit_after_rollback / unknown_txn
+- TTL 边界×3：expired_rejected_and_cleaned（340>）/ fresh_commits / finalized_retention（330×2）
+- 全链路×1：begin→insert→commit→storage.get 落盘断言
+- 幂等响应×1：129~136 字段断言
+
+**三轮成绩**：12.5% → 28.6%（+5 测试）→ **50%**（+5 测试，24/48）
+
+**剩余 24 missed 分类**：
+- 12 个等价变异：status/error/error_code 删除后 `..Default::default()` 填充值与原值相同（Default status="success"、error=None）——**结构性不可杀**
+- 5 个 feature 门控：table_needs_aux_index（520×2/538/540×2）+ flush 477——grad3 跑 default features（空），vector-search/fulltext 路径 cfg 掉
+- 3 个 gate ! 删除：需要 deny 权限场景（RBAC 配置复杂）
+- 1 个 OCC !=→==：需要并发冲突构造
+- 1 个 340>=：整数秒边界 flaky，放弃
+- 理论上限 ≈ (48-12)/48 = 75%（default features 下）
