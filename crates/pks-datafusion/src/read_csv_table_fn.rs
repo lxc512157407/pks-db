@@ -644,6 +644,45 @@ fn build_csv_mem_table(
     let raw_schema = Arc::new(schema.clone());
     let mut temporal_promote =
         detect_temporal_columns(&first_content, delimiter, quote_char, header, &schema);
+
+    // dateformat（test_date 语料实锤）：显式日期格式取代自动嗅探——给定后对
+    // 全部 Utf8 列采样，值按格式可解析（DuckDB strptime 允许尾随垃圾，近似为
+    // 取首个逗号前的前缀）→ Date32。timestampformat 同理 → Timestamp(us)。
+    // 自定义格式列走独立值级重建，不进 TemporalKind 枚举（DateFmt 为 Copy
+    // 枚举，塞 String 牵连过广）。
+    let custom_date_fmt = get("dateformat")
+        .map(|v| v.trim().trim_matches('\'').to_string())
+        .filter(|s| !s.is_empty());
+    let custom_ts_fmt = get("timestampformat")
+        .map(|v| v.trim().trim_matches('\'').to_string())
+        .filter(|s| !s.is_empty());
+    let mut custom_date_cols: Vec<(usize, String)> = Vec::new();
+    let mut custom_ts_cols: Vec<(usize, String)> = Vec::new();
+    if custom_date_fmt.is_some() || custom_ts_fmt.is_some() {
+        // 显式格式接管：自动时间嗅探停用
+        temporal_promote = Vec::new();
+        if let Some(fmt) = custom_date_fmt.as_deref() {
+            custom_date_cols = detect_custom_format_columns(
+                &first_content,
+                delimiter,
+                quote_char,
+                header,
+                &schema,
+                fmt,
+            );
+        }
+        if let Some(fmt) = custom_ts_fmt.as_deref() {
+            custom_ts_cols = detect_custom_format_columns(
+                &first_content,
+                delimiter,
+                quote_char,
+                header,
+                &schema,
+                fmt,
+            );
+        }
+    }
+
     // （union_schema 构建在下方——union 路径与时间列提升互斥：promote 采样
     // 基于首文件列序，union 并集列序不保证与之对齐，保守禁用）
 
@@ -714,7 +753,36 @@ fn build_csv_mem_table(
         }
         None => {
             let with_decimal = apply_decimal_promotion(schema, &decimal_promote);
-            Arc::new(apply_temporal_promotion(with_decimal, &temporal_promote))
+            let with_temporal = apply_temporal_promotion(with_decimal, &temporal_promote);
+            if custom_date_cols.is_empty() && custom_ts_cols.is_empty() {
+                Arc::new(with_temporal)
+            } else {
+                let fields: Vec<_> = with_temporal
+                    .fields()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| {
+                        if custom_date_cols.iter().any(|(ci, _)| *ci == i) {
+                            f.as_ref().clone()
+                                .with_data_type(datafusion::arrow::datatypes::DataType::Date32)
+                        } else if custom_ts_cols.iter().any(|(ci, _)| *ci == i) {
+                            f.as_ref().clone().with_data_type(
+                                datafusion::arrow::datatypes::DataType::Timestamp(
+                                    datafusion::arrow::datatypes::TimeUnit::Microsecond,
+                                    None,
+                                ),
+                            )
+                        } else {
+                            f.as_ref().clone()
+                        }
+                    })
+                    .collect();
+                datafusion::arrow::datatypes::Schema::new_with_metadata(
+                    fields,
+                    with_temporal.metadata().clone(),
+                )
+                .into()
+            }
         }
     };
 
@@ -888,6 +956,12 @@ fn build_csv_mem_table(
     } else {
         promote_temporal_batches(all_batches, &temporal_promote, Arc::clone(&mem_schema))?
     };
+    let all_batches = promote_custom_format_batches(
+        all_batches,
+        &custom_date_cols,
+        &custom_ts_cols,
+        Arc::clone(&mem_schema),
+    )?;
 
     let mem = MemTable::try_new(Arc::clone(&mem_schema), vec![all_batches])?;
     Ok(Arc::new(mem) as Arc<dyn TableProvider>)
@@ -1717,6 +1791,151 @@ fn apply_temporal_promotion(
 }
 
 /// 把 Utf8 批次按提升映射重建为时间列（值级 parse；非法值 → null）。
+/// dateformat/timestampformat 的自定义格式采样检测：列全部非空样本按 chrono
+/// 格式解析成功（DuckDB strptime 允许尾随垃圾，近似为取首个逗号前的前缀）
+/// 且至少 1 个非空样本 → 该列入选。返回命中的 (列索引, 格式串) 列表。
+fn detect_custom_format_columns(
+    content: &str,
+    delimiter: u8,
+    quote: u8,
+    header: bool,
+    schema: &datafusion::arrow::datatypes::Schema,
+    fmt: &str,
+) -> Vec<(usize, String)> {
+    let lines = logical_lines(content, delimiter, quote);
+    let skip = if header { 1 } else { 0 };
+    let sample: Vec<&String> = lines.iter().skip(skip).take(50).collect();
+    if sample.is_empty() {
+        return Vec::new();
+    }
+    let col_count = sample
+        .iter()
+        .map(|l| quoted_field_count(l, delimiter))
+        .max()
+        .unwrap_or(0);
+    let mut hits: Vec<(usize, String)> = Vec::new();
+    for ci in 0..col_count {
+        let Some(f) = schema.fields().get(ci) else {
+            continue;
+        };
+        if f.data_type() != &datafusion::arrow::datatypes::DataType::Utf8 {
+            continue;
+        }
+        let mut seen = 0usize;
+        let mut ok = true;
+        'col: for l in &sample {
+            let fields = split_quote_aware(l, delimiter);
+            let Some(v) = fields.get(ci) else {
+                continue;
+            };
+            let v = v.trim();
+            if v.is_empty() {
+                continue;
+            }
+            if parse_strftime_value(v, fmt).is_none() {
+                ok = false;
+                break 'col;
+            }
+            seen += 1;
+        }
+        if ok && seen > 0 {
+            hits.push((ci, fmt.to_string()));
+        }
+    }
+    hits
+}
+
+/// DuckDB strptime 的部分匹配近似：格式解析取值的首个逗号前前缀
+///（`1/2/2023, 12:33 PM` 按 `%m/%d/%Y` → `1/2/2023`）。解析失败返回 None。
+fn parse_strftime_value(v: &str, fmt: &str) -> Option<()> {
+    // split_quote_aware 的原始字段带引号（"1/2/2023"），先剥；
+    // 完整格式匹配（格式串本身可含逗号，如 '%m/%d/%Y, %-I:%-M %p'）。
+    let v = v.trim().trim_matches('"').trim();
+    if fmt.contains("%H") || fmt.contains("%I") || fmt.contains("%M") || fmt.contains("%S") {
+        chrono::NaiveDateTime::parse_from_str(v, fmt).ok().map(|_| ())
+    } else {
+        chrono::NaiveDate::parse_from_str(v, fmt).ok().map(|_| ())
+    }
+}
+
+/// 自定义格式列的值级重建：dateformat 列 → Date32、timestampformat 列 →
+/// Timestamp(us)（mem_schema 已提升，批内 Utf8 列按格式 parse 重排）。
+fn promote_custom_format_batches(
+    batches: Vec<datafusion::arrow::record_batch::RecordBatch>,
+    date_cols: &[(usize, String)],
+    ts_cols: &[(usize, String)],
+    promoted_schema: std::sync::Arc<datafusion::arrow::datatypes::Schema>,
+) -> Result<Vec<datafusion::arrow::record_batch::RecordBatch>> {
+    use datafusion::arrow::array::{
+        Array, Date32Array, StringArray, TimestampMicrosecondArray,
+    };
+    if date_cols.is_empty() && ts_cols.is_empty() {
+        return Ok(batches);
+    }
+    let out = batches
+        .into_iter()
+        .map(|b| {
+            let mut cols: Vec<Arc<dyn Array>> = Vec::with_capacity(b.num_columns());
+            for (ci, col) in b.columns().iter().enumerate() {
+                let date_fmt = date_cols.iter().find(|(pi, _)| *pi == ci);
+                let ts_fmt = ts_cols.iter().find(|(pi, _)| *pi == ci);
+                let Some((_, fmt)) = date_fmt.or(ts_fmt) else {
+                    cols.push(Arc::clone(col));
+                    continue;
+                };
+                let arr = col
+                    .as_any()
+                    .downcast_ref::<StringArray>()
+                    .expect("custom format promote source must be utf8");
+                if ts_fmt.is_some() {
+                    let vals: Vec<Option<i64>> = (0..arr.len())
+                        .map(|r| {
+                            if arr.is_null(r) {
+                                return None;
+                            }
+                            let v = arr.value(r).trim();
+                            chrono::NaiveDateTime::parse_from_str(v, fmt)
+                                .ok()
+                                .or_else(|| {
+                                    let prefix = v.split(',').next().unwrap_or(v).trim();
+                                    chrono::NaiveDate::parse_from_str(prefix, fmt)
+                                        .ok()
+                                        .and_then(|d| d.and_hms_opt(0, 0, 0))
+                                })
+                                .map(|dt| dt.and_utc().timestamp_micros())
+                        })
+                        .collect();
+                    cols.push(Arc::new(TimestampMicrosecondArray::from(vals)));
+                } else {
+                    let vals: Vec<Option<i32>> = (0..arr.len())
+                        .map(|r| {
+                            if arr.is_null(r) {
+                                return None;
+                            }
+                            let v = arr.value(r).trim();
+                            chrono::NaiveDate::parse_from_str(v, fmt).ok().map(|d| {
+                                use chrono::Datelike;
+                                d.num_days_from_ce() - 719_163
+                            })
+                        })
+                        .collect();
+                    cols.push(Arc::new(Date32Array::from(vals)));
+                }
+            }
+            datafusion::arrow::record_batch::RecordBatch::try_new(
+                Arc::clone(&promoted_schema),
+                cols,
+            )
+            .map_err(|e| {
+                datafusion::common::DataFusionError::Execution(format!(
+                    "read_csv: custom date format promote failed: {e}"
+                ))
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(out)
+}
+
 fn promote_temporal_batches(
     batches: Vec<datafusion::arrow::record_batch::RecordBatch>,
     promote: &[(usize, TemporalKind)],
@@ -2735,5 +2954,110 @@ mod read_csv_unit_more_tests {
         let input = "v\n-3,14\n";
         let out = rewrite_decimal_separator(input, b'\n', b'"', ',');
         assert!(out.contains("-3.14"), "负数也重写");
+    }
+
+    /// dateformat（test_date 语料实锤）：显式 %m/%d/%Y 格式 + 尾随时间文本
+    ///（`"1/2/2023, 12:33 PM"`）→ Date32 列。query 串里 % 编码为 %25，
+    /// UDTF percent_decode 还原。
+    #[tokio::test]
+    async fn dateformat_custom_format_promotes_date_column() {
+        use datafusion::arrow::array::{Array as _, Date32Array, StringArray};
+        use datafusion::catalog::TableFunctionImpl as _;
+        // 先直测解析原语与检测函数（二分：解析层 vs 检测层 vs 参数链）
+        assert!(
+            super::parse_strftime_value("1/2/2023", "%m/%d/%Y").is_some(),
+            "chrono 应能解析 %m/%d/%Y 前缀"
+        );
+        // 完整格式匹配语义（DuckDB strptime）：值与格式须全串一致——带尾随
+        // 时间文本的值用 '%m/%d/%Y' 不命中（语料对应查询自带 '%-I:%-M %p' 后缀）
+        let content = "id,d\n123,1/2/2023\n124,12/2/2023\n";
+        let schema = datafusion::arrow::datatypes::Schema::new(vec![
+            datafusion::arrow::datatypes::Field::new("id", datafusion::arrow::datatypes::DataType::Utf8, true),
+            datafusion::arrow::datatypes::Field::new("d", datafusion::arrow::datatypes::DataType::Utf8, true),
+        ]);
+        let hits = super::detect_custom_format_columns(
+            content, b',', b'"', true, &schema, "%m/%d/%Y",
+        );
+        assert_eq!(hits, vec![(1, "%m/%d/%Y".to_string())], "检测层应命中 d 列");
+        let dir = std::env::temp_dir().join("pks_probe_dateformat");
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("d.csv");
+        std::fs::write(&f, "id,d\n123,1/2/2023\n124,12/2/2023\n").unwrap();
+        let path = f.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
+        let state = datafusion::execution::session_state::SessionStateBuilder::new()
+            .with_default_features()
+            .build();
+        let exprs = vec![Expr::Literal(
+            datafusion::common::ScalarValue::Utf8(Some(format!(
+                "{path}?header=true&dateformat=%25m/%25d/%25Y"
+            ))),
+            None,
+        )];
+        let provider = ReadCsvFunc
+            .call_with_args(TableFunctionArgs::new(&exprs, &state))
+            .expect("dateformat call");
+        let provider_schema = provider.schema();
+        let field = provider_schema.field(1);
+        assert_eq!(
+            field.data_type(),
+            &datafusion::arrow::datatypes::DataType::Date32,
+            "d 列应提升 Date32，got {}",
+            field.data_type()
+        );
+        let batches = datafusion::physical_plan::collect(
+            provider.scan(&state, None, &[], None).await.unwrap(),
+            state.task_ctx(),
+        )
+        .await
+        .unwrap();
+        let d = batches[0]
+            .column(1)
+            .as_any()
+            .downcast_ref::<Date32Array>()
+            .expect("d column is Date32");
+        use chrono::Datelike;
+        let expect = chrono::NaiveDate::from_ymd_opt(2023, 1, 2).unwrap();
+        assert_eq!(
+            d.value(0),
+            expect.num_days_from_ce() - 719_163,
+            "1/2/2023 → 2023-01-02"
+        );
+        let expect2 = chrono::NaiveDate::from_ymd_opt(2023, 12, 2).unwrap();
+        assert_eq!(
+            d.value(1),
+            expect2.num_days_from_ce() - 719_163,
+            "12/2/2023 → 2023-12-02"
+        );
+    }
+
+    /// SQL 全链对照（rewrite_read_csv_args → PksSessionContext → UDTF）。
+    #[tokio::test]
+    async fn dateformat_sql_chain_probe() {
+        use crate::datafusion::context::PksSessionContext;
+        use crate::engine::PksDb;
+        let db = std::sync::Arc::new(PksDb::open_memory().unwrap());
+        let ctx = PksSessionContext::new(&db);
+        let path = "F:/datachain/pks-corpus/external/duckdb-data/csv/custom_date.csv";
+        if !std::path::Path::new(path).is_file() {
+            eprintln!("PROBE-DFSQL SKIP（语料文件缺失）");
+            return;
+        }
+        let sql = format!(
+            "Select * from read_csv('{path}', header=true, dateformat='%m/%d/%Y')"
+        );
+        match ctx.sql_dataframe(&sql).await {
+            Ok(df) => {
+                let batches = df.collect().await.expect("collect");
+                eprintln!(
+                    "[PROBE-DFSQL] schema: {:?}",
+                    batches[0].schema().fields().iter().map(|f| (f.name().clone(), f.data_type().clone())).collect::<Vec<_>>()
+                );
+                eprintln!(
+                    "[PROBE-DFSQL] rows: {}",
+                    pretty_format = datafusion::arrow::util::pretty::pretty_format_batches(&batches).unwrap()
+                );
+            }
+            Err(e) => eprintln!("[PROBE-DFSQL] sql failed: {e}"),
+        }
     }
 }

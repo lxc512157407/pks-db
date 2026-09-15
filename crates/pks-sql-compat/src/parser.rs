@@ -1246,7 +1246,8 @@ pub fn rewrite_read_csv_args(sql: &str) -> String {
                         }
                         query.push_str(&k);
                         query.push('=');
-                        query.push_str(&v);
+                        // 统一百分号转义（dateformat='%m/%d/%Y' 的 % 依赖）
+                        query.push_str(&percent_encode(&v));
                     }
                 }
                 out.push_str(fn_name);
@@ -1567,7 +1568,9 @@ fn percent_encode(s: &str) -> String {
 
 /// 命名参数 → (k, v)，供 read_csv query 串编码（DuckDB `k = v` / `k v` /
 /// `k=v` 三形态）。键须为标识符；值剥单引号后不得含 query 串结构符
-///（`'` `&` `?` `#` `%`）——含则无法安全编码，返回 None 维持剥离。
+///（`'` `&` `?` `#`）——含则无法安全编码，返回 None 维持剥离。
+/// `%` 允许：percent_encode 编码为 %25、percent_decode 原样还原
+///（dateformat='%m/%d/%Y' 语料依赖）。
 fn named_option_pair(arg: &str) -> Option<(String, String)> {
     let arg = arg.trim();
     if arg.is_empty() {
@@ -1586,7 +1589,7 @@ fn named_option_pair(arg: &str) -> Option<(String, String)> {
         return None;
     }
     let v = v.trim_matches('\'');
-    if v.is_empty() || v.chars().any(|c| matches!(c, '\'' | '&' | '?' | '#' | '%')) {
+    if v.is_empty() || v.chars().any(|c| matches!(c, '\'' | '&' | '?' | '#')) {
         return None;
     }
     Some((k.to_string(), v.to_string()))
@@ -2285,3 +2288,4 @@ mod tests {
         assert_eq!(out10, sql10, "Literal FROM range(5) stays untouched");
     }
 }
+
