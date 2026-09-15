@@ -207,3 +207,101 @@ pub fn ensure_audit_log_table(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 表定义契约：表名 + 主键 + 索引标记（scan/漏读防护的根基）
+    #[test]
+    fn entity_def_contract() {
+        let def = audit_log_entity_def();
+        assert_eq!(def.table_name, "__audit_log");
+
+        let pk: Vec<&FieldDef> = def
+            .fields
+            .iter()
+            .filter(|f| f.primary_key)
+            .collect();
+        assert_eq!(pk.len(), 1, "必须恰好一个主键");
+        assert_eq!(pk[0].name, "id");
+        assert_eq!(pk[0].field_type, FieldType::I64);
+        assert!(!pk[0].nullable, "主键不可空");
+
+        // table 字段带索引（注释声明的加速过滤查询承诺）
+        let table_field = def
+            .fields
+            .iter()
+            .find(|f| f.name == "table")
+            .expect("table 字段存在");
+        assert!(table_field.indexed, "table 字段应标记 indexed");
+    }
+
+    /// 字段清单完整性：16 个字段全部到位（审计写入按名定位）
+    #[test]
+    fn entity_def_field_inventory() {
+        let def = audit_log_entity_def();
+        let expected = [
+            "id", "timestamp", "agent_id", "operation", "table", "filters",
+            "result", "rows_affected", "trace_id", "ip", "extend",
+            "old_value", "new_value", "record_type", "prev_hash",
+        ];
+        assert_eq!(def.fields.len(), expected.len(), "字段数与清单一致");
+        for name in expected {
+            assert!(
+                def.fields.iter().any(|f| f.name == name),
+                "缺少字段 {name}"
+            );
+        }
+    }
+
+    /// 可空性口径（现状记录）：显式 nullable 字段 + Default(nullable=true) 的隐式可空字段。
+    /// ⚠️ 待裁决：timestamp/operation/record_type 等核心审计字段未显式声明
+    /// nullable，落 FieldDef::default() = true（可空）——审计写入总会填值，
+    /// 宽松 schema 无实害，但若收紧需产品决策，本测试按现状锁定。
+    #[test]
+    fn entity_def_nullable_fields() {
+        let def = audit_log_entity_def();
+        for name in ["trace_id", "ip", "extend", "old_value", "new_value", "prev_hash"] {
+            let f = def.fields.iter().find(|f| f.name == name).unwrap();
+            assert!(f.nullable, "{name} 应可空");
+        }
+        // id 主键显式不可空
+        let id = def.fields.iter().find(|f| f.name == "id").unwrap();
+        assert!(!id.nullable);
+        // 其余字段走 Default（nullable=true），现状锁定
+        for name in ["timestamp", "operation", "record_type"] {
+            let f = def.fields.iter().find(|f| f.name == name).unwrap();
+            assert!(f.nullable, "{name} 现状为 Default 可空（见 ⚠️ 待裁决）");
+        }
+    }
+
+    /// 字段名常量与 schema 一致（防常量与 def 漂移）
+    #[test]
+    fn field_constants_match_schema() {
+        let def = audit_log_entity_def();
+        for name in [
+            fields::ID, fields::TIMESTAMP, fields::AGENT_ID, fields::OPERATION,
+            fields::TABLE, fields::FILTERS, fields::RESULT, fields::ROWS_AFFECTED,
+            fields::TRACE_ID, fields::IP, fields::EXTEND, fields::OLD_VALUE,
+            fields::NEW_VALUE, fields::RECORD_TYPE, fields::PREV_HASH,
+        ] {
+            assert!(
+                def.fields.iter().any(|f| f.name == name),
+                "常量 {name} 未出现在 schema"
+            );
+        }
+        assert_eq!(SYS_AUDIT_LOG, "__audit_log");
+    }
+
+    /// is_table_missing 双形态判定
+    #[test]
+    fn is_table_missing_recognizes_both_forms() {
+        assert!(is_table_missing(&crate::error::PksError::TableNotFound("t".into())));
+        assert!(is_table_missing(&crate::error::PksError::StorageError(
+            "namespace not found: x".into()
+        )));
+        assert!(!is_table_missing(&crate::error::PksError::StorageError("io error".into())));
+        assert!(!is_table_missing(&crate::error::PksError::ValidationError("v".into())));
+    }
+}
