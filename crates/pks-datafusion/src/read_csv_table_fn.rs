@@ -534,11 +534,15 @@ fn build_csv_mem_table(
                 .filter(|s| !s.is_empty())
                 .collect()
         });
-    let mut decimal_promote =
-        detect_decimal_columns(&first_content, delimiter, quote_char, header, &schema);
+    // DuckDB 默认 auto_type_candidates 不含 DECIMAL（test_type_candidates 语料
+    // 实锤：`1.1` → DOUBLE 而非 DECIMAL(18,1)）——自动 decimal 嗅探只在显式
+    // 候选集含 DECIMAL 时启用；columns={'a':'DECIMAL'} 显式列型走下方 schema
+    // 并入，不受此限。
+    let mut decimal_promote: Vec<(usize, u8)> = Vec::new();
     if let Some(cands) = &type_candidates {
-        if cands.iter().any(|c| c.contains("FLOAT")) && !cands.iter().any(|c| c.contains("DECIMAL")) {
-            decimal_promote.clear();
+        if cands.iter().any(|c| c.contains("DECIMAL")) {
+            decimal_promote =
+                detect_decimal_columns(&first_content, delimiter, quote_char, header, &schema);
         }
     }
     for (i, f) in schema.fields().iter().enumerate() {
@@ -548,8 +552,47 @@ fn build_csv_mem_table(
             }
         }
     }
-    // FLOAT 候选：全数值列改 Float32（typeof FLOAT，double_sniffer 对拍）
+    // 候选域约束（test_type_candidates:45/55/66 实锤）：显式候选集之外的嗅探
+    // 类型一律降 VARCHAR（DuckDB fallback 列表强制含 VARCHAR）——['BIGINT']
+    // 时 `1.1` 列不可用 DOUBLE → VARCHAR；['VARCHAR'] 时全列 VARCHAR。
+    // FLOAT 候选视为同时允许整数/双精度源类型（下方统一转 Float32）。
     let mut schema = schema;
+    if let Some(cands) = &type_candidates {
+        let has = |t: &str| cands.iter().any(|c| c == t);
+        let has_float = has("FLOAT");
+        let allowed = |dt: &datafusion::arrow::datatypes::DataType| -> bool {
+            match dt {
+                datafusion::arrow::datatypes::DataType::Int64 => has("BIGINT") || has_float,
+                datafusion::arrow::datatypes::DataType::Int32 => has("INTEGER") || has_float,
+                datafusion::arrow::datatypes::DataType::Float64 => has("DOUBLE") || has_float,
+                datafusion::arrow::datatypes::DataType::Float32 => has_float,
+                datafusion::arrow::datatypes::DataType::Boolean => has("BOOLEAN"),
+                datafusion::arrow::datatypes::DataType::Date32 => has("DATE"),
+                datafusion::arrow::datatypes::DataType::Time64(_) => has("TIME"),
+                datafusion::arrow::datatypes::DataType::Timestamp(_, _) => has("TIMESTAMP"),
+                datafusion::arrow::datatypes::DataType::Decimal128(_, _) => has("DECIMAL"),
+                _ => true,
+            }
+        };
+        let fields: Vec<_> = schema
+            .fields()
+            .iter()
+            .map(|f| {
+                if allowed(f.data_type()) {
+                    f.as_ref().clone()
+                } else {
+                    f.as_ref()
+                        .clone()
+                        .with_data_type(datafusion::arrow::datatypes::DataType::Utf8)
+                }
+            })
+            .collect();
+        schema = datafusion::arrow::datatypes::Schema::new_with_metadata(
+            fields,
+            schema.metadata().clone(),
+        );
+    }
+    // FLOAT 候选：全数值列改 Float32（typeof FLOAT，double_sniffer 对拍）
     if let Some(cands) = &type_candidates {
         if cands.iter().any(|c| *c == "FLOAT") {
             let fields: Vec<_> = schema
