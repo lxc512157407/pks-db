@@ -220,3 +220,11 @@ plugin-core 低带扫描：无 <60% 大文件（89.5% 健康分布）。
 **批 EO（secure_record/codec +3）**：魔数阴性（空/普通数据非安全记录）/**v2 全字段编码-解码往返**（provider/cipher/sm3_hash/signature_alg/wrapped_dek/sm9_user_id/nonce 九字段保真）/**全长度逐级截断不 panic**（1..len 反复 decode——畸形输入安全网）。字段实锤：SecureRecord 九字段（sm3_hash 数组/alg u8/nonce 防重放 H100）。**bitcask secure_record 面 3/3 绿**。
 
 **批 EP（secure_record/selector +3，双 feature 口径）**：enable=false → None（按需装配）/未知 provider 名不 panic/测试 provider 双口径（默认面 fail-fast StorageError 含 "crypto-gm feature disabled"、gm 面可构造）。**双面 3/3 绿**。
+
+**批 EQ（pax delete_row +4）**：存在键删 true+计数降/**幽灵键 false 数据未动**/二删同键 false（幂等）/清空后空扫描——覆盖 🔴-13 buffer 命中直删路径（不 flush 防块无界增长）与 tombstone 标记路径。**storage 702/702 全绿**。
+
+**批 ER（pax update_row +3，对称补）**：buffer 命中直改（🔴-13 防 blocks 无界增长路径——10 分钟 churn 200→800 块的修复锁）/幽灵键 false 无副作用/更新不增删行。签名实锤：update_row(key, &HashMap<String,Value>) 按名更新（非 CompactValue 列序）。**storage 705/705 全绿**。
+
+**批 ES（storage 复测：57.89%→63.12%，+5.23pp）**：夜间以来 pax 系列补测（aggregate/scan/write/recluster/delete/update/mod/optimizer/lazy 流 +46 测试）落地。行覆盖 15382→12663 未覆盖（-2719 行）。
+
+**批 ES 补（bitcask 复测：68%→71.60%）**：bloom +5 与 secure_record codec/selector +6 落地；首次 llvm-cov 报告段崩（测试全绿后报告写盘失败）重跑成功——慢 I/O crate 复测偶发，不追因。
