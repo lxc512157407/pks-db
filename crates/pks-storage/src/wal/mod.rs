@@ -36,6 +36,10 @@ mod batch_window_model;
 #[cfg(all(test, feature = "failpoints"))]
 mod group_commit_failpoints_tests;
 
+// plan41 §11.38：group_commit 家族突变杀手（LSN 续播/前置校验/热调哨兵/字节公式）
+#[cfg(test)]
+mod group_commit_mutation_tests;
+
 // 重新导出公共 API
 pub use group_commit::GroupCommitWal;
 pub use group_commit_batch::BatchPolicy;
