@@ -542,3 +542,248 @@ fn recover_filters_uncommitted_txn_mutations() {
     let applied = coord.recover_from_log_store();
     assert_eq!(applied, 1, "only the system entry replays; uncommitted txn must be skipped (302/328 族)");
 }
+
+// ============================================================================
+// plan41 §11.29：truncate_divergent_entries 杀手（残余 19 中可测试缺口）
+// ============================================================================
+
+/// truncate_divergent_entries（follower.rs:196/200 存活族）：
+/// 分叉日志截断——本地 term≠leader term 时从该 index 起截断
+#[test]
+fn truncate_divergent_entries_test() {
+    use crate::distributed::raft_log::RaftLogStore;
+    use tempfile::TempDir;
+
+    let dir = TempDir::new().unwrap();
+    let mut log_store = RaftLogStore::open(dir.path()).unwrap();
+    let mk = |index: u64, term: u64| RaftLogEntry {
+        term,
+        index,
+        wal_entry: WalEntry::new(
+            WalLsn(index),
+            pks_common::wal::TxnId(0),
+            WalLsn(0),
+            WalOpType::Insert,
+            "t".into(),
+            index as i64,
+            Vec::new(),
+        ),
+        membership: None,
+    };
+    // 本地已有 index=3/term=2，Leader 同步 index=3/term=3 → 分叉
+    log_store
+        .append_entries(&[mk(1, 1), mk(2, 2), mk(3, 2)], true)
+        .unwrap();
+
+    let config = ClusterConfig::single_node();
+    let transport = Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>;
+    let coord = ReplicationCoordinator::with_persistence(
+        config,
+        transport,
+        Arc::new(PksDbStateMachine::new(Arc::new(FailpointMockStorage))),
+        Arc::new(HlcClock::new(NodeId::new(1))),
+        Some(log_store),
+        None,
+    );
+
+    // 分叉 AppendEntries（prev=2 匹配 + index=3 term=3 vs 本地 term=2）→ 截断分叉后缀
+    let resp = coord.handle_append_entries(AppendEntriesRequest {
+        shard_id: 0,
+        term: 3,
+        leader_id: NodeId::new(2),
+        prev_log_index: 2,
+        prev_log_term: 2,
+        entries: vec![mk(3, 3)],
+        leader_commit: 0,
+        leader_hlc_ts: 0,
+    });
+    assert!(resp.success, "divergent suffix must be truncated then accepted");
+    // 截断后本地 index=3 的 term 必须已是新 term=3（分叉消除）
+    let t = coord
+        .log_store
+        .as_ref()
+        .map(|s| s.lock().term_for_index(3))
+        .flatten();
+    assert_eq!(t, Some(3), "index 3 must now hold leader term 3 (Log Matching)");
+
+    // 反例：非分叉（同 term 重传）不得误截断——prev=1 + [index2/term2, index3/term3]
+    // 幂等重放成功
+    let resp2 = coord.handle_append_entries(AppendEntriesRequest {
+        shard_id: 0,
+        term: 3,
+        leader_id: NodeId::new(2),
+        prev_log_index: 1,
+        prev_log_term: 1,
+        entries: vec![mk(2, 2), mk(3, 3)],
+        leader_commit: 0,
+        leader_hlc_ts: 0,
+    });
+    assert!(resp2.success, "non-divergent replay must succeed without truncation");
+}
+
+// ============================================================================
+
+// ============================================================================
+// plan41 §11.30：第三轮精准杀手（残余 18 中的可杀 10 个）
+// 剩余 8 个为不可观察等价变异（voted_for 无公开访问器/skipped 计数只进日志/
+// 相等时赋同值），见台账甄别记录。
+// ============================================================================
+
+/// follower.rs:167 族（==/</>= 三个变异）：commit_index 只前进不回退
+#[test]
+fn commit_index_never_regresses_on_equal_or_lower_leader_commit() {
+    let coord = make_coordinator();
+    // 装快照 commit=3
+    coord.handle_install_snapshot(InstallSnapshotRequest {
+        shard_id: 0,
+        term: 5,
+        leader_id: NodeId::new(2),
+        last_included_index: 3,
+        last_included_term: 5,
+        data: vec![],
+        done: true,
+    });
+    assert_eq!(coord.commit_index(), 3);
+
+    // leader_commit == commit 时不得回退
+    let resp = coord.handle_append_entries(AppendEntriesRequest {
+        shard_id: 0,
+        term: 5,
+        leader_id: NodeId::new(2),
+        prev_log_index: 1,
+        prev_log_term: 1,
+        entries: vec![],
+        leader_commit: 3,
+        leader_hlc_ts: 0,
+    });
+    assert!(resp.success);
+    assert_eq!(coord.commit_index(), 3, "equal leader_commit must not regress commit");
+
+    // leader_commit < commit 时不得回退
+    let resp = coord.handle_append_entries(AppendEntriesRequest {
+        shard_id: 0,
+        term: 5,
+        leader_id: NodeId::new(2),
+        prev_log_index: 1,
+        prev_log_term: 1,
+        entries: vec![],
+        leader_commit: 0,
+        leader_hlc_ts: 0,
+    });
+    assert!(resp.success);
+    assert_eq!(coord.commit_index(), 3, "lower leader_commit must not regress");
+}
+
+/// snapshot.rs:34：同边界幂等重装
+#[test]
+fn install_snapshot_idempotent_at_same_boundary() {
+    let coord = make_coordinator();
+    coord.handle_install_snapshot(InstallSnapshotRequest {
+        shard_id: 0, term: 5, leader_id: NodeId::new(2),
+        last_included_index: 3, last_included_term: 5, data: vec![], done: true,
+    });
+    let resp = coord.handle_install_snapshot(InstallSnapshotRequest {
+        shard_id: 0, term: 5, leader_id: NodeId::new(2),
+        last_included_index: 3, last_included_term: 5, data: vec![], done: true,
+    });
+    assert!(resp.install_ok, "same-boundary replay must be accepted");
+}
+
+/// snapshot.rs:103：truncate(from) 保留 index < from（不改动已有条目内容）
+#[test]
+fn truncate_preserves_kept_range() {
+    use crate::distributed::raft_log::RaftLogStore;
+    use tempfile::TempDir;
+    let dir = TempDir::new().unwrap();
+    let mut store = RaftLogStore::open(dir.path()).unwrap();
+    let mk = |i: u64, t: u64| RaftLogEntry {
+        term: t, index: i,
+        wal_entry: WalEntry::new(WalLsn(i), pks_common::wal::TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), i as i64, vec![]),
+        membership: None,
+    };
+    store.append_entries(&[mk(1,1), mk(2,1), mk(3,1), mk(4,1)], true).unwrap();
+    // truncate(3) 保留 index < 3 → 1,2 保留；3,4 删除
+    store.truncate(3).unwrap();
+    assert_eq!(store.term_for_index(1), Some(1), "idx1 survive");
+    assert_eq!(store.term_for_index(2), Some(1), "idx2 survive");
+    assert_eq!(store.term_for_index(3), None, "idx3 truncated");
+    assert_eq!(store.term_for_index(4), None, "idx4 truncated");
+}
+
+/// snapshot.rs:172：空恢复不回落
+#[test]
+fn recover_wal_empty_does_not_regress_next() {
+    let coord = make_coordinator();
+    let e = WalEntry::new(WalLsn(5), pks_common::wal::TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), 5, vec![]);
+    coord.recover_from_wal(&[e]);
+    assert_eq!(coord.next_log_index(), 6);
+    coord.recover_from_wal(&[]);
+    assert_eq!(coord.next_log_index(), 6, "empty must not reset");
+}
+
+/// follower.rs:282：prev=0 恒匹配
+#[test]
+fn prev_log_zero_matches_after_commit() {
+    let coord = make_coordinator();
+    coord.handle_install_snapshot(InstallSnapshotRequest {
+        shard_id: 0, term: 5, leader_id: NodeId::new(2),
+        last_included_index: 3, last_included_term: 5, data: vec![], done: true,
+    });
+    let resp = coord.handle_append_entries(AppendEntriesRequest {
+        shard_id: 0, term: 5, leader_id: NodeId::new(2),
+        prev_log_index: 0, prev_log_term: 0, entries: vec![make_entry(1, 5)],
+        leader_commit: 0, leader_hlc_ts: 0,
+    });
+    assert!(resp.success, "prev=0 must match");
+}
+
+/// snapshot.rs:328：membership 计数
+#[test]
+fn recover_counts_membership() {
+    use crate::distributed::membership::{MembershipChange, MembershipChangeKind};
+    use crate::distributed::raft_log::RaftLogStore;
+    use crate::distributed::types::NodeAddr;
+    use tempfile::TempDir;
+    let dir = TempDir::new().unwrap();
+    let mut log_store = RaftLogStore::open(dir.path()).unwrap();
+    let mk = |i: u64, m| RaftLogEntry {
+        term: 1, index: i,
+        wal_entry: WalEntry::new(WalLsn(i), pks_common::wal::TxnId(0), WalLsn(0), WalOpType::Insert, "t".into(), i as i64, vec![]),
+        membership: m,
+    };
+    let node = NodeAddr::new(NodeId::new(9), "127.0.0.1:9009".parse().unwrap());
+    let mem = Some(MembershipChange { kind: MembershipChangeKind::AddNode, node });
+    log_store.append_entries(&[mk(1, None), mk(2, mem)], true).unwrap();
+    let coord = ReplicationCoordinator::with_persistence(
+        ClusterConfig::single_node(),
+        Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>,
+        Arc::new(PksDbStateMachine::new(Arc::new(FailpointMockStorage))),
+        Arc::new(HlcClock::new(NodeId::new(1))), Some(log_store), None,
+    );
+    let applied = coord.recover_from_log_store();
+    assert_eq!(applied, 2, "membership must count");
+}
+
+/// snapshot.rs:302：全跳过返回 0
+#[test]
+fn recover_all_uncommitted_applies_zero() {
+    use crate::distributed::raft_log::RaftLogStore;
+    use tempfile::TempDir;
+    let dir = TempDir::new().unwrap();
+    let mut log_store = RaftLogStore::open(dir.path()).unwrap();
+    let mk = |i: u64, t: u64| RaftLogEntry {
+        term: 1, index: i,
+        wal_entry: WalEntry::new(WalLsn(i), pks_common::wal::TxnId(t), WalLsn(0), WalOpType::Insert, "t".into(), i as i64, vec![]),
+        membership: None,
+    };
+    // txn=7/8 无 Commit 帧 → 全部跳过
+    log_store.append_entries(&[mk(1, 7), mk(2, 8)], true).unwrap();
+    let coord = ReplicationCoordinator::with_persistence(
+        ClusterConfig::single_node(),
+        Arc::new(PassthroughTransport) as Arc<dyn ReplicationTransport>,
+        Arc::new(PksDbStateMachine::new(Arc::new(FailpointMockStorage))),
+        Arc::new(HlcClock::new(NodeId::new(1))), Some(log_store), None,
+    );
+    let applied = coord.recover_from_log_store();
+    assert_eq!(applied, 0, "all uncommitted applies nothing");
+}
