@@ -1568,3 +1568,20 @@ pks-mcp admin/ 目录（backup/cluster/config 等 8+ 文件零测试）为同事
 - **engine builder.rs 1449 行 +5**（bcf4007e）：PksDbBuilder 状态契约——默认态/persistent 路径/链式 setter/with_pks_config/memory build 冒烟。cluster_mode 被 distributed 门控 default 档不可测。
 
 engine_config.rs（engine_config_tests.rs 12 测试覆盖）、hooks/adapters/rls.rs 等属外部测试文件/集成侧，误报澄清同 §11.42 续二。
+
+### §11.42 收官总账（2026-09-16 00:00-09:35 持续自动循环）
+
+**全程 33 轮无中断**（"不要让我喊继续"指令），总交付：
+
+| 指标 | 数值 |
+|------|------|
+| 新增测试 | **+276** |
+| 提交数 | 38（33 测试轮 + 1 bug 修复 + 4 台账） |
+| 清零文件 | 20 个零测试文件（plugin-core×5/pgwire/approx/config/obs/common×4/bitcask/executor×7/storage×8/graph×2/vector×2/engine） |
+| 真 bug | **1 个修复**：compound LIKE `_` 通配符失效（f9203c62） |
+| 测试断言修正 | 8 处（全部产品行为正确，纪律修测试不修产品） |
+| 待裁决登记 | 2 项（audit nullable 默认宽松 / auto_embed stash 待 ai-native 断链） |
+
+**方法论沉淀**：零测试扫描必须排除三类误报——①`#[path]` 外部测试文件（aggregate_helpers/community/engine 家族/plugin 家族/rls 等 10+ 处）；②`#[tokio::test]`（migration_executor）；③集成侧消费（builder 的 3 个 tests/ 引用）。修正后全仓真正的零测试大文件已清完。
+
+**同事协作**：全程避开 3 个活跃 WIP 域（auth attrs.rs / mcp admin/ / common storage_trait.rs 短暂阻断 4 分钟自愈）。
