@@ -312,12 +312,13 @@ proptest! {
     }
 
     /// 不变量 2：is_separator 对标点字符稳定返回 true
+    /// 例外：'_' 是标识符字符（BUG-27-021/022），不算分隔符
     #[test]
     fn prop_is_separator_punctuation_stable(c in any::<char>()) {
         let is_sep = tokenizer::_char_util_is_separator(c);
         // 如果是标点字符（ASCII或全角），应该稳定返回 true
         let is_ascii_punct = c.is_ascii_punctuation();
-        if is_ascii_punct {
+        if is_ascii_punct && c != '_' {
             prop_assert!(is_sep, "ASCII标点应返回true");
         }
     }

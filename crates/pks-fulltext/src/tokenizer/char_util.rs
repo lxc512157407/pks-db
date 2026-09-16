@@ -60,7 +60,9 @@ pub fn is_separator(c: char) -> bool {
             | '*'
             | '~'
             | '`'
-            | '_'  // 下划线是 ASCII 标点
+            // '_' 不是分隔符（BUG-27-021/022）：下划线是标识符字符
+            // （hello_world_test 应保留为单 token）；is_ascii_punctuation()
+            // 把 _ 归为标点是 std 字符分类语义，不代表分词语义。
             | '\u{3001}'
             | '\u{3002}'
             | '\u{FF01}'
@@ -151,15 +153,16 @@ mod char_util_tests {
 
     #[test]
     fn is_separator_ascii_punctuation() {
-        // 注意：源代码中包含 '_' 作为分隔符
+        // '_' 例外：标识符字符，不是分隔符（BUG-27-021/022）
         let ascii_punct = [
             ',', '.', '!', '?', ';', ':', '"', '\'', '(', ')', '[', ']', '{', '}', '<', '>', '/',
-            '\\', '|', '-', '+', '=', '@', '#', '$', '%', '^', '&', '*', '~', '`', '_',
+            '\\', '|', '-', '+', '=', '@', '#', '$', '%', '^', '&', '*', '~', '`',
         ];
 
         for c in ascii_punct {
             assert!(is_separator(c), "ASCII标点 '{}' 应是分隔符", c);
         }
+        assert!(!is_separator('_'), "下划线是标识符字符，不是分隔符");
     }
 
     #[allow(clippy::cognitive_complexity)]
@@ -480,7 +483,8 @@ mod char_util_tests {
         assert!(is_separator('\\'));
         assert!(is_separator(']'));
         assert!(is_separator('^'));
-        assert!(is_separator('_'));
+        // '_' 例外：标识符字符，不是分隔符（BUG-27-021/022）
+        assert!(!is_separator('_'));
         assert!(is_separator('`'));
         assert!(is_separator('{'));
         assert!(is_separator('|'));
