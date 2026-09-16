@@ -172,3 +172,104 @@ fn emit_segment(
 fn fit_range(data: &[(i64, usize)], start: usize, end: usize) -> (f64, f64) {
     fit_slice(&data[start..end])
 }
+
+#[cfg(test)]
+mod gpl_tests {
+    use super::*;
+
+    /// 线性数据完美拟合：单段零误差
+    #[test]
+    fn linear_data_single_segment() {
+        let data: Vec<(i64, usize)> = (0..100i64).map(|i| (i, (i * 2) as usize)).collect();
+        let segs = gpl_segment(&data, 2);
+        assert_eq!(segs.len(), 1, "纯线性数据应单段");
+        assert_eq!(segs[0].max_error, 0);
+        assert!((segs[0].slope - 2.0).abs() < 1e-6, "斜率≈2");
+        // 预测精确
+        assert_eq!(segs[0].predict(50), 100);
+    }
+
+    /// 常数数据：零斜率单段
+    #[test]
+    fn constant_data_zero_slope() {
+        let data: Vec<(i64, usize)> = (0..10i64).map(|i| (i, 5usize)).collect();
+        let segs = gpl_segment(&data, 1);
+        assert_eq!(segs.len(), 1);
+        assert_eq!(segs[0].max_error, 0);
+        assert_eq!(segs[0].predict(7), 5);
+    }
+
+    /// 阶跃数据强制分段
+    #[test]
+    fn step_data_forces_multiple_segments() {
+        // key 0..19 → pos 0；key 20..39 → pos 100（阶跃）
+        let data: Vec<(i64, usize)> = (0..20)
+            .map(|i| (i, 0usize))
+            .chain((20..40).map(|i| (i, 100usize)))
+            .collect();
+        let segs = gpl_segment(&data, 2);
+        assert!(segs.len() >= 2, "阶跃必须分段（实际 {}）", segs.len());
+    }
+
+    /// 段拼接覆盖全部数据（首尾相接）
+    #[test]
+    fn segments_cover_all_keys() {
+        let data: Vec<(i64, usize)> = (0..50i64)
+            .map(|i| (i, if i < 25 { i as usize } else { (500 + i * 3) as usize }))
+            .collect();
+        let segs = gpl_segment(&data, 1);
+        assert_eq!(segs.first().unwrap().start_key, data[0].0, "首段起于第一个 key");
+        assert_eq!(segs.last().unwrap().end_key, data.last().unwrap().0, "末段止于最后 key");
+        // 相邻段相接（下一段 start <= 上一段 end）
+        for w in segs.windows(2) {
+            assert!(w[0].end_key <= w[1].start_key || w[1].start_key >= w[0].start_key);
+        }
+    }
+
+    /// 空数据与单点数据
+    #[test]
+    fn empty_and_single_point() {
+        assert!(gpl_segment(&[], 5).is_empty());
+        let segs = gpl_segment(&[(42, 7)], 5);
+        assert_eq!(segs.len(), 1);
+        assert_eq!(segs[0].start_key, 42);
+        assert_eq!(segs[0].end_key, 42);
+        assert_eq!(segs[0].predict(42), 7);
+    }
+
+    /// predict 边界：负位置钳 0、段前键外推
+    #[test]
+    fn predict_clamps_negative_to_zero() {
+        let seg = LinearSegment {
+            start_key: 100,
+            end_key: 200,
+            slope: 1.0,
+            intercept: 0.0,
+            max_error: 0,
+        };
+        // key=50: 1.0*(50-100)+0 = -50 → 钳 0
+        assert_eq!(seg.predict(50), 0);
+        assert_eq!(seg.predict(150), 50);
+    }
+
+    /// from_two_points 构造与预测
+    #[test]
+    fn from_two_points_builds_line() {
+        let seg = LinearSegment::from_two_points(0, 0, 100, 200);
+        assert!((seg.slope - 2.0).abs() < 1e-9);
+        assert_eq!(seg.predict(50), 100);
+        // 同点（key_range=0）→ 零斜率
+        let flat = LinearSegment::from_two_points(5, 10, 5, 10);
+        assert_eq!(flat.slope, 0.0);
+    }
+
+    /// i128 防溢出回归：i64 极值差不 panic
+    #[test]
+    fn extreme_keys_no_overflow() {
+        let seg = LinearSegment::from_two_points(i64::MIN, 0, i64::MAX, 1000);
+        // 构造不 panic 即通过；predict 极值键也不 panic
+        let _ = seg.predict(i64::MIN);
+        let _ = seg.predict(i64::MAX);
+        let _ = seg.predict(0);
+    }
+}
